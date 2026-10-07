@@ -79,9 +79,10 @@ kvar_set_runtime(id, v) -> set the binding (before realize)
 4. **Bind.** `kvar_set_runtime(s, value)` before `thvm_realize`. The UOp
    walker ([src/backend/cpu/uop_walk.c](../../src/backend/cpu/uop_walk.c))
    reads the binding directly; the CPU JIT
-   ([src/backend/cpu/jit.c](../../src/backend/cpu/jit.c)) and the Metal
-   launcher ([src/backend/metal/_.m](../../src/backend/metal/_.m)) pass the
-   bound values to the compiled kernel; BLAS GEMM
+   ([src/backend/cpu/jit.c](../../src/backend/cpu/jit.c)) and the Metal and
+   CUDA launchers ([src/backend/metal/_.m](../../src/backend/metal/_.m),
+   [src/backend/cuda/jit.c](../../src/backend/cuda/jit.c)) pass the bound
+   values to the compiled kernel; BLAS GEMM
    ([src/backend/cpu/blas.c](../../src/backend/cpu/blas.c)) takes `M` from
    the binding. A JIT replay ([src/jit/capture.c](../../src/jit/capture.c))
    reads the live binding, so an append at a symbolic row offset lands at the
@@ -95,7 +96,6 @@ kvar_set_runtime(id, v) -> set the binding (before realize)
   ([wl/THVMLink/Kernel/THVMLink.wl](../../wl/THVMLink/Kernel/THVMLink.wl)).
 - Python: a `Variable` is a bound int ([py/thvm/_misc.py](../../py/thvm/_misc.py));
   the py layer builds no symbolic kernels.
-- CUDA: the launcher does not pass kvar bounds.
 
 ## Tests
 
@@ -103,3 +103,5 @@ kvar_set_runtime(id, v) -> set the binding (before realize)
 across runs), `tests/test_sym_m2.c` (elementwise and multi-axis reduce), and
 the rest of `tests/test_sym_*.c` (matmul, pad, reshape, gather, attention,
 decode step, KV-cache append and its JIT replay).
+`tests/test_metal_kvar_runtime.c` and `tests/test_cuda_kvar_runtime.c` run one
+kernel at two bound values on the GPU.

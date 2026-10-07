@@ -216,9 +216,9 @@ METAL_TESTS := $(addprefix $(BIN)/,test_metal_real test_metal_pad_softmax \
   test_metal_mixed_input test_metal_tc_transpose test_metal_fuse_matmul_input \
   test_metal_fuse_matmul_compile test_metal_copy_retarget test_metal_group_local \
   test_aot_metal test_aot_metal_run test_metal_serial_zero \
-  test_metal_disk_read)
+  test_metal_disk_read test_metal_kvar_runtime)
 CUDA_TESTS  := $(addprefix $(BIN)/,test_cuda_backend test_cuda_mixed \
-  test_custom_kernel_cuda)
+  test_custom_kernel_cuda test_cuda_kvar_runtime)
 
 # === Metal backend (Darwin with the Metal toolchain) =================
 # src/backend/metal/_.m compiles separately into build/backend_metal.o.

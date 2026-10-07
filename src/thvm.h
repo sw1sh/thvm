@@ -671,13 +671,6 @@ typedef struct {
 // Forward declaration for the dispatch callback.
 struct KernelEntry;
 
-// === kvar visible-from-KernelEntry forward block =====================
-// The per-kernel runtime-binding tables embedded in KernelEntry need
-// KVAR_USED_CAP at type-definition time.  Hoist just the cap up here;
-// the rest of the kvar surface (`KVAR_BASE`, the helper fn decls)
-// stays in the schedule section below so it sits next to its module.
-#define KVAR_USED_CAP 8
-
 // === KpSchedule ===
 // Axis-typed scheduling structure carried per-KernelEntry, mirroring
 // tinygrad's applied-opt log; the per-axis kax_type and extents come from
@@ -1080,18 +1073,6 @@ typedef struct KernelEntry {
   // below (each kernel owns its own plan).
   KpSchedule  *schedule;
   KpSchedule   _local_schedule;
-
-  // kvar wedge: per-dispatch runtime values for any symbolic-shape
-  // Variables bound to RANGE leaves in this kernel.  Sparse: each
-  // slot (kvar_runtime_ids[i], kvar_runtime_vals[i]) binds one var
-  // id to its current runtime value (e.g. BS=4 or BS=32).  The Metal
-  // encoder iterates over the kvars referenced by this kernel in
-  // sorted-id order and looks up each id here; missing entries fall
-  // back to kvar_hi(id) so non-symbolic kernels keep working.
-  // Caller stamps these before each dispatch.
-  u8         n_kvar_runtime;
-  u32        kvar_runtime_ids [KVAR_USED_CAP];
-  u32        kvar_runtime_vals[KVAR_USED_CAP];
 
   // === Raw custom-kernel program (injection bridge) ===================
   // Non-NULL custom_program marks this entry as a hand-written kernel
@@ -1595,23 +1576,17 @@ typedef Term (*PrimFn)(Term *args);
 // stay below KVAR_BASE: nn_call, THVMLink and py refuse a shape past it.
 #define KVAR_BASE     0xF0000000u
 #define KVAR_ID_MASK  0x0FFFFFFFu
-// KVAR_USED_CAP is hoisted near `struct KernelEntry;` above so the
-// per-kernel binding tables can use it at type-definition time.
-//
+#define KVAR_USED_CAP 8   // kvars one kernel may reference
 // These are PLAIN (non-`fn`) functions -- defined in
 // src/schedule/kvar.c -- because the Metal backend (a separate TU)
 // calls a few of them; `static inline` wouldn't link cross-TU.
-// `struct KernelEntry` is the same type as the `KernelEntry` typedef
-// further down (forward-decl + `typedef struct KernelEntry { ... }`),
-// used in the struct-tag form so the signatures compile before the
-// full body is seen.
 u32          kvar_pack_extent(u32 var_id);
 int          kvar_extent_is_var(u32 packed_extent);
 u32          kvar_extent_var_id(u32 packed_extent);
 u32          kvar_extent_static(u32 packed_extent);
 u32          kvar_extent_runtime(u32 packed_extent);
 u32          kvar_collect_from_dag(Term root, u32 *out_ids, u32 cap);
-u32          kernel_kvar_value(struct KernelEntry const *ke, u32 var_id);
+u32          kvar_runtime(u32 id);
 
 // === schedule ===
 // bufferize_classify walks the UOp DAG rooted at `root`, seeds the nodes that

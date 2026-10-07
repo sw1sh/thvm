@@ -904,7 +904,7 @@ fn int cuda_dispatch_kernel(struct KernelEntry *ke,
     args[1 + i] = &dptrs[1 + i];
   }
   for (u32 i = 0; i < f->n_kvar; i++) {
-    kvar_val[i] = kernel_kvar_value(ke, f->kvar_ids[i]);
+    kvar_val[i] = kvar_runtime(f->kvar_ids[i]);
     args[1 + n_in + i] = &kvar_val[i];
   }
   {
