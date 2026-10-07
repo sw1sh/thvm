@@ -51,7 +51,6 @@ Begin["`Private`"];
    slots are 1-indexed; 0 means "no slot available" / "no capture
    active". *)
 $jitCaptureBeginFn := $jitCaptureBeginFn = load["thvm_wl_jit_capture_begin", {}, Integer]
-$jitCaptureEndFn := $jitCaptureEndFn = load["thvm_wl_jit_capture_end", {}, Integer]
 $jitCaptureEndResultFn := $jitCaptureEndResultFn = load["thvm_wl_jit_capture_end_result", {Integer}, Integer]
 $jitCaptureEndResultMultiFn := $jitCaptureEndResultMultiFn = load["thvm_wl_jit_capture_end_result_multi", {{Integer, 1}}, Integer]
 $jitCaptureDropFn := $jitCaptureDropFn = load["thvm_wl_jit_capture_drop", {Integer}, Integer]

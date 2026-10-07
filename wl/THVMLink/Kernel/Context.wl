@@ -50,7 +50,6 @@ $contextCreateFn := $contextCreateFn = load["thvm_wl_context_create", {Integer},
 $contextSelectFn := $contextSelectFn = load["thvm_wl_context_select", {Integer}, Integer]
 $contextCurrentFn := $contextCurrentFn = load["thvm_wl_context_current", {}, Integer]
 $contextDestroyFn := $contextDestroyFn = load["thvm_wl_context_destroy", {Integer}, Integer]
-$contextCountFn := $contextCountFn = load["thvm_wl_context_count", {}, Integer]
 
 (* Device-name -> integer code shared with the C bridge.
    -1 = "use default" (NULL on the C side). *)

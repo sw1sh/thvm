@@ -620,7 +620,6 @@ $stackSizeFn := $stackSizeFn = load["thvm_wl_stack_size", {}, Integer];
 $stackGetFn := $stackGetFn = load["thvm_wl_stack_get", {Integer}, Integer];
 $redexSnapFn := $redexSnapFn = load["thvm_wl_redex_snapshot", {{Integer, 1}}, Integer];
 $redexGetFn := $redexGetFn = load["thvm_wl_redex_get", {Integer}, Integer];
-$interactFn := $interactFn = load["thvm_wl_interact", {Integer}, Integer];
 $stepBeginFn := $stepBeginFn = load["thvm_wl_step_begin", {{Integer, 1}}, Integer];
 $stepFireFn := $stepFireFn = load["thvm_wl_step_fire", {Integer}, Integer];
 $stepFreshFn := $stepFreshFn = load["thvm_wl_step_fresh", {}, Integer];
@@ -635,7 +634,6 @@ $hotCountersResetFn := $hotCountersResetFn = load["thvm_wl_hot_counters_reset", 
    $multiTraceSupportedFn[] reports 0. *)
 $multiTraceSupportedFn := $multiTraceSupportedFn = load["thvm_wl_multi_trace_supported", {}, Integer];
 $multiTraceInitFn := $multiTraceInitFn = load["thvm_wl_multi_trace_init", {Integer}, Integer];
-$multiTraceResetFn := $multiTraceResetFn = load["thvm_wl_multi_trace_reset", {}, Integer];
 $multiTraceFreeFn := $multiTraceFreeFn = load["thvm_wl_multi_trace_free", {}, Integer];
 $multiTraceSetFn := $multiTraceSetFn = load["thvm_wl_multi_trace_set", {Integer}, Integer];
 $multiTraceCountFn := $multiTraceCountFn = load["thvm_wl_multi_trace_count", {}, Integer];
@@ -736,7 +734,6 @@ $kernelAxesGetFn := $kernelAxesGetFn = load["thvm_wl_kernel_axes_get", {Integer}
 $kernelApplyOptFn := $kernelApplyOptFn = load["thvm_wl_kernel_apply_opt", {Integer, Integer, Integer, Integer}, Integer];
 $kernelProposeFn := $kernelProposeFn = load["thvm_wl_kernel_propose", {Integer}, {Integer, 1}];
 $kernelAutotuneFn := $kernelAutotuneFn = load["thvm_wl_kernel_autotune", {Integer}, Integer];
-$kernelBenchUsFn := $kernelBenchUsFn = load["thvm_wl_kernel_bench_us", {Integer, Integer}, Integer];
 $kernelBenchVariantsFn := $kernelBenchVariantsFn = load["thvm_wl_kernel_bench_variants", {Integer}, {Integer, 1}];
 $lamShapeSetFn := $lamShapeSetFn = load["thvm_wl_lam_shape_set", {Integer, {Integer, 1}}, Integer];
 $lamShapeCountFn := $lamShapeCountFn = load["thvm_wl_lam_shape_count", {}, Integer];

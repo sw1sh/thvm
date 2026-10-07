@@ -477,15 +477,6 @@ EXTERN_C DLLEXPORT int thvm_wl_jit_capture_begin(WolframLibraryData libData,
   return LIBRARY_NO_ERROR;
 }
 
-EXTERN_C DLLEXPORT int thvm_wl_jit_capture_end(WolframLibraryData libData,
-                                               mint argc, MArgument *args,
-                                               MArgument res) {
-  (void)libData; (void)argc; (void)args;
-  jit_capture_end();
-  MArgument_setInteger(res, 0);
-  return LIBRARY_NO_ERROR;
-}
-
 EXTERN_C DLLEXPORT int thvm_wl_jit_capture_end_result(WolframLibraryData libData,
                                                       mint argc, MArgument *args,
                                                       MArgument res) {
@@ -914,14 +905,6 @@ EXTERN_C DLLEXPORT int thvm_wl_multi_trace_init(WolframLibraryData libData,
   return LIBRARY_NO_ERROR;
 }
 
-EXTERN_C DLLEXPORT int thvm_wl_multi_trace_reset(WolframLibraryData libData,
-        mint argc, MArgument *args, MArgument res) {
-  (void)libData; (void)argc; (void)args;
-  multi_trace_reset();
-  MArgument_setInteger(res, 0);
-  return LIBRARY_NO_ERROR;
-}
-
 EXTERN_C DLLEXPORT int thvm_wl_multi_trace_free(WolframLibraryData libData,
         mint argc, MArgument *args, MArgument res) {
   (void)libData; (void)argc; (void)args;
@@ -1028,12 +1011,6 @@ EXTERN_C DLLEXPORT int thvm_wl_multi_trace_init(WolframLibraryData libData,
   MArgument_setInteger(res, 0);
   return LIBRARY_NO_ERROR;
 }
-EXTERN_C DLLEXPORT int thvm_wl_multi_trace_reset(WolframLibraryData libData,
-        mint argc, MArgument *args, MArgument res) {
-  (void)libData; (void)argc; (void)args;
-  MArgument_setInteger(res, 0);
-  return LIBRARY_NO_ERROR;
-}
 EXTERN_C DLLEXPORT int thvm_wl_multi_trace_free(WolframLibraryData libData,
         mint argc, MArgument *args, MArgument res) {
   (void)libData; (void)argc; (void)args;
@@ -1121,15 +1098,6 @@ EXTERN_C DLLEXPORT int thvm_wl_redex_get(WolframLibraryData libData, mint argc,
   u32 i = (u32)MArgument_getInteger(args[0]);
   Term t = (i < REDEX_BUF_N) ? REDEX_BUF[i] : 0;
   MArgument_setInteger(res, (mint)t);
-  return LIBRARY_NO_ERROR;
-}
-
-EXTERN_C DLLEXPORT int thvm_wl_interact(WolframLibraryData libData, mint argc,
-                                        MArgument *args, MArgument res) {
-  (void)libData; (void)argc;
-  Term redex = (Term)MArgument_getInteger(args[0]);
-  Term r = redex_fire(redex);
-  MArgument_setInteger(res, (mint)r);
   return LIBRARY_NO_ERROR;
 }
 
@@ -2941,20 +2909,6 @@ EXTERN_C DLLEXPORT int thvm_wl_kernel_autotune(WolframLibraryData l, mint a,
   return LIBRARY_NO_ERROR;
 }
 
-// Bench: time n_runs back-to-back kid fires, return min wallclock us.
-EXTERN_C DLLEXPORT int thvm_wl_kernel_bench_us(WolframLibraryData l, mint a,
-                                               MArgument *args, MArgument res) {
-  (void)l; (void)a;
-  u32 kid    = (u32)MArgument_getInteger(args[0]);
-  u32 n_runs = (u32)MArgument_getInteger(args[1]);
-  u64 us = (kid > 0 && kid < KERNELS_NEXT) ? kernel_bench_us(kid, n_runs, 0) : 0;
-  if (us == KERNEL_DID_NOT_RUN) {
-    us = 0;
-  }
-  MArgument_setInteger(res, (mint)us);
-  return LIBRARY_NO_ERROR;
-}
-
 // Bench every proposer candidate + the no-opt baseline.  Returns a
 // flat {Integer, 1} of (op, axis, arg, us) quads - slot 0 is
 // baseline.  Restores axes to baseline at exit so WL TKernelVariants
@@ -3650,27 +3604,6 @@ extern Term thvm_aot_metal_compile_and_run(
     Term *book_heap, u64 book_cells,
     u64 *book_next_inout);
 
-EXTERN_C DLLEXPORT int thvm_wl_aot_metal_run4(
-    WolframLibraryData libData, mint argc, MArgument *args, MArgument res) {
-  (void)argc;
-  u32 def_id = (u32)MArgument_getInteger(args[0]);
-  const char *name = MArgument_getUTF8String(args[1]);
-  Term targs[4];
-  for (int i = 0; i < 4; i++) {
-    targs[i] = (Term)MArgument_getInteger(args[2 + i]);
-  }
-  u64 book_next_state = BOOK_NEXT;
-  Term result = thvm_aot_metal_compile_and_run(
-      name, def_id, targs, 4,
-      BOOK_HEAP, BOOK_CAP, &book_next_state);
-  BOOK_NEXT = book_next_state;
-  if (libData != NULL && libData->UTF8String_disown != NULL) {
-    libData->UTF8String_disown((char *)name);
-  }
-  MArgument_setInteger(res, (mint)result);
-  return LIBRARY_NO_ERROR;
-}
-
 // Phase 7 iter QQ: WL surface for the OP2 batch dispatcher.  Args:
 //   [root_locs_mtensor (Integer rank-1 of book_heap locs of OP2 cells)]
 // Returns: Integer rank-1 MTensor of N result Terms.
@@ -4216,12 +4149,6 @@ Term thvm_pri_wl_invoke_returning(u32 slot, Term value) {
   return 0;
 }
 
-// Legacy void variant - kept for compatibility; just discards the
-// returned override.
-void thvm_pri_wl_invoke(u32 slot, Term value) {
-  (void)thvm_pri_wl_invoke_returning(slot, value);
-}
-
 EXTERN_C DLLEXPORT int thvm_wl_pri_drain(WolframLibraryData libData, mint argc,
                                          MArgument *args, MArgument res) {
   (void)argc; (void)args;
@@ -4452,15 +4379,6 @@ EXTERN_C DLLEXPORT int thvm_wl_alo_states_set_next(WolframLibraryData libData, m
   return LIBRARY_NO_ERROR;
 }
 
-EXTERN_C DLLEXPORT int thvm_wl_book_set_next(WolframLibraryData libData, mint argc,
-                                             MArgument *args, MArgument res) {
-  (void)libData; (void)argc;
-  u64 n = (u64)MArgument_getInteger(args[0]);
-  BOOK_NEXT = n;
-  MArgument_setInteger(res, 1);
-  return LIBRARY_NO_ERROR;
-}
-
 EXTERN_C DLLEXPORT int thvm_wl_book_reset(WolframLibraryData libData, mint argc,
                                           MArgument *args, MArgument res) {
   (void)libData; (void)argc; (void)args;
@@ -4515,15 +4433,6 @@ EXTERN_C DLLEXPORT int thvm_wl_context_destroy(WolframLibraryData libData, mint 
   u32 slot = (u32)MArgument_getInteger(args[0]);
   thvm_context_destroy(slot);
   MArgument_setInteger(res, 1);
-  return LIBRARY_NO_ERROR;
-}
-
-EXTERN_C DLLEXPORT int thvm_wl_context_count(WolframLibraryData libData, mint argc,
-                                             MArgument *args, MArgument res) {
-  (void)libData; (void)argc; (void)args;
-  u32 n = 0;
-  for (u32 i = 0; i < CONTEXTS_CAP; i++) if (CONTEXTS[i]) n++;
-  MArgument_setInteger(res, (mint)n);
   return LIBRARY_NO_ERROR;
 }
 

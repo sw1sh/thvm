@@ -173,8 +173,6 @@ TAOTRun::noterm = "The run of `1` returned no term: it failed, or its backend is
      {"CPU", "NumThreads" -> n}       - worker-pool parallel CPU.
 *)
 
-$aotMetalRun4Fn := $aotMetalRun4Fn = load["thvm_wl_aot_metal_run4", {Integer, "UTF8String", Integer, Integer, Integer, Integer}, Integer];
-
 (* Variable-arity dispatch: defs with >4 args run via Method ->
    "Metal".  Args are packed into an Integer rank-1 MTensor and the
    kernel binds args[0..n-1] directly. *)
