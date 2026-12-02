@@ -1,13 +1,13 @@
 (* SpeakText.wl -- SpeakText: a text read aloud by a thvm voice in a player that highlights each word as
    it is spoken.  This file makes the speech and its word times; SpeakTextWidget.wl is the player.
 
-   The text is spoken by the chosen synthesizer chunk by chunk (its "Chunks" form, SpeechSynthesize.wl), so
-   the time where each chunk begins is known exactly.  Within the chunks, each spoken word is placed by
-   Whisper's forced alignment (WhisperAlign.wl) over windows of whole chunks of at most 28 seconds, or by an
-   estimate from the words' syllables over the span where the chunk has sound.  The words as spoken (money
-   written out, symbols named) are then matched to the words as written by aligning their letters
-   (SequenceAlignment), so the highlight follows the text the reader sees.  Part of the
-   WolframInstitute`THVMLink`Examples` package. *)
+   The text is spoken by the chosen synthesizer chunk by chunk (its "Plan" and "Speak", SpeechSynthesize.wl),
+   so the time where each chunk begins is known exactly, and a streamed text plays while it is spoken.
+   Within the chunks, each spoken word is placed by Whisper's forced alignment (WhisperAlign.wl) over
+   windows of whole chunks of at most 28 seconds, or by an estimate from the words' syllables over the span
+   where the chunk has sound.  The words as spoken (money written out, symbols named) are then matched to
+   the words as written by aligning their letters (SequenceAlignment), so the highlight follows the text
+   the reader sees.  Part of the WolframInstitute`THVMLink`Examples` package. *)
 
 BeginPackage["WolframInstitute`THVMLink`Examples`", {"WolframInstitute`THVMLink`"}];
 
@@ -18,6 +18,7 @@ SpeakText::prop = "`1` is not a property; use one of `2`.";
 SpeakText::align = "The words could not be aligned by Whisper (`1`); their times are estimated from the sound instead.";
 SpeakText::empty = "There is no text to speak.";
 SpeakText::audio = "Cannot read the audio: `1`.";
+SpeakText::nostream = "The Method `1` cannot stream its speech; use one of `2`, or \"Streaming\" -> False.";
 
 Begin["`Private`"];
 
@@ -27,8 +28,9 @@ Options[SpeakText] = {
     (* the speech *)
     Method -> "Phonon", "Voice" -> Automatic, "Temperature" -> 0.3, "Normalize" -> True, RandomSeeding -> Automatic,
     "ModelDirectory" -> Automatic, "LinePause" -> 0.4, "WordAlignment" -> Automatic, ProgressReporting -> Automatic,
+    "Streaming" -> False,
     (* the playback *)
-    SoundVolume -> 1, "Speed" -> 1, Looping -> False, "AutoPlay" -> False, AudioOutputDevice -> Automatic,
+    SoundVolume -> 1, "Speed" -> 1, Looping -> False, "AutoPlay" -> Automatic, AudioOutputDevice -> Automatic,
     "SkipInterval" -> 5,
     (* the look *)
     Appearance -> Automatic, ImageSize -> Automatic, BaseStyle -> {}, Background -> Automatic, "Theme" -> Automatic,
@@ -157,28 +159,42 @@ spkAlignLong[samples_List, rate_, words_List, al_] := Module[{n = Length[words],
     out
 ]
 
-(* The written words of a line matched to its spoken ones: the {start, end} of each written word.  The
-   keys of the two lists are aligned; a run that differs (money written out, a symbol named) gives its
-   written words the span of its spoken ones, shared by their lengths; a written word that is not spoken
-   gets an empty span where the one before it ends. *)
-spkMatch[written_List, spoken_List, spans_List] := Module[{out = ConstantArray[None, Length[written]], wi = 0, si = 0, blocks},
+(* Where each written word of a line is among its spoken words.  The keys of the two lists are aligned; a
+   word in a common run is its spoken word, {i, i, 0, 1}; the written words of a run that differs (money
+   written out, a symbol named) share the spoken words i .. j of the run by their lengths, {i, j, a, b} the
+   fractions a .. b of their span; a written word that is not spoken is None. *)
+spkMatchMap[written_List, spoken_List] := Module[{out = ConstantArray[None, Length[written]], wi = 0, si = 0, blocks},
     blocks = If[spoken === {} || written === {}, {{spkKey /@ written, spkKey /@ spoken}},
         SequenceAlignment[spkKey /@ written, spkKey /@ spoken]];
     Do[
         If[Length[b] == 2 && ListQ[First[b]] && ListQ[Last[b]],
             With[{la = Length[First[b]], lb = Length[Last[b]]},
                 If[la > 0 && lb > 0,
-                    With[{t0 = spans[[si + 1, 1]], t1 = spans[[si + lb, 2]],
-                          w = N[Max[1, StringLength[#]] & /@ written[[wi + 1 ;; wi + la]]]},
-                        With[{c = FoldList[Plus, 0., w] / Total[w]},
-                            Do[out[[wi + k]] = t0 + (t1 - t0) {c[[k]], c[[k + 1]]}, {k, la}]]]];
+                    With[{c = FoldList[Plus, 0., #] / Total[#] &[N[Max[1, StringLength[#]] & /@ written[[wi + 1 ;; wi + la]]]]},
+                        Do[out[[wi + k]] = {si + 1, si + lb, c[[k]], c[[k + 1]]}, {k, la}]]];
                 wi += la; si += lb],
-            Do[out[[wi + k]] = spans[[si + k]], {k, Length[b]}];
+            Do[out[[wi + k]] = {si + k, si + k, 0., 1.}, {k, Length[b]}];
             wi += Length[b]; si += Length[b]],
         {b, blocks}];
-    Module[{prev = With[{s = First[FirstCase[out, {_?NumericQ, _}, {0., 0.}]]}, {s, s}]},
-        Table[If[out[[k]] === None, {prev[[2]], prev[[2]]}, prev = out[[k]]], {k, Length[out]}]]
+    out
 ]
+
+(* The {start, end} of each written word from its map and the spans of the spoken words.  A word whose spoken
+   words are not spoken yet (Missing spans, while streaming) is at Infinity; one that is not spoken at all
+   takes an empty span where the word before it ends (where the first placed word starts, at the front). *)
+spkMapSpans[map_List, spans_List] := Module[{times, prev},
+    times = Map[
+        If[# === None, None,
+            With[{a = spans[[#[[1]]]], b = spans[[#[[2]]]]},
+                If[MissingQ[a] || MissingQ[b], {Infinity, Infinity}, a[[1]] + (b[[2]] - a[[1]]) {#[[3]], #[[4]]}]]] &,
+        map];
+    prev = With[{f = FirstCase[times, {_?NumericQ, _}, {Infinity, Infinity}]}, {f[[1]], f[[1]]}];
+    Table[If[times[[k]] === None, {prev[[2]], prev[[2]]}, prev = times[[k]]], {k, Length[times]}]
+]
+
+(* The written words of a line matched to its spoken ones, which have the spans spans: the {start, end} of
+   each written word. *)
+spkMatch[written_List, spoken_List, spans_List] := spkMapSpans[spkMatchMap[written, spoken], spans]
 
 (* === the speech of a text ============================================== *)
 
@@ -218,26 +234,35 @@ spkAssemble[lines_List, chunksOf_, rate_, al_, pause_, report_] := Catch[Module[
       "Words" -> words, "Lines" -> lineData, "Alignment" -> used|>
 ], spkAssemble]
 
-(* The data of SpeakText for lines {voice, text}, spoken by the Method's synthesizer. *)
-spkSynthesize[lines_List, opts_List] := Module[{m = speechMethod[opts], al, rate, data, seed, voiceOpt, run},
+(* The samples of chunk ci of line li, spoken with the seed {seed, li, ci} unless seed is Automatic: each
+   chunk has a seed of its own, so a text streamed and a text spoken whole are the same speech. *)
+SetAttributes[spkSeeded, HoldRest];
+spkSeeded[seed_, speak_, li_, ci_] := If[seed === Automatic, speak, BlockRandom[speak, RandomSeeding -> {seed, li, ci}]]
+
+(* The data of SpeakText for lines {voice, text}, spoken chunk by chunk by the Method's synthesizer. *)
+spkSynthesize[lines_List, opts_List] := Module[{m = speechMethod[opts], al, rate, data, seed, voiceOpt},
     If[FailureQ[m], Return[m]];
-    If[! KeyExistsQ[m, "Chunks"], Return[WolframInstitute`THVMLink`Private`thvmFailure[WolframInstitute`THVMLink`Examples`TSpeechSynthesize::badmethod,
-        OptionValue[SpeakText, opts, Method], Keys[Select[$speechSynthesizers, KeyExistsQ[#, "Chunks"] &]]]]];
+    If[! KeyExistsQ[m, "Plan"], Return[WolframInstitute`THVMLink`Private`thvmFailure[WolframInstitute`THVMLink`Examples`TSpeechSynthesize::badmethod,
+        OptionValue[SpeakText, opts, Method], Keys[Select[$speechSynthesizers, KeyExistsQ[#, "Plan"] &]]]]];
     rate = m["SampleRate"];
     al = spkAlignment[OptionValue[SpeakText, opts, "WordAlignment"]];
     voiceOpt = OptionValue[SpeakText, opts, "Voice"];
     seed = OptionValue[SpeakText, opts, RandomSeeding];
-    run := spkAssemble[lines,
-        Function[{li, voice, text}, m["Chunks"][text,
-            Function[{i, n}, hubReport["Speaking " <> spkPart[li, Length[lines]] <> "chunk " <> ToString[i] <> " of " <> ToString[n],
-                (li - 1 + (i - 1) / n) / Length[lines]]],
-            Sequence @@ spkSynthOptions[m, Replace[voice, Automatic -> voiceOpt], Prepend[opts, ProgressReporting -> False]]]],
-        rate, al, OptionValue[SpeakText, opts, "LinePause"],
-        Function[{li, wi, n}, If[First[al] === "Whisper",
-            hubReport["Placing the words of " <> spkPart[li, Length[lines]] <> "window " <> ToString[wi] <> " of " <> ToString[n],
-                (li - 1 + (wi - 1) / n) / Length[lines]]]]];
     data = hubWithProgress[{OptionValue[SpeakText, opts, ProgressReporting] =!= False, "SpeakText"},
-        If[seed === Automatic, run, BlockRandom[run, RandomSeeding -> seed]]];
+        spkAssemble[lines,
+            Function[{li, voice, text}, Module[{so, chunks, out},
+                so = spkSynthOptions[m, Replace[voice, Automatic -> voiceOpt], Prepend[opts, ProgressReporting -> False]];
+                chunks = m["Plan"][text, Sequence @@ so];
+                If[FailureQ[chunks], chunks,
+                    out = MapIndexed[Function[{c, i},
+                        hubReport["Speaking " <> spkPart[li, Length[lines]] <> "chunk " <> ToString[First[i]] <> " of " <>
+                            ToString[Length[chunks]], (li - 1 + (First[i] - 1) / Length[chunks]) / Length[lines]];
+                        {c, spkSeeded[seed, m["Speak"][c, Sequence @@ so], li, First[i]]}], chunks];
+                    Replace[FirstCase[out[[All, 2]], _?FailureQ], _Missing -> out]]]],
+            rate, al, OptionValue[SpeakText, opts, "LinePause"],
+            Function[{li, wi, n}, If[First[al] === "Whisper",
+                hubReport["Placing the words of " <> spkPart[li, Length[lines]] <> "window " <> ToString[wi] <> " of " <> ToString[n],
+                    (li - 1 + (wi - 1) / n) / Length[lines]]]]]];
     If[FailureQ[data], data,
         Append[data, "Settings" -> <|"Method" -> OptionValue[SpeakText, opts, Method], "Voice" -> voiceOpt,
             "Temperature" -> OptionValue[SpeakText, opts, "Temperature"], "Normalize" -> OptionValue[SpeakText, opts, "Normalize"]|>]]
@@ -273,6 +298,92 @@ spkNumberSentences[data_] := Module[{s = 1, prevLine = None, ended = False},
         With[{out = Append[w, "Sentence" -> s]}, ended = whSentenceEndQ[w["Word"]]; If[ended, s++]; out]] /@ data["Words"])]
 ]
 
+(* === streaming =========================================================== *)
+
+(* The data of a streamed text before any of it is spoken: every word, its line and sentence, at Infinity;
+   the plan of the chunks of each line (the synthesizer's "Plan"), and where each written word is among the
+   spoken words of its line.  spkStreamStep speaks and places the chunks one at a time. *)
+spkStreamPlan[lines_List, opts_List] := Catch[Module[{m = speechMethod[opts], al, voiceOpt, plans, words = {}, sentence = 1, maps},
+    If[FailureQ[m], Throw[m, spkStreamPlan]];
+    If[! KeyExistsQ[m, "Plan"], Throw[WolframInstitute`THVMLink`Private`thvmFailure[SpeakText::nostream,
+        OptionValue[SpeakText, opts, Method], Keys[Select[$speechSynthesizers, KeyExistsQ[#, "Plan"] &]]], spkStreamPlan]];
+    al = spkAlignment[OptionValue[SpeakText, opts, "WordAlignment"]];
+    voiceOpt = OptionValue[SpeakText, opts, "Voice"];
+    plans = Table[
+        With[{chunks = m["Plan"][line[[2]], Sequence @@ spkSynthOptions[m, Replace[line[[1]], Automatic -> voiceOpt], opts]]},
+            If[FailureQ[chunks], Throw[chunks, spkStreamPlan], chunks]],
+        {line, lines}];
+    maps = MapThread[spkMatchMap[spkWords[#1[[2]]], Flatten[spkWords /@ #2]] &, {lines, plans}];
+    Do[
+        With[{written = spkWords[lines[[li, 2]]]},
+            Do[
+                AppendTo[words, <|"Word" -> written[[k]], "Start" -> Infinity, "End" -> Infinity, "Line" -> li, "Sentence" -> sentence|>];
+                If[whSentenceEndQ[written[[k]]] && k < Length[written], sentence++],
+                {k, Length[written]}];
+            sentence++],
+        {li, Length[lines]}];
+    <|"Audio" -> None, "Duration" -> 0., "SampleRate" -> m["SampleRate"], "Words" -> words,
+      "Lines" -> (<|"Voice" -> #[[1]], "Text" -> #[[2]], "Start" -> Infinity, "End" -> Infinity|> & /@ lines),
+      "Alignment" -> First[al], "Complete" -> False,
+      "Settings" -> <|"Method" -> OptionValue[SpeakText, opts, Method], "Voice" -> voiceOpt,
+          "Temperature" -> OptionValue[SpeakText, opts, "Temperature"], "Normalize" -> OptionValue[SpeakText, opts, "Normalize"]|>,
+      "Stream" -> <|"Plans" -> plans, "Maps" -> maps, "Spoken" -> Map[spkWords, plans, {2}],
+          "Spans" -> Map[ConstantArray[Missing[], Length[Flatten[spkWords /@ #]]] &, plans],
+          "Next" -> {1, 1}, "Pending" -> None, "Al" -> al,
+          "Pause" -> OptionValue[SpeakText, opts, "LinePause"], "Seed" -> OptionValue[SpeakText, opts, RandomSeeding]|>|>
+], spkStreamPlan]
+
+(* The written words of line li timed again from the spans its spoken words have so far. *)
+spkStreamWords[data_, li_] := Module[{st = data["Stream"], idx, times},
+    idx = Flatten @ Position[data["Words"][[All, "Line"]], li];
+    times = spkMapSpans[st["Maps"][[li]], st["Spans"][[li]]];
+    ReplacePart[data, MapThread[{"Words", #1} -> Join[data["Words"][[#1]], <|"Start" -> #2[[1]], "End" -> #2[[2]]|>] &, {idx, times}]]
+]
+
+(* The spans of chunk ci of line li set to spans (seconds from the start of the speech). *)
+spkStreamSetSpans[data_, li_, ci_, spans_] := Module[{st = data["Stream"], first},
+    first = Total[Length /@ st["Spoken"][[li, ;; ci - 1]]];
+    spkStreamWords[ReplacePart[data, {"Stream", "Spans", li} ->
+        ReplacePart[st["Spans"][[li]], Thread[Range[first + 1, first + Length[spans]] -> spans]]], li]
+]
+
+(* One step of a streamed text: the Whisper alignment of the chunk spoken last, else the speech of the next
+   chunk, its words placed at first by the estimate, else the data marked complete.  A chunk's samples go
+   after what is there (with the pause between lines), so the speech grows from its start. *)
+spkStreamStep[data_?FailureQ, _] := data
+spkStreamStep[data_, opts_List] := Module[{st = data["Stream"], rate = data["SampleRate"], li, ci, m, samples, start, all, d = data},
+    Which[
+        st["Pending"] =!= None,
+            {li, ci, start, samples} = st["Pending"];
+            d = spkStreamSetSpans[d, li, ci, spkAlignSpans[samples, rate, st["Spoken"][[li, ci]], st["Al"]] + start];
+            ReplacePart[d, {"Stream", "Pending"} -> None],
+        st["Next"] =!= None,
+            {li, ci} = st["Next"];
+            m = speechMethod[opts];
+            samples = spkSeeded[st["Seed"], m["Speak"][st["Plans"][[li, ci]],
+                Sequence @@ spkSynthOptions[m, Replace[d["Lines"][[li, "Voice"]], Automatic -> d["Settings"]["Voice"]], opts]], li, ci];
+            If[FailureQ[samples], Return[Join[d, <|"Complete" -> True, "Error" -> samples|>]]];
+            all = If[d["Audio"] === None, {}, First[AudioData[d["Audio"]]]];
+            start = Length[all] / N[rate];
+            all = Join[all, samples];
+            If[ci == 1, d = ReplacePart[d, {"Lines", li, "Start"} -> start]];
+            If[ci == Length[st["Plans"][[li]]],
+                d = ReplacePart[d, {"Lines", li, "End"} -> start + Length[samples] / N[rate]];
+                If[li < Length[st["Plans"]], all = Join[all, ConstantArray[0., Round[st["Pause"] rate]]]]];
+            d = Join[d, <|"Audio" -> Audio[all, SampleRate -> rate], "Duration" -> Length[all] / N[rate]|>];
+            d = ReplacePart[d, {"Stream", "Next"} -> Which[
+                ci < Length[st["Plans"][[li]]], {li, ci + 1},
+                li < Length[st["Plans"]], {li + 1, 1},
+                True, None]];
+            d = spkStreamSetSpans[d, li, ci, spkEstimate[samples, rate, st["Spoken"][[li, ci]]] + start];
+            If[First[st["Al"]] === "Whisper", ReplacePart[d, {"Stream", "Pending"} -> {li, ci, start, samples}], d],
+        True,
+            Append[d, "Complete" -> True]]
+]
+
+(* A streamed text spoken and placed to its end, as a player would have it: the data SpeakText gives for it. *)
+spkStreamAll[data_, opts_List] := NestWhile[spkStreamStep[#, opts] &, data, AssociationQ[#] && ! TrueQ[#["Complete"]] &]
+
 (* === the entry point =================================================== *)
 
 SpeakText[spec : (_String | _List), opts : OptionsPattern[]] := SpeakText[spec, "Player", opts]
@@ -294,6 +405,9 @@ SpeakText[spec : (_String | _List), prop_String, opts : OptionsPattern[]] := Mod
             WolframInstitute`THVMLink`Private`thvmFailure[SpeakText::prop, prop, $spkProperties],
         lines === {},
             WolframInstitute`THVMLink`Private`thvmFailure[SpeakText::empty],
+        prop === "Player" && TrueQ[OptionValue[SpeakText, Flatten[{opts}], "Streaming"]],
+            spkOutput[hubWithProgress[{OptionValue[SpeakText, Flatten[{opts}], ProgressReporting] =!= False, "SpeakText"},
+                spkStreamPlan[lines, Flatten[{opts}]]], prop, Flatten[{opts}]],
         True,
             spkOutput[spkSynthesize[lines, Flatten[{opts}]], prop, Flatten[{opts}]]]]
 

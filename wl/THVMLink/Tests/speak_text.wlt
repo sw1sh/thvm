@@ -1,7 +1,8 @@
 (* speak_text.wlt - SpeakText (NN/Examples/SpeakText) and the word alignment it uses
    (NN/Examples/Whisper/WhisperAlign.wl).  The lines of a text, the matching of written to spoken words, the
-   estimate of word times, the windows of chunks, the dynamic time warping, the median filter, and the
-   player in every Appearance, built from a synthetic recording, need no model.  With the base Whisper
+   estimate of word times, the windows of chunks, the dynamic time warping, the median filter, the player
+   in every Appearance, built from a synthetic recording, and a streamed text spoken by a synthesizer of
+   noise, need no model.  With the base Whisper
    model's files and its merges.txt in place (~/.cache/thvm/whisper-base): the tokenizer against the tokens
    Whisper decodes, and the alignment of a sentence Phonon speaks, when Phonon's files are in place too. *)
 
@@ -148,6 +149,13 @@ VerificationTest[
     TestID -> "speaktext/unknown-appearance-falls-back"
 ]
 
+(* The play button is in every look: it holds the clock (and a streamed text's producer). *)
+VerificationTest[
+    speakFn["spkLook"][Association[Options[SpeakText], Appearance -> {"Text", "Waveform"}]]["Elements"],
+    {"Text", "Transport", "Waveform"},
+    TestID -> "speaktext/every-look-has-the-play-button"
+]
+
 (* The player's look: its colors follow the notebook's light or dark mode, "Theme" or a background of its own
    puts it in one mode, the styles are given as colors or directives, the waveform has its colors. *)
 VerificationTest[
@@ -170,6 +178,63 @@ VerificationTest[
          d["SentenceFirst"], Length[d["Peaks"]] > 24, AllTrue[d["Peaks"], 0.05 <= # <= 1 &]}],
     {{0, 2, 1, 3}, {1}, True, True},
     TestID -> "speaktext/word-at-a-time-and-waveform-peaks"
+]
+
+(* === streaming ============================================================= *)
+
+(* A synthesizer that streams, without a model: its plan is one chunk a sentence, with money written out,
+   and a chunk is spoken as a burst of noise a word.  One that has no plan cannot stream. *)
+Options[speakFakeSynth] = {"Voice" -> Automatic, "Temperature" -> 0.3};
+WolframInstitute`THVMLink`Examples`Private`$speechSynthesizers["SpeakTextTest"] = <|"Synthesize" -> speakFakeSynth,
+    "SampleRate" -> 8000, "Voices" -> ({} &),
+    "Plan" -> (StringSplit[StringReplace[#, "$3.50" -> "3 dollars and 50 cents"], RegularExpression["(?<=[.?!])\\s+"]] &),
+    "Speak" -> (speakSamples[#, 8000] &)|>;
+WolframInstitute`THVMLink`Examples`Private`$speechSynthesizers["SpeakTextNoPlan"] = <|"Synthesize" -> speakFakeSynth,
+    "SampleRate" -> 8000, "Voices" -> ({} &)|>;
+$speakStreamOptions = {Method -> "SpeakTextTest", "WordAlignment" -> "Estimate", "LinePause" -> 0.5};
+$speakStreamLines = speakFn["spkLines"][{"Harper" -> "It costs $3.50 today. Then we go.", "Trevor" -> "Fine."}];
+
+(* Before any of it is spoken a streamed text has every word, line and sentence, at Infinity, and no audio. *)
+VerificationTest[
+    With[{d = speakFn["spkStreamPlan"][$speakStreamLines, $speakStreamOptions]},
+        {d["Audio"], d["Duration"], d["Complete"], d["Stream"]["Plans"], Union[d["Words"][[All, "Start"]]],
+         d["Words"][[All, "Sentence"]], d["Lines"][[All, "Start"]]}],
+    {None, 0., False, {{"It costs 3 dollars and 50 cents today.", "Then we go."}, {"Fine."}}, {Infinity},
+     {1, 1, 1, 1, 2, 2, 2, 3}, {Infinity, Infinity}},
+    TestID -> "speaktext/streamed-text-planned-before-it-is-spoken"
+]
+
+(* Each step speaks one chunk after what is there and places its words; the step after the last chunk marks
+   the text complete.  The words end in order, the lines apart by the pause, the audio as long as said. *)
+VerificationTest[
+    Module[{d = speakFn["spkStreamPlan"][$speakStreamLines, $speakStreamOptions], unplaced = {}},
+        Do[d = speakFn["spkStreamStep"][d, $speakStreamOptions]; AppendTo[unplaced, {Count[d["Words"][[All, "Start"]], Infinity], d["Complete"]}],
+            {4}];
+        {unplaced, OrderedQ[d["Words"][[All, "Start"]]], d["Lines"][[2, "Start"]] - d["Lines"][[1, "End"]],
+         Abs[QuantityMagnitude[UnitConvert[Duration[d["Audio"]], "Seconds"]] - d["Duration"]] < 1.*^-3,
+         d["Words"] === speakFn["spkStreamAll"][speakFn["spkStreamPlan"][$speakStreamLines, $speakStreamOptions], $speakStreamOptions]["Words"]}],
+    {{{4, False}, {1, False}, {0, False}, {0, True}}, True, 0.5, True, True},
+    SameTest -> (#1[[{1, 2, 4, 5}]] === #2[[{1, 2, 4, 5}]] && Abs[#1[[3]] - #2[[3]]] < 1.*^-9 &),
+    TestID -> "speaktext/streamed-text-spoken-chunk-by-chunk"
+]
+
+(* A written word whose spoken words are not spoken yet is at Infinity; the others take their spans. *)
+VerificationTest[
+    speakFn["spkMapSpans"][speakFn["spkMatchMap"][{"It", "costs", "$12.50"}, {"It", "costs", "12", "dollars", "and", "50", "cents"}],
+        {{0., .2}, {.2, .5}, Missing[], Missing[], Missing[], Missing[], Missing[]}],
+    {{0., .2}, {.2, .5}, {Infinity, Infinity}},
+    TestID -> "speaktext/unspoken-words-wait-at-infinity"
+]
+
+VerificationTest[
+    {Head[SpeakText["One. Two.", Method -> "SpeakTextTest", "Streaming" -> True, "WordAlignment" -> "Estimate", ProgressReporting -> False]],
+     SpeakText["One. Two.", Method -> "SpeakTextNoPlan", "Streaming" -> True, ProgressReporting -> False]["Tag"],
+     With[{d = speakFn["spkPrepare"][speakFn["spkStreamPlan"][$speakStreamLines, $speakStreamOptions],
+             speakFn["spkLook"][Association[Options[SpeakText]]]]},
+         {d["Peaks"], speakFn["spkWordAt"][d, 1.], d["SentenceFirst"]}]},
+    {Deploy, "nostream", {{}, 0, {1, 5, 8}}},
+    {SpeakText::nostream},
+    TestID -> "speaktext/streaming-player-and-a-method-that-cannot-stream"
 ]
 
 (* === with the models ===================================================== *)
@@ -198,6 +263,20 @@ If[$speakWhisperFiles,
                      Last[t]["End"] <= d["Duration"], Last[t]["End"] > d["Duration"] - 1.}]],
             {"Whisper", {"The", "physician", "read", "the", "schedule", "aloud."}, True, True, True, True},
             TestID -> "speaktext/phonon-speech-aligned-by-whisper"
+        ];
+
+        (* Two paragraphs Phonon streams: complete after the steps, every word placed by Whisper in order, and
+           for a seed the same audio as the text spoken whole. *)
+        VerificationTest[
+            With[{lines = {"It costs $3.50 today. Then we go home.", "Fine."}},
+                With[{d = speakFn["spkStreamAll"][speakFn["spkStreamPlan"][speakFn["spkLines"][lines], {RandomSeeding -> 3}], {RandomSeeding -> 3}],
+                      again = <|"Audio" -> SpeakText[lines, "Audio", RandomSeeding -> 3, ProgressReporting -> False]|>},
+                    {d["Complete"], d["Alignment"], d["Stream"]["Pending"], AllTrue[d["Words"][[All, "Start"]], NumericQ],
+                     OrderedQ[d["Words"][[All, "Start"]]], Last[d["Words"]]["End"] <= d["Duration"],
+                     d["Lines"][[2, "Start"]] - d["Lines"][[1, "End"]], AudioData[d["Audio"]] === AudioData[again["Audio"]]}]],
+            {True, "Whisper", None, True, True, True, 0.4, True},
+            SameTest -> (#1[[{1, 2, 3, 4, 5, 6, 8}]] === #2[[{1, 2, 3, 4, 5, 6, 8}]] && Abs[#1[[7]] - #2[[7]]] < 1.*^-6 &),
+            TestID -> "speaktext/phonon-streams-a-text"
         ];
 
         PhononUnload[]

@@ -14,10 +14,11 @@ described in [whisper.md](whisper.md)).
 
 1. The text becomes lines: its paragraphs, or the lines of a dialogue, each
    with its voice (`spkLines`).
-2. Each line is spoken by the synthesizer's chunked form (`"Chunks"` in the
-   registry of `SpeechSynthesize.wl`; `phSynthesizeChunks` for Phonon), which
-   gives each chunk the model reads with its samples. Where a chunk starts is
-   therefore exact.
+2. Each line is planned into the chunks the model reads (`"Plan"` in the
+   registry of `SpeechSynthesize.wl`; `phPlanChunks` for Phonon), and each
+   chunk is spoken on its own (`"Speak"`; `phSpeakChunk`), with the seed
+   `{seed, line, chunk}` when `RandomSeeding` gives one (`spkSeeded`). Where a
+   chunk starts is therefore exact, and a streamed text is the same speech.
 3. The chunks of a line are gathered into windows of at most 28 seconds
    (`spkWindows`), and the words of each window are placed by Whisper
    (`whAlignWords`). Whisper gives a pause to the word before it, so each span
@@ -37,6 +38,41 @@ punctuation (`spkEstimate`). A recording given with its transcript
 (`SpeakText[audio, text]`) has no chunks: it is aligned 30 seconds at a time,
 each window given more words than it holds so that the surplus gathers at its
 end, and the words that end in its first 25 seconds are kept (`spkAlignLong`).
+
+## Streaming
+
+With `"Streaming" -> True` the player shows before any speech is made and
+the speech grows while it plays.
+
+1. `spkStreamPlan` asks the synthesizer for the chunks of every line without
+   speaking them (`"Plan"` in the registry; `phPlanChunks` for Phonon) and
+   maps each written word to the spoken words of its line (`spkMatchMap`, the
+   same matching as above, kept as indices). Every word starts at
+   `Infinity`; the data has no audio and is marked incomplete.
+2. `spkStreamStep` does one step: it speaks the next chunk (`"Speak"`;
+   `phSpeakChunk`), appends its samples (and the pause after a line), places
+   its words by the estimate, and leaves the chunk pending; the next step
+   aligns the pending chunk with Whisper and places its words again. A
+   written word whose spoken words are not all placed stays at `Infinity`
+   (`spkMapSpans`). After the last chunk, the data is complete. The chunks
+   are seeded as above, so a streamed text and the same text spoken whole
+   have the same audio; their word times can differ, since Whisper places a
+   streamed text one chunk at a time.
+3. The player runs the steps in an asynchronous `Dynamic` that tracks the
+   data (`spkProduce`): each step changes the data, which brings the next. An
+   asynchronous `Dynamic` is evaluated in the kernel's main queue, where the
+   clock's synchronous ticks still interrupt it, so the highlight keeps moving
+   while a chunk is spoken; it runs only while the player is on screen and
+   the kernel is free.
+4. The stream plays the audio there was when it was made (`send` is how far
+   it goes). When more has come and the position is within 0.15 seconds of
+   the stream's end, `spkTick` makes a new stream of all of it at the
+   position; when the position reaches the end of what is spoken, the player
+   waits, playing, and starts again when the next chunk comes.
+
+Unplaced words show faint in the text and have no marks on the waveform; the
+header says the speech is still being made. `spkStreamAll` runs the steps to the end,
+which the tests use.
 
 ## The player
 
@@ -60,6 +96,9 @@ evaluates it.
   again at the position it had.
 - The stream is not saved with the notebook (`UnsavedVariables`) and is
   removed when the player is (`Deinitialization`).
+- The text is drawn whole at each change of the spoken word: the kernel takes
+  about 0.04 seconds for 300 words, 0.2 seconds for 3000 and 0.8 seconds for
+  10000, so the player suits texts of up to a few thousand words.
 
 Its colors are pairs the front end picks between by the notebook's light or
 dark mode (`LightDarkSwitched`), so the player follows a notebook that changes
@@ -77,9 +116,11 @@ does not evaluate `Dynamic`.
 [speak_text.wlt](../../wl/THVMLink/Tests/speak_text.wlt): the lines, the
 matching of written to spoken words, the estimate, the windows, the dynamic
 time warping, the median filter, the duration limits, the data of a
-recording and of a dialogue, the player in every Appearance, and, with the
-models' files, the tokenizer against Whisper's ids and a sentence Phonon
-speaks placed by Whisper.
+recording and of a dialogue, the player in every Appearance, a streamed
+text step by step with a synthesizer of noise (its plan, its words placed as
+the chunks come, the same words as `spkStreamAll`), and, with the models'
+files, the tokenizer against Whisper's ids, a sentence Phonon speaks placed by
+Whisper, and a text Phonon streams.
 
 On an Apple M3 Max (CPU backend, warm): a paragraph of 17.9 s of speech is
 spoken and aligned in 4.1 s, a three-line dialogue of 8.6 s in 2.8 s. The

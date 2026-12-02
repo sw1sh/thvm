@@ -30,7 +30,7 @@ $spkAppearances = <|
 (* The preset and the elements of an Appearance value. *)
 spkAppearance[Automatic] := {"Basic", $spkAppearances["Basic"]}
 spkAppearance[name_String /; KeyExistsQ[$spkAppearances, name]] := {name, $spkAppearances[name]}
-spkAppearance[elems : {___String} /; SubsetQ[$spkElements, elems]] := {"Custom", elems}
+spkAppearance[elems : {___String} /; SubsetQ[$spkElements, elems]] := {"Custom", Union[elems, {"Transport"}]}
 spkAppearance[other_] := (Message[WolframInstitute`THVMLink`Examples`SpeakText::appearance, other, Keys[$spkAppearances], $spkElements]; spkAppearance[Automatic])
 
 spkDarkQ[c_] := ColorQ[c] && First[ColorConvert[c, "Grayscale"]] < 0.5
@@ -104,10 +104,10 @@ spkLook[o_Association] := Module[{preset, elems, pal, theme, w, fs, base, played
 (* SpeakText's data with what the player draws from it: the words' starts, the waveform's peaks, the
    sentences, each word's estimated height in the text (for following it), the speakers. *)
 spkPrepare[data_, L_Association] := Module[{samples, n, bins, peaks, words = data["Words"], starts, of, voices, lineVoices},
-    samples = Mean[N @ AudioData[data["Audio"]]];
+    samples = If[data["Audio"] === None, {}, Mean[N @ AudioData[data["Audio"]]]];
     n = Max[24, Floor[L["Width"] / If[MemberQ[{"Area", "Line"}, L["WaveStyle"]], 2, 4]]];
-    bins = Max /@ Partition[Abs[samples], Ceiling[Length[samples] / n], Ceiling[Length[samples] / n], 1, {}];
-    peaks = If[Max[bins] > 0, Clip[(bins / Max[bins])^0.65, {0.05, 1.}], ConstantArray[0.05, Length[bins]]];
+    bins = If[samples === {}, {}, Max /@ Partition[Abs[samples], Ceiling[Length[samples] / n], Ceiling[Length[samples] / n], 1, {}]];
+    peaks = Which[bins === {}, {}, Max[bins] > 0, Clip[(bins / Max[bins])^0.65, {0.05, 1.}], True, ConstantArray[0.05, Length[bins]]];
     starts = If[words === {}, {}, N[words[[All, "Start"]]]];
     (* Sentences numbered 1, 2, ... in order, whatever numbers the data gives them. *)
     of = If[words === {}, {}, With[{ids = words[[All, "Sentence"]]},
@@ -150,9 +150,10 @@ spkClock[t_] := With[{s = Max[0, Floor[t]]}, ToString[Quotient[s, 60]] <> ":" <>
 
 (* === playback ============================================================= *)
 
-(* The player's variables, held, as every function that changes them takes them. *)
-$spkStatePattern = Hold[dat_, stream_, sspeed_, playing_, pos_, cur_, speed_, volume_, loop_, follow_, scroll_, hover_,
-    busy_, note_, svoice_, stemp_, snorm_, sseed_];
+(* The player's variables, held, as every function that changes them takes them.  send is how far the
+   stream's audio goes (a streamed text grows past it). *)
+$spkStatePattern = Hold[dat_, stream_, sspeed_, send_, playing_, pos_, cur_, speed_, volume_, loop_, follow_, scroll_,
+    hover_, busy_, note_, svoice_, stemp_, snorm_, sseed_];
 
 spkStreamQ[s_] := Head[s] === AudioStream && StringQ[Quiet[s["Status"]]]
 
@@ -160,23 +161,31 @@ spkRelease[s_] := If[spkStreamQ[s], Quiet[AudioStop[s]; RemoveAudioStream[s]]]
 
 spkStretch[a_, s_] := If[s == 1, a, AudioTimeStretch[a, 1. / s]]
 
+(* Whether all of the speech is there: a streamed text is not until its last chunk is spoken and placed. *)
+spkCompleteQ[dat_] := TrueQ[Lookup[dat, "Complete", True]]
+
 With[{H = $spkStatePattern},
 
+    (* Play from the position.  A stream holds the speech there is when it is made; one made before more
+       arrived, or at another speed, is made again.  With nothing yet to play at the position (a streamed
+       text not spoken that far), the player stops the stream and waits: spkTick plays when it comes. *)
     spkPlay[h : H, o_] := (
-        If[pos >= dat["Duration"] - 0.02, pos = 0.];
-        If[! spkStreamQ[stream] || sspeed =!= speed,
-            spkRelease[stream];
-            stream = AudioStream[spkStretch[dat["Audio"], speed], SoundVolume -> volume, Looping -> loop,
-                AudioOutputDevice -> o[AudioOutputDevice]];
-            sspeed = speed];
-        stream["Position"] = Quantity[pos / speed, "Seconds"];
-        AudioPlay[stream];
-        playing = True);
+        If[spkCompleteQ[dat] && pos >= dat["Duration"] - 0.02, pos = 0.];
+        playing = True;
+        If[dat["Audio"] =!= None && pos < dat["Duration"] - 0.02,
+            If[! spkStreamQ[stream] || sspeed =!= speed || send < dat["Duration"] - 10.^-6,
+                spkRelease[stream];
+                stream = AudioStream[spkStretch[dat["Audio"], speed], SoundVolume -> volume,
+                    Looping -> (loop && spkCompleteQ[dat]), AudioOutputDevice -> o[AudioOutputDevice]];
+                sspeed = speed; send = dat["Duration"]];
+            stream["Position"] = Quantity[pos / speed, "Seconds"];
+            AudioPlay[stream],
+            If[spkStreamQ[stream] && stream["Status"] === "Playing", AudioStop[stream]]]);
 
     spkPause[h : H, o_] := (
-        If[spkStreamQ[stream],
+        If[spkStreamQ[stream] && stream["Status"] === "Playing",
             AudioPause[stream];
-            pos = Min[dat["Duration"], speed QuantityMagnitude[stream["Position"]]]];
+            pos = Min[send, speed QuantityMagnitude[stream["Position"]]]];
         playing = False);
 
     spkToggle[h : H, o_] := If[playing, spkPause[h, o], spkPlay[h, o]];
@@ -194,8 +203,7 @@ With[{H = $spkStatePattern},
     spkSeek[t_?NumericQ, h : H, o_] := (
         pos = Clip[N[t], {0., dat["Duration"]}];
         spkFollow[h, o];
-        If[spkStreamQ[stream] && MemberQ[{"Playing", "Paused"}, stream["Status"]],
-            stream["Position"] = Quantity[pos / speed, "Seconds"]]);
+        If[playing, spkPlay[h, o]]);
     spkSeek[_, h : H, o_] := Null;
 
     spkSkip[d_, h : H, o_] := spkSeek[pos + d, h, o];
@@ -219,25 +227,45 @@ With[{H = $spkStatePattern},
 
     spkSetLoop[l_, h : H, o_] := (loop = l; If[spkStreamQ[stream], Quiet[stream["Looping"] = l]]);
 
-    (* What the player does 25 times a second while it plays. *)
+    (* What the player does 25 times a second while it plays.  A streamed text that has grown past the
+       stream goes on in a new stream just before the old one ends; one the stream has caught up with waits
+       at its end until more is spoken. *)
     spkTick[h : H, o_] := Module[{st = If[spkStreamQ[stream], stream["Status"], "Gone"]},
-        If[st === "Playing",
-            pos = Min[dat["Duration"], speed QuantityMagnitude[stream["Position"]]],
-            playing = False;
-            If[st =!= "Paused", pos = 0.]];
+        Which[
+            st === "Playing",
+                pos = Min[send, speed QuantityMagnitude[stream["Position"]]];
+                If[send < dat["Duration"] - 10.^-6 && send - pos < 0.15 speed, spkPlay[h, o]],
+            st === "Paused",
+                playing = False,
+            ! spkCompleteQ[dat],
+                If[spkStreamQ[stream], pos = Max[pos, send]];
+                If[dat["Duration"] > pos + 0.05, spkPlay[h, o]],
+            TrueQ[loop],
+                pos = 0.; spkPlay[h, o],
+            True,
+                playing = False; pos = 0.];
         spkFollow[h, o]];
 
-    (* The speech made again with the settings of the panel. *)
-    spkRegenerate[h : H, o_] := Module[{new, lines, settings = Lookup[dat, "Settings", <||>]},
+    (* One step of a streamed text (spkStreamStep).  The player runs it in an asynchronous Dynamic that
+       tracks dat, so each step that changes dat brings the next, in the kernel's main queue, where the
+       clock's synchronous ticks still interrupt it; the steps stop with the text. *)
+    spkProduce[h : H, o_] := If[! spkCompleteQ[dat],
+        dat = spkPrepare[spkStreamStep[dat, o["SpeechOptions"]], o["Look"]];
+        If[KeyExistsQ[dat, "Error"], note = Replace[dat["Error"]["Message"], Except[_String] -> "The speech stopped."]]];
+
+    (* The speech made again with the settings of the panel, streamed when the player streams. *)
+    spkRegenerate[h : H, o_] := Module[{new, lines, opts},
         busy = True; note = "Speaking\[Ellipsis]";
-        spkStop[h, o]; spkRelease[stream]; stream = None;
+        spkStop[h, o]; spkRelease[stream]; stream = None; send = 0.;
         lines = {#Voice, #Text} & /@ dat["Lines"];
-        new = spkSynthesize[lines, Join[{"Voice" -> svoice, "Temperature" -> stemp, "Normalize" -> snorm,
-            RandomSeeding -> Replace[sseed, Except[_Integer] -> Automatic], ProgressReporting -> False}, o["SynthOptions"]]];
+        opts = Join[{"Voice" -> svoice, "Temperature" -> stemp, "Normalize" -> snorm,
+            RandomSeeding -> Replace[sseed, Except[_Integer] -> Automatic], ProgressReporting -> False}, o["SpeechOptions"]];
+        new = If[TrueQ[o["Streaming"]], spkStreamPlan[lines, opts], spkSynthesize[lines, opts]];
         If[FailureQ[new],
             note = Replace[new["Message"], Except[_String] -> "The speech could not be made."],
             dat = spkPrepare[new, o["Look"]]; note = ""];
-        pos = 0.; cur = 0; busy = False];
+        pos = 0.; cur = 0; busy = False;
+        If[TrueQ[o["Streaming"]] && ! FailureQ[new], spkPlay[h, o]]];
 ]
 
 (* === drawing ============================================================== *)
@@ -276,6 +304,7 @@ spkWordBox[word_String, {bg_, dirs_}] := Framed[Style[word, Sequence @@ dirs], F
 
 (* The style of word i when word c is the spoken one. *)
 spkWordStyle[i_, c_, dat_, L_] := Which[
+    dat["Starts"][[i]] === Infinity, {None, Append[L["Unspoken"][[2]], FontOpacity -> 0.45]},
     i == c, L["Highlight"],
     c > 0 && dat["SentenceOf"][[i]] == dat["SentenceOf"][[c]] && L["Sentence"] =!= {None, {}},
         {L["Sentence"][[1]], Join[L["Sentence"][[2]], If[i < c, L["Spoken"][[2]], L["Unspoken"][[2]]]]},
@@ -327,15 +356,15 @@ With[{H = $spkStatePattern},
 
     (* The waveform: its bars in the unplayed color, those before the position in the played one, the span
        of the spoken word shaded, the playhead, and where the pointer is with its time and word. *)
-    spkWaveform[h : H, o_] := With[{L = o["Look"], d = dat["Duration"], p = dat["Peaks"], style = o["Look"]["WaveStyle"]},
-        With[{n = Length[p], xs = (Range[Length[p]] - 0.5) d / Length[p], bw = Max[1.2, 0.55 L["Width"] / Length[p]],
+    spkWaveform[h : H, o_] := With[{L = o["Look"], d = Max[dat["Duration"], 0.1], p = dat["Peaks"], style = o["Look"]["WaveStyle"]},
+        With[{n = Length[p], xs = (Range[Length[p]] - 0.5) d / Max[1, Length[p]], bw = Max[1.2, 0.55 L["Width"] / Max[1, Length[p]]],
               tb = If[style === "Columns", {-1 + 2 p, ConstantArray[-1., Length[p]]}, {p, -p}]},
             EventHandler[
                 Graphics[{
                     CapForm["Round"], AbsoluteThickness[If[MemberQ[{"Bars", "Columns"}, style], bw, 1.5]],
-                    If[TrueQ[L["Markers"]] && dat["Starts"] =!= {},
-                        {L["Muted"], Opacity[0.45], AbsoluteThickness[1], Line[{{#, -1.22}, {#, -1.1}} & /@ dat["Starts"]]}, {}],
-                    L["Unplayed"], spkShapes[style, xs, tb[[1]], tb[[2]]],
+                    If[TrueQ[L["Markers"]] && Select[dat["Starts"], # < Infinity &] =!= {},
+                        {L["Muted"], Opacity[0.45], AbsoluteThickness[1], Line[{{#, -1.22}, {#, -1.1}} & /@ Select[dat["Starts"], # < Infinity &]]}, {}],
+                    L["Unplayed"], If[p === {}, {}, spkShapes[style, xs, tb[[1]], tb[[2]]]],
                     Dynamic[With[{k = Total[UnitStep[pos - xs]]},
                         If[k > 0, {L["Played"], spkShapes[style, Take[xs, k], Take[tb[[1]], k], Take[tb[[2]], k]]}, {}]]],
                     Dynamic[If[cur > 0,
@@ -360,7 +389,7 @@ With[{H = $spkStatePattern},
     ];
 
     (* A thin bar of the time played, with a knob, to seek in. *)
-    spkProgressBar[h : H, o_] := With[{L = o["Look"], d = dat["Duration"]},
+    spkProgressBar[h : H, o_] := With[{L = o["Look"], d = Max[dat["Duration"], 0.1]},
         EventHandler[
             Graphics[{CapForm["Round"], AbsoluteThickness[5], L["Track"], Line[{{0, 0}, {d, 0}}],
                 Dynamic[{L["Accent"], Line[{{0, 0}, {Max[pos, 10.^-6], 0}}], AbsolutePointSize[11], Point[{pos, 0}]}]},
@@ -374,19 +403,25 @@ With[{H = $spkStatePattern},
         Pane[Grid[{{
             Row[{spkIcon["Speaker", L["Accent"], 14], Spacer[6],
                 Style[Replace[L["Title"], Automatic | None -> spkVoiceLabel[voices, dat]], FontSize -> 13, Bold, FontColor -> L["Foreground"]]}],
-            Item[Style[spkClock[dat["Duration"]] <> If[dat["Alignment"] === "Estimate", "  \[CenterDot]  estimated word times", ""],
+            Item[Style[spkClock[dat["Duration"]] <> If[spkCompleteQ[dat], "", "  \[CenterDot]  speaking\[Ellipsis]"] <>
+                If[dat["Alignment"] === "Estimate", "  \[CenterDot]  estimated word times", ""],
                 FontSize -> 11, FontColor -> L["Muted"]], Alignment -> Right]}},
             ItemSize -> {{Fit, Automatic}}, Alignment -> {Left, Center}, Spacings -> 0], ImageSize -> {L["Width"], Automatic}]
     ];
 
-    (* The play and pause button, with the clock that moves the player while it plays: the clock runs only
-       while the button is on screen, so every look shows the button. *)
+    (* The play and pause button, with the clock that moves the player while it plays and, for a streamed
+       text, the producer of its speech: both run only while the button is on screen, so every look shows
+       the button.  The producer's first value is hidden in a pane of one point. *)
     spkPlayButton[h : H, o_, size_] := With[{a = o["Look"]["Accent"]},
         Row[{
             Tooltip[Button[Dynamic[If[playing, spkIcon["Pause", a, size], spkIcon["Play", a, size]]],
                 spkToggle[h, o], Appearance -> None], "Play or pause", TooltipDelay -> 0.4],
             Dynamic[If[playing, Refresh[spkTick[h, o]; Spacer[0], UpdateInterval -> 0.04, TrackedSymbols :> {}], Spacer[0]],
-                TrackedSymbols :> {playing}]}]];
+                TrackedSymbols :> {playing}],
+            If[TrueQ[o["Streaming"]],
+                Pane[Dynamic[spkProduce[h, o]; Spacer[0], SynchronousUpdating -> False, TrackedSymbols :> {dat}],
+                    ImageSize -> {1, 1}, ImageSizeAction -> "Clip"],
+                Nothing]}]];
 
     (* The controls of one row: transport on the left, the rest on the right. *)
     spkControls[h : H, o_] := With[{L = o["Look"], e = o["Look"]["Elements"], m = o["Look"]["Muted"], a = o["Look"]["Accent"],
@@ -466,7 +501,8 @@ spkPlayerOptions[data_, opts_List] := Module[{o, L, d0},
     d0 = spkPrepare[data, L];
     {Join[o, <|"Look" -> L,
         "TextHeightValue" -> Replace[o["TextHeight"], Automatic :> If[Last[Append[d0["WordY"], 0.]] > 260, 260, Automatic]],
-        "SynthOptions" -> FilterRules[opts, {Method, "ModelDirectory", "LinePause", "WordAlignment"}]|>], d0}
+        "SpeechOptions" -> FilterRules[opts, {Method, "Voice", "Temperature", "Normalize", RandomSeeding, "ModelDirectory",
+            "LinePause", "WordAlignment"}]|>], d0}
 ]
 
 (* The player's face for the held state h: the elements of its look in a frame. *)
@@ -493,17 +529,18 @@ With[{H = $spkStatePattern},
 (* SpeakText's player for its data and the options opts. *)
 spkPlayer[data_, opts_List] := Module[{o, d0},
     {o, d0} = spkPlayerOptions[data, opts];
-    With[{H = Hold[dat, stream, sspeed, playing, pos, cur, speed, volume, loop, follow, scroll, hover, busy, note, svoice,
-            stemp, snorm, sseed], d0 = d0, o = o, set = Lookup[data, "Settings", <||>]},
+    With[{H = Hold[dat, stream, sspeed, send, playing, pos, cur, speed, volume, loop, follow, scroll, hover, busy, note,
+            svoice, stemp, snorm, sseed], d0 = d0, o = o, set = Lookup[data, "Settings", <||>],
+            autoplay = TrueQ[Replace[o["AutoPlay"], Automatic :> (TrueQ[o["Streaming"]] && ! spkCompleteQ[d0])]]},
         Deploy @ DynamicModule[
-            {dat = d0, stream = None, sspeed = None, playing = False, pos = 0., cur = 0, speed = N[o["Speed"]],
+            {dat = d0, stream = None, sspeed = None, send = 0., playing = False, pos = 0., cur = 0, speed = N[o["Speed"]],
              volume = N[o[SoundVolume]], loop = TrueQ[o[Looping]], follow = TrueQ[o["FollowText"]], scroll = {0, 0},
              hover = None, busy = False, note = "", svoice = Lookup[set, "Voice", Automatic],
              stemp = Lookup[set, "Temperature", 0.3], snorm = Lookup[set, "Normalize", True], sseed = Automatic},
             spkLayout[H, o, set],
-            Initialization :> If[TrueQ[o["AutoPlay"]], spkPlay[H, o]],
+            Initialization :> If[autoplay, spkPlay[H, o]],
             Deinitialization :> spkRelease[stream],
-            UnsavedVariables :> {stream, sspeed, playing, hover, busy}
+            UnsavedVariables :> {stream, sspeed, send, playing, hover, busy}
         ]
     ]
 ]

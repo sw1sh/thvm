@@ -19,13 +19,14 @@ TVoiceStyleData::prop = "`1` is not a property of a voice; use one of `2`.";
 
 Begin["`Private`"];
 
-(* Method -> the synthesizer symbol, the sample rate of what it gives, its voices, and its chunked form:
-   the {chunk, samples} pairs a text is spoken in (SpeakText reads where each chunk begins).  The symbols
-   are context-qualified so the registry binds the public symbol whatever order Examples.wl loads the
-   model files in. *)
+(* Method -> the synthesizer symbol, the sample rate of what it gives, its voices, and the two steps
+   SpeakText speaks a text in, so it knows where each chunk begins: the chunks of a text ("Plan") and the
+   samples of one chunk ("Speak"), which its streaming player interleaves with playback.  The symbols are
+   context-qualified so the registry binds the public symbol whatever order Examples.wl loads the model
+   files in. *)
 $speechSynthesizers = <|
     "Phonon" -> <|"Synthesize" -> WolframInstitute`THVMLink`Examples`PhononSynthesize, "SampleRate" -> 24000,
-        "Voices" -> phVoiceStyles, "Chunks" -> phSynthesizeChunks|>
+        "Voices" -> phVoiceStyles, "Plan" -> phPlanChunks, "Speak" -> phSpeakChunk|>
 |>;
 
 (* The registry entry of the Method among opts, or a Failure for an unknown one. *)

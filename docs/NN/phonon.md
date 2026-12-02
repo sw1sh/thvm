@@ -134,9 +134,11 @@ A chunk is spoken on its own: prefill, then frames until the end-of-speech
 logit fires (plus 1 frame, or 3 for a chunk of up to 4 words), within
 `ceil((tokens / 3 + 2) * 12.5)` frames.
 
-`phSynthesizeChunks` gives the chunks with the samples of each, which
-`PhononSynthesize` joins; `SpeakText` keeps them apart to know where each
-chunk begins ([speak_text.md](speak_text.md)).
+`PhononSynthesize` is two steps: `phPlanChunks` gives the chunks of a text
+without speaking them, and `phSpeakChunk` the samples of one chunk, after
+which the device buffers it left are reclaimed once they pass 64 MB.
+`SpeakText` takes the steps apart to know where each chunk begins and to play
+a text while it is spoken ([speak_text.md](speak_text.md)).
 
 ## Checks
 
