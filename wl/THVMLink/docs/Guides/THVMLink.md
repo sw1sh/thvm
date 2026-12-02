@@ -123,6 +123,7 @@ THVMLink computes with `thvm`, a runtime that evaluates programs by rewriting an
 - `FluxGenerate` an image generated from a text prompt by a text-to-image model
 - `PhononSynthesize` speech synthesized from English text by a text-to-speech model
 - `TSpeak` text spoken through the system's audio player
+- `SpeakText` a player that reads a text aloud and highlights each word as it is spoken
 - `TVoiceStyleData` the voices a text-to-speech model can speak in
 - `WhisperRecognize` the text of speech, recognized by a speech-to-text model
 

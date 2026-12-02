@@ -134,6 +134,10 @@ A chunk is spoken on its own: prefill, then frames until the end-of-speech
 logit fires (plus 1 frame, or 3 for a chunk of up to 4 words), within
 `ceil((tokens / 3 + 2) * 12.5)` frames.
 
+`phSynthesizeChunks` gives the chunks with the samples of each, which
+`PhononSynthesize` joins; `SpeakText` keeps them apart to know where each
+chunk begins ([speak_text.md](speak_text.md)).
+
 ## Checks
 
 [tools/phonon/ref_phonon.py](../../tools/phonon/ref_phonon.py) is a NumPy

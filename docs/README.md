@@ -50,6 +50,9 @@ ahead-of-time compiler for `TDef` bodies, C and Metal targets).
   fixed-shape captured steps and how it is checked.
 - [NN/whisper.md](NN/whisper.md): the Whisper speech-to-text port, its
   captured steps, the audio reading and how it is checked.
+- [NN/speak_text.md](NN/speak_text.md): SpeakText, the read-along player:
+  the speech by chunks, the word times from Whisper's alignment, and the
+  player's state.
 - [NN/thvm_vs_tinygrad.md](NN/thvm_vs_tinygrad.md): pipeline comparison, knob
   reference and coverage gaps against tinygrad.
 - [NN/env_knobs.md](NN/env_knobs.md): every `THVM_*` environment variable.

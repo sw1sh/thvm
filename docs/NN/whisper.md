@@ -139,6 +139,35 @@ start-of-transcript token (OpenAI's `detect_language`; tinygrad's example
 assumes English). A language is given by its code (`"de"`) or its English name
 (`"German"`).
 
+## Word alignment
+
+`WhisperAlign.wl` places the words of a known transcript in audio, as OpenAI
+whisper's word timestamps do (`timing.py`: `find_alignment`, `median_filter`,
+`dtw_cpu`, and the duration limits of `add_word_timestamps`). `SpeakText`
+uses it ([speak_text.md](speak_text.md)).
+
+- The transcript is tokenized by the model's byte-level BPE: GPT-2's
+  pre-tokenizer, then the merges of `merges.txt`, fetched with the model's
+  revision on the first alignment (`whTokenize`, over the BPE of the
+  DeepSeek tokenizer). Its tokens are the ones the decoder writes for the same
+  text.
+- The encoder reads the audio as for recognition. A fifth captured step,
+  `whAlignStep`, feeds the decoder one known token and gives back the
+  cross-attention queries of every layer; the host multiplies those of the
+  model's alignment heads (the `alignment_heads` of its
+  `generation_config.json`) by the cross keys, read once per window.
+- The scores' softmax over the audio's frames, standardized per frame across
+  the tokens, median-filtered over 7 frames and averaged over the heads, is a
+  token-by-frame matrix. Dynamic time warping through it gives each token the
+  frame where its row starts, at 50 frames a second.
+- A word starts where the row of the token before its first starts (the step
+  fed that token predicts it). Words longer than twice the median duration
+  are held to that where they meet a pause.
+
+`whDecoderLayer` gives its cross-attention queries with its output, which the
+recognition step ignores. Aligning 12.6 s of speech with the base model takes
+1.5 s warm.
+
 ## Audio
 
 Whisper wants mono samples at 16 kHz. `speechSamples` gets them from:

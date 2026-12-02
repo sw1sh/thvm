@@ -157,7 +157,8 @@ whEncoderLayer[x_, L_, h_Integer] := Module[{A = L["Self"], y, q, k, v, x2},
 
 (* A decoder layer over the one new position x {1, d}: its keys and values replace row `oh` of the
    layer's self cache {context, heads, 64} (`keep` is 1 - oh), it attends the rows the mask leaves and
-   then the encoder's states through the layer's cross keys and values. *)
+   then the encoder's states through the layer's cross keys and values.  Gives the layer's output and
+   its cross-attention queries {1, heads, 64}, which word alignment reads (WhisperAlign.wl). *)
 whDecoderLayer[x_, L_, h_Integer, {selfK_, selfV_}, {crossK_, crossV_}, oh_, keep_, mask_] := Module[
     {A = L["Self"], X = L["Cross"], y, q, x2, x3},
     y = TRealize @ TLayerNormAffine[x, L["ln1w"], L["ln1b"]];
@@ -168,7 +169,7 @@ whDecoderLayer[x_, L_, h_Integer, {selfK_, selfV_}, {crossK_, crossV_}, oh_, kee
     y = TRealize @ TLayerNormAffine[x2, L["lncw"], L["lncb"]];
     q = TRealize @ whHeads[whProject[X, "q", y], h];
     x3 = TRealize[x2 + whProject[X, "o", THeadAttention[q, crossK, crossV, 0.125, None]]];
-    TRealize[x3 + whFeedForward[x3, L]]
+    {TRealize[x3 + whFeedForward[x3, L]], q}
 ]
 
 (* === session ========================================================= *)
@@ -232,16 +233,29 @@ whEncode[S_, seg_] := S["CrossStep"][
    {1, vocabulary} of the next token, the last hidden row times the token table. *)
 whDecodeStep[S_, embedding_, oh_, keep_, mask_] := Module[{M = S["M"], h = S["M"]["Heads"], x = embedding},
     MapThread[
-        Function[{L, self, cross}, x = whDecoderLayer[x, L, h, self, cross, oh, keep, mask]],
+        Function[{L, self, cross}, x = First @ whDecoderLayer[x, L, h, self, cross, oh, keep, mask]],
         {M["DecoderLayers"], S["Self"], S["Cross"]}];
     x = TRealize @ TLayerNormAffine[x, M["DecoderNormW"], M["DecoderNormB"]];
     whLinear[x, M["Tokens"]]
+]
+
+(* The alignment step: the decoder fed a known token, as whDecodeStep, giving instead the cross-attention
+   queries of every layer in one row {1, layers heads 64}; the host multiplies them by the cross keys
+   (whAlignWeights). *)
+whAlignStep[S_, embedding_, oh_, keep_, mask_] := Module[{M = S["M"], h = S["M"]["Heads"], x = embedding, qs},
+    qs = MapThread[
+        Function[{L, self, cross}, With[{out = whDecoderLayer[x, L, h, self, cross, oh, keep, mask]},
+            x = First[out];
+            ArrayReshape[Last[out], {1, 64 h}]]],
+        {M["DecoderLayers"], S["Self"], S["Cross"]}];
+    TRealize @ Join[Sequence @@ qs, 2]
 ]
 
 whStemJit[M_] := TJit[whStemStep[M, ##] &]
 whLayerJit[h_Integer] := TJit[whEncoderLayer[#1, whLayerOf[{##2}], h] &]
 whCrossJit[c_] := TJit[whCrossStep[c, ##] &]
 whDecodeJit[c_] := TJit[whDecodeStep[c, ##] &]
+whAlignJit[c_] := TJit[whAlignStep[c, ##] &]
 
 (* Host-built step inputs by position, kept so that a session reuses their tensors. *)
 $whInputs = <||>;
@@ -256,10 +270,11 @@ whDecodeInputs[n_Integer, pos_Integer] := whInput[{n, pos}, With[{unit = N @ Uni
 
 whSession[M_] := Module[{h = M["Heads"], n = M["Context"], layers = Length[M["DecoderLayers"]], core},
     core = <|"M" -> M, "Self" -> Table[whZeros[{n, h, 64}], layers, 2], "Cross" -> Table[whZeros[{1500, h, 64}], layers, 2]|>;
-    Join[core, <|"Stem" -> whStemJit[M], "Layer" -> whLayerJit[h], "CrossStep" -> whCrossJit[core], "Decode" -> whDecodeJit[core]|>]
+    Join[core, <|"Stem" -> whStemJit[M], "Layer" -> whLayerJit[h], "CrossStep" -> whCrossJit[core], "Decode" -> whDecodeJit[core],
+        "Align" -> whAlignJit[core]|>]
 ]
 
-whSessionClose[S_] := Scan[TJitDrop, Lookup[S, {"Stem", "Layer", "CrossStep", "Decode"}]]
+whSessionClose[S_] := Scan[TJitDrop, Lookup[S, {"Stem", "Layer", "CrossStep", "Decode", "Align"}]]
 
 (* The decoder's input for a token (0-based id) at position pos: its row of the token table, read from
    the model file, plus the row of the position. *)

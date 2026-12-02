@@ -160,17 +160,33 @@ Options[PhononSynthesize] = {"Voice" -> Automatic, "Temperature" -> 0.3, "Normal
 
 PhononSynthesize[text_String, opts : OptionsPattern[]] := PhononSynthesize[text, "Audio", opts]
 
-PhononSynthesize[text_String, spec : "Audio" | "Samples", opts : OptionsPattern[]] := Module[{loaded, rows, chunks, tok},
-    loaded = phLoad[phModelDirectory[OptionValue["ModelDirectory"]], OptionValue[ProgressReporting] =!= False];
+PhononSynthesize[text_String, spec : "Audio" | "Samples", opts : OptionsPattern[]] := With[{chunks = phSynthesizeChunks[text, opts]},
+    If[FailureQ[chunks], chunks,
+        With[{samples = Join @@ chunks[[All, 2]]},
+            If[spec === "Samples", samples, Audio[samples, SampleRate -> 24000]]]]]
+
+(* The chunks text is spoken in, each with its samples: {chunk, samples} pairs in order, the chunk as the
+   model reads it (normalised and split, PhononText.wl).  Their samples joined are what PhononSynthesize
+   gives; SpeakText keeps them apart to know where each chunk begins.  report[i, n] is called before
+   chunk i of n. *)
+Options[phSynthesizeChunks] = Options[PhononSynthesize];
+
+phSynthesizeChunks[text_String, opts : OptionsPattern[]] := phSynthesizeChunks[text, Null &, opts]
+
+phSynthesizeChunks[text_String, report_, opts : OptionsPattern[]] := Module[{loaded, rows, chunks, tok, out},
+    loaded = phLoad[phModelDirectory[OptionValue[PhononSynthesize, {opts}, "ModelDirectory"]],
+        OptionValue[PhononSynthesize, {opts}, ProgressReporting] =!= False];
     If[FailureQ[loaded], Return[loaded]];
-    rows = phVoiceRows[OptionValue["Voice"]];
+    rows = phVoiceRows[OptionValue[PhononSynthesize, {opts}, "Voice"]];
     If[FailureQ[rows], Return[rows]];
     tok = $phLoaded["Tokenizer"];
-    chunks = Join @@ (phFit[tok, #] & /@ phChunks[tok, If[TrueQ[OptionValue["Normalize"]], phNormalize[text], text]]);
+    chunks = Join @@ (phFit[tok, #] & /@ phChunks[tok,
+        If[TrueQ[OptionValue[PhononSynthesize, {opts}, "Normalize"]], phNormalize[text], text]]);
     If[chunks === {}, Return[WolframInstitute`THVMLink`Private`thvmFailure[PhononSynthesize::empty]]];
-    With[{samples = Join @@ (phSpeak[rows, #, OptionValue["Temperature"]] & /@ chunks)},
-        phReclaim[64 * 2^20];
-        If[spec === "Samples", samples, Audio[samples, SampleRate -> 24000]]]
+    out = MapIndexed[(report[First[#2], Length[chunks]];
+        {#1, phSpeak[rows, #1, OptionValue[PhononSynthesize, {opts}, "Temperature"]]}) &, chunks];
+    phReclaim[64 * 2^20];
+    out
 ]
 
 End[];
