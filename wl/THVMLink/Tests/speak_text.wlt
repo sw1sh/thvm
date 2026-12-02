@@ -148,15 +148,17 @@ VerificationTest[
     TestID -> "speaktext/unknown-appearance-falls-back"
 ]
 
-(* The player's look: the theme, the styles given as colors or directives, the waveform's colors. *)
+(* The player's look: its colors follow the notebook's light or dark mode, "Theme" or a background of its own
+   puts it in one mode, the styles are given as colors or directives, the waveform has its colors. *)
 VerificationTest[
     With[{dark = speakFn["spkLook"][Association[Options[SpeakText], "Theme" -> "Dark"]],
           custom = speakFn["spkLook"][Association[Options[SpeakText], Appearance -> "Reader", "HighlightStyle" -> Yellow,
               "SpokenStyle" -> Red, "WaveformColors" -> {Blue, Gray}, BaseStyle -> {FontSize -> 30, FontFamily -> "Georgia"}]]},
-        {dark["Dark"], dark["Background"], custom["Preset"], custom["Highlight"], custom["Spoken"], custom["Unspoken"],
-         Lookup[custom, {"Played", "Unplayed"}], custom["FontSize"], custom["FontFamily"]}],
-    {True, GrayLevel[0.13], "Reader", {Yellow, {}}, {None, {FontColor -> Red}}, {None, {FontColor -> GrayLevel[0.47]}},
-     {Blue, Gray}, 30, "Georgia"},
+        {dark["LightDark"], dark["Background"], custom["LightDark"], custom["Preset"], custom["Highlight"], custom["Spoken"],
+         custom["Unspoken"], Lookup[custom, {"Played", "Unplayed"}], custom["FontSize"], custom["FontFamily"],
+         speakFn["spkLook"][Association[Options[SpeakText], Background -> Black]]["LightDark"]}],
+    {"Dark", LightDarkSwitched[GrayLevel[1], GrayLevel[0.13]], Automatic, "Reader", {Yellow, {}}, {None, {FontColor -> Red}},
+     {None, {FontColor -> LightDarkSwitched[GrayLevel[0.47], GrayLevel[0.62]]}}, {Blue, Gray}, 30, "Georgia", "Dark"},
     TestID -> "speaktext/look-from-the-options"
 ]
 

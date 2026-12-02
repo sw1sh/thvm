@@ -61,6 +61,13 @@ evaluates it.
 - The stream is not saved with the notebook (`UnsavedVariables`) and is
   removed when the player is (`Deinitialization`).
 
+Its colors are pairs the front end picks between by the notebook's light or
+dark mode (`LightDarkSwitched`), so the player follows a notebook that changes
+mode. `"Theme"`, or a background of its own, puts the player in one mode with
+`Style[..., LightDark -> mode]`, which native controls (checkboxes, sliders,
+buttons) follow too. A color computed from another (a lighter highlight, a
+darker icon under the pointer) is computed for each mode first.
+
 `spkLayout` draws the player for any held state. The tests and the pictures
 of the player use it with a state set by hand, since a script's `Rasterize`
 does not evaluate `Dynamic`.

@@ -44,41 +44,56 @@ spkStyleSpec[c_?ColorQ, _, "Font"] := {None, {FontColor -> c}}
 spkStyleSpec[spec_List, _, _] := {Lookup[Cases[spec, _Rule], Background, None], DeleteCases[spec, Background -> _]}
 spkStyleSpec[spec_, _, _] := {None, {spec}}
 
-(* Everything the look of the player depends on, from the options o. *)
-spkLook[o_Association] := Module[{preset, elems, dark, bg, accent, fg, muted, track, w, fs, base, played, unplayed},
+(* The colors of the light (False) or the dark (True) look. *)
+spkPalette[dark_, o_] := With[{accent = Replace[o["AccentColor"], Automatic -> If[dark, RGBColor[0.42, 0.62, 1.], RGBColor[0.15, 0.4, 0.9]]]},
+    <|"Background" -> Replace[o[Background], Automatic -> If[dark, GrayLevel[0.13], White]], "Accent" -> accent,
+      "Foreground" -> If[dark, GrayLevel[0.94], GrayLevel[0.1]], "Muted" -> If[dark, GrayLevel[0.62], GrayLevel[0.47]],
+      "Track" -> If[dark, GrayLevel[0.33], GrayLevel[0.84]], "Frame" -> If[dark, GrayLevel[0.27], GrayLevel[0.87]],
+      "Mark" -> If[dark, Darker[accent, 0.45], Lighter[accent, 0.72]]|>]
+
+(* Two values as one the front end picks by the light or dark mode of the notebook (LightDarkSwitched). *)
+spkSwitch[a_, a_] := a
+spkSwitch[a_, b_] := LightDarkSwitched[a, b]
+
+(* A color a little further from the background, for an icon under the pointer. *)
+spkShade[LightDarkSwitched[a_, b_]] := LightDarkSwitched[Darker[a, 0.3], Lighter[b, 0.3]]
+spkShade[c_] := Darker[c, 0.3]
+
+(* Everything the look of the player depends on, from the options o.  Its colors follow the notebook's light
+   or dark mode; "Theme" (or a background of its own) puts the player in one mode, native controls too. *)
+spkLook[o_Association] := Module[{preset, elems, pal, theme, w, fs, base, played, unplayed},
     {preset, elems} = spkAppearance[o[Appearance]];
-    dark = Switch[o["Theme"], "Dark", True, "Light", False, _, spkDarkQ[o[Background]]];
-    bg = Replace[o[Background], Automatic -> If[dark, GrayLevel[0.13], White]];
-    accent = Replace[o["AccentColor"], Automatic -> If[dark, RGBColor[0.42, 0.62, 1.], RGBColor[0.15, 0.4, 0.9]]];
-    fg = If[dark, GrayLevel[0.94], GrayLevel[0.1]];
-    muted = If[dark, GrayLevel[0.62], GrayLevel[0.47]];
-    track = If[dark, GrayLevel[0.33], GrayLevel[0.84]];
+    theme = Switch[o["Theme"],
+        "Light" | "Dark", o["Theme"],
+        _, If[ColorQ[o[Background]], If[spkDarkQ[o[Background]], "Dark", "Light"], Automatic]];
+    pal = Merge[{spkPalette[False, o], spkPalette[True, o]}, spkSwitch @@ # &];
     w = Replace[o[ImageSize], {
         Automatic -> Switch[preset, "Minimal", 440, "Full" | "Reader", 620, "Subtitles", 560, _, 540],
         {x_?NumericQ, _} :> x, x_?NumericQ :> x, _ -> 540}];
     base = Flatten[{o[BaseStyle]}];
     fs = Lookup[Cases[base, _Rule], FontSize, Switch[preset, "Reader", 21, "Subtitles", 25, "Minimal", 14, _, 15]];
     {played, unplayed} = Replace[o["WaveformColors"], {
-        Automatic -> {accent, track},
+        Automatic -> {pal["Accent"], pal["Track"]},
         {p_, u_} :> {p, u},
-        c_?ColorQ :> {c, track}}];
-    <|"Preset" -> preset, "Elements" -> elems, "Dark" -> dark, "Background" -> bg, "Accent" -> accent,
-      "Foreground" -> fg, "Muted" -> muted, "Track" -> track, "Width" -> w, "FontSize" -> fs,
+        c_ :> {c, pal["Track"]}}];
+    <|"Preset" -> preset, "Elements" -> elems, "LightDark" -> theme, "Background" -> pal["Background"], "Accent" -> pal["Accent"],
+      "Foreground" -> pal["Foreground"], "Muted" -> pal["Muted"], "Track" -> pal["Track"], "Width" -> w, "FontSize" -> fs,
       "BaseStyle" -> DeleteCases[base, (FontSize | FontFamily) -> _],
       "FontFamily" -> Lookup[Cases[base, _Rule], FontFamily, "Source Sans Pro"],
       "Highlight" -> spkStyleSpec[o["HighlightStyle"],
-          If[preset === "Subtitles", {None, {FontColor -> accent, Bold}}, {If[dark, Darker[accent, 0.4], Lighter[accent, 0.72]], {FontColor -> fg}}],
+          If[preset === "Subtitles", {None, {FontColor -> pal["Accent"], Bold}}, {pal["Mark"], {FontColor -> pal["Foreground"]}}],
           "Background"],
       "Sentence" -> spkStyleSpec[o["SentenceStyle"], {None, {}}, "Background"],
       "Spoken" -> spkStyleSpec[o["SpokenStyle"], {None, {}}, "Font"],
-      "Unspoken" -> spkStyleSpec[o["UnspokenStyle"], If[MemberQ[{"Reader", "Subtitles"}, preset], {None, {FontColor -> muted}}, {None, {}}], "Font"],
+      "Unspoken" -> spkStyleSpec[o["UnspokenStyle"],
+          If[MemberQ[{"Reader", "Subtitles"}, preset], {None, {FontColor -> pal["Muted"]}}, {None, {}}], "Font"],
       "WaveStyle" -> Replace[o["WaveformStyle"], Except["Bars" | "Columns" | "Area" | "Line"] -> "Bars"],
       "Played" -> played, "Unplayed" -> unplayed,
       "WaveHeight" -> Replace[o["WaveformHeight"], Except[_?NumericQ] -> Switch[preset, "Full", 60, "Player", 72, _, 44]],
       "Markers" -> Replace[o["WordMarkers"], Automatic -> MemberQ[{"Full", "Player"}, preset]],
       "Click" -> TrueQ[o["ClickToSeek"]],
       "TextHeight" -> o["TextHeight"],
-      "Frame" -> Replace[o[FrameStyle], Automatic -> If[dark, GrayLevel[0.25], GrayLevel[0.87]]],
+      "Frame" -> Replace[o[FrameStyle], Automatic -> pal["Frame"]],
       "Radius" -> Replace[o[RoundingRadius], Automatic -> 12],
       "Margins" -> Replace[o[FrameMargins], Automatic -> If[preset === "Minimal", {{10, 12}, {8, 8}}, 16]],
       "SpeakerColors" -> o["SpeakerColors"], "Title" -> o["Title"]|>
@@ -250,7 +265,7 @@ spkGlyph["Speaker", c_] := {c, Disk[{0, 0.42}, 0.36], Disk[{0, -0.75}, {0.66, 0.
 (* A button of an icon, darker under the pointer, with a tip.  Held: the action stays unevaluated. *)
 SetAttributes[spkButton, HoldAll];
 spkButton[icon_, c_, size_, action_, tip_] := With[{i = icon, col = c, s = size, t = tip},
-    Tooltip[Button[Mouseover[spkIcon[i, col, s], spkIcon[i, Darker[col, 0.3], s]], action, Appearance -> None],
+    Tooltip[Button[Mouseover[spkIcon[i, col, s], spkIcon[i, spkShade[col], s]], action, Appearance -> None],
         t, TooltipDelay -> 0.4]]
 
 spkLabel[L_, s_] := Style[s, FontSize -> 11, FontColor -> L["Muted"]]
@@ -413,13 +428,19 @@ With[{H = $spkStatePattern},
     spkSettings[h : H, o_] := With[{L = o["Look"]},
         OpenerView[{spkLabel[L, "Voice and synthesis"],
             Grid[{
-                {spkLabel[L, "Voice"], PopupMenu[Dynamic[svoice],
-                    Prepend[(#Name -> #Name) & /@ Quiet[WolframInstitute`THVMLink`Examples`TVoiceStyleData[]], Automatic -> "Default"],
-                    BaseStyle -> {FontSize -> 11}, ImageSize -> {170, 20}]},
+                {spkLabel[L, "Voice"], ActionMenu[
+                    Framed[Dynamic[Style[Replace[svoice, Automatic -> "Default"], FontSize -> 11, FontColor -> L["Foreground"]]],
+                        FrameStyle -> L["Frame"], RoundingRadius -> 5, FrameMargins -> {{6, 6}, {1, 1}}, Background -> L["Background"],
+                        ImageSize -> {170, Automatic}],
+                    Prepend[(With[{n = #Name}, n :> (svoice = n)] &) /@ Quiet[WolframInstitute`THVMLink`Examples`TVoiceStyleData[]],
+                        "Default" :> (svoice = Automatic)],
+                    Appearance -> None]},
                 {spkLabel[L, "Temperature"], Row[{Slider[Dynamic[stemp], {0, 1, 0.05}, ImageSize -> {140, 16}], Spacer[6],
                     Dynamic[spkLabel[L, ToString[NumberForm[stemp, {3, 2}]]]]}]},
                 {spkLabel[L, "Normalize"], Checkbox[Dynamic[snorm]]},
-                {spkLabel[L, "Seed"], InputField[Dynamic[sseed], Expression, FieldSize -> 6, BaseStyle -> {FontSize -> 11}]},
+                {spkLabel[L, "Seed"], Framed[InputField[Dynamic[sseed], Expression, FieldSize -> 6, Appearance -> "Frameless",
+                    BaseStyle -> {FontSize -> 11, FontColor -> L["Foreground"]}], FrameStyle -> L["Frame"], RoundingRadius -> 5,
+                    FrameMargins -> {{4, 4}, {1, 1}}, Background -> L["Background"]]},
                 {"", Row[{Button[Style["Speak again", FontSize -> 11], spkRegenerate[h, o], Method -> "Queued",
                     Enabled -> Dynamic[! busy], ImageSize -> Automatic], Spacer[8], Dynamic[spkLabel[L, note]]}]}},
                 Alignment -> {Left, Center}, Spacings -> {1.2, 0.6}]}, False]
@@ -451,7 +472,7 @@ spkPlayerOptions[data_, opts_List] := Module[{o, L, d0},
 (* The player's face for the held state h: the elements of its look in a frame. *)
 With[{H = $spkStatePattern},
     spkLayout[h : H, o_, set_] := With[{L = o["Look"], e = o["Look"]["Elements"]},
-        Framed[
+        If[L["LightDark"] === Automatic, Identity, Style[#, LightDark -> L["LightDark"]] &] @ Framed[
             If[L["Preset"] === "Minimal",
                 Grid[{{spkPlayButton[h, o, 26], spkTextPane[h, o]}}, Alignment -> {Left, Top}, Spacings -> {1, 0}],
                 Column[Flatten[{

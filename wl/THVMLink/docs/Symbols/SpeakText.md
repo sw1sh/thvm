@@ -71,7 +71,7 @@ RelatedGuides: [THVMLink]
 | [Appearance]() | [Automatic]() | `"Minimal"`, `"Basic"`, `"Full"`, `"Player"`, `"Reader"`, `"Subtitles"` or a list of elements |
 | [ImageSize]() | [Automatic]() | the width |
 | [BaseStyle]() | `{}` | the style of the text, such as [FontSize]() and [FontFamily]() |
-| `"Theme"` | [Automatic]() | `"Light"` or `"Dark"`; [Automatic]() follows the [Background]() |
+| `"Theme"` | [Automatic]() | `"Light"` or `"Dark"`; [Automatic]() follows the notebook's light or dark mode, or the [Background]() when one is given |
 | [Background]() | [Automatic]() | the background of the player |
 | `"AccentColor"` | [Automatic]() | the color of the buttons, the highlight and the played part |
 | `"HighlightStyle"` | [Automatic]() | the style of the spoken word; a color is its background |
@@ -208,7 +208,7 @@ SpeakText["Choose what the player shows.", Appearance -> {"Text", "ProgressBar",
 
 ### Styles
 
-A dark player:
+The player follows the notebook's light or dark mode. Keep it dark in either:
 
 ```wl
 #| eval: false
