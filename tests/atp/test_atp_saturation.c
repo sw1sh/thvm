@@ -8,7 +8,8 @@
 // with itself claims a model of it), multi_goal_ueq.p (the engine's
 // conjunction of goals saturates on an unsatisfiable problem) and the
 // rebound_*.p theorems (a clausifier that merges two binders of one name
-// saturates).
+// saturates) and fof_off_mixed.p under --fof=0 (the unit-equality reader
+// skips its fof record).
 //
 // It links the whole FindProof translation unit; FINDPROOF_LIB renames
 // its main.
@@ -113,6 +114,9 @@ static const RunCase k_runs[] = {
   // A knob off the claim's configuration, lossy or not.
   {"horn_sat.p",       "--max-cp-queue=100000", NULL,         "Satisfiable"},
   {"multi_goal_ueq.p", NULL,            NULL,                 "Satisfiable"},
+  // The unit-equality reader alone skips the fof record.
+  {"fof_off_mixed.p",  NULL,            "Unsatisfiable",      NULL},
+  {"fof_off_mixed.p",  "--fof=0",       NULL,                 "Satisfiable"},
 };
 
 static void data_path(const char *file, char *path, size_t cap) {

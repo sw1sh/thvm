@@ -78,7 +78,7 @@ extern char **environ;
 static int cli_env_claim_safe(void) {
   static const char *ok[] = {
     "THVM_ATP_WALDMEISTER", "THVM_ATP_UNFAILING", "THVM_ATP_HORN",
-    "THVM_ATP_FOF", "THVM_ATP_FOF_SAT", "THVM_ATP_FOF_SAT_WALL",
+    "THVM_ATP_FOF_SAT", "THVM_ATP_FOF_SAT_WALL",
     "THVM_ATP_FOF_SINE", "THVM_ATP_FOF_SLICE", "THVM_ATP_CANON_INPUT",
     "THVM_ATP_CURRY", "THVM_ATP_SINE", "THVM_ATP_SCHED_MAX_PAR",
     "THVM_ATP_RSS_ABORT_MB", "THVM_ATP_HISTORY_EXPORT", NULL };
@@ -144,6 +144,9 @@ static int cli_strategy_complete(void) {
   // would make a saturation certify nothing.  Conservative: GaveUp,
   // never Satisfiable, until the mechanism has corpus history.
   const char *pgj = getenv("THVM_ATP_POP_GJ");
+  // THVM_ATP_FOF=0 reads any input with the unit-equality reader, which
+  // skips fof() records and misreads a clause of several literals.
+  const char *fof = getenv("THVM_ATP_FOF");
   // Without unfailing CP formation (use_unfailing_cp, armed by the WM
   // preset; THVM_ATP_UNFAILING overrides either way) an unorientable
   // equation contributes NO ordered overlaps, so a QUEUE_EMPTY that
@@ -181,7 +184,8 @@ static int cli_strategy_complete(void) {
       && (mw == NULL || *mw == '0') && (am == NULL || *am == '0')
       && (mts == NULL || *mts == '0')
       && (rr == NULL || *rr == '0') && (en == NULL || *en == '0')
-      && (sj == NULL || *sj == '0') && (pgj == NULL || *pgj == '0');
+      && (sj == NULL || *sj == '0') && (pgj == NULL || *pgj == '0')
+      && (fof == NULL || *fof != '0');
 }
 
 // --- term printing (names from the parsed .pr) ---------------------
