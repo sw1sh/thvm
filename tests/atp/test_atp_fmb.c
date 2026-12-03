@@ -3,8 +3,9 @@
 // Models of size 2 and 3 (one with equality and a function) are claimed
 // with a FiniteModel block; a theorem is never claimed; a model the check
 // rejects (the test hook g_fmb_corrupt negates the found predicate tables) is not
-// printed; unit-equality input reaches the builder through its forked
-// child; THVM_ATP_FMB=0 switches the builder off.
+// printed; arithmetic input (TFA) is never claimed; unit-equality input
+// reaches the builder through its forked child; THVM_ATP_FMB=0 switches
+// the builder off.
 //
 // It links the whole FindProof translation unit; FINDPROOF_LIB renames
 // its main.
@@ -124,6 +125,14 @@ int main(void) {
   check(strcmp(st, "Satisfiable") != 0 && !has("FiniteModel"), "corrupt",
         "a model the check rejects is not claimed");
   printf("  size2.p, the found predicate tables negated: %s\n", st);
+
+  // Arithmetic: the translation has a one-element model, the integers none.
+  run("tests/atp/data/tfa/no_model_claim.p", NULL, 0, st, sizeof st);
+  check(strcmp(st, "CounterSatisfiable") != 0 && !has("FiniteModel"), "tfa", "no model of arithmetic input");
+  printf("  tfa/no_model_claim.p: %s\n", st);
+  run("tests/atp/data/tfa/no_model_claim.p", "THVM_ATP_FMB_SLICE=2", 0, st, sizeof st);
+  check(strcmp(st, "GaveUp") == 0 && !has("FiniteModel"), "tfa", "the builder alone gives up on arithmetic input");
+  printf("  tfa/no_model_claim.p, the builder alone: %s\n", st);
 
   snprintf(path, sizeof path, "%sueq_sat.p", d);
   run(path, NULL, 0, st, sizeof st);

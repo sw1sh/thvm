@@ -1633,6 +1633,9 @@ static const char *fmb_refusal(const char *text, u8 **skind, u32 **sarity) {
   if (why == NULL && g_oe_role_bad) {
     why = "role outside the axiom/conjecture family";
   }
+  if (why == NULL && g_cli_tfa) {
+    why = "arithmetic input (its sorts are infinite in every model)";
+  }
   if (why == NULL && g_fmb_typed) {
     why = "typed input";
   }
@@ -2165,7 +2168,14 @@ static int fmb_phase_here(void) {
 // The fmb slice gives the builder the whole wall and gives up after it;
 // otherwise the capped phase runs where fmb_phase_here says.
 static void fof_fmb_phase(FolClause **cls, int ncl, const char *text) {
-  if (!fmb_mode() || g_fof_split_child || g_fmb_typed) {
+  if (!fmb_mode() || g_fof_split_child) {
+    return;
+  }
+  if (g_fmb_typed || g_cli_tfa) {
+    if (fmb_slice_mode()) {
+      g_tp_giveup_hook = NULL;
+      tp_giveup("finite model builder: typed or arithmetic input");
+    }
     return;
   }
   if (fmb_slice_mode()) {
@@ -2183,7 +2193,7 @@ static void fof_fmb_phase(FolClause **cls, int ncl, const char *text) {
 // its byte-identical tp_parse route stay untouched.  A claim in the child
 // is the run's answer.
 static void fmb_ueq_phase(const char *pre) {
-  if (!fmb_mode() || !fmb_phase_here() || cli_fe_late()) {
+  if (!fmb_mode() || !fmb_phase_here() || g_fmb_typed || g_cli_tfa || cli_fe_late()) {
     return;
   }
   fflush(stdout);
