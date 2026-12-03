@@ -492,7 +492,12 @@ fn void fol_clause_dedup(FolClause *c) {
 //   * either literal is not a positive equality,
 //   * the equalities don't unify on the chosen side,
 //   * literal-cap overflow.
-fn FolClause *fol_eq_factor(const FolClause *c, u32 i, u32 j) {
+//
+// Equality is symmetric, so the calculus factors on either side of
+// either literal: `fi` / `fj` pick the side of literal i / j that plays
+// s1 / s2 (fol_eq_factor takes both literals as stored).
+fn FolClause *fol_eq_factor_sides(const FolClause *c, u32 i, u8 fi,
+                                  u32 j, u8 fj) {
   if (c == NULL || i == j) return NULL;
   if (i >= c->n_lits || j >= c->n_lits) return NULL;
   const FolLit *li = &c->lits[i];
@@ -500,10 +505,10 @@ fn FolClause *fol_eq_factor(const FolClause *c, u32 i, u32 j) {
   if (li->sign != 0u || lj->sign != 0u) return NULL;
   if (!fol_atom_is_eq(li->atom) || !fol_atom_is_eq(lj->atom)) return NULL;
 
-  Term s1 = term_ctr_at(li->atom, 0u);
-  Term t1 = term_ctr_at(li->atom, 1u);
-  Term s2 = term_ctr_at(lj->atom, 0u);
-  Term t2 = term_ctr_at(lj->atom, 1u);
+  Term s1 = term_ctr_at(li->atom, fi ? 1u : 0u);
+  Term t1 = term_ctr_at(li->atom, fi ? 0u : 1u);
+  Term s2 = term_ctr_at(lj->atom, fj ? 1u : 0u);
+  Term t2 = term_ctr_at(lj->atom, fj ? 0u : 1u);
 
   RewriteSubst subst = {{0}};
   if (!thvm_unify(s1, s2, &subst)) return NULL;
@@ -536,6 +541,10 @@ fn FolClause *fol_eq_factor(const FolClause *c, u32 i, u32 j) {
   r->lits[idx].atom = term_new_ctr(FOL_LAB_EQ, kids, 2u);
   r->lits[idx].sign = 1u;
   return r;
+}
+
+fn FolClause *fol_eq_factor(const FolClause *c, u32 i, u32 j) {
+  return fol_eq_factor_sides(c, i, 0u, j, 0u);
 }
 
 // === reflexivity resolution =========================================

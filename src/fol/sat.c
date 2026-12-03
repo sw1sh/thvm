@@ -1593,20 +1593,115 @@ static KboCmp cnf_lit_cmp(const CnfState *s, const FolLit *a, const FolLit *b) {
   return cnf_mset_cmp(s, ma, na, mb, nb);
 }
 
+// The superposition literal ordering (Bachmair and Ganzinger): a
+// literal is the multiset of its sides, s = t as {s, t} and s != t as
+// {s, s, t, t}; a predicate atom A reads as A = TOP, TOP below every
+// term.  Literals compare by the multiset extension of the term
+// ordering with common elements cancelled syntactically, which is
+// stable under substitution.  Comparing whole atoms as terms instead
+// (eq(s,t) against p(u) by KBO) is not this ordering, and the
+// completeness of the calculus is proved for this one only.
+static u32 cnf_lit_mset(const FolLit *l, Term *m) {
+  Term a = l->atom;
+  u8 eq = fol_atom_is_eq(a);
+  m[0] = eq ? term_ctr_at(a, 0u) : a;
+  m[1] = eq ? term_ctr_at(a, 1u) : 0;   // 0 is TOP
+  if (l->sign == 0u) {
+    return 2u;
+  }
+  m[2] = m[0];
+  m[3] = m[1];
+  return 4u;
+}
+
+static u8 cnf_mset_gt(const CnfState *s, const Term *mx, u32 nx,
+                      const Term *my, u32 ny) {
+  u8 cx[4] = {0}, cy[4] = {0};
+  for (u32 j = 0; j < ny; j++) {
+    for (u32 i = 0; i < nx; i++) {
+      if (cx[i]) {
+        continue;
+      }
+      u8 same = (mx[i] == 0 || my[j] == 0) ? (mx[i] == my[j])
+                                           : kbo_eq(mx[i], my[j]);
+      if (same) {
+        cx[i] = cy[j] = 1u;
+        break;
+      }
+    }
+  }
+  u8 left = 0u;
+  for (u32 i = 0; i < nx; i++) {
+    left |= (u8)!cx[i];
+  }
+  if (!left) {
+    return 0u;
+  }
+  for (u32 j = 0; j < ny; j++) {
+    if (cy[j]) {
+      continue;
+    }
+    u8 dom = 0u;
+    for (u32 i = 0; i < nx && !dom; i++) {
+      if (cx[i] || mx[i] == 0) {
+        continue;
+      }
+      dom = (my[j] == 0) || cnf_compare(s, mx[i], my[j]) == KBO_GT;
+    }
+    if (!dom) {
+      return 0u;
+    }
+  }
+  return 1u;
+}
+
+static u8 cnf_lit_gt(const CnfState *s, const FolLit *x, const FolLit *y) {
+  Term mx[4], my[4];
+  u32 nx = cnf_lit_mset(x, mx);
+  u32 ny = cnf_lit_mset(y, my);
+  return cnf_mset_gt(s, mx, nx, my, ny);
+}
+
+// Demodulation as a redundancy (Bachmair and Ganzinger): rewriting C
+// with l = r at lσ deletes C, which is redundant only when the instance
+// lσ = rσ is smaller than C.  That holds at a strict subterm, in a
+// negative literal and in a predicate's arguments (the side or atom
+// above lσ is greater than both lσ and rσ), but not always at the top
+// of a side of a positive equation lσ = t: there {lσ, rσ} < {lσ, t}
+// needs t > rσ, or another literal of C greater than lσ = rσ.
+static u8 cnf_demod_top_ok(const CnfState *s, const FolClause *c, u32 li,
+                           Term other, Term lsig, Term rsig) {
+  if (!cnf_has_ordering(s) || cnf_compare(s, other, rsig) == KBO_GT) {
+    return 1u;
+  }
+  Term me[2] = { lsig, rsig };
+  for (u32 j = 0; j < c->n_lits; j++) {
+    if (j == li) {
+      continue;
+    }
+    Term mj[4];
+    u32 nj = cnf_lit_mset(&c->lits[j], mj);
+    if (cnf_mset_gt(s, mj, nj, me, 2u)) {
+      return 1u;
+    }
+  }
+  return 0u;
+}
+
 // Ordered-inference gate: literal i of `c` is maximal iff no other
-// literal is strictly greater under the attached ordering (atoms by
-// default, cnf_lit_cmp under sup_on; incomparable counts as not-greater
-// -- the sound over-approximation; ordering stability under
-// substitution makes the pre-unification check a safe restriction).
-// Without an ordering every literal is maximal, i.e. inference stays
-// unrestricted.
+// literal is strictly greater in the literal ordering (cnf_lit_gt by
+// default, cnf_lit_cmp under sup_on; incomparable counts as
+// not-greater -- the sound over-approximation; ordering stability
+// under substitution makes the pre-unification check a safe
+// restriction).  Without an ordering every literal is maximal, i.e.
+// inference stays unrestricted.
 static u8 cnf_lit_maximal(const CnfState *s, const FolClause *c, u32 i) {
   if (!cnf_has_ordering(s)) return 1u;
   for (u32 j = 0; j < c->n_lits; j++) {
     if (j == i) continue;
-    KboCmp r = s->sup_on ? cnf_lit_cmp(s, &c->lits[j], &c->lits[i])
-                         : cnf_compare(s, c->lits[j].atom, c->lits[i].atom);
-    if (r == KBO_GT) return 0u;
+    u8 gt = s->sup_on ? (cnf_lit_cmp(s, &c->lits[j], &c->lits[i]) == KBO_GT)
+                      : cnf_lit_gt(s, &c->lits[j], &c->lits[i]);
+    if (gt) return 0u;
   }
   return 1u;
 }
@@ -1710,6 +1805,47 @@ static Term cnf_rewrite_atom(const CnfState *s, Term atom, Term lhs, Term rhs) {
   return r;
 }
 
+// One literal of `c` through cnf_rewrite_once, with the top of each
+// side of a positive equation held to cnf_demod_top_ok.
+static Term cnf_rewrite_lit(const CnfState *s, const FolClause *c, u32 li,
+                            Term lhs, Term rhs) {
+  Term a = c->lits[li].atom;
+  if (c->lits[li].sign != 0u || !fol_atom_is_eq(a)) {
+    return cnf_rewrite_atom(s, a, lhs, rhs);
+  }
+  Term side[2] = { term_ctr_at(a, 0u), term_ctr_at(a, 1u) };
+  Term out[2];
+  for (u32 k = 0; k < 2u; k++) {
+    Term hit = cnf_rewrite_try_at(s, side[k], lhs, rhs);
+    if (hit != side[k] &&
+        cnf_demod_top_ok(s, c, li, side[1u - k], side[k], hit)) {
+      out[k] = hit;
+      continue;
+    }
+    out[k] = side[k];
+    if (term_tag(side[k]) != TAG_CTR || term_ctr_n(side[k]) == 0u) {
+      continue;
+    }
+    u32 n = term_ctr_n(side[k]);
+    Term stk[REWRITE_MAX_ARITY];
+    Term *kids = term_kids_buf(stk, n);
+    u8 changed = 0u;
+    for (u32 i = 0; i < n; i++) {
+      Term orig = term_ctr_at(side[k], i);
+      kids[i] = cnf_rewrite_once(s, orig, lhs, rhs);
+      changed |= (u8)(kids[i] != orig);
+    }
+    if (changed) {
+      out[k] = term_new_ctr(term_ext(side[k]), kids, n);
+    }
+    term_kids_release(kids, stk);
+  }
+  if (out[0] == side[0] && out[1] == side[1]) {
+    return a;
+  }
+  return term_new_ctr(term_ext(a), out, 2u);
+}
+
 // Apply an ALREADY-RENAMED lhs/rhs pair to every literal of target,
 // gated by the state's ordering when set.  Returns a fresh clause if
 // anything changed; NULL otherwise.  Caller owns the result.
@@ -1731,7 +1867,7 @@ static FolClause *cnf_demodulate_pre(const CnfState *s, Term lhs, Term rhs,
   u8 any_change = 0u;
   for (u32 i = 0; i < n; i++) {
     Term raw = target->lits[i].atom;
-    Term re  = cnf_rewrite_atom(s, raw, lhs, rhs);
+    Term re  = cnf_rewrite_lit(s, target, i, lhs, rhs);
     if (re != raw) any_change = 1u;
     cache[i] = re;
   }
@@ -1824,14 +1960,23 @@ static void cnf_demod_index_insert(CnfState *s, u32 slot) {
 // actual (structural + ordering) match test.  `term` is a position
 // inside `c`'s own literal tree, still on the ORIGINAL (pre-rewrite)
 // structure -- see cnf_demod_find_at.
+// `top` (non-NULL at the top of a side of a positive equation: the
+// literal index and the other side) adds cnf_demod_top_ok, as
+// cnf_rewrite_lit does.
+typedef struct { u32 li; Term other; } CnfDemodTop;
+
 static u8 cnf_demod_candidate_ok(const CnfState *s, u32 slot,
                                  const FolClause *c, const CnfGmask *asum,
-                                 Term term) {
+                                 Term term, const CnfDemodTop *top) {
   u32 cid = s->ueq[slot];
   const FolClause *rule = s->clauses[cid];
   if (rule == NULL || rule == c) return 0u;   // stale slot, or no self-rewrite
   if (!cnf_gm_subset(&s->cassume[cid], asum)) return 0u;
-  return cnf_rewrite_try_at(s, term, s->ueq_lhs[slot], s->ueq_rhs[slot]) != term;
+  Term hit = cnf_rewrite_try_at(s, term, s->ueq_lhs[slot], s->ueq_rhs[slot]);
+  if (hit == term) {
+    return 0u;
+  }
+  return top == NULL || cnf_demod_top_ok(s, c, top->li, top->other, term, hit);
 }
 
 // Position-major existence scan: the smallest ueq-slot index whose
@@ -1879,7 +2024,8 @@ static u8 cnf_demod_candidate_ok(const CnfState *s, u32 slot,
 // (cnf_late_tick) the scan stops where it is.
 static u32 cnf_demod_find_at(const CnfState *s, Term term,
                              const FolClause *c, const CnfGmask *asum,
-                             u32 bound, u64 *mask_out) {
+                             u32 bound, u64 *mask_out,
+                             const CnfDemodTop *top) {
   u32 best = bound;
   u64 mask = 0ull;
   if (cnf_late_tick()) {
@@ -1892,7 +2038,7 @@ static u32 cnf_demod_find_at(const CnfState *s, Term term,
     for (u32 i = 0; i < n; i++) {
       u64 child_mask = 0ull;
       best = cnf_demod_find_at(s, term_ctr_at(term, i), c, asum,
-                               best, &child_mask);
+                               best, &child_mask, NULL);
       mask |= child_mask;
     }
     // `mask` now covers term's whole subtree (its own root label plus
@@ -1911,14 +2057,14 @@ static u32 cnf_demod_find_at(const CnfState *s, Term term,
       u32 k = (u32)b->ents[e];
       if (k >= best) continue;
       if ((s->ueq_lhs_mask[k] & ~mask) != 0ull) continue;
-      if (cnf_demod_candidate_ok(s, k, c, asum, term)) best = k;
+      if (cnf_demod_candidate_ok(s, k, c, asum, term, top)) best = k;
     }
   }
   // Wildcard (variable-LHS) candidates have no required symbols to
   // mask-check -- they match unconditionally, at every position.
   for (u32 e = 0; e < s->n_ueq_wc; e++) {
     u32 k = s->ueq_wc[e];
-    if (k < best && cnf_demod_candidate_ok(s, k, c, asum, term)) best = k;
+    if (k < best && cnf_demod_candidate_ok(s, k, c, asum, term, top)) best = k;
   }
   if (mask_out != NULL) *mask_out = mask;
   return best;
@@ -1948,13 +2094,24 @@ static void cnf_forward_demod(CnfState *s, FolClause **pc,
     // a match found in literal 0 tightens what literal 1 onward even
     // bothers attempting.  Each literal is its own top-level position;
     // no parent needs its subtree mask, so mask_out is unused here.
-    // The positions are those cnf_rewrite_atom rewrites: below the atom.
+    // The positions are those cnf_rewrite_lit rewrites: below the atom.
     u32 best = ~0u;
     for (u32 li = 0; li < c->n_lits; li++) {
       Term a = c->lits[li].atom;
-      u32  na = (term_tag(a) == TAG_CTR) ? term_ctr_n(a) : 0u;
-      for (u32 k = 0; k < na; k++) {
-        best = cnf_demod_find_at(s, term_ctr_at(a, k), c, asum, best, NULL);
+      if (c->lits[li].sign != 0u || !fol_atom_is_eq(a)) {
+        u32 na = (term_tag(a) == TAG_CTR) ? term_ctr_n(a) : 0u;
+        for (u32 k = 0; k < na; k++) {
+          best = cnf_demod_find_at(s, term_ctr_at(a, k), c, asum, best,
+                                   NULL, NULL);
+        }
+        continue;
+      }
+      // The equation's root is no rule's redex; its sides' tops are
+      // held to cnf_demod_top_ok, as in cnf_rewrite_lit.
+      for (u32 k = 0; k < 2u; k++) {
+        CnfDemodTop top = { li, term_ctr_at(a, 1u - k) };
+        best = cnf_demod_find_at(s, term_ctr_at(a, k), c, asum, best,
+                                 NULL, &top);
       }
     }
     if (g_cnf_late) {
@@ -2643,11 +2800,12 @@ static void cnf_gen_paramod(CnfState *s, u32 eq_id, u32 target_id) {
       if (cmp == KBO_GT) allow_rev = 0u;
       else if (cmp == KBO_LT) allow_fwd = 0u;
     }
+    // eq_id == target_id overlaps the clause with a renamed copy of
+    // itself (fol_paramodulate renames the target), the same literal
+    // included: f(f(X)) = g(X) into itself gives f(g(X)) = g(f(X)),
+    // which nothing else derives.
     for (u32 j = 0; j < tgt->n_lits; j++) {
       if (!cnf_elig(s, target_id, j)) continue;
-      // Skip paramodulating an equality literal into itself when
-      // eq_id == target_id and i == j (same literal in same clause).
-      if (eq_id == target_id && i == j) continue;
       CnfParamodCtx ctx = {
         .s = s, .eq_clause = eqc, .eq_idx = i, .eq_id = eq_id,
         .target = tgt, .target_idx = j, .target_id = target_id,
@@ -2675,7 +2833,10 @@ static void cnf_gen_paramod(CnfState *s, u32 eq_id, u32 target_id) {
   }
 }
 
-// Eq-factor every pair of positive-equality literals.
+// Eq-factor every pair of positive-equality literals, on every side of
+// each (equality is symmetric).  The factored side must not be smaller
+// than its partner, as in the calculus (stable: the skip holds for
+// every instance).
 static void cnf_gen_eq_factoring(CnfState *s, u32 c_id) {
   if (s->sos_on && !s->cgoal[c_id]) return;   // set of support
   const FolClause *c = s->clauses[c_id];
@@ -2691,16 +2852,25 @@ static void cnf_gen_eq_factoring(CnfState *s, u32 c_id) {
     if (c->lits[i].sign != 0u) continue;
     if (!fol_atom_is_eq(c->lits[i].atom)) continue;
     if (sup && !cnf_elig(s, c_id, i)) continue;
-    for (u32 j = 0; j < c->n_lits; j++) {
-      if (i == j) continue;
-      if (c->lits[j].sign != 0u) continue;
-      if (!fol_atom_is_eq(c->lits[j].atom)) continue;
-      u32 n0 = s->n;
-      u64 mark = HEAP_NEXT, gc_snap = gc_count(), kbo_snap = cnf_kbo_call_count();
-      FolClause *r = fol_eq_factor(c, i, j);
-      cnf_consider(s, r, FOL_INF_EQ_FACTOR, c_id, FOL_NO_PARENT);
-      cnf_reclaim_consider(s, n0, mark, gc_snap, kbo_snap);
-      if (s->status != ATP_RUNNING) return;
+    for (u8 fi = 0u; fi < 2u; fi++) {
+      if (cnf_has_ordering(s) &&
+          cnf_compare(s, term_ctr_at(c->lits[i].atom, 1u - fi),
+                      term_ctr_at(c->lits[i].atom, fi)) == KBO_GT) {
+        continue;
+      }
+      for (u32 j = 0; j < c->n_lits; j++) {
+        if (i == j) continue;
+        if (c->lits[j].sign != 0u) continue;
+        if (!fol_atom_is_eq(c->lits[j].atom)) continue;
+        for (u8 fj = 0u; fj < 2u; fj++) {
+          u32 n0 = s->n;
+          u64 mark = HEAP_NEXT, gc_snap = gc_count(), kbo_snap = cnf_kbo_call_count();
+          FolClause *r = fol_eq_factor_sides(c, i, fi, j, fj);
+          cnf_consider(s, r, FOL_INF_EQ_FACTOR, c_id, FOL_NO_PARENT);
+          cnf_reclaim_consider(s, n0, mark, gc_snap, kbo_snap);
+          if (s->status != ATP_RUNNING) return;
+        }
+      }
     }
   }
 }

@@ -2549,13 +2549,16 @@ int main(void) {
     // Under sup_on an equality literal lies below a predicate literal
     // whatever the terms, a negative literal above the positive one on
     // the same atom, and equalities compare by the multiset of their
-    // sides (a negative literal counting each twice).  Without sup the
-    // gate compares bare atoms by KBO, which puts a = b above P(c).
+    // sides (a negative literal counting each twice).  Without sup a
+    // predicate atom A reads as A = TOP and every literal compares by the
+    // multiset of its sides, so f(f(a)) = b, whose side f(f(a)) outweighs
+    // P(c), lies above P(c).
     CnfState *s = cnf_init(16);
     cnf_set_kbo(s, &skbo);
     FolClause *c = fol_clause_new(2);
     c->lits[0] = (FolLit){ .atom = pred1(P_P, k(L_c)), .sign = 0 };
-    c->lits[1] = (FolLit){ .atom = pred2(0u, k(L_a), k(L_b)), .sign = 0 };
+    c->lits[1] = (FolLit){ .atom = pred2(0u, pred1(L_f, pred1(L_f, k(L_a))), k(L_b)),
+                           .sign = 0 };
     CHECK(!cnf_lit_maximal(s, c, 0u) && cnf_lit_maximal(s, c, 1u));
     cnf_set_sup(s, 1u);
     CHECK(cnf_lit_maximal(s, c, 0u) && !cnf_lit_maximal(s, c, 1u));

@@ -2740,7 +2740,10 @@ fn FolClause *fol_reflex_resolve(const FolClause *c, u32 idx);
 // v R and σ unifying s1 with s2, derive σ((s1=t1) v ¬(t1=t2) v R).
 // Together with paramodulation + reflex-resolve, this completes the
 // equality-inference family for refutation-complete FOL+equality.
+// The _sides form picks which side of each literal plays s1 / s2.
 fn FolClause *fol_eq_factor(const FolClause *c, u32 i, u32 j);
+fn FolClause *fol_eq_factor_sides(const FolClause *c, u32 i, u8 fi,
+                                  u32 j, u8 fj);
 
 // Demodulation: rewrite `target`'s literal atoms using the unit
 // positive equality from `eq_clause` as an oriented rule `s -> t`.
