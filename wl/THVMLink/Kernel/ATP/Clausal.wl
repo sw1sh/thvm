@@ -1,0 +1,125 @@
+(* ::Package:: *)
+
+(* Clausal.wl: TFindProof's Method -> "Clausal", which proves a first-order problem with FindProof,
+   thvm's clausal prover, instead of equationalizing it.  The goal and axioms are written as TPTP
+   fof formulas, FindProof runs on them as a process (crashes and time limits stay outside the
+   kernel), and its TSTP proof's leaves, which cite the input's records by name, give the axioms
+   the proof used.  A hammer that re-proves with its own tactics needs exactly those. *)
+
+BeginPackage["WolframInstitute`THVMLink`ATP`", {"GeneralUtilities`", "WolframInstitute`THVMLink`"}];
+
+TFindProof;
+
+Begin["`Private`"];
+
+TFindProof::noclausal = "The clausal prover FindProof was not found: set THVM_FINDPROOF to its path, or put FindProof in the paclet's LibraryResources or on the PATH.";
+TFindProof::clausalspec = "Method -> \"Clausal\" gives the specs \"Status\", \"UsedAxioms\" and \"TPTP\", not `1`.";
+TFindProof::clausalterm = "`1` cannot be written as a first-order TPTP formula.";
+
+$atpClausalSpecs = {"Status", "UsedAxioms", "TPTP"};
+
+(* The FindProof executable: THVM_FINDPROOF, then the paclet's LibraryResources, then the PATH. *)
+atpFindProofBinary[] := SelectFirst[
+    {Environment["THVM_FINDPROOF"],
+     FileNameJoin[{WolframInstitute`THVMLink`Private`$libDir, "FindProof"}],
+     StringTrim[Quiet[RunProcess[{"sh", "-c", "command -v FindProof"}, "StandardOutput"]]]},
+    StringQ[#] && # =!= "" && FileExistsQ[#] &,
+    Missing["NotFound"]]
+
+(* --- TPTP fof rendering ---
+   Symbols get the names s1, s2, ... and variables X1, X2, ..., so any Wolfram name is a valid TPTP
+   word.  A pattern x_ in an axiom or the goal is a variable universally quantified over the whole
+   formula, as FindEquationalProof reads it; every other free symbol is a constant.  ForAll and
+   Exists and the connectives match under HoldPattern: ForAll[v_, body_] itself evaluates to body_,
+   since the body pattern does not mention v_, and Or[ps__] to ps__. *)
+atpFofRender[exprs_List] := Module[{names = <||>, nVar = 0, sym, term, form, quant, top},
+    sym[e_] := Lookup[names, Key[e], names[e] = "s" <> ToString[Length[names] + 1]];
+    term[Verbatim[Pattern][x_Symbol, _], b_] := term[x, b];
+    term[x_Symbol, b_] /; KeyExistsQ[b, x] := b[x];
+    term[f_[args___], b_] := sym[f] <> "(" <> StringRiffle[term[#, b] & /@ {args}, ","] <> ")";
+    term[e_, _] := sym[e];
+    quant[q_, v_, body_, b_] := With[{vs = Cases[Flatten[{v}], _Symbol]},
+        With[{b2 = Join[b, AssociationMap[("X" <> ToString[++nVar]) &, vs]]},
+            "(" <> q <> " [" <> StringRiffle[b2 /@ vs, ","] <> "] : " <> form[body, b2] <> ")"]];
+    form[HoldPattern[ForAll[v_, body_]], b_] := quant["!", v, body, b];
+    form[HoldPattern[ForAll[v_, c_, body_]], b_] := quant["!", v, Implies[c, body], b];
+    form[HoldPattern[Exists[v_, body_]], b_] := quant["?", v, body, b];
+    form[HoldPattern[Exists[v_, c_, body_]], b_] := quant["?", v, And[c, body], b];
+    form[HoldPattern[Implies[p_, q_]], b_] := "(" <> form[p, b] <> " => " <> form[q, b] <> ")";
+    form[HoldPattern[Equivalent[p_, q_]], b_] := "(" <> form[p, b] <> " <=> " <> form[q, b] <> ")";
+    form[HoldPattern[Equivalent[p_, q_, r__]], b_] := form[And @@ (Equivalent @@@ Partition[{p, q, r}, 2, 1]), b];
+    form[HoldPattern[Xor[p_, q_]], b_] := "(" <> form[p, b] <> " <~> " <> form[q, b] <> ")";
+    form[HoldPattern[And[ps__]], b_] := "(" <> StringRiffle[form[#, b] & /@ {ps}, " & "] <> ")";
+    form[HoldPattern[Or[ps__]], b_] := "(" <> StringRiffle[form[#, b] & /@ {ps}, " | "] <> ")";
+    form[HoldPattern[Nand[ps__]], b_] := form[Not[And[ps]], b];
+    form[HoldPattern[Nor[ps__]], b_] := form[Not[Or[ps]], b];
+    form[HoldPattern[Not[p_]], b_] := "~ " <> form[p, b];
+    form[True, _] := "$true";
+    form[False, _] := "$false";
+    form[(Equal | Inactive[Equal])[l_, r_], b_] := "(" <> term[l, b] <> " = " <> term[r, b] <> ")";
+    form[(Equal | Inactive[Equal])[l_, m_, r__], b_] := form[And @@ (Equal @@@ Partition[{l, m, r}, 2, 1]), b];
+    form[(Unequal | Inactive[Unequal])[l_, r_], b_] := "(" <> term[l, b] <> " != " <> term[r, b] <> ")";
+    form[(Rule | TwoWayRule)[l_, r_], b_] := form[Equal[l, r], b];
+    form[p_[args___], b_] := term[p[args], b];
+    form[p_Symbol, b_] := term[p, b];
+    form[other_, _] := Throw[atpFailure[TFindProof::clausalterm, other], "TATPError"];
+    top[e_] := With[{free = DeleteDuplicates @ Cases[e, Verbatim[Pattern][x_Symbol, _] :> x, {0, Infinity}, Heads -> True]},
+        If[ free === {}, form[e, <||>], quant["!", free, e /. Verbatim[Pattern][x_Symbol, _] :> x, <||>]]];
+    top /@ exprs
+]
+
+atpClausalProblem[conjecture_, axioms_List] := With[{fs = atpFofRender[Append[axioms, conjecture]]},
+    StringJoin[
+        MapIndexed["fof(ax" <> ToString[First[#2]] <> ",axiom," <> #1 <> ").\n" &, Most[fs]],
+        "fof(goal,conjecture," <> Last[fs] <> ").\n"]]
+
+atpClausalStatus[szs_String] := Switch[szs,
+    "Theorem" | "Unsatisfiable" | "ContradictoryAxioms", "Proved",
+    "CounterSatisfiable" | "Satisfiable", "Refuted",
+    "Timeout" | "ResourceOut", "TimedOut",
+    _, "Failed"]
+
+atpClausalReason[szs_String] := Switch[szs,
+    "CounterSatisfiable" | "Satisfiable", "FindProof found that the conjecture does not follow",
+    "Timeout" | "ResourceOut", "the time limit was reached",
+    "NoStatus", "FindProof gave no status",
+    _, "FindProof gave up (SZS status " <> szs <> ")"]
+
+(* One FindProof run on the problem: <|"SZS", "Proof", "Cited"|>, Cited being the axiom numbers the
+   proof's leaves cite. *)
+atpClausalRun[conjecture_, axioms_List, tc_] := Module[{bin = atpFindProofBinary[], file, run, out, proof},
+    If[ MissingQ[bin], Throw[atpFailure[TFindProof::noclausal], "TATPError"]];
+    file = FileNameJoin[{$TemporaryDirectory, "thvm_clausal_" <> CreateUUID[] <> ".p"}];
+    Export[file, atpClausalProblem[conjecture, axioms], "Text"];
+    run = WithCleanup[
+        atpRunLimited[bin <> " --schedule --szs --proof --wall=" <> ToString[Max[1, Ceiling[tc]]] <> " " <> file, tc + 10],
+        Quiet[DeleteFile[file]]];
+    out = run["Output"];
+    proof = First[StringCases[out, Shortest["% SZS output start" ~~ __ ~~ "% SZS output end" ~~ Except["\n"] ...]], ""];
+    <|"SZS" -> First[StringCases[out, "SZS status " ~~ s : WordCharacter .. :> s], If[TrueQ[run["TimedOut"]], "Timeout", "NoStatus"]],
+      "Proof" -> proof,
+      "Cited" -> Union[ToExpression /@ StringCases[proof, RegularExpression["file\\([^,()]*,\\s*ax(\\d+)\\s*\\)"] -> "$1"]]|>
+]
+
+atpClausalValue[r_, axioms_List, "Status"] := atpClausalStatus[r["SZS"]];
+atpClausalValue[r_, axioms_List, "UsedAxioms"] := If[ atpClausalStatus[r["SZS"]] === "Proved",
+    axioms[[Select[r["Cited"], 1 <= # <= Length[axioms] &]]],
+    atpOutcome[TFindProof::noproof, atpClausalReason[r["SZS"]]]];
+atpClausalValue[r_, axioms_List, "TPTP"] := If[ r["Proof"] =!= "", r["Proof"],
+    atpOutcome[TFindProof::noproof, atpClausalReason[r["SZS"]]]];
+
+atpClausal[conjecture_, axioms_List, spec_, opts___] := Catch[
+    Module[{specs = Replace[spec, {All -> $atpClausalSpecs, s_String :> {s}}], tc, r},
+        If[ ! SubsetQ[$atpClausalSpecs, specs], Throw[atpFailure[TFindProof::clausalspec, spec], "TATPError"]];
+        tc = Replace[OptionValue[TFindProof, {opts}, TimeConstraint], Except[_?NumericQ] -> 60];
+        r = atpClausalRun[conjecture, Flatten[{axioms}], tc];
+        If[ StringQ[spec],
+            atpClausalValue[r, Flatten[{axioms}], spec],
+            AssociationMap[atpClausalValue[r, Flatten[{axioms}], #] &, specs]]
+    ],
+    "TATPError"
+]
+
+End[];
+
+EndPackage[];

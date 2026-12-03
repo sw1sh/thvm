@@ -342,6 +342,12 @@ endif
 
 wl: $(WL_LIB)
 
+# FindProof beside the paclet's library, where TFindProof's Method -> "Clausal" finds it
+# (wl/THVMLink/Kernel/ATP/Clausal.wl).
+wl-findproof: bin/FindProof
+	@mkdir -p $(WL_LIB_DIR)
+	cp bin/FindProof $(WL_LIB_DIR)/FindProof
+
 # libthvm_atp: the prover as a standalone LibraryLink library for the
 # WolframInstitute`ATP` package (wl/ATP): one TU over the runtime and the
 # prover's bridge only (wl/ATP/CSource/libthvm_atp.c), so the tensor and GPU
