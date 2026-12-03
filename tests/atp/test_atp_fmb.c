@@ -1,0 +1,145 @@
+// The finite model builder (tools/atp_cli/fmb.c) end to end: FindProof on
+// the problems of tests/atp/data/fmb/ in forked children (direct runs).
+// Models of size 2 and 3 (one with equality and a function) are claimed
+// with a FiniteModel block; a theorem is never claimed; a model the check
+// rejects (the test hook g_fmb_corrupt negates the found predicate tables) is not
+// printed; unit-equality input reaches the builder through its forked
+// child; THVM_ATP_FMB=0 switches the builder off.
+//
+// It links the whole FindProof translation unit; FINDPROOF_LIB renames
+// its main.
+#define FINDPROOF_LIB 1
+#include "../../tools/thvm_atp_cli.c"
+
+#include <unistd.h>
+
+static int g_checks = 0;
+static int g_fails  = 0;
+
+static void check(int ok, const char *name, const char *what) {
+  g_checks++;
+  if (!ok) {
+    g_fails++;
+    printf("  FAIL %s: %s\n", name, what);
+  }
+}
+
+static char g_out[65536];
+
+// FindProof's output for a direct run on path (standard output in g_out)
+// and its SZS status; env is a NAME=VALUE pair or NULL, corrupt sets the
+// builder's test hook in the child.
+static void run(const char *path, const char *env, int corrupt, char *status, size_t cap) {
+  status[0] = '\0';
+  g_out[0] = '\0';
+  int fd[2];
+  if (pipe(fd) != 0) {
+    return;
+  }
+  fflush(stdout);
+  fflush(stderr);
+  pid_t pid = fork();
+  if (pid == 0) {
+    close(fd[0]);
+    dup2(fd[1], 1);
+    int dn = open("/dev/null", O_WRONLY);
+    if (dn >= 0) {
+      dup2(dn, 2);
+    }
+    unsetenv("FINDPROOF_SLICE");
+    if (env != NULL) {
+      putenv((char *)env);
+    }
+    g_fmb_corrupt = corrupt;
+    char *argv[] = {(char *)"FindProof", (char *)"--szs", (char *)"--wall=20", (char *)path, NULL};
+    int rc = findproof_main(4, argv);
+    fflush(stdout);
+    _exit(rc);
+  }
+  close(fd[1]);
+  size_t n = 0;
+  for (;;) {
+    char sink[4096];
+    ssize_t r = read(fd[0], sink, sizeof sink);
+    if (r <= 0) {
+      break;
+    }
+    size_t keep = (size_t)r;
+    if (keep > sizeof g_out - 1 - n) {
+      keep = sizeof g_out - 1 - n;
+    }
+    memcpy(g_out + n, sink, keep);
+    n += keep;
+  }
+  g_out[n] = '\0';
+  close(fd[0]);
+  if (pid > 0) {
+    waitpid(pid, NULL, 0);
+  }
+  const char *s = strstr(g_out, "SZS status ");
+  if (s != NULL) {
+    s += strlen("SZS status ");
+    size_t l = strcspn(s, " \n");
+    snprintf(status, cap, "%.*s", (int)l, s);
+  }
+}
+
+static int has(const char *needle) {
+  return strstr(g_out, needle) != NULL;
+}
+
+int main(void) {
+  char st[64];
+  const char *d = "tests/atp/data/fmb/";
+  char path[256];
+
+  snprintf(path, sizeof path, "%ssize2.p", d);
+  run(path, NULL, 0, st, sizeof st);
+  check(strcmp(st, "Satisfiable") == 0, "size2", "Satisfiable");
+  check(has("% SZS output start FiniteModel"), "size2", "a FiniteModel block");
+  check(has("'fmb_$i_2'") && !has("'fmb_$i_3'"), "size2", "a domain of two elements");
+  check(has("tff(predicate_p,axiom,") && has("tff(declare_a,type,a: $i).") &&
+        has("tff(a_definition,axiom,a = 'fmb_$i_"), "size2", "the tables, in the problem's spelling");
+  printf("  size2.p: %s\n", st);
+
+  snprintf(path, sizeof path, "%ssize3_eq.p", d);
+  run(path, NULL, 0, st, sizeof st);
+  check(strcmp(st, "CounterSatisfiable") == 0, "size3_eq", "CounterSatisfiable");
+  check(has("'fmb_$i_3'") && !has("'fmb_$i_4'"), "size3_eq", "a domain of three elements");
+  check(has("tff(function_f,axiom,") && has("tff(predicate_r,axiom,") &&
+        has("tff('distinct_domain_$i',axiom,"), "size3_eq", "the function and predicate tables");
+  printf("  size3_eq.p: %s\n", st);
+
+  snprintf(path, sizeof path, "%stheorem.p", d);
+  run(path, NULL, 0, st, sizeof st);
+  check(strcmp(st, "Theorem") == 0 || strcmp(st, "GaveUp") == 0, "theorem", "Theorem or GaveUp");
+  check(!has("FiniteModel"), "theorem", "no model");
+  printf("  theorem.p: %s\n", st);
+  run(path, "THVM_ATP_FMB_SLICE=2", 0, st, sizeof st);
+  check(strcmp(st, "GaveUp") == 0 && !has("FiniteModel"), "theorem", "the builder alone gives up");
+  printf("  theorem.p, the builder alone: %s\n", st);
+
+  snprintf(path, sizeof path, "%ssize2.p", d);
+  run(path, "THVM_ATP_FMB_SLICE=2", 1, st, sizeof st);
+  check(strcmp(st, "Satisfiable") != 0 && !has("FiniteModel"), "corrupt",
+        "a model the check rejects is not claimed");
+  printf("  size2.p, the found predicate tables negated: %s\n", st);
+
+  snprintf(path, sizeof path, "%sueq_sat.p", d);
+  run(path, NULL, 0, st, sizeof st);
+  check(strcmp(st, "Satisfiable") == 0 && has("tff(function_f,axiom,"), "ueq_sat",
+        "unit equality reaches the builder");
+  printf("  ueq_sat.p: %s\n", st);
+
+  snprintf(path, sizeof path, "%ssize2.p", d);
+  run(path, "THVM_ATP_FMB=0", 0, st, sizeof st);
+  check(!has("FiniteModel"), "fmb_off", "THVM_ATP_FMB=0 switches the builder off");
+  printf("  size2.p, THVM_ATP_FMB=0: %s\n", st);
+
+  if (g_fails == 0) {
+    printf("  ok    %d/%d\n", g_checks, g_checks);
+    return 0;
+  }
+  printf("  FAIL  %d/%d\n", g_checks - g_fails, g_checks);
+  return 1;
+}

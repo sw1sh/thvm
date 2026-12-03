@@ -468,10 +468,15 @@ static const SchedSlice SCHEDULE[] = {
   {"thf-comp", "--fof-slice=2 --thf-comprehension=2", 0.0},
   // The superposition lane (fof_split.c FOF_SUP_SCHEDULE): on CNF/FOF
   // input, clausal superposition attempts (Discount loop, AVATAR) share
-  // the slice's wall; unit-equality input exits at once.  Last: on one
-  // core the lanes after SEQ_REST each take all the wall left, and this
-  // one does not exit early, so ahead of the others it would end the run.
+  // the slice's wall; unit-equality input exits at once.  Last of the
+  // proof lanes: on one core the lanes after SEQ_REST each take all the
+  // wall left, and this one does not exit early, so ahead of the others it
+  // would end the run.
   {"sup",     "--fof-sup=1",                               0.0},
+  // The finite model builder alone over what is left of the wall, on any
+  // input (fmb.c; the wm slice runs its capped phase first).  Last: it
+  // launches when a slot frees, so it never takes a proof slice's turn.
+  {"fmb",     "--fmb-slice=2",                             0.0},
 };
 enum { N_SCHED = (int)(sizeof(SCHEDULE) / sizeof(SCHEDULE[0])) };
 
@@ -926,9 +931,11 @@ static int run_schedule(const char *self, const char *file, double wall,
           snprintf(ew, sizeof ew, "%.1f", rem);
           setenv("FINDPROOF_EMIT_WALL", ew, 1);
         }
-        // FINDPROOF_SLICE carries the slice name: every consumer tests
-        // only its presence, and the name labels the process for
-        // diagnostics (THVM_ATP_CLOCK_TRACE headers, /proc environ).
+        // FINDPROOF_SLICE carries the slice name: consumers test its
+        // presence (fmb_phase_here also reads the name: the finite model
+        // builder's phase runs in the wm slice only), and the name labels
+        // the process for diagnostics (THVM_ATP_CLOCK_TRACE headers,
+        // /proc environ).
         char cmd[4096];
         snprintf(cmd, sizeof cmd, "FINDPROOF_SLICE='%s' '%s' %s --wall=%.0f%s%s '%s'",
                  SCHEDULE[i].name, self, SCHEDULE[i].flags, slice_wall,
@@ -1674,8 +1681,10 @@ int main(int argc, char **argv) {
       // Before the renames: the translation refuses numbers, which
       // tp_unquote_names would turn into constants.
       if (thf_has_record(pre)) {
+        g_fmb_typed = 1;
         pre = thf_encode(pre);
       } else if (tff_has_record(pre)) {
+        g_fmb_typed = 1;
         pre = tff_erase(pre);
       }
       pre = tp_unquote_names(pre);
@@ -1702,12 +1711,17 @@ int main(int argc, char **argv) {
       // FOF records (or non-unit / non-equational CNF) go through the
       // clausal front-end; pure UEQ input keeps the byte-identical
       // tp_parse path.
-      if (tp_needs_clausal(pre)) tp_fof_load(&tp, pre);
+      // The fmb slice clausifies unit equality too; elsewhere such input
+      // gets the finite model builder's phase in a forked child.
+      if (tp_needs_clausal(pre) || fmb_slice_mode()) tp_fof_load(&tp, pre);
       else if (fof_sup_mode() > 0)
         tp_giveup(TP_GATE_SUP_UEQ);
       else if (getenv("THVM_ATP_ONE_ELT_PROBE") != NULL)
         tp_giveup("one-element probe: unit-equality input (no gate)");
-      else tp_parse(&tp, pre);
+      else {
+        fmb_ueq_phase(pre);
+        tp_parse(&tp, pre);
+      }
       free(pre);
       int n_neg = 0;
       for (int i = 0; i < tp.n_cls; i++) n_neg += tp.cls[i].neg;

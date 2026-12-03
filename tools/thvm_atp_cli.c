@@ -89,6 +89,7 @@
 #include "atp_cli/fof_prepass.c"
 #include "atp_cli/provenance.c"
 #include "atp_cli/fof_split.c"
+#include "atp_cli/fmb.c"
 #include "atp_cli/szs.c"
 // tests/atp/test_atp_cli_deep.c includes this unit without the entry point and
 // without the units that read main.c's SCHEDULE[].
