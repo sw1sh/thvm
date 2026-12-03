@@ -228,6 +228,7 @@ ATP_TESTS := \
   $(BIN)/test_atp_thf \
   $(BIN)/test_atp_proof_leaves \
   $(BIN)/test_atp_fmb \
+  $(BIN)/test_atp_saturation \
   $(BIN)/test_bench_atp \
   $(BIN)/test_sup_cps \
   $(BIN)/test_kbo_pri \
@@ -592,6 +593,14 @@ $(BIN)/test_atp_thf: tests/atp/test_atp_thf.c tools/thvm_atp_cli.c tools/proof_c
 # derivation, never the problem file (tests/atp/data/fof/), over the
 # FindProof TU with its main renamed (FINDPROOF_LIB).
 $(BIN)/test_atp_proof_leaves: tests/atp/test_atp_proof_leaves.c tools/thvm_atp_cli.c tools/proof_check.c $(wildcard tools/atp_cli/*.c) tests/atp/test_atp_wolfram_bench.c $(SRC) | $(BIN)
+	$(CC) $(CFLAGS) $(TEST_DEFINES) $(ATP_DEFINES) \
+	  -DTHVM_ATP_AC -DATP_MNF \
+	  -o $@ $< $(TEST_LDFLAGS)
+
+# Satisfiable / CounterSatisfiable from a saturation (docs/ATP/saturation.md):
+# FindProof's status on tests/atp/data/saturation/, over the FindProof TU
+# like test_atp_tff.
+$(BIN)/test_atp_saturation: tests/atp/test_atp_saturation.c tools/thvm_atp_cli.c tools/proof_check.c $(wildcard tools/atp_cli/*.c) tests/atp/test_atp_wolfram_bench.c $(SRC) | $(BIN)
 	$(CC) $(CFLAGS) $(TEST_DEFINES) $(ATP_DEFINES) \
 	  -DTHVM_ATP_AC -DATP_MNF \
 	  -o $@ $< $(TEST_LDFLAGS)

@@ -1,0 +1,143 @@
+// FindProof's Satisfiable / CounterSatisfiable claims from a saturation
+// (docs/ATP/saturation.md): the clausal pre-pass on non-Horn input, the
+// equational engine on the ifeq encoding of Horn input, and the refusals:
+// the or-encoding without the pre-pass, a knob off the claim's
+// configuration, a multi-goal conjunction.  Direct runs of the problems in
+// tests/atp/data/saturation/, each in a forked child.  The soundness cases
+// are self_overlap.p (a clausal saturation that skips an equation's overlap
+// with itself claims a model of it) and multi_goal_ueq.p (the engine's
+// conjunction of goals saturates on an unsatisfiable problem).
+//
+// It links the whole FindProof translation unit; FINDPROOF_LIB renames
+// its main.
+#define FINDPROOF_LIB 1
+#include "../../tools/thvm_atp_cli.c"
+
+#include <unistd.h>
+
+static int g_checks = 0;
+static int g_fails  = 0;
+
+static void check(int ok, const char *name, const char *what) {
+  g_checks++;
+  if (!ok) {
+    g_fails++;
+    printf("  FAIL %s: %s\n", name, what);
+  }
+}
+
+// FindProof's SZS status for a direct run over path with the extra flag
+// (NULL for none), or "" when it prints none.
+static void run_status(const char *path, const char *flag, char *status,
+                       size_t cap) {
+  status[0] = '\0';
+  int fd[2];
+  if (pipe(fd) != 0) {
+    return;
+  }
+  fflush(stdout);
+  fflush(stderr);
+  pid_t pid = fork();
+  if (pid == 0) {
+    close(fd[0]);
+    dup2(fd[1], 1);
+    int dn = open("/dev/null", O_WRONLY);
+    if (dn >= 0) {
+      dup2(dn, 2);
+    }
+    unsetenv("FINDPROOF_SLICE");
+    char *argv[] = {(char *)"FindProof", (char *)"--szs", (char *)"--wall=20",
+                    (char *)path, NULL, NULL};
+    int argc = 4;
+    if (flag != NULL) {
+      argv[4] = argv[3];
+      argv[3] = (char *)flag;
+      argc = 5;
+    }
+    int rc = findproof_main(argc, argv);
+    fflush(stdout);
+    _exit(rc);
+  }
+  close(fd[1]);
+  char buf[16384];
+  size_t n = 0;
+  for (;;) {
+    char sink[4096];
+    ssize_t r = read(fd[0], sink, sizeof sink);
+    if (r <= 0) {
+      break;
+    }
+    size_t keep = (size_t)r;
+    if (keep > sizeof buf - 1 - n) {
+      keep = sizeof buf - 1 - n;
+    }
+    memcpy(buf + n, sink, keep);
+    n += keep;
+  }
+  buf[n] = '\0';
+  close(fd[0]);
+  if (pid > 0) {
+    waitpid(pid, NULL, 0);
+  }
+  const char *s = strstr(buf, "SZS status ");
+  if (s != NULL) {
+    s += strlen("SZS status ");
+    size_t l = strcspn(s, " \n");
+    snprintf(status, cap, "%.*s", (int)l, s);
+  }
+}
+
+typedef struct {
+  const char *file;
+  const char *flag;
+  const char *want;     // the status, or NULL with avoid set
+  const char *avoid;    // a status the run must not print
+} RunCase;
+
+static const RunCase k_runs[] = {
+  {"horn_sat.p",       NULL,            "Satisfiable",        NULL},
+  {"horn_csat.p",      NULL,            "CounterSatisfiable", NULL},
+  {"horn_unsat.p",     NULL,            "Unsatisfiable",      NULL},
+  {"nonhorn_sat.p",    NULL,            "Satisfiable",        NULL},
+  {"nonhorn_sat.p",    "--proof",       "Satisfiable",        NULL},
+  {"nonhorn_csat.p",   NULL,            "CounterSatisfiable", NULL},
+  {"nonhorn_unsat.p",  NULL,            "Unsatisfiable",      NULL},
+  {"self_overlap.p",   NULL,            "Unsatisfiable",      NULL},
+  // The or-encoding alone: sound for refutations, no case split.
+  {"nonhorn_sat.p",    "--fof-sat=0",   NULL,                 "Satisfiable"},
+  {"nonhorn_csat.p",   "--fof-sat=0",   NULL,                 "CounterSatisfiable"},
+  // A knob off the claim's configuration, lossy or not.
+  {"horn_sat.p",       "--max-cp-queue=100000", NULL,         "Satisfiable"},
+  {"multi_goal_ueq.p", NULL,            NULL,                 "Satisfiable"},
+};
+
+static void data_path(const char *file, char *path, size_t cap) {
+  const char *src = __FILE__;
+  const char *slash = strrchr(src, '/');
+  int dirlen = (slash != NULL) ? (int)(slash - src) : 1;
+  snprintf(path, cap, "%.*s/data/saturation/%s", dirlen,
+           (slash != NULL) ? src : ".", file);
+}
+
+int main(void) {
+  for (size_t i = 0; i < sizeof k_runs / sizeof k_runs[0]; i++) {
+    const RunCase *c = &k_runs[i];
+    char path[1024];
+    data_path(c->file, path, sizeof path);
+    char status[64];
+    run_status(path, c->flag, status, sizeof status);
+    printf("  %-17s %-24s %s\n", c->file, c->flag != NULL ? c->flag : "",
+           status[0] != '\0' ? status : "(no status)");
+    char what[200];
+    if (c->want != NULL) {
+      snprintf(what, sizeof what, "status %s, want %s", status, c->want);
+      check(strcmp(status, c->want) == 0, c->file, what);
+    } else {
+      snprintf(what, sizeof what, "status %s, must not be %s", status,
+               c->avoid);
+      check(strcmp(status, c->avoid) != 0, c->file, what);
+    }
+  }
+  printf("test_atp_saturation: %d checks, %d failed\n", g_checks, g_fails);
+  return g_fails != 0;
+}
