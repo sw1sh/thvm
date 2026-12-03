@@ -276,10 +276,12 @@ fn FolClause *fol_paramodulate(const FolClause *eq_clause, u32 eq_idx,
 // SUBSET of C2 -- i.e. every literal of σ(C1) appears (with matching
 // sign + structure) in C2 and each C2 literal is used at most once.
 //
-// Standard recursive backtracking match.  At each step pick the
-// lowest-index unmatched C1 literal and try every unused C2 literal
-// of matching sign that one-way-matches under the current σ.  The
-// substitution is snapshotted before each attempt and restored on
+// Recursive backtracking match.  First each C1 literal collects the C2
+// literals of its sign it matches on its own (a bitmask); a literal
+// with none ends the test, and the search takes the literals in order
+// of fewest candidates.  At each step it tries every unused candidate
+// of the next C1 literal that one-way-matches under the current σ.
+// The substitution is snapshotted before each attempt and restored on
 // backtrack.
 //
 // Variables of C2 are renamed apart by FOL_RENAME_OFFSET so they
@@ -302,24 +304,22 @@ static inline int cnf_late_tick(void);
 // only that prefix -- a full RewriteSubst copy per literal trial is
 // 512 bytes, and ground patterns (fact-heavy problems) need no copy
 // at all.
-static u8 fol_subsume_rec(const FolClause *c1, u32 c1_idx,
-                          const FolLit *c2_lits, u32 n2,
-                          u8 *used,
-                          RewriteSubst *subst, u32 nvars) {
-  if (c1_idx >= c1->n_lits) return 1u;
-  const FolLit *l1 = &c1->lits[c1_idx];
-  for (u32 j = 0; j < n2; j++) {
+static u8 fol_subsume_rec(const FolClause *c1, const u8 *order,
+                          const u64 *cand, u32 k, const FolLit *c2_lits,
+                          u64 used, RewriteSubst *subst, u32 nvars) {
+  if (k >= c1->n_lits) return 1u;
+  const FolLit *l1 = &c1->lits[order[k]];
+  u64 m = cand[order[k]] & ~used;
+  while (m != 0ull) {
+    u32 j = (u32)__builtin_ctzll(m);
+    m &= m - 1ull;
     if (cnf_late_tick()) return 0u;
-    if (used[j]) continue;
-    if (c2_lits[j].sign != l1->sign) continue;
     Term snap[REWRITE_MAX_VAR];
     if (nvars > 0u) memcpy(snap, subst->bindings, nvars * sizeof(Term));
-    if (thvm_match(l1->atom, c2_lits[j].atom, subst)) {
-      used[j] = 1u;
-      if (fol_subsume_rec(c1, c1_idx + 1u, c2_lits, n2, used, subst, nvars)) {
-        return 1u;
-      }
-      used[j] = 0u;
+    if (thvm_match(l1->atom, c2_lits[j].atom, subst) &&
+        fol_subsume_rec(c1, order, cand, k + 1u, c2_lits, used | (1ull << j),
+                        subst, nvars)) {
+      return 1u;
     }
     if (nvars > 0u) memcpy(subst->bindings, snap, nvars * sizeof(Term));
   }
@@ -366,11 +366,36 @@ fn u8 fol_subsumes_frozen_nv(const FolClause *c1, const FolLit *frozen,
   if (c1->n_lits > n2) return 0u;
   if (c1->n_lits == 0u) return 1u;   // empty subsumes everything
   if (n2 > FOL_MAX_LITS) return 0u;
-  u8 used[FOL_MAX_LITS] = {0};
   RewriteSubst subst;
   if (nvars > REWRITE_MAX_VAR) nvars = REWRITE_MAX_VAR;
+  u64 cand[FOL_MAX_LITS];
+  u8  order[FOL_MAX_LITS];
+  u32 cnt[FOL_MAX_LITS];
+  for (u32 i = 0; i < c1->n_lits; i++) {
+    Term a = c1->lits[i].atom;
+    u64  m = 0ull;
+    for (u32 j = 0; j < n2; j++) {
+      Term b = frozen[j].atom;
+      if (frozen[j].sign != c1->lits[i].sign) continue;
+      if (term_tag(a) == TAG_CTR && term_tag(b) == TAG_CTR &&
+          (term_ext(a) != term_ext(b) || term_ctr_n(a) != term_ctr_n(b))) {
+        continue;
+      }
+      if (nvars > 0u) memset(subst.bindings, 0, nvars * sizeof(Term));
+      if (thvm_match(a, b, &subst)) m |= 1ull << j;
+    }
+    if (m == 0ull) return 0u;
+    cand[i] = m;
+    cnt[i] = (u32)__builtin_popcountll(m);
+    u32 p = i;
+    while (p > 0u && cnt[order[p - 1u]] > cnt[i]) {
+      order[p] = order[p - 1u];
+      p--;
+    }
+    order[p] = (u8)i;
+  }
   if (nvars > 0u) memset(subst.bindings, 0, nvars * sizeof(Term));
-  return fol_subsume_rec(c1, 0u, frozen, n2, used, &subst, nvars);
+  return fol_subsume_rec(c1, order, cand, 0u, frozen, 0ull, &subst, nvars);
 }
 
 fn u8 fol_subsumes_frozen(const FolClause *c1, const FolLit *frozen, u32 n2) {
