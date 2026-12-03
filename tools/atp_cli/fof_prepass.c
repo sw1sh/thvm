@@ -84,10 +84,11 @@
 // the Theorem claim is sound.  The converse fails -- completion has
 // no case split, so or-reasoning beyond unit propagation is out of
 // reach (a clause whose disjuncts must be analyzed under separate
-// assumptions never resolves) -- but failure is GaveUp, never
-// CounterSatisfiable: g_cli_fof_applied joins cli_strategy_complete
-// (the horn/equals pattern), which is exactly the honest-incomplete
-// discipline.
+// assumptions never resolves) -- so a saturation of a table with an
+// or-encoded clause is GaveUp, never CounterSatisfiable
+// (cli_fof_claim_ok).  Without one the table is the ifeq encoding of a
+// Horn set, complete as well as sound, and its saturation answers
+// (docs/ATP/saturation.md).
 //
 // Distribution blow-up: fol_distribute is worst-case exponential, so
 // each record's CNF size is estimated first (sum over AND, capped
@@ -99,7 +100,7 @@
 // aux predicates treated as ordinary predicates.  Tseitin output is
 // mostly non-Horn, so it rides the or-lane.
 
-static int g_cli_fof_applied     = 0;  // encoding ran: GaveUp, never Satisfiable
+static int g_cli_fof_applied     = 0;  // the FOF front end built the table
 static int g_cli_fof_conjecture  = 0;  // conjecture role seen: SZS FOF ontology (Theorem)
 static int g_cli_fof_trivial     = 0;  // clausification derived the empty clause
 static int g_cli_fof_satref      = 0;  // clausal pre-pass derived the empty clause
@@ -247,9 +248,9 @@ typedef struct {
 // (g_fof_soft_oversize) an encoding that overflows the serializer
 // buffer or the .pr side bound DROPS that clause instead of giving up
 // the run.  Dropping an input clause only shrinks the set -- a subset
-// refutation is still a refutation, and the FOF path never reports
-// Satisfiable -- so the cost is completeness the run never had, where
-// the hard give-up cost the WHOLE problem (the Mizar SET007 families
+// refutation is still a refutation, and g_fof_dropped_n refuses the
+// Satisfiable claim -- so the cost is completeness, where the hard
+// give-up cost the WHOLE problem (the Mizar SET007 families
 // carry a handful of giant definition clauses whose ifeq towers blow
 // the 2048-char side bound; every slice died on the first one).  The
 // goal-side pushes (direct goal, or-lane helpers, dispatcher) keep

@@ -98,6 +98,7 @@ static char g_curry_ap2[TP_NAME_LEN];
 static char (*g_curry_fn)[TP_NAME_LEN] = NULL;   // g_curry_nfn entries
 static int  *g_curry_ar = NULL;
 static int   g_curry_nfn = 0;
+static int   g_curry_dropped = 0;   // axiom units the pass dropped
 
 static void tp_curry_wide(TpProblem *tp) {
   int wide = 0;
@@ -120,8 +121,8 @@ static void tp_curry_wide(TpProblem *tp) {
     g_curry_ar[g_curry_nfn++] = tp->syms[i].arity;
   }
   // A curried side past the side buffer cannot be represented: such an
-  // AXIOM-side unit drops (a subset refutation is still a refutation,
-  // and the equational lanes never claim satisfiability); only an
+  // AXIOM-side unit drops (a subset refutation is still a refutation;
+  // g_curry_dropped then refuses the Satisfiable claim); only an
   // unrepresentable goal ends the lane.
   int changed = 0, dropped = 0, w = 0;
   for (int c = 0; c < tp->n_cls; c++) {
@@ -142,7 +143,7 @@ static void tp_curry_wide(TpProblem *tp) {
       }
       free(rw);
     }
-    if (!keep) { dropped++; continue; }
+    if (!keep) { dropped++; g_curry_dropped = 1; continue; }
     if (w != c) tp->cls[w] = tp->cls[c];
     w++;
   }

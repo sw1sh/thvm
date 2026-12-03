@@ -1362,8 +1362,9 @@ static void usage(FILE *fp) {
     "TPTP FOF input (and non-unit CNF) is clausified and encoded into unit\n"
     "equations: Horn clauses via the '-10' ifeq scheme, non-Horn clauses via a\n"
     "sound-but-incomplete or/eq reification (--fof-or=0 restores the Horn-only\n"
-    "give-up); success reports SZS Theorem for a conjecture, failure always\n"
-    "GaveUp (--fof=0 disables the front-end).\n");
+    "give-up); success reports SZS Theorem for a conjecture, a saturation that\n"
+    "certifies a model Satisfiable / CounterSatisfiable, anything else GaveUp\n"
+    "(--fof=0 disables the front-end).\n");
 }
 
 int main(int argc, char **argv) {
@@ -1964,6 +1965,8 @@ int main(int argc, char **argv) {
       // the exact strings the .pr will carry (post-transform, post-
       // canon), so engine-trace axiom leaves resolve their source.
       if (g_prov_on) prov_build_leaf_table(&tp);
+      g_cli_n_goals = 0;
+      for (int i = 0; i < tp.n_cls; i++) g_cli_n_goals += tp.cls[i].neg;
       const char *base = strrchr(file, '/');
       base = (base != NULL) ? base + 1 : file;
       char pname[256];
@@ -2134,10 +2137,16 @@ int main(int argc, char **argv) {
     dup2(real_stdout, 1);   // restore the real stdout for the SZS line
     close(real_stdout);
   }
-  // Inside a schedule slice, only a SUCCESS prints its SZS line -- the
+  // A saturation that certifies a model (cli_strategy_complete) is an
+  // answer like a proof: CounterSatisfiable for a negated conjecture,
+  // Satisfiable for clausal input.
+  int sat_claim = g_cli_tptp_mode && !g_cli_fe_decided &&
+                  g_atp_bench_status == (int)ATP_QUEUE_EMPTY &&
+                  cli_strategy_complete();
+  // Inside a schedule slice, only an answer prints its SZS line -- the
   // schedule wrapper owns the single final status otherwise.
   if (szs && getenv("FINDPROOF_SLICE") != NULL
-      && g_atp_bench_status != (int)ATP_PROVED) szs = 0;
+      && g_atp_bench_status != (int)ATP_PROVED && !sat_claim) szs = 0;
   if (g_cli_szs_printed) szs = 0;
   if (szs) {
     const char *tag;
@@ -2147,7 +2156,8 @@ int main(int argc, char **argv) {
       tag = (g_atp_bench_status == (int)ATP_PROVED)      ?
                 (g_cli_fof_conjecture ? "Theorem" : "Unsatisfiable") :
             (g_atp_bench_status == (int)ATP_QUEUE_EMPTY) ?
-                (cli_strategy_complete() && !g_cli_thf ? "Satisfiable" : "GaveUp") :
+                (!sat_claim ? "GaveUp" :
+                 g_cli_fof_conjecture ? "CounterSatisfiable" : "Satisfiable") :
             (g_atp_bench_status == (int)ATP_TIMEOUT)     ? "ResourceOut" :
             // Memory-guard aborts are ResourceOut in the SZS ontology
             // (Timeout is time only; the guard pops fire mid-wall).
@@ -2161,6 +2171,9 @@ int main(int argc, char **argv) {
     printf("%% SZS status %s for %s\n", tag, file);
   }
   if (tmp_pr[0] != '\0' && !keep_pr) unlink(tmp_pr);
-  if (g_atp_bench_status == (int)ATP_PROVED || g_cli_fe_decided) return 0;
+  if (g_atp_bench_status == (int)ATP_PROVED || g_cli_fe_decided ||
+      sat_claim) {
+    return 0;
+  }
   return (rc != 0) ? rc : 1;
 }

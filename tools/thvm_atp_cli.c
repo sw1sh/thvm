@@ -26,8 +26,8 @@
 // A multi-goal CONCLUSION block (or several negative TPTP units) is
 // proved as a conjunction: every goal must join.  For several negative
 // units that is sound for Unsatisfiable but stricter than refutation
-// requires (any single one suffices); CASC UEQ problems carry exactly
-// one.
+// requires (any single one suffices), so a saturation then answers
+// GaveUp, never Satisfiable; CASC UEQ problems carry exactly one.
 //
 // Encoded-Horn preprocessing: problems that encode Horn logic through
 // a dispatcher axiom ifeqN(X,X,Y,Z) = Y (TPTP's -10 UEQ class) are
@@ -40,9 +40,12 @@
 // distribution; Tseitin on distribution blow-up) and equationalized:
 // the Horn fragment with exactly that ifeq scheme, non-Horn clauses
 // through a sound-but-incomplete or/eq reification -- see tp_fof_load.
-// Success on a conjecture reports SZS Theorem; failure is always
-// GaveUp (never CounterSatisfiable).  --fof=0 disables; --fof-or=0
-// restores the Horn-only give-up on non-Horn input.
+// Success on a conjecture reports SZS Theorem.  A saturation reports
+// Satisfiable / CounterSatisfiable where it certifies a model: the
+// clausal pre-pass's under a complete configuration, the equational
+// engine's on the ifeq encoding of a Horn set (docs/ATP/saturation.md);
+// anything else is GaveUp.  --fof=0 disables; --fof-or=0 restores the
+// Horn-only give-up on non-Horn input.
 //
 // Typed input: tff() records within TF0 are erased to fof() text before
 // the FOF front-end reads the problem, sound and complete through

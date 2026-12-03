@@ -18,9 +18,9 @@
 // instance (base) or a rule conclusion (a modus-ponens step); a proved
 // GROUND goal is a genuine theorem, memoized and reusable anywhere.  On
 // success theorem(G)=true is released as a unit (a real consequence),
-// which refutes the negated goal true != theorem(G); g_cli_horn_applied
-// gates the Satisfiable claim.  THVM_ATP_HORN_BACK unset/0 disables and
-// the whole lane is a no-op (default build byte-identical).
+// which refutes the negated goal true != theorem(G).  THVM_ATP_HORN_BACK
+// unset/0 disables and the whole lane is a no-op (default build
+// byte-identical).
 
 static int    g_bk_on = 0;                 // THVM_ATP_HORN_BACK
 static int   *g_bk_bind = NULL;            // per global var id: node or -1
@@ -938,7 +938,6 @@ static void tp_horn_release(TpProblem *tp) {
   // goal true != theorem(G)) and claim the direct SZS route.
   if (g_bk_on && horn_backward_prove(tp)) {
     g_horn_goal_reached = 1;
-    g_cli_horn_applied = 1;
     // Emit the proved theorem unit so --proof / the engine reconstruct a
     // refutation (the direct SZS route skips the engine when no proof is
     // requested; the unit is a real consequence either way).  Under
@@ -1339,7 +1338,6 @@ static void tp_horn_release(TpProblem *tp) {
               "complete derivation record -- excluded from --proof input\n",
               n_prov_trunc);
   }
-  if (released_kept > 0) g_cli_horn_applied = 1;
   {
     int n_sg_hit = 0;
     for (int i = 0; i < g_hrel_n; i++) n_sg_hit += g_hrel[i].sg_hit;

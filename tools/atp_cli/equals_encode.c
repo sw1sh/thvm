@@ -29,7 +29,7 @@
 //        the encoding is satisfiable.
 // Unsatisfiable therefore transfers both ways.  A saturation under
 // the encoding still reports GaveUp, never Satisfiable
-// (g_cli_equals_applied, the g_cli_*_applied gate pattern) -- belt
+// (g_cli_equals_applied refuses it in cli_strategy_complete) -- belt
 // and suspenders on top of the g_cli_goal_existential gate.
 //
 // OPT-IN (--equals-goal=1), not the default: the engine's narrowing

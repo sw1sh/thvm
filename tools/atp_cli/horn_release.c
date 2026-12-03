@@ -14,12 +14,12 @@
 // every condition of a decoded clause simultaneously unifies with
 // known unit facts (each fact renamed apart), the instantiated
 // conclusion is released as a new unit equation.  Released units are
-// logical consequences of the input, so Unsatisfiable stays valid;
-// g_cli_horn_applied gates the Satisfiable claim exactly like
-// g_cli_sine_applied does.  THVM_ATP_HORN=0 disables; otherwise the
-// pass is a no-op unless a dispatcher axiom is detected.
+// logical consequences of the input, so Unsatisfiable stays valid, and
+// the pass only adds clauses, so a saturation of the result is a model
+// of the input too (Satisfiable stays valid).  THVM_ATP_HORN=0
+// disables; otherwise the pass is a no-op unless a dispatcher axiom is
+// detected.
 
-static int g_cli_horn_applied = 0;
 static int g_prov_on;   // --proof lineage capture (provenance module below)
 
 // Terms live in a growable node/arg arena.  head >= 0 is an index

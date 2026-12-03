@@ -63,11 +63,63 @@ static void cli_unjustified(const char *name, const char *why) {
     snprintf(g_cli_unjust_what, sizeof g_cli_unjust_what, "%s %s", name, why);
 }
 
-// 1 when no completeness-breaking pruning is active AND the goal is
-// ground, so a saturation (QUEUE_EMPTY) soundly reports Satisfiable;
-// else GaveUp.  An existential goal (variables in the negative unit)
-// is decided by BUDGETED narrowing, so its saturation witnesses
-// nothing.
+// Negative units in the emitted .pr (main sets it): the engine proves
+// several as a CONJUNCTION, so a saturation that joins one of them and
+// not another reads QUEUE_EMPTY on an unsatisfiable problem.
+static int g_cli_n_goals = 0;
+
+// The knobs a saturation may answer under in a schedule slice or
+// through the FOF front end: the WM preset the equational claim rests
+// on, front-end switches that only skip a pass (and the passes they
+// skip either add consequences or refuse below), and process plumbing.
+// Every other THVM_ATP_* knob moves the engine off the configuration
+// the claim was argued for.  docs/ATP/saturation.md has the argument.
+extern char **environ;
+static int cli_env_claim_safe(void) {
+  static const char *ok[] = {
+    "THVM_ATP_WALDMEISTER", "THVM_ATP_UNFAILING", "THVM_ATP_HORN",
+    "THVM_ATP_FOF", "THVM_ATP_FOF_SAT", "THVM_ATP_FOF_SAT_WALL",
+    "THVM_ATP_FOF_SINE", "THVM_ATP_FOF_SLICE", "THVM_ATP_CANON_INPUT",
+    "THVM_ATP_CURRY", "THVM_ATP_SINE", "THVM_ATP_SCHED_MAX_PAR",
+    "THVM_ATP_RSS_ABORT_MB", "THVM_ATP_HISTORY_EXPORT", NULL };
+  for (char **e = environ; *e != NULL; e++) {
+    if (strncmp(*e, "THVM_ATP_", 9) != 0) {
+      continue;
+    }
+    size_t n = strcspn(*e, "=");
+    int hit = 0;
+    for (int i = 0; ok[i] != NULL && !hit; i++) {
+      hit = strlen(ok[i]) == n && strncmp(*e, ok[i], n) == 0;
+    }
+    if (!hit) {
+      return 0;
+    }
+  }
+  return 1;
+}
+
+// The FOF front end's equational table answers for the problem when it
+// is the Claessen-Smallbone ifeq encoding of the whole clause set: the
+// input read in full (g_fof_claim_why), no or-encoded clause (the or
+// lane is sound but not complete), no axiom dropped as oversized, not a
+// fof-split branch.  The encoding is then complete as well as sound: a
+// Horn set without a model derives every atom of some negative clause
+// by unit-resulting steps, each of which the encoding replays as
+// rewriting, so its goal is provable.
+static int cli_fof_claim_ok(void) {
+  return g_fof_claim_why == NULL && g_fof_or_ncl == 0 && !g_fof_or_used &&
+         g_fof_dropped_n == 0 && !g_fof_split_child && !g_cli_fof_trivial;
+}
+
+// 1 when a saturation (QUEUE_EMPTY) of the equational engine soundly
+// reports Satisfiable / CounterSatisfiable; else GaveUp.  The engine
+// ran a completeness-preserving configuration and lost no critical
+// pair to a bound (g_atp_bench_lossy); the goal is one ground equation
+// (an existential goal is decided by BUDGETED narrowing, so its
+// saturation witnesses nothing); and every front-end pass that ran
+// kept the problem's models: the Horn release only adds consequences,
+// while SInE, the equals encoding, definition unfolding and a curry
+// drop remove or rewrite axioms and refuse.
 static int cli_strategy_complete(void) {
   const char *mw = getenv("THVM_ATP_MAXW");
   // Twee --max-term-size: a per-side hard CP drop, lossy exactly like the
@@ -109,9 +161,17 @@ static int cli_strategy_complete(void) {
   if (!unfailing && g_atp_bench_unorient > 0) return 0;
   // A TF1 problem's unit-equality translation (tff_tf1.c) saturating is no
   // model of the problem: type variables range over the whole universe.
-  if (g_cli_tf1) return 0;
-  return !g_cli_goal_existential && !g_cli_sine_applied && !g_cli_horn_applied
-      && !g_cli_equals_applied && !g_cli_fof_applied
+  // The TH0 encoding (thf_encode.c) and the arithmetic theory axioms are
+  // incomplete, so their saturations witness nothing either.
+  if (g_cli_tf1 || g_cli_thf || g_cli_tfa) return 0;
+  if (g_atp_bench_lossy != 0u || g_cli_n_goals != 1) return 0;
+  if (g_cli_fof_applied && !cli_fof_claim_ok()) return 0;
+  if ((g_cli_fof_applied || getenv("FINDPROOF_SLICE") != NULL) &&
+      !cli_env_claim_safe()) {
+    return 0;
+  }
+  return !g_cli_goal_existential && !g_cli_sine_applied
+      && !g_cli_equals_applied && g_cli_defunfold_n == 0 && !g_curry_dropped
       && (mw == NULL || *mw == '0') && (am == NULL || *am == '0')
       && (mts == NULL || *mts == '0')
       && (rr == NULL || *rr == '0') && (en == NULL || *en == '0')

@@ -227,6 +227,11 @@ int g_atp_bench_status = -1;
 // KBO-unorientable and the bare tgt slice "saturated" in 8 steps on
 // the unsatisfiable problem).
 unsigned g_atp_bench_unorient = 0;
+// Critical pairs the last run lost to a bound rather than to a
+// redundancy argument (the queue-size cap, the LRS horizon, the per-pair
+// and depth caps of CP generation, the opt-in generation gates): a
+// QUEUE_EMPTY with any of them is no saturation certificate.
+unsigned long long g_atp_bench_lossy = 0;
 // Pre-teardown hook + context for wrappers: called (when set) right
 // before thvm_atp_free with the final state, while rules/trace/heap
 // are still live -- proof extraction happens here.  g_atp_bench_pr
@@ -3692,6 +3697,15 @@ int main(int argc, char **argv) {
     unsigned unor = 0;
     for (u32 k = 0; k < s->n_rules; k++) if (!s->r_orient[k]) unor++;
     g_atp_bench_unorient = unor;
+  }
+  {
+    u64 capped = 0u, depth_capped = 0u;
+    thvm_cp_caps_get(&capped, &depth_capped);
+    g_atp_bench_lossy = capped + depth_capped + s->n_cps_dropped_qcap +
+                        s->n_cps_dropped_lrs + s->n_cps_drc_needle_dropped +
+                        s->n_cps_dropped_nusfu + s->n_cps_dropped_einsstern +
+                        s->n_cps_dropped_simpler_join +
+                        s->n_cps_dropped_pop_gj;
   }
   const char *sn =
       (st == ATP_PROVED)      ? "PROVED" :
