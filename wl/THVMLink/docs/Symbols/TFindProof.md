@@ -54,6 +54,7 @@ RelatedTutorials: ["[Theorem Proving with THVMLink](ATP)", "[Methods and Presets
 | `"PortfolioTrace"` | the method, time and outcome of each scheduled attempt |
 | `"WallTime"` | the time in seconds of the attempt that found the proof |
 | `"RelevantAxioms"` | the axioms kept and dropped by the relevance filter |
+| `"UsedAxioms"` | the axioms as given that the proof cites, in their given order |
 | `"PreprocessedAxioms"` | the axioms as given to the prover |
 | `"TPTP"` | the proof as TPTP text in the SZS (Sutcliffe-Zimmer-Schulz) refutation format |
 | `"RawTrace"` | the inference trace of the prover |

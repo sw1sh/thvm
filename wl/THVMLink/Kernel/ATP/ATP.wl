@@ -63,7 +63,8 @@ TFindProof[\"Theorem\", \"Theory\"] resolves names through AxiomaticTheory; a mu
 TFindProof[conjecture$, \"Theory\"] proves the conjecture (an equation, a list of equations, or an Association whose Values are taken) against the named theory's axioms.
 TFindProof[axioms$] and TFindProof[\"Theory\"] saturate with no goal, returning a ProofObject whose Theorems is None; bound these with TimeConstraint since a non-terminating axiom set never saturates.
 Argument order is conjecture-first (matching FindEquationalProof); TATP is the axioms-first surface. Equations may be written lhs$ == rhs$, a pre-oriented rewrite rule, or a two-way rule (plus their Inactive forms). A List conjecture is a multi-goal conjunction proved off ONE saturation: the result is one ProofObject whose Proof dataset carries one Hypothesis/Conclusion row pair per conjunct, a Failure unless every conjunct is proved; \"Status\" returns a single tag for the whole conjunction.
-An optional last argument picks the return type from \"ProofObject\", \"Lemmas\", \"PreprocessedAxioms\", \"RelevantAxioms\", \"RawTrace\", \"Statistics\", \"Status\", \"Path\", \"Counterexample\", \"TPTP\" (or a list of these, or All); default \"ProofObject\". A single string returns that value bare, a list an Association keyed by the requested names. Returns a Failure that says why when not proved. \"TPTP\" renders the proof as an SZS-wrapped TPTP CNFRefutation string -- the CASC output format -- for File / TPTP-string input.
+An optional last argument picks the return type from \"ProofObject\", \"Lemmas\", \"PreprocessedAxioms\", \"RelevantAxioms\", \"UsedAxioms\", \"RawTrace\", \"Statistics\", \"Status\", \"Path\", \"Counterexample\", \"TPTP\" (or a list of these, or All); default \"ProofObject\". A single string returns that value bare, a list an Association keyed by the requested names. Returns a Failure that says why when not proved. \"TPTP\" renders the proof as an SZS-wrapped TPTP CNFRefutation string -- the CASC output format -- for File / TPTP-string input.
+\"UsedAxioms\" returns the axioms as given that the proof cites, in their given order.
 \"Path\" returns the witnessing rewrite path of a proved goal: the list of terms from the conjecture's lhs to its rhs (the lhs-side goal chain forward, then the rhs-side chain reversed through the shared normal form; one path per conjunct for a multi-goal conjunction), or a Failure when no goal chain was recorded. TFindEquationalPath is the dedicated surface for this spec.
 \"Counterexample\" returns a CounterexampleObject disproving the goal (a finite model in FindFiniteModels structure for a ground problem, the convergent rules plus separating normal forms otherwise), or a Failure when no countermodel is extractable. Method \"SMT\" decides a ground entailment by congruence closure and accepts a TPTP File or cnf/fof string.
 Options: MaxSteps, TimeConstraint, Method, PortfolioFrontLoad. Method accepts Automatic (problem-aware structure detection that front-loads a tailored config then falls back to the fixed portfolio), \"Portfolio\", a named preset (\"Waldmeister\", \"VampireUEQ\", \"Twee\", \"EProver\", \"VampirePortfolio\", \"VampirePortfolioCompact\", \"ENIGMA\", \"SMT\"), or an explicit config association whose keys include \"CriticalPairWeight\", \"Ordering\", \"AutoPrecedence\", \"AxiomRelevance\", \"MaxWeight\", \"AutoMaxWeight\", \"SelectionRatio\", \"GoalInterleave\", \"GroundJoin\", \"Connectedness\", \"RHSInterreduce\", \"UnfailingCP\", \"CPSetInterreduce\", \"DemoteOnLhsSimplify\", \"OrphanMurder\", \"PopSubsume\", \"ESetSubsume\", \"QueueSubsume\", \"EmissionOrder\", \"IntakeOrder\", \"MixmostNF\", \"BackwardGroundJoin\", \"Einsstern\", \"NoOverlapBelowSkolem\", \"Reclassify\", \"ReversedCompletion\", \"SUEManagement\", \"CriticalGoalInterreduce\", \"CriticalGoalWeight\", \"BackwardGoalArgue\", \"CPSide\", \"FlatSubsume\", \"CommSubsume\", \"FormationFifo\", \"EsetDistdir\", \"TracePack\", \"Precedence\", \"SkolemHighest\", \"RecordNorm\", \"SimplerJoin\", \"EncompassDemod\", \"GoalNarrow\", \"CPSetIRBudget\", \"PopRulesOnly\", \"GjDeleteRule\", \"FullInterreduce\", \"FlattenGoal\". $AtpMethodPresets lists the named presets; TAtpSchedule and TAtpDescribeMethod expand a Method. See the ATP documentation for the full option surface."];
@@ -3640,7 +3641,7 @@ atpScheduleFor[m_] := {m};
    Association of every spec.  The default ("ProofObject") returns the
    bare ProofObject, so existing call shapes are unchanged. *)
 $AtpReturnSpecs = {"ProofObject", "Lemmas", "PreprocessedAxioms",
-    "RelevantAxioms", "RawTrace", "Statistics", "Status", "Path",
+    "RelevantAxioms", "UsedAxioms", "RawTrace", "Statistics", "Status", "Path",
     "AppliedMethod", "WallTime", "PortfolioTrace", "Counterexample", "TPTP"};
 
 atpReturnSpecQ[All] := True;
@@ -4058,6 +4059,38 @@ atpReturnValue[bundle_, "Lemmas"] := atpMainRulesLemmas[bundle["cRes"]];
 atpReturnValue[bundle_, "PreprocessedAxioms"] :=
     holdToInactive /@ bundle["enc"]["AxHCsRaw"];
 atpReturnValue[bundle_, "RelevantAxioms"] := bundle["RelevantAxioms"];
+
+(* "UsedAxioms": the axioms as given that the proof cites, in their given order.  The proof keeps
+   only the axioms it cites, renumbered, and may state one turned around with its variables
+   renamed, so each given axiom is matched to the proof's Axiom rows up to both. *)
+atpReturnValue[bundle_, "UsedAxioms"] := atpUsedAxioms[bundle["ProofObject"]];
+
+atpUsedAxioms[ProofObject[_, _, axioms_, data_Association]] := With[{
+    cited = Union @@ Cases[Lookup[data, "Proof", {}],
+        HoldPattern[{"Axiom", _} -> row_Association] :>
+            atpAlphaForms[Replace[row["Statement"], HoldForm[e_] :> Hold[e]], Lookup[data, "Variables", {}]]]
+},
+    Select[Flatten[{axioms}], IntersectingQ[atpAlphaForms[Hold[#], {}], cited] &]
+];
+atpUsedAxioms[_] := $Failed;
+
+(* The forms of a held statement up to renaming its variables (the given ones, its ForAll's and
+   its patterns') and, for an equation, the order of its sides. *)
+atpAlphaForms[h_Hold, vars_List] := With[{
+    vs = Union[vars, Flatten[Cases[h, HoldPattern[ForAll][v_, __] :> {v}, {0, Infinity}]],
+        Cases[h, Verbatim[Pattern][s_Symbol, _] :> s, {0, Infinity}]]
+},
+    atpAlphaCanon[#, vs] & /@ atpHeldSides[h /. Verbatim[Pattern][s_Symbol, _] :> s]
+];
+
+atpHeldSides[Hold[ForAll[_, b_]]] := atpHeldSides[Hold[b]];
+atpHeldSides[Hold[ForAll[_, _, b_]]] := atpHeldSides[Hold[b]];
+atpHeldSides[Hold[(Equal | Rule | TwoWayRule | Inactive[Equal])[l_, r_]]] := {Hold[l, r], Hold[r, l]};
+atpHeldSides[h_Hold] := {h};
+
+atpAlphaCanon[h_Hold, vars_List] := With[{names = DeleteDuplicates @ Cases[h, s_Symbol /; MemberQ[vars, s], {-1}, Heads -> True]},
+    h /. Thread[names -> Array[atpAlphaVar, Length[names]]]
+];
 atpReturnValue[bundle_, "RawTrace"] := With[{cR = bundle["cRes"]},
     Module[{rw = cR["TraceRaw"], offs = cR["TraceOffsets"]},
         If[ ! ListQ[offs], Return[$Failed]];
@@ -4649,6 +4682,23 @@ atpEquationalizeGoal[conjecture_, axioms_List] :=
             ]
         ]
     ];
+(* "UsedAxioms" of a predicate problem names the propositions as given, not the equations the
+   prover saw: a proposition is used when its own equationalization shares an equation with the
+   proof's, the Boolean algebra's base equations, which every proposition brings, left out. *)
+atpPredicateUsed[res_, "UsedAxioms", conjecture_, axioms_] := atpPredicateUsedAxioms[res, conjecture, axioms];
+atpPredicateUsed[res_Association, spec_, conjecture_, axioms_] /; KeyExistsQ[res, "UsedAxioms"] :=
+    MapAt[atpPredicateUsedAxioms[#, conjecture, axioms] &, res, Key["UsedAxioms"]];
+atpPredicateUsed[res_, _, _, _] := res;
+
+atpPredicateUsedAxioms[used_List, conjecture_, axioms_] := Module[{forms, cited, base},
+    forms[props_] := Union @@ (atpAlphaForms[Hold[#], {}] & /@
+        Replace[Quiet[atpEquationalizeGoal[conjecture, props]], {{_, e_List} :> e, _ -> {}}]);
+    cited = Union @@ (atpAlphaForms[Hold[#], {}] & /@ used);
+    base = forms[{}];
+    Select[Flatten[{axioms}], IntersectingQ[Complement[forms[{#}], base], cited] &]
+];
+atpPredicateUsedAxioms[other_, _, _] := other;
+
 (* Method -> "WaldmeisterProcess" (bare or a {"WaldmeisterProcess", ...}
    suboption list) routes to the real Waldmeister binary instead of the
    internal completion engine. *)
@@ -4677,7 +4727,8 @@ TFindProof[conjecture_, axioms_List, returnSpec_ ? atpReturnSpecQ, opts : Option
     Which[
         ! MatchQ[returnSpec, "ProofObject"],
             With[{eq = atpEquationalizeGoal[conjecture, axioms]},
-                If[ FailureQ[eq], eq, TFindProof[eq[[1]], eq[[2]], returnSpec, opts]]
+                If[ FailureQ[eq], eq,
+                    atpPredicateUsed[TFindProof[eq[[1]], eq[[2]], returnSpec, opts], returnSpec, conjecture, axioms]]
             ],
         atpWaldmeisterProcessQ[{opts}],
             atpWaldmeisterPredicateProof[conjecture, axioms, opts],

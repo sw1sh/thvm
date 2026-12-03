@@ -1649,6 +1649,40 @@ VerificationTest[
     {True, {"Dropped", "Kept", "Mode"}},
     TestID -> "ATP/returnspec/relevantaxioms-assoc"
 ]
+
+(* "UsedAxioms" gives the axioms as given that the proof cites, in their given order: the chain
+   a -> b -> c cites two of four, and a single axiom outside a list is returned in a list. *)
+VerificationTest[
+    {TFindProof[a == c, {c == d, a == b, x == y, b == c}, "UsedAxioms", TimeConstraint -> 10],
+     TFindProof[a == b, a == b, "UsedAxioms", TimeConstraint -> 10]},
+    {{a == b, b == c}, {a == b}},
+    TestID -> "ATP/returnspec/usedaxioms-ground-chain"
+]
+
+(* An axiom the proof states turned around, with its variables renamed, still counts as cited;
+   one that the proof does not touch is left out. *)
+VerificationTest[
+    Module[{group = {ForAll[{x, y, z}, op[op[x, y], z] == op[x, op[y, z]]], ForAll[x, op[e, x] == x], ForAll[x, op[inv[x], x] == e]},
+            unused = ForAll[x, g[g[x]] == x], used},
+        used = TFindProof[op[a, inv[a]] == e, Append[group, unused], "UsedAxioms", TimeConstraint -> 30];
+        {ListQ[used], SubsetQ[group, used], Length[used] >= 2, MemberQ[used, unused]}
+    ],
+    {True, True, True, False},
+    TestID -> "ATP/returnspec/usedaxioms-up-to-renaming"
+]
+
+(* A predicate problem's used axioms are its propositions as given, not the equations the prover saw. *)
+VerificationTest[
+    TFindProof[mortal[socrates], {ForAll[x, Implies[man[x], mortal[x]]], man[socrates], man[plato]}, "UsedAxioms", TimeConstraint -> 20],
+    {ForAll[x, Implies[man[x], mortal[x]]], man[socrates]},
+    TestID -> "ATP/returnspec/usedaxioms-predicate-propositions"
+]
+
+VerificationTest[
+    Replace[TFindProof[a == d, {a == b}, "UsedAxioms", TimeConstraint -> 10], f_Failure :> {f[[1]], f[[2, "Tag"]]}],
+    {"TFindProof", "noproof"},
+    TestID -> "ATP/returnspec/usedaxioms-no-proof"
+]
 VerificationTest[
     ListQ[TFindProof["InverseOfInverse", "AbelianGroupAxioms",
         "RawTrace"]],
