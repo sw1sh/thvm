@@ -1675,12 +1675,12 @@ static u8 cnf_lit_gt(const CnfState *s, const FolLit *x, const FolLit *y) {
 }
 
 // Demodulation as a redundancy (Bachmair and Ganzinger): rewriting C
-// with l = r at lσ deletes C, which is redundant only when the instance
-// lσ = rσ is smaller than C.  That holds at a strict subterm, in a
+// with l = r at the instance l' = r' deletes C, which is redundant only
+// when l' = r' is smaller than C.  That holds at a strict subterm, in a
 // negative literal and in a predicate's arguments (the side or atom
-// above lσ is greater than both lσ and rσ), but not always at the top
-// of a side of a positive equation lσ = t: there {lσ, rσ} < {lσ, t}
-// needs t > rσ, or another literal of C greater than lσ = rσ.
+// above l' is greater than both l' and r'), but not always at the top
+// of a side of a positive equation l' = t: there {l', r'} < {l', t}
+// needs t > r', or another literal of C greater than l' = r'.
 static u8 cnf_demod_top_ok(const CnfState *s, const FolClause *c, u32 li,
                            Term other, Term lsig, Term rsig) {
   if (!cnf_has_ordering(s) || cnf_compare(s, other, rsig) == KBO_GT) {

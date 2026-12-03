@@ -1966,7 +1966,9 @@ int main(int argc, char **argv) {
       // canon), so engine-trace axiom leaves resolve their source.
       if (g_prov_on) prov_build_leaf_table(&tp);
       g_cli_n_goals = 0;
-      for (int i = 0; i < tp.n_cls; i++) g_cli_n_goals += tp.cls[i].neg;
+      for (int i = 0; i < tp.n_cls; i++) {
+        g_cli_n_goals += tp.cls[i].neg;
+      }
       const char *base = strrchr(file, '/');
       base = (base != NULL) ? base + 1 : file;
       char pname[256];

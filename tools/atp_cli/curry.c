@@ -143,7 +143,11 @@ static void tp_curry_wide(TpProblem *tp) {
       }
       free(rw);
     }
-    if (!keep) { dropped++; g_curry_dropped = 1; continue; }
+    if (!keep) {
+      dropped++;
+      g_curry_dropped = 1;
+      continue;
+    }
     if (w != c) tp->cls[w] = tp->cls[c];
     w++;
   }

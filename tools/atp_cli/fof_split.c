@@ -1772,7 +1772,9 @@ static int fof_clausal_prepass_once(FolClause **cls, const u8 *ccnj, int ncl,
     i32 cid = cnf_add_clause_goal(s, c, ccnj[i]);   // takes ownership (a
                             // dropped clause only shrinks the set: a
                             // subset refutation is still a refutation)
-    if (cid < 0) whole = 0u;
+    if (cid < 0) {
+      whole = 0u;
+    }
     if (id2cnf != NULL && cid >= 0 && cid < id2cap) id2cnf[cid] = i;
   }
   // cnf_run with a wall guard and a heap guard: paramodulation storms
@@ -2403,19 +2405,33 @@ static const char *fof_oe_text_refusal(const char *text) {
 static const char *fof_claim_refusal(const char *text, u8 *skind,
                                      u32 *sarity) {
   const char *why = fof_oe_text_refusal(text);
-  if (why == NULL && g_oe_role_bad) why = "role outside the axiom/conjecture family";
-  if (why == NULL && g_cli_tfa) why = "arithmetic input (its theory axioms are incomplete)";
-  if (why == NULL && g_cli_tf1) why = "polymorphic input (its models need not be TF1 models)";
-  if (why == NULL && g_cli_thf) why = "higher-order input (its encoding is incomplete)";
+  if (why == NULL && g_oe_role_bad) {
+    why = "role outside the axiom/conjecture family";
+  }
+  if (why == NULL && g_cli_tfa) {
+    why = "arithmetic input (its theory axioms are incomplete)";
+  }
+  if (why == NULL && g_cli_tf1) {
+    why = "polymorphic input (its models need not be TF1 models)";
+  }
+  if (why == NULL && g_cli_thf) {
+    why = "higher-order input (its encoding is incomplete)";
+  }
   for (int r = 0; why == NULL && r < g_oe_nform; r++) {
-    if (!fof_oe_sig_form(g_oe_form[r], skind, sarity))
+    if (!fof_oe_sig_form(g_oe_form[r], skind, sarity)) {
       why = "symbol shape (arity clash, predicate used as function, ...)";
+    }
   }
   for (int i = 0; why == NULL && i < pc_nsyms; i++) {
-    if (skind[i] == 0u) continue;
+    if (skind[i] == 0u) {
+      continue;
+    }
     const char *sp = fof_oe_spelling(pc_sym[i]);
-    if (sp == NULL) why = "number, distinct object or $-symbol";
-    else if (fof_oe_quote_alias(sp)) why = "quoted atom aliasing a plain name";
+    if (sp == NULL) {
+      why = "number, distinct object or $-symbol";
+    } else if (fof_oe_quote_alias(sp)) {
+      why = "quoted atom aliasing a plain name";
+    }
   }
   return why;
 }
@@ -2495,8 +2511,11 @@ static void fof_one_elt_claim(const char *text) {
   u8 *skind = (u8 *)calloc((size_t)pc_nsyms + 1u, 1u);
   u32 *sarity = (u32 *)calloc((size_t)pc_nsyms + 1u, sizeof(u32));
   signed char *pval = (signed char *)calloc((size_t)pc_nsyms + 1u, 1u);
-  if (skind == NULL || sarity == NULL || pval == NULL) why = "OOM";
-  if (why == NULL) why = fof_claim_refusal(text, skind, sarity);
+  if (skind == NULL || sarity == NULL || pval == NULL) {
+    why = "OOM";
+  } else {
+    why = fof_claim_refusal(text, skind, sarity);
+  }
   if (why == NULL) {
     for (int k = 0; k < g_oe_nvar; k++) {
       u64 key = g_oe_key[k];

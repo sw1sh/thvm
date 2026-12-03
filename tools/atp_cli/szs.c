@@ -163,9 +163,15 @@ static int cli_strategy_complete(void) {
   // model of the problem: type variables range over the whole universe.
   // The TH0 encoding (thf_encode.c) and the arithmetic theory axioms are
   // incomplete, so their saturations witness nothing either.
-  if (g_cli_tf1 || g_cli_thf || g_cli_tfa) return 0;
-  if (g_atp_bench_lossy != 0u || g_cli_n_goals != 1) return 0;
-  if (g_cli_fof_applied && !cli_fof_claim_ok()) return 0;
+  if (g_cli_tf1 || g_cli_thf || g_cli_tfa) {
+    return 0;
+  }
+  if (g_atp_bench_lossy != 0u || g_cli_n_goals != 1) {
+    return 0;
+  }
+  if (g_cli_fof_applied && !cli_fof_claim_ok()) {
+    return 0;
+  }
   if ((g_cli_fof_applied || getenv("FINDPROOF_SLICE") != NULL) &&
       !cli_env_claim_safe()) {
     return 0;
