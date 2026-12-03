@@ -273,6 +273,8 @@ struct I10Name {
   const char *sk_prefix;
   const char *sk_tag;
   const char *pretty;
+  // A tff variable's sort; NULL is $i.
+  const char *sort;
 };
 
 typedef struct I10Fun I10Fun;
@@ -345,10 +347,10 @@ typedef struct I10FunTab {
   int n;
 } I10FunTab;
 
-static I10Name g_i10_ty_i = {I10_FIXED, -1, "$i", NULL, NULL, 0, NULL, NULL, NULL};
+static I10Name g_i10_ty_i = {I10_FIXED, -1, "$i", NULL, NULL, 0, NULL, NULL, NULL, NULL};
 static long long g_i10_interned;
 static long long g_i10_counter;
-// 0 before the first cnf or fof record, then 1 for cnf, 2 for fof.
+// 0 before the first cnf or fof record, then 1 for cnf, 2 for fof or tff.
 static int g_i10_kind;
 static int g_i10_bulk_done;
 static int g_i10_ndefs;
@@ -2656,14 +2658,14 @@ static void i10_print(FILE *out, I10Vec *clauses, const char *source, const char
   fprintf(out, "%%------------------------------------------------------------------------------\n");
 }
 
-// --- parser (TPTP.Parse.Core: cnf, fof, include) ---------------------------
+// --- parser (TPTP.Parse.Core: cnf, fof, include; tff for tff_erase.c) ------
 
 enum {
   I10T_EOF, I10T_ATOM, I10T_VAR, I10T_NUM, I10T_DOLLAR, I10T_DQ,
   I10T_LP, I10T_RP, I10T_LB, I10T_RB, I10T_COMMA, I10T_DOT, I10T_COLON,
   I10T_OR, I10T_AND, I10T_NOT, I10T_IFF, I10T_IMP, I10T_FOL, I10T_XOR,
   I10T_NOR, I10T_NAND, I10T_EQ, I10T_NEQ, I10T_ALL, I10T_EX, I10T_STAR,
-  I10T_OTHER
+  I10T_GT, I10T_OTHER
 };
 
 typedef struct I10Parser {
@@ -2677,9 +2679,25 @@ typedef struct I10Parser {
 
 typedef struct I10Scope {
   int cnf;
+  int typed;
   I10Vec names;
   I10Vec vars;
 } I10Scope;
+
+// tff records are read only for tff_erase.c, which sets g_i10_tff; the
+// -10 encoder rejects them.  A type declaration declares a sort
+// (s: $tType) or a symbol's argument sorts and result sort, within TF0.
+typedef struct I10Decl {
+  const char *tag;
+  const char *name;
+  int is_sort;
+  int nargs;
+  const char **args;
+  const char *res;
+} I10Decl;
+
+static int g_i10_tff;
+static I10Vec g_i10_decls;
 
 typedef struct I10Sel {
   const char **names;
@@ -2808,6 +2826,7 @@ static void i10_lex(I10Parser *ps) {
       case '!': ps->tok = I10T_ALL; break;
       case '?': ps->tok = I10T_EX; break;
       case '*': ps->tok = I10T_STAR; break;
+      case '>': ps->tok = I10T_GT; break;
       default: ps->tok = I10T_OTHER; break;
     }
   }
@@ -2831,6 +2850,160 @@ static I10Name *i10_scope_find(I10Scope *sc, const char *name) {
 }
 
 static I10Term *i10_p_term(I10Parser *ps, I10Scope *sc);
+
+static void i10_nest_in(I10Parser *ps);
+
+// --- tff types (TF0: $i, $o and declared sorts) ---------------------------
+
+static const char *i10_p_sort(I10Parser *ps) {
+  const char *s = ps->text;
+  switch (ps->tok) {
+    case I10T_ATOM:
+      i10_lex(ps);
+      if (ps->tok == I10T_LP) {
+        i10_syntax(ps, i10_fmt("type constructor %s with arguments: TF1 is outside TF0", s));
+      }
+      return s;
+    case I10T_DOLLAR:
+      if (strcmp(s, "$int") == 0 || strcmp(s, "$rat") == 0 || strcmp(s, "$real") == 0) {
+        i10_syntax(ps, i10_fmt("arithmetic sort %s is outside TF0", s));
+      }
+      if (strcmp(s, "$i") != 0 && strcmp(s, "$o") != 0 && strcmp(s, "$tType") != 0) {
+        i10_syntax(ps, i10_fmt("type %s is outside TF0", s));
+      }
+      i10_lex(ps);
+      return s;
+    case I10T_VAR:
+      i10_syntax(ps, i10_fmt("type variable %s: TF1 is outside TF0", s));
+    default:
+      i10_syntax(ps, "expected a type");
+  }
+}
+
+static const char *i10_p_var_sort(I10Parser *ps) {
+  const char *s = i10_p_sort(ps);
+  if (strcmp(s, "$tType") == 0) {
+    i10_syntax(ps, "a type variable: TF1 is outside TF0");
+  }
+  if (strcmp(s, "$o") == 0) {
+    i10_syntax(ps, "a $o variable: FOOL is outside TF0");
+  }
+  return s;
+}
+
+// A type expression: an atomic sort (atom), a product s1 * ... * sn (k, n)
+// or a mapping k[0] > k[1] (map).
+typedef struct I10Ty I10Ty;
+struct I10Ty {
+  const char *atom;
+  I10Ty **k;
+  int n;
+  int map;
+};
+
+static I10Ty *i10_p_ty(I10Parser *ps);
+
+static I10Ty *i10_p_ty_unit(I10Parser *ps) {
+  if (ps->tok == I10T_LP) {
+    i10_lex(ps);
+    i10_nest_in(ps);
+    I10Ty *t = i10_p_ty(ps);
+    ps->nest--;
+    i10_expect(ps, I10T_RP, "')' in a type");
+    return t;
+  }
+  if (ps->tok == I10T_ALL) {
+    i10_lex(ps);
+    if (ps->tok == I10T_GT) {
+      i10_syntax(ps, "a polymorphic type (!>): TF1 is outside TF0");
+    }
+    i10_syntax(ps, "expected a type");
+  }
+  I10Ty *t = (I10Ty *)i10_alloc(sizeof(I10Ty));
+  t->atom = i10_p_sort(ps);
+  return t;
+}
+
+static I10Ty *i10_p_ty(I10Parser *ps) {
+  I10Ty *t = i10_p_ty_unit(ps);
+  if (ps->tok == I10T_STAR) {
+    I10Vec fs = {NULL, 0, 0};
+    i10_push(&fs, t);
+    while (ps->tok == I10T_STAR) {
+      i10_lex(ps);
+      i10_push(&fs, i10_p_ty_unit(ps));
+    }
+    t = (I10Ty *)i10_alloc(sizeof(I10Ty));
+    t->k = (I10Ty **)fs.v;
+    t->n = fs.n;
+  }
+  if (ps->tok == I10T_GT) {
+    i10_lex(ps);
+    I10Ty *m = (I10Ty *)i10_alloc(sizeof(I10Ty));
+    m->map = 1;
+    m->n = 2;
+    m->k = (I10Ty **)i10_alloc(2 * sizeof(I10Ty *));
+    m->k[0] = t;
+    i10_nest_in(ps);
+    m->k[1] = i10_p_ty(ps);
+    ps->nest--;
+    t = m;
+  }
+  return t;
+}
+
+// The body of tff(tag, type, name: type).
+static void i10_p_type_decl(I10Parser *ps, const char *tag) {
+  int open = 0;
+  while (ps->tok == I10T_LP) {
+    open++;
+    i10_lex(ps);
+  }
+  if (ps->tok != I10T_ATOM) {
+    i10_syntax(ps, "expected a symbol to declare");
+  }
+  I10Decl *d = (I10Decl *)i10_alloc(sizeof(I10Decl));
+  d->tag = tag;
+  d->name = ps->text;
+  i10_lex(ps);
+  i10_expect(ps, I10T_COLON, "':' in a type declaration");
+  I10Ty *t = i10_p_ty(ps);
+  for (; open > 0; open--) {
+    i10_expect(ps, I10T_RP, "')' after a type declaration");
+  }
+  I10Ty *res = t;
+  if (t->map) {
+    I10Ty *a = t->k[0];
+    res = t->k[1];
+    I10Ty **as = (a->atom != NULL || a->map) ? &t->k[0] : a->k;
+    d->nargs = (a->atom != NULL || a->map) ? 1 : a->n;
+    d->args = (const char **)i10_alloc(sizeof(char *) * (size_t)d->nargs);
+    for (int i = 0; i < d->nargs; i++) {
+      if (as[i]->atom == NULL) {
+        i10_syntax(ps, i10_fmt("%s: a higher-order argument type is outside TF0", d->name));
+      }
+      if (strcmp(as[i]->atom, "$tType") == 0) {
+        i10_syntax(ps, i10_fmt("%s: a type constructor (TF1) is outside TF0", d->name));
+      }
+      if (strcmp(as[i]->atom, "$o") == 0) {
+        i10_syntax(ps, i10_fmt("%s: a $o argument (FOOL) is outside TF0", d->name));
+      }
+      d->args[i] = as[i]->atom;
+    }
+  }
+  if (res->atom == NULL) {
+    i10_syntax(ps, i10_fmt("%s: %s", d->name, res->map ? "a higher-order result type is outside TF0"
+                                                           : "expected a type"));
+  }
+  if (strcmp(res->atom, "$tType") == 0) {
+    if (t->map) {
+      i10_syntax(ps, i10_fmt("%s: a type constructor (TF1) is outside TF0", d->name));
+    }
+    d->is_sort = 1;
+  }
+  d->res = res->atom;
+  i10_push(&g_i10_decls, d);
+}
 
 static I10Term *i10_p_var(I10Parser *ps, I10Scope *sc) {
   I10Name *v = i10_scope_find(sc, ps->text);
@@ -2872,6 +3045,18 @@ static void i10_nest_in(I10Parser *ps) {
 
 static I10Term *i10_p_term_at(I10Parser *ps, I10Scope *sc);
 
+// What a tff term or atom outside TF0 is, for the refusal.
+static _Noreturn void i10_outside_tf0(I10Parser *ps) {
+  switch (ps->tok) {
+    case I10T_NUM:
+      i10_syntax(ps, i10_fmt("number %s: arithmetic is outside TF0", ps->text));
+    case I10T_DQ:
+      i10_syntax(ps, i10_fmt("distinct object \"%s\" is not supported in tff", ps->text));
+    default:
+      i10_syntax(ps, i10_fmt("%s: arithmetic and FOOL are outside TF0", ps->text));
+  }
+}
+
 static I10Term *i10_p_term(I10Parser *ps, I10Scope *sc) {
   i10_nest_in(ps);
   I10Term *t = i10_p_term_at(ps, sc);
@@ -2893,6 +3078,9 @@ static I10Term *i10_p_term_at(I10Parser *ps, I10Scope *sc) {
     case I10T_NUM:
     case I10T_DQ:
     case I10T_DOLLAR:
+      if (sc->typed) {
+        i10_outside_tf0(ps);
+      }
       i10_syntax(ps, "numbers, distinct objects and $-symbols are not supported");
     default:
       i10_syntax(ps, "expected a term");
@@ -2914,6 +3102,9 @@ static I10Form *i10_p_literal(I10Parser *ps, I10Scope *sc) {
     case I10T_DOLLAR: {
       int truth = (strcmp(ps->text, "$true") == 0);
       if (!truth && strcmp(ps->text, "$false") != 0) {
+        if (sc->typed) {
+          i10_outside_tf0(ps);
+        }
         i10_syntax(ps, i10_fmt("unsupported symbol %s", ps->text));
       }
       i10_lex(ps);
@@ -2947,6 +3138,9 @@ static I10Form *i10_p_literal(I10Parser *ps, I10Scope *sc) {
       return i10_flit(i10_lit(0, i10_atom(0, p, NULL)));
     }
     default:
+      if (sc->typed && (ps->tok == I10T_NUM || ps->tok == I10T_DQ)) {
+        i10_outside_tf0(ps);
+      }
       i10_syntax(ps, "expected a literal");
   }
 }
@@ -2972,6 +3166,9 @@ static I10Form *i10_p_unitary_at(I10Parser *ps, I10Scope *sc) {
         i10_syntax(ps, "a quantifier in a CNF clause");
       }
       i10_lex(ps);
+      if (sc->typed && ps->tok == I10T_GT) {
+        i10_syntax(ps, "polymorphic quantification (!>): TF1 is outside TF0");
+      }
       i10_expect(ps, I10T_LB, "'['");
       I10Vec vars = {NULL, 0, 0};
       int mark = sc->names.n;
@@ -2983,7 +3180,11 @@ static I10Form *i10_p_unitary_at(I10Parser *ps, I10Scope *sc) {
         i10_push(&vars, v);
         i10_lex(ps);
         if (ps->tok == I10T_COLON) {
-          i10_syntax(ps, "typed quantification is not supported");
+          if (!sc->typed) {
+            i10_syntax(ps, "typed quantification is not supported");
+          }
+          i10_lex(ps);
+          v->sort = i10_p_var_sort(ps);
         }
         if (ps->tok != I10T_COMMA) {
           break;
@@ -3192,8 +3393,10 @@ static void i10_parse_text(const char *text, const char *file, const I10Sel *sel
       continue;
     }
     int cnf = (strcmp(kw, "cnf") == 0);
-    if (!cnf && strcmp(kw, "fof") != 0) {
-      i10_syntax(&ps, i10_fmt("unsupported record '%s' (CNF and FOF only)", kw));
+    int tff = (g_i10_tff && strcmp(kw, "tff") == 0);
+    if (!cnf && !tff && strcmp(kw, "fof") != 0) {
+      i10_syntax(&ps, g_i10_tff ? i10_fmt("unsupported record '%s' (cnf, fof and tff only)", kw)
+                                : i10_fmt("unsupported record '%s' (CNF and FOF only)", kw));
     }
     // CNF free variables take ++counter ids and FOF bound variables
     // counter++ ids, so in mixed input two variables could share an id.
@@ -3219,6 +3422,18 @@ static void i10_parse_text(const char *text, const char *file, const I10Sel *sel
     }
     const char *role = ps.text;
     int conj = 0;
+    if (tff && strcmp(role, "type") == 0) {
+      i10_lex(&ps);
+      i10_expect(&ps, I10T_COMMA, "','");
+      i10_p_type_decl(&ps, tag);
+      if (ps.tok == I10T_COMMA) {
+        i10_lex(&ps);
+        i10_skip_balanced(&ps);
+      }
+      i10_expect(&ps, I10T_RP, "')'");
+      i10_expect(&ps, I10T_DOT, "'.'");
+      continue;
+    }
     if (strcmp(role, "conjecture") == 0 || strcmp(role, "question") == 0) {
       conj = 1;
     } else if (strcmp(role, "axiom") != 0 && strcmp(role, "hypothesis") != 0 &&
@@ -3232,6 +3447,7 @@ static void i10_parse_text(const char *text, const char *file, const I10Sel *sel
     I10Scope sc;
     memset(&sc, 0, sizeof sc);
     sc.cnf = cnf;
+    sc.typed = tff;
     I10Form *f = i10_p_formula(&ps, &sc);
     if (cnf) {
       I10VSet fv = i10_free(f);
@@ -3270,6 +3486,7 @@ static void i10_reset(void) {
   memset(&g_i10_inputs, 0, sizeof g_i10_inputs);
   memset(&g_i10_funs, 0, sizeof g_i10_funs);
   memset(&g_i10_h, 0, sizeof g_i10_h);
+  memset(&g_i10_decls, 0, sizeof g_i10_decls);
   g_i10_msg[0] = '\0';
 }
 

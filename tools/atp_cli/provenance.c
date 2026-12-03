@@ -35,6 +35,48 @@
 
 static int g_prov_on = 0;              // capture enabled (--proof)
 
+// The axioms the TF0 translation adds (tff_erase.c), by record name, with
+// the tag function each introduces: their leaves are introduced(definition),
+// not file() citations of records the input does not have.
+static char **g_prov_intro_rec = NULL;
+static char **g_prov_intro_sym = NULL;
+static int    g_prov_nintro = 0;
+
+static void prov_intro_note(const char *rec, const char *sym) {
+  char **nr = (char **)realloc(g_prov_intro_rec, sizeof(char *) * (size_t)(g_prov_nintro + 1));
+  if (nr == NULL) {
+    return;
+  }
+  g_prov_intro_rec = nr;
+  char **ns = (char **)realloc(g_prov_intro_sym, sizeof(char *) * (size_t)(g_prov_nintro + 1));
+  if (ns == NULL) {
+    return;
+  }
+  g_prov_intro_sym = ns;
+  g_prov_intro_rec[g_prov_nintro] = strdup(rec);
+  g_prov_intro_sym[g_prov_nintro] = strdup(sym);
+  if (g_prov_intro_rec[g_prov_nintro] != NULL && g_prov_intro_sym[g_prov_nintro] != NULL) {
+    g_prov_nintro++;
+  }
+}
+
+static void prov_intro_reset(void) {
+  for (int i = 0; i < g_prov_nintro; i++) {
+    free(g_prov_intro_rec[i]);
+    free(g_prov_intro_sym[i]);
+  }
+  g_prov_nintro = 0;
+}
+
+static const char *prov_intro_sym(const char *rec) {
+  for (int i = 0; i < g_prov_nintro; i++) {
+    if (strcmp(g_prov_intro_rec[i], rec) == 0) {
+      return g_prov_intro_sym[i];
+    }
+  }
+  return NULL;
+}
+
 typedef struct {
   char *name, *role, *text;   // record name / role / formula text
   int   is_conj;              // role conjecture: negated for refutation

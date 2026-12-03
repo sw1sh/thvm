@@ -43,6 +43,11 @@
 // Success on a conjecture reports SZS Theorem; failure is always
 // GaveUp (never CounterSatisfiable).  --fof=0 disables; --fof-or=0
 // restores the Horn-only give-up on non-Horn input.
+//
+// Typed input: tff() records within TF0 are erased to fof() text before
+// the FOF front-end reads the problem, sound and complete through
+// monotonicity (Claessen, Lilliestrom, Smallbone 2011); see
+// atp_cli/tff_erase.c.  Arithmetic, TF1, FOOL and thf input give up.
 
 #define main atp_bench_main
 #include "../tests/atp/test_atp_wolfram_bench.c"
@@ -81,6 +86,7 @@
 // without the units that read main.c's SCHEDULE[].
 #ifndef THVM_ATP_CLI_NO_MAIN
 #include "atp_cli/ifeq10.c"
+#include "atp_cli/tff_erase.c"
 // FINDPROOF_LIB: the CLI without its main, for a test that calls the
 // front end directly (tests/atp/test_atp_problem_features.c).
 #ifdef FINDPROOF_LIB

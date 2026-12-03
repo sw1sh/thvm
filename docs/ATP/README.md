@@ -52,6 +52,9 @@ analysis.
 * [roadmap.md](roadmap.md): the plan toward Vampire parity across the TPTP
   categories, ordered by what a hammer for TypeTheory needs, and how it is
   measured.
+* [typed_first_order.md](typed_first_order.md): how FindProof reads typed
+  first-order input (TF0): the translation to FOF by monotonicity, why it
+  is sound and complete, and what it refuses.
 * [casc_strategy.md](casc_strategy.md): how FindProof proves competition
   problems: the problem pipeline, the transforms, the concurrent slice
   schedule, the engine loop, the proof output.
@@ -119,7 +122,8 @@ The CLI: `tools/atp_cli/main.c` holds `main` and the slice schedule
 `tptp_ueq.c`, `tptp_include.c` and `canon_input.c`; the problem
 transforms are `curry.c`, `def_unfold.c`, `equals_encode.c`; the FOF and
 Horn lanes are `fof_prepass.c`, `fof_split.c`, `horn_back.c`,
-`horn_release.c` and `ifeq10.c`; `szs.c` and `provenance.c` write the SZS
+`horn_release.c` and `ifeq10.c`; `tff_erase.c` translates typed (TF0)
+input to FOF; `szs.c` and `provenance.c` write the SZS
 output and the proof; `problem_features.c` and `lane_gates.c` compute the
 problem features and the static gates of the ENIGMA lanes. The engine
 layer it compiles is `tests/atp/test_atp_wolfram_bench.c`.

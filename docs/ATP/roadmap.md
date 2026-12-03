@@ -14,7 +14,7 @@ measures the same work from the competition's side.
 | UEQ (unit equality) | unfailing completion, Waldmeister's trajectory step for step; CASC-J13 4th of 10 (269/400) | superposition; first at CASC-J13 (Vampire 5.0.1, 370/400) |
 | CNF, FOF (first order) | clausification, then an equational encoding (Horn clauses via ifeq) and a bounded clausal resolution and superposition pre-pass (`src/fol/sat.c`); 91/400 at CASC-J13, 108/400 since, at 180 s | full superposition with literal selection, AVATAR, subsumption resolution, demodulation; first at CASC-J13 in FOF (381/400) |
 | FNT, SAT (models) | finite-model enumeration (`src/ffmep/`); 32/150 FNT | the SAT-based finite model builder |
-| TF0 (typed, monomorphic) | none | sorts in unification, ordering and clausification |
+| TF0 (typed, monomorphic) | the TPTP reader translates to FOF, sound and complete by monotonicity (nonmonotonic sorts tagged), then the FOF pipeline runs; no sorts in unification or the orderings ([typed_first_order.md](typed_first_order.md)) | sorts in unification, ordering and clausification |
 | TF1 (typed, polymorphic) | none | polymorphic superposition |
 | TFA, TXF (arithmetic) | none; ground equality with uninterpreted functions only (`TSmtDecide`) | evaluation, theory axioms, ALASCA, AVATAR modulo theories |
 | THF (higher order) | none | combinator and lambda superposition |
@@ -27,9 +27,11 @@ typed and arithmetic (Integers, Rationals, NumberTheory) and full of
 induction, and its export is TFF and TFA (typed first order, with
 arithmetic).
 
-1. **TF0 sorts** in the TPTP reader, the clausifier, unification and the
-   orderings: TypeTheory's export cannot be read without them, and they are
-   cheap.
+1. **TF0 sorts**: TypeTheory's export cannot be read without them, and they
+   are cheap. The reader translates TF0 to FOF by monotonicity
+   ([typed_first_order.md](typed_first_order.md)); sorts in the clausifier,
+   unification and the orderings remain, to cut the ill-sorted inferences
+   the erased problem still allows.
 2. **Full clausal superposition** as the engine for non-unit problems, not
    a pre-pass: a given-clause loop with literal selection, demodulation,
    subsumption and subsumption resolution, with TSTP proof output for every

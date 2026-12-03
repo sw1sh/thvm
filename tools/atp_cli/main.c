@@ -1480,7 +1480,8 @@ int main(int argc, char **argv) {
     // costs one fork + one read.
     {
       const char *fs = getenv("THVM_ATP_FOF_SLICE");
-      if (fs != NULL && atoi(fs) >= 2 && !tp_input_is_fof(raw)) {
+      if (fs != NULL && atoi(fs) >= 2 && !tp_input_is_fof(raw) &&
+          !tp_raw_marker(raw, "tff(")) {
         g_cli_szs_wanted = szs;
         g_cli_probpath   = file;
         tp_giveup(TP_GATE_FOF);
@@ -1493,21 +1494,23 @@ int main(int argc, char **argv) {
     // which would run its built-in default problem and emit a spurious
     // proof.  Preprocessing splices the include, so the parse below sees
     // the real clauses.
-    // Typed formats (thf(/tff() are NOT supported: reject BEFORE the
-    // cnf/fof/include detection, so a typed file carrying include()
+    // Higher-order input (thf) is NOT supported: reject BEFORE the
+    // cnf/fof/include detection, so a thf file carrying include()
     // directives (most do) cannot ride the FOF front-end, and one with
     // neither cannot fall through to the .pr branch.  A mixed file
     // with genuine cnf(/fof( records still takes the TPTP path (the
-    // parser ignores the typed records, as before).
-    if ((tp_raw_marker(raw, "thf(") || tp_raw_marker(raw, "tff("))
+    // parser ignores the thf records, as before).  Typed first-order
+    // records (tff) are erased to fof after preprocessing (tff_erase.c),
+    // which gives up on anything outside TF0.
+    if (tp_raw_marker(raw, "thf(") && !tp_raw_marker(raw, "tff(")
         && !tp_raw_marker(raw, "cnf(") && !tp_raw_marker(raw, "fof(")) {
       g_cli_szs_wanted = szs;
       g_cli_probpath   = file;
       free(raw);
-      tp_giveup("typed (thf/tff) input is not supported");
+      tp_giveup("higher-order (thf) input is not supported");
     }
     if (tp_raw_marker(raw, "cnf(") || tp_raw_marker(raw, "fof(")
-        || tp_raw_marker(raw, "include(")) {
+        || tp_raw_marker(raw, "tff(") || tp_raw_marker(raw, "include(")) {
       g_cli_tptp_mode = 1;
       g_cli_szs_wanted = szs;
       g_cli_probpath = file;
@@ -1520,6 +1523,11 @@ int main(int argc, char **argv) {
       // the one-element FiniteModel both print the problem's spelling.
       g_tp_ren_on = 1;
       char *pre = tp_preprocess(file, raw);
+      // Before the renames: the translation refuses numbers, which
+      // tp_unquote_names would turn into constants.
+      if (tff_has_record(pre)) {
+        pre = tff_erase(pre);
+      }
       pre = tp_unquote_names(pre);
       tp_shorten_names(pre);
       cli_fe_check("TPTP preprocessing");

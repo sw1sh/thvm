@@ -49,6 +49,13 @@ directive stops the run as an input error (exit 2, the reason on stderr), as an
 unresolvable include does; under `--schedule` the slices' stderr is silenced and
 the portfolio reports GaveUp (Error when every slice hits it).
 
+A problem with `tff(` records (typed first order, TF0) is then translated to
+`fof(` text by `tff_erase` (`tools/atp_cli/tff_erase.c`), sound and complete
+by monotonicity, and from here on runs as a FOF problem; input outside TF0
+(arithmetic, polymorphism, Booleans as terms) gives up.
+[typed_first_order.md](typed_first_order.md) has the translation. The FOF
+pack's exit-fast probe (section 3.1) counts a `tff(` record as FOF.
+
 ### 2.2 Problem transforms (all in the CLI, before the engine sees anything)
 These run on the parsed clause set, each gated so it is a no-op when
 inapplicable:

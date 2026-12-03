@@ -310,9 +310,15 @@ static int prov_emit_rec(FILE *fp, int rec) {
   if (r->emitted) return 1;
   r->emitted = 1;
   const char *form = r->src_cnf ? "cnf" : "fof";
-  fprintf(fp, "%s(f%d, %s, %s, file('%s', %s)).\n",
-          form, rec, r->role, r->text, g_cli_probpath,
-          (r->name[0] != '\0') ? r->name : "unknown");
+  const char *intro = prov_intro_sym(r->name);
+  if (intro != NULL) {
+    fprintf(fp, "%s(f%d, %s, %s, introduced(definition, [new_symbols(definition, [%s])])).\n",
+            form, rec, r->role, r->text, intro);
+  } else {
+    fprintf(fp, "%s(f%d, %s, %s, file('%s', %s)).\n",
+            form, rec, r->role, r->text, g_cli_probpath,
+            (r->name[0] != '\0') ? r->name : "unknown");
+  }
   char prev[32];
   snprintf(prev, sizeof prev, "f%d", rec);
   if (r->is_conj) {
@@ -2472,6 +2478,8 @@ static void tp_fof_load(TpProblem *tp, const char *text) {
     }
     if (form == NULL) tp_giveup("malformed TPTP record (need name, role, formula)");
     if (commas == 2) form_len = blen - (size_t)(form - body);
+    // The name ends at the comma before the role, untrimmed: fof(n, role, ...).
+    size_t nm_len = (size_t)(role - 1 - body);
     while (role_len > 0 && isspace((unsigned char)*role)) { role++; role_len--; }
     while (role_len > 0 && isspace((unsigned char)role[role_len - 1])) role_len--;
     char rolebuf[32];
@@ -2483,7 +2491,6 @@ static void tp_fof_load(TpProblem *tp, const char *text) {
     fbuf[form_len] = '\0';
     int rec_ix = -1;
     if (g_prov_on) {
-      size_t nm_len = (role != NULL) ? (size_t)(role - 1 - body) : 0u;
       rec_ix = prov_rec_new(body, nm_len, rolebuf, fbuf, rec_is_cnf);
     }
     PcParse scope;
@@ -2491,7 +2498,6 @@ static void tp_fof_load(TpProblem *tp, const char *text) {
     free(fbuf);
     if (f == 0) {
       char why[256];
-      size_t nm_len = (role != NULL) ? (size_t)(role - 1 - body) : 0u;
       snprintf(why, sizeof why, "cannot parse a TPTP formula (record %.*s: %s)",
                (int)(nm_len < 96 ? nm_len : 96), body,
                pc_err != NULL ? pc_err : "syntax");
@@ -2549,7 +2555,6 @@ static void tp_fof_load(TpProblem *tp, const char *text) {
     }
     if (recc == NULL) {
       char why[256];
-      size_t nm_len = (role != NULL) ? (size_t)(role - 1 - body) : 0u;
       snprintf(why, sizeof why, "clausification failed (record %.*s%s)",
                (int)(nm_len < 96 ? nm_len : 96), body,
                rec_tseitin ? ", Tseitin" : "");
