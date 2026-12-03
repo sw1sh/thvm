@@ -55,3 +55,11 @@ VerificationTest[
     {TFindProof::noclausal},
     TestID -> "ATP/clausal/no-binary"
 ]
+
+(* $AtpClausalProver says whether the engine is there without running anything. *)
+VerificationTest[
+    {StringQ[$AtpClausalProver],
+     Block[{WolframInstitute`THVMLink`ATP`Private`atpFindProofBinary = Missing["NotFound"] &}, $AtpClausalProver]},
+    {True, None},
+    TestID -> "ATP/clausal/prover-path"
+]

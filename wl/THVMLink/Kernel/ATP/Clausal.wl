@@ -10,6 +10,8 @@ BeginPackage["WolframInstitute`THVMLink`ATP`", {"GeneralUtilities`", "WolframIns
 
 TFindProof;
 
+SetUsage[$AtpClausalProver, "$AtpClausalProver gives the path of the FindProof program that TFindProof's Method -> \"Clausal\" runs, or None when there is none. Finding it starts no process."];
+
 Begin["`Private`"];
 
 TFindProof::noclausal = "The clausal prover FindProof was not found: set THVM_FINDPROOF to its path, or put FindProof in the paclet's LibraryResources or on the PATH.";
@@ -18,13 +20,16 @@ TFindProof::clausalterm = "`1` cannot be written as a first-order TPTP formula."
 
 $atpClausalSpecs = {"Status", "UsedAxioms", "TPTP"};
 
-(* The FindProof executable: THVM_FINDPROOF, then the paclet's LibraryResources, then the PATH. *)
+(* The FindProof executable: THVM_FINDPROOF, then the paclet's LibraryResources, then the PATH,
+   scanned here rather than by a shell, so the lookup starts no process. *)
 atpFindProofBinary[] := SelectFirst[
-    {Environment["THVM_FINDPROOF"],
-     FileNameJoin[{WolframInstitute`THVMLink`Private`$libDir, "FindProof"}],
-     StringTrim[Quiet[RunProcess[{"sh", "-c", "command -v FindProof"}, "StandardOutput"]]]},
-    StringQ[#] && # =!= "" && FileExistsQ[#] &,
+    Join[
+        {Environment["THVM_FINDPROOF"], FileNameJoin[{WolframInstitute`THVMLink`Private`$libDir, "FindProof"}]},
+        FileNameJoin[{#, "FindProof"}] & /@ StringSplit[Replace[Environment["PATH"], Except[_String] -> ""], ":"]],
+    StringQ[#] && # =!= "" && FileExistsQ[#] && ! DirectoryQ[#] &,
     Missing["NotFound"]]
+
+$AtpClausalProver := Replace[atpFindProofBinary[], _Missing -> None]
 
 (* --- TPTP fof rendering ---
    Symbols get the names s1, s2, ... and variables X1, X2, ..., so any Wolfram name is a valid TPTP
