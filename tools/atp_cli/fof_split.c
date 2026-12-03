@@ -777,18 +777,55 @@ static void prepass_emit_tail(FILE *out, const CnfGmask *asum) {
   }
 }
 
-// The avatar_definition leaf for guard g (once, def_done-deduped):
-//   fof(sdef<g>, definition, (spl<g> <=> (<component>)), introduced(...)).
+// The variable ids of `t` below 64, as a mask; *over set past them.
+static void prepass_var_mask(Term t, u64 *m, u8 *over) {
+  if (term_tag(t) == TAG_FVR) {
+    if (term_ext(t) < 64u) {
+      *m |= 1ull << term_ext(t);
+    } else {
+      *over = 1u;
+    }
+    return;
+  }
+  if (term_tag(t) != TAG_CTR) {
+    return;
+  }
+  for (u32 i = 0; i < term_ctr_n(t); i++) {
+    prepass_var_mask(term_ctr_at(t, i), m, over);
+  }
+}
+
+// The avatar_definition leaf for guard g (once, def_done-deduped), the
+// component universally closed:
+//   fof(sdef<g>, definition, (spl<g> <=> (! [X..] : (<component>))), ...).
 static int prepass_emit_def(FILE *out, CnfState *s, u32 g, u8 *def_done) {
   if (def_done[g]) return 1;
   const FolClause *comp = cnf_clause_at(s, s->guard_comp[g]);
   if (comp == NULL) return 1;   // unretrievable component: the def stays
                                 // un-emitted and citations skip it
+  u64 vm   = 0ull;
+  u8  over = 0u;
+  for (u32 i = 0; i < comp->n_lits; i++) {
+    prepass_var_mask(comp->lits[i].atom, &vm, &over);
+  }
+  if (over) return 0;
   char *txt = prov_clause_text(comp);
   if (txt == NULL) return 0;
-  fprintf(out, "fof(sdef%u, definition, (spl%u <=> (%s)), "
-               "introduced(definition, [new_symbols(naming, [spl%u])], "
-               "[avatar_definition])).\n", g, g, txt, g);
+  fprintf(out, "fof(sdef%u, definition, (spl%u <=> (", g, g);
+  if (vm != 0ull) {
+    fputs("! [", out);
+    for (u32 v = 0, first = 1u; v < 64u; v++) {
+      if (vm & (1ull << v)) {
+        fprintf(out, "%sX%u", first ? "" : ",", v);
+        first = 0u;
+      }
+    }
+    fprintf(out, "] : (%s)", txt);
+  } else {
+    fputs(txt, out);
+  }
+  fprintf(out, ")), introduced(definition, [new_symbols(naming, [spl%u])], "
+               "[avatar_definition])).\n", g);
   free(txt);
   def_done[g] = 1;
   return 1;
@@ -881,17 +918,183 @@ static int prepass_emit_c(FILE *out, CnfState *s, u32 id, u8 *done,
   return 1;
 }
 
-// The AVATAR closing block: every branch refutation as an
-// avatar_contradiction_clause, every split event as an
-// avatar_split_clause (citing the split original + the guard
-// definitions), and the terminal avatar_sat_refutation $false citing
-// them all -- the family the engine's DPLL verified unsatisfiable.
+// --- the AVATAR closing core ---------------------------------------
+// The closing family as the engine's guard clauses: split record e is
+// ~neg | pos, branch contradiction r (record n_split + r) is ~mask.
+static void pp_core_clause(const CnfState *s, u32 c, CnfSatClause *out) {
+  if (c < s->n_split) {
+    out->pos = s->split_pos[c];
+    out->neg = s->split_neg[c];
+  } else {
+    cnf_gm_zero(&out->pos);
+    out->neg = s->refut_mask[c - s->n_split];
+  }
+}
+
+// The engine's DPLL (sat.c cnf_dpll: unit propagation, then a variable
+// of a shortest open clause, satisfying it first) over the records `on`
+// marks, also marking in used[] (when not NULL) every clause that
+// propagates a literal or is falsified.  0: unsatisfiable, and then the marked clauses alone
+// are unsatisfiable (any assignment that satisfies them follows one
+// branch of the search tree to a falsified marked clause).  1:
+// satisfiable or past the budget.
+static u8 pp_core_dpll(const CnfSatClause *cl, const u8 *on, u32 n,
+                       CnfGmask asg, CnfGmask val, u32 *budget, u8 *used) {
+  for (;;) {
+    if (*budget == 0u) {
+      return 1u;
+    }
+    (*budget)--;
+    u8  open = 0u, unit_pos = 0u;
+    u32 unit_g = ~0u, unit_c = 0u, best_free = ~0u;
+    CnfGmask        best_mask;
+    const CnfGmask *best_pos = NULL;
+    cnf_gm_zero(&best_mask);
+    for (u32 i = 0; i < n; i++) {
+      if (!on[i]) {
+        continue;
+      }
+      u8       satisfied = 0u;
+      CnfGmask fr;
+      u64      fr_any = 0ull;
+      for (u32 w = 0; w < CNF_GMASK_WORDS; w++) {
+        u64 p = cl[i].pos.w[w], q = cl[i].neg.w[w];
+        u64 a = asg.w[w], v = val.w[w];
+        if (((p & a & v) | (q & a & ~v)) != 0ull) {
+          satisfied = 1u;
+          break;
+        }
+        fr.w[w] = (p | q) & ~a;
+        fr_any |= fr.w[w];
+      }
+      if (satisfied) {
+        continue;
+      }
+      if (fr_any == 0ull) {
+        if (used != NULL) {
+          used[i] = 1u;
+        }
+        return 0u;
+      }
+      open = 1u;
+      u32 k = cnf_gm_pop(&fr);
+      if (k == 1u) {
+        unit_g = cnf_gm_first(&fr);
+        unit_pos = cnf_gm_test(&cl[i].pos, unit_g);
+        unit_c = i;
+        break;
+      }
+      if (k < best_free) {
+        best_free = k;
+        best_mask = fr;
+        best_pos = &cl[i].pos;
+      }
+    }
+    if (!open) {
+      return 1u;
+    }
+    if (unit_g != ~0u) {
+      if (used != NULL) {
+        used[unit_c] = 1u;
+      }
+      cnf_gm_set(&asg, unit_g);
+      if (unit_pos) {
+        cnf_gm_set(&val, unit_g);
+      }
+      continue;
+    }
+    u32 g = cnf_gm_first(&best_mask);
+    u8  sat_first = cnf_gm_test(best_pos, g);
+    CnfGmask asg2 = asg, val_t = val, val_f = val;
+    cnf_gm_set(&asg2, g);
+    cnf_gm_set(&val_t, g);
+    if (pp_core_dpll(cl, on, n, asg2, sat_first ? val_t : val_f, budget, used)) {
+      return 1u;
+    }
+    return pp_core_dpll(cl, on, n, asg2, sat_first ? val_f : val_t, budget, used);
+  }
+}
+
+// An unsatisfiable subset of the closing family: the clauses one
+// refutation of the whole family marks, then deletion in halving blocks
+// over them (a block goes when the rest stays unsatisfiable without it;
+// the size-1 pass leaves a minimal core when every test settles).  NULL
+// (cite every record) on allocation failure or when the family does not
+// test unsatisfiable within the engine's own budget.
+static u8 *pp_avatar_core(const CnfState *s) {
+  u32 n = s->n_split + s->n_refut;
+  if (n == 0u) {
+    return NULL;
+  }
+  CnfSatClause *cl  = (CnfSatClause *)malloc((size_t)n * sizeof *cl);
+  u8           *on  = (u8 *)malloc((size_t)n);
+  u8           *use = (u8 *)calloc((size_t)n, 1);
+  if (cl == NULL || on == NULL || use == NULL) {
+    free(cl);
+    free(on);
+    free(use);
+    return NULL;
+  }
+  for (u32 c = 0; c < n; c++) {
+    pp_core_clause(s, c, &cl[c]);
+  }
+  memset(on, 1, (size_t)n);
+  CnfGmask zero;
+  cnf_gm_zero(&zero);
+  u32 budget = 1u << 20;
+  if (pp_core_dpll(cl, on, n, zero, zero, &budget, use)) {
+    free(cl);
+    free(on);
+    free(use);
+    return NULL;
+  }
+  memcpy(on, use, (size_t)n);
+  budget = 1u << 20;   // every deletion test's nodes together
+  for (u32 size = (n + 1u) / 2u; budget > 0u; size = (size + 1u) / 2u) {
+    for (u32 b = 0; b < n; b += size) {
+      u32 e = (b + size < n) ? b + size : n, k = 0u;
+      for (u32 c = b; c < e; c++) {
+        k += on[c];
+        on[c] <<= 1;   // 2: off for this test only
+      }
+      u8 keep = 1u;
+      if (k > 0u) {
+        u32 left = (budget < (1u << 16)) ? budget : (1u << 16), b0 = left;
+        for (u32 c = 0; c < n; c++) {
+          use[c] = (on[c] == 1u);
+        }
+        keep = pp_core_dpll(cl, use, n, zero, zero, &left, NULL) != 0u;
+        budget -= b0 - left;
+      }
+      for (u32 c = b; c < e; c++) {
+        on[c] = keep ? (u8)(on[c] >> 1) : 0u;
+      }
+    }
+    if (size == 1u) {
+      break;
+    }
+  }
+  free(cl);
+  free(use);
+  return on;
+}
+
+// The AVATAR closing block: the branch refutations of an unsatisfiable
+// core of the closing family as avatar_contradiction_clause records,
+// its split events as avatar_split_clause records (citing the split
+// original + the guard definitions), and the terminal
+// avatar_sat_refutation $false citing them -- the engine's DPLL showed
+// the whole family unsatisfiable, pp_avatar_core shrinks it to what the
+// refutation needs (every record when the core cannot be computed).
 static int prepass_emit_avatar(FILE *out, CnfState *s, u8 *done,
                                const int *id2cnf, int map_cap, u8 *def_done) {
   char na[32];
+  u8  *core = pp_avatar_core(s);
+  int  ok   = 0;
   for (u32 r = 0; r < s->n_refut; r++) {
+    if (core != NULL && !core[s->n_split + r]) continue;
     if (!prepass_emit_c(out, s, s->refut_id[r], done, id2cnf, map_cap, def_done))
-      return 0;
+      goto finish;
     fprintf(out, "cnf(sct%u, plain, (", r);
     int first = 1;
     for (u32 g = 0; g < CNF_AVATAR_MAX_GUARDS; g++) {
@@ -903,12 +1106,13 @@ static int prepass_emit_avatar(FILE *out, CnfState *s, u8 *done,
                  "[p%u])).\n", s->refut_id[r]);
   }
   for (u32 e = 0; e < s->n_split; e++) {
+    if (core != NULL && !core[e]) continue;
     if (!prepass_emit_c(out, s, s->split_orig[e], done, id2cnf, map_cap, def_done))
-      return 0;
+      goto finish;
     for (u32 g = 0; g < CNF_AVATAR_MAX_GUARDS; g++) {
       if (!cnf_gm_test(&s->split_pos[e], g)) continue;
       if (s->guard_comp[g] < s->n &&
-          !prepass_emit_def(out, s, g, def_done)) return 0;
+          !prepass_emit_def(out, s, g, def_done)) goto finish;
     }
     fprintf(out, "cnf(ssp%u, plain, (", e);
     int first = 1;
@@ -932,17 +1136,24 @@ static int prepass_emit_avatar(FILE *out, CnfState *s, u8 *done,
   }
   fputs("cnf(sat_ref, plain, $false, "
         "inference(avatar_sat_refutation, [status(thm)], [", out);
-  int first = 1;
-  for (u32 e = 0; e < s->n_split; e++) {
-    fprintf(out, "%sssp%u", first ? "" : ", ", e);
-    first = 0;
-  }
-  for (u32 r = 0; r < s->n_refut; r++) {
-    fprintf(out, "%ssct%u", first ? "" : ", ", r);
-    first = 0;
+  {
+    int first = 1;
+    for (u32 e = 0; e < s->n_split; e++) {
+      if (core != NULL && !core[e]) continue;
+      fprintf(out, "%sssp%u", first ? "" : ", ", e);
+      first = 0;
+    }
+    for (u32 r = 0; r < s->n_refut; r++) {
+      if (core != NULL && !core[s->n_split + r]) continue;
+      fprintf(out, "%ssct%u", first ? "" : ", ", r);
+      first = 0;
+    }
   }
   fputs("])).\n", out);
-  return 1;
+  ok = 1;
+finish:
+  free(core);
+  return ok;
 }
 
 static void prepass_emit_proof(CnfState *s, const int *id2cnf, int map_cap) {
