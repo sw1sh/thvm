@@ -2493,6 +2493,113 @@ int main(void) {
     clauses_free(t0, m0);
   }
 
+  // --- superposition mode (cnf_set_sup / cnf_set_discount) ------------
+  // KBO with unit weights and precedence a > b > f > c.
+  static const u32 SW[16] = {1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1};
+  static const u32 SP[32] = {0,0,0,0,0,0,0,0,0,0, 9,3,2,1,0};
+  KboConfig skbo = { .weights = SW, .precedence = SP, .n_labels = 16, .var_weight = 1u };
+
+  TEST_BEGIN("fol/sat-ueq-dirs-oriented");
+  {
+    // A unit equation demodulates in the directions the ordering allows:
+    // a = b and b = a both rewrite a to b, f(X) = X rewrites only f(X),
+    // X = Y never; an unorientable f(X) = f(Y) keeps both directions
+    // (each instance is checked when it fires).  Without an ordering the
+    // rule runs left to right only.
+    CnfState *s = cnf_init(16);
+    CHECK_EQ(cnf_ueq_dirs(s, pred2(0u, k(L_b), k(L_a))), 1u);
+    cnf_set_kbo(s, &skbo);
+    CHECK_EQ(cnf_ueq_dirs(s, pred2(0u, k(L_a), k(L_b))), 1u);
+    CHECK_EQ(cnf_ueq_dirs(s, pred2(0u, k(L_b), k(L_a))), 2u);
+    CHECK_EQ(cnf_ueq_dirs(s, pred2(0u, pred1(L_f, v(0)), v(0))), 1u);
+    CHECK_EQ(cnf_ueq_dirs(s, pred2(0u, v(0), pred1(L_f, v(0)))), 2u);
+    CHECK_EQ(cnf_ueq_dirs(s, pred2(0u, v(0), v(1))), 0u);
+    CHECK_EQ(cnf_ueq_dirs(s, pred2(0u, pred1(L_f, v(0)), pred1(L_f, v(1)))), 3u);
+    cnf_free(s);
+  }
+
+  TEST_BEGIN("fol/sat-sup-literal-order");
+  {
+    // Under sup_on an equality literal lies below a predicate literal
+    // whatever the terms, a negative literal above the positive one on
+    // the same atom, and equalities compare by the multiset of their
+    // sides (a negative literal counting each twice).  Without sup the
+    // gate compares bare atoms by KBO, which puts a = b above P(c).
+    CnfState *s = cnf_init(16);
+    cnf_set_kbo(s, &skbo);
+    FolClause *c = fol_clause_new(2);
+    c->lits[0] = (FolLit){ .atom = pred1(P_P, k(L_c)), .sign = 0 };
+    c->lits[1] = (FolLit){ .atom = pred2(0u, k(L_a), k(L_b)), .sign = 0 };
+    CHECK(!cnf_lit_maximal(s, c, 0u) && cnf_lit_maximal(s, c, 1u));
+    cnf_set_sup(s, 1u);
+    CHECK(cnf_lit_maximal(s, c, 0u) && !cnf_lit_maximal(s, c, 1u));
+    FolLit pa = { .atom = pred1(P_P, k(L_a)), .sign = 0 };
+    FolLit na = { .atom = pred1(P_P, k(L_a)), .sign = 1 };
+    CHECK(cnf_lit_cmp(s, &na, &pa) == KBO_GT);
+    FolLit eab  = { .atom = pred2(0u, k(L_a), k(L_b)), .sign = 0 };
+    FolLit neab = { .atom = pred2(0u, k(L_a), k(L_b)), .sign = 1 };
+    FolLit ebc  = { .atom = pred2(0u, k(L_b), k(L_c)), .sign = 0 };
+    CHECK(cnf_lit_cmp(s, &neab, &eab) == KBO_GT);
+    CHECK(cnf_lit_cmp(s, &eab, &ebc) == KBO_GT);
+    CHECK(cnf_lit_cmp(s, &ebc, &neab) == KBO_LT);
+    fol_clause_free(c);
+    cnf_free(s);
+  }
+
+  TEST_BEGIN("fol/sat-sup-discount-refutes-non-horn");
+  {
+    // a = b | P(a), ~P(X), f(a) != f(b): resolution gives a = b, which
+    // rewrites f(a) != f(b) to f(b) != f(b).  The Discount loop with
+    // superposition, oriented demodulation and a 1:1 age:weight ratio
+    // must find it, under each literal selection.
+    static const u32 sels[3] = { CNF_SELECT_NONE, CNF_SELECT_NEGATIVE, CNF_SELECT_NEG_LARGEST };
+    for (u32 si = 0; si < 3u; si++) {
+      CnfState *s = cnf_init(256);
+      cnf_set_kbo(s, &skbo);
+      cnf_set_select(s, sels[si]);
+      cnf_set_sup(s, 1u);
+      cnf_set_discount(s, 1u);
+      cnf_set_awr(s, 1u, 1u);
+      FolClause *c1 = fol_clause_new(2);
+      c1->lits[0] = (FolLit){ .atom = pred2(0u, k(L_a), k(L_b)), .sign = 0 };
+      c1->lits[1] = (FolLit){ .atom = pred1(P_P, k(L_a)), .sign = 0 };
+      FolClause *c2 = fol_clause_new(1);
+      c2->lits[0] = (FolLit){ .atom = pred1(P_P, v(0)), .sign = 1 };
+      FolClause *c3 = fol_clause_new(1);
+      c3->lits[0] = (FolLit){ .atom = pred2(0u, pred1(L_f, k(L_a)), pred1(L_f, k(L_b))),
+                              .sign = 1 };
+      cnf_add_clause(s, c1);
+      cnf_add_clause(s, c2);
+      cnf_add_clause(s, c3);
+      CHECK(cnf_run(s) == ATP_PROVED);
+      cnf_free(s);
+    }
+  }
+
+  TEST_BEGIN("fol/sat-sup-discount-saturates-satisfiable");
+  {
+    // P(a) | Q(a), ~P(a), a = b: satisfiable; the Discount loop must
+    // empty its queue rather than refute or run on.
+    CnfState *s = cnf_init(256);
+    cnf_set_kbo(s, &skbo);
+    cnf_set_select(s, CNF_SELECT_NEGATIVE);
+    cnf_set_sup(s, 1u);
+    cnf_set_discount(s, 1u);
+    cnf_set_awr(s, 3u, 1u);
+    FolClause *c1 = fol_clause_new(2);
+    c1->lits[0] = (FolLit){ .atom = pred1(P_P, k(L_a)), .sign = 0 };
+    c1->lits[1] = (FolLit){ .atom = pred1(P_Q, k(L_a)), .sign = 0 };
+    FolClause *c2 = fol_clause_new(1);
+    c2->lits[0] = (FolLit){ .atom = pred1(P_P, k(L_a)), .sign = 1 };
+    FolClause *c3 = fol_clause_new(1);
+    c3->lits[0] = (FolLit){ .atom = pred2(0u, k(L_a), k(L_b)), .sign = 0 };
+    cnf_add_clause(s, c1);
+    cnf_add_clause(s, c2);
+    cnf_add_clause(s, c3);
+    CHECK(cnf_run(s) == ATP_QUEUE_EMPTY);
+    cnf_free(s);
+  }
+
   thvm_free();
   TEST_REPORT();
 }

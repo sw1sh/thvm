@@ -3095,6 +3095,23 @@ typedef struct {
                               // so the conjecture cone pops first; 0 makes
                               // pick-best a flat weight order over ALL
                               // clauses; THVM_FOL_GOAL_TIER
+  u32         awr_age;        // age:weight ratio (cnf_set_awr): of every
+  u32         awr_wt;         // awr_age + awr_wt picks, the first awr_age
+                              // take the oldest clause; both 0 = age_ratio
+  // Superposition calculus (cnf_set_sup): the literal ordering puts
+  // equality literals below predicate literals and compares equalities
+  // by the multiset extension of their sides; factoring, equality
+  // resolution and equality factoring fire on eligible literals only,
+  // and superposition into an equality rewrites only its non-smaller
+  // side.  Off by default (the calculus the proof checker replays).
+  u8          sup_on;
+  // Discount loop (cnf_set_discount): only active clauses simplify.  A
+  // new clause is forward-simplified against the active set alone and
+  // the subsumption indexes list active clauses only; the given clause
+  // is re-checked for subsumption as it activates, then backward-
+  // subsumes and backward-demodulates the active set.  Off: the Otter
+  // loop, where every stored clause simplifies and is simplified.
+  u8          discount;
   // Active unit positive equalities (the demod rule list): ids append
   // when such a clause moves to active; slots NULLed by backward
   // subsumption are skipped lazily.
@@ -3318,6 +3335,15 @@ fn void      cnf_set_work_deadline(double seconds_from_now);
 // Attach a selection function (default NONE).  Affects which literal
 // of a clause is allowed to participate in resolution + paramodulation.
 fn void      cnf_set_select  (CnfState *s, CnfSelection sel);
+// Superposition calculus restrictions and literal ordering (see
+// CnfState.sup_on); needs an ordering to restrict anything.
+fn void      cnf_set_sup     (CnfState *s, u8 on);
+// Discount loop on/off (see CnfState.discount).  Call before any
+// clause is added.
+fn void      cnf_set_discount(CnfState *s, u8 on);
+// Age:weight ratio of given-clause selection: `age` oldest-first picks
+// then `wt` lightest-first picks, repeating.  0:0 restores age_ratio.
+fn void      cnf_set_awr     (CnfState *s, u32 age, u32 wt);
 fn void      cnf_set_lrs     (CnfState *s, u8 on);
 fn void      cnf_lrs_tick    (CnfState *s, u32 remaining_picks);
 

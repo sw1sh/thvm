@@ -19,6 +19,8 @@
 // takes the OLDEST passive clause (FIFO lane) so no clause starves
 // (fairness => refutation completeness).  K defaults to 5;
 // THVM_FOL_AGE_RATIO=1 restores pure FIFO, =0 pure best-first.
+// cnf_set_awr(A, W) replaces it with Vampire's age:weight ratio: A
+// age picks, then W weight picks.
 //
 // Ordered inference restrictions (only when a reduction ordering is
 // attached via cnf_set_*): resolution + paramodulation fire only on
@@ -28,6 +30,32 @@
 // clause whose selection picked a (negative) literal -- the standard
 // superposition discipline.  Without an ordering, inference stays
 // unrestricted (the conservative complete default).
+//
+// Superposition mode (cnf_set_sup, with an ordering): literals compare
+// as the superposition calculus orders them (cnf_lit_cmp: an equality
+// literal below every predicate literal, equality literals by the
+// multiset of their sides, a negative literal counting each side
+// twice); factoring and equality factoring run only on eligible
+// positive literals of clauses with no selected literal, equality
+// resolution only on eligible literals, and paramodulation into an
+// equation only into a side that is not strictly smaller than the
+// other.
+//
+// Demodulation by a unit equation l = r runs in the directions the
+// ordering allows (cnf_ueq_dirs): l -> r unless l < r or l is a
+// variable, r -> l unless l > r or r is a variable; an unorientable
+// equation keeps both and checks each instance as it fires.  Without
+// an ordering a unit rewrites left to right only.
+//
+// Discount loop (cnf_set_discount): only ACTIVE clauses simplify.  A
+// derived clause is checked against the active set alone and goes to
+// passive without backward passes; the subsumption index takes a clause
+// as it activates.  At activation the given clause is re-checked for
+// subsumption by the active set (it may have become redundant while
+// passive), then it subsumes and demodulates the active set backward.
+// The Otter default simplifies with and against every stored clause,
+// whose cost grows with the passive set (10x fewer steps per second on
+// the GEO063-3 run).
 //
 // Indexing: a per-clause (root label, sign) bloom mask prefilters
 // subsumption candidates (a subsumes c only if mask[a] subset of
@@ -154,6 +182,9 @@
 static void cnf_idx_teardown(FolIdx *ix);
 static void cnf_idx_disable(CnfState *s);
 static void cnf_backward_subsume(CnfState *s, u32 new_id);
+static u32 cnf_ueq_dirs(const CnfState *s, Term atom);
+static void cnf_idx_sub_insert(CnfState *s, u32 id);
+static void cnf_retire(CnfState *s, u32 i);
 static void cnf_empty_derived(CnfState *s, FolClause *c, FolInference rule,
                               u32 parent_a, u32 parent_b);
 // Heap-key penalty for clauses with no conjecture ancestry: goal
@@ -812,6 +843,24 @@ static i32 cnf_add_clause_traced(CnfState *s, FolClause *c,
     s->cact[id] = 0u;
     s->cpeq[id] = s->cfbl[id] = 0u;
     s->cstamp[id] = 0u;
+    if (!s->discount) cnf_idx_sub_insert(s, id);
+  }
+  if (s->n_passive >= s->cap_passive) {
+    cnf_grow(&s->cap_passive, (u8 **)&s->passive, sizeof(u32));
+    if (s->n_passive >= s->cap_passive) return -1;
+  }
+  s->passive[s->n_passive++] = id;   // age (FIFO) lane
+  cnf_pq_push(s, id);                // pick-best lane
+  return (i32)id;
+}
+
+// List stored clause `id` in the subsumption indexes: every stored
+// clause at store time, or each clause as it activates under the
+// Discount loop (only active clauses simplify).
+static void cnf_idx_sub_insert(CnfState *s, u32 id) {
+  const FolClause *c = s->clauses[id];
+  if (c == NULL || !s->idx_on) return;
+  {
     // Forward-subsumption index: one designated (first) literal,
     // fine-keyed by the pattern's own arg0 fingerprint.
     if (c->n_lits == 0u || term_tag(c->lits[0].atom) != TAG_CTR) {
@@ -845,13 +894,6 @@ static i32 cnf_add_clause_traced(CnfState *s, FolClause *c,
           !cnf_idx_push(&s->idx_bsub_f, kf, (u64)id)) cnf_idx_disable(s);
     }
   }
-  if (s->n_passive >= s->cap_passive) {
-    cnf_grow(&s->cap_passive, (u8 **)&s->passive, sizeof(u32));
-    if (s->n_passive >= s->cap_passive) return -1;
-  }
-  s->passive[s->n_passive++] = id;   // age (FIFO) lane
-  cnf_pq_push(s, id);                // pick-best lane
-  return (i32)id;
 }
 
 // === AVATAR-lite component splitting =================================
@@ -1350,6 +1392,9 @@ fn void cnf_set_lpo(CnfState *s, const LpoConfig *lpo) { if (s) { s->cnf_lpo = l
 fn void cnf_set_rpo(CnfState *s, const RpoConfig *rpo) { if (s) { s->cnf_rpo = rpo; cnf_elig_invalidate(s); } }
 fn void cnf_set_wpo(CnfState *s, const WpoConfig *wpo) { if (s) { s->cnf_wpo = wpo; cnf_elig_invalidate(s); } }
 fn void cnf_set_select(CnfState *s, CnfSelection sel) { if (s) { s->cnf_select = sel; cnf_elig_invalidate(s); } }
+fn void cnf_set_sup(CnfState *s, u8 on) { if (s) { s->sup_on = on; cnf_elig_invalidate(s); } }
+fn void cnf_set_discount(CnfState *s, u8 on) { if (s) { s->discount = on; } }
+fn void cnf_set_awr(CnfState *s, u32 age, u32 wt) { if (s) { s->awr_age = age; s->awr_wt = wt; } }
 fn void cnf_set_lrs(CnfState *s, u8 on) { if (s) { s->lrs_on = on; s->lrs_wcap = ~0u; } }
 
 // Limited-resource watermark: keep roughly the `remaining_picks`
@@ -1476,17 +1521,92 @@ static u32 cnf_select_lit(const CnfState *s, const FolClause *c) {
   return ~0u;  // fallback: all literals
 }
 
+// Multiset extension of the term ordering over at most four terms:
+// cancel equal pairs, then M > N iff something of M is left and every
+// left element of N lies below some left element of M.
+static KboCmp cnf_mset_cmp(const CnfState *s, const Term *m, u32 nm,
+                           const Term *n, u32 nn) {
+  u8 um[4] = {0}, un[4] = {0};
+  for (u32 i = 0; i < nm; i++) {
+    for (u32 j = 0; j < nn; j++) {
+      if (!un[j] && kbo_eq(m[i], n[j])) { um[i] = un[j] = 1u; break; }
+    }
+  }
+  KboCmp c[4][4];
+  u8 m_left = 0u, n_left = 0u;
+  for (u32 i = 0; i < nm; i++) {
+    if (um[i]) continue;
+    m_left = 1u;
+    for (u32 j = 0; j < nn; j++) {
+      if (!un[j]) c[i][j] = cnf_compare(s, m[i], n[j]);
+    }
+  }
+  for (u32 j = 0; j < nn; j++) {
+    if (!un[j]) n_left = 1u;
+  }
+  if (!m_left && !n_left) return KBO_EQ;
+  u8 gt = m_left, lt = n_left;
+  for (u32 j = 0; j < nn && gt; j++) {
+    if (un[j]) continue;
+    u8 dom = 0u;
+    for (u32 i = 0; i < nm && !dom; i++) {
+      if (!um[i] && c[i][j] == KBO_GT) dom = 1u;
+    }
+    if (!dom) gt = 0u;
+  }
+  for (u32 i = 0; i < nm && lt; i++) {
+    if (um[i]) continue;
+    u8 dom = 0u;
+    for (u32 j = 0; j < nn && !dom; j++) {
+      if (!un[j] && c[i][j] == KBO_LT) dom = 1u;
+    }
+    if (!dom) lt = 0u;
+  }
+  if (gt) return KBO_GT;
+  if (lt) return KBO_LT;
+  return KBO_UN;
+}
+
+// The superposition calculus's literal ordering (sup_on): an equality
+// literal is below every predicate literal (Vampire's predicate
+// levels); predicate literals compare by their atoms, the negative one
+// greater on equal atoms; equality literals by the multiset extension
+// over their sides, a negative literal counting each side twice.
+static KboCmp cnf_lit_cmp(const CnfState *s, const FolLit *a, const FolLit *b) {
+  u8 ea = fol_atom_is_eq(a->atom), eb = fol_atom_is_eq(b->atom);
+  if (ea != eb) return ea ? KBO_LT : KBO_GT;
+  if (!ea) {
+    KboCmp c = cnf_compare(s, a->atom, b->atom);
+    if (c == KBO_EQ && a->sign != b->sign) return a->sign ? KBO_GT : KBO_LT;
+    return c;
+  }
+  Term ma[4], mb[4];
+  u32 na = 0u, nb = 0u;
+  for (u32 r = 0; r < (a->sign ? 2u : 1u); r++) {
+    ma[na++] = term_ctr_at(a->atom, 0u);
+    ma[na++] = term_ctr_at(a->atom, 1u);
+  }
+  for (u32 r = 0; r < (b->sign ? 2u : 1u); r++) {
+    mb[nb++] = term_ctr_at(b->atom, 0u);
+    mb[nb++] = term_ctr_at(b->atom, 1u);
+  }
+  return cnf_mset_cmp(s, ma, na, mb, nb);
+}
+
 // Ordered-inference gate: literal i of `c` is maximal iff no other
-// literal's atom is strictly greater under the attached ordering
-// (incomparable counts as not-greater -- the sound over-
-// approximation; ordering stability under substitution makes the
-// pre-unification check a safe restriction).  Without an ordering
-// every literal is maximal, i.e. inference stays unrestricted.
+// literal is strictly greater under the attached ordering (atoms by
+// default, cnf_lit_cmp under sup_on; incomparable counts as not-greater
+// -- the sound over-approximation; ordering stability under
+// substitution makes the pre-unification check a safe restriction).
+// Without an ordering every literal is maximal, i.e. inference stays
+// unrestricted.
 static u8 cnf_lit_maximal(const CnfState *s, const FolClause *c, u32 i) {
   if (!cnf_has_ordering(s)) return 1u;
   for (u32 j = 0; j < c->n_lits; j++) {
     if (j == i) continue;
-    if (cnf_compare(s, c->lits[j].atom, c->lits[i].atom) == KBO_GT) return 0u;
+    KboCmp r = s->sup_on ? cnf_lit_cmp(s, &c->lits[j], &c->lits[i])
+                         : cnf_compare(s, c->lits[j].atom, c->lits[i].atom);
+    if (r == KBO_GT) return 0u;
   }
   return 1u;
 }
@@ -1688,23 +1808,11 @@ static void cnf_demod_index_insert(CnfState *s, u32 slot) {
   // consults ueq_lhs_mask anyway), but keeps this a single
   // unconditional assignment rather than a branch.
   s->ueq_lhs_mask[slot] = cnf_demod_term_mask(lhs);
-  // A bare-variable LHS registers under an attached ordering too, NOT
-  // just the unordered path: LCL895+1's own sos_06 axiom is
-  // `! [A] : A = '==>'('0',A)`, a raw INPUT unit equation with LHS =
-  // A -- cnf_step's registration check has no orientability
-  // precondition, so it lands on ueq[] like any other unit positive
-  // equality the moment it's picked as given (confirmed by a hard
-  // crash the first time this assumed the opposite -- see the removed
-  // assert this comment replaces).  It's still permanently INERT
-  // there: no reduction ordering can orient "X = t" (the KBO/LPO/RPO/
-  // WPO variable-occurrence condition requires every variable of t to
-  // occur in X, which only holds when t IS X, already excluded as a
-  // tautology before it reaches the store) -- cnf_rewrite_try_at's
-  // ordering gate rejects it at every site, every time.  The
-  // wildcard-list fallback below is therefore load-bearing, not just
-  // defensive: it is what keeps such a rule from being silently
-  // unreachable (it still has to be TRIED, and correctly rejected, at
-  // every position) under BOTH the ordered and unordered paths alike.
+  // A bare-variable LHS reaches here only without an ordering, where
+  // demodulation is unconditional (cnf_ueq_dirs never registers one
+  // under an ordering: no reduction ordering orients "X = t").  It
+  // matches every subject, so it lives on the always-scanned wildcard
+  // list.
   if (!is_var && cnf_idx_push(&s->idx_demod, cnf_demod_key(term_ext(lhs)),
                               (u64)slot))
     return;
@@ -1893,6 +2001,7 @@ static u8 cnf_fsub_try(const CnfState *s, u32 i, const FolClause *c,
   if (cnf_late_tick()) return 0u;   // past the deadline: the step aborts
   const FolClause *a = s->clauses[i];
   if (a == NULL) return 0u;
+  if (s->discount && !s->cpicked[i]) return 0u;
   if (a->n_lits > c->n_lits) return 0u;
   if (s->cweight[i] > cw) return 0u;   // substitution never shrinks
   if ((s->cmask[i] & ~cm) != 0ull) return 0u;
@@ -1982,8 +2091,13 @@ static void cnf_backward_demod(CnfState *s, u32 new_id) {
   // every target this call considers, though, so rename its lhs/rhs
   // ONCE up front instead of once per (rule, target) attempt.
   Term eq_atom = rule->lits[0].atom;
-  Term lhs = thvm_rename_vars(term_ctr_at(eq_atom, 0u), FOL_RENAME_OFFSET);
-  Term rhs = thvm_rename_vars(term_ctr_at(eq_atom, 1u), FOL_RENAME_OFFSET);
+  u32 dirs = cnf_ueq_dirs(s, eq_atom);
+  if (dirs == 0u) return;
+  Term lhs[2], rhs[2];
+  for (u32 k = 0; k < 2u; k++) {
+    lhs[k] = thvm_rename_vars(term_ctr_at(eq_atom, k), FOL_RENAME_OFFSET);
+    rhs[k] = thvm_rename_vars(term_ctr_at(eq_atom, 1u - k), FOL_RENAME_OFFSET);
+  }
   u32 n_snap = s->n;
   for (u32 i = 0; i < n_snap; i++) {
     if (i == new_id) continue;
@@ -1993,9 +2107,11 @@ static void cnf_backward_demod(CnfState *s, u32 new_id) {
     // the rule's (the derivative keeps the target's set, which the
     // traced add reproduces as the parents' union).
     if (!cnf_gm_subset(&s->cassume[new_id], &s->cassume[i])) continue;
+    if (s->discount && !s->cpicked[i]) continue;
     u32 n_before = s->n;
     u64 mark = HEAP_NEXT, gc_snap = gc_count(), kbo_snap = cnf_kbo_call_count();
-    FolClause *d = cnf_demodulate_pre(s, lhs, rhs, old);
+    FolClause *d = (dirs & 1u) ? cnf_demodulate_pre(s, lhs[0], rhs[0], old) : NULL;
+    if (d == NULL && (dirs & 2u)) d = cnf_demodulate_pre(s, lhs[1], rhs[1], old);
     if (d == NULL) { cnf_reclaim(mark, gc_snap, kbo_snap); continue; }
     fol_clause_canon_vars(d);
 
@@ -2058,6 +2174,7 @@ static void cnf_bsub_try(CnfState *s, u32 new_id, const FolClause *new_c,
   if (i == new_id) return;
   FolClause *old = s->clauses[i];
   if (old == NULL) return;
+  if (s->discount && !s->cpicked[i]) return;
   if (new_c->n_lits > old->n_lits) return;
   if (s->cweight[new_id] > s->cweight[i]) return;
   if ((nm & ~s->cmask[i]) != 0ull) return;
@@ -2068,23 +2185,29 @@ static void cnf_bsub_try(CnfState *s, u32 new_id, const FolClause *new_c,
              ? fol_subsumes_frozen_nv(new_c, s->cfrozen[i], old->n_lits,
                                       s->cnvars[new_id])
              : fol_subsumes(new_c, old);
-  if (sub) {
-    s->clauses[i] = NULL;
-    if (s->retain_dead) {
-      s->corpse[i] = old;
-      return;
-    }
-    if (s->n_deferred >= s->cap_deferred) {
-      cnf_grow(&s->cap_deferred, (u8 **)&s->deferred_free, sizeof(FolClause *));
-    }
-    if (s->n_deferred < s->cap_deferred) {
-      s->deferred_free[s->n_deferred++] = old;
-    } else {
-      // Couldn't grow -- last resort, leak the clause (rather than
-      // free it and risk a dangling pointer).  cnf_free will sweep.
-      // Pin to clauses[] so it gets freed by cnf_free.
-      s->clauses[i] = old;
-    }
+  if (sub) cnf_retire(s, i);
+}
+
+// Remove stored clause i as redundant: its slot goes NULL at once (the
+// inference loops skip NULL slots), its memory at the end of the step,
+// or into corpse[] when a proof may still cite it.
+static void cnf_retire(CnfState *s, u32 i) {
+  FolClause *old = s->clauses[i];
+  s->clauses[i] = NULL;
+  if (s->retain_dead) {
+    s->corpse[i] = old;
+    return;
+  }
+  if (s->n_deferred >= s->cap_deferred) {
+    cnf_grow(&s->cap_deferred, (u8 **)&s->deferred_free, sizeof(FolClause *));
+  }
+  if (s->n_deferred < s->cap_deferred) {
+    s->deferred_free[s->n_deferred++] = old;
+  } else {
+    // Couldn't grow -- last resort, leak the clause (rather than
+    // free it and risk a dangling pointer).  cnf_free will sweep.
+    // Pin to clauses[] so it gets freed by cnf_free.
+    s->clauses[i] = old;
   }
 }
 
@@ -2324,6 +2447,7 @@ static void cnf_consider(CnfState *s, FolClause *c,
   u32 first = s->n;
   cnf_store_new(s, c, rule, parent_a, parent_b, 0u);
   u32 last = s->n;
+  if (s->discount) return;   // the given simplifies the active set instead
   for (u32 id = first; id < last && s->status == ATP_RUNNING; id++) {
     if (s->clauses[id] == NULL || s->cpicked[id]) continue;
     cnf_backward_subsume(s, id);
@@ -2370,8 +2494,17 @@ static void cnf_gen_factoring(CnfState *s, u32 c_id) {
   if (s->sos_on && !s->cgoal[c_id]) return;   // set of support
   const FolClause *c = s->clauses[c_id];
   if (c == NULL) return;
+  // Superposition: positive factoring on a maximal literal of a clause
+  // with no selected literal.
+  u8 sup = s->sup_on && cnf_has_ordering(s);
+  if (sup) {
+    cnf_elig_ensure(s, c_id);
+    if (s->csel[c_id] != ~0u) return;
+  }
   for (u32 i = 0; i < c->n_lits; i++) {
     for (u32 j = i + 1u; j < c->n_lits; j++) {
+      if (sup && (c->lits[i].sign != 0u ||
+                  (!cnf_elig(s, c_id, i) && !cnf_elig(s, c_id, j)))) continue;
       u32 n0 = s->n;
       u64 mark = HEAP_NEXT, gc_snap = gc_count(), kbo_snap = cnf_kbo_call_count();
       FolClause *r = fol_factor(c, i, j);
@@ -2387,9 +2520,11 @@ static void cnf_gen_reflex(CnfState *s, u32 c_id) {
   if (s->sos_on && !s->cgoal[c_id]) return;   // set of support
   const FolClause *c = s->clauses[c_id];
   if (c == NULL) return;
+  u8 sup = s->sup_on && cnf_has_ordering(s);
   for (u32 i = 0; i < c->n_lits; i++) {
     if (c->lits[i].sign != 1u) continue;
     if (!fol_atom_is_eq(c->lits[i].atom)) continue;
+    if (sup && !cnf_elig(s, c_id, i)) continue;
     u32 n0 = s->n;
     u64 mark = HEAP_NEXT, gc_snap = gc_count(), kbo_snap = cnf_kbo_call_count();
     FolClause *r = fol_reflex_resolve(c, i);
@@ -2518,8 +2653,21 @@ static void cnf_gen_paramod(CnfState *s, u32 eq_id, u32 target_id) {
         .es = es, .et = et,
       };
       u32 path[CP_MAX_DEPTH];
-      cnf_walk_positions(tgt->lits[j].atom, path, 0u,
-                         cnf_paramod_at_pos, &ctx);
+      Term ta = tgt->lits[j].atom;
+      if (s->sup_on && cnf_has_ordering(s) && fol_atom_is_eq(ta)) {
+        // Superposition rewrites only a side of the target equation
+        // that is not strictly smaller than the other.
+        KboCmp tc = cnf_compare(s, term_ctr_at(ta, 0u), term_ctr_at(ta, 1u));
+        for (u32 k = 0; k < 2u; k++) {
+          if ((k == 0u && tc == KBO_LT) || (k == 1u && tc == KBO_GT)) continue;
+          path[0] = k;
+          cnf_walk_positions(term_ctr_at(ta, k), path, 1u,
+                             cnf_paramod_at_pos, &ctx);
+          if (s->status != ATP_RUNNING) return;
+        }
+        continue;
+      }
+      cnf_walk_positions(ta, path, 0u, cnf_paramod_at_pos, &ctx);
       if (s->status != ATP_RUNNING) return;
     }
   }
@@ -2530,9 +2678,17 @@ static void cnf_gen_eq_factoring(CnfState *s, u32 c_id) {
   if (s->sos_on && !s->cgoal[c_id]) return;   // set of support
   const FolClause *c = s->clauses[c_id];
   if (c == NULL) return;
+  // Superposition: the factored equation is maximal in a clause with no
+  // selected literal.
+  u8 sup = s->sup_on && cnf_has_ordering(s);
+  if (sup) {
+    cnf_elig_ensure(s, c_id);
+    if (s->csel[c_id] != ~0u) return;
+  }
   for (u32 i = 0; i < c->n_lits; i++) {
     if (c->lits[i].sign != 0u) continue;
     if (!fol_atom_is_eq(c->lits[i].atom)) continue;
+    if (sup && !cnf_elig(s, c_id, i)) continue;
     for (u32 j = 0; j < c->n_lits; j++) {
       if (i == j) continue;
       if (c->lits[j].sign != 0u) continue;
@@ -2683,8 +2839,13 @@ static u8 cnf_idx_partners(CnfState *s, u32 given_id, u32 active_snapshot) {
 // model of the input, see the header's TERMINATION note).
 static u32 cnf_pop_passive(CnfState *s) {
   s->pick_count++;
-  u8 age_turn = (s->age_ratio != 0u &&
-                 (s->pick_count % s->age_ratio) == 0u) ? 1u : 0u;
+  u8 age_turn;
+  if (s->awr_age + s->awr_wt > 0u) {
+    age_turn = (s->pick_count % (s->awr_age + s->awr_wt)) < s->awr_age;
+  } else {
+    age_turn = (s->age_ratio != 0u &&
+                (s->pick_count % s->age_ratio) == 0u) ? 1u : 0u;
+  }
   if (!age_turn) {
     for (;;) {
       u32 id = cnf_pq_pop(s);
@@ -2744,6 +2905,65 @@ static u32 cnf_pop_passive(CnfState *s) {
   return ~0u;
 }
 
+// One demod-list slot for unit equation `id`, rewriting side `from` to
+// the other side.  ueq_lhs[]/ueq_rhs[] cache the rule renamed apart by
+// FOL_RENAME_OFFSET once (see cnf_demodulate_pre); the root-label index
+// (cnf_demod_index_insert) lets cnf_forward_demod retrieve only
+// same-rooted candidates per subterm position.
+static void cnf_ueq_push(CnfState *s, u32 id, u32 from) {
+  if (s->n_ueq >= s->cap_ueq) {
+    // ueq[]/ueq_lhs[]/ueq_rhs[]/ueq_lhs_mask[] are index-parallel:
+    // grow all four to the SAME new capacity in one step.  Calling
+    // cnf_grow separately per array would double cap_ueq on the
+    // first call, so a later array's own "n_ueq >= cap_ueq" guard
+    // would already read false and silently skip its own growth.
+    u32 new_cap = s->cap_ueq * 2u;
+    u32  *nu = (u32  *)realloc(s->ueq,     (size_t)new_cap * sizeof(u32));
+    Term *nl = (Term *)realloc(s->ueq_lhs, (size_t)new_cap * sizeof(Term));
+    Term *nr = (Term *)realloc(s->ueq_rhs, (size_t)new_cap * sizeof(Term));
+    u64  *nm = (u64  *)realloc(s->ueq_lhs_mask,
+                               (size_t)new_cap * sizeof(u64));
+    if (nu != NULL) s->ueq = nu;
+    if (nl != NULL) s->ueq_lhs = nl;
+    if (nr != NULL) s->ueq_rhs = nr;
+    if (nm != NULL) s->ueq_lhs_mask = nm;
+    if (nu != NULL && nl != NULL && nr != NULL && nm != NULL)
+      s->cap_ueq = new_cap;
+  }
+  if (s->n_ueq >= s->cap_ueq) return;
+  u32 slot = s->n_ueq;
+  Term eq_atom = s->clauses[id]->lits[0].atom;
+  s->ueq[slot]     = id;
+  s->ueq_lhs[slot] = thvm_rename_vars(term_ctr_at(eq_atom, from), FOL_RENAME_OFFSET);
+  s->ueq_rhs[slot] = thvm_rename_vars(term_ctr_at(eq_atom, 1u - from),
+                                      FOL_RENAME_OFFSET);
+  cnf_demod_index_insert(s, slot);
+  s->n_ueq++;
+}
+
+// Which directions of unit equation `atom` can demodulate: bit 0 rewrites
+// side 0 to side 1, bit 1 the reverse.  Under an ordering a direction
+// fires only on instances where its left side is the greater, so a side
+// that is a bare variable or strictly smaller never rewrites, and an
+// unorientable equation rewrites both ways (Vampire's demodulation by
+// unorientable equations).  Without an ordering demodulation is
+// unconditional and stays side 0 to side 1.
+static u32 cnf_ueq_dirs(const CnfState *s, Term atom) {
+  if (!cnf_has_ordering(s)) return 1u;
+  Term l = term_ctr_at(atom, 0u), r = term_ctr_at(atom, 1u);
+  KboCmp c = cnf_compare(s, l, r);
+  u32 d = 0u;
+  if (c != KBO_LT && term_tag(l) != TAG_FVR) d |= 1u;
+  if (c != KBO_GT && term_tag(r) != TAG_FVR) d |= 2u;
+  return d;
+}
+
+static void cnf_ueq_register(CnfState *s, u32 id) {
+  u32 d = cnf_ueq_dirs(s, s->clauses[id]->lits[0].atom);
+  if (d & 1u) cnf_ueq_push(s, id, 0u);
+  if (d & 2u) cnf_ueq_push(s, id, 1u);
+}
+
 // One Otter-style given-clause step.
 fn AtpStatus cnf_step(CnfState *s) {
   if (s == NULL) return ATP_ABORTED;
@@ -2764,6 +2984,31 @@ fn AtpStatus cnf_step(CnfState *s) {
     return s->status;
   }
 
+  if (s->discount) {
+    // Discount: the given meets the active set only now -- dropped when
+    // an active clause subsumes it, else it backward-simplifies them.
+    // Its own cpicked bit is cleared for the check so the full-scan
+    // path does not find the clause subsuming itself.
+    s->cpicked[given_id] = 0u;
+    u8 sub = cnf_is_subsumed(s, s->clauses[given_id], &s->cassume[given_id]);
+    s->cpicked[given_id] = 1u;
+    if (g_cnf_late) {
+      s->status = ATP_ABORTED;
+      return s->status;
+    }
+    if (sub) {
+      cnf_retire(s, given_id);
+      s->step++;
+      cnf_flush_deferred(s);
+      return s->status;
+    }
+    cnf_idx_sub_insert(s, given_id);
+    cnf_backward_subsume(s, given_id);
+    if (s->status != ATP_RUNNING) return s->status;
+    cnf_backward_demod(s, given_id);
+    if (s->status != ATP_RUNNING) return s->status;
+  }
+
   // Move given to active.
   if (s->n_active >= s->cap_active) {
     cnf_grow(&s->cap_active, (u8 **)&s->active, sizeof(u32));
@@ -2780,45 +3025,11 @@ fn AtpStatus cnf_step(CnfState *s) {
   }
 
   // Register unit positive equalities on the demod rule list.
-  // ueq_lhs[]/ueq_rhs[] cache the rule renamed apart by
-  // FOL_RENAME_OFFSET ONCE here (see cnf_demodulate_pre); the root-
-  // label index (cnf_demod_index_insert) lets cnf_forward_demod
-  // retrieve only same-rooted candidates per subterm position instead
-  // of scanning every active unit equation there.
   {
     const FolClause *g = s->clauses[given_id];
     if (g != NULL && g->n_lits == 1u && g->lits[0].sign == 0u &&
         fol_atom_is_eq(g->lits[0].atom)) {
-      if (s->n_ueq >= s->cap_ueq) {
-        // ueq[]/ueq_lhs[]/ueq_rhs[]/ueq_lhs_mask[] are index-parallel:
-        // grow all four to the SAME new capacity in one step.  Calling
-        // cnf_grow separately per array would double cap_ueq on the
-        // first call, so a later array's own "n_ueq >= cap_ueq" guard
-        // would already read false and silently skip its own growth.
-        u32 new_cap = s->cap_ueq * 2u;
-        u32  *nu = (u32  *)realloc(s->ueq,     (size_t)new_cap * sizeof(u32));
-        Term *nl = (Term *)realloc(s->ueq_lhs, (size_t)new_cap * sizeof(Term));
-        Term *nr = (Term *)realloc(s->ueq_rhs, (size_t)new_cap * sizeof(Term));
-        u64  *nm = (u64  *)realloc(s->ueq_lhs_mask,
-                                   (size_t)new_cap * sizeof(u64));
-        if (nu != NULL) s->ueq = nu;
-        if (nl != NULL) s->ueq_lhs = nl;
-        if (nr != NULL) s->ueq_rhs = nr;
-        if (nm != NULL) s->ueq_lhs_mask = nm;
-        if (nu != NULL && nl != NULL && nr != NULL && nm != NULL)
-          s->cap_ueq = new_cap;
-      }
-      if (s->n_ueq < s->cap_ueq) {
-        u32 slot = s->n_ueq;
-        Term eq_atom = g->lits[0].atom;
-        s->ueq[slot]     = given_id;
-        s->ueq_lhs[slot] = thvm_rename_vars(term_ctr_at(eq_atom, 0u),
-                                            FOL_RENAME_OFFSET);
-        s->ueq_rhs[slot] = thvm_rename_vars(term_ctr_at(eq_atom, 1u),
-                                            FOL_RENAME_OFFSET);
-        cnf_demod_index_insert(s, slot);
-        s->n_ueq++;
-      }
+      cnf_ueq_register(s, given_id);
     }
   }
 
