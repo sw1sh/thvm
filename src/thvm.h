@@ -3314,6 +3314,10 @@ fn i32       cnf_add_clause  (CnfState *s, FolClause *c);  // takes ownership
 fn i32       cnf_add_clause_goal(CnfState *s, FolClause *c, u8 goal_related);
 fn AtpStatus cnf_step        (CnfState *s);
 fn AtpStatus cnf_run         (CnfState *s);
+// 1 when the run ended ATP_QUEUE_EMPTY under a refutationally complete
+// configuration with nothing lost (src/fol/sat.c has the conditions):
+// the clauses it was given are then satisfiable.
+fn u8        cnf_saturation_complete(const CnfState *s);
 
 // Attach a reduction ordering for ordering-aware demodulation.
 // When set, demod gates each rewrite `s -> t` on σ(s) > σ(t).

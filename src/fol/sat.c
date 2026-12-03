@@ -788,7 +788,10 @@ static i32 cnf_add_clause_traced(CnfState *s, FolClause *c,
     if (na == NULL || nw == NULL || nq == NULL || nm == NULL || np == NULL ||
         ns == NULL || nx == NULL || nv == NULL || ng == NULL ||
         nf == NULL || nn == NULL || nu == NULL || nb == NULL || nl == NULL ||
-        (s->corpse != NULL && nd == NULL)) return -1;
+        (s->corpse != NULL && nd == NULL)) {
+      g_fol_lost++;
+      return -1;
+    }
     s->cap = nc;
     for (u32 i = s->n; i < s->cap; i++) s->clauses[i] = NULL;
     if (s->corpse != NULL)
@@ -796,7 +799,10 @@ static i32 cnf_add_clause_traced(CnfState *s, FolClause *c,
   }
   while (s->n >= s->trace_cap) {
     cnf_grow(&s->trace_cap, (u8 **)&s->trace, sizeof(FolTrace));
-    if (s->n >= s->trace_cap) return -1;
+    if (s->n >= s->trace_cap) {
+      g_fol_lost++;
+      return -1;
+    }
   }
   u32 id = s->n;
   s->clauses[id] = c;
@@ -834,6 +840,9 @@ static i32 cnf_add_clause_traced(CnfState *s, FolClause *c,
   s->cfrozen[id] = (FolLit *)malloc(sizeof(FolLit) * (size_t)(c->n_lits ? c->n_lits : 1u));
   if (s->cfrozen[id] != NULL) fol_freeze_lits(c, s->cfrozen[id]);
   s->cnvars[id]  = fol_clause_nvars(c);
+  // Past FOL_RENAME_OFFSET variables a rename-apart lands on the other
+  // premise's ids or past REWRITE_MAX_VAR, where unification fails.
+  if (s->cnvars[id] > FOL_RENAME_OFFSET) g_fol_lost++;
   s->trace[id].rule     = rule;
   s->trace[id].parent_a = parent_a;
   s->trace[id].parent_b = parent_b;
@@ -847,7 +856,10 @@ static i32 cnf_add_clause_traced(CnfState *s, FolClause *c,
   }
   if (s->n_passive >= s->cap_passive) {
     cnf_grow(&s->cap_passive, (u8 **)&s->passive, sizeof(u32));
-    if (s->n_passive >= s->cap_passive) return -1;
+    if (s->n_passive >= s->cap_passive) {
+      g_fol_lost++;
+      return -1;
+    }
   }
   s->passive[s->n_passive++] = id;   // age (FIFO) lane
   cnf_pq_push(s, id);                // pick-best lane
@@ -2704,7 +2716,12 @@ static void cnf_walk_positions(Term t, u32 *path, u32 depth,
                                CnfPosCb cb, void *ctx) {
   if (term_tag(t) != TAG_CTR) return;
   cb(path, depth, t, ctx);
-  if (depth >= CP_MAX_DEPTH) return;
+  if (depth >= CP_MAX_DEPTH) {
+    if (term_ctr_n(t) > 0u) {
+      g_fol_lost++;   // positions below are never paramodulated into
+    }
+    return;
+  }
   u32 n = term_ctr_n(t);
   for (u32 i = 0; i < n; i++) {
     path[depth] = i;
@@ -3269,6 +3286,29 @@ fn AtpStatus cnf_run(CnfState *s) {
     if (st != ATP_RUNNING) break;
   }
   return s->status;
+}
+
+// An empty passive set certifies the clauses given to the state
+// satisfiable (Bachmair and Ganzinger's saturation theorem) only when
+// every inference the calculus needs ran and every deletion was a
+// redundancy: a KBO attached (total on ground terms), a selection
+// that picks negative literals only, neither AVATAR nor set of
+// support, nothing discarded by LRS, and no clause lost to a bound
+// (g_fol_lost).  docs/ATP/saturation.md has the argument.
+fn u8 cnf_saturation_complete(const CnfState *s) {
+  if (s == NULL || s->status != ATP_QUEUE_EMPTY || g_fol_lost != 0u) {
+    return 0u;
+  }
+  if (s->cnf_kbo == NULL || s->cnf_lpo != NULL || s->cnf_rpo != NULL ||
+      s->cnf_wpo != NULL) {
+    return 0u;
+  }
+  if (s->cnf_select != CNF_SELECT_NEGATIVE &&
+      s->cnf_select != CNF_SELECT_NEG_LARGEST) {
+    return 0u;
+  }
+  return !s->avatar_on && !s->sos_on && s->lrs_dropped == 0u &&
+         s->n_parked == 0u;
 }
 
 // === proof printer ===================================================

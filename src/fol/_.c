@@ -16,19 +16,36 @@
 #define FOL_RENAME_OFFSET (REWRITE_MAX_VAR / 2u)
 #define FOL_MAX_LITS 64u
 
+// Clauses the layer could not represent: a clause or conclusion past
+// FOL_MAX_LITS, a failed allocation, a position or variable past the
+// walkers' bounds (sat.c).  Each is a clause some caller silently goes
+// without, so a saturation certifies nothing once this moved
+// (cnf_saturation_complete).  Never reset: a process reads it whole.
+static u64 g_fol_lost = 0u;
+
 // Allocate a fresh clause with `n_lits` literals (caller fills them).
 // Returns a heap-owned Clause*; release with fol_clause_free.
 fn FolClause *fol_clause_new(u32 n_lits) {
-  if (n_lits > FOL_MAX_LITS) return NULL;
+  if (n_lits > FOL_MAX_LITS) {
+    g_fol_lost++;
+    return NULL;
+  }
   FolClause *c = (FolClause *)calloc(1, sizeof(FolClause));
-  if (c == NULL) return NULL;
+  if (c == NULL) {
+    g_fol_lost++;
+    return NULL;
+  }
   if (n_lits == 0u) {
     c->lits = NULL;
     c->n_lits = 0u;
     return c;
   }
   c->lits = (FolLit *)calloc(n_lits, sizeof(FolLit));
-  if (c->lits == NULL) { free(c); return NULL; }
+  if (c->lits == NULL) {
+    free(c);
+    g_fol_lost++;
+    return NULL;
+  }
   c->n_lits = n_lits;
   return c;
 }
@@ -120,7 +137,10 @@ fn FolClause *fol_resolve(const FolClause *c1, u32 i,
   if (!thvm_unify(c1->lits[i].atom, atom2_renamed, &subst)) return NULL;
 
   u32 out_n = (c1->n_lits - 1u) + (c2->n_lits - 1u);
-  if (out_n > FOL_MAX_LITS) return NULL;
+  if (out_n > FOL_MAX_LITS) {
+    g_fol_lost++;
+    return NULL;
+  }
 
   FolClause *r = fol_clause_new(out_n);
   if (r == NULL) return NULL;
@@ -241,7 +261,10 @@ fn FolClause *fol_paramodulate(const FolClause *eq_clause, u32 eq_idx,
   Term new_atom     = thvm_unify_apply(replaced_atom, &subst);
 
   u32 out_n = (eq_clause->n_lits - 1u) + target->n_lits;
-  if (out_n > FOL_MAX_LITS) return NULL;
+  if (out_n > FOL_MAX_LITS) {
+    g_fol_lost++;
+    return NULL;
+  }
 
   FolClause *r = fol_clause_new(out_n);
   if (r == NULL) return NULL;
