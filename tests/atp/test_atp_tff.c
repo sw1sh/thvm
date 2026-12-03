@@ -10,8 +10,10 @@
 // child).  The soundness cases: plain erasure proves card_counter.p's,
 // card_bool.p's and tf1/card_list.p's false conjectures, and dropping the
 // type arguments proves tf1/phantom.p's, so a Theorem there fails the test;
-// no arithmetic or TF1 problem may come out Theorem when false or
-// CounterSatisfiable at all, and not_all_true.p is false.
+// the monotonicity erasure saturates on card_counter.p and so answers
+// CounterSatisfiable (docs/ATP/saturation.md); no arithmetic or TF1
+// problem may come out Theorem when false or CounterSatisfiable at all,
+// and not_all_true.p is false.
 //
 // It links the whole FindProof translation unit; FINDPROOF_LIB renames
 // its main.
@@ -557,7 +559,7 @@ static const RunCase k_runs[] = {
   {"tff/monotonic_ueq.p", "Theorem", NULL},
   {"tff/list_append.p", "Theorem", NULL},
   {"tff/agatha.p", "Theorem", NULL},
-  {"tff/card_counter.p", NULL, NULL},
+  {"tff/card_counter.p", "CounterSatisfiable", NULL},
   {"tf1/app_nil.p", "Theorem", NULL},
   {"tf1/list_append.p", "Theorem", NULL},
   {"tf1/card_theorem.p", "Theorem", NULL},
