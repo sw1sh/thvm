@@ -53,7 +53,7 @@ RelatedTutorials: ["[Disproving Conjectures with Countermodels](Disproof)"]
 | `"SAT"` | a search with [SatisfiabilityInstances]() |
 | `"CongruenceClosure"` | a backtracking search that rejects a partial table by congruence closure, as [TSatEUF]() does |
 | `"CongruenceClosureC"` | the same backtracking search with congruence closure in C |
-| `"Z3"` | a search with the Z3 SMT (satisfiability modulo theories) solver |
+| `"Z3"` | a search with the Z3 SMT (satisfiability modulo theories) solver, which needs a working `z3` executable |
 
 - Any other setting of [Method]() issues the message `TFindFiniteModels::method` and gives a [Failure]().
 
@@ -303,10 +303,10 @@ TFindFiniteModels[f[0, a] == 0, 4, MaxItems -> 2, Method -> "BruteForce"]
 
 ---
 
-Every method finds the same models of the Wolfram axiom:
+The methods that need no external solver find the same models of the Wolfram axiom:
 
 ```wl
-SameQ @@ (TFindFiniteModels[AxiomaticTheory["WolframAxioms"], Method -> #] & /@ {"ExpressionPrune", "ExpressionPruneC", "BruteForce", "SAT", "CongruenceClosure", "CongruenceClosureC", "Z3"})
+SameQ @@ (TFindFiniteModels[AxiomaticTheory["WolframAxioms"], Method -> #] & /@ {"ExpressionPrune", "ExpressionPruneC", "BruteForce", "SAT", "CongruenceClosure", "CongruenceClosureC"})
 ```
 
 <!-- => True -->
