@@ -1,0 +1,389 @@
+// cdcl_solve: the CDCL search under assumptions (types in src/cdcl/_.c).
+// 1 satisfiable (the assignment in s->model), 0 unsatisfiable under the
+// assumptions (s->ok turns 0 when it is unsatisfiable without them), -1
+// unknown: the poll callback stopped it, the conflict budget ran out, or
+// memory did.
+
+static int cdcl_push_scratch(CdclLit **a, u32 *n, u32 *cap, CdclLit l) {
+  if (!cdcl_grow((void **)a, cap, (u64)*n + 1u, sizeof(CdclLit))) {
+    return 0;
+  }
+  (*a)[(*n)++] = l;
+  return 1;
+}
+
+fn u32 cdcl_abstract_level(const Cdcl *s, u32 v) {
+  return 1u << (s->level[v] & 31u);
+}
+
+// Is p implied by the other literals of the learnt clause (marked seen)?
+// MiniSat's litRedundant over an explicit stack.
+static int cdcl_redundant(Cdcl *s, CdclLit p, u32 abstract) {
+  s->stack_n = 0;
+  if (!cdcl_push_scratch(&s->stack, &s->stack_n, &s->stack_cap, p)) {
+    s->oom = 1;
+    return 0;
+  }
+  u32 top = s->toclear_n;
+  while (s->stack_n > 0u) {
+    CdclLit q0 = s->stack[--s->stack_n];
+    u32 c = s->reason[cdcl_var(q0)];
+    u32 n = cdcl_csize(s, c);
+    CdclLit *l = cdcl_clits(s, c);
+    for (u32 i = 1; i < n; i++) {
+      u32 v = cdcl_var(l[i]);
+      if (s->seen[v] || s->level[v] == 0u) {
+        continue;
+      }
+      if (s->reason[v] != CDCL_NONE && (cdcl_abstract_level(s, v) & abstract) != 0u) {
+        s->seen[v] = 1u;
+        if (!cdcl_push_scratch(&s->stack, &s->stack_n, &s->stack_cap, l[i]) ||
+            !cdcl_push_scratch(&s->toclear, &s->toclear_n, &s->toclear_cap, l[i])) {
+          s->oom = 1;
+          return 0;
+        }
+      } else {
+        for (u32 k = top; k < s->toclear_n; k++) {
+          s->seen[cdcl_var(s->toclear[k])] = 0u;
+        }
+        s->toclear_n = top;
+        return 0;
+      }
+    }
+  }
+  return 1;
+}
+
+// First-UIP analysis of a conflict: the learnt clause in s->learnt
+// (asserting literal first, a literal of the backjump level second), its
+// backjump level in *bt and its LBD in *lbd.
+static int cdcl_analyze(Cdcl *s, u32 confl, u32 *bt, u32 *lbd) {
+  s->learnt_n = 0;
+  s->toclear_n = 0;
+  if (!cdcl_push_scratch(&s->learnt, &s->learnt_n, &s->learnt_cap, 0u)) {
+    return 0;
+  }
+  int path = 0;
+  CdclLit p = CDCL_NONE;
+  u32 index = s->trail_n;
+  do {
+    if (s->mem[confl] & CDCL_LEARNT) {
+      cdcl_bump_clause(s, confl);
+    }
+    u32 n = cdcl_csize(s, confl);
+    CdclLit *l = cdcl_clits(s, confl);
+    for (u32 j = (p == CDCL_NONE) ? 0u : 1u; j < n; j++) {
+      CdclLit q = l[j];
+      u32 v = cdcl_var(q);
+      if (s->seen[v] || s->level[v] == 0u) {
+        continue;
+      }
+      cdcl_bump_var(s, v);
+      s->seen[v] = 1u;
+      if (s->level[v] >= s->nlevels) {
+        path++;
+      } else if (!cdcl_push_scratch(&s->learnt, &s->learnt_n, &s->learnt_cap, q)) {
+        return 0;
+      }
+    }
+    do {
+      index--;
+    } while (!s->seen[cdcl_var(s->trail[index])]);
+    p = s->trail[index];
+    confl = s->reason[cdcl_var(p)];
+    s->seen[cdcl_var(p)] = 0u;
+    path--;
+  } while (path > 0);
+  s->learnt[0] = p ^ 1u;
+
+  for (u32 i = 1; i < s->learnt_n; i++) {
+    if (!cdcl_push_scratch(&s->toclear, &s->toclear_n, &s->toclear_cap, s->learnt[i])) {
+      return 0;
+    }
+  }
+  u32 abstract = 0u;
+  for (u32 i = 1; i < s->learnt_n; i++) {
+    abstract |= cdcl_abstract_level(s, cdcl_var(s->learnt[i]));
+  }
+  u32 m = 1;
+  for (u32 i = 1; i < s->learnt_n; i++) {
+    CdclLit q = s->learnt[i];
+    if (s->reason[cdcl_var(q)] == CDCL_NONE || !cdcl_redundant(s, q, abstract)) {
+      s->learnt[m++] = q;
+    }
+    if (s->oom) {
+      return 0;
+    }
+  }
+  s->learnt_n = m;
+  for (u32 k = 0; k < s->toclear_n; k++) {
+    s->seen[cdcl_var(s->toclear[k])] = 0u;
+  }
+
+  *bt = 0u;
+  if (s->learnt_n > 1u) {
+    u32 mi = 1;
+    for (u32 i = 2; i < s->learnt_n; i++) {
+      if (s->level[cdcl_var(s->learnt[i])] > s->level[cdcl_var(s->learnt[mi])]) {
+        mi = i;
+      }
+    }
+    CdclLit t = s->learnt[1];
+    s->learnt[1] = s->learnt[mi];
+    s->learnt[mi] = t;
+    *bt = s->level[cdcl_var(s->learnt[1])];
+  }
+  s->lbd_epoch++;
+  u32 d = 0;
+  for (u32 i = 0; i < s->learnt_n; i++) {
+    u32 lv = s->level[cdcl_var(s->learnt[i])];
+    if (s->lbd_stamp[lv] != s->lbd_epoch) {
+      s->lbd_stamp[lv] = s->lbd_epoch;
+      d++;
+    }
+  }
+  *lbd = d;
+  return 1;
+}
+
+fn int cdcl_locked(const Cdcl *s, u32 c) {
+  CdclLit l0 = cdcl_clits(s, c)[0];
+  return s->reason[cdcl_var(l0)] == c && cdcl_val(s, l0) == 1;
+}
+
+// Move the live clauses to the front of the arena, translate the
+// reasons, and rebuild the clause lists and watches (each clause keeps
+// its two watched literals).  Gives up quietly (the arena stays as it
+// was) when the forwarding table cannot be allocated.
+static void cdcl_rebuild(Cdcl *s) {
+  u32 *fwd_old = NULL, *fwd_new = NULL;
+  u32 nf = 0, cap = 0, cap2 = 0;
+  u64 to = 0;
+  for (u64 from = 0; from < s->mem_n;) {
+    u32 hdr = s->mem[from];
+    u32 len = CDCL_HDR + (hdr & CDCL_SIZE);
+    if (!(hdr & CDCL_DELETED)) {
+      if (!cdcl_grow((void **)&fwd_old, &cap, (u64)nf + 1u, sizeof(u32)) ||
+          !cdcl_grow((void **)&fwd_new, &cap2, (u64)nf + 1u, sizeof(u32))) {
+        free(fwd_old);
+        free(fwd_new);
+        return;
+      }
+      fwd_old[nf] = (u32)from;
+      fwd_new[nf] = (u32)to;
+      nf++;
+      to += len;
+    }
+    from += len;
+  }
+  for (u32 v = 0; v < s->nvars; v++) {
+    u32 r = s->reason[v];
+    if (r == CDCL_NONE) {
+      continue;
+    }
+    u32 lo = 0, hi = nf;
+    while (lo < hi) {
+      u32 mid = (lo + hi) / 2u;
+      if (fwd_old[mid] < r) {
+        lo = mid + 1u;
+      } else {
+        hi = mid;
+      }
+    }
+    s->reason[v] = (lo < nf && fwd_old[lo] == r) ? fwd_new[lo] : CDCL_NONE;
+  }
+  for (u32 k = 0; k < nf; k++) {
+    u32 len = CDCL_HDR + (s->mem[fwd_old[k]] & CDCL_SIZE);
+    if (fwd_new[k] != fwd_old[k]) {
+      memmove(s->mem + fwd_new[k], s->mem + fwd_old[k], len * sizeof(u32));
+    }
+  }
+  s->mem_n = to;
+  s->mem_wasted = 0;
+  s->norig = 0;
+  s->nlrn = 0;
+  for (u32 i = 0; i < 2u * s->nvars; i++) {
+    s->watches[i].n = 0;
+  }
+  for (u32 k = 0; k < nf; k++) {
+    u32 c = fwd_new[k];
+    if (s->mem[c] & CDCL_LEARNT) {
+      s->lrn[s->nlrn++] = c;
+    } else {
+      s->orig[s->norig++] = c;
+    }
+    cdcl_attach(s, c);
+  }
+  free(fwd_old);
+  free(fwd_new);
+}
+
+static const Cdcl *g_cdcl_sort;
+
+static int cdcl_lrn_cmp(const void *a, const void *b) {
+  u32 x = *(const u32 *)a, y = *(const u32 *)b;
+  u32 lx = g_cdcl_sort->mem[x + 1u], ly = g_cdcl_sort->mem[y + 1u];
+  if (lx != ly) {
+    return (lx > ly) ? -1 : 1;
+  }
+  float ax = cdcl_cact(g_cdcl_sort, x), ay = cdcl_cact(g_cdcl_sort, y);
+  if (ax != ay) {
+    return (ax < ay) ? -1 : 1;
+  }
+  return (x < y) ? -1 : (x > y);
+}
+
+// Delete about half of the learnt clauses: the glue clauses (LBD <= 2)
+// and the reasons stay; the rest go worst first (high LBD, low activity).
+static void cdcl_reduce(Cdcl *s) {
+  g_cdcl_sort = s;
+  qsort(s->lrn, s->nlrn, sizeof(u32), cdcl_lrn_cmp);
+  u32 target = s->nlrn / 2u, removed = 0, m = 0;
+  for (u32 i = 0; i < s->nlrn; i++) {
+    u32 c = s->lrn[i];
+    if (removed < target && s->mem[c + 1u] > 2u && cdcl_csize(s, c) > 2u && !cdcl_locked(s, c)) {
+      s->mem[c] |= CDCL_DELETED;
+      s->mem_wasted += CDCL_HDR + cdcl_csize(s, c);
+      removed++;
+    } else {
+      s->lrn[m++] = c;
+    }
+  }
+  s->nlrn = m;
+  if (s->mem_wasted * 4u > s->mem_n) {
+    cdcl_rebuild(s);
+  }
+}
+
+static double cdcl_luby(double y, u32 x) {
+  u32 size = 1, seq = 0;
+  while (size < x + 1u) {
+    seq++;
+    size = 2u * size + 1u;
+  }
+  while (size - 1u != x) {
+    size = (size - 1u) >> 1;
+    seq--;
+    x = x % size;
+  }
+  return pow(y, (double)seq);
+}
+
+static int cdcl_solve(Cdcl *s, const CdclLit *assumps, u32 nassumps, u64 conflict_budget) {
+  if (!s->ok || s->oom) {
+    return s->oom ? -1 : 0;
+  }
+  cdcl_cancel(s, 0u);
+  if (cdcl_propagate(s) != CDCL_NONE) {
+    s->ok = 0;
+    return 0;
+  }
+  if (s->max_learnts < s->norig / 3.0) {
+    s->max_learnts = s->norig / 3.0;
+  }
+  u32 restarts = 0;
+  u64 conflicts0 = s->conflicts;
+  u64 restart_at = s->conflicts + (u64)(100.0 * cdcl_luby(2.0, restarts));
+  u32 tick = 0;
+  int result = -1;
+  for (;;) {
+    u32 confl = cdcl_propagate(s);
+    if (s->oom) {
+      break;
+    }
+    if (confl != CDCL_NONE) {
+      s->conflicts++;
+      if (s->nlevels == 0u) {
+        s->ok = 0;
+        result = 0;
+        break;
+      }
+      u32 bt = 0, lbd = 0;
+      if (!cdcl_analyze(s, confl, &bt, &lbd)) {
+        s->oom = 1;
+        break;
+      }
+      cdcl_cancel(s, bt);
+      if (s->learnt_n == 1u) {
+        cdcl_enqueue(s, s->learnt[0], CDCL_NONE);
+      } else {
+        u32 c = cdcl_alloc(s, s->learnt, s->learnt_n, 1);
+        if (c == CDCL_NONE ||
+            !cdcl_grow((void **)&s->lrn, &s->lrn_cap, (u64)s->nlrn + 1u, sizeof(u32))) {
+          s->oom = 1;
+          break;
+        }
+        s->mem[c + 1u] = lbd;
+        s->lrn[s->nlrn++] = c;
+        if (!cdcl_attach(s, c)) {
+          break;
+        }
+        cdcl_bump_clause(s, c);
+        cdcl_enqueue(s, s->learnt[0], c);
+      }
+      s->var_inc *= 1.0 / 0.95;
+      s->cla_inc *= 1.0 / 0.999;
+      if (conflict_budget > 0u && s->conflicts - conflicts0 >= conflict_budget) {
+        break;
+      }
+      if ((++tick & 255u) == 0u && s->poll != NULL && s->poll(s->poll_arg)) {
+        break;
+      }
+      if (s->conflicts >= restart_at) {
+        restarts++;
+        restart_at = s->conflicts + (u64)(100.0 * cdcl_luby(2.0, restarts));
+        cdcl_cancel(s, 0u);
+      }
+      if ((double)s->nlrn - (double)s->trail_n >= s->max_learnts) {
+        cdcl_reduce(s);
+        s->max_learnts *= 1.1;
+      }
+      continue;
+    }
+    CdclLit next = CDCL_NONE;
+    while (s->nlevels < nassumps) {
+      CdclLit a = assumps[s->nlevels];
+      int v = cdcl_val(s, a);
+      if (v == 1) {
+        s->trail_lim[s->nlevels++] = s->trail_n;
+      } else if (v == 0) {
+        result = 0;
+        break;
+      } else {
+        next = a;
+        break;
+      }
+    }
+    if (result == 0) {
+      break;
+    }
+    if (next == CDCL_NONE) {
+      while (s->heap_n > 0u) {
+        u32 v = cdcl_heap_pop(s);
+        if (s->assign[v] < 0) {
+          next = cdcl_lit(v, s->phase[v] == 0u);
+          break;
+        }
+      }
+      if (next == CDCL_NONE) {
+        free(s->model);
+        s->model = (signed char *)malloc((size_t)s->nvars + 1u);
+        if (s->model == NULL) {
+          s->oom = 1;
+          break;
+        }
+        memcpy(s->model, s->assign, s->nvars);
+        result = 1;
+        break;
+      }
+      s->decisions++;
+      if ((++tick & 1023u) == 0u && s->poll != NULL && s->poll(s->poll_arg)) {
+        break;
+      }
+    }
+    s->trail_lim[s->nlevels++] = s->trail_n;
+    cdcl_enqueue(s, next, CDCL_NONE);
+  }
+  cdcl_cancel(s, 0u);
+  return result;
+}

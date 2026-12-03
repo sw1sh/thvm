@@ -523,6 +523,13 @@ static void thvm_set_current_ctx(TContext *ctx) {
 // runs pruneSelectTuples + extend + FromDigits over it.
 #include "ffmep/_.c"
 
+// === cdcl/ ===
+// A CDCL SAT solver (two watched literals, first-UIP learning, VSIDS,
+// restarts, assumptions): the finite model builder's back end
+// (tools/atp_cli/fmb.c).
+#include "cdcl/_.c"
+#include "cdcl/solve.c"
+
 // === fol/ ===
 // First-order clausal reasoning (Vampire/E-class).  Generalises the
 // unit-equational saturator with multi-literal clauses + binary
