@@ -15,7 +15,7 @@ operational ones.
 | Knob | Default | Effect |
 | --- | --- | --- |
 | `THVM_ATP_RSS_ABORT_MB` | 8192 (schedule slices: 4500) | Live-RSS GROWTH abort cap (MB, `0` disables): bounds the run's own RSS growth over the baseline sampled at its first step-0 poll, and the run degrades to a clean SZS `ResourceOut` instead of flooding the host. Growth-relative (not absolute) so a large-ambient host process -- WolframKernel after a cold-JIT `TNetTrain` sits at 8-9 GB for a while -- does not insta-abort every following proof (the silent post-train `$Failed` wedge). |
-| `THVM_ATP_SCHED_MAX_PAR` | 5 | `--schedule` concurrency width (clamped to the slice count). The StarExec run script pins it to the core count. |
+| `THVM_ATP_SCHED_MAX_PAR` | 5 | `--schedule` concurrency width (clamped to the slice count). The StarExec run script pins it to the core count. At 1 the lanes run in turn, each to its own limit ([casc_strategy.md](casc_strategy.md) section 3.3). |
 | `THVM_ATP_VERBOSE` | off | Restore engine progress chatter on the quiet competition path (same as `--verbose`). |
 | `THVM_ATP_PUSH_BATCH` | on from four threads | `0` / `1` forces it off / on. On, the walk former hands each treated critical pair to a batch; a flush treats the chunk in contiguous runs over the threads, then pushes in formation order (`src/atp/push_batch.c`). The trace and queue are byte-identical at any thread count. |
 | `THVM_ATP_PUSH_THREADS` | `TFindProof`: the CPUs the process may run on, at most 8; `TAtpComplete` (the handle `Simplify` calls inside the kernel): the kernel's `ParallelThreadNumber`, at most 4 | Threads that treat push batches, the caller included (`sched_getaffinity` on Linux, so a cpuset is honoured); overrides both defaults. `1` keeps the treatment on the caller. |

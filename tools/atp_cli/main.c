@@ -462,6 +462,116 @@ static const SchedSlice SCHEDULE[] = {
 };
 enum { N_SCHED = (int)(sizeof(SCHEDULE) / sizeof(SCHEDULE[0])) };
 
+// One core (THVM_ATP_SCHED_MAX_PAR=1): the lanes run in turn, each to its
+// own limit, the way Vampire's and E's schedules share one core, instead
+// of the first lane holding the whole wall.  A limit is in seconds at a
+// 120 s wall and scales with the wall; the lists are fitted greedily to
+// every lane's solve times on a TPTP training sample disjoint from the
+// baseline (tools/casc/fit_schedule.py, docs/ATP/casc_strategy.md section
+// 3.3).  Whatever wall the list leaves goes to SCHEDULE[] in order, each
+// lane with all of it, so a lane that exits early hands it on.
+typedef struct { const char *lane; double sec; } SeqSlice;
+static const SeqSlice SEQ_UEQ[] = {
+  {"twee-raw", 1.0},
+  {"equals", 1.0},
+  {"flatten-bare", 1.0},
+  {"encompass", 1.0},
+  {"twee-freq", 2.0},
+  {"horn-cd", 1.0},
+  {"unfold-tgt-awr", 1.0},
+  {"horn-back", 2.0},
+  {"horn-cd", 7.0},
+  {"twee-raw", 7.0},
+  {"twee-deep", 13.0},
+  {"twee-raw", 15.0},
+  {"narrowq", 1.0},
+  {"twee", 1.0},
+  {"equals-twee", 1.0},
+  {"unfold-tgt", 1.0},
+  {"ifeq", 6.0},
+  {"twee", 16.0},
+};
+static const SeqSlice SEQ_REST[] = {
+  {"wm", 1.0},
+  {"tgt-fold", 1.0},
+  {"fof-avatar", 1.0},
+  {"fof-selL", 1.0},
+  {"tgt-sel", 1.0},
+  {"horn-cd", 2.0},
+  {"equals-twee", 1.0},
+  {"flatten-bare-raw", 1.0},
+  {"unfold-tgt-awr", 1.0},
+  {"tgt", 4.0},
+  {"fof-sos", 5.0},
+  {"tgt-sel", 3.0},
+  {"bare-gj", 4.0},
+  {"fof-avatar", 4.0},
+  {"tgt-sel", 17.0},
+  {"fof-avatar2", 1.0},
+  {"equals", 1.0},
+  {"horn-back", 1.0},
+  {"unfold-tgt", 1.0},
+  {"twee-raw", 6.0},
+  {"tgt-fold", 3.0},
+  {"fof-avatar2", 4.0},
+  {"fof-best", 4.0},
+};
+enum { N_SEQ_MAX = N_SCHED + 64 };
+
+static int sched_lane_ix(const char *name) {
+  for (int i = 0; i < N_SCHED; i++) {
+    if (strcmp(SCHEDULE[i].name, name) == 0) {
+      return i;
+    }
+  }
+  return -1;
+}
+
+// Unit-equality input (CNF whose clauses are all single equations, includes
+// spliced) takes SEQ_UEQ; everything else SEQ_REST.
+static int sched_input_is_ueq(const char *file) {
+  char *raw = tp_read_file(file, NULL);
+  if (raw == NULL) {
+    return 0;
+  }
+  int ueq = 0;
+  if (!tp_raw_marker(raw, "fof(") && !tp_raw_marker(raw, "tff(") &&
+      !tp_raw_marker(raw, "thf(") && tp_raw_marker(raw, "cnf(")) {
+    char *pre = tp_preprocess(file, raw);
+    ueq = (pre != NULL) && !tp_needs_clausal(pre);
+    free(pre);
+  }
+  free(raw);
+  return ueq;
+}
+
+// The one-core sequence for this problem at this wall: lane indices and
+// their limits, then every lane in SCHEDULE[] order with no limit.
+static int sched_sequence(const char *file, double wall, int *order, double *cap) {
+  int ueq = sched_input_is_ueq(file);
+  const SeqSlice *seq = ueq ? SEQ_UEQ : SEQ_REST;
+  int n_seq = ueq ? (int)(sizeof SEQ_UEQ / sizeof SEQ_UEQ[0])
+                  : (int)(sizeof SEQ_REST / sizeof SEQ_REST[0]);
+  double scale = wall / 120.0;
+  int n = 0;
+  for (int k = 0; k < n_seq && n < N_SEQ_MAX - N_SCHED; k++) {
+    int i = sched_lane_ix(seq[k].lane);
+    if (i < 0) {
+      continue;
+    }
+    double c = ceil(seq[k].sec * scale);
+    order[n] = i;
+    cap[n] = (c < 1.0) ? 1.0 : c;
+    n++;
+  }
+  for (int i = 0; i < N_SCHED; i++) {
+    order[n] = i;
+    cap[n] = 1e9;
+    n++;
+  }
+  return n;
+}
+
 // Per-slice RSS cap (MB) when running slices concurrently, so K parallel
 // engines stay well under the machine ceiling.  Each child inherits it as
 // THVM_ATP_RSS_ABORT_MB unless the caller already set a (lower) value.
@@ -660,9 +770,7 @@ static int run_schedule(const char *self, const char *file, double wall,
     pids[i] = -1;
     done[i] = 0;
   }
-  int first = (only >= 0) ? only : 0;
-  int end   = (only >= 0) ? only + 1 : N_SCHED;
-  int launched = 0, next = first, winner = -1, n_inerr = 0;
+  int launched = 0, next = 0, winner = -1, n_inerr = 0;
   // Concurrency width: SCHED_MAX_PAR by default (a laptop can only run a
   // few slices at once), env-overridable so a many-core box runs the
   // WHOLE portfolio in one concurrent wave -- the fair CASC condition is
@@ -676,6 +784,22 @@ static int run_schedule(const char *self, const char *file, double wall,
       if (v >= 1 && v <= N_SCHED) {
         max_par = v;
       }
+    }
+  }
+  // The launch order and each launch's limit: one lane for --lane, the
+  // one-core sequence on one core, else every lane with the whole wall.
+  int    order[N_SEQ_MAX];
+  double cap[N_SEQ_MAX];
+  int    end = 0;
+  if (only >= 0) {
+    order[end] = only;
+    cap[end++] = 1e9;
+  } else if (max_par == 1) {
+    end = sched_sequence(file, wall, order, cap);
+  } else {
+    for (int i = 0; i < N_SCHED; i++) {
+      order[end] = i;
+      cap[end++] = 1e9;
     }
   }
   // Global wall deadline: the schedule shares ONE wall budget across all
@@ -703,10 +827,12 @@ static int run_schedule(const char *self, const char *file, double wall,
       if (rem < 2.0) {
         break;   // no wall budget left: stop launching slices
       }
-      int i = next++;
-      double slice_wall = rem;
+      int i = order[next];
+      double slice_wall = (rem < cap[next]) ? rem : cap[next];
+      next++;
+      done[i] = 0;
       if (g_cli_verbose) {
-        fprintf(stderr, "%% FindProof schedule slice %s (%.0fs, remaining wall)\n",
+        fprintf(stderr, "%% FindProof schedule slice %s (%.0fs)\n",
                 SCHEDULE[i].name, slice_wall);
       }
       sigprocmask(SIG_BLOCK, &teardown_sigs, &prev_mask);
@@ -937,7 +1063,7 @@ static int run_schedule(const char *self, const char *file, double wall,
       }
     }
     rc = 0;
-  } else if (n_inerr == end - first) {
+  } else if (n_inerr > 0 && n_inerr == next) {
     // Every slice failed before searching (the input error precedes the
     // per-slice transforms, so it hits all of them identically): this is
     // a broken input or environment, not a give-up.

@@ -304,6 +304,41 @@ FindProof's only Satisfiable / CounterSatisfiable answer on FOF input is a
   `--one-elt-probe` (`THVM_ATP_ONE_ELT_PROBE`) stops after the gate: the
   library-wide soundness sweep's mode.
 
+### 3.3 One core: the time-sliced sequence
+
+With `THVM_ATP_SCHED_MAX_PAR=1` the portfolio cannot race, and launching the
+slices in `SCHEDULE[]` order hands the first one (`wm`) the whole wall: on
+150 problems of the baseline sample at 120 s, that run proved 61 where five
+concurrent slices proved 68 (Vampire 5.0.1 121, E 107, both on one core).
+Vampire and E share one core differently: a fixed list of strategies, each
+run to its own time limit in turn. On one core FindProof does the same, and
+on those 150 problems the sequence proves 69: UEQ 24, CNF 17, FOF 14, FNT 7
+and SAT 7 of 30 each.
+
+- **The lists.** `SEQ_UEQ` (unit-equality CNF input, includes spliced) and
+  `SEQ_REST` (everything else) in `tools/atp_cli/main.c` give the lanes in
+  launch order with a limit each, in seconds at a 120 s wall; the limits scale
+  with `--wall` (rounded up, at least 1 s). Each lane starts from scratch, so
+  a lane may appear twice with a longer second limit. Whatever wall the list
+  leaves goes to the lanes of `SCHEDULE[]` in order, each with all of it, so
+  `wm` gets it first and a lane that exits early hands it on.
+- **The fit.** Every lane alone (`FindProof --lane=NAME --wall=20`, one core
+  per run) ran on a stratified TPTP training sample disjoint from the
+  baseline sample. `tools/casc/fit_schedule.py` reads those runs and
+  repeatedly takes the (lane, limit) that solves the most problems no earlier
+  slice solved, per second of limit plus 0.3 s of launch overhead. Once every
+  problem some lane solves is covered, it goes on until each is solved by two
+  distinct lanes, a hedge for problems the sample lacks: covering each
+  problem once leaves the rest of the wall to one lane, and on the baseline
+  sample that version lost five problems that lanes outside the list
+  (`fof-best`, `unfold`, `wm` on UEQ) prove in seconds. The training sample
+  has 353 problems (60 UEQ; 60 CNF, 59 FOF, 57 FNT, 58 SAT and 59 TF0 for the
+  rest). The UEQ list covers the 50 that some lane solves within 20 s in 83 s
+  of limits, where the best single lane (`twee-raw`) solves 41; the other
+  list covers 118 in 75 s, where `wm` solves 99. Most limits are 1 or 2 s.
+- **Many cores are unchanged.** With more than one slot every lane launches
+  with the whole remaining wall and the first proof wins, as above.
+
 ## 4. The saturation engine (what a slice actually does)
 
 Each slice runs the shared completion engine (`src/atp/`: the `_.c` spine
