@@ -2749,6 +2749,33 @@ static void i10_lex(I10Parser *ps) {
   char c = *p;
   if (c == '\0') {
     ps->tok = I10T_EOF;
+  } else if (g_i10_tff && (isdigit((unsigned char)c) ||
+                           ((c == '-' || c == '+') && isdigit((unsigned char)p[1])))) {
+    // A TPTP numeral: [+-]digits, then /digits (rational) or .digits and an
+    // exponent, or an exponent alone (real).
+    p++;
+    while (isdigit((unsigned char)*p)) {
+      p++;
+    }
+    if (*p == '/' && isdigit((unsigned char)p[1])) {
+      for (p++; isdigit((unsigned char)*p); p++) {
+      }
+    } else {
+      if (*p == '.' && isdigit((unsigned char)p[1])) {
+        for (p++; isdigit((unsigned char)*p); p++) {
+        }
+      }
+      const char *e = p + 1;
+      if (*e == '-' || *e == '+') {
+        e++;
+      }
+      if ((*p == 'e' || *p == 'E') && isdigit((unsigned char)*e)) {
+        for (p = e; isdigit((unsigned char)*p); p++) {
+        }
+      }
+    }
+    ps->text = i10_strn(s, (size_t)(p - s));
+    ps->tok = I10T_NUM;
   } else if (islower((unsigned char)c) || isupper((unsigned char)c) || isdigit((unsigned char)c)) {
     while (i10_word_char(*p)) {
       p++;
@@ -2853,7 +2880,7 @@ static I10Term *i10_p_term(I10Parser *ps, I10Scope *sc);
 
 static void i10_nest_in(I10Parser *ps);
 
-// --- tff types (TF0: $i, $o and declared sorts) ---------------------------
+// --- tff types ($i, $o, declared sorts, the arithmetic sorts) -------------
 
 static const char *i10_p_sort(I10Parser *ps) {
   const char *s = ps->text;
@@ -2865,11 +2892,9 @@ static const char *i10_p_sort(I10Parser *ps) {
       }
       return s;
     case I10T_DOLLAR:
-      if (strcmp(s, "$int") == 0 || strcmp(s, "$rat") == 0 || strcmp(s, "$real") == 0) {
-        i10_syntax(ps, i10_fmt("arithmetic sort %s is outside TF0", s));
-      }
-      if (strcmp(s, "$i") != 0 && strcmp(s, "$o") != 0 && strcmp(s, "$tType") != 0) {
-        i10_syntax(ps, i10_fmt("type %s is outside TF0", s));
+      if (strcmp(s, "$i") != 0 && strcmp(s, "$o") != 0 && strcmp(s, "$tType") != 0 &&
+          strcmp(s, "$int") != 0 && strcmp(s, "$rat") != 0 && strcmp(s, "$real") != 0) {
+        i10_syntax(ps, i10_fmt("type %s is outside TF0 and TFA", s));
       }
       i10_lex(ps);
       return s;
@@ -3045,16 +3070,34 @@ static void i10_nest_in(I10Parser *ps) {
 
 static I10Term *i10_p_term_at(I10Parser *ps, I10Scope *sc);
 
-// What a tff term or atom outside TF0 is, for the refusal.
-static _Noreturn void i10_outside_tf0(I10Parser *ps) {
-  switch (ps->tok) {
-    case I10T_NUM:
-      i10_syntax(ps, i10_fmt("number %s: arithmetic is outside TF0", ps->text));
-    case I10T_DQ:
-      i10_syntax(ps, i10_fmt("distinct object \"%s\" is not supported in tff", ps->text));
-    default:
-      i10_syntax(ps, i10_fmt("%s: arithmetic and FOOL are outside TF0", ps->text));
+// A $-symbol of typed input, named \x03 and its text, so that a quoted
+// name spelled with a $ ('$ki_world', a symbol the problem declares) stays
+// an ordinary symbol. $distinct takes any number of arguments, so each
+// arity gets its own symbol.
+static I10Fun *i10_tff_symbol(const char *name, int n, int pred) {
+  if (strcmp(name, "$distinct") == 0) {
+    return i10_symbol(i10_fmt("\x03%s/%d", name, n), n, pred);
   }
+  return i10_symbol(i10_fmt("\x03%s", name), n, pred);
+}
+
+// A tff numeral or $-application, read as a term: a numeral is a constant
+// named \x01 and its text, which no TPTP name can spell; tff_erase.c reads
+// its value and checks the $-symbol.
+static I10Term *i10_p_tff_app(I10Parser *ps, I10Scope *sc) {
+  if (ps->tok == I10T_DQ) {
+    i10_syntax(ps, i10_fmt("distinct object \"%s\" is not supported in tff", ps->text));
+  }
+  if (ps->tok == I10T_NUM) {
+    I10Term *t = i10_app(i10_symbol(i10_fmt("\x01%s", ps->text), 0, 0), NULL, 0);
+    i10_lex(ps);
+    return t;
+  }
+  const char *name = ps->text;
+  i10_lex(ps);
+  I10Vec args = {NULL, 0, 0};
+  int n = i10_p_args(ps, sc, &args);
+  return i10_app(i10_tff_symbol(name, n, 0), (I10Term **)args.v, n);
 }
 
 static I10Term *i10_p_term(I10Parser *ps, I10Scope *sc) {
@@ -3079,7 +3122,7 @@ static I10Term *i10_p_term_at(I10Parser *ps, I10Scope *sc) {
     case I10T_DQ:
     case I10T_DOLLAR:
       if (sc->typed) {
-        i10_outside_tf0(ps);
+        return i10_p_tff_app(ps, sc);
       }
       i10_syntax(ps, "numbers, distinct objects and $-symbols are not supported");
     default:
@@ -3103,7 +3146,13 @@ static I10Form *i10_p_literal(I10Parser *ps, I10Scope *sc) {
       int truth = (strcmp(ps->text, "$true") == 0);
       if (!truth && strcmp(ps->text, "$false") != 0) {
         if (sc->typed) {
-          i10_outside_tf0(ps);
+          const char *name = ps->text;
+          i10_lex(ps);
+          I10Vec args = {NULL, 0, 0};
+          int n = i10_p_args(ps, sc, &args);
+          int eq = (ps->tok == I10T_EQ || ps->tok == I10T_NEQ);
+          I10Term *t = i10_app(i10_tff_symbol(name, n, !eq), (I10Term **)args.v, n);
+          return eq ? i10_p_equation(ps, sc, t) : i10_flit(i10_lit(0, i10_atom(0, t, NULL)));
         }
         i10_syntax(ps, i10_fmt("unsupported symbol %s", ps->text));
       }
@@ -3139,7 +3188,11 @@ static I10Form *i10_p_literal(I10Parser *ps, I10Scope *sc) {
     }
     default:
       if (sc->typed && (ps->tok == I10T_NUM || ps->tok == I10T_DQ)) {
-        i10_outside_tf0(ps);
+        I10Term *t = i10_p_tff_app(ps, sc);
+        if (ps->tok != I10T_EQ && ps->tok != I10T_NEQ) {
+          i10_syntax(ps, "a number is not a formula");
+        }
+        return i10_p_equation(ps, sc, t);
       }
       i10_syntax(ps, "expected a literal");
   }

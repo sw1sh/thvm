@@ -51,8 +51,11 @@ the portfolio reports GaveUp (Error when every slice hits it).
 
 A problem with `tff(` records (typed first order, TF0) is then translated to
 `fof(` text by `tff_erase` (`tools/atp_cli/tff_erase.c`), sound and complete
-by monotonicity, and from here on runs as a FOF problem; input outside TF0
-(arithmetic, polymorphism, Booleans as terms) gives up.
+by monotonicity, and from here on runs as a FOF problem. Arithmetic (TFA) is
+evaluated and axiomatized on the way (`tools/atp_cli/tff_arith.c`), sound but
+incomplete, so such a problem is never reported satisfiable; input outside
+TF0 and TFA (polymorphism, Booleans as terms) gives up. A conjecture left
+with no axiom at all gets one dummy axiom, so the goal alone decides it.
 [typed_first_order.md](typed_first_order.md) has the translation. The FOF
 pack's exit-fast probe (section 3.1) counts a `tff(` record as FOF.
 

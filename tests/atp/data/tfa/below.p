@@ -1,11 +1,11 @@
 %------------------------------------------------------------------------------
-% File     : arith_int.p
+% File     : below.p
 % Domain   : Typed first-order with arithmetic (TFA)
-% Problem  : An integer function applied to a numeral
+% Problem  : A rational below -13/4
 % Status   : Theorem
-% Comments : Outside TF0 ($int, $sum, numerals): FindProof gives up.
+% Comments : The shape of ARI201_1: only $less occurs, and the order has no
+%            least element only through the group axioms, so a comparison
+%            alone must bring them.
 %------------------------------------------------------------------------------
-tff(f_decl, type, f: $int > $int).
-tff(f_succ, axiom, ![X: $int]: f(X) = $sum(X, 1)).
-tff(f_two, conjecture, f(1) = 2).
+tff(below, conjecture, ? [X: $rat] : $less(X, -13/4)).
 %------------------------------------------------------------------------------

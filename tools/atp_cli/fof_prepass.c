@@ -103,6 +103,9 @@ static int g_cli_fof_applied     = 0;  // encoding ran: GaveUp, never Satisfiabl
 static int g_cli_fof_conjecture  = 0;  // conjecture role seen: SZS FOF ontology (Theorem)
 static int g_cli_fof_trivial     = 0;  // clausification derived the empty clause
 static int g_cli_fof_satref      = 0;  // clausal pre-pass derived the empty clause
+// Arithmetic input (tff_erase.c): a model of the translation is no standard
+// model of the arithmetic, so no model is ever claimed.
+static int g_cli_tfa             = 0;
 static int g_cli_want_proof;           // set in main; defined near the extractor
 
 // Does the (preprocessed) text need the clausal front-end?  Any fof()

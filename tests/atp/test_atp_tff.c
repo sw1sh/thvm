@@ -1,10 +1,12 @@
 // Typed first-order input (tools/atp_cli/tff_erase.c over the tff reader in
 // tools/atp_cli/ifeq10.c): which sorts the TF0 to FOF translation tags, the
 // tag axioms, the fixed-point guards on binders that can be existential, the
-// refusals outside TF0, and FindProof's SZS status on the problems of
-// tests/atp/data/tff/ (direct runs, each in a forked child).  The soundness
-// case is card_counter.p: plain erasure proves its false conjecture, so a
-// Theorem there fails the test.
+// refusals outside TF0 and TFA, the arithmetic evaluation, normal forms and
+// theory axioms, and FindProof's SZS status on the problems of
+// tests/atp/data/tff/ and tests/atp/data/tfa/ (direct runs, each in a forked
+// child).  The soundness cases: plain erasure proves card_counter.p's false
+// conjecture, so a Theorem there fails the test, and no arithmetic problem
+// may come out Theorem when false or CounterSatisfiable at all.
 //
 // It links the whole FindProof translation unit; FINDPROOF_LIB renames
 // its main.
@@ -43,7 +45,7 @@ typedef struct {
   const char *name;
   const char *in;
   const char *has[5];
-  const char *lacks[3];
+  const char *lacks[4];
 } EraseCase;
 
 #define SORTS_AB "tff(a_type, type, a: $tType). tff(b_type, type, b: $tType). "
@@ -132,8 +134,71 @@ static const EraseCase k_erase[] = {
    "tff(c4, axiom, p ~& q). tff(c5, axiom, ~ $true | $false).",
    {"fof(c1, axiom, (q => p)).\n", "fof(c2, axiom, ~ (p <=> q)).\n",
     "fof(c3, axiom, ~ (p | q)).\n", "fof(c4, axiom, ~ (p & q)).\n",
-    "fof(c5, axiom, (~ ($true) | $false)).\n"},
+    "fof(c5, axiom, $false).\n"},
    {NULL}},
+  {"$true and $false fold away",
+   "tff(p_decl, type, p: $o). tff(q_decl, type, q: $o)."
+   "tff(t1, axiom, (p | $false) & ($true => q)). tff(t2, axiom, p | $true)."
+   "tff(g, conjecture, $true <=> (q & $true)).",
+   {"fof(t1, axiom, (p & q)).\n", "fof(g, conjecture, q).\n"},
+   {"t2", "$true"}},
+  {"ground arithmetic is evaluated",
+   "tff(g, conjecture, $less($product(3,4),$sum(10,3)) & $sum(5.55,-3.05) = 2.5"
+   " & $quotient_e(7,-2) = -3 & $remainder_e(-7,-2) = 1 & $to_int(-2.5) = -3).",
+   {"fof(g, conjecture, $true).\n"},
+   {"int_less", "real_"}},
+  {"comparisons and differences take their normal forms",
+   "tff(a_decl, type, a: $int). tff(r_decl, type, r: $rat)."
+   "tff(c1, axiom, $lesseq(a,3)). tff(c2, axiom, $greater(a,$difference(a,2)))."
+   "tff(c3, axiom, $greatereq(r,-13/4)). tff(c4, axiom, $sum(a,$uminus(a)) = 0).",
+   {"fof(c1, axiom, ~ (int_less(int_3,a))).\n",
+    "fof(c2, axiom, int_less(int_sum(a,int_m2),a)).\n",
+    "fof(c3, axiom, ~ (rat_less(r,rat_m13_4))).\n",
+    "fof(c4, axiom, int_sum(a,int_neg(a)) = int_0).\n"},
+   {NULL}},
+  {"a theory sort gets its axioms and numeral facts",
+   "tff(a_decl, type, a: $int). tff(c1, axiom, $less(3,a))."
+   "tff(g, conjecture, $less(4,$sum(a,1))).",
+   {"fof(int_less_irreflexive, axiom, ! [X] : ~ int_less(X,X)).\n",
+    "fof(int_less_successor, axiom, ! [X,Y] : (int_less(X,Y) | int_less(Y,int_sum(X,int_1)))).\n",
+    "fof(int_discrete, axiom, ! [X,Y] : ~ (int_less(X,Y) & int_less(Y,int_sum(X,int_1)))).\n",
+    "int_less(int_3,int_4)).\n",
+    "int_sum(int_3,int_1) = int_4).\n"},
+   {"int_product", "tag_"}},
+  {"a comparison alone brings the whole core",
+   "tff(a_decl, type, a: $int). tff(b_decl, type, b: $int). tff(c1, axiom, $less(a,b))."
+   "tff(c2, axiom, $lesseq(b,2)).",
+   {"fof(int_less_total, axiom, ! [X,Y] : (int_less(X,Y) | int_less(Y,X) | X = Y)).\n",
+    "fof(int_sum_commutative, axiom,", "fof(int_less_sum, axiom,",
+    "int_less(int_1,int_2)).\n", "int_sum(int_1,int_1) = int_2).\n"},
+   {"int_product", "tag_"}},
+  {"multiplication and division bring their axioms",
+   "tff(x_decl, type, x: $real). tff(n_decl, type, n: $int)."
+   "tff(c1, axiom, $quotient(x,2.0) = 1.5). tff(c2, axiom, $remainder_e(n,4) = 1).",
+   {"fof(real_quotient_inverse, axiom, ! [X,Y] : (Y != real_0 => real_product(real_quotient(X,Y),Y) = X)).\n",
+    "fof(real_distributive, axiom,",
+    "fof(int_division_e, axiom, ! [X,Y] : (Y != int_0 => X = int_sum(int_product(Y,int_quotient_e(X,Y)),int_remainder_e(X,Y)))).\n",
+    "fof(c1, axiom, real_quotient(x,real_2) = real_3_2).\n"},
+   {"rat_"}},
+  {"division by zero and a rounding tie stay unevaluated",
+   "tff(c1, axiom, $quotient(1.0,0.0) = $round(2.5)).",
+   {"fof(c1, axiom, real_quotient(real_1,real_0) = real_round(real_5_2)).\n"},
+   {NULL}},
+  {"numerals alone keep an arithmetic sort ordinary",
+   "tff(p_decl, type, p: $int > $o). tff(c1, axiom, p(3)). tff(g, conjecture, ? [X: $int] : X != 1).",
+   {"fof(c1, axiom, p(int_3)).\n", "fof(g, conjecture, (? [X] : X != int_1)).\n"},
+   {"int_less", "tag_int"}},
+  {"a quoted name spelled with a $ is an ordinary symbol",
+   "tff(w_type, type, '$ki_world': $tType)."
+   "tff(acc_decl, type, '$ki_acc': ('$ki_world' * '$ki_world') > $o)."
+   "tff(refl, axiom, ! [W: '$ki_world'] : '$ki_acc'(W,W)).",
+   {"fof(refl, axiom, (! [W] : '$ki_acc'(W,W))).\n"},
+   {NULL}},
+  {"$distinct expands to disequalities",
+   "tff(a_decl, type, a: $i). tff(b_decl, type, b: $i). tff(c_decl, type, c: $i)."
+   "tff(d, axiom, $distinct(a,b,c)). tff(e, axiom, $distinct(1,2)).",
+   {"fof(d, axiom, (a != b & a != c & b != c)).\n"},
+   {"fof(e,"}},
 };
 
 typedef struct {
@@ -142,12 +207,17 @@ typedef struct {
 } RefuseCase;
 
 static const RefuseCase k_refuse[] = {
-  {"tff(f_decl, type, f: $int > $int).", "arithmetic sort $int is outside TF0"},
-  {"tff(c_decl, type, c: $real).", "arithmetic sort $real is outside TF0"},
-  {"tff(c_decl, type, c: $i). tff(ax, axiom, c = 1).", "number 1: arithmetic is outside TF0"},
-  {"tff(ax, axiom, ![X]: f(X) = $sum(X, X)).", "$sum: arithmetic and FOOL are outside TF0"},
-  {"tff(ax, axiom, $less(a, b)).", "$less: arithmetic and FOOL are outside TF0"},
-  {"tff(ax, axiom, ![X]: f(X) = $ite(p(X), a, b)).", "$ite: arithmetic and FOOL are outside TF0"},
+  {"tff(ax, axiom, ![X]: f(X) = $ite(p(X), a, b)).",
+   "$ite: FOOL and $-symbols other than arithmetic are outside TF0 and TFA"},
+  {"tff(c_decl, type, c: $i). tff(ax, axiom, c = 1).", "an equation between sorts $i and $int"},
+  {"tff(ax, axiom, ![X]: f(X) = $sum(X, X)).", "$sum on sort $i, which is not arithmetic"},
+  {"tff(ax, axiom, $less(1, 2.0)).", "$less on sorts $int and $real"},
+  {"tff(ax, axiom, $quotient(4, 2) = 2).", "$quotient is not defined on $int"},
+  {"tff(ax, axiom, $sum(1) = 1).", "$sum takes 2 arguments, not 1"},
+  {"tff(ax, axiom, ![X: $int]: $sum(X, 1)).", "$sum is used as a formula"},
+  {"tff(ax, axiom, 123456789012345678901234567890 = 1).",
+   "numeral 123456789012345678901234567890 does not fit in 64 bits"},
+  {"tff(c_decl, type, c: $real_t).", "type $real_t is outside TF0 and TFA"},
   {"tff(list_type, type, list: $tType > $tType).", "a type constructor (TF1) is outside TF0"},
   {"tff(nil_decl, type, nil: !>[A: $tType]: list(A)).", "a polymorphic type (!>): TF1 is outside TF0"},
   {"tff(c_decl, type, c: list(a)).", "type constructor list with arguments: TF1 is outside TF0"},
@@ -194,7 +264,7 @@ static void test_erase(void) {
       snprintf(what, sizeof what, "no \"%s\" in:\n%s", c->has[j], out);
       check(strstr(out, c->has[j]) != NULL, c->name, what);
     }
-    for (int j = 0; j < 3 && c->lacks[j] != NULL; j++) {
+    for (int j = 0; j < 4 && c->lacks[j] != NULL; j++) {
       char what[600];
       snprintf(what, sizeof what, "\"%s\" in:\n%s", c->lacks[j], out);
       check(strstr(out, c->lacks[j]) == NULL, c->name, what);
@@ -214,9 +284,11 @@ static void test_erase(void) {
 
 static char g_run_out[16384];
 
-// FindProof's SZS status for path (a direct run in a forked child, its
-// standard output in g_run_out), or "" when it prints none.
-static void run_status(const char *path, int wall, int proof, char *status, size_t cap) {
+// FindProof's SZS status for path (a direct run in a forked child, with
+// the extra flag when there is one, its standard output in g_run_out), or ""
+// when it prints none.
+static void run_status(const char *path, int wall, int proof, const char *flag, char *status,
+                       size_t cap) {
   status[0] = '\0';
   g_run_out[0] = '\0';
   int fd[2];
@@ -236,12 +308,16 @@ static void run_status(const char *path, int wall, int proof, char *status, size
     unsetenv("FINDPROOF_SLICE");
     char wallarg[32];
     snprintf(wallarg, sizeof wallarg, "--wall=%d", wall);
-    char *argv[] = {(char *)"FindProof", (char *)"--szs", wallarg, (char *)path, NULL, NULL};
+    char *argv[6] = {(char *)"FindProof", (char *)"--szs", wallarg};
+    int argc = 3;
     if (proof) {
-      argv[4] = argv[3];
-      argv[3] = (char *)"--proof";
+      argv[argc++] = (char *)"--proof";
     }
-    int rc = findproof_main(proof ? 5 : 4, argv);
+    if (flag != NULL) {
+      argv[argc++] = (char *)flag;
+    }
+    argv[argc++] = (char *)path;
+    int rc = findproof_main(argc, argv);
     fflush(stdout);
     _exit(rc);
   }
@@ -275,27 +351,39 @@ static void run_status(const char *path, int wall, int proof, char *status, size
 }
 
 typedef struct {
-  const char *file;
-  const char *want;   // NULL: any status but Theorem
+  const char *file;   // under tests/atp/data/
+  const char *want;   // NULL: neither Theorem nor a model claim
+  const char *flag;   // an extra FindProof flag, or NULL
 } RunCase;
 
 static const RunCase k_runs[] = {
-  {"two_sorts_theorem.p", "Theorem"},
-  {"card_theorem.p", "Theorem"},
-  {"exists_fixed_point.p", "Theorem"},
-  {"monotonic_ueq.p", "Theorem"},
-  {"list_append.p", "Theorem"},
-  {"agatha.p", "Theorem"},
-  {"card_counter.p", NULL},
-  {"arith_int.p", "GaveUp"},
-  {"poly_tf1.p", "GaveUp"},
+  {"tff/two_sorts_theorem.p", "Theorem", NULL},
+  {"tff/card_theorem.p", "Theorem", NULL},
+  {"tff/exists_fixed_point.p", "Theorem", NULL},
+  {"tff/monotonic_ueq.p", "Theorem", NULL},
+  {"tff/list_append.p", "Theorem", NULL},
+  {"tff/agatha.p", "Theorem", NULL},
+  {"tff/card_counter.p", NULL, NULL},
+  {"tff/poly_tf1.p", "GaveUp", NULL},
+  {"tfa/arith_int.p", "Theorem", NULL},
+  {"tfa/ground.p", "Theorem", NULL},
+  {"tfa/exists_sum.p", "Theorem", NULL},
+  {"tfa/successor.p", "Theorem", NULL},
+  {"tfa/count.p", "Theorem", NULL},
+  {"tfa/rat_order.p", "Theorem", NULL},
+  {"tfa/below.p", "Theorem", NULL},
+  {"tfa/real_quotient.p", "Theorem", NULL},
+  {"tfa/goal_only.p", "Theorem", "--equals-goal=1"},
+  {"tfa/not_theorem.p", NULL, NULL},
+  {"tfa/no_model_claim.p", NULL, NULL},
 };
 
+// file is relative to tests/atp/data/.
 static void data_path(const char *file, char *path, size_t cap) {
   const char *src = __FILE__;
   const char *slash = strrchr(src, '/');
   int dirlen = (slash != NULL) ? (int)(slash - src) : 1;
-  snprintf(path, cap, "%.*s/data/tff/%s", dirlen, (slash != NULL) ? src : ".", file);
+  snprintf(path, cap, "%.*s/data/%s", dirlen, (slash != NULL) ? src : ".", file);
 }
 
 static void test_runs(void) {
@@ -304,15 +392,17 @@ static void test_runs(void) {
     char path[1024];
     data_path(c->file, path, sizeof path);
     char status[64];
-    run_status(path, 20, 0, status, sizeof status);
-    printf("  %-22s %s\n", c->file, status[0] != '\0' ? status : "(no status)");
+    run_status(path, 20, 0, c->flag, status, sizeof status);
+    printf("  %-26s %s\n", c->file, status[0] != '\0' ? status : "(no status)");
     char what[200];
     if (c->want != NULL) {
       snprintf(what, sizeof what, "status %s, want %s", status, c->want);
       check(strcmp(status, c->want) == 0, c->file, what);
     } else {
-      snprintf(what, sizeof what, "status %s: the conjecture is false", status);
-      check(status[0] != '\0' && strcmp(status, "Theorem") != 0, c->file, what);
+      snprintf(what, sizeof what, "status %s: want neither Theorem nor a model", status);
+      check(status[0] != '\0' && strcmp(status, "Theorem") != 0 &&
+            strcmp(status, "CounterSatisfiable") != 0 && strcmp(status, "Satisfiable") != 0,
+            c->file, what);
     }
   }
 }
@@ -321,9 +411,9 @@ static void test_runs(void) {
 // the tag axioms as introduced.
 static void test_proof_leaves(void) {
   char path[1024];
-  data_path("card_theorem.p", path, sizeof path);
+  data_path("tff/card_theorem.p", path, sizeof path);
   char status[64];
-  run_status(path, 20, 1, status, sizeof status);
+  run_status(path, 20, 1, NULL, status, sizeof status);
   const char *want[] = {"card_theorem.p', constant_map)).", "card_theorem.p', a_one)).",
                         "introduced(definition, [new_symbols(definition, [tag_a])]))."};
   for (int i = 0; i < 3; i++) {
@@ -335,7 +425,30 @@ static void test_proof_leaves(void) {
   }
 }
 
-int main(void) {
+// bin/test_atp_tff --erase problem.p prints the problem's translation (its
+// includes spliced) instead of testing.
+static int print_erased(const char *path) {
+  char *raw = tp_read_file(path, NULL);
+  if (raw == NULL) {
+    fprintf(stderr, "cannot read %s\n", path);
+    return 2;
+  }
+  char why[512];
+  char *out = erase(tp_preprocess(path, raw), why, sizeof why);
+  free(raw);
+  if (out == NULL) {
+    fprintf(stderr, "gave up: %s\n", why);
+    return 1;
+  }
+  fputs(out, stdout);
+  free(out);
+  return 0;
+}
+
+int main(int argc, char **argv) {
+  if (argc == 3 && strcmp(argv[1], "--erase") == 0) {
+    return print_erased(argv[2]);
+  }
   test_erase();
   test_runs();
   test_proof_leaves();

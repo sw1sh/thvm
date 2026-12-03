@@ -310,10 +310,9 @@ static int prov_emit_rec(FILE *fp, int rec) {
   if (r->emitted) return 1;
   r->emitted = 1;
   const char *form = r->src_cnf ? "cnf" : "fof";
-  const char *intro = prov_intro_sym(r->name);
+  const char *intro = prov_intro_src(r->name);
   if (intro != NULL) {
-    fprintf(fp, "%s(f%d, %s, %s, introduced(definition, [new_symbols(definition, [%s])])).\n",
-            form, rec, r->role, r->text, intro);
+    fprintf(fp, "%s(f%d, %s, %s, %s).\n", form, rec, r->role, r->text, intro);
   } else {
     fprintf(fp, "%s(f%d, %s, %s, file('%s', %s)).\n",
             form, rec, r->role, r->text, g_cli_probpath,
@@ -2131,6 +2130,7 @@ static void fof_oe_print(FILE *out, const u8 *skind, const u32 *sarity,
 static void fof_one_elt_claim(const char *text) {
   const char *why = fof_oe_text_refusal(text);
   if (why == NULL && g_oe_role_bad) why = "role outside the axiom/conjecture family";
+  if (why == NULL && g_cli_tfa) why = "arithmetic input (its theory axioms are incomplete)";
   u8 *skind = (u8 *)calloc((size_t)pc_nsyms + 1u, 1u);
   u32 *sarity = (u32 *)calloc((size_t)pc_nsyms + 1u, sizeof(u32));
   signed char *pval = (signed char *)calloc((size_t)pc_nsyms + 1u, 1u);
@@ -2912,6 +2912,16 @@ static void tp_fof_load(TpProblem *tp, const char *text) {
     char dl[TP_NAME_LEN * 4 + 16];
     snprintf(dl, sizeof dl, "%s(X0,X0,X1,X2)", g_fof_ifeq_name);
     tp_fof_push(tp, dl, "X1", 0, 0);
+  }
+  // A goal with no axiom at all (a conjecture that evaluation of
+  // arithmetic left alone, say ? [Y] : 3 = Y): one dummy axiom so the
+  // positive/negative shape gates pass and the goal alone decides.
+  int any_pos = 0;
+  for (int i = 0; i < tp->n_cls && !any_pos; i++) {
+    any_pos = !tp->cls[i].neg;
+  }
+  if (!any_pos && tp->n_cls > 0) {
+    tp_fof_push(tp, g_fof_true_name, g_fof_true_name, 0, 0);
   }
   g_cur_prov_kind = PROV_NONE;
   g_cur_prov_ix   = 0;

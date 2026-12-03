@@ -1,0 +1,400 @@
+// ===================================================================
+// Arithmetic for typed input (TPTP TFA): numerals, evaluation, axioms
+// ===================================================================
+//
+// tff_erase.c reads $int, $rat and $real and translates them like any
+// sort, with three additions this file supplies:
+//   * numerals are exact rationals in 64 bits (a $real numeral is a
+//     decimal, so a rational too); a numeral past that range gives up;
+//   * ground arithmetic is evaluated, as Vampire's evaluation does: an
+//     operation on numerals becomes the numeral of its value, and a
+//     comparison of numerals becomes true or false.  Division by zero and
+//     a $round tie stay unevaluated, as uninterpreted terms;
+//   * theory axioms, after Vampire's (Shell/TheoryAxioms.cpp): for every
+//     arithmetic sort that keeps an operation after evaluation, a strict
+//     total order, an ordered abelian group under $sum, the successor
+//     dichotomy and, for $int, discreteness; the ring, division and
+//     rounding axioms when those operations occur.  Every axiom holds in
+//     the standard models, so a proof is sound; they are incomplete, so
+//     no arithmetic problem is ever reported satisfiable.
+
+#include <limits.h>
+
+enum { TA_INT, TA_RAT, TA_REAL, TA_NSORTS };
+
+static const char *const k_ta_sort[TA_NSORTS] = {"$int", "$rat", "$real"};
+static const char *const k_ta_word[TA_NSORTS] = {"int", "rat", "real"};
+
+static int ta_sort_ix(const char *s) {
+  for (int i = 0; i < TA_NSORTS; i++) {
+    if (strcmp(s, k_ta_sort[i]) == 0) {
+      return i;
+    }
+  }
+  return -1;
+}
+
+__extension__ typedef __int128 ta_i128;
+
+// A numeral: sort s, value n/d with d > 0 and the fraction reduced.
+typedef struct TaNum {
+  int s;
+  long long n;
+  long long d;
+} TaNum;
+
+static ta_i128 ta_abs(ta_i128 x) {
+  return (x < 0) ? -x : x;
+}
+
+static int ta_make(int s, ta_i128 n, ta_i128 d, TaNum *r) {
+  if (d == 0) {
+    return 0;
+  }
+  if (d < 0) {
+    n = -n;
+    d = -d;
+  }
+  ta_i128 a = ta_abs(n), b = d;
+  while (b != 0) {
+    ta_i128 t = a % b;
+    a = b;
+    b = t;
+  }
+  if (a > 1) {
+    n /= a;
+    d /= a;
+  }
+  if (ta_abs(n) > LLONG_MAX || d > LLONG_MAX) {
+    return 0;
+  }
+  r->s = s;
+  r->n = (long long)n;
+  r->d = (long long)d;
+  return 1;
+}
+
+// The value of a TPTP numeral's text, or 0 when it leaves 64 bits.
+static int ta_parse(const char *t, TaNum *r) {
+  int neg = (*t == '-');
+  if (*t == '-' || *t == '+') {
+    t++;
+  }
+  ta_i128 n = 0, d = 1;
+  int s = TA_INT, digits = 0;
+  for (; isdigit((unsigned char)*t); t++, digits++) {
+    n = n * 10 + (*t - '0');
+    if (digits > 30) {
+      return 0;
+    }
+  }
+  if (*t == '/') {
+    s = TA_RAT;
+    d = 0;
+    digits = 0;
+    for (t++; isdigit((unsigned char)*t); t++, digits++) {
+      d = d * 10 + (*t - '0');
+      if (digits > 30) {
+        return 0;
+      }
+    }
+  } else {
+    if (*t == '.') {
+      s = TA_REAL;
+      for (t++; isdigit((unsigned char)*t); t++, digits++) {
+        n = n * 10 + (*t - '0');
+        d *= 10;
+        if (digits > 30) {
+          return 0;
+        }
+      }
+    }
+    if (*t == 'e' || *t == 'E') {
+      s = TA_REAL;
+      t++;
+      int eneg = (*t == '-');
+      if (*t == '-' || *t == '+') {
+        t++;
+      }
+      int e = 0;
+      for (; isdigit((unsigned char)*t); t++) {
+        e = e * 10 + (*t - '0');
+        if (e > 30) {
+          return 0;
+        }
+      }
+      for (; e > 0; e--) {
+        if (eneg) {
+          d *= 10;
+        } else {
+          n *= 10;
+        }
+        if (n > ((ta_i128)1 << 100) || d > ((ta_i128)1 << 100)) {
+          return 0;
+        }
+      }
+    }
+  }
+  return *t == '\0' && ta_make(s, neg ? -n : n, d, r);
+}
+
+static int ta_cmp(const TaNum *a, const TaNum *b) {
+  ta_i128 x = (ta_i128)a->n * b->d, y = (ta_i128)b->n * a->d;
+  return (x < y) ? -1 : (x > y) ? 1 : 0;
+}
+
+static ta_i128 ta_floor_div(ta_i128 n, ta_i128 d) {
+  ta_i128 q = n / d;
+  if ((n % d != 0) && ((n < 0) != (d < 0))) {
+    q--;
+  }
+  return q;
+}
+
+// --- the arithmetic symbols -------------------------------------------------
+
+enum {
+  TA_SUM, TA_DIFF, TA_PROD, TA_QUOT, TA_QE, TA_QT, TA_QF, TA_RE, TA_RT, TA_RF,
+  TA_NEG, TA_FLOOR, TA_CEIL, TA_TRUNC, TA_ROUND, TA_TOINT, TA_TORAT, TA_TOREAL,
+  TA_LESS, TA_LESSEQ, TA_GREATER, TA_GREATEREQ, TA_ISINT, TA_ISRAT, TA_DISTINCT,
+  TA_NOPS
+};
+
+typedef struct TaOp {
+  const char *tptp;
+  const char *word;   // the translated symbol: <sort>_<word>
+  int arity;          // -1: any arity of two or more ($distinct)
+  int pred;
+} TaOp;
+
+static const TaOp k_ta_op[TA_NOPS] = {
+  {"$sum", "sum", 2, 0},
+  {"$difference", "difference", 2, 0},
+  {"$product", "product", 2, 0},
+  {"$quotient", "quotient", 2, 0},
+  {"$quotient_e", "quotient_e", 2, 0},
+  {"$quotient_t", "quotient_t", 2, 0},
+  {"$quotient_f", "quotient_f", 2, 0},
+  {"$remainder_e", "remainder_e", 2, 0},
+  {"$remainder_t", "remainder_t", 2, 0},
+  {"$remainder_f", "remainder_f", 2, 0},
+  {"$uminus", "neg", 1, 0},
+  {"$floor", "floor", 1, 0},
+  {"$ceiling", "ceiling", 1, 0},
+  {"$truncate", "truncate", 1, 0},
+  {"$round", "round", 1, 0},
+  {"$to_int", "to_int", 1, 0},
+  {"$to_rat", "to_rat", 1, 0},
+  {"$to_real", "to_real", 1, 0},
+  {"$less", "less", 2, 1},
+  {"$lesseq", "lesseq", 2, 1},
+  {"$greater", "greater", 2, 1},
+  {"$greatereq", "greatereq", 2, 1},
+  {"$is_int", "is_int", 1, 1},
+  {"$is_rat", "is_rat", 1, 1},
+  {"$distinct", "distinct", -1, 1},
+};
+
+// The op of a $-symbol; "$distinct/3" is $distinct with three arguments.
+static int ta_op_ix(const char *name) {
+  size_t l = strcspn(name, "/");
+  for (int i = 0; i < TA_NOPS; i++) {
+    if (strncmp(name, k_ta_op[i].tptp, l) == 0 && k_ta_op[i].tptp[l] == '\0') {
+      return i;
+    }
+  }
+  return -1;
+}
+
+// The sort of op's value on arguments of arithmetic sort s: an index, or
+// -1 for $o.
+static int ta_op_res(int op, int s) {
+  switch (op) {
+    case TA_TOINT:
+      return TA_INT;
+    case TA_TORAT:
+      return TA_RAT;
+    case TA_TOREAL:
+      return TA_REAL;
+    default:
+      return k_ta_op[op].pred ? -1 : s;
+  }
+}
+
+static int ta_round(int op, const TaNum *x, ta_i128 *q) {
+  switch (op) {
+    case TA_FLOOR:
+    case TA_TOINT:
+      *q = ta_floor_div(x->n, x->d);
+      return 1;
+    case TA_CEIL:
+      *q = -ta_floor_div(-(ta_i128)x->n, x->d);
+      return 1;
+    case TA_TRUNC:
+      *q = (ta_i128)x->n / x->d;
+      return 1;
+    default: {
+      // Nearest integer; a tie is left alone.
+      ta_i128 f = ta_floor_div(x->n, x->d);
+      ta_i128 twice = 2 * ((ta_i128)x->n - f * x->d);
+      if (twice == x->d) {
+        return 0;
+      }
+      *q = (twice < x->d) ? f : f + 1;
+      return 1;
+    }
+  }
+}
+
+// The value of op on numerals a (of sort s), or 0 when it has none here.
+static int ta_eval(int op, int s, const TaNum *a, TaNum *r) {
+  switch (op) {
+    case TA_SUM:
+      return ta_make(s, (ta_i128)a[0].n * a[1].d + (ta_i128)a[1].n * a[0].d,
+                     (ta_i128)a[0].d * a[1].d, r);
+    case TA_DIFF:
+      return ta_make(s, (ta_i128)a[0].n * a[1].d - (ta_i128)a[1].n * a[0].d,
+                     (ta_i128)a[0].d * a[1].d, r);
+    case TA_PROD:
+      return ta_make(s, (ta_i128)a[0].n * a[1].n, (ta_i128)a[0].d * a[1].d, r);
+    case TA_QUOT:
+      return a[1].n != 0 && ta_make(s, (ta_i128)a[0].n * a[1].d, (ta_i128)a[0].d * a[1].n, r);
+    case TA_QE:
+    case TA_QT:
+    case TA_QF:
+    case TA_RE:
+    case TA_RT:
+    case TA_RF: {
+      if (a[1].n == 0) {
+        return 0;
+      }
+      TaNum x;
+      if (!ta_make(s, (ta_i128)a[0].n * a[1].d, (ta_i128)a[0].d * a[1].n, &x)) {
+        return 0;
+      }
+      ta_i128 q;
+      int kind = (op == TA_QE || op == TA_RE) ? 0 : (op == TA_QT || op == TA_RT) ? 1 : 2;
+      if (kind == 1) {
+        ta_round(TA_TRUNC, &x, &q);
+      } else if (kind == 2) {
+        ta_round(TA_FLOOR, &x, &q);
+      } else {
+        // Euclidean: the remainder lies in [0, |divisor|).
+        ta_round((a[1].n > 0) ? TA_FLOOR : TA_CEIL, &x, &q);
+      }
+      if (op == TA_QE || op == TA_QT || op == TA_QF) {
+        return ta_make(s, q, 1, r);
+      }
+      // a0 - a1 * q
+      ta_i128 n = (ta_i128)a[1].n * q;
+      if (ta_abs(n) > LLONG_MAX) {
+        return 0;
+      }
+      return ta_make(s, (ta_i128)a[0].n * a[1].d - n * a[0].d, (ta_i128)a[0].d * a[1].d, r);
+    }
+    case TA_NEG:
+      return ta_make(s, -(ta_i128)a[0].n, a[0].d, r);
+    case TA_FLOOR:
+    case TA_CEIL:
+    case TA_TRUNC:
+    case TA_ROUND:
+    case TA_TOINT: {
+      ta_i128 q;
+      return ta_round(op, &a[0], &q) && ta_make(ta_op_res(op, s), q, 1, r);
+    }
+    case TA_TORAT:
+    case TA_TOREAL:
+      return ta_make(ta_op_res(op, s), a[0].n, a[0].d, r);
+    default:
+      return 0;
+  }
+}
+
+// The truth of a comparison or test on numerals a, or -1 when it has none.
+static int ta_decide(int op, const TaNum *a) {
+  switch (op) {
+    case TA_LESS:
+      return ta_cmp(&a[0], &a[1]) < 0;
+    case TA_LESSEQ:
+      return ta_cmp(&a[0], &a[1]) <= 0;
+    case TA_GREATER:
+      return ta_cmp(&a[0], &a[1]) > 0;
+    case TA_GREATEREQ:
+      return ta_cmp(&a[0], &a[1]) >= 0;
+    case TA_ISINT:
+      return a[0].d == 1;
+    case TA_ISRAT:
+      return 1;
+    default:
+      return -1;
+  }
+}
+
+// --- theory axioms ------------------------------------------------------------
+
+// What an axiom needs present for its sort: any operation (the core), the
+// sort $int, multiplication, $quotient, a division family, or a rounding.
+enum {
+  TA_NEED_CORE, TA_NEED_INT, TA_NEED_MUL, TA_NEED_QUOT, TA_NEED_QE, TA_NEED_QT,
+  TA_NEED_QF, TA_NEED_FLOOR, TA_NEED_CEIL, TA_NEED_TRUNC
+};
+
+typedef struct TaAxiom {
+  const char *name;
+  int need;
+  const char *text;   // {sum} {neg} {mul} {lt} {quot} {qe} ... {0} {1}: the sort's symbols
+} TaAxiom;
+
+// The order, the ordered group and the successor dichotomy are the core,
+// whatever operation the sort keeps: the group gives the order no least
+// element (? [X] : X < -13/4 needs it), and with irreflexivity the
+// dichotomy gives X < X + 1, so every model makes the sort infinite
+// (tff_erase.c leaves it untagged on that). The selection follows Vampire's
+// TheoryAxioms::apply; the shapes are written here.
+static const TaAxiom k_ta_axioms[] = {
+  {"less_irreflexive", TA_NEED_CORE, "! [X] : ~ {lt}(X,X)"},
+  {"less_transitive", TA_NEED_CORE, "! [X,Y,Z] : (({lt}(X,Y) & {lt}(Y,Z)) => {lt}(X,Z))"},
+  {"less_total", TA_NEED_CORE, "! [X,Y] : ({lt}(X,Y) | {lt}(Y,X) | X = Y)"},
+  {"sum_commutative", TA_NEED_CORE, "! [X,Y] : {sum}(X,Y) = {sum}(Y,X)"},
+  {"sum_associative", TA_NEED_CORE, "! [X,Y,Z] : {sum}({sum}(X,Y),Z) = {sum}(X,{sum}(Y,Z))"},
+  {"sum_zero", TA_NEED_CORE, "! [X] : {sum}(X,{0}) = X"},
+  {"sum_neg", TA_NEED_CORE, "! [X] : {sum}(X,{neg}(X)) = {0}"},
+  {"neg_sum", TA_NEED_CORE, "! [X,Y] : {neg}({sum}(X,Y)) = {sum}({neg}(X),{neg}(Y))"},
+  {"neg_neg", TA_NEED_CORE, "! [X] : {neg}({neg}(X)) = X"},
+  {"less_sum", TA_NEED_CORE, "! [X,Y,Z] : ({lt}(X,Y) => {lt}({sum}(X,Z),{sum}(Y,Z)))"},
+  {"less_successor", TA_NEED_CORE, "! [X,Y] : ({lt}(X,Y) | {lt}(Y,{sum}(X,{1})))"},
+  {"discrete", TA_NEED_INT, "! [X,Y] : ~ ({lt}(X,Y) & {lt}(Y,{sum}(X,{1})))"},
+  {"product_commutative", TA_NEED_MUL, "! [X,Y] : {mul}(X,Y) = {mul}(Y,X)"},
+  {"product_associative", TA_NEED_MUL, "! [X,Y,Z] : {mul}({mul}(X,Y),Z) = {mul}(X,{mul}(Y,Z))"},
+  {"product_one", TA_NEED_MUL, "! [X] : {mul}(X,{1}) = X"},
+  {"product_zero", TA_NEED_MUL, "! [X] : {mul}(X,{0}) = {0}"},
+  {"distributive", TA_NEED_MUL, "! [X,Y,Z] : {mul}(X,{sum}(Y,Z)) = {sum}({mul}(X,Y),{mul}(X,Z))"},
+  {"product_cancel", TA_NEED_MUL,
+   "! [X,Y,Z] : ((X != {0} & {mul}(X,Y) = {mul}(X,Z)) => Y = Z)"},
+  {"quotient_inverse", TA_NEED_QUOT, "! [X,Y] : (Y != {0} => {mul}({quot}(X,Y),Y) = X)"},
+  {"quotient_nonzero", TA_NEED_QUOT, "! [X] : (X != {0} => {quot}({1},X) != {0})"},
+  {"division_e", TA_NEED_QE, "! [X,Y] : (Y != {0} => X = {sum}({mul}(Y,{qe}(X,Y)),{re}(X,Y)))"},
+  {"remainder_e_low", TA_NEED_QE, "! [X,Y] : (Y != {0} => ~ {lt}({re}(X,Y),{0}))"},
+  {"remainder_e_high", TA_NEED_QE,
+   "! [X,Y] : (Y != {0} => ({lt}({re}(X,Y),Y) | {lt}({re}(X,Y),{neg}(Y))))"},
+  {"division_t", TA_NEED_QT, "! [X,Y] : (Y != {0} => X = {sum}({mul}(Y,{qt}(X,Y)),{rt}(X,Y)))"},
+  {"division_f", TA_NEED_QF, "! [X,Y] : (Y != {0} => X = {sum}({mul}(Y,{qf}(X,Y)),{rf}(X,Y)))"},
+  {"floor_low", TA_NEED_FLOOR, "! [X] : ~ {lt}(X,{floor}(X))"},
+  {"floor_high", TA_NEED_FLOOR, "! [X] : {lt}(X,{sum}({floor}(X),{1}))"},
+  {"ceiling_high", TA_NEED_CEIL, "! [X] : ~ {lt}({ceiling}(X),X)"},
+  {"ceiling_low", TA_NEED_CEIL, "! [X] : {lt}({ceiling}(X),{sum}(X,{1}))"},
+  {"truncate_nonneg", TA_NEED_TRUNC,
+   "! [X] : ({lt}(X,{0}) | (~ {lt}(X,{truncate}(X)) & {lt}(X,{sum}({truncate}(X),{1}))))"},
+  {"truncate_neg", TA_NEED_TRUNC,
+   "! [X] : (~ {lt}(X,{0}) | (~ {lt}({truncate}(X),X) & {lt}({truncate}(X),{sum}(X,{1}))))"},
+};
+
+// The placeholder of an axiom template and the operation it names.
+static const struct {
+  const char *key;
+  int op;
+} k_ta_keys[] = {
+  {"sum", TA_SUM}, {"neg", TA_NEG}, {"mul", TA_PROD}, {"lt", TA_LESS}, {"quot", TA_QUOT},
+  {"qe", TA_QE}, {"re", TA_RE}, {"qt", TA_QT}, {"rt", TA_RT}, {"qf", TA_QF}, {"rf", TA_RF},
+  {"floor", TA_FLOOR}, {"ceiling", TA_CEIL}, {"truncate", TA_TRUNC},
+};

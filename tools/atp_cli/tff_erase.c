@@ -17,9 +17,21 @@
 //     the axiom tag_s(f(Xs)) = f(Xs); a binder over s that can be
 //     existential is restricted to the fixed points tag_s(X) = X;
 //   * then every sort is monotonic, and all of them are erased.
-// A problem that uses one sort is erased as it is.  The parser (ifeq10.c)
-// and the type check below refuse what is outside TF0: arithmetic, TF1 and
-// FOOL.  docs/ATP/typed_first_order.md has the soundness argument.
+// A problem that uses one sort is erased as it is.
+//
+// Arithmetic (TFA): $int, $rat and $real are sorts too.  Before the analysis
+// every formula is rewritten: ground arithmetic is evaluated, $difference,
+// $lesseq, $greater and $greatereq become $sum, $uminus and $less, each
+// arithmetic symbol becomes one symbol per sort (int_sum, rat_less, ...),
+// each numeral a constant (int_5, rat_m13_4, ...), and $true and $false are
+// folded away.  An arithmetic sort that keeps an operation gets the theory
+// axioms of tff_arith.c and facts about its numerals; those axioms make it
+// infinite in every model, so it is monotonic and never tagged.  One that
+// keeps only numerals and uninterpreted symbols is an ordinary sort.
+//
+// The parser (ifeq10.c) and the type check below refuse what is outside TF0
+// and TFA: TF1 and FOOL.  docs/ATP/typed_first_order.md has the soundness
+// argument.
 
 typedef struct TeSym {
   const char *name;
@@ -57,6 +69,17 @@ static I10StrSet g_te_bad_set;
 static I10StrMap g_te_tag;      // nonmonotonic sort -> 1 + index into g_te_tagfn
 static I10Vec    g_te_tagfn;
 static TpBuf     g_te_out;
+// Arithmetic: numerals (internal names \x01...) and theory symbols (\x02...)
+// print under fresh names; g_ta_* describe what the rewritten formulas hold.
+static I10StrMap g_te_fof;      // internal name -> 1 + index into g_te_fofname
+static I10Vec    g_te_fofname;
+static I10StrMap g_ta_code;     // theory symbol -> 1 + sort * TA_NOPS + op
+static I10StrMap g_ta_numix;    // numeral -> 1 + index into g_ta_numv
+static I10Vec    g_ta_numv;     // TaNum *
+static int       g_ta_theory[TA_NSORTS];
+static int       g_ta_has[TA_NSORTS][TA_NOPS];
+static I10Vec    g_ta_present[TA_NSORTS];   // TaNum * the formulas hold
+static I10StrSet g_ta_present_set;
 
 static const char *te_var_sort(const I10Name *v) {
   return (v->sort != NULL) ? v->sort : "$i";
@@ -81,7 +104,12 @@ static void te_sym_put(TeSym *s) {
 }
 
 static int te_sort_ok(const char *s) {
-  return strcmp(s, "$i") == 0 || i10_ss_has(&g_te_sorts, s);
+  return strcmp(s, "$i") == 0 || ta_sort_ix(s) >= 0 || i10_ss_has(&g_te_sorts, s);
+}
+
+static int te_theory_sort(const char *s) {
+  int ix = ta_sort_ix(s);
+  return ix >= 0 && g_ta_theory[ix];
 }
 
 static void te_declare(void) {
@@ -155,9 +183,65 @@ static const TeSym *te_sym_of(const I10Fun *f) {
   return s;
 }
 
+static const char *te_check_term(const I10Term *t);
+
+// The sort of an arithmetic application (a $-symbol, named \x03 and its
+// text by the parser) or numeral.
+static const char *te_check_arith(const I10Term *t) {
+  const char *name = t->fun->name->base;
+  if (name[0] == '\x01') {
+    TaNum x;
+    if (!ta_parse(name + 1, &x)) {
+      i10_fail(I10_RC_INPUT, "numeral %s does not fit in 64 bits", name + 1);
+    }
+    return k_ta_sort[x.s];
+  }
+  int op = ta_op_ix(name + 1);
+  if (op < 0) {
+    i10_fail(I10_RC_INPUT, "%s: FOOL and $-symbols other than arithmetic are outside TF0 "
+             "and TFA", name + 1);
+  }
+  const TaOp *d = &k_ta_op[op];
+  name = d->tptp;
+  if (d->pred != t->fun->pred) {
+    i10_fail(I10_RC_INPUT, d->pred ? "%s is used as a term" : "%s is used as a formula", name);
+  }
+  if ((d->arity < 0) ? (t->nargs < 2) : (t->nargs != d->arity)) {
+    i10_fail(I10_RC_INPUT, "%s takes %s%d arguments, not %d", name, (d->arity < 0) ? "at least " : "",
+             (d->arity < 0) ? 2 : d->arity, t->nargs);
+  }
+  const char *a0 = te_check_term(t->args[0]);
+  for (int i = 1; i < t->nargs; i++) {
+    const char *a = te_check_term(t->args[i]);
+    if (strcmp(a, a0) != 0) {
+      i10_fail(I10_RC_INPUT, "%s on sorts %s and %s", name, a0, a);
+    }
+  }
+  if (op == TA_DISTINCT) {
+    return "$o";
+  }
+  int s = ta_sort_ix(a0);
+  if (s < 0) {
+    i10_fail(I10_RC_INPUT, "%s on sort %s, which is not arithmetic", name, a0);
+  }
+  if (op == TA_QUOT && s == TA_INT) {
+    i10_fail(I10_RC_INPUT, "$quotient is not defined on $int");
+  }
+  int r = ta_op_res(op, s);
+  return (r < 0) ? "$o" : k_ta_sort[r];
+}
+
 static const char *te_check_term(const I10Term *t) {
   if (t->var != NULL) {
     return te_var_sort(t->var);
+  }
+  const char *name = t->fun->name->base;
+  if (name[0] == '\x03' || name[0] == '\x01') {
+    const char *r = te_check_arith(t);
+    if (strcmp(r, "$o") != 0) {
+      te_note(&g_te_used, &g_te_used_set, r);
+    }
+    return r;
   }
   const TeSym *s = te_sym_of(t->fun);
   for (int i = 0; i < t->nargs; i++) {
@@ -208,6 +292,355 @@ static void te_check_form(const I10Form *f) {
   }
 }
 
+// --- arithmetic: evaluation, normal forms, folding -------------------------
+
+static const TaNum *ta_num_of(const I10Term *t) {
+  if (t->var != NULL || t->fun->name->base[0] != '\x01') {
+    return NULL;
+  }
+  int *slot = i10_sm_slot(&g_ta_numix, t->fun->name->base);
+  return (*slot != 0) ? (const TaNum *)g_ta_numv.v[*slot - 1] : NULL;
+}
+
+// The numeral x as a constant: equal values of one sort share a symbol.
+static I10Term *ta_num_term(const TaNum *x) {
+  const char *name = (x->d == 1) ? i10_fmt("\x01%c%lld", "iqr"[x->s], x->n)
+                                 : i10_fmt("\x01%c%lld/%lld", "iqr"[x->s], x->n, x->d);
+  int *slot = i10_sm_slot(&g_ta_numix, name);
+  if (*slot == 0) {
+    TaNum *c = (TaNum *)i10_alloc(sizeof(TaNum));
+    *c = *x;
+    i10_push(&g_ta_numv, c);
+    *slot = g_ta_numv.n;
+  }
+  return i10_app(i10_symbol(name, 0, 0), NULL, 0);
+}
+
+static I10Fun *ta_op_fun(int s, int op, int nargs) {
+  const char *name = i10_fmt("\x02%s_%s", k_ta_word[s], k_ta_op[op].word);
+  int *slot = i10_sm_slot(&g_ta_code, name);
+  if (*slot == 0) {
+    *slot = 1 + s * TA_NOPS + op;
+  }
+  return i10_symbol(name, nargs, k_ta_op[op].pred);
+}
+
+static I10Term *ta_op_term(int s, int op, I10Term **args, int n) {
+  return i10_app(ta_op_fun(s, op, n), args, n);
+}
+
+static I10Form *ta_truth(int v) {
+  return v ? i10_ftrue() : i10_ffalse();
+}
+
+static int ta_const(const I10Form *f) {
+  return i10_is_true(f) || i10_is_false(f);
+}
+
+static I10Form *ta_not(I10Form *a) {
+  return ta_const(a) ? ta_truth(i10_is_false(a)) : i10_f1(I10F_NOT, a);
+}
+
+static I10Form *ta_iff(I10Form *a, I10Form *b) {
+  if (ta_const(a)) {
+    return i10_is_true(a) ? b : ta_not(b);
+  }
+  if (ta_const(b)) {
+    return i10_is_true(b) ? a : ta_not(a);
+  }
+  return i10_f2(I10F_EQUIV, 0, a, b);
+}
+
+// a conn b, folded; kept as written unless a side is constant.
+static I10Form *ta_conn(int conn, I10Form *a, I10Form *b) {
+  if (!ta_const(a) && !ta_const(b)) {
+    return i10_f2(I10F_CONN, conn, a, b);
+  }
+  switch (conn) {
+    case I10C_IMPLIES:
+      return (i10_is_false(a) || i10_is_true(b)) ? i10_ftrue() : i10_is_true(a) ? b : ta_not(a);
+    case I10C_FOLLOWS:
+      return (i10_is_false(b) || i10_is_true(a)) ? i10_ftrue() : i10_is_true(b) ? a : ta_not(b);
+    case I10C_XOR:
+      return ta_not(ta_iff(a, b));
+    case I10C_NOR:
+      if (i10_is_true(a) || i10_is_true(b)) {
+        return i10_ffalse();
+      }
+      return ta_not(i10_is_false(a) ? b : a);
+    default:
+      if (i10_is_false(a) || i10_is_false(b)) {
+        return i10_ftrue();
+      }
+      return ta_not(i10_is_true(a) ? b : a);
+  }
+}
+
+static I10Form *ta_lit(I10Term *l, int neg, I10Term *r) {
+  if (ta_num_of(l) != NULL && ta_num_of(r) != NULL) {
+    return ta_truth((l->fun == r->fun) != neg);
+  }
+  return i10_flit(i10_lit(neg, i10_atom(1, l, r)));
+}
+
+static I10Form *ta_pred(int s, int op, I10Term *a, I10Term *b) {
+  I10Term *k[2] = {a, b};
+  return i10_flit(i10_lit(0, i10_atom(0, ta_op_term(s, op, k, (b != NULL) ? 2 : 1), NULL)));
+}
+
+static const char *ta_rw_term(const I10Term *t, I10Term **out);
+
+// t's arguments rewritten into *args; the first one's sort, and in *ground
+// whether every one is a numeral.
+static const char *ta_rw_args(const I10Term *t, I10Term ***args, int *ground) {
+  *args = (I10Term **)i10_alloc(sizeof(I10Term *) * (size_t)(t->nargs > 0 ? t->nargs : 1));
+  const char *a0 = NULL;
+  *ground = 1;
+  for (int i = 0; i < t->nargs; i++) {
+    const char *a = ta_rw_term(t->args[i], &(*args)[i]);
+    if (i == 0) {
+      a0 = a;
+    }
+    if (ta_num_of((*args)[i]) == NULL) {
+      *ground = 0;
+    }
+  }
+  return a0;
+}
+
+static const char *ta_rw_term(const I10Term *t, I10Term **out) {
+  if (t->var != NULL) {
+    *out = (I10Term *)t;
+    return te_var_sort(t->var);
+  }
+  const char *name = t->fun->name->base;
+  if (name[0] == '\x01') {
+    TaNum x;
+    ta_parse(name + 1, &x);
+    *out = ta_num_term(&x);
+    return k_ta_sort[x.s];
+  }
+  I10Term **args;
+  int ground;
+  const char *a0 = ta_rw_args(t, &args, &ground);
+  if (name[0] != '\x03') {
+    *out = i10_app(t->fun, args, t->nargs);
+    return te_sym_find(name)->res;
+  }
+  int op = ta_op_ix(name + 1), s = ta_sort_ix(a0);
+  TaNum v[2], r;
+  if (ground) {
+    for (int i = 0; i < t->nargs; i++) {
+      v[i] = *ta_num_of(args[i]);
+    }
+    if (ta_eval(op, s, v, &r)) {
+      *out = ta_num_term(&r);
+      return k_ta_sort[r.s];
+    }
+  }
+  int res = ta_op_res(op, s);
+  switch (op) {
+    case TA_DIFF: {
+      const TaNum *b = ta_num_of(args[1]);
+      TaNum nb;
+      I10Term *k[2] = {args[0], NULL};
+      k[1] = (b != NULL && ta_eval(TA_NEG, s, b, &nb)) ? ta_num_term(&nb)
+                                                       : ta_op_term(s, TA_NEG, &args[1], 1);
+      *out = ta_op_term(s, TA_SUM, k, 2);
+      break;
+    }
+    case TA_FLOOR:
+    case TA_CEIL:
+    case TA_TRUNC:
+    case TA_ROUND:
+      // Rounding an integer is the identity.
+      *out = (s == TA_INT) ? args[0] : ta_op_term(s, op, args, 1);
+      break;
+    case TA_TOINT:
+    case TA_TORAT:
+    case TA_TOREAL:
+      *out = (res == s) ? args[0] : ta_op_term(s, op, args, 1);
+      break;
+    default:
+      *out = ta_op_term(s, op, args, t->nargs);
+      break;
+  }
+  return k_ta_sort[res];
+}
+
+static I10Form *ta_rw_lit(const I10Lit *lit) {
+  const I10Atom *a = lit->a;
+  if (a->eq) {
+    I10Term *l, *r;
+    ta_rw_term(a->l, &l);
+    ta_rw_term(a->r, &r);
+    return ta_lit(l, lit->neg, r);
+  }
+  const I10Term *p = a->l;
+  const char *name = p->fun->name->base;
+  I10Term **args;
+  int ground;
+  const char *a0 = ta_rw_args(p, &args, &ground);
+  I10Form *f;
+  if (name[0] != '\x03') {
+    f = i10_flit(i10_lit(0, i10_atom(0, i10_app(p->fun, args, p->nargs), NULL)));
+  } else if (ta_op_ix(name + 1) == TA_DISTINCT) {
+    I10Vec ks = {NULL, 0, 0};
+    f = NULL;
+    for (int i = 0; i < p->nargs && f == NULL; i++) {
+      for (int j = i + 1; j < p->nargs && f == NULL; j++) {
+        I10Form *ne = ta_lit(args[i], 1, args[j]);
+        if (i10_is_false(ne)) {
+          f = ne;
+        } else if (!i10_is_true(ne)) {
+          i10_push(&ks, ne);
+        }
+      }
+    }
+    if (f == NULL) {
+      f = (ks.n == 0) ? i10_ftrue() : (ks.n == 1) ? (I10Form *)ks.v[0]
+                                                   : i10_flist(I10F_AND, (I10Form **)ks.v, ks.n);
+    }
+  } else {
+    int op = ta_op_ix(name + 1), s = ta_sort_ix(a0);
+    TaNum v[2];
+    int d = -1;
+    if (ground) {
+      for (int i = 0; i < p->nargs; i++) {
+        v[i] = *ta_num_of(args[i]);
+      }
+      d = ta_decide(op, v);
+    }
+    if (d >= 0) {
+      f = ta_truth(d);
+    } else {
+      switch (op) {
+        case TA_LESS:
+          f = ta_pred(s, TA_LESS, args[0], args[1]);
+          break;
+        case TA_LESSEQ:
+          f = ta_not(ta_pred(s, TA_LESS, args[1], args[0]));
+          break;
+        case TA_GREATER:
+          f = ta_pred(s, TA_LESS, args[1], args[0]);
+          break;
+        case TA_GREATEREQ:
+          f = ta_not(ta_pred(s, TA_LESS, args[0], args[1]));
+          break;
+        case TA_ISINT:
+          f = (s == TA_INT) ? i10_ftrue() : ta_pred(s, op, args[0], NULL);
+          break;
+        default:
+          f = (s != TA_REAL) ? i10_ftrue() : ta_pred(s, op, args[0], NULL);
+          break;
+      }
+    }
+  }
+  return lit->neg ? ta_not(f) : f;
+}
+
+static I10Form *ta_rw(const I10Form *f) {
+  switch (f->kind) {
+    case I10F_LIT:
+      return ta_rw_lit(f->lit);
+    case I10F_NOT:
+      return ta_not(ta_rw(f->k[0]));
+    case I10F_AND:
+    case I10F_OR: {
+      int conj = (f->kind == I10F_AND);
+      I10Vec ks = {NULL, 0, 0};
+      for (int i = 0; i < f->n; i++) {
+        I10Form *k = ta_rw(f->k[i]);
+        if (conj ? i10_is_false(k) : i10_is_true(k)) {
+          return k;
+        }
+        if (!ta_const(k)) {
+          i10_push(&ks, k);
+        }
+      }
+      if (ks.n == 0) {
+        return ta_truth(conj);
+      }
+      return (ks.n == 1) ? (I10Form *)ks.v[0] : i10_flist(f->kind, (I10Form **)ks.v, ks.n);
+    }
+    case I10F_EQUIV:
+      return ta_iff(ta_rw(f->k[0]), ta_rw(f->k[1]));
+    case I10F_CONN:
+      return ta_conn(f->conn, ta_rw(f->k[0]), ta_rw(f->k[1]));
+    default: {
+      I10Form *b = ta_rw(f->k[0]);
+      return ta_const(b) ? b : i10_fq(f->kind, f->vs, b);
+    }
+  }
+}
+
+static void te_note_fun(TeSym *s) {
+  if (!i10_ss_has(&g_te_funs_set, s->name)) {
+    i10_ss_add(&g_te_funs_set, s->name);
+    i10_push(&g_te_funs, (void *)s);
+  }
+}
+
+// What the rewritten formulas hold: the theory sorts and operations, the
+// numerals, and a signature for each numeral and theory function.
+static void ta_scan_term(const I10Term *t) {
+  if (t->var != NULL) {
+    return;
+  }
+  for (int i = 0; i < t->nargs; i++) {
+    ta_scan_term(t->args[i]);
+  }
+  const char *name = t->fun->name->base;
+  if (name[0] != '\x01' && name[0] != '\x02') {
+    return;
+  }
+  TeSym *f = te_sym_find(name);
+  if (f == NULL) {
+    f = (TeSym *)i10_alloc(sizeof(TeSym));
+    f->name = name;
+    f->nargs = t->nargs;
+    f->args = (const char **)i10_alloc(sizeof(char *) * (size_t)(t->nargs > 0 ? t->nargs : 1));
+    if (name[0] == '\x01') {
+      f->res = k_ta_sort[ta_num_of(t)->s];
+    } else {
+      int code = *i10_sm_slot(&g_ta_code, name) - 1;
+      int s = code / TA_NOPS, r = ta_op_res(code % TA_NOPS, s);
+      for (int i = 0; i < t->nargs; i++) {
+        f->args[i] = k_ta_sort[s];
+      }
+      f->res = (r < 0) ? "$o" : k_ta_sort[r];
+    }
+    te_sym_put(f);
+  }
+  if (name[0] == '\x01') {
+    const TaNum *x = ta_num_of(t);
+    if (!i10_ss_has(&g_ta_present_set, name)) {
+      i10_ss_add(&g_ta_present_set, name);
+      i10_push(&g_ta_present[x->s], (void *)x);
+    }
+  } else {
+    int code = *i10_sm_slot(&g_ta_code, name) - 1;
+    g_ta_theory[code / TA_NOPS] = 1;
+    g_ta_has[code / TA_NOPS][code % TA_NOPS] = 1;
+  }
+  if (strcmp(f->res, "$o") != 0) {
+    te_note_fun(f);
+  }
+}
+
+static void ta_scan_form(const I10Form *f) {
+  if (f->kind == I10F_LIT) {
+    ta_scan_term(f->lit->a->l);
+    if (f->lit->a->eq) {
+      ta_scan_term(f->lit->a->r);
+    }
+    return;
+  }
+  for (int i = 0; i < f->n; i++) {
+    ta_scan_form(f->k[i]);
+  }
+}
+
 // --- polarity -------------------------------------------------------------
 
 static int te_pol(int neg, int both) {
@@ -252,9 +685,33 @@ static int te_word(const char *s, int first_digit) {
   return 1;
 }
 
+static const char *te_fresh(const char *base);
+
+// The printed name of a numeral (int_5, rat_m13_4, ...) or theory symbol
+// (int_sum, ...), fresh against the problem's names.
+static const char *te_fofname(const char *internal) {
+  int *slot = i10_sm_slot(&g_te_fof, internal);
+  if (*slot == 0) {
+    const char *base = internal + 1;
+    if (internal[0] == '\x01') {
+      const TaNum *x = (const TaNum *)g_ta_numv.v[*i10_sm_slot(&g_ta_numix, internal) - 1];
+      long long a = (x->n < 0) ? -x->n : x->n;
+      base = (x->d == 1) ? i10_fmt("%s_%s%lld", k_ta_word[x->s], (x->n < 0) ? "m" : "", a)
+                         : i10_fmt("%s_%s%lld_%lld", k_ta_word[x->s], (x->n < 0) ? "m" : "", a, x->d);
+    }
+    i10_push(&g_te_fofname, (void *)te_fresh(base));
+    *i10_sm_slot(&g_te_fof, internal) = g_te_fofname.n;
+    slot = i10_sm_slot(&g_te_fof, internal);
+  }
+  return (const char *)g_te_fofname.v[*slot - 1];
+}
+
 // A symbol (or, with record set, a record) name as TPTP spells it: bare
 // when it is a lower word (or a record's number), else single-quoted.
 static void te_put_name(TpBuf *b, const char *s, int record) {
+  if (s[0] == '\x01' || s[0] == '\x02') {
+    s = te_fofname(s);
+  }
   if (te_word(s, record)) {
     tp_buf_put(b, s, strlen(s));
     return;
@@ -303,7 +760,7 @@ static void te_put_tagged(TeWalk *w, const char *tag, const char *var) {
 }
 
 static void te_side(TeWalk *w, const I10Term *t, int ep) {
-  if (t->var != NULL && te_naked(w, t->var, ep)) {
+  if (t->var != NULL && !te_theory_sort(te_var_sort(t->var)) && te_naked(w, t->var, ep)) {
     const char *s = te_var_sort(t->var);
     if (w->out == NULL) {
       te_note(&g_te_bad, &g_te_bad_set, s);
@@ -469,7 +926,7 @@ static void te_put_tag_axioms(TpBuf *b, const char *s, const char *tag) {
       tp_buf_put(&app, ")", 1);
     }
     const char *rec = te_fresh(i10_fmt("%s_%d", tag, ++k));
-    prov_intro_note(rec, tag);
+    prov_intro_note(rec, i10_fmt("introduced(definition, [new_symbols(definition, [%s])])", tag));
     tp_buf_put(b, "fof(", 4);
     te_put_name(b, rec, 1);
     tp_buf_put(b, ", axiom, ", 9);
@@ -488,7 +945,7 @@ static void te_put_tag_axioms(TpBuf *b, const char *s, const char *tag) {
   }
   if (k == 0) {
     const char *rec = te_fresh(i10_fmt("%s_1", tag));
-    prov_intro_note(rec, tag);
+    prov_intro_note(rec, i10_fmt("introduced(definition, [new_symbols(definition, [%s])])", tag));
     tp_buf_put(b, "fof(", 4);
     te_put_name(b, rec, 1);
     const char *t = i10_fmt(", axiom, ? [X] : %s(X) = X).\n", tag);
@@ -496,7 +953,167 @@ static void te_put_tag_axioms(TpBuf *b, const char *s, const char *tag) {
   }
 }
 
-static void te_run(const char *text) {
+// --- theory axioms and numeral facts ----------------------------------------
+
+static const char *ta_name_num(int s, long long n) {
+  TaNum x = {s, n, 1};
+  return te_fofname(ta_num_term(&x)->fun->name->base);
+}
+
+static const char *ta_name_op(int s, int op) {
+  return te_fofname(ta_op_fun(s, op, k_ta_op[op].arity)->name->base);
+}
+
+static void ta_put_record(TpBuf *b, const char *base, const char *body) {
+  const char *rec = te_fresh(base);
+  prov_intro_note(rec, "introduced(theory_axiom, [])");
+  tp_buf_put(b, "fof(", 4);
+  te_put_name(b, rec, 1);
+  tp_buf_put(b, ", axiom, ", 9);
+  tp_buf_put(b, body, strlen(body));
+  tp_buf_put(b, ").\n", 3);
+}
+
+static void ta_put_axioms(TpBuf *b, int s) {
+  const int *h = g_ta_has[s];
+  int need[TA_NEED_TRUNC + 1];
+  need[TA_NEED_CORE] = 1;
+  need[TA_NEED_INT] = (s == TA_INT);
+  need[TA_NEED_QUOT] = h[TA_QUOT];
+  need[TA_NEED_QE] = h[TA_QE] || h[TA_RE];
+  need[TA_NEED_QT] = h[TA_QT] || h[TA_RT];
+  need[TA_NEED_QF] = h[TA_QF] || h[TA_RF];
+  need[TA_NEED_MUL] = h[TA_PROD] || need[TA_NEED_QUOT] || need[TA_NEED_QE] ||
+                      need[TA_NEED_QT] || need[TA_NEED_QF];
+  need[TA_NEED_FLOOR] = h[TA_FLOOR];
+  need[TA_NEED_CEIL] = h[TA_CEIL];
+  need[TA_NEED_TRUNC] = h[TA_TRUNC];
+  for (size_t i = 0; i < sizeof k_ta_axioms / sizeof k_ta_axioms[0]; i++) {
+    const TaAxiom *ax = &k_ta_axioms[i];
+    if (!need[ax->need]) {
+      continue;
+    }
+    TpBuf body = {0};
+    tp_buf_put(&body, "", 0);
+    for (const char *p = ax->text; *p != '\0';) {
+      if (*p != '{') {
+        tp_buf_put(&body, p, 1);
+        p++;
+        continue;
+      }
+      const char *e = strchr(p, '}');
+      size_t kl = (size_t)(e - p - 1);
+      const char *nm = NULL;
+      if (kl == 1 && (p[1] == '0' || p[1] == '1')) {
+        nm = ta_name_num(s, p[1] - '0');
+      }
+      for (size_t k = 0; nm == NULL && k < sizeof k_ta_keys / sizeof k_ta_keys[0]; k++) {
+        if (strlen(k_ta_keys[k].key) == kl && strncmp(k_ta_keys[k].key, p + 1, kl) == 0) {
+          nm = ta_name_op(s, k_ta_keys[k].op);
+        }
+      }
+      tp_buf_put(&body, nm, strlen(nm));
+      p = e + 1;
+    }
+    ta_put_record(b, i10_fmt("%s_%s", k_ta_word[s], ax->name), body.s);
+    free(body.s);
+  }
+}
+
+static const char *ta_fofnum(const TaNum *x) {
+  return te_fofname(ta_num_term(x)->fun->name->base);
+}
+
+static void ta_put_fact(TpBuf *b, int s, int *k, const char *body) {
+  ta_put_record(b, i10_fmt("%s_value_%d", k_ta_word[s], ++*k), body);
+}
+
+static int ta_cmp_v(const void *a, const void *b) {
+  return ta_cmp(*(const TaNum *const *)a, *(const TaNum *const *)b);
+}
+
+static int ta_in(const I10StrSet *set, const TaNum *x) {
+  return i10_ss_has(set, ta_num_term(x)->fun->name->base);
+}
+
+// Facts about the numerals of theory sort s: those the formulas hold, 0, 1
+// and their negations, in their order, with the successor of each that has
+// one among them and the negation of each positive one; for up to 16
+// numerals, every sum (and product) among them.
+static void ta_put_facts(TpBuf *b, int s) {
+  I10Vec ns = {NULL, 0, 0};
+  I10StrSet set = {NULL, 0, 0};
+  TaNum base[2] = {{s, 0, 1}, {s, 1, 1}};
+  for (int pass = 0; pass < 3; pass++) {
+    int n0 = ns.n;
+    int m = (pass == 0) ? 2 : (pass == 1) ? g_ta_present[s].n : n0;
+    for (int i = 0; i < m; i++) {
+      TaNum x = (pass == 0) ? base[i] : *(const TaNum *)((pass == 1) ? g_ta_present[s].v[i] : ns.v[i]);
+      if (pass == 2 && !ta_eval(TA_NEG, s, &x, &x)) {
+        continue;
+      }
+      const char *nm = ta_num_term(&x)->fun->name->base;
+      if (!i10_ss_has(&set, nm)) {
+        i10_ss_add(&set, nm);
+        i10_push(&ns, g_ta_numv.v[*i10_sm_slot(&g_ta_numix, nm) - 1]);
+      }
+    }
+  }
+  qsort(ns.v, (size_t)ns.n, sizeof(void *), ta_cmp_v);
+  const char *lt = ta_name_op(s, TA_LESS), *sum = ta_name_op(s, TA_SUM), *neg = ta_name_op(s, TA_NEG);
+  const TaNum one = {s, 1, 1};
+  int         k   = 0;
+  for (int i = 0; i < ns.n; i++) {
+    const TaNum *x  = (const TaNum *)ns.v[i];
+    const char  *xn = ta_fofnum(x);
+    TaNum        y;
+    if (i + 1 < ns.n) {
+      ta_put_fact(b, s, &k, i10_fmt("%s(%s,%s)", lt, xn, ta_fofnum(ns.v[i + 1])));
+    }
+    if (x->n != 0 && ta_eval(TA_SUM, s, (TaNum[]){*x, one}, &y) && ta_in(&set, &y)) {
+      ta_put_fact(b, s, &k, i10_fmt("%s(%s,%s) = %s", sum, xn, ta_name_num(s, 1), ta_fofnum(&y)));
+    }
+    if (x->n > 0 && ta_eval(TA_NEG, s, x, &y)) {
+      ta_put_fact(b, s, &k, i10_fmt("%s(%s) = %s", neg, xn, ta_fofnum(&y)));
+    }
+  }
+  if (ns.n > 16) {
+    return;
+  }
+  for (int op = 0; op < 2; op++) {
+    if (op == 1 && !g_ta_has[s][TA_PROD]) {
+      continue;
+    }
+    const char *f = (op == 0) ? sum : ta_name_op(s, TA_PROD);
+    for (int i = 0; i < ns.n; i++) {
+      for (int j = i; j < ns.n; j++) {
+        TaNum a[2] = {*(const TaNum *)ns.v[i], *(const TaNum *)ns.v[j]}, y;
+        if (a[0].n == 0 || a[1].n == 0 || ta_cmp(&a[0], &one) == 0 || ta_cmp(&a[1], &one) == 0 ||
+            !ta_eval((op == 0) ? TA_SUM : TA_PROD, s, a, &y) || !ta_in(&set, &y)) {
+          continue;
+        }
+        ta_put_fact(b, s, &k, i10_fmt("%s(%s,%s) = %s", f, ta_fofnum(&a[0]), ta_fofnum(&a[1]),
+                                      ta_fofnum(&y)));
+      }
+    }
+  }
+}
+
+// A record that folded to a constant: an axiom that holds is dropped, the
+// rest print as $true or $false, which the FOF front end folds.
+static void te_put_const(TpBuf *b, const I10Input *in, const char *role) {
+  if (i10_is_true(in->f) && !in->conj) {
+    return;
+  }
+  tp_buf_put(b, "fof(", 4);
+  te_put_name(b, in->tag, 1);
+  const char *t = i10_fmt(", %s, %s).\n", role, i10_is_true(in->f) ? "$true" : "$false");
+  tp_buf_put(b, t, strlen(t));
+}
+
+// Out of line, so that none of its locals lives in tff_erase's frame across
+// the setjmp there.
+__attribute__((noinline)) static void te_run(const char *text) {
   i10_parse_text(text, g_cli_probpath, NULL, 0);
   te_declare();
   for (int i = 0; i < g_i10_inputs.n; i++) {
@@ -504,13 +1121,25 @@ static void te_run(const char *text) {
     i10_ss_add(&g_te_names, in->tag);
     te_check_form(in->f);
   }
+  for (int i = 0; i < g_i10_inputs.n; i++) {
+    I10Input *in = (I10Input *)g_i10_inputs.v[i];
+    in->f = ta_rw(in->f);
+    ta_scan_form(in->f);
+  }
+  for (int s = 0; s < TA_NSORTS; s++) {
+    if (i10_ss_has(&g_te_used_set, k_ta_sort[s])) {
+      g_cli_tfa = 1;
+    }
+  }
   TeWalk w;
   memset(&w, 0, sizeof w);
   if (g_te_used.n > 1) {
     for (int i = 0; i < g_i10_inputs.n; i++) {
       const I10Input *in = (const I10Input *)g_i10_inputs.v[i];
-      w.neg = in->conj;
-      te_walk(&w, in->f);
+      if (!ta_const(in->f)) {
+        w.neg = in->conj;
+        te_walk(&w, in->f);
+      }
     }
   }
   for (int i = 0; i < g_te_bad.n; i++) {
@@ -527,6 +1156,10 @@ static void te_run(const char *text) {
     const I10Input *in = (const I10Input *)g_i10_inputs.v[i];
     // A question is proved as a conjecture: the polarity read above.
     const char *role = (strcmp(in->role, "question") == 0) ? "conjecture" : in->role;
+    if (ta_const(in->f)) {
+      te_put_const(&g_te_out, in, role);
+      continue;
+    }
     tp_buf_put(&g_te_out, "fof(", 4);
     te_put_name(&g_te_out, in->tag, 1);
     tp_buf_put(&g_te_out, ", ", 2);
@@ -537,6 +1170,12 @@ static void te_run(const char *text) {
     w.bind.n = 0;
     te_walk(&w, in->f);
     tp_buf_put(&g_te_out, ").\n", 3);
+  }
+  for (int s = 0; s < TA_NSORTS; s++) {
+    if (g_ta_theory[s]) {
+      ta_put_axioms(&g_te_out, s);
+      ta_put_facts(&g_te_out, s);
+    }
   }
   for (int i = 0; i < g_te_bad.n; i++) {
     te_put_tag_axioms(&g_te_out, (const char *)g_te_bad.v[i], (const char *)g_te_tagfn.v[i]);
@@ -580,6 +1219,16 @@ static char *tff_erase(char *text) {
   memset(&g_te_tag, 0, sizeof g_te_tag);
   memset(&g_te_tagfn, 0, sizeof g_te_tagfn);
   memset(&g_te_out, 0, sizeof g_te_out);
+  memset(&g_te_fof, 0, sizeof g_te_fof);
+  memset(&g_te_fofname, 0, sizeof g_te_fofname);
+  memset(&g_ta_code, 0, sizeof g_ta_code);
+  memset(&g_ta_numix, 0, sizeof g_ta_numix);
+  memset(&g_ta_numv, 0, sizeof g_ta_numv);
+  memset(g_ta_theory, 0, sizeof g_ta_theory);
+  memset(g_ta_has, 0, sizeof g_ta_has);
+  memset(g_ta_present, 0, sizeof g_ta_present);
+  memset(&g_ta_present_set, 0, sizeof g_ta_present_set);
+  g_cli_tfa = 0;
   g_i10_tff = 1;
   if (setjmp(g_i10_jb) != 0) {
     char why[sizeof g_i10_msg + 32];

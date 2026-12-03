@@ -16,7 +16,7 @@ measures the same work from the competition's side.
 | FNT, SAT (models) | finite-model enumeration (`src/ffmep/`); 32/150 FNT | the SAT-based finite model builder |
 | TF0 (typed, monomorphic) | the TPTP reader translates to FOF, sound and complete by monotonicity (nonmonotonic sorts tagged), then the FOF pipeline runs; no sorts in unification or the orderings ([typed_first_order.md](typed_first_order.md)) | sorts in unification, ordering and clausification |
 | TF1 (typed, polymorphic) | none | polymorphic superposition |
-| TFA, TXF (arithmetic) | none; ground equality with uninterpreted functions only (`TSmtDecide`) | evaluation, theory axioms, ALASCA, AVATAR modulo theories |
+| TFA, TXF (arithmetic) | TFA: the TF0 translation plus evaluation of ground arithmetic and a fixed set of theory axioms per arithmetic symbol used, after Vampire; sound, incomplete, never Satisfiable ([typed_first_order.md](typed_first_order.md)); 15/30 of a TFA sample at 120 s on one core (Vampire 27); TXF (FOOL) none | evaluation, theory axioms, ALASCA, AVATAR modulo theories |
 | THF (higher order) | none | combinator and lambda superposition |
 | Induction | none | structural and integer induction |
 
@@ -37,8 +37,9 @@ arithmetic).
    subsumption and subsumption resolution, with TSTP proof output for every
    inference (TypeTheory re-proves each inference with its own tactics).
 3. **Arithmetic (TFA)**: evaluation of ground arithmetic and theory axioms
-   first, then ALASCA-style linear arithmetic superposition; the theory
-   phases of [unification_roadmap.md](unification_roadmap.md).
+   first (done: [typed_first_order.md](typed_first_order.md)), then
+   ALASCA-style linear arithmetic superposition; the theory phases of
+   [unification_roadmap.md](unification_roadmap.md).
 4. **Induction**: structural induction over term algebras and integer
    induction, as Vampire generates induction formulas from goals.
 5. **AVATAR**: splitting with a SAT solver, over the clausal engine.
