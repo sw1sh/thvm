@@ -83,7 +83,8 @@
 // its per-id tables.  PC_NAME bounds the fixed-width annotation fields
 // (step names, rule names, file() directives).
 #define PC_MAX_STEPS    262144
-#define PC_MAX_PARENTS  64
+#define PC_MAX_PARENTS  1024    // an AVATAR closing step cites every split record
+#define PC_AUG_PAIRS    64      // axiom pairs the augmented completion adds
 #define PC_NAME         192
 #define PC_MAX_SYMS     60000
 #define PC_MAX_RVARS    4096
@@ -1369,6 +1370,95 @@ static u8 pc_pair_instance(Term gl, Term gr, Term a, Term b) {
   return (thvm_match(a, gr, &sub) && thvm_match(b, gl, &sub)) ? 1u : 0u;
 }
 
+// Node count of `t`, saturating at `cap`.
+static u32 pc_size_capped(Term t, u32 cap) {
+  u32 n = 1u;
+  if (term_tag(t) == TAG_CTR && term_ctr_n(t) <= REWRITE_MAX_ARITY) {
+    for (u32 i = 0; i < term_ctr_n(t) && n < cap; i++) {
+      n += pc_size_capped(term_ctr_at(t, i), cap - n);
+    }
+  }
+  return n < cap ? n : cap;
+}
+
+// The subterm of `t` at preorder index *k, or 0 past the last position.
+static Term pc_pre_at(Term t, u32 *k) {
+  if (*k == 0u) {
+    return t;
+  }
+  (*k)--;
+  if (term_tag(t) == TAG_CTR && term_ctr_n(t) <= REWRITE_MAX_ARITY) {
+    for (u32 i = 0; i < term_ctr_n(t); i++) {
+      Term s = pc_pre_at(term_ctr_at(t, i), k);
+      if (s != 0) {
+        return s;
+      }
+    }
+  }
+  return 0;
+}
+
+// `t` with its preorder-*k subterm replaced by `r` (*k is spent on return).
+static Term pc_pre_put(Term t, u32 *k, Term r) {
+  if (*k == 0u) {
+    *k = ~0u;
+    return r;
+  }
+  (*k)--;
+  if (term_tag(t) != TAG_CTR || term_ctr_n(t) == 0u ||
+      term_ctr_n(t) > REWRITE_MAX_ARITY) {
+    return t;
+  }
+  u32  n = term_ctr_n(t);
+  Term kids[REWRITE_MAX_ARITY];
+  for (u32 i = 0; i < n; i++) {
+    kids[i] = (*k == ~0u) ? term_ctr_at(t, i) : pc_pre_put(term_ctr_at(t, i), k, r);
+  }
+  return term_new_ctr(term_ext(t), kids, n);
+}
+
+// Superposition of l = r into the disequation a != b, as narrowing: at
+// each non-variable position of either side, unify with l, replace by r
+// and instantiate the pair.  Valid when (cl, cr) is the result or an
+// instance of it: the unifier's instances of both premises hold for
+// every assignment and give the result.  The clausal engine's
+// superposition into a negative unit (GEO063-3: extension(v,u,..) = u
+// into X0 != extension(X1,X0,..) gives u != u) needs the unifier, which
+// the one-rewrite route (matching only) cannot supply.  Variable ids of
+// both premises must be renamed apart below REWRITE_MAX_VAR.
+static u8 pc_narrow_pair(Term cl, Term cr, Term a, Term b, Term l, Term r) {
+  if (term_tag(l) == TAG_FVR ||
+      pc_size_capped(a, 257u) + pc_size_capped(b, 257u) > 256u) {
+    return 0;
+  }
+  for (int side = 0; side < 2; side++) {
+    Term t = side ? b : a;
+    Term o = side ? a : b;
+    for (u32 p = 0;; p++) {
+      u32  k = p;
+      Term s = pc_pre_at(t, &k);
+      if (s == 0) {
+        break;
+      }
+      if (term_tag(s) == TAG_FVR) {
+        continue;
+      }
+      RewriteSubst sub;
+      memset(&sub, 0, sizeof sub);
+      if (!thvm_unify(l, s, &sub)) {
+        continue;
+      }
+      k = p;
+      Term t2 = thvm_unify_apply(pc_pre_put(t, &k, r), &sub);
+      Term o2 = thvm_unify_apply(o, &sub);
+      if (pc_pair_alpha_eq(cl, cr, t2, o2) || pc_pair_instance(cl, cr, t2, o2)) {
+        return 1;
+      }
+    }
+  }
+  return 0;
+}
+
 // Equational fast path: a unit-equality step (the equational engine's
 // own cp / orient / simp records) is settled by COMPLETION on the
 // parent equations with the conclusion as the goal -- orders of
@@ -1513,6 +1603,14 @@ static int pc_entails_eq(Term *parents, int np, Term concl, int do_session) {
           for (int k = 0; k < rs.n; k++)
             if (pc_pair_alpha_eq(cl, cr, dl, rs.out[k]) ||
                 pc_pair_instance(cl, cr, dl, rs.out[k])) return PC_VALID;
+          if (pc_max_var(dl) < REWRITE_MAX_VAR / 2 &&
+              pc_max_var(dr) < REWRITE_MAX_VAR / 2 &&
+              pc_max_var(el[j]) < REWRITE_MAX_VAR / 2 &&
+              pc_max_var(er[j]) < REWRITE_MAX_VAR / 2 &&
+              (pc_narrow_pair(cl, cr, dl, dr, lj, rj) ||
+               pc_narrow_pair(cl, cr, dl, dr, rj, lj))) {
+            return PC_VALID;
+          }
         }
       }
     }
@@ -1680,6 +1778,197 @@ static int pc_entails_eq(Term *parents, int np, Term concl, int do_session) {
   return v;
 }
 
+// --- propositional steps ---------------------------------------------
+// An AVATAR closing record (avatar_sat_refutation) cites every split
+// clause and branch contradiction: clauses over 0-ary symbols only.  Such
+// a step is decided outright by DPLL instead of the first-order routes.
+#define PC_PROP_LITS 65536
+#define PC_PROP_VARS 4096
+typedef struct {
+  int lits[PC_PROP_LITS];
+  int start[PC_MAX_PARENTS + 2];
+  u32 lab[PC_PROP_VARS];
+  int nl, nc, nv;
+} PcProp;
+
+static int pc_prop_var(PcProp *p, u32 lab) {
+  for (int v = 0; v < p->nv; v++) {
+    if (p->lab[v] == lab) {
+      return v;
+    }
+  }
+  if (p->nv >= PC_PROP_VARS) {
+    return -1;
+  }
+  p->lab[p->nv] = lab;
+  return p->nv++;
+}
+
+// Literals of the disjunction `f` (negated when neg) into the open
+// clause; 0 when `f` is not a clause of 0-ary literals, *taut when a
+// literal is true.
+static int pc_prop_clause(PcProp *p, Term f, int neg, int *taut) {
+  if (term_tag(f) != TAG_CTR) {
+    return 0;
+  }
+  u32 L = term_ext(f);
+  if (L == PC_LAB_OR && !neg) {
+    for (u32 i = 0; i < term_ctr_n(f); i++) {
+      if (!pc_prop_clause(p, term_ctr_at(f, i), 0, taut)) {
+        return 0;
+      }
+    }
+    return 1;
+  }
+  if (L == PC_LAB_NOT && term_ctr_n(f) == 1u) {
+    Term a = term_ctr_at(f, 0);
+    if (term_tag(a) != TAG_CTR || term_ext(a) == PC_LAB_OR) {
+      return 0;
+    }
+    return pc_prop_clause(p, a, !neg, taut);
+  }
+  if (term_ctr_n(f) != 0u) {
+    return 0;
+  }
+  if (L == PC_LAB_TRUE || L == PC_LAB_FALSE) {
+    *taut |= ((L == PC_LAB_TRUE) != (neg != 0));
+    return 1;
+  }
+  if (L < PC_LAB_BASE || p->nl >= PC_PROP_LITS) {
+    return 0;
+  }
+  int v = pc_prop_var(p, L);
+  if (v < 0) {
+    return 0;
+  }
+  p->lits[p->nl++] = neg ? -(v + 1) : (v + 1);
+  return 1;
+}
+
+// 1 satisfiable, 0 unsatisfiable, -1 past the node budget.
+// Branching: mode 0 takes the first free variable of the first open
+// clause, true first; mode 1 satisfies a shortest open clause first.
+static int pc_dpll(const PcProp *p, signed char *val, long *budget, int mode) {
+  for (;;) {
+    if (--*budget < 0) {
+      return -1;
+    }
+    int unit = 0, branch = 0, best = 0;
+    for (int c = 0; c < p->nc; c++) {
+      int sat = 0, nfree = 0, first = 0, last = 0;
+      for (int k = p->start[c]; k < p->start[c + 1] && !sat; k++) {
+        int l = p->lits[k];
+        int v = (l > 0 ? l : -l) - 1;
+        if (val[v] == 0) {
+          nfree++;
+          last = l;
+          if (first == 0) {
+            first = v + 1;
+          }
+        } else if ((val[v] > 0) == (l > 0)) {
+          sat = 1;
+        }
+      }
+      if (sat) {
+        continue;
+      }
+      if (nfree == 0) {
+        return 0;
+      }
+      if (nfree == 1) {
+        unit = last;
+        break;
+      }
+      if (mode == 0 && branch == 0) {
+        branch = first;
+      } else if (mode == 1 && (branch == 0 || nfree < best)) {
+        branch = last;
+        best = nfree;
+      }
+    }
+    if (unit != 0) {
+      val[(unit > 0 ? unit : -unit) - 1] = (unit > 0) ? 1 : -1;
+      continue;
+    }
+    if (branch == 0) {
+      return 1;
+    }
+    signed char *cp = (signed char *)malloc((size_t)p->nv);
+    if (cp == NULL) {
+      return -1;
+    }
+    for (int pol = 0; pol < 2; pol++) {
+      int l = pol ? -branch : branch;
+      memcpy(cp, val, (size_t)p->nv);
+      cp[(l > 0 ? l : -l) - 1] = (l > 0) ? 1 : -1;
+      int r = pc_dpll(p, cp, budget, mode);
+      if (r != 0) {
+        free(cp);
+        return r;
+      }
+    }
+    free(cp);
+    return 0;
+  }
+}
+
+// parents |= concl over propositional clauses: VALID when parents plus
+// the negated conclusion are unsatisfiable, INVALID on a model (the
+// formulas have no variables, so it is a genuine countermodel), UNKNOWN
+// when a formula is not such a clause or the budget runs out.
+static int pc_prop_entails(Term *parents, int np, Term concl) {
+  if (np < 2) {
+    return PC_UNKNOWN;
+  }
+  PcProp *p = (PcProp *)malloc(sizeof *p);
+  if (p == NULL) {
+    return PC_UNKNOWN;
+  }
+  p->nl = p->nc = p->nv = 0;
+  int ok = 1;
+  for (int i = 0; i < np && ok; i++) {
+    int taut = 0, mark = p->nl;
+    ok = pc_prop_clause(p, parents[i], 0, &taut);
+    if (taut) {
+      p->nl = mark;
+    } else if (ok) {
+      p->start[p->nc++] = mark;
+    }
+  }
+  if (ok && concl != 0) {
+    // ~(l1 | .. | lk) as the units ~l1 .. ~lk.
+    PcProp *q = p;
+    int taut = 0, mark = q->nl;
+    ok = pc_prop_clause(q, concl, 0, &taut);
+    if (taut) {
+      ok = 0;
+    }
+    for (int k = mark; ok && k < q->nl; k++) {
+      if (q->nc >= PC_MAX_PARENTS + 1) {
+        ok = 0;
+        break;
+      }
+      q->lits[k] = -q->lits[k];
+      q->start[q->nc++] = k;
+    }
+  }
+  int v = PC_UNKNOWN;
+  if (ok) {
+    p->start[p->nc] = p->nl;
+    signed char *val = (signed char *)malloc((size_t)p->nv + 1u);
+    int r = -1;
+    for (int mode = 0; val != NULL && r < 0 && mode < 2; mode++) {
+      long budget = 1L << 20;
+      memset(val, 0, (size_t)p->nv + 1u);
+      r = pc_dpll(p, val, &budget, mode);
+    }
+    v = (r == 0) ? PC_VALID : (r == 1) ? PC_INVALID : PC_UNKNOWN;
+    free(val);
+  }
+  free(p);
+  return v;
+}
+
 // parents |= concl  (concl==0 means the conclusion is $false).
 static int pc_is_cur_step_formula(Term f);   // defined with PcStep
 static int pc_entails(Term *parents_in, int np, Term concl_in) {
@@ -1689,6 +1978,10 @@ static int pc_entails(Term *parents_in, int np, Term concl_in) {
   Term parents[PC_MAX_PARENTS];
   for (int i = 0; i < np && i < PC_MAX_PARENTS; i++) parents[i] = pc_strip_forall(parents_in[i]);
   Term concl = (concl_in != 0) ? pc_strip_forall(concl_in) : 0;
+  {
+    int pv = pc_prop_entails(parents, np, concl);
+    if (pv != PC_UNKNOWN) return pv;
+  }
   // After a heap relocation the handles are re-fetched from pc_steps --
   // valid only when the caller's conclusion IS the current step's formula.
   int concl_is_step = pc_is_cur_step_formula(concl_in);
@@ -1783,16 +2076,15 @@ static int pc_entails(Term *parents_in, int np, Term concl_in) {
       // cone entirely (GRP706-1 t769119's f/ld swap) -- only
       // re-deriving from the axioms reaches those.
       Term apl[PC_MAX_PARENTS], apr[PC_MAX_PARENTS];
-      u32 na = pc_axiom_pairs(apl, apr, PC_MAX_PARENTS);
+      u32 na = pc_axiom_pairs(apl, apr, PC_AUG_PAIRS);
       if (na > 0) {
-        // pc_entails_eq's pair arrays are PC_MAX_PARENTS-sized: cap the
-        // augmented list there (parents first, axioms fill the rest).
+        // Parents first, axioms fill the list up to PC_AUG_PAIRS.
         Term aug[PC_MAX_PARENTS];
         int n2 = 0;
         for (int i = 0; i < np && n2 < PC_MAX_PARENTS; i++) {
           aug[n2++] = parents[i];
         }
-        for (u32 i = 0; i < na && n2 < PC_MAX_PARENTS; i++) {
+        for (u32 i = 0; i < na && n2 < PC_AUG_PAIRS; i++) {
           Term k[2] = { apl[i], apr[i] };
           aug[n2++] = term_new_ctr(PC_LAB_EQ, k, 2);
         }
@@ -1812,14 +2104,14 @@ static int pc_entails(Term *parents_in, int np, Term concl_in) {
       // t769119-class re-derivation off at a machine-load-dependent
       // selection count (the run-to-run VALID/UNKNOWN flap).
       if (v == PC_UNKNOWN && concl != 0 && pc_deep_mode()) {
-        na = pc_axiom_pairs(apl, apr, PC_MAX_PARENTS);   // fresh handles
+        na = pc_axiom_pairs(apl, apr, PC_AUG_PAIRS);   // fresh handles
         if (na > 0) {
           Term aug[PC_MAX_PARENTS];
           int n2 = 0;
           for (int i = 0; i < np && n2 < PC_MAX_PARENTS; i++) {
             aug[n2++] = parents[i];
           }
-          for (u32 i = 0; i < na && n2 < PC_MAX_PARENTS; i++) {
+          for (u32 i = 0; i < na && n2 < PC_AUG_PAIRS; i++) {
             Term k[2] = { apl[i], apr[i] };
             aug[n2++] = term_new_ctr(PC_LAB_EQ, k, 2);
           }
@@ -2341,7 +2633,7 @@ static void pc_index_steps(void) {
 //          | "distinct"
 // Each node keeps its source span so annotation sub-terms (the Skolem
 // term of skolemize(Var, T)) can be re-parsed as formulas' terms.
-#define PC_GT_MAXKIDS 256
+#define PC_GT_MAXKIDS 4096   // an AVATAR closing record cites every split record
 typedef struct PcGt {
   char functor[PC_NAME];      // "" for a list
   u8   is_list;
