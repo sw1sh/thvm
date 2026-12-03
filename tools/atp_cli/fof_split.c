@@ -1556,6 +1556,47 @@ static void fof_pp_cfg_env(FofPpCfg *c) {
   c->share = (p > 0 && p <= 100) ? (double)p / 100.0 : 0.6;
 }
 
+// --- saturation: the Satisfiable / CounterSatisfiable answer ------------
+// A pre-pass run that drains its passive set answers for the problem
+// when the calculus ran complete and lost nothing
+// (cnf_saturation_complete), the state held every clause of the
+// clausified problem read as the calculus reads it (`whole`: no SInE
+// cone, no clause left out, no $true/$false atom), and the clause set
+// means what the problem means (g_fof_claim_why, set by tp_fof_load:
+// fof_claim_refusal).  The saturated set then has a model, and since
+// the clausification is equisatisfiable (a model of the clauses is one
+// of the formulas: NNF, Skolemization, Tseitin definitions and named
+// chunks), so do the axioms with the negated conjecture.
+// docs/ATP/saturation.md has the argument.
+static const char *g_fof_claim_why = "the front end has not run";
+
+static void fof_sat_claim(const CnfState *s, u8 whole, u32 steps,
+                          double secs) {
+  const char *why = g_fof_claim_why;
+  if (why == NULL && g_fof_split_child) {
+    why = "fof-split branch";
+  }
+  if (why == NULL && !whole) {
+    why = "the pre-pass held part of the clause set";
+  }
+  if (why == NULL && !cnf_saturation_complete(s)) {
+    why = "an incomplete configuration or a lost clause";
+  }
+  if (why != NULL) {
+    fprintf(stderr, "FindProof: saturation not claimed: %s\n", why);
+    return;
+  }
+  if (g_cli_szs_wanted) {
+    printf("%% SZS status %s for %s\n",
+           g_cli_fof_conjecture ? "CounterSatisfiable" : "Satisfiable",
+           g_cli_probpath);
+  }
+  fflush(stdout);
+  fprintf(stderr, "FindProof: FOF clausal pre-pass: saturated in %u "
+          "step(s), %.1fs, %u clause(s) stored\n", steps, secs, s->n);
+  exit(0);
+}
+
 // --- clausal-saturation pre-pass ------------------------------------------
 // Non-Horn refutations regularly need case analysis (paramodulation
 // from equality literals inside multi-literal clauses; PUZ001+1's
@@ -1567,10 +1608,11 @@ static void fof_pp_cfg_env(FofPpCfg *c) {
 // when the or-lane fired the ORIGINAL clause set first gets a
 // bounded slice of it.  A derived empty clause is a genuine
 // refutation of axioms + negated conjecture -- every inference of
-// the calculus preserves models, so reporting Theorem is sound.  Any
-// other outcome (saturation, cap, wall) falls through to the
-// equational lane and the usual GaveUp discipline; a SATURATION here
-// is never reported (the step/wall bounds make it inconclusive).
+// the calculus preserves models, so reporting Theorem is sound.  A
+// saturation answers Satisfiable / CounterSatisfiable when
+// fof_sat_claim's conditions hold; any other outcome (cap, wall)
+// falls through to the equational lane and the usual GaveUp
+// discipline.
 // THVM_ATP_FOF_SAT = step budget (default wall-governed, 0 disables).
 // `ccnj` marks conjecture-descended records: those clauses (and their
 // inference descendants, tracked inside the engine) get the pick-best
@@ -1694,14 +1736,33 @@ static int fof_clausal_prepass_once(FolClause **cls, const u8 *ccnj, int ncl,
       free(lvl);
     }
   }
+  // Whether the state holds the whole clause set, every atom read as
+  // the calculus reads it: the condition for a saturation to answer
+  // for the problem (fof_sat_claim).
+  u8 whole = 1u;
   for (int i = 0; i < ncl; i++) {
-    if (sine_keep != NULL && !sine_keep[i]) continue;   // outside the cone
+    if (sine_keep != NULL && !sine_keep[i]) {   // outside the cone
+      whole = 0u;
+      continue;
+    }
     // A node wider than REWRITE_MAX_ARITY (a Skolem term over more
     // universals, a Tseitin name over as many variables) stays out, which
     // only shrinks the set: the walkers rebuild any arity, but one that
     // passed it through unsubstituted would derive what the clause does
     // not entail (pc_term_wide).  The equational lanes read it curried.
-    if (pc_clause_wide(cls[i])) continue;
+    if (pc_clause_wide(cls[i])) {
+      whole = 0u;
+      continue;
+    }
+    // $true / $false stay atoms here, which the calculus reads as two
+    // uninterpreted propositions.
+    for (u32 j = 0; j < cls[i]->n_lits; j++) {
+      Term a = cls[i]->lits[j].atom;
+      if (term_tag(a) == TAG_CTR &&
+          (term_ext(a) == PC_LAB_TRUE || term_ext(a) == PC_LAB_FALSE)) {
+        whole = 0u;
+      }
+    }
     FolClause *c = fol_clause_new(cls[i]->n_lits);
     if (c == NULL) {
       thvm_kbo_set_persist(0u);   // restore the safe per-call default
@@ -1711,6 +1772,7 @@ static int fof_clausal_prepass_once(FolClause **cls, const u8 *ccnj, int ncl,
     i32 cid = cnf_add_clause_goal(s, c, ccnj[i]);   // takes ownership (a
                             // dropped clause only shrinks the set: a
                             // subset refutation is still a refutation)
+    if (cid < 0) whole = 0u;
     if (id2cnf != NULL && cid >= 0 && cid < id2cap) id2cnf[cid] = i;
   }
   // cnf_run with a wall guard and a heap guard: paramodulation storms
@@ -1804,6 +1866,9 @@ static int fof_clausal_prepass_once(FolClause **cls, const u8 *ccnj, int ncl,
         cnf_print_clause_line(s, i, stderr);
       }
     }
+  }
+  if (st == ATP_QUEUE_EMPTY) {
+    fof_sat_claim(s, whole, steps, horn_now() - t0);
   }
   cnf_free(s);
   free(kbo_w); free(kbo_p);
@@ -2327,6 +2392,34 @@ static const char *fof_oe_text_refusal(const char *text) {
   return NULL;
 }
 
+// Every Satisfiable / CounterSatisfiable claim rests on the parsed
+// formulas meaning what the problem means: the text and roles read in
+// full, one kind and arity per symbol, no number, distinct object or
+// $-symbol (TPTP interprets those; the clauses read them as plain
+// constants), no arithmetic (its theory axioms are incomplete), no
+// polymorphic (TF1) or higher-order (TH0) input (their translations are
+// not model-preserving).  NULL when the input passes; skind / sarity
+// (pc_nsyms + 1 entries, zeroed) receive the signature.
+static const char *fof_claim_refusal(const char *text, u8 *skind,
+                                     u32 *sarity) {
+  const char *why = fof_oe_text_refusal(text);
+  if (why == NULL && g_oe_role_bad) why = "role outside the axiom/conjecture family";
+  if (why == NULL && g_cli_tfa) why = "arithmetic input (its theory axioms are incomplete)";
+  if (why == NULL && g_cli_tf1) why = "polymorphic input (its models need not be TF1 models)";
+  if (why == NULL && g_cli_thf) why = "higher-order input (its encoding is incomplete)";
+  for (int r = 0; why == NULL && r < g_oe_nform; r++) {
+    if (!fof_oe_sig_form(g_oe_form[r], skind, sarity))
+      why = "symbol shape (arity clash, predicate used as function, ...)";
+  }
+  for (int i = 0; why == NULL && i < pc_nsyms; i++) {
+    if (skind[i] == 0u) continue;
+    const char *sp = fof_oe_spelling(pc_sym[i]);
+    if (sp == NULL) why = "number, distinct object or $-symbol";
+    else if (fof_oe_quote_alias(sp)) why = "quoted atom aliasing a plain name";
+  }
+  return why;
+}
+
 // Vampire-style declaration / definition names: prefix + name, quoted
 // when the name is.
 static void fof_oe_prefixed(FILE *out, const char *prefix, const char *sp) {
@@ -2398,25 +2491,12 @@ static void fof_oe_print(FILE *out, const u8 *skind, const u32 *sarity,
 // FiniteModel block and exit 0 (the schedule's winner signal).  Returns
 // (lanes proceed to the old give-up) when any check refuses the claim.
 static void fof_one_elt_claim(const char *text) {
-  const char *why = fof_oe_text_refusal(text);
-  if (why == NULL && g_oe_role_bad) why = "role outside the axiom/conjecture family";
-  if (why == NULL && g_cli_tfa) why = "arithmetic input (its theory axioms are incomplete)";
-  if (why == NULL && g_cli_tf1) why = "polymorphic input (its models need not be TF1 models)";
-  if (why == NULL && g_cli_thf) why = "higher-order input (its encoding is incomplete)";
+  const char *why = NULL;
   u8 *skind = (u8 *)calloc((size_t)pc_nsyms + 1u, 1u);
   u32 *sarity = (u32 *)calloc((size_t)pc_nsyms + 1u, sizeof(u32));
   signed char *pval = (signed char *)calloc((size_t)pc_nsyms + 1u, 1u);
   if (skind == NULL || sarity == NULL || pval == NULL) why = "OOM";
-  for (int r = 0; why == NULL && r < g_oe_nform; r++) {
-    if (!fof_oe_sig_form(g_oe_form[r], skind, sarity))
-      why = "symbol shape (arity clash, predicate used as function, ...)";
-  }
-  for (int i = 0; why == NULL && i < pc_nsyms; i++) {
-    if (skind[i] == 0u) continue;
-    const char *sp = fof_oe_spelling(pc_sym[i]);
-    if (sp == NULL) why = "number, distinct object or $-symbol";
-    else if (fof_oe_quote_alias(sp)) why = "quoted atom aliasing a plain name";
-  }
+  if (why == NULL) why = fof_claim_refusal(text, skind, sarity);
   if (why == NULL) {
     for (int k = 0; k < g_oe_nvar; k++) {
       u64 key = g_oe_key[k];
@@ -2935,6 +3015,14 @@ static void tp_fof_load(TpProblem *tp, const char *text) {
   }
   fol_set_poll(NULL);
   if (ncl == 0) tp_giveup("no TPTP records parsed");
+  {
+    u8 *skind = (u8 *)calloc((size_t)pc_nsyms + 1u, 1u);
+    u32 *sarity = (u32 *)calloc((size_t)pc_nsyms + 1u, sizeof(u32));
+    g_fof_claim_why = (skind == NULL || sarity == NULL)
+                        ? "OOM" : fof_claim_refusal(text, skind, sarity);
+    free(skind);
+    free(sarity);
+  }
 
   // --fof-stats: front-end-only probe.  Report, per clausified set,
   // how many clauses have >= 2 variable-disjoint literal components
