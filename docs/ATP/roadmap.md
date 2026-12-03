@@ -1,0 +1,63 @@
+# Toward Vampire parity: the ATP track's plan
+
+The goal is a prover that serves as a hammer for TypeTheory's Superfunctions:
+a goal from TypeTheory's environment, translated to TPTP, proved by
+`TFindProof` or `bin/FindProof`, and its proof rebuilt and checked by
+TypeTheory's kernel. The way there is Vampire's: its techniques, one at a
+time, across every TPTP category. CASC (the CADE ATP System Competition)
+measures the same work from the competition's side.
+
+## Where it stands
+
+| TPTP category | thvm today | Vampire |
+| --- | --- | --- |
+| UEQ (unit equality) | unfailing completion, Waldmeister's trajectory step for step; CASC-J13 4th of 10 (269/400) | superposition; first at CASC-J13 (Vampire 5.0.1, 370/400) |
+| CNF, FOF (first order) | clausification, then an equational encoding (Horn clauses via ifeq) and a bounded clausal resolution and superposition pre-pass (`src/fol/sat.c`); 91/400 at CASC-J13, 108/400 since, at 180 s | full superposition with literal selection, AVATAR, subsumption resolution, demodulation; first at CASC-J13 in FOF (381/400) |
+| FNT, SAT (models) | finite-model enumeration (`src/ffmep/`); 32/150 FNT | the SAT-based finite model builder |
+| TF0 (typed, monomorphic) | none | sorts in unification, ordering and clausification |
+| TF1 (typed, polymorphic) | none | polymorphic superposition |
+| TFA, TXF (arithmetic) | none; ground equality with uninterpreted functions only (`TSmtDecide`) | evaluation, theory axioms, ALASCA, AVATAR modulo theories |
+| THF (higher order) | none | combinator and lambda superposition |
+| Induction | none | structural and integer induction |
+
+## Order of work
+
+Ranked by what a hammer for TypeTheory needs first. TypeTheory's library is
+typed and arithmetic (Integers, Rationals, NumberTheory) and full of
+induction, and its export is TFF and TFA (typed first order, with
+arithmetic).
+
+1. **TF0 sorts** in the TPTP reader, the clausifier, unification and the
+   orderings: TypeTheory's export cannot be read without them, and they are
+   cheap.
+2. **Full clausal superposition** as the engine for non-unit problems, not
+   a pre-pass: a given-clause loop with literal selection, demodulation,
+   subsumption and subsumption resolution, with TSTP proof output for every
+   inference (TypeTheory re-proves each inference with its own tactics).
+3. **Arithmetic (TFA)**: evaluation of ground arithmetic and theory axioms
+   first, then ALASCA-style linear arithmetic superposition; the theory
+   phases of [unification_roadmap.md](unification_roadmap.md).
+4. **Induction**: structural induction over term algebras and integer
+   induction, as Vampire generates induction formulas from goals.
+5. **AVATAR**: splitting with a SAT solver, over the clausal engine.
+6. **Finite model building** with a SAT solver, for FNT and for refuting
+   false conjectures before a long proof search.
+7. **TF1 and THF**.
+
+Each method lands with tests, a description in [algorithms.md](algorithms.md)
+(the mathematics) or [engineering.md](engineering.md) (the data structures),
+or a page of its own listed in [README.md](README.md), its `THVM_ATP_*`
+knobs in [env_knobs.md](env_knobs.md), and its benchmark result.
+
+## Measuring
+
+- **Benchmarks** run in sandboxes DevOps provides: the TPTP library,
+  Vampire and E as baselines, stratified samples per category at fixed time
+  limits, every claimed proof checked by `bin/FindProof --check`.
+- **The hammer measure** is TypeTheory's export of about 240 library
+  theorems (Integers, Rationals, NumberTheory) as TFF and TFA problems, in
+  two variants: the theorems its hand proof cites (prover strength alone)
+  and the whole environment before it (with premise selection). A theorem
+  counts when its proof is found and TypeTheory's kernel accepts the rebuilt
+  proof.
+- **CASC**: the categories above, at the competition's time limits.

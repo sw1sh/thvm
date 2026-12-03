@@ -49,6 +49,9 @@ analysis.
 
 ## Documents
 
+* [roadmap.md](roadmap.md): the plan toward Vampire parity across the TPTP
+  categories, ordered by what a hammer for TypeTheory needs, and how it is
+  measured.
 * [casc_strategy.md](casc_strategy.md): how FindProof proves competition
   problems: the problem pipeline, the transforms, the concurrent slice
   schedule, the engine loop, the proof output.
