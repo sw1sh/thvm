@@ -2,7 +2,9 @@
 // contraction, im2col) in the lifted UOp DAG (uop_dag_classify_*) and run them
 // in cblas: Apple Accelerate on macOS, OpenBLAS or BLIS on Linux.
 
-#ifdef __APPLE__
+// A cross build without Apple's SDK (zig cc -target aarch64-macos, for the
+// paclet's FindProof) has no vecLib and runs without BLAS.
+#if defined(__APPLE__) && __has_include(<vecLib/cblas_new.h>)
 #define ACCELERATE_NEW_LAPACK
 // The cblas sub-header, not the Accelerate.h umbrella: Xcode 26 SDKs ship a
 // Sparse header that fails to compile from C.

@@ -435,8 +435,27 @@ build/thvm_runtime_blob_coff.c: build/thvm_inline.c tools/build/embed_blob.py
 
 .PHONY: wl-cross wl-mac wl-linux-x64 wl-linux-arm64 wl-win-x64 wl-linux-cuda
 
-wl-cross: wl-mac wl-linux-x64 wl-linux-arm64 wl-win-x64
+wl-cross: wl-mac wl-linux-x64 wl-linux-arm64 wl-win-x64 wl-findproof-cross
 	@echo "[wl-cross] all five platform libraries are under $(WL_RES)/"
+
+# FindProof beside each platform's library, for TFindProof's Method ->
+# "Clausal", built by zig from any host: static musl on Linux, so one
+# binary runs on every distribution; macOS without BLAS, which FindProof
+# never calls.  No Windows build: Clausal.wl reports it missing there.
+.PHONY: wl-findproof-cross
+WL_FP_FLAGS = -std=c11 -O2 -w -D_GNU_SOURCE $(ATP_DEFINES) -DTHVM_ATP_AC -DATP_MNF
+WL_FP_SRC   = tools/thvm_atp_cli.c tools/proof_check.c $(wildcard tools/atp_cli/*.c) tests/atp/test_atp_wolfram_bench.c $(SRC)
+WL_FP_TARGET_Linux-x86-64  := x86_64-linux-musl -static
+WL_FP_TARGET_Linux-ARM64   := aarch64-linux-musl -static
+WL_FP_TARGET_MacOSX-ARM64  := aarch64-macos
+WL_FP_TARGET_MacOSX-x86-64 := x86_64-macos
+
+wl-findproof-cross: $(WL_RES)/Linux-x86-64/FindProof $(WL_RES)/Linux-ARM64/FindProof \
+                    $(WL_RES)/MacOSX-ARM64/FindProof $(WL_RES)/MacOSX-x86-64/FindProof
+
+$(WL_RES)/%/FindProof: $(WL_FP_SRC)
+	@mkdir -p $(@D)
+	$(ZIG) cc -target $(WL_FP_TARGET_$*) $(WL_FP_FLAGS) -o $@ $< -lm
 
 # macOS: one universal2 (arm64 + x86_64) dylib with Metal, placed in
 # both MacOSX SystemID dirs.  Must run on a Mac (xcrun metal toolchain).

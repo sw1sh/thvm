@@ -82,7 +82,7 @@ RelatedTutorials: ["[Theorem Proving with THVMLink](ATP)", "[Methods and Presets
 - With four or more processors, the prover normalizes critical pairs on as many of them as it may run on, at most 8. The proof does not depend on the number of processors.
 - A completion without a goal keeps its [TimeConstraint]() for every *spec*. When the derivations of the rules it found do not fit in the time left, its [ProofObject]() lists the axioms only, and the message `TFindProof::cplpo` is issued.
 - With a process method, the options of the matching builder, such as `"LiftToProofObject"`, `"ParseFormulas"` and `"Binary"` of [TVampireProofObject](), are passed on to it. With the default `"LiftToProofObject" -> Automatic`, `"WaldmeisterProcess"` gives a [ProofObject](), and `"VampireProcess"`, `"TweeProcess"` and `"EproverProcess"` give the Association of the proof as the prover writes it; `"LiftToProofObject" -> True` gives a [ProofObject]() for Vampire and E.
-- `Method -> "Clausal"` writes the problem as TPTP first-order formulas and runs FindProof, thvm's clausal prover, as a separate program, found through the environment variable `THVM_FINDPROOF`, beside the paclet's library, or on the PATH; `$AtpClausalProver` gives its path, or [None]() when there is none. It reasons by resolution and superposition, so it handles case splits and quantifier structure that the equational methods cannot; it gives the *spec* values `"Status"`, `"UsedAxioms"` and `"TPTP"`, not a [ProofObject]().
+- `Method -> "Clausal"` writes the problem as TPTP first-order formulas and runs FindProof, thvm's clausal prover, as a separate program, found through the environment variable `THVM_FINDPROOF`, beside the paclet's library (the paclet ships it for Linux and macOS), or on the PATH; `$AtpClausalProver` gives its path, or [None]() when there is none. It reasons by resolution and superposition, so it handles case splits and quantifier structure that the equational methods cannot; it gives the *spec* values `"Status"`, `"UsedAxioms"` and `"TPTP"`, not a [ProofObject]().
 - The following options can be given:
 
 | | | |
@@ -429,6 +429,16 @@ TFindProof[f[a] == c, {a == b, b == c}, Method -> "SMT"]
 ```
 
 <!-- => a CounterexampleObject summary box, method CongruenceClosure -->
+
+---
+
+The `"Clausal"` method proves a first-order problem by resolution and gives the axioms its proof used. A case split over a disjunction is out of reach of completion:
+
+```wl
+TFindProof[r[a], {ForAll[x, p[x] || q[x]], ForAll[x, Implies[p[x], r[x]]], ForAll[x, Implies[q[x], r[x]]], s[b]}, "UsedAxioms", Method -> "Clausal", TimeConstraint -> 20]
+```
+
+<!-- => {ForAll[x, p[x] || q[x]], ForAll[x, Implies[p[x], r[x]]], ForAll[x, Implies[q[x], r[x]]]} -->
 
 ---
 
