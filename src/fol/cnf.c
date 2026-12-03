@@ -642,7 +642,122 @@ static Term fol_var_subst_run(Term t) {
   return g_vs_val[0];
 }
 
+// Rectification.  The Skolemizer drops every universal binder, so two
+// binders of one variable id would merge into one variable: a nested
+// or sibling rebinding (`(! [X] : p(X)) | (! [X] : q(X))`, one id under
+// the name-keyed TPTP front end), a binder of an id that also occurs
+// free, or the two copies NNF makes of an equivalence's side.  The
+// merged clauses are weaker than the formula: a refutation of them is
+// still sound, but their saturation no longer shows the formula
+// satisfiable (LCL646+1.005 saturated).  A binder keeps its id unless
+// the id occurs free or an earlier binder took it; then it binds a
+// fresh id above every id of the formula.  Pass 1 stamps the free ids,
+// with g_fol_run_map marking the ids in scope; pass 2 renames.
+static Term fol_rectify(Term f) {
+  fol_vepoch_next();
+  u32 top = 0u, nt = 0u;
+  FOL_RESERVE(g_vr_task, g_vr_task_cap, nt);
+  g_vr_task[nt++] = (FolVrTask){ f, 0u, FOL_VR_EVAL };
+  while (nt > 0u) {
+    fol_poll();
+    FolVrTask k = g_vr_task[--nt];
+    Term x = k.t;
+    if (k.op == FOL_VR_RESTORE) {
+      g_fol_run_map[k.vid] = x;
+      continue;
+    }
+    if (term_tag(x) == TAG_FVR) {
+      u32 id = term_ext(x);
+      top = (id > top) ? id : top;
+      if (id >= g_fol_run_map_cap || g_fol_run_map[id] == 0) {
+        fol_vstamp_fit(id);
+        g_fol_vstamp[id] = g_fol_vepoch;
+      }
+      continue;
+    }
+    if (term_tag(x) != TAG_CTR) {
+      continue;
+    }
+    u32 n = term_ctr_n(x);
+    u32 lab = term_ext(x);
+    u32 first = 0u;
+    FOL_RESERVE(g_vr_task, g_vr_task_cap, nt + n + 1u);
+    if ((lab == FOL_LAB_ALL || lab == FOL_LAB_EX) && n == 2u &&
+        term_tag(term_ctr_at(x, 0u)) == TAG_FVR) {
+      Term var = term_ctr_at(x, 0u);
+      u32 id = term_ext(var);
+      top = (id > top) ? id : top;
+      fol_run_map_fit(id);
+      g_vr_task[nt++] = (FolVrTask){ g_fol_run_map[id], id, FOL_VR_RESTORE };
+      g_fol_run_map[id] = var;
+      first = 1u;
+    }
+    for (u32 i = n; i-- > first;) {
+      g_vr_task[nt++] = (FolVrTask){ term_ctr_at(x, i), 0u, FOL_VR_EVAL };
+    }
+  }
+  u32 next = top + 1u, nv = 0u;
+  g_vr_task[nt++] = (FolVrTask){ f, 0u, FOL_VR_EVAL };
+  while (nt > 0u) {
+    fol_poll();
+    FolVrTask k = g_vr_task[--nt];
+    Term x = k.t;
+    if (k.op == FOL_VR_RESTORE) {
+      g_fol_run_map[k.vid] = x;
+      continue;
+    }
+    if (k.op == FOL_VR_BUILD) {
+      u32 n = term_ctr_n(x);
+      u32 base = nv - n;
+      u8 changed = 0u;
+      for (u32 i = 0; i < n; i++) {
+        if (g_vs_val[base + i] != term_ctr_at(x, i)) {
+          changed = 1u;
+        }
+      }
+      Term r = changed ? term_new_ctr(term_ext(x), g_vs_val + base, n) : x;
+      nv = base;
+      g_vs_val[nv++] = r;
+      continue;
+    }
+    Term r = x;
+    if (term_tag(x) == TAG_FVR) {
+      u32 id = term_ext(x);
+      if (id < g_fol_run_map_cap && g_fol_run_map[id] != 0) {
+        r = g_fol_run_map[id];
+      }
+    } else if (term_tag(x) == TAG_CTR && term_ctr_n(x) > 0u) {
+      u32 lab = term_ext(x);
+      u32 n = term_ctr_n(x);
+      FOL_RESERVE(g_vr_task, g_vr_task_cap, nt + n + 2u);
+      if ((lab == FOL_LAB_ALL || lab == FOL_LAB_EX) && n == 2u &&
+          term_tag(term_ctr_at(x, 0u)) == TAG_FVR) {
+        u32 id = term_ext(term_ctr_at(x, 0u));
+        if (!fol_var_stamped(id)) {
+          fol_vstamp_fit(id);
+          g_fol_vstamp[id] = g_fol_vepoch;
+        } else if (next > (u32)EXT_MASK) {
+          g_fol_sk_out = 1u;
+        } else {
+          fol_run_map_fit(id);
+          g_vr_task[nt++] = (FolVrTask){ g_fol_run_map[id], id, FOL_VR_RESTORE };
+          g_fol_run_map[id] = term_new_fvr(next++);
+        }
+      }
+      g_vr_task[nt++] = (FolVrTask){ x, 0u, FOL_VR_BUILD };
+      for (u32 i = n; i-- > 0u;) {
+        g_vr_task[nt++] = (FolVrTask){ term_ctr_at(x, i), 0u, FOL_VR_EVAL };
+      }
+      continue;
+    }
+    FOL_RESERVE(g_vs_val, g_vs_val_cap, nv);
+    g_vs_val[nv++] = r;
+  }
+  return g_vs_val[0];
+}
+
 fn Term fol_skolemize(Term f) {
+  f = fol_rectify(f);
   u32 nt = 0u, nv = 0u;
   fol_sk_push(&nt, f, 0u, 0u, FOL_SK_EVAL);
   while (nt > 0u) {

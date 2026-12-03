@@ -5,8 +5,10 @@
 // configuration, a multi-goal conjunction.  Direct runs of the problems in
 // tests/atp/data/saturation/, each in a forked child.  The soundness cases
 // are self_overlap.p (a clausal saturation that skips an equation's overlap
-// with itself claims a model of it) and multi_goal_ueq.p (the engine's
-// conjunction of goals saturates on an unsatisfiable problem).
+// with itself claims a model of it), multi_goal_ueq.p (the engine's
+// conjunction of goals saturates on an unsatisfiable problem) and the
+// rebound_*.p theorems (a clausifier that merges two binders of one name
+// saturates).
 //
 // It links the whole FindProof translation unit; FINDPROOF_LIB renames
 // its main.
@@ -103,6 +105,8 @@ static const RunCase k_runs[] = {
   {"nonhorn_csat.p",   NULL,            "CounterSatisfiable", NULL},
   {"nonhorn_unsat.p",  NULL,            "Unsatisfiable",      NULL},
   {"self_overlap.p",   NULL,            "Unsatisfiable",      NULL},
+  {"rebound_or.p",     NULL,            "Theorem",            NULL},
+  {"rebound_nested.p", NULL,            "Theorem",            NULL},
   // The or-encoding alone: sound for refutations, no case split.
   {"nonhorn_sat.p",    "--fof-sat=0",   NULL,                 "Satisfiable"},
   {"nonhorn_csat.p",   "--fof-sat=0",   NULL,                 "CounterSatisfiable"},

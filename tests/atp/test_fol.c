@@ -158,6 +158,81 @@ static Term sk_ref(Term f, u32 n_univ) {
   }
 }
 
+// Rectification oracle (fol_rectify): a binder keeps its id unless the id
+// occurs free or a binder earlier in left-to-right order took it; then it
+// binds the next id above the formula's largest.  rr_scope counts the
+// binders of an id in scope; rr_map holds a renamed id plus one.
+static u32 *rr_scope, *rr_map, rr_next;
+static u8  *rr_taken;
+
+static void rect_scan_ref(Term t, u32 *top) {
+  if (term_tag(t) == TAG_FVR) {
+    u32 id = term_ext(t);
+    if (id > *top) *top = id;
+    if (rr_scope != NULL && rr_scope[id] == 0u) rr_taken[id] = 1u;
+    return;
+  }
+  if (term_tag(t) != TAG_CTR) return;
+  u32 lab = term_ext(t), n = term_ctr_n(t);
+  if ((lab == FOL_LAB_ALL || lab == FOL_LAB_EX) && n == 2u &&
+      term_tag(term_ctr_at(t, 0u)) == TAG_FVR) {
+    u32 id = term_ext(term_ctr_at(t, 0u));
+    if (id > *top) *top = id;
+    if (rr_scope != NULL) rr_scope[id]++;
+    rect_scan_ref(term_ctr_at(t, 1u), top);
+    if (rr_scope != NULL) rr_scope[id]--;
+    return;
+  }
+  for (u32 i = 0; i < n; i++) rect_scan_ref(term_ctr_at(t, i), top);
+}
+
+static Term rect_go_ref(Term t) {
+  if (term_tag(t) == TAG_FVR) {
+    u32 id = term_ext(t);
+    return rr_map[id] ? term_new_fvr(rr_map[id] - 1u) : t;
+  }
+  if (term_tag(t) != TAG_CTR || term_ctr_n(t) == 0u) return t;
+  u32 lab = term_ext(t), n = term_ctr_n(t);
+  u32 id = 0u, saved = 0u;
+  u8 binder = (lab == FOL_LAB_ALL || lab == FOL_LAB_EX) && n == 2u &&
+              term_tag(term_ctr_at(t, 0u)) == TAG_FVR;
+  if (binder) {
+    id = term_ext(term_ctr_at(t, 0u));
+    saved = rr_map[id];
+    if (!rr_taken[id]) rr_taken[id] = 1u;
+    else rr_map[id] = 1u + rr_next++;
+  }
+  Term kids[REWRITE_MAX_ARITY];
+  u8 changed = 0u;
+  for (u32 i = 0; i < n; i++) {
+    kids[i] = rect_go_ref(term_ctr_at(t, i));
+    if (kids[i] != term_ctr_at(t, i)) changed = 1u;
+  }
+  if (binder) rr_map[id] = saved;
+  return changed ? term_new_ctr(lab, kids, n) : t;
+}
+
+static Term rect_ref(Term f) {
+  u32 top = 0u;
+  rr_scope = NULL;
+  rect_scan_ref(f, &top);
+  rr_scope = (u32 *)calloc(top + 1u, sizeof(u32));
+  rr_map   = (u32 *)calloc(top + 1u, sizeof(u32));
+  rr_taken = (u8 *)calloc(top + 1u, 1u);
+  rect_scan_ref(f, &top);
+  rr_next = top + 1u;
+  Term r = rect_go_ref(f);
+  free(rr_scope);
+  free(rr_map);
+  free(rr_taken);
+  rr_scope = NULL;
+  return r;
+}
+
+static Term sk_rect_ref(Term f) {
+  return sk_ref(rect_ref(f), 0u);
+}
+
 static Term or_cnf_ref(Term x, Term y) {
   if (term_tag(x) == TAG_CTR && term_ext(x) == FOL_LAB_AND) {
     Term a = or_cnf_ref(term_ctr_at(x, 0u), y);
@@ -1730,6 +1805,32 @@ int main(void) {
     CHECK(kbo_eq(n, expect));
   }
 
+  TEST_BEGIN("fol/skolem-rectifies-rebound-binders");
+  {
+    // (∀x.P(x)) ∨ (∀x.Q(x)) and ∀x.(P(x) ∨ ∀x.Q(x)): the two binders of
+    // x become two variables, P(x) ∨ Q(x') with x' != x, not P(x) ∨ Q(x).
+    fol_reset_skolem();
+    Term x = v(0);
+    Term sib = fol_mk_or(fol_mk_all(x, pred1(P_P, x)),
+                         fol_mk_all(x, pred1(P_Q, x)));
+    Term nest = fol_mk_all(x, fol_mk_or(pred1(P_P, x),
+                                        fol_mk_all(x, pred1(P_Q, x))));
+    Term fs[2] = { sib, nest };
+    for (u32 i = 0; i < 2u; i++) {
+      Term n = fol_skolemize(fol_nnf(fs[i]));
+      CHECK(term_ext(n) == FOL_LAB_OR);
+      Term a = term_ctr_at(term_ctr_at(n, 0), 0);
+      Term b = term_ctr_at(term_ctr_at(n, 1), 0);
+      CHECK(term_tag(a) == TAG_FVR && term_tag(b) == TAG_FVR);
+      CHECK(term_ext(a) != term_ext(b));
+    }
+    // A formula whose binders are already distinct comes back unchanged.
+    Term y = v(1);
+    Term ok = fol_mk_or(fol_mk_all(x, pred1(P_P, x)),
+                        fol_mk_all(y, pred1(P_Q, y)));
+    CHECK(kbo_eq(fol_skolemize(ok), fol_mk_or(pred1(P_P, x), pred1(P_Q, y))));
+  }
+
   TEST_BEGIN("fol/skolem-fresh-labels-distinct");
   {
     // Two unrelated existentials should get distinct Skolem labels.
@@ -2361,7 +2462,7 @@ int main(void) {
         Term s1 = fol_skolemize(in);
         u32 c1 = g_fol_skolem_next;
         fol_reset_skolem();
-        Term s0 = sk_ref(in, 0u);
+        Term s0 = sk_rect_ref(in);
         sk_ok &= teq(s1, s0) && c1 == g_fol_skolem_next;
       }
       fol_reset_skolem();
@@ -2410,7 +2511,7 @@ int main(void) {
       fol_reset_skolem();
       Term s1 = fol_skolemize(f);
       fol_reset_skolem();
-      wide_ok &= teq(s1, sk_ref(f, 0u)) && g_fol_skolem_next == 2u;
+      wide_ok &= teq(s1, sk_rect_ref(f)) && g_fol_skolem_next == 2u;
     }
     CHECK(wide_ok);
     // Quantifier blocks: existential runs Skolemized at once must give
@@ -2425,7 +2526,7 @@ int main(void) {
         Term s1 = fol_skolemize(in);
         u32 c1 = g_fol_skolem_next;
         fol_reset_skolem();
-        Term s0 = sk_ref(in, 0u);
+        Term s0 = sk_rect_ref(in);
         run_ok &= teq(s1, s0) && c1 == g_fol_skolem_next;
       }
     }

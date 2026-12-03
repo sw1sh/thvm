@@ -175,12 +175,24 @@ static int prov_sym_name(u32 lab, char *nm, size_t cap) {
   return 1;
 }
 
+// An id past the record's names is a binder fol_rectify renamed apart:
+// its X<id> takes underscores until no name of the record spells it.
 static void prov_var_name(const ProvRec *pr, u32 id, char *nm, size_t cap) {
   if (pr != NULL && pr->vnames != NULL && id < (u32)pr->nv &&
-      pr->vnames[id] != NULL && pr->vnames[id][0] != '\0')
+      pr->vnames[id] != NULL && pr->vnames[id][0] != '\0') {
     snprintf(nm, cap, "%s", pr->vnames[id]);
-  else
-    snprintf(nm, cap, "X%u", id);
+    return;
+  }
+  snprintf(nm, cap, "X%u", id);
+  for (int i = 0; pr != NULL && pr->vnames != NULL && i < pr->nv; i++) {
+    size_t len = strlen(nm);
+    if (pr->vnames[i] != NULL && strcmp(pr->vnames[i], nm) == 0 &&
+        len + 1u < cap) {
+      nm[len] = '_';
+      nm[len + 1u] = '\0';
+      i = -1;
+    }
+  }
 }
 
 static void prov_ser_term(Term t, const ProvRec *pr,
