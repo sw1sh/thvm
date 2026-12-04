@@ -18,8 +18,12 @@ static const KboConfig GT_CFG = {
 };
 
 int main(void) {
-  // A threshold of 1M cells keeps the allocations below small.
+  // A threshold of 1M cells keeps the allocations below small.  The
+  // threshold is what this test measures, so the stress switch, which
+  // answers every collection test with yes, stays off even under
+  // `make atp-gc-stress`.
   setenv("THVM_ATP_GC_MB", "1", 1);
+  setenv("THVM_ATP_GC_STRESS", "0", 1);
   thvm_init();
   const u64 T = 1ull << 20;
 

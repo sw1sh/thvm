@@ -883,9 +883,11 @@ int main(void) {
     }
     AtpGuide *g = G(s);
     // Column 19: the term heap's growth since arming over the cap; the
-    // pick's checkpoint is the current HEAP_NEXT.
-    CHECK(HEAP_NEXT > g->heap0);
-    g->mem_cap = (double)(HEAP_NEXT - g->heap0) * (double)sizeof(Term) / (19.5 / 64.0);
+    // pick's checkpoint is the current HEAP_NEXT.  A collection since
+    // arming (every safe point under THVM_ATP_GC_STRESS=1) can leave
+    // HEAP_NEXT at or below the arming mark, and the column reads 0.
+    u8 grew = (HEAP_NEXT > g->heap0) ? 1u : 0u;
+    g->mem_cap = grew ? (double)(HEAP_NEXT - g->heap0) * (double)sizeof(Term) / (19.5 / 64.0) : 0.0;
     if (s->n_cps >= 2u) {
       u32 pos = atp_guide(s);
       u32 n = (s->n_cps < 16u) ? s->n_cps : 16u;
@@ -901,7 +903,7 @@ int main(void) {
         u32 w = (g->n_bounds < 64u) ? g->n_bounds : 64u;
         double grow = w ? (double)(s->cp_seq_next - g->bounds[g->n_bounds - w]) / (double)w : 0.0;
         CHECK(x[18] == log1p(grow));
-        CHECK(x[19] == 19.0 / 64.0);
+        CHECK(x[19] == (grew ? 19.0 / 64.0 : 0.0));
         CHECK(x[20] == 0.75);
         CHECK(x[21] == -1.5);
         CHECK(x[22] == (double)H_RAND.mu[22]);
