@@ -6,8 +6,10 @@
 // (--canon-input=0, the twee-raw lanes) nothing renames them, so the leaf
 // must be matched to its unit up to variable names.  Before that a derived
 // unit was printed as an axiom of the problem file, and a proof checker
-// rejected it (a Skolem constant of the conjecture in an axiom).  Each run
-// is a direct FindProof run in a forked child, on tests/atp/data/fof/.
+// rejected it (a Skolem constant of the conjecture in an axiom).  And a
+// one-core schedule slot whose front end decided prints the proof whatever
+// its own limit left.  Each run is a FindProof run in a forked child, on
+// tests/atp/data/fof/.
 //
 // It links the whole FindProof translation unit; FINDPROOF_LIB renames
 // its main.
@@ -29,9 +31,11 @@ static void check(int ok, const char *name, const char *what) {
 
 static char g_out[65536];
 
-// FindProof --szs --proof --wall=WALL [FLAG...] PATH in a forked child;
-// its stdout lands in g_out.
-static void run_proof(const char *path, int wall, const char *const *flags, int n_flags) {
+// FindProof --szs --proof --wall=WALL [FLAG...] PATH in a forked child,
+// when SLICE is not NULL as that schedule slice, a one-core slot with the
+// schedule's wall at WALL; its stdout lands in g_out.
+static void run_proof(const char *path, int wall, const char *const *flags, int n_flags,
+                      const char *slice) {
   g_out[0] = '\0';
   int fd[2];
   if (pipe(fd) != 0) {
@@ -47,9 +51,15 @@ static void run_proof(const char *path, int wall, const char *const *flags, int 
     if (dn >= 0) {
       dup2(dn, 2);
     }
-    unsetenv("FINDPROOF_SLICE");
     char wallarg[32];
     snprintf(wallarg, sizeof wallarg, "--wall=%d", wall);
+    if (slice != NULL) {
+      setenv("FINDPROOF_SLICE", slice, 1);
+      setenv("FINDPROOF_EMIT_WALL", wallarg + strlen("--wall="), 1);
+    } else {
+      unsetenv("FINDPROOF_SLICE");
+      unsetenv("FINDPROOF_EMIT_WALL");
+    }
     char *argv[16] = {(char *)"FindProof", (char *)"--szs", (char *)"--proof", wallarg};
     int argc = 4;
     for (int i = 0; i < n_flags && argc < 14; i++) {
@@ -133,7 +143,7 @@ static void test_horn_release_leaf(void) {
     {"horn_release_vars.p --canon-input=0", canon_off, 2},
   };
   for (int i = 0; i < 2; i++) {
-    run_proof(path, 20, runs[i].flags, runs[i].n);
+    run_proof(path, 20, runs[i].flags, runs[i].n, NULL);
     char what[66000];
     snprintf(what, sizeof what, "want a Theorem with a proof:\n%s", g_out);
     check(strstr(g_out, "SZS status Theorem") != NULL &&
@@ -148,8 +158,26 @@ static void test_horn_release_leaf(void) {
   }
 }
 
+// A one-core schedule slot whose front end decided the problem rebuilds its
+// proof on the schedule's wall even when its own limit is spent: the
+// one-core schedule gives a lane as little as 1 s, and a Horn release that
+// used it printed Theorem with no proof (LCL786_5 and SCT241_5 of TPTP).
+// The later --wall, the slot's limit, wins.
+static void test_slice_rebuild(void) {
+  char path[1024];
+  data_path("fof/horn_release_vars.p", path, sizeof path);
+  static const char *const flags[] = {"--fof-sat=0", "--wall=0.3"};
+  run_proof(path, 20, flags, 2, "wm");
+  char what[66000];
+  snprintf(what, sizeof what, "want a Theorem with a proof:\n%s", g_out);
+  check(strstr(g_out, "SZS status Theorem") != NULL &&
+            strstr(g_out, "SZS output end Proof") != NULL,
+        "horn_release_vars.p as a slice at --wall=0.3", what);
+}
+
 int main(void) {
   test_horn_release_leaf();
+  test_slice_rebuild();
   printf("test_atp_proof_leaves: %d checks, %d failed\n", g_checks, g_fails);
   return g_fails != 0;
 }

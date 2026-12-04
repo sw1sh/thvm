@@ -1992,7 +1992,16 @@ int main(int argc, char **argv) {
   // measures its wall from its own start (the old 1 s floor plus the
   // engine's grace ran a slice up to half a minute past its wall).  A
   // decided run's status is out already.
-  if ((g_horn_cd || g_cli_fof_applied || g_cli_fe_decided) &&
+  //
+  // A schedule slot shorter than the wall left (FINDPROOF_EMIT_WALL, the
+  // schedule's wall in seconds from the slice's launch) whose front end
+  // decided rebuilds its proof on the schedule's wall, as a slot that
+  // proves emits on it: the one-core sequence gives a lane as little as
+  // 1 s, which left the rebuild nothing (a Theorem with no proof).
+  const char *emw = getenv("FINDPROOF_EMIT_WALL");
+  double emit_wall = (g_cli_fe_decided && emw != NULL) ? atof(emw) : 0.0;
+  int slice_rebuild = emit_wall - (horn_now() - main_t0) >= 0.5;
+  if ((g_horn_cd || g_cli_fof_applied || g_cli_fe_decided) && !slice_rebuild &&
       atof(wall) - (horn_now() - main_t0) < 0.5) {
     if (tmp_pr[0] != '\0' && !keep_pr) unlink(tmp_pr);
     if (g_cli_fe_decided) {
@@ -2041,6 +2050,12 @@ int main(int argc, char **argv) {
     // bounded, so a lane that cannot rebuild it frees its slot as the
     // no-proof run's shortcut does (another lane's rebuild wins).
     if (g_cli_fe_decided && left > 30.0) left = 30.0;
+    if (slice_rebuild) {
+      left = emit_wall - (horn_now() - main_t0);
+      if (left < 0.5) {
+        left = 0.5;
+      }
+    }
     snprintf(wall_left, sizeof wall_left, "%.1f", left);
     wall = wall_left;
   }

@@ -403,7 +403,9 @@ and SAT 7 of 30 each.
   proves ends the run, so its proof emission may go on to the schedule's
   wall (the slice reads it from `FINDPROOF_EMIT_WALL`), not stop at the
   lane's limit: cut at a 1 or 2 s limit, the emission withheld proofs it
-  could not finish and the run printed a bare status.
+  could not finish and the run printed a bare status. A lane whose front end
+  decided the problem (the Horn release reached the goal) rebuilds its proof
+  in the engine on the same wall, for the same reason.
 - **The fit.** Every lane alone (`FindProof --lane=NAME --wall=20`, one core
   per run) ran on a stratified TPTP training sample disjoint from the
   baseline sample. `tools/casc/fit_schedule.py` reads those runs and
