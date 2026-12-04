@@ -629,11 +629,14 @@ static void test_runs(void) {
 }
 
 // A proof of a TF0 or TF1 problem cites the input's records by their names,
-// and the tag axioms as introduced; a conjecture arithmetic decides cites
-// the axioms the decision read, also when only the wide pass (matching
-// modulo arithmetic, completing a binding, Skolemizing an axiom) finds
-// their instances, or a case needs a three-way sign split and a product
-// (mod_idempotent.p) or a product of two instances (power_monotone.p).
+// and the tag axioms as introduced; the proof of a conjecture arithmetic
+// decides is the decision's refutation, which cites the conjecture and the
+// axioms its instances come from, with each instance's bindings, the clauses
+// an axiom Skolemizes into in one record, and the theory lemmas, also when
+// only the wide pass (matching modulo arithmetic, completing a binding,
+// Skolemizing an axiom) finds the instances, or a case needs a three-way
+// sign split and a product (mod_idempotent.p) or a product of two instances
+// (power_monotone.p).
 static void test_proof_leaves(void) {
   static const struct {
     const char *file;
@@ -646,27 +649,26 @@ static void test_proof_leaves(void) {
      {"app_nil.p', app_nil)).", "app_nil.p', app_nil_nil)).",
       "introduced(definition, [new_symbols(definition, [tag])]))."}},
     {"tfa/decided.p",
-     {"inference(arithmetic_decision, [status(thm)], [inference(theory_normalization, "
-      "[status(thm)], [file('",
-      "decided.p', square_mean)]), file('", "decided.p', range_p)])"}},
+     {"decided.p', square_mean)])).", "decided.p', range_p)).",
+      "inference(instantiation, [status(thm), bind(X, sk_X)], ["}},
     {"tfa/shifted.p",
-     {"inference(arithmetic_decision, [status(thm)], [", "shifted.p', g_f_nonnegative)",
-      "shifted.p', g_f_shift)])"}},
+     {"shifted.p', g_f_nonnegative)).", "shifted.p', g_f_shift)).",
+      "introduced(tautology, [arithmetic_lemma])"}},
     {"tfa/monotone.p",
-     {"inference(arithmetic_decision, [status(thm)], [", "monotone.p', f_step)",
-      "monotone.p', f_increasing)])"}},
+     {"monotone.p', f_step)).", "monotone.p', f_increasing)).",
+      "inference(instantiation, [status(thm), bind(X, a), bind(Y, $sum(a, 1))], ["}},
     {"tfa/remainder.p",
-     {"inference(arithmetic_decision, [status(thm)], [", "remainder.p', rem_of_sum)",
-      "remainder.p', rem_unique)])"}},
+     {"remainder.p', rem_of_sum)).", "remainder.p', rem_unique)).",
+      "inference(instantiation, [status(thm), bind("}},
     {"tfa/witness.p",
-     {"inference(arithmetic_decision, [status(thm)], [", "witness.p', nonnegative_image)",
-      "witness.p', q_on_image)"}},
+     {"witness.p', nonnegative_image)).", "witness.p', q_on_image)).",
+      "inference(skolemize, [status(esa), new_symbols(skolem, [sK0])], ["}},
     {"tfa/mod_idempotent.p",
-     {"inference(arithmetic_decision, [status(thm)], [", "mod_idempotent.p', division)",
-      "mod_idempotent.p', md_range)])"}},
+     {"mod_idempotent.p', division)).", "mod_idempotent.p', md_range)).",
+      "introduced(tautology, [arithmetic_lemma])"}},
     {"tfa/power_monotone.p",
-     {"inference(arithmetic_decision, [status(thm)], [", "power_monotone.p', pw_add)",
-      "power_monotone.p', pw2_positive)])"}},
+     {"power_monotone.p', pw_add)).", "power_monotone.p', pw2_positive)).",
+      "introduced(tautology, [arithmetic_lemma])"}},
   };
   for (size_t c = 0; c < sizeof k / sizeof k[0]; c++) {
     char path[1024];
@@ -735,7 +737,9 @@ static void test_decision_memo(void) {
   run_status(decided, 5, 1, NULL, status, sizeof status);
   snprintf(what, sizeof what, "decided.p recorded: status %s, want one without the decision",
            status);
-  check(status[0] != '\0' && strstr(g_run_out, "arithmetic_decision") == NULL, "memo", what);
+  check(status[0] != '\0' && strstr(g_run_out, "arithmetic_decision") == NULL &&
+            strstr(g_run_out, "tff(tv0, ") == NULL,
+        "memo", what);
   printf("  memo                       %d lines\n", memo_lines(memo));
   unsetenv("FINDPROOF_TV_MEMO");
   unlink(memo);

@@ -104,6 +104,7 @@
 #include "atp_cli/tff_tf1.c"
 #include "atp_cli/tff_poly.c"
 #include "atp_cli/tff_valid.c"
+#include "atp_cli/tff_cert.c"
 #include "atp_cli/thf_read.c"
 #include "atp_cli/thf_encode.c"
 // FINDPROOF_LIB: the CLI without its main, for a test that calls the

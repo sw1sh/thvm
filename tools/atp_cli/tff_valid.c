@@ -22,8 +22,9 @@
 // polynomials (tff_poly.c) taken as unknowns, strengthened with the
 // products of pairs of its inequalities, of its equations and atoms, and
 // the squares of its atoms, those whose nonlinear monomials all occur in
-// its rows, and the squares of the sums and differences of two atoms that
-// it multiplies (a Positivstellensatz certificate of low degree), and for
+// its rows (then, when that fails, also some of those some of whose do),
+// and the squares of the sums and differences of two atoms that it
+// multiplies (a Positivstellensatz certificate of low degree), and for
 // integer unknowns with cuts (p > 0 is p >= 1; the gcd of the coefficients
 // divides the constant); when that is not enough, each sign (positive,
 // zero, negative) of the atoms of its nonlinear monomials that no row
@@ -52,9 +53,10 @@
 
 #include <time.h>
 
-#define TV_LEAVES 256    // models checked per conjecture
+#define TV_LEAVES 1024   // models checked per conjecture
 #define TV_DISEQ  3      // disequations split per case
 #define TV_PROD   256    // products of rows per case
+#define TV_PROD1  32     // of them, products some of whose monomials are new
 #define TV_DEG    4      // degree of a monomial
 #define TV_ATOMS  48
 #define TV_COLS   256    // monomials
@@ -107,6 +109,7 @@ typedef struct TvFact {
   I10Vec pats;
   I10Vec part;      // the wide pass: subterms with an uninterpreted head and some variables
   int wide;         // Skolemized: for the wide pass only
+  int sk0, sk1;     // its Skolem symbols, g_tv_sk[sk0 .. sk1)
 } TvFact;
 
 static I10StrMap g_tv_defs;     // predicate name -> index + 1 in g_tv_defv
@@ -118,6 +121,7 @@ static I10Vec    g_tv_usedv;
 static I10StrMap g_tv_akey;     // an atom's key -> id + 1
 static int       g_tv_natoms;
 static int       g_tv_aint[TV_ATOMS];
+static const I10Term *g_tv_aterm[TV_ATOMS];
 static I10StrMap g_tv_mkey;     // a monomial's key -> id + 1
 static int       g_tv_nmono;
 static int       g_tv_mint[TV_COLS];
@@ -134,6 +138,24 @@ static I10Vec    g_tv_hyp;      // l - r of its arithmetic equations (TnPoly *)
 static int       g_tv_skolem;   // tv_cnf replaces existential variables by Skolem terms
 static I10VSet   g_tv_scope;    // the universal variables tv_cnf is under
 static int       g_tv_nsk;
+
+// Where a formula of the pass comes from, for the proof (tff_cert.c): the
+// negated conjecture, or the instance of fact k under bind.
+enum { TV_P_CONJ, TV_P_INST };
+
+typedef struct TvProv {
+  int       kind;
+  int       k;
+  I10Term **bind;
+  I10Vec    defs;   // the tags of the definitions unfolded in it
+} TvProv;
+
+static I10Vec        g_tv_fs;      // the pass's formulas (I10Form *)
+static I10Vec        g_tv_fprov;   // where each comes from (TvProv *)
+static I10Vec        g_tv_lemma;   // the refuted literals each clause tv_smt learns negates (I10Vec *)
+static const TvProv *g_tv_false;   // an instance that is false outright
+static I10Vec        g_tv_unfold;  // the tags of the definitions tv_nnf unfolds
+static I10Vec        g_tv_sk;      // the names of tv_skolem's symbols
 
 // The pass's CPU budget is spent.
 static int tv_spent(void) {
@@ -180,6 +202,7 @@ static int tv_atom(const I10Term *t) {
       return -1;
     }
     g_tv_aint[g_tv_natoms] = tn_sort(t) == TA_INT;
+    g_tv_aterm[g_tv_natoms] = t;
     *slot = ++g_tv_natoms;
   }
   return *slot - 1;
@@ -628,7 +651,7 @@ static int tv_lp(TvRow **rs, int n) {
       break;
     }
     int v = tv_step(&a, &b);
-    if (v <= 0) {
+    if (v <= 0 || tv_spent()) {
       break;
     }
     TvMat t = a;
@@ -993,12 +1016,14 @@ static int tv_elim(I10Lit **ls, int n, I10Lit ***out) {
 typedef struct TvLeaf {
   I10Vec rows;              // TvRow *
   TvPoly *dis[TV_DISEQ];    // disequations p != 0
+  const I10Lit *dsrc[TV_DISEQ];   // and their literals, as given
   int nd;
   I10StrSet pos, neg;       // the other literals, by key
   int contra;
 } TvLeaf;
 
-static void tv_add_lit(TvLeaf *lf, const I10Lit *lit) {
+// The literal lit into the leaf; src is the literal before tv_elim.
+static void tv_add_lit(TvLeaf *lf, const I10Lit *lit, const I10Lit *src) {
   const I10Atom *a = lit->a;
   if (a->eq) {
     if (strcmp(tn_key(a->l), tn_key(a->r)) == 0) {
@@ -1013,7 +1038,10 @@ static void tv_add_lit(TvLeaf *lf, const I10Lit *lit) {
       }
       if (!lit->neg) {
         i10_push(&lf->rows, tv_row(d, TV_EQ));
-      } else if (lf->nd < TV_DISEQ) {
+      } else if (d->n == 0) {
+        lf->contra = 1;
+      } else if ((d->n > 1 || d->m[0] != 0) && lf->nd < TV_DISEQ) {
+        lf->dsrc[lf->nd] = src;
         lf->dis[lf->nd++] = d;
       }
       return;
@@ -1052,10 +1080,11 @@ static int tv_mono_find(const int *at, int deg) {
   return *i10_sm_slot(&g_tv_mkey, k) - 1;
 }
 
-// Every nonlinear monomial of p * q is one of the leaf's (nl), and it has
-// one: only such a product can meet the leaf's rows.
+// How the nonlinear monomials of p * q meet the leaf's (nl): 2 when all of
+// them are the leaf's, 1 when some are (the others may cancel against
+// another product's), else 0.
 static int tv_meets(const TvPoly *p, const TvPoly *q, const char *nl) {
-  int hit = 0;
+  int all = 1, some = 0;
   for (int i = 0; i < p->n; i++) {
     for (int j = 0; j < q->n; j++) {
       int x = p->m[i], y = q->m[j], at[2 * TV_DEG];
@@ -1070,39 +1099,34 @@ static int tv_meets(const TvPoly *p, const TvPoly *q, const char *nl) {
       memcpy(at + g_tv_mdeg[x], g_tv_mat[y], sizeof(int) * (size_t)g_tv_mdeg[y]);
       qsort(at, (size_t)d, sizeof(int), tv_int_cmp);
       int m = tv_mono_find(at, d);
-      if (m < 0 || !nl[m]) {
-        return 0;
+      if (m >= 0 && nl[m]) {
+        some = 1;
+      } else {
+        all = 0;
       }
-      hit = 1;
     }
   }
-  return hit;
+  return some ? 1 + all : 0;
 }
 
-// The products of the leaf's rows that meet its nonlinear monomials (none
-// when it has none): of pairs of inequalities, of equations and atoms, and
-// squares of atoms, at most TV_PROD.
-static void tv_products(TvLeaf *lf) {
-  int n = lf->rows.n, np = 0;
-  char nl[TV_COLS] = {0}, in[TV_ATOMS] = {0};
-  for (int i = 0; i < n; i++) {
-    const TvPoly *p = ((const TvRow *)lf->rows.v[i])->p;
-    tv_atoms_of(p, in);
-    for (int k = 0; k < p->n; k++) {
-      nl[p->m[k]] |= g_tv_mdeg[p->m[k]] >= 2;
-    }
-  }
+// The products of the first n rows of the leaf whose nonlinear monomials
+// meet nl at level lv (tv_meets), np of them so far; at level 1 at most
+// TV_PROD1.  Returns how many.
+static int tv_products_at(TvLeaf *lf, int n, const char *nl, const char *in, int lv, int *np) {
+  int loose = 0, np0 = *np;
   for (int i = 0; i < n; i++) {
     const TvRow *r = (const TvRow *)lf->rows.v[i];
     for (int j = i; j < n && r->rel != TV_EQ; j++) {
       const TvRow *s = (const TvRow *)lf->rows.v[j];
-      if (s->rel == TV_EQ || np >= TV_PROD || !tv_meets(r->p, s->p, nl)) {
+      if (s->rel == TV_EQ || *np >= TV_PROD || (lv == 1 && loose >= TV_PROD1) ||
+          tv_meets(r->p, s->p, nl) != lv) {
         continue;
       }
       TvPoly *p = tv_mul(r->p, s->p);
       if (p != NULL) {
         i10_push(&lf->rows, tv_row(p, (r->rel == TV_GT && s->rel == TV_GT) ? TV_GT : TV_GE));
-        np++;
+        (*np)++;
+        loose += lv == 1;
       }
     }
   }
@@ -1113,21 +1137,44 @@ static void tv_products(TvLeaf *lf) {
       continue;
     }
     TvPoly at = {1, &m1, (long long[]){1}};
-    if (np < TV_PROD && tv_meets(&at, &at, nl)) {
+    if (*np < TV_PROD && tv_meets(&at, &at, nl) == lv) {
       i10_push(&lf->rows, tv_row(tv_mul(&at, &at), TV_GE));
-      np++;
+      (*np)++;
     }
     for (int i = 0; i < n; i++) {
-      TvRow *r = (TvRow *)lf->rows.v[i];
-      if (r->rel == TV_EQ && np < TV_PROD && tv_meets(r->p, &at, nl)) {
+      const TvRow *r = (const TvRow *)lf->rows.v[i];
+      if (r->rel == TV_EQ && *np < TV_PROD && (lv == 2 || loose < TV_PROD1) &&
+          tv_meets(r->p, &at, nl) == lv) {
         TvPoly *p = tv_mul(r->p, &at);
         if (p != NULL) {
           i10_push(&lf->rows, tv_row(p, TV_EQ));
-          np++;
+          (*np)++;
+          loose += lv == 1;
         }
       }
     }
   }
+  return *np - np0;
+}
+
+// The products of the leaf's rows that meet its nonlinear monomials (none
+// when it has none): of pairs of
+// inequalities, of equations and atoms, and squares of atoms, at most
+// TV_PROD, those all of whose nonlinear monomials are the leaf's (level 2)
+// and when lv is 1 then those some of whose are.  Returns how many of the
+// latter.
+static int tv_products(TvLeaf *lf, int lv) {
+  int n = lf->rows.n, np = 0;
+  char nl[TV_COLS] = {0}, in[TV_ATOMS] = {0};
+  for (int i = 0; i < n; i++) {
+    const TvPoly *p = ((const TvRow *)lf->rows.v[i])->p;
+    tv_atoms_of(p, in);
+    for (int k = 0; k < p->n; k++) {
+      nl[p->m[k]] |= g_tv_mdeg[p->m[k]] >= 2;
+    }
+  }
+  tv_products_at(lf, n, nl, in, 2, &np);
+  int loose = (lv == 1) ? tv_products_at(lf, n, nl, in, 1, &np) : 0;
   for (int i = 0; i < n; i++) {
     const TvPoly *p = ((const TvRow *)lf->rows.v[i])->p;
     for (int k = 0; k < p->n; k++) {
@@ -1146,17 +1193,22 @@ static void tv_products(TvLeaf *lf) {
       }
     }
   }
+  return loose;
 }
 
-// The leaf's rows with their products are contradictory.
+// The leaf's rows with their products are contradictory: with the products
+// all of whose nonlinear monomials are its own, else with those some of
+// whose are too.
 static int tv_case(TvLeaf *lf) {
-  int n = lf->rows.n;
-  if (++g_tv_lps > TV_LPS || tv_spent()) {
-    return 0;
+  int n = lf->rows.n, r = 0;
+  for (int lv = 2; lv >= 1 && !r; lv--) {
+    if (++g_tv_lps > TV_LPS || tv_spent()) {
+      return 0;
+    }
+    int loose = tv_products(lf, lv);
+    r = (lv == 2 || loose > 0) && tv_lp((TvRow **)lf->rows.v, lf->rows.n);
+    lf->rows.n = n;
   }
-  tv_products(lf);
-  int r = tv_lp((TvRow **)lf->rows.v, lf->rows.n);
-  lf->rows.n = n;
   return r;
 }
 
@@ -1199,12 +1251,13 @@ static int tv_unsigned(const TvLeaf *lf, int *at) {
 static int tv_leaf(I10Lit **ls, int n) {
   TvLeaf lf;
   memset(&lf, 0, sizeof lf);
+  I10Lit **src = ls;
   if (g_tv_wide) {
     tv_tables();
     n = tv_elim(ls, n, &ls);
   }
   for (int i = 0; i < n && !lf.contra; i++) {
-    tv_add_lit(&lf, ls[i]);
+    tv_add_lit(&lf, ls[i], src[i]);
   }
   if (lf.contra) {
     return 1;
@@ -1273,6 +1326,7 @@ static I10Form *tv_nnf(const I10Form *f, int pos, int depth) {
           b = tf_sub_form(b, d->ps[i], a->l->args[i]);
         }
         tv_use(d->tag);
+        i10_push(&g_tv_unfold, (void *)d->tag);
         return tv_nnf(b, p, depth + 1);
       }
       return i10_flit(i10_lit(!p, (I10Atom *)a));
@@ -1541,6 +1595,20 @@ static const char *tv_smt_key(const I10Lit *l) {
   return i10_fmt("%d%s", l->neg, tv_atom_key(l->a));
 }
 
+// The literals ls (and l, unless NULL) are refuted together: a lemma for
+// the proof, whose clause negates them.
+static void tv_smt_lemma(I10Lit **ls, int n, const I10Lit *l) {
+  I10Vec *v = (I10Vec *)i10_alloc(sizeof(I10Vec));
+  memset(v, 0, sizeof *v);
+  for (int i = 0; i < n; i++) {
+    i10_push(v, ls[i]);
+  }
+  if (l != NULL) {
+    i10_push(v, (void *)l);
+  }
+  i10_push(&g_tv_lemma, v);
+}
+
 // Theory propagation by integer bounds before the search: a disjunct the
 // asserted literals falsify (tv_dead) is negated, and a disjunction left
 // with one disjunct, a literal, asserts it, until nothing changes.  The
@@ -1574,6 +1642,7 @@ static void tv_smt_bounds(TvSmt *t, I10Form *const *fs, int nf) {
     TvBounds b;
     tv_bounds(&b, &lits);
     if (b.contra) {
+      tv_smt_lemma((I10Lit **)lits.v, lits.n, NULL);
       CdclLit *c = (CdclLit *)i10_alloc(sizeof(CdclLit) * (size_t)(lits.n + 1));
       for (int i = 0; i < lits.n; i++) {
         const I10Lit *l = (const I10Lit *)lits.v[i];
@@ -1596,6 +1665,7 @@ static void tv_smt_bounds(TvSmt *t, I10Form *const *fs, int nf) {
         const char *key = tv_smt_key(k->lit);
         if (!i10_ss_has(&dead, key)) {
           i10_ss_add(&dead, key);
+          tv_smt_lemma((I10Lit **)lits.v, lits.n, k->lit);
           CdclLit u = cdcl_lit(tv_smt_var(t, k->lit), !k->lit->neg);
           cdcl_add_clause(t->s, &u, 1);
         }
@@ -1760,15 +1830,15 @@ static int tv_smt_poll(void *arg) {
 // the literals that make the formulas true in it are refuted as one case
 // (tv_leaf), and the negation of a core of them is learned, until the
 // skeleton has no model left.
-static int tv_smt(I10Form *const *fs, int nf) {
+static int tv_smt(void) {
   TvSmt t;
   memset(&t, 0, sizeof t);
   t.s = cdcl_new();
   t.s->poll = tv_smt_poll;
-  for (int i = 0; i < nf; i++) {
-    tv_smt_assert(&t, fs[i]);
+  for (int i = 0; i < g_tv_fs.n; i++) {
+    tv_smt_assert(&t, (const I10Form *)g_tv_fs.v[i]);
   }
-  tv_smt_bounds(&t, fs, nf);
+  tv_smt_bounds(&t, (I10Form *const *)g_tv_fs.v, g_tv_fs.n);
   int res = 0;
   while (!tv_spent() && ++g_tv_leaves <= TV_LEAVES) {
     int r = cdcl_solve(t.s, NULL, 0, 0);
@@ -1779,14 +1849,15 @@ static int tv_smt(I10Form *const *fs, int nf) {
     I10Vec ls = {NULL, 0, 0};
     char *in = (char *)i10_alloc((size_t)t.s->nvars + 1);
     memset(in, 0, (size_t)t.s->nvars + 1);
-    for (int i = 0; i < nf; i++) {
-      tv_smt_just(&t, fs[i], &ls, in);
+    for (int i = 0; i < g_tv_fs.n; i++) {
+      tv_smt_just(&t, (const I10Form *)g_tv_fs.v[i], &ls, in);
     }
     int n = tv_smt_check(&t, (I10Lit **)ls.v, ls.n);
     if (n == 0) {
       break;
     }
     n = tv_core((I10Lit **)ls.v, n);
+    tv_smt_lemma((I10Lit **)ls.v, n, NULL);
     CdclLit *c = (CdclLit *)i10_alloc(sizeof(CdclLit) * (size_t)(n + 1));
     for (int i = 0; i < n; i++) {
       const I10Lit *l = (const I10Lit *)ls.v[i];
@@ -1853,6 +1924,7 @@ static I10Term *tv_skolem(const I10Name *v) {
   }
   y->res = te_var_sort(v);
   te_sym_put(y);
+  i10_push(&g_tv_sk, (void *)y->name);
   return i10_app(i10_symbol(y->name, n, 0), a, n);
 }
 
@@ -1996,12 +2068,13 @@ static void tv_setup(void) {
     }
     I10VSet vs = i10_vs_empty();
     I10Vec cs = {NULL, 0, 0};
-    int wide = 0;
+    int wide = 0, sk0 = g_tv_sk.n;
     if (!tv_cnf(in->f, 1, &vs, &cs)) {
       vs = i10_vs_empty();
       memset(&cs, 0, sizeof cs);
       g_tv_skolem = 1;
       g_tv_scope = i10_vs_empty();
+      sk0 = g_tv_sk.n;
       wide = tv_cnf(in->f, 1, &vs, &cs);
       g_tv_skolem = 0;
       if (!wide) {
@@ -2016,6 +2089,8 @@ static void tv_setup(void) {
       TvFact *t = (TvFact *)i10_alloc(sizeof(TvFact));
       t->tag = in->tag;
       t->wide = wide;
+      t->sk0 = sk0;
+      t->sk1 = g_tv_sk.n;
       t->n = cl->n;
       t->lits = (I10Lit **)cl->v;
       I10Form **ks = (I10Form **)i10_alloc(sizeof(I10Form *) * (size_t)(cl->n + 1));
@@ -2088,6 +2163,7 @@ static int tv_emit(int k, I10Term **bind, I10StrSet *done, I10Vec *out) {
   i10_ss_add(done, key);
   I10Form **ks = (I10Form **)i10_alloc(sizeof(I10Form *) * (size_t)(f->n + 1));
   int n = 0;
+  memset(&g_tv_unfold, 0, sizeof g_tv_unfold);
   for (int c = 0; c < f->n; c++) {
     I10Term *l = f->lits[c]->a->l, *r = f->lits[c]->a->r;
     for (int v = 0; v < f->vs.n; v++) {
@@ -2103,10 +2179,18 @@ static int tv_emit(int k, I10Term **bind, I10StrSet *done, I10Vec *out) {
     }
   }
   tv_use(f->tag);
+  TvProv *pv = (TvProv *)i10_alloc(sizeof(TvProv));
+  pv->kind = TV_P_INST;
+  pv->k = k;
+  pv->bind = (I10Term **)i10_alloc(sizeof(I10Term *) * (size_t)(f->vs.n + 1));
+  memcpy(pv->bind, bind, sizeof(I10Term *) * (size_t)f->vs.n);
+  pv->defs = g_tv_unfold;
   if (n == 0) {
+    g_tv_false = pv;
     return 0;
   }
   i10_push(out, (n == 1) ? ks[0] : i10_flist(I10F_OR, ks, n));
+  i10_push(&g_tv_fprov, pv);
   g_tv_nemit[k]++;
   return 1;
 }
@@ -2317,25 +2401,34 @@ static int tv_pass(I10Form *f) {
   memset(g_tv_nemit, 0, sizeof(int) * (size_t)(g_tv_facts.n + 1));
   tv_tables();
   g_tv_t0 = clock();
-  I10Vec fs = {NULL, 0, 0}, terms = {NULL, 0, 0};
+  memset(&g_tv_fs, 0, sizeof g_tv_fs);
+  memset(&g_tv_fprov, 0, sizeof g_tv_fprov);
+  memset(&g_tv_lemma, 0, sizeof g_tv_lemma);
+  g_tv_false = NULL;
+  I10Vec terms = {NULL, 0, 0};
   I10StrSet seen, done;
   memset(&seen, 0, sizeof seen);
   memset(&done, 0, sizeof done);
-  i10_push(&fs, tv_nnf(f, 0, 0));
-  tv_ground_lits((const I10Form *)fs.v[0]);
+  TvProv *conj = (TvProv *)i10_alloc(sizeof(TvProv));
+  memset(conj, 0, sizeof *conj);
+  memset(&g_tv_unfold, 0, sizeof g_tv_unfold);
+  i10_push(&g_tv_fs, tv_nnf(f, 0, 0));
+  i10_push(&g_tv_fprov, conj);
+  conj->defs = g_tv_unfold;
+  tv_ground_lits((const I10Form *)g_tv_fs.v[0]);
   int r = 1;
   for (int round = 0, from = 0, upto = 0; round < 2 && r; round++) {
-    for (int i = upto; i < fs.n; i++) {
-      tv_form_terms((const I10Form *)fs.v[i], &terms, &seen);
+    for (int i = upto; i < g_tv_fs.n; i++) {
+      tv_form_terms((const I10Form *)g_tv_fs.v[i], &terms, &seen);
     }
-    upto = fs.n;
+    upto = g_tv_fs.n;
     if (g_tv_wide && round == 0) {
-      r = tv_seed(&terms, &done, &fs);
+      r = tv_seed(&terms, &done, &g_tv_fs);
     }
-    r = r && tv_instances(&terms, from, &done, &fs);
+    r = r && tv_instances(&terms, from, &done, &g_tv_fs);
     from = terms.n;
   }
-  return !r || tv_smt((I10Form *const *)fs.v, fs.n);
+  return !r || tv_smt();
 }
 
 // f, a closed formula, holds in arithmetic given the definitions and facts:
@@ -2411,14 +2504,19 @@ static int tv_decide(I10Input *in) {
   return 0;
 }
 
+static char *tc_proof(const I10Input *in, const char *src);   // tff_cert.c
+
 // The conjecture in, normalized when norm: $true when it is valid, and its
-// citation.
+// citation; under --proof the decision's refutation is the proof.
 static void tv_record(I10Input *in, int norm) {
   const char *src = i10_fmt("file('%s', %s)", g_cli_probpath, in->tag);
   if (norm) {
     src = i10_fmt("inference(theory_normalization, [status(thm)], [%s])", src);
   }
   if (tv_decide(in)) {
+    if (g_cli_want_proof && g_cli_prepass_proof == NULL) {
+      g_cli_prepass_proof = tc_proof(in, src);
+    }
     for (int i = 0; i < g_tv_usedv.n; i++) {
       const char *tag = (const char *)g_tv_usedv.v[i], *by = prov_intro_src(tag);
       by = (by != NULL) ? by : i10_fmt("file('%s', %s)", g_cli_probpath, tag);

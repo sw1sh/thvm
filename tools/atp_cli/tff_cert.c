@@ -1,0 +1,853 @@
+// ===================================================================
+// The arithmetic decision's proof (TPTP TFA)
+// ===================================================================
+//
+// When the decision (tff_valid.c) refutes the negated conjecture, under
+// --proof its refutation is written as a TSTP derivation in the problem's
+// words (numerals as written, $sum, $product, ...), in place of the
+// engine's proof (g_cli_prepass_proof):
+//
+//   - the conjecture, its negation, and that in negation normal form with
+//     its existential variables as Skolem constants and its defined
+//     predicates unfolded (skolemize, bind(X, sk) for each constant);
+//   - each axiom an instance comes from, its clause (clausify), the
+//     instance (instantiation, bind(X, t) for each variable), and the
+//     instance with its literals normalized, its false literals dropped and
+//     its defined predicates unfolded (theory_normalization);
+//   - the clauses of each formula (clausify), and each theory lemma, a
+//     clause negating literals that arithmetic refutes together (introduced
+//     as a tautology);
+//   - a chain of binary resolutions down to $false.  The SAT solver solves
+//     those clauses again with its learned clauses logged; each follows
+//     from the clauses before it by unit propagation, which is a chain of
+//     resolutions, and so does the empty clause from all of them.  A
+//     resolvent that repeats a literal is factored in a step of its own.
+//     Only the steps the empty clause needs are written.
+//
+// An equation is one atom with its sides in either order (tv_atom_key), so
+// a clause writes it the way round of its first occurrence.  Past a cap
+// (TC_*) the proof is left to the engine.
+
+#define TC_CNF    64       // clauses of a formula
+#define TC_CONFL  100000   // conflicts of the second solve
+
+typedef struct TcCl {
+  CdclLit    *l;
+  int         n;
+  int         form;      // the formula it is a clause of, or -1
+  int         lemma;     // the lemma it negates, or -1
+  int         start;     // derived: the clause the chain starts from, else -1
+  int        *res;       // derived: the clauses resolved with, in order
+  int        *piv;       // and the variable of each
+  int         nres;
+  const char *name;      // its record, once written
+} TcCl;
+
+static I10Vec    g_tc_out;      // the records (char *)
+static int       g_tc_n;        // records named
+static I10Vec    g_tc_bv;       // the bound variables (I10Name *), innermost last
+static I10Vec    g_tc_bn;       // their names
+static I10StrMap g_tc_skix;     // a free variable's id -> index + 1 in g_tc_skv
+static I10Vec    g_tc_skv;      // the Skolem constants (I10Name *)
+static I10Vec    g_tc_skn;      // their names
+static I10StrSet g_tc_skfs;     // tv_skolem's symbols written
+static I10Vec    g_tc_skf;
+static I10StrMap g_tc_akey;     // an atom's key -> its variable + 1
+static I10Vec    g_tc_atom;     // by variable, the atom (I10Atom *)
+static I10Vec    g_tc_cl;       // the clauses (TcCl *): the formulas', the lemmas', then derived
+static I10StrMap g_tc_rec;      // a formula, fact or input's key -> its record + 1 in g_tc_names
+static I10Vec    g_tc_names;
+static I10Vec   *g_tc_occ;      // by literal, the clauses holding it (int)
+static int       g_tc_nocc;
+
+static const char *tc_rec(const char *role, const char *form, const char *src) {
+  const char *name = i10_fmt("tv%d", g_tc_n++);
+  i10_push(&g_tc_out, (void *)i10_fmt("tff(%s, %s, %s, %s).", name, role, form, src));
+  return name;
+}
+
+// The record for key, once made, else NULL.
+static const char *tc_named(const char *key) {
+  int ix = *i10_sm_slot(&g_tc_rec, key);
+  return (ix > 0) ? (const char *)g_tc_names.v[ix - 1] : NULL;
+}
+
+static const char *tc_name_as(const char *key, const char *name) {
+  i10_push(&g_tc_names, (void *)name);
+  *i10_sm_slot(&g_tc_rec, key) = g_tc_names.n;
+  return name;
+}
+
+// --- the problem's words ------------------------------------------------------
+
+static const char *tc_word(const char *s) {
+  int plain = islower((unsigned char)s[0]);
+  for (const char *q = s; plain && *q != '\0'; q++) {
+    plain = isalnum((unsigned char)*q) || *q == '_';
+  }
+  if (plain) {
+    return s;
+  }
+  const char *t = "'";
+  for (const char *q = s; *q != '\0'; q++) {
+    t = i10_fmt((*q == '\'' || *q == '\\') ? "%s\\%c" : "%s%c", t, *q);
+  }
+  return i10_fmt("%s'", t);
+}
+
+// A numeral as TPTP writes it: 3, 3/4, 0.75 ($quotient of two reals when a
+// $real has no decimal form).
+static const char *tc_num(const TaNum *x) {
+  if (x->s == TA_INT) {
+    return i10_fmt("%lld", x->n);
+  }
+  if (x->s == TA_RAT) {
+    return i10_fmt("%lld/%lld", x->n, x->d);
+  }
+  long long d = x->d, scale = 1;
+  int m = 0;
+  for (int f = 2; f <= 5; f += 3) {
+    int k = 0;
+    while (d % f == 0) {
+      d /= f;
+      k++;
+    }
+    m = (k > m) ? k : m;
+  }
+  for (int i = 0; i < m && scale <= TV_BIG / 10; i++) {
+    scale *= 10;
+  }
+  if (d != 1 || scale % x->d != 0 || llabs(x->n) > TV_BIG / scale) {
+    return i10_fmt("$quotient(%lld.0, %lld.0)", x->n, x->d);
+  }
+  long long v = x->n * (scale / x->d);
+  if (m == 0) {
+    return i10_fmt("%lld.0", v);
+  }
+  return i10_fmt("%s%lld.%0*lld", (v < 0) ? "-" : "", llabs(v) / scale, m, llabs(v) % scale);
+}
+
+static const char *tc_op(const char *base) {
+  const char *w = strchr(base, '_');
+  for (int i = 0; w != NULL && i < TA_NOPS; i++) {
+    if (strcmp(w + 1, k_ta_op[i].word) == 0) {
+      return k_ta_op[i].tptp;
+    }
+  }
+  return tc_word(base + 1);
+}
+
+// A variable's name: bound, its quantifier's; free, a Skolem constant of the
+// negated conjecture.
+static const char *tc_var(const I10Name *v) {
+  for (int i = g_tc_bv.n - 1; i >= 0; i--) {
+    if (((const I10Name *)g_tc_bv.v[i])->id == v->id) {
+      return (const char *)g_tc_bn.v[i];
+    }
+  }
+  int *slot = i10_sm_slot(&g_tc_skix, i10_fmt("%lld", v->id));
+  if (*slot == 0) {
+    i10_push(&g_tc_skv, (void *)v);
+    i10_push(&g_tc_skn, (void *)te_fresh(i10_fmt("sk_%s", v->base)));
+    *slot = g_tc_skv.n;
+  }
+  return (const char *)g_tc_skn.v[*slot - 1];
+}
+
+static const char *tc_term(const I10Term *t) {
+  if (t->var != NULL) {
+    return tc_var(t->var);
+  }
+  const char *b = t->fun->name->base;
+  if (b[0] == '\x01' && ta_num_of(t) != NULL) {
+    return tc_num(ta_num_of(t));
+  }
+  const char *s = (b[0] == '\x02') ? tc_op(b) : tc_word(b);
+  for (int i = 0; i < g_tv_sk.n && t->nargs >= 0; i++) {
+    if (strcmp((const char *)g_tv_sk.v[i], b) == 0 && !i10_ss_has(&g_tc_skfs, b)) {
+      i10_ss_add(&g_tc_skfs, b);
+      i10_push(&g_tc_skf, (void *)b);
+    }
+  }
+  for (int i = 0; i < t->nargs; i++) {
+    s = i10_fmt("%s%s%s", s, (i == 0) ? "(" : ", ", tc_term(t->args[i]));
+  }
+  return (t->nargs > 0) ? i10_fmt("%s)", s) : s;
+}
+
+static const char *tc_lit(const I10Lit *l) {
+  const I10Atom *a = l->a;
+  if (a->eq) {
+    return i10_fmt("%s %s %s", tc_term(a->l), l->neg ? "!=" : "=", tc_term(a->r));
+  }
+  return l->neg ? i10_fmt("~ %s", tc_term(a->l)) : tc_term(a->l);
+}
+
+// The variables vs bound, each by its name unless another bound one has
+// it: "X: sort, ...".
+static const char *tc_bind(I10VSet vs) {
+  const char *q = "";
+  for (int i = 0; i < vs.n; i++) {
+    const I10Name *v = vs.v[i];
+    const char *nm = v->base;
+    for (int j = 0; j < g_tc_bn.n; j++) {
+      if (strcmp((const char *)g_tc_bn.v[j], nm) == 0) {
+        nm = i10_fmt("%s_%lld", v->base, v->id);
+        break;
+      }
+    }
+    i10_push(&g_tc_bv, (void *)v);
+    i10_push(&g_tc_bn, (void *)nm);
+    q = i10_fmt("%s%s%s: %s", q, (i == 0) ? "" : ", ", nm, te_var_sort(v));
+  }
+  return q;
+}
+
+static const char *tc_form(const I10Form *f) {
+  switch (f->kind) {
+    case I10F_LIT:
+      return tc_lit(f->lit);
+    case I10F_NOT:
+      return i10_fmt("~ (%s)", tc_form(f->k[0]));
+    case I10F_AND:
+    case I10F_OR: {
+      if (f->n == 0) {
+        return (f->kind == I10F_AND) ? "$true" : "$false";
+      }
+      if (f->n == 1) {
+        return tc_form(f->k[0]);
+      }
+      const char *s = "(";
+      for (int i = 0; i < f->n; i++) {
+        s = i10_fmt("%s%s%s", s, (i == 0) ? "" : (f->kind == I10F_AND) ? " & " : " | ", tc_form(f->k[i]));
+      }
+      return i10_fmt("%s)", s);
+    }
+    case I10F_EQUIV:
+      return i10_fmt("(%s <=> %s)", tc_form(f->k[0]), tc_form(f->k[1]));
+    case I10F_CONN:
+      return tc_form(i10_connective(f->conn, f->k[0], f->k[1]));
+    default: {
+      int n0 = g_tc_bv.n;
+      const char *q = tc_bind(f->vs);
+      const char *s = i10_fmt("%s [%s] : %s", (f->kind == I10F_ALL) ? "!" : "?", q, tc_form(f->k[0]));
+      g_tc_bv.n = n0;
+      g_tc_bn.n = n0;
+      return s;
+    }
+  }
+}
+
+// --- clauses ------------------------------------------------------------------
+
+static int tc_atom_var(const I10Atom *a) {
+  int *slot = i10_sm_slot(&g_tc_akey, tv_atom_key(a));
+  if (*slot == 0) {
+    i10_push(&g_tc_atom, (void *)a);
+    *slot = g_tc_atom.n;
+  }
+  return *slot - 1;
+}
+
+static const char *tc_code_lit(CdclLit x) {
+  I10Lit l = {(int)(x & 1u), (I10Atom *)g_tc_atom.v[x >> 1]};
+  return tc_lit(&l);
+}
+
+static const char *tc_clause_text(const CdclLit *l, int n) {
+  if (n == 0) {
+    return "$false";
+  }
+  const char *s = tc_code_lit(l[0]);
+  for (int i = 1; i < n; i++) {
+    s = i10_fmt("%s | %s", s, tc_code_lit(l[i]));
+  }
+  return (n > 1) ? i10_fmt("(%s)", s) : s;
+}
+
+// The literals ls as a clause, an atom's literal once; NULL when it holds
+// both signs of one.
+static TcCl *tc_clause(I10Lit *const *ls, int n, int neg) {
+  TcCl *c = (TcCl *)i10_alloc(sizeof(TcCl));
+  memset(c, 0, sizeof *c);
+  c->l = (CdclLit *)i10_alloc(sizeof(CdclLit) * (size_t)(n + 1));
+  c->form = -1;
+  c->lemma = -1;
+  c->start = -1;
+  for (int i = 0; i < n; i++) {
+    CdclLit x = cdcl_lit((u32)tc_atom_var(ls[i]->a), ls[i]->neg != neg);
+    int dup = 0;
+    for (int j = 0; j < c->n; j++) {
+      if ((c->l[j] ^ x) == 1u) {
+        return NULL;
+      }
+      dup |= c->l[j] == x;
+    }
+    if (!dup) {
+      c->l[c->n++] = x;
+    }
+  }
+  return c;
+}
+
+// The clauses of f, a formula in negation normal form, into out (I10Vec *
+// of I10Lit *): 0 past TC_CNF.
+static int tc_cnf(const I10Form *f, I10Vec *out) {
+  if (f->kind == I10F_LIT) {
+    I10Vec *c = (I10Vec *)i10_alloc(sizeof(I10Vec));
+    memset(c, 0, sizeof *c);
+    i10_push(c, f->lit);
+    i10_push(out, c);
+    return 1;
+  }
+  if (f->kind == I10F_AND) {
+    for (int i = 0; i < f->n; i++) {
+      if (!tc_cnf(f->k[i], out) || out->n > TC_CNF) {
+        return 0;
+      }
+    }
+    return 1;
+  }
+  if (f->kind != I10F_OR) {
+    return 0;
+  }
+  I10Vec acc = {NULL, 0, 0};
+  I10Vec *e = (I10Vec *)i10_alloc(sizeof(I10Vec));
+  memset(e, 0, sizeof *e);
+  i10_push(&acc, e);
+  for (int i = 0; i < f->n; i++) {
+    I10Vec k = {NULL, 0, 0}, next = {NULL, 0, 0};
+    if (!tc_cnf(f->k[i], &k) || (long)acc.n * k.n > TC_CNF) {
+      return 0;
+    }
+    for (int x = 0; x < acc.n; x++) {
+      for (int y = 0; y < k.n; y++) {
+        const I10Vec *cx = (const I10Vec *)acc.v[x], *cy = (const I10Vec *)k.v[y];
+        I10Vec *c = (I10Vec *)i10_alloc(sizeof(I10Vec));
+        memset(c, 0, sizeof *c);
+        for (int j = 0; j < cx->n; j++) {
+          i10_push(c, cx->v[j]);
+        }
+        for (int j = 0; j < cy->n; j++) {
+          i10_push(c, cy->v[j]);
+        }
+        i10_push(&next, c);
+      }
+    }
+    acc = next;
+  }
+  for (int x = 0; x < acc.n; x++) {
+    i10_push(out, acc.v[x]);
+  }
+  return out->n <= TC_CNF;
+}
+
+static void tc_add(TcCl *c) {
+  int ix = g_tc_cl.n;
+  i10_push(&g_tc_cl, c);
+  for (int i = 0; i < c->n; i++) {
+    int x = (int)c->l[i];
+    if (x >= g_tc_nocc) {
+      int m = 2 * x + 16;
+      I10Vec *o = (I10Vec *)i10_alloc(sizeof(I10Vec) * (size_t)m);
+      memset(o, 0, sizeof(I10Vec) * (size_t)m);
+      if (g_tc_nocc > 0) {
+        memcpy(o, g_tc_occ, sizeof(I10Vec) * (size_t)g_tc_nocc);
+      }
+      g_tc_occ = o;
+      g_tc_nocc = m;
+    }
+    i10_push(&g_tc_occ[x], (void *)(intptr_t)ix);
+  }
+}
+
+// --- the resolution chain -----------------------------------------------------
+
+typedef struct TcProp {
+  signed char *val;      // by variable: -1 unassigned, else the value of the positive literal
+  int         *reason;   // by variable: the clause that implied it, -1 assumed
+  CdclLit     *trail;
+  int          nt;
+} TcProp;
+
+static int tc_value(const TcProp *p, CdclLit x) {
+  int v = p->val[x >> 1];
+  return (v < 0) ? -1 : (v == (int)!(x & 1u));
+}
+
+static void tc_assign(TcProp *p, CdclLit x, int reason) {
+  p->val[x >> 1] = (signed char)!(x & 1u);
+  p->reason[x >> 1] = reason;
+  p->trail[p->nt++] = x;
+}
+
+// The clause c under p: 1 when one of its literals is true, else 0 with
+// its one unassigned literal in *u (none: CDCL_NONE), -1 with two.
+static int tc_status(const TcProp *p, const TcCl *c, CdclLit *u) {
+  int open = 0;
+  *u = CDCL_NONE;
+  for (int i = 0; i < c->n; i++) {
+    int v = tc_value(p, c->l[i]);
+    if (v == 1) {
+      return 1;
+    }
+    if (v < 0) {
+      *u = c->l[i];
+      open++;
+    }
+  }
+  return (open > 1) ? -1 : 0;
+}
+
+// Unit propagation over the first n clauses: the index of a clause all of
+// whose literals are false, or -1.
+static int tc_propagate(TcProp *p, int n) {
+  for (int i = 0; i < n; i++) {
+    const TcCl *c = (const TcCl *)g_tc_cl.v[i];
+    CdclLit u;
+    if (c->n <= 1 && tc_status(p, c, &u) == 0) {
+      if (u == CDCL_NONE) {
+        return i;
+      }
+      tc_assign(p, u, i);
+    }
+  }
+  for (int q = 0; q < p->nt; q++) {
+    CdclLit f = p->trail[q] ^ 1u;
+    if ((int)f >= g_tc_nocc) {
+      continue;
+    }
+    const I10Vec *o = &g_tc_occ[f];
+    for (int j = 0; j < o->n; j++) {
+      int ci = (int)(intptr_t)o->v[j];
+      if (ci >= n) {
+        continue;
+      }
+      CdclLit u;
+      if (tc_status(p, (const TcCl *)g_tc_cl.v[ci], &u) != 0) {
+        continue;
+      }
+      if (u == CDCL_NONE) {
+        return ci;
+      }
+      tc_assign(p, u, ci);
+    }
+  }
+  return -1;
+}
+
+// The clause the conflict k proves: k resolved with the reasons of the
+// trail's literals, the last first, a derived clause.
+static TcCl *tc_derive(TcProp *p, int k) {
+  int nv = g_tc_atom.n;
+  char *in = (char *)i10_alloc((size_t)(2 * nv + 2));
+  memset(in, 0, (size_t)(2 * nv + 2));
+  const TcCl *kc = (const TcCl *)g_tc_cl.v[k];
+  for (int i = 0; i < kc->n; i++) {
+    in[kc->l[i]] = 1;
+  }
+  TcCl *d = (TcCl *)i10_alloc(sizeof(TcCl));
+  memset(d, 0, sizeof *d);
+  d->form = -1;
+  d->lemma = -1;
+  d->start = k;
+  d->res = (int *)i10_alloc(sizeof(int) * (size_t)(p->nt + 1));
+  d->piv = (int *)i10_alloc(sizeof(int) * (size_t)(p->nt + 1));
+  for (int i = p->nt - 1; i >= 0; i--) {
+    CdclLit x = p->trail[i];
+    int v = (int)(x >> 1);
+    if (p->reason[v] < 0 || !in[x ^ 1u]) {
+      continue;
+    }
+    in[x ^ 1u] = 0;
+    const TcCl *r = (const TcCl *)g_tc_cl.v[p->reason[v]];
+    for (int j = 0; j < r->n; j++) {
+      if (r->l[j] != x) {
+        in[r->l[j]] = 1;
+      }
+    }
+    d->res[d->nres] = p->reason[v];
+    d->piv[d->nres++] = v;
+  }
+  d->l = (CdclLit *)i10_alloc(sizeof(CdclLit) * (size_t)(2 * nv + 1));
+  for (int x = 0; x < 2 * nv; x++) {
+    if (in[x]) {
+      d->l[d->n++] = (CdclLit)x;
+    }
+  }
+  return d;
+}
+
+// The clause t (NULL: the empty clause) derived from the clauses before it
+// by unit propagation; NULL when propagation does not refute its negation.
+static TcCl *tc_rup(const CdclLit *t, int tn) {
+  int nv = g_tc_atom.n;
+  TcProp p;
+  p.val = (signed char *)i10_alloc((size_t)nv + 1);
+  memset(p.val, -1, (size_t)nv + 1);
+  p.reason = (int *)i10_alloc(sizeof(int) * (size_t)(nv + 1));
+  p.trail = (CdclLit *)i10_alloc(sizeof(CdclLit) * (size_t)(nv + 1));
+  p.nt = 0;
+  for (int i = 0; i < tn; i++) {
+    if (tc_value(&p, t[i] ^ 1u) < 0) {
+      tc_assign(&p, t[i] ^ 1u, -1);
+    }
+  }
+  int k = tc_propagate(&p, g_tc_cl.n);
+  return (k < 0) ? NULL : tc_derive(&p, k);
+}
+
+typedef struct TcLog {
+  I10Vec cls;   // the learned clauses (TcCl *)
+} TcLog;
+
+static void tc_learn(void *arg, const CdclLit *l, u32 n) {
+  TcCl *c = (TcCl *)i10_alloc(sizeof(TcCl));
+  memset(c, 0, sizeof *c);
+  c->l = (CdclLit *)i10_alloc(sizeof(CdclLit) * (size_t)(n + 1));
+  memcpy(c->l, l, sizeof(CdclLit) * (size_t)n);
+  c->n = (int)n;
+  i10_push(&((TcLog *)arg)->cls, c);
+}
+
+// --- the records --------------------------------------------------------------
+
+// The record of the input record tag (an axiom or definition), in the
+// problem's words, cited as the decision cites it.
+static const char *tc_input(const char *tag) {
+  const char *key = i10_fmt("in %s", tag);
+  const char *name = tc_named(key);
+  if (name != NULL) {
+    return name;
+  }
+  const I10Input *in = NULL;
+  for (int i = 0; i < g_i10_inputs.n && in == NULL; i++) {
+    const I10Input *x = (const I10Input *)g_i10_inputs.v[i];
+    in = (strcmp(x->tag, tag) == 0) ? x : NULL;
+  }
+  const char *by = prov_intro_src(tag);
+  by = (by != NULL) ? by : i10_fmt("file('%s', %s)", g_cli_probpath, tag);
+  return tc_name_as(key, tc_rec("axiom", (in != NULL) ? tc_form(in->f) : "$true", by));
+}
+
+static const char *tc_defs(const I10Vec *defs) {
+  const char *s = "";
+  I10StrSet seen;
+  memset(&seen, 0, sizeof seen);
+  for (int i = 0; i < defs->n; i++) {
+    const char *tag = (const char *)defs->v[i];
+    if (!i10_ss_has(&seen, tag)) {
+      i10_ss_add(&seen, tag);
+      s = i10_fmt("%s, %s", s, tc_input(tag));
+    }
+  }
+  return s;
+}
+
+// Fact f's clause, universally closed.
+static const char *tc_closed(const TvFact *f) {
+  int n0 = g_tc_bv.n;
+  const char *q = tc_bind(f->vs);
+  I10Form **ks = (I10Form **)i10_alloc(sizeof(I10Form *) * (size_t)(f->n + 1));
+  for (int i = 0; i < f->n; i++) {
+    ks[i] = i10_flit(f->lits[i]);
+  }
+  const char *body = tc_form(i10_flist(I10F_OR, ks, f->n));
+  g_tc_bv.n = n0;
+  g_tc_bn.n = n0;
+  return (f->vs.n > 0) ? i10_fmt("! [%s] : %s", q, body) : body;
+}
+
+// The record of the clauses fact f's axiom Skolemizes into (those of its
+// Skolem symbols), one record for all of them, since it introduces the
+// symbols; *n is how many.
+static const char *tc_skolemized(const TvFact *f, int *n) {
+  I10Vec gs = {NULL, 0, 0};
+  for (int k = 0; k < g_tv_facts.n; k++) {
+    const TvFact *g = (const TvFact *)g_tv_facts.v[k];
+    if (strcmp(g->tag, f->tag) == 0 && g->sk0 == f->sk0) {
+      i10_push(&gs, (void *)g);
+    }
+  }
+  *n = gs.n;
+  const char *key = i10_fmt("skolem %s %d", f->tag, f->sk0);
+  const char *name = tc_named(key);
+  if (name != NULL) {
+    return name;
+  }
+  const char *form = (gs.n == 1) ? tc_closed(f) : "", *sk = "";
+  for (int i = 0; i < gs.n && gs.n > 1; i++) {
+    form = i10_fmt("%s%s(%s)", form, (i == 0) ? "" : " & ", tc_closed((const TvFact *)gs.v[i]));
+  }
+  for (int i = f->sk0; i < f->sk1; i++) {
+    sk = i10_fmt("%s%s%s", sk, (i == f->sk0) ? "" : ", ", (const char *)g_tv_sk.v[i]);
+  }
+  const char *in = tc_input(f->tag);
+  return tc_name_as(key, tc_rec("plain", form, i10_fmt("inference(skolemize, [status(esa), new_symbols(skolem, "
+                                                       "[%s])], [%s])", sk, in)));
+}
+
+// The clause of fact k with its variables bound, and the names it binds
+// them by.
+static const char *tc_fact(int k, const char ***names) {
+  const TvFact *f = (const TvFact *)g_tv_facts.v[k];
+  const char *key = i10_fmt("fact %d", k);
+  const char *name = tc_named(key);
+  if (name == NULL) {
+    int n = 0;
+    const char *from = (f->sk1 > f->sk0) ? tc_skolemized(f, &n) : tc_input(f->tag);
+    name = (n == 1) ? from : tc_rec("plain", tc_closed(f), i10_fmt("inference(clausify, [status(thm)], [%s])", from));
+    name = tc_name_as(key, name);
+  }
+  int n0 = g_tc_bv.n;
+  (void)tc_bind(f->vs);
+  *names = (const char **)i10_alloc(sizeof(char *) * (size_t)(f->vs.n + 1));
+  for (int i = 0; i < f->vs.n; i++) {
+    (*names)[i] = (const char *)g_tc_bn.v[n0 + i];
+  }
+  g_tc_bv.n = n0;
+  g_tc_bn.n = n0;
+  return name;
+}
+
+// The record of formula i of the pass, with the records it follows from.
+static const char *tc_formula(int i, const I10Input *in, const char *src) {
+  const char *key = i10_fmt("form %d", i);
+  const char *name = tc_named(key);
+  if (name != NULL) {
+    return name;
+  }
+  const I10Form *f = (const I10Form *)g_tv_fs.v[i];
+  const TvProv *pv = (const TvProv *)g_tv_fprov.v[i];
+  switch (pv->kind) {
+    case TV_P_CONJ: {
+      const char *c = tc_name_as("conjecture", tc_rec("conjecture", tc_form(in->f), src));
+      const char *nc = tc_rec("negated_conjecture", i10_fmt("~ (%s)", tc_form(in->f)),
+                              i10_fmt("inference(negated_conjecture, [status(cth)], [%s])", c));
+      int sk0 = g_tc_skv.n;
+      const char *body = tc_form(f);
+      const char *sks = "", *binds = "";
+      for (int j = sk0; j < g_tc_skv.n; j++) {
+        const char *sk = (const char *)g_tc_skn.v[j];
+        sks = i10_fmt("%s%s%s", sks, (j == sk0) ? "" : ", ", sk);
+        binds = i10_fmt("%s, bind(%s, %s)", binds, ((const I10Name *)g_tc_skv.v[j])->base, sk);
+      }
+      const char *info = (g_tc_skv.n > sk0) ? i10_fmt("status(esa), new_symbols(skolem, [%s])%s", sks, binds)
+                                           : "status(thm)";
+      name = tc_rec("plain", body, i10_fmt("inference(skolemize, [%s], [%s%s])", info, nc, tc_defs(&pv->defs)));
+      break;
+    }
+    case TV_P_INST: {
+      const TvFact *fa = (const TvFact *)g_tv_facts.v[pv->k];
+      const char **vn;
+      const char *fact = tc_fact(pv->k, &vn);
+      const char *binds = "";
+      I10Form **ks = (I10Form **)i10_alloc(sizeof(I10Form *) * (size_t)(fa->n + 1));
+      for (int c = 0; c < fa->n; c++) {
+        I10Term *l = fa->lits[c]->a->l, *r = fa->lits[c]->a->r;
+        for (int v = 0; v < fa->vs.n; v++) {
+          l = tf_sub_term(l, fa->vs.v[v], pv->bind[v]);
+          r = (r != NULL) ? tf_sub_term(r, fa->vs.v[v], pv->bind[v]) : NULL;
+        }
+        ks[c] = i10_flit(i10_lit(fa->lits[c]->neg, i10_atom(fa->lits[c]->a->eq, l, r)));
+      }
+      for (int v = 0; v < fa->vs.n; v++) {
+        binds = i10_fmt("%s, bind(%s, %s)", binds, vn[v], tc_term(pv->bind[v]));
+      }
+      const char *raw = tc_form(i10_flist(I10F_OR, ks, fa->n)), *body = tc_form(f);
+      name = (fa->vs.n == 0) ? fact
+                             : tc_rec("plain", raw, i10_fmt("inference(instantiation, [status(thm)%s], [%s])",
+                                                            binds, fact));
+      if (strcmp(raw, body) != 0 || pv->defs.n > 0) {
+        name = tc_rec("plain", body, i10_fmt("inference(theory_normalization, [status(thm)], [%s%s])", name,
+                                             tc_defs(&pv->defs)));
+      }
+      break;
+    }
+  }
+  return tc_name_as(key, name);
+}
+
+static const char *tc_write(int ci, const I10Input *in, const char *src);
+
+// The records of a derived clause's chain: each resolution, and a factoring
+// after one whose resolvent repeats a literal.
+static const char *tc_write_chain(TcCl *d, const I10Input *in, const char *src) {
+  const char *cur = tc_write(d->start, in, src);
+  const TcCl *k = (const TcCl *)g_tc_cl.v[d->start];
+  I10Vec lits = {NULL, 0, 0};
+  for (int i = 0; i < k->n; i++) {
+    i10_push(&lits, (void *)(intptr_t)k->l[i]);
+  }
+  for (int s = 0; s < d->nres; s++) {
+    const TcCl *r = (const TcCl *)g_tc_cl.v[d->res[s]];
+    const char *other = tc_write(d->res[s], in, src);
+    I10Vec next = {NULL, 0, 0};
+    for (int i = 0; i < lits.n; i++) {
+      if ((int)((CdclLit)(intptr_t)lits.v[i] >> 1) != d->piv[s]) {
+        i10_push(&next, lits.v[i]);
+      }
+    }
+    for (int i = 0; i < r->n; i++) {
+      if ((int)(r->l[i] >> 1) != d->piv[s]) {
+        i10_push(&next, (void *)(intptr_t)r->l[i]);
+      }
+    }
+    CdclLit *a = (CdclLit *)i10_alloc(sizeof(CdclLit) * (size_t)(next.n + 1));
+    int n = 0, m = 0;
+    for (int i = 0; i < next.n; i++) {
+      a[n++] = (CdclLit)(intptr_t)next.v[i];
+    }
+    cur = tc_rec("plain", tc_clause_text(a, n), i10_fmt("inference(resolution, [status(thm)], [%s, %s])", cur, other));
+    lits.n = 0;
+    for (int i = 0; i < n; i++) {
+      int dup = 0;
+      for (int j = 0; j < m; j++) {
+        dup |= a[j] == a[i];
+      }
+      if (!dup) {
+        a[m++] = a[i];
+        i10_push(&lits, (void *)(intptr_t)a[i]);
+      }
+    }
+    if (m < n) {
+      cur = tc_rec("plain", tc_clause_text(a, m), i10_fmt("inference(factoring, [status(thm)], [%s])", cur));
+    }
+  }
+  return cur;
+}
+
+// The record of clause ci, with the records it follows from.
+static const char *tc_write(int ci, const I10Input *in, const char *src) {
+  TcCl *c = (TcCl *)g_tc_cl.v[ci];
+  if (c->name != NULL) {
+    return c->name;
+  }
+  const char *text = tc_clause_text(c->l, c->n);
+  if (c->start >= 0) {
+    c->name = tc_write_chain(c, in, src);
+  } else if (c->lemma >= 0) {
+    c->name = tc_rec("plain", text, "introduced(tautology, [arithmetic_lemma])");
+  } else {
+    const char *f = tc_formula(c->form, in, src);
+    const char *ftext = tc_form((const I10Form *)g_tv_fs.v[c->form]);
+    c->name = (strcmp(ftext, text) == 0) ? f
+                                         : tc_rec("plain", text, i10_fmt("inference(clausify, [status(thm)], [%s])", f));
+  }
+  return c->name;
+}
+
+// The decided pass's refutation of the conjecture in (cited as src) as the
+// text of a TSTP proof, or NULL past a cap.
+static char *tc_proof(const I10Input *in, const char *src) {
+  memset(&g_tc_out, 0, sizeof g_tc_out);
+  memset(&g_tc_bv, 0, sizeof g_tc_bv);
+  memset(&g_tc_bn, 0, sizeof g_tc_bn);
+  memset(&g_tc_skix, 0, sizeof g_tc_skix);
+  memset(&g_tc_skv, 0, sizeof g_tc_skv);
+  memset(&g_tc_skn, 0, sizeof g_tc_skn);
+  memset(&g_tc_skfs, 0, sizeof g_tc_skfs);
+  memset(&g_tc_skf, 0, sizeof g_tc_skf);
+  memset(&g_tc_akey, 0, sizeof g_tc_akey);
+  memset(&g_tc_atom, 0, sizeof g_tc_atom);
+  memset(&g_tc_cl, 0, sizeof g_tc_cl);
+  memset(&g_tc_rec, 0, sizeof g_tc_rec);
+  memset(&g_tc_names, 0, sizeof g_tc_names);
+  g_tc_occ = NULL;
+  g_tc_nocc = 0;
+  g_tc_n = 0;
+  const char *last = NULL;
+  for (int i = 0; i < g_tv_fs.n; i++) {
+    // The negated conjecture's record first, so that it introduces every
+    // Skolem constant the instances use.
+    if (((const TvProv *)g_tv_fprov.v[i])->kind == TV_P_CONJ) {
+      tc_formula(i, in, src);
+    }
+  }
+  if (g_tv_false != NULL) {
+    // An instance false outright: its normalization is the refutation.
+    I10Form *ff = i10_ffalse();
+    i10_push(&g_tv_fs, ff);
+    i10_push(&g_tv_fprov, (void *)g_tv_false);
+    last = tc_formula(g_tv_fs.n - 1, in, src);
+  } else {
+    for (int i = 0; i < g_tv_fs.n; i++) {
+      I10Vec cs = {NULL, 0, 0};
+      if (!tc_cnf((const I10Form *)g_tv_fs.v[i], &cs)) {
+        return NULL;
+      }
+      for (int j = 0; j < cs.n; j++) {
+        const I10Vec *c = (const I10Vec *)cs.v[j];
+        TcCl *cl = tc_clause((I10Lit *const *)c->v, c->n, 0);
+        if (cl != NULL) {
+          cl->form = i;
+          tc_add(cl);
+        }
+      }
+    }
+    for (int i = 0; i < g_tv_lemma.n; i++) {
+      const I10Vec *v = (const I10Vec *)g_tv_lemma.v[i];
+      TcCl *cl = tc_clause((I10Lit *const *)v->v, v->n, 1);
+      if (cl != NULL) {
+        cl->lemma = i;
+        tc_add(cl);
+      }
+    }
+    Cdcl *s = cdcl_new();
+    for (int v = 0; v < g_tc_atom.n; v++) {
+      cdcl_new_var(s);
+    }
+    for (int i = 0; i < g_tc_cl.n; i++) {
+      const TcCl *c = (const TcCl *)g_tc_cl.v[i];
+      cdcl_add_clause(s, c->l, (u32)c->n);
+    }
+    TcLog log;
+    memset(&log, 0, sizeof log);
+    s->learn = tc_learn;
+    s->learn_arg = &log;
+    int r = cdcl_solve(s, NULL, 0, TC_CONFL);
+    cdcl_free(s);
+    if (r != 0) {
+      return NULL;
+    }
+    for (int i = 0; i < log.cls.n; i++) {
+      const TcCl *t = (const TcCl *)log.cls.v[i];
+      TcCl *d = tc_rup(t->l, t->n);
+      if (d == NULL) {
+        return NULL;
+      }
+      tc_add(d);
+    }
+    TcCl *e = tc_rup(NULL, 0);
+    if (e == NULL || e->n != 0) {
+      return NULL;
+    }
+    tc_add(e);
+    last = tc_write(g_tc_cl.n - 1, in, src);
+  }
+  (void)last;
+  const char *types = "";
+  for (int i = 0; i < g_tc_skv.n; i++) {
+    const char *n = (const char *)g_tc_skn.v[i];
+    types = i10_fmt("%stff(%s_type, type, %s: %s).\n", types, n, n, te_var_sort((const I10Name *)g_tc_skv.v[i]));
+  }
+  for (int i = 0; i < g_tc_skf.n; i++) {
+    const TeSym *y = te_sym_find((const char *)g_tc_skf.v[i]);
+    if (y == NULL) {
+      continue;
+    }
+    const char *a = "";
+    for (int j = 0; j < y->nargs; j++) {
+      a = i10_fmt("%s%s%s", a, (j == 0) ? "" : " * ", y->args[j]);
+    }
+    const char *ty = (y->nargs == 0) ? y->res : (y->nargs == 1) ? i10_fmt("%s > %s", a, y->res)
+                                                                : i10_fmt("(%s) > %s", a, y->res);
+    types = i10_fmt("%stff(%s_type, type, %s: %s).\n", types, y->name, y->name, ty);
+  }
+  const char *body = "";
+  for (int i = 0; i < g_tc_out.n; i++) {
+    body = i10_fmt("%s%s\n", body, (const char *)g_tc_out.v[i]);
+  }
+  return strdup(i10_fmt("%% SZS output start Proof for %s\n%s%s%% SZS output end Proof for %s\n", g_cli_probpath,
+                        types, body, g_cli_probpath));
+}

@@ -166,10 +166,14 @@ AVATAR hands to an SMT solver, a decision procedure):
    the squares of its atoms, those whose nonlinear monomials all occur in
    its rows (up to 256), and the squares of the sums and differences of two
    atoms it multiplies, with integer cuts (`p > 0` is `p >= 1`, and the gcd
-   of the coefficients divides the constant); when that is not enough, each
-   sign (positive, zero, negative) of the atoms of its nonlinear monomials
-   that nothing bounds is a case too, so that `q = 0` gives `q b = 0` and
-   `q > 0` gives `(q - 1)(b - 1) >= 0`. An integer `x` and `$to_rat(x)` are
+   of the coefficients divides the constant). When that fails it is tried
+   again with up to 32 products some of whose nonlinear monomials occur in
+   its rows, the others new, as `(b2 + 1)` times one equation and `(b1 + 1)`
+   times another cancel each other's new monomials when two cross
+   multiplications are compared. When that is not enough either, each sign
+   (positive, zero, negative) of the atoms of its nonlinear monomials that
+   nothing bounds is a case too, so that `q = 0` gives `q b = 0` and `q > 0`
+   gives `(q - 1)(b - 1) >= 0`. An integer `x` and `$to_rat(x)` are
    one unknown, since `$to_rat` is an order embedding. The caps (models,
    products, monomials, rows, two seconds) only leave a conjecture
    undecided.
@@ -241,10 +245,32 @@ AVATAR hands to an SMT solver, a decision procedure):
 
 Proofs cite the axioms and facts as `introduced(theory_axiom, [])`, named
 `int_less_transitive`, `rat_value_3`, and so on; a normalized record as
-`inference(theory_normalization, [status(thm)], [file(...)])`, and a decided
-conjecture as `inference(arithmetic_decision, [status(thm)], [...])` with
-the conjecture and the axioms the decision read as parents. The checker
-(`--check`) abstains on both.
+`inference(theory_normalization, [status(thm)], [file(...)])`.
+
+A decided conjecture's proof is the decision's own refutation
+(`tools/atp_cli/tff_cert.c`), in the problem's words:
+
+- the conjecture, its negation, and that in negation normal form with its
+  existential variables as Skolem constants and its defined predicates
+  unfolded (`skolemize`, with `new_symbols(skolem, [...])` and `bind(X, sk)`
+  for each constant);
+- each axiom an instance comes from, its clause (`clausify`), the instance
+  (`instantiation`, with `bind(X, t)` for each variable), and the instance
+  normalized, its false literals dropped and its defined predicates unfolded
+  (`theory_normalization`);
+- each clause the decision learned, negating literals that arithmetic
+  refutes together, as `introduced(tautology, [arithmetic_lemma])`;
+- binary resolutions down to `$false`, with a resolvent that repeats a
+  literal factored in a step of its own. The SAT solver solves the clauses
+  again with its learned clauses logged, and each learned clause, then the
+  empty clause, follows from the clauses before it by unit propagation, a
+  chain of resolutions. Only the steps the empty clause needs are written.
+
+Past the replay's caps (64 clauses a formula, 100000 conflicts) the proof
+cites the decided conjecture as `inference(arithmetic_decision,
+[status(thm)], [...])` with the conjecture and the axioms the decision read
+as parents. The lemmas carry no certificate, and the checker
+(`--check`) abstains on typed records.
 
 **Soundness.** Every axiom and fact holds in the standard model of its sort
 (the integers, the rationals, the reals), and evaluation only replaces a
