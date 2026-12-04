@@ -975,27 +975,33 @@ int main(void) {
     fol_clause_free(c);
   }
 
-  TEST_BEGIN("fol/avatar-dpll-guard-both-sides");
+  TEST_BEGIN("fol/avatar-sat-guard-both-sides");
   {
     // ~a2 v a0 v a1, ~a2 v a0 v a2, ~a0, ~a1: satisfiable with a2 false.
-    // The second clause (a split whose component is its own guard)
-    // forces nothing; taking a2 as its unit refuted the set.
-    CnfSatClause cl[4];
-    memset(cl, 0, sizeof cl);
-    cnf_gm_set(&cl[0].neg, 2u);
-    cnf_gm_set(&cl[0].pos, 0u);
-    cnf_gm_set(&cl[0].pos, 1u);
-    cnf_gm_set(&cl[1].neg, 2u);
-    cnf_gm_set(&cl[1].pos, 0u);
-    cnf_gm_set(&cl[1].pos, 2u);
-    cnf_gm_set(&cl[2].neg, 0u);
-    cnf_gm_set(&cl[3].neg, 1u);
-    CnfGmask zero;
-    CnfGmask model;
-    cnf_gm_zero(&zero);
-    u32 budget = 1u << 20;
-    CHECK(cnf_dpll(cl, 4u, zero, zero, &budget, &model) == 1u);
-    CHECK(!cnf_gm_test(&model, 2u));
+    // The second clause (a split whose component is its own guard) is a
+    // tautology and forces nothing; taking a2 as its unit refuted the
+    // set in the DPLL the CDCL solver replaced.
+    CnfState *s = cnf_init(16);
+    cnf_set_avatar(s, 1u);
+    u32 g[3];
+    for (u32 i = 0; i < 3u; i++) {
+      g[i] = cnf_guard_alloc(s);
+      CHECK_EQ(g[i], i);
+    }
+    u32 s01 = cnf_aset_intern(s, (u32[]){0u, 1u}, 2u);
+    u32 s02 = cnf_aset_intern(s, (u32[]){0u, 2u}, 2u);
+    u32 s0  = cnf_aset_intern(s, (u32[]){0u}, 1u);
+    u32 s1  = cnf_aset_intern(s, (u32[]){1u}, 1u);
+    u32 s2  = cnf_aset_intern(s, (u32[]){2u}, 1u);
+    CHECK(cnf_sat_add(s, s01, s2));
+    CHECK(cnf_sat_add(s, s02, s2));
+    CHECK(cnf_sat_add(s, 0u, s0));
+    CHECK(cnf_sat_add(s, 0u, s1));
+    CHECK(cnf_avatar_solve(s) == 1u);
+    CHECK(s->model[2] == 0u);
+    CHECK(cnf_aset_union(s, s0, s1) == s01);
+    CHECK(cnf_aset_subset(s, s0, s01) && !cnf_aset_subset(s, s2, s01));
+    cnf_free(s);
   }
 
   TEST_BEGIN("fol/avatar-guard-memo-live-only");
@@ -1010,19 +1016,138 @@ int main(void) {
     cnf_set_avatar(s, 1u);
     FolClause *d = fol_clause_new(1);
     d->lits[0] = (FolLit){ .atom = pred1(P_P, k(L_a)), .sign = 0 };
+    u32 h = cnf_comp_hash(d);
     i32 id = cnf_add_clause(s, d);
     cnf_set_retain_dead(s);
     CHECK(id >= 0 && s->retain_dead);
-    s->guard_comp[0] = (u32)id;
-    s->n_guards = 1u;
+    u32 g = cnf_guard_alloc(s);
+    cnf_guard_name(s, g, (u32)id, h);
     FolClause *copy = fol_clause_new(1);
     copy->lits[0] = (FolLit){ .atom = pred1(P_P, k(L_a)), .sign = 0 };
-    CHECK_EQ(cnf_guard_find(s, copy), 0u);
+    CHECK_EQ(cnf_comp_hash(copy), h);
+    CHECK_EQ(cnf_guard_find(s, copy, h), g);
     s->corpse[id] = s->clauses[id];
     s->clauses[id] = NULL;
     CHECK(cnf_clause_at(s, (u32)id) != NULL);
-    CHECK_EQ(cnf_guard_find(s, copy), ~0u);
+    CHECK_EQ(cnf_guard_find(s, copy, h), ~0u);
     fol_clause_free(copy);
+    cnf_free(s);
+  }
+
+  TEST_BEGIN("fol/avatar-many-components");
+  {
+    // 300 clauses R_i(X) | S_i(Y) split into 600 components before
+    // A(X) | B(Y) does: past the 256 guards the bitset layer had, where
+    // A | B stored whole and resolution refuted it outright.  Now every
+    // component gets a guard, the original is a provenance-only record
+    // that is never given, and the run closes through the guard theory:
+    // A(X) under a with ~A(c), B(Y) under b with ~B(c), split a v b.
+    CnfState *s = cnf_init(100000);
+    cnf_set_avatar(s, 1u);
+    for (u32 i = 0; i < 300u; i++) {
+      FolClause *c = fol_clause_new(2);
+      c->lits[0] = (FolLit){ .atom = pred1(1000u + 2u * i, v(0)), .sign = 0 };
+      c->lits[1] = (FolLit){ .atom = pred1(1001u + 2u * i, v(1)), .sign = 0 };
+      CHECK(cnf_add_clause(s, c) >= 0);
+    }
+    FolClause *ab = fol_clause_new(2);
+    ab->lits[0] = (FolLit){ .atom = pred1(P_P, v(0)), .sign = 0 };
+    ab->lits[1] = (FolLit){ .atom = pred1(P_Q, v(1)), .sign = 0 };
+    CHECK(cnf_add_clause(s, ab) >= 0);
+    FolClause *na = fol_clause_new(1);
+    na->lits[0] = (FolLit){ .atom = pred1(P_P, k(L_c)), .sign = 1 };
+    CHECK(cnf_add_clause(s, na) >= 0);
+    FolClause *nb = fol_clause_new(1);
+    nb->lits[0] = (FolLit){ .atom = pred1(P_Q, k(L_c)), .sign = 1 };
+    CHECK(cnf_add_clause(s, nb) >= 0);
+    CHECK_EQ(s->n_guards, 602u);
+    CHECK_EQ(s->n_split, 301u);
+    CHECK_EQ(cnf_run(s), ATP_PROVED);
+    CHECK_EQ(s->n_refut, 2u);
+    for (u32 i = 0; i < s->n; i++) {
+      const FolClause *c = s->clauses[i];
+      CHECK(c == NULL || c->n_lits > 0u || s->cassume[i] != 0u);
+    }
+    cnf_free(s);
+  }
+
+  TEST_BEGIN("fol/avatar-incremental-solver");
+  {
+    // 24 clauses P_i(X) | Q_i(Y) split first, then E(X) | F(Y),
+    // A(X) | B(Y) and the four ground pairs ~A(c) | ~E(c), ~B(c) | ~E(c),
+    // ~A(c) | ~F(c), ~B(c) | ~F(c) (themselves split into ground
+    // components).  The guard theory closes only by search: no unit
+    // propagates at the start.  The node-budgeted DPLL this replaced
+    // branched on the 24 irrelevant splits first, backtracked
+    // chronologically through all 2^24 of their combinations, ran out
+    // of budget, called the theory satisfiable and saturated
+    // (ATP_QUEUE_EMPTY).  The CDCL solver learns the core and proves it.
+    CnfState *s = cnf_init(100000);
+    cnf_set_avatar(s, 1u);
+    for (u32 i = 0; i < 24u; i++) {
+      FolClause *c = fol_clause_new(2);
+      c->lits[0] = (FolLit){ .atom = pred1(1000u + 2u * i, v(0)), .sign = 0 };
+      c->lits[1] = (FolLit){ .atom = pred1(1001u + 2u * i, v(1)), .sign = 0 };
+      CHECK(cnf_add_clause(s, c) >= 0);
+    }
+    const u32 A = 2000u, B = 2001u, E = 2002u, F = 2003u;
+    const u32 pairs[2][2] = {{E, F}, {A, B}};
+    for (u32 i = 0; i < 2u; i++) {
+      FolClause *c = fol_clause_new(2);
+      c->lits[0] = (FolLit){ .atom = pred1(pairs[i][0], v(0)), .sign = 0 };
+      c->lits[1] = (FolLit){ .atom = pred1(pairs[i][1], v(1)), .sign = 0 };
+      CHECK(cnf_add_clause(s, c) >= 0);
+    }
+    const u32 neg[4][2] = {{A, E}, {B, E}, {A, F}, {B, F}};
+    for (u32 i = 0; i < 4u; i++) {
+      FolClause *c = fol_clause_new(2);
+      c->lits[0] = (FolLit){ .atom = pred1(neg[i][0], k(L_c)), .sign = 1 };
+      c->lits[1] = (FolLit){ .atom = pred1(neg[i][1], k(L_c)), .sign = 1 };
+      CHECK(cnf_add_clause(s, c) >= 0);
+    }
+    CHECK_EQ(cnf_run(s), ATP_PROVED);
+    CHECK_EQ(s->n_sat_unknown, 0u);
+    CHECK(s->n_refut >= 4u);
+    cnf_free(s);
+  }
+
+  TEST_BEGIN("fol/avatar-split-under-assumptions");
+  {
+    // A(c,d) | B(Y) splits into a: A(c,d) and b: B(Y).  Resolving the
+    // component A(c,d) with ~A(X,Y) | D(X) | E(Y) (one component: every
+    // literal shares a variable with ~A) derives D(c) | E(d) under {a},
+    // which splits again: the SAT clause ~a v d v e.  ~D(c), ~E(d) and
+    // ~B(e) refute d, e and b, and the theory closes.
+    CnfState *s = cnf_init(100000);
+    cnf_set_avatar(s, 1u);
+    const u32 A = 2000u, B = 2001u, D = 2002u, E = 2003u, L_e = 15u;
+    FolClause *c1 = fol_clause_new(2);
+    c1->lits[0] = (FolLit){ .atom = pred2(A, k(L_c), k(L_d)), .sign = 0 };
+    c1->lits[1] = (FolLit){ .atom = pred1(B, v(0)), .sign = 0 };
+    CHECK(cnf_add_clause(s, c1) >= 0);
+    FolClause *c2 = fol_clause_new(3);
+    c2->lits[0] = (FolLit){ .atom = pred2(A, v(0), v(1)), .sign = 1 };
+    c2->lits[1] = (FolLit){ .atom = pred1(D, v(0)), .sign = 0 };
+    c2->lits[2] = (FolLit){ .atom = pred1(E, v(1)), .sign = 0 };
+    CHECK(cnf_add_clause(s, c2) >= 0);
+    const u32 units[3][2] = {{D, L_c}, {E, L_d}, {B, L_e}};
+    for (u32 i = 0; i < 3u; i++) {
+      FolClause *u = fol_clause_new(1);
+      u->lits[0] = (FolLit){ .atom = pred1(units[i][0], k(units[i][1])), .sign = 1 };
+      CHECK(cnf_add_clause(s, u) >= 0);
+    }
+    CHECK_EQ(s->n_split, 1u);
+    CHECK_EQ(cnf_run(s), ATP_PROVED);
+    u32 conditional = 0u;
+    for (u32 e = 0; e < s->n_split; e++) {
+      u32 nn, np;
+      cnf_aset_list(s, s->split_neg[e], &nn);
+      cnf_aset_list(s, s->split_pos[e], &np);
+      if (nn == 1u && np == 2u) {
+        conditional++;
+      }
+    }
+    CHECK(conditional >= 1u);
     cnf_free(s);
   }
 

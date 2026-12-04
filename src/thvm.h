@@ -2673,7 +2673,7 @@ typedef enum {
   FOL_INF_REFLEX    = 4,
   FOL_INF_EQ_FACTOR = 5,
   FOL_INF_DEMOD     = 6,
-  // AVATAR-lite component intro: the clause is one variable-disjoint
+  // AVATAR component intro: the clause is one variable-disjoint
   // component of parent_a, guarded by the assumption whose index is
   // cguard[id]-1 (see the sat.c splitting section).
   FOL_INF_SPLIT     = 7,
@@ -2971,61 +2971,23 @@ typedef struct {
   u32           n_used;
 } FolIdx;
 
-// AVATAR guard-set bitset: one bit per propositional guard.  A fixed
-// POD struct (assigned/copied by value) so per-clause assumption sets
-// stay inline in the parallel arrays; all set algebra goes through
-// the gm_* helpers.
-#define CNF_AVATAR_MAX_GUARDS 256u
-#define CNF_GMASK_WORDS (CNF_AVATAR_MAX_GUARDS / 64u)
-typedef struct { u64 w[CNF_GMASK_WORDS]; } CnfGmask;
+// AVATAR assumption sets: sorted guard lists interned in one pool, so a
+// clause stores a single set id (0 = the empty set) and equal sets share
+// it.  act[] caches, per set, whether every guard is TRUE in the model of
+// epoch act_epoch[] - 1.
+typedef struct {
+  u32 *data;                 // the guard lists, back to back
+  u32  n_data, cap_data;
+  u32 *off, *len;            // by set id
+  u32 *act_epoch;
+  u8  *act;
+  u32  n, cap;
+  u32 *slot;                 // open addressing: set id + 1, 0 = empty
+  u32  slot_cap;             // power of two
+  u32 *memo;                 // union memo: (a, b, a u b) triples
+} CnfAsets;
 
-fn void cnf_gm_zero(CnfGmask *m) {
-  for (u32 i = 0; i < CNF_GMASK_WORDS; i++) m->w[i] = 0ull;
-}
-fn void cnf_gm_fill(CnfGmask *m) {
-  for (u32 i = 0; i < CNF_GMASK_WORDS; i++) m->w[i] = ~0ull;
-}
-fn u8 cnf_gm_is_zero(const CnfGmask *m) {
-  u64 acc = 0ull;
-  for (u32 i = 0; i < CNF_GMASK_WORDS; i++) acc |= m->w[i];
-  return (acc == 0ull) ? 1u : 0u;
-}
-fn u8 cnf_gm_eq(const CnfGmask *a, const CnfGmask *b) {
-  for (u32 i = 0; i < CNF_GMASK_WORDS; i++)
-    if (a->w[i] != b->w[i]) return 0u;
-  return 1u;
-}
-fn void cnf_gm_or(CnfGmask *a, const CnfGmask *b) {   // a |= b
-  for (u32 i = 0; i < CNF_GMASK_WORDS; i++) a->w[i] |= b->w[i];
-}
-fn void cnf_gm_set(CnfGmask *m, u32 g) {
-  m->w[g >> 6] |= 1ull << (g & 63u);
-}
-fn u8 cnf_gm_test(const CnfGmask *m, u32 g) {
-  return (u8)((m->w[g >> 6] >> (g & 63u)) & 1ull);
-}
-fn u8 cnf_gm_subset(const CnfGmask *a, const CnfGmask *b) {  // a is a subset of b
-  u64 acc = 0ull;
-  for (u32 i = 0; i < CNF_GMASK_WORDS; i++) acc |= a->w[i] & ~b->w[i];
-  return (acc == 0ull) ? 1u : 0u;
-}
-fn u8 cnf_gm_intersects(const CnfGmask *a, const CnfGmask *b) {
-  u64 acc = 0ull;
-  for (u32 i = 0; i < CNF_GMASK_WORDS; i++) acc |= a->w[i] & b->w[i];
-  return (acc != 0ull) ? 1u : 0u;
-}
-fn u32 cnf_gm_pop(const CnfGmask *m) {
-  u32 n = 0u;
-  for (u32 i = 0; i < CNF_GMASK_WORDS; i++)
-    n += (u32)__builtin_popcountll(m->w[i]);
-  return n;
-}
-fn u32 cnf_gm_first(const CnfGmask *m) {   // lowest set bit; ~0u when empty
-  for (u32 i = 0; i < CNF_GMASK_WORDS; i++)
-    if (m->w[i] != 0ull)
-      return (i << 6) + (u32)__builtin_ctzll(m->w[i]);
-  return ~0u;
-}
+struct CdclS;
 
 typedef struct {
   FolClause **clauses;
@@ -3266,32 +3228,39 @@ typedef struct {
   u8         *cfbl;          // per-clause fallback flag (active)
   u32        *cstamp;        // candidate stamp, epoch-keyed
   u32         idx_epoch;
-  // --- AVATAR-lite component splitting (cnf_set_avatar / THVM_FOL_AVATAR)
+  // --- AVATAR component splitting (cnf_set_avatar / THVM_FOL_AVATAR) --
   // A stored clause whose literals partition into >= 2 variable-
   // disjoint components is replaced by one clause per component, each
-  // guarded by a fresh propositional assumption; inference conclusions
-  // union their parents' assumption sets, an empty clause under
-  // assumptions A records the SAT clause ~(/\A), and the run closes
-  // (PROVED) when the split clauses + refutation clauses are
-  // propositionally unsatisfiable.  See sat.c "AVATAR-lite" for the
-  // semantics, soundness argument, and divergence from full AVATAR.
+  // guarded by a propositional assumption; inference conclusions union
+  // their parents' assumption sets, an empty clause under assumptions A
+  // adds the SAT clause ~(/\A), and the run closes (PROVED) when the
+  // split clauses + refutation clauses are propositionally
+  // unsatisfiable, as the incremental CDCL solver decides.  See sat.c
+  // "AVATAR" for the semantics and the soundness argument.
   u8          avatar_on;
-  CnfGmask   *cassume;       // per-clause assumption-guard bitset (the
+  CnfAsets    asets;         // the interned assumption sets
+  u32        *cassume;       // per-clause assumption set id (the
                              //   parents' union; {g} for a component)
   u32        *cguard;        // component clauses: guard index + 1 (else 0)
-  u32         n_guards;      // guards allocated (<= CNF_AVATAR_MAX_GUARDS)
-  u32         guard_comp[CNF_AVATAR_MAX_GUARDS];  // guard -> component id
-  CnfGmask   *split_pos;     // SAT split clauses ~A -> \/ a_g:
-  CnfGmask   *split_neg;     //   pos = component guards, neg = parent A
+  u32         n_guards, cap_guards;
+  u32        *guard_comp;    // guard -> component clause id (~0u: none)
+  u32        *guard_hash;    //   and its content hash (cnf_comp_hash)
+  u32        *comp_slot;     // component index: content hash -> guard + 1
+  u32         comp_slot_cap; //   (open addressing, power of two)
+  u32        *split_pos;     // SAT split clauses ~A -> \/ a_g (set ids):
+  u32        *split_neg;     //   pos = component guards, neg = parent A
   u32        *split_orig;    //   the split clause's id (proof citation)
   u32         n_split, cap_split;
-  CnfGmask   *refut_mask;    // SAT refutation clauses ~(/\A) -- one per
-  u32        *refut_id;      //   conditional empty clause (its id)
+  u32        *split_slot;    // (pos, neg) -> split event + 1
+  u32         split_slot_cap;
+  u32        *refut_mask;    // SAT refutation clauses ~(/\A), set ids --
+  u32        *refut_id;      //   one per conditional empty clause (its id)
   u32         n_refut, cap_refut;
+  struct CdclS *sat;         // the guard theory, one var per guard
   // SAT-model-guided activation (full AVATAR's focusing discipline):
-  // model = the DPLL model's TRUE-guard bitset (unassigned and fresh
-  // guards TRUE; all-ones = the keep-all fallback).  A clause is
-  // ACTIVE iff its assumption set is all-TRUE under the model.
+  // model[g] = guard g's value in the solver's last model (guards
+  // allocated since enter TRUE; all-TRUE = the keep-all fallback).  A
+  // clause is ACTIVE iff every guard of its assumption set is TRUE.
   // Inactive clauses are parked (skipped as given without being
   // consumed, skipped as inference partners) and re-enter the pick
   // lanes when a model change flips their guards -- a previously
@@ -3299,15 +3268,14 @@ typedef struct {
   // partner pairs skipped while its branch was off are regenerated
   // (the re-given discipline; completeness).  cstale[id] = 1 while id
   // sits in parked[] (the once-per-deactivation dedup bit).
-  CnfGmask    model;
+  u8         *model;         // by guard (cap_guards entries)
+  u32         model_epoch;   // bumped on every model change
   u32        *parked;
   u32         n_parked, cap_parked;
   u8         *cstale;
   u32         n_models;      // model moves (diagnostic)
-  u32         n_cap_unsplit; // splittable clauses stored whole at the
-                             //   guard cap (diagnostic)
-  u32         n_sat_unknown; // guard-theory solves that gave up (budget
-                             //   or memory; diagnostic)
+  u32         n_sat_unknown; // guard-theory solves that gave up (memory
+                             //   or the deadline; diagnostic)
 } CnfState;
 
 fn CnfState *cnf_init        (u32 step_cap);
@@ -3358,7 +3326,7 @@ fn void      cnf_set_awr     (CnfState *s, u32 age, u32 wt);
 fn void      cnf_set_lrs     (CnfState *s, u8 on);
 fn void      cnf_lrs_tick    (CnfState *s, u32 remaining_picks);
 
-// AVATAR-lite component splitting on/off (overrides the THVM_FOL_AVATAR
+// AVATAR component splitting on/off (overrides the THVM_FOL_AVATAR
 // default read at cnf_init).  Call before any clause is added.
 fn void      cnf_set_avatar  (CnfState *s, u8 on);
 

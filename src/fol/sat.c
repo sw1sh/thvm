@@ -99,8 +99,10 @@
 // allocation failure permanently clears idx_on: the full scans are
 // the ground truth and need no index state.
 //
-// AVATAR-lite component splitting (cnf_set_avatar / THVM_FOL_AVATAR;
-// engine default OFF, the FOF clausal pre-pass turns it on):
+// AVATAR component splitting (cnf_set_avatar / THVM_FOL_AVATAR; engine
+// default OFF, the fof-avatar lanes and sup's AVATAR attempts turn it
+// on), after Voronkov, "AVATAR: The Architecture for First-Order
+// Theorem Provers" (CAV 2014):
 //   * SPLIT.  A stored clause C whose literals partition into m >= 2
 //     VARIABLE-DISJOINT components C_1 | ... | C_m (no variable spans
 //     two parts -- the sound splitting criterion; ground literals are
@@ -111,13 +113,12 @@
 //     recorded as the SAT split clause  ~A -> a_g1 v ... v a_gm
 //     (A = C's own assumption set).  C itself stays in the store as a
 //     provenance-only record (cpicked, never given).  Components are
-//     memoized by content: a re-derived component reuses its guard
-//     (Vampire's component index), so the guard supply
-//     (CNF_AVATAR_MAX_GUARDS) is spent
-//     on distinct components only; a clause needing fresh guards past
-//     the cap stores unsplit.
+//     named by content through the component index (a hash over the
+//     literals, blind to their order and variable names): a re-derived
+//     component reuses its guard.  The guard supply is unbounded.
 //   * ASSUMPTION TRACKING.  Every inference conclusion carries the
-//     union of its parents' assumption sets (u64 bitset).  The
+//     union of its parents' assumption sets: sorted guard lists,
+//     interned so a clause stores one set id (0 = empty).  The
 //     simplifiers respect assumptions: clause D (assumptions B) may
 //     subsume / demodulate clause C (assumptions A) only when
 //     B is a subset of A -- then (/\B -> D) entails the redundancy of
@@ -126,42 +127,42 @@
 //     outright (unchanged).  An empty clause under assumptions A
 //     records the SAT refutation clause ~(/\A) -- and, being an empty
 //     clause that subsumes under the B-subset gate, sweeps every
-//     stored clause of that refuted branch out of the store.  After
-//     each new refutation clause a node-budgeted DPLL (unit
-//     propagation + branch on a shortest open clause) decides the
-//     guard theory {split clauses} u {refutation clauses}; UNSAT =>
-//     the case analysis is exhausted => ATP_PROVED.
+//     stored clause of that refuted branch out of the store.  The
+//     guard theory {split clauses} u {refutation clauses} lives in one
+//     incremental CDCL instance (src/cdcl/): each clause is added as it
+//     arises and the instance re-solved, keeping its learnt clauses;
+//     UNSAT => the case analysis is exhausted => ATP_PROVED.  The solve
+//     has no budget; only the wall deadline stops it.
 //   * MODEL-GUIDED ACTIVATION (full AVATAR's focusing discipline).
-//     When the DPLL run is satisfiable it returns a MODEL (TRUE-guard
-//     bitset; unassigned guards default TRUE, so guards allocated
-//     after the run enter TRUE).  A clause is ACTIVE iff every guard
-//     of its assumption set is TRUE under the current model -- the
-//     saturation works one branch combination at a time.  Inactive
-//     clauses are skipped as given (parked, NOT consumed) and as
-//     inference partners; they re-enter both pick lanes when a model
-//     change flips their guards.  Conclusions inherit their parents'
-//     assumptions, so clauses are always active at birth; parking
-//     only begins once a branch refutation moves the model.  The
-//     model is refreshed whenever the theory strengthens against it:
-//     after every refutation clause (the refuted branch is a subset
-//     of the current model, so the model always moves or the theory
-//     closes) and after a recorded split event the model happens to
-//     falsify (memoized-component splits; fresh-guard splits are
-//     satisfied by the TRUE default).  A DPLL node-budget trip or
-//     OOM falls back to the all-TRUE keep-all model: every clause
-//     stays active, which is the pre-activation behavior.
+//     When the theory is satisfiable the solver's MODEL is adopted
+//     (fresh guards prefer TRUE, so guards allocated after a solve
+//     enter TRUE and a split is satisfied as recorded).  A clause is
+//     ACTIVE iff every guard of its assumption set is TRUE under the
+//     current model -- the saturation works one branch combination at
+//     a time.  Inactive clauses are skipped as given (parked, NOT
+//     consumed) and as inference partners; they re-enter both pick
+//     lanes when a model change flips their guards.  Conclusions
+//     inherit their parents' assumptions, so clauses are always active
+//     at birth; parking only begins once a branch refutation moves the
+//     model.  The model is refreshed whenever the theory strengthens
+//     against it: after every refutation clause (the refuted branch is
+//     a subset of the current model, so the model always moves or the
+//     theory closes) and after a recorded split event the model
+//     happens to falsify (memoized-component splits).  A solve stopped
+//     by the deadline, or out of memory, falls back to the all-TRUE
+//     keep-all model: every clause stays active.
 //   * TERMINATION / COMPLETENESS.  Soundness never depends on the
 //     model (activation only steers the search; every inference
-//     stays assumption-tracked).  The SAT theory only strengthens:
-//     refutation masks form a growing antichain and each new one
-//     excludes the current model permanently, so a model, once
-//     abandoned for a refutation, never returns -- over finitely many
-//     guards
-//     the branch case analysis is finite and either some branch
-//     combination saturates (a genuine finite model of the input:
-//     ATP_QUEUE_EMPTY, reported as saturation exactly as before) or
-//     the theory closes (ATP_PROVED).  Within one model the loop is
-//     the ordinary fair given-clause saturation.
+//     stays assumption-tracked).  The SAT theory only strengthens and
+//     each new refutation clause excludes the current model
+//     permanently, so a model, once abandoned for a refutation, never
+//     returns.  Every split clause holds in the model, so each stored
+//     original under a TRUE assumption set has a TRUE component: the
+//     active clauses cover the input.  Either some branch combination
+//     saturates (a genuine model of the input: ATP_QUEUE_EMPTY) or the
+//     theory closes (ATP_PROVED).  Within one model the loop is the
+//     ordinary fair given-clause saturation.  cnf_saturation_complete
+//     still refuses every AVATAR run.
 //   * SOUNDNESS.  Each stored clause with assumption set A stands for
 //     /\A -> C, where a_g stands for the (closed) formula ALL(C_g).
 //     Splitting is sound because variable-disjointness makes
@@ -171,7 +172,11 @@
 //     variable crosses components.  Every recorded SAT clause is thus
 //     a consequence of the input set: their propositional
 //     unsatisfiability over the a_g witnesses the input's
-//     unsatisfiability.
+//     unsatisfiability.  Under --proof the refutation prints as TSTP
+//     (tools/atp_cli/fof_split.c): avatar_definition, avatar_component_
+//     clause, avatar_split_clause, avatar_contradiction_clause, and an
+//     avatar_sat_refutation citing an unsatisfiable core of the split
+//     and refutation clauses, which CheckProof decides propositionally.
 //
 // Memory: the state OWNS every FolClause* it stores.  Free via
 // cnf_free.
@@ -187,6 +192,10 @@ static void cnf_idx_sub_insert(CnfState *s, u32 id);
 static void cnf_retire(CnfState *s, u32 i);
 static void cnf_empty_derived(CnfState *s, FolClause *c, FolInference rule,
                               u32 parent_a, u32 parent_b);
+static u32 cnf_aset_union(CnfState *s, u32 x, u32 y);
+static u8  cnf_aset_subset(const CnfState *s, u32 x, u32 y);
+static const u32 *cnf_aset_list(const CnfState *s, u32 id, u32 *n);
+static void cnf_asets_free(CnfAsets *a);
 // Heap-key penalty for clauses with no conjecture ancestry: goal
 // descendants form a small cone and always pop first.
 // THVM_FOL_GOAL_TIER=0 drops the penalty (flat weight order).
@@ -208,9 +217,8 @@ fn CnfState *cnf_init(u32 step_cap) {
   s->csine       = (u16 *)calloc(s->cap, sizeof(u16));
   s->cfrozen     = (FolLit **)calloc(s->cap, sizeof(FolLit *));
   s->cnvars      = (u32 *)calloc(s->cap, sizeof(u32));
-  s->cassume     = (CnfGmask *)calloc(s->cap, sizeof(CnfGmask));
+  s->cassume     = (u32 *)calloc(s->cap, sizeof(u32));
   s->cguard      = (u32 *)calloc(s->cap, sizeof(u32));
-  cnf_gm_fill(&s->model);   // all guards TRUE: everything active
   s->cap_parked  = CNF_DEFAULT_CAP;
   s->parked      = (u32 *)calloc(s->cap_parked, sizeof(u32));
   s->cstale      = (u8 *)calloc(s->cap, 1);
@@ -265,7 +273,7 @@ fn CnfState *cnf_init(u32 step_cap) {
     const char *e = getenv("THVM_FOL_INDEX");
     if (e != NULL && e[0] == '0') s->idx_on = 0u;
   }
-  // AVATAR-lite: engine default OFF; THVM_FOL_AVATAR=1 turns it on for
+  // AVATAR: engine default OFF; THVM_FOL_AVATAR=1 turns it on for
   // every CnfState (the both-modes test lever; =2 scopes guard spend
   // to input + conjecture-descended clauses), and the FOF clausal
   // pre-pass enables it explicitly via cnf_set_avatar unless =0.
@@ -359,8 +367,15 @@ fn void cnf_free(CnfState *s) {
   free(s->split_pos);
   free(s->split_neg);
   free(s->split_orig);
+  free(s->split_slot);
   free(s->refut_mask);
   free(s->refut_id);
+  free(s->guard_comp);
+  free(s->guard_hash);
+  free(s->comp_slot);
+  free(s->model);
+  cnf_asets_free(&s->asets);
+  cdcl_free(s->sat);
   free(s->parked);
   free(s->cstale);
   free(s->active);
@@ -728,6 +743,15 @@ static i32 cnf_add_clause_traced(CnfState *s, FolClause *c,
                                  FolInference rule,
                                  u32 parent_a, u32 parent_b) {
   if (s == NULL || c == NULL) return -1;
+  // Assumption set: the parents' union.  Component clauses get their
+  // {guard} singleton patched in by the splitter.
+  u32 asum = cnf_aset_union(s,
+      (parent_a != FOL_NO_PARENT) ? s->cassume[parent_a] : 0u,
+      (parent_b != FOL_NO_PARENT) ? s->cassume[parent_b] : 0u);
+  if (asum == ~0u) {
+    g_fol_lost++;
+    return -1;
+  }
   if (s->n >= s->cap) {
     // Grow the parallel per-clause arrays together, bumping cap only
     // when every realloc lands (each success is committed so a
@@ -757,8 +781,8 @@ static i32 cnf_add_clause_traced(CnfState *s, FolClause *c,
     if (nf != NULL) s->cfrozen = (FolLit **)nf;
     void *nn = realloc(s->cnvars, (size_t)nc * sizeof(u32));
     if (nn != NULL) s->cnvars = (u32 *)nn;
-    void *nu = realloc(s->cassume, (size_t)nc * sizeof(CnfGmask));
-    if (nu != NULL) s->cassume = (CnfGmask *)nu;
+    void *nu = realloc(s->cassume, (size_t)nc * sizeof(u32));
+    if (nu != NULL) s->cassume = (u32 *)nu;
     void *nb = realloc(s->cguard, (size_t)nc * sizeof(u32));
     if (nb != NULL) s->cguard = (u32 *)nb;
     void *nl = realloc(s->cstale, (size_t)nc);
@@ -814,12 +838,6 @@ static i32 cnf_add_clause_traced(CnfState *s, FolClause *c,
   u8 goal = 0u;
   if (parent_a != FOL_NO_PARENT && s->cgoal[parent_a]) goal = 1u;
   if (parent_b != FOL_NO_PARENT && s->cgoal[parent_b]) goal = 1u;
-  // Assumption set: the parents' union (AVATAR-lite).  Component
-  // clauses get their {guard} singleton patched in by the splitter.
-  CnfGmask asum;
-  cnf_gm_zero(&asum);
-  if (parent_a != FOL_NO_PARENT) cnf_gm_or(&asum, &s->cassume[parent_a]);
-  if (parent_b != FOL_NO_PARENT) cnf_gm_or(&asum, &s->cassume[parent_b]);
   s->cassume[id] = asum;
   s->cguard[id]  = 0u;
   u32 w = cnf_clause_weight(c);
@@ -908,11 +926,9 @@ static void cnf_idx_sub_insert(CnfState *s, u32 id) {
   }
 }
 
-// === AVATAR-lite component splitting =================================
-// See the header comment ("AVATAR-lite component splitting") for the
-// semantics + soundness argument.
-
-// CNF_AVATAR_MAX_GUARDS (thvm.h): the guard supply -- CnfGmask width.
+// === AVATAR component splitting ======================================
+// See the header comment ("AVATAR component splitting") for the
+// semantics and the soundness argument.
 
 // on: 0 = off, 1 = split every stored clause, 2 = scoped (input +
 // conjecture-descended only; the guard-economy mode).
@@ -973,133 +989,402 @@ fn u32 fol_components(const FolClause *c, u8 *comp_of) {
   return m;
 }
 
-// Grow the split-event arrays together (shared n/cap).
-static u8 cnf_split_reserve(CnfState *s) {
-  if (s->n_split < s->cap_split) return 1u;
-  u32 nc = (s->cap_split == 0u) ? 8u : s->cap_split * 2u;
-  void *p = realloc(s->split_pos,  (size_t)nc * sizeof(CnfGmask));
-  void *q = realloc(s->split_neg,  (size_t)nc * sizeof(CnfGmask));
-  void *r = realloc(s->split_orig, (size_t)nc * sizeof(u32));
-  if (p != NULL) s->split_pos  = (CnfGmask *)p;
-  if (q != NULL) s->split_neg  = (CnfGmask *)q;
-  if (r != NULL) s->split_orig = (u32 *)r;
-  if (p == NULL || q == NULL || r == NULL) return 0u;
-  s->cap_split = nc;
+// --- assumption sets ----------------------------------------------------
+// Sorted guard lists interned in s->asets: one id per distinct set, id 0
+// the empty set (every clause's set while avatar is off: cassume starts
+// zeroed and nothing interns).  ~0u reports an allocation failure.
+
+static u64 cnf_mix64(u64 h) {
+  h ^= h >> 33;
+  h *= 0xff51afd7ed558ccdull;
+  h ^= h >> 33;
+  h *= 0xc4ceb9fe1a85ec53ull;
+  h ^= h >> 33;
+  return h;
+}
+
+static u64 cnf_aset_hash(const u32 *g, u32 n) {
+  u64 h = 0x9E3779B97F4A7C15ull ^ (u64)n;
+  for (u32 i = 0; i < n; i++) {
+    h = cnf_mix64(h ^ (u64)g[i]);
+  }
+  return h;
+}
+
+static const u32 *cnf_aset_list(const CnfState *s, u32 id, u32 *n) {
+  if (id == 0u) {
+    *n = 0u;
+    return NULL;
+  }
+  *n = s->asets.len[id];
+  return s->asets.data + s->asets.off[id];
+}
+
+static u8 cnf_aset_rehash(CnfAsets *a, u32 ncap) {
+  u32 *ns = (u32 *)calloc(ncap, sizeof(u32));
+  if (ns == NULL) {
+    return 0u;
+  }
+  for (u32 id = 1u; id < a->n; id++) {
+    u32 k = (u32)cnf_aset_hash(a->data + a->off[id], a->len[id]) & (ncap - 1u);
+    while (ns[k] != 0u) {
+      k = (k + 1u) & (ncap - 1u);
+    }
+    ns[k] = id + 1u;
+  }
+  free(a->slot);
+  a->slot = ns;
+  a->slot_cap = ncap;
   return 1u;
 }
 
-static u8 cnf_refut_reserve(CnfState *s) {
-  if (s->n_refut < s->cap_refut) return 1u;
-  u32 nc = (s->cap_refut == 0u) ? 8u : s->cap_refut * 2u;
-  void *p = realloc(s->refut_mask, (size_t)nc * sizeof(CnfGmask));
-  void *q = realloc(s->refut_id,   (size_t)nc * sizeof(u32));
-  if (p != NULL) s->refut_mask = (CnfGmask *)p;
-  if (q != NULL) s->refut_id   = (u32 *)q;
-  if (p == NULL || q == NULL) return 0u;
-  s->cap_refut = nc;
+// The id of the set g[0..n) (sorted, no repeats), interned on first use.
+static u32 cnf_aset_intern(CnfState *s, const u32 *g, u32 n) {
+  if (n == 0u) {
+    return 0u;
+  }
+  CnfAsets *a = &s->asets;
+  if (a->n + 1u >= a->cap) {
+    u32 nc = (a->cap == 0u) ? 64u : 2u * a->cap;
+    void *p0 = realloc(a->off, (size_t)nc * sizeof(u32));
+    if (p0 != NULL) a->off = (u32 *)p0;
+    void *p1 = realloc(a->len, (size_t)nc * sizeof(u32));
+    if (p1 != NULL) a->len = (u32 *)p1;
+    void *p2 = realloc(a->act_epoch, (size_t)nc * sizeof(u32));
+    if (p2 != NULL) a->act_epoch = (u32 *)p2;
+    void *p3 = realloc(a->act, (size_t)nc);
+    if (p3 != NULL) a->act = (u8 *)p3;
+    if (p0 == NULL || p1 == NULL || p2 == NULL || p3 == NULL) {
+      return ~0u;
+    }
+    a->cap = nc;
+    if (a->n == 0u) {          // id 0: the empty set
+      a->off[0] = a->len[0] = a->act_epoch[0] = 0u;
+      a->act[0] = 1u;
+      a->n = 1u;
+    }
+  }
+  if (2u * (a->n + 1u) > a->slot_cap &&
+      !cnf_aset_rehash(a, (a->slot_cap == 0u) ? 256u : 2u * a->slot_cap)) {
+    return ~0u;
+  }
+  u32 mask = a->slot_cap - 1u;
+  u32 k = (u32)cnf_aset_hash(g, n) & mask;
+  for (; a->slot[k] != 0u; k = (k + 1u) & mask) {
+    u32 id = a->slot[k] - 1u;
+    if (a->len[id] == n && memcmp(a->data + a->off[id], g, (size_t)n * sizeof(u32)) == 0) {
+      return id;
+    }
+  }
+  if ((u64)a->n_data + n > a->cap_data) {
+    u64 nc = (a->cap_data == 0u) ? 1024u : 2u * (u64)a->cap_data;
+    while (nc < (u64)a->n_data + n) {
+      nc *= 2u;
+    }
+    if (nc > 0xFFFFFFFFull) {
+      return ~0u;
+    }
+    void *p = realloc(a->data, (size_t)nc * sizeof(u32));
+    if (p == NULL) {
+      return ~0u;
+    }
+    a->data = (u32 *)p;
+    a->cap_data = (u32)nc;
+  }
+  u32 id = a->n++;
+  memcpy(a->data + a->n_data, g, (size_t)n * sizeof(u32));
+  a->off[id] = a->n_data;
+  a->len[id] = n;
+  a->act_epoch[id] = 0u;
+  a->n_data += n;
+  a->slot[k] = id + 1u;
+  return id;
+}
+
+#define CNF_ASET_MEMO 4096u
+
+// x u y.  A direct-mapped memo answers the repeated unions of one
+// given's partner sweep.
+static u32 cnf_aset_union(CnfState *s, u32 x, u32 y) {
+  if (x == ~0u || y == ~0u) {
+    return ~0u;
+  }
+  if (x == y || y == 0u) {
+    return x;
+  }
+  if (x == 0u) {
+    return y;
+  }
+  if (x > y) {
+    u32 t = x;
+    x = y;
+    y = t;
+  }
+  CnfAsets *a = &s->asets;
+  if (a->memo == NULL) {
+    a->memo = (u32 *)calloc(3u * CNF_ASET_MEMO, sizeof(u32));
+  }
+  u32 slot = (u32)cnf_mix64(((u64)x << 32) | y) & (CNF_ASET_MEMO - 1u);
+  if (a->memo != NULL && a->memo[3u * slot] == x && a->memo[3u * slot + 1u] == y) {
+    return a->memo[3u * slot + 2u];
+  }
+  u32 nx, ny;
+  const u32 *gx = cnf_aset_list(s, x, &nx);
+  const u32 *gy = cnf_aset_list(s, y, &ny);
+  u32 *tmp = (u32 *)malloc((size_t)(nx + ny) * sizeof(u32));
+  if (tmp == NULL) {
+    return ~0u;
+  }
+  u32 i = 0u, j = 0u, m = 0u;
+  while (i < nx || j < ny) {
+    if (j >= ny || (i < nx && gx[i] < gy[j])) {
+      tmp[m++] = gx[i++];
+    } else if (i >= nx || gy[j] < gx[i]) {
+      tmp[m++] = gy[j++];
+    } else {
+      tmp[m++] = gx[i++];
+      j++;
+    }
+  }
+  // Interning may move the pool: gx and gy are not read past here.
+  u32 r = cnf_aset_intern(s, tmp, m);
+  free(tmp);
+  if (r != ~0u && a->memo != NULL) {
+    a->memo[3u * slot] = x;
+    a->memo[3u * slot + 1u] = y;
+    a->memo[3u * slot + 2u] = r;
+  }
+  return r;
+}
+
+// x is a subset of y: the redundancy gate (a simplifier under
+// assumptions x acts on a clause under y only then).
+static u8 cnf_aset_subset(const CnfState *s, u32 x, u32 y) {
+  if (x == 0u || x == y) {
+    return 1u;
+  }
+  if (y == 0u) {
+    return 0u;
+  }
+  u32 nx, ny;
+  const u32 *gx = cnf_aset_list(s, x, &nx);
+  const u32 *gy = cnf_aset_list(s, y, &ny);
+  if (nx > ny) {
+    return 0u;
+  }
+  u32 j = 0u;
+  for (u32 i = 0; i < nx; i++) {
+    while (j < ny && gy[j] < gx[i]) {
+      j++;
+    }
+    if (j >= ny || gy[j] != gx[i]) {
+      return 0u;
+    }
+    j++;
+  }
   return 1u;
 }
 
-// Find an existing guard whose component clause matches `comp`
-// (post-canon content equality; fol_clause_eq is literal-order-
-// insensitive).  ~0u when absent.  Only live clauses match, never a
-// --proof corpse, so a run with --proof searches exactly like one
-// without: a guard whose component clause died just misses, and the
-// re-derived component spends a fresh guard.
-static u32 cnf_guard_find(const CnfState *s, const FolClause *comp) {
+// Every guard of set x TRUE in the current model (cached per model).
+static u8 cnf_aset_active(CnfState *s, u32 x) {
+  if (x == 0u) {
+    return 1u;
+  }
+  CnfAsets *a = &s->asets;
+  if (a->act_epoch[x] == s->model_epoch + 1u) {
+    return a->act[x];
+  }
+  u32 n;
+  const u32 *g = cnf_aset_list(s, x, &n);
+  u8 on = 1u;
+  for (u32 i = 0; i < n && on; i++) {
+    on = s->model[g[i]];
+  }
+  a->act[x] = on;
+  a->act_epoch[x] = s->model_epoch + 1u;
+  return on;
+}
+
+static void cnf_asets_free(CnfAsets *a) {
+  free(a->data);
+  free(a->off);
+  free(a->len);
+  free(a->act_epoch);
+  free(a->act);
+  free(a->slot);
+  free(a->memo);
+}
+
+// --- the component index ------------------------------------------------
+// Guards name components by content (Vampire's component index): a hash
+// over the literals that ignores their order and variable names, so
+// equal components (fol_clause_eq) meet in one probe sequence.
+
+static u64 cnf_shape_hash(Term t, u32 depth) {
+  if (term_tag(t) == TAG_FVR) {
+    return 0x51ED270B27u;
+  }
+  if (term_tag(t) != TAG_CTR) {
+    return cnf_mix64((u64)t);
+  }
+  u32 n = term_ctr_n(t);
+  u64 h = cnf_mix64(((u64)term_ext(t) << 8) ^ (u64)n);
+  if (depth < 32u) {
+    for (u32 i = 0; i < n; i++) {
+      h = cnf_mix64(h ^ (cnf_shape_hash(term_ctr_at(t, i), depth + 1u) + i));
+    }
+  }
+  return h;
+}
+
+static u32 cnf_comp_hash(const FolClause *c) {
+  u64 h = c->n_lits;
+  for (u32 i = 0; i < c->n_lits; i++) {
+    h += cnf_mix64(cnf_shape_hash(c->lits[i].atom, 0u) ^
+                   (c->lits[i].sign ? 0xA5A5A5A5A5A5A5A5ull : 0ull));
+  }
+  return (u32)cnf_mix64(h);
+}
+
+static u8 cnf_comp_rehash(CnfState *s, u32 ncap) {
+  u32 *ns = (u32 *)calloc(ncap, sizeof(u32));
+  if (ns == NULL) {
+    return 0u;
+  }
   for (u32 g = 0; g < s->n_guards; g++) {
+    if (s->guard_comp[g] == ~0u) {
+      continue;
+    }
+    u32 k = s->guard_hash[g] & (ncap - 1u);
+    while (ns[k] != 0u) {
+      k = (k + 1u) & (ncap - 1u);
+    }
+    ns[k] = g + 1u;
+  }
+  free(s->comp_slot);
+  s->comp_slot = ns;
+  s->comp_slot_cap = ncap;
+  return 1u;
+}
+
+// Name guard g's component clause id (hash h) in the index.  A failed
+// insert only costs the memo: a re-derived copy takes a fresh guard.
+static void cnf_guard_name(CnfState *s, u32 g, u32 id, u32 h) {
+  s->guard_comp[g] = id;
+  s->guard_hash[g] = h;
+  if (2u * (s->n_guards + 1u) > s->comp_slot_cap &&
+      !cnf_comp_rehash(s, (s->comp_slot_cap == 0u) ? 256u : 2u * s->comp_slot_cap)) {
+    return;
+  }
+  u32 mask = s->comp_slot_cap - 1u;
+  u32 k = h & mask;
+  while (s->comp_slot[k] != 0u) {
+    k = (k + 1u) & mask;
+  }
+  s->comp_slot[k] = g + 1u;
+}
+
+// The guard whose component clause matches `comp` (post-canon content
+// equality; fol_clause_eq is literal-order-insensitive), ~0u when none.
+// Only live clauses match, never a --proof corpse, so a run with --proof
+// searches exactly like one without: a guard whose component clause died
+// just misses, and the re-derived component spends a fresh guard.
+static u32 cnf_guard_find(const CnfState *s, const FolClause *comp, u32 h) {
+  if (s->comp_slot_cap == 0u) {
+    return ~0u;
+  }
+  u32 mask = s->comp_slot_cap - 1u;
+  for (u32 k = h & mask; s->comp_slot[k] != 0u; k = (k + 1u) & mask) {
+    u32 g = s->comp_slot[k] - 1u;
+    if (s->guard_hash[g] != h) {
+      continue;
+    }
     u32 id = s->guard_comp[g];
     const FolClause *have = (id < s->n) ? s->clauses[id] : NULL;
-    if (have != NULL && fol_clause_eq(have, comp)) return g;
+    if (have != NULL && fol_clause_eq(have, comp)) {
+      return g;
+    }
   }
   return ~0u;
 }
 
-// --- propositional closure over the split guards ----------------------
-// SAT clause (pos, neg) = \/_{g in pos} a_g  v  \/_{g in neg} ~a_g.
-// One split clause per split event (~A -> \/ a_g), one refutation
-// clause per conditional empty clause (~(/\A)).  Deciding the family
-// is a <= CNF_AVATAR_MAX_GUARDS-variable DPLL: unit propagation, then
-// branch on a variable of a shortest open clause, node-budgeted.
-// Only an UNSAT verdict is acted on (PROVED), so a budget trip erring
-// "satisfiable" is sound -- the loop just keeps saturating (under the
-// keep-all fallback model).
-typedef struct { CnfGmask pos, neg; } CnfSatClause;
+// --- the guard theory: an incremental CDCL instance ---------------------
+// Guard g is solver variable g.  Split clauses (~A -> \/ a_g) and
+// refutation clauses (~(/\A)) are added as they arise and the instance
+// is re-solved; it keeps its learnt clauses, activities and saved
+// phases across solves.  Fresh guards prefer TRUE, so a split is
+// satisfied as recorded and a guard turns FALSE only where the theory
+// forces it.
 
-// 1 = satisfiable (or budget exhausted), 0 = unsatisfiable.  On
-// genuine satisfaction *model_out = the TRUE-guard set, unassigned
-// guards defaulting TRUE; a budget trip leaves *model_out untouched
-// (the caller's fallback stands).
-static u8 cnf_dpll(const CnfSatClause *cl, u32 n,
-                   CnfGmask asg, CnfGmask val, u32 *budget,
-                   CnfGmask *model_out) {
-  for (;;) {
-    if (*budget == 0u) return 1u;
-    (*budget)--;
-    u8 open = 0u;
-    u32 unit_g = ~0u;
-    u8 unit_pos = 0u;
-    u32 best_free = ~0u;
-    CnfGmask best_mask;
-    cnf_gm_zero(&best_mask);
-    const CnfGmask *best_pos = NULL;
-    for (u32 i = 0; i < n; i++) {
-      u8 satisfied = 0u;
-      CnfGmask fr;
-      u64 fr_any = 0ull;
-      for (u32 w = 0; w < CNF_GMASK_WORDS; w++) {
-        u64 p = cl[i].pos.w[w], q = cl[i].neg.w[w];
-        u64 a = asg.w[w],       v = val.w[w];
-        // A true positive, a false negated, or a guard on both sides (a
-        // split of a clause whose component is one of its own guards):
-        // the last clause forces nothing, and propagating its one free
-        // guard as a unit would cut the other branch.
-        if (((p & a & v) | (q & a & ~v) | (p & q)) != 0ull) {
-          satisfied = 1u;
-          break;
-        }
-        fr.w[w] = (p | q) & ~a;
-        fr_any |= fr.w[w];
-      }
-      if (satisfied) continue;
-      if (fr_any == 0ull) return 0u;                  // falsified clause
-      open = 1u;
-      u32 k = cnf_gm_pop(&fr);
-      if (k == 1u) {
-        unit_g   = cnf_gm_first(&fr);
-        unit_pos = cnf_gm_test(&cl[i].pos, unit_g);
-        break;
-      }
-      if (k < best_free) { best_free = k; best_mask = fr; best_pos = &cl[i].pos; }
+static inline int cnf_wall_fired(void);
+
+static int cnf_sat_poll(void *arg) {
+  (void)arg;
+  return cnf_wall_fired();
+}
+
+// A fresh guard (its index; ~0u when memory runs out), TRUE in the
+// current model, with no component named yet.
+static u32 cnf_guard_alloc(CnfState *s) {
+  if (s->sat == NULL) {
+    s->sat = cdcl_new();
+    if (s->sat == NULL) {
+      return ~0u;
     }
-    if (!open) {                                      // all satisfied
-      if (model_out != NULL)
-        for (u32 w = 0; w < CNF_GMASK_WORDS; w++)
-          model_out->w[w] = val.w[w] | ~asg.w[w];
-      return 1u;
-    }
-    if (unit_g != ~0u) {
-      cnf_gm_set(&asg, unit_g);
-      if (unit_pos) cnf_gm_set(&val, unit_g);
-      continue;
-    }
-    u32 g = cnf_gm_first(&best_mask);
-    u8 sat_first = cnf_gm_test(best_pos, g);          // satisfy it first
-    CnfGmask asg2 = asg, val_t = val, val_f = val;
-    cnf_gm_set(&asg2, g);
-    cnf_gm_set(&val_t, g);
-    if (cnf_dpll(cl, n, asg2, sat_first ? val_t : val_f,
-                 budget, model_out))
-      return 1u;
-    return cnf_dpll(cl, n, asg2, sat_first ? val_f : val_t,
-                    budget, model_out);
+    s->sat->poll = cnf_sat_poll;
   }
+  if (s->n_guards >= s->cap_guards) {
+    u32 nc = (s->cap_guards == 0u) ? 64u : 2u * s->cap_guards;
+    void *p0 = realloc(s->guard_comp, (size_t)nc * sizeof(u32));
+    if (p0 != NULL) s->guard_comp = (u32 *)p0;
+    void *p1 = realloc(s->guard_hash, (size_t)nc * sizeof(u32));
+    if (p1 != NULL) s->guard_hash = (u32 *)p1;
+    void *p2 = realloc(s->model, (size_t)nc);
+    if (p2 != NULL) s->model = (u8 *)p2;
+    if (p0 == NULL || p1 == NULL || p2 == NULL) {
+      return ~0u;
+    }
+    s->cap_guards = nc;
+  }
+  u32 v = cdcl_new_var(s->sat);
+  if (v == CDCL_NONE) {
+    return ~0u;
+  }
+  s->sat->phase[v] = 1u;
+  u32 g = s->n_guards++;
+  s->guard_comp[g] = ~0u;
+  s->guard_hash[g] = 0u;
+  s->model[g] = 1u;
+  return g;
+}
+
+// Add the SAT clause  \/_{g in pos} a_g  v  \/_{g in neg} ~a_g.  0 when
+// memory runs out; s->sat->ok turns 0 when the theory became
+// unsatisfiable.
+static u8 cnf_sat_add(CnfState *s, u32 pos, u32 neg) {
+  u32 np, nn;
+  const u32 *gp = cnf_aset_list(s, pos, &np);
+  const u32 *gn = cnf_aset_list(s, neg, &nn);
+  CdclLit *lits = (CdclLit *)malloc((size_t)(np + nn + 1u) * sizeof(CdclLit));
+  if (lits == NULL) {
+    return 0u;
+  }
+  u32 n = 0u;
+  for (u32 i = 0; i < np; i++) {
+    lits[n++] = cdcl_lit(gp[i], 0);
+  }
+  for (u32 i = 0; i < nn; i++) {
+    lits[n++] = cdcl_lit(gn[i], 1);
+  }
+  cdcl_add_clause(s->sat, lits, n);
+  free(lits);
+  return s->sat->oom ? 0u : 1u;
 }
 
 // ACTIVE = every guard of the clause's assumption set is TRUE under
-// the current model (trivially so with avatar off: cassume all-zero).
-static u8 cnf_is_active(const CnfState *s, u32 id) {
-  return cnf_gm_subset(&s->cassume[id], &s->model);
+// the current model (trivially so with avatar off: every set is empty).
+static u8 cnf_is_active(CnfState *s, u32 id) {
+  return cnf_aset_active(s, s->cassume[id]);
 }
 
 // Park an inactive clause for later reactivation (a passive pop, or
@@ -1118,24 +1403,33 @@ static u8 cnf_park(CnfState *s, u32 id) {
   return 1u;
 }
 
-// Adopt a model.  On change, every parked clause whose guards are now
-// all-TRUE re-enters both pick lanes (matching add-time queueing);
-// still-FALSE ids stay parked.  A previously GIVEN clause re-enters
-// with cpicked cleared, so it redoes its given-step against the full
-// active set -- regenerating the partner pairs skipped while its
-// branch was off (the re-given discipline; its duplicate active[]
+// Adopt a model (m[g] the solver's value of guard g; NULL: every guard
+// TRUE, the keep-all fallback).  On change, every parked clause whose
+// guards are now all-TRUE re-enters both pick lanes (matching add-time
+// queueing); still-FALSE ids stay parked.  A previously GIVEN clause
+// re-enters with cpicked cleared, so it redoes its given-step against
+// the full active set -- regenerating the partner pairs skipped while
+// its branch was off (the re-given discipline; its duplicate active[]
 // entry is benign: conclusions dedup via forward subsumption and the
 // self-pair is skipped by id).  An id that fails BOTH queue appends
 // (OOM) stays parked rather than being silently dropped.
-static void cnf_model_set(CnfState *s, const CnfGmask *m) {
-  if (cnf_gm_eq(m, &s->model)) return;
-  s->model = *m;
+static void cnf_model_adopt(CnfState *s, const signed char *m) {
+  u8 changed = 0u;
+  for (u32 g = 0; g < s->n_guards; g++) {
+    u8 v = (m == NULL || m[g] != 0) ? 1u : 0u;
+    if (s->model[g] != v) {
+      s->model[g] = v;
+      changed = 1u;
+    }
+  }
+  if (!changed) return;
+  s->model_epoch++;
   s->n_models++;
   u32 keep = 0u;
   for (u32 i = 0; i < s->n_parked; i++) {
     u32 id = s->parked[i];
     if (s->clauses[id] == NULL) { s->cstale[id] = 0u; continue; }
-    if (!cnf_gm_subset(&s->cassume[id], m)) { s->parked[keep++] = id; continue; }
+    if (!cnf_is_active(s, id)) { s->parked[keep++] = id; continue; }
     u32 heap0 = s->n_pheap;
     cnf_pq_push(s, id);
     u8 queued = (s->n_pheap > heap0) ? 1u : 0u;
@@ -1153,34 +1447,81 @@ static void cnf_model_set(CnfState *s, const CnfGmask *m) {
 }
 
 // Decide the guard theory {split clauses} u {refutation clauses} and
-// refresh the model.  0 iff propositionally UNSAT -- the case
-// analysis is exhausted; the caller closes the run.  On SAT the
-// adopted model is genuine; a DPLL budget trip or OOM falls back to
-// the all-TRUE keep-all model (everything active -- the
-// pre-activation behavior).
+// refresh the model.  0 iff propositionally UNSAT -- the case analysis
+// is exhausted; the caller closes the run.  On SAT the solver's model
+// is adopted; a solve stopped by the deadline, or out of memory, falls
+// back to the all-TRUE keep-all model (everything active).
 static u8 cnf_avatar_solve(CnfState *s) {
-  CnfGmask allon;
-  cnf_gm_fill(&allon);
-  if (s->n_refut == 0u) { cnf_model_set(s, &allon); return 1u; }
-  u32 n = s->n_split + s->n_refut;
-  CnfSatClause *cl = (CnfSatClause *)malloc((size_t)n * sizeof(CnfSatClause));
-  if (cl == NULL) { cnf_model_set(s, &allon); return 1u; }
-  for (u32 i = 0; i < s->n_split; i++) {
-    cl[i].pos = s->split_pos[i];
-    cl[i].neg = s->split_neg[i];
+  if (s->sat == NULL) return 1u;
+  int r = cdcl_solve(s->sat, NULL, 0u, 0u);
+  if (r == 0) return 0u;
+  if (r < 0) {
+    s->n_sat_unknown++;
+    cnf_model_adopt(s, NULL);
+    return 1u;
   }
-  for (u32 i = 0; i < s->n_refut; i++) {
-    cnf_gm_zero(&cl[s->n_split + i].pos);
-    cl[s->n_split + i].neg = s->refut_mask[i];
+  cnf_model_adopt(s, s->sat->model);
+  return 1u;
+}
+
+// --- split events ---------------------------------------------------------
+
+static u8 cnf_split_reserve(CnfState *s) {
+  if (s->n_split >= s->cap_split) {
+    u32 nc = (s->cap_split == 0u) ? 8u : s->cap_split * 2u;
+    void *p = realloc(s->split_pos,  (size_t)nc * sizeof(u32));
+    if (p != NULL) s->split_pos  = (u32 *)p;
+    void *q = realloc(s->split_neg,  (size_t)nc * sizeof(u32));
+    if (q != NULL) s->split_neg  = (u32 *)q;
+    void *r = realloc(s->split_orig, (size_t)nc * sizeof(u32));
+    if (r != NULL) s->split_orig = (u32 *)r;
+    if (p == NULL || q == NULL || r == NULL) return 0u;
+    s->cap_split = nc;
   }
-  u32 budget = 1u << 20;
-  CnfGmask model = allon, zero;
-  cnf_gm_zero(&zero);
-  u8 sat = cnf_dpll(cl, n, zero, zero, &budget, &model);
-  free(cl);
-  if (budget == 0u) s->n_sat_unknown++;
-  if (sat) cnf_model_set(s, &model);
-  return sat;
+  if (2u * (s->n_split + 1u) > s->split_slot_cap) {
+    u32 nc = (s->split_slot_cap == 0u) ? 64u : 2u * s->split_slot_cap;
+    u32 *ns = (u32 *)calloc(nc, sizeof(u32));
+    if (ns == NULL) return 0u;
+    for (u32 e = 0; e < s->n_split; e++) {
+      u32 k = (u32)cnf_mix64(((u64)s->split_pos[e] << 32) | s->split_neg[e]) & (nc - 1u);
+      while (ns[k] != 0u) k = (k + 1u) & (nc - 1u);
+      ns[k] = e + 1u;
+    }
+    free(s->split_slot);
+    s->split_slot = ns;
+    s->split_slot_cap = nc;
+  }
+  return 1u;
+}
+
+static u8 cnf_refut_reserve(CnfState *s) {
+  if (s->n_refut < s->cap_refut) return 1u;
+  u32 nc = (s->cap_refut == 0u) ? 8u : s->cap_refut * 2u;
+  void *p = realloc(s->refut_mask, (size_t)nc * sizeof(u32));
+  if (p != NULL) s->refut_mask = (u32 *)p;
+  void *q = realloc(s->refut_id,   (size_t)nc * sizeof(u32));
+  if (q != NULL) s->refut_id   = (u32 *)q;
+  if (p == NULL || q == NULL) return 0u;
+  s->cap_refut = nc;
+  return 1u;
+}
+
+// The recorded split event (pos, neg), or ~0u.  With insert, record e
+// under it instead (cnf_split_reserve made room).
+static u32 cnf_split_slot(CnfState *s, u32 pos, u32 neg, u32 insert) {
+  u32 mask = s->split_slot_cap - 1u;
+  u32 k = (u32)cnf_mix64(((u64)pos << 32) | neg) & mask;
+  for (; s->split_slot[k] != 0u; k = (k + 1u) & mask) {
+    u32 e = s->split_slot[k] - 1u;
+    if (s->split_pos[e] == pos && s->split_neg[e] == neg) return e;
+  }
+  if (insert != ~0u) s->split_slot[k] = insert + 1u;
+  return ~0u;
+}
+
+static int cnf_u32_cmp(const void *a, const void *b) {
+  u32 x = *(const u32 *)a, y = *(const u32 *)b;
+  return (x > y) - (x < y);
 }
 
 // Attempt the component split of `c` (provenance rule/parents; the
@@ -1191,15 +1532,16 @@ static u8 cnf_avatar_solve(CnfState *s) {
 // duplicate split event (all components memo-hit an already-recorded
 // event) frees c and returns the recorded original.  Returns -2 when
 // the clause does not split (c untouched; caller stores normally) and
-// -1 on allocation failure (c untouched).
+// -1 on allocation failure (c untouched; the caller stores it whole,
+// which is sound).
 static i32 cnf_try_split(CnfState *s, FolClause *c, FolInference rule,
                          u32 parent_a, u32 parent_b, u8 goal_force) {
   if (!s->avatar_on || c->n_lits < 2u) return -2;
   // Scoped splitting (avatar_on == 2): spend guards on INPUT clauses
-  // and conjecture-descended conclusions only.  The guard supply is
-  // the scarce resource; unscoped runs on flood-class problems burn it
-  // on axiom-side junk before the case analysis near the goal starts.
-  // Splitting scope is a strategy choice, never a soundness one.
+  // and conjecture-descended conclusions only.  Unscoped runs on
+  // flood-class problems split axiom-side junk before the case
+  // analysis near the goal starts.  Splitting scope is a strategy
+  // choice, never a soundness one.
   if (s->avatar_on == 2u && rule != FOL_INF_INPUT && !goal_force) {
     u8 goal = 0u;
     if (parent_a != FOL_NO_PARENT && s->cgoal[parent_a]) goal = 1u;
@@ -1209,14 +1551,13 @@ static i32 cnf_try_split(CnfState *s, FolClause *c, FolInference rule,
   u8 comp_of[FOL_MAX_LITS];
   u32 m = fol_components(c, comp_of);
   if (m < 2u) return -2;
-  CnfGmask asum;
-  cnf_gm_zero(&asum);
-  if (parent_a != FOL_NO_PARENT) cnf_gm_or(&asum, &s->cassume[parent_a]);
-  if (parent_b != FOL_NO_PARENT) cnf_gm_or(&asum, &s->cassume[parent_b]);
-  // Build the component clauses first: guard demand is only known
-  // after the memo lookups.
+  u32 asum = cnf_aset_union(s,
+      (parent_a != FOL_NO_PARENT) ? s->cassume[parent_a] : 0u,
+      (parent_b != FOL_NO_PARENT) ? s->cassume[parent_b] : 0u);
+  if (asum == ~0u) return -1;
   FolClause *comp[FOL_MAX_LITS];
-  u32 comp_guard[FOL_MAX_LITS];
+  u32 comp_guard[FOL_MAX_LITS], comp_h[FOL_MAX_LITS], comp_set[FOL_MAX_LITS];
+  u8  fresh[FOL_MAX_LITS];
   u32 n_fresh = 0u;
   for (u32 k = 0; k < m; k++) {
     u32 cn = 0u;
@@ -1231,86 +1572,98 @@ static i32 cnf_try_split(CnfState *s, FolClause *c, FolInference rule,
     for (u32 i = 0; i < c->n_lits; i++)
       if (comp_of[i] == k) comp[k]->lits[cn++] = c->lits[i];
     fol_clause_canon_vars(comp[k]);
-    comp_guard[k] = cnf_guard_find(s, comp[k]);
-    if (comp_guard[k] == ~0u) n_fresh++;
+    comp_h[k] = cnf_comp_hash(comp[k]);
+    comp_guard[k] = cnf_guard_find(s, comp[k], comp_h[k]);
+    fresh[k] = (comp_guard[k] == ~0u) ? 1u : 0u;
+    n_fresh += fresh[k];
   }
-  if (s->n_guards + n_fresh > CNF_AVATAR_MAX_GUARDS) {
-    // Guard supply exhausted: store the clause unsplit (sound; the
-    // wide clause is simply kept in the ordinary calculus).
-    s->n_cap_unsplit++;
-    for (u32 k = 0; k < m; k++) fol_clause_free(comp[k]);
-    return -2;
-  }
-  if (!cnf_split_reserve(s)) {
-    for (u32 k = 0; k < m; k++) fol_clause_free(comp[k]);
-    return -1;
-  }
+  u32 gl[FOL_MAX_LITS];
+  u32 pos = ~0u;
+  if (!cnf_split_reserve(s)) goto fail;
   if (n_fresh == 0u) {
     // Every component memoized: dedupe the split event.
-    CnfGmask pos;
-    cnf_gm_zero(&pos);
-    for (u32 k = 0; k < m; k++) cnf_gm_set(&pos, comp_guard[k]);
-    for (u32 e = 0; e < s->n_split; e++) {
-      if (cnf_gm_eq(&s->split_pos[e], &pos) &&
-          cnf_gm_eq(&s->split_neg[e], &asum)) {
-        for (u32 k = 0; k < m; k++) fol_clause_free(comp[k]);
-        fol_clause_free(c);
-        return (i32)s->split_orig[e];
-      }
+    for (u32 k = 0; k < m; k++) gl[k] = comp_guard[k];
+    qsort(gl, m, sizeof(u32), cnf_u32_cmp);
+    u32 w = 0u;
+    for (u32 k = 0; k < m; k++)
+      if (w == 0u || gl[w - 1u] != gl[k]) gl[w++] = gl[k];
+    pos = cnf_aset_intern(s, gl, w);
+    if (pos == ~0u) goto fail;
+    u32 e = cnf_split_slot(s, pos, asum, ~0u);
+    if (e != ~0u) {
+      for (u32 k = 0; k < m; k++) fol_clause_free(comp[k]);
+      fol_clause_free(c);
+      return (i32)s->split_orig[e];
     }
+  }
+  // Fresh guards first, so a failure leaves nothing stored (an orphan
+  // guard is a free variable of the theory).
+  for (u32 k = 0; k < m; k++) {
+    if (!fresh[k]) continue;
+    comp_guard[k] = cnf_guard_alloc(s);
+    if (comp_guard[k] == ~0u) goto fail;
+    comp_set[k] = cnf_aset_intern(s, &comp_guard[k], 1u);
+    if (comp_set[k] == ~0u) goto fail;
+  }
+  if (pos == ~0u) {
+    for (u32 k = 0; k < m; k++) gl[k] = comp_guard[k];
+    qsort(gl, m, sizeof(u32), cnf_u32_cmp);
+    u32 w = 0u;
+    for (u32 k = 0; k < m; k++)
+      if (w == 0u || gl[w - 1u] != gl[k]) gl[w++] = gl[k];
+    pos = cnf_aset_intern(s, gl, w);
+    if (pos == ~0u) goto fail;
   }
   // Store the original: provenance-only (never given, so it generates
   // nothing; it still serves the subsumption indexes, which is sound
   // under the assumption-subset gate).
   i32 orig = cnf_add_clause_traced(s, c, rule, parent_a, parent_b);
-  if (orig < 0) {
-    for (u32 k = 0; k < m; k++) fol_clause_free(comp[k]);
-    return -1;
-  }
+  if (orig < 0) goto fail;
   s->cpicked[(u32)orig] = 1u;
   if (goal_force) s->cgoal[(u32)orig] = 1u;   // components inherit below
-  CnfGmask pos;
-  cnf_gm_zero(&pos);
   for (u32 k = 0; k < m; k++) {
-    if (comp_guard[k] != ~0u) {
-      // Memoized: the guard's component clause already stands.
-      cnf_gm_set(&pos, comp_guard[k]);
-      fol_clause_free(comp[k]);
+    if (!fresh[k]) {
+      fol_clause_free(comp[k]);   // the guard's component clause stands
       continue;
     }
-    u32 g = s->n_guards;
     i32 idc = cnf_add_clause_traced(s, comp[k], FOL_INF_SPLIT,
                                     (u32)orig, FOL_NO_PARENT);
     if (idc < 0) {
-      // Component store failed (OOM): the guard is still emitted into
-      // the split clause -- a free positive the SAT side can satisfy,
-      // so nothing becomes unsound; this branch just never closes.
+      // Component store failed (OOM): the guard still enters the split
+      // clause -- a free positive the SAT side can satisfy, so nothing
+      // becomes unsound; this branch just never closes.
       fol_clause_free(comp[k]);
-      s->guard_comp[g] = ~0u;   // no clause: memo lookups miss it
-    } else {
-      cnf_gm_zero(&s->cassume[(u32)idc]);
-      cnf_gm_set(&s->cassume[(u32)idc], g);
-      s->cguard[(u32)idc]  = g + 1u;
-      s->guard_comp[g] = (u32)idc;
+      continue;
     }
-    s->n_guards++;
-    comp_guard[k] = g;
-    cnf_gm_set(&pos, g);
+    s->cassume[(u32)idc] = comp_set[k];
+    s->cguard[(u32)idc]  = comp_guard[k] + 1u;
+    cnf_guard_name(s, comp_guard[k], (u32)idc, comp_h[k]);
   }
-  s->split_pos[s->n_split]  = pos;
-  s->split_neg[s->n_split]  = asum;
-  s->split_orig[s->n_split] = (u32)orig;
-  s->n_split++;
+  u32 e = s->n_split++;
+  s->split_pos[e]  = pos;
+  s->split_neg[e]  = asum;
+  s->split_orig[e] = (u32)orig;
+  cnf_split_slot(s, pos, asum, e);
   // Model maintenance: fresh guards enter TRUE, so an event that
   // allocated any is satisfied as recorded.  A memo-only event can be
   // falsified (every component branch FALSE while the parent
   // assumptions hold): re-solve -- UNSAT here means every branch
   // combination is already refuted.
-  if (!cnf_gm_intersects(&pos, &s->model) &&
-      cnf_gm_subset(&asum, &s->model) &&
-      !cnf_avatar_solve(s))
+  if (!cnf_sat_add(s, pos, asum)) {
+    s->n_sat_unknown++;
+  } else if (!s->sat->ok) {
     s->status = ATP_PROVED;
+  } else if (n_fresh == 0u && cnf_aset_active(s, asum)) {
+    u32 np;
+    const u32 *gp = cnf_aset_list(s, pos, &np);
+    u8 sat = 0u;
+    for (u32 i = 0; i < np && !sat; i++) sat = s->model[gp[i]];
+    if (!sat && !cnf_avatar_solve(s)) s->status = ATP_PROVED;
+  }
   return orig;
+fail:
+  for (u32 k = 0; k < m; k++) fol_clause_free(comp[k]);
+  return -1;
 }
 
 // Shared store: the AVATAR split attempt, else the plain traced add.
@@ -1982,12 +2335,12 @@ static void cnf_demod_index_insert(CnfState *s, u32 slot) {
 typedef struct { u32 li; Term other; } CnfDemodTop;
 
 static u8 cnf_demod_candidate_ok(const CnfState *s, u32 slot,
-                                 const FolClause *c, const CnfGmask *asum,
+                                 const FolClause *c, u32 asum,
                                  Term term, const CnfDemodTop *top) {
   u32 cid = s->ueq[slot];
   const FolClause *rule = s->clauses[cid];
   if (rule == NULL || rule == c) return 0u;   // stale slot, or no self-rewrite
-  if (!cnf_gm_subset(&s->cassume[cid], asum)) return 0u;
+  if (!cnf_aset_subset(s, s->cassume[cid], asum)) return 0u;
   Term hit = cnf_rewrite_try_at(s, term, s->ueq_lhs[slot], s->ueq_rhs[slot]);
   if (hit == term) {
     return 0u;
@@ -2039,7 +2392,7 @@ static u8 cnf_demod_candidate_ok(const CnfState *s, u32 slot,
 // "which rule wins" gets cheaper.  Past an armed deadline
 // (cnf_late_tick) the scan stops where it is.
 static u32 cnf_demod_find_at(const CnfState *s, Term term,
-                             const FolClause *c, const CnfGmask *asum,
+                             const FolClause *c, u32 asum,
                              u32 bound, u64 *mask_out,
                              const CnfDemodTop *top) {
   u32 best = bound;
@@ -2094,7 +2447,7 @@ static u32 cnf_demod_find_at(const CnfState *s, Term term,
 #define CNF_DEMOD_BUDGET 16u
 
 static void cnf_forward_demod(CnfState *s, FolClause **pc,
-                              const CnfGmask *asum) {
+                              u32 asum) {
   if (s->retain_dead) {
     // A previous conclusion's steps never reached the store (dropped
     // as redundant): discard them.
@@ -2170,7 +2523,7 @@ static void cnf_forward_demod(CnfState *s, FolClause **pc,
 // conditional EMPTY clause thus sweeps exactly its refuted branch.
 static u8 cnf_fsub_try(const CnfState *s, u32 i, const FolClause *c,
                        u64 cm, u32 cw, const FolLit *frozen,
-                       const CnfGmask *ca) {
+                       u32 ca) {
   if (cnf_late_tick()) return 0u;   // past the deadline: the step aborts
   const FolClause *a = s->clauses[i];
   if (a == NULL) return 0u;
@@ -2178,12 +2531,12 @@ static u8 cnf_fsub_try(const CnfState *s, u32 i, const FolClause *c,
   if (a->n_lits > c->n_lits) return 0u;
   if (s->cweight[i] > cw) return 0u;   // substitution never shrinks
   if ((s->cmask[i] & ~cm) != 0ull) return 0u;
-  if (!cnf_gm_subset(&s->cassume[i], ca)) return 0u;
+  if (!cnf_aset_subset(s, s->cassume[i], ca)) return 0u;
   return fol_subsumes_frozen_nv(a, frozen, c->n_lits, s->cnvars[i]);
 }
 
 static u8 cnf_is_subsumed(const CnfState *s, const FolClause *c,
-                          const CnfGmask *ca) {
+                          u32 ca) {
   if (c->n_lits > FOL_MAX_LITS) return 0u;
   u64 cm = cnf_mask_for(s, c);
   u32 cw = cnf_clause_weight(c);
@@ -2279,7 +2632,7 @@ static void cnf_backward_demod(CnfState *s, u32 new_id) {
     // AVATAR gate: rewrite only targets whose assumption set contains
     // the rule's (the derivative keeps the target's set, which the
     // traced add reproduces as the parents' union).
-    if (!cnf_gm_subset(&s->cassume[new_id], &s->cassume[i])) continue;
+    if (!cnf_aset_subset(s, s->cassume[new_id], s->cassume[i])) continue;
     if (s->discount && !s->cpicked[i]) continue;
     u32 n_before = s->n;
     u64 mark = HEAP_NEXT, gc_snap = gc_count(), kbo_snap = cnf_kbo_call_count();
@@ -2323,9 +2676,14 @@ static void cnf_backward_demod(CnfState *s, u32 new_id) {
       cnf_reclaim(mark, gc_snap, kbo_snap);
       continue;
     }
-    CnfGmask du = s->cassume[new_id];
-    cnf_gm_or(&du, &s->cassume[i]);
-    if (cnf_is_subsumed(s, d, &du)) {
+    u32 du = cnf_aset_union(s, s->cassume[new_id], s->cassume[i]);
+    if (du == ~0u) {
+      g_fol_lost++;   // OOM: the derivative is lost (sound)
+      fol_clause_free(d);
+      cnf_reclaim(mark, gc_snap, kbo_snap);
+      continue;
+    }
+    if (cnf_is_subsumed(s, d, du)) {
       fol_clause_free(d);
       cnf_reclaim(mark, gc_snap, kbo_snap);
       continue;
@@ -2354,7 +2712,7 @@ static void cnf_bsub_try(CnfState *s, u32 new_id, const FolClause *new_c,
   if ((nm & ~s->cmask[i]) != 0ull) return;
   // AVATAR gate: the subsumer's assumptions must be a subset of the
   // removed clause's (all-zero when avatar is off).
-  if (!cnf_gm_subset(&s->cassume[new_id], &s->cassume[i])) return;
+  if (!cnf_aset_subset(s, s->cassume[new_id], s->cassume[i])) return;
   u8 sub = (s->cfrozen[i] != NULL)
              ? fol_subsumes_frozen_nv(new_c, s->cfrozen[i], old->n_lits,
                                       s->cnvars[new_id])
@@ -2519,13 +2877,17 @@ static void cnf_flush_deferred(CnfState *s) {
 // propositionally UNSAT.
 static void cnf_empty_derived(CnfState *s, FolClause *c, FolInference rule,
                               u32 parent_a, u32 parent_b) {
-  CnfGmask asum;
-  cnf_gm_zero(&asum);
-  if (parent_a != FOL_NO_PARENT) cnf_gm_or(&asum, &s->cassume[parent_a]);
-  if (parent_b != FOL_NO_PARENT) cnf_gm_or(&asum, &s->cassume[parent_b]);
-  if (!s->avatar_on || cnf_gm_is_zero(&asum)) {
+  u32 asum = cnf_aset_union(s,
+      (parent_a != FOL_NO_PARENT) ? s->cassume[parent_a] : 0u,
+      (parent_b != FOL_NO_PARENT) ? s->cassume[parent_b] : 0u);
+  if (!s->avatar_on || asum == 0u) {
     cnf_add_clause_traced(s, c, rule, parent_a, parent_b);
     s->status = ATP_PROVED;
+    return;
+  }
+  if (asum == ~0u) {   // OOM: the branch refutation is lost (sound)
+    g_fol_lost++;
+    fol_clause_free(c);
     return;
   }
   // The recorded refutation masks stay an ANTICHAIN: a new empty
@@ -2536,12 +2898,12 @@ static void cnf_empty_derived(CnfState *s, FolClause *c, FolInference rule,
   // Deep flood runs otherwise accumulate tens of thousands of wide
   // masks, each paying a store + sweep + DPLL.
   for (u32 r = 0; r < s->n_refut; r++) {
-    if (cnf_gm_subset(&s->refut_mask[r], &asum)) { fol_clause_free(c); return; }
+    if (cnf_aset_subset(s, s->refut_mask[r], asum)) { fol_clause_free(c); return; }
   }
   {
     u32 w = 0u;
     for (u32 r = 0; r < s->n_refut; r++) {
-      if (cnf_gm_subset(&asum, &s->refut_mask[r])) continue;  // superset: retire
+      if (cnf_aset_subset(s, asum, s->refut_mask[r])) continue;  // superset: retire
       s->refut_mask[w] = s->refut_mask[r];
       s->refut_id[w]   = s->refut_id[r];
       w++;
@@ -2555,6 +2917,12 @@ static void cnf_empty_derived(CnfState *s, FolClause *c, FolInference rule,
   s->refut_mask[s->n_refut] = asum;
   s->refut_id[s->n_refut]   = (u32)id;
   s->n_refut++;
+  if (!cnf_sat_add(s, 0u, asum)) {
+    s->n_sat_unknown++;   // OOM: the theory stays as it was (sound)
+  } else if (!s->sat->ok) {
+    s->status = ATP_PROVED;
+    return;
+  }
   cnf_backward_subsume(s, (u32)id);   // sweep the refuted branch
   // The refuted branch lay inside the current model (active parents),
   // so the re-solve either closes the theory or moves the model on --
@@ -2589,15 +2957,19 @@ static void cnf_consider(CnfState *s, FolClause *c,
   }
   // The conclusion's assumption set (the parents' union) gates the
   // simplifiers below; all-zero when avatar is off.
-  CnfGmask asum;
-  cnf_gm_zero(&asum);
-  if (parent_a != FOL_NO_PARENT) cnf_gm_or(&asum, &s->cassume[parent_a]);
-  if (parent_b != FOL_NO_PARENT) cnf_gm_or(&asum, &s->cassume[parent_b]);
+  u32 asum = cnf_aset_union(s,
+      (parent_a != FOL_NO_PARENT) ? s->cassume[parent_a] : 0u,
+      (parent_b != FOL_NO_PARENT) ? s->cassume[parent_b] : 0u);
+  if (asum == ~0u) {   // OOM: the conclusion is lost (sound)
+    g_fol_lost++;
+    fol_clause_free(c);
+    return;
+  }
   // Canonize FIRST: binary inferences leave second-premise variables
   // in the renamed range; every downstream consumer (demod, the
   // filters, later inferences on the stored clause) needs dense ids.
   fol_clause_canon_vars(c);
-  cnf_forward_demod(s, &c, &asum);
+  cnf_forward_demod(s, &c, asum);
   if (g_cnf_late) {
     s->status = ATP_ABORTED;
     if (c != NULL) fol_clause_free(c);
@@ -2610,7 +2982,7 @@ static void cnf_consider(CnfState *s, FolClause *c,
     return;
   }
   if (fol_is_tautology(c)) { fol_clause_free(c); return; }
-  if (cnf_is_subsumed(s, c, &asum) || g_cnf_late) {
+  if (cnf_is_subsumed(s, c, asum) || g_cnf_late) {
     if (g_cnf_late) s->status = ATP_ABORTED;
     fol_clause_free(c);
     return;
@@ -3183,7 +3555,7 @@ fn AtpStatus cnf_step(CnfState *s) {
     // Its own cpicked bit is cleared for the check so the full-scan
     // path does not find the clause subsuming itself.
     s->cpicked[given_id] = 0u;
-    u8 sub = cnf_is_subsumed(s, s->clauses[given_id], &s->cassume[given_id]);
+    u8 sub = cnf_is_subsumed(s, s->clauses[given_id], s->cassume[given_id]);
     s->cpicked[given_id] = 1u;
     if (g_cnf_late) {
       s->status = ATP_ABORTED;
@@ -3385,11 +3757,11 @@ static void cnf_print_clause_line(const CnfState *s, u32 id, FILE *out) {
     }
   }
   // AVATAR: show the assumption guards a conditional clause depends on.
-  if (s->cassume != NULL && !cnf_gm_is_zero(&s->cassume[id])) {
+  if (s->cassume != NULL && s->cassume[id] != 0u) {
+    u32 ng;
+    const u32 *g = cnf_aset_list(s, s->cassume[id], &ng);
     fprintf(out, "   <-");
-    for (u32 g = 0; g < 64u; g++) {
-      if (cnf_gm_test(&s->cassume[id], g)) fprintf(out, " a%u", g);
-    }
+    for (u32 i = 0; i < ng; i++) fprintf(out, " a%u", g[i]);
   }
   fprintf(out, "\n");
 }
