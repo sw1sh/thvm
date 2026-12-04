@@ -13,7 +13,7 @@
 // the monotonicity erasure saturates on card_counter.p and so answers
 // CounterSatisfiable (docs/ATP/saturation.md); no arithmetic or TF1
 // problem may come out Theorem when false or CounterSatisfiable at all,
-// and not_all_true.p is false.
+// and not_all_true.p is false.  Last, the arithmetic decision's memo.
 //
 // It links the whole FindProof translation unit; FINDPROOF_LIB renames
 // its main.
@@ -674,6 +674,64 @@ static void test_proof_leaves(void) {
   }
 }
 
+static int memo_lines(const char *path) {
+  FILE *fp = fopen(path, "r");
+  int n = 0;
+  for (int c; fp != NULL && (c = fgetc(fp)) != EOF;) {
+    n += (c == '\n');
+  }
+  if (fp != NULL) {
+    fclose(fp);
+  }
+  return n;
+}
+
+// The schedule's memo of undecided conjectures (FINDPROOF_TV_MEMO): a
+// conjecture the decision fails on is recorded once, a decided one never,
+// and a recorded one is not decided again.
+static void test_decision_memo(void) {
+  char decided[1024], undecided[1024], why[512];
+  data_path("tfa/decided.p", decided, sizeof decided);
+  data_path("tfa/decreasing.p", undecided, sizeof undecided);
+  char *raw = tp_read_file(decided, NULL);
+  char *pre = (raw != NULL) ? tp_preprocess(decided, raw) : NULL;
+  free((pre != NULL) ? erase(pre, why, sizeof why) : NULL);
+  free(pre);
+  free(raw);
+  u64 key = tv_memo_key("square_mean");
+  char memo[] = "/tmp/thvm_tv_memo_XXXXXX";
+  int fd = mkstemp(memo);
+  check(fd >= 0, "memo", "mkstemp failed");
+  if (fd < 0) {
+    return;
+  }
+  close(fd);
+  setenv("FINDPROOF_TV_MEMO", memo, 1);
+  char status[64], what[200];
+  run_status(decided, 20, 0, NULL, status, sizeof status);
+  snprintf(what, sizeof what, "decided.p: status %s, %d memo lines, want Theorem and 0", status,
+           memo_lines(memo));
+  check(strcmp(status, "Theorem") == 0 && memo_lines(memo) == 0, "memo", what);
+  for (int run = 1; run <= 2; run++) {
+    run_status(undecided, 3, 0, NULL, status, sizeof status);
+    snprintf(what, sizeof what, "decreasing.p run %d: %d memo lines, want 1", run,
+             memo_lines(memo));
+    check(memo_lines(memo) == 1, "memo", what);
+  }
+  FILE *fp = fopen(memo, "a");
+  if (fp != NULL) {
+    fprintf(fp, "%016llx\n", (unsigned long long)key);
+    fclose(fp);
+  }
+  run_status(decided, 5, 1, NULL, status, sizeof status);
+  snprintf(what, sizeof what, "decided.p recorded: status %s, want one without the decision",
+           status);
+  check(status[0] != '\0' && strstr(g_run_out, "arithmetic_decision") == NULL, "memo", what);
+  printf("  memo                       %d lines\n", memo_lines(memo));
+  unsetenv("FINDPROOF_TV_MEMO");
+  unlink(memo);
+}
+
 // bin/test_atp_tff --erase problem.p prints the problem's translation (its
 // includes spliced) instead of testing.
 static int print_erased(const char *path) {
@@ -701,6 +759,7 @@ int main(int argc, char **argv) {
   test_erase();
   test_runs();
   test_proof_leaves();
+  test_decision_memo();
   printf("test_atp_tff: %d checks, %d failed\n", g_checks, g_fails);
   return g_fails != 0;
 }

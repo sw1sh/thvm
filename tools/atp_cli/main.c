@@ -627,11 +627,17 @@ _Static_assert(sizeof g_sched_pids / sizeof g_sched_pids[0] >= (size_t)N_SCHED,
 _Static_assert(sizeof(sig_atomic_t) >= sizeof(pid_t) && (sig_atomic_t)-1 < 0,
                "a teardown registry slot holds any pid and the empty mark -1");
 static char g_sched_outs[N_SCHED][64];
+// The memo of the conjectures the arithmetic decision failed on, which the
+// slices share (FINDPROOF_TV_MEMO, tff_valid.c); the parent's alone.
+static char g_sched_memo[64];
 static volatile sig_atomic_t g_sched_active = 0;
 static void sched_sig_teardown(int sig) {
   if (g_sched_active) {
     // Before the kills: in a slice the killpg of its own group ends the
     // slice itself.
+    if (g_sched_memo[0] != '\0') {
+      unlink(g_sched_memo);
+    }
     for (int i = 0; i < N_SCHED; i++) {
       if (g_sched_outs[i][0] != '\0') {
         unlink(g_sched_outs[i]);
@@ -753,6 +759,7 @@ static int run_schedule(const char *self, const char *file, double wall,
     g_sched_pids[i] = -1;
     g_sched_outs[i][0] = '\0';
   }
+  g_sched_memo[0] = '\0';
   struct sigaction sa, old_term, old_int;
   sa.sa_handler = sched_sig_teardown;
   sigemptyset(&sa.sa_mask);
@@ -794,6 +801,16 @@ static int run_schedule(const char *self, const char *file, double wall,
     char capbuf[16];
     snprintf(capbuf, sizeof capbuf, "%d", SCHED_SLICE_RSS_MB);
     setenv("THVM_ATP_RSS_ABORT_MB", capbuf, 1);
+  }
+  {
+    char memo[64];
+    snprintf(memo, sizeof memo, "/tmp/thvm_sched_%d.tv", (int)getpid());
+    int fd = open(memo, O_WRONLY | O_CREAT | O_TRUNC, 0600);
+    if (fd >= 0) {
+      close(fd);
+      memcpy(g_sched_memo, memo, sizeof memo);
+      setenv("FINDPROOF_TV_MEMO", memo, 1);
+    }
   }
   pid_t pids[N_SCHED];
   int   done[N_SCHED];
@@ -900,6 +917,7 @@ static int run_schedule(const char *self, const char *file, double wall,
           }
         }
         g_sched_pids[i] = getpid();
+        g_sched_memo[0] = '\0';
         // The slice's shell and engine inherit the mask: with SIGALRM
         // held, the engine's own wall alarm would never fire.
         sigprocmask(SIG_SETMASK, &prev_mask, NULL);
@@ -1129,6 +1147,11 @@ static int run_schedule(const char *self, const char *file, double wall,
     if (g_sched_outs[i][0] != '\0') {
       unlink(g_sched_outs[i]);
     }
+  }
+  if (g_sched_memo[0] != '\0') {
+    unlink(g_sched_memo);
+    g_sched_memo[0] = '\0';
+    unsetenv("FINDPROOF_TV_MEMO");
   }
   return rc;
 }

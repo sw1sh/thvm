@@ -73,6 +73,7 @@ static I10StrSet g_te_bad_set;
 static I10StrMap g_te_tag;      // nonmonotonic sort -> 1 + index into g_te_tagfn
 static I10Vec    g_te_tagfn;
 static TpBuf     g_te_out;
+static u64       g_te_text;     // hash of the text read, the arithmetic decision's memo key
 // Arithmetic: numerals (internal names \x01...) and theory symbols (\x02...)
 // print under fresh names; g_ta_* describe what the rewritten formulas hold.
 static I10StrMap g_te_fof;      // internal name -> 1 + index into g_te_fofname
@@ -1125,6 +1126,7 @@ static void tv_record(I10Input *in, int norm);
 // Out of line, so that none of its locals lives in tff_erase's frame across
 // the setjmp there.
 __attribute__((noinline)) static void te_run(const char *text) {
+  g_te_text = tp_name_hash(text, strlen(text));
   i10_parse_text(text, g_cli_probpath, NULL, 0);
   if (g_i10_tf1) {
     tf1_run();

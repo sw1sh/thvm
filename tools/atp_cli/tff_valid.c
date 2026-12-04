@@ -37,6 +37,11 @@
 // substitutes its equations (tv_elim), and a disjunction drops the
 // disjuncts the case falsifies before it is split (tv_refute_wide).  Any
 // instance of a clause holds, so this only changes which are tried.
+//
+// Every slice of a schedule parses the problem again.  The decision reads
+// only the text the erasure reads, so the first slice that fails on a
+// conjecture records it in the schedule's memo (FINDPROOF_TV_MEMO) and a
+// later slice with the same text and conjecture skips the decision.
 
 #include <time.h>
 
@@ -51,7 +56,7 @@
 #define TV_SIGNS  3      // atoms split by sign per case
 #define TV_LPS    1024   // eliminations per conjecture
 #define TV_CPU    2      // seconds per conjecture
-#define TV_WIDE_MS 250   // CPU milliseconds of the wide pass (every schedule slice runs it)
+#define TV_WIDE_MS 250   // CPU milliseconds of the wide pass
 #define TV_CNF    4      // clauses of an axiom
 #define TV_CLAUSE 8      // literals of a clause
 #define TV_INST   96     // instances of clauses per conjecture
@@ -2079,6 +2084,64 @@ static int tv_valid(I10Form *f) {
   return r;
 }
 
+// The schedule's memo: one hex key a line, of the text and a conjecture
+// the decision failed on.
+static u64 tv_memo_key(const char *tag) {
+  u64 h = g_te_text;
+  for (const char *c = tag;; c++) {
+    h = (h ^ (u8)*c) * 1099511628211ull;
+    if (*c == '\0') {
+      return h;
+    }
+  }
+}
+
+static int tv_memo_has(u64 key) {
+  const char *path = getenv("FINDPROOF_TV_MEMO");
+  FILE *fp = (path != NULL && path[0] != '\0') ? fopen(path, "r") : NULL;
+  if (fp == NULL) {
+    return 0;
+  }
+  unsigned long long k;
+  int hit = 0;
+  while (!hit && fscanf(fp, "%llx", &k) == 1) {
+    hit = (k == key);
+  }
+  fclose(fp);
+  return hit;
+}
+
+// One write of one line on an O_APPEND descriptor, so concurrent slices
+// never interleave.
+static void tv_memo_put(u64 key) {
+  const char *path = getenv("FINDPROOF_TV_MEMO");
+  int fd = (path != NULL && path[0] != '\0') ? open(path, O_WRONLY | O_APPEND | O_CREAT, 0600) : -1;
+  if (fd < 0) {
+    return;
+  }
+  char line[24];
+  int n = snprintf(line, sizeof line, "%016llx\n", (unsigned long long)key);
+  ssize_t w = write(fd, line, (size_t)n);
+  (void)w;
+  close(fd);
+}
+
+// The decision on the conjecture in, unless the memo has it.
+static int tv_decide(I10Input *in) {
+  if (strcmp(in->role, "conjecture") != 0 || ta_const(in->f)) {
+    return 0;
+  }
+  u64 key = tv_memo_key(in->tag);
+  if (tv_memo_has(key)) {
+    return 0;
+  }
+  if (tv_valid(in->f)) {
+    return 1;
+  }
+  tv_memo_put(key);
+  return 0;
+}
+
 // The conjecture in, normalized when norm: $true when it is valid, and its
 // citation.
 static void tv_record(I10Input *in, int norm) {
@@ -2086,7 +2149,7 @@ static void tv_record(I10Input *in, int norm) {
   if (norm) {
     src = i10_fmt("inference(theory_normalization, [status(thm)], [%s])", src);
   }
-  if (strcmp(in->role, "conjecture") == 0 && !ta_const(in->f) && tv_valid(in->f)) {
+  if (tv_decide(in)) {
     for (int i = 0; i < g_tv_usedv.n; i++) {
       const char *tag = (const char *)g_tv_usedv.v[i], *by = prov_intro_src(tag);
       by = (by != NULL) ? by : i10_fmt("file('%s', %s)", g_cli_probpath, tag);

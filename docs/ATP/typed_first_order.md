@@ -187,8 +187,14 @@ AVATAR hands to an SMT solver, a decision procedure):
      the one with the fewest is split first.
 
    It has the same caps but a quarter of a second of processor time, not
-   two seconds, since every slice of the schedule translates the problem
-   again and so runs it again.
+   two seconds.
+
+   Every slice of a schedule translates the problem again. The decision
+   reads only the text the translation reads, so the first slice that
+   fails on a conjecture writes a hash of that text and the conjecture's
+   name to a file the schedule makes (`FINDPROOF_TV_MEMO`, removed when
+   the schedule ends), and a later slice that hashes to a recorded key
+   skips the decision. A decided conjecture is never recorded.
 5. **Theory axioms.** A sort that keeps an arithmetic operation after
    evaluation is a theory sort and gets a fixed set of axioms, chosen by
    the symbols the problem uses:
