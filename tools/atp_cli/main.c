@@ -473,9 +473,10 @@ static const SchedSlice SCHEDULE[] = {
   // wall left, and this one does not exit early, so ahead of the others it
   // would end the run.
   {"sup",     "--fof-sup=1",                               0.0},
-  // The finite model builder alone over what is left of the wall, on any
-  // input (fmb.c; the wm slice runs its capped phase first).  Last: it
-  // launches when a slot frees, so it never takes a proof slice's turn.
+  // The finite model builder alone over its wall, on any input (fmb.c).
+  // Last here, it launches when a slot frees, so it never takes a proof
+  // slice's turn (the wm slice runs its capped phase first); the one-core
+  // lists below run it near their front.
   {"fmb",     "--fmb-slice=2",                             0.0},
 };
 enum { N_SCHED = (int)(sizeof(SCHEDULE) / sizeof(SCHEDULE[0])) };
@@ -488,9 +489,15 @@ enum { N_SCHED = (int)(sizeof(SCHEDULE) / sizeof(SCHEDULE[0])) };
 // baseline (tools/casc/fit_schedule.py, docs/ATP/casc_strategy.md section
 // 3.3).  Whatever wall the list leaves goes to SCHEDULE[] in order, each
 // lane with all of it, so a lane that exits early hands it on.
+// The fmb entries (the finite model builder alone) are placed by hand,
+// not fitted: early and short, since most models it finds take well
+// under a second (docs/ATP/finite_models.md); a refit must carry them
+// over.  On typed, arithmetic or higher-order input the lane gives up at
+// once and hands its slice on.
 typedef struct { const char *lane; double sec; } SeqSlice;
 static const SeqSlice SEQ_UEQ[] = {
   {"twee-raw", 1.0},
+  {"fmb", 6.0},
   {"equals", 1.0},
   {"flatten-bare", 1.0},
   {"encompass", 1.0},
@@ -511,6 +518,7 @@ static const SeqSlice SEQ_UEQ[] = {
 };
 static const SeqSlice SEQ_REST[] = {
   {"wm", 1.0},
+  {"fmb", 6.0},
   {"tgt-fold", 1.0},
   {"fof-avatar", 1.0},
   {"fof-selL", 1.0},

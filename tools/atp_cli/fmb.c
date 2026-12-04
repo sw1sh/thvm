@@ -2157,11 +2157,17 @@ static double fmb_phase_budget(void) {
   return b;
 }
 
-// Does this process run the capped phase?  A direct run, or the
-// schedule's first slice (one FMB phase per schedule).
+// Does this process run the capped phase?  A direct run, or the wm slice
+// of a concurrent schedule (one phase per schedule).  The one-core
+// sequence (THVM_ATP_SCHED_MAX_PAR=1, inherited by its slices) has the fmb
+// lane near its front instead, and its wm runs are a second long.
 static int fmb_phase_here(void) {
   const char *sl = getenv("FINDPROOF_SLICE");
-  return sl == NULL || strcmp(sl, "wm") == 0;
+  if (sl == NULL) {
+    return 1;
+  }
+  const char *mp = getenv("THVM_ATP_SCHED_MAX_PAR");
+  return strcmp(sl, "wm") == 0 && (mp == NULL || atoi(mp) != 1);
 }
 
 // Called by tp_fof_load after the one-element gate on the full clause set.
