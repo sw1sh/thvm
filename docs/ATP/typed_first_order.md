@@ -197,6 +197,9 @@ AVATAR hands to an SMT solver, a decision procedure):
    matching misses (what Vampire's unification with abstraction and theory
    instantiation reach in the search):
 
+   - a predicate head from the negated conjecture can still trigger an
+     axiom instance after its definition is unfolded. The head helps
+     choose the instance, while the proof uses the unfolded formulas;
    - a subterm of a clause that holds only some of its variables is a
      pattern too, and matching is modulo arithmetic: where the pattern has
      a sum, a product, a negation or a numeral, or a variable already

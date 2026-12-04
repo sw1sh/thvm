@@ -1816,8 +1816,9 @@ static const TvDef *tv_def_of(const I10Term *p) {
 }
 
 // f when pos, else ~f, in negation normal form: an existential's variables
-// fresh constants, a universal $true, defined predicates unfolded.
-static I10Form *tv_nnf(const I10Form *f, int pos, int depth) {
+// fresh constants, a universal $true, defined predicates unfolded. When
+// requested, retain the unfolded heads as axiom-instantiation triggers.
+static I10Form *tv_nnf(const I10Form *f, int pos, int depth, I10Vec *triggers) {
   switch (f->kind) {
     case I10F_LIT: {
       const I10Atom *a = f->lit->a;
@@ -1830,26 +1831,30 @@ static I10Form *tv_nnf(const I10Form *f, int pos, int depth) {
         }
         tv_use(d->tag);
         i10_push(&g_tv_unfold, (void *)d->tag);
-        return tv_nnf(b, p, depth + 1);
+        I10Form *result = tv_nnf(b, p, depth + 1, triggers);
+        if (triggers != NULL) {
+          i10_push(triggers, a->l);
+        }
+        return result;
       }
       return i10_flit(i10_lit(!p, (I10Atom *)a));
     }
     case I10F_NOT:
-      return tv_nnf(f->k[0], !pos, depth);
+      return tv_nnf(f->k[0], !pos, depth, triggers);
     case I10F_AND:
     case I10F_OR: {
       int conj = (f->kind == I10F_AND) == pos;
       I10Form **ks = (I10Form **)i10_alloc(sizeof(I10Form *) * (size_t)(f->n + 1));
       for (int i = 0; i < f->n; i++) {
-        ks[i] = tv_nnf(f->k[i], pos, depth);
+        ks[i] = tv_nnf(f->k[i], pos, depth, triggers);
       }
       return i10_flist(conj ? I10F_AND : I10F_OR, ks, f->n);
     }
     case I10F_EQUIV: {
       I10Form *x[2], *y[2];
       for (int i = 0; i < 2; i++) {
-        x[i] = tv_nnf(f->k[0], i, depth);
-        y[i] = tv_nnf(f->k[1], i, depth);
+        x[i] = tv_nnf(f->k[0], i, depth, triggers);
+        y[i] = tv_nnf(f->k[1], i, depth, triggers);
       }
       int outer = pos ? I10F_AND : I10F_OR, inner = pos ? I10F_OR : I10F_AND;
       I10Form *a[2] = {x[!pos], y[pos]}, *b[2] = {x[pos], y[!pos]};
@@ -1857,7 +1862,7 @@ static I10Form *tv_nnf(const I10Form *f, int pos, int depth) {
       return i10_flist(outer, ks, 2);
     }
     case I10F_CONN:
-      return tv_nnf(i10_connective(f->conn, f->k[0], f->k[1]), pos, depth);
+      return tv_nnf(i10_connective(f->conn, f->k[0], f->k[1]), pos, depth, triggers);
     default: {
       if ((f->kind == I10F_ALL) == pos) {
         return i10_ftrue();
@@ -1868,7 +1873,7 @@ static I10Form *tv_nnf(const I10Form *f, int pos, int depth) {
         v->sort = f->vs.v[i]->sort;
         b = tf_sub_form(b, f->vs.v[i], i10_var_term(v));
       }
-      return tv_nnf(b, pos, depth);
+      return tv_nnf(b, pos, depth, triggers);
     }
   }
 }
@@ -2771,7 +2776,7 @@ static int tv_emit(int k, I10Term **bind, I10StrSet *done, I10Vec *out) {
       return 1;
     }
     if (!i10_is_false(g)) {
-      ks[n++] = tv_nnf(g, 1, 0);
+      ks[n++] = tv_nnf(g, 1, 0, NULL);
     }
   }
   tv_use(f->tag);
@@ -3008,10 +3013,14 @@ static int tv_pass(I10Form *f) {
   TvProv *conj = (TvProv *)i10_alloc(sizeof(TvProv));
   memset(conj, 0, sizeof *conj);
   memset(&g_tv_unfold, 0, sizeof g_tv_unfold);
-  i10_push(&g_tv_fs, tv_nnf(f, 0, 0));
+  I10Vec triggers = {NULL, 0, 0};
+  i10_push(&g_tv_fs, tv_nnf(f, 0, 0, g_tv_wide ? &triggers : NULL));
   i10_push(&g_tv_fprov, conj);
   conj->defs = g_tv_unfold;
   tv_ground_lits((const I10Form *)g_tv_fs.v[0]);
+  for (int i = 0; i < triggers.n; i++) {
+    tv_subterms((const I10Term *)triggers.v[i], &terms, &seen);
+  }
   int r = 1;
   for (int round = 0, from = 0, upto = 0; round < 2 && r; round++) {
     for (int i = upto; i < g_tv_fs.n; i++) {
