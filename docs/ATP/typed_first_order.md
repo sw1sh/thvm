@@ -288,19 +288,40 @@ in order, then how they refute the case:
 | `product(q, x, $fot(t))` | the equation `x` times the term `t`, `= 0` |
 | `square(s, $fot(t))` | `t` times `t`, `>= 0` (`t` an atom, or the sum or difference of two) |
 | `rounding(r, [x:m, ...], d)` | the combination, `>= 0` with `d` dividing every coefficient but the constant, divided by `d` with the constant rounded down |
+| `antisymmetry(a, x, y)` | `x` is `p >= 0` and `y` is `-p >= 0`, so `a` is `p = 0` |
+| `equation(e, [x:m, ...], d, $fot(l), $fot(r))` | the combination, of equations, is `d` times `l - r`, so `e` is the equation `l = r`, printed so; over a sort other than `$int`, `$rat` and `$real`, one equation with multiplier 1 or -1 and `d` 1, its sides kept or swapped |
+| `congruence(g, h, x)` | `h` is an equation; `g` is the literal `x` with every occurrence of `h`'s left side, as printed, replaced by its right side at once |
 | `sum([x:m, ...], k)` | the combination is the constant `k`, which violates its relation |
 
 A combination is `= 0` when all its items are equations, `> 0` when a
 strict item has a positive multiplier, else `>= 0`; its multipliers are
-integers, positive except on equations. A case that is false without
-arithmetic has `identity(h)` (`h` is `a != b` with `a - b` normal 0) or
-`complementary(h, h')` instead. Before a certificate is written it is
-redone over the polynomials of its literals (`tc_check`), apart from the
-rows the decision computed with: each step's polynomial and relation, the
-multipliers' signs, the divisions, and the final constant. A learned
-clause whose certificate fails that, or that only the wide pass's
-eliminations (congruence among them) or the equations integer bounds imply
-refute, keeps no certificate.
+integers, positive except on equations. A literal's polynomial, and an
+atom compared with another, has the arguments of its atoms normalized too,
+so `mod($sum(0, 0), x)` and `mod(0, x)` are one atom. A case that is false
+without arithmetic has `identity(h)` (`h` is `a != b` with `a - b` normal
+0) or `complementary(h, h')` instead, after the steps it needs; `h` and
+`h'` may name equation and congruence steps.
+
+When the decision's own refutation needs equations substituted (the
+equations integer bounds imply, `c <= x <= c`, and the wide pass's
+eliminations, `tv_elim`), the certificate derives them: `x = c` by
+antisymmetry from the two bounds, each its literal cut when strict and
+rounded by `x`'s coefficient; each equation the elimination solves for an
+atom `a` (unit coefficient over `$int`), printed `a = v` with `a` gone from
+`v` (`equation`, unless the literal is printed so already); and each
+literal the substitution changes, rewritten with it (`congruence`). An
+arithmetic equation printed so that the rewrite would miss an occurrence
+its normal form has is first printed in normal form (`equation`). A
+disequation the leaf splits on that the case reads otherwise than the
+lemma prints it (rewritten, or normalized) gets a third case clause for its
+zero sign, the lemma's literals and `l = r`, refuted as `complementary` to
+the rewritten disequation, so that its trichotomy resolves.
+
+Before a certificate is written it is redone over the polynomials of its
+literals (`tc_check`), apart from the rows the decision computed with:
+each step's polynomial and relation, the multipliers' signs, the
+divisions, the rewrites, and the final constant. A learned clause whose
+certificate fails that keeps no certificate.
 
 Past the replay's caps (64 clauses a formula, 100000 conflicts) the proof
 cites the decided conjecture as `inference(arithmetic_decision,

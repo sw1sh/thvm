@@ -637,7 +637,11 @@ static void test_runs(void) {
 // modulo arithmetic, completing a binding, Skolemizing an axiom) finds the
 // instances, or a case needs a three-way sign split, whose trichotomy is a
 // clause, and a product (mod_idempotent.p) or a product of two instances
-// (power_monotone.p).
+// (power_monotone.p); a lemma the decision refutes by substituting
+// equations is certified with them derived: an equation integer bounds give
+// by antisymmetry (bound_congruence.p), an equation solved for an atom
+// (solved_congruence.p), each printed (equation) and rewritten with
+// (congruence).
 static void test_proof_leaves(void) {
   static const struct {
     const char *file;
@@ -670,6 +674,14 @@ static void test_proof_leaves(void) {
     {"tfa/power_monotone.p",
      {"power_monotone.p', pw_add)).", "power_monotone.p', pw2_positive)).",
       "certificate([cut(c1, [h1:1], 1), product(p1, h2, h4), sum([c1:1, h3:1, p1:1], -1)])"}},
+    {"tfa/bound_congruence.p",
+     {"bound_congruence.p', p_f_unit)).",
+      "certificate([cut(c1, [h2:1], 1), antisymmetry(a1, h1, c1), equation(e1, [a1:1], 1, $fot(sk_X), $fot(0)), ",
+      "congruence(g1, e1, h4), complementary(h3, g1)])"}},
+    {"tfa/solved_congruence.p",
+     {"solved_congruence.p', p_f_sum)).", "solved_congruence.p', p_f_value)).",
+      "certificate([equation(e1, [h1:1], 1, $fot(sk_X), $fot($sum($uminus(b), 3))), congruence(g1, e1, h2), "
+      "complementary(g1, h3)])"}},
   };
   for (size_t c = 0; c < sizeof k / sizeof k[0]; c++) {
     char path[1024];

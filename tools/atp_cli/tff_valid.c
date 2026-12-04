@@ -164,9 +164,14 @@ static I10Vec        g_tv_sk;      // the names of tv_skolem's symbols
 // g_tv_cert set (tv_certify), and the leaf records how, case by case: the
 // items of the case (its literals and split literals, and the cuts,
 // products, squares and roundings it derives) and the combination of them
-// that is a violated constant.
+// that is a violated constant.  When that fails, the lemma is refuted again
+// with the equations integer bounds imply and the wide pass's eliminations,
+// and the leaf's literals are then derived from the lemma's: an equation
+// x = c by antisymmetry from two bounds, an equation solved for an atom,
+// and a literal with an equation's atom replaced by its value (congruence).
 
-enum { TV_I_HYP, TV_I_SPLIT, TV_I_CUT, TV_I_PROD, TV_I_TPROD, TV_I_SQ, TV_I_ROUND };
+enum { TV_I_HYP, TV_I_SPLIT, TV_I_CUT, TV_I_PROD, TV_I_TPROD, TV_I_SQ, TV_I_ROUND, TV_I_LIT, TV_I_ANTI,
+       TV_I_EQN, TV_I_CONG };
 
 // The sum of m[i] times item it[i] (ascending), over den.
 typedef struct TvComb {
@@ -176,30 +181,41 @@ typedef struct TvComb {
   long long  den;
 } TvComb;
 
-// HYP: literal a of the lemma, its row scaled by scale; SPLIT: the split
+// HYP: literal a of the leaf, its row scaled by scale; SPLIT: the split
 // literal of sign sign (1 positive, 0 zero, -1 negative) of the disequation
 // literal b (a = 0, its row scaled by scale) or of atom b (a = 1); CUT: the
 // combination c, strict, read as at least 1; PROD: items a times b; TPROD:
 // item a, an equation, times atom b; SQ: the square of atom a (b < 0) or of
 // atom a plus sign times atom b; ROUND: the combination c divided by
-// c->den, its constant rounded down.
+// c->den, its constant rounded down; LIT: literal a of the lemma, as a
+// premise of the steps below; ANTI: p = 0 from items a (p >= 0) and b
+// (-p >= 0); EQN: the equation ta = tb, c->den times which the combination
+// c of equations is; CONG: literal item b with every occurrence of the left
+// side of equation item a replaced by its right side.
 typedef struct TvItem {
   int            kind;
   int            a, b, sign;
   long long      scale;
   TvComb        *c;
-  const I10Term *ta, *tb;   // the terms of atoms a and b it names
+  const I10Term *ta, *tb;   // the terms of atoms a and b it names, or an EQN's sides
+  const I10Lit  *lit;       // a LIT's, EQN's or CONG's literal, as printed
 } TvItem;
 
 // A case's refutation: its items and the integer combination fin of them,
 // the constant k, which violates the relation the items give it; or a
 // literal false by normalization (identity), or two complementary literals
-// (pair).
+// (pair).  With src, the leaf's literals are derived: leaf literal i is the
+// literal of item src[i], or literal i of the lemma when src[i] < 0, and
+// canon[i] is it as the leaf read it.  A pair whose second is -2 is a leaf
+// literal and zero, the equation of a sign split (tff_cert.c).
 typedef struct TvCase {
-  I10Vec     items;
-  TvComb    *fin;
-  long long  k;
-  int        identity, pair[2];
+  I10Vec        items;
+  TvComb       *fin;
+  long long     k;
+  int           identity, pair[2];
+  const int    *src;
+  I10Lit      **canon;
+  const I10Lit *zero;
 } TvCase;
 
 typedef struct TvCert {
@@ -209,7 +225,10 @@ typedef struct TvCert {
   long long  k;
   int        identity, pair[2];
   I10StrMap  keys;       // an uninterpreted literal's key -> its literal + 1
-  int        fail;       // a coefficient overflowed
+  int        fail;       // a coefficient overflowed, or a derivation is missing
+  int       *src;        // by leaf literal, its item or -1 (TvCase), when derived
+  I10Lit   **plit;       // by leaf literal, as printed
+  I10Lit   **canon;
 } TvCert;
 
 static TvCert   *g_tv_cert;
@@ -554,6 +573,7 @@ static int tv_item(int kind, int a, int b, int sign, long long scale, const TvCo
   x->ta = (kind == TV_I_SQ) ? g_tv_aterm[a] : NULL;
   x->tb = (kind == TV_I_TPROD || (kind == TV_I_SPLIT && a == 1) || (kind == TV_I_SQ && b >= 0)) ? g_tv_aterm[b]
                                                                                                  : NULL;
+  x->lit = NULL;
   i10_push(&g_tv_cert->items, x);
   return g_tv_cert->items.n - 1;
 }
@@ -617,6 +637,9 @@ static void tv_cert_case(void) {
   k->identity = c->identity;
   k->pair[0] = c->pair[0];
   k->pair[1] = c->pair[1];
+  k->src = c->src;
+  k->canon = c->canon;
+  k->zero = NULL;
   c->fail |= k->fin == NULL && k->identity < 0 && k->pair[0] < 0;
   i10_push(&c->cases, k);
   c->fin = NULL;
@@ -1306,14 +1329,110 @@ static int tv_orient(const I10Atom *e, I10Term **a, I10Term **v) {
   return 1;
 }
 
+// The item of leaf literal i as it stands: its derivation, or a LIT for a
+// literal of the lemma.
+static int tv_cert_src(int i) {
+  TvCert *c = g_tv_cert;
+  if (c->src[i] < 0) {
+    c->src[i] = tv_item(TV_I_LIT, i, 0, 0, 1, NULL);
+    ((TvItem *)c->items.v[c->src[i]])->lit = c->plit[i];
+  }
+  return c->src[i];
+}
+
+// The equation item of the literal from items it (multipliers m, over d)
+// printed as a = v.
+static int tv_cert_eqn(int it, long long m, long long d, I10Term *a, I10Term *v) {
+  TvComb k = {1, &it, &m, d};
+  int e = tv_item(TV_I_EQN, 0, 0, 0, 1, &k);
+  TvItem *x = (TvItem *)g_tv_cert->items.v[e];
+  x->ta = a;
+  x->tb = v;
+  x->lit = i10_lit(0, i10_atom(1, a, v));
+  return e;
+}
+
+// The item of leaf literal i, an equation, solved as a = v: the literal
+// itself when it is printed so, else an EQN over it (a - v is the equation
+// over the coefficient of a, or the equation turned round); -1 when it is
+// neither.
+static int tv_cert_solved(int i, I10Term *a, I10Term *v) {
+  const I10Atom *e = g_tv_cert->plit[i]->a;
+  const char *ka = tn_key(a), *kv = tn_key(v);
+  int h = tv_cert_src(i);
+  if (strcmp(tn_key(e->l), ka) == 0 && strcmp(tn_key(e->r), kv) == 0) {
+    return h;
+  }
+  int s = tn_sort(a);
+  if (s < 0) {
+    return (strcmp(tn_key(e->r), ka) == 0 && strcmp(tn_key(e->l), kv) == 0) ? tv_cert_eqn(h, -1, 1, a, v) : -1;
+  }
+  g_tn_fail = 0;
+  TnPoly *d = tn_add(tn_poly(e->l, s), tn_scale(tn_poly(e->r, s), tn_num(s, -1)));
+  for (int j = 0; !g_tn_fail && j < d->n; j++) {
+    const TnMono *m = d->m[j];
+    if (m->n == 1 && strcmp(m->keys[0], ka) == 0) {
+      return tv_cert_eqn(h, (m->c.n > 0) ? m->c.d : -m->c.d, (m->c.n > 0) ? m->c.n : -m->c.n, a, v);
+    }
+  }
+  return -1;
+}
+
+static int tv_occurs(const I10Term *t, const char *k) {
+  return t != NULL && (strcmp(tn_key(t), k) == 0 || tv_inside(t, k));
+}
+
+static const char *tv_atom_key(const I10Atom *a);
+
+// The literal p with every occurrence of the term of key k replaced by v.
+static I10Lit *tv_rewrite(const I10Lit *p, const char *k, I10Term *v) {
+  I10Term *r = (p->a->r != NULL) ? tv_replace(p->a->r, k, v) : NULL;
+  return i10_lit(p->neg, i10_atom(p->a->eq, tv_replace(p->a->l, k, v), r));
+}
+
+// Leaf literal j with every occurrence of the left side of equation item eq
+// replaced by its right side, when it has one: a CONG.  An arithmetic
+// equation printed so that the rewrite misses an occurrence its canonical
+// form has (now, the leaf's literal after the elimination) is first printed
+// canonically (EQN).
+static void tv_cert_congruence(int j, int eq, const I10Lit *now) {
+  TvCert *c = g_tv_cert;
+  const I10Atom *e = ((const TvItem *)c->items.v[eq])->lit->a;
+  const I10Lit *p = c->plit[j];
+  const char *k = tn_key(e->l);
+  const I10Lit *w = tv_canon_lit(tv_rewrite(p, k, e->r), NULL, NULL);
+  if ((w->neg != now->neg || strcmp(tv_atom_key(w->a), tv_atom_key(now->a)) != 0) && !p->neg && p->a->eq &&
+      tn_sort(p->a->l) >= 0) {
+    g_tn_fail = 0;
+    I10Term *l = tn_term(p->a->l), *r = tn_term(p->a->r);
+    if (!g_tn_fail) {
+      int x = tv_cert_eqn(tv_cert_src(j), 1, 1, l, r);
+      c->src[j] = x;
+      c->plit[j] = (I10Lit *)((const TvItem *)c->items.v[x])->lit;
+      p = c->plit[j];
+    }
+  }
+  if (!tv_occurs(p->a->l, k) && !tv_occurs(p->a->r, k)) {
+    return;
+  }
+  int g = tv_item(TV_I_CONG, eq, tv_cert_src(j), 0, 1, NULL);
+  I10Lit *l = tv_rewrite(p, k, e->r);
+  ((TvItem *)c->items.v[g])->lit = l;
+  c->plit[j] = l;
+  c->src[j] = g;
+}
+
 // Congruence by elimination: the leaf's literals with canonical terms, and
 // each of up to TV_ELIM equations solved for an atom that is then replaced
 // by its value in every other literal, as Gaussian elimination would; an
 // atom eliminated never comes back.  Every literal holds in the leaf, so
 // the replacements keep its meaning.  Into *out; returns their number.
+// When the leaf's literals are derived (g_tv_cert->src), so are the
+// eliminations, on the literals as printed.
 static int tv_elim(I10Lit **ls, int n, I10Lit ***out) {
   I10Lit **r = (I10Lit **)i10_alloc(sizeof(I10Lit *) * (size_t)(n + 1));
   char *used = (char *)i10_alloc((size_t)n + 1);
+  int cert = g_tv_cert != NULL && g_tv_cert->src != NULL;
   for (int i = 0; i < n; i++) {
     r[i] = tv_canon_lit(ls[i], NULL, NULL);
     used[i] = 0;
@@ -1331,11 +1450,21 @@ static int tv_elim(I10Lit **ls, int n, I10Lit ***out) {
     }
     used[best] = 1;
     const char *k = tn_key(a);
+    int eq = cert ? tv_cert_solved(best, a, v) : -1;
+    if (cert && eq < 0) {
+      g_tv_cert->fail = 1;
+    }
     for (int j = 0; j < n; j++) {
       if (j != best) {
         r[j] = tv_canon_lit(r[j], k, v);
+        if (eq >= 0) {
+          tv_cert_congruence(j, eq, r[j]);
+        }
       }
     }
+  }
+  if (cert) {
+    g_tv_cert->canon = r;
   }
   *out = r;
   return n;
@@ -1738,6 +1867,7 @@ typedef struct TvBounds {
   const I10Term *atom[TV_ATOMS];
   long long      lo[TV_ATOMS], hi[TV_ATOMS];
   int            has[TV_ATOMS];   // 1: lo, 2: hi
+  int            from[TV_ATOMS][2];   // the literals lo and hi come from
 } TvBounds;
 
 // The int literal lit as d rel 0, or NULL.
@@ -1781,8 +1911,8 @@ static int tv_bound_ix(const TvBounds *b, const char *key) {
   return -1;
 }
 
-// a * x rel k narrows the bounds of x.
-static void tv_bound_put(TvBounds *b, const TnMono *x, long long a, long long k, int rel) {
+// a * x rel k, literal lit, narrows the bounds of x.
+static void tv_bound_put(TvBounds *b, const TnMono *x, long long a, long long k, int rel, int lit) {
   int i = tv_bound_ix(b, x->key);
   if (i < 0) {
     if (b->n == TV_ATOMS) {
@@ -1803,6 +1933,7 @@ static void tv_bound_put(TvBounds *b, const TnMono *x, long long a, long long k,
     long long lo = (rel == TV_EQ) ? k / a : ce;
     if (!(b->has[i] & 1) || lo > b->lo[i]) {
       b->lo[i] = lo;
+      b->from[i][0] = lit;
     }
     b->has[i] |= 1;
   }
@@ -1810,6 +1941,7 @@ static void tv_bound_put(TvBounds *b, const TnMono *x, long long a, long long k,
     long long hi = (rel == TV_EQ) ? k / a : fl;
     if (!(b->has[i] & 2) || hi < b->hi[i]) {
       b->hi[i] = hi;
+      b->from[i][1] = lit;
     }
     b->has[i] |= 2;
   }
@@ -1843,7 +1975,7 @@ static void tv_bounds(TvBounds *b, const I10Vec *ls) {
       continue;
     }
     // a * x + c rel 0, an integral > as >= 1
-    tv_bound_put(b, x, x->c.n, (rel == TV_GT) ? 1 - c : -c, rel == TV_EQ ? TV_EQ : TV_GE);
+    tv_bound_put(b, x, x->c.n, (rel == TV_GT) ? 1 - c : -c, rel == TV_EQ ? TV_EQ : TV_GE, i);
   }
 }
 
@@ -2124,22 +2256,91 @@ static int tv_smt_leaf(I10Lit **ls, int n) {
   return tv_leaf((I10Lit **)v.v, v.n);
 }
 
-// The refutation of the literals ls by tv_leaf, case by case (without the
-// wide pass's eliminations or the equations integer bounds imply), or NULL
-// when it finds none.
-static TvCert *tv_certify(I10Lit **ls, int n) {
+// The equation x = c that the bounds c <= x <= c of atom i of b give, from
+// the literals ls, as an item: an EQN over an equation literal that gives
+// both, else over the antisymmetry of x - c >= 0 and c - x >= 0, each its
+// literal (cut when strict) rounded by x's coefficient; -1 when there is
+// none.
+static int tv_cert_bound(const TvBounds *b, int i, I10Lit **ls, I10Term *c) {
+  int y[2];
+  for (int side = 0; side < 2; side++) {
+    int lit = b->from[i][side], rel;
+    TnPoly *d = tv_int_rel(ls[lit], &rel);
+    if (d == NULL || d->n == 0 || d->m[0]->n != 1) {
+      return -1;
+    }
+    long long a = d->m[0]->c.n, one = 1;
+    int it = tv_cert_src(lit);
+    if (rel == TV_EQ) {
+      return tv_cert_eqn(it, (a > 0) ? 1 : -1, (a > 0) ? a : -a, (I10Term *)b->atom[i], c);
+    }
+    if (rel == TV_GT) {
+      TvComb k = {1, &it, &one, 1};
+      it = tv_item(TV_I_CUT, 0, 0, 0, 1, &k);
+    }
+    if (a != 1 && a != -1) {
+      TvComb k = {1, &it, &one, (a > 0) ? a : -a};
+      it = tv_item(TV_I_ROUND, 0, 0, 0, 1, &k);
+    }
+    y[side] = it;
+  }
+  return tv_cert_eqn(tv_item(TV_I_ANTI, y[0], y[1], 0, 1, NULL), 1, 1, (I10Term *)b->atom[i], c);
+}
+
+// One refutation of ls by tv_leaf with its steps recorded; with derive, as
+// tv_smt_leaf and the wide pass refute (the equations integer bounds imply
+// added, and eliminations), the leaf's literals derived from the lemma's.
+static TvCert *tv_certify_pass(I10Lit **ls, int n, int derive) {
   TvCert *c = (TvCert *)i10_alloc(sizeof(TvCert));
   c->identity = c->pair[0] = c->pair[1] = -1;
-  int wide = g_tv_wide;
-  g_tv_wide = 0;
+  g_tv_wide = derive;
   g_tv_cert = c;
   tv_tables();
   g_tv_lps = 0;
   g_tv_t0 = clock();
-  int r = tv_leaf(ls, n);
+  int r;
+  if (!derive) {
+    r = tv_leaf(ls, n);
+  } else {
+    I10Vec v = {NULL, 0, 0};
+    c->src = (int *)i10_alloc(sizeof(int) * (size_t)(n + TV_ATOMS + 1));
+    c->plit = (I10Lit **)i10_alloc(sizeof(I10Lit *) * (size_t)(n + TV_ATOMS + 1));
+    for (int i = 0; i < n; i++) {
+      i10_push(&v, ls[i]);
+      c->src[i] = -1;
+      c->plit[i] = ls[i];
+    }
+    TvBounds b;
+    tv_bounds(&b, &v);
+    for (int i = 0; i < b.n; i++) {
+      if (b.has[i] == 3 && b.lo[i] == b.hi[i]) {
+        TaNum k = tn_num(TA_INT, b.lo[i]);
+        I10Term *t = ta_num_term(&k);
+        int e = tv_cert_bound(&b, i, ls, t);
+        if (e >= 0) {
+          c->src[v.n] = e;
+          c->plit[v.n] = (I10Lit *)((TvItem *)c->items.v[e])->lit;
+          i10_push(&v, c->plit[v.n]);
+        }
+      }
+    }
+    r = tv_leaf((I10Lit **)v.v, v.n);
+  }
   g_tv_cert = NULL;
-  g_tv_wide = wide;
   return (r && !c->fail) ? c : NULL;
+}
+
+// The refutation of the literals ls by tv_leaf, case by case, or NULL when
+// it finds none: without the equations integer bounds imply and the wide
+// pass's eliminations when it can, else with them.
+static TvCert *tv_certify(I10Lit **ls, int n) {
+  int wide = g_tv_wide;
+  TvCert *c = tv_certify_pass(ls, n, 0);
+  if (c == NULL) {
+    c = tv_certify_pass(ls, n, 1);
+  }
+  g_tv_wide = wide;
+  return c;
 }
 
 static u32 tv_smt_lit_level(TvSmt *t, const I10Lit *l) {

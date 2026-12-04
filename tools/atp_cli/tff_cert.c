@@ -21,10 +21,12 @@
 //     lemma's literals with the split literals of the case, becomes a lemma
 //     with a certificate: the cuts, products, squares and roundings it
 //     derives and the integer combination of them and of its literals that
-//     is a violated constant.  Each split literal's three signs are a
-//     trichotomy clause.  A lemma with no certificate (one the wide pass's
-//     eliminations or the equations integer bounds imply refute) stays as
-//     it is;
+//     is a violated constant, after the equations it substitutes (integer
+//     bounds' by antisymmetry, solved ones printed by equation, rewrites by
+//     congruence).  Each split literal's three signs are a trichotomy
+//     clause, and the zero sign of a disequation the case reads rewritten a
+//     case clause of its own.  A lemma whose certificate fails its check
+//     stays as it is;
 //   - a chain of binary resolutions down to $false.  The SAT solver solves
 //     those clauses again with its learned clauses logged; each follows
 //     from the clauses before it by unit propagation, which is a chain of
@@ -380,7 +382,7 @@ static I10Atom *tc_less(int s, I10Term *a, I10Term *b) {
   return i10_atom(0, ta_op_term(s, TA_LESS, k, 2), NULL);
 }
 
-// The literal of split item x, given the literals hyp of its lemma.
+// The literal of split item x, given the literals hyp of its leaf.
 static I10Lit *tc_split_lit(const TvItem *x, I10Lit **hyp) {
   if (x->a == 0) {
     const I10Atom *e = hyp[x->b]->a;
@@ -420,7 +422,12 @@ static void tc_used(const TvCase *cs, int j, char *used) {
   used[j] = 1;
   const TvItem *x = (const TvItem *)cs->items.v[j];
   switch (x->kind) {
+    case TV_I_HYP:
+      tc_used(cs, (cs->src != NULL) ? cs->src[x->a] : -1, used);
+      break;
     case TV_I_PROD:
+    case TV_I_ANTI:
+    case TV_I_CONG:
       tc_used(cs, x->a, used);
       tc_used(cs, x->b, used);
       break;
@@ -433,6 +440,24 @@ static void tc_used(const TvCase *cs, int j, char *used) {
   for (int e = 0; x->c != NULL && e < x->c->n; e++) {
     tc_used(cs, x->c->it[e], used);
   }
+}
+
+// The items case cs refutes with: those of its final sum, and the
+// derivations of its identity or pair's literals.
+static void tc_case_used(const TvCase *cs, char *used) {
+  for (int e = 0; cs->fin != NULL && e < cs->fin->n; e++) {
+    tc_used(cs, cs->fin->it[e], used);
+  }
+  int leaf[3] = {cs->identity, cs->pair[0], cs->pair[1]};
+  for (int i = 0; i < 3 && cs->src != NULL; i++) {
+    tc_used(cs, (leaf[i] >= 0) ? cs->src[leaf[i]] : -1, used);
+  }
+}
+
+// The item case cs's leaf literal i is derived by, or -1 (also for -2, the
+// zero of a sign split).
+static int tc_leaf_src(const TvCase *cs, int i) {
+  return (cs->src != NULL && i >= 0) ? cs->src[i] : -1;
 }
 
 // --- the certificates checked again ---------------------------------------------
@@ -507,39 +532,45 @@ static int tc_is_const(const TnPoly *p, long long k) {
   return p->n == 1 && p->m[0]->n == 0 && p->m[0]->c.d == 1 && p->m[0]->c.n == k;
 }
 
+// Literal i of case cs's leaf as printed: its derivation's (pl, by item),
+// or literal i of the lemma (hyp).
+static const I10Lit *tc_leaf_lit(const TvCase *cs, I10Lit **hyp, const I10Lit **pl, int i) {
+  if (i == -2) {
+    return cs->zero;
+  }
+  return (tc_leaf_src(cs, i) >= 0) ? pl[cs->src[i]] : hyp[i];
+}
+
+static int tc_same(const I10Term *a, const I10Term *b) {
+  return strcmp(tn_key(a), tn_key(b)) == 0;
+}
+
+// The literal p with every occurrence of the left side of the equation e
+// replaced by its right side; NULL when e is no equation.
+static const I10Lit *tc_rewrite(const I10Lit *e, const I10Lit *p) {
+  if (e == NULL || p == NULL || e->neg || !e->a->eq) {
+    return NULL;
+  }
+  return tv_rewrite(p, tn_key(e->a->l), e->a->r);
+}
+
 // The certificate of case cs of the lemma whose negated literals are hyp
 // (by item, the literals il and factors f) holds.
 static int tc_check(const TvCase *cs, I10Lit **hyp, I10Lit **il, const long long *f) {
-  if (cs->identity >= 0) {
-    const I10Lit *h = hyp[cs->identity];
-    if (!h->neg || !h->a->eq) {
-      return 0;
-    }
-    int s = tn_sort(h->a->l);
-    return strcmp(tn_key(h->a->l), tn_key(h->a->r)) == 0 ||
-           (s >= 0 && tn_add(tn_poly(h->a->l, s), tn_scale(tn_poly(h->a->r, s), tn_num(s, -1)))->n == 0);
-  }
-  if (cs->pair[0] >= 0) {
-    const I10Lit *a = hyp[cs->pair[0]], *b = hyp[cs->pair[1]];
-    return a->neg != b->neg && strcmp(tv_atom_key(a->a), tv_atom_key(b->a)) == 0;
-  }
-  if (cs->fin == NULL) {
-    return 0;
-  }
   int ni = cs->items.n, s = -1;
   TnPoly **p = (TnPoly **)i10_alloc(sizeof(TnPoly *) * (size_t)(ni + 1));
+  const I10Lit **pl = (const I10Lit **)i10_alloc(sizeof(I10Lit *) * (size_t)(ni + 1));
   int *rel = (int *)i10_alloc(sizeof(int) * (size_t)(ni + 1));
   char *used = (char *)i10_alloc((size_t)ni + 1);
   memset(used, 0, (size_t)ni + 1);
-  for (int e = 0; e < cs->fin->n; e++) {
-    tc_used(cs, cs->fin->it[e], used);
-  }
+  tc_case_used(cs, used);
   g_tn_fail = 0;
   for (int j = 0; j < ni; j++) {
     const TvItem *x = (const TvItem *)cs->items.v[j];
     TnPoly *q = NULL;
-    int r = TV_GE, cr = TV_EQ;
+    int r = TV_GE, cr = TV_EQ, ok = 1, loose = 0;
     p[j] = NULL;
+    pl[j] = NULL;
     rel[j] = TV_GE;
     if (!used[j]) {
       continue;
@@ -547,7 +578,8 @@ static int tc_check(const TvCase *cs, I10Lit **hyp, I10Lit **il, const long long
     switch (x->kind) {
       case TV_I_HYP:
       case TV_I_SPLIT:
-        q = tc_lit_poly(il[j], &r);
+        q = tc_lit_poly((x->kind == TV_I_HYP && cs->src != NULL && cs->src[x->a] >= 0) ? pl[cs->src[x->a]] : il[j],
+                        &r);
         s = (s < 0 && q != NULL) ? q->s : s;
         break;
       case TV_I_CUT:
@@ -581,12 +613,67 @@ static int tc_check(const TvCase *cs, I10Lit **hyp, I10Lit **il, const long long
           q = tn_mul(q, q);
         }
         break;
+      case TV_I_LIT:
+        loose = 1;
+        pl[j] = hyp[x->a];
+        q = tc_lit_poly(pl[j], &r);
+        s = (s < 0 && q != NULL) ? q->s : s;
+        break;
+      case TV_I_ANTI:
+        if (p[x->a] != NULL && p[x->b] != NULL && rel[x->a] != TV_GT && rel[x->b] != TV_GT &&
+            p[x->a]->s == p[x->b]->s && tn_add(p[x->a], p[x->b])->n == 0) {
+          q = p[x->a];
+          r = TV_EQ;
+        }
+        break;
+      case TV_I_EQN: {
+        loose = 1;
+        pl[j] = i10_lit(0, i10_atom(1, (I10Term *)x->ta, (I10Term *)x->tb));
+        int es = tn_sort(x->ta);
+        if (es >= 0) {
+          q = tc_lit_poly(pl[j], &r);
+          TnPoly *t = tc_comb_poly(x->c, f, p, rel, es, &cr);
+          ok = q != NULL && t != NULL && cr == TV_EQ && x->c->den > 0 &&
+               tn_add(t, tn_scale(q, tn_num(es, -x->c->den)))->n == 0;
+        } else {
+          const I10Lit *h = (x->c->n == 1) ? pl[x->c->it[0]] : NULL;
+          long long m = (x->c->n == 1) ? x->c->m[0] * f[x->c->it[0]] : 0;
+          ok = h != NULL && !h->neg && h->a->eq && x->c->den == 1 &&
+               ((m == 1 && tc_same(h->a->l, x->ta) && tc_same(h->a->r, x->tb)) ||
+                (m == -1 && tc_same(h->a->l, x->tb) && tc_same(h->a->r, x->ta)));
+        }
+        break;
+      }
+      case TV_I_CONG:
+        loose = 1;
+        pl[j] = tc_rewrite(pl[x->a], pl[x->b]);
+        ok = pl[j] != NULL;
+        q = ok ? tc_lit_poly(pl[j], &r) : NULL;
+        break;
     }
-    if (q == NULL || q->s != s) {
+    if (!ok || (!loose && (q == NULL || q->s != s))) {
       return 0;
     }
     p[j] = q;
     rel[j] = r;
+  }
+  if (cs->identity >= 0) {
+    const I10Lit *h = tc_leaf_lit(cs, hyp, pl, cs->identity);
+    if (h == NULL || !h->neg || !h->a->eq) {
+      return 0;
+    }
+    const I10Lit *c = tv_canon_lit(h, NULL, NULL);
+    int hs = tn_sort(h->a->l);
+    return tc_same(c->a->l, c->a->r) ||
+           (hs >= 0 && tn_add(tn_poly(h->a->l, hs), tn_scale(tn_poly(h->a->r, hs), tn_num(hs, -1)))->n == 0);
+  }
+  if (cs->pair[0] >= 0) {
+    const I10Lit *a = tc_leaf_lit(cs, hyp, pl, cs->pair[0]), *b = tc_leaf_lit(cs, hyp, pl, cs->pair[1]);
+    return a != NULL && b != NULL && a->neg != b->neg &&
+           strcmp(tv_atom_key(tv_canon_lit(a, NULL, NULL)->a), tv_atom_key(tv_canon_lit(b, NULL, NULL)->a)) == 0;
+  }
+  if (cs->fin == NULL) {
+    return 0;
   }
   int fr = TV_GE;
   long long k = cs->k;
@@ -595,9 +682,40 @@ static int tc_check(const TvCase *cs, I10Lit **hyp, I10Lit **il, const long long
          ((fr == TV_EQ) ? k != 0 : (fr == TV_GT) ? k <= 0 : k < 0);
 }
 
+// The clause of the zero sign of case cs's split of its leaf literal d, a
+// disequation the leaf reads as e (not the lemma's literal): the lemma's
+// literals and e's equation, refuted as complementary to d's derivation, so
+// that the split's trichotomy resolves with it; NULL when that fails its
+// check.
+static TcCl *tc_zero(const TvCase *cs, const TcCl *cl, I10Lit **hyp, I10Lit **il, long long *f, int d,
+                     const I10Lit *e, int i) {
+  TvCase *z = (TvCase *)i10_alloc(sizeof(TvCase));
+  *z = *cs;
+  z->fin = NULL;
+  z->identity = -1;
+  z->pair[0] = d;
+  z->pair[1] = -2;
+  z->zero = i10_lit(0, e->a);
+  if (!tc_check(z, hyp, il, f)) {
+    return NULL;
+  }
+  I10Lit **ls = (I10Lit **)i10_alloc(sizeof(I10Lit *) * (size_t)(cl->n + 2));
+  memcpy(ls, hyp, sizeof(I10Lit *) * (size_t)cl->n);
+  ls[cl->n] = (I10Lit *)z->zero;
+  TcCl *c = tc_clause(ls, cl->n + 1, 1);
+  if (c != NULL) {
+    c->lemma = i;
+    c->cs = z;
+    c->il = il;
+    c->f = f;
+  }
+  return c;
+}
+
 // Lemma i (its clause cl) certified: a clause for each case of its
 // refutation, with the case's certificate, and the trichotomy clause of
-// each split literal, in place of cl; 0 when it has no certificate.
+// each split literal (and the zero sign's clause of one read rewritten), in
+// place of cl; 0 when it has no certificate.
 static int tc_certify(const TcCl *cl, int i) {
   I10Lit **hyp = (I10Lit **)i10_alloc(sizeof(I10Lit *) * (size_t)(cl->n + 1));
   for (int j = 0; j < cl->n; j++) {
@@ -623,12 +741,31 @@ static int tc_certify(const TcCl *cl, int i) {
       const TvItem *x = (const TvItem *)cs->items.v[j];
       int ok = 1;
       switch (x->kind) {
-        case TV_I_HYP:
-          il[j] = hyp[x->a];
+        case TV_I_HYP: {
+          // a derived literal's, or a lemma's with its sides turned round in
+          // the leaf, row is of the other sign
+          int d = (cs->src != NULL) ? cs->src[x->a] : -1;
+          il[j] = (d >= 0) ? (I10Lit *)((const TvItem *)cs->items.v[d])->lit : hyp[x->a];
           f[j] = x->scale;
+          int r;
+          TnPoly *pp = (cs->canon != NULL) ? tc_lit_poly(il[j], &r) : NULL;
+          TnPoly *pc = (pp != NULL) ? tc_lit_poly(cs->canon[x->a], &r) : NULL;
+          if (pc != NULL && pp->n > 0 && pp->s == pc->s && tn_add(pp, pc)->n == 0) {
+            f[j] = -x->scale;
+          }
+          break;
+        }
+        case TV_I_LIT:
+          il[j] = hyp[x->a];
+          f[j] = 1;
           break;
         case TV_I_SPLIT: {
-          I10Lit *l = tc_split_lit(x, hyp);
+          // a disequation of the leaf is split as the leaf read it; when that
+          // is not the lemma's literal, its zero sign is a clause too
+          I10Lit **lits = (cs->canon != NULL) ? cs->canon : hyp;
+          int zero = x->a == 0 && cs->canon != NULL &&
+                     (x->b >= cl->n || strcmp(tv_atom_key(lits[x->b]->a), tv_atom_key(hyp[x->b]->a)) != 0);
+          I10Lit *l = tc_split_lit(x, lits);
           int av = tc_atom_var(l->a);   // before reading g_tc_atom.v, which it may move
           const I10Atom *a = (const I10Atom *)g_tc_atom.v[av];
           int flip = a->eq && strcmp(tn_key(a->l), tn_key(l->a->l)) != 0;
@@ -638,9 +775,16 @@ static int tc_certify(const TcCl *cl, int i) {
           const char *key = tv_atom_key(l->a);
           if (!i10_ss_has(&tris, key)) {
             i10_ss_add(&tris, key);
-            TcCl *t = tc_trichotomy(x, hyp);
+            TcCl *t = tc_trichotomy(x, lits);
             if (t != NULL) {
               i10_push(&add, t);
+            }
+            TcCl *z = zero ? tc_zero(cs, cl, hyp, il, f, x->b, lits[x->b], i) : NULL;
+            if (zero && z == NULL) {
+              return 0;
+            }
+            if (z != NULL) {
+              i10_push(&add, z);
             }
           }
           break;
@@ -706,14 +850,17 @@ static const char *tc_cert(const TcCl *c) {
   int ni = cs->items.n;
   char *used = (char *)i10_alloc((size_t)ni + 1);
   const char **nm = (const char **)i10_alloc(sizeof(char *) * (size_t)(ni + 1));
-  for (int e = 0; cs->fin != NULL && e < cs->fin->n; e++) {
-    tc_used(cs, cs->fin->it[e], used);
-  }
-  int count[8] = {0};
+  tc_case_used(cs, used);
+  int count[16] = {0};
   const char *s = "";
   for (int j = 0; j < ni; j++) {
     const TvItem *x = (const TvItem *)cs->items.v[j];
-    if (x->kind == TV_I_HYP || x->kind == TV_I_SPLIT) {
+    if (x->kind == TV_I_HYP || x->kind == TV_I_SPLIT || x->kind == TV_I_LIT) {
+      int d = (x->kind == TV_I_HYP && cs->src != NULL) ? cs->src[x->a] : -1;
+      if (d >= 0) {
+        nm[j] = nm[d];
+        continue;
+      }
       CdclLit l = cdcl_lit((u32)tc_atom_var(c->il[j]->a), !c->il[j]->neg);
       for (int p = 0; p < c->n; p++) {
         nm[j] = (c->l[p] == l) ? i10_fmt("h%d", p + 1) : nm[j];
@@ -723,7 +870,7 @@ static const char *tc_cert(const TcCl *c) {
     if (!used[j]) {
       continue;
     }
-    nm[j] = i10_fmt("%c%d", "hhcpqsr"[x->kind], ++count[x->kind]);
+    nm[j] = i10_fmt("%c%d", "hhcpqsrhaeg"[x->kind], ++count[x->kind]);
     const char *step = "";
     switch (x->kind) {
       case TV_I_CUT:
@@ -746,16 +893,38 @@ static const char *tc_cert(const TcCl *c) {
         step = i10_fmt("square(%s, $fot(%s))", nm[j], t);
         break;
       }
+      case TV_I_ANTI:
+        step = i10_fmt("antisymmetry(%s, %s, %s)", nm[j], nm[x->a], nm[x->b]);
+        break;
+      case TV_I_EQN:
+        step = i10_fmt("equation(%s, [%s], %lld, $fot(%s), $fot(%s))", nm[j], tc_comb(c, x->c, nm), x->c->den,
+                       tc_term(x->ta), tc_term(x->tb));
+        break;
+      case TV_I_CONG:
+        step = i10_fmt("congruence(%s, %s, %s)", nm[j], nm[x->a], nm[x->b]);
+        break;
     }
     s = i10_fmt("%s%s, ", s, step);
   }
-  // identity and pair are positions in the lemma's literals, the clause's
-  // first ones.
+  // identity and pair are positions in the leaf's literals: a derived one's
+  // step, or the lemma's, the clause's first ones.
+  const char *in[3];
+  int leaf[3] = {cs->identity, cs->pair[0], cs->pair[1]};
+  for (int i = 0; i < 3; i++) {
+    int d = tc_leaf_src(cs, leaf[i]);
+    in[i] = (d >= 0) ? nm[d] : i10_fmt("h%d", leaf[i] + 1);
+  }
+  if (cs->zero != NULL) {
+    CdclLit l = cdcl_lit((u32)tc_atom_var(cs->zero->a), !cs->zero->neg);
+    for (int p = 0; p < c->n; p++) {
+      in[2] = (c->l[p] == l) ? i10_fmt("h%d", p + 1) : in[2];
+    }
+  }
   if (cs->identity >= 0) {
-    return i10_fmt("identity(h%d)", cs->identity + 1);
+    return i10_fmt("%sidentity(%s)", s, in[0]);
   }
   if (cs->pair[0] >= 0) {
-    return i10_fmt("complementary(h%d, h%d)", cs->pair[0] + 1, cs->pair[1] + 1);
+    return i10_fmt("%scomplementary(%s, %s)", s, in[1], in[2]);
   }
   return i10_fmt("%ssum([%s], %lld)", s, tc_comb(c, cs->fin, nm), cs->k);
 }
