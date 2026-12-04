@@ -960,7 +960,7 @@ static u8 pp_core_dpll(const CnfSatClause *cl, const u8 *on, u32 n,
       for (u32 w = 0; w < CNF_GMASK_WORDS; w++) {
         u64 p = cl[i].pos.w[w], q = cl[i].neg.w[w];
         u64 a = asg.w[w], v = val.w[w];
-        if (((p & a & v) | (q & a & ~v)) != 0ull) {
+        if (((p & a & v) | (q & a & ~v) | (p & q)) != 0ull) {
           satisfied = 1u;
           break;
         }
