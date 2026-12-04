@@ -13,7 +13,7 @@ measures the same work from the competition's side.
 | --- | --- | --- |
 | UEQ (unit equality) | unfailing completion, Waldmeister's trajectory step for step; CASC-J13 4th of 10 (269/400) | superposition; first at CASC-J13 (Vampire 5.0.1, 370/400) |
 | CNF, FOF (first order) | clausification, then the `sup` lane (the clausal engine, `src/fol/sat.c`, in the superposition calculus with the Discount loop and AVATAR, as short attempts; [casc_strategy.md](casc_strategy.md) section 3.1) beside the lanes that encode the problem equationally (Horn clauses via ifeq) after a bounded clausal pre-pass; 91/400 at CASC-J13, 108/400 since, at 180 s | full superposition with literal selection, AVATAR, subsumption resolution, demodulation; first at CASC-J13 in FOF (381/400) |
-| FNT, SAT (models) | finite-model enumeration (`src/ffmep/`); 32/150 FNT | the SAT-based finite model builder |
+| FNT, SAT (models) | a SAT-based finite model builder (MACE style, after Paradox: flattening, clause splitting, a CDCL solver growing across domain sizes, the least-number heuristic), every model checked against the original records; on one core at 120 s, 18 of 30 FNT and 24 of 30 SAT problems of the baseline sample ([finite_models.md](finite_models.md)) | the SAT-based finite model builder, multi-sorted; 20 and 23 of the same 30 |
 | TF0 (typed, monomorphic) | the TPTP reader translates to FOF, sound and complete by monotonicity (nonmonotonic sorts tagged), then the FOF pipeline runs; no sorts in unification or the orderings ([typed_first_order.md](typed_first_order.md)) | sorts in unification, ordering and clausification |
 | TF1 (typed, polymorphic) | the reader translates to FOF with types as terms: type arguments kept, the variables monotonicity flags tagged by a binary `tag(Type, term)` (Blanchette, Boehme, Popescu and Smallbone); sound, no model is claimed; TX1 and polymorphic arithmetic give up ([typed_first_order.md](typed_first_order.md)); 20/30 of a TF1 sample at 120 s on one core (Vampire 26, E none), 13 of the 20 proofs verified by `--check` and 7 left unconfirmed at the Horn encoding's `equality_encoding` steps | polymorphic superposition |
 | TFA, TXF (arithmetic) | TFA: the TF0 translation plus evaluation of ground arithmetic, theory normalization to polynomials, a decision procedure for conjectures that arithmetic decides given definitions and axiom instances (linear arithmetic over monomials with low-degree products and integer cuts), and a fixed set of theory axioms per arithmetic symbol used, after Vampire; sound, incomplete, never Satisfiable ([typed_first_order.md](typed_first_order.md)); 19/30 of a TFA sample at 120 s on one core (Vampire 27), and of TypeTheory's tfa export at 60 s on one core 173 oracle and 178 realistic problems of 284 (Vampire 179 and 187), none verified bad; TXF (FOOL, TX0): translated to TF0 first, formulas in term position split out of their atoms, models kept when no arithmetic sort occurs; 18/30 of a TXF sample at 120 s on one core (Vampire 25; 6 of the 30 are polymorphic TX1, which gives up) | evaluation, theory axioms, ALASCA, AVATAR modulo theories; FOOL by the same translation, formulas in term position named, and FOOL paramodulation |
@@ -51,7 +51,12 @@ arithmetic).
    induction, as Vampire generates induction formulas from goals.
 5. **AVATAR**: splitting with a SAT solver, over the clausal engine.
 6. **Finite model building** with a SAT solver, for FNT and for refuting
-   false conjectures before a long proof search.
+   false conjectures before a long proof search. In place
+   ([finite_models.md](finite_models.md)): a capped phase after the
+   one-element gate and an `fmb` lane, second in the one-core sequence;
+   367 to 1371 of the library's 1953 Satisfiable and CounterSatisfiable
+   problems rated below 1, at 30 s on one core. Sort inference, symmetry
+   breaking beyond the constants and wide Skolem functions remain.
 7. **THF beyond TH0, and TF1 beyond the translation.** TH0 is read
    through a first-order encoding (done: [higher_order.md](higher_order.md));
    TH1, choice and higher-order unification remain. For TF1: polymorphic

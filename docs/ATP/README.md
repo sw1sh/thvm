@@ -61,6 +61,11 @@ analysis.
   input (TH0): the applicative encoding in TF0 (definitions unfolded,
   application symbols, lambda lifting, extensionality), why it is sound,
   why it never claims a model, and what it refuses.
+* [finite_models.md](finite_models.md): the SAT-based finite model builder
+  behind the Satisfiable and CounterSatisfiable answers: the CDCL solver, the
+  encoding (miniscoping, flattening, splitting, grounding), symmetry breaking,
+  the budget, the check that makes a claim sound, and where it runs in the
+  schedule.
 * [casc_strategy.md](casc_strategy.md): how FindProof proves competition
   problems: the problem pipeline, the transforms, the concurrent slice
   schedule, the engine loop, the proof output.

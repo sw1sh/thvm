@@ -141,7 +141,7 @@ given knob set reproduces a bench run exactly.
 ## 3. The portfolio: concurrent slices
 
 `FindProof --schedule` runs a **portfolio** of strategy slices concurrently
-(the `SCHEDULE[]` table in `tools/atp_cli/main.c`, 47 slices). Each slice
+(the `SCHEDULE[]` table in `tools/atp_cli/main.c`, 49 slices). Each slice
 is a full `FindProof` invocation with a distinct flag set, forked into its
 own process group, each given the full wall clock; the **first slice to print `SZS status Unsatisfiable` wins** and the rest are
 killed. Concurrency width is `THVM_ATP_SCHED_MAX_PAR` (default 5; the
@@ -175,6 +175,7 @@ every slice with its flags):
 | `twee-raw`, `bare-raw`, `flatten-bare-raw` | `--canon-input=0` variants | recover problems whose ORIGINAL presentation the canonical form loses (LAT149-1, BOO015-10) |
 | `wm-gj`, `lazy-gj`, `bare-gj` | ground-join backups | launch only when an early slice exits |
 | `sup` | `--fof-sup=1` | CNF/FOF input: clausal superposition attempts sharing the slice (section 3.1); exits fast on unit-equality input. Last: on one core the lanes after the fitted list each take all the wall left, and this one does not exit early |
+| `fmb` | `--fmb-slice=2` | the finite model builder alone over its wall, any input (section 3.2); last here, so it never takes a proof slice's turn, and second in the one-core lists (section 3.3) |
 
 Every UEQ-tuned slice also carries `--fof-sat=0` (see the pre-pass dedup note
 in section 3.1). The portfolio is the design: no single strategy proves the
@@ -330,11 +331,29 @@ Three mechanisms ride along:
   engine ever differed; on FOF input the pre-pass now runs only in the lanes
   that vary it (`wm` keeps the default discipline).
 
-### 3.2 Satisfiable answers: the one-element model (FNT)
+### 3.2 Satisfiable answers: finite models (FNT, SAT)
 
-FindProof's only Satisfiable / CounterSatisfiable answer on FOF input is a
-**one-element model**, found by the gate `fof_one_elt_sat`
-(`tools/atp_cli/fof_split.c`) and claimed by `fof_one_elt_claim`.
+FindProof answers Satisfiable / CounterSatisfiable with a finite model, from
+two sources, each claimed only after the model is checked against every
+original record:
+
+- a **one-element model**, found by the gate `fof_one_elt_sat`
+  (`tools/atp_cli/fof_split.c`) and claimed by `fof_one_elt_claim`
+  (the rest of this section);
+- a model of size 1, 2, 3, ... from the **finite model builder**
+  (`tools/atp_cli/fmb.c` over the CDCL solver of `src/cdcl/`;
+  [finite_models.md](finite_models.md) has the encoding, the budget and the
+  soundness argument). It runs right after the gate, as a capped phase (a
+  tenth of the wall on the work clock, 1 to 15 s) in a direct run and in the
+  `wm` slice of a concurrent schedule, in a forked child for unit-equality
+  input (which skips the clausal front end); and as the `fmb` lane, the
+  builder alone: last in `SCHEDULE[]`, and second in both one-core lists
+  (section 3.3), where it replaces the phase. Its claim keeps every refusal
+  listed below, refuses typed and arithmetic input, and evaluates each record
+  over the whole domain from the found tables. `THVM_ATP_FMB=0` switches it
+  off.
+
+The one-element gate:
 
 - **The gate.** It runs right after clausification, on the FULL clause set
   (every record's clauses; SInE, the pre-pass and the equational encoding
@@ -383,7 +402,8 @@ FindProof's only Satisfiable / CounterSatisfiable answer on FOF input is a
   lemma / theorem / corollary / conjecture / negated_conjecture / plain.
 - **Output.** `% SZS status Satisfiable` (no conjecture) or
   `CounterSatisfiable`, then `% SZS output start FiniteModel` in Vampire
-  5.0.1's form: `tff` declarations, a `finite_domain` axiom over
+  5.0.1's form (the builder's has `n` elements and a `distinct_domain`
+  axiom): `tff` declarations, a `finite_domain` axiom over
   `'fmb_$i_1'`, one definition per symbol (constants `c = 'fmb_$i_1'`,
   function tables, propositions `p` / `~p`, predicate tables), every input
   symbol in the problem's own spelling (the stand-in names of the unquoting
@@ -437,6 +457,12 @@ and SAT 7 of 30 each.
   rest). The UEQ list covers the 50 that some lane solves within 20 s in 83 s
   of limits, where the best single lane (`twee-raw`) solves 41; the other
   list covers 118 in 75 s, where `wm` solves 99. Most limits are 1 or 2 s.
+- **The finite model builder** is placed by hand, not fitted: the `fmb` lane
+  runs second in both lists with 6 s at a 120 s wall (2 s at 30 s), since
+  most models it finds take well under a second, and the lists' `wm` runs
+  skip the builder's capped phase (section 3.2). With it the sequence
+  answers 18 of the 30 FNT and 24 of the 30 SAT problems of the baseline
+  sample at 120 s ([finite_models.md](finite_models.md)).
 - **Many cores are unchanged.** With more than one slot every lane launches
   with the whole remaining wall and the first proof wins, as above.
 
