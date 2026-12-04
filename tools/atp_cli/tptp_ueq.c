@@ -79,6 +79,8 @@ static void tp_giveup(const char *why) {
 #define TP_GATE_TGT_SEL "tgt-sel slice: conjecture symbols cover the signature"
 #define TP_GATE_EQUALS  "equals-goal slice: no existential goal to encode"
 #define TP_GATE_NARROWQ "narrow-queue slice: goal is ground"
+#define TP_GATE_SUP_UEQ "sup slice: unit-equality input"
+#define TP_GATE_SUP_HORN "sup slice: Horn input"
 
 // --- front-end wall ----------------------------------------------------
 // The engine measures its wall from its own start; the stages before it

@@ -123,7 +123,7 @@ given knob set reproduces a bench run exactly.
 ## 3. The portfolio: concurrent slices
 
 `FindProof --schedule` runs a **portfolio** of strategy slices concurrently
-(the `SCHEDULE[]` table in `tools/atp_cli/main.c`, 46 slices). Each slice
+(the `SCHEDULE[]` table in `tools/atp_cli/main.c`, 47 slices). Each slice
 is a full `FindProof` invocation with a distinct flag set, forked into its
 own process group, each given the full wall clock; the **first slice to print `SZS status Unsatisfiable` wins** and the rest are
 killed. Concurrency width is `THVM_ATP_SCHED_MAX_PAR` (default 5; the
@@ -155,6 +155,7 @@ every slice with its flags):
 | `tgt` | `--tgt=1 --preset=none --horn=0` | goal-subterm naming (SYN615-10) |
 | `twee-raw`, `bare-raw`, `flatten-bare-raw` | `--canon-input=0` variants | recover problems whose ORIGINAL presentation the canonical form loses (LAT149-1, BOO015-10) |
 | `wm-gj`, `lazy-gj`, `bare-gj` | ground-join backups | launch only when an early slice exits |
+| `sup` | `--fof-sup=1` | CNF/FOF input: clausal superposition attempts sharing the slice (section 3.1); exits fast on unit-equality input. Last: on one core the lanes after the fitted list each take all the wall left, and this one does not exit early |
 
 Every UEQ-tuned slice also carries `--fof-sat=0` (see the pre-pass dedup note
 in section 3.1). The portfolio is the design: no single strategy proves the
@@ -172,6 +173,67 @@ Horn-only give-up, `2` eq-reifies predicate atoms too). Before the equational
 lanes run, a bounded clausal-saturation pre-pass (`fof_clausal_prepass` in
 `tools/atp_cli/fof_split.c`, stepping the clausal engine of `src/fol/sat.c`) races resolution/superposition on the clausal form for up to
 60% of the remaining wall (step budget `--fof-sat`).
+
+**The superposition lane (`sup`, `--fof-sup=1`).** This lane runs the
+clausal engine the way Vampire runs a CNF/FOF problem, before any equational
+encoding: the attempts of `FOF_SUP_SCHEDULE` (`tools/atp_cli/fof_split.c`)
+share the slice's wall in proportion to their weights, and the lane gives up
+when the last one ends. Unit-equality input gives up at once (`sup slice:
+unit-equality input`); `--fof-sup=2` also skips Horn input (`sup slice: Horn
+input`). On one core the lane runs in `SEQ_REST` with a 12 s limit at a
+120 s wall (section 3.3). Every attempt turns on three engine modes of
+`src/fol/sat.c` that the pre-pass leaves off by default:
+
+- **The superposition calculus** (`--fol-sup`): an equality literal lies
+  below every predicate literal and equality literals compare by the
+  multiset of their sides (a negative one counting each side twice), so
+  maximality follows the calculus instead of comparing bare atoms;
+  factoring, equality resolution and equality factoring fire only on
+  eligible literals, and superposition only into the side of an equation
+  that is not smaller.
+- **The Discount loop** (`--fol-discount`): only active clauses simplify. A
+  derived clause meets the active set alone; the given clause is re-checked
+  as it activates and then subsumes and demodulates the active set
+  backward. The Otter loop's forward and backward passes over every stored
+  clause dominated the run: GEO063-3 went from about 1k to 10k steps in
+  10 s.
+- **The age:weight ratio** (`--fol-awr=A:W`): Vampire's `awr`.
+
+Demodulation in every clausal run now uses each unit equation in the
+directions the ordering allows (left to right, right to left, or both
+checked per instance when unorientable); before, only the left-to-right
+direction was tried, and a variable left side was tried everywhere and
+always failed the ordering check. Subsumption first collects, for each
+literal of the subsumer, the target literals it matches on its own, fails
+when one has none, and backtracks over the literals with the fewest
+candidates first (SYN488-1: twice the steps per second).
+
+| attempt | selection | precedence | age:weight | AVATAR | weight |
+|---|---|---|---|---|---|
+| `sup-av-max` | none | frequency | 1:4 | on | 0.10 |
+| `sup-av` | first negative | label order | 1:1 | on | 0.10 |
+| `sup-av-goal` | largest negative | frequency, conjecture symbols first | 1:5 | on | 0.08 |
+| `sup-goal` | largest negative | frequency, conjecture symbols first | 1:5, conjecture tier | off | 0.08 |
+
+The attempts came from 20 s single-attempt runs on the 28 non-Horn problems
+that Vampire 5.0.1 proves in under 1.3 s while every FindProof lane gave up
+at 120 s. AVATAR decides the propositional-heavy shapes (SWC028-1 0.0 s,
+SYN645-1 0.2 s, SYN488-1 2.1-6.6 s, SYN485-1 1.1-14.5 s across the
+attempts); `sup-av-max` alone proves SEU026+1 (2.6 s), `sup-goal` alone
+LCL504+1 (27 s, past its share at a 120 s wall). `--fof-sup-only=NAME`
+runs one attempt with the whole slice, and `--fof-sup-only=env` one the
+`--fol-*` knobs configure, for tuning. The rest of the list (large SInE
+cones of 5k-50k clauses, and runs that fill the term heap with a million
+passive clauses in 10 s) needs what Vampire has and this engine lacks:
+the limited-resource strategy tuned to the run, subsumption resolution, and
+a faster inner loop.
+
+With the lane first, the schedule proves 6 of the 28 at 120 s (GEO063-3
+13.5 s, SEU026+1 2.3 s, SWC028-1 0.1 s, SYN485-1 1.2 s, SYN488-1 3.0 s,
+SYN645-1 16.2 s; none before), and 127 of a sample of 300 CNF and FOF
+problems (TPTP 10.0.0, status Unsatisfiable or Theorem, rating below 1) at
+60 s, against 100 before: 28 gained, one lost (SWV251-1, which `wm` proved
+at 51 s and the lane's share now pushes past the wall).
 
 **Walls and clocks.** Every front-end stage -- clausification, the
 one-element gate, the encoding, the pre-pass (inside a step too), the Horn

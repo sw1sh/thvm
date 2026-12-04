@@ -12,7 +12,7 @@ measures the same work from the competition's side.
 | TPTP category | thvm today | Vampire |
 | --- | --- | --- |
 | UEQ (unit equality) | unfailing completion, Waldmeister's trajectory step for step; CASC-J13 4th of 10 (269/400) | superposition; first at CASC-J13 (Vampire 5.0.1, 370/400) |
-| CNF, FOF (first order) | clausification, then an equational encoding (Horn clauses via ifeq) and a bounded clausal resolution and superposition pre-pass (`src/fol/sat.c`); 91/400 at CASC-J13, 108/400 since, at 180 s | full superposition with literal selection, AVATAR, subsumption resolution, demodulation; first at CASC-J13 in FOF (381/400) |
+| CNF, FOF (first order) | clausification, then the `sup` lane (the clausal engine, `src/fol/sat.c`, in the superposition calculus with the Discount loop and AVATAR, as short attempts; [casc_strategy.md](casc_strategy.md) section 3.1) beside the lanes that encode the problem equationally (Horn clauses via ifeq) after a bounded clausal pre-pass; 91/400 at CASC-J13, 108/400 since, at 180 s | full superposition with literal selection, AVATAR, subsumption resolution, demodulation; first at CASC-J13 in FOF (381/400) |
 | FNT, SAT (models) | finite-model enumeration (`src/ffmep/`); 32/150 FNT | the SAT-based finite model builder |
 | TF0 (typed, monomorphic) | the TPTP reader translates to FOF, sound and complete by monotonicity (nonmonotonic sorts tagged), then the FOF pipeline runs; no sorts in unification or the orderings ([typed_first_order.md](typed_first_order.md)) | sorts in unification, ordering and clausification |
 | TF1 (typed, polymorphic) | none | polymorphic superposition |
@@ -36,6 +36,10 @@ arithmetic).
    a pre-pass: a given-clause loop with literal selection, demodulation,
    subsumption and subsumption resolution, with TSTP proof output for every
    inference (TypeTheory re-proves each inference with its own tactics).
+   The `sup` lane is the first part: the superposition calculus, the
+   Discount loop, oriented demodulation and AVATAR, run as short attempts
+   in the CNF/FOF schedule. Subsumption resolution, the limited-resource
+   strategy tuned to the run, and a faster inner loop remain.
 3. **Arithmetic (TFA)**: evaluation of ground arithmetic and theory axioms
    first (done: [typed_first_order.md](typed_first_order.md)), then
    ALASCA-style linear arithmetic superposition; the theory phases of

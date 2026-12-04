@@ -745,7 +745,7 @@ class RunArmsParsers(unittest.TestCase):
         listing = "".join("%s\t%s\n" % m for m in re.findall(
             r'^  \{"([^"]+)",\s*"([^"]*)",\s*[0-9.]+\},', run_arms.read_text(main_c), re.M))
         lanes = dict(run_arms.parse_lane_listing(listing))
-        self.assertEqual(len(lanes), 46)
+        self.assertEqual(len(lanes), 47)
         ungated = sorted(k for k, v in lanes.items() if not g(v))
         self.assertEqual(ungated, sorted(["unfold-tgt", "flatten-bare", "tgt-ax", "bare", "ifeq",
                                           "tgt", "tgt-fold", "bare-raw", "flatten-bare-raw"]))

@@ -1500,6 +1500,62 @@ static int fof_u64_cmp(const void *a, const void *b) {
 // Floor on the pre-pass share of the remaining wall (fof_prepass_run).
 static double g_fof_pp_min_frac = 0.0;
 
+// One clausal saturation's configuration.  The pre-pass reads it from
+// the THVM_FOL_* knobs (fof_pp_cfg_env); the superposition lane sets one
+// per attempt (FOF_SUP_SCHEDULE).
+typedef struct {
+  const char *name;
+  int    select;      // CnfSelection
+  int    avatar;      // cnf_set_avatar: 0 off, 1 every clause, 2 scoped
+  int    lrs;         // limited-resource strategy
+  long   sp, spb;     // KBO precedence: THVM_FOL_SP / THVM_FOL_SPB
+  long   s2a;         // sine_to_age coefficient, 0 off
+  int    sup;         // cnf_set_sup: the superposition calculus
+  int    discount;    // cnf_set_discount: only active clauses simplify
+  u32    awr_age;     // age:weight ratio, 0:0 = the engine's age_ratio
+  u32    awr_wt;
+  int    goal_tier;   // -1 = the engine default (THVM_FOL_GOAL_TIER)
+  long   sine;        // SInE cone above this many clauses, -1 off
+  double share;       // pre-pass: share of the remaining wall;
+                      // lane attempt: weight of its slice of the lane
+} FofPpCfg;
+
+static long fof_env_long(const char *name, long dflt) {
+  const char *e = getenv(name);
+  return (e != NULL && e[0] != '\0') ? atol(e) : dflt;
+}
+
+static void fof_pp_cfg_env(FofPpCfg *c) {
+  memset(c, 0, sizeof *c);
+  c->name = "pre-pass";
+  c->select = (int)fof_env_long("THVM_FOL_SELECT", CNF_SELECT_NEGATIVE);
+  c->avatar = (int)fof_env_long("THVM_FOL_AVATAR", 0);
+  c->lrs = fof_env_long("THVM_FOL_LRS", 0) != 0;
+  c->sp = fof_env_long("THVM_FOL_SP", 0);
+  c->spb = fof_env_long("THVM_FOL_SPB", 0);
+  c->s2a = fof_env_long("THVM_ATP_S2A", 0);
+  c->sup = fof_env_long("THVM_FOL_SUP", 0) != 0;
+  c->discount = fof_env_long("THVM_FOL_DISCOUNT", 0) != 0;
+  const char *awr = getenv("THVM_FOL_AWR");
+  unsigned a = 0, w = 0;
+  if (awr != NULL && sscanf(awr, "%u:%u", &a, &w) == 2) {
+    c->awr_age = a;
+    c->awr_wt = w;
+  }
+  c->goal_tier = -1;
+  // SInE cone over the clausified set (THVM_ATP_FOF_SINE): default ON
+  // above 512 clauses, =0 off, N>1 sets the threshold.
+  long v = fof_env_long("THVM_ATP_FOF_SINE", 1);
+  c->sine = (v == 0) ? -1 : (v > 1) ? v : 512;
+  // THVM_ATP_FOF_SAT_WALL: the pre-pass share of the REMAINING wall,
+  // percent (default 60 -- the historical guard).  95+ hands the whole
+  // slice wall to the clausal saturation: the pure-saturation lanes,
+  // where the equational hand-off after the guard would only re-cover
+  // the unit-resulting fragment anyway.
+  long p = fof_env_long("THVM_ATP_FOF_SAT_WALL", 60);
+  c->share = (p > 0 && p <= 100) ? (double)p / 100.0 : 0.6;
+}
+
 // --- clausal-saturation pre-pass ------------------------------------------
 // Non-Horn refutations regularly need case analysis (paramodulation
 // from equality literals inside multi-literal clauses; PUZ001+1's
@@ -1521,19 +1577,14 @@ static double g_fof_pp_min_frac = 0.0;
 // goal bonus.
 static int fof_clausal_prepass_once(FolClause **cls, const u8 *ccnj, int ncl,
                                     const u8 *sine_keep, u32 budget,
-                                    AtpStatus *st_out) {
+                                    const FofPpCfg *cfg, AtpStatus *st_out) {
   CnfState *s = cnf_init(budget);
   if (s == NULL) return 0;
   // Literal selection (THVM_FOL_SELECT): default first-negative, the
   // historical hardwired policy.  0 = none (pure ordered-maximal),
   // 2 = first-positive, 3 = largest-negative -- the selection-
   // diversity lever the fof-sel* slices race.
-  {
-    const char *e = getenv("THVM_FOL_SELECT");
-    cnf_set_select(s, (e == NULL || e[0] == '\0')
-                          ? CNF_SELECT_NEGATIVE
-                          : (CnfSelection)atoi(e));
-  }
+  cnf_set_select(s, (CnfSelection)cfg->select);
   // AVATAR-lite component splitting: OFF by default -- the 240s pod
   // A/B showed default-ON costs net solves (-8/+3 vs the unsplit
   // prepass; splitting reshapes search on problems the plain prepass
@@ -1542,20 +1593,17 @@ static int fof_clausal_prepass_once(FolClause **cls, const u8 *ccnj, int ncl,
   // join the schedule, they do not move a winning default.
   // THVM_FOL_AVATAR=1 splits every stored clause, =2 scopes the guard
   // spend to input + conjecture-descended clauses (see sat.c).
-  {
-    const char *e = getenv("THVM_FOL_AVATAR");
-    cnf_set_avatar(s, (u8)((e == NULL || e[0] == '\0') ? 0u
-                                                       : (u8)atoi(e)));
-  }
+  cnf_set_avatar(s, (u8)cfg->avatar);
   // Limited-resource strategy (THVM_FOL_LRS): discard passive clauses
   // the observed pick rate says cannot be reached before the wall
   // guard (Vampire's lrs saturation shape).  Off by default; the
   // fof-lrs slice turns it on.  The run loop below feeds the estimate
   // via cnf_lrs_tick.
-  {
-    const char *e = getenv("THVM_FOL_LRS");
-    if (e != NULL && atoi(e) != 0) cnf_set_lrs(s, 1u);
-  }
+  if (cfg->lrs) cnf_set_lrs(s, 1u);
+  cnf_set_sup(s, (u8)cfg->sup);
+  cnf_set_discount(s, (u8)cfg->discount);
+  cnf_set_awr(s, cfg->awr_age, cfg->awr_wt);
+  if (cfg->goal_tier >= 0) s->goal_tier = (u32)cfg->goal_tier;
   // --proof: keep backward-subsumed clauses printable and remember
   // which CNF record each input clause id maps to, so a refutation
   // here emits the full conversion-lineage proof.  The engine id
@@ -1586,9 +1634,7 @@ static int fof_clausal_prepass_once(FolClause **cls, const u8 *ccnj, int ncl,
     // frequency.  THVM_FOL_SPB != 0 additionally lifts every
     // conjecture-cone symbol above all the rest (spb=goal).  Unset
     // keeps the label-order default, byte-identical to before.
-    long sp = 0, spb = 0;
-    { const char *e = getenv("THVM_FOL_SP");  if (e != NULL && e[0] != '\0') sp  = atol(e); }
-    { const char *e = getenv("THVM_FOL_SPB"); if (e != NULL && e[0] != '\0') spb = atol(e); }
+    long sp = cfg->sp, spb = cfg->spb;
     if ((sp == 1 || sp == 2 || spb != 0) && n_labels > 0u &&
         n_labels < (1u << 24)) {
       u32 *freq     = (u32 *)calloc(n_labels, sizeof(u32));
@@ -1640,18 +1686,12 @@ static int fof_clausal_prepass_once(FolClause **cls, const u8 *ccnj, int ncl,
   // s2a (Vampire sine_to_age): compute the per-symbol SInE level table
   // over the input clauses and arm the cnf age lane so goal-distant
   // clauses are postponed.  THVM_ATP_S2A=<coeff> (0/unset = off).
-  {
-    const char *e = getenv("THVM_ATP_S2A");
-    if (e != NULL && e[0] != '\0') {
-      long coeff = atol(e);
-      if (coeff > 0) {
-        u32 nlab = 0;
-        u8 *lvl = fof_sine_sym_levels(cls, ccnj, ncl, &nlab);
-        if (lvl != NULL) {
-          cnf_set_sine_levels(s, lvl, nlab, (u32)coeff);
-          free(lvl);
-        }
-      }
+  if (cfg->s2a > 0) {
+    u32 nlab = 0;
+    u8 *lvl = fof_sine_sym_levels(cls, ccnj, ncl, &nlab);
+    if (lvl != NULL) {
+      cnf_set_sine_levels(s, lvl, nlab, (u32)cfg->s2a);
+      free(lvl);
     }
   }
   for (int i = 0; i < ncl; i++) {
@@ -1687,19 +1727,7 @@ static int fof_clausal_prepass_once(FolClause **cls, const u8 *ccnj, int ncl,
   u64 heap_mark = HEAP_NEXT;
   u64 heap_cap  = gc_enabled() ? gc_from_end() : thvm_heap_cells();
   u64 heap_lim  = heap_cap - (heap_cap >> 2);   // keep 25% headroom
-  // THVM_ATP_FOF_SAT_WALL: the pre-pass share of the REMAINING wall,
-  // percent (default 60 -- the historical guard).  95+ hands the whole
-  // slice wall to the clausal saturation: the pure-saturation lanes,
-  // where the equational hand-off after the guard would only re-cover
-  // the unit-resulting fragment anyway.
-  double wall_frac = 0.6;
-  {
-    const char *e = getenv("THVM_ATP_FOF_SAT_WALL");
-    if (e != NULL && e[0] != '\0') {
-      long p = atol(e);
-      if (p > 0 && p <= 100) wall_frac = (double)p / 100.0;
-    }
-  }
+  double wall_frac = cfg->share;
   if (wall_frac < g_fof_pp_min_frac) wall_frac = g_fof_pp_min_frac;
   // The guard is a WORK budget: the share of the wall left at the start,
   // spent on the work clock (cli_work_now), so the saturation stops at
@@ -1782,8 +1810,8 @@ static int fof_clausal_prepass_once(FolClause **cls, const u8 *ccnj, int ncl,
   HEAP_NEXT = heap_mark;
   if (st_out != NULL) *st_out = st;
   if (st == ATP_PROVED || st == ATP_REFUTED) {
-    fprintf(stderr, "FindProof: FOF clausal pre-pass: refuted in %u "
-            "step(s), %.1fs", steps, horn_now() - t0);
+    fprintf(stderr, "FindProof: FOF clausal %s: refuted in %u "
+            "step(s), %.1fs", cfg->name, steps, horn_now() - t0);
     if (nrefut > 0u)
       fprintf(stderr, " (avatar: %u guard(s), %u branch refutation(s), "
               "%u model move(s))", nguard, nrefut, nmodel);
@@ -1793,9 +1821,9 @@ static int fof_clausal_prepass_once(FolClause **cls, const u8 *ccnj, int ncl,
   if (tripped == NULL)
     tripped = (st == ATP_ABORTED) ? "steps" :
               (st == ATP_QUEUE_EMPTY) ? "saturated" : "engine";
-  fprintf(stderr, "FindProof: FOF clausal pre-pass: undecided "
+  fprintf(stderr, "FindProof: FOF clausal %s: undecided "
           "(%u step(s), %u clause(s), %.1fs, %s-bounded, guard %.1fs",
-          steps, nstore, horn_now() - t0, tripped, wall_guard);
+          cfg->name, steps, nstore, horn_now() - t0, tripped, wall_guard);
   if (nguard > 0u)
     fprintf(stderr, "; avatar %u guard(s), %u branch refutation(s), "
             "%u model move(s), %u parked", nguard, nrefut, nmodel, nparked);
@@ -2421,7 +2449,8 @@ static void fof_one_elt_claim(const char *text) {
   exit(0);
 }
 
-static int fof_clausal_prepass(FolClause **cls, const u8 *ccnj, int ncl) {
+static int fof_clausal_prepass(FolClause **cls, const u8 *ccnj, int ncl,
+                               const FofPpCfg *cfg) {
   // Step budget: wall-governed by default (cnf_init(0) = 1<<30 steps;
   // the 60%-of-remaining-wall guard + the heap guard in _once are the
   // real bounds -- a fixed step cap predates the indexing speedups and
@@ -2436,24 +2465,14 @@ static int fof_clausal_prepass(FolClause **cls, const u8 *ccnj, int ncl) {
       budget = (u32)v;
     }
   }
-  // SInE cone over the clausified set (THVM_ATP_FOF_SINE): default ON
-  // above 512 clauses, =0 off, N>1 sets the threshold.  Only the
-  // pre-pass input shrinks; the equational lanes downstream still see
-  // the full clause set.
+  // SInE cone over the clausified set.  Only the pre-pass input
+  // shrinks; the equational lanes downstream still see the full clause
+  // set.
   u8 *sine_keep = NULL;
-  {
-    const char *e = getenv("THVM_ATP_FOF_SINE");
-    long thr = 512;
-    if (e != NULL && e[0] != '\0') {
-      long v = atol(e);
-      if (v == 0) thr = -1;
-      else if (v > 1) thr = v;
-    }
-    if (thr >= 0 && ncl > thr)
-      sine_keep = fof_sine_cone(cls, ccnj, ncl, (int)thr);
-  }
+  if (cfg->sine >= 0 && ncl > cfg->sine)
+    sine_keep = fof_sine_cone(cls, ccnj, ncl, (int)cfg->sine);
   AtpStatus st = ATP_RUNNING;
-  int r = fof_clausal_prepass_once(cls, ccnj, ncl, sine_keep, budget, &st);
+  int r = fof_clausal_prepass_once(cls, ccnj, ncl, sine_keep, budget, cfg, &st);
   // A SATURATED cone is a PROVEN miss for that subset (no refutation
   // exists from it) with wall to spare -- the one outcome where more
   // axioms are known to be the fix.  Retry once on the full set under
@@ -2462,10 +2481,62 @@ static int fof_clausal_prepass(FolClause **cls, const u8 *ccnj, int ncl) {
   if (r == 0 && sine_keep != NULL && st == ATP_QUEUE_EMPTY) {
     fprintf(stderr, "FindProof: FOF pre-pass SInE cone saturated; "
             "retrying on the full clause set\n");
-    r = fof_clausal_prepass_once(cls, ccnj, ncl, NULL, budget, &st);
+    r = fof_clausal_prepass_once(cls, ccnj, ncl, NULL, budget, cfg, &st);
   }
   free(sine_keep);
   return r;
+}
+
+// The superposition lane (--fof-sup): the clausal engine in the
+// superposition calculus with the Discount loop, run on non-Horn input
+// the way Vampire runs a CNF/FOF problem -- a schedule of short attempts
+// that differ in literal selection, symbol precedence, clause choice and
+// AVATAR splitting.  The attempts split the slice's wall in proportion to
+// their shares, the last one taking what is left.  Selection: 0 none, 1
+// first negative, 3 largest negative.  Measured on the 28-problem
+// gap list (Vampire under 1.3 s, every FindProof lane GaveUp at 120 s),
+// 20 s per attempt alone: AVATAR is what wins the propositional-heavy
+// non-Horn shapes (SWC028-1 0.0 s, SYN645-1 0.2 s, SYN488-1 2.1-6.6 s);
+// sup-av-max alone takes SEU026+1 (2.6 s), sup-goal alone LCL504+1.
+static const FofPpCfg FOF_SUP_SCHEDULE[] = {
+  // name          sel av lrs sp spb s2a sup dis age wt tier sine share
+  {"sup-av-max",   0,  1, 0,  1, 0,  0,  1,  1,  1,  4, -1,  512, 0.10},
+  {"sup-av",       1,  1, 0,  0, 0,  0,  1,  1,  1,  1, -1,  512, 0.10},
+  {"sup-av-goal",  3,  1, 0,  1, 1,  0,  1,  1,  1,  5, -1,  512, 0.08},
+  {"sup-goal",     3,  0, 0,  1, 1,  0,  1,  1,  1,  5, 1,   512, 0.08},
+};
+
+static int fof_sup_mode(void) {
+  return (int)fof_env_long("THVM_ATP_FOF_SUP", 0);
+}
+
+static int fof_sup_run(FolClause **cls, const u8 *ccnj, int ncl) {
+  // THVM_ATP_FOF_SUP_ONLY=<name>: one attempt alone, with the whole wall;
+  // =env: one attempt the THVM_FOL_* knobs configure (the tuning entry).
+  const char *only = getenv("THVM_ATP_FOF_SUP_ONLY");
+  if (only != NULL && strcmp(only, "env") == 0) {
+    FofPpCfg c;
+    fof_pp_cfg_env(&c);
+    c.name = "env";
+    c.share = 1.0;
+    return fof_clausal_prepass(cls, ccnj, ncl, &c);
+  }
+  int    n     = (int)(sizeof FOF_SUP_SCHEDULE / sizeof FOF_SUP_SCHEDULE[0]);
+  double wall0 = g_cli_wall_sec - (horn_now() - g_cli_main_t0);
+  double total = 0.0;
+  for (int k = 0; k < n; k++) {
+    total += FOF_SUP_SCHEDULE[k].share;
+  }
+  for (int k = 0; k < n; k++) {
+    FofPpCfg c = FOF_SUP_SCHEDULE[k];
+    if (only != NULL && strcmp(only, c.name) != 0) continue;
+    double left = g_cli_wall_sec - (horn_now() - g_cli_main_t0);
+    if (left < 0.5) break;
+    double want = (only != NULL) ? left : c.share / total * wall0;
+    c.share = (want < left && k + 1 < n) ? want / left : 1.0;
+    if (fof_clausal_prepass(cls, ccnj, ncl, &c)) return 1;
+  }
+  return 0;
 }
 
 // --- deferred pre-pass ---------------------------------------------------
@@ -2496,7 +2567,9 @@ static int fof_prepass_run(double min_frac) {
               "(raise --heap-cells)");
   }
   g_fof_pp_min_frac = min_frac;
-  int r = fof_clausal_prepass(g_fof_pp_cls, g_fof_pp_ccnj, g_fof_pp_ncl);
+  FofPpCfg cfg;
+  fof_pp_cfg_env(&cfg);
+  int r = fof_clausal_prepass(g_fof_pp_cls, g_fof_pp_ccnj, g_fof_pp_ncl, &cfg);
   g_fof_pp_min_frac = 0.0;
   thvm_heap_exhaust_jmp = NULL;
   for (int c = 0; c < g_fof_pp_ncl; c++) fol_clause_free(g_fof_pp_cls[c]);
@@ -2522,6 +2595,48 @@ static void fof_prepass_fallback(void) {
     fof_prepass_report();
     exit(0);
   }
+}
+
+// The superposition lane on the clausified set, ahead of any encoding:
+// the attempt schedule takes the whole slice, and a refutation is the
+// slice's answer.  At level 2 Horn input, the equational lanes' fragment,
+// exits fast instead, freeing the slot.
+static void fof_sup_lane(FolClause **cls, const u8 *ccnj, int ncl, int oe_sat) {
+  int nonhorn = 0;
+  for (int c = 0; c < ncl; c++) {
+    if (cls[c]->n_lits == 0u) {
+      return;   // an empty clause: pass B decides the input outright
+    }
+    if (fol_is_tautology(cls[c])) {
+      continue;
+    }
+    u32 npos = 0u;
+    for (u32 i = 0; i < cls[c]->n_lits; i++) {
+      npos += (cls[c]->lits[i].sign == 0u);
+    }
+    nonhorn |= (npos > 1u);
+  }
+  if (!nonhorn && fof_sup_mode() >= 2) {
+    tp_giveup(TP_GATE_SUP_HORN);
+  }
+  if (oe_sat) {
+    tp_giveup("satisfiable in the one-element interpretation");
+  }
+  thvm_heap_exhausted = 0;
+  thvm_heap_exhaust_jmp = &g_fof_pp_oom_jb;
+  if (setjmp(g_fof_pp_oom_jb) != 0) {
+    thvm_heap_exhaust_jmp = NULL;
+    tp_giveup("the clausal search exhausted the term heap "
+              "(raise --heap-cells)");
+  }
+  int r = fof_sup_run(cls, ccnj, ncl);
+  thvm_heap_exhaust_jmp = NULL;
+  if (!r) {
+    tp_giveup("sup slice: no refutation");
+  }
+  g_cli_fof_satref = 1;
+  fof_prepass_report();
+  exit(0);
 }
 
 // --- the front-end ------------------------------------------------------
@@ -2878,6 +2993,9 @@ static void tp_fof_load(TpProblem *tp, const char *text) {
   // final and the stage terms are still live.
   if (g_prov_on) prov_serialize_all(cls, cls_rec, ncl);
   free(cls_rec);
+  if (fof_sup_mode() > 0 && !g_fof_split_child) {
+    fof_sup_lane(cls, ccnj, ncl, oe_sat);
+  }
 
   // Pass B: classify + emit.  Negative clauses are collected first so
   // the goal shape (direct vs funnel) is known before emission.

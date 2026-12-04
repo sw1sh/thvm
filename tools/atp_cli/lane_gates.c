@@ -21,7 +21,7 @@
 // environment the schedule hands down.
 typedef struct {
   u8   fof, ifeq, curry, horn, horn_cd, horn_back, def, def_gate, tgt_exit;
-  u8   eq, eq_gate, sine, canon, tgt_sel_exit, nq, otter;
+  u8   eq, eq_gate, sine, canon, tgt_sel_exit, nq, otter, sup;
   u8   prec_extra;   // the bench rewrites the .pr or its precedence first
   u8   unmodelled;   // a gate the replica does not evaluate (--full-ac=2)
   char sym_prec[64];
@@ -126,6 +126,8 @@ static void phi_lane_knobs(int lane, PhiKnobs *k) {
   k->nq = (phi_knob_level(v) >= 2);
   v = phi_lane_knob(lane, "THVM_ATP_OTTER_EXIT", b1, sizeof b1);
   k->otter = (u8)phi_knob_on(v);
+  v = phi_lane_knob(lane, "THVM_ATP_FOF_SUP", b1, sizeof b1);
+  k->sup = (phi_knob_level(v) >= 1);
   v = phi_lane_knob(lane, "THVM_ATP_SYM_PREC", b1, sizeof b1);
   snprintf(k->sym_prec, sizeof k->sym_prec, "%s", (v != NULL) ? v : "");
   v = phi_lane_knob(lane, "THVM_ATP_SPB_PREC", b1, sizeof b1);
@@ -146,10 +148,13 @@ static void phi_lane_knobs(int lane, PhiKnobs *k) {
 }
 
 static void phi_gate_names(const PhiKnobs *k, char *buf, size_t cap) {
-  const char *names[9];
+  const char *names[10];
   int n = 0;
   if (k->fof) {
     names[n++] = "fof";
+  }
+  if (k->sup) {
+    names[n++] = "sup";
   }
   if (k->ifeq) {
     names[n++] = "ifeq";
@@ -266,6 +271,8 @@ static void phi_lane_gate(PhiCtx *c, int lane, TpLaneGate *g) {
   // The features cover CNF input, which carries no fof() record.
   if (k.fof) {
     why = TP_GATE_FOF;
+  } else if (k.sup) {
+    why = TP_GATE_SUP_UEQ;
   } else if (c->parse_why[0] != '\0') {
     why = c->parse_why;
   } else if (c->no_goal) {

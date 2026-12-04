@@ -459,6 +459,12 @@ static const SchedSlice SCHEDULE[] = {
   {"wm-gj",   "--ground-join --connectedness --fof-sat=0", 0.0},
   {"lazy-gj", "--preset=waldmeister-lazy --ground-join --connectedness --fof-sat=0", 0.0},
   {"bare-gj", "--preset=none --ground-join --connectedness --fof-sat=0", 0.0},
+  // The superposition lane (fof_split.c FOF_SUP_SCHEDULE): on CNF/FOF
+  // input, clausal superposition attempts (Discount loop, AVATAR) share
+  // the slice's wall; unit-equality input exits at once.  Last: on one
+  // core the lanes after SEQ_REST each take all the wall left, and this
+  // one does not exit early, so ahead of the others it would end the run.
+  {"sup",     "--fof-sup=1",                               0.0},
 };
 enum { N_SCHED = (int)(sizeof(SCHEDULE) / sizeof(SCHEDULE[0])) };
 
@@ -501,6 +507,7 @@ static const SeqSlice SEQ_REST[] = {
   {"equals-twee", 1.0},
   {"flatten-bare-raw", 1.0},
   {"unfold-tgt-awr", 1.0},
+  {"sup", 12.0},
   {"tgt", 4.0},
   {"fof-sos", 5.0},
   {"tgt-sel", 3.0},
@@ -1679,6 +1686,8 @@ int main(int argc, char **argv) {
       // clausal front-end; pure UEQ input keeps the byte-identical
       // tp_parse path.
       if (tp_needs_clausal(pre)) tp_fof_load(&tp, pre);
+      else if (fof_sup_mode() > 0)
+        tp_giveup(TP_GATE_SUP_UEQ);
       else if (getenv("THVM_ATP_ONE_ELT_PROBE") != NULL)
         tp_giveup("one-element probe: unit-equality input (no gate)");
       else tp_parse(&tp, pre);
