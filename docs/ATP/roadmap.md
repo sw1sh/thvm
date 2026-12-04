@@ -15,7 +15,7 @@ measures the same work from the competition's side.
 | CNF, FOF (first order) | clausification, then the `sup` lane (the clausal engine, `src/fol/sat.c`, in the superposition calculus with the Discount loop and AVATAR, as short attempts; [casc_strategy.md](casc_strategy.md) section 3.1) beside the lanes that encode the problem equationally (Horn clauses via ifeq) after a bounded clausal pre-pass; 91/400 at CASC-J13, 108/400 since, at 180 s | full superposition with literal selection, AVATAR, subsumption resolution, demodulation; first at CASC-J13 in FOF (381/400) |
 | FNT, SAT (models) | finite-model enumeration (`src/ffmep/`); 32/150 FNT | the SAT-based finite model builder |
 | TF0 (typed, monomorphic) | the TPTP reader translates to FOF, sound and complete by monotonicity (nonmonotonic sorts tagged), then the FOF pipeline runs; no sorts in unification or the orderings ([typed_first_order.md](typed_first_order.md)) | sorts in unification, ordering and clausification |
-| TF1 (typed, polymorphic) | none | polymorphic superposition |
+| TF1 (typed, polymorphic) | the reader translates to FOF with types as terms: type arguments kept, the variables monotonicity flags tagged by a binary `tag(Type, term)` (Blanchette, Boehme, Popescu and Smallbone); sound, no model is claimed; TX1 and polymorphic arithmetic give up ([typed_first_order.md](typed_first_order.md)); 20/30 of a TF1 sample at 120 s on one core (Vampire 26, E none), 13 of the 20 proofs verified by `--check` and 7 left unconfirmed at the Horn encoding's `equality_encoding` steps | polymorphic superposition |
 | TFA, TXF (arithmetic) | TFA: the TF0 translation plus evaluation of ground arithmetic and a fixed set of theory axioms per arithmetic symbol used, after Vampire; sound, incomplete, never Satisfiable ([typed_first_order.md](typed_first_order.md)); 15/30 of a TFA sample at 120 s on one core (Vampire 27); TXF (FOOL, TX0): translated to TF0 first, formulas in term position split out of their atoms, models kept when no arithmetic sort occurs; 18/30 of a TXF sample at 120 s on one core (Vampire 25; 6 of the 30 are polymorphic TX1, which gives up) | evaluation, theory axioms, ALASCA, AVATAR modulo theories; FOOL by the same translation, formulas in term position named, and FOOL paramodulation |
 | THF (higher order) | none | combinator and lambda superposition |
 | Induction | none | structural and integer induction |
@@ -49,7 +49,8 @@ arithmetic).
 5. **AVATAR**: splitting with a SAT solver, over the clausal engine.
 6. **Finite model building** with a SAT solver, for FNT and for refuting
    false conjectures before a long proof search.
-7. **TF1 and THF**.
+7. **THF**, and TF1 beyond the translation: polymorphic unification in the
+   engine, and a lighter encoding that leaves infinite types untagged.
 
 Each method lands with tests, a description in [algorithms.md](algorithms.md)
 (the mathematics) or [engineering.md](engineering.md) (the data structures),
