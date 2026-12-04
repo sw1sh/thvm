@@ -5,6 +5,8 @@
 // A problem of thf() records is translated to tff() text, which
 // tff_erase.c then erases to fof() like any typed problem, so no later
 // stage sees a higher-order term.  The steps, on the terms thf_read.c reads:
+//   * a definition c = t (role definition, c not in t) is substituted into
+//     the other records and dropped (kept when that grows past the cap);
 //   * every term is put in beta-eta normal form;
 //   * an equation of type $o becomes an equivalence, and an equation of a
 //     function type with a lambda term on one side becomes the equation of
@@ -30,7 +32,9 @@
 // translation need not be one, so no THF problem is ever reported
 // satisfiable (g_cli_thf).  Lifted lambda terms are cited in a proof as
 // introduced(definition, ...), the extensionality axioms as
-// introduced(theory_axiom, []).  docs/ATP/higher_order.md has the
+// introduced(theory_axiom, []), and a record that took a definition adds
+// [definition_unfolding([...])] to its file() source.
+// docs/ATP/higher_order.md has the
 // soundness argument.
 
 // Beta normalization may copy terms: past this many term nodes the
