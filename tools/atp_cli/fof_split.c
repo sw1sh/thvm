@@ -668,11 +668,29 @@ static int prov_src_citation(FILE *fp, int kind, int ix, char *src, size_t cap) 
 
 // --- final-unit leaf table ---------------------------------------------
 // Built from the TpProblem AFTER every content transform + canon,
-// i.e. the exact strings the .pr carries: an engine-trace axiom leaf
-// prints back to exactly one of these (either orientation).
-typedef struct { char *l, *r; int neg; int kind, ix; } ProvLeaf;
+// i.e. the strings the .pr carries.  An engine-trace axiom leaf prints
+// back to one of these (either orientation) up to variable names: the
+// engine prints a variable as <prefix><id>, while a unit kept without
+// the canonical presentation (--canon-input=0) keeps its producer's
+// names (V0, V1, ... for a Horn release).
+typedef struct { char *l, *r, *key; int neg; int kind, ix; } ProvLeaf;
 static ProvLeaf *g_prov_leaf = NULL;
 static int g_prov_nleaf = 0;
+
+// l = r with variables renamed by first occurrence across both sides
+// (malloc'd, NULL on overflow).
+static char *prov_alpha_key(const char *l, const char *r) {
+  static char map[TP_CANON_MAX_CVARS][TP_NAME_LEN];
+  size_t cap = 4 * (strlen(l) + strlen(r)) + 64;
+  char *k = (char *)malloc(cap);
+  if (k == NULL) return NULL;
+  int nm = 0;
+  if (!tp_canon_rewrite(l, k, cap, map, &nm, "\x01")) { free(k); return NULL; }
+  size_t o = strlen(k);
+  k[o++] = '=';
+  if (!tp_canon_rewrite(r, k + o, cap - o, map, &nm, "\x01")) { free(k); return NULL; }
+  return k;
+}
 
 static void prov_build_leaf_table(const TpProblem *tp) {
   int n = 0;
@@ -687,6 +705,7 @@ static void prov_build_leaf_table(const TpProblem *tp) {
     ProvLeaf *pl = &g_prov_leaf[g_prov_nleaf];
     pl->l = strdup(cl->lhs);
     pl->r = strdup(cl->rhs);
+    pl->key = prov_alpha_key(cl->lhs, cl->rhs);
     pl->neg = cl->neg;
     pl->kind = cl->prov_kind;
     pl->ix = cl->prov_ix;
@@ -702,7 +721,19 @@ static const ProvLeaf *prov_leaf_find(const char *l, const char *r, int neg) {
         (strcmp(pl->l, r) == 0 && strcmp(pl->r, l) == 0))
       return pl;
   }
-  return NULL;
+  char *klr = prov_alpha_key(l, r);
+  char *krl = prov_alpha_key(r, l);
+  const ProvLeaf *hit = NULL;
+  if (klr != NULL && krl != NULL) {
+    for (int i = 0; i < g_prov_nleaf && hit == NULL; i++) {
+      const ProvLeaf *pl = &g_prov_leaf[i];
+      if (pl->neg != neg || pl->key == NULL) continue;
+      if (strcmp(pl->key, klr) == 0 || strcmp(pl->key, krl) == 0) hit = pl;
+    }
+  }
+  free(klr);
+  free(krl);
+  return hit;
 }
 
 // A failed emission attempt may have printed chain records into a
