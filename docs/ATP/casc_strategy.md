@@ -445,7 +445,8 @@ and SAT 7 of 30 each.
   Each list gives the lanes in launch order with limits in seconds at a
   120 s wall. The limits scale with `--wall` (rounded up, at least 1 s).
   Each lane starts from scratch, so a lane may appear twice with a longer
-  second limit. Whatever wall the list
+  second limit. The TFF list skips a retry when rounding gives it the
+  same limit as the first attempt. Whatever wall the list
   leaves goes to the lanes of `SCHEDULE[]` in order, each with all of it, so
   `wm` gets it first and a lane that exits early hands it on. A lane that
   proves ends the run, so its proof emission may go on to the schedule's
@@ -457,6 +458,14 @@ and SAT 7 of 30 each.
   slices of `SEQ_REST` are THF only and set by hand from a TH0 sample (the
   training sample has no THF), so a refit must carry them over; on any other
   input the lane exits at once and hands its slice on.
+- **Goal predicates.** The one-core TFF list includes a short `sup-pred`
+  attempt. It keeps all conjecture clauses and the premise clauses with
+  a non-equality predicate head shared with the conjecture. Predicates
+  introduced during clausification are excluded from the match. The
+  in-process solver assigns this attempt up to one second of its first
+  clausal lane for TFF over uninterpreted sorts. The existing lanes still
+  have access to the full input, and saturation of the selected subset
+  cannot establish satisfiability of the problem.
 - **The fit.** Every lane alone (`FindProof --lane=NAME --wall=20`, one core
   per run) ran on a stratified TPTP training sample disjoint from the
   baseline sample. `tools/casc/fit_schedule.py` reads those runs and

@@ -782,11 +782,12 @@ static void test_typed_schedule(void) {
   const struct {
     const char *file;
     const char *first_lane;
+    int predicate_lane;
   } cases[] = {
-    {"tff/monotonic_ueq.p", "fof-avatar"},
-    {"tfa/arith_int.p", "wm"},
-    {"thf/choice.p", "wm"},
-    {"fof/horn_release_vars.p", "wm"},
+    {"tff/monotonic_ueq.p", "fof-avatar", 1},
+    {"tfa/arith_int.p", "wm", 0},
+    {"thf/choice.p", "wm", 0},
+    {"fof/horn_release_vars.p", "wm", 0},
   };
   for (size_t i = 0; i < sizeof cases / sizeof cases[0]; i++) {
     char path[512];
@@ -796,6 +797,27 @@ static void test_typed_schedule(void) {
     int count = sched_sequence(path, 120.0, order, cap);
     check(count > 0 && strcmp(SCHEDULE[order[0]].name, cases[i].first_lane) == 0,
           cases[i].file, "one-core schedule starts with the expected lane");
+    int pred = sched_lane_ix("sup-pred");
+    int has_pred = 0;
+    for (int j = 0; j < count; j++) {
+      has_pred |= order[j] == pred;
+    }
+    check(has_pred == cases[i].predicate_lane, cases[i].file,
+          "only non-arithmetic TFF schedules the predicate cone");
+    if (cases[i].predicate_lane) {
+      int tgt = sched_lane_ix("tgt-sel");
+      int repeats = 0;
+      for (int j = 0; j < count; j++) {
+        repeats += order[j] == tgt && cap[j] <= 4.0;
+      }
+      check(repeats == 2, cases[i].file, "long TFF budget retains the longer retry");
+      count = sched_sequence(path, 20.0, order, cap);
+      repeats = 0;
+      for (int j = 0; j < count; j++) {
+        repeats += order[j] == tgt && cap[j] <= 1.0;
+      }
+      check(repeats == 1, cases[i].file, "short TFF budget skips an identical retry");
+    }
   }
 }
 

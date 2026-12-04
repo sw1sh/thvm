@@ -477,6 +477,8 @@ static const SchedSlice SCHEDULE[] = {
   // Not launched from here: run_schedule's concurrent order puts it first
   // with a short slot, and the one-core lists below run it second.
   {"fmb",     "--fmb-slice=2",                             0.0},
+  // A short typed-input attempt, also available via --lane.
+  {"sup-pred", "--fof-sup=1 --fof-sup-only=sup-pred",       0.0},
 };
 enum { N_SCHED = (int)(sizeof(SCHEDULE) / sizeof(SCHEDULE[0])) };
 
@@ -553,6 +555,7 @@ static const SeqSlice SEQ_REST[] = {
 static const SeqSlice SEQ_TFF[] = {
   {"fof-avatar", 4.0},
   {"fof-selL", 4.0},
+  {"sup-pred", 2.0},
   {"tgt-sel", 2.0},
   {"fof-sos", 2.0},
   {"sup", 2.0},
@@ -627,18 +630,29 @@ static int sched_sequence(const char *file, double wall, int *order, double *cap
       break;
   }
   double scale = wall / 120.0;
+  double typed_cap[N_SCHED] = {0};
   int n = 0;
   for (size_t k = 0; k < n_seq && n < N_SEQ_MAX - N_SCHED; k++) {
     int i = sched_lane_ix(seq[k].lane);
     if (i < 0) {
       continue;
     }
-    double c = ceil(seq[k].sec * scale);
+    double c = fmax(1.0, ceil(seq[k].sec * scale));
+    if (seq == SEQ_TFF) {
+      if (c <= typed_cap[i]) {
+        continue;
+      }
+      typed_cap[i] = c;
+    }
     order[n] = i;
-    cap[n] = (c < 1.0) ? 1.0 : c;
+    cap[n] = c;
     n++;
   }
+  int pred = sched_lane_ix("sup-pred");
   for (int i = 0; i < N_SCHED; i++) {
+    if (i == pred) {
+      continue;
+    }
     order[n] = i;
     cap[n] = 1e9;
     n++;
@@ -893,12 +907,13 @@ static int run_schedule(const char *self, const char *file, double wall,
     // every proof lane with the whole remaining wall.  It runs once: the
     // slot is reused when it ends, and a lane is never live twice.
     int fmb = sched_lane_ix("fmb");
+    int pred = sched_lane_ix("sup-pred");
     if (fmb >= 0 && fmb_mode()) {
       order[end] = fmb;
       cap[end++] = fmb_slot_sec(wall);
     }
     for (int i = 0; i < N_SCHED; i++) {
-      if (i != fmb) {
+      if (i != fmb && i != pred) {
         order[end] = i;
         cap[end++] = 1e9;
       }

@@ -1491,6 +1491,7 @@ typedef struct {
   double share;       // pre-pass: share of the remaining wall;
                       // lane attempt: weight of its slice of the lane
   int    lpo;         // LPO over the precedence instead of KBO
+  int    predicate_cone;
 } FofPpCfg;
 
 static long fof_env_long(const char *name, long dflt) {
@@ -2588,6 +2589,59 @@ static void fof_one_elt_claim(const char *text) {
 }
 #endif
 
+// A short search on the conjecture clauses and the premises that share
+// one of their predicate heads. Equality and fresh clausifier names
+// do not identify a relevant predicate.
+static u8 *fof_goal_predicate_cone(FolClause **cls, const u8 *ccnj, int ncl) {
+  u8 *goal = (u8 *)calloc(FOL_LAB_TSEITIN_BASE, 1u);
+  u8 *keep = (u8 *)calloc((size_t)ncl, 1u);
+  if (goal == NULL || keep == NULL) {
+    free(goal);
+    free(keep);
+    return NULL;
+  }
+  for (int c = 0; c < ncl; c++) {
+    if (!ccnj[c]) {
+      continue;
+    }
+    for (u32 j = 0; j < cls[c]->n_lits; j++) {
+      Term atom = cls[c]->lits[j].atom;
+      if (term_tag(atom) != TAG_CTR || fol_atom_is_eq(atom)) {
+        continue;
+      }
+      u32 label = term_ext(atom);
+      if (label < FOL_LAB_TSEITIN_BASE && label != PC_LAB_TRUE && label != PC_LAB_FALSE) {
+        goal[label] = 1u;
+      }
+    }
+  }
+  int selected = 0, premises = 0;
+  for (int c = 0; c < ncl; c++) {
+    if (ccnj[c]) {
+      keep[c] = 1u;
+      selected++;
+      continue;
+    }
+    for (u32 j = 0; j < cls[c]->n_lits; j++) {
+      Term atom = cls[c]->lits[j].atom;
+      if (term_tag(atom) == TAG_CTR && term_ext(atom) < FOL_LAB_TSEITIN_BASE &&
+          goal[term_ext(atom)]) {
+        keep[c] = 1u;
+        selected++;
+        premises++;
+        break;
+      }
+    }
+  }
+  free(goal);
+  if (premises == 0 || selected == ncl) {
+    free(keep);
+    return NULL;
+  }
+  fprintf(stderr, "FindProof: goal predicate cone: %d/%d clause(s)\n", selected, ncl);
+  return keep;
+}
+
 static int fof_clausal_prepass(FolClause **cls, const u8 *ccnj, int ncl,
                                const FofPpCfg *cfg) {
   // Step budget: wall-governed by default (cnf_init(0) = 1<<30 steps;
@@ -2608,8 +2662,14 @@ static int fof_clausal_prepass(FolClause **cls, const u8 *ccnj, int ncl,
   // shrinks; the equational lanes downstream still see the full clause
   // set.
   u8 *sine_keep = NULL;
-  if (cfg->sine >= 0 && ncl > cfg->sine)
+  if (cfg->predicate_cone) {
+    sine_keep = fof_goal_predicate_cone(cls, ccnj, ncl);
+    if (sine_keep == NULL) {
+      return 0;
+    }
+  } else if (cfg->sine >= 0 && ncl > cfg->sine) {
     sine_keep = fof_sine_cone(cls, ccnj, ncl, (int)cfg->sine);
+  }
   AtpStatus st = ATP_RUNNING;
   int r = fof_clausal_prepass_once(cls, ccnj, ncl, sine_keep, budget, cfg, &st);
   // A SATURATED cone is a PROVEN miss for that subset (no refutation
@@ -2617,7 +2677,7 @@ static int fof_clausal_prepass(FolClause **cls, const u8 *ccnj, int ncl,
   // axioms are known to be the fix.  Retry once on the full set under
   // whatever 60%-of-remaining guard is left; every other undecided
   // outcome (steps/wall/heap) falls through as before.
-  if (r == 0 && sine_keep != NULL && st == ATP_QUEUE_EMPTY) {
+  if (r == 0 && sine_keep != NULL && !cfg->predicate_cone && st == ATP_QUEUE_EMPTY) {
     fprintf(stderr, "FindProof: FOF pre-pass SInE cone saturated; "
             "retrying on the full clause set\n");
     r = fof_clausal_prepass_once(cls, ccnj, ncl, NULL, budget, cfg, &st);
@@ -2644,6 +2704,11 @@ static const FofPpCfg FOF_SUP_SCHEDULE[] = {
   {"sup-av-goal",  3,  1, 0,  1, 1,  0,  1,  1,  1,  5, -1,  512, 0.08},
   {"sup-goal",     3,  0, 0,  1, 1,  0,  1,  1,  1,  5, 1,   512, 0.08},
 };
+static const FofPpCfg FOF_SUP_PREDICATES = {
+  .name = "sup-pred", .select = CNF_SELECT_NONE, .avatar = 1, .sup = 1,
+  .discount = 1, .awr_age = 1, .awr_wt = 4, .goal_tier = -1,
+  .sine = -1, .share = 1.0, .predicate_cone = 1,
+};
 
 static int fof_sup_mode(void) {
   return (int)fof_env_long("THVM_ATP_FOF_SUP", 0);
@@ -2653,6 +2718,9 @@ static int fof_sup_run(FolClause **cls, const u8 *ccnj, int ncl) {
   // THVM_ATP_FOF_SUP_ONLY=<name>: one attempt alone, with the whole wall;
   // =env: one attempt the THVM_FOL_* knobs configure (the tuning entry).
   const char *only = getenv("THVM_ATP_FOF_SUP_ONLY");
+  if (only != NULL && strcmp(only, FOF_SUP_PREDICATES.name) == 0) {
+    return fof_clausal_prepass(cls, ccnj, ncl, &FOF_SUP_PREDICATES);
+  }
   if (only != NULL && strcmp(only, "env") == 0) {
     FofPpCfg c;
     fof_pp_cfg_env(&c);

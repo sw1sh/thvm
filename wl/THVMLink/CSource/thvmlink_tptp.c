@@ -115,10 +115,12 @@ static void tptp_reset(void) {
 static const char *tptp_solve(const char *text, double deadline) {
   char *pre = tp_preprocess(g_cli_probpath, text);
   cli_fe_check("TPTP preprocessing");
+  int plain_tff = 0;
   if (thf_has_record(pre)) {
     pre = thf_encode(pre);
   } else if (tff_has_record(pre)) {
     pre = tff_erase(pre);
+    plain_tff = !g_cli_tfa && !g_cli_tf1;
   }
   cli_fe_check("TPTP translation");
   if (g_cli_prepass_proof != NULL) {
@@ -139,16 +141,24 @@ static const char *tptp_solve(const char *text, double deadline) {
 
   double lane_end = cli_wall_now();
   double lane_wall = deadline - lane_end;
+  double pred_wall = plain_tff ? fmin(1.0, 0.1 * lane_wall) : 0.0;
   u64 heap_base = HEAP_NEXT;
   FofPpCfg base = {
     .name = "pre-pass", .select = CNF_SELECT_NEGATIVE,
     .goal_tier = -1, .sine = 512, .share = 1.0,
   };
   size_t variants = sizeof FOF_SUP_SCHEDULE / sizeof FOF_SUP_SCHEDULE[0];
-  for (size_t lane = 0; lane <= variants; lane++) {
-    FofPpCfg cfg = lane == 0 ? base : FOF_SUP_SCHEDULE[lane - 1];
-    lane_end += lane_wall * (lane == 0 ? 0.4 : 0.6 / (double)variants);
-    if (lane == variants) {
+  for (size_t lane = pred_wall > 0.0 ? 0u : 1u; lane <= variants + 1u; lane++) {
+    FofPpCfg cfg = lane == 0 ? FOF_SUP_PREDICATES :
+                   lane == 1 ? base : FOF_SUP_SCHEDULE[lane - 2];
+    if (lane == 0) {
+      lane_end += pred_wall;
+    } else if (lane == 1) {
+      lane_end += 0.4 * lane_wall - pred_wall;
+    } else {
+      lane_end += 0.6 * lane_wall / (double)variants;
+    }
+    if (lane == variants + 1u) {
       lane_end = deadline;
     }
     g_cli_main_t0 = cli_wall_now();
