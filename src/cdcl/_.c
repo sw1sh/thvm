@@ -31,7 +31,7 @@ typedef struct {
   u32        n, cap;
 } CdclWatches;
 
-typedef struct {
+typedef struct CdclS {
   u32          nvars, vcap;
   u32         *mem;            // clause arena
   u64          mem_n, mem_cap, mem_wasted, mem_limit;
@@ -65,6 +65,8 @@ typedef struct {
   int        (*poll)(void *);  // nonzero stops the search (unknown)
   void        *poll_arg;
   signed char *model;          // by var, after a satisfiable solve
+  CdclLit     *final;          // after an unsatisfiable solve under
+  u32          final_n, final_cap;  // assumptions: the failed ones
 } Cdcl;
 
 fn u32 cdcl_var(CdclLit l) {
@@ -148,7 +150,7 @@ static void cdcl_free(Cdcl *s) {
   free(s->assign); free(s->level); free(s->reason); free(s->phase);
   free(s->seen); free(s->act); free(s->heap); free(s->heap_pos);
   free(s->trail); free(s->trail_lim); free(s->learnt); free(s->stack);
-  free(s->toclear); free(s->lbd_stamp); free(s->model);
+  free(s->toclear); free(s->lbd_stamp); free(s->model); free(s->final);
   free(s);
 }
 

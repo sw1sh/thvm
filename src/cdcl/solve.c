@@ -269,7 +269,52 @@ static double cdcl_luby(double y, u32 x) {
   return pow(y, (double)seq);
 }
 
+// The assumptions behind the falsified assumption `a` (MiniSat's
+// analyzeFinal): `a` and every assumption the implication graph of ~a
+// reaches, into final[].  Together they are unsatisfiable with the
+// clauses.  0 when memory runs out.
+static int cdcl_analyze_final(Cdcl *s, CdclLit a) {
+  s->final_n = 0u;
+  if (!cdcl_push_scratch(&s->final, &s->final_n, &s->final_cap, a)) {
+    return 0;
+  }
+  if (s->nlevels == 0u) {
+    return 1;
+  }
+  s->seen[cdcl_var(a)] = 1u;
+  for (u32 i = s->trail_n; i > s->trail_lim[0]; i--) {
+    u32 x = cdcl_var(s->trail[i - 1u]);
+    if (!s->seen[x]) {
+      continue;
+    }
+    if (s->reason[x] == CDCL_NONE) {
+      if (s->level[x] > 0u &&
+          !cdcl_push_scratch(&s->final, &s->final_n, &s->final_cap, s->trail[i - 1u])) {
+        s->seen[x] = 0u;
+        return 0;
+      }
+    } else {
+      u32      c  = s->reason[x];
+      u32      n  = cdcl_csize(s, c);
+      CdclLit *ls = cdcl_clits(s, c);
+      for (u32 k = 1; k < n; k++) {
+        if (s->level[cdcl_var(ls[k])] > 0u) {
+          s->seen[cdcl_var(ls[k])] = 1u;
+        }
+      }
+    }
+    s->seen[x] = 0u;
+  }
+  s->seen[cdcl_var(a)] = 0u;
+  return 1;
+}
+
+// 1 satisfiable (model[] holds the model), 0 unsatisfiable (final[]
+// holds the failed assumptions, none when the clauses alone are
+// unsatisfiable), -1 unknown: the conflict budget (0 = none) or the
+// poll stopped the search, or memory ran out.
 static int cdcl_solve(Cdcl *s, const CdclLit *assumps, u32 nassumps, u64 conflict_budget) {
+  s->final_n = 0u;
   if (!s->ok || s->oom) {
     return s->oom ? -1 : 0;
   }
@@ -347,7 +392,10 @@ static int cdcl_solve(Cdcl *s, const CdclLit *assumps, u32 nassumps, u64 conflic
       if (v == 1) {
         s->trail_lim[s->nlevels++] = s->trail_n;
       } else if (v == 0) {
-        result = 0;
+        result = cdcl_analyze_final(s, a) ? 0 : -1;
+        if (result < 0) {
+          s->oom = 1;
+        }
         break;
       } else {
         next = a;
