@@ -3033,7 +3033,7 @@ static void cnf_consider(CnfState *s, FolClause *c,
   }
 }
 
-// Generate all binary-resolution inferences between two clauses.
+// Generate all binary resolvents for an unordered pair of clauses.
 // Under a selection function, only the selected literal of each
 // clause participates (with the all-literals fallback when the
 // policy finds no matching lit); when an ordering is attached the
@@ -3410,8 +3410,6 @@ static u8 cnf_idx_partners(CnfState *s, u32 given_id, u32 active_snapshot) {
     if (!cnf_is_active(s, a_id) && cnf_park(s, a_id)) continue;
     cnf_gen_resolution(s, given_id, a_id);
     if (s->status != ATP_RUNNING) return 1u;
-    cnf_gen_resolution(s, a_id, given_id);   // symmetric face
-    if (s->status != ATP_RUNNING) return 1u;
     // given -> a paramodulation is a no-op here (the given carries no
     // eligible positive equality: cpeq gate above); a -> given fires
     // only for paramod sources, exactly as the full scan's calls do.
@@ -3666,8 +3664,6 @@ fn AtpStatus cnf_step(CnfState *s) {
       // cnf_idx_partners).
       if (!cnf_is_active(s, a_id) && cnf_park(s, a_id)) continue;
       cnf_gen_resolution(s, given_id, a_id);
-      if (s->status != ATP_RUNNING) return s->status;
-      cnf_gen_resolution(s, a_id, given_id);   // symmetric face
       if (s->status != ATP_RUNNING) return s->status;
       // Paramodulation BOTH directions: given's equalities -> active,
       // active's equalities -> given.
