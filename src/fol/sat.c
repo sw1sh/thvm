@@ -994,8 +994,12 @@ static u8 cnf_dpll(const CnfSatClause *cl, u32 n,
       for (u32 w = 0; w < CNF_GMASK_WORDS; w++) {
         u64 p = cl[i].pos.w[w], q = cl[i].neg.w[w];
         u64 a = asg.w[w],       v = val.w[w];
-        if (((p & a & v) | (q & a & ~v)) != 0ull) {   // a true positive /
-          satisfied = 1u;                             // a false negated
+        // A true positive, a false negated, or a guard on both sides (a
+        // split of a clause whose component is one of its own guards):
+        // the last clause forces nothing, and propagating its one free
+        // guard as a unit would cut the other branch.
+        if (((p & a & v) | (q & a & ~v) | (p & q)) != 0ull) {
+          satisfied = 1u;
           break;
         }
         fr.w[w] = (p | q) & ~a;

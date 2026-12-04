@@ -877,6 +877,29 @@ int main(void) {
     fol_clause_free(c2);
   }
 
+  TEST_BEGIN("fol/avatar-dpll-guard-both-sides");
+  {
+    // ~a2 v a0 v a1, ~a2 v a0 v a2, ~a0, ~a1: satisfiable with a2 false.
+    // The second clause (a split whose component is its own guard)
+    // forces nothing; taking a2 as its unit refuted the set.
+    CnfSatClause cl[4];
+    memset(cl, 0, sizeof cl);
+    cnf_gm_set(&cl[0].neg, 2u);
+    cnf_gm_set(&cl[0].pos, 0u);
+    cnf_gm_set(&cl[0].pos, 1u);
+    cnf_gm_set(&cl[1].neg, 2u);
+    cnf_gm_set(&cl[1].pos, 0u);
+    cnf_gm_set(&cl[1].pos, 2u);
+    cnf_gm_set(&cl[2].neg, 0u);
+    cnf_gm_set(&cl[3].neg, 1u);
+    CnfGmask zero;
+    CnfGmask model;
+    cnf_gm_zero(&zero);
+    u32 budget = 1u << 20;
+    CHECK(cnf_dpll(cl, 4u, zero, zero, &budget, &model) == 1u);
+    CHECK(!cnf_gm_test(&model, 2u));
+  }
+
   // === equality factoring =========================================
 
   TEST_BEGIN("fol/eq-factor-ground");
