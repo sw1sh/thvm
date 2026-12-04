@@ -1,0 +1,344 @@
+// Higher-order input (tools/atp_cli/thf_read.c and thf_encode.c): the TF0
+// encoding of TH0 (application symbols per function type, first-order
+// symbols at each constant's least arity, lambda lifting, pointwise
+// equations, extensionality axioms, the connectives as terms), the
+// refusals outside TH0, and FindProof's SZS status on the problems of
+// tests/atp/data/thf/ (direct runs, each in a forked child).  The soundness
+// cases: bools_differ.p and lift_free_var.p are false, and no THF problem
+// may come out CounterSatisfiable or Satisfiable, since a first-order model
+// of the encoding is no Henkin model.
+//
+// It links the whole FindProof translation unit; FINDPROOF_LIB renames
+// its main.
+#define FINDPROOF_LIB 1
+#include "../../tools/thvm_atp_cli.c"
+
+#include <unistd.h>
+
+static int g_checks = 0;
+static int g_fails  = 0;
+
+static void check(int ok, const char *name, const char *what) {
+  g_checks++;
+  if (!ok) {
+    g_fails++;
+    printf("  FAIL %s: %s\n", name, what);
+  }
+}
+
+// The TF0 encoding of a problem, or NULL with the give-up reason in why.
+static char *encode(const char *text, char *why, size_t cap) {
+  jmp_buf jb;
+  why[0] = '\0';
+  g_tp_giveup_trap = &jb;
+  if (setjmp(jb) != 0) {
+    g_tp_giveup_trap = NULL;
+    snprintf(why, cap, "%s", g_tp_giveup_trap_why);
+    return NULL;
+  }
+  char *out = thf_encode_tff(strdup(text));
+  g_tp_giveup_trap = NULL;
+  return out;
+}
+
+typedef struct {
+  const char *name;
+  const char *in;
+  const char *has[6];
+  const char *lacks[4];
+} EncodeCase;
+
+static const EncodeCase k_encode[] = {
+  {"a constant always fully applied stays first-order",
+   "thf(r_type, type, r: $i > $i > $o). thf(a_type, type, a: $i)."
+   "thf(g, conjecture, ? [X: $i] : (r @ X @ a)).",
+   {"tff(g, conjecture, (? [X: $i] : r(X, a))).\n",
+    "r: ($i * $i) > $o).\n", "a: $i).\n"},
+   {"app_", "fn_", "extensionality"}},
+  {"a constant used as a value goes through app",
+   "thf(f_type, type, f: $i > $i). thf(a_type, type, a: $i)."
+   "thf(h_type, type, h: ($i > $i) > $i)."
+   "thf(ax, axiom, (h @ f) = (f @ a)).",
+   {"tff(ax, axiom, (h(f) = app_i_i(f, a))).\n",
+    "fn_i_i: $tType).\n", "app_i_i: (fn_i_i * $i) > $i).\n",
+    "f: fn_i_i).\n", "h: fn_i_i > $i).\n",
+    "tff(extensionality_fn_i_i, axiom, (! [F: fn_i_i] : (! [G: fn_i_i] : "
+    "((! [X: $i] : (app_i_i(F, X) = app_i_i(G, X))) => (F = G))))).\n"},
+   {NULL}},
+  {"a variable of function type is applied through app",
+   "thf(p_type, type, p: $i > $o). thf(a_type, type, a: $i)."
+   "thf(ax, axiom, ! [P: $i > $o] : ((P @ a) => (p @ a))).",
+   {"tff(ax, axiom, (! [P: fn_i_o] : (app_i_o(P, a) => p(a)))).\n",
+    "app_i_o: (fn_i_o * $i) > $o).\n",
+    "((! [X: $i] : (app_i_o(F, X) <=> app_i_o(G, X))) => (F = G))"},
+   {NULL}},
+  {"beta redexes are reduced and eta redexes contracted",
+   "thf(f_type, type, f: $i > $i). thf(a_type, type, a: $i)."
+   "thf(h_type, type, h: ($i > $i) > $o)."
+   "thf(ax, axiom, ((^ [X: $i] : (f @ X)) @ a) = a)."
+   "thf(g, conjecture, h @ (^ [X: $i] : (f @ X))).",
+   {"tff(ax, axiom, (app_i_i(f, a) = a)).\n", "tff(g, conjecture, h(f)).\n"},
+   {"lam"}},
+  {"a lambda term is lifted over its free variables",
+   "thf(f_type, type, f: $i > $i > $i). thf(p_type, type, p: ($i > $i) > $o)."
+   "thf(g, conjecture, ! [Y: $i] : (p @ (^ [X: $i] : (f @ X @ Y)))).",
+   {"tff(g, conjecture, (! [Y: $i] : p(lam1(Y)))).\n",
+    "tff(lam1_def, axiom, (! [Y: $i] : (! [X: $i] : (app_i_i(lam1(Y), X) = f(X, Y))))).\n",
+    "lam1: $i > fn_i_i).\n"},
+   {"lam2"}},
+  {"lambda terms of one shape share their symbol",
+   "thf(f_type, type, f: $i > $i > $i). thf(p_type, type, p: ($i > $i) > $o)."
+   "thf(a_type, type, a: $i). thf(b_type, type, b: $i)."
+   "thf(ax, axiom, ! [Y: $i] : (p @ (^ [X: $i] : (f @ X @ Y))))."
+   "thf(g, conjecture, ! [W: $i] : (p @ (^ [Z: $i] : (f @ Z @ W))))."
+   "thf(c, axiom, p @ (^ [X: $i] : (f @ X @ a))).",
+   {"tff(ax, axiom, (! [Y: $i] : p(lam1(Y)))).\n",
+    "tff(g, conjecture, (! [W: $i] : p(lam1(W)))).\n", "tff(c, axiom, p(lam2)).\n"},
+   {"lam3"}},
+  {"a definition by a lambda term is read pointwise",
+   "thf(s_type, type, s: ($i > $o) > ($i > $o) > $o)."
+   "thf(s_def, definition, s = (^ [A: $i > $o, B: $i > $o] : ! [X: $i] : ((A @ X) => (B @ X)))).",
+   {"tff(s_def, definition, (! [X: fn_i_o] : (! [X1: fn_i_o] : (s(X, X1) <=> "
+    "(! [X2: $i] : (app_i_o(X, X2) => app_i_o(X1, X2))))))).\n",
+    "s: (fn_i_o * fn_i_o) > $o).\n"},
+   {"lam"}},
+  {"an equation of type $o is an equivalence",
+   "thf(p_type, type, p: $o). thf(q_type, type, q: $o)."
+   "thf(ax, axiom, p = q). thf(g, conjecture, p != (~ q)).",
+   {"tff(ax, axiom, (p <=> q)).\n", "tff(g, conjecture, (~ (p <=> (~ q)))).\n"},
+   {NULL}},
+  {"connectives and quantifiers as terms",
+   "thf(k_type, type, k: ($o > $o) > $o). thf(p_type, type, p: $i > $o). thf(q_type, type, q: $o)."
+   "thf(a1, axiom, k @ (~)). thf(a2, axiom, !! @ p). thf(a3, axiom, ?? @ (^ [X: $i] : (p @ X)))."
+   "thf(a4, axiom, k @ ((&) @ q)). thf(a5, axiom, (=) @ q @ q).",
+   {"tff(a1, axiom, k(lam1)).\n", "tff(a2, axiom, (! [X: $i] : p(X))).\n",
+    "tff(a3, axiom, (? [X1: $i] : p(X1))).\n", "tff(a4, axiom, k(lam2)).\n",
+    "tff(a5, axiom, (q <=> q)).\n",
+    "app_o_o(lam1, X2) <=> (~ X2)"},
+   {NULL}},
+  {"names keep their quotes",
+   "thf('t ype', type, 'my type': $tType). thf(c_type, type, 'C c': 'my type')."
+   "thf('the goal', conjecture, 'C c' = 'C c').",
+   {"tff('the goal', conjecture, ('C c' = 'C c')).\n", "'my type': $tType).\n",
+    "'C c': 'my type').\n"},
+   {NULL}},
+};
+
+typedef struct {
+  const char *in;
+  const char *why;
+} RefuseCase;
+
+static const RefuseCase k_refuse[] = {
+  {"thf(id_type, type, id: !> [A: $tType] : (A > A)).", "polymorphic type (TH1)"},
+  {"thf(list_type, type, list: $tType > $tType).", "type constructor (TH1)"},
+  {"thf(p_type, type, p: $i > $o). thf(g, conjecture, p @ (@+ [X: $i] : (p @ X))).",
+   "choice or description"},
+  {"thf(f_type, type, f: ($i * $i) > $i).", "product or sum type"},
+  {"thf(g, conjecture, (=) = (=)).", "(=) without arguments"},
+  {"thf(g, conjecture, !! = !!).", "!! or ?? without an argument"},
+  {"thf(g, conjecture, p).", "undeclared symbol p"},
+  {"thf(a_type, type, a: $i). thf(g, conjecture, a @ a).", "ill-typed application"},
+  {"thf(a_type, type, a: $i). thf(g, conjecture, a & a).", "ill-typed"},
+  {"thf(g, conjecture, $less @ 1 @ 2).", "outside TH0"},
+  {"thf(p_type, type, p: $i > $o). fof(g, conjecture, p(a)).", "a fof record beside thf records"},
+};
+
+static void test_encode(void) {
+  for (size_t i = 0; i < sizeof k_encode / sizeof k_encode[0]; i++) {
+    const EncodeCase *c = &k_encode[i];
+    char why[512];
+    char *out = encode(c->in, why, sizeof why);
+    if (out == NULL) {
+      check(0, c->name, why);
+      continue;
+    }
+    for (int j = 0; j < 6 && c->has[j] != NULL; j++) {
+      char what[8192];
+      snprintf(what, sizeof what, "missing \"%s\" in:\n%s", c->has[j], out);
+      check(strstr(out, c->has[j]) != NULL, c->name, what);
+    }
+    for (int j = 0; j < 4 && c->lacks[j] != NULL; j++) {
+      char what[8192];
+      snprintf(what, sizeof what, "unwanted \"%s\" in:\n%s", c->lacks[j], out);
+      check(strstr(out, c->lacks[j]) == NULL, c->name, what);
+    }
+    free(out);
+  }
+  for (size_t i = 0; i < sizeof k_refuse / sizeof k_refuse[0]; i++) {
+    const RefuseCase *c = &k_refuse[i];
+    char why[512];
+    char *out = encode(c->in, why, sizeof why);
+    char what[8192];
+    snprintf(what, sizeof what, "want a give-up naming \"%s\", got %s%s", c->why,
+             (out != NULL) ? "the text:\n" : "", (out != NULL) ? out : why);
+    check(out == NULL && strstr(why, c->why) != NULL, c->in, what);
+    free(out);
+  }
+}
+
+static char g_run_out[32768];
+
+// FindProof's SZS status for path (a direct run in a forked child, its
+// standard output in g_run_out), or "" when it prints none.
+static void run_status(const char *path, int wall, int proof, char *status, size_t cap) {
+  status[0] = '\0';
+  g_run_out[0] = '\0';
+  int fd[2];
+  if (pipe(fd) != 0) {
+    return;
+  }
+  fflush(stdout);
+  fflush(stderr);
+  pid_t pid = fork();
+  if (pid == 0) {
+    close(fd[0]);
+    dup2(fd[1], 1);
+    int dn = open("/dev/null", O_WRONLY);
+    if (dn >= 0) {
+      dup2(dn, 2);
+    }
+    unsetenv("FINDPROOF_SLICE");
+    char wallarg[32];
+    snprintf(wallarg, sizeof wallarg, "--wall=%d", wall);
+    char *argv[6] = {(char *)"FindProof", (char *)"--szs", wallarg};
+    int argc = 3;
+    if (proof) {
+      argv[argc++] = (char *)"--proof";
+    }
+    argv[argc++] = (char *)path;
+    int rc = findproof_main(argc, argv);
+    fflush(stdout);
+    _exit(rc);
+  }
+  close(fd[1]);
+  size_t n = 0;
+  for (;;) {
+    char sink[4096];
+    ssize_t r = read(fd[0], sink, sizeof sink);
+    if (r <= 0) {
+      break;
+    }
+    size_t keep = (size_t)r;
+    if (keep > sizeof g_run_out - 1 - n) {
+      keep = sizeof g_run_out - 1 - n;
+    }
+    memcpy(g_run_out + n, sink, keep);
+    n += keep;
+  }
+  g_run_out[n] = '\0';
+  close(fd[0]);
+  if (pid > 0) {
+    waitpid(pid, NULL, 0);
+  }
+  const char *s = strstr(g_run_out, "SZS status ");
+  if (s != NULL) {
+    s += strlen("SZS status ");
+    size_t l = strcspn(s, " \n");
+    snprintf(status, cap, "%.*s", (int)l, s);
+  }
+}
+
+typedef struct {
+  const char *file;   // under tests/atp/data/thf/
+  const char *want;   // NULL: neither Theorem nor a model claim
+} RunCase;
+
+static const RunCase k_runs[] = {
+  {"apply_var.p", "Theorem"},
+  {"lambda_lift.p", "Theorem"},
+  {"funext.p", "Theorem"},
+  {"definition.p", "Theorem"},
+  {"bool_term.p", "Theorem"},
+  {"conn_term.p", "Theorem"},
+  {"bools_differ.p", NULL},
+  {"lift_free_var.p", NULL},
+  {"choice.p", "GaveUp"},
+  {"poly_th1.p", "GaveUp"},
+};
+
+static void data_path(const char *file, char *path, size_t cap) {
+  const char *src = __FILE__;
+  const char *slash = strrchr(src, '/');
+  int dirlen = (slash != NULL) ? (int)(slash - src) : 1;
+  snprintf(path, cap, "%.*s/data/thf/%s", dirlen, (slash != NULL) ? src : ".", file);
+}
+
+static void test_runs(void) {
+  for (size_t i = 0; i < sizeof k_runs / sizeof k_runs[0]; i++) {
+    const RunCase *c = &k_runs[i];
+    char path[1024];
+    data_path(c->file, path, sizeof path);
+    char status[64];
+    run_status(path, 20, 0, status, sizeof status);
+    printf("  %-20s %s\n", c->file, status[0] != '\0' ? status : "(no status)");
+    char what[200];
+    if (c->want != NULL) {
+      snprintf(what, sizeof what, "status %s, want %s", status, c->want);
+      check(strcmp(status, c->want) == 0, c->file, what);
+    } else {
+      snprintf(what, sizeof what, "status %s: want neither Theorem nor a model", status);
+      check(status[0] != '\0' && strcmp(status, "Theorem") != 0 &&
+            strcmp(status, "CounterSatisfiable") != 0 && strcmp(status, "Satisfiable") != 0,
+            c->file, what);
+    }
+  }
+}
+
+// A proof of a THF problem cites the input's records by their names, a
+// lifted lambda term as a definition and extensionality as a theory axiom.
+static void test_proof_leaves(void) {
+  static const struct {
+    const char *file;
+    const char *want[2];
+  } k_leaves[] = {
+    {"lambda_lift.p", {"lambda_lift.p', at_c_def)).",
+                       "introduced(definition, [new_symbols(definition, [lam1])]))."}},
+    {"funext.p", {"funext.p', f_is_g)).", "introduced(theory_axiom, []))."}},
+  };
+  for (size_t i = 0; i < sizeof k_leaves / sizeof k_leaves[0]; i++) {
+    char path[1024];
+    data_path(k_leaves[i].file, path, sizeof path);
+    char status[64];
+    run_status(path, 20, 1, status, sizeof status);
+    for (int j = 0; j < 2; j++) {
+      char what[33000];
+      snprintf(what, sizeof what, "no leaf ending \"%s\" (status %s):\n%s", k_leaves[i].want[j],
+               status, g_run_out);
+      check(strcmp(status, "Theorem") == 0 && strstr(g_run_out, k_leaves[i].want[j]) != NULL,
+            k_leaves[i].file, what);
+    }
+  }
+}
+
+// bin/test_atp_thf --encode problem.p prints the problem's TF0 encoding (its
+// includes spliced) instead of testing.
+static int print_encoded(const char *path) {
+  char *raw = tp_read_file(path, NULL);
+  if (raw == NULL) {
+    fprintf(stderr, "cannot read %s\n", path);
+    return 2;
+  }
+  char why[512];
+  g_cli_probpath = path;
+  char *out = encode(tp_preprocess(path, raw), why, sizeof why);
+  free(raw);
+  if (out == NULL) {
+    fprintf(stderr, "gave up: %s\n", why);
+    return 1;
+  }
+  fputs(out, stdout);
+  free(out);
+  return 0;
+}
+
+int main(int argc, char **argv) {
+  if (argc == 3 && strcmp(argv[1], "--encode") == 0) {
+    return print_encoded(argv[2]);
+  }
+  test_encode();
+  test_runs();
+  test_proof_leaves();
+  printf("test_atp_thf: %d checks, %d failed\n", g_checks, g_fails);
+  return g_fails != 0;
+}

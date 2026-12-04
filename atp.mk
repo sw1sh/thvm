@@ -225,6 +225,7 @@ ATP_TESTS := \
   $(BIN)/test_atp_problem_features \
   $(BIN)/test_atp_ifeq10 \
   $(BIN)/test_atp_tff \
+  $(BIN)/test_atp_thf \
   $(BIN)/test_atp_proof_leaves \
   $(BIN)/test_bench_atp \
   $(BIN)/test_sup_cps \
@@ -566,6 +567,14 @@ $(BIN)/test_atp_problem_features: tests/atp/test_atp_problem_features.c tools/th
 # FindProof's status on tests/atp/data/tff/, over the FindProof TU with its
 # main renamed (FINDPROOF_LIB), the same defines as FindProof.
 $(BIN)/test_atp_tff: tests/atp/test_atp_tff.c tools/thvm_atp_cli.c tools/proof_check.c $(wildcard tools/atp_cli/*.c) tests/atp/test_atp_wolfram_bench.c $(SRC) | $(BIN)
+	$(CC) $(CFLAGS) $(TEST_DEFINES) $(ATP_DEFINES) \
+	  -DTHVM_ATP_AC -DATP_MNF \
+	  -o $@ $< $(TEST_LDFLAGS)
+
+# Higher-order input (tools/atp_cli/thf_encode.c): the TF0 encoding and
+# FindProof's status on tests/atp/data/thf/, over the FindProof TU with its
+# main renamed (FINDPROOF_LIB), the same defines as FindProof.
+$(BIN)/test_atp_thf: tests/atp/test_atp_thf.c tools/thvm_atp_cli.c tools/proof_check.c $(wildcard tools/atp_cli/*.c) tests/atp/test_atp_wolfram_bench.c $(SRC) | $(BIN)
 	$(CC) $(CFLAGS) $(TEST_DEFINES) $(ATP_DEFINES) \
 	  -DTHVM_ATP_AC -DATP_MNF \
 	  -o $@ $< $(TEST_LDFLAGS)
