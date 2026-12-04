@@ -112,6 +112,7 @@ TESTS := \
   $(BIN)/test_heap_recovery \
   $(BIN)/test_gc_mark_term \
   $(BIN)/test_gc_node_size \
+  $(BIN)/test_gc_deep \
   $(BIN)/test_book_def_gc \
   $(BIN)/test_term_eq \
   $(BIN)/test_alo_gc \

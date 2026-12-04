@@ -128,8 +128,6 @@ fn int gc_enabled(void)      { return GC_ENABLED; }
 fn u64 gc_from_start(void)   { return GC_FROM_START; }
 fn u64 gc_from_end(void)     { return GC_FROM_END; }
 
-static Term gc_evacuate(Term t, u64 *alloc);
-
 // States of the unforced ALOs this collection moves: their chain entries name
 // dyn LAM cells (ALO_STATES) and dup cells (DUP_SHARE) that must move too.
 static u32 *GC_ALO_WORK     = NULL;
@@ -147,7 +145,20 @@ static void gc_alo_note(u32 state) {
   GC_ALO_WORK[GC_ALO_WORK_LEN++] = state;
 }
 
-// Cells below `first` move as they are.
+// The depth-first walk's frames: moved nodes whose cells [i, size) still name
+// from-space.  They live here, not on the C stack, which a 100,000-deep term
+// would overflow.
+typedef struct {
+  u64 dst;
+  u32 i;
+  u32 size;
+} GcFrame;
+
+static GcFrame *GC_STACK     = NULL;
+static u32      GC_STACK_LEN = 0;
+static u32      GC_STACK_CAP = 0;
+
+// Cells below `first` move as they are; gc_evacuate moves what the rest name.
 static u64 gc_evacuate_cells(u64 loc, u32 size, u32 first, u64 *alloc) {
   u64 dst = *alloc;
   *alloc += size;
@@ -155,13 +166,23 @@ static u64 gc_evacuate_cells(u64 loc, u32 size, u32 first, u64 *alloc) {
     HEAP[dst + i] = HEAP[loc + i];
   }
   HEAP[loc] = term_new(0, GC_FWD_TAG, 0, dst);
-  for (u32 i = first; i < size; i++) {
-    HEAP[dst + i] = gc_evacuate(HEAP[dst + i], alloc);
+  if (first < size) {
+    if (GC_STACK_LEN == GC_STACK_CAP) {
+      u32      cap = GC_STACK_CAP ? 2 * GC_STACK_CAP : 1024;
+      GcFrame *stk = (GcFrame *)realloc(GC_STACK, (size_t)cap * sizeof *stk);
+      if (stk == NULL) {
+        thvm_fatal("gc: out of memory for the evacuation stack");
+      }
+      GC_STACK     = stk;
+      GC_STACK_CAP = cap;
+    }
+    GC_STACK[GC_STACK_LEN++] = (GcFrame){ dst, first, size };
   }
   return dst;
 }
 
-static Term gc_evacuate(Term t, u64 *alloc) {
+// Moves t's node alone; gc_evacuate's loop moves what its cells name.
+static Term gc_move(Term t, u64 *alloc) {
   if (t == 0) return 0;
   u8  tag = term_tag(t);
   u64 loc = term_val(t);
@@ -192,6 +213,23 @@ static Term gc_evacuate(Term t, u64 *alloc) {
   if (first) gc_alo_note((u32)term_val(HEAP[loc + 1]));
   u64 new_loc = gc_evacuate_cells(loc, size, first, alloc);
   return term_new(term_sub_get(t), tag, term_ext(t), new_loc);
+}
+
+// Moves t and everything it reaches, depth first: a node's cells in order,
+// each one's whole subterm before the next, as a recursive walk would.
+static Term gc_evacuate(Term t, u64 *alloc) {
+  u32  base = GC_STACK_LEN;
+  Term r    = gc_move(t, alloc);
+  while (GC_STACK_LEN > base) {
+    GcFrame *f = &GC_STACK[GC_STACK_LEN - 1];
+    if (f->i == f->size) {
+      GC_STACK_LEN--;
+      continue;
+    }
+    u64 at = f->dst + f->i++;
+    HEAP[at] = gc_move(HEAP[at], alloc);
+  }
+  return r;
 }
 
 // Keep and re-point what the live ALO states name: each chain entry's LAM cell
