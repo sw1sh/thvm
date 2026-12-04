@@ -1198,7 +1198,8 @@ int main(void) {
     // element c; S, P, T true, Q false).  Demodulation by X = c rewrites
     // terms, never a whole atom: at the root it made the resolvents P(a)
     // and ¬Q(b) the atoms c and ¬c and refuted the set.  Without an
-    // ordering (the rule demodulates left to right) and with KBO.
+    // ordering (the rule demodulates left to right) and with KBO,
+    // superposition and the Discount loop.
     const u32 P_S = 4u;
     const u32 P_T = 5u;
     static const u32 W[16] = {1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1};
@@ -1213,6 +1214,8 @@ int main(void) {
       CnfState *s = cnf_init(256);
       if (mode == 1u) {
         cnf_set_kbo(s, &kbo);
+        cnf_set_sup(s, 1u);
+        cnf_set_discount(s, 1u);
       }
       FolClause *c1 = fol_clause_new(1);
       c1->lits[0] = (FolLit){ .atom = pred2(0u, v(0), k(L_c)), .sign = 0 };
