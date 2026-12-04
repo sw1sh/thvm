@@ -3151,7 +3151,12 @@ typedef struct {
   u8               allow_rev;    // orientation t -> s permitted
   Term             es;           // eq literal side 0 (unrenamed)
   Term             et;           // eq literal side 1 (unrenamed)
+  const FolOrd    *ord;          // the gate under the unifier, or NULL
 } CnfParamodCtx;
+
+static KboCmp cnf_ord_cmp(const void *ctx, Term a, Term b) {
+  return cnf_compare((const CnfState *)ctx, a, b);
+}
 
 // Root-label unify prefilter: the visited subterm is always a CTR
 // node (the walker skips variables); a CTR from-side with a different
@@ -3173,8 +3178,9 @@ static void cnf_paramod_at_pos(const u32 *p, u32 p_len, Term sub, void *raw) {
   if (ctx->allow_fwd && cnf_paramod_root_ok(ctx->es, sub)) {
     u32 n0 = ctx->s->n;
     u64 mark = HEAP_NEXT, gc_snap = gc_count(), kbo_snap = cnf_kbo_call_count();
-    FolClause *r0 = fol_paramodulate(ctx->eq_clause, ctx->eq_idx, /*swap*/ 0,
-                                     ctx->target, ctx->target_idx, p, p_len);
+    FolClause *r0 = fol_paramodulate_ordered(ctx->eq_clause, ctx->eq_idx, /*swap*/ 0,
+                                             ctx->target, ctx->target_idx,
+                                             p, p_len, ctx->ord);
     cnf_consider(ctx->s, r0, FOL_INF_PARAMOD, ctx->eq_id, ctx->target_id);
     cnf_reclaim_consider(ctx->s, n0, mark, gc_snap, kbo_snap);
     if (ctx->s->status != ATP_RUNNING) return;
@@ -3182,8 +3188,9 @@ static void cnf_paramod_at_pos(const u32 *p, u32 p_len, Term sub, void *raw) {
   if (ctx->allow_rev && cnf_paramod_root_ok(ctx->et, sub)) {
     u32 n0 = ctx->s->n;
     u64 mark = HEAP_NEXT, gc_snap = gc_count(), kbo_snap = cnf_kbo_call_count();
-    FolClause *r1 = fol_paramodulate(ctx->eq_clause, ctx->eq_idx, /*swap*/ 1,
-                                     ctx->target, ctx->target_idx, p, p_len);
+    FolClause *r1 = fol_paramodulate_ordered(ctx->eq_clause, ctx->eq_idx, /*swap*/ 1,
+                                             ctx->target, ctx->target_idx,
+                                             p, p_len, ctx->ord);
     cnf_consider(ctx->s, r1, FOL_INF_PARAMOD, ctx->eq_id, ctx->target_id);
     cnf_reclaim_consider(ctx->s, n0, mark, gc_snap, kbo_snap);
   }
@@ -3208,6 +3215,8 @@ static void cnf_gen_paramod(CnfState *s, u32 eq_id, u32 target_id) {
   cnf_elig_ensure(s, eq_id);
   u32 sel_e = s->csel[eq_id];
   if (sel_e != ~0u && eqc->lits[sel_e].sign == 1u) return;
+  const FolOrd ord = { .cmp = cnf_ord_cmp, .ctx = s, .into_eq = s->sup_on };
+  const FolOrd *pord = cnf_has_ordering(s) ? &ord : NULL;
   for (u32 i = 0; i < eqc->n_lits; i++) {
     if (eqc->lits[i].sign != 0u) continue;          // positive equalities only
     if (!fol_atom_is_eq(eqc->lits[i].atom)) continue;
@@ -3234,7 +3243,7 @@ static void cnf_gen_paramod(CnfState *s, u32 eq_id, u32 target_id) {
         .s = s, .eq_clause = eqc, .eq_idx = i, .eq_id = eq_id,
         .target = tgt, .target_idx = j, .target_id = target_id,
         .allow_fwd = allow_fwd, .allow_rev = allow_rev,
-        .es = es, .et = et,
+        .es = es, .et = et, .ord = pord,
       };
       u32 path[CP_MAX_DEPTH];
       Term ta = tgt->lits[j].atom;

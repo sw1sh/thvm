@@ -39,6 +39,7 @@ operational ones.
 | `THVM_FOL_AGE_RATIO` | 5 | FOF clausal pre-pass pick-given interleave (1 pure FIFO, 0 pure best-first). |
 | `THVM_FOL_GOAL_TIER` | on | FOF pre-pass conjecture-ancestry selection tier; `0` drops it. |
 | `THVM_FOL_INDEX` | on | FOF pre-pass literal indexing (partner lists + subsumption buckets); `0` restores the full scans (byte-identical trajectory). |
+| `THVM_FOL_LPO` | off | Use lexicographic path ordering with the clausal pre-pass precedence in attempts configured by the environment. |
 | `THVM_FOL_SUP` | off | Superposition calculus in the FOF clausal pre-pass (`cnf_set_sup`): equality literals below predicate literals, equality literals ordered by the multiset of their sides, factoring, equality resolution and equality factoring on eligible literals only, superposition into the non-smaller side of an equation. |
 | `THVM_FOL_DISCOUNT` | off | Discount given-clause loop in the FOF clausal pre-pass (`cnf_set_discount`): only active clauses simplify (subsumption, demodulation); the given clause is re-checked as it activates and then backward-simplifies the active set. `0` keeps the Otter loop. |
 | `THVM_FOL_AWR` | unset | Age:weight ratio `A:W` of the FOF clausal pre-pass's given-clause choice (`cnf_set_awr`), e.g. `1:1`; overrides `THVM_FOL_AGE_RATIO`. |

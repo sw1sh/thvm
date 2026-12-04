@@ -218,10 +218,17 @@ fn u8 fol_atom_is_eq(Term atom) {
           && term_ctr_n(atom) == 2u) ? 1u : 0u;
 }
 
-fn FolClause *fol_paramodulate(const FolClause *eq_clause, u32 eq_idx,
-                               u8 swap,
-                               const FolClause *target, u32 target_idx,
-                               const u32 *path, u32 path_len) {
+typedef struct {
+  KboCmp     (*cmp)(const void *ctx, Term a, Term b);
+  const void *ctx;
+  u8          into_eq;
+} FolOrd;
+
+fn FolClause *fol_paramodulate_ordered(const FolClause *eq_clause, u32 eq_idx,
+                                       u8 swap,
+                                       const FolClause *target, u32 target_idx,
+                                       const u32 *path, u32 path_len,
+                                       const FolOrd *ord) {
   if (eq_clause == NULL || target == NULL) return NULL;
   if (eq_idx >= eq_clause->n_lits) return NULL;
   if (target_idx >= target->n_lits) return NULL;
@@ -257,6 +264,23 @@ fn FolClause *fol_paramodulate(const FolClause *eq_clause, u32 eq_idx,
   RewriteSubst subst = {{0}};
   if (!thvm_unify(s, u, &subst)) return NULL;
 
+  if (ord != NULL) {
+    Term ss = thvm_unify_apply(s, &subst);
+    KboCmp c = ord->cmp(ord->ctx, ss, thvm_unify_apply(t, &subst));
+    if (c == KBO_LT || c == KBO_EQ) {
+      return NULL;
+    }
+    if (ord->into_eq && fol_atom_is_eq(target_atom_renamed)) {
+      Term side  = term_ctr_at(target_atom_renamed, path[0]);
+      Term other = term_ctr_at(target_atom_renamed, 1u - path[0]);
+      c = ord->cmp(ord->ctx, thvm_unify_apply(side, &subst),
+                   thvm_unify_apply(other, &subst));
+      if (c == KBO_LT) {
+        return NULL;
+      }
+    }
+  }
+
   Term replaced_atom = cp_replace_at(target_atom_renamed, path, path_len, t);
   Term new_atom     = thvm_unify_apply(replaced_atom, &subst);
 
@@ -290,6 +314,14 @@ fn FolClause *fol_paramodulate(const FolClause *eq_clause, u32 eq_idx,
     idx++;
   }
   return r;
+}
+
+fn FolClause *fol_paramodulate(const FolClause *eq_clause, u32 eq_idx,
+                               u8 swap,
+                               const FolClause *target, u32 target_idx,
+                               const u32 *path, u32 path_len) {
+  return fol_paramodulate_ordered(eq_clause, eq_idx, swap, target, target_idx,
+                                   path, path_len, NULL);
 }
 
 // === subsumption ====================================================

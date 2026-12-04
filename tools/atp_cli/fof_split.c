@@ -1490,6 +1490,7 @@ typedef struct {
   long   sine;        // SInE cone above this many clauses, -1 off
   double share;       // pre-pass: share of the remaining wall;
                       // lane attempt: weight of its slice of the lane
+  int    lpo;         // LPO over the precedence instead of KBO
 } FofPpCfg;
 
 static long fof_env_long(const char *name, long dflt) {
@@ -1508,6 +1509,7 @@ static void fof_pp_cfg_env(FofPpCfg *c) {
   c->s2a = fof_env_long("THVM_ATP_S2A", 0);
   c->sup = fof_env_long("THVM_FOL_SUP", 0) != 0;
   c->discount = fof_env_long("THVM_FOL_DISCOUNT", 0) != 0;
+  c->lpo = fof_env_long("THVM_FOL_LPO", 0) != 0;
   const char *awr = getenv("THVM_FOL_AWR");
   unsigned a = 0, w = 0;
   if (awr != NULL && sscanf(awr, "%u:%u", &a, &w) == 2) {
@@ -1653,6 +1655,7 @@ static int fof_clausal_prepass_once(FolClause **cls, const u8 *ccnj, int ncl,
   u32 *kbo_p = (u32 *)malloc(sizeof(u32) * (size_t)n_labels);
   KboConfig kbo = { .weights = kbo_w, .precedence = kbo_p,
                     .n_labels = n_labels, .var_weight = 1u };
+  LpoConfig lpo = { .precedence = kbo_p, .n_labels = n_labels };
   if (kbo_w != NULL && kbo_p != NULL) {
     for (u32 i = 0; i < n_labels; i++) { kbo_w[i] = 1u; kbo_p[i] = i; }
     // Symbol precedence (THVM_FOL_SP): 1 = frequency (rarer symbols
@@ -1688,6 +1691,9 @@ static int fof_clausal_prepass_once(FolClause **cls, const u8 *ccnj, int ncl,
       free(freq); free(goal_sym); free(keys);
     }
     cnf_set_kbo(s, &kbo);
+    if (cfg->lpo) {
+      cnf_set_lpo(s, &lpo);
+    }
   }
   // Persist the KBO per-term weight/hash memo across the whole pre-pass
   // instead of the "safe default" of invalidating it on every single
@@ -1765,6 +1771,12 @@ static int fof_clausal_prepass_once(FolClause **cls, const u8 *ccnj, int ncl,
       return 0;
     }
     for (u32 j = 0; j < cls[i]->n_lits; j++) c->lits[j] = cls[i]->lits[j];
+    // A tautology (the A | ~A the clausifier leaves from an equivalence)
+    // is valid, so leaving it out keeps the set whole.
+    if (fol_is_tautology(c)) {
+      fol_clause_free(c);
+      continue;
+    }
     i32 cid = cnf_add_clause_goal(s, c, ccnj[i]);   // takes ownership (a
                             // dropped clause only shrinks the set: a
                             // subset refutation is still a refutation)

@@ -19,6 +19,10 @@ static Term v(u32 id) { return term_new_fvr(id); }
 static Term pred1(u32 lab, Term x) { Term cs[1] = {x}; return term_new_ctr(lab, cs, 1); }
 static Term pred2(u32 lab, Term x, Term y) { Term cs[2] = {x, y}; return term_new_ctr(lab, cs, 2); }
 
+static KboCmp paramod_kbo(const void *cfg, Term a, Term b) {
+  return thvm_kbo(a, b, cfg);
+}
+
 // The distribution fol_distribute replaced (every joined side
 // distributed again), kept as the oracle its terms must equal.
 static Term dist_ref(Term f) {
@@ -656,6 +660,43 @@ int main(void) {
     fol_clause_free(eqc);
     fol_clause_free(tgt);
     fol_clause_free(p);
+  }
+
+  TEST_BEGIN("fol/paramod-ordered-after-unification");
+  {
+    const u32 weights[16] = { [L_a] = 1u, [L_f] = 1u, [L_d] = 3u };
+    const u32 precedence[16] = { [L_a] = 1u, [L_f] = 2u, [L_d] = 3u };
+    const KboConfig kbo = {
+      .weights = weights, .precedence = precedence, .n_labels = 16, .var_weight = 1u,
+    };
+    FolOrd ord = { .cmp = paramod_kbo, .ctx = &kbo, .into_eq = 0u };
+    FolClause *eqc = fol_clause_new(1);
+    FolClause *tgt = fol_clause_new(1);
+    Term fx = pred1(L_f, v(0));
+    Term fa = pred1(L_f, k(L_a));
+    u32 path[] = { 0u };
+    eqc->lits[0] = (FolLit){ .atom = pred2(FOL_LAB_EQ, fx, k(L_d)), .sign = 0 };
+    tgt->lits[0] = (FolLit){ .atom = pred1(P_P, fa), .sign = 0 };
+    CHECK(thvm_kbo(fx, k(L_d), &kbo) == KBO_UN);
+    CHECK(thvm_kbo(fa, k(L_d), &kbo) == KBO_LT);
+    FolClause *result = fol_paramodulate(eqc, 0, 0, tgt, 0, path, 1);
+    CHECK(result != NULL);
+    fol_clause_free(result);
+    result = fol_paramodulate_ordered(eqc, 0, 0, tgt, 0, path, 1, &ord);
+    CHECK(result == NULL);
+    fol_clause_free(result);
+
+    eqc->lits[0].atom = pred2(FOL_LAB_EQ, fx, v(0));
+    tgt->lits[0].atom = pred2(FOL_LAB_EQ, fa, k(L_d));
+    result = fol_paramodulate_ordered(eqc, 0, 0, tgt, 0, path, 1, &ord);
+    CHECK(result != NULL);
+    fol_clause_free(result);
+    ord.into_eq = 1u;
+    result = fol_paramodulate_ordered(eqc, 0, 0, tgt, 0, path, 1, &ord);
+    CHECK(result == NULL);
+    fol_clause_free(result);
+    fol_clause_free(eqc);
+    fol_clause_free(tgt);
   }
 
   TEST_BEGIN("fol/paramod-swapped-orientation");
