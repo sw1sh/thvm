@@ -3,8 +3,8 @@
 % Domain   : Higher-order (TH0)
 % Problem  : Subset is transitive, subset defined by a lambda term
 % Status   : Theorem
-% Comments : The definition is an equation of function type with a lambda
-%            term on its right: it is read pointwise.
+% Comments : The definition is unfolded into the conjecture, whose proof
+%            leaf cites it.
 %------------------------------------------------------------------------------
 thf(subset_type, type, subset: ($i > $o) > ($i > $o) > $o).
 thf(subset_def, definition,

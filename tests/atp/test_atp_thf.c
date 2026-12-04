@@ -95,10 +95,10 @@ static const EncodeCase k_encode[] = {
    {"tff(ax, axiom, (! [Y: $i] : p(lam1(Y)))).\n",
     "tff(g, conjecture, (! [W: $i] : p(lam1(W)))).\n", "tff(c, axiom, p(lam2)).\n"},
    {"lam3"}},
-  {"a definition by a lambda term is read pointwise",
+  {"an equation of a constant and a lambda term is read pointwise",
    "thf(s_type, type, s: ($i > $o) > ($i > $o) > $o)."
-   "thf(s_def, definition, s = (^ [A: $i > $o, B: $i > $o] : ! [X: $i] : ((A @ X) => (B @ X)))).",
-   {"tff(s_def, definition, (! [X: fn_i_o] : (! [X1: fn_i_o] : (s(X, X1) <=> "
+   "thf(s_ax, axiom, s = (^ [A: $i > $o, B: $i > $o] : ! [X: $i] : ((A @ X) => (B @ X)))).",
+   {"tff(s_ax, axiom, (! [X: fn_i_o] : (! [X1: fn_i_o] : (s(X, X1) <=> "
     "(! [X2: $i] : (app_i_o(X, X2) => app_i_o(X1, X2))))))).\n",
     "s: (fn_i_o * fn_i_o) > $o).\n"},
    {"lam"}},
@@ -206,6 +206,67 @@ static void test_comprehension(void) {
              strcmp(g_th_note_src[j], "introduced(definition, [new_symbols(definition, [k_i_o])])") == 0;
   }
   check(noted, "comprehension", "k_i_o_def is not cited as introduced(definition, ...)");
+  free(out);
+}
+
+// A definition is unfolded into the records that use it and dropped, and each
+// changed record cites it.
+static void test_unfold(void) {
+  char why[512];
+  char *out = encode("thf(s_type, type, s: ($i > $o) > ($i > $o) > $o)."
+                     "thf(s_def, definition, s = (^ [A: $i > $o, B: $i > $o] : "
+                     "! [X: $i] : ((A @ X) => (B @ X))))."
+                     "thf(t_type, type, t: ($i > $o) > $o)."
+                     "thf(t_def, definition, t = (^ [A: $i > $o] : (s @ A @ A)))."
+                     "thf(g, conjecture, ! [P: $i > $o] : (t @ P)).",
+                     why, sizeof why);
+  if (out == NULL) {
+    check(0, "unfold", why);
+    return;
+  }
+  char what[8192];
+  snprintf(what, sizeof what, "not unfolded:\n%s", out);
+  check(strstr(out, "tff(g, conjecture, (! [P: fn_i_o] : (! [X") != NULL &&
+            strstr(out, "(app_i_o(P, X") != NULL,
+        "unfold", what);
+  check(strstr(out, "s_def") == NULL && strstr(out, "t_def") == NULL && strstr(out, "s:") == NULL &&
+            strstr(out, "t:") == NULL,
+        "unfold", what);
+  int noted = 0;
+  for (int j = 0; j < g_th_nnote; j++) {
+    noted |= strcmp(g_th_note_rec[j], "g") == 0 &&
+             strstr(g_th_note_src[j], ", g), [definition_unfolding([t_def, s_def])]") != NULL;
+  }
+  check(noted, "unfold", "g does not cite definition_unfolding([t_def, s_def])");
+  free(out);
+}
+
+// Definitions whose unfolding doubles at each level, past the node cap: the
+// encoding keeps them as axioms instead of giving up.
+static void test_unfold_too_large(void) {
+  static char in[16384];
+  size_t n = (size_t)snprintf(in, sizeof in,
+                              "thf(f_type, type, f: $i > $i). thf(a_type, type, a: $i)."
+                              "thf(d0_type, type, d0: $i > $i)."
+                              "thf(d0_def, definition, d0 = (^ [X: $i] : (f @ (f @ X)))).");
+  for (int k = 1; k <= 24; k++) {
+    n += (size_t)snprintf(in + n, sizeof in - n,
+                          "thf(d%d_type, type, d%d: $i > $i)."
+                          "thf(d%d_def, definition, d%d = (^ [X: $i] : (d%d @ (d%d @ X)))).",
+                          k, k, k, k, k - 1, k - 1);
+  }
+  snprintf(in + n, sizeof in - n, "thf(g, conjecture, (d24 @ a) = (d24 @ a)).");
+  char why[512];
+  char *out = encode(in, why, sizeof why);
+  if (out == NULL) {
+    check(0, "unfold too large", why);
+    return;
+  }
+  char what[8192];
+  snprintf(what, sizeof what, "definitions not kept:\n%.4000s", out);
+  check(strstr(out, "tff(g, conjecture, (d24(a) = d24(a))).\n") != NULL &&
+            strstr(out, "tff(d24_def, definition, (! [X24: $i] : (d24(X24) = d23(d23(X24))))).\n") != NULL,
+        "unfold too large", what);
   free(out);
 }
 
@@ -340,13 +401,14 @@ static void test_proof_leaves(void) {
     {"lambda_lift.p", {"lambda_lift.p', at_c_def)).",
                        "introduced(definition, [new_symbols(definition, [lam1])]))."}},
     {"funext.p", {"funext.p', f_is_g)).", "introduced(theory_axiom, []))."}},
+    {"definition.p", {"definition.p', goal), [definition_unfolding([subset_def])]).", NULL}},
   };
   for (size_t i = 0; i < sizeof k_leaves / sizeof k_leaves[0]; i++) {
     char path[1024];
     data_path(k_leaves[i].file, path, sizeof path);
     char status[64];
     run_status(path, 20, 1, NULL, status, sizeof status);
-    for (int j = 0; j < 2; j++) {
+    for (int j = 0; j < 2 && k_leaves[i].want[j] != NULL; j++) {
       char what[33000];
       snprintf(what, sizeof what, "no leaf ending \"%s\" (status %s):\n%s", k_leaves[i].want[j],
                status, g_run_out);
@@ -383,6 +445,8 @@ int main(int argc, char **argv) {
   }
   test_encode();
   test_comprehension();
+  test_unfold();
+  test_unfold_too_large();
   test_runs();
   test_proof_leaves();
   printf("test_atp_thf: %d checks, %d failed\n", g_checks, g_fails);
