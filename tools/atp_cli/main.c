@@ -547,6 +547,28 @@ static const SeqSlice SEQ_REST[] = {
   {"fof-avatar2", 4.0},
   {"fof-best", 4.0},
 };
+// Fit on the realistic TypeTheory TFF training problems. Try the
+// clausal lanes first so they can emit a refutation before completion
+// introduces its equality encoding.
+static const SeqSlice SEQ_TFF[] = {
+  {"fof-avatar", 4.0},
+  {"fof-selL", 4.0},
+  {"tgt-sel", 2.0},
+  {"fof-sos", 2.0},
+  {"sup", 2.0},
+  {"otter-lpo", 4.0},
+  {"tgt-sel", 4.0},
+  {"otter-ladr", 4.0},
+  {"unfold-tgt-awr", 8.0},
+  {"fof-flat", 2.0},
+  {"flatten-bare-raw", 12.0},
+  {"fof-freq", 6.0},
+  {"twee-freq", 16.0},
+  {"unfold-tgt", 16.0},
+  {"tgt-ax", 4.0},
+  {"tgt-fold", 2.0},
+  {"encompass", 6.0},
+};
 enum { N_SEQ_MAX = N_SCHED + 64 };
 
 static int sched_lane_ix(const char *name) {
@@ -558,34 +580,55 @@ static int sched_lane_ix(const char *name) {
   return -1;
 }
 
-// Unit-equality input (CNF whose clauses are all single equations, includes
-// spliced) takes SEQ_UEQ; everything else SEQ_REST.
-static int sched_input_is_ueq(const char *file) {
+typedef enum {
+  SCHED_REST,
+  SCHED_UEQ,
+  SCHED_TFF,
+} SchedInput;
+
+static SchedInput sched_input(const char *file) {
   char *raw = tp_read_file(file, NULL);
   if (raw == NULL) {
-    return 0;
+    return SCHED_REST;
   }
-  int ueq = 0;
-  if (!tp_raw_marker(raw, "fof(") && !tp_raw_marker(raw, "tff(") &&
-      !tp_raw_marker(raw, "thf(") && tp_raw_marker(raw, "cnf(")) {
+  SchedInput kind = SCHED_REST;
+  int thf = tp_raw_marker(raw, "thf(");
+  if (!thf && tp_raw_marker(raw, "tff(")) {
+    if (!tp_raw_marker(raw, "$int") && !tp_raw_marker(raw, "$rat") &&
+        !tp_raw_marker(raw, "$real")) {
+      kind = SCHED_TFF;
+    }
+  } else if (!thf && !tp_raw_marker(raw, "fof(") && tp_raw_marker(raw, "cnf(")) {
     char *pre = tp_preprocess(file, raw);
-    ueq = (pre != NULL) && !tp_needs_clausal(pre);
+    if (pre != NULL && !tp_needs_clausal(pre)) {
+      kind = SCHED_UEQ;
+    }
     free(pre);
   }
   free(raw);
-  return ueq;
+  return kind;
 }
 
 // The one-core sequence for this problem at this wall: lane indices and
 // their limits, then every lane in SCHEDULE[] order with no limit.
 static int sched_sequence(const char *file, double wall, int *order, double *cap) {
-  int ueq = sched_input_is_ueq(file);
-  const SeqSlice *seq = ueq ? SEQ_UEQ : SEQ_REST;
-  int n_seq = ueq ? (int)(sizeof SEQ_UEQ / sizeof SEQ_UEQ[0])
-                  : (int)(sizeof SEQ_REST / sizeof SEQ_REST[0]);
+  const SeqSlice *seq = SEQ_REST;
+  size_t n_seq = sizeof SEQ_REST / sizeof SEQ_REST[0];
+  switch (sched_input(file)) {
+    case SCHED_UEQ:
+      seq = SEQ_UEQ;
+      n_seq = sizeof SEQ_UEQ / sizeof SEQ_UEQ[0];
+      break;
+    case SCHED_TFF:
+      seq = SEQ_TFF;
+      n_seq = sizeof SEQ_TFF / sizeof SEQ_TFF[0];
+      break;
+    case SCHED_REST:
+      break;
+  }
   double scale = wall / 120.0;
   int n = 0;
-  for (int k = 0; k < n_seq && n < N_SEQ_MAX - N_SCHED; k++) {
+  for (size_t k = 0; k < n_seq && n < N_SEQ_MAX - N_SCHED; k++) {
     int i = sched_lane_ix(seq[k].lane);
     if (i < 0) {
       continue;

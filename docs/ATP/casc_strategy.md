@@ -439,11 +439,13 @@ run to its own time limit in turn. On one core FindProof does the same, and
 on those 150 problems the sequence proves 69: UEQ 24, CNF 17, FOF 14, FNT 7
 and SAT 7 of 30 each.
 
-- **The lists.** `SEQ_UEQ` (unit-equality CNF input, includes spliced) and
-  `SEQ_REST` (everything else) in `tools/atp_cli/main.c` give the lanes in
-  launch order with a limit each, in seconds at a 120 s wall; the limits scale
-  with `--wall` (rounded up, at least 1 s). Each lane starts from scratch, so
-  a lane may appear twice with a longer second limit. Whatever wall the list
+- **The lists.** `tools/atp_cli/main.c` selects `SEQ_UEQ` for unit-equality
+  CNF, including spliced input, and `SEQ_TFF` for typed first-order input
+  over uninterpreted sorts. Other inputs, including TFA, use `SEQ_REST`.
+  Each list gives the lanes in launch order with limits in seconds at a
+  120 s wall. The limits scale with `--wall` (rounded up, at least 1 s).
+  Each lane starts from scratch, so a lane may appear twice with a longer
+  second limit. Whatever wall the list
   leaves goes to the lanes of `SCHEDULE[]` in order, each with all of it, so
   `wm` gets it first and a lane that exits early hands it on. A lane that
   proves ends the run, so its proof emission may go on to the schedule's
@@ -469,10 +471,18 @@ and SAT 7 of 30 each.
   rest). The UEQ list covers the 50 that some lane solves within 20 s in 83 s
   of limits, where the best single lane (`twee-raw`) solves 41; the other
   list covers 118 in 75 s, where `wm` solves 99. Most limits are 1 or 2 s.
+  The TFF list uses 142 realistic TypeTheory training problems, of which
+  73 were solved by at least one lane in the per-lane harvest. It starts
+  with clausal lanes to favor proofs without equality encoding and gives
+  `otter-lpo` an early slice for distributivity identities such as
+  `squareIdentity`. At 20 s on 142 held-out realistic TFF problems, the
+  TFF and general lists each prove 53, with 14 and 12 proofs respectively
+  checked as `VerifiedGood`. Both lists prove 7 of the 30 competition TF0
+  sample problems.
 - **The finite model builder** is placed by hand, not fitted: the `fmb` lane
-  runs second in both lists with 6 s at a 120 s wall (2 s at 30 s), since
-  most models it finds take well under a second (section 3.2). With it the
-  sequence answers 18 of the 30 FNT and 24 of the 30 SAT problems of the
+  runs second in `SEQ_UEQ` and `SEQ_REST` with 6 s at a 120 s wall (2 s at
+  30 s), since most models it finds take well under a second (section 3.2).
+  With it the sequence answers 18 of the 30 FNT and 24 of the 30 SAT problems of the
   baseline sample at 120 s ([finite_models.md](finite_models.md)).
 - **Many cores keep the race.** With more than one slot every proof lane
   launches with the whole remaining wall and the first proof wins, as above;

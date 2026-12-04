@@ -778,6 +778,27 @@ static int print_erased(const char *path) {
   return 0;
 }
 
+static void test_typed_schedule(void) {
+  const struct {
+    const char *file;
+    const char *first_lane;
+  } cases[] = {
+    {"tff/monotonic_ueq.p", "fof-avatar"},
+    {"tfa/arith_int.p", "wm"},
+    {"thf/choice.p", "wm"},
+    {"fof/horn_release_vars.p", "wm"},
+  };
+  for (size_t i = 0; i < sizeof cases / sizeof cases[0]; i++) {
+    char path[512];
+    int order[N_SEQ_MAX];
+    double cap[N_SEQ_MAX];
+    data_path(cases[i].file, path, sizeof path);
+    int count = sched_sequence(path, 120.0, order, cap);
+    check(count > 0 && strcmp(SCHEDULE[order[0]].name, cases[i].first_lane) == 0,
+          cases[i].file, "one-core schedule starts with the expected lane");
+  }
+}
+
 int main(int argc, char **argv) {
   if (argc == 3 && strcmp(argv[1], "--erase") == 0) {
     return print_erased(argv[2]);
@@ -786,6 +807,7 @@ int main(int argc, char **argv) {
   test_runs();
   test_proof_leaves();
   test_decision_memo();
+  test_typed_schedule();
   printf("test_atp_tff: %d checks, %d failed\n", g_checks, g_fails);
   return g_fails != 0;
 }
