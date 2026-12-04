@@ -57,6 +57,10 @@ analysis.
   polymorphism (TF1): the translation to FOF by monotonicity, why it is
   sound and complete, the evaluation and theory axioms of arithmetic, types
   as terms with a binary tag for TF1, and what it refuses.
+* [higher_order.md](higher_order.md): how FindProof reads higher-order
+  input (TH0): the applicative encoding in TF0 (definitions unfolded,
+  application symbols, lambda lifting, extensionality), why it is sound,
+  why it never claims a model, and what it refuses.
 * [casc_strategy.md](casc_strategy.md): how FindProof proves competition
   problems: the problem pipeline, the transforms, the concurrent slice
   schedule, the engine loop, the proof output.
@@ -127,8 +131,9 @@ Horn lanes are `fof_prepass.c`, `fof_split.c`, `horn_back.c`,
 `horn_release.c` and `ifeq10.c`; `tff_erase.c` translates typed (TF0)
 input to FOF, `tff_arith.c` adds its arithmetic (TFA), `tff_fool.c`
 translates Booleans as terms (TX0) to TF0 and `tff_tf1.c` polymorphic input
-(TF1) to one sort; `szs.c` and `provenance.c` write the SZS output and the
-proof; `problem_features.c` and `lane_gates.c` compute the
+(TF1) to one sort; `thf_read.c` reads higher-order (TH0) input and
+`thf_encode.c` encodes it in TF0; `szs.c` and `provenance.c` write the SZS
+output and the proof; `problem_features.c` and `lane_gates.c` compute the
 problem features and the static gates of the ENIGMA lanes. The engine
 layer it compiles is `tests/atp/test_atp_wolfram_bench.c`.
 

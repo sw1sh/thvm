@@ -356,7 +356,7 @@ standard error), as it did before the translation existed:
 | tuple types (`[$i, $int]` as a sort) | not implemented; tuples in `$let` bindings are read |
 | a tuple anywhere but as the value of a tuple binding | not implemented |
 | `$`-symbols other than arithmetic, `$ite` and `$let` | not TPTP's |
-| higher order: `thf` records | outside first order |
+| higher order: `thf` records | read by the TH0 encoding of [higher_order.md](higher_order.md), not here |
 | typed clauses: `tcf` records | not implemented |
 | distinct objects (`"..."`) in a tff record | not implemented |
 | `cnf` records next to `tff` records | the reader numbers their variables differently |

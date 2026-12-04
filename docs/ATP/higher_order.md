@@ -1,0 +1,255 @@
+# Higher-order input (TH0)
+
+`bin/FindProof` reads TPTP's monomorphic higher-order form (TH0: `thf(...)`
+records with simple types, lambda terms and application) by encoding it in
+typed first-order form (TF0) and handing the result to the typed reader of
+[typed_first_order.md](typed_first_order.md), which erases the sorts and runs
+the FOF pipeline. No later stage sees a lambda term or a higher-order
+variable. The encoding is the classic one that Sledgehammer (Meng and
+Paulson) and early Leo-III used with first-order provers: definitions
+unfolded, an application symbol per function type, lambda lifting, and the
+extensionality axioms.
+It is sound and incomplete: a proof of the encoding is a proof of the
+problem, and a problem whose proof needs a lambda term that the problem
+does not contain (higher-order unification) is not proved.
+
+The code is `tools/atp_cli/thf_read.c` (the reader) and
+`tools/atp_cli/thf_encode.c` (the encoding); `tools/atp_cli/main.c` calls
+`thf_encode` on the preprocessed text (includes spliced, comments dropped)
+when the problem holds a `thf(` record, in place of `tff_erase`, which
+`thf_encode` calls on its own output.
+
+## The reader
+
+The reader types every term as it reads it. Types are `$i`, `$o`, the
+declared types (`t: $tType`) and function types `A > B` (right
+associative). Constants must be declared; a binder without a type binds a
+`$i` variable. A connective used as a term is expanded to the lambda term it
+denotes, applied to the arguments it has: `(&) @ A` reads
+`^ [Y: $o] : (A & Y)`, `(~)` reads `^ [X: $o] : ~ X`, `(=) @ A @ B` reads
+`A = B`, `!! @ F` reads `! [X: t] : (F @ X)` and `?? @ F` reads
+`? [X: t] : (F @ X)`. An ill-typed term (an argument of the wrong type, an
+equation between two types, a connective over a non-Boolean) gives up.
+
+## The encoding
+
+First, **definitions are unfolded.** A record of role `definition` that
+equates a constant `c` with a term `t` not mentioning `c` (`c = t`, or
+`c <=> t` for a Boolean `c`; the first such record for `c`) is substituted
+into every other record and dropped; definitions that mention one another
+unfold in turn. TPTP's TH0 problems define most of their notions this way
+(`subset`, `union`, a Leibniz equality), and a proof that had to find the
+definition among the axioms and rewrite with it would spend most of its
+search there. A record that changed keeps its `file()` source in the proof
+and names the definitions it took in its useful information:
+`file('P.p', goal), [definition_unfolding([subset_def])]`. When the
+unfolded terms pass the node cap below (definitions that each use the last
+twice double at every level), the encoding starts over with the
+definitions kept as axioms.
+
+Then on each record, in this order:
+
+1. **Beta-eta normal form.** Beta reduction substitutes with every binder
+   renamed, so no variable is captured. A term past 4,000,000 nodes gives
+   up.
+2. **Equations.** An equation of type `$o` becomes an equivalence. An
+   equation of a function type with a lambda term on one side becomes the
+   equation of both sides applied to a fresh variable, under `!`, repeated
+   while a side is a lambda term. A definition `c = ^ [X, Y] : t` so reads
+   `! [X, Y] : (c @ X @ Y = t)`.
+3. **Lambda lifting.** Every lambda term left, `^ [Xs] : t` with free
+   variables `Ys` (in order of first occurrence), becomes `lamN @ Ys` for a
+   fresh constant `lamN`, defined by the axiom
+   `! [Ys, Xs] : (lamN @ Ys @ Xs = t)` (`<=>` when `t` is a formula), its
+   inner lambda terms lifted first. Two lambda terms of one shape (equal up
+   to the names of their bound and free variables) share one constant.
+4. **Sorts and application.** `$i`, `$o` and the declared types are TF0
+   sorts as they are. A function type `A > B` becomes a fresh sort `fn_A_B`
+   (`fn_i_o` for `$i > $o`), and application at that type a fresh symbol
+   `app_A_B` of type `fn_A_B * A > B`, a predicate when `B` is `$o`.
+5. **First-order symbols.** A constant that every occurrence applies to at
+   least `m` arguments becomes a first-order symbol of arity `m`, applied to
+   the rest through `app`: `r: $i > $i > $o` always applied to two arguments
+   is the predicate `r(X, Y)`, and `f: $i > $i` used once as a value is the
+   constant `f` of sort `fn_i_i`, everywhere, with `f @ a` written
+   `app_i_i(f, a)`.
+6. **Extensionality.** Each function sort in use gets functional
+   extensionality,
+   `! [F, G] : ((! [X] : app_A_B(F, X) = app_A_B(G, X)) => F = G)`
+   (`<=>` for a predicate type).
+
+Booleans in term position (a formula as an argument, a `$o` variable, an
+`app` of a predicate type inside a term) stay in TF0's Boolean extension
+(TX0), which `tools/atp_cli/tff_fool.c` translates: `$o` there is a sort of
+exactly the two elements `tt` and `ff`, so equivalent formulas are equal,
+which is Boolean extensionality. The record names are kept, so a proof
+cites the input's records (with their encoded formulas) as `file(...)`
+leaves, as for TF0; a lifted lambda term's definition is cited as
+`introduced(definition, [new_symbols(definition, [lamN])])` and an
+extensionality axiom as `introduced(theory_axiom, [])`. Since the
+monotonicity translation then tags every function sort (functional
+extensionality bounds its cardinality), each sort `fn_A_B` gets its tag
+axioms too.
+
+### Why lambda lifting
+
+The alternative is the combinators S, K, B, C and I, which translate every
+lambda term to applications of a fixed set of constants. Lifting keeps a
+proof readable (each lambda term is one named definition, cited where it is
+used, instead of a combinator term several times its size), and it adds one
+axiom per lambda term the problem holds instead of a family of combinator
+axioms per type, which a monomorphic encoding would need for every
+combination of types: the search stays smaller. What the combinators would
+add is a form of comprehension, terms for lambda terms the problem does not
+contain; the plain encoding has none of it, so a higher-order variable is
+instantiated only with terms the problem already holds. The comprehension
+option below adds a small, fixed part of it.
+
+### Comprehension (`THVM_ATP_THF_COMPREHENSION`)
+
+A conjecture like `? [F: $i > $i > $i] : ! [X, Y] : (F @ X @ Y = X)`, or a
+proof that instantiates a predicate variable with `^ [Z] : ~ (Q @ Z)`, needs
+a lambda term the problem does not hold. With the option on, every function
+type in use gets constants for the lambda terms such proofs most often
+need, each defined like a lifted lambda term (and cited the same way):
+
+| Constant | Denotes | For |
+| --- | --- | --- |
+| `k_A_B(Y)` | `^ [X: A] : Y` | every used `A > B` |
+| `i_A_A` | `^ [X: A] : X` | every used `A > A` |
+| `kc_..` | `^ [Y: B, X: A] : Y` | every used `B > A > B` |
+| `not_A_o(P)`, `and_A_o(P, Q)`, `or_A_o(P, Q)` | `^ [X] : ~ (P @ X)`, `^ [X] : ((P @ X) & (Q @ X))`, `^ [X] : ((P @ X) \| (Q @ X))` | every used `A > $o` |
+| `eq_A_o(Y)` | `^ [X: A] : (X = Y)` | every used `A > $o` |
+| `eqr_..` | `^ [X: A, Y: A] : (X = Y)` | every used `A > A > $o` |
+
+Each denotes a lambda term, which every Henkin model interprets, so the
+soundness argument below covers them like any lifted lambda term. The
+constants grow the problem by a few axioms per function type, which slows
+the search where they are not needed: on a sample of 300 TH0 problems at
+60 s on one core (before definitions were unfolded), turning them on
+everywhere gained 6 problems and lost 5 (proofs of 0.1 s among them). So they race as a lane of their own,
+`thf-comp` (`--thf-comprehension=2`, which exits at once on input without
+`thf(` records), with two slices of the one-core sequence (`SEQ_REST`, 1 s
+and 4 s at a 120 s wall), while every other lane runs the plain encoding.
+
+## Why it is sound
+
+TPTP's THF semantics is Henkin semantics with extensionality. Take a Henkin
+model `M` of the problem: a nonempty domain `D_A` for each type, the domain
+`D_o` of the two truth values, each `D_(A > B)` a set of functions from `D_A`
+to `D_B` that holds the denotation of every lambda term under every
+assignment. Unfolding keeps `M` a model: a definition `c = t` holds in `M`,
+so replacing `c` by `t` in another record keeps that record's truth value,
+and dropping a record only adds models. Each step of the encoding then
+keeps a model:
+
+1. Beta and eta conversion preserve denotations in every extensional Henkin
+   model.
+2. An equation of type `$o` is an equivalence over two truth values, and
+   under functional extensionality `s = t` at a function type holds exactly
+   when `s @ X = t @ X` for every `X`.
+3. Interpret `lamN` as the function that maps the values of `Ys` to the
+   denotation of `^ [Xs] : t`; it is in the domain because `M` denotes every
+   lambda term under every assignment, and the definition axiom holds by beta
+   conversion. Shared constants are interpreted once, since terms of one
+   shape denote the same function of their free variables.
+4. Interpret the sort `fn_A_B` as `D_(A > B)` and `app_A_B` as application.
+5. Interpret the first-order symbol `c` of arity `m` as the map from
+   `m` arguments to the denotation of `c @ X1 @ ... @ Xm`.
+6. Functional extensionality holds since the elements of `D_(A > B)` are
+   functions.
+
+So `M` gives a model of the TF0 encoding, in which `$o` is two-valued as
+FOOL requires, and the typed translation of
+[typed_first_order.md](typed_first_order.md) preserves models of TF0 and
+TX0. A refutation of the final FOF problem therefore refutes the TH0
+problem: the SZS status Theorem (or Unsatisfiable, for a problem without a
+conjecture) is sound.
+
+The converse fails: a first-order model of the encoding need not come from
+a Henkin model (the elements of `fn_A_B` need not be functions, and no
+lambda term absent from the problem need have a denotation). FindProof
+therefore never reports a THF problem CounterSatisfiable or Satisfiable:
+`g_cli_thf` (set by `thf_encode`) turns a saturation into GaveUp and stops
+the one-element model claim, as `g_cli_tfa` does for arithmetic.
+
+## What is refused
+
+Anything outside TH0 gives up (SZS GaveUp, the reason on standard error):
+
+| Input | Why |
+| --- | --- |
+| polymorphism (TH1): `!>`, type variables, type constructors (`$tType > $tType`) | needs polymorphic sorts |
+| choice and description: `@+`, `@-`, `@@+`, `@@-` | not encoded |
+| `(=)`, `!!` or `??` with no argument | their type is unknown |
+| products, sums, tuples, `$ite`, `$let`, sequents | not TH0 |
+| numbers, distinct objects, arithmetic types (`$int`, ...) | not implemented |
+| `thf` records next to `fof`, `cnf` or `tff` records | not implemented |
+| a beta normal form past 4,000,000 term nodes | too large |
+
+## Tests
+
+`tests/atp/test_atp_thf.c` checks the encoding of small problems and
+FindProof's status on `tests/atp/data/thf/`: theorems that need application
+of a variable (`apply_var.p`), a lambda term (`lambda_lift.p`), a definition
+by a lambda term (`definition.p`, whose proof leaf cites the unfolded
+definition), functional extensionality (`funext.p`),
+Booleans in term position and Boolean extensionality (`bool_term.p`) and
+connectives as terms (`conn_term.p`); two false conjectures that a careless
+encoding would prove, which must come out neither Theorem nor a model claim
+(`bools_differ.p`: `$o` merged with a one-element `$i`; `lift_free_var.p`: a
+lambda term lifted without its free variable); choice and TH1 problems,
+which must give up; and two theorems whose witness the problem does not hold
+(`comp_k.p`, `comp_leibniz.p`), which give up without the comprehension
+constants and are proved with them, while the false conjectures stay
+unproved with them too.
+
+## Results
+
+One core per problem (`THVM_ATP_SCHED_MAX_PAR=1 bin/FindProof --schedule
+--proof`), every proof checked by `bin/FindProof --check`. The per-problem
+tables are `tools/baselines/thf_baseline30.tsv` and
+`tools/baselines/thf_sample300.tsv`. Vampire is the Vampire 5.0.1 release
+build as the baseline runs it on every category (`--mode casc`, one core).
+That build has no higher-order schedule (its `--schedule` values are the
+casc, SAT, LTB, SMT-COMP and induction ones), so these counts compare
+FindProof with the general release, not with a higher-order configuration
+of Vampire.
+
+| Set | FindProof | Its proofs: VerifiedGood / Unknown / VerifiedBad | Vampire 5.0.1 release (`--mode casc`) | E |
+| --- | --- | --- | --- | --- |
+| the baseline's 30 THF problems, 120 s | 16 Theorem | 7 / 9 / 0 | 9 Theorem, 1 Satisfiable | 0 |
+| 300 TH0 problems drawn at random (fixed seed), 60 s | 146 Theorem | 76 / 70 / 0 | 58 Theorem, 1 ContradictoryAxioms, 1 Satisfiable | not run |
+
+The checker leaves a proof Unknown when it cannot decide a step: the
+negation normal form and Skolemization of the large formulas that
+unfolding builds (a definition-heavy conjecture becomes one formula with
+hundreds of quantifiers) and the equality-encoding steps (`status(esa)`),
+which it leaves unconfirmed in FOF proofs too. Before the clausal
+superposition lane (`sup`) landed, unfolding the definitions raised the
+sample from 97 to 136 (40 gained, 1 lost); `sup` and the refitted schedule
+then added 10 (the one lost among them) and lost none.
+
+No problem of the sample that TPTP rates CounterSatisfiable or Satisfiable
+(48) came out Theorem, and no problem got a model claim. As a check on the
+encoding itself, apart from FindProof's search, Vampire ran for 30 s on the
+TF0 encoding of each of those 48 problems: it found 39 satisfiable and
+proved none.
+
+On the sample, FindProof and Vampire both prove 48 problems, FindProof
+alone 98 and Vampire alone 11: 7 ITP problems of 67 KB to 3.5 MB, 3 small
+problems whose encoding Vampire proves, and SEV072^5, whose encoding has a
+counter-model, so its proof needs a term the encoding cannot build.
+
+The 106 problems of the sample that are theorems (or unsatisfiable) and
+were not proved, by what Vampire does with their TF0 encoding in 30 s:
+
+| Cause | Problems |
+| --- | --- |
+| search: Vampire proves the encoding, FindProof did not in 60 s | 27 (ITP 9, SEU 6, SEV 5, others 7) |
+| higher-order unification: the encoding has a counter-model, so the proof needs a lambda term that neither the problem nor the comprehension constants hold | 15 (SEV 9, LCL 3, NUM, SEU, SYO) |
+| hard or large: neither proves it in time | 62 (ITP 17, 13 of them over 100 KB; NUM 14, GRA 9, SEU 7, SEV 4, others 11) |
+| refused | 2 (an `$int` type; a beta normal form past the node cap) |
+
+No problem of the sample uses choice. Three of the baseline's 30 are TH1
+(DAT133^1, ITP052^2, SEV507^1), which FindProof refuses and Vampire proves.

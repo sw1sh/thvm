@@ -65,7 +65,20 @@ TFA, TX0 and TF1 (TX1, polymorphic arithmetic, tuple types) gives up. A
 conjecture left with no axiom at all gets one dummy
 axiom, so the goal alone decides it.
 [typed_first_order.md](typed_first_order.md) has the translation. The FOF
-pack's exit-fast probe (section 3.1) counts a `tff(` record as FOF.
+pack's exit-fast probe (section 3.1) counts a `tff(` or `thf(` record as FOF.
+
+A problem with `thf(` records (monomorphic higher order, TH0) is first
+encoded in TF0 by `thf_encode` (`tools/atp_cli/thf_read.c` reads it,
+`tools/atp_cli/thf_encode.c` encodes it): definitions unfolded, beta-eta
+normal form, lambda lifting, one sort and one application symbol per
+function type, each constant first-order at the least arity it is applied
+with, and functional extensionality per function sort; Booleans in term
+position stay TX0. The encoding is sound and incomplete (a higher-order
+variable is instantiated only with terms the problem holds, plus a few
+comprehension constants in the `thf-comp` lane), so a THF problem is never
+reported CounterSatisfiable or Satisfiable. TH1, choice and description
+give up. [higher_order.md](higher_order.md) has the encoding
+and its soundness argument.
 
 ### 2.2 Problem transforms (all in the CLI, before the engine sees anything)
 These run on the parsed clause set, each gated so it is a no-op when
@@ -147,6 +160,7 @@ every slice with its flags):
 | `narrowq` | `--narrow-queue=2` | existential goals via goal-descendant narrowing (COL011-1); complementary to `equals` |
 | `horn-cd` / `horn-back` | `--horn-cd=2` / `--horn-back=2` | condensed detachment, forward and backward (encoded-Horn LCL family) |
 | `fof-*` (16 slices) | `--fof-slice=2` + one front-end lever | the FOF portfolio pack -- section 3.1 |
+| `thf-comp` | `--fof-slice=2 --thf-comprehension=2` | higher-order (TH0) problems whose witness is a lambda term the problem does not hold: the encoding with comprehension constants ([higher_order.md](higher_order.md)); exits fast on input without `thf(` records |
 | `full-ac` | `--full-ac=2` | off: commented out of `SCHEDULE[]`, since the sound AC lane recovers nothing (section 5) |
 | `unfold` | `--def-unfold=2` + the flatten dressing | pure function definitions: unfolded + flattened, COL002-5's 6-superposition proof surfaces in 0.02 s under any presentation (verified 2026-07-16) |
 | `unfold-tgt` | `--def-unfold=2 --tgt=1 --preset=none --horn=0` | definition-heavy conjectures where neither transform alone reaches the proof: KLE122-10 in 6.7 s (verified 2026-07-16; Vampire's official time 44.4 s) |
@@ -405,7 +419,10 @@ and SAT 7 of 30 each.
   lane's limit: cut at a 1 or 2 s limit, the emission withheld proofs it
   could not finish and the run printed a bare status. A lane whose front end
   decided the problem (the Horn release reached the goal) rebuilds its proof
-  in the engine on the same wall, for the same reason.
+  in the engine on the same wall, for the same reason. The two `thf-comp`
+  slices of `SEQ_REST` are THF only and set by hand from a TH0 sample (the
+  training sample has no THF), so a refit must carry them over; on any other
+  input the lane exits at once and hands its slice on.
 - **The fit.** Every lane alone (`FindProof --lane=NAME --wall=20`, one core
   per run) ran on a stratified TPTP training sample disjoint from the
   baseline sample. `tools/casc/fit_schedule.py` reads those runs and

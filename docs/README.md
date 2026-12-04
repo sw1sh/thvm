@@ -65,6 +65,9 @@ CASC strategy, the ENIGMA plan and the knob table
 ([ATP/env_knobs.md](ATP/env_knobs.md)). The `TFindProof`, TPTP import and SMT
 tutorials are the paclet's pages under `wl/THVMLink/docs/Tutorials/`.
 
+- [ATP/higher_order.md](ATP/higher_order.md): how `bin/FindProof` reads
+  higher-order TPTP (TH0) through an applicative first-order encoding, and
+  why a proof of the encoding is a proof of the problem.
 - [ATP/v2_find_equational_proof.md](ATP/v2_find_equational_proof.md): Wolfram
   15's `FindEquationalProof` and `ProofObject` as observed, THVMLink's proof
   check, and the spec v2 builds its `FindEquationalProof` on `TFindProof` from.

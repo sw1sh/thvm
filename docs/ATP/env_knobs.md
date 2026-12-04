@@ -33,6 +33,7 @@ operational ones.
 | `THVM_ATP_SINE` / `_SINE_TOL` / `_SINE_GT` / `_SINE_RC` | on / (impl) | SInE axiom selection on oversized knowledge bases; `THVM_ATP_SINE=0` disables. |
 | `THVM_ATP_ENIGMA_EXPORT` | unset | Path to a TSV: record per-CP features and, on PROVED, append proof-DAG-labelled rows (the ENIGMA training corpus). |
 | `THVM_ATP_CP_DATASET` | unset | When set to a filename, capture the ENIGMA CP dataset (WL bridge). |
+| `THVM_ATP_THF_COMPREHENSION` | off | Higher-order (TH0) input: `1` adds the comprehension constants of [higher_order.md](higher_order.md) (K, I, pointwise `not`/`and`/`or`, equality sections) for every function type in use; `2` also gives up at once on input without a `thf(` record (the `thf-comp` lane). Same as `--thf-comprehension`. |
 | `THVM_FOL_AGE_RATIO` | 5 | FOF clausal pre-pass pick-given interleave (1 pure FIFO, 0 pure best-first). |
 | `THVM_FOL_GOAL_TIER` | on | FOF pre-pass conjecture-ancestry selection tier; `0` drops it. |
 | `THVM_FOL_INDEX` | on | FOF pre-pass literal indexing (partner lists + subsumption buckets); `0` restores the full scans (byte-identical trajectory). |

@@ -47,6 +47,12 @@ byte-identical to the files here for a single-conjunct theorem.
   reads.
 * **`compare_vampireueq_vs_vampire.tsv`** -- the `"VampireUEQ"`
   configuration against the Vampire program, per theorem.
+* **`thf_baseline30.tsv`**, **`thf_sample300.tsv`**: `bin/FindProof` on
+  higher-order (TH0) TPTP problems, one core each: the baseline's 30 THF
+  problems at 120 s and a fixed random sample of 300 TH0 problems at 60 s,
+  with each proof's `--check` verdict, Vampire's status and (sample) what
+  Vampire does with the problem's TF0 encoding
+  ([docs/ATP/higher_order.md](../../docs/ATP/higher_order.md)).
 * **`wm_align_matrix.tsv`**, **`wm_align_reports/`** -- the Waldmeister
   alignment matrix (`tools/wm_align_sweep/`) and its per-problem selection
   reports.
