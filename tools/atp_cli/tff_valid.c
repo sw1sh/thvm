@@ -94,6 +94,7 @@ typedef struct TvFact {
   int n;
   I10Vec pats;
   I10Vec part;      // the wide pass: subterms with an uninterpreted head and some variables
+  int wide;         // Skolemized: for the wide pass only
 } TvFact;
 
 static I10StrMap g_tv_defs;     // predicate name -> index + 1 in g_tv_defv
@@ -118,6 +119,9 @@ static int       g_tv_wide;     // the second pass: matching modulo arithmetic,
 static int       g_tv_tries;
 static I10Vec    g_tv_ground;   // the literals of the negated conjecture (I10Lit *)
 static I10Vec    g_tv_hyp;      // l - r of its arithmetic equations (TnPoly *)
+static int       g_tv_skolem;   // tv_cnf replaces existential variables by Skolem terms
+static I10VSet   g_tv_scope;    // the universal variables tv_cnf is under
+static int       g_tv_nsk;
 
 // The pass's CPU budget is spent.
 static int tv_spent(void) {
@@ -860,7 +864,8 @@ static I10Term *tv_replace(I10Term *t, const char *k, I10Term *v) {
   return i10_app(t->fun, args, t->nargs);
 }
 
-// The literal with key k replaced by v (when k) and its terms canonical.
+// The literal with key k replaced by v (when k), its terms canonical and an
+// equation's smaller side first.
 static I10Lit *tv_canon_lit(const I10Lit *l, const char *k, I10Term *v) {
   I10Term *a = l->a->l, *b = l->a->r;
   if (k != NULL) {
@@ -872,6 +877,11 @@ static I10Lit *tv_canon_lit(const I10Lit *l, const char *k, I10Term *v) {
   if (g_tn_fail) {
     ca = a;
     cb = b;
+  }
+  if (cb != NULL && strcmp(tn_key(ca), tn_key(cb)) > 0) {
+    I10Term *t = ca;
+    ca = cb;
+    cb = t;
   }
   return i10_lit(l->neg, i10_atom(l->a->eq, ca, cb));
 }
@@ -1338,12 +1348,20 @@ static void tv_bound_put(TvBounds *b, const char *key, long long a, long long k,
   }
 }
 
+// The key of a literal's atom, an equation's sides in either order alike.
+static const char *tv_atom_key(const I10Atom *a) {
+  if (a->eq && strcmp(tn_key(a->l), tn_key(a->r)) > 0) {
+    return tn_lit_key(0, i10_atom(1, a->r, a->l));
+  }
+  return tn_lit_key(0, a);
+}
+
 // The bounds the literals ls give.
 static void tv_bounds(TvBounds *b, const I10Vec *ls) {
   memset(b, 0, sizeof *b);
   for (int i = 0; i < ls->n; i++) {
     const I10Lit *lit = (const I10Lit *)ls->v[i];
-    i10_ss_add(lit->neg ? &b->neg : &b->pos, tn_lit_key(0, lit->a));
+    i10_ss_add(lit->neg ? &b->neg : &b->pos, tv_atom_key(lit->a));
     int rel;
     TnPoly *d = tv_int_rel(lit, &rel);
     if (d == NULL || d->n == 0 || d->n > 2) {
@@ -1365,7 +1383,7 @@ static int tv_dead(const TvBounds *b, const I10Form *f) {
     return 0;
   }
   const I10Lit *lit = f->lit;
-  if (i10_ss_has(lit->neg ? &b->pos : &b->neg, tn_lit_key(0, lit->a))) {
+  if (i10_ss_has(lit->neg ? &b->pos : &b->neg, tv_atom_key(lit->a))) {
     return 1;
   }
   int rel;
@@ -1556,9 +1574,28 @@ static void tv_parts(TvFact *f, I10Term *t) {
   }
 }
 
+// A Skolem term for the existential variable v: a fresh symbol of v's sort
+// over the universal variables in scope, declared so its sort is known.
+static I10Term *tv_skolem(const I10Name *v) {
+  int n = g_tv_scope.n;
+  TeSym *y = (TeSym *)i10_alloc(sizeof(TeSym));
+  y->name = te_fresh(i10_fmt("sK%d", g_tv_nsk++));
+  y->nargs = n;
+  y->args = (const char **)i10_alloc(sizeof(char *) * (size_t)(n > 0 ? n : 1));
+  I10Term **a = (I10Term **)i10_alloc(sizeof(I10Term *) * (size_t)(n + 1));
+  for (int i = 0; i < n; i++) {
+    y->args[i] = te_var_sort(g_tv_scope.v[i]);
+    a[i] = i10_var_term(g_tv_scope.v[i]);
+  }
+  y->res = te_var_sort(v);
+  te_sym_put(y);
+  return i10_app(i10_symbol(y->name, n, 0), a, n);
+}
+
 // The clauses of f when pos, else of ~f, into out (each an I10Vec of
 // I10Lit *), the variables of its universal quantifiers into vs: 0 when f
-// has an existential quantifier or the clauses pass TV_CNF.
+// has an existential quantifier (unless g_tv_skolem, which replaces its
+// variables by Skolem terms) or the clauses pass TV_CNF.
 static int tv_cnf(const I10Form *f, int pos, I10VSet *vs, I10Vec *out) {
   switch (f->kind) {
     case I10F_LIT: {
@@ -1615,12 +1652,24 @@ static int tv_cnf(const I10Form *f, int pos, I10VSet *vs, I10Vec *out) {
       }
       return out->n <= TV_CNF;
     }
-    default:
+    default: {
       if ((f->kind == I10F_ALL) != pos) {
-        return 0;
+        if (!g_tv_skolem) {
+          return 0;
+        }
+        I10Form *b = f->k[0];
+        for (int i = 0; i < f->vs.n; i++) {
+          b = tf_sub_form(b, f->vs.v[i], tv_skolem(f->vs.v[i]));
+        }
+        return tv_cnf(b, pos, vs, out);
       }
       *vs = i10_vs_union(*vs, f->vs);
-      return tv_cnf(f->k[0], pos, vs, out);
+      I10VSet outer = g_tv_scope;
+      g_tv_scope = i10_vs_union(g_tv_scope, f->vs);
+      int r = tv_cnf(f->k[0], pos, vs, out);
+      g_tv_scope = outer;
+      return r;
+    }
   }
 }
 
@@ -1683,8 +1732,17 @@ static void tv_setup(void) {
     }
     I10VSet vs = i10_vs_empty();
     I10Vec cs = {NULL, 0, 0};
+    int wide = 0;
     if (!tv_cnf(in->f, 1, &vs, &cs)) {
-      continue;
+      vs = i10_vs_empty();
+      memset(&cs, 0, sizeof cs);
+      g_tv_skolem = 1;
+      g_tv_scope = i10_vs_empty();
+      wide = tv_cnf(in->f, 1, &vs, &cs);
+      g_tv_skolem = 0;
+      if (!wide) {
+        continue;
+      }
     }
     for (int c = 0; c < cs.n; c++) {
       const I10Vec *cl = (const I10Vec *)cs.v[c];
@@ -1693,6 +1751,7 @@ static void tv_setup(void) {
       }
       TvFact *t = (TvFact *)i10_alloc(sizeof(TvFact));
       t->tag = in->tag;
+      t->wide = wide;
       t->n = cl->n;
       t->lits = (I10Lit **)cl->v;
       I10Form **ks = (I10Form **)i10_alloc(sizeof(I10Form *) * (size_t)(cl->n + 1));
@@ -1892,7 +1951,7 @@ static int tv_instances(const I10Vec *terms, int from, I10StrSet *done, I10Vec *
     const I10Term *t = (const I10Term *)terms->v[i];
     for (int k = 0; k < g_tv_facts.n; k++) {
       const TvFact *f = (const TvFact *)g_tv_facts.v[k];
-      int np = g_tv_wide ? f->pats.n + f->part.n : f->pats.n;
+      int np = g_tv_wide ? f->pats.n + f->part.n : f->wide ? 0 : f->pats.n;
       for (int j = 0; j < np; j++) {
         const I10Term *q = (const I10Term *)((j < f->pats.n) ? f->pats.v[j] : f->part.v[j - f->pats.n]);
         I10Term **bind = (I10Term **)i10_alloc(sizeof(I10Term *) * (size_t)(f->vs.n + 1));
@@ -1906,6 +1965,45 @@ static int tv_instances(const I10Vec *terms, int from, I10StrSet *done, I10Vec *
         if (tv_match_mod(q, t, &m) && tv_solve_deferred(&m) &&
             !tv_complete(k, bind, terms, done, out, 0)) {
           return 0;
+        }
+      }
+    }
+  }
+  return 1;
+}
+
+// Does the literal hold every variable of fact f?
+static int tv_holds_all(const TvFact *f, const I10Lit *l) {
+  for (int v = 0; v < f->vs.n; v++) {
+    if (!tn_occurs(l->a->l, f->vs.v[v]) && (l->a->r == NULL || !tn_occurs(l->a->r, f->vs.v[v]))) {
+      return 0;
+    }
+  }
+  return 1;
+}
+
+// The wide pass: the instances of the Skolemized clauses one of whose
+// literals, holding every variable of its clause, matches a literal of the
+// negated conjecture of the other sign.  0 when one is false.  Seeding every
+// clause spends the time cap on instances the patterns would not need.
+static int tv_seed(const I10Vec *terms, I10StrSet *done, I10Vec *out) {
+  for (int k = 0; k < g_tv_facts.n && !tv_spent(); k++) {
+    const TvFact *f = (const TvFact *)g_tv_facts.v[k];
+    for (int c = 0; c < f->n && f->wide; c++) {
+      const I10Lit *l = f->lits[c];
+      for (int g = 0; tv_holds_all(f, l) && g < g_tv_ground.n; g++) {
+        const I10Lit *h = (const I10Lit *)g_tv_ground.v[g];
+        if (h->neg == l->neg || h->a->eq != l->a->eq) {
+          continue;
+        }
+        for (int swap = 0; swap < (l->a->eq ? 2 : 1); swap++) {
+          I10Term **bind = (I10Term **)i10_alloc(sizeof(I10Term *) * (size_t)(f->vs.n + 1));
+          TvMatch m = {f->vs, bind, {NULL}, {NULL}, 0};
+          const I10Term *hl = swap ? h->a->r : h->a->l, *hr = swap ? h->a->l : h->a->r;
+          if (tv_match_mod(l->a->l, hl, &m) && (!l->a->eq || tv_match_mod(l->a->r, hr, &m)) &&
+              tv_solve_deferred(&m) && !tv_complete(k, bind, terms, done, out, 0)) {
+            return 0;
+          }
         }
       }
     }
@@ -1958,6 +2056,9 @@ static int tv_pass(I10Form *f) {
     }
     upto = fs.n;
     r = tv_instances(&terms, from, &done, &fs);
+    if (r && g_tv_wide && round == 0) {
+      r = tv_seed(&terms, &done, &fs);
+    }
     from = terms.n;
   }
   return !r || tv_refute(&none, (I10Form *const *)fs.v, fs.n);

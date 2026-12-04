@@ -164,6 +164,12 @@ AVATAR hands to an SMT solver, a decision procedure):
      of 1 or -1 (any nonzero one over `$rat` and `$real`) and occurs in no
      other atom. One left with no unbound variable must hold as written or
      be a multiple of an equation of the negated conjecture;
+   - an axiom with an existential quantifier, which the first pass skips,
+     is Skolemized (each existential variable becomes a fresh symbol of its
+     sort over the universal variables in scope), and before the first
+     round a literal of one of its clauses that holds all of the clause's
+     variables is matched against each literal of the negated conjecture
+     of the other sign (an equation either way round);
    - a variable no pattern binds is bound by another pattern of the clause,
      then by matching one of the clause's literals against a literal of the
      negated conjecture of the other sign, and else ranges over the eight
@@ -175,10 +181,10 @@ AVATAR hands to an SMT solver, a decision procedure):
      the smaller), with canonical forms after each, and counts its atoms and
      monomials afresh;
    - before a disjunction is split, its disjuncts the case falsifies (their
-     complement is a literal of the case, or the integer bounds the case
-     puts on single atoms rule them out) are dropped; a disjunction with one
-     disjunct left joins the case, and the one with the fewest is split
-     first.
+     complement is a literal of the case, an equation either way round,
+     or the integer bounds the case puts on single atoms rule them out)
+     are dropped; a disjunction with one disjunct left joins the case, and
+     the one with the fewest is split first.
 
    It has the same caps but a quarter of a second of processor time, not
    two seconds, since every slice of the schedule translates the problem
@@ -228,8 +234,10 @@ bound on an integer quantity rounds to an integer, and a case split covers
 every case. The wider pass changes only which instances are tried (an
 instance of a universal clause holds whatever terms of the right sorts its
 variables are bound to, and an `$int` variable is only bound to an `$int`
-term), and its substitutions and dropped disjuncts follow from the literals
-of the case. A refutation of the translation therefore refutes the problem
+term), its Skolemization of an axiom keeps the axioms satisfiable (a model
+extends to the fresh symbols, the witnesses, which occur nowhere else), and
+its substitutions and dropped disjuncts follow from the literals of the
+case. A refutation of the translation therefore refutes the problem
 in every model that reads the arithmetic symbols in the standard way. The
 axioms of the first row make every theory sort infinite
 (in `X < Y | Y < X + 1` with `Y = X`, irreflexivity leaves `X < X + 1`, so
@@ -486,10 +494,11 @@ type arguments proves), and a TX1 and a polymorphic arithmetic problem that
 must give up; on those of
 `tests/atp/data/tfa/`: arithmetic theorems (ground, existential, over
 `$int`, `$rat` and `$real`, through the order and through division, one
-decided with an axiom instance whose proof cites the axiom, and three the
+decided with an axiom instance whose proof cites the axiom, and four the
 wider pass decides: an instance found by matching modulo arithmetic, one
-completed by a second pattern, and one completed by a literal of the
-conjecture and by its smallest terms), two false conjectures that must not
+completed by a second pattern, one completed by a literal of the
+conjecture and by its smallest terms, and one through a Skolemized
+existential axiom), two false conjectures that must not
 be proved (one of them a monotonic function going down, which the wider pass
 instantiates), and a satisfiable problem that must not be reported
 satisfiable; and on those of `tests/atp/data/txf/`:
