@@ -127,21 +127,23 @@ VerificationTest[
     TestID -> "ATP/clausal/tptp-text-no-binary"
 ]
 
-(* "ProofSteps": the proof as steps.  A formula reads into String heads, names as written; text
-   that is no fof, tff or cnf formula stays text. *)
+(* "ProofSteps": the proof as steps.  A formula reads into String heads, names as written, sorts
+   kept, held so that nothing in it evaluates; text that is no fof, tff or cnf formula stays text. *)
 VerificationTest[
-    Quiet[WolframInstitute`THVMLink`ATP`Private`atpTstpRead /@ {
+    WolframInstitute`THVMLink`ATP`Private`atpTstpFormula /@ {
         "! [X: $int, Y: t] : (p(X) => ~ q(Y, 'a b'))",
         "(a = b | f(X) != \"c\" | $less($sum(X, -1), 3/2))",
         "? [Z] : ((p <=> q) & (r <~> s) & (p ~| q))",
         "$ite(p & q, a, b) = c",
-        "p @ q"}],
-    Quiet[{
-        ForAll[{Global`X_, Global`Y_}, Implies["p"[Global`X_], ! "q"[Global`Y_, "a b"[]]]],
-        Or[Equal["a"[], "b"[]], Unequal["f"[Global`X_], "\"c\""[]], "$less"["$sum"[Global`X_, "-1"[]], "3/2"[]]],
-        Exists[{Global`Z_}, And[Equivalent["p"[], "q"[]], Xor["r"[], "s"[]], ! Or["p"[], "q"[]]]],
-        Equal["$ite"[And["p"[], "q"[]], "a"[], "b"[]], "c"[]],
-        "p @ q"}],
+        "(X = X | ~ ~ p)",
+        "p @ q"},
+    {
+        HoldForm[ForAll[{Typed[Global`X_, "$int"], Typed[Global`Y_, "t"]}, Implies["p"[Global`X_], ! "q"[Global`Y_, "a b"[]]]]],
+        HoldForm[Or[Equal["a"[], "b"[]], Unequal["f"[Global`X_], "\"c\""[]], "$less"["$sum"[Global`X_, "-1"[]], "3/2"[]]]],
+        HoldForm[Exists[{Global`Z_}, And[Equivalent["p"[], "q"[]], Xor["r"[], "s"[]], ! Or["p"[], "q"[]]]]],
+        HoldForm[Equal["$ite"[And["p"[], "q"[]], "a"[], "b"[]], "c"[]]],
+        HoldForm[Or[Equal[Global`X_, Global`X_], ! ! "p"[]]],
+        "p @ q"},
     TestID -> "ATP/clausal/tstp-read"
 ]
 
@@ -185,7 +187,7 @@ VerificationTest[
          steps[[1]]["Formula"],
          steps[[2]]["Parents"],
          steps[[5]]["Certificate"],
-         MatchQ[steps[[5]]["Formula"], _Or],
+         MatchQ[steps[[5]]["Formula"], HoldForm[_Or]],
          MatchQ[steps[[8]]["Bindings"], <|"X" -> Except[_String, _String[___]]|>],
          MatchQ[steps[[4]]["Bindings"], <|"Y" -> Except[_String, _String[___]]|>],
          steps[[-1]]["Formula"]}],
@@ -197,7 +199,7 @@ VerificationTest[
      {"g_f_nonnegative"},
      {<|"Step" -> "cut", "Name" -> "c1", "Combination" -> <|"h1" -> 1|>, "Denominator" -> 1|>,
       <|"Step" -> "sum", "Combination" -> <|"c1" -> 1, "h2" -> 1, "h3" -> 1|>, "Constant" -> -1|>},
-     True, True, True, False},
+     True, True, True, HoldForm[False]},
     TestID -> "ATP/clausal/proof-steps-read"
 ]
 
@@ -217,7 +219,7 @@ VerificationTest[
         {ListQ[steps] && AllTrue[steps, AssociationQ],
          MemberQ[steps, KeyValuePattern[{"Role" -> "axiom", "Inference" -> None}]],
          Lookup[Last[steps], {"Name", "Inference", "Formula"}]}],
-    {True, True, {"contradiction", "rw", False}},
+    {True, True, {"contradiction", "rw", HoldForm[False]}},
     TestID -> "ATP/clausal/proof-steps-completion"
 ]
 
@@ -230,6 +232,6 @@ VerificationTest[
          MemberQ[steps, KeyValuePattern[{"Role" -> "conjecture", "Parents" -> {"goal"}}]],
          MemberQ[steps, KeyValuePattern[{"Inference" -> "arithmetic_lemma", "Certificate" -> {___, KeyValuePattern["Step" -> "sum"]}}]],
          steps[[-1]]["Formula"]}],
-    {True, True, True, True, False},
+    {True, True, True, True, HoldForm[False]},
     TestID -> "ATP/clausal/tptp-text-proof-steps"
 ]

@@ -132,9 +132,10 @@ atpClausalUsedNames[text_String, proof_String] := Module[{cited = atpClausalCite
    "Certificate"|>, one per record in the order written.  The formulas, and the terms of bindings
    and certificates, are read into the shape Wolfram`Parser`TPTPImport gives a problem (a String
    head for each symbol, numbers as 0-ary String heads, variables as Global` patterns, And, Or, Not,
-   Implies, Equivalent, Xor, Equal, Unequal, ForAll and Exists with the sorts of their variables
-   dropped), but with each name as written and the outer quantifier kept; text it cannot read, and
-   a type declaration, stays TPTP text.  The annotations: "Inference" is the rule of
+   Implies, Equivalent, Xor, Equal, Unequal, ForAll and Exists), but with each name as written, the
+   outer quantifier kept, a bound variable's sort kept as Typed[X_, "sort"], and a formula held in
+   HoldForm, so that nothing in it evaluates (X = X stays an equation); text it cannot read, and a
+   type declaration, stays TPTP text.  The annotations: "Inference" is the rule of
    inference(rule, info, parents), "file" for a leaf (whose "Parents" is the problem's formula
    name), and for introduced(type, info) the first word of the info (arithmetic_lemma, trichotomy,
    definition, ...); "Bindings" the info's bind(X, t) by variable name as written; "Certificate"
@@ -173,18 +174,22 @@ atpTstpNumber[w_String] := Which[
 atpTstpVar[v_String] := ToExpression["Global`" <> StringJoin[Capitalize /@ StringSplit[v, "_"]], InputForm,
     Function[x, Pattern[x, Blank[]], HoldAll]]
 
-atpTstpConn["<=>", a_, b_] := Equivalent[a, b]
-atpTstpConn["=>", a_, b_] := Implies[a, b]
-atpTstpConn["<=", a_, b_] := Implies[b, a]
-atpTstpConn["<~>", a_, b_] := Xor[a, b]
-atpTstpConn["~|", a_, b_] := Not[Or[a, b]]
-atpTstpConn["~&", a_, b_] := Not[And[a, b]]
+atpTstpConn["<=>", a_, b_] := Inactive[Equivalent][a, b]
+atpTstpConn["=>", a_, b_] := Inactive[Implies][a, b]
+atpTstpConn["<=", a_, b_] := Inactive[Implies][b, a]
+atpTstpConn["<~>", a_, b_] := Inactive[Xor][a, b]
+atpTstpConn["~|", a_, b_] := Inactive[Not][Inactive[Or][a, b]]
+atpTstpConn["~&", a_, b_] := Inactive[Not][Inactive[And][a, b]]
 
-atpTstpQuant["!" | "!>", vs_, b_] := Quiet[ForAll[vs, b], ForAll::ivar]
-atpTstpQuant["?" | "?*", vs_, b_] := Quiet[Exists[vs, b], Exists::ivar]
+atpTstpQuant["!" | "!>", vs_, b_] := Inactive[ForAll][vs, b]
+atpTstpQuant["?" | "?*", vs_, b_] := Inactive[Exists][vs, b]
 
-(* A TPTP formula or term (fof, tff or cnf; the arguments of a symbol may be formulas too) read,
-   or the text itself when it is none. *)
+(* A formula read and held, a term read, or the text itself when it is none. *)
+atpTstpFormula[s_String] := Replace[atpTstpRead[s], e : Except[_String] :> (HoldForm[e] /. Inactive[h_] :> h)]
+atpTstpTerm[s_String] := Replace[atpTstpRead[s], e : Except[_String] :> (e /. Inactive[h_] :> h)]
+
+(* A TPTP formula or term (fof, tff or cnf; the arguments of a symbol may be formulas too) read with
+   Inactive connectives, or the text itself when it is none. *)
 atpTstpRead[s_String] := Module[{toks, n, k = 1, fail, peek, next, expect, logic, unit, atom, term, args, vars},
     toks = StringCases[s, $atpTffToken];
     n = Length[toks];
@@ -199,21 +204,21 @@ atpTstpRead[s_String] := Module[{toks, n, k = 1, fail, peek, next, expect, logic
             "&" | "|",
                 xs = {a};
                 While[ peek[] === op, k++; AppendTo[xs, unit[]]];
-                If[ op === "&", And @@ xs, Or @@ xs],
+                If[ op === "&", Inactive[And] @@ xs, Inactive[Or] @@ xs],
             "<=>" | "=>" | "<=" | "<~>" | "~|" | "~&",
                 k++;
                 atpTstpConn[op, a, unit[]],
             _, a]];
     unit[] := With[{t = peek[]},
         Switch[t,
-            "~", k++; Not[unit[]],
+            "~", k++; Inactive[Not][unit[]],
             "!" | "?" | "!>" | "?*", k++; With[{vs = vars[]}, expect[":"]; atpTstpQuant[t, vs, unit[]]],
             "(", k++; With[{f = logic[]}, expect[")"]; f],
             _, atom[]]];
     atom[] := With[{a = term[]},
         Switch[peek[],
-            "=", k++; Equal[a, term[]],
-            "!=", k++; Unequal[a, term[]],
+            "=", k++; Inactive[Equal][a, term[]],
+            "!=", k++; Inactive[Unequal][a, term[]],
             _, a]];
     term[] := With[{t = next[]},
         Which[
@@ -229,17 +234,20 @@ atpTstpRead[s_String] := Module[{toks, n, k = 1, fail, peek, next, expect, logic
         While[ peek[] === ",", k++; AppendTo[xs, logic[]]];
         expect[close];
         xs];
-    (* [X, Y: t, ...], the sorts skipped *)
-    vars[] := Module[{xs = {}, d},
+    (* [X, Y: t, ...], a sorted variable as Typed[X_, "t"] *)
+    vars[] := Module[{xs = {}, x, d, j},
         expect["["];
         While[ True,
-            AppendTo[xs, With[{v = next[]}, If[ StringMatchQ[v, RegularExpression["[A-Z][A-Za-z0-9_]*"]], atpTstpVar[v], fail[]]]];
+            x = With[{v = next[]}, If[ StringMatchQ[v, RegularExpression["[A-Z][A-Za-z0-9_]*"]], atpTstpVar[v], fail[]]];
             If[ peek[] === ":",
                 k++;
                 d = 0;
+                j = k;
                 While[ k <= n && ! (d == 0 && MemberQ[{",", "]"}, peek[]]),
                     Switch[peek[], "(" | "[", d++, ")" | "]", d--];
-                    k++]];
+                    k++];
+                x = Inactive[Typed][x, StringJoin[toks[[j ;; k - 1]]]]];
+            AppendTo[xs, x];
             Switch[next[], ",", Null, "]", Break[], _, fail[]]];
         xs];
     Catch[With[{f = logic[]}, If[ k <= n, s, f]], atpTstpRead]
@@ -260,7 +268,7 @@ atpTstpGeneral[s_String] := Module[{spans, toks, n, k = 1, peek, gterm, gdata, g
             j++];
         t = If[ j > k, StringTake[s, {spans[[k, 1]], spans[[j - 1, 2]]}], ""];
         k = j;
-        atpTstpRead[t]];
+        atpTstpTerm[t]];
     gseq[close_] := Module[{xs = {}},
         If[ peek[] =!= close, AppendTo[xs, gterm[]]; While[peek[] === ",", k++; AppendTo[xs, gterm[]]]];
         k++;
@@ -302,7 +310,7 @@ atpTstpStep[{lang_String, inside_String}] := Module[{f = atpTstpSplit[inside], s
         other_ :> {Missing["Unknown", other], {}, {}}}];
     <|"Name" -> atpTptpUnquote[First[f]],
       "Role" -> f[[2]],
-      "Formula" -> If[ f[[2]] === "type", f[[3]], atpTstpRead[f[[3]]]],
+      "Formula" -> If[ f[[2]] === "type", f[[3]], atpTstpFormula[f[[3]]]],
       "Inference" -> inf,
       "Parents" -> parents,
       "Bindings" -> Association[Cases[info, "bind"[x_String, t_] :> x -> t]],
