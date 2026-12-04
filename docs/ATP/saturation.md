@@ -15,8 +15,9 @@ answers:
    set, or on a unit-equality (UEQ) problem.
 
 This page gives the argument for 2 and 3, the conditions the code checks
-before it claims, and what each refusal guards against. Finite model
-building is not here.
+before it claims, and what each refusal guards against. The finite model
+builder, a fourth source, has its own page:
+[finite_models.md](finite_models.md).
 
 A claim prints its SZS line and exits 0, so inside the schedule it wins
 like a proof does.
@@ -309,7 +310,6 @@ multi-goal cases, and the two rebound-binder theorems.
 
 ## Not covered
 
-* Finite model building beyond one element.
 * The clausal pre-pass on Horn input: it runs only when some clause is
   or-encoded, so a Horn set is decided by the equational route, or by the
   `sup` lane's attempt without AVATAR.
