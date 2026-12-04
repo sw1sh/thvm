@@ -1002,12 +1002,14 @@ static u8 cnf_refut_reserve(CnfState *s) {
 
 // Find an existing guard whose component clause matches `comp`
 // (post-canon content equality; fol_clause_eq is literal-order-
-// insensitive).  ~0u when absent.  A guard whose component clause is
-// no longer retrievable (clobbered, no corpse) just misses -- the
-// re-derived component then spends a fresh guard, which is sound.
+// insensitive).  ~0u when absent.  Only live clauses match, never a
+// --proof corpse, so a run with --proof searches exactly like one
+// without: a guard whose component clause died just misses, and the
+// re-derived component spends a fresh guard.
 static u32 cnf_guard_find(const CnfState *s, const FolClause *comp) {
   for (u32 g = 0; g < s->n_guards; g++) {
-    const FolClause *have = cnf_clause_at(s, s->guard_comp[g]);
+    u32 id = s->guard_comp[g];
+    const FolClause *have = (id < s->n) ? s->clauses[id] : NULL;
     if (have != NULL && fol_clause_eq(have, comp)) return g;
   }
   return ~0u;

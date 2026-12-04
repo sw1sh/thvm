@@ -998,6 +998,34 @@ int main(void) {
     CHECK(!cnf_gm_test(&model, 2u));
   }
 
+  TEST_BEGIN("fol/avatar-guard-memo-live-only");
+  {
+    // A guard names its component while the component clause lives.
+    // Once it dies, a re-derived copy takes a fresh guard, with or
+    // without --proof: the corpse --proof keeps (retain_dead) is no
+    // match.  Matching it made a --proof run search differently, and on
+    // SWW938+1.p split clauses derived under a guard's own component
+    // into ~a v b v a, which the solver before d9c3ebb0 refuted.
+    CnfState *s = cnf_init(16);
+    cnf_set_avatar(s, 1u);
+    FolClause *d = fol_clause_new(1);
+    d->lits[0] = (FolLit){ .atom = pred1(P_P, k(L_a)), .sign = 0 };
+    i32 id = cnf_add_clause(s, d);
+    cnf_set_retain_dead(s);
+    CHECK(id >= 0 && s->retain_dead);
+    s->guard_comp[0] = (u32)id;
+    s->n_guards = 1u;
+    FolClause *copy = fol_clause_new(1);
+    copy->lits[0] = (FolLit){ .atom = pred1(P_P, k(L_a)), .sign = 0 };
+    CHECK_EQ(cnf_guard_find(s, copy), 0u);
+    s->corpse[id] = s->clauses[id];
+    s->clauses[id] = NULL;
+    CHECK(cnf_clause_at(s, (u32)id) != NULL);
+    CHECK_EQ(cnf_guard_find(s, copy), ~0u);
+    fol_clause_free(copy);
+    cnf_free(s);
+  }
+
   // === equality factoring =========================================
 
   TEST_BEGIN("fol/eq-factor-ground");
