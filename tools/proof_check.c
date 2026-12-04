@@ -1782,31 +1782,115 @@ static int pc_entails_eq(Term *parents, int np, Term concl, int do_session) {
 // An AVATAR closing record (avatar_sat_refutation) cites every split
 // clause and branch contradiction: clauses over 0-ary symbols only.  Such
 // a step is decided outright by DPLL instead of the first-order routes.
-#define PC_PROP_LITS 65536
-#define PC_PROP_VARS 4096
+// Ground atoms of any arity count as propositional variables too (an
+// equation in either orientation as one): the abstraction only weakens
+// the parents, so its refutation is a proof, but its model is no
+// countermodel.  Parents may be conjunctions of clauses, an AVATAR
+// definition spl <=> (ground clause) enters as its clauses, and any other
+// quantifier-free ground formula (a conversion record's) by Tseitin
+// names.
+#define PC_PROP_LITS    65536
+#define PC_PROP_VARS    4096
+#define PC_PROP_CLAUSES 16384
 typedef struct {
-  int lits[PC_PROP_LITS];
-  int start[PC_MAX_PARENTS + 2];
-  u32 lab[PC_PROP_VARS];
-  int nl, nc, nv;
+  int  lits[PC_PROP_LITS];
+  int  start[PC_PROP_CLAUSES + 1];
+  u32  lab[PC_PROP_VARS];
+  Term atom[PC_PROP_VARS];     // the ground atom or named formula; 0 if none
+  u64  hash[PC_PROP_VARS];     // pc_prop_hash of atom
+  int  nl, nc, nv;
+  int  vtrue;                  // the literal fixed true ($true), or 0
+  u8   abstracted;             // a ground atom of positive arity was read
 } PcProp;
+
+static int pc_is_connective(u32 L) {
+  return L >= PC_LAB_NOT && L <= PC_LAB_EX;
+}
+
+static u64 pc_prop_mix(u64 h) {
+  h ^= h >> 33;
+  h *= 0xff51afd7ed558ccdull;
+  h ^= h >> 33;
+  return h;
+}
+
+static u64 pc_prop_node_hash(u32 L, u64 a, u64 b) {
+  return pc_prop_mix(pc_prop_mix(((u64)L << 1) ^ a) ^ b);
+}
+
+// Structural hash of a ground term or atom; an equation's sides commute.
+static u64 pc_prop_hash(Term t) {
+  if (term_tag(t) != TAG_CTR) {
+    return pc_prop_mix(((u64)term_tag(t) << 56) ^ ((u64)term_ext(t) << 24) ^
+                       (u64)term_val(t));
+  }
+  u32 L = term_ext(t);
+  u32 n = term_ctr_n(t);
+  u64 h = pc_prop_mix(((u64)L << 8) ^ (u64)n);
+  if (L == PC_LAB_EQ && n == 2u) {
+    return h + pc_prop_hash(term_ctr_at(t, 0)) + pc_prop_hash(term_ctr_at(t, 1));
+  }
+  for (u32 i = 0; i < n; i++) {
+    h = pc_prop_mix(h ^ pc_prop_hash(term_ctr_at(t, i)));
+  }
+  return h;
+}
 
 static int pc_prop_var(PcProp *p, u32 lab) {
   for (int v = 0; v < p->nv; v++) {
-    if (p->lab[v] == lab) {
+    if (p->atom[v] == 0 && p->lab[v] == lab) {
       return v;
     }
   }
   if (p->nv >= PC_PROP_VARS) {
     return -1;
   }
-  p->lab[p->nv] = lab;
+  p->lab[p->nv]  = lab;
+  p->atom[p->nv] = 0;
+  p->hash[p->nv] = 0u;
   return p->nv++;
 }
 
+// The variable naming the atom or formula `a` (label L, hash h), or -1;
+// an equation matches in either orientation.
+static int pc_prop_find(const PcProp *p, Term a, u32 L, u64 h) {
+  u8 eq = (L == PC_LAB_EQ && term_ctr_n(a) == 2u);
+  for (int v = 0; v < p->nv; v++) {
+    Term b = p->atom[v];
+    if (b == 0 || p->hash[v] != h || p->lab[v] != L) {
+      continue;
+    }
+    if (term_eq_struct(a, b) ||
+        (eq && term_eq_struct(term_ctr_at(a, 0), term_ctr_at(b, 1)) &&
+         term_eq_struct(term_ctr_at(a, 1), term_ctr_at(b, 0)))) {
+      return v;
+    }
+  }
+  return -1;
+}
+
+static int pc_prop_name(PcProp *p, Term a, u32 L, u64 h) {
+  if (p->nv >= PC_PROP_VARS) {
+    return -1;
+  }
+  p->lab[p->nv]  = L;
+  p->atom[p->nv] = a;
+  p->hash[p->nv] = h;
+  return p->nv++;
+}
+
+static int pc_prop_atom(PcProp *p, Term a, u64 h) {
+  int v = pc_prop_find(p, a, term_ext(a), h);
+  if (v >= 0) {
+    return v;
+  }
+  p->abstracted = 1u;
+  return pc_prop_name(p, a, term_ext(a), h);
+}
+
 // Literals of the disjunction `f` (negated when neg) into the open
-// clause; 0 when `f` is not a clause of 0-ary literals, *taut when a
-// literal is true.
+// clause; 0 when `f` is not a clause of 0-ary or ground literals, *taut
+// when a literal is true.
 static int pc_prop_clause(PcProp *p, Term f, int neg, int *taut) {
   if (term_tag(f) != TAG_CTR) {
     return 0;
@@ -1828,7 +1912,16 @@ static int pc_prop_clause(PcProp *p, Term f, int neg, int *taut) {
     return pc_prop_clause(p, a, !neg, taut);
   }
   if (term_ctr_n(f) != 0u) {
-    return 0;
+    if ((L != PC_LAB_EQ && L < PC_LAB_BASE) || pc_is_connective(L) ||
+        p->nl >= PC_PROP_LITS || pc_max_var(f) != 0u) {
+      return 0;
+    }
+    int v = pc_prop_atom(p, f, pc_prop_hash(f));
+    if (v < 0) {
+      return 0;
+    }
+    p->lits[p->nl++] = neg ? -(v + 1) : (v + 1);
+    return 1;
   }
   if (L == PC_LAB_TRUE || L == PC_LAB_FALSE) {
     *taut |= ((L == PC_LAB_TRUE) != (neg != 0));
@@ -1845,17 +1938,18 @@ static int pc_prop_clause(PcProp *p, Term f, int neg, int *taut) {
   return 1;
 }
 
-// 1 satisfiable, 0 unsatisfiable, -1 past the node budget.
+// 1 satisfiable, 0 unsatisfiable, -1 past the budget (clause visits).
 // Branching: mode 0 takes the first free variable of the first open
 // clause, true first; mode 1 satisfies a shortest open clause first.
 static int pc_dpll(const PcProp *p, signed char *val, long *budget, int mode) {
   for (;;) {
-    if (--*budget < 0) {
+    if (*budget < 0) {
       return -1;
     }
     int unit = 0, branch = 0, best = 0;
     for (int c = 0; c < p->nc; c++) {
       int sat = 0, nfree = 0, first = 0, last = 0;
+      --*budget;
       for (int k = p->start[c]; k < p->start[c + 1] && !sat; k++) {
         int l = p->lits[k];
         int v = (l > 0 ? l : -l) - 1;
@@ -1912,44 +2006,227 @@ static int pc_dpll(const PcProp *p, signed char *val, long *budget, int mode) {
   }
 }
 
-// parents |= concl over propositional clauses: VALID when parents plus
-// the negated conclusion are unsatisfiable, INVALID on a model (the
-// formulas have no variables, so it is a genuine countermodel), UNKNOWN
-// when a formula is not such a clause or the budget runs out.
+// Close the clause opened at `mark`; 0 past the clause table.
+static int pc_prop_close(PcProp *p, int mark) {
+  if (p->nc >= PC_PROP_CLAUSES) {
+    return 0;
+  }
+  p->start[p->nc++] = mark;
+  return 1;
+}
+
+static int pc_prop_add(PcProp *p, const int *l, int n) {
+  if (p->nl + n > PC_PROP_LITS) {
+    return 0;
+  }
+  int mark = p->nl;
+  for (int i = 0; i < n; i++) {
+    p->lits[p->nl++] = l[i];
+  }
+  return pc_prop_close(p, mark);
+}
+
+// A variable no lookup finds: the name of $true.
+static int pc_prop_fresh(PcProp *p) {
+  if (p->nv >= PC_PROP_VARS) {
+    return 0;
+  }
+  p->lab[p->nv]  = PC_NOT_FOUND;
+  p->atom[p->nv] = 0;
+  p->hash[p->nv] = 0u;
+  return ++p->nv;
+}
+
+// The literal standing for the quantifier-free ground formula `f`, its
+// definition clauses added; 0 when `f` is not such a formula.  Equal
+// subformulas share one Tseitin name (*h: f's structural hash), so a
+// conversion record and its parent meet on their common parts.
+static int pc_prop_lit(PcProp *p, Term f, u64 *h) {
+  if (term_tag(f) != TAG_CTR) {
+    return 0;
+  }
+  u32 L = term_ext(f);
+  u32 n = term_ctr_n(f);
+  switch (L) {
+    case PC_LAB_NOT: {
+      if (n != 1u) {
+        return 0;
+      }
+      u64 ha = 0u;
+      int a  = pc_prop_lit(p, term_ctr_at(f, 0), &ha);
+      *h = pc_prop_node_hash(L, ha, 0u);
+      return -a;
+    }
+    case PC_LAB_AND:
+    case PC_LAB_OR:
+    case PC_LAB_IMP:
+    case PC_LAB_IFF: {
+      if (n != 2u) {
+        return 0;
+      }
+      u64 ha = 0u, hb = 0u;
+      int a = pc_prop_lit(p, term_ctr_at(f, 0), &ha);
+      int b = (a != 0) ? pc_prop_lit(p, term_ctr_at(f, 1), &hb) : 0;
+      if (b == 0) {
+        return 0;
+      }
+      *h = pc_prop_node_hash(L, ha, hb);
+      int t = pc_prop_find(p, f, L, *h);
+      if (t >= 0) {
+        return t + 1;
+      }
+      t = pc_prop_name(p, f, L, *h) + 1;
+      if (t == 0) {
+        return 0;
+      }
+      if (L == PC_LAB_IMP) {
+        a = -a;
+      }
+      int ok;
+      if (L == PC_LAB_AND) {
+        ok = pc_prop_add(p, (const int[]){ -t, a }, 2) &&
+             pc_prop_add(p, (const int[]){ -t, b }, 2) &&
+             pc_prop_add(p, (const int[]){ t, -a, -b }, 3);
+      } else if (L == PC_LAB_IFF) {
+        ok = pc_prop_add(p, (const int[]){ -t, -a, b }, 3) &&
+             pc_prop_add(p, (const int[]){ -t, a, -b }, 3) &&
+             pc_prop_add(p, (const int[]){ t, a, b }, 3) &&
+             pc_prop_add(p, (const int[]){ t, -a, -b }, 3);
+      } else {
+        ok = pc_prop_add(p, (const int[]){ -t, a, b }, 3) &&
+             pc_prop_add(p, (const int[]){ t, -a }, 2) &&
+             pc_prop_add(p, (const int[]){ t, -b }, 2);
+      }
+      return ok ? t : 0;
+    }
+    case PC_LAB_TRUE:
+    case PC_LAB_FALSE: {
+      if (n != 0u) {
+        return 0;
+      }
+      if (p->vtrue == 0) {
+        p->vtrue = pc_prop_fresh(p);
+        if (p->vtrue == 0 || !pc_prop_add(p, &p->vtrue, 1)) {
+          return 0;
+        }
+      }
+      *h = pc_prop_node_hash(L, 0u, 0u);
+      return (L == PC_LAB_TRUE) ? p->vtrue : -p->vtrue;
+    }
+    default:
+      break;
+  }
+  if (pc_is_connective(L)) {
+    return 0;
+  }
+  int v = -1;
+  if (n == 0u) {
+    if (L >= PC_LAB_BASE) {
+      *h = pc_prop_node_hash(L, 0u, 0u);
+      v  = pc_prop_var(p, L);
+    }
+  } else if ((L == PC_LAB_EQ || L >= PC_LAB_BASE) && pc_max_var(f) == 0u) {
+    *h = pc_prop_hash(f);
+    v  = pc_prop_atom(p, f, *h);
+  }
+  return v + 1;
+}
+
+// The Tseitin literal of `f` (negated when neg) as a unit clause.
+static int pc_prop_unit(PcProp *p, Term f, int neg) {
+  u64 h = 0u;
+  int r = pc_prop_lit(p, f, &h);
+  if (neg) {
+    r = -r;
+  }
+  return r != 0 && pc_prop_add(p, &r, 1);
+}
+
+// A parent into clauses: a clause, a conjunction of them, the AVATAR
+// definition A <=> C of a 0-ary A by a ground clause C (as ~A | C and
+// A | ~l for each literal l of C), or else the Tseitin literal of a
+// quantifier-free ground formula as a unit.  0 when `f` is none of these.
+static int pc_prop_formula(PcProp *p, Term f) {
+  if (term_tag(f) == TAG_CTR && term_ext(f) == PC_LAB_AND &&
+      term_ctr_n(f) == 2u) {
+    return pc_prop_formula(p, term_ctr_at(f, 0)) &&
+           pc_prop_formula(p, term_ctr_at(f, 1));
+  }
+  if (term_tag(f) == TAG_CTR && term_ext(f) == PC_LAB_IFF &&
+      term_ctr_n(f) == 2u) {
+    Term a = term_ctr_at(f, 0);
+    if (term_tag(a) != TAG_CTR || term_ctr_n(a) != 0u ||
+        term_ext(a) < PC_LAB_BASE || pc_is_connective(term_ext(a))) {
+      return 0;
+    }
+    int va = pc_prop_var(p, term_ext(a));
+    int taut = 0, mark = p->nl;
+    if (va < 0 || !pc_prop_clause(p, term_ctr_at(f, 1), 0, &taut) || taut ||
+        p->nl + 3 * (p->nl - mark) + 1 > PC_PROP_LITS) {
+      p->nl = mark;
+      return pc_prop_unit(p, f, 0);
+    }
+    int end = p->nl;
+    p->lits[p->nl++] = -(va + 1);
+    if (!pc_prop_close(p, mark)) {
+      return 0;
+    }
+    for (int k = mark; k < end; k++) {
+      int m = p->nl;
+      p->lits[p->nl++] = va + 1;
+      p->lits[p->nl++] = -p->lits[k];
+      if (!pc_prop_close(p, m)) {
+        return 0;
+      }
+    }
+    return 1;
+  }
+  int taut = 0, mark = p->nl;
+  if (!pc_prop_clause(p, f, 0, &taut)) {
+    p->nl = mark;
+    return pc_prop_unit(p, f, 0);
+  }
+  if (taut) {
+    p->nl = mark;
+    return 1;
+  }
+  return pc_prop_close(p, mark);
+}
+
+// parents |= concl over ground clauses: VALID when parents plus the
+// negated conclusion are unsatisfiable; INVALID on a model when every
+// atom is 0-ary (the formulas have no variables, so it is a genuine
+// countermodel); UNKNOWN when a formula is not such a clause, an atom
+// of positive arity was abstracted, or the budget runs out.
 static int pc_prop_entails(Term *parents, int np, Term concl) {
-  if (np < 2) {
+  if (np < 1) {
     return PC_UNKNOWN;
   }
   PcProp *p = (PcProp *)malloc(sizeof *p);
   if (p == NULL) {
     return PC_UNKNOWN;
   }
-  p->nl = p->nc = p->nv = 0;
+  p->nl = p->nc = p->nv = p->vtrue = 0;
+  p->abstracted = 0u;
   int ok = 1;
   for (int i = 0; i < np && ok; i++) {
-    int taut = 0, mark = p->nl;
-    ok = pc_prop_clause(p, parents[i], 0, &taut);
-    if (taut) {
-      p->nl = mark;
-    } else if (ok) {
-      p->start[p->nc++] = mark;
-    }
+    ok = pc_prop_formula(p, parents[i]);
   }
   if (ok && concl != 0) {
     // ~(l1 | .. | lk) as the units ~l1 .. ~lk.
-    PcProp *q = p;
-    int taut = 0, mark = q->nl;
-    ok = pc_prop_clause(q, concl, 0, &taut);
+    int taut = 0, mark = p->nl;
+    ok = pc_prop_clause(p, concl, 0, &taut);
     if (taut) {
       ok = 0;
     }
-    for (int k = mark; ok && k < q->nl; k++) {
-      if (q->nc >= PC_MAX_PARENTS + 1) {
-        ok = 0;
-        break;
+    if (ok) {
+      for (int k = mark; ok && k < p->nl; k++) {
+        p->lits[k] = -p->lits[k];
+        ok = pc_prop_close(p, k);
       }
-      q->lits[k] = -q->lits[k];
-      q->start[q->nc++] = k;
+    } else if (!taut) {
+      p->nl = mark;
+      ok = pc_prop_unit(p, concl, 1);
     }
   }
   int v = PC_UNKNOWN;
@@ -1958,15 +2235,397 @@ static int pc_prop_entails(Term *parents, int np, Term concl) {
     signed char *val = (signed char *)malloc((size_t)p->nv + 1u);
     int r = -1;
     for (int mode = 0; val != NULL && r < 0 && mode < 2; mode++) {
-      long budget = 1L << 20;
+      long budget = 1L << 29;
       memset(val, 0, (size_t)p->nv + 1u);
       r = pc_dpll(p, val, &budget, mode);
     }
-    v = (r == 0) ? PC_VALID : (r == 1) ? PC_INVALID : PC_UNKNOWN;
+    v = (r == 0) ? PC_VALID : (r == 1 && !p->abstracted) ? PC_INVALID
+                                                         : PC_UNKNOWN;
     free(val);
   }
   free(p);
   return v;
+}
+
+// --- guarded steps -------------------------------------------------
+// AVATAR's records carry their split assumptions as 0-ary literals
+// (h(a) = b | ~spl9).  When every 0-ary literal of every parent
+// reappears in the conclusion, the parents entail the conclusion if they
+// do with those literals removed throughout: a model either makes one
+// of the conclusion's 0-ary literals true, or falsifies every parent's
+// and so satisfies the stripped parents and with them the stripped
+// conclusion.  The stripped step then reaches the equational routes as
+// the inference it records.
+#define PC_GUARD_LITS 256
+typedef struct {
+  Term lit[PC_GUARD_LITS];     // the literals of positive arity
+  int  g[PC_GUARD_LITS];       // the 0-ary literals, +-label
+  int  nl, ng;
+  u8   taut;
+} PcGuardSplit;
+
+// The literals of the clause `f` into s; $false disjuncts drop.  0 when
+// `f` is not a clause.
+static int pc_guard_split(Term f, PcGuardSplit *s) {
+  if (term_tag(f) != TAG_CTR) {
+    return 0;
+  }
+  u32 L = term_ext(f);
+  if (L == PC_LAB_OR) {
+    for (u32 i = 0; i < term_ctr_n(f); i++) {
+      if (!pc_guard_split(term_ctr_at(f, i), s)) {
+        return 0;
+      }
+    }
+    return 1;
+  }
+  Term a   = f;
+  int  neg = 0;
+  if (L == PC_LAB_NOT && term_ctr_n(f) == 1u) {
+    a   = term_ctr_at(f, 0);
+    neg = 1;
+    if (term_tag(a) != TAG_CTR) {
+      return 0;
+    }
+    L = term_ext(a);
+  }
+  if (pc_is_connective(L)) {
+    return 0;
+  }
+  if (term_ctr_n(a) == 0u) {
+    if (L == PC_LAB_TRUE || L == PC_LAB_FALSE) {
+      s->taut |= ((L == PC_LAB_TRUE) != (neg != 0));
+      return 1;
+    }
+    if (L < PC_LAB_BASE || s->ng >= PC_GUARD_LITS) {
+      return 0;
+    }
+    s->g[s->ng++] = neg ? -(int)L : (int)L;
+    return 1;
+  }
+  if (s->nl >= PC_GUARD_LITS) {
+    return 0;
+  }
+  s->lit[s->nl++] = f;
+  return 1;
+}
+
+static Term pc_guard_join(const PcGuardSplit *s) {
+  if (s->nl == 0) {
+    return 0;
+  }
+  Term t = s->lit[s->nl - 1];
+  for (int i = s->nl - 2; i >= 0; i--) {
+    t = fol_mk_or(s->lit[i], t);
+  }
+  return t;
+}
+
+static int pc_entails(Term *parents_in, int np, Term concl_in);
+static int pc_guard_depth = 0;
+
+// VALID when the stripped step is; UNKNOWN otherwise (the stripped
+// step is a sufficient condition only).
+static int pc_guard_entails(Term *parents, int np, Term concl) {
+  if (pc_guard_depth > 0 || np < 1) {
+    return PC_UNKNOWN;
+  }
+  PcGuardSplit *sp = (PcGuardSplit *)calloc((size_t)np + 1u, sizeof *sp);
+  if (sp == NULL) {
+    return PC_UNKNOWN;
+  }
+  PcGuardSplit *cs = &sp[np];
+  Term sparent[PC_MAX_PARENTS];
+  int  v      = PC_UNKNOWN;
+  int  nguard = 0;
+  int  ns     = 0;
+  if (concl != 0 && (!pc_guard_split(concl, cs) || cs->taut)) {
+    goto finish;
+  }
+  nguard = cs->ng;
+  for (int i = 0; i < np; i++) {
+    if (!pc_guard_split(parents[i], &sp[i])) {
+      goto finish;
+    }
+    for (int k = 0; k < sp[i].ng; k++) {
+      int found = 0;
+      for (int m = 0; m < cs->ng && !found; m++) {
+        found = (cs->g[m] == sp[i].g[k]);
+      }
+      if (!found) {
+        goto finish;
+      }
+    }
+    nguard += sp[i].ng;
+  }
+  if (nguard == 0) {
+    goto finish;
+  }
+  for (int i = 0; i < np; i++) {
+    if (sp[i].taut) {
+      continue;
+    }
+    if (sp[i].nl == 0) {
+      v = PC_VALID;               // the parent is its 0-ary literals alone
+      goto finish;
+    }
+    sparent[ns++] = pc_guard_join(&sp[i]);
+  }
+  if (ns > 0) {
+    pc_guard_depth++;
+    v = pc_entails(sparent, ns, pc_guard_join(cs));
+    pc_guard_depth--;
+    if (v != PC_VALID) {
+      v = PC_UNKNOWN;
+    }
+  }
+finish:
+  free(sp);
+  return v;
+}
+
+// --- clausal superposition steps -------------------------------------
+// A superposition or demodulation record from two clauses: an equation
+// s = t of one parent rewrites a non-variable subterm u of a literal of
+// the other, u unifying with s; the result is both parents' other
+// literals and the rewritten one, under the unifier.  The step holds
+// when the result subsumes the conclusion (an instance of it has only
+// literals of the conclusion): the parents entail the result, and the
+// result its instances.  The FO route misses such steps when the
+// equation is stated smaller side first (GRP305-1: sk_c6 =
+// multiply(sk_c6,sk_c4) into a two-literal clause).
+#define PC_SUP_LITS 32
+
+// The literals of the clause `f` into out; 0 when `f` is not a clause.
+static int pc_clause_lits(Term f, Term *out, int *n) {
+  if (term_tag(f) != TAG_CTR) {
+    return 0;
+  }
+  u32 L = term_ext(f);
+  if (L == PC_LAB_OR) {
+    for (u32 i = 0; i < term_ctr_n(f); i++) {
+      if (!pc_clause_lits(term_ctr_at(f, i), out, n)) {
+        return 0;
+      }
+    }
+    return 1;
+  }
+  Term a = f;
+  if (L == PC_LAB_NOT && term_ctr_n(f) == 1u) {
+    a = term_ctr_at(f, 0);
+    if (term_tag(a) != TAG_CTR) {
+      return 0;
+    }
+  }
+  u32 La = term_ext(a);
+  if (pc_is_connective(La) || La == PC_LAB_TRUE || La == PC_LAB_FALSE ||
+      *n >= PC_SUP_LITS) {
+    return 0;
+  }
+  out[(*n)++] = f;
+  return 1;
+}
+
+static Term pc_lit_atom(Term l, int *neg) {
+  *neg = (term_ext(l) == PC_LAB_NOT);
+  return *neg ? term_ctr_at(l, 0) : l;
+}
+
+// Some instance of the literals r[k..nr) under `sub` lies in c[0..nc).
+static int pc_lits_subsume(const Term *r, int k, int nr, const Term *c, int nc,
+                           const RewriteSubst *sub) {
+  if (k == nr) {
+    return 1;
+  }
+  int  rn;
+  Term ra = pc_lit_atom(r[k], &rn);
+  u8   req = (term_ext(ra) == PC_LAB_EQ && term_ctr_n(ra) == 2u);
+  for (int j = 0; j < nc; j++) {
+    int  cn;
+    Term ca = pc_lit_atom(c[j], &cn);
+    if (cn != rn || term_ext(ca) != term_ext(ra)) {
+      continue;
+    }
+    for (int flip = 0; flip < (req ? 2 : 1); flip++) {
+      RewriteSubst s2 = *sub;
+      u8 ok;
+      if (flip) {
+        ok = thvm_match(term_ctr_at(ra, 0), term_ctr_at(ca, 1), &s2) &&
+             thvm_match(term_ctr_at(ra, 1), term_ctr_at(ca, 0), &s2);
+      } else {
+        ok = thvm_match(ra, ca, &s2);
+      }
+      if (ok && pc_lits_subsume(r, k + 1, nr, c, nc, &s2)) {
+        return 1;
+      }
+    }
+  }
+  return 0;
+}
+
+// `t` with every occurrence of `from` replaced by `to`.
+static Term pc_replace_all(Term t, Term from, Term to) {
+  if (term_eq_struct(t, from)) {
+    return to;
+  }
+  if (term_tag(t) != TAG_CTR || term_ctr_n(t) == 0u ||
+      term_ctr_n(t) > REWRITE_MAX_ARITY) {
+    return t;
+  }
+  u32  n  = term_ctr_n(t);
+  u8   ch = 0u;
+  Term kids[REWRITE_MAX_ARITY];
+  for (u32 i = 0; i < n; i++) {
+    kids[i] = pc_replace_all(term_ctr_at(t, i), from, to);
+    ch |= (kids[i] != term_ctr_at(t, i));
+  }
+  return ch ? term_new_ctr(term_ext(t), kids, n) : t;
+}
+
+static int pc_lits_subsume0(const Term *r, int nr, const Term *c, int nc) {
+  RewriteSubst none;
+  memset(&none, 0, sizeof none);
+  return pc_lits_subsume(r, 0, nr, c, nc, &none);
+}
+
+// Binary resolution of two clauses on complementary unifiable literals,
+// the result checked as for superposition.
+static int pc_clause_res(const Term *la, int na, const Term *lb, int nb,
+                         const Term *lc, int nc) {
+  Term eb[PC_SUP_LITS];
+  for (int k = 0; k < nb; k++) {
+    eb[k] = thvm_rename_vars(lb[k], REWRITE_MAX_VAR / 2);
+  }
+  for (int i = 0; i < na; i++) {
+    int  ni;
+    Term ai = pc_lit_atom(la[i], &ni);
+    for (int j = 0; j < nb; j++) {
+      int  nj;
+      Term aj = pc_lit_atom(eb[j], &nj);
+      if (ni == nj || term_ext(ai) != term_ext(aj)) {
+        continue;
+      }
+      RewriteSubst sub;
+      memset(&sub, 0, sizeof sub);
+      if (!thvm_unify(ai, aj, &sub)) {
+        continue;
+      }
+      Term r[PC_SUP_LITS];
+      int  nr = 0;
+      for (int k = 0; k < na; k++) {
+        if (k != i) {
+          r[nr++] = thvm_unify_apply(la[k], &sub);
+        }
+      }
+      for (int k = 0; k < nb; k++) {
+        if (k != j) {
+          r[nr++] = thvm_unify_apply(eb[k], &sub);
+        }
+      }
+      if (pc_lits_subsume0(r, nr, lc, nc)) {
+        return PC_VALID;
+      }
+    }
+  }
+  return PC_UNKNOWN;
+}
+
+static int pc_clause_sup(Term pa, Term pb, Term concl) {
+  Term la[PC_SUP_LITS], lb[PC_SUP_LITS], lc[PC_SUP_LITS];
+  int  na = 0, nb = 0, nc = 0;
+  if (!pc_clause_lits(pa, la, &na) || !pc_clause_lits(pb, lb, &nb) ||
+      !pc_clause_lits(concl, lc, &nc) || na + nb - 1 > PC_SUP_LITS ||
+      pc_max_var(pa) > REWRITE_MAX_VAR / 2 ||
+      pc_max_var(pb) > REWRITE_MAX_VAR / 2) {
+    return PC_UNKNOWN;
+  }
+  if (pc_clause_res(la, na, lb, nb, lc, nc) == PC_VALID) {
+    return PC_VALID;
+  }
+  for (int from = 0; from < 2; from++) {
+    const Term *le = from ? lb : la;
+    const Term *lt = from ? la : lb;
+    int ne = from ? nb : na;
+    int nt = from ? na : nb;
+    Term ee[PC_SUP_LITS];
+    for (int k = 0; k < ne; k++) {
+      if (pc_max_var(le[k]) > REWRITE_MAX_VAR / 2) {
+        return PC_UNKNOWN;
+      }
+      ee[k] = thvm_rename_vars(le[k], REWRITE_MAX_VAR / 2);
+    }
+    for (int i = 0; i < nt; i++) {
+      if (pc_max_var(lt[i]) > REWRITE_MAX_VAR / 2) {
+        return PC_UNKNOWN;
+      }
+    }
+    for (int e = 0; e < ne; e++) {
+      if (term_ext(ee[e]) != PC_LAB_EQ || term_ctr_n(ee[e]) != 2u) {
+        continue;
+      }
+      for (int side = 0; side < 2; side++) {
+        Term s = term_ctr_at(ee[e], side);
+        Term t = term_ctr_at(ee[e], 1 - side);
+        if (term_tag(s) == TAG_FVR) {
+          continue;
+        }
+        for (int i = 0; i < nt; i++) {
+          int  neg;
+          Term atom = pc_lit_atom(lt[i], &neg);
+          if (pc_size_capped(atom, 257u) > 256u) {
+            continue;
+          }
+          for (u32 p = 1;; p++) {
+            u32  k = p;
+            Term u = pc_pre_at(atom, &k);
+            if (u == 0) {
+              break;
+            }
+            if (term_tag(u) == TAG_FVR) {
+              continue;
+            }
+            RewriteSubst sub;
+            memset(&sub, 0, sizeof sub);
+            if (!thvm_unify(s, u, &sub)) {
+              continue;
+            }
+            // The rewrite at p alone; then (a demodulation record) at
+            // every occurrence of the instance in the literal, and in
+            // the whole clause.
+            Term us = thvm_unify_apply(u, &sub);
+            Term ts = thvm_unify_apply(t, &sub);
+            for (int mode = 0; mode < 3; mode++) {
+              Term r[PC_SUP_LITS];
+              int  nr = 0;
+              for (int j = 0; j < nt; j++) {
+                if (j != i) {
+                  Term lj = thvm_unify_apply(lt[j], &sub);
+                  r[nr++] = (mode == 2) ? pc_replace_all(lj, us, ts) : lj;
+                }
+              }
+              Term na2;
+              if (mode == 0) {
+                k   = p;
+                na2 = thvm_unify_apply(pc_pre_put(atom, &k, t), &sub);
+              } else {
+                na2 = pc_replace_all(thvm_unify_apply(atom, &sub), us, ts);
+              }
+              r[nr++] = neg ? fol_mk_not(na2) : na2;
+              for (int j = 0; j < ne; j++) {
+                if (j != e) {
+                  r[nr++] = thvm_unify_apply(ee[j], &sub);
+                }
+              }
+              if (pc_lits_subsume0(r, nr, lc, nc)) {
+                return PC_VALID;
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+  return PC_UNKNOWN;
 }
 
 // parents |= concl  (concl==0 means the conclusion is $false).
@@ -1978,6 +2637,11 @@ static int pc_entails(Term *parents_in, int np, Term concl_in) {
   Term parents[PC_MAX_PARENTS];
   for (int i = 0; i < np && i < PC_MAX_PARENTS; i++) parents[i] = pc_strip_forall(parents_in[i]);
   Term concl = (concl_in != 0) ? pc_strip_forall(concl_in) : 0;
+  for (int i = 0; concl != 0 && i < np; i++) {
+    if (term_eq_struct(parents[i], concl)) {
+      return PC_VALID;            // a record restated (a skolemisation with no existential)
+    }
+  }
   {
     int pv = pc_prop_entails(parents, np, concl);
     if (pv != PC_UNKNOWN) return pv;
@@ -1992,6 +2656,24 @@ static int pc_entails(Term *parents_in, int np, Term concl_in) {
   for (int i = 0; i < np && i < PC_MAX_PARENTS; i++) fo_par[i] = parents_in[i];
   Term fo_concl = concl_in;
   int fo_quick = 0;
+  {
+    int gv = pc_guard_entails(parents, np, concl);
+    if (gv != PC_UNKNOWN) return gv;
+    if (gc_count() != entry_gc) {
+      Term rp[PC_MAX_PARENTS];
+      Term c2 = concl_in;
+      if (!concl_is_step || !pc_refresh_step_handles(rp, np, &c2)) {
+        return PC_UNKNOWN;
+      }
+      for (int i = 0; i < np; i++) {
+        fo_par[i]  = rp[i];
+        parents[i] = pc_strip_forall(rp[i]);
+      }
+      fo_concl = c2;
+      concl    = pc_strip_forall(c2);
+      entry_gc = gc_count();
+    }
+  }
   // All-equational steps: settle by completion or abstain -- the FO
   // route on a pure-equation step burns seconds to heap-exhaustion per
   // step and never answers (the LAT171-1 whole-proof wall blowout).
@@ -2122,6 +2804,10 @@ static int pc_entails(Term *parents_in, int np, Term concl_in) {
       }
       return v;
     }
+  }
+  if (np == 2 && concl != 0 && !pc_is_false(concl) &&
+      pc_clause_sup(parents[0], parents[1], concl) == PC_VALID) {
+    return PC_VALID;
   }
 fo_route:
   if (fo_quick) {
