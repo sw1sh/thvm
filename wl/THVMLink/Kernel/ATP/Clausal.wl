@@ -6,8 +6,9 @@
    kernel), and its TSTP proof's leaves, which cite the input's records by name, give the axioms
    the proof used.  A hammer that re-proves with its own tactics needs exactly those.
    TFindProof["TPTP" -> text, spec] hands FindProof a TPTP problem as it stands (typed tff with
-   arithmetic, thf, fof or cnf), and its results stay in TPTP's terms: the SZS status word and the
-   names of the formulas the proof cites. *)
+   arithmetic, thf, fof or cnf), and its results stay in TPTP's terms: the SZS status word, the
+   names of the formulas the proof cites, and the proof itself as text or as a list of steps
+   ("ProofSteps"). *)
 
 BeginPackage["WolframInstitute`THVMLink`ATP`", {"GeneralUtilities`", "WolframInstitute`THVMLink`"}];
 
@@ -18,10 +19,10 @@ SetUsage[$AtpClausalProver, "$AtpClausalProver gives the path of the FindProof p
 Begin["`Private`"];
 
 TFindProof::noclausal = "The clausal prover FindProof was not found: set THVM_FINDPROOF to its path, or put FindProof in the paclet's LibraryResources or on the PATH.";
-TFindProof::clausalspec = "Method -> \"Clausal\" gives the specs \"Status\", \"UsedAxioms\" and \"TPTP\", not `1`.";
+TFindProof::clausalspec = "Method -> \"Clausal\" gives the specs \"Status\", \"UsedAxioms\", \"TPTP\" and \"ProofSteps\", not `1`.";
 TFindProof::clausalterm = "`1` cannot be written as a first-order TPTP formula.";
 
-$atpClausalSpecs = {"Status", "UsedAxioms", "TPTP"};
+$atpClausalSpecs = {"Status", "UsedAxioms", "TPTP", "ProofSteps"};
 
 (* The FindProof executable: THVM_FINDPROOF, then the paclet's LibraryResources, then the PATH,
    scanned here rather than by a shell, so the lookup starts no process. *)
@@ -126,6 +127,190 @@ atpClausalUsedNames[text_String, proof_String] := Module[{cited = atpClausalCite
     Join[Select[own, MemberQ[cited, #] &], Select[cited, ! MemberQ[own, #] && ! MemberQ[goals, #] &]]
 ]
 
+(* --- "ProofSteps" ---
+   A TSTP proof as a list of steps <|"Name", "Role", "Formula", "Inference", "Parents", "Bindings",
+   "Certificate"|>, one per record in the order written.  The formulas, and the terms of bindings
+   and certificates, are read into the shape Wolfram`Parser`TPTPImport gives a problem (a String
+   head for each symbol, numbers as 0-ary String heads, variables as Global` patterns, And, Or, Not,
+   Implies, Equivalent, Xor, Equal, Unequal, ForAll and Exists with the sorts of their variables
+   dropped), but with each name as written and the outer quantifier kept; text it cannot read, and
+   a type declaration, stays TPTP text.  The annotations: "Inference" is the rule of
+   inference(rule, info, parents), "file" for a leaf (whose "Parents" is the problem's formula
+   name), and for introduced(type, info) the first word of the info (arithmetic_lemma, trichotomy,
+   definition, ...); "Bindings" the info's bind(X, t) by variable name as written; "Certificate"
+   the steps of an arithmetic lemma's certificate([...]), or None
+   (docs/ATP/typed_first_order.md). *)
+
+(* The records of TSTP text, each starting a line: {language, the text inside its parentheses}. *)
+atpTstpRecords[text_String] := StringCases[text,
+    RegularExpression["(?ms)^(tff|fof|cnf|thf|tcf)\\((.*?)\\)\\.[ \\t]*$"] :> {"$1", "$2"}]
+
+(* A token of TPTP text: a quoted word or string, a bracket, comma or colon, or a run of anything
+   else but space. *)
+$atpTstpToken = "'(?:[^'\\\\]|\\\\.)*'|\"(?:[^\"\\\\]|\\\\.)*\"|[()\\[\\],:]|[^'\"()\\[\\],:\\s]+";
+$atpTstpNumber = "[-+]?[0-9]+(?:/[0-9]+|\\.[0-9]+(?:[eE][-+]?[0-9]+)?|[eE][-+]?[0-9]+)?";
+
+(* A token of a formula: a quoted word or distinct object, a connective (the longest first), a
+   number, a word, or any other character, which no formula has. *)
+$atpTffToken = RegularExpression["'(?:[^'\\\\]|\\\\.)*'|\"(?:[^\"\\\\]|\\\\.)*\"|<=>|<~>|=>|<=|~\\||~&|!=|!>|\\?\\*|-->|" <>
+    $atpTstpNumber <> "|\\$?\\$?[A-Za-z][A-Za-z0-9_]*|\\S"];
+
+(* The pieces of s between its top-level commas. *)
+atpTstpSplit[s_String] := Module[{spans, depth = 0, cuts = {}},
+    spans = StringPosition[s, RegularExpression[$atpTstpToken], Overlaps -> False];
+    Do[
+        Switch[StringTake[s, sp], "(" | "[", depth++, ")" | "]", depth--, ",", If[ depth == 0, AppendTo[cuts, sp[[1]]]]],
+        {sp, spans}];
+    StringTrim /@ MapThread[StringTake[s, {#1 + 1, #2 - 1}] &, {Prepend[cuts, 0], Append[cuts, StringLength[s] + 1]}]
+]
+
+atpTstpNumber[w_String] := Which[
+    StringMatchQ[w, RegularExpression["[-+]?[0-9]+"]], If[ StringStartsQ[w, "-"], -1, 1] * FromDigits[StringDelete[w, "-" | "+"]],
+    StringContainsQ[w, "/"], Divide @@ (atpTstpNumber /@ StringSplit[w, "/"]),
+    True, ToExpression[StringReplace[w, "e" | "E" -> "*^"]]]
+
+(* A variable as TPTPImport writes it: the pattern X_ of Global`X, its underscores dropped. *)
+atpTstpVar[v_String] := ToExpression["Global`" <> StringJoin[Capitalize /@ StringSplit[v, "_"]], InputForm,
+    Function[x, Pattern[x, Blank[]], HoldAll]]
+
+atpTstpConn["<=>", a_, b_] := Equivalent[a, b]
+atpTstpConn["=>", a_, b_] := Implies[a, b]
+atpTstpConn["<=", a_, b_] := Implies[b, a]
+atpTstpConn["<~>", a_, b_] := Xor[a, b]
+atpTstpConn["~|", a_, b_] := Not[Or[a, b]]
+atpTstpConn["~&", a_, b_] := Not[And[a, b]]
+
+atpTstpQuant["!" | "!>", vs_, b_] := Quiet[ForAll[vs, b], ForAll::ivar]
+atpTstpQuant["?" | "?*", vs_, b_] := Quiet[Exists[vs, b], Exists::ivar]
+
+(* A TPTP formula or term (fof, tff or cnf; the arguments of a symbol may be formulas too) read,
+   or the text itself when it is none. *)
+atpTstpRead[s_String] := Module[{toks, n, k = 1, fail, peek, next, expect, logic, unit, atom, term, args, vars},
+    toks = StringCases[s, $atpTffToken];
+    n = Length[toks];
+    fail[] := Throw[s, atpTstpRead];
+    peek[] := If[ k <= n, toks[[k]], ""];
+    next[] := If[ k <= n, toks[[k++]], fail[]];
+    expect[t_] := If[ next[] =!= t, fail[]];
+    logic[] := Module[{a, op, xs},
+        a = unit[];
+        op = peek[];
+        Switch[op,
+            "&" | "|",
+                xs = {a};
+                While[ peek[] === op, k++; AppendTo[xs, unit[]]];
+                If[ op === "&", And @@ xs, Or @@ xs],
+            "<=>" | "=>" | "<=" | "<~>" | "~|" | "~&",
+                k++;
+                atpTstpConn[op, a, unit[]],
+            _, a]];
+    unit[] := With[{t = peek[]},
+        Switch[t,
+            "~", k++; Not[unit[]],
+            "!" | "?" | "!>" | "?*", k++; With[{vs = vars[]}, expect[":"]; atpTstpQuant[t, vs, unit[]]],
+            "(", k++; With[{f = logic[]}, expect[")"]; f],
+            _, atom[]]];
+    atom[] := With[{a = term[]},
+        Switch[peek[],
+            "=", k++; Equal[a, term[]],
+            "!=", k++; Unequal[a, term[]],
+            _, a]];
+    term[] := With[{t = next[]},
+        Which[
+            t === "[", args["]"],
+            t === "$true", True,
+            t === "$false", False,
+            StringMatchQ[t, RegularExpression["[A-Z][A-Za-z0-9_]*"]], atpTstpVar[t],
+            StringMatchQ[t, RegularExpression[$atpTstpNumber]] || StringStartsQ[t, "\""], t[],
+            StringMatchQ[t, RegularExpression["'.*'|\\$?\\$?[a-z][A-Za-z0-9_]*"]],
+                With[{f = atpTptpUnquote[t]}, If[ peek[] === "(", k++; f @@ args[")"], f[]]],
+            True, fail[]]];
+    args[close_] := Module[{xs = {logic[]}},
+        While[ peek[] === ",", k++; AppendTo[xs, logic[]]];
+        expect[close];
+        xs];
+    (* [X, Y: t, ...], the sorts skipped *)
+    vars[] := Module[{xs = {}, d},
+        expect["["];
+        While[ True,
+            AppendTo[xs, With[{v = next[]}, If[ StringMatchQ[v, RegularExpression["[A-Z][A-Za-z0-9_]*"]], atpTstpVar[v], fail[]]]];
+            If[ peek[] === ":",
+                k++;
+                d = 0;
+                While[ k <= n && ! (d == 0 && MemberQ[{",", "]"}, peek[]]),
+                    Switch[peek[], "(" | "[", d++, ")" | "]", d--];
+                    k++]];
+            Switch[next[], ",", Null, "]", Break[], _, fail[]]];
+        xs];
+    Catch[With[{f = logic[]}, If[ k <= n, s, f]], atpTstpRead]
+]
+
+(* A general term (an annotation) read: word(args) as "word"[args], [a, ...] as a List, a:b as
+   a -> b, a number as a number, a word as a String, and the TPTP term in $fot(t) and in
+   bind(X, t) read as a formula's terms are. *)
+atpTstpGeneral[s_String] := Module[{spans, toks, n, k = 1, peek, gterm, gdata, gseq, rawTerm},
+    spans = StringPosition[s, RegularExpression[$atpTstpToken], Overlaps -> False];
+    toks = StringTake[s, spans];
+    n = Length[toks];
+    peek[] := If[ k <= n, toks[[k]], ""];
+    (* the text from token k to the comma or closing bracket at its own depth *)
+    rawTerm[] := Module[{d = 0, j = k, t},
+        While[j <= n && ! (d == 0 && MemberQ[{",", ")", "]"}, toks[[j]]]),
+            Switch[toks[[j]], "(" | "[", d++, ")" | "]", d--];
+            j++];
+        t = If[ j > k, StringTake[s, {spans[[k, 1]], spans[[j - 1, 2]]}], ""];
+        k = j;
+        atpTstpRead[t]];
+    gseq[close_] := Module[{xs = {}},
+        If[ peek[] =!= close, AppendTo[xs, gterm[]]; While[peek[] === ",", k++; AppendTo[xs, gterm[]]]];
+        k++;
+        xs];
+    gterm[] := With[{d = gdata[]}, If[ peek[] === ":", k++; d -> gterm[], d]];
+    gdata[] := With[{w = peek[]},
+        k++;
+        Which[
+            w === "[", gseq["]"],
+            StringMatchQ[w, RegularExpression[$atpTstpNumber]], atpTstpNumber[w],
+            peek[] =!= "(", atpTptpUnquote[w],
+            MemberQ[{"$fot", "$fof", "$cnf", "$tff", "$thf"}, w], k++; With[{t = rawTerm[]}, k++; t],
+            w === "bind", k++; With[{x = gterm[]}, k++; With[{t = rawTerm[]}, k++; "bind"[x, t]]],
+            True, k++; atpTptpUnquote[w] @@ gseq[")"]]];
+    gterm[]
+]
+
+atpTstpComb[xs_List] := Association[Cases[xs, (h_String -> m_) :> h -> m]]
+
+atpTstpCertStep[s_] := Replace[s, {
+    "cut"[c_, xs_List, d_] :> <|"Step" -> "cut", "Name" -> c, "Combination" -> atpTstpComb[xs], "Denominator" -> d|>,
+    "rounding"[r_, xs_List, d_] :> <|"Step" -> "rounding", "Name" -> r, "Combination" -> atpTstpComb[xs], "Denominator" -> d|>,
+    "product"[p_, a_, b_] :> <|"Step" -> "product", "Name" -> p, "Factors" -> {a, b}|>,
+    "square"[q_, t_] :> <|"Step" -> "square", "Name" -> q, "Term" -> t|>,
+    "sum"[xs_List, c_] :> <|"Step" -> "sum", "Combination" -> atpTstpComb[xs], "Constant" -> c|>,
+    "identity"[h_] :> <|"Step" -> "identity", "Hypothesis" -> h|>,
+    "complementary"[h_, g_] :> <|"Step" -> "complementary", "Hypotheses" -> {h, g}|>}]
+
+(* A record's step; a type declaration's formula stays text. *)
+atpTstpStep[{lang_String, inside_String}] := Module[{f = atpTstpSplit[inside], src, inf, parents, info},
+    src = If[ Length[f] >= 4, atpTstpGeneral[f[[4]]], None];
+    {inf, parents, info} = Replace[src, {
+        None :> {None, {}, {}},
+        "inference"[rule_, i_List, ps_List] :> {rule, Replace[ps, "file"[_, name_, ___] :> name, {1}], i},
+        "introduced"[type_, i_List, ___] :> {First[Select[i, StringQ], type], {}, i},
+        "introduced"[type_] :> {type, {}, {}},
+        "file"[_, name_, ___] :> {"file", {name}, {}},
+        "file"[_] :> {"file", {}, {}},
+        other_ :> {Missing["Unknown", other], {}, {}}}];
+    <|"Name" -> atpTptpUnquote[First[f]],
+      "Role" -> f[[2]],
+      "Formula" -> If[ f[[2]] === "type", f[[3]], atpTstpRead[f[[3]]]],
+      "Inference" -> inf,
+      "Parents" -> parents,
+      "Bindings" -> Association[Cases[info, "bind"[x_String, t_] :> x -> t]],
+      "Certificate" -> FirstCase[info, "certificate"[steps_List] :> atpTstpCertStep /@ steps, None]|>
+]
+
+atpProofSteps[proof_String] := atpTstpStep /@ atpTstpRecords[proof]
+
 (* One FindProof run on the problem: <|"SZS", "Proof", "Cited"|>, Cited being the axiom numbers the
    proof's leaves cite. *)
 atpClausalRun[conjecture_, axioms_List, tc_] := With[{r = atpClausalRunText[atpClausalProblem[conjecture, axioms], tc]},
@@ -138,6 +323,8 @@ atpClausalValue[r_, axioms_List, "UsedAxioms"] := If[ atpClausalStatus[r["SZS"]]
     atpOutcome[TFindProof::noproof, atpClausalReason[r["SZS"]]]];
 atpClausalValue[r_, axioms_List, "TPTP"] := If[ r["Proof"] =!= "", r["Proof"],
     atpOutcome[TFindProof::noproof, atpClausalReason[r["SZS"]]]];
+atpClausalValue[r_, axioms_List, "ProofSteps"] := If[ r["Proof"] =!= "", atpProofSteps[r["Proof"]],
+    atpOutcome[TFindProof::noproof, atpClausalReason[r["SZS"]]]];
 
 (* TPTP input answers in TPTP's terms: "Status" is the SZS word (Error when FindProof gave none),
    "UsedAxioms" the cited formulas' names. *)
@@ -146,6 +333,7 @@ atpClausalTextValue[r_, text_, "UsedAxioms"] := If[ atpClausalStatus[r["SZS"]] =
     atpClausalUsedNames[text, r["Proof"]],
     atpOutcome[TFindProof::noproof, atpClausalReason[r["SZS"]]]];
 atpClausalTextValue[r_, text_, "TPTP"] := atpClausalValue[r, {}, "TPTP"];
+atpClausalTextValue[r_, text_, "ProofSteps"] := atpClausalValue[r, {}, "ProofSteps"];
 
 (* run[tc] is the FindProof run, value[r, spec] one spec's value from it. *)
 atpClausalAnswer[run_, value_, spec_, opts___] := Catch[

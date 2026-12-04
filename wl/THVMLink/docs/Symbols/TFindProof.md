@@ -59,6 +59,7 @@ RelatedTutorials: ["[Theorem Proving with THVMLink](ATP)", "[Methods and Presets
 | `"UsedAxioms"` | the axioms as given that the proof cites, in their given order |
 | `"PreprocessedAxioms"` | the axioms as given to the prover |
 | `"TPTP"` | the proof as TPTP text in the SZS (Sutcliffe-Zimmer-Schulz) refutation format |
+| `"ProofSteps"` | that proof as a list of steps, one Association for each TPTP record, its formula read into an expression |
 | `"RawTrace"` | the inference trace of the prover |
 
 - A list of specs gives an Association with one entry for each spec, and [All]() gives every spec.
@@ -84,8 +85,8 @@ RelatedTutorials: ["[Theorem Proving with THVMLink](ATP)", "[Methods and Presets
 - With four or more processors, the prover normalizes critical pairs on as many of them as it may run on, at most 8. The proof does not depend on the number of processors.
 - A completion without a goal keeps its [TimeConstraint]() for every *spec*. When the derivations of the rules it found do not fit in the time left, its [ProofObject]() lists the axioms only, and the message `TFindProof::cplpo` is issued.
 - With a process method, the options of the matching builder, such as `"LiftToProofObject"`, `"ParseFormulas"` and `"Binary"` of [TVampireProofObject](), are passed on to it. With the default `"LiftToProofObject" -> Automatic`, `"WaldmeisterProcess"` gives a [ProofObject](), and `"VampireProcess"`, `"TweeProcess"` and `"EproverProcess"` give the Association of the proof as the prover writes it; `"LiftToProofObject" -> True` gives a [ProofObject]() for Vampire and E.
-- `Method -> "Clausal"` writes the problem as TPTP first-order formulas and runs FindProof, thvm's clausal prover, as a separate program, found through the environment variable `THVM_FINDPROOF`, beside the paclet's library (the paclet ships it for Linux and macOS), or on the PATH; `$AtpClausalProver` gives its path, or [None]() when there is none. It reasons by resolution and superposition, so it handles case splits and quantifier structure that the equational methods cannot; it gives the *spec* values `"Status"`, `"UsedAxioms"` and `"TPTP"`, not a [ProofObject]().
-- <code>[TFindProof]()["TPTP" -> *text*, *spec*]</code> hands FindProof the TPTP problem *text* as it stands: typed `tff` formulas, with arithmetic over `$int`, `$rat` and `$real`, or `thf`, `fof` or `cnf` formulas. Its `"Status"` is the SZS status word, such as `"Theorem"`, `"CounterSatisfiable"`, `"GaveUp"` or `"Timeout"`; its `"UsedAxioms"` are the names of the formulas the proof cites, in the order the problem writes them; and its `"TPTP"` is the proof in TSTP form.
+- `Method -> "Clausal"` writes the problem as TPTP first-order formulas and runs FindProof, thvm's clausal prover, as a separate program, found through the environment variable `THVM_FINDPROOF`, beside the paclet's library (the paclet ships it for Linux and macOS), or on the PATH; `$AtpClausalProver` gives its path, or [None]() when there is none. It reasons by resolution and superposition, so it handles case splits and quantifier structure that the equational methods cannot; it gives the *spec* values `"Status"`, `"UsedAxioms"`, `"TPTP"` and `"ProofSteps"`, not a [ProofObject]().
+- <code>[TFindProof]()["TPTP" -> *text*, *spec*]</code> hands FindProof the TPTP problem *text* as it stands: typed `tff` formulas, with arithmetic over `$int`, `$rat` and `$real`, or `thf`, `fof` or `cnf` formulas. Its `"Status"` is the SZS status word, such as `"Theorem"`, `"CounterSatisfiable"`, `"GaveUp"` or `"Timeout"`; its `"UsedAxioms"` are the names of the formulas the proof cites, in the order the problem writes them; its `"TPTP"` is the proof in TSTP form; and its `"ProofSteps"` is that proof as a list of steps `<|"Name", "Role", "Formula", "Inference", "Parents", "Bindings", "Certificate"|>`, one per record. A step's formula, and the terms of its bindings and certificate, are read into the expressions ``Wolfram`Parser`TPTPImport`` gives a problem, but with every name as written and the outer quantifier kept: a String head for each symbol (`"f"[x]`, a constant `"c"[]`, a number `"1"[]`), variables as patterns (`X_`), [And](), [Or](), [Not](), [Implies](), [Equivalent](), [Xor](), [Equal]() and [Unequal]() for the connectives, and [ForAll]() and [Exists]() for the quantifiers, without the sorts of their variables; a type declaration stays TPTP text; `"Inference"` is the rule of the step, `"file"` for one taken from the problem (its `"Parents"` the problem's formula name), or the kind of an introduced step, such as `"arithmetic_lemma"` or `"trichotomy"`; `"Bindings"` gives the term each variable of an instance stands for; and `"Certificate"` gives the steps of an arithmetic lemma's certificate (cuts, products, squares, roundings and the final sum), or [None]().
 - The following options can be given:
 
 | | | |
@@ -339,7 +340,7 @@ The `"TPTP"` spec writes the proof as a TPTP refutation:
 TFindProof[f[f[f[a]]] == f[a], {ForAll[x, f[f[x]] == x]}, "TPTP"]
 ```
 
-<!-- => "% SZS status Unsatisfiable for problem\n% SZS output start CNFRefutation for problem\ncnf(ax1, axiom, f(f(Pattern(x,_))) = Pattern(x,_)).\n...\n% SZS output end CNFRefutation for problem" -->
+<!-- => "% SZS status Unsatisfiable for problem\n% SZS output start CNFRefutation for problem\ncnf(ax1, axiom, f(f(X)) = X).\ncnf(negated_conjecture, negated_conjecture, f(f(f(a))) != f(a)).\n...\n% SZS output end CNFRefutation for problem" -->
 
 ---
 

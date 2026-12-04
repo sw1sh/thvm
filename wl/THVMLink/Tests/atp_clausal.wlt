@@ -126,3 +126,110 @@ VerificationTest[
     {TFindProof::noclausal},
     TestID -> "ATP/clausal/tptp-text-no-binary"
 ]
+
+(* "ProofSteps": the proof as steps.  A formula reads into String heads, names as written; text
+   that is no fof, tff or cnf formula stays text. *)
+VerificationTest[
+    Quiet[WolframInstitute`THVMLink`ATP`Private`atpTstpRead /@ {
+        "! [X: $int, Y: t] : (p(X) => ~ q(Y, 'a b'))",
+        "(a = b | f(X) != \"c\" | $less($sum(X, -1), 3/2))",
+        "? [Z] : ((p <=> q) & (r <~> s) & (p ~| q))",
+        "$ite(p & q, a, b) = c",
+        "p @ q"}],
+    Quiet[{
+        ForAll[{Global`X_, Global`Y_}, Implies["p"[Global`X_], ! "q"[Global`Y_, "a b"[]]]],
+        Or[Equal["a"[], "b"[]], Unequal["f"[Global`X_], "\"c\""[]], "$less"["$sum"[Global`X_, "-1"[]], "3/2"[]]],
+        Exists[{Global`Z_}, And[Equivalent["p"[], "q"[]], Xor["r"[], "s"[]], ! Or["p"[], "q"[]]]],
+        Equal["$ite"[And["p"[], "q"[]], "a"[], "b"[]], "c"[]],
+        "p @ q"}],
+    TestID -> "ATP/clausal/tstp-read"
+]
+
+(* An annotation reads as a general term, the TPTP terms in it as formulas' terms. *)
+VerificationTest[
+    WolframInstitute`THVMLink`ATP`Private`atpTstpGeneral[
+        "introduced(tautology, [arithmetic_lemma, certificate([cut(c1, [h1:1], 1), product(q1, h9, $fot(sk_Y)), sum([c1:1, h2:1, q1:-1], -1)])])"],
+    "introduced"["tautology", {"arithmetic_lemma", "certificate"[{
+        "cut"["c1", {"h1" -> 1}, 1],
+        "product"["q1", "h9", "sk_Y"[]],
+        "sum"[{"c1" -> 1, "h2" -> 1, "q1" -> -1}, -1]}]}],
+    TestID -> "ATP/clausal/tstp-general-term"
+]
+
+VerificationTest[
+    WolframInstitute`THVMLink`ATP`Private`atpTstpGeneral["inference(instantiation, [status(thm), bind(X, $sum(sk_Y, -1))], [tv5])"],
+    "inference"["instantiation", {"status"["thm"], "bind"["X", "$sum"["sk_Y"[], "-1"[]]]}, {"tv5"}],
+    TestID -> "ATP/clausal/tstp-general-bind"
+]
+
+(* A decided conjecture's proof (tests/atp/data/tfa/shifted.p) read into steps. *)
+$atpClausalShiftedProof = "% SZS output start Proof for shifted.p
+tff(sk_Y_type, type, sk_Y: $int).
+tff(tv0, conjecture, ! [Y: $int] : ($less(Y, 1) | ~ ($less(g(f(Y)), 0))), file('shifted.p', g_f_nonnegative)).
+tff(tv1, negated_conjecture, ~ (! [Y: $int] : ($less(Y, 1) | ~ ($less(g(f(Y)), 0)))), inference(negated_conjecture, [status(cth)], [tv0])).
+tff(tv2, plain, (~ $less(sk_Y, 1) & $less(g(f(sk_Y)), 0)), inference(skolemize, [status(esa), new_symbols(skolem, [sk_Y]), bind(Y, sk_Y)], [tv1])).
+tff(tv3, plain, (~ $less(g(f(sk_Y)), 0) | $less(sk_Y, 1) | $sum(g(f(sk_Y)), 1) != sk_Y), introduced(tautology, [arithmetic_lemma, certificate([cut(c1, [h1:1], 1), sum([c1:1, h2:1, h3:1], -1)])])).
+tff(tv4, axiom, ! [X: $int] : ($less(X, 0) | g(f($sum(X, 1))) = X), file('shifted.p', g_f_shift)).
+tff(tv5, plain, ! [X: $int] : ($less(X, 0) | g(f($sum(X, 1))) = X), inference(clausify, [status(thm)], [tv4])).
+tff(tv6, plain, ($less($sum(sk_Y, -1), 0) | g(f($sum($sum(sk_Y, -1), 1))) = $sum(sk_Y, -1)), inference(instantiation, [status(thm), bind(X, $sum(sk_Y, -1))], [tv5])).
+tff(tv7, plain, ($less(sk_Y, 1) | $sum(g(f(sk_Y)), 1) = sk_Y), inference(theory_normalization, [status(thm)], [tv6])).
+tff(tv8, plain, $false, inference(resolution, [status(thm)], [tv2, tv3, tv7])).
+% SZS output end Proof for shifted.p
+";
+
+VerificationTest[
+    With[{steps = WolframInstitute`THVMLink`ATP`Private`atpProofSteps[$atpClausalShiftedProof]},
+        {Length[steps],
+         Union[Keys /@ steps],
+         Lookup[steps, "Inference"],
+         steps[[1]]["Formula"],
+         steps[[2]]["Parents"],
+         steps[[5]]["Certificate"],
+         MatchQ[steps[[5]]["Formula"], _Or],
+         MatchQ[steps[[8]]["Bindings"], <|"X" -> Except[_String, _String[___]]|>],
+         MatchQ[steps[[4]]["Bindings"], <|"Y" -> Except[_String, _String[___]]|>],
+         steps[[-1]]["Formula"]}],
+    {10,
+     {{"Name", "Role", "Formula", "Inference", "Parents", "Bindings", "Certificate"}},
+     {None, "file", "negated_conjecture", "skolemize", "arithmetic_lemma", "file", "clausify", "instantiation",
+      "theory_normalization", "resolution"},
+     "sk_Y: $int",
+     {"g_f_nonnegative"},
+     {<|"Step" -> "cut", "Name" -> "c1", "Combination" -> <|"h1" -> 1|>, "Denominator" -> 1|>,
+      <|"Step" -> "sum", "Combination" -> <|"c1" -> 1, "h2" -> 1, "h3" -> 1|>, "Constant" -> -1|>},
+     True, True, True, False},
+    TestID -> "ATP/clausal/proof-steps-read"
+]
+
+(* The completion route's proof as TPTP: its variables upper-case, a name that is no TPTP lower
+   word quoted, and the goal's variables Skolem constants in its negation. *)
+VerificationTest[
+    {StringContainsQ[TFindProof[f[f[f[a]]] == f[a], {ForAll[x, f[f[x]] == x]}, "TPTP"], "cnf(ax1, axiom, f(f(X)) = X)."],
+     StringContainsQ[TFindProof["InverseOfInverse", "AbelianGroupAxioms", "TPTP"],
+        "cnf(negated_conjecture, negated_conjecture, 'OverBar'('OverBar'(sk_X1)) != sk_X1)."]},
+    {True, True},
+    TestID -> "ATP/clausal/completion-tptp"
+]
+
+(* The completion route's proof ("TPTP", a cnf refutation) read the same way. *)
+VerificationTest[
+    With[{steps = TFindProof[f[f[f[a]]] == f[a], {ForAll[x, f[f[x]] == x]}, "ProofSteps"]},
+        {ListQ[steps] && AllTrue[steps, AssociationQ],
+         MemberQ[steps, KeyValuePattern[{"Role" -> "axiom", "Inference" -> None}]],
+         Lookup[Last[steps], {"Name", "Inference", "Formula"}]}],
+    {True, True, {"contradiction", "rw", False}},
+    TestID -> "ATP/clausal/proof-steps-completion"
+]
+
+(* End to end: n > 0 gives n + n > 1 over the integers, decided with a certified lemma. *)
+VerificationTest[
+    With[{steps = TFindProof["TPTP" -> "tff(n_type, type, n: $int).\ntff(pos, axiom, $less(0, n)).\ntff(goal, conjecture, $less(1, $sum(n, n))).",
+            "ProofSteps", TimeConstraint -> 20]},
+        {ListQ[steps] && AllTrue[steps, AssociationQ],
+         MemberQ[steps, KeyValuePattern[{"Inference" -> "file", "Parents" -> {"pos"}}]],
+         MemberQ[steps, KeyValuePattern[{"Role" -> "conjecture", "Parents" -> {"goal"}}]],
+         MemberQ[steps, KeyValuePattern[{"Inference" -> "arithmetic_lemma", "Certificate" -> {___, KeyValuePattern["Step" -> "sum"]}}]],
+         steps[[-1]]["Formula"]}],
+    {True, True, True, True, False},
+    TestID -> "ATP/clausal/tptp-text-proof-steps"
+]

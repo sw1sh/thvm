@@ -62,9 +62,9 @@ SetUsage[TFindProof, "TFindProof[conjecture$, axioms$] runs thvm's C equational-
 TFindProof[\"Theorem\", \"Theory\"] resolves names through AxiomaticTheory; a multi-equation theorem (an n$-element list) is proved as one conjunction off a single saturation, returning ONE ProofObject with a {\"Hypothesis\", g$} / {\"Conclusion\", g$} row pair per conjunct (FindEquationalProof parity).
 TFindProof[conjecture$, \"Theory\"] proves the conjecture (an equation, a list of equations, or an Association whose Values are taken) against the named theory's axioms.
 TFindProof[axioms$] and TFindProof[\"Theory\"] saturate with no goal, returning a ProofObject whose Theorems is None; bound these with TimeConstraint since a non-terminating axiom set never saturates.
-TFindProof[\"TPTP\" -> text$, spec$] runs FindProof, thvm's clausal prover, on a TPTP problem given as text (typed tff with arithmetic, thf, fof or cnf): \"Status\" gives the SZS status word, \"UsedAxioms\" the names of the formulas the proof cites, in the order the problem writes them, and \"TPTP\" the TSTP proof.
+TFindProof[\"TPTP\" -> text$, spec$] runs FindProof, thvm's clausal prover, on a TPTP problem given as text (typed tff with arithmetic, thf, fof or cnf): \"Status\" gives the SZS status word, \"UsedAxioms\" the names of the formulas the proof cites, in the order the problem writes them, \"TPTP\" the TSTP proof, and \"ProofSteps\" that proof as a list of steps <|\"Name\", \"Role\", \"Formula\", \"Inference\", \"Parents\", \"Bindings\", \"Certificate\"|>.
 Argument order is conjecture-first (matching FindEquationalProof); TATP is the axioms-first surface. Equations may be written lhs$ == rhs$, a pre-oriented rewrite rule, or a two-way rule (plus their Inactive forms). A List conjecture is a multi-goal conjunction proved off ONE saturation: the result is one ProofObject whose Proof dataset carries one Hypothesis/Conclusion row pair per conjunct, a Failure unless every conjunct is proved; \"Status\" returns a single tag for the whole conjunction.
-An optional last argument picks the return type from \"ProofObject\", \"Lemmas\", \"PreprocessedAxioms\", \"RelevantAxioms\", \"UsedAxioms\", \"RawTrace\", \"Statistics\", \"Status\", \"Path\", \"Counterexample\", \"TPTP\" (or a list of these, or All); default \"ProofObject\". A single string returns that value bare, a list an Association keyed by the requested names. Returns a Failure that says why when not proved. \"TPTP\" renders the proof as an SZS-wrapped TPTP CNFRefutation string -- the CASC output format -- for File / TPTP-string input.
+An optional last argument picks the return type from \"ProofObject\", \"Lemmas\", \"PreprocessedAxioms\", \"RelevantAxioms\", \"UsedAxioms\", \"RawTrace\", \"Statistics\", \"Status\", \"Path\", \"Counterexample\", \"TPTP\", \"ProofSteps\" (or a list of these, or All); default \"ProofObject\". A single string returns that value bare, a list an Association keyed by the requested names. Returns a Failure that says why when not proved. \"TPTP\" renders the proof as an SZS-wrapped TPTP CNFRefutation string, the CASC output format, for File / TPTP-string input.
 \"UsedAxioms\" returns the axioms as given that the proof cites, in their given order.
 \"Path\" returns the witnessing rewrite path of a proved goal: the list of terms from the conjecture's lhs to its rhs (the lhs-side goal chain forward, then the rhs-side chain reversed through the shared normal form; one path per conjunct for a multi-goal conjunction), or a Failure when no goal chain was recorded. TFindEquationalPath is the dedicated surface for this spec.
 \"Counterexample\" returns a CounterexampleObject disproving the goal (a finite model in FindFiniteModels structure for a ground problem, the convergent rules plus separating normal forms otherwise), or a Failure when no countermodel is extractable. Method \"SMT\" decides a ground entailment by congruence closure and accepts a TPTP File or cnf/fof string.
@@ -3643,7 +3643,7 @@ atpScheduleFor[m_] := {m};
    bare ProofObject, so existing call shapes are unchanged. *)
 $AtpReturnSpecs = {"ProofObject", "Lemmas", "PreprocessedAxioms",
     "RelevantAxioms", "UsedAxioms", "RawTrace", "Statistics", "Status", "Path",
-    "AppliedMethod", "WallTime", "PortfolioTrace", "Counterexample", "TPTP"};
+    "AppliedMethod", "WallTime", "PortfolioTrace", "Counterexample", "TPTP", "ProofSteps"};
 
 atpReturnSpecQ[All] := True;
 atpReturnSpecQ[x_String] := MemberQ[$AtpReturnSpecs, x];
@@ -4012,17 +4012,25 @@ $atpProblemName = "problem";
    lemma as a `plain` step whose inference() cites its parents, closing with
    $false.  Every derived step is a genuine status(thm) consequence of its
    cited parents (the ProofObject's own ProofFunction verifies the proof), so
-   the derivation is GDV-checkable.  The parsed symbols carry their plain TPTP
-   names in Global` (functors / constants lowercase, TPTP variables uppercase),
-   so SymbolName -- which drops the context -- is the TPTP token directly. *)
-atpProofObjectToTPTP[po_ProofObject, problem_String] := Module[
-    {tp, ds, axName, pname, lines},
+   the derivation is GDV-checkable.  The ProofObject's variables (and any
+   pattern x_) are TPTP variables (atpTptpVarNames); every other symbol is a
+   functor or constant under its own name, single-quoted when that is no TPTP
+   lower word (atpTptpWord), as is a String head TPTPImport gave. *)
+atpProofObjectToTPTP[po : ProofObject[_, _, _, data_Association], problem_String] := Module[
+    {tp, ds, axName, pname, lines, vname},
+    ds = Normal[po["ProofDataset"]];
+    vname = atpTptpVarNames[DeleteDuplicates @ Join[
+        Cases[Lookup[data, "Variables", {}], _Symbol],
+        Cases[ds, Verbatim[Pattern][s_Symbol, _] :> s, {0, Infinity}, Heads -> True]]];
     tp[HoldForm[e_]] := tp[e];
     tp[Equal[l_, r_]] := tp[l] <> " = " <> tp[r];
-    tp[f_Symbol[a__]] := SymbolName[f] <> "(" <> StringRiffle[tp /@ {a}, ","] <> ")";
-    tp[s_Symbol] := SymbolName[s];
-    tp[e_] := ToString[e];
-    ds = Normal[po["ProofDataset"]];
+    tp[Verbatim[Pattern][s_Symbol, _]] := tp[s];
+    tp[s_Symbol] := Lookup[vname, s, atpTptpWord[SymbolName[s]]];
+    tp[n_Integer | n_Rational] := ToString[n, InputForm];
+    tp[h_String[]] := atpTptpWord[h];
+    tp[h_[a__]] := Replace[h, {f_Symbol :> atpTptpWord[SymbolName[f]], f_String :> atpTptpWord[f], f_ :> atpTptpWord[ToString[f, InputForm]]}] <>
+        "(" <> StringRiffle[tp /@ {a}, ","] <> ")";
+    tp[e_] := atpTptpWord[ToString[e, InputForm]];
     axName = Association @ Cases[Normal[Keys[ds]], k : {"Axiom", n_} :> (k -> "ax" <> ToString[n])];
     pname[k : {"Axiom", _}] := axName[k];
     pname[{"CriticalPairLemma", n_}] := "cpl" <> ToString[n];
@@ -4034,9 +4042,11 @@ atpProofObjectToTPTP[po_ProofObject, problem_String] := Module[
                 Switch[tag,
                     "Axiom",
                         Sow["cnf(" <> pname[key] <> ", axiom, " <> tp[st] <> ")."],
+                    (* the goal's variables are Skolem constants in its negation *)
                     "Hypothesis",
-                        With[{s = st /. HoldForm[Equal[l_, r_]] :> {tp[l], tp[r]}},
-                            Sow["cnf(negated_conjecture, negated_conjecture, " <> s[[1]] <> " != " <> s[[2]] <> ")."]],
+                        Block[{vname = ("sk_" <> #) & /@ vname},
+                            With[{s = st /. HoldForm[Equal[l_, r_]] :> {tp[l], tp[r]}},
+                                Sow["cnf(negated_conjecture, negated_conjecture, " <> s[[1]] <> " != " <> s[[2]] <> ")."]]],
                     "CriticalPairLemma",
                         Sow["cnf(cpl" <> ToString[key[[2]]] <> ", plain, " <> tp[st] <> ", inference(sup, [status(thm)], [" <> pname[pf["Construct"]] <> ", " <> pname[pf["MatchingConstruct"]] <> "]))."],
                     "SubstitutionLemma",
@@ -4054,8 +4064,31 @@ atpProofObjectToTPTP[po_ProofObject, problem_String] := Module[
 ]
 atpProofObjectToTPTP[_, problem_String] := $Failed;
 
+(* A Wolfram name as a TPTP word: itself when it is one (a lower-case letter, then letters, digits
+   and underscores), else single-quoted, a character outside printable ASCII written as its \[Name]
+   or \:xxxx form. *)
+atpTptpWord[w_String] := If[ StringMatchQ[w, RegularExpression["[a-z][A-Za-z0-9_]*"]], w,
+    "'" <> StringReplace[atpTptpAscii[w], {"\\" -> "\\\\", "'" -> "\\'"}] <> "'"]
+atpTptpAscii[w_String] := StringJoin[
+    If[ 32 <= # <= 126, FromCharacterCode[#],
+        StringTake[ToString[FromCharacterCode[#], InputForm, CharacterEncoding -> "PrintableASCII"], {2, -2}]] & /@
+    ToCharacterCode[w]]
+
+(* Variables as TPTP variables: the Wolfram name with an upper-case first letter when it is a word,
+   else X1, X2, ... by position; a name taken already gets _ and the position. *)
+atpTptpVarNames[vars_List] := Module[{seen = <||>},
+    Association @ MapIndexed[
+        Function[{v, i}, Module[{c = SymbolName[v]},
+            c = If[ StringMatchQ[c, RegularExpression["[A-Za-z][A-Za-z0-9_]*"]], Capitalize[c], "X" <> ToString[First[i]]];
+            If[ KeyExistsQ[seen, c], c = c <> "_" <> ToString[First[i]]];
+            seen[c] = True;
+            v -> c]],
+        vars]]
+
 atpReturnValue[bundle_, "ProofObject"] := atpEmitProof[bundle["ProofObject"], $atpEmitForm];
 atpReturnValue[bundle_, "TPTP"] := atpProofObjectToTPTP[bundle["ProofObject"], $atpProblemName];
+(* "ProofSteps": the "TPTP" derivation read into steps (Clausal.wl), as on the clausal route. *)
+atpReturnValue[bundle_, "ProofSteps"] := Replace[atpReturnValue[bundle, "TPTP"], s_String :> atpProofSteps[s]];
 atpReturnValue[bundle_, "Lemmas"] := atpMainRulesLemmas[bundle["cRes"]];
 atpReturnValue[bundle_, "PreprocessedAxioms"] :=
     holdToInactive /@ bundle["enc"]["AxHCsRaw"];
