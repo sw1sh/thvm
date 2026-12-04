@@ -177,11 +177,44 @@ static void test_encode(void) {
   }
 }
 
+// The comprehension constants, with THVM_ATP_THF_COMPREHENSION set.
+static void test_comprehension(void) {
+  static const char *const k_has[] = {
+    "tff(k_i_o_def, axiom, (! [Y: $o] : (! [X: $i] : (app_i_o(k_i_o(Y), X) <=> Y)))).\n",
+    "tff(not_i_o_def, axiom, (! [P1: fn_i_o] : (! [X: $i] : (app_i_o(not_i_o(P1), X) <=> "
+    "(~ app_i_o(P1, X)))))).\n",
+    "and_i_o: (fn_i_o * fn_i_o) > fn_i_o).\n",
+    "tff(eq_i_o_def, axiom, (! [Y1: $i] : (! [X: $i] : (app_i_o(eq_i_o(Y1), X) <=> (X = Y1))))).\n",
+  };
+  setenv("THVM_ATP_THF_COMPREHENSION", "1", 1);
+  char why[512];
+  char *out = encode("thf(p_type, type, p: $i > $o). thf(g, conjecture, ? [P: $i > $o] : (P = p)).",
+                     why, sizeof why);
+  unsetenv("THVM_ATP_THF_COMPREHENSION");
+  if (out == NULL) {
+    check(0, "comprehension", why);
+    return;
+  }
+  for (size_t i = 0; i < sizeof k_has / sizeof k_has[0]; i++) {
+    char what[8192];
+    snprintf(what, sizeof what, "missing \"%s\" in:\n%s", k_has[i], out);
+    check(strstr(out, k_has[i]) != NULL, "comprehension", what);
+  }
+  int noted = 0;
+  for (int j = 0; j < g_th_nnote; j++) {
+    noted |= strcmp(g_th_note_rec[j], "k_i_o_def") == 0 &&
+             strcmp(g_th_note_src[j], "introduced(definition, [new_symbols(definition, [k_i_o])])") == 0;
+  }
+  check(noted, "comprehension", "k_i_o_def is not cited as introduced(definition, ...)");
+  free(out);
+}
+
 static char g_run_out[32768];
 
 // FindProof's SZS status for path (a direct run in a forked child, its
 // standard output in g_run_out), or "" when it prints none.
-static void run_status(const char *path, int wall, int proof, char *status, size_t cap) {
+static void run_status(const char *path, int wall, int proof, const char *comp, char *status,
+                       size_t cap) {
   status[0] = '\0';
   g_run_out[0] = '\0';
   int fd[2];
@@ -199,6 +232,11 @@ static void run_status(const char *path, int wall, int proof, char *status, size
       dup2(dn, 2);
     }
     unsetenv("FINDPROOF_SLICE");
+    if (comp != NULL) {
+      setenv("THVM_ATP_THF_COMPREHENSION", comp, 1);
+    } else {
+      unsetenv("THVM_ATP_THF_COMPREHENSION");
+    }
     char wallarg[32];
     snprintf(wallarg, sizeof wallarg, "--wall=%d", wall);
     char *argv[6] = {(char *)"FindProof", (char *)"--szs", wallarg};
@@ -242,19 +280,25 @@ static void run_status(const char *path, int wall, int proof, char *status, size
 typedef struct {
   const char *file;   // under tests/atp/data/thf/
   const char *want;   // NULL: neither Theorem nor a model claim
+  const char *comp;   // THVM_ATP_THF_COMPREHENSION, or NULL for unset
 } RunCase;
 
 static const RunCase k_runs[] = {
-  {"apply_var.p", "Theorem"},
-  {"lambda_lift.p", "Theorem"},
-  {"funext.p", "Theorem"},
-  {"definition.p", "Theorem"},
-  {"bool_term.p", "Theorem"},
-  {"conn_term.p", "Theorem"},
-  {"bools_differ.p", NULL},
-  {"lift_free_var.p", NULL},
-  {"choice.p", "GaveUp"},
-  {"poly_th1.p", "GaveUp"},
+  {"apply_var.p", "Theorem", NULL},
+  {"lambda_lift.p", "Theorem", NULL},
+  {"funext.p", "Theorem", NULL},
+  {"definition.p", "Theorem", NULL},
+  {"bool_term.p", "Theorem", NULL},
+  {"conn_term.p", "Theorem", NULL},
+  {"bools_differ.p", NULL, NULL},
+  {"lift_free_var.p", NULL, NULL},
+  {"choice.p", "GaveUp", NULL},
+  {"poly_th1.p", "GaveUp", NULL},
+  {"comp_k.p", "GaveUp", "0"},
+  {"comp_k.p", "Theorem", "1"},
+  {"comp_leibniz.p", "Theorem", "1"},
+  {"bools_differ.p", NULL, "1"},
+  {"lift_free_var.p", NULL, "1"},
 };
 
 static void data_path(const char *file, char *path, size_t cap) {
@@ -270,8 +314,9 @@ static void test_runs(void) {
     char path[1024];
     data_path(c->file, path, sizeof path);
     char status[64];
-    run_status(path, 20, 0, status, sizeof status);
-    printf("  %-20s %s\n", c->file, status[0] != '\0' ? status : "(no status)");
+    run_status(path, 20, 0, c->comp, status, sizeof status);
+    printf("  %-20s %-4s %s\n", c->file, c->comp != NULL ? c->comp : "-",
+           status[0] != '\0' ? status : "(no status)");
     char what[200];
     if (c->want != NULL) {
       snprintf(what, sizeof what, "status %s, want %s", status, c->want);
@@ -300,7 +345,7 @@ static void test_proof_leaves(void) {
     char path[1024];
     data_path(k_leaves[i].file, path, sizeof path);
     char status[64];
-    run_status(path, 20, 1, status, sizeof status);
+    run_status(path, 20, 1, NULL, status, sizeof status);
     for (int j = 0; j < 2; j++) {
       char what[33000];
       snprintf(what, sizeof what, "no leaf ending \"%s\" (status %s):\n%s", k_leaves[i].want[j],
@@ -337,6 +382,7 @@ int main(int argc, char **argv) {
     return print_encoded(argv[2]);
   }
   test_encode();
+  test_comprehension();
   test_runs();
   test_proof_leaves();
   printf("test_atp_thf: %d checks, %d failed\n", g_checks, g_fails);
