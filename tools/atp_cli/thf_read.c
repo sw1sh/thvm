@@ -59,6 +59,10 @@ typedef struct ThConst {
   ThTy *ty;
   int minar;          // fewest arguments it is applied to; -1 when unused
   int lam;            // a lifted lambda (thf_encode.c)
+  struct ThTm *def;   // its definition, when unfolded (thf_encode.c)
+  const char *deftag; // the definition's record
+  int busy;
+  int seen;           // unfolded into the record at hand
 } ThConst;
 
 typedef struct ThTm ThTm;
@@ -76,6 +80,7 @@ typedef struct ThRec {
   const char *tag;
   const char *role;
   int conj;
+  int drop;           // a definition unfolded everywhere (thf_encode.c)
   ThTm *f;
 } ThRec;
 

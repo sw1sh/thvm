@@ -49,6 +49,9 @@ typedef struct ThDef {
 } ThDef;
 
 static long      g_th_nodes;
+static int       g_th_too_large; // the node cap was hit
+static int       g_th_unfold_on; // unfold definitions (off for the retry)
+static int       g_th_nunfold;   // definitions unfolded
 static I10Vec    g_th_defs;      // ThDef *, the lifted lambda terms' definitions
 static I10StrMap g_th_lamkey;    // a lambda term's shape -> 1 + index into g_th_lams
 static I10Vec    g_th_lams;      // ThConst *
@@ -64,6 +67,7 @@ static int       g_th_nnote;
 
 static void th_count(void) {
   if (++g_th_nodes > TH_NODE_MAX) {
+    g_th_too_large = 1;
     i10_fail(I10_RC_INPUT, "the beta normal form is too large");
   }
 }
@@ -755,24 +759,137 @@ static void th_mark_sigs(void) {
   }
 }
 
+static int th_mentions(const ThTm *t, const ThConst *c) {
+  switch (t->k) {
+    case THK_CONST:
+      return t->c == c;
+    case THK_APP:
+    case THK_BIN:
+    case THK_EQ:
+      return th_mentions(t->a, c) || th_mentions(t->b, c);
+    case THK_NOT:
+    case THK_LAM:
+    case THK_ALL:
+    case THK_EX:
+      return th_mentions(t->a, c);
+    default:
+      return 0;
+  }
+}
+
+static I10Vec g_th_unfolded;    // ThConst *, unfolded into the record at hand
+
+static ThTm *th_unfold_tm(ThTm *t) {
+  switch (t->k) {
+    case THK_CONST:
+      if (t->c->def != NULL && !t->c->busy) {
+        if (!t->c->seen) {
+          t->c->seen = 1;
+          i10_push(&g_th_unfolded, t->c);
+        }
+        t->c->busy = 1;
+        ThTm *r = th_unfold_tm(t->c->def);
+        t->c->busy = 0;
+        return r;
+      }
+      return t;
+    case THK_APP:
+    case THK_BIN:
+    case THK_EQ:
+      return th_copy(t, th_unfold_tm(t->a), th_unfold_tm(t->b));
+    case THK_NOT:
+    case THK_LAM:
+    case THK_ALL:
+    case THK_EX:
+      return th_copy(t, th_unfold_tm(t->a), NULL);
+    default:
+      return t;
+  }
+}
+
+static const char *th_name_str(const char *s, int record) {
+  TpBuf b;
+  memset(&b, 0, sizeof b);
+  th_put_name(&b, s, record);
+  const char *r = i10_strn(b.s, b.n);
+  free(b.s);
+  return r;
+}
+
+// Definitions c = t (role definition, c a constant not in t, defined once)
+// unfolded into every other record and dropped; a record that changed cites
+// the definitions it took in its leaf's useful information.
+static void th_unfold(void) {
+  if (!g_th_unfold_on) {
+    return;
+  }
+  for (int i = 0; i < g_th_recs.n; i++) {
+    ThRec *r = (ThRec *)g_th_recs.v[i];
+    ThTm *f = r->f;
+    if (strcmp(r->role, "definition") != 0 ||
+        !(f->k == THK_EQ || (f->k == THK_BIN && f->op == THC_IFF))) {
+      continue;
+    }
+    ThTm *lhs = f->a;
+    ThTm *rhs = f->b;
+    if (lhs->k != THK_CONST && rhs->k == THK_CONST) {
+      lhs = f->b;
+      rhs = f->a;
+    }
+    if (lhs->k != THK_CONST || lhs->c->def != NULL || th_mentions(rhs, lhs->c)) {
+      continue;
+    }
+    lhs->c->def = rhs;
+    lhs->c->deftag = r->tag;
+    r->drop = 1;
+    g_th_nunfold++;
+  }
+  for (int i = 0; i < g_th_recs.n; i++) {
+    ThRec *r = (ThRec *)g_th_recs.v[i];
+    if (r->drop) {
+      continue;
+    }
+    g_th_unfolded.n = 0;
+    r->f = th_unfold_tm(r->f);
+    if (g_th_unfolded.n == 0) {
+      continue;
+    }
+    TpBuf b;
+    memset(&b, 0, sizeof b);
+    for (int j = 0; j < g_th_unfolded.n; j++) {
+      ThConst *c = (ThConst *)g_th_unfolded.v[j];
+      c->seen = 0;
+      th_put(&b, (j > 0) ? ", " : "");
+      th_put_name(&b, c->deftag, 1);
+    }
+    const char *tag = th_name_str(r->tag, 1);
+    th_note(tag, i10_fmt("file('%s', %s), [definition_unfolding([%.*s])]",
+                         g_cli_probpath, tag, (int)b.n, b.s));
+    free(b.s);
+  }
+}
+
 __attribute__((noinline)) static void th_run(const char *text) {
   thf_read(text);
   if (g_th_recs.n == 0) {
     i10_fail(I10_RC_INPUT, "no formula records");
   }
+  th_unfold();
   for (int i = 0; i < g_th_recs.n; i++) {
     ThRec *r = (ThRec *)g_th_recs.v[i];
-    r->f = th_lift(th_ext(th_norm(r->f)));
-  }
-  for (int i = 0; i < g_th_recs.n; i++) {
-    th_arity(((ThRec *)g_th_recs.v[i])->f);
+    if (!r->drop) {
+      r->f = th_lift(th_ext(th_norm(r->f)));
+      th_arity(r->f);
+    }
   }
   for (int i = 0; i < g_th_defs.n; i++) {
     th_arity(((ThDef *)g_th_defs.v[i])->f);
   }
   for (int i = 0; i < g_th_recs.n; i++) {
     const ThRec *r = (const ThRec *)g_th_recs.v[i];
-    th_put_rec(r->tag, r->role, r->f);
+    if (!r->drop) {
+      th_put_rec(r->tag, r->role, r->f);
+    }
   }
   for (int i = 0; i < g_th_defs.n; i++) {
     const ThDef *d = (const ThDef *)g_th_defs.v[i];
@@ -857,11 +974,11 @@ static int thf_has_record(const char *text) {
   return 0;
 }
 
-// The problem's tff() translation (text is freed), or a give-up naming what
-// is outside TH0.  The result is malloc'd.
-static char *thf_encode_tff(char *text) {
+static void th_reset(void) {
   i10_reset();
-  g_th_nodes = 0;
+  g_th_nodes     = 0;
+  g_th_too_large = 0;
+  g_th_nunfold   = 0;
   memset(&g_th_tys, 0, sizeof g_th_tys);
   memset(&g_th_tymap, 0, sizeof g_th_tymap);
   memset(&g_th_constmap, 0, sizeof g_th_constmap);
@@ -873,6 +990,7 @@ static char *thf_encode_tff(char *text) {
   memset(&g_th_lamkey, 0, sizeof g_th_lamkey);
   memset(&g_th_lams, 0, sizeof g_th_lams);
   memset(&g_th_vnames, 0, sizeof g_th_vnames);
+  memset(&g_th_unfolded, 0, sizeof g_th_unfolded);
   memset(&g_th_out, 0, sizeof g_th_out);
   memset(&g_th_head, 0, sizeof g_th_head);
   g_th_ndecl = 0;
@@ -881,14 +999,27 @@ static char *thf_encode_tff(char *text) {
     free(g_th_note_src[i]);
   }
   g_th_nnote = 0;
+}
+
+// The problem's tff() translation (text is freed), or a give-up naming what
+// is outside TH0.  When unfolding the definitions makes a term too large, the
+// encoding is redone with the definitions kept as axioms.  The result is
+// malloc'd.
+static char *thf_encode_tff(char *text) {
+  g_th_unfold_on = 1;
+  th_reset();
   if (setjmp(g_i10_jb) != 0) {
-    char why[sizeof g_i10_msg + 32];
-    snprintf(why, sizeof why, "higher-order input: %s", g_i10_msg);
     i10_arena_free();
     free(g_th_out.s);
     free(g_th_head.s);
-    free(text);
-    tp_giveup(why);
+    if (!(g_th_too_large && g_th_unfold_on && g_th_nunfold > 0)) {
+      char why[sizeof g_i10_msg + 32];
+      snprintf(why, sizeof why, "higher-order input: %s", g_i10_msg);
+      free(text);
+      tp_giveup(why);
+    }
+    g_th_unfold_on = 0;
+    th_reset();
   }
   th_run(text);
   i10_arena_free();
