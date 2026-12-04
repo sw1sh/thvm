@@ -1849,6 +1849,9 @@ static int fof_clausal_prepass_once(FolClause **cls, const u8 *ccnj, int ncl,
   u32 nrefut = s->n_refut;
   u32 nmodel = s->n_models;
   u32 nparked = s->n_parked;
+  u32 nsplit = s->n_split;
+  u32 ncap = s->n_cap_unsplit;
+  u32 nunk = s->n_sat_unknown;
   u32 ndropped = s->lrs_dropped;
   // Refutation under --proof: stash the full conversion-lineage +
   // resolution proof BEFORE the state (and its term-heap slice) dies.
@@ -1880,8 +1883,10 @@ static int fof_clausal_prepass_once(FolClause **cls, const u8 *ccnj, int ncl,
     fprintf(stderr, "FindProof: FOF clausal %s: refuted in %u "
             "step(s), %.1fs", cfg->name, steps, horn_now() - t0);
     if (nrefut > 0u)
-      fprintf(stderr, " (avatar: %u guard(s), %u branch refutation(s), "
-              "%u model move(s))", nguard, nrefut, nmodel);
+      fprintf(stderr, " (avatar: %u guard(s), %u split(s), %u branch "
+              "refutation(s), %u model move(s), %u unsplit at the guard "
+              "cap, %u guard solve(s) given up)", nguard, nsplit, nrefut,
+              nmodel, ncap, nunk);
     fprintf(stderr, "\n");
     return 1;
   }
@@ -1892,8 +1897,10 @@ static int fof_clausal_prepass_once(FolClause **cls, const u8 *ccnj, int ncl,
           "(%u step(s), %u clause(s), %.1fs, %s-bounded, guard %.1fs",
           cfg->name, steps, nstore, horn_now() - t0, tripped, wall_guard);
   if (nguard > 0u)
-    fprintf(stderr, "; avatar %u guard(s), %u branch refutation(s), "
-            "%u model move(s), %u parked", nguard, nrefut, nmodel, nparked);
+    fprintf(stderr, "; avatar %u guard(s), %u split(s), %u branch "
+            "refutation(s), %u model move(s), %u parked, %u unsplit at "
+            "the guard cap, %u guard solve(s) given up", nguard, nsplit,
+            nrefut, nmodel, nparked, ncap, nunk);
   if (ndropped > 0u)
     fprintf(stderr, "; lrs %u discarded", ndropped);
   fprintf(stderr, ")\n");

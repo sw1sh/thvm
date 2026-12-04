@@ -1178,6 +1178,7 @@ static u8 cnf_avatar_solve(CnfState *s) {
   cnf_gm_zero(&zero);
   u8 sat = cnf_dpll(cl, n, zero, zero, &budget, &model);
   free(cl);
+  if (budget == 0u) s->n_sat_unknown++;
   if (sat) cnf_model_set(s, &model);
   return sat;
 }
@@ -1236,6 +1237,7 @@ static i32 cnf_try_split(CnfState *s, FolClause *c, FolInference rule,
   if (s->n_guards + n_fresh > CNF_AVATAR_MAX_GUARDS) {
     // Guard supply exhausted: store the clause unsplit (sound; the
     // wide clause is simply kept in the ordinary calculus).
+    s->n_cap_unsplit++;
     for (u32 k = 0; k < m; k++) fol_clause_free(comp[k]);
     return -2;
   }

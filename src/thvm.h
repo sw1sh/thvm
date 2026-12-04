@@ -3304,6 +3304,10 @@ typedef struct {
   u32         n_parked, cap_parked;
   u8         *cstale;
   u32         n_models;      // model moves (diagnostic)
+  u32         n_cap_unsplit; // splittable clauses stored whole at the
+                             //   guard cap (diagnostic)
+  u32         n_sat_unknown; // guard-theory solves that gave up (budget
+                             //   or memory; diagnostic)
 } CnfState;
 
 fn CnfState *cnf_init        (u32 step_cap);
