@@ -1169,6 +1169,51 @@ int main(void) {
     cnf_free(s);
   }
 
+  TEST_BEGIN("fol/sat-variable-side-equation-rewrites-terms-only");
+  {
+    // X = c, S(a), ¬S(Y) v P(Y), T(b), ¬T(Y) v ¬Q(Y): satisfiable (one
+    // element c; S, P, T true, Q false).  Demodulation by X = c rewrites
+    // terms, never a whole atom: at the root it made the resolvents P(a)
+    // and ¬Q(b) the atoms c and ¬c and refuted the set.  Without an
+    // ordering (the rule demodulates left to right) and with KBO.
+    const u32 P_S = 4u;
+    const u32 P_T = 5u;
+    static const u32 W[16] = {1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1};
+    static const u32 P[32] = {
+      0,0,0,0,0,0,0,0,0,0,
+      9, 1,
+      0,0,0,
+      0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0
+    };
+    KboConfig kbo = { .weights = W, .precedence = P, .n_labels = 16, .var_weight = 1u };
+    for (u32 mode = 0; mode < 2u; mode++) {
+      CnfState *s = cnf_init(256);
+      if (mode == 1u) {
+        cnf_set_kbo(s, &kbo);
+      }
+      FolClause *c1 = fol_clause_new(1);
+      c1->lits[0] = (FolLit){ .atom = pred2(0u, v(0), k(L_c)), .sign = 0 };
+      FolClause *c2 = fol_clause_new(1);
+      c2->lits[0] = (FolLit){ .atom = pred1(P_S, k(L_a)), .sign = 0 };
+      FolClause *c3 = fol_clause_new(2);
+      c3->lits[0] = (FolLit){ .atom = pred1(P_S, v(0)), .sign = 1 };
+      c3->lits[1] = (FolLit){ .atom = pred1(P_P, v(0)), .sign = 0 };
+      FolClause *c4 = fol_clause_new(1);
+      c4->lits[0] = (FolLit){ .atom = pred1(P_T, k(L_b)), .sign = 0 };
+      FolClause *c5 = fol_clause_new(2);
+      c5->lits[0] = (FolLit){ .atom = pred1(P_T, v(0)), .sign = 1 };
+      c5->lits[1] = (FolLit){ .atom = pred1(P_Q, v(0)), .sign = 1 };
+      cnf_add_clause(s, c1);
+      cnf_add_clause(s, c2);
+      cnf_add_clause(s, c3);
+      cnf_add_clause(s, c4);
+      cnf_add_clause(s, c5);
+      AtpStatus st = cnf_run(s);
+      CHECK(st != ATP_PROVED && st != ATP_REFUTED);
+      cnf_free(s);
+    }
+  }
+
   TEST_BEGIN("fol/sat-trace-records-resolution");
   {
     // C1 = P(a), C2 = ¬P(a).  After cnf_run -> PROVED, the empty

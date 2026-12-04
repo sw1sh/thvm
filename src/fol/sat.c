@@ -1567,6 +1567,29 @@ static Term cnf_rewrite_once(const CnfState *s, Term term, Term lhs, Term rhs) {
   return r;
 }
 
+// A literal's atom is a formula, not a term: only its arguments (an
+// equation's sides) and their subterms rewrite.  At the root, a rule
+// with a variable left side (X = c) turned P(t) into the atom c.
+static Term cnf_rewrite_atom(const CnfState *s, Term atom, Term lhs, Term rhs) {
+  if (term_tag(atom) != TAG_CTR || term_ctr_n(atom) == 0u) {
+    return atom;
+  }
+  u32  n = term_ctr_n(atom);
+  Term stk[REWRITE_MAX_ARITY];
+  Term *kids = term_kids_buf(stk, n);
+  u8   changed = 0u;
+  for (u32 i = 0; i < n; i++) {
+    Term orig = term_ctr_at(atom, i);
+    kids[i] = cnf_rewrite_once(s, orig, lhs, rhs);
+    if (kids[i] != orig) {
+      changed = 1u;
+    }
+  }
+  Term r = changed ? term_new_ctr(term_ext(atom), kids, n) : atom;
+  term_kids_release(kids, stk);
+  return r;
+}
+
 // Apply an ALREADY-RENAMED lhs/rhs pair to every literal of target,
 // gated by the state's ordering when set.  Returns a fresh clause if
 // anything changed; NULL otherwise.  Caller owns the result.
@@ -1588,7 +1611,7 @@ static FolClause *cnf_demodulate_pre(const CnfState *s, Term lhs, Term rhs,
   u8 any_change = 0u;
   for (u32 i = 0; i < n; i++) {
     Term raw = target->lits[i].atom;
-    Term re  = cnf_rewrite_once(s, raw, lhs, rhs);
+    Term re  = cnf_rewrite_atom(s, raw, lhs, rhs);
     if (re != raw) any_change = 1u;
     cache[i] = re;
   }
@@ -1817,9 +1840,14 @@ static void cnf_forward_demod(CnfState *s, FolClause **pc,
     // a match found in literal 0 tightens what literal 1 onward even
     // bothers attempting.  Each literal is its own top-level position;
     // no parent needs its subtree mask, so mask_out is unused here.
+    // The positions are those cnf_rewrite_atom rewrites: below the atom.
     u32 best = ~0u;
     for (u32 li = 0; li < c->n_lits; li++) {
-      best = cnf_demod_find_at(s, c->lits[li].atom, c, asum, best, NULL);
+      Term a = c->lits[li].atom;
+      u32  na = (term_tag(a) == TAG_CTR) ? term_ctr_n(a) : 0u;
+      for (u32 k = 0; k < na; k++) {
+        best = cnf_demod_find_at(s, term_ctr_at(a, k), c, asum, best, NULL);
+      }
     }
     if (g_cnf_late) {
       cnf_reclaim(mark, gc_snap, kbo_snap);
