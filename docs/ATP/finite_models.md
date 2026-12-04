@@ -153,30 +153,26 @@ schedule's winner.
 
 ## Where it runs
 
-The builder must not take the proof search's wall, and most models it finds
-are small and quick: on a 150-problem sample of the library's Satisfiable and
-CounterSatisfiable problems, 104 of the 109 it solved took under half a
-second. So it runs in two places:
+The builder runs as the `fmb` lane (`--fmb-slice=2`): the builder alone over
+the lane's wall, on any input (unit equality included, which it clausifies
+like the rest), then a give-up. It must not take the proof search's wall, and
+most models it finds are small and quick: on a 150-problem sample of the
+library's Satisfiable and CounterSatisfiable problems, 104 of the 109 it
+solved took under half a second. So it gets a short slot of its own, early:
 
-* **A capped phase** right after the one-element gate on the clausified
-  problem (`tp_fof_load`), in a direct run and in the `wm` slice of a
-  concurrent schedule only, so a schedule runs it once. Its budget is a tenth
-  of the wall on the work clock, between 1 and 15 seconds; on a theorem it is
-  the only time the builder takes from the proof search. Unit-equality input
-  does not pass the clausal front end; the phase runs on it in a forked child
-  that clausifies the text, so the parent's state and its byte-identical
-  `tp_parse` route stay untouched, and a claim in the child is the run's
-  answer.
-* **The `fmb` lane** (`--fmb-slice=2`): the builder alone over the lane's
-  wall, on any input (unit equality included), then a give-up. In the
-  concurrent schedule it is last in `SCHEDULE[]`, so it launches only when a
-  slot frees and never takes a proof slice's turn. In the one-core sequence
-  (`THVM_ATP_SCHED_MAX_PAR=1`, [casc_strategy.md](casc_strategy.md) section
-  3.3) it runs second in both fitted lists, 6 s at a 120 s wall (2 s at
-  30 s), placed by hand; there the `wm` runs, a second or so each, skip the
-  capped phase.
+* **Many cores** (`THVM_ATP_SCHED_MAX_PAR` above 1, the default 5 and the
+  competition's core count): `run_schedule` launches it first, with a tenth
+  of the wall between 1 and 15 seconds (`fmb_slot_sec`), beside the first
+  proof lanes; when it ends, its slot goes to the next lane, so on a theorem
+  it costs one slot for at most that long and delays no lane. It runs once.
+* **One core** (`THVM_ATP_SCHED_MAX_PAR=1`, [casc_strategy.md](casc_strategy.md)
+  section 3.3): second in both fitted lists, 6 s at a 120 s wall (2 s at
+  30 s), placed by hand.
 
-`THVM_ATP_FMB=0` switches both off ([env_knobs.md](env_knobs.md)).
+A direct run (no `--schedule`) runs no builder; `--lane=fmb` or
+`--fmb-slice=2` runs it alone. `THVM_ATP_FMB=0` drops the slot from the
+concurrent order and makes the lane give up at once
+([env_knobs.md](env_knobs.md)).
 
 ## What it does not do yet
 

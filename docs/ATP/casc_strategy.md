@@ -175,7 +175,7 @@ every slice with its flags):
 | `twee-raw`, `bare-raw`, `flatten-bare-raw` | `--canon-input=0` variants | recover problems whose ORIGINAL presentation the canonical form loses (LAT149-1, BOO015-10) |
 | `wm-gj`, `lazy-gj`, `bare-gj` | ground-join backups | launch only when an early slice exits |
 | `sup` | `--fof-sup=1` | CNF/FOF input: clausal superposition attempts sharing the slice (section 3.1); exits fast on unit-equality input. Last: on one core the lanes after the fitted list each take all the wall left, and this one does not exit early |
-| `fmb` | `--fmb-slice=2` | the finite model builder alone over its wall, any input (section 3.2); last here, so it never takes a proof slice's turn, and second in the one-core lists (section 3.3) |
+| `fmb` | `--fmb-slice=2` | the finite model builder alone over its wall, any input (section 3.2); launched first, in a slot of a tenth of the wall (1 to 15 s), not from its place in the table; second in the one-core lists (section 3.3) |
 
 Every UEQ-tuned slice also carries `--fof-sat=0` (see the pre-pass dedup note
 in section 3.1). The portfolio is the design: no single strategy proves the
@@ -343,15 +343,13 @@ original record:
 - a model of size 1, 2, 3, ... from the **finite model builder**
   (`tools/atp_cli/fmb.c` over the CDCL solver of `src/cdcl/`;
   [finite_models.md](finite_models.md) has the encoding, the budget and the
-  soundness argument). It runs right after the gate, as a capped phase (a
-  tenth of the wall on the work clock, 1 to 15 s) in a direct run and in the
-  `wm` slice of a concurrent schedule, in a forked child for unit-equality
-  input (which skips the clausal front end); and as the `fmb` lane, the
-  builder alone: last in `SCHEDULE[]`, and second in both one-core lists
-  (section 3.3), where it replaces the phase. Its claim keeps every refusal
-  listed below, refuses typed and arithmetic input, and evaluates each record
-  over the whole domain from the found tables. `THVM_ATP_FMB=0` switches it
-  off.
+  soundness argument). It runs as the `fmb` lane, the builder alone right
+  after the gate: in a concurrent schedule `run_schedule` launches it first,
+  in a slot of a tenth of the wall (1 to 15 s) that then goes to the next
+  lane, and the one-core lists run it second (section 3.3). Its claim keeps
+  every refusal listed below, refuses typed, arithmetic and higher-order
+  input, and evaluates each record over the whole domain from the found
+  tables. `THVM_ATP_FMB=0` switches it off.
 
 The one-element gate:
 
@@ -459,12 +457,13 @@ and SAT 7 of 30 each.
   list covers 118 in 75 s, where `wm` solves 99. Most limits are 1 or 2 s.
 - **The finite model builder** is placed by hand, not fitted: the `fmb` lane
   runs second in both lists with 6 s at a 120 s wall (2 s at 30 s), since
-  most models it finds take well under a second, and the lists' `wm` runs
-  skip the builder's capped phase (section 3.2). With it the sequence
-  answers 18 of the 30 FNT and 24 of the 30 SAT problems of the baseline
-  sample at 120 s ([finite_models.md](finite_models.md)).
-- **Many cores are unchanged.** With more than one slot every lane launches
-  with the whole remaining wall and the first proof wins, as above.
+  most models it finds take well under a second (section 3.2). With it the
+  sequence answers 18 of the 30 FNT and 24 of the 30 SAT problems of the
+  baseline sample at 120 s ([finite_models.md](finite_models.md)).
+- **Many cores keep the race.** With more than one slot every proof lane
+  launches with the whole remaining wall and the first proof wins, as above;
+  only the `fmb` lane goes first, in a slot of a tenth of the wall that then
+  passes to the next lane (section 3.2).
 
 ## 4. The saturation engine (what a slice actually does)
 

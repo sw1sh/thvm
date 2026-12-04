@@ -24,8 +24,7 @@
 //   c_i = d > 0 only if some earlier c_j = d - 1.
 // * Budget: the ground literals and cells of the next size are counted
 //   before it is built; past FMB_LIT_BUDGET / FMB_CELL_BUDGET the builder
-//   stops without a verdict.  The SAT search polls the phase's work-clock
-//   deadline and the wall.
+//   stops without a verdict.  The SAT search polls the wall.
 //
 // A model is claimed only after every ORIGINAL record formula (as parsed,
 // universally closed, the conjecture negated: g_oe_form) evaluates true
@@ -33,7 +32,8 @@
 // from the found tables -- independently of the encoding, so a slip in
 // flattening, splitting, grounding or the solver can only lose a model,
 // never claim a false one.  The one-element claim's refusals apply
-// (fof_one_elt_claim), and typed input is refused.
+// (fof_one_elt_claim), and typed, arithmetic and higher-order input is
+// refused.
 
 #define FMB_MAX_ARITY   16u
 #define FMB_MAX_N       64u
@@ -72,8 +72,7 @@ typedef struct {
   Cdcl   *sat;
   u32     n;
   double  lits, cells;
-  double  work_deadline;       // cli_work_now() bound; 0 = none
-  int     stopped;             // the deadline or the wall passed
+  int     stopped;             // the wall passed
 } Fmb;
 
 static Fmb g_fmb;
@@ -85,9 +84,10 @@ static int fmb_mode(void) {
   return (e != NULL && e[0] == '0') ? 0 : 1;
 }
 
+// The fmb lane (--fmb-slice=2); with THVM_ATP_FMB=0 it gives up at once.
 static int fmb_slice_mode(void) {
   const char *e = getenv("THVM_ATP_FMB_SLICE");
-  return fmb_mode() && e != NULL && atoi(e) >= 2;
+  return e != NULL && atoi(e) >= 2;
 }
 
 static void fmb_reset(void) {
@@ -103,7 +103,7 @@ static void fmb_reset(void) {
 
 static int fmb_poll(void *arg) {
   (void)arg;
-  if (cli_fe_late() || (g_fmb.work_deadline > 0.0 && cli_work_now() >= g_fmb.work_deadline)) {
+  if (cli_fe_late()) {
     g_fmb.stopped = 1;
   }
   return g_fmb.stopped;
@@ -773,7 +773,7 @@ static int fmb_add(const CdclLit *l, u32 n) {
 }
 
 // The instances of the stored clauses that mention element n - 1 (all of
-// them at n = 1).  0 when memory or the deadline stops it.
+// them at n = 1).  0 when memory or the wall stops it.
 static int fmb_ground(u32 n) {
   if (!cdcl_grow((void **)&g_fmb_buf, &g_fmb_buf_cap, FMB_MAX_CLAUSE_LITS * 4u, sizeof(CdclLit))) {
     return 0;
@@ -2058,9 +2058,9 @@ static int fmb_clausify(void) {
 // --- the driver --------------------------------------------------------------
 
 // Search sizes 1, 2, ... until a model is claimed (no return), the budget
-// or the deadline stops it, or no size can have one.  The reason it
+// or the wall stops it, or no size can have one.  The reason it
 // stopped goes to stderr.
-static void fmb_run(FolClause **cls, int ncl, const char *text, double work_budget) {
+static void fmb_run(FolClause **cls, int ncl, const char *text) {
   fmb_reset();
   u8 *skind = NULL;
   u32 *sarity = NULL;
@@ -2071,7 +2071,6 @@ static void fmb_run(FolClause **cls, int ncl, const char *text, double work_budg
     fprintf(stderr, "FindProof: finite model builder not run: a claim would be refused: %s\n", why);
     return;
   }
-  g_fmb.work_deadline = (work_budget > 0.0) ? cli_work_now() + work_budget : 0.0;
   int mini = (ncl <= (int)FMB_MINI_CLAUSES) && fmb_clausify();
   for (u32 i = 0; mini && i < g_fmb_nmcls && why == NULL; i++) {
     why = fmb_flatten(g_fmb_mcls[i]);
@@ -2080,9 +2079,7 @@ static void fmb_run(FolClause **cls, int ncl, const char *text, double work_budg
   if (!mini || why != NULL) {
     fprintf(stderr, "FindProof: finite model builder: the front end's clauses (%s)\n",
             mini ? why : "the miniscoped clausification stopped");
-    double dl = g_fmb.work_deadline;
     fmb_reset();
-    g_fmb.work_deadline = dl;
     why = NULL;
     for (int i = 0; i < ncl && why == NULL; i++) {
       if (cls[i] != NULL) {
@@ -2107,7 +2104,7 @@ static void fmb_run(FolClause **cls, int ncl, const char *text, double work_budg
       break;
     }
     if (fmb_poll(NULL)) {
-      why = "deadline";
+      why = "the wall";
       break;
     }
     g_fmb.cells += ec;
@@ -2118,7 +2115,7 @@ static void fmb_run(FolClause **cls, int ncl, const char *text, double work_budg
     }
     CdclLit act = cdcl_lit(actv, 0);
     if (!fmb_ground(n) || !fmb_axioms(n, act)) {
-      why = g_fmb.stopped ? "deadline" : "OOM";
+      why = g_fmb.stopped ? "the wall" : "OOM";
       break;
     }
     int r = g_fmb.sat->ok ? cdcl_solve(g_fmb.sat, &act, 1u, 0u) : 0;
@@ -2128,7 +2125,7 @@ static void fmb_run(FolClause **cls, int ncl, const char *text, double work_budg
       break;
     }
     if (r < 0) {
-      why = g_fmb.stopped ? "deadline" : "OOM";
+      why = g_fmb.stopped ? "the wall" : "OOM";
       break;
     }
     if (!g_fmb.sat->ok) {
@@ -2151,9 +2148,10 @@ static void fmb_run(FolClause **cls, int ncl, const char *text, double work_budg
   fmb_reset();
 }
 
-// The phase's work budget: a tenth of the wall, between 1 and 15 seconds.
-static double fmb_phase_budget(void) {
-  double b = 0.1 * g_cli_wall_sec;
+// The fmb slot of a concurrent schedule (run_schedule): a tenth of the
+// wall, between 1 and 15 seconds.
+static double fmb_slot_sec(double wall) {
+  double b = 0.1 * wall;
   if (b < 1.0) {
     b = 1.0;
   }
@@ -2169,73 +2167,19 @@ static int fmb_input_refused(void) {
   return g_fmb_typed || g_cli_tfa || g_cli_tf1 || g_cli_thf;
 }
 
-// Does this process run the capped phase?  A direct run, or the wm slice
-// of a concurrent schedule (one phase per schedule).  The one-core
-// sequence (THVM_ATP_SCHED_MAX_PAR=1, inherited by its slices) has the fmb
-// lane near its front instead, and its wm runs are a second long.
-static int fmb_phase_here(void) {
-  const char *sl = getenv("FINDPROOF_SLICE");
-  if (sl == NULL) {
-    return 1;
-  }
-  const char *mp = getenv("THVM_ATP_SCHED_MAX_PAR");
-  return strcmp(sl, "wm") == 0 && (mp == NULL || atoi(mp) != 1);
-}
-
-// Called by tp_fof_load after the one-element gate on the full clause set.
-// The fmb slice gives the builder the whole wall and gives up after it;
-// otherwise the capped phase runs where fmb_phase_here says.
-static void fof_fmb_phase(FolClause **cls, int ncl, const char *text) {
-  if (!fmb_mode() || g_fof_split_child) {
+// Called by tp_fof_load after the one-element gate on the full clause set:
+// the fmb lane runs the builder over its whole wall, then gives up.
+static void fmb_lane(FolClause **cls, int ncl, const char *text) {
+  if (!fmb_slice_mode() || g_fof_split_child) {
     return;
+  }
+  g_tp_giveup_hook = NULL;
+  if (!fmb_mode()) {
+    tp_giveup("finite model builder: off");
   }
   if (fmb_input_refused()) {
-    if (fmb_slice_mode()) {
-      g_tp_giveup_hook = NULL;
-      tp_giveup("finite model builder: typed, arithmetic or higher-order input");
-    }
-    return;
+    tp_giveup("finite model builder: typed, arithmetic or higher-order input");
   }
-  if (fmb_slice_mode()) {
-    fmb_run(cls, ncl, text, 0.0);
-    g_tp_giveup_hook = NULL;
-    tp_giveup("finite model builder: no model");
-  }
-  if (fmb_phase_here()) {
-    fmb_run(cls, ncl, text, fmb_phase_budget());
-  }
-}
-
-// Unit-equality input skips the clausal front end; the phase runs on it
-// in a forked child that clausifies the text, so the parent's state and
-// its byte-identical tp_parse route stay untouched.  A claim in the child
-// is the run's answer.
-static void fmb_ueq_phase(const char *pre) {
-  if (!fmb_mode() || !fmb_phase_here() || fmb_input_refused() || cli_fe_late()) {
-    return;
-  }
-  fflush(stdout);
-  fflush(stderr);
-  pid_t pid = fork();
-  if (pid < 0) {
-    return;
-  }
-  if (pid == 0) {
-    setenv("THVM_ATP_FMB_SLICE", "2", 1);
-    g_cli_wall_sec = fmb_phase_budget();
-    g_cli_fe_deadline = cli_wall_now() + g_cli_wall_sec + 0.5;
-    TpProblem *tp = (TpProblem *)calloc(1, sizeof(TpProblem));
-    if (tp == NULL) {
-      _exit(3);
-    }
-    g_cli_szs_wanted = 0;
-    tp_fof_load(tp, pre);
-    _exit(3);
-  }
-  int st = 0;
-  while (waitpid(pid, &st, 0) < 0 && errno == EINTR) {
-  }
-  if (WIFEXITED(st) && WEXITSTATUS(st) == 0) {
-    exit(0);
-  }
+  fmb_run(cls, ncl, text);
+  tp_giveup("finite model builder: no model");
 }

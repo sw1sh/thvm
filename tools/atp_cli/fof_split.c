@@ -2736,7 +2736,7 @@ static int fof_symbol_bound(const char *text) {
   return n;
 }
 
-static void fof_fmb_phase(FolClause **cls, int ncl, const char *text);
+static void fmb_lane(FolClause **cls, int ncl, const char *text);
 
 static void tp_fof_load(TpProblem *tp, const char *text) {
   thvm_init();
@@ -2982,8 +2982,8 @@ static void tp_fof_load(TpProblem *tp, const char *text) {
              g_fof_tseitin_recs);
     tp_giveup(why);
   }
-  // Finite models of size 1, 2, ... (fmb.c): a verified model is the answer.
-  fof_fmb_phase(cls, ncl, text);
+  // The fmb lane: finite models of size 1, 2, ... (fmb.c).
+  fmb_lane(cls, ncl, text);
 
   // Fresh names: the pc_intern table now holds every problem symbol.
   fof_fresh_const(g_fof_true_name, sizeof g_fof_true_name);

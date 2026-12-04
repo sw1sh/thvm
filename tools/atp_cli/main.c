@@ -474,9 +474,8 @@ static const SchedSlice SCHEDULE[] = {
   // would end the run.
   {"sup",     "--fof-sup=1",                               0.0},
   // The finite model builder alone over its wall, on any input (fmb.c).
-  // Last here, it launches when a slot frees, so it never takes a proof
-  // slice's turn (the wm slice runs its capped phase first); the one-core
-  // lists below run it near their front.
+  // Not launched from here: run_schedule's concurrent order puts it first
+  // with a short slot, and the one-core lists below run it second.
   {"fmb",     "--fmb-slice=2",                             0.0},
 };
 enum { N_SCHED = (int)(sizeof(SCHEDULE) / sizeof(SCHEDULE[0])) };
@@ -829,9 +828,20 @@ static int run_schedule(const char *self, const char *file, double wall,
   } else if (max_par == 1) {
     end = sched_sequence(file, wall, order, cap);
   } else {
+    // The finite model builder first, in a slot of its own for a tenth of
+    // the wall (most models it finds take well under a second), then
+    // every proof lane with the whole remaining wall.  It runs once: the
+    // slot is reused when it ends, and a lane is never live twice.
+    int fmb = sched_lane_ix("fmb");
+    if (fmb >= 0 && fmb_mode()) {
+      order[end] = fmb;
+      cap[end++] = fmb_slot_sec(wall);
+    }
     for (int i = 0; i < N_SCHED; i++) {
-      order[end] = i;
-      cap[end++] = 1e9;
+      if (i != fmb) {
+        order[end] = i;
+        cap[end++] = 1e9;
+      }
     }
   }
   // Global wall deadline: the schedule shares ONE wall budget across all
@@ -939,11 +949,9 @@ static int run_schedule(const char *self, const char *file, double wall,
           snprintf(ew, sizeof ew, "%.1f", rem);
           setenv("FINDPROOF_EMIT_WALL", ew, 1);
         }
-        // FINDPROOF_SLICE carries the slice name: consumers test its
-        // presence (fmb_phase_here also reads the name: the finite model
-        // builder's phase runs in the wm slice only), and the name labels
-        // the process for diagnostics (THVM_ATP_CLOCK_TRACE headers,
-        // /proc environ).
+        // FINDPROOF_SLICE carries the slice name: every consumer tests
+        // only its presence, and the name labels the process for
+        // diagnostics (THVM_ATP_CLOCK_TRACE headers, /proc environ).
         char cmd[4096];
         snprintf(cmd, sizeof cmd, "FINDPROOF_SLICE='%s' '%s' %s --wall=%.0f%s%s '%s'",
                  SCHEDULE[i].name, self, SCHEDULE[i].flags, slice_wall,
@@ -1719,17 +1727,13 @@ int main(int argc, char **argv) {
       // FOF records (or non-unit / non-equational CNF) go through the
       // clausal front-end; pure UEQ input keeps the byte-identical
       // tp_parse path.
-      // The fmb slice clausifies unit equality too; elsewhere such input
-      // gets the finite model builder's phase in a forked child.
+      // The fmb slice clausifies unit equality too.
       if (tp_needs_clausal(pre) || fmb_slice_mode()) tp_fof_load(&tp, pre);
       else if (fof_sup_mode() > 0)
         tp_giveup(TP_GATE_SUP_UEQ);
       else if (getenv("THVM_ATP_ONE_ELT_PROBE") != NULL)
         tp_giveup("one-element probe: unit-equality input (no gate)");
-      else {
-        fmb_ueq_phase(pre);
-        tp_parse(&tp, pre);
-      }
+      else tp_parse(&tp, pre);
       free(pre);
       int n_neg = 0;
       for (int i = 0; i < tp.n_cls; i++) n_neg += tp.cls[i].neg;

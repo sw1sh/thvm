@@ -52,8 +52,9 @@ arithmetic).
 5. **AVATAR**: splitting with a SAT solver, over the clausal engine.
 6. **Finite model building** with a SAT solver, for FNT and for refuting
    false conjectures before a long proof search. In place
-   ([finite_models.md](finite_models.md)): a capped phase after the
-   one-element gate and an `fmb` lane, second in the one-core sequence;
+   ([finite_models.md](finite_models.md)): the `fmb` lane, first in a
+   concurrent schedule in a slot of a tenth of the wall and second in the
+   one-core sequence;
    367 to 1371 of the library's 1953 Satisfiable and CounterSatisfiable
    problems rated below 1, at 30 s on one core. Sort inference, symmetry
    breaking beyond the constants and wide Skolem functions remain.
