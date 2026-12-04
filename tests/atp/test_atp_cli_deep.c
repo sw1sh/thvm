@@ -11,8 +11,9 @@
 // same byte, hash the same and allocate the same heap words in the same
 // order, and a term 100,000 levels deep must go through, on a 1 MB
 // thread stack (tests/atp/deep_stack.h) so a regression to recursion fails
-// whatever `ulimit -s` the machine has.  The test includes FindProof's
-// translation unit without its entry point.
+// whatever `ulimit -s` the machine has.  It also pins the time the
+// emission may take.  The test includes FindProof's translation unit
+// without its entry point.
 
 #define THVM_ATP_CLI_NO_MAIN 1
 #include "../../tools/thvm_atp_cli.c"
@@ -718,9 +719,24 @@ static void mid_pc_rewrite(void) {
   }
 }
 
+// The time the proof emission may take: the slice's wall less a second,
+// or, for a one-core slot the schedule hands the wall left
+// (FINDPROOF_EMIT_WALL), that wall from the slot's launch.
+static void test_emit_seconds(void) {
+  TEST_BEGIN("atp_cli_deep/emit-seconds");
+  unsetenv("FINDPROOF_EMIT_WALL");
+  CHECK(cli_emit_seconds(10.0, 0.5) == 9.0 && !g_cli_emit_rearm);
+  CHECK(cli_emit_seconds(1.5, 0.5) == 1.0 && !g_cli_emit_rearm);
+  setenv("FINDPROOF_EMIT_WALL", "30", 1);
+  CHECK(cli_emit_seconds(2.0, 0.5) == 28.5 && g_cli_emit_rearm);
+  CHECK(cli_emit_seconds(40.0, 0.5) == 39.0 && !g_cli_emit_rearm);
+  unsetenv("FINDPROOF_EMIT_WALL");
+}
+
 int main(void) {
   thvm_init();
   cd_pr_init();
+  test_emit_seconds();
   u32 seed = 0x3c1a9e57u;
   TEST_BEGIN("atp_cli_deep/negative-control");
   CHECK(deep_stack_catches_recursion());

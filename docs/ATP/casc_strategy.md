@@ -388,7 +388,11 @@ and SAT 7 of 30 each.
   with `--wall` (rounded up, at least 1 s). Each lane starts from scratch, so
   a lane may appear twice with a longer second limit. Whatever wall the list
   leaves goes to the lanes of `SCHEDULE[]` in order, each with all of it, so
-  `wm` gets it first and a lane that exits early hands it on.
+  `wm` gets it first and a lane that exits early hands it on. A lane that
+  proves ends the run, so its proof emission may go on to the schedule's
+  wall (the slice reads it from `FINDPROOF_EMIT_WALL`), not stop at the
+  lane's limit: cut at a 1 or 2 s limit, the emission withheld proofs it
+  could not finish and the run printed a bare status.
 - **The fit.** Every lane alone (`FindProof --lane=NAME --wall=20`, one core
   per run) ran on a stratified TPTP training sample disjoint from the
   baseline sample. `tools/casc/fit_schedule.py` reads those runs and

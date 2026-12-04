@@ -907,6 +907,13 @@ static int run_schedule(const char *self, const char *file, double wall,
           snprintf(hp, sizeof hp, "%s.%s", hx, SCHEDULE[i].name);
           setenv("THVM_ATP_HISTORY_EXPORT", hp, 1);
         }
+        // A slot shorter than the wall left: should the slice prove, its
+        // proof emission may run on to the schedule's wall.
+        if (slice_wall < rem) {
+          char ew[32];
+          snprintf(ew, sizeof ew, "%.1f", rem);
+          setenv("FINDPROOF_EMIT_WALL", ew, 1);
+        }
         // FINDPROOF_SLICE carries the slice name: every consumer tests
         // only its presence, and the name labels the process for
         // diagnostics (THVM_ATP_CLOCK_TRACE headers, /proc environ).
@@ -2057,8 +2064,7 @@ int main(int argc, char **argv) {
     // give up (records keep their cheap bridges), so a slow emission
     // costs proof quality, never the status.
     {
-      double ew = atof(wall) - 1.0;
-      if (ew < 1.0) ew = 1.0;
+      double ew = cli_emit_seconds(atof(wall), horn_now() - main_t0);
       g_cli_emit_deadline_us = atp_now_us() + (u64)(ew * 1e6);
     }
   }

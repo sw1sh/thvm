@@ -14,6 +14,27 @@ static const char *g_cli_problem = NULL;
 // Wall deadline (atp_now_us) for the proof emission's expensive passes
 // (re-derivation, deep citation scans, bridge searches); 0 = none.
 static u64 g_cli_emit_deadline_us = 0u;
+// Set when the deadline lies past the wall alarm (a one-core slot that
+// proves): the emission moves the alarm to the deadline.
+static int g_cli_emit_rearm = 0;
+
+// Seconds from now the proof emission may take: the slice's wall left less
+// a second, at least one.  A one-core slot's wall is only its limit, and a
+// slice that proves ends the schedule, so the emission may run on to the
+// schedule's wall: FINDPROOF_EMIT_WALL, in seconds from the slice's launch,
+// `elapsed` of them gone.
+static double cli_emit_seconds(double wall, double elapsed) {
+  double ew = wall;
+  g_cli_emit_rearm = 0;
+  const char *emw = getenv("FINDPROOF_EMIT_WALL");
+  if (emw != NULL && atof(emw) - elapsed > ew) {
+    ew = atof(emw) - elapsed;
+    g_cli_emit_rearm = 1;
+  }
+  ew -= 1.0;
+  return (ew < 1.0) ? 1.0 : ew;
+}
+
 static int cli_emit_late(void) {
   return g_cli_emit_deadline_us != 0u && atp_now_us() >= g_cli_emit_deadline_us;
 }
@@ -1585,6 +1606,11 @@ static void cli_proof_write(FILE *out, const char *text, size_t len) {
 
 static void cli_proof_hook(AtpState *s) {
   if (!g_cli_want_proof || g_atp_bench_status != (int)ATP_PROVED) return;
+  if (g_cli_emit_rearm) {
+    u64 now = atp_now_us();
+    u64 left = (g_cli_emit_deadline_us > now) ? g_cli_emit_deadline_us - now : 0u;
+    alarm((unsigned)(left / 1000000u) + 30u);
+  }
   thvm_atp_rederive_deadline(g_cli_emit_deadline_us);
   PrProblem *pr = (PrProblem *)g_atp_bench_pr;
   if (pr == NULL) return;
