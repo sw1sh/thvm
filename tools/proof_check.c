@@ -1789,9 +1789,9 @@ static int pc_entails_eq(Term *parents, int np, Term concl, int do_session) {
 // definition spl <=> (ground clause) enters as its clauses, and any other
 // quantifier-free ground formula (a conversion record's) by Tseitin
 // names.
-#define PC_PROP_LITS    65536
-#define PC_PROP_VARS    4096
-#define PC_PROP_CLAUSES 16384
+#define PC_PROP_LITS    524288
+#define PC_PROP_VARS    32768
+#define PC_PROP_CLAUSES 131072
 typedef struct {
   int  lits[PC_PROP_LITS];
   int  start[PC_PROP_CLAUSES + 1];
@@ -1938,72 +1938,42 @@ static int pc_prop_clause(PcProp *p, Term f, int neg, int *taut) {
   return 1;
 }
 
-// 1 satisfiable, 0 unsatisfiable, -1 past the budget (clause visits).
-// Branching: mode 0 takes the first free variable of the first open
-// clause, true first; mode 1 satisfies a shortest open clause first.
-static int pc_dpll(const PcProp *p, signed char *val, long *budget, int mode) {
-  for (;;) {
-    if (*budget < 0) {
-      return -1;
-    }
-    int unit = 0, branch = 0, best = 0;
-    for (int c = 0; c < p->nc; c++) {
-      int sat = 0, nfree = 0, first = 0, last = 0;
-      --*budget;
-      for (int k = p->start[c]; k < p->start[c + 1] && !sat; k++) {
-        int l = p->lits[k];
-        int v = (l > 0 ? l : -l) - 1;
-        if (val[v] == 0) {
-          nfree++;
-          last = l;
-          if (first == 0) {
-            first = v + 1;
-          }
-        } else if ((val[v] > 0) == (l > 0)) {
-          sat = 1;
-        }
-      }
-      if (sat) {
-        continue;
-      }
-      if (nfree == 0) {
-        return 0;
-      }
-      if (nfree == 1) {
-        unit = last;
-        break;
-      }
-      if (mode == 0 && branch == 0) {
-        branch = first;
-      } else if (mode == 1 && (branch == 0 || nfree < best)) {
-        branch = last;
-        best = nfree;
-      }
-    }
-    if (unit != 0) {
-      val[(unit > 0 ? unit : -unit) - 1] = (unit > 0) ? 1 : -1;
-      continue;
-    }
-    if (branch == 0) {
-      return 1;
-    }
-    signed char *cp = (signed char *)malloc((size_t)p->nv);
-    if (cp == NULL) {
-      return -1;
-    }
-    for (int pol = 0; pol < 2; pol++) {
-      int l = pol ? -branch : branch;
-      memcpy(cp, val, (size_t)p->nv);
-      cp[(l > 0 ? l : -l) - 1] = (l > 0) ? 1 : -1;
-      int r = pc_dpll(p, cp, budget, mode);
-      if (r != 0) {
-        free(cp);
-        return r;
-      }
-    }
-    free(cp);
-    return 0;
+// The clauses of p decided by the CDCL solver (src/cdcl/; variable v is
+// solver variable v): 1 satisfiable, 0 unsatisfiable, -1 past the
+// conflict budget or out of memory.
+#define PC_PROP_CONFLICTS 20000000u
+static int pc_prop_cdcl(const PcProp *p) {
+  Cdcl    *c    = cdcl_new();
+  CdclLit *lits = NULL;
+  int      r    = -1;
+  if (c == NULL) {
+    return -1;
   }
+  for (int v = 0; v < p->nv; v++) {
+    if (cdcl_new_var(c) == CDCL_NONE) {
+      goto done;
+    }
+  }
+  lits = (CdclLit *)malloc(((size_t)p->nl + 1u) * sizeof(CdclLit));
+  if (lits == NULL) {
+    goto done;
+  }
+  for (int k = 0; k < p->nc && c->ok; k++) {
+    u32 n = 0u;
+    for (int i = p->start[k]; i < p->start[k + 1]; i++) {
+      int l = p->lits[i];
+      lits[n++] = cdcl_lit((u32)((l > 0 ? l : -l) - 1), l < 0);
+    }
+    cdcl_add_clause(c, lits, n);
+    if (c->oom) {
+      goto done;
+    }
+  }
+  r = c->ok ? cdcl_solve(c, NULL, 0u, PC_PROP_CONFLICTS) : 0;
+done:
+  free(lits);
+  cdcl_free(c);
+  return r;
 }
 
 // Close the clause opened at `mark`; 0 past the clause table.
@@ -2232,16 +2202,9 @@ static int pc_prop_entails(Term *parents, int np, Term concl) {
   int v = PC_UNKNOWN;
   if (ok) {
     p->start[p->nc] = p->nl;
-    signed char *val = (signed char *)malloc((size_t)p->nv + 1u);
-    int r = -1;
-    for (int mode = 0; val != NULL && r < 0 && mode < 2; mode++) {
-      long budget = 1L << 29;
-      memset(val, 0, (size_t)p->nv + 1u);
-      r = pc_dpll(p, val, &budget, mode);
-    }
+    int r = pc_prop_cdcl(p);
     v = (r == 0) ? PC_VALID : (r == 1 && !p->abstracted) ? PC_INVALID
                                                          : PC_UNKNOWN;
-    free(val);
   }
   free(p);
   return v;
@@ -3882,6 +3845,47 @@ static int pc_fv_within(Term t, const u32 *ok, u32 nok, u8 *bound) {
   }
 }
 
+// No record of step j's derivation (j and every ancestor through the
+// resolved parents) mentions L.  An unresolved parent fails.
+static int pc_cone_free_of(int j, u32 L) {
+  static int *stamp = NULL, *stack = NULL;
+  static int  cap = 0, epoch = 0;
+  if (cap < pc_nstep) {
+    free(stamp);
+    free(stack);
+    cap = pc_nstep;
+    stamp = (int *)calloc((size_t)cap, sizeof(int));
+    stack = (int *)malloc((size_t)cap * sizeof(int));
+    epoch = 0;
+    if (stamp == NULL || stack == NULL) {
+      cap = 0;
+      return 0;
+    }
+  }
+  epoch++;
+  int n = 0;
+  stack[n++] = j;
+  stamp[j] = epoch;
+  while (n > 0) {
+    int k = stack[--n];
+    if (pc_step_has(k, L)) {
+      return 0;
+    }
+    const PcStep *o = &pc_steps[k];
+    for (int q = 0; q < o->n_parents; q++) {
+      int p = o->par[q];
+      if (p < 0) {
+        return 0;
+      }
+      if (stamp[p] != epoch) {
+        stamp[p] = epoch;
+        stack[n++] = p;
+      }
+    }
+  }
+  return 1;
+}
+
 // Positive confirmation for introduced(definition) leaves: Vampire's
 // function_definition records (mult(a,b) = sF0) and predicate namings
 // (p(X) <=> body).  VALID only when the record declares exactly one new
@@ -3945,8 +3949,10 @@ static int pc_check_definition(int idx, const char **why) {
     if (!from_parent && !(o->st_mask == (1u << PC_ST_THM) && o->rule != R_INPUT))
       return PC_UNKNOWN;                             // another introduction
   }
-  // Well-founded body: problem symbols, or symbols declared by EARLIER
-  // introduced records.
+  // Well-founded body: problem symbols, or symbols another record
+  // declares (an introduced definition, or a skolemisation's new symbol
+  // -- AVATAR's definitions name components over Skolem constants) whose
+  // whole derivation is free of L, so no body reaches back to L.
   {
     static int *stamp = NULL, *buf = NULL;
     static int cap = 0;
@@ -3963,14 +3969,16 @@ static int pc_check_definition(int idx, const char **why) {
     for (int k = 0; k < nb; k++) {
       u32 M = PC_LAB_BASE + (u32)buf[k];
       if (pc_label_in_prob(M)) continue;
-      int earlier = 0;
-      for (int j = 0; j < idx && !earlier; j++) {
+      int declared = 0;
+      for (int j = 0; j < pc_nstep && !declared; j++) {
+        if (j == idx) continue;
         const PcStep *o = &pc_steps[j];
-        if (!o->introduced) continue;
-        for (int s = 0; s < o->n_new_syms && !earlier; s++)
-          if (pc_lookup(o->new_syms[s]) == M) earlier = 1;
+        int has = 0;
+        for (int s = 0; s < o->n_new_syms && !has; s++)
+          if (pc_lookup(o->new_syms[s]) == M) has = 1;
+        if (has && pc_cone_free_of(j, L)) declared = 1;
       }
-      if (!earlier) return PC_UNKNOWN;
+      if (!declared) return PC_UNKNOWN;
     }
   }
   return PC_VALID;
