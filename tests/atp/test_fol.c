@@ -985,7 +985,7 @@ int main(void) {
     cnf_set_avatar(s, 1u);
     u32 g[3];
     for (u32 i = 0; i < 3u; i++) {
-      g[i] = cnf_guard_alloc(s);
+      g[i] = cnf_guard_alloc(s, 1u);
       CHECK_EQ(g[i], i);
     }
     u32 s01 = cnf_aset_intern(s, (u32[]){0u, 1u}, 2u);
@@ -1020,7 +1020,7 @@ int main(void) {
     i32 id = cnf_add_clause(s, d);
     cnf_set_retain_dead(s);
     CHECK(id >= 0 && s->retain_dead);
-    u32 g = cnf_guard_alloc(s);
+    u32 g = cnf_guard_alloc(s, 1u);
     cnf_guard_name(s, g, (u32)id, h);
     FolClause *copy = fol_clause_new(1);
     copy->lits[0] = (FolLit){ .atom = pred1(P_P, k(L_a)), .sign = 0 };
@@ -1068,6 +1068,56 @@ int main(void) {
       const FolClause *c = s->clauses[i];
       CHECK(c == NULL || c->n_lits > 0u || s->cassume[i] != 0u);
     }
+    cnf_free(s);
+  }
+
+  TEST_BEGIN("fol/avatar-split-selects-one-branch");
+  {
+    // Q(f(Y)) | P(X) splits; the model selects the component of the
+    // earliest literal, Q(f(Y)), and leaves P(X) unselected until a
+    // branch refutation moves the model.  R(Z) | Q(f(Y)) meets the
+    // selected Q(f(Y)): its fresh R(Z) is not selected.  P(X) | S(Z)
+    // meets the named, unselected P(X): its fresh S(Z) is selected.
+    // ~Q(f(c)) refutes the Q branch, the model moves to P(X) and R(Z),
+    // and that branch saturates.  Before, every fresh guard entered
+    // TRUE: each split kept all its components active.
+    CnfState *s = cnf_init(1000);
+    cnf_set_avatar(s, 1u);
+    enum { L_R = 2000, L_S = 2001 };
+    FolClause *a = fol_clause_new(2);
+    a->lits[0] = (FolLit){ .atom = pred1(P_Q, pred1(L_f, v(1))), .sign = 0 };
+    a->lits[1] = (FolLit){ .atom = pred1(P_P, v(0)), .sign = 0 };
+    CHECK(cnf_add_clause(s, a) >= 0);
+    FolClause *b = fol_clause_new(2);
+    b->lits[0] = (FolLit){ .atom = pred1(L_R, v(2)), .sign = 0 };
+    b->lits[1] = (FolLit){ .atom = pred1(P_Q, pred1(L_f, v(1))), .sign = 0 };
+    CHECK(cnf_add_clause(s, b) >= 0);
+    FolClause *c = fol_clause_new(2);
+    c->lits[0] = (FolLit){ .atom = pred1(P_P, v(0)), .sign = 0 };
+    c->lits[1] = (FolLit){ .atom = pred1(L_S, v(2)), .sign = 0 };
+    CHECK(cnf_add_clause(s, c) >= 0);
+    CHECK_EQ(s->n_guards, 4u);
+    CHECK_EQ(s->n_split, 3u);
+    u32 gp = ~0u, gq = ~0u, gr = ~0u, gs = ~0u;
+    for (u32 g = 0; g < s->n_guards; g++) {
+      const FolClause *gc = s->clauses[s->guard_comp[g]];
+      switch (term_ext(gc->lits[0].atom)) {
+        case P_P: gp = g; break;
+        case P_Q: gq = g; break;
+        case L_R: gr = g; break;
+        case L_S: gs = g; break;
+        default: break;
+      }
+    }
+    CHECK(gp != ~0u && gq != ~0u && gr != ~0u && gs != ~0u);
+    CHECK(s->model[gq] == 1u && s->model[gp] == 0u);
+    CHECK(s->model[gr] == 0u && s->model[gs] == 1u);
+    FolClause *nq = fol_clause_new(1);
+    nq->lits[0] = (FolLit){ .atom = pred1(P_Q, pred1(L_f, k(L_c))), .sign = 1 };
+    CHECK(cnf_add_clause(s, nq) >= 0);
+    CHECK_EQ(cnf_run(s), ATP_QUEUE_EMPTY);
+    CHECK_EQ(s->n_refut, 1u);
+    CHECK(s->model[gq] == 0u && s->model[gp] == 1u && s->model[gr] == 1u);
     cnf_free(s);
   }
 

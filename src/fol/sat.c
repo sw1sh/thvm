@@ -134,17 +134,21 @@
 //     UNSAT => the case analysis is exhausted => ATP_PROVED.  The solve
 //     has no budget; only the wall deadline stops it.
 //   * MODEL-GUIDED ACTIVATION (full AVATAR's focusing discipline).
-//     When the theory is satisfiable the solver's MODEL is adopted
-//     (fresh guards prefer TRUE, so guards allocated after a solve
-//     enter TRUE and a split is satisfied as recorded).  A clause is
-//     ACTIVE iff every guard of its assumption set is TRUE under the
-//     current model: the saturation works one branch combination at
-//     a time.  Inactive clauses are skipped as given (parked, NOT
-//     consumed) and as inference partners; they re-enter both pick
-//     lanes when a model change flips their guards.  Conclusions
-//     inherit their parents' assumptions, so clauses are always active
-//     at birth; parking only begins once a branch refutation moves the
-//     model.  The model is refreshed whenever the theory strengthens
+//     When the theory is satisfiable the solver's MODEL is adopted.  A
+//     split extends the model without a solve, since its fresh guards
+//     occur in no other SAT clause: when a named component is already
+//     TRUE every fresh guard enters FALSE, else only the fresh
+//     component holding the earliest literal enters TRUE (the solver's
+//     saved phase follows), so one branch of each split is worked at a
+//     time.  A clause is ACTIVE iff
+//     every guard of its assumption set is TRUE under the current
+//     model: the saturation works one branch combination at a time.
+//     Inactive clauses are skipped as given (parked, NOT consumed) and
+//     as inference partners; they re-enter both pick lanes when a model
+//     change flips their guards.  Inference conclusions inherit their
+//     parents' assumptions and so are active at birth; a component
+//     outside the selected branch is born inactive.  The model is
+//     refreshed whenever the theory strengthens
 //     against it: after every refutation clause (the refuted branch is
 //     a subset of the current model, so the model always moves or the
 //     theory closes) and after a recorded split event the model
@@ -1323,9 +1327,10 @@ static int cnf_sat_poll(void *arg) {
   return cnf_wall_fired();
 }
 
-// A fresh guard (its index; ~0u when memory runs out), TRUE in the
-// current model, with no component named yet.
-static u32 cnf_guard_alloc(CnfState *s) {
+// A fresh guard (its index; ~0u when memory runs out) with value `val`
+// in the current model and as the solver's saved phase, with no
+// component named yet.
+static u32 cnf_guard_alloc(CnfState *s, u8 val) {
   if (s->sat == NULL) {
     s->sat = cdcl_new();
     if (s->sat == NULL) {
@@ -1350,11 +1355,11 @@ static u32 cnf_guard_alloc(CnfState *s) {
   if (v == CDCL_NONE) {
     return ~0u;
   }
-  s->sat->phase[v] = 1u;
+  s->sat->phase[v] = val;
   u32 g = s->n_guards++;
   s->guard_comp[g] = ~0u;
   s->guard_hash[g] = 0u;
-  s->model[g] = 1u;
+  s->model[g] = val;
   return g;
 }
 
@@ -1596,11 +1601,28 @@ static i32 cnf_try_split(CnfState *s, FolClause *c, FolInference rule,
       return (i32)s->split_orig[e];
     }
   }
+  // The model selects one branch of the split: the fresh guards occur
+  // in no other SAT clause, so setting them extends the model.  When a
+  // named component is already TRUE (or the parent assumptions do not
+  // hold) every fresh guard enters FALSE; otherwise the fresh component
+  // holding the earliest literal enters TRUE and the others FALSE (the
+  // left branch first, as in SPASS's splitting rule).  The rest stay
+  // parked until a branch refutation moves the model to them.
+  u8  covered = cnf_aset_active(s, asum) ? 0u : 1u;
+  u32 pick = ~0u;
+  for (u32 k = 0; k < m; k++) {
+    if (!fresh[k]) {
+      if (s->model[comp_guard[k]]) covered = 1u;
+    } else if (pick == ~0u) {
+      pick = k;
+    }
+  }
+  if (covered) pick = ~0u;
   // Fresh guards first, so a failure leaves nothing stored (an orphan
   // guard is a free variable of the theory).
   for (u32 k = 0; k < m; k++) {
     if (!fresh[k]) continue;
-    comp_guard[k] = cnf_guard_alloc(s);
+    comp_guard[k] = cnf_guard_alloc(s, (k == pick) ? 1u : 0u);
     if (comp_guard[k] == ~0u) goto fail;
     comp_set[k] = cnf_aset_intern(s, &comp_guard[k], 1u);
     if (comp_set[k] == ~0u) goto fail;
@@ -1644,11 +1666,11 @@ static i32 cnf_try_split(CnfState *s, FolClause *c, FolInference rule,
   s->split_neg[e]  = asum;
   s->split_orig[e] = (u32)orig;
   cnf_split_slot(s, pos, asum, e);
-  // Model maintenance: fresh guards enter TRUE, so an event that
-  // allocated any is satisfied as recorded.  A memo-only event can be
-  // falsified (every component branch FALSE while the parent
-  // assumptions hold): re-solve -- UNSAT here means every branch
-  // combination is already refuted.
+  // Model maintenance: an event that allocated a fresh guard is
+  // satisfied as recorded (above).  A memo-only event can be falsified
+  // (every component branch FALSE while the parent assumptions hold):
+  // re-solve; UNSAT here means every branch combination is already
+  // refuted.
   if (!cnf_sat_add(s, pos, asum)) {
     s->n_sat_unknown++;
   } else if (!s->sat->ok) {
