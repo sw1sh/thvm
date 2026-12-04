@@ -230,12 +230,18 @@ passive clauses in 10 s) needs what Vampire has and this engine lacks:
 the limited-resource strategy tuned to the run, subsumption resolution, and
 a faster inner loop.
 
-With the lane first, the schedule proves 6 of the 28 at 120 s (GEO063-3
-13.5 s, SEU026+1 2.3 s, SWC028-1 0.1 s, SYN485-1 1.2 s, SYN488-1 3.0 s,
-SYN645-1 16.2 s; none before), and 127 of a sample of 300 CNF and FOF
+On one core (the fitted sequence, then `SCHEDULE[]` with `sup` last), the
+engine and the lane prove 9 of the 28 at 120 s, none before: GEO063-3,
+SEU026+1, SEU427+1, SWC028-1, SWC279+1, SWV030+1, SYN485-1, SYN488-1 and
+SYN645-1. The lane itself wins SYN488-1; the others fall to lanes that step
+the same engine (`tgt-fold`, `fof-best`). On a sample of 300 CNF and FOF
 problems (TPTP 10.0.0, status Unsatisfiable or Theorem, rating below 1) at
-60 s, against 100 before: 28 gained, one lost (SWV251-1, which `wm` proved
-at 51 s and the lane's share now pushes past the wall).
+60 s it proves 129 against 114 before (16 gained, one lost), 52 of the
+proofs VerifiedGood under `--check` against 36. On TypeTheory's corpus the
+tff/realistic count is flat (122, three gained and three lost), and the tfa
+gap list loses two net (51 to 49): proofs that `wm` found after 35 s, which
+the lane's 12 s slot pushes past a 60 s wall. The sequence was fitted
+before the lane existed; a refit over every lane is the remedy.
 
 **Walls and clocks.** Every front-end stage -- clausification, the
 one-element gate, the encoding, the pre-pass (inside a step too), the Horn
