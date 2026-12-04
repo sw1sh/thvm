@@ -206,7 +206,9 @@ direction was tried, and a variable left side was tried everywhere and
 always failed the ordering check. Subsumption first collects, for each
 literal of the subsumer, the target literals it matches on its own, fails
 when one has none, and backtracks over the literals with the fewest
-candidates first (SYN488-1: twice the steps per second).
+candidates first (SYN488-1: twice the steps per second). A derived clause
+drops repeated literals (an equation either way round) before the
+tautology and subsumption filters.
 
 | attempt | selection | precedence | age:weight | AVATAR | weight |
 |---|---|---|---|---|---|

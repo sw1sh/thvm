@@ -2138,6 +2138,7 @@ static void cnf_backward_demod(CnfState *s, u32 new_id) {
 
     // Push d through tautology + subsumption (forward-demod is
     // intentionally skipped here -- see comment above).
+    fol_clause_dedup(d);
     if (fol_clause_is_empty(d)) {
       cnf_empty_derived(s, d, FOL_INF_DEMOD, new_id, i);
       if (s->status != ATP_RUNNING) return;
@@ -2430,6 +2431,7 @@ static void cnf_consider(CnfState *s, FolClause *c,
     return;
   }
   if (c == NULL) return;
+  fol_clause_dedup(c);
   if (fol_clause_is_empty(c)) {
     cnf_empty_derived(s, c, rule, parent_a, parent_b);
     return;

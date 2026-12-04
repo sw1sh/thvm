@@ -448,6 +448,36 @@ fn u8 fol_is_tautology(const FolClause *c) {
   return 0u;
 }
 
+// Drop repeated literals in place: the same sign and atom, an equation
+// either way round.
+fn void fol_clause_dedup(FolClause *c) {
+  if (c == NULL) {
+    return;
+  }
+  u32 n = 0u;
+  for (u32 i = 0; i < c->n_lits; i++) {
+    const FolLit *l   = &c->lits[i];
+    u8            dup = 0u;
+    for (u32 j = 0; j < n && !dup; j++) {
+      const FolLit *k = &c->lits[j];
+      if (k->sign != l->sign) {
+        continue;
+      }
+      if (kbo_eq(k->atom, l->atom)) {
+        dup = 1u;
+      } else if (fol_atom_is_eq(k->atom) && fol_atom_is_eq(l->atom) &&
+                 kbo_eq(term_ctr_at(k->atom, 0u), term_ctr_at(l->atom, 1u)) &&
+                 kbo_eq(term_ctr_at(k->atom, 1u), term_ctr_at(l->atom, 0u))) {
+        dup = 1u;
+      }
+    }
+    if (!dup) {
+      c->lits[n++] = *l;
+    }
+  }
+  c->n_lits = n;
+}
+
 // === equality factoring =============================================
 //
 // Standard (Vampire-style) equality factoring: given a clause

@@ -877,6 +877,29 @@ int main(void) {
     fol_clause_free(c2);
   }
 
+  TEST_BEGIN("fol/dedup");
+  {
+    // P(a) v a = b v ¬P(a) v b = a v P(a) v ¬(b = a) -> P(a) v a = b v
+    // ¬P(a) v ¬(b = a): repeats go (an equation either way round), a
+    // literal of the other sign stays.
+    Term a_eq_b = pred2(0u, k(L_a), k(L_b));
+    Term b_eq_a = pred2(0u, k(L_b), k(L_a));
+    FolClause *c = fol_clause_new(6);
+    c->lits[0] = (FolLit){ .atom = pred1(P_P, k(L_a)), .sign = 0 };
+    c->lits[1] = (FolLit){ .atom = a_eq_b, .sign = 0 };
+    c->lits[2] = (FolLit){ .atom = pred1(P_P, k(L_a)), .sign = 1 };
+    c->lits[3] = (FolLit){ .atom = b_eq_a, .sign = 0 };
+    c->lits[4] = (FolLit){ .atom = pred1(P_P, k(L_a)), .sign = 0 };
+    c->lits[5] = (FolLit){ .atom = b_eq_a, .sign = 1 };
+    fol_clause_dedup(c);
+    CHECK(c->n_lits == 4u);
+    CHECK(c->lits[0].sign == 0 && kbo_eq(c->lits[0].atom, pred1(P_P, k(L_a))));
+    CHECK(c->lits[1].sign == 0 && kbo_eq(c->lits[1].atom, a_eq_b));
+    CHECK(c->lits[2].sign == 1 && kbo_eq(c->lits[2].atom, pred1(P_P, k(L_a))));
+    CHECK(c->lits[3].sign == 1 && kbo_eq(c->lits[3].atom, b_eq_a));
+    fol_clause_free(c);
+  }
+
   TEST_BEGIN("fol/avatar-dpll-guard-both-sides");
   {
     // ~a2 v a0 v a1, ~a2 v a0 v a2, ~a0, ~a1: satisfiable with a2 false.
