@@ -349,6 +349,9 @@ static int cdcl_solve(Cdcl *s, const CdclLit *assumps, u32 nassumps, u64 conflic
         break;
       }
       cdcl_cancel(s, bt);
+      if (s->learn != NULL) {
+        s->learn(s->learn_arg, s->learnt, s->learnt_n);
+      }
       if (s->learnt_n == 1u) {
         cdcl_enqueue(s, s->learnt[0], CDCL_NONE);
       } else {

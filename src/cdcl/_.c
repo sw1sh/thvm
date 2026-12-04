@@ -64,6 +64,8 @@ typedef struct CdclS {
   double       max_learnts;
   int        (*poll)(void *);  // nonzero stops the search (unknown)
   void        *poll_arg;
+  void       (*learn)(void *, const CdclLit *, u32);  // each learnt clause, as learnt
+  void        *learn_arg;
   signed char *model;          // by var, after a satisfiable solve
   CdclLit     *final;          // after an unsatisfiable solve under
   u32          final_n, final_cap;  // assumptions: the failed ones
