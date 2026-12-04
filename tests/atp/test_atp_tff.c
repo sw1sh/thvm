@@ -577,6 +577,10 @@ static const RunCase k_runs[] = {
   {"tfa/below.p", "Theorem", NULL},
   {"tfa/real_quotient.p", "Theorem", NULL},
   {"tfa/decided.p", "Theorem", NULL},
+  {"tfa/shifted.p", "Theorem", NULL},
+  {"tfa/monotone.p", "Theorem", NULL},
+  {"tfa/remainder.p", "Theorem", NULL},
+  {"tfa/decreasing.p", NULL, NULL},
   {"tfa/goal_only.p", "Theorem", "--equals-goal=1"},
   {"tfa/not_theorem.p", NULL, NULL},
   {"tfa/no_model_claim.p", NULL, NULL},
@@ -623,7 +627,8 @@ static void test_runs(void) {
 
 // A proof of a TF0 or TF1 problem cites the input's records by their names,
 // and the tag axioms as introduced; a conjecture arithmetic decides cites
-// the axioms the decision read.
+// the axioms the decision read, also when only the wide pass (matching
+// modulo arithmetic, completing a binding) finds their instances.
 static void test_proof_leaves(void) {
   static const struct {
     const char *file;
@@ -639,6 +644,15 @@ static void test_proof_leaves(void) {
      {"inference(arithmetic_decision, [status(thm)], [inference(theory_normalization, "
       "[status(thm)], [file('",
       "decided.p', square_mean)]), file('", "decided.p', range_p)])"}},
+    {"tfa/shifted.p",
+     {"inference(arithmetic_decision, [status(thm)], [", "shifted.p', g_f_nonnegative)",
+      "shifted.p', g_f_shift)])"}},
+    {"tfa/monotone.p",
+     {"inference(arithmetic_decision, [status(thm)], [", "monotone.p', f_step)",
+      "monotone.p', f_increasing)])"}},
+    {"tfa/remainder.p",
+     {"inference(arithmetic_decision, [status(thm)], [", "remainder.p', rem_of_sum)",
+      "remainder.p', rem_unique)])"}},
   };
   for (size_t c = 0; c < sizeof k / sizeof k[0]; c++) {
     char path[1024];

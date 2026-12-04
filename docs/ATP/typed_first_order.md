@@ -151,6 +151,38 @@ AVATAR hands to an SMT solver, a decision procedure):
    embedding. When every case is refuted the conjecture becomes `$true`.
    The caps (cases, products, monomials, rows, two seconds) only leave a
    case unrefuted.
+
+   When that fails, a second, wider pass runs, for the instances syntactic
+   matching misses (what Vampire's unification with abstraction and theory
+   instantiation reach in the search):
+
+   - a subterm of a clause that holds only some of its variables is a
+     pattern too, and matching is modulo arithmetic: where the pattern has
+     a sum, a product, a negation or a numeral, or a variable already
+     bound, and the term differs, the equation of the two is set aside,
+     then solved for its one unbound variable when that has a coefficient
+     of 1 or -1 (any nonzero one over `$rat` and `$real`) and occurs in no
+     other atom. One left with no unbound variable must hold as written or
+     be a multiple of an equation of the negated conjecture;
+   - a variable no pattern binds is bound by another pattern of the clause,
+     then by matching one of the clause's literals against a literal of the
+     negated conjecture of the other sign, and else ranges over the eight
+     smallest terms of its sort in the conjecture, its Skolem constants
+     included (20000 matches in all);
+   - each case first takes up to 16 of its equations as substitutions (an
+     arithmetic one solved for its largest atom with a unit coefficient that
+     occurs in no other monomial, another one rewriting its larger side into
+     the smaller), with canonical forms after each, and counts its atoms and
+     monomials afresh;
+   - before a disjunction is split, its disjuncts the case falsifies (their
+     complement is a literal of the case, or the integer bounds the case
+     puts on single atoms rule them out) are dropped; a disjunction with one
+     disjunct left joins the case, and the one with the fewest is split
+     first.
+
+   It has the same caps but a quarter of a second of processor time, not
+   two seconds, since every slice of the schedule translates the problem
+   again and so runs it again.
 5. **Theory axioms.** A sort that keeps an arithmetic operation after
    evaluation is a theory sort and gets a fixed set of axioms, chosen by
    the symbols the problem uses:
@@ -193,7 +225,11 @@ universal or literal), instances of axioms and steps that hold in the
 standard models: a product of nonnegative quantities is nonnegative, a
 square is nonnegative, a nonnegative combination of inequalities holds, a
 bound on an integer quantity rounds to an integer, and a case split covers
-every case. A refutation of the translation therefore refutes the problem
+every case. The wider pass changes only which instances are tried (an
+instance of a universal clause holds whatever terms of the right sorts its
+variables are bound to, and an `$int` variable is only bound to an `$int`
+term), and its substitutions and dropped disjuncts follow from the literals
+of the case. A refutation of the translation therefore refutes the problem
 in every model that reads the arithmetic symbols in the standard way. The
 axioms of the first row make every theory sort infinite
 (in `X < Y | Y < X + 1` with `Y = X`, irreflexivity leaves `X < X + 1`, so
@@ -450,9 +486,13 @@ type arguments proves), and a TX1 and a polymorphic arithmetic problem that
 must give up; on those of
 `tests/atp/data/tfa/`: arithmetic theorems (ground, existential, over
 `$int`, `$rat` and `$real`, through the order and through division, one
-decided with an axiom instance whose proof cites the axiom), a
-false conjecture that must not be proved, and a satisfiable problem that
-must not be reported satisfiable; and on those of `tests/atp/data/txf/`:
+decided with an axiom instance whose proof cites the axiom, and three the
+wider pass decides: an instance found by matching modulo arithmetic, one
+completed by a second pattern, and one completed by a literal of the
+conjecture and by its smallest terms), two false conjectures that must not
+be proved (one of them a monotonic function going down, which the wider pass
+instantiates), and a satisfiable problem that must not be reported
+satisfiable; and on those of `tests/atp/data/txf/`:
 FOOL theorems (`$o` variables, the two-value pigeonhole, predicates and
 formulas as arguments, `$ite` under arithmetic, `$let` shadowing, swapping
 and capture), and two false conjectures that must not come out Theorem,

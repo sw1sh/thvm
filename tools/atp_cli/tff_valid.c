@@ -28,6 +28,15 @@
 // as inference(arithmetic_decision, [status(thm)], [...]) with the
 // axioms it read.  Past a cap (TV_*) or a coefficient past 2^60 a case
 // counts as not refuted.
+//
+// When that fails a wide pass (g_tv_wide) tries again with more instances:
+// a subterm holding only some variables is a pattern too, matching is
+// modulo arithmetic (tv_match_mod, tv_solve_deferred), a binding left
+// incomplete is completed by another pattern, by a literal of the negated
+// conjecture or by its smallest terms (tv_complete), a case first
+// substitutes its equations (tv_elim), and a disjunction drops the
+// disjuncts the case falsifies before it is split (tv_refute_wide).  Any
+// instance of a clause holds, so this only changes which are tried.
 
 #include <time.h>
 
@@ -42,10 +51,15 @@
 #define TV_SIGNS  3      // atoms split by sign per case
 #define TV_LPS    1024   // eliminations per conjecture
 #define TV_CPU    2      // seconds per conjecture
+#define TV_WIDE_MS 250   // CPU milliseconds of the wide pass (every schedule slice runs it)
 #define TV_CNF    4      // clauses of an axiom
 #define TV_CLAUSE 8      // literals of a clause
 #define TV_INST   96     // instances of clauses per conjecture
 #define TV_BIG    (1LL << 60)
+#define TV_DEFER  4      // equations a pattern sets aside when matched modulo arithmetic
+#define TV_ENUM   8      // terms a variable no pattern binds ranges over
+#define TV_ELIM   16     // equations a leaf eliminates
+#define TV_TRIES  20000  // matches tried completing the patterns of a conjecture
 
 enum { TV_GE, TV_GT, TV_EQ };
 
@@ -79,6 +93,7 @@ typedef struct TvFact {
   I10Lit **lits;
   int n;
   I10Vec pats;
+  I10Vec part;      // the wide pass: subterms with an uninterpreted head and some variables
 } TvFact;
 
 static I10StrMap g_tv_defs;     // predicate name -> index + 1 in g_tv_defv
@@ -98,6 +113,18 @@ static int       g_tv_mat[TV_COLS][TV_DEG];
 static int       g_tv_leaves;
 static int       g_tv_lps;
 static clock_t   g_tv_t0;
+static int       g_tv_wide;     // the second pass: matching modulo arithmetic,
+                                // partial patterns, congruence by elimination
+static int       g_tv_tries;
+static I10Vec    g_tv_ground;   // the literals of the negated conjecture (I10Lit *)
+static I10Vec    g_tv_hyp;      // l - r of its arithmetic equations (TnPoly *)
+
+// The pass's CPU budget is spent.
+static int tv_spent(void) {
+  clock_t lim = g_tv_wide ? (clock_t)TV_WIDE_MS * CLOCKS_PER_SEC / 1000
+                          : (clock_t)TV_CPU * CLOCKS_PER_SEC;
+  return clock() - g_tv_t0 > lim;
+}
 
 static void tv_use(const char *tag) {
   if (!i10_ss_has(&g_tv_used, tag)) {
@@ -107,6 +134,18 @@ static void tv_use(const char *tag) {
 }
 
 // --- atoms, monomials, polynomials ------------------------------------------
+
+static int tv_mono(const int *at, int deg);
+
+// No atoms, and the constant monomial alone: per pass, and in the wide pass
+// per conjunction.
+static void tv_tables(void) {
+  memset(&g_tv_akey, 0, sizeof g_tv_akey);
+  memset(&g_tv_mkey, 0, sizeof g_tv_mkey);
+  g_tv_natoms = 0;
+  g_tv_nmono = 0;
+  tv_mono(NULL, 0);
+}
 
 // The id of an atom, x and $to_rat(x) alike, or -1 past the cap.
 static int tv_atom(const I10Term *t) {
@@ -614,6 +653,321 @@ static int tv_match(const I10Term *p, const I10Term *t, I10VSet vs, I10Term **bi
   return 1;
 }
 
+// --- the wide pass ----------------------------------------------------------
+
+// A pattern matched modulo arithmetic: where p and t of an arithmetic sort
+// differ and p is a sum, product, negation or numeral (or a bound variable),
+// the equation p = t is set aside and solved once matching is done.
+typedef struct TvMatch {
+  I10VSet vs;
+  I10Term **bind;
+  const I10Term *dp[TV_DEFER];
+  const I10Term *dt[TV_DEFER];
+  int nd;
+} TvMatch;
+
+static int tv_defer(TvMatch *m, const I10Term *p, const I10Term *t) {
+  int s = tn_sort(t);
+  if (m->nd == TV_DEFER || s < 0 || (p->var == NULL && tn_sort(p) != s)) {
+    return 0;
+  }
+  m->dp[m->nd] = p;
+  m->dt[m->nd++] = t;
+  return 1;
+}
+
+static int tv_match_mod(const I10Term *p, const I10Term *t, TvMatch *m) {
+  if (p->var != NULL) {
+    for (int i = 0; i < m->vs.n; i++) {
+      if (m->vs.v[i] == p->var) {
+        if (m->bind[i] == NULL) {
+          m->bind[i] = (I10Term *)t;
+          return 1;
+        }
+        return strcmp(tn_key(m->bind[i]), tn_key(t)) == 0 || tv_defer(m, p, t);
+      }
+    }
+    return t->var == p->var;
+  }
+  if (t->var == NULL && p->nargs == t->nargs && strcmp(p->fun->name->base, t->fun->name->base) == 0) {
+    I10Term **save = (I10Term **)i10_alloc(sizeof(I10Term *) * (size_t)(m->vs.n + 1));
+    memcpy(save, m->bind, sizeof(I10Term *) * (size_t)m->vs.n);
+    int nd = m->nd, ok = 1;
+    for (int i = 0; i < p->nargs && ok; i++) {
+      ok = tv_match_mod(p->args[i], t->args[i], m);
+    }
+    if (ok) {
+      return 1;
+    }
+    memcpy(m->bind, save, sizeof(I10Term *) * (size_t)m->vs.n);
+    m->nd = nd;
+  }
+  int op = tn_op(p);
+  int arith = op == TA_SUM || op == TA_NEG || op == TA_PROD || ta_num_of(p) != NULL;
+  return arith && tv_defer(m, p, t);
+}
+
+// p with the bound variables of m substituted.
+static I10Term *tv_bound(const TvMatch *m, const I10Term *p) {
+  I10Term *r = (I10Term *)p;
+  for (int i = 0; i < m->vs.n; i++) {
+    if (m->bind[i] != NULL) {
+      r = tf_sub_term(r, m->vs.v[i], m->bind[i]);
+    }
+  }
+  return r;
+}
+
+// d = 0 is a multiple of an equation of the negated conjecture.
+static int tv_implied(const TnPoly *d) {
+  for (int h = 0; h < g_tv_hyp.n; h++) {
+    const TnPoly *e = (const TnPoly *)g_tv_hyp.v[h];
+    int same = e->s == d->s && e->n == d->n;
+    for (int i = 0; same && i < d->n; i++) {
+      const TaNum *x = &d->m[i]->c, *y = &e->m[i]->c, *x0 = &d->m[0]->c, *y0 = &e->m[0]->c;
+      same = strcmp(d->m[i]->key, e->m[i]->key) == 0 &&
+             (ta_i128)x->n * y0->n * y->d * x0->d == (ta_i128)y->n * x0->n * x->d * y0->d;
+    }
+    if (same) {
+      return 1;
+    }
+  }
+  return 0;
+}
+
+// The set-aside equations of m solved, each in turn for its one unbound
+// variable when that has a unit coefficient (any nonzero one over $rat and
+// $real) and occurs in no other atom: 1 when all hold.
+static int tv_solve_deferred(TvMatch *m) {
+  char done[TV_DEFER] = {0};
+  int left = m->nd;
+  for (int progress = 1; progress && left > 0;) {
+    progress = 0;
+    for (int k = 0; k < m->nd; k++) {
+      if (done[k]) {
+        continue;
+      }
+      int s = tn_sort(m->dt[k]);
+      g_tn_fail = 0;
+      TnPoly *d = tn_add(tn_poly(tv_bound(m, m->dp[k]), s),
+                         tn_scale(tn_poly(m->dt[k], s), tn_num(s, -1)));
+      if (g_tn_fail) {
+        return 0;
+      }
+      int nfree = 0, x = -1, at = -1;
+      for (int v = 0; v < m->vs.n; v++) {
+        if (m->bind[v] != NULL) {
+          continue;
+        }
+        int lin = -1, other = 0;
+        for (int i = 0; i < d->n; i++) {
+          const TnMono *mo = d->m[i];
+          if (mo->n == 1 && mo->atoms[0]->var == m->vs.v[v]) {
+            lin = i;
+            continue;
+          }
+          for (int j = 0; j < mo->n; j++) {
+            other |= tn_occurs(mo->atoms[j], m->vs.v[v]);
+          }
+        }
+        if (lin >= 0 || other) {
+          nfree++;
+          if (lin >= 0 && !other) {
+            x = v;
+            at = lin;
+          }
+        }
+      }
+      if (nfree == 0) {
+        if (d->n != 0 && !tv_implied(d)) {
+          return 0;
+        }
+      } else if (nfree == 1 && x >= 0) {
+        const TnMono *mx = d->m[at];
+        TaNum f;
+        if ((s == TA_INT && mx->c.n != 1 && mx->c.n != -1) ||
+            !ta_make(s, -(ta_i128)mx->c.d, mx->c.n, &f)) {
+          return 0;
+        }
+        TnPoly *rest = tn_new(s, d->n);
+        for (int i = 0; i < d->n; i++) {
+          if (i != at) {
+            rest->m[rest->n++] = d->m[i];
+          }
+        }
+        rest = tn_scale(rest, f);
+        if (g_tn_fail) {
+          return 0;
+        }
+        m->bind[x] = tn_render(rest, 0, NULL);
+      } else {
+        continue;
+      }
+      done[k] = 1;
+      left--;
+      progress = 1;
+    }
+  }
+  return left == 0;
+}
+
+static int tv_size(const I10Term *t) {
+  int n = 1;
+  for (int i = 0; t->var == NULL && i < t->nargs; i++) {
+    n += tv_size(t->args[i]);
+  }
+  return n;
+}
+
+// The sort of a term, as its declaration names it.
+static const char *tv_sort_of(const I10Term *t) {
+  if (t->var != NULL) {
+    return te_var_sort(t->var);
+  }
+  int s = tn_sort(t);
+  if (s >= 0) {
+    return k_ta_sort[s];
+  }
+  if (t->fun->name->base[0] == '\x02') {
+    return "$o";
+  }
+  const TeSym *y = te_sym_find(t->fun->name->base);
+  return (y != NULL) ? y->res : "$i";
+}
+
+// Does a proper subterm of t have key k?
+static int tv_inside(const I10Term *t, const char *k) {
+  for (int i = 0; t->var == NULL && i < t->nargs; i++) {
+    if (strcmp(tn_key(t->args[i]), k) == 0 || tv_inside(t->args[i], k)) {
+      return 1;
+    }
+  }
+  return 0;
+}
+
+// t with every subterm of key k replaced by v.
+static I10Term *tv_replace(I10Term *t, const char *k, I10Term *v) {
+  if (strcmp(tn_key(t), k) == 0) {
+    return v;
+  }
+  if (t->var != NULL || t->nargs == 0) {
+    return t;
+  }
+  I10Term **args = (I10Term **)i10_alloc(sizeof(I10Term *) * (size_t)(t->nargs + 1));
+  for (int i = 0; i < t->nargs; i++) {
+    args[i] = tv_replace(t->args[i], k, v);
+  }
+  return i10_app(t->fun, args, t->nargs);
+}
+
+// The literal with key k replaced by v (when k) and its terms canonical.
+static I10Lit *tv_canon_lit(const I10Lit *l, const char *k, I10Term *v) {
+  I10Term *a = l->a->l, *b = l->a->r;
+  if (k != NULL) {
+    a = tv_replace(a, k, v);
+    b = (b != NULL) ? tv_replace(b, k, v) : NULL;
+  }
+  g_tn_fail = 0;
+  I10Term *ca = tn_term(a), *cb = (b != NULL) ? tn_term(b) : NULL;
+  if (g_tn_fail) {
+    ca = a;
+    cb = b;
+  }
+  return i10_lit(l->neg, i10_atom(l->a->eq, ca, cb));
+}
+
+// An equation solved for one of its atoms, the largest that has a unit
+// coefficient (any nonzero one over $rat and $real) and occurs in no other
+// atom, or for the larger side of an equation of another sort: 1 with the
+// atom *a and its value *v.
+static int tv_orient(const I10Atom *e, I10Term **a, I10Term **v) {
+  int s = tn_sort(e->l), best = -1;
+  if (s < 0) {
+    const char *kl = tn_key(e->l), *kr = tn_key(e->r);
+    int c = tv_size(e->l) - tv_size(e->r);
+    c = (c != 0) ? c : strcmp(kl, kr);
+    I10Term *big = (c > 0) ? e->l : e->r, *small = (c > 0) ? e->r : e->l;
+    if (c == 0 || tv_inside(small, tn_key(big)) || strcmp(tn_key(small), tn_key(big)) == 0) {
+      return 0;
+    }
+    *a = big;
+    *v = small;
+    return 1;
+  }
+  g_tn_fail = 0;
+  TnPoly *d = tn_add(tn_poly(e->l, s), tn_scale(tn_poly(e->r, s), tn_num(s, -1)));
+  if (g_tn_fail) {
+    return 0;
+  }
+  for (int i = 0; i < d->n; i++) {
+    const TnMono *m = d->m[i];
+    if (m->n != 1 || (s == TA_INT && m->c.n != 1 && m->c.n != -1)) {
+      continue;
+    }
+    int free_of = 1;
+    for (int j = 0; j < d->n && free_of; j++) {
+      for (int q = 0; j != i && q < d->m[j]->n && free_of; q++) {
+        free_of = !tv_inside(d->m[j]->atoms[q], m->keys[0]);
+      }
+    }
+    if (free_of && (best < 0 || tv_size(m->atoms[0]) > tv_size(d->m[best]->atoms[0]))) {
+      best = i;
+    }
+  }
+  TaNum f;
+  if (best < 0 || !ta_make(s, -(ta_i128)d->m[best]->c.d, d->m[best]->c.n, &f)) {
+    return 0;
+  }
+  TnPoly *rest = tn_new(s, d->n);
+  for (int i = 0; i < d->n; i++) {
+    if (i != best) {
+      rest->m[rest->n++] = d->m[i];
+    }
+  }
+  rest = tn_scale(rest, f);
+  if (g_tn_fail) {
+    return 0;
+  }
+  *a = d->m[best]->atoms[0];
+  *v = tn_render(rest, 0, NULL);
+  return 1;
+}
+
+// Congruence by elimination: the leaf's literals with canonical terms, and
+// each of up to TV_ELIM equations solved for an atom that is then replaced
+// by its value in every other literal, as Gaussian elimination would; an
+// atom eliminated never comes back.  Every literal holds in the leaf, so
+// the replacements keep its meaning.  Into *out; returns their number.
+static int tv_elim(I10Lit **ls, int n, I10Lit ***out) {
+  I10Lit **r = (I10Lit **)i10_alloc(sizeof(I10Lit *) * (size_t)(n + 1));
+  char *used = (char *)i10_alloc((size_t)n + 1);
+  for (int i = 0; i < n; i++) {
+    r[i] = tv_canon_lit(ls[i], NULL, NULL);
+    used[i] = 0;
+  }
+  for (int round = 0; round < TV_ELIM; round++) {
+    int best = -1;
+    I10Term *a = NULL, *v = NULL;
+    for (int i = 0; i < n && best < 0; i++) {
+      if (!used[i] && !r[i]->neg && r[i]->a->eq && tv_orient(r[i]->a, &a, &v)) {
+        best = i;
+      }
+    }
+    if (best < 0) {
+      break;
+    }
+    used[best] = 1;
+    const char *k = tn_key(a);
+    for (int j = 0; j < n; j++) {
+      if (j != best) {
+        r[j] = tv_canon_lit(r[j], k, v);
+      }
+    }
+  }
+  *out = r;
+  return n;
+}
+
 typedef struct TvLeaf {
   I10Vec rows;              // TvRow *
   TvPoly *dis[TV_DISEQ];    // disequations p != 0
@@ -736,7 +1090,7 @@ static void tv_products(TvLeaf *lf) {
 // The leaf's rows with their products are contradictory.
 static int tv_case(TvLeaf *lf) {
   int n = lf->rows.n;
-  if (++g_tv_lps > TV_LPS || clock() - g_tv_t0 > TV_CPU * CLOCKS_PER_SEC) {
+  if (++g_tv_lps > TV_LPS || tv_spent()) {
     return 0;
   }
   tv_products(lf);
@@ -783,6 +1137,10 @@ static int tv_unsigned(const TvLeaf *lf, int *at) {
 static int tv_leaf(I10Lit **ls, int n) {
   TvLeaf lf;
   memset(&lf, 0, sizeof lf);
+  if (g_tv_wide) {
+    tv_tables();
+    n = tv_elim(ls, n, &ls);
+  }
   for (int i = 0; i < n && !lf.contra; i++) {
     tv_add_lit(&lf, ls[i]);
   }
@@ -893,6 +1251,225 @@ static I10Form *tv_nnf(const I10Form *f, int pos, int depth) {
   }
 }
 
+// The wide pass's unit propagation: the atoms of the literals of a branch by
+// sign, and integer bounds on the int atoms its comparisons bound alone.
+typedef struct TvBounds {
+  I10StrSet   pos, neg;
+  int         n, contra;
+  const char *key[TV_ATOMS];
+  long long   lo[TV_ATOMS], hi[TV_ATOMS];
+  int         has[TV_ATOMS];   // 1: lo, 2: hi
+} TvBounds;
+
+// The int literal lit as d rel 0, or NULL.
+static TnPoly *tv_int_rel(const I10Lit *lit, int *rel) {
+  const I10Atom *a = lit->a;
+  const I10Term *l, *r;
+  if (a->eq) {
+    if (lit->neg || tn_sort(a->l) != TA_INT) {
+      return NULL;
+    }
+    l = a->l;
+    r = a->r;
+    *rel = TV_EQ;
+  } else if (tn_op(a->l) == TA_LESS && tn_sort(a->l->args[0]) == TA_INT) {
+    l = a->l->args[lit->neg ? 0 : 1];
+    r = a->l->args[lit->neg ? 1 : 0];
+    *rel = lit->neg ? TV_GE : TV_GT;
+  } else {
+    return NULL;
+  }
+  g_tn_fail = 0;
+  TnPoly *d = tn_add(tn_poly(l, TA_INT), tn_scale(tn_poly(r, TA_INT), tn_num(TA_INT, -1)));
+  if (g_tn_fail) {
+    return NULL;
+  }
+  for (int i = 0; i < d->n; i++) {
+    const TnMono *m = d->m[i];
+    if (m->n > 1 || m->c.d != 1 || m->c.n > TV_BIG >> 20 || m->c.n < -(TV_BIG >> 20)) {
+      return NULL;
+    }
+  }
+  return d;
+}
+
+static int tv_bound_ix(const TvBounds *b, const char *key) {
+  for (int i = 0; i < b->n; i++) {
+    if (strcmp(b->key[i], key) == 0) {
+      return i;
+    }
+  }
+  return -1;
+}
+
+// a * x rel k narrows the bounds of x.
+static void tv_bound_put(TvBounds *b, const char *key, long long a, long long k, int rel) {
+  int i = tv_bound_ix(b, key);
+  if (i < 0) {
+    if (b->n == TV_ATOMS) {
+      return;
+    }
+    i = b->n++;
+    b->key[i] = key;
+    b->has[i] = 0;
+  }
+  if (rel == TV_EQ && k % a != 0) {
+    b->contra = 1;
+    return;
+  }
+  long long fl = tv_floor_div(k, a), ce = -tv_floor_div(-k, a);
+  int up = (a < 0);   // a * x >= k bounds x from above when a < 0
+  if (rel == TV_EQ || !up) {
+    long long lo = (rel == TV_EQ) ? k / a : ce;
+    if (!(b->has[i] & 1) || lo > b->lo[i]) {
+      b->lo[i] = lo;
+    }
+    b->has[i] |= 1;
+  }
+  if (rel == TV_EQ || up) {
+    long long hi = (rel == TV_EQ) ? k / a : fl;
+    if (!(b->has[i] & 2) || hi < b->hi[i]) {
+      b->hi[i] = hi;
+    }
+    b->has[i] |= 2;
+  }
+  if (b->has[i] == 3 && b->lo[i] > b->hi[i]) {
+    b->contra = 1;
+  }
+}
+
+// The bounds the literals ls give.
+static void tv_bounds(TvBounds *b, const I10Vec *ls) {
+  memset(b, 0, sizeof *b);
+  for (int i = 0; i < ls->n; i++) {
+    const I10Lit *lit = (const I10Lit *)ls->v[i];
+    i10_ss_add(lit->neg ? &b->neg : &b->pos, tn_lit_key(0, lit->a));
+    int rel;
+    TnPoly *d = tv_int_rel(lit, &rel);
+    if (d == NULL || d->n == 0 || d->n > 2) {
+      continue;
+    }
+    long long c = (d->m[d->n - 1]->n == 0) ? d->m[d->n - 1]->c.n : 0;
+    const TnMono *x = (d->m[0]->n == 1) ? d->m[0] : NULL;
+    if (x == NULL || (d->n == 2 && d->m[1]->n != 0)) {
+      continue;
+    }
+    // a * x + c rel 0, an integral > as >= 1
+    tv_bound_put(b, x->key, x->c.n, (rel == TV_GT) ? 1 - c : -c, rel == TV_EQ ? TV_EQ : TV_GE);
+  }
+}
+
+// The disjunct f is false where the literals of b hold.
+static int tv_dead(const TvBounds *b, const I10Form *f) {
+  if (f->kind != I10F_LIT) {
+    return 0;
+  }
+  const I10Lit *lit = f->lit;
+  if (i10_ss_has(lit->neg ? &b->pos : &b->neg, tn_lit_key(0, lit->a))) {
+    return 1;
+  }
+  int rel;
+  TnPoly *d = tv_int_rel(lit, &rel);
+  if (d == NULL) {
+    return 0;
+  }
+  ta_i128 lo = 0, hi = 0;
+  int has_lo = 1, has_hi = 1;
+  for (int i = 0; i < d->n; i++) {
+    const TnMono *m = d->m[i];
+    if (m->n == 0) {
+      lo += m->c.n;
+      hi += m->c.n;
+      continue;
+    }
+    int j = tv_bound_ix(b, m->key);
+    int h = (j < 0) ? 0 : b->has[j];
+    long long a = m->c.n;
+    if ((h & (a > 0 ? 1 : 2)) && has_lo) {
+      lo += (ta_i128)a * ((a > 0) ? b->lo[j] : b->hi[j]);
+    } else {
+      has_lo = 0;
+    }
+    if ((h & (a > 0 ? 2 : 1)) && has_hi) {
+      hi += (ta_i128)a * ((a > 0) ? b->hi[j] : b->lo[j]);
+    } else {
+      has_hi = 0;
+    }
+  }
+  switch (rel) {
+    case TV_GT:
+      return has_hi && hi <= 0;
+    case TV_GE:
+      return has_hi && hi < 0;
+    default:
+      return (has_hi && hi < 0) || (has_lo && lo > 0);
+  }
+}
+
+static int tv_refute(const I10Vec *ls, I10Form *const *fs, int nf);
+
+// tv_refute in the wide pass: the disjunctions with one disjunct left that
+// the literals do not falsify are taken as they are, all at once, then the
+// one with the fewest is split.
+static int tv_refute_wide(I10Vec *lits, I10Vec *ors) {
+  if (tv_spent()) {
+    return 0;
+  }
+  TvBounds b;
+  tv_bounds(&b, lits);
+  if (b.contra) {
+    return 1;
+  }
+  I10Vec rest = {NULL, 0, 0};
+  int best = -1, bestn = 0, units = 0;
+  for (int i = 0; i < ors->n; i++) {
+    const I10Form *o = (const I10Form *)ors->v[i];
+    int live = 0, last = -1;
+    for (int j = 0; j < o->n; j++) {
+      if (!tv_dead(&b, o->k[j])) {
+        live++;
+        last = j;
+      }
+    }
+    if (live == 0) {
+      return 1;
+    }
+    if (live == 1) {
+      i10_push(&rest, o->k[last]);
+      units++;
+      continue;
+    }
+    if (best < 0 || live < bestn) {
+      best = rest.n;
+      bestn = live;
+    }
+    i10_push(&rest, (void *)o);
+  }
+  if (units > 0) {
+    return tv_refute(lits, (I10Form *const *)rest.v, rest.n);
+  }
+  if (++g_tv_leaves > TV_LEAVES) {
+    return 0;
+  }
+  if (tv_leaf((I10Lit **)lits->v, lits->n)) {
+    return 1;
+  }
+  if (rest.n == 0) {
+    return 0;
+  }
+  const I10Form *o = (const I10Form *)rest.v[best];
+  for (int j = 0; j < o->n; j++) {
+    if (tv_dead(&b, o->k[j])) {
+      continue;
+    }
+    rest.v[best] = o->k[j];
+    if (!tv_refute(lits, (I10Form *const *)rest.v, rest.n)) {
+      return 0;
+    }
+  }
+  return 1;
+}
+
 // The literals ls and the formulas fs (in negation normal form) are
 // contradictory together: each disjunction is split, the first one first.
 static int tv_refute(const I10Vec *ls, I10Form *const *fs, int nf) {
@@ -916,6 +1493,9 @@ static int tv_refute(const I10Vec *ls, I10Form *const *fs, int nf) {
     } else {
       i10_push(&ors, f);
     }
+  }
+  if (g_tv_wide) {
+    return tv_refute_wide(&lits, &ors);
   }
   if (++g_tv_leaves > TV_LEAVES) {
     return 0;
@@ -950,6 +1530,29 @@ static void tv_pats(TvFact *f, I10Term *t) {
   }
   for (int i = 0; i < t->nargs; i++) {
     tv_pats(f, t->args[i]);
+  }
+}
+
+// The subterms of t with an uninterpreted head that hold some of vs and
+// are no pattern already.
+static void tv_parts(TvFact *f, I10Term *t) {
+  if (t->var != NULL) {
+    return;
+  }
+  if (t->fun->name->base[0] != '\x01' && t->fun->name->base[0] != '\x02') {
+    int some = 0;
+    for (int v = 0; v < f->vs.n && !some; v++) {
+      some = tn_occurs(t, f->vs.v[v]);
+    }
+    for (int j = 0; j < f->pats.n && some; j++) {
+      some = f->pats.v[j] != t;
+    }
+    if (some) {
+      i10_push(&f->part, t);
+    }
+  }
+  for (int i = 0; i < t->nargs; i++) {
+    tv_parts(f, t->args[i]);
   }
 }
 
@@ -1103,19 +1706,27 @@ static void tv_setup(void) {
           tv_pats(t, t->lits[j]->a->r);
         }
       }
-      if (t->pats.n > 0) {
+      for (int j = 0; j < cl->n; j++) {
+        tv_parts(t, t->lits[j]->a->l);
+        if (t->lits[j]->a->eq) {
+          tv_parts(t, t->lits[j]->a->r);
+        }
+      }
+      if (t->pats.n > 0 || t->part.n > 0) {
         i10_push(&g_tv_facts, t);
       }
     }
   }
 }
 
-// The subterms of t not yet in seen, into terms.
+// The subterms of t not yet in seen, into terms; in the wide pass its
+// variables too, the constants of the negated conjecture a variable may range
+// over.
 static void tv_subterms(const I10Term *t, I10Vec *terms, I10StrSet *seen) {
-  if (t->var != NULL) {
+  if (t->var != NULL && !g_tv_wide) {
     return;
   }
-  for (int i = 0; i < t->nargs; i++) {
+  for (int i = 0; t->var == NULL && i < t->nargs; i++) {
     tv_subterms(t->args[i], terms, seen);
   }
   const char *k = tn_key(t);
@@ -1138,74 +1749,208 @@ static void tv_form_terms(const I10Form *f, I10Vec *terms, I10StrSet *seen) {
   }
 }
 
+// The instance of fact k under bind, in negation normal form and without
+// its false literals, into out unless done holds it: 0 when it is false.
+static int tv_emit(int k, I10Term **bind, I10StrSet *done, I10Vec *out) {
+  const TvFact *f = (const TvFact *)g_tv_facts.v[k];
+  const char *key = i10_fmt("%d", k);
+  for (int v = 0; v < f->vs.n; v++) {
+    key = i10_fmt("%s,%s", key, tn_key(bind[v]));
+  }
+  if (i10_ss_has(done, key) || out->n >= TV_INST) {
+    return 1;
+  }
+  i10_ss_add(done, key);
+  I10Form **ks = (I10Form **)i10_alloc(sizeof(I10Form *) * (size_t)(f->n + 1));
+  int n = 0;
+  for (int c = 0; c < f->n; c++) {
+    I10Term *l = f->lits[c]->a->l, *r = f->lits[c]->a->r;
+    for (int v = 0; v < f->vs.n; v++) {
+      l = tf_sub_term(l, f->vs.v[v], bind[v]);
+      r = (r != NULL) ? tf_sub_term(r, f->vs.v[v], bind[v]) : NULL;
+    }
+    I10Form *g = tn_lit(i10_lit(f->lits[c]->neg, i10_atom(f->lits[c]->a->eq, l, r)));
+    if (i10_is_true(g)) {
+      return 1;
+    }
+    if (!i10_is_false(g)) {
+      ks[n++] = tv_nnf(g, 1, 0);
+    }
+  }
+  tv_use(f->tag);
+  if (n == 0) {
+    return 0;
+  }
+  i10_push(out, (n == 1) ? ks[0] : i10_flist(I10F_OR, ks, n));
+  return 1;
+}
+
+// The wide pass: the binding of fact k completed, a variable at a time, by
+// another of its patterns matched on the terms, by one of its literals
+// matched on a literal of the negated conjecture of the other sign, or, when
+// neither binds it, by each of the TV_ENUM smallest terms of its sort; every
+// complete binding emitted.  0 when an instance is false.
+static int tv_complete(int k, I10Term **bind, const I10Vec *terms, I10StrSet *done,
+                       I10Vec *out, int depth) {
+  const TvFact *f = (const TvFact *)g_tv_facts.v[k];
+  int u = 0;
+  while (u < f->vs.n && bind[u] != NULL) {
+    u++;
+  }
+  if (u == f->vs.n) {
+    return tv_emit(k, bind, done, out);
+  }
+  if (depth >= 3 || out->n >= TV_INST || ++g_tv_tries > TV_TRIES || tv_spent()) {
+    return 1;
+  }
+  I10Term **b = (I10Term **)i10_alloc(sizeof(I10Term *) * (size_t)(f->vs.n + 1));
+  int bound = 0;
+  for (int j = 0; j < f->pats.n + f->part.n; j++) {
+    const I10Term *q = (const I10Term *)((j < f->pats.n) ? f->pats.v[j] : f->part.v[j - f->pats.n]);
+    if (!tn_occurs(q, f->vs.v[u])) {
+      continue;
+    }
+    for (int i = 0; i < terms->n && g_tv_tries <= TV_TRIES; i++) {
+      TvMatch m = {f->vs, b, {NULL}, {NULL}, 0};
+      memcpy(b, bind, sizeof(I10Term *) * (size_t)f->vs.n);
+      g_tv_tries++;
+      if (tv_match_mod(q, (const I10Term *)terms->v[i], &m) && tv_solve_deferred(&m) &&
+          b[u] != NULL) {
+        bound = 1;
+        if (!tv_complete(k, b, terms, done, out, depth + 1)) {
+          return 0;
+        }
+        b = (I10Term **)i10_alloc(sizeof(I10Term *) * (size_t)(f->vs.n + 1));
+      }
+    }
+  }
+  for (int c = 0; c < f->n; c++) {
+    const I10Lit *l = f->lits[c];
+    int has = tn_occurs(l->a->l, f->vs.v[u]) || (l->a->r != NULL && tn_occurs(l->a->r, f->vs.v[u]));
+    for (int g = 0; has && g < g_tv_ground.n; g++) {
+      const I10Lit *h = (const I10Lit *)g_tv_ground.v[g];
+      if (h->neg == l->neg || h->a->eq != l->a->eq) {
+        continue;
+      }
+      for (int swap = 0; swap < (l->a->eq ? 2 : 1); swap++) {
+        TvMatch m = {f->vs, b, {NULL}, {NULL}, 0};
+        memcpy(b, bind, sizeof(I10Term *) * (size_t)f->vs.n);
+        g_tv_tries++;
+        const I10Term *hl = swap ? h->a->r : h->a->l, *hr = swap ? h->a->l : h->a->r;
+        if (tv_match_mod(l->a->l, hl, &m) && (!l->a->eq || tv_match_mod(l->a->r, hr, &m)) &&
+            tv_solve_deferred(&m) && b[u] != NULL) {
+          bound = 1;
+          if (!tv_complete(k, b, terms, done, out, depth + 1)) {
+            return 0;
+          }
+          b = (I10Term **)i10_alloc(sizeof(I10Term *) * (size_t)(f->vs.n + 1));
+        }
+      }
+    }
+  }
+  if (bound) {
+    return 1;
+  }
+  const char *sort = te_var_sort(f->vs.v[u]);
+  const I10Term *pick[TV_ENUM];
+  int np = 0;
+  for (int i = 0; i < terms->n; i++) {
+    const I10Term *t = (const I10Term *)terms->v[i];
+    if (strcmp(tv_sort_of(t), sort) != 0) {
+      continue;
+    }
+    int at = np;
+    while (at > 0 && tv_size(pick[at - 1]) > tv_size(t)) {
+      at--;
+    }
+    if (at < TV_ENUM) {
+      for (int j = (np < TV_ENUM) ? np : TV_ENUM - 1; j > at; j--) {
+        pick[j] = pick[j - 1];
+      }
+      pick[at] = t;
+      np += np < TV_ENUM;
+    }
+  }
+  for (int i = 0; i < np; i++) {
+    memcpy(b, bind, sizeof(I10Term *) * (size_t)f->vs.n);
+    b[u] = (I10Term *)pick[i];
+    if (!tv_complete(k, b, terms, done, out, depth + 1)) {
+      return 0;
+    }
+    b = (I10Term **)i10_alloc(sizeof(I10Term *) * (size_t)(f->vs.n + 1));
+  }
+  return 1;
+}
+
 // The instances of the clauses on the terms from the index from on, in
 // negation normal form and without their false literals, into out: 0 when
-// one is false.
+// one is false.  The first pass matches the patterns that hold every
+// variable of a clause, syntactically; the wide pass matches modulo
+// arithmetic, and the partial patterns too, completing what they bind.
 static int tv_instances(const I10Vec *terms, int from, I10StrSet *done, I10Vec *out) {
-  for (int i = from; i < terms->n; i++) {
+  for (int i = from; i < terms->n && !(g_tv_wide && tv_spent()); i++) {
     const I10Term *t = (const I10Term *)terms->v[i];
     for (int k = 0; k < g_tv_facts.n; k++) {
       const TvFact *f = (const TvFact *)g_tv_facts.v[k];
-      for (int j = 0; j < f->pats.n; j++) {
+      int np = g_tv_wide ? f->pats.n + f->part.n : f->pats.n;
+      for (int j = 0; j < np; j++) {
+        const I10Term *q = (const I10Term *)((j < f->pats.n) ? f->pats.v[j] : f->part.v[j - f->pats.n]);
         I10Term **bind = (I10Term **)i10_alloc(sizeof(I10Term *) * (size_t)(f->vs.n + 1));
-        if (!tv_match((const I10Term *)f->pats.v[j], t, f->vs, bind)) {
-          continue;
-        }
-        const char *key = i10_fmt("%d", k);
-        for (int v = 0; v < f->vs.n; v++) {
-          key = i10_fmt("%s,%s", key, tn_key(bind[v]));
-        }
-        if (i10_ss_has(done, key) || out->n >= TV_INST) {
-          continue;
-        }
-        i10_ss_add(done, key);
-        I10Form **ks = (I10Form **)i10_alloc(sizeof(I10Form *) * (size_t)(f->n + 1));
-        int n = 0, sat = 0;
-        for (int c = 0; c < f->n && !sat; c++) {
-          I10Term *l = f->lits[c]->a->l, *r = f->lits[c]->a->r;
-          for (int v = 0; v < f->vs.n; v++) {
-            l = tf_sub_term(l, f->vs.v[v], bind[v]);
-            r = (r != NULL) ? tf_sub_term(r, f->vs.v[v], bind[v]) : NULL;
+        if (!g_tv_wide) {
+          if (tv_match(q, t, f->vs, bind) && !tv_emit(k, bind, done, out)) {
+            return 0;
           }
-          I10Form *g = tn_lit(i10_lit(f->lits[c]->neg, i10_atom(f->lits[c]->a->eq, l, r)));
-          if (i10_is_true(g)) {
-            sat = 1;
-          } else if (!i10_is_false(g)) {
-            ks[n++] = tv_nnf(g, 1, 0);
-          }
-        }
-        if (sat) {
           continue;
         }
-        tv_use(f->tag);
-        if (n == 0) {
+        TvMatch m = {f->vs, bind, {NULL}, {NULL}, 0};
+        if (tv_match_mod(q, t, &m) && tv_solve_deferred(&m) &&
+            !tv_complete(k, bind, terms, done, out, 0)) {
           return 0;
         }
-        i10_push(out, (n == 1) ? ks[0] : i10_flist(I10F_OR, ks, n));
       }
     }
   }
   return 1;
 }
 
-// f, a closed formula, holds in arithmetic given the definitions and facts.
-static int tv_valid(I10Form *f) {
-  memset(&g_tv_akey, 0, sizeof g_tv_akey);
-  memset(&g_tv_mkey, 0, sizeof g_tv_mkey);
+// The literals of the conjunction f, into g_tv_ground, and the differences
+// of its arithmetic equations into g_tv_hyp.
+static void tv_ground_lits(const I10Form *f) {
+  if (f->kind == I10F_LIT) {
+    const I10Atom *a = f->lit->a;
+    int s = a->eq ? tn_sort(a->l) : -1;
+    i10_push(&g_tv_ground, f->lit);
+    if (!f->lit->neg && s >= 0) {
+      g_tn_fail = 0;
+      TnPoly *d = tn_add(tn_poly(a->l, s), tn_scale(tn_poly(a->r, s), tn_num(s, -1)));
+      if (!g_tn_fail && d->n > 0) {
+        i10_push(&g_tv_hyp, d);
+      }
+    }
+  } else if (f->kind == I10F_AND) {
+    for (int i = 0; i < f->n; i++) {
+      tv_ground_lits(f->k[i]);
+    }
+  }
+}
+
+// One pass of the decision on f (g_tv_wide picks which).
+static int tv_pass(I10Form *f) {
   memset(&g_tv_used, 0, sizeof g_tv_used);
   memset(&g_tv_usedv, 0, sizeof g_tv_usedv);
-  g_tv_natoms = 0;
-  g_tv_nmono = 0;
+  memset(&g_tv_ground, 0, sizeof g_tv_ground);
+  memset(&g_tv_hyp, 0, sizeof g_tv_hyp);
   g_tv_leaves = 0;
   g_tv_lps = 0;
-  tv_mono(NULL, 0);
+  g_tv_tries = 0;
+  tv_tables();
   g_tv_t0 = clock();
-  long long counter = g_i10_counter;
   I10Vec fs = {NULL, 0, 0}, terms = {NULL, 0, 0}, none = {NULL, 0, 0};
   I10StrSet seen, done;
   memset(&seen, 0, sizeof seen);
   memset(&done, 0, sizeof done);
   i10_push(&fs, tv_nnf(f, 0, 0));
+  tv_ground_lits((const I10Form *)fs.v[0]);
   int r = 1;
   for (int round = 0, from = 0, upto = 0; round < 2 && r; round++) {
     for (int i = upto; i < fs.n; i++) {
@@ -1215,7 +1960,20 @@ static int tv_valid(I10Form *f) {
     r = tv_instances(&terms, from, &done, &fs);
     from = terms.n;
   }
-  r = !r || tv_refute(&none, (I10Form *const *)fs.v, fs.n);
+  return !r || tv_refute(&none, (I10Form *const *)fs.v, fs.n);
+}
+
+// f, a closed formula, holds in arithmetic given the definitions and facts:
+// the first pass, then when that fails the wide one.
+static int tv_valid(I10Form *f) {
+  long long counter = g_i10_counter;
+  g_tv_wide = 0;
+  int r = tv_pass(f);
+  if (!r) {
+    g_tv_wide = 1;
+    r = tv_pass(f);
+    g_tv_wide = 0;
+  }
   g_i10_counter = counter;
   return r;
 }
