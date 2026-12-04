@@ -1621,7 +1621,7 @@ int main(int argc, char **argv) {
     {
       const char *fs = getenv("THVM_ATP_FOF_SLICE");
       if (fs != NULL && atoi(fs) >= 2 && !tp_input_is_fof(raw) &&
-          !tp_raw_marker(raw, "tff(")) {
+          !tp_raw_marker(raw, "tff(") && !tp_raw_marker(raw, "thf(")) {
         g_cli_szs_wanted = szs;
         g_cli_probpath   = file;
         tp_giveup(TP_GATE_FOF);
@@ -1634,23 +1634,13 @@ int main(int argc, char **argv) {
     // which would run its built-in default problem and emit a spurious
     // proof.  Preprocessing splices the include, so the parse below sees
     // the real clauses.
-    // Higher-order input (thf) is NOT supported: reject BEFORE the
-    // cnf/fof/include detection, so a thf file carrying include()
-    // directives (most do) cannot ride the FOF front-end, and one with
-    // neither cannot fall through to the .pr branch.  A mixed file
-    // with genuine cnf(/fof( records still takes the TPTP path (the
-    // parser ignores the thf records, as before).  Typed first-order
-    // records (tff) are erased to fof after preprocessing (tff_erase.c),
-    // which gives up on anything outside TF0.
-    if (tp_raw_marker(raw, "thf(") && !tp_raw_marker(raw, "tff(")
-        && !tp_raw_marker(raw, "cnf(") && !tp_raw_marker(raw, "fof(")) {
-      g_cli_szs_wanted = szs;
-      g_cli_probpath   = file;
-      free(raw);
-      tp_giveup("higher-order (thf) input is not supported");
-    }
+    // Typed first-order records (tff) are erased to fof after
+    // preprocessing (tff_erase.c), which gives up on anything outside
+    // TF0; higher-order records (thf) are encoded in TF0 first
+    // (thf_encode.c), which gives up on anything outside TH0.
     if (tp_raw_marker(raw, "cnf(") || tp_raw_marker(raw, "fof(")
-        || tp_raw_marker(raw, "tff(") || tp_raw_marker(raw, "include(")) {
+        || tp_raw_marker(raw, "tff(") || tp_raw_marker(raw, "thf(")
+        || tp_raw_marker(raw, "include(")) {
       g_cli_tptp_mode = 1;
       g_cli_szs_wanted = szs;
       g_cli_probpath = file;
@@ -1665,7 +1655,9 @@ int main(int argc, char **argv) {
       char *pre = tp_preprocess(file, raw);
       // Before the renames: the translation refuses numbers, which
       // tp_unquote_names would turn into constants.
-      if (tff_has_record(pre)) {
+      if (thf_has_record(pre)) {
+        pre = thf_encode(pre);
+      } else if (tff_has_record(pre)) {
         pre = tff_erase(pre);
       }
       pre = tp_unquote_names(pre);
@@ -2111,7 +2103,7 @@ int main(int argc, char **argv) {
       tag = (g_atp_bench_status == (int)ATP_PROVED)      ?
                 (g_cli_fof_conjecture ? "Theorem" : "Unsatisfiable") :
             (g_atp_bench_status == (int)ATP_QUEUE_EMPTY) ?
-                (cli_strategy_complete() ? "Satisfiable" : "GaveUp") :
+                (cli_strategy_complete() && !g_cli_thf ? "Satisfiable" : "GaveUp") :
             (g_atp_bench_status == (int)ATP_TIMEOUT)     ? "ResourceOut" :
             // Memory-guard aborts are ResourceOut in the SZS ontology
             // (Timeout is time only; the guard pops fire mid-wall).

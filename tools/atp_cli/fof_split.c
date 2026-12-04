@@ -2402,6 +2402,7 @@ static void fof_one_elt_claim(const char *text) {
   if (why == NULL && g_oe_role_bad) why = "role outside the axiom/conjecture family";
   if (why == NULL && g_cli_tfa) why = "arithmetic input (its theory axioms are incomplete)";
   if (why == NULL && g_cli_tf1) why = "polymorphic input (its models need not be TF1 models)";
+  if (why == NULL && g_cli_thf) why = "higher-order input (its encoding is incomplete)";
   u8 *skind = (u8 *)calloc((size_t)pc_nsyms + 1u, 1u);
   u32 *sarity = (u32 *)calloc((size_t)pc_nsyms + 1u, sizeof(u32));
   signed char *pval = (signed char *)calloc((size_t)pc_nsyms + 1u, 1u);

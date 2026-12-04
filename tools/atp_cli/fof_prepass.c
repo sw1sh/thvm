@@ -109,6 +109,9 @@ static int g_cli_tfa             = 0;
 // Polymorphic input (tff_tf1.c): a model of the translation can witness a
 // type quantifier by an element that is no type, so no model is claimed.
 static int g_cli_tf1             = 0;
+// Higher-order input (thf_encode.c): a model of the encoding is no Henkin
+// model of the problem, so no model is ever claimed.
+static int g_cli_thf             = 0;
 static int g_cli_want_proof;           // set in main; defined near the extractor
 
 // Does the (preprocessed) text need the clausal front-end?  Any fof()

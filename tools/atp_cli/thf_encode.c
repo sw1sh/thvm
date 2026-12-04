@@ -1,0 +1,823 @@
+// ===================================================================
+// TPTP THF (TH0) to TF0: the applicative encoding of higher-order logic
+// ===================================================================
+//
+// A problem of thf() records is translated to tff() text, which
+// tff_erase.c then erases to fof() like any typed problem, so no later
+// stage sees a higher-order term.  The steps, on the terms thf_read.c reads:
+//   * every term is put in beta-eta normal form;
+//   * an equation of type $o becomes an equivalence, and an equation of a
+//     function type with a lambda term on one side becomes the equation of
+//     the two sides applied to a fresh variable, under ! (repeated while a
+//     side is a lambda term), so that a definition c = ^ [X] : t reads
+//     ! [X] : (c @ X = t);
+//   * every lambda term left is lifted: ^ [Xs] : t with free variables Ys
+//     becomes lamN @ Ys for a fresh constant lamN, defined by
+//     ! [Ys, Xs] : (lamN @ Ys @ Xs = t), one per lambda term up to the names
+//     of its variables;
+//   * every type becomes a TF0 sort: $i, $o and the declared types are
+//     themselves, a function type A > B is a fresh sort fn_A_B, and
+//     application at that type is a fresh symbol app_A_B of sort
+//     fn_A_B * A > B (a predicate when B is $o);
+//   * a constant that is always applied to at least m arguments becomes a
+//     first-order symbol of arity m, applied further through app;
+//   * each function sort gets the axiom of functional extensionality,
+//     ! [F, G] : ((! [X] : app(F, X) = app(G, X)) => F = G).
+// Booleans in term position stay TX0, which tff_fool.c translates: $o has
+// the two elements tt and ff there, which is Boolean extensionality.
+// Each step holds in every Henkin model with extensionality, so a
+// refutation of the translation refutes the problem; a model of the
+// translation need not be one, so no THF problem is ever reported
+// satisfiable (g_cli_thf).  Lifted lambda terms are cited in a proof as
+// introduced(definition, ...), the extensionality axioms as
+// introduced(theory_axiom, []).  docs/ATP/higher_order.md has the
+// soundness argument.
+
+// Beta normalization may copy terms: past this many term nodes the
+// problem is refused as too large.
+#define TH_NODE_MAX 4000000L
+
+typedef struct ThEnv {
+  const ThVar *from;
+  ThTm *to;
+  const struct ThEnv *next;
+} ThEnv;
+
+typedef struct ThDef {
+  const char *tag;
+  ThTm *f;
+} ThDef;
+
+static long      g_th_nodes;
+static I10Vec    g_th_defs;      // ThDef *, the lifted lambda terms' definitions
+static I10StrMap g_th_lamkey;    // a lambda term's shape -> 1 + index into g_th_lams
+static I10Vec    g_th_lams;      // ThConst *
+static I10StrSet g_th_vnames;    // printed variable names
+static TpBuf     g_th_out;
+static TpBuf     g_th_head;
+static int       g_th_ndecl;
+// The introduced records' citations, malloc'd: tff_erase.c resets the
+// provenance table and frees the arena, so they are noted after it.
+static char    **g_th_note_rec;
+static char    **g_th_note_src;
+static int       g_th_nnote;
+
+static void th_count(void) {
+  if (++g_th_nodes > TH_NODE_MAX) {
+    i10_fail(I10_RC_INPUT, "the beta normal form is too large");
+  }
+}
+
+static ThTm *th_copy(const ThTm *t, ThTm *a, ThTm *b) {
+  th_count();
+  ThTm *n = th_tm(t->k, t->ty);
+  n->op = t->op;
+  n->v = t->v;
+  n->c = t->c;
+  n->a = a;
+  n->b = b;
+  return n;
+}
+
+// t with the environment's variables replaced, every binder renamed.
+static ThTm *th_subst(ThTm *t, const ThEnv *env) {
+  switch (t->k) {
+    case THK_VAR:
+      for (const ThEnv *e = env; e != NULL; e = e->next) {
+        if (e->from == t->v) {
+          return e->to;
+        }
+      }
+      return t;
+    case THK_APP:
+    case THK_NOT:
+    case THK_BIN:
+    case THK_EQ:
+      return th_copy(t, th_subst(t->a, env), (t->b != NULL) ? th_subst(t->b, env) : NULL);
+    case THK_LAM:
+    case THK_ALL:
+    case THK_EX: {
+      ThVar *nv = th_var_new(t->v->name, t->v->ty);
+      ThEnv e = {t->v, th_var_tm(nv), env};
+      ThTm *n = th_copy(t, th_subst(t->a, &e), NULL);
+      n->v = nv;
+      return n;
+    }
+    default:
+      return t;
+  }
+}
+
+static int th_occurs(const ThTm *t, const ThVar *v) {
+  switch (t->k) {
+    case THK_VAR:
+      return t->v == v;
+    case THK_APP:
+    case THK_BIN:
+    case THK_EQ:
+      return th_occurs(t->a, v) || th_occurs(t->b, v);
+    case THK_NOT:
+    case THK_LAM:
+    case THK_ALL:
+    case THK_EX:
+      return th_occurs(t->a, v);
+    default:
+      return 0;
+  }
+}
+
+static ThTm *th_norm(ThTm *t);
+
+static ThTm *th_beta(ThTm *f, ThTm *x) {
+  if (f->k == THK_LAM) {
+    ThEnv e = {f->v, x, NULL};
+    return th_norm(th_subst(f->a, &e));
+  }
+  th_count();
+  return th_app_raw(f, x);
+}
+
+// The beta-eta normal form of t.
+static ThTm *th_norm(ThTm *t) {
+  switch (t->k) {
+    case THK_APP:
+      return th_beta(th_norm(t->a), th_norm(t->b));
+    case THK_LAM: {
+      ThTm *body = th_norm(t->a);
+      if (body->k == THK_APP && body->b->k == THK_VAR && body->b->v == t->v &&
+          !th_occurs(body->a, t->v)) {
+        return body->a;
+      }
+      return th_copy(t, body, NULL);
+    }
+    case THK_ALL:
+    case THK_EX:
+    case THK_NOT:
+      return th_copy(t, th_norm(t->a), NULL);
+    case THK_BIN:
+    case THK_EQ:
+      return th_copy(t, th_norm(t->a), th_norm(t->b));
+    default:
+      return t;
+  }
+}
+
+// Equations of type $o become equivalences, and equations of a function
+// type with a lambda side are taken pointwise; t is in normal form.
+static ThTm *th_ext(ThTm *t) {
+  switch (t->k) {
+    case THK_EQ: {
+      ThTm *a = t->a;
+      ThTm *b = t->b;
+      if (a->ty == g_th_o) {
+        return th_bool(THK_BIN, th_ext(a), th_ext(b), THC_IFF);
+      }
+      if (a->ty->fun && (a->k == THK_LAM || b->k == THK_LAM)) {
+        ThVar *v = th_var_new("X", a->ty->dom);
+        ThTm *x = th_var_tm(v);
+        return th_bind(THK_ALL, v, th_ext(th_bool(THK_EQ, th_beta(a, x), th_beta(b, x), 0)));
+      }
+      return th_copy(t, th_ext(a), th_ext(b));
+    }
+    case THK_APP:
+    case THK_BIN:
+      return th_copy(t, th_ext(t->a), th_ext(t->b));
+    case THK_NOT:
+    case THK_LAM:
+    case THK_ALL:
+    case THK_EX:
+      return th_copy(t, th_ext(t->a), NULL);
+    default:
+      return t;
+  }
+}
+
+// --- lambda lifting ----------------------------------------------------------
+
+// The shape of a lambda term's body: bound variables by binding depth, free
+// ones by first occurrence (collected into fv), constants by name.
+static void th_key(TpBuf *b, const ThTm *t, I10Vec *bound, I10Vec *fv) {
+  switch (t->k) {
+    case THK_VAR: {
+      for (int i = bound->n - 1; i >= 0; i--) {
+        if (bound->v[i] == t->v) {
+          const char *s = i10_fmt("b%d ", i);
+          tp_buf_put(b, s, strlen(s));
+          return;
+        }
+      }
+      int i = 0;
+      while (i < fv->n && fv->v[i] != t->v) {
+        i++;
+      }
+      if (i == fv->n) {
+        i10_push(fv, t->v);
+      }
+      const char *s = i10_fmt("f%d:%d ", i, t->v->ty->id);
+      tp_buf_put(b, s, strlen(s));
+      return;
+    }
+    case THK_CONST: {
+      const char *s = i10_fmt("c%zu:%s ", strlen(t->c->name), t->c->name);
+      tp_buf_put(b, s, strlen(s));
+      return;
+    }
+    case THK_LAM:
+    case THK_ALL:
+    case THK_EX: {
+      const char *s = i10_fmt("q%d:%d(", t->k, t->v->ty->id);
+      tp_buf_put(b, s, strlen(s));
+      i10_push(bound, t->v);
+      th_key(b, t->a, bound, fv);
+      bound->n--;
+      tp_buf_put(b, ")", 1);
+      return;
+    }
+    default: {
+      const char *s = i10_fmt("k%d:%d(", t->k, t->op);
+      tp_buf_put(b, s, strlen(s));
+      if (t->a != NULL) {
+        th_key(b, t->a, bound, fv);
+      }
+      if (t->b != NULL) {
+        th_key(b, t->b, bound, fv);
+      }
+      tp_buf_put(b, ")", 1);
+      return;
+    }
+  }
+}
+
+static const char *th_fresh(const char *base) {
+  const char *n = base;
+  for (int k = 1; i10_ss_has(&g_th_names, n); k++) {
+    n = i10_fmt("%s_%d", base, k);
+  }
+  i10_ss_add(&g_th_names, n);
+  return n;
+}
+
+static void th_note(const char *rec, const char *src) {
+  g_th_note_rec = (char **)realloc(g_th_note_rec, sizeof(char *) * (size_t)(g_th_nnote + 1));
+  g_th_note_src = (char **)realloc(g_th_note_src, sizeof(char *) * (size_t)(g_th_nnote + 1));
+  if (g_th_note_rec == NULL || g_th_note_src == NULL) {
+    i10_fail(I10_RC_INPUT, "out of memory");
+  }
+  g_th_note_rec[g_th_nnote] = strdup(rec);
+  g_th_note_src[g_th_nnote] = strdup(src);
+  g_th_nnote++;
+}
+
+static ThTm *th_spine(ThTm *h, ThVar **xs, int n) {
+  for (int i = 0; i < n; i++) {
+    h = th_app_raw(h, th_var_tm(xs[i]));
+  }
+  return h;
+}
+
+static ThTm *th_lift(ThTm *t);
+
+// ^ [Xs] : body as lamN @ Ys, lamN defined on first sight of its shape.
+static ThTm *th_lift_lam(ThTm *t) {
+  I10Vec xs;
+  memset(&xs, 0, sizeof xs);
+  ThTm *body = t;
+  while (body->k == THK_LAM) {
+    i10_push(&xs, body->v);
+    body = body->a;
+  }
+  body = th_lift(body);
+  TpBuf key;
+  memset(&key, 0, sizeof key);
+  I10Vec bound;
+  memset(&bound, 0, sizeof bound);
+  I10Vec fv;
+  memset(&fv, 0, sizeof fv);
+  for (int i = 0; i < xs.n; i++) {
+    i10_push(&bound, xs.v[i]);
+    const char *s = i10_fmt("x%d ", ((ThVar *)xs.v[i])->ty->id);
+    tp_buf_put(&key, s, strlen(s));
+  }
+  th_key(&key, body, &bound, &fv);
+  const char *k = i10_strn(key.s, key.n);
+  free(key.s);
+  int *slot = i10_sm_slot(&g_th_lamkey, k);
+  ThConst *c;
+  if (*slot != 0) {
+    c = (ThConst *)g_th_lams.v[*slot - 1];
+  } else {
+    ThTy *ty = t->ty;
+    for (int i = fv.n - 1; i >= 0; i--) {
+      ty = th_ty_fun(((ThVar *)fv.v[i])->ty, ty);
+    }
+    c = (ThConst *)i10_alloc(sizeof(ThConst));
+    c->name = th_fresh(i10_fmt("lam%d", g_th_lams.n + 1));
+    c->ty = ty;
+    c->minar = -1;
+    c->lam = 1;
+    i10_push(&g_th_lams, c);
+    *i10_sm_slot(&g_th_lamkey, k) = g_th_lams.n;
+    ThTm *lhs = th_spine(th_spine(th_const_tm(c), (ThVar **)fv.v, fv.n), (ThVar **)xs.v, xs.n);
+    ThTm *f = (body->ty == g_th_o) ? th_bool(THK_BIN, lhs, body, THC_IFF)
+                                   : th_bool(THK_EQ, lhs, body, 0);
+    for (int i = xs.n - 1; i >= 0; i--) {
+      f = th_bind(THK_ALL, (ThVar *)xs.v[i], f);
+    }
+    for (int i = fv.n - 1; i >= 0; i--) {
+      f = th_bind(THK_ALL, (ThVar *)fv.v[i], f);
+    }
+    ThDef *d = (ThDef *)i10_alloc(sizeof(ThDef));
+    d->tag = th_fresh(i10_fmt("%s_def", c->name));
+    d->f = f;
+    i10_push(&g_th_defs, d);
+    th_note(d->tag, i10_fmt("introduced(definition, [new_symbols(definition, [%s])])", c->name));
+  }
+  return th_spine(th_const_tm(c), (ThVar **)fv.v, fv.n);
+}
+
+static ThTm *th_lift(ThTm *t) {
+  switch (t->k) {
+    case THK_LAM:
+      return th_lift_lam(t);
+    case THK_APP:
+    case THK_BIN:
+    case THK_EQ:
+      return th_copy(t, th_lift(t->a), th_lift(t->b));
+    case THK_NOT:
+    case THK_ALL:
+    case THK_EX:
+      return th_copy(t, th_lift(t->a), NULL);
+    default:
+      return t;
+  }
+}
+
+// The fewest arguments each constant is applied to.
+static void th_arity(const ThTm *t) {
+  switch (t->k) {
+    case THK_APP:
+    case THK_CONST: {
+      int n = 0;
+      const ThTm *h = t;
+      while (h->k == THK_APP) {
+        th_arity(h->b);
+        h = h->a;
+        n++;
+      }
+      if (h->k == THK_CONST) {
+        if (h->c->minar < 0 || n < h->c->minar) {
+          h->c->minar = n;
+        }
+      } else {
+        th_arity(h);
+      }
+      return;
+    }
+    case THK_BIN:
+    case THK_EQ:
+      th_arity(t->a);
+      th_arity(t->b);
+      return;
+    case THK_NOT:
+    case THK_LAM:
+    case THK_ALL:
+    case THK_EX:
+      th_arity(t->a);
+      return;
+    default:
+      return;
+  }
+}
+
+// --- emission ----------------------------------------------------------------
+
+static void th_put(TpBuf *b, const char *s) {
+  tp_buf_put(b, s, strlen(s));
+}
+
+static void th_put_name(TpBuf *b, const char *s, int record) {
+  if (te_word(s, record)) {
+    th_put(b, s);
+    return;
+  }
+  tp_buf_put(b, "'", 1);
+  for (const char *p = s; *p != '\0'; p++) {
+    if (*p == '\'' || *p == '\\') {
+      tp_buf_put(b, "\\", 1);
+    }
+    tp_buf_put(b, p, 1);
+  }
+  tp_buf_put(b, "'", 1);
+}
+
+static void th_mangle(TpBuf *b, const ThTy *t) {
+  if (t->fun) {
+    if (t->dom->fun) {
+      th_put(b, "f");
+      th_mangle(b, t->dom);
+      th_put(b, "x");
+    } else {
+      th_mangle(b, t->dom);
+    }
+    th_put(b, "_");
+    th_mangle(b, t->cod);
+    return;
+  }
+  const char *s = (t->name[0] == '$') ? t->name + 1 : t->name;
+  size_t n0 = b->n;
+  for (const char *p = s; *p != '\0'; p++) {
+    if (isalnum((unsigned char)*p)) {
+      tp_buf_put(b, p, 1);
+    }
+  }
+  if (b->n == n0) {
+    th_put(b, "t");
+  }
+}
+
+// The fresh name prefix_A_B of a function type, short or numbered.
+static const char *th_ty_word(const char *prefix, const ThTy *t) {
+  TpBuf b;
+  memset(&b, 0, sizeof b);
+  th_put(&b, prefix);
+  th_mangle(&b, t);
+  const char *s = (b.n <= 48) ? i10_strn(b.s, b.n) : i10_fmt("%s%d", prefix, t->id);
+  free(b.s);
+  return th_fresh(s);
+}
+
+static const char *th_sort(ThTy *t) {
+  t->used = 1;
+  if (!t->fun) {
+    return t->name;
+  }
+  if (t->sort == NULL) {
+    t->sort = th_ty_word("fn_", t);
+  }
+  return t->sort;
+}
+
+static void th_put_sort(TpBuf *b, ThTy *t) {
+  const char *s = th_sort(t);
+  if (s[0] == '$') {
+    th_put(b, s);
+  } else {
+    th_put_name(b, s, 0);
+  }
+}
+
+static const char *th_app_name(ThTy *t) {
+  th_sort(t);
+  if (t->app == NULL) {
+    t->app = th_ty_word("app_", t);
+  }
+  return t->app;
+}
+
+static const char *th_vname(ThVar *v) {
+  if (v->out == NULL) {
+    const char *base = isupper((unsigned char)v->name[0]) ? v->name : "X";
+    const char *n = base;
+    for (int k = 1; i10_ss_has(&g_th_vnames, n); k++) {
+      n = i10_fmt("%s%d", base, k);
+    }
+    i10_ss_add(&g_th_vnames, n);
+    v->out = n;
+  }
+  return v->out;
+}
+
+static void th_put_tm(TpBuf *b, const ThTm *t);
+
+static void th_put_args(TpBuf *b, const ThTm *const *args, int n) {
+  for (int i = 0; i < n; i++) {
+    th_put(b, (i == 0) ? "(" : ", ");
+    th_put_tm(b, args[i]);
+  }
+  th_put(b, ")");
+}
+
+// An application spine: the head's first-order arguments, then app.
+static void th_put_spine(TpBuf *b, const ThTm *t) {
+  int n = 0;
+  for (const ThTm *h = t; h->k == THK_APP; h = h->a) {
+    n++;
+  }
+  const ThTm **args = (const ThTm **)i10_alloc(sizeof(ThTm *) * (size_t)(n + 1));
+  const ThTm *h = t;
+  for (int i = n - 1; i >= 0; i--) {
+    args[i] = h->b;
+    h = h->a;
+  }
+  int m = 0;
+  ThTy *ty = h->ty;
+  if (h->k == THK_CONST) {
+    m = h->c->minar;
+    for (int i = 0; i < m; i++) {
+      ty = ty->cod;
+    }
+  }
+  for (int i = n - 1; i >= m; i--) {
+    ThTy *f = ty;
+    for (int j = m; j < i; j++) {
+      f = f->cod;
+    }
+    th_put_name(b, th_app_name(f), 0);
+    th_put(b, "(");
+  }
+  if (h->k == THK_CONST) {
+    th_put_name(b, h->c->name, 0);
+    if (m > 0) {
+      th_put_args(b, args, m);
+    }
+  } else if (h->k == THK_VAR) {
+    th_put(b, th_vname(h->v));
+  } else {
+    i10_fail(I10_RC_INPUT, "internal: an application of a formula");
+  }
+  for (int i = m; i < n; i++) {
+    th_put(b, ", ");
+    th_put_tm(b, args[i]);
+    th_put(b, ")");
+  }
+}
+
+static void th_put_tm(TpBuf *b, const ThTm *t) {
+  static const char *const k_op[] = {" & ", " | ", " => ", " <=> ", " <~> ", " ~| ", " ~& "};
+  switch (t->k) {
+    case THK_VAR:
+    case THK_CONST:
+    case THK_APP:
+      th_put_spine(b, t);
+      return;
+    case THK_TRUE:
+      th_put(b, "$true");
+      return;
+    case THK_FALSE:
+      th_put(b, "$false");
+      return;
+    case THK_NOT:
+      th_put(b, "(~ ");
+      th_put_tm(b, t->a);
+      th_put(b, ")");
+      return;
+    case THK_BIN:
+      th_put(b, "(");
+      th_put_tm(b, t->a);
+      th_put(b, k_op[t->op]);
+      th_put_tm(b, t->b);
+      th_put(b, ")");
+      return;
+    case THK_EQ:
+      th_put(b, "(");
+      th_put_tm(b, t->a);
+      th_put(b, " = ");
+      th_put_tm(b, t->b);
+      th_put(b, ")");
+      return;
+    case THK_ALL:
+    case THK_EX:
+      th_put(b, (t->k == THK_ALL) ? "(! [" : "(? [");
+      th_put(b, th_vname(t->v));
+      th_put(b, ": ");
+      th_put_sort(b, t->v->ty);
+      th_put(b, "] : ");
+      th_put_tm(b, t->a);
+      th_put(b, ")");
+      return;
+    default:
+      i10_fail(I10_RC_INPUT, "internal: a lambda term or connective left to print");
+  }
+}
+
+static void th_put_rec(const char *tag, const char *role, const ThTm *f) {
+  th_put(&g_th_out, "tff(");
+  th_put_name(&g_th_out, tag, 1);
+  th_put(&g_th_out, ", ");
+  th_put(&g_th_out, role);
+  th_put(&g_th_out, ", ");
+  th_put_tm(&g_th_out, f);
+  th_put(&g_th_out, ").\n");
+}
+
+static void th_put_decl(const char *name, int is_sort) {
+  th_put(&g_th_head, "tff(");
+  th_put(&g_th_head, th_fresh(i10_fmt("thf_type_%d", ++g_th_ndecl)));
+  th_put(&g_th_head, ", type, ");
+  th_put_name(&g_th_head, name, 0);
+  th_put(&g_th_head, is_sort ? ": $tType).\n" : ": ");
+}
+
+// A symbol of the given sorts: (a1 * ... * an) > r, or r alone.
+static void th_put_sig(ThTy **args, int n, ThTy *res) {
+  if (n > 1) {
+    th_put(&g_th_head, "(");
+  }
+  for (int i = 0; i < n; i++) {
+    if (i > 0) {
+      th_put(&g_th_head, " * ");
+    }
+    th_put_sort(&g_th_head, args[i]);
+  }
+  if (n > 1) {
+    th_put(&g_th_head, ")");
+  }
+  if (n > 0) {
+    th_put(&g_th_head, " > ");
+  }
+  th_put_sort(&g_th_head, res);
+  th_put(&g_th_head, ").\n");
+}
+
+// Functional extensionality at the function type t.
+static void th_put_ext(ThTy *t) {
+  ThVar *f = th_var_new("F", t);
+  ThVar *g = th_var_new("G", t);
+  ThVar *x = th_var_new("X", t->dom);
+  ThTm *fx = th_app_raw(th_var_tm(f), th_var_tm(x));
+  ThTm *gx = th_app_raw(th_var_tm(g), th_var_tm(x));
+  ThTm *pt = (t->cod == g_th_o) ? th_bool(THK_BIN, fx, gx, THC_IFF) : th_bool(THK_EQ, fx, gx, 0);
+  ThTm *body = th_bool(THK_BIN, th_bind(THK_ALL, x, pt),
+                       th_bool(THK_EQ, th_var_tm(f), th_var_tm(g), 0), THC_IMP);
+  ThTm *ax = th_bind(THK_ALL, f, th_bind(THK_ALL, g, body));
+  const char *tag = th_fresh(i10_fmt("extensionality_%s", th_sort(t)));
+  th_put_rec(tag, "axiom", ax);
+  th_note(tag, "introduced(theory_axiom, [])");
+}
+
+// The sorts of every symbol's declaration are in use.
+static void th_mark_sigs(void) {
+  for (int i = 0; i < g_th_tys.n; i++) {
+    ThTy *t = (ThTy *)g_th_tys.v[i];
+    if (t->app != NULL) {
+      th_sort(t->dom);
+      th_sort(t->cod);
+    }
+  }
+  for (int pass = 0; pass < 2; pass++) {
+    const I10Vec *cs = (pass == 0) ? &g_th_consts : &g_th_lams;
+    for (int i = 0; i < cs->n; i++) {
+      const ThConst *c = (const ThConst *)cs->v[i];
+      ThTy *ty = c->ty;
+      if (c->minar < 0) {
+        continue;
+      }
+      for (int j = 0; j < c->minar; j++) {
+        th_sort(ty->dom);
+        ty = ty->cod;
+      }
+      th_sort(ty);
+    }
+  }
+}
+
+__attribute__((noinline)) static void th_run(const char *text) {
+  thf_read(text);
+  if (g_th_recs.n == 0) {
+    i10_fail(I10_RC_INPUT, "no formula records");
+  }
+  for (int i = 0; i < g_th_recs.n; i++) {
+    ThRec *r = (ThRec *)g_th_recs.v[i];
+    r->f = th_lift(th_ext(th_norm(r->f)));
+  }
+  for (int i = 0; i < g_th_recs.n; i++) {
+    th_arity(((ThRec *)g_th_recs.v[i])->f);
+  }
+  for (int i = 0; i < g_th_defs.n; i++) {
+    th_arity(((ThDef *)g_th_defs.v[i])->f);
+  }
+  for (int i = 0; i < g_th_recs.n; i++) {
+    const ThRec *r = (const ThRec *)g_th_recs.v[i];
+    th_put_rec(r->tag, r->role, r->f);
+  }
+  for (int i = 0; i < g_th_defs.n; i++) {
+    const ThDef *d = (const ThDef *)g_th_defs.v[i];
+    th_put_rec(d->tag, "axiom", d->f);
+  }
+  // Every function sort in use gets extensionality, which may use more.
+  I10StrSet done;
+  memset(&done, 0, sizeof done);
+  for (int changed = 1; changed;) {
+    changed = 0;
+    th_mark_sigs();
+    for (int i = 0; i < g_th_tys.n; i++) {
+      ThTy *t = (ThTy *)g_th_tys.v[i];
+      const char *key = i10_fmt("%d", t->id);
+      if (t->fun && t->used && !i10_ss_has(&done, key)) {
+        i10_ss_add(&done, key);
+        th_put_ext(t);
+        changed = 1;
+      }
+    }
+  }
+  for (int i = 0; i < g_th_tys.n; i++) {
+    ThTy *t = (ThTy *)g_th_tys.v[i];
+    if (t->used && (t->fun || t->name[0] != '$')) {
+      th_put_decl(th_sort(t), 1);
+    }
+  }
+  for (int i = 0; i < g_th_tys.n; i++) {
+    ThTy *t = (ThTy *)g_th_tys.v[i];
+    if (t->app != NULL) {
+      ThTy *args[2] = {t, t->dom};
+      th_put_decl(t->app, 0);
+      th_put_sig(args, 2, t->cod);
+    }
+  }
+  I10Vec all;
+  memset(&all, 0, sizeof all);
+  for (int i = 0; i < g_th_consts.n; i++) {
+    i10_push(&all, g_th_consts.v[i]);
+  }
+  for (int i = 0; i < g_th_lams.n; i++) {
+    i10_push(&all, g_th_lams.v[i]);
+  }
+  for (int i = 0; i < all.n; i++) {
+    const ThConst *c = (const ThConst *)all.v[i];
+    if (c->minar < 0) {
+      continue;
+    }
+    ThTy **args = (ThTy **)i10_alloc(sizeof(ThTy *) * (size_t)(c->minar + 1));
+    ThTy *ty = c->ty;
+    for (int j = 0; j < c->minar; j++) {
+      args[j] = ty->dom;
+      ty = ty->cod;
+    }
+    th_put_decl(c->name, 0);
+    th_put_sig(args, c->minar, ty);
+  }
+}
+
+// Is there a thf( record in the preprocessed (comment-free) text?
+static int thf_has_record(const char *text) {
+  for (const char *p = text; *p != '\0'; p++) {
+    if (*p == '\'' || *p == '"') {
+      const char *e = tp_quote_end(p);
+      if (e == NULL) {
+        return 0;
+      }
+      p = e;
+      continue;
+    }
+    if (p[0] == 't' && p[1] == 'h' && p[2] == 'f' && p[3] == '(' &&
+        (p == text || !(isalnum((unsigned char)p[-1]) || p[-1] == '_'))) {
+      return 1;
+    }
+  }
+  return 0;
+}
+
+// The problem's tff() translation (text is freed), or a give-up naming what
+// is outside TH0.  The result is malloc'd.
+static char *thf_encode_tff(char *text) {
+  i10_reset();
+  g_th_nodes = 0;
+  memset(&g_th_tys, 0, sizeof g_th_tys);
+  memset(&g_th_tymap, 0, sizeof g_th_tymap);
+  memset(&g_th_constmap, 0, sizeof g_th_constmap);
+  memset(&g_th_consts, 0, sizeof g_th_consts);
+  memset(&g_th_recs, 0, sizeof g_th_recs);
+  memset(&g_th_names, 0, sizeof g_th_names);
+  memset(&g_th_scope, 0, sizeof g_th_scope);
+  memset(&g_th_defs, 0, sizeof g_th_defs);
+  memset(&g_th_lamkey, 0, sizeof g_th_lamkey);
+  memset(&g_th_lams, 0, sizeof g_th_lams);
+  memset(&g_th_vnames, 0, sizeof g_th_vnames);
+  memset(&g_th_out, 0, sizeof g_th_out);
+  memset(&g_th_head, 0, sizeof g_th_head);
+  g_th_ndecl = 0;
+  for (int i = 0; i < g_th_nnote; i++) {
+    free(g_th_note_rec[i]);
+    free(g_th_note_src[i]);
+  }
+  g_th_nnote = 0;
+  if (setjmp(g_i10_jb) != 0) {
+    char why[sizeof g_i10_msg + 32];
+    snprintf(why, sizeof why, "higher-order input: %s", g_i10_msg);
+    i10_arena_free();
+    free(g_th_out.s);
+    free(g_th_head.s);
+    free(text);
+    tp_giveup(why);
+  }
+  th_run(text);
+  i10_arena_free();
+  free(text);
+  tp_buf_put(&g_th_head, "", 0);
+  if (g_th_out.s != NULL) {
+    tp_buf_put(&g_th_head, g_th_out.s, g_th_out.n);
+  }
+  free(g_th_out.s);
+  return g_th_head.s;
+}
+
+// The problem with its thf records encoded in TF0 and erased to fof (text
+// is freed), or a give-up.  The result is malloc'd.
+static char *thf_encode(char *text) {
+  g_cli_thf = 1;
+  char *out = tff_erase(thf_encode_tff(text));
+  for (int i = 0; i < g_th_nnote; i++) {
+    prov_intro_note(g_th_note_rec[i], g_th_note_src[i]);
+  }
+  return out;
+}
