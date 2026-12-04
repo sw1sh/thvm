@@ -8,8 +8,8 @@
 //
 // The environment is the one ATP.wl sets at load.  The output line gives the status, the rule
 // count, the wire length, an FNV-1a hash of the whole wire with every term hashed by content
-// (equal hashes mean the same proof output wherever the engine allocated its terms) and the time.  The LibraryLink table serves only what run_proof uses, as
-// wl/ATP/CSource/determinism.c does.
+// (equal hashes mean the same proof output wherever the engine allocated its terms) and the time.
+// The LibraryLink table provides the functions used by run_proof.
 
 #include "wl/THVMLink/CSource/thvmlink.c"
 

@@ -16,16 +16,31 @@ VerificationTest[
     TestID -> "AtpSystem/ac-saturates"
 ]
 
+VerificationTest[
+    Head /@ TAtpComplete[asAC]["Rules"],
+    {TwoWayRule, Rule, TwoWayRule, TwoWayRule},
+    TestID -> "AtpSystem/ac-rule-kinds"
+]
+
 (* A theory without a finite completed system stops at its step budget. *)
 VerificationTest[
-    With[{sys = TAtpComplete[asGroup]}, {sys["Status"], sys["Complete"]}],
-    {"BudgetExhausted", False},
+    With[{sys = TAtpComplete[asGroup]}, {sys["Status"], sys["Complete"], Length[sys["Rules"]]}],
+    {"BudgetExhausted", False, 92},
     TestID -> "AtpSystem/group-budget"
 ]
 
 VerificationTest[
-    TAtpNormalForm[TAtpComplete[asGroup], {m[a, i[a]], m[i[i[a]], b], m[m[a, i[b]], b]}],
-    {ee, m[a, b], a},
+    Table[
+        With[{sys = TAtpComplete[asGroup, order]}, {sys["Status"], Length[sys["Rules"]]}],
+        {order, {{i, m, ee}, {{i, 0}, {m, 1}, {ee, 1}}}}
+    ],
+    {{"Saturated", 10}, {"Saturated", 10}},
+    TestID -> "AtpSystem/group-orders-complete"
+]
+
+VerificationTest[
+    TAtpNormalForm[TAtpComplete[asGroup], {m[a, i[a]], m[i[i[a]], b], m[m[a, i[b]], b], m[c, m[i[c], i[i[d]]]]}],
+    {ee, m[a, b], a, d},
     TestID -> "AtpSystem/group-normal-forms"
 ]
 
@@ -60,6 +75,12 @@ VerificationTest[
     TAtpEqualQ[TAtpComplete[asAC], h[c, h[b, a]], h[h[a, c], b]],
     True,
     TestID -> "AtpSystem/equal-entailed"
+]
+
+VerificationTest[
+    TAtpEqualQ[TAtpComplete[{ForAll[x, k[k[x]] == x]}], k[k[a]], a],
+    True,
+    TestID -> "AtpSystem/involution-equal-entailed"
 ]
 
 (* Distinct normal forms under a complete system: not entailed, never False. *)
