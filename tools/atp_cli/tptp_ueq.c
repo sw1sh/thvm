@@ -314,9 +314,16 @@ static int tp_sym_note_ix(TpProblem *tp, const char *name, size_t n, int arity) 
     if (strlen(tp->syms[ix].name) == n &&
         memcmp(tp->syms[ix].name, name, n) == 0) {
       if (tp->syms[ix].arity != arity) {
+#ifdef THVM_TPTP_EMBEDDED
+        char why[160];
+        snprintf(why, sizeof why, "symbol %.*s used with arities %d and %d",
+                 (int)n, name, tp->syms[ix].arity, arity);
+        tp_giveup(why);
+#else
         fprintf(stderr, "FindProof: symbol %.*s used with arities %d and %d\n",
                 (int)n, name, tp->syms[ix].arity, arity);
         exit(2);
+#endif
       }
       return ix;
     }
@@ -738,7 +745,14 @@ static void tp_parse(TpProblem *tp, const char *text) {
       else if (d2 == 0 && lit[i] == '!' && i + 1 < llen && lit[i + 1] == '=') { neg = 1; oppos = i; break; }
       else if (d2 == 0 && lit[i] == '=' && (i == 0 || lit[i - 1] != '!')) { oppos = i; break; }
     }
-    if (oppos == (size_t)-1) { fprintf(stderr, "FindProof: non-equational clause\n"); exit(2); }
+    if (oppos == (size_t)-1) {
+#ifdef THVM_TPTP_EMBEDDED
+      tp_giveup("non-equational clause");
+#else
+      fprintf(stderr, "FindProof: non-equational clause\n");
+      exit(2);
+#endif
+    }
     if (tp->n_cls >= TP_MAX_CLAUSES) tp_giveup("problem exceeds clause bound");
     TpClause *cl = &tp->cls[tp->n_cls++];
     size_t ln = oppos, rs = oppos + (neg ? 2u : 1u);

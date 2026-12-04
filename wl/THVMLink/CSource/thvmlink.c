@@ -13,8 +13,10 @@
 // thvm_pri_wl_invoke_returning -- we provide the strong definition
 // further down in this TU.
 #define THVM_HAS_WL_BRIDGE 1
+#ifndef _WIN32
 #define THVM_TPTP_EMBEDDED 1
 #include "../../../tools/atp_cli/embedded_alloc.c"
+#endif
 #include "../../../src/thvm.c"
 
 // Cached libData so callbacks (e.g. NumericArray disown) can reach
@@ -4634,4 +4636,6 @@ EXTERN_C DLLEXPORT int thvm_wl_term_iconst(WolframLibraryData libData,
 //     build is preserved by including the file directly. ===
 #include "thvmlink_atp.c"
 
+#ifdef THVM_TPTP_EMBEDDED
 #include "thvmlink_tptp.c"
+#endif

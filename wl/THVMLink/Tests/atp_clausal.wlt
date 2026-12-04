@@ -163,6 +163,17 @@ VerificationTest[
     TestID -> "ATP/clausal/tptp-text-native-entry-required"
 ]
 
+VerificationTest[
+    Block[{
+        WolframInstitute`THVMLink`ATP`$TPTPInProcess = True,
+        WolframInstitute`THVMLink`ATP`Private`$atpTptpSolveFn = (StringToByteArray["Theorem"] &)
+    },
+        TFindProof["TPTP" -> $atpClausalTyped, "Status"]
+    ],
+    "Error",
+    TestID -> "ATP/clausal/tptp-text-invalid-native-response"
+]
+
 (* "ProofSteps": the proof as steps.  A formula reads into String heads, names as written, sorts
    kept, held so that nothing in it evaluates; text that is no fof, tff or cnf formula stays text. *)
 VerificationTest[

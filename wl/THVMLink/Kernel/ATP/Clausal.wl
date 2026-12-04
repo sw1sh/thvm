@@ -123,7 +123,8 @@ atpTptpRunText[problem_String, tc_] := Module[{out, split},
     out = $atpTptpSolveFn[problem, N[tc]];
     If[! MatchQ[out, _ByteArray], Return[<|"SZS" -> "Error", "Proof" -> ""|>]];
     out = ByteArrayToString[out, "UTF-8"];
-    split = First[First[StringPosition[out, "\n", 1]]];
+    split = First[StringPosition[out, "\n", 1], {0, 0}][[1]];
+    If[split < 2, Return[<|"SZS" -> "Error", "Proof" -> ""|>]];
     <|"SZS" -> StringTake[out, split - 1], "Proof" -> StringDrop[out, split]|>
 ]
 
