@@ -1636,6 +1636,12 @@ static const char *fmb_refusal(const char *text, u8 **skind, u32 **sarity) {
   if (why == NULL && g_cli_tfa) {
     why = "arithmetic input (its sorts are infinite in every model)";
   }
+  if (why == NULL && g_cli_tf1) {
+    why = "polymorphic input (its models need not be TF1 models)";
+  }
+  if (why == NULL && g_cli_thf) {
+    why = "higher-order input (its encoding is incomplete)";
+  }
   if (why == NULL && g_fmb_typed) {
     why = "typed input";
   }
@@ -2157,6 +2163,12 @@ static double fmb_phase_budget(void) {
   return b;
 }
 
+// Input whose models a claim refuses whatever they are: typed (TF0, TX0,
+// TF1, erased to FOF), arithmetic, higher-order (encoded in TF0).
+static int fmb_input_refused(void) {
+  return g_fmb_typed || g_cli_tfa || g_cli_tf1 || g_cli_thf;
+}
+
 // Does this process run the capped phase?  A direct run, or the wm slice
 // of a concurrent schedule (one phase per schedule).  The one-core
 // sequence (THVM_ATP_SCHED_MAX_PAR=1, inherited by its slices) has the fmb
@@ -2177,10 +2189,10 @@ static void fof_fmb_phase(FolClause **cls, int ncl, const char *text) {
   if (!fmb_mode() || g_fof_split_child) {
     return;
   }
-  if (g_fmb_typed || g_cli_tfa) {
+  if (fmb_input_refused()) {
     if (fmb_slice_mode()) {
       g_tp_giveup_hook = NULL;
-      tp_giveup("finite model builder: typed or arithmetic input");
+      tp_giveup("finite model builder: typed, arithmetic or higher-order input");
     }
     return;
   }
@@ -2199,7 +2211,7 @@ static void fof_fmb_phase(FolClause **cls, int ncl, const char *text) {
 // its byte-identical tp_parse route stay untouched.  A claim in the child
 // is the run's answer.
 static void fmb_ueq_phase(const char *pre) {
-  if (!fmb_mode() || !fmb_phase_here() || g_fmb_typed || g_cli_tfa || cli_fe_late()) {
+  if (!fmb_mode() || !fmb_phase_here() || fmb_input_refused() || cli_fe_late()) {
     return;
   }
   fflush(stdout);
