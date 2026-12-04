@@ -1,0 +1,268 @@
+#include <ctype.h>
+#include <fcntl.h>
+#include <sys/stat.h>
+#include <sys/time.h>
+
+static WolframLibraryData g_tptp_lib;
+static atomic_flag g_tptp_busy = ATOMIC_FLAG_INIT;
+static int g_tptp_aborted;
+static u32 g_tptp_abort_tick;
+
+static int embedded_abort_requested(void) {
+  if (!g_tptp_aborted && (g_tptp_abort_tick++ & 0x3fu) == 0u &&
+      g_tptp_lib != NULL && g_tptp_lib->AbortQ != NULL && g_tptp_lib->AbortQ()) {
+    g_tptp_aborted = 1;
+  }
+  return g_tptp_aborted;
+}
+
+static void embedded_free_stream_buffer(char *buf) {
+  free(buf);
+}
+
+static char *embedded_copy_proof(char *buf) {
+  char *proof = embedded_strdup(buf);
+  free(buf);
+  return proof;
+}
+
+#include "../../../tools/atp_cli/embedded_alloc_on.h"
+#include "../../../tools/atp_cli/tptp_include.c"
+#include "../../../tools/atp_cli/tptp_ueq.c"
+#include "../../../tools/atp_cli/fof_read.c"
+#include "../../../tools/atp_cli/fof_prepass.c"
+#include "../../../tools/atp_cli/provenance.c"
+#include "../../../tools/atp_cli/fof_split.c"
+#include "../../../tools/atp_cli/ifeq10.c"
+#include "../../../tools/atp_cli/tff_arith.c"
+#include "../../../tools/atp_cli/tff_erase.c"
+#include "../../../tools/atp_cli/tff_fool.c"
+#include "../../../tools/atp_cli/tff_tf1.c"
+#include "../../../tools/atp_cli/tff_poly.c"
+#include "../../../tools/atp_cli/tff_valid.c"
+#include "../../../tools/atp_cli/tff_cert.c"
+#include "../../../tools/atp_cli/thf_read.c"
+#include "../../../tools/atp_cli/thf_encode.c"
+#include "../../../tools/atp_cli/embedded_alloc_off.h"
+
+static void tptp_reset(void) {
+  i10_reset();
+  g_i10_tff = 0;
+  g_i10_alloc_tick = 0;
+  g_tv_cert = NULL;
+  g_te_out = (TpBuf){0};
+  g_th_out = (TpBuf){0};
+  g_th_head = (TpBuf){0};
+  g_th_note_rec = g_th_note_src = NULL;
+  g_th_nnote = 0;
+
+  pc_sym_reset();
+  pc_sym = NULL;
+  pc_sym_cap = 0;
+  pc_sym_limit = PC_MAX_SYMS;
+  pc_toks = NULL;
+  pc_toks_cap = 0;
+  pc_vname = NULL;
+  pc_vname_cap = 0;
+  pc_scope_id = pc_free_id = NULL;
+  pc_scope_cap = pc_free_cap = 0;
+  pc_fv_stk = NULL;
+  pc_fv_cap = 0;
+  pc_mv_stk = NULL;
+  pc_mv_cap = 0;
+
+  g_prov_intro_rec = g_prov_intro_src = NULL;
+  g_prov_nintro = 0;
+  g_prov_rec = NULL;
+  g_prov_nrec = g_prov_rec_cap = 0;
+  g_prov_cnf = NULL;
+  g_prov_ncnf = 0;
+  g_prov_def = NULL;
+  g_prov_ndef = g_prov_def_cap = 0;
+  g_prov_trivial_cnf = -1;
+  g_prov_newsym_seen = NULL;
+  g_prov_newsym_cap = 0;
+  g_oe_form = NULL;
+  g_oe_nform = g_oe_cap = 0;
+  g_fof_claim_why = "the front end has not run";
+  g_tp_ren = NULL;
+  g_tp_nren = g_tp_ren_cap = 0;
+  g_cli_prepass_proof = NULL;
+  g_cli_fof_conjecture = g_cli_fof_trivial = 0;
+  g_cli_tfa = g_cli_tf1 = g_cli_thf = 0;
+  strcpy(g_fof_true_name, "true");
+  strcpy(g_fof_false_name, "false");
+  strcpy(g_fof_ifeq_name, "ifeq");
+  strcpy(g_fof_or_name, "or");
+  strcpy(g_fof_eq_name, "eq");
+  strcpy(g_fof_not_name, "not");
+  strcpy(g_fof_sk_prefix, "sk");
+  strcpy(g_fof_def_prefix, "def");
+  g_cli_work_depth = 0;
+  g_cli_work_excl = g_cli_work_pause0 = 0.0;
+
+  fol_set_poll(NULL);
+  g_embedded_cnf_abort = NULL;
+  cnf_set_work_deadline(0.0);
+  cnf_set_wall_deadline(0.0);
+  fol_set_label_floor(0x10000u);
+  fol_reset_skolem();
+  fol_reset_tseitin();
+  thvm_kbo_set_persist(0u);
+  thvm_kbo_invalidate();
+}
+
+static const char *tptp_solve(const char *text, double deadline) {
+  char *pre = tp_preprocess(g_cli_probpath, text);
+  cli_fe_check("TPTP preprocessing");
+  if (thf_has_record(pre)) {
+    pre = thf_encode(pre);
+  } else if (tff_has_record(pre)) {
+    pre = tff_erase(pre);
+  }
+  cli_fe_check("TPTP translation");
+  if (g_cli_prepass_proof != NULL) {
+    return "Theorem";
+  }
+  pre = tp_unquote_names(pre);
+  tp_shorten_names(pre);
+
+  FolClause **clauses;
+  u8 *goals;
+  int count;
+  tp_fof_load(pre, &clauses, &goals, &count);
+  embedded_free(pre);
+  const char *proved = g_cli_fof_conjecture ? "Theorem" : "Unsatisfiable";
+  if (g_cli_fof_trivial) {
+    return g_cli_prepass_proof != NULL ? proved : "GaveUp";
+  }
+
+  double lane_end = cli_wall_now();
+  double lane_wall = deadline - lane_end;
+  u64 heap_base = HEAP_NEXT;
+  FofPpCfg base = {
+    .name = "pre-pass", .select = CNF_SELECT_NEGATIVE,
+    .goal_tier = -1, .sine = 512, .share = 1.0,
+  };
+  size_t variants = sizeof FOF_SUP_SCHEDULE / sizeof FOF_SUP_SCHEDULE[0];
+  for (size_t lane = 0; lane <= variants; lane++) {
+    FofPpCfg cfg = lane == 0 ? base : FOF_SUP_SCHEDULE[lane - 1];
+    lane_end += lane_wall * (lane == 0 ? 0.4 : 0.6 / (double)variants);
+    if (lane == variants) {
+      lane_end = deadline;
+    }
+    g_cli_main_t0 = cli_wall_now();
+    g_cli_wall_sec = lane_end - g_cli_main_t0;
+    if (g_cli_wall_sec <= 0.0) {
+      continue;
+    }
+    g_cli_fe_deadline = lane_end;
+    cfg.share = 1.0;
+    u64 lost = g_fol_lost;
+    int result = fof_clausal_prepass(clauses, goals, count, &cfg);
+    g_fol_lost = lost;
+    HEAP_NEXT = heap_base;
+    thvm_kbo_invalidate();
+    if (result == 1 && g_cli_prepass_proof != NULL) {
+      return proved;
+    }
+    if (result == 2) {
+      return g_cli_fof_conjecture ? "CounterSatisfiable" : "Satisfiable";
+    }
+    if (embedded_abort_requested()) {
+      return "Timeout";
+    }
+  }
+  return cli_wall_now() >= deadline ? "Timeout" : "GaveUp";
+}
+
+EXTERN_C DLLEXPORT int thvm_wl_tptp_solve(WolframLibraryData libData,
+                                          mint argc, MArgument *args,
+                                          MArgument res) {
+  (void)argc;
+  char *text = MArgument_getUTF8String(args[0]);
+  double seconds = MArgument_getReal(args[1]);
+  if (atomic_flag_test_and_set(&g_tptp_busy)) {
+    libData->UTF8String_disown(text);
+    return LIBRARY_FUNCTION_ERROR;
+  }
+
+  static TContext prover_ctx;
+  char *output = NULL;
+  size_t output_size = 0;
+  const u64 cells = 1ull << 25;
+  const size_t bytes = (size_t)cells * sizeof(Term);
+  Term *heap = mmap(NULL, bytes, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANON, -1, 0);
+  TContext *saved_ctx = CURRENT_CTX;
+  WnfThreadState *saved_wnf = CURRENT_WNF_STATE;
+  jmp_buf *saved_recovery = thvm_heap_exhaust_jmp;
+  int saved_exhausted = thvm_heap_exhausted;
+  const char *saved_phase = g_thvm_phase;
+  u64 saved_lost = g_fol_lost;
+  double deadline = cli_wall_now() + seconds;
+  const char *status = "ResourceOut";
+  if (heap != MAP_FAILED) {
+    prover_ctx.heap = heap;
+    prover_ctx.heap_next = 1;
+    thvm_set_current_ctx(&prover_ctx);
+    g_embedded_heap_cells = cells;
+    g_embedded_active = 1;
+    g_tptp_lib = libData;
+    g_embedded_cnf_abort = embedded_abort_requested;
+    g_tptp_aborted = 0;
+    g_tptp_abort_tick = 0;
+    g_cli_probpath = "input";
+    g_cli_want_proof = g_prov_on = g_tp_ren_on = 1;
+    g_cli_fe_deadline = deadline;
+    g_fol_lost = 0;
+    g_thvm_phase = "TPTP";
+    jmp_buf recovery;
+    g_tp_giveup_trap = thvm_heap_exhaust_jmp = &recovery;
+    thvm_heap_exhausted = 0;
+    g_tp_giveup_trap_why[0] = '\0';
+    if (setjmp(recovery) == 0) {
+      status = seconds > 0.0 ? tptp_solve(text, deadline) : "Timeout";
+    } else {
+      status = cli_fe_late() ? "Timeout" : thvm_heap_exhausted ? "ResourceOut" : "Error";
+      g_cli_prepass_proof = NULL;
+      if (getenv("THVM_ATP_VERBOSE") != NULL && g_tp_giveup_trap_why[0] != '\0') {
+        fprintf(stderr, "TPTP: %s\n", g_tp_giveup_trap_why);
+      }
+    }
+
+    const char *proof = g_cli_prepass_proof != NULL ? g_cli_prepass_proof : "";
+    FILE *stream = open_memstream(&output, &output_size);
+    if (stream != NULL) {
+      fprintf(stream, "%s\n", status);
+      tp_unrename_write(stream, proof, strlen(proof));
+      fclose(stream);
+    }
+    tptp_reset();
+    embedded_alloc_reset();
+    g_tp_giveup_trap = NULL;
+    g_tptp_lib = NULL;
+    g_embedded_heap_cells = 0;
+    prover_ctx.heap = NULL;
+    thvm_set_current_ctx(saved_ctx);
+    CURRENT_WNF_STATE = saved_wnf;
+    munmap(heap, bytes);
+  }
+  thvm_heap_exhaust_jmp = saved_recovery;
+  thvm_heap_exhausted = saved_exhausted;
+  g_thvm_phase = saved_phase;
+  g_fol_lost = saved_lost;
+  libData->UTF8String_disown(text);
+  atomic_flag_clear(&g_tptp_busy);
+
+  const char *result = output != NULL ? output : "ResourceOut\n";
+  mint n = (mint)(output != NULL ? output_size : strlen(result));
+  const struct st_WolframNumericArrayLibrary_Functions *naf = libData->numericarrayLibraryFunctions;
+  MNumericArray array;
+  int err = naf->MNumericArray_new(MNumericArray_Type_UBit8, 1, &n, &array);
+  if (err == LIBRARY_NO_ERROR) {
+    memcpy(naf->MNumericArray_getData(array), result, (size_t)n);
+    MArgument_setMNumericArray(res, array);
+  }
+  free(output);
+  return err;
+}

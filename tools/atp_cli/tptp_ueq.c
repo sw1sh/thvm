@@ -49,6 +49,9 @@ static void tp_giveup(const char *why) {
     snprintf(g_tp_giveup_trap_why, sizeof g_tp_giveup_trap_why, "%s", why);
     longjmp(*g_tp_giveup_trap, 1);
   }
+#ifdef THVM_TPTP_EMBEDDED
+  thvm_fatal(why);
+#else
   if (g_cli_fe_decided) {
     // The status is out; only the proof reconstruction gives up.
     fprintf(stderr, "FindProof: %s (proof not reconstructed)\n", why);
@@ -67,6 +70,7 @@ static void tp_giveup(const char *why) {
     printf("%% SZS status GaveUp for %s\n", g_cli_probpath);
   fprintf(stderr, "FindProof: %s\n", why);
   exit(1);
+#endif
 }
 
 // The give-up lines of the schedule lanes' exit-fast gates, shared by each
@@ -97,12 +101,23 @@ static double g_cli_main_t0  = 0.0;    // process start (main); wall-remaining a
 static double g_cli_fe_deadline = 0.0;
 
 static double cli_wall_now(void) {
+#ifdef THVM_TPTP_EMBEDDED
+  struct timespec ts;
+  clock_gettime(CLOCK_MONOTONIC, &ts);
+  return (double)ts.tv_sec + (double)ts.tv_nsec * 1e-9;
+#else
   struct timeval tv;
   gettimeofday(&tv, NULL);
   return (double)tv.tv_sec + (double)tv.tv_usec * 1e-6;
+#endif
 }
 
 static int cli_fe_late(void) {
+#ifdef THVM_TPTP_EMBEDDED
+  if (embedded_abort_requested()) {
+    return 1;
+  }
+#endif
   return g_cli_fe_deadline > 0.0 && cli_wall_now() >= g_cli_fe_deadline;
 }
 
@@ -220,11 +235,13 @@ static int  prov_eqg_new(const TpClause *cl);
 // starts mid-line and a /* */ block are blanked last: the record scanner
 // would read them as formula text.
 static char *tp_preprocess(const char *problem_path, const char *raw) {
-  size_t cap = strlen(raw) * 4u + 65536u;
-  char *out = (char *)malloc(cap);
-  size_t o = 0;
+  TpBuf out = {0};
+  tp_buf_put(&out, "", 0);
   const char *p = raw;
   while (*p != '\0') {
+#ifdef THVM_TPTP_EMBEDDED
+    cli_fe_check("TPTP preprocessing");
+#endif
     const char *eol = strchr(p, '\n');
     size_t ll = (eol != NULL) ? (size_t)(eol - p) : strlen(p);
     const char *t = p;
@@ -236,8 +253,12 @@ static char *tp_preprocess(const char *problem_path, const char *raw) {
       char why[1400];
       char *body = tp_include_expand(problem_path, t, 1, &end, why, sizeof why);
       if (body == NULL) {
+#ifdef THVM_TPTP_EMBEDDED
+        tp_giveup(why);
+#else
         fprintf(stderr, "FindProof: %s\n", why);
         exit(2);
+#endif
       }
       // drop the comment lines of the expansion too
       const char *bp = body;
@@ -248,8 +269,8 @@ static char *tp_preprocess(const char *problem_path, const char *raw) {
         size_t btl = bll;
         while (btl > 0 && isspace((unsigned char)*bt)) { bt++; btl--; }
         if (!(btl > 0 && *bt == '%')) {
-          if (o + bll + 2 >= cap) { cap = cap * 2 + bll; out = (char *)realloc(out, cap); }
-          memcpy(out + o, bp, bll); o += bll; out[o++] = '\n';
+          tp_buf_put(&out, bp, bll);
+          tp_buf_put(&out, "\n", 1);
         }
         if (beol == NULL) break;
         bp = beol + 1;
@@ -258,15 +279,14 @@ static char *tp_preprocess(const char *problem_path, const char *raw) {
       // A directive that spans lines ends on the line of its '.'.
       eol = strchr(end, '\n');
     } else {
-      if (o + ll + 2 >= cap) { cap = cap * 2 + ll; out = (char *)realloc(out, cap); }
-      memcpy(out + o, p, ll); o += ll; out[o++] = '\n';
+      tp_buf_put(&out, p, ll);
+      tp_buf_put(&out, "\n", 1);
     }
     if (eol == NULL) break;
     p = eol + 1;
   }
-  out[o] = '\0';
-  tp_blank_comments(out);
-  return out;
+  tp_blank_comments(out.s);
+  return out.s;
 }
 
 // Open-addressing name hash over the symbol table: the linear lookup is
@@ -942,6 +962,7 @@ static int tp_sine_cfg_is_default(const TpSineCfg *cfg) {
 // dropped ones own most of the 10k-symbol table).  THVM_ATP_SINE=0
 // disables; THVM_ATP_SINE_TOL overrides the first tolerance;
 // THVM_ATP_SINE_GT overrides the generality threshold.
+#ifndef THVM_TPTP_EMBEDDED
 static void tp_sine_select_cfg(TpProblem *tp, const TpSineCfg *cfg) {
   double tol0 = cfg->tol0;
   u32 gt = cfg->gt;
@@ -1033,6 +1054,7 @@ static void tp_sine_select(TpProblem *tp) {
   TpSineCfg cfg = tp_sine_cfg_env();
   tp_sine_select_cfg(tp, &cfg);
 }
+#endif
 
 
 // --- tgt-ax lane prescreen -----------------------------------------
@@ -1126,6 +1148,7 @@ static int tp_conj_cone_partial(int n_hit, int n_syms) {
 // problem gives up cleanly instead of aborting the .pr reader (PR_MAX_*
 // come from the bench TU).  The flatterm reader holds at most 8
 // arguments per node (TOP052's tuple/16 is curried before this).
+#ifndef THVM_TPTP_EMBEDDED
 static void tp_check_capacity(const TpProblem *tp, int n_neg) {
   if ((tp->n_cls - n_neg) > (int)PR_MAX_EQNS) {
     tp_giveup("problem exceeds equation capacity");
@@ -1142,3 +1165,4 @@ static void tp_check_capacity(const TpProblem *tp, int n_neg) {
     }
   }
 }
+#endif

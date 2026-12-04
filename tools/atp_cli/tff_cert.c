@@ -1236,12 +1236,12 @@ static const char *tc_formula(int i, const I10Input *in, const char *src) {
   return tc_name_as(key, name);
 }
 
-static const char *tc_write(int ci, const I10Input *in, const char *src);
+static const char *tc_write(int ci, const I10Input *in, const char *src, u32 depth);
 
 // The records of a derived clause's chain: each resolution, and a factoring
 // after one whose resolvent repeats a literal.
-static const char *tc_write_chain(TcCl *d, const I10Input *in, const char *src) {
-  const char *cur = tc_write(d->start, in, src);
+static const char *tc_write_chain(TcCl *d, const I10Input *in, const char *src, u32 depth) {
+  const char *cur = tc_write(d->start, in, src, depth);
   const TcCl *k = (const TcCl *)g_tc_cl.v[d->start];
   I10Vec lits = {NULL, 0, 0};
   for (int i = 0; i < k->n; i++) {
@@ -1249,7 +1249,7 @@ static const char *tc_write_chain(TcCl *d, const I10Input *in, const char *src) 
   }
   for (int s = 0; s < d->nres; s++) {
     const TcCl *r = (const TcCl *)g_tc_cl.v[d->res[s]];
-    const char *other = tc_write(d->res[s], in, src);
+    const char *other = tc_write(d->res[s], in, src, depth);
     I10Vec next = {NULL, 0, 0};
     for (int i = 0; i < lits.n; i++) {
       if ((int)((CdclLit)(intptr_t)lits.v[i] >> 1) != d->piv[s]) {
@@ -1286,14 +1286,20 @@ static const char *tc_write_chain(TcCl *d, const I10Input *in, const char *src) 
 }
 
 // The record of clause ci, with the records it follows from.
-static const char *tc_write(int ci, const I10Input *in, const char *src) {
+static const char *tc_write(int ci, const I10Input *in, const char *src, u32 depth) {
+#ifdef THVM_TPTP_EMBEDDED
+  cli_fe_check("arithmetic proof emission");
+  if (depth > 512) {
+    tp_giveup("arithmetic proof nesting exceeds the output bound");
+  }
+#endif
   TcCl *c = (TcCl *)g_tc_cl.v[ci];
   if (c->name != NULL) {
     return c->name;
   }
   const char *text = tc_clause_text(c->l, c->n);
   if (c->start >= 0) {
-    c->name = tc_write_chain(c, in, src);
+    c->name = tc_write_chain(c, in, src, depth + 1);
   } else if (c->tri) {
     c->name = tc_rec("plain", text, "introduced(tautology, [trichotomy])");
   } else if (c->lemma >= 0) {
@@ -1310,6 +1316,13 @@ static const char *tc_write(int ci, const I10Input *in, const char *src) {
 
 // The decided pass's refutation of the conjecture in (cited as src) as the
 // text of a TSTP proof, or NULL past a cap.
+#ifdef THVM_TPTP_EMBEDDED
+static int tc_deadline_poll(void *arg) {
+  (void)arg;
+  return cli_fe_late();
+}
+#endif
+
 static char *tc_proof(const I10Input *in, const char *src) {
   memset(&g_tc_out, 0, sizeof g_tc_out);
   memset(&g_tc_bv, 0, sizeof g_tc_bv);
@@ -1329,6 +1342,9 @@ static char *tc_proof(const I10Input *in, const char *src) {
   g_tc_n = 0;
   const char *last = NULL;
   for (int i = 0; i < g_tv_fs.n; i++) {
+#ifdef THVM_TPTP_EMBEDDED
+    cli_fe_check("arithmetic certificate");
+#endif
     // The negated conjecture's record first, so that it introduces every
     // Skolem constant the instances use.
     if (((const TvProv *)g_tv_fprov.v[i])->kind == TV_P_CONJ) {
@@ -1343,6 +1359,9 @@ static char *tc_proof(const I10Input *in, const char *src) {
     last = tc_formula(g_tv_fs.n - 1, in, src);
   } else {
     for (int i = 0; i < g_tv_fs.n; i++) {
+#ifdef THVM_TPTP_EMBEDDED
+    cli_fe_check("arithmetic certificate");
+#endif
       I10Vec cs = {NULL, 0, 0};
       if (!tc_cnf((const I10Form *)g_tv_fs.v[i], &cs)) {
         return NULL;
@@ -1357,6 +1376,9 @@ static char *tc_proof(const I10Input *in, const char *src) {
       }
     }
     for (int i = 0; i < g_tv_lemma.n; i++) {
+#ifdef THVM_TPTP_EMBEDDED
+    cli_fe_check("arithmetic certificate");
+#endif
       const I10Vec *v = (const I10Vec *)g_tv_lemma.v[i];
       TcCl *cl = tc_clause((I10Lit *const *)v->v, v->n, 1);
       if (cl != NULL && !tc_certify(cl, i)) {
@@ -1365,6 +1387,12 @@ static char *tc_proof(const I10Input *in, const char *src) {
       }
     }
     Cdcl *s = cdcl_new();
+    if (s == NULL) {
+      return NULL;
+    }
+#ifdef THVM_TPTP_EMBEDDED
+    s->poll = tc_deadline_poll;
+#endif
     for (int v = 0; v < g_tc_atom.n; v++) {
       cdcl_new_var(s);
     }
@@ -1382,6 +1410,9 @@ static char *tc_proof(const I10Input *in, const char *src) {
       return NULL;
     }
     for (int i = 0; i < log.cls.n; i++) {
+#ifdef THVM_TPTP_EMBEDDED
+    cli_fe_check("arithmetic certificate");
+#endif
       const TcCl *t = (const TcCl *)log.cls.v[i];
       TcCl *d = tc_rup(t->l, t->n);
       if (d == NULL) {
@@ -1394,7 +1425,7 @@ static char *tc_proof(const I10Input *in, const char *src) {
       return NULL;
     }
     tc_add(e);
-    last = tc_write(g_tc_cl.n - 1, in, src);
+    last = tc_write(g_tc_cl.n - 1, in, src, 0);
   }
   (void)last;
   const char *types = "";
@@ -1417,6 +1448,9 @@ static char *tc_proof(const I10Input *in, const char *src) {
   }
   const char *body = "";
   for (int i = 0; i < g_tc_out.n; i++) {
+#ifdef THVM_TPTP_EMBEDDED
+    cli_fe_check("arithmetic certificate");
+#endif
     body = i10_fmt("%s%s\n", body, (const char *)g_tc_out.v[i]);
   }
   return strdup(i10_fmt("%% SZS output start Proof for %s\n%s%s%% SZS output end Proof for %s\n", g_cli_probpath,

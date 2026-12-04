@@ -303,6 +303,7 @@ WL_LIB_DIR  := $(WL_PACLET)/LibraryResources/$(WL_PLATFORM)
 WL_LIB      := $(WL_LIB_DIR)/THVMLink$(WL_DYLIB_EXT)
 WL_SRC      := $(WL_PACLET)/CSource/thvmlink.c
 WL_SRC_ATP  := $(WL_PACLET)/CSource/thvmlink_atp.c
+WL_TPTP_SRC := $(WL_PACLET)/CSource/thvmlink_tptp.c $(wildcard tools/atp_cli/*.c tools/atp_cli/*.h)
 
 $(WL_LIB_DIR):
 	@mkdir -p $@
@@ -322,7 +323,7 @@ $(WL_LIB_DIR):
 WL_TRACE      ?= 1
 WL_TRACE_DEF  := $(if $(filter-out 0,$(WL_TRACE)),-DTHVM_TRACE,)
 
-$(WL_LIB): $(WL_SRC) $(WL_SRC_ATP) $(SRC) $(METAL_OBJ) $(METAL_LIBPATH) build/thvm_runtime_blob.c | $(WL_LIB_DIR)
+$(WL_LIB): $(WL_SRC) $(WL_SRC_ATP) $(WL_TPTP_SRC) $(SRC) $(METAL_OBJ) $(METAL_LIBPATH) build/thvm_runtime_blob.c | $(WL_LIB_DIR)
 	@if [ ! -d "$(WL_INCLUDE)" ]; then \
 	  echo "ERROR: LibraryLink headers not found at $(WL_INCLUDE).  Set WOLFRAM_APP to a Wolfram install, or WL_INCLUDE to the directory holding WolframLibrary.h"; \
 	  exit 1; \
@@ -385,7 +386,7 @@ $(BIN)/atp_lib_determinism: wl/ATP/CSource/determinism.c wl/ATP/CSource/libthvm_
 # Replays one captured thvm_wl_atp_run_proof call (wl/scripts/capture_run_proof.wls) through
 # THVMLink's own entry without a Wolfram kernel: times exactly what TFindProof runs.
 WL_BLOB := $(if $(filter Darwin,$(UNAME_S)),build/thvm_runtime_blob.c,build/thvm_runtime_blob_elf.c)
-$(BIN)/atp_replay: wl/THVMLink/CSource/replay.c $(WL_SRC) $(WL_SRC_ATP) $(SRC) $(WL_BLOB) | $(BIN)
+$(BIN)/atp_replay: wl/THVMLink/CSource/replay.c $(WL_SRC) $(WL_SRC_ATP) $(WL_TPTP_SRC) $(SRC) $(WL_BLOB) | $(BIN)
 	$(CC) $(CFLAGS) $(if $(filter Darwin,$(UNAME_S)),-DACCELERATE_NEW_LAPACK,-D_GNU_SOURCE) \
 	  $(WL_TRACE_DEF) $(ATP_DEFINES) $(WL_ATP_DEFINES) -I. -I"$(WL_INCLUDE)" -o $@ $< $(WL_BLOB) \
 	  $(if $(filter Darwin,$(UNAME_S)),-framework Accelerate,-lm -ldl -lpthread)
@@ -463,7 +464,7 @@ $(WL_RES)/%/FindProof: $(WL_FP_SRC)
 # Mirrors the $(WL_LIB) recipe but dual-arch; ships default.metallib
 # alongside so the GPU path (DEV=metal) works post-install -- metal_init
 # resolves it relative to the loaded dylib (see backend/metal/_.m).
-wl-mac: $(WL_SRC) $(SRC) $(METAL_LIBPATH) build/thvm_runtime_blob.c
+wl-mac: $(WL_SRC) $(WL_TPTP_SRC) $(SRC) $(METAL_LIBPATH) build/thvm_runtime_blob.c
 	@if [ -z "$(WOLFRAM_APP)" ] || [ ! -d "$(WL_INCLUDE)" ]; then \
 	  echo "ERROR: Wolfram install not found.  Set WOLFRAM_APP=/Applications/Wolfram*.app"; exit 1; fi
 	@mkdir -p $(WL_RES)/MacOSX-ARM64 $(WL_RES)/MacOSX-x86-64
@@ -480,19 +481,19 @@ wl-mac: $(WL_SRC) $(SRC) $(METAL_LIBPATH) build/thvm_runtime_blob.c
 	cp $(METAL_LIBPATH) $(WL_RES)/MacOSX-ARM64/default.metallib
 	cp $(METAL_LIBPATH) $(WL_RES)/MacOSX-x86-64/default.metallib
 
-wl-linux-x64: build/thvm_runtime_blob_elf.c $(WL_SRC) $(SRC)
+wl-linux-x64: build/thvm_runtime_blob_elf.c $(WL_SRC) $(WL_TPTP_SRC) $(SRC)
 	@mkdir -p $(WL_RES)/Linux-x86-64
 	$(ZIG) cc -target x86_64-linux-gnu $(WL_XCC_FLAGS) -fPIC -shared \
 	  -o $(WL_RES)/Linux-x86-64/THVMLink.so \
 	  $(WL_SRC) build/thvm_runtime_blob_elf.c -lm
 
-wl-linux-arm64: build/thvm_runtime_blob_elf.c $(WL_SRC) $(SRC)
+wl-linux-arm64: build/thvm_runtime_blob_elf.c $(WL_SRC) $(WL_TPTP_SRC) $(SRC)
 	@mkdir -p $(WL_RES)/Linux-ARM64
 	$(ZIG) cc -target aarch64-linux-gnu $(WL_XCC_FLAGS) -fPIC -shared \
 	  -o $(WL_RES)/Linux-ARM64/THVMLink.so \
 	  $(WL_SRC) build/thvm_runtime_blob_elf.c -lm
 
-wl-win-x64: build/thvm_runtime_blob_coff.c $(WL_SRC) $(SRC)
+wl-win-x64: build/thvm_runtime_blob_coff.c $(WL_SRC) $(WL_TPTP_SRC) $(SRC)
 	@mkdir -p $(WL_RES)/Windows-x86-64
 	$(ZIG) cc -target x86_64-windows-gnu $(WL_XCC_FLAGS) -shared \
 	  -o $(WL_RES)/Windows-x86-64/THVMLink.dll \
@@ -508,7 +509,7 @@ wl-win-x64: build/thvm_runtime_blob_coff.c $(WL_SRC) $(SRC)
 # (which pulls in backend/cuda/ under THVM_HAS_CUDA) and thvmlink_atp.c, so the
 # whole library is one TU -- no separate backend object (unlike Metal's ObjC).
 #   Build:  make wl-linux-cuda WOLFRAM_APP=/usr/local/Wolfram/WolframEngine/15.0
-wl-linux-cuda: build/thvm_runtime_blob_elf.c $(WL_SRC)
+wl-linux-cuda: build/thvm_runtime_blob_elf.c $(WL_SRC) $(WL_TPTP_SRC)
 	@if [ -z "$(HAVE_CUDA)" ]; then echo "ERROR: CUDA toolkit not found under $(CUDA_HOME) (set CUDA_HOME)"; exit 1; fi
 	@if [ ! -d "$(WL_INCLUDE)" ]; then echo "ERROR: Wolfram LibraryLink headers not found at $(WL_INCLUDE) (set WOLFRAM_APP)"; exit 1; fi
 	@mkdir -p $(WL_RES)/Linux-x86-64

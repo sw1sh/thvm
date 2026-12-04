@@ -79,15 +79,13 @@ static void *fol_grow(void *a, u32 *cap, u32 need, size_t elt) {
   u32 ncap = (*cap == 0u) ? 256u : *cap;
   while (ncap <= need) {
     if (ncap > 0x40000000u) {
-      fprintf(stderr, "thvm: out of memory in clausification\n");
-      abort();
+      thvm_fatal("thvm: out of memory in clausification");
     }
     ncap *= 2u;
   }
-  void *na = realloc(a, (size_t)ncap * elt);
+  void *na = fol_scratch_realloc(a, (size_t)ncap * elt);
   if (na == NULL) {
-    fprintf(stderr, "thvm: out of memory in clausification\n");
-    abort();
+    thvm_fatal("thvm: out of memory in clausification");
   }
   *cap = ncap;
   return na;
@@ -390,10 +388,9 @@ static void fol_vstamp_fit(u32 id) {
   if (id < g_fol_vstamp_cap) return;
   u32 ncap = (g_fol_vstamp_cap == 0u) ? 1024u : g_fol_vstamp_cap;
   while (ncap <= id) ncap *= 2u;
-  u32 *ns = (u32 *)realloc(g_fol_vstamp, (size_t)ncap * sizeof(u32));
+  u32 *ns = (u32 *)fol_scratch_realloc(g_fol_vstamp, (size_t)ncap * sizeof(u32));
   if (ns == NULL) {
-    fprintf(stderr, "thvm: out of memory in clausification\n");
-    abort();
+    thvm_fatal("thvm: out of memory in clausification");
   }
   memset(ns + g_fol_vstamp_cap, 0, (size_t)(ncap - g_fol_vstamp_cap) * sizeof(u32));
   g_fol_vstamp = ns;
@@ -448,10 +445,9 @@ static void fol_sk_fit(Term **a, u32 *cap, u32 need) {
   if (need < *cap) return;
   u32 ncap = (*cap == 0u) ? 256u : *cap;
   while (ncap <= need) ncap *= 2u;
-  Term *na = (Term *)realloc(*a, (size_t)ncap * sizeof(Term));
+  Term *na = (Term *)fol_scratch_realloc(*a, (size_t)ncap * sizeof(Term));
   if (na == NULL) {
-    fprintf(stderr, "thvm: out of memory in Skolemization\n");
-    abort();
+    thvm_fatal("thvm: out of memory in Skolemization");
   }
   *a = na;
   *cap = ncap;
@@ -1131,10 +1127,9 @@ static void fol_comp_walk(Term t, u32 lit, u32 *par) {
       }
       fol_vstamp_fit(id);
       if (g_fol_vowner_cap < g_fol_vstamp_cap) {
-        u32 *no = (u32 *)realloc(g_fol_vowner, (size_t)g_fol_vstamp_cap * sizeof(u32));
+        u32 *no = (u32 *)fol_scratch_realloc(g_fol_vowner, (size_t)g_fol_vstamp_cap * sizeof(u32));
         if (no == NULL) {
-          fprintf(stderr, "thvm: out of memory in clausification\n");
-          abort();
+          thvm_fatal("thvm: out of memory in clausification");
         }
         g_fol_vowner = no;
         g_fol_vowner_cap = g_fol_vstamp_cap;
@@ -1178,8 +1173,7 @@ static void fol_append_wide(FolClause ***out, u32 *n, u32 *cap,
   FolLit *top = (FolLit *)malloc((size_t)nl * sizeof(FolLit));
   FolLit *comp = (FolLit *)malloc((size_t)(nl + 1u) * sizeof(FolLit));
   if (par == NULL || start == NULL || order == NULL || top == NULL || comp == NULL) {
-    fprintf(stderr, "thvm: out of memory in clausification\n");
-    abort();
+    thvm_fatal("thvm: out of memory in clausification");
   }
   for (u32 i = 0; i < nl; i++) par[i] = i;
   fol_vepoch_next();

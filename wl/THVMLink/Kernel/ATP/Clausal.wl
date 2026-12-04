@@ -5,8 +5,8 @@
    fof formulas, FindProof runs on them as a process (crashes and time limits stay outside the
    kernel), and its TSTP proof's leaves, which cite the input's records by name, give the axioms
    the proof used.  A hammer that re-proves with its own tactics needs exactly those.
-   TFindProof["TPTP" -> text, spec] hands FindProof a TPTP problem as it stands (typed tff with
-   arithmetic, thf, fof or cnf), and its results stay in TPTP's terms: the SZS status word, the
+   TFindProof["TPTP" -> text, spec] solves a TPTP problem inside the Wolfram Kernel
+   (typed tff with arithmetic, thf, fof or cnf). Its results stay in TPTP's terms: the SZS status word, the
    names of the formulas the proof cites, and the proof itself as text or as a list of steps
    ("ProofSteps"). *)
 
@@ -16,8 +16,11 @@ TFindProof;
 
 SetUsage[$AtpClausalProver, "$AtpClausalProver gives the path of the FindProof program that TFindProof's Method -> \"Clausal\" runs, or None when there is none. Finding it starts no process."];
 
+SetUsage[$TPTPInProcess, "$TPTPInProcess is True when TFindProof can solve a TPTP text problem in the Wolfram Kernel."];
+
 Begin["`Private`"];
 
+TFindProof::notptplink = "The loaded THVMLink library does not provide in-process TPTP proof search.";
 TFindProof::noclausal = "The clausal prover FindProof was not found: set THVM_FINDPROOF to its path, or put FindProof in the paclet's LibraryResources or on the PATH.";
 TFindProof::clausalspec = "Method -> \"Clausal\" gives the specs \"Status\", \"UsedAxioms\", \"TPTP\" and \"ProofSteps\", not `1`.";
 TFindProof::clausalterm = "`1` cannot be written as a first-order TPTP formula.";
@@ -105,6 +108,23 @@ atpClausalRunText[problem_String, tc_] := Module[{bin = atpFindProofBinary[], fi
     out = run["Output"];
     <|"SZS" -> First[StringCases[out, "SZS status " ~~ s : WordCharacter .. :> s], If[TrueQ[run["TimedOut"]], "Timeout", "NoStatus"]],
       "Proof" -> First[StringCases[out, Shortest["% SZS output start" ~~ __ ~~ "% SZS output end" ~~ Except["\n"] ...]], ""]|>
+]
+
+$atpTptpSolveFn := $atpTptpSolveFn = Quiet[WolframInstitute`THVMLink`Private`load[
+    "thvm_wl_tptp_solve",
+    {"UTF8String", Real},
+    LibraryDataType[ByteArray]
+]];
+
+$TPTPInProcess := MatchQ[$atpTptpSolveFn, _LibraryFunction]
+
+atpTptpRunText[problem_String, tc_] := Module[{out, split},
+    If[! TrueQ[$TPTPInProcess], Throw[atpFailure[TFindProof::notptplink], "TATPError"]];
+    out = $atpTptpSolveFn[problem, N[tc]];
+    If[! MatchQ[out, _ByteArray], Return[<|"SZS" -> "Error", "Proof" -> ""|>]];
+    out = ByteArrayToString[out, "UTF-8"];
+    split = First[First[StringPosition[out, "\n", 1]]];
+    <|"SZS" -> StringTake[out, split - 1], "Proof" -> StringDrop[out, split]|>
 ]
 
 (* A TPTP formula name: a single-quoted word or an alphanumeric one.  A proof's leaves cite the
@@ -358,7 +378,7 @@ atpClausal[conjecture_, axioms_List, spec_, opts___] := With[{ax = Flatten[{axio
     atpClausalAnswer[atpClausalRun[conjecture, ax, #] &, atpClausalValue[#1, ax, #2] &, spec, opts]]
 
 atpClausalText[text_String, spec_, opts___] :=
-    atpClausalAnswer[atpClausalRunText[text, #] &, atpClausalTextValue[#1, text, #2] &, spec, opts]
+    atpClausalAnswer[atpTptpRunText[text, #] &, atpClausalTextValue[#1, text, #2] &, spec, opts]
 
 End[];
 

@@ -98,7 +98,16 @@ static void i10_arena_free(void) {
   }
 }
 
+#ifdef THVM_TPTP_EMBEDDED
+static u32 g_i10_alloc_tick;
+#endif
+
 static void *i10_alloc(size_t n) {
+#ifdef THVM_TPTP_EMBEDDED
+  if ((++g_i10_alloc_tick & 0x3ffu) == 0u && cli_fe_late()) {
+    i10_fail(I10_RC_INPUT, "typed translation reached the wall");
+  }
+#endif
   n = (n + 15u) & ~(size_t)15u;
   if (n == 0) {
     n = 16;
@@ -2782,6 +2791,11 @@ static int i10_word_char(char c) {
 }
 
 static void i10_lex(I10Parser *ps) {
+#ifdef THVM_TPTP_EMBEDDED
+  if (cli_fe_late()) {
+    i10_syntax(ps, "typed reader reached the wall");
+  }
+#endif
   const char *p = ps->p;
   for (;;) {
     while (*p != '\0' && isspace((unsigned char)*p)) {
@@ -3884,6 +3898,9 @@ static int i10_selected(const I10Sel *sel, const char *name) {
 }
 
 static char *i10_read_file(const char *path) {
+#ifdef THVM_TPTP_EMBEDDED
+  return tp_read_file(path, NULL);
+#else
   FILE *fp = fopen(path, "rb");
   if (fp == NULL) {
     return NULL;
@@ -3906,6 +3923,7 @@ static char *i10_read_file(const char *path) {
   fclose(fp);
   buf[rd] = '\0';
   return buf;
+#endif
 }
 
 // include('F') resolves against dirname(problem), $TPTP, then the CWD,

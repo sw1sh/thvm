@@ -1,6 +1,5 @@
-(* atp_clausal.wlt: TFindProof's Method -> "Clausal", thvm's clausal prover FindProof run as a
-   process on the problem written as TPTP fof.  Needs a FindProof binary: THVM_FINDPROOF, the
-   paclet's LibraryResources, or the PATH. *)
+(* TFindProof's clausal routes. The expression tests use the FindProof program.
+   The "TPTP" -> text tests use the LibraryLink prover. *)
 
 (* The syllogism cites the rule and the fact it needs; the fact about plato is left out. *)
 VerificationTest[
@@ -121,10 +120,47 @@ VerificationTest[
 
 VerificationTest[
     Block[{WolframInstitute`THVMLink`ATP`Private`atpFindProofBinary = Missing["NotFound"] &},
-        Replace[TFindProof["TPTP" -> $atpClausalTyped, "Status"], f_Failure :> {f[[1]], f[[2, "Tag"]]}]],
-    {"TFindProof", "noclausal"},
-    {TFindProof::noclausal},
+        {$TPTPInProcess, TFindProof["TPTP" -> $atpClausalTyped, "Status"]}
+    ],
+    {True, "Theorem"},
     TestID -> "ATP/clausal/tptp-text-no-binary"
+]
+
+VerificationTest[
+    With[{
+        prove = Function[{text, seconds},
+            TFindProof["TPTP" -> text, "Status", TimeConstraint -> seconds]
+        ]
+    },
+        {
+            prove[$atpClausalTyped, 20],
+            prove["tff(g, conjecture, (", 20],
+            prove[$atpClausalTyped, 0],
+            prove[$atpClausalTyped, 20]
+        }
+    ],
+    {"Theorem", "Error", "Timeout", "Theorem"},
+    TestID -> "ATP/clausal/tptp-text-reuse-after-error-and-timeout"
+]
+
+VerificationTest[
+    With[{large = StringRepeat["% deadline check\n", 500000] <> $atpClausalTyped},
+        {
+            TFindProof["TPTP" -> large, "Status", TimeConstraint -> .001],
+            TFindProof["TPTP" -> $atpClausalTyped, "Status", TimeConstraint -> 20]
+        }
+    ],
+    {"Timeout", "Theorem"},
+    TestID -> "ATP/clausal/tptp-text-cooperative-deadline"
+]
+
+VerificationTest[
+    Block[{WolframInstitute`THVMLink`ATP`Private`$atpTptpSolveFn = $Failed},
+        {$TPTPInProcess, FailureQ[TFindProof["TPTP" -> $atpClausalTyped, "Status"]]}
+    ],
+    {False, True},
+    {TFindProof::notptplink},
+    TestID -> "ATP/clausal/tptp-text-native-entry-required"
 ]
 
 (* "ProofSteps": the proof as steps.  A formula reads into String heads, names as written, sorts

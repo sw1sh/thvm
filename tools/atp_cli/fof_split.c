@@ -458,6 +458,7 @@ static int prov_emit_unf(FILE *fp, int ix) {
   return 1;
 }
 
+#ifndef THVM_TPTP_EMBEDDED
 // --- Horn-release chain emission (PROV_HORN) ---------------------------
 // A released unit the refutation cites materializes its derivation
 // cone: every ancestor release as a cnf(h<k>, ...) hyper_resolution
@@ -565,6 +566,8 @@ static int prov_emit_horn_cone(FILE *fp, int k) {
   return prov_emit_horn_hpcs(fp, pk);
 }
 
+#endif
+
 static int prov_src_citation(FILE *fp, int kind, int ix, char *src, size_t cap) {
   switch (kind) {
   case PROV_NONE:
@@ -623,6 +626,7 @@ static int prov_src_citation(FILE *fp, int kind, int ix, char *src, size_t cap) 
     snprintf(src, cap,
              ", inference(equality_encoding, [status(esa)], [c%d])).\n", ix);
     return 1;
+#ifndef THVM_TPTP_EMBEDDED
   case PROV_HORN: {
     // Released unit: print its ancestor cone, then cite its own
     // hyper-resolution step directly on the leaf record.
@@ -633,6 +637,7 @@ static int prov_src_citation(FILE *fp, int kind, int ix, char *src, size_t cap) 
         ", inference(hyper_resolution, [status(thm)], [%s])).\n", plist);
     return o + 1 < cap;
   }
+#endif
   case PROV_SPLIT: {
     // fof-split branch clause: the or-clause's conversion chain, the
     // avatar definition naming the picked ground positive, and the
@@ -666,6 +671,7 @@ static int prov_src_citation(FILE *fp, int kind, int ix, char *src, size_t cap) 
   }
 }
 
+#ifndef THVM_TPTP_EMBEDDED
 // --- final-unit leaf table ---------------------------------------------
 // Built from the TpProblem AFTER every content transform + canon,
 // i.e. the strings the .pr carries.  An engine-trace axiom leaf prints
@@ -736,6 +742,8 @@ static const ProvLeaf *prov_leaf_find(const char *l, const char *r, int neg) {
   return hit;
 }
 
+#endif
+
 // A failed emission attempt may have printed chain records into a
 // discarded stream; clear the dedup flags so a later (real) emission
 // re-prints every record it cites.
@@ -745,8 +753,10 @@ static void prov_reset_emitted(void) {
   for (int i = 0; i < g_prov_nunf; i++) g_prov_unf[i].emitted = 0;
   for (int i = 0; i < g_prov_ndef; i++) g_prov_def[i].emitted = 0;
   for (int i = 0; i < g_prov_neqg; i++) g_prov_eqg[i].emitted = 0;
+#ifndef THVM_TPTP_EMBEDDED
   for (int i = 0; i < g_hpc_n; i++) g_hpc[i].emitted = 0;
   for (int i = 0; i < g_hpr_n; i++) g_hpr[i].emitted = 0;
+#endif
   for (int i = 0; i < g_prov_nsplit; i++) g_prov_split[i].emitted = 0;
 }
 
@@ -846,7 +856,12 @@ static int prepass_emit_def(FILE *out, CnfState *s, u32 g, u8 *def_done) {
 }
 
 static int prepass_emit_c(FILE *out, CnfState *s, u32 id, u8 *done,
-                          const int *id2cnf, int map_cap, u8 *def_done) {
+                          const int *id2cnf, int map_cap, u8 *def_done, u32 depth) {
+#ifdef THVM_TPTP_EMBEDDED
+  if (depth > 512 || cli_fe_late()) {
+    return 0;
+  }
+#endif
   if (id == FOL_NO_PARENT || id >= s->n || done[id]) return 1;
   done[id] = 1;
   const FolTrace *t = &s->trace[id];
@@ -879,8 +894,8 @@ static int prepass_emit_c(FILE *out, CnfState *s, u32 id, u8 *done,
     free(txt);
     return 1;
   }
-  if (!prepass_emit_c(out, s, t->parent_a, done, id2cnf, map_cap, def_done)) return 0;
-  if (!prepass_emit_c(out, s, t->parent_b, done, id2cnf, map_cap, def_done)) return 0;
+  if (!prepass_emit_c(out, s, t->parent_a, done, id2cnf, map_cap, def_done, depth + 1)) return 0;
+  if (!prepass_emit_c(out, s, t->parent_b, done, id2cnf, map_cap, def_done, depth + 1)) return 0;
   static const char *rn[] = {
     "input", "resolution", "factoring", "superposition",
     "equality_resolution", "equality_factoring", "demodulation" };
@@ -894,7 +909,7 @@ static int prepass_emit_c(FILE *out, CnfState *s, u32 id, u8 *done,
   const CnfFdRec *fd = cnf_fdrec_at(s, id);
   if (fd != NULL && fd->n > 0u && fd->pre != NULL) {
     for (u32 k = 0; k < fd->n; k++)
-      if (!prepass_emit_c(out, s, fd->rule[k], done, id2cnf, map_cap, def_done)) return 0;
+      if (!prepass_emit_c(out, s, fd->rule[k], done, id2cnf, map_cap, def_done, depth + 1)) return 0;
   }
   u32 nfd = (fd != NULL && fd->pre != NULL) ? fd->n : 0u;
   for (u32 k = 0; k <= nfd; k++) {
@@ -1054,7 +1069,7 @@ static int prepass_emit_avatar(FILE *out, CnfState *s, u8 *done,
   int  ok   = 0;
   for (u32 r = 0; r < s->n_refut; r++) {
     if (core != NULL && !core[s->n_split + r]) continue;
-    if (!prepass_emit_c(out, s, s->refut_id[r], done, id2cnf, map_cap, def_done))
+    if (!prepass_emit_c(out, s, s->refut_id[r], done, id2cnf, map_cap, def_done, 0))
       goto finish;
     fprintf(out, "cnf(sct%u, plain, (", r);
     int first = 1;
@@ -1064,7 +1079,7 @@ static int prepass_emit_avatar(FILE *out, CnfState *s, u8 *done,
   }
   for (u32 e = 0; e < s->n_split; e++) {
     if (core != NULL && !core[e]) continue;
-    if (!prepass_emit_c(out, s, s->split_orig[e], done, id2cnf, map_cap, def_done))
+    if (!prepass_emit_c(out, s, s->split_orig[e], done, id2cnf, map_cap, def_done, 0))
       goto finish;
     u32 np;
     const u32 *gp = cnf_aset_list(s, s->split_pos[e], &np);
@@ -1131,16 +1146,24 @@ static void prepass_emit_proof(CnfState *s, const int *id2cnf, int map_cap) {
     fprintf(ms, "%% SZS output start Proof for %s\n", g_cli_probpath);
     ok = avatar
            ? prepass_emit_avatar(ms, s, done, id2cnf, map_cap, def_done)
-           : prepass_emit_c(ms, s, root, done, id2cnf, map_cap, def_done);
+           : prepass_emit_c(ms, s, root, done, id2cnf, map_cap, def_done, 0);
     fprintf(ms, "%% SZS output end Proof for %s\n", g_cli_probpath);
   }
   fclose(ms);
   free(done);
   free(def_done);
   if (ok && bufp != NULL) {
+    #ifdef THVM_TPTP_EMBEDDED
+    g_cli_prepass_proof = embedded_copy_proof(bufp);
+#else
     g_cli_prepass_proof = bufp;
+#endif
   } else {
+#ifdef THVM_TPTP_EMBEDDED
+    embedded_free_stream_buffer(bufp);
+#else
     free(bufp);
+#endif
     prov_reset_emitted();
   }
 }
@@ -1519,8 +1542,12 @@ static void fof_pp_cfg_env(FofPpCfg *c) {
 // docs/ATP/saturation.md has the argument.
 static const char *g_fof_claim_why = "the front end has not run";
 
-static void fof_sat_claim(const CnfState *s, u8 whole, u32 steps,
+static int fof_sat_claim(const CnfState *s, u8 whole, u32 steps,
                           double secs) {
+#ifdef THVM_TPTP_EMBEDDED
+  (void)steps;
+  (void)secs;
+#endif
   const char *why = g_fof_claim_why;
   if (why == NULL && g_fof_split_child) {
     why = "fof-split branch";
@@ -1532,9 +1559,14 @@ static void fof_sat_claim(const CnfState *s, u8 whole, u32 steps,
     why = "an incomplete configuration or a lost clause";
   }
   if (why != NULL) {
+#ifndef THVM_TPTP_EMBEDDED
     fprintf(stderr, "FindProof: saturation not claimed: %s\n", why);
-    return;
+#endif
+    return 0;
   }
+#ifdef THVM_TPTP_EMBEDDED
+  return 1;
+#else
   if (g_cli_szs_wanted) {
     printf("%% SZS status %s for %s\n",
            g_cli_fof_conjecture ? "CounterSatisfiable" : "Satisfiable",
@@ -1544,6 +1576,7 @@ static void fof_sat_claim(const CnfState *s, u8 whole, u32 steps,
   fprintf(stderr, "FindProof: FOF clausal pre-pass: saturated in %u "
           "step(s), %.1fs, %u clause(s) stored\n", steps, secs, s->n);
   exit(0);
+#endif
 }
 
 // --- clausal-saturation pre-pass ------------------------------------------
@@ -1571,6 +1604,9 @@ static int fof_clausal_prepass_once(FolClause **cls, const u8 *ccnj, int ncl,
                                     const FofPpCfg *cfg, AtpStatus *st_out) {
   CnfState *s = cnf_init(budget);
   if (s == NULL) return 0;
+#ifdef THVM_TPTP_EMBEDDED
+  cnf_set_wall_deadline(g_cli_fe_deadline - cli_wall_now());
+#endif
   // Literal selection (THVM_FOL_SELECT): default first-negative, the
   // historical hardwired policy.  0 = none (pure ordered-maximal),
   // 2 = first-positive, 3 = largest-negative -- the selection-
@@ -1690,6 +1726,12 @@ static int fof_clausal_prepass_once(FolClause **cls, const u8 *ccnj, int ncl,
   // for the problem (fof_sat_claim).
   u8 whole = 1u;
   for (int i = 0; i < ncl; i++) {
+#ifdef THVM_TPTP_EMBEDDED
+    if (cli_fe_late()) {
+      s->status = ATP_ABORTED;
+      break;
+    }
+#endif
     if (sine_keep != NULL && !sine_keep[i]) {   // outside the cone
       whole = 0u;
       continue;
@@ -1715,7 +1757,12 @@ static int fof_clausal_prepass_once(FolClause **cls, const u8 *ccnj, int ncl,
     FolClause *c = fol_clause_new(cls[i]->n_lits);
     if (c == NULL) {
       thvm_kbo_set_persist(0u);   // restore the safe per-call default
-      cnf_free(s); free(id2cnf); return 0;
+      cnf_set_wall_deadline(0.0);
+      free(kbo_w);
+      free(kbo_p);
+      cnf_free(s);
+      free(id2cnf);
+      return 0;
     }
     for (u32 j = 0; j < cls[i]->n_lits; j++) c->lits[j] = cls[i]->lits[j];
     i32 cid = cnf_add_clause_goal(s, c, ccnj[i]);   // takes ownership (a
@@ -1756,10 +1803,10 @@ static int fof_clausal_prepass_once(FolClause **cls, const u8 *ccnj, int ncl,
   // the same step under any load -- its LRS reach estimate reads the
   // same clock.  The run's wall deadline stays the hard stop, between
   // steps and inside one.
-  double wall_left = g_cli_wall_sec - (horn_now() - g_cli_main_t0);
+  double wall_left = g_cli_wall_sec - (cli_wall_now() - g_cli_main_t0);
   double wall_guard = wall_frac * wall_left;
   if (wall_guard < 0.0) wall_guard = 0.0;
-  double t0 = horn_now();
+  double t0 = cli_wall_now();
   double w0 = cli_work_now();
   // Arm the single-step self-abort so ONE long cnf_step (a giant backward-
   // subsumption sweep, a conclusion flood) trips ATP_ABORTED at the guard
@@ -1777,7 +1824,7 @@ static int fof_clausal_prepass_once(FolClause **cls, const u8 *ccnj, int ncl,
   while (s->status == ATP_RUNNING) {
     if (cnf_step(s) != ATP_RUNNING) break;
     if (cli_work_now() - w0 > wall_guard) { tripped = "work"; break; }
-    if (horn_now() - t0 > wall_left) { tripped = "wall"; break; }
+    if (cli_wall_now() - t0 > wall_left) { tripped = "wall"; break; }
     if (HEAP_NEXT > heap_lim) { tripped = "heap"; break; }
     // LRS estimate: picks left = observed pick rate x remaining guard.
     // Re-tick every 256 steps once a second of signal exists; the
@@ -1797,7 +1844,7 @@ static int fof_clausal_prepass_once(FolClause **cls, const u8 *ccnj, int ncl,
   // tripped tag; label it by the bound that fired (already passed).
   if (tripped == NULL && s->status == ATP_ABORTED) {
     if (cli_work_now() - w0 > wall_guard) tripped = "work";
-    else if (horn_now() - t0 > wall_left) tripped = "wall";
+    else if (cli_wall_now() - t0 > wall_left) tripped = "wall";
   }
   thvm_kbo_set_persist(0u);   // restore the safe per-call default
   AtpStatus st = s->status;
@@ -1829,29 +1876,33 @@ static int fof_clausal_prepass_once(FolClause **cls, const u8 *ccnj, int ncl,
       }
     }
   }
-  if (st == ATP_QUEUE_EMPTY) {
-    fof_sat_claim(s, whole, steps, horn_now() - t0);
-  }
+  int sat = st == ATP_QUEUE_EMPTY && fof_sat_claim(s, whole, steps, cli_wall_now() - t0);
   cnf_free(s);
   free(kbo_w); free(kbo_p);
   HEAP_NEXT = heap_mark;
   if (st_out != NULL) *st_out = st;
+  if (sat) {
+    return 2;
+  }
   if (st == ATP_PROVED || st == ATP_REFUTED) {
+#ifndef THVM_TPTP_EMBEDDED
     fprintf(stderr, "FindProof: FOF clausal %s: refuted in %u "
-            "step(s), %.1fs", cfg->name, steps, horn_now() - t0);
+            "step(s), %.1fs", cfg->name, steps, cli_wall_now() - t0);
     if (nrefut > 0u)
       fprintf(stderr, " (avatar: %u guard(s), %u split(s), %u branch "
               "refutation(s), %u model move(s), %u guard solve(s) given "
               "up)", nguard, nsplit, nrefut, nmodel, nunk);
     fprintf(stderr, "\n");
+#endif
     return 1;
   }
+#ifndef THVM_TPTP_EMBEDDED
   if (tripped == NULL)
     tripped = (st == ATP_ABORTED) ? "steps" :
               (st == ATP_QUEUE_EMPTY) ? "saturated" : "engine";
   fprintf(stderr, "FindProof: FOF clausal %s: undecided "
           "(%u step(s), %u clause(s), %.1fs, %s-bounded, guard %.1fs",
-          cfg->name, steps, nstore, horn_now() - t0, tripped, wall_guard);
+          cfg->name, steps, nstore, cli_wall_now() - t0, tripped, wall_guard);
   if (nguard > 0u)
     fprintf(stderr, "; avatar %u guard(s), %u split(s), %u branch "
             "refutation(s), %u model move(s), %u parked, %u guard "
@@ -1860,6 +1911,16 @@ static int fof_clausal_prepass_once(FolClause **cls, const u8 *ccnj, int ncl,
   if (ndropped > 0u)
     fprintf(stderr, "; lrs %u discarded", ndropped);
   fprintf(stderr, ")\n");
+#else
+  (void)nstore;
+  (void)nguard;
+  (void)nrefut;
+  (void)nmodel;
+  (void)nparked;
+  (void)nsplit;
+  (void)nunk;
+  (void)ndropped;
+#endif
   return 0;
 }
 
@@ -2469,6 +2530,7 @@ static void fof_oe_print(FILE *out, const u8 *skind, const u32 *sarity,
 // Claim the gate's one-element model: print the SZS status and the
 // FiniteModel block and exit 0 (the schedule's winner signal).  Returns
 // (lanes proceed to the old give-up) when any check refuses the claim.
+#ifndef THVM_TPTP_EMBEDDED
 static void fof_one_elt_claim(const char *text) {
   const char *why = NULL;
   u8 *skind = (u8 *)calloc((size_t)pc_nsyms + 1u, 1u);
@@ -2512,6 +2574,7 @@ static void fof_one_elt_claim(const char *text) {
           npred, nfun, g_oe_nform);
   exit(0);
 }
+#endif
 
 static int fof_clausal_prepass(FolClause **cls, const u8 *ccnj, int ncl,
                                const FofPpCfg *cfg) {
@@ -2586,7 +2649,7 @@ static int fof_sup_run(FolClause **cls, const u8 *ccnj, int ncl) {
     return fof_clausal_prepass(cls, ccnj, ncl, &c);
   }
   int    n     = (int)(sizeof FOF_SUP_SCHEDULE / sizeof FOF_SUP_SCHEDULE[0]);
-  double wall0 = g_cli_wall_sec - (horn_now() - g_cli_main_t0);
+  double wall0 = g_cli_wall_sec - (cli_wall_now() - g_cli_main_t0);
   double total = 0.0;
   for (int k = 0; k < n; k++) {
     total += FOF_SUP_SCHEDULE[k].share;
@@ -2594,7 +2657,7 @@ static int fof_sup_run(FolClause **cls, const u8 *ccnj, int ncl) {
   for (int k = 0; k < n; k++) {
     FofPpCfg c = FOF_SUP_SCHEDULE[k];
     if (only != NULL && strcmp(only, c.name) != 0) continue;
-    double left = g_cli_wall_sec - (horn_now() - g_cli_main_t0);
+    double left = g_cli_wall_sec - (cli_wall_now() - g_cli_main_t0);
     if (left < 0.5) break;
     double want = (only != NULL) ? left : c.share / total * wall0;
     c.share = (want < left && k + 1 < n) ? want / left : 1.0;
@@ -2603,6 +2666,7 @@ static int fof_sup_run(FolClause **cls, const u8 *ccnj, int ncl) {
   return 0;
 }
 
+#ifndef THVM_TPTP_EMBEDDED
 // --- deferred pre-pass ---------------------------------------------------
 static FolClause **g_fof_pp_cls = NULL;
 static u8         *g_fof_pp_ccnj = NULL;
@@ -2703,6 +2767,39 @@ static void fof_sup_lane(FolClause **cls, const u8 *ccnj, int ncl, int oe_sat) {
   exit(0);
 }
 
+#endif
+
+static void fof_trivial_proof(void) {
+  char *bufp = NULL;
+  size_t plen = 0;
+  FILE *ms = open_memstream(&bufp, &plen);
+  if (ms != NULL) {
+    fprintf(ms, "%% SZS output start Proof for %s\n", g_cli_probpath);
+    int ok = prov_emit_cnf(ms, g_prov_trivial_cnf);
+    if (ok && g_prov_cnf[g_prov_trivial_cnf].text != NULL &&
+        strcmp(g_prov_cnf[g_prov_trivial_cnf].text, "$false") != 0)
+      fprintf(ms, "cnf(refute_0, plain, $false, "
+                  "inference(evaluation, [status(thm)], [c%d])).\n",
+              g_prov_trivial_cnf);
+    fprintf(ms, "%% SZS output end Proof for %s\n", g_cli_probpath);
+    fclose(ms);
+    if (ok) {
+#ifdef THVM_TPTP_EMBEDDED
+      g_cli_prepass_proof = embedded_copy_proof(bufp);
+#else
+      g_cli_prepass_proof = bufp;
+#endif
+    } else {
+#ifdef THVM_TPTP_EMBEDDED
+      embedded_free_stream_buffer(bufp);
+#else
+      free(bufp);
+#endif
+      prov_reset_emitted();
+    }
+  }
+}
+
 // --- the front-end ------------------------------------------------------
 // Next fof( / cnf( record keyword at an identifier boundary, scanning
 // forward from p (quote-aware); NULL at the end.  One pass over the
@@ -2798,10 +2895,14 @@ static int fof_symbol_bound(const char *text) {
   return n;
 }
 
+#ifdef THVM_TPTP_EMBEDDED
+static void tp_fof_load(const char *text, FolClause ***clauses, u8 **goals, int *count) {
+#else
 static void fmb_lane(FolClause **cls, int ncl, const char *text);
 
 static void tp_fof_load(TpProblem *tp, const char *text) {
   thvm_init();
+#endif
   g_cli_fof_applied = 1;
   pc_sym_reset();
   fol_reset_skolem();
@@ -2810,7 +2911,9 @@ static void tp_fof_load(TpProblem *tp, const char *text) {
   g_fof_or_used = g_fof_eq_used = g_fof_not_used = 0;
   g_fof_or_ncl = g_fof_tseitin_recs = 0;
   g_fof_split_nor = g_fof_split_unfit = g_fof_split_pending = 0;
+#ifndef THVM_TPTP_EMBEDDED
   fof_split_read_branch();
+#endif
   // A signature past the default label range (the BIO knowledge base:
   // ~81k symbols) takes labels above the connectives; the Skolem and
   // Tseitin families move up past them first.
@@ -3006,6 +3109,7 @@ static void tp_fof_load(TpProblem *tp, const char *text) {
     free(sarity);
   }
 
+#ifndef THVM_TPTP_EMBEDDED
   // --fof-stats: front-end-only probe.  Report, per clausified set,
   // how many clauses have >= 2 variable-disjoint literal components
   // (the AVATAR-lite split shapes) and exit -- no engine, no encoding.
@@ -3055,6 +3159,8 @@ static void tp_fof_load(TpProblem *tp, const char *text) {
   // The fmb lane: finite models of size 1, 2, ... (fmb.c).
   fmb_lane(cls, ncl, text);
 
+#endif
+
   // Fresh names: the pc_intern table now holds every problem symbol.
   fof_fresh_const(g_fof_true_name, sizeof g_fof_true_name);
   fof_fresh_const(g_fof_false_name, sizeof g_fof_false_name);
@@ -3069,6 +3175,31 @@ static void tp_fof_load(TpProblem *tp, const char *text) {
   // final and the stage terms are still live.
   if (g_prov_on) prov_serialize_all(cls, cls_rec, ncl);
   free(cls_rec);
+#ifdef THVM_TPTP_EMBEDDED
+  for (int c = 0; c < ncl; c++) {
+    cli_fe_check("trivial clausal refutation");
+    int empty = 1;
+    for (u32 j = 0; j < cls[c]->n_lits; j++) {
+      const FolLit *l = &cls[c]->lits[j];
+      u32 lab = (term_tag(l->atom) == TAG_CTR) ? term_ext(l->atom) : 0u;
+      if (!(lab == PC_LAB_TRUE && l->sign) && !(lab == PC_LAB_FALSE && !l->sign)) {
+        empty = 0;
+        break;
+      }
+    }
+    if (empty) {
+      g_cli_fof_trivial = 1;
+      g_prov_trivial_cnf = c;
+      fof_trivial_proof();
+      break;
+    }
+  }
+  *clauses = cls;
+  *goals = ccnj;
+  *count = ncl;
+  thvm_heap_exhaust_jmp = g_tp_giveup_trap;
+}
+#else
   if (fof_sup_mode() > 0 && !g_fof_split_child) {
     fof_sup_lane(cls, ccnj, ncl, oe_sat);
   }
@@ -3204,22 +3335,7 @@ static void tp_fof_load(TpProblem *tp, const char *text) {
     // Clausification itself derived $false: the whole proof is that
     // record's conversion chain (plus an explicit terminal $false
     // when the clause text is a $true/$false literal simplification).
-    char *bufp = NULL;
-    size_t plen = 0;
-    FILE *ms = open_memstream(&bufp, &plen);
-    if (ms != NULL) {
-      fprintf(ms, "%% SZS output start Proof for %s\n", g_cli_probpath);
-      int ok = prov_emit_cnf(ms, g_prov_trivial_cnf);
-      if (ok && g_prov_cnf[g_prov_trivial_cnf].text != NULL &&
-          strcmp(g_prov_cnf[g_prov_trivial_cnf].text, "$false") != 0)
-        fprintf(ms, "cnf(refute_0, plain, $false, "
-                    "inference(evaluation, [status(thm)], [c%d])).\n",
-                g_prov_trivial_cnf);
-      fprintf(ms, "%% SZS output end Proof for %s\n", g_cli_probpath);
-      fclose(ms);
-      if (ok) g_cli_prepass_proof = bufp;
-      else { free(bufp); prov_reset_emitted(); }
-    }
+    fof_trivial_proof();
   }
   if (g_cli_fof_trivial || g_cli_fof_satref) {
     // Trivially unsatisfiable: a joinable goal (plus one dummy axiom so
@@ -3458,3 +3574,5 @@ static char *tp_emit_pr(TpProblem *tp, const char *name) {
   return out;
 }
 
+
+#endif

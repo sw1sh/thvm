@@ -235,11 +235,27 @@ static TvCert   *g_tv_cert;
 static int       g_tv_curlit;   // the literal tv_add_lit reads
 static long long g_tv_dscale;   // the factor tv_diff scaled its polynomial by
 
+static clock_t tv_cpu_now(void) {
+#ifdef THVM_TPTP_EMBEDDED
+  struct timespec ts;
+  if (clock_gettime(CLOCK_THREAD_CPUTIME_ID, &ts) == 0) {
+    return (clock_t)ts.tv_sec * CLOCKS_PER_SEC +
+           (clock_t)((double)ts.tv_nsec * (CLOCKS_PER_SEC / 1e9));
+  }
+#endif
+  return clock();
+}
+
 // The pass's CPU budget is spent.
 static int tv_spent(void) {
+#ifdef THVM_TPTP_EMBEDDED
+  if (cli_fe_late()) {
+    return 1;
+  }
+#endif
   clock_t lim = g_tv_wide ? (clock_t)TV_WIDE_MS * CLOCKS_PER_SEC / 1000
                           : (clock_t)TV_CPU * CLOCKS_PER_SEC;
-  return clock() - g_tv_t0 > lim;
+  return tv_cpu_now() - g_tv_t0 > lim;
 }
 
 static void tv_use(const char *tag) {
@@ -2297,7 +2313,7 @@ static TvCert *tv_certify_pass(I10Lit **ls, int n, int derive) {
   g_tv_cert = c;
   tv_tables();
   g_tv_lps = 0;
-  g_tv_t0 = clock();
+  g_tv_t0 = tv_cpu_now();
   int r;
   if (!derive) {
     r = tv_leaf(ls, n);
@@ -2635,6 +2651,9 @@ static int tv_def(const I10Input *in) {
 // The definitions, and the other clauses, of the input's axioms; a ground
 // clause is read when a conjecture has one of its uninterpreted subterms.
 static void tv_setup(void) {
+  g_tv_sk = (I10Vec){0};
+  g_tv_skolem = 0;
+  g_tv_nsk = 0;
   memset(&g_tv_defs, 0, sizeof g_tv_defs);
   memset(&g_tv_defv, 0, sizeof g_tv_defv);
   memset(&g_tv_facts, 0, sizeof g_tv_facts);
@@ -2977,7 +2996,7 @@ static int tv_pass(I10Form *f) {
   g_tv_nemit = (int *)i10_alloc(sizeof(int) * (size_t)(g_tv_facts.n + 1));
   memset(g_tv_nemit, 0, sizeof(int) * (size_t)(g_tv_facts.n + 1));
   tv_tables();
-  g_tv_t0 = clock();
+  g_tv_t0 = tv_cpu_now();
   memset(&g_tv_fs, 0, sizeof g_tv_fs);
   memset(&g_tv_fprov, 0, sizeof g_tv_fprov);
   memset(&g_tv_lemma, 0, sizeof g_tv_lemma);
@@ -3036,6 +3055,10 @@ static u64 tv_memo_key(const char *tag) {
 }
 
 static int tv_memo_has(u64 key) {
+#ifdef THVM_TPTP_EMBEDDED
+  (void)key;
+  return 0;
+#else
   const char *path = getenv("FINDPROOF_TV_MEMO");
   FILE *fp = (path != NULL && path[0] != '\0') ? fopen(path, "r") : NULL;
   if (fp == NULL) {
@@ -3048,11 +3071,15 @@ static int tv_memo_has(u64 key) {
   }
   fclose(fp);
   return hit;
+#endif
 }
 
 // One write of one line on an O_APPEND descriptor, so concurrent slices
 // never interleave.
 static void tv_memo_put(u64 key) {
+#ifdef THVM_TPTP_EMBEDDED
+  (void)key;
+#else
   const char *path = getenv("FINDPROOF_TV_MEMO");
   int fd = (path != NULL && path[0] != '\0') ? open(path, O_WRONLY | O_APPEND | O_CREAT, 0600) : -1;
   if (fd < 0) {
@@ -3063,6 +3090,7 @@ static void tv_memo_put(u64 key) {
   ssize_t w = write(fd, line, (size_t)n);
   (void)w;
   close(fd);
+#endif
 }
 
 // The decision on the conjecture in, unless the memo has it.

@@ -1,0 +1,113 @@
+// A solve owns its allocations even when it leaves a parser or heap
+// exhaustion handler via longjmp. Persistent runtime scratch uses libc
+// directly. The header preserves libc alignment and permits O(1) removal.
+#include <stddef.h>
+#include <stdint.h>
+#include <stdlib.h>
+#include <string.h>
+
+typedef union EmbeddedAlloc EmbeddedAlloc;
+union EmbeddedAlloc {
+  max_align_t alignment;
+  struct {
+    EmbeddedAlloc *prev, *next;
+    size_t size;
+  } link;
+};
+
+static EmbeddedAlloc *g_embedded_alloc;
+static size_t g_embedded_bytes;
+static int g_embedded_active;
+
+static void *embedded_malloc(size_t size) {
+  if (!g_embedded_active) {
+    return malloc(size);
+  }
+  const size_t limit = (size_t)512 << 20;
+  if (size > limit - g_embedded_bytes || sizeof(EmbeddedAlloc) > limit - g_embedded_bytes - size) {
+    return NULL;
+  }
+  EmbeddedAlloc *a = malloc(sizeof(*a) + size);
+  if (a == NULL) {
+    return NULL;
+  }
+  a->link.prev = NULL;
+  a->link.next = g_embedded_alloc;
+  a->link.size = size;
+  if (g_embedded_alloc != NULL) {
+    g_embedded_alloc->link.prev = a;
+  }
+  g_embedded_alloc = a;
+  g_embedded_bytes += sizeof(*a) + size;
+  return a + 1;
+}
+
+static void embedded_free(void *p) {
+  if (p == NULL || !g_embedded_active) {
+    free(p);
+    return;
+  }
+  EmbeddedAlloc *a = (EmbeddedAlloc *)p - 1;
+  if (a->link.prev != NULL) {
+    a->link.prev->link.next = a->link.next;
+  } else {
+    g_embedded_alloc = a->link.next;
+  }
+  if (a->link.next != NULL) {
+    a->link.next->link.prev = a->link.prev;
+  }
+  g_embedded_bytes -= sizeof(*a) + a->link.size;
+  free(a);
+}
+
+static void *embedded_calloc(size_t count, size_t size) {
+  if (size != 0 && count > SIZE_MAX / size) {
+    return NULL;
+  }
+  size_t bytes = count * size;
+  void *p = embedded_malloc(bytes);
+  if (p != NULL) {
+    memset(p, 0, bytes);
+  }
+  return p;
+}
+
+static void *embedded_realloc(void *ptr, size_t size) {
+  if (!g_embedded_active) {
+    return realloc(ptr, size);
+  }
+  if (ptr == NULL) {
+    return embedded_malloc(size);
+  }
+  EmbeddedAlloc *a = (EmbeddedAlloc *)ptr - 1;
+  if (size <= a->link.size) {
+    return ptr;
+  }
+  void *out = embedded_malloc(size);
+  if (out != NULL) {
+    memcpy(out, ptr, a->link.size);
+    embedded_free(ptr);
+  }
+  return out;
+}
+
+static char *embedded_strndup(const char *s, size_t n) {
+  size_t len = strnlen(s, n);
+  char *out = embedded_malloc(len + 1);
+  if (out != NULL) {
+    memcpy(out, s, len);
+    out[len] = '\0';
+  }
+  return out;
+}
+
+static char *embedded_strdup(const char *s) {
+  return embedded_strndup(s, strlen(s));
+}
+
+static void embedded_alloc_reset(void) {
+  while (g_embedded_alloc != NULL) {
+    embedded_free(g_embedded_alloc + 1);
+  }
+  g_embedded_active = 0;
+}

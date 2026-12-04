@@ -527,6 +527,13 @@ static void thvm_set_current_ctx(TContext *ctx) {
 // A CDCL SAT solver (two watched literals, first-UIP learning, VSIDS,
 // restarts, assumptions): the finite model builder's back end
 // (tools/atp_cli/fmb.c).
+static inline void *fol_scratch_realloc(void *ptr, size_t size) {
+  return realloc(ptr, size);
+}
+
+#ifdef THVM_TPTP_EMBEDDED
+#include "../tools/atp_cli/embedded_alloc_on.h"
+#endif
 #include "cdcl/_.c"
 #include "cdcl/solve.c"
 
@@ -537,6 +544,9 @@ static void thvm_set_current_ctx(TContext *ctx) {
 // from src/unify and on kbo_eq for structural literal comparison;
 // must come after both.
 #include "fol/_.c"
+#ifdef THVM_TPTP_EMBEDDED
+#include "../tools/atp_cli/embedded_alloc_off.h"
+#endif
 
 // === wald/ ===
 // Waldmeister .pr spec parser (stage 6.3).  Data model only at

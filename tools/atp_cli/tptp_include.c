@@ -23,15 +23,65 @@
 
 #define TP_INC_DEPTH 8
 
+#ifdef THVM_TPTP_EMBEDDED
+static int cli_fe_late(void);
+#endif
+
 static char *tp_read_file(const char *path, size_t *len_out) {
+#ifdef THVM_TPTP_EMBEDDED
+  if (cli_fe_late()) {
+    return NULL;
+  }
+  int fd = open(path, O_RDONLY | O_NONBLOCK);
+  struct stat st;
+  if (fd < 0) {
+    return NULL;
+  }
+  if (fstat(fd, &st) != 0 || !S_ISREG(st.st_mode)) {
+    close(fd);
+    return NULL;
+  }
+  FILE *fp = fdopen(fd, "rb");
+  if (fp == NULL) {
+    close(fd);
+    return NULL;
+  }
+#else
   FILE *fp = fopen(path, "rb");
+#endif
   if (fp == NULL) return NULL;
-  fseek(fp, 0, SEEK_END);
+  if (fseek(fp, 0, SEEK_END) != 0) {
+    fclose(fp);
+    return NULL;
+  }
   long n = ftell(fp);
-  fseek(fp, 0, SEEK_SET);
+  if (n < 0 || fseek(fp, 0, SEEK_SET) != 0) {
+    fclose(fp);
+    return NULL;
+  }
   char *buf = (char *)malloc((size_t)n + 1u);
-  if (buf == NULL) { fclose(fp); return NULL; }
+  if (buf == NULL) {
+    fclose(fp);
+    return NULL;
+  }
+#ifdef THVM_TPTP_EMBEDDED
+  size_t rd = 0;
+  while (rd < (size_t)n) {
+    if (cli_fe_late()) {
+      free(buf);
+      fclose(fp);
+      return NULL;
+    }
+    size_t left = (size_t)n - rd;
+    size_t got = fread(buf + rd, 1, left < 65536 ? left : 65536, fp);
+    if (got == 0) {
+      break;
+    }
+    rd += got;
+  }
+#else
   size_t rd = fread(buf, 1, (size_t)n, fp);
+#endif
   fclose(fp);
   buf[rd] = '\0';
   if (len_out != NULL) *len_out = rd;
@@ -382,7 +432,11 @@ static void tp_buf_put(TpBuf *b, const char *s, size_t n) {
     char *ns = (char *)realloc(b->s, cap);
     if (ns == NULL) {
       fprintf(stderr, "include(): out of memory\n");
+#ifdef THVM_TPTP_EMBEDDED
+      thvm_fatal("include(): out of memory");
+#else
       exit(2);
+#endif
     }
     b->s = ns;
     b->cap = cap;
@@ -400,7 +454,11 @@ static char *tp_include_select(const char *all, const TpInclude *inc,
   u8 *hit = (u8 *)calloc((size_t)inc->nsel, 1);
   if (t == NULL || hit == NULL) {
     fprintf(stderr, "include(): out of memory\n");
+#ifdef THVM_TPTP_EMBEDDED
+    thvm_fatal("include(): out of memory");
+#else
     exit(2);
+#endif
   }
   tp_blank_comments(t);
   TpBuf out = {0};

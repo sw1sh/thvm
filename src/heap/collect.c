@@ -18,7 +18,16 @@ static u64 HEAP_PERM_USED = 0;   // permanent-tail cells handed out
 
 // THVM_HEAP_CELLS, else HEAP_CAP; an unparseable or out-of-range value falls
 // back to HEAP_CAP.
+#ifdef THVM_TPTP_EMBEDDED
+static u64 g_embedded_heap_cells;
+#endif
+
 fn u64 thvm_heap_cells(void) {
+#ifdef THVM_TPTP_EMBEDDED
+  if (g_embedded_heap_cells != 0) {
+    return g_embedded_heap_cells;
+  }
+#endif
   static u64 cells = 0;
   if (cells == 0) {
     cells = HEAP_CAP;
@@ -124,7 +133,14 @@ fn void gc_init(u64 space_words) {
 }
 
 fn u64 gc_count(void)        { return GC_COUNT; }
-fn int gc_enabled(void)      { return GC_ENABLED; }
+fn int gc_enabled(void) {
+#ifdef THVM_TPTP_EMBEDDED
+  if (g_embedded_heap_cells != 0) {
+    return 0;
+  }
+#endif
+  return GC_ENABLED;
+}
 fn u64 gc_from_start(void)   { return GC_FROM_START; }
 fn u64 gc_from_end(void)     { return GC_FROM_END; }
 

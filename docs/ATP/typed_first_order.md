@@ -23,6 +23,21 @@ refusals) is the TPTP parser of `tools/atp_cli/ifeq10.c`.
 comments dropped) when the problem holds a `tff(` record, before the
 quoted-name and number renames.
 
+## In-process TPTP proof search
+
+`TFindProof["TPTP" -> text, specs, TimeConstraint -> seconds]` calls
+`thvm_wl_tptp_solve` in the THVMLink library. It uses the same typed
+reader, arithmetic decision and TSTP certificate emitter as FindProof.
+If the front end leaves an open problem, the clausal pre-pass and
+superposition configurations run in sequence over one clausification.
+Each attempt gets a deadline within the call's wall time.
+
+The solver uses a private term heap and owns its transient allocations.
+The LibraryLink entry releases them on success, malformed input, resource
+exhaustion and deadline expiry. Wolfram Language decodes the status and
+proof, reads cited input names as `"UsedAxioms"`, and parses proof records
+for `"ProofSteps"`. `$TPTPInProcess` is true when the native entry loads.
+
 ## The translation
 
 Erasing the sorts outright is unsound. With a sort `a` of one element
