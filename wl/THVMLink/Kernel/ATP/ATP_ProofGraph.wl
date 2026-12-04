@@ -933,7 +933,7 @@ $AtpTraceNone = 4294967295
    the caller resumes the post-trace block read).  Falls back to the
    interpreted evaluator transparently if raw is not a packed int
    array, so correctness never depends on the compile succeeding. *)
-atpTraceOffsets = Compile[
+atpTraceOffsets := atpTraceOffsets = Compile[
     {{raw, _Integer, 1}, {nt, _Integer}, {startCur, _Integer}, {nsReason, _Integer}},
     Module[{cur = startCur, offs = Table[0, {nt + 1}], reason = 0, posLen = 0},
         Do[
