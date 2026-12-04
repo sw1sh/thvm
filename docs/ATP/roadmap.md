@@ -16,7 +16,7 @@ measures the same work from the competition's side.
 | FNT, SAT (models) | finite-model enumeration (`src/ffmep/`); 32/150 FNT | the SAT-based finite model builder |
 | TF0 (typed, monomorphic) | the TPTP reader translates to FOF, sound and complete by monotonicity (nonmonotonic sorts tagged), then the FOF pipeline runs; no sorts in unification or the orderings ([typed_first_order.md](typed_first_order.md)) | sorts in unification, ordering and clausification |
 | TF1 (typed, polymorphic) | the reader translates to FOF with types as terms: type arguments kept, the variables monotonicity flags tagged by a binary `tag(Type, term)` (Blanchette, Boehme, Popescu and Smallbone); sound, no model is claimed; TX1 and polymorphic arithmetic give up ([typed_first_order.md](typed_first_order.md)); 20/30 of a TF1 sample at 120 s on one core (Vampire 26, E none), 13 of the 20 proofs verified by `--check` and 7 left unconfirmed at the Horn encoding's `equality_encoding` steps | polymorphic superposition |
-| TFA, TXF (arithmetic) | TFA: the TF0 translation plus evaluation of ground arithmetic and a fixed set of theory axioms per arithmetic symbol used, after Vampire; sound, incomplete, never Satisfiable ([typed_first_order.md](typed_first_order.md)); 15/30 of a TFA sample at 120 s on one core (Vampire 27); TXF (FOOL, TX0): translated to TF0 first, formulas in term position split out of their atoms, models kept when no arithmetic sort occurs; 18/30 of a TXF sample at 120 s on one core (Vampire 25; 6 of the 30 are polymorphic TX1, which gives up) | evaluation, theory axioms, ALASCA, AVATAR modulo theories; FOOL by the same translation, formulas in term position named, and FOOL paramodulation |
+| TFA, TXF (arithmetic) | TFA: the TF0 translation plus evaluation of ground arithmetic, theory normalization to polynomials, a decision procedure for conjectures that arithmetic decides given definitions and axiom instances (linear arithmetic over monomials with low-degree products and integer cuts), and a fixed set of theory axioms per arithmetic symbol used, after Vampire; sound, incomplete, never Satisfiable ([typed_first_order.md](typed_first_order.md)); 19/30 of a TFA sample at 120 s on one core (Vampire 27), and of TypeTheory's tfa export at 60 s on one core 173 oracle and 178 realistic problems of 284 (Vampire 179 and 187), none verified bad; TXF (FOOL, TX0): translated to TF0 first, formulas in term position split out of their atoms, models kept when no arithmetic sort occurs; 18/30 of a TXF sample at 120 s on one core (Vampire 25; 6 of the 30 are polymorphic TX1, which gives up) | evaluation, theory axioms, ALASCA, AVATAR modulo theories; FOOL by the same translation, formulas in term position named, and FOOL paramodulation |
 | THF (higher order) | TH0: an applicative encoding in TF0 (definitions unfolded, lambda lifting, an application symbol per function type, extensionality; comprehension constants in one lane), then the TF0 translation; sound, incomplete, never a model claim ([higher_order.md](higher_order.md)); 16/30 of the baseline's THF sample at 120 s on one core (3 of the 30 are TH1, which gives up) and 146/300 of a TH0 sample at 60 s; on the same problems the Vampire 5.0.1 release build as the baseline runs it (`--mode casc`, no higher-order schedule) solves 10 of the 30 (9 Theorem, 1 Satisfiable) and 60 of the 300, E 0 of the 30 | combinator and lambda superposition |
 | Induction | none | structural and integer induction |
 
@@ -40,9 +40,12 @@ arithmetic).
    Discount loop, oriented demodulation and AVATAR, run as short attempts
    in the CNF/FOF schedule. Subsumption resolution, the limited-resource
    strategy tuned to the run, and a faster inner loop remain.
-3. **Arithmetic (TFA)**: evaluation of ground arithmetic and theory axioms
-   first (done: [typed_first_order.md](typed_first_order.md)), then
-   ALASCA-style linear arithmetic superposition; the theory phases of
+3. **Arithmetic (TFA)**: evaluation of ground arithmetic, theory axioms,
+   theory normalization and a decision procedure for the conjectures
+   arithmetic decides first (done:
+   [typed_first_order.md](typed_first_order.md)), then ALASCA-style linear
+   arithmetic superposition and matching modulo arithmetic, which the
+   remaining TypeTheory gap needs; the theory phases of
    [unification_roadmap.md](unification_roadmap.md).
 4. **Induction**: structural induction over term algebras and integer
    induction, as Vampire generates induction formulas from goals.

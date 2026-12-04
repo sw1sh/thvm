@@ -155,18 +155,39 @@ static const EraseCase k_erase[] = {
    " & $quotient_e(7,-2) = -3 & $remainder_e(-7,-2) = 1 & $to_int(-2.5) = -3).",
    {"fof(g, conjecture, $true).\n"},
    {"int_less", "real_"}},
-  {"comparisons and differences take their normal forms",
+  {"comparisons take their normal forms, and identities stay as written",
    "tff(a_decl, type, a: $int). tff(r_decl, type, r: $rat)."
    "tff(c1, axiom, $lesseq(a,3)). tff(c2, axiom, $greater(a,$difference(a,2)))."
    "tff(c3, axiom, $greatereq(r,-13/4)). tff(c4, axiom, $sum(a,$uminus(a)) = 0).",
    {"fof(c1, axiom, ~ (int_less(int_3,a))).\n",
-    "fof(c2, axiom, int_less(int_sum(a,int_m2),a)).\n",
     "fof(c3, axiom, ~ (rat_less(r,rat_m13_4))).\n",
-    "fof(c4, axiom, int_sum(a,int_neg(a)) = int_0).\n"},
+    "fof(c4, axiom, int_sum(a,int_neg(a)) = int_0).\n", "fof(c2, axiom, "},
+   {NULL}},
+  {"an identity that commutativity and associativity give is dropped",
+   "tff(c1, axiom, ! [X: $int, Y: $int] : ($lesseq(0, X) => $sum(X, Y) = $sum(Y, X)))."
+   "tff(c2, axiom, ! [X: $int, Y: $int, Z: $int] : "
+   "$product($product(X, Y), Z) = $product(Y, $product(Z, X)))."
+   "tff(c3, axiom, ! [X: $int, Y: $int] : $product(X, $sum(Y, 1)) = $sum($product(X, Y), X)).",
+   {"fof(c3, axiom, (! [X,Y] : int_product(X,int_sum(Y,int_1)) = "
+    "int_sum(int_product(X,Y),X))).\n",
+    "fof(int_product_commutative, axiom, "},
+   {"fof(c1, ", "fof(c2, ", NULL}},
+  {"a polynomial identity normalizes to $true, $to_rat distributing",
+   "tff(g, conjecture, ! [X: $int, Y: $int] : $product($sum(X,Y),$sum(X,Y)) = "
+   "$sum($sum($product(X,X),$product(2,$product(X,Y))),$product(Y,Y)))."
+   "tff(h, conjecture, ! [X: $int, Y: $int] : $to_rat($sum(X,Y)) = $sum($to_rat(X),$to_rat(Y))).",
+   {"fof(g, conjecture, $true).\n", "fof(h, conjecture, $true).\n"},
+   {NULL}},
+  {"an equation keeps one monomial per side and its coefficients coprime",
+   "tff(f_decl, type, f: $int > $int)."
+   "tff(c1, axiom, ! [X: $int] : $sum($product(2,X), 4) = $product(6, f(X)))."
+   "tff(c2, axiom, ! [X: $int] : $product(2,X) != 1).",
+   {"fof(c1, axiom, (! [X] : int_sum(X,int_2) = int_product(int_3,f(X)))).\n",
+    "fof(c2, axiom, (! [X] : int_product(int_2,X) != int_1)).\n"},
    {NULL}},
   {"a theory sort gets its axioms and numeral facts",
    "tff(a_decl, type, a: $int). tff(c1, axiom, $less(3,a))."
-   "tff(g, conjecture, $less(4,$sum(a,1))).",
+   "tff(g, conjecture, $less(a,4)).",
    {"fof(int_less_irreflexive, axiom, ! [X] : ~ int_less(X,X)).\n",
     "fof(int_less_successor, axiom, ! [X,Y] : (int_less(X,Y) | int_less(Y,int_sum(X,int_1)))).\n",
     "fof(int_discrete, axiom, ! [X,Y] : ~ (int_less(X,Y) & int_less(Y,int_sum(X,int_1)))).\n",
@@ -271,11 +292,44 @@ static const EraseCase k_erase[] = {
     "fof(bG0_def, axiom, (bG0 <=> (p & q))).\n",
     "fof(i, axiom, ((bG0 => p) & (~ (bG0) => q))).\n"},
    {NULL}},
-  {"arithmetic under $ite",
+  {"arithmetic under $ite, decided through the definition",
    "tff(g, conjecture, ! [X: $int] : ~ $less($ite($less(X, 0), $uminus(X), X), 0)).",
    {"fof(iG0_def, axiom, (! [X] : ((int_less(X,int_0) => iG0(X) = int_neg(X)) & "
     "(~ (int_less(X,int_0)) => iG0(X) = X)))).\n",
-    "fof(g, conjecture, (! [X] : ~ (int_less(iG0(X),int_0)))).\n"},
+    "fof(g, conjecture, $true).\n"},
+   {NULL}},
+  {"a conjecture valid in nonlinear integer arithmetic is decided",
+   "tff(g1, conjecture, ! [X: $int] : $lesseq(0, $product(X, X)))."
+   "tff(g2, conjecture, ! [X: $int, Y: $int] : (($lesseq(0, X) & $lesseq(1, Y)) => "
+   "$lesseq(X, $product(X, Y))))."
+   "tff(g3, conjecture, ! [X: $int] : ($less(0, X) => $lesseq(1, X)))."
+   "tff(g4, conjecture, ! [X: $int, Y: $int] : ? [Z: $int] : ($lesseq(0, Z) & "
+   "$sum($product(X, X), $product(Y, Y)) = $sum(Z, $product(2, $product(X, Y)))))."
+   "tff(g5, conjecture, ! [X: $int, Y: $rat] : (($lesseq(0, X) & "
+   "$lesseq(0/1, $product($to_rat($sum(X, 1)), Y))) => $lesseq(0/1, Y))).",
+   {"fof(g1, conjecture, $true).\n", "fof(g2, conjecture, $true).\n",
+    "fof(g3, conjecture, $true).\n", "fof(g4, conjecture, $true).\n",
+    "fof(g5, conjecture, $true).\n"},
+   {NULL}},
+  {"a conjecture arithmetic does not decide stays",
+   "tff(g1, conjecture, ! [X: $int, Y: $int] : $lesseq(0, $product(X, Y)))."
+   "tff(g2, conjecture, ! [X: $rat] : ($less(0/1, X) => $lesseq(1/1, X)))."
+   "tff(g3, conjecture, ! [X: $int] : $less(X, $product(X, X)))."
+   "tff(g4, conjecture, ! [X: $int, Y: $int] : ($product(X, Y) = 0 => X = 0)).",
+   {"fof(g1, conjecture, (! [", "fof(g2, conjecture, (! [", "fof(g3, conjecture, (! [",
+    "fof(g4, conjecture, (! ["},
+   {NULL}},
+  {"definitions unfold and axioms instantiate on the conjecture's terms",
+   "tff(p_decl, type, p: $int > $int). tff(rel_decl, type, rel: ($int * $int) > $o)."
+   "tff(inv_decl, type, inv: $rat > $rat)."
+   "tff(range, axiom, ! [X: $int] : $lesseq(0, p(X)))."
+   "tff(def, axiom, ! [X: $int, Y: $int] : (rel(X, Y) <=> $sum(p(X), Y) = $sum(p(Y), X)))."
+   "tff(inv_def, axiom, ! [X: $rat] : (X != 0/1 => $product(X, inv(X)) = 1/1))."
+   "tff(g1, conjecture, ! [X: $int, Y: $int] : (rel(X, Y) => rel(Y, X)))."
+   "tff(g2, conjecture, ! [X: $int, Y: $int] : ((rel(X, Y) & $less(Y, X)) => $less(0, p(X))))."
+   "tff(g3, conjecture, ! [X: $rat] : $product($sum(X, X), inv(2/1)) = X).",
+   {"fof(g1, conjecture, $true).\n", "fof(g2, conjecture, $true).\n",
+    "fof(g3, conjecture, $true).\n"},
    {NULL}},
   {"TF1: types become terms and type arguments stay",
    LIST NIL CONS "tff(p_decl, type, p: !>[A: $tType]: list(A) > $o)."
@@ -520,6 +574,7 @@ static const RunCase k_runs[] = {
   {"tfa/rat_order.p", "Theorem", NULL},
   {"tfa/below.p", "Theorem", NULL},
   {"tfa/real_quotient.p", "Theorem", NULL},
+  {"tfa/decided.p", "Theorem", NULL},
   {"tfa/goal_only.p", "Theorem", "--equals-goal=1"},
   {"tfa/not_theorem.p", NULL, NULL},
   {"tfa/no_model_claim.p", NULL, NULL},
@@ -565,7 +620,8 @@ static void test_runs(void) {
 }
 
 // A proof of a TF0 or TF1 problem cites the input's records by their names,
-// and the tag axioms as introduced.
+// and the tag axioms as introduced; a conjecture arithmetic decides cites
+// the axioms the decision read.
 static void test_proof_leaves(void) {
   static const struct {
     const char *file;
@@ -577,6 +633,10 @@ static void test_proof_leaves(void) {
     {"tf1/app_nil.p",
      {"app_nil.p', app_nil)).", "app_nil.p', app_nil_nil)).",
       "introduced(definition, [new_symbols(definition, [tag])]))."}},
+    {"tfa/decided.p",
+     {"inference(arithmetic_decision, [status(thm)], [inference(theory_normalization, "
+      "[status(thm)], [file('",
+      "decided.p', square_mean)]), file('", "decided.p', range_p)])"}},
   };
   for (size_t c = 0; c < sizeof k / sizeof k[0]; c++) {
     char path[1024];
@@ -585,7 +645,7 @@ static void test_proof_leaves(void) {
     run_status(path, 20, 1, NULL, status, sizeof status);
     for (int i = 0; i < 3; i++) {
       char what[17000];
-      snprintf(what, sizeof what, "no leaf ending \"%s\" (status %s):\n%s", k[c].want[i], status,
+      snprintf(what, sizeof what, "the proof lacks \"%s\" (status %s):\n%s", k[c].want[i], status,
                g_run_out);
       check(strcmp(status, "Theorem") == 0 && strstr(g_run_out, k[c].want[i]) != NULL, k[c].file,
             what);

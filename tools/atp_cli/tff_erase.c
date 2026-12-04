@@ -24,10 +24,13 @@
 // $lesseq, $greater and $greatereq become $sum, $uminus and $less, each
 // arithmetic symbol becomes one symbol per sort (int_sum, rat_less, ...),
 // each numeral a constant (int_5, rat_m13_4, ...), and $true and $false are
-// folded away.  An arithmetic sort that keeps an operation gets the theory
-// axioms of tff_arith.c and facts about its numerals; those axioms make it
-// infinite in every model, so it is monotonic and never tagged.  One that
-// keeps only numerals and uninterpreted symbols is an ordinary sort.
+// folded away.  Every arithmetic term and literal then takes the normal
+// form of tff_poly.c, and a conjecture that arithmetic decides becomes
+// $true (tff_valid.c).  An arithmetic sort that keeps an operation gets the
+// theory axioms of tff_arith.c and facts about its numerals; those axioms
+// make it infinite in every model, so it is monotonic and never tagged.
+// One that keeps only numerals and uninterpreted symbols is an ordinary
+// sort.
 //
 // FOOL (TX0: formulas as terms, $ite, $let) is translated to TF0 first, by
 // tff_fool.c, and polymorphism (TF1) to the one sort $i, by tff_tf1.c.  The
@@ -1114,6 +1117,10 @@ static void te_put_const(TpBuf *b, const I10Input *in, const char *role) {
 
 static void tf_run(void);
 static void tf1_run(void);
+static void tn_record(I10Input *in);
+static int tn_normalize(I10Input *in);
+static void tv_setup(void);
+static void tv_record(I10Input *in, int norm);
 
 // Out of line, so that none of its locals lives in tff_erase's frame across
 // the setjmp there.
@@ -1129,15 +1136,29 @@ __attribute__((noinline)) static void te_run(const char *text) {
     i10_ss_add(&g_te_names, in->tag);
     te_check_form(in->f);
   }
-  for (int i = 0; i < g_i10_inputs.n; i++) {
-    I10Input *in = (I10Input *)g_i10_inputs.v[i];
-    in->f = ta_rw(in->f);
-    ta_scan_form(in->f);
-  }
   for (int s = 0; s < TA_NSORTS; s++) {
     if (i10_ss_has(&g_te_used_set, k_ta_sort[s])) {
       g_cli_tfa = 1;
     }
+  }
+  for (int i = 0; i < g_i10_inputs.n; i++) {
+    I10Input *in = (I10Input *)g_i10_inputs.v[i];
+    in->f = ta_rw(in->f);
+    if (g_cli_tfa && !in->conj) {
+      tn_record(in);
+    }
+  }
+  if (g_cli_tfa) {
+    tv_setup();
+    for (int i = 0; i < g_i10_inputs.n; i++) {
+      I10Input *in = (I10Input *)g_i10_inputs.v[i];
+      if (in->conj) {
+        tv_record(in, tn_normalize(in));
+      }
+    }
+  }
+  for (int i = 0; i < g_i10_inputs.n; i++) {
+    ta_scan_form(((I10Input *)g_i10_inputs.v[i])->f);
   }
   TeWalk w;
   memset(&w, 0, sizeof w);

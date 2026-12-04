@@ -13,7 +13,9 @@ the completion engine run on the translated problem as on any FOF problem,
 and the SZS status is the FOF one (Theorem when the conjecture is proved).
 
 The code is `tools/atp_cli/tff_erase.c`, with the arithmetic in
-`tools/atp_cli/tff_arith.c`, the Booleans in `tools/atp_cli/tff_fool.c` and
+`tools/atp_cli/tff_arith.c` (numerals, evaluation, axioms),
+`tools/atp_cli/tff_poly.c` (normal forms) and `tools/atp_cli/tff_valid.c`
+(the decision procedure), the Booleans in `tools/atp_cli/tff_fool.c` and
 polymorphism in `tools/atp_cli/tff_tf1.c`; the tff reader it uses (type
 declarations, typed binders, numerals, the FOOL term forms, TF1 types, the
 refusals) is the TPTP parser of `tools/atp_cli/ifeq10.c`.
@@ -81,9 +83,10 @@ would leave, which adds tags but never removes a needed one.
 
 ## Arithmetic (TFA)
 
-The arithmetic sorts are sorts like any other, with three additions, after
-Vampire's treatment of arithmetic without a decision procedure (evaluation of
-interpreted symbols, and the theory axioms of `Shell/TheoryAxioms.cpp`):
+The arithmetic sorts are sorts like any other, with five additions, after
+Vampire's treatment of arithmetic (evaluation of interpreted symbols, theory
+normalization, the theory axioms of `Shell/TheoryAxioms.cpp`, and for what
+AVATAR hands to an SMT solver, a decision procedure):
 
 1. **Numerals and normal forms.** A numeral is an exact rational in 64 bits
    (a `$real` numeral is a decimal or a fraction, so a rational too); a
@@ -104,7 +107,51 @@ interpreted symbols, and the theory axioms of `Shell/TheoryAxioms.cpp`):
    zero and a `$round` of a number halfway between two integers stay
    unevaluated, as uninterpreted terms, since TPTP leaves the first open
    and the second has two readings.
-3. **Theory axioms.** A sort that keeps an arithmetic operation after
+3. **Normalization.** Every term of an arithmetic sort is put in a
+   canonical form, as Vampire's theory normalization and polynomial
+   evaluation do: a sum of monomials, each a numeral coefficient times a
+   product of atoms (variables and terms whose head is not `$sum`,
+   `$uminus` or `$product`), in a fixed order, like monomials collected;
+   `$to_rat` and `$to_real` of an integer polynomial distribute over it. An
+   equation `s = t` becomes `P = N` and a comparison `s < t` becomes
+   `N < P`, where `t - s = P - N` with `P` and `N` the monomials of positive
+   and of negative coefficient (when all have one sign, each stays on the
+   side it came from), divided by the gcd of the coefficients. One whose
+   difference is a numeral is decided, and so is an integer equation whose
+   constant that gcd does not divide. An existential whose body equates its
+   variable to a term, `? [X] : (X = t & F)`, or has an equation with `X`
+   as a monomial of coefficient 1 or -1 (any nonzero one over `$rat` and
+   `$real`) and nowhere else, becomes `F` with the solution for `X`. So a
+   conjecture that is a polynomial identity folds to `$true`; an axiom that
+   is one stays as written, since the search may use it as a rewrite rule,
+   unless commutativity and associativity of `$sum` and `$product` alone
+   give it, as the theory axioms below do.
+   A side whose polynomial the normal form leaves as it was, written as a
+   sum of distinct monomials, keeps its order, so that an axiom and a
+   conjecture written alike still match. A product past 256 monomials, or
+   a coefficient past 64 bits, leaves its literal as it was.
+4. **Decision.** A conjecture that holds in arithmetic, given some of the
+   axioms, is proved before the search, as an SMT solver would prove it.
+   Its negation is Skolemized (a universal quantifier in it is dropped, a
+   weakening), predicates with a definition `! [Xs] : (p(Xs) <=> F)` among
+   the axioms are unfolded, and the other axioms that are universal clauses
+   (up to four per axiom) are instantiated on its terms: a subterm of a
+   clause that holds all of its variables is matched against them, for two
+   rounds, a ground clause joins when it shares such a subterm, and an
+   instance loses its false literals. The conjunction is split on its
+   disjunctions, and each case, a conjunction of literals, is refuted by
+   linear arithmetic with its monomials as unknowns (Fourier-Motzkin
+   elimination), after adding the products of pairs of its inequalities,
+   the squares of its atoms and of the sums and differences of two atoms it
+   multiplies, and its equations times its atoms, with integer cuts
+   (`p > 0` is `p >= 1`, and the gcd of the coefficients divides the
+   constant); when that is not enough, each sign of the atoms of its
+   nonlinear monomials that nothing bounds is a case too. An integer `x`
+   and `$to_rat(x)` are one unknown, since `$to_rat` is an order
+   embedding. When every case is refuted the conjecture becomes `$true`.
+   The caps (cases, products, monomials, rows, two seconds) only leave a
+   case unrefuted.
+5. **Theory axioms.** A sort that keeps an arithmetic operation after
    evaluation is a theory sort and gets a fixed set of axioms, chosen by
    the symbols the problem uses:
 
@@ -130,14 +177,25 @@ interpreted symbols, and the theory axioms of `Shell/TheoryAxioms.cpp`):
    needs no axioms and is translated as an ordinary sort.
 
 Proofs cite the axioms and facts as `introduced(theory_axiom, [])`, named
-`int_less_transitive`, `rat_value_3`, and so on.
+`int_less_transitive`, `rat_value_3`, and so on; a normalized record as
+`inference(theory_normalization, [status(thm)], [file(...)])`, and a decided
+conjecture as `inference(arithmetic_decision, [status(thm)], [...])` with
+the conjecture and the axioms the decision read as parents. The checker
+(`--check`) abstains on both.
 
 **Soundness.** Every axiom and fact holds in the standard model of its sort
 (the integers, the rationals, the reals), and evaluation only replaces a
 term by its value there (a `$real` numeral is a rational, and so is every
-value computed from numerals). A refutation of the translation therefore
-refutes the problem in every model that reads the arithmetic symbols in the
-standard way. The axioms of the first row make every theory sort infinite
+value computed from numerals). Normalization replaces a literal by one
+equivalent in every ordered commutative ring, or for `$int` in the
+integers. The decision reaches its contradiction by weakenings (a dropped
+universal or literal), instances of axioms and steps that hold in the
+standard models: a product of nonnegative quantities is nonnegative, a
+square is nonnegative, a nonnegative combination of inequalities holds, a
+bound on an integer quantity rounds to an integer, and a case split covers
+every case. A refutation of the translation therefore refutes the problem
+in every model that reads the arithmetic symbols in the standard way. The
+axioms of the first row make every theory sort infinite
 (in `X < Y | Y < X + 1` with `Y = X`, irreflexivity leaves `X < X + 1`, so
 `X`, `X + 1`, `X + 1 + 1`, ... are all distinct), so it is monotonic and
 needs no tag: by the downward Lowenheim-Skolem theorem a model of the
@@ -373,9 +431,10 @@ wrong number of arguments.
 
 `bin/test_atp_tff` (`tests/atp/test_atp_tff.c`) checks the translation on
 inline problems (which sorts are tagged, the tag axioms, the guards, every
-refusal, the arithmetic normal forms, evaluation, axioms and facts, and the
-FOOL translation: expansion, formulas split out of atoms and named, `$ite`
-and `$let`, simultaneous and tuple bindings, capture, and the TF1
+refusal, the arithmetic normal forms, evaluation, axioms and facts, the
+decision on conjectures that arithmetic decides and on ones it does not,
+the FOOL translation: expansion, formulas split out of atoms and named,
+`$ite` and `$let`, simultaneous and tuple bindings, capture, and the TF1
 translation: types as terms, type arguments kept, the binary tag, its axioms
 and guards, the names of type constructors) and runs
 FindProof on the problems of `tests/atp/data/tff/`: typed theorems over two
@@ -390,7 +449,8 @@ which plain erasure proves, and a type-indexed constant, which dropping the
 type arguments proves), and a TX1 and a polymorphic arithmetic problem that
 must give up; on those of
 `tests/atp/data/tfa/`: arithmetic theorems (ground, existential, over
-`$int`, `$rat` and `$real`, through the order and through division), a
+`$int`, `$rat` and `$real`, through the order and through division, one
+decided with an axiom instance whose proof cites the axiom), a
 false conjecture that must not be proved, and a satisfiable problem that
 must not be reported satisfiable; and on those of `tests/atp/data/txf/`:
 FOOL theorems (`$o` variables, the two-value pigeonhole, predicates and
