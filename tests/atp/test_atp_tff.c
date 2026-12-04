@@ -581,6 +581,8 @@ static const RunCase k_runs[] = {
   {"tfa/monotone.p", "Theorem", NULL},
   {"tfa/remainder.p", "Theorem", NULL},
   {"tfa/witness.p", "Theorem", NULL},
+  {"tfa/mod_idempotent.p", "Theorem", NULL},
+  {"tfa/power_monotone.p", "Theorem", NULL},
   {"tfa/decreasing.p", NULL, NULL},
   {"tfa/goal_only.p", "Theorem", "--equals-goal=1"},
   {"tfa/not_theorem.p", NULL, NULL},
@@ -630,7 +632,8 @@ static void test_runs(void) {
 // and the tag axioms as introduced; a conjecture arithmetic decides cites
 // the axioms the decision read, also when only the wide pass (matching
 // modulo arithmetic, completing a binding, Skolemizing an axiom) finds
-// their instances.
+// their instances, or a case needs a three-way sign split and a product
+// (mod_idempotent.p) or a product of two instances (power_monotone.p).
 static void test_proof_leaves(void) {
   static const struct {
     const char *file;
@@ -658,6 +661,12 @@ static void test_proof_leaves(void) {
     {"tfa/witness.p",
      {"inference(arithmetic_decision, [status(thm)], [", "witness.p', nonnegative_image)",
       "witness.p', q_on_image)"}},
+    {"tfa/mod_idempotent.p",
+     {"inference(arithmetic_decision, [status(thm)], [", "mod_idempotent.p', division)",
+      "mod_idempotent.p', md_range)])"}},
+    {"tfa/power_monotone.p",
+     {"inference(arithmetic_decision, [status(thm)], [", "power_monotone.p', pw_add)",
+      "power_monotone.p', pw2_positive)])"}},
   };
   for (size_t c = 0; c < sizeof k / sizeof k[0]; c++) {
     char path[1024];

@@ -138,19 +138,41 @@ AVATAR hands to an SMT solver, a decision procedure):
    (up to four per axiom) are instantiated on its terms: a subterm of a
    clause that holds all of its variables is matched against them, for two
    rounds, a ground clause joins when it shares such a subterm, and an
-   instance loses its false literals. The conjunction is split on its
-   disjunctions, and each case, a conjunction of literals, is refuted by
-   linear arithmetic with its monomials as unknowns (Fourier-Motzkin
-   elimination), after adding the products of pairs of its inequalities,
-   the squares of its atoms and of the sums and differences of two atoms it
-   multiplies, and its equations times its atoms, with integer cuts
-   (`p > 0` is `p >= 1`, and the gcd of the coefficients divides the
-   constant); when that is not enough, each sign of the atoms of its
-   nonlinear monomials that nothing bounds is a case too. An integer `x`
-   and `$to_rat(x)` are one unknown, since `$to_rat` is an order
-   embedding. When every case is refuted the conjecture becomes `$true`.
-   The caps (cases, products, monomials, rows, two seconds) only leave a
-   case unrefuted.
+   instance loses its false literals. The conjunction is decided by
+   CDCL(T), as an SMT solver decides it:
+
+   - the SAT solver (`src/cdcl/`) has a variable per atom (an equation in
+     either orientation as one) and per connective; the formulas occur only
+     positively, so a connective's variable implies it (the
+     Plaisted-Greenbaum encoding);
+   - before the search, the integer bounds that the asserted literals put
+     on single atoms are propagated: a disjunct they rule out is negated,
+     and a disjunction left with one disjunct, a literal, asserts it;
+   - a model of the propositional skeleton gives a case: the literals that
+     make each formula true in it, of a disjunction the one of the lowest
+     decision level. The case is refuted a prefix at a time, in the order of
+     the decision levels (the literals of level 0, then about twice as many
+     each time), as the solver's partial assignments would be checked;
+   - a refuted prefix is shrunk to a core (runs of literals dropped while
+     the rest stay refuted, halving the run down to one literal), whose
+     negation the solver learns. When no model is left the conjecture
+     becomes `$true`; a model none of whose prefixes is refuted ends the
+     decision.
+
+   A case, a conjunction of literals with the equations `x = c` its integer
+   bounds imply (`c <= x <= c`), is refuted by linear arithmetic with its
+   monomials as unknowns (Fourier-Motzkin elimination), after adding the
+   products of pairs of its inequalities, of its equations and atoms, and
+   the squares of its atoms, those whose nonlinear monomials all occur in
+   its rows (up to 256), and the squares of the sums and differences of two
+   atoms it multiplies, with integer cuts (`p > 0` is `p >= 1`, and the gcd
+   of the coefficients divides the constant); when that is not enough, each
+   sign (positive, zero, negative) of the atoms of its nonlinear monomials
+   that nothing bounds is a case too, so that `q = 0` gives `q b = 0` and
+   `q > 0` gives `(q - 1)(b - 1) >= 0`. An integer `x` and `$to_rat(x)` are
+   one unknown, since `$to_rat` is an order embedding. The caps (models,
+   products, monomials, rows, two seconds) only leave a conjecture
+   undecided.
 
    When that fails, a second, wider pass runs, for the instances syntactic
    matching misses (what Vampire's unification with abstraction and theory
@@ -170,24 +192,21 @@ AVATAR hands to an SMT solver, a decision procedure):
      round a literal of one of its clauses that holds all of the clause's
      variables is matched against each literal of the negated conjecture
      of the other sign (an equation either way round);
-   - a variable no pattern binds is bound by another pattern of the clause,
-     then by matching one of the clause's literals against a literal of the
-     negated conjecture of the other sign, and else ranges over the eight
-     smallest terms of its sort in the conjecture, its Skolem constants
-     included (20000 matches in all);
+   - a variable no pattern binds is bound by another pattern of the clause
+     and by matching one of the clause's literals against a literal of the
+     negated conjecture of the other sign, and it also ranges over 0, 1
+     and the six smallest terms of its sort in the conjecture, its Skolem
+     constants included (20000 matches in all), so a quotient of 1 or a
+     remainder of 0 is found when nothing names it;
+   - the seeded instances come first, and a clause yields at most a
+     quarter of the 96 instances, so one clause cannot fill them;
    - each case first takes up to 16 of its equations as substitutions (an
      arithmetic one solved for its largest atom with a unit coefficient that
      occurs in no other monomial, another one rewriting its larger side into
      the smaller), with canonical forms after each, and counts its atoms and
-     monomials afresh;
-   - before a disjunction is split, its disjuncts the case falsifies (their
-     complement is a literal of the case, an equation either way round,
-     or the integer bounds the case puts on single atoms rule them out)
-     are dropped; a disjunction with one disjunct left joins the case, and
-     the one with the fewest is split first.
+     monomials afresh.
 
-   It has the same caps but a quarter of a second of processor time, not
-   two seconds.
+   It has the same caps, with two seconds of processor time of its own.
 
    Every slice of a schedule translates the problem again. The decision
    reads only the text the translation reads, so the first slice that
@@ -236,8 +255,11 @@ integers. The decision reaches its contradiction by weakenings (a dropped
 universal or literal), instances of axioms and steps that hold in the
 standard models: a product of nonnegative quantities is nonnegative, a
 square is nonnegative, a nonnegative combination of inequalities holds, a
-bound on an integer quantity rounds to an integer, and a case split covers
-every case. The wider pass changes only which instances are tried (an
+bound on an integer quantity rounds to an integer, and a sign split
+covers every sign. Each clause the SAT solver learns negates literals that
+cannot hold together (a refuted core, or a disjunct the asserted bounds rule
+out), so it holds, and a skeleton with no model left means no assignment of
+the atoms satisfies the instances. The wider pass changes only which instances are tried (an
 instance of a universal clause holds whatever terms of the right sorts its
 variables are bound to, and an `$int` variable is only bound to an `$int`
 term), its Skolemization of an axiom keeps the axioms satisfiable (a model
