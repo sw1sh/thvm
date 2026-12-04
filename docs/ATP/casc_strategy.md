@@ -197,8 +197,10 @@ lanes run, a bounded clausal-saturation pre-pass (`fof_clausal_prepass` in
 **The superposition lane (`sup`, `--fof-sup=1`).** This lane runs the
 clausal engine the way Vampire runs a CNF/FOF problem, before any equational
 encoding: the attempts of `FOF_SUP_SCHEDULE` (`tools/atp_cli/fof_split.c`)
-share the slice's wall in proportion to their weights, and the lane gives up
-when the last one ends. Unit-equality input gives up at once (`sup slice:
+share the slice's wall in proportion to their weights. An attempt without
+AVATAR whose passive set empties answers Satisfiable / CounterSatisfiable
+([saturation.md](saturation.md)); otherwise the lane gives up when the last
+one ends. Unit-equality input gives up at once (`sup slice:
 unit-equality input`); `--fof-sup=2` also skips Horn input (`sup slice: Horn
 input`). On one core the lane runs in `SEQ_REST` with a 12 s limit at a
 120 s wall (section 3.3). Every attempt turns on three engine modes of
@@ -318,24 +320,25 @@ Three mechanisms ride along:
   threshold the LOOSEST cone stands (there is no capacity cap to fit, and
   over-tightening provably loses refutations). A cone that SATURATES without
   refuting is a proven miss for that subset, so the pre-pass retries once on
-  the full clause set under the remaining wall guard.
+  the full clause set under the remaining wall guard; a saturation of the
+  full set answers Satisfiable / CounterSatisfiable
+  ([saturation.md](saturation.md)).
 - **Oversized-clause drop** (`fof_ser_emit`/`tp_fof_push` soft mode): an
   axiom-side clause whose ifeq-encoded serialization blows the 2048-char
   `.pr` side bound is DROPPED instead of killing the run -- the Mizar SET007
   families (ALG215+2, CAT034+2) carry a handful of giant definition clauses
-  and every slice died on the first one. Dropping only shrinks the set;
-  the goal-side pushes keep the hard give-up.
+  and every slice died on the first one. Dropping only shrinks the set,
+  and refuses the Satisfiable claim; the goal-side pushes keep the hard
+  give-up.
 - **Pre-pass dedup**: every UEQ-tuned slice carries `--fof-sat=0`. Their
   pre-pass runs duplicated the `wm` slice's byte-for-byte (same clausified
   input, same selection) and burned up to 60% of the slice wall before the
   engine ever differed; on FOF input the pre-pass now runs only in the lanes
   that vary it (`wm` keeps the default discipline).
 
-### 3.2 Satisfiable answers: finite models (FNT, SAT)
+### 3.2 Satisfiable answers: finite models and saturations (FNT, SAT)
 
-FindProof answers Satisfiable / CounterSatisfiable with a finite model, from
-two sources, each claimed only after the model is checked against every
-original record:
+FindProof answers Satisfiable / CounterSatisfiable from three sources:
 
 - a **one-element model**, found by the gate `fof_one_elt_sat`
   (`tools/atp_cli/fof_split.c`) and claimed by `fof_one_elt_claim`
@@ -349,7 +352,13 @@ original record:
   lane, and the one-core lists run it second (section 3.3). Its claim keeps
   every refusal listed below, refuses typed, arithmetic and higher-order
   input, and evaluates each record over the whole domain from the found
-  tables. `THVM_ATP_FMB=0` switches it off.
+  tables. `THVM_ATP_FMB=0` switches it off;
+- a **saturation that certifies a model**: of the clausal pre-pass, or of
+  the equational engine on the ifeq encoding of a Horn set or on a UEQ
+  problem ([saturation.md](saturation.md)).
+
+Both models are checked against every original record before a claim; a
+saturation claims on the completeness argument of saturation.md.
 
 The one-element gate:
 

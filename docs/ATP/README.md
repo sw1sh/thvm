@@ -66,6 +66,10 @@ analysis.
   encoding (miniscoping, flattening, splitting, grounding), symmetry breaking,
   the budget, the check that makes a claim sound, and where it runs in the
   schedule.
+* [saturation.md](saturation.md): when a saturation answers Satisfiable /
+  CounterSatisfiable: the completeness argument for the clausal pre-pass
+  and for the ifeq encoding of Horn sets, and the conditions the code
+  checks before it claims.
 * [casc_strategy.md](casc_strategy.md): how FindProof proves competition
   problems: the problem pipeline, the transforms, the concurrent slice
   schedule, the engine loop, the proof output.

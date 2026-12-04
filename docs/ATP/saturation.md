@@ -1,0 +1,319 @@
+# Satisfiable answers from a saturation
+
+A prover answers Satisfiable (clausal input, or FOF without a conjecture)
+or CounterSatisfiable (FOF with a conjecture) when it can show the axioms,
+with the conjecture negated, have a model. FindProof has three such
+answers:
+
+1. a **one-element model**, checked against every input formula
+   ([casc_strategy.md](casc_strategy.md), section 3.2);
+2. a **clausal saturation**: the clausal pre-pass (`src/fol/sat.c`, driven
+   by `fof_clausal_prepass` in `tools/atp_cli/fof_split.c`) ends with an
+   empty passive set;
+3. an **equational saturation**: the completion engine ends
+   with an empty critical-pair queue on the ifeq encoding of a Horn clause
+   set, or on a unit-equality (UEQ) problem.
+
+This page gives the argument for 2 and 3, the conditions the code checks
+before it claims, and what each refusal guards against. Finite model
+building is not here.
+
+A claim prints its SZS line and exits 0, so inside the schedule it wins
+like a proof does.
+
+## 2. The clausal saturation
+
+### The theorem
+
+Bachmair and Ganzinger's saturation theorem ("Rewrite-based equational
+theorem proving with selection and simplification", Journal of Logic and
+Computation, 1994): let N be a clause set that does not contain the empty clause and is
+saturated up to redundancy under the superposition calculus with a
+reduction ordering total on ground terms and an admissible selection
+function. Then N has a model. Saturated up to redundancy means every
+inference from clauses of N is redundant: its conclusion is in N, or it
+follows from ground instances of N smaller than the inference's main
+premise.
+
+The given-clause loop of `src/fol/sat.c` reaches such an N when the
+passive set empties: every stored clause was selected, and each selection
+ran every inference of the calculus between it and the active clauses.
+That holds for the Otter loop (the default) and for the Discount loop of
+the `sup` lane (`cnf_set_discount`), where only active clauses simplify;
+the clause choice (age and weight ratio, goal tiers) only orders the
+work.
+Each conclusion was stored, or deleted by a redundancy criterion; a clause
+deleted later (backward subsumption, backward demodulation) was redundant
+when it went, and redundancy is kept by deleting redundant clauses. Every
+deleted clause also follows from the clauses that stay, so a model of the
+final set is one of the input.
+
+### The calculus the engine runs
+
+* **Ordering.** A Knuth-Bendix ordering (KBO) with every weight 1 and a
+  total precedence on labels (`fof_clausal_prepass_once`: label order, or
+  the frequency and goal orders of `--fol-sp` / `--fol-spb`): a reduction
+  ordering total on ground terms.
+* **Literal ordering.** A literal is the multiset of its sides: `s = t` is
+  {s, t}, `s != t` is {s, s, t, t}, a predicate atom A is A = TOP with TOP
+  below every term. Literals compare by the multiset extension
+  (`cnf_lit_gt`, common elements cancelled syntactically, which is stable
+  under substitution). The engine used to compare whole atoms as terms
+  (`eq(s,t)` against `p(u)` by KBO), which is not the ordering the theorem
+  is proved for. The superposition mode of the `sup` lane (`cnf_set_sup`)
+  orders literals by `cnf_lit_cmp` instead: every equation below every
+  predicate literal, predicate literals by their atoms, equations by the
+  same multiset extension. That is this ordering for the term ordering
+  that compares atoms above all terms and KBO within each kind, which is
+  also a reduction ordering total on ground terms (atoms never occur
+  inside terms).
+* **Selection.** `--fol-select` 1 (first negative literal, the default) or
+  3 (largest negative literal), else the maximal literals. Selecting a
+  positive literal (`--fol-select=2`) is not admissible.
+* **Inferences.** Resolution, superposition into positive and negative
+  literals (from the larger side of a maximal positive equation, into an
+  eligible literal), equality resolution, factoring and equality
+  factoring. Each fires under the ordering restrictions or with fewer
+  restrictions; extra inferences cost time, never completeness. Two holes
+  were closed for the claim: an equation superposed into ITSELF (the same
+  literal of a renamed copy) was skipped, which loses `f(g(X)) = g(f(X))`
+  from `f(f(X)) = g(X)` (`tests/atp/data/saturation/self_overlap.p`: the old
+  pre-pass "saturated" on that unsatisfiable problem), and equality
+  factoring used only the left side of each equation (equality is
+  symmetric; the calculus factors any side that is not smaller than its
+  partner).
+* **Redundancy deletions.** Tautologies (complementary literals, `s = s`),
+  multiset subsumption (`fol_subsumes`: injective literal matching, so a
+  subsumer is never longer than the clause it deletes), and demodulation by
+  oriented unit equations. Demodulation replaces C by C' when `l = r`
+  rewrites C with its instance `l' = r'`; C is redundant only when
+  `l' = r'` is smaller than C. That holds at a strict subterm of a side,
+  in a negative literal and in a predicate's arguments, but at the top of
+  a side of a positive equation `l' = t` it needs `t > r'` or another
+  literal of C above {l', r'} (`cnf_demod_top_ok`, used by forward,
+  backward and input demodulation alike). Without the check the engine
+  rewrote `f(a) = c` with `f(a) = b`, where `b > c`, to `b = c`, deleting
+  a clause that is not redundant.
+
+### What the code checks
+
+`cnf_saturation_complete` (`src/fol/sat.c`) and `fof_sat_claim`
+(`tools/atp_cli/fof_split.c`) claim only when all of these hold:
+
+| condition | refused because |
+| --- | --- |
+| the run ended `ATP_QUEUE_EMPTY` | a step cap or wall ends with work left |
+| a KBO is attached, no LPO/RPO/WPO | only the KBO configuration is argued and tested |
+| selection 1 or 3 | positive selection is not admissible |
+| no AVATAR splitting (`--fol-avatar`) | split components are assumptions, not clauses |
+| no set of support (`--fol-sos`) | it skips inferences between axioms |
+| no LRS discard (`--fol-lrs`) | the limited-resource strategy throws clauses away |
+| no parked clause | a clause parked on an allocation failure never ran |
+| `g_fol_lost == 0` | a clause or conclusion past `FOL_MAX_LITS` (64 literals), a failed allocation, a clause with more variables than the rename-apart offset (32), a position below `CP_MAX_DEPTH` (64) never superposed into |
+| the state held the whole clause set | a SInE cone, a node wider than `REWRITE_MAX_ARITY`, or an atom left as `$true` / `$false` leaves part of the problem out |
+| not a fof-split branch | a branch is one case of a case split |
+| `g_fof_claim_why == NULL` | the input read as the problem means it (below) |
+
+The pre-pass works the SInE (Sine Qua Non axiom selection) cone first on
+large inputs; a cone that saturates is retried on the full set, which can
+claim.
+
+### From the clauses to the problem
+
+The clausification is equisatisfiable: negation normal form and naive
+distribution are equivalences; Skolemization, Tseitin definitions (both
+directions emitted) and the chunking of a clause wider than 64 literals
+(pieces linked by named atoms) preserve models in the direction needed (a
+model of the input extends to the new symbols, and a model of the clauses
+restricted to the input signature is a model of the input). So a model of
+the clauses is a model of the axioms with the conjecture negated.
+
+Skolemization drops the universal binders, which needs every binder to
+bind its own variable. The TPTP reader of the FOF front end keys a
+variable by its name within a record, so in `(! [X] : p(X)) | (! [X] :
+q(X))`, or under a binder that shadows another of the same name, both
+binders had one id and became one variable: `p(X) | q(X)`, weaker than the
+formula. A refutation of weaker clauses is still a refutation, so proofs
+never showed it, but their saturation is no model: LCL646+1.005, a
+Theorem, saturated and was claimed CounterSatisfiable. `fol_rectify`
+(`src/fol/cnf.c`, run first in `fol_skolemize`) gives each such binder a
+fresh variable; `tests/atp/data/saturation/rebound_or.p` (non-Horn) and
+`rebound_nested.p` (Horn) are the regression cases.
+
+That needs the parsed formulas to mean what the problem means.
+`fof_claim_refusal` (shared with the one-element claim) refuses: numbers,
+distinct objects and `$`-symbols (TPTP interprets them; the clauses read
+them as plain constants), arithmetic input (`g_cli_tfa`: its theory axioms
+are incomplete, and a conjecture that arithmetic decides is folded to
+`$true`), polymorphic input (`g_cli_tf1`: a model of the translation need
+not be a TF1 model) and higher-order input (`g_cli_thf`: the applicative
+encoding is incomplete), a name used at two arities or as both predicate
+and function, a quoted atom aliasing a plain name, a role outside the
+axiom/conjecture family, an unread record kind, and a comment left in the
+text. Booleans as terms (TX0) are translated to TF0 by definitions and the
+axioms of a two-element sort ([typed_first_order.md](typed_first_order.md)),
+which keeps models, so their claims stand.
+
+## 3. The equational saturation
+
+### Unit equalities
+
+On a UEQ problem the completion engine runs unfailing completion under a
+ground-total reduction ordering. When the critical-pair queue empties
+with the goal's sides in different normal forms, the final system is
+ground convergent, so the axioms do not entail the ground goal and the
+negated goal has a model. That argument was in place before; the claim now
+also needs:
+
+* **exactly one goal** (`g_cli_n_goals`). The engine proves several
+  negative units as a conjunction, so its saturation can leave one goal
+  open while another is refuted: `tests/atp/data/saturation/multi_goal_ueq.p`
+  was claimed Satisfiable while it is Unsatisfiable;
+* **no critical pair lost to a bound** (`g_atp_bench_lossy`): the queue-size
+  cap, the LRS horizon, the per-pair and depth caps of critical-pair
+  generation, and the opt-in generation gates (DRC needle, no overlap below
+  Skolem functions, the one-star restriction, simpler-join, pop-time ground
+  joining);
+* no arithmetic, TF1 or TH0 input (`g_cli_tfa`, `g_cli_tf1`,
+  `g_cli_thf`), as for the clausal claim, on every route to the engine;
+* the existing refusals: an unorientable rule without unfailing critical
+  pairs, an existential goal (narrowing is budgeted), the lossy weight and
+  size caps, encompassment demodulation, simpler-join, pop-time ground
+  joinability, a random selection ratio.
+
+### Horn sets through the ifeq encoding
+
+The FOF front end encodes a Horn clause `s1 = t1 & ... & sn = tn => l = r`
+as the unit equation `ifeq(s1, t1, ... ifeq(sn, tn, l, r) ..., r) = r`
+next to `ifeq(X, X, Y, Z) = Y`, a predicate atom `p(u)` as `p(u) = true`,
+a single negative unit as the goal, and several negative clauses through a
+funnel: each becomes `ifeq(..., false, true) = true` and the goal is
+`false = true` (Claessen and Smallbone, "Efficient encodings of
+first-order Horn problems in equational logic", IJCAR 2018).
+
+The encoding is sound (any model of the clauses extends to `ifeq`, `true`
+and `false`: `fof_prepass.c` has the case analysis) and complete: if the
+Horn set has no model, its least Herbrand model makes every atom of some
+negative clause true, every fact of that model comes from a unit-resulting
+derivation, and the encoding replays each step as rewriting (the
+conditions of an instance rewrite to equal sides, `ifeq(X, X, Y, Z) = Y`
+fires, the conclusion's sides become equal), so the goal is provable.
+Contrapositively, a saturation that leaves the goal open is a model of the
+Horn set.
+
+`cli_strategy_complete` (`tools/atp_cli/szs.c`) adds, through the FOF front
+end (`cli_fof_claim_ok`):
+
+| condition | refused because |
+| --- | --- |
+| no or-encoded clause (`g_fof_or_ncl == 0`) | the or-lane is sound for refutations but has no case split |
+| no axiom dropped as oversized (`g_fof_dropped_n == 0`) | the table is then a subset of the problem |
+| not a fof-split branch, no empty clause at clausification | a branch is one case; an empty clause is a refutation |
+| `g_fof_claim_why == NULL` | as for the clausal claim |
+| a whitelisted environment | below |
+
+### The passes between the encoding and the engine
+
+A pass that adds clauses keeps every claim: a model of a superset is a
+model of the set. A pass that removes or rewrites axioms needs its own
+argument or a refusal.
+
+| pass | effect on a claim |
+| --- | --- |
+| Horn release (`tp_horn_release`, backward chaining) | adds consequences only: kept |
+| canonical presentation (`tp_canon_input`) | renames and reorders: kept |
+| TF0 erasure (`tff_erase.c`) | satisfiability-equivalent by monotonicity ([typed_first_order.md](typed_first_order.md)): kept |
+| wide-functor currying (`tp_curry_wide`) | complete on unit equations (`curry.c` has the argument); a dropped oversized unit refuses (`g_curry_dropped`) |
+| SInE axiom selection | removes axioms: refuses (`g_cli_sine_applied`) |
+| the equals encoding of existential goals | refuses (`g_cli_equals_applied`) |
+| definition unfolding | rewrites and removes definitions: refuses (`g_cli_defunfold_n`) |
+
+### The environment
+
+The engine has many knobs, and most move it off the configuration this
+argument covers. Inside a schedule slice, and on every run through the
+FOF front end, a claim needs every `THVM_ATP_*` variable to be one of: the
+Waldmeister preset (`THVM_ATP_WALDMEISTER`) and `THVM_ATP_UNFAILING`;
+front-end switches that only skip a pass (`HORN`, `FOF_SAT`,
+`FOF_SAT_WALL`, `FOF_SINE`, `FOF_SLICE`, `CANON_INPUT`, `CURRY`, `SINE`);
+and process plumbing (`SCHED_MAX_PAR`, `RSS_ABORT_MB`, `HISTORY_EXPORT`)
+(`cli_env_claim_safe`). The clausal pre-pass knobs (`THVM_FOL_*`) never
+reach the engine, so in the CASC schedule the `wm` and `bare` slices and
+every FOF-pack slice that varies only the pre-pass can claim; the clausal
+claim reads only the pre-pass configuration, so it fires in any slice
+whose pre-pass runs complete. A direct UEQ run keeps the older
+blacklist. `THVM_ATP_FOF=0` (`--fof=0`) refuses every claim: it reads any
+input with the unit-equality reader, which skips `fof()` records and
+misreads a clause of several literals (`fof_off_mixed.p`).
+
+## Validation
+
+Against the TPTP library (TPTP 10.0.0), 30 s per problem with the CASC
+command line on one core (`THVM_ATP_SCHED_MAX_PAR=1 bin/FindProof
+--schedule --szs --proof --wall=30`, the lane sequence of
+[casc_strategy.md](casc_strategy.md) section 3.3), eight problems at a
+time:
+
+| set | problems | Satisfiable / CounterSatisfiable claims |
+| --- | --- | --- |
+| Unsatisfiable or Theorem, CNF | 611 | 0 (326 proved) |
+| Unsatisfiable or Theorem, FOF | 589 | 0 (244 proved) |
+| Horn CNF, Unsatisfiable (earlier base) | 400 | 0 (303 proved) |
+| typed (TF0, TF1, TFA, TX0), Theorem or Unsatisfiable | 300 | 0 (176 proved) |
+| higher order (TH0, TH1), Theorem or Unsatisfiable | 200 | 0 (85 proved) |
+| the gap list, Unsatisfiable, Theorem or ContradictoryAxioms | 28 | 0 (6 proved) |
+| the gap list, Satisfiable or CounterSatisfiable | 33 | 14, all right |
+| `tests/atp/soundness/` (with `model/`) | 31 | 9, all right |
+
+The Horn row and the gains below were measured on an earlier base,
+before the `sup` lane, the TF1, TH0 and TFA decision front ends and the
+AVATAR solver fix: there the Unsatisfiable or Theorem rows also had no
+claim (286 and 221 proved) and the gap list 9. The first 398 problems of
+the gain run, rerun on the current branch, gave the same claims.
+
+The claims gained, on the problems rated below 1 (main without the claim
+against this branch, same command line):
+
+| set | problems | claims before | claims after |
+| --- | --- | --- | --- |
+| CNF, Satisfiable | 1144 | 217 | 447 |
+| FOF, CounterSatisfiable | 810 | 150 | 307 |
+
+387 problems gained a claim and none lost one. The same run proved one
+of these problems, SWW938+1 (CounterSatisfiable), a Theorem: the
+fof-avatar lane refuted it with `--proof` and gave up without it. Every
+clausal step of that proof checks (CheckProof with
+`THVM_PROOFCHECK_DBG=1`); the unsound step is the last one, the AVATAR
+SAT refutation: the 490 propositional records it cites are satisfiable,
+and they come out unsatisfiable only as the solver then read them. Five
+of them name the same guard on both sides (`~spl130 | spl2 | spl130`),
+the split of a clause derived under guard a whose component is a's own,
+and `cnf_dpll` propagated that guard as a unit instead of counting the
+clause satisfied. That solver bug is fixed at its source in d9c3ebb0
+(test `fol/avatar-dpll-guard-both-sides`); with that fix alone the old
+build gives up on SWW938+1 in both modes. The `--proof` run reached
+those records because its AVATAR guard memo matched a re-derived
+component against the corpse of a deleted clause that `--proof` keeps,
+where a plain run spends a fresh guard. The corpse was unchanged and
+named the same component, so the match was not itself unsound, but it
+made the proof output change the search; the memo now reads live
+clauses only (`cnf_guard_find`, `src/fol/sat.c`, test
+`fol/avatar-guard-memo-live-only`), so `--proof` changes the output and
+never the search. The answer was a refutation, not a claim of this page.
+
+`tests/atp/test_atp_saturation.c` runs the problems of
+`tests/atp/data/saturation/`: claims on saturated Horn and non-Horn sets,
+no claim from the or-encoding alone, under a lossy knob or with the FOF
+front end off, the unsatisfiable controls, the self-overlap and
+multi-goal cases, and the two rebound-binder theorems.
+
+## Not covered
+
+* Finite model building beyond one element.
+* The clausal pre-pass on Horn input: it runs only when some clause is
+  or-encoded, so a Horn set is decided by the equational route, or by the
+  `sup` lane's attempt without AVATAR.
+* A Horn set whose single negative unit has variables (an existential
+  goal) and the equals encoding of it.
+* Orderings other than KBO in the clausal engine, and selections other
+  than the negative ones.
