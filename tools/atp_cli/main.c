@@ -459,6 +459,13 @@ static const SchedSlice SCHEDULE[] = {
   {"wm-gj",   "--ground-join --connectedness --fof-sat=0", 0.0},
   {"lazy-gj", "--preset=waldmeister-lazy --ground-join --connectedness --fof-sat=0", 0.0},
   {"bare-gj", "--preset=none --ground-join --connectedness --fof-sat=0", 0.0},
+  // HIGHER-ORDER COMPREHENSION (thf_encode.c): the TH0 encoding with
+  // constants for the lambda terms a higher-order variable most often
+  // needs (K, I, pointwise connectives, equality sections).  They win
+  // problems whose witness the problem does not hold (SYO552^1, SYN999^1)
+  // and slow the plain proofs, so they race as their own lane.  =2 exits
+  // immediately on input without thf() records.
+  {"thf-comp", "--fof-slice=2 --thf-comprehension=2", 0.0},
   // The superposition lane (fof_split.c FOF_SUP_SCHEDULE): on CNF/FOF
   // input, clausal superposition attempts (Discount loop, AVATAR) share
   // the slice's wall; unit-equality input exits at once.  Last: on one
@@ -502,6 +509,10 @@ static const SeqSlice SEQ_REST[] = {
   {"tgt-fold", 1.0},
   {"fof-avatar", 1.0},
   {"fof-selL", 1.0},
+  // THF only (both thf-comp slices): set by hand from a TH0 sample, since
+  // the fit's training sample has no THF; a refit must carry them over.
+  // On other input the lane exits at once and hands its slice on.
+  {"thf-comp", 1.0},
   {"tgt-sel", 1.0},
   {"horn-cd", 2.0},
   {"equals-twee", 1.0},
@@ -513,6 +524,7 @@ static const SeqSlice SEQ_REST[] = {
   {"tgt-sel", 3.0},
   {"bare-gj", 4.0},
   {"fof-avatar", 4.0},
+  {"thf-comp", 4.0},  // THF only, set by hand (see above)
   {"tgt-sel", 17.0},
   {"fof-avatar2", 1.0},
   {"equals", 1.0},
@@ -1625,6 +1637,12 @@ int main(int argc, char **argv) {
         g_cli_szs_wanted = szs;
         g_cli_probpath   = file;
         tp_giveup(TP_GATE_FOF);
+      }
+      const char *tc = getenv("THVM_ATP_THF_COMPREHENSION");
+      if (tc != NULL && atoi(tc) >= 2 && !tp_raw_marker(raw, "thf(")) {
+        g_cli_szs_wanted = szs;
+        g_cli_probpath   = file;
+        tp_giveup("thf slice: input has no thf() record");
       }
     }
     // TPTP input is recognized by a cnf(/fof( record OR an include()

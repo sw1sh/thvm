@@ -645,6 +645,90 @@ static void th_put_ext(ThTy *t) {
   th_note(tag, "introduced(theory_axiom, [])");
 }
 
+// A comprehension constant: a fresh symbol of type ty, first-order at arity
+// minar, and its definition ! [Xs] : (lhs = rhs), lhs the constant applied
+// to xs (<=> when rhs is a formula).
+static void th_put_comp(const char *prefix, ThTy *sort, ThTy *ty, int minar, ThVar **xs, int n,
+                        ThTm *rhs) {
+  ThConst *c = (ThConst *)i10_alloc(sizeof(ThConst));
+  c->name = th_ty_word(prefix, sort);
+  c->ty = ty;
+  c->minar = minar;
+  c->lam = 1;
+  i10_push(&g_th_lams, c);
+  ThTm *lhs = th_spine(th_const_tm(c), xs, n);
+  ThTm *f = (rhs->ty == g_th_o) ? th_bool(THK_BIN, lhs, rhs, THC_IFF) : th_bool(THK_EQ, lhs, rhs, 0);
+  for (int i = n - 1; i >= 0; i--) {
+    f = th_bind(THK_ALL, xs[i], f);
+  }
+  const char *tag = th_fresh(i10_fmt("%s_def", c->name));
+  th_put_rec(tag, "axiom", f);
+  th_note(tag, i10_fmt("introduced(definition, [new_symbols(definition, [%s])])", c->name));
+}
+
+static ThTm *th_at(ThTm *f, ThTm *x) {
+  return th_app_raw(f, x);
+}
+
+static ThTm *th_eqv(ThTm *a, ThTm *b) {
+  return (a->ty == g_th_o) ? th_bool(THK_BIN, a, b, THC_IFF) : th_eq(a, b);
+}
+
+// Comprehension for the function types in use (THVM_ATP_THF_COMPREHENSION):
+// constants for the lambda terms a higher-order variable most often needs,
+// each defined like a lifted lambda term, so the encoding stays sound:
+//   k_A_B(Y) = ^ [X: A] : Y            i_A_A = ^ [X: A] : X
+//   kc = ^ [Y: B, X: A] : Y            (a used type B > A > B)
+//   not_A_o(P) = ^ [X] : ~ P @ X      and_A_o(P, Q), or_A_o(P, Q) alike
+//   eq_A_o(Y) = ^ [X] : X = Y          eqr = ^ [X, Y] : X = Y (A > A > $o)
+static void th_put_comprehension(void) {
+  I10Vec ts;
+  memset(&ts, 0, sizeof ts);
+  for (int i = 0; i < g_th_tys.n; i++) {
+    ThTy *t = (ThTy *)g_th_tys.v[i];
+    if (t->fun && t->used) {
+      i10_push(&ts, t);
+    }
+  }
+  for (int i = 0; i < ts.n; i++) {
+    ThTy *t = (ThTy *)ts.v[i];
+    ThTy *a = t->dom;
+    ThTy *b = t->cod;
+    ThVar *x = th_var_new("X", a);
+    ThVar *y = th_var_new("Y", b);
+    ThVar *k_xs[2] = {y, x};
+    th_put_comp("k_", t, th_ty_fun(b, t), 1, k_xs, 2, th_var_tm(y));
+    if (a == b) {
+      th_put_comp("i_", t, t, 0, &x, 1, th_var_tm(x));
+    }
+    if (b->fun && b->cod == a) {
+      ThVar *x2 = th_var_new("X", b->dom);
+      ThVar *kc_xs[2] = {x, x2};
+      th_put_comp("kc_", t, t, 0, kc_xs, 2, th_var_tm(x));
+    }
+    if (b == g_th_o) {
+      ThVar *p = th_var_new("P", t);
+      ThVar *q = th_var_new("Q", t);
+      ThTm *px = th_at(th_var_tm(p), th_var_tm(x));
+      ThTm *qx = th_at(th_var_tm(q), th_var_tm(x));
+      ThVar *n_xs[2] = {p, x};
+      th_put_comp("not_", t, th_ty_fun(t, t), 1, n_xs, 2, th_not(px));
+      ThVar *b_xs[3] = {p, q, x};
+      th_put_comp("and_", t, th_ty_fun(t, th_ty_fun(t, t)), 2, b_xs, 3,
+                  th_binop(THC_AND, px, qx));
+      th_put_comp("or_", t, th_ty_fun(t, th_ty_fun(t, t)), 2, b_xs, 3, th_binop(THC_OR, px, qx));
+      ThVar *ya = th_var_new("Y", a);
+      ThVar *e_xs[2] = {ya, x};
+      th_put_comp("eq_", t, th_ty_fun(a, t), 1, e_xs, 2, th_eqv(th_var_tm(x), th_var_tm(ya)));
+    }
+    if (b->fun && b->dom == a && b->cod == g_th_o) {
+      ThVar *x2 = th_var_new("Y", a);
+      ThVar *r_xs[2] = {x, x2};
+      th_put_comp("eqr_", t, t, 0, r_xs, 2, th_eqv(th_var_tm(x), th_var_tm(x2)));
+    }
+  }
+}
+
 // The sorts of every symbol's declaration are in use.
 static void th_mark_sigs(void) {
   for (int i = 0; i < g_th_tys.n; i++) {
@@ -693,6 +777,12 @@ __attribute__((noinline)) static void th_run(const char *text) {
   for (int i = 0; i < g_th_defs.n; i++) {
     const ThDef *d = (const ThDef *)g_th_defs.v[i];
     th_put_rec(d->tag, "axiom", d->f);
+  }
+  {
+    const char *e = getenv("THVM_ATP_THF_COMPREHENSION");
+    if (e != NULL && e[0] != '\0' && e[0] != '0') {
+      th_put_comprehension();
+    }
   }
   // Every function sort in use gets extensionality, which may use more.
   I10StrSet done;
