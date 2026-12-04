@@ -1,12 +1,14 @@
-// Typed first-order input (tools/atp_cli/tff_erase.c over the tff reader in
-// tools/atp_cli/ifeq10.c): which sorts the TF0 to FOF translation tags, the
-// tag axioms, the fixed-point guards on binders that can be existential, the
-// refusals outside TF0 and TFA, the arithmetic evaluation, normal forms and
-// theory axioms, and FindProof's SZS status on the problems of
-// tests/atp/data/tff/ and tests/atp/data/tfa/ (direct runs, each in a forked
-// child).  The soundness cases: plain erasure proves card_counter.p's false
-// conjecture, so a Theorem there fails the test, and no arithmetic problem
-// may come out Theorem when false or CounterSatisfiable at all.
+// Typed first-order input (tools/atp_cli/tff_erase.c and tff_fool.c over the
+// tff reader in tools/atp_cli/ifeq10.c): which sorts the TF0 to FOF
+// translation tags, the tag axioms, the fixed-point guards on binders that
+// can be existential, the refusals outside TF0, TFA and TX0, the arithmetic
+// evaluation, normal forms and theory axioms, the FOOL translation (the sort
+// for $o, formulas, $ite and $let in term position), and FindProof's SZS
+// status on the problems of tests/atp/data/tff/, tfa/ and txf/ (direct runs,
+// each in a forked child).  The soundness cases: plain erasure proves
+// card_counter.p's and card_bool.p's false conjectures, so a Theorem there
+// fails the test, no arithmetic problem may come out Theorem when false or
+// CounterSatisfiable at all, and not_all_true.p is false.
 //
 // It links the whole FindProof translation unit; FINDPROOF_LIB renames
 // its main.
@@ -199,6 +201,76 @@ static const EraseCase k_erase[] = {
    "tff(d, axiom, $distinct(a,b,c)). tff(e, axiom, $distinct(1,2)).",
    {"fof(d, axiom, (a != b & a != c & b != c)).\n"},
    {"fof(e,"}},
+  {"a $o quantifier expands over the two truth values",
+   "tff(p_decl, type, p: $o > $o). tff(ax, axiom, ![P: $o]: (p(P) | P)).",
+   {"fof(ax, axiom, p(ff)).\n", "fof(bool_distinct, axiom, tt != ff).\n"},
+   {"bool_exhaustive", "tag_"}},
+  {"a $o quantifier too large to expand keeps variables of sort bool",
+   "tff(ax, axiom, ![A: $o, B: $o, C: $o, D: $o, E: $o, F: $o, G: $o, H: $o, I: $o]: (A | ~ I)).",
+   {"fof(ax, axiom, (! [A,B,C,D,E,F,G,H,I] : (A = tt | ~ (I = tt)))).\n",
+    "fof(bool_distinct, axiom, tt != ff).\n",
+    "fof(bool_exhaustive, axiom, (! [X] : (X = tt | X = ff))).\n"},
+   {NULL}},
+  {"a formula in term position is split out of its atom",
+   "tff(p_decl, type, p: $i > $o). tff(f_decl, type, f: $o > $i)."
+   "tff(ax, axiom, ![X]: (f(~ p(X)) = g(X) & p(X))).",
+   {"fof(ax, axiom, (! [X] : (((~ (p(X)) & f(tt) = g(X)) | (p(X) & f(ff) = g(X))) & p(X)))).\n",
+    "fof(bool_distinct, axiom, tt != ff).\n"},
+   {"bG", "tag_", "bool_exhaustive", "p(X) = tt"}},
+  {"a formula split out of an atom is named unless it is a literal",
+   "tff(q_decl, type, q: $i > $o). tff(f_decl, type, f: $o > $i)."
+   "tff(ax, axiom, ![X]: f(q(X) & q(a)) = g(X)).",
+   {"fof(bG0_def, axiom, (! [X] : (bG0(X) <=> (q(X) & q(a))))).\n",
+    "fof(ax, axiom, (! [X] : ((bG0(X) & f(tt) = g(X)) | (~ (bG0(X)) & f(ff) = g(X))))).\n"},
+   {"tag_"}},
+  {"past three formulas in one atom, the next is a bool term",
+   "tff(q_decl, type, q: $i > $o). tff(f_decl, type, f: ($o * $o * $o * $o) > $i)."
+   "tff(ax, axiom, ![X]: f(q(a), q(b), q(c), q(X)) = g(X)).",
+   {"fof(bG0_def, axiom, (! [X] : ((q(X) => bG0(X) = tt) & (~ (q(X)) => bG0(X) = ff)))).\n",
+    "((q(a) & ((q(b) & ((q(c) & f(tt,tt,tt,bG0(X)) = g(X)) | ",
+    "(~ (q(c)) & f(ff,ff,ff,bG0(X)) = g(X))))))))).\n"},
+   {NULL}},
+  {"an equation of formulas is an equivalence",
+   "tff(p_decl, type, p: $o). tff(q_decl, type, q: $o). tff(ax, axiom, p = q)."
+   "tff(n, axiom, (p & q) != $true).",
+   {"fof(ax, axiom, (p <=> q)).\n", "fof(n, axiom, ~ ((p & q))).\n"},
+   {"bool", "tt"}},
+  {"$ite in formula and in term position",
+   "tff(p_decl, type, p: $i > $o). tff(c_decl, type, c: $o)."
+   "tff(f1, axiom, ![X]: $ite(c, p(X), p(a))). tff(t1, axiom, ![X]: f(X) = $ite(p(X), a, b)).",
+   {"fof(f1, axiom, (! [X] : ((c => p(X)) & (~ (c) => p(a))))).\n",
+    "fof(iG0_def, axiom, (! [X] : ((p(X) => iG0(X) = a) & (~ (p(X)) => iG0(X) = b)))).\n",
+    "fof(t1, axiom, (! [X] : f(X) = iG0(X))).\n"},
+   {NULL}},
+  {"$let names its bindings, and a body's binder cannot capture",
+   "tff(f_decl, type, f: $i > $i). tff(p_decl, type, p: ($i * $i) > $o)."
+   "tff(l1, axiom, ![Y]: $let(f: $i > $i, f(X) := g(X, Y), f(f(Y)) = Y))."
+   "tff(l2, axiom, ![Y]: $let(c: $i, c := g(Y, Y), ![Y]: p(c, Y))).",
+   {"fof(lG0_def, axiom, (! [Y,X] : lG0(Y,X) = g(X,Y))).\n",
+    "fof(l1, axiom, (! [Y] : lG0(Y,lG0(Y,Y)) = Y)).\n",
+    "fof(lG1_def, axiom, (! [Y] : lG1(Y) = g(Y,Y))).\n",
+    "fof(l2, axiom, (! [Y] : (! [Y_1] : p(lG1(Y),Y_1)))).\n"},
+   {NULL}},
+  {"a tuple binding and a list of bindings are simultaneous",
+   "tff(a_decl, type, a: $i). tff(b_decl, type, b: $i). tff(p_decl, type, p: ($i * $i) > $o)."
+   "tff(t, axiom, $let([a: $i, b: $i], [a, b] := [b, a], p(a, b)))."
+   "tff(l, axiom, $let([a: $i, b: $i], [a := b, b := a], p(a, b))).",
+   {"fof(lG0_def, axiom, lG0 = b).\n", "fof(lG1_def, axiom, lG1 = a).\n",
+    "fof(t, axiom, p(lG0,lG1)).\n", "fof(l, axiom, p(lG2,lG3)).\n"},
+   {NULL}},
+  {"a $o binding is a predicate definition, a branch condition is named",
+   "tff(p_decl, type, p: $o). tff(q_decl, type, q: $o)."
+   "tff(ax, axiom, $let(c: $o, c := ~ p, c | p)). tff(i, axiom, $ite(p & q, p, q)).",
+   {"fof(lG0_def, axiom, (lG0 <=> ~ (p))).\n", "fof(ax, axiom, (lG0 | p)).\n",
+    "fof(bG0_def, axiom, (bG0 <=> (p & q))).\n",
+    "fof(i, axiom, ((bG0 => p) & (~ (bG0) => q))).\n"},
+   {NULL}},
+  {"arithmetic under $ite",
+   "tff(g, conjecture, ! [X: $int] : ~ $less($ite($less(X, 0), $uminus(X), X), 0)).",
+   {"fof(iG0_def, axiom, (! [X] : ((int_less(X,int_0) => iG0(X) = int_neg(X)) & "
+    "(~ (int_less(X,int_0)) => iG0(X) = X)))).\n",
+    "fof(g, conjecture, (! [X] : ~ (int_less(iG0(X),int_0)))).\n"},
+   {NULL}},
 };
 
 typedef struct {
@@ -207,8 +279,8 @@ typedef struct {
 } RefuseCase;
 
 static const RefuseCase k_refuse[] = {
-  {"tff(ax, axiom, ![X]: f(X) = $ite(p(X), a, b)).",
-   "$ite: FOOL and $-symbols other than arithmetic are outside TF0 and TFA"},
+  {"tff(ax, axiom, ![X]: f(X) = $foo(X)).",
+   "$foo: $-symbols other than arithmetic, $ite and $let are outside TF0, TFA and TX0"},
   {"tff(c_decl, type, c: $i). tff(ax, axiom, c = 1).", "an equation between sorts $i and $int"},
   {"tff(ax, axiom, ![X]: f(X) = $sum(X, X)).", "$sum on sort $i, which is not arithmetic"},
   {"tff(ax, axiom, $less(1, 2.0)).", "$less on sorts $int and $real"},
@@ -224,10 +296,19 @@ static const RefuseCase k_refuse[] = {
   {"tff(ax, axiom, !>[A: $tType]: p).", "polymorphic quantification (!>): TF1 is outside TF0"},
   {"tff(ax, axiom, ![A: $tType]: p).", "a type variable: TF1 is outside TF0"},
   {"tff(c_decl, type, c: A).", "type variable A: TF1 is outside TF0"},
-  {"tff(p_decl, type, p: $o > $o).", "a $o argument (FOOL) is outside TF0"},
-  {"tff(ax, axiom, ![P: $o]: P).", "a $o variable: FOOL is outside TF0"},
   {"tff(p_decl, type, p: $i > $o). tff(ax, axiom, ![X]: f(p(X)) = X).",
-   "predicate p is used as a term: FOOL is outside TF0"},
+   "argument 1 of f has sort bool, declared $i"},
+  {"tff(dt_decl, type, dt: [$i, $i]).", "a tuple type is not supported"},
+  {"tff(p_decl, type, p: $i > $o). tff(ax, axiom, p([a, b])).", "a tuple outside a $let binding"},
+  {"tff(ax, axiom, $let(c: $i, d := a, p(c))).", "$let defines d, which it does not type"},
+  {"tff(ax, axiom, $let([c: $i, d: $i], c := a, p(c))).", "$let defines d nowhere"},
+  {"tff(ax, axiom, $let(f: $i > $i, f(X) := X, p(f))).", "$let symbol f takes 1 arguments, not 0"},
+  {"tff(ax, axiom, $let(f: $i > $i, f := a, p(f(a)))).",
+   "$let symbol f takes 1 arguments, its definition 0"},
+  {"tff(ax, axiom, $let([a: $i, b: $i], [a, b] := f(c), p(a))).",
+   "a tuple binding whose value is not a tuple, $ite or $let"},
+  {"tff(ax, axiom, ![X: $i]: X).", "variable X of sort $i is used as a formula"},
+  {"tff(ax, axiom, 3).", "the number 3 is used as a formula"},
   {"tff(f_decl, type, f: ($i > $i) > $i).", "a higher-order argument type is outside TF0"},
   {"tff(f_decl, type, f: $i > ($i > $i)).", "a higher-order result type is outside TF0"},
   {"tff(ax, axiom, \"one\" = \"two\").", "distinct object \"one\" is not supported in tff"},
@@ -352,7 +433,7 @@ static void run_status(const char *path, int wall, int proof, const char *flag, 
 
 typedef struct {
   const char *file;   // under tests/atp/data/
-  const char *want;   // NULL: neither Theorem nor a model claim
+  const char *want;   // NULL: neither Theorem nor a model claim; "~Theorem": any other status
   const char *flag;   // an extra FindProof flag, or NULL
 } RunCase;
 
@@ -376,6 +457,13 @@ static const RunCase k_runs[] = {
   {"tfa/goal_only.p", "Theorem", "--equals-goal=1"},
   {"tfa/not_theorem.p", NULL, NULL},
   {"tfa/no_model_claim.p", NULL, NULL},
+  {"txf/bool_vars.p", "Theorem", NULL},
+  {"txf/pigeon.p", "Theorem", NULL},
+  {"txf/pred_arg.p", "Theorem", NULL},
+  {"txf/ite_max.p", "Theorem", NULL},
+  {"txf/let_shadow.p", "Theorem", NULL},
+  {"txf/not_all_true.p", "~Theorem", NULL},
+  {"txf/card_bool.p", "~Theorem", NULL},
 };
 
 // file is relative to tests/atp/data/.
@@ -395,7 +483,10 @@ static void test_runs(void) {
     run_status(path, 20, 0, c->flag, status, sizeof status);
     printf("  %-26s %s\n", c->file, status[0] != '\0' ? status : "(no status)");
     char what[200];
-    if (c->want != NULL) {
+    if (c->want != NULL && strcmp(c->want, "~Theorem") == 0) {
+      snprintf(what, sizeof what, "status %s: want any status but Theorem", status);
+      check(status[0] != '\0' && strcmp(status, "Theorem") != 0, c->file, what);
+    } else if (c->want != NULL) {
       snprintf(what, sizeof what, "status %s, want %s", status, c->want);
       check(strcmp(status, c->want) == 0, c->file, what);
     } else {

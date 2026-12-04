@@ -29,9 +29,10 @@
 // infinite in every model, so it is monotonic and never tagged.  One that
 // keeps only numerals and uninterpreted symbols is an ordinary sort.
 //
-// The parser (ifeq10.c) and the type check below refuse what is outside TF0
-// and TFA: TF1 and FOOL.  docs/ATP/typed_first_order.md has the soundness
-// argument.
+// FOOL (TX0: formulas as terms, $ite, $let) is translated to TF0 first, by
+// tff_fool.c.  The parser (ifeq10.c) and the type check below refuse what is
+// outside TF0, TFA and TX0, such as TF1.  docs/ATP/typed_first_order.md has
+// the soundness argument.
 
 typedef struct TeSym {
   const char *name;
@@ -127,7 +128,7 @@ static void te_declare(void) {
       continue;
     }
     for (int j = 0; j < d->nargs; j++) {
-      if (!te_sort_ok(d->args[j])) {
+      if (strcmp(d->args[j], "$o") != 0 && !te_sort_ok(d->args[j])) {
         i10_fail(I10_RC_INPUT, "%s: undeclared sort %s", d->name, d->args[j]);
       }
     }
@@ -178,7 +179,7 @@ static const TeSym *te_sym_of(const I10Fun *f) {
     i10_fail(I10_RC_INPUT, "%s of sort %s is used as a formula", name, s->res);
   }
   if (!f->pred && pred) {
-    i10_fail(I10_RC_INPUT, "predicate %s is used as a term: FOOL is outside TF0", name);
+    i10_fail(I10_RC_INPUT, "predicate %s is used as a term", name);
   }
   return s;
 }
@@ -198,8 +199,8 @@ static const char *te_check_arith(const I10Term *t) {
   }
   int op = ta_op_ix(name + 1);
   if (op < 0) {
-    i10_fail(I10_RC_INPUT, "%s: FOOL and $-symbols other than arithmetic are outside TF0 "
-             "and TFA", name + 1);
+    i10_fail(I10_RC_INPUT, "%s: $-symbols other than arithmetic, $ite and $let are outside "
+             "TF0, TFA and TX0", name + 1);
   }
   const TaOp *d = &k_ta_op[op];
   name = d->tptp;
@@ -1111,11 +1112,14 @@ static void te_put_const(TpBuf *b, const I10Input *in, const char *role) {
   tp_buf_put(b, t, strlen(t));
 }
 
+static void tf_run(void);
+
 // Out of line, so that none of its locals lives in tff_erase's frame across
 // the setjmp there.
 __attribute__((noinline)) static void te_run(const char *text) {
   i10_parse_text(text, g_cli_probpath, NULL, 0);
   te_declare();
+  tf_run();
   for (int i = 0; i < g_i10_inputs.n; i++) {
     const I10Input *in = (const I10Input *)g_i10_inputs.v[i];
     i10_ss_add(&g_te_names, in->tag);

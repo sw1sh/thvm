@@ -288,11 +288,40 @@ struct I10Fun {
 };
 
 typedef struct I10Term I10Term;
+typedef struct I10Form I10Form;
+typedef struct I10Let I10Let;
+
+// The term forms of FOOL (TPTP TX0), read only in typed input; tff_fool.c
+// removes them before any other pass sees a term.  A formula in term
+// position (form), $ite(c, a, b) (args: the formula c, then a and b), a
+// $let (let) and a tuple [t1, ..., tn] (args) have no var and no fun.
+enum { I10X_PLAIN, I10X_FORM, I10X_ITE, I10X_LET, I10X_TUPLE };
+
 struct I10Term {
   I10Name *var;
   I10Fun *fun;
   I10Term **args;
   int nargs;
+  int fool;
+  I10Form *form;
+  I10Let *let;
+};
+
+// One binding of a $let: the bound symbol (named \x04, its text and a
+// number, so that it shadows the problem's symbols), its parameters and
+// the defining term, all read in the scope outside the $let.
+typedef struct I10LetDef {
+  I10Fun *sym;
+  I10Name **params;
+  int nparams;
+  I10Term *rhs;
+} I10LetDef;
+
+// The bindings of a $let, simultaneous, and the term they scope over.
+struct I10Let {
+  I10LetDef **defs;
+  int n;
+  I10Term *body;
 };
 
 typedef struct I10Atom {
@@ -314,7 +343,6 @@ typedef struct I10VSet {
 enum { I10F_LIT, I10F_NOT, I10F_AND, I10F_OR, I10F_EQUIV, I10F_ALL, I10F_EX, I10F_CONN };
 enum { I10C_IMPLIES, I10C_FOLLOWS, I10C_XOR, I10C_NOR, I10C_NAND };
 
-typedef struct I10Form I10Form;
 struct I10Form {
   int kind;
   int conn;
@@ -450,6 +478,20 @@ static I10Fun *i10_symbol(const char *s, int arity, int pred) {
   t->slot[j] = f;
   t->n++;
   return f;
+}
+
+static const I10Fun *i10_symbol_find(const char *s) {
+  const I10FunTab *t = &g_i10_funs;
+  if (t->cap == 0) {
+    return NULL;
+  }
+  unsigned long m = (unsigned long)t->cap - 1u;
+  for (unsigned long j = i10_hash(s) & m; t->slot[j] != NULL; j = (j + 1u) & m) {
+    if (strcmp(t->slot[j]->name->base, s) == 0) {
+      return t->slot[j];
+    }
+  }
+  return NULL;
 }
 
 static I10Term *i10_var_term(I10Name *v) {
@@ -2677,16 +2719,19 @@ typedef struct I10Parser {
   int nest;
 } I10Parser;
 
+// lets: the $let symbols in scope (I10LetSym *), innermost last.
 typedef struct I10Scope {
   int cnf;
   int typed;
   I10Vec names;
   I10Vec vars;
+  I10Vec lets;
 } I10Scope;
 
 // tff records are read only for tff_erase.c, which sets g_i10_tff; the
 // -10 encoder rejects them.  A type declaration declares a sort
-// (s: $tType) or a symbol's argument sorts and result sort, within TF0.
+// (s: $tType) or a symbol's argument sorts and result sort, within TF0
+// and TX0.  A $let symbol's typing is declared under its \x04 name.
 typedef struct I10Decl {
   const char *tag;
   const char *name;
@@ -2696,8 +2741,15 @@ typedef struct I10Decl {
   const char *res;
 } I10Decl;
 
+typedef struct I10LetSym {
+  const char *name;
+  I10Decl *d;
+} I10LetSym;
+
 static int g_i10_tff;
 static I10Vec g_i10_decls;
+static I10StrMap g_i10_declmap;   // declared symbol -> 1 + index into g_i10_decls
+static int g_i10_nlet;
 
 typedef struct I10Sel {
   const char **names;
@@ -2910,9 +2962,6 @@ static const char *i10_p_var_sort(I10Parser *ps) {
   if (strcmp(s, "$tType") == 0) {
     i10_syntax(ps, "a type variable: TF1 is outside TF0");
   }
-  if (strcmp(s, "$o") == 0) {
-    i10_syntax(ps, "a $o variable: FOOL is outside TF0");
-  }
   return s;
 }
 
@@ -2936,6 +2985,9 @@ static I10Ty *i10_p_ty_unit(I10Parser *ps) {
     ps->nest--;
     i10_expect(ps, I10T_RP, "')' in a type");
     return t;
+  }
+  if (ps->tok == I10T_LB) {
+    i10_syntax(ps, "a tuple type is not supported");
   }
   if (ps->tok == I10T_ALL) {
     i10_lex(ps);
@@ -2977,8 +3029,8 @@ static I10Ty *i10_p_ty(I10Parser *ps) {
   return t;
 }
 
-// The body of tff(tag, type, name: type).
-static void i10_p_type_decl(I10Parser *ps, const char *tag) {
+// name: type, the body of tff(tag, type, name: type) or a $let typing.
+static I10Decl *i10_p_typing(I10Parser *ps, const char *tag) {
   int open = 0;
   while (ps->tok == I10T_LP) {
     open++;
@@ -3010,9 +3062,6 @@ static void i10_p_type_decl(I10Parser *ps, const char *tag) {
       if (strcmp(as[i]->atom, "$tType") == 0) {
         i10_syntax(ps, i10_fmt("%s: a type constructor (TF1) is outside TF0", d->name));
       }
-      if (strcmp(as[i]->atom, "$o") == 0) {
-        i10_syntax(ps, i10_fmt("%s: a $o argument (FOOL) is outside TF0", d->name));
-      }
       d->args[i] = as[i]->atom;
     }
   }
@@ -3027,7 +3076,16 @@ static void i10_p_type_decl(I10Parser *ps, const char *tag) {
     d->is_sort = 1;
   }
   d->res = res->atom;
+  return d;
+}
+
+static void i10_p_type_decl(I10Parser *ps, const char *tag) {
+  I10Decl *d = i10_p_typing(ps, tag);
   i10_push(&g_i10_decls, d);
+  int *slot = i10_sm_slot(&g_i10_declmap, d->name);
+  if (!d->is_sort && *slot == 0) {
+    *slot = g_i10_decls.n;
+  }
 }
 
 static I10Term *i10_p_var(I10Parser *ps, I10Scope *sc) {
@@ -3044,6 +3102,8 @@ static I10Term *i10_p_var(I10Parser *ps, I10Scope *sc) {
   return i10_var_term(v);
 }
 
+static I10Term *i10_p_arg(I10Parser *ps, I10Scope *sc);
+
 // An application's name and arguments; the caller decides whether it
 // is a term or a predicate atom.
 static int i10_p_args(I10Parser *ps, I10Scope *sc, I10Vec *args) {
@@ -3052,7 +3112,7 @@ static int i10_p_args(I10Parser *ps, I10Scope *sc, I10Vec *args) {
   }
   i10_lex(ps);
   for (;;) {
-    i10_push(args, i10_p_term(ps, sc));
+    i10_push(args, sc->typed ? i10_p_arg(ps, sc) : i10_p_term(ps, sc));
     if (ps->tok == I10T_COMMA) {
       i10_lex(ps);
       continue;
@@ -3081,23 +3141,26 @@ static I10Fun *i10_tff_symbol(const char *name, int n, int pred) {
   return i10_symbol(i10_fmt("\x03%s", name), n, pred);
 }
 
-// A tff numeral or $-application, read as a term: a numeral is a constant
-// named \x01 and its text, which no TPTP name can spell; tff_erase.c reads
-// its value and checks the $-symbol.
-static I10Term *i10_p_tff_app(I10Parser *ps, I10Scope *sc) {
+static int i10_tff_pred(const char *name) {
+  static const char *const k[] = {"$less", "$lesseq", "$greater", "$greatereq", "$is_int",
+                                  "$is_rat", "$distinct"};
+  for (size_t i = 0; i < sizeof k / sizeof k[0]; i++) {
+    if (strcmp(name, k[i]) == 0) {
+      return 1;
+    }
+  }
+  return 0;
+}
+
+// A tff numeral, read as a term: a constant named \x01 and its text, which
+// no TPTP name can spell; tff_erase.c reads its value.
+static I10Term *i10_p_tff_num(I10Parser *ps) {
   if (ps->tok == I10T_DQ) {
     i10_syntax(ps, i10_fmt("distinct object \"%s\" is not supported in tff", ps->text));
   }
-  if (ps->tok == I10T_NUM) {
-    I10Term *t = i10_app(i10_symbol(i10_fmt("\x01%s", ps->text), 0, 0), NULL, 0);
-    i10_lex(ps);
-    return t;
-  }
-  const char *name = ps->text;
+  I10Term *t = i10_app(i10_symbol(i10_fmt("\x01%s", ps->text), 0, 0), NULL, 0);
   i10_lex(ps);
-  I10Vec args = {NULL, 0, 0};
-  int n = i10_p_args(ps, sc, &args);
-  return i10_app(i10_tff_symbol(name, n, 0), (I10Term **)args.v, n);
+  return t;
 }
 
 static I10Term *i10_p_term(I10Parser *ps, I10Scope *sc) {
@@ -3107,7 +3170,381 @@ static I10Term *i10_p_term(I10Parser *ps, I10Scope *sc) {
   return t;
 }
 
+static I10Form *i10_p_formula(I10Parser *ps, I10Scope *sc);
+static I10Form *i10_p_formula_rest(I10Parser *ps, I10Scope *sc, I10Form *x);
+static I10Form *i10_p_unitary(I10Parser *ps, I10Scope *sc);
+static I10Form *i10_p_equation(I10Parser *ps, I10Scope *sc, I10Term *lhs);
+
+// --- tff terms with FOOL (TX0): formulas, $ite, $let and tuples as terms ---
+
+static int i10_binop(int tok) {
+  switch (tok) {
+    case I10T_AND:
+    case I10T_OR:
+    case I10T_IFF:
+    case I10T_IMP:
+    case I10T_FOL:
+    case I10T_XOR:
+    case I10T_NOR:
+    case I10T_NAND:
+      return 1;
+    default:
+      return 0;
+  }
+}
+
+static I10Term *i10_fool_term(int fool, I10Term **args, int n) {
+  I10Term *t = i10_app(NULL, args, n);
+  t->fool = fool;
+  return t;
+}
+
+// A formula in term position; an atom stands for its own term.
+static I10Term *i10_demote(I10Form *f) {
+  if (f->kind == I10F_LIT && !f->lit->neg && !f->lit->a->eq) {
+    return f->lit->a->l;
+  }
+  I10Term *t = i10_fool_term(I10X_FORM, NULL, 0);
+  t->form = f;
+  return t;
+}
+
+// A term in formula position.
+static I10Form *i10_promote(I10Term *t) {
+  if (t->fool == I10X_FORM) {
+    return t->form;
+  }
+  return i10_flit(i10_lit(0, i10_atom(0, t, NULL)));
+}
+
+static I10Term *i10_p_ite(I10Parser *ps, I10Scope *sc) {
+  i10_lex(ps);
+  i10_expect(ps, I10T_LP, "'(' after $ite");
+  I10Term *k[3];
+  k[0] = i10_fool_term(I10X_FORM, NULL, 0);
+  k[0]->form = i10_p_formula(ps, sc);
+  i10_expect(ps, I10T_COMMA, "',' in $ite");
+  k[1] = i10_p_arg(ps, sc);
+  i10_expect(ps, I10T_COMMA, "',' in $ite");
+  k[2] = i10_p_arg(ps, sc);
+  i10_expect(ps, I10T_RP, "')' after $ite");
+  return i10_fool_term(I10X_ITE, k, 3);
+}
+
+static I10LetSym *i10_p_let_typing(I10Parser *ps) {
+  I10Decl *d = i10_p_typing(ps, NULL);
+  if (d->is_sort) {
+    i10_syntax(ps, i10_fmt("$let binds the type %s", d->name));
+  }
+  I10LetSym *ls = (I10LetSym *)i10_alloc(sizeof(I10LetSym));
+  ls->name = d->name;
+  d->name = i10_fmt("\x04%s/%d", d->name, ++g_i10_nlet);
+  d->tag = d->name;
+  i10_push(&g_i10_decls, d);
+  ls->d = d;
+  return ls;
+}
+
+static I10LetSym *i10_let_find(I10Parser *ps, const I10Vec *syms, const char *name) {
+  for (int i = 0; i < syms->n; i++) {
+    I10LetSym *ls = (I10LetSym *)syms->v[i];
+    if (strcmp(ls->name, name) == 0) {
+      return ls;
+    }
+  }
+  i10_syntax(ps, i10_fmt("$let defines %s, which it does not type", name));
+}
+
+static void i10_let_def(I10Vec *defs, I10LetSym *ls, I10Name **params, int np, I10Term *rhs) {
+  I10LetDef *d = (I10LetDef *)i10_alloc(sizeof(I10LetDef));
+  d->sym = i10_symbol(ls->d->name, ls->d->nargs, strcmp(ls->d->res, "$o") == 0);
+  d->params = params;
+  d->nparams = np;
+  d->rhs = rhs;
+  i10_push(defs, d);
+}
+
+// Component i of k of a tuple-valued term: into the branches of a $ite and
+// the body of a $let.
+static I10Term *i10_proj(I10Parser *ps, I10Term *t, int i, int k) {
+  switch (t->fool) {
+    case I10X_TUPLE:
+      if (t->nargs != k) {
+        i10_syntax(ps, i10_fmt("a tuple of %d terms binds %d symbols", t->nargs, k));
+      }
+      return t->args[i];
+    case I10X_ITE: {
+      I10Term *a[3] = {t->args[0], i10_proj(ps, t->args[1], i, k), i10_proj(ps, t->args[2], i, k)};
+      return i10_fool_term(I10X_ITE, a, 3);
+    }
+    case I10X_LET: {
+      I10Term *u = i10_fool_term(I10X_LET, NULL, 0);
+      u->let = (I10Let *)i10_alloc(sizeof(I10Let));
+      *u->let = *t->let;
+      u->let->body = i10_proj(ps, t->let->body, i, k);
+      return u;
+    }
+    default:
+      i10_syntax(ps, "a tuple binding whose value is not a tuple, $ite or $let");
+  }
+}
+
+static void i10_p_defined_as(I10Parser *ps) {
+  i10_expect(ps, I10T_COLON, "':=' in $let");
+  i10_expect(ps, I10T_EQ, "':=' in $let");
+}
+
+// One definition of a $let: f(X1, ..., Xn) := t, or [c1, ..., cn] := t,
+// which binds each ci to component i of t.
+static void i10_p_let_def(I10Parser *ps, I10Scope *sc, const I10Vec *syms, I10Vec *defs) {
+  if (ps->tok == I10T_LB) {
+    i10_lex(ps);
+    I10Vec names = {NULL, 0, 0};
+    for (;;) {
+      if (ps->tok != I10T_ATOM) {
+        i10_syntax(ps, "expected a symbol in a tuple binding");
+      }
+      I10LetSym *ls = i10_let_find(ps, syms, ps->text);
+      if (ls->d->nargs != 0) {
+        i10_syntax(ps, i10_fmt("%s: a tuple binds constants only", ls->name));
+      }
+      i10_push(&names, ls);
+      i10_lex(ps);
+      if (ps->tok != I10T_COMMA) {
+        break;
+      }
+      i10_lex(ps);
+    }
+    i10_expect(ps, I10T_RB, "']' after a tuple binding");
+    i10_p_defined_as(ps);
+    I10Term *rhs = i10_p_arg(ps, sc);
+    for (int i = 0; i < names.n; i++) {
+      i10_let_def(defs, (I10LetSym *)names.v[i], NULL, 0, i10_proj(ps, rhs, i, names.n));
+    }
+    return;
+  }
+  if (ps->tok != I10T_ATOM) {
+    i10_syntax(ps, "expected a $let definition");
+  }
+  I10LetSym *ls = i10_let_find(ps, syms, ps->text);
+  i10_lex(ps);
+  I10Vec params = {NULL, 0, 0};
+  if (ps->tok == I10T_LP) {
+    i10_lex(ps);
+    for (;;) {
+      if (ps->tok != I10T_VAR) {
+        i10_syntax(ps, "expected a parameter of a $let definition");
+      }
+      I10Name *v = i10_name_var(ps->text, g_i10_counter++);
+      if (params.n < ls->d->nargs) {
+        v->sort = ls->d->args[params.n];
+      }
+      i10_push(&params, v);
+      i10_lex(ps);
+      if (ps->tok != I10T_COMMA) {
+        break;
+      }
+      i10_lex(ps);
+    }
+    i10_expect(ps, I10T_RP, "')' after parameters");
+  }
+  if (params.n != ls->d->nargs) {
+    i10_syntax(ps, i10_fmt("$let symbol %s takes %d arguments, its definition %d", ls->name,
+                           ls->d->nargs, params.n));
+  }
+  i10_p_defined_as(ps);
+  int mark = sc->names.n;
+  for (int i = 0; i < params.n; i++) {
+    i10_push(&sc->names, (void *)((I10Name *)params.v[i])->base);
+    i10_push(&sc->vars, params.v[i]);
+  }
+  I10Term *rhs = i10_p_arg(ps, sc);
+  sc->names.n = mark;
+  sc->vars.n = mark;
+  i10_let_def(defs, ls, (I10Name **)params.v, params.n, rhs);
+}
+
+// Does the '[' at hand open a tuple of symbols ([c1, ..., cn] := t) rather
+// than a list of definitions?
+static int i10_tuple_lhs(I10Parser *ps) {
+  I10Parser save = *ps;
+  i10_lex(ps);
+  int tuple = 0;
+  if (ps->tok == I10T_ATOM) {
+    i10_lex(ps);
+    tuple = (ps->tok == I10T_COMMA || ps->tok == I10T_RB);
+  }
+  *ps = save;
+  return tuple;
+}
+
+// $let(types, definitions, body): the definitions read in the scope outside,
+// the body with the bound symbols in scope.
+static I10Term *i10_p_let(I10Parser *ps, I10Scope *sc) {
+  i10_lex(ps);
+  i10_expect(ps, I10T_LP, "'(' after $let");
+  I10Vec syms = {NULL, 0, 0};
+  int list = (ps->tok == I10T_LB);
+  if (list) {
+    i10_lex(ps);
+  }
+  for (;;) {
+    i10_push(&syms, i10_p_let_typing(ps));
+    if (!list || ps->tok != I10T_COMMA) {
+      break;
+    }
+    i10_lex(ps);
+  }
+  if (list) {
+    i10_expect(ps, I10T_RB, "']' after $let types");
+  }
+  i10_expect(ps, I10T_COMMA, "',' in $let");
+  I10Vec defs = {NULL, 0, 0};
+  list = (ps->tok == I10T_LB && !i10_tuple_lhs(ps));
+  if (list) {
+    i10_lex(ps);
+  }
+  for (;;) {
+    i10_p_let_def(ps, sc, &syms, &defs);
+    if (!list || ps->tok != I10T_COMMA) {
+      break;
+    }
+    i10_lex(ps);
+  }
+  if (list) {
+    i10_expect(ps, I10T_RB, "']' after $let definitions");
+  }
+  for (int i = 0; i < syms.n; i++) {
+    const I10LetSym *ls = (const I10LetSym *)syms.v[i];
+    int k = 0;
+    for (int j = 0; j < defs.n; j++) {
+      k += strcmp(((I10LetDef *)defs.v[j])->sym->name->base, ls->d->name) == 0;
+    }
+    if (k != 1) {
+      i10_syntax(ps, i10_fmt("$let defines %s %s", ls->name, (k == 0) ? "nowhere" : "twice"));
+    }
+  }
+  i10_expect(ps, I10T_COMMA, "',' in $let");
+  int mark = sc->lets.n;
+  for (int i = 0; i < syms.n; i++) {
+    i10_push(&sc->lets, syms.v[i]);
+  }
+  I10Term *body = i10_p_arg(ps, sc);
+  sc->lets.n = mark;
+  i10_expect(ps, I10T_RP, "')' after $let");
+  I10Term *t = i10_fool_term(I10X_LET, NULL, 0);
+  t->let = (I10Let *)i10_alloc(sizeof(I10Let));
+  t->let->defs = (I10LetDef **)defs.v;
+  t->let->n = defs.n;
+  t->let->body = body;
+  return t;
+}
+
+// A unitary term of typed input: a variable, an application, a numeral, a
+// tuple, $ite, $let, or a formula in parentheses.  A declared symbol is a
+// predicate when its type says so, an undeclared one as at its first use:
+// in formula position (pos 1) when no equation follows, in an argument
+// (pos 2) when a connective follows, and never on an equation's right side
+// (pos 0).
+static I10Term *i10_p_tunit(I10Parser *ps, I10Scope *sc, int pos) {
+  switch (ps->tok) {
+    case I10T_LP: {
+      i10_lex(ps);
+      I10Term *t = i10_demote(i10_p_formula(ps, sc));
+      i10_expect(ps, I10T_RP, "')'");
+      return t;
+    }
+    case I10T_LB: {
+      i10_lex(ps);
+      I10Vec ks = {NULL, 0, 0};
+      while (ps->tok != I10T_RB) {
+        i10_push(&ks, i10_p_arg(ps, sc));
+        if (ps->tok != I10T_COMMA) {
+          break;
+        }
+        i10_lex(ps);
+      }
+      i10_expect(ps, I10T_RB, "']' after a tuple");
+      return i10_fool_term(I10X_TUPLE, (I10Term **)ks.v, ks.n);
+    }
+    case I10T_VAR:
+      return i10_p_var(ps, sc);
+    case I10T_ATOM: {
+      const char *name = ps->text;
+      i10_lex(ps);
+      I10Vec args = {NULL, 0, 0};
+      int n = i10_p_args(ps, sc, &args);
+      const I10Decl *d = NULL;
+      for (int i = sc->lets.n - 1; i >= 0 && d == NULL; i--) {
+        const I10LetSym *ls = (const I10LetSym *)sc->lets.v[i];
+        if (strcmp(ls->name, name) == 0) {
+          d = ls->d;
+        }
+      }
+      if (d != NULL && d->nargs != n) {
+        i10_syntax(ps, i10_fmt("$let symbol %s takes %d arguments, not %d", name, d->nargs, n));
+      }
+      if (d == NULL) {
+        int ix = *i10_sm_slot(&g_i10_declmap, name);
+        d = (ix != 0) ? (const I10Decl *)g_i10_decls.v[ix - 1] : NULL;
+      }
+      int eq = (ps->tok == I10T_EQ || ps->tok == I10T_NEQ);
+      const I10Fun *seen = (d == NULL) ? i10_symbol_find(name) : NULL;
+      int pred = (d != NULL) ? strcmp(d->res, "$o") == 0
+                 : (seen != NULL) ? seen->pred
+                 : (pos == 1) ? !eq : (pos == 2) ? i10_binop(ps->tok) : 0;
+      return i10_app(i10_symbol((d != NULL) ? d->name : name, n, pred), (I10Term **)args.v, n);
+    }
+    case I10T_NUM:
+    case I10T_DQ:
+      return i10_p_tff_num(ps);
+    case I10T_DOLLAR: {
+      const char *name = ps->text;
+      if (strcmp(name, "$true") == 0 || strcmp(name, "$false") == 0) {
+        i10_lex(ps);
+        I10Term *t = i10_fool_term(I10X_FORM, NULL, 0);
+        t->form = (name[1] == 't') ? i10_ftrue() : i10_ffalse();
+        return t;
+      }
+      if (strcmp(name, "$ite") == 0) {
+        return i10_p_ite(ps, sc);
+      }
+      if (strcmp(name, "$let") == 0) {
+        return i10_p_let(ps, sc);
+      }
+      i10_lex(ps);
+      I10Vec args = {NULL, 0, 0};
+      int n = i10_p_args(ps, sc, &args);
+      return i10_app(i10_tff_symbol(name, n, i10_tff_pred(name)), (I10Term **)args.v, n);
+    }
+    default:
+      i10_syntax(ps, "expected a term");
+  }
+}
+
+// An argument of typed input ($ite branches, tuple elements and $let
+// definitions and bodies too): a term, or a formula.
+static I10Term *i10_p_arg(I10Parser *ps, I10Scope *sc) {
+  i10_nest_in(ps);
+  I10Term *t;
+  if (ps->tok == I10T_NOT || ps->tok == I10T_ALL || ps->tok == I10T_EX) {
+    t = i10_demote(i10_p_formula(ps, sc));
+  } else {
+    t = i10_p_tunit(ps, sc, 2);
+    if (ps->tok == I10T_EQ || ps->tok == I10T_NEQ) {
+      t = i10_demote(i10_p_formula_rest(ps, sc, i10_p_equation(ps, sc, t)));
+    } else if (i10_binop(ps->tok)) {
+      t = i10_demote(i10_p_formula_rest(ps, sc, i10_promote(t)));
+    }
+  }
+  ps->nest--;
+  return t;
+}
+
 static I10Term *i10_p_term_at(I10Parser *ps, I10Scope *sc) {
+  if (sc->typed) {
+    return i10_p_tunit(ps, sc, 0);
+  }
   switch (ps->tok) {
     case I10T_VAR:
       return i10_p_var(ps, sc);
@@ -3121,17 +3558,11 @@ static I10Term *i10_p_term_at(I10Parser *ps, I10Scope *sc) {
     case I10T_NUM:
     case I10T_DQ:
     case I10T_DOLLAR:
-      if (sc->typed) {
-        return i10_p_tff_app(ps, sc);
-      }
       i10_syntax(ps, "numbers, distinct objects and $-symbols are not supported");
     default:
       i10_syntax(ps, "expected a term");
   }
 }
-
-static I10Form *i10_p_formula(I10Parser *ps, I10Scope *sc);
-static I10Form *i10_p_unitary(I10Parser *ps, I10Scope *sc);
 
 static I10Form *i10_p_equation(I10Parser *ps, I10Scope *sc, I10Term *lhs) {
   int neg = (ps->tok == I10T_NEQ);
@@ -3140,20 +3571,20 @@ static I10Form *i10_p_equation(I10Parser *ps, I10Scope *sc, I10Term *lhs) {
   return i10_flit(i10_lit(neg, i10_atom(1, lhs, rhs)));
 }
 
+// A literal of typed input: a unitary term, alone or as an equation side.
+static I10Form *i10_p_tliteral(I10Parser *ps, I10Scope *sc) {
+  I10Term *t = i10_p_tunit(ps, sc, 1);
+  if (ps->tok == I10T_EQ || ps->tok == I10T_NEQ) {
+    return i10_p_equation(ps, sc, t);
+  }
+  return i10_promote(t);
+}
+
 static I10Form *i10_p_literal(I10Parser *ps, I10Scope *sc) {
   switch (ps->tok) {
     case I10T_DOLLAR: {
       int truth = (strcmp(ps->text, "$true") == 0);
       if (!truth && strcmp(ps->text, "$false") != 0) {
-        if (sc->typed) {
-          const char *name = ps->text;
-          i10_lex(ps);
-          I10Vec args = {NULL, 0, 0};
-          int n = i10_p_args(ps, sc, &args);
-          int eq = (ps->tok == I10T_EQ || ps->tok == I10T_NEQ);
-          I10Term *t = i10_app(i10_tff_symbol(name, n, !eq), (I10Term **)args.v, n);
-          return eq ? i10_p_equation(ps, sc, t) : i10_flit(i10_lit(0, i10_atom(0, t, NULL)));
-        }
         i10_syntax(ps, i10_fmt("unsupported symbol %s", ps->text));
       }
       i10_lex(ps);
@@ -3187,13 +3618,6 @@ static I10Form *i10_p_literal(I10Parser *ps, I10Scope *sc) {
       return i10_flit(i10_lit(0, i10_atom(0, p, NULL)));
     }
     default:
-      if (sc->typed && (ps->tok == I10T_NUM || ps->tok == I10T_DQ)) {
-        I10Term *t = i10_p_tff_app(ps, sc);
-        if (ps->tok != I10T_EQ && ps->tok != I10T_NEQ) {
-          i10_syntax(ps, "a number is not a formula");
-        }
-        return i10_p_equation(ps, sc, t);
-      }
       i10_syntax(ps, "expected a literal");
   }
 }
@@ -3256,7 +3680,7 @@ static I10Form *i10_p_unitary_at(I10Parser *ps, I10Scope *sc) {
       return i10_fq(kind, i10_vs_of((I10Name **)vars.v, vars.n), body);
     }
     default:
-      return i10_p_literal(ps, sc);
+      return sc->typed ? i10_p_tliteral(ps, sc) : i10_p_literal(ps, sc);
   }
 }
 
@@ -3270,7 +3694,11 @@ static I10Form *i10_p_formula(I10Parser *ps, I10Scope *sc) {
 }
 
 static I10Form *i10_p_formula_at(I10Parser *ps, I10Scope *sc) {
-  I10Form *x = i10_p_unitary(ps, sc);
+  return i10_p_formula_rest(ps, sc, i10_p_unitary(ps, sc));
+}
+
+// The binary connectives after a formula's first unitary formula x.
+static I10Form *i10_p_formula_rest(I10Parser *ps, I10Scope *sc, I10Form *x) {
   int tok = ps->tok;
   switch (tok) {
     case I10T_AND:
@@ -3540,6 +3968,8 @@ static void i10_reset(void) {
   memset(&g_i10_funs, 0, sizeof g_i10_funs);
   memset(&g_i10_h, 0, sizeof g_i10_h);
   memset(&g_i10_decls, 0, sizeof g_i10_decls);
+  memset(&g_i10_declmap, 0, sizeof g_i10_declmap);
+  g_i10_nlet = 0;
   g_i10_msg[0] = '\0';
 }
 

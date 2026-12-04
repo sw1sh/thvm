@@ -1,20 +1,23 @@
-# Typed first-order input (TF0, TFA)
+# Typed first-order input (TF0, TFA, TX0)
 
 `bin/FindProof` reads TPTP's typed first-order form without polymorphism
 (TF0: `tff(...)` records with sort declarations and typed binders), with or
 without arithmetic (TFA: the sorts `$int`, `$rat` and `$real`, numerals and
-the arithmetic symbols), by translating it to untyped first-order form (FOF)
-before the FOF front end reads the problem. No later stage sees a sort: the clausifier, the
+the arithmetic symbols) and with or without Booleans as terms (TX0: `$o`
+arguments and variables, formulas as terms, `$ite` and `$let`), by
+translating it to untyped first-order form (FOF) before the FOF front end
+reads the problem. No later stage sees a sort: the clausifier, the
 encodings, the clausal pre-pass and the completion engine run on the
 translated problem as on any FOF problem, and the SZS status is the FOF one
 (Theorem when the conjecture is proved).
 
 The code is `tools/atp_cli/tff_erase.c`, with the arithmetic in
-`tools/atp_cli/tff_arith.c`; the tff reader it uses (type declarations,
-typed binders, numerals, the refusals) is the TPTP parser of
-`tools/atp_cli/ifeq10.c`. `tools/atp_cli/main.c` calls it on the
-preprocessed text (includes spliced, comments dropped) when the problem
-holds a `tff(` record, before the quoted-name and number renames.
+`tools/atp_cli/tff_arith.c` and the Booleans in `tools/atp_cli/tff_fool.c`;
+the tff reader it uses (type declarations, typed binders, numerals, the FOOL
+term forms, the refusals) is the TPTP parser of `tools/atp_cli/ifeq10.c`.
+`tools/atp_cli/main.c` calls it on the preprocessed text (includes spliced,
+comments dropped) when the problem holds a `tff(` record, before the
+quoted-name and number renames.
 
 ## The translation
 
@@ -148,35 +151,144 @@ FindProof never reports Satisfiable or CounterSatisfiable for a problem that
 uses an arithmetic sort: the one-element-model claim of the FOF front end is
 refused (`g_cli_tfa`), and a saturated search gives up as on any FOF input.
 
+## Booleans as terms (TX0)
+
+TPTP's TX0 is TF0 with FOOL (first-order logic with Booleans as terms):
+`$o` arguments and variables, formulas in term position, `$ite` and `$let`.
+`tools/atp_cli/tff_fool.c` translates it to TF0 before the type check, after
+Kotelnikov, Kovacs, Reger and Voronkov, "The Vampire and the FOOL" (CPP
+2016) and "A Clausal Normal Form Translation for FOOL" (GCAI 2016), with
+Vampire's names for the fresh symbols (`bG`, `iG`, `lG`). The arithmetic and
+the sort erasure above then run on the result, so FOOL and arithmetic
+combine.
+
+1. **The sort for `$o`.** `$o` as a sort becomes a fresh sort `bool` with
+   two constants and the axiom `tt != ff`. A `$o` argument of a declared
+   symbol has sort `bool`, and `$true` and `$false` as arguments are `tt`
+   and `ff`.
+2. **`$o` variables.** A quantifier over `$o` variables is expanded:
+   `! [X: $o] : F` becomes `F[$true] & F[$false]`, and `?` a disjunction.
+   This is the case split that the CPP paper's FOOL paramodulation makes,
+   done once on the input, and it keeps the axiom
+   `! [X: bool] : (X = tt | X = ff)` out of the problem: its variable side
+   superposes into every term of every sort. The `$o` parameters of a
+   `$let` function are expanded the same way. An expansion that would copy
+   more than 65536 nodes on one path, or bind more than 8 variables at
+   once, keeps its variables, of sort `bool`, with that axiom; such a
+   variable in formula position reads `X = tt`.
+3. **Formulas as terms.** A formula `F` in term position (a predicate
+   application, a connective or a quantifier as an argument) is split out of
+   the atom `A[F]` around it: `A[F]` becomes `(F & A[tt]) | (~F & A[ff])`,
+   with `F` named by a fresh predicate, `! [xs] : (bG(xs) <=> F)`, `xs` its
+   free variables, unless it is a literal, since the split holds it twice.
+   So every `$o` symbol stays a predicate, and no term of sort `bool`
+   remains but `tt`, `ff`, the kept variables of item 2 and the `bG(xs)`
+   below. Here the
+   translation departs from the papers, which name every formula in term
+   position by a term `bG(xs)` and leave the case split on it to FOOL
+   paramodulation, a rule this back end does not have. Each split doubles
+   its atom, so an atom splits out at most three formulas; a further one
+   becomes `bG(xs)`, defined by
+   `! [xs] : ((F => bG(xs) = tt) & (~F => bG(xs) = ff))`.
+4. **Equations of `$o` terms.** `s = t` is `s <=> t`; `s = $true` is `s` and
+   `s = $false` is `~s`; between two kept variables the equation stays a
+   term equation.
+5. **`$ite`.** In formula position `$ite(c, F, G)` reads
+   `(c => F) & (~c => G)`, with `c` named by a fresh predicate,
+   `! [xs] : (bG(xs) <=> c)`, unless it is a literal, since the reading
+   holds it twice. In term position `$ite(c, s, t)` becomes `iG(xs)`,
+   defined by `! [xs] : ((c => iG(xs) = s) & (~c => iG(xs) = t))`. A
+   condition that folds to `$true` or `$false` picks its branch.
+6. **`$let`.** `$let(types, definitions, body)`: each binding
+   `f(Ys) := s` defines a fresh `lG` over the free variables `xs` of `s`,
+   `! [xs, Ys] : lG(xs, Ys) = s` (or `<=> s` for a `$o` binding), and
+   `f(us)` in the body reads `lG(xs, us)`. A binding shadows a symbol of the
+   same name in the body, and the bindings of a list are simultaneous: each
+   definition reads the symbols outside the `$let`, so `[a := b, b := a]`
+   swaps `a` and `b`, and `bad := $ite(c, $true, bad)` reads the declared
+   `bad`. A tuple binding `[c1, ..., cn] := t` binds each `ci` to component
+   `i` of `t`, which distributes through `$ite` and `$let` down to a tuple
+   `[t1, ..., tn]`.
+
+Each definition is an axiom record named after its symbol (`iG0_def`), and a
+proof cites it as `introduced(definition, [new_symbols(definition,
+[iG0])])`; the axioms of `bool` (`bool_distinct`, `bool_exhaustive`) are
+cited as `introduced(theory_axiom, [])`. Two variables of one record that
+share a name are renamed apart (`Y_1`), since a `$let` body can bring a
+definition's variable under a binder of the same name. A symbol without a
+declaration has the type of its first use, as in TPTP.
+
+**Soundness, both ways.** The translation and the problem are
+equisatisfiable, conjecture negated:
+
+- A model of the problem gives one of the translation: read `bool` as the
+  two truth values, `tt` as true and `ff` as false, and each fresh symbol
+  by its definition (`bG(xs)` is the value of `F`, as a predicate or as a
+  term of sort `bool`, `iG(xs)` the branch the condition picks,
+  `lG(xs, ys)` the value of the definition). Every definition and `bool`
+  axiom holds, and every record keeps its value: a quantifier over `$o` has
+  the value of its two instances, and a split
+  `(F & A[tt]) | (~F & A[ff])` the value of `A[F]`, since `F` has one of
+  the two.
+- A model of the translation gives one of the problem: `tt` and `ff` are
+  distinct, and every term of sort `bool` in the translation is a kept
+  variable, `tt`, `ff`, or a term `bG(xs)`, which the two cases of its
+  definition make `tt` or `ff`. When no variable of sort `bool` is left,
+  restricting `bool` to those two elements changes the value of no
+  formula; when one is, the axiom `bool_exhaustive` already makes them the
+  whole sort. Reading `tt` as true then gives a FOOL model, by induction on
+  the records with the definitions: a predicate takes at a truth value
+  what it takes at `tt` or `ff`.
+
+A definition fixes its symbol's value at every argument, so the definitions
+of symbols that occur in the conjecture add nothing to what follows from the
+axioms. With the erasure above sound in both directions, a TX0 theorem is
+proved through its translation, and a model of the translation is a model of
+the problem: FindProof reports Satisfiable and CounterSatisfiable for TX0
+problems without arithmetic, and still never for one that uses an
+arithmetic sort.
+
 ## What is refused
 
-Anything outside TF0 and TFA gives up (SZS GaveUp, the reason on standard
-error), as it did before the translation existed:
+Anything outside TF0, TFA and TX0 gives up (SZS GaveUp, the reason on
+standard error), as it did before the translation existed:
 
 | Input | Why |
 | --- | --- |
-| polymorphism (TF1): `!>`, type variables, type constructors with arguments | needs polymorphic sorts |
-| FOOL (first-order logic with Booleans as terms): `$o` arguments or variables, `$ite`, `$let`, a predicate used as a term | Booleans as terms |
+| polymorphism (TF1, TX1): `!>`, type variables, type constructors with arguments | needs polymorphic sorts |
+| tuple types (`[$i, $int]` as a sort) | not implemented; tuples in `$let` bindings are read |
+| a tuple anywhere but as the value of a tuple binding | not implemented |
+| `$`-symbols other than arithmetic, `$ite` and `$let` | not TPTP's |
 | higher order: `thf` records | outside first order |
+| typed clauses: `tcf` records | not implemented |
 | distinct objects (`"..."`) in a tff record | not implemented |
 | `cnf` records next to `tff` records | the reader numbers their variables differently |
 
 An ill-typed problem (an argument of the wrong sort, an equation between two
-sorts, an undeclared sort, one symbol declared with two types) gives up too,
-as does an arithmetic symbol with the wrong number of arguments or on a sort
-it is not defined on (`$quotient` on `$int`), and a numeral past 64 bits.
+sorts, an undeclared sort, one symbol declared with two types, a term of
+another sort used as a formula) gives up too, as does an arithmetic symbol
+with the wrong number of arguments or on a sort it is not defined on
+(`$quotient` on `$int`), a numeral past 64 bits, and a `$let` that defines a
+symbol it does not type, types one it does not define, or applies one to the
+wrong number of arguments.
 
 ## Tests
 
 `bin/test_atp_tff` (`tests/atp/test_atp_tff.c`) checks the translation on
 inline problems (which sorts are tagged, the tag axioms, the guards, every
-refusal, the arithmetic normal forms, evaluation, axioms and facts) and runs
+refusal, the arithmetic normal forms, evaluation, axioms and facts, and the
+FOOL translation: expansion, formulas split out of atoms and named, `$ite`
+and `$let`, simultaneous and tuple bindings, capture) and runs
 FindProof on the problems of `tests/atp/data/tff/`: typed theorems over two
 sorts that need the tags and the guards, a monotonic problem that stays unit
 equality, a single-sort problem (Pelletier 55), the cardinality problem that
-must not come out Theorem, and a TF1 problem that must give up; and on those
-of `tests/atp/data/tfa/`: arithmetic theorems (ground, existential, over
+must not come out Theorem, and a TF1 problem that must give up; on those of
+`tests/atp/data/tfa/`: arithmetic theorems (ground, existential, over
 `$int`, `$rat` and `$real`, through the order and through division), a
 false conjecture that must not be proved, and a satisfiable problem that
-must not be reported satisfiable. `bin/test_atp_tff --erase file.p` prints
-a problem's translation.
+must not be reported satisfiable; and on those of `tests/atp/data/txf/`:
+FOOL theorems (`$o` variables, the two-value pigeonhole, predicates and
+formulas as arguments, `$ite` under arithmetic, `$let` shadowing, swapping
+and capture), and two false conjectures that must not come out Theorem,
+one of them a one-element sort beside `bool` that plain erasure proves.
+`bin/test_atp_tff --erase file.p` prints a problem's translation.

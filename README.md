@@ -21,8 +21,8 @@ API) and the Wolfram Language (the THVMLink paclet) are the hosts.
   recognize speech with Whisper.
 - **Theorem proving (ATP).** Unfailing Knuth-Bendix completion, faithful to
   Waldmeister by default, with ports from Twee and Vampire, AC completion and a
-  first-order clausal front end that also reads typed problems (TPTP TF0) and
-  arithmetic (TFA). `bin/FindProof` is the CASC entry (StarExec
+  first-order clausal front end that also reads typed problems (TPTP TF0),
+  arithmetic (TFA) and Booleans as terms (TX0). `bin/FindProof` is the CASC entry (StarExec
   packaging in `tools/casc/`); `TFindProof` returns a Wolfram `ProofObject`;
   `bin/CheckProof` checks TSTP proofs (`tools/proover/`).
 - **IC core.** 31 interaction rules, a weak-head stack machine, SUP-lift

@@ -16,7 +16,7 @@ measures the same work from the competition's side.
 | FNT, SAT (models) | finite-model enumeration (`src/ffmep/`); 32/150 FNT | the SAT-based finite model builder |
 | TF0 (typed, monomorphic) | the TPTP reader translates to FOF, sound and complete by monotonicity (nonmonotonic sorts tagged), then the FOF pipeline runs; no sorts in unification or the orderings ([typed_first_order.md](typed_first_order.md)) | sorts in unification, ordering and clausification |
 | TF1 (typed, polymorphic) | none | polymorphic superposition |
-| TFA, TXF (arithmetic) | TFA: the TF0 translation plus evaluation of ground arithmetic and a fixed set of theory axioms per arithmetic symbol used, after Vampire; sound, incomplete, never Satisfiable ([typed_first_order.md](typed_first_order.md)); 15/30 of a TFA sample at 120 s on one core (Vampire 27); TXF (FOOL) none | evaluation, theory axioms, ALASCA, AVATAR modulo theories |
+| TFA, TXF (arithmetic) | TFA: the TF0 translation plus evaluation of ground arithmetic and a fixed set of theory axioms per arithmetic symbol used, after Vampire; sound, incomplete, never Satisfiable ([typed_first_order.md](typed_first_order.md)); 15/30 of a TFA sample at 120 s on one core (Vampire 27); TXF (FOOL, TX0): translated to TF0 first, formulas in term position split out of their atoms, models kept when no arithmetic sort occurs; 18/30 of a TXF sample at 120 s on one core (Vampire 25; 6 of the 30 are polymorphic TX1, which gives up) | evaluation, theory axioms, ALASCA, AVATAR modulo theories; FOOL by the same translation, formulas in term position named, and FOOL paramodulation |
 | THF (higher order) | none | combinator and lambda superposition |
 | Induction | none | structural and integer induction |
 

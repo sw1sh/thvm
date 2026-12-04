@@ -91,6 +91,7 @@
 #include "atp_cli/ifeq10.c"
 #include "atp_cli/tff_arith.c"
 #include "atp_cli/tff_erase.c"
+#include "atp_cli/tff_fool.c"
 // FINDPROOF_LIB: the CLI without its main, for a test that calls the
 // front end directly (tests/atp/test_atp_problem_features.c).
 #ifdef FINDPROOF_LIB
