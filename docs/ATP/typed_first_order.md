@@ -259,18 +259,53 @@ A decided conjecture's proof is the decision's own refutation
   normalized, its false literals dropped and its defined predicates unfolded
   (`theory_normalization`);
 - each clause the decision learned, negating literals that arithmetic
-  refutes together, as `introduced(tautology, [arithmetic_lemma])`;
+  refutes together, as `introduced(tautology, [arithmetic_lemma, ...])`
+  with a certificate (below);
 - binary resolutions down to `$false`, with a resolvent that repeats a
   literal factored in a step of its own. The SAT solver solves the clauses
   again with its learned clauses logged, and each learned clause, then the
   empty clause, follows from the clauses before it by unit propagation, a
   chain of resolutions. Only the steps the empty clause needs are written.
 
+The proof refutes each learned clause's literals again with the steps of
+the refutation recorded (`tv_certify`): through Fourier-Motzkin
+elimination each row keeps the combination of the case's items it is, and
+a rounding or a cut of a combination becomes an item of its own. Each case
+of that refutation (a sign of each disequation and unsigned atom it splits
+on) becomes a lemma of its own, whose clause adds the negations of the
+case's split literals, and each split literal's three signs are a clause
+`introduced(tautology, [trichotomy])`; the resolution chain puts the cases
+back together. A lemma's certificate names its hypotheses `h1`, `h2`, ...,
+the negations of its clause's literals by position, each a polynomial
+compared with 0: `$less(a, b)` is `b - a > 0`, `~ $less(a, b)` is
+`a - b >= 0`, and `a = b` is `a - b = 0`. It lists the items it derives,
+in order, then how they refute the case:
+
+| Step | Item |
+| --- | --- |
+| `cut(c, [x:m, ...], d)` | the combination over `d` (`d` divides every coefficient, the constant too) is `> 0` over integers, so `c`, it minus 1, is `>= 0` |
+| `product(p, x, y)` | `x` times `y`, `>= 0` (`> 0` when both are) |
+| `product(q, x, $fot(t))` | the equation `x` times the term `t`, `= 0` |
+| `square(s, $fot(t))` | `t` times `t`, `>= 0` (`t` an atom, or the sum or difference of two) |
+| `rounding(r, [x:m, ...], d)` | the combination, `>= 0` with `d` dividing every coefficient but the constant, divided by `d` with the constant rounded down |
+| `sum([x:m, ...], k)` | the combination is the constant `k`, which violates its relation |
+
+A combination is `= 0` when all its items are equations, `> 0` when a
+strict item has a positive multiplier, else `>= 0`; its multipliers are
+integers, positive except on equations. A case that is false without
+arithmetic has `identity(h)` (`h` is `a != b` with `a - b` normal 0) or
+`complementary(h, h')` instead. Before a certificate is written it is
+redone over the polynomials of its literals (`tc_check`), apart from the
+rows the decision computed with: each step's polynomial and relation, the
+multipliers' signs, the divisions, and the final constant. A learned
+clause whose certificate fails that, or that only the wide pass's
+eliminations (congruence among them) or the equations integer bounds imply
+refute, keeps no certificate.
+
 Past the replay's caps (64 clauses a formula, 100000 conflicts) the proof
 cites the decided conjecture as `inference(arithmetic_decision,
 [status(thm)], [...])` with the conjecture and the axioms the decision read
-as parents. The lemmas carry no certificate, and the checker
-(`--check`) abstains on typed records.
+as parents. The checker (`--check`) abstains on typed records.
 
 **Soundness.** Every axiom and fact holds in the standard model of its sort
 (the integers, the rationals, the reals), and evaluation only replaces a

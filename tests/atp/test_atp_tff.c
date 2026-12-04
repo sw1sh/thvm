@@ -632,10 +632,11 @@ static void test_runs(void) {
 // and the tag axioms as introduced; the proof of a conjecture arithmetic
 // decides is the decision's refutation, which cites the conjecture and the
 // axioms its instances come from, with each instance's bindings, the clauses
-// an axiom Skolemizes into in one record, and the theory lemmas, also when
-// only the wide pass (matching modulo arithmetic, completing a binding,
-// Skolemizing an axiom) finds the instances, or a case needs a three-way
-// sign split and a product (mod_idempotent.p) or a product of two instances
+// an axiom Skolemizes into in one record, and the theory lemmas with their
+// certificates (shifted.p, a cut), also when only the wide pass (matching
+// modulo arithmetic, completing a binding, Skolemizing an axiom) finds the
+// instances, or a case needs a three-way sign split, whose trichotomy is a
+// clause, and a product (mod_idempotent.p) or a product of two instances
 // (power_monotone.p).
 static void test_proof_leaves(void) {
   static const struct {
@@ -653,7 +654,7 @@ static void test_proof_leaves(void) {
       "inference(instantiation, [status(thm), bind(X, sk_X)], ["}},
     {"tfa/shifted.p",
      {"shifted.p', g_f_nonnegative)).", "shifted.p', g_f_shift)).",
-      "introduced(tautology, [arithmetic_lemma])"}},
+      "certificate([cut(c1, [h1:1], 1), sum([c1:1, h2:1, h3:1], -1)])"}},
     {"tfa/monotone.p",
      {"monotone.p', f_step)).", "monotone.p', f_increasing)).",
       "inference(instantiation, [status(thm), bind(X, a), bind(Y, $sum(a, 1))], ["}},
@@ -665,10 +666,10 @@ static void test_proof_leaves(void) {
       "inference(skolemize, [status(esa), new_symbols(skolem, [sK0])], ["}},
     {"tfa/mod_idempotent.p",
      {"mod_idempotent.p', division)).", "mod_idempotent.p', md_range)).",
-      "introduced(tautology, [arithmetic_lemma])"}},
+      "introduced(tautology, [trichotomy])"}},
     {"tfa/power_monotone.p",
      {"power_monotone.p', pw_add)).", "power_monotone.p', pw2_positive)).",
-      "introduced(tautology, [arithmetic_lemma])"}},
+      "certificate([cut(c1, [h1:1], 1), product(p1, h2, h4), sum([c1:1, h3:1, p1:1], -1)])"}},
   };
   for (size_t c = 0; c < sizeof k / sizeof k[0]; c++) {
     char path[1024];
