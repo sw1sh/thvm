@@ -1,13 +1,16 @@
-// Typed first-order input (tools/atp_cli/tff_erase.c and tff_fool.c over the
-// tff reader in tools/atp_cli/ifeq10.c): which sorts the TF0 to FOF
-// translation tags, the tag axioms, the fixed-point guards on binders that
-// can be existential, the refusals outside TF0, TFA and TX0, the arithmetic
-// evaluation, normal forms and theory axioms, the FOOL translation (the sort
-// for $o, formulas, $ite and $let in term position), and FindProof's SZS
-// status on the problems of tests/atp/data/tff/, tfa/ and txf/ (direct runs,
-// each in a forked child).  The soundness cases: plain erasure proves
-// card_counter.p's and card_bool.p's false conjectures, so a Theorem there
-// fails the test, no arithmetic problem may come out Theorem when false or
+// Typed first-order input (tools/atp_cli/tff_erase.c, tff_fool.c and
+// tff_tf1.c over the tff reader in tools/atp_cli/ifeq10.c): which sorts the
+// TF0 to FOF translation tags, the tag axioms, the fixed-point guards on
+// binders that can be existential, the refusals outside TF0, TFA, TX0 and
+// TF1, the arithmetic evaluation, normal forms and theory axioms, the FOOL
+// translation (the sort for $o, formulas, $ite and $let in term position),
+// the TF1 translation (types as terms, type arguments kept, the binary tag,
+// its axioms and guards), and FindProof's SZS status on the problems of
+// tests/atp/data/tff/, tf1/, tfa/ and txf/ (direct runs, each in a forked
+// child).  The soundness cases: plain erasure proves card_counter.p's,
+// card_bool.p's and tf1/card_list.p's false conjectures, and dropping the
+// type arguments proves tf1/phantom.p's, so a Theorem there fails the test;
+// no arithmetic or TF1 problem may come out Theorem when false or
 // CounterSatisfiable at all, and not_all_true.p is false.
 //
 // It links the whole FindProof translation unit; FINDPROOF_LIB renames
@@ -51,6 +54,9 @@ typedef struct {
 } EraseCase;
 
 #define SORTS_AB "tff(a_type, type, a: $tType). tff(b_type, type, b: $tType). "
+#define LIST "tff(list_type, type, list: $tType > $tType). "
+#define NIL "tff(nil_decl, type, nil: !>[A: $tType]: list(A)). "
+#define CONS "tff(cons_decl, type, cons: !>[A: $tType]: (A * list(A)) > list(A)). "
 
 static const EraseCase k_erase[] = {
   {"one sort is erased as it is",
@@ -271,6 +277,44 @@ static const EraseCase k_erase[] = {
     "(~ (int_less(X,int_0)) => iG0(X) = X)))).\n",
     "fof(g, conjecture, (! [X] : ~ (int_less(iG0(X),int_0)))).\n"},
    {NULL}},
+  {"TF1: types become terms and type arguments stay",
+   LIST NIL CONS "tff(p_decl, type, p: !>[A: $tType]: list(A) > $o)."
+   "tff(ax, axiom, ![A: $tType, X: A]: p(A, cons(A, X, nil(A))))."
+   "tff(g, conjecture, p($i, cons($i, c, nil($i)))).",
+   {"fof(ax, axiom, (! [A,X] : p(A,cons(A,X,nil(A))))).\n",
+    "fof(g, conjecture, p(ty_i,cons(ty_i,c,nil(ty_i)))).\n"},
+   {"tag"}},
+  {"TF1: a type quantifier is a term quantifier",
+   "tff(ax, axiom, ![A: $tType]: p).",
+   {"fof(ax, axiom, (! [A] : p)).\n"},
+   {"tag"}},
+  {"TF1: a naked variable is tagged with its type",
+   LIST NIL "tff(app_decl, type, app: !>[A: $tType]: (list(A) * list(A)) > list(A))."
+   "tff(ax, axiom, ![A: $tType, L: list(A)]: app(A, nil(A), L) = L).",
+   {"fof(ax, axiom, (! [A,L] : app(A,nil(A),L) = tag(list(A),L))).\n",
+    "axiom, (! [T1] : tag(list(T1),nil(T1)) = nil(T1))).\n",
+    "axiom, (! [T1,X1,X2] : tag(list(T1),app(T1,X1,X2)) = app(T1,X1,X2))).\n"},
+   {NULL}},
+  {"TF1: binders that can be existential are guarded",
+   LIST "tff(p_decl, type, p: !>[A: $tType]: list(A) > $o)."
+   "tff(one, axiom, ![A: $tType, L: list(A), M: list(A)]: L = M)."
+   "tff(ax, axiom, ![A: $tType]: ?[L: list(A)]: p(A, L)).",
+   {"fof(one, axiom, (! [A,L,M] : tag(list(A),L) = tag(list(A),M))).\n",
+    "fof(ax, axiom, (! [A] : (? [L] : (tag(list(A),L) = L & p(A,L))))).\n",
+    "fof(tag_1, axiom, (! [T1] : (? [X] : tag(list(T1),X) = X))).\n"},
+   {NULL}},
+  {"TF1: a naked variable of a type variable types every function",
+   "tff(id_decl, type, id: !>[A: $tType]: A > A). tff(f_decl, type, f: $i > $i)."
+   "tff(ax, axiom, ![A: $tType, X: A]: id(A, X) = X). tff(fa, axiom, f(a) = a).",
+   {"fof(ax, axiom, (! [A,X] : id(A,X) = tag(A,X))).\n", "fof(fa, axiom, f(a) = a).\n",
+    "axiom, (! [T1,X1] : tag(T1,id(T1,X1)) = id(T1,X1))).\n", "axiom, tag(ty_i,a) = a).\n",
+    "axiom, (! [X1] : tag(ty_i,f(X1)) = f(X1))).\n"},
+   {NULL}},
+  {"TF1: a type constructor's name avoids the problem's symbols",
+   "tff(t_type, type, t: $tType). tff(c_decl, type, c: !>[A: $tType]: A)."
+   "tff(p_decl, type, p: t > $o). tff(ax, axiom, p(c(t)) & t = t).",
+   {"fof(ax, axiom, (p(c(t_)) & t = t)).\n"},
+   {NULL}},
 };
 
 typedef struct {
@@ -290,12 +334,27 @@ static const RefuseCase k_refuse[] = {
   {"tff(ax, axiom, 123456789012345678901234567890 = 1).",
    "numeral 123456789012345678901234567890 does not fit in 64 bits"},
   {"tff(c_decl, type, c: $real_t).", "type $real_t is outside TF0 and TFA"},
-  {"tff(list_type, type, list: $tType > $tType).", "a type constructor (TF1) is outside TF0"},
-  {"tff(nil_decl, type, nil: !>[A: $tType]: list(A)).", "a polymorphic type (!>): TF1 is outside TF0"},
-  {"tff(c_decl, type, c: list(a)).", "type constructor list with arguments: TF1 is outside TF0"},
-  {"tff(ax, axiom, !>[A: $tType]: p).", "polymorphic quantification (!>): TF1 is outside TF0"},
-  {"tff(ax, axiom, ![A: $tType]: p).", "a type variable: TF1 is outside TF0"},
-  {"tff(c_decl, type, c: A).", "type variable A: TF1 is outside TF0"},
+  {"tff(nil_decl, type, nil: !>[A: $tType]: list(A)).", "nil: undeclared type list"},
+  {"tff(c_decl, type, c: list(a)).", "c: undeclared type list"},
+  {"tff(ax, axiom, !>[A: $tType]: p).", "polymorphic quantification (!>) in a formula is outside TF1"},
+  {"tff(c_decl, type, c: A).", "unbound type variable A"},
+  {"tff(c_decl, type, c: !>[A: $i]: A).", "a type variable of a kind other than $tType is outside TF1"},
+  {LIST "tff(c_decl, type, c: list).", "c: type list takes 1 arguments, not 0"},
+  {LIST NIL "tff(ax, axiom, nil = nil).", "nil takes 1 type and 0 term arguments, not 0"},
+  {LIST NIL CONS "tff(ax, axiom, ![A: $tType, B: $tType, X: A]: cons(B, X, nil(B)) = nil(B)).",
+   "argument 2 of cons has type A, not B"},
+  {LIST NIL "tff(a_type, type, a: $tType). tff(ax, axiom, nil(a) = nil($i)).",
+   "an equation between types list(a) and list($i)"},
+  {"tff(p_decl, type, p: $i > $o). tff(ax, axiom, ![A: $tType]: p(A)).",
+   "type variable A is used as a term"},
+  {LIST NIL "tff(ax, axiom, nil(c) = nil(c)).", "type argument 1 of nil: c is not a type"},
+  {"tff(f_decl, type, f: (!>[A: $tType]: A) > $i).", "a polymorphic type inside a type is outside TF1"},
+  {"tff(f_decl, type, f: $tType > $i).", "f: a $tType argument outside a type constructor is outside TF1"},
+  {LIST "tff(p_decl, type, p: $o > $o).", "p: a $o argument with TF1 (TX1) is not supported"},
+  {LIST NIL "tff(ax, axiom, ![A: $tType]: $ite($true, nil(A), nil(A)) = nil(A)).",
+   "$ite with TF1 (TX1) is not supported"},
+  {LIST "tff(len_decl, type, len: !>[A: $tType]: list(A) > $int).",
+   "len: arithmetic ($int) with TF1 is not supported"},
   {"tff(p_decl, type, p: $i > $o). tff(ax, axiom, ![X]: f(p(X)) = X).",
    "argument 1 of f has sort bool, declared $i"},
   {"tff(dt_decl, type, dt: [$i, $i]).", "a tuple type is not supported"},
@@ -445,7 +504,14 @@ static const RunCase k_runs[] = {
   {"tff/list_append.p", "Theorem", NULL},
   {"tff/agatha.p", "Theorem", NULL},
   {"tff/card_counter.p", NULL, NULL},
-  {"tff/poly_tf1.p", "GaveUp", NULL},
+  {"tf1/app_nil.p", "Theorem", NULL},
+  {"tf1/list_append.p", "Theorem", NULL},
+  {"tf1/card_theorem.p", "Theorem", NULL},
+  {"tf1/poly_pred.p", "Theorem", NULL},
+  {"tf1/card_list.p", NULL, NULL},
+  {"tf1/phantom.p", NULL, NULL},
+  {"tf1/tx1_formula_arg.p", "GaveUp", NULL},
+  {"tf1/poly_arith.p", "GaveUp", NULL},
   {"tfa/arith_int.p", "Theorem", NULL},
   {"tfa/ground.p", "Theorem", NULL},
   {"tfa/exists_sum.p", "Theorem", NULL},
@@ -498,21 +564,32 @@ static void test_runs(void) {
   }
 }
 
-// A proof of a TF0 problem cites the input's records by their names, and
-// the tag axioms as introduced.
+// A proof of a TF0 or TF1 problem cites the input's records by their names,
+// and the tag axioms as introduced.
 static void test_proof_leaves(void) {
-  char path[1024];
-  data_path("tff/card_theorem.p", path, sizeof path);
-  char status[64];
-  run_status(path, 20, 1, NULL, status, sizeof status);
-  const char *want[] = {"card_theorem.p', constant_map)).", "card_theorem.p', a_one)).",
-                        "introduced(definition, [new_symbols(definition, [tag_a])]))."};
-  for (int i = 0; i < 3; i++) {
-    char what[17000];
-    snprintf(what, sizeof what, "no leaf ending \"%s\" (status %s):\n%s", want[i], status,
-             g_run_out);
-    check(strcmp(status, "Theorem") == 0 && strstr(g_run_out, want[i]) != NULL,
-          "card_theorem.p --proof", what);
+  static const struct {
+    const char *file;
+    const char *want[3];
+  } k[] = {
+    {"tff/card_theorem.p",
+     {"card_theorem.p', constant_map)).", "card_theorem.p', a_one)).",
+      "introduced(definition, [new_symbols(definition, [tag_a])]))."}},
+    {"tf1/app_nil.p",
+     {"app_nil.p', app_nil)).", "app_nil.p', app_nil_nil)).",
+      "introduced(definition, [new_symbols(definition, [tag])]))."}},
+  };
+  for (size_t c = 0; c < sizeof k / sizeof k[0]; c++) {
+    char path[1024];
+    data_path(k[c].file, path, sizeof path);
+    char status[64];
+    run_status(path, 20, 1, NULL, status, sizeof status);
+    for (int i = 0; i < 3; i++) {
+      char what[17000];
+      snprintf(what, sizeof what, "no leaf ending \"%s\" (status %s):\n%s", k[c].want[i], status,
+               g_run_out);
+      check(strcmp(status, "Theorem") == 0 && strstr(g_run_out, k[c].want[i]) != NULL, k[c].file,
+            what);
+    }
   }
 }
 

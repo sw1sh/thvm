@@ -106,6 +106,9 @@ static int g_cli_fof_satref      = 0;  // clausal pre-pass derived the empty cla
 // Arithmetic input (tff_erase.c): a model of the translation is no standard
 // model of the arithmetic, so no model is ever claimed.
 static int g_cli_tfa             = 0;
+// Polymorphic input (tff_tf1.c): a model of the translation can witness a
+// type quantifier by an element that is no type, so no model is claimed.
+static int g_cli_tf1             = 0;
 static int g_cli_want_proof;           // set in main; defined near the extractor
 
 // Does the (preprocessed) text need the clausal front-end?  Any fof()

@@ -107,6 +107,9 @@ static int cli_strategy_complete(void) {
                    ? (uf[0] != '0')
                    : (wmp != NULL && wmp[0] != '\0' && wmp[0] != '0');
   if (!unfailing && g_atp_bench_unorient > 0) return 0;
+  // A TF1 problem's unit-equality translation (tff_tf1.c) saturating is no
+  // model of the problem: type variables range over the whole universe.
+  if (g_cli_tf1) return 0;
   return !g_cli_goal_existential && !g_cli_sine_applied && !g_cli_horn_applied
       && !g_cli_equals_applied && !g_cli_fof_applied
       && (mw == NULL || *mw == '0') && (am == NULL || *am == '0')

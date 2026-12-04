@@ -56,8 +56,13 @@ evaluated and axiomatized on the way (`tools/atp_cli/tff_arith.c`), sound but
 incomplete, so such a problem is never reported satisfiable. Booleans as
 terms (TX0: `$o` arguments and variables, formulas as terms, `$ite`, `$let`)
 are translated to TF0 first (`tools/atp_cli/tff_fool.c`), with models
-preserved both ways; input outside TF0, TFA and TX0 (polymorphism, tuple
-types) gives up. A conjecture left with no axiom at all gets one dummy
+preserved both ways. Polymorphism (TF1: type constructors, `!>` types, type
+variables, explicit type arguments) is translated to one sort
+(`tools/atp_cli/tff_tf1.c`): types become terms, type arguments stay as
+leading arguments, and the variables that monotonicity flags get a binary
+tag `tag(T, X)`; sound, and never reported satisfiable. Input outside TF0,
+TFA, TX0 and TF1 (TX1, polymorphic arithmetic, tuple types) gives up. A
+conjecture left with no axiom at all gets one dummy
 axiom, so the goal alone decides it.
 [typed_first_order.md](typed_first_order.md) has the translation. The FOF
 pack's exit-fast probe (section 3.1) counts a `tff(` record as FOF.

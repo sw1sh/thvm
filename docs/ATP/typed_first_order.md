@@ -1,20 +1,22 @@
-# Typed first-order input (TF0, TFA, TX0)
+# Typed first-order input (TF0, TFA, TX0, TF1)
 
 `bin/FindProof` reads TPTP's typed first-order form without polymorphism
 (TF0: `tff(...)` records with sort declarations and typed binders), with or
 without arithmetic (TFA: the sorts `$int`, `$rat` and `$real`, numerals and
 the arithmetic symbols) and with or without Booleans as terms (TX0: `$o`
-arguments and variables, formulas as terms, `$ite` and `$let`), by
-translating it to untyped first-order form (FOF) before the FOF front end
-reads the problem. No later stage sees a sort: the clausifier, the
-encodings, the clausal pre-pass and the completion engine run on the
-translated problem as on any FOF problem, and the SZS status is the FOF one
-(Theorem when the conjecture is proved).
+arguments and variables, formulas as terms, `$ite` and `$let`), and with
+rank-1 polymorphism (TF1: type constructors, polymorphic symbols with
+explicit type arguments, type variables), by translating it to untyped
+first-order form (FOF) before the FOF front end reads the problem. No later
+stage sees a sort: the clausifier, the encodings, the clausal pre-pass and
+the completion engine run on the translated problem as on any FOF problem,
+and the SZS status is the FOF one (Theorem when the conjecture is proved).
 
 The code is `tools/atp_cli/tff_erase.c`, with the arithmetic in
-`tools/atp_cli/tff_arith.c` and the Booleans in `tools/atp_cli/tff_fool.c`;
-the tff reader it uses (type declarations, typed binders, numerals, the FOOL
-term forms, the refusals) is the TPTP parser of `tools/atp_cli/ifeq10.c`.
+`tools/atp_cli/tff_arith.c`, the Booleans in `tools/atp_cli/tff_fool.c` and
+polymorphism in `tools/atp_cli/tff_tf1.c`; the tff reader it uses (type
+declarations, typed binders, numerals, the FOOL term forms, TF1 types, the
+refusals) is the TPTP parser of `tools/atp_cli/ifeq10.c`.
 `tools/atp_cli/main.c` calls it on the preprocessed text (includes spliced,
 comments dropped) when the problem holds a `tff(` record, before the
 quoted-name and number renames.
@@ -248,14 +250,109 @@ the problem: FindProof reports Satisfiable and CounterSatisfiable for TX0
 problems without arithmetic, and still never for one that uses an
 arithmetic sort.
 
+## Polymorphism (TF1)
+
+TPTP's TF1 is TF0 with rank-1 polymorphism (Blanchette and Paskevich, "TFF1:
+The TPTP Typed First-Order Form with Rank-1 Polymorphism", CADE 2013): type
+constructors (`list: $tType > $tType`), polymorphic symbols
+(`cons: !>[A: $tType]: (A * list(A)) > list(A)`), type variables bound in
+formulas (`![A: $tType, X: A, L: list(A)]: ...`) and explicit type
+arguments in every application (`cons(A, X, L)`). The reader marks a
+problem TF1 when it meets any of these, and `tools/atp_cli/tff_tf1.c`
+translates it, right after parsing, to a problem over the single sort `$i`,
+which the rest of the translation prints as FOF. The encoding is the
+polymorphic tag encoding of Blanchette, Boehme, Popescu and Smallbone,
+"Encoding Monomorphic and Polymorphic Types" (LMCS 2016), with complete type
+arguments and the monotonicity calculus of the TF0 translation above:
+
+1. **Type check.** Every application has as many type arguments as its
+   symbol has type variables, then terms of the declared argument types
+   with the type arguments substituted, and both sides of an equation have
+   one type. A symbol without a declaration has TPTP's default monomorphic
+   type.
+2. **Types as terms.** A type constructor becomes a function symbol of the
+   same arity, under its own name unless a symbol of the problem has that
+   name; `$i` becomes the constant `ty_i`; a type variable becomes a
+   variable, and its `$tType` binder an ordinary binder. The type arguments
+   stay as leading arguments: `cons(A, X, L)` keeps its three arguments, so
+   `size(a)` and `size(b)` of a symbol `size: !>[A: $tType]: $i` stay two
+   constants (`tests/atp/data/tf1/phantom.p`).
+3. **Tags.** A variable that is a naked side of a positive equation after
+   clausification (read on the formulas as in step 1 of the TF0
+   translation) becomes `tag(T, X)`, with `T` its type as a term and `tag`
+   one fresh binary function. The types of the tagged variables are kept,
+   one per renaming.
+4. **Tag axioms.** Every function `f` the formulas apply whose result type
+   `T` unifies with a tagged type gets `! [Ts, Xs] : tag(T, f(Ts, Xs)) =
+   f(Ts, Xs)`; a tagged type that is an instance of none of those result
+   types gets `! [Ts] : ? [X] : tag(T, X) = X`.
+5. **Guards.** A binder that can be existential, over a type that unifies
+   with a tagged type, is restricted to the fixed points of `tag`, as in
+   TF0: `? [X] : (tag(T, X) = X & F)` and `! [X] : (tag(T, X) = X => F)`.
+
+No type is exempt: a problem of one type is tagged too, and a naked
+variable whose type is a type variable (`aa(A, A, combi(A), X) = X` in a
+Sledgehammer export) makes every function a candidate for a tag axiom.
+Record names are kept, so a proof's leaves cite the input's records (with
+their translated formulas); the tag axioms are named `tag_1`, `tag_2`, and
+so on, and a proof cites them as `introduced(definition,
+[new_symbols(definition, [tag])])`.
+
+**Soundness.** Take a model of the problem with the conjecture negated:
+each ground type `t` has a nonempty domain `D_t`, each symbol an
+interpretation at each tuple of ground type arguments, and type variables
+range over the ground types.
+
+1. Reading `tag` as the identity at every type satisfies the tagged
+   formulas, the tag axioms and the guards (a guard holds of every
+   element).
+2. Skolemize and clausify the tagged problem (a Skolem function takes the
+   type variables in scope as type arguments). No variable of any type is
+   a naked side of a positive equation any more, so every type is
+   monotonic, as in the TF0 argument: an element added to `D_t` as a copy
+   of an existing one falsifies no clause. Grow every domain to one
+   infinite cardinality `k`, at least each `|D_t|` and at least the number
+   of ground types.
+3. Take a set `U` of size `k`, a bijection from each `D_t` onto `U`, and a
+   map `h` from `U` onto the ground types that commutes with the type
+   constructors: split `U` into one part of size `k` per ground type, and
+   let a constructor `c` applied to elements of the parts of `t1, ..., tn`
+   return an element of the part of `c(t1, ..., tn)`. Interpret each symbol
+   applied to `u1, ..., un` as type arguments as the symbol at
+   `h(u1), ..., h(un)`, carried through the bijections.
+
+By induction on formulas, a formula of the translation under an assignment
+has the value of the typed formula with each type variable `A` read as
+`h(A)` and each term variable through the bijection of its type; since `h`
+is onto, quantifiers over type variables agree too. So `U` is a model of the
+translation, and a refutation of the translation refutes the problem: a TF1
+conjecture proved through the translation is a theorem.
+
+**No models.** The converse fails: in a model of the translation a type
+variable ranges over all of `U`, and an existential one (a type variable of
+the negated conjecture, say) can be witnessed by an element that is the
+value of no type. So a model of the translation is no evidence for a TF1
+model, and FindProof never reports Satisfiable or CounterSatisfiable for a
+TF1 problem: the one-element model claim of the FOF front end and a
+saturated completion both give up (`g_cli_tf1`). The tag axioms and the
+guards keep typed theorems provable (`tests/atp/data/tf1/card_theorem.p`
+needs both); soundness does not rest on them.
+
+TF1 with FOOL (TX1: `$o` arguments or variables, `$o` as a type argument,
+formulas, `$ite` or `$let` as terms) and TF1 with arithmetic (an arithmetic
+type, number or symbol) give up, as do a `!>` inside a type (rank 2), a type
+variable of a kind other than `$tType` and `!>` in a formula (TH1). An
+ill-typed TF1 problem gives up with the clash named.
+
 ## What is refused
 
-Anything outside TF0, TFA and TX0 gives up (SZS GaveUp, the reason on
+Anything outside TF0, TFA, TX0 and TF1 gives up (SZS GaveUp, the reason on
 standard error), as it did before the translation existed:
 
 | Input | Why |
 | --- | --- |
-| polymorphism (TF1, TX1): `!>`, type variables, type constructors with arguments | needs polymorphic sorts |
+| polymorphism with FOOL (TX1) or with arithmetic | not implemented |
+| `!>` inside a type, or in a formula | rank 2 and TH1, outside TF1 |
 | tuple types (`[$i, $int]` as a sort) | not implemented; tuples in `$let` bindings are read |
 | a tuple anywhere but as the value of a tuple binding | not implemented |
 | `$`-symbols other than arithmetic, `$ite` and `$let` | not TPTP's |
@@ -278,11 +375,20 @@ wrong number of arguments.
 inline problems (which sorts are tagged, the tag axioms, the guards, every
 refusal, the arithmetic normal forms, evaluation, axioms and facts, and the
 FOOL translation: expansion, formulas split out of atoms and named, `$ite`
-and `$let`, simultaneous and tuple bindings, capture) and runs
+and `$let`, simultaneous and tuple bindings, capture, and the TF1
+translation: types as terms, type arguments kept, the binary tag, its axioms
+and guards, the names of type constructors) and runs
 FindProof on the problems of `tests/atp/data/tff/`: typed theorems over two
 sorts that need the tags and the guards, a monotonic problem that stays unit
-equality, a single-sort problem (Pelletier 55), the cardinality problem that
-must not come out Theorem, and a TF1 problem that must give up; on those of
+equality, a single-sort problem (Pelletier 55), and the cardinality problem
+that must not come out Theorem; on those of `tests/atp/data/tf1/`:
+polymorphic theorems (lists through a tag axiom, a polymorphic predicate at
+a ground type, one-element list types that need the tag axioms and the
+guards), two false conjectures that must not come out Theorem nor be
+reported satisfiable (one-element list types beside a two-element type,
+which plain erasure proves, and a type-indexed constant, which dropping the
+type arguments proves), and a TX1 and a polymorphic arithmetic problem that
+must give up; on those of
 `tests/atp/data/tfa/`: arithmetic theorems (ground, existential, over
 `$int`, `$rat` and `$real`, through the order and through division), a
 false conjecture that must not be proved, and a satisfiable problem that

@@ -49,8 +49,11 @@
 // monotonicity (Claessen, Lilliestrom, Smallbone 2011); see
 // atp_cli/tff_erase.c.  Arithmetic (TFA) is evaluated where ground and
 // axiomatized after Vampire (atp_cli/tff_arith.c), sound but incomplete:
-// no arithmetic problem is reported satisfiable.  TF1, FOOL and thf input
-// give up.
+// no arithmetic problem is reported satisfiable.  FOOL (TX0) is translated
+// to TF0 (atp_cli/tff_fool.c); polymorphism (TF1) to one sort, types as
+// terms and a binary tag on the variables that need it (atp_cli/tff_tf1.c),
+// sound, and never reported satisfiable.  TX1, polymorphic arithmetic and
+// thf input give up.
 
 #define main atp_bench_main
 #include "../tests/atp/test_atp_wolfram_bench.c"
@@ -92,6 +95,7 @@
 #include "atp_cli/tff_arith.c"
 #include "atp_cli/tff_erase.c"
 #include "atp_cli/tff_fool.c"
+#include "atp_cli/tff_tf1.c"
 // FINDPROOF_LIB: the CLI without its main, for a test that calls the
 // front end directly (tests/atp/test_atp_problem_features.c).
 #ifdef FINDPROOF_LIB

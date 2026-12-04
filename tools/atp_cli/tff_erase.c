@@ -30,9 +30,9 @@
 // keeps only numerals and uninterpreted symbols is an ordinary sort.
 //
 // FOOL (TX0: formulas as terms, $ite, $let) is translated to TF0 first, by
-// tff_fool.c.  The parser (ifeq10.c) and the type check below refuse what is
-// outside TF0, TFA and TX0, such as TF1.  docs/ATP/typed_first_order.md has
-// the soundness argument.
+// tff_fool.c, and polymorphism (TF1) to the one sort $i, by tff_tf1.c.  The
+// parser (ifeq10.c) and the type checks refuse what is outside TF0, TFA, TX0
+// and TF1.  docs/ATP/typed_first_order.md has the soundness argument.
 
 typedef struct TeSym {
   const char *name;
@@ -1113,11 +1113,15 @@ static void te_put_const(TpBuf *b, const I10Input *in, const char *role) {
 }
 
 static void tf_run(void);
+static void tf1_run(void);
 
 // Out of line, so that none of its locals lives in tff_erase's frame across
 // the setjmp there.
 __attribute__((noinline)) static void te_run(const char *text) {
   i10_parse_text(text, g_cli_probpath, NULL, 0);
+  if (g_i10_tf1) {
+    tf1_run();
+  }
   te_declare();
   tf_run();
   for (int i = 0; i < g_i10_inputs.n; i++) {
@@ -1233,6 +1237,7 @@ static char *tff_erase(char *text) {
   memset(g_ta_present, 0, sizeof g_ta_present);
   memset(&g_ta_present_set, 0, sizeof g_ta_present_set);
   g_cli_tfa = 0;
+  g_cli_tf1 = 0;
   g_i10_tff = 1;
   if (setjmp(g_i10_jb) != 0) {
     char why[sizeof g_i10_msg + 32];
