@@ -1781,7 +1781,8 @@ static int pc_entails_eq(Term *parents, int np, Term concl, int do_session) {
 // --- propositional steps ---------------------------------------------
 // An AVATAR closing record (avatar_sat_refutation) cites every split
 // clause and branch contradiction: clauses over 0-ary symbols only.  Such
-// a step is decided outright by DPLL instead of the first-order routes.
+// a step is decided outright by the CDCL solver instead of the
+// first-order routes.
 // Ground atoms of any arity count as propositional variables too (an
 // equation in either orientation as one): the abstraction only weakens
 // the parents, so its refutation is a proof, but its model is no
@@ -3950,9 +3951,9 @@ static int pc_check_definition(int idx, const char **why) {
       return PC_UNKNOWN;                             // another introduction
   }
   // Well-founded body: problem symbols, or symbols another record
-  // declares (an introduced definition, or a skolemisation's new symbol
-  // -- AVATAR's definitions name components over Skolem constants) whose
-  // whole derivation is free of L, so no body reaches back to L.
+  // declares (an introduced definition, or a skolemisation's new symbol,
+  // since AVATAR's definitions name components over Skolem constants)
+  // whose whole derivation is free of L, so no body reaches back to L.
   {
     static int *stamp = NULL, *buf = NULL;
     static int cap = 0;

@@ -127,7 +127,7 @@ static const SchedSlice SCHEDULE[] = {
   //                        (the AGT trichotomy class), pure Horn, or
   //                        too many/too-wide or-clauses.
   {"fof-split", "--fof-slice=2 --fof-split=2 --fof-sat=0", 0.0},
-  // AVATAR-lite lanes: component splitting reshapes the prepass search --
+  // AVATAR lanes: component splitting reshapes the prepass search --
   // it wins problems the plain prepass loses (COM149+1, MGT061+1,
   // SWV055+1 at 240s) and loses ones it wins, so it races as its own
   // slices instead of moving the default (the -8/+3 pod A/B).

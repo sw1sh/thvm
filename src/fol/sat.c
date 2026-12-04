@@ -138,7 +138,7 @@
 //     (fresh guards prefer TRUE, so guards allocated after a solve
 //     enter TRUE and a split is satisfied as recorded).  A clause is
 //     ACTIVE iff every guard of its assumption set is TRUE under the
-//     current model -- the saturation works one branch combination at
+//     current model: the saturation works one branch combination at
 //     a time.  Inactive clauses are skipped as given (parked, NOT
 //     consumed) and as inference partners; they re-enter both pick
 //     lanes when a model change flips their guards.  Conclusions
@@ -1447,8 +1447,8 @@ static void cnf_model_adopt(CnfState *s, const signed char *m) {
 }
 
 // Decide the guard theory {split clauses} u {refutation clauses} and
-// refresh the model.  0 iff propositionally UNSAT -- the case analysis
-// is exhausted; the caller closes the run.  On SAT the solver's model
+// refresh the model.  0 iff propositionally UNSAT: the case analysis
+// is exhausted and the caller closes the run.  On SAT the solver's model
 // is adopted; a solve stopped by the deadline, or out of memory, falls
 // back to the all-TRUE keep-all model (everything active).
 static u8 cnf_avatar_solve(CnfState *s) {
@@ -2896,7 +2896,7 @@ static void cnf_empty_derived(CnfState *s, FolClause *c, FolInference rule,
   // narrower mask retires every recorded superset (their clause
   // records stay in the store; the SAT theory only strengthens).
   // Deep flood runs otherwise accumulate tens of thousands of wide
-  // masks, each paying a store + sweep + DPLL.
+  // masks, each paying a store + sweep + solve.
   for (u32 r = 0; r < s->n_refut; r++) {
     if (cnf_aset_subset(s, s->refut_mask[r], asum)) { fol_clause_free(c); return; }
   }

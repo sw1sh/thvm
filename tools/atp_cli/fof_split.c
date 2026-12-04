@@ -1044,7 +1044,7 @@ done:
 // core of the closing family as avatar_contradiction_clause records,
 // its split events as avatar_split_clause records (citing the split
 // original + the guard definitions), and the terminal
-// avatar_sat_refutation $false citing them -- the engine's DPLL showed
+// avatar_sat_refutation $false citing them -- the engine's CDCL solve showed
 // the whole family unsatisfiable, pp_avatar_core shrinks it to what the
 // refutation needs (every record when the core cannot be computed).
 static int prepass_emit_avatar(FILE *out, CnfState *s, u8 *done,
@@ -1116,7 +1116,7 @@ static void prepass_emit_proof(CnfState *s, const int *id2cnf, int map_cap) {
         (s->cassume == NULL || s->cassume[i] == 0u)) { root = i; break; }
   }
   // The avatar block claims the recorded guard theory is UNSAT --
-  // only the engine's own DPLL closure (ATP_PROVED) justifies that.
+  // only the engine's own solver closure (ATP_PROVED) justifies that.
   u8 avatar = (root == ~0u && s->n_refut > 0u &&
                s->status == ATP_PROVED) ? 1u : 0u;
   if (root == ~0u && !avatar) return;
@@ -1576,7 +1576,7 @@ static int fof_clausal_prepass_once(FolClause **cls, const u8 *ccnj, int ncl,
   // 2 = first-positive, 3 = largest-negative -- the selection-
   // diversity lever the fof-sel* slices race.
   cnf_set_select(s, (CnfSelection)cfg->select);
-  // AVATAR-lite component splitting: OFF by default -- the 240s pod
+  // AVATAR component splitting: OFF by default -- the 240s pod
   // A/B showed default-ON costs net solves (-8/+3 vs the unsplit
   // prepass; splitting reshapes search on problems the plain prepass
   // already wins).  It runs as its own portfolio slice (fof-avatar)

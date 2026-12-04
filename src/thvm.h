@@ -3253,7 +3253,7 @@ typedef struct {
   u32         n_split, cap_split;
   u32        *split_slot;    // (pos, neg) -> split event + 1
   u32         split_slot_cap;
-  u32        *refut_mask;    // SAT refutation clauses ~(/\A), set ids --
+  u32        *refut_mask;    // SAT refutation clauses ~(/\A), set ids,
   u32        *refut_id;      //   one per conditional empty clause (its id)
   u32         n_refut, cap_refut;
   struct CdclS *sat;         // the guard theory, one var per guard
