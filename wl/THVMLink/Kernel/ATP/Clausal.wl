@@ -4,7 +4,10 @@
    thvm's clausal prover, instead of equationalizing it.  The goal and axioms are written as TPTP
    fof formulas, FindProof runs on them as a process (crashes and time limits stay outside the
    kernel), and its TSTP proof's leaves, which cite the input's records by name, give the axioms
-   the proof used.  A hammer that re-proves with its own tactics needs exactly those. *)
+   the proof used.  A hammer that re-proves with its own tactics needs exactly those.
+   TFindProof["TPTP" -> text, spec] hands FindProof a TPTP problem as it stands (typed tff with
+   arithmetic, thf, fof or cnf), and its results stay in TPTP's terms: the SZS status word and the
+   names of the formulas the proof cites. *)
 
 BeginPackage["WolframInstitute`THVMLink`ATP`", {"GeneralUtilities`", "WolframInstitute`THVMLink`"}];
 
@@ -90,20 +93,43 @@ atpClausalReason[szs_String] := Switch[szs,
     "NoStatus", "FindProof gave no status",
     _, "FindProof gave up (SZS status " <> szs <> ")"]
 
-(* One FindProof run on the problem: <|"SZS", "Proof", "Cited"|>, Cited being the axiom numbers the
-   proof's leaves cite. *)
-atpClausalRun[conjecture_, axioms_List, tc_] := Module[{bin = atpFindProofBinary[], file, run, out, proof},
+(* One FindProof run on TPTP problem text: <|"SZS", "Proof"|>. *)
+atpClausalRunText[problem_String, tc_] := Module[{bin = atpFindProofBinary[], file, run, out},
     If[ MissingQ[bin], Throw[atpFailure[TFindProof::noclausal], "TATPError"]];
     file = FileNameJoin[{$TemporaryDirectory, "thvm_clausal_" <> CreateUUID[] <> ".p"}];
-    Export[file, atpClausalProblem[conjecture, axioms], "Text"];
+    Export[file, problem, "Text"];
     run = WithCleanup[
         atpRunLimited[bin <> " --schedule --szs --proof --wall=" <> ToString[Max[1, Ceiling[tc]]] <> " " <> file, tc + 10],
         Quiet[DeleteFile[file]]];
     out = run["Output"];
-    proof = First[StringCases[out, Shortest["% SZS output start" ~~ __ ~~ "% SZS output end" ~~ Except["\n"] ...]], ""];
     <|"SZS" -> First[StringCases[out, "SZS status " ~~ s : WordCharacter .. :> s], If[TrueQ[run["TimedOut"]], "Timeout", "NoStatus"]],
-      "Proof" -> proof,
-      "Cited" -> Union[ToExpression /@ StringCases[proof, RegularExpression["file\\([^,()]*,\\s*ax(\\d+)\\s*\\)"] -> "$1"]]|>
+      "Proof" -> First[StringCases[out, Shortest["% SZS output start" ~~ __ ~~ "% SZS output end" ~~ Except["\n"] ...]], ""]|>
+]
+
+(* A TPTP formula name: a single-quoted word or an alphanumeric one.  A proof's leaves cite the
+   input's formulas as file(Path, Name). *)
+$atpTptpName = "'(?:[^'\\\\]|\\\\.)*'|[A-Za-z0-9_]+";
+atpTptpUnquote[n_String] := If[ StringStartsQ[n, "'"], StringReplace[StringTake[n, {2, -2}], "\\" ~~ c_ :> c], n]
+atpClausalCited[proof_String] := DeleteDuplicates[atpTptpUnquote /@ StringCases[proof,
+    RegularExpression["file\\(\\s*(?:" <> $atpTptpName <> ")\\s*,\\s*(" <> $atpTptpName <> ")\\s*\\)"] -> "$1"]]
+
+(* The problem's formulas as {name, role}, in the order written. *)
+atpClausalRecords[text_String] := {atpTptpUnquote[#1], #2} & @@@ StringCases[text,
+    RegularExpression["(?m)^\\s*(?:fof|cnf|tff|thf|tcf)\\(\\s*(" <> $atpTptpName <> ")\\s*,\\s*([a-z_]+)"] -> {"$1", "$2"}]
+
+(* The premises a proof of the problem cites, by name: the problem's own in the order written,
+   then those of included files in the order cited. *)
+atpClausalUsedNames[text_String, proof_String] := Module[{cited = atpClausalCited[proof], recs, own, goals},
+    recs = atpClausalRecords[text];
+    goals = Cases[recs, {n_, "conjecture" | "negated_conjecture"} :> n];
+    own = DeleteDuplicates[Cases[recs, {n_, Except["conjecture" | "negated_conjecture" | "type"]} :> n]];
+    Join[Select[own, MemberQ[cited, #] &], Select[cited, ! MemberQ[own, #] && ! MemberQ[goals, #] &]]
+]
+
+(* One FindProof run on the problem: <|"SZS", "Proof", "Cited"|>, Cited being the axiom numbers the
+   proof's leaves cite. *)
+atpClausalRun[conjecture_, axioms_List, tc_] := With[{r = atpClausalRunText[atpClausalProblem[conjecture, axioms], tc]},
+    Append[r, "Cited" -> Union[ToExpression /@ StringCases[r["Proof"], RegularExpression["file\\([^,()]*,\\s*ax(\\d+)\\s*\\)"] -> "$1"]]]
 ]
 
 atpClausalValue[r_, axioms_List, "Status"] := atpClausalStatus[r["SZS"]];
@@ -113,17 +139,30 @@ atpClausalValue[r_, axioms_List, "UsedAxioms"] := If[ atpClausalStatus[r["SZS"]]
 atpClausalValue[r_, axioms_List, "TPTP"] := If[ r["Proof"] =!= "", r["Proof"],
     atpOutcome[TFindProof::noproof, atpClausalReason[r["SZS"]]]];
 
-atpClausal[conjecture_, axioms_List, spec_, opts___] := Catch[
+(* TPTP input answers in TPTP's terms: "Status" is the SZS word (Error when FindProof gave none),
+   "UsedAxioms" the cited formulas' names. *)
+atpClausalTextValue[r_, text_, "Status"] := Replace[r["SZS"], "NoStatus" -> "Error"];
+atpClausalTextValue[r_, text_, "UsedAxioms"] := If[ atpClausalStatus[r["SZS"]] === "Proved",
+    atpClausalUsedNames[text, r["Proof"]],
+    atpOutcome[TFindProof::noproof, atpClausalReason[r["SZS"]]]];
+atpClausalTextValue[r_, text_, "TPTP"] := atpClausalValue[r, {}, "TPTP"];
+
+(* run[tc] is the FindProof run, value[r, spec] one spec's value from it. *)
+atpClausalAnswer[run_, value_, spec_, opts___] := Catch[
     Module[{specs = Replace[spec, {All -> $atpClausalSpecs, s_String :> {s}}], tc, r},
         If[ ! SubsetQ[$atpClausalSpecs, specs], Throw[atpFailure[TFindProof::clausalspec, spec], "TATPError"]];
         tc = Replace[OptionValue[TFindProof, {opts}, TimeConstraint], Except[_?NumericQ] -> 60];
-        r = atpClausalRun[conjecture, Flatten[{axioms}], tc];
-        If[ StringQ[spec],
-            atpClausalValue[r, Flatten[{axioms}], spec],
-            AssociationMap[atpClausalValue[r, Flatten[{axioms}], #] &, specs]]
+        r = run[tc];
+        If[ StringQ[spec], value[r, spec], AssociationMap[value[r, #] &, specs]]
     ],
     "TATPError"
 ]
+
+atpClausal[conjecture_, axioms_List, spec_, opts___] := With[{ax = Flatten[{axioms}]},
+    atpClausalAnswer[atpClausalRun[conjecture, ax, #] &, atpClausalValue[#1, ax, #2] &, spec, opts]]
+
+atpClausalText[text_String, spec_, opts___] :=
+    atpClausalAnswer[atpClausalRunText[text, #] &, atpClausalTextValue[#1, text, #2] &, spec, opts]
 
 End[];
 

@@ -62,6 +62,7 @@ SetUsage[TFindProof, "TFindProof[conjecture$, axioms$] runs thvm's C equational-
 TFindProof[\"Theorem\", \"Theory\"] resolves names through AxiomaticTheory; a multi-equation theorem (an n$-element list) is proved as one conjunction off a single saturation, returning ONE ProofObject with a {\"Hypothesis\", g$} / {\"Conclusion\", g$} row pair per conjunct (FindEquationalProof parity).
 TFindProof[conjecture$, \"Theory\"] proves the conjecture (an equation, a list of equations, or an Association whose Values are taken) against the named theory's axioms.
 TFindProof[axioms$] and TFindProof[\"Theory\"] saturate with no goal, returning a ProofObject whose Theorems is None; bound these with TimeConstraint since a non-terminating axiom set never saturates.
+TFindProof[\"TPTP\" -> text$, spec$] runs FindProof, thvm's clausal prover, on a TPTP problem given as text (typed tff with arithmetic, thf, fof or cnf): \"Status\" gives the SZS status word, \"UsedAxioms\" the names of the formulas the proof cites, in the order the problem writes them, and \"TPTP\" the TSTP proof.
 Argument order is conjecture-first (matching FindEquationalProof); TATP is the axioms-first surface. Equations may be written lhs$ == rhs$, a pre-oriented rewrite rule, or a two-way rule (plus their Inactive forms). A List conjecture is a multi-goal conjunction proved off ONE saturation: the result is one ProofObject whose Proof dataset carries one Hypothesis/Conclusion row pair per conjunct, a Failure unless every conjunct is proved; \"Status\" returns a single tag for the whole conjunction.
 An optional last argument picks the return type from \"ProofObject\", \"Lemmas\", \"PreprocessedAxioms\", \"RelevantAxioms\", \"UsedAxioms\", \"RawTrace\", \"Statistics\", \"Status\", \"Path\", \"Counterexample\", \"TPTP\" (or a list of these, or All); default \"ProofObject\". A single string returns that value bare, a list an Association keyed by the requested names. Returns a Failure that says why when not proved. \"TPTP\" renders the proof as an SZS-wrapped TPTP CNFRefutation string -- the CASC output format -- for File / TPTP-string input.
 \"UsedAxioms\" returns the axioms as given that the proof cites, in their given order.
@@ -4374,6 +4375,13 @@ atpProveFromTheory[cjArg_, theory_String, returnSpec_,
     ],
     "TATPError"
 ]
+
+(* "TPTP" -> text: a TPTP problem that FindProof reads as it stands, whatever the Method
+   (Clausal.wl).  Defined first, so that no general form claims the rule as a conjecture. *)
+TFindProof["TPTP" -> text_String, returnSpec_ ? atpReturnSpecQ, opts : OptionsPattern[]] :=
+    atpClausalText[text, returnSpec, opts];
+TFindProof["TPTP" -> text_String, opts : OptionsPattern[]] :=
+    atpClausalText[text, "ProofObject", opts];
 
 (* Named NotableTheorem of a named theory.  DISAMBIGUATION: a 2-string
    call whose SECOND string is a return spec (e.g.
