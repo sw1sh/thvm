@@ -244,7 +244,12 @@ that Vampire 5.0.1 proves in under 1.3 s while every FindProof lane gave up
 at 120 s. AVATAR decides the propositional-heavy shapes (SWC028-1 0.0 s,
 SYN645-1 0.2 s, SYN488-1 2.1-6.6 s, SYN485-1 1.1-14.5 s across the
 attempts); `sup-av-max` alone proves SEU026+1 (2.6 s), `sup-goal` alone
-LCL504+1 (27 s, past its share at a 120 s wall). `--fof-sup-only=NAME`
+LCL504+1 (27 s, past its share at a 120 s wall). Those times are from the
+256-guard AVATAR-lite layer. On the guard layer of [avatar.md](avatar.md),
+in 30 s runs of the whole lane on one core, the lane takes SYN485-1 in
+0.03 s (1.6 s before), SYN488-1 in 0.04 s (5.3 s), SEU026+1 in 0.07 s
+(0.2 s), SWC279+1 in 0.02 s (a give-up) and GEO063-3 in 11.3 s (10.2 s).
+`--fof-sup-only=NAME`
 runs one attempt with the whole slice, and `--fof-sup-only=env` one the
 `--fol-*` knobs configure, for tuning. The rest of the list (large SInE
 cones of 5k-50k clauses, and runs that fill the term heap with a million
@@ -301,7 +306,7 @@ corpus the pack costs one fork + read per slice.
 | `fof-or2` | `--fof-or=2` | eq-reified or-lane encoding (predicate atoms as `eq(p,true)`) |
 | `fof-full` | `--fof-sine=0` | pre-pass on the FULL clausified set where the default SInE-cones it |
 | `fof-split` | `--fof-split=2` | k-bounded ground case splitting on near-Horn sets (one Horn branch per choice); exits fast on any other shape |
-| `fof-avatar` / `fof-avatar2` | `--fol-avatar=1` / `--fol-avatar=2` | AVATAR-lite variable-disjoint component splitting in the pre-pass |
+| `fof-avatar` / `fof-avatar2` | `--fol-avatar=1` / `--fol-avatar=2` | AVATAR variable-disjoint component splitting in the pre-pass ([avatar.md](avatar.md)) |
 | `fof-freq` | `--fol-sp=1 --fol-nwc=2.5` | frequency symbol precedence + multiplicative non-goal weight (Vampire `sp`, `nwc`) |
 | `fof-sos` | `--fol-sos=1 --fol-sp=1` | set of support |
 | `fof-wall` | `--fof-sat-wall=95 --fol-lrs=1` | the whole slice wall for the pre-pass, with the limited-resource strategy |
@@ -572,6 +577,12 @@ rewrite. Provenance is explicit end-to-end:
   `resolution` / `superposition` / `equality_resolution` steps from the
   clausal pre-pass, closing at `$false` (verified on SEU140+2, 1.4 s,
   2026-07-16).
+- **AVATAR**: a refutation through the guard theory prints Vampire's
+  `avatar_definition`, `avatar_component_clause`, `avatar_split_clause` and
+  `avatar_contradiction_clause` records and closes with an
+  `avatar_sat_refutation` that cites an unsatisfiable core of the split and
+  refutation clauses; CheckProof decides that step with the CDCL solver
+  ([avatar.md](avatar.md)).
 
 Every record must follow from its CITED premises alone -- the ProoVer rules
 and CASC's derivation verifier (GDV) judge each step that way, and strict

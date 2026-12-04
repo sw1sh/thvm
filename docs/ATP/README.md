@@ -70,6 +70,10 @@ analysis.
   CounterSatisfiable: the completeness argument for the clausal pre-pass
   and for the ifeq encoding of Horn sets, and the conditions the code
   checks before it claims.
+* [avatar.md](avatar.md): AVATAR, splitting with a SAT solver in the
+  clausal engine: the calculus, the guard layer (interned assumption sets,
+  the component index, the incremental CDCL solver), the proof records and
+  how CheckProof verifies them.
 * [casc_strategy.md](casc_strategy.md): how FindProof proves competition
   problems: the problem pipeline, the transforms, the concurrent slice
   schedule, the engine loop, the proof output.

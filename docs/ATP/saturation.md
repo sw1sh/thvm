@@ -291,7 +291,9 @@ of them name the same guard on both sides (`~spl130 | spl2 | spl130`),
 the split of a clause derived under guard a whose component is a's own,
 and `cnf_dpll` propagated that guard as a unit instead of counting the
 clause satisfied. That solver bug is fixed at its source in d9c3ebb0
-(test `fol/avatar-dpll-guard-both-sides`); with that fix alone the old
+(test `fol/avatar-dpll-guard-both-sides`, now
+`fol/avatar-sat-guard-both-sides` over the CDCL guard layer that
+replaced `cnf_dpll`, [avatar.md](avatar.md)); with that fix alone the old
 build gives up on SWW938+1 in both modes. The `--proof` run reached
 those records because its AVATAR guard memo matched a re-derived
 component against the corpse of a deleted clause that `--proof` keeps,

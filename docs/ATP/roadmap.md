@@ -12,7 +12,7 @@ measures the same work from the competition's side.
 | TPTP category | thvm today | Vampire |
 | --- | --- | --- |
 | UEQ (unit equality) | unfailing completion, Waldmeister's trajectory step for step; CASC-J13 4th of 10 (269/400) | superposition; first at CASC-J13 (Vampire 5.0.1, 370/400) |
-| CNF, FOF (first order) | clausification, then the `sup` lane (the clausal engine, `src/fol/sat.c`, in the superposition calculus with the Discount loop and AVATAR, as short attempts; [casc_strategy.md](casc_strategy.md) section 3.1) beside the lanes that encode the problem equationally (Horn clauses via ifeq) after a bounded clausal pre-pass; 91/400 at CASC-J13, 108/400 since, at 180 s | full superposition with literal selection, AVATAR, subsumption resolution, demodulation; first at CASC-J13 in FOF (381/400) |
+| CNF, FOF (first order) | clausification, then the `sup` lane (the clausal engine, `src/fol/sat.c`, in the superposition calculus with the Discount loop and AVATAR ([avatar.md](avatar.md)), as short attempts; [casc_strategy.md](casc_strategy.md) section 3.1) beside the lanes that encode the problem equationally (Horn clauses via ifeq) after a bounded clausal pre-pass; 91/400 at CASC-J13, 108/400 since, at 180 s | full superposition with literal selection, AVATAR, subsumption resolution, demodulation; first at CASC-J13 in FOF (381/400) |
 | FNT, SAT (models) | a SAT-based finite model builder (MACE style, after Paradox: flattening, clause splitting, a CDCL solver growing across domain sizes, the least-number heuristic), every model checked against the original records; on one core at 120 s, 18 of 30 FNT and 24 of 30 SAT problems of the baseline sample ([finite_models.md](finite_models.md)); one-element models; saturations that certify a model: the clausal pre-pass under a complete configuration, the completion of the ifeq encoding of a Horn set ([saturation.md](saturation.md)): on the TPTP problems rated below 1, at 30 s on one core, CNF Satisfiable 217 -> 447 of 1144 and FOF CounterSatisfiable 150 -> 307 of 810 | the SAT-based finite model builder, multi-sorted; 20 and 23 of the same 30 |
 | TF0 (typed, monomorphic) | the TPTP reader translates to FOF, sound and complete by monotonicity (nonmonotonic sorts tagged), then the FOF pipeline runs; no sorts in unification or the orderings ([typed_first_order.md](typed_first_order.md)) | sorts in unification, ordering and clausification |
 | TF1 (typed, polymorphic) | the reader translates to FOF with types as terms: type arguments kept, the variables monotonicity flags tagged by a binary `tag(Type, term)` (Blanchette, Boehme, Popescu and Smallbone); sound, no model is claimed; TX1 and polymorphic arithmetic give up ([typed_first_order.md](typed_first_order.md)); 20/30 of a TF1 sample at 120 s on one core (Vampire 26, E none), 13 of the 20 proofs verified by `--check` and 7 left unconfirmed at the Horn encoding's `equality_encoding` steps | polymorphic superposition |
@@ -56,7 +56,12 @@ arithmetic).
    theory phases of [unification_roadmap.md](unification_roadmap.md).
 4. **Induction**: structural induction over term algebras and integer
    induction, as Vampire generates induction formulas from goals.
-5. **AVATAR**: splitting with a SAT solver, over the clausal engine.
+5. **AVATAR**: splitting with a SAT solver, over the clausal engine. In
+   place ([avatar.md](avatar.md)): components named through an index, no
+   limit on guards, the guard theory in an incremental CDCL solver,
+   model-guided activation, and proofs CheckProof verifies
+   propositionally. AVATAR modulo theories, arithmetic in the solver,
+   remains; most of the TFA part of the TypeTheory gap needs it.
 6. **Finite model building** with a SAT solver, for FNT and for refuting
    false conjectures before a long proof search. In place
    ([finite_models.md](finite_models.md)): the `fmb` lane, first in a
