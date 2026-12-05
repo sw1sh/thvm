@@ -20,20 +20,60 @@ typedef struct {
   int         rec;
   const char *skolem_parent;
   const char *guard;
+  int         tag_axiom;
   int         omit;
 } TffProofRecord;
 
 typedef struct {
-  TffProofType *types;
-  u32           sk_base;
-  u8           *sk_declared;  // bit 0: used, bit 1: bound to a witness
-  I10StrMap     tags;
-  I10StrSet     symbols;
-  I10StrSet     guards;
+  I10Term *binding;
+  u32      args;
+  int      arity;
+  u8       seen;
+  u8       bound;
+} TffProofSkolem;
+
+typedef struct {
+  TffProofType   *types;
+  TffProofSkolem *skolem;
+  TffProofRecord *record;
+  u32             count;
+  u32             cap;
+  u32             sk_base;
+  I10StrMap       tags;
+  I10StrSet       symbols;
+  I10StrSet       guards;
 } TffProof;
 
 static _Noreturn void tff_proof_fail(void) {
   i10_fail(I10_RC_INPUT, "cannot lift the clausal proof to TF0");
+}
+
+static u32 tff_proof_type_slots(TffProof *proof, u32 extra) {
+  u32 start = proof->count;
+  if (extra > UINT32_MAX - start) {
+    tff_proof_fail();
+  }
+  u32 count = start + extra;
+  if (count > proof->cap) {
+    u32 cap = proof->cap > UINT32_MAX / 2u ? UINT32_MAX : 2u * proof->cap;
+    if (cap < count) {
+      cap = count;
+    }
+    if ((u64)cap * sizeof *proof->types > SIZE_MAX) {
+      tff_proof_fail();
+    }
+    TffProofType *types = i10_alloc((size_t)cap * sizeof *types);
+    if (start != 0u) {
+      memcpy(types, proof->types, (size_t)start * sizeof *types);
+    }
+    proof->types = types;
+    proof->cap = cap;
+  }
+  for (u32 i = start; i < count; i++) {
+    proof->types[i].parent = i;
+  }
+  proof->count = count;
+  return start;
 }
 
 static TffProofType *tff_proof_root(TffProof *proof, u32 id) {
@@ -104,11 +144,32 @@ static TffProofValue tff_proof_term(TffProof *proof, I10Term *term, int depth) {
     if (term->fun->pred && term->nargs == 0 && i10_ss_has(&proof->guards, name)) {
       return (TffProofValue){0, "$o"};
     }
-    if (term->fun->pred || term->nargs != 0) {
+    if (term->fun->pred) {
       tff_proof_fail();
     }
     u32 id = tff_proof_skolem(name);
-    proof->sk_declared[id] |= 1u;
+    TffProofSkolem *sk = &proof->skolem[id];
+    if (!sk->seen) {
+      sk->seen = 1u;
+      sk->arity = term->nargs;
+      sk->args = tff_proof_type_slots(proof, (u32)term->nargs);
+    }
+    if (sk->arity != term->nargs) {
+      tff_proof_fail();
+    }
+    for (int i = 0; i < sk->arity; i++) {
+      tff_proof_same(proof, tff_proof_term(proof, term->args[i], depth + 1),
+                     (TffProofValue){sk->args + (u32)i, NULL});
+    }
+    if (proof->record->rec >= 0) {
+      const ProvRec *orig = &g_prov_rec[proof->record->rec];
+      if (id >= orig->sk0 && id < orig->skn) {
+        if (sk->binding != NULL && !i10_eq_term(sk->binding, term)) {
+          tff_proof_fail();
+        }
+        sk->binding = term;
+      }
+    }
     return (TffProofValue){proof->sk_base + id, NULL};
   }
   if (sym->nargs != term->nargs || term->fun->pred != (strcmp(sym->res, "$o") == 0)) {
@@ -175,11 +236,8 @@ static I10Form *tff_proof_fold(I10Form *f) {
   return f;
 }
 
-static void tff_proof_witnesses(TffProofRecord *rec, I10Form *parent, int under_all) {
+static void tff_proof_witnesses(TffProofRecord *rec, I10Form *parent) {
   if (parent->kind == I10F_EX) {
-    if (under_all) {
-      tff_proof_fail();
-    }
     for (int i = 0; i < parent->vs.n; i++) {
       I10Name *v = parent->vs.v[i];
       for (int j = 0; j < rec->witnesses.n; j++) {
@@ -192,7 +250,7 @@ static void tff_proof_witnesses(TffProofRecord *rec, I10Form *parent, int under_
     }
   }
   for (int i = 0; i < parent->n; i++) {
-    tff_proof_witnesses(rec, parent->k[i], under_all || parent->kind == I10F_ALL);
+    tff_proof_witnesses(rec, parent->k[i]);
   }
 }
 
@@ -232,6 +290,37 @@ static const char *tff_proof_guard(TffProofRecord *rec) {
   return name;
 }
 
+// A generated tag fixed point becomes reflexive when the tag is erased.
+static int tff_proof_tag_axiom(const TffProofRecord *rec) {
+  if (strcmp(rec->role, "axiom") != 0) {
+    return 0;
+  }
+  I10Form *f = rec->form;
+  while (f->kind == I10F_ALL) {
+    f = f->k[0];
+  }
+  if (f->kind != I10F_LIT || f->lit->neg || !f->lit->a->eq) {
+    return 0;
+  }
+  I10Term *left = f->lit->a->l;
+  if (left->fun == NULL || left->nargs != 1 || !i10_eq_term(left->args[0], f->lit->a->r)) {
+    return 0;
+  }
+  const char *name = left->fun->name->base;
+  int found = 0;
+  for (int i = 0; i < g_te_tagfn.n; i++) {
+    if (strcmp(name, g_te_tagfn.v[i]) == 0) {
+      found = 1;
+      break;
+    }
+  }
+  if (!found) {
+    return 0;
+  }
+  const char *source = i10_fmt(", introduced(definition, [new_symbols(definition, [%s])]))", name);
+  return strlen(source) == rec->source_len && memcmp(source, rec->source, rec->source_len) == 0;
+}
+
 static I10Vec tff_proof_read(const char *text, I10StrMap *names) {
   I10Vec records = {0};
   I10Parser ps = {.p = text, .file = "clausal proof", .line = 1};
@@ -269,7 +358,10 @@ static I10Vec tff_proof_read(const char *text, I10StrMap *names) {
     i10_skip_balanced(&ps);
     rec->source_len = (size_t)(ps.p - rec->source);
     if (introduced) {
-      rec->guard = tff_proof_guard(rec);
+      rec->tag_axiom = tff_proof_tag_axiom(rec);
+      if (!rec->tag_axiom) {
+        rec->guard = tff_proof_guard(rec);
+      }
     }
     i10_expect(&ps, I10T_RP, "')'");
     i10_expect(&ps, I10T_DOT, "'.'");
@@ -302,7 +394,7 @@ static void tff_proof_binds(TffProof *proof, TffProofRecord *r, const I10Vec *re
     tff_proof_fail();
   }
   TffProofRecord *nnf = records->v[parent - 1];
-  tff_proof_witnesses(r, nnf->form, 0);
+  tff_proof_witnesses(r, nnf->form);
   if ((u32)r->witnesses.n != orig->skn - orig->sk0) {
     tff_proof_fail();
   }
@@ -311,16 +403,22 @@ static void tff_proof_binds(TffProof *proof, TffProofRecord *r, const I10Vec *re
   for (int k = 0; k < r->witnesses.n; k++) {
     const I10Name *v = r->witnesses.v[k];
     u32 id = orig->sk0 + (u32)k;
-    proof->sk_declared[id] |= 2u;
+    proof->skolem[id].bound = 1u;
     tff_proof_same(proof, (TffProofValue){proof->sk_base + id, NULL},
                    (TffProofValue){(u32)v->id + 1u, NULL});
   }
 }
 
-static void tff_proof_direct_skolem(TffProofRecord *r, const I10Vec *records,
-                                   I10StrMap *names) {
+static void tff_proof_direct_skolem(TffProof *proof, TffProofRecord *r,
+                                   const I10Vec *records, I10StrMap *names) {
   if (r->rec < 0 || !g_prov_rec[r->rec].is_conj) {
     return;
+  }
+  const ProvRec *orig = &g_prov_rec[r->rec];
+  for (u32 k = orig->sk0; k < orig->skn; k++) {
+    if (proof->skolem[k].arity != 0) {
+      return;
+    }
   }
   int parent = *i10_sm_slot(names, i10_fmt("f%d_neg", r->rec));
   if (parent == 0) {
@@ -392,10 +490,11 @@ static void tff_proof_signature(TpBuf *out, TffProof *proof) {
   }
 #endif
   for (u32 i = 0; i < g_fol_skolem_next; i++) {
-    if (!proof->sk_declared[i]) {
+    const TffProofSkolem *sk = &proof->skolem[i];
+    if (!sk->seen) {
       continue;
     }
-    if ((proof->sk_declared[i] & 2u) == 0u) {
+    if (!sk->bound || sk->binding == NULL) {
       tff_proof_fail();
     }
     const char *sort = tff_proof_root(proof, proof->sk_base + i)->sort;
@@ -403,6 +502,22 @@ static void tff_proof_signature(TpBuf *out, TffProof *proof) {
       tff_proof_fail();
     }
     tff_proof_text(out, i10_fmt("tff(proof_witness_%u,type,%s%u:", i, g_fof_sk_prefix, i));
+    if (sk->arity > 1) {
+      tff_proof_text(out, "(");
+    }
+    for (int j = 0; j < sk->arity; j++) {
+      const char *arg = tff_proof_root(proof, sk->args + (u32)j)->sort;
+      if (arg == NULL || strcmp(arg, "$o") == 0) {
+        tff_proof_fail();
+      }
+      if (j != 0) {
+        tff_proof_text(out, "*");
+      }
+      te_put_type(out, arg);
+    }
+    if (sk->arity != 0) {
+      tff_proof_text(out, sk->arity == 1 ? ">" : ")>");
+    }
     te_put_type(out, sort);
     tff_proof_text(out, ").\n");
   }
@@ -428,12 +543,11 @@ static char *tff_proof_lift(const char *text) {
     return NULL;
   }
   TffProof proof = {.sk_base = (u32)g_i10_counter + 2u};
-  u32 count = proof.sk_base + g_fol_skolem_next;
-  proof.types = i10_alloc((size_t)count * sizeof *proof.types);
-  proof.sk_declared = i10_alloc(g_fol_skolem_next);
-  for (u32 i = 0; i < count; i++) {
-    proof.types[i].parent = i;
+  if (g_fol_skolem_next > UINT32_MAX - proof.sk_base) {
+    tff_proof_fail();
   }
+  tff_proof_type_slots(&proof, proof.sk_base + g_fol_skolem_next);
+  proof.skolem = i10_alloc((size_t)g_fol_skolem_next * sizeof *proof.skolem);
   for (int i = 0; i < g_te_tagfn.n; i++) {
     *i10_sm_slot(&proof.tags, g_te_tagfn.v[i]) = i + 1;
   }
@@ -448,8 +562,9 @@ static char *tff_proof_lift(const char *text) {
   }
   for (int i = 0; i < records.n; i++) {
     TffProofRecord *r = records.v[i];
-    tff_proof_form(&proof, r->form, 0);
+    proof.record = r;
     tff_proof_binds(&proof, r, &records, &names);
+    tff_proof_form(&proof, r->form, 0);
   }
   for (int i = 0; i < records.n; i++) {
     TffProofRecord *r = records.v[i];
@@ -457,7 +572,7 @@ static char *tff_proof_lift(const char *text) {
     r->form = tff_proof_fold(r->form);
   }
   for (int i = 0; i < records.n; i++) {
-    tff_proof_direct_skolem(records.v[i], &records, &names);
+    tff_proof_direct_skolem(&proof, records.v[i], &records, &names);
   }
   const char *body = strchr(text, '\n');
   const char *end = strstr(text, "% SZS output end");
@@ -483,7 +598,7 @@ static char *tff_proof_lift(const char *text) {
     }
     tff_proof_text(out, "tff(");
     te_put_name(out, r->name, 1);
-    tff_proof_text(out, i10_fmt(", %s, ", r->role));
+    tff_proof_text(out, i10_fmt(", %s, ", r->tag_axiom ? "plain" : r->role));
     te_walk(&w, r->form);
     if (r->rec >= 0) {
       const ProvRec *orig = &g_prov_rec[r->rec];
@@ -494,9 +609,25 @@ static char *tff_proof_lift(const char *text) {
       tff_proof_text(out, "])");
       for (int k = 0; k < r->witnesses.n; k++) {
         const I10Name *v = r->witnesses.v[k];
-        tff_proof_text(out, i10_fmt(", bind(%s,%s%u)", v->base, g_fof_sk_prefix, orig->sk0 + (u32)k));
+        u32 id = orig->sk0 + (u32)k;
+        tff_proof_text(out, i10_fmt(", bind(%s,", v->base));
+        if (proof.skolem[id].binding != NULL) {
+          te_put_term(&w, proof.skolem[id].binding);
+        } else {
+          tff_proof_text(out, i10_fmt("%s%u", g_fof_sk_prefix, id));
+        }
+        tff_proof_text(out, ")");
       }
       tff_proof_text(out, i10_fmt("], [%s]))", r->skolem_parent));
+    } else if (r->tag_axiom) {
+      const I10Form *f = r->form;
+      while (f->kind == I10F_ALL) {
+        f = f->k[0];
+      }
+      if (!i10_is_true(f)) {
+        tff_proof_fail();
+      }
+      tff_proof_text(out, ", introduced(tautology, []))");
     } else {
       tp_buf_put(out, r->source, r->source_len);
     }

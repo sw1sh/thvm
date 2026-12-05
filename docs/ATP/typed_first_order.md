@@ -48,6 +48,10 @@ When the TF0 proof writer recovers the sorts, it declares AVATAR's
 fresh split names as Boolean constants and retains the typed definitions
 that tie those names to their closed components. The same records are
 available through LibraryLink and FindProof's `--typed-proof=1` option.
+The writer recovers a Skolem function's argument and result sorts across
+its uses. The `bind` annotation retains the function application from
+the Skolemization step. The tag erasure turns universal sort-tag
+fixed-point axioms into reflexive tautologies.
 
 ## The translation
 

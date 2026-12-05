@@ -911,6 +911,52 @@ static void test_typed_avatar(void) {
   i10_arena_free();
 }
 
+static void test_typed_skolem_function(void) {
+  char why[512];
+  setenv("THVM_ATP_TYPED_PROOF", "1", 1);
+  g_cli_want_proof = 1;
+  char *input = erase(
+      "tff(u_type,type,u:$tType). tff(v_type,type,v:$tType)."
+      "tff(p_type,type,p:(u*v)>$o). tff(c_type,type,c:u)."
+      "tff(ax,axiom, ! [X:u] : ? [Y:v] : p(X,Y)).", why, sizeof why);
+  check(input != NULL && g_prov_lift != NULL, "typed Skolem function", "keep the input signature for the proof");
+  if (input == NULL || g_prov_lift == NULL) {
+    free(input);
+    return;
+  }
+  free(input);
+
+  const char *trace = "% SZS output start Proof for input\n"
+      "fof(f0_nnf, plain, ! [X0] : (? [X1] : p(X0,X1)), inference(nnf_transformation, [status(thm)], [f0])).\n"
+      "fof(f0_sk, plain, ! [X0] : p(X0,sk0(X0)), inference(skolemisation, [status(esa), new_symbols(skolem, [sk0])], [f0_nnf])).\n"
+      "cnf(c0, plain, p(c,sk0(c)), inference(instantiation, [status(thm)], [f0_sk])).\n"
+      "% SZS output end Proof for input\n";
+  const char *wrong_arity = "% SZS output start Proof for input\n"
+      "fof(f0_nnf, plain, ! [X0] : (? [X1] : p(X0,X1)), inference(nnf_transformation, [status(thm)], [f0])).\n"
+      "fof(f0_sk, plain, ! [X0] : p(X0,sk0(X0)), inference(skolemisation, [status(esa), new_symbols(skolem, [sk0])], [f0_nnf])).\n"
+      "cnf(c0, plain, p(c,sk0(c,c)), inference(instantiation, [status(thm)], [f0_sk])).\n"
+      "% SZS output end Proof for input\n";
+  ProvRec orig[] = {{.sk0 = 0, .skn = 1}};
+  ProvRec *saved = g_prov_rec;
+  int saved_n = g_prov_nrec;
+  u32 saved_skolems = g_fol_skolem_next;
+  g_prov_rec = orig;
+  g_prov_nrec = 1;
+  g_fol_skolem_next = 1;
+  char *lifted = tff_proof_lift(trace);
+  check(lifted != NULL && strstr(lifted, "sk0:u>v).") != NULL &&
+        strstr(lifted, "bind(X1,sk0(X0))") != NULL,
+        "typed Skolem function", "recover the domain and codomain and retain the binding");
+  free(lifted);
+  lifted = tff_proof_lift(wrong_arity);
+  check(lifted == NULL, "typed Skolem function", "reject a symbol used at two arities");
+  free(lifted);
+  g_prov_rec = saved;
+  g_prov_nrec = saved_n;
+  g_fol_skolem_next = saved_skolems;
+  i10_arena_free();
+}
+
 int main(int argc, char **argv) {
   if (argc == 3 && strcmp(argv[1], "--erase") == 0) {
     return print_erased(argv[2]);
@@ -923,6 +969,7 @@ int main(int argc, char **argv) {
   test_sine_selection();
   test_mepo_selection();
   test_typed_avatar();
+  test_typed_skolem_function();
   printf("test_atp_tff: %d checks, %d failed\n", g_checks, g_fails);
   return g_fails != 0;
 }
