@@ -307,10 +307,11 @@ the names cited by the proof's `file` sources. Vampire's
 the text in the Wolfram Kernel and return a [Failure]() if the native
 entry is unavailable.
 
-For typed first-order input, the native route also accepts Boolean terms
-with rank-one polymorphism (TX1), including Boolean type arguments,
-conditionals, and locally bound functions. Polymorphic arithmetic
-returns `"GaveUp"`.
+For typed first-order input, the native route accepts rank-one
+polymorphism with arithmetic and Boolean terms (TX1), including
+Boolean type arguments, conditionals, and locally bound functions.
+Polymorphic arithmetic uses ground evaluation and theory axioms
+restricted to each numeric type.
 
 The native route reads higher-order `thf` input with monomorphic types
 or rank-one polymorphism. Use explicit type arguments with polymorphic
