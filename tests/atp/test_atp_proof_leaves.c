@@ -201,10 +201,35 @@ static void test_quantified_nnf(void) {
         "alpha equivalence", "a free variable cannot match a bound one");
 }
 
+static void test_structural_skolemization(void) {
+  PcParse scope;
+  Term parent = pc_parse_read("?[A]:(p(A) & ![X]:?[Y]:(q(A,X,Y) & r(Y)))", &scope);
+  Term valid = pc_parse_read("![Z]:(p(w) & (q(w,Z,h(Z)) & r(h(Z))))", &scope);
+  Term missing_arg = pc_parse_read("![Z]:(p(w) & (q(w,Z,h) & r(h)))", &scope);
+  Term wrong_matrix = pc_parse_read("![Z]:(p(w) & (q(w,Z,h(Z)) | r(h(Z))))", &scope);
+  u32 names[] = {pc_lookup("w"), pc_lookup("h")};
+  check(pc_skolem_step_matches(parent, valid, names, 2u), "Skolemization",
+        "nested witnesses keep their universal dependencies");
+  check(!pc_skolem_step_matches(parent, missing_arg, names, 2u), "Skolemization",
+        "a function argument cannot be dropped");
+  check(!pc_skolem_step_matches(parent, wrong_matrix, names, 2u), "Skolemization",
+        "the matrix must match the reconstructed formula");
+
+  Term independent = pc_parse_read("(?[X]:p(X)) & (?[Y]:r(Y))", &scope);
+  Term joined = pc_parse_read("p(w) & r(w)", &scope);
+  u32 repeated[] = {names[0], names[0]};
+  check(!pc_skolem_step_matches(independent, joined, repeated, 2u), "Skolemization",
+        "independent witnesses require distinct symbols");
+  Term existing = pc_parse_read("p(w) & (?[Y]:r(Y))", &scope);
+  check(!pc_skolem_step_matches(existing, joined, names, 1u), "Skolemization",
+        "a witness cannot reuse a symbol in its parent");
+}
+
 int main(void) {
   test_horn_release_leaf();
   test_slice_rebuild();
   test_quantified_nnf();
+  test_structural_skolemization();
   printf("test_atp_proof_leaves: %d checks, %d failed\n", g_checks, g_fails);
   return g_fails != 0;
 }

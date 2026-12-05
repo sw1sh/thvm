@@ -116,9 +116,16 @@ typedef struct PcAlphaBinder {
   const struct PcAlphaBinder *outer;
 } PcAlphaBinder;
 
+typedef struct {
+  int *ab;
+  int *ba;
+  const u32 *skolems;
+  u32 n_skolems;
+} PcAlphaMatch;
+
 // Bound occurrences must agree on their enclosing binder. Free variables
 // keep one bijection across the formula.
-static int pc_alpha_rec(Term a, Term b, int *ab, int *ba, const PcAlphaBinder *scope) {
+static int pc_alpha_rec(Term a, Term b, const PcAlphaMatch *match, const PcAlphaBinder *scope) {
   u32 ta = term_tag(a), tb = term_tag(b);
   if (ta != tb) return 0;
   if (ta == TAG_FVR) {
@@ -131,12 +138,18 @@ static int pc_alpha_rec(Term a, Term b, int *ab, int *ba, const PcAlphaBinder *s
       }
     }
     if (ia < 0 || ia >= PC_MAX_RVARS || ib < 0 || ib >= PC_MAX_RVARS) return ia == ib;
-    if (ab[ia] == -1 && ba[ib] == -1) { ab[ia] = ib; ba[ib] = ia; return 1; }
-    return ab[ia] == ib && ba[ib] == ia;
+    if (match->ab[ia] == -1 && match->ba[ib] == -1) {
+      match->ab[ia] = ib;
+      match->ba[ib] = ia;
+      return 1;
+    }
+    return match->ab[ia] == ib && match->ba[ib] == ia;
   }
   if (ta == TAG_CTR) {
     u32 label = term_ext(a);
-    if (label != term_ext(b)) return 0;
+    u32 skolem = label - FOL_LAB_SKOLEM_BASE;
+    u32 expected = skolem < match->n_skolems ? match->skolems[skolem] : label;
+    if (expected != term_ext(b)) return 0;
     u32 na = term_ctr_n(a), nb = term_ctr_n(b);
     if (na != nb) return 0;
     if (label == PC_LAB_ALL || label == PC_LAB_EX) {
@@ -149,22 +162,27 @@ static int pc_alpha_rec(Term a, Term b, int *ab, int *ba, const PcAlphaBinder *s
         return 0;
       }
       PcAlphaBinder binder = {term_ext(va), term_ext(vb), scope};
-      return pc_alpha_rec(term_ctr_at(a, 1), term_ctr_at(b, 1), ab, ba, &binder);
+      return pc_alpha_rec(term_ctr_at(a, 1), term_ctr_at(b, 1), match, &binder);
     }
     for (u32 i = 0; i < na; i++)
-      if (!pc_alpha_rec(term_ctr_at(a, i), term_ctr_at(b, i), ab, ba, scope)) return 0;
+      if (!pc_alpha_rec(term_ctr_at(a, i), term_ctr_at(b, i), match, scope)) return 0;
     return 1;
   }
   return a == b;
 }
 static u32 pc_max_var(Term t);
-static int pc_alpha_eq(Term a, Term b) {
+static int pc_alpha_match(Term a, Term b, const u32 *skolems, u32 count) {
   static int ab[PC_MAX_RVARS], ba[PC_MAX_RVARS];
   u32 ma = pc_max_var(a), mb = pc_max_var(b);
   u32 m = ma > mb ? ma : mb;
   if (m > PC_MAX_RVARS) m = PC_MAX_RVARS;
   for (u32 i = 0; i < m; i++) { ab[i] = -1; ba[i] = -1; }
-  return pc_alpha_rec(a, b, ab, ba, NULL);
+  PcAlphaMatch match = {ab, ba, skolems, count};
+  return pc_alpha_rec(a, b, &match, NULL);
+}
+
+static int pc_alpha_eq(Term a, Term b) {
+  return pc_alpha_match(a, b, NULL, 0u);
 }
 
 static int pc_nnf_step_matches(Term parent, Term conclusion) {
@@ -4025,6 +4043,41 @@ static Term pc_sk_place(Term f, u32 V, const u32 *av, u32 na, u32 bound,
   return f;
 }
 
+// Replay the transformation before trying semantic entailment. This keeps
+// witnesses at their lexical binders even when clausification moved the
+// remaining universal quantifiers to the front of the result.
+static int pc_skolem_step_matches(Term parent, Term conclusion, const u32 *names, u32 count) {
+  if (pc_nsyms > 0 && pc_lab_of(pc_nsyms - 1) >= FOL_LAB_SKOLEM_BASE) {
+    return 0;
+  }
+  for (u32 i = 0; i < count; i++) {
+    if (pc_has_label(parent, names[i])) {
+      return 0;
+    }
+    for (u32 j = 0; j < i; j++) {
+      if (names[i] == names[j]) {
+        return 0;
+      }
+    }
+  }
+  u64 mark = HEAP_NEXT;
+  u32 saved_next = g_fol_skolem_next;
+  u8 saved_out = g_fol_sk_out;
+  Term normal = fol_nnf_bounded(pc_close(parent), 4096u);
+  int matches = 0;
+  if (normal != 0) {
+    fol_reset_skolem();
+    Term skolemized = fol_skolemize(normal);
+    if (!g_fol_sk_out && g_fol_skolem_next == count) {
+      matches = pc_alpha_match(pc_close(skolemized), pc_close(conclusion), names, count);
+    }
+  }
+  g_fol_skolem_next = saved_next;
+  g_fol_sk_out = saved_out;
+  HEAP_NEXT = mark;
+  return matches;
+}
+
 // Semantic skolemisation check: the legacy profile's `skolemize` and
 // every profile's FOREIGN esa records that declare new symbols (a
 // prover's skolemisation / cnf_transformation).  `specified` == 1: the
@@ -4076,6 +4129,13 @@ static int pc_check_skolemize(int idx, int specified, const char **why) {
   if (!pc_parent_formulas(st, par, &np) || np < 1) {
     *why = "skolemize parent missing";
     return PC_UNKNOWN;
+  }
+  if (np == 1 && st->n_parents == 1 && !st->par_compound &&
+      st->ns_kind == PC_NS_SKOLEM && st->n_ns_ann == 1 &&
+      strcmp(st->rule_name, "skolemisation") == 0 &&
+      pc_skolem_step_matches(par[0], st->formula, Ls, (u32)nsyms)) {
+    *why = "scope-preserving Skolemization";
+    return PC_VALID;
   }
   static u32 avs[PC_MAX_NEWSYMS][PC_MAX_RVARS];
   u32 nas[PC_MAX_NEWSYMS];

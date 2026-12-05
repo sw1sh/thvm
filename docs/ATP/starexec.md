@@ -304,8 +304,12 @@ wall limit.)
 
 - INPUT: a first-order TSTP proof (`fof`/`cnf` records with `inference(...)`
   annotations), by refutation, closing with `$false`.
-- Each derived step is validated by dispatching on its inference rule; every
-  entailment obligation is discharged by the engine's own saturation prover.
+- The checker dispatches on the inference rule. For a single-parent
+  `skolemisation` step, it checks freshness, reconstructs the witnesses from
+  the parent and compares the complete result up to names. This preserves
+  each witness's dependencies even when the proof moves universal
+  quantifiers to the front of the result. Unmatched steps can still use
+  semantic replay with the saturation prover.
 - OUTPUT: one `% SZS status` verdict, `VerifiedGood` / `VerifiedBad` /
   `Unknown`, plus, when a step is rejected, a `% bad step:` comment naming
   it.
