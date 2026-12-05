@@ -225,11 +225,30 @@ static void test_structural_skolemization(void) {
         "a witness cannot reuse a symbol in its parent");
 }
 
+static void test_structural_cnf(void) {
+  PcParse scope;
+  Term parent = pc_parse_read("![X,Y,Z]:((p(X) | s(Y)) | (q(X,Y) & r(Y,Z)))", &scope);
+  Term first = pc_parse_read("(p(U) | s(V)) | q(U,V)", &scope);
+  Term second = pc_parse_read("p(U) | (s(V) | r(V,W))", &scope);
+  Term changed = pc_parse_read("p(U) | (s(V) | r(U,W))", &scope);
+  Term quantified = pc_parse_read("![X]:(p(X) | ?[Y]:q(Y))", &scope);
+  Term invented = pc_parse_read("p(U) | q(U)", &scope);
+  check(pc_cnf_step_matches(parent, first), "CNF distribution",
+        "the first conjunct supplies its clause");
+  check(pc_cnf_step_matches(parent, second), "CNF distribution",
+        "the second conjunct supplies its clause with renamed variables");
+  check(!pc_cnf_step_matches(parent, changed), "CNF distribution",
+        "all literals must use the same variable renaming");
+  check(!pc_cnf_step_matches(quantified, invented), "CNF distribution",
+        "an existential under a connective cannot be distributed as a universal");
+}
+
 int main(void) {
   test_horn_release_leaf();
   test_slice_rebuild();
   test_quantified_nnf();
   test_structural_skolemization();
+  test_structural_cnf();
   printf("test_atp_proof_leaves: %d checks, %d failed\n", g_checks, g_fails);
   return g_fails != 0;
 }

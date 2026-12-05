@@ -4416,6 +4416,50 @@ static int pc_has_fresh_symbol(const PcStep *st) {
   return 0;
 }
 
+// Canonicalize the association of the disjunction. Keep one variable
+// renaming across all literals when comparing it to the cited clause.
+static Term pc_cnf_clause_shape(Term formula) {
+  Term lits[PC_SUP_LITS];
+  int n = 0;
+  if (!pc_clause_lits(formula, lits, &n) || n == 0) {
+    return 0;
+  }
+  Term result = lits[0];
+  for (int i = 1; i < n; i++) {
+    result = fol_mk_or(result, lits[i]);
+  }
+  return result;
+}
+
+static int pc_cnf_has_clause(Term cnf, Term clause) {
+  if (fol_is_and(cnf)) {
+    return pc_cnf_has_clause(term_ctr_at(cnf, 0), clause) ||
+           pc_cnf_has_clause(term_ctr_at(cnf, 1), clause);
+  }
+  Term shape = pc_cnf_clause_shape(cnf);
+  return shape != 0 && pc_alpha_eq(shape, clause);
+}
+
+// Each clause in the bounded distribution of a universal matrix is a
+// consequence of the parent. Existentials and nested binders need a
+// separate checked transformation before this test can apply.
+static int pc_cnf_step_matches(Term parent, Term conclusion) {
+  u64 mark = HEAP_NEXT;
+  Term clause = pc_cnf_clause_shape(pc_strip_forall(conclusion));
+  int matches = 0;
+  if (clause != 0) {
+    Term normal = fol_nnf_bounded(parent, 4096u);
+    if (normal != 0) {
+      Term matrix = pc_strip_forall(normal);
+      if (!pc_has_quant(matrix) && pc_cnf_est(matrix) <= 64.0) {
+        matches = pc_cnf_has_clause(fol_distribute(matrix), clause);
+      }
+    }
+  }
+  HEAP_NEXT = mark;
+  return matches;
+}
+
 // Semantic check by the step's status claim(s):
 //   thm (alone or among others) : parents |= conclusion; a countermodel
 //                                 refutes the claim.
@@ -4477,6 +4521,12 @@ static int pc_check_entail(const PcStep *st, const char **why) {
       strcmp(st->rule_name, "nnf_transformation") == 0 &&
       pc_nnf_step_matches(par[0], st->formula)) {
     *why = "scope-preserving normal form";
+    return PC_VALID;
+  }
+  if (st->n_parents == 1 && !st->par_compound &&
+      strcmp(st->rule_name, "cnf_transformation") == 0 &&
+      pc_cnf_step_matches(par[0], st->formula)) {
+    *why = "clause of the distributed universal matrix";
     return PC_VALID;
   }
   Term concl = pc_is_false(st->formula) ? 0 : st->formula;

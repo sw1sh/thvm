@@ -308,8 +308,10 @@ wall limit.)
   `skolemisation` step, it checks freshness, reconstructs the witnesses from
   the parent and compares the complete result up to names. This preserves
   each witness's dependencies even when the proof moves universal
-  quantifiers to the front of the result. Unmatched steps can still use
-  semantic replay with the saturation prover.
+  quantifiers to the front of the result. For a CNF step from a universal
+  formula, it can also regenerate a bounded distribution and match the
+  cited clause with one variable renaming across all literals. Unmatched
+  steps can still use semantic replay with the saturation prover.
 - OUTPUT: one `% SZS status` verdict, `VerifiedGood` / `VerifiedBad` /
   `Unknown`, plus, when a step is rejected, a `% bad step:` comment naming
   it.
