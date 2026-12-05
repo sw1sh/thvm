@@ -877,6 +877,40 @@ static void test_mepo_selection(void) {
         "MePo", "ranking honors cancellation");
 }
 
+static void test_typed_avatar(void) {
+  char why[512];
+  setenv("THVM_ATP_TYPED_PROOF", "1", 1);
+  g_cli_want_proof = 1;
+  char *input = erase(
+      "tff(s_type,type,s:$tType). tff(p_type,type,p:s>$o)."
+      "tff(a_type,type,a:s). tff(goal,conjecture,p(a)).", why, sizeof why);
+  check(input != NULL && g_prov_lift != NULL, "typed AVATAR", "keep the input signature for the proof");
+  if (input == NULL || g_prov_lift == NULL) {
+    free(input);
+    return;
+  }
+  free(input);
+
+  const char *trace = "% SZS output start Proof for input\n"
+      "fof(sdef0, definition, (spl0 <=> (! [X0] : (p(X0)))), "
+      "introduced(definition, [new_symbols(naming, [spl0])], [avatar_definition])).\n"
+      "cnf(p1, plain, (p(X0) | ~spl0), inference(avatar_component_clause, [status(thm)], [sdef0])).\n"
+      "% SZS output end Proof for input\n";
+  char *lifted = tff_proof_lift(trace);
+  check(lifted != NULL && strstr(lifted, "spl0:$o).") != NULL &&
+        strstr(lifted, "X0:s") != NULL && strstr(lifted, "[avatar_definition]") != NULL,
+        "typed AVATAR", "lift the closed definition and its uses with a Boolean declaration");
+  free(lifted);
+
+  const char *unbound = "% SZS output start Proof for input\n"
+      "cnf(p1, plain, (p(X0) | ~spl0), inference(avatar_component_clause, [status(thm)], [sdef0])).\n"
+      "% SZS output end Proof for input\n";
+  lifted = tff_proof_lift(unbound);
+  check(lifted == NULL, "typed AVATAR", "refuse an undeclared guard");
+  free(lifted);
+  i10_arena_free();
+}
+
 int main(int argc, char **argv) {
   if (argc == 3 && strcmp(argv[1], "--erase") == 0) {
     return print_erased(argv[2]);
@@ -888,6 +922,7 @@ int main(int argc, char **argv) {
   test_typed_schedule();
   test_sine_selection();
   test_mepo_selection();
+  test_typed_avatar();
   printf("test_atp_tff: %d checks, %d failed\n", g_checks, g_fails);
   return g_fails != 0;
 }

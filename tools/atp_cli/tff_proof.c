@@ -19,6 +19,7 @@ typedef struct {
   I10Vec      witnesses;
   int         rec;
   const char *skolem_parent;
+  const char *guard;
   int         omit;
 } TffProofRecord;
 
@@ -28,6 +29,7 @@ typedef struct {
   u8           *sk_declared;  // bit 0: used, bit 1: bound to a witness
   I10StrMap     tags;
   I10StrSet     symbols;
+  I10StrSet     guards;
 } TffProof;
 
 static _Noreturn void tff_proof_fail(void) {
@@ -99,6 +101,9 @@ static TffProofValue tff_proof_term(TffProof *proof, I10Term *term, int depth) {
   }
   const TeSym *sym = te_sym_find(name);
   if (sym == NULL) {
+    if (term->fun->pred && term->nargs == 0 && i10_ss_has(&proof->guards, name)) {
+      return (TffProofValue){0, "$o"};
+    }
     if (term->fun->pred || term->nargs != 0) {
       tff_proof_fail();
     }
@@ -206,6 +211,27 @@ static void tff_proof_binders(TffProof *proof, I10Form *f) {
   }
 }
 
+// A split name is a fresh Boolean constant defined by a closed component.
+static const char *tff_proof_guard(TffProofRecord *rec) {
+  I10Form *f = rec->form;
+  if (strcmp(rec->role, "definition") != 0 || f->kind != I10F_EQUIV || f->n != 2 ||
+      f->k[0]->kind != I10F_LIT || i10_free(f->k[1]).n != 0) {
+    tff_proof_fail();
+  }
+  I10Lit *lit = f->k[0]->lit;
+  I10Term *term = lit->a->l;
+  if (lit->neg || lit->a->eq || term->fun == NULL || !term->fun->pred || term->nargs != 0) {
+    tff_proof_fail();
+  }
+  const char *name = term->fun->name->base;
+  const char *source = i10_fmt(", introduced(definition, [new_symbols(naming, [%s])], [avatar_definition]))", name);
+  if (te_sym_find(name) != NULL || strlen(source) != rec->source_len ||
+      memcmp(source, rec->source, rec->source_len) != 0) {
+    tff_proof_fail();
+  }
+  return name;
+}
+
 static I10Vec tff_proof_read(const char *text, I10StrMap *names) {
   I10Vec records = {0};
   I10Parser ps = {.p = text, .file = "clausal proof", .line = 1};
@@ -239,11 +265,12 @@ static I10Vec tff_proof_read(const char *text, I10StrMap *names) {
     }
     rec->source = ps.p - 1;
     i10_expect(&ps, I10T_COMMA, "','");
-    if (ps.tok == I10T_ATOM && strcmp(ps.text, "introduced") == 0) {
-      tff_proof_fail();
-    }
+    int introduced = ps.tok == I10T_ATOM && strcmp(ps.text, "introduced") == 0;
     i10_skip_balanced(&ps);
     rec->source_len = (size_t)(ps.p - rec->source);
+    if (introduced) {
+      rec->guard = tff_proof_guard(rec);
+    }
     i10_expect(&ps, I10T_RP, "')'");
     i10_expect(&ps, I10T_DOT, "'.'");
     i10_push(&records, rec);
@@ -411,6 +438,15 @@ static char *tff_proof_lift(const char *text) {
     *i10_sm_slot(&proof.tags, g_te_tagfn.v[i]) = i + 1;
   }
   for (int i = 0; i < records.n; i++) {
+    const TffProofRecord *r = records.v[i];
+    if (r->guard != NULL) {
+      if (i10_ss_has(&proof.guards, r->guard) || *i10_sm_slot(&proof.tags, r->guard) != 0) {
+        tff_proof_fail();
+      }
+      i10_ss_add(&proof.guards, r->guard);
+    }
+  }
+  for (int i = 0; i < records.n; i++) {
     TffProofRecord *r = records.v[i];
     tff_proof_form(&proof, r->form, 0);
     tff_proof_binds(&proof, r, &records, &names);
@@ -431,6 +467,14 @@ static char *tff_proof_lift(const char *text) {
   TpBuf *out = &g_tff_proof_out;
   tp_buf_put(out, text, (size_t)(body + 1 - text));
   tff_proof_signature(out, &proof);
+  for (int i = 0; i < records.n; i++) {
+    const TffProofRecord *r = records.v[i];
+    if (r->guard != NULL) {
+      tff_proof_text(out, i10_fmt("tff(proof_guard_%d,type,", i));
+      te_put_name(out, r->guard, 0);
+      tff_proof_text(out, ":$o).\n");
+    }
+  }
   TeWalk w = {.out = out, .typed_output = 1};
   for (int i = 0; i < records.n; i++) {
     const TffProofRecord *r = records.v[i];

@@ -44,6 +44,11 @@ universal binders. A binder scopes over the entire clause, including a
 clause written without parentheses. The solver keeps input formula names
 in the proof's source annotations.
 
+When the TF0 proof writer recovers the sorts, it declares AVATAR's
+fresh split names as Boolean constants and retains the typed definitions
+that tie those names to their closed components. The same records are
+available through LibraryLink and FindProof's `--typed-proof=1` option.
+
 ## The translation
 
 Erasing the sorts outright is unsound. With a sort `a` of one element
