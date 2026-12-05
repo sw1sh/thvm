@@ -237,6 +237,32 @@ TFindProof["InverseOfInverse", "AbelianGroupAxioms",
 ]
 ```
 
+### Run an external prover on TPTP text
+
+Pass `"TPTP" -> text` with `"VampireProcess"`, `"EproverProcess"` or
+`"TweeProcess"` to run a reference prover on the same input. The wrapper
+writes the text as UTF-8 and appends the temporary filename to the
+argument list. The chosen executable interprets the problem's language
+and any `include` records. Use an include path supported by that prover
+when the text refers to other files.
+
+```wl
+TFindProof[
+    "TPTP" -> "tff(goal, conjecture, ! [X: $i] : X = X).",
+    {"Status", "UsedAxioms", "TPTP"},
+    Method -> {"VampireProcess", "Arguments" -> {"--mode", "vampire", "--proof", "tptp", "--output_axiom_names", "on", "-t", "5"}},
+    TimeConstraint -> 5
+]
+```
+
+`"Status"` gives the prover's SZS status word. `"TPTP"` gives its proof text
+when the output includes an SZS proof block, and `"UsedAxioms"` gives
+the names cited by the proof's `file` sources. Vampire's
+`--output_axiom_names on` retains the source names. For the native route, leave
+[Method]() at [Automatic]() or choose `"Clausal"`. Both settings solve
+the text in the Wolfram Kernel and return a [Failure]() if the native
+entry is unavailable.
+
 ## Suboptions
 
 The suboptions of a configuration are:

@@ -69,24 +69,29 @@ eproverBinary[s_String] := s
 TEproverProof[theory_String, thm_String, opts : OptionsPattern[]] :=
     atpWithTheoremFile[theory, thm, "p", TEproverProof[#, opts] &]
 
+atpRunEprover[problemFile_String, OptionsPattern[TEproverProof]] := Module[{bin, tc, argv},
+    bin = eproverBinary[OptionValue["Binary"]];
+    If[ MissingQ[bin],
+        Return[atpFailure[TEproverProof::noeprover]]
+    ];
+    If[ ! FileExistsQ[problemFile],
+        Return[atpFailure[TEproverProof::badfile, problemFile]]
+    ];
+    tc = OptionValue[TimeConstraint];
+    argv = atpProcessArgv[
+        bin, problemFile, {"--auto-schedule", "--proof-object", "--tstp-format", "--cpu-limit=" <> ToString[Ceiling[tc]]},
+        OptionValue["Arguments"]
+    ];
+    If[FailureQ[argv], Return[argv]];
+    atpRunLimited[argv, Ceiling[tc] + 2]
+]
+
 TEproverProof[problemFile_String, opts : OptionsPattern[]] /;
         FileExtension[problemFile] === "p" :=
-    Block[{bin, tc, arguments, argv, run, out, secs, status, derivation, foldedDerivation},
-        bin = eproverBinary[OptionValue["Binary"]];
-        If[ MissingQ[bin],
-            Return[atpFailure[TEproverProof::noeprover]]
-        ];
-        If[ ! FileExistsQ[problemFile],
-            Return[atpFailure[TEproverProof::badfile, problemFile]]
-        ];
+    Block[{run, tc, out, secs, status, derivation, foldedDerivation},
+        run = atpRunEprover[problemFile, opts];
+        If[FailureQ[run], Return[run]];
         tc = OptionValue[TimeConstraint];
-        arguments = OptionValue["Arguments"];
-        argv = atpProcessArgv[
-            bin, problemFile, {"--auto-schedule", "--proof-object", "--tstp-format", "--cpu-limit=" <> ToString[Ceiling[tc]]},
-            arguments
-        ];
-        If[FailureQ[argv], Return[argv]];
-        run = atpRunLimited[argv, Ceiling[tc] + 2];
         {secs, out} = {run["Seconds"], run["Output"]};
         status = Which[
             StringContainsQ[out, "SZS status Theorem"] || StringContainsQ[out, "SZS status Unsatisfiable"],
@@ -106,7 +111,7 @@ TEproverProof[problemFile_String, opts : OptionsPattern[]] /;
         foldedDerivation = If[AssociationQ[derivation] && KeyExistsQ[derivation, "Derivation"], eNormalizeDerivation[derivation["Derivation"]], {}];
         <|
             "Status" -> status,
-            "Strategy" -> If[arguments === Automatic, "eprover-auto-schedule", Missing["NotReported"]],
+            "Strategy" -> If[OptionValue["Arguments"] === Automatic, "eprover-auto-schedule", Missing["NotReported"]],
             "Seconds" -> N @ Round[secs, 0.01],
             "ProofLength" -> If[status === "Proved", Length[foldedDerivation], 0],
             "Inferences" -> foldedDerivation,

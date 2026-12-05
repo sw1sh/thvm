@@ -86,3 +86,47 @@ VerificationTest[
     },
     TestID -> "ATP/process/method-forwards-exact-arguments"
 ]
+
+VerificationTest[
+    Module[{
+        problem = "% π\r\ntff(source, axiom, p).\r\ntff(goal, conjecture, p).",
+        output = "% SZS status Theorem for probe\n% SZS output start Proof for probe\nfof(source, axiom, p, file('input.p', source)).\n% SZS output end Proof for probe\n",
+        arguments = {"--example", "two words", "a\"b", ""},
+        file, seen, answer
+    },
+        Block[{WolframInstitute`THVMLink`ATP`Private`atpRunLimited},
+            WolframInstitute`THVMLink`ATP`Private`atpRunLimited[argv_, wall_] := (
+                file = Last[argv];
+                seen = {Most[argv], BinaryReadList[file] === ToCharacterCode[problem, "UTF-8"], wall};
+                <|"Output" -> output, "Seconds" -> 0., "TimedOut" -> False|>
+            );
+            Table[
+                answer = TFindProof["TPTP" -> problem, {"Status", "UsedAxioms", "TPTP"},
+                    Method -> {method, "Binary" -> "/some path/prover", "Arguments" -> arguments, TimeConstraint -> 7},
+                    TimeConstraint -> 25
+                ];
+                {seen, answer === <|"Status" -> "Theorem", "UsedAxioms" -> {"source"}, "TPTP" -> output|>, FileExistsQ[file]},
+                {method, {"VampireProcess", "EproverProcess", "TweeProcess"}}
+            ]
+        ]
+    ],
+    {
+        {{{"/some path/prover", "--example", "two words", "a\"b", ""}, True, 9}, True, False},
+        {{{"/some path/prover", "--example", "two words", "a\"b", ""}, True, 9}, True, False},
+        {{{"/some path/prover", "--example", "two words", "a\"b", ""}, True, 7}, True, False}
+    },
+    TestID -> "ATP/process/raw-tptp-preserves-bytes-argv-and-status"
+]
+
+VerificationTest[
+    Block[{WolframInstitute`THVMLink`ATP`Private`atpRunLimited},
+        WolframInstitute`THVMLink`ATP`Private`atpRunLimited[___] := (
+            <|"Output" -> "% SZS status Satisfiable for probe\n", "Seconds" -> 0., "TimedOut" -> False|>
+        );
+        TFindProof["TPTP" -> "cnf(a, axiom, p).", "Status",
+            Method -> {"EproverProcess", "Binary" -> "probe", "Arguments" -> {}}
+        ]
+    ],
+    "Satisfiable",
+    TestID -> "ATP/process/raw-tptp-keeps-model-status"
+]

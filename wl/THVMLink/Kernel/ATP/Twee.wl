@@ -96,20 +96,25 @@ parseTweeProof[proofText_String] := Block[{lines, axEntries, lemEntries, goalSee
 TTweeProof[theory_String, thm_String, opts : OptionsPattern[]] :=
     atpWithTheoremFile[theory, thm, "p", TTweeProof[#, opts] &]
 
+atpRunTwee[problemFile_String, OptionsPattern[TTweeProof]] := Module[{bin, tc, argv},
+    bin = tweeBinary[OptionValue["Binary"]];
+    If[ MissingQ[bin],
+        Return[atpFailure[TTweeProof::notwee]]
+    ];
+    If[ ! FileExistsQ[problemFile],
+        Return[atpFailure[TTweeProof::badfile, problemFile]]
+    ];
+    tc = OptionValue[TimeConstraint];
+    argv = atpProcessArgv[bin, problemFile, {"--tstp", "--quiet"}, OptionValue["Arguments"]];
+    If[FailureQ[argv], Return[argv]];
+    atpRunLimited[argv, tc]
+]
+
 TTweeProof[problemFile_String, opts : OptionsPattern[]] /;
         FileExtension[problemFile] === "p" :=
-    Block[{bin, tc, argv, run, out, secs, status, proofBody, parsed},
-        bin = tweeBinary[OptionValue["Binary"]];
-        If[ MissingQ[bin],
-            Return[atpFailure[TTweeProof::notwee]]
-        ];
-        If[ ! FileExistsQ[problemFile],
-            Return[atpFailure[TTweeProof::badfile, problemFile]]
-        ];
-        tc = OptionValue[TimeConstraint];
-        argv = atpProcessArgv[bin, problemFile, {"--tstp", "--quiet"}, OptionValue["Arguments"]];
-        If[FailureQ[argv], Return[argv]];
-        run = atpRunLimited[argv, tc];
+    Block[{run, out, secs, status, proofBody, parsed},
+        run = atpRunTwee[problemFile, opts];
+        If[FailureQ[run], Return[run]];
         {secs, out} = {run["Seconds"], run["Output"]};
         status = Which[
             StringContainsQ[out, "SZS status Unsatisfiable"] || StringContainsQ[out, "SZS status Theorem"],

@@ -4419,8 +4419,7 @@ atpProveFromTheory[cjArg_, theory_String, returnSpec_,
     "TATPError"
 ]
 
-(* "TPTP" -> text: the in-process clausal prover reads the problem as given.
-   Defined first so no general form claims the rule as a conjecture. *)
+(* "TPTP" -> text: the native solver or an explicitly selected process reads the input. *)
 TFindProof["TPTP" -> text_String, returnSpec_ ? atpReturnSpecQ, opts : OptionsPattern[]] :=
     atpClausalText[text, returnSpec, opts];
 TFindProof["TPTP" -> text_String, opts : OptionsPattern[]] :=

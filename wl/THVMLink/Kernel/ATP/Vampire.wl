@@ -101,25 +101,33 @@ extractStrategy[src_String] := Block[{lines, idx, stratLine},
 TVampireProof[theory_String, thm_String, opts : OptionsPattern[]] :=
     atpWithTheoremFile[theory, thm, "p", TVampireProof[#, opts] &]
 
+atpRunVampire[problemFile_String, OptionsPattern[TVampireProof]] := Module[{bin, tc, mode, argv, run, solutionFile, proofText},
+    bin = vampireBinary[OptionValue["Binary"]];
+    If[ MissingQ[bin],
+        Return[atpFailure[TVampireProof::novamp]]
+    ];
+    If[ ! FileExistsQ[problemFile],
+        Return[atpFailure[TVampireProof::badfile, problemFile]]
+    ];
+    tc = OptionValue[TimeConstraint];
+    mode = OptionValue["Mode"];
+    argv = atpProcessArgv[
+        bin, problemFile, {"--mode", mode, "--proof", "tptp", "-t", ToString[N[tc]]},
+        OptionValue["Arguments"]
+    ];
+    If[FailureQ[argv], Return[argv]];
+    (* Vampire's own -t overruns in casc mode; the outer limit stops it 2 s later. *)
+    run = atpRunLimited[argv, tc + 2];
+    solutionFile = First[StringCases[run["Output"], "Solution written to \"" ~~ p : Except["\""].. ~~ "\"" :> p, 1], None];
+    proofText = If[StringQ[solutionFile] && FileExistsQ[solutionFile], Quiet[Import[solutionFile, "Text"]], run["Output"]];
+    Append[run, "Proof" -> Replace[proofText, Except[_String] :> run["Output"]]]
+]
+
 TVampireProof[problemFile_String, opts : OptionsPattern[]] /;
         FileExtension[problemFile] === "p" :=
-    Block[{bin, tc, mode, argv, run, out, secs, status, proofText, solutionFile, derivation, foldedDerivation},
-        bin = vampireBinary[OptionValue["Binary"]];
-        If[ MissingQ[bin],
-            Return[atpFailure[TVampireProof::novamp]]
-        ];
-        If[ ! FileExistsQ[problemFile],
-            Return[atpFailure[TVampireProof::badfile, problemFile]]
-        ];
-        tc = OptionValue[TimeConstraint];
-        mode = OptionValue["Mode"];
-        argv = atpProcessArgv[
-            bin, problemFile, {"--mode", mode, "--proof", "tptp", "-t", ToString[N[tc]]},
-            OptionValue["Arguments"]
-        ];
-        If[FailureQ[argv], Return[argv]];
-        (* Vampire's own -t overruns in casc mode; the outer limit stops it 2 s later. *)
-        run = atpRunLimited[argv, tc + 2];
+    Block[{run, out, secs, status, proofText, derivation, foldedDerivation},
+        run = atpRunVampire[problemFile, opts];
+        If[FailureQ[run], Return[run]];
         {secs, out} = {run["Seconds"], run["Output"]};
         status = Which[
             StringContainsQ[out, "SZS status Unsatisfiable"] || StringContainsQ[out, "SZS status Theorem"],
@@ -129,17 +137,7 @@ TVampireProof[problemFile_String, opts : OptionsPattern[]] /;
             True,
                 "Failed"
         ];
-        (* casc-mode portfolio writes the winning strategy's proof
-           to a separate file ("Solution written to <path>") rather
-           than stdout.  Detect + read that file; fall back to the
-           inline proof body present in single-strategy modes. *)
-        solutionFile = First[StringCases[out, "Solution written to \"" ~~ p : Except["\""].. ~~ "\"" :> p, 1], None];
-        proofText = Which[
-            status =!= "Proved", out,
-            StringQ[solutionFile] && FileExistsQ[solutionFile],
-                Import[solutionFile, "Text"],
-            True, out
-        ];
+        proofText = run["Proof"];
         derivation = If[ status === "Proved",
             Quiet @ Check[tptpImport[proofText, "SZS"], $Failed],
             Missing["NoProof"]

@@ -22,9 +22,12 @@ Begin["`Private`"];
 
 TFindProof::notptplink = "The loaded THVMLink library does not provide in-process TPTP proof search.";
 TFindProof::noclausal = "The clausal prover FindProof was not found: set THVM_FINDPROOF to its path, or put FindProof in the paclet's LibraryResources or on the PATH.";
-TFindProof::clausalspec = "Method -> \"Clausal\" gives the specs \"Status\", \"UsedAxioms\", \"TPTP\" and \"ProofSteps\", not `1`.";
+TFindProof::clausalspec = "This proof search gives the specs \"Status\", \"UsedAxioms\", \"TPTP\" and \"ProofSteps\", not `1`.";
 TFindProof::clausalterm = "`1` cannot be written as a first-order TPTP formula.";
 TFindProof::clausalfsr = "\"ForwardSubsumptionResolution\" must be Automatic, True, False or \"Discount\".";
+TFindProof::rawprocess = "Method `1` does not accept a TPTP text problem.";
+TFindProof::rawprocessfile = "Could not write a temporary TPTP problem at `1`.";
+TFindProof::rawprocessrun = "Method `1` did not return process output.";
 TFindProof::clausalfsrlink = "The loaded THVMLink library does not provide in-process forward subsumption resolution.";
 
 $atpClausalSpecs = {"Status", "UsedAxioms", "TPTP", "ProofSteps"};
@@ -94,10 +97,10 @@ atpClausalStatus[szs_String] := Switch[szs,
     _, "Failed"]
 
 atpClausalReason[szs_String] := Switch[szs,
-    "CounterSatisfiable" | "Satisfiable", "FindProof found that the conjecture does not follow",
+    "CounterSatisfiable" | "Satisfiable", "the prover found that the conjecture does not follow",
     "Timeout" | "ResourceOut", "the time limit was reached",
-    "NoStatus", "FindProof gave no status",
-    _, "FindProof gave up (SZS status " <> szs <> ")"]
+    "NoStatus", "the prover gave no status",
+    _, "the prover returned SZS status " <> szs]
 
 (* One FindProof run on TPTP problem text: <|"SZS", "Proof"|>. *)
 atpClausalRunText[problem_String, tc_, fsr_] := Module[{bin = atpFindProofBinary[], file, args, run, out},
@@ -369,7 +372,7 @@ atpClausalValue[r_, axioms_List, "TPTP"] := If[ r["Proof"] =!= "", r["Proof"],
 atpClausalValue[r_, axioms_List, "ProofSteps"] := If[ r["Proof"] =!= "", atpProofSteps[r["Proof"]],
     atpOutcome[TFindProof::noproof, atpClausalReason[r["SZS"]]]];
 
-(* TPTP input answers in TPTP's terms: "Status" is the SZS word (Error when FindProof gave none),
+(* TPTP input answers in TPTP's terms: "Status" is the SZS word (Error when the prover gave none),
    "UsedAxioms" the cited formulas' names. *)
 atpClausalTextValue[r_, text_, "Status"] := Replace[r["SZS"], "NoStatus" -> "Error"];
 atpClausalTextValue[r_, text_, "UsedAxioms"] := If[ atpClausalStatus[r["SZS"]] === "Proved",
@@ -397,8 +400,48 @@ atpClausalAnswer[run_, value_, spec_, opts___] := Catch[
 atpClausal[conjecture_, axioms_List, spec_, opts___] := With[{ax = Flatten[{axioms}]},
     atpClausalAnswer[atpClausalRun[conjecture, ax, #1, #2] &, atpClausalValue[#1, ax, #2] &, spec, opts]]
 
-atpClausalText[text_String, spec_, opts___] :=
-    atpClausalAnswer[atpTptpRunText[text, #1, #2] &, atpClausalTextValue[#1, text, #2] &, spec, opts]
+atpClausalText[text_String, spec_, opts___] := Module[{method = OptionValue[TFindProof, {opts}, Method], name, rules, run},
+    name = Replace[method, {m_, ___} :> m];
+    rules = Replace[method, {{_, sub___} :> {sub}, _ -> {}}];
+    run = Switch[name,
+        "VampireProcess", atpClausalProcessText[text, name, atpRunVampire, Options[WolframInstitute`THVMLink`ATP`TVampireProof], rules, {opts}, #1] &,
+        "EproverProcess", atpClausalProcessText[text, name, atpRunEprover, Options[WolframInstitute`THVMLink`ATP`TEproverProof], rules, {opts}, #1] &,
+        "TweeProcess", atpClausalProcessText[text, name, atpRunTwee, Options[WolframInstitute`THVMLink`ATP`TTweeProof], rules, {opts}, #1] &,
+        "WaldmeisterProcess", Return[atpFailure[TFindProof::rawprocess, name]],
+        _, atpTptpRunText[text, #1, #2] &
+    ];
+    atpClausalAnswer[run, atpClausalTextValue[#1, text, #2] &, spec, opts]
+]
+
+atpClausalProcessText[text_, name_, runner_, defaults_, rules_, opts_, tc_] := Module[{file, stream, written, result, out, proof},
+    file = FileNameJoin[{$TemporaryDirectory, "thvm_tptp_" <> CreateUUID[] <> ".p"}];
+    result = WithCleanup[
+        stream = Quiet[OpenWrite[file, BinaryFormat -> True]];
+        If[ ! MatchQ[stream, _OutputStream],
+            atpFailure[TFindProof::rawprocessfile, file],
+            written = WithCleanup[
+                Check[BinaryWrite[stream, ToCharacterCode[text, "UTF-8"], "Byte"]; True, False],
+                Close[stream]
+            ];
+            If[ TrueQ[written],
+                runner[file, FilterRules[Join[rules, DeleteCases[opts, HoldPattern[TimeConstraint -> _]], {TimeConstraint -> tc}], defaults]],
+                atpFailure[TFindProof::rawprocessfile, file]
+            ]
+        ],
+        Quiet[DeleteFile[file]]
+    ];
+    If[ FailureQ[result], Throw[result, "TATPError"]];
+    out = result["Output"];
+    If[ ! StringQ[out], Throw[atpFailure[TFindProof::rawprocessrun, name], "TATPError"]];
+    proof = Lookup[result, "Proof", out];
+    <|
+        "SZS" -> First[
+            StringCases[out, RegularExpression["(?m)^[ %\\t#]*SZS status ([A-Za-z]+)"] -> "$1", 1],
+            If[TrueQ[result["TimedOut"]], "Timeout", "NoStatus"]
+        ],
+        "Proof" -> If[StringQ[proof] && StringContainsQ[proof, "SZS output start"] && StringContainsQ[proof, "SZS output end"], proof, ""]
+    |>
+]
 
 End[];
 
