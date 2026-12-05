@@ -27,14 +27,17 @@
 // types that commutes with the type constructors.  So a refutation of the
 // translation refutes the problem.  The converse fails: a model of the
 // translation may witness a type quantifier by an element that is no type,
-// so no model is ever claimed (g_cli_tf1).  TF1 with FOOL (TX1) or with
-// arithmetic gives up.  docs/ATP/typed_first_order.md has the argument.
+// so no model is ever claimed (g_cli_tf1). TX1 lowers FOOL before this
+// encoding and guards every term binder to preserve the two-element
+// Boolean domain. Polymorphic arithmetic remains outside the encoding.
 
 typedef struct T1Ctor {
   const char *name;
   int arity;
   I10Fun *fun;    // the constructor as a function, renamed at the end
 } T1Ctor;
+
+typedef struct T1Local T1Local;
 
 typedef struct T1Sym {
   const char *name;
@@ -44,6 +47,7 @@ typedef struct T1Sym {
   I10Term **args;
   I10Term *res;   // NULL for a predicate
   I10Fun *fun;
+  T1Local *local;
 } T1Sym;
 
 // A binding of the unifier: the variable v of side vs is t of side ts.
@@ -67,6 +71,11 @@ static I10Fun   *g_t1_tag;
 static T1Bind   *g_t1_ub;         // the unifier's bindings
 static int       g_t1_ubn;
 static int       g_t1_ubcap;
+static int       g_t1_extended;
+static I10Term  *g_t1_bool;
+static I10Term  *g_t1_true;
+static I10Term  *g_t1_false;
+static I10Vec    g_t1_defs;
 
 static int t1_tvar(const I10Name *v) {
   return v->sort != NULL && strcmp(v->sort, "$tType") == 0;
@@ -103,6 +112,15 @@ static void t1_ctor_put(const char *name, int arity) {
   c->fun = i10_fun_new(i10_name_fixed(name), arity, 0, &g_i10_ty_i);
   i10_push(&g_t1_ctors, c);
   *i10_sm_slot(&g_t1_ctor, name) = g_t1_ctors.n;
+}
+
+static I10Term *t1_bool_type(void) {
+  if (g_t1_bool == NULL) {
+    t1_ctor_put("$o", 0);
+    g_t1_bool = i10_app(t1_ctor_find("$o")->fun, NULL, 0);
+  }
+  g_t1_extended = 1;
+  return g_t1_bool;
 }
 
 static const char *t1_text(const I10Term *t) {
@@ -155,9 +173,6 @@ static I10Term *t1_subst(I10Term *t, I10Name *const *tv, I10Term *const *to, int
 }
 
 static _Noreturn void t1_no_type(const char *name, const char *what) {
-  if (strcmp(name, "$o") == 0) {
-    i10_fail(I10_RC_INPUT, "%s: $o as a type argument with TF1 (TX1) is not supported", what);
-  }
   if (ta_sort_ix(name) >= 0) {
     i10_fail(I10_RC_INPUT, "%s: arithmetic (%s) with TF1 is not supported", what, name);
   }
@@ -171,6 +186,9 @@ static I10Term *t1_type(const I10Term *t, const char *what) {
     return (I10Term *)t;
   }
   const char *name = t->fun->name->base;
+  if (t->nargs == 0 && strcmp(name, "$o") == 0) {
+    return t1_bool_type();
+  }
   T1Ctor *c = t1_ctor_find(name);
   if (c == NULL) {
     t1_no_type(name, what);
@@ -202,10 +220,13 @@ static I10Term *t1_type_arg(const I10Term *t, const char *sym, int i) {
   if (name[0] == '\x03') {
     name++;
   }
+  if (t->nargs == 0 && strcmp(name, "$o") == 0) {
+    return t1_bool_type();
+  }
   T1Ctor *c = (name[0] != '\x01') ? t1_ctor_find(name) : NULL;
   if (c == NULL) {
     const char *what = i10_fmt("type argument %d of %s", i, sym);
-    if (strcmp(name, "$o") == 0 || ta_sort_ix(name) >= 0) {
+    if (ta_sort_ix(name) >= 0) {
       t1_no_type(name, what);
     }
     i10_fail(I10_RC_INPUT, "%s: %s is not a type", what, (name[0] == '\x01') ? name + 1 : name);
@@ -232,6 +253,13 @@ static void t1_sym_put(T1Sym *s) {
   i10_push(&g_t1_syms, s);
   *i10_sm_slot(&g_t1_sym, s->name) = g_t1_syms.n;
   i10_ss_add(&g_t1_names, s->name);
+}
+
+static void t1_note_fun(T1Sym *s) {
+  if (!i10_ss_has(&g_t1_funs_set, s->name)) {
+    i10_ss_add(&g_t1_funs_set, s->name);
+    i10_push(&g_t1_funs, s);
+  }
 }
 
 // Do a and b declare one type, their type variables matched by position?
@@ -262,8 +290,7 @@ static void t1_declare(void) {
   }
   for (int i = 0; i < g_i10_decls.n; i++) {
     const I10Decl *d = (const I10Decl *)g_i10_decls.v[i];
-    // A $let symbol's typing: the $let gives up where it is read.
-    if (d->is_sort || d->name[0] == '\x04') {
+    if (d->is_sort) {
       continue;
     }
     T1Sym *s = (T1Sym *)i10_alloc(sizeof(T1Sym));
@@ -273,9 +300,6 @@ static void t1_declare(void) {
     s->nargs = d->nargs;
     s->args = (I10Term **)i10_alloc(sizeof(I10Term *) * (size_t)(d->nargs + 1));
     for (int j = 0; j < d->nargs; j++) {
-      if (strcmp(d->args[j], "$o") == 0) {
-        i10_fail(I10_RC_INPUT, "%s: a $o argument with TF1 (TX1) is not supported", d->name);
-      }
       s->args[j] = t1_type(d->targs[j], d->name);
     }
     s->res = (strcmp(d->res, "$o") == 0) ? NULL : t1_type(d->tres, d->name);
@@ -310,6 +334,8 @@ static T1Sym *t1_sym_of(const I10Fun *f) {
 // --- the type check, with the type arguments read as types ---------------
 
 static I10Term *t1_term(const I10Term *t, I10Term **ty);
+static I10Form *t1_form(const I10Form *f);
+static I10Term *t1_local_app(const T1Sym *s, I10Term **args);
 
 static I10Term *t1_app(const I10Term *t, I10Term **ty) {
   const char *name = t->fun->name->base;
@@ -341,41 +367,21 @@ static I10Term *t1_app(const I10Term *t, I10Term **ty) {
                t1_text(aty), t1_text(want));
     }
   }
-  if (s->res != NULL) {
-    *ty = t1_subst(s->res, s->tv, a, s->ntv);
-    s->fun = t->fun;
-    if (!i10_ss_has(&g_t1_funs_set, name)) {
-      i10_ss_add(&g_t1_funs_set, name);
-      i10_push(&g_t1_funs, s);
+  *ty = s->res == NULL ? NULL : t1_subst(s->res, s->tv, a, s->ntv);
+  if (name[0] == '\x04') {
+    if (s->local == NULL) {
+      i10_fail(I10_RC_INPUT, "unbound local symbol in TX1");
     }
+    if (*ty == NULL) {
+      *ty = t1_bool_type();
+    }
+    return t1_local_app(s, a);
+  }
+  if (s->res != NULL) {
+    s->fun = t->fun;
+    t1_note_fun(s);
   }
   return i10_app(t->fun, a, t->nargs);
-}
-
-static I10Term *t1_term(const I10Term *t, I10Term **ty) {
-  switch (t->fool) {
-    case I10X_PLAIN:
-      break;
-    case I10X_ITE:
-      i10_fail(I10_RC_INPUT, "$ite with TF1 (TX1) is not supported");
-    case I10X_LET:
-      i10_fail(I10_RC_INPUT, "$let with TF1 (TX1) is not supported");
-    case I10X_TUPLE:
-      i10_fail(I10_RC_INPUT, "a tuple with TF1 is not supported");
-    default:
-      i10_fail(I10_RC_INPUT, "a formula as a term with TF1 (TX1) is not supported");
-  }
-  if (t->var != NULL) {
-    if (t1_tvar(t->var)) {
-      i10_fail(I10_RC_INPUT, "type variable %s is used as a term", t->var->base);
-    }
-    *ty = t->var->ty;
-    return (I10Term *)t;
-  }
-  if (t->fun->pred) {
-    i10_fail(I10_RC_INPUT, "a formula as a term with TF1 (TX1) is not supported");
-  }
-  return t1_app(t, ty);
 }
 
 // A bound variable's type, as a term of the translation, in v->ty.
@@ -389,31 +395,30 @@ static void t1_bind(I10Name *v) {
     return;
   }
   const char *s = te_var_sort(v);
-  if (strcmp(s, "$o") == 0) {
-    i10_fail(I10_RC_INPUT, "%s: a $o variable with TF1 (TX1) is not supported", what);
-  }
   v->ty = t1_type(i10_tycon(s, NULL, 0), what);
 }
+
+#include "tff_tx1.c"
 
 static I10Form *t1_form(const I10Form *f) {
   switch (f->kind) {
     case I10F_LIT: {
       const I10Atom *a = f->lit->a;
-      I10Term *lt, *rt, *r = NULL, *l;
+      I10Term *lt, *rt;
       if (!a->eq) {
-        if (a->l->fool != I10X_PLAIN || a->l->var != NULL) {
-          i10_fail(I10_RC_INPUT, "a variable, $ite or $let as a formula with TF1 (TX1) is not "
-                   "supported");
+        I10Form *body = t1_holds(a->l);
+        if (!f->lit->neg) {
+          return body;
         }
-        l = t1_app(a->l, &lt);
-      } else {
-        l = t1_term(a->l, &lt);
-        r = t1_term(a->r, &rt);
-        if (!t1_same(lt, rt)) {
-          i10_fail(I10_RC_INPUT, "an equation between types %s and %s", t1_text(lt), t1_text(rt));
-        }
+        return body->kind == I10F_LIT ? i10_flit(i10_lit(!body->lit->neg, body->lit->a))
+                                      : i10_f1(I10F_NOT, body);
       }
-      return i10_flit(i10_lit(f->lit->neg, i10_atom(a->eq, l, r)));
+      I10Term *l = t1_term(a->l, &lt);
+      I10Term *r = t1_term(a->r, &rt);
+      if (!t1_same(lt, rt)) {
+        i10_fail(I10_RC_INPUT, "an equation between types %s and %s", t1_text(lt), t1_text(rt));
+      }
+      return tf_eq(f->lit->neg, l, r);
     }
     case I10F_ALL:
     case I10F_EX:
@@ -439,9 +444,9 @@ static I10Form *t1_form(const I10Form *f) {
 static void t1_ub_push(const I10Name *v, int vs, const I10Term *t, int ts) {
   if (g_t1_ubn == g_t1_ubcap) {
     g_t1_ubcap = (g_t1_ubcap == 0) ? 64 : 2 * g_t1_ubcap;
-    T1Bind *nb = (T1Bind *)realloc(g_t1_ub, sizeof(T1Bind) * (size_t)g_t1_ubcap);
-    if (nb == NULL) {
-      i10_fail(I10_RC_INPUT, "out of memory");
+    T1Bind *nb = i10_alloc(sizeof(T1Bind) * (size_t)g_t1_ubcap);
+    if (g_t1_ubn > 0) {
+      memcpy(nb, g_t1_ub, sizeof(T1Bind) * (size_t)g_t1_ubn);
     }
     g_t1_ub = nb;
   }
@@ -541,7 +546,7 @@ static int t1_instance(const I10Term *p, const I10Term *t) {
 
 // Does type t unify with the type of a tagged variable?
 static int t1_tagged_type(const I10Term *t) {
-  if (g_t1_naked_var && g_t1_naked.n > 0) {
+  if (g_t1_extended || (g_t1_naked_var && g_t1_naked.n > 0)) {
     return 1;
   }
   for (int i = 0; i < g_t1_naked.n; i++) {
@@ -581,7 +586,7 @@ static I10Form *t1_fixed(I10Name *v) {
 // The side t of an equation of sign ep: tag(T, X) when t is a naked
 // variable X of type T.
 static I10Term *t1_side(TeWalk *w, I10Term *t, int ep, int out) {
-  if (t->var == NULL || !te_naked(w, t->var, ep)) {
+  if (g_t1_extended || t->var == NULL || !te_naked(w, t->var, ep)) {
     return t;
   }
   if (!out) {
@@ -606,7 +611,7 @@ static I10Form *t1_sub(TeWalk *w, I10Form *f, int neg, int both, int out) {
 static I10Form *t1_quant(TeWalk *w, I10Form *f, int out) {
   int ex = (f->kind == I10F_EX);
   int bp = te_pol(w->neg, w->both);
-  int may_ex = ex ? (bp >= 0) : (bp <= 0);
+  int guard = g_t1_extended || (ex ? (bp >= 0) : (bp <= 0));
   int mark = w->bind.n;
   for (int i = 0; i < f->vs.n; i++) {
     TeBind *b = (TeBind *)i10_alloc(sizeof(TeBind));
@@ -622,7 +627,7 @@ static I10Form *t1_quant(TeWalk *w, I10Form *f, int out) {
     return f;
   }
   I10Vec gs = {NULL, 0, 0};
-  for (int i = 0; i < f->vs.n && may_ex; i++) {
+  for (int i = 0; i < f->vs.n && guard; i++) {
     I10Name *v = f->vs.v[i];
     if (!t1_tvar(v) && t1_tagged_type(v->ty)) {
       i10_push(&gs, t1_fixed(v));
@@ -727,6 +732,14 @@ static void t1_put_axioms(I10Vec *out) {
     I10Form *eq = i10_flit(i10_lit(0, i10_atom(1, t1_tagged(ty, fx), fx)));
     t1_record(out, &k, (n > 0) ? i10_fq(I10F_ALL, i10_vs_of(vs, n), eq) : eq);
   }
+  if (g_t1_extended) {
+    I10Name *t = i10_name_var("T", g_i10_counter++);
+    I10Name *x = i10_name_var("X", g_i10_counter++);
+    x->ty = i10_var_term(t);
+    I10Form *some = i10_fq(I10F_EX, i10_vs_of(&x, 1), t1_fixed(x));
+    t1_record(out, &k, i10_fq(I10F_ALL, i10_vs_of(&t, 1), some));
+    return;
+  }
   for (int i = 0; i < g_t1_naked.n; i++) {
     I10Term *t = (I10Term *)g_t1_naked.v[i];
     int covered = 0;
@@ -776,11 +789,20 @@ static void tf1_run(void) {
   memset(&g_t1_funs, 0, sizeof g_t1_funs);
   memset(&g_t1_funs_set, 0, sizeof g_t1_funs_set);
   memset(&g_t1_naked, 0, sizeof g_t1_naked);
+  g_t1_defs = (I10Vec){0};
+  g_t1_extended = 0;
+  g_t1_bool = g_t1_true = g_t1_false = NULL;
   g_t1_naked_var = 0;
-  g_t1_ubn = 0;
+  g_t1_ub = NULL;
+  g_t1_ubn = g_t1_ubcap = 0;
   t1_declare();
   for (int i = 0; i < g_i10_inputs.n; i++) {
     i10_ss_add(&g_t1_names, ((const I10Input *)g_i10_inputs.v[i])->tag);
+  }
+  for (int i = 0; i < g_i10_funs.cap; i++) {
+    if (g_i10_funs.slot[i] != NULL) {
+      i10_ss_add(&g_t1_names, g_i10_funs.slot[i]->name->base);
+    }
   }
   I10Vec out = {NULL, 0, 0};
   for (int i = 0; i < g_i10_inputs.n; i++) {
@@ -789,10 +811,15 @@ static void tf1_run(void) {
     in->f = t1_form(in->f);
     i10_push(&out, in);
   }
+  t1_bool_domain();
+  for (int i = 0; i < g_t1_defs.n; i++) {
+    i10_push(&out, g_t1_defs.v[i]);
+  }
   // The type constructors take their names once every symbol is known.
   for (int i = 0; i < g_t1_ctors.n; i++) {
     T1Ctor *c = (T1Ctor *)g_t1_ctors.v[i];
-    c->fun->name = i10_name_fixed(t1_fresh((strcmp(c->name, "$i") == 0) ? "ty_i" : c->name));
+    const char *name = strcmp(c->name, "$i") == 0 ? "ty_i" : strcmp(c->name, "$o") == 0 ? "ty_o" : c->name;
+    c->fun->name = i10_name_fixed(t1_fresh(name));
   }
   g_t1_tag = i10_fun_new(i10_name_fixed(t1_fresh("tag")), 2, 0, &g_i10_ty_i);
   TeWalk w;
@@ -810,6 +837,9 @@ static void tf1_run(void) {
     }
   }
   t1_put_axioms(&out);
+  if (g_t1_extended) {
+    tf_unique_names(&out);
+  }
   for (int i = 0; i < out.n; i++) {
     t1_erase_binders(((const I10Input *)out.v[i])->f);
   }

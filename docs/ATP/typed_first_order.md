@@ -1,4 +1,4 @@
-# Typed first-order input (TF0, TFA, TX0, TF1)
+# Typed first-order input (TF0, TFA, TX0, TF1, TX1)
 
 `bin/FindProof` reads TPTP's typed first-order form without polymorphism
 (TF0: `tff(...)` records with sort declarations and typed binders), with or
@@ -6,7 +6,8 @@ without arithmetic (TFA: the sorts `$int`, `$rat` and `$real`, numerals and
 the arithmetic symbols) and with or without Booleans as terms (TX0: `$o`
 arguments and variables, formulas as terms, `$ite` and `$let`), and with
 rank-1 polymorphism (TF1: type constructors, polymorphic symbols with
-explicit type arguments, type variables), by translating it to untyped
+explicit type arguments, type variables), including rank-1 polymorphism with
+Booleans as terms (TX1), by translating it to untyped
 first-order form (FOF) before the FOF front end reads the problem. No later
 stage sees a sort: the clausifier, the encodings, the clausal pre-pass and
 the completion engine run on the translated problem as on any FOF problem,
@@ -15,12 +16,12 @@ and the SZS status is the FOF one (Theorem when the conjecture is proved).
 The code is `tools/atp_cli/tff_erase.c`, with the arithmetic in
 `tools/atp_cli/tff_arith.c` (numerals, evaluation, axioms),
 `tools/atp_cli/tff_poly.c` (normal forms) and `tools/atp_cli/tff_valid.c`
-(the decision procedure), the Booleans in `tools/atp_cli/tff_fool.c` and
-polymorphism in `tools/atp_cli/tff_tf1.c`; the tff reader it uses (type
-declarations, typed binders, numerals, the FOOL term forms, TF1 types, the
-refusals) is the TPTP parser of `tools/atp_cli/ifeq10.c`.
+(the decision procedure), the Booleans in `tools/atp_cli/tff_fool.c`,
+polymorphism in `tools/atp_cli/tff_tf1.c` and their combination in
+`tools/atp_cli/tff_tx1.c`. The TPTP parser in `tools/atp_cli/ifeq10.c`
+reads the typed declarations, binders, numerals, and FOOL term forms.
 `tools/atp_cli/main.c` calls it on the preprocessed text (includes spliced,
-comments dropped) when the problem holds a `tff(` record, before the
+comments dropped) when the problem holds a `tff(` or `tcf(` record, before the
 quoted-name and number renames.
 
 ## In-process TPTP proof search
@@ -593,26 +594,41 @@ saturated completion both give up (`g_cli_tf1`). The tag axioms and the
 guards keep typed theorems provable (`tests/atp/data/tf1/card_theorem.p`
 needs both); soundness does not rest on them.
 
-TF1 with FOOL (TX1: `$o` arguments or variables, `$o` as a type argument,
-formulas, `$ite` or `$let` as terms) and TF1 with arithmetic (an arithmetic
-type, number or symbol) give up, as do a `!>` inside a type (rank 2), a type
-variable of a kind other than `$tType` and `!>` in a formula (TH1). An
-ill-typed TF1 problem gives up with the clash named.
+## Polymorphism with Booleans (TX1)
+
+The TX1 translation keeps the TF1 type arguments and accepts `$o` as a
+term type and as a polymorphic type argument. A formula used as a term is
+represented by a value equal to a designated true or false constant.
+`$ite` introduces a function with the type of its two branches. A local
+`$let` definition introduces a typed symbol whose arguments include its
+parameters and the term and type variables it captures. Formula binders
+can quantify over types with `!>[A:$tType]`.
+
+The Boolean domain has exactly two distinct values. To preserve this
+domain under erasure, TX1 passes a bound term variable through a sort
+guard in every polarity. Each applied function returns a fixed point of
+the tag at its result type. Every type has a nonempty domain. For
+soundness, embed each original type domain as a subset of a common
+untyped universe and interpret its tag as a projection onto that subset.
+The guards restrict each quantifier to the embedded domain, and the
+generated functions extend the original interpretation on those domains.
+As for TF1, this translation reports refutations and suppresses model
+claims.
 
 ## What is refused
 
-Anything outside TF0, TFA, TX0 and TF1 gives up (SZS GaveUp, the reason on
-standard error), as it did before the translation existed:
+The typed first-order translator reports SZS GaveUp with a diagnostic on
+standard error for unsupported input.
 
 | Input | Why |
 | --- | --- |
-| polymorphism with FOOL (TX1) or with arithmetic | not implemented |
-| `!>` inside a type, or in a formula | rank 2 and TH1, outside TF1 |
+| polymorphism with arithmetic | not implemented |
+| nested `!>` inside a type | rank 2, outside TF1 and TX1 |
 | tuple types (`[$i, $int]` as a sort) | not implemented; tuples in `$let` bindings are read |
 | a tuple anywhere but as the value of a tuple binding | not implemented |
 | `$`-symbols other than arithmetic, `$ite` and `$let` | not TPTP's |
-| higher order: `thf` records | read by the TH0 encoding of [higher_order.md](higher_order.md), not here |
-| typed clauses: `tcf` records | not implemented |
+| higher order: `thf` records | handled separately by the TH0 and TH1 reader in [higher_order.md](higher_order.md) |
+| `tcf` bodies other than clauses with optional universal binders | outside the typed clausal form |
 | distinct objects (`"..."`) in a tff record | not implemented |
 | `cnf` records next to `tff` records | the reader numbers their variables differently |
 
@@ -643,8 +659,10 @@ a ground type, one-element list types that need the tag axioms and the
 guards), two false conjectures that must not come out Theorem nor be
 reported satisfiable (one-element list types beside a two-element type,
 which plain erasure proves, and a type-indexed constant, which dropping the
-type arguments proves), and a TX1 and a polymorphic arithmetic problem that
-must give up; on those of
+type arguments proves), TX1 problems with formula arguments, Boolean
+instances and a polymorphic local definition, a false conjecture that
+would follow if the two-value domain applied to all types, and a
+polymorphic arithmetic problem that must give up; on those of
 `tests/atp/data/tfa/`: arithmetic theorems (ground, existential, over
 `$int`, `$rat` and `$real`, through the order and through division, one
 decided with an axiom instance whose proof cites the axiom, and four the

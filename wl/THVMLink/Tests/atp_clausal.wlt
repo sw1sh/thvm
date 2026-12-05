@@ -402,3 +402,30 @@ VerificationTest[
     <|"Status" -> "Theorem", "UsedAxioms" -> {"id_rule"}|>,
     TestID -> "ATP/clausal/th1-type-instance-in-process"
 ]
+
+VerificationTest[
+    With[{
+        tf1 = StringJoin[
+            "tff(list_type, type, list: $tType > $tType).\n",
+            "tff(nil_type, type, nil: !>[A: $tType] : list(A)).\n",
+            "tff(cons_type, type, cons: !>[A: $tType] : (A * list(A)) > list(A)).\n",
+            "tff(one_list, axiom, ![A: $tType, L: list(A)] : L = nil(A)).\n",
+            "tff(goal, conjecture, ![A: $tType, X: A] : cons(A, X, nil(A)) = nil(A)).\n"
+        ],
+        tx1 = StringJoin[
+            "tff(id_type, type, id: !>[A: $tType] : (A > A)).\n",
+            "tff(identity, axiom, ![A: $tType, X: A] : id(A, X) = X).\n",
+            "tff(goal, conjecture, ![P: $o] : (id($o, P) <=> P)).\n"
+        ]
+    },
+        Block[{WolframInstitute`THVMLink`ATP`Private`atpFindProofBinary = Missing["NotFound"] &},
+            TFindProof["TPTP" -> #, {"Status", "UsedAxioms"}, TimeConstraint -> 10] & /@ {tf1, tx1, tf1}
+        ]
+    ],
+    {
+        <|"Status" -> "Theorem", "UsedAxioms" -> {"one_list"}|>,
+        <|"Status" -> "Theorem", "UsedAxioms" -> {"identity"}|>,
+        <|"Status" -> "Theorem", "UsedAxioms" -> {"one_list"}|>
+    },
+    TestID -> "ATP/clausal/tx1-boolean-type-instance-in-process"
+]

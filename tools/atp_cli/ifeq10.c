@@ -3163,7 +3163,7 @@ static I10Ty *i10_p_ty(I10Parser *ps, I10Scope *sc) {
 }
 
 // name: type, the body of tff(tag, type, name: type) or a $let typing.
-static I10Decl *i10_p_typing(I10Parser *ps, const char *tag) {
+static I10Decl *i10_p_typing(I10Parser *ps, const char *tag, I10Scope *outer) {
   int open = 0;
   while (ps->tok == I10T_LP) {
     open++;
@@ -3180,7 +3180,7 @@ static I10Decl *i10_p_typing(I10Parser *ps, const char *tag) {
   I10Scope sc;
   memset(&sc, 0, sizeof sc);
   sc.typed = 1;
-  I10Ty *t = i10_p_ty(ps, &sc);
+  I10Ty *t = i10_p_ty(ps, outer != NULL ? outer : &sc);
   for (; open > 0; open--) {
     i10_expect(ps, I10T_RP, "')' after a type declaration");
   }
@@ -3229,7 +3229,7 @@ static I10Decl *i10_p_typing(I10Parser *ps, const char *tag) {
 }
 
 static void i10_p_type_decl(I10Parser *ps, const char *tag) {
-  I10Decl *d = i10_p_typing(ps, tag);
+  I10Decl *d = i10_p_typing(ps, tag, NULL);
   i10_push(&g_i10_decls, d);
   int *slot = i10_sm_slot(&g_i10_declmap, d->name);
   if (!d->is_sort && *slot == 0) {
@@ -3380,8 +3380,8 @@ static I10Term *i10_p_ite(I10Parser *ps, I10Scope *sc) {
   return i10_fool_term(I10X_ITE, k, 3);
 }
 
-static I10LetSym *i10_p_let_typing(I10Parser *ps) {
-  I10Decl *d = i10_p_typing(ps, NULL);
+static I10LetSym *i10_p_let_typing(I10Parser *ps, I10Scope *sc) {
+  I10Decl *d = i10_p_typing(ps, NULL, sc);
   if (d->is_sort) {
     i10_syntax(ps, i10_fmt("$let binds the type %s", d->name));
   }
@@ -3406,7 +3406,7 @@ static I10LetSym *i10_let_find(I10Parser *ps, const I10Vec *syms, const char *na
 
 static void i10_let_def(I10Vec *defs, I10LetSym *ls, I10Name **params, int np, I10Term *rhs) {
   I10LetDef *d = (I10LetDef *)i10_alloc(sizeof(I10LetDef));
-  d->sym = i10_symbol(ls->d->name, ls->d->nargs, strcmp(ls->d->res, "$o") == 0);
+  d->sym = i10_symbol(ls->d->name, ls->d->ntv + ls->d->nargs, strcmp(ls->d->res, "$o") == 0);
   d->params = params;
   d->nparams = np;
   d->rhs = rhs;
@@ -3454,7 +3454,7 @@ static void i10_p_let_def(I10Parser *ps, I10Scope *sc, const I10Vec *syms, I10Ve
         i10_syntax(ps, "expected a symbol in a tuple binding");
       }
       I10LetSym *ls = i10_let_find(ps, syms, ps->text);
-      if (ls->d->nargs != 0) {
+      if (ls->d->ntv != 0 || ls->d->nargs != 0) {
         i10_syntax(ps, i10_fmt("%s: a tuple binds constants only", ls->name));
       }
       i10_push(&names, ls);
@@ -3478,17 +3478,32 @@ static void i10_p_let_def(I10Parser *ps, I10Scope *sc, const I10Vec *syms, I10Ve
   I10LetSym *ls = i10_let_find(ps, syms, ps->text);
   i10_lex(ps);
   I10Vec params = {NULL, 0, 0};
+  I10Vec names = {NULL, 0, 0};
+  I10StrSet seen = {0};
   if (ps->tok == I10T_LP) {
     i10_lex(ps);
     for (;;) {
       if (ps->tok != I10T_VAR) {
         i10_syntax(ps, "expected a parameter of a $let definition");
       }
-      I10Name *v = i10_name_var(ps->text, g_i10_counter++);
-      if (params.n < ls->d->nargs) {
-        v->sort = ls->d->args[params.n];
+      const char *name = ps->text;
+      if (i10_ss_has(&seen, name)) {
+        i10_syntax(ps, "repeated parameter in a $let definition");
+      }
+      i10_ss_add(&seen, name);
+      I10Name *v;
+      int arg = params.n - ls->d->ntv;
+      if (arg < 0) {
+        v = ls->d->tv[params.n];
+      } else {
+        v = i10_name_var(name, g_i10_counter++);
+        if (arg < ls->d->nargs) {
+          v->sort = ls->d->args[arg];
+          v->ty = ls->d->targs[arg];
+        }
       }
       i10_push(&params, v);
+      i10_push(&names, (void *)name);
       i10_lex(ps);
       if (ps->tok != I10T_COMMA) {
         break;
@@ -3497,14 +3512,15 @@ static void i10_p_let_def(I10Parser *ps, I10Scope *sc, const I10Vec *syms, I10Ve
     }
     i10_expect(ps, I10T_RP, "')' after parameters");
   }
-  if (params.n != ls->d->nargs) {
+  int arity = ls->d->ntv + ls->d->nargs;
+  if (params.n != arity) {
     i10_syntax(ps, i10_fmt("$let symbol %s takes %d arguments, its definition %d", ls->name,
-                           ls->d->nargs, params.n));
+                           arity, params.n));
   }
   i10_p_defined_as(ps);
   int mark = sc->names.n;
   for (int i = 0; i < params.n; i++) {
-    i10_push(&sc->names, (void *)((I10Name *)params.v[i])->base);
+    i10_push(&sc->names, names.v[i]);
     i10_push(&sc->vars, params.v[i]);
   }
   I10Term *rhs = i10_p_arg(ps, sc);
@@ -3538,7 +3554,7 @@ static I10Term *i10_p_let(I10Parser *ps, I10Scope *sc) {
     i10_lex(ps);
   }
   for (;;) {
-    i10_push(&syms, i10_p_let_typing(ps));
+    i10_push(&syms, i10_p_let_typing(ps, sc));
     if (!list || ps->tok != I10T_COMMA) {
       break;
     }
@@ -3630,8 +3646,8 @@ static I10Term *i10_p_tunit(I10Parser *ps, I10Scope *sc, int pos) {
           d = ls->d;
         }
       }
-      if (d != NULL && d->nargs != n) {
-        i10_syntax(ps, i10_fmt("$let symbol %s takes %d arguments, not %d", name, d->nargs, n));
+      if (d != NULL && d->ntv + d->nargs != n) {
+        i10_syntax(ps, i10_fmt("$let symbol %s takes %d arguments, not %d", name, d->ntv + d->nargs, n));
       }
       if (d == NULL) {
         int ix = *i10_sm_slot(&g_i10_declmap, name);
@@ -3792,8 +3808,9 @@ static I10Form *i10_p_unitary_at(I10Parser *ps, I10Scope *sc) {
         i10_syntax(ps, "a quantifier in a CNF clause");
       }
       i10_lex(ps);
-      if (sc->typed && ps->tok == I10T_GT) {
-        i10_syntax(ps, "polymorphic quantification (!>) in a formula is outside TF1");
+      int type_prefix = sc->typed && kind == I10F_ALL && ps->tok == I10T_GT;
+      if (type_prefix) {
+        i10_lex(ps);
       }
       i10_expect(ps, I10T_LB, "'['");
       I10Vec vars = {NULL, 0, 0};
@@ -3813,6 +3830,9 @@ static I10Form *i10_p_unitary_at(I10Parser *ps, I10Scope *sc) {
           }
           i10_lex(ps);
           i10_p_var_sort(ps, sc, v);
+        }
+        if (type_prefix && (v->sort == NULL || strcmp(v->sort, "$tType") != 0)) {
+          i10_syntax(ps, "a !> binder must bind a type variable of kind $tType");
         }
         i10_push(&sc->names, (void *)v->base);
         i10_push(&sc->vars, v);

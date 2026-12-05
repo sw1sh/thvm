@@ -809,6 +809,18 @@ static void tf_uniq_form(const I10Form *f, I10StrMap *seen, I10Vec *owner, I10St
   }
 }
 
+static void tf_unique_names(const I10Vec *records) {
+  I10StrSet all = {0};
+  for (int i = 0; i < records->n; i++) {
+    tf_uniq_form(((const I10Input *)records->v[i])->f, NULL, NULL, &all);
+  }
+  for (int i = 0; i < records->n; i++) {
+    I10StrMap seen = {0};
+    I10Vec owner = {0};
+    tf_uniq_form(((const I10Input *)records->v[i])->f, &seen, &owner, &all);
+  }
+}
+
 // --- entry -------------------------------------------------------------------
 
 static void tf_run(void) {
@@ -874,16 +886,6 @@ static void tf_run(void) {
   }
   g_i10_inputs = g_tf_out;
   if (g_tf_active) {
-    I10StrSet all;
-    memset(&all, 0, sizeof all);
-    for (int i = 0; i < g_i10_inputs.n; i++) {
-      tf_uniq_form(((const I10Input *)g_i10_inputs.v[i])->f, NULL, NULL, &all);
-    }
-    for (int i = 0; i < g_i10_inputs.n; i++) {
-      I10StrMap seen;
-      I10Vec owner = {NULL, 0, 0};
-      memset(&seen, 0, sizeof seen);
-      tf_uniq_form(((const I10Input *)g_i10_inputs.v[i])->f, &seen, &owner, &all);
-    }
+    tf_unique_names(&g_i10_inputs);
   }
 }
