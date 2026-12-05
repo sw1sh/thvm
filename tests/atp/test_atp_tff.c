@@ -854,6 +854,29 @@ static void test_sine_selection(void) {
   }
 }
 
+static int cancel_mepo(void *context) {
+  (void)context;
+  return 1;
+}
+
+static void test_mepo_selection(void) {
+  const u32 offsets[] = {0, 1, 3, 5, 7, 9, 11, 13, 15, 17, 19, 20, 20};
+  const u32 symbols[] = {0, 0, 1, 0, 1, 0, 1, 0, 1, 0, 1, 0, 1, 0, 1, 0, 1, 1, 2, 3};
+  const u8 seeds[12] = {1};
+  const AtpSineInput input = {offsets, symbols, seeds, 12, 4};
+  const u8 narrow[] = {1, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1};
+  const u8 expanded[] = {1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 0, 1};
+  u8 got[12];
+  check(atp_mepo_select(&input, 1, got, NULL, NULL) &&
+        memcmp(got, narrow, sizeof got) == 0,
+        "MePo", "limit excludes mandatory records; equal scores keep input order");
+  check(atp_mepo_select(&input, 9, got, NULL, NULL) &&
+        memcmp(got, expanded, sizeof got) == 0,
+        "MePo", "new symbols extend the next wave, disconnected axioms stay out");
+  check(!atp_mepo_select(&input, 9, got, cancel_mepo, NULL),
+        "MePo", "ranking honors cancellation");
+}
+
 int main(int argc, char **argv) {
   if (argc == 3 && strcmp(argv[1], "--erase") == 0) {
     return print_erased(argv[2]);
@@ -864,6 +887,7 @@ int main(int argc, char **argv) {
   test_decision_memo();
   test_typed_schedule();
   test_sine_selection();
+  test_mepo_selection();
   printf("test_atp_tff: %d checks, %d failed\n", g_checks, g_fails);
   return g_fails != 0;
 }

@@ -1504,6 +1504,7 @@ typedef struct {
   int    lpo;         // LPO over the precedence instead of KBO
   int    predicate_cone;
   int    formula_sine;
+  u32    formula_mepo;
   int    fsr;         // 0 off, 1 all attempts, 2 Discount attempts only
 } FofPpCfg;
 
@@ -2621,9 +2622,10 @@ typedef struct {
   u32  length;
   u32  stamp;
   u32  visits;
-} FofSineScan;
+  int  ignore_eq;
+} FofRelevanceScan;
 
-static int fof_sine_scan(Term t, FofSineScan *scan, u32 depth) {
+static int fof_relevance_scan(Term t, FofRelevanceScan *scan, u32 depth) {
   if (term_tag(t) != TAG_CTR) {
     return 1;
   }
@@ -2631,7 +2633,7 @@ static int fof_sine_scan(Term t, FofSineScan *scan, u32 depth) {
     return 0;
   }
   u32 lab = term_ext(t);
-  int ix = lab == FOL_LAB_EQ ? pc_nsyms : pc_ix_of(lab);
+  int ix = lab == FOL_LAB_EQ ? (scan->ignore_eq ? -1 : pc_nsyms) : pc_ix_of(lab);
   if (ix >= 0 && scan->seen[ix] != scan->stamp) {
     if (scan->length == UINT32_MAX) {
       return 0;
@@ -2643,19 +2645,19 @@ static int fof_sine_scan(Term t, FofSineScan *scan, u32 depth) {
     scan->length++;
   }
   for (u32 i = 0; i < term_ctr_n(t); i++) {
-    if (!fof_sine_scan(term_ctr_at(t, i), scan, depth + 1u)) {
+    if (!fof_relevance_scan(term_ctr_at(t, i), scan, depth + 1u)) {
       return 0;
     }
   }
   return 1;
 }
 
-static int fof_sine_stop(void *context) {
+static int fof_relevance_stop(void *context) {
   (void)context;
   return cli_fe_late();
 }
 
-static u8 *fof_formula_sine(int ncl, AtpSineOptions options) {
+static u8 *fof_formula_relevance(int ncl, u32 mepo_limit) {
   u32 count = (u32)g_oe_nform;
   if (count == 0 || g_oe_form[count - 1u].clause_end != ncl) {
     return NULL;
@@ -2670,10 +2672,10 @@ static u8 *fof_formula_sine(int ncl, AtpSineOptions options) {
   if (offsets == NULL || seen == NULL || seeds == NULL || selected == NULL) {
     goto done;
   }
-  FofSineScan scan = {.seen = seen};
+  FofRelevanceScan scan = {.seen = seen, .ignore_eq = mepo_limit != 0};
   for (u32 i = 0; i < count; i++) {
     scan.stamp = i + 1u;
-    if (!fof_sine_scan(g_oe_form[i].formula, &scan, 0u)) {
+    if (!fof_relevance_scan(g_oe_form[i].formula, &scan, 0u)) {
       goto done;
     }
     offsets[i + 1u] = scan.length;
@@ -2684,15 +2686,18 @@ static u8 *fof_formula_sine(int ncl, AtpSineOptions options) {
     goto done;
   }
   memset(seen, 0, (size_t)ns * sizeof(u32));
-  scan = (FofSineScan){.seen = seen, .symbols = symbols};
+  scan = (FofRelevanceScan){.seen = seen, .symbols = symbols, .ignore_eq = mepo_limit != 0};
   for (u32 i = 0; i < count; i++) {
     scan.stamp = i + 1u;
-    if (!fof_sine_scan(g_oe_form[i].formula, &scan, 0u)) {
+    if (!fof_relevance_scan(g_oe_form[i].formula, &scan, 0u)) {
       goto done;
     }
   }
   AtpSineInput input = {offsets, symbols, seeds, count, ns};
-  if (!atp_sine_select(&input, options, selected, fof_sine_stop, NULL)) {
+  int ok = mepo_limit != 0
+    ? atp_mepo_select(&input, mepo_limit, selected, fof_relevance_stop, NULL)
+    : atp_sine_select(&input, (AtpSineOptions){3.0f, 2u, 8u}, selected, fof_relevance_stop, NULL);
+  if (!ok) {
     goto done;
   }
   clauses = malloc((size_t)ncl);
@@ -2701,18 +2706,19 @@ static u8 *fof_formula_sine(int ncl, AtpSineOptions options) {
   }
   int start = 0;
   int kept = 0;
+  const char *method = mepo_limit != 0 ? "MePo" : "SInE";
   for (u32 i = 0; i < count; i++) {
     FofInputRecord r = g_oe_form[i];
     int width = r.clause_end - start;
     memset(clauses + start, selected[i], (size_t)width);
     kept += selected[i] ? width : 0;
     if (selected[i] && g_cli_verbose && r.provenance >= 0) {
-      fprintf(stderr, "FindProof: SInE kept %s\n", g_prov_rec[r.provenance].name);
+      fprintf(stderr, "FindProof: %s kept %s\n", method, g_prov_rec[r.provenance].name);
     }
     start = r.clause_end;
   }
-  fprintf(stderr, "FindProof: formula SInE: %d/%d clause(s)\n", kept, ncl);
-  if (kept == 0 || kept == ncl) {
+  fprintf(stderr, "FindProof: formula %s: %d/%d clause(s)\n", method, kept, ncl);
+  if (kept == 0 || (kept == ncl && mepo_limit == 0)) {
     free(clauses);
     clauses = NULL;
   }
@@ -2803,8 +2809,8 @@ static int fof_clausal_prepass(FolClause **cls, const u8 *ccnj, int ncl,
     if (sine_keep == NULL) {
       return 0;
     }
-  } else if (cfg->formula_sine) {
-    sine_keep = fof_formula_sine(ncl, (AtpSineOptions){3.0f, 2u, 8u});
+  } else if (cfg->formula_sine || cfg->formula_mepo) {
+    sine_keep = fof_formula_relevance(ncl, cfg->formula_mepo);
     if (sine_keep == NULL) {
       return 0;
     }
@@ -2818,8 +2824,8 @@ static int fof_clausal_prepass(FolClause **cls, const u8 *ccnj, int ncl,
   // axioms are known to be the fix.  Retry once on the full set under
   // whatever 60%-of-remaining guard is left; every other undecided
   // outcome (steps/wall/heap) falls through as before.
-  if (r == 0 && sine_keep != NULL && !cfg->predicate_cone && !cfg->formula_sine &&
-      st == ATP_QUEUE_EMPTY) {
+  if (r == 0 && sine_keep != NULL && !cfg->predicate_cone &&
+      !cfg->formula_sine && !cfg->formula_mepo && st == ATP_QUEUE_EMPTY) {
     fprintf(stderr, "FindProof: FOF pre-pass SInE cone saturated; "
             "retrying on the full clause set\n");
     r = fof_clausal_prepass_once(cls, ccnj, ncl, NULL, budget, cfg, &st);
@@ -2857,6 +2863,17 @@ static const FofPpCfg FOF_SUP_SINE = {
   .sine = -1, .share = 1.0, .formula_sine = 1,
 };
 
+enum { FOF_MEPO_DEFAULT_LIMIT = 32 };
+
+static int fof_mepo_run(FolClause **cls, const u8 *ccnj, int ncl, u32 limit, int fsr) {
+  FofPpCfg cfg = FOF_SUP_SINE;
+  cfg.name = "sup-mepo";
+  cfg.formula_sine = 0;
+  cfg.formula_mepo = limit;
+  cfg.fsr = fsr;
+  return fof_clausal_prepass(cls, ccnj, ncl, &cfg);
+}
+
 static int fof_sup_mode(void) {
   return (int)fof_env_long("THVM_ATP_FOF_SUP", 0);
 }
@@ -2870,6 +2887,22 @@ static int fof_sup_run(FolClause **cls, const u8 *ccnj, int ncl) {
   }
   if (only != NULL && strcmp(only, FOF_SUP_SINE.name) == 0) {
     return fof_clausal_prepass(cls, ccnj, ncl, &FOF_SUP_SINE);
+  }
+  if (only != NULL && strcmp(only, "sup-mepo") == 0) {
+    const char *limit_text = getenv("THVM_ATP_FOF_MEPO_LIMIT");
+    u32 limit = FOF_MEPO_DEFAULT_LIMIT;
+    if (limit_text != NULL) {
+      char *end;
+      unsigned long long parsed = strtoull(limit_text, &end, 10);
+      if (limit_text[0] < '0' || limit_text[0] > '9' || *end != '\0' ||
+          parsed == 0u || parsed > UINT32_MAX) {
+        tp_giveup("fof-mepo-limit must be an integer from 1 to 4294967295");
+        return 0;
+      }
+      limit = (u32)parsed;
+    }
+    long fsr = fof_env_long("THVM_FOL_FSR", 0);
+    return fof_mepo_run(cls, ccnj, ncl, limit, fsr == 1 || fsr == 2 ? (int)fsr : 0);
   }
   if (only != NULL && strcmp(only, "env") == 0) {
     FofPpCfg c;

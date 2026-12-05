@@ -87,6 +87,34 @@ TFindProof["InverseOfInverse", "AbelianGroupAxioms", "RelevantAxioms", Method ->
 ```
 <!-- => <|"Kept" -> {Inactive[Equal][a_ ⊗ (b_ ⊗ c_), (a_ ⊗ b_) ⊗ c_], Inactive[Equal][a_ ⊗ b_, b_ ⊗ a_], Inactive[Equal][a_ ⊗ OverTilde[1], a_], Inactive[Equal][a_ ⊗ OverBar[a_], OverTilde[1]]}, "Dropped" -> {}, "Mode" -> "SInE"|> -->
 
+### Weighted premise selection for clausal search
+
+`Method -> {"Clausal", "AxiomRelevance" -> "MePo"}` runs the clausal
+superposition attempt with weighted premise selection in the Wolfram
+Kernel. The selector ranks input formulas by their symbols in common
+with the goal, gives rare matches more weight, then uses the symbols
+from selected formulas to guide the next round.
+
+```wl
+TFindProof[
+    "TPTP" -> "fof(bridge, axiom, ! [X] : (p(X) => q(X))).\nfof(fact, axiom, p(a)).\nfof(goal, conjecture, q(a)).",
+    {"Status", "UsedAxioms"},
+    Method -> {"Clausal", "AxiomRelevance" -> "MePo", "PremiseLimit" -> 2},
+    TimeConstraint -> 10
+]
+```
+
+`"PremiseLimit"` caps the number of premises chosen by the ranking. The cap counts input formulas, which can each
+produce several clauses. It defaults to
+32. The attempt keeps the conjecture and symbol-free input records
+outside that limit. It can prove a conjecture from the selected
+premises. A search that exhausts a proper subset gives up, since those
+premises are only part of the original problem.
+
+The equivalent FindProof attempt is
+`--fof-sup=1 --fof-sup-only=sup-mepo --fof-mepo-limit=2`.
+Use the usual clausal method to run the default portfolio.
+
 ## Methods
 
 The possible settings of [Method]() are:
@@ -274,7 +302,8 @@ The suboptions of a configuration are:
 | `"AutoPrecedence"` | [True](), [False](), `"Occurrence"` | choose the precedence of the symbols from the structure of the axioms, as Waldmeister does, or rank the rarest symbols highest, as Vampire and E can |
 | `"Precedence"` | a list of symbols | an explicit precedence |
 | `"SkolemHighest"` | [True](), [False]() | rank the constants of the goal above every operator |
-| `"AxiomRelevance"` | [None](), `"Safe"`, `"Connected"`, `"SInE"` | the filter applied to the axioms before the search |
+| `"AxiomRelevance"` | [None](), `"Safe"`, `"Connected"`, `"SInE"`, `"MePo"` | the filter applied to the axioms. `"MePo"` is for the in-process `"Clausal"` method |
+| `"PremiseLimit"` | positive integer | cap for premises ranked by the `"MePo"` selector, 32 by default |
 | `"MaxWeight"` | an integer | delete critical pairs with more symbols than this; `0` for no bound |
 | `"AutoMaxWeight"` | an integer | set aside critical pairs above a growing weight bound, and process them when the queue is empty |
 | `"GoalInterleave"` | an integer | select the critical pair closest to the goal once in every *n* selections |

@@ -333,3 +333,39 @@ VerificationTest[
     {"Unsatisfiable", {"step", "seed"}},
     TestID -> "ATP/clausal/tcf-text-in-process"
 ]
+
+VerificationTest[
+    With[{text = "fof(bridge, axiom, ! [X] : (p(X) => q(X))).\nfof(fact, axiom, p(a)).\nfof(noise, axiom, r(b)).\nfof(goal, conjecture, q(a))."},
+        Block[{WolframInstitute`THVMLink`ATP`Private`atpFindProofBinary = Missing["NotFound"] &},
+            {
+                TFindProof["TPTP" -> text, "Status",
+                    Method -> {"Clausal", "AxiomRelevance" -> "MePo", "PremiseLimit" -> 1}, TimeConstraint -> 10],
+                TFindProof["TPTP" -> text, {"Status", "UsedAxioms"},
+                    Method -> {"Clausal", "AxiomRelevance" -> "MePo", "PremiseLimit" -> 2,
+                        "ForwardSubsumptionResolution" -> "Discount"}, TimeConstraint -> 10],
+                TFindProof["TPTP" -> text, "Status",
+                    Method -> {"Clausal", "AxiomRelevance" -> "MePo"}, TimeConstraint -> 0],
+                TFindProof["TPTP" -> text, "Status", TimeConstraint -> 10]
+            }
+        ]
+    ],
+    {"GaveUp", <|"Status" -> "Theorem", "UsedAxioms" -> {"bridge", "fact"}|>, "Timeout", "Theorem"},
+    TestID -> "ATP/clausal/tptp-text-mepo-premise-limit"
+]
+
+VerificationTest[
+    Block[{WolframInstitute`THVMLink`ATP`Private`atpFindProofBinary = Missing["NotFound"] &},
+        TFindProof[q[a], {ForAll[x, Implies[p[x], q[x]]], p[a]}, "Status",
+            Method -> {"Clausal", "AxiomRelevance" -> "MePo"}]
+    ],
+    "Proved",
+    TestID -> "ATP/clausal/mepo-expression-in-process"
+]
+
+VerificationTest[
+    FailureQ[TFindProof["TPTP" -> $atpClausalTyped, "Status",
+        Method -> {"Clausal", "AxiomRelevance" -> "MePo", "PremiseLimit" -> 0}]],
+    True,
+    {TFindProof::clausalpremiselimit},
+    TestID -> "ATP/clausal/invalid-mepo-premise-limit"
+]

@@ -29,6 +29,8 @@ TFindProof::rawprocess = "Method `1` does not accept a TPTP text problem.";
 TFindProof::rawprocessfile = "Could not write a temporary TPTP problem at `1`.";
 TFindProof::rawprocessrun = "Method `1` did not return process output.";
 TFindProof::clausalfsrlink = "The loaded THVMLink library does not provide in-process forward subsumption resolution.";
+TFindProof::clausalmepolink = "The loaded THVMLink library does not provide in-process MePo premise selection.";
+TFindProof::clausalpremiselimit = "\"PremiseLimit\" requires \"AxiomRelevance\" -> \"MePo\" and a positive integer up to 4294967295.";
 
 $atpClausalSpecs = {"Status", "UsedAxioms", "TPTP", "ProofSteps"};
 
@@ -127,16 +129,27 @@ $atpTptpSolveFsrFn := $atpTptpSolveFsrFn = Quiet[WolframInstitute`THVMLink`Priva
     "thvm_wl_tptp_solve_fsr", {"UTF8String", Real, Integer}, LibraryDataType[ByteArray]
 ]];
 
+$atpTptpSolveMepoFn := $atpTptpSolveMepoFn = Quiet[WolframInstitute`THVMLink`Private`load[
+    "thvm_wl_tptp_solve_mepo", {"UTF8String", Real, Integer, Integer}, LibraryDataType[ByteArray]
+]];
+
 $TPTPInProcess := MatchQ[$atpTptpSolveFn, _LibraryFunction]
 
-atpTptpRunText[problem_String, tc_, fsr_] := Module[{out, split},
+atpTptpRunText[problem_String, tc_, fsr_, premiseLimit_: 0] := Module[{out, split},
     If[! TrueQ[$TPTPInProcess], Throw[atpFailure[TFindProof::notptplink], "TATPError"]];
-    out = If[fsr === Automatic || fsr === 0,
-        $atpTptpSolveFn[problem, N[tc]],
-        If[! MatchQ[$atpTptpSolveFsrFn, _LibraryFunction],
-            Throw[atpFailure[TFindProof::clausalfsrlink], "TATPError"]
-        ];
-        $atpTptpSolveFsrFn[problem, N[tc], fsr]
+    out = Which[
+        premiseLimit > 0,
+            If[ ! MatchQ[$atpTptpSolveMepoFn, _LibraryFunction],
+                Throw[atpFailure[TFindProof::clausalmepolink], "TATPError"]
+            ];
+            $atpTptpSolveMepoFn[problem, N[tc], Replace[fsr, Automatic -> 0], premiseLimit],
+        fsr === Automatic || fsr === 0,
+            $atpTptpSolveFn[problem, N[tc]],
+        True,
+            If[ ! MatchQ[$atpTptpSolveFsrFn, _LibraryFunction],
+                Throw[atpFailure[TFindProof::clausalfsrlink], "TATPError"]
+            ];
+            $atpTptpSolveFsrFn[problem, N[tc], fsr]
     ];
     If[! MatchQ[out, _ByteArray], Return[<|"SZS" -> "Error", "Proof" -> ""|>]];
     out = ByteArrayToString[out, "UTF-8"];
@@ -359,9 +372,11 @@ atpProofSteps[proof_String] := atpTstpStep /@ atpTstpRecords[proof]
 
 (* One FindProof run on the problem: <|"SZS", "Proof", "Cited"|>, Cited being the axiom numbers the
    proof's leaves cite. *)
-atpClausalRun[conjecture_, axioms_List, tc_, fsr_] := With[{r = atpClausalRunText[atpClausalProblem[conjecture, axioms], tc, fsr]},
-    Append[r, "Cited" -> Union[ToExpression /@ StringCases[r["Proof"], RegularExpression["file\\([^,()]*,\\s*ax(\\d+)\\s*\\)"] -> "$1"]]]
-]
+atpClausalRun[conjecture_, axioms_List, tc_, fsr_, limit_] := With[
+    {problem = atpClausalProblem[conjecture, axioms]},
+    With[{r = If[limit > 0, atpTptpRunText[problem, tc, fsr, limit], atpClausalRunText[problem, tc, fsr]]},
+        Append[r, "Cited" -> Union[ToExpression /@ StringCases[r["Proof"], RegularExpression["file\\([^,()]*,\\s*ax(\\d+)\\s*\\)"] -> "$1"]]]
+]]
 
 atpClausalValue[r_, axioms_List, "Status"] := atpClausalStatus[r["SZS"]];
 atpClausalValue[r_, axioms_List, "UsedAxioms"] := If[ atpClausalStatus[r["SZS"]] === "Proved",
@@ -381,9 +396,9 @@ atpClausalTextValue[r_, text_, "UsedAxioms"] := If[ atpClausalStatus[r["SZS"]] =
 atpClausalTextValue[r_, text_, "TPTP"] := atpClausalValue[r, {}, "TPTP"];
 atpClausalTextValue[r_, text_, "ProofSteps"] := atpClausalValue[r, {}, "ProofSteps"];
 
-(* run[tc, fsr] runs the prover. value[r, spec] reads one return property. *)
+(* run[tc, fsr, premiseLimit] runs the prover. value[r, spec] reads one return property. *)
 atpClausalAnswer[run_, value_, spec_, opts___] := Catch[
-    Module[{specs = Replace[spec, {All -> $atpClausalSpecs, s_String :> {s}}], method, fsr, tc, r},
+    Module[{specs = Replace[spec, {All -> $atpClausalSpecs, s_String :> {s}}], method, fsr, mepo, limit, tc, r},
         If[ ! SubsetQ[$atpClausalSpecs, specs], Throw[atpFailure[TFindProof::clausalspec, spec], "TATPError"]];
         method = OptionValue[TFindProof, {opts}, Method];
         fsr = Switch[atpMethodSubopt[method, "ForwardSubsumptionResolution", Automatic],
@@ -391,14 +406,19 @@ atpClausalAnswer[run_, value_, spec_, opts___] := Catch[
             _, Throw[atpFailure[TFindProof::clausalfsr], "TATPError"]
         ];
         tc = Replace[OptionValue[TFindProof, {opts}, TimeConstraint], Except[_?NumericQ] -> 60];
-        r = run[tc, fsr];
+        mepo = atpMethodSubopt[method, "AxiomRelevance", None] === "MePo";
+        limit = atpMethodSubopt[method, "PremiseLimit", Automatic];
+        If[ limit =!= Automatic && (! mepo || ! IntegerQ[limit] || ! (1 <= limit <= 4294967295)),
+            Throw[atpFailure[TFindProof::clausalpremiselimit], "TATPError"]
+        ];
+        r = run[tc, fsr, If[mepo, Replace[limit, Automatic -> 32], 0]];
         If[ StringQ[spec], value[r, spec], AssociationMap[value[r, #] &, specs]]
     ],
     "TATPError"
 ]
 
 atpClausal[conjecture_, axioms_List, spec_, opts___] := With[{ax = Flatten[{axioms}]},
-    atpClausalAnswer[atpClausalRun[conjecture, ax, #1, #2] &, atpClausalValue[#1, ax, #2] &, spec, opts]]
+    atpClausalAnswer[atpClausalRun[conjecture, ax, #1, #2, #3] &, atpClausalValue[#1, ax, #2] &, spec, opts]]
 
 atpClausalText[text_String, spec_, opts___] := Module[{method = OptionValue[TFindProof, {opts}, Method], name, rules, run},
     name = Replace[method, {m_, ___} :> m];
@@ -408,7 +428,7 @@ atpClausalText[text_String, spec_, opts___] := Module[{method = OptionValue[TFin
         "EproverProcess", atpClausalProcessText[text, name, atpRunEprover, Options[WolframInstitute`THVMLink`ATP`TEproverProof], rules, {opts}, #1] &,
         "TweeProcess", atpClausalProcessText[text, name, atpRunTwee, Options[WolframInstitute`THVMLink`ATP`TTweeProof], rules, {opts}, #1] &,
         "WaldmeisterProcess", Return[atpFailure[TFindProof::rawprocess, name]],
-        _, atpTptpRunText[text, #1, #2] &
+        _, atpTptpRunText[text, #1, #2, #3] &
     ];
     atpClausalAnswer[run, atpClausalTextValue[#1, text, #2] &, spec, opts]
 ]
