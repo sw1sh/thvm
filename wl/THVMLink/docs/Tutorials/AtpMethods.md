@@ -87,7 +87,19 @@ TFindProof["InverseOfInverse", "AbelianGroupAxioms", "RelevantAxioms", Method ->
 ```
 <!-- => <|"Kept" -> {Inactive[Equal][a_ ⊗ (b_ ⊗ c_), (a_ ⊗ b_) ⊗ c_], Inactive[Equal][a_ ⊗ b_, b_ ⊗ a_], Inactive[Equal][a_ ⊗ OverTilde[1], a_], Inactive[Equal][a_ ⊗ OverBar[a_], OverTilde[1]]}, "Dropped" -> {}, "Mode" -> "SInE"|> -->
 
-### Weighted premise selection for clausal search
+### Premise selection for clausal search
+
+`Method -> {"Clausal", "AxiomRelevance" -> "SInE"}` runs the clausal
+SInE attempt in the Wolfram Kernel. For polymorphic first-order input it
+selects original formulas before type erasure. Use
+`{"SInE", "SineTolerance" -> 3, "SineDepth" -> 2, "SineGenerality" -> 8}`
+as the value of `"AxiomRelevance"` to tune the relative trigger tolerance,
+propagation depth, and unconditional frequency threshold. A depth of 0
+continues to closure. A tolerance of [Infinity]() permits every symbol
+in a formula to trigger it. The FindProof equivalent is
+`--fof-sup=1 --fof-sup-only=sup-sine` with
+`--formula-sine-tolerance`, `--formula-sine-depth`, and
+`--formula-sine-generality`. Use `-1` for unlimited tolerance on the command line.
 
 `Method -> {"Clausal", "AxiomRelevance" -> "MePo"}` runs the clausal
 superposition attempt with weighted premise selection in the Wolfram
