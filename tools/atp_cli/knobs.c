@@ -159,6 +159,7 @@ static const AtpKnob KNOBS[] = {
   {"fof-sup-only",           "THVM_ATP_FOF_SUP_ONLY",    1, "(superposition lane: run only the named attempt with the whole slice; env = one attempt the --fol-* knobs configure)"},
   {"fol-sup",                "THVM_FOL_SUP",             1, "(clausal pre-pass superposition calculus: equality literals below predicate literals, eligible-literal factoring and equality inferences, superposition into the non-smaller side; 0 off)"},
   {"fol-discount",           "THVM_FOL_DISCOUNT",        1, "(clausal pre-pass Discount loop: only active clauses simplify; the given is re-checked and backward-simplifies the active set as it activates; 0 off = the Otter loop)"},
+  {"fol-fsr",                "THVM_FOL_FSR",             1, "(forward subsumption resolution: 0 off, 1 all clausal attempts, 2 Discount attempts only)"},
   {"fol-awr",                "THVM_FOL_AWR",             1, "(clausal pre-pass age:weight ratio A:W, e.g. 1:1; overrides --fol-age-ratio)"},
   {"fof-stats",              "THVM_ATP_FOF_STATS",       0, "(front-end probe: clausify, print component-split stats, exit -- no engine)"},
   {"one-elt-probe",          "THVM_ATP_ONE_ELT_PROBE",   0, "(front-end probe: clausify, run the one-element-model gate (a verified model prints Satisfiable/CounterSatisfiable + FiniteModel), else GaveUp -- no engine)"},

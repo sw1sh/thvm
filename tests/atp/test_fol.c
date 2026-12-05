@@ -2968,6 +2968,54 @@ int main(void) {
     cnf_free(s);
   }
 
+  TEST_BEGIN("fol/forward-subsumption-resolution");
+  for (u8 mode = 0u; mode < 4u; mode++) {
+    CnfState *s = cnf_init(16);
+    if ((mode & 1u) == 0u) {
+      cnf_idx_disable(s);
+    }
+    cnf_set_retain_dead(s);
+    cnf_set_discount(s, 1u);
+    cnf_set_fsr(s, 1u);
+    cnf_set_awr(s, 1u, 0u);
+    FolClause *side = fol_clause_new(2);
+    side->lits[0] = (FolLit){.atom = pred1(P_Q, v(0)), .sign = 0};
+    side->lits[1] = (FolLit){.atom = pred1(P_P, pred1(L_f, v(0))), .sign = 0};
+    cnf_add_clause(s, side);
+    FolClause *target = fol_clause_new(3);
+    target->lits[0] = (FolLit){.atom = pred1(P_P, pred1(L_f, k(L_a))), .sign = 1};
+    target->lits[1] = (FolLit){.atom = pred1(P_Q, k(L_a)), .sign = 0};
+    target->lits[2] = (FolLit){.atom = pred1(P_R, k(L_b)), .sign = 0};
+    if ((mode & 2u) == 0u) {
+      cnf_add_clause(s, target);
+      CHECK(cnf_step(s) == ATP_RUNNING && cnf_step(s) == ATP_RUNNING);
+    } else {
+      CHECK(cnf_step(s) == ATP_RUNNING);
+      u32 partner_epoch = s->idx_epoch;
+      cnf_consider(s, target, FOL_INF_INPUT, FOL_NO_PARENT, FOL_NO_PARENT);
+      CHECK_EQ(s->idx_epoch, partner_epoch);
+    }
+    CHECK(s->n == 3u && s->clauses[1] == NULL && cnf_clause_at(s, 1u) == target);
+    CHECK(s->n == 3u && s->clauses[2] != NULL && s->clauses[2]->n_lits == 2u &&
+          s->trace[2].rule == FOL_INF_RESOLVE &&
+          s->trace[2].parent_a == 0u && s->trace[2].parent_b == 1u);
+    cnf_free(s);
+  }
+
+  TEST_BEGIN("fol/subsumption-resolution-consistent-matching");
+  {
+    FolLit side_lits[] = {{.atom = pred1(P_P, v(0)), .sign = 0},
+                          {.atom = pred1(P_Q, v(0)), .sign = 0}};
+    FolLit target_lits[] = {{.atom = pred1(P_P, k(L_a)), .sign = 1},
+                            {.atom = pred1(P_Q, k(L_b)), .sign = 0},
+                            {.atom = pred1(P_P, k(L_b)), .sign = 1}};
+    FolClause side = {.lits = side_lits, .n_lits = 2};
+    CHECK_EQ(fol_subresolve_pivot(&side, target_lits, 3u, 1u), 2u);
+    CHECK_EQ(fol_subresolve_pivot(&side, target_lits, 2u, 1u), FOL_MAX_LITS);
+    target_lits[1].sign = 1;
+    CHECK_EQ(fol_subresolve_pivot(&side, target_lits, 3u, 1u), FOL_MAX_LITS);
+  }
+
   TEST_BEGIN("fol/sat-sup-discount-saturates-satisfiable");
   {
     // P(a) | Q(a), ~P(a), a = b: satisfiable; the Discount loop must

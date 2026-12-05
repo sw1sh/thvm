@@ -761,6 +761,13 @@ static i32 cnf_add_clause_traced(CnfState *s, FolClause *c,
     g_fol_lost++;
     return -1;
   }
+  if (s->n_passive >= s->cap_passive) {
+    cnf_grow(&s->cap_passive, (u8 **)&s->passive, sizeof(u32));
+    if (s->n_passive >= s->cap_passive) {
+      g_fol_lost++;
+      return -1;
+    }
+  }
   if (s->n >= s->cap) {
     // Grow the parallel per-clause arrays together, bumping cap only
     // when every realloc lands (each success is committed so a
@@ -880,13 +887,6 @@ static i32 cnf_add_clause_traced(CnfState *s, FolClause *c,
     s->cpeq[id] = s->cfbl[id] = 0u;
     s->cstamp[id] = 0u;
     if (!s->discount) cnf_idx_sub_insert(s, id);
-  }
-  if (s->n_passive >= s->cap_passive) {
-    cnf_grow(&s->cap_passive, (u8 **)&s->passive, sizeof(u32));
-    if (s->n_passive >= s->cap_passive) {
-      g_fol_lost++;
-      return -1;
-    }
   }
   s->passive[s->n_passive++] = id;   // age (FIFO) lane
   cnf_pq_push(s, id);                // pick-best lane
@@ -1790,6 +1790,11 @@ fn void cnf_set_wpo(CnfState *s, const WpoConfig *wpo) { if (s) { s->cnf_wpo = w
 fn void cnf_set_select(CnfState *s, CnfSelection sel) { if (s) { s->cnf_select = sel; cnf_elig_invalidate(s); } }
 fn void cnf_set_sup(CnfState *s, u8 on) { if (s) { s->sup_on = on; cnf_elig_invalidate(s); } }
 fn void cnf_set_discount(CnfState *s, u8 on) { if (s) { s->discount = on; } }
+fn void cnf_set_fsr(CnfState *s, u8 on) {
+  if (s != NULL) {
+    s->fsr = on;
+  }
+}
 fn void cnf_set_awr(CnfState *s, u32 age, u32 wt) { if (s) { s->awr_age = age; s->awr_wt = wt; } }
 fn void cnf_set_lrs(CnfState *s, u8 on) { if (s) { s->lrs_on = on; s->lrs_wcap = ~0u; } }
 
@@ -2621,6 +2626,122 @@ static u8 cnf_is_subsumed(const CnfState *s, const FolClause *c,
   return hit;
 }
 
+typedef struct {
+  const FolClause *clause;
+  const FolLit    *frozen;
+  u64              bipolar;
+  u32              weight;
+  u32              assumptions;
+} CnfFsrTarget;
+
+static u32 cnf_fsr_try(const CnfState *s, u32 side, const CnfFsrTarget *target) {
+  if (cnf_late_tick()) {
+    return FOL_MAX_LITS;
+  }
+  const FolClause *a = s->clauses[side];
+  if (a == NULL || a == target->clause || !s->cpicked[side] ||
+      a->n_lits > target->clause->n_lits || s->cweight[side] > target->weight ||
+      (s->cmask[side] & ~target->bipolar) != 0ull ||
+      !cnf_aset_subset(s, s->cassume[side], target->assumptions)) {
+    return FOL_MAX_LITS;
+  }
+  return fol_subresolve_pivot(a, target->frozen, target->clause->n_lits, s->cnvars[side]);
+}
+
+static u32 cnf_fsr_find(CnfState *s, const CnfFsrTarget *target, u32 *pivot) {
+  const FolClause *c = target->clause;
+  if (!s->idx_on) {
+    for (u32 i = 0; i < s->n_active && !g_cnf_late; i++) {
+      u32 side = s->active[i];
+      *pivot = cnf_fsr_try(s, side, target);
+      if (*pivot != FOL_MAX_LITS) {
+        return side;
+      }
+    }
+    return FOL_NO_PARENT;
+  }
+  u64 keys[4u * FOL_MAX_LITS];
+  u32 nkeys = 0u;
+  for (u32 i = 0; i < c->n_lits && !g_cnf_late; i++) {
+    Term atom = c->lits[i].atom;
+    if (term_tag(atom) != TAG_CTR) {
+      continue;
+    }
+    u64 a0 = cnf_idx_arg0(atom);
+    for (u8 sign = 0; sign < 2; sign++) {
+      u64 args[2] = {a0, CNF_ARG_VAR};
+      u32 passes = a0 == CNF_ARG_VAR || a0 == CNF_ARG_NONE ? 1u : 2u;
+      for (u32 k = 0; k < passes; k++) {
+        u64 key = cnf_idx_fine_key(atom, sign, args[k]);
+        u32 seen = 0u;
+        while (seen < nkeys && keys[seen] != key) {
+          seen++;
+        }
+        if (seen != nkeys) {
+          continue;
+        }
+        keys[nkeys++] = key;
+        const FolIdxBucket *b = cnf_idx_bucket(&s->idx_fsub, key, 0u);
+        for (u32 e = 0; b != NULL && e < b->n; e++) {
+          if (cnf_late_tick()) {
+            return FOL_NO_PARENT;
+          }
+          u32 side = (u32)b->ents[e];
+          *pivot = cnf_fsr_try(s, side, target);
+          if (*pivot != FOL_MAX_LITS) {
+            return side;
+          }
+        }
+      }
+    }
+  }
+  for (u32 e = 0; e < s->n_fsw && !g_cnf_late; e++) {
+    u32 side = s->idx_fsub_wc[e];
+    *pivot = cnf_fsr_try(s, side, target);
+    if (*pivot != FOL_MAX_LITS) {
+      return side;
+    }
+  }
+  return FOL_NO_PARENT;
+}
+
+static FolClause *cnf_fsr_shorten(CnfState *s, const FolClause *c,
+                                  const FolLit *frozen, u32 ca, u32 *side) {
+  if (c->n_lits == 0u || c->n_lits > FOL_MAX_LITS || s->n_active == 0u) {
+    return NULL;
+  }
+  u64 bipolar = cnf_mask_for(s, c);
+  for (u32 i = 0; i < c->n_lits; i++) {
+    FolLit opposite = c->lits[i];
+    opposite.sign ^= 1u;
+    FolClause one = {.lits = &opposite, .n_lits = 1u};
+    bipolar |= cnf_mask_for(s, &one);
+  }
+  u64 mark = HEAP_NEXT, gc_snap = gc_count(), kbo_snap = cnf_kbo_call_count();
+  FolLit scratch[FOL_MAX_LITS];
+  if (frozen == NULL) {
+    fol_freeze_lits(c, scratch);
+    frozen = scratch;
+  }
+  CnfFsrTarget target = {c, frozen, bipolar, cnf_clause_weight(c), ca};
+  u32 pivot = FOL_MAX_LITS;
+  *side = cnf_fsr_find(s, &target, &pivot);
+  cnf_reclaim(mark, gc_snap, kbo_snap);
+  if (*side == FOL_NO_PARENT) {
+    return NULL;
+  }
+  FolClause *d = fol_clause_new(c->n_lits - 1u);
+  if (d != NULL) {
+    for (u32 i = 0, j = 0; i < c->n_lits; i++) {
+      if (i != pivot) {
+        d->lits[j++] = c->lits[i];
+      }
+    }
+    fol_clause_canon_vars(d);
+  }
+  return d;
+}
+
 // Backward demodulation: when a fresh unit positive equality lands,
 // re-normalize every existing clause through it.  Modified clauses
 // take a fresh id (the old slot gets NULLed + deferred-free); the
@@ -3024,6 +3145,31 @@ static void cnf_consider(CnfState *s, FolClause *c,
   if (cnf_is_subsumed(s, c, asum) || g_cnf_late) {
     if (g_cnf_late) s->status = ATP_ABORTED;
     goto discard;
+  }
+  if (s->fsr) {
+    u32 side;
+    FolClause *d = cnf_fsr_shorten(s, c, NULL, asum, &side);
+    if (g_cnf_late) {
+      s->status = ATP_ABORTED;
+      goto discard;
+    }
+    if (d != NULL) {
+      // Record the generating inference before replacing its conclusion.
+      i32 orig = cnf_add_clause_traced(s, c, rule, parent_a, parent_b);
+      if (orig >= 0) {
+        cnf_retire(s, (u32)orig);
+        c = d;
+        rule = FOL_INF_RESOLVE;
+        parent_a = side;
+        parent_b = (u32)orig;
+        if (fol_clause_is_empty(c)) {
+          cnf_empty_derived(s, c, rule, parent_a, parent_b);
+          return;
+        }
+      } else {
+        fol_clause_free(d);
+      }
+    }
   }
   // Store (splitting into guarded components when avatar applies);
   // run the backward passes for every fresh QUEUED clause -- the one
@@ -3584,6 +3730,31 @@ static void cnf_ueq_register(CnfState *s, u32 id) {
   if (d & 2u) cnf_ueq_push(s, id, 1u);
 }
 
+static u8 cnf_forward_subresolve(CnfState *s, u32 target) {
+  u32 side;
+  FolClause *d = cnf_fsr_shorten(s, s->clauses[target], s->cfrozen[target],
+                                 s->cassume[target], &side);
+  if (d == NULL) {
+    return 0u;
+  }
+  u32 before = s->n;
+  if (fol_clause_is_empty(d)) {
+    cnf_empty_derived(s, d, FOL_INF_RESOLVE, side, target);
+    if (s->n == before && s->status == ATP_RUNNING) {
+      return 0u;
+    }
+  } else {
+    if (cnf_store_new(s, d, FOL_INF_RESOLVE, side, target, 0u) < 0) {
+      fol_clause_free(d);
+      return 0u;
+    }
+  }
+  if (s->clauses[target] != NULL) {
+    cnf_retire(s, target);
+  }
+  return 1u;
+}
+
 // One Otter-style given-clause step.
 fn AtpStatus cnf_step(CnfState *s) {
   if (s == NULL) return ATP_ABORTED;
@@ -3622,6 +3793,17 @@ fn AtpStatus cnf_step(CnfState *s) {
       cnf_flush_deferred(s);
       return s->status;
     }
+  }
+  if (s->fsr && cnf_forward_subresolve(s, given_id)) {
+    s->step++;
+    cnf_flush_deferred(s);
+    return s->status;
+  }
+  if (g_cnf_late) {
+    s->status = ATP_ABORTED;
+    return s->status;
+  }
+  if (s->discount) {
     cnf_idx_sub_insert(s, given_id);
     cnf_backward_subsume(s, given_id);
     if (s->status != ATP_RUNNING) return s->status;

@@ -254,8 +254,18 @@ runs one attempt with the whole slice, and `--fof-sup-only=env` one the
 `--fol-*` knobs configure, for tuning. The rest of the list (large SInE
 cones of 5k-50k clauses, and runs that fill the term heap with a million
 passive clauses in 10 s) needs what Vampire has and this engine lacks:
-the limited-resource strategy tuned to the run, subsumption resolution, and
-a faster inner loop.
+the limited-resource strategy tuned to the run and a faster inner loop.
+
+Forward subsumption resolution uses active clauses to simplify a newly
+derived clause before splitting and again at selection. One substitution
+must match the active clause's literals into
+distinct target literals, with one complementary pair. The result removes
+the target literal in that pair. The proof records both parents in a
+resolution step. An AVATAR side clause can simplify only when the target's
+assumptions contain the side clause's assumptions. Use `--fol-fsr=1` for
+all clausal attempts or `--fol-fsr=2` for Discount attempts.
+The simplification rule is described in
+[SAT-Based Subsumption Resolution](https://arxiv.org/abs/2401.17832).
 
 Run the opt-in formula-level SInE attempt with `FindProof --fof-sup=1 --fof-sup-only=sup-sine
 --wall=20 problem.p`. The selector counts symbol occurrences per formula

@@ -458,6 +458,66 @@ fn u8 fol_subsumes_frozen(const FolClause *c1, const FolLit *frozen, u32 n2) {
   return fol_subsumes_frozen_nv(c1, frozen, n2, fol_clause_nvars(c1));
 }
 
+// Find a multiset match with exactly one opposite-polarity pair. Resolving
+// that pair leaves only literals already in the target's remainder.
+static u32 fol_subresolve_pivot(const FolClause *side, const FolLit *target,
+                                u32 n, u32 nvars) {
+  if (side->n_lits > n || n > FOL_MAX_LITS) {
+    return FOL_MAX_LITS;
+  }
+  u64 same[FOL_MAX_LITS], opposite[FOL_MAX_LITS];
+  u32 forced = FOL_MAX_LITS;
+  RewriteSubst subst;
+  for (u32 i = 0; i < side->n_lits; i++) {
+    FolLit lit = side->lits[i];
+    same[i] = opposite[i] = 0ull;
+    for (u32 j = 0; j < n; j++) {
+      if (cnf_late_tick()) {
+        return FOL_MAX_LITS;
+      }
+      if (nvars != 0u) {
+        memset(subst.bindings, 0, (size_t)nvars * sizeof(Term));
+      }
+      if (thvm_match(lit.atom, target[j].atom, &subst)) {
+        u64 *matches = (lit.sign == target[j].sign) ? same : opposite;
+        matches[i] |= 1ull << j;
+      }
+    }
+    if (same[i] == 0ull) {
+      if (opposite[i] == 0ull || forced != FOL_MAX_LITS) {
+        return FOL_MAX_LITS;
+      }
+      forced = i;
+    }
+  }
+  for (u32 i = 0; i < side->n_lits; i++) {
+    if ((forced != FOL_MAX_LITS && forced != i) || opposite[i] == 0ull) {
+      continue;
+    }
+    u8 order[FOL_MAX_LITS];
+    order[0] = (u8)i;
+    for (u32 k = 0, out = 1u; k < side->n_lits; k++) {
+      if (k != i) {
+        order[out++] = (u8)k;
+      }
+    }
+    for (u64 m = opposite[i]; m != 0ull; m &= m - 1ull) {
+      u32 pivot = (u32)__builtin_ctzll(m);
+      if (cnf_late_tick()) {
+        return FOL_MAX_LITS;
+      }
+      if (nvars != 0u) {
+        memset(subst.bindings, 0, (size_t)nvars * sizeof(Term));
+      }
+      if (thvm_match(side->lits[i].atom, target[pivot].atom, &subst) &&
+          fol_subsume_rec(side, order, same, 1u, target, 1ull << pivot, &subst, nvars)) {
+        return pivot;
+      }
+    }
+  }
+  return FOL_MAX_LITS;
+}
+
 // Freeze `c`'s literals into `out` (size >= c->n_lits): variables
 // renamed apart by FOL_RENAME_OFFSET so a matcher treats them as
 // constants.

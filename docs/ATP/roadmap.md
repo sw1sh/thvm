@@ -38,8 +38,10 @@ arithmetic).
    inference (TypeTheory re-proves each inference with its own tactics).
    The `sup` lane is the first part: the superposition calculus, the
    Discount loop, oriented demodulation and AVATAR, run as short attempts
-   in the CNF/FOF schedule. Subsumption resolution, the limited-resource
-   strategy tuned to the run, and a faster inner loop remain.
+   in the CNF/FOF schedule. Forward subsumption resolution is available
+   as an optional simplification with a single complementary match.
+   The limited-resource strategy tuned to the run and a faster inner
+   loop remain.
 3. **Arithmetic (TFA)**: evaluation of ground arithmetic, theory axioms,
    theory normalization, a decision procedure for the conjectures
    arithmetic decides, and in it matching modulo arithmetic, the instances

@@ -1493,6 +1493,7 @@ typedef struct {
   int    lpo;         // LPO over the precedence instead of KBO
   int    predicate_cone;
   int    formula_sine;
+  int    fsr;         // 0 off, 1 all attempts, 2 Discount attempts only
 } FofPpCfg;
 
 static long fof_env_long(const char *name, long dflt) {
@@ -1633,6 +1634,12 @@ static int fof_clausal_prepass_once(FolClause **cls, const u8 *ccnj, int ncl,
   if (cfg->lrs) cnf_set_lrs(s, 1u);
   cnf_set_sup(s, (u8)cfg->sup);
   cnf_set_discount(s, (u8)cfg->discount);
+#ifdef THVM_TPTP_EMBEDDED
+  long fsr = cfg->fsr;
+#else
+  long fsr = fof_env_long("THVM_FOL_FSR", 0);
+#endif
+  cnf_set_fsr(s, (u8)(fsr == 1 || (fsr == 2 && cfg->discount)));
   cnf_set_awr(s, cfg->awr_age, cfg->awr_wt);
   if (cfg->goal_tier >= 0) s->goal_tier = (u32)cfg->goal_tier;
   // --proof: keep backward-subsumed clauses printable and remember

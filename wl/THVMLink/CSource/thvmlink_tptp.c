@@ -112,7 +112,7 @@ static void tptp_reset(void) {
   thvm_kbo_invalidate();
 }
 
-static const char *tptp_solve(const char *text, double deadline) {
+static const char *tptp_solve(const char *text, double deadline, int fsr) {
   char *pre = tp_preprocess(g_cli_probpath, text);
   cli_fe_check("TPTP preprocessing");
   int plain_tff = 0;
@@ -168,6 +168,7 @@ static const char *tptp_solve(const char *text, double deadline) {
     }
     g_cli_fe_deadline = lane_end;
     cfg.share = 1.0;
+    cfg.fsr = fsr;
     u64 lost = g_fol_lost;
     int result = fof_clausal_prepass(clauses, goals, count, &cfg);
     g_fol_lost = lost;
@@ -186,10 +187,8 @@ static const char *tptp_solve(const char *text, double deadline) {
   return cli_wall_now() >= deadline ? "Timeout" : "GaveUp";
 }
 
-EXTERN_C DLLEXPORT int thvm_wl_tptp_solve(WolframLibraryData libData,
-                                          mint argc, MArgument *args,
-                                          MArgument res) {
-  (void)argc;
+static int tptp_library_solve(WolframLibraryData libData, MArgument *args,
+                              MArgument res, int fsr) {
   char *text = MArgument_getUTF8String(args[0]);
   double seconds = MArgument_getReal(args[1]);
   if (atomic_flag_test_and_set(&g_tptp_busy)) {
@@ -231,7 +230,7 @@ EXTERN_C DLLEXPORT int thvm_wl_tptp_solve(WolframLibraryData libData,
     thvm_heap_exhausted = 0;
     g_tp_giveup_trap_why[0] = '\0';
     if (setjmp(recovery) == 0) {
-      status = seconds > 0.0 ? tptp_solve(text, deadline) : "Timeout";
+      status = seconds > 0.0 ? tptp_solve(text, deadline, fsr) : "Timeout";
     } else {
       status = cli_fe_late() ? "Timeout" : thvm_heap_exhausted ? "ResourceOut" : "Error";
       g_cli_prepass_proof = NULL;
@@ -275,4 +274,23 @@ EXTERN_C DLLEXPORT int thvm_wl_tptp_solve(WolframLibraryData libData,
   }
   free(output);
   return err;
+}
+
+EXTERN_C DLLEXPORT int thvm_wl_tptp_solve(WolframLibraryData libData,
+                                         mint argc, MArgument *args,
+                                         MArgument res) {
+  (void)argc;
+  return tptp_library_solve(libData, args, res, 0);
+}
+
+EXTERN_C DLLEXPORT int thvm_wl_tptp_solve_fsr(WolframLibraryData libData,
+                                             mint argc, MArgument *args,
+                                             MArgument res) {
+  (void)argc;
+  mint fsr = MArgument_getInteger(args[2]);
+  if (fsr < 0 || fsr > 2) {
+    libData->UTF8String_disown(MArgument_getUTF8String(args[0]));
+    return LIBRARY_FUNCTION_ERROR;
+  }
+  return tptp_library_solve(libData, args, res, (int)fsr);
 }

@@ -127,6 +127,37 @@ VerificationTest[
 ]
 
 VerificationTest[
+    With[{text = "fof(side, axiom, ! [X] : (q(X) | p(f(X)))).\nfof(target, axiom, (~p(f(a)) | q(a))).\nfof(g, conjecture, q(a))."},
+        Block[{WolframInstitute`THVMLink`ATP`Private`atpFindProofBinary = Missing["NotFound"] &},
+            TFindProof["TPTP" -> text, {"Status", "UsedAxioms"},
+                Method -> {"Clausal", "ForwardSubsumptionResolution" -> True}, TimeConstraint -> 20]
+        ]
+    ],
+    <|"Status" -> "Theorem", "UsedAxioms" -> {"side", "target"}|>,
+    TestID -> "ATP/clausal/tptp-text-forward-subsumption-resolution"
+]
+
+VerificationTest[
+    FailureQ[TFindProof["TPTP" -> $atpClausalTyped, "Status",
+        Method -> {"Clausal", "ForwardSubsumptionResolution" -> "Unsupported"}]],
+    True,
+    {TFindProof::clausalfsr},
+    TestID -> "ATP/clausal/invalid-forward-subsumption-resolution"
+]
+
+VerificationTest[
+    Block[{WolframInstitute`THVMLink`ATP`Private`atpRunLimited =
+        Function[{argv, seconds, merge},
+            <|"Output" -> If[MemberQ[argv, "--fol-fsr=2"], "% SZS status Theorem\n", ""],
+                "TimedOut" -> False|>]},
+        TFindProof[q[a], {q[a]}, "Status",
+            Method -> {"Clausal", "ForwardSubsumptionResolution" -> "Discount"}]
+    ],
+    "Proved",
+    TestID -> "ATP/clausal/forward-subsumption-resolution-process-argument"
+]
+
+VerificationTest[
     With[{
         prove = Function[{text, seconds},
             TFindProof["TPTP" -> text, "Status", TimeConstraint -> seconds]

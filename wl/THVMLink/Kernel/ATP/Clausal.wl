@@ -24,6 +24,8 @@ TFindProof::notptplink = "The loaded THVMLink library does not provide in-proces
 TFindProof::noclausal = "The clausal prover FindProof was not found: set THVM_FINDPROOF to its path, or put FindProof in the paclet's LibraryResources or on the PATH.";
 TFindProof::clausalspec = "Method -> \"Clausal\" gives the specs \"Status\", \"UsedAxioms\", \"TPTP\" and \"ProofSteps\", not `1`.";
 TFindProof::clausalterm = "`1` cannot be written as a first-order TPTP formula.";
+TFindProof::clausalfsr = "\"ForwardSubsumptionResolution\" must be Automatic, True, False or \"Discount\".";
+TFindProof::clausalfsrlink = "The loaded THVMLink library does not provide in-process forward subsumption resolution.";
 
 $atpClausalSpecs = {"Status", "UsedAxioms", "TPTP", "ProofSteps"};
 
@@ -98,12 +100,14 @@ atpClausalReason[szs_String] := Switch[szs,
     _, "FindProof gave up (SZS status " <> szs <> ")"]
 
 (* One FindProof run on TPTP problem text: <|"SZS", "Proof"|>. *)
-atpClausalRunText[problem_String, tc_] := Module[{bin = atpFindProofBinary[], file, run, out},
+atpClausalRunText[problem_String, tc_, fsr_] := Module[{bin = atpFindProofBinary[], file, args, run, out},
     If[ MissingQ[bin], Throw[atpFailure[TFindProof::noclausal], "TATPError"]];
     file = FileNameJoin[{$TemporaryDirectory, "thvm_clausal_" <> CreateUUID[] <> ".p"}];
     Export[file, problem, "Text"];
+    args = Join[{bin, "--schedule", "--szs", "--proof", "--wall=" <> ToString[Max[1, Ceiling[tc]]]},
+        If[fsr === Automatic, {}, {"--fol-fsr=" <> ToString[fsr]}], {file}];
     run = WithCleanup[
-        atpRunLimited[bin <> " --schedule --szs --proof --wall=" <> ToString[Max[1, Ceiling[tc]]] <> " " <> file, tc + 10],
+        atpRunLimited[args, tc + 10, False],
         Quiet[DeleteFile[file]]];
     out = run["Output"];
     <|"SZS" -> First[StringCases[out, "SZS status " ~~ s : WordCharacter .. :> s], If[TrueQ[run["TimedOut"]], "Timeout", "NoStatus"]],
@@ -116,11 +120,21 @@ $atpTptpSolveFn := $atpTptpSolveFn = Quiet[WolframInstitute`THVMLink`Private`loa
     LibraryDataType[ByteArray]
 ]];
 
+$atpTptpSolveFsrFn := $atpTptpSolveFsrFn = Quiet[WolframInstitute`THVMLink`Private`load[
+    "thvm_wl_tptp_solve_fsr", {"UTF8String", Real, Integer}, LibraryDataType[ByteArray]
+]];
+
 $TPTPInProcess := MatchQ[$atpTptpSolveFn, _LibraryFunction]
 
-atpTptpRunText[problem_String, tc_] := Module[{out, split},
+atpTptpRunText[problem_String, tc_, fsr_] := Module[{out, split},
     If[! TrueQ[$TPTPInProcess], Throw[atpFailure[TFindProof::notptplink], "TATPError"]];
-    out = $atpTptpSolveFn[problem, N[tc]];
+    out = If[fsr === Automatic || fsr === 0,
+        $atpTptpSolveFn[problem, N[tc]],
+        If[! MatchQ[$atpTptpSolveFsrFn, _LibraryFunction],
+            Throw[atpFailure[TFindProof::clausalfsrlink], "TATPError"]
+        ];
+        $atpTptpSolveFsrFn[problem, N[tc], fsr]
+    ];
     If[! MatchQ[out, _ByteArray], Return[<|"SZS" -> "Error", "Proof" -> ""|>]];
     out = ByteArrayToString[out, "UTF-8"];
     split = First[StringPosition[out, "\n", 1], {0, 0}][[1]];
@@ -342,7 +356,7 @@ atpProofSteps[proof_String] := atpTstpStep /@ atpTstpRecords[proof]
 
 (* One FindProof run on the problem: <|"SZS", "Proof", "Cited"|>, Cited being the axiom numbers the
    proof's leaves cite. *)
-atpClausalRun[conjecture_, axioms_List, tc_] := With[{r = atpClausalRunText[atpClausalProblem[conjecture, axioms], tc]},
+atpClausalRun[conjecture_, axioms_List, tc_, fsr_] := With[{r = atpClausalRunText[atpClausalProblem[conjecture, axioms], tc, fsr]},
     Append[r, "Cited" -> Union[ToExpression /@ StringCases[r["Proof"], RegularExpression["file\\([^,()]*,\\s*ax(\\d+)\\s*\\)"] -> "$1"]]]
 ]
 
@@ -364,22 +378,27 @@ atpClausalTextValue[r_, text_, "UsedAxioms"] := If[ atpClausalStatus[r["SZS"]] =
 atpClausalTextValue[r_, text_, "TPTP"] := atpClausalValue[r, {}, "TPTP"];
 atpClausalTextValue[r_, text_, "ProofSteps"] := atpClausalValue[r, {}, "ProofSteps"];
 
-(* run[tc] is the FindProof run, value[r, spec] one spec's value from it. *)
+(* run[tc, fsr] runs the prover. value[r, spec] reads one return property. *)
 atpClausalAnswer[run_, value_, spec_, opts___] := Catch[
-    Module[{specs = Replace[spec, {All -> $atpClausalSpecs, s_String :> {s}}], tc, r},
+    Module[{specs = Replace[spec, {All -> $atpClausalSpecs, s_String :> {s}}], method, fsr, tc, r},
         If[ ! SubsetQ[$atpClausalSpecs, specs], Throw[atpFailure[TFindProof::clausalspec, spec], "TATPError"]];
+        method = OptionValue[TFindProof, {opts}, Method];
+        fsr = Switch[atpMethodSubopt[method, "ForwardSubsumptionResolution", Automatic],
+            Automatic, Automatic, False, 0, True, 1, "Discount", 2,
+            _, Throw[atpFailure[TFindProof::clausalfsr], "TATPError"]
+        ];
         tc = Replace[OptionValue[TFindProof, {opts}, TimeConstraint], Except[_?NumericQ] -> 60];
-        r = run[tc];
+        r = run[tc, fsr];
         If[ StringQ[spec], value[r, spec], AssociationMap[value[r, #] &, specs]]
     ],
     "TATPError"
 ]
 
 atpClausal[conjecture_, axioms_List, spec_, opts___] := With[{ax = Flatten[{axioms}]},
-    atpClausalAnswer[atpClausalRun[conjecture, ax, #] &, atpClausalValue[#1, ax, #2] &, spec, opts]]
+    atpClausalAnswer[atpClausalRun[conjecture, ax, #1, #2] &, atpClausalValue[#1, ax, #2] &, spec, opts]]
 
 atpClausalText[text_String, spec_, opts___] :=
-    atpClausalAnswer[atpTptpRunText[text, #] &, atpClausalTextValue[#1, text, #2] &, spec, opts]
+    atpClausalAnswer[atpTptpRunText[text, #1, #2] &, atpClausalTextValue[#1, text, #2] &, spec, opts]
 
 End[];
 

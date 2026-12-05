@@ -3077,6 +3077,7 @@ typedef struct {
   // subsumes and backward-demodulates the active set.  Off: the Otter
   // loop, where every stored clause simplifies and is simplified.
   u8          discount;
+  u8          fsr;           // forward subsumption resolution
   // Active unit positive equalities (the demod rule list): ids append
   // when such a clause moves to active; slots NULLed by backward
   // subsumption are skipped lazily.
@@ -3320,6 +3321,7 @@ fn void      cnf_set_sup     (CnfState *s, u8 on);
 // Discount loop on/off (see CnfState.discount).  Call before any
 // clause is added.
 fn void      cnf_set_discount(CnfState *s, u8 on);
+fn void      cnf_set_fsr(CnfState *s, u8 on);
 // Age:weight ratio of given-clause selection: `age` oldest-first picks
 // then `wt` lightest-first picks, repeating.  0:0 restores age_ratio.
 fn void      cnf_set_awr     (CnfState *s, u32 age, u32 wt);
