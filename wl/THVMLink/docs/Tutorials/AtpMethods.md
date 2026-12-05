@@ -291,6 +291,13 @@ the names cited by the proof's `file` sources. Vampire's
 the text in the Wolfram Kernel and return a [Failure]() if the native
 entry is unavailable.
 
+The native route reads higher-order `thf` input with monomorphic types
+or rank-one polymorphism. Use explicit type arguments with polymorphic
+symbols, for example `id @ (list @ $i) @ X`. The native prover selects a
+bounded set of type instances. `"UsedAxioms"` reports the names of the
+original axioms for the instances cited in the proof. A higher-order
+search that exhausts the encoding returns `"GaveUp"`.
+
 ## Suboptions
 
 The suboptions of a configuration are:
