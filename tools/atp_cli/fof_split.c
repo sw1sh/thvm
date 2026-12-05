@@ -51,6 +51,8 @@
 #define FOF_SPLIT_MAX_POS  8    // per-or-clause width cap
 #define FOF_SPLIT_MAX_BR   64   // branch-product cap
 
+#include <float.h>
+
 typedef struct {
   int   cnf_ix;                      // clausified-clause index (c<k>)
   int   width;                       // positive-literal count
@@ -1503,10 +1505,17 @@ typedef struct {
                       // lane attempt: weight of its slice of the lane
   int    lpo;         // LPO over the precedence instead of KBO
   int    predicate_cone;
-  int    formula_sine;
+  const AtpSineOptions *formula_sine;
   u32    formula_mepo;
   int    fsr;         // 0 off, 1 all attempts, 2 Discount attempts only
 } FofPpCfg;
+
+typedef struct {
+  u32 mepo_limit;
+  const AtpSineOptions *sine;
+} FofRelevance;
+
+static const AtpSineOptions FOF_SINE_DEFAULT = {3.0f, 2u, 8u};
 
 static long fof_env_long(const char *name, long dflt) {
   const char *e = getenv(name);
@@ -2657,7 +2666,8 @@ static int fof_relevance_stop(void *context) {
   return cli_fe_late();
 }
 
-static u8 *fof_formula_relevance(int ncl, u32 mepo_limit) {
+static u8 *fof_formula_relevance(int ncl, u32 mepo_limit,
+                                 const AtpSineOptions *sine) {
   u32 count = (u32)g_oe_nform;
   if (count == 0 || g_oe_form[count - 1u].clause_end != ncl) {
     return NULL;
@@ -2696,7 +2706,7 @@ static u8 *fof_formula_relevance(int ncl, u32 mepo_limit) {
   AtpSineInput input = {offsets, symbols, seeds, count, ns};
   int ok = mepo_limit != 0
     ? atp_mepo_select(&input, mepo_limit, selected, fof_relevance_stop, NULL)
-    : atp_sine_select(&input, (AtpSineOptions){3.0f, 2u, 8u}, selected, fof_relevance_stop, NULL);
+    : atp_sine_select(&input, *sine, selected, fof_relevance_stop, NULL);
   if (!ok) {
     goto done;
   }
@@ -2718,7 +2728,7 @@ static u8 *fof_formula_relevance(int ncl, u32 mepo_limit) {
     start = r.clause_end;
   }
   fprintf(stderr, "FindProof: formula %s: %d/%d clause(s)\n", method, kept, ncl);
-  if (kept == 0 || (kept == ncl && mepo_limit == 0)) {
+  if (kept == 0) {
     free(clauses);
     clauses = NULL;
   }
@@ -2810,7 +2820,7 @@ static int fof_clausal_prepass(FolClause **cls, const u8 *ccnj, int ncl,
       return 0;
     }
   } else if (cfg->formula_sine || cfg->formula_mepo) {
-    sine_keep = fof_formula_relevance(ncl, cfg->formula_mepo);
+    sine_keep = fof_formula_relevance(ncl, cfg->formula_mepo, cfg->formula_sine);
     if (sine_keep == NULL) {
       return 0;
     }
@@ -2860,16 +2870,19 @@ static const FofPpCfg FOF_SUP_PREDICATES = {
 static const FofPpCfg FOF_SUP_SINE = {
   .name = "sup-sine", .select = CNF_SELECT_NONE, .avatar = 1, .sup = 1,
   .discount = 1, .awr_age = 1, .awr_wt = 4, .goal_tier = -1,
-  .sine = -1, .share = 1.0, .formula_sine = 1,
+  .sine = -1, .share = 1.0,
 };
 
 enum { FOF_MEPO_DEFAULT_LIMIT = 32 };
 
-static int fof_mepo_run(FolClause **cls, const u8 *ccnj, int ncl, u32 limit, int fsr) {
+static int fof_relevance_run(FolClause **cls, const u8 *ccnj, int ncl,
+                             FofRelevance relevance, int fsr) {
   FofPpCfg cfg = FOF_SUP_SINE;
-  cfg.name = "sup-mepo";
-  cfg.formula_sine = 0;
-  cfg.formula_mepo = g_cli_mepo_ranked ? 0u : limit;
+  cfg.name = relevance.mepo_limit > 0 ? "sup-mepo" : "sup-sine";
+  if (!g_cli_relevance_ranked) {
+    cfg.formula_sine = relevance.sine;
+    cfg.formula_mepo = relevance.mepo_limit;
+  }
   cfg.fsr = fsr;
   return fof_clausal_prepass(cls, ccnj, ncl, &cfg);
 }
@@ -2878,26 +2891,56 @@ static int fof_sup_mode(void) {
   return (int)fof_env_long("THVM_ATP_FOF_SUP", 0);
 }
 
-static u32 fof_mepo_limit(void) {
-  const char *limit = getenv("THVM_ATP_FOF_MEPO_LIMIT");
-  if (limit == NULL) {
-    return FOF_MEPO_DEFAULT_LIMIT;
+static u32 fof_uint_option(const char *env, const char *flag, u32 fallback, u32 minimum) {
+  const char *value = getenv(env);
+  if (value == NULL) {
+    return fallback;
   }
   char *end;
-  unsigned long long parsed = strtoull(limit, &end, 10);
-  if (limit[0] < '0' || limit[0] > '9' || *end != '\0' ||
-      parsed == 0u || parsed > UINT32_MAX) {
-    tp_giveup("fof-mepo-limit must be an integer from 1 to 4294967295");
+  unsigned long long parsed = strtoull(value, &end, 10);
+  if (value[0] < '0' || value[0] > '9' || *end != '\0' ||
+      parsed < minimum || parsed > UINT32_MAX) {
+    char why[128];
+    snprintf(why, sizeof why, "%s must be an integer from %u to 4294967295", flag, minimum);
+    tp_giveup(why);
     return 0;
   }
   return (u32)parsed;
 }
 
-static u32 fof_requested_mepo_limit(void) {
-  const char *only = getenv("THVM_ATP_FOF_SUP_ONLY");
-  return only != NULL && strcmp(only, "sup-mepo") == 0 && fof_sup_mode() > 0
-    ? fof_mepo_limit() : 0u;
+static int fof_sine_tolerance_ok(double tol) {
+  return tol == -1.0 || (tol >= 1.0 && tol <= FLT_MAX);
 }
+
+static FofRelevance fof_requested_relevance(AtpSineOptions *sine) {
+  const char *only = getenv("THVM_ATP_FOF_SUP_ONLY");
+  FofRelevance result = {0};
+  if (only == NULL || fof_sup_mode() <= 0) {
+    return result;
+  }
+  if (strcmp(only, "sup-mepo") == 0) {
+    result.mepo_limit = fof_uint_option("THVM_ATP_FOF_MEPO_LIMIT", "fof-mepo-limit",
+                                       FOF_MEPO_DEFAULT_LIMIT, 1u);
+  } else if (strcmp(only, "sup-sine") == 0) {
+    *sine = FOF_SINE_DEFAULT;
+    const char *value = getenv("THVM_ATP_FORMULA_SINE_TOLERANCE");
+    if (value != NULL) {
+      char *end;
+      double tolerance = strtod(value, &end);
+      if (*end != '\0' || !fof_sine_tolerance_ok(tolerance)) {
+        tp_giveup("formula-sine-tolerance must be -1 or a finite number at least 1");
+      }
+      sine->tolerance = (float)tolerance;
+    }
+    sine->depth = fof_uint_option("THVM_ATP_FORMULA_SINE_DEPTH", "formula-sine-depth",
+                                  sine->depth, 0u);
+    sine->generality = fof_uint_option("THVM_ATP_FORMULA_SINE_GENERALITY", "formula-sine-generality",
+                                       sine->generality, 0u);
+    result.sine = sine;
+  }
+  return result;
+}
+
 static int fof_sup_run(FolClause **cls, const u8 *ccnj, int ncl) {
   // THVM_ATP_FOF_SUP_ONLY=<name>: one attempt alone, with the whole wall;
   // =env: one attempt the THVM_FOL_* knobs configure (the tuning entry).
@@ -2905,12 +2948,11 @@ static int fof_sup_run(FolClause **cls, const u8 *ccnj, int ncl) {
   if (only != NULL && strcmp(only, FOF_SUP_PREDICATES.name) == 0) {
     return fof_clausal_prepass(cls, ccnj, ncl, &FOF_SUP_PREDICATES);
   }
-  if (only != NULL && strcmp(only, FOF_SUP_SINE.name) == 0) {
-    return fof_clausal_prepass(cls, ccnj, ncl, &FOF_SUP_SINE);
-  }
-  if (only != NULL && strcmp(only, "sup-mepo") == 0) {
+  AtpSineOptions sine;
+  FofRelevance relevance = fof_requested_relevance(&sine);
+  if (relevance.sine != NULL || relevance.mepo_limit > 0) {
     long fsr = fof_env_long("THVM_FOL_FSR", 0);
-    return fof_mepo_run(cls, ccnj, ncl, fof_mepo_limit(), fsr == 1 || fsr == 2 ? (int)fsr : 0);
+    return fof_relevance_run(cls, ccnj, ncl, relevance, fsr == 1 || fsr == 2 ? (int)fsr : 0);
   }
   if (only != NULL && strcmp(only, "env") == 0) {
     FofPpCfg c;

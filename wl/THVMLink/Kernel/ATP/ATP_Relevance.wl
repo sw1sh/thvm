@@ -176,24 +176,28 @@ $atpSineSelectFn := $atpSineSelectFn = Quiet[load[
     "thvm_wl_atp_sine_select", {{Integer, 1, "Constant"}, Real, Integer, Integer}, {Integer, 1}
 ]];
 
+atpSineArguments[opts_Association] := With[{tolerance = Lookup[opts, "SineTolerance", 3.], depth = Lookup[opts, "SineDepth", 2], generality = Lookup[opts, "SineGenerality", 8]},
+    If[ ! (tolerance === Infinity || TrueQ[NumericQ[tolerance] && tolerance >= 1]) ||
+        ! IntegerQ[depth] || ! (0 <= depth <= 4294967295) ||
+        ! IntegerQ[generality] || ! (0 <= generality <= 4294967295),
+        atpFailure[TFindProof::sineopts],
+        {If[tolerance === Infinity, -1., N[tolerance]], depth, generality}
+    ]
+]
+
 atpSinePartition[axFormList_, conjRaw_, opts_Association] := Module[
-    {nAx, rows, symbols, ids, wire, tolerance, depth, generality, keep, dropAssoc},
+    {nAx, rows, symbols, ids, wire, args, keep, dropAssoc},
     nAx = Length[axFormList];
     If[nAx == 0, Return[<|"Kept" -> {}, "Dropped" -> {}, "Mode" -> "SInE"|>]];
-    tolerance = Lookup[opts, "SineTolerance", 3.];
-    depth = Lookup[opts, "SineDepth", 2];
-    generality = Lookup[opts, "SineGenerality", 8];
-    If[ ! (tolerance === Infinity || TrueQ[NumericQ[tolerance] && tolerance >= 1]) ||
-        ! IntegerQ[depth] || depth < 0 || ! IntegerQ[generality] || generality < 0,
-        Return[atpFailure[TFindProof::sineopts]]
-    ];
+    args = atpSineArguments[opts];
+    If[FailureQ[args], Return[args]];
     rows = Append[atpFnSyms /@ axFormList, atpFnSyms[conjRaw]];
     symbols = DeleteDuplicates[Catenate[rows]];
     ids = AssociationThread[symbols, Range[0, Length[symbols] - 1]];
     wire = Developer`ToPackedArray[Join[
         {Length[symbols], nAx + 1}, Prepend[Accumulate[Length /@ rows], 0], Lookup[ids, Catenate[rows]]
     ]];
-    keep = $atpSineSelectFn[wire, If[tolerance === Infinity, -1., N[tolerance]], depth, generality];
+    keep = $atpSineSelectFn[wire, Sequence @@ args];
     If[ ! VectorQ[keep, IntegerQ] || Length[keep] != nAx, Return[atpFailure[TFindProof::sinenative]]];
     dropAssoc = MapThread[<|"Axiom" -> #1, "Symbols" -> #2, "Reason" -> "SInEUnreachable"|> &,
         {Pick[axFormList, keep, 0], Pick[Most[rows], keep, 0]}];

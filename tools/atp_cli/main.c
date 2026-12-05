@@ -1777,6 +1777,8 @@ int main(int argc, char **argv) {
       // the one-element FiniteModel both print the problem's spelling.
       g_tp_ren_on = 1;
       char *pre = tp_preprocess(file, raw);
+      AtpSineOptions sine;
+      FofRelevance relevance = fof_requested_relevance(&sine);
       // Before the renames: the translation refuses numbers, which
       // tp_unquote_names would turn into constants.
       if (thf_has_record(pre)) {
@@ -1784,7 +1786,7 @@ int main(int argc, char **argv) {
         pre = thf_encode(pre);
       } else if (tff_has_record(pre)) {
         g_fmb_typed = 1;
-        pre = tff_erase_mepo(pre, fof_requested_mepo_limit());
+        pre = tff_erase_relevance(pre, relevance);
       }
       pre = tp_unquote_names(pre);
       tp_shorten_names(pre);
@@ -1811,12 +1813,18 @@ int main(int argc, char **argv) {
       // clausal front-end; pure UEQ input keeps the byte-identical
       // tp_parse path.
       // The fmb slice clausifies unit equality too.
-      if (tp_needs_clausal(pre) || fmb_slice_mode()) tp_fof_load(&tp, pre);
-      else if (fof_sup_mode() > 0)
+      if (g_cli_relevance_ranked && *pre == '\0') {
+        tp_giveup("no relevant TPTP formulas");
+      }
+      if (tp_needs_clausal(pre) || fmb_slice_mode() || relevance.sine != NULL || relevance.mepo_limit > 0) {
+        tp_fof_load(&tp, pre);
+      } else if (fof_sup_mode() > 0) {
         tp_giveup(TP_GATE_SUP_UEQ);
-      else if (getenv("THVM_ATP_ONE_ELT_PROBE") != NULL)
+      } else if (getenv("THVM_ATP_ONE_ELT_PROBE") != NULL) {
         tp_giveup("one-element probe: unit-equality input (no gate)");
-      else tp_parse(&tp, pre);
+      } else {
+        tp_parse(&tp, pre);
+      }
       free(pre);
       int n_neg = 0;
       for (int i = 0; i < tp.n_cls; i++) n_neg += tp.cls[i].neg;

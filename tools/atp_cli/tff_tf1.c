@@ -782,7 +782,7 @@ static void t1_erase_binders(const I10Form *f) {
 
 #include "tff_relevance.c"
 
-static void tf1_run(u32 mepo_limit) {
+static void tf1_run(FofRelevance relevance) {
   memset(&g_t1_ctor, 0, sizeof g_t1_ctor);
   memset(&g_t1_ctors, 0, sizeof g_t1_ctors);
   memset(&g_t1_sym, 0, sizeof g_t1_sym);
@@ -806,8 +806,9 @@ static void tf1_run(u32 mepo_limit) {
       i10_ss_add(&g_t1_names, g_i10_funs.slot[i]->name->base);
     }
   }
-  const u8 *keep = mepo_limit > 0 ? t1_mepo(mepo_limit) : NULL;
-  g_cli_mepo_ranked = keep != NULL;
+  const u8 *keep = (relevance.sine != NULL || relevance.mepo_limit > 0)
+    ? t1_select_relevance(relevance) : NULL;
+  g_cli_relevance_ranked = keep != NULL;
   I10Vec out = {0};
   I10Vec defs = {0};
   for (int i = 0; i < g_i10_inputs.n; i++) {

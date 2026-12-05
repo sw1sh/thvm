@@ -7,6 +7,7 @@ typedef struct {
   u32 symbol_count;
   u32 visits;
   int record;  // Zero when collecting functions from the selected formulas.
+  int equality;
 } T1Relevance;
 
 static void t1_relevance_form(const I10Form *f, T1Relevance *scan);
@@ -73,6 +74,9 @@ static void t1_relevance_form(const I10Form *f, T1Relevance *scan) {
     const I10Atom *a = f->lit->a;
     t1_relevance_term(a->l, scan);
     if (a->eq) {
+      if (scan->equality) {
+        t1_relevance_symbol("\x01=", scan);
+      }
       t1_relevance_term(a->r, scan);
     }
     return;
@@ -82,11 +86,11 @@ static void t1_relevance_form(const I10Form *f, T1Relevance *scan) {
   }
 }
 
-static u8 *t1_mepo(u32 limit) {
+static u8 *t1_select_relevance(FofRelevance relevance) {
   u32 count = (u32)g_i10_inputs.n;
   u32 *offsets = i10_alloc(((size_t)count + 1u) * sizeof(u32));
   u8 *seeds = i10_alloc(count);
-  T1Relevance scan = {0};
+  T1Relevance scan = {.equality = relevance.sine != NULL};
   for (u32 i = 0; i < count; i++) {
     const I10Input *in = g_i10_inputs.v[i];
     seeds[i] = strcmp(in->role, "axiom") != 0 && strcmp(in->role, "definition") != 0 &&
@@ -97,20 +101,24 @@ static u8 *t1_mepo(u32 limit) {
   }
   AtpSineInput input = {offsets, scan.symbols, seeds, count, scan.symbol_count};
   u8 *keep = i10_alloc(count);
-  if (!atp_mepo_select(&input, limit, keep, fof_relevance_stop, NULL)) {
+  int ok = relevance.sine != NULL
+    ? atp_sine_select(&input, *relevance.sine, keep, fof_relevance_stop, NULL)
+    : atp_mepo_select(&input, relevance.mepo_limit, keep, fof_relevance_stop, NULL);
+  if (!ok) {
     cli_fe_check("polymorphic premise selection");
     i10_fail(I10_RC_INPUT, "out of memory in polymorphic premise selection");
   }
   if (g_cli_verbose) {
+    const char *method = relevance.sine != NULL ? "SInE" : "MePo";
     u32 kept = 0;
     for (u32 i = 0; i < count; i++) {
       if (keep[i]) {
         const I10Input *in = g_i10_inputs.v[i];
-        fprintf(stderr, "FindProof: typed MePo kept %s\n", in->tag);
+        fprintf(stderr, "FindProof: typed %s kept %s\n", method, in->tag);
         kept++;
       }
     }
-    fprintf(stderr, "FindProof: typed MePo: %u/%u input record(s)\n", kept, count);
+    fprintf(stderr, "FindProof: typed %s: %u/%u input record(s)\n", method, kept, count);
   }
   return keep;
 }

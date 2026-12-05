@@ -354,6 +354,52 @@ VerificationTest[
 ]
 
 VerificationTest[
+    With[{problems = {
+        "fof(bridge,axiom,![X]:(p(X)=>q(X))).\nfof(fact,axiom,p(a)).\nfof(goal,conjecture,?[X]:q(X)).",
+        StringJoin[
+            "tff(p_type,type,p:!>[A:$tType]:A>$o).\n",
+            "tff(q_type,type,q:!>[A:$tType]:A>$o).\n",
+            "tff(bridge,axiom,![A:$tType,X:A]:(p(A,X)=>q(A,X))).\n",
+            "tff(fact,axiom,p($o,$false)).\n",
+            "tff(goal,conjecture,q($o,$false)).\n"
+        ]
+    }},
+        Block[{WolframInstitute`THVMLink`ATP`Private`atpFindProofBinary = Missing["NotFound"] &},
+            Function[text, {
+                TFindProof["TPTP" -> text, "Status", TimeConstraint -> 10,
+                    Method -> {"Clausal", "AxiomRelevance" -> {"SInE", "SineDepth" -> 1}}],
+                TFindProof["TPTP" -> text, {"Status", "UsedAxioms"}, TimeConstraint -> 10,
+                    Method -> {"Clausal", "AxiomRelevance" -> {"SInE", "SineDepth" -> 2}}]
+            }] /@ problems
+        ]
+    ],
+    ConstantArray[{"GaveUp", <|"Status" -> "Theorem", "UsedAxioms" -> {"bridge", "fact"}|>}, 2],
+    TestID -> "ATP/clausal/tptp-sine-depth"
+]
+
+VerificationTest[
+    With[{text = StringJoin[
+        "fof(bridge,axiom,![X]:(p(X)=>q(X))).\n",
+        "fof(fact,axiom,p(a)).\n",
+        "fof(padding,axiom,![X]:(q(X)|r(X))).\n",
+        "fof(goal,conjecture,?[X]:q(X)).\n"
+    ]},
+        Function[args, TFindProof["TPTP" -> text, "Status", TimeConstraint -> 10,
+            Method -> {"Clausal", "AxiomRelevance" -> Prepend[args, "SInE"]}]] /@ {{1, 2, 0}, {2, 2, 0}, {1, 2, 3}}
+    ],
+    {"GaveUp", "Theorem", "Theorem"},
+    TestID -> "ATP/clausal/tptp-sine-trigger-options"
+]
+
+VerificationTest[
+    FailureQ[TFindProof["TPTP" -> "fof(goal,conjecture,p(a)).", "Status",
+        Method -> {"Clausal", "AxiomRelevance" -> {"SInE", "SineGenerality" -> -1}}]],
+    True,
+    {TFindProof::sineopts},
+    TestID -> "ATP/clausal/tptp-sine-reject-invalid-option"
+]
+
+VerificationTest[
     With[{text = StringJoin[
         "tff(p_type,type,p:!>[A:$tType]:A>$o).\n",
         "tff(q_type,type,q:!>[A:$tType]:A>$o).\n",

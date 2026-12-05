@@ -43,7 +43,7 @@ static char *erase_with_mepo(const char *text, char *why, size_t cap, u32 limit)
     snprintf(why, cap, "%s", g_tp_giveup_trap_why);
     return NULL;
   }
-  char *out = limit > 0 ? tff_erase_mepo(strdup(text), limit) : tff_erase(strdup(text));
+  char *out = tff_erase_relevance(strdup(text), (FofRelevance){.mepo_limit = limit});
   g_tp_giveup_trap = NULL;
   return out;
 }
