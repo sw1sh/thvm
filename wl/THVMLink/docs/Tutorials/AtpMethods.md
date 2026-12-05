@@ -127,9 +127,9 @@ outside that limit. It can prove a conjecture from the selected
 premises. A search that exhausts a proper subset gives up, since those
 premises are only part of the original problem.
 
-For polymorphic first-order input, MePo ranks the original formulas
-before generating the Boolean definitions and sort guards. The cap
-applies to the original premises and the proof cites their names.
+For typed first-order input, MePo ranks the original formulas before
+type erasure. Generated Boolean definitions, sort axioms, and arithmetic
+axioms use no premise slots. The proof cites original premises by name.
 
 The equivalent FindProof attempt is
 `--fof-sup=1 --fof-sup-only=sup-mepo --fof-mepo-limit=2`.

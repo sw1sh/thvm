@@ -1201,19 +1201,62 @@ static void te_put_const(TpBuf *b, const I10Input *in, const char *role) {
   tp_buf_put(b, t, strlen(t));
 }
 
-static void tf_run(void);
+static void tf_run(int *record_end);
 static void tf1_run(FofRelevance relevance, TeArithmeticDomains *domains);
+static u8 *tff_select_relevance(FofRelevance relevance);
 static void tn_record(I10Input *in);
 static int tn_normalize(I10Input *in);
 static void tv_setup(void);
 static void tv_record(I10Input *in, int norm);
 
-static void te_prepare_monotyped(void) {
+static void te_keep_records(const u8 *keep, const int *ends, int count) {
+  int to = 0;
+  for (int i = 0, from = 0; i < count; i++) {
+    // Keep different premise sets apart in the arithmetic failure memo.
+    g_te_text = (g_te_text ^ keep[i]) * 1099511628211ull;
+    if (keep[i]) {
+      for (int j = from; j < ends[i]; j++) {
+        g_i10_inputs.v[to++] = g_i10_inputs.v[j];
+      }
+    } else {
+      g_cli_relevance_pruned = 1;
+    }
+    from = ends[i];
+  }
+  // The shared Boolean axioms follow the original records and their definitions.
+  for (int j = count == 0 ? 0 : ends[count - 1]; j < g_i10_inputs.n; j++) {
+    g_i10_inputs.v[to++] = g_i10_inputs.v[j];
+  }
+  g_i10_inputs.n = to;
+}
+
+static void te_prepare_monotyped(FofRelevance relevance) {
+  int count = g_i10_inputs.n;
+  int *ends = NULL;
+  const u8 *keep = NULL;
+  if (!g_cli_tf1 && relevance.mepo_limit > 0) {
+    keep = tff_select_relevance(relevance);
+    ends = i10_alloc((size_t)count * sizeof(int));
+    g_cli_relevance_ranked = 1;
+  }
   te_declare();
-  tf_run();
+  tf_run(ends);
   for (int i = 0; i < g_i10_inputs.n; i++) {
     const I10Input *in = (const I10Input *)g_i10_inputs.v[i];
     te_check_form(in->f);
+  }
+  if (keep != NULL) {
+    te_keep_records(keep, ends, count);
+  }
+  if (g_cli_relevance_pruned) {
+    g_te_used = (I10Vec){0};
+    g_te_used_set = (I10StrSet){0};
+    g_te_funs = (I10Vec){0};
+    g_te_funs_set = (I10StrSet){0};
+    for (int i = 0; i < g_i10_inputs.n; i++) {
+      const I10Input *in = g_i10_inputs.v[i];
+      te_check_form(in->f);
+    }
   }
   for (int s = 0; s < TA_NSORTS; s++) {
     if (i10_ss_has(&g_te_used_set, k_ta_sort[s])) {
@@ -1252,7 +1295,7 @@ __attribute__((noinline)) static void te_run(const char *text, FofRelevance rele
     i10_ss_add(&g_te_names, in->tag);
   }
   if (domains.tag == NULL) {
-    te_prepare_monotyped();
+    te_prepare_monotyped(relevance);
   }
   for (int i = 0; i < g_i10_inputs.n; i++) {
     ta_scan_form(((I10Input *)g_i10_inputs.v[i])->f);
@@ -1362,6 +1405,7 @@ static char *tff_erase_relevance(char *text, FofRelevance relevance) {
   g_cli_tfa = 0;
   g_cli_tf1 = 0;
   g_cli_relevance_ranked = 0;
+  g_cli_relevance_pruned = 0;
   g_i10_tff = 1;
   if (setjmp(g_i10_jb) != 0) {
     char why[sizeof g_i10_msg + 32];

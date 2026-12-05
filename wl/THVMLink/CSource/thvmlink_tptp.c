@@ -93,6 +93,7 @@ static void tptp_reset(void) {
   g_cli_fof_conjecture = g_cli_fof_trivial = 0;
   g_cli_tfa = g_cli_tf1 = g_cli_thf = 0;
   g_cli_relevance_ranked = 0;
+  g_cli_relevance_pruned = 0;
   strcpy(g_fof_true_name, "true");
   strcpy(g_fof_false_name, "false");
   strcpy(g_fof_ifeq_name, "ifeq");

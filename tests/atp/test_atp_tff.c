@@ -941,6 +941,34 @@ static void test_polymorphic_mepo(void) {
   free(out);
 }
 
+static void test_monotyped_mepo(void) {
+  const char *types = SORTS_AB
+      "tff(c_type,type,c:a). tff(d_type,type,d:b)."
+      "tff(f_type,type,f:b>a). tff(unused_type,type,unused:b>a)."
+      "tff(p_type,type,p:a>$o). tff(q_type,type,q:b>$o).";
+  char problem[768];
+  char why[512];
+  snprintf(problem, sizeof problem, "%s%s", types,
+      "tff(useful,axiom,![X:a]:X=c)."
+      "tff(noise,axiom,p($ite(q(d),unused(d),unused(d))))."
+      "tff(goal,conjecture,f(d)=c).");
+  char *out = erase_with_mepo(problem, why, sizeof why, 1);
+  check(out != NULL && strstr(out, "fof(useful,") != NULL &&
+        strstr(out, "tag_a(f(X1)) = f(X1)") != NULL &&
+        strstr(out, "fof(noise,") == NULL && strstr(out, "unused(") == NULL,
+        "TF0 MePo", "one original premise and only its relevant tag axioms");
+  free(out);
+
+  snprintf(problem, sizeof problem, "%s%s", types,
+      "tff(useful,axiom,![X:a]:X=c)."
+      "tff(noise,axiom,p(unused(c)))."
+      "tff(goal,conjecture,f(d)=c).");
+  out = erase_with_mepo(problem, why, sizeof why, 1);
+  check(out == NULL && strstr(why, "argument 1 of unused has sort a, declared b") != NULL,
+        "TF0 MePo", "unselected original formulas are still type checked");
+  free(out);
+}
+
 static void test_typed_avatar(void) {
   char why[512];
   setenv("THVM_ATP_TYPED_PROOF", "1", 1);
@@ -1033,6 +1061,7 @@ int main(int argc, char **argv) {
   test_sine_selection();
   test_mepo_selection();
   test_polymorphic_mepo();
+  test_monotyped_mepo();
   test_typed_avatar();
   test_typed_skolem_function();
   printf("test_atp_tff: %d checks, %d failed\n", g_checks, g_fails);

@@ -111,6 +111,7 @@ static int g_cli_tfa             = 0;
 // type quantifier by an element that is no type, so no model is claimed.
 static int g_cli_tf1             = 0;
 static int g_cli_relevance_ranked = 0;
+static int g_cli_relevance_pruned = 0;
 // Higher-order input (thf_encode.c): a model of the encoding is no Henkin
 // model of the problem, so no model is ever claimed.
 static int g_cli_thf             = 0;

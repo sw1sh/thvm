@@ -8,11 +8,11 @@ typedef struct {
   u32 visits;
   int record;  // Zero when collecting functions from the selected formulas.
   int equality;
-} T1Relevance;
+} TffRelevance;
 
-static void t1_relevance_form(const I10Form *f, T1Relevance *scan);
+static void tff_relevance_form(const I10Form *f, TffRelevance *scan);
 
-static void t1_relevance_symbol(const char *name, T1Relevance *scan) {
+static void tff_relevance_symbol(const char *name, TffRelevance *scan) {
   int *id = i10_sm_slot(&scan->ids, name);
   if (*id == 0) {
     *id = (int)++scan->symbol_count;
@@ -36,67 +36,69 @@ static void t1_relevance_symbol(const char *name, T1Relevance *scan) {
   scan->symbols[scan->length++] = (u32)(*id - 1);
 }
 
-static void t1_relevance_term(const I10Term *t, T1Relevance *scan) {
+static void tff_relevance_term(const I10Term *t, TffRelevance *scan) {
   if ((scan->visits++ & 255u) == 0) {
-    cli_fe_check("polymorphic premise selection");
+    cli_fe_check("typed premise selection");
   }
   if (t->fool == I10X_FORM) {
-    t1_relevance_form(t->form, scan);
+    tff_relevance_form(t->form, scan);
     return;
   }
   if (t->fool == I10X_LET) {
     for (int i = 0; i < t->let->n; i++) {
-      t1_relevance_term(t->let->defs[i]->rhs, scan);
+      tff_relevance_term(t->let->defs[i]->rhs, scan);
     }
-    t1_relevance_term(t->let->body, scan);
+    tff_relevance_term(t->let->body, scan);
     return;
   }
   int start = 0;
   if (t->fun != NULL) {
     const char *name = t->fun->name->base;
     if (scan->record == 0) {
-      t1_relevance_symbol(name, scan);
+      tff_relevance_symbol(name, scan);
     } else {
       if ((unsigned char)name[0] >= 32u && name[0] != '$') {
-        t1_relevance_symbol(name, scan);
+        tff_relevance_symbol(name, scan);
       }
-      const T1Sym *s = t1_sym_find(name);
-      start = s == NULL ? 0 : s->ntv;
+      if (g_i10_tf1) {
+        const T1Sym *s = t1_sym_find(name);
+        start = s == NULL ? 0 : s->ntv;
+      }
     }
   }
   for (int i = start; i < t->nargs; i++) {
-    t1_relevance_term(t->args[i], scan);
+    tff_relevance_term(t->args[i], scan);
   }
 }
 
-static void t1_relevance_form(const I10Form *f, T1Relevance *scan) {
+static void tff_relevance_form(const I10Form *f, TffRelevance *scan) {
   if (f->kind == I10F_LIT) {
     const I10Atom *a = f->lit->a;
-    t1_relevance_term(a->l, scan);
+    tff_relevance_term(a->l, scan);
     if (a->eq) {
       if (scan->equality) {
-        t1_relevance_symbol("\x01=", scan);
+        tff_relevance_symbol("\x01=", scan);
       }
-      t1_relevance_term(a->r, scan);
+      tff_relevance_term(a->r, scan);
     }
     return;
   }
   for (int i = 0; i < f->n; i++) {
-    t1_relevance_form(f->k[i], scan);
+    tff_relevance_form(f->k[i], scan);
   }
 }
 
-static u8 *t1_select_relevance(FofRelevance relevance) {
+static u8 *tff_select_relevance(FofRelevance relevance) {
   u32 count = (u32)g_i10_inputs.n;
   u32 *offsets = i10_alloc(((size_t)count + 1u) * sizeof(u32));
   u8 *seeds = i10_alloc(count);
-  T1Relevance scan = {.equality = relevance.sine != NULL};
+  TffRelevance scan = {.equality = relevance.sine != NULL};
   for (u32 i = 0; i < count; i++) {
     const I10Input *in = g_i10_inputs.v[i];
     seeds[i] = strcmp(in->role, "axiom") != 0 && strcmp(in->role, "definition") != 0 &&
                strcmp(in->role, "plain") != 0;
     scan.record = (int)i + 1;
-    t1_relevance_form(in->f, &scan);
+    tff_relevance_form(in->f, &scan);
     offsets[i + 1u] = scan.length;
   }
   AtpSineInput input = {offsets, scan.symbols, seeds, count, scan.symbol_count};
@@ -105,8 +107,8 @@ static u8 *t1_select_relevance(FofRelevance relevance) {
     ? atp_sine_select(&input, *relevance.sine, keep, fof_relevance_stop, NULL)
     : atp_mepo_select(&input, relevance.mepo_limit, keep, fof_relevance_stop, NULL);
   if (!ok) {
-    cli_fe_check("polymorphic premise selection");
-    i10_fail(I10_RC_INPUT, "out of memory in polymorphic premise selection");
+    cli_fe_check("typed premise selection");
+    i10_fail(I10_RC_INPUT, "out of memory in typed premise selection");
   }
   if (g_cli_verbose) {
     const char *method = relevance.sine != NULL ? "SInE" : "MePo";
@@ -124,10 +126,10 @@ static u8 *t1_select_relevance(FofRelevance relevance) {
 }
 
 static void t1_filter_functions(const I10Vec *records) {
-  T1Relevance scan = {0};
+  TffRelevance scan = {0};
   for (int i = 0; i < records->n; i++) {
     const I10Input *in = records->v[i];
-    t1_relevance_form(in->f, &scan);
+    tff_relevance_form(in->f, &scan);
   }
   int n = 0;
   for (int i = 0; i < g_t1_funs.n; i++) {

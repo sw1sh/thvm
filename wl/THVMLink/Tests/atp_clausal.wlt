@@ -439,6 +439,25 @@ VerificationTest[
 ]
 
 VerificationTest[
+    With[{types = StringJoin[
+        "tff(a_type,type,a:$tType).\ntff(b_type,type,b:$tType).\n",
+        "tff(c_type,type,c:a).\ntff(d_type,type,d:b).\n",
+        "tff(f_type,type,f:b>a).\ntff(p_type,type,p:b>$o).\n"
+    ]},
+        Block[{WolframInstitute`THVMLink`ATP`Private`atpFindProofBinary = Missing["NotFound"] &},
+            TFindProof[
+                "TPTP" -> types <> "tff(one,axiom,![X:a]:X=c).\ntff(noise,axiom,p(d)).\ntff(goal,conjecture,f(d)=c).",
+                {"Status", "UsedAxioms"},
+                Method -> {"Clausal", "AxiomRelevance" -> "MePo", "PremiseLimit" -> 1},
+                TimeConstraint -> 10
+            ]
+        ]
+    ],
+    <|"Status" -> "Theorem", "UsedAxioms" -> {"one"}|>,
+    TestID -> "ATP/clausal/tf0-mepo-original-premises"
+]
+
+VerificationTest[
     TFindProof[
         "TPTP" -> "tff(p_type,type,p:!>[A:$tType]:A>$o).\ntff(first,axiom,p($i,a)).\ntff(second,axiom,~p($i,a)).",
         "Status", TimeConstraint -> 10,

@@ -2489,6 +2489,9 @@ static const char *fof_claim_refusal(const char *text, u8 *skind,
   if (why == NULL && g_oe_role_bad) {
     why = "role outside the axiom/conjecture family";
   }
+  if (why == NULL && g_cli_relevance_pruned) {
+    why = "premise selection removed input records";
+  }
   if (why == NULL && g_cli_tfa) {
     why = "arithmetic input (its theory axioms are incomplete)";
   }

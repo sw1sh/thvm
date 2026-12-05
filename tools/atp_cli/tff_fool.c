@@ -823,7 +823,7 @@ static void tf_unique_names(const I10Vec *records) {
 
 // --- entry -------------------------------------------------------------------
 
-static void tf_run(void) {
+static void tf_run(int *record_end) {
   g_tf_bool = NULL;
   g_tf_tt = NULL;
   g_tf_ff = NULL;
@@ -861,6 +861,9 @@ static void tf_run(void) {
     *out = *in;
     out->f = tf_form(in->f);
     i10_push(&g_tf_out, out);
+    if (record_end != NULL) {
+      record_end[i] = g_tf_out.n;
+    }
   }
   if (g_tf_bool != NULL) {
     for (int i = 0; i < g_tf_ovars.n; i++) {

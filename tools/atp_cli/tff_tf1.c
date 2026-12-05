@@ -854,7 +854,7 @@ static void tf1_run(FofRelevance relevance, TeArithmeticDomains *domains) {
     }
   }
   const u8 *keep = (relevance.sine != NULL || relevance.mepo_limit > 0)
-    ? t1_select_relevance(relevance) : NULL;
+    ? tff_select_relevance(relevance) : NULL;
   g_cli_relevance_ranked = keep != NULL;
   I10Vec out = {0};
   I10Vec defs = {0};
