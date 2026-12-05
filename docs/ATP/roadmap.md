@@ -28,9 +28,13 @@ clausal SInE attempt reported 0. CheckProof returned Unknown for all four
 proofs. Keeping formula-position local definitions and conditionals in
 the formula raised the counts to 9 and 8, with 8 distinct proofs accepted
 across both attempts. Vampire 5.0.1 in single-core CASC mode solved 30.
-FindProof reports Theorem on SWW680_1 with the two premises cited by
-Vampire, and CheckProof leaves one Skolemization step unconfirmed. The
-full problem remains open at 15 s.
+Input equality resolution lets the clausal attempt prove the full
+SWW680_1 problem with SInE tolerance 1, depth 2, and generality 0.
+FindProof and the in-process THVMLink method cite the same two premises
+as Vampire. CheckProof accepts the full and reduced proofs. On the same
+30 problems, those SInE settings reported 10 theorems before input
+equality resolution and 12 with it. CheckProof accepted 10 and 11,
+respectively.
 
 ## Order of work
 

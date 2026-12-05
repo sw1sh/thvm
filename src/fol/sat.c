@@ -3285,7 +3285,15 @@ static void cnf_gen_factoring(CnfState *s, u32 c_id) {
   }
 }
 
-// Reflex-resolve on every negative-equality literal.
+static void cnf_consider_reflex(CnfState *s, const FolClause *c, u32 c_id, u32 lit) {
+  u32 before = s->n;
+  u64 mark = HEAP_NEXT, gc_snap = gc_count(), kbo_snap = cnf_kbo_call_count();
+  FolClause *r = fol_reflex_resolve(c, lit);
+  cnf_consider(s, r, FOL_INF_REFLEX, c_id, FOL_NO_PARENT);
+  cnf_reclaim_consider(s, before, mark, gc_snap, kbo_snap);
+}
+
+// Reflex-resolve on eligible negative-equality literals.
 static void cnf_gen_reflex(CnfState *s, u32 c_id) {
   if (s->sos_on && !s->cgoal[c_id]) return;   // set of support
   const FolClause *c = s->clauses[c_id];
@@ -3295,12 +3303,27 @@ static void cnf_gen_reflex(CnfState *s, u32 c_id) {
     if (c->lits[i].sign != 1u) continue;
     if (!fol_atom_is_eq(c->lits[i].atom)) continue;
     if (sup && !cnf_elig(s, c_id, i)) continue;
-    u32 n0 = s->n;
-    u64 mark = HEAP_NEXT, gc_snap = gc_count(), kbo_snap = cnf_kbo_call_count();
-    FolClause *r = fol_reflex_resolve(c, i);
-    cnf_consider(s, r, FOL_INF_REFLEX, c_id, FOL_NO_PARENT);
-    cnf_reclaim_consider(s, n0, mark, gc_snap, kbo_snap);
+    cnf_consider_reflex(s, c, c_id, i);
     if (s->status != ATP_RUNNING) return;
+  }
+}
+
+// Seed instances such as reflexivity of a defined relation before ground
+// search can split its input clauses. The source remains available.
+static void cnf_seed_equality_resolution(CnfState *s, u32 id) {
+  const FolClause *c = s->clauses[id];
+  if (c == NULL || c->n_lits < 2u) return;
+  for (u32 j = 0; j < c->n_lits && s->status == ATP_RUNNING; j++) {
+    if (cnf_wall_fired()) {
+      s->status = ATP_ABORTED;
+      return;
+    }
+    Term atom = c->lits[j].atom;
+    if (!c->lits[j].sign || !fol_atom_is_eq(atom)) continue;
+    Term left = term_ctr_at(atom, 0), right = term_ctr_at(atom, 1);
+    if (term_tag(left) != TAG_CTR || term_tag(right) != TAG_CTR ||
+        term_ext(left) != term_ext(right) || kbo_eq(left, right)) continue;
+    cnf_consider_reflex(s, c, id, j);
   }
 }
 

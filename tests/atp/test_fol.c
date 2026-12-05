@@ -830,6 +830,27 @@ int main(void) {
     fol_clause_free(r);
   }
 
+  TEST_BEGIN("fol/input-equality-resolution");
+  {
+    CnfState *s = cnf_init(16);
+    FolClause *input = fol_clause_new(3);
+    input->lits[0] = (FolLit){.atom = pred1(P_P, v(0)), .sign = 1};
+    input->lits[1] = (FolLit){.atom = pred2(0, pred1(L_f, v(0)), pred1(L_f, v(1))), .sign = 1};
+    input->lits[2] = (FolLit){.atom = pred2(P_R, v(0), v(1)), .sign = 0};
+    i32 id = cnf_add_clause(s, input);
+    CHECK_EQ(id, 0);
+    cnf_seed_equality_resolution(s, (u32)id);
+    CHECK_EQ(s->n, 2u);
+    CHECK(s->clauses[0] == input);
+    if (s->n == 2u) {
+      CHECK_EQ(s->trace[1].rule, FOL_INF_REFLEX);
+      CHECK_EQ(s->trace[1].parent_a, (u32)id);
+      CHECK_EQ(s->clauses[1]->n_lits, 2u);
+      CHECK(kbo_eq(s->clauses[1]->lits[1].atom, pred2(P_R, v(0), v(0))));
+    }
+    cnf_free(s);
+  }
+
   TEST_BEGIN("fol/reflex-resolve-fails-positive");
   {
     // Positive equality literal -- reflex-resolve requires negative.

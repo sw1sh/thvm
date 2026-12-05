@@ -275,10 +275,15 @@ The simplification rule is described in
 
 Run the opt-in formula-level SInE attempt with `FindProof --fof-sup=1 --fof-sup-only=sup-sine
 --wall=20 problem.p`. The selector counts symbol occurrences per formula
-before clausification, after any type encoding. It uses tolerance 3,
-depth 2, and generality 8 and passes every clause of a selected formula
-to superposition. With `--proof --verbose`, the trace lists the selected
-input records.
+before clausification. For TF1 and TX1 it counts symbols before type
+erasure. It defaults to tolerance 3, depth 2, and generality 8 and passes
+every clause of a selected formula to superposition. The SInE and MePo
+attempts seed equality resolution on negative equations with matching
+function heads as they load the clauses. This can derive reflexive
+instances while their variables are still shared across the clause.
+Each derived clause cites its source with `equality_resolution` in the
+proof. With `--proof --verbose`, the trace lists the selected input
+records.
 
 On one core (the fitted sequence, then `SCHEDULE[]` with `sup` last), the
 engine and the lane prove 9 of the 28 at 120 s, none before: GEO063-3,

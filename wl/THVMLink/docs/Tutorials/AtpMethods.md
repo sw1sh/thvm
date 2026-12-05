@@ -107,6 +107,10 @@ Kernel. The selector ranks input formulas by their symbols in common
 with the goal, gives rare matches more weight, then uses the symbols
 from selected formulas to guide the next round.
 
+Both clausal attempts derive equality resolvents from compound
+disequalities in the selected input before the main search. The
+`"TPTP"` result records these as `equality_resolution` steps.
+
 ```wl
 TFindProof[
     "TPTP" -> "fof(bridge, axiom, ! [X] : (p(X) => q(X))).\nfof(fact, axiom, p(a)).\nfof(goal, conjecture, q(a)).",

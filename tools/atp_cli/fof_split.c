@@ -1508,6 +1508,7 @@ typedef struct {
   const AtpSineOptions *formula_sine;
   u32    formula_mepo;
   int    fsr;         // 0 off, 1 all attempts, 2 Discount attempts only
+  u8     input_eq_resolution;
 } FofPpCfg;
 
 typedef struct {
@@ -1630,9 +1631,16 @@ static int fof_clausal_prepass_once(FolClause **cls, const u8 *ccnj, int ncl,
                                     const FofPpCfg *cfg, AtpStatus *st_out) {
   CnfState *s = cnf_init(budget);
   if (s == NULL) return 0;
+  u64 heap_mark = HEAP_NEXT;
+  u64 heap_cap = gc_enabled() ? gc_from_end() : thvm_heap_cells();
+  u64 heap_lim = heap_cap - (heap_cap >> 2);
+  u8 poll_input = cfg->input_eq_resolution;
 #ifdef THVM_TPTP_EMBEDDED
-  cnf_set_wall_deadline(g_cli_fe_deadline - cli_wall_now());
+  poll_input = 1u;
 #endif
+  if (poll_input) {
+    cnf_set_wall_deadline(g_cli_fe_deadline - cli_wall_now());
+  }
   // Literal selection (THVM_FOL_SELECT): default first-negative, the
   // historical hardwired policy.  0 = none (pure ordered-maximal),
   // 2 = first-positive, 3 = largest-negative -- the selection-
@@ -1762,12 +1770,10 @@ static int fof_clausal_prepass_once(FolClause **cls, const u8 *ccnj, int ncl,
   // for the problem (fof_sat_claim).
   u8 whole = 1u;
   for (int i = 0; i < ncl; i++) {
-#ifdef THVM_TPTP_EMBEDDED
-    if (cli_fe_late()) {
+    if (poll_input && cli_fe_late()) {
       s->status = ATP_ABORTED;
       break;
     }
-#endif
     if (sine_keep != NULL && !sine_keep[i]) {   // outside the cone
       whole = 0u;
       continue;
@@ -1798,6 +1804,7 @@ static int fof_clausal_prepass_once(FolClause **cls, const u8 *ccnj, int ncl,
       free(kbo_p);
       cnf_free(s);
       free(id2cnf);
+      HEAP_NEXT = heap_mark;
       return 0;
     }
     for (u32 j = 0; j < cls[i]->n_lits; j++) c->lits[j] = cls[i]->lits[j];
@@ -1823,6 +1830,10 @@ static int fof_clausal_prepass_once(FolClause **cls, const u8 *ccnj, int ncl,
       }
     }
     if (id2cnf != NULL && cid >= 0 && cid < id2cap) id2cnf[cid] = i;
+    if (cfg->input_eq_resolution && cid >= 0 && HEAP_NEXT < heap_lim) {
+      cnf_seed_equality_resolution(s, (u32)cid);
+      if (s->status != ATP_RUNNING) break;
+    }
   }
   // cnf_run with a wall guard and a heap guard: paramodulation storms
   // can flood the term arena (PUZ001+1 burned the whole 134M-cell
@@ -1835,9 +1846,6 @@ static int fof_clausal_prepass_once(FolClause **cls, const u8 *ccnj, int ncl,
   // just the unit-resulting fragment), and the call site gates on
   // non-Horn -- so it may spend up to 60% of the REMAINING --wall
   // rather than a token fixed slice.
-  u64 heap_mark = HEAP_NEXT;
-  u64 heap_cap  = gc_enabled() ? gc_from_end() : thvm_heap_cells();
-  u64 heap_lim  = heap_cap - (heap_cap >> 2);   // keep 25% headroom
   double wall_frac = cfg->share;
   if (wall_frac < g_fof_pp_min_frac) wall_frac = g_fof_pp_min_frac;
   // The guard is a WORK budget: the share of the wall left at the start,
@@ -2870,7 +2878,7 @@ static const FofPpCfg FOF_SUP_PREDICATES = {
 static const FofPpCfg FOF_SUP_SINE = {
   .name = "sup-sine", .select = CNF_SELECT_NONE, .avatar = 1, .sup = 1,
   .discount = 1, .awr_age = 1, .awr_wt = 4, .goal_tier = -1,
-  .sine = -1, .share = 1.0,
+  .sine = -1, .share = 1.0, .input_eq_resolution = 1u,
 };
 
 enum { FOF_MEPO_DEFAULT_LIMIT = 32 };
