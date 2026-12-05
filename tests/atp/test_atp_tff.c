@@ -65,6 +65,12 @@ typedef struct {
 #define CONS "tff(cons_decl, type, cons: !>[A: $tType]: (A * list(A)) > list(A)). "
 
 static const EraseCase k_erase[] = {
+  {"polymorphic arithmetic guards the numeric domains of coercions",
+   LIST "tff(id_type,type,id:!>[A:$tType]:A>A)."
+   "tff(goal,conjecture,![X:$int]:id($rat,$to_rat(X))=$to_rat(X)).",
+   {"tag(ty_rat,int_to_rat(X)) = int_to_rat(X)",
+    "int_less_irreflexive, axiom, ! [X] : ((tag(ty_int,X) = X) => (~ int_less(X,X)))"},
+   {"tag(ty_int,int_to_rat(X))"}},
   {"one sort is erased as it is",
    "tff(s_type, type, s: $tType). tff(c_decl, type, c: s)."
    "tff(ax, axiom, ![X: s]: X = c)."
@@ -415,8 +421,9 @@ static const RefuseCase k_refuse[] = {
   {"tff(f_decl, type, f: $tType > $i).", "f: a $tType argument outside a type constructor is outside TF1"},
   {LIST NIL "tff(ax, axiom, ![A: $tType]: $ite($true, nil(A), $false) = nil(A)).",
    "$ite branches have types list(A) and $o"},
-  {LIST "tff(len_decl, type, len: !>[A: $tType]: list(A) > $int).",
-   "len: arithmetic ($int) with TF1 is not supported"},
+  {LIST "tff(ax, axiom, $sum(1, 1.0) = 2).", "$sum on sorts $int and $real"},
+  {LIST "tff(ax, axiom, 9223372036854775808 = 0).", "does not fit in 64 bits"},
+  {LIST "tff(ax, axiom, $quotient(2, 1) = 2).", "$quotient is not defined on $int"},
   {"tff(p_decl, type, p: $i > $o). tff(ax, axiom, ![X]: f(p(X)) = X).",
    "argument 1 of f has sort bool, declared $i"},
   {"tff(dt_decl, type, dt: [$i, $i]).", "a tuple type is not supported"},
@@ -577,7 +584,9 @@ static const RunCase k_runs[] = {
   {"tf1/tx1_bool_instance.p", "Theorem", NULL},
   {"tf1/tx1_let.p", "Theorem", NULL},
   {"tf1/tx1_bool_guard.p", NULL, NULL},
-  {"tf1/poly_arith.p", "GaveUp", NULL},
+  {"tf1/poly_arith.p", "Theorem", NULL},
+  {"tf1/tx1_arith_let.p", "Theorem", NULL},
+  {"tf1/poly_arith_guard.p", NULL, NULL},
   {"tfa/arith_int.p", "Theorem", NULL},
   {"tfa/ground.p", "Theorem", NULL},
   {"tfa/exists_sum.p", "Theorem", NULL},
@@ -630,8 +639,9 @@ static void test_runs(void) {
       snprintf(what, sizeof what, "status %s, want %s", status, c->want);
       check(strcmp(status, c->want) == 0, c->file, what);
     } else {
-      snprintf(what, sizeof what, "status %s: want neither Theorem nor a model", status);
+      snprintf(what, sizeof what, "status %s: want neither a refutation nor a model", status);
       check(status[0] != '\0' && strcmp(status, "Theorem") != 0 &&
+            strcmp(status, "ContradictoryAxioms") != 0 && strcmp(status, "Unsatisfiable") != 0 &&
             strcmp(status, "CounterSatisfiable") != 0 && strcmp(status, "Satisfiable") != 0,
             c->file, what);
     }

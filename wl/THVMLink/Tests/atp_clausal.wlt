@@ -354,6 +354,22 @@ VerificationTest[
 ]
 
 VerificationTest[
+    With[{text = StringJoin[
+        "tff(list_type,type,list:$tType>$tType).\n",
+        "tff(nil_type,type,nil:!>[A:$tType]:list(A)).\n",
+        "tff(len_type,type,len:!>[A:$tType]:list(A)>$int).\n",
+        "tff(len_nil,axiom,![A:$tType]:len(A,nil(A))=0).\n",
+        "tff(goal,conjecture,![A:$tType]:$lesseq(0,len(A,nil(A)))).\n"
+    ]},
+        Block[{WolframInstitute`THVMLink`ATP`Private`atpFindProofBinary = Missing["NotFound"] &},
+            TFindProof["TPTP" -> text, {"Status", "UsedAxioms"}, TimeConstraint -> 10]
+        ]
+    ],
+    <|"Status" -> "Theorem", "UsedAxioms" -> {"len_nil"}|>,
+    TestID -> "ATP/clausal/tf1-arithmetic-in-process"
+]
+
+VerificationTest[
     With[{problems = {
         "fof(bridge,axiom,![X]:(p(X)=>q(X))).\nfof(fact,axiom,p(a)).\nfof(goal,conjecture,?[X]:q(X)).",
         StringJoin[

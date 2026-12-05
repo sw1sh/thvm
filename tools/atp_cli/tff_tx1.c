@@ -201,6 +201,11 @@ static I10Term *t1_term(const I10Term *t, I10Term **type) {
     *type = t->var->ty;
     return (I10Term *)t;
   }
+  if (t->fun->pred && t->fun->name->base[0] == '\x03') {
+    I10Form *formula = t1_arithmetic_predicate(t);
+    *type = t1_bool_type();
+    return t1_formula_value(formula);
+  }
   I10Term *term = t1_app(t, type);
   if (*type == NULL) {
     *type = t1_bool_type();
@@ -212,6 +217,9 @@ static I10Term *t1_term(const I10Term *t, I10Term **type) {
 static I10Form *t1_holds(const I10Term *t) {
   if (t->fool == I10X_FORM) {
     return t1_form(t->form);
+  }
+  if (t->fun != NULL && t->fun->pred && t->fun->name->base[0] == '\x03') {
+    return t1_arithmetic_predicate(t);
   }
   I10Term *type;
   I10Term *value = (t->fool == I10X_PLAIN && t->var == NULL) ? t1_app(t, &type) : t1_term(t, &type);

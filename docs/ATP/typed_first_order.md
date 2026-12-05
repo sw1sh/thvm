@@ -623,6 +623,22 @@ formulas, their generated definitions and the required type axioms. The
 MePo premise limit counts original records even if a premise expands to
 several clauses.
 
+## Arithmetic with polymorphism
+
+The reader keeps `$int`, `$rat` and `$real` as separate type terms. It
+resolves arithmetic overloads before erasure and evaluates ground
+applications with the same evaluator as TFA. The Boolean rules also apply
+to arithmetic comparisons used as terms. [TPTP arithmetic semantics](https://tptp.org/UserDocs/TPTPLanguage/ArithmeticSystem.html)
+
+The polymorphic tag guards every term binder in this translation.
+Arithmetic theory axioms quantify over the fixed points of the tag for
+the corresponding numeric type. Each numeral and arithmetic function
+result is a fixed point of its result type's tag. An original model
+extends to the translation by extending each arithmetic function to
+other arguments with values from its result type. The guards keep the
+theory axioms within the original numeric domains. The prover uses
+ground evaluation and the guarded axioms for polymorphic arithmetic.
+
 ## What is refused
 
 The typed first-order translator reports SZS GaveUp with a diagnostic on
@@ -630,7 +646,6 @@ standard error for unsupported input.
 
 | Input | Why |
 | --- | --- |
-| polymorphism with arithmetic | not implemented |
 | nested `!>` inside a type | rank 2, outside TF1 and TX1 |
 | tuple types (`[$i, $int]` as a sort) | not implemented; tuples in `$let` bindings are read |
 | a tuple anywhere but as the value of a tuple binding | not implemented |
@@ -668,9 +683,9 @@ guards), two false conjectures that must not come out Theorem nor be
 reported satisfiable (one-element list types beside a two-element type,
 which plain erasure proves, and a type-indexed constant, which dropping the
 type arguments proves), TX1 problems with formula arguments, Boolean
-instances and a polymorphic local definition, a false conjecture that
-would follow if the two-value domain applied to all types, and a
-polymorphic arithmetic problem that must give up; on those of
+instances and a polymorphic local definition, false conjectures that
+would follow if a Boolean or numeric type constrained the other sorts,
+and arithmetic with polymorphism and Boolean let expressions; on those of
 `tests/atp/data/tfa/`: arithmetic theorems (ground, existential, over
 `$int`, `$rat` and `$real`, through the order and through division, one
 decided with an axiom instance whose proof cites the axiom, and four the

@@ -87,6 +87,11 @@ static int       g_ta_has[TA_NSORTS][TA_NOPS];
 static I10Vec    g_ta_present[TA_NSORTS];   // TaNum * the formulas hold
 static I10StrSet g_ta_present_set;
 
+typedef struct {
+  const char *tag;
+  const char *type[TA_NSORTS];
+} TeArithmeticDomains;
+
 static const char *te_var_sort(const I10Name *v) {
   return (v->sort != NULL) ? v->sort : "$i";
 }
@@ -191,21 +196,20 @@ static const TeSym *te_sym_of(const I10Fun *f) {
 
 static const char *te_check_term(const I10Term *t);
 
-// The sort of an arithmetic application (a $-symbol, named \x03 and its
-// text by the parser) or numeral.
-static const char *te_check_arith(const I10Term *t) {
-  const char *name = t->fun->name->base;
-  if (name[0] == '\x01') {
-    TaNum x;
-    if (!ta_parse(name + 1, &x)) {
-      i10_fail(I10_RC_INPUT, "numeral %s does not fit in 64 bits", name + 1);
-    }
-    return k_ta_sort[x.s];
+static TaNum ta_read_num(const char *text) {
+  TaNum x;
+  if (!ta_parse(text, &x)) {
+    i10_fail(I10_RC_INPUT, "numeral %s does not fit in 64 bits", text);
   }
+  return x;
+}
+
+static int ta_check_op(const I10Term *t) {
+  const char *name = t->fun->name->base;
   int op = ta_op_ix(name + 1);
   if (op < 0) {
-    i10_fail(I10_RC_INPUT, "%s: $-symbols other than arithmetic, $ite and $let are outside "
-             "TF0, TFA and TX0", name + 1);
+    i10_fail(I10_RC_INPUT, "%s: $-symbols other than arithmetic, $ite and $let are outside %s",
+             name + 1, g_i10_tf1 ? "TF1 and TX1" : "TF0, TFA and TX0");
   }
   const TaOp *d = &k_ta_op[op];
   name = d->tptp;
@@ -216,23 +220,38 @@ static const char *te_check_arith(const I10Term *t) {
     i10_fail(I10_RC_INPUT, "%s takes %s%d arguments, not %d", name, (d->arity < 0) ? "at least " : "",
              (d->arity < 0) ? 2 : d->arity, t->nargs);
   }
+  return op;
+}
+
+static int ta_check_domain(int op, const char *sort) {
+  int s = ta_sort_ix(sort);
+  if (s < 0 && op != TA_DISTINCT) {
+    i10_fail(I10_RC_INPUT, "%s on sort %s, which is not arithmetic", k_ta_op[op].tptp, sort);
+  }
+  if (op == TA_QUOT && s == TA_INT) {
+    i10_fail(I10_RC_INPUT, "$quotient is not defined on $int");
+  }
+  return s;
+}
+
+// The sort of an arithmetic application or numeral.
+static const char *te_check_arith(const I10Term *t) {
+  const char *name = t->fun->name->base;
+  if (name[0] == '\x01') {
+    return k_ta_sort[ta_read_num(name + 1).s];
+  }
+  int op = ta_check_op(t);
   const char *a0 = te_check_term(t->args[0]);
   for (int i = 1; i < t->nargs; i++) {
     const char *a = te_check_term(t->args[i]);
     if (strcmp(a, a0) != 0) {
-      i10_fail(I10_RC_INPUT, "%s on sorts %s and %s", name, a0, a);
+      i10_fail(I10_RC_INPUT, "%s on sorts %s and %s", k_ta_op[op].tptp, a0, a);
     }
   }
   if (op == TA_DISTINCT) {
     return "$o";
   }
-  int s = ta_sort_ix(a0);
-  if (s < 0) {
-    i10_fail(I10_RC_INPUT, "%s on sort %s, which is not arithmetic", name, a0);
-  }
-  if (op == TA_QUOT && s == TA_INT) {
-    i10_fail(I10_RC_INPUT, "$quotient is not defined on $int");
-  }
+  int s = ta_check_domain(op, a0);
   int r = ta_op_res(op, s);
   return (r < 0) ? "$o" : k_ta_sort[r];
 }
@@ -414,6 +433,41 @@ static const char *ta_rw_args(const I10Term *t, I10Term ***args, int *ground) {
   return a0;
 }
 
+static I10Term *ta_apply_function(int op, int s, I10Term **args, int n, int ground) {
+  TaNum v[2], r;
+  if (ground) {
+    for (int i = 0; i < n; i++) {
+      v[i] = *ta_num_of(args[i]);
+    }
+    if (ta_eval(op, s, v, &r)) {
+      return ta_num_term(&r);
+    }
+  }
+  int res = ta_op_res(op, s);
+  switch (op) {
+    case TA_DIFF: {
+      const TaNum *b = ta_num_of(args[1]);
+      TaNum nb;
+      I10Term *k[2] = {args[0], NULL};
+      k[1] = (b != NULL && ta_eval(TA_NEG, s, b, &nb)) ? ta_num_term(&nb)
+                                                       : ta_op_term(s, TA_NEG, &args[1], 1);
+      return ta_op_term(s, TA_SUM, k, 2);
+    }
+    case TA_FLOOR:
+    case TA_CEIL:
+    case TA_TRUNC:
+    case TA_ROUND:
+      // Rounding an integer is the identity.
+      return (s == TA_INT) ? args[0] : ta_op_term(s, op, args, 1);
+    case TA_TOINT:
+    case TA_TORAT:
+    case TA_TOREAL:
+      return (res == s) ? args[0] : ta_op_term(s, op, args, 1);
+    default:
+      return ta_op_term(s, op, args, n);
+  }
+}
+
 static const char *ta_rw_term(const I10Term *t, I10Term **out) {
   if (t->var != NULL) {
     *out = (I10Term *)t;
@@ -421,8 +475,7 @@ static const char *ta_rw_term(const I10Term *t, I10Term **out) {
   }
   const char *name = t->fun->name->base;
   if (name[0] == '\x01') {
-    TaNum x;
-    ta_parse(name + 1, &x);
+    TaNum x = ta_read_num(name + 1);
     *out = ta_num_term(&x);
     return k_ta_sort[x.s];
   }
@@ -434,44 +487,50 @@ static const char *ta_rw_term(const I10Term *t, I10Term **out) {
     return te_sym_find(name)->res;
   }
   int op = ta_op_ix(name + 1), s = ta_sort_ix(a0);
-  TaNum v[2], r;
+  *out = ta_apply_function(op, s, args, t->nargs, ground);
+  return k_ta_sort[ta_op_res(op, s)];
+}
+
+static I10Form *ta_apply_predicate(int op, int s, I10Term **args, int n, int ground) {
+  if (op == TA_DISTINCT) {
+    I10Vec ks = {NULL, 0, 0};
+    for (int i = 0; i < n; i++) {
+      for (int j = i + 1; j < n; j++) {
+        I10Form *ne = ta_lit(args[i], 1, args[j]);
+        if (i10_is_false(ne)) {
+          return ne;
+        } else if (!i10_is_true(ne)) {
+          i10_push(&ks, ne);
+        }
+      }
+    }
+    return (ks.n == 0) ? i10_ftrue() : (ks.n == 1) ? (I10Form *)ks.v[0]
+                                                  : i10_flist(I10F_AND, (I10Form **)ks.v, ks.n);
+  }
   if (ground) {
-    for (int i = 0; i < t->nargs; i++) {
+    TaNum v[2];
+    for (int i = 0; i < n; i++) {
       v[i] = *ta_num_of(args[i]);
     }
-    if (ta_eval(op, s, v, &r)) {
-      *out = ta_num_term(&r);
-      return k_ta_sort[r.s];
+    int d = ta_decide(op, v);
+    if (d >= 0) {
+      return ta_truth(d);
     }
   }
-  int res = ta_op_res(op, s);
   switch (op) {
-    case TA_DIFF: {
-      const TaNum *b = ta_num_of(args[1]);
-      TaNum nb;
-      I10Term *k[2] = {args[0], NULL};
-      k[1] = (b != NULL && ta_eval(TA_NEG, s, b, &nb)) ? ta_num_term(&nb)
-                                                       : ta_op_term(s, TA_NEG, &args[1], 1);
-      *out = ta_op_term(s, TA_SUM, k, 2);
-      break;
-    }
-    case TA_FLOOR:
-    case TA_CEIL:
-    case TA_TRUNC:
-    case TA_ROUND:
-      // Rounding an integer is the identity.
-      *out = (s == TA_INT) ? args[0] : ta_op_term(s, op, args, 1);
-      break;
-    case TA_TOINT:
-    case TA_TORAT:
-    case TA_TOREAL:
-      *out = (res == s) ? args[0] : ta_op_term(s, op, args, 1);
-      break;
+    case TA_LESS:
+      return ta_pred(s, TA_LESS, args[0], args[1]);
+    case TA_LESSEQ:
+      return ta_not(ta_pred(s, TA_LESS, args[1], args[0]));
+    case TA_GREATER:
+      return ta_pred(s, TA_LESS, args[1], args[0]);
+    case TA_GREATEREQ:
+      return ta_not(ta_pred(s, TA_LESS, args[0], args[1]));
+    case TA_ISINT:
+      return (s == TA_INT) ? i10_ftrue() : ta_pred(s, op, args[0], NULL);
     default:
-      *out = ta_op_term(s, op, args, t->nargs);
-      break;
+      return (s != TA_REAL) ? i10_ftrue() : ta_pred(s, op, args[0], NULL);
   }
-  return k_ta_sort[res];
 }
 
 static I10Form *ta_rw_lit(const I10Lit *lit) {
@@ -487,61 +546,9 @@ static I10Form *ta_rw_lit(const I10Lit *lit) {
   I10Term **args;
   int ground;
   const char *a0 = ta_rw_args(p, &args, &ground);
-  I10Form *f;
-  if (name[0] != '\x03') {
-    f = i10_flit(i10_lit(0, i10_atom(0, i10_app(p->fun, args, p->nargs), NULL)));
-  } else if (ta_op_ix(name + 1) == TA_DISTINCT) {
-    I10Vec ks = {NULL, 0, 0};
-    f = NULL;
-    for (int i = 0; i < p->nargs && f == NULL; i++) {
-      for (int j = i + 1; j < p->nargs && f == NULL; j++) {
-        I10Form *ne = ta_lit(args[i], 1, args[j]);
-        if (i10_is_false(ne)) {
-          f = ne;
-        } else if (!i10_is_true(ne)) {
-          i10_push(&ks, ne);
-        }
-      }
-    }
-    if (f == NULL) {
-      f = (ks.n == 0) ? i10_ftrue() : (ks.n == 1) ? (I10Form *)ks.v[0]
-                                                   : i10_flist(I10F_AND, (I10Form **)ks.v, ks.n);
-    }
-  } else {
-    int op = ta_op_ix(name + 1), s = ta_sort_ix(a0);
-    TaNum v[2];
-    int d = -1;
-    if (ground) {
-      for (int i = 0; i < p->nargs; i++) {
-        v[i] = *ta_num_of(args[i]);
-      }
-      d = ta_decide(op, v);
-    }
-    if (d >= 0) {
-      f = ta_truth(d);
-    } else {
-      switch (op) {
-        case TA_LESS:
-          f = ta_pred(s, TA_LESS, args[0], args[1]);
-          break;
-        case TA_LESSEQ:
-          f = ta_not(ta_pred(s, TA_LESS, args[1], args[0]));
-          break;
-        case TA_GREATER:
-          f = ta_pred(s, TA_LESS, args[1], args[0]);
-          break;
-        case TA_GREATEREQ:
-          f = ta_not(ta_pred(s, TA_LESS, args[0], args[1]));
-          break;
-        case TA_ISINT:
-          f = (s == TA_INT) ? i10_ftrue() : ta_pred(s, op, args[0], NULL);
-          break;
-        default:
-          f = (s != TA_REAL) ? i10_ftrue() : ta_pred(s, op, args[0], NULL);
-          break;
-      }
-    }
-  }
+  I10Form *f = name[0] == '\x03'
+    ? ta_apply_predicate(ta_op_ix(name + 1), ta_sort_ix(a0), args, p->nargs, ground)
+    : i10_flit(i10_lit(0, i10_atom(0, i10_app(p->fun, args, p->nargs), NULL)));
   return lit->neg ? ta_not(f) : f;
 }
 
@@ -598,6 +605,9 @@ static void ta_scan_term(const I10Term *t) {
   }
   const char *name = t->fun->name->base;
   if (name[0] != '\x01' && name[0] != '\x02') {
+    if (g_cli_tf1 && g_cli_tfa) {
+      i10_ss_add(&g_te_names, name);
+    }
     return;
   }
   TeSym *f = te_sym_find(name);
@@ -993,7 +1003,32 @@ static void ta_put_record(TpBuf *b, const char *base, const char *body) {
   tp_buf_put(b, ").\n", 3);
 }
 
-static void ta_put_axioms(TpBuf *b, int s) {
+// The arithmetic schemas quantify over the numeric domain. In a
+// polymorphic encoding that domain is the fixed points of tag(type, X).
+static const char *ta_guard_schema(TpBuf *body, const char *text, const char *tag,
+                                   const char *type) {
+  const char *open = strchr(text, '[');
+  const char *close = strchr(open, ']');
+  tp_buf_put(body, text, (size_t)(close - text + 1));
+  tp_buf_put(body, " : ((", 5);
+  for (const char *v = open + 1; v < close;) {
+    const char *end = v;
+    while (end < close && *end != ',') {
+      end++;
+    }
+    if (v != open + 1) {
+      tp_buf_put(body, " & ", 3);
+    }
+    int n = (int)(end - v);
+    const char *guard = i10_fmt("%s(%s,%.*s) = %.*s", tag, type, n, v, n, v);
+    tp_buf_put(body, guard, strlen(guard));
+    v = end + 1;
+  }
+  tp_buf_put(body, ") => (", 6);
+  return tp_skip_blank(strchr(close, ':') + 1);
+}
+
+static void ta_put_axioms(TpBuf *b, int s, const TeArithmeticDomains *domains) {
   const int *h = g_ta_has[s];
   int need[TA_NEED_TRUNC + 1];
   need[TA_NEED_CORE] = 1;
@@ -1014,7 +1049,11 @@ static void ta_put_axioms(TpBuf *b, int s) {
     }
     TpBuf body = {0};
     tp_buf_put(&body, "", 0);
-    for (const char *p = ax->text; *p != '\0';) {
+    const char *text = ax->text;
+    if (domains->tag != NULL) {
+      text = ta_guard_schema(&body, text, domains->tag, domains->type[s]);
+    }
+    for (const char *p = text; *p != '\0';) {
       if (*p != '{') {
         tp_buf_put(&body, p, 1);
         p++;
@@ -1034,8 +1073,40 @@ static void ta_put_axioms(TpBuf *b, int s) {
       tp_buf_put(&body, nm, strlen(nm));
       p = e + 1;
     }
+    if (domains->tag != NULL) {
+      tp_buf_put(&body, "))", 2);
+    }
     ta_put_record(b, i10_fmt("%s_%s", k_ta_word[s], ax->name), body.s);
     free(body.s);
+  }
+}
+
+static void ta_put_arith_ranges(TpBuf *b, const TeArithmeticDomains *domains) {
+  for (int i = 0; i < g_te_fof.cap; i++) {
+    if (g_te_fof.key[i] == NULL || g_te_fof.val[i] == 0) {
+      continue;
+    }
+    const char *internal = g_te_fof.key[i];
+    const char *name = g_te_fofname.v[g_te_fof.val[i] - 1];
+    const char *application = name;
+    const char *quant = "";
+    int sort;
+    if (internal[0] == '\x01') {
+      const TaNum *num = g_ta_numv.v[*i10_sm_slot(&g_ta_numix, internal) - 1];
+      sort = num->s;
+    } else {
+      int code = *i10_sm_slot(&g_ta_code, internal) - 1;
+      const TaOp *op = &k_ta_op[code % TA_NOPS];
+      if (op->pred) {
+        continue;
+      }
+      sort = ta_op_res(code % TA_NOPS, code / TA_NOPS);
+      application = i10_fmt("%s(%s)", name, op->arity == 1 ? "X" : "X,Y");
+      quant = op->arity == 1 ? "! [X] : " : "! [X,Y] : ";
+    }
+    const char *body = i10_fmt("%s%s(%s,%s) = %s", quant, domains->tag, domains->type[sort],
+                               application, application);
+    ta_put_record(b, i10_fmt("range_%s", name), body);
   }
 }
 
@@ -1131,25 +1202,17 @@ static void te_put_const(TpBuf *b, const I10Input *in, const char *role) {
 }
 
 static void tf_run(void);
-static void tf1_run(FofRelevance relevance);
+static void tf1_run(FofRelevance relevance, TeArithmeticDomains *domains);
 static void tn_record(I10Input *in);
 static int tn_normalize(I10Input *in);
 static void tv_setup(void);
 static void tv_record(I10Input *in, int norm);
 
-// Out of line, so that none of its locals lives in tff_erase's frame across
-// the setjmp there.
-__attribute__((noinline)) static void te_run(const char *text, FofRelevance relevance) {
-  g_te_text = tp_name_hash(text, strlen(text));
-  i10_parse_text(text, g_cli_probpath, NULL, 0);
-  if (g_i10_tf1) {
-    tf1_run(relevance);
-  }
+static void te_prepare_monotyped(void) {
   te_declare();
   tf_run();
   for (int i = 0; i < g_i10_inputs.n; i++) {
     const I10Input *in = (const I10Input *)g_i10_inputs.v[i];
-    i10_ss_add(&g_te_names, in->tag);
     te_check_form(in->f);
   }
   for (int s = 0; s < TA_NSORTS; s++) {
@@ -1172,6 +1235,24 @@ __attribute__((noinline)) static void te_run(const char *text, FofRelevance rele
         tv_record(in, tn_normalize(in));
       }
     }
+  }
+}
+
+// Out of line, so that none of its locals lives in tff_erase's frame across
+// the setjmp there.
+__attribute__((noinline)) static void te_run(const char *text, FofRelevance relevance) {
+  g_te_text = tp_name_hash(text, strlen(text));
+  i10_parse_text(text, g_cli_probpath, NULL, 0);
+  TeArithmeticDomains domains = {0};
+  if (g_i10_tf1) {
+    tf1_run(relevance, &domains);
+  }
+  for (int i = 0; i < g_i10_inputs.n; i++) {
+    const I10Input *in = g_i10_inputs.v[i];
+    i10_ss_add(&g_te_names, in->tag);
+  }
+  if (domains.tag == NULL) {
+    te_prepare_monotyped();
   }
   for (int i = 0; i < g_i10_inputs.n; i++) {
     ta_scan_form(((I10Input *)g_i10_inputs.v[i])->f);
@@ -1217,10 +1298,13 @@ __attribute__((noinline)) static void te_run(const char *text, FofRelevance rele
     tp_buf_put(&g_te_out, ").\n", 3);
   }
   for (int s = 0; s < TA_NSORTS; s++) {
-    if (g_ta_theory[s]) {
-      ta_put_axioms(&g_te_out, s);
+    if (g_ta_theory[s] || domains.type[s] != NULL) {
+      ta_put_axioms(&g_te_out, s, &domains);
       ta_put_facts(&g_te_out, s);
     }
+  }
+  if (domains.tag != NULL) {
+    ta_put_arith_ranges(&g_te_out, &domains);
   }
   for (int i = 0; i < g_te_bad.n; i++) {
     te_put_tag_axioms(&g_te_out, (const char *)g_te_bad.v[i], (const char *)g_te_tagfn.v[i]);

@@ -3,7 +3,6 @@
 % Domain   : Typed first-order with arithmetic, polymorphic
 % Problem  : The length of a list is not negative
 % Status   : Theorem
-% Comments : Polymorphic arithmetic is not supported: FindProof gives up.
 %------------------------------------------------------------------------------
 tff(list_type, type, list: $tType > $tType).
 tff(nil_decl, type, nil: !>[A: $tType]: list(A)).

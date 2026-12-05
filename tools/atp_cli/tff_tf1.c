@@ -29,7 +29,7 @@
 // translation may witness a type quantifier by an element that is no type,
 // so no model is ever claimed (g_cli_tf1). TX1 lowers FOOL before this
 // encoding and guards every term binder to preserve the two-element
-// Boolean domain. Polymorphic arithmetic remains outside the encoding.
+// Boolean domain and the arithmetic domains.
 
 typedef struct T1Ctor {
   const char *name;
@@ -73,6 +73,7 @@ static int       g_t1_ubn;
 static int       g_t1_ubcap;
 static int       g_t1_extended;
 static I10Term  *g_t1_bool;
+static I10Term  *g_t1_arith[TA_NSORTS];
 static I10Term  *g_t1_true;
 static I10Term  *g_t1_false;
 static I10Vec    g_t1_defs;
@@ -121,6 +122,16 @@ static I10Term *t1_bool_type(void) {
   }
   g_t1_extended = 1;
   return g_t1_bool;
+}
+
+static I10Term *t1_arith_type(int s) {
+  if (g_t1_arith[s] == NULL) {
+    t1_ctor_put(k_ta_sort[s], 0);
+    g_t1_arith[s] = i10_app(t1_ctor_find(k_ta_sort[s])->fun, NULL, 0);
+  }
+  g_t1_extended = 1;
+  g_cli_tfa = 1;
+  return g_t1_arith[s];
 }
 
 static const char *t1_text(const I10Term *t) {
@@ -172,13 +183,6 @@ static I10Term *t1_subst(I10Term *t, I10Name *const *tv, I10Term *const *to, int
   return i10_app(t->fun, a, t->nargs);
 }
 
-static _Noreturn void t1_no_type(const char *name, const char *what) {
-  if (ta_sort_ix(name) >= 0) {
-    i10_fail(I10_RC_INPUT, "%s: arithmetic (%s) with TF1 is not supported", what, name);
-  }
-  i10_fail(I10_RC_INPUT, "%s: undeclared type %s", what, name);
-}
-
 // A type as the parser read it (ifeq10.c's i10_tycon), its constructors
 // checked and shared; what names the declaration or variable it types.
 static I10Term *t1_type(const I10Term *t, const char *what) {
@@ -189,9 +193,13 @@ static I10Term *t1_type(const I10Term *t, const char *what) {
   if (t->nargs == 0 && strcmp(name, "$o") == 0) {
     return t1_bool_type();
   }
+  int s = ta_sort_ix(name);
+  if (t->nargs == 0 && s >= 0) {
+    return t1_arith_type(s);
+  }
   T1Ctor *c = t1_ctor_find(name);
   if (c == NULL) {
-    t1_no_type(name, what);
+    i10_fail(I10_RC_INPUT, "%s: undeclared type %s", what, name);
   }
   if (c->arity != t->nargs) {
     i10_fail(I10_RC_INPUT, "%s: type %s takes %d arguments, not %d", what, name, c->arity,
@@ -223,12 +231,13 @@ static I10Term *t1_type_arg(const I10Term *t, const char *sym, int i) {
   if (t->nargs == 0 && strcmp(name, "$o") == 0) {
     return t1_bool_type();
   }
+  int s = ta_sort_ix(name);
+  if (t->nargs == 0 && s >= 0) {
+    return t1_arith_type(s);
+  }
   T1Ctor *c = (name[0] != '\x01') ? t1_ctor_find(name) : NULL;
   if (c == NULL) {
     const char *what = i10_fmt("type argument %d of %s", i, sym);
-    if (ta_sort_ix(name) >= 0) {
-      t1_no_type(name, what);
-    }
     i10_fail(I10_RC_INPUT, "%s: %s is not a type", what, (name[0] == '\x01') ? name + 1 : name);
   }
   if (c->arity != t->nargs) {
@@ -337,13 +346,50 @@ static I10Term *t1_term(const I10Term *t, I10Term **ty);
 static I10Form *t1_form(const I10Form *f);
 static I10Term *t1_local_app(const T1Sym *s, I10Term **args);
 
+typedef struct {
+  I10Term **args;
+  int op;
+  int sort;
+  int ground;
+} T1Arithmetic;
+
+static T1Arithmetic t1_arithmetic(const I10Term *t) {
+  T1Arithmetic a = {.op = ta_check_op(t)};
+  a.args = i10_alloc((size_t)t->nargs * sizeof(I10Term *));
+  I10Term *domain;
+  a.args[0] = t1_term(t->args[0], &domain);
+  a.ground = ta_num_of(a.args[0]) != NULL;
+  for (int i = 1; i < t->nargs; i++) {
+    I10Term *type;
+    a.args[i] = t1_term(t->args[i], &type);
+    if (!t1_same(domain, type)) {
+      i10_fail(I10_RC_INPUT, "%s on sorts %s and %s", k_ta_op[a.op].tptp, t1_text(domain), t1_text(type));
+    }
+    a.ground &= ta_num_of(a.args[i]) != NULL;
+  }
+  a.sort = ta_check_domain(a.op, t1_text(domain));
+  return a;
+}
+
+static I10Form *t1_arithmetic_predicate(const I10Term *t) {
+  T1Arithmetic a = t1_arithmetic(t);
+  return ta_apply_predicate(a.op, a.sort, a.args, t->nargs, a.ground);
+}
+
 static I10Term *t1_app(const I10Term *t, I10Term **ty) {
   const char *name = t->fun->name->base;
   if (name[0] == '\x01') {
-    i10_fail(I10_RC_INPUT, "the number %s: arithmetic with TF1 is not supported", name + 1);
+    TaNum num = ta_read_num(name + 1);
+    *ty = t1_arith_type(num.s);
+    return ta_num_term(&num);
   }
   if (name[0] == '\x03') {
-    i10_fail(I10_RC_INPUT, "%s: arithmetic with TF1 is not supported", name + 1);
+    T1Arithmetic a = t1_arithmetic(t);
+    if (k_ta_op[a.op].pred) {
+      i10_fail(I10_RC_INPUT, "%s is used as a term", name + 1);
+    }
+    *ty = t1_arith_type(ta_op_res(a.op, a.sort));
+    return ta_apply_function(a.op, a.sort, a.args, t->nargs, a.ground);
   }
   T1Sym *s = t1_sym_of(t->fun);
   if (t->nargs != s->ntv + s->nargs) {
@@ -418,7 +464,7 @@ static I10Form *t1_form(const I10Form *f) {
       if (!t1_same(lt, rt)) {
         i10_fail(I10_RC_INPUT, "an equation between types %s and %s", t1_text(lt), t1_text(rt));
       }
-      return tf_eq(f->lit->neg, l, r);
+      return ta_lit(l, f->lit->neg, r);
     }
     case I10F_ALL:
     case I10F_EX:
@@ -782,7 +828,7 @@ static void t1_erase_binders(const I10Form *f) {
 
 #include "tff_relevance.c"
 
-static void tf1_run(FofRelevance relevance) {
+static void tf1_run(FofRelevance relevance, TeArithmeticDomains *domains) {
   memset(&g_t1_ctor, 0, sizeof g_t1_ctor);
   memset(&g_t1_ctors, 0, sizeof g_t1_ctors);
   memset(&g_t1_sym, 0, sizeof g_t1_sym);
@@ -794,6 +840,7 @@ static void tf1_run(FofRelevance relevance) {
   g_t1_defs = (I10Vec){0};
   g_t1_extended = 0;
   g_t1_bool = g_t1_true = g_t1_false = NULL;
+  memset(g_t1_arith, 0, sizeof g_t1_arith);
   g_t1_naked_var = 0;
   g_t1_ub = NULL;
   g_t1_ubn = g_t1_ubcap = 0;
@@ -845,9 +892,21 @@ static void tf1_run(FofRelevance relevance) {
   for (int i = 0; i < g_t1_ctors.n; i++) {
     T1Ctor *c = (T1Ctor *)g_t1_ctors.v[i];
     const char *name = strcmp(c->name, "$i") == 0 ? "ty_i" : strcmp(c->name, "$o") == 0 ? "ty_o" : c->name;
+    int arith = ta_sort_ix(c->name);
+    if (arith >= 0) {
+      name = i10_fmt("ty_%s", k_ta_word[arith]);
+    }
     c->fun->name = i10_name_fixed(t1_fresh(name));
   }
   g_t1_tag = i10_fun_new(i10_name_fixed(t1_fresh("tag")), 2, 0, &g_i10_ty_i);
+  if (g_cli_tfa) {
+    domains->tag = g_t1_tag->name->base;
+    for (int s = 0; s < TA_NSORTS; s++) {
+      if (g_t1_arith[s] != NULL) {
+        domains->type[s] = g_t1_arith[s]->fun->name->base;
+      }
+    }
+  }
   TeWalk w;
   memset(&w, 0, sizeof w);
   for (int pass = 0; pass < 2; pass++) {
