@@ -111,6 +111,10 @@ outside that limit. It can prove a conjecture from the selected
 premises. A search that exhausts a proper subset gives up, since those
 premises are only part of the original problem.
 
+For polymorphic first-order input, MePo ranks the original formulas
+before generating the Boolean definitions and sort guards. The cap
+applies to the original premises and the proof cites their names.
+
 The equivalent FindProof attempt is
 `--fof-sup=1 --fof-sup-only=sup-mepo --fof-mepo-limit=2`.
 Use the usual clausal method to run the default portfolio.
