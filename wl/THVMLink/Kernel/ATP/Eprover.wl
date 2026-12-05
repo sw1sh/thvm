@@ -17,7 +17,7 @@ BeginPackage["WolframInstitute`THVMLink`ATP`", {"GeneralUtilities`"}]
 
 SetUsage[TEproverProof, "TEproverProof[file$, opts$] runs the local E prover binary on the TPTP problem file$ (path ending in .p) and returns a normalized result Association with keys Status, Strategy, Seconds, ProofLength, Inferences, RawSZS.
 TEproverProof[theory$, thm$] writes the TPTP problem of the notable theorem thm$ of AxiomaticTheory[theory$] to a temporary file and proves it.
-Options: TimeConstraint, Binary; see the ATP documentation."];
+Options: TimeConstraint, Binary, Arguments; see the ATP documentation."];
 
 TEproverProof::noeprover = "E prover binary not found.  Install via: brew install eprover"
 
@@ -25,7 +25,7 @@ TEproverProof::badfile = "TPTP problem file not found: `1`"
 
 Begin["`Private`"]
 
-Options[TEproverProof] = {TimeConstraint -> 30, "Binary" -> Automatic}
+Options[TEproverProof] = {TimeConstraint -> 30, "Binary" -> Automatic, "Arguments" -> Automatic}
 
 (* E's TSTP proofs differ from Vampire's in two ways the SZS converter does not expect.  E copies
    input clauses under new names with no inference (cnf(c_0_5, axiom, ..., ax3)) and keeps
@@ -71,7 +71,7 @@ TEproverProof[theory_String, thm_String, opts : OptionsPattern[]] :=
 
 TEproverProof[problemFile_String, opts : OptionsPattern[]] /;
         FileExtension[problemFile] === "p" :=
-    Block[{bin, tc, cmd, run, out, secs, status, derivation, foldedDerivation},
+    Block[{bin, tc, arguments, argv, run, out, secs, status, derivation, foldedDerivation},
         bin = eproverBinary[OptionValue["Binary"]];
         If[ MissingQ[bin],
             Return[atpFailure[TEproverProof::noeprover]]
@@ -80,8 +80,13 @@ TEproverProof[problemFile_String, opts : OptionsPattern[]] /;
             Return[atpFailure[TEproverProof::badfile, problemFile]]
         ];
         tc = OptionValue[TimeConstraint];
-        cmd = StringJoin[bin, " --auto-schedule --proof-object --tstp-format", " --cpu-limit=", ToString[Ceiling[tc]], " ", problemFile, " 2>&1"];
-        run = atpRunLimited[cmd, Ceiling[tc] + 2];
+        arguments = OptionValue["Arguments"];
+        argv = atpProcessArgv[
+            bin, problemFile, {"--auto-schedule", "--proof-object", "--tstp-format", "--cpu-limit=" <> ToString[Ceiling[tc]]},
+            arguments
+        ];
+        If[FailureQ[argv], Return[argv]];
+        run = atpRunLimited[argv, Ceiling[tc] + 2];
         {secs, out} = {run["Seconds"], run["Output"]};
         status = Which[
             StringContainsQ[out, "SZS status Theorem"] || StringContainsQ[out, "SZS status Unsatisfiable"],
@@ -101,7 +106,7 @@ TEproverProof[problemFile_String, opts : OptionsPattern[]] /;
         foldedDerivation = If[AssociationQ[derivation] && KeyExistsQ[derivation, "Derivation"], eNormalizeDerivation[derivation["Derivation"]], {}];
         <|
             "Status" -> status,
-            "Strategy" -> "eprover-auto-schedule",
+            "Strategy" -> If[arguments === Automatic, "eprover-auto-schedule", Missing["NotReported"]],
             "Seconds" -> N @ Round[secs, 0.01],
             "ProofLength" -> If[status === "Proved", Length[foldedDerivation], 0],
             "Inferences" -> foldedDerivation,

@@ -27,7 +27,7 @@ BeginPackage["WolframInstitute`THVMLink`ATP`", {"GeneralUtilities`"}]
 
 SetUsage[TTweeProof, "TTweeProof[file$] runs the local Twee 2.x binary on a TPTP problem file$ (with --tstp --quiet) and returns a normalized result Association with keys Status, Strategy, Seconds, ProofLength, Lemmas, Axioms, RawProof.
 TTweeProof[theory$, thm$] writes the TPTP problem of the notable theorem thm$ of AxiomaticTheory[theory$] to a temporary file and proves it.
-Options: TimeConstraint, Binary. Twee emits no per-step inference DAG; for that use TVampireProof."]
+Options: TimeConstraint, Binary, Arguments. Twee emits no per-step inference DAG; for that use TVampireProof."]
 
 TTweeProof::notwee = "Twee CLI not found.  Install via: cabal install twee"
 
@@ -35,7 +35,7 @@ TTweeProof::badfile = "TPTP problem file not found: `1`"
 
 Begin["`Private`"]
 
-Options[TTweeProof] = {TimeConstraint -> 30, "Binary" -> Automatic}
+Options[TTweeProof] = {TimeConstraint -> 30, "Binary" -> Automatic, "Arguments" -> Automatic}
 
 (* Resolve twee: the cabal/Homebrew/usr-local prefixes first (cabal
    installs to ~/.cabal/bin), then any $PATH dir.  No default, so a
@@ -98,7 +98,7 @@ TTweeProof[theory_String, thm_String, opts : OptionsPattern[]] :=
 
 TTweeProof[problemFile_String, opts : OptionsPattern[]] /;
         FileExtension[problemFile] === "p" :=
-    Block[{bin, tc, cmd, run, out, secs, status, proofBody, parsed},
+    Block[{bin, tc, argv, run, out, secs, status, proofBody, parsed},
         bin = tweeBinary[OptionValue["Binary"]];
         If[ MissingQ[bin],
             Return[atpFailure[TTweeProof::notwee]]
@@ -107,8 +107,9 @@ TTweeProof[problemFile_String, opts : OptionsPattern[]] /;
             Return[atpFailure[TTweeProof::badfile, problemFile]]
         ];
         tc = OptionValue[TimeConstraint];
-        cmd = StringJoin[bin, " --tstp --quiet ", problemFile, " 2>&1"];
-        run = atpRunLimited[cmd, tc];
+        argv = atpProcessArgv[bin, problemFile, {"--tstp", "--quiet"}, OptionValue["Arguments"]];
+        If[FailureQ[argv], Return[argv]];
+        run = atpRunLimited[argv, tc];
         {secs, out} = {run["Seconds"], run["Output"]};
         status = Which[
             StringContainsQ[out, "SZS status Unsatisfiable"] || StringContainsQ[out, "SZS status Theorem"],

@@ -173,10 +173,20 @@ atpTheoryFailure[theory_String, thm_String] :=
 (* Run a shell command under a wall-clock limit of tc seconds.  perl ships with macOS and Linux,
    and an alarm set before exec survives it, so the prover itself gets SIGALRM at the limit (exit
    code 142) instead of running on as an orphan. *)
-atpRunLimited[cmd_String, tc_] := Module[{secs, r},
-    {secs, r} = AbsoluteTiming @ RunProcess[{"perl", "-e", "alarm shift; exec @ARGV",
-        ToString[Max[1, Ceiling[tc]]], "sh", "-c", "exec " <> cmd}];
+atpRunLimited[cmd_String, tc_] := atpRunLimited[{"sh", "-c", "exec " <> cmd}, tc, False]
+
+atpRunLimited[argv : {__String}, tc_, merge_ : True] := Module[{secs, r, program},
+    program = If[TrueQ[merge], "open STDERR, '>&', STDOUT or die $!; ", ""] <> "alarm shift; exec @ARGV";
+    {secs, r} = AbsoluteTiming @ RunProcess[
+        Join[{"perl", "-e", program, ToString[Max[1, Ceiling[tc]]]}, argv]];
     <|"Output" -> r["StandardOutput"], "Seconds" -> secs, "TimedOut" -> r["ExitCode"] === 142|>
+]
+
+TFindProof::processargs = "\"Arguments\" must be Automatic or a list of strings.";
+atpProcessArgv[bin_String, file_String, defaults_List, arguments_] := Switch[arguments,
+    Automatic, Join[{bin}, defaults, {file}],
+    {___String}, Join[{bin}, arguments, {file}],
+    _, atpFailure[TFindProof::processargs]
 ]
 
 (* Suppress General::shdw during definition load.  The TFindProof

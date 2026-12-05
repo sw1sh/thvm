@@ -1203,6 +1203,7 @@ Options[TVampireProofObject] = {
     TimeConstraint -> 30,
     "Mode" -> "casc",
     "Binary" -> Automatic,
+    "Arguments" -> Automatic,
     "ParseFormulas" -> False,
     "LiftToProofObject" -> True
 }
@@ -1214,6 +1215,7 @@ Options[TVampireProofObject] = {
 Options[TEproverProofObject] = {
     TimeConstraint -> 30,
     "Binary" -> Automatic,
+    "Arguments" -> Automatic,
     "ParseFormulas" -> False,
     "LiftToProofObject" -> True
 }
@@ -1306,10 +1308,11 @@ TWaldmeisterProofObject[problemFile_String, opts : OptionsPattern[]] /; FileExte
    metadata) that the shape comparator still reads. *)
 Options[TTweeProofObject] = {
     TimeConstraint -> 30,
-    "Binary" -> Automatic
+    "Binary" -> Automatic,
+    "Arguments" -> Automatic
 }
 
-TTweeProofObject[theory_String, thm_String, opts : OptionsPattern[]] := Block[{tR = TTweeProof[theory, thm, FilterRules[{opts}, {TimeConstraint, "Binary"}]], ds, axs, lems},
+TTweeProofObject[theory_String, thm_String, opts : OptionsPattern[]] := Block[{tR = TTweeProof[theory, thm, FilterRules[{opts}, Options[TTweeProof]]], ds, axs, lems},
     If[ ! AssociationQ[tR], Return[tR]];
     If[ tR["Status"] =!= "Proved",
         Failure["ExternalNoProof", <|

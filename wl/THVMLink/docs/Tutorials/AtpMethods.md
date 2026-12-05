@@ -222,6 +222,21 @@ TFindProof["InverseOfInverse", "AbelianGroupAxioms", Method -> "WaldmeisterProce
 
 `"VampireProcess"` and `"EproverProcess"` give such an [Association]() unless they are given `"LiftToProofObject" -> True`, and `"TweeProcess"` always gives one. When a program is not installed, or gives no proof, the result is a [Failure]() with the tag `"ExternalNoProof"`. The setting `"Binary"` gives the location of the program, and with `"ParseFormulas" -> True` the statements of an [Association]() are parsed into Wolfram Language expressions. The builders behind these settings are [TVampireProofObject](), [TEproverProofObject](), [TTweeProofObject]() and [TWaldmeisterProofObject](), and the conversion from the SZS (Sutcliffe-Zimmer-Schulz) output format of the provers is [TSZSDerivationToProofObject]().
 
+`"VampireProcess"`, `"EproverProcess"` and `"TweeProcess"` accept
+`"Arguments" -> {arg1, arg2, ...}`. The list replaces the built-in
+flags. Each string becomes one command-line argument, and the wrapper
+appends the generated problem filename. Keep the prover's proof-output
+flags in the list when requesting a proof. [TimeConstraint]() still
+sets the wrapper's wall-clock limit, with two seconds of grace for
+Vampire and E.
+
+```wl
+TFindProof["InverseOfInverse", "AbelianGroupAxioms",
+    Method -> {"VampireProcess", "Arguments" -> {"--mode", "casc", "--cores", "1", "--proof", "tptp", "-t", "10"}},
+    TimeConstraint -> 10
+]
+```
+
 ## Suboptions
 
 The suboptions of a configuration are:

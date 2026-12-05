@@ -27,7 +27,7 @@ BeginPackage["WolframInstitute`THVMLink`ATP`", {"GeneralUtilities`"}]
 
 SetUsage[TVampireProof, "TVampireProof[file$] runs the local Vampire CLI on the TPTP problem file$ and returns a normalized result Association with keys Status, Strategy, Seconds, ProofLength, Inferences, RawSZS.
 TVampireProof[theory$, thm$] writes the TPTP problem of the notable theorem thm$ of AxiomaticTheory[theory$] to a temporary file and proves it.
-Options: TimeConstraint, Mode, Binary; see the ATP documentation for the strategy decode and ProofObject mapping."];
+Options: TimeConstraint, Mode, Binary, Arguments; see the ATP documentation for the strategy decode and ProofObject mapping."];
 
 TVampireProof::novamp = "Vampire CLI not found on PATH.  Install via: brew install vampire"
 
@@ -37,7 +37,7 @@ TVampireProof::badtptp = "Vampire returned a result but TPTPImport could not par
 
 Begin["`Private`"]
 
-Options[TVampireProof] = {TimeConstraint -> 30, "Mode" -> "casc", "Binary" -> Automatic}
+Options[TVampireProof] = {TimeConstraint -> 30, "Mode" -> "casc", "Binary" -> Automatic, "Arguments" -> Automatic}
 
 (* Resolve the vampire binary: the common Homebrew / /usr/local prefixes
    first, then any $PATH dir.  No default, so a truly-absent binary yields
@@ -103,7 +103,7 @@ TVampireProof[theory_String, thm_String, opts : OptionsPattern[]] :=
 
 TVampireProof[problemFile_String, opts : OptionsPattern[]] /;
         FileExtension[problemFile] === "p" :=
-    Block[{bin, tc, mode, cmd, run, out, secs, status, proofText, solutionFile, derivation, foldedDerivation},
+    Block[{bin, tc, mode, argv, run, out, secs, status, proofText, solutionFile, derivation, foldedDerivation},
         bin = vampireBinary[OptionValue["Binary"]];
         If[ MissingQ[bin],
             Return[atpFailure[TVampireProof::novamp]]
@@ -113,9 +113,13 @@ TVampireProof[problemFile_String, opts : OptionsPattern[]] /;
         ];
         tc = OptionValue[TimeConstraint];
         mode = OptionValue["Mode"];
-        cmd = StringJoin[bin, " --mode ", mode, " --proof tptp -t ", ToString[N[tc]], " ", problemFile, " 2>&1"];
+        argv = atpProcessArgv[
+            bin, problemFile, {"--mode", mode, "--proof", "tptp", "-t", ToString[N[tc]]},
+            OptionValue["Arguments"]
+        ];
+        If[FailureQ[argv], Return[argv]];
         (* Vampire's own -t overruns in casc mode; the outer limit stops it 2 s later. *)
-        run = atpRunLimited[cmd, tc + 2];
+        run = atpRunLimited[argv, tc + 2];
         {secs, out} = {run["Seconds"], run["Output"]};
         status = Which[
             StringContainsQ[out, "SZS status Unsatisfiable"] || StringContainsQ[out, "SZS status Theorem"],

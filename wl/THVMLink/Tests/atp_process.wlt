@@ -47,3 +47,42 @@ VerificationTest[
     {True, False},
     TestID -> "ATP/process/pr-file-written-and-removed"
 ]
+
+VerificationTest[
+    WolframInstitute`THVMLink`ATP`Private`atpRunLimited[
+        {"printf", "[%s][%s]", "two words", "a\"b"}, 2
+    ]["Output"],
+    "[two words][a\"b]",
+    TestID -> "ATP/process/arguments-pass-as-distinct-words"
+]
+
+VerificationTest[
+    Block[{seen, WolframInstitute`THVMLink`ATP`Private`atpRunLimited},
+        WolframInstitute`THVMLink`ATP`Private`atpRunLimited[argv_, wall_] := (
+            seen = {Most[argv], FileExtension[Last[argv]], FileExistsQ[Last[argv]], wall};
+            <|"Output" -> "", "Seconds" -> 0., "TimedOut" -> False|>
+        );
+        Table[
+            TFindProof["InverseOfInverse", "AbelianGroupAxioms",
+                Method -> {method, "Binary" -> "/some path/prover", "Arguments" -> arguments, TimeConstraint -> 7},
+                TimeConstraint -> 25
+            ];
+            seen,
+            {arguments, {Automatic, {"--example", "two words"}}},
+            {method, {"VampireProcess", "EproverProcess", "TweeProcess"}}
+        ]
+    ],
+    {
+        {
+            {{"/some path/prover", "--mode", "casc", "--proof", "tptp", "-t", ToString[N[7]]}, "p", True, 9},
+            {{"/some path/prover", "--auto-schedule", "--proof-object", "--tstp-format", "--cpu-limit=7"}, "p", True, 9},
+            {{"/some path/prover", "--tstp", "--quiet"}, "p", True, 7}
+        },
+        {
+            {{"/some path/prover", "--example", "two words"}, "p", True, 9},
+            {{"/some path/prover", "--example", "two words"}, "p", True, 9},
+            {{"/some path/prover", "--example", "two words"}, "p", True, 7}
+        }
+    },
+    TestID -> "ATP/process/method-forwards-exact-arguments"
+]
