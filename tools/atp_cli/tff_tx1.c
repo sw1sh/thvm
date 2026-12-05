@@ -229,6 +229,14 @@ static I10Form *t1_holds(const I10Term *t) {
       I10Form *condition = t1_form(t->args[0]->form);
       I10Form *yes = t1_holds(t->args[1]);
       I10Form *no = t1_holds(t->args[2]);
+      if (ta_const(condition)) {
+        return i10_is_true(condition) ? yes : no;
+      }
+      if (condition->kind != I10F_LIT) {
+        // Share the condition so nested conditionals do not expand twice at each level.
+        I10Term *value = t1_formula_value(condition);
+        condition = tf_eq(0, value, t1_truth(1));
+      }
       return tf_and(tf_imp(condition, yes), tf_imp(i10_f1(I10F_NOT, condition), no));
     }
     default:

@@ -25,8 +25,12 @@ On a size-stratified sample of 30 arithmetic TX1 problems from TPTP v10's
 SWW family, the earlier reader rejected every input. With guarded
 arithmetic, FindProof reported 4 theorems at 15 s per problem and its
 clausal SInE attempt reported 0. CheckProof returned Unknown for all four
-proofs. Vampire 5.0.1 in single-core CASC mode solved 30. FindProof also
-timed out on SWW680_1 with the two premises cited by Vampire.
+proofs. Keeping formula-position local definitions and conditionals in
+the formula raised the counts to 9 and 8, with 8 distinct proofs accepted
+across both attempts. Vampire 5.0.1 in single-core CASC mode solved 30.
+FindProof reports Theorem on SWW680_1 with the two premises cited by
+Vampire, and CheckProof leaves one Skolemization step unconfirmed. The
+full problem remains open at 15 s.
 
 ## Order of work
 

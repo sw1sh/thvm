@@ -601,6 +601,7 @@ term type and as a polymorphic type argument. A formula used as a term is
 represented by a value equal to a designated true or false constant.
 An `$ite` in term position introduces a function with the type of its
 two branches. In formula position it becomes two guarded implications.
+A compound condition is named once so nested conditionals stay compact.
 A local `$let` definition introduces a typed symbol whose arguments
 include its parameters and the term and type variables it captures. The
 body of a `$let` in formula position goes directly to clausification as

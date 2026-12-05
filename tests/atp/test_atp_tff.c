@@ -71,6 +71,12 @@ static const EraseCase k_erase[] = {
    "tff(ax,axiom,![X:$int]:$let(y:$int,y:=id($int,X),$ite(p(X),p(y),q(y)))).",
    {"p(tx_let0(X))", "q(tx_let0(X))", "tx_let0(X) = id(ty_int,X)"},
    {"tx_value", "tx_true", "tx_bool_exhaustive"}},
+  {"polymorphic formula if shares its nested condition",
+   "tff(id_decl,type,id:!>[A:$tType]:A>A)."
+   "tff(p_decl,type,p:$int>$o). tff(q_decl,type,q:$int>$o)."
+   "tff(ax,axiom,![X:$int]:$ite($ite(p(X),p(X),q(X)),p(X),q(X))).",
+   {"tx_value0_def", "tx_value0(X) = tx_true0"},
+   {"tx_value1"}},
   {"polymorphic arithmetic guards the numeric domains of coercions",
    LIST "tff(id_type,type,id:!>[A:$tType]:A>A)."
    "tff(goal,conjecture,![X:$int]:id($rat,$to_rat(X))=$to_rat(X)).",
