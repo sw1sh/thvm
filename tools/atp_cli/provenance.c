@@ -126,6 +126,7 @@ static ProvDef *g_prov_def = NULL; static int g_prov_ndef = 0, g_prov_def_cap = 
 static ProvEqg *g_prov_eqg = NULL; static int g_prov_neqg = 0, g_prov_eqg_cap = 0;
 static int *g_prov_funnel = NULL;  static int g_prov_nfunnel = 0;
 static int  g_prov_trivial_cnf = -1;   // CNF clause that clausified to $false
+static char *(*g_prov_lift)(const char *proof);
 
 // Whitespace-normalized copy: newlines/tabs collapse to single spaces
 // (TPTP formula texts wrap across source lines).

@@ -51,6 +51,7 @@ static void tptp_reset(void) {
   g_i10_alloc_tick = 0;
   g_tv_cert = NULL;
   g_te_out = (TpBuf){0};
+  g_tff_proof_out = (TpBuf){0};
   g_th_out = (TpBuf){0};
   g_th_head = (TpBuf){0};
   g_th_note_rec = g_th_note_src = NULL;
@@ -73,6 +74,7 @@ static void tptp_reset(void) {
 
   g_prov_intro_rec = g_prov_intro_src = NULL;
   g_prov_nintro = 0;
+  g_prov_lift = NULL;
   g_prov_rec = NULL;
   g_prov_nrec = g_prov_rec_cap = 0;
   g_prov_cnf = NULL;

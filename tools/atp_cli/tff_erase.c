@@ -58,6 +58,7 @@ typedef struct TeWalk {
   int neg;
   int both;
   TpBuf *out;
+  int typed_output;
 } TeWalk;
 
 static I10StrMap g_te_sym;      // symbol name -> 1 + index into g_te_syms
@@ -731,6 +732,14 @@ static void te_put_name(TpBuf *b, const char *s, int record) {
   tp_buf_put(b, "'", 1);
 }
 
+static void te_put_type(TpBuf *out, const char *name) {
+  if (strcmp(name, "$i") == 0 || strcmp(name, "$o") == 0) {
+    tp_buf_put(out, name, strlen(name));
+  } else {
+    te_put_name(out, name, 0);
+  }
+}
+
 static void te_put_term(TeWalk *w, const I10Term *t) {
   if (w->out == NULL) {
     return;
@@ -765,7 +774,8 @@ static void te_put_tagged(TeWalk *w, const char *tag, const char *var) {
 }
 
 static void te_side(TeWalk *w, const I10Term *t, int ep) {
-  if (t->var != NULL && !te_theory_sort(te_var_sort(t->var)) && te_naked(w, t->var, ep)) {
+  if (!w->typed_output && t->var != NULL && !te_theory_sort(te_var_sort(t->var)) &&
+      te_naked(w, t->var, ep)) {
     const char *s = te_var_sort(t->var);
     if (w->out == NULL) {
       te_note(&g_te_bad, &g_te_bad_set, s);
@@ -816,10 +826,14 @@ static void te_quant(TeWalk *w, const I10Form *f) {
       te_put(w, ",");
     }
     te_put(w, f->vs.v[i]->base);
+    if (w->typed_output) {
+      te_put(w, ":");
+      te_put_type(w->out, te_var_sort(f->vs.v[i]));
+    }
   }
   te_put(w, "] : ");
   int guards = 0;
-  for (int i = 0; i < f->vs.n && may_ex && w->out != NULL; i++) {
+  for (int i = 0; i < f->vs.n && !w->typed_output && may_ex && w->out != NULL; i++) {
     const char *tag = te_tag_of(te_var_sort(f->vs.v[i]));
     if (tag == NULL) {
       continue;
@@ -1233,7 +1247,10 @@ static int tff_has_record(const char *text) {
 
 // The problem text with its tff records erased to fof (text is freed), or
 // a give-up naming what is outside TF0.  The result is malloc'd.
+#include "tff_proof.c"
+
 static char *tff_erase(char *text) {
+  g_prov_lift = NULL;
   i10_reset();
   prov_intro_reset();
   memset(&g_te_sym, 0, sizeof g_te_sym);
@@ -1272,7 +1289,16 @@ static char *tff_erase(char *text) {
   }
   te_run(text);
   g_i10_tff = 0;
-  i10_arena_free();
+  int typed_proof = !g_cli_tfa && !g_cli_tf1 && !g_cli_thf;
+#ifndef THVM_TPTP_EMBEDDED
+  const char *option = getenv("THVM_ATP_TYPED_PROOF");
+  typed_proof &= option != NULL && strcmp(option, "1") == 0;
+#endif
+  if (typed_proof && g_cli_want_proof) {
+    g_prov_lift = tff_proof_lift;
+  } else {
+    i10_arena_free();
+  }
   free(text);
   return g_te_out.s;
 }

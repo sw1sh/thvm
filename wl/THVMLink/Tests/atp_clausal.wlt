@@ -83,6 +83,17 @@ VerificationTest[
     TestID -> "ATP/clausal/tptp-text-typed"
 ]
 
+VerificationTest[
+    With[{text = "tff(r_type,type,r:$tType).\ntff(n_type,type,n:$tType).\ntff(p_type,type,p:r>$o).\ntff(f_type,type,f:n>r).\ntff(a,axiom, ! [X:r] : p(X)).\ntff(g,conjecture, ! [Y:n] : p(f(Y)))."},
+        With[{proof = TFindProof["TPTP" -> text, "TPTP", TimeConstraint -> 20]},
+            StringQ[proof] && StringContainsQ[proof, "Y:n"] && StringContainsQ[proof, "proof_witness_"] &&
+                StringContainsQ[proof, RegularExpression["bind\\(Y,[^\\n]*\\[f[0-9]+_neg\\]"]]
+        ]
+    ],
+    True,
+    TestID -> "ATP/clausal/tptp-typed-proof-skolem-binding"
+]
+
 (* Arithmetic decides the conjecture, so the proof cites no axiom. *)
 VerificationTest[
     TFindProof["TPTP" -> "tff(goal, conjecture, ! [X: $int] : $less(X, $sum(X, 1))).", {"Status", "UsedAxioms"}, TimeConstraint -> 20],

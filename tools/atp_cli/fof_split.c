@@ -1120,6 +1120,30 @@ finish:
   return ok;
 }
 
+static void prepass_save_proof(char *text, int ok) {
+  if (!ok || text == NULL) {
+#ifdef THVM_TPTP_EMBEDDED
+    embedded_free_stream_buffer(text);
+#else
+    free(text);
+#endif
+    prov_reset_emitted();
+    return;
+  }
+#ifdef THVM_TPTP_EMBEDDED
+  g_cli_prepass_proof = embedded_copy_proof(text);
+#else
+  g_cli_prepass_proof = text;
+#endif
+  if (g_prov_lift != NULL && g_cli_prepass_proof != NULL) {
+    char *typed = g_prov_lift(g_cli_prepass_proof);
+    if (typed != NULL) {
+      free(g_cli_prepass_proof);
+      g_cli_prepass_proof = typed;
+    }
+  }
+}
+
 static void prepass_emit_proof(CnfState *s, const int *id2cnf, int map_cap) {
   // The outright root: an empty clause with EMPTY assumptions.  When
   // only conditional empties exist, the refutation is the AVATAR SAT
@@ -1152,20 +1176,7 @@ static void prepass_emit_proof(CnfState *s, const int *id2cnf, int map_cap) {
   fclose(ms);
   free(done);
   free(def_done);
-  if (ok && bufp != NULL) {
-    #ifdef THVM_TPTP_EMBEDDED
-    g_cli_prepass_proof = embedded_copy_proof(bufp);
-#else
-    g_cli_prepass_proof = bufp;
-#endif
-  } else {
-#ifdef THVM_TPTP_EMBEDDED
-    embedded_free_stream_buffer(bufp);
-#else
-    free(bufp);
-#endif
-    prov_reset_emitted();
-  }
+  prepass_save_proof(bufp, ok);
 }
 
 // --- distribution blow-up guard ------------------------------------------
@@ -3002,20 +3013,7 @@ static void fof_trivial_proof(void) {
               g_prov_trivial_cnf);
     fprintf(ms, "%% SZS output end Proof for %s\n", g_cli_probpath);
     fclose(ms);
-    if (ok) {
-#ifdef THVM_TPTP_EMBEDDED
-      g_cli_prepass_proof = embedded_copy_proof(bufp);
-#else
-      g_cli_prepass_proof = bufp;
-#endif
-    } else {
-#ifdef THVM_TPTP_EMBEDDED
-      embedded_free_stream_buffer(bufp);
-#else
-      free(bufp);
-#endif
-      prov_reset_emitted();
-    }
+    prepass_save_proof(bufp, ok);
   }
 }
 
