@@ -65,6 +65,12 @@ typedef struct {
 #define CONS "tff(cons_decl, type, cons: !>[A: $tType]: (A * list(A)) > list(A)). "
 
 static const EraseCase k_erase[] = {
+  {"polymorphic let and if in formula position stay formulas",
+   "tff(id_decl,type,id:!>[A:$tType]:A>A)."
+   "tff(p_decl,type,p:$int>$o). tff(q_decl,type,q:$int>$o)."
+   "tff(ax,axiom,![X:$int]:$let(y:$int,y:=id($int,X),$ite(p(X),p(y),q(y)))).",
+   {"p(tx_let0(X))", "q(tx_let0(X))", "tx_let0(X) = id(ty_int,X)"},
+   {"tx_value", "tx_true", "tx_bool_exhaustive"}},
   {"polymorphic arithmetic guards the numeric domains of coercions",
    LIST "tff(id_type,type,id:!>[A:$tType]:A>A)."
    "tff(goal,conjecture,![X:$int]:id($rat,$to_rat(X))=$to_rat(X)).",

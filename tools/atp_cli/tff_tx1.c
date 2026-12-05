@@ -165,6 +165,13 @@ static void t1_let_definition(const I10LetDef *def) {
   s->local = local;
 }
 
+static void t1_let_definitions(const I10Let *let) {
+  g_t1_extended = 1;
+  for (int i = 0; i < let->n; i++) {
+    t1_let_definition(let->defs[i]);
+  }
+}
+
 static I10Term *t1_term(const I10Term *t, I10Term **type) {
   switch (t->fool) {
     case I10X_FORM: {
@@ -184,10 +191,7 @@ static I10Term *t1_term(const I10Term *t, I10Term **type) {
       return t1_case_value(c, a, b, *type);
     }
     case I10X_LET:
-      g_t1_extended = 1;
-      for (int i = 0; i < t->let->n; i++) {
-        t1_let_definition(t->let->defs[i]);
-      }
+      t1_let_definitions(t->let);
       return t1_term(t->let->body, type);
     case I10X_TUPLE:
       tf_tuple();
@@ -215,8 +219,20 @@ static I10Term *t1_term(const I10Term *t, I10Term **type) {
 }
 
 static I10Form *t1_holds(const I10Term *t) {
-  if (t->fool == I10X_FORM) {
-    return t1_form(t->form);
+  switch (t->fool) {
+    case I10X_FORM:
+      return t1_form(t->form);
+    case I10X_LET:
+      t1_let_definitions(t->let);
+      return t1_holds(t->let->body);
+    case I10X_ITE: {
+      I10Form *condition = t1_form(t->args[0]->form);
+      I10Form *yes = t1_holds(t->args[1]);
+      I10Form *no = t1_holds(t->args[2]);
+      return tf_and(tf_imp(condition, yes), tf_imp(i10_f1(I10F_NOT, condition), no));
+    }
+    default:
+      break;
   }
   if (t->fun != NULL && t->fun->pred && t->fun->name->base[0] == '\x03') {
     return t1_arithmetic_predicate(t);

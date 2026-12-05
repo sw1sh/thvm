@@ -599,10 +599,12 @@ needs both); soundness does not rest on them.
 The TX1 translation keeps the TF1 type arguments and accepts `$o` as a
 term type and as a polymorphic type argument. A formula used as a term is
 represented by a value equal to a designated true or false constant.
-`$ite` introduces a function with the type of its two branches. A local
-`$let` definition introduces a typed symbol whose arguments include its
-parameters and the term and type variables it captures. Formula binders
-can quantify over types with `!>[A:$tType]`.
+An `$ite` in term position introduces a function with the type of its
+two branches. In formula position it becomes two guarded implications.
+A local `$let` definition introduces a typed symbol whose arguments
+include its parameters and the term and type variables it captures. The
+body of a `$let` in formula position goes directly to clausification as
+a formula. Formula binders can quantify over types with `!>[A:$tType]`.
 
 The Boolean domain has exactly two distinct values. To preserve this
 domain under erasure, TX1 passes a bound term variable through a sort
