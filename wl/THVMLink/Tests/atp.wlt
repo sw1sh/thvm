@@ -2198,11 +2198,8 @@ VerificationTest[
 
 (* === SInE premise selection: Method "AxiomRelevance" -> "SInE" ===== *)
 
-(* SInE (Sumo-Inspired premise selection, Hoder & Voronkov IJCAR 2011)
-   is implemented WL-side via atpSinePartition; it pre-filters the
-   axiom list before the C engine sees it.  With Vampire defaults
-   (st=3, sd=2, sgt=8) the InverseOfInverse goal of AbelianGroupAxioms
-   still has its supporting axioms reachable, so the proof closes. *)
+(* The native SInE selector keeps the axioms supporting InverseOfInverse
+   under THVMLink's default tolerance, depth and generality. *)
 VerificationTest[
     Head @ TFindProof["InverseOfInverse", "AbelianGroupAxioms",
         Method -> {"Completion", "AxiomRelevance" -> "SInE"}],
@@ -2210,7 +2207,7 @@ VerificationTest[
     TestID -> "ATP/method/axiom-relevance-SInE-default-proves"
 ]
 
-(* Explicit {"SInE", suboptions...} form: Vampire's defaults threaded
+(* Explicit {"SInE", suboptions...} form: THVMLink's defaults threaded
    directly through the tolerance/depth/generality knobs. *)
 VerificationTest[
     Head @ TFindProof["InverseOfInverse", "AbelianGroupAxioms",

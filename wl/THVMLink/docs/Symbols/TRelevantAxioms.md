@@ -33,7 +33,7 @@ RelatedTutorials: ["[Methods and Presets for TFindProof](AtpMethods)"]
 
 - `"Safe"` drops an axiom when a symbol occurs on both of its sides and in no other axiom or the conjecture: such an axiom cannot take part in a proof, so every axiom a proof can need is kept. `"Connected"` and `"SInE"` are heuristics that can drop an axiom a proof needs.
 - `"Connected"` keeps the axioms that share a symbol with the conjecture, then the axioms that share a symbol with those, ignoring symbols that occur in every axiom. The setting `{"Connected", "FrequencyCutoff" -> f, "MaxGenerations" -> n}` ignores symbols that occur in a fraction f of the axioms and stops after n rounds.
-- `"SInE"` follows the rarest symbols of each axiom from the symbols of the conjecture. The setting `{"SInE", "SineTolerance" -> t, "SineDepth" -> d, "SineGenerality" -> g}` sets the tolerance (default `3`), the search depth (default `2`) and the number of axioms above which a symbol is too general to follow (default `8`).
+- `"SInE"` starts from the symbols of the conjecture and follows premises in rounds. Each premise and the conjecture contribute at most one occurrence per symbol. A symbol triggers a premise if its frequency is at most `"SineGenerality"` (default `8`) or at most `"SineTolerance"` times the frequency of the premise's rarest symbol (default `3`). A tolerance of [Infinity]() lets any shared symbol trigger a premise. `"SineDepth"` sets the maximum number of rounds (default `2`), with `0` allowing selection to run until no more premises are reached. Premises without symbols are kept.
 - The `"Reason"` of a dropped axiom is `"ConfinedBothSides"` for `"Safe"`, `"Disconnected"` for `"Connected"` and `"SInEUnreachable"` for `"SInE"`.
 - The following option can be given:
 

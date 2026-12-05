@@ -33,6 +33,75 @@ static int atp_abort_cb(void) {
   return (g_atp_abort_libData != NULL) ? g_atp_abort_libData->AbortQ() : 0;
 }
 
+static int atp_sine_abort(void *context) {
+  return ((WolframLibraryData)context)->AbortQ();
+}
+
+EXTERN_C DLLEXPORT int thvm_wl_atp_sine_select(WolframLibraryData libData,
+                                               mint argc, MArgument *args,
+                                               MArgument res) {
+  (void)argc;
+  MTensor input  = MArgument_getMTensor(args[0]);
+  mint len      = libData->MTensor_getFlattenedLength(input);
+  const mint *v = libData->MTensor_getIntegerData(input);
+  double tol    = MArgument_getReal(args[1]);
+  mint depth    = MArgument_getInteger(args[2]);
+  mint gen      = MArgument_getInteger(args[3]);
+  if (len < 5 || len >= UINT32_MAX || v[0] < 0 || v[0] > len ||
+      v[1] < 2 || v[1] > len - 3 || (!isfinite(tol) || (tol != -1.0 && tol < 1.0)) ||
+      depth < 0 || depth > UINT32_MAX || gen < 0 || gen > UINT32_MAX) {
+    return LIBRARY_FUNCTION_ERROR;
+  }
+  u32 nsyms  = (u32)v[0];
+  u32 nunits = (u32)v[1];
+  mint start = (mint)nunits + 3;
+  mint ns    = len - start;
+  if (v[2] != 0 || v[start - 1] != ns) {
+    return LIBRARY_FUNCTION_ERROR;
+  }
+  for (mint i = 3; i < start; i++) {
+    if (v[i] < v[i - 1] || v[i] > ns) {
+      return LIBRARY_FUNCTION_ERROR;
+    }
+  }
+  for (mint i = start; i < len; i++) {
+    if (v[i] < 0 || v[i] >= nsyms) {
+      return LIBRARY_FUNCTION_ERROR;
+    }
+  }
+  u32 *rows = malloc((size_t)(len - 2) * sizeof(u32));
+  u8 *bits  = calloc((size_t)nunits * 2u, sizeof(u8));
+  if (rows == NULL || bits == NULL) {
+    free(rows);
+    free(bits);
+    return LIBRARY_MEMORY_ERROR;
+  }
+  for (mint i = 2; i < len; i++) {
+    rows[i - 2] = (u32)v[i];
+  }
+  bits[nunits - 1u] = 1u;
+  u8 *selected = bits + nunits;
+  AtpSineInput data = {rows, rows + nunits + 1u, bits, nunits, nsyms};
+  AtpSineOptions opts = {(float)tol, (u32)depth, (u32)gen};
+  int ok = atp_sine_select(&data, opts, selected, atp_sine_abort, libData);
+  free(rows);
+  int err = LIBRARY_FUNCTION_ERROR;
+  if (ok) {
+    MTensor out;
+    mint dim = (mint)nunits - 1;
+    err = libData->MTensor_new(MType_Integer, 1, &dim, &out);
+    if (err == LIBRARY_NO_ERROR) {
+      mint *result = libData->MTensor_getIntegerData(out);
+      for (mint i = 0; i < dim; i++) {
+        result[i] = selected[i];
+      }
+      MArgument_setMTensor(res, out);
+    }
+  }
+  free(bits);
+  return err;
+}
+
 // THVM_ATP_RECYCLE_DEBUG companion: attribute every thvm_wl_atp_run_proof
 // exit (status + shape on success, a tag on each early-error return) so a
 // silently-$Failed WL call can be discriminated from stderr alone.

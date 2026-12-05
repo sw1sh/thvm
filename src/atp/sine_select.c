@@ -1,0 +1,102 @@
+typedef struct {
+  const u32 *offsets;
+  const u32 *symbols;
+  const u8  *seeds;
+  u32        count;
+  u32        symbol_count;
+} AtpSineInput;
+
+typedef struct {
+  float tolerance;
+  u32   depth;
+  u32   generality;
+} AtpSineOptions;
+
+typedef struct {
+  u32 unit;
+  u32 next;
+} AtpSineEdge;
+
+// Each unit lists each symbol once. The generality threshold and the
+// tolerance both admit triggers, as in Vampire 5.0.1 Shell/SineUtils.cpp.
+fn int atp_sine_select(const AtpSineInput *in, AtpSineOptions opts, u8 *selected,
+                       int (*stop)(void *), void *context) {
+  u32 *generality   = calloc(in->symbol_count, sizeof(u32));
+  u32 *heads        = calloc(in->symbol_count, sizeof(u32));
+  u32 *queue        = malloc((size_t)in->count * sizeof(u32));
+  AtpSineEdge *edge = malloc((size_t)in->offsets[in->count] * sizeof(AtpSineEdge));
+  int ok = 0;
+  if ((!generality || !heads) && in->symbol_count != 0) {
+    goto done;
+  }
+  if ((!queue && in->count != 0) || (!edge && in->offsets[in->count] != 0)) {
+    goto done;
+  }
+  memset(selected, 0, in->count);
+  for (u32 p = 0; p < in->offsets[in->count]; p++) {
+    if ((p & 255u) == 0 && stop && stop(context)) {
+      goto done;
+    }
+    generality[in->symbols[p]]++;
+  }
+  u32 tail = 0;
+  for (u32 unit = 0; unit < in->count; unit++) {
+    if ((unit & 255u) == 0 && stop && stop(context)) {
+      goto done;
+    }
+    u32 start = in->offsets[unit];
+    u32 end   = in->offsets[unit + 1];
+    if (in->seeds[unit] || start == end) {
+      selected[unit] = 1u;
+      queue[tail++] = unit;
+      continue;
+    }
+    u32 rarest = UINT32_MAX;
+    for (u32 p = start; p < end; p++) {
+      u32 count = generality[in->symbols[p]];
+      if (count < rarest) {
+        rarest = count;
+      }
+    }
+    float limit = (float)rarest * opts.tolerance;
+    for (u32 p = start; p < end; p++) {
+      u32 symbol = in->symbols[p];
+      u32 count  = generality[symbol];
+      if (opts.tolerance < 0.0f || count <= opts.generality || (float)count <= limit) {
+        edge[p] = (AtpSineEdge){unit, heads[symbol]};
+        heads[symbol] = p + 1u;
+      }
+    }
+  }
+  u32 head = 0;
+  u32 visits = 0;
+  for (u32 depth = 0; head < tail && (opts.depth == 0 || depth < opts.depth); depth++) {
+    u32 frontier = tail;
+    while (head < frontier) {
+      u32 unit = queue[head++];
+      for (u32 p = in->offsets[unit]; p < in->offsets[unit + 1]; p++) {
+        u32 symbol = in->symbols[p];
+        u32 next   = heads[symbol];
+        heads[symbol] = 0;
+        while (next != 0) {
+          if ((visits++ & 255u) == 0 && stop && stop(context)) {
+            goto done;
+          }
+          AtpSineEdge e = edge[next - 1u];
+          if (!selected[e.unit]) {
+            selected[e.unit] = 1u;
+            queue[tail++] = e.unit;
+          }
+          next = e.next;
+        }
+      }
+    }
+  }
+  ok = 1;
+done:
+  free(edge);
+  free(queue);
+  free(heads);
+  free(generality);
+  return ok;
+}

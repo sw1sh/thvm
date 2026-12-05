@@ -1655,7 +1655,7 @@ static const char *fmb_refusal(const char *text, u8 **skind, u32 **sarity) {
     return "OOM";
   }
   for (int r = 0; why == NULL && r < g_oe_nform; r++) {
-    if (!fof_oe_sig_form(g_oe_form[r], *skind, *sarity)) {
+    if (!fof_oe_sig_form(g_oe_form[r].formula, *skind, *sarity)) {
       why = "symbol shape (arity clash, predicate used as function, ...)";
     }
   }
@@ -1719,7 +1719,7 @@ static void fmb_claim(const char *text, u32 n) {
     for (u32 i = 0; i < g_fmb_env_cap; i++) {
       g_fmb_env[i] = -1;
     }
-    int t = fmb_eval(g_oe_form[r], n, &work);
+    int t = fmb_eval(g_oe_form[r].formula, n, &work);
     if (t != 1) {
       why = (t == 0) ? "a record is false in the model" : "a record could not be evaluated";
     }
@@ -2009,8 +2009,8 @@ static int fmb_clausify(void) {
       for (u32 i = 0; i < g_fmb_ren_cap; i++) {
         g_fmb_ren[i] = -1;
       }
-      g_fmb_fresh = pc_max_var(g_oe_form[r]) + 1u;
-      Term apart = fmb_rename(g_oe_form[r], 0u);
+      g_fmb_fresh = pc_max_var(g_oe_form[r].formula) + 1u;
+      Term apart = fmb_rename(g_oe_form[r].formula, 0u);
       if (apart == 0) {
         ok = 0;
         break;

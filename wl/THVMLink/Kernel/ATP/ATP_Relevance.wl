@@ -172,79 +172,42 @@ atpConnectedPartition[axFormList_, conjRaw_, opts_Association] := Block[{symList
     <|"Kept" -> Pick[axFormList, keep], "Dropped" -> dropAssoc, "Mode" -> "Connected"|>
 ]
 
-(* Vampire-faithful SInE (Sumo-Inspired premise selection, Hoder &
-   Voronkov, IJCAR 2011) port.  Reference impl: vprover/vampire,
-   Shell/SineUtils.cpp - the canonical D-relation + bounded BFS that
-   the Vampire option block --sine_selection axioms / --sine_tolerance
-   st / --sine_depth sd / --sine_generality_threshold sgt drives.
+$atpSineSelectFn := $atpSineSelectFn = Quiet[load[
+    "thvm_wl_atp_sine_select", {{Integer, 1, "Constant"}, Real, Integer, Integer}, {Integer, 1}
+]];
 
-   Algorithm:
-     1. Count occ(s) = number of axioms containing function symbol s.
-     2. For each axiom A, minOcc(A) = min_{s in A} occ(s).
-     3. D-relation: axiom A is D-related to symbol s iff
-          s in A  AND  occ(s) <= st * minOcc(A).
-        ("s is among the rarest symbols of A, up to tolerance st.")
-     4. BFS from the conjecture's symbols (S_0) to depth sd:
-        for each new symbol added at step k-1, pull in every axiom
-        D-related to it; those axioms contribute their symbols to S_k.
-        Stop at depth sd (Vampire default 2).
-     5. Generality threshold sgt: a symbol with occ(s) > sgt is "too
-        general" and is NOT used as a trigger (it neither seeds from
-        the goal nor propagates through newly-pulled axioms), even if
-        it would be the rarest in some axiom.  Drops the very common
-        symbols (the operator that appears in every axiom of the
-        theory) from D-relation triggering.
-
-   Knobs (Method "AxiomRelevance" -> {"SInE", <|...|>} or "SInE" with
-   Vampire defaults):
-     "SineTolerance"  st, real, default 3.   (Vampire --sine_tolerance)
-     "SineDepth"      sd, int,  default 2.   (Vampire --sine_depth)
-     "SineGenerality" sgt, int, default 8.   (Vampire --sine_generality_threshold)
-
-   Tolerance st=1 is strictest (only the strictly-rarest symbol(s) of
-   an axiom can trigger it); st=Infinity collapses to plain
-   symbol-reachability (any shared symbol triggers).  Depth sd=0 keeps
-   no axiom; sd large saturates to the full connected component. *)
-atpSinePartition[axFormList_, conjRaw_, opts_Association] := Block[{symLists, nAx, occ, minOccA, st, sd, sgt, conjSyms, frontier, visited, axTaken, keep, gen, newFrontier, dropAssoc, generalQ},
+atpSinePartition[axFormList_, conjRaw_, opts_Association] := Module[
+    {nAx, rows, symbols, ids, wire, tolerance, depth, generality, keep, dropAssoc},
     nAx = Length[axFormList];
-    If[nAx === 0, Return[<|"Kept" -> {}, "Dropped" -> {}, "Mode" -> "SInE"|>]];
-    symLists = atpFnSyms /@ axFormList;
-    occ = Counts[Flatten[symLists]];
-    st = N @ Lookup[opts, "SineTolerance", 3.];
-    sd = Lookup[opts, "SineDepth", 2];
-    sgt = Lookup[opts, "SineGenerality", 8];
-    (* Per-axiom minOcc.  An axiom with no function symbols (e.g.
-       a == a - vacuously true) has no minOcc; we never D-relate
-       any symbol to it, so it stays dropped unless seeded directly,
-       matching Vampire's behavior of skipping empty-signature units. *)
-    minOccA = Table[If[symLists[[i]] === {}, Infinity, Min[Lookup[occ, #, Infinity] & /@ symLists[[i]]]], {i, nAx}];
-    (* "Too-general" predicate: a symbol with occ(s) > sgt is not used
-       as a trigger.  sgt <= 0 disables the cutoff (mirrors Vampire's
-       --sine_generality_threshold 0 = off). *)
-    generalQ = If[IntegerQ[sgt] && sgt > 0, s |-> Lookup[occ, s, 0] > sgt, s |-> False];
-    (* Seed: conjecture's symbols, minus the too-general ones. *)
-    conjSyms = atpFnSyms[conjRaw];
-    frontier = Select[conjSyms, ! generalQ[#] &];
-    visited = frontier;
-    axTaken = ConstantArray[False, nAx];
-    Do[ newFrontier = {};
-        Do[ If[ ! axTaken[[i]] && symLists[[i]] =!= {} && AnyTrue[frontier, s |-> MemberQ[symLists[[i]], s] && Lookup[occ, s, 0] <= st * minOccA[[i]]],
-                axTaken[[i]] = True;
-                newFrontier = Union[newFrontier, Select[symLists[[i]], ! MemberQ[visited, #] && ! generalQ[#] &]]],
-            {i, nAx}];
-        If[newFrontier === {}, Break[]];
-        visited = Union[visited, newFrontier];
-        frontier = newFrontier,
-        {gen, sd}];
-    keep = axTaken;
-    dropAssoc = Table[If[! keep[[i]], <|"Axiom" -> axFormList[[i]], "Symbols" -> symLists[[i]], "Reason" -> "SInEUnreachable"|>, Nothing], {i, nAx}];
-    <|"Kept" -> Pick[axFormList, keep], "Dropped" -> dropAssoc, "Mode" -> "SInE"|>
+    If[nAx == 0, Return[<|"Kept" -> {}, "Dropped" -> {}, "Mode" -> "SInE"|>]];
+    tolerance = Lookup[opts, "SineTolerance", 3.];
+    depth = Lookup[opts, "SineDepth", 2];
+    generality = Lookup[opts, "SineGenerality", 8];
+    If[ ! (tolerance === Infinity || TrueQ[NumericQ[tolerance] && tolerance >= 1]) ||
+        ! IntegerQ[depth] || depth < 0 || ! IntegerQ[generality] || generality < 0,
+        Return[atpFailure[TFindProof::sineopts]]
+    ];
+    rows = Append[atpFnSyms /@ axFormList, atpFnSyms[conjRaw]];
+    symbols = DeleteDuplicates[Catenate[rows]];
+    ids = AssociationThread[symbols, Range[0, Length[symbols] - 1]];
+    wire = Developer`ToPackedArray[Join[
+        {Length[symbols], nAx + 1}, Prepend[Accumulate[Length /@ rows], 0], Lookup[ids, Catenate[rows]]
+    ]];
+    keep = $atpSineSelectFn[wire, If[tolerance === Infinity, -1., N[tolerance]], depth, generality];
+    If[ ! VectorQ[keep, IntegerQ] || Length[keep] != nAx, Return[atpFailure[TFindProof::sinenative]]];
+    dropAssoc = MapThread[<|"Axiom" -> #1, "Symbols" -> #2, "Reason" -> "SInEUnreachable"|> &,
+        {Pick[axFormList, keep, 0], Pick[Most[rows], keep, 0]}];
+    <|"Kept" -> Pick[axFormList, keep, 1], "Dropped" -> dropAssoc, "Mode" -> "SInE"|>
 ]
+
+TFindProof::sineopts = "SInE requires a tolerance of at least 1 and nonnegative integer depth and generality.";
+TFindProof::sinenative = "The native SInE selector could not finish.";
 
 (* Apply the relevance filter, Message the dropped axioms, return the
    kept list (order-preserving). *)
 atpApplyRelevance[axFormList_, conjRaw_, specRaw_] := Block[{part},
     part = atpRelevancePartition[axFormList, conjRaw, specRaw];
+    If[FailureQ[part], Throw[part, "TATPError"]];
     If[part["Dropped"] =!= {}, Message[TFindProof::dropax, #["Symbols"] & /@ part["Dropped"], part["Mode"]]];
     part["Kept"]
 ]

@@ -1492,6 +1492,7 @@ typedef struct {
                       // lane attempt: weight of its slice of the lane
   int    lpo;         // LPO over the precedence instead of KBO
   int    predicate_cone;
+  int    formula_sine;
 } FofPpCfg;
 
 static long fof_env_long(const char *name, long dflt) {
@@ -2212,7 +2213,14 @@ static int fof_one_elt_sat(FolClause **cls, int ncl) {
 // outside the axiom/conjecture family.  Output: Vampire's FiniteModel
 // form (tff declarations, finite_domain, one definition per symbol),
 // every input symbol in the problem's own spelling.
-static Term *g_oe_form = NULL;     // record formulas (closed, conjecture negated)
+typedef struct {
+  Term formula;
+  int  clause_end;
+  int  provenance;
+  u8   seed;
+} FofInputRecord;
+
+static FofInputRecord *g_oe_form = NULL;
 static int   g_oe_nform = 0;
 static int   g_oe_cap = 0;
 static int   g_oe_role_bad = 0;    // a role outside the axiom/conjecture family
@@ -2455,7 +2463,7 @@ static const char *fof_claim_refusal(const char *text, u8 *skind,
     why = "higher-order input (its encoding is incomplete)";
   }
   for (int r = 0; why == NULL && r < g_oe_nform; r++) {
-    if (!fof_oe_sig_form(g_oe_form[r], skind, sarity)) {
+    if (!fof_oe_sig_form(g_oe_form[r].formula, skind, sarity)) {
       why = "symbol shape (arity clash, predicate used as function, ...)";
     }
   }
@@ -2561,7 +2569,7 @@ static void fof_one_elt_claim(const char *text) {
       if (ix >= 0 && g_oe_val[k] == 1) pval[ix] = 1;
     }
     for (int r = 0; why == NULL && r < g_oe_nform; r++) {
-      if (fof_oe_eval(g_oe_form[r], pval) != 1)
+      if (fof_oe_eval(g_oe_form[r].formula, pval) != 1)
         why = "a record is false under the clause-level model";
     }
   }
@@ -2588,6 +2596,116 @@ static void fof_one_elt_claim(const char *text) {
   exit(0);
 }
 #endif
+
+typedef struct {
+  u32 *seen;
+  u32 *symbols;
+  u32  length;
+  u32  stamp;
+  u32  visits;
+} FofSineScan;
+
+static int fof_sine_scan(Term t, FofSineScan *scan, u32 depth) {
+  if (term_tag(t) != TAG_CTR) {
+    return 1;
+  }
+  if (depth > 512 || ((scan->visits++ & 255u) == 0 && cli_fe_late())) {
+    return 0;
+  }
+  u32 lab = term_ext(t);
+  int ix = lab == FOL_LAB_EQ ? pc_nsyms : pc_ix_of(lab);
+  if (ix >= 0 && scan->seen[ix] != scan->stamp) {
+    if (scan->length == UINT32_MAX) {
+      return 0;
+    }
+    scan->seen[ix] = scan->stamp;
+    if (scan->symbols != NULL) {
+      scan->symbols[scan->length] = (u32)ix;
+    }
+    scan->length++;
+  }
+  for (u32 i = 0; i < term_ctr_n(t); i++) {
+    if (!fof_sine_scan(term_ctr_at(t, i), scan, depth + 1u)) {
+      return 0;
+    }
+  }
+  return 1;
+}
+
+static int fof_sine_stop(void *context) {
+  (void)context;
+  return cli_fe_late();
+}
+
+static u8 *fof_formula_sine(int ncl, AtpSineOptions options) {
+  u32 count = (u32)g_oe_nform;
+  if (count == 0 || g_oe_form[count - 1u].clause_end != ncl) {
+    return NULL;
+  }
+  u32 ns = (u32)pc_nsyms + 1u;
+  u32 *offsets = calloc((size_t)count + 1u, sizeof(u32));
+  u32 *seen = calloc(ns, sizeof(u32));
+  u32 *symbols = NULL;
+  u8 *seeds = malloc(count);
+  u8 *selected = malloc(count);
+  u8 *clauses = NULL;
+  if (offsets == NULL || seen == NULL || seeds == NULL || selected == NULL) {
+    goto done;
+  }
+  FofSineScan scan = {.seen = seen};
+  for (u32 i = 0; i < count; i++) {
+    scan.stamp = i + 1u;
+    if (!fof_sine_scan(g_oe_form[i].formula, &scan, 0u)) {
+      goto done;
+    }
+    offsets[i + 1u] = scan.length;
+    seeds[i] = g_oe_form[i].seed;
+  }
+  symbols = malloc(((size_t)scan.length + 1u) * sizeof(u32));
+  if (symbols == NULL) {
+    goto done;
+  }
+  memset(seen, 0, (size_t)ns * sizeof(u32));
+  scan = (FofSineScan){.seen = seen, .symbols = symbols};
+  for (u32 i = 0; i < count; i++) {
+    scan.stamp = i + 1u;
+    if (!fof_sine_scan(g_oe_form[i].formula, &scan, 0u)) {
+      goto done;
+    }
+  }
+  AtpSineInput input = {offsets, symbols, seeds, count, ns};
+  if (!atp_sine_select(&input, options, selected, fof_sine_stop, NULL)) {
+    goto done;
+  }
+  clauses = malloc((size_t)ncl);
+  if (clauses == NULL) {
+    goto done;
+  }
+  int start = 0;
+  int kept = 0;
+  for (u32 i = 0; i < count; i++) {
+    FofInputRecord r = g_oe_form[i];
+    int width = r.clause_end - start;
+    memset(clauses + start, selected[i], (size_t)width);
+    kept += selected[i] ? width : 0;
+    if (selected[i] && g_cli_verbose && r.provenance >= 0) {
+      fprintf(stderr, "FindProof: SInE kept %s\n", g_prov_rec[r.provenance].name);
+    }
+    start = r.clause_end;
+  }
+  fprintf(stderr, "FindProof: formula SInE: %d/%d clause(s)\n", kept, ncl);
+  if (kept == 0 || kept == ncl) {
+    free(clauses);
+    clauses = NULL;
+  }
+done:
+  free(selected);
+  free(seeds);
+  free(symbols);
+  free(seen);
+  free(offsets);
+  return clauses;
+}
 
 // A short search on the conjecture clauses and the premises that share
 // one of their predicate heads. Equality and fresh clausifier names
@@ -2667,6 +2785,11 @@ static int fof_clausal_prepass(FolClause **cls, const u8 *ccnj, int ncl,
     if (sine_keep == NULL) {
       return 0;
     }
+  } else if (cfg->formula_sine) {
+    sine_keep = fof_formula_sine(ncl, (AtpSineOptions){3.0f, 2u, 8u});
+    if (sine_keep == NULL) {
+      return 0;
+    }
   } else if (cfg->sine >= 0 && ncl > cfg->sine) {
     sine_keep = fof_sine_cone(cls, ccnj, ncl, (int)cfg->sine);
   }
@@ -2677,7 +2800,8 @@ static int fof_clausal_prepass(FolClause **cls, const u8 *ccnj, int ncl,
   // axioms are known to be the fix.  Retry once on the full set under
   // whatever 60%-of-remaining guard is left; every other undecided
   // outcome (steps/wall/heap) falls through as before.
-  if (r == 0 && sine_keep != NULL && !cfg->predicate_cone && st == ATP_QUEUE_EMPTY) {
+  if (r == 0 && sine_keep != NULL && !cfg->predicate_cone && !cfg->formula_sine &&
+      st == ATP_QUEUE_EMPTY) {
     fprintf(stderr, "FindProof: FOF pre-pass SInE cone saturated; "
             "retrying on the full clause set\n");
     r = fof_clausal_prepass_once(cls, ccnj, ncl, NULL, budget, cfg, &st);
@@ -2709,6 +2833,11 @@ static const FofPpCfg FOF_SUP_PREDICATES = {
   .discount = 1, .awr_age = 1, .awr_wt = 4, .goal_tier = -1,
   .sine = -1, .share = 1.0, .predicate_cone = 1,
 };
+static const FofPpCfg FOF_SUP_SINE = {
+  .name = "sup-sine", .select = CNF_SELECT_NONE, .avatar = 1, .sup = 1,
+  .discount = 1, .awr_age = 1, .awr_wt = 4, .goal_tier = -1,
+  .sine = -1, .share = 1.0, .formula_sine = 1,
+};
 
 static int fof_sup_mode(void) {
   return (int)fof_env_long("THVM_ATP_FOF_SUP", 0);
@@ -2720,6 +2849,9 @@ static int fof_sup_run(FolClause **cls, const u8 *ccnj, int ncl) {
   const char *only = getenv("THVM_ATP_FOF_SUP_ONLY");
   if (only != NULL && strcmp(only, FOF_SUP_PREDICATES.name) == 0) {
     return fof_clausal_prepass(cls, ccnj, ncl, &FOF_SUP_PREDICATES);
+  }
+  if (only != NULL && strcmp(only, FOF_SUP_SINE.name) == 0) {
+    return fof_clausal_prepass(cls, ccnj, ncl, &FOF_SUP_SINE);
   }
   if (only != NULL && strcmp(only, "env") == 0) {
     FofPpCfg c;
@@ -3121,12 +3253,13 @@ static void tp_fof_load(TpProblem *tp, const char *text) {
     if (!fof_oe_role_ok(rolebuf)) g_oe_role_bad = 1;
     if (g_oe_nform >= g_oe_cap) {
       int ncap = (g_oe_cap == 0) ? 1024 : 2 * g_oe_cap;
-      Term *nf = (Term *)realloc(g_oe_form, sizeof(Term) * (size_t)ncap);
+      FofInputRecord *nf = realloc(g_oe_form, sizeof *nf * (size_t)ncap);
       if (nf == NULL) tp_giveup("OOM in FOF front-end");
       g_oe_form = nf;
       g_oe_cap = ncap;
     }
-    g_oe_form[g_oe_nform++] = f;
+    u8 sine_seed = strcmp(rolebuf, "axiom") != 0 && strcmp(rolebuf, "definition") != 0 &&
+                   strcmp(rolebuf, "plain") != 0;
     // Clausify WITHOUT resetting the Skolem counter (fresh across records).
     u32 sk0 = g_fol_skolem_next;
     Term nnf = fol_nnf(f);
@@ -3176,6 +3309,7 @@ static void tp_fof_load(TpProblem *tp, const char *text) {
       if (cls_rec != NULL) cls_rec[ncl] = rec_ix;
       ncl++;
     }
+    g_oe_form[g_oe_nform++] = (FofInputRecord){f, ncl, rec_ix, sine_seed};
     free(recc);
   }
   fol_set_poll(NULL);

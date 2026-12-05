@@ -257,6 +257,13 @@ passive clauses in 10 s) needs what Vampire has and this engine lacks:
 the limited-resource strategy tuned to the run, subsumption resolution, and
 a faster inner loop.
 
+Run the opt-in formula-level SInE attempt with `FindProof --fof-sup=1 --fof-sup-only=sup-sine
+--wall=20 problem.p`. The selector counts symbol occurrences per formula
+before clausification, after any type encoding. It uses tolerance 3,
+depth 2, and generality 8 and passes every clause of a selected formula
+to superposition. With `--proof --verbose`, the trace lists the selected
+input records.
+
 On one core (the fitted sequence, then `SCHEDULE[]` with `sup` last), the
 engine and the lane prove 9 of the 28 at 120 s, none before: GEO063-3,
 SEU026+1, SEU427+1, SWC028-1, SWC279+1, SWV030+1, SYN485-1, SYN488-1 and

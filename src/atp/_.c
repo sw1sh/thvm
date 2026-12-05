@@ -300,3 +300,4 @@ static u8 atp_eq_is_mono(const AtpState *s, u32 i);
 #include "otter.c"
 // The THVM_ATP_PROFILE report reads counters from every file above.
 #include "profile.c"
+#include "sine_select.c"

@@ -831,6 +831,29 @@ static void test_typed_schedule(void) {
   }
 }
 
+static void test_sine_selection(void) {
+  const u32 offsets[] = {0, 2, 4, 6, 8, 8};
+  const u32 symbols[] = {0, 1, 0, 2, 2, 3, 0, 4};
+  const u8 seeds[] = {0, 0, 0, 1, 0};
+  const AtpSineInput input = {offsets, symbols, seeds, 5, 5};
+  const struct {
+    AtpSineOptions options;
+    u8 want[5];
+  } cases[] = {
+    {{1.0f, 1, 0}, {0, 0, 0, 1, 1}},
+    {{1.0f, 1, 3}, {1, 1, 0, 1, 1}},
+    {{1.0f, 0, 3}, {1, 1, 1, 1, 1}},
+    {{3.0f, 1, 0}, {1, 1, 0, 1, 1}},
+    {{-1.0f, 1, 0}, {1, 1, 0, 1, 1}},
+  };
+  for (size_t i = 0; i < sizeof cases / sizeof cases[0]; i++) {
+    u8 selected[5];
+    check(atp_sine_select(&input, cases[i].options, selected, NULL, NULL) &&
+          memcmp(selected, cases[i].want, sizeof selected) == 0,
+          "SInE", "tolerance, generality and breadth-first depth");
+  }
+}
+
 int main(int argc, char **argv) {
   if (argc == 3 && strcmp(argv[1], "--erase") == 0) {
     return print_erased(argv[2]);
@@ -840,6 +863,7 @@ int main(int argc, char **argv) {
   test_proof_leaves();
   test_decision_memo();
   test_typed_schedule();
+  test_sine_selection();
   printf("test_atp_tff: %d checks, %d failed\n", g_checks, g_fails);
   return g_fails != 0;
 }
