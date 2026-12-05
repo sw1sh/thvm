@@ -34,7 +34,7 @@ static void check(int ok, const char *name, const char *what) {
 }
 
 // The erased text of a problem, or NULL with the give-up reason in why.
-static char *erase(const char *text, char *why, size_t cap) {
+static char *erase_with_mepo(const char *text, char *why, size_t cap, u32 limit) {
   jmp_buf jb;
   why[0] = '\0';
   g_tp_giveup_trap = &jb;
@@ -43,9 +43,13 @@ static char *erase(const char *text, char *why, size_t cap) {
     snprintf(why, cap, "%s", g_tp_giveup_trap_why);
     return NULL;
   }
-  char *out = tff_erase(strdup(text));
+  char *out = limit > 0 ? tff_erase_mepo(strdup(text), limit) : tff_erase(strdup(text));
   g_tp_giveup_trap = NULL;
   return out;
+}
+
+static char *erase(const char *text, char *why, size_t cap) {
+  return erase_with_mepo(text, why, cap, 0);
 }
 
 typedef struct {
@@ -879,6 +883,42 @@ static void test_mepo_selection(void) {
         "MePo", "ranking honors cancellation");
 }
 
+static void test_polymorphic_mepo(void) {
+  const char *types =
+      "tff(p_type,type,p:!>[A:$tType]:A>$o)."
+      "tff(noise_type,type,noise:!>[A:$tType]:A>A).";
+  char problem[768];
+  char why[512];
+  snprintf(problem, sizeof problem, "%s%s", types,
+      "tff(unused,axiom,noise($o,$ite(r(a),$true,$false))=$true)."
+      "tff(useful,axiom,p($o,$false))."
+      "tff(goal,conjecture,p($o,$false)).");
+  char *out = erase_with_mepo(problem, why, sizeof why, 1);
+  check(out != NULL && strstr(out, "fof(useful,") != NULL &&
+        strstr(out, "fof(unused,") == NULL && strstr(out, "noise(") == NULL &&
+        strstr(out, "tx_value") == NULL,
+        "TF1 MePo", "one original premise and only its generated definitions");
+  free(out);
+
+  snprintf(problem, sizeof problem, "%s%s", types,
+      "tff(unused,axiom,noise($i,$false)=a)."
+      "tff(useful,axiom,p($o,$false))."
+      "tff(goal,conjecture,p($o,$false)).");
+  out = erase_with_mepo(problem, why, sizeof why, 1);
+  check(out == NULL && strstr(why, "argument 2 of noise has type $o") != NULL,
+        "TF1 MePo", "unselected original formulas are still type checked");
+  free(out);
+
+  snprintf(problem, sizeof problem, "%s%s", types,
+      "tff(first,axiom,p($i,a))."
+      "tff(second,axiom,~p($i,a)).");
+  out = erase_with_mepo(problem, why, sizeof why, 1);
+  check(out != NULL && strstr(out, "fof(first,") == NULL &&
+        strstr(out, "fof(second,") == NULL,
+        "TF1 MePo", "an unseeded problem cannot bypass the input premise limit");
+  free(out);
+}
+
 static void test_typed_avatar(void) {
   char why[512];
   setenv("THVM_ATP_TYPED_PROOF", "1", 1);
@@ -970,6 +1010,7 @@ int main(int argc, char **argv) {
   test_typed_schedule();
   test_sine_selection();
   test_mepo_selection();
+  test_polymorphic_mepo();
   test_typed_avatar();
   test_typed_skolem_function();
   printf("test_atp_tff: %d checks, %d failed\n", g_checks, g_fails);

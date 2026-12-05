@@ -1784,7 +1784,7 @@ int main(int argc, char **argv) {
         pre = thf_encode(pre);
       } else if (tff_has_record(pre)) {
         g_fmb_typed = 1;
-        pre = tff_erase(pre);
+        pre = tff_erase_mepo(pre, fof_requested_mepo_limit());
       }
       pre = tp_unquote_names(pre);
       tp_shorten_names(pre);

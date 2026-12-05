@@ -354,6 +354,39 @@ VerificationTest[
 ]
 
 VerificationTest[
+    With[{text = StringJoin[
+        "tff(p_type,type,p:!>[A:$tType]:A>$o).\n",
+        "tff(q_type,type,q:!>[A:$tType]:A>$o).\n",
+        "tff(r_type,type,r:$o>$o).\n",
+        "tff(bridge,axiom,![A:$tType,X:A]:(p(A,X)=>q(A,X))).\n",
+        "tff(fact,axiom,p($o,$false)).\n",
+        "tff(noise,axiom,r($ite(n(a),$true,$false))<=>$true).\n",
+        "tff(goal,conjecture,q($o,$false)).\n"
+    ]},
+        Block[{WolframInstitute`THVMLink`ATP`Private`atpFindProofBinary = Missing["NotFound"] &},
+            {
+                TFindProof["TPTP" -> text, "Status", TimeConstraint -> 10,
+                    Method -> {"Clausal", "AxiomRelevance" -> "MePo", "PremiseLimit" -> 1}],
+                TFindProof["TPTP" -> text, {"Status", "UsedAxioms"}, TimeConstraint -> 10,
+                    Method -> {"Clausal", "AxiomRelevance" -> "MePo", "PremiseLimit" -> 2}]
+            }
+        ]
+    ],
+    {"GaveUp", <|"Status" -> "Theorem", "UsedAxioms" -> {"bridge", "fact"}|>},
+    TestID -> "ATP/clausal/tx1-mepo-original-premises"
+]
+
+VerificationTest[
+    TFindProof[
+        "TPTP" -> "tff(p_type,type,p:!>[A:$tType]:A>$o).\ntff(first,axiom,p($i,a)).\ntff(second,axiom,~p($i,a)).",
+        "Status", TimeConstraint -> 10,
+        Method -> {"Clausal", "AxiomRelevance" -> "MePo", "PremiseLimit" -> 1}
+    ],
+    "GaveUp",
+    TestID -> "ATP/clausal/tf1-mepo-no-relevance-seed"
+]
+
+VerificationTest[
     Block[{WolframInstitute`THVMLink`ATP`Private`atpFindProofBinary = Missing["NotFound"] &},
         TFindProof[q[a], {ForAll[x, Implies[p[x], q[x]]], p[a]}, "Status",
             Method -> {"Clausal", "AxiomRelevance" -> "MePo"}]

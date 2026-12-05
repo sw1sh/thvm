@@ -1131,7 +1131,7 @@ static void te_put_const(TpBuf *b, const I10Input *in, const char *role) {
 }
 
 static void tf_run(void);
-static void tf1_run(void);
+static void tf1_run(u32 mepo_limit);
 static void tn_record(I10Input *in);
 static int tn_normalize(I10Input *in);
 static void tv_setup(void);
@@ -1139,11 +1139,11 @@ static void tv_record(I10Input *in, int norm);
 
 // Out of line, so that none of its locals lives in tff_erase's frame across
 // the setjmp there.
-__attribute__((noinline)) static void te_run(const char *text) {
+__attribute__((noinline)) static void te_run(const char *text, u32 mepo_limit) {
   g_te_text = tp_name_hash(text, strlen(text));
   i10_parse_text(text, g_cli_probpath, NULL, 0);
   if (g_i10_tf1) {
-    tf1_run();
+    tf1_run(mepo_limit);
   }
   te_declare();
   tf_run();
@@ -1249,7 +1249,7 @@ static int tff_has_record(const char *text) {
 // a give-up naming what is outside TF0.  The result is malloc'd.
 #include "tff_proof.c"
 
-static char *tff_erase(char *text) {
+static char *tff_erase_mepo(char *text, u32 mepo_limit) {
   g_prov_lift = NULL;
   i10_reset();
   prov_intro_reset();
@@ -1277,6 +1277,7 @@ static char *tff_erase(char *text) {
   memset(&g_ta_present_set, 0, sizeof g_ta_present_set);
   g_cli_tfa = 0;
   g_cli_tf1 = 0;
+  g_cli_mepo_ranked = 0;
   g_i10_tff = 1;
   if (setjmp(g_i10_jb) != 0) {
     char why[sizeof g_i10_msg + 32];
@@ -1287,7 +1288,7 @@ static char *tff_erase(char *text) {
     free(text);
     tp_giveup(why);
   }
-  te_run(text);
+  te_run(text, mepo_limit);
   g_i10_tff = 0;
   int typed_proof = !g_cli_tfa && !g_cli_tf1 && !g_cli_thf;
 #ifndef THVM_TPTP_EMBEDDED
@@ -1301,4 +1302,8 @@ static char *tff_erase(char *text) {
   }
   free(text);
   return g_te_out.s;
+}
+
+static char *tff_erase(char *text) {
+  return tff_erase_mepo(text, 0);
 }

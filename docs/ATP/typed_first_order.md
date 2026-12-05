@@ -615,6 +615,14 @@ generated functions extend the original interpretation on those domains.
 As for TF1, this translation reports refutations and suppresses model
 claims.
 
+For TF1 and TX1, the explicit MePo attempt ranks the input records before
+type erasure, with features drawn from the symbols of the original
+formulas. It excludes explicit type arguments from the ranking. The
+front end validates every formula and emits only the retained formulas,
+their generated definitions and the required type axioms. The premise
+limit therefore counts original records even if a premise expands to
+several clauses.
+
 ## What is refused
 
 The typed first-order translator reports SZS GaveUp with a diagnostic on

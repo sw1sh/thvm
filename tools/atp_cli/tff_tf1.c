@@ -780,7 +780,9 @@ static void t1_erase_binders(const I10Form *f) {
 
 // --- entry ------------------------------------------------------------------
 
-static void tf1_run(void) {
+#include "tff_relevance.c"
+
+static void tf1_run(u32 mepo_limit) {
   memset(&g_t1_ctor, 0, sizeof g_t1_ctor);
   memset(&g_t1_ctors, 0, sizeof g_t1_ctors);
   memset(&g_t1_sym, 0, sizeof g_t1_sym);
@@ -804,16 +806,39 @@ static void tf1_run(void) {
       i10_ss_add(&g_t1_names, g_i10_funs.slot[i]->name->base);
     }
   }
-  I10Vec out = {NULL, 0, 0};
+  const u8 *keep = mepo_limit > 0 ? t1_mepo(mepo_limit) : NULL;
+  g_cli_mepo_ranked = keep != NULL;
+  I10Vec out = {0};
+  I10Vec defs = {0};
   for (int i = 0; i < g_i10_inputs.n; i++) {
     I10Input *in = (I10Input *)i10_alloc(sizeof(I10Input));
     *in = *(const I10Input *)g_i10_inputs.v[i];
+    int start = g_t1_defs.n;
     in->f = t1_form(in->f);
+    if (keep != NULL && !keep[i]) {
+      continue;
+    }
     i10_push(&out, in);
+    if (keep != NULL) {
+      for (int j = start; j < g_t1_defs.n; j++) {
+        i10_push(&defs, g_t1_defs.v[j]);
+      }
+    }
   }
+  int start = g_t1_defs.n;
   t1_bool_domain();
-  for (int i = 0; i < g_t1_defs.n; i++) {
-    i10_push(&out, g_t1_defs.v[i]);
+  if (keep == NULL) {
+    defs = g_t1_defs;
+  } else {
+    for (int i = start; i < g_t1_defs.n; i++) {
+      i10_push(&defs, g_t1_defs.v[i]);
+    }
+  }
+  for (int i = 0; i < defs.n; i++) {
+    i10_push(&out, defs.v[i]);
+  }
+  if (keep != NULL) {
+    t1_filter_functions(&out);
   }
   // The type constructors take their names once every symbol is known.
   for (int i = 0; i < g_t1_ctors.n; i++) {

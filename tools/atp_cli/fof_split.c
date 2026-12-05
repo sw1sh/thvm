@@ -2869,7 +2869,7 @@ static int fof_mepo_run(FolClause **cls, const u8 *ccnj, int ncl, u32 limit, int
   FofPpCfg cfg = FOF_SUP_SINE;
   cfg.name = "sup-mepo";
   cfg.formula_sine = 0;
-  cfg.formula_mepo = limit;
+  cfg.formula_mepo = g_cli_mepo_ranked ? 0u : limit;
   cfg.fsr = fsr;
   return fof_clausal_prepass(cls, ccnj, ncl, &cfg);
 }
@@ -2878,6 +2878,26 @@ static int fof_sup_mode(void) {
   return (int)fof_env_long("THVM_ATP_FOF_SUP", 0);
 }
 
+static u32 fof_mepo_limit(void) {
+  const char *limit = getenv("THVM_ATP_FOF_MEPO_LIMIT");
+  if (limit == NULL) {
+    return FOF_MEPO_DEFAULT_LIMIT;
+  }
+  char *end;
+  unsigned long long parsed = strtoull(limit, &end, 10);
+  if (limit[0] < '0' || limit[0] > '9' || *end != '\0' ||
+      parsed == 0u || parsed > UINT32_MAX) {
+    tp_giveup("fof-mepo-limit must be an integer from 1 to 4294967295");
+    return 0;
+  }
+  return (u32)parsed;
+}
+
+static u32 fof_requested_mepo_limit(void) {
+  const char *only = getenv("THVM_ATP_FOF_SUP_ONLY");
+  return only != NULL && strcmp(only, "sup-mepo") == 0 && fof_sup_mode() > 0
+    ? fof_mepo_limit() : 0u;
+}
 static int fof_sup_run(FolClause **cls, const u8 *ccnj, int ncl) {
   // THVM_ATP_FOF_SUP_ONLY=<name>: one attempt alone, with the whole wall;
   // =env: one attempt the THVM_FOL_* knobs configure (the tuning entry).
@@ -2889,20 +2909,8 @@ static int fof_sup_run(FolClause **cls, const u8 *ccnj, int ncl) {
     return fof_clausal_prepass(cls, ccnj, ncl, &FOF_SUP_SINE);
   }
   if (only != NULL && strcmp(only, "sup-mepo") == 0) {
-    const char *limit_text = getenv("THVM_ATP_FOF_MEPO_LIMIT");
-    u32 limit = FOF_MEPO_DEFAULT_LIMIT;
-    if (limit_text != NULL) {
-      char *end;
-      unsigned long long parsed = strtoull(limit_text, &end, 10);
-      if (limit_text[0] < '0' || limit_text[0] > '9' || *end != '\0' ||
-          parsed == 0u || parsed > UINT32_MAX) {
-        tp_giveup("fof-mepo-limit must be an integer from 1 to 4294967295");
-        return 0;
-      }
-      limit = (u32)parsed;
-    }
     long fsr = fof_env_long("THVM_FOL_FSR", 0);
-    return fof_mepo_run(cls, ccnj, ncl, limit, fsr == 1 || fsr == 2 ? (int)fsr : 0);
+    return fof_mepo_run(cls, ccnj, ncl, fof_mepo_limit(), fsr == 1 || fsr == 2 ? (int)fsr : 0);
   }
   if (only != NULL && strcmp(only, "env") == 0) {
     FofPpCfg c;

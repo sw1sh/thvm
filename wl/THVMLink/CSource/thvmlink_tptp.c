@@ -92,6 +92,7 @@ static void tptp_reset(void) {
   g_cli_prepass_proof = NULL;
   g_cli_fof_conjecture = g_cli_fof_trivial = 0;
   g_cli_tfa = g_cli_tf1 = g_cli_thf = 0;
+  g_cli_mepo_ranked = 0;
   strcpy(g_fof_true_name, "true");
   strcpy(g_fof_false_name, "false");
   strcpy(g_fof_ifeq_name, "ifeq");
@@ -121,7 +122,11 @@ static const char *tptp_solve(const char *text, double deadline, int fsr, u32 me
   if (thf_has_record(pre)) {
     pre = thf_encode(pre);
   } else if (tff_has_record(pre)) {
-    pre = tff_erase(pre);
+    pre = tff_erase_mepo(pre, mepo_limit);
+    if (g_cli_mepo_ranked && *pre == '\0') {
+      embedded_free(pre);
+      return "GaveUp";
+    }
     plain_tff = !g_cli_tfa && !g_cli_tf1;
   }
   cli_fe_check("TPTP translation");
