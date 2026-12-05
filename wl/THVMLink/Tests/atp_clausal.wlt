@@ -385,3 +385,20 @@ VerificationTest[
     {<|"Status" -> "Theorem", "UsedAxioms" -> {"fact"}|>, "GaveUp"},
     TestID -> "ATP/clausal/thf-choice-binders-in-process"
 ]
+
+VerificationTest[
+    With[{text = StringJoin[
+            "thf(list_type, type, list: $tType > $tType).\n",
+            "thf(data_type, type, data: $tType).\n",
+            "thf(id_type, type, id: !>[A: $tType] : (A > A)).\n",
+            "thf(id_rule, axiom, ![A: $tType, X: A] : ((id @ A @ X) = X)).\n",
+            "thf(a_type, type, a: list @ data).\n",
+            "thf(goal, conjecture, (id @ (list @ data) @ a) = a).\n"
+        ]},
+        Block[{WolframInstitute`THVMLink`ATP`Private`atpFindProofBinary = Missing["NotFound"] &},
+            TFindProof["TPTP" -> text, {"Status", "UsedAxioms"}, TimeConstraint -> 10]
+        ]
+    ],
+    <|"Status" -> "Theorem", "UsedAxioms" -> {"id_rule"}|>,
+    TestID -> "ATP/clausal/th1-type-instance-in-process"
+]

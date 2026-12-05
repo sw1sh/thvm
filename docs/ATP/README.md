@@ -53,8 +53,9 @@ analysis.
   sound and complete, the evaluation and theory axioms of arithmetic, types
   as terms with a binary tag for TF1, and what it refuses.
 * [higher_order.md](higher_order.md): how FindProof reads higher-order
-  input (TH0): the applicative encoding in TF0 (definitions unfolded,
-  application symbols, lambda lifting, extensionality), why it is sound,
+  input (TH0 and TH1): type instantiation and the applicative encoding in
+  TF0 (definitions unfolded, application symbols, lambda lifting and
+  extensionality), why it is sound,
   why it never claims a model, and what it refuses.
 * [finite_models.md](finite_models.md): the SAT-based finite model builder
   behind the Satisfiable and CounterSatisfiable answers: the CDCL solver, the

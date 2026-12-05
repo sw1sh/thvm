@@ -49,6 +49,19 @@ typedef struct {
 } EncodeCase;
 
 static const EncodeCase k_encode[] = {
+  {"polymorphic symbols keep their instances separate",
+   "thf(t,type,t:$tType). thf(list_type,type,list:$tType>$tType)."
+   "thf(id_type,type,id:!>[A:$tType]:(A>A))."
+   "thf(id_ax,axiom,![A:$tType,X:A]:((id @ A @ X)=X))."
+   "thf(x_type,type,x:list @ t). thf(y_type,type,y:$i)."
+   "thf(goal,conjecture,(((id @ (list @ t) @ x)=x)&((id @ $i @ y)=y))).",
+   {", type, th1_sort_", ", type, th1_symbol_0_0:", ", type, th1_symbol_0_1:",
+    "tff(th1_instance_", "tff(goal, conjecture,"},
+   {"!>"}},
+  {"explicit equality and quantifier types",
+   "thf(t_type,type,t:$tType)."
+   "thf(goal,conjecture,(!! @ t @ (^ [X:t] : (@= @ t @ X @ X)))).",
+   {"tff(goal, conjecture, (! [X: t] : (X = X)))."}, {NULL}},
   {"a constant always fully applied stays first-order",
    "thf(r_type, type, r: $i > $i > $o). thf(a_type, type, a: $i)."
    "thf(g, conjecture, ? [X: $i] : (r @ X @ a)).",
@@ -137,8 +150,9 @@ typedef struct {
 } RefuseCase;
 
 static const RefuseCase k_refuse[] = {
-  {"thf(id_type, type, id: !> [A: $tType] : (A > A)).", "polymorphic type (TH1)"},
-  {"thf(list_type, type, list: $tType > $tType).", "type constructor (TH1)"},
+  {"thf(id_type, type, id: !> [A: $tType] : (A > A)). thf(goal, conjecture, id = id).", "expected '@' before a type argument"},
+  {"thf(list_type, type, list: $tType > $tType). thf(x_type, type, x: list).", "expected '@' before a type constructor argument"},
+  {"thf(goal, conjecture, (~ (! [A: $tType] : $true))).", "type quantifiers must form an outer prefix"},
   {"thf(p_type, type, p: $i > $o). thf(g, conjecture, p @ (@- [X: $i] : (p @ X))).",
    "definite description"},
   {"thf(g, conjecture, (@+ [X: $i,Y: $i] : $true) = (@+ [Z: $i] : $true)).",
@@ -366,7 +380,10 @@ static const RunCase k_runs[] = {
   {"lift_free_var.p", NULL, NULL},
   {"choice.p", "Theorem", NULL},
   {"choice_empty.p", NULL, NULL},
-  {"poly_th1.p", "GaveUp", NULL},
+  {"poly_th1.p", "Theorem", NULL},
+  {"poly_constructor.p", "Theorem", NULL},
+  {"poly_general_false.p", NULL, NULL},
+  {"poly_axioms.p", "Unsatisfiable", NULL},
   {"comp_k.p", "GaveUp", "0"},
   {"comp_k.p", "Theorem", "1"},
   {"comp_leibniz.p", "Theorem", "1"},

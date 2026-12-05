@@ -820,6 +820,8 @@ static const char *th_name_str(const char *s, int record) {
   return r;
 }
 
+#include "thf_mono.c"
+
 // Definitions c = t (role definition, c a constant not in t, defined once)
 // unfolded into every other record and dropped; a record that changed cites
 // the definitions it took in its leaf's useful information.
@@ -844,7 +846,7 @@ static void th_unfold(void) {
       continue;
     }
     lhs->c->def = rhs;
-    lhs->c->deftag = r->tag;
+    lhs->c->deftag = r->origin == NULL ? r->tag : r->origin;
     r->drop = 1;
     g_th_nunfold++;
   }
@@ -867,8 +869,10 @@ static void th_unfold(void) {
       th_put_name(&b, c->deftag, 1);
     }
     const char *tag = th_name_str(r->tag, 1);
+    const char *source = r->origin == NULL ? tag : th_name_str(r->origin, 1);
     th_note(tag, i10_fmt("file('%s', %s), [definition_unfolding([%.*s])]",
-                         g_cli_probpath, tag, (int)b.n, b.s));
+                         g_cli_probpath, source, (int)b.n, b.s));
+    r->noted = 1;
     free(b.s);
   }
 }
@@ -879,7 +883,7 @@ static void th_choice_axioms(void) {
   for (int i = 0; i < g_th_tys.n; i++) {
     ThTy *domain = (ThTy *)g_th_tys.v[i];
     ThConst *choice = domain->choice;
-    if (choice == NULL) {
+    if (choice == NULL || domain->open) {
       continue;
     }
     choice->name = th_fresh(choice->name);
@@ -901,6 +905,9 @@ static void th_choice_axioms(void) {
 
 __attribute__((noinline)) static void th_run(const char *text) {
   thf_read(text);
+  if (g_th_polymorphic) {
+    th_monomorphize();
+  }
   if (g_th_recs.n == 0) {
     i10_fail(I10_RC_INPUT, "no formula records");
   }
@@ -919,6 +926,11 @@ __attribute__((noinline)) static void th_run(const char *text) {
   for (int i = 0; i < g_th_recs.n; i++) {
     const ThRec *r = (const ThRec *)g_th_recs.v[i];
     if (!r->drop) {
+      if (r->origin != NULL && !r->noted) {
+        const char *source = th_name_str(r->origin, 1);
+        const char *file = g_cli_probpath != NULL ? g_cli_probpath : "input";
+        th_note(th_name_str(r->tag, 1), i10_fmt("file('%s', %s), [type_instantiation]", file, source));
+      }
       th_put_rec(r->tag, r->role, r->f);
     }
   }
@@ -1012,11 +1024,14 @@ static void th_reset(void) {
   g_th_nunfold   = 0;
   memset(&g_th_tys, 0, sizeof g_th_tys);
   memset(&g_th_tymap, 0, sizeof g_th_tymap);
+  memset(&g_th_ctormap, 0, sizeof g_th_ctormap);
+  memset(&g_th_ctors, 0, sizeof g_th_ctors);
   memset(&g_th_constmap, 0, sizeof g_th_constmap);
   memset(&g_th_consts, 0, sizeof g_th_consts);
   memset(&g_th_recs, 0, sizeof g_th_recs);
   memset(&g_th_names, 0, sizeof g_th_names);
   memset(&g_th_scope, 0, sizeof g_th_scope);
+  g_th_polymorphic = 0;
   memset(&g_th_defs, 0, sizeof g_th_defs);
   memset(&g_th_lamkey, 0, sizeof g_th_lamkey);
   memset(&g_th_lams, 0, sizeof g_th_lams);

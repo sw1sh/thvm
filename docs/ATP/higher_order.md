@@ -1,4 +1,4 @@
-# Higher-order input (TH0)
+# Higher-order input (TH0 and TH1)
 
 `bin/FindProof` reads TPTP's monomorphic higher-order form (TH0: `thf(...)`
 records with simple types, lambda terms and application) by encoding it in
@@ -18,6 +18,29 @@ The code is `tools/atp_cli/thf_read.c` (the reader) and
 `thf_encode` on the preprocessed text (includes spliced, comments dropped)
 when the problem holds a `thf(` record, in place of `tff_erase`, which
 `thf_encode` calls on its own output.
+
+## Rank-one polymorphism
+
+The TH1 reader accepts `!>` signatures, outer universal type binders,
+type constructors such as `list: $tType > $tType`, and explicit type
+arguments such as `id @ (list @ $i) @ X`. A polymorphic definition
+`id = (^ [A: $tType, X: A] : X)` is read as a type-universal equation.
+Equality, quantifier and choice constants accept explicit type arguments.
+[TPTP THF examples](https://tptp.org/Seminars/TPTPLogicLanguages/THF.html)
+
+`tools/atp_cli/thf_mono.c` turns the schemata into simply typed records
+before the usual encoding. Each closed constructor application has its
+own sort. Each polymorphic constant has its own symbol at each tuple of
+types. A use of a symbol at concrete types triggers instances of axioms
+that mention it at matching types. When a match leaves variables open,
+the pass tries types already in the problem. A type-universal conjecture
+uses fresh, arbitrary types. Generated axiom leaves cite their original
+input names with `type_instantiation` in their useful information.
+
+The pass explores up to four rounds and generates up to 48 instances
+per axiom and 4,096 in total. Universal instantiation preserves soundness
+of refutations. The bounds and the choice of type tuples can leave a
+needed instance out. THF inputs continue to give up on model claims.
 
 ## The reader
 
@@ -199,8 +222,8 @@ These inputs give up (SZS GaveUp, with the reason on standard error):
 
 | Input | Why |
 | --- | --- |
-| polymorphism (TH1): `!>`, type variables, type constructors (`$tType > $tType`) | needs polymorphic sorts |
-| definite description `@-` and polymorphic choice/description `@@+`, `@@-` | not encoded |
+| existential type quantifiers, type quantifiers inside a term, higher-rank types | outside the rank-one encoding |
+| definite description `@-`, `@@-` | not encoded |
 | `(=)`, `!!` or `??` with no argument | their type is unknown |
 | products, sums, tuples, `$ite`, `$let`, sequents | not TH0 |
 | numbers, distinct objects, arithmetic types (`$int`, ...) | not implemented |
@@ -219,7 +242,8 @@ connectives as terms (`conn_term.p`); two false conjectures that a careless
 encoding would prove, which must come out neither Theorem nor a model claim
 (`bools_differ.p`: `$o` merged with a one-element `$i`; `lift_free_var.p`: a
 lambda term lifted without its free variable); choice and TH1 problems,
-which must give up; and two theorems whose witness the problem does not hold
+including a false type-universal conjecture with a fact at one type; and
+two theorems whose witness the problem does not hold
 (`comp_k.p`, `comp_leibniz.p`), which give up without the comprehension
 constants and are proved with them, while the false conjectures stay
 unproved with them too.
@@ -271,5 +295,5 @@ were not proved, by what Vampire does with their TF0 encoding in 30 s:
 | hard or large: neither proves it in time | 62 (ITP 17, 13 of them over 100 KB; NUM 14, GRA 9, SEU 7, SEV 4, others 11) |
 | refused | 2 (an `$int` type; a beta normal form past the node cap) |
 
-No problem of the sample uses choice. Three of the baseline's 30 are TH1
-(DAT133^1, ITP052^2, SEV507^1), which FindProof refuses and Vampire proves.
+No problem of the sample uses choice. The three TH1 problems in the original
+30-case run (DAT133^1, ITP052^2, SEV507^1) were measured before monomorphization.

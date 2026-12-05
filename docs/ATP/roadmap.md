@@ -17,7 +17,7 @@ measures the same work from the competition's side.
 | TF0 (typed, monomorphic) | the TPTP reader translates typed formulas and typed clauses to FOF, sound and complete by monotonicity (nonmonotonic sorts tagged), then the FOF pipeline runs; no sorts in unification or the orderings ([typed_first_order.md](typed_first_order.md)) | sorts in unification, ordering and clausification |
 | TF1 (typed, polymorphic) | the reader translates to FOF with types as terms: type arguments kept, the variables monotonicity flags tagged by a binary `tag(Type, term)` (Blanchette, Boehme, Popescu and Smallbone); sound, no model is claimed; TX1 and polymorphic arithmetic give up ([typed_first_order.md](typed_first_order.md)); 20/30 of a TF1 sample at 120 s on one core (Vampire 26, E none), 13 of the 20 proofs verified by `--check` and 7 left unconfirmed at the Horn encoding's `equality_encoding` steps | polymorphic superposition |
 | TFA, TXF (arithmetic) | TFA: the TF0 translation plus evaluation of ground arithmetic, theory normalization to polynomials, a decision procedure for conjectures that arithmetic decides given definitions and axiom instances (linear arithmetic over monomials with low-degree products and integer cuts; instances by matching modulo arithmetic, Skolemized existential axioms included), and a fixed set of theory axioms per arithmetic symbol used, after Vampire; sound, incomplete, never Satisfiable ([typed_first_order.md](typed_first_order.md)); 19/30 of a TFA sample at 120 s on one core (Vampire 27), and of TypeTheory's tfa export at 60 s on one core 180 oracle and 188 realistic problems of 284 (Vampire 179 and 187), none verified bad; TXF (FOOL, TX0): translated to TF0 first, formulas in term position split out of their atoms, models kept when no arithmetic sort occurs; 18/30 of a TXF sample at 120 s on one core (Vampire 25; 6 of the 30 are polymorphic TX1, which gives up) | evaluation, theory axioms, ALASCA, AVATAR modulo theories; FOOL by the same translation, formulas in term position named, and FOOL paramodulation |
-| THF (higher order) | TH0: an applicative encoding in TF0 (definitions unfolded, lambda lifting, an application symbol per function type, extensionality; comprehension constants in one lane), then the TF0 translation; sound, incomplete, never a model claim ([higher_order.md](higher_order.md)); 16/30 of the baseline's THF sample at 120 s on one core (3 of the 30 are TH1, which gives up) and 146/300 of a TH0 sample at 60 s; on the same problems the Vampire 5.0.1 release build as the baseline runs it (`--mode casc`, no higher-order schedule) solves 10 of the 30 (9 Theorem, 1 Satisfiable) and 60 of the 300, E 0 of the 30 | combinator and lambda superposition |
+| THF (higher order) | TH1 type instances feed the TH0 applicative encoding in TF0 (definitions unfolded, lambda lifting, an application symbol per function type, extensionality; comprehension constants in one lane). It is sound and incomplete, with no model claims ([higher_order.md](higher_order.md)). The original TH0 path solved 16/30 in the THF sample at 120 s on one core and 146/300 in the TH0 sample at 60 s. Vampire 5.0.1 with `--mode casc` solved 10 and 60 of those samples, E solved 0 of the 30. | combinator and lambda superposition |
 | Induction | none | structural and integer induction |
 
 ## Order of work
@@ -72,9 +72,10 @@ arithmetic).
    367 to 1371 of the library's 1953 Satisfiable and CounterSatisfiable
    problems rated below 1, at 30 s on one core. Sort inference, symmetry
    breaking beyond the constants and wide Skolem functions remain.
-7. **THF beyond TH0, and TF1 beyond the translation.** TH0 is read
-   through a first-order encoding (done: [higher_order.md](higher_order.md));
-   TH1, choice and higher-order unification remain. For TF1: polymorphic
+7. **THF beyond the current encoding, and TF1 beyond the translation.**
+   Bounded TH1 type instantiation and choice feed the first-order encoding
+   ([higher_order.md](higher_order.md)). Higher-order unification and wider
+   TH1 coverage remain. For TF1: polymorphic
    unification in the engine, and a lighter encoding that leaves infinite
    types untagged.
 

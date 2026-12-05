@@ -3,7 +3,8 @@
 // ===================================================================
 //
 // The reader of the higher-order front end (thf_encode.c), on the
-// preprocessed text (includes spliced, comments dropped).  It reads TH0:
+// preprocessed text (includes spliced, comments dropped). It reads TH0 and
+// rank-one TH1 schemata:
 // base types ($i, $o and declared $tType constants), function types A > B,
 // typed constants, typed binders (! ? ^), application @, the connectives,
 // = and != at any type, $true and $false, and the connectives as terms:
@@ -11,8 +12,8 @@
 // Each term is typed as it is read, and a connective used as a term is
 // expanded to the lambda term it denotes, applied to the arguments it has:
 // (&) @ A reads ^ [Y: $o] : (A & Y), !! @ F reads ! [X: t] : (F @ X).
-// What lies outside TH0 is refused through i10_fail with the reason: TH1
-// (!> and type variables), description (@-), products,
+// The monomorphizer instantiates type parameters before the TH0 encoding.
+// What lies outside this encoding is refused: description (@-), products,
 // numbers and arithmetic, $ite and $let, sequents, tuples and the
 // non-classical logic records.
 
@@ -21,14 +22,14 @@ enum {
   THT_LP, THT_RP, THT_LB, THT_RB, THT_COMMA, THT_DOT, THT_COLON,
   THT_OR, THT_AND, THT_NOT, THT_IFF, THT_IMP, THT_FOL, THT_XOR, THT_NOR, THT_NAND,
   THT_EQ, THT_NEQ, THT_ALL, THT_EX, THT_LAM, THT_APPLY, THT_PI, THT_SIGMA,
-  THT_GT, THT_STAR, THT_PLUS, THT_CHOICE, THT_DESC, THT_TH1, THT_OTHER
+  THT_GT, THT_STAR, THT_PLUS, THT_CHOICE, THT_DESC, THT_TH1, THT_POLY_EQ, THT_OTHER
 };
 
 // Term kinds.  A formula is a term of type $o.  THK_CONN is a connective
 // read as a term, before the application that expands it (th_apply).
 enum {
   THK_VAR, THK_CONST, THK_APP, THK_LAM, THK_ALL, THK_EX, THK_NOT, THK_BIN,
-  THK_EQ, THK_TRUE, THK_FALSE, THK_CONN
+  THK_EQ, THK_TRUE, THK_FALSE, THK_CONN, THK_TYPE_ALL, THK_TYPE_LAM
 };
 
 // Binary connectives (THK_BIN); <= reads as => with its sides swapped.
@@ -36,12 +37,21 @@ enum {
 enum { THC_AND, THC_OR, THC_IMP, THC_IFF, THC_XOR, THC_NOR, THC_NAND, THC_FOL,
        THC_NOT, THC_EQ, THC_NEQ, THC_PI, THC_SIGMA };
 
+typedef struct ThTyCtor {
+  int id;
+  int arity;
+} ThTyCtor;
+
 typedef struct ThTy ThTy;
 struct ThTy {
   int fun;
+  int param;          // one-based index of a bound type variable
+  int open;
   const char *name;   // a base type's name
   ThTy *dom;
   ThTy *cod;
+  ThTyCtor *ctor;
+  ThTy **args;
   int id;
   const char *sort;   // its TF0 sort, given at emission
   const char *app;    // a function type's application symbol, given at emission
@@ -52,12 +62,17 @@ struct ThTy {
 typedef struct ThVar {
   const char *name;
   ThTy *ty;
+  int type_param;
   const char *out;    // printed name, given at emission
 } ThVar;
 
 typedef struct ThConst {
   const char *name;
   ThTy *ty;
+  int type_arity;
+  int id;
+  ThTy *choice_domain;
+  I10Vec instances;
   int minar;          // fewest arguments it is applied to; -1 when unused
   int lam;            // a lifted lambda (thf_encode.c)
   struct ThTm *def;   // its definition, when unfolded (thf_encode.c)
@@ -73,13 +88,16 @@ struct ThTm {
   ThTy *ty;
   ThVar *v;           // THK_VAR, and the binder of THK_LAM, THK_ALL, THK_EX
   ThConst *c;         // THK_CONST
+  ThTy **type_args;   // THK_CONST, if its head is a polymorphic scheme
   ThTm *a;            // THK_APP function; body; THK_NOT, THK_BIN, THK_EQ left side
   ThTm *b;            // THK_APP argument; THK_BIN, THK_EQ right side
 };
 
 typedef struct ThRec {
   const char *tag;
+  const char *origin;
   const char *role;
+  int noted;
   int conj;
   int drop;           // a definition unfolded everywhere (thf_encode.c)
   ThTm *f;
@@ -95,6 +113,8 @@ typedef struct ThParser {
 
 static I10Vec    g_th_tys;      // ThTy *, by id
 static I10StrMap g_th_tymap;    // base name or "dom>cod" ids -> 1 + id
+static I10StrMap g_th_ctormap;
+static I10Vec    g_th_ctors;
 static I10StrMap g_th_constmap; // constant name -> 1 + index into g_th_consts
 static I10Vec    g_th_consts;   // ThConst *
 static I10Vec    g_th_recs;     // ThRec *
@@ -102,6 +122,7 @@ static I10StrSet g_th_names;    // every record, constant and type name
 static I10Vec    g_th_scope;    // ThVar *, innermost last
 static ThTy     *g_th_i;
 static ThTy     *g_th_o;
+static int       g_th_polymorphic;
 
 static _Noreturn void th_syntax(const ThParser *ps, const char *what) {
   i10_fail(I10_RC_INPUT, "%s:%d: %s", g_cli_probpath != NULL ? g_cli_probpath : "thf", ps->line,
@@ -118,6 +139,7 @@ static ThTy *th_ty_new(const char *key, int fun, const char *name, ThTy *dom, Th
   t->name = name;
   t->dom = dom;
   t->cod = cod;
+  t->open = fun && (dom->open || cod->open);
   t->id = g_th_tys.n;
   i10_push(&g_th_tys, t);
   *i10_sm_slot(&g_th_tymap, key) = g_th_tys.n;
@@ -125,16 +147,68 @@ static ThTy *th_ty_new(const char *key, int fun, const char *name, ThTy *dom, Th
 }
 
 static ThTy *th_ty_base(const char *name) {
-  return th_ty_new(name, 0, name, NULL, NULL);
+  return th_ty_new(i10_fmt("b:%s", name), 0, name, NULL, NULL);
 }
 
 static ThTy *th_ty_fun(ThTy *dom, ThTy *cod) {
-  return th_ty_new(i10_fmt("%d>%d", dom->id, cod->id), 1, NULL, dom, cod);
+  return th_ty_new(i10_fmt("f:%d>%d", dom->id, cod->id), 1, NULL, dom, cod);
 }
 
 static int th_ty_declared(const char *name) {
-  int *slot = i10_sm_slot(&g_th_tymap, name);
+  int *slot = i10_sm_slot(&g_th_tymap, i10_fmt("b:%s", name));
   return *slot != 0;
+}
+
+static ThTy *th_ty_param(int index) {
+  ThTy *ty = th_ty_new(i10_fmt("v:%d", index), 0, NULL, NULL, NULL);
+  ty->param = index + 1;
+  ty->open = 1;
+  return ty;
+}
+
+static ThTyCtor *th_ty_ctor(const char *name) {
+  int index = *i10_sm_slot(&g_th_ctormap, name);
+  return index == 0 ? NULL : (ThTyCtor *)g_th_ctors.v[index - 1];
+}
+
+enum { TH1_MAX_TYPE_ARITY = 64 };
+
+static ThTy *th_ty_construct(ThTyCtor *ctor, ThTy *const *args) {
+  char key[24 + 12 * TH1_MAX_TYPE_ARITY];
+  int len = snprintf(key, sizeof key, "c:%d", ctor->id);
+  for (int i = 0; i < ctor->arity; i++) {
+    len += snprintf(key + len, sizeof key - (size_t)len, ":%d", args[i]->id);
+  }
+  ThTy *ty = th_ty_new(i10_strn(key, (size_t)len), 0, NULL, NULL, NULL);
+  if (ty->ctor != NULL) {
+    return ty;
+  }
+  ty->ctor = ctor;
+  ty->args = i10_alloc((size_t)ctor->arity * sizeof(ThTy *));
+  for (int i = 0; i < ctor->arity; i++) {
+    ty->args[i] = args[i];
+    ty->open |= args[i]->open;
+  }
+  return ty;
+}
+
+static ThTy *th_type_subst(ThTy *ty, ThTy *const *args) {
+  if (!ty->open) {
+    return ty;
+  }
+  if (ty->param != 0) {
+    return args[ty->param - 1];
+  }
+  if (ty->fun) {
+    ThTy *dom = th_type_subst(ty->dom, args);
+    ThTy *cod = th_type_subst(ty->cod, args);
+    return th_ty_fun(dom, cod);
+  }
+  ThTy **children = i10_alloc((size_t)ty->ctor->arity * sizeof(ThTy *));
+  for (int i = 0; i < ty->ctor->arity; i++) {
+    children[i] = th_type_subst(ty->args[i], args);
+  }
+  return th_ty_construct(ty->ctor, children);
 }
 
 // --- lexer -----------------------------------------------------------------
@@ -179,7 +253,7 @@ static void th_lex(ThParser *ps) {
     {"<=>", THT_IFF}, {"<~>", THT_XOR}, {"@@+", THT_CHOICE}, {"@@-", THT_DESC},
     {"-->", THT_OTHER}, {"=>", THT_IMP}, {"<=", THT_FOL}, {"~|", THT_NOR}, {"~&", THT_NAND},
     {"!=", THT_NEQ}, {"!!", THT_PI}, {"??", THT_SIGMA}, {"!>", THT_TH1}, {"?*", THT_TH1},
-    {"@+", THT_CHOICE}, {"@-", THT_DESC}, {"@=", THT_OTHER}, {":=", THT_OTHER},
+    {"@+", THT_CHOICE}, {"@-", THT_DESC}, {"@=", THT_POLY_EQ}, {":=", THT_OTHER},
     {"<<", THT_OTHER},
   };
   if (c == '\0') {
@@ -278,6 +352,30 @@ static void th_nest_in(ThParser *ps) {
 // --- types -----------------------------------------------------------------
 
 static ThTy *th_p_type(ThParser *ps);
+static ThVar *th_scope_find(const char *name);
+static ThVar *th_var_new(const char *name, ThTy *ty);
+
+static int th_is_kind(const ThParser *ps) {
+  return ps->tok == THT_DOLLAR && strcmp(ps->text, "$tType") == 0;
+}
+
+static void th_push_type_param(ThParser *ps, const char *name) {
+  int index = 0;
+  for (int i = 0; i < g_th_scope.n; i++) {
+    ThVar *v = g_th_scope.v[i];
+    index += v->type_param;
+    if (strcmp(v->name, name) == 0) {
+      th_syntax(ps, "repeated type binder");
+    }
+  }
+  if (index >= TH1_MAX_TYPE_ARITY) {
+    th_syntax(ps, "too many type parameters");
+  }
+  ThVar *v = th_var_new(name, th_ty_param(index));
+  v->type_param = 1;
+  i10_push(&g_th_scope, v);
+  g_th_polymorphic = 1;
+}
 
 static ThTy *th_p_type_unit(ThParser *ps) {
   switch (ps->tok) {
@@ -302,6 +400,18 @@ static ThTy *th_p_type_unit(ThParser *ps) {
     }
     case THT_ATOM: {
       const char *n = ps->text;
+      ThTyCtor *ctor = th_ty_ctor(n);
+      if (ctor != NULL) {
+        th_lex(ps);
+        th_nest_in(ps);
+        ThTy **args = i10_alloc((size_t)ctor->arity * sizeof(ThTy *));
+        for (int i = 0; i < ctor->arity; i++) {
+          th_expect(ps, THT_APPLY, "'@' before a type constructor argument");
+          args[i] = th_p_type_unit(ps);
+        }
+        ps->nest--;
+        return th_ty_construct(ctor, args);
+      }
       if (!th_ty_declared(n)) {
         th_syntax(ps, i10_fmt("undeclared type %s", n));
       }
@@ -310,8 +420,14 @@ static ThTy *th_p_type_unit(ThParser *ps) {
     }
     case THT_TH1:
       th_syntax(ps, "polymorphic type (TH1)");
-    case THT_VAR:
-      th_syntax(ps, "type variable (TH1)");
+    case THT_VAR: {
+      ThVar *v = th_scope_find(ps->text);
+      if (v == NULL || !v->type_param) {
+        th_syntax(ps, "unbound type variable");
+      }
+      th_lex(ps);
+      return v->ty;
+    }
     default:
       th_syntax(ps, "expected a type");
   }
@@ -332,8 +448,63 @@ static ThTy *th_p_type(ThParser *ps) {
   return th_ty_fun(t, r);
 }
 
-// thf(name, type, c: t) or thf(name, type, t: $tType), the typing maybe in
-// parentheses.
+static void th_declare_type(ThParser *ps, const char *name) {
+  int arity = 0;
+  th_lex(ps);
+  while (ps->tok == THT_GT) {
+    th_lex(ps);
+    if (!th_is_kind(ps) || arity == TH1_MAX_TYPE_ARITY) {
+      th_syntax(ps, "expected a kind of the form $tType > ... > $tType");
+    }
+    arity++;
+    th_lex(ps);
+  }
+  ThTyCtor *ctor = th_ty_ctor(name);
+  if ((ctor != NULL && ctor->arity != arity) || (arity > 0 && th_ty_declared(name))) {
+    th_syntax(ps, "type constructor declared with two arities");
+  }
+  if (arity == 0) {
+    th_ty_base(name);
+  } else if (ctor == NULL) {
+    ctor = i10_alloc(sizeof(ThTyCtor));
+    ctor->id = g_th_ctors.n;
+    ctor->arity = arity;
+    i10_push(&g_th_ctors, ctor);
+    *i10_sm_slot(&g_th_ctormap, name) = g_th_ctors.n;
+    g_th_polymorphic = 1;
+  }
+  i10_ss_add(&g_th_names, name);
+}
+
+static int th_p_scheme(ThParser *ps) {
+  if (ps->tok != THT_TH1 || strcmp(ps->text, "!>") != 0) {
+    return 0;
+  }
+  th_lex(ps);
+  th_expect(ps, THT_LB, "'['");
+  do {
+    if (ps->tok != THT_VAR) {
+      th_syntax(ps, "expected a type parameter");
+    }
+    const char *name = ps->text;
+    th_lex(ps);
+    th_expect(ps, THT_COLON, "':'");
+    if (!th_is_kind(ps)) {
+      th_syntax(ps, "a type parameter has kind $tType");
+    }
+    th_lex(ps);
+    th_push_type_param(ps, name);
+    if (ps->tok != THT_COMMA) {
+      break;
+    }
+    th_lex(ps);
+  } while (1);
+  th_expect(ps, THT_RB, "']'");
+  th_expect(ps, THT_COLON, "':'");
+  return g_th_scope.n;
+}
+
+// thf(name, type, c: t) or thf(name, type, t: $tType).
 static void th_p_typing(ThParser *ps) {
   int paren = 0;
   while (ps->tok == THT_LP) {
@@ -346,27 +517,37 @@ static void th_p_typing(ThParser *ps) {
   const char *name = ps->text;
   th_lex(ps);
   th_expect(ps, THT_COLON, "':'");
-  if (ps->tok == THT_DOLLAR && strcmp(ps->text, "$tType") == 0) {
-    th_lex(ps);
-    if (ps->tok == THT_GT) {
-      th_syntax(ps, "type constructor (TH1)");
+  if (ps->tok == THT_LP) {
+    ThParser look = *ps;
+    int extra = 0;
+    while (look.tok == THT_LP) {
+      th_lex(&look);
+      extra++;
     }
-    if (strcmp(name, "$i") != 0 && strcmp(name, "$o") != 0) {
-      th_ty_base(name);
-      i10_ss_add(&g_th_names, name);
+    if (th_is_kind(&look) || look.tok == THT_TH1) {
+      *ps = look;
+      paren += extra;
     }
+  }
+  if (th_is_kind(ps)) {
+    th_declare_type(ps, name);
   } else {
+    g_th_scope.n = 0;
+    int type_arity = th_p_scheme(ps);
     ThTy *t = th_p_type(ps);
+    g_th_scope.n = 0;
     int *slot = i10_sm_slot(&g_th_constmap, name);
     if (*slot != 0) {
       ThConst *old = (ThConst *)g_th_consts.v[*slot - 1];
-      if (old->ty != t) {
+      if (old->ty != t || old->type_arity != type_arity) {
         th_syntax(ps, i10_fmt("%s declared with two types", name));
       }
     } else {
       ThConst *c = (ThConst *)i10_alloc(sizeof(ThConst));
       c->name = name;
       c->ty = t;
+      c->type_arity = type_arity;
+      c->id = g_th_consts.n;
       c->minar = -1;
       i10_push(&g_th_consts, c);
       *i10_sm_slot(&g_th_constmap, name) = g_th_consts.n;
@@ -406,6 +587,17 @@ static ThTm *th_const_tm(ThConst *c) {
   return t;
 }
 
+static ThTm *th_poly_tm(ThConst *c, ThTy **args) {
+  ThTm *t = th_tm(THK_CONST, th_type_subst(c->ty, args));
+  t->c = c;
+  t->type_args = args;
+  return t;
+}
+
+static int th_bare_scheme(const ThTm *t) {
+  return t->k == THK_CONST && t->c->type_arity != 0 && t->type_args == NULL;
+}
+
 static ThTm *th_bool(int k, ThTm *a, ThTm *b, int op) {
   ThTm *t = th_tm(k, g_th_o);
   t->a = a;
@@ -415,7 +607,13 @@ static ThTm *th_bool(int k, ThTm *a, ThTm *b, int op) {
 }
 
 static ThTm *th_bind(int k, ThVar *v, ThTm *body) {
-  ThTm *t = th_tm(k, (k == THK_LAM) ? th_ty_fun(v->ty, body->ty) : g_th_o);
+  ThTy *ty = g_th_o;
+  if (k == THK_LAM) {
+    ty = th_ty_fun(v->ty, body->ty);
+  } else if (k == THK_TYPE_LAM) {
+    ty = body->ty;
+  }
+  ThTm *t = th_tm(k, ty);
   t->v = v;
   t->a = body;
   return t;
@@ -428,25 +626,60 @@ static ThTm *th_app_raw(ThTm *f, ThTm *x) {
   return t;
 }
 
-static ThTm *th_choice(ThVar *v, ThTm *predicate) {
-  ThTy *domain = v->ty;
+static ThConst *th_choice_const(ThTy *domain) {
   if (domain->choice == NULL) {
     ThConst *c = (ThConst *)i10_alloc(sizeof(ThConst));
     c->name = i10_fmt("thf_choice_%d", domain->id);
-    c->ty = th_ty_fun(predicate->ty, domain);
+    c->ty = th_ty_fun(th_ty_fun(domain, g_th_o), domain);
     c->minar = -1;
+    c->choice_domain = domain;
     domain->choice = c;
   }
-  return th_app_raw(th_const_tm(domain->choice), predicate);
+  return domain->choice;
 }
 
 static void th_need_o(const ThTm *t) {
-  if (t->ty != g_th_o) {
+  if (t->ty != g_th_o || t->k == THK_TYPE_LAM || th_bare_scheme(t)) {
     i10_fail(I10_RC_INPUT, "ill-typed: a connective's operand is not of type $o");
   }
 }
 
+static ThTm *th_poly_def(ThConst *head, ThTm *body) {
+  int n = head->type_arity;
+  ThVar *params[TH1_MAX_TYPE_ARITY];
+  ThTy **args = i10_alloc((size_t)n * sizeof(ThTy *));
+  for (int i = 0; i < n; i++) {
+    if (body->k != THK_TYPE_LAM) {
+      i10_fail(I10_RC_INPUT, "polymorphic definition has too few type binders");
+    }
+    params[i] = body->v;
+    args[i] = body->v->ty;
+    body = body->a;
+  }
+  ThTm *lhs = th_poly_tm(head, args);
+  if (body->k == THK_TYPE_LAM || lhs->ty != body->ty) {
+    i10_fail(I10_RC_INPUT, "ill-typed polymorphic definition");
+  }
+  ThTm *eq = th_bool(THK_EQ, lhs, body, 0);
+  for (int i = n - 1; i >= 0; i--) {
+    eq = th_bind(THK_TYPE_ALL, params[i], eq);
+  }
+  return eq;
+}
+
 static ThTm *th_eq(ThTm *a, ThTm *b) {
+  if (th_bare_scheme(a) && b->k == THK_TYPE_LAM) {
+    return th_poly_def(a->c, b);
+  }
+  if (th_bare_scheme(b) && a->k == THK_TYPE_LAM) {
+    return th_poly_def(b->c, a);
+  }
+  if (th_bare_scheme(a) || th_bare_scheme(b)) {
+    i10_fail(I10_RC_INPUT, "expected '@' before a type argument");
+  }
+  if (a->k == THK_TYPE_LAM || b->k == THK_TYPE_LAM) {
+    i10_fail(I10_RC_INPUT, "type abstraction outside a polymorphic definition");
+  }
   if (a->ty != b->ty) {
     i10_fail(I10_RC_INPUT, "ill-typed: the sides of an equation have different types");
   }
@@ -549,7 +782,8 @@ static ThTm *th_apply(ThTm *h, ThTm **args, int n) {
   }
   for (; i < n; i++) {
     ThTm *x = th_apply(args[i], NULL, 0);
-    if (!h->ty->fun || h->ty->dom != x->ty) {
+    if (!h->ty->fun || h->ty->dom != x->ty || th_bare_scheme(h) || th_bare_scheme(x) ||
+        h->k == THK_TYPE_LAM || x->k == THK_TYPE_LAM) {
       i10_fail(I10_RC_INPUT, "ill-typed application");
     }
     h = th_app_raw(h, x);
@@ -559,6 +793,7 @@ static ThTm *th_apply(ThTm *h, ThTm **args, int n) {
 
 static ThTm *th_p_logic(ThParser *ps);
 static ThTm *th_p_unit(ThParser *ps);
+static ThTm *th_typed_conn(int op, ThTy *ty);
 
 static int th_conn_op(int tok) {
   switch (tok) {
@@ -612,12 +847,21 @@ static ThTm *th_p_unitary(ThParser *ps) {
       if (*slot == 0) {
         th_syntax(ps, i10_fmt("undeclared symbol %s", ps->text));
       }
+      ThConst *c = g_th_consts.v[*slot - 1];
       th_lex(ps);
-      return th_const_tm((ThConst *)g_th_consts.v[*slot - 1]);
+      if (c->type_arity == 0 || ps->tok != THT_APPLY) {
+        return th_const_tm(c);
+      }
+      ThTy **args = i10_alloc((size_t)c->type_arity * sizeof(ThTy *));
+      for (int i = 0; i < c->type_arity; i++) {
+        th_expect(ps, THT_APPLY, "'@' before a type argument");
+        args[i] = th_p_type_unit(ps);
+      }
+      return th_poly_tm(c, args);
     }
     case THT_VAR: {
       ThVar *v = th_scope_find(ps->text);
-      if (v == NULL) {
+      if (v == NULL || v->type_param) {
         th_syntax(ps, i10_fmt("free variable %s", ps->text));
       }
       th_lex(ps);
@@ -640,7 +884,18 @@ static ThTm *th_p_unitary(ThParser *ps) {
     case THT_SIGMA:
       th_lex(ps);
       return th_conn_tm(THC_SIGMA);
-    case THT_CHOICE:
+    case THT_POLY_EQ:
+      th_lex(ps);
+      th_expect(ps, THT_APPLY, "'@' before an equality type");
+      return th_typed_conn(THC_EQ, th_p_type_unit(ps));
+    case THT_CHOICE: {
+      if (strcmp(ps->text, "@@+") == 0) {
+        th_lex(ps);
+        th_expect(ps, THT_APPLY, "'@' before a choice type");
+        return th_const_tm(th_choice_const(th_p_type_unit(ps)));
+      }
+      th_syntax(ps, "choice in term position");
+    }
     case THT_DESC:
       th_syntax(ps, "choice or description in term position");
     case THT_NUM:
@@ -654,7 +909,8 @@ static ThTm *th_p_unitary(ThParser *ps) {
 
 static ThTm *th_p_quant(ThParser *ps) {
   int choice = ps->tok == THT_CHOICE;
-  int kind = (ps->tok == THT_ALL) ? THK_ALL : (ps->tok == THT_EX) ? THK_EX : THK_LAM;
+  int types_only = ps->tok == THT_TH1;
+  int kind = (ps->tok == THT_ALL || types_only) ? THK_ALL : (ps->tok == THT_EX) ? THK_EX : THK_LAM;
   th_lex(ps);
   th_expect(ps, THT_LB, "'['");
   int base = g_th_scope.n;
@@ -667,12 +923,24 @@ static ThTm *th_p_quant(ThParser *ps) {
     ThTy *ty = g_th_i;
     if (ps->tok == THT_COLON) {
       th_lex(ps);
-      if (ps->tok == THT_DOLLAR && strcmp(ps->text, "$tType") == 0) {
-        th_syntax(ps, "type variable (TH1)");
+      if (th_is_kind(ps)) {
+        if (choice || kind == THK_EX) {
+          th_syntax(ps, "existential type quantification is outside the encoding");
+        }
+        ty = NULL;
+        th_lex(ps);
+      } else {
+        ty = th_p_type(ps);
       }
-      ty = th_p_type(ps);
     }
-    i10_push(&g_th_scope, th_var_new(name, ty));
+    if (ty == NULL) {
+      th_push_type_param(ps, name);
+    } else {
+      if (types_only) {
+        th_syntax(ps, "a type parameter has kind $tType");
+      }
+      i10_push(&g_th_scope, th_var_new(name, ty));
+    }
     if (ps->tok != THT_COMMA) {
       break;
     }
@@ -690,11 +958,13 @@ static ThTm *th_p_quant(ThParser *ps) {
     th_need_o(body);
   }
   for (int i = g_th_scope.n - 1; i >= base; i--) {
-    body = th_bind(kind, (ThVar *)g_th_scope.v[i], body);
+    ThVar *v = g_th_scope.v[i];
+    int binder = v->type_param ? (kind == THK_LAM ? THK_TYPE_LAM : THK_TYPE_ALL) : kind;
+    body = th_bind(binder, v, body);
   }
   ThVar *first = (ThVar *)g_th_scope.v[base];
   g_th_scope.n = base;
-  return choice ? th_choice(first, body) : body;
+  return choice ? th_app_raw(th_const_tm(th_choice_const(first->ty)), body) : body;
 }
 
 // A unit: a negation, a quantified formula, or a unitary term with maybe an
@@ -711,12 +981,19 @@ static ThTm *th_p_unit(ThParser *ps) {
     case THT_ALL:
     case THT_EX:
     case THT_LAM:
-    case THT_CHOICE:
       return th_p_quant(ps);
+    case THT_CHOICE:
+      if (strcmp(ps->text, "@+") == 0) {
+        return th_p_quant(ps);
+      }
+      break;
     case THT_DESC:
       th_syntax(ps, "definite description (@-)");
     case THT_TH1:
-      th_syntax(ps, "type quantifier (TH1)");
+      if (strcmp(ps->text, "!>") == 0) {
+        return th_p_quant(ps);
+      }
+      th_syntax(ps, "existential type quantification is outside the encoding");
     default:
       break;
   }
@@ -733,12 +1010,45 @@ static ThTm *th_p_unit(ThParser *ps) {
   return u;
 }
 
+static int th_next_is_type(ThParser look) {
+  th_lex(&look);
+  while (look.tok == THT_LP) {
+    th_lex(&look);
+  }
+  if (look.tok == THT_VAR) {
+    ThVar *v = th_scope_find(look.text);
+    return v != NULL && v->type_param;
+  }
+  if (look.tok == THT_DOLLAR) {
+    return strcmp(look.text, "$i") == 0 || strcmp(look.text, "$o") == 0;
+  }
+  return look.tok == THT_ATOM && *i10_sm_slot(&g_th_constmap, look.text) == 0 &&
+         (th_ty_declared(look.text) || th_ty_ctor(look.text) != NULL);
+}
+
+static ThTm *th_typed_conn(int op, ThTy *ty) {
+  ThVar *x = th_var_new("X", ty);
+  if (op == THC_PI || op == THC_SIGMA) {
+    ThVar *p = th_var_new("P", th_ty_fun(ty, g_th_o));
+    ThTm *atom = th_app_raw(th_var_tm(p), th_var_tm(x));
+    return th_bind(THK_LAM, p, th_bind(op == THC_PI ? THK_ALL : THK_EX, x, atom));
+  }
+  ThVar *y = th_var_new("Y", ty);
+  ThTm *eq = th_eq(th_var_tm(x), th_var_tm(y));
+  return th_bind(THK_LAM, x, th_bind(THK_LAM, y, op == THC_NEQ ? th_not(eq) : eq));
+}
+
 // A unit and the arguments it is applied to; an equation after an
 // application takes another application as its right side.
 static ThTm *th_p_apply(ThParser *ps) {
   ThTm *h = th_p_unit(ps);
   if (ps->tok != THT_APPLY) {
     return th_apply(h, NULL, 0);
+  }
+  if (h->k == THK_CONN && (h->op == THC_EQ || h->op == THC_NEQ || h->op == THC_PI || h->op == THC_SIGMA) &&
+      th_next_is_type(*ps)) {
+    th_lex(ps);
+    h = th_typed_conn(h->op, th_p_type_unit(ps));
   }
   I10Vec args;
   memset(&args, 0, sizeof args);
