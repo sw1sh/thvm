@@ -2968,6 +2968,36 @@ int main(void) {
     cnf_free(s);
   }
 
+  TEST_BEGIN("fol/forward-demodulation-minimum-slot");
+  {
+    CnfState *s = cnf_init(16);
+    Term a = k(L_a), b = k(L_b);
+    Term pattern[] = { pred2(L_f, v(0), b), pred2(L_f, a, v(0)),
+                       pred2(L_f, v(0), v(1)), v(0) };
+    for (u32 i = 0u; i < 4u; i++) {
+      FolClause *rule = fol_clause_new(1);
+      rule->lits[0] = (FolLit){.atom = pred2(FOL_LAB_EQ, pattern[i], a), .sign = 0};
+      i32 id = cnf_add_clause(s, rule);
+      CHECK(id >= 0);
+      if (id >= 0) {
+        cnf_ueq_push(s, (u32)id, 0u);
+      }
+    }
+    CHECK_EQ(s->n_ueq, 4u);
+    FolClause *target = fol_clause_new(1);
+    Term subject[] = { pred2(L_f, a, b), pred2(L_f, a, v(0)),
+                       pred2(L_f, v(0), v(1)), b };
+    for (u32 i = 0u; i < 4u; i++) {
+      target->lits[0] = (FolLit){.atom = pred1(P_P, subject[i]), .sign = 0};
+      CHECK_EQ(cnf_demod_find_at(s, subject[i], target, 0u, ~0u, NULL, NULL), i);
+    }
+    Term nested = pred2(L_f, pred2(L_f, a, b), a);
+    target->lits[0] = (FolLit){.atom = pred1(P_P, nested), .sign = 0};
+    CHECK_EQ(cnf_demod_find_at(s, nested, target, 0u, ~0u, NULL, NULL), 0u);
+    fol_clause_free(target);
+    cnf_free(s);
+  }
+
   TEST_BEGIN("fol/forward-subsumption-resolution");
   for (u8 mode = 0u; mode < 4u; mode++) {
     CnfState *s = cnf_init(16);

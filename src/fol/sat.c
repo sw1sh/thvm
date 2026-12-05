@@ -2283,7 +2283,7 @@ static FolClause *cnf_demodulate_pre(const CnfState *s, Term lhs, Term rhs,
   return r;
 }
 
-// --- demodulation rule index (LHS root label -> ueq-slot) ------------
+// --- demodulation rule index ----------------------------------------
 // The naive scan retries EVERY active unit equation against EVERY
 // subterm position of a considered clause (to a CNF_DEMOD_BUDGET-
 // bounded fixpoint, per considered clause) -- the dominant cost on
@@ -2303,10 +2303,25 @@ static FolClause *cnf_demodulate_pre(const CnfState *s, Term lhs, Term rhs,
 // slots simply go stale via clauses[id] == NULL and are skipped, the
 // same way cnf_demod_candidate_ok skips them below).
 
-// Bucket key for a demod rule's LHS root label -- no sign/arg0
-// component (unlike the subsumption families): thvm_match's root
-// check is the only necessary condition demodulation indexes on.
 static u64 cnf_demod_key(u32 label) { return 1ull + (u64)label; }
+
+// A concrete argument's root label survives matching. Store a rule
+// under its first concrete argument, or under its root alone.
+static u64 cnf_demod_arg_key(u32 label, u32 arg, u32 child) {
+  return cnf_demod_key(label) + ((u64)child << 18) + ((u64)(arg + 1u) << 36);
+}
+
+static u64 cnf_demod_pattern_key(Term lhs) {
+  u32 label = term_ext(lhs);
+  u32 n = term_ctr_n(lhs);
+  for (u32 i = 0u; i < n && i < REWRITE_MAX_ARITY; i++) {
+    Term child = term_ctr_at(lhs, i);
+    if (term_tag(child) == TAG_CTR) {
+      return cnf_demod_arg_key(label, i, term_ext(child));
+    }
+  }
+  return cnf_demod_key(label);
+}
 
 // Bloom-mask bit for one label -- the same multiplicative-hash spread
 // cnf_clause_mask uses, so a rule's LHS mask and a target subtree's
@@ -2350,9 +2365,9 @@ static void cnf_demod_index_insert(CnfState *s, u32 slot) {
   // under an ordering: no reduction ordering orients "X = t").  It
   // matches every subject, so it lives on the always-scanned wildcard
   // list.
-  if (!is_var && cnf_idx_push(&s->idx_demod, cnf_demod_key(term_ext(lhs)),
-                              (u64)slot))
+  if (!is_var && cnf_idx_push(&s->idx_demod, cnf_demod_pattern_key(lhs), (u64)slot)) {
     return;
+  }
   cnf_u32_push(&s->ueq_wc, &s->n_ueq_wc, &s->cap_ueq_wc, slot);
 }
 
@@ -2378,6 +2393,23 @@ static u8 cnf_demod_candidate_ok(const CnfState *s, u32 slot,
     return 0u;
   }
   return top == NULL || cnf_demod_top_ok(s, c, top->li, top->other, term, hit);
+}
+
+static u32 cnf_demod_find_in_bucket(const CnfState *s, u64 key, u64 mask,
+                                    Term term, const FolClause *c, u32 asum,
+                                    u32 bound, const CnfDemodTop *top) {
+  const FolIdxBucket *b = cnf_idx_bucket((FolIdx *)&s->idx_demod, key, 0u);
+  for (u32 e = 0u; b != NULL && e < b->n; e++) {
+    u32 slot = (u32)b->ents[e];
+    if (slot >= bound) {
+      break;
+    }
+    if ((s->ueq_lhs_mask[slot] & ~mask) == 0ull &&
+        cnf_demod_candidate_ok(s, slot, c, asum, term, top)) {
+      return slot;
+    }
+  }
+  return bound;
 }
 
 // Position-major existence scan: the smallest ueq-slot index whose
@@ -2434,7 +2466,8 @@ static u32 cnf_demod_find_at(const CnfState *s, Term term,
     return best;
   }
   if (term_tag(term) == TAG_CTR) {
-    mask = cnf_demod_label_bit(term_ext(term));
+    u32 label = term_ext(term);
+    mask = cnf_demod_label_bit(label);
     u32 n = term_ctr_n(term);
     for (u32 i = 0; i < n; i++) {
       u64 child_mask = 0ull;
@@ -2442,30 +2475,26 @@ static u32 cnf_demod_find_at(const CnfState *s, Term term,
                                best, &child_mask, NULL);
       mask |= child_mask;
     }
-    // `mask` now covers term's whole subtree (its own root label plus
-    // every visited descendant, mirroring exactly the set of nodes
-    // the recursion above just walked).  A bucket candidate's full
-    // LHS mask must be a subset of it: cnf_demod_key already pinned
-    // the ROOT label match, this additionally rules out candidates
-    // needing some OTHER concrete symbol nowhere in this subtree --
-    // the refinement a root-label-only bucket misses on a clause set
-    // where a few wrapper labels (e.g. an ifeq/eq encoding) dominate
-    // every literal's outermost symbol.
-    const FolIdxBucket *b =
-        cnf_idx_bucket((FolIdx *)&s->idx_demod,
-                       cnf_demod_key(term_ext(term)), 0u);
-    for (u32 e = 0; b != NULL && e < b->n; e++) {
-      u32 k = (u32)b->ents[e];
-      if (k >= best) continue;
-      if ((s->ueq_lhs_mask[k] & ~mask) != 0ull) continue;
-      if (cnf_demod_candidate_ok(s, k, c, asum, term, top)) best = k;
+    best = cnf_demod_find_in_bucket(s, cnf_demod_key(label), mask, term, c, asum, best, top);
+    for (u32 i = 0u; i < n && i < REWRITE_MAX_ARITY && best != 0u; i++) {
+      Term child = term_ctr_at(term, i);
+      if (term_tag(child) == TAG_CTR) {
+        u64 key = cnf_demod_arg_key(label, i, term_ext(child));
+        best = cnf_demod_find_in_bucket(s, key, mask, term, c, asum, best, top);
+      }
     }
   }
   // Wildcard (variable-LHS) candidates have no required symbols to
   // mask-check -- they match unconditionally, at every position.
   for (u32 e = 0; e < s->n_ueq_wc; e++) {
     u32 k = s->ueq_wc[e];
-    if (k < best && cnf_demod_candidate_ok(s, k, c, asum, term, top)) best = k;
+    if (k >= best) {
+      break;
+    }
+    if (cnf_demod_candidate_ok(s, k, c, asum, term, top)) {
+      best = k;
+      break;
+    }
   }
   if (mask_out != NULL) *mask_out = mask;
   return best;

@@ -225,7 +225,13 @@ Demodulation in every clausal run now uses each unit equation in the
 directions the ordering allows (left to right, right to left, or both
 checked per instance when unorientable); before, only the left-to-right
 direction was tried, and a variable left side was tried everywhere and
-always failed the ordering check. Subsumption first collects, for each
+always failed the ordering check. Forward demodulation indexes each rule
+by its left-hand root symbol and, when available, the position and root
+symbol of its first concrete argument. A subtree symbol mask filters each
+matching bucket before matching and ordering. The smallest eligible rule
+slot across all buckets and positions still wins each round.
+
+Subsumption first collects, for each
 literal of the subsumer, the target literals it matches on its own, fails
 when one has none, and backtracks over the literals with the fewest
 candidates first (SYN488-1: twice the steps per second). A derived clause
