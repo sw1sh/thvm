@@ -12,7 +12,7 @@
 // expanded to the lambda term it denotes, applied to the arguments it has:
 // (&) @ A reads ^ [Y: $o] : (A & Y), !! @ F reads ! [X: t] : (F @ X).
 // What lies outside TH0 is refused through i10_fail with the reason: TH1
-// (!> and type variables), choice and description (@+, @-), products,
+// (!> and type variables), description (@-), products,
 // numbers and arithmetic, $ite and $let, sequents, tuples and the
 // non-classical logic records.
 
@@ -46,6 +46,7 @@ struct ThTy {
   const char *sort;   // its TF0 sort, given at emission
   const char *app;    // a function type's application symbol, given at emission
   int used;           // the sort occurs in the translation
+  struct ThConst *choice;
 };
 
 typedef struct ThVar {
@@ -427,6 +428,18 @@ static ThTm *th_app_raw(ThTm *f, ThTm *x) {
   return t;
 }
 
+static ThTm *th_choice(ThVar *v, ThTm *predicate) {
+  ThTy *domain = v->ty;
+  if (domain->choice == NULL) {
+    ThConst *c = (ThConst *)i10_alloc(sizeof(ThConst));
+    c->name = i10_fmt("thf_choice_%d", domain->id);
+    c->ty = th_ty_fun(predicate->ty, domain);
+    c->minar = -1;
+    domain->choice = c;
+  }
+  return th_app_raw(th_const_tm(domain->choice), predicate);
+}
+
 static void th_need_o(const ThTm *t) {
   if (t->ty != g_th_o) {
     i10_fail(I10_RC_INPUT, "ill-typed: a connective's operand is not of type $o");
@@ -629,7 +642,7 @@ static ThTm *th_p_unitary(ThParser *ps) {
       return th_conn_tm(THC_SIGMA);
     case THT_CHOICE:
     case THT_DESC:
-      th_syntax(ps, "choice or description (@+, @-)");
+      th_syntax(ps, "choice or description in term position");
     case THT_NUM:
       th_syntax(ps, "number (arithmetic)");
     case THT_DQ:
@@ -640,6 +653,7 @@ static ThTm *th_p_unitary(ThParser *ps) {
 }
 
 static ThTm *th_p_quant(ThParser *ps) {
+  int choice = ps->tok == THT_CHOICE;
   int kind = (ps->tok == THT_ALL) ? THK_ALL : (ps->tok == THT_EX) ? THK_EX : THK_LAM;
   th_lex(ps);
   th_expect(ps, THT_LB, "'['");
@@ -664,19 +678,23 @@ static ThTm *th_p_quant(ThParser *ps) {
     }
     th_lex(ps);
   }
+  if (choice && g_th_scope.n != base + 1) {
+    th_syntax(ps, "choice binds one variable");
+  }
   th_expect(ps, THT_RB, "']'");
   th_expect(ps, THT_COLON, "':'");
   th_nest_in(ps);
   ThTm *body = th_apply(th_p_unit(ps), NULL, 0);
   ps->nest--;
-  if (kind != THK_LAM) {
+  if (kind != THK_LAM || choice) {
     th_need_o(body);
   }
   for (int i = g_th_scope.n - 1; i >= base; i--) {
     body = th_bind(kind, (ThVar *)g_th_scope.v[i], body);
   }
+  ThVar *first = (ThVar *)g_th_scope.v[base];
   g_th_scope.n = base;
-  return body;
+  return choice ? th_choice(first, body) : body;
 }
 
 // A unit: a negation, a quantified formula, or a unitary term with maybe an
@@ -693,10 +711,10 @@ static ThTm *th_p_unit(ThParser *ps) {
     case THT_ALL:
     case THT_EX:
     case THT_LAM:
-      return th_p_quant(ps);
     case THT_CHOICE:
+      return th_p_quant(ps);
     case THT_DESC:
-      th_syntax(ps, "choice or description (@+, @-)");
+      th_syntax(ps, "definite description (@-)");
     case THT_TH1:
       th_syntax(ps, "type quantifier (TH1)");
     default:

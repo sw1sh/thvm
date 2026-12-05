@@ -105,6 +105,24 @@ contain; the plain encoding has none of it, so a higher-order variable is
 instantiated only with terms the problem already holds. The comprehension
 option below adds a small, fixed part of it.
 
+### Choice binders
+
+The monomorphic binder `@+ [X: A] : P` becomes the application of a
+choice function to `^ [X: A] : P`. The usual lambda lifting handles the
+predicate and its free variables. For each type `A` at which the input
+uses choice, the translation creates one fresh function
+`choice_A : (A > $o) > A`. Its first-order encoding adds the typed
+axiom
+
+```text
+! [P: fn_A_o, X: A] : (app_A_o(P, X) => app_A_o(P, choice_A(P)))
+```
+
+This axiom says the result satisfies the predicate whenever the
+predicate has a witness. An empty predicate leaves the result
+unconstrained. The refutation marks the generated axiom with
+`introduced(axiom_of_choice, ...)`.
+
 ### Comprehension (`THVM_ATP_THF_COMPREHENSION`)
 
 A conjecture like `? [F: $i > $i > $i] : ! [X, Y] : (F @ X @ Y = X)`, or a
@@ -158,6 +176,8 @@ keeps a model:
    `m` arguments to the denotation of `c @ X1 @ ... @ Xm`.
 6. Functional extensionality holds since the elements of `D_(A > B)` are
    functions.
+7. For each choice type, interpret the fresh function by that type's
+   choice operator in the TH0 model. Its witness axiom then holds.
 
 So `M` gives a model of the TF0 encoding, in which `$o` is two-valued as
 FOOL requires, and the typed translation of
@@ -175,12 +195,12 @@ the one-element model claim, as `g_cli_tfa` does for arithmetic.
 
 ## What is refused
 
-Anything outside TH0 gives up (SZS GaveUp, the reason on standard error):
+These inputs give up (SZS GaveUp, with the reason on standard error):
 
 | Input | Why |
 | --- | --- |
 | polymorphism (TH1): `!>`, type variables, type constructors (`$tType > $tType`) | needs polymorphic sorts |
-| choice and description: `@+`, `@-`, `@@+`, `@@-` | not encoded |
+| definite description `@-` and polymorphic choice/description `@@+`, `@@-` | not encoded |
 | `(=)`, `!!` or `??` with no argument | their type is unknown |
 | products, sums, tuples, `$ite`, `$let`, sequents | not TH0 |
 | numbers, distinct objects, arithmetic types (`$int`, ...) | not implemented |

@@ -122,6 +122,13 @@ static const EncodeCase k_encode[] = {
    {"tff('the goal', conjecture, ('C c' = 'C c')).\n", "'my type': $tType).\n",
     "'C c': 'my type').\n"},
    {NULL}},
+  {"choice has one fresh function per binder type",
+   "thf(s_type, type, s: $tType). thf(c_type, type, thf_choice_0: $i)."
+   "thf(g, conjecture, ((@+ [X: $i] : $true) = thf_choice_0) & "
+   "((@+ [Y: s] : $true) = (@+ [Z: s] : $true))).",
+   {"thf_choice_0_1: fn_i_o > $i).", "thf_choice_2: fn_s_o > s).",
+    "tff(thf_choice_0_1_ax,", "tff(thf_choice_2_ax,"},
+   {"thf_choice_2_1:"}},
 };
 
 typedef struct {
@@ -132,8 +139,12 @@ typedef struct {
 static const RefuseCase k_refuse[] = {
   {"thf(id_type, type, id: !> [A: $tType] : (A > A)).", "polymorphic type (TH1)"},
   {"thf(list_type, type, list: $tType > $tType).", "type constructor (TH1)"},
-  {"thf(p_type, type, p: $i > $o). thf(g, conjecture, p @ (@+ [X: $i] : (p @ X))).",
-   "choice or description"},
+  {"thf(p_type, type, p: $i > $o). thf(g, conjecture, p @ (@- [X: $i] : (p @ X))).",
+   "definite description"},
+  {"thf(g, conjecture, (@+ [X: $i,Y: $i] : $true) = (@+ [Z: $i] : $true)).",
+   "choice binds one variable"},
+  {"thf(g, conjecture, (@+ [X: $i] : X) = (@+ [Z: $i] : $true)).",
+   "ill-typed"},
   {"thf(f_type, type, f: ($i * $i) > $i).", "product or sum type"},
   {"thf(g, conjecture, (=) = (=)).", "(=) without arguments"},
   {"thf(g, conjecture, !! = !!).", "!! or ?? without an argument"},
@@ -353,7 +364,8 @@ static const RunCase k_runs[] = {
   {"conn_term.p", "Theorem", NULL},
   {"bools_differ.p", NULL, NULL},
   {"lift_free_var.p", NULL, NULL},
-  {"choice.p", "GaveUp", NULL},
+  {"choice.p", "Theorem", NULL},
+  {"choice_empty.p", NULL, NULL},
   {"poly_th1.p", "GaveUp", NULL},
   {"comp_k.p", "GaveUp", "0"},
   {"comp_k.p", "Theorem", "1"},
@@ -402,6 +414,7 @@ static void test_proof_leaves(void) {
                        "introduced(definition, [new_symbols(definition, [lam1])]))."}},
     {"funext.p", {"funext.p', f_is_g)).", "introduced(theory_axiom, []))."}},
     {"definition.p", {"definition.p', goal), [definition_unfolding([subset_def])]).", NULL}},
+    {"choice.p", {"choice.p', p_a)).", "introduced(axiom_of_choice, [new_symbols(axiom_of_choice, ["}},
   };
   for (size_t i = 0; i < sizeof k_leaves / sizeof k_leaves[0]; i++) {
     char path[1024];

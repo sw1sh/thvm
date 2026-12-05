@@ -369,3 +369,19 @@ VerificationTest[
     {TFindProof::clausalpremiselimit},
     TestID -> "ATP/clausal/invalid-mepo-premise-limit"
 ]
+
+VerificationTest[
+    With[{declarations = "thf(p_type, type, p: $i > $o).\nthf(a_type, type, a: $i).\n",
+          goal = "thf(goal, conjecture, p @ (@+ [X: $i] : (p @ X)))."},
+        Block[{WolframInstitute`THVMLink`ATP`Private`atpFindProofBinary = Missing["NotFound"] &},
+            {
+                TFindProof["TPTP" -> declarations <> "thf(fact, axiom, p @ a).\n" <> goal,
+                    {"Status", "UsedAxioms"}, TimeConstraint -> 10],
+                TFindProof["TPTP" -> declarations <> "thf(empty, axiom, ! [X: $i] : ~ (p @ X)).\n" <> goal,
+                    "Status", TimeConstraint -> 10]
+            }
+        ]
+    ],
+    {<|"Status" -> "Theorem", "UsedAxioms" -> {"fact"}|>, "GaveUp"},
+    TestID -> "ATP/clausal/thf-choice-binders-in-process"
+]

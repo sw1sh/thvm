@@ -873,11 +873,38 @@ static void th_unfold(void) {
   }
 }
 
+// If P has a witness, choice(P) is one. The empty predicate imposes
+// no constraint on the result.
+static void th_choice_axioms(void) {
+  for (int i = 0; i < g_th_tys.n; i++) {
+    ThTy *domain = (ThTy *)g_th_tys.v[i];
+    ThConst *choice = domain->choice;
+    if (choice == NULL) {
+      continue;
+    }
+    choice->name = th_fresh(choice->name);
+    i10_push(&g_th_consts, choice);
+    ThVar *p = th_var_new("P", choice->ty->dom);
+    ThVar *x = th_var_new("X", domain);
+    ThTm *witness = th_app_raw(th_const_tm(choice), th_var_tm(p));
+    ThTm *premise = th_app_raw(th_var_tm(p), th_var_tm(x));
+    ThTm *conclusion = th_app_raw(th_var_tm(p), witness);
+    ThTm *implication = th_bool(THK_BIN, premise, conclusion, THC_IMP);
+    ThRec *r = (ThRec *)i10_alloc(sizeof(ThRec));
+    r->tag = th_fresh(i10_fmt("%s_ax", choice->name));
+    r->role = "axiom";
+    r->f = th_bind(THK_ALL, p, th_bind(THK_ALL, x, implication));
+    i10_push(&g_th_recs, r);
+    th_note(r->tag, i10_fmt("introduced(axiom_of_choice, [new_symbols(axiom_of_choice, [%s])])", choice->name));
+  }
+}
+
 __attribute__((noinline)) static void th_run(const char *text) {
   thf_read(text);
   if (g_th_recs.n == 0) {
     i10_fail(I10_RC_INPUT, "no formula records");
   }
+  th_choice_axioms();
   th_unfold();
   for (int i = 0; i < g_th_recs.n; i++) {
     ThRec *r = (ThRec *)g_th_recs.v[i];
