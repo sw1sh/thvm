@@ -282,3 +282,12 @@ VerificationTest[
     {True, True, True, True, HoldForm[False]},
     TestID -> "ATP/clausal/tptp-text-proof-steps"
 ]
+
+VerificationTest[
+    With[{result = TFindProof[
+        "TPTP" -> "tcf (s_type, type, s: $tType).\ntcf(p_type, type, p: s > $o).\ntcf(q_type, type, q: s > $o).\ntcf(c_type, type, c: s).\ntcf (step, axiom, ! [X: s] : ~p(X) | q(X)).\ntcf(seed, axiom, p(c)).\ntcf (goal, negated_conjecture, ~q(c)).",
+        {"Status", "UsedAxioms"}, TimeConstraint -> 10
+    ]}, Lookup[result, {"Status", "UsedAxioms"}]],
+    {"Unsatisfiable", {"step", "seed"}},
+    TestID -> "ATP/clausal/tcf-text-in-process"
+]

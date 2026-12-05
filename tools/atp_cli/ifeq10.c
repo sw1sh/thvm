@@ -2735,6 +2735,7 @@ typedef struct I10Parser {
 typedef struct I10Scope {
   int cnf;
   int typed;
+  int tcf;
   I10Vec names;
   I10Vec vars;
   I10Vec lets;
@@ -3822,7 +3823,7 @@ static I10Form *i10_p_unitary_at(I10Parser *ps, I10Scope *sc) {
       }
       i10_expect(ps, I10T_RB, "']'");
       i10_expect(ps, I10T_COLON, "':'");
-      I10Form *body = i10_p_unitary(ps, sc);
+      I10Form *body = sc->tcf ? i10_p_formula(ps, sc) : i10_p_unitary(ps, sc);
       sc->names.n = mark;
       sc->vars.n = mark;
       return i10_fq(kind, i10_vs_of((I10Name **)vars.v, vars.n), body);
@@ -4007,6 +4008,21 @@ static void i10_p_include(I10Parser *ps, const I10Sel *sel, int depth) {
   i10_parse_text(text, inc, merged, depth + 1);
 }
 
+static int i10_tcf_clause(const I10Form *f) {
+  if (f->kind == I10F_OR) {
+    for (int i = 0; i < f->n; i++) {
+      if (!i10_tcf_clause(f->k[i])) {
+        return 0;
+      }
+    }
+    return 1;
+  }
+  if (f->kind == I10F_NOT) {
+    f = f->k[0];
+  }
+  return f->kind == I10F_LIT || i10_is_true(f) || i10_is_false(f);
+}
+
 static void i10_parse_text(const char *text, const char *file, const I10Sel *sel, int depth) {
   I10Parser ps;
   ps.p = text;
@@ -4026,9 +4042,10 @@ static void i10_parse_text(const char *text, const char *file, const I10Sel *sel
       continue;
     }
     int cnf = (strcmp(kw, "cnf") == 0);
-    int tff = (g_i10_tff && strcmp(kw, "tff") == 0);
-    if (!cnf && !tff && strcmp(kw, "fof") != 0) {
-      i10_syntax(&ps, g_i10_tff ? i10_fmt("unsupported record '%s' (cnf, fof and tff only)", kw)
+    int tcf = (g_i10_tff && strcmp(kw, "tcf") == 0);
+    int typed = tcf || (g_i10_tff && strcmp(kw, "tff") == 0);
+    if (!cnf && !typed && strcmp(kw, "fof") != 0) {
+      i10_syntax(&ps, g_i10_tff ? i10_fmt("unsupported record '%s' (cnf, fof, tff and tcf only)", kw)
                                 : i10_fmt("unsupported record '%s' (CNF and FOF only)", kw));
     }
     // CNF free variables take ++counter ids and FOF bound variables
@@ -4055,7 +4072,7 @@ static void i10_parse_text(const char *text, const char *file, const I10Sel *sel
     }
     const char *role = ps.text;
     int conj = 0;
-    if (tff && strcmp(role, "type") == 0) {
+    if (typed && strcmp(role, "type") == 0) {
       i10_lex(&ps);
       i10_expect(&ps, I10T_COMMA, "','");
       i10_p_type_decl(&ps, tag);
@@ -4080,8 +4097,18 @@ static void i10_parse_text(const char *text, const char *file, const I10Sel *sel
     I10Scope sc;
     memset(&sc, 0, sizeof sc);
     sc.cnf = cnf;
-    sc.typed = tff;
+    sc.typed = typed;
+    sc.tcf = tcf;
     I10Form *f = i10_p_formula(&ps, &sc);
+    if (tcf) {
+      const I10Form *body = f;
+      while (body->kind == I10F_ALL) {
+        body = body->k[0];
+      }
+      if (!i10_tcf_clause(body)) {
+        i10_syntax(&ps, "expected a universally quantified clause");
+      }
+    }
     if (cnf) {
       I10VSet fv = i10_free(f);
       if (fv.n > 0) {

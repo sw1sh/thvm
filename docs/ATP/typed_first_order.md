@@ -38,6 +38,12 @@ exhaustion and deadline expiry. Wolfram Language decodes the status and
 proof, reads cited input names as `"UsedAxioms"`, and parses proof records
 for `"ProofSteps"`. `$TPTPInProcess` is true when the native entry loads.
 
+Typed clause form (`tcf`) uses the same sort declarations and type
+erasure as `tff`. Its formula is a disjunction of literals with optional
+universal binders. A binder scopes over the entire clause, including a
+clause written without parentheses. The solver keeps input formula names
+in the proof's source annotations.
+
 ## The translation
 
 Erasing the sorts outright is unsound. With a sort `a` of one element

@@ -1213,20 +1213,19 @@ __attribute__((noinline)) static void te_run(const char *text) {
   }
 }
 
-// Is there a tff( record in the preprocessed (comment-free) text?
+// Both typed record kinds use the same reader and type erasure.
 static int tff_has_record(const char *text) {
-  for (const char *p = text; *p != '\0'; p++) {
-    if (*p == '\'' || *p == '"') {
-      const char *e = tp_quote_end(p);
-      if (e == NULL) {
-        return 0;
-      }
-      p = e;
-      continue;
-    }
-    if (p[0] == 't' && p[1] == 'f' && p[2] == 'f' && p[3] == '(' &&
-        (p == text || !(isalnum((unsigned char)p[-1]) || p[-1] == '_'))) {
+  if (strstr(text, "tff") == NULL && strstr(text, "tcf") == NULL) {
+    return 0;
+  }
+  for (const char *p = tp_skip_blank(text); *p != '\0'; p = tp_skip_blank(p + 1)) {
+    if ((strncmp(p, "tff", 3u) == 0 || strncmp(p, "tcf", 3u) == 0) &&
+        *tp_skip_blank(p + 3) == '(') {
       return 1;
+    }
+    p = tp_record_end(p);
+    if (p == NULL) {
+      return 0;
     }
   }
   return 0;

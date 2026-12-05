@@ -137,7 +137,7 @@ atpClausalCited[proof_String] := DeleteDuplicates[atpTptpUnquote /@ StringCases[
 
 (* The problem's formulas as {name, role}, in the order written. *)
 atpClausalRecords[text_String] := {atpTptpUnquote[#1], #2} & @@@ StringCases[text,
-    RegularExpression["(?m)^\\s*(?:fof|cnf|tff|thf|tcf)\\(\\s*(" <> $atpTptpName <> ")\\s*,\\s*([a-z_]+)"] -> {"$1", "$2"}]
+    RegularExpression["(?m)^\\s*(?:fof|cnf|tff|thf|tcf)\\s*\\(\\s*(" <> $atpTptpName <> ")\\s*,\\s*([a-z_]+)"] -> {"$1", "$2"}]
 
 (* The premises a proof of the problem cites, by name: the problem's own in the order written,
    then those of included files in the order cited. *)

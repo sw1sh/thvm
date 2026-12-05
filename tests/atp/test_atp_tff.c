@@ -379,6 +379,9 @@ typedef struct {
 } RefuseCase;
 
 static const RefuseCase k_refuse[] = {
+  {"tcf(ax, axiom, ?[X]: p(X)).", "expected a universally quantified clause"},
+  {"tcf(ax, axiom, ![X]: (p(X) & q(X))).", "expected a universally quantified clause"},
+  {"tcf(ax, axiom, p(X)).", "unbound variable X"},
   {"tff(ax, axiom, ![X]: f(X) = $foo(X)).",
    "$foo: $-symbols other than arithmetic, $ite and $let are outside TF0, TFA and TX0"},
   {"tff(c_decl, type, c: $i). tff(ax, axiom, c = 1).", "an equation between sorts $i and $int"},
@@ -553,6 +556,7 @@ typedef struct {
 } RunCase;
 
 static const RunCase k_runs[] = {
+  {"tff/tcf_quantified.p", "Theorem", NULL},
   {"tff/two_sorts_theorem.p", "Theorem", NULL},
   {"tff/card_theorem.p", "Theorem", NULL},
   {"tff/exists_fixed_point.p", "Theorem", NULL},
@@ -647,6 +651,9 @@ static void test_proof_leaves(void) {
     const char *file;
     const char *want[3];
   } k[] = {
+    {"tff/tcf_quantified.p",
+     {"tcf_quantified.p', step)).", "tcf_quantified.p', seed)).",
+      "tcf_quantified.p', goal))."}},
     {"tff/card_theorem.p",
      {"card_theorem.p', constant_map)).", "card_theorem.p', a_one)).",
       "introduced(definition, [new_symbols(definition, [tag_a])]))."}},

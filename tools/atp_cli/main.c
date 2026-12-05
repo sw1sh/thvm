@@ -596,7 +596,7 @@ static SchedInput sched_input(const char *file) {
   }
   SchedInput kind = SCHED_REST;
   int thf = tp_raw_marker(raw, "thf(");
-  if (!thf && tp_raw_marker(raw, "tff(")) {
+  if (!thf && tff_has_record(raw)) {
     if (!tp_raw_marker(raw, "$int") && !tp_raw_marker(raw, "$rat") &&
         !tp_raw_marker(raw, "$real")) {
       kind = SCHED_TFF;
@@ -1730,6 +1730,7 @@ int main(int argc, char **argv) {
     size_t rl = 0;
     char *raw = tp_read_file(file, &rl);
     if (raw == NULL) { fprintf(stderr, "FindProof: cannot open %s\n", file); return 2; }
+    int typed = tff_has_record(raw);
     // --fof-slice=2 (the schedule's FOF pack): exit immediately unless
     // the input carries a fof() record, freeing the pool slot on the
     // whole UEQ/CNF corpus (the equals/horn-cd =2 discipline).  Checked
@@ -1738,7 +1739,7 @@ int main(int argc, char **argv) {
     {
       const char *fs = getenv("THVM_ATP_FOF_SLICE");
       if (fs != NULL && atoi(fs) >= 2 && !tp_input_is_fof(raw) &&
-          !tp_raw_marker(raw, "tff(") && !tp_raw_marker(raw, "thf(")) {
+          !typed && !tp_raw_marker(raw, "thf(")) {
         g_cli_szs_wanted = szs;
         g_cli_probpath   = file;
         tp_giveup(TP_GATE_FOF);
@@ -1757,12 +1758,12 @@ int main(int argc, char **argv) {
     // which would run its built-in default problem and emit a spurious
     // proof.  Preprocessing splices the include, so the parse below sees
     // the real clauses.
-    // Typed first-order records (tff) are erased to fof after
+    // Typed first-order records (tff and tcf) are erased to fof after
     // preprocessing (tff_erase.c), which gives up on anything outside
     // TF0; higher-order records (thf) are encoded in TF0 first
     // (thf_encode.c), which gives up on anything outside TH0.
     if (tp_raw_marker(raw, "cnf(") || tp_raw_marker(raw, "fof(")
-        || tp_raw_marker(raw, "tff(") || tp_raw_marker(raw, "thf(")
+        || typed || tp_raw_marker(raw, "thf(")
         || tp_raw_marker(raw, "include(")) {
       g_cli_tptp_mode = 1;
       g_cli_szs_wanted = szs;
