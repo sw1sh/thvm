@@ -3360,6 +3360,8 @@ fn Term fol_mk_ex (Term var, Term body);
 // Atoms (non-connective CTRs + FVRs) are returned wrapped in ¬ iff
 // the outer rewriting demanded a negation.  Quantifier-preserving.
 fn Term fol_nnf(Term f);
+// The same conversion, or zero when it exhausts its task budget.
+fn Term fol_nnf_bounded(Term f, u64 visits);
 
 // Skolemization: replaces every `∃y` with sk_n(x1..xk), where x1..xk
 // are the enclosing ∀-bound vars (past REWRITE_MAX_ARITY of them, only

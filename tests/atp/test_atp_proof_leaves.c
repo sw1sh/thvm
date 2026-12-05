@@ -175,9 +175,36 @@ static void test_slice_rebuild(void) {
         "horn_release_vars.p as a slice at --wall=0.3", what);
 }
 
+static void test_quantified_nnf(void) {
+  thvm_init();
+  Term x = term_new_fvr(0);
+  Term y = term_new_fvr(1);
+  Term z = term_new_fvr(2);
+  Term px = term_new_ctr(PC_LAB_BASE, &x, 1);
+  Term py = term_new_ctr(PC_LAB_BASE, &y, 1);
+  Term pz = term_new_ctr(PC_LAB_BASE, &z, 1);
+  Term q = term_new_ctr(PC_LAB_BASE + 1, NULL, 0);
+  Term parent = fol_mk_iff(fol_mk_all(x, px), q);
+  Term second = fol_mk_or(fol_mk_all(z, pz), fol_mk_not(q));
+  Term normal = fol_mk_and(fol_mk_or(fol_mk_ex(y, fol_mk_not(py)), q), second);
+  Term forged = fol_mk_and(fol_mk_or(fol_mk_all(y, fol_mk_not(py)), q), second);
+  check(fol_nnf_bounded(parent, 1) == 0, "quantified NNF",
+        "normalization stops when it runs out of tasks");
+  check(pc_nnf_step_matches(parent, normal), "quantified NNF",
+        "each copy has its own binder");
+  check(!pc_nnf_step_matches(parent, forged), "quantified NNF",
+        "negating a universal requires an existential");
+  check(!pc_alpha_eq(fol_mk_all(x, fol_mk_ex(x, px)),
+                     fol_mk_all(y, fol_mk_ex(z, py))),
+        "alpha equivalence", "a shadowed variable cannot refer to an outer binder");
+  check(!pc_alpha_eq(fol_mk_all(x, py), fol_mk_all(z, pz)),
+        "alpha equivalence", "a free variable cannot match a bound one");
+}
+
 int main(void) {
   test_horn_release_leaf();
   test_slice_rebuild();
+  test_quantified_nnf();
   printf("test_atp_proof_leaves: %d checks, %d failed\n", g_checks, g_fails);
   return g_fails != 0;
 }

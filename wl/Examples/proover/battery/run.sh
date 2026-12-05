@@ -19,6 +19,8 @@
 # its body mentions, and the step's countermodel is found.
 # H34-H35: a formula name with an escaped quote ('a\'1') neither hides
 # the records after it nor escapes the leaf check.
+# H36-H37: independent binders in an expanded equivalence and the same
+# derivation with an incorrect quantifier.
 # Usage: run.sh [CheckProof]
 HERE=$(cd "$(dirname "$0")" && pwd)
 BIN=${1:-$HERE/../../../../bin/CheckProof}

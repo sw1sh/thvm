@@ -187,10 +187,11 @@ static void fol_nnf_val(u32 *nv, Term t) {
   g_nnf_val[(*nv)++] = t;
 }
 
-fn Term fol_nnf(Term f) {
+fn Term fol_nnf_bounded(Term f, u64 visits) {
   u32 nt = 0u, nv = 0u;
   fol_nnf_push(&nt, f, FOL_NNF_EVAL, 0u);
-  while (nt > 0u) {
+  while (nt > 0u && visits > 0u) {
+    visits--;
     fol_poll();
     FolNnfTask k = g_nnf_task[--nt];
     switch (k.op) {
@@ -269,7 +270,11 @@ fn Term fol_nnf(Term f) {
       }
     }
   }
-  return g_nnf_val[0];
+  return nt == 0u ? g_nnf_val[0] : 0;
+}
+
+fn Term fol_nnf(Term f) {
+  return fol_nnf_bounded(f, UINT64_MAX);
 }
 
 // === Skolemization ===================================================

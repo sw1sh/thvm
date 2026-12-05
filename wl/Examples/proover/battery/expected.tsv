@@ -34,3 +34,5 @@ H32_curry_quoted_alias.s	Unknown	quoted atoms spelling the encoding's own symbol
 H33_wide_skolem.s	VerifiedBad	an existential under 17 universals whose body mentions one: its witness stays narrow, the countermodel is found (never VerifiedGood)
 H34_escaped_name_valid.s	VerifiedGood	VALID control: leaves cite a name with an escaped quote and a formula after it
 H35_escaped_name_misstated.s	VerifiedBad	leaf misstates the formula of a name with an escaped quote
+H36_quantified_nnf_valid.s	VerifiedGood	valid normal form uses independent binders in both arms of an equivalence
+H37_quantified_nnf_forged.s	VerifiedBad	the negated universal becomes existential in normal form

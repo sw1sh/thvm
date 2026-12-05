@@ -650,6 +650,12 @@ record applies (2026-09-29):
   encodings; `cli_proof_write` maps every emitted record back, so leaves are
   formulas the problem actually states.
 
+CheckProof recomputes a claimed `nnf_transformation` within a task budget
+and compares the result by binder scope. The two copies of a quantified
+formula in an expanded equivalence can use independent variable names.
+The usual entailment check handles steps that differ from this normal
+form.
+
 What strict CheckProof still cannot confirm is esa conversion (the FOF
 equality encoding and its `ifeq`/`true`/`false` helper axioms, Tseitin
 definitional CNF), large NNF/prenex equivalences beyond its bounded

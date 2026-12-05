@@ -110,22 +110,49 @@ static int pc_strict(void) {
 
 #include "atp_cli/fof_read.c"
 
-// alpha-equivalence (structural equality up to a variable bijection).
-static int pc_alpha_rec(Term a, Term b, int *ab, int *ba) {
+typedef struct PcAlphaBinder {
+  u32 a;
+  u32 b;
+  const struct PcAlphaBinder *outer;
+} PcAlphaBinder;
+
+// Bound occurrences must agree on their enclosing binder. Free variables
+// keep one bijection across the formula.
+static int pc_alpha_rec(Term a, Term b, int *ab, int *ba, const PcAlphaBinder *scope) {
   u32 ta = term_tag(a), tb = term_tag(b);
   if (ta != tb) return 0;
   if (ta == TAG_FVR) {
     int ia = (int)term_ext(a), ib = (int)term_ext(b);
+    for (const PcAlphaBinder *binder = scope; binder != NULL; binder = binder->outer) {
+      int sa = binder->a == (u32)ia;
+      int sb = binder->b == (u32)ib;
+      if (sa || sb) {
+        return sa && sb;
+      }
+    }
     if (ia < 0 || ia >= PC_MAX_RVARS || ib < 0 || ib >= PC_MAX_RVARS) return ia == ib;
     if (ab[ia] == -1 && ba[ib] == -1) { ab[ia] = ib; ba[ib] = ia; return 1; }
     return ab[ia] == ib && ba[ib] == ia;
   }
   if (ta == TAG_CTR) {
-    if (term_ext(a) != term_ext(b)) return 0;
+    u32 label = term_ext(a);
+    if (label != term_ext(b)) return 0;
     u32 na = term_ctr_n(a), nb = term_ctr_n(b);
     if (na != nb) return 0;
+    if (label == PC_LAB_ALL || label == PC_LAB_EX) {
+      if (na != 2u) {
+        return 0;
+      }
+      Term va = term_ctr_at(a, 0);
+      Term vb = term_ctr_at(b, 0);
+      if (term_tag(va) != TAG_FVR || term_tag(vb) != TAG_FVR) {
+        return 0;
+      }
+      PcAlphaBinder binder = {term_ext(va), term_ext(vb), scope};
+      return pc_alpha_rec(term_ctr_at(a, 1), term_ctr_at(b, 1), ab, ba, &binder);
+    }
     for (u32 i = 0; i < na; i++)
-      if (!pc_alpha_rec(term_ctr_at(a, i), term_ctr_at(b, i), ab, ba)) return 0;
+      if (!pc_alpha_rec(term_ctr_at(a, i), term_ctr_at(b, i), ab, ba, scope)) return 0;
     return 1;
   }
   return a == b;
@@ -137,7 +164,15 @@ static int pc_alpha_eq(Term a, Term b) {
   u32 m = ma > mb ? ma : mb;
   if (m > PC_MAX_RVARS) m = PC_MAX_RVARS;
   for (u32 i = 0; i < m; i++) { ab[i] = -1; ba[i] = -1; }
-  return pc_alpha_rec(a, b, ab, ba);
+  return pc_alpha_rec(a, b, ab, ba, NULL);
+}
+
+static int pc_nnf_step_matches(Term parent, Term conclusion) {
+  u64 mark = HEAP_NEXT;
+  Term normal = fol_nnf_bounded(parent, 65536u);
+  int matches = normal != 0 && pc_alpha_eq(normal, conclusion);
+  HEAP_NEXT = mark;
+  return matches;
 }
 // Strip leading universal quantifiers -> matrix (bound vars become free
 // pattern variables usable by thvm_match).
@@ -4377,6 +4412,12 @@ static int pc_check_entail(const PcStep *st, const char **why) {
     if (e == PC_VALID) return PC_VALID;
     *why = "cth step is not the negation of the conjecture";
     return PC_UNKNOWN;
+  }
+  if (st->n_parents == 1 && !st->par_compound &&
+      strcmp(st->rule_name, "nnf_transformation") == 0 &&
+      pc_nnf_step_matches(par[0], st->formula)) {
+    *why = "scope-preserving normal form";
+    return PC_VALID;
   }
   Term concl = pc_is_false(st->formula) ? 0 : st->formula;
   int v = pc_entails(par, np, concl);
