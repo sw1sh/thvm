@@ -741,6 +741,11 @@ static void cnf_fd_attach(CnfState *s, u32 id, const FolClause *c) {
   s->fdrec[id] = r;
 }
 
+static void cnf_fd_clear_pending(CnfState *s) {
+  s->fd_pend_final = NULL;
+  cnf_fd_free(&s->fd_pend);
+}
+
 // Internal: append clause + record trace metadata.  Used by every
 // inference path so the provenance DAG stays consistent.
 static i32 cnf_add_clause_traced(CnfState *s, FolClause *c,
@@ -2473,8 +2478,7 @@ static void cnf_forward_demod(CnfState *s, FolClause **pc,
   if (s->retain_dead) {
     // A previous conclusion's steps never reached the store (dropped
     // as redundant): discard them.
-    cnf_fd_free(&s->fd_pend);
-    s->fd_pend_final = NULL;
+    cnf_fd_clear_pending(s);
   }
   if (pc == NULL || *pc == NULL) return;
   FolClause *c = *pc;
@@ -3003,20 +3007,23 @@ static void cnf_consider(CnfState *s, FolClause *c,
   cnf_forward_demod(s, &c, asum);
   if (g_cnf_late) {
     s->status = ATP_ABORTED;
-    if (c != NULL) fol_clause_free(c);
-    return;
+    goto discard;
   }
   if (c == NULL) return;
   fol_clause_dedup(c);
   if (fol_clause_is_empty(c)) {
     cnf_empty_derived(s, c, rule, parent_a, parent_b);
+    if (s->retain_dead) {
+      cnf_fd_clear_pending(s);
+    }
     return;
   }
-  if (fol_is_tautology(c)) { fol_clause_free(c); return; }
+  if (fol_is_tautology(c)) {
+    goto discard;
+  }
   if (cnf_is_subsumed(s, c, asum) || g_cnf_late) {
     if (g_cnf_late) s->status = ATP_ABORTED;
-    fol_clause_free(c);
-    return;
+    goto discard;
   }
   // Store (splitting into guarded components when avatar applies);
   // run the backward passes for every fresh QUEUED clause -- the one
@@ -3024,6 +3031,9 @@ static void cnf_consider(CnfState *s, FolClause *c,
   // provenance-only original is cpicked and skipped).
   u32 first = s->n;
   cnf_store_new(s, c, rule, parent_a, parent_b, 0u);
+  if (s->retain_dead) {
+    cnf_fd_clear_pending(s);
+  }
   u32 last = s->n;
   if (s->discount) return;   // the given simplifies the active set instead
   for (u32 id = first; id < last && s->status == ATP_RUNNING; id++) {
@@ -3031,6 +3041,13 @@ static void cnf_consider(CnfState *s, FolClause *c,
     cnf_backward_subsume(s, id);
     cnf_backward_demod(s, id);
   }
+  return;
+
+discard:
+  if (s->retain_dead) {
+    cnf_fd_clear_pending(s);
+  }
+  fol_clause_free(c);
 }
 
 // Generate all binary resolvents for an unordered pair of clauses.

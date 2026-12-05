@@ -2950,6 +2950,24 @@ int main(void) {
     }
   }
 
+  TEST_BEGIN("fol/discarded-forward-demodulation-trace");
+  {
+    CnfState *s = cnf_init(16);
+    cnf_set_retain_dead(s);
+    Term a = k(L_a), fa = pred1(L_f, a);
+    FolClause *eq = fol_clause_new(1);
+    eq->lits[0] = (FolLit){.atom = pred2(FOL_LAB_EQ, fa, a), .sign = 0};
+    cnf_add_clause(s, eq);
+    CHECK(cnf_step(s) == ATP_RUNNING);
+    FolClause *c = fol_clause_new(2);
+    c->lits[0] = (FolLit){.atom = pred1(P_P, fa), .sign = 0};
+    c->lits[1] = (FolLit){.atom = pred1(P_P, a), .sign = 1};
+    cnf_consider(s, c, FOL_INF_RESOLVE, 0u, 0u);
+    CHECK_EQ(s->n, 1u);
+    CHECK(s->fd_pend_final == NULL && s->fd_pend.n == 0u);
+    cnf_free(s);
+  }
+
   TEST_BEGIN("fol/sat-sup-discount-saturates-satisfiable");
   {
     // P(a) | Q(a), ~P(a), a = b: satisfiable; the Discount loop must
