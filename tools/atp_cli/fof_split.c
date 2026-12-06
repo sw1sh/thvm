@@ -3317,6 +3317,33 @@ static int fof_symbol_bound(const char *text) {
   return n;
 }
 
+#include "fof_equations.c"
+
+#ifndef THVM_TPTP_EMBEDDED
+static int fof_choose_branch_positive(FolClause *cl, int c, const int *pos_src, int npos) {
+  if (!g_fof_split_child) {
+    if (fof_split_mode() > 0) {
+      fof_split_scan_or(cl, c, pos_src, npos);
+    }
+    return -1;
+  }
+  int j = g_fof_split_nor++;
+  if (j >= g_fof_split_nchoice) {
+    tp_giveup("fof-split branch: or-clause count drifted");
+  }
+  int pick = g_fof_split_choice[j];
+  if (pick < 0 || pick >= npos) {
+    tp_giveup("fof-split branch: pick out of range");
+  }
+  if (g_prov_on) {
+    int six = prov_split_new(cl, c, j, pick, pos_src[pick]);
+    g_cur_prov_kind = (six >= 0) ? PROV_SPLIT : PROV_NONE;
+    g_cur_prov_ix   = (six >= 0) ? six : 0;
+  }
+  return pick;
+}
+#endif
+
 #ifdef THVM_TPTP_EMBEDDED
 static void tp_fof_load(const char *text, FolClause ***clauses, u8 **goals, int *count) {
 #else
@@ -3628,90 +3655,8 @@ static void tp_fof_load(TpProblem *tp, const char *text) {
     fof_sup_lane(cls, ccnj, ncl, oe_sat);
   }
 
-  // Pass B: classify + emit.  Negative clauses are collected first so
-  // the goal shape (direct vs funnel) is known before emission.
-  Term  cond_l[FOL_MAX_LITS], cond_r[FOL_MAX_LITS];
-  Term  pos_l[FOL_MAX_LITS],  pos_r[FOL_MAX_LITS];
-  int   pos_src[FOL_MAX_LITS];   // positive's literal index (fof-split)
-  int  *neg_ix = (int *)malloc(sizeof(int) * (size_t)(ncl + 1));
-  if (neg_ix == NULL) tp_giveup("OOM in FOF front-end");
-  int n_neg_cls = 0;
-  int any_ifeq = 0;
-  int neg_unit = 0;              // the (single) negative clause is a unit
-  Term neg_unit_l = 0, neg_unit_r = 0;
-  g_fof_soft_oversize = 1;       // axiom-side: oversized encodings drop
-  for (int c = 0; c < ncl; c++) {
-    if ((c & 1023) == 0) {
-      cli_fe_check("the FOF encoding");
-    }
-    FolClause *cl = cls[c];
-    if (fol_is_tautology(cl)) continue;
-    int npos = 0, nneg = 0, drop_clause = 0;
-    for (u32 i = 0; i < cl->n_lits && !drop_clause; i++) {
-      Term l, r;
-      int v = fof_lit_classify(&cl->lits[i], &l, &r);
-      if (v == FOF_LIT_DROP_CLAUSE) drop_clause = 1;
-      else if (v == FOF_LIT_DROP_LIT) continue;
-      else if (cl->lits[i].sign) {
-        if (nneg >= (int)FOL_MAX_LITS) tp_giveup("FOF clause exceeds literal bound");
-        cond_l[nneg] = l; cond_r[nneg] = r; nneg++;
-      } else {
-        if (npos >= (int)FOL_MAX_LITS) tp_giveup("FOF clause exceeds literal bound");
-        pos_l[npos] = l; pos_r[npos] = r; pos_src[npos] = (int)i; npos++;
-      }
-    }
-    if (drop_clause) continue;
-    g_cur_prov_kind = PROV_CNF;
-    g_cur_prov_ix   = c;
-    if (npos > 1) {
-      if (fof_or_mode() == 0)
-        tp_giveup("FOF equationalization covers the Horn fragment only "
-                  "(a clause has 2+ positive literals)");
-      // fof-split branch child: emit the or-clause as the branch's
-      // Horn clause (negatives + the picked positive; the other
-      // positives drop) -- the whole problem is then pure Horn.  The
-      // avatar-shaped assumption records carry the provenance (see
-      // the split module's soundness header).
-      if (g_fof_split_child) {
-        int j = g_fof_split_nor++;
-        if (j >= g_fof_split_nchoice)
-          tp_giveup("fof-split branch: or-clause count drifted");
-        int pick = g_fof_split_choice[j];
-        if (pick < 0 || pick >= npos)
-          tp_giveup("fof-split branch: pick out of range");
-        if (nneg > 0) any_ifeq = 1;
-        if (g_prov_on) {
-          int six = prov_split_new(cl, c, j, pick, pos_src[pick]);
-          g_cur_prov_kind = (six >= 0) ? PROV_SPLIT : PROV_NONE;
-          g_cur_prov_ix   = (six >= 0) ? six : 0;
-        }
-        fof_emit_horn(tp, cond_l, cond_r, nneg,
-                      pos_l[pick], pos_r[pick], 0, ccnj[c]);
-        continue;
-      }
-      if (fof_split_mode() > 0) fof_split_scan_or(cl, c, pos_src, npos);
-      if (nneg > 0) any_ifeq = 1;
-      fof_emit_or(tp, cond_l, cond_r, nneg, pos_l, pos_r, npos, ccnj[c]);
-      continue;
-    }
-    if (npos == 0 && nneg == 0) {
-      // empty clause: the input is unsatisfiable outright
-      g_cli_fof_trivial = 1;
-      if (g_prov_trivial_cnf < 0) g_prov_trivial_cnf = c;
-      continue;
-    }
-    if (npos == 0) {
-      neg_ix[n_neg_cls++] = c;
-      neg_unit = (nneg == 1);
-      if (neg_unit) { neg_unit_l = cond_l[0]; neg_unit_r = cond_r[0]; }
-      continue;
-    }
-    if (nneg > 0) any_ifeq = 1;
-    fof_emit_horn(tp, cond_l, cond_r, nneg, pos_l[0], pos_r[0], 0, ccnj[c]);
-  }
-  g_fof_soft_oversize = 0;
-  g_cur_prov_kind = PROV_NONE;
-  g_cur_prov_ix   = 0;
+  FofEquationGoals goals = fof_encode_axioms(tp, cls, ccnj, ncl, fof_or_mode(),
+                                             fof_choose_branch_positive);
   // One-element-model gate (decided before pass B): a set satisfiable
   // in the one-element interpretation is satisfiable -- give up before
   // ANY lane can run an encoding that would spuriously refute it.
@@ -3761,161 +3706,14 @@ static void tp_fof_load(TpProblem *tp, const char *text) {
     // when the clause text is a $true/$false literal simplification).
     fof_trivial_proof();
   }
-  if (g_cli_fof_trivial || g_cli_fof_satref) {
-    // Trivially unsatisfiable: a joinable goal (plus one dummy axiom so
-    // the positive/negative shape gates pass) proves instantly.
-    char tt[TP_NAME_LEN + 4];
-    snprintf(tt, sizeof tt, "%s", g_fof_true_name);
-    g_cur_prov_kind = g_prov_on ? PROV_HELPER : PROV_NONE;
-    tp_fof_push(tp, tt, tt, 0, 0);
-    if (g_prov_on) {
-      g_cur_prov_kind = (g_prov_trivial_cnf >= 0) ? PROV_TRIVIAL_GOAL
-                                                  : PROV_HELPER;
-      g_cur_prov_ix = (g_prov_trivial_cnf >= 0) ? g_prov_trivial_cnf : 0;
-    }
-    tp_fof_push(tp, tt, tt, 1, 1);
-  } else if (n_neg_cls == 1 && neg_unit) {
-    // exactly one negative clause and it is a unit: the goal is direct
-    static char lbuf[TP_SIDE_LEN * 4], rbuf[TP_SIDE_LEN * 4];
-    FofVarScope sc; sc.n = 0;
-    size_t lo = 0, ro = 0;
-    fof_ser_term(neg_unit_l, &sc, lbuf, sizeof lbuf, &lo);
-    if (neg_unit_r == 0) fof_ser_emit(rbuf, sizeof rbuf, &ro, g_fof_true_name);
-    else fof_ser_term(neg_unit_r, &sc, rbuf, sizeof rbuf, &ro);
-    g_cur_prov_kind = PROV_CNF;
-    g_cur_prov_ix   = neg_ix[0];
-    tp_fof_push(tp, lbuf, rbuf, 1, 1);
-  } else if (n_neg_cls >= 1) {
-    // several negative clauses: refutation needs ANY of them, but the
-    // engine proves multiple negative units as a CONJUNCTION -- funnel
-    // each into a false-concluding rule and use the single ground goal.
-    // Funnel rules are individually droppable when oversized: each is
-    // one refutation PATH, and the ground goal below stays.
-    any_ifeq = 1;
-    g_fof_soft_oversize = 1;
-    for (int k = 0; k < n_neg_cls; k++) {
-      FolClause *cl = cls[neg_ix[k]];
-      int nneg = 0;
-      for (u32 i = 0; i < cl->n_lits; i++) {
-        Term l, r;
-        int v = fof_lit_classify(&cl->lits[i], &l, &r);
-        if (v == FOF_LIT_PAIR) {
-          if (nneg >= (int)FOL_MAX_LITS) tp_giveup("FOF clause exceeds literal bound");
-          cond_l[nneg] = l; cond_r[nneg] = r; nneg++;
-        }
-      }
-      g_cur_prov_kind = PROV_CNF;
-      g_cur_prov_ix   = neg_ix[k];
-      fof_emit_horn(tp, cond_l, cond_r, nneg, 0, 0, 0, ccnj[neg_ix[k]]);
-    }
-    g_fof_soft_oversize = 0;
-    if (g_prov_on) {
-      g_prov_funnel = (int *)malloc(sizeof(int) * (size_t)n_neg_cls);
-      if (g_prov_funnel != NULL) {
-        for (int k = 0; k < n_neg_cls; k++) g_prov_funnel[k] = neg_ix[k];
-        g_prov_nfunnel = n_neg_cls;
-      }
-    }
-    char gl[TP_NAME_LEN], gr[TP_NAME_LEN];
-    snprintf(gl, sizeof gl, "%s", g_fof_false_name);
-    snprintf(gr, sizeof gr, "%s", g_fof_true_name);
-    g_cur_prov_kind = g_prov_on ? PROV_FUNNEL_GOAL : PROV_NONE;
-    g_cur_prov_ix   = 0;
-    tp_fof_push(tp, gl, gr, 1, 1);
-  } else {
-    tp_giveup("no negative clause after clausification (nothing to refute)");
-  }
-  g_cur_prov_kind = PROV_NONE;
-  g_cur_prov_ix   = 0;
-  // Or-lane extras: every negative clause exports its content in
-  // rewrite form (unit propagation over or-chains).  Gated on the
-  // lane having fired so Horn problems stay byte-identical.
-  if (g_fof_or_used && !g_cli_fof_trivial && !g_cli_fof_satref) {
-    g_fof_soft_oversize = 1;   // redundant or-lane extras: droppable
-    for (int k = 0; k < n_neg_cls; k++) {
-      FolClause *cl = cls[neg_ix[k]];
-      int nneg = 0;
-      for (u32 i = 0; i < cl->n_lits; i++) {
-        Term l, r;
-        int v = fof_lit_classify(&cl->lits[i], &l, &r);
-        if (v == FOF_LIT_PAIR) {
-          if (nneg >= (int)FOL_MAX_LITS) tp_giveup("FOF clause exceeds literal bound");
-          cond_l[nneg] = l; cond_r[nneg] = r; nneg++;
-        }
-      }
-      g_cur_prov_kind = PROV_CNF;
-      g_cur_prov_ix   = neg_ix[k];
-      fof_emit_neg_extra(tp, cond_l, cond_r, nneg, ccnj[neg_ix[k]]);
-    }
-    g_fof_soft_oversize = 0;
-    g_cur_prov_kind = PROV_NONE;
-    g_cur_prov_ix   = 0;
-  }
-  if (g_prov_on) g_cur_prov_kind = PROV_HELPER;
-  if (g_fof_or_used && !g_cli_fof_trivial && !g_cli_fof_satref) {
-    char hl[TP_NAME_LEN * 4 + 16];
-    snprintf(hl, sizeof hl, "%s(%s,X0)", g_fof_or_name, g_fof_true_name);
-    tp_fof_push(tp, hl, g_fof_true_name, 0, 0);
-    snprintf(hl, sizeof hl, "%s(X0,%s)", g_fof_or_name, g_fof_true_name);
-    tp_fof_push(tp, hl, g_fof_true_name, 0, 0);
-    snprintf(hl, sizeof hl, "%s(%s,X0)", g_fof_or_name, g_fof_false_name);
-    tp_fof_push(tp, hl, "X0", 0, 0);
-    snprintf(hl, sizeof hl, "%s(X0,%s)", g_fof_or_name, g_fof_false_name);
-    tp_fof_push(tp, hl, "X0", 0, 0);
-    if (g_fof_eq_used) {
-      snprintf(hl, sizeof hl, "%s(X0,X0)", g_fof_eq_name);
-      tp_fof_push(tp, hl, g_fof_true_name, 0, 0);
-      // bridge: a derived eq(s,t) -> true CP-resolves to s = t
-      snprintf(hl, sizeof hl, "%s(%s(X0,X1),%s,X0,X1)",
-               g_fof_ifeq_name, g_fof_eq_name, g_fof_true_name);
-      tp_fof_push(tp, hl, "X1", 0, 0);
-      any_ifeq = 1;
-    }
-    if (g_fof_not_used) {
-      snprintf(hl, sizeof hl, "%s(%s)", g_fof_not_name, g_fof_true_name);
-      tp_fof_push(tp, hl, g_fof_false_name, 0, 0);
-      snprintf(hl, sizeof hl, "%s(%s)", g_fof_not_name, g_fof_false_name);
-      tp_fof_push(tp, hl, g_fof_true_name, 0, 0);
-      // bridge: a derived not(g) -> true CP-resolves to g = false
-      snprintf(hl, sizeof hl, "%s(%s(X0),%s,X0,%s)",
-               g_fof_ifeq_name, g_fof_not_name, g_fof_true_name,
-               g_fof_false_name);
-      tp_fof_push(tp, hl, g_fof_false_name, 0, 0);
-      any_ifeq = 1;
-    }
-  }
-  if (any_ifeq) {
-    char dl[TP_NAME_LEN * 4 + 16];
-    snprintf(dl, sizeof dl, "%s(X0,X0,X1,X2)", g_fof_ifeq_name);
-    tp_fof_push(tp, dl, "X1", 0, 0);
-  }
-  // A goal with no axiom at all (a conjecture that evaluation of
-  // arithmetic left alone, say ? [Y] : 3 = Y): one dummy axiom so the
-  // positive/negative shape gates pass and the goal alone decides.
-  int any_pos = 0;
-  for (int i = 0; i < tp->n_cls && !any_pos; i++) {
-    any_pos = !tp->cls[i].neg;
-  }
-  if (!any_pos && tp->n_cls > 0) {
-    tp_fof_push(tp, g_fof_true_name, g_fof_true_name, 0, 0);
-  }
-  g_cur_prov_kind = PROV_NONE;
-  g_cur_prov_ix   = 0;
+  int any_ifeq = fof_encode_goal(tp, cls, ccnj, &goals);
   if (!defer_prepass) {
     for (int c = 0; c < ncl; c++) fol_clause_free(cls[c]);
     free(cls); free(ccnj);
   }
-  free(neg_ix);
+  free(goals.negative);
   thvm_heap_exhaust_jmp = NULL;
-  // Signature + variable table + the existential-goal flag, exactly as
-  // tp_parse computes them.
-  for (int i = 0; i < tp->n_cls; i++) {
-    tp_scan_term(tp, tp->cls[i].lhs);
-    tp_scan_term(tp, tp->cls[i].rhs);
-    if (tp->cls[i].neg && !g_cli_goal_existential &&
-        (tp_side_has_var(tp->cls[i].lhs) || tp_side_has_var(tp->cls[i].rhs)))
-      g_cli_goal_existential = 1;
-  }
+  fof_encode_signature(tp);
   char orinfo[64] = "";
   if (g_fof_or_ncl > 0)
     snprintf(orinfo, sizeof orinfo, ", %d or-encoded", g_fof_or_ncl);

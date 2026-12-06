@@ -333,16 +333,6 @@ static void tp_def_unfold(TpProblem *tp) {
   }
 }
 
-// Does a clause side contain a variable (uppercase-initial token)?
-static int tp_side_has_var(const char *s) {
-  for (const char *q = s; *q != '\0'; q++) {
-    if (isupper((unsigned char)*q) &&
-        (q == s || !(isalnum((unsigned char)q[-1]) || q[-1] == '_')))
-      return 1;
-  }
-  return 0;
-}
-
 // A fresh function-symbol name: `base`, suffixed with 'q's until it
 // matches nothing in the symbol table (any arity).
 static void tp_fresh_sym(const TpProblem *tp, const char *base,

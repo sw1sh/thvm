@@ -451,12 +451,11 @@ static void fof_ser_reified(Term l, Term r, int force_eq, FofVarScope *sc,
 // Serialize one non-Horn clause: negative literals wrap the positive
 // disjunction D in the ifeq scheme (else branch / rhs = true).
 static void fof_emit_or(TpProblem *tp, Term *cond_l, Term *cond_r, int nc,
-                        Term *pos_l, Term *pos_r, int np, int conj) {
+                        Term *pos_l, Term *pos_r, int np, int conj, int force_eq) {
   static char lbuf[TP_SIDE_LEN * 4];
   FofVarScope sc;
   sc.n = 0;
   size_t lo = 0;
-  int force_eq = (fof_or_mode() == 2);
   for (int i = 0; i < nc; i++) {
     fof_ser_emit(lbuf, sizeof lbuf, &lo, g_fof_ifeq_name);
     fof_ser_emit(lbuf, sizeof lbuf, &lo, "(");

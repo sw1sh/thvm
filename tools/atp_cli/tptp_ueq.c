@@ -357,6 +357,16 @@ static void tp_var_note(TpProblem *tp, const char *name, size_t n) {
   tp->n_vars++;
 }
 
+static int tp_side_has_var(const char *s) {
+  for (const char *q = s; *q != '\0'; q++) {
+    if (isupper((unsigned char)*q) &&
+        (q == s || !(isalnum((unsigned char)q[-1]) || q[-1] == '_'))) {
+      return 1;
+    }
+  }
+  return 0;
+}
+
 // Walk a term string, recording functor arities and variables.
 static void tp_scan_term(TpProblem *tp, const char *s) {
   const char *p = s;

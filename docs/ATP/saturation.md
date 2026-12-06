@@ -212,6 +212,11 @@ also needs:
 
 ### Horn sets through the ifeq encoding
 
+`tools/atp_cli/fof_equations.c` builds the equational problem from the
+clausified input. It records negative clauses during axiom encoding,
+then emits the goal and its helper equations. The CLI controls case
+selection and scheduling around those passes.
+
 The FOF front end encodes a Horn clause `s1 = t1 & ... & sn = tn => l = r`
 as the unit equation `ifeq(s1, t1, ... ifeq(sn, tn, l, r) ..., r) = r`
 next to `ifeq(X, X, Y, Z) = Y`, a predicate atom `p(u)` as `p(u) = true`,
