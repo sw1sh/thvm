@@ -2079,8 +2079,9 @@ static void pin_ri_walks(u32 *seed) {
   {
     AtpRuleIndex *rx = atp_ri_new();
     AtpRuleIndex *nx = atp_ri_new();
-    AtpFvIndex   *rd = atp_fv_index_new();
-    AtpFvIndex   *nd = atp_fv_index_new();
+    AtpFvIndex   *rd = NULL, *nd = NULL;
+    atp_fv_index_new(&rd);
+    atp_fv_index_new(&nd);
     u32 ok = 0;
     for (u32 i = 0; i < RI_N; i++) {
       Term t = (i % 5u == 4u) ? mk_small(seed) : mk_random(seed);

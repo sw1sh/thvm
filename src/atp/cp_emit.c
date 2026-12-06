@@ -1592,7 +1592,6 @@ static u8 acp_match_pair(const u8 *packed, Term qlhs, Term qrhs,
 static void acp_selftest(void) {
   static u8 done = 0;
   if (done) return;
-  done = 1;
   Term v0 = term_new_fvr(0u), v1 = term_new_fvr(1u);
   Term inner[2]  = { v0, v1 };
   Term f         = term_new_ctr(7u, inner, 2u);          // f(v0, v1)
@@ -1605,9 +1604,9 @@ static void acp_selftest(void) {
   acp_unpack(packed, &ul, &ur);
   free(packed);
   if (!kbo_eq(lhs, ul) || !kbo_eq(rhs, ur)) {
-    fprintf(stderr, "acp_selftest: Stringterms round-trip FAILED\n");
-    exit(1);
+    thvm_fatal("ATP Stringterms round-trip failed");
   }
+  done = 1;
 }
 
 // Pack (lhs, rhs) into CP queue slot i, freeing any byte string
@@ -1638,7 +1637,9 @@ fn void thvm_atp_cp_set(AtpState *s, u32 i, Term lhs, Term rhs) {
     s->cp_pos[i]  = i;
     row = i;
   }
-  free(s->cp_packed[row]);               // free(NULL) is a no-op
+  u8 *packed = acp_pack(lhs, rhs, NULL, NULL);
+  free(s->cp_packed[row]);
+  s->cp_packed[row] = packed;
   // The slot now holds packed bytes -- drop any deferred-CP tag so the
   // `cp_is_implicit[i] <=> cp_packed[i] == NULL` invariant holds, and
   // retire any raw-desc descriptor (the bytes are being replaced) plus
@@ -1648,7 +1649,6 @@ fn void thvm_atp_cp_set(AtpState *s, u32 i, Term lhs, Term rhs) {
   if (s->cp_implicit != NULL) {
     s->cp_implicit[row].out_face = ATP_RDESC_NONE;
   }
-  s->cp_packed[row] = acp_pack(lhs, rhs, NULL, NULL);
   // Insertion age, stamped once here (mirroring the heap-push path) and
   // preserved across every later sweep / reheapify -- WM keeps the w2
   // FIFO key untouched on reweight (C_ReClassify, CLAS/

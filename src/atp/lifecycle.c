@@ -26,9 +26,7 @@ fn u32 thvm_atp_trace_cap(void) {
   return cap;
 }
 
-fn AtpState *thvm_atp_init(const KboConfig *cfg, u32 step_cap) {
-  AtpState *s = (AtpState *)calloc(1, sizeof(AtpState));
-  if (s == NULL) return NULL;
+static void atp_init_state(AtpState *s, const KboConfig *cfg, u32 step_cap) {
   s->alloc_mark = HEAP_NEXT;
   // A new engine may carry a different ordering config: retire every
   // snapshot-orientation memo entry (atp_orient_memo_gt) and the
@@ -261,8 +259,7 @@ fn AtpState *thvm_atp_init(const KboConfig *cfg, u32 step_cap) {
   // per AtpState, freed wholesale in thvm_atp_free.
   s->ft_arena_ptr = (struct AtpFt *)malloc(sizeof(AtpFt));
   if (s->ft_arena_ptr == NULL) {
-    fprintf(stderr, "thvm_atp_init: ft_arena malloc failed\n");
-    exit(1);
+    thvm_fatal("out of memory creating the ATP flatterm arena");
   }
   ft_init((AtpFt *)s->ft_arena_ptr);
 #endif
@@ -282,7 +279,7 @@ fn AtpState *thvm_atp_init(const KboConfig *cfg, u32 step_cap) {
   s->t_vis = ATP_MAX_TRACE;
 #ifdef ATP_FV_INDEX
   // 7d: an empty FV subsumption index; CPs enter it on enqueue.
-  s->fv_index = atp_fv_index_new();
+  atp_fv_index_new(&s->fv_index);
 #endif
 #ifdef ATP_RULE_INDEX
   // 7e lever 2: the rule-LHS redex index is built lazily on the first
@@ -365,6 +362,27 @@ fn AtpState *thvm_atp_init(const KboConfig *cfg, u32 step_cap) {
   }
   // ENIGMA selection layer: THVM_ATP_GUIDE arms it before the first push.
   atp_guide_on_init(s);
+}
+
+fn AtpState *thvm_atp_init(const KboConfig *cfg, u32 step_cap) {
+  AtpState *s = calloc(1, sizeof(*s));
+  if (s == NULL) {
+    return NULL;
+  }
+  jmp_buf *caller = thvm_heap_exhaust_jmp;
+  if (caller != NULL) {
+    jmp_buf init_recovery;
+    if (setjmp(init_recovery) != 0) {
+      thvm_heap_exhaust_jmp = caller;
+      thvm_atp_free(s);
+      longjmp(*caller, 1);
+    }
+    thvm_heap_exhaust_jmp = &init_recovery;
+    atp_init_state(s, cfg, step_cap);
+    thvm_heap_exhaust_jmp = caller;
+  } else {
+    atp_init_state(s, cfg, step_cap);
+  }
   return s;
 }
 
@@ -398,6 +416,23 @@ static void atp_push_pool_free(AtpState *s);        // push_batch.c
 #if defined(THVM_ATPFT_NORM) && defined(THVM_ATPFT_RULES)
 static void sw_rename_park_release(AtpState *s);    // step.c
 #endif
+// Release the multi-goal arrays (set_goals re-set / clear / free).
+static void atp_goals_release(AtpState *s) {
+  free(s->goals_lhs);    s->goals_lhs    = NULL;
+  free(s->goals_rhs);    s->goals_rhs    = NULL;
+  free(s->goals_lhs_nf); s->goals_lhs_nf = NULL;
+  free(s->goals_rhs_nf); s->goals_rhs_nf = NULL;
+#ifdef THVM_ATPFT_RULES
+  free(s->goals_lhs_ft);  s->goals_lhs_ft  = NULL;
+  free(s->goals_rhs_ft);  s->goals_rhs_ft  = NULL;
+  free(s->goals_nf_ft_l); s->goals_nf_ft_l = NULL;
+  free(s->goals_nf_ft_r); s->goals_nf_ft_r = NULL;
+#endif
+  s->n_goals = 0;
+  s->goals_joined_mask = 0;
+  s->goals_check_running_rev = 0u;
+}
+
 fn void thvm_atp_free(AtpState *s) {
   if (s == NULL) return;
   thvm_atp_history_finish(s, 0xffu);   // no-op unless still recording
@@ -407,11 +442,7 @@ fn void thvm_atp_free(AtpState *s) {
   free(s->trace);
   free(s->lhs);
   free(s->rhs);
-  // Multi-goal conjunct arrays (NULL until thvm_atp_set_goals).
-  free(s->goals_lhs);
-  free(s->goals_rhs);
-  free(s->goals_lhs_nf);
-  free(s->goals_rhs_nf);
+  atp_goals_release(s);
   free(s->r_trace);
   free(s->r_orient);
   free(s->r_dead);
@@ -421,6 +452,7 @@ fn void thvm_atp_free(AtpState *s) {
   free(s->r_dead_subsumer_rhs);
   free(s->r_rederive_cut);
   free(s->r_gj_status);
+  free(s->r_overlap_done);
   free(s->r_trace_dead);
   free(s->rj);
   free(s->rj_x);
@@ -490,6 +522,7 @@ fn void thvm_atp_free(AtpState *s) {
   atp_cp_raw_pending_drop();
   free(s->cp_trace);
   free(s->cp_kind);
+  free(s->cp_deprio);
   free(s->cp_pri);
   free(s->cp_goal);
   free(s->cp_sine);

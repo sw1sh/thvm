@@ -354,9 +354,12 @@ ATP_DTREE_DEFINE_OPS(dt, AtpFvIndex, AtpDtRec)
 // --- seq -> record map (open addressing, linear probe) -------------
 
 static void atp_dt_seqmap_init(AtpFvIndex *ix, u32 cap) {
+  AtpDtSeqEnt *map = malloc((size_t)cap * sizeof(*map));
+  if (map == NULL) {
+    thvm_fatal("atp_dt: seqmap OOM");
+  }
+  ix->seqmap = map;
   ix->seqmap_cap = cap;
-  ix->seqmap = (AtpDtSeqEnt *)malloc(cap * sizeof(AtpDtSeqEnt));
-  if (ix->seqmap == NULL) thvm_fatal("atp_dt: seqmap OOM");
   for (u32 i = 0; i < cap; i++) ix->seqmap[i].seq = ATP_DTREE_NIL;
 }
 
@@ -415,12 +418,14 @@ static void atp_dt_seqmap_del(AtpFvIndex *ix, u32 seq) {
 
 // --- index lifecycle -----------------------------------------------
 
-static AtpFvIndex *atp_fv_index_new(void) {
-  AtpFvIndex *ix = (AtpFvIndex *)calloc(1, sizeof(AtpFvIndex));
-  if (ix == NULL) thvm_fatal("atp_dt: index OOM");
+static void atp_fv_index_new(AtpFvIndex **owner) {
+  AtpFvIndex *ix = calloc(1, sizeof(*ix));
+  if (ix == NULL) {
+    thvm_fatal("atp_dt: index OOM");
+  }
+  *owner = ix;
   atp_dt_seqmap_init(ix, 1024u);
   ix->root = atp_dt_node_new(ix, ATP_DTREE_NIL);  // root edge unused
-  return ix;
 }
 
 static void atp_fv_index_free(AtpFvIndex *ix) {

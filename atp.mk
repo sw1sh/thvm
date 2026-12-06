@@ -265,7 +265,11 @@ ATP_TESTS := \
   $(BIN)/test_atp_ac \
   $(BIN)/test_atp_ac_bench \
   $(BIN)/test_atp_session_reuse \
+  $(BIN)/test_atp_recover \
   $(BIN)/test_kbo_linear
+
+$(BIN)/test_atp_recover: tests/atp/test_atp_recover.c $(SRC) | $(BIN)
+	$(CC) $(CFLAGS) $(TEST_DEFINES) $(ATP_DEFINES) -DTHVM_ATPFT_CPQ -o $@ $< $(TEST_LDFLAGS)
 
 # Every tests/atp/test_<name>.c without its own rule below.
 $(BIN)/test_%: tests/atp/test_%.c $(SRC) | $(BIN)

@@ -279,48 +279,48 @@ static Term atp_rewrite_normalize(AtpState *s, Term t,
   return thvm_rewrite_normalize(t, lhs, rhs, n_rules, step_cap);
 }
 
-// Grow the rule arrays (lhs / rhs / r_trace) to hold at least
-// `need` entries.  No-op when capacity already suffices.  Doubles
-// from the current capacity so amortized push cost stays O(1).
-// New r_trace slots are filled with ATP_TRACE_NONE so a manually
-// written rule that bypasses orient_and_add still has a defined
-// trace index.  Aborts the process on OOM (matches heap_alloc's
-// fatal policy -- there is no meaningful recovery for the caller).
-static void atp_ensure_rule_cap(AtpState *s, u32 need) {
-  if (need <= s->r_cap) return;
-  u32 cap = s->r_cap ? s->r_cap : ATP_INIT_RULES;
-  while (cap < need) cap *= 2;
-  Term *nl  = (Term *)realloc(s->lhs,              cap * sizeof(Term));
-  Term *nr  = (Term *)realloc(s->rhs,              cap * sizeof(Term));
-  u32  *nt  = (u32  *)realloc(s->r_trace,          cap * sizeof(u32));
-  u8   *no  = (u8   *)realloc(s->r_orient,         cap * sizeof(u8));
-  u8   *nd  = (u8   *)realloc(s->r_dead,           cap * sizeof(u8));
-  Term *nls = (Term *)realloc(s->r_dead_lhs_save,  cap * sizeof(Term));
-  Term *nrs = (Term *)realloc(s->r_dead_rhs_save,  cap * sizeof(Term));
-  u8   *ngj = (u8   *)realloc(s->r_gj_status,      cap * sizeof(u8));
-  u8   *nod = (u8   *)realloc(s->r_overlap_done,   cap * sizeof(u8));
-  Term *nsl = (Term *)realloc(s->r_dead_subsumer_lhs, cap * sizeof(Term));
-  Term *nsr = (Term *)realloc(s->r_dead_subsumer_rhs, cap * sizeof(Term));
-  u32  *nrc = (u32  *)realloc(s->r_rederive_cut,       cap * sizeof(u32));
-  u32  *nru = (u32  *)realloc(s->r_uid,                cap * sizeof(u32));
-  u32  *nrd = (u32  *)realloc(s->r_depth,              cap * sizeof(u32));
-  u8   *ngd = (u8   *)realloc(s->r_gd,                 cap * sizeof(u8));
-  if (nl == NULL || nr == NULL || nt == NULL || no == NULL ||
-      nd == NULL || nls == NULL || nrs == NULL || ngj == NULL ||
-      nod == NULL || nsl == NULL || nsr == NULL || nrc == NULL ||
-      nru == NULL || nrd == NULL || ngd == NULL) {
-    fprintf(stderr, "atp_ensure_rule_cap: realloc to %u rules failed\n",
-            cap);
-    exit(1);
+// Each successful replacement stays owned by the state if a later
+// allocation fails. The logical capacity is committed after initialization.
+static void *atp_grow_table(void *table, size_t count, size_t width) {
+  if (count > SIZE_MAX / width) {
+    thvm_fatal("ATP table exceeds addressable size");
   }
-  s->lhs = nl; s->rhs = nr; s->r_trace = nt; s->r_orient = no;
-  s->r_dead = nd; s->r_dead_lhs_save = nls; s->r_dead_rhs_save = nrs;
-  s->r_gj_status = ngj; s->r_overlap_done = nod;
-  s->r_dead_subsumer_lhs = nsl; s->r_dead_subsumer_rhs = nsr;
-  s->r_rederive_cut = nrc;
-  s->r_uid = nru;
-  s->r_depth = nrd;
-  s->r_gd = ngd;
+  void *next = realloc(table, count * width);
+  if (next == NULL) {
+    thvm_fatal("out of memory growing ATP tables");
+  }
+  return next;
+}
+
+#define ATP_GROW(s, field, count) \
+  ((s)->field = atp_grow_table((s)->field, (count), sizeof *(s)->field))
+
+static void atp_ensure_rule_cap(AtpState *s, u32 need) {
+  if (need <= s->r_cap) {
+    return;
+  }
+  u32 cap = s->r_cap ? s->r_cap : ATP_INIT_RULES;
+  while (cap < need) {
+    if (cap > UINT32_MAX / 2u) {
+      thvm_fatal("ATP rule capacity exhausted");
+    }
+    cap *= 2u;
+  }
+  ATP_GROW(s, lhs, cap);
+  ATP_GROW(s, rhs, cap);
+  ATP_GROW(s, r_trace, cap);
+  ATP_GROW(s, r_orient, cap);
+  ATP_GROW(s, r_dead, cap);
+  ATP_GROW(s, r_dead_lhs_save, cap);
+  ATP_GROW(s, r_dead_rhs_save, cap);
+  ATP_GROW(s, r_gj_status, cap);
+  ATP_GROW(s, r_overlap_done, cap);
+  ATP_GROW(s, r_dead_subsumer_lhs, cap);
+  ATP_GROW(s, r_dead_subsumer_rhs, cap);
+  ATP_GROW(s, r_rederive_cut, cap);
+  ATP_GROW(s, r_uid, cap);
+  ATP_GROW(s, r_depth, cap);
+  ATP_GROW(s, r_gd, cap);
   for (u32 i = s->r_cap; i < cap; i++) {
     s->r_uid[i] = 0u;
     s->r_depth[i] = 0u;
@@ -343,27 +343,12 @@ static void atp_ensure_rule_cap(AtpState *s, u32 need) {
   // New tail slots start NULL: a rule's slot is filled by atp_push_rule
   // immediately after the Term writes (or stays NULL for the never-used
   // tail above n_rules).
-  struct AtpFtCell **nlf  = (struct AtpFtCell **)realloc(
-      s->lhs_ft,              cap * sizeof(struct AtpFtCell *));
-  struct AtpFtCell **nrf  = (struct AtpFtCell **)realloc(
-      s->rhs_ft,              cap * sizeof(struct AtpFtCell *));
-  struct AtpFtCell **nlsf = (struct AtpFtCell **)realloc(
-      s->r_dead_lhs_save_ft,  cap * sizeof(struct AtpFtCell *));
-  struct AtpFtCell **nrsf = (struct AtpFtCell **)realloc(
-      s->r_dead_rhs_save_ft,  cap * sizeof(struct AtpFtCell *));
-  struct AtpFtCell **nsuf = (struct AtpFtCell **)realloc(
-      s->r_dead_subsumer_lhs_ft, cap * sizeof(struct AtpFtCell *));
-  struct AtpFtCell **nsvf = (struct AtpFtCell **)realloc(
-      s->r_dead_subsumer_rhs_ft, cap * sizeof(struct AtpFtCell *));
-  if (nlf == NULL || nrf == NULL || nlsf == NULL || nrsf == NULL ||
-      nsuf == NULL || nsvf == NULL) {
-    fprintf(stderr, "atp_ensure_rule_cap: ft realloc to %u rules failed\n",
-            cap);
-    exit(1);
-  }
-  s->lhs_ft = nlf; s->rhs_ft = nrf;
-  s->r_dead_lhs_save_ft = nlsf; s->r_dead_rhs_save_ft = nrsf;
-  s->r_dead_subsumer_lhs_ft = nsuf; s->r_dead_subsumer_rhs_ft = nsvf;
+  ATP_GROW(s, lhs_ft, cap);
+  ATP_GROW(s, rhs_ft, cap);
+  ATP_GROW(s, r_dead_lhs_save_ft, cap);
+  ATP_GROW(s, r_dead_rhs_save_ft, cap);
+  ATP_GROW(s, r_dead_subsumer_lhs_ft, cap);
+  ATP_GROW(s, r_dead_subsumer_rhs_ft, cap);
   for (u32 i = s->r_cap; i < cap; i++) {
     s->lhs_ft[i]             = NULL;
     s->rhs_ft[i]             = NULL;
@@ -791,48 +776,32 @@ static void atp_ft_rules_verify_push(AtpState *s, u32 k) {
 // thvm_atp_cp_set / thvm_atp_free can tell an unused slot apart from a
 // live packed buffer.
 static void atp_ensure_cp_cap(AtpState *s, u32 need) {
-  if (need <= s->cp_cap) return;
-  u32 old_cap = s->cp_cap;
-  u32 cap = s->cp_cap ? s->cp_cap : ATP_INIT_CPS;
-  while (cap < need) cap *= 2;
-  u8  **nc = (u8 **)realloc(s->cp_packed, cap * sizeof(u8 *));
-  u32  *nt = (u32  *)realloc(s->cp_trace, cap * sizeof(u32));
-  u32  *np = (u32  *)realloc(s->cp_pri,   cap * sizeof(u32));
-  u32  *nq = (u32  *)realloc(s->cp_seq,   cap * sizeof(u32));
-  u32  *ncd = (u32 *)realloc(s->cp_depth, cap * sizeof(u32));
-  u8   *ngd = (u8  *)realloc(s->cp_gd,    cap * sizeof(u8));
-  u32  *ng = (u32  *)realloc(s->cp_goal,  cap * sizeof(u32));
-  u32  *nsn = (u32 *)realloc(s->cp_sine,  cap * sizeof(u32));
-  u32  *np2 = (u32 *)realloc(s->cp_pri2,  cap * sizeof(u32));
-  u32  *nlnr = (u32 *)realloc(s->cp_last_norm_r_revision,
-                              cap * sizeof(u32));
-  u8   *ndp = (u8  *)realloc(s->cp_deprio, cap * sizeof(u8));
-  u8   *nk  = (u8  *)realloc(s->cp_kind,   cap * sizeof(u8));
-  // Heap-position mirror (cp_heap: pos -> packed node caching the
-  // row's sift keys, cp_pos: row -> pos).  No tail init required: only
-  // [0, n_cps) is ever read, and every append / direct set stamps its
-  // own entry (atp_cp_heap_set).
-  AtpCpHeapNode *nh = (AtpCpHeapNode *)realloc(s->cp_heap,
-                                               cap * sizeof(AtpCpHeapNode));
-  u32  *npo = (u32 *)realloc(s->cp_pos,    cap * sizeof(u32));
-  if (nc == NULL || nt == NULL || np == NULL || nq == NULL || ng == NULL
-      || nsn == NULL || np2 == NULL || nlnr == NULL || ndp == NULL
-      || nk == NULL || nh == NULL || npo == NULL || ncd == NULL
-      || ngd == NULL) {
-    fprintf(stderr, "atp_ensure_cp_cap: realloc to %u CPs failed\n", cap);
-    exit(1);
+  if (need <= s->cp_cap) {
+    return;
   }
-  s->cp_packed = nc; s->cp_trace = nt;
-  s->cp_pri = np; s->cp_seq = nq; s->cp_goal = ng; s->cp_sine = nsn;
-  s->cp_pri2 = np2;
-  s->cp_depth = ncd;
-  s->cp_gd = ngd;
+  u32 old_cap = s->cp_cap;
+  u32 cap = old_cap ? old_cap : ATP_INIT_CPS;
+  while (cap < need) {
+    if (cap > UINT32_MAX / 2u) {
+      thvm_fatal("ATP critical pair capacity exhausted");
+    }
+    cap *= 2u;
+  }
+  ATP_GROW(s, cp_packed, cap);
+  ATP_GROW(s, cp_trace, cap);
+  ATP_GROW(s, cp_pri, cap);
+  ATP_GROW(s, cp_seq, cap);
+  ATP_GROW(s, cp_depth, cap);
+  ATP_GROW(s, cp_gd, cap);
+  ATP_GROW(s, cp_goal, cap);
+  ATP_GROW(s, cp_sine, cap);
+  ATP_GROW(s, cp_pri2, cap);
+  ATP_GROW(s, cp_last_norm_r_revision, cap);
+  ATP_GROW(s, cp_deprio, cap);
+  ATP_GROW(s, cp_kind, cap);
+  ATP_GROW(s, cp_heap, cap);
+  ATP_GROW(s, cp_pos, cap);
   memset(s->cp_gd + old_cap, 0, (size_t)(cap - old_cap) * sizeof(u8));
-  s->cp_last_norm_r_revision = nlnr;
-  s->cp_deprio = ndp;
-  s->cp_kind = nk;
-  s->cp_heap = nh;
-  s->cp_pos = npo;
   memset(s->cp_deprio + old_cap, 0, (size_t)(cap - old_cap) * sizeof(u8));
   memset(s->cp_kind + old_cap, TRACE_CP, (size_t)(cap - old_cap) * sizeof(u8));
   // Deferred-CP (`implicit_pair`) arc: lazy-grow the parallel
@@ -842,14 +811,7 @@ static void atp_ensure_cp_cap(AtpState *s, u32 need) {
   // NULL through the lifetime of the AtpState and this realloc loop is
   // a no-op -- the engine path is byte-identical.
   if (s->cp_implicit != NULL) {
-    AtpCpImplicit *ni = (AtpCpImplicit *)realloc(s->cp_implicit,
-                                                 cap * sizeof(AtpCpImplicit));
-    if (ni == NULL) {
-      fprintf(stderr, "atp_ensure_cp_cap: realloc cp_implicit to %u failed\n",
-              cap);
-      exit(1);
-    }
-    s->cp_implicit = ni;
+    ATP_GROW(s, cp_implicit, cap);
     for (u32 i = s->cp_cap; i < cap; i++) {
       s->cp_implicit[i].parent_a_trace_id = ATP_TRACE_NONE;
       s->cp_implicit[i].parent_b_trace_id = ATP_TRACE_NONE;
@@ -861,14 +823,7 @@ static void atp_ensure_cp_cap(AtpState *s, u32 need) {
   if (s->cp_is_implicit != NULL) {
     u32 new_bytes = (cap + 7u) / 8u;
     u32 old_bytes = (s->cp_cap + 7u) / 8u;
-    u8 *nb = (u8 *)realloc(s->cp_is_implicit, new_bytes);
-    if (nb == NULL) {
-      fprintf(stderr,
-              "atp_ensure_cp_cap: realloc cp_is_implicit to %u bytes failed\n",
-              new_bytes);
-      exit(1);
-    }
-    s->cp_is_implicit = nb;
+    ATP_GROW(s, cp_is_implicit, new_bytes);
     if (new_bytes > old_bytes) {
       memset(s->cp_is_implicit + old_bytes, 0, new_bytes - old_bytes);
     }
@@ -876,52 +831,28 @@ static void atp_ensure_cp_cap(AtpState *s, u32 need) {
   // Simpler-join pop-peak stash: lazy-grow alongside (allocated by the
   // first stash under use_simpler_join; NULL -- no-op -- otherwise).
   if (s->cp_peak != NULL) {
-    u8 **npk = (u8 **)realloc(s->cp_peak, cap * sizeof(u8 *));
-    if (npk == NULL) {
-      fprintf(stderr, "atp_ensure_cp_cap: realloc cp_peak to %u failed\n",
-              cap);
-      exit(1);
-    }
-    s->cp_peak = npk;
+    ATP_GROW(s, cp_peak, cap);
     memset(s->cp_peak + s->cp_cap, 0,
            (size_t)(cap - s->cp_cap) * sizeof(u8 *));
   }
   // Raw-overlap stash: the same lazy growth (NULL unless use_otter_raw).
   if (s->cp_raw != NULL) {
-    u8 **nrw = (u8 **)realloc(s->cp_raw, cap * sizeof(u8 *));
-    if (nrw == NULL) {
-      fprintf(stderr, "atp_ensure_cp_cap: realloc cp_raw to %u failed\n",
-              cap);
-      exit(1);
-    }
-    s->cp_raw = nrw;
+    ATP_GROW(s, cp_raw, cap);
     memset(s->cp_raw + s->cp_cap, 0,
            (size_t)(cap - s->cp_cap) * sizeof(u8 *));
   }
   // Lazy-grow cp_ultimate only when the flag is on; engine byte-
   // identical when off (zero overhead).
   if (s->use_initial_ultimate) {
-    u8 *nu = (u8  *)realloc(s->cp_ultimate, cap * sizeof(u8));
-    if (nu == NULL) {
-      fprintf(stderr, "atp_ensure_cp_cap: realloc cp_ultimate to %u failed\n",
-              cap);
-      exit(1);
-    }
-    s->cp_ultimate = nu;
+    ATP_GROW(s, cp_ultimate, cap);
     for (u32 i = s->cp_cap; i < cap; i++) s->cp_ultimate[i] = 0u;
   }
   // Lazy-grow the WM Waisenmord uid stamps only under orphan murder
   // (see AtpState.r_uid); NULL (engine byte-identical) otherwise.
   if (s->use_orphan_murder) {
     u8 was_null = (s->cp_uid_a == NULL);
-    u32 *nua = (u32 *)realloc(s->cp_uid_a, cap * sizeof(u32));
-    u32 *nub = (u32 *)realloc(s->cp_uid_b, cap * sizeof(u32));
-    if (nua == NULL || nub == NULL) {
-      fprintf(stderr, "atp_ensure_cp_cap: realloc cp_uid to %u failed\n", cap);
-      exit(1);
-    }
-    s->cp_uid_a = nua;
-    s->cp_uid_b = nub;
+    ATP_GROW(s, cp_uid_a, cap);
+    ATP_GROW(s, cp_uid_b, cap);
     for (u32 i = was_null ? 0u : s->cp_cap; i < cap; i++) {
       s->cp_uid_a[i] = 0u;
       s->cp_uid_b[i] = 0u;
@@ -945,6 +876,8 @@ static void atp_ensure_cp_cap(AtpState *s, u32 need) {
 #endif
   s->cp_cap = cap;
 }
+
+#undef ATP_GROW
 
 // Stamp heap position `pos` with payload row `row`, refreshing the
 // packed comparator-key caches from the payload arrays (the

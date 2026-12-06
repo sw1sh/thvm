@@ -133,7 +133,9 @@ static AtpFtBlock *ft_block_new(void) {
   size_t sz = sizeof(AtpFtBlock)
             + (size_t)ATPFT_CELLS_PER_BLOCK * (ft_stride() - sizeof(AtpFtCell));
   AtpFtBlock *b = (AtpFtBlock *)malloc(sz);
-  if (b == NULL) { fprintf(stderr, "ft_alloc: block pool OOM\n"); exit(1); }
+  if (b == NULL) {
+    thvm_fatal("out of memory growing ATP flatterm blocks");
+  }
   b->next_block = NULL;
   return b;
 }
@@ -382,7 +384,8 @@ void ft_free_span(AtpFt *a, AtpFtCell *first, AtpFtCell *last) {
 // original AtpFtCell-pointer arithmetic.
 static void ft_scratch_grow(AtpFt *a, u32 want_cells) {
   size_t stride = ft_stride();
-  u32 cur_cells = (u32)((size_t)((char *)a->scratch_end - (char *)a->scratch_base) / stride);
+  u32 cur_cells = a->scratch_base == NULL ? 0u :
+                  (u32)((size_t)((char *)a->scratch_end - (char *)a->scratch_base) / stride);
   u64 total     = a->old_scratch_cells + cur_cells;
   u64 new_cells = total ? 2u * total : (ATPFT_SCRATCH_INIT_BYTES / (u32)sizeof(AtpFtCell));
   while (new_cells < want_cells) {
@@ -393,19 +396,19 @@ static void ft_scratch_grow(AtpFt *a, u32 want_cells) {
       u32 cap = a->cap_scratch_old ? 2u * a->cap_scratch_old : 8u;
       AtpFtCell **v = (AtpFtCell **)realloc(a->scratch_old, (size_t)cap * sizeof *v);
       if (v == NULL) {
-        fprintf(stderr, "ft_alloc: scratch arena OOM\n");
-        exit(1);
+        thvm_fatal("out of memory growing the ATP flatterm scratch table");
       }
       a->scratch_old     = v;
       a->cap_scratch_old = cap;
     }
-    a->scratch_old[a->n_scratch_old++] = a->scratch_base;
-    a->old_scratch_cells += cur_cells;
   }
   AtpFtCell *p = (AtpFtCell *)malloc((size_t)new_cells * stride);
   if (p == NULL) {
-    fprintf(stderr, "ft_alloc: scratch arena OOM\n");
-    exit(1);
+    thvm_fatal("out of memory growing ATP flatterm scratch");
+  }
+  if (a->scratch_base != NULL) {
+    a->scratch_old[a->n_scratch_old++] = a->scratch_base;
+    a->old_scratch_cells += cur_cells;
   }
   a->scratch_base = p;
   a->scratch_top  = p;
@@ -509,7 +512,9 @@ static u8 *ft_walk_build_freemap(AtpFt *a, size_t *out_total_cells_p) {
   // an indexed bitmap: index = block_ordinal * CELLS_PER_BLOCK + off.
   if (total == 0) { *out_total_cells_p = 0; return NULL; }
   u8 *map = (u8 *)calloc(total, 1);
-  if (map == NULL) { fprintf(stderr, "ft_alloc: walk bitmap OOM\n"); exit(1); }
+  if (map == NULL) {
+    thvm_fatal("out of memory building the ATP flatterm free bitmap");
+  }
   // Index lookup: walk blocks once, assigning ordinal positions.
   // For each free cell pointer, find its block + offset.  Linear scan
   // over blocks per free cell is O(n_blocks); for Stage 1 we accept

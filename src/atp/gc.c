@@ -2874,23 +2874,6 @@ static void atp_collect_symbols(Term t, u64 *mask) {
   }
 }
 
-// Release the multi-goal arrays (set_goals re-set / clear / free).
-static void atp_goals_release(AtpState *s) {
-  free(s->goals_lhs);    s->goals_lhs    = NULL;
-  free(s->goals_rhs);    s->goals_rhs    = NULL;
-  free(s->goals_lhs_nf); s->goals_lhs_nf = NULL;
-  free(s->goals_rhs_nf); s->goals_rhs_nf = NULL;
-#ifdef THVM_ATPFT_RULES
-  free(s->goals_lhs_ft);  s->goals_lhs_ft  = NULL;
-  free(s->goals_rhs_ft);  s->goals_rhs_ft  = NULL;
-  free(s->goals_nf_ft_l); s->goals_nf_ft_l = NULL;
-  free(s->goals_nf_ft_r); s->goals_nf_ft_r = NULL;
-#endif
-  s->n_goals = 0;
-  s->goals_joined_mask = 0;
-  s->goals_check_running_rev = 0u;
-}
-
 // Set the conjecture (single equation goal_lhs == goal_rhs).
 // Calling with goal_lhs == 0 clears the goal (completion mode).
 // Returns 1 on success, 0 if 8.4d's sort-check rejected the goal.
@@ -3072,9 +3055,19 @@ static u8 atp_set_goals_impl(AtpState *s, const Term *lhs, const Term *rhs,
   s->goals_nf_ft_l = (struct AtpFtCell **)calloc(n, sizeof(void *));
   s->goals_nf_ft_r = (struct AtpFtCell **)calloc(n, sizeof(void *));
 #endif
-  if (s->goals_lhs == NULL || s->goals_rhs == NULL ||
-      s->goals_lhs_nf == NULL || s->goals_rhs_nf == NULL) {
+  int have_arrays = s->goals_lhs != NULL && s->goals_rhs != NULL &&
+                    s->goals_lhs_nf != NULL && s->goals_rhs_nf != NULL;
+#ifdef THVM_ATPFT_RULES
+  have_arrays = have_arrays && s->goals_lhs_ft != NULL && s->goals_rhs_ft != NULL &&
+                s->goals_nf_ft_l != NULL && s->goals_nf_ft_r != NULL;
+#endif
+  if (!have_arrays) {
     atp_goals_release(s);
+    s->goal_lhs = s->goal_rhs = 0;
+#ifdef THVM_ATPFT_RULES
+    s->goal_lhs_ft = s->goal_rhs_ft = NULL;
+    s->goal_nf_ft_l = s->goal_nf_ft_r = NULL;
+#endif
     return 0;
   }
   for (u32 g = 0; g < n; g++) {

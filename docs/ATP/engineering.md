@@ -113,6 +113,11 @@ const LpoConfig *lpo;
 Init: `thvm_atp_init(kbo_cfg, step_cap)` mallocs and calls
 `atp_ensure_rule_cap` for the initial slot capacity.  Destroy:
 `thvm_atp_free` frees the arrays and AtpFt arenas.
+Rule and critical-pair tables take ownership of each replacement buffer
+before growing the next table. Capacity changes after the new slots are
+initialized. A caller that catches an allocation failure can discard the
+state with `thvm_atp_free`. Initialization frees its own partial state
+before forwarding the failure to the caller's recovery handler.
 
 ## Rule storage
 

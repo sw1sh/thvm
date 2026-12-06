@@ -105,8 +105,7 @@ static void atp_cp_ft_ensure_cap(AtpState *s, u32 need, u32 old_cap) {
   AtpCpEntry *fresh = (AtpCpEntry *)realloc(
       (AtpCpEntry *)s->cp_packed_ft, need * sizeof(AtpCpEntry));
   if (fresh == NULL) {
-    fprintf(stderr, "atp_cp_ft_ensure_cap: realloc to %u slots failed\n", need);
-    exit(1);
+    thvm_fatal("out of memory growing the ATP flatterm queue");
   }
   for (u32 i = old_cap; i < need; i++) {
     fresh[i].lhs = NULL;

@@ -65,8 +65,7 @@ static void atp_ri_lhs_ft_ensure(u32 need) {
   AtpFtCell **p = (AtpFtCell **)realloc(g_atp_ri_lhs_ft,
                                         cap * sizeof(AtpFtCell *));
   if (p == NULL) {
-    fprintf(stderr, "atp_ri_ft: lhs_ft mirror OOM\n");
-    exit(1);
+    thvm_fatal("out of memory growing the ATP flatterm rule index");
   }
   for (u32 i = g_atp_ri_lhs_ft_cap; i < cap; i++) p[i] = NULL;
   g_atp_ri_lhs_ft = p;

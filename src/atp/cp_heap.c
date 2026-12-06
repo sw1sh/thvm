@@ -163,8 +163,7 @@ static void atp_cp_rows_densify(AtpState *s, u32 w) {
   if (w != old_n) {
     u8 *live = (u8 *)calloc((size_t)(old_n ? old_n : 1u), 1u);
     if (live == NULL) {
-      fprintf(stderr, "atp_cp_rows_densify: calloc %u failed\n", old_n);
-      exit(1);
+      thvm_fatal("out of memory compacting the ATP critical pair queue");
     }
     for (u32 q = 0; q < w; q++) live[s->cp_heap[q].row] = 1u;
     u32 f = 0;   // next freed row < w (ascending; enough exist: |live| == w)
