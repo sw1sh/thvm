@@ -908,3 +908,36 @@ VerificationTest[
     {True, True, True, True, True},
     TestID -> "ATP/clausal/tfa-clausal-proof-lifting"
 ]
+
+VerificationTest[
+    With[{
+        prob = StringRiffle[{
+            "cnf(p2_refl, axiom, p2(X, X)).",
+            "cnf(p3_refl, axiom, p3(X, X)).",
+            "cnf(p3_fact, axiom, p3(f12(c22, c21), c22)).",
+            "cnf(p2_lift, axiom, p2(f9(X), f9(Y)) | ~ p3(X, Y)).",
+            "cnf(p3_sym, axiom, p3(X, Y) | ~ p3(Z, X) | ~ p3(Z, Y)).",
+            "cnf(p17_cong, axiom, p17(X, Y) | ~ p2(Z, X) | ~ p2(W, Y) | ~ p17(Z, W)).",
+            "cnf(p17_fact, axiom, p17(f9(c22), c20)).",
+            "cnf(goal, negated_conjecture, ~ p17(f9(f12(X, c21)), c20))."
+        }, "\n"]
+    },
+        {
+            TFindProof["TPTP" -> prob, "Status",
+                Method -> {"Clausal", "Strategy" -> "Superposition", "LiteralSelection" -> "Largest",
+                    "ForwardSubsumptionResolution" -> True}, TimeConstraint -> 5],
+            TFindProof["TPTP" -> prob, "Status",
+                Method -> {"Clausal", "Strategy" -> "Superposition", "LiteralSelection" -> "LargestNegativePreference",
+                    "ForwardSubsumptionResolution" -> True}, TimeConstraint -> 5],
+            TFindProof["TPTP" -> prob, "Status",
+                Method -> {"Clausal", "Strategy" -> "Superposition", "LiteralSelection" -> "LargestNegativeEquality",
+                    "ForwardSubsumptionResolution" -> True}, TimeConstraint -> 5],
+            TFindProof["TPTP" -> prob, "Status",
+                Method -> {"Clausal", "Strategy" -> "Superposition", "LiteralSelection" -> "MaximalNegative"}, TimeConstraint -> 5],
+            TFindProof["TPTP" -> prob, "Status",
+                Method -> {"Clausal", "Strategy" -> "Superposition", "LiteralSelection" -> "AllNegativeLargest"}, TimeConstraint -> 5]
+        }
+    ],
+    {"Unsatisfiable", "Unsatisfiable", "Unsatisfiable", "Unsatisfiable", "Unsatisfiable"},
+    TestID -> "ATP/clausal/superposition-strategy-and-vampire-selection"
+]

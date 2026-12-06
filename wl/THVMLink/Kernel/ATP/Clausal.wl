@@ -572,8 +572,12 @@ atpClausalArguments[method_, _] := Module[{fsr, sos, order, relevance, mepo, sin
         atpClausalIndexedOption[method, "SymbolPrecedenceBoost", {None, "Goal", "Units", "GoalThenUnits"}]
     };
     strategy = {
-        atpClausalIndexedOption[method, "Strategy", {Automatic, "Resolution", "GoalPredicates"}],
-        atpClausalIndexedOption[method, "LiteralSelection", {None, "Negative", "Positive", "LargestNegative"}],
+        atpClausalIndexedOption[method, "Strategy", {Automatic, "Resolution", "GoalPredicates", "Superposition"}],
+        atpClausalIndexedOption[method, "LiteralSelection", {
+            None, "Negative", "Positive", "LargestNegative",
+            "LargestNegativeEquality", "Largest", "MaximalNegative", "AllNegativeLargest",
+            "LargestNegativePreference"
+        }],
         atpClausalIndexedOption[method, "AVATAR", {False, True, "Goal"}]
     };
     If[ First[strategy] === 2 && ! MemberQ[{Automatic, None}, relevance],

@@ -158,7 +158,12 @@ typedef struct {
   const TptpCompletionOptions *completion;
 } TptpSolveOptions;
 
-enum { TPTP_STRATEGY_DEFAULT, TPTP_STRATEGY_RESOLUTION, TPTP_STRATEGY_GOAL_PREDICATES };
+enum {
+  TPTP_STRATEGY_DEFAULT,
+  TPTP_STRATEGY_RESOLUTION,
+  TPTP_STRATEGY_GOAL_PREDICATES,
+  TPTP_STRATEGY_SUPERPOSITION,
+};
 
 static const char *tptp_solve(const char *text, double deadline, TptpSolveOptions options) {
   char *pre = tp_preprocess(g_cli_probpath, text);
@@ -203,7 +208,13 @@ static const char *tptp_solve(const char *text, double deadline, TptpSolveOption
     if (options.strategy == TPTP_STRATEGY_DEFAULT) {
       result = fof_relevance_run(clauses, goals, count, relevance, options.fsr, options.sos, options.order);
     } else {
-      FofPpCfg cfg = options.strategy == TPTP_STRATEGY_RESOLUTION ? FOF_PREPASS : FOF_SUP_PREDICATES;
+      FofPpCfg cfg = options.strategy == TPTP_STRATEGY_RESOLUTION ? FOF_PREPASS :
+                     options.strategy == TPTP_STRATEGY_GOAL_PREDICATES ? FOF_SUP_PREDICATES :
+                     FOF_SUP_SINE;
+      if (options.strategy == TPTP_STRATEGY_SUPERPOSITION) {
+        cfg.name = "sup";
+        cfg.input_eq_resolution = 0u;
+      }
       if (ranked && !g_cli_relevance_ranked) {
         cfg.formula_sine = relevance.sine;
         cfg.formula_mepo = relevance.mepo_limit;
@@ -445,8 +456,8 @@ static int tptp_library_solve_config(WolframLibraryData libData, mint argc,
       sos < (ordered ? -1 : 0) || sos > (extended ? 3 : ordered ? 2 : 1) || lpo < -1 || lpo > 1 ||
       precedence < -1 || precedence > FOF_SP_REVERSE_ARITY ||
       boost < -1 || boost > FOF_SPB_GOAL_THEN_UNITS ||
-      strategy < TPTP_STRATEGY_DEFAULT || strategy > TPTP_STRATEGY_GOAL_PREDICATES ||
-      select < -1 || select > CNF_SELECT_NEG_LARGEST || avatar < -1 || avatar > 2 ||
+      strategy < TPTP_STRATEGY_DEFAULT || strategy > TPTP_STRATEGY_SUPERPOSITION ||
+      select < -1 || select > CNF_SELECT_NEG_EQ_LARGEST_ANY || avatar < -1 || avatar > 2 ||
       (strategy == TPTP_STRATEGY_DEFAULT && (select >= 0 || avatar >= 0)) ||
       (strategy == TPTP_STRATEGY_GOAL_PREDICATES && (limit > 0 || tol != 0.0))) {
     libData->UTF8String_disown(MArgument_getUTF8String(args[0]));

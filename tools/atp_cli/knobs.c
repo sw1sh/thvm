@@ -148,7 +148,7 @@ static const AtpKnob KNOBS[] = {
   {"fol-goal-tier",          "THVM_FOL_GOAL_TIER",       1, "(clausal pre-pass goal tier: 0 drops the non-conjecture-ancestry pick-best penalty)"},
   {"fol-index",              "THVM_FOL_INDEX",           1, "(clausal pre-pass literal indexing: partner lists + subsumption buckets; 0 disables)"},
   {"fol-avatar",             "THVM_FOL_AVATAR",          1, "(clausal pre-pass AVATAR variable-disjoint component splitting; 0 disables)"},
-  {"fol-select",             "THVM_FOL_SELECT",          1, "(clausal pre-pass literal selection: 0 none = ordered-maximal, 1 first-negative (default), 2 first-positive, 3 largest-negative)"},
+  {"fol-select",             "THVM_FOL_SELECT",          1, "(clausal literal selection: 0 none, 1 first-neg, 2 first-pos, 3 largest-neg, 4 neg-eq-largest, 5 largest-any, 6 maximal-neg, 7 all-neg-largest, 8 neg-eq-largest-any)"},
   {"fol-lrs",                "THVM_FOL_LRS",             1, "(clausal pre-pass limited-resource strategy: lazily discard passive clauses unreachable at the observed pick rate; 0 off)"},
   {"fol-lpo",                "THVM_FOL_LPO",            1, "(clausal term ordering: 0 KBO, 1 LPO)"},
   {"fol-sp",                 "THVM_FOL_SP",             1, "(clausal symbol precedence: 0 label order, 1 frequency (rare greater), 2 reverse frequency, 3 arity, 4 reverse arity)"},

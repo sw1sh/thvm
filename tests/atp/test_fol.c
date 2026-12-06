@@ -3138,6 +3138,67 @@ int main(void) {
     cnf_free(s);
   }
 
+  TEST_BEGIN("fol/selection-vampire-modes");
+  {
+    // Verify selection policies 4..8 on a mixed clause:
+    //   0: P(f(a))  (pos, w=3)
+    //   1: ~Q(a)    (neg, w=2)
+    //   2: a != b   (neg eq, w=3)
+    //   3: P(a)     (pos, w=2)
+    CnfState *s = cnf_init(64);
+    cnf_set_kbo(s, &skbo);
+    FolClause *c = fol_clause_new(4);
+    c->lits[0] = (FolLit){ .atom = pred1(P_P, pred1(L_f, k(L_a))), .sign = 0 };
+    c->lits[1] = (FolLit){ .atom = pred1(P_Q, k(L_a)), .sign = 1 };
+    c->lits[2] = (FolLit){ .atom = pred2(0u, k(L_a), k(L_b)), .sign = 1 };
+    c->lits[3] = (FolLit){ .atom = pred1(P_P, k(L_a)), .sign = 0 };
+    i32 id = cnf_add_clause(s, c);
+    CHECK(id >= 0);
+
+    cnf_set_select(s, CNF_SELECT_NEG_EQ_LARGEST);
+    cnf_elig_ensure(s, (u32)id);
+    CHECK_EQ(s->csel[id], 2u);
+
+    cnf_set_select(s, CNF_SELECT_LARGEST);
+    cnf_elig_ensure(s, (u32)id);
+    CHECK_EQ(s->csel[id], 0u);  // tie w=3 prefers positive
+
+    cnf_set_select(s, CNF_SELECT_NEG_EQ_LARGEST_ANY);
+    cnf_elig_ensure(s, (u32)id);
+    CHECK_EQ(s->csel[id], 2u);  // prefers neg eq
+
+    cnf_set_select(s, CNF_SELECT_ALL_NEG_LARGEST);
+    cnf_elig_ensure(s, (u32)id);
+    CHECK_EQ(s->csel[id], ~0u); // has positive literals -> fallback maximal
+    cnf_free(s);
+  }
+
+  TEST_BEGIN("fol/discount-pop-demod-and-fixpoint-fsr");
+  {
+    // Fixpoint FSR: active P(a) and Q(a) shorten (~P(a) | ~Q(a) | R(a)) to R(a)
+    // in one cnf_step without bouncing back to passive.
+    CnfState *s = cnf_init(64);
+    cnf_set_kbo(s, &skbo);
+    cnf_set_discount(s, 1u);
+    cnf_set_fsr(s, 1u);
+    FolClause *pa = fol_clause_new(1);
+    pa->lits[0] = (FolLit){ .atom = pred1(P_P, k(L_a)), .sign = 0 };
+    FolClause *qa = fol_clause_new(1);
+    qa->lits[0] = (FolLit){ .atom = pred1(P_Q, k(L_a)), .sign = 0 };
+    FolClause *nr = fol_clause_new(1);
+    nr->lits[0] = (FolLit){ .atom = pred1(P_R, k(L_a)), .sign = 1 };
+    FolClause *c = fol_clause_new(3);
+    c->lits[0] = (FolLit){ .atom = pred1(P_P, k(L_a)), .sign = 1 };
+    c->lits[1] = (FolLit){ .atom = pred1(P_Q, k(L_a)), .sign = 1 };
+    c->lits[2] = (FolLit){ .atom = pred1(P_R, k(L_a)), .sign = 0 };
+    cnf_add_clause(s, pa);
+    cnf_add_clause(s, qa);
+    cnf_add_clause(s, nr);
+    cnf_add_clause(s, c);
+    CHECK(cnf_run(s) == ATP_PROVED);
+    cnf_free(s);
+  }
+
   thvm_free();
   TEST_REPORT();
 }

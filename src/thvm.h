@@ -2947,11 +2947,15 @@ typedef enum {
 // finds no matching literal (preserves completeness in the trivial
 // sense for Horn-like clauses without the target polarity).
 typedef enum {
-  CNF_SELECT_NONE        = 0,   // try every literal (default behavior)
-  CNF_SELECT_NEGATIVE    = 1,   // first negative literal, else all
-  CNF_SELECT_POSITIVE    = 2,   // first positive literal, else all
-  CNF_SELECT_NEG_LARGEST = 3,   // largest negative literal (symbol
-                                // count; ties keep the first), else all
+  CNF_SELECT_NONE               = 0,  // maximal literals only (no forced selection)
+  CNF_SELECT_NEGATIVE           = 1,  // first negative literal, else maximal
+  CNF_SELECT_POSITIVE           = 2,  // first positive literal, else maximal
+  CNF_SELECT_NEG_LARGEST        = 3,  // largest negative literal, else maximal
+  CNF_SELECT_NEG_EQ_LARGEST     = 4,  // negative equality first, then largest negative
+  CNF_SELECT_LARGEST            = 5,  // Vampire 1002: largest literal of any sign, tie positive
+  CNF_SELECT_MAXIMAL_NEG        = 6,  // negative literal only if maximal, else maximal
+  CNF_SELECT_ALL_NEG_LARGEST    = 7,  // largest negative literal only in all-negative clauses
+  CNF_SELECT_NEG_EQ_LARGEST_ANY = 8,  // Vampire 1010: neg eq, then largest of any sign, tie neg
 } CnfSelection;
 
 // Literal-index bucket: the (atom root label, sign) key's entry list.

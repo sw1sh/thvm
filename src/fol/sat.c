@@ -1922,30 +1922,95 @@ static void cnf_reclaim_consider(CnfState *s, u32 n_before,
 
 // Pick a selected literal of `c` under the state's selection
 // policy.  Returns the literal index or ~0u when the policy says
-// "all literals allowed" (either NONE was set, or the policy found
-// no matching literal -- the all-literals fallback preserves
-// completeness for Horn-like clauses).
-static u32 cnf_select_lit(const CnfState *s, const FolClause *c) {
+// "fall back to maximal literals".
+static u32 cnf_select_lit(const CnfState *s, const FolClause *c, u64 max_mask) {
   if (s == NULL || c == NULL || s->cnf_select == CNF_SELECT_NONE) return ~0u;
-  if (s->cnf_select == CNF_SELECT_NEG_LARGEST) {
-    // Largest negative literal by symbol count (the shape of E's
-    // SelectLargestNegLit): concentrate inference on the hardest
-    // subgoal literal instead of the textually first one.  Ties keep
-    // the first hit, so single-negative clauses match CNF_SELECT_
-    // NEGATIVE exactly.
-    u32 best = ~0u, best_w = 0u;
-    for (u32 i = 0; i < c->n_lits; i++) {
-      if (c->lits[i].sign != 1u) continue;
-      u32 w = cnf_term_symcount(c->lits[i].atom);
-      if (best == ~0u || w > best_w) { best = i; best_w = w; }
+  switch (s->cnf_select) {
+    case CNF_SELECT_NEGATIVE:
+    case CNF_SELECT_POSITIVE: {
+      u8 want_sign = (s->cnf_select == CNF_SELECT_NEGATIVE) ? 1u : 0u;
+      for (u32 i = 0; i < c->n_lits; i++) {
+        if (c->lits[i].sign == want_sign) return i;
+      }
+      return ~0u;
     }
-    return best;  // ~0u when no negative literal: all-literals fallback
+    case CNF_SELECT_NEG_LARGEST: {
+      u32 best = ~0u, best_w = 0u;
+      for (u32 i = 0; i < c->n_lits; i++) {
+        if (c->lits[i].sign != 1u) continue;
+        u32 w = cnf_term_symcount(c->lits[i].atom);
+        if (best == ~0u || w > best_w) { best = i; best_w = w; }
+      }
+      return best;
+    }
+    case CNF_SELECT_NEG_EQ_LARGEST:
+    case CNF_SELECT_MAXIMAL_NEG:
+    case CNF_SELECT_ALL_NEG_LARGEST: {
+      if (s->cnf_select == CNF_SELECT_ALL_NEG_LARGEST) {
+        for (u32 i = 0; i < c->n_lits; i++) {
+          if (c->lits[i].sign == 0u) return ~0u;
+        }
+      }
+      u32 best = ~0u, best_w = 0u;
+      u8 best_eq = 0u;
+      for (u32 i = 0; i < c->n_lits; i++) {
+        if (c->lits[i].sign != 1u) continue;
+        if (s->cnf_select == CNF_SELECT_MAXIMAL_NEG &&
+            i < 64u && ((max_mask >> i) & 1ull) == 0ull) {
+          continue;
+        }
+        u8 is_eq = fol_atom_is_eq(c->lits[i].atom);
+        u32 w = cnf_term_symcount(c->lits[i].atom);
+        if (best == ~0u || is_eq > best_eq || (is_eq == best_eq && w > best_w)) {
+          best = i;
+          best_eq = is_eq;
+          best_w = w;
+        }
+      }
+      return best;
+    }
+    case CNF_SELECT_LARGEST: {
+      if (c->n_lits <= 1u) return ~0u;
+      // Vampire 1002 (MaximalSize then Lexicographical): pick the single
+      // largest literal of any sign; on ties keep the first (positive before
+      // negative), allowing backward chaining on Horn heads like p17(X,Y).
+      u32 best = ~0u, best_w = 0u;
+      u8 best_pos = 0u;
+      for (u32 i = 0; i < c->n_lits; i++) {
+        u32 w = cnf_term_symcount(c->lits[i].atom);
+        u8 pos = (u8)(c->lits[i].sign == 0u);
+        if (best == ~0u || w > best_w || (w == best_w && pos > best_pos)) {
+          best = i;
+          best_w = w;
+          best_pos = pos;
+        }
+      }
+      return best;
+    }
+    case CNF_SELECT_NEG_EQ_LARGEST_ANY: {
+      if (c->n_lits <= 1u) return ~0u;
+      // Vampire 1010 (NegativeEquality, MaximalSize, Negative): prefer a
+      // negative equality, then largest literal of any sign, tie negative.
+      u32 best = ~0u, best_w = 0u;
+      u8 best_eq = 0u, best_neg = 0u;
+      for (u32 i = 0; i < c->n_lits; i++) {
+        u8 neg = c->lits[i].sign;
+        u8 is_eq = (u8)(neg && fol_atom_is_eq(c->lits[i].atom));
+        u32 w = cnf_term_symcount(c->lits[i].atom);
+        if (best == ~0u || is_eq > best_eq ||
+            (is_eq == best_eq && (w > best_w ||
+                                  (w == best_w && neg > best_neg)))) {
+          best = i;
+          best_eq = is_eq;
+          best_w = w;
+          best_neg = neg;
+        }
+      }
+      return best;
+    }
+    default:
+      return ~0u;
   }
-  u8 want_sign = (s->cnf_select == CNF_SELECT_NEGATIVE) ? 1u : 0u;
-  for (u32 i = 0; i < c->n_lits; i++) {
-    if (c->lits[i].sign == want_sign) return i;
-  }
-  return ~0u;  // fallback: all literals
 }
 
 // Multiset extension of the term ordering over at most four terms:
@@ -2147,12 +2212,12 @@ static void cnf_elig_ensure(CnfState *s, u32 id) {
     s->celig_valid[id] = 1u;
     return;
   }
-  s->csel[id] = cnf_select_lit(s, c);
   u64 m = 0ull;
   for (u32 i = 0; i < c->n_lits && i < 64u; i++) {
     if (cnf_lit_maximal(s, c, i)) m |= 1ull << i;
   }
   s->cmaxlits[id] = m;
+  s->csel[id] = cnf_select_lit(s, c, m);
   s->celig_valid[id] = 1u;
 }
 
@@ -3161,6 +3226,28 @@ static void cnf_empty_derived(CnfState *s, FolClause *c, FolInference rule,
 // "inference rule" is whatever produced the pre-demod candidate;
 // demod just normalizes the literal contents.  This matches Vampire's
 // convention of treating demod as a non-inference simplifier.
+// First trivial inequality literal (t != t) in c, or FOL_MAX_LITS if none.
+static u32 cnf_find_trivial_ineq(const FolClause *c) {
+  for (u32 i = 0; i < c->n_lits; i++) {
+    if (c->lits[i].sign == 1u && fol_atom_is_eq(c->lits[i].atom) &&
+        kbo_eq(term_ctr_at(c->lits[i].atom, 0u),
+               term_ctr_at(c->lits[i].atom, 1u))) {
+      return i;
+    }
+  }
+  return FOL_MAX_LITS;
+}
+
+static FolClause *cnf_drop_lit_copy(const FolClause *c, u32 drop) {
+  FolClause *d = fol_clause_new(c->n_lits - 1u);
+  if (d == NULL) return NULL;
+  for (u32 i = 0, j = 0; i < c->n_lits; i++) {
+    if (i != drop) d->lits[j++] = c->lits[i];
+  }
+  fol_clause_canon_vars(d);
+  return d;
+}
+
 static void cnf_consider(CnfState *s, FolClause *c,
                          FolInference rule,
                          u32 parent_a, u32 parent_b) {
@@ -3203,33 +3290,72 @@ static void cnf_consider(CnfState *s, FolClause *c,
   if (fol_is_tautology(c)) {
     goto discard;
   }
+  // Trivial inequality removal (t != t): strip immediately via traced
+  // equality_resolution so demodulated equations close on the spot.
+  for (;;) {
+    u32 ti = cnf_find_trivial_ineq(c);
+    if (ti == FOL_MAX_LITS) break;
+    FolClause *d = cnf_drop_lit_copy(c, ti);
+    if (d == NULL) break;
+    i32 orig = cnf_add_clause_traced(s, c, rule, parent_a, parent_b);
+    if (orig < 0) {
+      fol_clause_free(d);
+      break;
+    }
+    if (s->retain_dead) {
+      cnf_fd_clear_pending(s);
+    }
+    s->cpicked[(u32)orig] = 1u;
+    cnf_retire(s, (u32)orig);
+    c = d;
+    rule = FOL_INF_REFLEX;
+    parent_a = (u32)orig;
+    parent_b = FOL_NO_PARENT;
+    if (fol_clause_is_empty(c)) {
+      cnf_empty_derived(s, c, rule, parent_a, parent_b);
+      return;
+    }
+  }
   if (cnf_is_subsumed(s, c, asum) || g_cnf_late) {
     if (g_cnf_late) s->status = ATP_ABORTED;
     goto discard;
   }
-  if (s->fsr) {
+  while (s->fsr) {
     u32 side;
     FolClause *d = cnf_fsr_shorten(s, c, NULL, asum, &side);
     if (g_cnf_late) {
       s->status = ATP_ABORTED;
       goto discard;
     }
-    if (d != NULL) {
-      // Record the generating inference before replacing its conclusion.
-      i32 orig = cnf_add_clause_traced(s, c, rule, parent_a, parent_b);
-      if (orig >= 0) {
-        cnf_retire(s, (u32)orig);
-        c = d;
-        rule = FOL_INF_RESOLVE;
-        parent_a = side;
-        parent_b = (u32)orig;
-        if (fol_clause_is_empty(c)) {
-          cnf_empty_derived(s, c, rule, parent_a, parent_b);
-          return;
-        }
-      } else {
-        fol_clause_free(d);
-      }
+    if (d == NULL) {
+      break;
+    }
+    // Record the generating inference before replacing its conclusion.
+    i32 orig = cnf_add_clause_traced(s, c, rule, parent_a, parent_b);
+    if (orig < 0) {
+      fol_clause_free(d);
+      break;
+    }
+    if (s->retain_dead) {
+      cnf_fd_clear_pending(s);
+    }
+    s->cpicked[(u32)orig] = 1u;
+    cnf_retire(s, (u32)orig);
+    c = d;
+    rule = FOL_INF_RESOLVE;
+    parent_a = side;
+    parent_b = (u32)orig;
+    fol_clause_dedup(c);
+    if (fol_clause_is_empty(c)) {
+      cnf_empty_derived(s, c, rule, parent_a, parent_b);
+      return;
+    }
+    if (fol_is_tautology(c)) {
+      goto discard;
+    }
+    if (cnf_is_subsumed(s, c, asum) || g_cnf_late) {
+      if (g_cnf_late) s->status = ATP_ABORTED;
+      goto discard;
     }
   }
   // Store (splitting into guarded components when avatar applies);
@@ -4080,29 +4206,139 @@ static void cnf_ueq_register(CnfState *s, u32 id) {
   if (d & 2u) cnf_ueq_push(s, id, 1u);
 }
 
-static u8 cnf_forward_subresolve(CnfState *s, u32 target) {
-  u32 side;
-  FolClause *d = cnf_fsr_shorten(s, s->clauses[target], s->cfrozen[target],
-                                 s->cassume[target], &side);
-  if (d == NULL) {
-    return 0u;
-  }
-  u32 before = s->n;
-  if (fol_clause_is_empty(d)) {
-    cnf_empty_derived(s, d, FOL_INF_RESOLVE, side, target);
-    if (s->n == before && s->status == ATP_RUNNING) {
-      return 0u;
+// Strip trivial inequalities (t != t) from stored clause *pid in place via
+// traced equality_resolution steps. Returns 1 if the clause closed as empty.
+static u8 cnf_strip_trivial_stored(CnfState *s, u32 *pid) {
+  for (;;) {
+    u32 cur_id = *pid;
+    const FolClause *c = s->clauses[cur_id];
+    if (c == NULL) return 1u;
+    u32 ti = cnf_find_trivial_ineq(c);
+    if (ti == FOL_MAX_LITS) return 0u;
+    FolClause *d = cnf_drop_lit_copy(c, ti);
+    if (d == NULL) return 0u;
+    cnf_retire(s, cur_id);
+    if (fol_clause_is_empty(d)) {
+      cnf_empty_derived(s, d, FOL_INF_REFLEX, cur_id, FOL_NO_PARENT);
+      return 1u;
     }
-  } else {
-    if (cnf_store_new(s, d, FOL_INF_RESOLVE, side, target, 0u) < 0) {
+    i32 nid = cnf_add_clause_traced(s, d, FOL_INF_REFLEX, cur_id, FOL_NO_PARENT);
+    if (nid < 0) {
       fol_clause_free(d);
-      return 0u;
+      return 1u;
     }
+    s->cpicked[(u32)nid] = 1u;
+    *pid = (u32)nid;
   }
-  if (s->clauses[target] != NULL) {
+}
+
+// Discount pop-time forward demodulation: simplify a newly selected passive
+// clause against active unit equalities that arrived while it sat in passive.
+// Returns 1 if the clause was eliminated (empty, tautology, or aborted).
+static u8 cnf_discount_pop_demod(CnfState *s, u32 *pid) {
+  if (s->n_ueq == 0u) return 0u;
+  for (u32 iter = 0u; iter < CNF_DEMOD_BUDGET; iter++) {
+    u32 cur_id = *pid;
+    FolClause *c = s->clauses[cur_id];
+    if (c == NULL) return 1u;
+    u32 asum = s->cassume[cur_id];
+    u64 mark = HEAP_NEXT, gc_snap = gc_count(), kbo_snap = cnf_kbo_call_count();
+    u32 best = ~0u;
+    for (u32 li = 0u; li < c->n_lits; li++) {
+      Term a = c->lits[li].atom;
+      if (c->lits[li].sign != 0u || !fol_atom_is_eq(a)) {
+        u32 na = (term_tag(a) == TAG_CTR) ? term_ctr_n(a) : 0u;
+        for (u32 k = 0u; k < na; k++) {
+          best = cnf_demod_find_at(s, term_ctr_at(a, k), c, asum, best,
+                                   NULL, NULL);
+        }
+        continue;
+      }
+      for (u32 k = 0u; k < 2u; k++) {
+        CnfDemodTop top = { li, term_ctr_at(a, 1u - k) };
+        best = cnf_demod_find_at(s, term_ctr_at(a, k), c, asum, best,
+                                 NULL, &top);
+      }
+    }
+    if (g_cnf_late) {
+      cnf_reclaim(mark, gc_snap, kbo_snap);
+      s->status = ATP_ABORTED;
+      return 1u;
+    }
+    cnf_reclaim(mark, gc_snap, kbo_snap);
+    if (best == ~0u) break;
+    u32 rule_id = s->ueq[best];
+    FolClause *d = cnf_demodulate_pre(s, s->ueq_lhs[best], s->ueq_rhs[best], c);
+    if (d == NULL) break;
+    fol_clause_canon_vars(d);
+    fol_clause_dedup(d);
+    cnf_retire(s, cur_id);
+    if (fol_clause_is_empty(d)) {
+      cnf_empty_derived(s, d, FOL_INF_DEMOD, rule_id, cur_id);
+      return 1u;
+    }
+    if (fol_is_tautology(d)) {
+      fol_clause_free(d);
+      return 1u;
+    }
+    i32 nid = cnf_add_clause_traced(s, d, FOL_INF_DEMOD, rule_id, cur_id);
+    if (nid < 0) {
+      fol_clause_free(d);
+      return 1u;
+    }
+    s->cpicked[(u32)nid] = 1u;
+    *pid = (u32)nid;
+    if (cnf_strip_trivial_stored(s, pid)) return 1u;
+  }
+  return 0u;
+}
+
+// Fixpoint forward subsumption resolution on the selected given clause.
+// Updates *pid in place as literals are dropped; returns 1 if the clause was
+// eliminated (empty, tautology, subsumed, or aborted).
+static u8 cnf_forward_subresolve(CnfState *s, u32 *pid) {
+  u8 changed = 0u;
+  for (;;) {
+    u32 target = *pid;
+    if (s->clauses[target] == NULL) return 1u;
+    u32 asum = s->cassume[target];
+    u32 side;
+    FolClause *d = cnf_fsr_shorten(s, s->clauses[target], s->cfrozen[target],
+                                   asum, &side);
+    if (g_cnf_late) {
+      if (d != NULL) fol_clause_free(d);
+      s->status = ATP_ABORTED;
+      return 1u;
+    }
+    if (d == NULL) break;
+    changed = 1u;
+    fol_clause_dedup(d);
     cnf_retire(s, target);
+    if (fol_clause_is_empty(d)) {
+      cnf_empty_derived(s, d, FOL_INF_RESOLVE, side, target);
+      return 1u;
+    }
+    if (fol_is_tautology(d)) {
+      fol_clause_free(d);
+      return 1u;
+    }
+    if (cnf_is_subsumed(s, d, asum) || g_cnf_late) {
+      fol_clause_free(d);
+      if (g_cnf_late) s->status = ATP_ABORTED;
+      return 1u;
+    }
+    i32 nid = cnf_add_clause_traced(s, d, FOL_INF_RESOLVE, side, target);
+    if (nid < 0) {
+      fol_clause_free(d);
+      return 1u;
+    }
+    s->cpicked[(u32)nid] = 1u;
+    *pid = (u32)nid;
   }
-  return 1u;
+  if (changed && !s->discount && s->status == ATP_RUNNING) {
+    cnf_backward_subsume(s, *pid);
+  }
+  return (s->status != ATP_RUNNING) ? 1u : 0u;
 }
 
 static AtpStatus cnf_activate_clause(CnfState *s, u32 id) {
@@ -4131,6 +4367,62 @@ static AtpStatus cnf_activate_clause(CnfState *s, u32 id) {
   return s->status;
 }
 
+// When an active unit equality is loaded by cnf_add_active_axiom, rewrite
+// already-active axioms in place so active axioms and demodulated passive
+// goals share one normal form.
+static void cnf_backward_demod_active_axioms(CnfState *s, u32 rule_id) {
+  FolClause *rule = s->clauses[rule_id];
+  if (rule == NULL || rule->n_lits != 1u || rule->lits[0].sign != 0u ||
+      !fol_atom_is_eq(rule->lits[0].atom)) {
+    return;
+  }
+  Term eq_atom = rule->lits[0].atom;
+  u32 dirs = cnf_ueq_dirs(s, eq_atom);
+  if (dirs == 0u) return;
+  Term lhs[2], rhs[2];
+  for (u32 k = 0u; k < 2u; k++) {
+    lhs[k] = thvm_rename_vars(term_ctr_at(eq_atom, k), FOL_RENAME_OFFSET);
+    rhs[k] = thvm_rename_vars(term_ctr_at(eq_atom, 1u - k), FOL_RENAME_OFFSET);
+  }
+  u32 act_snap = s->n_active;
+  for (u32 k = 0u; k < act_snap && s->status == ATP_RUNNING; k++) {
+    u32 i = s->active[k];
+    if (i == rule_id) continue;
+    FolClause *old = s->clauses[i];
+    if (old == NULL || s->cgoal[i]) continue;
+    if (!cnf_aset_subset(s, s->cassume[rule_id], s->cassume[i])) continue;
+    u64 mark = HEAP_NEXT, gc_snap = gc_count(), kbo_snap = cnf_kbo_call_count();
+    FolClause *d = (dirs & 1u) ? cnf_demodulate_pre(s, lhs[0], rhs[0], old) : NULL;
+    if (d == NULL && (dirs & 2u)) d = cnf_demodulate_pre(s, lhs[1], rhs[1], old);
+    if (d == NULL) {
+      cnf_reclaim(mark, gc_snap, kbo_snap);
+      continue;
+    }
+    fol_clause_canon_vars(d);
+    fol_clause_dedup(d);
+    cnf_retire(s, i);
+    if (fol_clause_is_empty(d)) {
+      cnf_empty_derived(s, d, FOL_INF_DEMOD, rule_id, i);
+      return;
+    }
+    if (fol_is_tautology(d)) {
+      fol_clause_free(d);
+      continue;
+    }
+    i32 nid = cnf_add_clause_traced(s, d, FOL_INF_DEMOD, rule_id, i);
+    if (nid < 0) {
+      fol_clause_free(d);
+      continue;
+    }
+    u32 uid = (u32)nid;
+    s->cpicked[uid] = 1u;
+    if (cnf_strip_trivial_stored(s, &uid) || s->status != ATP_RUNNING) continue;
+    if (cnf_discount_pop_demod(s, &uid) || s->status != ATP_RUNNING) continue;
+    if (s->discount) cnf_idx_sub_insert(s, uid);
+    cnf_activate_clause(s, uid);
+  }
+}
+
 // Active input still has an input trace record, but never becomes a given clause.
 fn i32 cnf_add_active_axiom(CnfState *s, FolClause *c) {
   fol_clause_canon_vars(c);
@@ -4139,11 +4431,18 @@ fn i32 cnf_add_active_axiom(CnfState *s, FolClause *c) {
     fol_clause_free(c);
     return id;
   }
-  s->cpicked[id] = 1u;
+  u32 uid = (u32)id;
+  s->cpicked[uid] = 1u;
   if (s->discount) {
-    cnf_idx_sub_insert(s, (u32)id);
+    if (cnf_discount_pop_demod(s, &uid) || s->status != ATP_RUNNING) {
+      return id;
+    }
+    cnf_idx_sub_insert(s, uid);
   }
-  cnf_activate_clause(s, (u32)id);
+  cnf_activate_clause(s, uid);
+  if (s->discount && s->status == ATP_RUNNING) {
+    cnf_backward_demod_active_axioms(s, uid);
+  }
   return id;
 }
 
@@ -4168,10 +4467,16 @@ fn AtpStatus cnf_step(CnfState *s) {
   }
 
   if (s->discount) {
-    // Discount: the given meets the active set only now -- dropped when
-    // an active clause subsumes it, else it backward-simplifies them.
-    // Its own cpicked bit is cleared for the check so the full-scan
-    // path does not find the clause subsuming itself.
+    // Discount: the given meets the active set only now -- forward-demodulate
+    // against active unit equalities that arrived while it sat in passive,
+    // drop if subsumed, simplify via FSR, then backward-simplify active.
+    if (cnf_discount_pop_demod(s, &given_id)) {
+      s->step++;
+      cnf_flush_deferred(s);
+      return s->status;
+    }
+    // Clear cpicked for the subsumption check so the unindexed scan path
+    // does not find the clause subsuming itself.
     s->cpicked[given_id] = 0u;
     u8 sub = cnf_is_subsumed(s, s->clauses[given_id], s->cassume[given_id]);
     s->cpicked[given_id] = 1u;
@@ -4186,7 +4491,7 @@ fn AtpStatus cnf_step(CnfState *s) {
       return s->status;
     }
   }
-  if (s->fsr && cnf_forward_subresolve(s, given_id)) {
+  if (s->fsr && cnf_forward_subresolve(s, &given_id)) {
     s->step++;
     cnf_flush_deferred(s);
     return s->status;
@@ -4287,7 +4592,10 @@ fn u8 cnf_saturation_complete(const CnfState *s) {
     return 0u;
   }
   if (s->cnf_select != CNF_SELECT_NEGATIVE &&
-      s->cnf_select != CNF_SELECT_NEG_LARGEST) {
+      s->cnf_select != CNF_SELECT_NEG_LARGEST &&
+      s->cnf_select != CNF_SELECT_NEG_EQ_LARGEST &&
+      s->cnf_select != CNF_SELECT_MAXIMAL_NEG &&
+      s->cnf_select != CNF_SELECT_ALL_NEG_LARGEST) {
     return 0u;
   }
   return !s->avatar_on && !s->sos_on && s->lrs_dropped == 0u &&

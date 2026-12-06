@@ -1784,6 +1784,10 @@ static int fof_clausal_prepass_once(FolClause **cls, const u8 *ccnj, int ncl,
   cnf_set_sup(s, (u8)cfg->sup);
   cnf_set_discount(s, (u8)cfg->discount);
   long sos_mode = fof_env_long("THVM_FOL_SOS", 0);
+  if (cfg->sos != 0 && getenv("THVM_FOL_SOS") == NULL) {
+    sos_mode = cfg->sos;
+    s->sos_on = sos_mode > 0;
+  }
 #ifdef THVM_TPTP_EMBEDDED
   if (cfg->sos != 0) {
     sos_mode = cfg->sos;
@@ -1791,7 +1795,8 @@ static int fof_clausal_prepass_once(FolClause **cls, const u8 *ccnj, int ncl,
   }
   long fsr = cfg->fsr;
 #else
-  long fsr = fof_env_long("THVM_FOL_FSR", 0);
+  long fsr = (getenv("THVM_FOL_FSR") != NULL) ? fof_env_long("THVM_FOL_FSR", 0)
+                                              : cfg->fsr;
 #endif
   cnf_set_fsr(s, (u8)(fsr == 1 || (fsr == 2 && cfg->discount)));
   cnf_set_awr(s, cfg->awr_age, cfg->awr_wt);

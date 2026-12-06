@@ -234,16 +234,26 @@ clausal search. Every stage runs inside the Wolfram Kernel.
 ### Configure a single clausal attempt
 
 `"Strategy" -> "Resolution"` runs one resolution attempt with ordered
-rewriting and paramodulation. `"Strategy" -> "GoalPredicates"` runs the
-`sup-pred` superposition attempt, which selects premises that share a
-predicate with the goal. The latter uses its own relevance filter.
+rewriting and paramodulation. `"Strategy" -> "Superposition"` runs one
+Discount-loop superposition attempt (with AVATAR enabled by default) and
+accepts the same relevance, ordering, selection and splitting options.
+`"Strategy" -> "GoalPredicates"` runs the `sup-pred` superposition attempt,
+which selects premises that share a predicate with the goal. The latter
+uses its own relevance filter.
 
-`"LiteralSelection"` accepts `None`, `"Negative"`, `"Positive"` and
-`"LargestNegative"`. `"AVATAR" -> True` enables splitting across the
-search. `"AVATAR" -> "Goal"` restricts it to input clauses and clauses
-derived from the goal. Both options default to `Automatic` and use
-the strategy's settings. Providing either option with an automatic
-strategy selects `"Resolution"`.
+`"LiteralSelection"` accepts `None`, `"Negative"`, `"Positive"`,
+`"LargestNegative"`, `"LargestNegativeEquality"` (preferring negative
+equalities, then largest negative literal), `"Largest"` (single largest
+literal of either polarity, tie-breaking positive first, incomplete),
+`"MaximalNegative"` (select a negative literal only when it is maximal),
+`"AllNegativeLargest"` (select the largest negative literal only in
+all-negative clauses) and `"LargestNegativePreference"` (prefer negative
+equalities, then largest literal of either polarity, tie-breaking negative
+first, incomplete).
+`"AVATAR" -> True` enables splitting across the search. `"AVATAR" -> "Goal"`
+restricts it to input clauses and clauses derived from the goal. Both
+options default to `Automatic` and use the strategy's settings. Providing
+either option with an automatic strategy selects `"Resolution"`.
 
 `"SetOfSupport" -> "Passive"` keeps the background input clauses in
 the passive queue. Inferences still require a parent derived from the
