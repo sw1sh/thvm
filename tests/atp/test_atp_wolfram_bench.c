@@ -632,70 +632,7 @@ static void goal_hn_leftid(Term *l, Term *r) {
 // the engine owns the heap roots).
 
 #include <ctype.h>
-
-#define PR_MAX_SYMS 512u
-#define PR_MAX_VARS 128u
-#define PR_MAX_EQNS 256u
-#define PR_NAME_LEN 64u
-
-typedef struct {
-  char name[PR_NAME_LEN];
-  u32  arity;
-} PrSym;
-
-// User symbols get labels PR_LABEL_BASE.. in declaration order; labels 1
-// and 2 are ATP_RESERVED_LABEL_MIN_CONST / _MIN_CONST2 (the engine's FVI
-// grounding constants, see thvm_atp_init) -- same convention as the WL
-// encoder (encodeAtpTermInit pre-seeds cAtp1/cAtp2 and starts users at 3).
-#define PR_LABEL_BASE 3u
-
-typedef struct {
-  char  path[1024];
-  PrSym syms[PR_MAX_SYMS];
-  u32   n_syms;
-  char  vars[PR_MAX_VARS][PR_NAME_LEN];
-  u32   n_vars;
-  u32   weights[PR_MAX_SYMS + PR_LABEL_BASE];     // by label, label 0 unused
-  u32   precedence[PR_MAX_SYMS + PR_LABEL_BASE];  // by label; higher = greater
-  Term  eq_l[PR_MAX_EQNS], eq_r[PR_MAX_EQNS];
-  u32   n_eqns;
-  // Goal-derived seed per equation (spb=goal derivation tracking):
-  // 1 on the tgt definitions naming CONJECTURE subterms and on the
-  // conjecture-role units themselves (THVM_ATP_TGT_EQNS indices).  The
-  // engine feed marks these via thvm_atp_mark_gd_next; zero-init (the
-  // struct is a static) keeps everything else unseeded.
-  u8    eq_gd[PR_MAX_EQNS];
-  // Fresh definitional symbols introduced by pr_flatten_goal /
-  // pr_tgt_transform: syms[fresh_sym_base .. fresh_sym_base +
-  // n_fresh_syms).  The proof emitter sources axioms mentioning them
-  // as introduced(definition) rather than file(...) -- a label-range
-  // test, immune to user symbols that happen to spell sF*/sFlat*.
-  u32   fresh_sym_base;
-  u32   n_fresh_syms;
-  // Definition provenance for the proof emitter: eq_def[e] is the fresh
-  // label equation e DEFINES (0 = not a definition), and
-  // sym_def_trace[label - PR_LABEL_BASE] the trace id the engine gave
-  // that definition at the feed.  A tgt-folded conjecture unit can
-  // have the very same shape (sF89(X1,X2) = b) -- only this identity
-  // tells the defining record apart.
-  u32   eq_def[PR_MAX_EQNS];
-  u32   sym_def_trace[PR_MAX_SYMS];
-  // needle (THVM_ATP_DRC_NEEDLE): eq_l/eq_r[0 .. n_orig_eqns) is the
-  // pre-transform EQUATIONS block -- snapshotted in main() right after
-  // pr_load_terms, before pr_tgt_transform / pr_flatten_goal /
-  // pr_distrib_transform append any definitional equations.  Threaded
-  // into the engine via thvm_atp_set_orig_axioms as the needle's
-  // post-unfold instance-match targets.
-  u32   n_orig_eqns;
-  // Multi-goal CONCLUSION block (Waldmeister's parser keeps a
-  // list_of_conclusions; -auto proves every goal in one run).
-  // goal_l/goal_r stay the FIRST goal so all single-goal code paths
-  // (signature walk, MNF gate, alignment tooling) read exactly what
-  // they always read.
-  Term  goals_l[64], goals_r[64];
-  u32   n_goals;
-  Term  goal_l, goal_r;
-} PrProblem;
+#include "../../tools/atp_cli/pr_problem.h"
 
 // The static gate replica (tools/atp_cli/problem_features.c) reads back the
 // .pr it emits; while it holds this trap a parse error returns there with
@@ -715,6 +652,8 @@ static void pr_die(const PrProblem *pr, const char *msg, const char *at) {
           pr->path, msg, (at != NULL) ? " at: " : "", (at != NULL) ? at : "");
   exit(2);
 }
+
+#include "../../tools/atp_cli/pr_reader.c"
 
 // Mark every 0-ary constructor label occurring in `t` (an axiom side).  Used by
 // the -auto weight heuristic to tell "defined operator" constants (which appear
@@ -1005,235 +944,6 @@ static u8 pr_is_verband(const PrProblem *pr) {
     if (has_a && has_c) n_good++;
   }
   return n_good >= 2u;
-}
-
-// Label of `name[0..n)`, or 0 when unknown.
-static u32 pr_sym_find(const PrProblem *pr, const char *s, size_t n) {
-  for (u32 i = 0; i < pr->n_syms; i++) {
-    if (strlen(pr->syms[i].name) == n &&
-        memcmp(pr->syms[i].name, s, n) == 0) {
-      return i + PR_LABEL_BASE;
-    }
-  }
-  return 0u;
-}
-
-static int pr_var_find(const PrProblem *pr, const char *s, size_t n) {
-  for (u32 i = 0; i < pr->n_vars; i++) {
-    if (strlen(pr->vars[i]) == n && memcmp(pr->vars[i], s, n) == 0) {
-      return (int)i;
-    }
-  }
-  return -1;
-}
-
-// `name: ANY ANY -> ANY` -- one symbol declaration; arity = #ANY before ->.
-static void pr_sig_line(PrProblem *pr, const char *body) {
-  const char *colon = strchr(body, ':');
-  if (colon == NULL) return;  // blank continuation
-  const char *a = body;
-  while (isspace((unsigned char)*a)) a++;
-  const char *b = colon;
-  while (b > a && isspace((unsigned char)b[-1])) b--;
-  if (b == a) pr_die(pr, "empty symbol name", body);
-  if (pr->n_syms >= PR_MAX_SYMS) pr_die(pr, "too many symbols", body);
-  PrSym *sy = &pr->syms[pr->n_syms++];
-  size_t n = (size_t)(b - a);
-  if (n >= PR_NAME_LEN) pr_die(pr, "symbol name too long", a);
-  memcpy(sy->name, a, n);
-  sy->name[n] = '\0';
-  const char *arrow = strstr(colon, "->");
-  if (arrow == NULL) pr_die(pr, "signature line without ->", body);
-  u32 ar = 0;
-  for (const char *p = colon + 1; p + 2 < arrow; p++) {
-    if (strncmp(p, "ANY", 3) == 0) { ar++; p += 2; }
-  }
-  sy->arity = ar;
-}
-
-// ORDERING content: "KBO", then `a=1, b=1, ...` weight pairs, then the
-// `a > b > c` precedence chain (symbols in DESCENDING precedence).
-static void pr_ord_line(PrProblem *pr, const char *body) {
-  if (strstr(body, "LPO") != NULL) pr_die(pr, "LPO ordering unsupported", body);
-  int is_chain = (strchr(body, '>') != NULL);
-  int is_weights = !is_chain && (strchr(body, '=') != NULL);
-  if (!is_chain && !is_weights) return;  // the "KBO" line
-  u32 rank = 0;
-  if (is_chain) {
-    // count chain symbols first so the head gets the highest rank;
-    // ranks sit above the reserved labels' 1/2 so the FVI minimal
-    // constant stays precedence-minimal (the WL-encoder layout).
-    for (const char *p = body; *p != '\0'; p++) {
-      if (*p == '>') rank++;
-    }
-    rank += PR_LABEL_BASE;  // n separators = n+1 symbols, base offset
-  }
-  const char *p = body;
-  while (*p != '\0') {
-    while (*p != '\0' && !(isalnum((unsigned char)*p) || *p == '_')) p++;
-    if (*p == '\0') break;
-    size_t n = 0;
-    while (isalnum((unsigned char)p[n]) || p[n] == '_') n++;
-    u32 lab = pr_sym_find(pr, p, n);
-    if (lab == 0u) pr_die(pr, "ORDERING names unknown symbol", p);
-    if (is_weights) {
-      const char *q = p + n;
-      while (*q == ' ') q++;
-      if (*q != '=') pr_die(pr, "expected = in weight pair", p);
-      pr->weights[lab] = (u32)strtoul(q + 1, (char **)&q, 10);
-      p = q;
-    } else {
-      pr->precedence[lab] = rank--;
-      p += n;
-    }
-  }
-}
-
-// `X1, X2, X3: ANY` -- variable names, in declaration order = fv ids.
-static void pr_vars_line(PrProblem *pr, const char *body) {
-  const char *colon = strchr(body, ':');
-  const char *end = (colon != NULL) ? colon : body + strlen(body);
-  const char *p = body;
-  while (p < end) {
-    while (p < end && !(isalnum((unsigned char)*p) || *p == '_')) p++;
-    if (p >= end) break;
-    size_t n = 0;
-    while (isalnum((unsigned char)p[n]) || p[n] == '_') n++;
-    if (pr->n_vars >= PR_MAX_VARS) pr_die(pr, "too many variables", p);
-    if (n >= PR_NAME_LEN) pr_die(pr, "variable name too long", p);
-    memcpy(pr->vars[pr->n_vars], p, n);
-    pr->vars[pr->n_vars][n] = '\0';
-    pr->n_vars++;
-    p += n;
-  }
-}
-
-typedef enum {
-  PR_SEC_NONE, PR_SEC_SIG, PR_SEC_ORD, PR_SEC_VARS,
-  PR_SEC_EQNS, PR_SEC_CONCL, PR_SEC_OTHER,
-} PrSec;
-
-// One pass over the file, dispatching content to `on_line(sec, body)`.
-static void pr_walk(PrProblem *pr,
-                    void (*on_line)(PrProblem *, PrSec, const char *)) {
-  FILE *fp = fopen(pr->path, "r");
-  if (fp == NULL) pr_die(pr, PR_DIE_OPEN, NULL);
-  g_pr_walk_fp = fp;
-  char line[8192];
-  PrSec sec = PR_SEC_NONE;
-  while (fgets(line, sizeof line, fp) != NULL) {
-    const char *body = line;
-    if (!isspace((unsigned char)line[0]) && line[0] != '\0') {
-      if      (strncmp(line, "SIGNATURE", 9)  == 0) { sec = PR_SEC_SIG;   body = line + 9; }
-      else if (strncmp(line, "ORDERING", 8)   == 0) { sec = PR_SEC_ORD;   body = line + 8; }
-      else if (strncmp(line, "VARIABLES", 9)  == 0) { sec = PR_SEC_VARS;  body = line + 9; }
-      else if (strncmp(line, "EQUATIONS", 9)  == 0) { sec = PR_SEC_EQNS;  body = line + 9; }
-      else if (strncmp(line, "CONCLUSION", 10) == 0) { sec = PR_SEC_CONCL; body = line + 10; }
-      else { sec = PR_SEC_OTHER; continue; }
-    }
-    on_line(pr, sec, body);
-  }
-  g_pr_walk_fp = NULL;
-  fclose(fp);
-}
-
-static void pr_header_line(PrProblem *pr, PrSec sec, const char *body) {
-  switch (sec) {
-    case PR_SEC_SIG:  pr_sig_line(pr, body);  break;
-    case PR_SEC_ORD:  pr_ord_line(pr, body);  break;
-    case PR_SEC_VARS: pr_vars_line(pr, body); break;
-    default: break;
-  }
-}
-
-// Phase 1 (before thvm_atp_init): signature + ordering + variables.
-static void pr_load_header(const char *path, PrProblem *pr) {
-  memset(pr, 0, sizeof *pr);
-  snprintf(pr->path, sizeof pr->path, "%s", path);
-  pr_walk(pr, pr_header_line);
-  if (pr->n_syms == 0u) pr_die(pr, "no SIGNATURE symbols", NULL);
-  for (u32 i = 0; i < pr->n_syms; i++) {
-    if (pr->weights[i + PR_LABEL_BASE] == 0u) {
-      pr->weights[i + PR_LABEL_BASE] = 1u;  // WM default
-    }
-  }
-  // Reserved FVI constants: KBO weight 1, precedence below every user
-  // symbol (1 < 2 < PR_LABEL_BASE <= user chain ranks).
-  pr->weights[1] = 1u;
-  pr->weights[2] = 1u;
-  pr->precedence[1] = 1u;
-  pr->precedence[2] = 2u;
-}
-
-// Recursive-descent prefix-term parser: `name(arg,arg)` / `name` / var.
-static const char *pr_term(PrProblem *pr, const char *s, Term *out) {
-  while (*s == ' ') s++;
-  size_t n = 0;
-  while (isalnum((unsigned char)s[n]) || s[n] == '_') n++;
-  if (n == 0) pr_die(pr, "expected identifier", s);
-  int v = pr_var_find(pr, s, n);
-  if (v >= 0) {
-    *out = term_new_fvr((u32)v);
-    return s + n;
-  }
-  u32 lab = pr_sym_find(pr, s, n);
-  if (lab == 0u) pr_die(pr, "unknown symbol in term", s);
-  const PrSym *sy = &pr->syms[lab - PR_LABEL_BASE];
-  const char *p = s + n;
-  Term kids[8];
-  u32 k = 0;
-  if (*p == '(') {
-    p++;
-    for (;;) {
-      if (k >= 8u) pr_die(pr, "arity > 8", s);
-      p = pr_term(pr, p, &kids[k]);
-      k++;
-      if (*p == ',') { p++; continue; }
-      if (*p == ')') { p++; break; }
-      pr_die(pr, "expected , or ) in term", p);
-    }
-  }
-  if (k != sy->arity) pr_die(pr, "arity mismatch", s);
-  *out = term_new_ctr(lab, (k > 0u) ? kids : NULL, k);
-  return p;
-}
-
-// `lhs = rhs` -- both sides full terms, nothing but whitespace around them.
-static void pr_eq_line(PrProblem *pr, const char *body, Term *l, Term *r) {
-  const char *eq = strchr(body, '=');
-  if (eq == NULL) pr_die(pr, "equation line without =", body);
-  const char *p = pr_term(pr, body, l);
-  while (*p == ' ') p++;
-  if (p != eq) pr_die(pr, "junk before = in equation", p);
-  p = pr_term(pr, eq + 1, r);
-  while (*p == ' ' || *p == '\n' || *p == '\r') p++;
-  if (*p != '\0') pr_die(pr, "junk after equation", p);
-}
-
-static void pr_terms_line(PrProblem *pr, PrSec sec, const char *body) {
-  const char *p = body;
-  while (isspace((unsigned char)*p)) p++;
-  if (*p == '\0') return;
-  if (sec == PR_SEC_EQNS) {
-    if (pr->n_eqns >= PR_MAX_EQNS) pr_die(pr, "too many equations", body);
-    pr_eq_line(pr, body, &pr->eq_l[pr->n_eqns], &pr->eq_r[pr->n_eqns]);
-    pr->n_eqns++;
-  } else if (sec == PR_SEC_CONCL) {
-    if (pr->n_goals >= 64u) pr_die(pr, "too many CONCLUSION lines", body);
-    pr_eq_line(pr, body, &pr->goals_l[pr->n_goals], &pr->goals_r[pr->n_goals]);
-    if (pr->n_goals == 0u) {
-      pr->goal_l = pr->goals_l[0];
-      pr->goal_r = pr->goals_r[0];
-    }
-    pr->n_goals++;
-  }
-}
-
-// Phase 2 (after thvm_atp_init, at the goal-dispatch site): the terms.
-static void pr_load_terms(PrProblem *pr) {
-  pr_walk(pr, pr_terms_line);
-  if (pr->n_eqns == 0u) pr_die(pr, "no EQUATIONS", NULL);
-  if (pr->goal_l == 0)  pr_die(pr, "no CONCLUSION", NULL);
 }
 
 // --- Twee/Vampire-style GOAL FLATTENING (THVM_ATP_FLATTEN_GOAL) -------
@@ -1875,7 +1585,7 @@ static void pr_sym_prec(PrProblem *prp, const char *symprec,
   }
 }
 
-int main(int argc, char **argv) {
+static int atp_bench_run(int argc, char **argv, const char *pr_text) {
   thvm_init();
 
   const char *goal = (argc > 1) ? argv[1] : "thm";
@@ -1886,12 +1596,12 @@ int main(int argc, char **argv) {
   // KboConfig below carries the file's signature + ordering.
   static PrProblem prp;
   g_atp_bench_pr = (void *)&prp;
-  int pr_mode = (strstr(goal, ".pr") != NULL);
-  if (pr_mode) pr_load_header(goal, &prp);
+  int pr_mode = pr_text != NULL || strstr(goal, ".pr") != NULL;
+  if (pr_mode) pr_load_header(goal, pr_text, &prp);
   // Load the equation/goal terms up front too (they only need thvm_init, done
   // above) so the -auto weight heuristic below can inspect the axioms before
   // the KBO config is finalised.  The later pr_load_terms call is guarded.
-  if (pr_mode) pr_load_terms(&prp);
+  if (pr_mode) pr_load_terms(&prp, pr_text);
   // needle (THVM_ATP_DRC_NEEDLE): snapshot the pre-transform axiom
   // count -- the raw EQUATIONS block -- before pr_tgt_transform /
   // pr_flatten_goal / pr_distrib_transform below append any fresh
@@ -3286,7 +2996,7 @@ int main(int argc, char **argv) {
     }
   }
   if (pr_mode) {
-    if (prp.n_eqns == 0u) pr_load_terms(&prp);
+    if (prp.n_eqns == 0u) pr_load_terms(&prp, pr_text);
     // Folded-signature band for the drc=off analog: the fresh
     // definitional symbols (pr_flatten_goal / pr_tgt_transform /
     // pr_distrib_transform) occupy the contiguous label range starting
@@ -4041,4 +3751,8 @@ int main(int argc, char **argv) {
   thvm_atp_history_finish(s, (u32)st);
   thvm_atp_free(s);
   return (st == ATP_PROVED) ? 0 : 1;
+}
+
+int main(int argc, char **argv) {
+  return atp_bench_run(argc, argv, NULL);
 }

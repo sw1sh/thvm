@@ -12,6 +12,9 @@ first-order form (FOF) before the FOF front end reads the problem. No later
 stage sees a sort: the clausifier, the encodings, the clausal pre-pass and
 the completion engine run on the translated problem as on any FOF problem,
 and the SZS status is the FOF one (Theorem when the conjecture is proved).
+FindProof passes its generated Waldmeister problem to completion in memory.
+`--keep-pr` writes the problem and runs completion through the `.pr` file
+reader. Both inputs use the same signature, ordering and term parser.
 
 The code is `tools/atp_cli/tff_erase.c`, with the arithmetic in
 `tools/atp_cli/tff_arith.c` (numerals, evaluation, axioms),

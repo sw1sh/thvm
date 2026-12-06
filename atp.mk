@@ -498,7 +498,7 @@ $(BIN)/test_atp_ac_abelian_repro: tests/atp/test_atp_ac_abelian_repro.c $(SRC) |
 # paclet dylib); it stays runtime-gated on AtpState.use_mnf, which the
 # WALDMEISTER preset arms for GROUND goals to match `wmcli -auto`'s
 # zb=mnf goal treatment.  Completion-only goals leave it inert.
-$(BIN)/test_atp_wolfram_bench: tests/atp/test_atp_wolfram_bench.c $(SRC) | $(BIN)
+$(BIN)/test_atp_wolfram_bench: tests/atp/test_atp_wolfram_bench.c tools/atp_cli/pr_reader.c tools/atp_cli/pr_problem.h $(SRC) | $(BIN)
 	$(CC) $(CFLAGS) $(TEST_DEFINES) $(ATP_DEFINES) \
 	  -DTHVM_ATP_AC -DATP_MNF \
 	  -o $@ $< $(TEST_LDFLAGS)
@@ -541,7 +541,7 @@ $(BIN)/test_atp_deep_cp: tests/atp/test_atp_deep_cp.c tests/atp/deep_stack.h $(S
 # FindProof's proof-output walks (tools/atp_cli/szs.c, tools/proof_check.c)
 # on deep terms, over FindProof's translation unit without its main.
 $(BIN)/test_atp_cli_deep: tests/atp/test_atp_cli_deep.c tests/atp/deep_stack.h tools/thvm_atp_cli.c \
-    tools/proof_check.c $(wildcard tools/atp_cli/*.c) \
+    tools/proof_check.c $(wildcard tools/atp_cli/*.c tools/atp_cli/*.h) \
     tests/atp/test_atp_wolfram_bench.c $(SRC) | $(BIN)
 	$(CC) $(CFLAGS) $(TEST_DEFINES) $(ATP_DEFINES) \
 	  -DTHVM_ATP_AC -DATP_MNF \
@@ -552,7 +552,7 @@ $(BIN)/test_atp_cli_deep: tests/atp/test_atp_cli_deep.c tests/atp/deep_stack.h t
 # path as the bench (includes its TU, so a CLI run with equal knobs is
 # byte-identical to a bench run).  bin/thvm-atp is a compatibility
 # alias for existing harnesses.
-$(BIN)/FindProof: tools/thvm_atp_cli.c tools/proof_check.c $(wildcard tools/atp_cli/*.c) tests/atp/test_atp_wolfram_bench.c $(SRC) | $(BIN)
+$(BIN)/FindProof: tools/thvm_atp_cli.c tools/proof_check.c $(wildcard tools/atp_cli/*.c tools/atp_cli/*.h) tests/atp/test_atp_wolfram_bench.c $(SRC) | $(BIN)
 	$(CC) $(CFLAGS) $(TEST_DEFINES) $(ATP_DEFINES) \
 	  -DTHVM_ATP_AC -DATP_MNF \
 	  -o $@ $< $(TEST_LDFLAGS)
@@ -562,7 +562,7 @@ $(BIN)/thvm-atp: $(BIN)/FindProof
 
 # Problem features phi(p) and the static gate replica: the FindProof TU
 # with its main renamed (FINDPROOF_LIB), the same defines as FindProof.
-$(BIN)/test_atp_problem_features: tests/atp/test_atp_problem_features.c tools/thvm_atp_cli.c tools/proof_check.c $(wildcard tools/atp_cli/*.c) tests/atp/test_atp_wolfram_bench.c $(SRC) | $(BIN)
+$(BIN)/test_atp_problem_features: tests/atp/test_atp_problem_features.c tools/thvm_atp_cli.c tools/proof_check.c $(wildcard tools/atp_cli/*.c tools/atp_cli/*.h) tests/atp/test_atp_wolfram_bench.c $(SRC) | $(BIN)
 	$(CC) $(CFLAGS) $(TEST_DEFINES) $(ATP_DEFINES) \
 	  -DTHVM_ATP_AC -DATP_MNF \
 	  -o $@ $< $(TEST_LDFLAGS)
@@ -570,14 +570,14 @@ $(BIN)/test_atp_problem_features: tests/atp/test_atp_problem_features.c tools/th
 # Typed first-order input (tools/atp_cli/tff_erase.c): the translation and
 # FindProof's status on tests/atp/data/tff/, over the FindProof TU with its
 # main renamed (FINDPROOF_LIB), the same defines as FindProof.
-$(BIN)/test_atp_tff: tests/atp/test_atp_tff.c tools/thvm_atp_cli.c tools/proof_check.c $(wildcard tools/atp_cli/*.c) tests/atp/test_atp_wolfram_bench.c $(SRC) | $(BIN)
+$(BIN)/test_atp_tff: tests/atp/test_atp_tff.c tools/thvm_atp_cli.c tools/proof_check.c $(wildcard tools/atp_cli/*.c tools/atp_cli/*.h) tests/atp/test_atp_wolfram_bench.c $(SRC) | $(BIN)
 	$(CC) $(CFLAGS) $(TEST_DEFINES) $(ATP_DEFINES) \
 	  -DTHVM_ATP_AC -DATP_MNF \
 	  -o $@ $< $(TEST_LDFLAGS)
 
 # The finite model builder (tools/atp_cli/fmb.c): FindProof's models on
 # tests/atp/data/fmb/, over the FindProof TU like test_atp_tff.
-$(BIN)/test_atp_fmb: tests/atp/test_atp_fmb.c tools/thvm_atp_cli.c tools/proof_check.c $(wildcard tools/atp_cli/*.c) tests/atp/test_atp_wolfram_bench.c $(SRC) | $(BIN)
+$(BIN)/test_atp_fmb: tests/atp/test_atp_fmb.c tools/thvm_atp_cli.c tools/proof_check.c $(wildcard tools/atp_cli/*.c tools/atp_cli/*.h) tests/atp/test_atp_wolfram_bench.c $(SRC) | $(BIN)
 	$(CC) $(CFLAGS) $(TEST_DEFINES) $(ATP_DEFINES) \
 	  -DTHVM_ATP_AC -DATP_MNF \
 	  -o $@ $< $(TEST_LDFLAGS)
@@ -585,7 +585,7 @@ $(BIN)/test_atp_fmb: tests/atp/test_atp_fmb.c tools/thvm_atp_cli.c tools/proof_c
 # Higher-order input (tools/atp_cli/thf_encode.c): the TF0 encoding and
 # FindProof's status on tests/atp/data/thf/, over the FindProof TU with its
 # main renamed (FINDPROOF_LIB), the same defines as FindProof.
-$(BIN)/test_atp_thf: tests/atp/test_atp_thf.c tools/thvm_atp_cli.c tools/proof_check.c $(wildcard tools/atp_cli/*.c) tests/atp/test_atp_wolfram_bench.c $(SRC) | $(BIN)
+$(BIN)/test_atp_thf: tests/atp/test_atp_thf.c tools/thvm_atp_cli.c tools/proof_check.c $(wildcard tools/atp_cli/*.c tools/atp_cli/*.h) tests/atp/test_atp_wolfram_bench.c $(SRC) | $(BIN)
 	$(CC) $(CFLAGS) $(TEST_DEFINES) $(ATP_DEFINES) \
 	  -DTHVM_ATP_AC -DATP_MNF \
 	  -o $@ $< $(TEST_LDFLAGS)
@@ -593,14 +593,14 @@ $(BIN)/test_atp_thf: tests/atp/test_atp_thf.c tools/thvm_atp_cli.c tools/proof_c
 # FindProof --proof's leaves: a unit the front end derived cites its
 # derivation, never the problem file (tests/atp/data/fof/), over the
 # FindProof TU with its main renamed (FINDPROOF_LIB).
-$(BIN)/test_atp_proof_leaves: tests/atp/test_atp_proof_leaves.c tools/thvm_atp_cli.c tools/proof_check.c $(wildcard tools/atp_cli/*.c) tests/atp/test_atp_wolfram_bench.c $(SRC) | $(BIN)
+$(BIN)/test_atp_proof_leaves: tests/atp/test_atp_proof_leaves.c tools/thvm_atp_cli.c tools/proof_check.c $(wildcard tools/atp_cli/*.c tools/atp_cli/*.h) tests/atp/test_atp_wolfram_bench.c $(SRC) | $(BIN)
 	$(CC) $(CFLAGS) $(TEST_DEFINES) $(ATP_DEFINES) \
 	  -DTHVM_ATP_AC -DATP_MNF \
 	  -o $@ $< $(TEST_LDFLAGS)
 
 # AVATAR refutations under --proof, verified by CheckProof
 # (tests/atp/data/avatar/), over the FindProof TU with its main renamed.
-$(BIN)/test_atp_avatar: tests/atp/test_atp_avatar.c tools/thvm_atp_cli.c tools/proof_check.c $(wildcard tools/atp_cli/*.c) tests/atp/test_atp_wolfram_bench.c $(SRC) | $(BIN)
+$(BIN)/test_atp_avatar: tests/atp/test_atp_avatar.c tools/thvm_atp_cli.c tools/proof_check.c $(wildcard tools/atp_cli/*.c tools/atp_cli/*.h) tests/atp/test_atp_wolfram_bench.c $(SRC) | $(BIN)
 	$(CC) $(CFLAGS) $(TEST_DEFINES) $(ATP_DEFINES) \
 	  -DTHVM_ATP_AC -DATP_MNF \
 	  -o $@ $< $(TEST_LDFLAGS)
@@ -608,7 +608,7 @@ $(BIN)/test_atp_avatar: tests/atp/test_atp_avatar.c tools/thvm_atp_cli.c tools/p
 # Satisfiable / CounterSatisfiable from a saturation (docs/ATP/saturation.md):
 # FindProof's status on tests/atp/data/saturation/, over the FindProof TU
 # like test_atp_tff.
-$(BIN)/test_atp_saturation: tests/atp/test_atp_saturation.c tools/thvm_atp_cli.c tools/proof_check.c $(wildcard tools/atp_cli/*.c) tests/atp/test_atp_wolfram_bench.c $(SRC) | $(BIN)
+$(BIN)/test_atp_saturation: tests/atp/test_atp_saturation.c tools/thvm_atp_cli.c tools/proof_check.c $(wildcard tools/atp_cli/*.c tools/atp_cli/*.h) tests/atp/test_atp_wolfram_bench.c $(SRC) | $(BIN)
 	$(CC) $(CFLAGS) $(TEST_DEFINES) $(ATP_DEFINES) \
 	  -DTHVM_ATP_AC -DATP_MNF \
 	  -o $@ $< $(TEST_LDFLAGS)

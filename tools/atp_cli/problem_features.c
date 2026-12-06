@@ -267,8 +267,8 @@ static int phi_pr_read(const char *path, PrProblem *p) {
     return (strcmp(g_pr_die_trap_why, PR_DIE_OPEN) == 0) ? PHI_PR_IO
                                                           : PHI_PR_DIED;
   }
-  pr_load_header(path, p);
-  pr_load_terms(p);
+  pr_load_header(path, NULL, p);
+  pr_load_terms(p, NULL);
   g_pr_die_trap = NULL;
   return PHI_PR_OK;
 }

@@ -413,7 +413,7 @@ wl-cross: wl-mac wl-linux-x64 wl-linux-arm64 wl-win-x64 wl-findproof-cross
 # never calls.  No Windows build: Clausal.wl reports it missing there.
 .PHONY: wl-findproof-cross
 WL_FP_FLAGS = -std=c11 -O2 -w -D_GNU_SOURCE $(ATP_DEFINES) -DTHVM_ATP_AC -DATP_MNF
-WL_FP_SRC   = tools/thvm_atp_cli.c tools/proof_check.c $(wildcard tools/atp_cli/*.c) tests/atp/test_atp_wolfram_bench.c $(SRC)
+WL_FP_SRC   = tools/thvm_atp_cli.c tools/proof_check.c $(wildcard tools/atp_cli/*.c tools/atp_cli/*.h) tests/atp/test_atp_wolfram_bench.c $(SRC)
 WL_FP_TARGET_Linux-x86-64  := x86_64-linux-musl -static
 WL_FP_TARGET_Linux-ARM64   := aarch64-linux-musl -static
 WL_FP_TARGET_MacOSX-ARM64  := aarch64-macos

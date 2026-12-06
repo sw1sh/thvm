@@ -1722,10 +1722,11 @@ int main(int argc, char **argv) {
     return 2;
   }
 
-  // TPTP input -> temp .pr (detected by content: a cnf( / fof( block).
+  // TPTP input is detected by content and converted to completion input.
   g_cli_problem = file;
   const char *run_file = file;
-  char tmp_pr[1024] = "";
+  char pr_path[1024] = "";
+  char *pr_text = NULL;
   {
     size_t rl = 0;
     char *raw = tp_read_file(file, &rl);
@@ -2064,20 +2065,35 @@ int main(int argc, char **argv) {
       char pname[256];
       snprintf(pname, sizeof pname, "%.*s",
                (int)strcspn(base, "."), base);
-      char *pr_text = tp_emit_pr(&tp, pname);
-      if (keep_pr != 0) snprintf(tmp_pr, sizeof tmp_pr, "%s.pr", file);
-      else {
-        snprintf(tmp_pr, sizeof tmp_pr, "/tmp/thvm_atp_%d.pr", (int)getpid());
-      }
-      FILE *fp = fopen(tmp_pr, "w");
-      if (fp == NULL) { fprintf(stderr, "FindProof: cannot write %s\n", tmp_pr); return 2; }
-      fputs(pr_text, fp);
-      fclose(fp);
-      free(pr_text);
-      if (keep_pr == 2) { printf("%s\n", tmp_pr); free(tpp); return 0; }
+      pr_text = tp_emit_pr(&tp, pname);
 #undef tp
       free(tpp);
-      run_file = tmp_pr;
+      if (keep_pr) {
+        snprintf(pr_path, sizeof pr_path, "%s.pr", file);
+        FILE *fp = fopen(pr_path, "w");
+        if (fp == NULL) {
+          fprintf(stderr, "FindProof: cannot write %s\n", pr_path);
+          free(pr_text);
+          return 2;
+        }
+        int ok = fputs(pr_text, fp) >= 0;
+        ok = fclose(fp) == 0 && ok;
+        if (!ok) {
+          fprintf(stderr, "FindProof: cannot write %s\n", pr_path);
+          free(pr_text);
+          return 2;
+        }
+        if (keep_pr == 2) {
+          printf("%s\n", pr_path);
+          free(pr_text);
+          return 0;
+        }
+        free(pr_text);
+        pr_text = NULL;
+      } else {
+        snprintf(pr_path, sizeof pr_path, "/tmp/thvm_atp_%d.pr", (int)getpid());
+      }
+      run_file = pr_path;
     } else {
       // Not TPTP (no cnf( / fof( / include( record).  The input must then
       // be a genuine Waldmeister .pr file; if it is not (an empty file, a
@@ -2134,7 +2150,7 @@ int main(int argc, char **argv) {
   int slice_rebuild = emit_wall - (horn_now() - main_t0) >= 0.5;
   if ((g_horn_cd || g_cli_fof_applied || g_cli_fe_decided) && !slice_rebuild &&
       atof(wall) - (horn_now() - main_t0) < 0.5) {
-    if (tmp_pr[0] != '\0' && !keep_pr) unlink(tmp_pr);
+    free(pr_text);
     if (g_cli_fe_decided) {
       fflush(stdout);
       return 0;
@@ -2221,7 +2237,8 @@ int main(int argc, char **argv) {
   bench_argv[2] = (char *)max_steps;
   bench_argv[3] = (char *)wall;
   bench_argv[4] = NULL;
-  int rc = atp_bench_main(4, bench_argv);
+  int rc = atp_bench_run(4, bench_argv, pr_text);
+  free(pr_text);
   alarm(0);
 
   if (real_stdout >= 0) {
@@ -2262,7 +2279,6 @@ int main(int argc, char **argv) {
     }
     printf("%% SZS status %s for %s\n", tag, file);
   }
-  if (tmp_pr[0] != '\0' && !keep_pr) unlink(tmp_pr);
   if (g_atp_bench_status == (int)ATP_PROVED || g_cli_fe_decided ||
       sat_claim) {
     return 0;
