@@ -1069,6 +1069,42 @@ static void test_typed_skolem_function(void) {
   i10_arena_free();
 }
 
+static void test_typed_equality_resolution(void) {
+  char why[512];
+  setenv("THVM_ATP_TYPED_PROOF", "1", 1);
+  g_cli_want_proof = 1;
+  char *input = erase(
+      "tff(s_type,type,s:$tType). tff(a_type,type,a:s)."
+      "tff(b_type,type,b:s). tff(f_type,type,f:(s*s)>s)."
+      "tff(t_type,type,t:$tType). tff(c_type,type,c:t)."
+      "tff(q_type,type,q:t>$o). tff(other,axiom,q(c))."
+      "tff(comm,axiom, ! [X:s,Y:s] : f(X,Y) = f(Y,X))."
+      "tff(singleton,axiom, ! [X:s] : X=a).", why, sizeof why);
+  const char *tag = input != NULL ? te_tag_of("s") : NULL;
+  check(tag != NULL && g_prov_lift != NULL, "typed equality resolution", "retain the sort tag for lifting");
+  if (tag == NULL || g_prov_lift == NULL) {
+    free(input);
+    return;
+  }
+  free(input);
+
+  const char *trace = i10_fmt("%% SZS output start Proof for input\n"
+      "cnf(c0, axiom, f(X,Y) = f(Y,X), file('input', comm)).\n"
+      "cnf(c1, negated_conjecture, f(a,b) != f(b,a), file('input', goal)).\n"
+      "cnf(p1, plain, f(a,b) != f(a,b), inference(demodulation, [status(thm)], [c1,c0])).\n"
+      "cnf(p2, plain, $false, inference(equality_resolution, [status(thm)], [p1])).\n"
+      "cnf(tag_fixed, axiom, %s(a) = a, introduced(definition, [new_symbols(definition, [%s])])).\n"
+      "%% SZS output end Proof for input\n", tag, tag);
+  char *lifted = tff_proof_lift(trace);
+  check(lifted != NULL && strstr(lifted, "tff(p1, plain, f(a,b) != f(a,b), inference(demodulation") != NULL &&
+        strstr(lifted, "tff(p2, plain, $false, inference(equality_resolution") != NULL,
+        "typed equality resolution", "retain the disequality premise of equality resolution");
+  check(lifted != NULL && strstr(lifted, "tff(tag_fixed, plain, $true,") != NULL,
+        "typed equality resolution", "simplify the fixed point introduced by sort-tag erasure");
+  free(lifted);
+  i10_arena_free();
+}
+
 static void test_clausal_precedence(void) {
   thvm_init();
   enum { COMMON = 1u, RARE = 2u, UNIT = 3u, GOAL = 4u, LABELS = 5u };
@@ -1121,6 +1157,7 @@ int main(int argc, char **argv) {
   test_monotyped_sine();
   test_typed_avatar();
   test_typed_skolem_function();
+  test_typed_equality_resolution();
   test_clausal_precedence();
   printf("test_atp_tff: %d checks, %d failed\n", g_checks, g_fails);
   return g_fails != 0;

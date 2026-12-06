@@ -99,8 +99,10 @@ proof cites them as `introduced(definition, [new_symbols(definition,
 The in-process clausal solver can lift a TF0 refutation back to typed
 TSTP. It constrains variable and Skolem sorts from the input signature,
 interprets each sort tag as the identity on that sort, and emits typed
-binders and Skolem witness bindings. It keeps the original untyped
-refutation if a sort is ambiguous or inconsistent, or if a proof
+binders and Skolem witness bindings. The lift simplifies equalities made
+reflexive by sort-tag erasure and keeps reflexive disequalities already
+present in the clausal trace for equality resolution. It keeps the original
+untyped refutation if a sort is ambiguous or inconsistent, or if a proof
 contains a symbol it cannot recover. At the command line,
 `--typed-proof=1` requests the same reconstruction and includes the
 input signature in the proof text. The in-process proof uses the

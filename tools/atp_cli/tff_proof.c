@@ -183,34 +183,33 @@ static TffProofValue tff_proof_term(TffProof *proof, I10Term *term, int depth) {
   return (TffProofValue){0, sym->res};
 }
 
-static void tff_proof_form(TffProof *proof, I10Form *form, int depth) {
+static I10Form *tff_proof_form(TffProof *proof, I10Form *form, int depth) {
   if (depth > 512 || cli_fe_late()) {
     tff_proof_fail();
   }
   if (form->kind == I10F_LIT) {
     I10Atom *a = form->lit->a;
+    int was_reflexive = a->eq && i10_eq_term(a->l, a->r);
     TffProofValue lhs = tff_proof_term(proof, a->l, 0);
     TffProofValue rhs = a->eq ? tff_proof_term(proof, a->r, 0)
                              : (TffProofValue){0, "$o"};
     tff_proof_same(proof, lhs, rhs);
+    if (a->eq && !was_reflexive && i10_eq_term(a->l, a->r)) {
+      return form->lit->neg ? i10_ffalse() : i10_ftrue();
+    }
   }
   for (int i = 0; i < form->n; i++) {
-    tff_proof_form(proof, form->k[i], depth + 1);
+    form->k[i] = tff_proof_form(proof, form->k[i], depth + 1);
   }
+  return form;
 }
 
-// Simplify the reflexive equalities left by the identity interpretation.
-// Keep quantifier names and the original implication structure.
+// Propagate constants introduced by sort-tag erasure through the connectives.
 static I10Form *tff_proof_fold(I10Form *f) {
   for (int i = 0; i < f->n; i++) {
     f->k[i] = tff_proof_fold(f->k[i]);
   }
   switch (f->kind) {
-    case I10F_LIT:
-      if (f->lit->a->eq && i10_eq_term(f->lit->a->l, f->lit->a->r)) {
-        return f->lit->neg ? i10_ffalse() : i10_ftrue();
-      }
-      break;
     case I10F_AND:
     case I10F_OR: {
       int n = 0;
@@ -564,7 +563,7 @@ static char *tff_proof_lift(const char *text) {
     TffProofRecord *r = records.v[i];
     proof.record = r;
     tff_proof_binds(&proof, r, &records, &names);
-    tff_proof_form(&proof, r->form, 0);
+    r->form = tff_proof_form(&proof, r->form, 0);
   }
   for (int i = 0; i < records.n; i++) {
     TffProofRecord *r = records.v[i];
