@@ -62,8 +62,13 @@ static void atp_init_state(AtpState *s, const KboConfig *cfg, u32 step_cap) {
 #ifdef THVM_ATPFT_NORM
   g_vcp_treat.fl = NULL; g_vcp_treat.fr = NULL;
 #endif
+  g_vcp_emit.armed      = 0u;
   g_vcp_treat.armed     = 0u;
   g_vcp_treat.raw_len   = 0u;
+  g_trace_eq_nv         = 0u;
+  g_cp_push_fused       = 0u;
+  g_rdesc_push.armed    = 0u;
+  g_rdesc_store.armed   = 0u;
   g_acp_fuse.valid      = 0u;
   g_acp_fuse.twee_valid = 0u;
   // Cross-call hygiene: a prior thvm_atp_free released the previous
@@ -440,6 +445,8 @@ fn void thvm_atp_free(AtpState *s) {
   atp_guide_free(s);
   atp_wmo_free((struct AtpWmOrder *)s->wmo);
   free(s->trace);
+  free(s->trace_eq_off);
+  free(s->trace_eq_buf);
   free(s->lhs);
   free(s->rhs);
   atp_goals_release(s);
@@ -478,23 +485,20 @@ fn void thvm_atp_free(AtpState *s) {
     s->cp_packed_ft = NULL;
   }
 # endif
-  if (s->ft_arena_ptr != NULL) {
-    // THVM_ATP_FT_LIVE=1: the run's live FT cells over every arena, which
-    // must not depend on the push-batch thread count (a leak or a double
-    // free across arenas would show here).
-    if (atp_env_on("THVM_ATP_FT_LIVE")) {
+  if (s->ft_arena_ptr != NULL && atp_env_on("THVM_ATP_FT_LIVE")) {
 #ifdef THVM_ATPFT_NORM
-      sw_rename_park_release(s);
+    sw_rename_park_release(s);
 #endif
-      fprintf(stderr, "ft-live cells=%llu\n",
-              (unsigned long long)(((AtpFt *)s->ft_arena_ptr)->n_persistent_alive +
-                                   atp_push_pool_live(s)));
-    }
+    fprintf(stderr, "ft-live cells=%llu\n",
+            (unsigned long long)(((AtpFt *)s->ft_arena_ptr)->n_persistent_alive +
+                                 atp_push_pool_live(s)));
+  }
+  atp_push_pool_free(s);
+  if (s->ft_arena_ptr != NULL) {
     ft_destroy((AtpFt *)s->ft_arena_ptr);
     free(s->ft_arena_ptr);
     s->ft_arena_ptr = NULL;
   }
-  atp_push_pool_free(s);
 #endif
   // Each cp_packed[] slot is a malloc'd byte string the queue owns;
   // free every non-NULL slot (free(NULL) is a no-op) then the array.

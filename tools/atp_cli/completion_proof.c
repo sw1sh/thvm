@@ -456,6 +456,11 @@ static u64 cli_pair_canon_hash(Term l, Term r) {
 #define CLI_BRIDGE_SUCC_CAP 16384u
 #define CLI_BRIDGE_HEADROOM (1ull << 18)
 
+static int cli_bridge_low_heap(void) {
+  u64 end = gc_enabled() ? gc_from_end() : thvm_heap_cells();
+  return HEAP_NEXT >= end || end - HEAP_NEXT < CLI_BRIDGE_HEADROOM;
+}
+
 // Hash-scan all one-rewrite successors of (pl, pr); Terms are rolled
 // back per equation.  Bails (returns count so far) on low heap
 // headroom or a GC (rollback then unsafe).
@@ -468,7 +473,7 @@ static u32 cli_bridge_scan(AtpState *s, Term pl, Term pr, u32 below,
   for (u32 ti = 0; ti < scan && n < cap; ti++) {
     Term u = 0, v = 0;
     if (cli_scan_over(t0, ti)) break;
-    if (gc_from_end() - HEAP_NEXT < CLI_BRIDGE_HEADROOM) break;
+    if (cli_bridge_low_heap()) break;
     u64 hp = thvm_atp_heap_checkpoint();
     u64 g0 = gc_count();
     if (!cli_tp_cached(s, ti, &u, &v)) continue;
@@ -595,7 +600,7 @@ static u32 cli_bridge_rescue(AtpState *s, Term tl, Term tr, u32 below,
   u64 t0 = atp_now_us();
   for (u32 e = 0; e < scan; e++) {
     if (cli_scan_over(t0, e)) break;
-    if (gc_from_end() - HEAP_NEXT < CLI_BRIDGE_HEADROOM) break;
+    if (cli_bridge_low_heap()) break;
     u64 hp = thvm_atp_heap_checkpoint();
     u64 g0 = gc_count();
     Term el = 0, er = 0;

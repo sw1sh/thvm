@@ -88,8 +88,15 @@ static void tptp_reset(void) {
   g_prov_nleaf = 0;
   g_prov_funnel = NULL;
   g_prov_nfunnel = 0;
+  g_prov_unf = NULL;
+  g_prov_nunf = g_prov_unf_cap = 0;
   g_prov_def = NULL;
   g_prov_ndef = g_prov_def_cap = 0;
+  g_prov_eqg = NULL;
+  g_prov_neqg = g_prov_eqg_cap = 0;
+  g_prov_split = NULL;
+  g_prov_nsplit = g_prov_split_cap = 0;
+  g_prov_ser_fail = 0;
   g_prov_trivial_cnf = -1;
   g_prov_newsym_seen = NULL;
   g_prov_newsym_cap = 0;
@@ -103,14 +110,16 @@ static void tptp_reset(void) {
   g_curry_nfn = g_curry_dropped = 0;
   g_cli_sine_applied = 0;
   g_cli_goal_existential = 0;
-  g_fof_soft_oversize = g_fof_dropped_n = 0;
+  g_fof_soft_oversize = g_fof_ser_overflow = g_fof_dropped_n = 0;
+  g_fof_or_used = g_fof_eq_used = g_fof_not_used = g_fof_or_ncl = 0;
+  g_fof_wall_hit = 0;
   g_cur_prov_kind = PROV_NONE;
   g_cur_prov_ix = 0;
   g_fof_claim_why = "the front end has not run";
   g_tp_ren = NULL;
   g_tp_nren = g_tp_ren_cap = 0;
   g_cli_prepass_proof = NULL;
-  g_cli_fof_conjecture = g_cli_fof_trivial = 0;
+  g_cli_fof_conjecture = g_cli_fof_trivial = g_cli_fof_satref = 0;
   g_cli_tfa = g_cli_tf1 = g_cli_thf = 0;
   g_cli_relevance_ranked = 0;
   g_cli_relevance_pruned = 0;
@@ -132,6 +141,8 @@ static void tptp_reset(void) {
   fol_set_label_floor(0x10000u);
   fol_reset_skolem();
   fol_reset_tseitin();
+  thvm_lpo_set_persist(0u);
+  thvm_lpo_invalidate();
   thvm_kbo_set_persist(0u);
   thvm_kbo_invalidate();
 }

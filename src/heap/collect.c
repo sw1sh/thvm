@@ -71,6 +71,11 @@ static u64 HEAP_PERM_REQ = 0;
 fn void thvm_heap_request_perm_cells(u64 cells) { HEAP_PERM_REQ = cells; }
 
 fn u64 thvm_heap_perm_cells(void) {
+#ifdef THVM_TPTP_EMBEDDED
+  if (g_embedded_heap_cells != 0) {
+    return 0;
+  }
+#endif
   static u64 cells = ~0ull;
   if (cells == ~0ull) {
     cells = (HEAP_PERM_REQ <= (1ULL << 30)) ? HEAP_PERM_REQ : 0;
@@ -397,7 +402,7 @@ fn u64 gc_forward_loc(u64 loc) {
 
 // Evacuates `roots` in place; HEAP_NEXT ends just past the live cells.
 fn void gc_collect(Term *roots, u32 n_roots) {
-  if (!GC_ENABLED) return;
+  if (!gc_enabled()) return;
 
   GC_COUNT++;
   GC_ALO_WORK_LEN = 0;
@@ -439,7 +444,7 @@ fn void gc_collect(Term *roots, u32 n_roots) {
 // bottom of the heap: from the high space each array is the size of a whole
 // semi-space.
 fn void gc_collect_low(Term *roots, u32 n_roots) {
-  if (!GC_ENABLED) return;
+  if (!gc_enabled()) return;
   gc_collect(roots, n_roots);
   if (GC_FROM_START != 0) {
     gc_collect(roots, n_roots);

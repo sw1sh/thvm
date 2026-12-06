@@ -853,3 +853,29 @@ VerificationTest[
     {TFindProof::clausalorder, TFindProof::completionopts, TFindProof::completiontime},
     TestID -> "ATP/clausal/goal-weighted-completion-option-validation"
 ]
+
+VerificationTest[
+    With[{
+        hard = StringRiffle[{
+            "fof(comm, axiom, ! [X, Y] : f(X, Y) = f(Y, X)).",
+            "fof(assoc, axiom, ! [X, Y, Z] : f(f(X, Y), Z) = f(X, f(Y, Z))).",
+            "fof(dist, axiom, ! [X, Y, Z] : g(X, f(Y, Z)) = f(g(X, Y), g(X, Z))).",
+            "fof(gcomm, axiom, ! [X, Y] : g(X, Y) = g(Y, X)).",
+            "fof(gassoc, axiom, ! [X, Y, Z] : g(g(X, Y), Z) = g(X, g(Y, Z))).",
+            "fof(noise, axiom, h(c) = c).",
+            "fof(goal, conjecture, a = b)."
+        }, "\n"],
+        easy = "fof(eq, axiom, a = b).\nfof(noise, axiom, h(c) = c).\nfof(goal, conjecture, a = b).",
+        method = {"Clausal", "Strategy" -> "GoalWeightedCompletion", "GoalConeRequired" -> False}
+    },
+        {
+            MemberQ[{"Timeout", "ResourceOut", "GaveUp"},
+                TFindProof["TPTP" -> hard, "Status", Method -> method, TimeConstraint -> 2.5]],
+            TFindProof["TPTP" -> easy, {"Status", "UsedAxioms"},
+                Method -> {"Clausal", "Strategy" -> "GoalWeightedCompletion"}, TimeConstraint -> 5] ===
+                <|"Status" -> "Theorem", "UsedAxioms" -> {"eq"}|>
+        }
+    ],
+    {True, True},
+    TestID -> "ATP/clausal/goal-weighted-completion-embedded-perm-tail-safety"
+]

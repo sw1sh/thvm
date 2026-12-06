@@ -184,6 +184,34 @@ static void test_goal_storage(void) {
   thvm_atp_free(s);
 }
 
+static void test_packed_trace_and_reset(void) {
+  TEST_BEGIN("atp recover/packed trace and handoff reset");
+  g_vcp_emit.armed = 1u;
+  g_trace_eq_nv = 1u;
+  g_cp_push_fused = 1u;
+  g_rdesc_push.armed = 1u;
+  g_rdesc_store.armed = 1u;
+  AtpState *s = thvm_atp_init(&ordering, 100u);
+  CHECK(s != NULL);
+  if (s == NULL) {
+    return;
+  }
+  CHECK_EQ(g_vcp_emit.armed, 0u);
+  CHECK_EQ(g_trace_eq_nv, 0u);
+  CHECK_EQ(g_cp_push_fused, 0u);
+  CHECK_EQ(g_rdesc_push.armed, 0u);
+  CHECK_EQ(g_rdesc_store.armed, 0u);
+  s->trace_pack = 1u;
+  Term x = term_new_fvr(0u);
+  Term a = term_new_ctr(3u, NULL, 0u);
+  thvm_atp_add_equation(s, f(x), x);
+  CHECK(thvm_atp_set_goal(s, f(f(a)), a));
+  CHECK_EQ(thvm_atp_run(s), ATP_PROVED);
+  CHECK(s->trace_eq_off != NULL);
+  CHECK(s->trace_eq_buf != NULL);
+  thvm_atp_free(s);
+}
+
 int main(void) {
   thvm_init();
   prove_after_failure();
@@ -198,6 +226,7 @@ int main(void) {
   test_growth("atp recover/queue growth", grow_queue);
   test_growth("atp recover/queue payload replacement", replace_pair);
   test_goal_storage();
+  test_packed_trace_and_reset();
 #ifdef THVM_ATPFT_RULES
   test_growth("atp recover/flatterm scratch growth", grow_scratch);
   test_growth("atp recover/flatterm block growth", grow_blocks);
