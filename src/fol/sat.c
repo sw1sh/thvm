@@ -309,8 +309,9 @@ fn CnfState *cnf_init(u32 step_cap) {
     s->cpeq   = (u8 *)calloc(s->cap, 1);
     s->cfbl   = (u8 *)calloc(s->cap, 1);
     s->cstamp = (u32 *)calloc(s->cap, sizeof(u32));
+    s->cflag  = (u8 *)calloc(s->cap, 1);
     if (s->cact == NULL || s->cpeq == NULL || s->cfbl == NULL ||
-        s->cstamp == NULL) cnf_idx_disable(s);
+        s->cstamp == NULL || s->cflag == NULL) cnf_idx_disable(s);
   }
   s->mask_fine = s->idx_on;
   s->step_cap = (step_cap == 0u) ? 1u << 30 : step_cap;
@@ -393,17 +394,21 @@ fn void cnf_free(CnfState *s) {
   free(s->deferred_free);
   free(s->trace);
   cnf_idx_teardown(&s->idx_res);
+  cnf_idx_teardown(&s->idx_sub);
+  cnf_idx_teardown(&s->idx_peq_lhs);
   cnf_idx_teardown(&s->idx_fsub);
   cnf_idx_teardown(&s->idx_bsub);
   cnf_idx_teardown(&s->idx_bsub_f);
   cnf_idx_teardown(&s->idx_demod);
-  free(s->idx_peq);
+  free(s->idx_peq_var);
   free(s->idx_fb);
   free(s->idx_fsub_wc);
   free(s->cact);
   free(s->cpeq);
   free(s->cfbl);
   free(s->cstamp);
+  free(s->cflag);
+  free(s->ctouched);
   free(s);
 }
 
@@ -576,6 +581,23 @@ static FolIdxBucket *cnf_idx_bucket(FolIdx *ix, u64 key, u8 create) {
 static u8 cnf_idx_push(FolIdx *ix, u64 key, u64 ent) {
   FolIdxBucket *b = cnf_idx_bucket(ix, key, 1u);
   if (b == NULL) return 0u;
+  if (b->n >= b->cap) {
+    u32 nc = (b->cap == 0u) ? 8u : b->cap * 2u;
+    void *ne = realloc(b->ents, (size_t)nc * sizeof(u64));
+    if (ne == NULL) return 0u;
+    b->ents = (u64 *)ne;
+    b->cap = nc;
+  }
+  b->ents[b->n++] = ent;
+  return 1u;
+}
+
+// Append an entry if it differs from the bucket tail (O(1) per-clause dedup
+// when all entries for one clause id are inserted consecutively).
+static u8 cnf_idx_push_unique(FolIdx *ix, u64 key, u64 ent) {
+  FolIdxBucket *b = cnf_idx_bucket(ix, key, 1u);
+  if (b == NULL) return 0u;
+  if (b->n > 0u && b->ents[b->n - 1u] == ent) return 1u;
   if (b->n >= b->cap) {
     u32 nc = (b->cap == 0u) ? 8u : b->cap * 2u;
     void *ne = realloc(b->ents, (size_t)nc * sizeof(u64));
@@ -813,15 +835,18 @@ static i32 cnf_add_clause_traced(CnfState *s, FolClause *c,
       void *ip = realloc(s->cpeq,   (size_t)nc);
       void *ib = realloc(s->cfbl,   (size_t)nc);
       void *is = realloc(s->cstamp, (size_t)nc * sizeof(u32));
+      void *ig = realloc(s->cflag,  (size_t)nc);
       if (ia != NULL) s->cact   = (u32 *)ia;
       if (ip != NULL) s->cpeq   = (u8 *)ip;
       if (ib != NULL) s->cfbl   = (u8 *)ib;
       if (is != NULL) s->cstamp = (u32 *)is;
-      if (ia == NULL || ip == NULL || ib == NULL || is == NULL)
+      if (ig != NULL) s->cflag  = (u8 *)ig;
+      if (ia == NULL || ip == NULL || ib == NULL || is == NULL || ig == NULL)
         cnf_idx_disable(s);
       else {
         memset(s->cpeq + s->n, 0, (size_t)(nc - s->n));
         memset(s->cfbl + s->n, 0, (size_t)(nc - s->n));
+        memset(s->cflag + s->n, 0, (size_t)(nc - s->n));
         for (u32 i = s->n; i < nc; i++) { s->cact[i] = 0u; s->cstamp[i] = 0u; }
       }
     }
@@ -886,6 +911,7 @@ static i32 cnf_add_clause_traced(CnfState *s, FolClause *c,
     s->cact[id] = 0u;
     s->cpeq[id] = s->cfbl[id] = 0u;
     s->cstamp[id] = 0u;
+    s->cflag[id] = 0u;
     if (!s->discount) cnf_idx_sub_insert(s, id);
   }
   s->passive[s->n_passive++] = id;   // age (FIFO) lane
@@ -3550,10 +3576,25 @@ static u8 cnf_clause_is_peq(const CnfState *s, u32 id) {
   return 0u;
 }
 
-// Insert a freshly-activated clause: eligible CTR literals go to the
-// (label, sign) buckets; a clause with an eligible non-CTR atom (or
-// a literal index past the 8-bit packing) goes on the always-visited
-// fallback list instead; paramod sources additionally join idx_peq.
+static void cnf_idx_sub_insert_term(CnfState *s, Term t, u32 depth, u32 id) {
+  if (!s->idx_on || term_tag(t) != TAG_CTR) {
+    return;
+  }
+  if (!cnf_idx_push_unique(&s->idx_sub, 1ull + (u64)term_ext(t), (u64)id)) {
+    cnf_idx_disable(s);
+    return;
+  }
+  if (depth >= CP_MAX_DEPTH) {
+    return;
+  }
+  u32 n = term_ctr_n(t);
+  for (u32 i = 0; i < n && s->idx_on; i++) {
+    cnf_idx_sub_insert_term(s, term_ctr_at(t, i), depth + 1u, id);
+  }
+}
+
+// Insert a freshly-activated clause into the active resolution, subterm,
+// and paramodulation-source indexes.
 static void cnf_idx_activate(CnfState *s, u32 id) {
   const FolClause *c = s->clauses[id];
   if (c == NULL || !s->idx_on) return;
@@ -3575,10 +3616,50 @@ static void cnf_idx_activate(CnfState *s, u32 id) {
         cnf_idx_disable(s);
     }
   }
+  // Active paramodulation target subterms: exact same positions as cnf_gen_paramod.
+  for (u32 j = 0; j < c->n_lits && s->idx_on; j++) {
+    if (!cnf_elig(s, id, j)) continue;
+    Term ta = c->lits[j].atom;
+    if (s->sup_on && cnf_has_ordering(s) && fol_atom_is_eq(ta)) {
+      KboCmp tc = cnf_compare(s, term_ctr_at(ta, 0u), term_ctr_at(ta, 1u));
+      if (tc != KBO_LT) cnf_idx_sub_insert_term(s, term_ctr_at(ta, 0u), 1u, id);
+      if (tc != KBO_GT) cnf_idx_sub_insert_term(s, term_ctr_at(ta, 1u), 1u, id);
+    } else {
+      cnf_idx_sub_insert_term(s, ta, 0u, id);
+    }
+  }
+  // Active paramodulation source sides: indexed by rewriting-side root label.
   u8 peq = cnf_clause_is_peq(s, id);
   s->cpeq[id] = peq;
-  if (peq && !cnf_u32_push(&s->idx_peq, &s->n_peq, &s->cap_peq, id))
-    cnf_idx_disable(s);
+  if (peq && s->idx_on) {
+    u8 pushed_var = 0u;
+    for (u32 i = 0; i < c->n_lits && s->idx_on; i++) {
+      if (c->lits[i].sign != 0u || !fol_atom_is_eq(c->lits[i].atom)) continue;
+      if (i < 64u && ((s->cmaxlits[id] >> i) & 1ull) == 0ull) continue;
+      Term es = term_ctr_at(c->lits[i].atom, 0u);
+      Term et = term_ctr_at(c->lits[i].atom, 1u);
+      u8 allow_fwd = 1u, allow_rev = 1u;
+      if (cnf_has_ordering(s)) {
+        KboCmp cmp = cnf_compare(s, es, et);
+        if (cmp == KBO_GT) allow_rev = 0u;
+        else if (cmp == KBO_LT) allow_fwd = 0u;
+      }
+      for (u32 dir = 0u; dir < 2u && s->idx_on; dir++) {
+        if ((dir == 0u && !allow_fwd) || (dir == 1u && !allow_rev)) continue;
+        Term side = (dir == 0u) ? es : et;
+        if (term_tag(side) == TAG_CTR) {
+          if (!cnf_idx_push_unique(&s->idx_peq_lhs, 1ull + (u64)term_ext(side), (u64)id)) {
+            cnf_idx_disable(s);
+          }
+        } else if (!pushed_var) {
+          pushed_var = 1u;
+          if (!cnf_u32_push(&s->idx_peq_var, &s->n_peq_var, &s->cap_peq_var, id)) {
+            cnf_idx_disable(s);
+          }
+        }
+      }
+    }
+  }
 }
 
 // Rebuild the active-side index from the active list (after a
@@ -3586,7 +3667,9 @@ static void cnf_idx_activate(CnfState *s, u32 id) {
 // the activation ordinals the candidate sort keys off.
 static void cnf_idx_rebuild(CnfState *s) {
   cnf_idx_reset(&s->idx_res);
-  s->n_peq = s->n_fb = 0u;
+  cnf_idx_reset(&s->idx_sub);
+  cnf_idx_reset(&s->idx_peq_lhs);
+  s->n_peq_var = s->n_fb = 0u;
   for (u32 k = 0; k < s->n_active && s->idx_on; k++) {
     u32 id = s->active[k];
     s->cact[id] = k;
@@ -3595,55 +3678,264 @@ static void cnf_idx_rebuild(CnfState *s) {
   s->idx_res_valid = 1u;
 }
 
-// Indexed cross-inference dispatch for the given clause.  Stamps the
-// partner candidates -- complementary-key bucket hits, the paramod
-// sources, the fallback list -- then walks the prior active list in
-// ACTIVATION order, visiting only stamped clauses with exactly the
-// calls the full scan would make (a skipped pair generates nothing
-// there; see the header comment).  The walk keeps the visit order
-// byte-identical to the full scan without a per-step sort; its
-// O(n_active) stamp probes are two loads each, three orders of
-// magnitude cheaper than the generation calls they replace.
-// Returns 0 when the index cannot narrow this given (an eligible
-// non-CTR literal, or the given is itself a paramod source: its
-// TARGETS are label-unconstrained) -- the caller then runs the full
-// scan.
+typedef struct {
+  CnfState *s;
+  u32       given_id;
+  u32       active_snapshot;
+  u32       epoch;
+  u32       n_touched;
+  u8        sparse;
+  u8        sos_skip;
+  u32       seen_lab[64];
+  u32       n_seen_lab;
+} CnfIdxPartnerCtx;
+
+static inline void cnf_idx_stamp(CnfIdxPartnerCtx *ctx, u32 id, u8 bit) {
+  CnfState *s = ctx->s;
+  if (id == ctx->given_id || s->clauses[id] == NULL) {
+    return;
+  }
+  if (ctx->sos_skip && !s->cgoal[id]) {
+    return;
+  }
+  if (s->cstamp[id] != ctx->epoch) {
+    s->cstamp[id] = ctx->epoch;
+    s->cflag[id] = bit;
+    if (ctx->sparse) {
+      if (ctx->n_touched >= s->cap_touched) {
+        if (ctx->n_touched * 8u >= ctx->active_snapshot) {
+          ctx->sparse = 0u;
+          return;
+        }
+        u32 nc = (s->cap_touched == 0u) ? 64u : s->cap_touched * 2u;
+        void *nt = realloc(s->ctouched, (size_t)nc * sizeof(u32));
+        if (nt == NULL) {
+          ctx->sparse = 0u;
+          return;
+        }
+        s->ctouched = (u32 *)nt;
+        s->cap_touched = nc;
+      }
+      s->ctouched[ctx->n_touched++] = id;
+    }
+  } else {
+    s->cflag[id] |= bit;
+  }
+}
+
+static void cnf_idx_stamp_bucket(CnfIdxPartnerCtx *ctx, const FolIdx *ix,
+                                 u64 key, u8 bit, u8 shift8) {
+  const FolIdxBucket *b = cnf_idx_bucket((FolIdx *)ix, key, 0u);
+  if (b == NULL) {
+    return;
+  }
+  for (u32 e = 0; e < b->n; e++) {
+    u32 id = shift8 ? (u32)(b->ents[e] >> 8) : (u32)b->ents[e];
+    cnf_idx_stamp(ctx, id, bit);
+  }
+}
+
+static void cnf_idx_stamp_sub_sources(CnfIdxPartnerCtx *ctx, Term t, u32 depth) {
+  if (term_tag(t) != TAG_CTR) {
+    return;
+  }
+  u32 lab = term_ext(t);
+  u8 dup = 0u;
+  for (u32 k = 0; k < ctx->n_seen_lab; k++) {
+    if (ctx->seen_lab[k] == lab) {
+      dup = 1u;
+      break;
+    }
+  }
+  if (!dup) {
+    if (ctx->n_seen_lab < 64u) {
+      ctx->seen_lab[ctx->n_seen_lab++] = lab;
+    }
+    cnf_idx_stamp_bucket(ctx, &ctx->s->idx_peq_lhs, 1ull + (u64)lab, 4u, 0u);
+  }
+  if (depth >= CP_MAX_DEPTH) {
+    return;
+  }
+  u32 n = term_ctr_n(t);
+  for (u32 i = 0; i < n; i++) {
+    cnf_idx_stamp_sub_sources(ctx, term_ctr_at(t, i), depth + 1u);
+  }
+}
+
+// Sort touched active clause ids by activation ordinal (cact) so the sparse
+// path visits partners in exact activation order.
+static void cnf_sort_by_cact(const u32 *cact, u32 *arr, u32 n) {
+  if (n <= 1u) {
+    return;
+  }
+  if (n <= 32u) {
+    for (u32 i = 1u; i < n; i++) {
+      u32 v = arr[i];
+      u32 kv = cact[v];
+      u32 j = i;
+      while (j > 0u && cact[arr[j - 1u]] > kv) {
+        arr[j] = arr[j - 1u];
+        j--;
+      }
+      arr[j] = v;
+    }
+    return;
+  }
+  // Bottom-up heapsort: guaranteed O(n log n), zero extra allocation.
+  for (u32 start = n / 2u; start > 0u; ) {
+    start--;
+    u32 root = start;
+    for (;;) {
+      u32 child = root * 2u + 1u;
+      if (child >= n) break;
+      if (child + 1u < n && cact[arr[child]] < cact[arr[child + 1u]]) {
+        child++;
+      }
+      if (cact[arr[root]] < cact[arr[child]]) {
+        u32 tmp = arr[root]; arr[root] = arr[child]; arr[child] = tmp;
+        root = child;
+      } else {
+        break;
+      }
+    }
+  }
+  for (u32 end = n - 1u; end > 0u; end--) {
+    u32 tmp = arr[end]; arr[end] = arr[0]; arr[0] = tmp;
+    u32 root = 0u;
+    for (;;) {
+      u32 child = root * 2u + 1u;
+      if (child >= end) break;
+      if (child + 1u < end && cact[arr[child]] < cact[arr[child + 1u]]) {
+        child++;
+      }
+      if (cact[arr[root]] < cact[arr[child]]) {
+        u32 t2 = arr[root]; arr[root] = arr[child]; arr[child] = t2;
+        root = child;
+      } else {
+        break;
+      }
+    }
+  }
+}
+
+// Indexed cross-inference dispatch for the given clause. Retrieves exact
+// partner supersets for resolution (bit 1), given->active paramodulation
+// (bit 2), and active->given paramodulation (bit 4), then visits matched
+// active clauses in activation order.
 static u8 cnf_idx_partners(CnfState *s, u32 given_id, u32 active_snapshot) {
   const FolClause *g = s->clauses[given_id];
   if (g == NULL || !s->idx_on) return 0u;
-  if (s->cfbl[given_id] || s->cpeq[given_id]) return 0u;
-  if (++s->idx_epoch == 0u) {   // epoch wrap: clear the stamps once
+  if (++s->idx_epoch == 0u) {
     memset(s->cstamp, 0, (size_t)s->cap * sizeof(u32));
     s->idx_epoch = 1u;
   }
-  for (u32 i = 0; i < g->n_lits; i++) {
-    if (!cnf_elig(s, given_id, i)) continue;
-    u64 k = cnf_idx_key(g->lits[i].atom, (u8)(1u - g->lits[i].sign));
-    const FolIdxBucket *b = cnf_idx_bucket(&s->idx_res, k, 0u);
-    for (u32 e = 0; b != NULL && e < b->n; e++)
-      s->cstamp[(u32)(b->ents[e] >> 8)] = s->idx_epoch;
+  u32 epoch = s->idx_epoch;
+  u8 res_all = s->cfbl[given_id];
+  u8 pga_all = 0u;
+  CnfIdxPartnerCtx ctx = {
+    .s = s,
+    .given_id = given_id,
+    .active_snapshot = active_snapshot,
+    .epoch = epoch,
+    .n_touched = 0u,
+    .sparse = (u8)(!res_all && active_snapshot > 16u),
+    .sos_skip = (u8)(s->sos_on && !s->cgoal[given_id]),
+    .n_seen_lab = 0u,
+  };
+  // 1. Resolution partners (bit 1).
+  if (!res_all) {
+    for (u32 i = 0; i < g->n_lits; i++) {
+      if (!cnf_elig(s, given_id, i)) continue;
+      u64 k = cnf_idx_key(g->lits[i].atom, (u8)(1u - g->lits[i].sign));
+      cnf_idx_stamp_bucket(&ctx, &s->idx_res, k, 1u, 1u);
+    }
+    for (u32 e = 0; e < s->n_fb; e++) {
+      cnf_idx_stamp(&ctx, s->idx_fb[e], 1u);
+    }
   }
-  for (u32 e = 0; e < s->n_peq; e++) s->cstamp[s->idx_peq[e]] = s->idx_epoch;
-  for (u32 e = 0; e < s->n_fb;  e++) s->cstamp[s->idx_fb[e]]  = s->idx_epoch;
+  // 2. given -> active paramodulation targets (bit 2).
+  if (s->cpeq[given_id]) {
+    for (u32 i = 0; i < g->n_lits; i++) {
+      if (g->lits[i].sign != 0u || !fol_atom_is_eq(g->lits[i].atom)) continue;
+      if (i < 64u && ((s->cmaxlits[given_id] >> i) & 1ull) == 0ull) continue;
+      Term es = term_ctr_at(g->lits[i].atom, 0u);
+      Term et = term_ctr_at(g->lits[i].atom, 1u);
+      u8 allow_fwd = 1u, allow_rev = 1u;
+      if (cnf_has_ordering(s)) {
+        KboCmp cmp = cnf_compare(s, es, et);
+        if (cmp == KBO_GT) allow_rev = 0u;
+        else if (cmp == KBO_LT) allow_fwd = 0u;
+      }
+      for (u32 dir = 0u; dir < 2u; dir++) {
+        if ((dir == 0u && !allow_fwd) || (dir == 1u && !allow_rev)) continue;
+        Term side = (dir == 0u) ? es : et;
+        if (term_tag(side) == TAG_CTR) {
+          cnf_idx_stamp_bucket(&ctx, &s->idx_sub, 1ull + (u64)term_ext(side), 2u, 0u);
+        } else {
+          pga_all = 1u;
+          ctx.sparse = 0u;
+        }
+      }
+    }
+  }
+  // 3. active -> given paramodulation sources (bit 4).
+  for (u32 j = 0; j < g->n_lits; j++) {
+    if (!cnf_elig(s, given_id, j)) continue;
+    Term ta = g->lits[j].atom;
+    if (s->sup_on && cnf_has_ordering(s) && fol_atom_is_eq(ta)) {
+      KboCmp tc = cnf_compare(s, term_ctr_at(ta, 0u), term_ctr_at(ta, 1u));
+      if (tc != KBO_LT) cnf_idx_stamp_sub_sources(&ctx, term_ctr_at(ta, 0u), 1u);
+      if (tc != KBO_GT) cnf_idx_stamp_sub_sources(&ctx, term_ctr_at(ta, 1u), 1u);
+    } else {
+      cnf_idx_stamp_sub_sources(&ctx, ta, 0u);
+    }
+  }
+  for (u32 e = 0; e < s->n_peq_var; e++) {
+    cnf_idx_stamp(&ctx, s->idx_peq_var[e], 4u);
+  }
+
+  if (ctx.sparse && !res_all && !pga_all && ctx.n_touched * 8u < active_snapshot) {
+    cnf_sort_by_cact(s->cact, s->ctouched, ctx.n_touched);
+    for (u32 k = 0; k < ctx.n_touched; k++) {
+      if (!cnf_is_active(s, given_id) && cnf_park(s, given_id)) return 1u;
+      u32 a_id = s->ctouched[k];
+      if (a_id == given_id || s->clauses[a_id] == NULL) continue;
+      if (!cnf_is_active(s, a_id) && cnf_park(s, a_id)) continue;
+      u8 fl = s->cflag[a_id];
+      if (fl & 1u) {
+        cnf_gen_resolution(s, given_id, a_id);
+        if (s->status != ATP_RUNNING) return 1u;
+      }
+      if (fl & 2u) {
+        cnf_gen_paramod(s, given_id, a_id);
+        if (s->status != ATP_RUNNING) return 1u;
+      }
+      if (fl & 4u) {
+        cnf_gen_paramod(s, a_id, given_id);
+        if (s->status != ATP_RUNNING) return 1u;
+      }
+    }
+    return 1u;
+  }
+
   for (u32 k = 0; k + 1u < active_snapshot; k++) {
-    // A mid-step model flip can deactivate the GIVEN itself (an empty
-    // clause derived from its conclusions): stop expanding the dead
-    // branch; the parked given redoes the whole step on reactivation.
     if (!cnf_is_active(s, given_id) && cnf_park(s, given_id)) return 1u;
     u32 a_id = s->active[k];
     if (a_id == given_id) continue;
-    if (s->cstamp[a_id] != s->idx_epoch) continue;
+    u8 fl = (s->cstamp[a_id] == epoch) ? s->cflag[a_id] : 0u;
+    if (!res_all && !pga_all && fl == 0u) continue;
     if (s->clauses[a_id] == NULL) continue;
-    // Model-guided activation: a partner on a FALSE branch is parked
-    // for a re-given pass if its branch reactivates (park failure =
-    // OOM: keep the partner -- sound, just unfocused).
+    if (ctx.sos_skip && !s->cgoal[a_id]) continue;
     if (!cnf_is_active(s, a_id) && cnf_park(s, a_id)) continue;
-    cnf_gen_resolution(s, given_id, a_id);
-    if (s->status != ATP_RUNNING) return 1u;
-    // given -> a paramodulation is a no-op here (the given carries no
-    // eligible positive equality: cpeq gate above); a -> given fires
-    // only for paramod sources, exactly as the full scan's calls do.
-    if (s->cpeq[a_id]) {
+    if (res_all || (fl & 1u)) {
+      cnf_gen_resolution(s, given_id, a_id);
+      if (s->status != ATP_RUNNING) return 1u;
+    }
+    if (pga_all || (fl & 2u)) {
+      cnf_gen_paramod(s, given_id, a_id);
+      if (s->status != ATP_RUNNING) return 1u;
+    }
+    if (fl & 4u) {
       cnf_gen_paramod(s, a_id, given_id);
       if (s->status != ATP_RUNNING) return 1u;
     }

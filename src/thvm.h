@@ -3195,6 +3195,10 @@ typedef struct {
                              // and cnf_step rebuilds lazily
   FolIdx      idx_res;       // ACTIVE eligible literals: (label, sign)
                              //   -> (clause_id << 8 | lit_idx)
+  FolIdx      idx_sub;       // ACTIVE paramod targets: CTR subterm root
+                             //   label (1 + label) -> clause id
+  FolIdx      idx_peq_lhs;   // ACTIVE paramod sources: allowed rewriting-side
+                             //   CTR root label (1 + label) -> clause id
   FolIdx      idx_fsub;      // ALL stored: first-literal FINE key
                              //   (label, sign, arg0 fingerprint) -> id
                              //   (forward-subsumption candidates)
@@ -3203,8 +3207,8 @@ typedef struct {
                              //   subsumption, VAR-arg0 patterns)
   FolIdx      idx_bsub_f;    // ALL stored: every distinct FINE key
                              //   -> id (backward, CTR-arg0 patterns)
-  u32        *idx_peq;       // ACTIVE paramod sources (eligible positive
-  u32         n_peq, cap_peq;//  equality, selection not negative)
+  u32        *idx_peq_var;   // ACTIVE paramod sources with an allowed
+  u32         n_peq_var, cap_peq_var; // bare-variable rewriting side
   u32        *idx_fb;        // ACTIVE unindexable clauses (an eligible
   u32         n_fb, cap_fb;  //  non-CTR atom / lit_idx > 255): always
                              //  visited, like the full scan would
@@ -3214,6 +3218,9 @@ typedef struct {
   u8         *cpeq;          // per-clause paramod-source flag (active)
   u8         *cfbl;          // per-clause fallback flag (active)
   u32        *cstamp;        // candidate stamp, epoch-keyed
+  u8         *cflag;         // candidate inference mask (1=res, 2=pga, 4=pag)
+  u32        *ctouched;      // sparse stamped active partner list
+  u32         cap_touched;
   u32         idx_epoch;
   // --- AVATAR component splitting (cnf_set_avatar / THVM_FOL_AVATAR) --
   // A stored clause whose literals partition into >= 2 variable-
