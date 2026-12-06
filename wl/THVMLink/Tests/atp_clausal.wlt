@@ -901,7 +901,7 @@ VerificationTest[
                 StringContainsQ[proof, "tff("],
                 StringContainsQ[proof, "$int"],
                 StringContainsQ[proof, "$less"],
-                ! StringContainsQ[proof, "fof(" | "cnf(" | "int_less" | "int_0" | "int_1"]
+                ! StringContainsQ[proof, "fof(" | "cnf(" | "int_less" | "int_0" | "int_1" | "sk0"]
             }
         ]
     ],

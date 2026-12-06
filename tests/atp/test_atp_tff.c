@@ -1158,6 +1158,88 @@ static void test_typed_tfa_clausal(void) {
   i10_arena_free();
 }
 
+static void test_typed_dead_skolem_prune(void) {
+  char why[512];
+  setenv("THVM_ATP_TYPED_PROOF", "1", 1);
+  g_cli_want_proof = 1;
+  char *input = erase(
+      "tff(u_type,type,u:$tType). tff(p_type,type,p:u>$o). tff(q_type,type,q:(u*u)>$o)."
+      "tff(ax,axiom, ! [X0:u] : (p(X0) <=> ! [X1:u] : q(X0,X1))).", why, sizeof why);
+  check(input != NULL && g_prov_lift != NULL, "dead Skolem prune", "keep signature");
+  if (input == NULL || g_prov_lift == NULL) {
+    free(input);
+    return;
+  }
+  free(input);
+
+  const char *trace = "% SZS output start Proof for input\n"
+      "fof(f0, axiom, ! [X0] : (p(X0) <=> ! [X1] : q(X0,X1)), file('input', ax)).\n"
+      "fof(f0_nnf, plain, ! [X0] : ((~p(X0) | ! [X1] : q(X0,X1)) & (p(X0) | ? [X1] : ~q(X0,X1))), inference(nnf_transformation, [status(thm)], [f0])).\n"
+      "fof(f0_sk, plain, ! [X0,X1] : ((~p(X0) | q(X0,X1)) & (p(X0) | ~q(X0,sk0(X0)))), inference(skolemisation, [status(esa), new_symbols(skolem, [sk0])], [f0_nnf])).\n"
+      "cnf(c0, plain, ~p(X0) | q(X0,X1), inference(cnf_transformation, [status(esa)], [f0_sk])).\n"
+      "% SZS output end Proof for input\n";
+  ProvRec orig[] = {{.sk0 = 0, .skn = 1}};
+  ProvRec *saved = g_prov_rec;
+  int saved_n = g_prov_nrec;
+  u32 saved_skolems = g_fol_skolem_next;
+  g_prov_rec = orig;
+  g_prov_nrec = 1;
+  g_fol_skolem_next = 1;
+  char *lifted = tff_proof_lift(trace);
+  check(lifted != NULL && strstr(lifted, "sk0") == NULL &&
+        strstr(lifted, "f0_sk") == NULL && strstr(lifted, "f0_nnf") == NULL &&
+        strstr(lifted, "inference(cnf_transformation, [status(thm)], [f0])") != NULL,
+        "dead Skolem prune", "drop unused Skolemization and cite source axiom directly");
+  free(lifted);
+  g_prov_rec = saved;
+  g_prov_nrec = saved_n;
+  g_fol_skolem_next = saved_skolems;
+  i10_arena_free();
+}
+
+static void test_typed_ground_avatar_inline(void) {
+  char why[512];
+  setenv("THVM_ATP_TYPED_PROOF", "1", 1);
+  g_cli_want_proof = 1;
+  char *input = erase(
+      "tff(s_type,type,s:$tType). tff(p_type,type,p:s>$o). tff(q_type,type,q:s>$o)."
+      "tff(a_type,type,a:s). tff(ax1,axiom,p(a)). tff(ax2,axiom,~q(a))."
+      "tff(ax3,axiom,~p(a) | q(a)).", why, sizeof why);
+  check(input != NULL && g_prov_lift != NULL, "ground AVATAR inline", "keep signature");
+  if (input == NULL || g_prov_lift == NULL) {
+    free(input);
+    return;
+  }
+  free(input);
+
+  const char *trace = "% SZS output start Proof for input\n"
+      "fof(f0, axiom, p(a), file('input', ax1)).\n"
+      "fof(f1, axiom, ~q(a), file('input', ax2)).\n"
+      "fof(f2, axiom, ~p(a) | q(a), file('input', ax3)).\n"
+      "fof(sdef0, definition, (spl0 <=> ~p(a)), introduced(definition, [new_symbols(naming, [spl0])], [avatar_definition])).\n"
+      "fof(sdef1, definition, (spl1 <=> q(a)), introduced(definition, [new_symbols(naming, [spl1])], [avatar_definition])).\n"
+      "cnf(p1, plain, (~p(a) | ~spl0), inference(avatar_component_clause, [status(thm)], [sdef0])).\n"
+      "cnf(p2, plain, ~spl0, inference(resolution, [status(thm)], [p1, f0])).\n"
+      "cnf(sct0, plain, ~spl0, inference(avatar_contradiction_clause, [status(thm)], [p2])).\n"
+      "cnf(p3, plain, (q(a) | ~spl1), inference(avatar_component_clause, [status(thm)], [sdef1])).\n"
+      "cnf(p4, plain, ~spl1, inference(resolution, [status(thm)], [p3, f1])).\n"
+      "cnf(sct1, plain, ~spl1, inference(avatar_contradiction_clause, [status(thm)], [p4])).\n"
+      "cnf(ssp0, plain, (spl0 | spl1), inference(avatar_split_clause, [status(thm)], [f2, sdef0, sdef1])).\n"
+      "cnf(sat_ref, plain, $false, inference(avatar_sat_refutation, [status(thm)], [ssp0, sct0, sct1])).\n"
+      "% SZS output end Proof for input\n";
+  char *lifted = tff_proof_lift(trace);
+  check(lifted != NULL && strstr(lifted, "spl0") == NULL &&
+        strstr(lifted, "spl1") == NULL && strstr(lifted, "sdef0") == NULL &&
+        strstr(lifted, "proof_guard") == NULL &&
+        strstr(lifted, "tff(f1, axiom, ~ (q(a)),") != NULL &&
+        strstr(lifted, "tff(p4, plain, ~ (q(a)), inference(resolution, [status(thm)], [f1]))") != NULL &&
+        strstr(lifted, "tff(p2, plain, p(a), inference(resolution, [status(thm)], [f0]))") != NULL &&
+        strstr(lifted, "inference(avatar_split_clause, [status(thm)], [f2])") != NULL,
+        "ground AVATAR inline", "inline ground literal guards and drop tautological components");
+  free(lifted);
+  i10_arena_free();
+}
+
 static void test_clausal_precedence(void) {
   thvm_init();
   enum { COMMON = 1u, RARE = 2u, UNIT = 3u, GOAL = 4u, LABELS = 5u };
@@ -1212,6 +1294,8 @@ int main(int argc, char **argv) {
   test_typed_skolem_function();
   test_typed_equality_resolution();
   test_typed_tfa_clausal();
+  test_typed_dead_skolem_prune();
+  test_typed_ground_avatar_inline();
   test_clausal_precedence();
   printf("test_atp_tff: %d checks, %d failed\n", g_checks, g_fails);
   return g_fails != 0;
