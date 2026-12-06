@@ -67,8 +67,8 @@ axiom, so the goal alone decides it.
 [typed_first_order.md](typed_first_order.md) has the translation. The FOF
 pack's exit-fast probe (section 3.1) counts a `tff(` or `thf(` record as FOF.
 
-A problem with `thf(` records (monomorphic higher order, TH0) is first
-encoded in TF0 by `thf_encode` (`tools/atp_cli/thf_read.c` reads it,
+A problem with `thf(` records is encoded in TF0 by
+`thf_encode` (`tools/atp_cli/thf_read.c` reads it,
 `tools/atp_cli/thf_encode.c` encodes it): definitions unfolded, beta-eta
 normal form, lambda lifting, one sort and one application symbol per
 function type, each constant first-order at the least arity it is applied
@@ -76,9 +76,10 @@ with, and functional extensionality per function sort; Booleans in term
 position stay TX0. The encoding is sound and incomplete (a higher-order
 variable is instantiated only with terms the problem holds, plus a few
 comprehension constants in the `thf-comp` lane), so a THF problem is never
-reported CounterSatisfiable or Satisfiable. TH1, choice and description
-give up. [higher_order.md](higher_order.md) has the encoding
-and its soundness argument.
+reported CounterSatisfiable or Satisfiable. The reader handles rank-one
+TH1 through type specialization, and adds typed witness axioms for
+choice and definite description. [higher_order.md](higher_order.md)
+has the encoding and its soundness argument.
 
 ### 2.2 Problem transforms (all in the CLI, before the engine sees anything)
 These run on the parsed clause set, each gated so it is a no-op when

@@ -13,7 +13,8 @@
 // expanded to the lambda term it denotes, applied to the arguments it has:
 // (&) @ A reads ^ [Y: $o] : (A & Y), !! @ F reads ! [X: t] : (F @ X).
 // The monomorphizer instantiates type parameters before the TH0 encoding.
-// What lies outside this encoding is refused: description (@-), products,
+// The choice (@+) and definite description (@-) binders take one variable.
+// What lies outside this encoding is refused: products,
 // numbers and arithmetic, $ite and $let, sequents, tuples and the
 // non-classical logic records.
 
@@ -57,6 +58,7 @@ struct ThTy {
   const char *app;    // a function type's application symbol, given at emission
   int used;           // the sort occurs in the translation
   struct ThConst *choice;
+  struct ThConst *description;
 };
 
 typedef struct ThVar {
@@ -71,7 +73,8 @@ typedef struct ThConst {
   ThTy *ty;
   int type_arity;
   int id;
-  ThTy *choice_domain;
+  ThTy *description_domain;
+  int definite;
   I10Vec instances;
   int minar;          // fewest arguments it is applied to; -1 when unused
   int lam;            // a lifted lambda (thf_encode.c)
@@ -626,16 +629,19 @@ static ThTm *th_app_raw(ThTm *f, ThTm *x) {
   return t;
 }
 
-static ThConst *th_choice_const(ThTy *domain) {
-  if (domain->choice == NULL) {
+static ThConst *th_description_const(ThTy *domain, int definite) {
+  ThConst **slot = definite ? &domain->description : &domain->choice;
+  if (*slot == NULL) {
     ThConst *c = (ThConst *)i10_alloc(sizeof(ThConst));
-    c->name = i10_fmt("thf_choice_%d", domain->id);
+    const char *name = definite ? "description" : "choice";
+    c->name = i10_fmt("thf_%s_%d", name, domain->id);
     c->ty = th_ty_fun(th_ty_fun(domain, g_th_o), domain);
     c->minar = -1;
-    c->choice_domain = domain;
-    domain->choice = c;
+    c->description_domain = domain;
+    c->definite = definite;
+    *slot = c;
   }
-  return domain->choice;
+  return *slot;
 }
 
 static void th_need_o(const ThTm *t) {
@@ -888,16 +894,16 @@ static ThTm *th_p_unitary(ThParser *ps) {
       th_lex(ps);
       th_expect(ps, THT_APPLY, "'@' before an equality type");
       return th_typed_conn(THC_EQ, th_p_type_unit(ps));
-    case THT_CHOICE: {
-      if (strcmp(ps->text, "@@+") == 0) {
+    case THT_CHOICE:
+    case THT_DESC: {
+      int definite = ps->tok == THT_DESC;
+      if (ps->text[1] == '@') {
         th_lex(ps);
-        th_expect(ps, THT_APPLY, "'@' before a choice type");
-        return th_const_tm(th_choice_const(th_p_type_unit(ps)));
+        th_expect(ps, THT_APPLY, "'@' before a description type");
+        return th_const_tm(th_description_const(th_p_type_unit(ps), definite));
       }
-      th_syntax(ps, "choice in term position");
-    }
-    case THT_DESC:
       th_syntax(ps, "choice or description in term position");
+    }
     case THT_NUM:
       th_syntax(ps, "number (arithmetic)");
     case THT_DQ:
@@ -908,7 +914,8 @@ static ThTm *th_p_unitary(ThParser *ps) {
 }
 
 static ThTm *th_p_quant(ThParser *ps) {
-  int choice = ps->tok == THT_CHOICE;
+  int definite = ps->tok == THT_DESC;
+  int description = ps->tok == THT_CHOICE || definite;
   int types_only = ps->tok == THT_TH1;
   int kind = (ps->tok == THT_ALL || types_only) ? THK_ALL : (ps->tok == THT_EX) ? THK_EX : THK_LAM;
   th_lex(ps);
@@ -924,7 +931,7 @@ static ThTm *th_p_quant(ThParser *ps) {
     if (ps->tok == THT_COLON) {
       th_lex(ps);
       if (th_is_kind(ps)) {
-        if (choice || kind == THK_EX) {
+        if (description || kind == THK_EX) {
           th_syntax(ps, "existential type quantification is outside the encoding");
         }
         ty = NULL;
@@ -946,15 +953,15 @@ static ThTm *th_p_quant(ThParser *ps) {
     }
     th_lex(ps);
   }
-  if (choice && g_th_scope.n != base + 1) {
-    th_syntax(ps, "choice binds one variable");
+  if (description && g_th_scope.n != base + 1) {
+    th_syntax(ps, definite ? "description binds one variable" : "choice binds one variable");
   }
   th_expect(ps, THT_RB, "']'");
   th_expect(ps, THT_COLON, "':'");
   th_nest_in(ps);
   ThTm *body = th_apply(th_p_unit(ps), NULL, 0);
   ps->nest--;
-  if (kind != THK_LAM || choice) {
+  if (kind != THK_LAM || description) {
     th_need_o(body);
   }
   for (int i = g_th_scope.n - 1; i >= base; i--) {
@@ -964,7 +971,10 @@ static ThTm *th_p_quant(ThParser *ps) {
   }
   ThVar *first = (ThVar *)g_th_scope.v[base];
   g_th_scope.n = base;
-  return choice ? th_app_raw(th_const_tm(th_choice_const(first->ty)), body) : body;
+  if (description) {
+    return th_app_raw(th_const_tm(th_description_const(first->ty, definite)), body);
+  }
+  return body;
 }
 
 // A unit: a negation, a quantified formula, or a unitary term with maybe an
@@ -983,12 +993,11 @@ static ThTm *th_p_unit(ThParser *ps) {
     case THT_LAM:
       return th_p_quant(ps);
     case THT_CHOICE:
-      if (strcmp(ps->text, "@+") == 0) {
+    case THT_DESC:
+      if (ps->text[1] != '@') {
         return th_p_quant(ps);
       }
       break;
-    case THT_DESC:
-      th_syntax(ps, "definite description (@-)");
     case THT_TH1:
       if (strcmp(ps->text, "!>") == 0) {
         return th_p_quant(ps);

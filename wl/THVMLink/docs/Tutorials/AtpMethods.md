@@ -163,6 +163,12 @@ TFindProof[
 ]
 ```
 
+For THF input, the same native method accepts choice and definite
+description. The binder `@- [X: A] : P` denotes the unique object of
+type `A` satisfying `P` when exactly one exists. Its typed operator
+form is `@@- @ A`. The result is unconstrained when the predicate has
+zero matches or several matches.
+
 ## Methods
 
 The possible settings of [Method]() are:

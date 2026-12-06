@@ -537,6 +537,35 @@ VerificationTest[
 ]
 
 VerificationTest[
+    With[
+        {
+            declarations = "thf(p_type, type, p: $i > $o).\nthf(a_type, type, a: $i).\n",
+            fact = "thf(fact, axiom, p @ a).\n",
+            goal = "thf(goal, conjecture, p @ ((@@- @ $i) @ p))."
+        },
+        Block[{WolframInstitute`THVMLink`ATP`Private`atpFindProofBinary = Missing["NotFound"] &},
+            {
+                TFindProof[
+                    "TPTP" -> declarations <> fact <> "thf(unique, axiom, ! [X: $i] : ((p @ X) => (X = a))).\n" <> goal,
+                    {"Status", "UsedAxioms"},
+                    Method -> "Clausal",
+                    TimeConstraint -> 10
+                ],
+                MemberQ[{"GaveUp", "Timeout"}, TFindProof[
+                    "TPTP" -> declarations <> fact <> "thf(b_type, type, b: $i).\n" <>
+                        "thf(second, axiom, p @ b).\nthf(distinct, axiom, a != b).\n" <> goal,
+                    "Status",
+                    Method -> "Clausal",
+                    TimeConstraint -> 3
+                ]]
+            }
+        ]
+    ],
+    {<|"Status" -> "Theorem", "UsedAxioms" -> {"fact", "unique"}|>, True},
+    TestID -> "ATP/clausal/thf-definite-description-in-process"
+]
+
+VerificationTest[
     With[{text = StringJoin[
             "thf(list_type, type, list: $tType > $tType).\n",
             "thf(data_type, type, data: $tType).\n",

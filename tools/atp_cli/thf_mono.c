@@ -52,8 +52,8 @@ static int th_type_match(ThTy *pattern, ThTy *ground, ThTy **args) {
 
 static ThConst *th_mono_symbol(const ThTm *t, ThTy *const *args) {
   ThConst *scheme = t->c;
-  if (scheme->choice_domain != NULL) {
-    return th_choice_const(th_type_subst(scheme->choice_domain, args));
+  if (scheme->description_domain != NULL) {
+    return th_description_const(th_type_subst(scheme->description_domain, args), scheme->definite);
   }
   int arity = scheme->type_arity;
   if (arity == 0) {

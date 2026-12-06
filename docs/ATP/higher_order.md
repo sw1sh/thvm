@@ -146,6 +146,27 @@ predicate has a witness. An empty predicate leaves the result
 unconstrained. The refutation marks the generated axiom with
 `introduced(axiom_of_choice, ...)`.
 
+### Definite description
+
+The binder `@- [X: A] : P` lifts its predicate the same way. The explicit
+type applications `@@- @ A` and `@@+ @ A` give the corresponding
+operators at type `A`. These type arguments can be specialized by the
+rank-one TH1 translation.
+
+Definite description uses a separate fresh function per type. Its
+axiom makes the function return the unique object satisfying the
+predicate.
+
+```text
+! [P: fn_A_o, X: A] :
+    ((app_A_o(P, X) & ! [Y: A] : (app_A_o(P, Y) => Y = X))
+        => description_A(P) = X)
+```
+
+If there are no witnesses or several witnesses, the axiom leaves the
+result unconstrained. `TFindProof["TPTP" -> text, ..., Method -> "Clausal"]`
+uses this encoding in the Wolfram Kernel.
+
 ### Comprehension (`THVM_ATP_THF_COMPREHENSION`)
 
 A conjecture like `? [F: $i > $i > $i] : ! [X, Y] : (F @ X @ Y = X)`, or a
@@ -223,7 +244,6 @@ These inputs give up (SZS GaveUp, with the reason on standard error):
 | Input | Why |
 | --- | --- |
 | existential type quantifiers, type quantifiers inside a term, higher-rank types | outside the rank-one encoding |
-| definite description `@-`, `@@-` | not encoded |
 | `(=)`, `!!` or `??` with no argument | their type is unknown |
 | products, sums, tuples, `$ite`, `$let`, sequents | not TH0 |
 | numbers, distinct objects, arithmetic types (`$int`, ...) | not implemented |

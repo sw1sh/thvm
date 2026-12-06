@@ -153,8 +153,10 @@ static const RefuseCase k_refuse[] = {
   {"thf(id_type, type, id: !> [A: $tType] : (A > A)). thf(goal, conjecture, id = id).", "expected '@' before a type argument"},
   {"thf(list_type, type, list: $tType > $tType). thf(x_type, type, x: list).", "expected '@' before a type constructor argument"},
   {"thf(goal, conjecture, (~ (! [A: $tType] : $true))).", "type quantifiers must form an outer prefix"},
-  {"thf(p_type, type, p: $i > $o). thf(g, conjecture, p @ (@- [X: $i] : (p @ X))).",
-   "definite description"},
+  {"thf(g, conjecture, (@- [X: $i,Y: $i] : $true) = (@- [Z: $i] : $true)).",
+   "description binds one variable"},
+  {"thf(g, conjecture, (@- [X: $i] : X) = (@- [Z: $i] : $true)).",
+   "ill-typed"},
   {"thf(g, conjecture, (@+ [X: $i,Y: $i] : $true) = (@+ [Z: $i] : $true)).",
    "choice binds one variable"},
   {"thf(g, conjecture, (@+ [X: $i] : X) = (@+ [Z: $i] : $true)).",
@@ -380,6 +382,9 @@ static const RunCase k_runs[] = {
   {"lift_free_var.p", NULL, NULL},
   {"choice.p", "Theorem", NULL},
   {"choice_empty.p", NULL, NULL},
+  {"description.p", "Theorem", NULL},
+  {"description_multiple.p", NULL, NULL},
+  {"poly_description.p", "Theorem", NULL},
   {"poly_th1.p", "Theorem", NULL},
   {"poly_constructor.p", "Theorem", NULL},
   {"poly_general_false.p", NULL, NULL},
@@ -432,6 +437,7 @@ static void test_proof_leaves(void) {
     {"funext.p", {"funext.p', f_is_g)).", "introduced(theory_axiom, []))."}},
     {"definition.p", {"definition.p', goal), [definition_unfolding([subset_def])]).", NULL}},
     {"choice.p", {"choice.p', p_a)).", "introduced(axiom_of_choice, [new_symbols(axiom_of_choice, ["}},
+    {"description.p", {"description.p', unique)).", "introduced(axiom_of_choice, [new_symbols(axiom_of_choice, [thf_description_"}},
   };
   for (size_t i = 0; i < sizeof k_leaves / sizeof k_leaves[0]; i++) {
     char path[1024];
