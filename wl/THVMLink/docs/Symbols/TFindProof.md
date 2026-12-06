@@ -93,6 +93,7 @@ RelatedTutorials: ["[Theorem Proving with THVMLink](ATP)", "[Methods and Presets
 - `Method -> {"Clausal", "AxiomRelevance" -> "MePo"}` runs the clausal search in-process on a ranked subset of the premises. Set `"PremiseLimit"` to a positive integer to change the default of 32 ranked premises. The conjecture and symbol-free records are kept independently of this count.
 - `Method -> {"Clausal", "AxiomRelevance" -> "SInE"}` runs the clausal SInE attempt in-process. Use `{"SInE", "SineTolerance" -> 3, "SineDepth" -> 2, "SineGenerality" -> 8}` as the relevance setting to tune premise selection.
 - `Method -> {"Clausal", "ForwardSubsumptionResolution" -> True}` uses active clauses to simplify newly derived and selected clauses under a one-way match. The proof records the simplification as a resolution step. Use `"Discount"` to apply the simplification in Discount attempts, or [False]() to disable it. The default is disabled.
+- Use `Method -> {"Clausal", "SearchSchedule" -> {{seconds, method}, ...}}` to run a sequence of in-process clausal methods with one [TimeConstraint](). Each stage has its own search options and a cap in seconds. Use [All]() as a stage's cap to give it the remaining time. An early finish leaves the unused time for later stages.
 - `$TPTPInProcess` is [True]() when the loaded library provides this entry. The TPTP text form returns a [Failure]() if the entry is unavailable.
 - The following options can be given:
 

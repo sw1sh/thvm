@@ -35,6 +35,8 @@ TFindProof::clausalsinelink = "The loaded THVMLink library does not provide in-p
 TFindProof::clausalsoslink = "The loaded THVMLink library does not provide the in-process set-of-support option.";
 TFindProof::clausalorder = "Value `2` for `1` is invalid for the \"Clausal\" method.";
 TFindProof::clausalorderlink = "The loaded THVMLink library does not provide these in-process clausal options.";
+TFindProof::clausalschedule = "The Clausal search schedule must be a nonempty list of {positive seconds or All, Clausal method} pairs. Set search options inside each stage.";
+TFindProof::clausalscheduletime = "The Clausal search schedule requires a nonnegative real time constraint, Automatic or Infinity.";
 TFindProof::clausalpremiselimit = "\"PremiseLimit\" requires \"AxiomRelevance\" -> \"MePo\" and a positive integer up to 4294967295.";
 
 $atpClausalSpecs = {"Status", "UsedAxioms", "TPTP", "ProofSteps"};
@@ -421,18 +423,17 @@ atpTstpStep[{lang_String, inside_String}] := Module[{f = atpTstpSplit[inside], s
 
 atpProofSteps[proof_String] := atpTstpStep /@ atpTstpRecords[proof]
 
-(* One FindProof run on the problem: <|"SZS", "Proof", "Cited"|>, Cited being the axiom numbers the
-   proof's leaves cite. *)
+(* The proof's leaves cite the input formulas by their generated names. *)
+atpClausalCited[r_] :=
+    Append[r, "Cited" -> Union[ToExpression /@ StringCases[r["Proof"], RegularExpression["file\\([^,()]*,\\s*ax(\\d+)\\s*\\)"] -> "$1"]]]
+
 atpClausalRun[conjecture_, axioms_List, tc_, fsr_, limit_, sine_, sos_, order_] := With[
     {problem = atpClausalProblem[conjecture, axioms]},
-    With[{
-        r = If[ limit > 0 || ListQ[sine] || sos =!= Automatic || ListQ[order],
-            atpTptpRunText[problem, tc, fsr, limit, sine, sos, order],
-            atpClausalRunText[problem, tc, fsr]
-        ]
-    },
-        Append[r, "Cited" -> Union[ToExpression /@ StringCases[r["Proof"], RegularExpression["file\\([^,()]*,\\s*ax(\\d+)\\s*\\)"] -> "$1"]]]
-]]
+    atpClausalCited @ If[ limit > 0 || ListQ[sine] || sos =!= Automatic || ListQ[order],
+        atpTptpRunText[problem, tc, fsr, limit, sine, sos, order],
+        atpClausalRunText[problem, tc, fsr]
+    ]
+]
 
 atpClausalValue[r_, axioms_List, "Status"] := atpClausalStatus[r["SZS"]];
 atpClausalValue[r_, axioms_List, "UsedAxioms"] := If[ atpClausalStatus[r["SZS"]] === "Proved",
@@ -464,49 +465,112 @@ atpClausalOrderOption[method_, key_, values_List] := With[
     ]
 ]
 
-(* run[tc, fsr, premiseLimit, sine, sos, order] runs the prover. value[r, spec] reads one return property. *)
-atpClausalAnswer[run_, value_, spec_, opts___] := Catch[
+atpClausalArguments[method_] := Module[{fsr, sos, order, relevance, mepo, sine = None, limit},
+    fsr = Switch[atpMethodSubopt[method, "ForwardSubsumptionResolution", Automatic],
+        Automatic, Automatic, False, 0, True, 1, "Discount", 2,
+        _, Throw[atpFailure[TFindProof::clausalfsr], "TATPError"]
+    ];
+    sos = atpMethodSubopt[method, "SetOfSupport", Automatic];
+    If[ sos =!= Automatic &&
+        ((! BooleanQ[sos] && sos =!= "All") || Replace[method, {name_, ___} :> name] =!= "Clausal"),
+        Throw[atpFailure[TFindProof::clausalsos], "TATPError"]
+    ];
+    relevance = atpMethodSubopt[method, "AxiomRelevance", None];
+    mepo = relevance === "MePo";
+    If[ relevance === "SInE" || MatchQ[relevance, {"SInE", ___}],
+        sine = atpNormRelevance[relevance];
+        If[ ! MatchQ[sine, {"SInE", _Association}], Throw[atpFailure[TFindProof::sineopts], "TATPError"]];
+        sine = atpSineArguments[Last[sine]];
+        If[ FailureQ[sine], Throw[sine, "TATPError"]];
+    ];
+    limit = atpMethodSubopt[method, "PremiseLimit", Automatic];
+    If[ limit =!= Automatic && (! mepo || ! IntegerQ[limit] || ! (1 <= limit <= 4294967295)),
+        Throw[atpFailure[TFindProof::clausalpremiselimit], "TATPError"]
+    ];
+    order = {
+        atpClausalOrderOption[method, "Ordering", {"KBO", "LPO"}],
+        atpClausalOrderOption[method, "SymbolPrecedence", {"Occurrence", "Frequency", "ReverseFrequency", "Arity", "ReverseArity"}],
+        atpClausalOrderOption[method, "SymbolPrecedenceBoost", {None, "Goal", "Units", "GoalThenUnits"}]
+    };
+    {fsr, If[mepo, Replace[limit, Automatic -> 32], 0], sine, sos, Replace[order, {-1, -1, -1} -> None]}
+]
+
+atpClausalStageMethodQ["Clausal"] := True
+atpClausalStageMethodQ[method : {"Clausal", rules___Rule}] := With[
+    {keys = First /@ {rules}},
+    DuplicateFreeQ[keys] && SubsetQ[{
+        "AxiomRelevance", "PremiseLimit", "ForwardSubsumptionResolution", "SetOfSupport",
+        "Ordering", "SymbolPrecedence", "SymbolPrecedenceBoost"
+    }, keys] && MatchQ[atpMethodSubopt[method, "AxiomRelevance", None],
+        None | Automatic | "MePo" | "SInE" | {"SInE", ___}]
+]
+atpClausalStageMethodQ[_] := False
+
+atpClausalPlan[method_, plan_] := (
+    If[ ! MatchQ[method, {"Clausal", "SearchSchedule" -> _}] || ! MatchQ[plan, {{_, _} ..}],
+        Throw[atpFailure[TFindProof::clausalschedule], "TATPError"]
+    ];
+    Function[stage,
+        With[{cap = First[stage], stageMethod = Last[stage]},
+            With[{seconds = If[cap === All, Infinity, N[cap]]},
+                If[ ! (cap === All || MatchQ[seconds, _Real] && TrueQ[0 < seconds <= $MaxMachineNumber]) ||
+                    ! atpClausalStageMethodQ[stageMethod],
+                    Throw[atpFailure[TFindProof::clausalschedule], "TATPError"]
+                ];
+                {seconds, atpClausalArguments[stageMethod]}
+            ]
+        ]
+    ] /@ plan
+)
+
+atpClausalSearchSchedule[run_, deadline_, stages_List] := Module[
+    {timeout = <|"SZS" -> "Timeout", "Proof" -> ""|>, retry = True, remaining, result},
+    Do[
+        remaining = deadline - SessionTime[];
+        If[ remaining <= 0, Break[]];
+        result = run[Min[remaining, First[stage]], Sequence @@ Last[stage]];
+        retry = MemberQ[{"GaveUp", "Timeout", "ResourceOut"}, result["SZS"]];
+        If[ ! retry, Break[]],
+        {stage, stages}
+    ];
+    If[ retry && SessionTime[] >= deadline, timeout, result]
+]
+
+atpClausalAnswer[run_, scheduled_, value_, spec_, opts___] := Catch[
     Module[{
         specs = Replace[spec, {All -> $atpClausalSpecs, s_String :> {s}}],
-        method, fsr, sos, order, relevance, mepo, sine = None, limit, tc, r
+        method, schedule, tc, r
     },
         If[ ! SubsetQ[$atpClausalSpecs, specs], Throw[atpFailure[TFindProof::clausalspec, spec], "TATPError"]];
         method = OptionValue[TFindProof, {opts}, Method];
-        fsr = Switch[atpMethodSubopt[method, "ForwardSubsumptionResolution", Automatic],
-            Automatic, Automatic, False, 0, True, 1, "Discount", 2,
-            _, Throw[atpFailure[TFindProof::clausalfsr], "TATPError"]
+        schedule = atpMethodSubopt[method, "SearchSchedule", Automatic];
+        tc = OptionValue[TFindProof, {opts}, TimeConstraint];
+        r = If[ schedule === Automatic,
+            run[Replace[tc, Except[_?NumericQ] -> 60], Sequence @@ atpClausalArguments[method]],
+            tc = N[Replace[tc, Automatic | Infinity -> 60]];
+            If[ ! MatchQ[tc, _Real] || ! TrueQ[0 <= tc <= $MaxMachineNumber],
+                Throw[atpFailure[TFindProof::clausalscheduletime], "TATPError"]
+            ];
+            With[{stages = atpClausalPlan[method, schedule]}, scheduled[SessionTime[] + tc, stages]]
         ];
-        sos = atpMethodSubopt[method, "SetOfSupport", Automatic];
-        If[ sos =!= Automatic &&
-            ((! BooleanQ[sos] && sos =!= "All") || Replace[method, {name_, ___} :> name] =!= "Clausal"),
-            Throw[atpFailure[TFindProof::clausalsos], "TATPError"]
-        ];
-        tc = Replace[OptionValue[TFindProof, {opts}, TimeConstraint], Except[_?NumericQ] -> 60];
-        relevance = atpMethodSubopt[method, "AxiomRelevance", None];
-        mepo = relevance === "MePo";
-        If[ relevance === "SInE" || MatchQ[relevance, {"SInE", ___}],
-            sine = atpNormRelevance[relevance];
-            If[ ! MatchQ[sine, {"SInE", _Association}], Throw[atpFailure[TFindProof::sineopts], "TATPError"]];
-            sine = atpSineArguments[Last[sine]];
-            If[ FailureQ[sine], Throw[sine, "TATPError"]];
-        ];
-        limit = atpMethodSubopt[method, "PremiseLimit", Automatic];
-        If[ limit =!= Automatic && (! mepo || ! IntegerQ[limit] || ! (1 <= limit <= 4294967295)),
-            Throw[atpFailure[TFindProof::clausalpremiselimit], "TATPError"]
-        ];
-        order = {
-            atpClausalOrderOption[method, "Ordering", {"KBO", "LPO"}],
-            atpClausalOrderOption[method, "SymbolPrecedence", {"Occurrence", "Frequency", "ReverseFrequency", "Arity", "ReverseArity"}],
-            atpClausalOrderOption[method, "SymbolPrecedenceBoost", {None, "Goal", "Units", "GoalThenUnits"}]
-        };
-        r = run[tc, fsr, If[mepo, Replace[limit, Automatic -> 32], 0], sine, sos, Replace[order, {-1, -1, -1} -> None]];
         If[ StringQ[spec], value[r, spec], AssociationMap[value[r, #] &, specs]]
     ],
     "TATPError"
 ]
 
+atpClausalScheduledExpression[conjecture_, axioms_List, deadline_, stages_List] := With[
+    {problem = atpClausalProblem[conjecture, axioms]},
+    atpClausalCited[atpClausalSearchSchedule[atpTptpRunText[problem, ##] &, deadline, stages]]
+]
+
 atpClausal[conjecture_, axioms_List, spec_, opts___] := With[{ax = Flatten[{axioms}]},
-    atpClausalAnswer[atpClausalRun[conjecture, ax, ##] &, atpClausalValue[#1, ax, #2] &, spec, opts]]
+    atpClausalAnswer[
+        atpClausalRun[conjecture, ax, ##] &,
+        atpClausalScheduledExpression[conjecture, ax, ##] &,
+        atpClausalValue[#1, ax, #2] &,
+        spec, opts
+    ]
+]
 
 atpClausalText[text_String, spec_, opts___] := Module[{method = OptionValue[TFindProof, {opts}, Method], name, rules, run},
     name = Replace[method, {m_, ___} :> m];
@@ -518,7 +582,12 @@ atpClausalText[text_String, spec_, opts___] := Module[{method = OptionValue[TFin
         "WaldmeisterProcess", Return[atpFailure[TFindProof::rawprocess, name]],
         _, atpTptpRunText[text, ##] &
     ];
-    atpClausalAnswer[run, atpClausalTextValue[#1, text, #2] &, spec, opts]
+    atpClausalAnswer[
+        run,
+        Function[{deadline, stages}, atpClausalSearchSchedule[atpTptpRunText[text, ##] &, deadline, stages]],
+        atpClausalTextValue[#1, text, #2] &,
+        spec, opts
+    ]
 ]
 
 atpClausalProcessText[text_, name_, runner_, defaults_, rules_, opts_, tc_] := Module[{file, stream, written, result, out, proof},

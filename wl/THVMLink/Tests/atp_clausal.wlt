@@ -651,3 +651,90 @@ VerificationTest[
     <|"Status" -> "Theorem", "UsedAxioms" -> {"rule", "fact"}|>,
     TestID -> "ATP/clausal/set-of-support-all-in-process"
 ]
+
+VerificationTest[
+    With[
+        {
+            text = "fof(bridge, axiom, ! [X] : (p(X) => q(X))).\nfof(fact, axiom, p(a)).\n" <>
+                "fof(noise, axiom, r(b)).\nfof(goal, conjecture, q(a)).",
+            method = {"Clausal", "SearchSchedule" -> {
+                {1, {"Clausal", "AxiomRelevance" -> "MePo", "PremiseLimit" -> 1}},
+                {All, {"Clausal", "AxiomRelevance" -> "MePo", "PremiseLimit" -> 2}}
+            }}
+        },
+        Block[{WolframInstitute`THVMLink`ATP`Private`atpFindProofBinary = Missing["NotFound"] &},
+            {
+                TFindProof["TPTP" -> text, {"Status", "UsedAxioms"}, Method -> method, TimeConstraint -> 10],
+                TFindProof[q[a], {ForAll[x, Implies[p[x], q[x]]], p[a]}, "Status",
+                    Method -> {"Clausal", "SearchSchedule" -> {{All, "Clausal"}}}, TimeConstraint -> 10],
+                TFindProof["TPTP" -> text, "Status", Method -> method, TimeConstraint -> 0]
+            }
+        ]
+    ],
+    {<|"Status" -> "Theorem", "UsedAxioms" -> {"bridge", "fact"}|>, "Proved", "Timeout"},
+    TestID -> "ATP/clausal/search-schedule-in-process"
+]
+
+VerificationTest[
+    Block[{calls = {}, WolframInstitute`THVMLink`ATP`Private`atpTptpRunText},
+        WolframInstitute`THVMLink`ATP`Private`atpTptpRunText[text_, seconds_, args___] := (
+            AppendTo[calls, {seconds, args}];
+            If[Length[calls] == 1, Pause[0.15]; <|"SZS" -> "Timeout", "Proof" -> ""|>,
+                <|"SZS" -> "CounterSatisfiable", "Proof" -> ""|>]
+        );
+        With[
+            {
+                status = TFindProof[
+                    "TPTP" -> "fof(goal, conjecture, p).",
+                    "Status",
+                    TimeConstraint -> 2,
+                    Method -> {"Clausal", "SearchSchedule" -> {
+                        {0.25, {"Clausal", "AxiomRelevance" -> "MePo", "PremiseLimit" -> 1}},
+                        {All, {"Clausal", "ForwardSubsumptionResolution" -> "Discount",
+                            "AxiomRelevance" -> {"SInE", 2.5, 4, 0}, "SetOfSupport" -> "All",
+                            "Ordering" -> "LPO", "SymbolPrecedence" -> "Arity",
+                            "SymbolPrecedenceBoost" -> "GoalThenUnits"}},
+                        {All, "Clausal"}
+                    }}
+                ]
+            },
+            {
+                status,
+                Length[calls],
+                calls[[1, 1]] === 0.25,
+                0 < calls[[2, 1]] < 1.9,
+                Rest /@ calls
+            }
+        ]
+    ],
+    {"CounterSatisfiable", 2, True, True, {
+        {Automatic, 1, None, Automatic, None}, {2, 0, {2.5, 4, 0}, "All", {1, 3, 3}}
+    }},
+    TestID -> "ATP/clausal/search-schedule-budget-options-and-stop"
+]
+
+VerificationTest[
+    Block[{calls = 0, WolframInstitute`THVMLink`ATP`Private`atpTptpRunText},
+        WolframInstitute`THVMLink`ATP`Private`atpTptpRunText[___] := (
+            calls++; <|"SZS" -> "Theorem", "Proof" -> ""|>
+        );
+        {
+            FailureQ[TFindProof["TPTP" -> "fof(goal, conjecture, p).", "Status",
+                Method -> {"Clausal", "SearchSchedule" -> {
+                    {1, "Clausal"}, {All, {"Clausal", "PremiseLimit" -> 0}}
+                }}]],
+            calls
+        }
+    ],
+    {True, 0},
+    {TFindProof::clausalpremiselimit},
+    TestID -> "ATP/clausal/search-schedule-validates-later-options"
+]
+
+VerificationTest[
+    FailureQ[TFindProof["TPTP" -> "fof(goal, conjecture, p).", "Status",
+        Method -> {"Clausal", "SearchSchedule" -> {{All, {"VampireProcess", "Arguments" -> {}}}}}]],
+    True,
+    {TFindProof::clausalschedule},
+    TestID -> "ATP/clausal/search-schedule-requires-native-method"
+]

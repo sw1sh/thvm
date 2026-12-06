@@ -166,6 +166,39 @@ TFindProof[
 ]
 ```
 
+### Schedule clausal attempts in-process
+
+Use `"SearchSchedule"` inside the `"Clausal"` method to run a sequence
+of native attempts. Each stage is `{seconds, method}`. The method is
+`"Clausal"` or a list starting with `"Clausal"` and containing the
+stage's options. Set all search options inside the stages.
+
+Every stage receives at most its cap or the remaining [TimeConstraint](),
+whichever is smaller. Use [All]() as the cap to give a stage all the
+remaining time. A stage that finishes early leaves the unused time for
+later stages. A proof, a model status, or an input error ends the search.
+With [Automatic]() or [Infinity]() as the total time constraint, the
+schedule has 60 seconds.
+
+The first MePo attempt below considers one premise and gives up. The
+second considers two and proves the goal.
+
+```wl
+TFindProof[
+    "TPTP" -> "fof(bridge, axiom, ! [X] : (p(X) => q(X))).\nfof(fact, axiom, p(a)).\nfof(goal, conjecture, q(a)).",
+    {"Status", "UsedAxioms"},
+    Method -> {"Clausal", "SearchSchedule" -> {
+        {1, {"Clausal", "AxiomRelevance" -> "MePo", "PremiseLimit" -> 1}},
+        {All, {"Clausal", "AxiomRelevance" -> "MePo", "PremiseLimit" -> 2}}
+    }},
+    TimeConstraint -> 10
+]
+```
+
+The same schedule form accepts Wolfram Language conjectures and axioms.
+A stage with the bare `"Clausal"` method uses the library's sequential
+clausal search. Every stage runs inside the Wolfram Kernel.
+
 ### Ordering for clausal search
 
 `"Ordering" -> "KBO"` uses the Knuth-Bendix ordering in the clausal
