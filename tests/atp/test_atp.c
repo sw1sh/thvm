@@ -412,6 +412,33 @@ static int gjt_differential(AtpState *s, Term l, Term r,
 int main(void) {
   thvm_init();
 
+  TEST_BEGIN("atp/target-weight-configuration");
+  {
+    AtpState *s = thvm_atp_init(&DUMMY_CFG, 100u);
+    Term goal = mk_e();
+    Term other = mk_i(term_new_fvr(VAR_x));
+    thvm_atp_set_goal(s, goal, mk_a());
+    thvm_atp_set_tgt_weight(s, 1u, 4u);
+    CHECK_EQ(atp_tgt_armed(s), 1u);
+    CHECK_EQ(atp_tgt_weight_scale(s, goal, other, 3u), 6u);
+    thvm_atp_set_tgt_weight(s, 2u, 4u);
+    CHECK_EQ(atp_tgt_weight_scale(s, goal, other, 3u), 9u);
+    thvm_atp_tgt_add_sym(s, LAB_i);
+    CHECK_EQ(atp_tgt_armed(s), 1u);
+    CHECK_EQ(atp_tgt_weight_scale(s, goal, other, 3u), 6u);
+    thvm_atp_set_tgt_weight(s, 2u, UINT32_MAX);
+    CHECK_EQ(atp_tgt_scale_counts(s, 1u << 29, 0u, UINT32_MAX, UINT32_MAX), ATP_CP_PRI_NEVER - 1u);
+    thvm_atp_set_tgt_weight(s, 0u, 4u);
+    CHECK_EQ(atp_tgt_armed(s), 0u);
+    thvm_atp_free(s);
+
+    s = thvm_atp_init(&DUMMY_CFG, 100u);
+    thvm_atp_set_goal(s, mk_e(), mk_a());
+    CHECK_EQ(atp_tgt_armed(s), atp_tgt_env() != 0u);
+    CHECK_EQ(s->tgt_other_weight, 0u);
+    thvm_atp_free(s);
+  }
+
   // Meredith @6078 isolation: does thvm's CP-gen produce the 2-var CP
   // f(f(a,a),b) # f(b,f(b,a)) from WM's ElternNr-126 x ElternNr-36 parents?
   // The parent TERMS below were extracted from WM via WM_CLASSDUMP_W2=23993

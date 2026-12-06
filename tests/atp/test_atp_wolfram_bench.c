@@ -2245,6 +2245,7 @@ int main(int argc, char **argv) {
   }
 
   AtpState *s = thvm_atp_init(&cfg, step_cap);
+  thvm_atp_set_tgt_weight(s, (u8)atp_tgt_env(), atp_tgt_nongoal());
   if (pr_mode) {
     pr_history_symbols(s, &prp);
   }

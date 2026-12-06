@@ -727,6 +727,9 @@ what they are FOR; this is where they live and how they are wired.
   CP-selection weight scale with `--tgt-nongoal` factor), `--spb-goal`
   + `--nwc` (Vampire's conjecture-descended weight discipline), and
   `--drc-off` (keep join-redundant CPs carrying folded `sF*` symbols).
+  `thvm_atp_set_tgt_weight` configures one completion state before
+  critical pairs enter its queue. The mode and non-goal weight can
+  vary between runs without changing process settings.
 
 * **Critical-goal queue (CGQ)** (`AtpCgq` in `src/atp/narrow.c`,
   `--narrow-queue`).  A separate best-first queue of goal DESCENDANTS

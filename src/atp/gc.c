@@ -2233,9 +2233,22 @@ static void atp_tgt_ensure(AtpState *s) {
   s->tgt_ready = 1u;
 }
 static u8 atp_tgt_armed(AtpState *s) {
-  if (s == NULL || s->goal_lhs == 0 || atp_tgt_env() == 0u) return 0u;
+  if (s == NULL || s->goal_lhs == 0) {
+    return 0u;
+  }
+  u32 mode = s->tgt_other_weight != 0u ? s->tgt_mode : atp_tgt_env();
+  if (mode == 0u) {
+    return 0u;
+  }
   atp_tgt_ensure(s);
   return 1u;
+}
+
+fn void thvm_atp_set_tgt_weight(AtpState *s, u8 mode, u32 other_weight) {
+  if (s != NULL) {
+    s->tgt_mode = mode <= 2u ? mode : 2u;
+    s->tgt_other_weight = other_weight >= 2u ? other_weight : 2u;
+  }
 }
 
 // Externally declare a goal-cone symbol label for the tgt scheme.  The
@@ -2245,7 +2258,7 @@ static u8 atp_tgt_armed(AtpState *s) {
 // equation is a bare `a != b` while the conjecture's content lives in
 // its sibling hypothesis units (without this the multiplier is nearly
 // uniform across CPs -- no reordering).  ORed into the live mask at
-// the next lazy collection; inert while THVM_ATP_TGT_SEL is off.
+// the next lazy collection; inert while goal-targeted weights are off.
 fn void thvm_atp_tgt_add_sym(AtpState *s, u32 label) {
   if (s == NULL) return;
   s->tgt_ext_mask[(label >> 6) & (ATP_TGT_MASK_WORDS - 1u)] |=
@@ -2257,12 +2270,20 @@ fn void thvm_atp_tgt_add_sym(AtpState *s, u32 label) {
 // below the ATP_CP_PRI_NEVER sentinel like the ifeq scale.  plain == 0
 // (sentinel/empty Term args, the FT-routed pushes) leaves the base
 // unchanged; the FT twin below applies the exact span counts instead.
-static u32 atp_tgt_scale_counts(u32 base, u32 gc, u32 oc, u32 vc) {
+static u32 atp_tgt_scale_counts(const AtpState *s, u32 base, u32 gc, u32 oc, u32 vc) {
   u64 plain = (u64)gc + oc + vc;
   if (plain == 0ull) return base;
-  u64 w = (u64)atp_tgt_nongoal();
-  u64 scaled = (u64)gc + w * oc + ((atp_tgt_env() >= 2u) ? w * vc : (u64)vc);
-  u64 b = (u64)(base == 0u ? 1u : base) * scaled / plain;
+  u32 mode = s->tgt_other_weight != 0u ? s->tgt_mode : atp_tgt_env();
+  u64 w = s->tgt_other_weight != 0u ? s->tgt_other_weight : atp_tgt_nongoal();
+  u64 other = (u64)oc + (mode == 2u ? vc : 0u);
+  u64 factor = base == 0u ? 1u : base;
+  u64 extra, weighted;
+  // Even divided by 3 * UINT32_MAX, a product beyond u64 exceeds the priority cap.
+  if (__builtin_mul_overflow(w - 1u, other, &extra) ||
+      __builtin_mul_overflow(factor, extra, &weighted)) {
+    return ATP_CP_PRI_NEVER - 1u;
+  }
+  u64 b = factor + weighted / plain;
   if (b >= (u64)ATP_CP_PRI_NEVER) return ATP_CP_PRI_NEVER - 1u;
   return (u32)b;
 }
@@ -2304,7 +2325,7 @@ static u32 atp_tgt_weight_scale(const AtpState *s, Term lhs, Term rhs,
   u32 gc = 0u, oc = 0u, vc = 0u;
   atp_tgt_count_rec(s, lhs, &gc, &oc, &vc);
   atp_tgt_count_rec(s, rhs, &gc, &oc, &vc);
-  return atp_tgt_scale_counts(base, gc, oc, vc);
+  return atp_tgt_scale_counts(s, base, gc, oc, vc);
 }
 #if defined(THVM_ATPFT_NORM) && defined(THVM_ATPFT_RULES)
 // FT-span twin of atp_tgt_weight_scale, for the routed pushes whose
@@ -2324,7 +2345,7 @@ static u32 atp_tgt_weight_scale_ft(const AtpState *s, const AtpFtCell *fl,
       if (x == stop) break;
     }
   }
-  return atp_tgt_scale_counts(base, gc, oc, vc);
+  return atp_tgt_scale_counts(s, base, gc, oc, vc);
 }
 #endif
 

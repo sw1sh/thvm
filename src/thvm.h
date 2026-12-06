@@ -6101,6 +6101,8 @@ typedef struct {
   // collection ORs it into tgt_sym_mask.
   u64  tgt_sym_mask[64];
   u64  tgt_ext_mask[64];
+  u32  tgt_other_weight;
+  u8   tgt_mode;
   u8   tgt_ready;
 
 #ifdef THVM_ATPFT_CPQ
@@ -6468,6 +6470,9 @@ fn void      thvm_atp_set_gnn_topk(AtpState *s, u32 topk);
 fn void      thvm_atp_set_gnn_coop(AtpState *s, u32 ratio);
 fn void      thvm_atp_set_use_sos(AtpState *s, u8 on);
 fn void      thvm_atp_set_use_goal_subterm(AtpState *s, u8 on);
+// Set before inserting critical pairs. Modes 0, 1 and 2 mean off,
+// non-goal symbols, and non-goal symbols plus variables, respectively.
+fn void      thvm_atp_set_tgt_weight(AtpState *s, u8 mode, u32 other_weight);
 fn void      thvm_atp_tgt_add_sym(AtpState *s, u32 label);
 // Twee hasEqualsBonus symbol set (THVM_ATP_TWEE_EQB / --twee-eq-bonus):
 // per-problem registration of the equals-machinery head labels whose
