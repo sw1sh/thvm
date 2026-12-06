@@ -551,15 +551,20 @@ $(BIN)/test_atp_cli_deep: tests/atp/test_atp_cli_deep.c tests/atp/deep_stack.h t
 	  -DTHVM_ATP_AC -DATP_MNF \
 	  -o $@ $< $(TEST_LDFLAGS)
 
+# FindProof and the CLI-TU tests never call BLAS. Skipping CBLAS_LIBS keeps
+# Linux OpenBLAS constructors from spawning worker threads per FindProof
+# process and inflating CPU-clock work budgets.
+ATP_CLI_DEFINES := $(ATP_DEFINES) -DTHVM_ATP_AC -DATP_MNF
+ATP_CLI_LDFLAGS := -lm
+
 # FindProof: WL-independent ATP CLI (the CASC UEQ entry) with the
 # TFindProof-Method knob surface over the same engine + configuration
 # path as the bench (includes its TU, so a CLI run with equal knobs is
 # byte-identical to a bench run).  bin/thvm-atp is a compatibility
 # alias for existing harnesses.
 $(BIN)/FindProof: tools/thvm_atp_cli.c tools/proof_check.c $(wildcard tools/atp_cli/*.c tools/atp_cli/*.h) tests/atp/test_atp_wolfram_bench.c $(SRC) | $(BIN)
-	$(CC) $(CFLAGS) $(TEST_DEFINES) $(ATP_DEFINES) \
-	  -DTHVM_ATP_AC -DATP_MNF \
-	  -o $@ $< $(TEST_LDFLAGS)
+	$(CC) $(CFLAGS) $(ATP_CLI_DEFINES) \
+	  -o $@ $< $(ATP_CLI_LDFLAGS)
 
 $(BIN)/thvm-atp: $(BIN)/FindProof
 	cp $< $@

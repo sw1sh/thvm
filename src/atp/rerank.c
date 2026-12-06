@@ -1505,20 +1505,24 @@ static u64 atp_now_us(void) {
 #endif
 }
 
-// Process CPU microseconds (CLOCK_PROCESS_CPUTIME_ID) -- the clock of
-// the search disciplines ported from provers that time themselves in
-// CPU: Twee's Task.hs reads getCPUTime, which GHC implements with this
-// exact clock id.  Time spent descheduled on a loaded machine advances
-// the wall clock but not this one, so a discipline gated on it fires at
-// the same point of the search whatever else shares the machine.  The
-// engine is single-threaded, so the process clock is the prover's own
-// CPU.  Falls back to the wall clock where the CPU clock is missing.
+// Thread CPU microseconds (CLOCK_THREAD_CPUTIME_ID, falling back to
+// CLOCK_PROCESS_CPUTIME_ID then wall time). Time spent descheduled on a
+// loaded machine advances the wall clock but not this one, and using the
+// calling thread's clock prevents background threads (such as WolframKernel
+// or BLAS pools) from inflating the prover's own CPU budget.
 static u64 atp_cpu_now_us(void) {
-#if defined(CLOCK_PROCESS_CPUTIME_ID) && !defined(THVM_ATP_TEST_CLOCK)
+#if !defined(THVM_ATP_TEST_CLOCK)
   struct timespec ts;
+#if defined(CLOCK_THREAD_CPUTIME_ID)
+  if (clock_gettime(CLOCK_THREAD_CPUTIME_ID, &ts) == 0) {
+    return (u64)ts.tv_sec * 1000000ull + (u64)(ts.tv_nsec / 1000);
+  }
+#endif
+#if defined(CLOCK_PROCESS_CPUTIME_ID)
   if (clock_gettime(CLOCK_PROCESS_CPUTIME_ID, &ts) == 0) {
     return (u64)ts.tv_sec * 1000000ull + (u64)(ts.tv_nsec / 1000);
   }
+#endif
 #endif
   return atp_now_us();
 }
