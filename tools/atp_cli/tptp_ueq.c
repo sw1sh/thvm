@@ -2,6 +2,8 @@
 // TPTP CNF UEQ -> .pr conversion
 // ===================================================================
 
+#include "pr_problem.h"
+
 // Set during TPTP parsing when any negative unit carries a variable
 // (the re-negated goal is existential); gates the Satisfiable claim.
 // g_cli_sine_applied: SInE dropped axioms, so the engine saturated an
@@ -843,6 +845,11 @@ static int tp_sine_pass(TpProblem *tp, double tol, int rounds, u32 gt,
       keep == NULL) tp_giveup("OOM in axiom selection");
   // Per-clause dedup'd symbol-id lists (functors + constants, no vars).
   for (int c = 0; c < n; c++) {
+#ifdef THVM_TPTP_EMBEDDED
+    if ((c & 1023) == 0) {
+      cli_fe_check("equational axiom selection");
+    }
+#endif
     const char *sides[2] = { tp->cls[c].lhs, tp->cls[c].rhs };
     for (int sd = 0; sd < 2; sd++) {
       const char *pp = sides[sd];
@@ -888,6 +895,9 @@ static int tp_sine_pass(TpProblem *tp, double tol, int rounds, u32 gt,
   }
   // Levels to fixpoint (or the round cap).
   for (int rd = 0; rd < rounds; rd++) {
+#ifdef THVM_TPTP_EMBEDDED
+    cli_fe_check("equational axiom selection");
+#endif
     u8 grew = 0;
     for (int c = 0; c < n; c++) {
       if (keep[c]) continue;
@@ -986,26 +996,29 @@ static int tp_sine_cfg_is_default(const TpSineCfg *cfg) {
 // dropped ones own most of the 10k-symbol table).  THVM_ATP_SINE=0
 // disables; THVM_ATP_SINE_TOL overrides the first tolerance;
 // THVM_ATP_SINE_GT overrides the generality threshold.
-#ifndef THVM_TPTP_EMBEDDED
 static void tp_sine_select_cfg(TpProblem *tp, const TpSineCfg *cfg) {
   double tol0 = cfg->tol0;
   u32 gt = cfg->gt;
   u32 rc = cfg->rc;
+#ifndef THVM_TPTP_EMBEDDED
   const char *dump = cfg->dump;
   if (dump != NULL && dump[0] != '\0') {
     char inpath[1024];
     snprintf(inpath, sizeof inpath, "%s.in", dump);
     tp_sine_dump(tp, inpath, tp->n_cls);
   }
+#endif
   const double tols[6]  = { tol0, 1.2, 1.0, 1.0, 1.0, 1.0 };
   const int    rnds[6]  = { 64,   64,  64,  3,   2,   1  };
   int n0 = tp->n_cls;
   for (int a = 0; a < 6; a++) {
     tp->n_cls = n0;   // each attempt filters the (previously kept) set
     int kept = tp_sine_pass(tp, tols[a], rnds[a], gt, rc);
+#ifndef THVM_TPTP_EMBEDDED
     fprintf(stderr,
             "FindProof: SInE pass %d tol=%.2f rounds=%d gt=%u rc=%u "
             "kept=%d/%d\n", a, tols[a], rnds[a], gt, rc, kept, n0);
+#endif
     int n_neg = 0;
     for (int i = 0; i < kept; i++) n_neg += tp->cls[i].neg;
     if ((kept - n_neg) <= (int)PR_MAX_EQNS) {
@@ -1015,9 +1028,11 @@ static void tp_sine_select_cfg(TpProblem *tp, const TpSineCfg *cfg) {
         tp_scan_term(tp, tp->cls[i].lhs);
         tp_scan_term(tp, tp->cls[i].rhs);
       }
+#ifndef THVM_TPTP_EMBEDDED
       fprintf(stderr, "FindProof: SInE selected %d/%d clauses (tol=%.2f)\n",
               kept, n0, tols[a]);
       if (dump != NULL && dump[0] != '\0') tp_sine_dump(tp, dump, kept);
+#endif
       g_cli_sine_applied = 1;
       return;
     }
@@ -1067,13 +1082,16 @@ static void tp_sine_select_cfg(TpProblem *tp, const TpSineCfg *cfg) {
       tp_scan_term(tp, tp->cls[i].lhs);
       tp_scan_term(tp, tp->cls[i].rhs);
     }
+#ifndef THVM_TPTP_EMBEDDED
     fprintf(stderr, "FindProof: SInE over cap at every tolerance; "
             "truncated to %d/%d clauses\n", w, n);
     if (dump != NULL && dump[0] != '\0') tp_sine_dump(tp, dump, w);
+#endif
     g_cli_sine_applied = 1;
   }
 }
 
+#ifndef THVM_TPTP_EMBEDDED
 static void tp_sine_select(TpProblem *tp) {
   TpSineCfg cfg = tp_sine_cfg_env();
   tp_sine_select_cfg(tp, &cfg);

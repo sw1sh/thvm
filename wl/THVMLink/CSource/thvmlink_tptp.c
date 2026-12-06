@@ -29,7 +29,6 @@ static char *embedded_copy_proof(char *buf) {
 #include "../../../tools/atp_cli/embedded_alloc_on.h"
 #include "../../../tools/atp_cli/tptp_include.c"
 #include "../../../tools/atp_cli/tptp_ueq.c"
-#include "../../../tools/atp_cli/pr_problem.h"
 #include "../../../tools/atp_cli/canon_input.c"
 #include "../../../tools/atp_cli/fof_read.c"
 #include "../../../tools/atp_cli/fof_prepass.c"
