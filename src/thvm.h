@@ -3152,6 +3152,7 @@ typedef struct {
   // cgoal clause.  The Vampire sos=on restriction -- axiom-axiom
   // saturation is skipped entirely.
   u8  sos_on;
+  u8  sos_all;   // every literal of a background input loaded active is eligible
   // Non-goal weight coefficient (THVM_FOL_NWC, fixed-point x10):
   // when nonzero the pick-best key for a non-goal clause is
   // w * nwc10 / 10 (Vampire's multiplicative nwc) instead of the

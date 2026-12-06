@@ -374,7 +374,7 @@ static int tptp_library_solve_config(WolframLibraryData libData, int ordered,
       (tol != 0.0 && (limit != 0 || !fof_sine_tolerance_ok(tol))) ||
       depth < 0 || (u64)depth > UINT32_MAX ||
       generality < 0 || (u64)generality > UINT32_MAX ||
-      sos < (ordered ? -1 : 0) || sos > 1 || lpo < -1 || lpo > 1 ||
+      sos < (ordered ? -1 : 0) || sos > (ordered ? 2 : 1) || lpo < -1 || lpo > 1 ||
       precedence < -1 || precedence > FOF_SP_REVERSE_ARITY ||
       boost < -1 || boost > FOF_SPB_GOAL_THEN_UNITS) {
     libData->UTF8String_disown(MArgument_getUTF8String(args[0]));
@@ -382,10 +382,11 @@ static int tptp_library_solve_config(WolframLibraryData libData, int ordered,
   }
   AtpSineOptions sine = {(float)tol, (u32)depth, (u32)generality};
   FofOrder order = {(int)lpo, (int)precedence, (int)boost};
+  const int sos_modes[] = {0, FOF_SOS_DISABLED, FOF_SOS_ACTIVE_AXIOMS, FOF_SOS_ACTIVE_ALL};
   TptpSolveOptions options = {
     .relevance = {.mepo_limit = (u32)limit, .sine = tol != 0.0 ? &sine : NULL},
     .fsr = (int)fsr,
-    .sos = sos < 0 ? 0 : sos == 0 ? FOF_SOS_DISABLED : FOF_SOS_ACTIVE_AXIOMS,
+    .sos = sos_modes[sos + 1],
     .order = ordered ? &order : NULL,
   };
   return tptp_library_solve(libData, args, res, options);

@@ -640,3 +640,14 @@ VerificationTest[
     {TFindProof::clausalorder},
     TestID -> "ATP/clausal/precedence-requires-a-named-mode"
 ]
+
+VerificationTest[
+    With[{text = "fof(rule, axiom, p(a) => q(a)).\nfof(fact, axiom, p(a)).\nfof(goal, conjecture, q(a))."},
+        Block[{WolframInstitute`THVMLink`ATP`Private`atpFindProofBinary = Missing["NotFound"] &},
+            TFindProof["TPTP" -> text, {"Status", "UsedAxioms"},
+                Method -> {"Clausal", "SetOfSupport" -> "All"}, TimeConstraint -> 10]
+        ]
+    ],
+    <|"Status" -> "Theorem", "UsedAxioms" -> {"rule", "fact"}|>,
+    TestID -> "ATP/clausal/set-of-support-all-in-process"
+]

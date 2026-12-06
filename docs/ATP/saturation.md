@@ -125,9 +125,11 @@ claim.
 
 `--fol-sos=1` restricts generating inferences to those with a
 conjecture-descended parent. `--fol-sos=2` also inserts background
-clauses directly into the active indexes during loading. Both modes
-retain provenance for the input clauses and can report a refutation.
-Queue exhaustion under either mode gives up.
+clauses directly into the active indexes during loading.
+`--fol-sos=3` also makes every literal in those initially active
+input clauses eligible, as in Vampire's `sos=all` mode.
+The modes retain provenance and can report a refutation. Queue
+exhaustion gives up.
 
 ### Term ordering and symbol precedence
 

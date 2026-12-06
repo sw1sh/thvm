@@ -25,7 +25,7 @@ TFindProof::noclausal = "The clausal prover FindProof was not found: set THVM_FI
 TFindProof::clausalspec = "This proof search gives the specs \"Status\", \"UsedAxioms\", \"TPTP\" and \"ProofSteps\", not `1`.";
 TFindProof::clausalterm = "`1` cannot be written as a first-order TPTP formula.";
 TFindProof::clausalfsr = "\"ForwardSubsumptionResolution\" must be Automatic, True, False or \"Discount\".";
-TFindProof::clausalsos = "\"SetOfSupport\" must be Automatic, True or False for the \"Clausal\" method.";
+TFindProof::clausalsos = "\"SetOfSupport\" must be Automatic, True, False or \"All\" for the \"Clausal\" method.";
 TFindProof::rawprocess = "Method `1` does not accept a TPTP text problem.";
 TFindProof::rawprocessfile = "Could not write a temporary TPTP problem at `1`.";
 TFindProof::rawprocessrun = "Method `1` did not return process output.";
@@ -34,7 +34,7 @@ TFindProof::clausalmepolink = "The loaded THVMLink library does not provide in-p
 TFindProof::clausalsinelink = "The loaded THVMLink library does not provide in-process clausal SInE premise selection.";
 TFindProof::clausalsoslink = "The loaded THVMLink library does not provide the in-process set-of-support option.";
 TFindProof::clausalorder = "Value `2` for `1` is invalid for the \"Clausal\" method.";
-TFindProof::clausalorderlink = "The loaded THVMLink library does not provide in-process clausal ordering options.";
+TFindProof::clausalorderlink = "The loaded THVMLink library does not provide these in-process clausal options.";
 TFindProof::clausalpremiselimit = "\"PremiseLimit\" requires \"AxiomRelevance\" -> \"MePo\" and a positive integer up to 4294967295.";
 
 $atpClausalSpecs = {"Status", "UsedAxioms", "TPTP", "ProofSteps"};
@@ -159,7 +159,7 @@ $TPTPInProcess := MatchQ[$atpTptpSolveFn, _LibraryFunction]
 atpTptpRunText[problem_String, tc_, fsr_, premiseLimit_ : 0, sine_ : None, sos_ : Automatic, order_ : None] := Module[{out, split},
     If[! TrueQ[$TPTPInProcess], Throw[atpFailure[TFindProof::notptplink], "TATPError"]];
     out = Which[
-        ListQ[order],
+        ListQ[order] || sos === "All",
             If[ ! MatchQ[$atpTptpSolveOrderingFn, _LibraryFunction],
                 Throw[atpFailure[TFindProof::clausalorderlink], "TATPError"]
             ];
@@ -169,8 +169,8 @@ atpTptpRunText[problem_String, tc_, fsr_, premiseLimit_ : 0, sine_ : None, sos_ 
                 Replace[fsr, Automatic -> 0],
                 premiseLimit,
                 Sequence @@ Replace[sine, None -> {0., 0, 0}],
-                If[sos === Automatic, -1, Boole[sos]],
-                Sequence @@ order
+                Switch[sos, Automatic, -1, False, 0, True, 1, "All", 2],
+                Sequence @@ Replace[order, None -> {-1, -1, -1}]
             ],
         sos =!= Automatic,
             If[ ! MatchQ[$atpTptpSolveOptionsFn, _LibraryFunction],
@@ -477,7 +477,8 @@ atpClausalAnswer[run_, value_, spec_, opts___] := Catch[
             _, Throw[atpFailure[TFindProof::clausalfsr], "TATPError"]
         ];
         sos = atpMethodSubopt[method, "SetOfSupport", Automatic];
-        If[ sos =!= Automatic && (! BooleanQ[sos] || Replace[method, {name_, ___} :> name] =!= "Clausal"),
+        If[ sos =!= Automatic &&
+            ((! BooleanQ[sos] && sos =!= "All") || Replace[method, {name_, ___} :> name] =!= "Clausal"),
             Throw[atpFailure[TFindProof::clausalsos], "TATPError"]
         ];
         tc = Replace[OptionValue[TFindProof, {opts}, TimeConstraint], Except[_?NumericQ] -> 60];

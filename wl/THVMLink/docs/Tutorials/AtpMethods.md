@@ -143,6 +143,9 @@ set-of-support search gives up. `"SetOfSupport" -> False` allows
 inferences between background axioms. [Automatic]() uses the solver's
 usual setting. An explicit Boolean runs inside the Wolfram Kernel.
 The FindProof flag for the same search is `--fol-sos=2`.
+Use `"SetOfSupport" -> "All"` to make every literal of each initially
+active input clause eligible. Its FindProof flag is `--fol-sos=3`.
+Both settings run inside the Wolfram Kernel.
 
 ```wl
 TFindProof[
@@ -406,7 +409,7 @@ The suboptions of a configuration are:
 | `"SkolemHighest"` | [True](), [False]() | rank the constants of the goal above every operator |
 | `"AxiomRelevance"` | [None](), `"Safe"`, `"Connected"`, `"SInE"`, `"MePo"` | the filter applied to the axioms. `"MePo"` is for the in-process `"Clausal"` method |
 | `"PremiseLimit"` | positive integer | cap for premises ranked by the `"MePo"` selector, 32 by default |
-| `"SetOfSupport"` | [Automatic](), [True](), [False]() | require a conjecture-descended parent for generating inferences in the `"Clausal"` method |
+| `"SetOfSupport"` | [Automatic](), [True](), [False](), `"All"` | restrict generating inferences to the conjecture cone. `"All"` makes every literal of initially active input clauses eligible |
 | `"Ordering"` | [Automatic](), `"KBO"`, `"LPO"` | clausal term ordering |
 | `"SymbolPrecedence"` | [Automatic](), `"Occurrence"`, `"Frequency"`, `"ReverseFrequency"`, `"Arity"`, `"ReverseArity"` | symbol label order, rare symbols first, common symbols first, higher or lower arity first |
 | `"SymbolPrecedenceBoost"` | [Automatic](), [None](), `"Goal"`, `"Units"`, `"GoalThenUnits"` | give a higher rank to goal symbols, unit-clause symbols, or both in that order |

@@ -469,6 +469,35 @@ int main(void) {
     cnf_free(s);
   }
 
+  TEST_BEGIN("fol/set-of-support-all-active-literals");
+  for (u8 all = 0u; all <= 1u; all++) {
+    CnfState *s = cnf_init(10);
+    s->sos_on = 1u;
+    s->sos_all = all;
+    cnf_set_discount(s, 1u);
+    cnf_set_select(s, CNF_SELECT_NEGATIVE);
+    Term p = pred1(P_P, k(L_a));
+    Term q = pred1(P_Q, k(L_a));
+    FolClause *rule = fol_clause_new(2u);
+    rule->lits[0] = (FolLit){.atom = p, .sign = 1u};
+    rule->lits[1] = (FolLit){.atom = q, .sign = 0u};
+    CHECK_EQ(cnf_add_active_axiom(s, rule), 0);
+    FolClause *fact = fol_clause_new(1u);
+    fact->lits[0] = (FolLit){.atom = p, .sign = 0u};
+    CHECK_EQ(cnf_add_active_axiom(s, fact), 1);
+    FolClause *goal = fol_clause_new(1u);
+    goal->lits[0] = (FolLit){.atom = q, .sign = 1u};
+    CHECK_EQ(cnf_add_clause_goal(s, goal, 1u), 2);
+    // Force the index to rebuild from the policy and the stored input roles.
+    cnf_set_select(s, CNF_SELECT_NEGATIVE);
+    AtpStatus status = ATP_RUNNING;
+    while (status == ATP_RUNNING) {
+      status = cnf_step(s);
+    }
+    CHECK_EQ(status, all ? ATP_PROVED : ATP_QUEUE_EMPTY);
+    cnf_free(s);
+  }
+
   TEST_BEGIN("fol/empty-clause-detection");
   {
     FolClause *c = fol_clause_new(0);

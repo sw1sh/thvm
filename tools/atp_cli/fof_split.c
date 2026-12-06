@@ -1561,7 +1561,9 @@ static void fof_symbol_precedence(FolClause **clauses, const u8 *goals, int coun
 // Floor on the pre-pass share of the remaining wall (fof_prepass_run).
 static double g_fof_pp_min_frac = 0.0;
 
-enum { FOF_SOS_DISABLED = -1, FOF_SOS_ACTIVE_AXIOMS = 2 };
+enum {
+  FOF_SOS_DISABLED = -1, FOF_SOS_ACTIVE_AXIOMS = 2, FOF_SOS_ACTIVE_ALL = 3
+};
 
 // One clausal saturation's configuration.  The pre-pass reads it from
 // the THVM_FOL_* knobs (fof_pp_cfg_env); the superposition lane sets one
@@ -1859,7 +1861,8 @@ static int fof_clausal_prepass_once(FolClause **cls, const u8 *ccnj, int ncl,
   // Whether the state holds the whole clause set, every atom read as
   // the calculus reads it: the condition for a saturation to answer
   // for the problem (fof_sat_claim).
-  int active_axioms = s->sos_on && sos_mode == FOF_SOS_ACTIVE_AXIOMS;
+  s->sos_all = s->sos_on && sos_mode == FOF_SOS_ACTIVE_ALL;
+  int active_axioms = s->sos_on && (sos_mode == FOF_SOS_ACTIVE_AXIOMS || s->sos_all);
   u8 whole = 1u;
   for (int i = 0; i < ncl; i++) {
     if (poll_input && cli_fe_late()) {

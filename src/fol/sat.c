@@ -2115,6 +2115,12 @@ static void cnf_elig_ensure(CnfState *s, u32 id) {
   if (s->celig_valid[id]) return;
   const FolClause *c = s->clauses[id];
   if (c == NULL) return;   // dead slot: callers skip NULL clauses
+  if (s->sos_all && !s->cgoal[id] && s->trace[id].rule == FOL_INF_INPUT) {
+    s->csel[id] = ~0u;
+    s->cmaxlits[id] = UINT64_MAX;
+    s->celig_valid[id] = 1u;
+    return;
+  }
   s->csel[id] = cnf_select_lit(s, c);
   u64 m = 0ull;
   for (u32 i = 0; i < c->n_lits && i < 64u; i++) {
