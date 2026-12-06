@@ -34,7 +34,7 @@ static void check(int ok, const char *name, const char *what) {
 }
 
 // The erased text of a problem, or NULL with the give-up reason in why.
-static char *erase_with_mepo(const char *text, char *why, size_t cap, u32 limit) {
+static char *erase_with_relevance(const char *text, char *why, size_t cap, FofRelevance relevance) {
   jmp_buf jb;
   why[0] = '\0';
   g_tp_giveup_trap = &jb;
@@ -43,9 +43,13 @@ static char *erase_with_mepo(const char *text, char *why, size_t cap, u32 limit)
     snprintf(why, cap, "%s", g_tp_giveup_trap_why);
     return NULL;
   }
-  char *out = tff_erase_relevance(strdup(text), (FofRelevance){.mepo_limit = limit});
+  char *out = tff_erase_relevance(strdup(text), relevance);
   g_tp_giveup_trap = NULL;
   return out;
+}
+
+static char *erase_with_mepo(const char *text, char *why, size_t cap, u32 limit) {
+  return erase_with_relevance(text, why, cap, (FofRelevance){.mepo_limit = limit});
 }
 
 static char *erase(const char *text, char *why, size_t cap) {
@@ -969,6 +973,22 @@ static void test_monotyped_mepo(void) {
   free(out);
 }
 
+static void test_monotyped_sine(void) {
+  const char *problem = SORTS_AB
+      "tff(c_type,type,c:a). tff(d_type,type,d:b)."
+      "tff(f_type,type,f:b>a). tff(p_type,type,p:b>$o)."
+      "tff(useful,axiom,![X:a]:X=c)."
+      "tff(noise,axiom,p(d))."
+      "tff(goal,conjecture,f(d)=c).";
+  char why[512];
+  AtpSineOptions sine = {1.0f, 1u, 0u};
+  char *out = erase_with_relevance(problem, why, sizeof why, (FofRelevance){.sine = &sine});
+  check(out != NULL && strstr(out, "fof(useful,") != NULL &&
+        strstr(out, "tag_a(f(X1)) = f(X1)") != NULL && strstr(out, "fof(noise,") == NULL,
+        "TF0 SInE", "select original premises before the sort axioms are introduced");
+  free(out);
+}
+
 static void test_typed_avatar(void) {
   char why[512];
   setenv("THVM_ATP_TYPED_PROOF", "1", 1);
@@ -1062,6 +1082,7 @@ int main(int argc, char **argv) {
   test_mepo_selection();
   test_polymorphic_mepo();
   test_monotyped_mepo();
+  test_monotyped_sine();
   test_typed_avatar();
   test_typed_skolem_function();
   printf("test_atp_tff: %d checks, %d failed\n", g_checks, g_fails);

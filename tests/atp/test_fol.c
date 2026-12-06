@@ -451,6 +451,24 @@ static Term rand_nnf(u32 *s, u32 d) {
 int main(void) {
   thvm_init();
 
+  TEST_BEGIN("fol/set-of-support-active-axiom");
+  {
+    CnfState *s = cnf_init(1);
+    s->sos_on = 1u;
+    cnf_set_discount(s, 1u);
+    Term atom = pred1(P_P, k(L_a));
+    FolClause *axiom = fol_clause_new(1);
+    axiom->lits[0] = (FolLit){.atom = atom, .sign = 0u};
+    CHECK_EQ(cnf_add_active_axiom(s, axiom), 0);
+    CHECK_EQ(s->n_active, 1);
+    CHECK_EQ(s->step, 0);
+    FolClause *goal = fol_clause_new(1);
+    goal->lits[0] = (FolLit){.atom = atom, .sign = 1u};
+    CHECK_EQ(cnf_add_clause_goal(s, goal, 1u), 1);
+    CHECK_EQ(cnf_step(s), ATP_PROVED);
+    cnf_free(s);
+  }
+
   TEST_BEGIN("fol/empty-clause-detection");
   {
     FolClause *c = fol_clause_new(0);

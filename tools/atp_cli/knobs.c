@@ -153,7 +153,7 @@ static const AtpKnob KNOBS[] = {
   {"fol-sp",                 "THVM_FOL_SP",              1, "(clausal pre-pass KBO symbol precedence: 0 label order (default), 1 frequency (rare symbols greater, Vampire sp=frequency), 2 reverse frequency)"},
   {"fol-spb",                "THVM_FOL_SPB",             1, "(clausal pre-pass precedence bias: 1 lifts conjecture-cone symbols above all others, Vampire spb=goal)"},
   {"fol-nwc",                "THVM_FOL_NWC",             1, "(clausal pre-pass non-goal weight coefficient, multiplicative, e.g. 2.5; 0 keeps the additive tier penalty)"},
-  {"fol-sos",                "THVM_FOL_SOS",             1, "(clausal pre-pass set of support: generating inferences need a conjecture-descended parent; 0 off)"},
+  {"fol-sos",                "THVM_FOL_SOS",             1, "(clausal set of support: 0 off, 1 restrict generating inferences, 2 also start with active axioms)"},
   {"fof-sat-wall",           "THVM_ATP_FOF_SAT_WALL",    1, "(clausal pre-pass share of the REMAINING wall, percent; default 60, 95+ = the whole slice wall)"},
   {"fof-sup",                "THVM_ATP_FOF_SUP",         1, "(superposition lane: clausal superposition attempts sharing the slice wall; gives up at once on unit-equality input, and at 2 on Horn input too)"},
   {"fof-sup-only",           "THVM_ATP_FOF_SUP_ONLY",    1, "(superposition lane: run only the named attempt with the whole slice; env = one attempt the --fol-* knobs configure)"},

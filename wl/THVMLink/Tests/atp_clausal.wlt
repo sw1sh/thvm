@@ -408,6 +408,42 @@ VerificationTest[
 ]
 
 VerificationTest[
+    With[{text = "fof(pos,axiom,![X]:p(X)).\nfof(neg,axiom,~p(a)).\nfof(goal,conjecture,q(a))."},
+        Block[{WolframInstitute`THVMLink`ATP`Private`atpFindProofBinary = Missing["NotFound"] &},
+            Function[sos,
+                TFindProof[
+                    "TPTP" -> text,
+                    "Status",
+                    Method -> {
+                        "Clausal", "AxiomRelevance" -> "MePo", "PremiseLimit" -> 2, "SetOfSupport" -> sos
+                    },
+                    TimeConstraint -> 10
+                ]
+            ] /@ {True, False, True}
+        ]
+    ],
+    {"GaveUp", "Theorem", "GaveUp"},
+    TestID -> "ATP/clausal/tptp-set-of-support-per-call"
+]
+
+VerificationTest[
+    Block[{WolframInstitute`THVMLink`ATP`Private`atpFindProofBinary = Missing["NotFound"] &},
+        TFindProof[
+            q[a], {ForAll[x, Implies[p[x], q[x]]], p[a]}, "Status", Method -> {"Clausal", "SetOfSupport" -> True}
+        ]
+    ],
+    "Proved",
+    TestID -> "ATP/clausal/set-of-support-expression-in-process"
+]
+
+VerificationTest[
+    FailureQ[TFindProof["TPTP" -> $atpClausalTyped, "Status", Method -> {"Clausal", "SetOfSupport" -> 1}]],
+    True,
+    {TFindProof::clausalsos},
+    TestID -> "ATP/clausal/invalid-set-of-support"
+]
+
+VerificationTest[
     FailureQ[TFindProof["TPTP" -> "fof(goal,conjecture,p(a)).", "Status",
         Method -> {"Clausal", "AxiomRelevance" -> {"SInE", "SineGenerality" -> -1}}]],
     True,

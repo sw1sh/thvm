@@ -1234,7 +1234,7 @@ static void te_prepare_monotyped(FofRelevance relevance) {
   int count = g_i10_inputs.n;
   int *ends = NULL;
   const u8 *keep = NULL;
-  if (!g_cli_tf1 && relevance.mepo_limit > 0) {
+  if (!g_cli_tf1 && (relevance.mepo_limit > 0 || relevance.sine != NULL)) {
     keep = tff_select_relevance(relevance);
     ends = i10_alloc((size_t)count * sizeof(int));
     g_cli_relevance_ranked = 1;

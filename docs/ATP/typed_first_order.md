@@ -618,17 +618,15 @@ generated functions extend the original interpretation on those domains.
 As for TF1, this translation reports refutations and suppresses model
 claims.
 
-The explicit MePo attempt ranks original typed first-order records before
-type erasure. The front end validates every formula and emits the retained
-formulas, their generated definitions and the required type axioms. The
-premise limit counts original records even if a premise expands to
-several clauses. Generated sort, Boolean, and arithmetic axioms use no
-premise slots. Exhausting a reduced problem cannot establish a model of
-the original input.
-
-The explicit SInE attempt also selects before type erasure for TF1 and
-TX1. Both selectors skip explicit type arguments. SInE includes equality
-in its trigger counts.
+The explicit MePo and SInE attempts select original typed first-order
+records before type erasure. Both selectors skip explicit type arguments.
+SInE includes equality in its trigger counts. The front end validates every
+formula and emits the retained formulas, their generated definitions and
+the required type axioms. The MePo premise limit counts original
+records even if a premise expands to several clauses. Generated sort,
+Boolean, and arithmetic axioms use no premise slots and do not enter the
+SInE trigger counts. Exhausting a reduced problem cannot establish a
+model of the original input.
 
 ## Arithmetic with polymorphism
 

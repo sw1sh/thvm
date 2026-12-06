@@ -1485,6 +1485,8 @@ static int fof_u64_cmp(const void *a, const void *b) {
 // Floor on the pre-pass share of the remaining wall (fof_prepass_run).
 static double g_fof_pp_min_frac = 0.0;
 
+enum { FOF_SOS_DISABLED = -1, FOF_SOS_ACTIVE_AXIOMS = 2 };
+
 // One clausal saturation's configuration.  The pre-pass reads it from
 // the THVM_FOL_* knobs (fof_pp_cfg_env); the superposition lane sets one
 // per attempt (FOF_SUP_SCHEDULE).
@@ -1509,6 +1511,7 @@ typedef struct {
   u32    formula_mepo;
   int    fsr;         // 0 off, 1 all attempts, 2 Discount attempts only
   u8     input_eq_resolution;
+  int    sos;         // 0 engine default, or an explicit FOF_SOS mode
 } FofPpCfg;
 
 typedef struct {
@@ -1663,7 +1666,12 @@ static int fof_clausal_prepass_once(FolClause **cls, const u8 *ccnj, int ncl,
   if (cfg->lrs) cnf_set_lrs(s, 1u);
   cnf_set_sup(s, (u8)cfg->sup);
   cnf_set_discount(s, (u8)cfg->discount);
+  long sos_mode = fof_env_long("THVM_FOL_SOS", 0);
 #ifdef THVM_TPTP_EMBEDDED
+  if (cfg->sos != 0) {
+    sos_mode = cfg->sos;
+    s->sos_on = sos_mode > 0;
+  }
   long fsr = cfg->fsr;
 #else
   long fsr = fof_env_long("THVM_FOL_FSR", 0);
@@ -1768,6 +1776,7 @@ static int fof_clausal_prepass_once(FolClause **cls, const u8 *ccnj, int ncl,
   // Whether the state holds the whole clause set, every atom read as
   // the calculus reads it: the condition for a saturation to answer
   // for the problem (fof_sat_claim).
+  int active_axioms = s->sos_on && sos_mode == FOF_SOS_ACTIVE_AXIOMS;
   u8 whole = 1u;
   for (int i = 0; i < ncl; i++) {
     if (poll_input && cli_fe_late()) {
@@ -1814,9 +1823,8 @@ static int fof_clausal_prepass_once(FolClause **cls, const u8 *ccnj, int ncl,
       fol_clause_free(c);
       continue;
     }
-    i32 cid = cnf_add_clause_goal(s, c, ccnj[i]);   // takes ownership (a
-                            // dropped clause only shrinks the set: a
-                            // subset refutation is still a refutation)
+    i32 cid = (active_axioms && !ccnj[i]) ? cnf_add_active_axiom(s, c)
+                                         : cnf_add_clause_goal(s, c, ccnj[i]);
     if (cid < 0) {
       whole = 0u;
     }
@@ -1830,6 +1838,9 @@ static int fof_clausal_prepass_once(FolClause **cls, const u8 *ccnj, int ncl,
       }
     }
     if (id2cnf != NULL && cid >= 0 && cid < id2cap) id2cnf[cid] = i;
+    if (s->status != ATP_RUNNING) {
+      break;
+    }
     if (cfg->input_eq_resolution && cid >= 0 && HEAP_NEXT < heap_lim) {
       cnf_seed_equality_resolution(s, (u32)cid);
       if (s->status != ATP_RUNNING) break;
@@ -2887,7 +2898,7 @@ static const FofPpCfg FOF_SUP_SINE = {
 enum { FOF_MEPO_DEFAULT_LIMIT = 32 };
 
 static int fof_relevance_run(FolClause **cls, const u8 *ccnj, int ncl,
-                             FofRelevance relevance, int fsr) {
+                             FofRelevance relevance, int fsr, int sos) {
   FofPpCfg cfg = FOF_SUP_SINE;
   cfg.name = relevance.mepo_limit > 0 ? "sup-mepo" : "sup-sine";
   if (!g_cli_relevance_ranked) {
@@ -2895,6 +2906,7 @@ static int fof_relevance_run(FolClause **cls, const u8 *ccnj, int ncl,
     cfg.formula_mepo = relevance.mepo_limit;
   }
   cfg.fsr = fsr;
+  cfg.sos = sos;
   return fof_clausal_prepass(cls, ccnj, ncl, &cfg);
 }
 
@@ -2963,7 +2975,7 @@ static int fof_sup_run(FolClause **cls, const u8 *ccnj, int ncl) {
   FofRelevance relevance = fof_requested_relevance(&sine);
   if (relevance.sine != NULL || relevance.mepo_limit > 0) {
     long fsr = fof_env_long("THVM_FOL_FSR", 0);
-    return fof_relevance_run(cls, ccnj, ncl, relevance, fsr == 1 || fsr == 2 ? (int)fsr : 0);
+    return fof_relevance_run(cls, ccnj, ncl, relevance, fsr == 1 || fsr == 2 ? (int)fsr : 0, 0);
   }
   if (only != NULL && strcmp(only, "env") == 0) {
     FofPpCfg c;

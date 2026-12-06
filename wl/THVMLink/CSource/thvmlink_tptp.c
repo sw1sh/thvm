@@ -116,10 +116,16 @@ static void tptp_reset(void) {
   thvm_kbo_invalidate();
 }
 
-static const char *tptp_solve(const char *text, double deadline, int fsr,
-                              FofRelevance relevance) {
+typedef struct {
+  FofRelevance relevance;
+  int fsr;
+  int sos;
+} TptpSolveOptions;
+
+static const char *tptp_solve(const char *text, double deadline, TptpSolveOptions options) {
   char *pre = tp_preprocess(g_cli_probpath, text);
   cli_fe_check("TPTP preprocessing");
+  FofRelevance relevance = options.relevance;
   int plain_tff = 0;
   if (thf_has_record(pre)) {
     pre = thf_encode(pre);
@@ -151,7 +157,7 @@ static const char *tptp_solve(const char *text, double deadline, int fsr,
   if (relevance.sine != NULL || relevance.mepo_limit > 0) {
     g_cli_main_t0 = cli_wall_now();
     g_cli_wall_sec = deadline - g_cli_main_t0;
-    int result = fof_relevance_run(clauses, goals, count, relevance, fsr);
+    int result = fof_relevance_run(clauses, goals, count, relevance, options.fsr, options.sos);
     if (result == 1 && g_cli_prepass_proof != NULL) {
       return proved;
     }
@@ -190,7 +196,8 @@ static const char *tptp_solve(const char *text, double deadline, int fsr,
     }
     g_cli_fe_deadline = lane_end;
     cfg.share = 1.0;
-    cfg.fsr = fsr;
+    cfg.fsr = options.fsr;
+    cfg.sos = options.sos;
     u64 lost = g_fol_lost;
     int result = fof_clausal_prepass(clauses, goals, count, &cfg);
     g_fol_lost = lost;
@@ -210,7 +217,7 @@ static const char *tptp_solve(const char *text, double deadline, int fsr,
 }
 
 static int tptp_library_solve(WolframLibraryData libData, MArgument *args,
-                              MArgument res, int fsr, FofRelevance relevance) {
+                              MArgument res, TptpSolveOptions options) {
   char *text = MArgument_getUTF8String(args[0]);
   double seconds = MArgument_getReal(args[1]);
   if (atomic_flag_test_and_set(&g_tptp_busy)) {
@@ -252,7 +259,7 @@ static int tptp_library_solve(WolframLibraryData libData, MArgument *args,
     thvm_heap_exhausted = 0;
     g_tp_giveup_trap_why[0] = '\0';
     if (setjmp(recovery) == 0) {
-      status = seconds > 0.0 ? tptp_solve(text, deadline, fsr, relevance) : "Timeout";
+      status = seconds > 0.0 ? tptp_solve(text, deadline, options) : "Timeout";
     } else {
       status = cli_fe_late() ? "Timeout" : thvm_heap_exhausted ? "ResourceOut" : "Error";
       g_cli_prepass_proof = NULL;
@@ -302,7 +309,7 @@ EXTERN_C DLLEXPORT int thvm_wl_tptp_solve(WolframLibraryData libData,
                                          mint argc, MArgument *args,
                                          MArgument res) {
   (void)argc;
-  return tptp_library_solve(libData, args, res, 0, (FofRelevance){0});
+  return tptp_library_solve(libData, args, res, (TptpSolveOptions){0});
 }
 
 EXTERN_C DLLEXPORT int thvm_wl_tptp_solve_fsr(WolframLibraryData libData,
@@ -314,7 +321,7 @@ EXTERN_C DLLEXPORT int thvm_wl_tptp_solve_fsr(WolframLibraryData libData,
     libData->UTF8String_disown(MArgument_getUTF8String(args[0]));
     return LIBRARY_FUNCTION_ERROR;
   }
-  return tptp_library_solve(libData, args, res, (int)fsr, (FofRelevance){0});
+  return tptp_library_solve(libData, args, res, (TptpSolveOptions){.fsr = (int)fsr});
 }
 
 EXTERN_C DLLEXPORT int thvm_wl_tptp_solve_mepo(WolframLibraryData libData,
@@ -327,7 +334,8 @@ EXTERN_C DLLEXPORT int thvm_wl_tptp_solve_mepo(WolframLibraryData libData,
     libData->UTF8String_disown(MArgument_getUTF8String(args[0]));
     return LIBRARY_FUNCTION_ERROR;
   }
-  return tptp_library_solve(libData, args, res, (int)fsr, (FofRelevance){.mepo_limit = (u32)limit});
+  return tptp_library_solve(libData, args, res,
+                            (TptpSolveOptions){.relevance.mepo_limit = (u32)limit, .fsr = (int)fsr});
 }
 
 EXTERN_C DLLEXPORT int thvm_wl_tptp_solve_sine(WolframLibraryData libData,
@@ -345,5 +353,34 @@ EXTERN_C DLLEXPORT int thvm_wl_tptp_solve_sine(WolframLibraryData libData,
     return LIBRARY_FUNCTION_ERROR;
   }
   AtpSineOptions sine = {(float)tol, (u32)depth, (u32)generality};
-  return tptp_library_solve(libData, args, res, (int)fsr, (FofRelevance){.sine = &sine});
+  return tptp_library_solve(libData, args, res,
+                            (TptpSolveOptions){.relevance.sine = &sine, .fsr = (int)fsr});
+}
+
+EXTERN_C DLLEXPORT int thvm_wl_tptp_solve_options(WolframLibraryData libData,
+                                                 mint argc, MArgument *args,
+                                                 MArgument res) {
+  if (argc != 8) {
+    return LIBRARY_FUNCTION_ERROR;
+  }
+  mint fsr        = MArgument_getInteger(args[2]);
+  mint limit      = MArgument_getInteger(args[3]);
+  double tol      = MArgument_getReal(args[4]);
+  mint depth      = MArgument_getInteger(args[5]);
+  mint generality = MArgument_getInteger(args[6]);
+  mint sos        = MArgument_getInteger(args[7]);
+  if (fsr < 0 || fsr > 2 || limit < 0 || (u64)limit > UINT32_MAX ||
+      (tol != 0.0 && (limit != 0 || !fof_sine_tolerance_ok(tol))) ||
+      depth < 0 || (u64)depth > UINT32_MAX ||
+      generality < 0 || (u64)generality > UINT32_MAX || (sos != 0 && sos != 1)) {
+    libData->UTF8String_disown(MArgument_getUTF8String(args[0]));
+    return LIBRARY_FUNCTION_ERROR;
+  }
+  AtpSineOptions sine = {(float)tol, (u32)depth, (u32)generality};
+  TptpSolveOptions options = {
+    .relevance = {.mepo_limit = (u32)limit, .sine = tol != 0.0 ? &sine : NULL},
+    .fsr = (int)fsr,
+    .sos = sos != 0 ? FOF_SOS_ACTIVE_AXIOMS : FOF_SOS_DISABLED,
+  };
+  return tptp_library_solve(libData, args, res, options);
 }

@@ -3807,6 +3807,48 @@ static u8 cnf_forward_subresolve(CnfState *s, u32 target) {
   return 1u;
 }
 
+static AtpStatus cnf_activate_clause(CnfState *s, u32 id) {
+  if (s->n_active >= s->cap_active) {
+    cnf_grow(&s->cap_active, (u8 **)&s->active, sizeof(u32));
+    if (s->n_active >= s->cap_active) {
+      s->status = ATP_ABORTED;
+      return s->status;
+    }
+  }
+  s->active[s->n_active++] = id;
+  if (s->idx_on) {
+    s->cact[id] = s->n_active - 1u;
+    if (!s->idx_res_valid) cnf_idx_rebuild(s);   // config changed (or first step)
+    else cnf_idx_activate(s, id);
+  }
+
+  // Register unit positive equalities on the demod rule list.
+  {
+    const FolClause *g = s->clauses[id];
+    if (g != NULL && g->n_lits == 1u && g->lits[0].sign == 0u &&
+        fol_atom_is_eq(g->lits[0].atom)) {
+      cnf_ueq_register(s, id);
+    }
+  }
+  return s->status;
+}
+
+// Active input still has an input trace record, but never becomes a given clause.
+fn i32 cnf_add_active_axiom(CnfState *s, FolClause *c) {
+  fol_clause_canon_vars(c);
+  i32 id = cnf_add_clause_traced(s, c, FOL_INF_INPUT, FOL_NO_PARENT, FOL_NO_PARENT);
+  if (id < 0) {
+    fol_clause_free(c);
+    return id;
+  }
+  s->cpicked[id] = 1u;
+  if (s->discount) {
+    cnf_idx_sub_insert(s, (u32)id);
+  }
+  cnf_activate_clause(s, (u32)id);
+  return id;
+}
+
 // One Otter-style given-clause step.
 fn AtpStatus cnf_step(CnfState *s) {
   if (s == NULL) return ATP_ABORTED;
@@ -3863,28 +3905,8 @@ fn AtpStatus cnf_step(CnfState *s) {
     if (s->status != ATP_RUNNING) return s->status;
   }
 
-  // Move given to active.
-  if (s->n_active >= s->cap_active) {
-    cnf_grow(&s->cap_active, (u8 **)&s->active, sizeof(u32));
-    if (s->n_active >= s->cap_active) {
-      s->status = ATP_ABORTED;
-      return s->status;
-    }
-  }
-  s->active[s->n_active++] = given_id;
-  if (s->idx_on) {
-    s->cact[given_id] = s->n_active - 1u;
-    if (!s->idx_res_valid) cnf_idx_rebuild(s);   // config changed (or first step)
-    else cnf_idx_activate(s, given_id);
-  }
-
-  // Register unit positive equalities on the demod rule list.
-  {
-    const FolClause *g = s->clauses[given_id];
-    if (g != NULL && g->n_lits == 1u && g->lits[0].sign == 0u &&
-        fol_atom_is_eq(g->lits[0].atom)) {
-      cnf_ueq_register(s, given_id);
-    }
+  if (cnf_activate_clause(s, given_id) != ATP_RUNNING) {
+    return s->status;
   }
 
   // Self-inferences first.

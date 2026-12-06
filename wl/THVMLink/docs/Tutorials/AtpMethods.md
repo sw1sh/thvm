@@ -90,7 +90,7 @@ TFindProof["InverseOfInverse", "AbelianGroupAxioms", "RelevantAxioms", Method ->
 ### Premise selection for clausal search
 
 `Method -> {"Clausal", "AxiomRelevance" -> "SInE"}` runs the clausal
-SInE attempt in the Wolfram Kernel. For polymorphic first-order input it
+SInE attempt in the Wolfram Kernel. For typed first-order input it
 selects original formulas before type erasure. Use
 `{"SInE", "SineTolerance" -> 3, "SineDepth" -> 2, "SineGenerality" -> 8}`
 as the value of `"AxiomRelevance"` to tune the relative trigger tolerance,
@@ -134,6 +134,34 @@ axioms use no premise slots. The proof cites original premises by name.
 The equivalent FindProof attempt is
 `--fof-sup=1 --fof-sup-only=sup-mepo --fof-mepo-limit=2`.
 Use the usual clausal method to run the default portfolio.
+
+`"SetOfSupport" -> True` starts with background clauses active and
+restricts generating inferences in the clausal search to those with at
+least one parent descended from the negated conjecture. Use it
+alongside `"AxiomRelevance"` to apply both restrictions. An exhausted
+set-of-support search gives up. `"SetOfSupport" -> False` allows
+inferences between background axioms. [Automatic]() uses the solver's
+usual setting. An explicit Boolean runs inside the Wolfram Kernel.
+The FindProof flag for the same search is `--fol-sos=2`.
+
+```wl
+TFindProof[
+    "TPTP" -> StringRiffle[{
+        "tff(p_type, type, p: $i > $o).",
+        "tff(q_type, type, q: $i > $o).",
+        "tff(fact, axiom, p(a)).",
+        "tff(bridge, axiom, ! [X: $i] : (p(X) => q(X))).",
+        "tff(goal, conjecture, q(a))."
+    }, "\n"],
+    {"Status", "UsedAxioms"},
+    Method -> {
+        "Clausal",
+        "AxiomRelevance" -> {"SInE", "SineTolerance" -> 1, "SineDepth" -> 2, "SineGenerality" -> 0},
+        "SetOfSupport" -> True
+    },
+    TimeConstraint -> 10
+]
+```
 
 ## Methods
 
@@ -337,6 +365,7 @@ The suboptions of a configuration are:
 | `"SkolemHighest"` | [True](), [False]() | rank the constants of the goal above every operator |
 | `"AxiomRelevance"` | [None](), `"Safe"`, `"Connected"`, `"SInE"`, `"MePo"` | the filter applied to the axioms. `"MePo"` is for the in-process `"Clausal"` method |
 | `"PremiseLimit"` | positive integer | cap for premises ranked by the `"MePo"` selector, 32 by default |
+| `"SetOfSupport"` | [Automatic](), [True](), [False]() | require a conjecture-descended parent for generating inferences in the `"Clausal"` method |
 | `"MaxWeight"` | an integer | delete critical pairs with more symbols than this; `0` for no bound |
 | `"AutoMaxWeight"` | an integer | set aside critical pairs above a growing weight bound, and process them when the queue is empty |
 | `"GoalInterleave"` | an integer | select the critical pair closest to the goal once in every *n* selections |

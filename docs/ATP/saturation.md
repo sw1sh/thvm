@@ -123,6 +123,12 @@ The pre-pass works the SInE (Sine Qua Non axiom selection) cone first on
 large inputs; a cone that saturates is retried on the full set, which can
 claim.
 
+`--fol-sos=1` restricts generating inferences to those with a
+conjecture-descended parent. `--fol-sos=2` also inserts background
+clauses directly into the active indexes during loading. Both modes
+retain provenance for the input clauses and can report a refutation.
+Queue exhaustion under either mode gives up.
+
 ### From the clauses to the problem
 
 The clausification is equisatisfiable: negation normal form and naive
