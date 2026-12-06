@@ -879,3 +879,32 @@ VerificationTest[
     {True, True},
     TestID -> "ATP/clausal/goal-weighted-completion-embedded-perm-tail-safety"
 ]
+
+VerificationTest[
+    With[{
+        tfa = StringRiffle[{
+            "tff(type_primeQ, type, primeQ: $int > $o).",
+            "tff(type_divisible, type, divisible: ($int * $int) > $o).",
+            "tff(type_gCD, type, gCD: ($int * $int) > $int).",
+            "tff(range_gCD, axiom, ! [X0: $int, X1: $int] : $lesseq(0, gCD(X0, X1))).",
+            "tff(definition_primeQ, axiom, ! [X0: $int] : ($lesseq(0, X0) => (primeQ(X0) <=> ($lesseq(2, X0) & ! [X1: $int] : ($lesseq(0, X1) => (divisible(X0, X1) => ((X1 = 1) | (X1 = X0)))))))).",
+            "tff(gcdDividesFirst, axiom, ! [X0: $int] : ($lesseq(0, X0) => ! [X1: $int] : ($lesseq(0, X1) => divisible(X0, gCD(X0, X1))))).",
+            "tff(gcdDividesSecond, axiom, ! [X0: $int] : ($lesseq(0, X0) => ! [X1: $int] : ($lesseq(0, X1) => divisible(X1, gCD(X0, X1))))).",
+            "tff(conjecture, conjecture, ! [X0: $int] : ($lesseq(0, X0) => ! [X1: $int] : ($lesseq(0, X1) => (primeQ(X0) => ((gCD(X0, X1) = 1) | divisible(X1, X0))))))."
+        }, "\n"]
+    },
+        Module[{res, proof},
+            res = TFindProof["TPTP" -> tfa, {"Status", "TPTP"}, TimeConstraint -> 10];
+            proof = res["TPTP"];
+            {
+                res["Status"] === "Theorem",
+                StringContainsQ[proof, "tff("],
+                StringContainsQ[proof, "$int"],
+                StringContainsQ[proof, "$less"],
+                ! StringContainsQ[proof, "fof(" | "cnf(" | "int_less" | "int_0" | "int_1"]
+            }
+        ]
+    ],
+    {True, True, True, True, True},
+    TestID -> "ATP/clausal/tfa-clausal-proof-lifting"
+]

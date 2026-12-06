@@ -725,6 +725,10 @@ static const char *te_fofname(const char *internal) {
 // A symbol (or, with record set, a record) name as TPTP spells it: bare
 // when it is a lower word (or a record's number), else single-quoted.
 static void te_put_name(TpBuf *b, const char *s, int record) {
+  if (s[0] == '\x03') {
+    tp_buf_put(b, s + 1, strlen(s + 1));
+    return;
+  }
   if (s[0] == '\x01' || s[0] == '\x02') {
     s = te_fofname(s);
   }
@@ -743,7 +747,7 @@ static void te_put_name(TpBuf *b, const char *s, int record) {
 }
 
 static void te_put_type(TpBuf *out, const char *name) {
-  if (strcmp(name, "$i") == 0 || strcmp(name, "$o") == 0) {
+  if (name[0] == '$') {
     tp_buf_put(out, name, strlen(name));
   } else {
     te_put_name(out, name, 0);
@@ -1418,7 +1422,7 @@ static char *tff_erase_relevance(char *text, FofRelevance relevance) {
   }
   te_run(text, relevance);
   g_i10_tff = 0;
-  int typed_proof = !g_cli_tfa && !g_cli_tf1 && !g_cli_thf;
+  int typed_proof = !g_cli_tf1 && !g_cli_thf;
 #ifndef THVM_TPTP_EMBEDDED
   const char *option = getenv("THVM_ATP_TYPED_PROOF");
   typed_proof &= option != NULL && strcmp(option, "1") == 0;

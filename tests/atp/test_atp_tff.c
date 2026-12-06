@@ -1105,6 +1105,59 @@ static void test_typed_equality_resolution(void) {
   i10_arena_free();
 }
 
+static void test_typed_tfa_clausal(void) {
+  char why[512];
+  setenv("THVM_ATP_TYPED_PROOF", "1", 1);
+  g_cli_want_proof = 1;
+  char *input = erase(
+      "tff(p_type,type,primeQ:$int>$o)."
+      "tff(d_type,type,divisible:($int*$int)>$o)."
+      "tff(g_type,type,gCD:($int*$int)>$int)."
+      "tff(ax1,axiom, ! [X0:$int] : ($lesseq(0,X0) => (primeQ(X0) => ! [X1:$int] : ($lesseq(0,X1) => (divisible(X0,X1) => (X1 = 1 | X1 = X0))))))."
+      "tff(ax2,axiom, ! [X0:$int,X1:$int] : $lesseq(0,gCD(X0,X1)))."
+      "tff(ax3,axiom, ! [X0:$int,X1:$int] : ($lesseq(0,X0) => ($lesseq(0,X1) => divisible(X0,gCD(X0,X1)))))."
+      "tff(goal,conjecture, ! [X0:$int,X1:$int] : ($lesseq(0,X0) => ($lesseq(0,X1) => (primeQ(X0) => (gCD(X0,X1) = 1 | gCD(X0,X1) = X0))))).",
+      why, sizeof why);
+  check(input != NULL && g_cli_tfa && g_prov_lift != NULL,
+        "typed TFA clausal", "retain arithmetic erasure maps for clausal proof lifting");
+  if (input == NULL || g_prov_lift == NULL) {
+    free(input);
+    return;
+  }
+  free(input);
+
+  const char *trace = "% SZS output start Proof for input\n"
+      "fof(f0, axiom, (! [X0,X1] : ~ (int_less(gCD(X0,X1),int_0))), file('input', ax2)).\n"
+      "fof(f1_nnf, plain, ? [X0] : (~(int_less(X0,int_0)) & primeQ(X0)), inference(nnf_transformation, [status(thm)], [f1])).\n"
+      "fof(f1_sk, plain, (~(int_less(sk0,int_0)) & primeQ(sk0)), inference(skolemisation, [status(esa), new_symbols(skolem, [sk0])], [f1_nnf])).\n"
+      "fof(ta0, axiom, ! [X] : ~ (int_less(X,X)), introduced(theory_axiom, [])).\n"
+      "cnf(c0, plain, gCD(sk0,X0) = int_1 | int_less(X0,int_0), inference(resolution, [status(thm)], [f0, f1_sk])).\n"
+      "% SZS output end Proof for input\n";
+  ProvRec orig[] = {{0}, {.sk0 = 0, .skn = 1}};
+  ProvRec *saved = g_prov_rec;
+  int saved_n = g_prov_nrec;
+  u32 saved_skolems = g_fol_skolem_next;
+  g_prov_rec = orig;
+  g_prov_nrec = 2;
+  g_fol_skolem_next = 1;
+  char *lifted = tff_proof_lift(trace);
+  check(lifted != NULL && strstr(lifted, "sk0:$int).") != NULL &&
+        strstr(lifted, "tff(f0, axiom,") != NULL &&
+        strstr(lifted, "$less(gCD(X0,X1),0)") != NULL &&
+        strstr(lifted, "gCD(sk0,X0) = 1") != NULL &&
+        strstr(lifted, "X0:$int") != NULL &&
+        strstr(lifted, "tff(ta0, axiom,") != NULL &&
+        strstr(lifted, "int_less") == NULL &&
+        strstr(lifted, "int_0") == NULL &&
+        strstr(lifted, "int_1") == NULL,
+        "typed TFA clausal", "restore $int sorts, $less, numerals, theory axioms and typed Skolems");
+  free(lifted);
+  g_prov_rec = saved;
+  g_prov_nrec = saved_n;
+  g_fol_skolem_next = saved_skolems;
+  i10_arena_free();
+}
+
 static void test_clausal_precedence(void) {
   thvm_init();
   enum { COMMON = 1u, RARE = 2u, UNIT = 3u, GOAL = 4u, LABELS = 5u };
@@ -1158,6 +1211,7 @@ int main(int argc, char **argv) {
   test_typed_avatar();
   test_typed_skolem_function();
   test_typed_equality_resolution();
+  test_typed_tfa_clausal();
   test_clausal_precedence();
   printf("test_atp_tff: %d checks, %d failed\n", g_checks, g_fails);
   return g_fails != 0;

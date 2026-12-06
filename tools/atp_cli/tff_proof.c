@@ -33,6 +33,11 @@ typedef struct {
 } TffProofSkolem;
 
 typedef struct {
+  TeSym       sym;
+  const char *tfa;
+} TffProofArith;
+
+typedef struct {
   TffProofType   *types;
   TffProofSkolem *skolem;
   TffProofRecord *record;
@@ -40,6 +45,8 @@ typedef struct {
   u32             cap;
   u32             sk_base;
   I10StrMap       tags;
+  I10StrMap       arith;
+  I10Vec          arith_syms;
   I10StrSet       symbols;
   I10StrSet       guards;
 } TffProof;
@@ -138,6 +145,20 @@ static TffProofValue tff_proof_term(TffProof *proof, I10Term *term, int depth) {
     tff_proof_same(proof, inner, typed);
     *term = *term->args[0];
     return typed;
+  }
+  int aix = *i10_sm_slot(&proof->arith, name);
+  if (aix != 0) {
+    const TffProofArith *a = proof->arith_syms.v[aix - 1];
+    if (a->tfa == NULL || a->sym.nargs != term->nargs ||
+        term->fun->pred != (strcmp(a->sym.res, "$o") == 0)) {
+      tff_proof_fail();
+    }
+    for (int i = 0; i < a->sym.nargs; i++) {
+      tff_proof_same(proof, tff_proof_term(proof, term->args[i], depth + 1),
+                     (TffProofValue){0, a->sym.args[i]});
+    }
+    term->fun = i10_symbol(a->tfa, term->nargs, term->fun->pred);
+    return (TffProofValue){0, a->sym.res};
   }
   const TeSym *sym = te_sym_find(name);
   if (sym == NULL) {
@@ -320,6 +341,119 @@ static int tff_proof_tag_axiom(const TffProofRecord *rec) {
   return strlen(source) == rec->source_len && memcmp(source, rec->source, rec->source_len) == 0;
 }
 
+static int tff_proof_theory_axiom(const TffProofRecord *rec) {
+  static const char source[] = ", introduced(theory_axiom, []))";
+  return strcmp(rec->role, "axiom") == 0 &&
+         rec->source_len == sizeof(source) - 1u &&
+         memcmp(rec->source, source, sizeof(source) - 1u) == 0;
+}
+
+static const char *tff_proof_real_text(const TaNum *num) {
+  if (num->d == 1) {
+    return i10_fmt("\x03%lld.0", num->n);
+  }
+  long long d = num->d;
+  int twos = 0, fives = 0;
+  while ((d % 2) == 0) {
+    d /= 2;
+    twos++;
+  }
+  while ((d % 5) == 0) {
+    d /= 5;
+    fives++;
+  }
+  if (d != 1) {
+    return NULL;
+  }
+  int scale = twos > fives ? twos : fives;
+  ta_i128 v = ta_abs(num->n);
+  for (int i = twos; i < scale; i++) {
+    v *= 2;
+  }
+  for (int i = fives; i < scale; i++) {
+    v *= 5;
+  }
+  char digits[64];
+  int nd = 0;
+  do {
+    digits[nd++] = (char)('0' + (int)(v % 10));
+    v /= 10;
+  } while (v > 0 && nd < 60);
+  if (v > 0) {
+    return NULL;
+  }
+  char buf[80];
+  int o = 0;
+  buf[o++] = '\x03';
+  if (num->n < 0) {
+    buf[o++] = '-';
+  }
+  if (nd <= scale) {
+    buf[o++] = '0';
+    buf[o++] = '.';
+    for (int i = 0; i < scale - nd; i++) {
+      buf[o++] = '0';
+    }
+    for (int i = nd - 1; i >= 0; i--) {
+      buf[o++] = digits[i];
+    }
+  } else {
+    for (int i = nd - 1; i >= scale; i--) {
+      buf[o++] = digits[i];
+    }
+    buf[o++] = '.';
+    for (int i = scale - 1; i >= 0; i--) {
+      buf[o++] = digits[i];
+    }
+  }
+  buf[o] = '\0';
+  return i10_fmt("%s", buf);
+}
+
+static void tff_proof_load_arith(TffProof *proof) {
+  for (int i = 0; i < g_te_fof.cap; i++) {
+    if (g_te_fof.key[i] == NULL || g_te_fof.val[i] == 0) {
+      continue;
+    }
+    const char *internal = g_te_fof.key[i];
+    const char *fof_name = g_te_fofname.v[g_te_fof.val[i] - 1];
+    TffProofArith *a = i10_alloc(sizeof *a);
+    a->sym.name = fof_name;
+    if (internal[0] == '\x01') {
+      const TaNum *num = g_ta_numv.v[*i10_sm_slot(&g_ta_numix, internal) - 1];
+      a->sym.nargs = 0;
+      a->sym.res = k_ta_sort[num->s];
+      if (num->s == TA_INT) {
+        a->tfa = i10_fmt("\x03%lld", num->n);
+      } else if (num->s == TA_RAT) {
+        a->tfa = i10_fmt("\x03%lld/%lld", num->n, num->d);
+      } else {
+        a->tfa = tff_proof_real_text(num);
+      }
+    } else if (internal[0] == '\x02') {
+      int code = *i10_sm_slot(&g_ta_code, internal) - 1;
+      int s = code / TA_NOPS;
+      int op_idx = code % TA_NOPS;
+      const TaOp *op = &k_ta_op[op_idx];
+      if (op->arity < 0) {
+        continue;
+      }
+      int r = ta_op_res(op_idx, s);
+      a->sym.nargs = op->arity;
+      a->sym.args = i10_alloc((size_t)(op->arity > 0 ? op->arity : 1) * sizeof(const char *));
+      for (int k = 0; k < op->arity; k++) {
+        a->sym.args[k] = k_ta_sort[s];
+      }
+      a->sym.res = r < 0 ? "$o" : k_ta_sort[r];
+      a->tfa = i10_fmt("\x03%s", op->tptp);
+    } else {
+      continue;
+    }
+    i10_push(&proof->arith_syms, a);
+    *i10_sm_slot(&proof->arith, fof_name) = proof->arith_syms.n;
+  }
+}
+
 static I10Vec tff_proof_read(const char *text, I10StrMap *names) {
   I10Vec records = {0};
   I10Parser ps = {.p = text, .file = "clausal proof", .line = 1};
@@ -358,7 +492,7 @@ static I10Vec tff_proof_read(const char *text, I10StrMap *names) {
     rec->source_len = (size_t)(ps.p - rec->source);
     if (introduced) {
       rec->tag_axiom = tff_proof_tag_axiom(rec);
-      if (!rec->tag_axiom) {
+      if (!rec->tag_axiom && !tff_proof_theory_axiom(rec)) {
         rec->guard = tff_proof_guard(rec);
       }
     }
@@ -550,10 +684,14 @@ static char *tff_proof_lift(const char *text) {
   for (int i = 0; i < g_te_tagfn.n; i++) {
     *i10_sm_slot(&proof.tags, g_te_tagfn.v[i]) = i + 1;
   }
+  if (g_cli_tfa) {
+    tff_proof_load_arith(&proof);
+  }
   for (int i = 0; i < records.n; i++) {
     const TffProofRecord *r = records.v[i];
     if (r->guard != NULL) {
-      if (i10_ss_has(&proof.guards, r->guard) || *i10_sm_slot(&proof.tags, r->guard) != 0) {
+      if (i10_ss_has(&proof.guards, r->guard) || *i10_sm_slot(&proof.tags, r->guard) != 0 ||
+          *i10_sm_slot(&proof.arith, r->guard) != 0) {
         tff_proof_fail();
       }
       i10_ss_add(&proof.guards, r->guard);
