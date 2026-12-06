@@ -166,6 +166,12 @@ $atpTptpSolveStrategyFn := $atpTptpSolveStrategyFn = Quiet[WolframInstitute`THVM
     LibraryDataType[ByteArray]
 ]];
 
+$atpTptpSolveExtendedFn := $atpTptpSolveExtendedFn = Quiet[WolframInstitute`THVMLink`Private`load[
+    "thvm_wl_tptp_solve_extended",
+    {"UTF8String", Real, Integer, Integer, Real, Integer, Integer, Integer, Integer, Integer, Integer, Integer, Integer, Integer, Integer, Integer, Integer},
+    LibraryDataType[ByteArray]
+]];
+
 $atpTptpSolveCompletionFn := $atpTptpSolveCompletionFn = Quiet[WolframInstitute`THVMLink`Private`load[
     "thvm_wl_tptp_solve_completion",
     {"UTF8String", Real, Integer, Integer, Integer, Integer, Integer, Integer},
@@ -175,9 +181,24 @@ $atpTptpSolveCompletionFn := $atpTptpSolveCompletionFn = Quiet[WolframInstitute`
 $TPTPInProcess := MatchQ[$atpTptpSolveFn, _LibraryFunction]
 
 atpTptpRunText[problem_String, tc_, fsr_, premiseLimit_ : 0, sine_ : None, sos_ : Automatic, order_ : None,
-    strategy_ : None] := Module[{out},
+    strategy_ : None, extended_ : None] := Module[{out},
     If[! TrueQ[$TPTPInProcess], Throw[atpFailure[TFindProof::notptplink], "TATPError"]];
     out = Which[
+        ListQ[extended],
+            If[ ! MatchQ[$atpTptpSolveExtendedFn, _LibraryFunction],
+                Throw[atpFailure[TFindProof::clausalorderlink], "TATPError"]
+            ];
+            $atpTptpSolveExtendedFn[
+                problem,
+                N[tc],
+                Replace[fsr, Automatic -> 0],
+                premiseLimit,
+                Sequence @@ Replace[sine, None -> {0., 0, 0}],
+                Switch[sos, Automatic, -1, False, 0, True, 1, "All", 2, "Passive", 3],
+                Sequence @@ Replace[order, None -> {-1, -1, -1}],
+                Sequence @@ Replace[strategy, None -> {1, -1, -1}],
+                Sequence @@ extended
+            ],
         ListQ[strategy] || sos === "Passive",
             If[ ! MatchQ[$atpTptpSolveStrategyFn, _LibraryFunction],
                 Throw[atpFailure[TFindProof::clausalorderlink], "TATPError"]
@@ -473,10 +494,10 @@ atpProofSteps[proof_String] := atpTstpStep /@ atpTstpRecords[proof]
 atpClausalCited[r_] :=
     Append[r, "Cited" -> Union[ToExpression /@ StringCases[r["Proof"], RegularExpression["file\\([^,()]*,\\s*ax(\\d+)\\s*\\)"] -> "$1"]]]
 
-atpClausalRun[conjecture_, axioms_List, tc_, fsr_, limit_, sine_, sos_, order_, strategy_ : None] := With[
+atpClausalRun[conjecture_, axioms_List, tc_, fsr_, limit_, sine_, sos_, order_, strategy_ : None, extended_ : None] := With[
     {problem = atpClausalProblem[conjecture, axioms]},
-    atpClausalCited @ If[ limit > 0 || ListQ[sine] || sos =!= Automatic || ListQ[order] || ListQ[strategy],
-        atpTptpRunText[problem, tc, fsr, limit, sine, sos, order, strategy],
+    atpClausalCited @ If[ limit > 0 || ListQ[sine] || sos =!= Automatic || ListQ[order] || ListQ[strategy] || ListQ[extended],
+        atpTptpRunText[problem, tc, fsr, limit, sine, sos, order, strategy, extended],
         atpClausalRunText[problem, tc, fsr]
     ]
 ]
@@ -544,7 +565,10 @@ atpCompletionArguments[method_, maxSteps_] := Module[{rules, keys, steps, mode, 
 
 atpClausalArguments[method_, maxSteps_] /; atpCompletionMethodQ[method] := atpCompletionArguments[method, maxSteps]
 
-atpClausalArguments[method_, _] := Module[{fsr, sos, order, relevance, mepo, sine = None, limit, strategy, args},
+atpClausalArguments[method_, _] := Module[{
+    fsr, sos, order, relevance, mepo, sine = None, limit, strategy,
+    unfold, lrs, loop, awr, flags = 0, awrAge = 0, awrWt = 0, extended = None, args
+},
     fsr = Switch[atpMethodSubopt[method, "ForwardSubsumptionResolution", Automatic],
         Automatic, Automatic, False, 0, True, 1, "Discount", 2,
         _, Throw[atpFailure[TFindProof::clausalfsr], "TATPError"]
@@ -580,11 +604,50 @@ atpClausalArguments[method_, _] := Module[{fsr, sos, order, relevance, mepo, sin
         }],
         atpClausalIndexedOption[method, "AVATAR", {False, True, "Goal"}]
     };
+    unfold = atpMethodSubopt[method, "DefinitionUnfolding", Automatic];
+    If[ unfold =!= Automatic,
+        If[ ! BooleanQ[unfold] || Replace[method, {name_, ___} :> name] =!= "Clausal",
+            Throw[atpFailure[TFindProof::clausalorder, "DefinitionUnfolding", unfold], "TATPError"]
+        ];
+        If[ TrueQ[unfold], flags = BitOr[flags, 1]];
+    ];
+    lrs = atpMethodSubopt[method, "LimitedResourceStrategy", Automatic];
+    If[ lrs =!= Automatic,
+        If[ ! BooleanQ[lrs] || Replace[method, {name_, ___} :> name] =!= "Clausal",
+            Throw[atpFailure[TFindProof::clausalorder, "LimitedResourceStrategy", lrs], "TATPError"]
+        ];
+        If[ TrueQ[lrs], flags = BitOr[flags, 2]];
+    ];
+    loop = atpMethodSubopt[method, "SaturationLoop", Automatic];
+    If[ loop =!= Automatic,
+        If[ ! MemberQ[{"Otter", "Discount"}, loop] || Replace[method, {name_, ___} :> name] =!= "Clausal",
+            Throw[atpFailure[TFindProof::clausalorder, "SaturationLoop", loop], "TATPError"]
+        ];
+        flags = BitOr[flags, If[loop === "Discount", 12, 4]];
+    ];
+    awr = atpMethodSubopt[method, "AgeWeightRatio", Automatic];
+    If[ awr =!= Automatic,
+        If[ ! MatchQ[awr, {a_Integer, w_Integer} /; 0 <= a <= 4294967295 && 0 <= w <= 4294967295 && (a > 0 || w > 0)] ||
+            Replace[method, {name_, ___} :> name] =!= "Clausal",
+            Throw[atpFailure[TFindProof::clausalorder, "AgeWeightRatio", awr], "TATPError"]
+        ];
+        {awrAge, awrWt} = awr;
+    ];
+    If[ flags =!= 0 || awrAge > 0 || awrWt > 0,
+        extended = {flags, awrAge, awrWt}
+    ];
     If[ First[strategy] === 2 && ! MemberQ[{Automatic, None}, relevance],
         Throw[atpFailure[TFindProof::clausalstrategyrelevance], "TATPError"]
     ];
     args = {fsr, If[mepo, Replace[limit, Automatic -> 32], 0], sine, sos, Replace[order, {-1, -1, -1} -> None]};
-    If[ strategy === {-1, -1, -1}, args, Append[args, ReplacePart[strategy, 1 -> Max[1, First[strategy]]]]]
+    Which[
+        ListQ[extended],
+            Join[args, {ReplacePart[strategy, 1 -> Max[1, First[strategy]]], extended}],
+        strategy =!= {-1, -1, -1},
+            Append[args, ReplacePart[strategy, 1 -> Max[1, First[strategy]]]],
+        True,
+            args
+    ]
 ]
 
 atpClausalStageMethodQ["Clausal"] := True
@@ -593,7 +656,8 @@ atpClausalStageMethodQ[method : {"Clausal", rules___Rule}] := With[
     {keys = First /@ {rules}},
     DuplicateFreeQ[keys] && SubsetQ[{
         "AxiomRelevance", "PremiseLimit", "ForwardSubsumptionResolution", "SetOfSupport",
-        "Ordering", "SymbolPrecedence", "SymbolPrecedenceBoost", "Strategy", "LiteralSelection", "AVATAR"
+        "Ordering", "SymbolPrecedence", "SymbolPrecedenceBoost", "Strategy", "LiteralSelection", "AVATAR",
+        "DefinitionUnfolding", "LimitedResourceStrategy", "SaturationLoop", "AgeWeightRatio"
     }, keys] && MatchQ[atpMethodSubopt[method, "AxiomRelevance", None],
         None | Automatic | "MePo" | "SInE" | {"SInE", ___}]
 ]

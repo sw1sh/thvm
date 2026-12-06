@@ -155,6 +155,11 @@ typedef struct {
   int strategy;
   int select;
   int avatar;
+  u8  unfold_defs;
+  u8  lrs;
+  u8  discount_override;  // 0 default, 1 Otter, 2 Discount
+  u32 awr_age;
+  u32 awr_wt;
   const TptpCompletionOptions *completion;
 } TptpSolveOptions;
 
@@ -227,6 +232,19 @@ static const char *tptp_solve(const char *text, double deadline, TptpSolveOption
       }
       if (options.avatar >= 0) {
         cfg.avatar = options.avatar;
+      }
+      if (options.unfold_defs) {
+        cfg.unfold_defs = 1u;
+      }
+      if (options.lrs) {
+        cfg.lrs = 1;
+      }
+      if (options.discount_override > 0u) {
+        cfg.discount = options.discount_override == 2u ? 1 : 0;
+      }
+      if (options.awr_age > 0u || options.awr_wt > 0u) {
+        cfg.awr_age = options.awr_age;
+        cfg.awr_wt = options.awr_wt;
       }
       cfg.fsr = options.fsr;
       cfg.sos = options.sos;
@@ -437,6 +455,7 @@ static int tptp_library_solve_config(WolframLibraryData libData, mint argc,
                                      MArgument *args, MArgument res) {
   int ordered     = argc >= 11;
   int extended    = argc >= 14;
+  int flagged     = argc >= 17;
   mint fsr        = MArgument_getInteger(args[2]);
   mint limit      = MArgument_getInteger(args[3]);
   double tol      = MArgument_getReal(args[4]);
@@ -449,6 +468,9 @@ static int tptp_library_solve_config(WolframLibraryData libData, mint argc,
   mint strategy   = extended ? MArgument_getInteger(args[11]) : TPTP_STRATEGY_DEFAULT;
   mint select     = extended ? MArgument_getInteger(args[12]) : -1;
   mint avatar     = extended ? MArgument_getInteger(args[13]) : -1;
+  mint flags      = flagged ? MArgument_getInteger(args[14]) : 0;
+  mint awr_age    = flagged ? MArgument_getInteger(args[15]) : 0;
+  mint awr_wt     = flagged ? MArgument_getInteger(args[16]) : 0;
   if (fsr < 0 || fsr > 2 || limit < 0 || (u64)limit > UINT32_MAX ||
       (tol != 0.0 && (limit != 0 || !fof_sine_tolerance_ok(tol))) ||
       depth < 0 || (u64)depth > UINT32_MAX ||
@@ -458,7 +480,10 @@ static int tptp_library_solve_config(WolframLibraryData libData, mint argc,
       boost < -1 || boost > FOF_SPB_GOAL_THEN_UNITS ||
       strategy < TPTP_STRATEGY_DEFAULT || strategy > TPTP_STRATEGY_SUPERPOSITION ||
       select < -1 || select > CNF_SELECT_NEG_EQ_LARGEST_ANY || avatar < -1 || avatar > 2 ||
-      (strategy == TPTP_STRATEGY_DEFAULT && (select >= 0 || avatar >= 0)) ||
+      flags < 0 || (flags & ~15) != 0 ||
+      awr_age < 0 || (u64)awr_age > UINT32_MAX ||
+      awr_wt < 0 || (u64)awr_wt > UINT32_MAX ||
+      (strategy == TPTP_STRATEGY_DEFAULT && (select >= 0 || avatar >= 0 || flags != 0 || awr_age > 0 || awr_wt > 0)) ||
       (strategy == TPTP_STRATEGY_GOAL_PREDICATES && (limit > 0 || tol != 0.0))) {
     libData->UTF8String_disown(MArgument_getUTF8String(args[0]));
     return LIBRARY_FUNCTION_ERROR;
@@ -474,6 +499,11 @@ static int tptp_library_solve_config(WolframLibraryData libData, mint argc,
     .strategy = (int)strategy,
     .select = (int)select,
     .avatar = (int)avatar,
+    .unfold_defs = (u8)((flags & 1) != 0),
+    .lrs = (u8)((flags & 2) != 0),
+    .discount_override = (flags & 4) != 0 ? (u8)((flags & 8) != 0 ? 2u : 1u) : 0u,
+    .awr_age = (u32)awr_age,
+    .awr_wt = (u32)awr_wt,
   };
   return tptp_library_solve(libData, args, res, options);
 }
@@ -500,6 +530,15 @@ EXTERN_C DLLEXPORT int thvm_wl_tptp_solve_strategy(WolframLibraryData libData,
                                                   mint argc, MArgument *args,
                                                   MArgument res) {
   if (argc != 14) {
+    return LIBRARY_FUNCTION_ERROR;
+  }
+  return tptp_library_solve_config(libData, argc, args, res);
+}
+
+EXTERN_C DLLEXPORT int thvm_wl_tptp_solve_extended(WolframLibraryData libData,
+                                                  mint argc, MArgument *args,
+                                                  MArgument res) {
+  if (argc != 17) {
     return LIBRARY_FUNCTION_ERROR;
   }
   return tptp_library_solve_config(libData, argc, args, res);

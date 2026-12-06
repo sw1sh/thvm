@@ -4446,6 +4446,203 @@ fn i32 cnf_add_active_axiom(CnfState *s, FolClause *c) {
   return id;
 }
 
+static u8 cnf_term_has_label(Term t, u32 lab) {
+  if (term_tag(t) != TAG_CTR) return 0u;
+  if (term_ext(t) == lab) return 1u;
+  u32 n = term_ctr_n(t);
+  for (u32 i = 0u; i < n; i++) {
+    if (cnf_term_has_label(term_ctr_at(t, i), lab)) return 1u;
+  }
+  return 0u;
+}
+
+static u8 cnf_clause_has_label(const FolClause *c, u32 lab) {
+  if (c == NULL) return 0u;
+  for (u32 i = 0u; i < c->n_lits; i++) {
+    Term a = c->lits[i].atom;
+    if (term_tag(a) != TAG_CTR) continue;
+    u32 n = term_ctr_n(a);
+    for (u32 k = 0u; k < n; k++) {
+      if (cnf_term_has_label(term_ctr_at(a, k), lab)) return 1u;
+    }
+  }
+  return 0u;
+}
+
+static u8 cnf_term_vars_subset(Term t, const u32 *vars, u32 nvars) {
+  if (term_tag(t) == TAG_FVR) {
+    u32 vid = term_ext(t);
+    for (u32 i = 0u; i < nvars; i++) {
+      if (vars[i] == vid) return 1u;
+    }
+    return 0u;
+  }
+  if (term_tag(t) != TAG_CTR) return 1u;
+  u32 n = term_ctr_n(t);
+  for (u32 i = 0u; i < n; i++) {
+    if (!cnf_term_vars_subset(term_ctr_at(t, i), vars, nvars)) return 0u;
+  }
+  return 1u;
+}
+
+static u8 cnf_is_func_def_side(Term lhs, Term rhs, u32 *lab_out) {
+  if (term_tag(lhs) != TAG_CTR) return 0u;
+  u32 lab = term_ext(lhs);
+  if (lab == FOL_LAB_EQ) return 0u;
+  u32 ar = term_ctr_n(lhs);
+  if (ar < 1u || ar > 16u) return 0u;
+  u32 vars[16];
+  for (u32 i = 0u; i < ar; i++) {
+    Term arg = term_ctr_at(lhs, i);
+    if (term_tag(arg) != TAG_FVR) return 0u;
+    u32 vid = term_ext(arg);
+    for (u32 j = 0u; j < i; j++) {
+      if (vars[j] == vid) return 0u;
+    }
+    vars[i] = vid;
+  }
+  if (cnf_term_has_label(rhs, lab)) return 0u;
+  if (!cnf_term_vars_subset(rhs, vars, ar)) return 0u;
+  if (cnf_term_symcount(rhs) > 64u) return 0u;
+  *lab_out = lab;
+  return 1u;
+}
+
+// Unfold non-recursive function definitions f(X1..Xn) = rhs across the input
+// clause set before saturation, recording every rewrite as a traced
+// FOL_INF_DEMOD step regardless of term ordering orientation. Retires pure
+// definitions whose defined symbol no longer occurs anywhere else.
+fn u32 cnf_unfold_definitions(CnfState *s) {
+  if (s == NULL || s->status != ATP_RUNNING || s->n < 2u) return 0u;
+  u32 total = 0u;
+  for (u32 pass = 0u; pass < 4u && s->status == ATP_RUNNING; pass++) {
+    u32 pass_unfolds = 0u;
+    u32 n_cand = s->n;
+    // Collect candidate definitions in this pass.
+    u32 def_ids[64], def_labs[64];
+    u8  def_side[64];
+    u32 n_defs = 0u;
+    for (u32 i = 0u; i < n_cand && n_defs < 64u; i++) {
+      const FolClause *c = s->clauses[i];
+      if (c == NULL || s->cassume[i] != 0u) continue;
+      if (c->n_lits != 1u || c->lits[0].sign != 0u || !fol_atom_is_eq(c->lits[0].atom)) continue;
+      Term s0 = term_ctr_at(c->lits[0].atom, 0u);
+      Term s1 = term_ctr_at(c->lits[0].atom, 1u);
+      u32 lab0 = 0u, lab1 = 0u;
+      u8 ok0 = cnf_is_func_def_side(s0, s1, &lab0);
+      u8 ok1 = cnf_is_func_def_side(s1, s0, &lab1);
+      if (!ok0 && !ok1) continue;
+      u8 side = 0u;
+      u32 lab = lab0;
+      if (ok0 && ok1) {
+        // Synonym f(X)=g(X): unfold the higher-label symbol into the lower.
+        if (lab1 > lab0) { side = 1u; lab = lab1; }
+      } else if (ok1) {
+        side = 1u;
+        lab = lab1;
+      }
+      def_ids[n_defs]  = i;
+      def_side[n_defs] = side;
+      def_labs[n_defs] = lab;
+      n_defs++;
+    }
+    if (n_defs == 0u) break;
+    for (u32 d = 0u; d < n_defs && s->status == ATP_RUNNING; d++) {
+      u32 def_id = def_ids[d];
+      u32 lab = def_labs[d];
+      if (s->clauses[def_id] == NULL) continue;
+      // Skip symbols defined by multiple distinct equations.
+      u32 dup_def = 0u;
+      for (u32 d2 = 0u; d2 < n_defs; d2++) {
+        if (d2 != d && def_labs[d2] == lab && s->clauses[def_ids[d2]] != NULL) {
+          dup_def = 1u;
+          break;
+        }
+      }
+      if (dup_def) continue;
+      Term eq_atom = s->clauses[def_id]->lits[0].atom;
+      Term lhs = term_ctr_at(eq_atom, def_side[d]);
+      Term rhs = term_ctr_at(eq_atom, 1u - def_side[d]);
+      // Skip if rhs contains lab (could happen after an earlier unfold in pass).
+      if (cnf_term_has_label(rhs, lab)) continue;
+      Term plhs = thvm_rename_vars(lhs, FOL_RENAME_OFFSET);
+      Term prhs = thvm_rename_vars(rhs, FOL_RENAME_OFFSET);
+
+      const KboConfig *sv_kbo = s->cnf_kbo;
+      const LpoConfig *sv_lpo = s->cnf_lpo;
+      const RpoConfig *sv_rpo = s->cnf_rpo;
+      const WpoConfig *sv_wpo = s->cnf_wpo;
+
+      u32 n_snap = s->n;
+      for (u32 cid = 0u; cid < n_snap && s->status == ATP_RUNNING; cid++) {
+        if (cid == def_id) continue;
+        if (s->clauses[cid] == NULL) continue;
+        if (!cnf_clause_has_label(s->clauses[cid], lab)) continue;
+        u32 cur_id = cid;
+        for (u32 step = 0u; step < 16u && s->status == ATP_RUNNING; step++) {
+          if (s->clauses[cur_id] == NULL || s->cweight[cur_id] > 512u) break;
+          s->cnf_kbo = NULL; s->cnf_lpo = NULL; s->cnf_rpo = NULL; s->cnf_wpo = NULL;
+          u64 mark = HEAP_NEXT, gc_snap = gc_count(), kbo_snap = cnf_kbo_call_count();
+          FolClause *rew = cnf_demodulate_pre(s, plhs, prhs, s->clauses[cur_id]);
+          s->cnf_kbo = sv_kbo; s->cnf_lpo = sv_lpo; s->cnf_rpo = sv_rpo; s->cnf_wpo = sv_wpo;
+          if (rew == NULL) {
+            cnf_reclaim(mark, gc_snap, kbo_snap);
+            break;
+          }
+          fol_clause_canon_vars(rew);
+          fol_clause_dedup(rew);
+          u8 was_picked = s->cpicked[cur_id];
+          cnf_retire(s, cur_id);
+          pass_unfolds++;
+          total++;
+          if (fol_clause_is_empty(rew)) {
+            cnf_empty_derived(s, rew, FOL_INF_DEMOD, def_id, cur_id);
+            return total;
+          }
+          if (fol_is_tautology(rew)) {
+            fol_clause_free(rew);
+            break;
+          }
+          i32 nid = cnf_add_clause_traced(s, rew, FOL_INF_DEMOD, def_id, cur_id);
+          if (nid < 0) {
+            fol_clause_free(rew);
+            break;
+          }
+          u32 uid = (u32)nid;
+          if (was_picked) s->cpicked[uid] = 1u;
+          if (cnf_strip_trivial_stored(s, &uid)) {
+            if (s->status != ATP_RUNNING) return total;
+            break;
+          }
+          if (was_picked) {
+            if (s->discount) cnf_idx_sub_insert(s, uid);
+            cnf_activate_clause(s, uid);
+          }
+          cur_id = uid;
+        }
+      }
+      // If the defined symbol no longer occurs in any other live clause,
+      // retire the definition (retaining it in corpse[] for proofs).
+      if (s->status == ATP_RUNNING && s->clauses[def_id] != NULL) {
+        u8 still_used = 0u;
+        for (u32 i = 0u; i < s->n; i++) {
+          if (i == def_id || s->clauses[i] == NULL) continue;
+          if (cnf_clause_has_label(s->clauses[i], lab)) {
+            still_used = 1u;
+            break;
+          }
+        }
+        if (!still_used) {
+          cnf_retire(s, def_id);
+        }
+      }
+    }
+    if (pass_unfolds == 0u) break;
+  }
+  cnf_flush_deferred(s);
+  return total;
+}
+
 // One Otter-style given-clause step.
 fn AtpStatus cnf_step(CnfState *s) {
   if (s == NULL) return ATP_ABORTED;

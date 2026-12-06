@@ -255,6 +255,15 @@ restricts it to input clauses and clauses derived from the goal. Both
 options default to `Automatic` and use the strategy's settings. Providing
 either option with an automatic strategy selects `"Resolution"`.
 
+`"DefinitionUnfolding" -> True` unfolds non-recursive function definitions
+`f(X1, ..., Xn) = rhs` across the input clauses before saturation and
+records every rewrite as a demodulation step, avoiding term-ordering
+traps where `rhs` is heavier than `f(X1, ..., Xn)`.
+`"LimitedResourceStrategy" -> True` discards passive clauses estimated to
+be unreachable before the time limit. `"SaturationLoop"` chooses `"Discount"`
+or `"Otter"`. `"AgeWeightRatio" -> {age, weight}` sets the ratio of age
+picks to weight picks.
+
 `"SetOfSupport" -> "Passive"` keeps the background input clauses in
 the passive queue. Inferences still require a parent derived from the
 goal. With reverse frequency precedence this reproduces the clausal

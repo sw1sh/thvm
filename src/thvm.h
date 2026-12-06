@@ -3308,6 +3308,7 @@ fn void      cnf_set_wall_deadline(double seconds_from_now);
 // (seconds of work from now; <=0 disarms): trips at the same point of
 // the search under any load.  Both may be armed; either fires.
 fn void      cnf_set_work_deadline(double seconds_from_now);
+fn u32       cnf_unfold_definitions(CnfState *s);
 
 // Attach a selection function (default NONE).  Affects which literal
 // of a clause is allowed to participate in resolution + paramodulation.

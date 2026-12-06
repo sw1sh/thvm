@@ -1588,6 +1588,7 @@ typedef struct {
   int    fsr;         // 0 off, 1 all attempts, 2 Discount attempts only
   u8     input_eq_resolution;
   int    sos;         // 0 engine default, or an explicit FOF_SOS mode
+  u8     unfold_defs; // 1 unfold non-recursive function definitions before saturation
 } FofPpCfg;
 
 static const FofPpCfg FOF_PREPASS = {
@@ -1654,6 +1655,7 @@ static void fof_pp_cfg_env(FofPpCfg *c) {
   c->s2a = fof_env_long("THVM_ATP_S2A", 0);
   c->sup = fof_env_long("THVM_FOL_SUP", 0) != 0;
   c->discount = fof_env_long("THVM_FOL_DISCOUNT", 0) != 0;
+  c->unfold_defs = fof_env_long("THVM_FOL_UNFOLD_DEFS", 0) != 0;
   FofOrder order = fof_order_env();
   fof_apply_order(c, &order);
   const char *awr = getenv("THVM_FOL_AWR");
@@ -1937,6 +1939,11 @@ static int fof_clausal_prepass_once(FolClause **cls, const u8 *ccnj, int ncl,
       cnf_seed_equality_resolution(s, (u32)cid);
       if (s->status != ATP_RUNNING) break;
     }
+  }
+  if (s->status == ATP_RUNNING &&
+      (cfg->unfold_defs || fof_env_long("THVM_FOL_UNFOLD_DEFS", 0) != 0) &&
+      HEAP_NEXT < heap_lim) {
+    cnf_unfold_definitions(s);
   }
   // cnf_run with a wall guard and a heap guard: paramodulation storms
   // can flood the term arena (PUZ001+1 burned the whole 134M-cell

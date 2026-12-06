@@ -3199,6 +3199,30 @@ int main(void) {
     cnf_free(s);
   }
 
+  TEST_BEGIN("fol/unfold-function-definitions");
+  {
+    // Def: f(X) = g(g(X)) (heavier RHS so KBO orients backwards!)
+    // Fact: ~P(f(a)), P(g(g(a))) -> unfolding f eliminates f and closes immediately.
+    CnfState *s = cnf_init(64);
+    cnf_set_kbo(s, &skbo);
+    cnf_set_retain_dead(s);
+    u32 L_g = 15u;
+    FolClause *def = fol_clause_new(1);
+    def->lits[0] = (FolLit){ .atom = pred2(0u, pred1(L_f, v(0)), pred1(L_g, pred1(L_g, v(0)))), .sign = 0 };
+    FolClause *c1 = fol_clause_new(1);
+    c1->lits[0] = (FolLit){ .atom = pred1(P_P, pred1(L_f, k(L_a))), .sign = 1 };
+    FolClause *c2 = fol_clause_new(1);
+    c2->lits[0] = (FolLit){ .atom = pred1(P_P, pred1(L_g, pred1(L_g, k(L_a)))), .sign = 0 };
+    cnf_add_clause(s, def);
+    cnf_add_clause(s, c1);
+    cnf_add_clause(s, c2);
+    u32 n_unf = cnf_unfold_definitions(s);
+    CHECK(n_unf >= 1u);
+    CHECK(s->clauses[0] == NULL); // pure definition retired (kept in corpse)
+    CHECK(cnf_run(s) == ATP_PROVED);
+    cnf_free(s);
+  }
+
   thvm_free();
   TEST_REPORT();
 }

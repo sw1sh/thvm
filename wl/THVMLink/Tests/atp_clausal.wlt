@@ -941,3 +941,27 @@ VerificationTest[
     {"Unsatisfiable", "Unsatisfiable", "Unsatisfiable", "Unsatisfiable", "Unsatisfiable"},
     TestID -> "ATP/clausal/superposition-strategy-and-vampire-selection"
 ]
+
+VerificationTest[
+    With[{
+        prob = StringRiffle[{
+            "cnf(def_f, axiom, f(X) = g(g(X))).",
+            "cnf(pos, axiom, p(g(g(a)))).",
+            "cnf(neg, negated_conjecture, ~ p(f(a)))."
+        }, "\n"]
+    },
+        {
+            TFindProof["TPTP" -> prob, {"Status", "UsedAxioms"},
+                Method -> {"Clausal", "Strategy" -> "Superposition", "DefinitionUnfolding" -> True,
+                    "AgeWeightRatio" -> {3, 1}, "LimitedResourceStrategy" -> True, "SaturationLoop" -> "Discount"},
+                TimeConstraint -> 5] === <|"Status" -> "Unsatisfiable", "UsedAxioms" -> {"def_f", "pos"}|>,
+            FailureQ[TFindProof["TPTP" -> prob, "Status",
+                Method -> {"Clausal", "DefinitionUnfolding" -> "Invalid"}]],
+            FailureQ[TFindProof["TPTP" -> prob, "Status",
+                Method -> {"Clausal", "AgeWeightRatio" -> {0, 0}}]]
+        }
+    ],
+    {True, True, True},
+    {TFindProof::clausalorder, TFindProof::clausalorder},
+    TestID -> "ATP/clausal/definition-unfolding-and-extended-options"
+]
