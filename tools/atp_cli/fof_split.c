@@ -2220,6 +2220,7 @@ static int fof_one_elt_solve(int nvar, int ncl, const int *cl_off,
   return verdict;
 }
 
+// 1 is a model, 0 rules one out, and -1 is an inconclusive search.
 static int fof_one_elt_sat(FolClause **cls, int ncl) {
   // Tables sized by the input (a fixed 4096-predicate / 65536-literal
   // table returned "not shown satisfiable" past it -- the gate then
@@ -2297,7 +2298,7 @@ static int fof_one_elt_sat(FolClause **cls, int ncl) {
     if (nout == 0) {
       verdict = 1;
     } else {
-      verdict = fof_one_elt_solve(nvar, nout, cl_off, cl_len, lv, lp, model) == 1;
+      verdict = fof_one_elt_solve(nvar, nout, cl_off, cl_len, lv, lp, model);
     }
   }
   if (verdict == 1) {
@@ -3594,7 +3595,7 @@ static void tp_fof_load(TpProblem *tp, const char *text) {
   // (fof_one_elt_claim prints it and exits 0); a refused claim still
   // gives up after pass B, as before.  Split children inherit the
   // parent's verdict path.
-  int oe_sat = !g_fof_split_child && fof_one_elt_sat(cls, ncl);
+  int oe_sat = !g_fof_split_child && fof_one_elt_sat(cls, ncl) == 1;
   if (oe_sat) fof_one_elt_claim(text);
   if (getenv("THVM_ATP_ONE_ELT_PROBE") != NULL) {
     char why[160];

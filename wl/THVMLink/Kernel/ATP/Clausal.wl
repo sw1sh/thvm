@@ -38,6 +38,9 @@ TFindProof::clausalorderlink = "The loaded THVMLink library does not provide the
 TFindProof::clausalstrategyrelevance = "The \"GoalPredicates\" strategy supplies its own relevance filter. Use Automatic or None for \"AxiomRelevance\".";
 TFindProof::clausalschedule = "The Clausal search schedule must be a nonempty list of {positive seconds or All, Clausal method} pairs. Set search options inside each stage.";
 TFindProof::clausalscheduletime = "The Clausal search schedule requires a nonnegative real time constraint, Automatic or Infinity.";
+TFindProof::completionlink = "The loaded THVMLink library does not provide in-process goal-weighted completion.";
+TFindProof::completionopts = "The goal-weighted completion strategy does not accept the options `1`.";
+TFindProof::completiontime = "Goal-weighted completion requires a nonnegative real time constraint, Automatic or Infinity.";
 TFindProof::clausalpremiselimit = "\"PremiseLimit\" requires \"AxiomRelevance\" -> \"MePo\" and a positive integer up to 4294967295.";
 
 $atpClausalSpecs = {"Status", "UsedAxioms", "TPTP", "ProofSteps"};
@@ -163,10 +166,16 @@ $atpTptpSolveStrategyFn := $atpTptpSolveStrategyFn = Quiet[WolframInstitute`THVM
     LibraryDataType[ByteArray]
 ]];
 
+$atpTptpSolveCompletionFn := $atpTptpSolveCompletionFn = Quiet[WolframInstitute`THVMLink`Private`load[
+    "thvm_wl_tptp_solve_completion",
+    {"UTF8String", Real, Integer, Integer, Integer, Integer, Integer, Integer},
+    LibraryDataType[ByteArray]
+]];
+
 $TPTPInProcess := MatchQ[$atpTptpSolveFn, _LibraryFunction]
 
 atpTptpRunText[problem_String, tc_, fsr_, premiseLimit_ : 0, sine_ : None, sos_ : Automatic, order_ : None,
-    strategy_ : None] := Module[{out, split},
+    strategy_ : None] := Module[{out},
     If[! TrueQ[$TPTPInProcess], Throw[atpFailure[TFindProof::notptplink], "TATPError"]];
     out = Which[
         ListQ[strategy] || sos === "Passive",
@@ -226,10 +235,25 @@ atpTptpRunText[problem_String, tc_, fsr_, premiseLimit_ : 0, sine_ : None, sos_ 
             ];
             $atpTptpSolveFsrFn[problem, N[tc], fsr]
     ];
-    If[! MatchQ[out, _ByteArray], Return[<|"SZS" -> "Error", "Proof" -> ""|>]];
-    out = ByteArrayToString[out, "UTF-8"];
+    atpTptpDecodeResult[out]
+]
+
+atpTptpRunText[problem_String, tc_, config_Association] := Module[{seconds},
+    If[ ! MatchQ[$atpTptpSolveCompletionFn, _LibraryFunction],
+        Throw[atpFailure[TFindProof::completionlink], "TATPError"]
+    ];
+    seconds = N[Replace[tc, Automatic | Infinity -> 60]];
+    If[ ! MatchQ[seconds, _Real] || ! TrueQ[0 <= seconds <= $MaxMachineNumber],
+        Throw[atpFailure[TFindProof::completiontime], "TATPError"]
+    ];
+    atpTptpDecodeResult[$atpTptpSolveCompletionFn[problem, seconds, Sequence @@ config["Completion"]]]
+]
+
+atpTptpDecodeResult[result_] := Module[{out, split},
+    If[ ! MatchQ[result, _ByteArray], Return[<|"SZS" -> "Error", "Proof" -> ""|>]];
+    out = ByteArrayToString[result, "UTF-8"];
     split = First[StringPosition[out, "\n", 1], {0, 0}][[1]];
-    If[split < 2, Return[<|"SZS" -> "Error", "Proof" -> ""|>]];
+    If[ split < 2, Return[<|"SZS" -> "Error", "Proof" -> ""|>]];
     <|"SZS" -> StringTake[out, split - 1], "Proof" -> StringDrop[out, split]|>
 ]
 
@@ -457,6 +481,9 @@ atpClausalRun[conjecture_, axioms_List, tc_, fsr_, limit_, sine_, sos_, order_, 
     ]
 ]
 
+atpClausalRun[conjecture_, axioms_List, tc_, config_Association] :=
+    atpClausalCited[atpTptpRunText[atpClausalProblem[conjecture, axioms], tc, config]]
+
 atpClausalValue[r_, axioms_List, "Status"] := atpClausalStatus[r["SZS"]];
 atpClausalValue[r_, axioms_List, "UsedAxioms"] := If[ atpClausalStatus[r["SZS"]] === "Proved",
     axioms[[Select[r["Cited"], 1 <= # <= Length[axioms] &]]],
@@ -487,7 +514,37 @@ atpClausalIndexedOption[method_, key_, values_List] := With[
     ]
 ]
 
-atpClausalArguments[method_] := Module[{fsr, sos, order, relevance, mepo, sine = None, limit, strategy, args},
+$atpCompletionKeys = {"Strategy", "GoalWeightMode", "NonGoalWeight", "LRS", "GoalConeRequired", "SInE"};
+
+atpCompletionMethodQ[method_] := atpMethodSubopt[method, "Strategy", Automatic] === "GoalWeightedCompletion"
+
+atpCompletionArguments[method_, maxSteps_] := Module[{rules, keys, steps, mode, weight, flags},
+    If[ ! MatchQ[method, {"Clausal", ___Rule}],
+        Throw[atpFailure[TFindProof::completionopts, method], "TATPError"]
+    ];
+    rules = Rest[method];
+    keys = First /@ rules;
+    If[ ! DuplicateFreeQ[keys] || ! SubsetQ[$atpCompletionKeys, keys],
+        Throw[atpFailure[TFindProof::completionopts, rules], "TATPError"]
+    ];
+    steps = Replace[maxSteps, Automatic -> 500000];
+    mode = atpMethodSubopt[method, "GoalWeightMode", 1];
+    weight = atpMethodSubopt[method, "NonGoalWeight", 4];
+    flags = atpMethodSubopt[method, #, True] & /@ {"LRS", "GoalConeRequired", "SInE"};
+    Scan[Function[triple,
+        If[ ! TrueQ[Last[triple]], Throw[atpFailure[TFindProof::clausalorder, First[triple], triple[[2]]], "TATPError"]]
+    ], {{MaxSteps, steps, IntegerQ[steps] && 1 <= steps <= 4294967295},
+        {"GoalWeightMode", mode, MemberQ[{0, 1, 2}, mode]},
+        {"NonGoalWeight", weight, IntegerQ[weight] && 2 <= weight <= 4294967295}}];
+    MapThread[Function[{key, value},
+        If[ ! BooleanQ[value], Throw[atpFailure[TFindProof::clausalorder, key, value], "TATPError"]]
+    ], {{"LRS", "GoalConeRequired", "SInE"}, flags}];
+    {<|"Completion" -> Join[{steps, mode, weight}, Boole /@ flags]|>}
+]
+
+atpClausalArguments[method_, maxSteps_] /; atpCompletionMethodQ[method] := atpCompletionArguments[method, maxSteps]
+
+atpClausalArguments[method_, _] := Module[{fsr, sos, order, relevance, mepo, sine = None, limit, strategy, args},
     fsr = Switch[atpMethodSubopt[method, "ForwardSubsumptionResolution", Automatic],
         Automatic, Automatic, False, 0, True, 1, "Discount", 2,
         _, Throw[atpFailure[TFindProof::clausalfsr], "TATPError"]
@@ -527,6 +584,7 @@ atpClausalArguments[method_] := Module[{fsr, sos, order, relevance, mepo, sine =
 ]
 
 atpClausalStageMethodQ["Clausal"] := True
+atpClausalStageMethodQ[method : {"Clausal", ___Rule}] /; atpCompletionMethodQ[method] := True
 atpClausalStageMethodQ[method : {"Clausal", rules___Rule}] := With[
     {keys = First /@ {rules}},
     DuplicateFreeQ[keys] && SubsetQ[{
@@ -537,7 +595,7 @@ atpClausalStageMethodQ[method : {"Clausal", rules___Rule}] := With[
 ]
 atpClausalStageMethodQ[_] := False
 
-atpClausalPlan[method_, plan_] := (
+atpClausalPlan[method_, plan_, maxSteps_] := (
     If[ ! MatchQ[method, {"Clausal", "SearchSchedule" -> _}] || ! MatchQ[plan, {{_, _} ..}],
         Throw[atpFailure[TFindProof::clausalschedule], "TATPError"]
     ];
@@ -548,7 +606,7 @@ atpClausalPlan[method_, plan_] := (
                     ! atpClausalStageMethodQ[stageMethod],
                     Throw[atpFailure[TFindProof::clausalschedule], "TATPError"]
                 ];
-                {seconds, atpClausalArguments[stageMethod]}
+                {seconds, atpClausalArguments[stageMethod, maxSteps]}
             ]
         ]
     ] /@ plan
@@ -570,19 +628,21 @@ atpClausalSearchSchedule[run_, deadline_, stages_List] := Module[
 atpClausalAnswer[run_, scheduled_, value_, spec_, opts___] := Catch[
     Module[{
         specs = Replace[spec, {All -> $atpClausalSpecs, s_String :> {s}}],
-        method, schedule, tc, r
+        method, schedule, tc, maxSteps, r
     },
         If[ ! SubsetQ[$atpClausalSpecs, specs], Throw[atpFailure[TFindProof::clausalspec, spec], "TATPError"]];
         method = OptionValue[TFindProof, {opts}, Method];
         schedule = atpMethodSubopt[method, "SearchSchedule", Automatic];
         tc = OptionValue[TFindProof, {opts}, TimeConstraint];
+        maxSteps = OptionValue[TFindProof, {opts}, MaxSteps];
         r = If[ schedule === Automatic,
-            run[Replace[tc, Except[_?NumericQ] -> 60], Sequence @@ atpClausalArguments[method]],
+            If[ ! atpCompletionMethodQ[method], tc = Replace[tc, Except[_?NumericQ] -> 60]];
+            run[tc, Sequence @@ atpClausalArguments[method, maxSteps]],
             tc = N[Replace[tc, Automatic | Infinity -> 60]];
             If[ ! MatchQ[tc, _Real] || ! TrueQ[0 <= tc <= $MaxMachineNumber],
                 Throw[atpFailure[TFindProof::clausalscheduletime], "TATPError"]
             ];
-            With[{stages = atpClausalPlan[method, schedule]}, scheduled[SessionTime[] + tc, stages]]
+            With[{stages = atpClausalPlan[method, schedule, maxSteps]}, scheduled[SessionTime[] + tc, stages]]
         ];
         If[ StringQ[spec], value[r, spec], AssociationMap[value[r, #] &, specs]]
     ],

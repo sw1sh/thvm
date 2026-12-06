@@ -793,6 +793,22 @@ static void tp_parse(TpProblem *tp, const char *text) {
   }
 }
 
+// A fresh function-symbol name: `base`, suffixed with 'q's until it
+// matches nothing in the symbol table (any arity).
+static void tp_fresh_sym(const TpProblem *tp, const char *base,
+                         char *out, size_t cap) {
+  snprintf(out, cap, "%s", base);
+  for (;;) {
+    int clash = 0;
+    for (int i = 0; i < tp->n_syms && !clash; i++)
+      clash = (strcmp(tp->syms[i].name, out) == 0);
+    if (!clash) return;
+    size_t l = strlen(out);
+    if (l + 2 >= cap) tp_giveup("cannot make a fresh symbol name");
+    out[l] = 'q'; out[l + 1] = '\0';
+  }
+}
+
 static int tp_sym_cmp(const void *a, const void *b) {
   const TpSym *x = (const TpSym *)a, *y = (const TpSym *)b;
   if (x->arity != y->arity) return x->arity - y->arity;

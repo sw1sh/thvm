@@ -115,6 +115,15 @@ contains a symbol it cannot recover. At the command line,
 input signature in the proof text. The in-process proof uses the
 signature of the given problem and declares the new witnesses.
 
+The `GoalWeightedCompletion` strategy takes the same clausified input and
+encodes it as unit equations for the completion engine. It first rules out
+a one-element interpretation, which the encoding cannot represent with
+its distinct truth constants. Above the equation capacity it can apply
+SInE. The strategy passes the goal symbols and the search limits to the
+engine and writes the encoding and rewrite chain as TSTP with the shared
+FindProof proof writer. Its equation-encoding proof retains the erased
+signature.
+
 ## Why it is sound and complete
 
 If the typed problem has a model, reading each `tag_s` as the identity gives

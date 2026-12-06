@@ -333,22 +333,6 @@ static void tp_def_unfold(TpProblem *tp) {
   }
 }
 
-// A fresh function-symbol name: `base`, suffixed with 'q's until it
-// matches nothing in the symbol table (any arity).
-static void tp_fresh_sym(const TpProblem *tp, const char *base,
-                         char *out, size_t cap) {
-  snprintf(out, cap, "%s", base);
-  for (;;) {
-    int clash = 0;
-    for (int i = 0; i < tp->n_syms && !clash; i++)
-      clash = (strcmp(tp->syms[i].name, out) == 0);
-    if (!clash) return;
-    size_t l = strlen(out);
-    if (l + 2 >= cap) tp_giveup("cannot make a fresh symbol name");
-    out[l] = 'q'; out[l + 1] = '\0';
-  }
-}
-
 // Does the equals encoding apply?  A non-ground goal, room for the two
 // clauses it adds, and every encoded goal inside the side bound; else the
 // narrowing lane keeps the goal.  Fills the fresh eq / true / false names

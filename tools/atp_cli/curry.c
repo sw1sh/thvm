@@ -31,9 +31,30 @@
 // it never perturbs the byte-exact WM emulation on existing corpora.
 #define CURRY_ARITY_CAP 8
 
+static void *curry_allocated(void *p) {
+  if (p == NULL) {
+    tp_giveup("OOM in currying");
+  }
+  return p;
+}
+
+static void curry_poll(u32 depth) {
+#ifdef THVM_TPTP_EMBEDDED
+  if (depth >= 512u) {
+    tp_giveup("currying exceeded term depth");
+  }
+  if ((depth & 63u) == 0u) {
+    cli_fe_check("currying");
+  }
+#else
+  (void)depth;
+#endif
+}
+
 // Recursive-descent term rewriter over a clause-side string.  Returns a
 // malloc'd rewritten term; sets *endp past the input it consumed.
-static char *curry_term(const char *s, const char **endp, const char *ap2) {
+static char *curry_term(const char *s, const char **endp, const char *ap2, u32 depth) {
+  curry_poll(depth);
   while (*s == ' ') s++;
   const char *name = s;
   size_t n = 0;
@@ -42,15 +63,18 @@ static char *curry_term(const char *s, const char **endp, const char *ap2) {
   while (*p == ' ') p++;
   if (*p != '(') {                       // variable or 0-arity atom
     *endp = p;
-    return strndup(name, n);
+    return curry_allocated(strndup(name, n));
   }
   p++;                                   // consume '('
   char **args = NULL;
   int na = 0, cap = 0;
   for (;;) {
     const char *e;
-    char *a = curry_term(p, &e, ap2);
-    if (na >= cap) { cap = cap ? cap * 2 : 8; args = realloc(args, (size_t)cap * sizeof *args); }
+    char *a = curry_term(p, &e, ap2, depth + 1u);
+    if (na >= cap) {
+      cap = cap ? cap * 2 : 8;
+      args = curry_allocated(realloc(args, (size_t)cap * sizeof *args));
+    }
     args[na++] = a;
     p = e;
     while (*p == ' ') p++;
@@ -63,7 +87,7 @@ static char *curry_term(const char *s, const char **endp, const char *ap2) {
   if (na <= CURRY_ARITY_CAP) {           // narrow: re-emit as-is
     size_t len = n + 2;
     for (int i = 0; i < na; i++) len += strlen(args[i]) + 1;
-    out = (char *)malloc(len + 1);
+    out = curry_allocated(malloc(len + 1));
     size_t o = 0;
     memcpy(out + o, name, n); o += n; out[o++] = '(';
     for (int i = 0; i < na; i++) {
@@ -72,12 +96,12 @@ static char *curry_term(const char *s, const char **endp, const char *ap2) {
     }
     out[o++] = ')'; out[o] = '\0';
   } else {                               // wide: left-nested ap2 chain
-    char *cur = strndup(name, n);        // head becomes a 0-arity atom
+    char *cur = curry_allocated(strndup(name, n));        // head becomes a 0-arity atom
     size_t apl = strlen(ap2);
     for (int i = 0; i < na; i++) {
       size_t cl = strlen(cur), al = strlen(args[i]);
       size_t l = apl + 1 + cl + 1 + al + 1;
-      char *nx = (char *)malloc(l + 1);
+      char *nx = curry_allocated(malloc(l + 1));
       size_t o = 0;
       memcpy(nx + o, ap2, apl); o += apl; nx[o++] = '(';
       memcpy(nx + o, cur, cl); o += cl; nx[o++] = ',';
@@ -131,7 +155,7 @@ static void tp_curry_wide(TpProblem *tp) {
     int keep = 1;
     for (int sd = 0; sd < 2 && keep; sd++) {
       const char *e;
-      char *rw = curry_term(sides[sd], &e, ap2);
+      char *rw = curry_term(sides[sd], &e, ap2, 0u);
       if (strcmp(rw, sides[sd]) != 0) {
         if (strlen(rw) >= TP_SIDE_LEN) {
           if (cl->neg) { free(rw); tp_giveup("curried goal exceeds side buffer"); }
@@ -157,9 +181,14 @@ static void tp_curry_wide(TpProblem *tp) {
     tp_scan_term(tp, tp->cls[i].lhs);
     tp_scan_term(tp, tp->cls[i].rhs);
   }
+#ifdef THVM_TPTP_EMBEDDED
+  (void)changed;
+  (void)dropped;
+#else
   fprintf(stderr,
           "FindProof: curried %d wide-functor side(s) via %s (bijective n-ary decomposition)"
           "%s\n", changed, ap2, dropped ? ", oversized axiom unit(s) dropped" : "");
+#endif
 }
 
 
@@ -178,10 +207,10 @@ static void curry_tm_free(CurryTm *t) {
 // Render a (possibly partial) chain back as ap2 text.
 static char *curry_tm_text(CurryTm *t) {
   if (t->text != NULL) { char *r = t->text; t->text = NULL; return r; }
-  char *cur = strdup(g_curry_fn[t->head]);
+  char *cur = curry_allocated(strdup(g_curry_fn[t->head]));
   for (int i = 0; i < t->na; i++) {
     size_t l = strlen(g_curry_ap2) + strlen(cur) + strlen(t->args[i]) + 4;
-    char *nx = (char *)malloc(l);
+    char *nx = curry_allocated(malloc(l));
     snprintf(nx, l, "%s(%s,%s)", g_curry_ap2, cur, t->args[i]);
     free(cur);
     cur = nx;
@@ -191,7 +220,8 @@ static char *curry_tm_text(CurryTm *t) {
 
 // Parse one term at s (identifier with optional argument list),
 // rebuilding every complete ap2 chain as its n-ary application.
-static CurryTm curry_uncurry_term(const char *s, const char **endp) {
+static CurryTm curry_uncurry_term(const char *s, const char **endp, u32 depth) {
+  curry_poll(depth);
   CurryTm out;
   memset(&out, 0, sizeof out);
   out.head = -1;
@@ -209,7 +239,7 @@ static CurryTm curry_uncurry_term(const char *s, const char **endp) {
         return out;
       }
     }
-    out.text = strndup(name, n);
+    out.text = curry_allocated(strndup(name, n));
     return out;
   }
   p++;
@@ -220,11 +250,14 @@ static CurryTm curry_uncurry_term(const char *s, const char **endp) {
   int is_ap2 = (strlen(g_curry_ap2) == n && memcmp(g_curry_ap2, name, n) == 0);
   for (;;) {
     const char *e;
-    CurryTm a = curry_uncurry_term(p, &e);
+    CurryTm a = curry_uncurry_term(p, &e, depth + 1u);
     if (is_ap2 && na < 2) {
       args[na++] = a;
     } else {
-      if (np >= cap) { cap = cap ? 2 * cap : 8; plain = realloc(plain, (size_t)cap * sizeof *plain); }
+      if (np >= cap) {
+        cap = cap ? 2 * cap : 8;
+        plain = curry_allocated(realloc(plain, (size_t)cap * sizeof *plain));
+      }
       plain[np++] = curry_tm_text(&a);
       curry_tm_free(&a);
     }
@@ -238,13 +271,13 @@ static CurryTm curry_uncurry_term(const char *s, const char **endp) {
   if (is_ap2 && na == 2 && np == 0 && args[0].text == NULL && args[0].head >= 0) {
     // Extend the chain; complete at the head's arity.
     out = args[0];
-    out.args = realloc(out.args, (size_t)(out.na + 1) * sizeof *out.args);
+    out.args = curry_allocated(realloc(out.args, (size_t)(out.na + 1) * sizeof *out.args));
     out.args[out.na++] = curry_tm_text(&args[1]);
     curry_tm_free(&args[1]);
     if (out.na == g_curry_ar[out.head]) {
       size_t l = strlen(g_curry_fn[out.head]) + 3;
       for (int i = 0; i < out.na; i++) l += strlen(out.args[i]) + 1;
-      char *t = (char *)malloc(l);
+      char *t = curry_allocated(malloc(l));
       size_t o = (size_t)snprintf(t, l, "%s(", g_curry_fn[out.head]);
       for (int i = 0; i < out.na; i++)
         o += (size_t)snprintf(t + o, l - o, "%s%s", i ? "," : "", out.args[i]);
@@ -265,7 +298,7 @@ static CurryTm curry_uncurry_term(const char *s, const char **endp) {
   for (int i = 0; i < na; i++) { kids[nk++] = curry_tm_text(&args[i]); curry_tm_free(&args[i]); }
   for (int i = 0; i < nk; i++) l += strlen(kids[i]) + 1;
   for (int i = 0; i < np; i++) l += strlen(plain[i]) + 1;
-  char *t = (char *)malloc(l);
+  char *t = curry_allocated(malloc(l));
   size_t o = (size_t)snprintf(t, l, "%.*s(", (int)n, name);
   int first = 1;
   for (int i = 0; i < nk; i++) { o += (size_t)snprintf(t + o, l - o, "%s%s", first ? "" : ",", kids[i]); first = 0; free(kids[i]); }
@@ -277,13 +310,8 @@ static CurryTm curry_uncurry_term(const char *s, const char **endp) {
 }
 
 // The proof text with every ap2 chain printed as its original n-ary
-// application; malloc'd.  Only terms starting at an ap2 occurrence are
-// reparsed -- record names, roles and sources pass through verbatim.
-static char *tp_uncurry_text(const char *text, size_t len, size_t *out_len) {
-  char *buf = NULL;
-  size_t blen = 0;
-  FILE *ms = open_memstream(&buf, &blen);
-  if (ms == NULL) return NULL;
+// application. Only terms starting at an ap2 occurrence are reparsed.
+static void tp_uncurry_write(FILE *ms, const char *text, size_t len) {
   size_t an = strlen(g_curry_ap2);
   size_t i = 0;
   while (i < len) {
@@ -302,7 +330,7 @@ static char *tp_uncurry_text(const char *text, size_t len, size_t *out_len) {
       if (j - i == an && memcmp(text + i, g_curry_ap2, an) == 0 &&
           j < len && text[j] == '(') {
         const char *e;
-        CurryTm t = curry_uncurry_term(text + i, &e);
+        CurryTm t = curry_uncurry_term(text + i, &e, 0u);
         char *tt = curry_tm_text(&t);
         fputs(tt, ms);
         free(tt);
@@ -317,7 +345,22 @@ static char *tp_uncurry_text(const char *text, size_t len, size_t *out_len) {
     fputc(c, ms);
     i++;
   }
-  fclose(ms);
+}
+
+#ifndef THVM_TPTP_EMBEDDED
+static char *tp_uncurry_text(const char *text, size_t len, size_t *out_len) {
+  char *buf = NULL;
+  size_t blen = 0;
+  FILE *ms = open_memstream(&buf, &blen);
+  if (ms == NULL) {
+    return NULL;
+  }
+  tp_uncurry_write(ms, text, len);
+  if (fclose(ms) != 0) {
+    free(buf);
+    return NULL;
+  }
   *out_len = blen;
   return buf;
 }
+#endif

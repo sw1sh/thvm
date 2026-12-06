@@ -166,6 +166,38 @@ TFindProof[
 ]
 ```
 
+### Goal-weighted completion on TPTP input
+
+Use `"Strategy" -> "GoalWeightedCompletion"` inside the `"Clausal"`
+method to turn the clauses into equations and run completion in the
+Wolfram kernel. The engine raises the priority cost of critical pairs
+whose symbols fall outside the negated conjecture. The strategy shares
+the typed reader and arithmetic proof path with the other clausal strategies.
+
+```wl
+TFindProof[
+    "TPTP" -> "fof(eq, axiom, a = b).\nfof(noise, axiom, h(c) = c).\nfof(goal, conjecture, a = b).",
+    {"Status", "UsedAxioms"},
+    Method -> {"Clausal", "Strategy" -> "GoalWeightedCompletion"},
+    TimeConstraint -> 5
+]
+```
+<!-- => <|"Status" -> "Theorem", "UsedAxioms" -> {"eq"}|> -->
+
+| Setting | Default | Effect |
+| --- | --- | --- |
+| `"GoalWeightMode"` | `1` | `0` disables weighting, `1` weights non-goal symbols, and `2` also weights variables. Corresponds to `--tgt-sel`. |
+| `"NonGoalWeight"` | `4` | Integer factor of at least two for symbols outside the goal. Corresponds to `--tgt-nongoal`. |
+| `"LRS"` | [True]() | Limited Resource Strategy uses the time budget to prune the critical-pair queue. Corresponds to `--lrs`. |
+| `"GoalConeRequired"` | [True]() | With goal weighting enabled, give up early if there are no goal symbols or if they cover the signature. Corresponds to `--tgt-sel-exit`. |
+| `"SInE"` | [True]() | Select equations when the encoded problem exceeds the completion engine's equation capacity. `False` corresponds to `THVM_ATP_SINE=0`. |
+| [MaxSteps]() | `500000` | Completion step cap, also applied to completion stages in a schedule. |
+
+The strategy reports a theorem when it produces a refutation. A saturated
+equation set or an inapplicable encoding yields `"GaveUp"`, allowing a later
+stage in `"SearchSchedule"` to try the clauses directly. The `"TPTP"`
+result includes the equality-encoding steps and the completion trace.
+
 ### Schedule clausal attempts in-process
 
 Use `"SearchSchedule"` inside the `"Clausal"` method to run a sequence

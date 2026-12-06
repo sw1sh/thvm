@@ -29,6 +29,7 @@ static char *embedded_copy_proof(char *buf) {
 #include "../../../tools/atp_cli/embedded_alloc_on.h"
 #include "../../../tools/atp_cli/tptp_include.c"
 #include "../../../tools/atp_cli/tptp_ueq.c"
+#include "../../../tools/atp_cli/curry.c"
 #include "../../../tools/atp_cli/canon_input.c"
 #include "../../../tools/atp_cli/fof_read.c"
 #include "../../../tools/atp_cli/fof_prepass.c"
@@ -36,6 +37,7 @@ static char *embedded_copy_proof(char *buf) {
 #include "../../../tools/atp_cli/fof_split.c"
 #include "../../../tools/atp_cli/proof_rewrite.c"
 #include "../../../tools/atp_cli/completion_proof.c"
+#include "../../../tools/atp_cli/embedded_completion.c"
 #include "../../../tools/atp_cli/ifeq10.c"
 #include "../../../tools/atp_cli/tff_arith.c"
 #include "../../../tools/atp_cli/tff_erase.c"
@@ -82,6 +84,10 @@ static void tptp_reset(void) {
   g_prov_nrec = g_prov_rec_cap = 0;
   g_prov_cnf = NULL;
   g_prov_ncnf = 0;
+  g_prov_leaf = NULL;
+  g_prov_nleaf = 0;
+  g_prov_funnel = NULL;
+  g_prov_nfunnel = 0;
   g_prov_def = NULL;
   g_prov_ndef = g_prov_def_cap = 0;
   g_prov_trivial_cnf = -1;
@@ -89,6 +95,17 @@ static void tptp_reset(void) {
   g_prov_newsym_cap = 0;
   g_oe_form = NULL;
   g_oe_nform = g_oe_cap = 0;
+  g_oe_key = NULL;
+  g_oe_val = NULL;
+  g_oe_nvar = 0;
+  g_curry_fn = NULL;
+  g_curry_ar = NULL;
+  g_curry_nfn = g_curry_dropped = 0;
+  g_cli_sine_applied = 0;
+  g_cli_goal_existential = 0;
+  g_fof_soft_oversize = g_fof_dropped_n = 0;
+  g_cur_prov_kind = PROV_NONE;
+  g_cur_prov_ix = 0;
   g_fof_claim_why = "the front end has not run";
   g_tp_ren = NULL;
   g_tp_nren = g_tp_ren_cap = 0;
@@ -127,6 +144,7 @@ typedef struct {
   int strategy;
   int select;
   int avatar;
+  const TptpCompletionOptions *completion;
 } TptpSolveOptions;
 
 enum { TPTP_STRATEGY_DEFAULT, TPTP_STRATEGY_RESOLUTION, TPTP_STRATEGY_GOAL_PREDICATES };
@@ -161,6 +179,9 @@ static const char *tptp_solve(const char *text, double deadline, TptpSolveOption
   const char *proved = g_cli_fof_conjecture ? "Theorem" : "Unsatisfiable";
   if (g_cli_fof_trivial) {
     return g_cli_prepass_proof != NULL ? proved : "GaveUp";
+  }
+  if (options.completion != NULL) {
+    return tptp_completion(clauses, goals, count, deadline, options.completion);
   }
 
   int ranked = relevance.sine != NULL || relevance.mepo_limit > 0;
@@ -266,6 +287,7 @@ static int tptp_library_solve(WolframLibraryData libData, MArgument *args,
   int saved_exhausted = thvm_heap_exhausted;
   const char *saved_phase = g_thvm_phase;
   u64 saved_lost = g_fol_lost;
+  int (*saved_abort)(void) = thvm_atp_abort_hook;
   double deadline = cli_wall_now() + seconds;
   const char *status = "ResourceOut";
   if (heap != MAP_FAILED) {
@@ -290,12 +312,15 @@ static int tptp_library_solve(WolframLibraryData libData, MArgument *args,
     if (setjmp(recovery) == 0) {
       status = seconds > 0.0 ? tptp_solve(text, deadline, options) : "Timeout";
     } else {
-      status = cli_fe_late() ? "Timeout" : thvm_heap_exhausted ? "ResourceOut" : "Error";
+      status = cli_fe_late() ? "Timeout" :
+               thvm_heap_exhausted || g_tptp_completion.exhausted ? "ResourceOut" : "Error";
       g_cli_prepass_proof = NULL;
       if (getenv("THVM_ATP_VERBOSE") != NULL && g_tp_giveup_trap_why[0] != '\0') {
         fprintf(stderr, "TPTP: %s\n", g_tp_giveup_trap_why);
       }
     }
+    tptp_completion_reset();
+    thvm_atp_abort_hook = saved_abort;
 
     const char *proof = g_cli_prepass_proof != NULL ? g_cli_prepass_proof : "";
     FILE *stream = open_memstream(&output, &output_size);
@@ -456,4 +481,31 @@ EXTERN_C DLLEXPORT int thvm_wl_tptp_solve_strategy(WolframLibraryData libData,
     return LIBRARY_FUNCTION_ERROR;
   }
   return tptp_library_solve_config(libData, argc, args, res);
+}
+
+EXTERN_C DLLEXPORT int thvm_wl_tptp_solve_completion(WolframLibraryData libData,
+                                                     mint argc, MArgument *args,
+                                                     MArgument res) {
+  if (argc != 8) {
+    return LIBRARY_FUNCTION_ERROR;
+  }
+  double seconds = MArgument_getReal(args[1]);
+  mint steps = MArgument_getInteger(args[2]);
+  mint mode = MArgument_getInteger(args[3]);
+  mint other_weight = MArgument_getInteger(args[4]);
+  mint lrs = MArgument_getInteger(args[5]);
+  mint require_cone = MArgument_getInteger(args[6]);
+  mint sine = MArgument_getInteger(args[7]);
+  if (!isfinite(seconds) || seconds < 0.0 || steps <= 0 || (u64)steps > UINT32_MAX ||
+      mode < 0 || mode > 2 || other_weight < 2 || (u64)other_weight > UINT32_MAX ||
+      (lrs != 0 && lrs != 1) || (require_cone != 0 && require_cone != 1) ||
+      (sine != 0 && sine != 1)) {
+    libData->UTF8String_disown(MArgument_getUTF8String(args[0]));
+    return LIBRARY_FUNCTION_ERROR;
+  }
+  TptpCompletionOptions completion = {
+    .steps = (u32)steps, .mode = (u8)mode, .other_weight = (u32)other_weight,
+    .lrs = (u8)lrs, .require_cone = (u8)require_cone, .sine = (u8)sine,
+  };
+  return tptp_library_solve(libData, args, res, (TptpSolveOptions){.completion = &completion});
 }

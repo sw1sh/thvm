@@ -793,3 +793,63 @@ VerificationTest[
     {TFindProof::clausalorder, TFindProof::clausalstrategyrelevance},
     TestID -> "ATP/clausal/explicit-strategy-splitting-and-relevance-validation"
 ]
+
+VerificationTest[
+    With[{eqs = "fof(eq, axiom, a = b).\nfof(noise, axiom, h(c) = c).\nfof(goal, conjecture, a = b)."},
+        Block[{WolframInstitute`THVMLink`ATP`Private`atpFindProofBinary = (Throw["Unexpected FindProof lookup", "NativeOnly"] &)},
+            Catch[
+                TFindProof["TPTP" -> eqs, {"Status", "UsedAxioms"},
+                    Method -> {"Clausal", "Strategy" -> "GoalWeightedCompletion"}, TimeConstraint -> 5
+                ] === <|"Status" -> "Theorem", "UsedAxioms" -> {"eq"}|>,
+                "NativeOnly"
+            ]
+        ]
+    ],
+    True,
+    TestID -> "ATP/clausal/goal-weighted-completion-in-process"
+]
+
+VerificationTest[
+    With[{eqs = "fof(eq, axiom, a = b).\nfof(goal, conjecture, a = b).",
+        method = {"Clausal", "Strategy" -> "GoalWeightedCompletion"}},
+        {
+            TFindProof["TPTP" -> eqs, "Status", Method -> method],
+            TFindProof["TPTP" -> eqs, "Status", Method -> Append[method, "GoalConeRequired" -> False]],
+            TFindProof["TPTP" -> eqs, "Status", Method -> {"Clausal", "SearchSchedule" -> {{1, method}, {All, "Clausal"}}}],
+            TFindProof["TPTP" -> eqs, "Status", Method -> method, TimeConstraint -> 0]
+        }
+    ],
+    {"GaveUp", "Theorem", "Theorem", "Timeout"},
+    TestID -> "ATP/clausal/goal-weighted-completion-schedule-and-cone"
+]
+
+VerificationTest[
+    Block[{WolframInstitute`THVMLink`ATP`Private`atpTptpRunText, args},
+        WolframInstitute`THVMLink`ATP`Private`atpTptpRunText[_, _, options_] := (
+            args = options["Completion"];
+            <|"SZS" -> "GaveUp", "Proof" -> ""|>
+        );
+        {
+            TFindProof["TPTP" -> "fof(goal, conjecture, a = b).", "Status",
+                Method -> {"Clausal", "Strategy" -> "GoalWeightedCompletion", "GoalWeightMode" -> 2, "NonGoalWeight" -> 7,
+                    "LRS" -> False, "GoalConeRequired" -> False, "SInE" -> False}, MaxSteps -> 21],
+            args
+        }
+    ],
+    {"GaveUp", {21, 2, 7, 0, 0, 0}},
+    TestID -> "ATP/clausal/goal-weighted-completion-option-forwarding"
+]
+
+VerificationTest[
+    {
+        FailureQ[TFindProof["TPTP" -> "fof(goal, conjecture, a = b).", "Status",
+            Method -> {"Clausal", "Strategy" -> "GoalWeightedCompletion", "NonGoalWeight" -> 1}]],
+        FailureQ[TFindProof["TPTP" -> "fof(goal, conjecture, a = b).", "Status",
+            Method -> {"Clausal", "Strategy" -> "GoalWeightedCompletion", "LiteralSelection" -> "Negative"}]],
+        FailureQ[TFindProof["TPTP" -> "fof(goal, conjecture, a = b).", "Status",
+            Method -> {"Clausal", "Strategy" -> "GoalWeightedCompletion"}, TimeConstraint -> "Invalid"]]
+    },
+    {True, True, True},
+    {TFindProof::clausalorder, TFindProof::completionopts, TFindProof::completiontime},
+    TestID -> "ATP/clausal/goal-weighted-completion-option-validation"
+]
