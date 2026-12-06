@@ -738,3 +738,58 @@ VerificationTest[
     {TFindProof::clausalschedule},
     TestID -> "ATP/clausal/search-schedule-requires-native-method"
 ]
+
+VerificationTest[
+    With[
+        {
+            predicates = "fof(fact, axiom, q(a)).\nfof(noise, axiom, r(a)).\nfof(goal, conjecture, q(a))."
+        },
+        Block[{WolframInstitute`THVMLink`ATP`Private`atpFindProofBinary =
+            (Throw["Unexpected FindProof lookup", "NativeOnly"] &)},
+            Catch[
+                {
+                    TFindProof["TPTP" -> predicates, {"Status", "UsedAxioms"}, Method -> {
+                        "Clausal", "Strategy" -> "Resolution", "LiteralSelection" -> "LargestNegative",
+                        "SetOfSupport" -> "Passive", "SymbolPrecedence" -> "ReverseFrequency"
+                    }, TimeConstraint -> 5],
+                    TFindProof["TPTP" -> predicates, {"Status", "UsedAxioms"}, Method -> {
+                        "Clausal", "SearchSchedule" -> {{All, {"Clausal", "Strategy" -> "GoalPredicates",
+                            "AVATAR" -> False}}}
+                    }, TimeConstraint -> 5],
+                    TFindProof[q[a], {ForAll[x, Implies[p[x], q[x]]], p[a]}, "Status",
+                        Method -> {"Clausal", "Strategy" -> "Resolution", "AVATAR" -> True}, TimeConstraint -> 5],
+                    TFindProof["TPTP" -> "fof(eq, axiom, a = b).\nfof(goal, conjecture, a = b).", "Status",
+                        Method -> {"Clausal", "Strategy" -> "GoalPredicates"}, TimeConstraint -> 5]
+                } === {Sequence @@ ConstantArray[<|"Status" -> "Theorem", "UsedAxioms" -> {"fact"}|>, 2],
+                    "Proved", "GaveUp"},
+                "NativeOnly"
+            ]
+        ]
+    ],
+    True,
+    TestID -> "ATP/clausal/explicit-strategies-in-process"
+]
+
+VerificationTest[
+    {
+        FailureQ[TFindProof["TPTP" -> "fof(goal, conjecture, p).", "Status",
+            Method -> {"Clausal", "Strategy" -> "Unknown"}]],
+        FailureQ[TFindProof["TPTP" -> "fof(goal, conjecture, p).", "Status",
+            Method -> {"Clausal", "LiteralSelection" -> 3}]]
+    },
+    {True, True},
+    {TFindProof::clausalorder, TFindProof::clausalorder},
+    TestID -> "ATP/clausal/explicit-strategy-option-validation"
+]
+
+VerificationTest[
+    {
+        FailureQ[TFindProof["TPTP" -> "fof(goal, conjecture, p).", "Status",
+            Method -> {"Clausal", "AVATAR" -> 1}]],
+        FailureQ[TFindProof["TPTP" -> "fof(goal, conjecture, p).", "Status",
+            Method -> {"Clausal", "Strategy" -> "GoalPredicates", "AxiomRelevance" -> "SInE"}]]
+    },
+    {True, True},
+    {TFindProof::clausalorder, TFindProof::clausalstrategyrelevance},
+    TestID -> "ATP/clausal/explicit-strategy-splitting-and-relevance-validation"
+]

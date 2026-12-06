@@ -121,7 +121,12 @@ typedef struct {
   int fsr;
   int sos;
   const FofOrder *order;
+  int strategy;
+  int select;
+  int avatar;
 } TptpSolveOptions;
+
+enum { TPTP_STRATEGY_DEFAULT, TPTP_STRATEGY_RESOLUTION, TPTP_STRATEGY_GOAL_PREDICATES };
 
 static const char *tptp_solve(const char *text, double deadline, TptpSolveOptions options) {
   char *pre = tp_preprocess(g_cli_probpath, text);
@@ -155,10 +160,33 @@ static const char *tptp_solve(const char *text, double deadline, TptpSolveOption
     return g_cli_prepass_proof != NULL ? proved : "GaveUp";
   }
 
-  if (relevance.sine != NULL || relevance.mepo_limit > 0) {
+  int ranked = relevance.sine != NULL || relevance.mepo_limit > 0;
+  if (options.strategy != TPTP_STRATEGY_DEFAULT || ranked) {
     g_cli_main_t0 = cli_wall_now();
     g_cli_wall_sec = deadline - g_cli_main_t0;
-    int result = fof_relevance_run(clauses, goals, count, relevance, options.fsr, options.sos, options.order);
+    int result;
+    if (options.strategy == TPTP_STRATEGY_DEFAULT) {
+      result = fof_relevance_run(clauses, goals, count, relevance, options.fsr, options.sos, options.order);
+    } else {
+      FofPpCfg cfg = options.strategy == TPTP_STRATEGY_RESOLUTION ? FOF_PREPASS : FOF_SUP_PREDICATES;
+      if (ranked && !g_cli_relevance_ranked) {
+        cfg.formula_sine = relevance.sine;
+        cfg.formula_mepo = relevance.mepo_limit;
+      }
+      if (ranked) {
+        cfg.sine = -1;
+      }
+      if (options.select >= 0) {
+        cfg.select = options.select;
+      }
+      if (options.avatar >= 0) {
+        cfg.avatar = options.avatar;
+      }
+      cfg.fsr = options.fsr;
+      cfg.sos = options.sos;
+      fof_apply_order(&cfg, options.order);
+      result = fof_clausal_prepass(clauses, goals, count, &cfg);
+    }
     if (result == 1 && g_cli_prepass_proof != NULL) {
       return proved;
     }
@@ -172,14 +200,10 @@ static const char *tptp_solve(const char *text, double deadline, TptpSolveOption
   double lane_wall = deadline - lane_end;
   double pred_wall = plain_tff ? fmin(1.0, 0.1 * lane_wall) : 0.0;
   u64 heap_base = HEAP_NEXT;
-  FofPpCfg base = {
-    .name = "pre-pass", .select = CNF_SELECT_NEGATIVE,
-    .goal_tier = -1, .sine = 512, .share = 1.0,
-  };
   size_t variants = sizeof FOF_SUP_SCHEDULE / sizeof FOF_SUP_SCHEDULE[0];
   for (size_t lane = pred_wall > 0.0 ? 0u : 1u; lane <= variants + 1u; lane++) {
     FofPpCfg cfg = lane == 0 ? FOF_SUP_PREDICATES :
-                   lane == 1 ? base : FOF_SUP_SCHEDULE[lane - 2];
+                   lane == 1 ? FOF_PREPASS : FOF_SUP_SCHEDULE[lane - 2];
     if (lane == 0) {
       lane_end += pred_wall;
     } else if (lane == 1) {
@@ -359,8 +383,10 @@ EXTERN_C DLLEXPORT int thvm_wl_tptp_solve_sine(WolframLibraryData libData,
                             (TptpSolveOptions){.relevance.sine = &sine, .fsr = (int)fsr});
 }
 
-static int tptp_library_solve_config(WolframLibraryData libData, int ordered,
+static int tptp_library_solve_config(WolframLibraryData libData, mint argc,
                                      MArgument *args, MArgument res) {
+  int ordered     = argc >= 11;
+  int extended    = argc >= 14;
   mint fsr        = MArgument_getInteger(args[2]);
   mint limit      = MArgument_getInteger(args[3]);
   double tol      = MArgument_getReal(args[4]);
@@ -370,24 +396,34 @@ static int tptp_library_solve_config(WolframLibraryData libData, int ordered,
   mint lpo        = ordered ? MArgument_getInteger(args[8]) : -1;
   mint precedence = ordered ? MArgument_getInteger(args[9]) : -1;
   mint boost      = ordered ? MArgument_getInteger(args[10]) : -1;
+  mint strategy   = extended ? MArgument_getInteger(args[11]) : TPTP_STRATEGY_DEFAULT;
+  mint select     = extended ? MArgument_getInteger(args[12]) : -1;
+  mint avatar     = extended ? MArgument_getInteger(args[13]) : -1;
   if (fsr < 0 || fsr > 2 || limit < 0 || (u64)limit > UINT32_MAX ||
       (tol != 0.0 && (limit != 0 || !fof_sine_tolerance_ok(tol))) ||
       depth < 0 || (u64)depth > UINT32_MAX ||
       generality < 0 || (u64)generality > UINT32_MAX ||
-      sos < (ordered ? -1 : 0) || sos > (ordered ? 2 : 1) || lpo < -1 || lpo > 1 ||
+      sos < (ordered ? -1 : 0) || sos > (extended ? 3 : ordered ? 2 : 1) || lpo < -1 || lpo > 1 ||
       precedence < -1 || precedence > FOF_SP_REVERSE_ARITY ||
-      boost < -1 || boost > FOF_SPB_GOAL_THEN_UNITS) {
+      boost < -1 || boost > FOF_SPB_GOAL_THEN_UNITS ||
+      strategy < TPTP_STRATEGY_DEFAULT || strategy > TPTP_STRATEGY_GOAL_PREDICATES ||
+      select < -1 || select > CNF_SELECT_NEG_LARGEST || avatar < -1 || avatar > 2 ||
+      (strategy == TPTP_STRATEGY_DEFAULT && (select >= 0 || avatar >= 0)) ||
+      (strategy == TPTP_STRATEGY_GOAL_PREDICATES && (limit > 0 || tol != 0.0))) {
     libData->UTF8String_disown(MArgument_getUTF8String(args[0]));
     return LIBRARY_FUNCTION_ERROR;
   }
   AtpSineOptions sine = {(float)tol, (u32)depth, (u32)generality};
   FofOrder order = {(int)lpo, (int)precedence, (int)boost};
-  const int sos_modes[] = {0, FOF_SOS_DISABLED, FOF_SOS_ACTIVE_AXIOMS, FOF_SOS_ACTIVE_ALL};
+  const int sos_modes[] = {0, FOF_SOS_DISABLED, FOF_SOS_ACTIVE_AXIOMS, FOF_SOS_ACTIVE_ALL, FOF_SOS_PASSIVE_AXIOMS};
   TptpSolveOptions options = {
     .relevance = {.mepo_limit = (u32)limit, .sine = tol != 0.0 ? &sine : NULL},
     .fsr = (int)fsr,
     .sos = sos_modes[sos + 1],
     .order = ordered ? &order : NULL,
+    .strategy = (int)strategy,
+    .select = (int)select,
+    .avatar = (int)avatar,
   };
   return tptp_library_solve(libData, args, res, options);
 }
@@ -398,7 +434,7 @@ EXTERN_C DLLEXPORT int thvm_wl_tptp_solve_options(WolframLibraryData libData,
   if (argc != 8) {
     return LIBRARY_FUNCTION_ERROR;
   }
-  return tptp_library_solve_config(libData, 0, args, res);
+  return tptp_library_solve_config(libData, argc, args, res);
 }
 
 EXTERN_C DLLEXPORT int thvm_wl_tptp_solve_ordering(WolframLibraryData libData,
@@ -407,5 +443,14 @@ EXTERN_C DLLEXPORT int thvm_wl_tptp_solve_ordering(WolframLibraryData libData,
   if (argc != 11) {
     return LIBRARY_FUNCTION_ERROR;
   }
-  return tptp_library_solve_config(libData, 1, args, res);
+  return tptp_library_solve_config(libData, argc, args, res);
+}
+
+EXTERN_C DLLEXPORT int thvm_wl_tptp_solve_strategy(WolframLibraryData libData,
+                                                  mint argc, MArgument *args,
+                                                  MArgument res) {
+  if (argc != 14) {
+    return LIBRARY_FUNCTION_ERROR;
+  }
+  return tptp_library_solve_config(libData, argc, args, res);
 }

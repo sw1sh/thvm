@@ -25,7 +25,7 @@ TFindProof::noclausal = "The clausal prover FindProof was not found: set THVM_FI
 TFindProof::clausalspec = "This proof search gives the specs \"Status\", \"UsedAxioms\", \"TPTP\" and \"ProofSteps\", not `1`.";
 TFindProof::clausalterm = "`1` cannot be written as a first-order TPTP formula.";
 TFindProof::clausalfsr = "\"ForwardSubsumptionResolution\" must be Automatic, True, False or \"Discount\".";
-TFindProof::clausalsos = "\"SetOfSupport\" must be Automatic, True, False or \"All\" for the \"Clausal\" method.";
+TFindProof::clausalsos = "\"SetOfSupport\" must be Automatic, True, False, \"All\" or \"Passive\" for the \"Clausal\" method.";
 TFindProof::rawprocess = "Method `1` does not accept a TPTP text problem.";
 TFindProof::rawprocessfile = "Could not write a temporary TPTP problem at `1`.";
 TFindProof::rawprocessrun = "Method `1` did not return process output.";
@@ -35,6 +35,7 @@ TFindProof::clausalsinelink = "The loaded THVMLink library does not provide in-p
 TFindProof::clausalsoslink = "The loaded THVMLink library does not provide the in-process set-of-support option.";
 TFindProof::clausalorder = "Value `2` for `1` is invalid for the \"Clausal\" method.";
 TFindProof::clausalorderlink = "The loaded THVMLink library does not provide these in-process clausal options.";
+TFindProof::clausalstrategyrelevance = "The \"GoalPredicates\" strategy supplies its own relevance filter. Use Automatic or None for \"AxiomRelevance\".";
 TFindProof::clausalschedule = "The Clausal search schedule must be a nonempty list of {positive seconds or All, Clausal method} pairs. Set search options inside each stage.";
 TFindProof::clausalscheduletime = "The Clausal search schedule requires a nonnegative real time constraint, Automatic or Infinity.";
 TFindProof::clausalpremiselimit = "\"PremiseLimit\" requires \"AxiomRelevance\" -> \"MePo\" and a positive integer up to 4294967295.";
@@ -156,11 +157,32 @@ $atpTptpSolveOrderingFn := $atpTptpSolveOrderingFn = Quiet[WolframInstitute`THVM
     LibraryDataType[ByteArray]
 ]];
 
+$atpTptpSolveStrategyFn := $atpTptpSolveStrategyFn = Quiet[WolframInstitute`THVMLink`Private`load[
+    "thvm_wl_tptp_solve_strategy",
+    {"UTF8String", Real, Integer, Integer, Real, Integer, Integer, Integer, Integer, Integer, Integer, Integer, Integer, Integer},
+    LibraryDataType[ByteArray]
+]];
+
 $TPTPInProcess := MatchQ[$atpTptpSolveFn, _LibraryFunction]
 
-atpTptpRunText[problem_String, tc_, fsr_, premiseLimit_ : 0, sine_ : None, sos_ : Automatic, order_ : None] := Module[{out, split},
+atpTptpRunText[problem_String, tc_, fsr_, premiseLimit_ : 0, sine_ : None, sos_ : Automatic, order_ : None,
+    strategy_ : None] := Module[{out, split},
     If[! TrueQ[$TPTPInProcess], Throw[atpFailure[TFindProof::notptplink], "TATPError"]];
     out = Which[
+        ListQ[strategy] || sos === "Passive",
+            If[ ! MatchQ[$atpTptpSolveStrategyFn, _LibraryFunction],
+                Throw[atpFailure[TFindProof::clausalorderlink], "TATPError"]
+            ];
+            $atpTptpSolveStrategyFn[
+                problem,
+                N[tc],
+                Replace[fsr, Automatic -> 0],
+                premiseLimit,
+                Sequence @@ Replace[sine, None -> {0., 0, 0}],
+                Switch[sos, Automatic, -1, False, 0, True, 1, "All", 2, "Passive", 3],
+                Sequence @@ Replace[order, None -> {-1, -1, -1}],
+                Sequence @@ Replace[strategy, None -> {0, -1, -1}]
+            ],
         ListQ[order] || sos === "All",
             If[ ! MatchQ[$atpTptpSolveOrderingFn, _LibraryFunction],
                 Throw[atpFailure[TFindProof::clausalorderlink], "TATPError"]
@@ -427,10 +449,10 @@ atpProofSteps[proof_String] := atpTstpStep /@ atpTstpRecords[proof]
 atpClausalCited[r_] :=
     Append[r, "Cited" -> Union[ToExpression /@ StringCases[r["Proof"], RegularExpression["file\\([^,()]*,\\s*ax(\\d+)\\s*\\)"] -> "$1"]]]
 
-atpClausalRun[conjecture_, axioms_List, tc_, fsr_, limit_, sine_, sos_, order_] := With[
+atpClausalRun[conjecture_, axioms_List, tc_, fsr_, limit_, sine_, sos_, order_, strategy_ : None] := With[
     {problem = atpClausalProblem[conjecture, axioms]},
-    atpClausalCited @ If[ limit > 0 || ListQ[sine] || sos =!= Automatic || ListQ[order],
-        atpTptpRunText[problem, tc, fsr, limit, sine, sos, order],
+    atpClausalCited @ If[ limit > 0 || ListQ[sine] || sos =!= Automatic || ListQ[order] || ListQ[strategy],
+        atpTptpRunText[problem, tc, fsr, limit, sine, sos, order, strategy],
         atpClausalRunText[problem, tc, fsr]
     ]
 ]
@@ -453,7 +475,7 @@ atpClausalTextValue[r_, text_, "UsedAxioms"] := If[ atpClausalStatus[r["SZS"]] =
 atpClausalTextValue[r_, text_, "TPTP"] := atpClausalValue[r, {}, "TPTP"];
 atpClausalTextValue[r_, text_, "ProofSteps"] := atpClausalValue[r, {}, "ProofSteps"];
 
-atpClausalOrderOption[method_, key_, values_List] := With[
+atpClausalIndexedOption[method_, key_, values_List] := With[
     {option = atpMethodSubopt[method, key, Automatic]},
     If[ option === Automatic, -1,
         With[{position = FirstPosition[values, candidate_ /; candidate === option, Missing["NotFound"], {1}, Heads -> False]},
@@ -465,14 +487,14 @@ atpClausalOrderOption[method_, key_, values_List] := With[
     ]
 ]
 
-atpClausalArguments[method_] := Module[{fsr, sos, order, relevance, mepo, sine = None, limit},
+atpClausalArguments[method_] := Module[{fsr, sos, order, relevance, mepo, sine = None, limit, strategy, args},
     fsr = Switch[atpMethodSubopt[method, "ForwardSubsumptionResolution", Automatic],
         Automatic, Automatic, False, 0, True, 1, "Discount", 2,
         _, Throw[atpFailure[TFindProof::clausalfsr], "TATPError"]
     ];
     sos = atpMethodSubopt[method, "SetOfSupport", Automatic];
     If[ sos =!= Automatic &&
-        ((! BooleanQ[sos] && sos =!= "All") || Replace[method, {name_, ___} :> name] =!= "Clausal"),
+        ((! BooleanQ[sos] && ! MemberQ[{"All", "Passive"}, sos]) || Replace[method, {name_, ___} :> name] =!= "Clausal"),
         Throw[atpFailure[TFindProof::clausalsos], "TATPError"]
     ];
     relevance = atpMethodSubopt[method, "AxiomRelevance", None];
@@ -488,11 +510,20 @@ atpClausalArguments[method_] := Module[{fsr, sos, order, relevance, mepo, sine =
         Throw[atpFailure[TFindProof::clausalpremiselimit], "TATPError"]
     ];
     order = {
-        atpClausalOrderOption[method, "Ordering", {"KBO", "LPO"}],
-        atpClausalOrderOption[method, "SymbolPrecedence", {"Occurrence", "Frequency", "ReverseFrequency", "Arity", "ReverseArity"}],
-        atpClausalOrderOption[method, "SymbolPrecedenceBoost", {None, "Goal", "Units", "GoalThenUnits"}]
+        atpClausalIndexedOption[method, "Ordering", {"KBO", "LPO"}],
+        atpClausalIndexedOption[method, "SymbolPrecedence", {"Occurrence", "Frequency", "ReverseFrequency", "Arity", "ReverseArity"}],
+        atpClausalIndexedOption[method, "SymbolPrecedenceBoost", {None, "Goal", "Units", "GoalThenUnits"}]
     };
-    {fsr, If[mepo, Replace[limit, Automatic -> 32], 0], sine, sos, Replace[order, {-1, -1, -1} -> None]}
+    strategy = {
+        atpClausalIndexedOption[method, "Strategy", {Automatic, "Resolution", "GoalPredicates"}],
+        atpClausalIndexedOption[method, "LiteralSelection", {None, "Negative", "Positive", "LargestNegative"}],
+        atpClausalIndexedOption[method, "AVATAR", {False, True, "Goal"}]
+    };
+    If[ First[strategy] === 2 && ! MemberQ[{Automatic, None}, relevance],
+        Throw[atpFailure[TFindProof::clausalstrategyrelevance], "TATPError"]
+    ];
+    args = {fsr, If[mepo, Replace[limit, Automatic -> 32], 0], sine, sos, Replace[order, {-1, -1, -1} -> None]};
+    If[ strategy === {-1, -1, -1}, args, Append[args, ReplacePart[strategy, 1 -> Max[1, First[strategy]]]]]
 ]
 
 atpClausalStageMethodQ["Clausal"] := True
@@ -500,7 +531,7 @@ atpClausalStageMethodQ[method : {"Clausal", rules___Rule}] := With[
     {keys = First /@ {rules}},
     DuplicateFreeQ[keys] && SubsetQ[{
         "AxiomRelevance", "PremiseLimit", "ForwardSubsumptionResolution", "SetOfSupport",
-        "Ordering", "SymbolPrecedence", "SymbolPrecedenceBoost"
+        "Ordering", "SymbolPrecedence", "SymbolPrecedenceBoost", "Strategy", "LiteralSelection", "AVATAR"
     }, keys] && MatchQ[atpMethodSubopt[method, "AxiomRelevance", None],
         None | Automatic | "MePo" | "SInE" | {"SInE", ___}]
 ]

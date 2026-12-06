@@ -1562,7 +1562,8 @@ static void fof_symbol_precedence(FolClause **clauses, const u8 *goals, int coun
 static double g_fof_pp_min_frac = 0.0;
 
 enum {
-  FOF_SOS_DISABLED = -1, FOF_SOS_ACTIVE_AXIOMS = 2, FOF_SOS_ACTIVE_ALL = 3
+  FOF_SOS_DISABLED = -1, FOF_SOS_PASSIVE_AXIOMS = 1,
+  FOF_SOS_ACTIVE_AXIOMS = 2, FOF_SOS_ACTIVE_ALL = 3
 };
 
 // One clausal saturation's configuration.  The pre-pass reads it from
@@ -1591,6 +1592,11 @@ typedef struct {
   u8     input_eq_resolution;
   int    sos;         // 0 engine default, or an explicit FOF_SOS mode
 } FofPpCfg;
+
+static const FofPpCfg FOF_PREPASS = {
+  .name = "pre-pass", .select = CNF_SELECT_NEGATIVE,
+  .goal_tier = -1, .sine = 512, .share = 1.0,
+};
 
 typedef struct {
   u32 mepo_limit;
@@ -1644,9 +1650,8 @@ static void fof_apply_order(FofPpCfg *cfg, const FofOrder *order) {
 }
 
 static void fof_pp_cfg_env(FofPpCfg *c) {
-  memset(c, 0, sizeof *c);
-  c->name = "pre-pass";
-  c->select = (int)fof_env_long("THVM_FOL_SELECT", CNF_SELECT_NEGATIVE);
+  *c = FOF_PREPASS;
+  c->select = (int)fof_env_long("THVM_FOL_SELECT", c->select);
   c->avatar = (int)fof_env_long("THVM_FOL_AVATAR", 0);
   c->lrs = fof_env_long("THVM_FOL_LRS", 0) != 0;
   c->s2a = fof_env_long("THVM_ATP_S2A", 0);
@@ -1660,11 +1665,10 @@ static void fof_pp_cfg_env(FofPpCfg *c) {
     c->awr_age = a;
     c->awr_wt = w;
   }
-  c->goal_tier = -1;
   // SInE cone over the clausified set (THVM_ATP_FOF_SINE): default ON
   // above 512 clauses, =0 off, N>1 sets the threshold.
   long v = fof_env_long("THVM_ATP_FOF_SINE", 1);
-  c->sine = (v == 0) ? -1 : (v > 1) ? v : 512;
+  c->sine = (v == 0) ? -1 : (v > 1) ? v : c->sine;
   // THVM_ATP_FOF_SAT_WALL: the pre-pass share of the REMAINING wall,
   // percent (default 60 -- the historical guard).  95+ hands the whole
   // slice wall to the clausal saturation: the pure-saturation lanes,

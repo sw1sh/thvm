@@ -199,6 +199,35 @@ The same schedule form accepts Wolfram Language conjectures and axioms.
 A stage with the bare `"Clausal"` method uses the library's sequential
 clausal search. Every stage runs inside the Wolfram Kernel.
 
+### Configure a single clausal attempt
+
+`"Strategy" -> "Resolution"` runs one resolution attempt with ordered
+rewriting and paramodulation. `"Strategy" -> "GoalPredicates"` runs the
+`sup-pred` superposition attempt, which selects premises that share a
+predicate with the goal. The latter uses its own relevance filter.
+
+`"LiteralSelection"` accepts `None`, `"Negative"`, `"Positive"` and
+`"LargestNegative"`. `"AVATAR" -> True` enables splitting across the
+search. `"AVATAR" -> "Goal"` restricts it to input clauses and clauses
+derived from the goal. Both options default to `Automatic` and use
+the strategy's settings. Providing either option with an automatic
+strategy selects `"Resolution"`.
+
+`"SetOfSupport" -> "Passive"` keeps the background input clauses in
+the passive queue. Inferences still require a parent derived from the
+goal. With reverse frequency precedence this reproduces the clausal
+configuration of `FindProof --lane=fof-sos`.
+
+```wl
+TFindProof[
+    "TPTP" -> "fof(fact, axiom, p(a)).\nfof(noise, axiom, q(a)).\nfof(goal, conjecture, p(a)).",
+    {"Status", "UsedAxioms"},
+    Method -> {"Clausal", "Strategy" -> "Resolution", "SetOfSupport" -> "Passive",
+        "SymbolPrecedence" -> "ReverseFrequency"},
+    TimeConstraint -> 5
+]
+```
+
 ### Ordering for clausal search
 
 `"Ordering" -> "KBO"` uses the Knuth-Bendix ordering in the clausal
