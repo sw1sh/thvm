@@ -3223,6 +3223,95 @@ int main(void) {
     cnf_free(s);
   }
 
+  TEST_BEGIN("fol/backward-subsumption-resolution");
+  {
+    // Active clause (~P(a) | Q(a)) is shortened to Q(a) when P(a) arrives
+    // under BSR, then resolves with ~Q(a) to close.
+    CnfState *s = cnf_init(64);
+    cnf_set_kbo(s, &skbo);
+    cnf_set_retain_dead(s);
+    cnf_set_bsr(s, 1u);
+    FolClause *c0 = fol_clause_new(2);
+    c0->lits[0] = (FolLit){ .atom = pred1(P_P, k(L_a)), .sign = 1 };
+    c0->lits[1] = (FolLit){ .atom = pred1(P_Q, k(L_a)), .sign = 0 };
+    FolClause *c1 = fol_clause_new(1);
+    c1->lits[0] = (FolLit){ .atom = pred1(P_P, k(L_a)), .sign = 0 };
+    FolClause *c2 = fol_clause_new(1);
+    c2->lits[0] = (FolLit){ .atom = pred1(P_Q, k(L_a)), .sign = 1 };
+    cnf_add_clause(s, c0);
+    cnf_add_clause(s, c1);
+    cnf_add_clause(s, c2);
+    CHECK(cnf_run(s) == ATP_PROVED);
+    u32 eid = ~0u;
+    for (u32 i = 0; i < s->n; i++) {
+      if (s->clauses[i] != NULL && s->clauses[i]->n_lits == 0u) {
+        eid = i;
+        break;
+      }
+    }
+    CHECK(eid != ~0u);
+    cnf_free(s);
+  }
+
+  TEST_BEGIN("fol/unit-resulting-resolution-full-and-ec-only");
+  {
+    // (~P(X) | ~Q(X) | R(X)), P(a), Q(a), ~R(a).
+    // Test both URR full (mode 2) and URR empty-clause-only (mode 1).
+    for (u32 mode = 1u; mode <= 2u; mode++) {
+      CnfState *s = cnf_init(64);
+      cnf_set_kbo(s, &skbo);
+      cnf_set_retain_dead(s);
+      cnf_set_select(s, CNF_SELECT_NEGATIVE);
+      cnf_set_urr(s, mode);
+      FolClause *c0 = fol_clause_new(3);
+      c0->lits[0] = (FolLit){ .atom = pred1(P_P, v(0)), .sign = 1 };
+      c0->lits[1] = (FolLit){ .atom = pred1(P_Q, v(0)), .sign = 1 };
+      c0->lits[2] = (FolLit){ .atom = pred1(P_R, v(0)), .sign = 0 };
+      FolClause *c1 = fol_clause_new(1);
+      c1->lits[0] = (FolLit){ .atom = pred1(P_P, k(L_a)), .sign = 0 };
+      FolClause *c2 = fol_clause_new(1);
+      c2->lits[0] = (FolLit){ .atom = pred1(P_Q, k(L_a)), .sign = 0 };
+      FolClause *c3 = fol_clause_new(1);
+      c3->lits[0] = (FolLit){ .atom = pred1(P_R, k(L_a)), .sign = 1 };
+      cnf_add_clause(s, c0);
+      cnf_add_clause(s, c1);
+      cnf_add_clause(s, c2);
+      cnf_add_clause(s, c3);
+      CHECK(cnf_run(s) == ATP_PROVED);
+      u32 eid = ~0u;
+      for (u32 i = 0; i < s->n; i++) {
+        if (s->clauses[i] != NULL && s->clauses[i]->n_lits == 0u) {
+          eid = i;
+          break;
+        }
+      }
+      CHECK(eid != ~0u);
+      CHECK(s->trace[eid].rule == FOL_INF_RESOLVE);
+      cnf_free(s);
+    }
+  }
+
+  TEST_BEGIN("fol/destructive-equality-resolution");
+  {
+    // (X != f(Y) | P(X, Y)), ~P(f(a), a): DER collapses clause 0 to P(f(Y), Y)
+    // immediately via traced FOL_INF_REFLEX and resolves to close.
+    CnfState *s = cnf_init(64);
+    cnf_set_kbo(s, &skbo);
+    cnf_set_retain_dead(s);
+    cnf_set_der(s, 1u);
+    FolClause *c0 = fol_clause_new(2);
+    c0->lits[0] = (FolLit){ .atom = pred2(0u, v(0), pred1(L_f, v(1))), .sign = 1 };
+    c0->lits[1] = (FolLit){ .atom = pred2(P_P, v(0), v(1)), .sign = 0 };
+    FolClause *c1 = fol_clause_new(1);
+    c1->lits[0] = (FolLit){ .atom = pred2(P_P, pred1(L_f, k(L_a)), k(L_a)), .sign = 1 };
+    cnf_add_clause(s, c0);
+    cnf_add_clause(s, c1);
+    CHECK(cnf_der_inputs(s) == 1u);
+    CHECK(s->clauses[0] == NULL); // original retired
+    CHECK(cnf_run(s) == ATP_PROVED);
+    cnf_free(s);
+  }
+
   thvm_free();
   TEST_REPORT();
 }

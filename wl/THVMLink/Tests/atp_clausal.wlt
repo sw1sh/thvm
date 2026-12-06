@@ -965,3 +965,37 @@ VerificationTest[
     {TFindProof::clausalorder, TFindProof::clausalorder},
     TestID -> "ATP/clausal/definition-unfolding-and-extended-options"
 ]
+
+VerificationTest[
+    With[{
+        prob = StringRiffle[{
+            "cnf(rule, axiom, ~ p(X) | ~ q(X) | r(X)).",
+            "cnf(fp, axiom, p(a)).",
+            "cnf(fq, axiom, q(a)).",
+            "cnf(goal, negated_conjecture, ~ r(a))."
+        }, "\n"]
+    },
+        {
+            TFindProof["TPTP" -> prob, "Status",
+                Method -> {"Clausal", "Strategy" -> "Superposition", "UnitResultingResolution" -> True,
+                    "BackwardSubsumptionResolution" -> True}, TimeConstraint -> 5],
+            TFindProof["TPTP" -> prob, "Status",
+                Method -> {"Clausal", "Strategy" -> "Superposition", "UnitResultingResolution" -> "EmptyClauseOnly",
+                    "BackwardSubsumptionResolution" -> False}, TimeConstraint -> 5],
+            FailureQ[TFindProof["TPTP" -> prob, "Status",
+                Method -> {"Clausal", "UnitResultingResolution" -> "Invalid"}]],
+            FailureQ[TFindProof["TPTP" -> prob, "Status",
+                Method -> {"Clausal", "BackwardSubsumptionResolution" -> "Invalid"}]],
+            TFindProof["TPTP" -> "cnf(a, axiom, X != f(Y) | p(X, Y)).\ncnf(g, negated_conjecture, ~ p(f(a), a)).", "Status",
+                Method -> {"Clausal", "Strategy" -> "Superposition", "DestructiveEqualityResolution" -> True,
+                    "UnitResultingResolution" -> True, "BinaryResolution" -> False}, TimeConstraint -> 5],
+            FailureQ[TFindProof["TPTP" -> prob, "Status",
+                Method -> {"Clausal", "DestructiveEqualityResolution" -> "Invalid"}]],
+            FailureQ[TFindProof["TPTP" -> prob, "Status",
+                Method -> {"Clausal", "BinaryResolution" -> "Invalid"}]]
+        }
+    ],
+    {"Unsatisfiable", "Unsatisfiable", True, True, "Unsatisfiable", True, True},
+    {TFindProof::clausalorder, TFindProof::clausalorder, TFindProof::clausalorder, TFindProof::clausalorder},
+    TestID -> "ATP/clausal/urr-bsr-der-options"
+]

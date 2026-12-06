@@ -396,6 +396,7 @@ fn void cnf_free(CnfState *s) {
   cnf_idx_teardown(&s->idx_res);
   cnf_idx_teardown(&s->idx_sub);
   cnf_idx_teardown(&s->idx_peq_lhs);
+  cnf_idx_teardown(&s->idx_unit);
   cnf_idx_teardown(&s->idx_fsub);
   cnf_idx_teardown(&s->idx_bsub);
   cnf_idx_teardown(&s->idx_bsub_f);
@@ -1821,6 +1822,27 @@ fn void cnf_set_fsr(CnfState *s, u8 on) {
     s->fsr = on;
   }
 }
+fn void cnf_set_bsr(CnfState *s, u8 on) {
+  if (s != NULL) {
+    s->bsr = on ? 1u : 0u;
+  }
+}
+fn void cnf_set_urr(CnfState *s, u8 mode) {
+  if (s != NULL) {
+    s->urr_mode = (mode <= 2u) ? mode : 0u;
+    s->idx_res_valid = 0u;
+  }
+}
+fn void cnf_set_der(CnfState *s, u8 on) {
+  if (s != NULL) {
+    s->der = on ? 1u : 0u;
+  }
+}
+fn void cnf_set_no_br(CnfState *s, u8 on) {
+  if (s != NULL) {
+    s->no_br = on ? 1u : 0u;
+  }
+}
 fn void cnf_set_awr(CnfState *s, u32 age, u32 wt) { if (s) { s->awr_age = age; s->awr_wt = wt; } }
 fn void cnf_set_lrs(CnfState *s, u8 on) { if (s) { s->lrs_on = on; s->lrs_wcap = ~0u; } }
 
@@ -3238,6 +3260,30 @@ static u32 cnf_find_trivial_ineq(const FolClause *c) {
   return FOL_MAX_LITS;
 }
 
+static u8 cnf_term_has_fvr(Term t, u32 v) {
+  if (term_tag(t) == TAG_FVR) return (term_ext(t) == v) ? 1u : 0u;
+  if (term_tag(t) != TAG_CTR) return 0u;
+  u32 n = term_ctr_n(t);
+  for (u32 i = 0u; i < n; i++) {
+    if (cnf_term_has_fvr(term_ctr_at(t, i), v)) return 1u;
+  }
+  return 0u;
+}
+
+// First destructive equality resolution (DER) literal (X != t or t != X with
+// X not occurring in t), or FOL_MAX_LITS if none.
+static u32 cnf_find_der_lit(const FolClause *c) {
+  if (c == NULL) return FOL_MAX_LITS;
+  for (u32 i = 0u; i < c->n_lits; i++) {
+    if (c->lits[i].sign != 1u || !fol_atom_is_eq(c->lits[i].atom)) continue;
+    Term l = term_ctr_at(c->lits[i].atom, 0u);
+    Term r = term_ctr_at(c->lits[i].atom, 1u);
+    if (term_tag(l) == TAG_FVR && !cnf_term_has_fvr(r, term_ext(l))) return i;
+    if (term_tag(r) == TAG_FVR && !cnf_term_has_fvr(l, term_ext(r))) return i;
+  }
+  return FOL_MAX_LITS;
+}
+
 static FolClause *cnf_drop_lit_copy(const FolClause *c, u32 drop) {
   FolClause *d = fol_clause_new(c->n_lits - 1u);
   if (d == NULL) return NULL;
@@ -3246,6 +3292,81 @@ static FolClause *cnf_drop_lit_copy(const FolClause *c, u32 drop) {
   }
   fol_clause_canon_vars(d);
   return d;
+}
+
+static FolClause *cnf_clause_copy(const FolClause *c) {
+  FolClause *d = fol_clause_new(c->n_lits);
+  if (d == NULL) return NULL;
+  for (u32 i = 0u; i < c->n_lits; i++) {
+    d->lits[i] = c->lits[i];
+  }
+  return d;
+}
+
+// Backward subsumption resolution: shorten stored clauses (active only in
+// Discount mode) when new_id subsumes all but one complementary literal of
+// the target. Reuses idx_bsub and fol_subresolve_pivot.
+static void cnf_backward_subresolve(CnfState *s, u32 new_id) {
+  if (!s->bsr || !s->idx_on || s->status != ATP_RUNNING) return;
+  const FolClause *new_c = s->clauses[new_id];
+  if (new_c == NULL || new_c->n_lits == 0u || new_c->n_lits > 4u) return;
+  Term p0 = new_c->lits[0].atom;
+  if (term_tag(p0) != TAG_CTR) return;
+  u32 n_snap = s->n;
+  u8 sgn0 = new_c->lits[0].sign;
+  for (u32 pass = 0u; pass < 2u && s->status == ATP_RUNNING; pass++) {
+    u8 want_sgn = (pass == 0u) ? sgn0 : (u8)(1u - sgn0);
+    const FolIdxBucket *b = cnf_idx_bucket(&s->idx_bsub, cnf_idx_key(p0, want_sgn), 0u);
+    if (b == NULL) continue;
+    u32 bn = b->n;
+    for (u32 e = 0u; e < bn && s->status == ATP_RUNNING; e++) {
+      if (g_cnf_late || ((e & 0x7fu) == 0u && cnf_wall_fired())) {
+        s->status = ATP_ABORTED;
+        return;
+      }
+      // Re-fetch bucket pointer in case cnf_store_new rehashed idx_bsub.
+      b = cnf_idx_bucket(&s->idx_bsub, cnf_idx_key(p0, want_sgn), 0u);
+      if (b == NULL || e >= b->n) break;
+      u32 i = (u32)b->ents[e];
+      if (i >= n_snap || i == new_id) continue;
+      FolClause *old = s->clauses[i];
+      if (old == NULL || s->cfrozen[i] == NULL) continue;
+      if (s->discount && !s->cpicked[i]) continue;
+      if (new_c->n_lits > old->n_lits) continue;
+      if (s->cweight[new_id] > s->cweight[i]) continue;
+      if (!cnf_aset_subset(s, s->cassume[new_id], s->cassume[i])) continue;
+      u64 mark = HEAP_NEXT, gc_snap = gc_count(), kbo_snap = cnf_kbo_call_count();
+      u32 pivot = fol_subresolve_pivot(new_c, s->cfrozen[i], old->n_lits, s->cnvars[new_id]);
+      if (pivot == FOL_MAX_LITS) {
+        cnf_reclaim(mark, gc_snap, kbo_snap);
+        continue;
+      }
+      FolClause *d = cnf_drop_lit_copy(old, pivot);
+      if (d == NULL) {
+        cnf_reclaim(mark, gc_snap, kbo_snap);
+        continue;
+      }
+      fol_clause_dedup(d);
+      cnf_retire(s, i);
+      if (fol_clause_is_empty(d)) {
+        cnf_empty_derived(s, d, FOL_INF_RESOLVE, new_id, i);
+        return;
+      }
+      if (fol_is_tautology(d)) {
+        fol_clause_free(d);
+        cnf_reclaim(mark, gc_snap, kbo_snap);
+        continue;
+      }
+      u32 n_before = s->n;
+      if (cnf_store_new(s, d, FOL_INF_RESOLVE, new_id, i, 0u) < 0) {
+        fol_clause_free(d);
+      }
+      cnf_reclaim_consider(s, n_before, mark, gc_snap, kbo_snap);
+      // Re-fetch new_c in case s->clauses grew (new_c pointer itself is heap-stable).
+      new_c = s->clauses[new_id];
+      if (new_c == NULL) return;
+    }
+  }
 }
 
 static void cnf_consider(CnfState *s, FolClause *c,
@@ -3316,6 +3437,59 @@ static void cnf_consider(CnfState *s, FolClause *c,
       return;
     }
   }
+  // Destructive equality resolution (X != t | C => C{X->t}): eliminate bare
+  // variable disequations via traced equality_resolution before retention.
+  while (s->der) {
+    u32 di = cnf_find_der_lit(c);
+    if (di == FOL_MAX_LITS) break;
+    FolClause *d = fol_reflex_resolve(c, di);
+    if (d == NULL) break;
+    fol_clause_canon_vars(d);
+    fol_clause_dedup(d);
+    i32 orig = cnf_add_clause_traced(s, c, rule, parent_a, parent_b);
+    if (orig < 0) {
+      fol_clause_free(d);
+      break;
+    }
+    if (s->retain_dead) {
+      cnf_fd_clear_pending(s);
+    }
+    s->cpicked[(u32)orig] = 1u;
+    cnf_retire(s, (u32)orig);
+    c = d;
+    rule = FOL_INF_REFLEX;
+    parent_a = (u32)orig;
+    parent_b = FOL_NO_PARENT;
+    if (fol_clause_is_empty(c)) {
+      cnf_empty_derived(s, c, rule, parent_a, parent_b);
+      return;
+    }
+    if (fol_is_tautology(c)) {
+      goto discard;
+    }
+    // Strip any trivial inequality exposed by the substitution.
+    for (;;) {
+      u32 ti = cnf_find_trivial_ineq(c);
+      if (ti == FOL_MAX_LITS) break;
+      FolClause *d2 = cnf_drop_lit_copy(c, ti);
+      if (d2 == NULL) break;
+      i32 o2 = cnf_add_clause_traced(s, c, rule, parent_a, parent_b);
+      if (o2 < 0) {
+        fol_clause_free(d2);
+        break;
+      }
+      s->cpicked[(u32)o2] = 1u;
+      cnf_retire(s, (u32)o2);
+      c = d2;
+      rule = FOL_INF_REFLEX;
+      parent_a = (u32)o2;
+      parent_b = FOL_NO_PARENT;
+      if (fol_clause_is_empty(c)) {
+        cnf_empty_derived(s, c, rule, parent_a, parent_b);
+        return;
+      }
+    }
+  }
   if (cnf_is_subsumed(s, c, asum) || g_cnf_late) {
     if (g_cnf_late) s->status = ATP_ABORTED;
     goto discard;
@@ -3372,6 +3546,9 @@ static void cnf_consider(CnfState *s, FolClause *c,
   for (u32 id = first; id < last && s->status == ATP_RUNNING; id++) {
     if (s->clauses[id] == NULL || s->cpicked[id]) continue;
     cnf_backward_subsume(s, id);
+    if (s->status != ATP_RUNNING) return;
+    if (s->bsr) cnf_backward_subresolve(s, id);
+    if (s->status != ATP_RUNNING) return;
     cnf_backward_demod(s, id);
   }
   return;
@@ -3390,6 +3567,7 @@ discard:
 // fallback tightens to MAXIMAL literals -- ordered resolution with
 // selection.
 static void cnf_gen_resolution(CnfState *s, u32 a_id, u32 b_id) {
+  if (s->no_br) return;
   // Set of support: a generating inference needs a conjecture-
   // descended parent -- axiom-axiom pairs are skipped wholesale.
   if (s->sos_on && !s->cgoal[a_id] && !s->cgoal[b_id]) return;
@@ -3742,6 +3920,13 @@ static void cnf_idx_activate(CnfState *s, u32 id) {
         cnf_idx_disable(s);
     }
   }
+  if (s->idx_on && s->urr_mode > 0u && c->n_lits == 1u &&
+      term_tag(c->lits[0].atom) == TAG_CTR) {
+    u64 uk = cnf_idx_key(c->lits[0].atom, c->lits[0].sign);
+    if (!cnf_idx_push_unique(&s->idx_unit, uk, (u64)id)) {
+      cnf_idx_disable(s);
+    }
+  }
   // Active paramodulation target subterms: exact same positions as cnf_gen_paramod.
   for (u32 j = 0; j < c->n_lits && s->idx_on; j++) {
     if (!cnf_elig(s, id, j)) continue;
@@ -3795,6 +3980,7 @@ static void cnf_idx_rebuild(CnfState *s) {
   cnf_idx_reset(&s->idx_res);
   cnf_idx_reset(&s->idx_sub);
   cnf_idx_reset(&s->idx_peq_lhs);
+  cnf_idx_reset(&s->idx_unit);
   s->n_peq_var = s->n_fb = 0u;
   for (u32 k = 0; k < s->n_active && s->idx_on; k++) {
     u32 id = s->active[k];
@@ -4232,6 +4418,103 @@ static u8 cnf_strip_trivial_stored(CnfState *s, u32 *pid) {
   }
 }
 
+// Apply destructive equality resolution (X != t | C => C{X->t}) to stored
+// clause *pid in place via traced equality_resolution steps. Returns 1 if
+// the clause was eliminated (empty, tautology, or OOM).
+static u8 cnf_der_stored(CnfState *s, u32 *pid, u8 mark_picked) {
+  if (!s->der) return 0u;
+  for (;;) {
+    u32 cur_id = *pid;
+    const FolClause *c = s->clauses[cur_id];
+    if (c == NULL) return 1u;
+    u32 di = cnf_find_der_lit(c);
+    if (di == FOL_MAX_LITS) return 0u;
+    FolClause *d = fol_reflex_resolve(c, di);
+    if (d == NULL) return 0u;
+    fol_clause_canon_vars(d);
+    fol_clause_dedup(d);
+    cnf_retire(s, cur_id);
+    if (fol_clause_is_empty(d)) {
+      cnf_empty_derived(s, d, FOL_INF_REFLEX, cur_id, FOL_NO_PARENT);
+      return 1u;
+    }
+    if (fol_is_tautology(d)) {
+      fol_clause_free(d);
+      return 1u;
+    }
+    i32 nid = cnf_add_clause_traced(s, d, FOL_INF_REFLEX, cur_id, FOL_NO_PARENT);
+    if (nid < 0) {
+      fol_clause_free(d);
+      return 1u;
+    }
+    if (mark_picked) {
+      s->cpicked[(u32)nid] = 1u;
+    }
+    *pid = (u32)nid;
+    if (cnf_strip_trivial_stored(s, pid)) return 1u;
+    if (!mark_picked && s->clauses[*pid] != NULL) {
+      s->cpicked[*pid] = 0u;
+    }
+  }
+}
+
+// Simplify all live passive input clauses via destructive equality resolution
+// before saturation begins, splitting newly splittable conclusions under AVATAR.
+fn u32 cnf_der_inputs(CnfState *s) {
+  if (s == NULL || !s->der || s->status != ATP_RUNNING) return 0u;
+  u32 total = 0u;
+  u32 n_snap = s->n;
+  for (u32 id = 0u; id < n_snap && s->status == ATP_RUNNING; id++) {
+    if (s->clauses[id] == NULL || s->cpicked[id]) continue;
+    u32 di = cnf_find_der_lit(s->clauses[id]);
+    if (di == FOL_MAX_LITS) continue;
+    u32 goal = s->cgoal[id];
+    u32 prev = id;
+    FolClause *cur = fol_reflex_resolve(s->clauses[id], di);
+    if (cur == NULL) continue;
+    fol_clause_canon_vars(cur);
+    fol_clause_dedup(cur);
+    cnf_retire(s, id);
+    total++;
+    for (;;) {
+      if (fol_clause_is_empty(cur)) {
+        cnf_empty_derived(s, cur, FOL_INF_REFLEX, prev, FOL_NO_PARENT);
+        cur = NULL;
+        break;
+      }
+      if (fol_is_tautology(cur)) {
+        fol_clause_free(cur);
+        cur = NULL;
+        break;
+      }
+      u32 ti = cnf_find_trivial_ineq(cur);
+      u32 next_di = (ti == FOL_MAX_LITS) ? cnf_find_der_lit(cur) : FOL_MAX_LITS;
+      if (ti == FOL_MAX_LITS && next_di == FOL_MAX_LITS) break;
+      FolClause *d = (ti != FOL_MAX_LITS) ? cnf_drop_lit_copy(cur, ti)
+                                          : fol_reflex_resolve(cur, next_di);
+      if (d == NULL) break;
+      fol_clause_canon_vars(d);
+      fol_clause_dedup(d);
+      i32 mid = cnf_add_clause_traced(s, cur, FOL_INF_REFLEX, prev, FOL_NO_PARENT);
+      if (mid < 0) {
+        fol_clause_free(d);
+        break;
+      }
+      s->cpicked[(u32)mid] = 1u;
+      cnf_retire(s, (u32)mid);
+      prev = (u32)mid;
+      cur = d;
+    }
+    if (cur != NULL && s->status == ATP_RUNNING) {
+      if (cnf_store_new(s, cur, FOL_INF_REFLEX, prev, FOL_NO_PARENT, goal) < 0) {
+        fol_clause_free(cur);
+      }
+    }
+  }
+  cnf_flush_deferred(s);
+  return total;
+}
+
 // Discount pop-time forward demodulation: simplify a newly selected passive
 // clause against active unit equalities that arrived while it sat in passive.
 // Returns 1 if the clause was eliminated (empty, tautology, or aborted).
@@ -4289,6 +4572,7 @@ static u8 cnf_discount_pop_demod(CnfState *s, u32 *pid) {
     s->cpicked[(u32)nid] = 1u;
     *pid = (u32)nid;
     if (cnf_strip_trivial_stored(s, pid)) return 1u;
+    if (cnf_der_stored(s, pid, 1u)) return 1u;
   }
   return 0u;
 }
@@ -4433,6 +4717,9 @@ fn i32 cnf_add_active_axiom(CnfState *s, FolClause *c) {
   }
   u32 uid = (u32)id;
   s->cpicked[uid] = 1u;
+  if (cnf_der_stored(s, &uid, 1u) || s->status != ATP_RUNNING) {
+    return id;
+  }
   if (s->discount) {
     if (cnf_discount_pop_demod(s, &uid) || s->status != ATP_RUNNING) {
       return id;
@@ -4643,6 +4930,188 @@ fn u32 cnf_unfold_definitions(CnfState *s) {
   return total;
 }
 
+// --- unit-resulting resolution (URR) -------------------------------------
+// Resolves a multi-literal clause against active unit clauses simultaneously
+// to derive an empty clause (mode 1: ec_only) or a unit clause (mode 2: full).
+// Materializes each successful derivation as a standard chain of binary
+// FOL_INF_RESOLVE steps so proof checkers verify it natively.
+#define CNF_URR_MAX_LITS 8u
+#define CNF_URR_BUDGET   128u
+
+static u8 cnf_urr_emit(CnfState *s, u32 base_id, FolClause **chain,
+                       const u32 *units, u32 depth, u8 has_goal) {
+  if (s->sos_on && !has_goal) return 0u;
+  u32 prev = base_id;
+  for (u32 k = 1u; k < depth; k++) {
+    FolClause *cp = cnf_clause_copy(chain[k]);
+    if (cp == NULL) return 0u;
+    i32 mid = cnf_add_clause_traced(s, cp, FOL_INF_RESOLVE, prev, units[k - 1u]);
+    if (mid < 0) {
+      fol_clause_free(cp);
+      return 0u;
+    }
+    s->cpicked[(u32)mid] = 1u;
+    cnf_retire(s, (u32)mid);
+    prev = (u32)mid;
+  }
+  FolClause *fin = cnf_clause_copy(chain[depth]);
+  if (fin == NULL) return 0u;
+  if (fin->n_lits == 0u) {
+    cnf_empty_derived(s, fin, FOL_INF_RESOLVE, prev, units[depth - 1u]);
+    return (s->status != ATP_RUNNING) ? 1u : 0u;
+  }
+  cnf_consider(s, fin, FOL_INF_RESOLVE, prev, units[depth - 1u]);
+  return (s->status != ATP_RUNNING) ? 1u : 0u;
+}
+
+static u8 cnf_urr_dfs(CnfState *s, u32 base_id, FolClause **chain,
+                      u32 *units, u32 depth, u8 skip_used, u32 skipped_idx,
+                      u8 has_goal, u32 *budget) {
+  if (s->status != ATP_RUNNING || *budget == 0u) return 0u;
+  const FolClause *cur = chain[depth];
+  if (cur->n_lits == 0u) {
+    return cnf_urr_emit(s, base_id, chain, units, depth, has_goal);
+  }
+  if (cur->n_lits == 1u && skip_used) {
+    if (depth >= 1u) {
+      return cnf_urr_emit(s, base_id, chain, units, depth, has_goal);
+    }
+    return 0u;
+  }
+  // Pick the unresolved literal with the fewest complementary active units (MRV).
+  u32 best_li = ~0u, best_cnt = ~0u;
+  u32 zero_cnt = 0u, zero_li = ~0u;
+  for (u32 i = 0u; i < cur->n_lits; i++) {
+    if (skip_used && i == skipped_idx) continue;
+    Term a = cur->lits[i].atom;
+    u32 cnt = 0u;
+    if (term_tag(a) == TAG_CTR) {
+      const FolIdxBucket *b = cnf_idx_bucket(
+          &s->idx_unit, cnf_idx_key(a, (u8)(1u - cur->lits[i].sign)), 0u);
+      cnt = (b != NULL) ? b->n : 0u;
+    }
+    if (cnt == 0u) {
+      zero_cnt++;
+      zero_li = i;
+      if (skip_used || zero_cnt >= 2u) return 0u;
+      continue;
+    }
+    if (cnt < best_cnt) {
+      best_cnt = cnt;
+      best_li = i;
+    }
+  }
+  if (zero_cnt == 1u) {
+    // Only zero_li has no complementary unit: it must be the surviving unit lit.
+    if (cur->n_lits == 1u) {
+      if (depth >= 1u) return cnf_urr_emit(s, base_id, chain, units, depth, has_goal);
+      return 0u;
+    }
+    skip_used = 1u;
+    skipped_idx = zero_li;
+  }
+  if (best_li == ~0u) return 0u;
+  Term ba = cur->lits[best_li].atom;
+  u64 bkey = cnf_idx_key(ba, (u8)(1u - cur->lits[best_li].sign));
+  const FolIdxBucket *b = cnf_idx_bucket(&s->idx_unit, bkey, 0u);
+  if (b != NULL) {
+    u32 bn = b->n;
+    for (u32 e = 0u; e < bn && *budget > 0u && s->status == ATP_RUNNING; e++) {
+      b = cnf_idx_bucket(&s->idx_unit, bkey, 0u);
+      if (b == NULL || e >= b->n) break;
+      u32 uid = (u32)b->ents[e];
+      const FolClause *uc = s->clauses[uid];
+      if (uc == NULL || uc->n_lits != 1u) continue;
+      if (!cnf_is_active(s, uid)) continue;
+      (*budget)--;
+      FolClause *next = fol_resolve(cur, best_li, uc, 0u);
+      if (next == NULL) continue;
+      fol_clause_canon_vars(next);
+      u32 next_skip = skipped_idx;
+      if (skip_used && best_li < skipped_idx) next_skip--;
+      chain[depth + 1u] = next;
+      units[depth] = uid;
+      u8 stop = cnf_urr_dfs(s, base_id, chain, units, depth + 1u, skip_used,
+                            next_skip, (u8)(has_goal | s->cgoal[uid]), budget);
+      fol_clause_free(next);
+      if (stop) return 1u;
+    }
+  }
+  // In full mode (skip_used == 0), also try leaving best_li as the surviving unit.
+  if (!skip_used && *budget > 0u && s->status == ATP_RUNNING) {
+    return cnf_urr_dfs(s, base_id, chain, units, depth, 1u, best_li, has_goal, budget);
+  }
+  return 0u;
+}
+
+static void cnf_gen_urr(CnfState *s, u32 given_id) {
+  if (s->urr_mode == 0u || !s->idx_on || s->status != ATP_RUNNING) return;
+  FolClause *g = s->clauses[given_id];
+  if (g == NULL) return;
+  u32 n_before = s->n;
+  u64 mark = HEAP_NEXT, gc_snap = gc_count(), kbo_snap = cnf_kbo_call_count();
+  u32 budget = CNF_URR_BUDGET;
+  FolClause *chain[CNF_URR_MAX_LITS + 2u];
+  u32 units[CNF_URR_MAX_LITS + 2u];
+  u8 ec_only = (s->urr_mode == 1u) ? 1u : 0u;
+  if (g->n_lits >= 2u && g->n_lits <= CNF_URR_MAX_LITS) {
+    chain[0] = g;
+    cnf_urr_dfs(s, given_id, chain, units, 0u, ec_only, ~0u, s->cgoal[given_id], &budget);
+  } else if (g->n_lits == 1u && term_tag(g->lits[0].atom) == TAG_CTR) {
+    u64 ckey = cnf_idx_key(g->lits[0].atom, (u8)(1u - g->lits[0].sign));
+    // Direct unit-unit contradiction check (essential when binary resolution is off).
+    const FolIdxBucket *ub = cnf_idx_bucket(&s->idx_unit, ckey, 0u);
+    if (ub != NULL) {
+      u32 ubn = ub->n;
+      for (u32 e = 0u; e < ubn && budget > 0u && s->status == ATP_RUNNING; e++) {
+        ub = cnf_idx_bucket(&s->idx_unit, ckey, 0u);
+        if (ub == NULL || e >= ub->n) break;
+        u32 uid = (u32)ub->ents[e];
+        if (uid == given_id) continue;
+        const FolClause *uc = s->clauses[uid];
+        if (uc == NULL || uc->n_lits != 1u || !cnf_is_active(s, uid)) continue;
+        if (s->sos_on && !s->cgoal[given_id] && !s->cgoal[uid]) continue;
+        budget--;
+        FolClause *ec = fol_resolve(g, 0u, uc, 0u);
+        if (ec != NULL) {
+          cnf_empty_derived(s, ec, FOL_INF_RESOLVE, given_id, uid);
+          if (s->status != ATP_RUNNING) break;
+        }
+      }
+    }
+    const FolIdxBucket *b = cnf_idx_bucket(&s->idx_bsub, ckey, 0u);
+    if (b != NULL) {
+      u32 bn = b->n;
+      for (u32 e = 0u; e < bn && budget > 0u && s->status == ATP_RUNNING; e++) {
+        b = cnf_idx_bucket(&s->idx_bsub, ckey, 0u);
+        if (b == NULL || e >= b->n) break;
+        u32 aid = (u32)b->ents[e];
+        if (aid == given_id || !s->cpicked[aid]) continue;
+        FolClause *ac = s->clauses[aid];
+        if (ac == NULL || ac->n_lits < 2u || ac->n_lits > CNF_URR_MAX_LITS) continue;
+        if (!cnf_is_active(s, aid)) continue;
+        for (u32 li = 0u; li < ac->n_lits && budget > 0u && s->status == ATP_RUNNING; li++) {
+          if (ac->lits[li].sign == g->lits[0].sign) continue;
+          if (term_tag(ac->lits[li].atom) != TAG_CTR ||
+              term_ext(ac->lits[li].atom) != term_ext(g->lits[0].atom)) continue;
+          budget--;
+          FolClause *step1 = fol_resolve(ac, li, g, 0u);
+          if (step1 == NULL) continue;
+          fol_clause_canon_vars(step1);
+          chain[0] = ac;
+          chain[1] = step1;
+          units[0] = given_id;
+          u8 stop = cnf_urr_dfs(s, aid, chain, units, 1u, ec_only, ~0u,
+                                (u8)(s->cgoal[aid] | s->cgoal[given_id]), &budget);
+          fol_clause_free(step1);
+          if (stop) break;
+        }
+      }
+    }
+  }
+  cnf_reclaim_consider(s, n_before, mark, gc_snap, kbo_snap);
+}
+
 // One Otter-style given-clause step.
 fn AtpStatus cnf_step(CnfState *s) {
   if (s == NULL) return ATP_ABORTED;
@@ -4701,12 +5170,20 @@ fn AtpStatus cnf_step(CnfState *s) {
     cnf_idx_sub_insert(s, given_id);
     cnf_backward_subsume(s, given_id);
     if (s->status != ATP_RUNNING) return s->status;
+    if (s->bsr) {
+      cnf_backward_subresolve(s, given_id);
+      if (s->status != ATP_RUNNING) return s->status;
+    }
     cnf_backward_demod(s, given_id);
     if (s->status != ATP_RUNNING) return s->status;
   }
 
   if (cnf_activate_clause(s, given_id) != ATP_RUNNING) {
     return s->status;
+  }
+  if (s->urr_mode > 0u) {
+    cnf_gen_urr(s, given_id);
+    if (s->status != ATP_RUNNING) return s->status;
   }
 
   // Self-inferences first.

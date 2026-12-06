@@ -263,6 +263,20 @@ traps where `rhs` is heavier than `f(X1, ..., Xn)`.
 be unreachable before the time limit. `"SaturationLoop"` chooses `"Discount"`
 or `"Otter"`. `"AgeWeightRatio" -> {age, weight}` sets the ratio of age
 picks to weight picks.
+`"BackwardSubsumptionResolution" -> True` uses each newly activated clause
+to shorten existing active clauses by one-way subsumption resolution,
+retiring the longer clause.
+`"UnitResultingResolution"` performs unit-resulting resolution (URR)
+against active unit clauses, recording standard binary resolution chains:
+`"EmptyClauseOnly"` emits only direct contradictions (empty clauses), while
+`True` also emits derived unit clauses.
+`"DestructiveEqualityResolution" -> True` eliminates any negative equality
+`X != t` where the variable `X` does not occur in `t` by substituting `t`
+for `X` across the clause and retiring the original clause, recording each
+step as equality resolution.
+`"BinaryResolution" -> False` suppresses ordinary binary resolution so
+clause-level resolution runs solely through unit-resulting resolution (as
+in Vampire's `br=off` mode).
 
 `"SetOfSupport" -> "Passive"` keeps the background input clauses in
 the passive queue. Inferences still require a parent derived from the

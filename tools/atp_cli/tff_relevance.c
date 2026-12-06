@@ -96,7 +96,8 @@ static u8 *tff_select_relevance(FofRelevance relevance) {
   for (u32 i = 0; i < count; i++) {
     const I10Input *in = g_i10_inputs.v[i];
     seeds[i] = strcmp(in->role, "axiom") != 0 && strcmp(in->role, "definition") != 0 &&
-               strcmp(in->role, "plain") != 0;
+               strcmp(in->role, "lemma") != 0 && strcmp(in->role, "theorem") != 0 &&
+               strcmp(in->role, "corollary") != 0 && strcmp(in->role, "plain") != 0;
     scan.record = (int)i + 1;
     tff_relevance_form(in->f, &scan);
     offsets[i + 1u] = scan.length;

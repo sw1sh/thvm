@@ -1586,6 +1586,10 @@ typedef struct {
   const AtpSineOptions *formula_sine;
   u32    formula_mepo;
   int    fsr;         // 0 off, 1 all attempts, 2 Discount attempts only
+  u8     bsr;         // 1 backward subsumption resolution
+  u8     urr;         // 0 off, 1 empty-clause URR, 2 full URR
+  u8     der;         // 1 destructive equality resolution (X != t | C => C{X->t})
+  u8     no_br;       // 1 disable binary resolution (use with URR, Vampire -br off)
   u8     input_eq_resolution;
   int    sos;         // 0 engine default, or an explicit FOF_SOS mode
   u8     unfold_defs; // 1 unfold non-recursive function definitions before saturation
@@ -1647,6 +1651,45 @@ static void fof_apply_order(FofPpCfg *cfg, const FofOrder *order) {
   }
 }
 
+#ifndef THVM_TPTP_EMBEDDED
+static void fof_apply_cli_overrides(FofPpCfg *c) {
+  if (getenv("THVM_FOL_SELECT") != NULL) {
+    c->select = (int)fof_env_long("THVM_FOL_SELECT", c->select);
+  }
+  if (getenv("THVM_FOL_AVATAR") != NULL) {
+    c->avatar = (int)fof_env_long("THVM_FOL_AVATAR", c->avatar);
+  }
+  if (getenv("THVM_FOL_LRS") != NULL) {
+    c->lrs = fof_env_long("THVM_FOL_LRS", c->lrs) != 0;
+  }
+  if (getenv("THVM_FOL_DISCOUNT") != NULL) {
+    c->discount = fof_env_long("THVM_FOL_DISCOUNT", c->discount) != 0;
+  }
+  if (getenv("THVM_FOL_UNFOLD_DEFS") != NULL) {
+    c->unfold_defs = fof_env_long("THVM_FOL_UNFOLD_DEFS", c->unfold_defs) != 0;
+  }
+  if (getenv("THVM_FOL_BSR") != NULL) {
+    c->bsr = fof_env_long("THVM_FOL_BSR", c->bsr) != 0;
+  }
+  if (getenv("THVM_FOL_URR") != NULL) {
+    long urr = fof_env_long("THVM_FOL_URR", c->urr);
+    c->urr = (urr == 1 || urr == 2) ? (u8)urr : 0u;
+  }
+  if (getenv("THVM_FOL_DER") != NULL) {
+    c->der = fof_env_long("THVM_FOL_DER", c->der) != 0;
+  }
+  if (getenv("THVM_FOL_BR") != NULL) {
+    c->no_br = fof_env_long("THVM_FOL_BR", 1) == 0;
+  }
+  const char *awr = getenv("THVM_FOL_AWR");
+  unsigned a = 0, w = 0;
+  if (awr != NULL && sscanf(awr, "%u:%u", &a, &w) == 2) {
+    c->awr_age = a;
+    c->awr_wt = w;
+  }
+}
+#endif
+
 static void fof_pp_cfg_env(FofPpCfg *c) {
   *c = FOF_PREPASS;
   c->select = (int)fof_env_long("THVM_FOL_SELECT", c->select);
@@ -1656,6 +1699,11 @@ static void fof_pp_cfg_env(FofPpCfg *c) {
   c->sup = fof_env_long("THVM_FOL_SUP", 0) != 0;
   c->discount = fof_env_long("THVM_FOL_DISCOUNT", 0) != 0;
   c->unfold_defs = fof_env_long("THVM_FOL_UNFOLD_DEFS", 0) != 0;
+  c->bsr = fof_env_long("THVM_FOL_BSR", 0) != 0;
+  long urr = fof_env_long("THVM_FOL_URR", 0);
+  c->urr = (urr == 1 || urr == 2) ? (u8)urr : 0u;
+  c->der = fof_env_long("THVM_FOL_DER", 0) != 0;
+  c->no_br = fof_env_long("THVM_FOL_BR", 1) == 0;
   FofOrder order = fof_order_env();
   fof_apply_order(c, &order);
   const char *awr = getenv("THVM_FOL_AWR");
@@ -1801,6 +1849,21 @@ static int fof_clausal_prepass_once(FolClause **cls, const u8 *ccnj, int ncl,
                                               : cfg->fsr;
 #endif
   cnf_set_fsr(s, (u8)(fsr == 1 || (fsr == 2 && cfg->discount)));
+#ifdef THVM_TPTP_EMBEDDED
+  cnf_set_bsr(s, cfg->bsr);
+  cnf_set_urr(s, cfg->urr);
+  cnf_set_der(s, cfg->der);
+  cnf_set_no_br(s, cfg->no_br);
+#else
+  long bsr = (getenv("THVM_FOL_BSR") != NULL) ? fof_env_long("THVM_FOL_BSR", 0) : cfg->bsr;
+  long urr = (getenv("THVM_FOL_URR") != NULL) ? fof_env_long("THVM_FOL_URR", 0) : cfg->urr;
+  long der = (getenv("THVM_FOL_DER") != NULL) ? fof_env_long("THVM_FOL_DER", 0) : cfg->der;
+  long no_br = (getenv("THVM_FOL_BR") != NULL) ? (fof_env_long("THVM_FOL_BR", 1) == 0) : cfg->no_br;
+  cnf_set_bsr(s, (u8)(bsr != 0));
+  cnf_set_urr(s, (urr == 1 || urr == 2) ? (u8)urr : 0u);
+  cnf_set_der(s, (u8)(der != 0));
+  cnf_set_no_br(s, (u8)(no_br != 0));
+#endif
   cnf_set_awr(s, cfg->awr_age, cfg->awr_wt);
   if (cfg->goal_tier >= 0) s->goal_tier = (u32)cfg->goal_tier;
   // --proof: keep backward-subsumed clauses printable and remember
@@ -1939,6 +2002,9 @@ static int fof_clausal_prepass_once(FolClause **cls, const u8 *ccnj, int ncl,
       cnf_seed_equality_resolution(s, (u32)cid);
       if (s->status != ATP_RUNNING) break;
     }
+  }
+  if (s->status == ATP_RUNNING && s->der && HEAP_NEXT < heap_lim) {
+    cnf_der_inputs(s);
   }
   if (s->status == ATP_RUNNING &&
       (cfg->unfold_defs || fof_env_long("THVM_FOL_UNFOLD_DEFS", 0) != 0) &&
@@ -3012,6 +3078,9 @@ static int fof_relevance_run(FolClause **cls, const u8 *ccnj, int ncl,
   cfg.fsr = fsr;
   cfg.sos = sos;
   fof_apply_order(&cfg, order);
+#ifndef THVM_TPTP_EMBEDDED
+  fof_apply_cli_overrides(&cfg);
+#endif
   return fof_clausal_prepass(cls, ccnj, ncl, &cfg);
 }
 
@@ -3106,6 +3175,11 @@ static int fof_sup_run(FolClause **cls, const u8 *ccnj, int ncl) {
     double want = (only != NULL) ? left : c.share / total * wall0;
     c.share = (want < left && k + 1 < n) ? want / left : 1.0;
     fof_apply_order(&c, &order);
+#ifndef THVM_TPTP_EMBEDDED
+    if (only != NULL) {
+      fof_apply_cli_overrides(&c);
+    }
+#endif
     if (fof_clausal_prepass(cls, ccnj, ncl, &c)) return 1;
   }
   return 0;
@@ -3506,7 +3580,8 @@ static void tp_fof_load(TpProblem *tp, const char *text) {
       g_oe_cap = ncap;
     }
     u8 sine_seed = strcmp(rolebuf, "axiom") != 0 && strcmp(rolebuf, "definition") != 0 &&
-                   strcmp(rolebuf, "plain") != 0;
+                   strcmp(rolebuf, "lemma") != 0 && strcmp(rolebuf, "theorem") != 0 &&
+                   strcmp(rolebuf, "corollary") != 0 && strcmp(rolebuf, "plain") != 0;
     // Clausify WITHOUT resetting the Skolem counter (fresh across records).
     u32 sk0 = g_fol_skolem_next;
     Term nnf = fol_nnf(f);

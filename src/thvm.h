@@ -3082,6 +3082,10 @@ typedef struct {
   // loop, where every stored clause simplifies and is simplified.
   u8          discount;
   u8          fsr;           // forward subsumption resolution
+  u8          bsr;           // backward subsumption resolution
+  u8          urr_mode;      // unit-resulting resolution: 0 off, 1 ec_only, 2 full
+  u8          der;           // destructive equality resolution (X != t | C => C{X->t})
+  u8          no_br;         // disable non-URR binary resolution (Vampire -br off)
   // Active unit positive equalities (the demod rule list): ids append
   // when such a clause moves to active; slots NULLed by backward
   // subsumption are skipped lazily.
@@ -3203,6 +3207,8 @@ typedef struct {
                              //   label (1 + label) -> clause id
   FolIdx      idx_peq_lhs;   // ACTIVE paramod sources: allowed rewriting-side
                              //   CTR root label (1 + label) -> clause id
+  FolIdx      idx_unit;      // ACTIVE unit clauses (when urr_mode > 0):
+                             //   (label, sign) -> clause id
   FolIdx      idx_fsub;      // ALL stored: first-literal FINE key
                              //   (label, sign, arg0 fingerprint) -> id
                              //   (forward-subsumption candidates)
@@ -3320,6 +3326,11 @@ fn void      cnf_set_sup     (CnfState *s, u8 on);
 // clause is added.
 fn void      cnf_set_discount(CnfState *s, u8 on);
 fn void      cnf_set_fsr(CnfState *s, u8 on);
+fn void      cnf_set_bsr(CnfState *s, u8 on);
+fn void      cnf_set_urr(CnfState *s, u8 mode);
+fn void      cnf_set_der(CnfState *s, u8 on);
+fn void      cnf_set_no_br(CnfState *s, u8 on);
+fn u32       cnf_der_inputs(CnfState *s);
 // Age:weight ratio of given-clause selection: `age` oldest-first picks
 // then `wt` lightest-first picks, repeating.  0:0 restores age_ratio.
 fn void      cnf_set_awr     (CnfState *s, u32 age, u32 wt);

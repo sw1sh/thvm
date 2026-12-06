@@ -567,7 +567,7 @@ atpClausalArguments[method_, maxSteps_] /; atpCompletionMethodQ[method] := atpCo
 
 atpClausalArguments[method_, _] := Module[{
     fsr, sos, order, relevance, mepo, sine = None, limit, strategy,
-    unfold, lrs, loop, awr, flags = 0, awrAge = 0, awrWt = 0, extended = None, args
+    unfold, lrs, loop, bsr, urr, der, br, awr, flags = 0, awrAge = 0, awrWt = 0, extended = None, args
 },
     fsr = Switch[atpMethodSubopt[method, "ForwardSubsumptionResolution", Automatic],
         Automatic, Automatic, False, 0, True, 1, "Discount", 2,
@@ -625,6 +625,36 @@ atpClausalArguments[method_, _] := Module[{
         ];
         flags = BitOr[flags, If[loop === "Discount", 12, 4]];
     ];
+    bsr = atpMethodSubopt[method, "BackwardSubsumptionResolution", Automatic];
+    If[ bsr =!= Automatic,
+        If[ ! BooleanQ[bsr] || Replace[method, {name_, ___} :> name] =!= "Clausal",
+            Throw[atpFailure[TFindProof::clausalorder, "BackwardSubsumptionResolution", bsr], "TATPError"]
+        ];
+        If[ TrueQ[bsr], flags = BitOr[flags, 16]];
+    ];
+    urr = atpMethodSubopt[method, "UnitResultingResolution", Automatic];
+    If[ urr =!= Automatic,
+        With[{u = Switch[urr, False, 0, "EmptyClauseOnly", 1, True, 2, _, -1]},
+            If[ u < 0 || Replace[method, {name_, ___} :> name] =!= "Clausal",
+                Throw[atpFailure[TFindProof::clausalorder, "UnitResultingResolution", urr], "TATPError"]
+            ];
+            flags = BitOr[flags, BitShiftLeft[u, 5]];
+        ];
+    ];
+    der = atpMethodSubopt[method, "DestructiveEqualityResolution", Automatic];
+    If[ der =!= Automatic,
+        If[ ! BooleanQ[der] || Replace[method, {name_, ___} :> name] =!= "Clausal",
+            Throw[atpFailure[TFindProof::clausalorder, "DestructiveEqualityResolution", der], "TATPError"]
+        ];
+        If[ TrueQ[der], flags = BitOr[flags, 128]];
+    ];
+    br = atpMethodSubopt[method, "BinaryResolution", Automatic];
+    If[ br =!= Automatic,
+        If[ ! BooleanQ[br] || Replace[method, {name_, ___} :> name] =!= "Clausal",
+            Throw[atpFailure[TFindProof::clausalorder, "BinaryResolution", br], "TATPError"]
+        ];
+        If[ ! TrueQ[br], flags = BitOr[flags, 256]];
+    ];
     awr = atpMethodSubopt[method, "AgeWeightRatio", Automatic];
     If[ awr =!= Automatic,
         If[ ! MatchQ[awr, {a_Integer, w_Integer} /; 0 <= a <= 4294967295 && 0 <= w <= 4294967295 && (a > 0 || w > 0)] ||
@@ -657,7 +687,9 @@ atpClausalStageMethodQ[method : {"Clausal", rules___Rule}] := With[
     DuplicateFreeQ[keys] && SubsetQ[{
         "AxiomRelevance", "PremiseLimit", "ForwardSubsumptionResolution", "SetOfSupport",
         "Ordering", "SymbolPrecedence", "SymbolPrecedenceBoost", "Strategy", "LiteralSelection", "AVATAR",
-        "DefinitionUnfolding", "LimitedResourceStrategy", "SaturationLoop", "AgeWeightRatio"
+        "DefinitionUnfolding", "LimitedResourceStrategy", "SaturationLoop", "AgeWeightRatio",
+        "BackwardSubsumptionResolution", "UnitResultingResolution", "DestructiveEqualityResolution",
+        "BinaryResolution"
     }, keys] && MatchQ[atpMethodSubopt[method, "AxiomRelevance", None],
         None | Automatic | "MePo" | "SInE" | {"SInE", ___}]
 ]

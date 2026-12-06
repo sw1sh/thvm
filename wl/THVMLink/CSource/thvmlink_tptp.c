@@ -158,6 +158,10 @@ typedef struct {
   u8  unfold_defs;
   u8  lrs;
   u8  discount_override;  // 0 default, 1 Otter, 2 Discount
+  u8  bsr;
+  u8  urr;                // 0 off, 1 empty-clause URR, 2 full URR
+  u8  der;                // 1 destructive equality resolution
+  u8  no_br;              // 1 disable binary resolution
   u32 awr_age;
   u32 awr_wt;
   const TptpCompletionOptions *completion;
@@ -241,6 +245,18 @@ static const char *tptp_solve(const char *text, double deadline, TptpSolveOption
       }
       if (options.discount_override > 0u) {
         cfg.discount = options.discount_override == 2u ? 1 : 0;
+      }
+      if (options.bsr) {
+        cfg.bsr = 1u;
+      }
+      if (options.urr > 0u) {
+        cfg.urr = options.urr;
+      }
+      if (options.der) {
+        cfg.der = 1u;
+      }
+      if (options.no_br) {
+        cfg.no_br = 1u;
       }
       if (options.awr_age > 0u || options.awr_wt > 0u) {
         cfg.awr_age = options.awr_age;
@@ -480,7 +496,7 @@ static int tptp_library_solve_config(WolframLibraryData libData, mint argc,
       boost < -1 || boost > FOF_SPB_GOAL_THEN_UNITS ||
       strategy < TPTP_STRATEGY_DEFAULT || strategy > TPTP_STRATEGY_SUPERPOSITION ||
       select < -1 || select > CNF_SELECT_NEG_EQ_LARGEST_ANY || avatar < -1 || avatar > 2 ||
-      flags < 0 || (flags & ~15) != 0 ||
+      flags < 0 || (flags & ~511) != 0 || (((flags >> 5) & 3) > 2) ||
       awr_age < 0 || (u64)awr_age > UINT32_MAX ||
       awr_wt < 0 || (u64)awr_wt > UINT32_MAX ||
       (strategy == TPTP_STRATEGY_DEFAULT && (select >= 0 || avatar >= 0 || flags != 0 || awr_age > 0 || awr_wt > 0)) ||
@@ -502,6 +518,10 @@ static int tptp_library_solve_config(WolframLibraryData libData, mint argc,
     .unfold_defs = (u8)((flags & 1) != 0),
     .lrs = (u8)((flags & 2) != 0),
     .discount_override = (flags & 4) != 0 ? (u8)((flags & 8) != 0 ? 2u : 1u) : 0u,
+    .bsr = (u8)((flags & 16) != 0),
+    .urr = (u8)((flags >> 5) & 3),
+    .der = (u8)((flags & 128) != 0),
+    .no_br = (u8)((flags & 256) != 0),
     .awr_age = (u32)awr_age,
     .awr_wt = (u32)awr_wt,
   };
