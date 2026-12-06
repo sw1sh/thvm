@@ -673,7 +673,6 @@ static int prov_src_citation(FILE *fp, int kind, int ix, char *src, size_t cap) 
   }
 }
 
-#ifndef THVM_TPTP_EMBEDDED
 // --- final-unit leaf table ---------------------------------------------
 // Built from the TpProblem AFTER every content transform + canon,
 // i.e. the strings the .pr carries.  An engine-trace axiom leaf prints
@@ -743,8 +742,6 @@ static const ProvLeaf *prov_leaf_find(const char *l, const char *r, int neg) {
   free(krl);
   return hit;
 }
-
-#endif
 
 // A failed emission attempt may have printed chain records into a
 // discarded stream; clear the dedup flags so a later (real) emission

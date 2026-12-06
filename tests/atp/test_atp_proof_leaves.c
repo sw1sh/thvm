@@ -243,12 +243,71 @@ static void test_structural_cnf(void) {
         "an existential under a connective cannot be distributed as a universal");
 }
 
+static int proof_abort(void) {
+  return 1;
+}
+
+static int write_completion(AtpState *state, const PrProblem *pr,
+                            CompletionProofOptions options, char **proof) {
+  size_t len = 0;
+  FILE *out = open_memstream(proof, &len);
+  if (out == NULL) {
+    return 0;
+  }
+  int ok = completion_write_proof(out, state, pr, options);
+  return fclose(out) == 0 && ok;
+}
+
+static void test_completion_writer(void) {
+  const char *name = "completion proof writer";
+  const char *text = "SIGNATURE     a: -> ANY\n"
+                     "              f: ANY -> ANY\n"
+                     "ORDERING      KBO\n"
+                     "              f > a\n"
+                     "VARIABLES     X: ANY\n"
+                     "EQUATIONS     f(X) = X\n"
+                     "CONCLUSION    f(f(a)) = a\n";
+  PrProblem pr;
+  pr_load_header("input", text, &pr);
+  pr_load_terms(&pr, text);
+  KboConfig ordering = {pr.weights, pr.precedence, pr.n_syms + PR_LABEL_BASE, 1u};
+  AtpState *state = thvm_atp_init(&ordering, 100u);
+  check(state != NULL, name, "create completion state");
+  if (state == NULL) {
+    return;
+  }
+  state->trace_pack = 1u;
+  thvm_atp_add_equation(state, pr.eq_l[0], pr.eq_r[0]);
+  thvm_atp_set_goal(state, pr.goal_l, pr.goal_r);
+  check(thvm_atp_run(state) == ATP_PROVED, name, "completion proves the goal");
+  CompletionProofOptions options = {.path = "input", .resolve_deep = 1};
+  char *first = NULL, *rejected = NULL, *again = NULL;
+  check(write_completion(state, &pr, options, &first) && strstr(first, "$false") != NULL,
+        name, "write a refutation to the caller's stream");
+  options.require_sources = 1;
+  check(!write_completion(state, &pr, options, &rejected) && g_cli_n_unjust > 0u,
+        name, "reject an encoded proof with missing provenance");
+  free(rejected);
+  rejected = NULL;
+  options.require_sources = 0;
+  options.abort_requested = proof_abort;
+  check(!write_completion(state, &pr, options, &rejected), name, "honor cancellation");
+  free(rejected);
+  options.abort_requested = NULL;
+  check(write_completion(state, &pr, options, &again) && first != NULL && strcmp(first, again) == 0,
+        name, "repeat the proof after refusal and cancellation");
+  free(again);
+  free(first);
+  thvm_atp_free(state);
+}
+
 int main(void) {
   test_horn_release_leaf();
   test_slice_rebuild();
   test_quantified_nnf();
   test_structural_skolemization();
   test_structural_cnf();
+  test_completion_writer();
   printf("test_atp_proof_leaves: %d checks, %d failed\n", g_checks, g_fails);
   return g_fails != 0;
 }

@@ -15,6 +15,10 @@ and the SZS status is the FOF one (Theorem when the conjecture is proved).
 FindProof passes its generated Waldmeister problem to completion in memory.
 `--keep-pr` writes the problem and runs completion through the `.pr` file
 reader. Both inputs use the same signature, ordering and term parser.
+The completion proof writer in `tools/atp_cli/completion_proof.c` renders
+the derivation into a caller-owned stream. It resolves equation leaves to
+their clausification records and emits the closing rewrite chain. FindProof
+adds its SZS status and process time limits around the writer.
 
 The code is `tools/atp_cli/tff_erase.c`, with the arithmetic in
 `tools/atp_cli/tff_arith.c` (numerals, evaluation, axioms),
