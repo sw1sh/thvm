@@ -336,10 +336,10 @@ corpus the pack costs one fork + read per slice.
 | `fof-full` | `--fof-sine=0` | pre-pass on the FULL clausified set where the default SInE-cones it |
 | `fof-split` | `--fof-split=2` | k-bounded ground case splitting on near-Horn sets (one Horn branch per choice); exits fast on any other shape |
 | `fof-avatar` / `fof-avatar2` | `--fol-avatar=1` / `--fol-avatar=2` | AVATAR variable-disjoint component splitting in the pre-pass ([avatar.md](avatar.md)) |
-| `fof-freq` | `--fol-sp=1 --fol-nwc=2.5` | frequency symbol precedence + multiplicative non-goal weight (Vampire `sp`, `nwc`) |
-| `fof-sos` | `--fol-sos=1 --fol-sp=1` | set of support |
+| `fof-freq` | `--fol-sp=2 --fol-nwc=2.5` | reverse-frequency symbol precedence + multiplicative non-goal weight (Vampire `sp`, `nwc`) |
+| `fof-sos` | `--fol-sos=1 --fol-sp=2` | set of support |
 | `fof-wall` | `--fof-sat-wall=95 --fol-lrs=1` | the whole slice wall for the pre-pass, with the limited-resource strategy |
-| `fof-selL` | `--fol-select=3 --fol-sp=1 --fof-sat-wall=95` | largest-negative literal selection |
+| `fof-selL` | `--fol-select=3 --fol-sp=2 --fof-sat-wall=95` | largest-negative literal selection |
 | `fof-spb` | `--fol-spb=1 --fol-nwc=5` | conjecture-cone symbols above all others (Vampire `spb=goal`) |
 
 Three mechanisms ride along:

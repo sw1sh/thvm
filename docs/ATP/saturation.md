@@ -129,6 +129,22 @@ clauses directly into the active indexes during loading. Both modes
 retain provenance for the input clauses and can report a refutation.
 Queue exhaustion under either mode gives up.
 
+### Term ordering and symbol precedence
+
+`--fol-lpo=1` uses lexicographic path ordering (LPO). `--fol-lpo=0`
+uses Knuth-Bendix ordering (KBO). The first-order encoding applies a
+symbol precedence to either ordering.
+
+| Flag | Values |
+| --- | --- |
+| `--fol-sp` | `0` symbol label order, `1` frequency (rare symbols rank higher), `2` reverse frequency, `3` arity, `4` reverse arity |
+| `--fol-spb` | `0` none, `1` goal symbols first, `2` symbols in unit clauses first, `3` goal symbols first, then unit-clause symbols within each group |
+
+Frequency and arity are counted over the input of the clausal attempt.
+The boost has priority over the symbol precedence. The encoded symbol
+label breaks ties. The goal and unit tiers follow Vampire's
+[ordering implementation](https://raw.githubusercontent.com/vprover/vampire/1b13eaf/Kernel/Ordering.cpp).
+
 ### From the clauses to the problem
 
 The clausification is equisatisfiable: negation normal form and naive

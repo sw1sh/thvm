@@ -33,6 +33,8 @@ TFindProof::clausalfsrlink = "The loaded THVMLink library does not provide in-pr
 TFindProof::clausalmepolink = "The loaded THVMLink library does not provide in-process MePo premise selection.";
 TFindProof::clausalsinelink = "The loaded THVMLink library does not provide in-process clausal SInE premise selection.";
 TFindProof::clausalsoslink = "The loaded THVMLink library does not provide the in-process set-of-support option.";
+TFindProof::clausalorder = "Value `2` for `1` is invalid for the \"Clausal\" method.";
+TFindProof::clausalorderlink = "The loaded THVMLink library does not provide in-process clausal ordering options.";
 TFindProof::clausalpremiselimit = "\"PremiseLimit\" requires \"AxiomRelevance\" -> \"MePo\" and a positive integer up to 4294967295.";
 
 $atpClausalSpecs = {"Status", "UsedAxioms", "TPTP", "ProofSteps"};
@@ -146,11 +148,30 @@ $atpTptpSolveOptionsFn := $atpTptpSolveOptionsFn = Quiet[WolframInstitute`THVMLi
     LibraryDataType[ByteArray]
 ]];
 
+$atpTptpSolveOrderingFn := $atpTptpSolveOrderingFn = Quiet[WolframInstitute`THVMLink`Private`load[
+    "thvm_wl_tptp_solve_ordering",
+    {"UTF8String", Real, Integer, Integer, Real, Integer, Integer, Integer, Integer, Integer, Integer},
+    LibraryDataType[ByteArray]
+]];
+
 $TPTPInProcess := MatchQ[$atpTptpSolveFn, _LibraryFunction]
 
-atpTptpRunText[problem_String, tc_, fsr_, premiseLimit_ : 0, sine_ : None, sos_ : Automatic] := Module[{out, split},
+atpTptpRunText[problem_String, tc_, fsr_, premiseLimit_ : 0, sine_ : None, sos_ : Automatic, order_ : None] := Module[{out, split},
     If[! TrueQ[$TPTPInProcess], Throw[atpFailure[TFindProof::notptplink], "TATPError"]];
     out = Which[
+        ListQ[order],
+            If[ ! MatchQ[$atpTptpSolveOrderingFn, _LibraryFunction],
+                Throw[atpFailure[TFindProof::clausalorderlink], "TATPError"]
+            ];
+            $atpTptpSolveOrderingFn[
+                problem,
+                N[tc],
+                Replace[fsr, Automatic -> 0],
+                premiseLimit,
+                Sequence @@ Replace[sine, None -> {0., 0, 0}],
+                If[sos === Automatic, -1, Boole[sos]],
+                Sequence @@ order
+            ],
         sos =!= Automatic,
             If[ ! MatchQ[$atpTptpSolveOptionsFn, _LibraryFunction],
                 Throw[atpFailure[TFindProof::clausalsoslink], "TATPError"]
@@ -402,11 +423,11 @@ atpProofSteps[proof_String] := atpTstpStep /@ atpTstpRecords[proof]
 
 (* One FindProof run on the problem: <|"SZS", "Proof", "Cited"|>, Cited being the axiom numbers the
    proof's leaves cite. *)
-atpClausalRun[conjecture_, axioms_List, tc_, fsr_, limit_, sine_, sos_] := With[
+atpClausalRun[conjecture_, axioms_List, tc_, fsr_, limit_, sine_, sos_, order_] := With[
     {problem = atpClausalProblem[conjecture, axioms]},
     With[{
-        r = If[ limit > 0 || ListQ[sine] || sos =!= Automatic,
-            atpTptpRunText[problem, tc, fsr, limit, sine, sos],
+        r = If[ limit > 0 || ListQ[sine] || sos =!= Automatic || ListQ[order],
+            atpTptpRunText[problem, tc, fsr, limit, sine, sos, order],
             atpClausalRunText[problem, tc, fsr]
         ]
     },
@@ -431,11 +452,23 @@ atpClausalTextValue[r_, text_, "UsedAxioms"] := If[ atpClausalStatus[r["SZS"]] =
 atpClausalTextValue[r_, text_, "TPTP"] := atpClausalValue[r, {}, "TPTP"];
 atpClausalTextValue[r_, text_, "ProofSteps"] := atpClausalValue[r, {}, "ProofSteps"];
 
-(* run[tc, fsr, premiseLimit, sine, sos] runs the prover. value[r, spec] reads one return property. *)
+atpClausalOrderOption[method_, key_, values_List] := With[
+    {option = atpMethodSubopt[method, key, Automatic]},
+    If[ option === Automatic, -1,
+        With[{position = FirstPosition[values, candidate_ /; candidate === option, Missing["NotFound"], {1}, Heads -> False]},
+            If[ MissingQ[position] || Replace[method, {name_, ___} :> name] =!= "Clausal",
+                Throw[atpFailure[TFindProof::clausalorder, key, option], "TATPError"],
+                First[position] - 1
+            ]
+        ]
+    ]
+]
+
+(* run[tc, fsr, premiseLimit, sine, sos, order] runs the prover. value[r, spec] reads one return property. *)
 atpClausalAnswer[run_, value_, spec_, opts___] := Catch[
     Module[{
         specs = Replace[spec, {All -> $atpClausalSpecs, s_String :> {s}}],
-        method, fsr, sos, relevance, mepo, sine = None, limit, tc, r
+        method, fsr, sos, order, relevance, mepo, sine = None, limit, tc, r
     },
         If[ ! SubsetQ[$atpClausalSpecs, specs], Throw[atpFailure[TFindProof::clausalspec, spec], "TATPError"]];
         method = OptionValue[TFindProof, {opts}, Method];
@@ -460,7 +493,12 @@ atpClausalAnswer[run_, value_, spec_, opts___] := Catch[
         If[ limit =!= Automatic && (! mepo || ! IntegerQ[limit] || ! (1 <= limit <= 4294967295)),
             Throw[atpFailure[TFindProof::clausalpremiselimit], "TATPError"]
         ];
-        r = run[tc, fsr, If[mepo, Replace[limit, Automatic -> 32], 0], sine, sos];
+        order = {
+            atpClausalOrderOption[method, "Ordering", {"KBO", "LPO"}],
+            atpClausalOrderOption[method, "SymbolPrecedence", {"Occurrence", "Frequency", "ReverseFrequency", "Arity", "ReverseArity"}],
+            atpClausalOrderOption[method, "SymbolPrecedenceBoost", {None, "Goal", "Units", "GoalThenUnits"}]
+        };
+        r = run[tc, fsr, If[mepo, Replace[limit, Automatic -> 32], 0], sine, sos, Replace[order, {-1, -1, -1} -> None]];
         If[ StringQ[spec], value[r, spec], AssociationMap[value[r, #] &, specs]]
     ],
     "TATPError"

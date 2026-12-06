@@ -138,10 +138,10 @@ static const SchedSlice SCHEDULE[] = {
   // strategies).  Each varies pre-pass dimensions the pack above never
   // moves: symbol precedence, multiplicative goal weighting, set of
   // support, literal selection, and the saturation wall share.
-  {"fof-freq",  "--fof-slice=2 --fol-sp=1 --fol-nwc=2.5", 0.0},
-  {"fof-sos",   "--fof-slice=2 --fol-sos=1 --fol-sp=1", 0.0},
+  {"fof-freq",  "--fof-slice=2 --fol-sp=2 --fol-nwc=2.5", 0.0},
+  {"fof-sos",   "--fof-slice=2 --fol-sos=1 --fol-sp=2", 0.0},
   {"fof-wall",  "--fof-slice=2 --fof-sat-wall=95 --fol-lrs=1", 0.0},
-  {"fof-selL",  "--fof-slice=2 --fol-select=3 --fol-sp=1 --fof-sat-wall=95", 0.0},
+  {"fof-selL",  "--fof-slice=2 --fol-select=3 --fol-sp=2 --fof-sat-wall=95", 0.0},
   {"fof-spb",   "--fof-slice=2 --fol-spb=1 --fol-nwc=5", 0.0},
   // FULL AC-completion (AC operators detected from their commutativity
   // and associativity axioms, AC-matching and Stickel AC-unification,

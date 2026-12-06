@@ -1463,23 +1463,99 @@ static u8 *fof_sine_sym_levels(FolClause **cls, const u8 *ccnj, int ncl,
   return lvl;
 }
 
-// --- symbol precedence census (Vampire sp= / spb=goal ports) --------------
-// Occurrence counts over the pre-pass input clause set; goal_sym marks
-// labels appearing in conjecture-descended clauses.  Feeds the KBO
-// precedence fill below (THVM_FOL_SP / THVM_FOL_SPB).
-static void fof_census_term(Term t, u32 *freq, u8 *goal_sym, u8 is_goal,
-                            u32 n_labels) {
-  if (term_tag(t) != TAG_CTR) return;
-  u32 lab = term_ext(t);
-  if (lab < n_labels) { freq[lab]++; if (is_goal) goal_sym[lab] = 1u; }
-  u32 n = term_ctr_n(t);
-  for (u32 i = 0; i < n; i++)
-    fof_census_term(term_ctr_at(t, i), freq, goal_sym, is_goal, n_labels);
+enum {
+  FOF_SP_OCCURRENCE, FOF_SP_FREQUENCY, FOF_SP_REVERSE_FREQUENCY,
+  FOF_SP_ARITY, FOF_SP_REVERSE_ARITY
+};
+
+enum { FOF_SPB_NONE, FOF_SPB_GOAL, FOF_SPB_UNITS, FOF_SPB_GOAL_THEN_UNITS };
+
+typedef struct {
+  int lpo;
+  int precedence;
+  int boost;
+} FofOrder;
+
+typedef struct {
+  u32 frequency;
+  u32 arity;
+  u8  groups;
+} FofSymbolStats;
+
+enum { FOF_SYMBOL_IN_UNIT = 1u, FOF_SYMBOL_IN_GOAL = 2u };
+
+static void fof_census_term(Term term, FofSymbolStats *stats, u8 groups, u32 n_labels) {
+  if (term_tag(term) != TAG_CTR) {
+    return;
+  }
+  u32 label = term_ext(term);
+  u32 arity = term_ctr_n(term);
+  if (label < n_labels) {
+    stats[label].frequency++;
+    stats[label].arity = arity;
+    stats[label].groups |= groups;
+  }
+  for (u32 i = 0; i < arity; i++) {
+    fof_census_term(term_ctr_at(term, i), stats, groups, n_labels);
+  }
 }
 
 static int fof_u64_cmp(const void *a, const void *b) {
-  u64 x = *(const u64 *)a, y = *(const u64 *)b;
-  return (x < y) ? -1 : (x > y) ? 1 : 0;
+  u64 x = *(const u64 *)a;
+  u64 y = *(const u64 *)b;
+  return (x > y) - (x < y);
+}
+
+// Sort by membership tier, primary precedence, then symbol label.
+static void fof_symbol_precedence(FolClause **clauses, const u8 *goals, int count,
+                                  long precedence, long boost, u32 *ranks, u32 n_labels) {
+  const u32 label_mask = (1u << 24) - 1u;
+  if ((precedence == FOF_SP_OCCURRENCE && boost == FOF_SPB_NONE) ||
+      n_labels == 0u || n_labels > label_mask) {
+    return;
+  }
+  FofSymbolStats *stats = (FofSymbolStats *)calloc(n_labels, sizeof(*stats));
+  u64 *keys = (u64 *)malloc((size_t)n_labels * sizeof(*keys));
+  if (stats == NULL || keys == NULL) {
+    free(stats);
+    free(keys);
+    return;
+  }
+  for (int i = 0; i < count; i++) {
+    FolClause *clause = clauses[i];
+    u8 groups = goals[i] ? FOF_SYMBOL_IN_GOAL : 0u;
+    if (clause->n_lits == 1) {
+      groups |= FOF_SYMBOL_IN_UNIT;
+    }
+    for (u32 j = 0; j < clause->n_lits; j++) {
+      fof_census_term(clause->lits[j].atom, stats, groups, n_labels);
+    }
+  }
+  u8 mask = 0u;
+  switch (boost) {
+    case FOF_SPB_GOAL: mask = FOF_SYMBOL_IN_GOAL; break;
+    case FOF_SPB_UNITS: mask = FOF_SYMBOL_IN_UNIT; break;
+    case FOF_SPB_GOAL_THEN_UNITS: mask = FOF_SYMBOL_IN_GOAL | FOF_SYMBOL_IN_UNIT; break;
+    default: break;
+  }
+  for (u32 i = 0; i < n_labels; i++) {
+    u32 primary = i;
+    switch (precedence) {
+      case FOF_SP_FREQUENCY: primary = UINT32_MAX - stats[i].frequency; break;
+      case FOF_SP_REVERSE_FREQUENCY: primary = stats[i].frequency; break;
+      case FOF_SP_ARITY: primary = stats[i].arity; break;
+      case FOF_SP_REVERSE_ARITY: primary = UINT32_MAX - stats[i].arity; break;
+      default: break;
+    }
+    u64 tier = stats[i].groups & mask;
+    keys[i] = (tier << 56) | ((u64)primary << 24) | i;
+  }
+  qsort(keys, n_labels, sizeof(*keys), fof_u64_cmp);
+  for (u32 i = 0; i < n_labels; i++) {
+    ranks[keys[i] & label_mask] = i;
+  }
+  free(stats);
+  free(keys);
 }
 
 // Floor on the pre-pass share of the remaining wall (fof_prepass_run).
@@ -1495,7 +1571,7 @@ typedef struct {
   int    select;      // CnfSelection
   int    avatar;      // cnf_set_avatar: 0 off, 1 every clause, 2 scoped
   int    lrs;         // limited-resource strategy
-  long   sp, spb;     // KBO precedence: THVM_FOL_SP / THVM_FOL_SPB
+  long   sp, spb;     // FOF_SP and FOF_SPB precedence modes
   long   s2a;         // sine_to_age coefficient, 0 off
   int    sup;         // cnf_set_sup: the superposition calculus
   int    discount;    // cnf_set_discount: only active clauses simplify
@@ -1526,18 +1602,56 @@ static long fof_env_long(const char *name, long dflt) {
   return (e != NULL && e[0] != '\0') ? atol(e) : dflt;
 }
 
+static long fof_order_option(const char *env, const char *flag, long maximum) {
+  const char *value = getenv(env);
+  if (value == NULL || *value == '\0') {
+    return -1;
+  }
+  char *end;
+  long parsed = strtol(value, &end, 10);
+  if (value[0] < '0' || value[0] > '9' || *end != '\0' || parsed < 0 || parsed > maximum) {
+    char why[96];
+    snprintf(why, sizeof why, "%s must be an integer from 0 to %ld", flag, maximum);
+    tp_giveup(why);
+    return -1;
+  }
+  return parsed;
+}
+
+static FofOrder fof_order_env(void) {
+  return (FofOrder){
+    .lpo = (int)fof_order_option("THVM_FOL_LPO", "fol-lpo", 1),
+    .precedence = (int)fof_order_option("THVM_FOL_SP", "fol-sp", FOF_SP_REVERSE_ARITY),
+    .boost = (int)fof_order_option("THVM_FOL_SPB", "fol-spb", FOF_SPB_GOAL_THEN_UNITS),
+  };
+}
+
+static void fof_apply_order(FofPpCfg *cfg, const FofOrder *order) {
+  if (order == NULL) {
+    return;
+  }
+  if (order->lpo >= 0) {
+    cfg->lpo = order->lpo;
+  }
+  if (order->precedence >= 0) {
+    cfg->sp = order->precedence;
+  }
+  if (order->boost >= 0) {
+    cfg->spb = order->boost;
+  }
+}
+
 static void fof_pp_cfg_env(FofPpCfg *c) {
   memset(c, 0, sizeof *c);
   c->name = "pre-pass";
   c->select = (int)fof_env_long("THVM_FOL_SELECT", CNF_SELECT_NEGATIVE);
   c->avatar = (int)fof_env_long("THVM_FOL_AVATAR", 0);
   c->lrs = fof_env_long("THVM_FOL_LRS", 0) != 0;
-  c->sp = fof_env_long("THVM_FOL_SP", 0);
-  c->spb = fof_env_long("THVM_FOL_SPB", 0);
   c->s2a = fof_env_long("THVM_ATP_S2A", 0);
   c->sup = fof_env_long("THVM_FOL_SUP", 0) != 0;
   c->discount = fof_env_long("THVM_FOL_DISCOUNT", 0) != 0;
-  c->lpo = fof_env_long("THVM_FOL_LPO", 0) != 0;
+  FofOrder order = fof_order_env();
+  fof_apply_order(c, &order);
   const char *awr = getenv("THVM_FOL_AWR");
   unsigned a = 0, w = 0;
   if (awr != NULL && sscanf(awr, "%u:%u", &a, &w) == 2) {
@@ -1704,38 +1818,7 @@ static int fof_clausal_prepass_once(FolClause **cls, const u8 *ccnj, int ncl,
   LpoConfig lpo = { .precedence = kbo_p, .n_labels = n_labels };
   if (kbo_w != NULL && kbo_p != NULL) {
     for (u32 i = 0; i < n_labels; i++) { kbo_w[i] = 1u; kbo_p[i] = i; }
-    // Symbol precedence (THVM_FOL_SP): 1 = frequency (rarer symbols
-    // rank GREATER -- Vampire's sp=frequency, its most-used
-    // precedence, 2396 of 5307 CASC schedule strategies), 2 = reverse
-    // frequency.  THVM_FOL_SPB != 0 additionally lifts every
-    // conjecture-cone symbol above all the rest (spb=goal).  Unset
-    // keeps the label-order default, byte-identical to before.
-    long sp = cfg->sp, spb = cfg->spb;
-    if ((sp == 1 || sp == 2 || spb != 0) && n_labels > 0u &&
-        n_labels < (1u << 24)) {
-      u32 *freq     = (u32 *)calloc(n_labels, sizeof(u32));
-      u8  *goal_sym = (u8 *)calloc(n_labels, 1);
-      u64 *keys     = (u64 *)malloc(sizeof(u64) * (size_t)n_labels);
-      if (freq != NULL && goal_sym != NULL && keys != NULL) {
-        for (int ci = 0; ci < ncl; ci++)
-          for (u32 j = 0; j < cls[ci]->n_lits; j++)
-            fof_census_term(cls[ci]->lits[j].atom, freq, goal_sym,
-                            ccnj[ci], n_labels);
-        for (u32 i = 0; i < n_labels; i++) {
-          u64 f = (sp == 2) ? (u64)(0xFFFFFFFFu - freq[i])
-                : (sp == 1) ? (u64)freq[i]
-                            : (u64)i;        // spb-only: keep label order
-          keys[i] = (f << 24) | (u64)i;      // n_labels < 2^24 guarded
-        }
-        qsort(keys, n_labels, sizeof(u64), fof_u64_cmp);
-        for (u32 r = 0; r < n_labels; r++)
-          kbo_p[(u32)(keys[r] & 0xFFFFFFu)] = r;
-        if (spb != 0)
-          for (u32 i = 0; i < n_labels; i++)
-            if (goal_sym[i]) kbo_p[i] += n_labels;   // goal cone on top
-      }
-      free(freq); free(goal_sym); free(keys);
-    }
+    fof_symbol_precedence(cls, ccnj, ncl, cfg->sp, cfg->spb, kbo_p, n_labels);
     cnf_set_kbo(s, &kbo);
     if (cfg->lpo) {
       cnf_set_lpo(s, &lpo);
@@ -2878,11 +2961,15 @@ static int fof_clausal_prepass(FolClause **cls, const u8 *ccnj, int ncl,
 // non-Horn shapes (SWC028-1 0.0 s, SYN645-1 0.2 s, SYN488-1 2.1-6.6 s);
 // sup-av-max alone takes SEU026+1 (2.6 s), sup-goal alone LCL504+1.
 static const FofPpCfg FOF_SUP_SCHEDULE[] = {
-  // name          sel av lrs sp spb s2a sup dis age wt tier sine share
-  {"sup-av-max",   0,  1, 0,  1, 0,  0,  1,  1,  1,  4, -1,  512, 0.10},
-  {"sup-av",       1,  1, 0,  0, 0,  0,  1,  1,  1,  1, -1,  512, 0.10},
-  {"sup-av-goal",  3,  1, 0,  1, 1,  0,  1,  1,  1,  5, -1,  512, 0.08},
-  {"sup-goal",     3,  0, 0,  1, 1,  0,  1,  1,  1,  5, 1,   512, 0.08},
+  // These lanes historically ranked common symbols ahead of rare ones.
+  {.name = "sup-av-max", .select = 0, .avatar = 1, .sp = FOF_SP_REVERSE_FREQUENCY,
+   .sup = 1, .discount = 1, .awr_age = 1, .awr_wt = 4, .goal_tier = -1, .sine = 512, .share = 0.10},
+  {.name = "sup-av", .select = 1, .avatar = 1,
+   .sup = 1, .discount = 1, .awr_age = 1, .awr_wt = 1, .goal_tier = -1, .sine = 512, .share = 0.10},
+  {.name = "sup-av-goal", .select = 3, .avatar = 1, .sp = FOF_SP_REVERSE_FREQUENCY, .spb = FOF_SPB_GOAL,
+   .sup = 1, .discount = 1, .awr_age = 1, .awr_wt = 5, .goal_tier = -1, .sine = 512, .share = 0.08},
+  {.name = "sup-goal", .select = 3, .sp = FOF_SP_REVERSE_FREQUENCY, .spb = FOF_SPB_GOAL,
+   .sup = 1, .discount = 1, .awr_age = 1, .awr_wt = 5, .goal_tier = 1, .sine = 512, .share = 0.08},
 };
 static const FofPpCfg FOF_SUP_PREDICATES = {
   .name = "sup-pred", .select = CNF_SELECT_NONE, .avatar = 1, .sup = 1,
@@ -2898,7 +2985,7 @@ static const FofPpCfg FOF_SUP_SINE = {
 enum { FOF_MEPO_DEFAULT_LIMIT = 32 };
 
 static int fof_relevance_run(FolClause **cls, const u8 *ccnj, int ncl,
-                             FofRelevance relevance, int fsr, int sos) {
+                             FofRelevance relevance, int fsr, int sos, const FofOrder *order) {
   FofPpCfg cfg = FOF_SUP_SINE;
   cfg.name = relevance.mepo_limit > 0 ? "sup-mepo" : "sup-sine";
   if (!g_cli_relevance_ranked) {
@@ -2907,6 +2994,7 @@ static int fof_relevance_run(FolClause **cls, const u8 *ccnj, int ncl,
   }
   cfg.fsr = fsr;
   cfg.sos = sos;
+  fof_apply_order(&cfg, order);
   return fof_clausal_prepass(cls, ccnj, ncl, &cfg);
 }
 
@@ -2968,14 +3056,17 @@ static int fof_sup_run(FolClause **cls, const u8 *ccnj, int ncl) {
   // THVM_ATP_FOF_SUP_ONLY=<name>: one attempt alone, with the whole wall;
   // =env: one attempt the THVM_FOL_* knobs configure (the tuning entry).
   const char *only = getenv("THVM_ATP_FOF_SUP_ONLY");
+  FofOrder order = fof_order_env();
   if (only != NULL && strcmp(only, FOF_SUP_PREDICATES.name) == 0) {
-    return fof_clausal_prepass(cls, ccnj, ncl, &FOF_SUP_PREDICATES);
+    FofPpCfg cfg = FOF_SUP_PREDICATES;
+    fof_apply_order(&cfg, &order);
+    return fof_clausal_prepass(cls, ccnj, ncl, &cfg);
   }
   AtpSineOptions sine;
   FofRelevance relevance = fof_requested_relevance(&sine);
   if (relevance.sine != NULL || relevance.mepo_limit > 0) {
     long fsr = fof_env_long("THVM_FOL_FSR", 0);
-    return fof_relevance_run(cls, ccnj, ncl, relevance, fsr == 1 || fsr == 2 ? (int)fsr : 0, 0);
+    return fof_relevance_run(cls, ccnj, ncl, relevance, fsr == 1 || fsr == 2 ? (int)fsr : 0, 0, &order);
   }
   if (only != NULL && strcmp(only, "env") == 0) {
     FofPpCfg c;
@@ -2997,6 +3088,7 @@ static int fof_sup_run(FolClause **cls, const u8 *ccnj, int ncl) {
     if (left < 0.5) break;
     double want = (only != NULL) ? left : c.share / total * wall0;
     c.share = (want < left && k + 1 < n) ? want / left : 1.0;
+    fof_apply_order(&c, &order);
     if (fof_clausal_prepass(cls, ccnj, ncl, &c)) return 1;
   }
   return 0;

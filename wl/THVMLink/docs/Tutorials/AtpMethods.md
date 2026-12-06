@@ -163,6 +163,41 @@ TFindProof[
 ]
 ```
 
+### Ordering for clausal search
+
+`"Ordering" -> "KBO"` uses the Knuth-Bendix ordering in the clausal
+search. Use `"LPO"` for lexicographic path ordering.
+`"SymbolPrecedence"` chooses how the ordering ranks symbols.
+`"SymbolPrecedenceBoost" -> "GoalThenUnits"` ranks symbols in the
+goal above others and gives symbols in unit clauses a higher rank
+within each group. Each option defaults to [Automatic](), which uses
+the attempt's usual setting.
+
+```wl
+TFindProof[
+    "TPTP" -> StringRiffle[{
+        "tff(f_type, type, f: $i > $i).",
+        "tff(g_type, type, g: $i > $i).",
+        "tff(a_type, type, a: $i).",
+        "tff(rule, axiom, ! [X: $i] : f(g(X)) = g(f(X))).",
+        "tff(fact, axiom, f(a) = a).",
+        "tff(goal, conjecture, f(g(a)) = g(a))."
+    }, "\n"],
+    {"Status", "UsedAxioms"},
+    Method -> {
+        "Clausal", "AxiomRelevance" -> "SInE", "SetOfSupport" -> True,
+        "Ordering" -> "LPO", "SymbolPrecedence" -> "Arity",
+        "SymbolPrecedenceBoost" -> "GoalThenUnits"
+    },
+    TimeConstraint -> 10
+]
+```
+
+The same single FindProof attempt uses
+`--fof-sup=1 --fof-sup-only=sup-sine --fol-sos=2 --fol-lpo=1 --fol-sp=3 --fol-spb=3`.
+An explicit clausal ordering option runs the expression input in the
+Wolfram Kernel as well.
+
 For THF input, the same native method accepts choice and definite
 description. The binder `@- [X: A] : P` denotes the unique object of
 type `A` satisfying `P` when exactly one exists. Its typed operator
@@ -372,6 +407,9 @@ The suboptions of a configuration are:
 | `"AxiomRelevance"` | [None](), `"Safe"`, `"Connected"`, `"SInE"`, `"MePo"` | the filter applied to the axioms. `"MePo"` is for the in-process `"Clausal"` method |
 | `"PremiseLimit"` | positive integer | cap for premises ranked by the `"MePo"` selector, 32 by default |
 | `"SetOfSupport"` | [Automatic](), [True](), [False]() | require a conjecture-descended parent for generating inferences in the `"Clausal"` method |
+| `"Ordering"` | [Automatic](), `"KBO"`, `"LPO"` | clausal term ordering |
+| `"SymbolPrecedence"` | [Automatic](), `"Occurrence"`, `"Frequency"`, `"ReverseFrequency"`, `"Arity"`, `"ReverseArity"` | symbol label order, rare symbols first, common symbols first, higher or lower arity first |
+| `"SymbolPrecedenceBoost"` | [Automatic](), [None](), `"Goal"`, `"Units"`, `"GoalThenUnits"` | give a higher rank to goal symbols, unit-clause symbols, or both in that order |
 | `"MaxWeight"` | an integer | delete critical pairs with more symbols than this; `0` for no bound |
 | `"AutoMaxWeight"` | an integer | set aside critical pairs above a growing weight bound, and process them when the queue is empty |
 | `"GoalInterleave"` | an integer | select the critical pair closest to the goal once in every *n* selections |

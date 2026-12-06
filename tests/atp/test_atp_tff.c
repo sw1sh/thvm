@@ -1069,6 +1069,42 @@ static void test_typed_skolem_function(void) {
   i10_arena_free();
 }
 
+static void test_clausal_precedence(void) {
+  thvm_init();
+  enum { COMMON = 1u, RARE = 2u, UNIT = 3u, GOAL = 4u, LABELS = 5u };
+  Term common = term_new_ctr(COMMON, NULL, 0u);
+  Term rare = term_new_ctr(RARE, (Term[]){common, common}, 2u);
+  Term unit = term_new_ctr(UNIT, (Term[]){common}, 1u);
+  Term goal = term_new_ctr(GOAL, NULL, 0u);
+  FolClause *background = fol_clause_new(2u);
+  background->lits[0].atom = rare;
+  background->lits[1].atom = common;
+  FolClause *fact = fol_clause_new(1u);
+  fact->lits[0].atom = unit;
+  FolClause *target = fol_clause_new(2u);
+  target->lits[0].atom = goal;
+  target->lits[1].atom = common;
+  FolClause *clauses[] = {background, fact, target};
+  u8 goals[] = {0u, 0u, 1u};
+  u32 ranks[LABELS];
+  fof_symbol_precedence(clauses, goals, 3, FOF_SP_FREQUENCY, FOF_SPB_NONE, ranks, LABELS);
+  check(ranks[RARE] > ranks[COMMON], "clausal frequency", "rare symbols rank higher");
+  fof_symbol_precedence(clauses, goals, 3, FOF_SP_REVERSE_FREQUENCY, FOF_SPB_NONE, ranks, LABELS);
+  check(ranks[COMMON] > ranks[RARE], "clausal reverse frequency", "common symbols rank higher");
+  fof_symbol_precedence(clauses, goals, 3, FOF_SP_ARITY, FOF_SPB_NONE, ranks, LABELS);
+  check(ranks[RARE] > ranks[UNIT] && ranks[UNIT] > ranks[GOAL],
+        "clausal arity", "higher arity ranks higher");
+  fof_symbol_precedence(clauses, goals, 3, FOF_SP_REVERSE_ARITY, FOF_SPB_NONE, ranks, LABELS);
+  check(ranks[GOAL] > ranks[UNIT] && ranks[UNIT] > ranks[RARE],
+        "clausal reverse arity", "lower arity ranks higher");
+  fof_symbol_precedence(clauses, goals, 3, FOF_SP_ARITY, FOF_SPB_GOAL_THEN_UNITS, ranks, LABELS);
+  check(ranks[COMMON] > ranks[GOAL] && ranks[GOAL] > ranks[UNIT] && ranks[UNIT] > ranks[RARE],
+        "clausal goal then units", "tier first and unit membership breaks ties among goal symbols");
+  fol_clause_free(background);
+  fol_clause_free(fact);
+  fol_clause_free(target);
+}
+
 int main(int argc, char **argv) {
   if (argc == 3 && strcmp(argv[1], "--erase") == 0) {
     return print_erased(argv[2]);
@@ -1085,6 +1121,7 @@ int main(int argc, char **argv) {
   test_monotyped_sine();
   test_typed_avatar();
   test_typed_skolem_function();
+  test_clausal_precedence();
   printf("test_atp_tff: %d checks, %d failed\n", g_checks, g_fails);
   return g_fails != 0;
 }

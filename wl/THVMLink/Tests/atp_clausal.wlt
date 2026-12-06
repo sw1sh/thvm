@@ -608,3 +608,35 @@ VerificationTest[
     },
     TestID -> "ATP/clausal/tx1-boolean-type-instance-in-process"
 ]
+
+VerificationTest[
+    With[
+        {
+            text = StringRiffle[
+                {
+                    "tff(f_type, type, f: $i > $i).",
+                    "tff(g_type, type, g: $i > $i).",
+                    "tff(a_type, type, a: $i).",
+                    "tff(rule, axiom, ! [X: $i] : f(g(X)) = g(f(X))).",
+                    "tff(fact, axiom, f(a) = a).",
+                    "tff(goal, conjecture, f(g(a)) = g(a))."
+                },
+                "\n"
+            ],
+            method = {"Clausal", "Ordering" -> "LPO", "SymbolPrecedence" -> "Arity",
+                "SymbolPrecedenceBoost" -> "GoalThenUnits", "SetOfSupport" -> True, "AxiomRelevance" -> "SInE"}
+        },
+        Block[{WolframInstitute`THVMLink`ATP`Private`atpFindProofBinary = Missing["NotFound"] &},
+            TFindProof["TPTP" -> text, {"Status", "UsedAxioms"}, Method -> method, TimeConstraint -> 10]
+        ]
+    ],
+    <|"Status" -> "Theorem", "UsedAxioms" -> {"rule", "fact"}|>,
+    TestID -> "ATP/clausal/lpo-goal-then-units-in-process"
+]
+
+VerificationTest[
+    FailureQ[TFindProof["TPTP" -> $atpClausalTyped, "Status", Method -> {"Clausal", "SymbolPrecedence" -> _String}]],
+    True,
+    {TFindProof::clausalorder},
+    TestID -> "ATP/clausal/precedence-requires-a-named-mode"
+]
