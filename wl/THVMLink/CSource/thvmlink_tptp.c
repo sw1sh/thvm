@@ -458,7 +458,7 @@ static const FofPpCfg TPTP_CFG_LPO_SOS = {
 static const FofPpCfg TPTP_CFG_SINE_REV = {
   .name = "sup-sine-rev", .select = CNF_SELECT_NEG_EQ_LARGEST_ANY, .avatar = 1, .sup = 1,
   .discount = 1, .spb = FOF_SPB_UNITS, .sos = FOF_SOS_ACTIVE_ALL, .rev_pol = 1u,
-  .kws = FOF_KWS_ARITY, .nwc10 = 200u, .fsr = 1, .age_depth = 1u,
+  .kws = FOF_KWS_ARITY, .nwc10 = 20u, .fsr = 1, .age_depth = 1u,
   .awr_age = 1, .awr_wt = 1, .goal_tier = -1, .sine = -1, .input_eq_resolution = 1u,
   .formula_sine = &TPTP_SINE_REV, .share = 1.0,
 };
@@ -503,6 +503,12 @@ static const TptpUeqLane TPTP_UEQ_LPO_CAP = {
   .name = "lpo-cap", .sym_prec = "reverse-frequency", .steps = 500000u,
   .cp_weight_mode = 0u, .awr_age = 1u, .awr_wt = 32u, .max_cp_side = 150u,
   .canon = 1u, .use_lpo = 1u, .backward_demod = 1u, .forward_subsume = 1u,
+};
+static const TptpUeqLane TPTP_UEQ_LPO_GOAL = {
+  .name = "lpo-goal", .sym_prec = "arity", .steps = 500000u,
+  .cp_weight_mode = 0u, .awr_age = 1u, .awr_wt = 6u,
+  .canon = 1u, .use_lpo = 1u, .tgt_mode = 1u, .tgt_fold = 1u,
+  .backward_demod = 1u, .forward_subsume = 1u,
 };
 static const TptpUeqLane TPTP_UEQ_ENCOMPASS = {
   .name = "encompass", .steps = 5000000u, .cp_weight_mode = 0xffu,
@@ -823,10 +829,11 @@ static const char *tptp_solve(const char *text, double deadline, TptpSolveOption
       {&TPTP_UEQ_EQUALS,        0.04, 0},
       {&TPTP_UEQ_FLATTEN_BARE,  0.04, 0},
       {&TPTP_UEQ_UNFOLD_TGT_BD, 0.12, 0},
-      {&TPTP_UEQ_LPO_CAP,       0.12, 0},
-      {&TPTP_UEQ_ENCOMPASS,     0.24, 0},
-      {&TPTP_UEQ_WM,            0.06, 0},
-      {&TPTP_UEQ_TWEE_FREQ,     0.05, 0},
+      {&TPTP_UEQ_LPO_CAP,       0.11, 0},
+      {&TPTP_UEQ_ENCOMPASS,     0.22, 0},
+      {&TPTP_UEQ_WM,            0.05, 0},
+      {&TPTP_UEQ_TWEE_FREQ,     0.04, 0},
+      {&TPTP_UEQ_LPO_GOAL,      0.05, 0},
     };
     size_t n_ueq = sizeof UEQ_STEPS / sizeof UEQ_STEPS[0];
     for (size_t i = 0; i < n_ueq; i++) {

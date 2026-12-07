@@ -3868,6 +3868,57 @@ int main(void) {
     cnf_free(s);
   }
 
+  TEST_BEGIN("fol/avatar-nonsubset-demod-and-unit-link");
+  {
+    // 1. AVATAR non-subset demodulation: unconditional f(a) != b gets rewritten
+    //    by branch-guarded a = b <- {g1} (from a = b | P(a)), derives f(b) != b
+    //    <- {g1}; when branch g1 fails (f(b) = b <- {g1}), model flips to P(a)
+    //    and cpark_by wakes the original f(a) != b cleanly.
+    //    Here: (a = b | c = d), f(a) != f(b), f(c) != f(d).
+    //    Branch 1 (a = b): non-subset demod rewrites f(a) != f(b) -> f(b) != f(b) -> bot <- {g1}.
+    //    Branch 2 (c = d): cpark_by wakes any parked clauses, rewrites f(c) != f(d) -> bot <- {g2}.
+    CnfState *s = cnf_init(512);
+    cnf_set_kbo(s, &skbo);
+    cnf_set_sup(s, 1u);
+    cnf_set_discount(s, 1u);
+    cnf_set_avatar(s, 1u);
+    cnf_set_select(s, CNF_SELECT_VAMP_10);
+    FolClause *disj = fol_clause_new(2);
+    disj->lits[0] = (FolLit){ pred2(0u, k(L_a), k(L_b)), 0u };
+    disj->lits[1] = (FolLit){ pred2(0u, k(L_c), k(L_d)), 0u };
+    FolClause *n1 = fol_clause_new(1);
+    n1->lits[0] = (FolLit){ pred2(0u, pred1(L_f, k(L_a)), pred1(L_f, k(L_b))), 1u };
+    FolClause *n2 = fol_clause_new(1);
+    n2->lits[0] = (FolLit){ pred2(0u, pred1(L_f, k(L_c)), pred1(L_f, k(L_d))), 1u };
+    CHECK(cnf_add_clause(s, disj) >= 0);
+    CHECK(cnf_add_clause(s, n1) >= 0);
+    CHECK(cnf_add_clause(s, n2) >= 0);
+    CHECK_EQ(cnf_run(s), ATP_PROVED);
+    cnf_free(s);
+
+    // 2. AVATAR 1-component unit link: P(a) | Q(b), ~P(a) | R(c), ~R(c), ~Q(b).
+    //    Derived unit ~P(a) links directly to complementary guard of P(a).
+    s = cnf_init(256);
+    cnf_set_kbo(s, &skbo);
+    cnf_set_sup(s, 1u);
+    cnf_set_discount(s, 1u);
+    cnf_set_avatar(s, 1u);
+    FolClause *u1 = fol_clause_new(2);
+    u1->lits[0] = (FolLit){ pred1(P_P, k(L_a)), 0u };
+    u1->lits[1] = (FolLit){ pred1(P_Q, k(L_b)), 0u };
+    FolClause *u2 = fol_clause_new(2);
+    u2->lits[0] = (FolLit){ pred1(P_P, k(L_a)), 1u };
+    u2->lits[1] = (FolLit){ pred1(P_R, k(L_c)), 0u };
+    FolClause *u3 = fol_clause_new(1); u3->lits[0] = (FolLit){ pred1(P_R, k(L_c)), 1u };
+    FolClause *u4 = fol_clause_new(1); u4->lits[0] = (FolLit){ pred1(P_Q, k(L_b)), 1u };
+    CHECK(cnf_add_clause(s, u1) >= 0);
+    CHECK(cnf_add_clause(s, u2) >= 0);
+    CHECK(cnf_add_clause(s, u3) >= 0);
+    CHECK(cnf_add_clause(s, u4) >= 0);
+    CHECK_EQ(cnf_run(s), ATP_PROVED);
+    cnf_free(s);
+  }
+
   thvm_free();
   TEST_REPORT();
 }

@@ -1139,7 +1139,7 @@ static const char *tc_skolemized(const TvFact *f, int *n) {
   I10Vec gs = {NULL, 0, 0};
   for (int k = 0; k < g_tv_facts.n; k++) {
     const TvFact *g = (const TvFact *)g_tv_facts.v[k];
-    if (strcmp(g->tag, f->tag) == 0 && g->sk0 == f->sk0) {
+    if (g->tag != NULL && f->tag != NULL && strcmp(g->tag, f->tag) == 0 && g->sk0 == f->sk0) {
       i10_push(&gs, (void *)g);
     }
   }
@@ -1169,7 +1169,11 @@ static const char *tc_fact(int k, const char ***names) {
   const char *name = tc_named(key);
   if (name == NULL) {
     int n = 0;
-    const char *from = (f->sk1 > f->sk0) ? tc_skolemized(f, &n) : tc_input(f->tag);
+    const char *from = (f->tag == NULL) ? tc_named("neg_conj")
+                       : (f->sk1 > f->sk0) ? tc_skolemized(f, &n) : tc_input(f->tag);
+    if (from == NULL) {
+      from = tc_named("conjecture");
+    }
     name = (n == 1) ? from : tc_rec("plain", tc_closed(f), i10_fmt("inference(clausify, [status(thm)], [%s])", from));
     name = tc_name_as(key, name);
   }
@@ -1196,8 +1200,8 @@ static const char *tc_formula(int i, const I10Input *in, const char *src) {
   switch (pv->kind) {
     case TV_P_CONJ: {
       const char *c = tc_name_as("conjecture", tc_rec("conjecture", tc_form(in->f), src));
-      const char *nc = tc_rec("negated_conjecture", i10_fmt("~ (%s)", tc_form(in->f)),
-                              i10_fmt("inference(negated_conjecture, [status(cth)], [%s])", c));
+      const char *nc = tc_name_as("neg_conj", tc_rec("negated_conjecture", i10_fmt("~ (%s)", tc_form(in->f)),
+                              i10_fmt("inference(negated_conjecture, [status(cth)], [%s])", c)));
       int sk0 = g_tc_skv.n;
       const char *body = tc_form(f);
       const char *sks = "", *binds = "";

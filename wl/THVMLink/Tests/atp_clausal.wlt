@@ -1145,3 +1145,20 @@ VerificationTest[
     {TFindProof::clausalorder},
     TestID -> "ATP/clausal/maximal-selection-and-bce"
 ]
+
+(* TFA $floor/$ceiling/$quotient axioms, Cauchy integer polynomial refutation, and conjecture universal lifting. *)
+VerificationTest[
+    Block[{WolframInstitute`THVMLink`ATP`Private`atpFindProofBinary = Missing["NotFound"] &},
+        With[{
+            tfaFloor = "tff(x_type, type, x: $rat).\ntff(h, axiom, $less(0/1, x) & $less(x, 1/1)).\ntff(g, conjecture, $floor(x) = 0/1).",
+            tfaCeil = "tff(x_type, type, x: $rat).\ntff(h, axiom, $less(0/1, x) & $less(x, 1/1)).\ntff(g, conjecture, $ceiling(x) = 1/1).",
+            tfaQuot = "tff(x_type, type, x: $rat).\ntff(y_type, type, y: $rat).\ntff(h, axiom, $less(0/1, y) & $quotient(x, y) = 2/1).\ntff(g, conjecture, x = $product(2/1, y)).",
+            tfaPoly = "tff(g, conjecture, ! [X: $int] : $greater($sum($product(X, X), 1), 0)).",
+            tfaLift = "tff(p_type, type, p: $int > $o).\ntff(g, conjecture, ((! [X: $int] : ($less(0, X) => p(X))) & $less(0, 5)) => p(5))."
+        },
+            TFindProof["TPTP" -> #, "Status", TimeConstraint -> 5] & /@ {tfaFloor, tfaCeil, tfaQuot, tfaPoly, tfaLift}
+        ]
+    ],
+    {"Theorem", "Theorem", "Theorem", "Theorem", "Theorem"},
+    TestID -> "ATP/clausal/tfa-floor-ceiling-quotient-poly-lift"
+]
