@@ -284,6 +284,11 @@ uniformly on weight and age.
 `--s2a=N`) computes per-symbol SInE relevance levels over the clausified
 problem and postpones goal-distant clauses in the age queue by adding
 `N * sineLevel` to their effective age (Vampire's `sine_to_age`).
+`"SInESplitCutoff"` (`False`, `None`, or an integer cutoff `0..255`, CLI
+`--fol-slsq=N`) computes per-symbol SInE levels over the preprocessed clause
+set and splits passive selection into two queues (`sineLevel <= N` and
+`sineLevel > N`), alternating picks 1:1 between them (Vampire's
+`sine_level_split_queue`).
 `"LimitedResourceStrategy" -> True` discards passive clauses estimated to
 be unreachable before the time limit. `"SaturationLoop"` chooses `"Discount"`
 or `"Otter"`. `"AgeWeightRatio" -> {age, weight}` sets the ratio of age

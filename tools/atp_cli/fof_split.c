@@ -1670,6 +1670,7 @@ typedef struct {
   int    lrs;         // limited-resource strategy
   long   sp, spb;     // FOF_SP and FOF_SPB precedence modes
   long   s2a;         // sine_to_age coefficient, 0 off
+  u32    slsq;        // sine_level_split_queue cutoff, 0 off
   int    sup;         // cnf_set_sup: the superposition calculus
   int    discount;    // cnf_set_discount: only active clauses simplify
   u32    awr_age;     // age:weight ratio, 0:0 = the engine's age_ratio
@@ -1780,7 +1781,12 @@ static void fof_apply_cli_overrides(FofPpCfg *c) {
     c->unfold_defs = fof_env_long("THVM_FOL_UNFOLD_DEFS", c->unfold_defs) != 0;
   }
   if (getenv("THVM_FOL_TGT") != NULL) {
-    c->tgt = fof_env_long("THVM_FOL_TGT", c->tgt) != 0;
+    long tv = fof_env_long("THVM_FOL_TGT", c->tgt);
+    c->tgt = (tv == 2) ? 2u : (tv != 0 ? 1u : 0u);
+  }
+  if (getenv("THVM_FOL_SLSQ") != NULL) {
+    long sv = fof_env_long("THVM_FOL_SLSQ", (long)c->slsq);
+    c->slsq = sv > 0 ? (u32)sv : 0u;
   }
   if (getenv("THVM_FOL_BSR") != NULL) {
     c->bsr = fof_env_long("THVM_FOL_BSR", c->bsr) != 0;
@@ -1839,6 +1845,8 @@ static void fof_pp_cfg_env(FofPpCfg *c) {
   c->sac = fof_env_long("THVM_FOL_SAC", 0) != 0;
   c->lrs = fof_env_long("THVM_FOL_LRS", 0) != 0;
   c->s2a = fof_env_long("THVM_ATP_S2A", 0);
+  long slsq = fof_env_long("THVM_FOL_SLSQ", 0);
+  c->slsq = slsq > 0 ? (u32)slsq : 0u;
   c->sup = fof_env_long("THVM_FOL_SUP", 0) != 0;
   c->discount = fof_env_long("THVM_FOL_DISCOUNT", 0) != 0;
   c->unfold_defs = fof_env_long("THVM_FOL_UNFOLD_DEFS", 0) != 0;
@@ -2253,7 +2261,7 @@ static int fof_clausal_prepass_once(FolClause **cls, const u8 *ccnj, int ncl,
     for (u32 i = 0; i < n_labels; i++) { kbo_w[i] = 1u; kbo_p[i] = i; }
     fof_symbol_precedence(cls, ccnj, ncl, cfg->sp, cfg->spb, kbo_p, n_labels);
     fof_kbo_weights(cls, ncl, kws_mode, kbo_p, kbo_w, n_labels);
-    if (n_tgt > 0u) {
+    if (n_tgt > 0u && cfg->tgt == 1u) {
       for (u32 i = 0; i < n_labels; i++) {
         kbo_p[i] += n_tgt;
       }
@@ -2288,6 +2296,8 @@ static int fof_clausal_prepass_once(FolClause **cls, const u8 *ccnj, int ncl,
   // call and a stale table.
   thvm_kbo_set_persist(1u);
   thvm_kbo_invalidate();
+  thvm_lpo_set_persist(1u);
+  thvm_lpo_invalidate();
   // s2a (Vampire sine_to_age): compute the per-symbol SInE level table
   // over the input clauses and arm the cnf age lane so goal-distant
   // clauses are postponed.  THVM_ATP_S2A=<coeff> (0/unset = off).
@@ -2363,6 +2373,7 @@ static int fof_clausal_prepass_once(FolClause **cls, const u8 *ccnj, int ncl,
     if (c == NULL) {
       free(skip_cl);
       thvm_kbo_set_persist(0u);   // restore the safe per-call default
+      thvm_lpo_set_persist(0u);
       cnf_set_wall_deadline(0.0);
       free(kbo_w);
       free(kbo_p);
@@ -2422,6 +2433,9 @@ static int fof_clausal_prepass_once(FolClause **cls, const u8 *ccnj, int ncl,
     if (s->status == ATP_RUNNING && HEAP_NEXT < heap_lim) {
       cnf_unfold_definitions(s);
     }
+  }
+  if (s->status == ATP_RUNNING && cfg->slsq > 0u) {
+    cnf_arm_slsq(s, cfg->slsq);
   }
   // cnf_run with a wall guard and a heap guard: paramodulation storms
   // can flood the term arena (PUZ001+1 burned the whole 134M-cell
@@ -2485,6 +2499,7 @@ static int fof_clausal_prepass_once(FolClause **cls, const u8 *ccnj, int ncl,
     else if (cli_wall_now() - t0 > wall_left) tripped = "wall";
   }
   thvm_kbo_set_persist(0u);   // restore the safe per-call default
+  thvm_lpo_set_persist(0u);
   AtpStatus st = s->status;
   u32 steps = s->step;
   u32 nstore = s->n;
@@ -3887,7 +3902,7 @@ static void fof_sup_lane(FolClause **cls, const u8 *ccnj, int ncl, int oe_sat) {
     }
     nonhorn |= (npos > 1u);
   }
-  if (!nonhorn && fof_sup_mode() >= 2) {
+  if (!nonhorn && fof_sup_mode() == 2) {
     tp_giveup(TP_GATE_SUP_HORN);
   }
   if (oe_sat) {

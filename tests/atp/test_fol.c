@@ -3629,6 +3629,35 @@ int main(void) {
     cnf_free(s);
   }
 
+  TEST_BEGIN("fol/slsq-split-queue");
+  {
+    // cnf_arm_slsq assigns level 0 to negative goal P(a), level 1 to P(a) | Q(b),
+    // and remote (> cutoff 1) to unrelated R(c), then alternates buckets cleanly
+    // and closes the contradiction.
+    CnfState *s = cnf_init(64);
+    cnf_set_retain_dead(s);
+    FolClause *g = fol_clause_new(1);
+    g->lits[0] = (FolLit){ .atom = pred1(P_P, k(L_a)), .sign = 1 };
+    FolClause *c1 = fol_clause_new(2);
+    c1->lits[0] = (FolLit){ .atom = pred1(P_P, k(L_a)), .sign = 0 };
+    c1->lits[1] = (FolLit){ .atom = pred1(P_Q, k(L_b)), .sign = 1 };
+    FolClause *c2 = fol_clause_new(1);
+    c2->lits[0] = (FolLit){ .atom = pred1(P_Q, k(L_b)), .sign = 0 };
+    FolClause *far = fol_clause_new(1);
+    far->lits[0] = (FolLit){ .atom = pred1(P_R, k(L_c)), .sign = 0 };
+    CHECK(cnf_add_clause_goal(s, g, 1u) == 0);
+    CHECK(cnf_add_clause(s, c1) == 1);
+    CHECK(cnf_add_clause(s, c2) == 2);
+    CHECK(cnf_add_clause(s, far) == 3);
+    cnf_arm_slsq(s, 1u);
+    CHECK_EQ(s->slsq_cutoff, 1u);
+    CHECK_EQ(s->csine[0], 0u);
+    CHECK(s->csine[1] <= 1u);
+    CHECK(s->csine[3] > 1u);
+    CHECK_EQ(cnf_run(s), ATP_PROVED);
+    cnf_free(s);
+  }
+
   thvm_free();
   TEST_REPORT();
 }

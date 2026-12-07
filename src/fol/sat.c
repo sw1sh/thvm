@@ -726,9 +726,10 @@ static u32 cnf_apq_pop(CnfState *s) {
 static u16 cnf_term_sine_level(const CnfState *s, Term t) {
   if (term_tag(t) != TAG_CTR) return 0u;
   u32 lab = term_ext(t);
-  u16 best = (lab < s->s2a_n_labels &&
-              s->s2a_sym_slvl[lab] != ATP_REL_LEVEL_REMOTE)
-               ? (u16)s->s2a_sym_slvl[lab] : (u16)ATP_S2A_REMOTE_LVL;
+  u16 best = fol_label_is_eq(lab) ? 0u :
+             ((lab < s->s2a_n_labels &&
+               s->s2a_sym_slvl[lab] != ATP_REL_LEVEL_REMOTE)
+              ? (u16)s->s2a_sym_slvl[lab] : (u16)ATP_S2A_REMOTE_LVL);
   if (best > (u16)ATP_S2A_REMOTE_LVL) best = (u16)ATP_S2A_REMOTE_LVL;
   u32 n = term_ctr_n(t);
   for (u32 i = 0; i < n; i++) {
@@ -738,10 +739,12 @@ static u16 cnf_term_sine_level(const CnfState *s, Term t) {
   return best;
 }
 
-// s2a: per-clause SInE level = max over its literals' atoms.  0 when off
-// (byte-identical default: no table, no coefficient).
+// s2a / slsq: per-clause SInE level = max over its literals' atoms.  0 when off
+// (byte-identical default: no table, no coefficient or cutoff).
 static u16 cnf_clause_sine_level(const CnfState *s, const FolClause *c) {
-  if (s->s2a_coeff == 0u || s->s2a_sym_slvl == NULL) return 0u;
+  if ((s->s2a_coeff == 0u && s->slsq_cutoff == 0u) || s->s2a_sym_slvl == NULL) {
+    return 0u;
+  }
   u16 best = 0u;
   for (u32 i = 0; i < c->n_lits; i++) {
     u16 c2 = cnf_term_sine_level(s, c->lits[i].atom);
@@ -778,6 +781,176 @@ fn void cnf_set_sine_levels(CnfState *s, const u8 *levels, u32 n_labels,
     fprintf(stderr, "S2A(fof) armed coeff=%u: reached L0=%u L1=%u L2+=%u "
             "(unreached symbols -> REMOTE penalty)\n", coeff, h0, h1, hk);
   }
+}
+
+static void cnf_slsq_collect_term(Term t, u32 *syms, u32 *nsym, u32 max_syms,
+                                  u32 *max_lab, u32 depth) {
+  if (depth > 64u || term_tag(t) != TAG_CTR) {
+    return;
+  }
+  u32 lab = term_ext(t);
+  if (!fol_label_is_eq(lab)) {
+    if (lab > *max_lab) {
+      *max_lab = lab;
+    }
+    u8 seen = 0u;
+    for (u32 i = 0u; i < *nsym; i++) {
+      if (syms[i] == lab) {
+        seen = 1u;
+        break;
+      }
+    }
+    if (!seen && *nsym < max_syms) {
+      syms[(*nsym)++] = lab;
+    }
+  }
+  u32 n = term_ctr_n(t);
+  for (u32 i = 0u; i < n; i++) {
+    cnf_slsq_collect_term(term_ctr_at(t, i), syms, nsym, max_syms, max_lab,
+                          depth + 1u);
+  }
+}
+
+// Compute per-symbol SInE levels over the currently loaded clauses in `s`
+// (after TGT / preprocessing so TGT constants participate), arm Vampire's
+// sine_level_split_queue (cutoff `cutoff`), and stamp s->csine[i] on every
+// live clause.  Seeds from all-negative clauses (falling back to cgoal).
+fn void cnf_arm_slsq(CnfState *s, u32 cutoff) {
+  if (s == NULL) {
+    return;
+  }
+  s->slsq_cutoff = 0u;
+  s->slsq_turn = 0u;
+  if (cutoff == 0u || s->n == 0u) {
+    return;
+  }
+  enum { SLSQ_CS = 64 };
+  u32 ncl = s->n;
+  u32 (*csym)[SLSQ_CS] = (u32 (*)[SLSQ_CS])malloc((size_t)ncl * sizeof *csym);
+  u32 *csym_n = (u32 *)calloc((size_t)ncl, sizeof(u32));
+  if (csym == NULL || csym_n == NULL) {
+    free(csym);
+    free(csym_n);
+    return;
+  }
+  u32 max_lab = 0u;
+  for (u32 i = 0u; i < ncl; i++) {
+    const FolClause *c = s->clauses[i];
+    if (c == NULL) {
+      continue;
+    }
+    for (u32 li = 0u; li < c->n_lits; li++) {
+      cnf_slsq_collect_term(c->lits[li].atom, csym[i], &csym_n[i], SLSQ_CS,
+                            &max_lab, 0u);
+    }
+  }
+  u32 n_labels = max_lab + 1u;
+  if (n_labels == 0u || n_labels > (1u << 20)) {
+    free(csym);
+    free(csym_n);
+    return;
+  }
+  u32 *gen   = (u32 *)calloc((size_t)n_labels, sizeof(u32));
+  u8  *reach = (u8 *)calloc((size_t)n_labels, 1u);
+  u8  *lvl   = (u8 *)malloc((size_t)n_labels);
+  if (gen == NULL || reach == NULL || lvl == NULL) {
+    free(csym); free(csym_n); free(gen); free(reach); free(lvl);
+    return;
+  }
+  memset(lvl, ATP_REL_LEVEL_REMOTE, (size_t)n_labels);
+  for (u32 i = 0u; i < ncl; i++) {
+    for (u32 k = 0u; k < csym_n[i]; k++) {
+      gen[csym[i][k]]++;
+    }
+  }
+  u32 n_seed = 0u;
+  for (u32 pass = 0u; pass < 2u && n_seed == 0u; pass++) {
+    for (u32 i = 0u; i < ncl; i++) {
+      const FolClause *c = s->clauses[i];
+      if (c == NULL || c->n_lits == 0u) {
+        continue;
+      }
+      u8 sd = 0u;
+      if (pass == 0u) {
+        sd = 1u;
+        for (u32 li = 0u; li < c->n_lits; li++) {
+          if (!c->lits[li].sign) {
+            sd = 0u;
+            break;
+          }
+        }
+      } else {
+        sd = s->cgoal[i];
+      }
+      if (!sd) {
+        continue;
+      }
+      n_seed++;
+      for (u32 k = 0u; k < csym_n[i]; k++) {
+        u32 sy = csym[i][k];
+        if (lvl[sy] == ATP_REL_LEVEL_REMOTE) {
+          lvl[sy] = 0u;
+        }
+        reach[sy] = 1u;
+      }
+    }
+  }
+  if (n_seed > 0u) {
+    const u32 gt = 1u, rc = 64u;
+    const double tol = 1.5;
+    for (u32 rd = 0u; rd < 64u; rd++) {
+      u8 grew = 0u;
+      for (u32 i = 0u; i < ncl; i++) {
+        if (csym_n[i] == 0u) {
+          continue;
+        }
+        u32 min_all = 0xffffffffu, min_ex = 0xffffffffu;
+        for (u32 k = 0u; k < csym_n[i]; k++) {
+          u32 g = gen[csym[i][k]];
+          if (g < min_all) min_all = g;
+          if (g > gt && g < min_ex) min_ex = g;
+        }
+        u32 mingen = (min_ex <= rc) ? min_ex : min_all;
+        u8 hit = 0u;
+        for (u32 k = 0u; k < csym_n[i] && !hit; k++) {
+          u32 sy = csym[i][k];
+          if (!reach[sy]) continue;
+          if (gen[sy] <= gt || (double)gen[sy] <= tol * (double)mingen) {
+            hit = 1u;
+          }
+        }
+        if (!hit) {
+          continue;
+        }
+        for (u32 k = 0u; k < csym_n[i]; k++) {
+          u32 sy = csym[i][k];
+          if (lvl[sy] == ATP_REL_LEVEL_REMOTE) {
+            lvl[sy] = (u8)(rd + 1u);
+            reach[sy] = 1u;
+            grew = 1u;
+          }
+        }
+      }
+      if (!grew) {
+        break;
+      }
+    }
+    free(s->s2a_sym_slvl);
+    s->s2a_sym_slvl = lvl;
+    s->s2a_n_labels = n_labels;
+    s->slsq_cutoff  = cutoff;
+    for (u32 i = 0u; i < ncl; i++) {
+      if (s->clauses[i] != NULL) {
+        s->csine[i] = cnf_clause_sine_level(s, s->clauses[i]);
+      }
+    }
+    lvl = NULL;
+  }
+  free(csym);
+  free(csym_n);
+  free(gen);
+  free(reach);
+  free(lvl);
 }
 
 // Record one forward-demodulation step: `c` (owned from here on) is the
@@ -1963,7 +2136,7 @@ static KboCmp cnf_compare(const CnfState *s, Term lhs, Term rhs) {
   if (s == NULL) return KBO_UN;
   if (s->cnf_wpo != NULL) return (KboCmp)thvm_wpo(lhs, rhs, s->cnf_wpo);
   if (s->cnf_rpo != NULL) return (KboCmp)thvm_rpo(lhs, rhs, s->cnf_rpo);
-  if (s->cnf_lpo != NULL) return (KboCmp)thvm_lpo(lhs, rhs, s->cnf_lpo);
+  if (s->cnf_lpo != NULL) { g_cnf_kbo_calls++; return (KboCmp)thvm_lpo(lhs, rhs, s->cnf_lpo); }
   if (s->cnf_kbo != NULL) { g_cnf_kbo_calls++; return thvm_kbo(lhs, rhs, s->cnf_kbo); }
   return KBO_UN;
 }
@@ -2156,11 +2329,15 @@ static void cnf_reclaim(u64 mark, u64 gc_snap, u64 kbo_snap) {
     // sets thvm_kbo_set_persist(1)) so a reused loc must not silently
     // serve a stale weight/hash entry from before the collection.
     thvm_kbo_invalidate();
+    thvm_lpo_invalidate();
     return;
   }
   if (HEAP_NEXT > mark) {
     HEAP_NEXT = mark;
-    if (cnf_kbo_call_count() != kbo_snap) thvm_kbo_invalidate();
+    if (cnf_kbo_call_count() != kbo_snap) {
+      thvm_kbo_invalidate();
+      thvm_lpo_invalidate();
+    }
   }
 }
 
@@ -4644,6 +4821,55 @@ static u32 cnf_pop_passive(CnfState *s) {
   } else {
     age_turn = (s->age_ratio != 0u &&
                 (s->pick_count % s->age_ratio) == 0u) ? 1u : 0u;
+  }
+  if (s->slsq_cutoff > 0u) {
+    // Vampire slsq: split passive picks between bucket 0 (csine <= cutoff)
+    // and bucket 1 (csine > cutoff), alternating 1:1.  Fall back to the
+    // other bucket if the preferred bucket has no live passive clauses.
+    while (s->passive_head < s->n_passive) {
+      u32 id = s->passive[s->passive_head];
+      if (s->clauses[id] != NULL && !s->cpicked[id]) break;
+      s->passive_head++;
+    }
+    u8 want = s->slsq_turn;
+    s->slsq_turn ^= 1u;
+    for (u32 pass = 0u; pass < 2u; pass++) {
+      u8 b = pass == 0u ? want : (want ^ 1u);
+      u32 best_id = ~0u;
+      u32 best_pri = UINT32_MAX;
+      u32 best_age = UINT32_MAX;
+      for (u32 k = s->passive_head; k < s->n_passive; k++) {
+        u32 id = s->passive[k];
+        if (s->clauses[id] == NULL || s->cpicked[id]) continue;
+        u8 cb = (s->csine[id] <= s->slsq_cutoff) ? 0u : 1u;
+        if (cb != b) continue;
+        if (cnf_lrs_discard(s, id)) continue;
+        if (!cnf_is_active(s, id) && cnf_park(s, id)) continue;
+        if (age_turn) {
+          if (s->age_depth) {
+            u32 ag = s->cage[id];
+            u32 pr = s->cpri[id];
+            if (best_id == ~0u || ag < best_age ||
+                (ag == best_age && (pr < best_pri || (pr == best_pri && id < best_id)))) {
+              best_id = id; best_age = ag; best_pri = pr;
+            }
+          } else {
+            best_id = id;
+            break;
+          }
+        } else {
+          u32 pr = s->cpri[id];
+          if (best_id == ~0u || pr < best_pri || (pr == best_pri && id < best_id)) {
+            best_id = id; best_pri = pr;
+          }
+        }
+      }
+      if (best_id != ~0u) {
+        s->cpicked[best_id] = 1u;
+        return best_id;
+      }
+    }
+    return ~0u;
   }
   if (!age_turn) {
     for (;;) {

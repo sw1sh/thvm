@@ -518,12 +518,12 @@ enum { N_SCHED = (int)(sizeof(SCHEDULE) / sizeof(SCHEDULE[0])) };
 typedef struct { const char *lane; double sec; } SeqSlice;
 static const SeqSlice SEQ_UEQ[] = {
   {"twee-raw", 16.0},
-  {"fmb", 32.0},
+  {"fmb", 16.0},
   {"equals", 1.0},
   {"flatten-bare", 1.0},
-  {"unfold-tgt-bd", 48.0},
-  {"lpo-cap", 24.0},
-  {"encompass", 1.0},
+  {"unfold-tgt-bd", 24.0},
+  {"lpo-cap", 16.0},
+  {"encompass", 64.0},
   {"twee-freq", 2.0},
   {"horn-cd", 1.0},
   {"unfold-tgt-awr", 1.0},
@@ -541,15 +541,15 @@ static const SeqSlice SEQ_UEQ[] = {
 static const SeqSlice SEQ_REST[] = {
   {"wm", 1.0},
   {"fmb", 6.0},
-  {"sup-vamp", 24.0},
+  {"sup-vamp", 32.0},
   {"sup-tfa-native", 16.0},
   {"sup-noax", 4.0},
   {"tgt-fold", 1.0},
   {"sup-sine-urr", 4.0},
   {"sup-sine-tgt", 8.0},
-  {"sup-sine-inc", 16.0},
+  {"sup-sine-inc", 20.0},
   {"sup-unfold", 8.0},
-  {"sup-lpo-sos", 18.0},
+  {"sup-lpo-sos", 12.0},
   {"sup-sine-rev", 48.0},
   {"fof-avatar", 1.0},
   {"fof-selL", 1.0},
@@ -586,8 +586,8 @@ static const SeqSlice SEQ_TFF[] = {
   {"fof-avatar", 4.0},
   {"sup-vamp", 24.0},
   {"sup-pred", 2.0},
-  {"sup-native-sine", 32.0},
-  {"sup-native-sos", 28.0},
+  {"sup-native-sine", 28.0},
+  {"sup-native-sos", 24.0},
   {"sup-native-s2a", 16.0},
   {"fmb", 48.0},
   {"sup-grd-sac", 4.0},
@@ -1950,7 +1950,7 @@ int main(int argc, char **argv) {
       if (g_cli_relevance_ranked && *pre == '\0') {
         tp_giveup("no relevant TPTP formulas");
       }
-      if (tp_needs_clausal(pre) || fmb_slice_mode() || relevance.sine != NULL || relevance.mepo_limit > 0) {
+      if (tp_needs_clausal(pre) || fmb_slice_mode() || fof_sup_mode() == 3 || relevance.sine != NULL || relevance.mepo_limit > 0) {
         tp_fof_load(&tp, pre);
       } else if (fof_sup_mode() > 0) {
         tp_giveup(TP_GATE_SUP_UEQ);

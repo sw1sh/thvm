@@ -3057,6 +3057,11 @@ typedef struct {
   u8         *s2a_sym_slvl;
   u32         s2a_n_labels;
   u32         s2a_coeff;
+  // Vampire slsq (sine_level_split_queue): split passive picks between
+  // clauses with csine <= slsq_cutoff (bucket 0) and csine > slsq_cutoff
+  // (bucket 1), alternating 1:1.  0 = off (byte-identical default).
+  u32         slsq_cutoff;
+  u8          slsq_turn;
   // Frozen (rename-apart) literal copies, built once at store time --
   // the reusable TARGET side of subsumption.  malloc'd FolLit arrays,
   // freed by cnf_free.

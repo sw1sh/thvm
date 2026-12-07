@@ -567,7 +567,7 @@ atpClausalArguments[method_, maxSteps_] /; atpCompletionMethodQ[method] := atpCo
 
 atpClausalArguments[method_, _] := Module[{
     fsr, sos, order, relevance, mepo, sine = None, limit, strategy,
-    unfold, lrs, loop, bsr, urr, der, br, revPol, kws, ageQueue, nwc, fdMode, bdMode, sac, tgt, cond, goalTier, s2a, sineInc, arithAx, sortEnc,
+    unfold, lrs, loop, bsr, urr, der, br, revPol, kws, ageQueue, nwc, fdMode, bdMode, sac, tgt, cond, goalTier, s2a, slsq, sineInc, arithAx, sortEnc,
     awr, flags = 0, clausalFlags = 0, awrAge = 0, awrWt = 0, extended = None, args
 },
     fsr = Switch[atpMethodSubopt[method, "ForwardSubsumptionResolution", Automatic],
@@ -741,6 +741,15 @@ atpClausalArguments[method_, _] := Module[{
                 Throw[atpFailure[TFindProof::clausalorder, "SInEToAge", s2a], "TATPError"]
             ];
             If[ c > 0, flags = BitOr[flags, BitShiftLeft[c, 40]]];
+        ];
+    ];
+    slsq = atpMethodSubopt[method, "SInESplitCutoff", Automatic];
+    If[ slsq =!= Automatic,
+        With[{c = Switch[slsq, False | None, 0, _Integer /; 0 <= slsq <= 255, slsq, _, -1]},
+            If[ c < 0 || Replace[method, {name_, ___} :> name] =!= "Clausal",
+                Throw[atpFailure[TFindProof::clausalorder, "SInESplitCutoff", slsq], "TATPError"]
+            ];
+            If[ c > 0, flags = BitOr[flags, BitShiftLeft[c, 48]]];
         ];
     ];
     clausalFlags = flags;

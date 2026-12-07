@@ -182,6 +182,7 @@ typedef struct {
   u8  tff_guards;         // TF0 nonmonotonic sort encoding: 0 tags, 1 guard predicates, 2 native
   u8  goal_tier_mode;     // 0 engine default, 1 off, 2 on
   u32 s2a;                // sine_to_age coefficient (0 = off)
+  u32 slsq;               // sine_level_split_queue cutoff (0 = off)
   u32 nwc10;              // non-goal weight coefficient x10 (0 = default)
   u32 awr_age;
   u32 awr_wt;
@@ -323,6 +324,9 @@ static const char *tptp_solve(const char *text, double deadline, TptpSolveOption
       }
       if (options.s2a > 0u) {
         cfg.s2a = (long)options.s2a;
+      }
+      if (options.slsq > 0u) {
+        cfg.slsq = options.slsq;
       }
       if (options.awr_age > 0u || options.awr_wt > 0u) {
         cfg.awr_age = options.awr_age;
@@ -552,7 +556,7 @@ static int tptp_library_solve_config(WolframLibraryData libData, mint argc,
   mint avatar     = extended ? MArgument_getInteger(args[13]) : -1;
   mint flags      = flagged ? MArgument_getInteger(args[14]) : 0;
   u64  uflags     = (u64)flags;
-  u64  flag_mask  = (1ull << 48) - 1ull;
+  u64  flag_mask  = (1ull << 56) - 1ull;
   mint awr_age    = flagged ? MArgument_getInteger(args[15]) : 0;
   mint awr_wt     = flagged ? MArgument_getInteger(args[16]) : 0;
   if (fsr < 0 || fsr > 2 || limit < 0 || (u64)limit > UINT32_MAX ||
@@ -607,6 +611,7 @@ static int tptp_library_solve_config(WolframLibraryData libData, mint argc,
     .tff_guards = (u8)((uflags >> 34) & 3ull),
     .goal_tier_mode = (u8)((uflags >> 38) & 3ull),
     .s2a = (u32)((uflags >> 40) & 255ull),
+    .slsq = (u32)((uflags >> 48) & 255ull),
     .nwc10 = (u32)((uflags >> 14) & 4095ull),
     .awr_age = (u32)awr_age,
     .awr_wt = (u32)awr_wt,
