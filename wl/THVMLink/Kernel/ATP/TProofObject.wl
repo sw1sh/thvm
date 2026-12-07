@@ -103,7 +103,8 @@ tproofCanonicalRule[rule_String] := Switch[rule,
     "equality_resolution" | "destructive_equality_resolution", "EqualityResolution",
     "equality_factoring", "EqualityFactoring",
     "avatar_split_clause" | "avatar_definition" | "avatar_component", "AvatarSplit",
-    "avatar_contradiction_clause" | "avatar_sat_refutation", "AvatarRefutation",
+    "avatar_contradiction_clause", "AvatarContradictionClause",
+    "avatar_sat_refutation", "AvatarRefutation",
     "arithmetic_lemma", "ArithmeticLemma",
     "trichotomy", "Trichotomy",
     "definition" | "def_unfold" | "goal_definition" | "choice_axiom", "Definition",
@@ -296,21 +297,32 @@ tproofGroundBooleanQ[HoldForm[e_]] := tproofGroundBooleanQ[e]
 tproofGroundBooleanQ[True | False] := True
 tproofGroundBooleanQ[(And | Or | Not | Implies | Equivalent | Xor)[args___]] :=
     AllTrue[{args}, tproofGroundBooleanQ]
+tproofGroundBooleanQ[(Equal | Unequal)[a_, b_]] := FreeQ[{a, b}, _Pattern | _ForAll | _Exists | _Typed]
 tproofGroundBooleanQ[h_String[]] := True
 tproofGroundBooleanQ[h_String[args___]] := FreeQ[{args}, _Pattern | _ForAll | _Exists | _Typed]
 tproofGroundBooleanQ[_] := False
 
-tproofVerifyGroundStep[pForms_List, cForm_] := Module[{atoms = <||>, cvt},
+tproofVerifyGroundStep[pForms_List, cForm_] := Module[{atoms = <||>, norm, atomSym, cvt},
+    norm[("$sum")[a_, b_]] := "$sum" @@ Sort[{norm[a], norm[b]}];
+    norm[("$product")[a_, b_]] := "$product" @@ Sort[{norm[a], norm[b]}];
+    norm[h_[args___]] := norm[h] @@ (norm /@ {args});
+    norm[x_] := x;
+    atomSym[k_] := If[ KeyExistsQ[atoms, k],
+        atoms[k],
+        atoms[k] = Symbol["$tproofAtom" <> ToString[Length[atoms] + 1]]
+    ];
     cvt[HoldForm[x_]] := cvt[x];
     cvt[True] := True;
     cvt[False] := False;
-    cvt[Not[x_]] := Not[cvt[x]];
-    cvt[And[xs__]] := And @@ (cvt /@ {xs});
-    cvt[Or[xs__]] := Or @@ (cvt /@ {xs});
-    cvt[Implies[x_, y_]] := Implies[cvt[x], cvt[y]];
-    cvt[Equivalent[x_, y_]] := Equivalent[cvt[x], cvt[y]];
-    cvt[Xor[x_, y_]] := Xor[cvt[x], cvt[y]];
-    cvt[a_] := Lookup[atoms, Key[a], atoms[a] = Symbol["$tproofAtom" <> ToString[Length[atoms] + 1]]];
+    cvt[HoldPattern[Not[x_]]] := Not[cvt[x]];
+    cvt[HoldPattern[And[xs__]]] := And @@ (cvt /@ {xs});
+    cvt[HoldPattern[Or[xs__]]] := Or @@ (cvt /@ {xs});
+    cvt[HoldPattern[Implies[x_, y_]]] := Implies[cvt[x], cvt[y]];
+    cvt[HoldPattern[Equivalent[x_, y_]]] := Equivalent[cvt[x], cvt[y]];
+    cvt[HoldPattern[Xor[x_, y_]]] := Xor[cvt[x], cvt[y]];
+    cvt[HoldPattern[Unequal[a_, b_]]] := Not[cvt[Equal[a, b]]];
+    cvt[HoldPattern[Equal[a_, b_]]] := atomSym[Equal @@ Sort[{norm[a], norm[b]}]];
+    cvt[a_] := atomSym[norm[a]];
     TrueQ[Quiet[TautologyQ[Implies[And @@ (cvt /@ pForms), cvt[cForm]]]]]
 ]
 
@@ -351,12 +363,16 @@ tproofVerifyGeneral[a_Association] := Catch[
         steps = Lookup[a, "Steps", <||>],
         seen = <||>,
         semChecks = 0,
-        keys, hasConc
+        keys, hasConc, avatarGuarded
     },
         keys = Keys[steps];
         If[ keys === {},
             Throw[Failure["ProofVerificationFailed", <|"Reason" -> "Proof contains no steps."|>], "VerifyErr"]
         ];
+        avatarGuarded = Association @ Map[# -> True &, Flatten[Cases[
+            Values[steps],
+            KeyValuePattern["Proof" -> KeyValuePattern[{"Rule" -> "AvatarContradictionClause", "Inputs" -> ins_List}]] :> ins
+        ], 1]];
         If[ proofType === "FiniteModel",
             With[{m = Lookup[a, "Model", None]},
                 If[ ! AssociationQ[m] || ! ListQ[Lookup[m, "Domain", None]] || Length[m["Domain"]] === 0,
@@ -388,11 +404,11 @@ tproofVerifyGeneral[a_Association] := Catch[
                                 |>], "VerifyErr"]
                             ]
                         ], ins];
-                        (* 2. Parent arity sanity for core rules. *)
-                        If[ MemberQ[{"Resolution", "Superposition"}, rule] && Length[ins] < 2,
+                        (* 2. Parent arity sanity for core rules (self-resolution / self-superposition may cite one parent). *)
+                        If[ MemberQ[{"Resolution", "Superposition", "Factoring", "EqualityResolution", "EqualityFactoring"}, rule] && Length[ins] < 1,
                             Throw[Failure["ProofVerificationFailed", <|
                                 "Step" -> k, "Rule" -> rule,
-                                "Reason" -> rule <> " requires at least two parent steps."
+                                "Reason" -> rule <> " requires at least one parent step."
                             |>], "VerifyErr"]
                         ];
                         (* 3. Arithmetic certificate replay check. *)
@@ -406,8 +422,9 @@ tproofVerifyGeneral[a_Association] := Catch[
                                 semChecks++
                             ]
                         ];
-                        (* 4. Ground propositional entailment check when applicable. *)
+                        (* 4. Ground propositional entailment check when applicable (skip AVATAR branch-guarded steps). *)
                         If[ MemberQ[{"Resolution", "Factoring", "AvatarRefutation", "SubsumptionResolution", "UnitResultingResolution"}, rule] &&
+                            ! KeyExistsQ[avatarGuarded, k] &&
                             Length[ins] >= 1 && AllTrue[ins, KeyExistsQ[steps, #] &] &&
                             tproofGroundBooleanQ[row["Statement"]] &&
                             AllTrue[ins, tproofGroundBooleanQ[steps[#]["Statement"]] &],
