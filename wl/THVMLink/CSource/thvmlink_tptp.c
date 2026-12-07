@@ -55,6 +55,7 @@ static void tptp_reset(void) {
   g_i10_tff = 0;
   g_i10_alloc_tick = 0;
   g_tfa_axiom_mode = 0;
+  g_tff_sort_guards = 0;
   g_tv_cert = NULL;
   g_te_out = (TpBuf){0};
   g_tff_proof_out = (TpBuf){0};
@@ -169,6 +170,7 @@ typedef struct {
   u8  fd_mode;            // forward demodulation: 0 all, 1 preordered, 2 off
   u8  bd_mode;            // backward demodulation: 0 all, 1 preordered, 2 off
   u8  tfa_axioms;         // TFA theory axioms: 0 all, 1 order only, 2 none
+  u8  tff_guards;         // TF0 nonmonotonic sort encoding: 0 tags, 1 guard predicates
   u32 nwc10;              // non-goal weight coefficient x10 (0 = default)
   u32 awr_age;
   u32 awr_wt;
@@ -188,6 +190,7 @@ static const char *tptp_solve(const char *text, double deadline, TptpSolveOption
   FofRelevance relevance = options.relevance;
   int plain_tff = 0;
   g_tfa_axiom_mode = (int)options.tfa_axioms;
+  g_tff_sort_guards = (int)options.tff_guards;
   if (thf_has_record(pre)) {
     pre = thf_encode(pre);
   } else if (tff_has_record(pre)) {
@@ -513,7 +516,7 @@ static int tptp_library_solve_config(WolframLibraryData libData, mint argc,
   mint avatar     = extended ? MArgument_getInteger(args[13]) : -1;
   mint flags      = flagged ? MArgument_getInteger(args[14]) : 0;
   u64  uflags     = (u64)flags;
-  u64  flag_mask  = ((1ull << 30) - 1ull) | (3ull << 32);
+  u64  flag_mask  = ((1ull << 30) - 1ull) | (7ull << 32);
   mint awr_age    = flagged ? MArgument_getInteger(args[15]) : 0;
   mint awr_wt     = flagged ? MArgument_getInteger(args[16]) : 0;
   if (fsr < 0 || fsr > 2 || limit < 0 || (u64)limit > UINT32_MAX ||
@@ -531,7 +534,7 @@ static int tptp_library_solve_config(WolframLibraryData libData, mint argc,
       (((uflags >> 32) & 3ull) > 2ull) ||
       awr_age < 0 || (u64)awr_age > UINT32_MAX ||
       awr_wt < 0 || (u64)awr_wt > UINT32_MAX ||
-      (strategy == TPTP_STRATEGY_DEFAULT && (select >= 0 || avatar >= 0 || (uflags & ~(3ull << 32)) != 0ull || awr_age > 0 || awr_wt > 0)) ||
+      (strategy == TPTP_STRATEGY_DEFAULT && (select >= 0 || avatar >= 0 || (uflags & ~(7ull << 32)) != 0ull || awr_age > 0 || awr_wt > 0)) ||
       (strategy == TPTP_STRATEGY_GOAL_PREDICATES && (limit > 0 || tol != 0.0))) {
     libData->UTF8String_disown(MArgument_getUTF8String(args[0]));
     return LIBRARY_FUNCTION_ERROR;
@@ -560,6 +563,7 @@ static int tptp_library_solve_config(WolframLibraryData libData, mint argc,
     .fd_mode = (u8)((uflags >> 26) & 3ull),
     .bd_mode = (u8)((uflags >> 28) & 3ull),
     .tfa_axioms = (u8)((uflags >> 32) & 3ull),
+    .tff_guards = (u8)((uflags >> 34) & 1ull),
     .nwc10 = (u32)((uflags >> 14) & 4095ull),
     .awr_age = (u32)awr_age,
     .awr_wt = (u32)awr_wt,

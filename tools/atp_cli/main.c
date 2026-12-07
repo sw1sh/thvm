@@ -466,6 +466,13 @@ static const SchedSlice SCHEDULE[] = {
   // and slow the plain proofs, so they race as their own lane.  =2 exits
   // immediately on input without thf() records.
   {"thf-comp", "--fof-slice=2 --thf-comprehension=2", 0.0},
+  // Orthogonal Vampire-derived superposition lanes (fof_split.c FOF_SUP_VAMP,
+  // CLS guard-predicate sort erasure, SInE+URR, ground-eval TFA, and capped LPO).
+  {"sup-vamp", "--fof-sup=1 --fof-sup-only=vamp", 0.0},
+  {"sup-grd",  "--fof-sup=1 --fof-sup-only=sup-av --tff-guards=1 --fol-select=5 --fol-fsr=1 --fol-awr=1:1 --fol-avatar=1", 0.0},
+  {"sup-sine-urr", "--fof-sup=1 --fof-sup-only=sup-sine --formula-sine-tolerance=1.5 --formula-sine-depth=1 --formula-sine-generality=0 --fol-der=1 --fol-sos=2 --fol-select=4 --fol-fsr=1 --fol-urr=2 --fol-br=0 --fol-awr=1:4 --fol-avatar=1", 0.0},
+  {"sup-noax", "--fof-sup=1 --fof-sup-only=sup-av --tfa-axioms=2 --fol-select=5 --fol-fsr=1 --fol-avatar=0", 0.0},
+  {"lpo-cap",  "--ord=lpo --sym-prec=reverse-frequency --preset=none --horn=0 --cp-weight=0 --awr=1:32 --backward-demod --forward-subsume --max-term-size=150 --fof-sat=0", 0.0},
   // The superposition lane (fof_split.c FOF_SUP_SCHEDULE): on CNF/FOF
   // input, clausal superposition attempts (Discount loop, AVATAR) share
   // the slice's wall; unit-equality input exits at once.  Last of the
@@ -501,6 +508,7 @@ static const SeqSlice SEQ_UEQ[] = {
   {"fmb", 6.0},
   {"equals", 1.0},
   {"flatten-bare", 1.0},
+  {"lpo-cap", 18.0},
   {"encompass", 1.0},
   {"twee-freq", 2.0},
   {"horn-cd", 1.0},
@@ -520,6 +528,9 @@ static const SeqSlice SEQ_UEQ[] = {
 static const SeqSlice SEQ_REST[] = {
   {"wm", 1.0},
   {"fmb", 6.0},
+  {"sup-vamp", 24.0},
+  {"sup-noax", 4.0},
+  {"sup-sine-urr", 4.0},
   {"tgt-fold", 1.0},
   {"fof-avatar", 1.0},
   {"fof-selL", 1.0},
@@ -554,6 +565,8 @@ static const SeqSlice SEQ_REST[] = {
 // introduces its equality encoding.
 static const SeqSlice SEQ_TFF[] = {
   {"fof-avatar", 4.0},
+  {"sup-vamp", 36.0},
+  {"sup-grd", 4.0},
   {"fof-selL", 4.0},
   {"sup-pred", 2.0},
   {"tgt-sel", 2.0},

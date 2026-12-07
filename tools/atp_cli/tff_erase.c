@@ -73,6 +73,9 @@ static I10Vec    g_te_bad;      // nonmonotonic sorts, as found
 static I10StrSet g_te_bad_set;
 static I10StrMap g_te_tag;      // nonmonotonic sort -> 1 + index into g_te_tagfn
 static I10Vec    g_te_tagfn;
+static int       g_tff_sort_guards = 0;   // 1 = CLS guard predicates instead of tag functions
+static int       g_te_guards = 0;         // active guard-predicate mode for the current erase
+static int       g_te_free_naked = 0;     // pass-1 found an unbound naked equality variable
 static TpBuf     g_te_out;
 static u64       g_te_text;     // hash of the text read, the arithmetic decision's memo key
 // Arithmetic: numerals (internal names \x01...) and theory symbols (\x02...)
@@ -787,18 +790,98 @@ static void te_put_tagged(TeWalk *w, const char *tag, const char *var) {
   te_put(w, ")");
 }
 
+static int te_guard_mode(void) {
+#ifndef THVM_TPTP_EMBEDDED
+  const char *e = getenv("THVM_TFF_GUARDS");
+  if (e != NULL && e[0] != '\0') {
+    return atoi(e) != 0;
+  }
+#endif
+  return g_tff_sort_guards != 0;
+}
+
+// Does bound variable `v` (under quantifier kind `ex` at polarity `bp`) occur
+// as a whole side of a positive equality in some copy of `f`?
+static int te_var_naked_in(const I10Form *f, const I10Name *v,
+                           int ex, int bp, int rel_neg, int rel_both) {
+  switch (f->kind) {
+    case I10F_LIT: {
+      const I10Atom *a = f->lit->a;
+      if (!a->eq) {
+        return 0;
+      }
+      if (a->l->var != v && a->r->var != v) {
+        return 0;
+      }
+      int ep = f->lit->neg ? -1 : 1;
+      int rel = rel_both ? 0 : (((rel_neg & 1) != 0) ? -ep : ep);
+      return ex ? (bp <= 0 && rel <= 0) : (bp >= 0 && rel >= 0);
+    }
+    case I10F_NOT:
+      return te_var_naked_in(f->k[0], v, ex, bp, rel_neg + 1, rel_both);
+    case I10F_AND:
+    case I10F_OR:
+      for (int i = 0; i < f->n; i++) {
+        if (te_var_naked_in(f->k[i], v, ex, bp, rel_neg, rel_both)) {
+          return 1;
+        }
+      }
+      return 0;
+    case I10F_EQUIV:
+      return te_var_naked_in(f->k[0], v, ex, bp, rel_neg, rel_both + 1) ||
+             te_var_naked_in(f->k[1], v, ex, bp, rel_neg, rel_both + 1);
+    case I10F_CONN:
+      switch (f->conn) {
+        case I10C_IMPLIES:
+          return te_var_naked_in(f->k[0], v, ex, bp, rel_neg + 1, rel_both) ||
+                 te_var_naked_in(f->k[1], v, ex, bp, rel_neg, rel_both);
+        case I10C_FOLLOWS:
+          return te_var_naked_in(f->k[1], v, ex, bp, rel_neg + 1, rel_both) ||
+                 te_var_naked_in(f->k[0], v, ex, bp, rel_neg, rel_both);
+        case I10C_XOR:
+          return te_var_naked_in(f->k[0], v, ex, bp, rel_neg, rel_both + 1) ||
+                 te_var_naked_in(f->k[1], v, ex, bp, rel_neg, rel_both + 1);
+        default:
+          return te_var_naked_in(f->k[0], v, ex, bp, rel_neg + 1, rel_both) ||
+                 te_var_naked_in(f->k[1], v, ex, bp, rel_neg + 1, rel_both);
+      }
+    case I10F_ALL:
+    case I10F_EX:
+      for (int i = 0; i < f->vs.n; i++) {
+        if (f->vs.v[i] == v) {
+          return 0;   // shadowed by inner binder
+        }
+      }
+      return te_var_naked_in(f->k[0], v, ex, bp, rel_neg, rel_both);
+    default:
+      return 0;
+  }
+}
+
 static void te_side(TeWalk *w, const I10Term *t, int ep) {
   if (!w->typed_output && t->var != NULL && !te_theory_sort(te_var_sort(t->var)) &&
       te_naked(w, t->var, ep)) {
     const char *s = te_var_sort(t->var);
     if (w->out == NULL) {
+      int bound = 0;
+      for (int i = w->bind.n - 1; i >= 0; i--) {
+        if (((const TeBind *)w->bind.v[i])->v == t->var) {
+          bound = 1;
+          break;
+        }
+      }
+      if (!bound) {
+        g_te_free_naked = 1;
+      }
       te_note(&g_te_bad, &g_te_bad_set, s);
       return;
     }
-    const char *tag = te_tag_of(s);
-    if (tag != NULL) {
-      te_put_tagged(w, tag, t->var->base);
-      return;
+    if (!g_te_guards) {
+      const char *tag = te_tag_of(s);
+      if (tag != NULL) {
+        te_put_tagged(w, tag, t->var->base);
+        return;
+      }
     }
   }
   te_put_term(w, t);
@@ -847,16 +930,25 @@ static void te_quant(TeWalk *w, const I10Form *f) {
   }
   te_put(w, "] : ");
   int guards = 0;
-  for (int i = 0; i < f->vs.n && !w->typed_output && may_ex && w->out != NULL; i++) {
+  for (int i = 0; i < f->vs.n && !w->typed_output && w->out != NULL; i++) {
     const char *tag = te_tag_of(te_var_sort(f->vs.v[i]));
     if (tag == NULL) {
       continue;
     }
-    te_put(w, (guards > 0) ? " & " : ex ? "(" : "((");
-    te_put_tagged(w, tag, f->vs.v[i]->base);
-    te_put(w, " = ");
-    te_put(w, f->vs.v[i]->base);
-    guards++;
+    if (g_te_guards) {
+      if (!may_ex && !te_var_naked_in(f->k[0], f->vs.v[i], ex, bp, 0, 0)) {
+        continue;
+      }
+      te_put(w, (guards > 0) ? " & " : ex ? "(" : "((");
+      te_put_tagged(w, tag, f->vs.v[i]->base);
+      guards++;
+    } else if (may_ex) {
+      te_put(w, (guards > 0) ? " & " : ex ? "(" : "((");
+      te_put_tagged(w, tag, f->vs.v[i]->base);
+      te_put(w, " = ");
+      te_put(w, f->vs.v[i]->base);
+      guards++;
+    }
   }
   if (guards > 0) {
     te_put(w, ex ? " & " : ") => ");
@@ -972,7 +1064,8 @@ static void te_put_tag_axioms(TpBuf *b, const char *s, const char *tag) {
       }
       tp_buf_put(b, "] : ", 4);
     }
-    const char *t = i10_fmt("%s(%s) = %s).\n", tag, app.s, app.s);
+    const char *t = g_te_guards ? i10_fmt("%s(%s)).\n", tag, app.s)
+                                : i10_fmt("%s(%s) = %s).\n", tag, app.s, app.s);
     tp_buf_put(b, t, strlen(t));
     free(app.s);
   }
@@ -981,7 +1074,8 @@ static void te_put_tag_axioms(TpBuf *b, const char *s, const char *tag) {
     prov_intro_note(rec, i10_fmt("introduced(definition, [new_symbols(definition, [%s])])", tag));
     tp_buf_put(b, "fof(", 4);
     te_put_name(b, rec, 1);
-    const char *t = i10_fmt(", axiom, ? [X] : %s(X) = X).\n", tag);
+    const char *t = g_te_guards ? i10_fmt(", axiom, ? [X] : %s(X)).\n", tag)
+                                : i10_fmt(", axiom, ? [X] : %s(X) = X).\n", tag);
     tp_buf_put(b, t, strlen(t));
   }
 }
@@ -1340,6 +1434,7 @@ __attribute__((noinline)) static void te_run(const char *text, FofRelevance rele
       }
     }
   }
+  g_te_guards = (te_guard_mode() && !g_te_free_naked && domains.tag == NULL) ? 1 : 0;
   for (int i = 0; i < g_te_bad.n; i++) {
     const char *s = (const char *)g_te_bad.v[i];
     const char *base = (strcmp(s, "$i") == 0) ? "tag_i"
@@ -1423,6 +1518,8 @@ static char *tff_erase_relevance(char *text, FofRelevance relevance) {
   memset(&g_te_bad_set, 0, sizeof g_te_bad_set);
   memset(&g_te_tag, 0, sizeof g_te_tag);
   memset(&g_te_tagfn, 0, sizeof g_te_tagfn);
+  g_te_guards = 0;
+  g_te_free_naked = 0;
   memset(&g_te_out, 0, sizeof g_te_out);
   memset(&g_te_fof, 0, sizeof g_te_fof);
   memset(&g_te_fofname, 0, sizeof g_te_fofname);

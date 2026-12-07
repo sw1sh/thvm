@@ -1276,6 +1276,56 @@ static void test_clausal_precedence(void) {
   fol_clause_free(target);
 }
 
+static void test_guard_predicate_encoding(void) {
+  char why[512];
+  setenv("THVM_TFF_GUARDS", "1", 1);
+  setenv("THVM_ATP_TYPED_PROOF", "1", 1);
+  g_cli_want_proof = 1;
+  const char *sat_prob =
+      "tff(s1_t,type,s1:$tType). tff(s2_t,type,s2:$tType)."
+      "tff(a_t,type,a:s1). tff(b_t,type,b:s2). tff(c_t,type,c:s2)."
+      "tff(ax1,axiom,! [X:s1] : X = a)."
+      "tff(ax2,axiom,b != c).";
+  char *erased = erase(sat_prob, why, sizeof why);
+  check(erased != NULL && strstr(erased, "tag_s1(X)") != NULL &&
+        strstr(erased, "tag_s1(a)).") != NULL &&
+        strstr(erased, "tag_s1(X) =") == NULL &&
+        strstr(erased, "tag_s1(a) = a") == NULL,
+        "guard-predicate erase", "emits predicate guards without tag equations");
+  free(erased);
+  i10_arena_free();
+
+  // Lifting a guard-predicate proof back to typed TFF.
+  const char *thm_prob =
+      "tff(s1_t,type,s1:$tType). tff(s2_t,type,s2:$tType)."
+      "tff(a_t,type,a:s1). tff(b_t,type,b:s1). tff(c_t,type,c:s2)."
+      "tff(ax1,axiom,! [X:s1] : X = a)."
+      "tff(ax2,axiom,c = c)."
+      "tff(goal,conjecture,b = a).";
+  char *erased2 = erase(thm_prob, why, sizeof why);
+  check(erased2 != NULL && g_prov_lift != NULL,
+        "guard-predicate lift setup", "keeps signature for typed lift");
+  if (erased2 != NULL && g_prov_lift != NULL) {
+    const char *trace = "% SZS output start Proof for input\n"
+        "fof(f0, axiom, ! [X] : (tag_s1(X) => X = a), file('input', ax1)).\n"
+        "fof(f1, axiom, tag_s1(b), introduced(definition, [new_symbols(definition, [tag_s1])])).\n"
+        "fof(f2, negated_conjecture, b != a, file('input', goal)).\n"
+        "cnf(c0, plain, ~tag_s1(X) | X = a, inference(clausify, [status(thm)], [f0])).\n"
+        "cnf(c1, plain, b = a, inference(resolution, [status(thm)], [c0, f1])).\n"
+        "cnf(c2, plain, $false, inference(resolution, [status(thm)], [c1, f2])).\n"
+        "% SZS output end Proof for input\n";
+    char *lifted = tff_proof_lift(trace);
+    check(lifted != NULL && strstr(lifted, "tag_s1") == NULL &&
+          strstr(lifted, "tff(f1, plain, $true, introduced(tautology, []))") != NULL &&
+          strstr(lifted, "tff(c0, plain, (! [X:s1] : X = a),") != NULL,
+          "guard-predicate lift", "erases guard predicates and marks axioms tautology");
+    free(lifted);
+  }
+  free(erased2);
+  i10_arena_free();
+  unsetenv("THVM_TFF_GUARDS");
+}
+
 int main(int argc, char **argv) {
   if (argc == 3 && strcmp(argv[1], "--erase") == 0) {
     return print_erased(argv[2]);
@@ -1297,6 +1347,7 @@ int main(int argc, char **argv) {
   test_typed_dead_skolem_prune();
   test_typed_ground_avatar_inline();
   test_clausal_precedence();
+  test_guard_predicate_encoding();
   printf("test_atp_tff: %d checks, %d failed\n", g_checks, g_fails);
   return g_fails != 0;
 }

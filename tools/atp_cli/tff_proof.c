@@ -210,6 +210,17 @@ static I10Form *tff_proof_form(TffProof *proof, I10Form *form, int depth) {
   }
   if (form->kind == I10F_LIT) {
     I10Atom *a = form->lit->a;
+    if (g_te_guards && !a->eq && a->l->fun != NULL) {
+      int tag = *i10_sm_slot(&proof->tags, a->l->fun->name->base);
+      if (tag != 0) {
+        if (a->l->nargs != 1) {
+          tff_proof_fail();
+        }
+        TffProofValue inner = tff_proof_term(proof, a->l->args[0], 0);
+        tff_proof_same(proof, inner, (TffProofValue){0, (const char *)g_te_bad.v[tag - 1]});
+        return form->lit->neg ? i10_ffalse() : i10_ftrue();
+      }
+    }
     int was_reflexive = a->eq && i10_eq_term(a->l, a->r);
     TffProofValue lhs = tff_proof_term(proof, a->l, 0);
     TffProofValue rhs = a->eq ? tff_proof_term(proof, a->r, 0)
@@ -231,6 +242,14 @@ static I10Form *tff_proof_fold(I10Form *f) {
     f->k[i] = tff_proof_fold(f->k[i]);
   }
   switch (f->kind) {
+    case I10F_NOT:
+      if (i10_is_true(f->k[0])) {
+        return i10_ffalse();
+      }
+      if (i10_is_false(f->k[0])) {
+        return i10_ftrue();
+      }
+      break;
     case I10F_AND:
     case I10F_OR: {
       int n = 0;
@@ -316,15 +335,22 @@ static int tff_proof_tag_axiom(const TffProofRecord *rec) {
     return 0;
   }
   I10Form *f = rec->form;
-  while (f->kind == I10F_ALL) {
+  while (f->kind == I10F_ALL || (g_te_guards && f->kind == I10F_EX)) {
     f = f->k[0];
   }
-  if (f->kind != I10F_LIT || f->lit->neg || !f->lit->a->eq) {
+  if (f->kind != I10F_LIT || f->lit->neg) {
     return 0;
   }
   I10Term *left = f->lit->a->l;
-  if (left->fun == NULL || left->nargs != 1 || !i10_eq_term(left->args[0], f->lit->a->r)) {
-    return 0;
+  if (g_te_guards) {
+    if (f->lit->a->eq || left->fun == NULL || left->nargs != 1) {
+      return 0;
+    }
+  } else {
+    if (!f->lit->a->eq || left->fun == NULL || left->nargs != 1 ||
+        !i10_eq_term(left->args[0], f->lit->a->r)) {
+      return 0;
+    }
   }
   const char *name = left->fun->name->base;
   int found = 0;
@@ -1201,7 +1227,7 @@ static char *tff_proof_lift(const char *text) {
       tff_proof_text(out, i10_fmt("], [%s]))", r->skolem_parent));
     } else if (r->tag_axiom) {
       const I10Form *f = r->form;
-      while (f->kind == I10F_ALL) {
+      while (f->kind == I10F_ALL || (g_te_guards && f->kind == I10F_EX)) {
         f = f->k[0];
       }
       if (!i10_is_true(f)) {

@@ -3171,6 +3171,34 @@ static const FofPpCfg FOF_SUP_SCHEDULE[] = {
   {.name = "sup-goal", .select = 3, .sp = FOF_SP_REVERSE_FREQUENCY, .spb = FOF_SPB_GOAL,
    .sup = 1, .discount = 1, .awr_age = 1, .awr_wt = 5, .goal_tier = 1, .sine = 512, .share = 0.08},
 };
+// Orthogonal Vampire-derived clausal superposition portfolio (--fof-sup-only=vamp):
+// runs all 8 complementary regimes in one process with shared clausification.
+static const FofPpCfg FOF_SUP_VAMP[] = {
+  {.name = "vamp-lrg", .select = CNF_SELECT_LARGEST, .avatar = 1, .sup = 1,
+   .discount = 1, .fsr = 1, .unfold_defs = 1, .awr_age = 3, .awr_wt = 1,
+   .goal_tier = -1, .sine = 512, .share = 0.14},
+  {.name = "vamp-n10", .select = CNF_SELECT_NEG_EQ_LARGEST_ANY, .avatar = 1, .sup = 1,
+   .discount = 1, .fsr = 1, .awr_age = 1, .awr_wt = 1,
+   .goal_tier = -1, .sine = 512, .share = 0.12},
+  {.name = "vamp-n10w", .select = CNF_SELECT_NEG_EQ_LARGEST_ANY, .avatar = 1, .sup = 1,
+   .discount = 1, .fsr = 1, .awr_age = 1, .awr_wt = 50, .nwc10 = 20u,
+   .goal_tier = -1, .sine = 512, .share = 0.12},
+  {.name = "vamp-urr", .select = CNF_SELECT_LARGEST, .avatar = 1, .sup = 1,
+   .discount = 1, .fsr = 1, .bsr = 1, .urr = 2, .awr_age = 3, .awr_wt = 1,
+   .goal_tier = -1, .sine = 512, .share = 0.12},
+  {.name = "vamp-sos", .select = CNF_SELECT_NEG_LARGEST, .avatar = 0, .sup = 1,
+   .discount = 1, .fsr = 1, .sos = FOF_SOS_ACTIVE_AXIOMS, .awr_age = 1, .awr_wt = 1,
+   .goal_tier = -1, .sine = 512, .share = 0.12},
+  {.name = "vamp-lpo", .select = CNF_SELECT_NEG_EQ_LARGEST, .avatar = 0, .sup = 1,
+   .discount = 0, .lpo = 1, .sp = FOF_SP_ARITY, .fsr = 1, .awr_age = 1, .awr_wt = 1,
+   .goal_tier = -1, .sine = 512, .share = 0.14},
+  {.name = "vamp-pre", .select = CNF_SELECT_NEG_EQ_LARGEST_ANY, .avatar = 1, .sup = 1,
+   .discount = 1, .fsr = 1, .fd_mode = 1, .bd_mode = 1, .awr_age = 1, .awr_wt = 10,
+   .goal_tier = -1, .sine = 512, .share = 0.12},
+  {.name = "vamp-pre0", .select = CNF_SELECT_NEG_EQ_LARGEST, .avatar = 0, .sup = 1,
+   .discount = 1, .fsr = 1, .fd_mode = 1, .bd_mode = 1, .awr_age = 1, .awr_wt = 1,
+   .goal_tier = -1, .sine = 512, .share = 0.12},
+};
 static const FofPpCfg FOF_SUP_PREDICATES = {
   .name = "sup-pred", .select = CNF_SELECT_NONE, .avatar = 1, .sup = 1,
   .discount = 1, .awr_age = 1, .awr_wt = 4, .goal_tier = -1,
@@ -3278,17 +3306,30 @@ static int fof_sup_run(FolClause **cls, const u8 *ccnj, int ncl) {
     c.share = 1.0;
     return fof_clausal_prepass(cls, ccnj, ncl, &c);
   }
-  int    n     = (int)(sizeof FOF_SUP_SCHEDULE / sizeof FOF_SUP_SCHEDULE[0]);
+  const FofPpCfg *sched = FOF_SUP_SCHEDULE;
+  int n = (int)(sizeof FOF_SUP_SCHEDULE / sizeof FOF_SUP_SCHEDULE[0]);
+  int is_vamp = 0;
+  if (only != NULL && strcmp(only, "vamp") == 0) {
+    sched = FOF_SUP_VAMP;
+    n = (int)(sizeof FOF_SUP_VAMP / sizeof FOF_SUP_VAMP[0]);
+    only = NULL;
+    is_vamp = 1;
+  } else if (only != NULL && strncmp(only, "vamp-", 5) == 0) {
+    sched = FOF_SUP_VAMP;
+    n = (int)(sizeof FOF_SUP_VAMP / sizeof FOF_SUP_VAMP[0]);
+    is_vamp = 1;
+  }
   double wall0 = g_cli_wall_sec - (cli_wall_now() - g_cli_main_t0);
   double total = 0.0;
   for (int k = 0; k < n; k++) {
-    total += FOF_SUP_SCHEDULE[k].share;
+    total += sched[k].share;
   }
+  double min_left = is_vamp ? 0.05 : 0.5;
   for (int k = 0; k < n; k++) {
-    FofPpCfg c = FOF_SUP_SCHEDULE[k];
+    FofPpCfg c = sched[k];
     if (only != NULL && strcmp(only, c.name) != 0) continue;
     double left = g_cli_wall_sec - (cli_wall_now() - g_cli_main_t0);
-    if (left < 0.5) break;
+    if (left < min_left) break;
     double want = (only != NULL) ? left : c.share / total * wall0;
     c.share = (want < left && k + 1 < n) ? want / left : 1.0;
     fof_apply_order(&c, &order);

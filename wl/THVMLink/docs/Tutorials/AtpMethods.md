@@ -302,6 +302,12 @@ direction.
 (`"All"`, default; `"Order"`, strict total order and successor axioms
 only without ring equations; or `None`, ground evaluation only, matching
 Vampire's `-tha off`).
+`"SortEncoding"` selects how non-monotonic TF0 sorts are protected
+during sort erasure (`"Tags"`, default, using tag functions `tag_s(X)`
+and fixed-point axioms `tag_s(f(Xs)) = f(Xs)`; or `"Guards"`, using
+Claessen-Lilliestrom-Smallbone unary guard predicates `tag_s(X)` so
+variable-headed positive equalities stay bare variables under
+superposition).
 
 `"SetOfSupport" -> "Passive"` keeps the background input clauses in
 the passive queue. Inferences still require a parent derived from the

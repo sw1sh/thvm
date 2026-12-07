@@ -567,7 +567,7 @@ atpClausalArguments[method_, maxSteps_] /; atpCompletionMethodQ[method] := atpCo
 
 atpClausalArguments[method_, _] := Module[{
     fsr, sos, order, relevance, mepo, sine = None, limit, strategy,
-    unfold, lrs, loop, bsr, urr, der, br, revPol, kws, ageQueue, nwc, fdMode, bdMode, arithAx,
+    unfold, lrs, loop, bsr, urr, der, br, revPol, kws, ageQueue, nwc, fdMode, bdMode, arithAx, sortEnc,
     awr, flags = 0, clausalFlags = 0, awrAge = 0, awrWt = 0, extended = None, args
 },
     fsr = Switch[atpMethodSubopt[method, "ForwardSubsumptionResolution", Automatic],
@@ -716,6 +716,15 @@ atpClausalArguments[method_, _] := Module[{
             flags = BitOr[flags, BitShiftLeft[m, 32]];
         ];
     ];
+    sortEnc = atpMethodSubopt[method, "SortEncoding", Automatic];
+    If[ sortEnc =!= Automatic,
+        With[{m = Switch[sortEnc, "Tags", 0, "Guards", 1, _, -1]},
+            If[ m < 0 || Replace[method, {name_, ___} :> name] =!= "Clausal",
+                Throw[atpFailure[TFindProof::clausalorder, "SortEncoding", sortEnc], "TATPError"]
+            ];
+            If[ m === 1, flags = BitOr[flags, BitShiftLeft[1, 34]]];
+        ];
+    ];
     awr = atpMethodSubopt[method, "AgeWeightRatio", Automatic];
     If[ awr =!= Automatic,
         If[ ! MatchQ[awr, {a_Integer, w_Integer} /; 0 <= a <= 4294967295 && 0 <= w <= 4294967295 && (a > 0 || w > 0)] ||
@@ -756,7 +765,8 @@ atpClausalStageMethodQ[method : {"Clausal", rules___Rule}] := With[
         "DefinitionUnfolding", "LimitedResourceStrategy", "SaturationLoop", "AgeWeightRatio",
         "BackwardSubsumptionResolution", "UnitResultingResolution", "DestructiveEqualityResolution",
         "BinaryResolution", "ReversePolarity", "KBOWeightScheme", "AgeQueue",
-        "NonGoalWeightCoefficient", "ForwardDemodulation", "BackwardDemodulation", "ArithmeticAxioms"
+        "NonGoalWeightCoefficient", "ForwardDemodulation", "BackwardDemodulation",
+        "ArithmeticAxioms", "SortEncoding"
     }, keys] && MatchQ[atpMethodSubopt[method, "AxiomRelevance", None],
         None | Automatic | "MePo" | "SInE" | {"SInE", ___}]
 ]
