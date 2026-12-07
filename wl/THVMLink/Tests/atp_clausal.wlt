@@ -1000,8 +1000,11 @@ VerificationTest[
                     "ForwardDemodulation" -> "Preordered", "BackwardDemodulation" -> "Off",
                     "ArithmeticAxioms" -> "Order", "SortEncoding" -> "Guards"}, TimeConstraint -> 5],
             TFindProof["TPTP" -> prob, "Status",
-                Method -> {"Clausal", "Strategy" -> "Superposition", "SortEncoding" -> "Native"},
+                Method -> {"Clausal", "Strategy" -> "Superposition", "SortEncoding" -> "Native",
+                    "AVATAR" -> True, "SplitAtActivation" -> True},
                 TimeConstraint -> 5],
+            FailureQ[TFindProof["TPTP" -> prob, "Status",
+                Method -> {"Clausal", "SplitAtActivation" -> "Invalid"}]],
             FailureQ[TFindProof["TPTP" -> prob, "Status",
                 Method -> {"Clausal", "ReversePolarity" -> "Invalid"}]],
             FailureQ[TFindProof["TPTP" -> prob, "Status",
@@ -1020,9 +1023,10 @@ VerificationTest[
                 Method -> {"Clausal", "SortEncoding" -> "Invalid"}]]
         }
     ],
-    {"Unsatisfiable", "Unsatisfiable", True, True, "Unsatisfiable", True, True, "Unsatisfiable", "Unsatisfiable", True, True, True, True, True, True, True, True},
+    {"Unsatisfiable", "Unsatisfiable", True, True, "Unsatisfiable", True, True, "Unsatisfiable", "Unsatisfiable", True, True, True, True, True, True, True, True, True},
     {TFindProof::clausalorder, TFindProof::clausalorder, TFindProof::clausalorder, TFindProof::clausalorder,
         TFindProof::clausalorder, TFindProof::clausalorder, TFindProof::clausalorder, TFindProof::clausalorder,
-        TFindProof::clausalorder, TFindProof::clausalorder, TFindProof::clausalorder, TFindProof::clausalorder},
+        TFindProof::clausalorder, TFindProof::clausalorder, TFindProof::clausalorder, TFindProof::clausalorder,
+        TFindProof::clausalorder},
     TestID -> "ATP/clausal/urr-bsr-der-options"
 ]

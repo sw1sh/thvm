@@ -1645,6 +1645,7 @@ typedef struct {
   const char *name;
   int    select;      // CnfSelection
   int    avatar;      // cnf_set_avatar: 0 off, 1 every clause, 2 scoped
+  u8     sac;         // cnf_set_sac: 1 AVATAR split at activation (Vampire -sac on)
   int    lrs;         // limited-resource strategy
   long   sp, spb;     // FOF_SP and FOF_SPB precedence modes
   long   s2a;         // sine_to_age coefficient, 0 off
@@ -1740,6 +1741,9 @@ static void fof_apply_cli_overrides(FofPpCfg *c) {
   if (getenv("THVM_FOL_AVATAR") != NULL) {
     c->avatar = (int)fof_env_long("THVM_FOL_AVATAR", c->avatar);
   }
+  if (getenv("THVM_FOL_SAC") != NULL) {
+    c->sac = fof_env_long("THVM_FOL_SAC", c->sac) != 0;
+  }
   if (getenv("THVM_FOL_LRS") != NULL) {
     c->lrs = fof_env_long("THVM_FOL_LRS", c->lrs) != 0;
   }
@@ -1797,6 +1801,7 @@ static void fof_pp_cfg_env(FofPpCfg *c) {
   *c = FOF_PREPASS;
   c->select = (int)fof_env_long("THVM_FOL_SELECT", c->select);
   c->avatar = (int)fof_env_long("THVM_FOL_AVATAR", 0);
+  c->sac = fof_env_long("THVM_FOL_SAC", 0) != 0;
   c->lrs = fof_env_long("THVM_FOL_LRS", 0) != 0;
   c->s2a = fof_env_long("THVM_ATP_S2A", 0);
   c->sup = fof_env_long("THVM_FOL_SUP", 0) != 0;
@@ -1936,6 +1941,12 @@ static int fof_clausal_prepass_once(FolClause **cls, const u8 *ccnj, int ncl,
   // THVM_FOL_AVATAR=1 splits every stored clause, =2 scopes the guard
   // spend to input + conjecture-descended clauses (see sat.c).
   cnf_set_avatar(s, (u8)cfg->avatar);
+#ifdef THVM_TPTP_EMBEDDED
+  cnf_set_sac(s, cfg->sac);
+#else
+  long sac_env = (getenv("THVM_FOL_SAC") != NULL) ? fof_env_long("THVM_FOL_SAC", 0) : cfg->sac;
+  cnf_set_sac(s, (u8)(sac_env != 0));
+#endif
   // Limited-resource strategy (THVM_FOL_LRS): discard passive clauses
   // the observed pick rate says cannot be reached before the wall
   // guard (Vampire's lrs saturation shape).  Off by default; the
@@ -3222,6 +3233,9 @@ static const FofPpCfg FOF_SUP_VAMP[] = {
   {.name = "vamp-lpo-av", .select = CNF_SELECT_NEG_EQ_LARGEST, .avatar = 1, .sup = 1,
    .discount = 1, .lpo = 1, .sp = FOF_SP_ARITY, .fsr = 1, .awr_age = 2, .awr_wt = 3,
    .goal_tier = -1, .sine = 512, .share = 0.08},
+  {.name = "vamp-lpo-sac", .select = CNF_SELECT_NEG_EQ_LARGEST, .avatar = 1, .sac = 1, .sup = 1,
+   .discount = 1, .lpo = 1, .sp = FOF_SP_FREQUENCY, .sos = FOF_SOS_ACTIVE_ALL, .fsr = 1,
+   .age_depth = 1, .awr_age = 1, .awr_wt = 1, .goal_tier = -1, .sine = -1, .share = 0.06},
   {.name = "vamp-lpo-n10", .select = CNF_SELECT_NEG_EQ_LARGEST_ANY, .avatar = 0, .sup = 1,
    .discount = 1, .lpo = 1, .spb = FOF_SPB_GOAL, .fsr = 1, .awr_age = 2, .awr_wt = 1,
    .goal_tier = -1, .sine = 512, .share = 0.08},

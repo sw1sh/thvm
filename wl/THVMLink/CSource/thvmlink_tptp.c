@@ -158,6 +158,7 @@ typedef struct {
   int strategy;
   int select;
   int avatar;
+  u8  sac;
   u8  unfold_defs;
   u8  lrs;
   u8  discount_override;  // 0 default, 1 Otter, 2 Discount
@@ -249,6 +250,9 @@ static const char *tptp_solve(const char *text, double deadline, TptpSolveOption
       }
       if (options.avatar >= 0) {
         cfg.avatar = options.avatar;
+      }
+      if (options.sac) {
+        cfg.sac = 1u;
       }
       if (options.unfold_defs) {
         cfg.unfold_defs = 1u;
@@ -517,7 +521,7 @@ static int tptp_library_solve_config(WolframLibraryData libData, mint argc,
   mint avatar     = extended ? MArgument_getInteger(args[13]) : -1;
   mint flags      = flagged ? MArgument_getInteger(args[14]) : 0;
   u64  uflags     = (u64)flags;
-  u64  flag_mask  = ((1ull << 30) - 1ull) | (15ull << 32);
+  u64  flag_mask  = ((1ull << 31) - 1ull) | (15ull << 32);
   mint awr_age    = flagged ? MArgument_getInteger(args[15]) : 0;
   mint awr_wt     = flagged ? MArgument_getInteger(args[16]) : 0;
   if (fsr < 0 || fsr > 2 || limit < 0 || (u64)limit > UINT32_MAX ||
@@ -551,6 +555,7 @@ static int tptp_library_solve_config(WolframLibraryData libData, mint argc,
     .strategy = (int)strategy,
     .select = (int)select,
     .avatar = (int)avatar,
+    .sac = (u8)((uflags & (1ull << 30)) != 0ull),
     .unfold_defs = (u8)((uflags & 1ull) != 0ull),
     .lrs = (u8)((uflags & 2ull) != 0ull),
     .discount_override = (uflags & 4ull) != 0ull ? (u8)((uflags & 8ull) != 0ull ? 2u : 1u) : 0u,

@@ -3253,6 +3253,7 @@ typedef struct {
   // unsatisfiable, as the incremental CDCL solver decides.  See sat.c
   // "AVATAR" for the semantics and the soundness argument.
   u8          avatar_on;
+  u8          sac;           // AVATAR split at activation (Vampire -sac on)
   CnfAsets    asets;         // the interned assumption sets
   u32        *cassume;       // per-clause assumption set id (the
                              //   parents' union; {g} for a component)
@@ -3356,6 +3357,7 @@ fn void      cnf_lrs_tick    (CnfState *s, u32 remaining_picks);
 // AVATAR component splitting on/off (overrides the THVM_FOL_AVATAR
 // default read at cnf_init).  Call before any clause is added.
 fn void      cnf_set_avatar  (CnfState *s, u8 on);
+fn void      cnf_set_sac     (CnfState *s, u8 on);
 
 // Partition a clause's literals into variable-disjoint components (two
 // literals connect iff they share a variable; ground literals are

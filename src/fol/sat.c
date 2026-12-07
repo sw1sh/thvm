@@ -289,6 +289,10 @@ fn CnfState *cnf_init(u32 step_cap) {
     const char *e = getenv("THVM_FOL_AVATAR");
     s->avatar_on = (e == NULL) ? 0u : (u8)atoi(e);
   }
+  {
+    const char *e = getenv("THVM_FOL_SAC");
+    s->sac = (e != NULL && atoi(e) != 0) ? 1u : 0u;
+  }
   // Limited-resource strategy: engine default OFF; the FOF clausal
   // pre-pass turns it on via cnf_set_lrs (THVM_FOL_LRS).
   s->lrs_on = 0u; s->lrs_wcap = ~0u; s->lrs_dropped = 0u;
@@ -1032,6 +1036,10 @@ fn void cnf_set_avatar(CnfState *s, u8 on) {
   if (s != NULL) s->avatar_on = on;
 }
 
+fn void cnf_set_sac(CnfState *s, u8 on) {
+  if (s != NULL) s->sac = on ? 1u : 0u;
+}
+
 // Variable bitset of a term (dense canon ids).  Sets *over when an id
 // >= 64 appears -- the caller then treats the clause as unsplittable.
 static void fol_term_varmask(Term t, u64 *m, u8 *over) {
@@ -1635,8 +1643,9 @@ static int cnf_u32_cmp(const void *a, const void *b) {
 // -1 on allocation failure (c untouched; the caller stores it whole,
 // which is sound).
 static i32 cnf_try_split(CnfState *s, FolClause *c, FolInference rule,
-                         u32 parent_a, u32 parent_b, u8 goal_force) {
-  if (!s->avatar_on || c->n_lits < 2u) return -2;
+                         u32 parent_a, u32 parent_b, u8 goal_force,
+                         i32 existing_id) {
+  if (!s->avatar_on || c == NULL || c->n_lits < 2u) return -2;
   // Scoped splitting (avatar_on == 2): spend guards on INPUT clauses
   // and conjecture-descended conclusions only.  Unscoped runs on
   // flood-class problems split axiom-side junk before the case
@@ -1651,9 +1660,11 @@ static i32 cnf_try_split(CnfState *s, FolClause *c, FolInference rule,
   u8 comp_of[FOL_MAX_LITS];
   u32 m = fol_components(c, comp_of);
   if (m < 2u) return -2;
-  u32 asum = cnf_aset_union(s,
-      (parent_a != FOL_NO_PARENT) ? s->cassume[parent_a] : 0u,
-      (parent_b != FOL_NO_PARENT) ? s->cassume[parent_b] : 0u);
+  u32 asum = (existing_id >= 0)
+      ? s->cassume[(u32)existing_id]
+      : cnf_aset_union(s,
+          (parent_a != FOL_NO_PARENT) ? s->cassume[parent_a] : 0u,
+          (parent_b != FOL_NO_PARENT) ? s->cassume[parent_b] : 0u);
   if (asum == ~0u) return -1;
   FolClause *comp[FOL_MAX_LITS];
   u32 comp_guard[FOL_MAX_LITS], comp_h[FOL_MAX_LITS], comp_set[FOL_MAX_LITS];
@@ -1692,7 +1703,11 @@ static i32 cnf_try_split(CnfState *s, FolClause *c, FolInference rule,
     u32 e = cnf_split_slot(s, pos, asum, ~0u);
     if (e != ~0u) {
       for (u32 k = 0; k < m; k++) fol_clause_free(comp[k]);
-      fol_clause_free(c);
+      if (existing_id < 0) {
+        fol_clause_free(c);
+      } else {
+        s->cpicked[(u32)existing_id] = 1u;
+      }
       return (i32)s->split_orig[e];
     }
   }
@@ -1734,7 +1749,8 @@ static i32 cnf_try_split(CnfState *s, FolClause *c, FolInference rule,
   // Store the original: provenance-only (never given, so it generates
   // nothing; it still serves the subsumption indexes, which is sound
   // under the assumption-subset gate).
-  i32 orig = cnf_add_clause_traced(s, c, rule, parent_a, parent_b);
+  i32 orig = (existing_id >= 0) ? existing_id
+                                : cnf_add_clause_traced(s, c, rule, parent_a, parent_b);
   if (orig < 0) goto fail;
   s->cpicked[(u32)orig] = 1u;
   if (goal_force) s->cgoal[(u32)orig] = 1u;   // components inherit below
@@ -1789,8 +1805,10 @@ fail:
 static i32 cnf_store_new(CnfState *s, FolClause *c, FolInference rule,
                          u32 parent_a, u32 parent_b, u8 goal_force) {
   if (s == NULL || c == NULL) return -1;
-  i32 sp = cnf_try_split(s, c, rule, parent_a, parent_b, goal_force);
-  if (sp >= 0) return sp;
+  if (!s->sac) {
+    i32 sp = cnf_try_split(s, c, rule, parent_a, parent_b, goal_force, -1);
+    if (sp >= 0) return sp;
+  }
   i32 id = cnf_add_clause_traced(s, c, rule, parent_a, parent_b);
   if (id >= 0 && goal_force && !s->cgoal[id]) {
     s->cgoal[id] = 1u;
@@ -5288,6 +5306,16 @@ fn AtpStatus cnf_step(CnfState *s) {
   if (g_cnf_late) {
     s->status = ATP_ABORTED;
     return s->status;
+  }
+  if (s->avatar_on && s->sac) {
+    i32 sp = cnf_try_split(s, s->clauses[given_id], s->trace[given_id].rule,
+                           FOL_NO_PARENT, FOL_NO_PARENT, s->cgoal[given_id],
+                           (i32)given_id);
+    if (sp >= 0) {
+      s->step++;
+      cnf_flush_deferred(s);
+      return s->status;
+    }
   }
   if (s->discount) {
     cnf_idx_sub_insert(s, given_id);

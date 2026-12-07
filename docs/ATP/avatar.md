@@ -23,7 +23,11 @@ was derived under. `C` stays in the store as a provenance record and is
 never given. A component that is already named (the same literals up to
 order and variable names, held by a live clause) reuses its guard. Under
 `--fol-avatar=2` only input clauses and descendants of the conjecture are
-split.
+split. Under `--fol-sac=1` (`THVM_FOL_SAC=1`, Wolfram Language
+`"SplitAtActivation" -> True`), splitting is deferred from clause generation to
+clause activation (after forward demodulation and forward subsumption
+resolution), avoiding guard allocation for passive clauses that are never
+activated.
 
 **Assumptions.** Every conclusion carries the union of its parents'
 assumption sets. A clause `D` under `B` may subsume or demodulate a clause

@@ -251,7 +251,11 @@ all-negative clauses) and `"LargestNegativePreference"` (prefer negative
 equalities, then largest literal of either polarity, tie-breaking negative
 first, incomplete).
 `"AVATAR" -> True` enables splitting across the search. `"AVATAR" -> "Goal"`
-restricts it to input clauses and clauses derived from the goal. Both
+restricts it to input clauses and clauses derived from the goal.
+`"SplitAtActivation" -> True` defers AVATAR splitting from clause generation
+until a clause is selected as the given clause (after forward demodulation
+and forward subsumption resolution), preventing passive junk clauses from
+allocating SAT guards (matching Vampire's `sac=on`). Both
 options default to `Automatic` and use the strategy's settings. Providing
 either option with an automatic strategy selects `"Resolution"`.
 

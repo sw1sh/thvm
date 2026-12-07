@@ -3429,6 +3429,55 @@ int main(void) {
     cnf_free(s);
   }
 
+  TEST_BEGIN("fol/avatar-split-at-activation");
+  {
+    // With sac=1, splittable input clauses do NOT split at birth (n_split == 0),
+    // and instead split when activated in cnf_step. Both unsatisfiable and
+    // satisfiable problems must reach the exact right status.
+    CnfState *s = cnf_init(256);
+    cnf_set_kbo(s, &skbo);
+    cnf_set_select(s, CNF_SELECT_NEG_EQ_LARGEST);
+    cnf_set_avatar(s, 1u);
+    cnf_set_sac(s, 1u);
+    cnf_set_discount(s, 1u);
+    FolClause *c1 = fol_clause_new(2);
+    c1->lits[0] = (FolLit){ .atom = pred1(P_P, k(L_a)), .sign = 0 };
+    c1->lits[1] = (FolLit){ .atom = pred1(P_Q, k(L_b)), .sign = 0 };
+    FolClause *c2 = fol_clause_new(1);
+    c2->lits[0] = (FolLit){ .atom = pred1(P_P, k(L_a)), .sign = 1 };
+    FolClause *c3 = fol_clause_new(1);
+    c3->lits[0] = (FolLit){ .atom = pred1(P_Q, k(L_b)), .sign = 1 };
+    CHECK(cnf_add_clause(s, c1) >= 0);
+    CHECK(cnf_add_clause(s, c2) >= 0);
+    CHECK(cnf_add_clause(s, c3) >= 0);
+    CHECK_EQ(s->n_split, 0u);
+    CHECK_EQ(s->n_guards, 0u);
+    CHECK_EQ(cnf_run(s), ATP_PROVED);
+    CHECK(s->n_split >= 1u);
+    cnf_free(s);
+
+    // Satisfiable under sac=1: saturates cleanly and cnf_saturation_complete == 1.
+    CnfState *s2 = cnf_init(256);
+    cnf_set_kbo(s2, &skbo);
+    cnf_set_select(s2, CNF_SELECT_NEG_EQ_LARGEST);
+    cnf_set_avatar(s2, 1u);
+    cnf_set_sac(s2, 1u);
+    cnf_set_discount(s2, 1u);
+    FolClause *d1 = fol_clause_new(2);
+    d1->lits[0] = (FolLit){ .atom = pred1(P_P, k(L_a)), .sign = 0 };
+    d1->lits[1] = (FolLit){ .atom = pred1(P_Q, k(L_b)), .sign = 0 };
+    FolClause *d2 = fol_clause_new(2);
+    d2->lits[0] = (FolLit){ .atom = pred1(P_P, k(L_a)), .sign = 1 };
+    d2->lits[1] = (FolLit){ .atom = pred1(P_R, k(L_c)), .sign = 0 };
+    CHECK(cnf_add_clause(s2, d1) >= 0);
+    CHECK(cnf_add_clause(s2, d2) >= 0);
+    CHECK_EQ(s2->n_split, 0u);
+    CHECK_EQ(cnf_run(s2), ATP_QUEUE_EMPTY);
+    CHECK(s2->n_split >= 1u);
+    CHECK_EQ(cnf_saturation_complete(s2), 1u);
+    cnf_free(s2);
+  }
+
   thvm_free();
   TEST_REPORT();
 }
