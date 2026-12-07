@@ -419,13 +419,21 @@ tagged problem has a countable one, in which the finite monotonic sorts
 grow to countably infinite too, and the merge of the domains in the
 argument above goes through.
 
-**Incompleteness.** The axioms do not determine the integers or the reals:
-no first-order axiom set does for the integers, and this one also omits
-induction and the facts about numerals beyond those listed. A model of the
-translation is therefore no evidence for a model of the problem, and
-FindProof never reports Satisfiable or CounterSatisfiable for a problem that
-uses an arithmetic sort: the one-element-model claim of the FOF front end is
-refused (`g_cli_tfa`), and a saturated search gives up as on any FOF input.
+**Incompleteness and exact pure-arithmetic models.** The axioms do not
+determine the integers or the reals: no first-order axiom set does for the
+integers, and this one also omits induction and the facts about numerals beyond
+those listed. A model of the erased translation is therefore no evidence for a
+model of the problem, so the one-element-model claim of the FOF front end and
+saturated searches never report Satisfiable or CounterSatisfiable (`g_cli_tfa`).
+However, before erasure, `ta_find_countermodel` (`tools/atp_cli/tff_erase.c`)
+checks monotyped pure-arithmetic problems whose formulas use only arithmetic
+operations, numerals, 0-arity arithmetic constants, and an existential witness
+prefix (existential quantifiers in axioms, universal quantifiers in the
+conjecture). When an explicit rational assignment evaluates every axiom to true
+and the conjecture to false in exact 3-valued Kleene arithmetic (rejecting any
+division by zero, rounding tie, or overflow), the witness holds in the standard
+model `(Z, Q, R)` and both `FindProof` and Wolfram Language `TFindProof` report
+`CounterSatisfiable` (or `Satisfiable` when there is no conjecture).
 
 ## Booleans as terms (TX0)
 

@@ -21,7 +21,11 @@ analysis goes to the SAT solver as the split clause
 `~(/\A) | a_g1 | ... | a_gm`, where `A` is the assumption set `C` itself
 was derived under. `C` stays in the store as a provenance record and is
 never given. A component that is already named (the same literals up to
-order and variable names, held by a live clause) reuses its guard. Under
+order and variable names, held by a live clause) reuses its guard. When a
+fresh ground unit component `L` is split while its complement `~L` already
+owns a live guard `g_opp`, splitting also records the direct 1-step resolution
+refutation `~g_L | ~g_opp` in the SAT solver and prefers a non-conflicting
+fresh component for the initial model extension. Under
 `--fol-avatar=2` only input clauses and descendants of the conjecture are
 split. Under `--fol-sac=1` (`THVM_FOL_SAC=1`, Wolfram Language
 `"SplitAtActivation" -> True`), splitting is deferred from clause generation to

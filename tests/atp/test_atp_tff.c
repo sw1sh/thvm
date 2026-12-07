@@ -620,7 +620,7 @@ static const RunCase k_runs[] = {
   {"tfa/power_monotone.p", "Theorem", NULL},
   {"tfa/decreasing.p", NULL, NULL},
   {"tfa/goal_only.p", "Theorem", "--equals-goal=1"},
-  {"tfa/not_theorem.p", NULL, NULL},
+  {"tfa/not_theorem.p", "CounterSatisfiable", NULL},
   {"tfa/no_model_claim.p", NULL, NULL},
   {"txf/bool_vars.p", "Theorem", NULL},
   {"txf/pigeon.p", "Theorem", NULL},
@@ -1429,6 +1429,69 @@ static void test_thf_trivial_tautology_sat(void) {
   }
 }
 
+static void test_tfa_arith_countermodel(void) {
+  // 1. ARI088_1-style universally quantified TFA conjecture with counterexample X=0, Y=8.
+  const char *csa1 =
+    "tff(c, conjecture, ! [X: $int, Y: $int] : ($sum(X, Y) = 8 => (X = 4 & Y = 4))).\n";
+  char p1[128] = "/tmp/thvm_tfa_csa1_XXXXXX";
+  int fd1 = mkstemp(p1);
+  if (fd1 >= 0) {
+    (void)write(fd1, csa1, strlen(csa1));
+    close(fd1);
+    char status[64];
+    run_status(p1, 5, 0, NULL, status, sizeof status);
+    check(strcmp(status, "CounterSatisfiable") == 0,
+          "tfa countermodel universal",
+          "ARI088-style pure-arithmetic conjecture reports CounterSatisfiable");
+    unlink(p1);
+  }
+  // 2. ARI644_1-style constant-bearing Euclidean division counterexample a=2, b=-2.
+  const char *csa2 =
+    "tff(a_t, type, a: $int). tff(b_t, type, b: $int).\n"
+    "tff(c, conjecture, (a != 0) => $lesseq($quotient_e(b, $product(a, a)), b)).\n";
+  char p2[128] = "/tmp/thvm_tfa_csa2_XXXXXX";
+  int fd2 = mkstemp(p2);
+  if (fd2 >= 0) {
+    (void)write(fd2, csa2, strlen(csa2));
+    close(fd2);
+    char status[64];
+    run_status(p2, 5, 0, NULL, status, sizeof status);
+    check(strcmp(status, "CounterSatisfiable") == 0,
+          "tfa countermodel quotient_e",
+          "ARI644-style quotient_e conjecture reports CounterSatisfiable");
+    unlink(p2);
+  }
+  // 3. Axiom-only pure arithmetic existential must report Satisfiable.
+  const char *sat1 = "tff(a, axiom, ? [X: $int] : $sum(X, 3) = 10).\n";
+  char p3[128] = "/tmp/thvm_tfa_sat1_XXXXXX";
+  int fd3 = mkstemp(p3);
+  if (fd3 >= 0) {
+    (void)write(fd3, sat1, strlen(sat1));
+    close(fd3);
+    char status[64];
+    run_status(p3, 5, 0, NULL, status, sizeof status);
+    check(strcmp(status, "Satisfiable") == 0,
+          "tfa model existential axiom",
+          "existential pure-arithmetic axiom reports Satisfiable");
+    unlink(p3);
+  }
+  // 4. Valid TFA theorem must NEVER report CounterSatisfiable.
+  const char *thm1 =
+    "tff(c, conjecture, ! [X: $int, Y: $int] : ($sum(X, Y) = $sum(Y, X))).\n";
+  char p4[128] = "/tmp/thvm_tfa_thm1_XXXXXX";
+  int fd4 = mkstemp(p4);
+  if (fd4 >= 0) {
+    (void)write(fd4, thm1, strlen(thm1));
+    close(fd4);
+    char status[64];
+    run_status(p4, 5, 0, NULL, status, sizeof status);
+    check(strcmp(status, "Theorem") == 0,
+          "tfa valid theorem not csa",
+          "valid arithmetic theorem reports Theorem, not CounterSatisfiable");
+    unlink(p4);
+  }
+}
+
 int main(int argc, char **argv) {
   if (argc == 3 && strcmp(argv[1], "--erase") == 0) {
     return print_erased(argv[2]);
@@ -1453,6 +1516,7 @@ int main(int argc, char **argv) {
   test_guard_predicate_encoding();
   test_native_sort_encoding();
   test_thf_trivial_tautology_sat();
+  test_tfa_arith_countermodel();
   printf("test_atp_tff: %d checks, %d failed\n", g_checks, g_fails);
   return g_fails != 0;
 }

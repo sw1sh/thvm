@@ -1668,9 +1668,13 @@ static i32 cnf_try_split(CnfState *s, FolClause *c, FolInference rule,
   if (asum == ~0u) return -1;
   FolClause *comp[FOL_MAX_LITS];
   u32 comp_guard[FOL_MAX_LITS], comp_h[FOL_MAX_LITS], comp_set[FOL_MAX_LITS];
+  u32 opp_guard[FOL_MAX_LITS];
+  i32 comp_id[FOL_MAX_LITS];
   u8  fresh[FOL_MAX_LITS];
   u32 n_fresh = 0u;
   for (u32 k = 0; k < m; k++) {
+    opp_guard[k] = ~0u;
+    comp_id[k] = -1;
     u32 cn = 0u;
     for (u32 i = 0; i < c->n_lits; i++)
       if (comp_of[i] == k) cn++;
@@ -1686,6 +1690,17 @@ static i32 cnf_try_split(CnfState *s, FolClause *c, FolInference rule,
     comp_h[k] = cnf_comp_hash(comp[k]);
     comp_guard[k] = cnf_guard_find(s, comp[k], comp_h[k]);
     fresh[k] = (comp_guard[k] == ~0u) ? 1u : 0u;
+    if (fresh[k] && cn == 1u) {
+      u64 vm = 0ull;
+      u8 over = 0u;
+      fol_term_varmask(comp[k]->lits[0].atom, &vm, &over);
+      if (vm == 0ull && !over) {
+        FolLit ol = { .atom = comp[k]->lits[0].atom,
+                      .sign = (u8)(1u - comp[k]->lits[0].sign) };
+        FolClause oc = { .lits = &ol, .n_lits = 1u };
+        opp_guard[k] = cnf_guard_find(s, &oc, cnf_comp_hash(&oc));
+      }
+    }
     n_fresh += fresh[k];
   }
   u32 gl[FOL_MAX_LITS];
@@ -1720,13 +1735,18 @@ static i32 cnf_try_split(CnfState *s, FolClause *c, FolInference rule,
   // parked until a branch refutation moves the model to them.
   u8  covered = cnf_aset_active(s, asum) ? 0u : 1u;
   u32 pick = ~0u;
+  u32 fallback_pick = ~0u;
   for (u32 k = 0; k < m; k++) {
     if (!fresh[k]) {
       if (s->model[comp_guard[k]]) covered = 1u;
-    } else if (pick == ~0u) {
-      pick = k;
+    } else {
+      if (fallback_pick == ~0u) fallback_pick = k;
+      if (pick == ~0u && (opp_guard[k] == ~0u || !s->model[opp_guard[k]])) {
+        pick = k;
+      }
     }
   }
+  if (pick == ~0u) pick = fallback_pick;
   if (covered) pick = ~0u;
   // Fresh guards first, so a failure leaves nothing stored (an orphan
   // guard is a free variable of the theory).
@@ -1771,6 +1791,7 @@ static i32 cnf_try_split(CnfState *s, FolClause *c, FolInference rule,
     }
     s->cassume[(u32)idc] = comp_set[k];
     s->cguard[(u32)idc]  = comp_guard[k] + 1u;
+    comp_id[k] = idc;
     cnf_guard_name(s, comp_guard[k], (u32)idc, comp_h[k]);
   }
   u32 e = s->n_split++;
@@ -1783,6 +1804,7 @@ static i32 cnf_try_split(CnfState *s, FolClause *c, FolInference rule,
   // (every component branch FALSE while the parent assumptions hold):
   // re-solve; UNSAT here means every branch combination is already
   // refuted.
+  u8 need_solve = 0u;
   if (!cnf_sat_add(s, pos, asum)) {
     s->n_sat_unknown++;
   } else if (!s->sat->ok) {
@@ -1792,7 +1814,54 @@ static i32 cnf_try_split(CnfState *s, FolClause *c, FolInference rule,
     const u32 *gp = cnf_aset_list(s, pos, &np);
     u8 sat = 0u;
     for (u32 i = 0; i < np && !sat; i++) sat = s->model[gp[i]];
-    if (!sat && !cnf_avatar_solve(s)) s->status = ATP_PROVED;
+    if (!sat) need_solve = 1u;
+  }
+  // Link complementary ground unit components (A and ~A) directly in the
+  // SAT solver as the 1-step binary-resolution exclusion (~g_A | ~g_notA),
+  // avoiding redundant FO branch refutations on propositional/EPR splits.
+  for (u32 k = 0; k < m && s->status == ATP_RUNNING; k++) {
+    if (!fresh[k] || comp_id[k] < 0 || opp_guard[k] == ~0u) continue;
+    u32 id_opp = s->guard_comp[opp_guard[k]];
+    if (id_opp >= s->n || s->clauses[id_opp] == NULL) continue;
+    u32 pair_asum = cnf_aset_union(s, comp_set[k], s->cassume[id_opp]);
+    if (pair_asum == ~0u) continue;
+    u8 subsumed = 0u;
+    for (u32 r = 0; r < s->n_refut; r++) {
+      if (cnf_aset_subset(s, s->refut_mask[r], pair_asum)) {
+        subsumed = 1u;
+        break;
+      }
+    }
+    if (subsumed) continue;
+    u32 w = 0u;
+    for (u32 r = 0; r < s->n_refut; r++) {
+      if (cnf_aset_subset(s, pair_asum, s->refut_mask[r])) continue;
+      s->refut_mask[w] = s->refut_mask[r];
+      s->refut_id[w]   = s->refut_id[r];
+      w++;
+    }
+    s->n_refut = w;
+    if (!cnf_refut_reserve(s)) continue;
+    FolClause *emp = fol_clause_new(0u);
+    if (emp == NULL) continue;
+    i32 eid = cnf_add_clause_traced(s, emp, FOL_INF_RESOLVE,
+                                    (u32)comp_id[k], id_opp);
+    if (eid < 0) continue;
+    s->cpicked[(u32)eid] = 1u;
+    s->refut_mask[s->n_refut] = pair_asum;
+    s->refut_id[s->n_refut]   = (u32)eid;
+    s->n_refut++;
+    if (!cnf_sat_add(s, 0u, pair_asum)) {
+      s->n_sat_unknown++;
+    } else if (!s->sat->ok) {
+      s->status = ATP_PROVED;
+      break;
+    } else if (s->model[comp_guard[k]] && s->model[opp_guard[k]]) {
+      need_solve = 1u;
+    }
+  }
+  if (need_solve && s->status == ATP_RUNNING) {
+    if (!cnf_avatar_solve(s)) s->status = ATP_PROVED;
   }
   return orig;
 fail:

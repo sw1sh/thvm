@@ -1851,6 +1851,16 @@ int main(int argc, char **argv) {
       } else if (tff_has_record(pre)) {
         g_fmb_typed = 1;
         pre = tff_erase_relevance(pre, relevance);
+        if (g_cli_tfa_trivial_sat) {
+          if (szs) {
+            printf("%% SZS status %s for %s\n",
+                   g_cli_tfa_trivial_sat == 2 ? "CounterSatisfiable" : "Satisfiable", file);
+          }
+          fflush(stdout);
+          free(pre);
+          free(raw);
+          exit(0);
+        }
       }
       pre = tp_unquote_names(pre);
       tp_shorten_names(pre);

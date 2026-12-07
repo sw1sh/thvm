@@ -3478,6 +3478,54 @@ int main(void) {
     cnf_free(s2);
   }
 
+  TEST_BEGIN("fol/avatar-complement-link");
+  {
+    // Splitting a clause with complementary ground units P(a) and ~P(a) links
+    // their guards via an immediate binary refutation clause ~g_P | ~g_notP.
+    // Unsatisfiable case: (P(a) | Q(b)), (~P(a) | Q(b)), (~Q(b) | R(c)), (~Q(b) | ~R(c)).
+    CnfState *s = cnf_init(256);
+    cnf_set_kbo(s, &skbo);
+    cnf_set_select(s, CNF_SELECT_NEG_EQ_LARGEST);
+    cnf_set_avatar(s, 1u);
+    cnf_set_discount(s, 1u);
+    FolClause *c1 = fol_clause_new(2);
+    c1->lits[0] = (FolLit){ .atom = pred1(P_P, k(L_a)), .sign = 0 };
+    c1->lits[1] = (FolLit){ .atom = pred1(P_Q, k(L_b)), .sign = 0 };
+    FolClause *c2 = fol_clause_new(2);
+    c2->lits[0] = (FolLit){ .atom = pred1(P_P, k(L_a)), .sign = 1 };
+    c2->lits[1] = (FolLit){ .atom = pred1(P_Q, k(L_b)), .sign = 0 };
+    FolClause *c3 = fol_clause_new(2);
+    c3->lits[0] = (FolLit){ .atom = pred1(P_Q, k(L_b)), .sign = 1 };
+    c3->lits[1] = (FolLit){ .atom = pred1(P_R, k(L_c)), .sign = 0 };
+    FolClause *c4 = fol_clause_new(2);
+    c4->lits[0] = (FolLit){ .atom = pred1(P_Q, k(L_b)), .sign = 1 };
+    c4->lits[1] = (FolLit){ .atom = pred1(P_R, k(L_c)), .sign = 1 };
+    CHECK(cnf_add_clause(s, c1) >= 0);
+    CHECK(cnf_add_clause(s, c2) >= 0);
+    CHECK(cnf_add_clause(s, c3) >= 0);
+    CHECK(cnf_add_clause(s, c4) >= 0);
+    CHECK_EQ(cnf_run(s), ATP_PROVED);
+    cnf_free(s);
+
+    // Satisfiable case with complementary ground units must still saturate cleanly.
+    CnfState *s2 = cnf_init(256);
+    cnf_set_kbo(s2, &skbo);
+    cnf_set_select(s2, CNF_SELECT_NEG_EQ_LARGEST);
+    cnf_set_avatar(s2, 1u);
+    cnf_set_discount(s2, 1u);
+    FolClause *d1 = fol_clause_new(2);
+    d1->lits[0] = (FolLit){ .atom = pred1(P_P, k(L_a)), .sign = 0 };
+    d1->lits[1] = (FolLit){ .atom = pred1(P_Q, k(L_b)), .sign = 0 };
+    FolClause *d2 = fol_clause_new(2);
+    d2->lits[0] = (FolLit){ .atom = pred1(P_P, k(L_a)), .sign = 1 };
+    d2->lits[1] = (FolLit){ .atom = pred1(P_Q, k(L_b)), .sign = 0 };
+    CHECK(cnf_add_clause(s2, d1) >= 0);
+    CHECK(cnf_add_clause(s2, d2) >= 0);
+    CHECK_EQ(cnf_run(s2), ATP_QUEUE_EMPTY);
+    CHECK_EQ(cnf_saturation_complete(s2), 1u);
+    cnf_free(s2);
+  }
+
   thvm_free();
   TEST_REPORT();
 }

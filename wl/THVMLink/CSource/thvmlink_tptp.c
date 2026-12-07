@@ -125,6 +125,7 @@ static void tptp_reset(void) {
   g_cli_fof_conjecture = g_cli_fof_trivial = g_cli_fof_satref = 0;
   g_cli_tfa = g_cli_tf1 = g_cli_thf = 0;
   g_cli_thf_trivial_sat = 0;
+  g_cli_tfa_trivial_sat = 0;
   g_cli_relevance_ranked = 0;
   g_cli_relevance_pruned = 0;
   strcpy(g_fof_true_name, "true");
@@ -202,6 +203,10 @@ static const char *tptp_solve(const char *text, double deadline, TptpSolveOption
     }
   } else if (tff_has_record(pre)) {
     pre = tff_erase_relevance(pre, relevance);
+    if (g_cli_tfa_trivial_sat) {
+      embedded_free(pre);
+      return g_cli_tfa_trivial_sat == 2 ? "CounterSatisfiable" : "Satisfiable";
+    }
     if (g_cli_relevance_ranked && *pre == '\0') {
       embedded_free(pre);
       return "GaveUp";

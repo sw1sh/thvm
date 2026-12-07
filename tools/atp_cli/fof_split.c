@@ -2086,15 +2086,6 @@ static int fof_clausal_prepass_once(FolClause **cls, const u8 *ccnj, int ncl,
       whole = 0u;
       continue;
     }
-    // A node wider than REWRITE_MAX_ARITY (a Skolem term over more
-    // universals, a Tseitin name over as many variables) stays out, which
-    // only shrinks the set: the walkers rebuild any arity, but one that
-    // passed it through unsubstituted would derive what the clause does
-    // not entail (pc_term_wide).  The equational lanes read it curried.
-    if (pc_clause_wide(cls[i])) {
-      whole = 0u;
-      continue;
-    }
     // $true / $false stay atoms here, which the calculus reads as two
     // uninterpreted propositions.
     for (u32 j = 0; j < cls[i]->n_lits; j++) {

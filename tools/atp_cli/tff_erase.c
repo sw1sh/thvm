@@ -74,6 +74,7 @@ static I10StrSet g_te_bad_set;
 static I10StrMap g_te_tag;      // nonmonotonic sort -> 1 + index into g_te_tagfn
 static I10Vec    g_te_tagfn;
 static int       g_tff_sort_guards = 0;   // 0=tags, 1=CLS guards, 2=native sort-indexed eq
+static int       g_cli_tfa_trivial_sat = 0; // 1=Satisfiable, 2=CounterSatisfiable by exact arith model
 static int       g_te_guards = 0;         // active guard-predicate mode for the current erase
 static int       g_te_native = 0;         // active native sort-indexed equality mode
 static I10StrMap g_te_eq_map;             // sort -> 1 + index into g_te_native_eq
@@ -1373,6 +1374,503 @@ static void te_keep_records(const u8 *keep, const int *ends, int count) {
   g_i10_inputs.n = to;
 }
 
+// --- exact pure-arithmetic countermodel search ------------------------------
+// When a monotyped TFA problem uses only arithmetic operations, numerals,
+// 0-arity arithmetic constants, and an existential witness prefix (existential
+// quantifiers in axioms, universal quantifiers in the conjecture), an exact
+// evaluation over (Z, Q, R) that makes every axiom true and the conjecture
+// false with zero undefined operations is a sound model.
+
+enum { TA_CM_MAX_VARS = 16, TA_CM_MAX_FORMS = 256, TA_CM_MAX_POOL = 64 };
+
+typedef struct TaCm {
+  int         nvars;
+  int         var_is_const[TA_CM_MAX_VARS];
+  long long   var_id[TA_CM_MAX_VARS];
+  const char *var_name[TA_CM_MAX_VARS];
+  int         var_sort[TA_CM_MAX_VARS];
+  TaNum       val[TA_CM_MAX_VARS];
+  int         nforms;
+  const I10Form *forms[TA_CM_MAX_FORMS];
+  int         want[TA_CM_MAX_FORMS];
+  int         nnums[TA_NSORTS];
+  TaNum       nums[TA_NSORTS][TA_CM_MAX_POOL];
+} TaCm;
+
+static int ta_cm_add_pool(TaCm *cm, int s, TaNum x) {
+  if (cm->nnums[s] >= TA_CM_MAX_POOL) {
+    return 0;
+  }
+  x.s = s;
+  for (int i = 0; i < cm->nnums[s]; i++) {
+    if (cm->nums[s][i].n == x.n && cm->nums[s][i].d == x.d) {
+      return 0;
+    }
+  }
+  cm->nums[s][cm->nnums[s]++] = x;
+  return 1;
+}
+
+static void ta_cm_note_num(TaCm *cm, TaNum x) {
+  int s = x.s;
+  ta_cm_add_pool(cm, s, x);
+  TaNum one = {s, 1, 1}, two = {s, 2, 1}, t, pair[2];
+  pair[0] = x;
+  pair[1] = one;
+  if (ta_eval(TA_SUM, s, pair, &t)) {
+    ta_cm_add_pool(cm, s, t);
+  }
+  if (ta_eval(TA_DIFF, s, pair, &t)) {
+    ta_cm_add_pool(cm, s, t);
+  }
+  if (ta_eval(TA_NEG, s, &x, &t)) {
+    ta_cm_add_pool(cm, s, t);
+  }
+  pair[1] = two;
+  if (ta_eval(TA_PROD, s, pair, &t)) {
+    ta_cm_add_pool(cm, s, t);
+  }
+  if (s != TA_INT) {
+    if (ta_eval(TA_QUOT, s, pair, &t)) {
+      ta_cm_add_pool(cm, s, t);
+    }
+  } else if ((x.n & 1LL) == 0LL) {
+    if (ta_make(TA_INT, x.n / 2LL, 1, &t)) {
+      ta_cm_add_pool(cm, TA_INT, t);
+    }
+  }
+}
+
+static int ta_cm_find_var(const TaCm *cm, long long id) {
+  for (int i = 0; i < cm->nvars; i++) {
+    if (!cm->var_is_const[i] && cm->var_id[i] == id) {
+      return i;
+    }
+  }
+  return -1;
+}
+
+static int ta_cm_find_const(const TaCm *cm, const char *name) {
+  for (int i = 0; i < cm->nvars; i++) {
+    if (cm->var_is_const[i] && strcmp(cm->var_name[i], name) == 0) {
+      return i;
+    }
+  }
+  return -1;
+}
+
+static int ta_cm_scan_term(TaCm *cm, const I10Term *t) {
+  if (t->var != NULL) {
+    return ta_cm_find_var(cm, t->var->id) >= 0;
+  }
+  const char *name = t->fun->name->base;
+  if (name[0] == '\x01') {
+    TaNum x;
+    if (!ta_parse(name + 1, &x)) {
+      return 0;
+    }
+    ta_cm_note_num(cm, x);
+    return 1;
+  }
+  if (name[0] == '\x03') {
+    int op = ta_op_ix(name + 1);
+    if (op < 0 || (op == TA_DISTINCT && t->nargs > 32)) {
+      return 0;
+    }
+    for (int i = 0; i < t->nargs; i++) {
+      if (!ta_cm_scan_term(cm, t->args[i])) {
+        return 0;
+      }
+    }
+    return 1;
+  }
+  if (t->nargs != 0 || t->fun->pred) {
+    return 0;
+  }
+  const TeSym *sym = te_sym_find(name);
+  if (sym == NULL) {
+    return 0;
+  }
+  int s = ta_sort_ix(sym->res);
+  if (s < 0) {
+    return 0;
+  }
+  if (ta_cm_find_const(cm, name) < 0) {
+    if (cm->nvars >= TA_CM_MAX_VARS) {
+      return 0;
+    }
+    int k = cm->nvars++;
+    cm->var_is_const[k] = 1;
+    cm->var_name[k] = name;
+    cm->var_sort[k] = s;
+  }
+  return 1;
+}
+
+static int ta_cm_scan_qf(TaCm *cm, const I10Form *f) {
+  switch (f->kind) {
+    case I10F_LIT: {
+      const I10Atom *a = f->lit->a;
+      if (a->eq) {
+        return ta_cm_scan_term(cm, a->l) && ta_cm_scan_term(cm, a->r);
+      }
+      if (a->l->var != NULL || a->l->fun->name->base[0] != '\x03') {
+        return 0;
+      }
+      return ta_cm_scan_term(cm, a->l);
+    }
+    case I10F_NOT:
+    case I10F_AND:
+    case I10F_OR:
+    case I10F_EQUIV:
+    case I10F_CONN:
+      for (int i = 0; i < f->n; i++) {
+        if (!ta_cm_scan_qf(cm, f->k[i])) {
+          return 0;
+        }
+      }
+      return 1;
+    default:
+      return 0;
+  }
+}
+
+static int ta_cm_strip(TaCm *cm, const I10Form *f, int want) {
+  switch (f->kind) {
+    case I10F_ALL:
+      if (want != 0) {
+        return 0;
+      }
+      for (int i = 0; i < f->vs.n; i++) {
+        int s = ta_sort_ix(te_var_sort(f->vs.v[i]));
+        if (s < 0 || ta_cm_find_var(cm, f->vs.v[i]->id) >= 0 || cm->nvars >= TA_CM_MAX_VARS) {
+          return 0;
+        }
+        int k = cm->nvars++;
+        cm->var_is_const[k] = 0;
+        cm->var_id[k] = f->vs.v[i]->id;
+        cm->var_sort[k] = s;
+      }
+      return ta_cm_strip(cm, f->k[0], 0);
+    case I10F_EX:
+      if (want != 1) {
+        return 0;
+      }
+      for (int i = 0; i < f->vs.n; i++) {
+        int s = ta_sort_ix(te_var_sort(f->vs.v[i]));
+        if (s < 0 || ta_cm_find_var(cm, f->vs.v[i]->id) >= 0 || cm->nvars >= TA_CM_MAX_VARS) {
+          return 0;
+        }
+        int k = cm->nvars++;
+        cm->var_is_const[k] = 0;
+        cm->var_id[k] = f->vs.v[i]->id;
+        cm->var_sort[k] = s;
+      }
+      return ta_cm_strip(cm, f->k[0], 1);
+    case I10F_NOT:
+      return ta_cm_strip(cm, f->k[0], want ^ 1);
+    case I10F_AND:
+      if (want == 1 && f->n > 0) {
+        for (int i = 0; i < f->n; i++) {
+          if (!ta_cm_strip(cm, f->k[i], 1)) {
+            return 0;
+          }
+        }
+        return 1;
+      }
+      break;
+    case I10F_OR:
+      if (want == 0 && f->n > 0) {
+        for (int i = 0; i < f->n; i++) {
+          if (!ta_cm_strip(cm, f->k[i], 0)) {
+            return 0;
+          }
+        }
+        return 1;
+      }
+      break;
+    case I10F_CONN:
+      if (want == 0 && f->conn == I10C_IMPLIES) {
+        return ta_cm_strip(cm, f->k[0], 1) && ta_cm_strip(cm, f->k[1], 0);
+      }
+      if (want == 0 && f->conn == I10C_FOLLOWS) {
+        return ta_cm_strip(cm, f->k[1], 1) && ta_cm_strip(cm, f->k[0], 0);
+      }
+      break;
+    default:
+      break;
+  }
+  if (cm->nforms >= TA_CM_MAX_FORMS || !ta_cm_scan_qf(cm, f)) {
+    return 0;
+  }
+  cm->forms[cm->nforms] = f;
+  cm->want[cm->nforms] = want;
+  cm->nforms++;
+  return 1;
+}
+
+static int ta_cm_eval_term(const TaCm *cm, const I10Term *t, TaNum *out) {
+  if (t->var != NULL) {
+    int k = ta_cm_find_var(cm, t->var->id);
+    if (k < 0) {
+      return 0;
+    }
+    *out = cm->val[k];
+    return 1;
+  }
+  const char *name = t->fun->name->base;
+  if (name[0] == '\x01') {
+    return ta_parse(name + 1, out);
+  }
+  if (name[0] != '\x03') {
+    int k = ta_cm_find_const(cm, name);
+    if (k < 0) {
+      return 0;
+    }
+    *out = cm->val[k];
+    return 1;
+  }
+  int op = ta_op_ix(name + 1);
+  TaNum v[2];
+  for (int i = 0; i < t->nargs; i++) {
+    if (!ta_cm_eval_term(cm, t->args[i], &v[i])) {
+      return 0;
+    }
+  }
+  if (!ta_eval(op, v[0].s, v, out)) {
+    return 0;
+  }
+  if (llabs(out->n) > (1LL << 50) || out->d > (1LL << 50)) {
+    return 0;
+  }
+  return 1;
+}
+
+// Kleene 3-valued evaluation: 0=false, 1=true, -1=unknown (e.g. div-by-zero).
+static int ta_cm_eval_form(const TaCm *cm, const I10Form *f) {
+  switch (f->kind) {
+    case I10F_LIT: {
+      const I10Atom *a = f->lit->a;
+      int r;
+      if (a->eq) {
+        TaNum lv, rv;
+        if (!ta_cm_eval_term(cm, a->l, &lv) || !ta_cm_eval_term(cm, a->r, &rv)) {
+          return -1;
+        }
+        r = (ta_cmp(&lv, &rv) == 0) ? 1 : 0;
+      } else {
+        const I10Term *p = a->l;
+        int op = ta_op_ix(p->fun->name->base + 1);
+        if (op == TA_DISTINCT) {
+          TaNum v[32];
+          for (int i = 0; i < p->nargs; i++) {
+            if (!ta_cm_eval_term(cm, p->args[i], &v[i])) {
+              return -1;
+            }
+          }
+          r = 1;
+          for (int i = 0; i < p->nargs && r; i++) {
+            for (int j = i + 1; j < p->nargs; j++) {
+              if (ta_cmp(&v[i], &v[j]) == 0) {
+                r = 0;
+                break;
+              }
+            }
+          }
+        } else {
+          TaNum v[2];
+          for (int i = 0; i < p->nargs; i++) {
+            if (!ta_cm_eval_term(cm, p->args[i], &v[i])) {
+              return -1;
+            }
+          }
+          r = ta_decide(op, v);
+          if (r < 0) {
+            return -1;
+          }
+        }
+      }
+      return f->lit->neg ? (r ^ 1) : r;
+    }
+    case I10F_NOT: {
+      int x = ta_cm_eval_form(cm, f->k[0]);
+      return (x < 0) ? -1 : (x ^ 1);
+    }
+    case I10F_AND: {
+      int unk = 0;
+      for (int i = 0; i < f->n; i++) {
+        int x = ta_cm_eval_form(cm, f->k[i]);
+        if (x == 0) {
+          return 0;
+        }
+        if (x < 0) {
+          unk = 1;
+        }
+      }
+      return unk ? -1 : 1;
+    }
+    case I10F_OR: {
+      int unk = 0;
+      for (int i = 0; i < f->n; i++) {
+        int x = ta_cm_eval_form(cm, f->k[i]);
+        if (x == 1) {
+          return 1;
+        }
+        if (x < 0) {
+          unk = 1;
+        }
+      }
+      return unk ? -1 : 0;
+    }
+    case I10F_EQUIV: {
+      int a = ta_cm_eval_form(cm, f->k[0]);
+      int b = ta_cm_eval_form(cm, f->k[1]);
+      return (a < 0 || b < 0) ? -1 : (a == b ? 1 : 0);
+    }
+    case I10F_CONN: {
+      int a = ta_cm_eval_form(cm, f->k[0]);
+      int b = ta_cm_eval_form(cm, f->k[1]);
+      switch (f->conn) {
+        case I10C_IMPLIES:
+          if (a == 0 || b == 1) {
+            return 1;
+          }
+          return (a < 0 || b < 0) ? -1 : 0;
+        case I10C_FOLLOWS:
+          if (b == 0 || a == 1) {
+            return 1;
+          }
+          return (a < 0 || b < 0) ? -1 : 0;
+        case I10C_XOR:
+          return (a < 0 || b < 0) ? -1 : (a != b ? 1 : 0);
+        case I10C_NOR:
+          if (a == 1 || b == 1) {
+            return 0;
+          }
+          return (a < 0 || b < 0) ? -1 : 1;
+        default: // I10C_NAND
+          if (a == 0 || b == 0) {
+            return 1;
+          }
+          return (a < 0 || b < 0) ? -1 : 0;
+      }
+    }
+    default:
+      return -1;
+  }
+}
+
+static int ta_cm_holds(const TaCm *cm) {
+  for (int i = 0; i < cm->nforms; i++) {
+    if (ta_cm_eval_form(cm, cm->forms[i]) != cm->want[i]) {
+      return 0;
+    }
+  }
+  return 1;
+}
+
+static int ta_cm_role_ok(const char *role, int conj) {
+  if (conj) {
+    return strcmp(role, "conjecture") == 0 || strcmp(role, "question") == 0;
+  }
+  return strcmp(role, "axiom") == 0 || strcmp(role, "hypothesis") == 0 ||
+         strcmp(role, "definition") == 0 || strcmp(role, "assumption") == 0 ||
+         strcmp(role, "lemma") == 0 || strcmp(role, "theorem") == 0 ||
+         strcmp(role, "plain") == 0;
+}
+
+static int ta_cm_grid(TaCm *cm, int depth, int limit) {
+  if (depth == cm->nvars) {
+    return ta_cm_holds(cm);
+  }
+  int s = cm->var_sort[depth];
+  int n = cm->nnums[s] < limit ? cm->nnums[s] : limit;
+  for (int i = 0; i < n; i++) {
+    cm->val[depth] = cm->nums[s][i];
+    if (ta_cm_grid(cm, depth + 1, limit)) {
+      return 1;
+    }
+  }
+  return 0;
+}
+
+static int ta_find_countermodel(void) {
+  if (g_i10_inputs.n == 0) {
+    return 0;
+  }
+  TaCm cm;
+  memset(&cm, 0, sizeof cm);
+  static const long long k_seed_ints[] = {0, 1, -1, 2, -2, 3, -3};
+  for (int s = 0; s < TA_NSORTS; s++) {
+    for (size_t i = 0; i < sizeof k_seed_ints / sizeof k_seed_ints[0]; i++) {
+      ta_cm_add_pool(&cm, s, (TaNum){s, k_seed_ints[i], 1});
+    }
+  }
+  int n_conj = 0;
+  for (int i = 0; i < g_i10_inputs.n; i++) {
+    const I10Input *in = (const I10Input *)g_i10_inputs.v[i];
+    if (!ta_cm_role_ok(in->role, in->conj)) {
+      return 0;
+    }
+    if (in->conj) {
+      n_conj++;
+      if (n_conj > 1) {
+        return 0;
+      }
+    }
+    if (!ta_cm_strip(&cm, in->f, in->conj ? 0 : 1)) {
+      return 0;
+    }
+  }
+  static const long long k_more_ints[] = {4, -4, 5, -5, 6, -6, 7, -7, 8, -8, 10, -10, 12, -12, 16, -16, 100, -100};
+  static const long long k_fracs[][2] = {{1, 2}, {-1, 2}, {1, 3}, {-1, 3}, {2, 3}, {-2, 3}, {3, 2}, {-3, 2}, {1, 4}, {-1, 4}};
+  for (int s = 0; s < TA_NSORTS; s++) {
+    for (size_t i = 0; i < sizeof k_more_ints / sizeof k_more_ints[0]; i++) {
+      ta_cm_add_pool(&cm, s, (TaNum){s, k_more_ints[i], 1});
+    }
+    if (s != TA_INT) {
+      for (size_t i = 0; i < sizeof k_fracs / sizeof k_fracs[0]; i++) {
+        ta_cm_add_pool(&cm, s, (TaNum){s, k_fracs[i][0], k_fracs[i][1]});
+      }
+    }
+  }
+  int found = 0;
+  if (cm.nvars == 0) {
+    found = ta_cm_holds(&cm);
+  } else if (cm.nvars == 1) {
+    found = ta_cm_grid(&cm, 0, TA_CM_MAX_POOL);
+  } else if (cm.nvars == 2) {
+    found = ta_cm_grid(&cm, 0, 40);
+  } else if (cm.nvars == 3) {
+    found = ta_cm_grid(&cm, 0, 14);
+  } else if (cm.nvars == 4) {
+    found = ta_cm_grid(&cm, 0, 7);
+  }
+  if (!found && cm.nvars >= 1) {
+    u64 rng = 0x9e3779b97f4a7c15ull ^ g_te_text;
+    for (int trial = 0; trial < 8192; trial++) {
+      for (int k = 0; k < cm.nvars; k++) {
+        rng ^= rng << 13;
+        rng ^= rng >> 7;
+        rng ^= rng << 17;
+        int s = cm.var_sort[k];
+        if ((rng & 7u) == 0u) {
+          long long num = (long long)(rng % 101u) - 50LL;
+          long long den = (s == TA_INT) ? 1LL : (long long)((rng >> 8) % 6u) + 1LL;
+          ta_make(s, num, den, &cm.val[k]);
+        } else {
+          cm.val[k] = cm.nums[s][rng % (u64)cm.nnums[s]];
+        }
+      }
+      if (ta_cm_holds(&cm)) {
+        found = 1;
+        break;
+      }
+    }
+  }
+  return found ? (n_conj > 0 ? 2 : 1) : 0;
+}
+
 static void te_prepare_monotyped(FofRelevance relevance) {
   int count = g_i10_inputs.n;
   int *ends = NULL;
@@ -1406,6 +1904,9 @@ static void te_prepare_monotyped(FofRelevance relevance) {
       g_cli_tfa = 1;
     }
   }
+  if (g_cli_tfa && !g_cli_tf1 && !g_cli_thf && !g_cli_relevance_pruned && keep == NULL) {
+    g_cli_tfa_trivial_sat = ta_find_countermodel();
+  }
   for (int i = 0; i < g_i10_inputs.n; i++) {
     I10Input *in = (I10Input *)g_i10_inputs.v[i];
     in->f = ta_rw(in->f);
@@ -1413,7 +1914,7 @@ static void te_prepare_monotyped(FofRelevance relevance) {
       tn_record(in);
     }
   }
-  if (g_cli_tfa) {
+  if (g_cli_tfa && !g_cli_tfa_trivial_sat) {
     tv_setup();
     for (int i = 0; i < g_i10_inputs.n; i++) {
       I10Input *in = (I10Input *)g_i10_inputs.v[i];
@@ -1575,6 +2076,7 @@ static char *tff_erase_relevance(char *text, FofRelevance relevance) {
   memset(g_ta_present, 0, sizeof g_ta_present);
   memset(&g_ta_present_set, 0, sizeof g_ta_present_set);
   g_cli_tfa = 0;
+  g_cli_tfa_trivial_sat = 0;
   g_cli_tf1 = 0;
   g_cli_relevance_ranked = 0;
   g_cli_relevance_pruned = 0;
@@ -1596,7 +2098,7 @@ static char *tff_erase_relevance(char *text, FofRelevance relevance) {
   const char *option = getenv("THVM_ATP_TYPED_PROOF");
   typed_proof &= option != NULL && strcmp(option, "1") == 0;
 #endif
-  if (typed_proof && g_cli_want_proof) {
+  if (typed_proof && g_cli_want_proof && !g_cli_tfa_trivial_sat) {
     g_prov_lift = tff_proof_lift;
   } else {
     i10_arena_free();
