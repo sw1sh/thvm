@@ -1071,21 +1071,31 @@ static u32 atp_twee_term_score(Term t) {
 // --cp-depth-weight) expose the same tuning.  Defaults reproduce the
 // prior hardcoded formula byte-for-byte, so the WM-parity path is
 // unchanged.
+static int g_atp_twee_lhs_w   = -1;
+static int g_atp_twee_rhs_w   = -1;
+static int g_atp_twee_depth_w = -1;
+
+fn void thvm_atp_set_twee_weights(int lhs_w, int rhs_w, int depth_w) {
+  g_atp_twee_lhs_w   = lhs_w;
+  g_atp_twee_rhs_w   = rhs_w;
+  g_atp_twee_depth_w = depth_w;
+}
+
 static u32 atp_twee_score_combine(u32 large, u32 small, u32 depth) {
-  static int lhs_w = -1, rhs_w = -1, depth_w = -1;
-  if (lhs_w < 0) {
+  if (g_atp_twee_lhs_w < 0) {
     const char *e;
     e = getenv("THVM_ATP_TWEE_LHS_W");
-    lhs_w   = (e != NULL && e[0] != '\0') ? (int)strtol(e, NULL, 10) : 4;
+    g_atp_twee_lhs_w   = (e != NULL && e[0] != '\0') ? (int)strtol(e, NULL, 10) : 4;
     e = getenv("THVM_ATP_TWEE_RHS_W");
-    rhs_w   = (e != NULL && e[0] != '\0') ? (int)strtol(e, NULL, 10) : 1;
+    g_atp_twee_rhs_w   = (e != NULL && e[0] != '\0') ? (int)strtol(e, NULL, 10) : 1;
     e = getenv("THVM_ATP_TWEE_DEPTH_W");
-    depth_w = (e != NULL && e[0] != '\0') ? (int)strtol(e, NULL, 10) : 2;
-    if (lhs_w < 0)   lhs_w   = 4;
-    if (rhs_w < 0)   rhs_w   = 1;
-    if (depth_w < 0) depth_w = 2;
+    g_atp_twee_depth_w = (e != NULL && e[0] != '\0') ? (int)strtol(e, NULL, 10) : 2;
+    if (g_atp_twee_lhs_w < 0)   g_atp_twee_lhs_w   = 4;
+    if (g_atp_twee_rhs_w < 0)   g_atp_twee_rhs_w   = 1;
+    if (g_atp_twee_depth_w < 0) g_atp_twee_depth_w = 2;
   }
-  return (u32)lhs_w * large + (u32)rhs_w * small + (u32)depth_w * 7u * depth;
+  return (u32)g_atp_twee_lhs_w * large + (u32)g_atp_twee_rhs_w * small +
+         (u32)g_atp_twee_depth_w * 7u * depth;
 }
 
 // (atp_term_depth defined below at line ~4653.)

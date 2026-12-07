@@ -78,9 +78,11 @@ typedef struct {
 static Fmb g_fmb;
 static int g_fmb_typed = 0;    // main.c: the input was typed (tff), erased to fof
 static int g_fmb_corrupt = 0;  // test hook: negate the found predicate tables before the check
+static int g_fmb_claimed = 0;  // embedded mode: verified finite model found
 static u8 *g_fmb_pure = NULL;  // pc_ix -> bit 0 pos, bit 1 neg (1 pure pos, 2 pure neg, 3 mixed)
 static int g_fmb_pure_n = 0;
 
+#ifndef THVM_TPTP_EMBEDDED
 static int fmb_mode(void) {
   const char *e = getenv("THVM_ATP_FMB");
   return (e != NULL && e[0] == '0') ? 0 : 1;
@@ -91,6 +93,7 @@ static int fmb_slice_mode(void) {
   const char *e = getenv("THVM_ATP_FMB_SLICE");
   return e != NULL && atoi(e) >= 2;
 }
+#endif
 
 static void fmb_reset(void) {
   for (u32 i = 0; i < g_fmb.nsym; i++) {
@@ -1869,11 +1872,34 @@ static void fmb_claim(const char *text, u32 n) {
     }
   }
   if (why != NULL) {
+#ifndef THVM_TPTP_EMBEDDED
     fprintf(stderr, "FindProof: finite model of size %u not claimed: %s\n", n, why);
+#endif
     free(skind);
     free(sarity);
     return;
   }
+#ifdef THVM_TPTP_EMBEDDED
+  if (!g_fmb_typed) {
+    char *mbuf = NULL;
+    size_t mlen = 0;
+    FILE *ms = open_memstream(&mbuf, &mlen);
+    if (ms != NULL) {
+      fprintf(ms, "%% SZS output start FiniteModel for %s\n", g_cli_probpath);
+      fmb_print(ms, n, skind, sarity);
+      fprintf(ms, "%% SZS output end FiniteModel for %s\n", g_cli_probpath);
+      if (fclose(ms) == 0 && mbuf != NULL) {
+        g_cli_prepass_proof = embedded_copy_proof(mbuf);
+      } else {
+        embedded_free_stream_buffer(mbuf);
+      }
+    }
+  }
+  free(skind);
+  free(sarity);
+  g_fmb_claimed = 1;
+  return;
+#else
   printf("%% SZS status %s for %s\n",
          g_cli_fof_conjecture ? "CounterSatisfiable" : "Satisfiable", g_cli_probpath);
   if (!g_fmb_typed) {
@@ -1885,6 +1911,7 @@ static void fmb_claim(const char *text, u32 n) {
   fprintf(stderr, "FindProof: finite model of size %u, %d record(s) evaluated true\n",
           n, g_oe_nform);
   exit(0);
+#endif
 }
 
 // --- the builder's own clausification: miniscoping first -------------------
@@ -2203,19 +2230,67 @@ static int fmb_clausify(void) {
 
 // --- the driver --------------------------------------------------------------
 
-// Search sizes 1, 2, ... until a model is claimed (no return), the budget
-// or the wall stops it, or no size can have one.  The reason it
-// stopped goes to stderr.
-static void fmb_run(FolClause **cls, int ncl, const char *text) {
+static void fmb_free_all(void) {
   fmb_reset();
+  fmb_mcls_free();
+  free(g_fmb_mcls);
+  g_fmb_mcls = NULL;
+  g_fmb_mcls_cap = 0u;
+  free(g_fmb_pure);
+  g_fmb_pure = NULL;
+  g_fmb_pure_n = 0;
+  free(g_fmb_buf);
+  g_fmb_buf = NULL;
+  g_fmb_buf_cap = 0u;
+  free(g_fmb_ev);
+  g_fmb_ev = NULL;
+  g_fmb_ev_cap = 0u;
+  free(g_fmb_tm);
+  g_fmb_tm = NULL;
+  g_fmb_tm_cap = 0u;
+  free(g_fmb_tv);
+  g_fmb_tv = NULL;
+  g_fmb_tv_cap = 0u;
+  free(g_fmb_env);
+  g_fmb_env = NULL;
+  g_fmb_env_cap = 0u;
+  free(g_fmb_pc);
+  g_fmb_pc = NULL;
+  free(g_fmb_parts);
+  g_fmb_parts = NULL;
+  g_fmb_nparts = g_fmb_parts_cap = 0u;
+  free(g_fmb_bids);
+  g_fmb_bids = NULL;
+  g_fmb_nbids = g_fmb_bids_cap = 0u;
+  free(g_fmb_blocks);
+  g_fmb_blocks = NULL;
+  g_fmb_nblocks = g_fmb_blocks_cap = 0u;
+  free(g_fmb_bhash);
+  g_fmb_bhash = NULL;
+  g_fmb_bhash_cap = 0u;
+  free(g_fmb_ren);
+  g_fmb_ren = NULL;
+  g_fmb_ren_cap = 0u;
+  g_fmb_fresh = 0u;
+  g_fmb_typed = 0;
+  g_fmb_claimed = 0;
+}
+
+// Search sizes 1, 2, ... until a model is claimed, the budget or the wall
+// stops it, or no size can have one.  Returns 1 iff a model was claimed.
+static int fmb_run(FolClause **cls, int ncl, const char *text) {
+  fmb_reset();
+  g_fmb_claimed = 0;
   u8 *skind = NULL;
   u32 *sarity = NULL;
   const char *why = fmb_refusal(text, &skind, &sarity);
   free(skind);
   free(sarity);
   if (why != NULL) {
+#ifndef THVM_TPTP_EMBEDDED
     fprintf(stderr, "FindProof: finite model builder not run: a claim would be refused: %s\n", why);
-    return;
+#endif
+    return 0;
   }
   int mini = (ncl <= (int)FMB_MINI_CLAUSES) && fmb_clausify();
   for (u32 i = 0; mini && i < g_fmb_nmcls && why == NULL; i++) {
@@ -2223,8 +2298,10 @@ static void fmb_run(FolClause **cls, int ncl, const char *text) {
   }
   fmb_mcls_free();
   if (!mini || why != NULL) {
+#ifndef THVM_TPTP_EMBEDDED
     fprintf(stderr, "FindProof: finite model builder: the front end's clauses (%s)\n",
             mini ? why : "the miniscoped clausification stopped");
+#endif
     fmb_reset();
     why = NULL;
     for (int i = 0; i < ncl && why == NULL; i++) {
@@ -2267,6 +2344,9 @@ static void fmb_run(FolClause **cls, int ncl, const char *text) {
     int r = g_fmb.sat->ok ? cdcl_solve(g_fmb.sat, &act, 1u, 0u) : 0;
     if (r == 1) {
       fmb_claim(text, n);
+      if (g_fmb_claimed) {
+        break;
+      }
       why = "model refused";
       break;
     }
@@ -2281,6 +2361,7 @@ static void fmb_run(FolClause **cls, int ncl, const char *text) {
     CdclLit off = act ^ 1u;
     cdcl_add_clause(g_fmb.sat, &off, 1u);
   }
+#ifndef THVM_TPTP_EMBEDDED
   u32 maxv = 0;
   for (u32 i = 0; i < g_fmb.ncl; i++) {
     u32 v = g_fmb.cl[g_fmb.cl_off[i]];
@@ -2291,12 +2372,23 @@ static void fmb_run(FolClause **cls, int ncl, const char *text) {
           "%llu conflict(s))\n",
           n, why, g_fmb.ncl, maxv, g_fmb.lits,
           (unsigned long long)(g_fmb.sat != NULL ? g_fmb.sat->conflicts : 0u));
+#endif
+  int claimed = g_fmb_claimed;
   fmb_reset();
   free(g_fmb_pure);
   g_fmb_pure = NULL;
   g_fmb_pure_n = 0;
+  return claimed;
 }
 
+// Input whose models a claim refuses whatever they are: arithmetic (TFA),
+// polymorphic (TF1), higher-order (THF), or native sort-indexed equality.
+// Monotyped TF0/TX0 under tag erasure is equisatisfiable (docs/ATP/typed_first_order.md).
+static int fmb_input_refused(void) {
+  return g_cli_tfa || g_cli_tf1 || g_cli_thf || g_te_native_neq != 0;
+}
+
+#ifndef THVM_TPTP_EMBEDDED
 // The fmb slot of a concurrent schedule (run_schedule): a tenth of the
 // wall, between 1 and 15 seconds.
 static double fmb_slot_sec(double wall) {
@@ -2308,13 +2400,6 @@ static double fmb_slot_sec(double wall) {
     b = 15.0;
   }
   return b;
-}
-
-// Input whose models a claim refuses whatever they are: arithmetic (TFA),
-// polymorphic (TF1), higher-order (THF), or native sort-indexed equality.
-// Monotyped TF0/TX0 under tag erasure is equisatisfiable (docs/ATP/typed_first_order.md).
-static int fmb_input_refused(void) {
-  return g_cli_tfa || g_cli_tf1 || g_cli_thf || g_te_native_neq != 0;
 }
 
 // Called by tp_fof_load after the one-element gate on the full clause set:
@@ -2333,3 +2418,4 @@ static void fmb_lane(FolClause **cls, int ncl, const char *text) {
   fmb_run(cls, ncl, text);
   tp_giveup("finite model builder: no model");
 }
+#endif

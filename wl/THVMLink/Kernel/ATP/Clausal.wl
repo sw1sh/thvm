@@ -597,7 +597,7 @@ atpClausalArguments[method_, _] := Module[{
         atpClausalIndexedOption[method, "SymbolPrecedenceBoost", {None, "Goal", "Units", "GoalThenUnits"}]
     };
     strategy = {
-        atpClausalIndexedOption[method, "Strategy", {Automatic, "Resolution", "GoalPredicates", "Superposition"}],
+        atpClausalIndexedOption[method, "Strategy", {Automatic, "Resolution", "GoalPredicates", "Superposition", "FiniteModel"}],
         atpClausalIndexedOption[method, "LiteralSelection", {
             None, "Negative", "Positive", "LargestNegative",
             "LargestNegativeEquality", "Largest", "MaximalNegative", "AllNegativeLargest",
@@ -819,6 +819,8 @@ atpClausalStageMethodQ[method : {"Clausal", rules___Rule}] := With[
         "BackwardSubsumptionResolution", "UnitResultingResolution", "DestructiveEqualityResolution",
         "BinaryResolution", "ReversePolarity", "KBOWeightScheme", "AgeQueue",
         "NonGoalWeightCoefficient", "ForwardDemodulation", "BackwardDemodulation",
+        "SplitAtActivation", "GoalSubtermDefinitions", "Condensation", "GoalTier",
+        "SInEToAge", "SInESplitCutoff", "FormulaSInEIncluded",
         "ArithmeticAxioms", "SortEncoding"
     }, keys] && MatchQ[atpMethodSubopt[method, "AxiomRelevance", None],
         None | Automatic | "MePo" | "SInE" | {"SInE", ___}]

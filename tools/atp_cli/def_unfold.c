@@ -328,8 +328,10 @@ static void tp_def_unfold(TpProblem *tp) {
       tp_scan_term(tp, tp->cls[i].lhs);
       tp_scan_term(tp, tp->cls[i].rhs);
     }
+#ifndef THVM_TPTP_EMBEDDED
     fprintf(stderr, "%% def-unfold: %d function definition(s) eliminated\n",
             g_cli_defunfold_n);
+#endif
   }
 }
 
@@ -419,8 +421,12 @@ static void tp_equals_goal(TpProblem *tp) {
   tp_scan_term(tp, gl->lhs);
   tp_scan_term(tp, gl->rhs);
   g_cli_equals_applied = 1;
+#ifndef THVM_TPTP_EMBEDDED
   fprintf(stderr,
           "FindProof: equals-encoded %d existential goal(s) (%s/%s/%s)\n",
           n_nonground, eqn, tru, fls);
+#else
+  (void)n_nonground;
+#endif
 }
 

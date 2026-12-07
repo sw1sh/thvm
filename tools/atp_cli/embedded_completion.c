@@ -6,6 +6,7 @@ static void pr_die(const PrProblem *pr, const char *why, const char *at) {
 
 #include "pr_reader.c"
 #include "tptp_pr.c"
+#include "pr_transforms.c"
 
 #define TP_COMPLETION_QUEUE_CAP 200000u
 #define TP_COMPLETION_RSS_GROWTH (512LL << 20)
@@ -18,6 +19,41 @@ typedef struct {
   u8 require_cone;
   u8 sine;
 } TptpCompletionOptions;
+
+typedef struct {
+  const char *name;
+  const char *sym_prec;
+  u32 steps;
+  u32 cp_weight_mode;
+  u32 awr_age;
+  u32 awr_wt;
+  u32 max_cp_side;
+  u32 other_weight;
+  u32 cp_set_ir_budget;
+  int twee_lhs_w;
+  int twee_depth_w;
+  u8  canon;
+  u8  def_unfold;
+  u8  equals_goal;
+  u8  flatten_goal;
+  u8  tgt_mode;
+  u8  tgt_fold;
+  u8  preset_wm;
+  u8  use_lpo;
+  u8  encompass_demod;
+  u8  simpler_join;
+  u8  lazy_ground_join;
+  u8  backward_subsume;
+  u8  backward_demod;
+  u8  forward_subsume;
+  u8  cp_set_interreduce;
+  u8  orphan_murder;
+  u8  lrs;
+  u8  tgt_sel_mode;
+  u8  require_cone;
+  u8  sine;
+  u8  use_w2_off;
+} TptpUeqLane;
 
 // A solve may unwind through the library's recovery handler.
 static struct {
@@ -38,7 +74,7 @@ static int tptp_completion_poll(void) {
       g_tptp_completion.exhausted = 1;
     }
   }
-  return g_tptp_completion.exhausted || embedded_abort_requested();
+  return g_tptp_completion.exhausted || cli_fe_late();
 }
 
 static void tptp_completion_reset(void) {
@@ -59,6 +95,9 @@ static void tptp_completion_reset(void) {
   g_tptp_completion.polls = 0;
   g_tptp_completion.rss_base = 0;
   g_tptp_completion.exhausted = 0;
+  thvm_atp_set_twee_weights(-1, -1, -1);
+  thvm_lpo_invalidate();
+  thvm_kbo_invalidate();
 }
 
 static const char *tptp_completion_status(void) {
@@ -68,11 +107,44 @@ static const char *tptp_completion_status(void) {
   return g_tptp_completion.exhausted ? "ResourceOut" : "GaveUp";
 }
 
-static const char *tptp_completion(FolClause **clauses, const u8 *conj, int count,
-                                   double deadline, const TptpCompletionOptions *options) {
-  // The equation encoding needs separate truth constants. A possible
-  // one-element model rules out this translation as a refutation test.
-  if (fof_one_elt_sat(clauses, count) != 0) {
+static void tptp_ueq_apply_wm(AtpState *s, const PrProblem *pr) {
+  thvm_atp_set_selection_ratio(s, 51u);
+  thvm_atp_set_use_rhs_interreduce(s, 1u);
+  thvm_atp_set_use_unfailing_cp(s, 1u);
+  thvm_atp_set_use_orphan_murder(s, 1u);
+  thvm_atp_set_use_eager_orphan_sweep(s, 0u);
+  thvm_atp_set_use_unorient_index(s, 1u);
+  thvm_atp_set_use_lazy_normalize(s, 1u);
+  thvm_atp_set_use_wm_demote(s, 1u);
+  thvm_atp_set_use_pop_subsume(s, 1u);
+  thvm_atp_set_use_eset_subsume(s, 1u);
+  thvm_atp_set_use_flat_subsume(s, 1u);
+  thvm_atp_set_use_drain_chainpos(s, 1u);
+  thvm_atp_set_use_drain_revface(s, 1u);
+  thvm_atp_set_use_queue_subsume(s, 0u);
+  thvm_atp_set_use_emission_order(s, 1u);
+  thvm_atp_set_use_intake_order(s, 1u);
+  thvm_atp_set_use_mixmost_nf(s, 1u);
+  thvm_atp_set_use_cp_index(s, 1u);
+  u32 mc_lab = 0u;
+  for (u32 k = 0; k < pr->n_syms; k++) {
+    u32 lab = k + PR_LABEL_BASE;
+    if (pr->syms[k].arity != 0u) {
+      continue;
+    }
+    if (mc_lab == 0u || pr->precedence[lab] < pr->precedence[mc_lab]) {
+      mc_lab = lab;
+    }
+  }
+  if (mc_lab != 0u) {
+    thvm_atp_set_min_const_label(s, mc_lab);
+  }
+}
+
+static const char *tptp_ueq_run_lane_inner(int pure_ueq, FolClause **clauses,
+                                           const u8 *conj, int count,
+                                           double deadline, const TptpUeqLane *lane) {
+  if (!pure_ueq && fof_one_elt_sat(clauses, count) != 0) {
     return tptp_completion_status();
   }
   TpProblem *tp = malloc(sizeof(*tp));
@@ -80,43 +152,93 @@ static const char *tptp_completion(FolClause **clauses, const u8 *conj, int coun
     return "ResourceOut";
   }
   tp->n_cls = tp->n_syms = tp->n_vars = 0;
+  tp_syms_reset(tp);
+  g_curry_nfn = g_curry_dropped = 0;
+  g_cli_equals_applied = 0;
+  g_cli_defunfold_n = 0;
+  g_prov_nunf = g_prov_ndef = g_prov_neqg = 0;
+  free(g_prov_funnel);
+  g_prov_funnel = NULL;
+  g_prov_nfunnel = 0;
+  g_fof_or_used = g_fof_eq_used = g_fof_not_used = g_fof_or_ncl = 0;
   FofEquationGoals goals = fof_encode_axioms(tp, clauses, conj, count, 1, NULL);
   if (goals.count == 0) {
+    free(goals.negative);
+    free(tp);
     return tptp_completion_status();
   }
   fof_encode_goal(tp, clauses, conj, &goals);
   free(goals.negative);
   fof_encode_signature(tp);
+  if (lane->def_unfold > 0u) {
+    tp_def_unfold(tp);
+    if (lane->def_unfold >= 2u && g_cli_defunfold_n == 0) {
+      free(tp);
+      return "GaveUp";
+    }
+  }
+  if (lane->equals_goal > 0u) {
+    tp_equals_goal(tp);
+    if (lane->equals_goal >= 2u && !g_cli_equals_applied) {
+      free(tp);
+      return "GaveUp";
+    }
+  }
   tp_curry_wide(tp);
   cli_fe_check("equation encoding");
   int n_neg = 0;
   for (int i = 0; i < tp->n_cls; i++) {
     n_neg += tp->cls[i].neg;
   }
-  if (options->sine && tp->n_cls - n_neg > (int)PR_MAX_EQNS) {
+  if (lane->sine && tp->n_cls - n_neg > (int)PR_MAX_EQNS) {
     tp_sine_select_cfg(tp, &TP_SINE_DEFAULT);
+    n_neg = 0;
+    for (int i = 0; i < tp->n_cls; i++) {
+      n_neg += tp->cls[i].neg;
+    }
   }
   if (n_neg != 1 || tp->n_cls < 2 || tp->n_cls - n_neg > (int)PR_MAX_EQNS ||
       tp->n_syms > (int)PR_MAX_SYMS || tp->n_vars > (int)PR_MAX_VARS) {
+    free(tp);
     return tptp_completion_status();
   }
   for (int i = 0; i < tp->n_syms; i++) {
     if (tp->syms[i].arity > CURRY_ARITY_CAP) {
+      free(tp);
       return tptp_completion_status();
     }
   }
-  tp_canon_input(tp);
-  cli_fe_check("canonical equation input");
+  if (lane->canon) {
+    tp_canon_input(tp);
+    cli_fe_check("canonical equation input");
+  }
+  u8 *conj_eqns = NULL;
+  if (lane->tgt_mode > 0u) {
+    conj_eqns = calloc((size_t)tp->n_cls + 1u, 1u);
+    if (conj_eqns != NULL) {
+      u32 ei = 0u;
+      for (int i = 0; i < tp->n_cls; i++) {
+        if (!tp->cls[i].neg) {
+          conj_eqns[ei++] = (u8)(tp->cls[i].conj != 0);
+        }
+      }
+    }
+  }
   size_t cone_cap = 1;
   for (int i = 0; i < tp->n_syms; i++) {
     cone_cap += strlen(tp->syms[i].name) + 1;
   }
   char *cone = malloc(cone_cap);
   if (cone == NULL) {
+    free(conj_eqns);
+    free(tp);
     return "ResourceOut";
   }
   int n_hit = tp_conj_syms(tp, cone);
-  if (options->mode != 0u && options->require_cone && !tp_conj_cone_partial(n_hit, tp->n_syms)) {
+  if (lane->tgt_sel_mode != 0u && lane->require_cone && !tp_conj_cone_partial(n_hit, tp->n_syms)) {
+    free(cone);
+    free(conj_eqns);
+    free(tp);
     return tptp_completion_status();
   }
   prov_build_leaf_table(tp);
@@ -124,61 +246,184 @@ static const char *tptp_completion(FolClause **clauses, const u8 *conj, int coun
   free(tp);
   PrProblem *pr = malloc(sizeof(*pr));
   KboConfig *ordering = malloc(sizeof(*ordering));
-  if (pr == NULL || ordering == NULL) {
+  LpoConfig *lpo = malloc(sizeof(*lpo));
+  if (pr == NULL || ordering == NULL || lpo == NULL) {
+    free(text);
+    free(cone);
+    free(conj_eqns);
+    free(pr);
+    free(ordering);
+    free(lpo);
     return "ResourceOut";
   }
   pr_load_header(g_cli_probpath, text, pr);
   pr_load_terms(pr, text);
   free(text);
   cli_fe_check("completion input");
+  if (lane->tgt_mode > 0u) {
+    pr_tgt_transform_ex(pr, lane->tgt_mode == 2u || lane->tgt_mode == 4u,
+                        lane->tgt_mode == 3u || lane->tgt_mode == 4u,
+                        lane->tgt_fold, conj_eqns);
+  } else if (lane->flatten_goal) {
+    pr_flatten_goal(pr);
+  }
+  free(conj_eqns);
+  if (lane->sym_prec != NULL) {
+    pr_sym_prec(pr, lane->sym_prec, NULL);
+  }
   *ordering = (KboConfig){
     .weights = pr->weights,
     .precedence = pr->precedence,
     .n_labels = pr->n_syms + PR_LABEL_BASE,
     .var_weight = 1u,
   };
+  *lpo = (LpoConfig){
+    .precedence = pr->precedence,
+    .n_labels = pr->n_syms + PR_LABEL_BASE,
+  };
   g_tptp_completion.rss_base = thvm_atp_live_rss_bytes();
   thvm_atp_abort_hook = tptp_completion_poll;
-  AtpState *state = thvm_atp_init(ordering, options->steps);
+  u32 max_steps = lane->steps > 0u ? lane->steps : 500000u;
+  AtpState *state = thvm_atp_init(ordering, max_steps);
   g_tptp_completion.state = state;
   if (state == NULL) {
+    free(cone);
+    free(pr);
+    free(ordering);
+    free(lpo);
     return "ResourceOut";
   }
   state->trace_pack = 1u;
-  thvm_atp_set_tgt_weight(state, options->mode, options->other_weight);
-  thvm_atp_set_use_lrs(state, options->lrs);
+  if (lane->preset_wm) {
+    tptp_ueq_apply_wm(state, pr);
+  }
+  if (lane->use_lpo) {
+    thvm_atp_set_lpo(state, lpo);
+  }
+  if (lane->twee_lhs_w > 0 || lane->twee_depth_w > 0) {
+    thvm_atp_set_twee_weights(lane->twee_lhs_w > 0 ? lane->twee_lhs_w : 4, 1,
+                              lane->twee_depth_w > 0 ? lane->twee_depth_w : 2);
+  }
+  if (lane->cp_weight_mode != 0xffu) {
+    thvm_atp_set_cp_weight_mode(state, lane->cp_weight_mode);
+  }
+  if (lane->use_w2_off) {
+    thvm_atp_set_w2(state, 0u, 0u);
+  }
+  if (lane->orphan_murder == 1u) {
+    thvm_atp_set_use_orphan_murder(state, 0u);
+  } else if (lane->orphan_murder == 2u) {
+    thvm_atp_set_use_orphan_murder(state, 1u);
+  }
+  if (lane->encompass_demod) {
+    state->use_encompass_demod = 1u;
+  }
+  if (lane->simpler_join) {
+    state->use_simpler_join = lane->simpler_join;
+  }
+  if (lane->lazy_ground_join) {
+    thvm_atp_set_use_lazy_ground_join(state, 1u);
+    thvm_atp_set_use_ground_join(state, 0u);
+  }
+  if (lane->backward_subsume) {
+    thvm_atp_set_use_bwd_subsume(state, 1u);
+  }
+  if (lane->backward_demod) {
+    thvm_atp_set_use_bwd_demod(state, 1u);
+  }
+  if (lane->forward_subsume) {
+    thvm_atp_set_use_fwd_subsume(state, 1u);
+  }
+  if (lane->cp_set_interreduce) {
+    thvm_atp_set_cp_set_interreduce(state, 1u);
+    if (lane->cp_set_ir_budget > 0u) {
+      state->cp_set_ir_budget = lane->cp_set_ir_budget;
+    }
+  }
+  if (lane->awr_age > 0u && lane->awr_wt > 0u) {
+    thvm_atp_set_selection_ratio(state, lane->awr_age + lane->awr_wt);
+    state->fifo_age_part = lane->awr_age;
+  }
+  if (lane->max_cp_side > 0u) {
+    thvm_atp_set_max_cp_side(state, lane->max_cp_side);
+  }
+  if (lane->tgt_sel_mode > 0u) {
+    thvm_atp_set_tgt_weight(state, lane->tgt_sel_mode,
+                            lane->other_weight >= 2u ? lane->other_weight : 4u);
+  }
+  if (lane->lrs) {
+    thvm_atp_set_use_lrs(state, 1u);
+  }
   thvm_atp_set_max_cp_queue(state, TP_COMPLETION_QUEUE_CAP);
+  if (g_embedded_heap_cells > 0u) {
+    thvm_atp_set_max_alloc(state, (g_embedded_heap_cells * 3u) / 4u);
+  }
   double remaining = deadline - cli_wall_now();
   if (remaining <= 0.0) {
+    free(cone);
+    free(pr);
+    free(ordering);
+    free(lpo);
     return "Timeout";
   }
-  thvm_atp_set_wall_deadline(state, fmin(remaining, (double)(UINT64_MAX / 2u) * 1e-6));
+  double cap_sec = fmin(remaining, (double)(UINT64_MAX / 2u) * 1e-6);
+  thvm_atp_set_wall_deadline(state, cap_sec);
+  if (lane->use_lpo) {
+    thvm_atp_arm_lpo_wall(cap_sec);
+  }
   for (u32 i = 0; i < pr->n_eqns; i++) {
     cli_fe_check("completion axiom intake");
     thvm_atp_add_equation(state, pr->eq_l[i], pr->eq_r[i]);
   }
-  if (!thvm_atp_set_goal(state, pr->goal_l, pr->goal_r)) {
-    return "ResourceOut";
-  }
-  for (const char *name = cone; *name != '\0';) {
-    size_t n = strcspn(name, " ");
-    u32 label = pr_sym_find(pr, name, n);
-    if (label != 0u) {
-      thvm_atp_tgt_add_sym(state, label);
+  int goal_non_ground = !pr_flat_term_ground(pr->goal_l) || !pr_flat_term_ground(pr->goal_r);
+  if (goal_non_ground) {
+    thvm_atp_set_record_narrow(state, 1u);
+    if (!thvm_atp_set_goal_existential(state, pr->goal_l, pr->goal_r)) {
+      free(cone);
+      free(pr);
+      free(ordering);
+      free(lpo);
+      return "ResourceOut";
     }
-    name += n + (name[n] == ' ');
+  } else {
+    if (!thvm_atp_set_goal(state, pr->goal_l, pr->goal_r)) {
+      free(cone);
+      free(pr);
+      free(ordering);
+      free(lpo);
+      return "ResourceOut";
+    }
+  }
+  if (lane->tgt_sel_mode > 0u) {
+    for (const char *name = cone; *name != '\0';) {
+      size_t n = strcspn(name, " ");
+      u32 label = pr_sym_find(pr, name, n);
+      if (label != 0u) {
+        thvm_atp_tgt_add_sym(state, label);
+      }
+      name += n + (name[n] == ' ');
+    }
   }
   free(cone);
   AtpStatus status = thvm_atp_run(state);
   if (status != ATP_PROVED) {
+    const char *ret;
     if (cli_fe_late() || (status == ATP_TIMEOUT && state->wall_deadline_us > 0u &&
         atp_now_us() >= state->wall_deadline_us)) {
-      return "Timeout";
+      ret = "Timeout";
+    } else {
+      ret = status == ATP_ABORTED || state->n_cps_dropped_qcap > 0u ? "ResourceOut" : "GaveUp";
     }
-    return status == ATP_ABORTED || state->n_cps_dropped_qcap > 0u ? "ResourceOut" : "GaveUp";
+    free(pr);
+    free(ordering);
+    free(lpo);
+    return ret;
   }
   g_tptp_completion.stream = open_memstream(&g_tptp_completion.proof, &g_tptp_completion.proof_len);
   if (g_tptp_completion.stream == NULL) {
+    free(pr);
+    free(ordering);
+    free(lpo);
     return "ResourceOut";
   }
   remaining = fmax(0.0, deadline - cli_wall_now());
@@ -191,6 +436,9 @@ static const char *tptp_completion(FolClause **clauses, const u8 *conj, int coun
   int ok = completion_write_proof(g_tptp_completion.stream, state, pr, proof_options);
   ok = fclose(g_tptp_completion.stream) == 0 && ok;
   g_tptp_completion.stream = NULL;
+  free(pr);
+  free(ordering);
+  free(lpo);
   if (!ok) {
     return tptp_completion_status();
   }
@@ -214,4 +462,47 @@ static const char *tptp_completion(FolClause **clauses, const u8 *conj, int coun
   g_cli_prepass_proof = embedded_copy_proof(proof);
   return g_cli_prepass_proof == NULL ? "ResourceOut" :
          g_cli_fof_conjecture ? "Theorem" : "Unsatisfiable";
+}
+
+static const char *tptp_ueq_run_lane(int pure_ueq, FolClause **clauses,
+                                     const u8 *conj, int count,
+                                     double deadline, const TptpUeqLane *lane) {
+  u64 heap_base = HEAP_NEXT;
+  jmp_buf *saved_giveup = g_tp_giveup_trap;
+  jmp_buf *saved_exhaust = thvm_heap_exhaust_jmp;
+  double saved_fe = g_cli_fe_deadline;
+  jmp_buf lane_jb;
+  g_tp_giveup_trap = thvm_heap_exhaust_jmp = &lane_jb;
+  thvm_heap_exhausted = 0;
+  g_cli_fe_deadline = deadline;
+  const char *ret;
+  if (setjmp(lane_jb) == 0) {
+    ret = tptp_ueq_run_lane_inner(pure_ueq, clauses, conj, count, deadline, lane);
+  } else {
+    ret = cli_fe_late() ? "Timeout" :
+          thvm_heap_exhausted || g_tptp_completion.exhausted ? "ResourceOut" : "GaveUp";
+  }
+  tptp_completion_reset();
+  HEAP_NEXT = heap_base;
+  thvm_heap_exhausted = 0;
+  g_tp_giveup_trap = saved_giveup;
+  thvm_heap_exhaust_jmp = saved_exhaust;
+  g_cli_fe_deadline = saved_fe;
+  return ret;
+}
+
+static const char *tptp_completion(FolClause **clauses, const u8 *conj, int count,
+                                   double deadline, const TptpCompletionOptions *options) {
+  TptpUeqLane lane = {
+    .name = "goal-weighted",
+    .steps = options->steps,
+    .cp_weight_mode = 0xffu,
+    .other_weight = options->other_weight,
+    .canon = 1u,
+    .tgt_sel_mode = options->mode,
+    .lrs = options->lrs,
+    .require_cone = options->require_cone,
+    .sine = options->sine,
+  };
+  return tptp_ueq_run_lane(0, clauses, conj, count, deadline, &lane);
 }

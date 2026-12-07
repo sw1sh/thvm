@@ -967,14 +967,16 @@ VerificationTest[
 ]
 
 VerificationTest[
-    With[{
-        prob = StringRiffle[{
-            "cnf(rule, axiom, ~ p(X) | ~ q(X) | r(X)).",
-            "cnf(fp, axiom, p(a)).",
-            "cnf(fq, axiom, q(a)).",
-            "cnf(goal, negated_conjecture, ~ r(a))."
-        }, "\n"]
-    },
+    WithCleanup[
+        Off[General::stop],
+        With[{
+            prob = StringRiffle[{
+                "cnf(rule, axiom, ~ p(X) | ~ q(X) | r(X)).",
+                "cnf(fp, axiom, p(a)).",
+                "cnf(fq, axiom, q(a)).",
+                "cnf(goal, negated_conjecture, ~ r(a))."
+            }, "\n"]
+        },
         {
             TFindProof["TPTP" -> prob, "Status",
                 Method -> {"Clausal", "Strategy" -> "Superposition", "UnitResultingResolution" -> True,
@@ -1041,6 +1043,8 @@ VerificationTest[
             FailureQ[TFindProof["TPTP" -> prob, "Status",
                 Method -> {"Clausal", "SortEncoding" -> "Invalid"}]]
         }
+        ],
+        On[General::stop]
     ],
     {"Unsatisfiable", "Unsatisfiable", True, True, "Unsatisfiable", True, True, "Unsatisfiable", "Unsatisfiable", "Satisfiable", "CounterSatisfiable", "Satisfiable", True, True, True, True, True, True, True, True, True, True, True, True, True, True, True},
     {TFindProof::clausalorder, TFindProof::clausalorder, TFindProof::clausalorder, TFindProof::clausalorder,
@@ -1049,4 +1053,36 @@ VerificationTest[
         TFindProof::clausalorder, TFindProof::clausalorder, TFindProof::clausalorder, TFindProof::clausalorder,
         TFindProof::clausalorder, TFindProof::clausalorder, TFindProof::clausalorder},
     TestID -> "ATP/clausal/urr-bsr-der-options"
+]
+
+(* In-process finite model finding (size 2) and UEQ completion without FindProof binary. *)
+VerificationTest[
+    Block[{WolframInstitute`THVMLink`ATP`Private`atpFindProofBinary = Missing["NotFound"] &},
+        With[{
+            fmbProb = "fof(distinct, axiom, a != b).\nfof(p_a, axiom, p(a)).\nfof(goal, conjecture, p(b)).",
+            ueqProb = "cnf(left_id, axiom, m(e, X) = X).\ncnf(left_inv, axiom, m(i(X), X) = e).\ncnf(assoc, axiom, m(m(X, Y), Z) = m(X, m(Y, Z))).\ncnf(goal, negated_conjecture, m(a, e) != a)."
+        },
+            {
+                TFindProof["TPTP" -> fmbProb, "Status",
+                    Method -> {"Clausal", "Strategy" -> "FiniteModel"}, TimeConstraint -> 5],
+                StringContainsQ[
+                    TFindProof["TPTP" -> fmbProb, "TPTP",
+                        Method -> {"Clausal", "Strategy" -> "FiniteModel"}, TimeConstraint -> 5],
+                    "SZS output start FiniteModel"],
+                TFindProof["TPTP" -> fmbProb, "Status", TimeConstraint -> 5],
+                TFindProof["TPTP" -> ueqProb, {"Status", "UsedAxioms"}, TimeConstraint -> 10],
+                StringContainsQ[
+                    TFindProof["TPTP" -> ueqProb, "TPTP", TimeConstraint -> 10],
+                    "SZS output start Proof"]
+            }
+        ]
+    ],
+    {
+        "CounterSatisfiable",
+        True,
+        "CounterSatisfiable",
+        <|"Status" -> "Unsatisfiable", "UsedAxioms" -> {"left_id", "left_inv", "assoc"}|>,
+        True
+    },
+    TestID -> "ATP/clausal/in-process-fmb-and-ueq"
 ]

@@ -243,6 +243,10 @@ accepts the same relevance, ordering, selection and splitting options.
 `"Strategy" -> "GoalPredicates"` runs the `sup-pred` superposition attempt,
 which selects premises that share a predicate with the goal. The latter
 uses its own relevance filter.
+`"Strategy" -> "FiniteModel"` runs the in-process conflict-driven clause-learning
+(CDCL) finite-model finder over increasing domain sizes, returning
+`"Satisfiable"` or `"CounterSatisfiable"` with a `FiniteModel` witness when a
+finite countermodel exists.
 
 `"LiteralSelection"` accepts `None`, `"Negative"`, `"Positive"`,
 `"LargestNegative"`, `"LargestNegativeEquality"` (preferring negative

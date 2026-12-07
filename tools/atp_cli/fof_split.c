@@ -708,6 +708,16 @@ static char *prov_alpha_key(const char *l, const char *r) {
 }
 
 static void prov_build_leaf_table(const TpProblem *tp) {
+  if (g_prov_leaf != NULL) {
+    for (int i = 0; i < g_prov_nleaf; i++) {
+      free(g_prov_leaf[i].l);
+      free(g_prov_leaf[i].r);
+      free(g_prov_leaf[i].key);
+    }
+    free(g_prov_leaf);
+    g_prov_leaf = NULL;
+  }
+  g_prov_nleaf = 0;
   int n = 0;
   for (int i = 0; i < tp->n_cls; i++)
     if (tp->cls[i].prov_kind != PROV_NONE) n++;
@@ -3253,6 +3263,55 @@ static void fof_one_elt_claim(const char *text) {
           "%d function(s), %d record(s) re-evaluated true\n",
           npred, nfun, g_oe_nform);
   exit(0);
+}
+#else
+static int fof_one_elt_claim_embedded(const char *text) {
+  const char *why = NULL;
+  u8 *skind = (u8 *)calloc((size_t)pc_nsyms + 1u, 1u);
+  u32 *sarity = (u32 *)calloc((size_t)pc_nsyms + 1u, sizeof(u32));
+  signed char *pval = (signed char *)calloc((size_t)pc_nsyms + 1u, 1u);
+  if (skind == NULL || sarity == NULL || pval == NULL) {
+    why = "OOM";
+  } else {
+    why = fof_claim_refusal(text, skind, sarity);
+  }
+  if (why == NULL) {
+    for (int k = 0; k < g_oe_nvar; k++) {
+      u64 key = g_oe_key[k];
+      int ix = (key <= 0xFFFFFFFFull) ? pc_ix_of((u32)key) : -1;
+      if (ix >= 0 && g_oe_val[k] == 1) {
+        pval[ix] = 1;
+      }
+    }
+    for (int r = 0; why == NULL && r < g_oe_nform; r++) {
+      if (fof_oe_eval(g_oe_form[r].formula, pval) != 1) {
+        why = "a record is false under the clause-level model";
+      }
+    }
+  }
+  if (why != NULL) {
+    free(skind);
+    free(sarity);
+    free(pval);
+    return 0;
+  }
+  char *mbuf = NULL;
+  size_t mlen = 0;
+  FILE *ms = open_memstream(&mbuf, &mlen);
+  if (ms != NULL) {
+    fprintf(ms, "%% SZS output start FiniteModel for %s\n", g_cli_probpath);
+    fof_oe_print(ms, skind, sarity, pval);
+    fprintf(ms, "%% SZS output end FiniteModel for %s\n", g_cli_probpath);
+    if (fclose(ms) == 0 && mbuf != NULL) {
+      g_cli_prepass_proof = embedded_copy_proof(mbuf);
+    } else {
+      embedded_free_stream_buffer(mbuf);
+    }
+  }
+  free(skind);
+  free(sarity);
+  free(pval);
+  return 1;
 }
 #endif
 

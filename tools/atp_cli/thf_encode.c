@@ -550,6 +550,8 @@ static void th_put_spine(TpBuf *b, const ThTm *t) {
   }
 }
 
+static int g_thf_has_ho_var = 0;
+
 static void th_put_tm(TpBuf *b, const ThTm *t) {
   static const char *const k_op[] = {" & ", " | ", " => ", " <=> ", " <~> ", " ~| ", " ~& "};
   switch (t->k) {
@@ -585,6 +587,9 @@ static void th_put_tm(TpBuf *b, const ThTm *t) {
       return;
     case THK_ALL:
     case THK_EX:
+      if (t->v->ty != NULL && t->v->ty->fun) {
+        g_thf_has_ho_var = 1;
+      }
       th_put(b, (t->k == THK_ALL) ? "(! [" : "(? [");
       th_put(b, th_vname(t->v));
       th_put(b, ": ");
@@ -652,6 +657,8 @@ static void th_put_ext(ThTy *t) {
   th_put_rec(tag, "axiom", ax);
   th_note(tag, "introduced(theory_axiom, [])");
 }
+
+static int g_thf_comprehension = 0;
 
 // A comprehension constant: a fresh symbol of type ty, first-order at arity
 // minar, and its definition ! [Xs] : (lhs = rhs), lhs the constant applied
@@ -1049,9 +1056,10 @@ __attribute__((noinline)) static void th_run(const char *text) {
     const ThDef *d = (const ThDef *)g_th_defs.v[i];
     th_put_rec(d->tag, "axiom", d->f);
   }
+  int problem_ho_var = g_thf_has_ho_var;
   {
     const char *e = getenv("THVM_ATP_THF_COMPREHENSION");
-    if (e != NULL && e[0] != '\0' && e[0] != '0') {
+    if (g_thf_comprehension || (e != NULL && e[0] != '\0' && e[0] != '0')) {
       th_put_comprehension();
     }
   }
@@ -1071,6 +1079,7 @@ __attribute__((noinline)) static void th_run(const char *text) {
       }
     }
   }
+  g_thf_has_ho_var = problem_ho_var;
   for (int i = 0; i < g_th_tys.n; i++) {
     ThTy *t = (ThTy *)g_th_tys.v[i];
     if (t->used && (t->fun || t->name[0] != '$')) {
