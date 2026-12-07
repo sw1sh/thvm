@@ -109,11 +109,11 @@ final set is one of the input.
 | --- | --- |
 | the run ended `ATP_QUEUE_EMPTY` | a step cap or wall ends with work left |
 | a KBO is attached, no LPO/RPO/WPO | only the KBO configuration is argued and tested |
-| selection 1 or 3 | positive selection is not admissible |
-| no AVATAR splitting (`--fol-avatar`) | split components are assumptions, not clauses |
+| selection 0, 1, 3, 4, 6, or 7 | positive selection (2, 5, 8) is not admissible |
+| no reversed polarity (`--fol-rev-pol`) or disabled binary resolution (`--fol-br=0`) | both drop required generating inferences |
 | no set of support (`--fol-sos`) | it skips inferences between axioms |
 | no LRS discard (`--fol-lrs`) | the limited-resource strategy throws clauses away |
-| no parked clause | a clause parked on an allocation failure never ran |
+| without AVATAR: no parked clause; with AVATAR: no unknown CDCL solve, every TRUE guard has its component, every split/refutation event holds in the final model, no active clause is parked, and every live active clause was given | ensures the active saturated set covers the whole input under the final model |
 | `g_fol_lost == 0` | a clause or conclusion past `FOL_MAX_LITS` (64 literals), a failed allocation, a clause with more variables than the rename-apart offset (32), a position below `CP_MAX_DEPTH` (64) never superposed into |
 | the state held the whole clause set | a SInE cone, a node wider than `REWRITE_MAX_ARITY`, or an atom left as `$true` / `$false` leaves part of the problem out |
 | not a fof-split branch | a branch is one case of a case split |

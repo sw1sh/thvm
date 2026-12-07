@@ -70,9 +70,12 @@ never returns. Every split clause holds in the model, so every original
 under a true assumption set has an active component, and within one model
 the loop is the fair given-clause saturation. Either some model's branch
 saturates or the theory becomes unsatisfiable. A saturation under AVATAR
-is still not a claim: `cnf_saturation_complete` refuses every AVATAR run
-([saturation.md](saturation.md)), because the argument for a model would
-have to cover parked clauses and the split originals.
+may claim `Satisfiable` or `CounterSatisfiable` once
+`cnf_saturation_complete` ([saturation.md](saturation.md)) verifies every
+invariant on the final guard model: no unknown CDCL solve, every TRUE
+guard owns a component clause, every recorded split and refutation clause
+is satisfied by the model, no live parked clause is active under the
+model, and every live active clause has been processed.
 
 ## The guard layer
 

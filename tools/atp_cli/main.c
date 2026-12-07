@@ -471,6 +471,7 @@ static const SchedSlice SCHEDULE[] = {
   {"sup-vamp", "--fof-sup=1 --fof-sup-only=vamp", 0.0},
   {"sup-grd",  "--fof-sup=1 --fof-sup-only=sup-av --tff-guards=1 --fol-select=5 --fol-fsr=1 --fol-awr=1:1 --fol-avatar=1", 0.0},
   {"sup-sine-urr", "--fof-sup=1 --fof-sup-only=sup-sine --formula-sine-tolerance=1.5 --formula-sine-depth=1 --formula-sine-generality=0 --fol-der=1 --fol-sos=2 --fol-select=4 --fol-fsr=1 --fol-urr=2 --fol-br=0 --fol-awr=1:4 --fol-avatar=1", 0.0},
+  {"sup-sine-urr2", "--fof-sup=1 --fof-sup-only=sup-sine --formula-sine-tolerance=2.2 --formula-sine-depth=1 --formula-sine-generality=8 --fol-der=1 --fol-sos=2 --fol-select=4 --fol-fsr=1 --fol-urr=2 --fol-br=0 --fol-awr=1:16 --fol-avatar=1", 0.0},
   {"sup-noax", "--fof-sup=1 --fof-sup-only=sup-av --tfa-axioms=2 --fol-select=5 --fol-fsr=1 --fol-avatar=0", 0.0},
   {"lpo-cap",  "--ord=lpo --sym-prec=reverse-frequency --preset=none --horn=0 --cp-weight=0 --awr=1:32 --backward-demod --forward-subsume --max-term-size=150 --fof-sat=0", 0.0},
   // The superposition lane (fof_split.c FOF_SUP_SCHEDULE): on CNF/FOF
@@ -528,9 +529,10 @@ static const SeqSlice SEQ_UEQ[] = {
 static const SeqSlice SEQ_REST[] = {
   {"wm", 1.0},
   {"fmb", 6.0},
-  {"sup-vamp", 24.0},
+  {"sup-vamp", 28.0},
   {"sup-noax", 4.0},
   {"sup-sine-urr", 4.0},
+  {"sup-sine-urr2", 2.0},
   {"tgt-fold", 1.0},
   {"fof-avatar", 1.0},
   {"fof-selL", 1.0},

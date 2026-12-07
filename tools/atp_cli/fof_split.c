@@ -1776,6 +1776,10 @@ static void fof_apply_cli_overrides(FofPpCfg *c) {
     c->awr_age = a;
     c->awr_wt = w;
   }
+  if (getenv("THVM_ATP_FOF_SINE") != NULL) {
+    long v = fof_env_long("THVM_ATP_FOF_SINE", 1);
+    c->sine = (v == 0) ? -1 : (v > 1) ? v : c->sine;
+  }
 }
 #endif
 
@@ -3172,32 +3176,41 @@ static const FofPpCfg FOF_SUP_SCHEDULE[] = {
    .sup = 1, .discount = 1, .awr_age = 1, .awr_wt = 5, .goal_tier = 1, .sine = 512, .share = 0.08},
 };
 // Orthogonal Vampire-derived clausal superposition portfolio (--fof-sup-only=vamp):
-// runs all 8 complementary regimes in one process with shared clausification.
+// runs 11 complementary regimes in one process with shared clausification.
 static const FofPpCfg FOF_SUP_VAMP[] = {
   {.name = "vamp-lrg", .select = CNF_SELECT_LARGEST, .avatar = 1, .sup = 1,
    .discount = 1, .fsr = 1, .unfold_defs = 1, .awr_age = 3, .awr_wt = 1,
-   .goal_tier = -1, .sine = 512, .share = 0.14},
+   .goal_tier = -1, .sine = 512, .share = 0.10},
   {.name = "vamp-n10", .select = CNF_SELECT_NEG_EQ_LARGEST_ANY, .avatar = 1, .sup = 1,
    .discount = 1, .fsr = 1, .awr_age = 1, .awr_wt = 1,
-   .goal_tier = -1, .sine = 512, .share = 0.12},
+   .goal_tier = -1, .sine = 512, .share = 0.09},
   {.name = "vamp-n10w", .select = CNF_SELECT_NEG_EQ_LARGEST_ANY, .avatar = 1, .sup = 1,
    .discount = 1, .fsr = 1, .awr_age = 1, .awr_wt = 50, .nwc10 = 20u,
-   .goal_tier = -1, .sine = 512, .share = 0.12},
+   .goal_tier = -1, .sine = 512, .share = 0.09},
   {.name = "vamp-urr", .select = CNF_SELECT_LARGEST, .avatar = 1, .sup = 1,
    .discount = 1, .fsr = 1, .bsr = 1, .urr = 2, .awr_age = 3, .awr_wt = 1,
-   .goal_tier = -1, .sine = 512, .share = 0.12},
+   .goal_tier = -1, .sine = 512, .share = 0.09},
   {.name = "vamp-sos", .select = CNF_SELECT_NEG_LARGEST, .avatar = 0, .sup = 1,
    .discount = 1, .fsr = 1, .sos = FOF_SOS_ACTIVE_AXIOMS, .awr_age = 1, .awr_wt = 1,
-   .goal_tier = -1, .sine = 512, .share = 0.12},
+   .goal_tier = -1, .sine = 512, .share = 0.08},
   {.name = "vamp-lpo", .select = CNF_SELECT_NEG_EQ_LARGEST, .avatar = 0, .sup = 1,
    .discount = 0, .lpo = 1, .sp = FOF_SP_ARITY, .fsr = 1, .awr_age = 1, .awr_wt = 1,
-   .goal_tier = -1, .sine = 512, .share = 0.14},
+   .goal_tier = -1, .sine = 512, .share = 0.09},
+  {.name = "vamp-lpo-av", .select = CNF_SELECT_NEG_EQ_LARGEST, .avatar = 1, .sup = 1,
+   .discount = 1, .lpo = 1, .sp = FOF_SP_ARITY, .fsr = 1, .awr_age = 2, .awr_wt = 3,
+   .goal_tier = -1, .sine = 512, .share = 0.08},
+  {.name = "vamp-lpo-n10", .select = CNF_SELECT_NEG_EQ_LARGEST_ANY, .avatar = 0, .sup = 1,
+   .discount = 1, .lpo = 1, .spb = FOF_SPB_GOAL, .fsr = 1, .awr_age = 2, .awr_wt = 1,
+   .goal_tier = -1, .sine = 512, .share = 0.08},
   {.name = "vamp-pre", .select = CNF_SELECT_NEG_EQ_LARGEST_ANY, .avatar = 1, .sup = 1,
    .discount = 1, .fsr = 1, .fd_mode = 1, .bd_mode = 1, .awr_age = 1, .awr_wt = 10,
-   .goal_tier = -1, .sine = 512, .share = 0.12},
+   .goal_tier = -1, .sine = 512, .share = 0.09},
   {.name = "vamp-pre0", .select = CNF_SELECT_NEG_EQ_LARGEST, .avatar = 0, .sup = 1,
    .discount = 1, .fsr = 1, .fd_mode = 1, .bd_mode = 1, .awr_age = 1, .awr_wt = 1,
-   .goal_tier = -1, .sine = 512, .share = 0.12},
+   .goal_tier = -1, .sine = 512, .share = 0.09},
+  {.name = "vamp-sat", .select = CNF_SELECT_NEG_EQ_LARGEST, .avatar = 1, .sup = 1,
+   .discount = 0, .kws = FOF_KWS_PRECEDENCE, .fsr = 1, .awr_age = 1, .awr_wt = 4,
+   .goal_tier = -1, .sine = -1, .share = 0.12},
 };
 static const FofPpCfg FOF_SUP_PREDICATES = {
   .name = "sup-pred", .select = CNF_SELECT_NONE, .avatar = 1, .sup = 1,

@@ -166,7 +166,8 @@
 //     saturates (a genuine model of the input: ATP_QUEUE_EMPTY) or the
 //     theory closes (ATP_PROVED).  Within one model the loop is the
 //     ordinary fair given-clause saturation.  cnf_saturation_complete
-//     still refuses every AVATAR run.
+//     verifies every AVATAR invariant on the final model before a
+//     saturation may claim Satisfiable / CounterSatisfiable.
 //   * SOUNDNESS.  Each stored clause with assumption set A stands for
 //     /\A -> C, where a_g stands for the (closed) formula ALL(C_g).
 //     Splitting is sound because variable-disjointness makes
@@ -1746,8 +1747,9 @@ static i32 cnf_try_split(CnfState *s, FolClause *c, FolInference rule,
                                     (u32)orig, FOL_NO_PARENT);
     if (idc < 0) {
       // Component store failed (OOM): the guard still enters the split
-      // clause -- a free positive the SAT side can satisfy, so nothing
-      // becomes unsound; this branch just never closes.
+      // clause -- a free positive the SAT side can satisfy, so refutation
+      // soundness holds, while saturation completeness is lost.
+      g_fol_lost++;
       fol_clause_free(comp[k]);
       continue;
     }
@@ -4402,7 +4404,7 @@ static u32 cnf_pop_passive(CnfState *s) {
       u32 id = s->passive[k];
       if (s->clauses[id] == NULL || s->cpicked[id]) continue;
       if (cnf_lrs_discard(s, id)) continue;
-      if (!cnf_is_active(s, id)) { cnf_park(s, id); continue; }
+      if (!cnf_is_active(s, id) && cnf_park(s, id)) continue;
       u64 eff = (u64)k + (u64)s->s2a_coeff * (u64)s->csine[id];
       if (eff < best_eff) { best_eff = eff; best_k = k; }
     }
@@ -5371,13 +5373,35 @@ fn AtpStatus cnf_run(CnfState *s) {
   return s->status;
 }
 
+static u8 cnf_aset_all_true(const CnfState *s, u32 x) {
+  u32 n = 0u;
+  const u32 *gl = cnf_aset_list(s, x, &n);
+  for (u32 i = 0u; i < n; i++) {
+    if (s->model[gl[i]] == 0u) return 0u;
+  }
+  return 1u;
+}
+
+static u8 cnf_aset_any_true(const CnfState *s, u32 x) {
+  u32 n = 0u;
+  const u32 *gl = cnf_aset_list(s, x, &n);
+  for (u32 i = 0u; i < n; i++) {
+    if (s->model[gl[i]] != 0u) return 1u;
+  }
+  return 0u;
+}
+
 // An empty passive set certifies the clauses given to the state
-// satisfiable (Bachmair and Ganzinger's saturation theorem) only when
-// every inference the calculus needs ran and every deletion was a
-// redundancy: a KBO attached (total on ground terms), a selection
-// that picks negative literals only, neither AVATAR nor set of
-// support, nothing discarded by LRS, and no clause lost to a bound
-// (g_fol_lost).  docs/ATP/saturation.md has the argument.
+// satisfiable (Bachmair and Ganzinger's saturation theorem; with AVATAR,
+// Voronkov CAV 2014 Theorem 2) only when every inference the calculus
+// needs ran and every deletion was a redundancy: a KBO attached (total
+// on ground terms), a selection that picks negative literals only (or
+// none), no incomplete restriction (SOS, disabled binary resolution,
+// reversed polarity, LRS drop, or lost clause).  Under AVATAR, the final
+// guard model must additionally satisfy every recorded split and
+// refutation clause with no unknown CDCL solve, no missing TRUE component,
+// no active clause left parked, and every live active clause processed.
+// docs/ATP/saturation.md and docs/ATP/avatar.md have the argument.
 fn u8 cnf_saturation_complete(const CnfState *s) {
   if (s == NULL || s->status != ATP_QUEUE_EMPTY || g_fol_lost != 0u) {
     return 0u;
@@ -5386,15 +5410,52 @@ fn u8 cnf_saturation_complete(const CnfState *s) {
       s->cnf_wpo != NULL) {
     return 0u;
   }
-  if (s->cnf_select != CNF_SELECT_NEGATIVE &&
+  if (s->cnf_select != CNF_SELECT_NONE &&
+      s->cnf_select != CNF_SELECT_NEGATIVE &&
       s->cnf_select != CNF_SELECT_NEG_LARGEST &&
       s->cnf_select != CNF_SELECT_NEG_EQ_LARGEST &&
       s->cnf_select != CNF_SELECT_MAXIMAL_NEG &&
       s->cnf_select != CNF_SELECT_ALL_NEG_LARGEST) {
     return 0u;
   }
-  return !s->avatar_on && !s->sos_on && s->lrs_dropped == 0u &&
-         s->n_parked == 0u;
+  if (s->sos_on || s->no_br || s->rev_pol || s->lrs_dropped != 0u) {
+    return 0u;
+  }
+  if (!s->avatar_on) {
+    return s->n_parked == 0u;
+  }
+  if (s->n_sat_unknown != 0u) {
+    return 0u;
+  }
+  for (u32 g = 0u; g < s->n_guards; g++) {
+    if (s->model[g] != 0u && s->guard_comp[g] == ~0u) {
+      return 0u;
+    }
+  }
+  for (u32 e = 0u; e < s->n_split; e++) {
+    if (cnf_aset_all_true(s, s->split_neg[e]) &&
+        !cnf_aset_any_true(s, s->split_pos[e])) {
+      return 0u;
+    }
+  }
+  for (u32 r = 0u; r < s->n_refut; r++) {
+    if (cnf_aset_all_true(s, s->refut_mask[r])) {
+      return 0u;
+    }
+  }
+  for (u32 i = 0u; i < s->n_parked; i++) {
+    u32 id = s->parked[i];
+    if (s->clauses[id] != NULL && cnf_aset_all_true(s, s->cassume[id])) {
+      return 0u;
+    }
+  }
+  for (u32 id = 0u; id < s->n; id++) {
+    if (s->clauses[id] != NULL && cnf_aset_all_true(s, s->cassume[id]) &&
+        s->cpicked[id] == 0u) {
+      return 0u;
+    }
+  }
+  return 1u;
 }
 
 // === proof printer ===================================================
