@@ -36,15 +36,55 @@ static int ta_sort_ix(const char *s) {
 
 __extension__ typedef __int128 ta_i128;
 
+#define TA_I128_LIM (((ta_i128)1 << 110))
+
 // A numeral: sort s, value n/d with d > 0 and the fraction reduced.
 typedef struct TaNum {
   int s;
-  long long n;
-  long long d;
+  ta_i128 n;
+  ta_i128 d;
 } TaNum;
 
 static ta_i128 ta_abs(ta_i128 x) {
   return (x < 0) ? -x : x;
+}
+
+static const char *ta_i128_abs_str(ta_i128 x, char buf[48]) {
+  ta_i128 v = (x < 0) ? -x : x;
+  char rev[48];
+  int k = 0;
+  do {
+    rev[k++] = (char)('0' + (int)(v % 10));
+    v /= 10;
+  } while (v > 0 && k < 46);
+  for (int i = 0; i < k; i++) {
+    buf[i] = rev[k - 1 - i];
+  }
+  buf[k] = '\0';
+  return buf;
+}
+
+static const char *ta_i128_str(ta_i128 x, char buf[48]) {
+  if (x < 0) {
+    buf[0] = '-';
+    ta_i128_abs_str(x, buf + 1);
+    return buf;
+  }
+  return ta_i128_abs_str(x, buf);
+}
+
+static int ta_mul_ok(ta_i128 a, ta_i128 b, ta_i128 *out) {
+  if (a == 0 || b == 0) {
+    *out = 0;
+    return 1;
+  }
+  ta_i128 aa = ta_abs(a), bb = ta_abs(b);
+  ta_i128 lim = (((ta_i128)1 << 124));
+  if (aa > lim / bb) {
+    return 0;
+  }
+  *out = a * b;
+  return 1;
 }
 
 static int ta_make(int s, ta_i128 n, ta_i128 d, TaNum *r) {
@@ -65,16 +105,16 @@ static int ta_make(int s, ta_i128 n, ta_i128 d, TaNum *r) {
     n /= a;
     d /= a;
   }
-  if (ta_abs(n) > LLONG_MAX || d > LLONG_MAX) {
+  if (ta_abs(n) > TA_I128_LIM || d > TA_I128_LIM) {
     return 0;
   }
   r->s = s;
-  r->n = (long long)n;
-  r->d = (long long)d;
+  r->n = n;
+  r->d = d;
   return 1;
 }
 
-// The value of a TPTP numeral's text, or 0 when it leaves 64 bits.
+// The value of a TPTP numeral's text, or 0 when it exceeds 110 bits.
 static int ta_parse(const char *t, TaNum *r) {
   int neg = (*t == '-');
   if (*t == '-' || *t == '+') {
@@ -83,30 +123,30 @@ static int ta_parse(const char *t, TaNum *r) {
   ta_i128 n = 0, d = 1;
   int s = TA_INT, digits = 0;
   for (; isdigit((unsigned char)*t); t++, digits++) {
-    n = n * 10 + (*t - '0');
-    if (digits > 30) {
+    if (digits > 33) {
       return 0;
     }
+    n = n * 10 + (*t - '0');
   }
   if (*t == '/') {
     s = TA_RAT;
     d = 0;
     digits = 0;
     for (t++; isdigit((unsigned char)*t); t++, digits++) {
-      d = d * 10 + (*t - '0');
-      if (digits > 30) {
+      if (digits > 33) {
         return 0;
       }
+      d = d * 10 + (*t - '0');
     }
   } else {
     if (*t == '.') {
       s = TA_REAL;
       for (t++; isdigit((unsigned char)*t); t++, digits++) {
-        n = n * 10 + (*t - '0');
-        d *= 10;
-        if (digits > 30) {
+        if (digits > 33) {
           return 0;
         }
+        n = n * 10 + (*t - '0');
+        d *= 10;
       }
     }
     if (*t == 'e' || *t == 'E') {
@@ -119,7 +159,7 @@ static int ta_parse(const char *t, TaNum *r) {
       int e = 0;
       for (; isdigit((unsigned char)*t); t++) {
         e = e * 10 + (*t - '0');
-        if (e > 30) {
+        if (e > 33) {
           return 0;
         }
       }
@@ -129,7 +169,7 @@ static int ta_parse(const char *t, TaNum *r) {
         } else {
           n *= 10;
         }
-        if (n > ((ta_i128)1 << 100) || d > ((ta_i128)1 << 100)) {
+        if (n > TA_I128_LIM || d > TA_I128_LIM) {
           return 0;
         }
       }
@@ -139,8 +179,21 @@ static int ta_parse(const char *t, TaNum *r) {
 }
 
 static int ta_cmp(const TaNum *a, const TaNum *b) {
-  ta_i128 x = (ta_i128)a->n * b->d, y = (ta_i128)b->n * a->d;
-  return (x < y) ? -1 : (x > y) ? 1 : 0;
+  ta_i128 x, y;
+  if (ta_mul_ok(a->n, b->d, &x) && ta_mul_ok(b->n, a->d, &y)) {
+    return (x < y) ? -1 : (x > y) ? 1 : 0;
+  }
+  ta_i128 qa = a->n / a->d, qb = b->n / b->d;
+  if (qa != qb) {
+    return (qa < qb) ? -1 : 1;
+  }
+  ta_i128 ra = a->n % a->d, rb = b->n % b->d;
+  if (ta_mul_ok(ra, b->d, &x) && ta_mul_ok(rb, a->d, &y)) {
+    return (x < y) ? -1 : (x > y) ? 1 : 0;
+  }
+  double da = (double)a->n / (double)a->d;
+  double db = (double)b->n / (double)b->d;
+  return (da < db) ? -1 : (da > db) ? 1 : 0;
 }
 
 static ta_i128 ta_floor_div(ta_i128 n, ta_i128 d) {
@@ -248,17 +301,20 @@ static int ta_round(int op, const TaNum *x, ta_i128 *q) {
 
 // The value of op on numerals a (of sort s), or 0 when it has none here.
 static int ta_eval(int op, int s, const TaNum *a, TaNum *r) {
+  ta_i128 t0, t1, t2;
   switch (op) {
     case TA_SUM:
-      return ta_make(s, (ta_i128)a[0].n * a[1].d + (ta_i128)a[1].n * a[0].d,
-                     (ta_i128)a[0].d * a[1].d, r);
+      return ta_mul_ok(a[0].n, a[1].d, &t0) && ta_mul_ok(a[1].n, a[0].d, &t1) &&
+             ta_mul_ok(a[0].d, a[1].d, &t2) && ta_make(s, t0 + t1, t2, r);
     case TA_DIFF:
-      return ta_make(s, (ta_i128)a[0].n * a[1].d - (ta_i128)a[1].n * a[0].d,
-                     (ta_i128)a[0].d * a[1].d, r);
+      return ta_mul_ok(a[0].n, a[1].d, &t0) && ta_mul_ok(a[1].n, a[0].d, &t1) &&
+             ta_mul_ok(a[0].d, a[1].d, &t2) && ta_make(s, t0 - t1, t2, r);
     case TA_PROD:
-      return ta_make(s, (ta_i128)a[0].n * a[1].n, (ta_i128)a[0].d * a[1].d, r);
+      return ta_mul_ok(a[0].n, a[1].n, &t0) && ta_mul_ok(a[0].d, a[1].d, &t1) &&
+             ta_make(s, t0, t1, r);
     case TA_QUOT:
-      return a[1].n != 0 && ta_make(s, (ta_i128)a[0].n * a[1].d, (ta_i128)a[0].d * a[1].n, r);
+      return a[1].n != 0 && ta_mul_ok(a[0].n, a[1].d, &t0) &&
+             ta_mul_ok(a[0].d, a[1].n, &t1) && ta_make(s, t0, t1, r);
     case TA_QE:
     case TA_QT:
     case TA_QF:
@@ -269,7 +325,8 @@ static int ta_eval(int op, int s, const TaNum *a, TaNum *r) {
         return 0;
       }
       TaNum x;
-      if (!ta_make(s, (ta_i128)a[0].n * a[1].d, (ta_i128)a[0].d * a[1].n, &x)) {
+      if (!ta_mul_ok(a[0].n, a[1].d, &t0) || !ta_mul_ok(a[0].d, a[1].n, &t1) ||
+          !ta_make(s, t0, t1, &x)) {
         return 0;
       }
       ta_i128 q;
@@ -286,11 +343,12 @@ static int ta_eval(int op, int s, const TaNum *a, TaNum *r) {
         return ta_make(s, q, 1, r);
       }
       // a0 - a1 * q
-      ta_i128 n = (ta_i128)a[1].n * q;
-      if (ta_abs(n) > LLONG_MAX) {
+      ta_i128 n;
+      if (!ta_mul_ok(a[1].n, q, &n) || !ta_mul_ok(a[0].n, a[1].d, &t0) ||
+          !ta_mul_ok(n, a[0].d, &t1) || !ta_mul_ok(a[0].d, a[1].d, &t2)) {
         return 0;
       }
-      return ta_make(s, (ta_i128)a[0].n * a[1].d - n * a[0].d, (ta_i128)a[0].d * a[1].d, r);
+      return ta_make(s, t0 - t1, t2, r);
     }
     case TA_NEG:
       return ta_make(s, -(ta_i128)a[0].n, a[0].d, r);

@@ -112,13 +112,18 @@ static const char *tc_word(const char *s) {
 // A numeral as TPTP writes it: 3, 3/4, 0.75 ($quotient of two reals when a
 // $real has no decimal form).
 static const char *tc_num(const TaNum *x) {
+  char nb[48], db[48];
   if (x->s == TA_INT) {
-    return i10_fmt("%lld", x->n);
+    return i10_fmt("%s", ta_i128_str(x->n, nb));
   }
   if (x->s == TA_RAT) {
-    return i10_fmt("%lld/%lld", x->n, x->d);
+    return i10_fmt("%s/%s", ta_i128_str(x->n, nb), ta_i128_str(x->d, db));
   }
-  long long d = x->d, scale = 1;
+  if (ta_abs(x->n) > TV_BIG || x->d > TV_BIG) {
+    return (x->d == 1) ? i10_fmt("%s.0", ta_i128_str(x->n, nb))
+                       : i10_fmt("$quotient(%s.0, %s.0)", ta_i128_str(x->n, nb), ta_i128_str(x->d, db));
+  }
+  long long d = (long long)x->d, scale = 1;
   int m = 0;
   for (int f = 2; f <= 5; f += 3) {
     int k = 0;
@@ -131,10 +136,11 @@ static const char *tc_num(const TaNum *x) {
   for (int i = 0; i < m && scale <= TV_BIG / 10; i++) {
     scale *= 10;
   }
-  if (d != 1 || scale % x->d != 0 || llabs(x->n) > TV_BIG / scale) {
-    return i10_fmt("$quotient(%lld.0, %lld.0)", x->n, x->d);
+  long long xn = (long long)x->n, xd = (long long)x->d;
+  if (d != 1 || scale % xd != 0 || llabs(xn) > TV_BIG / scale) {
+    return i10_fmt("$quotient(%lld.0, %lld.0)", xn, xd);
   }
-  long long v = x->n * (scale / x->d);
+  long long v = xn * (scale / xd);
   if (m == 0) {
     return i10_fmt("%lld.0", v);
   }

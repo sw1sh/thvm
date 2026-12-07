@@ -395,11 +395,11 @@ static I10Term *tn_out(const I10Term *t) {
   return tn_keep(t);
 }
 
-static long long tn_gcd(long long a, long long b) {
+static ta_i128 tn_gcd(ta_i128 a, ta_i128 b) {
   a = (a < 0) ? -a : a;
   b = (b < 0) ? -b : b;
   while (b != 0) {
-    long long t = a % b;
+    ta_i128 t = a % b;
     a = b;
     b = t;
   }
@@ -414,18 +414,18 @@ static TnPoly *tn_primitive(const TnPoly *p) {
     TaNum c = p->m[0]->c;
     return ta_make(p->s, c.d, (c.n < 0) ? -c.n : c.n, &f) ? tn_scale(p, f) : (TnPoly *)p;
   }
-  long long g = 0;
+  ta_i128 g = 0;
   for (int i = 0; i < p->n; i++) {
     g = tn_gcd(g, p->m[i]->c.n);
   }
   return (g > 1 && ta_make(p->s, 1, g, &f)) ? tn_scale(p, f) : (TnPoly *)p;
 }
 
-// The coefficient of m's monomial in p, or 0.
-static long long tn_coef_sign(const TnPoly *p, const TnMono *m) {
+// The sign of m's coefficient in p, or 0.
+static int tn_coef_sign(const TnPoly *p, const TnMono *m) {
   for (int i = 0; i < p->n; i++) {
     if (tn_mono_cmp(p->m[i], m) == 0) {
-      return p->m[i]->c.n;
+      return (p->m[i]->c.n > 0) ? 1 : (p->m[i]->c.n < 0) ? -1 : 0;
     }
   }
   return 0;

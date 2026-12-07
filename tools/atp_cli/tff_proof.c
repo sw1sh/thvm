@@ -387,9 +387,10 @@ static int tff_proof_theory_axiom(const TffProofRecord *rec) {
 
 static const char *tff_proof_real_text(const TaNum *num) {
   if (num->d == 1) {
-    return i10_fmt("\x03%lld.0", num->n);
+    char nb[48];
+    return i10_fmt("\x03%s.0", ta_i128_str(num->n, nb));
   }
-  long long d = num->d;
+  ta_i128 d = num->d;
   int twos = 0, fives = 0;
   while ((d % 2) == 0) {
     d /= 2;
@@ -460,10 +461,11 @@ static void tff_proof_load_arith(TffProof *proof) {
       const TaNum *num = g_ta_numv.v[*i10_sm_slot(&g_ta_numix, internal) - 1];
       a->sym.nargs = 0;
       a->sym.res = k_ta_sort[num->s];
+      char nb[48], db[48];
       if (num->s == TA_INT) {
-        a->tfa = i10_fmt("\x03%lld", num->n);
+        a->tfa = i10_fmt("\x03%s", ta_i128_str(num->n, nb));
       } else if (num->s == TA_RAT) {
-        a->tfa = i10_fmt("\x03%lld/%lld", num->n, num->d);
+        a->tfa = i10_fmt("\x03%s/%s", ta_i128_str(num->n, nb), ta_i128_str(num->d, db));
       } else {
         a->tfa = tff_proof_real_text(num);
       }

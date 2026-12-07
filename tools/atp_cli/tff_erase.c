@@ -205,7 +205,7 @@ static const char *te_check_term(const I10Term *t);
 static TaNum ta_read_num(const char *text) {
   TaNum x;
   if (!ta_parse(text, &x)) {
-    i10_fail(I10_RC_INPUT, "numeral %s does not fit in 64 bits", text);
+    i10_fail(I10_RC_INPUT, "numeral %s does not fit in 110 bits", text);
   }
   return x;
 }
@@ -335,8 +335,11 @@ static const TaNum *ta_num_of(const I10Term *t) {
 
 // The numeral x as a constant: equal values of one sort share a symbol.
 static I10Term *ta_num_term(const TaNum *x) {
-  const char *name = (x->d == 1) ? i10_fmt("\x01%c%lld", "iqr"[x->s], x->n)
-                                 : i10_fmt("\x01%c%lld/%lld", "iqr"[x->s], x->n, x->d);
+  char nb[48], db[48];
+  const char *name = (x->d == 1)
+                       ? i10_fmt("\x01%c%s", "iqr"[x->s], ta_i128_str(x->n, nb))
+                       : i10_fmt("\x01%c%s/%s", "iqr"[x->s], ta_i128_str(x->n, nb),
+                                 ta_i128_str(x->d, db));
   int *slot = i10_sm_slot(&g_ta_numix, name);
   if (*slot == 0) {
     TaNum *c = (TaNum *)i10_alloc(sizeof(TaNum));
@@ -717,9 +720,11 @@ static const char *te_fofname(const char *internal) {
     const char *base = internal + 1;
     if (internal[0] == '\x01') {
       const TaNum *x = (const TaNum *)g_ta_numv.v[*i10_sm_slot(&g_ta_numix, internal) - 1];
-      long long a = (x->n < 0) ? -x->n : x->n;
-      base = (x->d == 1) ? i10_fmt("%s_%s%lld", k_ta_word[x->s], (x->n < 0) ? "m" : "", a)
-                         : i10_fmt("%s_%s%lld_%lld", k_ta_word[x->s], (x->n < 0) ? "m" : "", a, x->d);
+      char ab[48], db[48];
+      ta_i128_abs_str(x->n, ab);
+      base = (x->d == 1) ? i10_fmt("%s_%s%s", k_ta_word[x->s], (x->n < 0) ? "m" : "", ab)
+                         : i10_fmt("%s_%s%s_%s", k_ta_word[x->s], (x->n < 0) ? "m" : "", ab,
+                                   ta_i128_str(x->d, db));
     }
     i10_push(&g_te_fofname, (void *)te_fresh(base));
     *i10_sm_slot(&g_te_fof, internal) = g_te_fofname.n;
@@ -1333,6 +1338,31 @@ static void ta_put_facts(TpBuf *b, int s) {
   }
 }
 
+static void ta_put_distinct_facts(TpBuf *b, int s) {
+  I10Vec ns = {NULL, 0, 0};
+  I10StrSet set = {NULL, 0, 0};
+  TaNum base[2] = {{s, 0, 1}, {s, 1, 1}};
+  for (int pass = 0; pass < 2; pass++) {
+    int m = (pass == 0) ? 2 : g_ta_present[s].n;
+    for (int i = 0; i < m; i++) {
+      TaNum x = (pass == 0) ? base[i] : *(const TaNum *)g_ta_present[s].v[i];
+      const char *nm = ta_num_term(&x)->fun->name->base;
+      if (!i10_ss_has(&set, nm)) {
+        i10_ss_add(&set, nm);
+        i10_push(&ns, g_ta_numv.v[*i10_sm_slot(&g_ta_numix, nm) - 1]);
+      }
+    }
+  }
+  qsort(ns.v, (size_t)ns.n, sizeof(void *), ta_cmp_v);
+  int k = 0;
+  int lim = (ns.n < 16) ? ns.n : 16;
+  for (int i = 0; i < lim; i++) {
+    for (int j = i + 1; j < lim; j++) {
+      ta_put_fact(b, s, &k, i10_fmt("%s != %s", ta_fofnum(ns.v[i]), ta_fofnum(ns.v[j])));
+    }
+  }
+}
+
 // A record that folded to a constant: an axiom that holds is dropped, the
 // rest print as $true or $false, which the FOF front end folds.
 static void te_put_const(TpBuf *b, const I10Input *in, const char *role) {
@@ -1459,6 +1489,30 @@ static int ta_cm_find_const(const TaCm *cm, const char *name) {
   return -1;
 }
 
+static int ta_cm_eval_ground(const I10Term *t, TaNum *out) {
+  if (t->var != NULL) {
+    return 0;
+  }
+  const char *name = t->fun->name->base;
+  if (name[0] == '\x01') {
+    return ta_parse(name + 1, out);
+  }
+  if (name[0] != '\x03') {
+    return 0;
+  }
+  int op = ta_op_ix(name + 1);
+  if (op < 0 || k_ta_op[op].pred || t->nargs < 1 || t->nargs > 2) {
+    return 0;
+  }
+  TaNum v[2];
+  for (int i = 0; i < t->nargs; i++) {
+    if (!ta_cm_eval_ground(t->args[i], &v[i])) {
+      return 0;
+    }
+  }
+  return ta_eval(op, v[0].s, v, out);
+}
+
 static int ta_cm_scan_term(TaCm *cm, const I10Term *t) {
   if (t->var != NULL) {
     return ta_cm_find_var(cm, t->var->id) >= 0;
@@ -1480,6 +1534,12 @@ static int ta_cm_scan_term(TaCm *cm, const I10Term *t) {
     for (int i = 0; i < t->nargs; i++) {
       if (!ta_cm_scan_term(cm, t->args[i])) {
         return 0;
+      }
+    }
+    if (!k_ta_op[op].pred) {
+      TaNum gv;
+      if (ta_cm_eval_ground(t, &gv)) {
+        ta_cm_note_num(cm, gv);
       }
     }
     return 1;
@@ -1640,7 +1700,7 @@ static int ta_cm_eval_term(const TaCm *cm, const I10Term *t, TaNum *out) {
   if (!ta_eval(op, v[0].s, v, out)) {
     return 0;
   }
-  if (llabs(out->n) > (1LL << 50) || out->d > (1LL << 50)) {
+  if (ta_abs(out->n) > TA_I128_LIM || out->d > TA_I128_LIM) {
     return 0;
   }
   return 1;
@@ -1871,6 +1931,86 @@ static int ta_find_countermodel(void) {
   return found ? (n_conj > 0 ? 2 : 1) : 0;
 }
 
+// Prove pure-arithmetic existential conjectures ? [X1..Xk] : phi(X1..Xk)
+// directly by finding an exact 128-bit arithmetic witness (w1..wk) that makes
+// phi evaluate to true with zero undefined operations.
+static void ta_prove_existentials(void) {
+  static const long long k_seed_ints[] = {0, 1, -1, 2, -2, 3, -3, 4, -4, 5, -5, 6, -6, 7, -7, 8, -8, 10, -10, 12, -12, 16, -16, 100, -100};
+  static const long long k_fracs[][2] = {{1, 2}, {-1, 2}, {1, 3}, {-1, 3}, {2, 3}, {-2, 3}, {3, 2}, {-3, 2}, {1, 4}, {-1, 4}};
+  for (int i = 0; i < g_i10_inputs.n; i++) {
+    I10Input *in = (I10Input *)g_i10_inputs.v[i];
+    if (!in->conj || ta_const(in->f)) {
+      continue;
+    }
+    if (strcmp(in->role, "conjecture") != 0 && strcmp(in->role, "question") != 0) {
+      continue;
+    }
+    TaCm cm;
+    memset(&cm, 0, sizeof cm);
+    if (!ta_cm_strip(&cm, in->f, 1) || cm.nvars <= 0) {
+      continue;
+    }
+    int has_const = 0;
+    for (int k = 0; k < cm.nvars; k++) {
+      if (cm.var_is_const[k]) {
+        has_const = 1;
+        break;
+      }
+    }
+    if (has_const) {
+      continue;
+    }
+    for (int s = 0; s < TA_NSORTS; s++) {
+      for (size_t j = 0; j < sizeof k_seed_ints / sizeof k_seed_ints[0]; j++) {
+        ta_cm_add_pool(&cm, s, (TaNum){s, k_seed_ints[j], 1});
+      }
+      if (s != TA_INT) {
+        for (size_t j = 0; j < sizeof k_fracs / sizeof k_fracs[0]; j++) {
+          ta_cm_add_pool(&cm, s, (TaNum){s, k_fracs[j][0], k_fracs[j][1]});
+        }
+      }
+    }
+    int found = 0;
+    if (cm.nvars == 1) {
+      found = ta_cm_grid(&cm, 0, TA_CM_MAX_POOL);
+    } else if (cm.nvars == 2) {
+      found = ta_cm_grid(&cm, 0, 40);
+    } else if (cm.nvars == 3) {
+      found = ta_cm_grid(&cm, 0, 14);
+    } else if (cm.nvars == 4) {
+      found = ta_cm_grid(&cm, 0, 7);
+    }
+    if (!found) {
+      u64 rng = 0x517cc1b727220a95ull ^ g_te_text;
+      for (int trial = 0; trial < 4096; trial++) {
+        for (int k = 0; k < cm.nvars; k++) {
+          rng ^= rng << 13;
+          rng ^= rng >> 7;
+          rng ^= rng << 17;
+          int s = cm.var_sort[k];
+          if ((rng & 7u) == 0u) {
+            long long num = (long long)(rng % 201u) - 100LL;
+            long long den = (s == TA_INT) ? 1LL : (long long)((rng >> 8) % 6u) + 1LL;
+            ta_make(s, num, den, &cm.val[k]);
+          } else {
+            cm.val[k] = cm.nums[s][rng % (u64)cm.nnums[s]];
+          }
+        }
+        if (ta_cm_holds(&cm)) {
+          found = 1;
+          break;
+        }
+      }
+    }
+    if (found) {
+      const char *src = i10_fmt("inference(arithmetic_decision, [status(thm)], [file('%s', %s)])",
+                                g_cli_probpath, in->tag);
+      prov_intro_note(in->tag, src);
+      in->f = i10_ftrue();
+    }
+  }
+}
+
 static void te_prepare_monotyped(FofRelevance relevance) {
   int count = g_i10_inputs.n;
   int *ends = NULL;
@@ -1906,6 +2046,9 @@ static void te_prepare_monotyped(FofRelevance relevance) {
   }
   if (g_cli_tfa && !g_cli_tf1 && !g_cli_thf && !g_cli_relevance_pruned && keep == NULL) {
     g_cli_tfa_trivial_sat = ta_find_countermodel();
+  }
+  if (g_cli_tfa && !g_cli_tfa_trivial_sat && !g_cli_tf1 && !g_cli_thf) {
+    ta_prove_existentials();
   }
   for (int i = 0; i < g_i10_inputs.n; i++) {
     I10Input *in = (I10Input *)g_i10_inputs.v[i];
@@ -2031,7 +2174,11 @@ __attribute__((noinline)) static void te_run(const char *text, FofRelevance rele
       ta_put_axioms(&g_te_out, s, &domains);
       if (ta_axiom_mode() == 0) {
         ta_put_facts(&g_te_out, s);
+      } else {
+        ta_put_distinct_facts(&g_te_out, s);
       }
+    } else if (i10_ss_has(&g_te_used_set, k_ta_sort[s])) {
+      ta_put_distinct_facts(&g_te_out, s);
     }
   }
   if (domains.tag != NULL) {

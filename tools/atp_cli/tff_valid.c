@@ -439,7 +439,10 @@ static TvPoly *tv_diff(const I10Term *l, const I10Term *r, int s) {
   int ok = 1;
   long long den = 1;
   for (int i = 0; i < d->n; i++) {
-    den = tv_lcm(den, d->m[i]->c.d, &ok);
+    if (ta_abs(d->m[i]->c.n) > TV_BIG || d->m[i]->c.d > TV_BIG) {
+      return NULL;
+    }
+    den = tv_lcm(den, (long long)d->m[i]->c.d, &ok);
   }
   TvPair *ps = (TvPair *)i10_alloc(sizeof(TvPair) * (size_t)(d->n + 1));
   for (int i = 0; i < d->n; i++) {
@@ -456,7 +459,7 @@ static TvPoly *tv_diff(const I10Term *l, const I10Term *r, int s) {
     }
     qsort(at, (size_t)m->n, sizeof(int), tv_int_cmp);
     ps[i].m = tv_mono(at, m->n);
-    ps[i].a = tv_mac(m->c.n, den / m->c.d, 0, 0, &ok);
+    ps[i].a = tv_mac((long long)m->c.n, den / (long long)m->c.d, 0, 0, &ok);
     if (ps[i].m < 0) {
       return NULL;
     }
@@ -1388,7 +1391,11 @@ static int tv_cert_solved(int i, I10Term *a, I10Term *v) {
   for (int j = 0; !g_tn_fail && j < d->n; j++) {
     const TnMono *m = d->m[j];
     if (m->n == 1 && strcmp(m->keys[0], ka) == 0) {
-      return tv_cert_eqn(h, (m->c.n > 0) ? m->c.d : -m->c.d, (m->c.n > 0) ? m->c.n : -m->c.n, a, v);
+      if (ta_abs(m->c.n) > TV_BIG || m->c.d > TV_BIG) {
+        return -1;
+      }
+      return tv_cert_eqn(h, (long long)((m->c.n > 0) ? m->c.d : -m->c.d),
+                         (long long)((m->c.n > 0) ? m->c.n : -m->c.n), a, v);
     }
   }
   return -1;
