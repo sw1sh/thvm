@@ -585,7 +585,7 @@ atpClausalArguments[method_, maxSteps_] /; atpCompletionMethodQ[method] := atpCo
 
 atpClausalArguments[method_, _] := Module[{
     fsr, sos, order, relevance, mepo, sine = None, limit, strategy,
-    unfold, lrs, loop, bsr, urr, der, br, revPol, kws, ageQueue, nwc, fdMode, bdMode, sac, tgt, cond, goalTier, s2a, slsq, sineInc, arithAx, sortEnc,
+    unfold, lrs, loop, bsr, urr, der, br, revPol, kws, ageQueue, nwc, fdMode, bdMode, sac, tgt, cond, goalTier, s2a, slsq, sineInc, arithAx, sortEnc, nm,
     awr, flags = 0, clausalFlags = 0, awrAge = 0, awrWt = 0, extended = None, args
 },
     fsr = Switch[atpMethodSubopt[method, "ForwardSubsumptionResolution", Automatic],
@@ -796,6 +796,15 @@ atpClausalArguments[method_, _] := Module[{
             flags = BitOr[flags, BitShiftLeft[m, 34]];
         ];
     ];
+    nm = atpMethodSubopt[method, "NamingThreshold", Automatic];
+    If[ nm =!= Automatic,
+        With[{m = Switch[nm, False | None | 0, 63, _Integer /; 1 <= nm <= 62, nm, _, -1]},
+            If[ m < 0 || Replace[method, {name_, ___} :> name] =!= "Clausal",
+                Throw[atpFailure[TFindProof::clausalorder, "NamingThreshold", nm], "TATPError"]
+            ];
+            flags = BitOr[flags, BitShiftLeft[m, 56]];
+        ];
+    ];
     awr = atpMethodSubopt[method, "AgeWeightRatio", Automatic];
     If[ awr =!= Automatic,
         If[ ! MatchQ[awr, {a_Integer, w_Integer} /; 0 <= a <= 4294967295 && 0 <= w <= 4294967295 && (a > 0 || w > 0)] ||
@@ -839,7 +848,7 @@ atpClausalStageMethodQ[method : {"Clausal", rules___Rule}] := With[
         "NonGoalWeightCoefficient", "ForwardDemodulation", "BackwardDemodulation",
         "SplitAtActivation", "GoalSubtermDefinitions", "Condensation", "GoalTier",
         "SInEToAge", "SInESplitCutoff", "FormulaSInEIncluded",
-        "ArithmeticAxioms", "SortEncoding"
+        "ArithmeticAxioms", "SortEncoding", "NamingThreshold"
     }, keys] && MatchQ[atpMethodSubopt[method, "AxiomRelevance", None],
         None | Automatic | "MePo" | "SInE" | {"SInE", ___}]
 ]

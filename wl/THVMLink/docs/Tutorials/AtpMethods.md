@@ -344,6 +344,11 @@ variable-headed positive equalities stay bare variables under
 superposition; or `"Native"`, emitting one sort-indexed equality
 predicate per monomorphic sort with zero tag wrappers or guards so
 retraction equations such as `j(i(X)) = X` remain unit demodulators).
+`"NamingThreshold"` sets the polarity-aware Plaisted-Greenbaum
+definitional clausification threshold (`Automatic` defaults to `8`,
+integers `1..62` set the maximum clause product before naming a
+conjunctive disjunct with a fresh auxiliary predicate, and `False`
+falls back to direct distribution or full Tseitin).
 
 `"SetOfSupport" -> "Passive"` keeps the background input clauses in
 the passive queue. Inferences still require a parent derived from the

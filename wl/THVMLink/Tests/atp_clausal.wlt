@@ -1086,3 +1086,31 @@ VerificationTest[
     },
     TestID -> "ATP/clausal/in-process-fmb-and-ueq"
 ]
+
+(* NamingThreshold option and 128-bit / existential TFA decisions in-process. *)
+VerificationTest[
+    Block[{WolframInstitute`THVMLink`ATP`Private`atpFindProofBinary = Missing["NotFound"] &},
+        With[{
+            pgProb = StringJoin[
+                "fof(d, axiom, ((p(a) & p(b) & p(c)) | (q(a) & q(b) & q(c)) | (r(a) & r(b) & r(c)))).\n",
+                "fof(n1, axiom, ~p(a)).\nfof(n2, axiom, ~q(b)).\nfof(g, conjecture, r(c))."
+            ],
+            ariBig = "tff(g, conjecture, ? [X:$int] : (X = $sum(18446744073709551616, 18446744073709551616) & $greater(X, 0))).",
+            ariWit = "tff(g, conjecture, ? [U:$int] : $less($sum($product(U, 3), -5), -12))."
+        },
+            {
+                TFindProof["TPTP" -> pgProb, "Status",
+                    Method -> {"Clausal", "NamingThreshold" -> 2}, TimeConstraint -> 5],
+                TFindProof["TPTP" -> pgProb, "Status",
+                    Method -> {"Clausal", "NamingThreshold" -> False}, TimeConstraint -> 5],
+                FailureQ[TFindProof["TPTP" -> pgProb, "Status",
+                    Method -> {"Clausal", "NamingThreshold" -> 99}, TimeConstraint -> 5]],
+                TFindProof["TPTP" -> ariBig, "Status", TimeConstraint -> 5],
+                TFindProof["TPTP" -> ariWit, "Status", TimeConstraint -> 5]
+            }
+        ]
+    ],
+    {"Theorem", "Theorem", True, "Theorem", "Theorem"},
+    {TFindProof::clausalorder},
+    TestID -> "ATP/clausal/naming-threshold-and-tfa-witness"
+]

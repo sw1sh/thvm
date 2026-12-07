@@ -74,6 +74,7 @@ static void tptp_reset(void) {
   g_i10_alloc_tick = 0;
   g_tfa_axiom_mode = 0;
   g_tff_sort_guards = 0;
+  g_fof_nm_override = -1;
   g_thf_comprehension = 0;
   g_thf_has_ho_var = 0;
   tff_native_reset();
@@ -213,6 +214,7 @@ typedef struct {
   u32 nwc10;              // non-goal weight coefficient x10 (0 = default)
   u32 awr_age;
   u32 awr_wt;
+  int naming_threshold;   // -1 default (8), 0 off (legacy), 1..62 PG threshold
   const TptpCompletionOptions *completion;
 } TptpSolveOptions;
 
@@ -485,6 +487,91 @@ static const TptpUeqLane TPTP_UEQ_TGT_FOLD = {
   .canon = 1u, .tgt_mode = 1u, .tgt_fold = 1u, .sine = 1u,
 };
 
+static int tptp_term_has_var(Term t, u32 depth) {
+  if (depth >= 128u) {
+    return 0;
+  }
+  if (term_tag(t) == TAG_FVR) {
+    return 1;
+  }
+  if (term_tag(t) != TAG_CTR) {
+    return 0;
+  }
+  u32 n = term_ctr_n(t);
+  for (u32 i = 0u; i < n; i++) {
+    if (tptp_term_has_var(term_ctr_at(t, i), depth + 1u)) {
+      return 1;
+    }
+  }
+  return 0;
+}
+
+static int tptp_term_has_fun(Term t, u32 depth) {
+  if (depth >= 128u || term_tag(t) != TAG_CTR) {
+    return 0;
+  }
+  u32 n = term_ctr_n(t);
+  if (n > 0u) {
+    return 1;
+  }
+  return 0;
+}
+
+// Effectively propositional (Bernays-Schoenfinkel) or ground: either no
+// non-constant function symbol occurs inside any atom, or no variable occurs
+// anywhere (finite Herbrand universe, e.g. ALG015+1).
+static int tptp_is_epr(FolClause **clauses, int count) {
+  if (count <= 0) {
+    return 0;
+  }
+  int has_var = 0;
+  int has_fun = 0;
+  for (int i = 0; i < count; i++) {
+    const FolClause *c = clauses[i];
+    if (c == NULL) {
+      continue;
+    }
+    for (u32 j = 0u; j < c->n_lits; j++) {
+      Term a = c->lits[j].atom;
+      if (term_tag(a) != TAG_CTR) {
+        continue;
+      }
+      u32 ar = term_ctr_n(a);
+      for (u32 k = 0u; k < ar; k++) {
+        Term arg = term_ctr_at(a, k);
+        if (!has_var && tptp_term_has_var(arg, 0u)) {
+          has_var = 1;
+        }
+        if (!has_fun && tptp_term_has_fun(arg, 0u)) {
+          has_fun = 1;
+        }
+        if (has_var && has_fun) {
+          return 0;
+        }
+      }
+    }
+  }
+  return (!has_var || !has_fun) ? 1 : 0;
+}
+
+static int tptp_is_horn(FolClause **clauses, int count) {
+  for (int i = 0; i < count; i++) {
+    const FolClause *c = clauses[i];
+    if (c == NULL) {
+      continue;
+    }
+    u32 pos = 0u;
+    for (u32 j = 0u; j < c->n_lits; j++) {
+      if (c->lits[j].sign == 0u) {
+        if (++pos > 1u) {
+          return 0;
+        }
+      }
+    }
+  }
+  return 1;
+}
+
 static int tptp_status_decided(const char *st) {
   return st != NULL && (strcmp(st, "Theorem") == 0 || strcmp(st, "Unsatisfiable") == 0 ||
                         strcmp(st, "Satisfiable") == 0 || strcmp(st, "CounterSatisfiable") == 0);
@@ -519,6 +606,7 @@ static const char *tptp_solve(const char *text, double deadline, TptpSolveOption
   char *pre = raw_pre;
   g_tfa_axiom_mode = (int)options.tfa_axioms;
   g_tff_sort_guards = (int)options.tff_guards;
+  g_fof_nm_override = options.naming_threshold;
   if (is_thf) {
     g_tp_has_inc = 0;
     pre = thf_encode(pre);
@@ -954,88 +1042,130 @@ static const char *tptp_solve(const char *text, double deadline, TptpSolveOption
     return embedded_abort_requested() || cli_wall_now() >= deadline ? "Timeout" : "GaveUp";
   }
 
-  // --- 6. FOF / General CNF / explicit-flag default portfolio (CASC SEQ_REST) ---
+  // --- 6. FOF / General CNF / explicit-flag default portfolio (CASC) ---
+  int is_epr  = !is_tff && !is_thf && tptp_is_epr(clauses, count);
+  int is_horn = !is_tff && !is_thf && tptp_is_horn(clauses, count);
   if (!is_tff && !is_thf && options.fsr == 0 && options.sos == 0 && options.order == NULL) {
     if (fof_one_elt_sat(clauses, count) == 1 && fof_one_elt_claim_embedded(pre)) {
       embedded_free(pre);
       return g_cli_fof_conjecture ? "CounterSatisfiable" : "Satisfiable";
     }
+    double fmb_cap = is_epr ? fmin(3.0, 0.14 * wall)
+                   : (large_in || count > 1500) ? fmin(1.5, 0.06 * wall)
+                   : fmin(2.5, 0.12 * wall);
     if (tptp_run_fmb_slice(clauses, count, pre, 0,
-                           cli_wall_now() + fmin(2.0, 0.06 * wall), deadline, heap_base)) {
+                           cli_wall_now() + fmb_cap, deadline, heap_base)) {
       embedded_free(pre);
       return g_cli_fof_conjecture ? "CounterSatisfiable" : "Satisfiable";
     }
   }
   embedded_free(pre);
 
-  r = tptp_run_cfg_list(clauses, goals, count, FOF_SUP_VAMP,
-                        sizeof FOF_SUP_VAMP / sizeof FOF_SUP_VAMP[0],
-                        0.26 * wall, deadline, options, heap_base);
-  if (r != 0) {
-    return tptp_status_from_r(r);
-  }
-  r = tptp_run_cfg_list(clauses, goals, count, FOF_SUP_SINE_URR,
-                        sizeof FOF_SUP_SINE_URR / sizeof FOF_SUP_SINE_URR[0],
-                        0.06 * wall, deadline, options, heap_base);
-  if (r != 0) {
-    return tptp_status_from_r(r);
-  }
-  if (large_in && is_fof) {
-    r = tptp_run_cfg(clauses, goals, count, &TPTP_CFG_SINE_TGT,
-                     cli_wall_now() + 0.08 * wall, deadline, options, heap_base);
+  if (is_epr) {
+    double rem = deadline - cli_wall_now();
+    r = tptp_run_cfg_list(clauses, goals, count, FOF_SUP_EPR,
+                          sizeof FOF_SUP_EPR / sizeof FOF_SUP_EPR[0],
+                          0.62 * rem, deadline, options, heap_base);
     if (r != 0) {
       return tptp_status_from_r(r);
     }
-  }
-  if (has_inc && is_fof) {
-    r = tptp_run_cfg(clauses, goals, count, &TPTP_CFG_SINE_INC,
-                     cli_wall_now() + 0.18 * wall, deadline, options, heap_base);
+    r = tptp_run_cfg_list(clauses, goals, count, FOF_SUP_VAMP,
+                          sizeof FOF_SUP_VAMP / sizeof FOF_SUP_VAMP[0],
+                          deadline - cli_wall_now(), deadline, options, heap_base);
     if (r != 0) {
       return tptp_status_from_r(r);
     }
+    return embedded_abort_requested() || cli_wall_now() >= deadline ? "Timeout" : "GaveUp";
   }
-  if (!huge_in && is_fof) {
-    r = tptp_run_cfg(clauses, goals, count, &TPTP_CFG_UNFOLD,
-                     cli_wall_now() + 0.08 * wall, deadline, options, heap_base);
+
+  if (large_in || count > 1500) {
+    double rem = deadline - cli_wall_now();
+    if (has_inc && is_fof) {
+      r = tptp_run_cfg(clauses, goals, count, &TPTP_CFG_SINE_INC,
+                       cli_wall_now() + 0.16 * rem, deadline, options, heap_base);
+      if (r != 0) {
+        return tptp_status_from_r(r);
+      }
+    }
+    r = tptp_run_cfg_list(clauses, goals, count, FOF_SUP_SINE_URR,
+                          sizeof FOF_SUP_SINE_URR / sizeof FOF_SUP_SINE_URR[0],
+                          0.12 * rem, deadline, options, heap_base);
     if (r != 0) {
       return tptp_status_from_r(r);
     }
-  }
-  if (!(large_in && is_fof)) {
-    r = tptp_run_cfg(clauses, goals, count, &TPTP_CFG_LPO_SOS,
-                     cli_wall_now() + 0.08 * wall, deadline, options, heap_base);
-    if (r != 0) {
-      return tptp_status_from_r(r);
+    if (is_fof) {
+      r = tptp_run_cfg(clauses, goals, count, &TPTP_CFG_SINE_TGT,
+                       cli_wall_now() + 0.10 * rem, deadline, options, heap_base);
+      if (r != 0) {
+        return tptp_status_from_r(r);
+      }
     }
-  }
-  if (large_in) {
     r = tptp_run_cfg(clauses, goals, count, &TPTP_CFG_SINE_REV,
-                     cli_wall_now() + 0.14 * wall, deadline, options, heap_base);
+                     cli_wall_now() + 0.12 * rem, deadline, options, heap_base);
     if (r != 0) {
       return tptp_status_from_r(r);
     }
-  }
-  r = tptp_run_cfg(clauses, goals, count, &FOF_PREPASS,
-                   cli_wall_now() + 0.06 * wall, deadline, options, heap_base);
-  if (r != 0) {
-    return tptp_status_from_r(r);
-  }
-  r = tptp_run_cfg_list(clauses, goals, count, FOF_SUP_SCHEDULE,
-                        sizeof FOF_SUP_SCHEDULE / sizeof FOF_SUP_SCHEDULE[0],
-                        0.06 * wall, deadline, options, heap_base);
-  if (r != 0) {
-    return tptp_status_from_r(r);
-  }
-  if (cli_wall_now() < deadline && !embedded_abort_requested()) {
-    const char *st = tptp_ueq_run_lane(0, clauses, goals, count,
-                                       fmin(deadline, cli_wall_now() + 0.5 * (deadline - cli_wall_now())),
-                                       &TPTP_UEQ_TGT_FOLD);
-    if (tptp_status_decided(st)) {
-      return st;
+    r = tptp_run_cfg_list(clauses, goals, count, FOF_SUP_VAMP_SINE,
+                          sizeof FOF_SUP_VAMP_SINE / sizeof FOF_SUP_VAMP_SINE[0],
+                          0.18 * rem, deadline, options, heap_base);
+    if (r != 0) {
+      return tptp_status_from_r(r);
     }
-    st = tptp_ueq_run_lane(0, clauses, goals, count, deadline, &TPTP_UEQ_WM);
-    if (tptp_status_decided(st)) {
-      return st;
+    r = tptp_run_cfg_list(clauses, goals, count, FOF_SUP_VAMP,
+                          sizeof FOF_SUP_VAMP / sizeof FOF_SUP_VAMP[0],
+                          deadline - cli_wall_now(), deadline, options, heap_base);
+    if (r != 0) {
+      return tptp_status_from_r(r);
+    }
+    return embedded_abort_requested() || cli_wall_now() >= deadline ? "Timeout" : "GaveUp";
+  }
+
+  // Small / medium FOF and CNF: normalize to 100% of remaining wall.
+  {
+    double rem = deadline - cli_wall_now();
+    r = tptp_run_cfg_list(clauses, goals, count, FOF_SUP_VAMP,
+                          sizeof FOF_SUP_VAMP / sizeof FOF_SUP_VAMP[0],
+                          (is_horn ? 0.58 : 0.72) * rem, deadline, options, heap_base);
+    if (r != 0) {
+      return tptp_status_from_r(r);
+    }
+    if (is_horn && cli_wall_now() < deadline && !embedded_abort_requested()) {
+      double ueq_budget = 0.20 * rem;
+      const char *st = tptp_ueq_run_lane(0, clauses, goals, count,
+                                         fmin(deadline, cli_wall_now() + 0.5 * ueq_budget),
+                                         &TPTP_UEQ_TGT_FOLD);
+      if (tptp_status_decided(st)) {
+        return st;
+      }
+      st = tptp_ueq_run_lane(0, clauses, goals, count,
+                             fmin(deadline, cli_wall_now() + 0.5 * ueq_budget),
+                             &TPTP_UEQ_WM);
+      if (tptp_status_decided(st)) {
+        return st;
+      }
+    }
+    if (is_fof) {
+      r = tptp_run_cfg(clauses, goals, count, &TPTP_CFG_UNFOLD,
+                       cli_wall_now() + 0.08 * rem, deadline, options, heap_base);
+      if (r != 0) {
+        return tptp_status_from_r(r);
+      }
+    }
+    r = tptp_run_cfg(clauses, goals, count, &TPTP_CFG_LPO_SOS,
+                     cli_wall_now() + 0.08 * rem, deadline, options, heap_base);
+    if (r != 0) {
+      return tptp_status_from_r(r);
+    }
+    r = tptp_run_cfg(clauses, goals, count, &FOF_PREPASS,
+                     cli_wall_now() + 0.06 * rem, deadline, options, heap_base);
+    if (r != 0) {
+      return tptp_status_from_r(r);
+    }
+    r = tptp_run_cfg_list(clauses, goals, count, FOF_SUP_SCHEDULE,
+                          sizeof FOF_SUP_SCHEDULE / sizeof FOF_SUP_SCHEDULE[0],
+                          deadline - cli_wall_now(), deadline, options, heap_base);
+    if (r != 0) {
+      return tptp_status_from_r(r);
     }
   }
   return embedded_abort_requested() || cli_wall_now() >= deadline ? "Timeout" : "GaveUp";
@@ -1141,7 +1271,7 @@ EXTERN_C DLLEXPORT int thvm_wl_tptp_solve(WolframLibraryData libData,
                                          mint argc, MArgument *args,
                                          MArgument res) {
   (void)argc;
-  return tptp_library_solve(libData, args, res, (TptpSolveOptions){0});
+  return tptp_library_solve(libData, args, res, (TptpSolveOptions){.naming_threshold = -1});
 }
 
 EXTERN_C DLLEXPORT int thvm_wl_tptp_solve_fsr(WolframLibraryData libData,
@@ -1153,7 +1283,8 @@ EXTERN_C DLLEXPORT int thvm_wl_tptp_solve_fsr(WolframLibraryData libData,
     libData->UTF8String_disown(MArgument_getUTF8String(args[0]));
     return LIBRARY_FUNCTION_ERROR;
   }
-  return tptp_library_solve(libData, args, res, (TptpSolveOptions){.fsr = (int)fsr});
+  return tptp_library_solve(libData, args, res,
+                            (TptpSolveOptions){.fsr = (int)fsr, .naming_threshold = -1});
 }
 
 EXTERN_C DLLEXPORT int thvm_wl_tptp_solve_mepo(WolframLibraryData libData,
@@ -1167,7 +1298,8 @@ EXTERN_C DLLEXPORT int thvm_wl_tptp_solve_mepo(WolframLibraryData libData,
     return LIBRARY_FUNCTION_ERROR;
   }
   return tptp_library_solve(libData, args, res,
-                            (TptpSolveOptions){.relevance.mepo_limit = (u32)limit, .fsr = (int)fsr});
+                            (TptpSolveOptions){.relevance.mepo_limit = (u32)limit,
+                                               .fsr = (int)fsr, .naming_threshold = -1});
 }
 
 EXTERN_C DLLEXPORT int thvm_wl_tptp_solve_sine(WolframLibraryData libData,
@@ -1186,7 +1318,8 @@ EXTERN_C DLLEXPORT int thvm_wl_tptp_solve_sine(WolframLibraryData libData,
   }
   AtpSineOptions sine = {(float)tol, (u32)depth, (u32)generality};
   return tptp_library_solve(libData, args, res,
-                            (TptpSolveOptions){.relevance.sine = &sine, .fsr = (int)fsr});
+                            (TptpSolveOptions){.relevance.sine = &sine,
+                                               .fsr = (int)fsr, .naming_threshold = -1});
 }
 
 static int tptp_library_solve_config(WolframLibraryData libData, mint argc,
@@ -1208,7 +1341,7 @@ static int tptp_library_solve_config(WolframLibraryData libData, mint argc,
   mint avatar     = extended ? MArgument_getInteger(args[13]) : -1;
   mint flags      = flagged ? MArgument_getInteger(args[14]) : 0;
   u64  uflags     = (u64)flags;
-  u64  flag_mask  = (1ull << 56) - 1ull;
+  u64  flag_mask  = (1ull << 62) - 1ull;
   mint awr_age    = flagged ? MArgument_getInteger(args[15]) : 0;
   mint awr_wt     = flagged ? MArgument_getInteger(args[16]) : 0;
   if (fsr < 0 || fsr > 2 || limit < 0 || (u64)limit > UINT32_MAX ||
@@ -1227,11 +1360,13 @@ static int tptp_library_solve_config(WolframLibraryData libData, mint argc,
       (((uflags >> 38) & 3ull) > 2ull) ||
       awr_age < 0 || (u64)awr_age > UINT32_MAX ||
       awr_wt < 0 || (u64)awr_wt > UINT32_MAX ||
-      (strategy == TPTP_STRATEGY_DEFAULT && (select >= 0 || avatar >= 0 || (uflags & ~((15ull << 32) | (1ull << 37))) != 0ull || awr_age > 0 || awr_wt > 0)) ||
+      (strategy == TPTP_STRATEGY_DEFAULT && (select >= 0 || avatar >= 0 || (uflags & ~((15ull << 32) | (1ull << 37) | (63ull << 56))) != 0ull || awr_age > 0 || awr_wt > 0)) ||
       (strategy == TPTP_STRATEGY_GOAL_PREDICATES && (limit > 0 || tol != 0.0))) {
     libData->UTF8String_disown(MArgument_getUTF8String(args[0]));
     return LIBRARY_FUNCTION_ERROR;
   }
+  u32 nm_bits = (u32)((uflags >> 56) & 63ull);
+  int nm_val = (nm_bits == 0u) ? -1 : (nm_bits == 63u) ? 0 : (int)nm_bits;
   AtpSineOptions sine = {(float)tol, (u32)depth, (u32)generality,
                          (u8)((uflags & (1ull << 37)) != 0ull)};
   FofOrder order = {(int)lpo, (int)precedence, (int)boost};
@@ -1267,6 +1402,7 @@ static int tptp_library_solve_config(WolframLibraryData libData, mint argc,
     .nwc10 = (u32)((uflags >> 14) & 4095ull),
     .awr_age = (u32)awr_age,
     .awr_wt = (u32)awr_wt,
+    .naming_threshold = nm_val,
   };
   return tptp_library_solve(libData, args, res, options);
 }
@@ -1331,5 +1467,6 @@ EXTERN_C DLLEXPORT int thvm_wl_tptp_solve_completion(WolframLibraryData libData,
     .steps = (u32)steps, .mode = (u8)mode, .other_weight = (u32)other_weight,
     .lrs = (u8)lrs, .require_cone = (u8)require_cone, .sine = (u8)sine,
   };
-  return tptp_library_solve(libData, args, res, (TptpSolveOptions){.completion = &completion});
+  return tptp_library_solve(libData, args, res,
+                            (TptpSolveOptions){.completion = &completion, .naming_threshold = -1});
 }
