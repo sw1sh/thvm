@@ -161,6 +161,47 @@ int main(void) {
   check(!has("FiniteModel"), "direct", "a direct run runs no builder");
   printf("  size2.p, direct: %s\n", st);
 
+  // Pure-polarity high-arity predicate (> FMB_MAX_ARITY) is fixed to constant true
+  // with zero SAT cells, allowing Sudoku-style output predicates (e.g. PUZ066+1).
+  {
+    char tp[128] = "/tmp/thvm_fmb_pure_XXXXXX";
+    int fd = mkstemp(tp);
+    if (fd >= 0) {
+      const char *prob =
+        "fof(a1, axiom, a != b).\n"
+        "fof(a2, axiom, wide_p(a,b,a,b,a,b,a,b,a,b,a,b,a,b,a,b,a,b,a,b,"
+        "a,b,a,b,a,b,a,b,a,b,a,b,a,b,a,b,a,b,a,b)).\n";
+      (void)write(fd, prob, strlen(prob));
+      close(fd);
+      run(tp, 1, NULL, 0, st, sizeof st);
+      check(strcmp(st, "Satisfiable") == 0 && has("predicate_wide_p"),
+            "pure_high_arity", "pure high-arity predicate solved and printed universally");
+      printf("  pure_high_arity: %s\n", st);
+      unlink(tp);
+    }
+  }
+
+  // Monotyped non-arithmetic TF0 under tag erasure is equisatisfiable, so FMB
+  // reports Satisfiable/CounterSatisfiable while omitting the untyped FiniteModel block.
+  {
+    char tp[128] = "/tmp/thvm_fmb_tf0_XXXXXX";
+    int fd = mkstemp(tp);
+    if (fd >= 0) {
+      const char *prob =
+        "tff(s_t, type, s: $tType).\n"
+        "tff(a_t, type, a: s).\n"
+        "tff(b_t, type, b: s).\n"
+        "tff(ax, axiom, a != b).\n";
+      (void)write(fd, prob, strlen(prob));
+      close(fd);
+      run(tp, 1, NULL, 0, st, sizeof st);
+      check(strcmp(st, "Satisfiable") == 0 && !has("FiniteModel"),
+            "tf0_fmb", "monotyped TF0 reports Satisfiable without untyped FiniteModel");
+      printf("  tf0_fmb: %s\n", st);
+      unlink(tp);
+    }
+  }
+
   if (g_fails == 0) {
     printf("  ok    %d/%d\n", g_checks, g_checks);
     return 0;

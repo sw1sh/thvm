@@ -104,8 +104,16 @@ The claim keeps every refusal of the one-element claim (`fof_one_elt_claim`,
 objects, `$`-symbols, a name at two arities or as both predicate and function,
 a quoted atom aliasing a plain name, records the scanner does not read, roles
 outside the axiom and conjecture family. Typed input (TF0, erased to FOF by
-`tools/atp_cli/tff_erase.c`) is refused: the model would be one of the erased
-problem, not printed in the typed problem's sorts. Arithmetic (TFA,
+Input from `tff_erase.c` for monotyped non-arithmetic TF0/TX0 under tag
+erasure is equisatisfiable ([typed_first_order.md](typed_first_order.md)), so
+the builder runs on it and reports `Satisfiable` or `CounterSatisfiable` once
+every erased record evaluates true (omitting the untyped `FiniteModel` block).
+Arithmetic (TFA, `g_cli_tfa`), polymorphic (TF1, `g_cli_tf1`), higher-order
+(THF, `g_cli_thf`), and native sort-indexed equality (`g_te_native_neq != 0`)
+inputs are refused. Pure-polarity predicates (occurring only positively or only
+negatively in the input formulas) are fixed to constant true or constant false
+with zero SAT cells regardless of arity, and non-pure symbols are supported up
+to arity `FMB_MAX_ARITY = 32`.
 `g_cli_tfa`), polymorphic (TF1, `g_cli_tf1`) and higher-order input (TH0,
 encoded in TF0, `g_cli_thf`) are refused on their own count as well: number
 sorts are infinite in every model, a model of the TF1 translation need not be

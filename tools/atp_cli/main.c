@@ -517,6 +517,7 @@ static const SeqSlice SEQ_UEQ[] = {
   {"lpo-cap", 18.0},
   {"encompass", 1.0},
   {"twee-freq", 2.0},
+  {"fmb", 32.0},
   {"horn-cd", 1.0},
   {"unfold-tgt-awr", 1.0},
   {"horn-back", 2.0},
@@ -576,6 +577,7 @@ static const SeqSlice SEQ_TFF[] = {
   {"sup-vamp", 24.0},
   {"sup-pred", 2.0},
   {"sup-native-sine", 40.0},
+  {"fmb", 32.0},
   {"sup-grd-sac", 4.0},
   {"sup-native", 16.0},
   {"sup-grd", 4.0},
@@ -675,6 +677,10 @@ static int sched_sequence(const char *file, double wall, int *order, double *cap
     if (kind != SCHED_TFA &&
         (strcmp(seq[k].lane, "sup-noax") == 0 ||
          strcmp(seq[k].lane, "sup-tfa-native") == 0)) {
+      continue;
+    }
+    if ((kind == SCHED_TF1 || kind == SCHED_TFA) &&
+        strcmp(seq[k].lane, "fmb") == 0) {
       continue;
     }
     if (kind == SCHED_TF1 &&

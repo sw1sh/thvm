@@ -35,7 +35,7 @@
 // (fof_one_elt_claim), and typed, arithmetic and higher-order input is
 // refused.
 
-#define FMB_MAX_ARITY   16u
+#define FMB_MAX_ARITY   32u
 #define FMB_MAX_N       64u
 #define FMB_LIT_BUDGET  40e6
 #define FMB_CELL_BUDGET 4e6
@@ -78,6 +78,8 @@ typedef struct {
 static Fmb g_fmb;
 static int g_fmb_typed = 0;    // main.c: the input was typed (tff), erased to fof
 static int g_fmb_corrupt = 0;  // test hook: negate the found predicate tables before the check
+static u8 *g_fmb_pure = NULL;  // pc_ix -> bit 0 pos, bit 1 neg (1 pure pos, 2 pure neg, 3 mixed)
+static int g_fmb_pure_n = 0;
 
 static int fmb_mode(void) {
   const char *e = getenv("THVM_ATP_FMB");
@@ -395,8 +397,22 @@ static void fmb_flat_atom(FmbFlat *f, Term a, int neg) {
     }
     return;
   }
-  if (fol_is_connective(lab) || k > FMB_MAX_ARITY) {
-    f->bad = "a connective atom or a predicate past arity 16";
+  if (fol_is_connective(lab)) {
+    f->bad = "a connective atom";
+    return;
+  }
+  int pix = pc_ix_of(lab);
+  if (pix >= 0 && g_fmb_pure != NULL && pix < g_fmb_pure_n &&
+      (g_fmb_pure[pix] == 1u || g_fmb_pure[pix] == 2u)) {
+    FmbLit *l = fmb_push_lit(f);
+    if (l != NULL) {
+      l->kind = FMB_K_TRUE;
+      l->neg = (u8)(neg ^ (g_fmb_pure[pix] == 2u));
+    }
+    return;
+  }
+  if (k > FMB_MAX_ARITY) {
+    f->bad = "a predicate past the builder's arity bound";
     return;
   }
   u32 args[FMB_MAX_ARITY];
@@ -1049,6 +1065,11 @@ static int fmb_eval_atom(Term a, u32 n, double *work) {
     }
     default: {
       int ix = pc_ix_of(lab);
+      if (ix >= 0 && g_fmb_pure != NULL && ix < g_fmb_pure_n &&
+          (g_fmb_pure[ix] == 1u || g_fmb_pure[ix] == 2u)) {
+        int pv = (g_fmb_pure[ix] == 1u) ? 1 : 0;
+        return g_fmb_corrupt ? !pv : pv;
+      }
       if (ix < 0 || k > FMB_MAX_ARITY) {
         return -1;
       }
@@ -1582,6 +1603,28 @@ static void fmb_print(FILE *out, u32 n, const u8 *skind, const u32 *sarity) {
         fprintf(out, ") > ");
       }
       fprintf(out, "%s).\n", (kind == 2u) ? "$i" : "$o");
+      if (kind == 1u && g_fmb_pure != NULL && i < g_fmb_pure_n &&
+          (g_fmb_pure[i] == 1u || g_fmb_pure[i] == 2u)) {
+        int pv = (g_fmb_pure[i] == 1u);
+        if (k == 0u) {
+          fputs("tff(", out);
+          fof_oe_suffixed(out, sp, "_definition");
+          fprintf(out, ",axiom,%s%s).\n", pv ? "" : "~", sp);
+        } else {
+          fputs("tff(", out);
+          fof_oe_prefixed(out, "predicate_", sp);
+          fprintf(out, ",axiom,! [");
+          for (u32 j = 0; j < k; j++) {
+            fprintf(out, "%sX%u: $i", j ? "," : "", j + 1u);
+          }
+          fprintf(out, "] : %s%s(", pv ? "" : "~", sp);
+          for (u32 j = 0; j < k; j++) {
+            fprintf(out, "%sX%u", j ? "," : "", j + 1u);
+          }
+          fprintf(out, ")).\n\n");
+        }
+        continue;
+      }
       if (k == 0u) {
         fputs("tff(", out);
         fof_oe_suffixed(out, sp, "_definition");
@@ -1625,9 +1668,105 @@ static void fmb_print(FILE *out, u32 n, const u8 *skind, const u32 *sarity) {
   }
 }
 
+typedef struct {
+  Term t;
+  u8   pol;
+} FmbPolItem;
+
+static void fmb_scan_pure(const u8 *skind) {
+  free(g_fmb_pure);
+  g_fmb_pure = NULL;
+  g_fmb_pure_n = 0;
+  if (pc_nsyms <= 0) {
+    return;
+  }
+  u8 *mask = (u8 *)calloc((size_t)pc_nsyms, 1u);
+  if (mask == NULL) {
+    return;
+  }
+  FmbPolItem *stk = NULL;
+  u32 n = 0u, cap = 0u;
+  int oom = 0;
+  for (int r = 0; r < g_oe_nform && !oom; r++) {
+    if (!cdcl_grow((void **)&stk, &cap, (u64)n + 1u, sizeof(FmbPolItem))) {
+      oom = 1;
+      break;
+    }
+    stk[n++] = (FmbPolItem){ g_oe_form[r].formula, 0u };
+    while (n > 0u && !oom) {
+      FmbPolItem it = stk[--n];
+      if (term_tag(it.t) != TAG_CTR) {
+        continue;
+      }
+      u32 lab = term_ext(it.t);
+      u32 nk = term_ctr_n(it.t);
+      switch (lab) {
+        case FOL_LAB_NOT:
+          if (nk >= 1u) {
+            if (!cdcl_grow((void **)&stk, &cap, (u64)n + 1u, sizeof(FmbPolItem))) { oom = 1; break; }
+            stk[n++] = (FmbPolItem){ term_ctr_at(it.t, 0u), (u8)(it.pol == 2u ? 2u : (it.pol ^ 1u)) };
+          }
+          break;
+        case FOL_LAB_AND:
+        case FOL_LAB_OR:
+          if (nk >= 2u) {
+            if (!cdcl_grow((void **)&stk, &cap, (u64)n + 2u, sizeof(FmbPolItem))) { oom = 1; break; }
+            stk[n++] = (FmbPolItem){ term_ctr_at(it.t, 0u), it.pol };
+            stk[n++] = (FmbPolItem){ term_ctr_at(it.t, 1u), it.pol };
+          }
+          break;
+        case FOL_LAB_ALL:
+        case FOL_LAB_EX:
+          if (nk >= 2u) {
+            if (!cdcl_grow((void **)&stk, &cap, (u64)n + 1u, sizeof(FmbPolItem))) { oom = 1; break; }
+            stk[n++] = (FmbPolItem){ term_ctr_at(it.t, 1u), it.pol };
+          }
+          break;
+        case FOL_LAB_IMP:
+          if (nk >= 2u) {
+            if (!cdcl_grow((void **)&stk, &cap, (u64)n + 2u, sizeof(FmbPolItem))) { oom = 1; break; }
+            stk[n++] = (FmbPolItem){ term_ctr_at(it.t, 0u), (u8)(it.pol == 2u ? 2u : (it.pol ^ 1u)) };
+            stk[n++] = (FmbPolItem){ term_ctr_at(it.t, 1u), it.pol };
+          }
+          break;
+        case FOL_LAB_IFF:
+          if (nk >= 2u) {
+            if (!cdcl_grow((void **)&stk, &cap, (u64)n + 2u, sizeof(FmbPolItem))) { oom = 1; break; }
+            stk[n++] = (FmbPolItem){ term_ctr_at(it.t, 0u), 2u };
+            stk[n++] = (FmbPolItem){ term_ctr_at(it.t, 1u), 2u };
+          }
+          break;
+        case PC_LAB_EQ:
+        case PC_LAB_TRUE:
+        case PC_LAB_FALSE:
+          break;
+        default: {
+          int ix = pc_ix_of(lab);
+          if (ix >= 0 && ix < pc_nsyms) {
+            mask[ix] |= (it.pol == 0u) ? 1u : (it.pol == 1u) ? 2u : 3u;
+          }
+          break;
+        }
+      }
+    }
+  }
+  free(stk);
+  if (oom) {
+    free(mask);
+    return;
+  }
+  for (int i = 0; i < pc_nsyms; i++) {
+    if (skind[i] != 1u) {
+      mask[i] = 3u;
+    }
+  }
+  g_fmb_pure = mask;
+  g_fmb_pure_n = pc_nsyms;
+}
+
 // The input shapes a claim refuses whatever the model, as for the
-// one-element claim, and typed input; NULL when none.  The signature of
-// the records comes back in *skind / *sarity (fof_oe_sig_form).
+// one-element claim; NULL when none.  The signature of the records comes back
+// in *skind / *sarity (fof_oe_sig_form).
 static const char *fmb_refusal(const char *text, u8 **skind, u32 **sarity) {
   const char *why = fof_oe_text_refusal(text);
   if (why == NULL && g_oe_role_bad) {
@@ -1642,8 +1781,8 @@ static const char *fmb_refusal(const char *text, u8 **skind, u32 **sarity) {
   if (why == NULL && g_cli_thf) {
     why = "higher-order input (its encoding is incomplete)";
   }
-  if (why == NULL && g_fmb_typed) {
-    why = "typed input";
+  if (why == NULL && g_te_native_neq != 0) {
+    why = "native sort-indexed equality encoding";
   }
   free(*skind);
   free(*sarity);
@@ -1659,6 +1798,9 @@ static const char *fmb_refusal(const char *text, u8 **skind, u32 **sarity) {
       why = "symbol shape (arity clash, predicate used as function, ...)";
     }
   }
+  if (why == NULL) {
+    fmb_scan_pure(*skind);
+  }
   for (int i = 0; why == NULL && i < pc_nsyms; i++) {
     if ((*skind)[i] == 0u) {
       continue;
@@ -1668,7 +1810,9 @@ static const char *fmb_refusal(const char *text, u8 **skind, u32 **sarity) {
       why = "number, distinct object or $-symbol";
     } else if (fof_oe_quote_alias(sp)) {
       why = "quoted atom aliasing a plain name";
-    } else if ((*sarity)[i] > FMB_MAX_ARITY) {
+    } else if ((*sarity)[i] > FMB_MAX_ARITY &&
+               !((*skind)[i] == 1u && g_fmb_pure != NULL && i < g_fmb_pure_n &&
+                 (g_fmb_pure[i] == 1u || g_fmb_pure[i] == 2u))) {
       why = "arity past the builder's bound";
     }
   }
@@ -1732,9 +1876,11 @@ static void fmb_claim(const char *text, u32 n) {
   }
   printf("%% SZS status %s for %s\n",
          g_cli_fof_conjecture ? "CounterSatisfiable" : "Satisfiable", g_cli_probpath);
-  printf("%% SZS output start FiniteModel for %s\n", g_cli_probpath);
-  fmb_print(stdout, n, skind, sarity);
-  printf("%% SZS output end FiniteModel for %s\n", g_cli_probpath);
+  if (!g_fmb_typed) {
+    printf("%% SZS output start FiniteModel for %s\n", g_cli_probpath);
+    fmb_print(stdout, n, skind, sarity);
+    printf("%% SZS output end FiniteModel for %s\n", g_cli_probpath);
+  }
   fflush(stdout);
   fprintf(stderr, "FindProof: finite model of size %u, %d record(s) evaluated true\n",
           n, g_oe_nform);
@@ -2146,6 +2292,9 @@ static void fmb_run(FolClause **cls, int ncl, const char *text) {
           n, why, g_fmb.ncl, maxv, g_fmb.lits,
           (unsigned long long)(g_fmb.sat != NULL ? g_fmb.sat->conflicts : 0u));
   fmb_reset();
+  free(g_fmb_pure);
+  g_fmb_pure = NULL;
+  g_fmb_pure_n = 0;
 }
 
 // The fmb slot of a concurrent schedule (run_schedule): a tenth of the
@@ -2161,10 +2310,11 @@ static double fmb_slot_sec(double wall) {
   return b;
 }
 
-// Input whose models a claim refuses whatever they are: typed (TF0, TX0,
-// TF1, erased to FOF), arithmetic, higher-order (encoded in TF0).
+// Input whose models a claim refuses whatever they are: arithmetic (TFA),
+// polymorphic (TF1), higher-order (THF), or native sort-indexed equality.
+// Monotyped TF0/TX0 under tag erasure is equisatisfiable (docs/ATP/typed_first_order.md).
 static int fmb_input_refused(void) {
-  return g_fmb_typed || g_cli_tfa || g_cli_tf1 || g_cli_thf;
+  return g_cli_tfa || g_cli_tf1 || g_cli_thf || g_te_native_neq != 0;
 }
 
 // Called by tp_fof_load after the one-element gate on the full clause set:
