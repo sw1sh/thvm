@@ -56,6 +56,7 @@ static void tptp_reset(void) {
   g_i10_alloc_tick = 0;
   g_tfa_axiom_mode = 0;
   g_tff_sort_guards = 0;
+  tff_native_reset();
   g_tv_cert = NULL;
   g_te_out = (TpBuf){0};
   g_tff_proof_out = (TpBuf){0};
@@ -516,7 +517,7 @@ static int tptp_library_solve_config(WolframLibraryData libData, mint argc,
   mint avatar     = extended ? MArgument_getInteger(args[13]) : -1;
   mint flags      = flagged ? MArgument_getInteger(args[14]) : 0;
   u64  uflags     = (u64)flags;
-  u64  flag_mask  = ((1ull << 30) - 1ull) | (7ull << 32);
+  u64  flag_mask  = ((1ull << 30) - 1ull) | (15ull << 32);
   mint awr_age    = flagged ? MArgument_getInteger(args[15]) : 0;
   mint awr_wt     = flagged ? MArgument_getInteger(args[16]) : 0;
   if (fsr < 0 || fsr > 2 || limit < 0 || (u64)limit > UINT32_MAX ||
@@ -531,10 +532,10 @@ static int tptp_library_solve_config(WolframLibraryData libData, mint argc,
       flags < 0 || (uflags & ~flag_mask) != 0ull || (((uflags >> 5) & 3ull) > 2ull) ||
       (((uflags >> 10) & 7ull) > FOF_KWS_PRECEDENCE) || (((uflags >> 14) & 4095ull) > 4000ull) ||
       (((uflags >> 26) & 3ull) > 2ull) || (((uflags >> 28) & 3ull) > 2ull) ||
-      (((uflags >> 32) & 3ull) > 2ull) ||
+      (((uflags >> 32) & 3ull) > 2ull) || (((uflags >> 34) & 3ull) > 2ull) ||
       awr_age < 0 || (u64)awr_age > UINT32_MAX ||
       awr_wt < 0 || (u64)awr_wt > UINT32_MAX ||
-      (strategy == TPTP_STRATEGY_DEFAULT && (select >= 0 || avatar >= 0 || (uflags & ~(7ull << 32)) != 0ull || awr_age > 0 || awr_wt > 0)) ||
+      (strategy == TPTP_STRATEGY_DEFAULT && (select >= 0 || avatar >= 0 || (uflags & ~(15ull << 32)) != 0ull || awr_age > 0 || awr_wt > 0)) ||
       (strategy == TPTP_STRATEGY_GOAL_PREDICATES && (limit > 0 || tol != 0.0))) {
     libData->UTF8String_disown(MArgument_getUTF8String(args[0]));
     return LIBRARY_FUNCTION_ERROR;
@@ -563,7 +564,7 @@ static int tptp_library_solve_config(WolframLibraryData libData, mint argc,
     .fd_mode = (u8)((uflags >> 26) & 3ull),
     .bd_mode = (u8)((uflags >> 28) & 3ull),
     .tfa_axioms = (u8)((uflags >> 32) & 3ull),
-    .tff_guards = (u8)((uflags >> 34) & 1ull),
+    .tff_guards = (u8)((uflags >> 34) & 3ull),
     .nwc10 = (u32)((uflags >> 14) & 4095ull),
     .awr_age = (u32)awr_age,
     .awr_wt = (u32)awr_wt,

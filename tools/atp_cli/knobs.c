@@ -160,7 +160,7 @@ static const AtpKnob KNOBS[] = {
   {"fol-fd",                 "THVM_FOL_FD",              1, "(clausal forward demodulation: 0 all (default), 1 preordered only, 2 off)"},
   {"fol-bd",                 "THVM_FOL_BD",              1, "(clausal backward demodulation: 0 all (default), 1 preordered only, 2 off)"},
   {"tfa-axioms",             "THVM_TFA_AXIOMS",          1, "(TFA arithmetic theory axioms: 0 all (default), 1 order and successor only, 2 none (ground evaluation only))"},
-  {"tff-guards",             "THVM_TFF_GUARDS",          1, "(TF0 nonmonotonic sort encoding: 0 tag functions (default), 1 guard predicates (Claessen-Lilliestrom-Smallbone))"},
+  {"tff-guards",             "THVM_TFF_GUARDS",          1, "(TF0 nonmonotonic sort encoding: 0 tag functions (default), 1 guard predicates (CLS), 2 native sort-indexed equality)"},
   {"fol-lrs",                "THVM_FOL_LRS",             1, "(clausal pre-pass limited-resource strategy: lazily discard passive clauses unreachable at the observed pick rate; 0 off)"},
   {"fol-lpo",                "THVM_FOL_LPO",            1, "(clausal term ordering: 0 KBO, 1 LPO)"},
   {"fol-sp",                 "THVM_FOL_SP",             1, "(clausal symbol precedence: 0 label order, 1 frequency (rare greater), 2 reverse frequency, 3 arity, 4 reverse arity)"},

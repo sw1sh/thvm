@@ -2755,7 +2755,10 @@ fn FolClause *fol_demodulate     (const FolClause *eq_clause,
                                   const FolClause *target);
 fn Term       fol_demodulate_atom(Term s, Term t, Term atom);
 
-// Is the atom an equality (CTR with the FOL_LAB_EQ label, arity 2)?
+// Is the atom an equality (CTR with the FOL_LAB_EQ label or a registered
+// native sort-indexed equality label, arity 2)?
+fn void       fol_set_tyeq_range(u32 lo, u32 hi);
+fn u8         fol_label_is_eq(u32 lab);
 fn u8         fol_atom_is_eq(Term atom);
 
 // Clause subsumption: does c1 subsume c2 (i.e. exists σ with

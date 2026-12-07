@@ -4898,7 +4898,7 @@ static u8 cnf_term_vars_subset(Term t, const u32 *vars, u32 nvars) {
 static u8 cnf_is_func_def_side(Term lhs, Term rhs, u32 *lab_out) {
   if (term_tag(lhs) != TAG_CTR) return 0u;
   u32 lab = term_ext(lhs);
-  if (lab == FOL_LAB_EQ) return 0u;
+  if (fol_label_is_eq(lab)) return 0u;
   u32 ar = term_ctr_n(lhs);
   if (ar < 1u || ar > 16u) return 0u;
   u32 vars[16];

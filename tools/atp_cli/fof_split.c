@@ -194,12 +194,13 @@ static int prov_rec_new(const char *name, size_t name_len,
   return g_prov_nrec++;
 }
 
-static void prov_rec_stage(int rec, int is_conj, Term nnf, Term sk,
+static void prov_rec_stage(int rec, int is_conj, Term orig_f, Term nnf, Term sk,
                            u32 sk0, u32 skn, u32 ts0, u32 tsn, int tseitin,
                            const PcParse *scope) {
   if (rec < 0 || rec >= g_prov_nrec) return;
   ProvRec *r = &g_prov_rec[rec];
   r->is_conj = is_conj;
+  r->t_orig = orig_f;
   r->t_nnf = nnf;
   r->t_sk  = sk;
   r->sk0 = sk0; r->skn = skn;
@@ -226,10 +227,17 @@ static void prov_serialize_all(FolClause **cls, const int *cls_rec, int ncl) {
   }
   for (int r = 0; r < g_prov_nrec; r++) {
     ProvRec *pr = &g_prov_rec[r];
+    if (g_te_native_neq > 0 && pr->t_orig != 0) {
+      char *orig_txt = prov_formula_text(pr->t_orig, pr);
+      if (orig_txt != NULL) {
+        free(pr->text);
+        pr->text = orig_txt;
+      }
+    }
     if (pr->t_nnf != 0) pr->nnf = prov_formula_text(pr->t_nnf, pr);
     if (pr->t_sk != 0 && pr->t_sk != pr->t_nnf)
       pr->sk = prov_formula_text(pr->t_sk, pr);
-    pr->t_nnf = pr->t_sk = 0;   // heap handles die with the load pass
+    pr->t_orig = pr->t_nnf = pr->t_sk = 0;   // heap handles die with the load pass
   }
 }
 
@@ -1270,10 +1278,12 @@ enum { FSINE_CS = 48 };   // per-clause dedup'd symbol-list cap
 static void fof_sine_clause_syms(Term t, u32 *lst, int *n) {
   if (term_tag(t) != TAG_CTR) return;
   u32 lab = term_ext(t);
-  u8 seen = 0;
-  for (int k = 0; k < *n; k++)
-    if (lst[k] == lab) { seen = 1; break; }
-  if (!seen && *n < (int)FSINE_CS) lst[(*n)++] = lab;
+  if (!(g_te_native_neq > 0 && fol_label_is_eq(lab))) {
+    u8 seen = 0;
+    for (int k = 0; k < *n; k++)
+      if (lst[k] == lab) { seen = 1; break; }
+    if (!seen && *n < (int)FSINE_CS) lst[(*n)++] = lab;
+  }
   u32 nn = term_ctr_n(t);
   for (u32 i = 0; i < nn; i++) fof_sine_clause_syms(term_ctr_at(t, i), lst, n);
 }
@@ -1487,7 +1497,7 @@ static void fof_census_term(Term term, FofSymbolStats *stats, u8 groups, u32 n_l
   }
   u32 label = term_ext(term);
   u32 arity = term_ctr_n(term);
-  if (label < n_labels) {
+  if (label < n_labels && !(g_te_native_neq > 0 && fol_label_is_eq(label))) {
     stats[label].frequency++;
     stats[label].arity = arity;
     stats[label].groups |= groups;
@@ -2624,6 +2634,10 @@ static int fof_oe_eval(Term f, const signed char *pval) {
         case PC_LAB_FALSE: r = (term_ctr_n(k.f) == 0u) ? 0 : -1; break;
         case PC_LAB_EQ:    r = (term_ctr_n(k.f) == 2u) ? 1 : -1; break;
         default: {
+          if (fol_label_is_eq(lab)) {
+            r = (term_ctr_n(k.f) == 2u) ? 1 : -1;
+            break;
+          }
           int ix = pc_ix_of(lab);
           r = (ix < 0) ? -1 : pval[ix];
           break;
@@ -2695,6 +2709,12 @@ static int fof_oe_sig_form(Term f, u8 *skind, u32 *sarity) {
           }
           break;
         default:
+          if (fol_label_is_eq(lab)) {
+            if (nk != 2u) {
+              return 0;
+            }
+            break;
+          }
           if (!fof_oe_note(lab, 1u, nk, skind, sarity)) {
             return 0;
           }
@@ -2798,6 +2818,9 @@ static const char *fof_claim_refusal(const char *text, u8 *skind,
   }
   if (why == NULL && g_cli_thf) {
     why = "higher-order input (its encoding is incomplete)";
+  }
+  if (why == NULL && g_te_native_neq > 0) {
+    why = "native typed equality encoding";
   }
   for (int r = 0; why == NULL && r < g_oe_nform; r++) {
     if (!fof_oe_sig_form(g_oe_form[r].formula, skind, sarity)) {
@@ -3207,9 +3230,32 @@ static const FofPpCfg FOF_SUP_VAMP[] = {
    .goal_tier = -1, .sine = 512, .share = 0.09},
   {.name = "vamp-pre0", .select = CNF_SELECT_NEG_EQ_LARGEST, .avatar = 0, .sup = 1,
    .discount = 1, .fsr = 1, .fd_mode = 1, .bd_mode = 1, .awr_age = 1, .awr_wt = 1,
-   .goal_tier = -1, .sine = 512, .share = 0.09},
+   .goal_tier = -1, .sine = 512, .share = 0.08},
+  {.name = "vamp-rev", .select = CNF_SELECT_LARGEST, .avatar = 0, .sup = 1,
+   .discount = 1, .fsr = 1, .rev_pol = 1, .awr_age = 1, .awr_wt = 1,
+   .goal_tier = -1, .sine = 512, .share = 0.08},
   {.name = "vamp-sat", .select = CNF_SELECT_NEG_EQ_LARGEST, .avatar = 1, .sup = 1,
    .discount = 0, .kws = FOF_KWS_PRECEDENCE, .fsr = 1, .awr_age = 1, .awr_wt = 4,
+   .goal_tier = -1, .sine = -1, .share = 0.10},
+};
+// Formula-SInE multi-strategy Vampire portfolio (--fof-sup-only=vamp-sine):
+// prunes large axiom sets at formula level once (tol=1.0, depth=20, gt=8),
+// then races complementary derivation-depth age-queue strategies in-process.
+static const FofPpCfg FOF_SUP_VAMP_SINE[] = {
+  {.name = "vamp-s-n10", .select = CNF_SELECT_NEG_EQ_LARGEST_ANY, .avatar = 1, .sup = 1,
+   .discount = 1, .fsr = 1, .age_depth = 1, .awr_age = 1, .awr_wt = 4,
+   .goal_tier = -1, .sine = -1, .share = 0.22},
+  {.name = "vamp-s-rev", .select = CNF_SELECT_LARGEST, .avatar = 1, .sup = 1,
+   .discount = 1, .fsr = 1, .rev_pol = 1, .age_depth = 1, .awr_age = 1, .awr_wt = 1,
+   .goal_tier = -1, .sine = -1, .share = 0.24},
+  {.name = "vamp-s-lrg", .select = CNF_SELECT_LARGEST, .avatar = 1, .sup = 1,
+   .discount = 1, .fsr = 1, .unfold_defs = 1, .age_depth = 1, .awr_age = 3, .awr_wt = 1,
+   .goal_tier = -1, .sine = -1, .share = 0.14},
+  {.name = "vamp-s-urr", .select = CNF_SELECT_NEG_EQ_LARGEST, .avatar = 1, .sup = 1,
+   .discount = 1, .fsr = 1, .urr = 2, .no_br = 1, .age_depth = 1, .awr_age = 1, .awr_wt = 1,
+   .goal_tier = -1, .sine = -1, .share = 0.28},
+  {.name = "vamp-s-n10w", .select = CNF_SELECT_NEG_EQ_LARGEST_ANY, .avatar = 1, .sup = 1,
+   .discount = 1, .fsr = 1, .age_depth = 1, .awr_age = 1, .awr_wt = 50, .nwc10 = 20u,
    .goal_tier = -1, .sine = -1, .share = 0.12},
 };
 static const FofPpCfg FOF_SUP_PREDICATES = {
@@ -3276,8 +3322,10 @@ static FofRelevance fof_requested_relevance(AtpSineOptions *sine) {
   if (strcmp(only, "sup-mepo") == 0) {
     result.mepo_limit = fof_uint_option("THVM_ATP_FOF_MEPO_LIMIT", "fof-mepo-limit",
                                        FOF_MEPO_DEFAULT_LIMIT, 1u);
-  } else if (strcmp(only, "sup-sine") == 0) {
-    *sine = FOF_SINE_DEFAULT;
+  } else if (strcmp(only, "sup-sine") == 0 || strcmp(only, "vamp-sine") == 0) {
+    *sine = (strcmp(only, "vamp-sine") == 0)
+              ? (AtpSineOptions){.tolerance = 1.0f, .depth = 20u, .generality = 8u}
+              : FOF_SINE_DEFAULT;
     const char *value = getenv("THVM_ATP_FORMULA_SINE_TOLERANCE");
     if (value != NULL) {
       char *end;
@@ -3308,7 +3356,8 @@ static int fof_sup_run(FolClause **cls, const u8 *ccnj, int ncl) {
   }
   AtpSineOptions sine;
   FofRelevance relevance = fof_requested_relevance(&sine);
-  if (relevance.sine != NULL || relevance.mepo_limit > 0) {
+  int is_vamp_sine = (only != NULL && strcmp(only, "vamp-sine") == 0);
+  if (!is_vamp_sine && (relevance.sine != NULL || relevance.mepo_limit > 0)) {
     long fsr = fof_env_long("THVM_FOL_FSR", 0);
     return fof_relevance_run(cls, ccnj, ncl, relevance, fsr == 1 || fsr == 2 ? (int)fsr : 0, 0, &order);
   }
@@ -3322,7 +3371,12 @@ static int fof_sup_run(FolClause **cls, const u8 *ccnj, int ncl) {
   const FofPpCfg *sched = FOF_SUP_SCHEDULE;
   int n = (int)(sizeof FOF_SUP_SCHEDULE / sizeof FOF_SUP_SCHEDULE[0]);
   int is_vamp = 0;
-  if (only != NULL && strcmp(only, "vamp") == 0) {
+  if (is_vamp_sine) {
+    sched = FOF_SUP_VAMP_SINE;
+    n = (int)(sizeof FOF_SUP_VAMP_SINE / sizeof FOF_SUP_VAMP_SINE[0]);
+    only = NULL;
+    is_vamp = 1;
+  } else if (only != NULL && strcmp(only, "vamp") == 0) {
     sched = FOF_SUP_VAMP;
     n = (int)(sizeof FOF_SUP_VAMP / sizeof FOF_SUP_VAMP[0]);
     only = NULL;
@@ -3345,6 +3399,9 @@ static int fof_sup_run(FolClause **cls, const u8 *ccnj, int ncl) {
     if (left < min_left) break;
     double want = (only != NULL) ? left : c.share / total * wall0;
     c.share = (want < left && k + 1 < n) ? want / left : 1.0;
+    if (is_vamp_sine && !g_cli_relevance_ranked) {
+      c.formula_sine = relevance.sine;
+    }
     fof_apply_order(&c, &order);
 #ifndef THVM_TPTP_EMBEDDED
     if (only != NULL) {
@@ -3609,6 +3666,17 @@ static void tp_fof_load(TpProblem *tp, const char *text) {
 #endif
   g_cli_fof_applied = 1;
   pc_sym_reset();
+  fol_set_tyeq_range(0u, 0u);
+  if (g_te_native_neq > 0) {
+    u32 lo = PC_NOT_FOUND;
+    for (int i = 0; i < g_te_native_neq; i++) {
+      u32 lab = pc_intern(g_te_native_eq[i]);
+      if (i == 0) lo = lab;
+    }
+    if (lo != PC_NOT_FOUND && g_te_native_neq < PC_LOW_SYMS) {
+      fol_set_tyeq_range(lo, lo + (u32)g_te_native_neq);
+    }
+  }
   fol_reset_skolem();
   fol_reset_tseitin();   // aux labels run per-problem, across records
   prov_def_reset();      // definition symbols are declared once per problem
@@ -3742,6 +3810,7 @@ static void tp_fof_load(TpProblem *tp, const char *text) {
       g_cli_fof_conjecture = 1;
     }
     f = pc_close(f);                     // TPTP: free variables are universal
+    Term orig_f = f;
     if (is_conj) f = fol_mk_not(f);      // refutation: negate the conjecture
     if (!fof_oe_role_ok(rolebuf)) g_oe_role_bad = 1;
     if (g_oe_nform >= g_oe_cap) {
@@ -3794,7 +3863,7 @@ static void tp_fof_load(TpProblem *tp, const char *text) {
       tp_giveup(why);
     }
     if (rec_ix >= 0)
-      prov_rec_stage(rec_ix, is_conj, nnf, sk, sk0, g_fol_skolem_next,
+      prov_rec_stage(rec_ix, is_conj, orig_f, nnf, sk, sk0, g_fol_skolem_next,
                      ts0, g_fol_tseitin_next, rec_tseitin, &scope);
     for (u32 i = 0; i < nc; i++) {
       fof_cls_reserve(&cls, &ccnj, &cls_rec, &cls_cap, ncl);

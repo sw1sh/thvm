@@ -73,8 +73,10 @@ static I10Vec    g_te_bad;      // nonmonotonic sorts, as found
 static I10StrSet g_te_bad_set;
 static I10StrMap g_te_tag;      // nonmonotonic sort -> 1 + index into g_te_tagfn
 static I10Vec    g_te_tagfn;
-static int       g_tff_sort_guards = 0;   // 1 = CLS guard predicates instead of tag functions
+static int       g_tff_sort_guards = 0;   // 0=tags, 1=CLS guards, 2=native sort-indexed eq
 static int       g_te_guards = 0;         // active guard-predicate mode for the current erase
+static int       g_te_native = 0;         // active native sort-indexed equality mode
+static I10StrMap g_te_eq_map;             // sort -> 1 + index into g_te_native_eq
 static int       g_te_free_naked = 0;     // pass-1 found an unbound naked equality variable
 static TpBuf     g_te_out;
 static u64       g_te_text;     // hash of the text read, the arithmetic decision's memo key
@@ -794,10 +796,11 @@ static int te_guard_mode(void) {
 #ifndef THVM_TPTP_EMBEDDED
   const char *e = getenv("THVM_TFF_GUARDS");
   if (e != NULL && e[0] != '\0') {
-    return atoi(e) != 0;
+    int v = atoi(e);
+    return (v == 1 || v == 2) ? v : 0;
   }
 #endif
-  return g_tff_sort_guards != 0;
+  return (g_tff_sort_guards == 1 || g_tff_sort_guards == 2) ? g_tff_sort_guards : 0;
 }
 
 // Does bound variable `v` (under quantifier kind `ex` at polarity `bp`) occur
@@ -968,6 +971,23 @@ static void te_walk(TeWalk *w, const I10Form *f) {
       if (!a->eq) {
         te_put_term(w, a->l);
         return;
+      }
+      if (g_te_native && !w->typed_output && w->out != NULL) {
+        const char *sort = (a->l->var != NULL) ? te_var_sort(a->l->var)
+                                               : te_sym_of(a->l->fun)->res;
+        int ix = *i10_sm_slot(&g_te_eq_map, sort);
+        if (ix > 0) {
+          if (f->lit->neg) {
+            te_put(w, "~");
+          }
+          te_put(w, g_te_native_eq[ix - 1]);
+          te_put(w, "(");
+          te_put_term(w, a->l);
+          te_put(w, ",");
+          te_put_term(w, a->r);
+          te_put(w, ")");
+          return;
+        }
       }
       int ep = f->lit->neg ? -1 : 1;
       te_side(w, a->l, ep);
@@ -1434,7 +1454,28 @@ __attribute__((noinline)) static void te_run(const char *text, FofRelevance rele
       }
     }
   }
-  g_te_guards = (te_guard_mode() && !g_te_free_naked && domains.tag == NULL) ? 1 : 0;
+  int gmode = te_guard_mode();
+  g_te_native = (gmode == 2 && domains.tag == NULL && !g_cli_tfa && g_te_used.n > 1) ? 1 : 0;
+  if (g_te_native) {
+    g_te_guards = 0;
+    g_te_bad.n = 0;
+    g_te_native_eq = (char **)calloc((size_t)g_te_used.n, sizeof(char *));
+    if (g_te_native_eq == NULL) {
+      i10_fail(I10_RC_INPUT, "out of memory");
+    }
+    g_te_native_neq = g_te_used.n;
+    for (int i = 0; i < g_te_used.n; i++) {
+      const char *s = (const char *)g_te_used.v[i];
+      const char *eq = te_fresh(i10_fmt("thvm_eq_%d", i + 1));
+      g_te_native_eq[i] = strdup(eq);
+      if (g_te_native_eq[i] == NULL) {
+        i10_fail(I10_RC_INPUT, "out of memory");
+      }
+      *i10_sm_slot(&g_te_eq_map, s) = i + 1;
+    }
+  } else {
+    g_te_guards = (gmode == 1 && !g_te_free_naked && domains.tag == NULL) ? 1 : 0;
+  }
   for (int i = 0; i < g_te_bad.n; i++) {
     const char *s = (const char *)g_te_bad.v[i];
     const char *base = (strcmp(s, "$i") == 0) ? "tag_i"
@@ -1519,6 +1560,9 @@ static char *tff_erase_relevance(char *text, FofRelevance relevance) {
   memset(&g_te_tag, 0, sizeof g_te_tag);
   memset(&g_te_tagfn, 0, sizeof g_te_tagfn);
   g_te_guards = 0;
+  g_te_native = 0;
+  memset(&g_te_eq_map, 0, sizeof g_te_eq_map);
+  tff_native_reset();
   g_te_free_naked = 0;
   memset(&g_te_out, 0, sizeof g_te_out);
   memset(&g_te_fof, 0, sizeof g_te_fof);
@@ -1539,6 +1583,7 @@ static char *tff_erase_relevance(char *text, FofRelevance relevance) {
     char why[sizeof g_i10_msg + 32];
     snprintf(why, sizeof why, "typed input: %s", g_i10_msg);
     g_i10_tff = 0;
+    tff_native_reset();
     i10_arena_free();
     free(g_te_out.s);
     free(text);

@@ -85,7 +85,7 @@ typedef struct {
   int   tseitin;              // clausified definitionally
   u32   sk0, skn;             // Skolem counter range introduced here
   u32   ts0, tsn;             // Tseitin aux counter range
-  Term  t_nnf, t_sk;          // pass-A stage terms (dead after load)
+  Term  t_orig, t_nnf, t_sk;  // pass-A stage terms (dead after load)
   char **vnames;              // scope names, nv entries
   int   nv;
   char *nnf, *sk;             // serialized stage formulas (pass B)
@@ -260,8 +260,7 @@ static void prov_ser_formula(Term f, const ProvRec *pr,
     switch (lab) {
     case FOL_LAB_NOT: {
       Term a = term_ctr_at(g, 0u);
-      if (term_tag(a) == TAG_CTR && term_ext(a) == PC_LAB_EQ &&
-          term_ctr_n(a) == 2u) {
+      if (fol_atom_is_eq(a)) {
         prov_ser_push(&n, PROV_SER_TERM, term_ctr_at(a, 1u), NULL);
         prov_ser_push(&n, PROV_SER_TEXT, 0, " != ");
         prov_ser_push(&n, PROV_SER_TERM, term_ctr_at(a, 0u), NULL);
@@ -317,7 +316,7 @@ static void prov_ser_formula(Term f, const ProvRec *pr,
       break;
     }
     default:   // atom
-      if (lab == PC_LAB_EQ && k == 2u) {
+      if (fol_label_is_eq(lab) && k == 2u) {
         prov_ser_push(&n, PROV_SER_TERM, term_ctr_at(g, 1u), NULL);
         prov_ser_push(&n, PROV_SER_TEXT, 0, " = ");
         prov_ser_push(&n, PROV_SER_TERM, term_ctr_at(g, 0u), NULL);
@@ -447,8 +446,7 @@ static char *prov_clause_text(const FolClause *c) {
   for (u32 i = 0; i < c->n_lits; i++) {
     if (i > 0) prov_emit_s(buf, sizeof buf, &o, " | ");
     Term a = c->lits[i].atom;
-    if (term_tag(a) == TAG_CTR && term_ext(a) == PC_LAB_EQ &&
-        term_ctr_n(a) == 2u) {
+    if (fol_atom_is_eq(a)) {
       prov_ser_term(term_ctr_at(a, 0u), NULL, buf, sizeof buf, &o);
       prov_emit_s(buf, sizeof buf, &o, c->lits[i].sign ? " != " : " = ");
       prov_ser_term(term_ctr_at(a, 1u), NULL, buf, sizeof buf, &o);

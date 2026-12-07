@@ -56,7 +56,7 @@ operational ones.
 | `THVM_FOL_FD` | `0` | Forward demodulation mode (`0` all equations, `1` preordered only, `2` off). Same as `--fol-fd`. |
 | `THVM_FOL_BD` | `0` | Backward demodulation mode (`0` all equations, `1` preordered only, `2` off). Same as `--fol-bd`. |
 | `THVM_TFA_AXIOMS` | `0` | TFA arithmetic theory axioms (`0` all, `1` order and successor only, `2` none, ground evaluation only). Same as `--tfa-axioms`. |
-| `THVM_TFF_GUARDS` | `0` | TF0 nonmonotonic sort encoding (`0` tag functions, `1` Claessen-Lilliestrom-Smallbone guard predicates). Same as `--tff-guards`. |
+| `THVM_TFF_GUARDS` | `0` | TF0 nonmonotonic sort encoding (`0` tag functions, `1` Claessen-Lilliestrom-Smallbone guard predicates, `2` native sort-indexed equality predicates without tags). Same as `--tff-guards`. |
 | `THVM_ATP_TYPED_PROOF` | off | `1` lifts clausal TF0 refutations to typed TSTP when the proof's sorts can be recovered. Same as `--typed-proof=1`. |
 | `THVM_FOL_AWR` | unset | Age:weight ratio `A:W` of the FOF clausal pre-pass's given-clause choice (`cnf_set_awr`), e.g. `1:1`; overrides `THVM_FOL_AGE_RATIO`. |
 | `THVM_ATP_FOF_SUP` | off (the `sup` lane: 2) | The superposition lane: on CNF/FOF input that is not unit equality, the attempts of `FOF_SUP_SCHEDULE` (`tools/atp_cli/fof_split.c`) share the slice wall, then the lane gives up; `2` also gives up at once on Horn input. |

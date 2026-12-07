@@ -1326,6 +1326,78 @@ static void test_guard_predicate_encoding(void) {
   unsetenv("THVM_TFF_GUARDS");
 }
 
+static void test_native_sort_encoding(void) {
+  char why[512];
+  setenv("THVM_TFF_GUARDS", "2", 1);
+  setenv("THVM_ATP_TYPED_PROOF", "1", 1);
+  g_cli_want_proof = 1;
+  // 1. Multi-sorted retraction equation keeps unit shape with zero tags/guards.
+  const char *retract_prob =
+      "tff(s1_t,type,s1:$tType). tff(s2_t,type,s2:$tType)."
+      "tff(i_t,type,i:s1 > s2). tff(j_t,type,j:s2 > s1)."
+      "tff(a_t,type,a:s1). tff(b_t,type,b:s1)."
+      "tff(ax1,axiom,! [X:s1] : j(i(X)) = X)."
+      "tff(ax2,axiom,i(a) = i(b))."
+      "tff(goal,conjecture,a = b).";
+  char *erased = erase(retract_prob, why, sizeof why);
+  check(erased != NULL && strstr(erased, "tag_") == NULL &&
+        strstr(erased, "thvm_eq_1(") != NULL &&
+        strstr(erased, "thvm_eq_2(") != NULL,
+        "native sort erase", "emits distinct sort-indexed equalities with zero tags");
+  free(erased);
+  i10_arena_free();
+  tff_native_reset();
+  unsetenv("THVM_TFF_GUARDS");
+
+  // 2. End-to-end refutation + typed proof lift on retraction problem.
+  setenv("THVM_TFF_GUARDS", "2", 1);
+  setenv("THVM_ATP_FOF_SUP", "1", 1);
+  setenv("THVM_ATP_FOF_SUP_ONLY", "vamp-lrg", 1);
+  setenv("THVM_ATP_TYPED_PROOF", "1", 1);
+  char path[128] = "/tmp/thvm_tff_native_XXXXXX";
+  int fd = mkstemp(path);
+  if (fd >= 0) {
+    (void)write(fd, retract_prob, strlen(retract_prob));
+    close(fd);
+    char status[64];
+    run_status(path, 10, 1, NULL, status, sizeof status);
+    check(strcmp(status, "Theorem") == 0 &&
+          strstr(g_run_out, "tag_") == NULL &&
+          strstr(g_run_out, "thvm_eq_") == NULL &&
+          strstr(g_run_out, "\nfof(") == NULL &&
+          strstr(g_run_out, "\ncnf(") == NULL &&
+          strstr(g_run_out, "tff(") != NULL,
+          "native sort theorem + typed lift",
+          "proves retraction theorem and lifts cleanly to pure TFF without thvm_eq_");
+    unlink(path);
+  }
+
+  // 3. Soundness check: 1-element sort s1 must NOT collapse 2-element sort s2.
+  const char *sound_prob =
+      "tff(s1_t,type,s1:$tType). tff(s2_t,type,s2:$tType)."
+      "tff(a_t,type,a:s1). tff(b_t,type,b:s2). tff(c_t,type,c:s2)."
+      "tff(ax1,axiom,! [X:s1, Y:s1] : X = Y)."
+      "tff(ax2,axiom,a = a)."
+      "tff(ax3,axiom,b != c).";
+  char path2[128] = "/tmp/thvm_tff_native_snd_XXXXXX";
+  int fd2 = mkstemp(path2);
+  if (fd2 >= 0) {
+    (void)write(fd2, sound_prob, strlen(sound_prob));
+    close(fd2);
+    char status[64];
+    run_status(path2, 5, 0, NULL, status, sizeof status);
+    check(strcmp(status, "Unsatisfiable") != 0 &&
+          strcmp(status, "Theorem") != 0,
+          "native sort soundness",
+          "1-element sort s1 never refutes distinct constants in sort s2");
+    unlink(path2);
+  }
+  unsetenv("THVM_TFF_GUARDS");
+  unsetenv("THVM_ATP_FOF_SUP");
+  unsetenv("THVM_ATP_FOF_SUP_ONLY");
+  unsetenv("THVM_ATP_TYPED_PROOF");
+}
+
 int main(int argc, char **argv) {
   if (argc == 3 && strcmp(argv[1], "--erase") == 0) {
     return print_erased(argv[2]);
@@ -1348,6 +1420,7 @@ int main(int argc, char **argv) {
   test_typed_ground_avatar_inline();
   test_clausal_precedence();
   test_guard_predicate_encoding();
+  test_native_sort_encoding();
   printf("test_atp_tff: %d checks, %d failed\n", g_checks, g_fails);
   return g_fails != 0;
 }

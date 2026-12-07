@@ -999,6 +999,9 @@ VerificationTest[
                     "AgeQueue" -> "DerivationDepth", "NonGoalWeightCoefficient" -> 2.0,
                     "ForwardDemodulation" -> "Preordered", "BackwardDemodulation" -> "Off",
                     "ArithmeticAxioms" -> "Order", "SortEncoding" -> "Guards"}, TimeConstraint -> 5],
+            TFindProof["TPTP" -> prob, "Status",
+                Method -> {"Clausal", "Strategy" -> "Superposition", "SortEncoding" -> "Native"},
+                TimeConstraint -> 5],
             FailureQ[TFindProof["TPTP" -> prob, "Status",
                 Method -> {"Clausal", "ReversePolarity" -> "Invalid"}]],
             FailureQ[TFindProof["TPTP" -> prob, "Status",
@@ -1017,7 +1020,7 @@ VerificationTest[
                 Method -> {"Clausal", "SortEncoding" -> "Invalid"}]]
         }
     ],
-    {"Unsatisfiable", "Unsatisfiable", True, True, "Unsatisfiable", True, True, "Unsatisfiable", True, True, True, True, True, True, True, True},
+    {"Unsatisfiable", "Unsatisfiable", True, True, "Unsatisfiable", True, True, "Unsatisfiable", "Unsatisfiable", True, True, True, True, True, True, True, True},
     {TFindProof::clausalorder, TFindProof::clausalorder, TFindProof::clausalorder, TFindProof::clausalorder,
         TFindProof::clausalorder, TFindProof::clausalorder, TFindProof::clausalorder, TFindProof::clausalorder,
         TFindProof::clausalorder, TFindProof::clausalorder, TFindProof::clausalorder, TFindProof::clausalorder},

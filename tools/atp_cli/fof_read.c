@@ -80,6 +80,22 @@ static void pc_sym_reset(void) {
   pc_ap2_lab = PC_NOT_FOUND;
   memset(pc_sym_ht, 0, sizeof pc_sym_ht);
 }
+
+// Native sort-indexed equality predicate names emitted by tff_erase.c
+// under --tff-guards=2 ("SortEncoding" -> "Native"), pre-interned into a
+// contiguous label range at the start of tp_fof_load.
+static char **g_te_native_eq = NULL;
+static int    g_te_native_neq = 0;
+
+static void tff_native_reset(void) {
+  for (int i = 0; i < g_te_native_neq; i++) {
+    free(g_te_native_eq[i]);
+  }
+  free(g_te_native_eq);
+  g_te_native_eq = NULL;
+  g_te_native_neq = 0;
+  fol_set_tyeq_range(0u, 0u);
+}
 // Label of an already-seen name, or PC_NOT_FOUND (never interned).
 static u32 pc_lookup_n(const char *name, size_t n) {
   for (u32 h = pc_strhash_n(name, n) & (PC_SYM_HT - 1u);; h = (h + 1u) & (PC_SYM_HT - 1u)) {

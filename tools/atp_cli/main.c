@@ -469,6 +469,8 @@ static const SchedSlice SCHEDULE[] = {
   // Orthogonal Vampire-derived superposition lanes (fof_split.c FOF_SUP_VAMP,
   // CLS guard-predicate sort erasure, SInE+URR, ground-eval TFA, and capped LPO).
   {"sup-vamp", "--fof-sup=1 --fof-sup-only=vamp", 0.0},
+  {"sup-native", "--fof-sup=1 --fof-sup-only=vamp --tff-guards=2", 0.0},
+  {"sup-native-sine", "--fof-sup=1 --fof-sup-only=vamp-sine --tff-guards=2", 0.0},
   {"sup-grd",  "--fof-sup=1 --fof-sup-only=sup-av --tff-guards=1 --fol-select=5 --fol-fsr=1 --fol-awr=1:1 --fol-avatar=1", 0.0},
   {"sup-sine-urr", "--fof-sup=1 --fof-sup-only=sup-sine --formula-sine-tolerance=1.5 --formula-sine-depth=1 --formula-sine-generality=0 --fol-der=1 --fol-sos=2 --fol-select=4 --fol-fsr=1 --fol-urr=2 --fol-br=0 --fol-awr=1:4 --fol-avatar=1", 0.0},
   {"sup-sine-urr2", "--fof-sup=1 --fof-sup-only=sup-sine --formula-sine-tolerance=2.2 --formula-sine-depth=1 --formula-sine-generality=8 --fol-der=1 --fol-sos=2 --fol-select=4 --fol-fsr=1 --fol-urr=2 --fol-br=0 --fol-awr=1:16 --fol-avatar=1", 0.0},
@@ -567,7 +569,9 @@ static const SeqSlice SEQ_REST[] = {
 // introduces its equality encoding.
 static const SeqSlice SEQ_TFF[] = {
   {"fof-avatar", 4.0},
-  {"sup-vamp", 36.0},
+  {"sup-native-sine", 40.0},
+  {"sup-vamp", 24.0},
+  {"sup-native", 16.0},
   {"sup-grd", 4.0},
   {"fof-selL", 4.0},
   {"sup-pred", 2.0},
@@ -1797,6 +1801,7 @@ int main(int argc, char **argv) {
       FofRelevance relevance = fof_requested_relevance(&sine);
       // Before the renames: the translation refuses numbers, which
       // tp_unquote_names would turn into constants.
+      tff_native_reset();
       if (thf_has_record(pre)) {
         g_fmb_typed = 1;
         pre = thf_encode(pre);

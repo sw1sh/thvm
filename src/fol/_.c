@@ -212,10 +212,26 @@ fn u8 fol_clause_is_empty(const FolClause *c) {
 // position handling.
 #define FOL_LAB_EQ 0u
 
+// Optional contiguous range [g_fol_tyeq_lo, g_fol_tyeq_hi) of native
+// sort-indexed equality predicates (monomorphic TF0, --tff-guards=2).
+// Default [0, 0) adds zero work for untyped runs.
+static u32 g_fol_tyeq_lo = 0u;
+static u32 g_fol_tyeq_hi = 0u;
+
+fn void fol_set_tyeq_range(u32 lo, u32 hi) {
+  g_fol_tyeq_lo = lo;
+  g_fol_tyeq_hi = hi;
+}
+
+fn u8 fol_label_is_eq(u32 lab) {
+  return (lab == FOL_LAB_EQ ||
+          (lab >= g_fol_tyeq_lo && lab < g_fol_tyeq_hi)) ? 1u : 0u;
+}
+
 fn u8 fol_atom_is_eq(Term atom) {
   return (term_tag(atom) == TAG_CTR
-          && term_ext(atom) == FOL_LAB_EQ
-          && term_ctr_n(atom) == 2u) ? 1u : 0u;
+          && term_ctr_n(atom) == 2u
+          && fol_label_is_eq(term_ext(atom))) ? 1u : 0u;
 }
 
 typedef struct {
@@ -581,6 +597,7 @@ fn void fol_clause_dedup(FolClause *c) {
       if (kbo_eq(k->atom, l->atom)) {
         dup = 1u;
       } else if (fol_atom_is_eq(k->atom) && fol_atom_is_eq(l->atom) &&
+                 term_ext(k->atom) == term_ext(l->atom) &&
                  kbo_eq(term_ctr_at(k->atom, 0u), term_ctr_at(l->atom, 1u)) &&
                  kbo_eq(term_ctr_at(k->atom, 1u), term_ctr_at(l->atom, 0u))) {
         dup = 1u;
@@ -619,6 +636,8 @@ fn FolClause *fol_eq_factor_sides(const FolClause *c, u32 i, u8 fi,
   const FolLit *lj = &c->lits[j];
   if (li->sign != 0u || lj->sign != 0u) return NULL;
   if (!fol_atom_is_eq(li->atom) || !fol_atom_is_eq(lj->atom)) return NULL;
+  u32 eq_lab = term_ext(li->atom);
+  if (term_ext(lj->atom) != eq_lab) return NULL;
 
   Term s1 = term_ctr_at(li->atom, fi ? 1u : 0u);
   Term t1 = term_ctr_at(li->atom, fi ? 0u : 1u);
@@ -643,7 +662,7 @@ fn FolClause *fol_eq_factor_sides(const FolClause *c, u32 i, u8 fi,
     if (k == i) {
       // Rebuild s1 = t1 under σ.
       Term kids[2] = { s1_sub, t1_sub };
-      r->lits[idx].atom = term_new_ctr(FOL_LAB_EQ, kids, 2u);
+      r->lits[idx].atom = term_new_ctr(eq_lab, kids, 2u);
       r->lits[idx].sign = 0u;
     } else {
       r->lits[idx].atom = thvm_unify_apply(c->lits[k].atom, &subst);
@@ -653,7 +672,7 @@ fn FolClause *fol_eq_factor_sides(const FolClause *c, u32 i, u8 fi,
   }
   // Append ¬(t1 = t2)_σ.
   Term kids[2] = { t1_sub, t2_sub };
-  r->lits[idx].atom = term_new_ctr(FOL_LAB_EQ, kids, 2u);
+  r->lits[idx].atom = term_new_ctr(eq_lab, kids, 2u);
   r->lits[idx].sign = 1u;
   return r;
 }

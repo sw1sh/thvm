@@ -304,10 +304,12 @@ only without ring equations; or `None`, ground evaluation only, matching
 Vampire's `-tha off`).
 `"SortEncoding"` selects how non-monotonic TF0 sorts are protected
 during sort erasure (`"Tags"`, default, using tag functions `tag_s(X)`
-and fixed-point axioms `tag_s(f(Xs)) = f(Xs)`; or `"Guards"`, using
+and fixed-point axioms `tag_s(f(Xs)) = f(Xs)`; `"Guards"`, using
 Claessen-Lilliestrom-Smallbone unary guard predicates `tag_s(X)` so
 variable-headed positive equalities stay bare variables under
-superposition).
+superposition; or `"Native"`, emitting one sort-indexed equality
+predicate per monomorphic sort with zero tag wrappers or guards so
+retraction equations such as `j(i(X)) = X` remain unit demodulators).
 
 `"SetOfSupport" -> "Passive"` keeps the background input clauses in
 the passive queue. Inferences still require a parent derived from the

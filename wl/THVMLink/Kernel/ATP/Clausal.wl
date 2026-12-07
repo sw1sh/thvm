@@ -718,11 +718,11 @@ atpClausalArguments[method_, _] := Module[{
     ];
     sortEnc = atpMethodSubopt[method, "SortEncoding", Automatic];
     If[ sortEnc =!= Automatic,
-        With[{m = Switch[sortEnc, "Tags", 0, "Guards", 1, _, -1]},
+        With[{m = Switch[sortEnc, "Tags", 0, "Guards", 1, "Native", 2, _, -1]},
             If[ m < 0 || Replace[method, {name_, ___} :> name] =!= "Clausal",
                 Throw[atpFailure[TFindProof::clausalorder, "SortEncoding", sortEnc], "TATPError"]
             ];
-            If[ m === 1, flags = BitOr[flags, BitShiftLeft[1, 34]]];
+            flags = BitOr[flags, BitShiftLeft[m, 34]];
         ];
     ];
     awr = atpMethodSubopt[method, "AgeWeightRatio", Automatic];
