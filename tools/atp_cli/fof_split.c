@@ -1267,6 +1267,18 @@ static u32 fof_distrib_bound(void) {
   if (e != NULL && atoi(e) > 0) return (u32)atoi(e);
   return 512u;
 }
+static int g_fof_nm_override = -1;
+static u32 fof_naming_threshold(void) {
+  if (g_fof_nm_override >= 0) {
+    return (u32)g_fof_nm_override;
+  }
+  const char *e = getenv("THVM_ATP_FOF_NM");
+  if (e != NULL) {
+    int v = atoi(e);
+    return (v >= 0) ? (u32)v : 8u;
+  }
+  return 8u;
+}
 // Literal occurrences of an NNF+Skolemized formula (saturating at cap).
 static u32 fof_atom_count(Term f, u32 cap) {
   return fof_skeleton_count(f, cap, cap, 0);
@@ -4296,27 +4308,29 @@ static void tp_fof_load(TpProblem *tp, const char *text) {
     // Clausify WITHOUT resetting the Skolem counter (fresh across records).
     u32 sk0 = g_fol_skolem_next;
     Term nnf = fol_nnf(f);
-    Term sk  = fol_skolemize(nnf);
+    Term sk  = fol_skolemize_min(nnf);
     u32 ts0 = g_fol_tseitin_next;
     u32 nc = 0;
     FolClause **recc;
-    u32 bound = fof_distrib_bound();
+    u32 nm = fof_naming_threshold();
     int rec_tseitin = 0;
-    if (fof_route_tseitin(sk, bound)) {
-      // Naive distribution would blow past the bound: clausify this
-      // record definitionally (Tseitin).  The aux counter runs across
-      // records (reset once above) so labels never collide.  A clause
-      // wider than FOL_MAX_LITS, on either route, is chunked by the
-      // extractor with named remainders -- never dropped.
-      recc = fol_tseitin_extract_clauses(sk, &nc);
-      g_fof_tseitin_recs++;
-      rec_tseitin = 1;
+    if (nm > 0u) {
+      recc = fol_pg_extract_clauses(sk, nm, &nc);
+      if (g_fol_tseitin_next > ts0) {
+        g_fof_tseitin_recs++;
+        rec_tseitin = 1;
+      }
     } else {
-      Term cnf_ = fol_distribute(sk);
-      recc = fol_extract_clauses(cnf_, &nc);
-      // A disjunction past FOL_MAX_LITS was chunked with named
-      // remainders: the record's clauses then carry definitions too.
-      if (g_fol_tseitin_next > ts0) rec_tseitin = 1;
+      u32 bound = fof_distrib_bound();
+      if (fof_route_tseitin(sk, bound)) {
+        recc = fol_tseitin_extract_clauses(sk, &nc);
+        g_fof_tseitin_recs++;
+        rec_tseitin = 1;
+      } else {
+        Term cnf_ = fol_distribute(sk);
+        recc = fol_extract_clauses(cnf_, &nc);
+        if (g_fol_tseitin_next > ts0) rec_tseitin = 1;
+      }
     }
     if (fol_labels_exhausted()) {
       char why[160];

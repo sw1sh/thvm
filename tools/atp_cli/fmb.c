@@ -2177,7 +2177,6 @@ static int fmb_clausify(void) {
     ok = 0;
   } else {
     fol_set_poll(fmb_fol_poll);
-    u32 bound = fof_distrib_bound();
     for (int r = 0; r < g_oe_nform; r++) {
       for (u32 i = 0; i < g_fmb_ren_cap; i++) {
         g_fmb_ren[i] = -1;
@@ -2190,11 +2189,9 @@ static int fmb_clausify(void) {
       }
       Term nnf = fol_nnf(apart);
       Term mini = fmb_mini(nnf, 0u);
-      Term sk = fol_skolemize((mini != 0) ? mini : nnf);
+      Term sk = fol_skolemize_min((mini != 0) ? mini : nnf);
       u32 nc = 0;
-      FolClause **recc = fof_route_tseitin(sk, bound)
-                           ? fol_tseitin_extract_clauses(sk, &nc)
-                           : fol_extract_clauses(fol_distribute(sk), &nc);
+      FolClause **recc = fol_pg_extract_clauses(sk, 2u, &nc);
       if (recc == NULL || fol_labels_exhausted() ||
           g_fmb_nmcls + nc > FMB_MINI_CLAUSES ||
           !cdcl_grow((void **)&g_fmb_mcls, &g_fmb_mcls_cap, (u64)g_fmb_nmcls + nc + 1u,

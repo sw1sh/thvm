@@ -3696,6 +3696,64 @@ int main(void) {
     fol_clause_free(tgt);
   }
 
+  TEST_BEGIN("fol/skolem-min-arity-and-pg-cnf");
+  {
+    // Unused enclosing universal variables are omitted by fol_skolemize_min.
+    fol_reset_skolem();
+    Term x0 = v(0), x1 = v(1), y = v(2);
+    Term f = fol_mk_all(x0, fol_mk_all(x1, fol_mk_ex(y, pred2(P_R, x1, y))));
+    Term sk = fol_skolemize_min(fol_nnf(f));
+    CHECK(term_tag(sk) == TAG_CTR && term_ext(sk) == P_R);
+    Term arg1 = term_ctr_at(sk, 1u);
+    CHECK(term_tag(arg1) == TAG_CTR && fol_is_skolem(term_ext(arg1)));
+    CHECK_EQ(term_ctr_n(arg1), 1u);
+    CHECK(kbo_eq(term_ctr_at(arg1, 0u), x1));
+
+    // Plaisted-Greenbaum definitional CNF keeps clauses compact and equisatisfiable.
+    // (a1 & a2 & a3) | (b1 & b2 & b3) | (c1 & c2 & c3): product 27 > nm=8.
+    fol_reset_tseitin();
+    Term g1 = fol_mk_and(pred1(P_P, k(10u)), fol_mk_and(pred1(P_P, k(11u)), pred1(P_P, k(12u))));
+    Term g2 = fol_mk_and(pred1(P_Q, k(10u)), fol_mk_and(pred1(P_Q, k(11u)), pred1(P_Q, k(12u))));
+    Term g3 = fol_mk_and(pred1(P_R, k(10u)), fol_mk_and(pred1(P_R, k(11u)), pred1(P_R, k(12u))));
+    Term disj = fol_mk_or(g1, fol_mk_or(g2, g3));
+    u32 nc = 0u;
+    FolClause **cs = fol_pg_extract_clauses(disj, 8u, &nc);
+    CHECK(cs != NULL);
+    // Naming one 3-conjunct group drops product 27 -> 9, naming a second drops 9 -> 3:
+    // 2*3 + 3 = 9 clauses total (vs 27 naive or 25 full Tseitin).
+    CHECK_EQ(nc, 9u);
+    CHECK_EQ(g_fol_tseitin_next, 2u);
+    // Refute by negating one atom from each group.
+    CnfState *s = cnf_init(256);
+    for (u32 i = 0u; i < nc; i++) {
+      CHECK(cnf_add_clause(s, cs[i]) >= 0);
+    }
+    free(cs);
+    FolClause *n1 = fol_clause_new(1); n1->lits[0] = (FolLit){ pred1(P_P, k(10u)), 1u };
+    FolClause *n2 = fol_clause_new(1); n2->lits[0] = (FolLit){ pred1(P_Q, k(11u)), 1u };
+    FolClause *n3 = fol_clause_new(1); n3->lits[0] = (FolLit){ pred1(P_R, k(12u)), 1u };
+    CHECK(cnf_add_clause(s, n1) >= 0);
+    CHECK(cnf_add_clause(s, n2) >= 0);
+    CHECK(cnf_add_clause(s, n3) >= 0);
+    CHECK_EQ(cnf_run(s), ATP_PROVED);
+    cnf_free(s);
+
+    // Satisfiable when only two groups are contradicted.
+    fol_reset_tseitin();
+    cs = fol_pg_extract_clauses(disj, 8u, &nc);
+    s = cnf_init(256);
+    for (u32 i = 0u; i < nc; i++) {
+      CHECK(cnf_add_clause(s, cs[i]) >= 0);
+    }
+    free(cs);
+    n1 = fol_clause_new(1); n1->lits[0] = (FolLit){ pred1(P_P, k(10u)), 1u };
+    n2 = fol_clause_new(1); n2->lits[0] = (FolLit){ pred1(P_Q, k(11u)), 1u };
+    CHECK(cnf_add_clause(s, n1) >= 0);
+    CHECK(cnf_add_clause(s, n2) >= 0);
+    CHECK_EQ(cnf_run(s), ATP_QUEUE_EMPTY);
+    cnf_free(s);
+  }
+
   thvm_free();
   TEST_REPORT();
 }

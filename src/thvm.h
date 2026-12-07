@@ -3428,6 +3428,7 @@ fn Term fol_nnf_bounded(Term f, u64 visits);
 // defensively, but soundness relies on the input being NNF).  Reset
 // the Skolem counter between independent runs via fol_reset_skolem.
 fn Term fol_skolemize    (Term f);
+fn Term fol_skolemize_min(Term f);
 fn void fol_reset_skolem (void);
 fn u8   fol_is_skolem    (u32 label);
 // 1 once a Skolem or Tseitin label family ran out since its reset: the
@@ -3461,6 +3462,7 @@ fn FolClause **fol_formula_to_clauses(Term f, u32 *n_out);
 // the subformula's free vars as arguments.  Reset the counter via
 // fol_reset_tseitin before each independent run.
 fn FolClause **fol_tseitin_extract_clauses(Term nnf_skolemized, u32 *n_out);
+fn FolClause **fol_pg_extract_clauses(Term nnf_skolemized, u32 nm, u32 *n_out);
 // Move the Tseitin family to `floor` and the Skolem family 0x10000 above
 // it (for a signature whose labels reach past 0x10000); 0 = no room.
 fn u8          fol_set_label_floor(u32 floor);
