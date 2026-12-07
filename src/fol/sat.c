@@ -410,6 +410,7 @@ fn void cnf_free(CnfState *s) {
   cnf_idx_teardown(&s->idx_fsub);
   cnf_idx_teardown(&s->idx_bsub);
   cnf_idx_teardown(&s->idx_bsub_f);
+  cnf_idx_teardown(&s->idx_bdem);
   cnf_idx_teardown(&s->idx_demod);
   free(s->idx_peq_var);
   free(s->idx_fb);
@@ -984,9 +985,39 @@ static i32 cnf_add_clause_traced(CnfState *s, FolClause *c,
   return (i32)id;
 }
 
-// List stored clause `id` in the subsumption indexes: every stored
-// clause at store time, or each clause as it activates under the
-// Discount loop (only active clauses simplify).
+static void cnf_idx_bdem_insert_term(CnfState *s, Term t, u32 depth, u32 id) {
+  if (!s->idx_on || term_tag(t) != TAG_CTR) {
+    return;
+  }
+  if (depth >= 256u) {
+    cnf_idx_disable(s);
+    return;
+  }
+  u32 label = term_ext(t);
+  if (!cnf_idx_push_unique(&s->idx_bdem, 1ull + (u64)label, (u64)id)) {
+    cnf_idx_disable(s);
+    return;
+  }
+  u32 n = term_ctr_n(t);
+  for (u32 i = 0u; i < n && i < 4u && s->idx_on; i++) {
+    Term child = term_ctr_at(t, i);
+    if (term_tag(child) == TAG_CTR) {
+      u64 akey = (((u64)(i + 1u)) << 48) | (((u64)term_ext(child) & 0xFFFFFFull) << 24) |
+                 ((u64)label & 0xFFFFFFull);
+      if (!cnf_idx_push_unique(&s->idx_bdem, akey, (u64)id)) {
+        cnf_idx_disable(s);
+        return;
+      }
+    }
+  }
+  for (u32 i = 0; i < n && s->idx_on; i++) {
+    cnf_idx_bdem_insert_term(s, term_ctr_at(t, i), depth + 1u, id);
+  }
+}
+
+// List stored clause `id` in the subsumption and backward-demodulation
+// indexes: every stored clause at store time, or each clause as it
+// activates under the Discount loop (only active clauses simplify).
 static void cnf_idx_sub_insert(CnfState *s, u32 id) {
   const FolClause *c = s->clauses[id];
   if (c == NULL || !s->idx_on) return;
@@ -1022,6 +1053,11 @@ static void cnf_idx_sub_insert(CnfState *s, u32 id) {
       if (!dup && !cnf_idx_push(&s->idx_bsub, k, (u64)id)) cnf_idx_disable(s);
       if (s->idx_on && !dupf &&
           !cnf_idx_push(&s->idx_bsub_f, kf, (u64)id)) cnf_idx_disable(s);
+      // Backward-demodulation index: every CTR term label in literal arguments.
+      u32 ar = term_ctr_n(c->lits[i].atom);
+      for (u32 a = 0u; a < ar && s->idx_on; a++) {
+        cnf_idx_bdem_insert_term(s, term_ctr_at(c->lits[i].atom, a), 0u, id);
+      }
     }
   }
 }
@@ -2619,21 +2655,33 @@ static FolClause *cnf_demodulate_pre(const CnfState *s, Term lhs, Term rhs,
 static u64 cnf_demod_key(u32 label) { return 1ull + (u64)label; }
 
 // A concrete argument's root label survives matching. Store a rule
-// under its first concrete argument, or under its root alone.
+// under its least-populated concrete-argument bucket (so applicative
+// terms like aa(nat_, nat_, f, X) key on f instead of piling up under
+// arg 0 = nat_), or under its root alone.
 static u64 cnf_demod_arg_key(u32 label, u32 arg, u32 child) {
-  return cnf_demod_key(label) + ((u64)child << 18) + ((u64)(arg + 1u) << 36);
+  return (((u64)(arg + 1u)) << 48) | (((u64)child & 0xFFFFFFull) << 24) |
+         ((u64)label & 0xFFFFFFull);
 }
 
-static u64 cnf_demod_pattern_key(Term lhs) {
+static u64 cnf_demod_pattern_key(const CnfState *s, Term lhs) {
   u32 label = term_ext(lhs);
   u32 n = term_ctr_n(lhs);
+  u64 best_key = cnf_demod_key(label);
+  u32 best_cnt = ~0u;
   for (u32 i = 0u; i < n && i < REWRITE_MAX_ARITY; i++) {
     Term child = term_ctr_at(lhs, i);
     if (term_tag(child) == TAG_CTR) {
-      return cnf_demod_arg_key(label, i, term_ext(child));
+      u64 k = cnf_demod_arg_key(label, i, term_ext(child));
+      const FolIdxBucket *b = cnf_idx_bucket((FolIdx *)&s->idx_demod, k, 0u);
+      u32 cnt = (b != NULL) ? b->n : 0u;
+      if (cnt < best_cnt) {
+        best_cnt = cnt;
+        best_key = k;
+        if (cnt == 0u) break;
+      }
     }
   }
-  return cnf_demod_key(label);
+  return best_key;
 }
 
 // Bloom-mask bit for one label -- the same multiplicative-hash spread
@@ -2678,7 +2726,7 @@ static void cnf_demod_index_insert(CnfState *s, u32 slot) {
   // under an ordering: no reduction ordering orients "X = t").  It
   // matches every subject, so it lives on the always-scanned wildcard
   // list.
-  if (!is_var && cnf_idx_push(&s->idx_demod, cnf_demod_pattern_key(lhs), (u64)slot)) {
+  if (!is_var && cnf_idx_push(&s->idx_demod, cnf_demod_pattern_key(s, lhs), (u64)slot)) {
     return;
   }
   cnf_u32_push(&s->ueq_wc, &s->n_ueq_wc, &s->cap_ueq_wc, slot);
@@ -3095,6 +3143,98 @@ static FolClause *cnf_fsr_shorten(CnfState *s, const FolClause *c,
 // would be no-op against this particular rule, and we don't fire
 // the OTHER active rules here -- those run on the next iteration
 // of the saturation loop when this clause comes off passive).
+static void cnf_bdem_try(CnfState *s, u32 new_id, u32 dirs,
+                         const Term lhs[2], const Term rhs[2], u32 i) {
+  if (i == new_id) return;
+  FolClause *old = s->clauses[i];
+  if (old == NULL) return;
+  // AVATAR gate: rewrite only targets whose assumption set contains
+  // the rule's (the derivative keeps the target's set, which the
+  // traced add reproduces as the parents' union).
+  if (!cnf_aset_subset(s, s->cassume[new_id], s->cassume[i])) return;
+  if (s->discount && !s->cpicked[i]) return;
+  u32 n_before = s->n;
+  u64 mark = HEAP_NEXT, gc_snap = gc_count(), kbo_snap = cnf_kbo_call_count();
+  FolClause *d = (dirs & 1u) ? cnf_demodulate_pre(s, lhs[0], rhs[0], old) : NULL;
+  if (d == NULL && (dirs & 2u)) d = cnf_demodulate_pre(s, lhs[1], rhs[1], old);
+  if (d == NULL) { cnf_reclaim(mark, gc_snap, kbo_snap); return; }
+  fol_clause_canon_vars(d);
+
+  // Clobber the old slot; defer free (or retain as a corpse so a
+  // proof emitter can still print the cited parent).
+  s->clauses[i] = NULL;
+  if (s->retain_dead) {
+    s->corpse[i] = old;
+  } else {
+    if (s->n_deferred >= s->cap_deferred) {
+      cnf_grow(&s->cap_deferred, (u8 **)&s->deferred_free, sizeof(FolClause *));
+    }
+    if (s->n_deferred < s->cap_deferred) {
+      s->deferred_free[s->n_deferred++] = old;
+    } else {
+      // Couldn't grow the deferred queue: last resort, leak and
+      // skip the demodulated derivative entirely.
+      s->clauses[i] = old;
+      fol_clause_free(d);
+      cnf_reclaim(mark, gc_snap, kbo_snap);
+      return;
+    }
+  }
+
+  // Push d through tautology + subsumption (forward-demod is
+  // intentionally skipped here; see comment above).
+  fol_clause_dedup(d);
+  if (fol_clause_is_empty(d)) {
+    cnf_empty_derived(s, d, FOL_INF_DEMOD, new_id, i);
+    if (s->status != ATP_RUNNING) return;
+    cnf_reclaim_consider(s, n_before, mark, gc_snap, kbo_snap);
+    return;
+  }
+  if (fol_is_tautology(d)) {
+    fol_clause_free(d);
+    cnf_reclaim(mark, gc_snap, kbo_snap);
+    return;
+  }
+  u32 du = cnf_aset_union(s, s->cassume[new_id], s->cassume[i]);
+  if (du == ~0u) {
+    g_fol_lost++;   // OOM: the derivative is lost (sound)
+    fol_clause_free(d);
+    cnf_reclaim(mark, gc_snap, kbo_snap);
+    return;
+  }
+  if (cnf_is_subsumed(s, d, du)) {
+    fol_clause_free(d);
+    cnf_reclaim(mark, gc_snap, kbo_snap);
+    return;
+  }
+  cnf_add_clause_traced(s, d, FOL_INF_DEMOD, new_id, i);
+  cnf_reclaim_consider(s, n_before, mark, gc_snap, kbo_snap);   // add may have failed
+}
+
+// Pick the smallest idx_bdem bucket that is a necessary condition for lhs to
+// match a target subterm; returns 0 when a required bucket is empty (no hit).
+static u64 cnf_bdem_best_key(CnfState *s, Term lhs) {
+  u32 label = term_ext(lhs);
+  u64 best_key = cnf_demod_key(label);
+  const FolIdxBucket *b0 = cnf_idx_bucket(&s->idx_bdem, best_key, 0u);
+  if (b0 == NULL) return 0ull;
+  u32 best_n = b0->n;
+  u32 n = term_ctr_n(lhs);
+  for (u32 i = 0u; i < n && i < 4u; i++) {
+    Term child = term_ctr_at(lhs, i);
+    if (term_tag(child) == TAG_CTR) {
+      u64 k = cnf_demod_arg_key(label, i, term_ext(child));
+      const FolIdxBucket *bi = cnf_idx_bucket(&s->idx_bdem, k, 0u);
+      if (bi == NULL) return 0ull;
+      if (bi->n < best_n) {
+        best_n = bi->n;
+        best_key = k;
+      }
+    }
+  }
+  return best_key;
+}
+
 static void cnf_backward_demod(CnfState *s, u32 new_id) {
   FolClause *rule = s->clauses[new_id];
   if (rule == NULL) return;
@@ -3114,71 +3254,43 @@ static void cnf_backward_demod(CnfState *s, u32 new_id) {
     rhs[k] = thvm_rename_vars(term_ctr_at(eq_atom, 1u - k), FOL_RENAME_OFFSET);
   }
   u32 n_snap = s->n;
-  for (u32 i = 0; i < n_snap; i++) {
-    if (i == new_id) continue;
-    FolClause *old = s->clauses[i];
-    if (old == NULL) continue;
-    // AVATAR gate: rewrite only targets whose assumption set contains
-    // the rule's (the derivative keeps the target's set, which the
-    // traced add reproduces as the parents' union).
-    if (!cnf_aset_subset(s, s->cassume[new_id], s->cassume[i])) continue;
-    if (s->discount && !s->cpicked[i]) continue;
-    u32 n_before = s->n;
-    u64 mark = HEAP_NEXT, gc_snap = gc_count(), kbo_snap = cnf_kbo_call_count();
-    FolClause *d = (dirs & 1u) ? cnf_demodulate_pre(s, lhs[0], rhs[0], old) : NULL;
-    if (d == NULL && (dirs & 2u)) d = cnf_demodulate_pre(s, lhs[1], rhs[1], old);
-    if (d == NULL) { cnf_reclaim(mark, gc_snap, kbo_snap); continue; }
-    fol_clause_canon_vars(d);
-
-    // Clobber the old slot; defer free (or retain as a corpse so a
-    // proof emitter can still print the cited parent).
-    s->clauses[i] = NULL;
-    if (s->retain_dead) {
-      s->corpse[i] = old;
-    } else {
-      if (s->n_deferred >= s->cap_deferred) {
-        cnf_grow(&s->cap_deferred, (u8 **)&s->deferred_free, sizeof(FolClause *));
-      }
-      if (s->n_deferred < s->cap_deferred) {
-        s->deferred_free[s->n_deferred++] = old;
-      } else {
-        // Couldn't grow the deferred queue -- last resort, leak and
-        // skip the demodulated derivative entirely.
-        s->clauses[i] = old;
-        fol_clause_free(d);
-        cnf_reclaim(mark, gc_snap, kbo_snap);
-        continue;
+  u8 use_idx = s->idx_on;
+  if (use_idx && (dirs & 1u) && term_tag(lhs[0]) != TAG_CTR) use_idx = 0u;
+  if (use_idx && (dirs & 2u) && term_tag(lhs[1]) != TAG_CTR) use_idx = 0u;
+  if (use_idx) {
+    u64 keys[2] = { 0ull, 0ull };
+    if (dirs & 1u) keys[0] = cnf_bdem_best_key(s, lhs[0]);
+    if (dirs & 2u) keys[1] = cnf_bdem_best_key(s, lhs[1]);
+    u8 same_key = (dirs == 3u && keys[0] != 0ull && keys[0] == keys[1]);
+    for (u32 pass = 0u; pass < 2u && s->status == ATP_RUNNING; pass++) {
+      u32 pdir = same_key ? 3u : (1u << pass);
+      if ((dirs & pdir) == 0u) continue;
+      if (same_key && pass > 0u) break;
+      u64 key = keys[pass];
+      if (key == 0ull) continue;
+      const FolIdxBucket *b = cnf_idx_bucket(&s->idx_bdem, key, 0u);
+      if (b == NULL) continue;
+      u32 bn = b->n;
+      for (u32 bi = 0u; bi < bn && s->status == ATP_RUNNING; bi++) {
+        u32 i = (u32)b->ents[bi];
+        if (i >= n_snap) continue;
+        u32 n0 = s->n;
+        cnf_bdem_try(s, new_id, pdir, lhs, rhs, i);
+        if (s->n != n0) {
+          if (!s->idx_on) {
+            break;
+          }
+          b = cnf_idx_bucket(&s->idx_bdem, key, 0u);
+          if (b == NULL || bn > b->n) {
+            break;
+          }
+        }
       }
     }
-
-    // Push d through tautology + subsumption (forward-demod is
-    // intentionally skipped here -- see comment above).
-    fol_clause_dedup(d);
-    if (fol_clause_is_empty(d)) {
-      cnf_empty_derived(s, d, FOL_INF_DEMOD, new_id, i);
-      if (s->status != ATP_RUNNING) return;
-      cnf_reclaim_consider(s, n_before, mark, gc_snap, kbo_snap);
-      continue;
-    }
-    if (fol_is_tautology(d)) {
-      fol_clause_free(d);
-      cnf_reclaim(mark, gc_snap, kbo_snap);
-      continue;
-    }
-    u32 du = cnf_aset_union(s, s->cassume[new_id], s->cassume[i]);
-    if (du == ~0u) {
-      g_fol_lost++;   // OOM: the derivative is lost (sound)
-      fol_clause_free(d);
-      cnf_reclaim(mark, gc_snap, kbo_snap);
-      continue;
-    }
-    if (cnf_is_subsumed(s, d, du)) {
-      fol_clause_free(d);
-      cnf_reclaim(mark, gc_snap, kbo_snap);
-      continue;
-    }
-    cnf_add_clause_traced(s, d, FOL_INF_DEMOD, new_id, i);
-    cnf_reclaim_consider(s, n_before, mark, gc_snap, kbo_snap);   // add may have failed
+    return;
+  }
+  for (u32 i = 0; i < n_snap && s->status == ATP_RUNNING; i++) {
+    cnf_bdem_try(s, new_id, dirs, lhs, rhs, i);
   }
 }
 
@@ -4861,6 +4973,43 @@ static AtpStatus cnf_activate_clause(CnfState *s, u32 id) {
   return s->status;
 }
 
+static void cnf_bdem_active_try(CnfState *s, u32 rule_id, u32 dirs,
+                                const Term lhs[2], const Term rhs[2], u32 i) {
+  if (i == rule_id) return;
+  FolClause *old = s->clauses[i];
+  if (old == NULL || s->cgoal[i] || !s->cpicked[i]) return;
+  if (!cnf_aset_subset(s, s->cassume[rule_id], s->cassume[i])) return;
+  u64 mark = HEAP_NEXT, gc_snap = gc_count(), kbo_snap = cnf_kbo_call_count();
+  FolClause *d = (dirs & 1u) ? cnf_demodulate_pre(s, lhs[0], rhs[0], old) : NULL;
+  if (d == NULL && (dirs & 2u)) d = cnf_demodulate_pre(s, lhs[1], rhs[1], old);
+  if (d == NULL) {
+    cnf_reclaim(mark, gc_snap, kbo_snap);
+    return;
+  }
+  fol_clause_canon_vars(d);
+  fol_clause_dedup(d);
+  cnf_retire(s, i);
+  if (fol_clause_is_empty(d)) {
+    cnf_empty_derived(s, d, FOL_INF_DEMOD, rule_id, i);
+    return;
+  }
+  if (fol_is_tautology(d)) {
+    fol_clause_free(d);
+    return;
+  }
+  i32 nid = cnf_add_clause_traced(s, d, FOL_INF_DEMOD, rule_id, i);
+  if (nid < 0) {
+    fol_clause_free(d);
+    return;
+  }
+  u32 uid = (u32)nid;
+  s->cpicked[uid] = 1u;
+  if (cnf_strip_trivial_stored(s, &uid) || s->status != ATP_RUNNING) return;
+  if (cnf_discount_pop_demod(s, &uid) || s->status != ATP_RUNNING) return;
+  if (s->discount) cnf_idx_sub_insert(s, uid);
+  cnf_activate_clause(s, uid);
+}
+
 // When an active unit equality is loaded by cnf_add_active_axiom, rewrite
 // already-active axioms in place so active axioms and demodulated passive
 // goals share one normal form.
@@ -4878,42 +5027,45 @@ static void cnf_backward_demod_active_axioms(CnfState *s, u32 rule_id) {
     lhs[k] = thvm_rename_vars(term_ctr_at(eq_atom, k), FOL_RENAME_OFFSET);
     rhs[k] = thvm_rename_vars(term_ctr_at(eq_atom, 1u - k), FOL_RENAME_OFFSET);
   }
+  u32 n_snap = s->n;
+  u8 use_idx = s->idx_on;
+  if (use_idx && (dirs & 1u) && term_tag(lhs[0]) != TAG_CTR) use_idx = 0u;
+  if (use_idx && (dirs & 2u) && term_tag(lhs[1]) != TAG_CTR) use_idx = 0u;
+  if (use_idx) {
+    u64 keys[2] = { 0ull, 0ull };
+    if (dirs & 1u) keys[0] = cnf_bdem_best_key(s, lhs[0]);
+    if (dirs & 2u) keys[1] = cnf_bdem_best_key(s, lhs[1]);
+    u8 same_key = (dirs == 3u && keys[0] != 0ull && keys[0] == keys[1]);
+    for (u32 pass = 0u; pass < 2u && s->status == ATP_RUNNING; pass++) {
+      u32 pdir = same_key ? 3u : (1u << pass);
+      if ((dirs & pdir) == 0u) continue;
+      if (same_key && pass > 0u) break;
+      u64 key = keys[pass];
+      if (key == 0ull) continue;
+      const FolIdxBucket *b = cnf_idx_bucket(&s->idx_bdem, key, 0u);
+      if (b == NULL) continue;
+      u32 bn = b->n;
+      for (u32 bi = 0u; bi < bn && s->status == ATP_RUNNING; bi++) {
+        u32 i = (u32)b->ents[bi];
+        if (i >= n_snap) continue;
+        u32 n0 = s->n;
+        cnf_bdem_active_try(s, rule_id, pdir, lhs, rhs, i);
+        if (s->n != n0) {
+          if (!s->idx_on) {
+            break;
+          }
+          b = cnf_idx_bucket(&s->idx_bdem, key, 0u);
+          if (b == NULL || bn > b->n) {
+            break;
+          }
+        }
+      }
+    }
+    return;
+  }
   u32 act_snap = s->n_active;
   for (u32 k = 0u; k < act_snap && s->status == ATP_RUNNING; k++) {
-    u32 i = s->active[k];
-    if (i == rule_id) continue;
-    FolClause *old = s->clauses[i];
-    if (old == NULL || s->cgoal[i]) continue;
-    if (!cnf_aset_subset(s, s->cassume[rule_id], s->cassume[i])) continue;
-    u64 mark = HEAP_NEXT, gc_snap = gc_count(), kbo_snap = cnf_kbo_call_count();
-    FolClause *d = (dirs & 1u) ? cnf_demodulate_pre(s, lhs[0], rhs[0], old) : NULL;
-    if (d == NULL && (dirs & 2u)) d = cnf_demodulate_pre(s, lhs[1], rhs[1], old);
-    if (d == NULL) {
-      cnf_reclaim(mark, gc_snap, kbo_snap);
-      continue;
-    }
-    fol_clause_canon_vars(d);
-    fol_clause_dedup(d);
-    cnf_retire(s, i);
-    if (fol_clause_is_empty(d)) {
-      cnf_empty_derived(s, d, FOL_INF_DEMOD, rule_id, i);
-      return;
-    }
-    if (fol_is_tautology(d)) {
-      fol_clause_free(d);
-      continue;
-    }
-    i32 nid = cnf_add_clause_traced(s, d, FOL_INF_DEMOD, rule_id, i);
-    if (nid < 0) {
-      fol_clause_free(d);
-      continue;
-    }
-    u32 uid = (u32)nid;
-    s->cpicked[uid] = 1u;
-    if (cnf_strip_trivial_stored(s, &uid) || s->status != ATP_RUNNING) continue;
-    if (cnf_discount_pop_demod(s, &uid) || s->status != ATP_RUNNING) continue;
-    if (s->discount) cnf_idx_sub_insert(s, uid);
-    cnf_activate_clause(s, uid);
+    cnf_bdem_active_try(s, rule_id, dirs, lhs, rhs, s->active[k]);
   }
 }
 

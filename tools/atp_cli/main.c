@@ -471,6 +471,7 @@ static const SchedSlice SCHEDULE[] = {
   {"sup-vamp", "--fof-sup=1 --fof-sup-only=vamp", 0.0},
   {"sup-native", "--fof-sup=1 --fof-sup-only=vamp --tff-guards=2", 0.0},
   {"sup-native-sine", "--fof-sup=1 --fof-sup-only=vamp-sine --tff-guards=2", 0.0},
+  {"sup-native-sos", "--fof-sup=1 --fof-sup-only=sup-sine --tff-guards=2 --fol-discount=1 --fol-select=6 --fol-awr=1:1 --fol-sos=2 --fol-avatar=0 --fol-unfold-defs=1 --fol-fsr=1 --formula-sine-tolerance=1.5 --formula-sine-depth=2 --formula-sine-generality=0", 0.0},
   {"sup-grd",  "--fof-sup=1 --fof-sup-only=sup-av --tff-guards=1 --fol-select=5 --fol-fsr=1 --fol-awr=1:1 --fol-avatar=1", 0.0},
   {"sup-grd-sac", "--fof-sup=1 --fof-sup-only=sup-av --tff-guards=1 --fol-select=4 --fol-fsr=1 --fol-awr=1:1 --fol-avatar=1 --fol-sac=1", 0.0},
   {"sup-sine-urr", "--fof-sup=1 --fof-sup-only=vamp-urr-sine", 0.0},
@@ -541,7 +542,7 @@ static const SeqSlice SEQ_REST[] = {
   {"sup-noax", 4.0},
   {"tgt-fold", 1.0},
   {"sup-sine-urr", 4.0},
-  {"sup-lpo-sos", 12.0},
+  {"sup-lpo-sos", 18.0},
   {"sup-sine-rev", 48.0},
   {"fof-avatar", 1.0},
   {"fof-selL", 1.0},
@@ -578,7 +579,8 @@ static const SeqSlice SEQ_TFF[] = {
   {"fof-avatar", 4.0},
   {"sup-vamp", 24.0},
   {"sup-pred", 2.0},
-  {"sup-native-sine", 40.0},
+  {"sup-native-sine", 32.0},
+  {"sup-native-sos", 28.0},
   {"fmb", 32.0},
   {"sup-grd-sac", 4.0},
   {"sup-native", 16.0},
@@ -619,17 +621,29 @@ typedef enum {
   SCHED_TFA,
 } SchedInput;
 
-static SchedInput sched_input(const char *file, int *large_out) {
+static SchedInput sched_input(const char *file, int *large_out, int *fof_out, int *huge_out) {
   size_t rlen = 0;
   char *raw = tp_read_file(file, &rlen);
   if (large_out != NULL) {
     *large_out = 0;
+  }
+  if (fof_out != NULL) {
+    *fof_out = 0;
+  }
+  if (huge_out != NULL) {
+    *huge_out = 0;
   }
   if (raw == NULL) {
     return SCHED_REST;
   }
   if (large_out != NULL) {
     *large_out = (rlen >= 65536u || tp_raw_marker(raw, "include(")) ? 1 : 0;
+  }
+  if (fof_out != NULL) {
+    *fof_out = tp_raw_marker(raw, "fof(") ? 1 : 0;
+  }
+  if (huge_out != NULL) {
+    *huge_out = (rlen >= 262144u) ? 1 : 0;
   }
   SchedInput kind = SCHED_REST;
   int thf = tp_raw_marker(raw, "thf(");
@@ -656,8 +670,8 @@ static SchedInput sched_input(const char *file, int *large_out) {
 static int sched_sequence(const char *file, double wall, int *order, double *cap) {
   const SeqSlice *seq = SEQ_REST;
   size_t n_seq = sizeof SEQ_REST / sizeof SEQ_REST[0];
-  int large_in = 0;
-  SchedInput kind = sched_input(file, &large_in);
+  int large_in = 0, is_fof = 0, huge_in = 0;
+  SchedInput kind = sched_input(file, &large_in, &is_fof, &huge_in);
   switch (kind) {
     case SCHED_UEQ:
       seq = SEQ_UEQ;
@@ -692,6 +706,12 @@ static int sched_sequence(const char *file, double wall, int *order, double *cap
       continue;
     }
     if (!large_in && strcmp(seq[k].lane, "sup-sine-rev") == 0) {
+      continue;
+    }
+    if (!huge_in && strcmp(seq[k].lane, "sup-native-sos") == 0) {
+      continue;
+    }
+    if (large_in && is_fof && strcmp(seq[k].lane, "sup-lpo-sos") == 0) {
       continue;
     }
     int i = sched_lane_ix(seq[k].lane);
@@ -991,18 +1011,20 @@ static int run_schedule(const char *self, const char *file, double wall,
   // budget, every strategy racing" condition the concurrency comment
   // above describes -- now actually enforced.
   double sched_t0 = horn_now();
-  double budget = (wall > 6.0) ? wall - 3.0 : wall;
+  double margin = (wall > 6.0) ? fmin(3.0, 0.05 * wall) : 0.0;
+  double budget = wall - margin;
   // The status line must be out by the wall whatever the slices do: a
   // slice past its own wall (a stage blind to it, an engine step that
   // never polls) is stopped here, half a second before the wall, instead
   // of holding the parent in wait() until its alarm.
   double deadline = sched_t0 + ((wall > 2.0) ? wall - 0.5 : wall);
+  double min_rem = (max_par == 1) ? 0.5 : 2.0;
   int stopped = 0;
   // Launch up to max_par, then refill as children exit.
   while (winner < 0 && (next < end || launched > 0)) {
     while (winner < 0 && launched < max_par && next < end) {
       double rem = budget - (horn_now() - sched_t0);
-      if (rem < 2.0) {
+      if (rem < min_rem) {
         break;   // no wall budget left: stop launching slices
       }
       int i = order[next];

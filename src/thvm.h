@@ -3228,6 +3228,8 @@ typedef struct {
                              //   subsumption, VAR-arg0 patterns)
   FolIdx      idx_bsub_f;    // ALL stored: every distinct FINE key
                              //   -> id (backward, CTR-arg0 patterns)
+  FolIdx      idx_bdem;      // backward-demod targets: every CTR subterm
+                             //   label (1 + label) in literal args -> id
   u32        *idx_peq_var;   // ACTIVE paramod sources with an allowed
   u32         n_peq_var, cap_peq_var; // bare-variable rewriting side
   u32        *idx_fb;        // ACTIVE unindexable clauses (an eligible

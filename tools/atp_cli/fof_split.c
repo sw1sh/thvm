@@ -3433,19 +3433,23 @@ static const FofPpCfg FOF_SUP_VAMP[] = {
 static const FofPpCfg FOF_SUP_VAMP_SINE[] = {
   {.name = "vamp-s-n10", .select = CNF_SELECT_NEG_EQ_LARGEST_ANY, .avatar = 1, .sup = 1,
    .discount = 1, .fsr = 1, .age_depth = 1, .awr_age = 1, .awr_wt = 4,
-   .goal_tier = -1, .sine = -1, .share = 0.22},
+   .goal_tier = -1, .sine = -1, .share = 0.18},
+  {.name = "vamp-s-sos", .select = CNF_SELECT_NEG_EQ_LARGEST_ANY, .avatar = 0, .sup = 1,
+   .discount = 1, .sos = FOF_SOS_ACTIVE_AXIOMS, .fsr = 1, .unfold_defs = 1,
+   .awr_age = 1, .awr_wt = 1, .goal_tier = -1, .sine = -1, .input_eq_resolution = 1u,
+   .share = 0.18},
   {.name = "vamp-s-rev", .select = CNF_SELECT_LARGEST, .avatar = 1, .sup = 1,
    .discount = 1, .fsr = 1, .rev_pol = 1, .age_depth = 1, .awr_age = 1, .awr_wt = 1,
-   .goal_tier = -1, .sine = -1, .share = 0.24},
+   .goal_tier = -1, .sine = -1, .share = 0.20},
   {.name = "vamp-s-lrg", .select = CNF_SELECT_LARGEST, .avatar = 1, .sup = 1,
    .discount = 1, .fsr = 1, .unfold_defs = 1, .age_depth = 1, .awr_age = 3, .awr_wt = 1,
-   .goal_tier = -1, .sine = -1, .share = 0.14},
+   .goal_tier = -1, .sine = -1, .share = 0.12},
   {.name = "vamp-s-urr", .select = CNF_SELECT_NEG_EQ_LARGEST, .avatar = 1, .sup = 1,
    .discount = 1, .fsr = 1, .urr = 2, .no_br = 1, .age_depth = 1, .awr_age = 1, .awr_wt = 1,
-   .goal_tier = -1, .sine = -1, .share = 0.28},
+   .goal_tier = -1, .sine = -1, .share = 0.22},
   {.name = "vamp-s-n10w", .select = CNF_SELECT_NEG_EQ_LARGEST_ANY, .avatar = 1, .sup = 1,
    .discount = 1, .fsr = 1, .age_depth = 1, .awr_age = 1, .awr_wt = 50, .nwc10 = 20u,
-   .goal_tier = -1, .sine = -1, .share = 0.12},
+   .goal_tier = -1, .sine = -1, .share = 0.10},
 };
 static const AtpSineOptions FOF_SINE_URR1 = {1.5f, 1u, 0u};
 static const AtpSineOptions FOF_SINE_URR2 = {2.2f, 1u, 8u};
