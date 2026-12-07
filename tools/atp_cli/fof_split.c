@@ -1676,6 +1676,7 @@ typedef struct {
   u8     bsr;         // 1 backward subsumption resolution
   u8     urr;         // 0 off, 1 empty-clause URR, 2 full URR
   u8     der;         // 1 destructive equality resolution (X != t | C => C{X->t})
+  u8     cond;        // 1 clause condensation (factor to subsuming subclause)
   u8     no_br;       // 1 disable binary resolution (use with URR, Vampire -br off)
   u8     rev_pol;     // 1 reverse polarity of non-equality literals in selection
   u8     kws;         // KBO weight scheme (FOF_KWS_*)
@@ -1777,6 +1778,12 @@ static void fof_apply_cli_overrides(FofPpCfg *c) {
   }
   if (getenv("THVM_FOL_DER") != NULL) {
     c->der = fof_env_long("THVM_FOL_DER", c->der) != 0;
+  }
+  if (getenv("THVM_FOL_COND") != NULL) {
+    c->cond = fof_env_long("THVM_FOL_COND", c->cond) != 0;
+  }
+  if (getenv("THVM_ATP_S2A") != NULL) {
+    c->s2a = fof_env_long("THVM_ATP_S2A", c->s2a);
   }
   if (getenv("THVM_FOL_BR") != NULL) {
     c->no_br = fof_env_long("THVM_FOL_BR", 1) == 0;
@@ -2093,6 +2100,7 @@ static int fof_clausal_prepass_once(FolClause **cls, const u8 *ccnj, int ncl,
   cnf_set_bsr(s, cfg->bsr);
   cnf_set_urr(s, cfg->urr);
   cnf_set_der(s, cfg->der);
+  cnf_set_cond(s, cfg->cond);
   cnf_set_no_br(s, cfg->no_br);
   cnf_set_rev_pol(s, cfg->rev_pol);
   cnf_set_age_depth(s, cfg->age_depth);
@@ -2104,6 +2112,7 @@ static int fof_clausal_prepass_once(FolClause **cls, const u8 *ccnj, int ncl,
   long bsr = (getenv("THVM_FOL_BSR") != NULL) ? fof_env_long("THVM_FOL_BSR", 0) : cfg->bsr;
   long urr = (getenv("THVM_FOL_URR") != NULL) ? fof_env_long("THVM_FOL_URR", 0) : cfg->urr;
   long der = (getenv("THVM_FOL_DER") != NULL) ? fof_env_long("THVM_FOL_DER", 0) : cfg->der;
+  long cond = (getenv("THVM_FOL_COND") != NULL) ? fof_env_long("THVM_FOL_COND", 0) : cfg->cond;
   long no_br = (getenv("THVM_FOL_BR") != NULL) ? (fof_env_long("THVM_FOL_BR", 1) == 0) : cfg->no_br;
   long rev_pol = (getenv("THVM_FOL_REV_POL") != NULL) ? fof_env_long("THVM_FOL_REV_POL", 0) : cfg->rev_pol;
   long kws_env = (getenv("THVM_FOL_KWS") != NULL) ? fof_env_long("THVM_FOL_KWS", 0) : cfg->kws;
@@ -2114,6 +2123,7 @@ static int fof_clausal_prepass_once(FolClause **cls, const u8 *ccnj, int ncl,
   cnf_set_bsr(s, (u8)(bsr != 0));
   cnf_set_urr(s, (urr == 1 || urr == 2) ? (u8)urr : 0u);
   cnf_set_der(s, (u8)(der != 0));
+  cnf_set_cond(s, (u8)(cond != 0));
   cnf_set_no_br(s, (u8)(no_br != 0));
   cnf_set_rev_pol(s, (u8)(rev_pol != 0));
   cnf_set_age_depth(s, (u8)(age_depth != 0));
@@ -2314,6 +2324,9 @@ static int fof_clausal_prepass_once(FolClause **cls, const u8 *ccnj, int ncl,
   }
   if (s->status == ATP_RUNNING && s->der && HEAP_NEXT < heap_lim) {
     cnf_der_inputs(s);
+  }
+  if (s->status == ATP_RUNNING && s->cond_on && HEAP_NEXT < heap_lim) {
+    cnf_condense_inputs(s);
   }
   if (s->status == ATP_RUNNING &&
       (cfg->unfold_defs || fof_env_long("THVM_FOL_UNFOLD_DEFS", 0) != 0) &&
@@ -2742,6 +2755,7 @@ typedef struct {
   int  clause_end;
   int  provenance;
   u8   seed;
+  u8   in_main;
 } FofInputRecord;
 
 static FofInputRecord *g_oe_form = NULL;
@@ -3201,7 +3215,8 @@ static u8 *fof_formula_relevance(int ncl, u32 mepo_limit,
       goto done;
     }
     offsets[i + 1u] = scan.length;
-    seeds[i] = g_oe_form[i].seed;
+    seeds[i] = (u8)(g_oe_form[i].seed ||
+                    (sine != NULL && sine->included_only && g_oe_form[i].in_main));
   }
   symbols = malloc(((size_t)scan.length + 1u) * sizeof(u32));
   if (symbols == NULL) {
@@ -3544,6 +3559,7 @@ static FofRelevance fof_requested_relevance(AtpSineOptions *sine) {
                                   sine->depth, 0u);
     sine->generality = fof_uint_option("THVM_ATP_FORMULA_SINE_GENERALITY", "formula-sine-generality",
                                        sine->generality, 0u);
+    sine->included_only = (u8)(fof_env_long("THVM_ATP_FORMULA_SINE_INCLUDED", 0) != 0);
     result.sine = sine;
   }
   return result;
@@ -4082,7 +4098,7 @@ static void tp_fof_load(TpProblem *tp, const char *text) {
       if (cls_rec != NULL) cls_rec[ncl] = rec_ix;
       ncl++;
     }
-    g_oe_form[g_oe_nform++] = (FofInputRecord){f, ncl, rec_ix, sine_seed};
+    g_oe_form[g_oe_nform++] = (FofInputRecord){f, ncl, rec_ix, sine_seed, tp_rec_in_main(n_rec)};
     free(recc);
   }
   fol_set_poll(NULL);

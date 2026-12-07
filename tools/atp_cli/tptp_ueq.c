@@ -231,12 +231,27 @@ static int  prov_unf_new(const TpClause *cl);
 static void prov_unf_add_def(int unf, int def);
 static int  prov_eqg_new(const TpClause *cl);
 
+static u8  *g_tp_rec_in_main = NULL;
+static u32  g_tp_nrec_main   = 0u;
+static int  g_tp_has_inc     = 0;
+
+static u8 tp_rec_in_main(u32 rec_ix) {
+  return (g_tp_has_inc && g_tp_rec_in_main != NULL && rec_ix < g_tp_nrec_main)
+           ? g_tp_rec_in_main[rec_ix] : 0u;
+}
+
 // Drop %-comment lines and splice include directives through
 // tp_include_expand (selections honoured, nested includes followed).  A
 // directive that does not expand is an input error.  A % comment that
 // starts mid-line and a /* */ block are blanked last: the record scanner
 // would read them as formula text.
 static char *tp_preprocess(const char *problem_path, const char *raw) {
+  free(g_tp_rec_in_main);
+  g_tp_rec_in_main = NULL;
+  g_tp_nrec_main = 0u;
+  g_tp_has_inc = 0;
+  size_t *inc_lo = NULL, *inc_hi = NULL;
+  u32 n_inc = 0u, cap_inc = 0u;
   TpBuf out = {0};
   tp_buf_put(&out, "", 0);
   const char *p = raw;
@@ -255,6 +270,8 @@ static char *tp_preprocess(const char *problem_path, const char *raw) {
       char why[1400];
       char *body = tp_include_expand(problem_path, t, 1, &end, why, sizeof why);
       if (body == NULL) {
+        free(inc_lo);
+        free(inc_hi);
 #ifdef THVM_TPTP_EMBEDDED
         tp_giveup(why);
 #else
@@ -262,6 +279,7 @@ static char *tp_preprocess(const char *problem_path, const char *raw) {
         exit(2);
 #endif
       }
+      size_t lo = out.n;
       // drop the comment lines of the expansion too
       const char *bp = body;
       while (*bp != '\0') {
@@ -277,7 +295,25 @@ static char *tp_preprocess(const char *problem_path, const char *raw) {
         if (beol == NULL) break;
         bp = beol + 1;
       }
+      size_t hi = out.n;
       free(body);
+      if (hi > lo) {
+        if (n_inc >= cap_inc) {
+          u32 ncap = (cap_inc == 0u) ? 16u : cap_inc * 2u;
+          size_t *nl = (size_t *)realloc(inc_lo, (size_t)ncap * sizeof(size_t));
+          size_t *nh = (size_t *)realloc(inc_hi, (size_t)ncap * sizeof(size_t));
+          if (nl != NULL && nh != NULL) {
+            inc_lo = nl;
+            inc_hi = nh;
+            cap_inc = ncap;
+          }
+        }
+        if (n_inc < cap_inc) {
+          inc_lo[n_inc] = lo;
+          inc_hi[n_inc] = hi;
+          n_inc++;
+        }
+      }
       // A directive that spans lines ends on the line of its '.'.
       eol = strchr(end, '\n');
     } else {
@@ -288,6 +324,52 @@ static char *tp_preprocess(const char *problem_path, const char *raw) {
     p = eol + 1;
   }
   tp_blank_comments(out.s);
+  if (n_inc > 0u && out.s != NULL) {
+    u32 cap = 1024u, nrec = 0u;
+    u8 *flags = (u8 *)malloc(cap);
+    if (flags != NULL) {
+      u32 inc_ix = 0u;
+      for (const char *q = out.s; *q != '\0'; q++) {
+        if (*q == '\'' || *q == '"') {
+          const char *qe = tp_quote_end(q);
+          if (qe == NULL) break;
+          q = qe;
+          continue;
+        }
+        if (((q[0] == 'f' && q[1] == 'o' && q[2] == 'f') ||
+             (q[0] == 'c' && q[1] == 'n' && q[2] == 'f')) && q[3] == '(' &&
+            (q == out.s || !(isalnum((unsigned char)q[-1]) || q[-1] == '_'))) {
+          size_t off = (size_t)(q - out.s);
+          while (inc_ix < n_inc && off >= inc_hi[inc_ix]) {
+            inc_ix++;
+          }
+          u8 in_inc = (inc_ix < n_inc && off >= inc_lo[inc_ix] && off < inc_hi[inc_ix]) ? 1u : 0u;
+          if (nrec >= cap) {
+            u32 ncap = cap * 2u;
+            u8 *nf = (u8 *)realloc(flags, ncap);
+            if (nf == NULL) {
+              free(flags);
+              flags = NULL;
+              break;
+            }
+            flags = nf;
+            cap = ncap;
+          }
+          flags[nrec++] = (u8)(1u - in_inc);
+          q += 3;
+        }
+      }
+      if (flags != NULL && nrec > 0u) {
+        g_tp_rec_in_main = flags;
+        g_tp_nrec_main = nrec;
+        g_tp_has_inc = 1;
+      } else {
+        free(flags);
+      }
+    }
+  }
+  free(inc_lo);
+  free(inc_hi);
   return out.s;
 }
 

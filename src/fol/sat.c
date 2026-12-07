@@ -2028,6 +2028,11 @@ fn void cnf_set_der(CnfState *s, u8 on) {
     s->der = on ? 1u : 0u;
   }
 }
+fn void cnf_set_cond(CnfState *s, u8 on) {
+  if (s != NULL) {
+    s->cond_on = on ? 1u : 0u;
+  }
+}
 fn void cnf_set_no_br(CnfState *s, u8 on) {
   if (s != NULL) {
     s->no_br = on ? 1u : 0u;
@@ -3675,6 +3680,45 @@ static void cnf_backward_subresolve(CnfState *s, u32 new_id) {
   }
 }
 
+// Find a same-sign literal pair (i, j) whose factor f = fol_factor(c, i, j)
+// (deduplicated) strictly shortens and subsumes c. Caller owns the result.
+static FolClause *cnf_condense_step(const FolClause *c) {
+  if (c == NULL || c->n_lits < 2u || c->n_lits > 16u) {
+    return NULL;
+  }
+  for (u32 i = 0u; i < c->n_lits; i++) {
+    Term ai = c->lits[i].atom;
+    if (term_tag(ai) != TAG_CTR) {
+      continue;
+    }
+    u32 li = term_ext(ai);
+    u8 si = c->lits[i].sign;
+    for (u32 j = i + 1u; j < c->n_lits; j++) {
+      if (c->lits[j].sign != si) {
+        continue;
+      }
+      Term aj = c->lits[j].atom;
+      if (term_tag(aj) != TAG_CTR || term_ext(aj) != li) {
+        continue;
+      }
+      u64 mark = HEAP_NEXT, gc_snap = gc_count(), kbo_snap = cnf_kbo_call_count();
+      FolClause *f = fol_factor(c, i, j);
+      if (f == NULL) {
+        cnf_reclaim(mark, gc_snap, kbo_snap);
+        continue;
+      }
+      fol_clause_canon_vars(f);
+      fol_clause_dedup(f);
+      if (f->n_lits < c->n_lits && fol_subsumes(f, c)) {
+        return f;
+      }
+      fol_clause_free(f);
+      cnf_reclaim(mark, gc_snap, kbo_snap);
+    }
+  }
+  return NULL;
+}
+
 static void cnf_consider(CnfState *s, FolClause *c,
                          FolInference rule,
                          u32 parent_a, u32 parent_b) {
@@ -3794,6 +3838,31 @@ static void cnf_consider(CnfState *s, FolClause *c,
         cnf_empty_derived(s, c, rule, parent_a, parent_b);
         return;
       }
+    }
+  }
+  // Clause condensation: iteratively replace C with a strictly shorter factor
+  // f that subsumes C, tracing each step as FOL_INF_FACTOR.
+  while (s->cond_on) {
+    FolClause *d = cnf_condense_step(c);
+    if (d == NULL) {
+      break;
+    }
+    i32 orig = cnf_add_clause_traced(s, c, rule, parent_a, parent_b);
+    if (orig < 0) {
+      fol_clause_free(d);
+      break;
+    }
+    if (s->retain_dead) {
+      cnf_fd_clear_pending(s);
+    }
+    s->cpicked[(u32)orig] = 1u;
+    cnf_retire(s, (u32)orig);
+    c = d;
+    rule = FOL_INF_FACTOR;
+    parent_a = (u32)orig;
+    parent_b = FOL_NO_PARENT;
+    if (fol_is_tautology(c)) {
+      goto discard;
     }
   }
   if (cnf_is_subsumed(s, c, asum) || g_cnf_late) {
@@ -4829,6 +4898,56 @@ fn u32 cnf_der_inputs(CnfState *s) {
     }
     if (cur != NULL && s->status == ATP_RUNNING) {
       if (cnf_store_new(s, cur, FOL_INF_REFLEX, prev, FOL_NO_PARENT, goal) < 0) {
+        fol_clause_free(cur);
+      }
+    }
+  }
+  cnf_flush_deferred(s);
+  return total;
+}
+
+// Condense all live passive input clauses before saturation begins.
+fn u32 cnf_condense_inputs(CnfState *s) {
+  if (s == NULL || !s->cond_on || s->status != ATP_RUNNING) {
+    return 0u;
+  }
+  u32 total = 0u;
+  u32 n_snap = s->n;
+  for (u32 id = 0u; id < n_snap && s->status == ATP_RUNNING; id++) {
+    if (s->clauses[id] == NULL || s->cpicked[id]) {
+      continue;
+    }
+    FolClause *cur = cnf_condense_step(s->clauses[id]);
+    if (cur == NULL) {
+      continue;
+    }
+    u32 goal = s->cgoal[id];
+    u32 prev = id;
+    cnf_retire(s, id);
+    total++;
+    for (;;) {
+      if (fol_is_tautology(cur)) {
+        fol_clause_free(cur);
+        cur = NULL;
+        break;
+      }
+      FolClause *d = cnf_condense_step(cur);
+      if (d == NULL) {
+        break;
+      }
+      i32 mid = cnf_add_clause_traced(s, cur, FOL_INF_FACTOR, prev, FOL_NO_PARENT);
+      if (mid < 0) {
+        fol_clause_free(d);
+        break;
+      }
+      s->cpicked[(u32)mid] = 1u;
+      cnf_retire(s, (u32)mid);
+      prev = (u32)mid;
+      cur = d;
+      total++;
+    }
+    if (cur != NULL && s->status == ATP_RUNNING) {
+      if (cnf_store_new(s, cur, FOL_INF_FACTOR, prev, FOL_NO_PARENT, goal) < 0) {
         fol_clause_free(cur);
       }
     }

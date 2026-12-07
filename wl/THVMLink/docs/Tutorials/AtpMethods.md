@@ -100,6 +100,9 @@ in a formula to trigger it. The FindProof equivalent is
 `--fof-sup=1 --fof-sup-only=sup-sine` with
 `--formula-sine-tolerance`, `--formula-sine-depth`, and
 `--formula-sine-generality`. Use `-1` for unlimited tolerance on the command line.
+Set `"FormulaSInEIncluded" -> True` (CLI `--formula-sine-included=1`) to keep
+all top-level formulas in the main problem file as SInE seeds and prune only
+formulas pulled in through `include(...)` directives (Vampire's `ss=included`).
 
 `Method -> {"Clausal", "AxiomRelevance" -> "MePo"}` runs the clausal
 superposition attempt with weighted premise selection in the Wolfram
@@ -267,6 +270,9 @@ traps where `rhs` is heavier than `f(X1, ..., Xn)`.
 clausal engine, introducing minimal-precedence unit definitions `t = sk_k`
 for distinct ground compound subterms occurring in goal clauses (emitted as
 `introduced(definition)` leaves) so matching subterms demodulate immediately.
+`"Condensation" -> True` (CLI `--fol-cond=1`) iteratively replaces a clause
+by a strictly shorter factor that subsumes it, recording each reduction as a
+standard factoring step.
 `"LimitedResourceStrategy" -> True` discards passive clauses estimated to
 be unreachable before the time limit. `"SaturationLoop"` chooses `"Discount"`
 or `"Otter"`. `"AgeWeightRatio" -> {age, weight}` sets the ratio of age

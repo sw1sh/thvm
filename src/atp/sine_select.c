@@ -10,6 +10,7 @@ typedef struct {
   float tolerance;
   u32   depth;
   u32   generality;
+  u8    included_only;
 } AtpSineOptions;
 
 typedef struct {

@@ -3092,6 +3092,7 @@ typedef struct {
   u8          bsr;           // backward subsumption resolution
   u8          urr_mode;      // unit-resulting resolution: 0 off, 1 ec_only, 2 full
   u8          der;           // destructive equality resolution (X != t | C => C{X->t})
+  u8          cond_on;       // clause condensation (factoring to a subsuming subclause)
   u8          no_br;         // disable non-URR binary resolution (Vampire -br off)
   u8          rev_pol;       // reverse polarity on non-equality literals in selection (Vampire -s)
   u8          age_depth;     // derivation-depth age queue: (age, pri, id) min-heap instead of FIFO

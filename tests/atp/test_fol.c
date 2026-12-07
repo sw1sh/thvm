@@ -3526,6 +3526,33 @@ int main(void) {
     cnf_free(s2);
   }
 
+  TEST_BEGIN("fol/condensation");
+  {
+    // P(X, Y) | P(X, a) condenses to P(X, a) with FOL_INF_FACTOR trace.
+    CnfState *s = cnf_init(64);
+    cnf_set_retain_dead(s);
+    cnf_set_cond(s, 1u);
+    FolClause *c1 = fol_clause_new(2);
+    c1->lits[0] = (FolLit){ .atom = pred2(P_P, v(0), v(1)), .sign = 0 };
+    c1->lits[1] = (FolLit){ .atom = pred2(P_P, v(0), k(L_a)), .sign = 0 };
+    CHECK(cnf_add_clause(s, c1) >= 0);
+    CHECK_EQ(cnf_condense_inputs(s), 1u);
+    CHECK(s->n == 2u && s->clauses[0] == NULL && s->clauses[1] != NULL);
+    CHECK_EQ(s->clauses[1]->n_lits, 1u);
+    CHECK_EQ(s->trace[1].rule, FOL_INF_FACTOR);
+    CHECK_EQ(s->trace[1].parent_a, 0u);
+
+    // P(X, a) | P(b, Y) must NOT condense: its factor P(b, a) does not subsume it.
+    FolClause *c2 = fol_clause_new(2);
+    c2->lits[0] = (FolLit){ .atom = pred2(P_P, v(0), k(L_a)), .sign = 0 };
+    c2->lits[1] = (FolLit){ .atom = pred2(P_P, k(L_b), v(1)), .sign = 0 };
+    i32 id2 = cnf_add_clause(s, c2);
+    CHECK(id2 >= 0);
+    CHECK_EQ(cnf_condense_inputs(s), 0u);
+    CHECK(s->clauses[(u32)id2] != NULL && s->clauses[(u32)id2]->n_lits == 2u);
+    cnf_free(s);
+  }
+
   thvm_free();
   TEST_REPORT();
 }

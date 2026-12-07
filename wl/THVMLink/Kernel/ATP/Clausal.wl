@@ -567,7 +567,7 @@ atpClausalArguments[method_, maxSteps_] /; atpCompletionMethodQ[method] := atpCo
 
 atpClausalArguments[method_, _] := Module[{
     fsr, sos, order, relevance, mepo, sine = None, limit, strategy,
-    unfold, lrs, loop, bsr, urr, der, br, revPol, kws, ageQueue, nwc, fdMode, bdMode, sac, tgt, arithAx, sortEnc,
+    unfold, lrs, loop, bsr, urr, der, br, revPol, kws, ageQueue, nwc, fdMode, bdMode, sac, tgt, cond, sineInc, arithAx, sortEnc,
     awr, flags = 0, clausalFlags = 0, awrAge = 0, awrWt = 0, extended = None, args
 },
     fsr = Switch[atpMethodSubopt[method, "ForwardSubsumptionResolution", Automatic],
@@ -720,7 +720,21 @@ atpClausalArguments[method_, _] := Module[{
         ];
         If[ TrueQ[tgt], flags = BitOr[flags, BitShiftLeft[1, 31]]];
     ];
+    cond = atpMethodSubopt[method, "Condensation", Automatic];
+    If[ cond =!= Automatic,
+        If[ ! BooleanQ[cond] || Replace[method, {name_, ___} :> name] =!= "Clausal",
+            Throw[atpFailure[TFindProof::clausalorder, "Condensation", cond], "TATPError"]
+        ];
+        If[ TrueQ[cond], flags = BitOr[flags, BitShiftLeft[1, 36]]];
+    ];
     clausalFlags = flags;
+    sineInc = atpMethodSubopt[method, "FormulaSInEIncluded", Automatic];
+    If[ sineInc =!= Automatic,
+        If[ ! BooleanQ[sineInc] || Replace[method, {name_, ___} :> name] =!= "Clausal",
+            Throw[atpFailure[TFindProof::clausalorder, "FormulaSInEIncluded", sineInc], "TATPError"]
+        ];
+        If[ TrueQ[sineInc], flags = BitOr[flags, BitShiftLeft[1, 37]]];
+    ];
     arithAx = atpMethodSubopt[method, "ArithmeticAxioms", Automatic];
     If[ arithAx =!= Automatic,
         With[{m = Switch[arithAx, "All", 0, "Order", 1, None | False, 2, _, -1]},

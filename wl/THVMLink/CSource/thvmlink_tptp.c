@@ -121,6 +121,9 @@ static void tptp_reset(void) {
   g_fof_claim_why = "the front end has not run";
   g_tp_ren = NULL;
   g_tp_nren = g_tp_ren_cap = 0;
+  g_tp_rec_in_main = NULL;
+  g_tp_nrec_main = 0u;
+  g_tp_has_inc = 0;
   g_cli_prepass_proof = NULL;
   g_cli_fof_conjecture = g_cli_fof_trivial = g_cli_fof_satref = 0;
   g_cli_tfa = g_cli_tf1 = g_cli_thf = 0;
@@ -168,6 +171,7 @@ typedef struct {
   u8  bsr;
   u8  urr;                // 0 off, 1 empty-clause URR, 2 full URR
   u8  der;                // 1 destructive equality resolution
+  u8  cond;               // 1 clause condensation
   u8  no_br;              // 1 disable binary resolution
   u8  rev_pol;            // 1 reverse polarity in literal selection
   u8  kws;                // KBO weight scheme (0..4)
@@ -197,12 +201,14 @@ static const char *tptp_solve(const char *text, double deadline, TptpSolveOption
   g_tfa_axiom_mode = (int)options.tfa_axioms;
   g_tff_sort_guards = (int)options.tff_guards;
   if (thf_has_record(pre)) {
+    g_tp_has_inc = 0;
     pre = thf_encode(pre);
     if (g_cli_thf_trivial_sat) {
       embedded_free(pre);
       return "Satisfiable";
     }
   } else if (tff_has_record(pre)) {
+    g_tp_has_inc = 0;
     pre = tff_erase_relevance(pre, relevance);
     if (g_cli_tfa_trivial_sat) {
       embedded_free(pre);
@@ -285,6 +291,9 @@ static const char *tptp_solve(const char *text, double deadline, TptpSolveOption
       }
       if (options.der) {
         cfg.der = 1u;
+      }
+      if (options.cond) {
+        cfg.cond = 1u;
       }
       if (options.no_br) {
         cfg.no_br = 1u;
@@ -535,7 +544,7 @@ static int tptp_library_solve_config(WolframLibraryData libData, mint argc,
   mint avatar     = extended ? MArgument_getInteger(args[13]) : -1;
   mint flags      = flagged ? MArgument_getInteger(args[14]) : 0;
   u64  uflags     = (u64)flags;
-  u64  flag_mask  = ((1ull << 32) - 1ull) | (15ull << 32);
+  u64  flag_mask  = (1ull << 38) - 1ull;
   mint awr_age    = flagged ? MArgument_getInteger(args[15]) : 0;
   mint awr_wt     = flagged ? MArgument_getInteger(args[16]) : 0;
   if (fsr < 0 || fsr > 2 || limit < 0 || (u64)limit > UINT32_MAX ||
@@ -553,12 +562,13 @@ static int tptp_library_solve_config(WolframLibraryData libData, mint argc,
       (((uflags >> 32) & 3ull) > 2ull) || (((uflags >> 34) & 3ull) > 2ull) ||
       awr_age < 0 || (u64)awr_age > UINT32_MAX ||
       awr_wt < 0 || (u64)awr_wt > UINT32_MAX ||
-      (strategy == TPTP_STRATEGY_DEFAULT && (select >= 0 || avatar >= 0 || (uflags & ~(15ull << 32)) != 0ull || awr_age > 0 || awr_wt > 0)) ||
+      (strategy == TPTP_STRATEGY_DEFAULT && (select >= 0 || avatar >= 0 || (uflags & ~((15ull << 32) | (1ull << 37))) != 0ull || awr_age > 0 || awr_wt > 0)) ||
       (strategy == TPTP_STRATEGY_GOAL_PREDICATES && (limit > 0 || tol != 0.0))) {
     libData->UTF8String_disown(MArgument_getUTF8String(args[0]));
     return LIBRARY_FUNCTION_ERROR;
   }
-  AtpSineOptions sine = {(float)tol, (u32)depth, (u32)generality};
+  AtpSineOptions sine = {(float)tol, (u32)depth, (u32)generality,
+                         (u8)((uflags & (1ull << 37)) != 0ull)};
   FofOrder order = {(int)lpo, (int)precedence, (int)boost};
   const int sos_modes[] = {0, FOF_SOS_DISABLED, FOF_SOS_ACTIVE_AXIOMS, FOF_SOS_ACTIVE_ALL, FOF_SOS_PASSIVE_AXIOMS};
   TptpSolveOptions options = {
@@ -577,6 +587,7 @@ static int tptp_library_solve_config(WolframLibraryData libData, mint argc,
     .bsr = (u8)((uflags & 16ull) != 0ull),
     .urr = (u8)((uflags >> 5) & 3ull),
     .der = (u8)((uflags & 128ull) != 0ull),
+    .cond = (u8)((uflags & (1ull << 36)) != 0ull),
     .no_br = (u8)((uflags & 256ull) != 0ull),
     .rev_pol = (u8)((uflags & 512ull) != 0ull),
     .kws = (u8)((uflags >> 10) & 7ull),
