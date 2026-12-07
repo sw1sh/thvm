@@ -2582,6 +2582,7 @@ typedef struct {
   const u32 *precedence;   // higher value = greater symbol; distinct
                            // symbols of equal value are incomparable
   u32        n_labels;
+  u8         total;        // 1 when precedence is injective on [0, n_labels)
 } LpoConfig;
 
 fn LpoCmp thvm_lpo(Term s, Term t, const LpoConfig *cfg);

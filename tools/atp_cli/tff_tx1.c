@@ -5,7 +5,19 @@ struct T1Local {
   I10Fun *symbol;
   I10VSet vars;
   const I10LetDef *source;
+  I10Term *inline_rhs;
 };
+
+static int t1_term_size(const I10Term *t, int limit) {
+  if (t == NULL || limit <= 0) {
+    return 1;
+  }
+  int n = 1;
+  for (int i = 0; i < t->nargs && n <= limit; i++) {
+    n += t1_term_size(t->args[i], limit - n + 1);
+  }
+  return n;
+}
 
 static void t1_type_vars(const I10Term *t, I10Vec *acc);
 
@@ -125,6 +137,9 @@ static I10Term *t1_formula_value(I10Form *formula) {
 
 static I10Term *t1_local_app(const T1Sym *s, I10Term **args) {
   const T1Local *local = s->local;
+  if (local->inline_rhs != NULL) {
+    return local->inline_rhs;
+  }
   const I10LetDef *def = local->source;
   I10Term **out = i10_alloc((size_t)(local->vars.n + 1) * sizeof(I10Term *));
   for (int i = 0; i < local->vars.n; i++) {
@@ -151,6 +166,14 @@ static void t1_let_definition(const I10LetDef *def) {
   I10Term *type = s->res != NULL ? s->res : t1_bool_type();
   if (!t1_same(rhs_type, type)) {
     i10_fail(I10_RC_INPUT, "$let definition has type %s, expected %s", t1_text(rhs_type), t1_text(type));
+  }
+  if (def->nparams == 0 && s->res != NULL && !t1_is_bool(type) &&
+      t1_term_size(rhs, 16) <= 16) {
+    T1Local *local = i10_alloc(sizeof(T1Local));
+    local->source = def;
+    local->inline_rhs = rhs;
+    s->local = local;
+    return;
   }
   I10VSet params = i10_vs_of(def->params, def->nparams);
   I10VSet vars = t1_dependencies(i10_vs_union(params, t1_term_dependencies(rhs)), type);

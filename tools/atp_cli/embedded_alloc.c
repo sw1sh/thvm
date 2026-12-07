@@ -18,6 +18,7 @@ union EmbeddedAlloc {
 static EmbeddedAlloc *g_embedded_alloc;
 static size_t g_embedded_bytes;
 static int g_embedded_active;
+static int g_embedded_oom;
 
 static void *embedded_malloc(size_t size) {
   if (!g_embedded_active) {
@@ -25,6 +26,7 @@ static void *embedded_malloc(size_t size) {
   }
   const size_t limit = (size_t)512 << 20;
   if (size > limit - g_embedded_bytes || sizeof(EmbeddedAlloc) > limit - g_embedded_bytes - size) {
+    g_embedded_oom = 1;
     return NULL;
   }
   EmbeddedAlloc *a = malloc(sizeof(*a) + size);
@@ -110,4 +112,5 @@ static void embedded_alloc_reset(void) {
     embedded_free(g_embedded_alloc + 1);
   }
   g_embedded_active = 0;
+  g_embedded_oom = 0;
 }

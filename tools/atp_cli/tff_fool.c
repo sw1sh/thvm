@@ -47,6 +47,7 @@ enum { TF_TERM, TF_BOOL, TF_HOLDS };
 typedef struct TfLet {
   I10Fun *g;
   I10VSet xs;
+  I10Term *inline_rhs;
 } TfLet;
 
 // A $o variable bound to a truth value by an expansion.
@@ -433,6 +434,9 @@ static const TfLet *tf_let_of(const I10Fun *f) {
 static I10Term *tf_app(const I10Term *t) {
   I10Term **a = tf_args(t);
   const TfLet *l = tf_let_of(t->fun);
+  if (l != NULL && l->inline_rhs != NULL) {
+    return l->inline_rhs;
+  }
   return (l != NULL) ? tf_apply(l->g, l->xs, a, t->nargs) : i10_app(t->fun, a, t->nargs);
 }
 
@@ -443,6 +447,16 @@ static TfLet *tf_let_def(const I10LetDef *d) {
   const TeSym *s = te_sym_find(name);
   int o = tf_is_o(s->res);
   int np = d->nparams;
+  if (np == 0 && !o && tf_size_term(d->rhs) <= 16) {
+    int saved = tf_open();
+    I10Term *ir = tf_term(d->rhs);
+    if (g_tf_lifts.n == saved && tf_size_term(ir) <= 16) {
+      TfLet *l = (TfLet *)i10_alloc(sizeof(TfLet));
+      l->inline_rhs = ir;
+      return l;
+    }
+    g_tf_lifts.n = saved;
+  }
   int *po = (int *)i10_alloc(sizeof(int) * (size_t)(np + 1));
   int no = 0;
   for (int j = 0; j < np; j++) {

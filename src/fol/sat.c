@@ -7399,8 +7399,14 @@ fn u8 cnf_saturation_complete(const CnfState *s) {
   if (s == NULL || s->status != ATP_QUEUE_EMPTY || g_fol_lost != 0u) {
     return 0u;
   }
-  if (s->cnf_kbo == NULL || s->cnf_lpo != NULL || s->cnf_rpo != NULL ||
-      s->cnf_wpo != NULL) {
+  if (s->cnf_rpo != NULL || s->cnf_wpo != NULL || s->fgj_on != 0u) {
+    return 0u;
+  }
+  if (s->cnf_lpo != NULL) {
+    if (!s->cnf_lpo->total) {
+      return 0u;
+    }
+  } else if (s->cnf_kbo == NULL) {
     return 0u;
   }
   if (s->cnf_select != CNF_SELECT_NONE &&

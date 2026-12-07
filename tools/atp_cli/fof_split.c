@@ -1371,6 +1371,16 @@ static struct {
   u8         valid;
 } g_fof_sine_lvl_cache;
 
+static struct {
+  u64   gen;
+  u32   count;
+  u32   ns;
+  u8    ignore_eq;
+  u32  *offsets;
+  u32  *symbols;
+  u8    valid;
+} g_fof_frel_cache;
+
 static u64 g_fof_sine_gen = 1u;
 
 static void fof_sine_cache_invalidate(void) {
@@ -1379,6 +1389,9 @@ static void fof_sine_cache_invalidate(void) {
   memset(&g_fof_sine_cone_cache, 0, sizeof g_fof_sine_cone_cache);
   free(g_fof_sine_lvl_cache.lvl);
   memset(&g_fof_sine_lvl_cache, 0, sizeof g_fof_sine_lvl_cache);
+  free(g_fof_frel_cache.offsets);
+  free(g_fof_frel_cache.symbols);
+  memset(&g_fof_frel_cache, 0, sizeof g_fof_frel_cache);
 }
 
 static u8 *fof_sine_cone(FolClause **cls, const u8 *ccnj, int ncl, int thr) {
@@ -2425,7 +2438,7 @@ static int fof_clausal_prepass_once(FolClause **cls, const u8 *ccnj, int ncl,
   u32 *kbo_p = (u32 *)malloc(sizeof(u32) * (size_t)n_labels);
   KboConfig kbo = { .weights = kbo_w, .precedence = kbo_p,
                     .n_labels = n_labels, .var_weight = 1u };
-  LpoConfig lpo = { .precedence = kbo_p, .n_labels = n_labels };
+  LpoConfig lpo = { .precedence = kbo_p, .n_labels = n_labels, .total = 1u };
   if (kbo_w != NULL && kbo_p != NULL) {
     for (u32 i = 0; i < n_labels; i++) { kbo_w[i] = 1u; kbo_p[i] = i; }
     fof_symbol_precedence(cls, ccnj, ncl, cfg->sp, cfg->spb, kbo_p, n_labels);
@@ -3605,36 +3618,64 @@ static u8 *fof_formula_relevance(int ncl, u32 mepo_limit,
     return NULL;
   }
   u32 ns = (u32)pc_nsyms + 1u;
-  u32 *offsets = calloc((size_t)count + 1u, sizeof(u32));
-  u32 *seen = calloc(ns, sizeof(u32));
+  u8 ignore_eq = (u8)(mepo_limit != 0);
+  u32 *offsets = NULL;
   u32 *symbols = NULL;
+  u8 cached_scan = (u8)(g_fof_frel_cache.valid &&
+                        g_fof_frel_cache.gen == g_fof_sine_gen &&
+                        g_fof_frel_cache.count == count &&
+                        g_fof_frel_cache.ns == ns &&
+                        g_fof_frel_cache.ignore_eq == ignore_eq);
+  u32 *seen = NULL;
   u8 *seeds = malloc(count);
   u8 *selected = malloc(count);
   u8 *clauses = NULL;
-  if (offsets == NULL || seen == NULL || seeds == NULL || selected == NULL) {
+  if (seeds == NULL || selected == NULL) {
     goto done;
   }
-  FofRelevanceScan scan = {.seen = seen, .ignore_eq = mepo_limit != 0};
   for (u32 i = 0; i < count; i++) {
-    scan.stamp = i + 1u;
-    if (!fof_relevance_scan(g_oe_form[i].formula, &scan, 0u)) {
-      goto done;
-    }
-    offsets[i + 1u] = scan.length;
     seeds[i] = (u8)(g_oe_form[i].seed ||
                     (sine != NULL && sine->included_only && g_oe_form[i].in_main));
   }
-  symbols = malloc(((size_t)scan.length + 1u) * sizeof(u32));
-  if (symbols == NULL) {
-    goto done;
-  }
-  memset(seen, 0, (size_t)ns * sizeof(u32));
-  scan = (FofRelevanceScan){.seen = seen, .symbols = symbols, .ignore_eq = mepo_limit != 0};
-  for (u32 i = 0; i < count; i++) {
-    scan.stamp = i + 1u;
-    if (!fof_relevance_scan(g_oe_form[i].formula, &scan, 0u)) {
+  if (cached_scan) {
+    offsets = g_fof_frel_cache.offsets;
+    symbols = g_fof_frel_cache.symbols;
+  } else {
+    offsets = calloc((size_t)count + 1u, sizeof(u32));
+    seen = calloc(ns, sizeof(u32));
+    if (offsets == NULL || seen == NULL) {
       goto done;
     }
+    FofRelevanceScan scan = {.seen = seen, .ignore_eq = ignore_eq};
+    for (u32 i = 0; i < count; i++) {
+      scan.stamp = i + 1u;
+      if (!fof_relevance_scan(g_oe_form[i].formula, &scan, 0u)) {
+        goto done;
+      }
+      offsets[i + 1u] = scan.length;
+    }
+    symbols = malloc(((size_t)scan.length + 1u) * sizeof(u32));
+    if (symbols == NULL) {
+      goto done;
+    }
+    memset(seen, 0, (size_t)ns * sizeof(u32));
+    scan = (FofRelevanceScan){.seen = seen, .symbols = symbols, .ignore_eq = ignore_eq};
+    for (u32 i = 0; i < count; i++) {
+      scan.stamp = i + 1u;
+      if (!fof_relevance_scan(g_oe_form[i].formula, &scan, 0u)) {
+        goto done;
+      }
+    }
+    free(g_fof_frel_cache.offsets);
+    free(g_fof_frel_cache.symbols);
+    g_fof_frel_cache.gen = g_fof_sine_gen;
+    g_fof_frel_cache.count = count;
+    g_fof_frel_cache.ns = ns;
+    g_fof_frel_cache.ignore_eq = ignore_eq;
+    g_fof_frel_cache.offsets = offsets;
+    g_fof_frel_cache.symbols = symbols;
+    g_fof_frel_cache.valid = 1u;
+    cached_scan = 1u;
   }
   AtpSineInput input = {offsets, symbols, seeds, count, ns};
   int ok = mepo_limit != 0
@@ -3668,9 +3709,11 @@ static u8 *fof_formula_relevance(int ncl, u32 mepo_limit,
 done:
   free(selected);
   free(seeds);
-  free(symbols);
+  if (!cached_scan) {
+    free(symbols);
+    free(offsets);
+  }
   free(seen);
-  free(offsets);
   return clauses;
 }
 
@@ -3879,8 +3922,11 @@ static const FofPpCfg FOF_SUP_VAMP_XTRA[] = {
    .awr_age = 1, .awr_wt = 1, .goal_tier = -1, .sine = 512, .share = 0.08},
   {.name = "vamp-x-bce", .select = CNF_SELECT_VAMP_10, .avatar = 1, .sup = 1,
    .discount = 0, .sp = FOF_SP_OCCURRENCE, .bce = 1, .fsr = 1, .der = 1,
-   .awr_age = 1, .awr_wt = 1, .goal_tier = -1, .sine = 512, .share = 0.09},
-  {.name = "vamp-x-sos-sac", .select = CNF_SELECT_MAXIMAL_NEG, .avatar = 1, .sac = 1, .sup = 1,
+   .awr_age = 1, .awr_wt = 1, .goal_tier = -1, .sine = 512, .share = 0.08},
+  {.name = "vamp-x-ott-lpo", .select = CNF_SELECT_VAMP_10, .avatar = 1, .sup = 1,
+   .discount = 0, .lpo = 1, .sp = FOF_SP_ARITY, .spb = FOF_SPB_GOAL_THEN_UNITS,
+   .fsr = 1, .der = 1, .awr_age = 1, .awr_wt = 1, .goal_tier = -1, .sine = 512, .share = 0.09},
+  {.name = "vamp-x-sos-sac", .select = CNF_SELECT_NEG_EQ_LARGEST_ANY, .avatar = 1, .sac = 1, .sup = 1,
    .discount = 1, .sos = FOF_SOS_ACTIVE_AXIOMS, .fsr = 1, .der = 1,
    .awr_age = 1, .awr_wt = 4, .goal_tier = -1, .sine = 512, .share = 0.08},
   {.name = "vamp-x-rev", .select = CNF_SELECT_MAXIMAL_NEG, .avatar = 1, .sup = 1,
@@ -3897,6 +3943,7 @@ static const FofPpCfg FOF_SUP_VAMP_XTRA[] = {
    .awr_age = 1, .awr_wt = 1024, .goal_tier = -1, .sine = -1, .input_eq_resolution = 1u,
    .formula_sine = &FOF_SINE_X_SD20, .share = 0.07},
 };
+static const AtpSineOptions FOF_SINE_X_SD1  = {1.0f, 1u,  0u, 0u};
 static const AtpSineOptions FOF_SINE_X_SD2  = {1.0f, 2u,  0u, 0u};
 static const AtpSineOptions FOF_SINE_X_SGT4 = {1.0f, 0u,  4u, 0u};
 static const AtpSineOptions FOF_SINE_X_ST3  = {3.0f, 1u,  0u, 0u};
@@ -3906,27 +3953,31 @@ static const FofPpCfg FOF_SUP_SINE_XTRA[] = {
   {.name = "vamp-sx-s10", .select = CNF_SELECT_VAMP_10, .avatar = 1, .sup = 1,
    .discount = 1, .s2a = 10000, .fsr = 1, .awr_age = 1, .awr_wt = 1,
    .goal_tier = -1, .sine = -1, .input_eq_resolution = 1u,
-   .formula_sine = &FOF_SINE_X_ST3, .share = 0.20},
+   .formula_sine = &FOF_SINE_X_ST3, .share = 0.18},
+  {.name = "vamp-sx-sossac", .select = CNF_SELECT_NEG_EQ_LARGEST_ANY, .avatar = 1, .sac = 1, .sup = 1,
+   .discount = 1, .sos = FOF_SOS_ACTIVE_AXIOMS, .fsr = 1, .der = 1,
+   .awr_age = 1, .awr_wt = 4, .goal_tier = -1, .sine = -1, .input_eq_resolution = 1u,
+   .formula_sine = &FOF_SINE_X_SD1, .share = 0.16},
   {.name = "vamp-sx-thf", .select = CNF_SELECT_NEG_EQ_LARGEST_ANY, .avatar = 1, .sac = 1, .sup = 1,
    .discount = 1, .lrs = 1, .sos = FOF_SOS_ACTIVE_AXIOMS, .urr = 1, .fsr = 1, .der = 1,
    .awr_age = 1, .awr_wt = 1, .goal_tier = -1, .sine = -1, .input_eq_resolution = 1u,
-   .formula_sine = &FOF_SINE_X_SD2, .share = 0.20},
+   .formula_sine = &FOF_SINE_X_SD2, .share = 0.16},
   {.name = "vamp-sx-lrsrev", .select = CNF_SELECT_MAXIMAL_NEG, .avatar = 1, .sup = 1,
    .discount = 1, .lrs = 1, .rev_pol = 1, .fsr = 1,
    .awr_age = 1, .awr_wt = 1, .goal_tier = -1, .sine = -1, .input_eq_resolution = 1u,
-   .formula_sine = &FOF_SINE_X_SD20, .share = 0.18},
+   .formula_sine = &FOF_SINE_X_SD20, .share = 0.14},
   {.name = "vamp-sx-lpo", .select = CNF_SELECT_VAMP_10, .avatar = 1, .sup = 1,
    .discount = 1, .lrs = 1, .lpo = 1, .sp = FOF_SP_ARITY, .fsr = 1, .der = 1,
    .awr_age = 2, .awr_wt = 3, .goal_tier = -1, .sine = -1, .input_eq_resolution = 1u,
-   .formula_sine = &FOF_SINE_X_SGT4, .share = 0.16},
+   .formula_sine = &FOF_SINE_X_SGT4, .share = 0.14},
   {.name = "vamp-sx-sos", .select = CNF_SELECT_VAMP_10, .avatar = 1, .sup = 1,
    .discount = 1, .lrs = 1, .sos = FOF_SOS_ACTIVE_AXIOMS, .fsr = 1, .der = 1,
    .awr_age = 1, .awr_wt = 1, .goal_tier = -1, .sine = -1, .input_eq_resolution = 1u,
-   .formula_sine = &FOF_SINE_X_SD2, .share = 0.14},
+   .formula_sine = &FOF_SINE_X_SD2, .share = 0.12},
   {.name = "vamp-sx-slsq", .select = CNF_SELECT_VAMP_10, .avatar = 0, .sup = 1,
    .discount = 1, .lrs = 1, .s2a = 10000, .slsq = 1, .fsr = 1, .der = 1,
    .awr_age = 1, .awr_wt = 1, .goal_tier = -1, .sine = -1, .input_eq_resolution = 1u,
-   .formula_sine = &FOF_SINE_X_ST5, .share = 0.12},
+   .formula_sine = &FOF_SINE_X_ST5, .share = 0.10},
 };
 // Vampire 5.0.1 tha=off slices for TFA and TXF arithmetic problems.
 static const FofPpCfg FOF_SUP_TFA_NOAX[] = {
