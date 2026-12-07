@@ -210,6 +210,7 @@ fn CnfState *cnf_init(u32 step_cap) {
   if (s == NULL) return NULL;
   s->cap = CNF_DEFAULT_CAP;
   s->clauses = (FolClause **)calloc(s->cap, sizeof(FolClause *));
+  s->cage    = (u32 *)calloc(s->cap, sizeof(u32));
   s->cweight = (u32 *)calloc(s->cap, sizeof(u32));
   s->cpri    = (u32 *)calloc(s->cap, sizeof(u32));
   s->cmask   = (u64 *)calloc(s->cap, sizeof(u64));
@@ -232,6 +233,8 @@ fn CnfState *cnf_init(u32 step_cap) {
   s->passive = (u32 *)calloc(s->cap_passive, sizeof(u32));
   s->cap_pheap = CNF_DEFAULT_CAP;
   s->pheap = (u32 *)calloc(s->cap_pheap, sizeof(u32));
+  s->cap_apq = CNF_DEFAULT_CAP;
+  s->apq = (u32 *)calloc(s->cap_apq, sizeof(u32));
   s->cap_ueq = CNF_DEFAULT_CAP;
   s->ueq = (u32 *)calloc(s->cap_ueq, sizeof(u32));
   s->ueq_lhs = (Term *)calloc(s->cap_ueq, sizeof(Term));
@@ -241,23 +244,23 @@ fn CnfState *cnf_init(u32 step_cap) {
   s->trace = (FolTrace *)calloc(s->trace_cap, sizeof(FolTrace));
   s->cap_deferred = CNF_DEFAULT_CAP;
   s->deferred_free = (FolClause **)calloc(s->cap_deferred, sizeof(FolClause *));
-  if (s->clauses == NULL || s->cweight == NULL || s->cpri == NULL ||
+  if (s->clauses == NULL || s->cage == NULL || s->cweight == NULL || s->cpri == NULL ||
       s->cmask == NULL ||
       s->cpicked == NULL || s->csel == NULL || s->cmaxlits == NULL ||
       s->celig_valid == NULL || s->cgoal == NULL || s->cfrozen == NULL ||
       s->cnvars == NULL || s->cassume == NULL || s->cguard == NULL ||
       s->parked == NULL || s->cstale == NULL ||
       s->active == NULL || s->passive == NULL ||
-      s->pheap == NULL || s->ueq == NULL ||
+      s->pheap == NULL || s->apq == NULL || s->ueq == NULL ||
       s->ueq_lhs == NULL || s->ueq_rhs == NULL || s->ueq_lhs_mask == NULL ||
       s->trace == NULL ||
       s->deferred_free == NULL) {
-    free(s->clauses); free(s->cweight); free(s->cpri); free(s->cmask); free(s->cpicked);
+    free(s->clauses); free(s->cage); free(s->cweight); free(s->cpri); free(s->cmask); free(s->cpicked);
     free(s->csel); free(s->cmaxlits); free(s->celig_valid); free(s->cgoal);
     free(s->csine); free(s->s2a_sym_slvl);
     free(s->cfrozen); free(s->cnvars); free(s->cassume); free(s->cguard);
     free(s->parked); free(s->cstale);
-    free(s->active); free(s->passive); free(s->pheap); free(s->ueq);
+    free(s->active); free(s->passive); free(s->pheap); free(s->apq); free(s->ueq);
     free(s->ueq_lhs); free(s->ueq_rhs); free(s->ueq_lhs_mask);
     free(s->trace); free(s->deferred_free); free(s);
     return NULL;
@@ -355,6 +358,7 @@ fn void cnf_free(CnfState *s) {
     if (s->deferred_free[i] != NULL) fol_clause_free(s->deferred_free[i]);
   }
   free(s->clauses);
+  free(s->cage);
   free(s->cweight);
   free(s->cpri);
   free(s->cmask);
@@ -386,6 +390,7 @@ fn void cnf_free(CnfState *s) {
   free(s->active);
   free(s->passive);
   free(s->pheap);
+  free(s->apq);
   free(s->ueq);
   free(s->ueq_lhs);
   free(s->ueq_rhs);
@@ -669,6 +674,46 @@ static u32 cnf_pq_pop(CnfState *s) {
   return top;
 }
 
+static u8 cnf_apq_less(const CnfState *s, u32 a, u32 b) {
+  if (s->cage[a] != s->cage[b]) return (s->cage[a] < s->cage[b]) ? 1u : 0u;
+  if (s->cpri[a] != s->cpri[b]) return (s->cpri[a] < s->cpri[b]) ? 1u : 0u;
+  return (a < b) ? 1u : 0u;
+}
+
+static void cnf_apq_push(CnfState *s, u32 id) {
+  if (s->n_apq >= s->cap_apq) {
+    cnf_grow(&s->cap_apq, (u8 **)&s->apq, sizeof(u32));
+    if (s->n_apq >= s->cap_apq) return;
+  }
+  u32 i = s->n_apq++;
+  s->apq[i] = id;
+  while (i > 0u) {
+    u32 parent = (i - 1u) / 2u;
+    if (!cnf_apq_less(s, s->apq[i], s->apq[parent])) break;
+    u32 tmp = s->apq[i]; s->apq[i] = s->apq[parent]; s->apq[parent] = tmp;
+    i = parent;
+  }
+}
+
+static u32 cnf_apq_pop(CnfState *s) {
+  if (s->n_apq == 0u) return ~0u;
+  u32 top = s->apq[0];
+  s->n_apq--;
+  if (s->n_apq > 0u) {
+    s->apq[0] = s->apq[s->n_apq];
+    u32 i = 0u;
+    for (;;) {
+      u32 l = 2u * i + 1u, r = l + 1u, m = i;
+      if (l < s->n_apq && cnf_apq_less(s, s->apq[l], s->apq[m])) m = l;
+      if (r < s->n_apq && cnf_apq_less(s, s->apq[r], s->apq[m])) m = r;
+      if (m == i) break;
+      u32 tmp = s->apq[i]; s->apq[i] = s->apq[m]; s->apq[m] = tmp;
+      i = m;
+    }
+  }
+  return top;
+}
+
 // s2a (Vampire sine_to_age): max SInE level over a term's TAG_CTR
 // symbols; a goal-unreachable symbol (or one past the table) contributes
 // ATP_S2A_REMOTE_LVL.  Variables contribute 0.
@@ -798,6 +843,8 @@ static i32 cnf_add_clause_traced(CnfState *s, FolClause *c,
     u32 nc = s->cap * 2u;
     void *na = realloc(s->clauses, (size_t)nc * sizeof(FolClause *));
     if (na != NULL) s->clauses = (FolClause **)na;
+    void *ng_age = realloc(s->cage, (size_t)nc * sizeof(u32));
+    if (ng_age != NULL) s->cage = (u32 *)ng_age;
     void *nw = realloc(s->cweight, (size_t)nc * sizeof(u32));
     if (nw != NULL) s->cweight = (u32 *)nw;
     void *nq = realloc(s->cpri, (size_t)nc * sizeof(u32));
@@ -851,7 +898,7 @@ static i32 cnf_add_clause_traced(CnfState *s, FolClause *c,
         for (u32 i = s->n; i < nc; i++) { s->cact[i] = 0u; s->cstamp[i] = 0u; }
       }
     }
-    if (na == NULL || nw == NULL || nq == NULL || nm == NULL || np == NULL ||
+    if (na == NULL || ng_age == NULL || nw == NULL || nq == NULL || nm == NULL || np == NULL ||
         ns == NULL || nx == NULL || nv == NULL || ng == NULL ||
         nf == NULL || nn == NULL || nu == NULL || nb == NULL || nl == NULL ||
         (s->corpse != NULL && nd == NULL)) {
@@ -880,6 +927,15 @@ static i32 cnf_add_clause_traced(CnfState *s, FolClause *c,
   u8 goal = 0u;
   if (parent_a != FOL_NO_PARENT && s->cgoal[parent_a]) goal = 1u;
   if (parent_b != FOL_NO_PARENT && s->cgoal[parent_b]) goal = 1u;
+  u32 age = 0u;
+  if (rule == FOL_INF_SPLIT && parent_a != FOL_NO_PARENT) {
+    age = s->cage[parent_a];
+  } else if (rule != FOL_INF_INPUT) {
+    u32 a_age = (parent_a != FOL_NO_PARENT) ? s->cage[parent_a] : 0u;
+    u32 b_age = (parent_b != FOL_NO_PARENT) ? s->cage[parent_b] : 0u;
+    age = (a_age > b_age ? a_age : b_age) + 1u;
+  }
+  s->cage[id]    = age;
   s->cassume[id] = asum;
   s->cguard[id]  = 0u;
   u32 w = cnf_clause_weight(c);
@@ -917,6 +973,9 @@ static i32 cnf_add_clause_traced(CnfState *s, FolClause *c,
   }
   s->passive[s->n_passive++] = id;   // age (FIFO) lane
   cnf_pq_push(s, id);                // pick-best lane
+  if (s->age_depth) {
+    cnf_apq_push(s, id);
+  }
   return (i32)id;
 }
 
@@ -1469,6 +1528,9 @@ static void cnf_model_adopt(CnfState *s, const signed char *m) {
     if (!cnf_is_active(s, id)) { s->parked[keep++] = id; continue; }
     u32 heap0 = s->n_pheap;
     cnf_pq_push(s, id);
+    if (s->age_depth) {
+      cnf_apq_push(s, id);
+    }
     u8 queued = (s->n_pheap > heap0) ? 1u : 0u;
     if (s->n_passive >= s->cap_passive)
       cnf_grow(&s->cap_passive, (u8 **)&s->passive, sizeof(u32));
@@ -1735,6 +1797,9 @@ static i32 cnf_store_new(CnfState *s, FolClause *c, FolInference rule,
     // is only SMALLER, so correct it by re-pushing -- the stale
     // duplicate is skipped via cpicked when it surfaces later.
     cnf_pq_push(s, (u32)id);
+    if (s->age_depth) {
+      cnf_apq_push(s, (u32)id);
+    }
   }
   return id;
 }
@@ -1843,6 +1908,31 @@ fn void cnf_set_no_br(CnfState *s, u8 on) {
     s->no_br = on ? 1u : 0u;
   }
 }
+fn void cnf_set_rev_pol(CnfState *s, u8 on) {
+  if (s != NULL) {
+    s->rev_pol = on ? 1u : 0u;
+    cnf_elig_invalidate(s);
+  }
+}
+fn void cnf_set_age_depth(CnfState *s, u8 on) {
+  if (s != NULL) {
+    u8 want = on ? 1u : 0u;
+    if (want && !s->age_depth) {
+      s->n_apq = 0u;
+      for (u32 i = 0; i < s->n; i++) {
+        if (s->clauses[i] != NULL && !s->cpicked[i]) {
+          cnf_apq_push(s, i);
+        }
+      }
+    }
+    s->age_depth = want;
+  }
+}
+fn void cnf_set_nwc10(CnfState *s, u32 nwc10) {
+  if (s != NULL) {
+    s->nwc10 = nwc10;
+  }
+}
 fn void cnf_set_awr(CnfState *s, u32 age, u32 wt) { if (s) { s->awr_age = age; s->awr_wt = wt; } }
 fn void cnf_set_lrs(CnfState *s, u8 on) { if (s) { s->lrs_on = on; s->lrs_wcap = ~0u; } }
 
@@ -1945,6 +2035,11 @@ static void cnf_reclaim_consider(CnfState *s, u32 n_before,
 // Pick a selected literal of `c` under the state's selection
 // policy.  Returns the literal index or ~0u when the policy says
 // "fall back to maximal literals".
+static inline u8 cnf_sel_sign(const CnfState *s, FolLit lit) {
+  if (!s->rev_pol || fol_atom_is_eq(lit.atom)) return lit.sign;
+  return (u8)(1u - lit.sign);
+}
+
 static u32 cnf_select_lit(const CnfState *s, const FolClause *c, u64 max_mask) {
   if (s == NULL || c == NULL || s->cnf_select == CNF_SELECT_NONE) return ~0u;
   switch (s->cnf_select) {
@@ -1952,14 +2047,14 @@ static u32 cnf_select_lit(const CnfState *s, const FolClause *c, u64 max_mask) {
     case CNF_SELECT_POSITIVE: {
       u8 want_sign = (s->cnf_select == CNF_SELECT_NEGATIVE) ? 1u : 0u;
       for (u32 i = 0; i < c->n_lits; i++) {
-        if (c->lits[i].sign == want_sign) return i;
+        if (cnf_sel_sign(s, c->lits[i]) == want_sign) return i;
       }
       return ~0u;
     }
     case CNF_SELECT_NEG_LARGEST: {
       u32 best = ~0u, best_w = 0u;
       for (u32 i = 0; i < c->n_lits; i++) {
-        if (c->lits[i].sign != 1u) continue;
+        if (cnf_sel_sign(s, c->lits[i]) != 1u) continue;
         u32 w = cnf_term_symcount(c->lits[i].atom);
         if (best == ~0u || w > best_w) { best = i; best_w = w; }
       }
@@ -1970,13 +2065,13 @@ static u32 cnf_select_lit(const CnfState *s, const FolClause *c, u64 max_mask) {
     case CNF_SELECT_ALL_NEG_LARGEST: {
       if (s->cnf_select == CNF_SELECT_ALL_NEG_LARGEST) {
         for (u32 i = 0; i < c->n_lits; i++) {
-          if (c->lits[i].sign == 0u) return ~0u;
+          if (cnf_sel_sign(s, c->lits[i]) == 0u) return ~0u;
         }
       }
       u32 best = ~0u, best_w = 0u;
       u8 best_eq = 0u;
       for (u32 i = 0; i < c->n_lits; i++) {
-        if (c->lits[i].sign != 1u) continue;
+        if (cnf_sel_sign(s, c->lits[i]) != 1u) continue;
         if (s->cnf_select == CNF_SELECT_MAXIMAL_NEG &&
             i < 64u && ((max_mask >> i) & 1ull) == 0ull) {
           continue;
@@ -2000,7 +2095,7 @@ static u32 cnf_select_lit(const CnfState *s, const FolClause *c, u64 max_mask) {
       u8 best_pos = 0u;
       for (u32 i = 0; i < c->n_lits; i++) {
         u32 w = cnf_term_symcount(c->lits[i].atom);
-        u8 pos = (u8)(c->lits[i].sign == 0u);
+        u8 pos = (u8)(cnf_sel_sign(s, c->lits[i]) == 0u);
         if (best == ~0u || w > best_w || (w == best_w && pos > best_pos)) {
           best = i;
           best_w = w;
@@ -2016,7 +2111,7 @@ static u32 cnf_select_lit(const CnfState *s, const FolClause *c, u64 max_mask) {
       u32 best = ~0u, best_w = 0u;
       u8 best_eq = 0u, best_neg = 0u;
       for (u32 i = 0; i < c->n_lits; i++) {
-        u8 neg = c->lits[i].sign;
+        u8 neg = cnf_sel_sign(s, c->lits[i]);
         u8 is_eq = (u8)(neg && fol_atom_is_eq(c->lits[i].atom));
         u32 w = cnf_term_symcount(c->lits[i].atom);
         if (best == ~0u || is_eq > best_eq ||
@@ -3764,14 +3859,12 @@ static void cnf_gen_paramod(CnfState *s, u32 eq_id, u32 target_id) {
   const FolClause *tgt = s->clauses[target_id];
   if (eqc == NULL || tgt == NULL) return;
   cnf_elig_ensure(s, eq_id);
-  u32 sel_e = s->csel[eq_id];
-  if (sel_e != ~0u && eqc->lits[sel_e].sign == 1u) return;
   const FolOrd ord = { .cmp = cnf_ord_cmp, .ctx = s, .into_eq = s->sup_on };
   const FolOrd *pord = cnf_has_ordering(s) ? &ord : NULL;
   for (u32 i = 0; i < eqc->n_lits; i++) {
     if (eqc->lits[i].sign != 0u) continue;          // positive equalities only
     if (!fol_atom_is_eq(eqc->lits[i].atom)) continue;
-    if (i < 64u && ((s->cmaxlits[eq_id] >> i) & 1ull) == 0ull) continue;
+    if (!cnf_elig(s, eq_id, i)) continue;
     // Ordering gate on the equation's own sides: only rewrite from a
     // side that is not strictly smaller.  KBO stability under
     // substitution makes the pre-unification check a sound
@@ -3866,15 +3959,13 @@ static void cnf_gen_eq_factoring(CnfState *s, u32 c_id) {
 // selection must not have picked a negative literal, and some
 // positive equality literal must be maximal (indexes past the
 // 64-bit eligibility mask count as maximal, like cnf_gen_paramod).
-static u8 cnf_clause_is_peq(const CnfState *s, u32 id) {
+static u8 cnf_clause_is_peq(CnfState *s, u32 id) {
   const FolClause *c = s->clauses[id];
   if (c == NULL) return 0u;
-  u32 sel = s->csel[id];
-  if (sel != ~0u && c->lits[sel].sign == 1u) return 0u;
   for (u32 i = 0; i < c->n_lits; i++) {
     if (c->lits[i].sign != 0u) continue;
     if (!fol_atom_is_eq(c->lits[i].atom)) continue;
-    if (i < 64u && ((s->cmaxlits[id] >> i) & 1ull) == 0ull) continue;
+    if (!cnf_elig(s, id, i)) continue;
     return 1u;
   }
   return 0u;
@@ -3946,7 +4037,7 @@ static void cnf_idx_activate(CnfState *s, u32 id) {
     u8 pushed_var = 0u;
     for (u32 i = 0; i < c->n_lits && s->idx_on; i++) {
       if (c->lits[i].sign != 0u || !fol_atom_is_eq(c->lits[i].atom)) continue;
-      if (i < 64u && ((s->cmaxlits[id] >> i) & 1ull) == 0ull) continue;
+      if (!cnf_elig(s, id, i)) continue;
       Term es = term_ctr_at(c->lits[i].atom, 0u);
       Term et = term_ctr_at(c->lits[i].atom, 1u);
       u8 allow_fwd = 1u, allow_rev = 1u;
@@ -4169,7 +4260,7 @@ static u8 cnf_idx_partners(CnfState *s, u32 given_id, u32 active_snapshot) {
   if (s->cpeq[given_id]) {
     for (u32 i = 0; i < g->n_lits; i++) {
       if (g->lits[i].sign != 0u || !fol_atom_is_eq(g->lits[i].atom)) continue;
-      if (i < 64u && ((s->cmaxlits[given_id] >> i) & 1ull) == 0ull) continue;
+      if (!cnf_elig(s, given_id, i)) continue;
       Term es = term_ctr_at(g->lits[i].atom, 0u);
       Term et = term_ctr_at(g->lits[i].atom, 1u);
       u8 allow_fwd = 1u, allow_rev = 1u;
@@ -4307,6 +4398,16 @@ static u32 cnf_pop_passive(CnfState *s) {
     }
     if (best_k != ~0u) {
       u32 id = s->passive[best_k];
+      s->cpicked[id] = 1u;
+      return id;
+    }
+  } else if (s->age_depth) {
+    for (;;) {
+      u32 id = cnf_apq_pop(s);
+      if (id == ~0u) break;
+      if (s->clauses[id] == NULL || s->cpicked[id]) continue;
+      if (cnf_lrs_discard(s, id)) continue;
+      if (!cnf_is_active(s, id) && cnf_park(s, id)) continue;
       s->cpicked[id] = 1u;
       return id;
     }

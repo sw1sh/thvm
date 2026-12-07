@@ -3013,6 +3013,10 @@ typedef struct {
   u32        *pheap;
   u32         n_pheap;
   u32         cap_pheap;
+  u32        *apq;            // derivation-depth age heap (keyed by (cage, cpri, id))
+  u32         n_apq;
+  u32         cap_apq;
+  u32        *cage;           // per-clause derivation depth (0 for inputs)
   u32        *cweight;        // per-clause symbol-count weight (parallel to clauses)
   u32        *cpri;           // pick-best heap key: weight, plus a large
                               // penalty for clauses with NO conjecture
@@ -3086,6 +3090,8 @@ typedef struct {
   u8          urr_mode;      // unit-resulting resolution: 0 off, 1 ec_only, 2 full
   u8          der;           // destructive equality resolution (X != t | C => C{X->t})
   u8          no_br;         // disable non-URR binary resolution (Vampire -br off)
+  u8          rev_pol;       // reverse polarity on non-equality literals in selection (Vampire -s)
+  u8          age_depth;     // derivation-depth age queue: (age, pri, id) min-heap instead of FIFO
   // Active unit positive equalities (the demod rule list): ids append
   // when such a clause moves to active; slots NULLed by backward
   // subsumption are skipped lazily.
@@ -3330,6 +3336,9 @@ fn void      cnf_set_bsr(CnfState *s, u8 on);
 fn void      cnf_set_urr(CnfState *s, u8 mode);
 fn void      cnf_set_der(CnfState *s, u8 on);
 fn void      cnf_set_no_br(CnfState *s, u8 on);
+fn void      cnf_set_rev_pol(CnfState *s, u8 on);
+fn void      cnf_set_age_depth(CnfState *s, u8 on);
+fn void      cnf_set_nwc10(CnfState *s, u32 nwc10);
 fn u32       cnf_der_inputs(CnfState *s);
 // Age:weight ratio of given-clause selection: `age` oldest-first picks
 // then `wt` lightest-first picks, repeating.  0:0 restores age_ratio.

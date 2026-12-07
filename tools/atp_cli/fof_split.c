@@ -1555,6 +1555,71 @@ static void fof_symbol_precedence(FolClause **clauses, const u8 *goals, int coun
   free(keys);
 }
 
+enum {
+  FOF_KWS_CONSTANT = 0,
+  FOF_KWS_ARITY = 1,
+  FOF_KWS_INV_ARITY = 2,
+  FOF_KWS_ARITY_SQUARED = 3,
+  FOF_KWS_PRECEDENCE = 4,
+};
+
+// Assign admissible KBO symbol weights (all >= var_weight == 1) according to
+// Vampire's kbo_weight_generation_scheme (kws).
+static void fof_kbo_weights(FolClause **clauses, int count, u8 kws,
+                            const u32 *prec, u32 *weights, u32 n_labels) {
+  if (kws == FOF_KWS_CONSTANT || n_labels == 0u) return;
+  FofSymbolStats *stats = (FofSymbolStats *)calloc(n_labels, sizeof(*stats));
+  if (stats == NULL) return;
+  for (int i = 0; i < count; i++) {
+    FolClause *clause = clauses[i];
+    for (u32 j = 0; j < clause->n_lits; j++) {
+      fof_census_term(clause->lits[j].atom, stats, 0u, n_labels);
+    }
+  }
+  if (kws == FOF_KWS_PRECEDENCE) {
+    // Compact rank over occurring symbols only so weights stay bounded and
+    // strictly monotonic with precedence.
+    u32 n_occ = 0u;
+    for (u32 i = 0; i < n_labels; i++) {
+      if (stats[i].frequency > 0u) n_occ++;
+    }
+    u64 *keys = (u64 *)malloc((size_t)(n_occ + 1u) * sizeof(*keys));
+    if (keys != NULL) {
+      u32 k = 0u;
+      for (u32 i = 0; i < n_labels; i++) {
+        if (stats[i].frequency > 0u) {
+          keys[k++] = ((u64)prec[i] << 32) | (u64)i;
+        }
+      }
+      qsort(keys, k, sizeof(*keys), fof_u64_cmp);
+      for (u32 r = 0u; r < k; r++) {
+        u32 sym = (u32)(keys[r] & 0xFFFFFFFFu);
+        weights[sym] = r + 1u;
+      }
+      free(keys);
+    }
+    free(stats);
+    return;
+  }
+  u32 max_arity = 0u;
+  for (u32 i = 0; i < n_labels; i++) {
+    if (stats[i].frequency > 0u && stats[i].arity > max_arity) {
+      max_arity = stats[i].arity;
+    }
+  }
+  for (u32 i = 0; i < n_labels; i++) {
+    if (stats[i].frequency == 0u) continue;
+    u32 a = stats[i].arity;
+    switch (kws) {
+      case FOF_KWS_ARITY:         weights[i] = a + 1u; break;
+      case FOF_KWS_INV_ARITY:     weights[i] = (max_arity - a) + 1u; break;
+      case FOF_KWS_ARITY_SQUARED: weights[i] = a * a + 1u; break;
+      default: break;
+    }
+  }
+  free(stats);
+}
+
 // Floor on the pre-pass share of the remaining wall (fof_prepass_run).
 static double g_fof_pp_min_frac = 0.0;
 
@@ -1590,6 +1655,10 @@ typedef struct {
   u8     urr;         // 0 off, 1 empty-clause URR, 2 full URR
   u8     der;         // 1 destructive equality resolution (X != t | C => C{X->t})
   u8     no_br;       // 1 disable binary resolution (use with URR, Vampire -br off)
+  u8     rev_pol;     // 1 reverse polarity of non-equality literals in selection
+  u8     kws;         // KBO weight scheme (FOF_KWS_*)
+  u8     age_depth;   // 1 derivation-depth age queue ((age, pri, id) min-heap)
+  u32    nwc10;       // non-goal weight coefficient x10 (0 = engine default)
   u8     input_eq_resolution;
   int    sos;         // 0 engine default, or an explicit FOF_SOS mode
   u8     unfold_defs; // 1 unfold non-recursive function definitions before saturation
@@ -1681,6 +1750,16 @@ static void fof_apply_cli_overrides(FofPpCfg *c) {
   if (getenv("THVM_FOL_BR") != NULL) {
     c->no_br = fof_env_long("THVM_FOL_BR", 1) == 0;
   }
+  if (getenv("THVM_FOL_REV_POL") != NULL) {
+    c->rev_pol = fof_env_long("THVM_FOL_REV_POL", c->rev_pol) != 0;
+  }
+  if (getenv("THVM_FOL_KWS") != NULL) {
+    long kws = fof_env_long("THVM_FOL_KWS", c->kws);
+    if (kws >= 0 && kws <= FOF_KWS_PRECEDENCE) c->kws = (u8)kws;
+  }
+  if (getenv("THVM_FOL_AGE_DEPTH") != NULL) {
+    c->age_depth = fof_env_long("THVM_FOL_AGE_DEPTH", c->age_depth) != 0;
+  }
   const char *awr = getenv("THVM_FOL_AWR");
   unsigned a = 0, w = 0;
   if (awr != NULL && sscanf(awr, "%u:%u", &a, &w) == 2) {
@@ -1704,6 +1783,10 @@ static void fof_pp_cfg_env(FofPpCfg *c) {
   c->urr = (urr == 1 || urr == 2) ? (u8)urr : 0u;
   c->der = fof_env_long("THVM_FOL_DER", 0) != 0;
   c->no_br = fof_env_long("THVM_FOL_BR", 1) == 0;
+  c->rev_pol = fof_env_long("THVM_FOL_REV_POL", 0) != 0;
+  long kws = fof_env_long("THVM_FOL_KWS", 0);
+  c->kws = (kws >= 0 && kws <= FOF_KWS_PRECEDENCE) ? (u8)kws : 0u;
+  c->age_depth = fof_env_long("THVM_FOL_AGE_DEPTH", 0) != 0;
   FofOrder order = fof_order_env();
   fof_apply_order(c, &order);
   const char *awr = getenv("THVM_FOL_AWR");
@@ -1854,15 +1937,28 @@ static int fof_clausal_prepass_once(FolClause **cls, const u8 *ccnj, int ncl,
   cnf_set_urr(s, cfg->urr);
   cnf_set_der(s, cfg->der);
   cnf_set_no_br(s, cfg->no_br);
+  cnf_set_rev_pol(s, cfg->rev_pol);
+  cnf_set_age_depth(s, cfg->age_depth);
+  if (cfg->nwc10 != 0u) cnf_set_nwc10(s, cfg->nwc10);
+  u8 kws_mode = cfg->kws;
 #else
   long bsr = (getenv("THVM_FOL_BSR") != NULL) ? fof_env_long("THVM_FOL_BSR", 0) : cfg->bsr;
   long urr = (getenv("THVM_FOL_URR") != NULL) ? fof_env_long("THVM_FOL_URR", 0) : cfg->urr;
   long der = (getenv("THVM_FOL_DER") != NULL) ? fof_env_long("THVM_FOL_DER", 0) : cfg->der;
   long no_br = (getenv("THVM_FOL_BR") != NULL) ? (fof_env_long("THVM_FOL_BR", 1) == 0) : cfg->no_br;
+  long rev_pol = (getenv("THVM_FOL_REV_POL") != NULL) ? fof_env_long("THVM_FOL_REV_POL", 0) : cfg->rev_pol;
+  long kws_env = (getenv("THVM_FOL_KWS") != NULL) ? fof_env_long("THVM_FOL_KWS", 0) : cfg->kws;
+  long age_depth = (getenv("THVM_FOL_AGE_DEPTH") != NULL) ? fof_env_long("THVM_FOL_AGE_DEPTH", 0) : cfg->age_depth;
+  u8 kws_mode = (kws_env >= 0 && kws_env <= FOF_KWS_PRECEDENCE) ? (u8)kws_env : 0u;
   cnf_set_bsr(s, (u8)(bsr != 0));
   cnf_set_urr(s, (urr == 1 || urr == 2) ? (u8)urr : 0u);
   cnf_set_der(s, (u8)(der != 0));
   cnf_set_no_br(s, (u8)(no_br != 0));
+  cnf_set_rev_pol(s, (u8)(rev_pol != 0));
+  cnf_set_age_depth(s, (u8)(age_depth != 0));
+  if (getenv("THVM_FOL_NWC") == NULL && cfg->nwc10 != 0u) {
+    cnf_set_nwc10(s, cfg->nwc10);
+  }
 #endif
   cnf_set_awr(s, cfg->awr_age, cfg->awr_wt);
   if (cfg->goal_tier >= 0) s->goal_tier = (u32)cfg->goal_tier;
@@ -1892,6 +1988,7 @@ static int fof_clausal_prepass_once(FolClause **cls, const u8 *ccnj, int ncl,
   if (kbo_w != NULL && kbo_p != NULL) {
     for (u32 i = 0; i < n_labels; i++) { kbo_w[i] = 1u; kbo_p[i] = i; }
     fof_symbol_precedence(cls, ccnj, ncl, cfg->sp, cfg->spb, kbo_p, n_labels);
+    fof_kbo_weights(cls, ncl, kws_mode, kbo_p, kbo_w, n_labels);
     cnf_set_kbo(s, &kbo);
     if (cfg->lpo) {
       cnf_set_lpo(s, &lpo);
@@ -3564,7 +3661,8 @@ static void tp_fof_load(TpProblem *tp, const char *text) {
     }
     if (pc_nsyms >= pc_sym_limit - 1) tp_giveup("problem exceeds symbol bound");
     int is_conj = (strcmp(rolebuf, "conjecture") == 0);
-    int conj_mark = is_conj || (strcmp(rolebuf, "negated_conjecture") == 0);
+    int conj_mark = is_conj || (strcmp(rolebuf, "negated_conjecture") == 0) ||
+                    (strcmp(rolebuf, "hypothesis") == 0);
     if (is_conj) {
       if (++n_conjectures > 1) tp_giveup("multiple conjecture records");
       g_cli_fof_conjecture = 1;

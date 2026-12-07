@@ -277,6 +277,21 @@ step as equality resolution.
 `"BinaryResolution" -> False` suppresses ordinary binary resolution so
 clause-level resolution runs solely through unit-resulting resolution (as
 in Vampire's `br=off` mode).
+`"ReversePolarity" -> True` flips the polarity of non-equality literals
+when applying `"LiteralSelection"`, matching Vampire's negative selection
+numbers (`-10`, `-1002`, `-1010`).
+`"KBOWeightScheme"` assigns admissible KBO symbol weights: `"Constant"`
+(all weights 1, default), `"Arity"` (`arity + 1`), `"InverseArity"`,
+`"AritySquared"` (`arity^2 + 1`), or `"Precedence"` (compact rank along
+the symbol precedence).
+`"AgeQueue"` selects how age-lane picks order passive clauses: `"FIFO"`
+(insertion order, default) or `"DerivationDepth"` (Vampire's
+`(derivationDepth, priority, id)` min-heap, where all input clauses have
+depth 0 so light goal and hypothesis clauses activate before heavy axioms).
+`"NonGoalWeightCoefficient"` sets a multiplicative priority weight on
+clauses with no conjecture ancestry (from `0.1` to `400`, e.g. `2.0`,
+matching Vampire's `nwc`), replacing the default additive non-goal tier
+penalty.
 
 `"SetOfSupport" -> "Passive"` keeps the background input clauses in
 the passive queue. Inferences still require a parent derived from the

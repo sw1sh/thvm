@@ -992,10 +992,23 @@ VerificationTest[
             FailureQ[TFindProof["TPTP" -> prob, "Status",
                 Method -> {"Clausal", "DestructiveEqualityResolution" -> "Invalid"}]],
             FailureQ[TFindProof["TPTP" -> prob, "Status",
-                Method -> {"Clausal", "BinaryResolution" -> "Invalid"}]]
+                Method -> {"Clausal", "BinaryResolution" -> "Invalid"}]],
+            TFindProof["TPTP" -> prob, "Status",
+                Method -> {"Clausal", "Strategy" -> "Superposition", "LiteralSelection" -> "LargestNegativePreference",
+                    "ReversePolarity" -> True, "KBOWeightScheme" -> "Arity",
+                    "AgeQueue" -> "DerivationDepth", "NonGoalWeightCoefficient" -> 2.0}, TimeConstraint -> 5],
+            FailureQ[TFindProof["TPTP" -> prob, "Status",
+                Method -> {"Clausal", "ReversePolarity" -> "Invalid"}]],
+            FailureQ[TFindProof["TPTP" -> prob, "Status",
+                Method -> {"Clausal", "KBOWeightScheme" -> "Invalid"}]],
+            FailureQ[TFindProof["TPTP" -> prob, "Status",
+                Method -> {"Clausal", "AgeQueue" -> "Invalid"}]],
+            FailureQ[TFindProof["TPTP" -> prob, "Status",
+                Method -> {"Clausal", "NonGoalWeightCoefficient" -> -1}]]
         }
     ],
-    {"Unsatisfiable", "Unsatisfiable", True, True, "Unsatisfiable", True, True},
-    {TFindProof::clausalorder, TFindProof::clausalorder, TFindProof::clausalorder, TFindProof::clausalorder},
+    {"Unsatisfiable", "Unsatisfiable", True, True, "Unsatisfiable", True, True, "Unsatisfiable", True, True, True, True},
+    {TFindProof::clausalorder, TFindProof::clausalorder, TFindProof::clausalorder, TFindProof::clausalorder,
+        TFindProof::clausalorder, TFindProof::clausalorder, TFindProof::clausalorder, TFindProof::clausalorder},
     TestID -> "ATP/clausal/urr-bsr-der-options"
 ]

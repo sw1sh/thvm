@@ -162,6 +162,10 @@ typedef struct {
   u8  urr;                // 0 off, 1 empty-clause URR, 2 full URR
   u8  der;                // 1 destructive equality resolution
   u8  no_br;              // 1 disable binary resolution
+  u8  rev_pol;            // 1 reverse polarity in literal selection
+  u8  kws;                // KBO weight scheme (0..4)
+  u8  age_depth;          // 1 derivation-depth age queue
+  u32 nwc10;              // non-goal weight coefficient x10 (0 = default)
   u32 awr_age;
   u32 awr_wt;
   const TptpCompletionOptions *completion;
@@ -257,6 +261,18 @@ static const char *tptp_solve(const char *text, double deadline, TptpSolveOption
       }
       if (options.no_br) {
         cfg.no_br = 1u;
+      }
+      if (options.rev_pol) {
+        cfg.rev_pol = 1u;
+      }
+      if (options.kws > 0u) {
+        cfg.kws = options.kws;
+      }
+      if (options.age_depth) {
+        cfg.age_depth = 1u;
+      }
+      if (options.nwc10 > 0u) {
+        cfg.nwc10 = options.nwc10;
       }
       if (options.awr_age > 0u || options.awr_wt > 0u) {
         cfg.awr_age = options.awr_age;
@@ -496,7 +512,8 @@ static int tptp_library_solve_config(WolframLibraryData libData, mint argc,
       boost < -1 || boost > FOF_SPB_GOAL_THEN_UNITS ||
       strategy < TPTP_STRATEGY_DEFAULT || strategy > TPTP_STRATEGY_SUPERPOSITION ||
       select < -1 || select > CNF_SELECT_NEG_EQ_LARGEST_ANY || avatar < -1 || avatar > 2 ||
-      flags < 0 || (flags & ~511) != 0 || (((flags >> 5) & 3) > 2) ||
+      flags < 0 || (flags & ~67108863) != 0 || (((flags >> 5) & 3) > 2) ||
+      (((flags >> 10) & 7) > FOF_KWS_PRECEDENCE) || (((flags >> 14) & 4095) > 4000) ||
       awr_age < 0 || (u64)awr_age > UINT32_MAX ||
       awr_wt < 0 || (u64)awr_wt > UINT32_MAX ||
       (strategy == TPTP_STRATEGY_DEFAULT && (select >= 0 || avatar >= 0 || flags != 0 || awr_age > 0 || awr_wt > 0)) ||
@@ -522,6 +539,10 @@ static int tptp_library_solve_config(WolframLibraryData libData, mint argc,
     .urr = (u8)((flags >> 5) & 3),
     .der = (u8)((flags & 128) != 0),
     .no_br = (u8)((flags & 256) != 0),
+    .rev_pol = (u8)((flags & 512) != 0),
+    .kws = (u8)((flags >> 10) & 7),
+    .age_depth = (u8)((flags & 8192) != 0),
+    .nwc10 = (u32)((flags >> 14) & 4095),
     .awr_age = (u32)awr_age,
     .awr_wt = (u32)awr_wt,
   };

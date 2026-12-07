@@ -3312,6 +3312,62 @@ int main(void) {
     cnf_free(s);
   }
 
+  TEST_BEGIN("fol/reverse-polarity-selection");
+  {
+    // On (P(a) | ~Q(a) | a != b):
+    //   normal CNF_SELECT_NEGATIVE selects ~Q(a) (idx 1)
+    //   reverse-polarity CNF_SELECT_NEGATIVE flips non-eq signs so P(a) (idx 0)
+    //   looks negative and is selected, while a != b keeps its negative sign.
+    CnfState *s = cnf_init(64);
+    cnf_set_kbo(s, &skbo);
+    FolClause *c = fol_clause_new(3);
+    c->lits[0] = (FolLit){ .atom = pred1(P_P, k(L_a)), .sign = 0 };
+    c->lits[1] = (FolLit){ .atom = pred1(P_Q, k(L_a)), .sign = 1 };
+    c->lits[2] = (FolLit){ .atom = pred2(0u, k(L_a), k(L_b)), .sign = 1 };
+    i32 id = cnf_add_clause(s, c);
+    CHECK(id >= 0);
+    cnf_set_select(s, CNF_SELECT_NEGATIVE);
+    cnf_elig_ensure(s, (u32)id);
+    CHECK_EQ(s->csel[id], 1u);
+    cnf_set_rev_pol(s, 1u);
+    cnf_elig_ensure(s, (u32)id);
+    CHECK_EQ(s->csel[id], 0u);
+    // Negative equality keeps its true sign under reverse polarity.
+    cnf_set_select(s, CNF_SELECT_NEG_EQ_LARGEST);
+    cnf_elig_ensure(s, (u32)id);
+    CHECK_EQ(s->csel[id], 2u);
+    cnf_free(s);
+  }
+
+  TEST_BEGIN("fol/age-depth-queue-and-nwc");
+  {
+    // Heavy input axiom added BEFORE light input goal:
+    // With age_depth=1 and awr=1:0 (pure age lane), both have depth 0,
+    // so the light goal pops BEFORE the heavy axiom.
+    CnfState *s = cnf_init(64);
+    cnf_set_kbo(s, &skbo);
+    cnf_set_nwc10(s, 20u); // 2.0x non-goal priority
+    cnf_set_age_depth(s, 1u);
+    cnf_set_awr(s, 1u, 0u);
+    FolClause *heavy = fol_clause_new(2);
+    heavy->lits[0] = (FolLit){ .atom = pred1(P_P, pred1(L_f, pred1(L_f, k(L_a)))), .sign = 0 };
+    heavy->lits[1] = (FolLit){ .atom = pred1(P_Q, pred1(L_f, k(L_a))), .sign = 0 };
+    FolClause *light = fol_clause_new(1);
+    light->lits[0] = (FolLit){ .atom = pred1(P_R, k(L_a)), .sign = 1 };
+    i32 h_id = cnf_add_clause(s, heavy);
+    i32 l_id = cnf_add_clause_goal(s, light, 1u);
+    CHECK(h_id == 0 && l_id == 1);
+    CHECK_EQ(s->cage[0], 0u);
+    CHECK_EQ(s->cage[1], 0u);
+    CHECK(s->cpri[0] == s->cweight[0] * 2u);
+    CHECK(s->cpri[1] == s->cweight[1]);
+    CHECK_EQ(cnf_step(s), ATP_RUNNING);
+    // Light goal (id 1) must have activated first, not heavy axiom (id 0).
+    CHECK_EQ(s->n_active, 1u);
+    CHECK_EQ(s->active[0], 1u);
+    cnf_free(s);
+  }
+
   thvm_free();
   TEST_REPORT();
 }
