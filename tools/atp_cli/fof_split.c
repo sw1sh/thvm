@@ -1710,6 +1710,7 @@ typedef struct {
   u8     urr;         // 0 off, 1 empty-clause URR, 2 full URR
   u8     der;         // 1 destructive equality resolution (X != t | C => C{X->t})
   u8     cond;        // 1 clause condensation (factor to subsuming subclause)
+  u8     bce;         // 1 blocked clause elimination before saturation
   u8     no_br;       // 1 disable binary resolution (use with URR, Vampire -br off)
   u8     rev_pol;     // 1 reverse polarity of non-equality literals in selection
   u8     kws;         // KBO weight scheme (FOF_KWS_*)
@@ -1822,6 +1823,9 @@ static void fof_apply_cli_overrides(FofPpCfg *c) {
   }
   if (getenv("THVM_FOL_COND") != NULL) {
     c->cond = fof_env_long("THVM_FOL_COND", c->cond) != 0;
+  }
+  if (getenv("THVM_FOL_BCE") != NULL) {
+    c->bce = fof_env_long("THVM_FOL_BCE", c->bce) != 0;
   }
   if (getenv("THVM_ATP_S2A") != NULL) {
     c->s2a = fof_env_long("THVM_ATP_S2A", c->s2a);
@@ -2197,6 +2201,7 @@ static int fof_clausal_prepass_once(FolClause **cls, const u8 *ccnj, int ncl,
   cnf_set_urr(s, cfg->urr);
   cnf_set_der(s, cfg->der);
   cnf_set_cond(s, cfg->cond);
+  cnf_set_bce(s, cfg->bce);
   cnf_set_no_br(s, cfg->no_br);
   cnf_set_rev_pol(s, cfg->rev_pol);
   cnf_set_age_depth(s, cfg->age_depth);
@@ -2209,6 +2214,7 @@ static int fof_clausal_prepass_once(FolClause **cls, const u8 *ccnj, int ncl,
   long urr = (getenv("THVM_FOL_URR") != NULL) ? fof_env_long("THVM_FOL_URR", 0) : cfg->urr;
   long der = (getenv("THVM_FOL_DER") != NULL) ? fof_env_long("THVM_FOL_DER", 0) : cfg->der;
   long cond = (getenv("THVM_FOL_COND") != NULL) ? fof_env_long("THVM_FOL_COND", 0) : cfg->cond;
+  long bce = (getenv("THVM_FOL_BCE") != NULL) ? fof_env_long("THVM_FOL_BCE", 0) : cfg->bce;
   long no_br = (getenv("THVM_FOL_BR") != NULL) ? (fof_env_long("THVM_FOL_BR", 1) == 0) : cfg->no_br;
   long rev_pol = (getenv("THVM_FOL_REV_POL") != NULL) ? fof_env_long("THVM_FOL_REV_POL", 0) : cfg->rev_pol;
   long kws_env = (getenv("THVM_FOL_KWS") != NULL) ? fof_env_long("THVM_FOL_KWS", 0) : cfg->kws;
@@ -2220,6 +2226,7 @@ static int fof_clausal_prepass_once(FolClause **cls, const u8 *ccnj, int ncl,
   cnf_set_urr(s, (urr == 1 || urr == 2) ? (u8)urr : 0u);
   cnf_set_der(s, (u8)(der != 0));
   cnf_set_cond(s, (u8)(cond != 0));
+  cnf_set_bce(s, (u8)(bce != 0));
   cnf_set_no_br(s, (u8)(no_br != 0));
   cnf_set_rev_pol(s, (u8)(rev_pol != 0));
   cnf_set_age_depth(s, (u8)(age_depth != 0));
@@ -2444,6 +2451,9 @@ static int fof_clausal_prepass_once(FolClause **cls, const u8 *ccnj, int ncl,
   }
   if (s->status == ATP_RUNNING && s->cond_on && HEAP_NEXT < heap_lim) {
     cnf_condense_inputs(s);
+  }
+  if (s->status == ATP_RUNNING && s->bce_on && HEAP_NEXT < heap_lim) {
+    cnf_bce_inputs(s);
   }
   if (s->status == ATP_RUNNING && unfold_on && HEAP_NEXT < heap_lim) {
     cnf_unit_prop_inputs(s);
@@ -3701,26 +3711,29 @@ static const FofPpCfg FOF_SUP_VAMP[] = {
    .discount = 0, .kws = FOF_KWS_PRECEDENCE, .fsr = 1, .der = 1, .awr_age = 1, .awr_wt = 4,
    .goal_tier = -1, .sine = -1, .share = 0.08},
 };
-// Additional orthogonal Vampire 5.0.1 CASC slices (no-sup URR, LPO+URR, slsq, tgt).
+// Additional orthogonal Vampire 5.0.1 CASC slices (Vampire -s 10, BCE, URR, slsq, tgt).
 static const FofPpCfg FOF_SUP_VAMP_XTRA[] = {
-  {.name = "vamp-x-urrlpo", .select = CNF_SELECT_NEG_EQ_LARGEST, .avatar = 1, .sup = 1,
-   .discount = 1, .lpo = 1, .fsr = 1, .der = 1, .urr = 1, .no_br = 1,
-   .awr_age = 16, .awr_wt = 1, .goal_tier = -1, .sine = 512, .share = 0.18},
-  {.name = "vamp-x-urrs2a", .select = CNF_SELECT_NEG_EQ_LARGEST, .avatar = 1, .sup = 1,
+  {.name = "vamp-x-s10", .select = CNF_SELECT_VAMP_10, .avatar = 1, .sup = 1,
+   .discount = 1, .fsr = 1, .der = 1, .awr_age = 1, .awr_wt = 1,
+   .goal_tier = -1, .sine = 512, .share = 0.18},
+  {.name = "vamp-x-urrs2a", .select = CNF_SELECT_VAMP_10, .avatar = 1, .sup = 1,
    .discount = 1, .lrs = 1, .sp = FOF_SP_OCCURRENCE, .fsr = 1, .der = 1, .urr = 2, .no_br = 1,
-   .s2a = 1, .awr_age = 1, .awr_wt = 1, .goal_tier = -1, .sine = 512, .share = 0.18},
-  {.name = "vamp-x-nosup", .select = CNF_SELECT_NEG_LARGEST, .avatar = 1, .sup = 0,
+   .s2a = 10000, .awr_age = 1, .awr_wt = 1, .goal_tier = -1, .sine = 512, .share = 0.17},
+  {.name = "vamp-x-urrlpo", .select = CNF_SELECT_VAMP_10, .avatar = 1, .sup = 1,
+   .discount = 1, .lpo = 1, .fsr = 1, .der = 1, .urr = 1, .no_br = 1,
+   .awr_age = 16, .awr_wt = 1, .goal_tier = -1, .sine = 512, .share = 0.15},
+  {.name = "vamp-x-bce", .select = CNF_SELECT_VAMP_10, .avatar = 1, .sup = 1,
+   .discount = 1, .lrs = 1, .sp = FOF_SP_OCCURRENCE, .bce = 1, .fsr = 1, .der = 1,
+   .awr_age = 1, .awr_wt = 1, .goal_tier = -1, .sine = 512, .share = 0.15},
+  {.name = "vamp-x-nosup", .select = CNF_SELECT_LARGEST, .avatar = 1, .sup = 0,
    .discount = 1, .lrs = 1, .sos = FOF_SOS_ACTIVE_AXIOMS, .urr = 2, .fd_mode = 2,
-   .fsr = 1, .der = 1, .awr_age = 16, .awr_wt = 1, .goal_tier = -1, .sine = 512, .share = 0.16},
-  {.name = "vamp-x-slsq", .select = CNF_SELECT_NEG_EQ_LARGEST, .avatar = 0, .sup = 1,
-   .discount = 1, .lrs = 1, .s2a = 1, .slsq = 1, .fsr = 1, .der = 1,
-   .awr_age = 1, .awr_wt = 1, .goal_tier = -1, .sine = 512, .share = 0.16},
+   .fsr = 1, .der = 1, .awr_age = 16, .awr_wt = 1, .goal_tier = -1, .sine = 512, .share = 0.13},
+  {.name = "vamp-x-slsq", .select = CNF_SELECT_VAMP_10, .avatar = 0, .sup = 1,
+   .discount = 1, .lrs = 1, .s2a = 10000, .slsq = 1, .fsr = 1, .der = 1,
+   .awr_age = 1, .awr_wt = 1, .goal_tier = -1, .sine = 512, .share = 0.11},
   {.name = "vamp-x-tgt", .select = CNF_SELECT_NEG_EQ_LARGEST_ANY, .avatar = 0, .sup = 1,
    .discount = 1, .sp = FOF_SP_REVERSE_FREQUENCY, .tgt = 1, .fsr = 1, .der = 1,
-   .awr_age = 1, .awr_wt = 128, .goal_tier = -1, .sine = 512, .share = 0.16},
-  {.name = "vamp-x-ottrp", .select = CNF_SELECT_NEG_EQ_LARGEST_ANY, .avatar = 1, .sac = 1, .sup = 1,
-   .discount = 0, .rev_pol = 1, .kws = FOF_KWS_ARITY, .fsr = 1, .der = 1,
-   .awr_age = 1, .awr_wt = 2, .goal_tier = -1, .sine = 512, .share = 0.16},
+   .awr_age = 1, .awr_wt = 128, .goal_tier = -1, .sine = 512, .share = 0.11},
 };
 static const AtpSineOptions FOF_SINE_X_SD20 = {1.0f, 20u, 8u, 0u};
 static const AtpSineOptions FOF_SINE_X_SD2  = {1.0f, 2u,  0u, 0u};
@@ -3729,39 +3742,43 @@ static const AtpSineOptions FOF_SINE_X_ST3  = {3.0f, 1u,  0u, 0u};
 static const AtpSineOptions FOF_SINE_X_ST5  = {5.0f, 3u,  0u, 0u};
 // Formula-SInE Vampire 5.0.1 CASC super-winners for FOF, THF, TF0, TF1.
 static const FofPpCfg FOF_SUP_SINE_XTRA[] = {
+  {.name = "vamp-sx-s10", .select = CNF_SELECT_VAMP_10, .avatar = 1, .sup = 1,
+   .discount = 1, .s2a = 10000, .fsr = 1, .awr_age = 1, .awr_wt = 1,
+   .goal_tier = -1, .sine = -1, .input_eq_resolution = 1u,
+   .formula_sine = &FOF_SINE_X_ST3, .share = 0.20},
   {.name = "vamp-sx-thf", .select = CNF_SELECT_NEG_EQ_LARGEST_ANY, .avatar = 1, .sac = 1, .sup = 1,
    .discount = 1, .lrs = 1, .sos = FOF_SOS_ACTIVE_AXIOMS, .urr = 1, .fsr = 1, .der = 1,
    .awr_age = 1, .awr_wt = 1, .goal_tier = -1, .sine = -1, .input_eq_resolution = 1u,
-   .formula_sine = &FOF_SINE_X_SD2, .share = 0.24},
-  {.name = "vamp-sx-lrsrev", .select = CNF_SELECT_NEG_LARGEST, .avatar = 1, .sup = 1,
-   .discount = 1, .lrs = 1, .rev_pol = 1, .fsr = 1, .der = 1,
+   .formula_sine = &FOF_SINE_X_SD2, .share = 0.20},
+  {.name = "vamp-sx-lrsrev", .select = CNF_SELECT_MAXIMAL_NEG, .avatar = 1, .sup = 1,
+   .discount = 1, .lrs = 1, .rev_pol = 1, .fsr = 1,
    .awr_age = 1, .awr_wt = 1, .goal_tier = -1, .sine = -1, .input_eq_resolution = 1u,
-   .formula_sine = &FOF_SINE_X_SD20, .share = 0.22},
-  {.name = "vamp-sx-lpo", .select = CNF_SELECT_NEG_EQ_LARGEST, .avatar = 1, .sup = 1,
+   .formula_sine = &FOF_SINE_X_SD20, .share = 0.18},
+  {.name = "vamp-sx-lpo", .select = CNF_SELECT_VAMP_10, .avatar = 1, .sup = 1,
    .discount = 1, .lrs = 1, .lpo = 1, .sp = FOF_SP_ARITY, .fsr = 1, .der = 1,
    .awr_age = 2, .awr_wt = 3, .goal_tier = -1, .sine = -1, .input_eq_resolution = 1u,
-   .formula_sine = &FOF_SINE_X_SGT4, .share = 0.20},
-  {.name = "vamp-sx-s2a", .select = CNF_SELECT_NEG_EQ_LARGEST, .avatar = 1, .sup = 1,
-   .discount = 1, .s2a = 1, .fsr = 1, .der = 1,
+   .formula_sine = &FOF_SINE_X_SGT4, .share = 0.16},
+  {.name = "vamp-sx-sos", .select = CNF_SELECT_VAMP_10, .avatar = 1, .sup = 1,
+   .discount = 1, .lrs = 1, .sos = FOF_SOS_ACTIVE_AXIOMS, .fsr = 1, .der = 1,
    .awr_age = 1, .awr_wt = 1, .goal_tier = -1, .sine = -1, .input_eq_resolution = 1u,
-   .formula_sine = &FOF_SINE_X_ST3, .share = 0.17},
-  {.name = "vamp-sx-slsq", .select = CNF_SELECT_NEG_EQ_LARGEST, .avatar = 0, .sup = 1,
-   .discount = 1, .lrs = 1, .s2a = 1, .slsq = 1, .fsr = 1, .der = 1,
+   .formula_sine = &FOF_SINE_X_SD2, .share = 0.14},
+  {.name = "vamp-sx-slsq", .select = CNF_SELECT_VAMP_10, .avatar = 0, .sup = 1,
+   .discount = 1, .lrs = 1, .s2a = 10000, .slsq = 1, .fsr = 1, .der = 1,
    .awr_age = 1, .awr_wt = 1, .goal_tier = -1, .sine = -1, .input_eq_resolution = 1u,
-   .formula_sine = &FOF_SINE_X_ST5, .share = 0.17},
+   .formula_sine = &FOF_SINE_X_ST5, .share = 0.12},
 };
 // Vampire 5.0.1 tha=off slices for TFA and TXF arithmetic problems.
 static const FofPpCfg FOF_SUP_TFA_NOAX[] = {
-  {.name = "tfa-tgt", .select = CNF_SELECT_NEG_LARGEST, .avatar = 1, .sup = 1,
+  {.name = "tfa-tgt", .select = CNF_SELECT_LARGEST, .avatar = 1, .sup = 1,
    .discount = 1, .tgt = 1, .spb = FOF_SPB_UNITS, .kws = FOF_KWS_PRECEDENCE,
    .fsr = 1, .der = 1, .awr_age = 1, .awr_wt = 1, .goal_tier = -1, .sine = 512, .share = 0.34},
-  {.name = "tfa-lpo-sos", .select = CNF_SELECT_NEG_LARGEST, .avatar = 1, .sup = 1,
+  {.name = "tfa-lpo-sos", .select = CNF_SELECT_LARGEST, .avatar = 1, .sup = 1,
    .discount = 1, .lrs = 1, .lpo = 1, .sos = FOF_SOS_ACTIVE_AXIOMS, .urr = 2,
    .fsr = 1, .der = 1, .awr_age = 1, .awr_wt = 1, .goal_tier = -1, .sine = 512, .share = 0.28},
-  {.name = "tfa-n10", .select = CNF_SELECT_NEG_EQ_LARGEST, .avatar = 1, .sup = 1,
-   .discount = 1, .s2a = 1, .fsr = 1, .der = 1,
+  {.name = "tfa-n10", .select = CNF_SELECT_VAMP_10, .avatar = 1, .sup = 1,
+   .discount = 1, .s2a = 10000, .fsr = 1, .der = 1,
    .awr_age = 1, .awr_wt = 1, .goal_tier = -1, .sine = 512, .share = 0.20},
-  {.name = "tfa-lpo", .select = CNF_SELECT_NEG_LARGEST, .avatar = 1, .sup = 1,
+  {.name = "tfa-lpo", .select = CNF_SELECT_LARGEST, .avatar = 1, .sup = 1,
    .discount = 1, .lpo = 1, .fsr = 1, .der = 1,
    .awr_age = 16, .awr_wt = 1, .goal_tier = -1, .sine = 512, .share = 0.18},
 };
@@ -3769,25 +3786,25 @@ static const FofPpCfg FOF_SUP_TFA_NOAX[] = {
 static const FofPpCfg FOF_SUP_EPR[] = {
   {.name = "epr-n10", .select = CNF_SELECT_NEG_EQ_LARGEST, .avatar = 1, .sup = 1,
    .discount = 1, .fsr = 1, .awr_age = 1, .awr_wt = 1,
-   .goal_tier = -1, .sine = -1, .share = 0.24},
-  {.name = "epr-prec", .select = CNF_SELECT_NEG_LARGEST, .avatar = 1, .sup = 1,
-   .discount = 1, .lrs = 1, .kws = FOF_KWS_PRECEDENCE, .fsr = 1, .der = 1,
+   .goal_tier = -1, .sine = -1, .share = 0.28},
+  {.name = "epr-bce", .select = CNF_SELECT_VAMP_10, .avatar = 1, .sup = 1,
+   .discount = 1, .lrs = 1, .sp = FOF_SP_OCCURRENCE, .bce = 1, .fsr = 1, .der = 1,
    .awr_age = 1, .awr_wt = 1, .goal_tier = -1, .sine = -1, .share = 0.18},
+  {.name = "epr-prec", .select = CNF_SELECT_VAMP_2, .avatar = 1, .sup = 1,
+   .discount = 1, .lrs = 1, .kws = FOF_KWS_PRECEDENCE, .fsr = 1, .der = 1,
+   .awr_age = 1, .awr_wt = 1, .goal_tier = -1, .sine = -1, .share = 0.16},
   {.name = "epr-urr-sac", .select = CNF_SELECT_MAXIMAL_NEG, .avatar = 1, .sac = 1, .sup = 1,
    .discount = 1, .urr = 2, .fsr = 1, .der = 1,
-   .awr_age = 1, .awr_wt = 128, .goal_tier = -1, .sine = -1, .share = 0.16},
+   .awr_age = 1, .awr_wt = 128, .goal_tier = -1, .sine = -1, .share = 0.14},
   {.name = "epr-ott-21", .select = CNF_SELECT_NEG_LARGEST, .avatar = 0, .sup = 1,
    .discount = 0, .fsr = 0, .der = 1, .awr_age = 1, .awr_wt = 1,
-   .goal_tier = -1, .sine = -1, .share = 0.14},
-  {.name = "epr-dis-sac", .select = CNF_SELECT_NEG_EQ_LARGEST, .avatar = 1, .sac = 1, .sup = 1,
+   .goal_tier = -1, .sine = -1, .share = 0.10},
+  {.name = "epr-dis-sac", .select = CNF_SELECT_VAMP_10, .avatar = 1, .sac = 1, .sup = 1,
    .discount = 1, .fsr = 1, .bsr = 1, .der = 1, .awr_age = 1, .awr_wt = 1,
-   .goal_tier = -1, .sine = -1, .share = 0.12},
+   .goal_tier = -1, .sine = -1, .share = 0.08},
   {.name = "epr-lpo", .select = CNF_SELECT_NEG_EQ_LARGEST_ANY, .avatar = 1, .sup = 1,
    .discount = 1, .lrs = 1, .lpo = 1, .fsr = 0, .der = 1, .awr_age = 1, .awr_wt = 16,
-   .goal_tier = -1, .sine = -1, .share = 0.08},
-  {.name = "epr-urr", .select = CNF_SELECT_NEG_EQ_LARGEST_ANY, .avatar = 1, .sup = 1,
-   .discount = 1, .lrs = 1, .urr = 2, .no_br = 1, .fsr = 0, .der = 1, .s2a = 1,
-   .awr_age = 1, .awr_wt = 8, .goal_tier = -1, .sine = -1, .share = 0.08},
+   .goal_tier = -1, .sine = -1, .share = 0.06},
 };
 // Formula-SInE multi-strategy Vampire portfolio (--fof-sup-only=vamp-sine):
 // prunes large axiom sets at formula level once (tol=1.0, depth=20, gt=8),

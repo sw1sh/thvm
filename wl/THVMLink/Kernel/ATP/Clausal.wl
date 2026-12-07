@@ -585,7 +585,7 @@ atpClausalArguments[method_, maxSteps_] /; atpCompletionMethodQ[method] := atpCo
 
 atpClausalArguments[method_, _] := Module[{
     fsr, sos, order, relevance, mepo, sine = None, limit, strategy,
-    unfold, lrs, loop, bsr, urr, der, br, revPol, kws, ageQueue, nwc, fdMode, bdMode, sac, tgt, cond, goalTier, s2a, slsq, sineInc, arithAx, sortEnc, nm,
+    unfold, lrs, loop, bsr, urr, der, br, revPol, kws, ageQueue, nwc, fdMode, bdMode, sac, tgt, cond, bce, goalTier, s2a, slsq, sineInc, arithAx, sortEnc, nm,
     awr, flags = 0, clausalFlags = 0, awrAge = 0, awrWt = 0, extended = None, args
 },
     fsr = Switch[atpMethodSubopt[method, "ForwardSubsumptionResolution", Automatic],
@@ -619,7 +619,7 @@ atpClausalArguments[method_, _] := Module[{
         atpClausalIndexedOption[method, "LiteralSelection", {
             None, "Negative", "Positive", "LargestNegative",
             "LargestNegativeEquality", "Largest", "MaximalNegative", "AllNegativeLargest",
-            "LargestNegativePreference"
+            "LargestNegativePreference", "MaximalComplex", "MaximalSize"
         }],
         atpClausalIndexedOption[method, "AVATAR", {False, True, "Goal"}]
     };
@@ -745,6 +745,13 @@ atpClausalArguments[method_, _] := Module[{
         ];
         If[ TrueQ[cond], flags = BitOr[flags, BitShiftLeft[1, 36]]];
     ];
+    bce = atpMethodSubopt[method, "BlockedClauseElimination", Automatic];
+    If[ bce =!= Automatic,
+        If[ ! BooleanQ[bce] || Replace[method, {name_, ___} :> name] =!= "Clausal",
+            Throw[atpFailure[TFindProof::clausalorder, "BlockedClauseElimination", bce], "TATPError"]
+        ];
+        If[ TrueQ[bce], flags = BitOr[flags, BitShiftLeft[1, 62]]];
+    ];
     goalTier = atpMethodSubopt[method, "GoalTier", Automatic];
     If[ goalTier =!= Automatic,
         If[ ! BooleanQ[goalTier] || Replace[method, {name_, ___} :> name] =!= "Clausal",
@@ -846,7 +853,7 @@ atpClausalStageMethodQ[method : {"Clausal", rules___Rule}] := With[
         "BackwardSubsumptionResolution", "UnitResultingResolution", "DestructiveEqualityResolution",
         "BinaryResolution", "ReversePolarity", "KBOWeightScheme", "AgeQueue",
         "NonGoalWeightCoefficient", "ForwardDemodulation", "BackwardDemodulation",
-        "SplitAtActivation", "GoalSubtermDefinitions", "Condensation", "GoalTier",
+        "SplitAtActivation", "GoalSubtermDefinitions", "Condensation", "BlockedClauseElimination", "GoalTier",
         "SInEToAge", "SInESplitCutoff", "FormulaSInEIncluded",
         "ArithmeticAxioms", "SortEncoding", "NamingThreshold"
     }, keys] && MatchQ[atpMethodSubopt[method, "AxiomRelevance", None],

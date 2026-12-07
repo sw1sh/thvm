@@ -508,6 +508,9 @@ static u32 thvm_atp_interreduce_wm(AtpState *s, AtpAddedRange added) {
 #endif
         }
       }
+#ifdef THVM_ATPFT_RULES
+      g_ir_rhs_nf_ft = NULL;
+#endif
     }
   }
 
@@ -1296,6 +1299,9 @@ fn u32 thvm_atp_interreduce(AtpState *s, AtpAddedRange added) {
 #endif
           }
         }
+#ifdef THVM_ATPFT_RULES
+        g_ir_rhs_nf_ft = NULL;
+#endif
       }
       i++;
     }

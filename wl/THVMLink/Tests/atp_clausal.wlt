@@ -1114,3 +1114,34 @@ VerificationTest[
     {TFindProof::clausalorder},
     TestID -> "ATP/clausal/naming-threshold-and-tfa-witness"
 ]
+
+(* MaximalComplex, MaximalSize literal selection and BlockedClauseElimination. *)
+VerificationTest[
+    Block[{WolframInstitute`THVMLink`ATP`Private`atpFindProofBinary = Missing["NotFound"] &},
+        With[{
+            prob = StringJoin[
+                "cnf(c1, axiom, ~p(X) | q(f(X))).\n",
+                "cnf(c2, axiom, p(a)).\n",
+                "cnf(blk, axiom, r(X) | s(X)).\n",
+                "cnf(g, negated_conjecture, ~q(f(a))).\n"
+            ]
+        },
+            {
+                TFindProof["TPTP" -> prob, "Status",
+                    Method -> {"Clausal", "Strategy" -> "Superposition",
+                        "LiteralSelection" -> "MaximalComplex", "BlockedClauseElimination" -> True},
+                    TimeConstraint -> 5],
+                TFindProof["TPTP" -> prob, "Status",
+                    Method -> {"Clausal", "Strategy" -> "Superposition",
+                        "LiteralSelection" -> "MaximalSize"},
+                    TimeConstraint -> 5],
+                FailureQ[TFindProof["TPTP" -> prob, "Status",
+                    Method -> {"Clausal", "BlockedClauseElimination" -> "Invalid"},
+                    TimeConstraint -> 5]]
+            }
+        ]
+    ],
+    {"Unsatisfiable", "Unsatisfiable", True},
+    {TFindProof::clausalorder},
+    TestID -> "ATP/clausal/maximal-selection-and-bce"
+]

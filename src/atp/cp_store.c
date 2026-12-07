@@ -734,6 +734,7 @@ static const AtpFtCell *g_enq_ft_r = NULL;
 // sentinel) Terms.  Cleared by the push.
 static const AtpFtCell *g_trace_eq_ft_l = NULL;
 static const AtpFtCell *g_trace_eq_ft_r = NULL;
+static AtpFtCell       *g_ir_rhs_nf_ft  = NULL;
 #endif // THVM_ATPFT_RULES
 
 // Inverse of acp_pack: rebuild both heap Terms from the byte string.

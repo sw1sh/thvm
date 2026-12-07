@@ -2959,6 +2959,8 @@ typedef enum {
   CNF_SELECT_MAXIMAL_NEG        = 6,  // negative literal only if maximal, else maximal
   CNF_SELECT_ALL_NEG_LARGEST    = 7,  // largest negative literal only in all-negative clauses
   CNF_SELECT_NEG_EQ_LARGEST_ANY = 8,  // Vampire 1010: neg eq, then largest of any sign, tie neg
+  CNF_SELECT_VAMP_10            = 9,  // Vampire 10 (complete): best by (neg eq, size, neg); if pos, all maximal
+  CNF_SELECT_VAMP_2             = 10, // Vampire 2 (complete): best by (size, pos); if pos, all maximal
 } CnfSelection;
 
 // Literal-index bucket: the (atom root label, sign) key's entry list.
@@ -3102,6 +3104,7 @@ typedef struct {
   u8          urr_mode;      // unit-resulting resolution: 0 off, 1 ec_only, 2 full
   u8          der;           // destructive equality resolution (X != t | C => C{X->t})
   u8          cond_on;       // clause condensation (factoring to a subsuming subclause)
+  u8          bce_on;        // blocked clause elimination before saturation
   u8          no_br;         // disable non-URR binary resolution (Vampire -br off)
   u8          rev_pol;       // reverse polarity on non-equality literals in selection (Vampire -s)
   u8          age_depth;     // derivation-depth age queue: (age, pri, id) min-heap instead of FIFO

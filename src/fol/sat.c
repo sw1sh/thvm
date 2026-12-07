@@ -735,8 +735,20 @@ static u32 cnf_pq_pop(CnfState *s) {
 }
 
 static u8 cnf_apq_less(const CnfState *s, u32 a, u32 b) {
-  if (s->cage[a] != s->cage[b]) return (s->cage[a] < s->cage[b]) ? 1u : 0u;
-  if (s->cpri[a] != s->cpri[b]) return (s->cpri[a] < s->cpri[b]) ? 1u : 0u;
+  if (s->s2a_coeff > 0u) {
+    u64 ka = (u64)(s->age_depth ? s->cage[a] : a) +
+             (u64)s->s2a_coeff * (u64)s->csine[a];
+    u64 kb = (u64)(s->age_depth ? s->cage[b] : b) +
+             (u64)s->s2a_coeff * (u64)s->csine[b];
+    if (ka != kb) {
+      return (ka < kb) ? 1u : 0u;
+    }
+  } else if (s->cage[a] != s->cage[b]) {
+    return (s->cage[a] < s->cage[b]) ? 1u : 0u;
+  }
+  if (s->cpri[a] != s->cpri[b]) {
+    return (s->cpri[a] < s->cpri[b]) ? 1u : 0u;
+  }
   return (a < b) ? 1u : 0u;
 }
 
@@ -828,6 +840,15 @@ fn void cnf_set_sine_levels(CnfState *s, const u8 *levels, u32 n_labels,
   memcpy(s->s2a_sym_slvl, levels, (size_t)n_labels);
   s->s2a_n_labels = n_labels;
   s->s2a_coeff    = coeff;
+  s->n_apq = 0u;
+  for (u32 i = 0u; i < s->n; i++) {
+    if (s->clauses[i] != NULL) {
+      s->csine[i] = cnf_clause_sine_level(s, s->clauses[i]);
+      if (!s->cpicked[i]) {
+        cnf_apq_push(s, i);
+      }
+    }
+  }
   if (getenv("THVM_ATP_S2A_DUMP") != NULL) {
     u32 h0 = 0u, h1 = 0u, hk = 0u;
     for (u32 i = 0; i < n_labels; i++) {
@@ -1000,6 +1021,14 @@ fn void cnf_arm_slsq(CnfState *s, u32 cutoff) {
     for (u32 i = 0u; i < ncl; i++) {
       if (s->clauses[i] != NULL) {
         s->csine[i] = cnf_clause_sine_level(s, s->clauses[i]);
+      }
+    }
+    if (s->s2a_coeff > 0u) {
+      s->n_apq = 0u;
+      for (u32 i = 0u; i < s->n; i++) {
+        if (s->clauses[i] != NULL && !s->cpicked[i]) {
+          cnf_apq_push(s, i);
+        }
       }
     }
     lvl = NULL;
@@ -1221,7 +1250,7 @@ static i32 cnf_add_clause_traced(CnfState *s, FolClause *c,
   }
   s->passive[s->n_passive++] = id;   // age (FIFO) lane
   cnf_pq_push(s, id);                // pick-best lane
-  if (s->age_depth) {
+  if (s->age_depth || s->s2a_coeff > 0u) {
     cnf_apq_push(s, id);
   }
   return (i32)id;
@@ -1899,7 +1928,7 @@ static void cnf_model_adopt(CnfState *s, const signed char *m) {
     if (!cnf_is_active(s, id)) { s->parked[keep++] = id; continue; }
     u32 heap0 = s->n_pheap;
     cnf_pq_push(s, id);
-    if (s->age_depth) {
+    if (s->age_depth || s->s2a_coeff > 0u) {
       cnf_apq_push(s, id);
     }
     u8 queued = (s->n_pheap > heap0) ? 1u : 0u;
@@ -2248,7 +2277,7 @@ static i32 cnf_store_new(CnfState *s, FolClause *c, FolInference rule,
     // is only SMALLER, so correct it by re-pushing -- the stale
     // duplicate is skipped via cpicked when it surfaces later.
     cnf_pq_push(s, (u32)id);
-    if (s->age_depth) {
+    if (s->age_depth || s->s2a_coeff > 0u) {
       cnf_apq_push(s, (u32)id);
     }
   }
@@ -2357,6 +2386,11 @@ fn void cnf_set_der(CnfState *s, u8 on) {
 fn void cnf_set_cond(CnfState *s, u8 on) {
   if (s != NULL) {
     s->cond_on = on ? 1u : 0u;
+  }
+}
+fn void cnf_set_bce(CnfState *s, u8 on) {
+  if (s != NULL) {
+    s->bce_on = on ? 1u : 0u;
   }
 }
 fn void cnf_set_no_br(CnfState *s, u8 on) {
@@ -2574,10 +2608,15 @@ static u32 cnf_select_lit(const CnfState *s, const FolClause *c, u64 max_mask) {
       }
       return best;
     }
-    case CNF_SELECT_NEG_EQ_LARGEST_ANY: {
-      if (c->n_lits <= 1u) return ~0u;
-      // Vampire 1010 (NegativeEquality, MaximalSize, Negative): prefer a
-      // negative equality, then largest literal of any sign, tie negative.
+    case CNF_SELECT_NEG_EQ_LARGEST_ANY:
+    case CNF_SELECT_VAMP_10: {
+      if (c->n_lits <= 1u) {
+        return ~0u;
+      }
+      // Vampire 1010 (incomplete) / 10 (complete): best over ALL literals by
+      // (neg eq, size, neg).  In complete mode (VAMP_10), a positive winner
+      // falls back to ~0u so all maximal literals participate instead of
+      // forcing a smaller negative guard.
       u32 best = ~0u, best_w = 0u;
       u8 best_eq = 0u, best_neg = 0u;
       for (u32 i = 0; i < c->n_lits; i++) {
@@ -2593,7 +2632,29 @@ static u32 cnf_select_lit(const CnfState *s, const FolClause *c, u64 max_mask) {
           best_neg = neg;
         }
       }
+      if (s->cnf_select == CNF_SELECT_VAMP_10 && !best_neg) {
+        return ~0u;
+      }
       return best;
+    }
+    case CNF_SELECT_VAMP_2: {
+      if (c->n_lits <= 1u) {
+        return ~0u;
+      }
+      // Vampire 2 (complete): best over ALL literals by (size, pos); select
+      // only when negative, otherwise fall back to all maximal literals (~0u).
+      u32 best = ~0u, best_w = 0u;
+      u8 best_pos = 0u;
+      for (u32 i = 0; i < c->n_lits; i++) {
+        u32 w = cnf_term_symcount(c->lits[i].atom);
+        u8 pos = (u8)(cnf_sel_sign(s, c->lits[i]) == 0u);
+        if (best == ~0u || w > best_w || (w == best_w && pos > best_pos)) {
+          best = i;
+          best_w = w;
+          best_pos = pos;
+        }
+      }
+      return (best != ~0u && !best_pos) ? best : ~0u;
     }
     default:
       return ~0u;
@@ -5107,38 +5168,21 @@ static u32 cnf_pop_passive(CnfState *s) {
       return id;
     }
   }
-  if (s->s2a_coeff > 0u) {
-    // s2a age lane: pick the live passive clause with the smallest
-    // effective age = insertion index + s2a_coeff*csine, so a goal-near
-    // clause wins over a goal-distant one (Vampire sine_to_age).  Skip
-    // the dead prefix first to bound the scan, then O(live-passive).
-    while (s->passive_head < s->n_passive) {
-      u32 id = s->passive[s->passive_head];
-      if (s->clauses[id] != NULL && !s->cpicked[id]) break;
-      s->passive_head++;
-    }
-    u64 best_eff = UINT64_MAX;
-    u32 best_k = ~0u;
-    for (u32 k = s->passive_head; k < s->n_passive; k++) {
-      u32 id = s->passive[k];
-      if (s->clauses[id] == NULL || s->cpicked[id]) continue;
-      if (cnf_lrs_discard(s, id)) continue;
-      if (!cnf_is_active(s, id) && cnf_park(s, id)) continue;
-      u64 eff = (u64)k + (u64)s->s2a_coeff * (u64)s->csine[id];
-      if (eff < best_eff) { best_eff = eff; best_k = k; }
-    }
-    if (best_k != ~0u) {
-      u32 id = s->passive[best_k];
-      s->cpicked[id] = 1u;
-      return id;
-    }
-  } else if (s->age_depth) {
+  if (s->age_depth || s->s2a_coeff > 0u) {
     for (;;) {
       u32 id = cnf_apq_pop(s);
-      if (id == ~0u) break;
-      if (s->clauses[id] == NULL || s->cpicked[id]) continue;
-      if (cnf_lrs_discard(s, id)) continue;
-      if (!cnf_is_active(s, id) && cnf_park(s, id)) continue;
+      if (id == ~0u) {
+        break;
+      }
+      if (s->clauses[id] == NULL || s->cpicked[id]) {
+        continue;
+      }
+      if (cnf_lrs_discard(s, id)) {
+        continue;
+      }
+      if (!cnf_is_active(s, id) && cnf_park(s, id)) {
+        continue;
+      }
       s->cpicked[id] = 1u;
       return id;
     }
@@ -5403,6 +5447,206 @@ fn u32 cnf_condense_inputs(CnfState *s) {
       }
     }
   }
+  cnf_flush_deferred(s);
+  return total;
+}
+
+static u8 cnf_bce_atom_flat_vars(Term atom) {
+  if (term_tag(atom) != TAG_CTR) {
+    return 0u;
+  }
+  u32 ar = term_ctr_n(atom);
+  for (u32 i = 0u; i < ar; i++) {
+    Term ai = term_ctr_at(atom, i);
+    if (term_tag(ai) != TAG_FVR) {
+      return 0u;
+    }
+    u32 vi = term_val(ai);
+    for (u32 j = 0u; j < i; j++) {
+      if (term_val(term_ctr_at(atom, j)) == vi) {
+        return 0u;
+      }
+    }
+  }
+  return 1u;
+}
+
+// First-order Blocked Clause Elimination (Kiesl et al. CADE-2016 / Vampire
+// bce=on): removes clauses blocked on a non-equality literal before saturation.
+// Equisatisfiable (preserves both UNSAT and SAT) and only retires clauses, so
+// any refutation of the reduced set is a valid refutation of the input.
+fn u32 cnf_bce_inputs(CnfState *s) {
+  if (s == NULL || !s->bce_on || s->status != ATP_RUNNING) {
+    return 0u;
+  }
+  u32 n_snap = s->n;
+  if (n_snap == 0u || n_snap > 25000u) {
+    return 0u;
+  }
+  for (u32 id = 0u; id < n_snap; id++) {
+    if (s->clauses[id] != NULL && s->clauses[id]->n_lits > 255u) {
+      return 0u;
+    }
+  }
+  u8 has_eq = 0u;
+  FolIdx occ = {0};
+  u32 qcap = n_snap + 1u;
+  u32 *work = (u32 *)malloc((size_t)qcap * sizeof(u32));
+  u8  *in_q = (u8 *)calloc((size_t)n_snap, 1u);
+  if (work == NULL || in_q == NULL) {
+    free(work);
+    free(in_q);
+    return 0u;
+  }
+  u32 qh = 0u, qt = 0u;
+  for (u32 id = 0u; id < n_snap; id++) {
+    const FolClause *c = s->clauses[id];
+    if (c == NULL || s->cpicked[id]) {
+      continue;
+    }
+    work[qt++] = id;
+    in_q[id] = 1u;
+    for (u32 li = 0u; li < c->n_lits; li++) {
+      Term a = c->lits[li].atom;
+      if (term_tag(a) != TAG_CTR) {
+        continue;
+      }
+      if (fol_atom_is_eq(a)) {
+        has_eq = 1u;
+        continue;
+      }
+      u64 key = cnf_idx_key(a, c->lits[li].sign);
+      cnf_idx_push(&occ, key, ((u64)id << 8) | (u64)li);
+    }
+  }
+  u32 total = 0u;
+  u32 max_pops = n_snap * 4u + 256u;
+  u32 pops = 0u;
+  while (qh != qt && pops < max_pops && s->status == ATP_RUNNING) {
+    if ((pops++ & 63u) == 0u && cnf_wall_fired()) {
+      break;
+    }
+    u32 cid = work[qh++];
+    if (qh == qcap) {
+      qh = 0u;
+    }
+    in_q[cid] = 0u;
+    const FolClause *c = s->clauses[cid];
+    if (c == NULL || s->cpicked[cid]) {
+      continue;
+    }
+    u8 blocked = 0u;
+    for (u32 li = 0u; li < c->n_lits && li < 256u; li++) {
+      Term a = c->lits[li].atom;
+      if (term_tag(a) != TAG_CTR || fol_atom_is_eq(a)) {
+        continue;
+      }
+      u64 ckey = cnf_idx_key(a, (u8)(1u - c->lits[li].sign));
+      const FolIdxBucket *b = cnf_idx_bucket(&occ, ckey, 0u);
+      u32 live_cnt = 0u;
+      u8 self_comp = 0u;
+      if (b != NULL) {
+        for (u32 e = 0u; e < b->n; e++) {
+          u32 oid = (u32)(b->ents[e] >> 8);
+          if (s->clauses[oid] == NULL) {
+            continue;
+          }
+          if (oid == cid) {
+            self_comp = 1u;
+            break;
+          }
+          live_cnt++;
+        }
+      }
+      if (self_comp) {
+        continue;
+      }
+      if (live_cnt == 0u) {
+        blocked = 1u;
+        break;
+      }
+      if (live_cnt > 128u) {
+        continue;
+      }
+      if (has_eq && !cnf_bce_atom_flat_vars(a)) {
+        continue;
+      }
+      u8 all_taut = 1u;
+      for (u32 e = 0u; e < b->n; e++) {
+        u32 oid = (u32)(b->ents[e] >> 8);
+        u32 oli = (u32)(b->ents[e] & 255u);
+        const FolClause *oc = s->clauses[oid];
+        if (oc == NULL || oli >= oc->n_lits) {
+          continue;
+        }
+        if (c->n_lits + oc->n_lits > FOL_MAX_LITS + 2u) {
+          all_taut = 0u;
+          break;
+        }
+        u64 mark = HEAP_NEXT, gc_snap = gc_count(), kbo_snap = cnf_kbo_call_count();
+        u64 lost0 = g_fol_lost;
+        FolClause *res = fol_resolve(c, li, oc, oli);
+        if (g_fol_lost != lost0) {
+          if (res != NULL) {
+            fol_clause_free(res);
+          }
+          g_fol_lost = lost0;
+          cnf_reclaim(mark, gc_snap, kbo_snap);
+          all_taut = 0u;
+          break;
+        }
+        if (res != NULL) {
+          u8 taut = fol_is_tautology(res);
+          fol_clause_free(res);
+          cnf_reclaim(mark, gc_snap, kbo_snap);
+          if (!taut) {
+            all_taut = 0u;
+            break;
+          }
+        } else {
+          cnf_reclaim(mark, gc_snap, kbo_snap);
+        }
+      }
+      if (all_taut) {
+        blocked = 1u;
+        break;
+      }
+    }
+    if (!blocked) {
+      continue;
+    }
+    for (u32 li = 0u; li < c->n_lits && li < 256u; li++) {
+      Term a = c->lits[li].atom;
+      if (term_tag(a) != TAG_CTR || fol_atom_is_eq(a)) {
+        continue;
+      }
+      u64 ckey = cnf_idx_key(a, (u8)(1u - c->lits[li].sign));
+      const FolIdxBucket *b = cnf_idx_bucket(&occ, ckey, 0u);
+      if (b == NULL || b->n > 256u) {
+        continue;
+      }
+      for (u32 e = 0u; e < b->n; e++) {
+        u32 oid = (u32)(b->ents[e] >> 8);
+        if (oid == cid || oid >= n_snap || s->clauses[oid] == NULL || in_q[oid]) {
+          continue;
+        }
+        u32 next_t = qt + 1u;
+        if (next_t == qcap) {
+          next_t = 0u;
+        }
+        if (next_t != qh) {
+          work[qt] = oid;
+          qt = next_t;
+          in_q[oid] = 1u;
+        }
+      }
+    }
+    cnf_retire(s, cid);
+    total++;
+  }
+  cnf_idx_teardown(&occ);
+  free(work);
+  free(in_q);
   cnf_flush_deferred(s);
   return total;
 }
@@ -6232,8 +6476,27 @@ fn u32 cnf_fold_tgt_defs(CnfState *s, const i32 *def_cids, u32 n_defs) {
 // to derive an empty clause (mode 1: ec_only) or a unit clause (mode 2: full).
 // Materializes each successful derivation as a standard chain of binary
 // FOL_INF_RESOLVE steps so proof checkers verify it natively.
-#define CNF_URR_MAX_LITS 8u
-#define CNF_URR_BUDGET   128u
+#define CNF_URR_MAX_LITS    8u
+#define CNF_URR_EMIT_BUDGET 256u
+#define CNF_URR_TRY_BUDGET  4096u
+
+static u8 cnf_urr_arg0_clash(Term a, Term b) {
+  if (term_tag(a) != TAG_CTR || term_tag(b) != TAG_CTR) {
+    return 0u;
+  }
+  u32 na = term_ctr_n(a), nb = term_ctr_n(b);
+  if (na != nb) {
+    return 1u;
+  }
+  if (na >= 1u) {
+    Term a0 = term_ctr_at(a, 0u), b0 = term_ctr_at(b, 0u);
+    if (term_tag(a0) == TAG_CTR && term_tag(b0) == TAG_CTR &&
+        term_ext(a0) != term_ext(b0)) {
+      return 1u;
+    }
+  }
+  return 0u;
+}
 
 static u8 cnf_urr_emit(CnfState *s, u32 base_id, FolClause **chain,
                        const u32 *units, u32 depth, u8 has_goal) {
@@ -6263,23 +6526,34 @@ static u8 cnf_urr_emit(CnfState *s, u32 base_id, FolClause **chain,
 
 static u8 cnf_urr_dfs(CnfState *s, u32 base_id, FolClause **chain,
                       u32 *units, u32 depth, u8 skip_used, u32 skipped_idx,
-                      u8 has_goal, u32 *budget) {
-  if (s->status != ATP_RUNNING || *budget == 0u) return 0u;
-  const FolClause *cur = chain[depth];
-  if (cur->n_lits == 0u) {
-    return cnf_urr_emit(s, base_id, chain, units, depth, has_goal);
-  }
-  if (cur->n_lits == 1u && skip_used) {
-    if (depth >= 1u) {
-      return cnf_urr_emit(s, base_id, chain, units, depth, has_goal);
-    }
+                      u8 has_goal, u32 *emit_budget, u32 *try_budget) {
+  if (s->status != ATP_RUNNING || *emit_budget == 0u || *try_budget == 0u) {
     return 0u;
   }
-  // Pick the unresolved literal with the fewest complementary active units (MRV).
+  const FolClause *cur = chain[depth];
+  if (cur->n_lits == 0u) {
+    (*emit_budget)--;
+    return cnf_urr_emit(s, base_id, chain, units, depth, has_goal);
+  }
+  if (cur->n_lits == 1u) {
+    if (depth >= 1u) {
+      (*emit_budget)--;
+      if (cnf_urr_emit(s, base_id, chain, units, depth, has_goal)) {
+        return 1u;
+      }
+      if (skip_used || *emit_budget == 0u) {
+        return 0u;
+      }
+    } else if (skip_used) {
+      return 0u;
+    }
+  }
   u32 best_li = ~0u, best_cnt = ~0u;
   u32 zero_cnt = 0u, zero_li = ~0u;
   for (u32 i = 0u; i < cur->n_lits; i++) {
-    if (skip_used && i == skipped_idx) continue;
+    if (skip_used && i == skipped_idx) {
+      continue;
+    }
     Term a = cur->lits[i].atom;
     u32 cnt = 0u;
     if (term_tag(a) == TAG_CTR) {
@@ -6290,7 +6564,9 @@ static u8 cnf_urr_dfs(CnfState *s, u32 base_id, FolClause **chain,
     if (cnt == 0u) {
       zero_cnt++;
       zero_li = i;
-      if (skip_used || zero_cnt >= 2u) return 0u;
+      if (skip_used || zero_cnt >= 2u) {
+        return 0u;
+      }
       continue;
     }
     if (cnt < best_cnt) {
@@ -6299,44 +6575,59 @@ static u8 cnf_urr_dfs(CnfState *s, u32 base_id, FolClause **chain,
     }
   }
   if (zero_cnt == 1u) {
-    // Only zero_li has no complementary unit: it must be the surviving unit lit.
     if (cur->n_lits == 1u) {
-      if (depth >= 1u) return cnf_urr_emit(s, base_id, chain, units, depth, has_goal);
       return 0u;
     }
     skip_used = 1u;
     skipped_idx = zero_li;
   }
-  if (best_li == ~0u) return 0u;
+  if (best_li == ~0u) {
+    return 0u;
+  }
   Term ba = cur->lits[best_li].atom;
   u64 bkey = cnf_idx_key(ba, (u8)(1u - cur->lits[best_li].sign));
   const FolIdxBucket *b = cnf_idx_bucket(&s->idx_unit, bkey, 0u);
   if (b != NULL) {
     u32 bn = b->n;
-    for (u32 e = 0u; e < bn && *budget > 0u && s->status == ATP_RUNNING; e++) {
+    for (u32 e = 0u; e < bn && *emit_budget > 0u && *try_budget > 0u &&
+                     s->status == ATP_RUNNING; e++) {
       b = cnf_idx_bucket(&s->idx_unit, bkey, 0u);
-      if (b == NULL || e >= b->n) break;
+      if (b == NULL || e >= b->n) {
+        break;
+      }
       u32 uid = (u32)b->ents[e];
       const FolClause *uc = s->clauses[uid];
-      if (uc == NULL || uc->n_lits != 1u) continue;
-      if (!cnf_is_active(s, uid)) continue;
-      (*budget)--;
+      if (uc == NULL || uc->n_lits != 1u || !cnf_is_active(s, uid)) {
+        continue;
+      }
+      if (cnf_urr_arg0_clash(ba, uc->lits[0].atom)) {
+        continue;
+      }
+      (*try_budget)--;
       FolClause *next = fol_resolve(cur, best_li, uc, 0u);
-      if (next == NULL) continue;
+      if (next == NULL) {
+        continue;
+      }
       fol_clause_canon_vars(next);
       u32 next_skip = skipped_idx;
-      if (skip_used && best_li < skipped_idx) next_skip--;
+      if (skip_used && best_li < skipped_idx) {
+        next_skip--;
+      }
       chain[depth + 1u] = next;
       units[depth] = uid;
       u8 stop = cnf_urr_dfs(s, base_id, chain, units, depth + 1u, skip_used,
-                            next_skip, (u8)(has_goal | s->cgoal[uid]), budget);
+                            next_skip, (u8)(has_goal | s->cgoal[uid]),
+                            emit_budget, try_budget);
       fol_clause_free(next);
-      if (stop) return 1u;
+      if (stop) {
+        return 1u;
+      }
     }
   }
-  // In full mode (skip_used == 0), also try leaving best_li as the surviving unit.
-  if (!skip_used && *budget > 0u && s->status == ATP_RUNNING) {
-    return cnf_urr_dfs(s, base_id, chain, units, depth, 1u, best_li, has_goal, budget);
+  if (!skip_used && cur->n_lits >= 2u && *emit_budget > 0u &&
+      *try_budget > 0u && s->status == ATP_RUNNING) {
+    return cnf_urr_dfs(s, base_id, chain, units, depth, 1u, best_li,
+                       has_goal, emit_budget, try_budget);
   }
   return 0u;
 }
@@ -6347,20 +6638,21 @@ static void cnf_gen_urr(CnfState *s, u32 given_id) {
   if (g == NULL) return;
   u32 n_before = s->n;
   u64 mark = HEAP_NEXT, gc_snap = gc_count(), kbo_snap = cnf_kbo_call_count();
-  u32 budget = CNF_URR_BUDGET;
+  u32 emit_budget = CNF_URR_EMIT_BUDGET;
+  u32 try_budget = CNF_URR_TRY_BUDGET;
   FolClause *chain[CNF_URR_MAX_LITS + 2u];
   u32 units[CNF_URR_MAX_LITS + 2u];
   u8 ec_only = (s->urr_mode == 1u) ? 1u : 0u;
   if (g->n_lits >= 2u && g->n_lits <= CNF_URR_MAX_LITS) {
     chain[0] = g;
-    cnf_urr_dfs(s, given_id, chain, units, 0u, ec_only, ~0u, s->cgoal[given_id], &budget);
+    cnf_urr_dfs(s, given_id, chain, units, 0u, ec_only, ~0u,
+                s->cgoal[given_id], &emit_budget, &try_budget);
   } else if (g->n_lits == 1u && term_tag(g->lits[0].atom) == TAG_CTR) {
     u64 ckey = cnf_idx_key(g->lits[0].atom, (u8)(1u - g->lits[0].sign));
-    // Direct unit-unit contradiction check (essential when binary resolution is off).
     const FolIdxBucket *ub = cnf_idx_bucket(&s->idx_unit, ckey, 0u);
     if (ub != NULL) {
       u32 ubn = ub->n;
-      for (u32 e = 0u; e < ubn && budget > 0u && s->status == ATP_RUNNING; e++) {
+      for (u32 e = 0u; e < ubn && try_budget > 0u && s->status == ATP_RUNNING; e++) {
         ub = cnf_idx_bucket(&s->idx_unit, ckey, 0u);
         if (ub == NULL || e >= ub->n) break;
         u32 uid = (u32)ub->ents[e];
@@ -6368,7 +6660,8 @@ static void cnf_gen_urr(CnfState *s, u32 given_id) {
         const FolClause *uc = s->clauses[uid];
         if (uc == NULL || uc->n_lits != 1u || !cnf_is_active(s, uid)) continue;
         if (s->sos_on && !s->cgoal[given_id] && !s->cgoal[uid]) continue;
-        budget--;
+        if (cnf_urr_arg0_clash(g->lits[0].atom, uc->lits[0].atom)) continue;
+        try_budget--;
         FolClause *ec = fol_resolve(g, 0u, uc, 0u);
         if (ec != NULL) {
           cnf_empty_derived(s, ec, FOL_INF_RESOLVE, given_id, uid);
@@ -6379,7 +6672,8 @@ static void cnf_gen_urr(CnfState *s, u32 given_id) {
     const FolIdxBucket *b = cnf_idx_bucket(&s->idx_bsub, ckey, 0u);
     if (b != NULL) {
       u32 bn = b->n;
-      for (u32 e = 0u; e < bn && budget > 0u && s->status == ATP_RUNNING; e++) {
+      for (u32 e = 0u; e < bn && emit_budget > 0u && try_budget > 0u &&
+                       s->status == ATP_RUNNING; e++) {
         b = cnf_idx_bucket(&s->idx_bsub, ckey, 0u);
         if (b == NULL || e >= b->n) break;
         u32 aid = (u32)b->ents[e];
@@ -6387,11 +6681,13 @@ static void cnf_gen_urr(CnfState *s, u32 given_id) {
         FolClause *ac = s->clauses[aid];
         if (ac == NULL || ac->n_lits < 2u || ac->n_lits > CNF_URR_MAX_LITS) continue;
         if (!cnf_is_active(s, aid)) continue;
-        for (u32 li = 0u; li < ac->n_lits && budget > 0u && s->status == ATP_RUNNING; li++) {
+        for (u32 li = 0u; li < ac->n_lits && emit_budget > 0u && try_budget > 0u &&
+                          s->status == ATP_RUNNING; li++) {
           if (ac->lits[li].sign == g->lits[0].sign) continue;
           if (term_tag(ac->lits[li].atom) != TAG_CTR ||
               term_ext(ac->lits[li].atom) != term_ext(g->lits[0].atom)) continue;
-          budget--;
+          if (cnf_urr_arg0_clash(ac->lits[li].atom, g->lits[0].atom)) continue;
+          try_budget--;
           FolClause *step1 = fol_resolve(ac, li, g, 0u);
           if (step1 == NULL) continue;
           fol_clause_canon_vars(step1);
@@ -6399,7 +6695,8 @@ static void cnf_gen_urr(CnfState *s, u32 given_id) {
           chain[1] = step1;
           units[0] = given_id;
           u8 stop = cnf_urr_dfs(s, aid, chain, units, 1u, ec_only, ~0u,
-                                (u8)(s->cgoal[aid] | s->cgoal[given_id]), &budget);
+                                (u8)(s->cgoal[aid] | s->cgoal[given_id]),
+                                &emit_budget, &try_budget);
           fol_clause_free(step1);
           if (stop) break;
         }
@@ -6599,7 +6896,9 @@ fn u8 cnf_saturation_complete(const CnfState *s) {
       s->cnf_select != CNF_SELECT_NEG_LARGEST &&
       s->cnf_select != CNF_SELECT_NEG_EQ_LARGEST &&
       s->cnf_select != CNF_SELECT_MAXIMAL_NEG &&
-      s->cnf_select != CNF_SELECT_ALL_NEG_LARGEST) {
+      s->cnf_select != CNF_SELECT_ALL_NEG_LARGEST &&
+      s->cnf_select != CNF_SELECT_VAMP_10 &&
+      s->cnf_select != CNF_SELECT_VAMP_2) {
     return 0u;
   }
   if (s->sos_on || s->no_br || s->rev_pol || s->lrs_dropped != 0u) {

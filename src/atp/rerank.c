@@ -1348,12 +1348,9 @@ u32  g_irv_site_dbg_cap = 0u;
 // depth bookkeeping is span-independent.
 static u32 g_irv_depth_stage = 0u;
 #ifdef THVM_ATPFT_RULES
-// RHS-composition NF span: the FT composition pipeline parks the
-// committed NF here so the mirror commit adopts it (ownership moves to
-// the rule slot) instead of re-encoding r_reduced via ft_from_term.
-// Guarded by an ft_eq_term proof at the adopt; NULL outside the
-// composition bracket.
-static AtpFtCell *g_ir_rhs_nf_ft = NULL;
+// RHS-composition NF span (defined in cp_store.c so lifecycle.c can clear it
+// across states): parked by the FT composition pipeline so the mirror commit
+// adopts it instead of re-encoding r_reduced via ft_from_term.
 #endif
 
 // Both-build helper so the shared WM_IR_DROP_SLOT macro (and the plain

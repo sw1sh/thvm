@@ -58,6 +58,7 @@ static void atp_init_state(AtpState *s, const KboConfig *cfg, u32 step_cap) {
   g_mnf_pend_ft_l = NULL; g_mnf_pend_ft_r = NULL;
   g_enq_ft_l      = NULL; g_enq_ft_r      = NULL;
   g_trace_eq_ft_l = NULL; g_trace_eq_ft_r = NULL;
+  g_ir_rhs_nf_ft  = NULL;
 #endif
 #ifdef THVM_ATPFT_NORM
   g_vcp_treat.fl = NULL; g_vcp_treat.fr = NULL;

@@ -254,9 +254,14 @@ equalities, then largest negative literal), `"Largest"` (single largest
 literal of either polarity, tie-breaking positive first, incomplete),
 `"MaximalNegative"` (select a negative literal only when it is maximal),
 `"AllNegativeLargest"` (select the largest negative literal only in
-all-negative clauses) and `"LargestNegativePreference"` (prefer negative
+all-negative clauses), `"LargestNegativePreference"` (prefer negative
 equalities, then largest literal of either polarity, tie-breaking negative
-first, incomplete).
+first, incomplete), `"MaximalComplex"` (complete Vampire `-s 10`: pick the
+best literal by negative-equality, size, and negative tie-break across all
+literals, selecting it if negative or falling back to all maximal literals if
+positive) and `"MaximalSize"` (complete Vampire `-s 2`: pick the largest
+literal across all literals, selecting it if negative or falling back to all
+maximal literals if positive).
 `"AVATAR" -> True` enables splitting across the search. `"AVATAR" -> "Goal"`
 restricts it to input clauses and clauses derived from the goal.
 `"SplitAtActivation" -> True` defers AVATAR splitting from clause generation
@@ -281,6 +286,9 @@ across loaded clauses via traced demodulation steps (emitted as
 `"Condensation" -> True` (CLI `--fol-cond=1`) iteratively replaces a clause
 by a strictly shorter factor that subsumes it, recording each reduction as a
 standard factoring step.
+`"BlockedClauseElimination" -> True` iteratively drops pure-literal and
+first-order blocked clauses before saturation while preserving
+equisatisfiability for both refutation and finite-model search.
 `"GoalTier" -> False` (CLI `--fol-goal-tier=0`) disables the conjecture-ancestry
 priority tier so non-conjecture axioms and goal-derived clauses compete
 uniformly on weight and age.

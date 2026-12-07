@@ -3773,6 +3773,101 @@ int main(void) {
     cnf_free(s);
   }
 
+  TEST_BEGIN("fol/vamp-select-s2a-urr-bce");
+  {
+    // 1. CNF_SELECT_VAMP_10 and CNF_SELECT_VAMP_2: small negative type guard
+    //    must NOT be forced when a larger positive literal exists (returns ~0u).
+    CnfState *s = cnf_init(64);
+    FolClause *c = fol_clause_new(2);
+    c->lits[0] = (FolLit){ pred1(P_P, v(0)), 1u };
+    c->lits[1] = (FolLit){ pred2(P_R, pred1(L_f, v(0)), pred1(L_f, k(L_a))), 0u };
+    cnf_set_select(s, CNF_SELECT_VAMP_10);
+    CHECK_EQ(cnf_select_lit(s, c, ~0ull), ~0u);
+    cnf_set_select(s, CNF_SELECT_VAMP_2);
+    CHECK_EQ(cnf_select_lit(s, c, ~0ull), ~0u);
+    // Negative equality beats positive non-equality under VAMP_10.
+    FolClause *ce = fol_clause_new(2);
+    ce->lits[0] = (FolLit){ pred2(0u, v(0), k(L_a)), 1u };
+    ce->lits[1] = (FolLit){ pred2(P_R, pred1(L_f, v(0)), pred1(L_f, k(L_a))), 0u };
+    cnf_set_select(s, CNF_SELECT_VAMP_10);
+    CHECK_EQ(cnf_select_lit(s, ce, ~0ull), 0u);
+    cnf_set_select(s, CNF_SELECT_VAMP_2);
+    CHECK_EQ(cnf_select_lit(s, ce, ~0ull), ~0u);
+    fol_clause_free(c);
+    fol_clause_free(ce);
+    cnf_free(s);
+
+    // 2. O(log N) s2a via apq: lower SInE level clause popped first on age pick.
+    s = cnf_init(64);
+    u8 slvls[32];
+    memset(slvls, 0xff, sizeof slvls);
+    slvls[L_a] = 0u;
+    slvls[P_P] = 5u;
+    slvls[P_Q] = 0u;
+    cnf_set_awr(s, 1u, 0u);
+    cnf_set_sine_levels(s, slvls, 32u, 100u);
+    FolClause *far = fol_clause_new(1); far->lits[0] = (FolLit){ pred1(P_P, k(L_a)), 0u };
+    FolClause *near = fol_clause_new(1); near->lits[0] = (FolLit){ pred1(P_Q, k(L_a)), 0u };
+    CHECK_EQ(cnf_add_clause(s, far), 0);
+    CHECK_EQ(cnf_add_clause(s, near), 1);
+    CHECK_EQ(cnf_pop_passive(s), 1u);
+    cnf_free(s);
+
+    // 3. URR emits derived negative unit even when >150 unrelated positive units
+    //    populate the complementary bucket (previous bug starved emission).
+    s = cnf_init(512);
+    cnf_set_urr(s, 2u);
+    cnf_set_no_br(s, 1u);
+    for (u32 i = 0u; i < 150u; i++) {
+      FolClause *u = fol_clause_new(1);
+      u->lits[0] = (FolLit){ pred1(P_P, k(100u + i)), 0u };
+      CHECK(cnf_add_clause(s, u) >= 0);
+    }
+    FolClause *u_qa = fol_clause_new(1); u_qa->lits[0] = (FolLit){ pred1(P_Q, k(L_a)), 1u };
+    FolClause *u_pa = fol_clause_new(1); u_pa->lits[0] = (FolLit){ pred1(P_P, k(L_a)), 0u };
+    FolClause *bin = fol_clause_new(2);
+    bin->lits[0] = (FolLit){ pred1(P_P, v(0)), 1u };
+    bin->lits[1] = (FolLit){ pred1(P_Q, v(0)), 0u };
+    CHECK(cnf_add_clause(s, u_qa) >= 0);
+    CHECK(cnf_add_clause(s, u_pa) >= 0);
+    CHECK(cnf_add_clause(s, bin) >= 0);
+    CHECK_EQ(cnf_run(s), ATP_PROVED);
+    cnf_free(s);
+
+    // 4. FOL-BCE eliminates blocked clause without losing unsat soundness.
+    s = cnf_init(64);
+    cnf_set_bce(s, 1u);
+    // C0 = P(X) | Q(X) (blocked on P against C1 = ~P(X) | ~Q(X) -> tautology Q|~Q).
+    // Plus satisfiable extra clause R(a).
+    FolClause *b0 = fol_clause_new(2);
+    b0->lits[0] = (FolLit){ pred1(P_P, v(0)), 0u };
+    b0->lits[1] = (FolLit){ pred1(P_Q, v(0)), 0u };
+    FolClause *b1 = fol_clause_new(2);
+    b1->lits[0] = (FolLit){ pred1(P_P, v(0)), 1u };
+    b1->lits[1] = (FolLit){ pred1(P_Q, v(0)), 1u };
+    CHECK(cnf_add_clause(s, b0) >= 0);
+    CHECK(cnf_add_clause(s, b1) >= 0);
+    u32 dropped = cnf_bce_inputs(s);
+    CHECK(dropped >= 1u);
+    CHECK_EQ(cnf_run(s), ATP_QUEUE_EMPTY);
+    cnf_free(s);
+
+    // Unsat core must never be eliminated by BCE.
+    s = cnf_init(64);
+    cnf_set_bce(s, 1u);
+    FolClause *u0 = fol_clause_new(1); u0->lits[0] = (FolLit){ pred1(P_P, k(L_a)), 0u };
+    FolClause *u1 = fol_clause_new(1); u1->lits[0] = (FolLit){ pred1(P_P, k(L_a)), 1u };
+    FolClause *blk = fol_clause_new(2);
+    blk->lits[0] = (FolLit){ pred1(P_R, v(0)), 0u };
+    blk->lits[1] = (FolLit){ pred1(P_Q, v(0)), 0u };
+    CHECK(cnf_add_clause(s, u0) >= 0);
+    CHECK(cnf_add_clause(s, u1) >= 0);
+    CHECK(cnf_add_clause(s, blk) >= 0);
+    CHECK(cnf_bce_inputs(s) == 1u);
+    CHECK_EQ(cnf_run(s), ATP_PROVED);
+    cnf_free(s);
+  }
+
   thvm_free();
   TEST_REPORT();
 }

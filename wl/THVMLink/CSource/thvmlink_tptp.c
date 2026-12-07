@@ -200,6 +200,7 @@ typedef struct {
   u8  urr;                // 0 off, 1 empty-clause URR, 2 full URR
   u8  der;                // 1 destructive equality resolution
   u8  cond;               // 1 clause condensation
+  u8  bce;                // 1 blocked clause elimination
   u8  no_br;              // 1 disable binary resolution
   u8  rev_pol;            // 1 reverse polarity in literal selection
   u8  kws;                // KBO weight scheme (0..4)
@@ -753,6 +754,9 @@ static const char *tptp_solve(const char *text, double deadline, TptpSolveOption
       if (options.cond) {
         cfg.cond = 1u;
       }
+      if (options.bce) {
+        cfg.bce = 1u;
+      }
       if (options.no_br) {
         cfg.no_br = 1u;
       }
@@ -814,15 +818,15 @@ static const char *tptp_solve(const char *text, double deadline, TptpSolveOption
     }
     typedef struct { const TptpUeqLane *lane; double frac; int is_fmb; } UeqStep;
     static const UeqStep UEQ_STEPS[] = {
-      {&TPTP_UEQ_TWEE_RAW,      0.14, 0},
+      {&TPTP_UEQ_TWEE_RAW,      0.15, 0},
       {NULL,                    0.06, 1},
       {&TPTP_UEQ_EQUALS,        0.04, 0},
       {&TPTP_UEQ_FLATTEN_BARE,  0.04, 0},
       {&TPTP_UEQ_UNFOLD_TGT_BD, 0.12, 0},
       {&TPTP_UEQ_LPO_CAP,       0.12, 0},
-      {&TPTP_UEQ_ENCOMPASS,     0.18, 0},
-      {&TPTP_UEQ_WM,            0.08, 0},
-      {&TPTP_UEQ_TWEE_FREQ,     0.06, 0},
+      {&TPTP_UEQ_ENCOMPASS,     0.24, 0},
+      {&TPTP_UEQ_WM,            0.06, 0},
+      {&TPTP_UEQ_TWEE_FREQ,     0.05, 0},
     };
     size_t n_ueq = sizeof UEQ_STEPS / sizeof UEQ_STEPS[0];
     for (size_t i = 0; i < n_ueq; i++) {
@@ -847,7 +851,7 @@ static const char *tptp_solve(const char *text, double deadline, TptpSolveOption
       }
     }
     if (g_fmb.resumable && count <= 400 && cli_wall_now() < deadline && !embedded_abort_requested()) {
-      double fmb_more = fmin(2.0, 0.10 * wall);
+      double fmb_more = fmin(2.0, 0.08 * wall);
       if (tptp_resume_fmb_slice(pre, 0, cli_wall_now() + fmb_more, deadline, heap_base)) {
         embedded_free(pre);
         return g_cli_fof_conjecture ? "CounterSatisfiable" : "Satisfiable";
@@ -1049,6 +1053,12 @@ static const char *tptp_solve(const char *text, double deadline, TptpSolveOption
     if (r != 0) {
       return tptp_status_from_r(r);
     }
+    r = tptp_run_cfg_list(clauses, goals, count, FOF_SUP_VAMP_XTRA,
+                          sizeof FOF_SUP_VAMP_XTRA / sizeof FOF_SUP_VAMP_XTRA[0],
+                          0.14 * wall, deadline, options, heap_base);
+    if (r != 0) {
+      return tptp_status_from_r(r);
+    }
     if (cli_wall_now() < deadline && !embedded_abort_requested()) {
       const char *st = tptp_ueq_run_lane(0, clauses, goals, count,
                                          fmin(deadline, cli_wall_now() + 0.06 * wall),
@@ -1078,12 +1088,6 @@ static const char *tptp_solve(const char *text, double deadline, TptpSolveOption
       } else if (tptp_status_decided(early)) {
         return early;
       }
-    }
-    r = tptp_run_cfg_list(clauses, goals, count, FOF_SUP_VAMP_XTRA,
-                          sizeof FOF_SUP_VAMP_XTRA / sizeof FOF_SUP_VAMP_XTRA[0],
-                          deadline - cli_wall_now(), deadline, options, heap_base);
-    if (r != 0) {
-      return tptp_status_from_r(r);
     }
     return embedded_abort_requested() || cli_wall_now() >= deadline ? "Timeout" : "GaveUp";
   }
@@ -1153,18 +1157,18 @@ static const char *tptp_solve(const char *text, double deadline, TptpSolveOption
     double rem = deadline - cli_wall_now();
     r = tptp_run_cfg_list(clauses, goals, count, FOF_SUP_EPR,
                           sizeof FOF_SUP_EPR / sizeof FOF_SUP_EPR[0],
-                          0.42 * rem, deadline, options, heap_base);
+                          0.50 * rem, deadline, options, heap_base);
     if (r != 0) {
       return tptp_status_from_r(r);
     }
     r = tptp_run_cfg_list(clauses, goals, count, FOF_SUP_VAMP,
                           sizeof FOF_SUP_VAMP / sizeof FOF_SUP_VAMP[0],
-                          0.18 * rem, deadline, options, heap_base);
+                          0.16 * rem, deadline, options, heap_base);
     if (r != 0) {
       return tptp_status_from_r(r);
     }
     if (pre != NULL && g_fmb.resumable && cli_wall_now() < deadline && !embedded_abort_requested()) {
-      if (tptp_resume_fmb_slice(pre, 0, cli_wall_now() + fmin(2.5, 0.16 * rem), deadline, heap_base)) {
+      if (tptp_resume_fmb_slice(pre, 0, cli_wall_now() + fmin(2.5, 0.14 * rem), deadline, heap_base)) {
         return g_cli_fof_conjecture ? "CounterSatisfiable" : "Satisfiable";
       }
     }
@@ -1472,7 +1476,7 @@ static int tptp_library_solve_config(WolframLibraryData libData, mint argc,
   mint avatar     = extended ? MArgument_getInteger(args[13]) : -1;
   mint flags      = flagged ? MArgument_getInteger(args[14]) : 0;
   u64  uflags     = (u64)flags;
-  u64  flag_mask  = (1ull << 62) - 1ull;
+  u64  flag_mask  = (1ull << 63) - 1ull;
   mint awr_age    = flagged ? MArgument_getInteger(args[15]) : 0;
   mint awr_wt     = flagged ? MArgument_getInteger(args[16]) : 0;
   if (fsr < 0 || fsr > 2 || limit < 0 || (u64)limit > UINT32_MAX ||
@@ -1483,7 +1487,7 @@ static int tptp_library_solve_config(WolframLibraryData libData, mint argc,
       precedence < -1 || precedence > FOF_SP_REVERSE_ARITY ||
       boost < -1 || boost > FOF_SPB_GOAL_THEN_UNITS ||
       strategy < TPTP_STRATEGY_DEFAULT || strategy > TPTP_STRATEGY_FINITE_MODEL ||
-      select < -1 || select > CNF_SELECT_NEG_EQ_LARGEST_ANY || avatar < -1 || avatar > 2 ||
+      select < -1 || select > CNF_SELECT_VAMP_2 || avatar < -1 || avatar > 2 ||
       flags < 0 || (uflags & ~flag_mask) != 0ull || (((uflags >> 5) & 3ull) > 2ull) ||
       (((uflags >> 10) & 7ull) > FOF_KWS_PRECEDENCE) || (((uflags >> 14) & 4095ull) > 4000ull) ||
       (((uflags >> 26) & 3ull) > 2ull) || (((uflags >> 28) & 3ull) > 2ull) ||
@@ -1519,6 +1523,7 @@ static int tptp_library_solve_config(WolframLibraryData libData, mint argc,
     .urr = (u8)((uflags >> 5) & 3ull),
     .der = (u8)((uflags & 128ull) != 0ull),
     .cond = (u8)((uflags & (1ull << 36)) != 0ull),
+    .bce = (u8)((uflags & (1ull << 62)) != 0ull),
     .no_br = (u8)((uflags & 256ull) != 0ull),
     .rev_pol = (u8)((uflags & 512ull) != 0ull),
     .kws = (u8)((uflags >> 10) & 7ull),
