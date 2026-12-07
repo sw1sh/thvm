@@ -29,7 +29,13 @@ PacletObject[<|
         {
             "Asset",
             "Root" -> "Assets",
-            "Assets" -> {{"Hero", "hero.png"}, {"GCNAtpScorer", "gcn_atp.safetensors"}}
+            "Assets" -> {
+                {"Hero", "hero.png"},
+                {"GCNAtpScorer", "gcn_atp.safetensors"},
+                {"CASCBenchmarks", "casc_benchmarks.json"},
+                {"TPTPBenchmarks", "tptp_benchmarks.json"},
+                {"CASCSamples", "casc_samples.json"}
+            }
         }
     }
 |>]

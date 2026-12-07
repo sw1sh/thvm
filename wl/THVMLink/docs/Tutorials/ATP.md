@@ -8,7 +8,7 @@ Paclet: WolframInstitute/THVMLink
 URI: WolframInstitute/THVMLink/tutorial/ATP
 Keywords: [theorem proving, ATP, automated theorem proving, equational, completion, Knuth-Bendix, Waldmeister, Vampire, congruence closure, SMT, TPTP]
 RelatedGuides: [THVMLink]
-RelatedTutorials: [AtpMethods, Disproof, SMT, TPTPImport, FindReplacePath, Waldmeister]
+RelatedTutorials: [AtpMethods, CASCBenchmarks, Disproof, SMT, TPTPImport, FindReplacePath, Waldmeister]
 ---
 
 THVMLink proves theorems of equational logic: given axioms that are equations, each holding for all values of its variables, it searches for a proof that a further equation follows from them. Its automated theorem prover is unfailing Knuth-Bendix completion, the method of the Waldmeister, Twee and Vampire provers on equational problems. Completion orients the axioms into rewrite rules, adds the equations that arise where two rules overlap (the critical pairs), and proves the conjecture when its two sides rewrite to the same term. Equations that cannot be oriented are kept and applied in whichever direction makes a term smaller, which is what makes the completion unfailing. Problems without variables are decided by congruence closure instead.

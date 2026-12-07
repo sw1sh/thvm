@@ -7,7 +7,7 @@ Paclet: WolframInstitute/THVMLink
 URI: WolframInstitute/THVMLink/guide/THVMLink
 Description: Lambda terms and their reduction as interaction nets, lazy tensor graphs compiled to kernels, gradients, memory plans, runtime snapshots and equational theorem proving
 Keywords: [interaction net, lambda calculus, superposition, reduction, tensor, lazy graph, kernel, automatic differentiation, gradient, training, memory plan, snapshot, theorem proving, equational logic]
-RelatedTutorials: [Overview, Tensors, Train, Gpt2, ATP, AtpMethods, Disproof, FindReplacePath, TPTPImport, Waldmeister, SMT, GnnGuidance]
+RelatedTutorials: [Overview, Tensors, Train, Gpt2, ATP, AtpMethods, CASCBenchmarks, Disproof, FindReplacePath, TPTPImport, Waldmeister, SMT, GnnGuidance]
 Links: ["[thvm source repository](https://github.com/sw1sh/thvm)", "[Neural Networks](https://reference.wolfram.com/language/guide/NeuralNetworks.html)", "[Theorem Proving](https://reference.wolfram.com/language/guide/TheoremProving.html)"]
 ---
 

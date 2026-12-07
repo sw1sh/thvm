@@ -8,7 +8,7 @@ Paclet: WolframInstitute/THVMLink
 URI: WolframInstitute/THVMLink/tutorial/AtpMethods
 Keywords: [theorem proving, ATP, Method, preset, portfolio, Waldmeister, Vampire, Twee, EProver, SInE, AutoPrecedence, GoalDirected, ENIGMA]
 RelatedGuides: [THVMLink]
-RelatedTutorials: [ATP, Waldmeister, GnnGuidance, SMT, TPTPImport, Disproof]
+RelatedTutorials: [ATP, CASCBenchmarks, Waldmeister, GnnGuidance, SMT, TPTPImport, Disproof]
 ---
 
 The completion engine of [TFindProof]() has many settings: how the critical pairs (CPs) waiting in its queue are ranked, which ordering orients equations into rewrite rules, whether the search also works from both sides of the goal, which redundant critical pairs are deleted, and whether the axioms are filtered before the search. The [Method]() option gathers them. A setting takes one of these forms:

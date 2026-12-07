@@ -8,7 +8,7 @@ URI: WolframInstitute/THVMLink/ref/TFindProof
 Keywords: [theorem proving, ATP, equational logic, completion, Knuth-Bendix, proof object, AxiomaticTheory, Waldmeister, Vampire]
 SeeAlso: [FindEquationalProof, ProofObject, AxiomaticTheory, TFindEquationalPath, TFindStringProof, TRelevantAxioms, TAtpSchedule, TAtpDescribeMethod, PortfolioFrontLoad, TProofObject, CounterexampleObject]
 RelatedGuides: [THVMLink]
-RelatedTutorials: ["[Theorem Proving with THVMLink](ATP)", "[Methods and Presets for TFindProof](AtpMethods)", "[Disproving Conjectures with Countermodels](Disproof)"]
+RelatedTutorials: ["[Theorem Proving with THVMLink](ATP)", "[Methods and Presets for TFindProof](AtpMethods)", "[CASC and TPTP Benchmarks](CASCBenchmarks)", "[Disproving Conjectures with Countermodels](Disproof)"]
 ---
 
 ## Usage
