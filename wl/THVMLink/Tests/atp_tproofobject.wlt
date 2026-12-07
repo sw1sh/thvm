@@ -148,8 +148,90 @@ VerificationTest[
             mortal[socrates],
             {ForAll[x, Implies[man[x], mortal[x]]], man[socrates]},
             Method -> {"Clausal", "Strategy" -> "Superposition"}, "ProofForm" -> "TProofObject", TimeConstraint -> 15];
-        {Head[p], p["ProofType"], p["Theorem"], Head[p["ProofFunction"][]]}
+        {Head[p], p["ProofType"], p["Theorem"], Head[p["ProofFunction"][]], Head[p["ProofFunction"][p["Theorem"]]]}
     ],
-    {TProofObject, "FirstOrder", mortal[socrates], Success},
+    {TProofObject, "FirstOrder", mortal[socrates], Success, Success},
     TestID -> "ATP/tproofobject/wl-clausal-proof-form"
+]
+
+(* 10. Clausal CNF Unsatisfiable TProofObject. *)
+VerificationTest[
+    Module[{cnf, p},
+        cnf = "cnf(left_id, axiom, mul(e, X) = X).\ncnf(left_inv, axiom, mul(inv(X), X) = e).\ncnf(assoc, axiom, mul(mul(X, Y), Z) = mul(X, mul(Y, Z))).\ncnf(goal, negated_conjecture, mul(a, e) != a).\n";
+        p = TFindProof["TPTP" -> cnf, TimeConstraint -> 10];
+        {Head[p], p["ProofType"], p["Logic"], p["Status"], p["ProofLength"] > 0, Head[p["VerificationFunction"][]]}
+    ],
+    {TProofObject, "FirstOrder", "FirstOrderLogic", "Unsatisfiable", True, Success},
+    TestID -> "ATP/tproofobject/clausal-cnf-unsatisfiable"
+]
+
+(* 11. String rewriting TFindStringProof with ProofForm -> "TProofObject". *)
+VerificationTest[
+    Module[{p},
+        p = TFindStringProof["ABA" -> "AAB", {"BA" -> "AB"}, "ProofForm" -> "TProofObject", TimeConstraint -> 10];
+        {Head[p], p["ProofType"], p["Logic"], Head[TToProofObject[p]], Head[p["ProofFunction"][]]}
+    ],
+    {TProofObject, "Equational", "EquationalLogic", ProofObject, Success},
+    TestID -> "ATP/tproofobject/string-rewriting"
+]
+
+(* 12. Polymorphic TF1 TProofObject. *)
+VerificationTest[
+    Module[{tf1, p},
+        tf1 = "tff(id_type, type, id: !> [A: $tType] : (A > A)).\ntff(id_def, axiom, ! [A: $tType, X: A] : id(A, X) = X).\ntff(s_type, type, s: $tType).\ntff(c_type, type, c: s).\ntff(goal, conjecture, id(s, id(s, c)) = c).\n";
+        p = TFindProof["TPTP" -> tf1, TimeConstraint -> 10];
+        {Head[p], p["ProofType"], p["Logic"], p["Status"], Head[p["VerificationFunction"][]]}
+    ],
+    {TProofObject, "TypedFirstOrder", "TypedFirstOrderLogic", "Theorem", Success},
+    TestID -> "ATP/tproofobject/polymorphic-tf1"
+]
+
+(* 13. Rational TFA with $floor TProofObject. *)
+VerificationTest[
+    Module[{tfa, p},
+        tfa = "tff(x_type, type, x: $rat).\ntff(h, axiom, $less(0/1, x) & $less(x, 1/1)).\ntff(g, conjecture, $floor(x) = 0/1).\n";
+        p = TFindProof["TPTP" -> tfa, TimeConstraint -> 10];
+        {Head[p], p["ProofType"], p["Logic"], p["Status"], Head[p["VerificationFunction"][]]}
+    ],
+    {TProofObject, "TypedArithmetic", "TypedArithmeticLogic", "Theorem", Success},
+    TestID -> "ATP/tproofobject/typed-arithmetic-floor"
+]
+
+(* 14. Polymorphic TH1 TProofObject. *)
+VerificationTest[
+    Module[{th1, p},
+        th1 = "thf(id_type, type, id: !> [A: $tType] : (A > A)).\nthf(id_def, axiom, ! [A: $tType, X: A] : ((id @ A @ X) = X)).\nthf(c_type, type, c: $i).\nthf(goal, conjecture, (id @ $i @ c) = c).\n";
+        p = TFindProof["TPTP" -> th1, TimeConstraint -> 10];
+        {Head[p], p["ProofType"], p["Logic"], p["Status"], Head[p["VerificationFunction"][]]}
+    ],
+    {TProofObject, "HigherOrder", "HigherOrderLogic", "Theorem", Success},
+    TestID -> "ATP/tproofobject/polymorphic-th1"
+]
+
+(* 15. FiniteModel Satisfiable with Constants and Functions, preserving FirstOrderLogic. *)
+VerificationTest[
+    Module[{fnt, p},
+        fnt = "fof(swap1, axiom, f(a) = b).\nfof(swap2, axiom, f(b) = a).\nfof(diff, axiom, a != b).\n";
+        p = TFindProof["TPTP" -> fnt, TimeConstraint -> 10];
+        {
+            Head[p], p["ProofType"], p["Logic"], p["Status"],
+            Length[p["Model"]["Domain"]] >= 2,
+            KeyExistsQ[p["Model"]["Constants"], "a"],
+            KeyExistsQ[p["Model"]["Functions"], "f"],
+            Head[p["VerificationFunction"][]]
+        }
+    ],
+    {TProofObject, "FiniteModel", "FirstOrderLogic", "Satisfiable", True, True, True, Success},
+    TestID -> "ATP/tproofobject/finite-model-satisfiable"
+]
+
+(* 16. Saturation proof for infinite-domain satisfiable axioms (no finite model). *)
+VerificationTest[
+    Module[{sat, p},
+        sat = "fof(succ_ne, axiom, ! [X] : s(X) != zero).\nfof(succ_inj, axiom, ! [X, Y] : (s(X) = s(Y) => X = Y)).\n";
+        p = TFindProof["TPTP" -> sat, TimeConstraint -> 10];
+        {Head[p], p["ProofType"], p["Logic"], p["Status"], Head[p["ProofDataset"]], Head[p["VerificationFunction"][]]}
+    ],
+    {TProofObject, "Saturation", "FirstOrderLogic", "Satisfiable", Dataset, Success},
+    TestID -> "ATP/tproofobject/saturation-infinite-model"
 ]

@@ -109,7 +109,11 @@ atpStringAxioms[{l_String, r_String}] := {atpStringItem[{l, r}]}
 atpStringAxioms[axs_List] := atpStringItem /@ axs
 atpStringAxioms[ax_] := {atpStringItem[ax]}
 
-TFindStringProof[thms_, axioms_, opts : OptionsPattern[TFindProof]] := TFindStringProof[thms, axioms, "ProofObject", opts]
+TFindStringProof[thms_, axioms_, opts : OptionsPattern[TFindProof]] := TFindStringProof[
+    thms, axioms,
+    If[ OptionValue[TFindProof, {opts}, "ProofForm"] === "TProofObject", "TProofObject", "ProofObject"],
+    opts
+]
 TFindStringProof[thms_, axioms_, returnSpec_ ? atpReturnSpecQ, opts : OptionsPattern[TFindProof]] := Catch[
     Block[{
         goals = Replace[atpStringGoals[thms], {g_} :> g],
@@ -189,6 +193,10 @@ atpStringDirectValue["ProofObject", po_ProofObject, thms_, dirsFn_, _] := With[{
     If[ MemberQ[d, _Missing],
         atpStringNoRewrite[thms, d],
         ReplacePart[po, 2 -> atpStringStateRules[po[[2]], d]]]]
+atpStringDirectValue["TProofObject", TProofObject[a_Association], thms_, dirsFn_, _] := With[{d = dirsFn[]},
+    If[ MemberQ[d, _Missing],
+        atpStringNoRewrite[thms, d],
+        TProofObject[Append[a, "Theorem" -> atpStringStateRules[a["Theorem"], d]]]]]
 atpStringDirectValue["Status", "Proved", thms_, dirsFn_, _] := With[{d = dirsFn[]},
     Which[
         MemberQ[d, Missing["NotReachable"]], "Refuted",

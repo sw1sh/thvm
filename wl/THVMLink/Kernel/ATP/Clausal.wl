@@ -513,7 +513,8 @@ atpClausalValue[r_, axioms_List, "TPTP"] := If[ r["Proof"] =!= "", r["Proof"],
     atpOutcome[TFindProof::noproof, atpClausalReason[r["SZS"]]]];
 atpClausalValue[r_, axioms_List, "ProofSteps", ___] := If[ r["Proof"] =!= "", atpProofSteps[r["Proof"]],
     atpOutcome[TFindProof::noproof, atpClausalReason[r["SZS"]]]];
-atpClausalValue[r_, axioms_List, "TProofObject", conjecture_ : None] := If[ r["Proof"] =!= "",
+atpClausalValue[r_, axioms_List, "TProofObject", conjecture_ : None] := If[
+    r["Proof"] =!= "" || MemberQ[{"Satisfiable", "CounterSatisfiable"}, r["SZS"]],
     atpTstpToTProofObject[
         Replace[r["SZS"], "NoStatus" -> "Error"],
         r["Proof"],
@@ -537,7 +538,8 @@ atpClausalTextValue[r_, text_, "UsedAxioms"] := If[ atpClausalStatus[r["SZS"]] =
     atpOutcome[TFindProof::noproof, atpClausalReason[r["SZS"]]]];
 atpClausalTextValue[r_, text_, "TPTP"] := atpClausalValue[r, {}, "TPTP"];
 atpClausalTextValue[r_, text_, "ProofSteps"] := atpClausalValue[r, {}, "ProofSteps"];
-atpClausalTextValue[r_, text_, "TProofObject"] := If[ r["Proof"] =!= "",
+atpClausalTextValue[r_, text_, "TProofObject"] := If[
+    r["Proof"] =!= "" || MemberQ[{"Satisfiable", "CounterSatisfiable"}, r["SZS"]],
     atpTstpToTProofObject[Replace[r["SZS"], "NoStatus" -> "Error"], r["Proof"], text],
     atpOutcome[TFindProof::noproof, atpClausalReason[r["SZS"]]]];
 

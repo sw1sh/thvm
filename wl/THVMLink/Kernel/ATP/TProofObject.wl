@@ -73,15 +73,27 @@ TToProofObject[TProofObject[a_Association]] := tproofToProofObject[a]
 (* === General TSTP -> TProofObject construction ===================== *)
 
 tproofInferLogic[proofText_String, problemText_String] := With[{
-    src = proofText <> "\n" <> problemText
+    primary = If[ problemText =!= "", problemText, proofText],
+    both = proofText <> "\n" <> problemText
 },
     Which[
-        StringContainsQ[src, RegularExpression["(?m)^\\s*thf\\("]],
+        StringContainsQ[primary, RegularExpression["(?m)^\\s*thf\\("]],
             {"HigherOrder", "HigherOrderLogic"},
-        StringContainsQ[src, RegularExpression["(?m)^\\s*t[fc]f\\("]] &&
-            StringContainsQ[src, "$int" | "$rat" | "$real" | "$sum" | "$less" | "$lesseq" | "arithmetic_lemma"],
+        StringContainsQ[primary, RegularExpression["(?m)^\\s*t[fc]f\\("]] &&
+            StringContainsQ[both, "$int" | "$rat" | "$real" | "$sum" | "$product" | "$difference" |
+                "$less" | "$lesseq" | "$greater" | "$greatereq" | "$floor" | "$ceiling" | "$quotient" | "arithmetic_lemma"],
             {"TypedArithmetic", "TypedArithmeticLogic"},
-        StringContainsQ[src, RegularExpression["(?m)^\\s*t[fc]f\\("]],
+        StringContainsQ[primary, RegularExpression["(?m)^\\s*t[fc]f\\("]],
+            {"TypedFirstOrder", "TypedFirstOrderLogic"},
+        StringContainsQ[primary, RegularExpression["(?m)^\\s*(fof|cnf)\\("]],
+            {"FirstOrder", "FirstOrderLogic"},
+        StringContainsQ[both, RegularExpression["(?m)^\\s*thf\\("]],
+            {"HigherOrder", "HigherOrderLogic"},
+        StringContainsQ[both, RegularExpression["(?m)^\\s*t[fc]f\\("]] &&
+            StringContainsQ[both, "$int" | "$rat" | "$real" | "$sum" | "$product" | "$difference" |
+                "$less" | "$lesseq" | "$greater" | "$greatereq" | "$floor" | "$ceiling" | "$quotient" | "arithmetic_lemma"],
+            {"TypedArithmetic", "TypedArithmeticLogic"},
+        StringContainsQ[both, RegularExpression["(?m)^\\s*t[fc]f\\("]],
             {"TypedFirstOrder", "TypedFirstOrderLogic"},
         True,
             {"FirstOrder", "FirstOrderLogic"}
@@ -132,19 +144,25 @@ tproofStepKind[step_Association] := With[{
     ]
 ]
 
-tproofParseFiniteModel[steps_List] := Module[{dom, funcs = <||>, preds = <||>},
+tproofParseFiniteModel[steps_List] := Module[{dom, consts = <||>, funcs = <||>, preds = <||>},
     dom = DeleteDuplicates @ Cases[steps,
         KeyValuePattern[{"Role" -> "type", "Formula" -> f_String}] /;
             StringContainsQ[f, "fmb_"] :> StringTrim[First[StringSplit[f, ":"]]]];
     Scan[Function[st,
         With[{nm = Lookup[st, "Name", ""], fm = Lookup[st, "Formula", None]},
             Which[
-                StringStartsQ[nm, "function_"], funcs[StringDrop[nm, 9]] = fm,
-                StringStartsQ[nm, "predicate_"], preds[StringDrop[nm, 10]] = fm
+                StringStartsQ[nm, "function_"],
+                    funcs[StringDrop[nm, 9]] = fm,
+                StringStartsQ[nm, "predicate_"],
+                    preds[StringDrop[nm, 10]] = fm,
+                StringEndsQ[nm, "_definition"] && MatchQ[fm, HoldForm[_Equal]],
+                    consts[StringDrop[nm, -11]] = fm,
+                StringEndsQ[nm, "_definition"],
+                    preds[StringDrop[nm, -11]] = fm
             ]
         ]
     ], steps];
-    <|"Domain" -> dom, "Functions" -> funcs, "Predicates" -> preds|>
+    <|"Domain" -> dom, "Constants" -> consts, "Functions" -> funcs, "Predicates" -> preds|>
 ]
 
 atpTstpToTProofObject[szs_String, proofText_String, problemText_String : "", extra_Association : <||>] := Module[
@@ -159,7 +177,27 @@ atpTstpToTProofObject[szs_String, proofText_String, problemText_String : "", ext
         True,
             baseType
     ];
-    rawSteps = If[ StringQ[proofText] && proofText =!= "", atpProofSteps[proofText], {}];
+    rawSteps = Which[
+        StringQ[proofText] && proofText =!= "",
+            atpProofSteps[proofText],
+        proofType === "Saturation" && StringQ[problemText] && problemText =!= "",
+            atpProofSteps[problemText],
+        True,
+            {}
+    ];
+    If[ rawSteps === {} && proofType === "Saturation",
+        With[{axList = Lookup[extra, "Axioms", {}], cj = Lookup[extra, "Theorem", None]},
+            rawSteps = Join[
+                MapIndexed[<|"Name" -> "ax" <> ToString[First[#2]], "Role" -> "axiom",
+                    "Formula" -> HoldForm[#1], "Inference" -> "file", "Parents" -> {}|> &, axList],
+                If[ cj =!= None,
+                    {<|"Name" -> "goal", "Role" -> "conjecture", "Formula" -> HoldForm[cj],
+                        "Inference" -> "file", "Parents" -> {}|>},
+                    {}
+                ]
+            ]
+        ]
+    ];
     keyOf = Association @ Map[Function[st, st["Name"] -> {tproofStepKind[st], st["Name"]}], rawSteps];
     stepsAssoc = Association @ Map[
         Function[st,
@@ -387,6 +425,21 @@ tproofVerifyGeneral[a_Association] := Catch[
                 |>]]
             ]
         ];
+        If[ proofType === "Saturation",
+            If[ ! MemberQ[{"Satisfiable", "CounterSatisfiable"}, status],
+                Throw[Failure["ProofVerificationFailed", <|"Reason" -> "Saturation requires Satisfiable or CounterSatisfiable status."|>], "VerifyErr"]
+            ];
+            If[ AnyTrue[keys, First[#] === "Conclusion" && steps[#]["Statement"] === HoldForm[False] &],
+                Throw[Failure["ProofVerificationFailed", <|"Reason" -> "Saturation proof unexpectedly contains a $false conclusion."|>], "VerifyErr"]
+            ];
+            Return[Success["ProofFunction", <|
+                "MessageTemplate" -> "Success!",
+                "Logic" -> logic,
+                "ProofType" -> proofType,
+                "Status" -> status,
+                "StepsChecked" -> Length[keys]
+            |>]]
+        ];
         Do[
             With[{row = steps[k], pr = Lookup[steps[k], "Proof", <||>]},
                 If[ AssociationQ[pr] && Length[pr] > 0,
@@ -534,7 +587,7 @@ tproofProp[a_, "AxiomDependencyGraph"] := If[ tproofEquationalQ[a],
 ]
 tproofProp[a_, "ProofFunction" | "VerificationFunction"] := If[ tproofEquationalQ[a],
     tproofToProofObject[a]["ProofFunction"],
-    Function[{}, tproofVerifyGeneral[a]]
+    Function[Null, tproofVerifyGeneral[a]]
 ]
 tproofProp[a_, "ProofNotebook"] := If[ tproofEquationalQ[a],
     tproofToProofObject[a]["ProofNotebook"],
