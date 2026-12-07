@@ -2463,6 +2463,11 @@ fn void cnf_set_bd(CnfState *s, u8 mode) {
     s->bd_mode = (mode <= 2u) ? mode : 0u;
   }
 }
+fn void cnf_set_fgj(CnfState *s, u8 on) {
+  if (s != NULL) {
+    s->fgj_on = on ? 1u : 0u;
+  }
+}
 fn void cnf_set_awr(CnfState *s, u32 age, u32 wt) { if (s) { s->awr_age = age; s->awr_wt = wt; } }
 fn void cnf_set_lrs(CnfState *s, u8 on) { if (s) { s->lrs_on = on; s->lrs_wcap = ~0u; } }
 
@@ -3398,6 +3403,169 @@ static void cnf_forward_demod(CnfState *s, FolClause **pc,
   if (s->retain_dead && s->fd_pend.n > 0u) s->fd_pend_final = c;
 }
 
+// Forward ground joinability (Vampire fgj=on): check if a positive equality
+// s = t with k <= 3 distinct variables is joinable under active unit equalities
+// across all k! ground variable orderings (using strictly-ordered fresh ground
+// terms c < u(c) < u(u(c)) and only preordered or variable-multiset-balanced
+// active equalities so ordering is independent of term weights).
+#define CNF_FGJ_CONST_LAB 0x7FFFE0u
+#define CNF_FGJ_WRAP_LAB  0x7FFFE1u
+
+static u8 cnf_fgj_collect_vars(Term t, u32 *vars, u32 *nv, u32 depth) {
+  if (depth >= CNF_TERM_MAX_DEPTH) return 0u;
+  if (term_tag(t) == TAG_FVR) {
+    u32 id = term_ext(t);
+    for (u32 i = 0u; i < *nv; i++) {
+      if (vars[i] == id) return 1u;
+    }
+    if (*nv >= 3u) return 0u;
+    vars[(*nv)++] = id;
+    return 1u;
+  }
+  if (term_tag(t) != TAG_CTR) return 1u;
+  u32 n = term_ctr_n(t);
+  for (u32 i = 0u; i < n; i++) {
+    if (!cnf_fgj_collect_vars(term_ctr_at(t, i), vars, nv, depth + 1u)) {
+      return 0u;
+    }
+  }
+  return 1u;
+}
+
+static Term cnf_fgj_subst(Term t, const u32 *vars, const Term *vals, u32 nv, u32 depth) {
+  if (depth >= CNF_TERM_MAX_DEPTH) return t;
+  if (term_tag(t) == TAG_FVR) {
+    u32 id = term_ext(t);
+    for (u32 i = 0u; i < nv; i++) {
+      if (vars[i] == id) return vals[i];
+    }
+    return t;
+  }
+  if (term_tag(t) != TAG_CTR) return t;
+  u32 n = term_ctr_n(t);
+  if (n == 0u) return t;
+  Term stk[REWRITE_MAX_ARITY];
+  Term *kids = term_kids_buf(stk, n);
+  u8 changed = 0u;
+  for (u32 i = 0u; i < n; i++) {
+    Term orig = term_ctr_at(t, i);
+    kids[i] = cnf_fgj_subst(orig, vars, vals, nv, depth + 1u);
+    if (kids[i] != orig) changed = 1u;
+  }
+  Term r = changed ? term_new_ctr(term_ext(t), kids, n) : t;
+  term_kids_release(kids, stk);
+  return r;
+}
+
+static void cnf_fgj_count_vars(Term t, u32 *ids, u32 *cnts, u32 *n, u32 depth) {
+  if (depth >= CNF_TERM_MAX_DEPTH || *n > 16u) return;
+  if (term_tag(t) == TAG_FVR) {
+    u32 id = term_ext(t);
+    for (u32 i = 0u; i < *n; i++) {
+      if (ids[i] == id) { cnts[i]++; return; }
+    }
+    if (*n < 16u) {
+      ids[*n] = id;
+      cnts[*n] = 1u;
+    }
+    (*n)++;
+    return;
+  }
+  if (term_tag(t) != TAG_CTR) return;
+  u32 ar = term_ctr_n(t);
+  for (u32 i = 0u; i < ar; i++) {
+    cnf_fgj_count_vars(term_ctr_at(t, i), ids, cnts, n, depth + 1u);
+  }
+}
+
+static u8 cnf_fgj_rule_safe(const CnfState *s, Term l, Term r) {
+  if (cnf_compare(s, l, r) == KBO_GT) {
+    return 1u;
+  }
+  u32 li[16], lc[16], ln = 0u;
+  u32 ri[16], rc[16], rn = 0u;
+  cnf_fgj_count_vars(l, li, lc, &ln, 0u);
+  cnf_fgj_count_vars(r, ri, rc, &rn, 0u);
+  if (ln > 16u || rn > 16u || ln != rn) {
+    return 0u;
+  }
+  for (u32 i = 0u; i < ln; i++) {
+    u8 found = 0u;
+    for (u32 j = 0u; j < rn; j++) {
+      if (ri[j] == li[i] && rc[j] == lc[i]) {
+        found = 1u;
+        break;
+      }
+    }
+    if (!found) return 0u;
+  }
+  return 1u;
+}
+
+static Term cnf_fgj_nf(const CnfState *s, Term t, u32 asum, const FolClause *skip) {
+  for (u32 step = 0u; step < 32u && !g_cnf_late; step++) {
+    u8 changed = 0u;
+    for (u32 k = 0u; k < s->n_ueq && !changed; k++) {
+      if (cnf_late_tick()) return t;
+      u32 cid = s->ueq[k];
+      const FolClause *rc = s->clauses[cid];
+      if (rc == NULL || rc == skip || s->cstale[cid]) continue;
+      if (!cnf_aset_subset(s, s->cassume[cid], asum)) continue;
+      if (!cnf_fgj_rule_safe(s, s->ueq_lhs[k], s->ueq_rhs[k])) continue;
+      Term nt = cnf_rewrite_once(s, t, s->ueq_lhs[k], s->ueq_rhs[k]);
+      if (nt != t) {
+        t = nt;
+        changed = 1u;
+      }
+    }
+    if (!changed) break;
+  }
+  return t;
+}
+
+static u8 cnf_fgj_tautology(const CnfState *s, const FolClause *c, u32 asum) {
+  if (!s->fgj_on || !cnf_has_ordering(s) || c == NULL || s->n_ueq == 0u || s->n_ueq > 512u) {
+    return 0u;
+  }
+  static const u8 PERMS[6][3] = {
+    {0,1,2}, {1,0,2}, {0,2,1}, {1,2,0}, {2,0,1}, {2,1,0}
+  };
+  u64 mark = HEAP_NEXT, gc_snap = gc_count(), kbo_snap = cnf_kbo_call_count();
+  u8 hit = 0u;
+  Term g0 = term_new_ctr(CNF_FGJ_CONST_LAB, NULL, 0u);
+  Term g1 = term_new_ctr(CNF_FGJ_WRAP_LAB, &g0, 1u);
+  Term g2 = term_new_ctr(CNF_FGJ_WRAP_LAB, &g1, 1u);
+  Term gtab[3] = { g0, g1, g2 };
+  for (u32 li = 0u; li < c->n_lits && !hit && !g_cnf_late; li++) {
+    if (c->lits[li].sign != 0u || !fol_atom_is_eq(c->lits[li].atom)) continue;
+    Term a = term_ctr_at(c->lits[li].atom, 0u);
+    Term b = term_ctr_at(c->lits[li].atom, 1u);
+    u32 vars[3];
+    u32 nv = 0u;
+    if (!cnf_fgj_collect_vars(a, vars, &nv, 0u) ||
+        !cnf_fgj_collect_vars(b, vars, &nv, 0u)) {
+      continue;
+    }
+    u32 np = (nv <= 1u) ? 1u : (nv == 2u ? 2u : 6u);
+    u8 all_joined = 1u;
+    for (u32 p = 0u; p < np && all_joined && !g_cnf_late; p++) {
+      Term vals[3] = { gtab[PERMS[p][0]], gtab[PERMS[p][1]], gtab[PERMS[p][2]] };
+      Term ga = cnf_fgj_subst(a, vars, vals, nv, 0u);
+      Term gb = cnf_fgj_subst(b, vars, vals, nv, 0u);
+      Term nfa = cnf_fgj_nf(s, ga, asum, c);
+      Term nfb = cnf_fgj_nf(s, gb, asum, c);
+      if (g_cnf_late || !kbo_eq(nfa, nfb)) {
+        all_joined = 0u;
+      }
+    }
+    if (all_joined && !g_cnf_late) {
+      hit = 1u;
+    }
+  }
+  cnf_reclaim(mark, gc_snap, kbo_snap);
+  return hit;
+}
+
 // Internal: check whether `c` is subsumed by any currently-stored
 // clause (every live clause is active or passive; the store covers
 // both).  Used as a forward-redundancy filter on derived clauses.
@@ -4145,7 +4313,47 @@ static void cnf_empty_derived(CnfState *s, FolClause *c, FolInference rule,
   // The refuted branch lay inside the current model (active parents),
   // so the re-solve either closes the theory or moves the model on --
   // deactivating this branch combination and activating another.
-  if (cnf_aset_active(s, asum) && !cnf_avatar_solve(s)) s->status = ATP_PROVED;
+  if (cnf_aset_active(s, asum) && !cnf_avatar_solve(s)) {
+    s->status = ATP_PROVED;
+    return;
+  }
+  // Lazy 1-guard complement promotion: when a single guard g standing for a
+  // ground unit L is unconditionally refuted ($false <- {g}), ~L is an
+  // unconditional theorem (cassume = 0u) that simplifies across all branches.
+  if (s->status == ATP_RUNNING) {
+    u32 ng = 0u;
+    const u32 *gl = cnf_aset_list(s, asum, &ng);
+    if (ng == 1u && gl != NULL) {
+      u32 g = gl[0];
+      u32 cid_g = (g < s->n_guards) ? s->guard_comp[g] : s->n;
+      const FolClause *gc = (cid_g < s->n) ? cnf_clause_at(s, cid_g) : NULL;
+      if (gc != NULL && gc->n_lits == 1u && s->cnvars[cid_g] == 0u) {
+        FolClause *oc = fol_clause_new(1u);
+        if (oc != NULL) {
+          oc->lits[0].atom = gc->lits[0].atom;
+          oc->lits[0].sign = (u8)(1u - gc->lits[0].sign);
+          if (!cnf_is_subsumed(s, oc, 0u)) {
+            i32 oid = cnf_add_clause_traced(s, oc, FOL_INF_AVATAR_NEG, (u32)id, cid_g);
+            if (oid >= 0) {
+              s->cassume[(u32)oid] = 0u;
+              if (s->cgoal[(u32)id] || s->cgoal[cid_g]) {
+                s->cgoal[(u32)oid] = 1u;
+                s->cpri[(u32)oid]  = s->cweight[(u32)oid];
+                cnf_pq_push(s, (u32)oid);
+                if (s->age_depth || s->s2a_coeff > 0u) {
+                  cnf_apq_push(s, (u32)oid);
+                }
+              }
+            } else {
+              fol_clause_free(oc);
+            }
+          } else {
+            fol_clause_free(oc);
+          }
+        }
+      }
+    }
+  }
 }
 
 // AVATAR 1-component feedback: when a derived unit clause matches an existing
@@ -4558,6 +4766,9 @@ static void cnf_consider(CnfState *s, FolClause *c,
   }
   if (cnf_is_subsumed(s, c, asum) || g_cnf_late) {
     if (g_cnf_late) s->status = ATP_ABORTED;
+    goto discard;
+  }
+  if (s->fgj_on && cnf_fgj_tautology(s, c, asum)) {
     goto discard;
   }
   while (s->fsr) {
@@ -7002,6 +7213,12 @@ fn AtpStatus cnf_step(CnfState *s) {
     // against active unit equalities that arrived while it sat in passive,
     // drop if subsumed, simplify via FSR, then backward-simplify active.
     if (cnf_discount_pop_demod(s, &given_id)) {
+      s->step++;
+      cnf_flush_deferred(s);
+      return s->status;
+    }
+    if (s->fgj_on && cnf_fgj_tautology(s, s->clauses[given_id], s->cassume[given_id])) {
+      cnf_retire(s, given_id);
       s->step++;
       cnf_flush_deferred(s);
       return s->status;

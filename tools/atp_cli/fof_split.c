@@ -932,11 +932,25 @@ static int prepass_emit_c(FILE *out, CnfState *s, u32 id, u8 *done,
     free(txt);
     return 1;
   }
+  if (t->rule == FOL_INF_AVATAR_NEG) {
+    if (!prepass_emit_c(out, s, t->parent_a, done, id2cnf, map_cap, def_done, depth + 1)) return 0;
+    u32 g = (t->parent_b < s->n && s->cguard[t->parent_b] > 0u)
+              ? (u32)s->cguard[t->parent_b] - 1u : 0u;
+    if (!prepass_emit_def(out, s, g, def_done)) return 0;
+    char *txt = prov_clause_text(c);
+    if (txt == NULL) return 0;
+    fprintf(out, "cnf(p%u, plain, (%s), "
+                 "inference(avatar_contradiction_clause, [status(thm)], "
+                 "[p%u, sdef%u])).\n", id, txt, t->parent_a, g);
+    free(txt);
+    return 1;
+  }
   if (!prepass_emit_c(out, s, t->parent_a, done, id2cnf, map_cap, def_done, depth + 1)) return 0;
   if (!prepass_emit_c(out, s, t->parent_b, done, id2cnf, map_cap, def_done, depth + 1)) return 0;
   static const char *rn[] = {
     "input", "resolution", "factoring", "superposition",
-    "equality_resolution", "equality_factoring", "demodulation" };
+    "equality_resolution", "equality_factoring", "demodulation",
+    "split", "tautology" };
   const char *rule = ((u32)t->rule < sizeof rn / sizeof rn[0])
                        ? rn[t->rule] : "unknown";
   u32 asum = (s->cassume != NULL) ? s->cassume[id] : 0u;
@@ -1342,6 +1356,7 @@ static struct {
   FolClause *c_last;
   u8        *keep;
   u8         valid;
+  u8         saturated;
 } g_fof_sine_cone_cache;
 
 static struct {
@@ -1379,7 +1394,7 @@ static u8 *fof_sine_cone(FolClause **cls, const u8 *ccnj, int ncl, int thr) {
       g_fof_sine_cone_cache.n_labels == n_labels &&
       g_fof_sine_cone_cache.c0 == c0 &&
       g_fof_sine_cone_cache.c_last == c_last) {
-    if (g_fof_sine_cone_cache.keep == NULL) {
+    if (g_fof_sine_cone_cache.keep == NULL || g_fof_sine_cone_cache.saturated) {
       return NULL;
     }
     u8 *copy = (u8 *)malloc((size_t)ncl);
@@ -1497,6 +1512,7 @@ static u8 *fof_sine_cone(FolClause **cls, const u8 *ccnj, int ncl, int thr) {
     g_fof_sine_cone_cache.c0 = c0;
     g_fof_sine_cone_cache.c_last = c_last;
     g_fof_sine_cone_cache.valid = 1u;
+    g_fof_sine_cone_cache.saturated = 0u;
     return NULL;
   }
   g_fof_sine_cone_cache.keep = (u8 *)malloc((size_t)ncl);
@@ -1511,6 +1527,7 @@ static u8 *fof_sine_cone(FolClause **cls, const u8 *ccnj, int ncl, int thr) {
     g_fof_sine_cone_cache.c0 = c0;
     g_fof_sine_cone_cache.c_last = c_last;
     g_fof_sine_cone_cache.valid = 1u;
+    g_fof_sine_cone_cache.saturated = 0u;
   } else {
     g_fof_sine_cone_cache.valid = 0u;
   }
@@ -1837,6 +1854,7 @@ typedef struct {
   u8     age_depth;   // 1 derivation-depth age queue ((age, pri, id) min-heap)
   u8     fd_mode;     // forward demodulation: 0 all, 1 preordered, 2 off
   u8     bd_mode;     // backward demodulation: 0 all, 1 preordered, 2 off
+  u8     fgj;         // 1 forward ground joinability redundancy check
   u32    nwc10;       // non-goal weight coefficient x10 (0 = engine default)
   u8     input_eq_resolution;
   int    sos;         // 0 engine default, or an explicit FOF_SOS mode
@@ -2327,6 +2345,7 @@ static int fof_clausal_prepass_once(FolClause **cls, const u8 *ccnj, int ncl,
   cnf_set_age_depth(s, cfg->age_depth);
   cnf_set_fd(s, cfg->fd_mode);
   cnf_set_bd(s, cfg->bd_mode);
+  cnf_set_fgj(s, cfg->fgj);
   if (cfg->nwc10 != 0u) cnf_set_nwc10(s, cfg->nwc10);
   u8 kws_mode = cfg->kws;
 #else
@@ -2352,6 +2371,7 @@ static int fof_clausal_prepass_once(FolClause **cls, const u8 *ccnj, int ncl,
   cnf_set_age_depth(s, (u8)(age_depth != 0));
   cnf_set_fd(s, (fd_env >= 0 && fd_env <= 2) ? (u8)fd_env : 0u);
   cnf_set_bd(s, (bd_env >= 0 && bd_env <= 2) ? (u8)bd_env : 0u);
+  cnf_set_fgj(s, (u8)(cfg->fgj != 0));
   if (getenv("THVM_FOL_NWC") == NULL && cfg->nwc10 != 0u) {
     cnf_set_nwc10(s, cfg->nwc10);
   }
@@ -3749,6 +3769,10 @@ static int fof_clausal_prepass(FolClause **cls, const u8 *ccnj, int ncl,
   // outcome (steps/wall/heap) falls through as before.
   if (r == 0 && sine_keep != NULL && !cfg->predicate_cone &&
       !cfg->formula_sine && !cfg->formula_mepo && st == ATP_QUEUE_EMPTY) {
+    if (g_fof_sine_cone_cache.valid && g_fof_sine_cone_cache.cls == cls &&
+        g_fof_sine_cone_cache.ncl == ncl && g_fof_sine_cone_cache.thr == (int)cfg->sine) {
+      g_fof_sine_cone_cache.saturated = 1u;
+    }
     fprintf(stderr, "FindProof: FOF pre-pass SInE cone saturated; "
             "retrying on the full clause set\n");
     r = fof_clausal_prepass_once(cls, ccnj, ncl, NULL, budget, cfg, &st);
@@ -3832,40 +3856,46 @@ static const FofPpCfg FOF_SUP_VAMP[] = {
    .goal_tier = -1, .sine = -1, .share = 0.08},
 };
 static const AtpSineOptions FOF_SINE_X_SD20 = {1.0f, 20u, 8u, 0u};
-// Additional orthogonal Vampire 5.0.1 CASC slices (Vampire -s 10, LPO+nwc, BCE, URR, slsq, tgt).
+// Additional orthogonal Vampire 5.0.1 CASC slices (Vampire -s 10, LPO+arity, LPO+nwc, FGJ, BCE, URR, slsq, tgt).
 static const FofPpCfg FOF_SUP_VAMP_XTRA[] = {
   {.name = "vamp-x-s10", .select = CNF_SELECT_VAMP_10, .avatar = 1, .sup = 1,
    .discount = 1, .fsr = 1, .der = 1, .awr_age = 1, .awr_wt = 1,
-   .goal_tier = -1, .sine = 512, .share = 0.14},
+   .goal_tier = -1, .sine = 512, .share = 0.12},
+  {.name = "vamp-x-lpo-arity", .select = CNF_SELECT_VAMP_10, .avatar = 1, .sup = 1,
+   .discount = 1, .lrs = 1, .lpo = 1, .sp = FOF_SP_ARITY, .fsr = 1, .der = 1,
+   .awr_age = 2, .awr_wt = 3, .goal_tier = -1, .sine = 512, .share = 0.12},
   {.name = "vamp-x-lpo-nwc", .select = CNF_SELECT_NEG_EQ_LARGEST_ANY, .avatar = 1, .sup = 1,
    .discount = 1, .lrs = 1, .lpo = 1, .sp = FOF_SP_FREQUENCY, .spb = FOF_SPB_GOAL_THEN_UNITS,
    .nwc10 = 50u, .s2a = 10000, .fsr = 1, .der = 1, .awr_age = 1, .awr_wt = 4,
-   .goal_tier = -1, .sine = 512, .share = 0.14},
+   .goal_tier = -1, .sine = 512, .share = 0.11},
   {.name = "vamp-x-urrs2a", .select = CNF_SELECT_VAMP_10, .avatar = 1, .sup = 1,
    .discount = 1, .lrs = 1, .sp = FOF_SP_OCCURRENCE, .fsr = 1, .der = 1, .urr = 2, .no_br = 1,
-   .s2a = 10000, .awr_age = 1, .awr_wt = 1, .goal_tier = -1, .sine = 512, .share = 0.13},
+   .s2a = 10000, .awr_age = 1, .awr_wt = 1, .goal_tier = -1, .sine = 512, .share = 0.11},
   {.name = "vamp-x-urrlpo", .select = CNF_SELECT_VAMP_10, .avatar = 1, .sup = 1,
    .discount = 1, .lpo = 1, .fsr = 1, .der = 1, .urr = 1, .no_br = 1,
-   .awr_age = 16, .awr_wt = 1, .goal_tier = -1, .sine = 512, .share = 0.11},
+   .awr_age = 16, .awr_wt = 1, .goal_tier = -1, .sine = 512, .share = 0.09},
+  {.name = "vamp-x-fgj", .select = CNF_SELECT_VAMP_10, .avatar = 0, .sup = 1,
+   .discount = 1, .sp = FOF_SP_ARITY, .fgj = 1, .fsr = 1, .der = 1,
+   .awr_age = 1, .awr_wt = 1, .goal_tier = -1, .sine = 512, .share = 0.08},
   {.name = "vamp-x-bce", .select = CNF_SELECT_VAMP_10, .avatar = 1, .sup = 1,
    .discount = 0, .sp = FOF_SP_OCCURRENCE, .bce = 1, .fsr = 1, .der = 1,
-   .awr_age = 1, .awr_wt = 1, .goal_tier = -1, .sine = 512, .share = 0.11},
-  {.name = "vamp-x-sos-sac", .select = CNF_SELECT_NEG_EQ_LARGEST, .avatar = 1, .sac = 1, .sup = 1,
+   .awr_age = 1, .awr_wt = 1, .goal_tier = -1, .sine = 512, .share = 0.09},
+  {.name = "vamp-x-sos-sac", .select = CNF_SELECT_MAXIMAL_NEG, .avatar = 1, .sac = 1, .sup = 1,
    .discount = 1, .sos = FOF_SOS_ACTIVE_AXIOMS, .fsr = 1, .der = 1,
-   .awr_age = 1, .awr_wt = 4, .goal_tier = -1, .sine = 512, .share = 0.10},
+   .awr_age = 1, .awr_wt = 4, .goal_tier = -1, .sine = 512, .share = 0.08},
   {.name = "vamp-x-rev", .select = CNF_SELECT_MAXIMAL_NEG, .avatar = 1, .sup = 1,
    .discount = 1, .lrs = 1, .rev_pol = 1, .fsr = 1, .awr_age = 1, .awr_wt = 1,
-   .goal_tier = -1, .sine = 512, .share = 0.08},
+   .goal_tier = -1, .sine = 512, .share = 0.07},
   {.name = "vamp-x-nosup", .select = CNF_SELECT_LARGEST, .avatar = 1, .sup = 0,
    .discount = 1, .lrs = 1, .sos = FOF_SOS_ACTIVE_AXIOMS, .urr = 2, .fd_mode = 2,
-   .fsr = 1, .der = 1, .awr_age = 16, .awr_wt = 1, .goal_tier = -1, .sine = 512, .share = 0.07},
+   .fsr = 1, .der = 1, .awr_age = 16, .awr_wt = 1, .goal_tier = -1, .sine = 512, .share = 0.06},
   {.name = "vamp-x-slsq", .select = CNF_SELECT_VAMP_10, .avatar = 0, .sup = 1,
    .discount = 1, .lrs = 1, .s2a = 10000, .slsq = 1, .fsr = 1, .der = 1,
-   .awr_age = 1, .awr_wt = 1, .goal_tier = -1, .sine = 512, .share = 0.07},
+   .awr_age = 1, .awr_wt = 1, .goal_tier = -1, .sine = 512, .share = 0.06},
   {.name = "vamp-x-tgt", .select = CNF_SELECT_NEG_EQ_LARGEST_ANY, .avatar = 0, .sup = 1,
    .discount = 1, .sp = FOF_SP_REVERSE_FREQUENCY, .tgt = 1, .fsr = 1, .der = 1,
    .awr_age = 1, .awr_wt = 1024, .goal_tier = -1, .sine = -1, .input_eq_resolution = 1u,
-   .formula_sine = &FOF_SINE_X_SD20, .share = 0.08},
+   .formula_sine = &FOF_SINE_X_SD20, .share = 0.07},
 };
 static const AtpSineOptions FOF_SINE_X_SD2  = {1.0f, 2u,  0u, 0u};
 static const AtpSineOptions FOF_SINE_X_SGT4 = {1.0f, 0u,  4u, 0u};

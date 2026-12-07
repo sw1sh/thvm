@@ -648,7 +648,7 @@ static void ta_scan_term(const I10Term *t) {
     g_ta_theory[code / TA_NOPS] = 1;
     g_ta_has[code / TA_NOPS][code % TA_NOPS] = 1;
   }
-  if (strcmp(f->res, "$o") != 0) {
+  if (f->res != NULL && strcmp(f->res, "$o") != 0) {
     te_note_fun(f);
   }
 }

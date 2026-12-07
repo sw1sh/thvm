@@ -587,7 +587,7 @@ atpClausalArguments[method_, maxSteps_] /; atpCompletionMethodQ[method] := atpCo
 
 atpClausalArguments[method_, _] := Module[{
     fsr, sos, order, relevance, mepo, sine = None, limit, strategy,
-    unfold, lrs, loop, bsr, urr, der, br, revPol, kws, ageQueue, nwc, fdMode, bdMode, sac, tgt, cond, bce, goalTier, s2a, slsq, sineInc, arithAx, sortEnc, nm,
+    unfold, lrs, loop, bsr, urr, der, br, revPol, kws, ageQueue, nwc, fdMode, bdMode, fgj, sac, tgt, cond, bce, goalTier, s2a, slsq, sineInc, arithAx, sortEnc, nm,
     awr, flags = 0, clausalFlags = 0, awrAge = 0, awrWt = 0, extended = None, args
 },
     fsr = Switch[atpMethodSubopt[method, "ForwardSubsumptionResolution", Automatic],
@@ -822,6 +822,13 @@ atpClausalArguments[method_, _] := Module[{
         ];
         {awrAge, awrWt} = awr;
     ];
+    fgj = atpMethodSubopt[method, "ForwardGroundJoinability", Automatic];
+    If[ fgj =!= Automatic,
+        If[ ! BooleanQ[fgj] || Replace[method, {name_, ___} :> name] =!= "Clausal",
+            Throw[atpFailure[TFindProof::clausalorder, "ForwardGroundJoinability", fgj], "TATPError"]
+        ];
+        If[ TrueQ[fgj], awrAge = BitOr[awrAge, BitShiftLeft[1, 32]]];
+    ];
     If[ flags =!= 0 || awrAge > 0 || awrWt > 0,
         extended = {flags, awrAge, awrWt}
     ];
@@ -854,7 +861,7 @@ atpClausalStageMethodQ[method : {"Clausal", rules___Rule}] := With[
         "DefinitionUnfolding", "LimitedResourceStrategy", "SaturationLoop", "AgeWeightRatio",
         "BackwardSubsumptionResolution", "UnitResultingResolution", "DestructiveEqualityResolution",
         "BinaryResolution", "ReversePolarity", "KBOWeightScheme", "AgeQueue",
-        "NonGoalWeightCoefficient", "ForwardDemodulation", "BackwardDemodulation",
+        "NonGoalWeightCoefficient", "ForwardDemodulation", "BackwardDemodulation", "ForwardGroundJoinability",
         "SplitAtActivation", "GoalSubtermDefinitions", "Condensation", "BlockedClauseElimination", "GoalTier",
         "SInEToAge", "SInESplitCutoff", "FormulaSInEIncluded",
         "ArithmeticAxioms", "SortEncoding", "NamingThreshold"

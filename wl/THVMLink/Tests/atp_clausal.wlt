@@ -1180,3 +1180,28 @@ VerificationTest[
     {"Theorem", "Theorem", "Theorem", "Unsatisfiable", "Satisfiable"},
     TestID -> "ATP/clausal/thf-skolem-tfa-toreal-quot-unsat-fmb-multisort"
 ]
+
+(* Commit 9: ForwardGroundJoinability option, THF conjecture universal Skolemization, and TX1 arithmetic decision. *)
+VerificationTest[
+    Block[{WolframInstitute`THVMLink`ATP`Private`atpFindProofBinary = Missing["NotFound"] &},
+        With[{
+            fgjProb = "cnf(comm, axiom, f(X, Y) = f(Y, X)).\ncnf(g, negated_conjecture, g(f(a, b)) != g(f(b, a))).",
+            thfConjSk = "thf(a,type,a:$tType).\nthf(g,conjecture,![F:a>a>a]:((![X:a,Y:a]:((F@X@Y) = (F@Y@X))) => (![U:a,V:a]:((F@U@V) = (F@V@U))))).",
+            tx1Arith = "tff(t_arr,type,arr:$tType>$tType).\ntff(t_mk,type,mk:!>[A:$tType]:($int>arr(A))).\ntff(g,conjecture,![X:$int]:$let(y:arr($int),y:=mk($int,X),($lesseq(0,X)=>$lesseq(0,0)&$lesseq(X,X)&$lesseq(0,X))))."
+        },
+            {
+                TFindProof["TPTP" -> fgjProb, "Status",
+                    Method -> {"Clausal", "Strategy" -> "Superposition", "ForwardGroundJoinability" -> True},
+                    TimeConstraint -> 5],
+                FailureQ[TFindProof["TPTP" -> fgjProb, "Status",
+                    Method -> {"Clausal", "ForwardGroundJoinability" -> "Invalid"},
+                    TimeConstraint -> 5]],
+                TFindProof["TPTP" -> thfConjSk, "Status", TimeConstraint -> 5],
+                TFindProof["TPTP" -> tx1Arith, "Status", TimeConstraint -> 5]
+            }
+        ]
+    ],
+    {"Unsatisfiable", True, "Theorem", "Theorem"},
+    {TFindProof::clausalorder},
+    TestID -> "ATP/clausal/fgj-thf-conj-skolem-tx1-arith"
+]

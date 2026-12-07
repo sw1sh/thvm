@@ -1089,6 +1089,26 @@ static ThTm *th_curried_skolem(ThTm *f) {
   return cur;
 }
 
+// Skolemize leading function-typed universal quantifiers of a conjecture
+// (! [F : A > B, ...] : body) into fresh THF constants before th_arity runs,
+// so fully applied function parameters become direct first-order functions
+// without app wrappers or function-extensionality axioms (e.g. SEV002^5).
+static ThTm *th_conj_skolem(ThTm *f) {
+  ThTm *cur = f;
+  while (cur != NULL && cur->k == THK_ALL && cur->v != NULL &&
+         cur->v->ty != NULL && cur->v->ty->fun) {
+    ThConst *sk = (ThConst *)i10_alloc(sizeof(ThConst));
+    sk->name = th_fresh(i10_fmt("thf_csk_%d", ++g_th_nskolem));
+    sk->ty = cur->v->ty;
+    sk->minar = -1;
+    sk->lam = 1;
+    i10_push(&g_th_lams, sk);
+    ThEnv env = {cur->v, th_const_tm(sk), NULL};
+    cur = th_subst(cur->a, &env);
+  }
+  return cur;
+}
+
 __attribute__((noinline)) static void th_run(const char *text) {
   thf_read(text);
   if (g_th_polymorphic) {
@@ -1107,7 +1127,9 @@ __attribute__((noinline)) static void th_run(const char *text) {
     ThRec *r = (ThRec *)g_th_recs.v[i];
     if (!r->drop) {
       r->f = th_lift(th_ext(th_norm(r->f)));
-      if (strcmp(r->role, "conjecture") != 0) {
+      if (strcmp(r->role, "conjecture") == 0) {
+        r->f = th_conj_skolem(r->f);
+      } else {
         r->f = th_curried_skolem(r->f);
       }
       th_arity(r->f);

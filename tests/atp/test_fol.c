@@ -3948,6 +3948,23 @@ int main(void) {
     CHECK(cnf_add_clause(s, f5) >= 0);
     CHECK_EQ(cnf_run(s), ATP_PROVED);
     cnf_free(s);
+
+    // 4. Forward ground joinability (fgj=on): commutative f(X,Y)=f(Y,X)
+    //    joins d(f(X,Y))=d(f(Y,X)) without breaking refutation or saturation.
+    s = cnf_init(512);
+    cnf_set_kbo(s, &skbo);
+    cnf_set_sup(s, 1u);
+    cnf_set_discount(s, 1u);
+    cnf_set_fgj(s, 1u);
+    FolClause *g1 = fol_clause_new(1);
+    g1->lits[0] = (FolLit){ pred2(FOL_LAB_EQ, pred2(L_f, v(0), v(1)), pred2(L_f, v(1), v(0))), 0u };
+    FolClause *g2 = fol_clause_new(1);
+    g2->lits[0] = (FolLit){ pred2(FOL_LAB_EQ, pred1(L_d, pred2(L_f, k(L_a), k(L_b))),
+                                  pred1(L_d, pred2(L_f, k(L_b), k(L_a)))), 1u };
+    CHECK(cnf_add_clause(s, g1) >= 0);
+    CHECK(cnf_add_clause(s, g2) >= 0);
+    CHECK_EQ(cnf_run(s), ATP_PROVED);
+    cnf_free(s);
   }
 
   thvm_free();

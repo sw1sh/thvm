@@ -208,6 +208,7 @@ typedef struct {
   u8  age_depth;          // 1 derivation-depth age queue
   u8  fd_mode;            // forward demodulation: 0 all, 1 preordered, 2 off
   u8  bd_mode;            // backward demodulation: 0 all, 1 preordered, 2 off
+  u8  fgj;                // 1 forward ground joinability redundancy check
   u8  tfa_axioms;         // TFA theory axioms: 0 all, 1 order only, 2 none
   u8  tff_guards;         // TF0 nonmonotonic sort encoding: 0 tags, 1 guard predicates, 2 native
   u8  goal_tier_mode;     // 0 engine default, 1 off, 2 on
@@ -681,6 +682,19 @@ static const char *tptp_solve(const char *text, double deadline, TptpSolveOption
   u8 *goals;
   int count;
   tp_fof_load(pre, &clauses, &goals, &count);
+  if (!is_ueq && is_thf && count > 0) {
+    int all_ueq = 1;
+    for (int i = 0; i < count; i++) {
+      if (clauses[i] == NULL || clauses[i]->n_lits != 1u ||
+          !fol_atom_is_eq(clauses[i]->lits[0].atom)) {
+        all_ueq = 0;
+        break;
+      }
+    }
+    if (all_ueq) {
+      is_ueq = 1;
+    }
+  }
   const char *proved = g_cli_fof_conjecture ? "Theorem" : "Unsatisfiable";
   if (g_cli_fof_trivial) {
     embedded_free(pre);
@@ -782,6 +796,9 @@ static const char *tptp_solve(const char *text, double deadline, TptpSolveOption
       if (options.bd_mode > 0u) {
         cfg.bd_mode = options.bd_mode;
       }
+      if (options.fgj) {
+        cfg.fgj = 1u;
+      }
       if (options.nwc10 > 0u) {
         cfg.nwc10 = options.nwc10;
       }
@@ -825,16 +842,14 @@ static const char *tptp_solve(const char *text, double deadline, TptpSolveOption
     }
     typedef struct { const TptpUeqLane *lane; double frac; int is_fmb; } UeqStep;
     static const UeqStep UEQ_STEPS[] = {
-      {&TPTP_UEQ_TWEE_RAW,      0.15, 0},
+      {&TPTP_UEQ_TWEE_RAW,      0.14, 0},
       {NULL,                    0.07, 1},
       {&TPTP_UEQ_EQUALS,        0.04, 0},
       {&TPTP_UEQ_FLATTEN_BARE,  0.04, 0},
-      {&TPTP_UEQ_UNFOLD_TGT_BD, 0.12, 0},
-      {&TPTP_UEQ_LPO_CAP,       0.11, 0},
-      {&TPTP_UEQ_ENCOMPASS,     0.21, 0},
+      {&TPTP_UEQ_UNFOLD_TGT_BD, 0.11, 0},
+      {&TPTP_UEQ_ENCOMPASS,     0.17, 0},
       {&TPTP_UEQ_WM,            0.05, 0},
       {&TPTP_UEQ_TWEE_FREQ,     0.04, 0},
-      {&TPTP_UEQ_LPO_GOAL,      0.05, 0},
     };
     size_t n_ueq = sizeof UEQ_STEPS / sizeof UEQ_STEPS[0];
     for (size_t i = 0; i < n_ueq; i++) {
@@ -859,17 +874,42 @@ static const char *tptp_solve(const char *text, double deadline, TptpSolveOption
       }
     }
     if (g_fmb.resumable && count <= 400 && cli_wall_now() < deadline && !embedded_abort_requested()) {
-      double fmb_more = fmin(2.0, 0.08 * wall);
+      double fmb_more = fmin(2.0, 0.10 * wall);
       if (tptp_resume_fmb_slice(pre, 0, cli_wall_now() + fmb_more, deadline, heap_base)) {
         embedded_free(pre);
         return g_cli_fof_conjecture ? "CounterSatisfiable" : "Satisfiable";
       }
     }
     embedded_free(pre);
+    static const FofPpCfg TPTP_UEQ_CLAUSAL[] = {
+      {.name = "ueq-lpo-1024", .select = CNF_SELECT_MAXIMAL_NEG, .avatar = 1, .sup = 1,
+       .discount = 1, .lpo = 1, .sp = FOF_SP_REVERSE_FREQUENCY, .bd_mode = 1,
+       .fsr = 1, .der = 1, .awr_age = 1, .awr_wt = 1024, .goal_tier = -1, .sine = -1, .share = 0.60},
+      {.name = "ueq-lpo-arity", .select = CNF_SELECT_VAMP_10, .avatar = 1, .sup = 1,
+       .discount = 1, .lrs = 1, .lpo = 1, .sp = FOF_SP_ARITY,
+       .fsr = 1, .der = 1, .awr_age = 1, .awr_wt = 32, .goal_tier = -1, .sine = -1, .share = 0.22},
+      {.name = "ueq-kbo-fgj", .select = CNF_SELECT_VAMP_10, .avatar = 0, .sup = 1,
+       .discount = 1, .sp = FOF_SP_ARITY, .fgj = 1,
+       .fsr = 1, .der = 1, .awr_age = 1, .awr_wt = 1, .goal_tier = -1, .sine = -1, .share = 0.18},
+    };
+    r = tptp_run_cfg_list(clauses, goals, count, TPTP_UEQ_CLAUSAL,
+                          sizeof TPTP_UEQ_CLAUSAL / sizeof TPTP_UEQ_CLAUSAL[0],
+                          0.68 * (deadline - cli_wall_now()), deadline, options, heap_base);
+    if (r != 0) {
+      return tptp_status_from_r(r);
+    }
+    if (cli_wall_now() < deadline && !embedded_abort_requested()) {
+      const char *st = tptp_ueq_run_lane(1, clauses, goals, count,
+                                         fmin(deadline, cli_wall_now() + 0.35 * (deadline - cli_wall_now())),
+                                         &TPTP_UEQ_LPO_CAP);
+      if (tptp_status_decided(st)) {
+        return st;
+      }
+    }
     if (count > 20) {
       r = tptp_run_cfg_list(clauses, goals, count, FOF_SUP_SINE_XTRA,
                             sizeof FOF_SUP_SINE_XTRA / sizeof FOF_SUP_SINE_XTRA[0],
-                            0.4 * (deadline - cli_wall_now()), deadline, options, heap_base);
+                            0.5 * (deadline - cli_wall_now()), deadline, options, heap_base);
       if (r != 0) {
         return tptp_status_from_r(r);
       }
@@ -1485,8 +1525,10 @@ static int tptp_library_solve_config(WolframLibraryData libData, mint argc,
   mint flags      = flagged ? MArgument_getInteger(args[14]) : 0;
   u64  uflags     = (u64)flags;
   u64  flag_mask  = (1ull << 63) - 1ull;
-  mint awr_age    = flagged ? MArgument_getInteger(args[15]) : 0;
-  mint awr_wt     = flagged ? MArgument_getInteger(args[16]) : 0;
+  mint awr_age_raw = flagged ? MArgument_getInteger(args[15]) : 0;
+  mint awr_wt      = flagged ? MArgument_getInteger(args[16]) : 0;
+  u64  ext_flags   = (awr_age_raw >= 0) ? (((u64)awr_age_raw) >> 32) : ~0ull;
+  mint awr_age     = (awr_age_raw >= 0) ? (mint)((u64)awr_age_raw & 0xFFFFFFFFull) : -1;
   if (fsr < 0 || fsr > 2 || limit < 0 || (u64)limit > UINT32_MAX ||
       (tol != 0.0 && (limit != 0 || !fof_sine_tolerance_ok(tol))) ||
       depth < 0 || (u64)depth > UINT32_MAX ||
@@ -1501,9 +1543,9 @@ static int tptp_library_solve_config(WolframLibraryData libData, mint argc,
       (((uflags >> 26) & 3ull) > 2ull) || (((uflags >> 28) & 3ull) > 2ull) ||
       (((uflags >> 32) & 3ull) > 2ull) || (((uflags >> 34) & 3ull) > 2ull) ||
       (((uflags >> 38) & 3ull) > 2ull) ||
-      awr_age < 0 || (u64)awr_age > UINT32_MAX ||
+      awr_age < 0 || ext_flags > 1ull ||
       awr_wt < 0 || (u64)awr_wt > UINT32_MAX ||
-      (strategy == TPTP_STRATEGY_DEFAULT && (select >= 0 || avatar >= 0 || (uflags & ~((15ull << 32) | (1ull << 37) | (63ull << 56))) != 0ull || awr_age > 0 || awr_wt > 0)) ||
+      (strategy == TPTP_STRATEGY_DEFAULT && (select >= 0 || avatar >= 0 || (uflags & ~((15ull << 32) | (1ull << 37) | (63ull << 56))) != 0ull || awr_age > 0 || awr_wt > 0 || ext_flags != 0ull)) ||
       (strategy == TPTP_STRATEGY_GOAL_PREDICATES && (limit > 0 || tol != 0.0))) {
     libData->UTF8String_disown(MArgument_getUTF8String(args[0]));
     return LIBRARY_FUNCTION_ERROR;
@@ -1538,6 +1580,7 @@ static int tptp_library_solve_config(WolframLibraryData libData, mint argc,
     .age_depth = (u8)((uflags & 8192ull) != 0ull),
     .fd_mode = (u8)((uflags >> 26) & 3ull),
     .bd_mode = (u8)((uflags >> 28) & 3ull),
+    .fgj = (u8)(ext_flags & 1ull),
     .tfa_axioms = (u8)((uflags >> 32) & 3ull),
     .tff_guards = (u8)((uflags >> 34) & 3ull),
     .goal_tier_mode = (u8)((uflags >> 38) & 3ull),

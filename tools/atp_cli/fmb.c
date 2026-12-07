@@ -2511,13 +2511,13 @@ static int fmb_try_multisorted(const char *text) {
     free(sym_off);
     return 0;
   }
-  // Cap multi-sorted search to 40% of remaining FMB wall (at most 0.8s).
+  // Cap multi-sorted search to 55% of remaining FMB wall (at most 1.0s).
   double saved_wall = g_cli_fe_deadline;
   double now = cli_wall_now();
   if (saved_wall > 0.0 && saved_wall > now) {
-    double slice = (saved_wall - now) * 0.40;
-    if (slice > 0.8) {
-      slice = 0.8;
+    double slice = (saved_wall - now) * 0.55;
+    if (slice > 1.0) {
+      slice = 1.0;
     }
     g_cli_fe_deadline = now + slice;
   }

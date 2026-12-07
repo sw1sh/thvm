@@ -824,6 +824,47 @@ static void t1_erase_binders(const I10Form *f) {
   }
 }
 
+static void t1_sync_arith_sorts(const I10Form *f) {
+  if (f == NULL || f->kind == I10F_LIT) {
+    return;
+  }
+  if (f->kind == I10F_ALL || f->kind == I10F_EX) {
+    for (int i = 0; i < f->vs.n; i++) {
+      I10Name *v = f->vs.v[i];
+      if (!t1_tvar(v) && v->ty != NULL) {
+        for (int s = 0; s < TA_NSORTS; s++) {
+          if (g_t1_arith[s] != NULL && t1_same(v->ty, g_t1_arith[s])) {
+            v->sort = k_ta_sort[s];
+            break;
+          }
+        }
+      }
+    }
+  }
+  for (int i = 0; i < f->n; i++) {
+    t1_sync_arith_sorts(f->k[i]);
+  }
+}
+
+static int t1_has_tvar_quant(const I10Form *f) {
+  if (f == NULL || f->kind == I10F_LIT) {
+    return 0;
+  }
+  if (f->kind == I10F_ALL || f->kind == I10F_EX) {
+    for (int i = 0; i < f->vs.n; i++) {
+      if (t1_tvar(f->vs.v[i])) {
+        return 1;
+      }
+    }
+  }
+  for (int i = 0; i < f->n; i++) {
+    if (t1_has_tvar_quant(f->k[i])) {
+      return 1;
+    }
+  }
+  return 0;
+}
+
 // --- entry ------------------------------------------------------------------
 
 #include "tff_relevance.c"
@@ -905,6 +946,44 @@ static void tf1_run(FofRelevance relevance, TeArithmeticDomains *domains) {
       if (g_t1_arith[s] != NULL) {
         domains->type[s] = g_t1_arith[s]->fun->name->base;
       }
+    }
+    I10Vec mono = {0};
+    I10Vec mono_orig = {0};
+    for (int i = 0; i < out.n; i++) {
+      I10Input *orig = (I10Input *)out.v[i];
+      t1_sync_arith_sorts(orig->f);
+      if (!t1_has_tvar_quant(orig->f)) {
+        I10Input *copy = (I10Input *)i10_alloc(sizeof(I10Input));
+        *copy = *orig;
+        if (!copy->conj) {
+          tn_record(copy);
+        }
+        i10_push(&mono, copy);
+        i10_push(&mono_orig, orig);
+      }
+    }
+    if (mono.n > 0) {
+      I10Vec saved_inputs = g_i10_inputs;
+      g_i10_inputs = mono;
+      tv_setup();
+      int has_conj = 0;
+      for (int i = 0; i < mono.n; i++) {
+        I10Input *in = (I10Input *)mono.v[i];
+        if (in->conj) {
+          has_conj = 1;
+          tv_record(in, tn_normalize(in));
+          if (i10_is_true(in->f)) {
+            ((I10Input *)mono_orig.v[i])->f = in->f;
+          }
+        }
+      }
+      if (!has_conj) {
+        int before = g_i10_inputs.n;
+        if (tv_refute_axioms() && g_i10_inputs.n > before) {
+          i10_push(&out, g_i10_inputs.v[g_i10_inputs.n - 1]);
+        }
+      }
+      g_i10_inputs = saved_inputs;
     }
   }
   TeWalk w;
