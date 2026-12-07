@@ -455,6 +455,16 @@ fn u8 fol_subsumes_frozen_nv(const FolClause *c1, const FolLit *frozen,
               continue;
             }
           }
+          if (na > 1u) {
+            Term a1 = term_ctr_at(a, 1u);
+            if (term_tag(a1) == TAG_CTR) {
+              Term b1 = term_ctr_at(b, 1u);
+              if (term_tag(b1) != TAG_CTR || term_ext(a1) != term_ext(b1) ||
+                  term_ctr_n(a1) != term_ctr_n(b1)) {
+                continue;
+              }
+            }
+          }
         }
       }
       if (nvars > 0u) memset(subst.bindings, 0, nvars * sizeof(Term));
@@ -497,6 +507,8 @@ static u32 fol_subresolve_pivot(const FolClause *side, const FolLit *target,
     u32 a_n = a_ctr ? term_ctr_n(a) : 0u;
     Term a0 = (a_ctr && a_n > 0u) ? term_ctr_at(a, 0u) : 0;
     u8 a0_ctr = (a0 != 0 && term_tag(a0) == TAG_CTR) ? 1u : 0u;
+    Term a1 = (a_ctr && a_n > 1u) ? term_ctr_at(a, 1u) : 0;
+    u8 a1_ctr = (a1 != 0 && term_tag(a1) == TAG_CTR) ? 1u : 0u;
     same[i] = opposite[i] = 0ull;
     for (u32 j = 0; j < n; j++) {
       Term b = target[j].atom;
@@ -508,6 +520,13 @@ static u32 fol_subresolve_pivot(const FolClause *side, const FolLit *target,
           Term b0 = term_ctr_at(b, 0u);
           if (term_tag(b0) != TAG_CTR || term_ext(a0) != term_ext(b0) ||
               term_ctr_n(a0) != term_ctr_n(b0)) {
+            continue;
+          }
+        }
+        if (a1_ctr) {
+          Term b1 = term_ctr_at(b, 1u);
+          if (term_tag(b1) != TAG_CTR || term_ext(a1) != term_ext(b1) ||
+              term_ctr_n(a1) != term_ctr_n(b1)) {
             continue;
           }
         }

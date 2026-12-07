@@ -569,11 +569,24 @@ static u64 cnf_idx_fine_key(Term atom, u8 sign, u64 arg0) {
   return 1ull + (h << 8 >> 8);   // keep clear of the 0 = empty marker
 }
 
-// The literal's own arg0 fingerprint (insert side / pattern side).
+// The literal's own arg0/arg1 fingerprints (insert side / pattern side).
 static u64 cnf_idx_arg0(Term atom) {
   if (term_ctr_n(atom) == 0u) return CNF_ARG_NONE;
   Term a0 = term_ctr_at(atom, 0u);
   return (term_tag(a0) == TAG_CTR) ? (u64)term_ext(a0) : CNF_ARG_VAR;
+}
+
+static u64 cnf_idx_arg1(Term atom) {
+  if (term_ctr_n(atom) < 2u) return CNF_ARG_NONE;
+  Term a1 = term_ctr_at(atom, 1u);
+  return (term_tag(a1) == TAG_CTR) ? (u64)term_ext(a1) : CNF_ARG_VAR;
+}
+
+static u64 cnf_idx_fsub_key(Term atom, u8 sign, u64 a0, u64 a1) {
+  u64 h = (((u64)term_ext(atom) << 1) | (u64)sign) + 0x9E37u;
+  h = (h * 0x100000001B3ull) ^ a0;
+  h = (h * 0x100000001B3ull) ^ a1;
+  return 1ull + (h << 8 >> 8);
 }
 
 static void cnf_idx_reset(FolIdx *ix) {
@@ -1182,10 +1195,14 @@ static i32 cnf_add_clause_traced(CnfState *s, FolClause *c,
   s->cpicked[id] = 0u;
   s->cstale[id]  = 0u;
   s->celig_valid[id] = 0u;
-  // Freeze once: the rename-apart target-literal copy every later
-  // subsumption test against this clause reuses.
-  s->cfrozen[id] = (FolLit *)malloc(sizeof(FolLit) * (size_t)(c->n_lits ? c->n_lits : 1u));
-  if (s->cfrozen[id] != NULL) fol_freeze_lits(c, s->cfrozen[id]);
+  // Freeze eagerly in Otter mode; in Discount mode passive clauses are never
+  // backward-subsumed until activated, so defer allocation until demand.
+  if (s->discount) {
+    s->cfrozen[id] = NULL;
+  } else {
+    s->cfrozen[id] = (FolLit *)malloc(sizeof(FolLit) * (size_t)(c->n_lits ? c->n_lits : 1u));
+    if (s->cfrozen[id] != NULL) fol_freeze_lits(c, s->cfrozen[id]);
+  }
   s->cnvars[id]  = fol_clause_nvars(c);
   // Past FOL_RENAME_OFFSET variables a rename-apart lands on the other
   // premise's ids or past REWRITE_MAX_VAR, where unification fails.
@@ -1243,22 +1260,39 @@ static void cnf_idx_bdem_insert_term(CnfState *s, Term t, u32 depth, u32 id) {
 // List stored clause `id` in the subsumption and backward-demodulation
 // indexes: every stored clause at store time, or each clause as it
 // activates under the Discount loop (only active clauses simplify).
+static inline FolLit *cnf_ensure_frozen(CnfState *s, u32 id) {
+  if (s->cfrozen[id] != NULL) {
+    return s->cfrozen[id];
+  }
+  const FolClause *c = s->clauses[id];
+  if (c == NULL) {
+    return NULL;
+  }
+  s->cfrozen[id] = (FolLit *)malloc(sizeof(FolLit) * (size_t)(c->n_lits ? c->n_lits : 1u));
+  if (s->cfrozen[id] != NULL) {
+    fol_freeze_lits(c, s->cfrozen[id]);
+  }
+  return s->cfrozen[id];
+}
+
 static void cnf_idx_sub_insert(CnfState *s, u32 id) {
   const FolClause *c = s->clauses[id];
   if (c == NULL || !s->idx_on) return;
   {
     // Forward-subsumption index: pick the most specific literal as anchor
-    // (non-equality > equality, non-var arg0 > var arg0, higher weight) so
-    // clauses do not all pile into one generic (~P, VAR) bucket.
+    // (non-equality > equality, concrete arg0/arg1 > var, higher weight) so
+    // clauses do not all pile into one generic (~P, VAR, VAR) bucket.
     u32 anchor = 0u;
     u32 best_score = 0u;
     for (u32 i = 0u; i < c->n_lits; i++) {
       Term a = c->lits[i].atom;
       if (term_tag(a) != TAG_CTR) continue;
       u64 a0 = cnf_idx_arg0(a);
+      u64 a1 = cnf_idx_arg1(a);
       u32 sc = 1u;
       if (!fol_label_is_eq(term_ext(a))) sc += 4096u;
       if (a0 != CNF_ARG_VAR && a0 != CNF_ARG_NONE) sc += 2048u;
+      else if (a1 != CNF_ARG_VAR && a1 != CNF_ARG_NONE) sc += 1536u;
       sc += cnf_term_symcount(a);
       if (sc > best_score) {
         best_score = sc;
@@ -1268,12 +1302,15 @@ static void cnf_idx_sub_insert(CnfState *s, u32 id) {
     if (c->n_lits == 0u || term_tag(c->lits[anchor].atom) != TAG_CTR) {
       if (!cnf_u32_push(&s->idx_fsub_wc, &s->n_fsw, &s->cap_fsw, id))
         cnf_idx_disable(s);
-    } else if (!cnf_idx_push(&s->idx_fsub,
-                             cnf_idx_fine_key(c->lits[anchor].atom,
-                                              c->lits[anchor].sign,
-                                              cnf_idx_arg0(c->lits[anchor].atom)),
-                             (u64)id)) {
-      cnf_idx_disable(s);
+    } else {
+      Term aa = c->lits[anchor].atom;
+      u64 a0 = cnf_idx_arg0(aa);
+      u64 a1 = (a0 == CNF_ARG_VAR) ? cnf_idx_arg1(aa) : CNF_ARG_NONE;
+      if (!cnf_idx_push(&s->idx_fsub,
+                        cnf_idx_fsub_key(aa, c->lits[anchor].sign, a0, a1),
+                        (u64)id)) {
+        cnf_idx_disable(s);
+      }
     }
     // Backward-subsumption index, target side: every distinct coarse
     // (label, sign) key plus every distinct fine (label, sign, arg0)
@@ -1626,10 +1663,50 @@ static u64 cnf_shape_hash(Term t, u32 depth) {
   return h;
 }
 
+static u64 cnf_atom_shape_hash(Term a) {
+  if (fol_atom_is_eq(a)) {
+    u64 h0 = cnf_shape_hash(term_ctr_at(a, 0u), 0u);
+    u64 h1 = cnf_shape_hash(term_ctr_at(a, 1u), 0u);
+    u64 sym = cnf_mix64(h0 + h1) ^ cnf_mix64(h0 ^ h1);
+    return cnf_mix64(((u64)term_ext(a) << 8) ^ sym);
+  }
+  return cnf_shape_hash(a, 0u);
+}
+
+static u8 cnf_atom_eq_sym(Term a, Term b) {
+  if (kbo_eq(a, b)) {
+    return 1u;
+  }
+  if (fol_atom_is_eq(a) && fol_atom_is_eq(b) && term_ext(a) == term_ext(b)) {
+    return (kbo_eq(term_ctr_at(a, 0u), term_ctr_at(b, 1u)) &&
+            kbo_eq(term_ctr_at(a, 1u), term_ctr_at(b, 0u))) ? 1u : 0u;
+  }
+  return 0u;
+}
+
+static u8 cnf_comp_eq(const FolClause *a, const FolClause *b) {
+  if (a == NULL || b == NULL) return (a == b) ? 1u : 0u;
+  if (a->n_lits != b->n_lits) return 0u;
+  if (a->n_lits == 0u) return 1u;
+  u8 used[FOL_MAX_LITS] = {0};
+  for (u32 i = 0u; i < a->n_lits; i++) {
+    u8 found = 0u;
+    for (u32 j = 0u; j < b->n_lits; j++) {
+      if (used[j] || a->lits[i].sign != b->lits[j].sign) continue;
+      if (!cnf_atom_eq_sym(a->lits[i].atom, b->lits[j].atom)) continue;
+      used[j] = 1u;
+      found = 1u;
+      break;
+    }
+    if (!found) return 0u;
+  }
+  return 1u;
+}
+
 static u32 cnf_comp_hash(const FolClause *c) {
   u64 h = c->n_lits;
   for (u32 i = 0; i < c->n_lits; i++) {
-    h += cnf_mix64(cnf_shape_hash(c->lits[i].atom, 0u) ^
+    h += cnf_mix64(cnf_atom_shape_hash(c->lits[i].atom) ^
                    (c->lits[i].sign ? 0xA5A5A5A5A5A5A5A5ull : 0ull));
   }
   return (u32)cnf_mix64(h);
@@ -1690,7 +1767,7 @@ static u32 cnf_guard_find(const CnfState *s, const FolClause *comp, u32 h) {
     }
     u32 id = s->guard_comp[g];
     const FolClause *have = (id < s->n) ? s->clauses[id] : NULL;
-    if (have != NULL && fol_clause_eq(have, comp)) {
+    if (have != NULL && cnf_comp_eq(have, comp)) {
       return g;
     }
   }
@@ -3252,26 +3329,34 @@ static u8 cnf_is_subsumed(const CnfState *s, const FolClause *c,
   fol_freeze_lits(c, frozen);
   u8 hit = 0u;
   if (s->idx_on) {
+    u64 keys[3u * FOL_MAX_LITS];
+    u32 nkeys = 0u;
     for (u32 i = 0; i < c->n_lits && !hit; i++) {
-      if (term_tag(c->lits[i].atom) != TAG_CTR) continue;
       Term atom = c->lits[i].atom;
+      if (term_tag(atom) != TAG_CTR) continue;
       u8 sign = c->lits[i].sign;
       u64 a0 = cnf_idx_arg0(atom);
-      for (int pass = 0; pass < 2 && !hit; pass++) {
-        u64 pa0 = (pass == 0) ? a0 : CNF_ARG_VAR;
-        if (pass == 1 && (a0 == CNF_ARG_VAR || a0 == CNF_ARG_NONE)) break;
-        u64 k = cnf_idx_fine_key(atom, sign, pa0);
-        u8 dup = 0u;
-        for (u32 j = 0; j < i && !dup; j++) {
-          if (term_tag(c->lits[j].atom) != TAG_CTR) continue;
-          u64 ja0 = cnf_idx_arg0(c->lits[j].atom);
-          if (cnf_idx_fine_key(c->lits[j].atom, c->lits[j].sign, ja0) == k)
-            dup = 1u;
-          else if (ja0 != CNF_ARG_VAR && ja0 != CNF_ARG_NONE &&
-                   cnf_idx_fine_key(c->lits[j].atom, c->lits[j].sign,
-                                    CNF_ARG_VAR) == k) dup = 1u;
+      u64 a1 = cnf_idx_arg1(atom);
+      u64 cand[3];
+      u32 ncand = 0u;
+      if (a0 == CNF_ARG_NONE) {
+        cand[ncand++] = cnf_idx_fsub_key(atom, sign, CNF_ARG_NONE, CNF_ARG_NONE);
+      } else {
+        if (a0 != CNF_ARG_VAR) {
+          cand[ncand++] = cnf_idx_fsub_key(atom, sign, a0, CNF_ARG_NONE);
         }
-        if (dup) continue;
+        if (a1 != CNF_ARG_NONE && a1 != CNF_ARG_VAR) {
+          cand[ncand++] = cnf_idx_fsub_key(atom, sign, CNF_ARG_VAR, a1);
+        }
+        cand[ncand++] = cnf_idx_fsub_key(atom, sign, CNF_ARG_VAR,
+                                         (a1 == CNF_ARG_NONE) ? CNF_ARG_NONE : CNF_ARG_VAR);
+      }
+      for (u32 p = 0u; p < ncand && !hit; p++) {
+        u64 k = cand[p];
+        u32 seen = 0u;
+        while (seen < nkeys && keys[seen] != k) seen++;
+        if (seen != nkeys) continue;
+        keys[nkeys++] = k;
         FolIdxBucket *b = cnf_idx_bucket((FolIdx *)&s->idx_fsub, k, 0u);
         for (u32 e = 0; b != NULL && e < b->n && !hit; ) {
           u32 cid = (u32)b->ents[e];
@@ -3342,7 +3427,7 @@ static u32 cnf_fsr_find(CnfState *s, const CnfFsrTarget *target, u32 *pivot) {
     }
     return FOL_NO_PARENT;
   }
-  u64 keys[4u * FOL_MAX_LITS];
+  u64 keys[6u * FOL_MAX_LITS];
   u32 nkeys = 0u;
   for (u32 i = 0; i < c->n_lits && !g_cnf_late; i++) {
     Term atom = c->lits[i].atom;
@@ -3350,11 +3435,24 @@ static u32 cnf_fsr_find(CnfState *s, const CnfFsrTarget *target, u32 *pivot) {
       continue;
     }
     u64 a0 = cnf_idx_arg0(atom);
+    u64 a1 = cnf_idx_arg1(atom);
     for (u8 sign = 0; sign < 2; sign++) {
-      u64 args[2] = {a0, CNF_ARG_VAR};
-      u32 passes = a0 == CNF_ARG_VAR || a0 == CNF_ARG_NONE ? 1u : 2u;
-      for (u32 k = 0; k < passes; k++) {
-        u64 key = cnf_idx_fine_key(atom, sign, args[k]);
+      u64 cand[3];
+      u32 ncand = 0u;
+      if (a0 == CNF_ARG_NONE) {
+        cand[ncand++] = cnf_idx_fsub_key(atom, sign, CNF_ARG_NONE, CNF_ARG_NONE);
+      } else {
+        if (a0 != CNF_ARG_VAR) {
+          cand[ncand++] = cnf_idx_fsub_key(atom, sign, a0, CNF_ARG_NONE);
+        }
+        if (a1 != CNF_ARG_NONE && a1 != CNF_ARG_VAR) {
+          cand[ncand++] = cnf_idx_fsub_key(atom, sign, CNF_ARG_VAR, a1);
+        }
+        cand[ncand++] = cnf_idx_fsub_key(atom, sign, CNF_ARG_VAR,
+                                         (a1 == CNF_ARG_NONE) ? CNF_ARG_NONE : CNF_ARG_VAR);
+      }
+      for (u32 k = 0; k < ncand; k++) {
+        u64 key = cand[k];
         u32 seen = 0u;
         while (seen < nkeys && keys[seen] != key) {
           seen++;
@@ -5381,7 +5479,8 @@ static u8 cnf_forward_subresolve(CnfState *s, u32 *pid) {
     if (s->clauses[target] == NULL) return 1u;
     u32 asum = s->cassume[target];
     u32 side;
-    FolClause *d = cnf_fsr_shorten(s, s->clauses[target], s->cfrozen[target],
+    FolLit *fr = cnf_ensure_frozen(s, target);
+    FolClause *d = cnf_fsr_shorten(s, s->clauses[target], fr,
                                    asum, &side);
     if (g_cnf_late) {
       if (d != NULL) fol_clause_free(d);
@@ -5420,6 +5519,7 @@ static u8 cnf_forward_subresolve(CnfState *s, u32 *pid) {
 }
 
 static AtpStatus cnf_activate_clause(CnfState *s, u32 id) {
+  cnf_ensure_frozen(s, id);
   if (s->n_active >= s->cap_active) {
     cnf_grow(&s->cap_active, (u8 **)&s->active, sizeof(u32));
     if (s->n_active >= s->cap_active) {

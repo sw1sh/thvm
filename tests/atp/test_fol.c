@@ -3754,6 +3754,25 @@ int main(void) {
     cnf_free(s);
   }
 
+  TEST_BEGIN("fol/avatar-symmetric-eq-guard");
+  {
+    // Splitting (a = b | P(c)) and (b = a | Q(c)) must assign the SAME AVATAR
+    // guard to (a = b) and (b = a) without mutating literal orientation.
+    CnfState *s = cnf_init(64);
+    cnf_set_avatar(s, 1u);
+    FolClause *c1 = fol_clause_new(2);
+    c1->lits[0] = (FolLit){ pred2(0u, k(L_a), k(L_b)), 0u };
+    c1->lits[1] = (FolLit){ pred1(P_P, k(L_c)), 0u };
+    FolClause *c2 = fol_clause_new(2);
+    c2->lits[0] = (FolLit){ pred2(0u, k(L_b), k(L_a)), 0u };
+    c2->lits[1] = (FolLit){ pred1(P_Q, k(L_c)), 0u };
+    CHECK(cnf_add_clause(s, c1) >= 0);
+    CHECK(cnf_add_clause(s, c2) >= 0);
+    // 3 distinct components: (a=b), P(c), Q(c) -> exactly 3 guards, not 4.
+    CHECK_EQ(s->n_guards, 3u);
+    cnf_free(s);
+  }
+
   thvm_free();
   TEST_REPORT();
 }
