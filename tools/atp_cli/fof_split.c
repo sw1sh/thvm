@@ -3408,6 +3408,9 @@ static const FofPpCfg FOF_SUP_VAMP[] = {
   {.name = "vamp-lpo-n10", .select = CNF_SELECT_NEG_EQ_LARGEST_ANY, .avatar = 0, .sup = 1,
    .discount = 1, .lpo = 1, .spb = FOF_SPB_GOAL, .fsr = 1, .awr_age = 2, .awr_wt = 1,
    .goal_tier = -1, .sine = 512, .share = 0.08},
+  {.name = "vamp-lpo-rev", .select = CNF_SELECT_NEG_EQ_LARGEST_ANY, .avatar = 0, .sup = 1,
+   .discount = 1, .lpo = 1, .sp = FOF_SP_FREQUENCY, .sos = FOF_SOS_ACTIVE_ALL, .rev_pol = 1,
+   .fsr = 1, .awr_age = 5, .awr_wt = 1, .goal_tier = -1, .sine = -1, .share = 0.05},
   {.name = "vamp-pre", .select = CNF_SELECT_NEG_EQ_LARGEST_ANY, .avatar = 1, .sup = 1,
    .discount = 1, .fsr = 1, .fd_mode = 1, .bd_mode = 1, .awr_age = 1, .awr_wt = 10,
    .goal_tier = -1, .sine = 512, .share = 0.09},
@@ -3417,9 +3420,12 @@ static const FofPpCfg FOF_SUP_VAMP[] = {
   {.name = "vamp-rev", .select = CNF_SELECT_LARGEST, .avatar = 0, .sup = 1,
    .discount = 1, .fsr = 1, .rev_pol = 1, .awr_age = 1, .awr_wt = 1,
    .goal_tier = -1, .sine = 512, .share = 0.08},
+  {.name = "vamp-sat0", .select = CNF_SELECT_NEG_EQ_LARGEST, .avatar = 0, .sup = 1,
+   .discount = 1, .sp = FOF_SP_FREQUENCY, .fsr = 1, .unfold_defs = 1, .awr_age = 1, .awr_wt = 2,
+   .goal_tier = -1, .sine = -1, .share = 0.04},
   {.name = "vamp-sat", .select = CNF_SELECT_NEG_EQ_LARGEST, .avatar = 1, .sup = 1,
    .discount = 0, .kws = FOF_KWS_PRECEDENCE, .fsr = 1, .awr_age = 1, .awr_wt = 4,
-   .goal_tier = -1, .sine = -1, .share = 0.10},
+   .goal_tier = -1, .sine = -1, .share = 0.09},
 };
 // Formula-SInE multi-strategy Vampire portfolio (--fof-sup-only=vamp-sine):
 // prunes large axiom sets at formula level once (tol=1.0, depth=20, gt=8),

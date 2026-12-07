@@ -478,6 +478,7 @@ static const SchedSlice SCHEDULE[] = {
   {"sup-sine-rev", "--fof-sup=1 --fof-sup-only=sup-sine --formula-sine-tolerance=1.0 --formula-sine-depth=2 --formula-sine-generality=10 --fol-discount=1 --fol-select=8 --fol-rev-pol=1 --fol-sos=2 --fol-spb=2 --fol-nwc=20 --fol-kws=1 --fol-awr=1:1 --fol-age-depth=1 --fol-avatar=1 --fol-fsr=1", 0.0},
   {"sup-tfa-native", "--fof-sup=1 --fof-sup-only=vamp --tff-guards=2 --tfa-axioms=1", 0.0},
   {"sup-noax", "--fof-sup=1 --fof-sup-only=sup-av --tfa-axioms=2 --fol-select=5 --fol-fsr=1 --fol-avatar=0", 0.0},
+  {"sup-lpo-sos", "--fof-sup=1 --fof-sup-only=vamp-lpo-rev", 0.0},
   {"lpo-cap",  "--ord=lpo --sym-prec=reverse-frequency --preset=none --horn=0 --cp-weight=0 --awr=1:32 --backward-demod --forward-subsume --max-term-size=150 --fof-sat=0", 0.0},
   // The superposition lane (fof_split.c FOF_SUP_SCHEDULE): on CNF/FOF
   // input, clausal superposition attempts (Discount loop, AVATAR) share
@@ -540,6 +541,7 @@ static const SeqSlice SEQ_REST[] = {
   {"sup-noax", 4.0},
   {"tgt-fold", 1.0},
   {"sup-sine-urr", 4.0},
+  {"sup-lpo-sos", 12.0},
   {"sup-sine-rev", 48.0},
   {"fof-avatar", 1.0},
   {"fof-selL", 1.0},
