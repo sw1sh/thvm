@@ -473,9 +473,10 @@ static const SchedSlice SCHEDULE[] = {
   {"sup-native-sine", "--fof-sup=1 --fof-sup-only=vamp-sine --tff-guards=2", 0.0},
   {"sup-grd",  "--fof-sup=1 --fof-sup-only=sup-av --tff-guards=1 --fol-select=5 --fol-fsr=1 --fol-awr=1:1 --fol-avatar=1", 0.0},
   {"sup-grd-sac", "--fof-sup=1 --fof-sup-only=sup-av --tff-guards=1 --fol-select=4 --fol-fsr=1 --fol-awr=1:1 --fol-avatar=1 --fol-sac=1", 0.0},
-  {"sup-sine-urr", "--fof-sup=1 --fof-sup-only=sup-sine --formula-sine-tolerance=1.5 --formula-sine-depth=1 --formula-sine-generality=0 --fol-der=1 --fol-sos=2 --fol-select=4 --fol-fsr=1 --fol-urr=2 --fol-br=0 --fol-awr=1:4 --fol-avatar=1", 0.0},
+  {"sup-sine-urr", "--fof-sup=1 --fof-sup-only=vamp-urr-sine", 0.0},
   {"sup-sine-urr2", "--fof-sup=1 --fof-sup-only=sup-sine --formula-sine-tolerance=2.2 --formula-sine-depth=1 --formula-sine-generality=8 --fol-der=1 --fol-sos=2 --fol-select=4 --fol-fsr=1 --fol-urr=2 --fol-br=0 --fol-awr=1:16 --fol-avatar=1", 0.0},
   {"sup-sine-rev", "--fof-sup=1 --fof-sup-only=sup-sine --formula-sine-tolerance=1.0 --formula-sine-depth=2 --formula-sine-generality=10 --fol-discount=1 --fol-select=8 --fol-rev-pol=1 --fol-sos=2 --fol-spb=2 --fol-nwc=20 --fol-kws=1 --fol-awr=1:1 --fol-age-depth=1 --fol-avatar=1 --fol-fsr=1", 0.0},
+  {"sup-tfa-native", "--fof-sup=1 --fof-sup-only=vamp --tff-guards=2 --tfa-axioms=1", 0.0},
   {"sup-noax", "--fof-sup=1 --fof-sup-only=sup-av --tfa-axioms=2 --fol-select=5 --fol-fsr=1 --fol-avatar=0", 0.0},
   {"lpo-cap",  "--ord=lpo --sym-prec=reverse-frequency --preset=none --horn=0 --cp-weight=0 --awr=1:32 --backward-demod --forward-subsume --max-term-size=150 --fof-sat=0", 0.0},
   // The superposition lane (fof_split.c FOF_SUP_SCHEDULE): on CNF/FOF
@@ -534,11 +535,11 @@ static const SeqSlice SEQ_REST[] = {
   {"wm", 1.0},
   {"fmb", 6.0},
   {"sup-vamp", 24.0},
+  {"sup-tfa-native", 16.0},
   {"sup-noax", 4.0},
-  {"sup-sine-urr", 4.0},
-  {"sup-sine-urr2", 2.0},
-  {"sup-sine-rev", 40.0},
   {"tgt-fold", 1.0},
+  {"sup-sine-urr", 4.0},
+  {"sup-sine-rev", 48.0},
   {"fof-avatar", 1.0},
   {"fof-selL", 1.0},
   // THF only (both thf-comp slices): set by hand from a TH0 sample, since
@@ -572,13 +573,13 @@ static const SeqSlice SEQ_REST[] = {
 // introduces its equality encoding.
 static const SeqSlice SEQ_TFF[] = {
   {"fof-avatar", 4.0},
-  {"sup-native-sine", 40.0},
   {"sup-vamp", 24.0},
-  {"sup-native", 16.0},
+  {"sup-pred", 2.0},
+  {"sup-native-sine", 40.0},
   {"sup-grd-sac", 4.0},
+  {"sup-native", 16.0},
   {"sup-grd", 4.0},
   {"fof-selL", 4.0},
-  {"sup-pred", 2.0},
   {"tgt-sel", 2.0},
   {"fof-sos", 2.0},
   {"sup", 2.0},
@@ -610,20 +611,28 @@ typedef enum {
   SCHED_REST,
   SCHED_UEQ,
   SCHED_TFF,
+  SCHED_TF1,
   SCHED_TFA,
 } SchedInput;
 
-static SchedInput sched_input(const char *file) {
-  char *raw = tp_read_file(file, NULL);
+static SchedInput sched_input(const char *file, int *large_out) {
+  size_t rlen = 0;
+  char *raw = tp_read_file(file, &rlen);
+  if (large_out != NULL) {
+    *large_out = 0;
+  }
   if (raw == NULL) {
     return SCHED_REST;
+  }
+  if (large_out != NULL) {
+    *large_out = (rlen >= 65536u || tp_raw_marker(raw, "include(")) ? 1 : 0;
   }
   SchedInput kind = SCHED_REST;
   int thf = tp_raw_marker(raw, "thf(");
   if (!thf && tff_has_record(raw)) {
     if (!tp_raw_marker(raw, "$int") && !tp_raw_marker(raw, "$rat") &&
         !tp_raw_marker(raw, "$real")) {
-      kind = SCHED_TFF;
+      kind = tp_raw_marker(raw, "!>") ? SCHED_TF1 : SCHED_TFF;
     } else {
       kind = SCHED_TFA;
     }
@@ -643,13 +652,15 @@ static SchedInput sched_input(const char *file) {
 static int sched_sequence(const char *file, double wall, int *order, double *cap) {
   const SeqSlice *seq = SEQ_REST;
   size_t n_seq = sizeof SEQ_REST / sizeof SEQ_REST[0];
-  SchedInput kind = sched_input(file);
+  int large_in = 0;
+  SchedInput kind = sched_input(file, &large_in);
   switch (kind) {
     case SCHED_UEQ:
       seq = SEQ_UEQ;
       n_seq = sizeof SEQ_UEQ / sizeof SEQ_UEQ[0];
       break;
     case SCHED_TFF:
+    case SCHED_TF1:
       seq = SEQ_TFF;
       n_seq = sizeof SEQ_TFF / sizeof SEQ_TFF[0];
       break;
@@ -661,7 +672,18 @@ static int sched_sequence(const char *file, double wall, int *order, double *cap
   double typed_cap[N_SCHED] = {0};
   int n = 0;
   for (size_t k = 0; k < n_seq && n < N_SEQ_MAX - N_SCHED; k++) {
-    if (kind != SCHED_TFA && strcmp(seq[k].lane, "sup-noax") == 0) {
+    if (kind != SCHED_TFA &&
+        (strcmp(seq[k].lane, "sup-noax") == 0 ||
+         strcmp(seq[k].lane, "sup-tfa-native") == 0)) {
+      continue;
+    }
+    if (kind == SCHED_TF1 &&
+        (strcmp(seq[k].lane, "sup-native") == 0 ||
+         strcmp(seq[k].lane, "sup-grd") == 0 ||
+         strcmp(seq[k].lane, "sup-grd-sac") == 0)) {
+      continue;
+    }
+    if (!large_in && strcmp(seq[k].lane, "sup-sine-rev") == 0) {
       continue;
     }
     int i = sched_lane_ix(seq[k].lane);
@@ -1817,6 +1839,15 @@ int main(int argc, char **argv) {
       if (thf_has_record(pre)) {
         g_fmb_typed = 1;
         pre = thf_encode(pre);
+        if (g_cli_thf_trivial_sat) {
+          if (szs) {
+            printf("%% SZS status Satisfiable for %s\n", file);
+          }
+          fflush(stdout);
+          free(pre);
+          free(raw);
+          exit(0);
+        }
       } else if (tff_has_record(pre)) {
         g_fmb_typed = 1;
         pre = tff_erase_relevance(pre, relevance);

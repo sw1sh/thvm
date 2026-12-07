@@ -1398,6 +1398,37 @@ static void test_native_sort_encoding(void) {
   unsetenv("THVM_ATP_TYPED_PROOF");
 }
 
+static void test_thf_trivial_tautology_sat(void) {
+  // 1. Tautological TH0 axiom-only problem must report Satisfiable.
+  const char *taut = "thf(thm, axiom, ! [X: $o] : (X | ~ X)).\n";
+  char p1[128] = "/tmp/thvm_thf_taut_XXXXXX";
+  int fd1 = mkstemp(p1);
+  if (fd1 >= 0) {
+    (void)write(fd1, taut, strlen(taut));
+    close(fd1);
+    char status[64];
+    run_status(p1, 5, 0, NULL, status, sizeof status);
+    check(strcmp(status, "Satisfiable") == 0,
+          "thf tautology sat",
+          "axiom-only tautological TH0 reports Satisfiable");
+    unlink(p1);
+  }
+  // 2. Non-tautological (contradictory) TH0 axiom must NOT report Satisfiable.
+  const char *unsat = "thf(c_t, type, c: $o). thf(a1, axiom, c). thf(a2, axiom, ~ c).\n";
+  char p2[128] = "/tmp/thvm_thf_unsat_XXXXXX";
+  int fd2 = mkstemp(p2);
+  if (fd2 >= 0) {
+    (void)write(fd2, unsat, strlen(unsat));
+    close(fd2);
+    char status[64];
+    run_status(p2, 5, 0, NULL, status, sizeof status);
+    check(strcmp(status, "Satisfiable") != 0,
+          "thf contradictory not sat",
+          "contradictory TH0 does not claim Satisfiable");
+    unlink(p2);
+  }
+}
+
 int main(int argc, char **argv) {
   if (argc == 3 && strcmp(argv[1], "--erase") == 0) {
     return print_erased(argv[2]);
@@ -1421,6 +1452,7 @@ int main(int argc, char **argv) {
   test_clausal_precedence();
   test_guard_predicate_encoding();
   test_native_sort_encoding();
+  test_thf_trivial_tautology_sat();
   printf("test_atp_tff: %d checks, %d failed\n", g_checks, g_fails);
   return g_fails != 0;
 }

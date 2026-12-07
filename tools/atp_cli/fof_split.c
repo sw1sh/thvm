@@ -3272,6 +3272,18 @@ static const FofPpCfg FOF_SUP_VAMP_SINE[] = {
    .discount = 1, .fsr = 1, .age_depth = 1, .awr_age = 1, .awr_wt = 50, .nwc10 = 20u,
    .goal_tier = -1, .sine = -1, .share = 0.12},
 };
+static const AtpSineOptions FOF_SINE_URR1 = {1.5f, 1u, 0u};
+static const AtpSineOptions FOF_SINE_URR2 = {2.2f, 1u, 8u};
+static const FofPpCfg FOF_SUP_SINE_URR[] = {
+  {.name = "vamp-urr1", .select = CNF_SELECT_NEG_EQ_LARGEST, .avatar = 1, .sup = 1,
+   .discount = 1, .fsr = 1, .der = 1, .urr = 2, .no_br = 1, .sos = FOF_SOS_ACTIVE_AXIOMS,
+   .awr_age = 1, .awr_wt = 4, .goal_tier = -1, .sine = -1, .input_eq_resolution = 1u,
+   .formula_sine = &FOF_SINE_URR1, .share = 0.50},
+  {.name = "vamp-urr2", .select = CNF_SELECT_NEG_EQ_LARGEST, .avatar = 1, .sup = 1,
+   .discount = 1, .fsr = 1, .der = 1, .urr = 2, .no_br = 1, .sos = FOF_SOS_ACTIVE_AXIOMS,
+   .awr_age = 1, .awr_wt = 16, .goal_tier = -1, .sine = -1, .input_eq_resolution = 1u,
+   .formula_sine = &FOF_SINE_URR2, .share = 0.50},
+};
 static const FofPpCfg FOF_SUP_PREDICATES = {
   .name = "sup-pred", .select = CNF_SELECT_NONE, .avatar = 1, .sup = 1,
   .discount = 1, .awr_age = 1, .awr_wt = 4, .goal_tier = -1,
@@ -3388,6 +3400,11 @@ static int fof_sup_run(FolClause **cls, const u8 *ccnj, int ncl) {
   if (is_vamp_sine) {
     sched = FOF_SUP_VAMP_SINE;
     n = (int)(sizeof FOF_SUP_VAMP_SINE / sizeof FOF_SUP_VAMP_SINE[0]);
+    only = NULL;
+    is_vamp = 1;
+  } else if (only != NULL && strcmp(only, "vamp-urr-sine") == 0) {
+    sched = FOF_SUP_SINE_URR;
+    n = (int)(sizeof FOF_SUP_SINE_URR / sizeof FOF_SUP_SINE_URR[0]);
     only = NULL;
     is_vamp = 1;
   } else if (only != NULL && strcmp(only, "vamp") == 0) {

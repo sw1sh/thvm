@@ -1003,6 +1003,7 @@ VerificationTest[
                 Method -> {"Clausal", "Strategy" -> "Superposition", "SortEncoding" -> "Native",
                     "AVATAR" -> True, "SplitAtActivation" -> True},
                 TimeConstraint -> 5],
+            TFindProof["TPTP" -> "thf(thm, axiom, ! [X: $o] : (X | ~ X)).", "Status", TimeConstraint -> 5],
             FailureQ[TFindProof["TPTP" -> prob, "Status",
                 Method -> {"Clausal", "SplitAtActivation" -> "Invalid"}]],
             FailureQ[TFindProof["TPTP" -> prob, "Status",
@@ -1023,7 +1024,7 @@ VerificationTest[
                 Method -> {"Clausal", "SortEncoding" -> "Invalid"}]]
         }
     ],
-    {"Unsatisfiable", "Unsatisfiable", True, True, "Unsatisfiable", True, True, "Unsatisfiable", "Unsatisfiable", True, True, True, True, True, True, True, True, True},
+    {"Unsatisfiable", "Unsatisfiable", True, True, "Unsatisfiable", True, True, "Unsatisfiable", "Unsatisfiable", "Satisfiable", True, True, True, True, True, True, True, True, True},
     {TFindProof::clausalorder, TFindProof::clausalorder, TFindProof::clausalorder, TFindProof::clausalorder,
         TFindProof::clausalorder, TFindProof::clausalorder, TFindProof::clausalorder, TFindProof::clausalorder,
         TFindProof::clausalorder, TFindProof::clausalorder, TFindProof::clausalorder, TFindProof::clausalorder,

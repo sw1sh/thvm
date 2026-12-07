@@ -919,6 +919,98 @@ static void th_description_axioms(void) {
   }
 }
 
+static int g_cli_thf_trivial_sat = 0;
+
+static int th_tm_eq(const ThTm *x, const ThTm *y) {
+  if (x == y) {
+    return 1;
+  }
+  if (x == NULL || y == NULL || x->k != y->k || x->op != y->op) {
+    return 0;
+  }
+  switch (x->k) {
+    case THK_VAR:
+      return x->v == y->v;
+    case THK_CONST:
+      return x->c == y->c;
+    case THK_TRUE:
+    case THK_FALSE:
+      return 1;
+    case THK_NOT:
+      return th_tm_eq(x->a, y->a);
+    case THK_APP:
+    case THK_BIN:
+    case THK_EQ:
+      return th_tm_eq(x->a, y->a) && th_tm_eq(x->b, y->b);
+    default:
+      return 0;
+  }
+}
+
+static int th_is_tautology(const ThTm *t, int depth) {
+  if (t == NULL || depth > 64) {
+    return 0;
+  }
+  switch (t->k) {
+    case THK_TRUE:
+      return 1;
+    case THK_NOT:
+      return t->a != NULL && t->a->k == THK_FALSE;
+    case THK_EQ:
+      return th_tm_eq(t->a, t->b);
+    case THK_ALL:
+    case THK_EX:
+      return th_is_tautology(t->a, depth + 1);
+    case THK_BIN:
+      if (t->op == THC_AND) {
+        return th_is_tautology(t->a, depth + 1) && th_is_tautology(t->b, depth + 1);
+      }
+      if (t->op == THC_OR) {
+        if (th_is_tautology(t->a, depth + 1) || th_is_tautology(t->b, depth + 1)) {
+          return 1;
+        }
+        if (t->a != NULL && t->a->k == THK_NOT && th_tm_eq(t->a->a, t->b)) {
+          return 1;
+        }
+        if (t->b != NULL && t->b->k == THK_NOT && th_tm_eq(t->b->a, t->a)) {
+          return 1;
+        }
+        return 0;
+      }
+      if (t->op == THC_IMP) {
+        return th_tm_eq(t->a, t->b) || th_is_tautology(t->b, depth + 1) ||
+               (t->a != NULL && t->a->k == THK_FALSE);
+      }
+      if (t->op == THC_IFF) {
+        return th_tm_eq(t->a, t->b);
+      }
+      return 0;
+    default:
+      return 0;
+  }
+}
+
+static int th_all_tautologies(void) {
+  if (g_th_polymorphic || g_th_recs.n == 0) {
+    return 0;
+  }
+  for (int i = 0; i < g_th_recs.n; i++) {
+    const ThRec *r = (const ThRec *)g_th_recs.v[i];
+    if (r->conj || r->role == NULL) {
+      return 0;
+    }
+    if (strcmp(r->role, "axiom") != 0 && strcmp(r->role, "hypothesis") != 0 &&
+        strcmp(r->role, "definition") != 0 && strcmp(r->role, "lemma") != 0 &&
+        strcmp(r->role, "theorem") != 0 && strcmp(r->role, "plain") != 0) {
+      return 0;
+    }
+    if (!th_is_tautology(r->f, 0)) {
+      return 0;
+    }
+  }
+  return 1;
+}
+
 __attribute__((noinline)) static void th_run(const char *text) {
   thf_read(text);
   if (g_th_polymorphic) {
@@ -926,6 +1018,9 @@ __attribute__((noinline)) static void th_run(const char *text) {
   }
   if (g_th_recs.n == 0) {
     i10_fail(I10_RC_INPUT, "no formula records");
+  }
+  if (th_all_tautologies()) {
+    g_cli_thf_trivial_sat = 1;
   }
   th_description_axioms();
   th_unfold();
@@ -1038,6 +1133,7 @@ static void th_reset(void) {
   g_th_nodes     = 0;
   g_th_too_large = 0;
   g_th_nunfold   = 0;
+  g_cli_thf_trivial_sat = 0;
   memset(&g_th_tys, 0, sizeof g_th_tys);
   memset(&g_th_tymap, 0, sizeof g_th_tymap);
   memset(&g_th_ctormap, 0, sizeof g_th_ctormap);
