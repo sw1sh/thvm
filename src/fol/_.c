@@ -441,9 +441,21 @@ fn u8 fol_subsumes_frozen_nv(const FolClause *c1, const FolLit *frozen,
     for (u32 j = 0; j < n2; j++) {
       Term b = frozen[j].atom;
       if (frozen[j].sign != c1->lits[i].sign) continue;
-      if (term_tag(a) == TAG_CTR && term_tag(b) == TAG_CTR &&
-          (term_ext(a) != term_ext(b) || term_ctr_n(a) != term_ctr_n(b))) {
-        continue;
+      if (term_tag(a) == TAG_CTR && term_tag(b) == TAG_CTR) {
+        u32 na = term_ctr_n(a);
+        if (term_ext(a) != term_ext(b) || na != term_ctr_n(b)) {
+          continue;
+        }
+        if (na > 0u) {
+          Term a0 = term_ctr_at(a, 0u);
+          if (term_tag(a0) == TAG_CTR) {
+            Term b0 = term_ctr_at(b, 0u);
+            if (term_tag(b0) != TAG_CTR || term_ext(a0) != term_ext(b0) ||
+                term_ctr_n(a0) != term_ctr_n(b0)) {
+              continue;
+            }
+          }
+        }
       }
       if (nvars > 0u) memset(subst.bindings, 0, nvars * sizeof(Term));
       if (thvm_match(a, b, &subst)) m |= 1ull << j;
@@ -479,15 +491,34 @@ static u32 fol_subresolve_pivot(const FolClause *side, const FolLit *target,
   RewriteSubst subst;
   for (u32 i = 0; i < side->n_lits; i++) {
     FolLit lit = side->lits[i];
+    Term a = lit.atom;
+    u8 a_ctr = (term_tag(a) == TAG_CTR) ? 1u : 0u;
+    u32 a_ext = a_ctr ? term_ext(a) : 0u;
+    u32 a_n = a_ctr ? term_ctr_n(a) : 0u;
+    Term a0 = (a_ctr && a_n > 0u) ? term_ctr_at(a, 0u) : 0;
+    u8 a0_ctr = (a0 != 0 && term_tag(a0) == TAG_CTR) ? 1u : 0u;
     same[i] = opposite[i] = 0ull;
     for (u32 j = 0; j < n; j++) {
+      Term b = target[j].atom;
+      if (a_ctr && term_tag(b) == TAG_CTR) {
+        if (a_ext != term_ext(b) || a_n != term_ctr_n(b)) {
+          continue;
+        }
+        if (a0_ctr) {
+          Term b0 = term_ctr_at(b, 0u);
+          if (term_tag(b0) != TAG_CTR || term_ext(a0) != term_ext(b0) ||
+              term_ctr_n(a0) != term_ctr_n(b0)) {
+            continue;
+          }
+        }
+      }
       if (cnf_late_tick()) {
         return FOL_MAX_LITS;
       }
       if (nvars != 0u) {
         memset(subst.bindings, 0, (size_t)nvars * sizeof(Term));
       }
-      if (thvm_match(lit.atom, target[j].atom, &subst)) {
+      if (thvm_match(a, b, &subst)) {
         u64 *matches = (lit.sign == target[j].sign) ? same : opposite;
         matches[i] |= 1ull << j;
       }

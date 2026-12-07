@@ -214,7 +214,9 @@ fn CnfState *cnf_init(u32 step_cap) {
   s->cage    = (u32 *)calloc(s->cap, sizeof(u32));
   s->cweight = (u32 *)calloc(s->cap, sizeof(u32));
   s->cpri    = (u32 *)calloc(s->cap, sizeof(u32));
-  s->cmask   = (u64 *)calloc(s->cap, sizeof(u64));
+  s->cmask    = (u64 *)calloc(s->cap, sizeof(u64));
+  s->cfunmask = (u64 *)calloc(s->cap, sizeof(u64));
+  s->clitcnt  = (u16 *)calloc(s->cap, sizeof(u16));
   s->cpicked = (u8 *)calloc(s->cap, 1);
   s->csel        = (u32 *)calloc(s->cap, sizeof(u32));
   s->cmaxlits    = (u64 *)calloc(s->cap, sizeof(u64));
@@ -246,7 +248,7 @@ fn CnfState *cnf_init(u32 step_cap) {
   s->cap_deferred = CNF_DEFAULT_CAP;
   s->deferred_free = (FolClause **)calloc(s->cap_deferred, sizeof(FolClause *));
   if (s->clauses == NULL || s->cage == NULL || s->cweight == NULL || s->cpri == NULL ||
-      s->cmask == NULL ||
+      s->cmask == NULL || s->cfunmask == NULL || s->clitcnt == NULL ||
       s->cpicked == NULL || s->csel == NULL || s->cmaxlits == NULL ||
       s->celig_valid == NULL || s->cgoal == NULL || s->cfrozen == NULL ||
       s->cnvars == NULL || s->cassume == NULL || s->cguard == NULL ||
@@ -256,7 +258,8 @@ fn CnfState *cnf_init(u32 step_cap) {
       s->ueq_lhs == NULL || s->ueq_rhs == NULL || s->ueq_lhs_mask == NULL ||
       s->trace == NULL ||
       s->deferred_free == NULL) {
-    free(s->clauses); free(s->cage); free(s->cweight); free(s->cpri); free(s->cmask); free(s->cpicked);
+    free(s->clauses); free(s->cage); free(s->cweight); free(s->cpri);
+    free(s->cmask); free(s->cfunmask); free(s->clitcnt); free(s->cpicked);
     free(s->csel); free(s->cmaxlits); free(s->celig_valid); free(s->cgoal);
     free(s->csine); free(s->s2a_sym_slvl);
     free(s->cfrozen); free(s->cnvars); free(s->cassume); free(s->cguard);
@@ -367,6 +370,8 @@ fn void cnf_free(CnfState *s) {
   free(s->cweight);
   free(s->cpri);
   free(s->cmask);
+  free(s->cfunmask);
+  free(s->clitcnt);
   free(s->cpicked);
   free(s->csel);
   free(s->cmaxlits);
@@ -507,6 +512,36 @@ static u64 cnf_clause_mask_fine(const FolClause *c) {
 
 static u64 cnf_mask_for(const CnfState *s, const FolClause *c) {
   return s->mask_fine ? cnf_clause_mask_fine(c) : cnf_clause_mask(c);
+}
+
+static u64 cnf_term_funmask_d(Term t, u32 depth) {
+  if (term_tag(t) != TAG_CTR || depth >= CNF_TERM_MAX_DEPTH) return 0ull;
+  u32 lab = term_ext(t);
+  u64 m = 1ull << ((lab * 2654435761u) & 63u);
+  u32 n = term_ctr_n(t);
+  for (u32 i = 0; i < n; i++) {
+    m |= cnf_term_funmask_d(term_ctr_at(t, i), depth + 1u);
+  }
+  return m;
+}
+
+static u64 cnf_clause_funmask(const FolClause *c) {
+  u64 m = 0ull;
+  for (u32 i = 0; i < c->n_lits; i++) {
+    m |= cnf_term_funmask_d(c->lits[i].atom, 0u);
+  }
+  return m;
+}
+
+static u16 cnf_clause_litcnt(const FolClause *c) {
+  u32 pos = 0u, neg = 0u;
+  for (u32 i = 0; i < c->n_lits; i++) {
+    if (c->lits[i].sign == 0u) pos++;
+    else neg++;
+  }
+  if (pos > 255u) pos = 255u;
+  if (neg > 255u) neg = 255u;
+  return (u16)((pos << 8) | neg);
 }
 
 // --- literal index (see the header comment) --------------------------
@@ -1040,6 +1075,10 @@ static i32 cnf_add_clause_traced(CnfState *s, FolClause *c,
     if (nq != NULL) s->cpri = (u32 *)nq;
     void *nm = realloc(s->cmask, (size_t)nc * sizeof(u64));
     if (nm != NULL) s->cmask = (u64 *)nm;
+    void *nfm = realloc(s->cfunmask, (size_t)nc * sizeof(u64));
+    if (nfm != NULL) s->cfunmask = (u64 *)nfm;
+    void *nlc = realloc(s->clitcnt, (size_t)nc * sizeof(u16));
+    if (nlc != NULL) s->clitcnt = (u16 *)nlc;
     void *np = realloc(s->cpicked, (size_t)nc);
     if (np != NULL) s->cpicked = (u8 *)np;
     void *ns = realloc(s->csel, (size_t)nc * sizeof(u32));
@@ -1087,7 +1126,8 @@ static i32 cnf_add_clause_traced(CnfState *s, FolClause *c,
         for (u32 i = s->n; i < nc; i++) { s->cact[i] = 0u; s->cstamp[i] = 0u; }
       }
     }
-    if (na == NULL || ng_age == NULL || nw == NULL || nq == NULL || nm == NULL || np == NULL ||
+    if (na == NULL || ng_age == NULL || nw == NULL || nq == NULL || nm == NULL ||
+        nfm == NULL || nlc == NULL || np == NULL ||
         ns == NULL || nx == NULL || nv == NULL || ng == NULL ||
         nf == NULL || nn == NULL || nu == NULL || nb == NULL || nl == NULL ||
         (s->corpse != NULL && nd == NULL)) {
@@ -1136,7 +1176,9 @@ static i32 cnf_add_clause_traced(CnfState *s, FolClause *c,
   s->cpri[id]    = (goal || s->goal_tier == 0u) ? w
                    : (s->nwc10 != 0u) ? (w * s->nwc10) / 10u
                                       : w + CNF_NONGOAL_PENALTY;
-  s->cmask[id]   = cnf_mask_for(s, c);
+  s->cmask[id]    = cnf_mask_for(s, c);
+  s->cfunmask[id] = cnf_clause_funmask(c);
+  s->clitcnt[id]  = cnf_clause_litcnt(c);
   s->cpicked[id] = 0u;
   s->cstale[id]  = 0u;
   s->celig_valid[id] = 0u;
@@ -1205,15 +1247,31 @@ static void cnf_idx_sub_insert(CnfState *s, u32 id) {
   const FolClause *c = s->clauses[id];
   if (c == NULL || !s->idx_on) return;
   {
-    // Forward-subsumption index: one designated (first) literal,
-    // fine-keyed by the pattern's own arg0 fingerprint.
-    if (c->n_lits == 0u || term_tag(c->lits[0].atom) != TAG_CTR) {
+    // Forward-subsumption index: pick the most specific literal as anchor
+    // (non-equality > equality, non-var arg0 > var arg0, higher weight) so
+    // clauses do not all pile into one generic (~P, VAR) bucket.
+    u32 anchor = 0u;
+    u32 best_score = 0u;
+    for (u32 i = 0u; i < c->n_lits; i++) {
+      Term a = c->lits[i].atom;
+      if (term_tag(a) != TAG_CTR) continue;
+      u64 a0 = cnf_idx_arg0(a);
+      u32 sc = 1u;
+      if (!fol_label_is_eq(term_ext(a))) sc += 4096u;
+      if (a0 != CNF_ARG_VAR && a0 != CNF_ARG_NONE) sc += 2048u;
+      sc += cnf_term_symcount(a);
+      if (sc > best_score) {
+        best_score = sc;
+        anchor = i;
+      }
+    }
+    if (c->n_lits == 0u || term_tag(c->lits[anchor].atom) != TAG_CTR) {
       if (!cnf_u32_push(&s->idx_fsub_wc, &s->n_fsw, &s->cap_fsw, id))
         cnf_idx_disable(s);
     } else if (!cnf_idx_push(&s->idx_fsub,
-                             cnf_idx_fine_key(c->lits[0].atom,
-                                              c->lits[0].sign,
-                                              cnf_idx_arg0(c->lits[0].atom)),
+                             cnf_idx_fine_key(c->lits[anchor].atom,
+                                              c->lits[anchor].sign,
+                                              cnf_idx_arg0(c->lits[anchor].atom)),
                              (u64)id)) {
       cnf_idx_disable(s);
     }
@@ -3164,15 +3222,18 @@ static void cnf_forward_demod(CnfState *s, FolClause **pc,
 // all-zero, i.e. always-true, when avatar is off).  A stored
 // conditional EMPTY clause thus sweeps exactly its refuted branch.
 static u8 cnf_fsub_try(const CnfState *s, u32 i, const FolClause *c,
-                       u64 cm, u32 cw, const FolLit *frozen,
-                       u32 ca) {
+                       u64 cm, u64 cfun, u32 cpos, u32 cneg,
+                       u32 cw, const FolLit *frozen, u32 ca) {
   if (cnf_late_tick()) return 0u;   // past the deadline: the step aborts
   const FolClause *a = s->clauses[i];
   if (a == NULL) return 0u;
   if (s->discount && !s->cpicked[i]) return 0u;
   if (a->n_lits > c->n_lits) return 0u;
+  u16 lc = s->clitcnt[i];
+  if ((u32)(lc >> 8) > cpos || (u32)(lc & 0xffu) > cneg) return 0u;
   if (s->cweight[i] > cw) return 0u;   // substitution never shrinks
   if ((s->cmask[i] & ~cm) != 0ull) return 0u;
+  if ((s->cfunmask[i] & ~cfun) != 0ull) return 0u;
   if (!cnf_aset_subset(s, s->cassume[i], ca)) return 0u;
   return fol_subsumes_frozen_nv(a, frozen, c->n_lits, s->cnvars[i]);
 }
@@ -3181,6 +3242,9 @@ static u8 cnf_is_subsumed(const CnfState *s, const FolClause *c,
                           u32 ca) {
   if (c->n_lits > FOL_MAX_LITS) return 0u;
   u64 cm = cnf_mask_for(s, c);
+  u64 cfun = cnf_clause_funmask(c);
+  u16 clc = cnf_clause_litcnt(c);
+  u32 cpos = (u32)(clc >> 8), cneg = (u32)(clc & 0xffu);
   u32 cw = cnf_clause_weight(c);
   u64 mark = HEAP_NEXT, gc_snap = gc_count(), kbo_snap = cnf_kbo_call_count();
   // Freeze the candidate ONCE; every surviving pattern reuses it.
@@ -3188,27 +3252,15 @@ static u8 cnf_is_subsumed(const CnfState *s, const FolClause *c,
   fol_freeze_lits(c, frozen);
   u8 hit = 0u;
   if (s->idx_on) {
-    // Bucket retrieval: a subsumer's designated (first) literal maps
-    // onto one of c's literals, so its fine key is determined by that
-    // literal up to the pattern's arg0 being a variable -- scan, per
-    // literal of c, the exact-arg0 bucket plus the VAR-arg0 bucket,
-    // then the wildcard patterns.
     for (u32 i = 0; i < c->n_lits && !hit; i++) {
       if (term_tag(c->lits[i].atom) != TAG_CTR) continue;
       Term atom = c->lits[i].atom;
       u8 sign = c->lits[i].sign;
       u64 a0 = cnf_idx_arg0(atom);
       for (int pass = 0; pass < 2 && !hit; pass++) {
-        // pass 0: patterns with this exact arg0 fingerprint;
-        // pass 1: patterns whose arg0 is a variable (skip when the
-        //         target's own fingerprint IS the variable/none case:
-        //         pass 0 already covered that bucket).
         u64 pa0 = (pass == 0) ? a0 : CNF_ARG_VAR;
         if (pass == 1 && (a0 == CNF_ARG_VAR || a0 == CNF_ARG_NONE)) break;
         u64 k = cnf_idx_fine_key(atom, sign, pa0);
-        // Skip buckets an earlier literal ALREADY scanned: literal j
-        // scanned fine(j, arg0_j), plus fine(j, VAR) unless its own
-        // fingerprint was the VAR/NONE case.
         u8 dup = 0u;
         for (u32 j = 0; j < i && !dup; j++) {
           if (term_tag(c->lits[j].atom) != TAG_CTR) continue;
@@ -3220,17 +3272,23 @@ static u8 cnf_is_subsumed(const CnfState *s, const FolClause *c,
                                     CNF_ARG_VAR) == k) dup = 1u;
         }
         if (dup) continue;
-        const FolIdxBucket *b =
-            cnf_idx_bucket((FolIdx *)&s->idx_fsub, k, 0u);
-        for (u32 e = 0; b != NULL && e < b->n && !hit; e++)
-          hit = cnf_fsub_try(s, (u32)b->ents[e], c, cm, cw, frozen, ca);
+        FolIdxBucket *b = cnf_idx_bucket((FolIdx *)&s->idx_fsub, k, 0u);
+        for (u32 e = 0; b != NULL && e < b->n && !hit; ) {
+          u32 cid = (u32)b->ents[e];
+          if (s->clauses[cid] == NULL) {
+            b->ents[e] = b->ents[--b->n];
+            continue;
+          }
+          hit = cnf_fsub_try(s, cid, c, cm, cfun, cpos, cneg, cw, frozen, ca);
+          e++;
+        }
       }
     }
     for (u32 e = 0; e < s->n_fsw && !hit; e++)
-      hit = cnf_fsub_try(s, s->idx_fsub_wc[e], c, cm, cw, frozen, ca);
+      hit = cnf_fsub_try(s, s->idx_fsub_wc[e], c, cm, cfun, cpos, cneg, cw, frozen, ca);
   } else {
     for (u32 i = 0; i < s->n && !hit; i++)
-      hit = cnf_fsub_try(s, i, c, cm, cw, frozen, ca);
+      hit = cnf_fsub_try(s, i, c, cm, cfun, cpos, cneg, cw, frozen, ca);
   }
   // The matcher retains nothing -- its renames are pure scratch.
   cnf_reclaim(mark, gc_snap, kbo_snap);
@@ -3241,6 +3299,9 @@ typedef struct {
   const FolClause *clause;
   const FolLit    *frozen;
   u64              bipolar;
+  u64              funmask;
+  u32              n_pos;
+  u32              n_neg;
   u32              weight;
   u32              assumptions;
 } CnfFsrTarget;
@@ -3251,8 +3312,18 @@ static u32 cnf_fsr_try(const CnfState *s, u32 side, const CnfFsrTarget *target) 
   }
   const FolClause *a = s->clauses[side];
   if (a == NULL || a == target->clause || !s->cpicked[side] ||
-      a->n_lits > target->clause->n_lits || s->cweight[side] > target->weight ||
-      (s->cmask[side] & ~target->bipolar) != 0ull ||
+      a->n_lits > target->clause->n_lits || s->cweight[side] > target->weight) {
+    return FOL_MAX_LITS;
+  }
+  u16 lc = s->clitcnt[side];
+  u32 apos = (u32)(lc >> 8), aneg = (u32)(lc & 0xffu);
+  if (apos > target->n_pos + 1u || aneg > target->n_neg + 1u ||
+      (apos == target->n_pos + 1u && aneg >= target->n_neg) ||
+      (aneg == target->n_neg + 1u && apos >= target->n_pos)) {
+    return FOL_MAX_LITS;
+  }
+  if ((s->cmask[side] & ~target->bipolar) != 0ull ||
+      (s->cfunmask[side] & ~target->funmask) != 0ull ||
       !cnf_aset_subset(s, s->cassume[side], target->assumptions)) {
     return FOL_MAX_LITS;
   }
@@ -3292,16 +3363,21 @@ static u32 cnf_fsr_find(CnfState *s, const CnfFsrTarget *target, u32 *pivot) {
           continue;
         }
         keys[nkeys++] = key;
-        const FolIdxBucket *b = cnf_idx_bucket(&s->idx_fsub, key, 0u);
-        for (u32 e = 0; b != NULL && e < b->n; e++) {
+        FolIdxBucket *b = cnf_idx_bucket(&s->idx_fsub, key, 0u);
+        for (u32 e = 0; b != NULL && e < b->n; ) {
           if (cnf_late_tick()) {
             return FOL_NO_PARENT;
           }
           u32 side = (u32)b->ents[e];
+          if (s->clauses[side] == NULL) {
+            b->ents[e] = b->ents[--b->n];
+            continue;
+          }
           *pivot = cnf_fsr_try(s, side, target);
           if (*pivot != FOL_MAX_LITS) {
             return side;
           }
+          e++;
         }
       }
     }
@@ -3334,7 +3410,11 @@ static FolClause *cnf_fsr_shorten(CnfState *s, const FolClause *c,
     fol_freeze_lits(c, scratch);
     frozen = scratch;
   }
-  CnfFsrTarget target = {c, frozen, bipolar, cnf_clause_weight(c), ca};
+  u16 clc = cnf_clause_litcnt(c);
+  CnfFsrTarget target = {
+    c, frozen, bipolar, cnf_clause_funmask(c),
+    (u32)(clc >> 8), (u32)(clc & 0xffu), cnf_clause_weight(c), ca
+  };
   u32 pivot = FOL_MAX_LITS;
   *side = cnf_fsr_find(s, &target, &pivot);
   cnf_reclaim(mark, gc_snap, kbo_snap);
@@ -3532,6 +3612,9 @@ static void cnf_bsub_try(CnfState *s, u32 new_id, const FolClause *new_c,
   if (new_c->n_lits > old->n_lits) return;
   if (s->cweight[new_id] > s->cweight[i]) return;
   if ((nm & ~s->cmask[i]) != 0ull) return;
+  if ((s->cfunmask[new_id] & ~s->cfunmask[i]) != 0ull) return;
+  u16 nlc = s->clitcnt[new_id], olc = s->clitcnt[i];
+  if ((nlc >> 8) > (olc >> 8) || (nlc & 0xffu) > (olc & 0xffu)) return;
   // AVATAR gate: the subsumer's assumptions must be a subset of the
   // removed clause's (all-zero when avatar is off).
   if (!cnf_aset_subset(s, s->cassume[new_id], s->cassume[i])) return;

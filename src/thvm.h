@@ -3029,6 +3029,10 @@ typedef struct {
   u64        *cmask;          // per-clause (root label, sign) bloom mask --
                               // subsumption prefilter: a can subsume c only
                               // if cmask[a] & ~cmask[c] == 0
+  u64        *cfunmask;       // per-clause subterm symbol bloom mask --
+                              // substitution never erases CTR symbols, so
+                              // cfunmask[a] & ~cfunmask[c] == 0 for fsub/fsr
+  u16        *clitcnt;        // (n_pos << 8) | n_neg per clause
   u8         *cpicked;        // 1 once taken as the given clause
   // Per-clause inference-eligibility cache (lazy; invalidated by the
   // cnf_set_* config calls): selected literal index (or ~0u) and the
