@@ -25,6 +25,8 @@ RelatedTutorials: ["[Theorem Proving with THVMLink](ATP)", "[Methods and Presets
 
 <code>[TFindProof]()[*conjecture*, *axioms*, "*spec*"]</code> gives the property *spec* of the proof search instead of the proof object.
 
+<code>[TFindProof]()["TPTP" -> *text*]</code> runs proof search on the TPTP problem *text* inside the Wolfram Kernel and gives a general [TProofObject]().
+
 <code>[TFindProof]()["TPTP" -> *text*, "*spec*"]</code> runs proof search on the TPTP problem *text* and gives the property *spec* in TPTP's terms. The default method runs inside the Wolfram Kernel.
 
 <!-- #| annotation: 26.10.19: MaxSteps -> Automatic resolves to 200000 critical pairs, and to 500000 under the "Waldmeister" presets. The external-process methods dispatch only on the TFindProof["theorem", "theory"] form ("WaldmeisterProcess" also on explicit equations); elsewhere they issue TFindProof::badmethod and Automatic runs instead. "LiftToProofObject" -> True has no effect on "TweeProcess", whose result stays an Association. -->

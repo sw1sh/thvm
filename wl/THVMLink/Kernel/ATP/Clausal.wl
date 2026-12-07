@@ -22,7 +22,7 @@ Begin["`Private`"];
 
 TFindProof::notptplink = "The loaded THVMLink library does not provide in-process TPTP proof search.";
 TFindProof::noclausal = "The clausal prover FindProof was not found: set THVM_FINDPROOF to its path, or put FindProof in the paclet's LibraryResources or on the PATH.";
-TFindProof::clausalspec = "This proof search gives the specs \"Status\", \"UsedAxioms\", \"TPTP\" and \"ProofSteps\", not `1`.";
+TFindProof::clausalspec = "This proof search gives the specs \"Status\", \"UsedAxioms\", \"TPTP\", \"ProofSteps\" and \"TProofObject\", not `1`.";
 TFindProof::clausalterm = "`1` cannot be written as a first-order TPTP formula.";
 TFindProof::clausalfsr = "\"ForwardSubsumptionResolution\" must be Automatic, True, False or \"Discount\".";
 TFindProof::clausalsos = "\"SetOfSupport\" must be Automatic, True, False, \"All\" or \"Passive\" for the \"Clausal\" method.";
@@ -43,7 +43,7 @@ TFindProof::completionopts = "The goal-weighted completion strategy does not acc
 TFindProof::completiontime = "Goal-weighted completion requires a nonnegative real time constraint, Automatic or Infinity.";
 TFindProof::clausalpremiselimit = "\"PremiseLimit\" requires \"AxiomRelevance\" -> \"MePo\" and a positive integer up to 4294967295.";
 
-$atpClausalSpecs = {"Status", "UsedAxioms", "TPTP", "ProofSteps"};
+$atpClausalSpecs = {"Status", "UsedAxioms", "TPTP", "ProofSteps", "TProofObject"};
 
 (* The FindProof executable: THVM_FINDPROOF, then the paclet's LibraryResources, then the PATH,
    scanned here rather than by a shell, so the lookup starts no process. *)
@@ -511,7 +511,22 @@ atpClausalValue[r_, axioms_List, "UsedAxioms"] := If[ atpClausalStatus[r["SZS"]]
     atpOutcome[TFindProof::noproof, atpClausalReason[r["SZS"]]]];
 atpClausalValue[r_, axioms_List, "TPTP"] := If[ r["Proof"] =!= "", r["Proof"],
     atpOutcome[TFindProof::noproof, atpClausalReason[r["SZS"]]]];
-atpClausalValue[r_, axioms_List, "ProofSteps"] := If[ r["Proof"] =!= "", atpProofSteps[r["Proof"]],
+atpClausalValue[r_, axioms_List, "ProofSteps", ___] := If[ r["Proof"] =!= "", atpProofSteps[r["Proof"]],
+    atpOutcome[TFindProof::noproof, atpClausalReason[r["SZS"]]]];
+atpClausalValue[r_, axioms_List, "TProofObject", conjecture_ : None] := If[ r["Proof"] =!= "",
+    atpTstpToTProofObject[
+        Replace[r["SZS"], "NoStatus" -> "Error"],
+        r["Proof"],
+        "",
+        <|
+            "Theorem" -> conjecture,
+            "Axioms" -> axioms,
+            "UsedAxioms" -> If[ atpClausalStatus[r["SZS"]] === "Proved",
+                axioms[[Select[Lookup[r, "Cited", {}], 1 <= # <= Length[axioms] &]]],
+                {}
+            ]
+        |>
+    ],
     atpOutcome[TFindProof::noproof, atpClausalReason[r["SZS"]]]];
 
 (* TPTP input answers in TPTP's terms: "Status" is the SZS word (Error when the prover gave none),
@@ -522,6 +537,9 @@ atpClausalTextValue[r_, text_, "UsedAxioms"] := If[ atpClausalStatus[r["SZS"]] =
     atpOutcome[TFindProof::noproof, atpClausalReason[r["SZS"]]]];
 atpClausalTextValue[r_, text_, "TPTP"] := atpClausalValue[r, {}, "TPTP"];
 atpClausalTextValue[r_, text_, "ProofSteps"] := atpClausalValue[r, {}, "ProofSteps"];
+atpClausalTextValue[r_, text_, "TProofObject"] := If[ r["Proof"] =!= "",
+    atpTstpToTProofObject[Replace[r["SZS"], "NoStatus" -> "Error"], r["Proof"], text],
+    atpOutcome[TFindProof::noproof, atpClausalReason[r["SZS"]]]];
 
 atpClausalIndexedOption[method_, key_, values_List] := With[
     {option = atpMethodSubopt[method, key, Automatic]},
@@ -890,7 +908,7 @@ atpClausal[conjecture_, axioms_List, spec_, opts___] := With[{ax = Flatten[{axio
     atpClausalAnswer[
         atpClausalRun[conjecture, ax, ##] &,
         atpClausalScheduledExpression[conjecture, ax, ##] &,
-        atpClausalValue[#1, ax, #2] &,
+        If[ #2 === "TProofObject", atpClausalValue[#1, ax, #2, conjecture], atpClausalValue[#1, ax, #2]] &,
         spec, opts
     ]
 ]

@@ -3651,7 +3651,7 @@ atpScheduleFor[m_] := {m};
    an Association keyed by the requested names; All returns an
    Association of every spec.  The default ("ProofObject") returns the
    bare ProofObject, so existing call shapes are unchanged. *)
-$AtpReturnSpecs = {"ProofObject", "Lemmas", "PreprocessedAxioms",
+$AtpReturnSpecs = {"ProofObject", "TProofObject", "Lemmas", "PreprocessedAxioms",
     "RelevantAxioms", "UsedAxioms", "RawTrace", "Statistics", "Status", "Path",
     "AppliedMethod", "WallTime", "PortfolioTrace", "Counterexample", "TPTP", "ProofSteps"};
 
@@ -4096,6 +4096,7 @@ atpTptpVarNames[vars_List] := Module[{seen = <||>},
         vars]]
 
 atpReturnValue[bundle_, "ProofObject"] := atpEmitProof[bundle["ProofObject"], $atpEmitForm];
+atpReturnValue[bundle_, "TProofObject"] := atpProofObjectToTProofObject[bundle["ProofObject"]];
 atpReturnValue[bundle_, "TPTP"] := atpProofObjectToTPTP[bundle["ProofObject"], $atpProblemName];
 (* "ProofSteps": the "TPTP" derivation read into steps (Clausal.wl), as on the clausal route. *)
 atpReturnValue[bundle_, "ProofSteps"] := Replace[atpReturnValue[bundle, "TPTP"], s_String :> atpProofSteps[s]];
@@ -4423,7 +4424,7 @@ atpProveFromTheory[cjArg_, theory_String, returnSpec_,
 TFindProof["TPTP" -> text_String, returnSpec_ ? atpReturnSpecQ, opts : OptionsPattern[]] :=
     atpClausalText[text, returnSpec, opts];
 TFindProof["TPTP" -> text_String, opts : OptionsPattern[]] :=
-    atpClausalText[text, "ProofObject", opts];
+    atpClausalText[text, "TProofObject", opts];
 
 (* Named NotableTheorem of a named theory.  DISAMBIGUATION: a 2-string
    call whose SECOND string is a return spec (e.g.
@@ -4769,7 +4770,9 @@ TFindProof[conjecture_, axioms_List, returnSpec_ ? atpReturnSpecQ, opts : Option
     atpClausal[conjecture, axioms, returnSpec, opts];
 TFindProof[conjecture_, axioms_List, opts : OptionsPattern[]] /;
         atpMethodName[{opts}] === "Clausal" :=
-    atpClausal[conjecture, axioms, "ProofObject", opts];
+    atpClausal[conjecture, axioms,
+        If[ OptionValue[TFindProof, {opts}, "ProofForm"] === "TProofObject", "TProofObject", "ProofObject"],
+        opts];
 TFindProof[conjecture_, axioms_List, opts : OptionsPattern[]] /;
         atpPredicateProblemQ[conjecture, axioms] :=
     If[ atpWaldmeisterProcessQ[{opts}],
@@ -4782,6 +4785,11 @@ TFindProof[conjecture_, axioms_List, opts : OptionsPattern[]] /;
 TFindProof[conjecture_, axioms_List, returnSpec_ ? atpReturnSpecQ, opts : OptionsPattern[]] /;
         atpPredicateProblemQ[conjecture, axioms] :=
     Which[
+        returnSpec === "TProofObject",
+            With[{eq = atpEquationalizeGoal[conjecture, axioms]},
+                If[ FailureQ[eq], eq,
+                    atpProofObjectToTProofObject @ atpReconstructPredicateProof[TFindProof[eq[[1]], eq[[2]], opts], conjecture, axioms]]
+            ],
         ! MatchQ[returnSpec, "ProofObject"],
             With[{eq = atpEquationalizeGoal[conjecture, axioms]},
                 If[ FailureQ[eq], eq,

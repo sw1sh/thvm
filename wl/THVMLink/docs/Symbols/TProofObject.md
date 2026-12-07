@@ -15,31 +15,40 @@ RelatedGuides: [THVMLink]
 
 ## Details & Options
 
-- <code>[TFindProof]()[*conjecture*, *axioms*, "ProofForm" -> "TProofObject"]</code> gives a [TProofObject]() instead of a [ProofObject]().
-- [TProofObject]() displays as a summary box with the type, the status and the number of steps of the proof.
-- *data* has the keys `"ProofType"` (`"Equational"`), `"Theorem"`, `"Axioms"`, `"Variables"`, `"Constants"`, `"Steps"` and `"Status"`.
-- `"Steps"` is an Association from step keys such as `{"Axiom", 1}`, `{"Hypothesis", 1}`, `{"CriticalPairLemma", 1}`, `{"SubstitutionLemma", 1}` and `{"Conclusion", 1}` to the statement of each step and how it was derived, as in the `"ProofDataset"` of a [ProofObject]().
+- <code>[TFindProof]()[*conjecture*, *axioms*, "ProofForm" -> "TProofObject"]</code> and <code>[TFindProof]()[*conjecture*, *axioms*, "TProofObject"]</code> give a [TProofObject]() instead of a [ProofObject]().
+- <code>[TFindProof]()["TPTP" -> *text*]</code> gives a general [TProofObject]() directly for first-order, typed first-order, typed arithmetic, higher-order, finite-model and saturation results.
+- [TProofObject]() displays as a summary box with the type, the status and the number of derived steps of the proof.
+- *data* has the keys `"ProofType"` (`"Equational"`, `"FirstOrder"`, `"TypedFirstOrder"`, `"TypedArithmetic"`, `"HigherOrder"`, `"FiniteModel"` or `"Saturation"`), `"Logic"`, `"Theorem"`, `"Axioms"`, `"Types"`, `"UsedAxioms"`, `"Variables"`, `"Constants"`, `"Steps"`, `"Status"`, `"TPTP"`, `"Model"` and `"Statistics"`.
+- For `"Equational"` (`"EquationalLogic"` and `"Predicate/EquationalLogic"`), `"Steps"` keeps the exact built-in [ProofObject]() structure (`{"Axiom", 1}`, `{"Hypothesis", 1}`, `{"CriticalPairLemma", 1}`, `{"SubstitutionLemma", 1}`, `{"Conclusion", 1}`), and [TToProofObject]() converts it directly to a built-in [ProofObject]().
+- For general TPTP and clausal proof types, `"Steps"` is an Association from step keys `{kind, name}` (`"Type"`, `"Axiom"`, `"Hypothesis"`, `"Conjecture"`, `"NegatedConjecture"`, `"Definition"`, `"Lemma"`, `"Step"`, `"Conclusion"`) to `<|"Statement" -> ..., "Role" -> ..., "Proof" -> <|"Rule" -> ..., "Inputs" -> ..., ...|>|>` (carrying `"Bindings"` and arithmetic `"Certificate"` entries when present).
 - <code>*proof*["*prop*"]</code> gives a property of *proof*. The properties are:
 
 | | |
 | --- | --- |
-| `"ProofType"` | the type of the proof |
+| `"ProofType"` | the proof type (`"Equational"`, `"FirstOrder"`, `"TypedFirstOrder"`, `"TypedArithmetic"`, `"HigherOrder"`, `"FiniteModel"`, `"Saturation"`) |
+| `"Logic"` | the logic name (`"EquationalLogic"`, `"Predicate/EquationalLogic"`, `"FirstOrderLogic"`, `"TypedFirstOrderLogic"`, `"TypedArithmeticLogic"`, `"HigherOrderLogic"`) |
 | `"Theorem"`, `"Theorems"` | the proved theorem |
 | `"Axioms"` | the axioms |
+| `"Types"` | type declarations for typed or higher-order proofs |
+| `"UsedAxioms"` | the axioms cited by the proof |
 | `"Variables"` | the variables of the axioms |
 | `"Constants"` | the constants |
 | `"Status"` | the status of the proof |
-| `"Statistics"` | statistics of the proof search |
+| `"Statistics"` | statistics of the proof search, including rule counts |
 | `"ProofAssociation"` | the steps as an Association |
 | `"ProofDataset"` | the steps as a [Dataset]() |
 | `"ProofLength"` | the number of derived steps |
-| `"ProofGraph"` | the graph of the steps |
-| `"ProofFunction"` | a function that checks the proof |
-| `"ProofObject"` | the equivalent [ProofObject]() |
+| `"ProofGraph"` | the layered derivation graph of the steps |
+| `"AxiomDependencyGraph"` | the reduced graph from premise leaves to the conclusion |
+| `"ProofFunction"`, `"VerificationFunction"` | a function that checks the proof and returns [Success]() or [Failure]() |
+| `"ProofNotebook"` | a formatted [Notebook]() representation of the proof |
+| `"ProofObject"` | the equivalent [ProofObject]() (for equational proof types) |
+| `"TPTP"` | the underlying TSTP derivation or finite model text |
+| `"Model"` | parsed finite domain, function and predicate tables for `"FiniteModel"` disproofs |
 | `"Properties"` | the list of properties |
 
 - An unknown property gives a [Missing]() value.
-- [TToProofObject]() converts a [TProofObject]() to a [ProofObject]().
+- [TToProofObject]() converts an equational or `"Predicate/EquationalLogic"` [TProofObject]() to a built-in [ProofObject](), and returns a [Failure]() for non-equational proof types.
 
 ## Basic Examples
 
