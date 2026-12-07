@@ -1,7 +1,7 @@
 ---
 Template: TechNote
 Name: Tensors
-Title: Tensors, Gradients and Kernels with THVMLink
+Title: 2. Tensors, Gradients and Kernels with THVMLink
 Context: WolframInstitute`THVMLink`
 Paclet: WolframInstitute/THVMLink
 URI: WolframInstitute/THVMLink/tutorial/Tensors

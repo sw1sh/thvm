@@ -1,7 +1,7 @@
 ---
 Template: TechNote
 Name: TPTPImport
-Title: Importing TPTP Benchmarks
+Title: 10. Importing TPTP Benchmarks
 Context: WolframInstitute`THVMLink`ATP`
 ContextPath: [Global`, Wolfram`Parser`]
 Paclet: WolframInstitute/THVMLink

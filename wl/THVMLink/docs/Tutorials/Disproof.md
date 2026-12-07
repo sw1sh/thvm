@@ -1,7 +1,7 @@
 ---
 Template: TechNote
 Name: Disproof
-Title: Disproving Conjectures with Countermodels
+Title: 8. Disproving Conjectures with Countermodels
 Context: WolframInstitute`THVMLink`ATP`
 ContextPath: [Global`]
 Paclet: WolframInstitute/THVMLink

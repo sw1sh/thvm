@@ -1,7 +1,7 @@
 ---
 Template: TechNote
 Name: CASCBenchmarks
-Title: CASC and TPTP Benchmarks
+Title: 7. CASC and TPTP Benchmarks
 Context: WolframInstitute`THVMLink`ATP`
 ContextPath: [Global`]
 Paclet: WolframInstitute/THVMLink

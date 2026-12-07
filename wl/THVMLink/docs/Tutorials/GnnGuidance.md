@@ -1,7 +1,7 @@
 ---
 Template: TechNote
 Name: GnnGuidance
-Title: "Learned Guidance: a GNN for Critical-Pair Selection"
+Title: "13. Learned Guidance: a GNN for Critical-Pair Selection"
 Context: WolframInstitute`THVMLink`ATP`
 Paclet: WolframInstitute/THVMLink
 URI: WolframInstitute/THVMLink/tutorial/GnnGuidance

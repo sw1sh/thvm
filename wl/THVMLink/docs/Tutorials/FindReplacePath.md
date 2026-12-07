@@ -1,7 +1,7 @@
 ---
 Template: TechNote
 Name: FindReplacePath
-Title: Finding Replacement Paths with Directed Rules
+Title: 9. Finding Replacement Paths with Directed Rules
 Context: WolframInstitute`THVMLink`ATP`
 ContextPath: [Global`]
 Paclet: WolframInstitute/THVMLink

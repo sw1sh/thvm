@@ -1,7 +1,7 @@
 ---
 Template: TechNote
 Name: ATP
-Title: Theorem Proving with THVMLink
+Title: 5. Theorem Proving with THVMLink
 Context: WolframInstitute`THVMLink`ATP`
 ContextPath: [Global`, Wolfram`Parser`]
 Paclet: WolframInstitute/THVMLink

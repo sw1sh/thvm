@@ -1,7 +1,7 @@
 ---
 Template: TechNote
 Name: Waldmeister
-Title: The Waldmeister Method in THVMLink
+Title: 11. The Waldmeister Method in THVMLink
 Context: WolframInstitute`THVMLink`ATP`
 ContextPath: [Global`]
 Paclet: WolframInstitute/THVMLink

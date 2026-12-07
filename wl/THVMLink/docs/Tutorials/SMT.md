@@ -1,7 +1,7 @@
 ---
 Template: TechNote
 Name: SMT
-Title: Congruence Closure and Lazy DPLL(T)
+Title: 12. Congruence Closure and Lazy DPLL(T)
 Context: WolframInstitute`THVMLink`ATP`
 ContextPath: [Global`]
 Paclet: WolframInstitute/THVMLink

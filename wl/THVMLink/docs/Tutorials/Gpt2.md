@@ -1,7 +1,7 @@
 ---
 Template: TechNote
 Name: Gpt2
-Title: GPT-2 Inference with THVMLink
+Title: 4. GPT-2 Inference with THVMLink
 Context: WolframInstitute`THVMLink`
 Paclet: WolframInstitute/THVMLink
 URI: WolframInstitute/THVMLink/tutorial/Gpt2

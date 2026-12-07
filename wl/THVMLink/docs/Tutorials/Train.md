@@ -1,7 +1,7 @@
 ---
 Template: TechNote
 Name: Train
-Title: Training Neural Networks with THVMLink
+Title: 3. Training Neural Networks with THVMLink
 Context: WolframInstitute`THVMLink`
 Paclet: WolframInstitute/THVMLink
 URI: WolframInstitute/THVMLink/tutorial/Train

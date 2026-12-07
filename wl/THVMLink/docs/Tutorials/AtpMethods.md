@@ -1,7 +1,7 @@
 ---
 Template: TechNote
 Name: AtpMethods
-Title: Methods and Presets for TFindProof
+Title: 6. Methods and Presets for TFindProof
 Context: WolframInstitute`THVMLink`ATP`
 ContextPath: [Global`]
 Paclet: WolframInstitute/THVMLink

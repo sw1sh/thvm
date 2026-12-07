@@ -1,7 +1,7 @@
 ---
 Template: TechNote
 Name: Overview
-Title: A Tour of THVMLink
+Title: 1. A Tour of THVMLink
 Context: WolframInstitute`THVMLink`
 ContextPath: [WolframInstitute`THVMLink`ATP`]
 Paclet: WolframInstitute/THVMLink
