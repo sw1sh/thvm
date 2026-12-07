@@ -1492,6 +1492,41 @@ static void test_tfa_arith_countermodel(void) {
   }
 }
 
+static void test_clausal_tgt(void) {
+  const char *prob =
+    "tff(s_t, type, s: $tType).\n"
+    "tff(a_t, type, a: s).\n"
+    "tff(f_t, type, f: s > s).\n"
+    "tff(g_t, type, g: s > s).\n"
+    "tff(a1, axiom, ! [X: s] : f(X) = g(X)).\n"
+    "tff(a2, axiom, ! [X: s] : g(g(X)) = X).\n"
+    "tff(c, conjecture, f(f(a)) = a).\n";
+  char p[128] = "/tmp/thvm_tgt_tff_XXXXXX";
+  int fd = mkstemp(p);
+  if (fd < 0) {
+    return;
+  }
+  (void)write(fd, prob, strlen(prob));
+  close(fd);
+  setenv("THVM_ATP_TYPED_PROOF", "1", 1);
+  setenv("THVM_ATP_FOF_SUP", "1", 1);
+  setenv("THVM_ATP_FOF_SUP_ONLY", "sup-av", 1);
+  setenv("THVM_FOL_TGT", "1", 1);
+  char status[64];
+  run_status(p, 5, 1, NULL, status, sizeof status);
+  unsetenv("THVM_ATP_TYPED_PROOF");
+  unsetenv("THVM_ATP_FOF_SUP");
+  unsetenv("THVM_ATP_FOF_SUP_ONLY");
+  unsetenv("THVM_FOL_TGT");
+  check(strcmp(status, "Theorem") == 0,
+        "clausal tgt theorem", "--fol-tgt=1 proves typed equational conjecture");
+  check(strstr(g_run_out, "introduced(definition, [new_symbols(definition, [") != NULL,
+        "clausal tgt definition leaf", "--fol-tgt=1 emits introduced(definition) leaf");
+  check(strstr(g_run_out, "tff(proof_witness_") != NULL && strstr(g_run_out, "\ncnf(") == NULL,
+        "clausal tgt typed lift", "--fol-tgt=1 proof lifts cleanly to typed tff records");
+  unlink(p);
+}
+
 int main(int argc, char **argv) {
   if (argc == 3 && strcmp(argv[1], "--erase") == 0) {
     return print_erased(argv[2]);
@@ -1517,6 +1552,7 @@ int main(int argc, char **argv) {
   test_native_sort_encoding();
   test_thf_trivial_tautology_sat();
   test_tfa_arith_countermodel();
+  test_clausal_tgt();
   printf("test_atp_tff: %d checks, %d failed\n", g_checks, g_fails);
   return g_fails != 0;
 }

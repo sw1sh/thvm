@@ -1001,7 +1001,7 @@ VerificationTest[
                     "ArithmeticAxioms" -> "Order", "SortEncoding" -> "Guards"}, TimeConstraint -> 5],
             TFindProof["TPTP" -> prob, "Status",
                 Method -> {"Clausal", "Strategy" -> "Superposition", "SortEncoding" -> "Native",
-                    "AVATAR" -> True, "SplitAtActivation" -> True},
+                    "AVATAR" -> True, "SplitAtActivation" -> True, "GoalSubtermDefinitions" -> True},
                 TimeConstraint -> 5],
             TFindProof["TPTP" -> "thf(thm, axiom, ! [X: $o] : (X | ~ X)).", "Status", TimeConstraint -> 5],
             TFindProof["TPTP" -> "tff(c, conjecture, ! [X: $int, Y: $int] : ($sum(X, Y) = 8 => (X = 4 & Y = 4))).",
@@ -1009,6 +1009,8 @@ VerificationTest[
             TFindProof["TPTP" -> "tff(a, axiom, ? [X: $int] : $sum(X, 3) = 10).", "Status", TimeConstraint -> 5],
             FailureQ[TFindProof["TPTP" -> prob, "Status",
                 Method -> {"Clausal", "SplitAtActivation" -> "Invalid"}]],
+            FailureQ[TFindProof["TPTP" -> prob, "Status",
+                Method -> {"Clausal", "GoalSubtermDefinitions" -> "Invalid"}]],
             FailureQ[TFindProof["TPTP" -> prob, "Status",
                 Method -> {"Clausal", "ReversePolarity" -> "Invalid"}]],
             FailureQ[TFindProof["TPTP" -> prob, "Status",
@@ -1027,10 +1029,10 @@ VerificationTest[
                 Method -> {"Clausal", "SortEncoding" -> "Invalid"}]]
         }
     ],
-    {"Unsatisfiable", "Unsatisfiable", True, True, "Unsatisfiable", True, True, "Unsatisfiable", "Unsatisfiable", "Satisfiable", "CounterSatisfiable", "Satisfiable", True, True, True, True, True, True, True, True, True},
+    {"Unsatisfiable", "Unsatisfiable", True, True, "Unsatisfiable", True, True, "Unsatisfiable", "Unsatisfiable", "Satisfiable", "CounterSatisfiable", "Satisfiable", True, True, True, True, True, True, True, True, True, True},
     {TFindProof::clausalorder, TFindProof::clausalorder, TFindProof::clausalorder, TFindProof::clausalorder,
         TFindProof::clausalorder, TFindProof::clausalorder, TFindProof::clausalorder, TFindProof::clausalorder,
         TFindProof::clausalorder, TFindProof::clausalorder, TFindProof::clausalorder, TFindProof::clausalorder,
-        TFindProof::clausalorder},
+        TFindProof::clausalorder, TFindProof::clausalorder},
     TestID -> "ATP/clausal/urr-bsr-der-options"
 ]

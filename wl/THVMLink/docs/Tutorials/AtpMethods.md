@@ -263,6 +263,10 @@ either option with an automatic strategy selects `"Resolution"`.
 `f(X1, ..., Xn) = rhs` across the input clauses before saturation and
 records every rewrite as a demodulation step, avoiding term-ordering
 traps where `rhs` is heavier than `f(X1, ..., Xn)`.
+`"GoalSubtermDefinitions" -> True` applies Twee goal transformation in the
+clausal engine, introducing minimal-precedence unit definitions `t = sk_k`
+for distinct ground compound subterms occurring in goal clauses (emitted as
+`introduced(definition)` leaves) so matching subterms demodulate immediately.
 `"LimitedResourceStrategy" -> True` discards passive clauses estimated to
 be unreachable before the time limit. `"SaturationLoop"` chooses `"Discount"`
 or `"Otter"`. `"AgeWeightRatio" -> {age, weight}` sets the ratio of age

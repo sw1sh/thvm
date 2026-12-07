@@ -367,6 +367,17 @@ static int tff_proof_tag_axiom(const TffProofRecord *rec) {
   return strlen(source) == rec->source_len && memcmp(source, rec->source, rec->source_len) == 0;
 }
 
+static int tff_proof_tgt_def(const TffProofRecord *rec) {
+  if (rec->form == NULL || rec->form->kind != I10F_LIT || rec->form->lit->neg ||
+      !rec->form->lit->a->eq || rec->form->lit->a->r->fun == NULL ||
+      rec->form->lit->a->r->nargs != 0) {
+    return 0;
+  }
+  const char *nm = rec->form->lit->a->r->fun->name->base;
+  const char *src = i10_fmt(", introduced(definition, [new_symbols(definition, [%s])]))", nm);
+  return strlen(src) == rec->source_len && memcmp(src, rec->source, rec->source_len) == 0;
+}
+
 static int tff_proof_theory_axiom(const TffProofRecord *rec) {
   static const char source[] = ", introduced(theory_axiom, []))";
   return strcmp(rec->role, "axiom") == 0 &&
@@ -518,7 +529,7 @@ static I10Vec tff_proof_read(const char *text, I10StrMap *names) {
     rec->source_len = (size_t)(ps.p - rec->source);
     if (introduced) {
       rec->tag_axiom = tff_proof_tag_axiom(rec);
-      if (!rec->tag_axiom && !tff_proof_theory_axiom(rec)) {
+      if (!rec->tag_axiom && !tff_proof_theory_axiom(rec) && !tff_proof_tgt_def(rec)) {
         rec->guard = tff_proof_guard(rec);
       }
     }
@@ -536,6 +547,12 @@ static I10Vec tff_proof_read(const char *text, I10StrMap *names) {
 
 static void tff_proof_binds(TffProof *proof, TffProofRecord *r, const I10Vec *records,
                             I10StrMap *names) {
+  if (tff_proof_tgt_def(r)) {
+    u32 id = tff_proof_skolem(r->form->lit->a->r->fun->name->base);
+    proof->skolem[id].bound = 1u;
+    proof->skolem[id].binding = r->form->lit->a->r;
+    return;
+  }
   if (r->name[0] != 'f' || !isdigit((unsigned char)r->name[1])) {
     return;
   }

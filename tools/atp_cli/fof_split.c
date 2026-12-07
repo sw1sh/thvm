@@ -875,6 +875,17 @@ static int prepass_emit_c(FILE *out, CnfState *s, u32 id, u8 *done,
   const FolClause *c = cnf_clause_at(s, id);
   if (t->rule == FOL_INF_INPUT) {
     int k = (id2cnf != NULL && id < (u32)map_cap) ? id2cnf[id] : -1;
+    if (k <= -2) {
+      u32 sk_id = (u32)(-2 - k);
+      char *txt = prov_clause_text(c);
+      if (txt == NULL) return 0;
+      fprintf(out,
+              "cnf(p%u, plain, %s, introduced(definition, "
+              "[new_symbols(definition, [%s%u])])).\n",
+              id, txt, g_fof_sk_prefix, sk_id);
+      free(txt);
+      return 1;
+    }
     if (k >= 0 && prov_emit_cnf(out, k)) return 1;
     // Capture incomplete for this record: cite the file directly so
     // the DAG stays closed (validator-visible degradation, never an
@@ -1675,6 +1686,7 @@ typedef struct {
   u8     input_eq_resolution;
   int    sos;         // 0 engine default, or an explicit FOF_SOS mode
   u8     unfold_defs; // 1 unfold non-recursive function definitions before saturation
+  u8     tgt;         // 1 Twee goal transformation: ground goal subterm definitions
 } FofPpCfg;
 
 static const FofPpCfg FOF_PREPASS = {
@@ -1753,6 +1765,9 @@ static void fof_apply_cli_overrides(FofPpCfg *c) {
   if (getenv("THVM_FOL_UNFOLD_DEFS") != NULL) {
     c->unfold_defs = fof_env_long("THVM_FOL_UNFOLD_DEFS", c->unfold_defs) != 0;
   }
+  if (getenv("THVM_FOL_TGT") != NULL) {
+    c->tgt = fof_env_long("THVM_FOL_TGT", c->tgt) != 0;
+  }
   if (getenv("THVM_FOL_BSR") != NULL) {
     c->bsr = fof_env_long("THVM_FOL_BSR", c->bsr) != 0;
   }
@@ -1807,6 +1822,7 @@ static void fof_pp_cfg_env(FofPpCfg *c) {
   c->sup = fof_env_long("THVM_FOL_SUP", 0) != 0;
   c->discount = fof_env_long("THVM_FOL_DISCOUNT", 0) != 0;
   c->unfold_defs = fof_env_long("THVM_FOL_UNFOLD_DEFS", 0) != 0;
+  c->tgt = fof_env_long("THVM_FOL_TGT", 0) != 0;
   c->bsr = fof_env_long("THVM_FOL_BSR", 0) != 0;
   long urr = fof_env_long("THVM_FOL_URR", 0);
   c->urr = (urr == 1 || urr == 2) ? (u8)urr : 0u;
@@ -1890,6 +1906,108 @@ static int fof_sat_claim(const CnfState *s, u8 whole, u32 steps,
           "step(s), %.1fs, %u clause(s) stored\n", steps, secs, s->n);
   exit(0);
 #endif
+}
+
+// --- clausal Twee goal transformation (--fol-tgt=1) -----------------------
+// Collect distinct ground compound subterms occurring in goal clauses (as
+// arguments of equality or predicate atoms, never predicate atoms themselves)
+// in bottom-up order.  Each subterm t gets a fresh minimal-precedence constant
+// sk_k and unit positive definition t = sk_k, emitted as introduced(definition).
+
+enum { FOF_TGT_MAX = 64 };
+
+static int fof_tgt_term_eq(Term a, Term b, u32 depth) {
+  if (a == b) {
+    return 1;
+  }
+  if (depth > 64u || term_tag(a) != term_tag(b)) {
+    return 0;
+  }
+  if (term_tag(a) != TAG_CTR) {
+    return 0;
+  }
+  u32 n = term_ctr_n(a);
+  if (term_ext(a) != term_ext(b) || n != term_ctr_n(b)) {
+    return 0;
+  }
+  for (u32 i = 0; i < n; i++) {
+    if (!fof_tgt_term_eq(term_ctr_at(a, i), term_ctr_at(b, i), depth + 1u)) {
+      return 0;
+    }
+  }
+  return 1;
+}
+
+// Returns 1 if t is ground (contains no TAG_FVR) within depth cap.
+static int fof_tgt_collect_term(Term t, Term *out, u32 *nout, u32 depth) {
+  if (depth > 64u) {
+    return 0;
+  }
+  if (term_tag(t) == TAG_FVR) {
+    return 0;
+  }
+  if (term_tag(t) != TAG_CTR) {
+    return 1;
+  }
+  u32 lab = term_ext(t);
+  if (lab == FOL_LAB_EQ || lab == PC_LAB_TRUE || lab == PC_LAB_FALSE) {
+    return 0;
+  }
+  u32 n = term_ctr_n(t);
+  int ground = 1;
+  for (u32 i = 0; i < n; i++) {
+    if (!fof_tgt_collect_term(term_ctr_at(t, i), out, nout, depth + 1u)) {
+      ground = 0;
+    }
+  }
+  if (!ground || n == 0u || *nout >= FOF_TGT_MAX) {
+    return ground;
+  }
+  for (u32 i = 0; i < *nout; i++) {
+    if (fof_tgt_term_eq(t, out[i], 0u)) {
+      return 1;
+    }
+  }
+  out[(*nout)++] = t;
+  return 1;
+}
+
+static u32 fof_tgt_collect(FolClause **cls, const u8 *ccnj, const u8 *sine_keep,
+                           int ncl, Term *out) {
+  int has_pos_eq = 0;
+  for (int i = 0; i < ncl && !has_pos_eq; i++) {
+    if (sine_keep != NULL && !sine_keep[i]) {
+      continue;
+    }
+    for (u32 j = 0; j < cls[i]->n_lits; j++) {
+      Term a = cls[i]->lits[j].atom;
+      if (!cls[i]->lits[j].sign && term_tag(a) == TAG_CTR &&
+          term_ext(a) == FOL_LAB_EQ && term_ctr_n(a) == 2u) {
+        has_pos_eq = 1;
+        break;
+      }
+    }
+  }
+  if (!has_pos_eq) {
+    return 0u;
+  }
+  u32 nout = 0u;
+  for (int i = 0; i < ncl && nout < FOF_TGT_MAX; i++) {
+    if (!ccnj[i] || (sine_keep != NULL && !sine_keep[i])) {
+      continue;
+    }
+    for (u32 j = 0; j < cls[i]->n_lits && nout < FOF_TGT_MAX; j++) {
+      Term a = cls[i]->lits[j].atom;
+      if (term_tag(a) != TAG_CTR) {
+        continue;
+      }
+      u32 n = term_ctr_n(a);
+      for (u32 k = 0; k < n && nout < FOF_TGT_MAX; k++) {
+        fof_tgt_collect_term(term_ctr_at(a, k), out, &nout, 0u);
+      }
+    }
+  }
+  return nout;
 }
 
 // --- clausal-saturation pre-pass ------------------------------------------
@@ -2024,6 +2142,28 @@ static int fof_clausal_prepass_once(FolClause **cls, const u8 *ccnj, int ncl,
   // Attach a KBO (all weights 1, precedence = label) so demodulation
   // is ordering-gated; without one the engine demodulates naively and
   // equality-heavy sets rewrite-storm the term heap.
+  u32 sk_mark = g_fol_skolem_next;
+  Term tgt_terms[FOF_TGT_MAX];
+  u32  tgt_sk[FOF_TGT_MAX];
+  u32  tgt_lab[FOF_TGT_MAX];
+  u32  n_tgt = 0u;
+  int  tgt_on = cfg->tgt != 0u;
+#ifndef THVM_TPTP_EMBEDDED
+  if (!tgt_on && fof_env_long("THVM_FOL_TGT", 0) != 0) {
+    tgt_on = 1;
+  }
+#endif
+  if (tgt_on && g_te_native_neq == 0) {
+    u32 ncand = fof_tgt_collect(cls, ccnj, sine_keep, ncl, tgt_terms);
+    for (u32 k = 0; k < ncand; k++) {
+      if (FOL_LAB_SKOLEM_BASE + g_fol_skolem_next > (u32)EXT_MASK) {
+        break;
+      }
+      tgt_sk[n_tgt] = g_fol_skolem_next++;
+      tgt_lab[n_tgt] = FOL_LAB_SKOLEM_BASE + tgt_sk[n_tgt];
+      n_tgt++;
+    }
+  }
   u32 n_labels = FOL_LAB_SKOLEM_BASE + g_fol_skolem_next + 1u;
   u32 *kbo_w = (u32 *)malloc(sizeof(u32) * (size_t)n_labels);
   u32 *kbo_p = (u32 *)malloc(sizeof(u32) * (size_t)n_labels);
@@ -2034,6 +2174,15 @@ static int fof_clausal_prepass_once(FolClause **cls, const u8 *ccnj, int ncl,
     for (u32 i = 0; i < n_labels; i++) { kbo_w[i] = 1u; kbo_p[i] = i; }
     fof_symbol_precedence(cls, ccnj, ncl, cfg->sp, cfg->spb, kbo_p, n_labels);
     fof_kbo_weights(cls, ncl, kws_mode, kbo_p, kbo_w, n_labels);
+    if (n_tgt > 0u) {
+      for (u32 i = 0; i < n_labels; i++) {
+        kbo_p[i] += n_tgt;
+      }
+      for (u32 k = 0; k < n_tgt; k++) {
+        kbo_p[tgt_lab[k]] = k;
+        kbo_w[tgt_lab[k]] = 1u;
+      }
+    }
     cnf_set_kbo(s, &kbo);
     if (cfg->lpo) {
       cnf_set_lpo(s, &lpo);
@@ -2077,6 +2226,32 @@ static int fof_clausal_prepass_once(FolClause **cls, const u8 *ccnj, int ncl,
   s->sos_all = s->sos_on && sos_mode == FOF_SOS_ACTIVE_ALL;
   int active_axioms = s->sos_on && (sos_mode == FOF_SOS_ACTIVE_AXIOMS || s->sos_all);
   u8 whole = 1u;
+  for (u32 k = 0; k < n_tgt && s->status == ATP_RUNNING; k++) {
+    if (HEAP_NEXT + 8u >= heap_lim) {
+      break;
+    }
+    FolClause *dc = fol_clause_new(1u);
+    if (dc == NULL) {
+      break;
+    }
+    Term sk_const = term_new_ctr(tgt_lab[k], NULL, 0u);
+    Term eq_kids[2] = { tgt_terms[k], sk_const };
+    dc->lits[0].atom = term_new_ctr(FOL_LAB_EQ, eq_kids, 2u);
+    dc->lits[0].sign = 0u;
+    i32 cid = cnf_add_clause_goal(s, dc, 1u);
+    if (id2cnf != NULL && cid >= id2cap) {
+      int nc = 2 * cid + 1;
+      int *nm = (int *)realloc(id2cnf, sizeof(int) * (size_t)nc);
+      if (nm != NULL) {
+        for (int j = id2cap; j < nc; j++) nm[j] = -1;
+        id2cnf = nm;
+        id2cap = nc;
+      }
+    }
+    if (id2cnf != NULL && cid >= 0 && cid < id2cap) {
+      id2cnf[cid] = -2 - (int)tgt_sk[k];
+    }
+  }
   for (int i = 0; i < ncl; i++) {
     if (poll_input && cli_fe_late()) {
       s->status = ATP_ABORTED;
@@ -2104,6 +2279,7 @@ static int fof_clausal_prepass_once(FolClause **cls, const u8 *ccnj, int ncl,
       cnf_free(s);
       free(id2cnf);
       HEAP_NEXT = heap_mark;
+      g_fol_skolem_next = sk_mark;
       return 0;
     }
     for (u32 j = 0; j < cls[i]->n_lits; j++) c->lits[j] = cls[i]->lits[j];
@@ -2241,6 +2417,7 @@ static int fof_clausal_prepass_once(FolClause **cls, const u8 *ccnj, int ncl,
   HEAP_NEXT = heap_mark;
   if (st_out != NULL) *st_out = st;
   if (sat) {
+    g_fol_skolem_next = sk_mark;
     return 2;
   }
   if (st == ATP_PROVED || st == ATP_REFUTED) {
@@ -2255,6 +2432,7 @@ static int fof_clausal_prepass_once(FolClause **cls, const u8 *ccnj, int ncl,
 #endif
     return 1;
   }
+  g_fol_skolem_next = sk_mark;
 #ifndef THVM_TPTP_EMBEDDED
   if (tripped == NULL)
     tripped = (st == ATP_ABORTED) ? "steps" :

@@ -178,6 +178,7 @@ static const AtpKnob KNOBS[] = {
   {"fol-sup",                "THVM_FOL_SUP",             1, "(clausal pre-pass superposition calculus: equality literals below predicate literals, eligible-literal factoring and equality inferences, superposition into the non-smaller side; 0 off)"},
   {"fol-discount",           "THVM_FOL_DISCOUNT",        1, "(clausal pre-pass Discount loop: only active clauses simplify; the given is re-checked and backward-simplifies the active set as it activates; 0 off = the Otter loop)"},
   {"fol-fsr",                "THVM_FOL_FSR",             1, "(forward subsumption resolution: 0 off, 1 all clausal attempts, 2 Discount attempts only)"},
+  {"fol-tgt",                "THVM_FOL_TGT",             1, "(clausal Twee goal transformation: 1 introduces minimal-precedence definitions for ground compound goal subterms)"},
   {"typed-proof",            "THVM_ATP_TYPED_PROOF",     1, "(lift clausal TF0 proofs to typed TSTP where sorts can be recovered; 1 enables)"},
   {"fol-awr",                "THVM_FOL_AWR",             1, "(clausal pre-pass age:weight ratio A:W, e.g. 1:1; overrides --fol-age-ratio)"},
   {"fof-stats",              "THVM_ATP_FOF_STATS",       0, "(front-end probe: clausify, print component-split stats, exit -- no engine)"},

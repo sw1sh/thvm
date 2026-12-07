@@ -567,7 +567,7 @@ atpClausalArguments[method_, maxSteps_] /; atpCompletionMethodQ[method] := atpCo
 
 atpClausalArguments[method_, _] := Module[{
     fsr, sos, order, relevance, mepo, sine = None, limit, strategy,
-    unfold, lrs, loop, bsr, urr, der, br, revPol, kws, ageQueue, nwc, fdMode, bdMode, sac, arithAx, sortEnc,
+    unfold, lrs, loop, bsr, urr, der, br, revPol, kws, ageQueue, nwc, fdMode, bdMode, sac, tgt, arithAx, sortEnc,
     awr, flags = 0, clausalFlags = 0, awrAge = 0, awrWt = 0, extended = None, args
 },
     fsr = Switch[atpMethodSubopt[method, "ForwardSubsumptionResolution", Automatic],
@@ -712,6 +712,13 @@ atpClausalArguments[method_, _] := Module[{
             Throw[atpFailure[TFindProof::clausalorder, "SplitAtActivation", sac], "TATPError"]
         ];
         If[ TrueQ[sac], flags = BitOr[flags, BitShiftLeft[1, 30]]];
+    ];
+    tgt = atpMethodSubopt[method, "GoalSubtermDefinitions", Automatic];
+    If[ tgt =!= Automatic,
+        If[ ! BooleanQ[tgt] || Replace[method, {name_, ___} :> name] =!= "Clausal",
+            Throw[atpFailure[TFindProof::clausalorder, "GoalSubtermDefinitions", tgt], "TATPError"]
+        ];
+        If[ TrueQ[tgt], flags = BitOr[flags, BitShiftLeft[1, 31]]];
     ];
     clausalFlags = flags;
     arithAx = atpMethodSubopt[method, "ArithmeticAxioms", Automatic];
