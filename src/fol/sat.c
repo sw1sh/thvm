@@ -236,6 +236,7 @@ fn CnfState *cnf_init(u32 step_cap) {
       s->cpark_by[i] = ~0u;
     }
   }
+  s->cindexed    = (u8 *)calloc(s->cap, 1);
   s->cap_active = CNF_DEFAULT_CAP;
   s->active = (u32 *)calloc(s->cap_active, sizeof(u32));
   s->cap_passive = CNF_DEFAULT_CAP;
@@ -259,6 +260,7 @@ fn CnfState *cnf_init(u32 step_cap) {
       s->celig_valid == NULL || s->cgoal == NULL || s->cfrozen == NULL ||
       s->cnvars == NULL || s->cassume == NULL || s->cguard == NULL ||
       s->parked == NULL || s->cstale == NULL || s->cpark_by == NULL ||
+      s->cindexed == NULL ||
       s->active == NULL || s->passive == NULL ||
       s->pheap == NULL || s->apq == NULL || s->ueq == NULL ||
       s->ueq_lhs == NULL || s->ueq_rhs == NULL || s->ueq_lhs_mask == NULL ||
@@ -269,7 +271,7 @@ fn CnfState *cnf_init(u32 step_cap) {
     free(s->csel); free(s->cmaxlits); free(s->celig_valid); free(s->cgoal);
     free(s->csine); free(s->s2a_sym_slvl);
     free(s->cfrozen); free(s->cnvars); free(s->cassume); free(s->cguard);
-    free(s->parked); free(s->cstale); free(s->cpark_by);
+    free(s->parked); free(s->cstale); free(s->cpark_by); free(s->cindexed);
     free(s->active); free(s->passive); free(s->pheap); free(s->apq); free(s->ueq);
     free(s->ueq_lhs); free(s->ueq_rhs); free(s->ueq_lhs_mask);
     free(s->trace); free(s->deferred_free); free(s);
@@ -404,6 +406,7 @@ fn void cnf_free(CnfState *s) {
   free(s->parked);
   free(s->cstale);
   free(s->cpark_by);
+  free(s->cindexed);
   free(s->active);
   free(s->passive);
   free(s->pheap);
@@ -1152,6 +1155,8 @@ static i32 cnf_add_clause_traced(CnfState *s, FolClause *c,
     if (nl != NULL) s->cstale = (u8 *)nl;
     void *npb = realloc(s->cpark_by, (size_t)nc * sizeof(u32));
     if (npb != NULL) s->cpark_by = (u32 *)npb;
+    void *nxi = realloc(s->cindexed, (size_t)nc);
+    if (nxi != NULL) s->cindexed = (u8 *)nxi;
     void *nd = NULL;
     if (s->corpse != NULL) {
       nd = realloc(s->corpse, (size_t)nc * sizeof(FolClause *));
@@ -1181,7 +1186,7 @@ static i32 cnf_add_clause_traced(CnfState *s, FolClause *c,
         nfm == NULL || nlc == NULL || np == NULL ||
         ns == NULL || nx == NULL || nv == NULL || ng == NULL ||
         nf == NULL || nn == NULL || nu == NULL || nb == NULL || nl == NULL ||
-        npb == NULL || (s->corpse != NULL && nd == NULL)) {
+        npb == NULL || nxi == NULL || (s->corpse != NULL && nd == NULL)) {
       g_fol_lost++;
       return -1;
     }
@@ -1233,6 +1238,7 @@ static i32 cnf_add_clause_traced(CnfState *s, FolClause *c,
   s->cpicked[id]  = 0u;
   s->cstale[id]   = 0u;
   s->cpark_by[id] = ~0u;
+  s->cindexed[id] = 0u;
   s->celig_valid[id] = 0u;
   // Freeze eagerly in Otter mode; in Discount mode passive clauses are never
   // backward-subsumed until activated, so defer allocation until demand.
@@ -1317,6 +1323,8 @@ static inline FolLit *cnf_ensure_frozen(CnfState *s, u32 id) {
 static void cnf_idx_sub_insert(CnfState *s, u32 id) {
   const FolClause *c = s->clauses[id];
   if (c == NULL || !s->idx_on) return;
+  if (s->cindexed[id] & 1u) return;
+  s->cindexed[id] |= 1u;
   {
     // Forward-subsumption index: pick the most specific literal as anchor
     // (non-equality > equality, concrete arg0/arg1 > var, higher weight) so
@@ -3403,10 +3411,11 @@ static void cnf_forward_demod(CnfState *s, FolClause **pc,
 // conditional EMPTY clause thus sweeps exactly its refuted branch.
 static u8 cnf_fsub_try(const CnfState *s, u32 i, const FolClause *c,
                        u64 cm, u64 cfun, u32 cpos, u32 cneg,
-                       u32 cw, const FolLit *frozen, u32 ca) {
+                       u32 cw, const FolLit *frozen, u32 ca,
+                       u8 allow_nonsub) {
   if (cnf_late_tick()) return 0u;   // past the deadline: the step aborts
   const FolClause *a = s->clauses[i];
-  if (a == NULL) return 0u;
+  if (a == NULL || s->cstale[i]) return 0u;
   if (s->discount && !s->cpicked[i]) return 0u;
   if (a->n_lits > c->n_lits) return 0u;
   u16 lc = s->clitcnt[i];
@@ -3414,12 +3423,21 @@ static u8 cnf_fsub_try(const CnfState *s, u32 i, const FolClause *c,
   if (s->cweight[i] > cw) return 0u;   // substitution never shrinks
   if ((s->cmask[i] & ~cm) != 0ull) return 0u;
   if ((s->cfunmask[i] & ~cfun) != 0ull) return 0u;
-  if (!cnf_aset_subset(s, s->cassume[i], ca)) return 0u;
-  return fol_subsumes_frozen_nv(a, frozen, c->n_lits, s->cnvars[i]);
+  u8 is_sub = cnf_aset_subset(s, s->cassume[i], ca);
+  if (!is_sub) {
+    if (!allow_nonsub || !s->avatar_on || a->n_lits == 0u ||
+        !cnf_aset_active(s, s->cassume[i])) {
+      return 0u;
+    }
+  }
+  if (!fol_subsumes_frozen_nv(a, frozen, c->n_lits, s->cnvars[i])) {
+    return 0u;
+  }
+  return is_sub ? 2u : 1u;
 }
 
-static u8 cnf_is_subsumed(const CnfState *s, const FolClause *c,
-                          u32 ca) {
+static u8 cnf_is_subsumed_ex(const CnfState *s, const FolClause *c,
+                             u32 ca, u8 allow_nonsub, u32 *sub_id_out) {
   if (c->n_lits > FOL_MAX_LITS) return 0u;
   u64 cm = cnf_mask_for(s, c);
   u64 cfun = cnf_clause_funmask(c);
@@ -3431,6 +3449,8 @@ static u8 cnf_is_subsumed(const CnfState *s, const FolClause *c,
   FolLit frozen[FOL_MAX_LITS];
   fol_freeze_lits(c, frozen);
   u8 hit = 0u;
+  u8 want_ns = allow_nonsub;
+  u32 ns_id = FOL_NO_PARENT;
   if (s->idx_on) {
     u64 keys[3u * FOL_MAX_LITS];
     u32 nkeys = 0u;
@@ -3467,20 +3487,49 @@ static u8 cnf_is_subsumed(const CnfState *s, const FolClause *c,
             b->ents[e] = b->ents[--b->n];
             continue;
           }
-          hit = cnf_fsub_try(s, cid, c, cm, cfun, cpos, cneg, cw, frozen, ca);
+          u8 r = cnf_fsub_try(s, cid, c, cm, cfun, cpos, cneg, cw, frozen, ca, want_ns);
+          if (r == 2u) {
+            hit = 1u;
+          } else if (r == 1u) {
+            ns_id = cid;
+            want_ns = 0u;
+          }
           e++;
         }
       }
     }
-    for (u32 e = 0; e < s->n_fsw && !hit; e++)
-      hit = cnf_fsub_try(s, s->idx_fsub_wc[e], c, cm, cfun, cpos, cneg, cw, frozen, ca);
+    for (u32 e = 0; e < s->n_fsw && !hit; e++) {
+      u32 cid = s->idx_fsub_wc[e];
+      u8 r = cnf_fsub_try(s, cid, c, cm, cfun, cpos, cneg, cw, frozen, ca, want_ns);
+      if (r == 2u) {
+        hit = 1u;
+      } else if (r == 1u) {
+        ns_id = cid;
+        want_ns = 0u;
+      }
+    }
   } else {
-    for (u32 i = 0; i < s->n && !hit; i++)
-      hit = cnf_fsub_try(s, i, c, cm, cfun, cpos, cneg, cw, frozen, ca);
+    for (u32 i = 0; i < s->n && !hit; i++) {
+      u8 r = cnf_fsub_try(s, i, c, cm, cfun, cpos, cneg, cw, frozen, ca, want_ns);
+      if (r == 2u) {
+        hit = 1u;
+      } else if (r == 1u) {
+        ns_id = i;
+        want_ns = 0u;
+      }
+    }
   }
   // The matcher retains nothing -- its renames are pure scratch.
   cnf_reclaim(mark, gc_snap, kbo_snap);
-  return hit;
+  if (sub_id_out != NULL) {
+    *sub_id_out = hit ? FOL_NO_PARENT : ns_id;
+  }
+  return (hit || ns_id != FOL_NO_PARENT) ? 1u : 0u;
+}
+
+static u8 cnf_is_subsumed(const CnfState *s, const FolClause *c,
+                          u32 ca) {
+  return cnf_is_subsumed_ex(s, c, ca, 0u, NULL);
 }
 
 typedef struct {
@@ -3492,6 +3541,7 @@ typedef struct {
   u32              n_neg;
   u32              weight;
   u32              assumptions;
+  u8               allow_nonsub;
 } CnfFsrTarget;
 
 static u32 cnf_fsr_try(const CnfState *s, u32 side, const CnfFsrTarget *target) {
@@ -3499,7 +3549,7 @@ static u32 cnf_fsr_try(const CnfState *s, u32 side, const CnfFsrTarget *target) 
     return FOL_MAX_LITS;
   }
   const FolClause *a = s->clauses[side];
-  if (a == NULL || a == target->clause || !s->cpicked[side] ||
+  if (a == NULL || a == target->clause || s->cstale[side] || !s->cpicked[side] ||
       a->n_lits > target->clause->n_lits || s->cweight[side] > target->weight) {
     return FOL_MAX_LITS;
   }
@@ -3511,24 +3561,37 @@ static u32 cnf_fsr_try(const CnfState *s, u32 side, const CnfFsrTarget *target) 
     return FOL_MAX_LITS;
   }
   if ((s->cmask[side] & ~target->bipolar) != 0ull ||
-      (s->cfunmask[side] & ~target->funmask) != 0ull ||
-      !cnf_aset_subset(s, s->cassume[side], target->assumptions)) {
+      (s->cfunmask[side] & ~target->funmask) != 0ull) {
     return FOL_MAX_LITS;
+  }
+  if (!cnf_aset_subset(s, s->cassume[side], target->assumptions)) {
+    if (!target->allow_nonsub || !s->avatar_on || !cnf_aset_active(s, s->cassume[side])) {
+      return FOL_MAX_LITS;
+    }
   }
   return fol_subresolve_pivot(a, target->frozen, target->clause->n_lits, s->cnvars[side]);
 }
 
-static u32 cnf_fsr_find(CnfState *s, const CnfFsrTarget *target, u32 *pivot) {
+static u32 cnf_fsr_find(CnfState *s, CnfFsrTarget *target, u32 *pivot) {
   const FolClause *c = target->clause;
+  u32 ns_side = FOL_NO_PARENT;
+  u32 ns_pivot = FOL_MAX_LITS;
   if (!s->idx_on) {
     for (u32 i = 0; i < s->n_active && !g_cnf_late; i++) {
       u32 side = s->active[i];
-      *pivot = cnf_fsr_try(s, side, target);
-      if (*pivot != FOL_MAX_LITS) {
-        return side;
+      u32 pv = cnf_fsr_try(s, side, target);
+      if (pv != FOL_MAX_LITS) {
+        if (cnf_aset_subset(s, s->cassume[side], target->assumptions)) {
+          *pivot = pv;
+          return side;
+        }
+        ns_side = side;
+        ns_pivot = pv;
+        target->allow_nonsub = 0u;
       }
     }
-    return FOL_NO_PARENT;
+    *pivot = ns_pivot;
+    return ns_side;
   }
   u64 keys[6u * FOL_MAX_LITS];
   u32 nkeys = 0u;
@@ -3574,9 +3637,15 @@ static u32 cnf_fsr_find(CnfState *s, const CnfFsrTarget *target, u32 *pivot) {
             b->ents[e] = b->ents[--b->n];
             continue;
           }
-          *pivot = cnf_fsr_try(s, side, target);
-          if (*pivot != FOL_MAX_LITS) {
-            return side;
+          u32 pv = cnf_fsr_try(s, side, target);
+          if (pv != FOL_MAX_LITS) {
+            if (cnf_aset_subset(s, s->cassume[side], target->assumptions)) {
+              *pivot = pv;
+              return side;
+            }
+            ns_side = side;
+            ns_pivot = pv;
+            target->allow_nonsub = 0u;
           }
           e++;
         }
@@ -3585,16 +3654,24 @@ static u32 cnf_fsr_find(CnfState *s, const CnfFsrTarget *target, u32 *pivot) {
   }
   for (u32 e = 0; e < s->n_fsw && !g_cnf_late; e++) {
     u32 side = s->idx_fsub_wc[e];
-    *pivot = cnf_fsr_try(s, side, target);
-    if (*pivot != FOL_MAX_LITS) {
-      return side;
+    u32 pv = cnf_fsr_try(s, side, target);
+    if (pv != FOL_MAX_LITS) {
+      if (cnf_aset_subset(s, s->cassume[side], target->assumptions)) {
+        *pivot = pv;
+        return side;
+      }
+      ns_side = side;
+      ns_pivot = pv;
+      target->allow_nonsub = 0u;
     }
   }
-  return FOL_NO_PARENT;
+  *pivot = ns_pivot;
+  return ns_side;
 }
 
-static FolClause *cnf_fsr_shorten(CnfState *s, const FolClause *c,
-                                  const FolLit *frozen, u32 ca, u32 *side) {
+static FolClause *cnf_fsr_shorten_ex(CnfState *s, const FolClause *c,
+                                     const FolLit *frozen, u32 ca, u32 *side,
+                                     u8 allow_nonsub) {
   if (c->n_lits == 0u || c->n_lits > FOL_MAX_LITS || s->n_active == 0u) {
     return NULL;
   }
@@ -3614,7 +3691,7 @@ static FolClause *cnf_fsr_shorten(CnfState *s, const FolClause *c,
   u16 clc = cnf_clause_litcnt(c);
   CnfFsrTarget target = {
     c, frozen, bipolar, cnf_clause_funmask(c),
-    (u32)(clc >> 8), (u32)(clc & 0xffu), cnf_clause_weight(c), ca
+    (u32)(clc >> 8), (u32)(clc & 0xffu), cnf_clause_weight(c), ca, allow_nonsub
   };
   u32 pivot = FOL_MAX_LITS;
   *side = cnf_fsr_find(s, &target, &pivot);
@@ -3632,6 +3709,11 @@ static FolClause *cnf_fsr_shorten(CnfState *s, const FolClause *c,
     fol_clause_canon_vars(d);
   }
   return d;
+}
+
+static FolClause *cnf_fsr_shorten(CnfState *s, const FolClause *c,
+                                  const FolLit *frozen, u32 ca, u32 *side) {
+  return cnf_fsr_shorten_ex(s, c, frozen, ca, side, 0u);
 }
 
 // Backward demodulation: when a fresh unit positive equality lands,
@@ -3819,7 +3901,7 @@ static void cnf_bsub_try(CnfState *s, u32 new_id, const FolClause *new_c,
                          u64 nm, u32 i) {
   if (i == new_id) return;
   FolClause *old = s->clauses[i];
-  if (old == NULL) return;
+  if (old == NULL || s->cstale[i]) return;
   if (s->discount && !s->cpicked[i]) return;
   if (new_c->n_lits > old->n_lits) return;
   if (s->cweight[new_id] > s->cweight[i]) return;
@@ -3827,14 +3909,24 @@ static void cnf_bsub_try(CnfState *s, u32 new_id, const FolClause *new_c,
   if ((s->cfunmask[new_id] & ~s->cfunmask[i]) != 0ull) return;
   u16 nlc = s->clitcnt[new_id], olc = s->clitcnt[i];
   if ((nlc >> 8) > (olc >> 8) || (nlc & 0xffu) > (olc & 0xffu)) return;
-  // AVATAR gate: the subsumer's assumptions must be a subset of the
-  // removed clause's (all-zero when avatar is off).
-  if (!cnf_aset_subset(s, s->cassume[new_id], s->cassume[i])) return;
+  u8 is_sub = cnf_aset_subset(s, s->cassume[new_id], s->cassume[i]);
+  if (!is_sub) {
+    if (!s->avatar_on || new_c->n_lits == 0u || !s->cpicked[new_id] ||
+        !cnf_is_active(s, new_id) || !cnf_is_active(s, i)) {
+      return;
+    }
+  }
   u8 sub = (s->cfrozen[i] != NULL)
              ? fol_subsumes_frozen_nv(new_c, s->cfrozen[i], old->n_lits,
                                       s->cnvars[new_id])
              : fol_subsumes(new_c, old);
-  if (sub) cnf_retire(s, i);
+  if (sub) {
+    if (is_sub) {
+      cnf_retire(s, i);
+    } else {
+      cnf_park_by(s, i, s->cassume[new_id]);
+    }
+  }
 }
 
 // Remove stored clause i as redundant: its slot goes NULL at once (the
@@ -4226,11 +4318,19 @@ static void cnf_backward_subresolve(CnfState *s, u32 new_id) {
       u32 i = (u32)b->ents[e];
       if (i >= n_snap || i == new_id) continue;
       FolClause *old = s->clauses[i];
-      if (old == NULL || s->cfrozen[i] == NULL) continue;
+      if (old == NULL || s->cfrozen[i] == NULL || s->cstale[i]) continue;
       if (s->discount && !s->cpicked[i]) continue;
       if (new_c->n_lits > old->n_lits) continue;
       if (s->cweight[new_id] > s->cweight[i]) continue;
-      if (!cnf_aset_subset(s, s->cassume[new_id], s->cassume[i])) continue;
+      u8 is_sub = cnf_aset_subset(s, s->cassume[new_id], s->cassume[i]);
+      if (!is_sub) {
+        if (!s->avatar_on || !cnf_is_active(s, new_id) || !cnf_is_active(s, i)) {
+          continue;
+        }
+        if (cnf_aset_union(s, s->cassume[new_id], s->cassume[i]) == ~0u) {
+          continue;
+        }
+      }
       u64 mark = HEAP_NEXT, gc_snap = gc_count(), kbo_snap = cnf_kbo_call_count();
       u32 pivot = fol_subresolve_pivot(new_c, s->cfrozen[i], old->n_lits, s->cnvars[new_id]);
       if (pivot == FOL_MAX_LITS) {
@@ -4243,7 +4343,13 @@ static void cnf_backward_subresolve(CnfState *s, u32 new_id) {
         continue;
       }
       fol_clause_dedup(d);
-      cnf_retire(s, i);
+      if (is_sub) {
+        cnf_retire(s, i);
+      } else if (!cnf_park_by(s, i, s->cassume[new_id])) {
+        fol_clause_free(d);
+        cnf_reclaim(mark, gc_snap, kbo_snap);
+        continue;
+      }
       if (fol_clause_is_empty(d)) {
         cnf_empty_derived(s, d, FOL_INF_RESOLVE, new_id, i);
         return;
@@ -5858,19 +5964,30 @@ static u8 cnf_forward_subresolve(CnfState *s, u32 *pid) {
     u32 target = *pid;
     if (s->clauses[target] == NULL) return 1u;
     u32 asum = s->cassume[target];
-    u32 side;
+    u32 side = FOL_NO_PARENT;
     FolLit *fr = cnf_ensure_frozen(s, target);
-    FolClause *d = cnf_fsr_shorten(s, s->clauses[target], fr,
-                                   asum, &side);
+    u8 allow_ns = (s->avatar_on && s->n_guards > 0u) ? 1u : 0u;
+    FolClause *d = cnf_fsr_shorten_ex(s, s->clauses[target], fr, asum, &side, allow_ns);
     if (g_cnf_late) {
       if (d != NULL) fol_clause_free(d);
       s->status = ATP_ABORTED;
       return 1u;
     }
     if (d == NULL) break;
+    u8 is_sub = cnf_aset_subset(s, s->cassume[side], asum);
+    u32 du = is_sub ? asum : cnf_aset_union(s, s->cassume[side], asum);
+    if (du == ~0u) {
+      fol_clause_free(d);
+      break;
+    }
     changed = 1u;
     fol_clause_dedup(d);
-    cnf_retire(s, target);
+    if (is_sub) {
+      cnf_retire(s, target);
+    } else if (!cnf_park_by(s, target, s->cassume[side])) {
+      fol_clause_free(d);
+      break;
+    }
     if (fol_clause_is_empty(d)) {
       cnf_empty_derived(s, d, FOL_INF_RESOLVE, side, target);
       return 1u;
@@ -5879,7 +5996,7 @@ static u8 cnf_forward_subresolve(CnfState *s, u32 *pid) {
       fol_clause_free(d);
       return 1u;
     }
-    if (cnf_is_subsumed(s, d, asum) || g_cnf_late) {
+    if (cnf_is_subsumed(s, d, du) || g_cnf_late) {
       fol_clause_free(d);
       if (g_cnf_late) s->status = ATP_ABORTED;
       return 1u;
@@ -5900,6 +6017,10 @@ static u8 cnf_forward_subresolve(CnfState *s, u32 *pid) {
 
 static AtpStatus cnf_activate_clause(CnfState *s, u32 id) {
   cnf_ensure_frozen(s, id);
+  if (s->cindexed[id] & 2u) {
+    return s->status;
+  }
+  s->cindexed[id] |= 2u;
   if (s->n_active >= s->cap_active) {
     cnf_grow(&s->cap_active, (u8 **)&s->active, sizeof(u32));
     if (s->n_active >= s->cap_active) {
@@ -6893,17 +7014,26 @@ fn AtpStatus cnf_step(CnfState *s) {
     // Clear cpicked for the subsumption check so the unindexed scan path
     // does not find the clause subsuming itself.
     s->cpicked[given_id] = 0u;
-    u8 sub = cnf_is_subsumed(s, s->clauses[given_id], s->cassume[given_id]);
+    u32 sub_by = FOL_NO_PARENT;
+    u8 allow_ns = (s->avatar_on && s->n_guards > 0u) ? 1u : 0u;
+    u8 sub = cnf_is_subsumed_ex(s, s->clauses[given_id], s->cassume[given_id], allow_ns, &sub_by);
     s->cpicked[given_id] = 1u;
     if (g_cnf_late) {
       s->status = ATP_ABORTED;
       return s->status;
     }
     if (sub) {
-      cnf_retire(s, given_id);
-      s->step++;
-      cnf_flush_deferred(s);
-      return s->status;
+      if (sub_by == FOL_NO_PARENT) {
+        cnf_retire(s, given_id);
+        s->step++;
+        cnf_flush_deferred(s);
+        return s->status;
+      }
+      if (cnf_park_by(s, given_id, s->cassume[sub_by])) {
+        s->step++;
+        cnf_flush_deferred(s);
+        return s->status;
+      }
     }
   }
   if (s->fsr && cnf_forward_subresolve(s, &given_id)) {

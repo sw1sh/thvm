@@ -1018,6 +1018,77 @@ static int th_all_tautologies(void) {
   return 1;
 }
 
+static int g_th_nskolem = 0;
+
+static int th_has_quant_of_type(const ThTm *t, const ThTy *want) {
+  if (t == NULL) {
+    return 0;
+  }
+  if ((t->k == THK_ALL || t->k == THK_EX) && t->v != NULL && t->v->ty == want) {
+    return 1;
+  }
+  return th_has_quant_of_type(t->a, want) || th_has_quant_of_type(t->b, want);
+}
+
+static int th_problem_quantifies_type(const ThTy *want) {
+  for (int i = 0; i < g_th_recs.n; i++) {
+    const ThRec *r = (const ThRec *)g_th_recs.v[i];
+    if (!r->drop && th_has_quant_of_type(r->f, want)) {
+      return 1;
+    }
+  }
+  return 0;
+}
+
+// Curried higher-order Skolemization of top-level ![X_1..X_k] : ?[Y] : body
+// in axioms when the problem actually quantifies over functions of type
+// A_1 > ... > A_k > B so sk : A_1 > ... > A_k > B is a first-class function
+// constant (applied via app) that higher-order variables F can unify with
+// directly (e.g. SYO527^1 Axiom of Choice).
+static ThTm *th_curried_skolem(ThTm *f) {
+  ThVar *xs[2];
+  int k = 0;
+  ThTm *cur = f;
+  while (cur != NULL && cur->k == THK_ALL && k < 2) {
+    xs[k++] = cur->v;
+    cur = cur->a;
+  }
+  if (k == 0 || cur == NULL || cur->k != THK_EX) {
+    return f;
+  }
+  int changed = 0;
+  while (cur != NULL && cur->k == THK_EX) {
+    ThVar *yv = cur->v;
+    ThTy *ty = yv->ty;
+    for (int i = k - 1; i >= 0; i--) {
+      ty = th_ty_fun(xs[i]->ty, ty);
+    }
+    if (!th_problem_quantifies_type(ty)) {
+      break;
+    }
+    ThConst *sk = (ThConst *)i10_alloc(sizeof(ThConst));
+    sk->name = i10_fmt("thf_sk_%d", ++g_th_nskolem);
+    sk->ty = ty;
+    sk->minar = 0;
+    sk->lam = 1;
+    i10_push(&g_th_lams, sk);
+    ThTm *app = th_const_tm(sk);
+    for (int i = 0; i < k; i++) {
+      app = th_app_raw(app, th_var_tm(xs[i]));
+    }
+    ThEnv env = {yv, app, NULL};
+    cur = th_subst(cur->a, &env);
+    changed = 1;
+  }
+  if (!changed) {
+    return f;
+  }
+  for (int i = k - 1; i >= 0; i--) {
+    cur = th_bind(THK_ALL, xs[i], cur);
+  }
+  return cur;
+}
+
 __attribute__((noinline)) static void th_run(const char *text) {
   thf_read(text);
   if (g_th_polymorphic) {
@@ -1031,10 +1102,14 @@ __attribute__((noinline)) static void th_run(const char *text) {
   }
   th_description_axioms();
   th_unfold();
+  g_th_nskolem = 0;
   for (int i = 0; i < g_th_recs.n; i++) {
     ThRec *r = (ThRec *)g_th_recs.v[i];
     if (!r->drop) {
       r->f = th_lift(th_ext(th_norm(r->f)));
+      if (strcmp(r->role, "conjecture") != 0) {
+        r->f = th_curried_skolem(r->f);
+      }
       th_arity(r->f);
     }
   }

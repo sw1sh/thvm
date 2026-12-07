@@ -1331,8 +1331,63 @@ static void fof_sine_clause_syms(Term t, u32 *lst, int *n) {
   for (u32 i = 0; i < nn; i++) fof_sine_clause_syms(term_ctr_at(t, i), lst, n);
 }
 
+static struct {
+  u64        gen;
+  FolClause **cls;
+  const u8  *ccnj;
+  int        ncl;
+  int        thr;
+  u32        n_labels;
+  FolClause *c0;
+  FolClause *c_last;
+  u8        *keep;
+  u8         valid;
+} g_fof_sine_cone_cache;
+
+static struct {
+  u64        gen;
+  FolClause **cls;
+  const u8  *ccnj;
+  int        ncl;
+  u32        n_labels;
+  FolClause *c0;
+  FolClause *c_last;
+  u8        *lvl;
+  u8         valid;
+} g_fof_sine_lvl_cache;
+
+static u64 g_fof_sine_gen = 1u;
+
+static void fof_sine_cache_invalidate(void) {
+  g_fof_sine_gen++;
+  free(g_fof_sine_cone_cache.keep);
+  memset(&g_fof_sine_cone_cache, 0, sizeof g_fof_sine_cone_cache);
+  free(g_fof_sine_lvl_cache.lvl);
+  memset(&g_fof_sine_lvl_cache, 0, sizeof g_fof_sine_lvl_cache);
+}
+
 static u8 *fof_sine_cone(FolClause **cls, const u8 *ccnj, int ncl, int thr) {
   u32 n_labels = FOL_LAB_SKOLEM_BASE + g_fol_skolem_next + 1u;
+  FolClause *c0 = (ncl > 0) ? cls[0] : NULL;
+  FolClause *c_last = (ncl > 0) ? cls[ncl - 1] : NULL;
+  if (g_fof_sine_cone_cache.valid &&
+      g_fof_sine_cone_cache.gen == g_fof_sine_gen &&
+      g_fof_sine_cone_cache.cls == cls &&
+      g_fof_sine_cone_cache.ccnj == ccnj &&
+      g_fof_sine_cone_cache.ncl == ncl &&
+      g_fof_sine_cone_cache.thr == thr &&
+      g_fof_sine_cone_cache.n_labels == n_labels &&
+      g_fof_sine_cone_cache.c0 == c0 &&
+      g_fof_sine_cone_cache.c_last == c_last) {
+    if (g_fof_sine_cone_cache.keep == NULL) {
+      return NULL;
+    }
+    u8 *copy = (u8 *)malloc((size_t)ncl);
+    if (copy != NULL) {
+      memcpy(copy, g_fof_sine_cone_cache.keep, (size_t)ncl);
+    }
+    return copy;
+  }
   u32 (*csym)[FSINE_CS] = malloc((size_t)ncl * sizeof *csym);
   int *csym_n = calloc((size_t)ncl, sizeof(int));
   u32 *gen    = calloc((size_t)n_labels, sizeof(u32));
@@ -1429,6 +1484,36 @@ static u8 *fof_sine_cone(FolClause **cls, const u8 *ccnj, int ncl, int thr) {
   fprintf(stderr, "FindProof: FOF pre-pass SInE: %d/%d clause(s) "
           "(tol=%.2f gt=%u rc=%u)\n", kept, ncl, tol_used, gt, rc);
   free(csym); free(csym_n); free(gen); free(reach); free(seed);
+  free(g_fof_sine_cone_cache.keep);
+  g_fof_sine_cone_cache.keep = NULL;
+  if (kept >= ncl) {
+    free(keep);
+    g_fof_sine_cone_cache.gen = g_fof_sine_gen;
+    g_fof_sine_cone_cache.cls = cls;
+    g_fof_sine_cone_cache.ccnj = ccnj;
+    g_fof_sine_cone_cache.ncl = ncl;
+    g_fof_sine_cone_cache.thr = thr;
+    g_fof_sine_cone_cache.n_labels = n_labels;
+    g_fof_sine_cone_cache.c0 = c0;
+    g_fof_sine_cone_cache.c_last = c_last;
+    g_fof_sine_cone_cache.valid = 1u;
+    return NULL;
+  }
+  g_fof_sine_cone_cache.keep = (u8 *)malloc((size_t)ncl);
+  if (g_fof_sine_cone_cache.keep != NULL) {
+    memcpy(g_fof_sine_cone_cache.keep, keep, (size_t)ncl);
+    g_fof_sine_cone_cache.gen = g_fof_sine_gen;
+    g_fof_sine_cone_cache.cls = cls;
+    g_fof_sine_cone_cache.ccnj = ccnj;
+    g_fof_sine_cone_cache.ncl = ncl;
+    g_fof_sine_cone_cache.thr = thr;
+    g_fof_sine_cone_cache.n_labels = n_labels;
+    g_fof_sine_cone_cache.c0 = c0;
+    g_fof_sine_cone_cache.c_last = c_last;
+    g_fof_sine_cone_cache.valid = 1u;
+  } else {
+    g_fof_sine_cone_cache.valid = 0u;
+  }
   return keep;
 }
 
@@ -1443,6 +1528,26 @@ static u8 *fof_sine_cone(FolClause **cls, const u8 *ccnj, int ncl, int thr) {
 static u8 *fof_sine_sym_levels(FolClause **cls, const u8 *ccnj, int ncl,
                                u32 *out_n) {
   u32 n_labels = FOL_LAB_SKOLEM_BASE + g_fol_skolem_next + 1u;
+  FolClause *c0 = (ncl > 0) ? cls[0] : NULL;
+  FolClause *c_last = (ncl > 0) ? cls[ncl - 1] : NULL;
+  if (g_fof_sine_lvl_cache.valid &&
+      g_fof_sine_lvl_cache.gen == g_fof_sine_gen &&
+      g_fof_sine_lvl_cache.cls == cls &&
+      g_fof_sine_lvl_cache.ccnj == ccnj &&
+      g_fof_sine_lvl_cache.ncl == ncl &&
+      g_fof_sine_lvl_cache.n_labels == n_labels &&
+      g_fof_sine_lvl_cache.c0 == c0 &&
+      g_fof_sine_lvl_cache.c_last == c_last) {
+    if (g_fof_sine_lvl_cache.lvl == NULL) {
+      return NULL;
+    }
+    u8 *copy = (u8 *)malloc((size_t)n_labels);
+    if (copy != NULL) {
+      memcpy(copy, g_fof_sine_lvl_cache.lvl, (size_t)n_labels);
+      *out_n = n_labels;
+    }
+    return copy;
+  }
   u32 (*csym)[FSINE_CS] = malloc((size_t)ncl * sizeof *csym);
   int *csym_n = calloc((size_t)ncl, sizeof(int));
   u32 *gen    = calloc((size_t)n_labels, sizeof(u32));
@@ -1509,6 +1614,21 @@ static u8 *fof_sine_sym_levels(FolClause **cls, const u8 *ccnj, int ncl,
     if (!grew) break;
   }
   free(csym); free(csym_n); free(gen); free(reach);
+  free(g_fof_sine_lvl_cache.lvl);
+  g_fof_sine_lvl_cache.lvl = (u8 *)malloc((size_t)n_labels);
+  if (g_fof_sine_lvl_cache.lvl != NULL) {
+    memcpy(g_fof_sine_lvl_cache.lvl, lvl, (size_t)n_labels);
+    g_fof_sine_lvl_cache.gen = g_fof_sine_gen;
+    g_fof_sine_lvl_cache.cls = cls;
+    g_fof_sine_lvl_cache.ccnj = ccnj;
+    g_fof_sine_lvl_cache.ncl = ncl;
+    g_fof_sine_lvl_cache.n_labels = n_labels;
+    g_fof_sine_lvl_cache.c0 = c0;
+    g_fof_sine_lvl_cache.c_last = c_last;
+    g_fof_sine_lvl_cache.valid = 1u;
+  } else {
+    g_fof_sine_lvl_cache.valid = 0u;
+  }
   *out_n = n_labels;
   return lvl;
 }
@@ -3728,21 +3848,24 @@ static const FofPpCfg FOF_SUP_VAMP_XTRA[] = {
    .discount = 1, .lpo = 1, .fsr = 1, .der = 1, .urr = 1, .no_br = 1,
    .awr_age = 16, .awr_wt = 1, .goal_tier = -1, .sine = 512, .share = 0.11},
   {.name = "vamp-x-bce", .select = CNF_SELECT_VAMP_10, .avatar = 1, .sup = 1,
-   .discount = 1, .lrs = 1, .sp = FOF_SP_OCCURRENCE, .bce = 1, .fsr = 1, .der = 1,
-   .awr_age = 1, .awr_wt = 1, .goal_tier = -1, .sine = 512, .share = 0.12},
+   .discount = 0, .sp = FOF_SP_OCCURRENCE, .bce = 1, .fsr = 1, .der = 1,
+   .awr_age = 1, .awr_wt = 1, .goal_tier = -1, .sine = 512, .share = 0.11},
+  {.name = "vamp-x-sos-sac", .select = CNF_SELECT_NEG_EQ_LARGEST, .avatar = 1, .sac = 1, .sup = 1,
+   .discount = 1, .sos = FOF_SOS_ACTIVE_AXIOMS, .fsr = 1, .der = 1,
+   .awr_age = 1, .awr_wt = 4, .goal_tier = -1, .sine = 512, .share = 0.10},
   {.name = "vamp-x-rev", .select = CNF_SELECT_MAXIMAL_NEG, .avatar = 1, .sup = 1,
    .discount = 1, .lrs = 1, .rev_pol = 1, .fsr = 1, .awr_age = 1, .awr_wt = 1,
-   .goal_tier = -1, .sine = 512, .share = 0.10},
+   .goal_tier = -1, .sine = 512, .share = 0.08},
   {.name = "vamp-x-nosup", .select = CNF_SELECT_LARGEST, .avatar = 1, .sup = 0,
    .discount = 1, .lrs = 1, .sos = FOF_SOS_ACTIVE_AXIOMS, .urr = 2, .fd_mode = 2,
-   .fsr = 1, .der = 1, .awr_age = 16, .awr_wt = 1, .goal_tier = -1, .sine = 512, .share = 0.09},
+   .fsr = 1, .der = 1, .awr_age = 16, .awr_wt = 1, .goal_tier = -1, .sine = 512, .share = 0.07},
   {.name = "vamp-x-slsq", .select = CNF_SELECT_VAMP_10, .avatar = 0, .sup = 1,
    .discount = 1, .lrs = 1, .s2a = 10000, .slsq = 1, .fsr = 1, .der = 1,
-   .awr_age = 1, .awr_wt = 1, .goal_tier = -1, .sine = 512, .share = 0.08},
+   .awr_age = 1, .awr_wt = 1, .goal_tier = -1, .sine = 512, .share = 0.07},
   {.name = "vamp-x-tgt", .select = CNF_SELECT_NEG_EQ_LARGEST_ANY, .avatar = 0, .sup = 1,
    .discount = 1, .sp = FOF_SP_REVERSE_FREQUENCY, .tgt = 1, .fsr = 1, .der = 1,
    .awr_age = 1, .awr_wt = 1024, .goal_tier = -1, .sine = -1, .input_eq_resolution = 1u,
-   .formula_sine = &FOF_SINE_X_SD20, .share = 0.09},
+   .formula_sine = &FOF_SINE_X_SD20, .share = 0.08},
 };
 static const AtpSineOptions FOF_SINE_X_SD2  = {1.0f, 2u,  0u, 0u};
 static const AtpSineOptions FOF_SINE_X_SGT4 = {1.0f, 0u,  4u, 0u};

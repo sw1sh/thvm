@@ -68,6 +68,7 @@ static void tptp_sys_free(void *p) {
 #include "../../../tools/atp_cli/embedded_alloc_off.h"
 
 static void tptp_reset(void) {
+  fof_sine_cache_invalidate();
   fmb_free_all();
   i10_reset();
   g_i10_tff = 0;
@@ -825,12 +826,12 @@ static const char *tptp_solve(const char *text, double deadline, TptpSolveOption
     typedef struct { const TptpUeqLane *lane; double frac; int is_fmb; } UeqStep;
     static const UeqStep UEQ_STEPS[] = {
       {&TPTP_UEQ_TWEE_RAW,      0.15, 0},
-      {NULL,                    0.06, 1},
+      {NULL,                    0.07, 1},
       {&TPTP_UEQ_EQUALS,        0.04, 0},
       {&TPTP_UEQ_FLATTEN_BARE,  0.04, 0},
       {&TPTP_UEQ_UNFOLD_TGT_BD, 0.12, 0},
       {&TPTP_UEQ_LPO_CAP,       0.11, 0},
-      {&TPTP_UEQ_ENCOMPASS,     0.22, 0},
+      {&TPTP_UEQ_ENCOMPASS,     0.21, 0},
       {&TPTP_UEQ_WM,            0.05, 0},
       {&TPTP_UEQ_TWEE_FREQ,     0.04, 0},
       {&TPTP_UEQ_LPO_GOAL,      0.05, 0},
@@ -865,10 +866,10 @@ static const char *tptp_solve(const char *text, double deadline, TptpSolveOption
       }
     }
     embedded_free(pre);
-    if (count > 200) {
+    if (count > 20) {
       r = tptp_run_cfg_list(clauses, goals, count, FOF_SUP_SINE_XTRA,
                             sizeof FOF_SUP_SINE_XTRA / sizeof FOF_SUP_SINE_XTRA[0],
-                            0.5 * (deadline - cli_wall_now()), deadline, options, heap_base);
+                            0.4 * (deadline - cli_wall_now()), deadline, options, heap_base);
       if (r != 0) {
         return tptp_status_from_r(r);
       }

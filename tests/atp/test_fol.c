@@ -3917,6 +3917,37 @@ int main(void) {
     CHECK(cnf_add_clause(s, u4) >= 0);
     CHECK_EQ(cnf_run(s), ATP_PROVED);
     cnf_free(s);
+
+    // 3. AVATAR non-subset forward subsumption resolution + cpark_by wake:
+    //    (P(a) | R(b)), (~P(X) | Q(X)), ~Q(a), (~R(b) | S(c)), ~S(c).
+    //    Active P(a) <- {g1} FSR-simplifies unconditional ~P(X) | Q(X) -> Q(a) <- {g1}
+    //    (parking original), refutes branch g1 via ~Q(a), wakes original on model flip,
+    //    and refutes branch g2 via R(b) -> S(c) -> bot.
+    s = cnf_init(512);
+    cnf_set_kbo(s, &skbo);
+    cnf_set_sup(s, 1u);
+    cnf_set_discount(s, 1u);
+    cnf_set_fsr(s, 1u);
+    cnf_set_avatar(s, 1u);
+    cnf_set_select(s, CNF_SELECT_VAMP_10);
+    FolClause *f1 = fol_clause_new(2);
+    f1->lits[0] = (FolLit){ pred1(P_P, k(L_a)), 0u };
+    f1->lits[1] = (FolLit){ pred1(P_R, k(L_b)), 0u };
+    FolClause *f2 = fol_clause_new(2);
+    f2->lits[0] = (FolLit){ pred1(P_P, v(0)), 1u };
+    f2->lits[1] = (FolLit){ pred1(P_Q, v(0)), 0u };
+    FolClause *f3 = fol_clause_new(1); f3->lits[0] = (FolLit){ pred1(P_Q, k(L_a)), 1u };
+    FolClause *f4 = fol_clause_new(2);
+    f4->lits[0] = (FolLit){ pred1(P_R, k(L_b)), 1u };
+    f4->lits[1] = (FolLit){ pred1(P_Q, k(L_c)), 0u };
+    FolClause *f5 = fol_clause_new(1); f5->lits[0] = (FolLit){ pred1(P_Q, k(L_c)), 1u };
+    CHECK(cnf_add_clause(s, f1) >= 0);
+    CHECK(cnf_add_clause(s, f2) >= 0);
+    CHECK(cnf_add_clause(s, f3) >= 0);
+    CHECK(cnf_add_clause(s, f4) >= 0);
+    CHECK(cnf_add_clause(s, f5) >= 0);
+    CHECK_EQ(cnf_run(s), ATP_PROVED);
+    cnf_free(s);
   }
 
   thvm_free();

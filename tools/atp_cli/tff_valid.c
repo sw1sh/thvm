@@ -1825,10 +1825,17 @@ static int tv_uni_int_contra(const TvLeaf *lf) {
 }
 
 // Add defining linear/product constraints for $floor, $to_int, $ceiling,
-// and (when den != 0 is LP-implied) $quotient atoms present in the leaf.
+// $to_real, $to_rat, and (when den != 0 is LP-implied) $quotient atoms.
 static void tv_add_arith_defs(TvLeaf *lf) {
-  int na0 = g_tv_natoms;
-  for (int a = 0; a < na0; a++) {
+  typedef struct {
+    int atom;
+    TvPoly *pnum, *pden;
+    long long d1, d2;
+    int sgn;   // +1 if den > 0, -1 if den < 0, 0 if only den != 0
+  } TvQuotInfo;
+  TvQuotInfo qs[16];
+  int nq = 0;
+  for (int a = 0; a < g_tv_natoms && a < TV_ATOMS; a++) {
     const I10Term *t = g_tv_aterm[a];
     if (t == NULL || t->var != NULL) {
       continue;
@@ -1839,7 +1846,7 @@ static void tv_add_arith_defs(TvLeaf *lf) {
       continue;
     }
     TvPoly pa = {1, &m1, (long long[]){1}};
-    if ((op == TA_FLOOR || op == TA_TOINT || op == TA_CEIL) && t->nargs == 1) {
+    if ((op == TA_TOREAL || op == TA_TORAT) && t->nargs == 1) {
       int sx = tn_sort(t->args[0]);
       if (sx < 0) {
         continue;
@@ -1847,6 +1854,35 @@ static void tv_add_arith_defs(TvLeaf *lf) {
       TvPoly *px = tv_poly_of(t->args[0], sx);
       long long den = g_tv_dscale;
       if (px == NULL || den <= 0 || den > TV_BIG / 4) {
+        continue;
+      }
+      TvPoly *eq = tv_lin(den, &pa, -1, px);
+      if (eq != NULL) {
+        if (g_tv_cert != NULL) {
+          g_tv_cert->fail = 1;
+        }
+        i10_push(&lf->rows, tv_row(eq, TV_EQ, TV_I_HYP, 0, 0, 0, 1));
+      }
+    } else if ((op == TA_FLOOR || op == TA_TOINT || op == TA_CEIL) && t->nargs == 1) {
+      int sx = tn_sort(t->args[0]);
+      if (sx < 0) {
+        continue;
+      }
+      TvPoly *px = tv_poly_of(t->args[0], sx);
+      long long den = g_tv_dscale;
+      if (px == NULL || den <= 0 || den > TV_BIG / 4) {
+        continue;
+      }
+      int aop = (t->args[0]->var == NULL) ? tn_op(t->args[0]) : -1;
+      if (sx == TA_INT || aop == TA_FLOOR || aop == TA_CEIL ||
+          aop == TA_TRUNC || aop == TA_ROUND || aop == TA_TOINT) {
+        TvPoly *eq = tv_lin(den, &pa, -1, px);
+        if (eq != NULL) {
+          if (g_tv_cert != NULL) {
+            g_tv_cert->fail = 1;
+          }
+          i10_push(&lf->rows, tv_row(eq, TV_EQ, TV_I_HYP, 0, 0, 0, 1));
+        }
         continue;
       }
       TvPoly one = {1, (int[]){0}, (long long[]){den}};
@@ -1888,14 +1924,36 @@ static void tv_add_arith_defs(TvLeaf *lf) {
       if (pnum == NULL || pden == NULL || d1 <= 0 || d2 <= 0) {
         continue;
       }
-      // Check whether den = 0 contradicts existing leaf rows (proving den != 0).
+      // Check whether den > 0, den < 0, or den != 0 is implied by existing leaf rows.
       int n0 = lf->rows.n;
       int ni0 = tv_cert_mark();
       TvCert *saved_cert = g_tv_cert;
       g_tv_cert = NULL;
-      i10_push(&lf->rows, tv_row(pden, TV_EQ, TV_I_HYP, 0, 0, 0, 1));
-      int den_nz = (++g_tv_lps <= TV_LPS && !tv_spent()) && tv_lp((TvRow **)lf->rows.v, lf->rows.n);
-      lf->rows.n = n0;
+      int sgn = 0, den_nz = 0;
+      TvPoly *neg_den = tv_lin(-1, pden, 0, pden);
+      if (neg_den != NULL && ++g_tv_lps <= TV_LPS && !tv_spent()) {
+        i10_push(&lf->rows, tv_row(neg_den, TV_GE, TV_I_HYP, 0, 0, 0, 1));
+        int lv_ok = tv_products(lf, 2) >= 0 && tv_lp((TvRow **)lf->rows.v, lf->rows.n);
+        lf->rows.n = n0;
+        if (lv_ok) {
+          sgn = 1;
+          den_nz = 1;
+        }
+      }
+      if (!den_nz && ++g_tv_lps <= TV_LPS && !tv_spent()) {
+        i10_push(&lf->rows, tv_row(pden, TV_GE, TV_I_HYP, 0, 0, 0, 1));
+        int lv_ok = tv_products(lf, 2) >= 0 && tv_lp((TvRow **)lf->rows.v, lf->rows.n);
+        lf->rows.n = n0;
+        if (lv_ok) {
+          sgn = -1;
+          den_nz = 1;
+        }
+      }
+      if (!den_nz && ++g_tv_lps <= TV_LPS && !tv_spent()) {
+        i10_push(&lf->rows, tv_row(pden, TV_EQ, TV_I_HYP, 0, 0, 0, 1));
+        den_nz = tv_lp((TvRow **)lf->rows.v, lf->rows.n);
+        lf->rows.n = n0;
+      }
       g_tv_cert = saved_cert;
       tv_cert_cut(ni0);
       if (den_nz) {
@@ -1907,7 +1965,57 @@ static void tv_add_arith_defs(TvLeaf *lf) {
           }
           i10_push(&lf->rows, tv_row(eq, TV_EQ, TV_I_HYP, 0, 0, 0, 1));
         }
+        if (sgn != 0 && nq < 16) {
+          qs[nq++] = (TvQuotInfo){a, pnum, pden, d1, d2, sgn};
+        }
       }
+    }
+  }
+  // Cross-multiply direct quotient comparisons (q_i - q_j >= 0 or > 0) when
+  // both denominators have known nonzero signs (e.g. ARI630_1).
+  int nr0 = lf->rows.n;
+  for (int r = 0; r < nr0 && nq >= 2; r++) {
+    const TvRow *row = (const TvRow *)lf->rows.v[r];
+    const TvPoly *p = row->p;
+    if (p->n != 2) {
+      continue;
+    }
+    int m0 = p->m[0], m1 = p->m[1];
+    if (g_tv_mdeg[m0] != 1 || g_tv_mdeg[m1] != 1 || p->a[0] != -p->a[1]) {
+      continue;
+    }
+    int a_pos = (p->a[0] > 0) ? g_tv_mat[m0][0] : g_tv_mat[m1][0];
+    int a_neg = (p->a[0] > 0) ? g_tv_mat[m1][0] : g_tv_mat[m0][0];
+    int qi = -1, qj = -1;
+    for (int k = 0; k < nq; k++) {
+      if (qs[k].atom == a_pos) {
+        qi = k;
+      }
+      if (qs[k].atom == a_neg) {
+        qj = k;
+      }
+    }
+    if (qi < 0 || qj < 0 || qi == qj) {
+      continue;
+    }
+    // q_i - q_j rel 0  <=>  sgn_i*sgn_j * ((n_i/d1_i)*(d_j/d2_j) - (n_j/d1_j)*(d_i/d2_i)) rel 0
+    TvPoly *t1 = tv_mul(qs[qi].pnum, qs[qj].pden);
+    TvPoly *t2 = tv_mul(qs[qj].pnum, qs[qi].pden);
+    if (t1 == NULL || t2 == NULL) {
+      continue;
+    }
+    long long s1 = qs[qj].d1 * qs[qi].d2;
+    long long s2 = qs[qi].d1 * qs[qj].d2;
+    if (qs[qi].sgn * qs[qj].sgn < 0) {
+      s1 = -s1;
+      s2 = -s2;
+    }
+    TvPoly *diff = tv_lin(s1, t1, -s2, t2);
+    if (diff != NULL) {
+      if (g_tv_cert != NULL) {
+        g_tv_cert->fail = 1;
+      }
+      i10_push(&lf->rows, tv_row(diff, row->rel, TV_I_HYP, 0, 0, 0, 1));
     }
   }
 }
@@ -3299,6 +3407,14 @@ static int tv_pass(I10Form *f) {
     tv_subterms((const I10Term *)triggers.v[i], &terms, &seen);
   }
   int r = 1;
+  if (i10_is_false(f)) {
+    for (int k = 0; k < g_tv_facts.n && r; k++) {
+      const TvFact *tf = (const TvFact *)g_tv_facts.v[k];
+      if (tf->vs.n == 0) {
+        r = tv_emit(k, NULL, &done, &g_tv_fs);
+      }
+    }
+  }
   for (int round = 0, from = 0, upto = 0; round < 2 && r; round++) {
     for (int i = upto; i < g_tv_fs.n; i++) {
       tv_form_terms((const I10Form *)g_tv_fs.v[i], &terms, &seen);

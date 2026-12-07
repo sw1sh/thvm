@@ -1162,3 +1162,21 @@ VerificationTest[
     {"Theorem", "Theorem", "Theorem", "Theorem", "Theorem"},
     TestID -> "ATP/clausal/tfa-floor-ceiling-quotient-poly-lift"
 ]
+
+(* THF curried Skolemization, TFA $to_real/$quotient cross-mult/ground unsat, and multi-sorted FMB. *)
+VerificationTest[
+    Block[{WolframInstitute`THVMLink`ATP`Private`atpFindProofBinary = Missing["NotFound"] &},
+        With[{
+            thfChoice = "thf(a,type,a:$tType).\nthf(b,type,b:$tType).\nthf(r,type,r:a>b>$o).\nthf(rtotal,axiom,![X:a]:?[Y:b]:(r@X@Y)).\nthf(sk,conjecture,?[F:a>b]:![X:a]:(r@X@(F@X))).",
+            tfaToReal = "tff(g,conjecture,![X:$real]:($less($to_int(X),$to_int($ceiling(X))) => ($to_real($to_int(X)) != X))).",
+            tfaQuotCmp = "tff(x_t,type,x:$real).\ntff(h1,hypothesis,$greater(x,0.0)).\ntff(h2,hypothesis,$less(x,1.0)).\ntff(c,conjecture,$greater($quotient(1.0,$sum($product(-1.0,x),1.0)),$quotient(1.0,$sum($product(-1.0,$product(x,x)),1.0)))).",
+            tfaGroundUnsat = "tff(a_t,type,a:$int).\ntff(h1,axiom,$greatereq(60,$product(a,a))).\ntff(h2,axiom,$lesseq(50,$product(a,a))).",
+            fmbMultiSort = "fof(a1,axiom,p(a) & ~p(b)).\nfof(a2,axiom,![X]:![Y]:(r(X,Y) => q(Y))).\nfof(a3,axiom,q(c) & r(a,c))."
+        },
+            TFindProof["TPTP" -> #, "Status", TimeConstraint -> 5] & /@
+                {thfChoice, tfaToReal, tfaQuotCmp, tfaGroundUnsat, fmbMultiSort}
+        ]
+    ],
+    {"Theorem", "Theorem", "Theorem", "Unsatisfiable", "Satisfiable"},
+    TestID -> "ATP/clausal/thf-skolem-tfa-toreal-quot-unsat-fmb-multisort"
+]
