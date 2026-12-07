@@ -3553,6 +3553,82 @@ int main(void) {
     cnf_free(s);
   }
 
+  TEST_BEGIN("fol/tgt-fold");
+  {
+    // Born-inter-reduced TGT definitions f(a) = sk0, g(sk0) = sk1 fold
+    // P(g(f(a))) bottom-up to P(sk1) at cage=0, traced as FOL_INF_DEMOD.
+    u32 w[128], p[128];
+    for (u32 i = 0u; i < 128u; i++) { w[i] = 1u; p[i] = i + 2u; }
+    u32 L_g = 15u, sk0 = 100u, sk1 = 101u;
+    p[sk0] = 0u; p[sk1] = 1u;
+    KboConfig tkbo = { .weights = w, .precedence = p, .n_labels = 128u, .var_weight = 1u };
+    CnfState *s = cnf_init(64);
+    cnf_set_retain_dead(s);
+    cnf_set_kbo(s, &tkbo);
+    FolClause *d0 = fol_clause_new(1);
+    d0->lits[0] = (FolLit){ .atom = pred2(0u, pred1(L_f, k(L_a)), k(sk0)), .sign = 0 };
+    FolClause *d1 = fol_clause_new(1);
+    d1->lits[0] = (FolLit){ .atom = pred2(0u, pred1(L_g, k(sk0)), k(sk1)), .sign = 0 };
+    FolClause *c1 = fol_clause_new(1);
+    c1->lits[0] = (FolLit){ .atom = pred1(P_P, pred1(L_g, pred1(L_f, k(L_a)))), .sign = 0 };
+    FolClause *c2 = fol_clause_new(1);
+    c2->lits[0] = (FolLit){ .atom = pred1(P_P, k(sk1)), .sign = 1 };
+    i32 defs[2];
+    defs[0] = cnf_add_clause_goal(s, d0, 1u);
+    defs[1] = cnf_add_clause_goal(s, d1, 1u);
+    CHECK(defs[0] == 0 && defs[1] == 1);
+    CHECK(cnf_add_clause_goal(s, c1, 0u) == 2);
+    CHECK(cnf_add_clause_goal(s, c2, 1u) == 3);
+    CHECK_EQ(cnf_fold_tgt_defs(s, defs, 2u), 2u);
+    CHECK(s->clauses[2] == NULL);
+    u32 folded_id = s->n - 1u;
+    CHECK(s->clauses[folded_id] != NULL);
+    CHECK_EQ(s->trace[folded_id].rule, FOL_INF_DEMOD);
+    CHECK_EQ(s->cage[folded_id], 0u);
+    CHECK(kbo_eq(s->clauses[folded_id]->lits[0].atom, pred1(P_P, k(sk1))));
+    CHECK_EQ(cnf_run(s), ATP_PROVED);
+    cnf_free(s);
+  }
+
+  TEST_BEGIN("fol/unit-prop-unfold");
+  {
+    // Propositional guard sw strips ~sw | g(X) = f(X) into unit g(X) = f(X),
+    // subsumes sw | Q(a), and lets cnf_unfold_definitions eliminate g.
+    u32 L_g = 15u;
+    CnfState *s = cnf_init(64);
+    cnf_set_retain_dead(s);
+    Term sw = k(P_R);
+    FolClause *u0 = fol_clause_new(1);
+    u0->lits[0] = (FolLit){ .atom = sw, .sign = 0 };
+    FolClause *gdef = fol_clause_new(2);
+    gdef->lits[0] = (FolLit){ .atom = sw, .sign = 1 };
+    gdef->lits[1] = (FolLit){ .atom = pred2(0u, pred1(L_g, v(0)), pred1(L_f, v(0))), .sign = 0 };
+    FolClause *sub = fol_clause_new(2);
+    sub->lits[0] = (FolLit){ .atom = sw, .sign = 0 };
+    sub->lits[1] = (FolLit){ .atom = pred1(P_Q, k(L_a)), .sign = 0 };
+    FolClause *p1 = fol_clause_new(1);
+    p1->lits[0] = (FolLit){ .atom = pred1(P_P, pred1(L_g, k(L_a))), .sign = 0 };
+    FolClause *p2 = fol_clause_new(1);
+    p2->lits[0] = (FolLit){ .atom = pred1(P_P, pred1(L_f, k(L_a))), .sign = 1 };
+    FolClause *pure_cl = fol_clause_new(2);
+    pure_cl->lits[0] = (FolLit){ .atom = k(L_c), .sign = 1 };
+    pure_cl->lits[1] = (FolLit){ .atom = pred2(0u, pred1(L_f, v(0)), pred1(L_g, v(0))), .sign = 0 };
+    CHECK(cnf_add_clause(s, u0) == 0);
+    CHECK(cnf_add_clause(s, gdef) == 1);
+    CHECK(cnf_add_clause(s, sub) == 2);
+    CHECK(cnf_add_clause(s, p1) == 3);
+    CHECK(cnf_add_clause(s, p2) == 4);
+    CHECK(cnf_add_clause(s, pure_cl) == 5);
+    CHECK_EQ(cnf_unit_prop_inputs(s), 2u);
+    CHECK(s->clauses[1] == NULL && s->clauses[2] == NULL);
+    CHECK_EQ(s->trace[6].rule, FOL_INF_RESOLVE);
+    CHECK_EQ(cnf_pure_elim_inputs(s), 2u);
+    CHECK(s->clauses[5] == NULL);
+    CHECK_EQ(cnf_unfold_definitions(s), 1u);
+    CHECK_EQ(cnf_run(s), ATP_PROVED);
+    cnf_free(s);
+  }
+
   thvm_free();
   TEST_REPORT();
 }

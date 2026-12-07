@@ -473,10 +473,13 @@ static const SchedSlice SCHEDULE[] = {
   {"sup-native", "--fof-sup=1 --fof-sup-only=vamp --tff-guards=2", 0.0},
   {"sup-native-sine", "--fof-sup=1 --fof-sup-only=vamp-sine --tff-guards=2", 0.0},
   {"sup-native-sos", "--fof-sup=1 --fof-sup-only=sup-sine --tff-guards=2 --fol-discount=1 --fol-select=6 --fol-awr=1:1 --fol-sos=2 --fol-avatar=0 --fol-unfold-defs=1 --fol-fsr=1 --formula-sine-tolerance=1.5 --formula-sine-depth=2 --formula-sine-generality=0", 0.0},
+  {"sup-native-s2a", "--fof-sup=1 --fof-sup-only=sup-sine --tff-guards=2 --fol-discount=1 --fol-br=0 --fol-cond=1 --fol-fsr=1 --fol-avatar=1 --fol-select=8 --fol-awr=1:1 --fol-age-depth=1 --fol-goal-tier=0 --s2a=1 --formula-sine-depth=0 --formula-sine-tolerance=1.0 --formula-sine-generality=8", 0.0},
   {"sup-grd",  "--fof-sup=1 --fof-sup-only=sup-av --tff-guards=1 --fol-select=5 --fol-fsr=1 --fol-awr=1:1 --fol-avatar=1", 0.0},
   {"sup-grd-sac", "--fof-sup=1 --fof-sup-only=sup-av --tff-guards=1 --fol-select=4 --fol-fsr=1 --fol-awr=1:1 --fol-avatar=1 --fol-sac=1", 0.0},
   {"sup-sine-urr", "--fof-sup=1 --fof-sup-only=vamp-urr-sine", 0.0},
   {"sup-sine-inc", "--fof-sup=1 --fof-sup-only=sup-sine --formula-sine-tolerance=1.2 --formula-sine-depth=3 --formula-sine-generality=20 --formula-sine-included=1 --fol-discount=1 --fol-select=4 --fol-urr=2 --fol-br=1 --fol-fsr=1 --fol-awr=1:1 --fol-avatar=1", 0.0},
+  {"sup-sine-tgt", "--fof-sup=1 --fof-sup-only=sup-sine --formula-sine-tolerance=1.0 --formula-sine-depth=1 --formula-sine-generality=0 --fol-tgt=1 --fol-discount=0 --fol-avatar=1 --fol-fsr=1 --fol-select=4 --fol-awr=1:10 --fol-age-depth=1", 0.0},
+  {"sup-unfold", "--fof-sup=1 --fof-sup-only=sup-av --fol-unfold-defs=1 --fol-goal-tier=0 --fol-sp=1 --fol-discount=1 --fol-avatar=0 --fol-fsr=0 --fol-select=8 --fol-awr=1:2 --fol-age-depth=1", 0.0},
   {"sup-sine-urr2", "--fof-sup=1 --fof-sup-only=sup-sine --formula-sine-tolerance=2.2 --formula-sine-depth=1 --formula-sine-generality=8 --fol-der=1 --fol-sos=2 --fol-select=4 --fol-fsr=1 --fol-urr=2 --fol-br=0 --fol-awr=1:16 --fol-avatar=1", 0.0},
   {"sup-sine-rev", "--fof-sup=1 --fof-sup-only=sup-sine --formula-sine-tolerance=1.0 --formula-sine-depth=2 --formula-sine-generality=10 --fol-discount=1 --fol-select=8 --fol-rev-pol=1 --fol-sos=2 --fol-spb=2 --fol-nwc=20 --fol-kws=1 --fol-awr=1:1 --fol-age-depth=1 --fol-avatar=1 --fol-fsr=1", 0.0},
   {"sup-tfa-native", "--fof-sup=1 --fof-sup-only=vamp --tff-guards=2 --tfa-axioms=1", 0.0},
@@ -543,7 +546,9 @@ static const SeqSlice SEQ_REST[] = {
   {"sup-noax", 4.0},
   {"tgt-fold", 1.0},
   {"sup-sine-urr", 4.0},
-  {"sup-sine-inc", 24.0},
+  {"sup-sine-tgt", 8.0},
+  {"sup-sine-inc", 16.0},
+  {"sup-unfold", 8.0},
   {"sup-lpo-sos", 18.0},
   {"sup-sine-rev", 48.0},
   {"fof-avatar", 1.0},
@@ -583,7 +588,8 @@ static const SeqSlice SEQ_TFF[] = {
   {"sup-pred", 2.0},
   {"sup-native-sine", 32.0},
   {"sup-native-sos", 28.0},
-  {"fmb", 32.0},
+  {"sup-native-s2a", 16.0},
+  {"fmb", 48.0},
   {"sup-grd-sac", 4.0},
   {"sup-native", 16.0},
   {"sup-grd", 4.0},
@@ -722,6 +728,12 @@ static int sched_sequence(const char *file, double wall, int *order, double *cap
       continue;
     }
     if ((!has_inc || !is_fof) && strcmp(seq[k].lane, "sup-sine-inc") == 0) {
+      continue;
+    }
+    if ((!large_in || !is_fof) && strcmp(seq[k].lane, "sup-sine-tgt") == 0) {
+      continue;
+    }
+    if ((huge_in || !is_fof) && strcmp(seq[k].lane, "sup-unfold") == 0) {
       continue;
     }
     if (large_in && is_fof &&

@@ -86,6 +86,9 @@ static void pc_sym_reset(void) {
 // contiguous label range at the start of tp_fof_load.
 static char **g_te_native_eq = NULL;
 static int    g_te_native_neq = 0;
+static char **g_te_native_fun_name = NULL;
+static int   *g_te_native_fun_eq = NULL;
+static int    g_te_native_nfun = 0;
 
 static void tff_native_reset(void) {
   for (int i = 0; i < g_te_native_neq; i++) {
@@ -94,7 +97,32 @@ static void tff_native_reset(void) {
   free(g_te_native_eq);
   g_te_native_eq = NULL;
   g_te_native_neq = 0;
+  for (int i = 0; i < g_te_native_nfun; i++) {
+    free(g_te_native_fun_name[i]);
+  }
+  free(g_te_native_fun_name);
+  free(g_te_native_fun_eq);
+  g_te_native_fun_name = NULL;
+  g_te_native_fun_eq = NULL;
+  g_te_native_nfun = 0;
   fol_set_tyeq_range(0u, 0u);
+}
+
+static const char *tff_native_fun_eq_name(const char *fun_name) {
+  if (fun_name == NULL || g_te_native_nfun <= 0) {
+    return NULL;
+  }
+  for (int i = 0; i < g_te_native_nfun; i++) {
+    if (g_te_native_fun_name[i] != NULL &&
+        strcmp(g_te_native_fun_name[i], fun_name) == 0) {
+      int eq_ix = g_te_native_fun_eq[i];
+      if (eq_ix >= 0 && eq_ix < g_te_native_neq) {
+        return g_te_native_eq[eq_ix];
+      }
+      return NULL;
+    }
+  }
+  return NULL;
 }
 // Label of an already-seen name, or PC_NOT_FOUND (never interned).
 static u32 pc_lookup_n(const char *name, size_t n) {

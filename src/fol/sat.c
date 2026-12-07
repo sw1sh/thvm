@@ -5276,6 +5276,259 @@ static u8 cnf_is_func_def_side(Term lhs, Term rhs, u32 *lab_out) {
   return 1u;
 }
 
+static u8 cnf_term_is_ground(Term t, u32 depth) {
+  if (depth > 64u) {
+    return 0u;
+  }
+  if (term_tag(t) == TAG_FVR) {
+    return 0u;
+  }
+  if (term_tag(t) != TAG_CTR) {
+    return 1u;
+  }
+  u32 n = term_ctr_n(t);
+  for (u32 i = 0u; i < n; i++) {
+    if (!cnf_term_is_ground(term_ctr_at(t, i), depth + 1u)) {
+      return 0u;
+    }
+  }
+  return 1u;
+}
+
+static u8 cnf_term_ground_eq(Term a, Term b, u32 depth) {
+  if (a == b) {
+    return 1u;
+  }
+  if (depth > 64u || term_tag(a) != term_tag(b)) {
+    return 0u;
+  }
+  if (term_tag(a) != TAG_CTR) {
+    return 0u;
+  }
+  u32 n = term_ctr_n(a);
+  if (term_ext(a) != term_ext(b) || n != term_ctr_n(b)) {
+    return 0u;
+  }
+  for (u32 i = 0u; i < n; i++) {
+    if (!cnf_term_ground_eq(term_ctr_at(a, i), term_ctr_at(b, i), depth + 1u)) {
+      return 0u;
+    }
+  }
+  return 1u;
+}
+
+// Propagate unconditional ground non-equality unit clauses across the loaded
+// clause set before definition unfolding / saturation: unit-subsume clauses
+// sharing the same literal, and trace-resolve opposite literals as
+// FOL_INF_RESOLVE so propositional switches unlock unit function definitions.
+fn u32 cnf_unit_prop_inputs(CnfState *s) {
+  if (s == NULL || s->status != ATP_RUNNING || s->n < 2u) {
+    return 0u;
+  }
+  u32 total = 0u;
+  for (u32 pass = 0u; pass < 8u && s->status == ATP_RUNNING; pass++) {
+    u32 u_ids[512];
+    Term u_atoms[512];
+    u8 u_signs[512];
+    u32 n_units = 0u;
+    u32 n_snap = s->n;
+    for (u32 i = 0u; i < n_snap && n_units < 512u; i++) {
+      const FolClause *c = s->clauses[i];
+      if (c == NULL || s->cassume[i] != 0u || c->n_lits != 1u) {
+        continue;
+      }
+      Term atom = c->lits[0].atom;
+      if (fol_atom_is_eq(atom) || !cnf_term_is_ground(atom, 0u)) {
+        continue;
+      }
+      u_ids[n_units] = i;
+      u_atoms[n_units] = atom;
+      u_signs[n_units] = c->lits[0].sign;
+      n_units++;
+    }
+    if (n_units == 0u) {
+      break;
+    }
+    u32 pass_edits = 0u;
+    for (u32 i = 0u; i < n_snap && s->status == ATP_RUNNING; i++) {
+      u32 cur_id = i;
+      for (u32 step = 0u; step < 32u && s->status == ATP_RUNNING; step++) {
+        const FolClause *c = s->clauses[cur_id];
+        if (c == NULL || s->cassume[cur_id] != 0u) {
+          break;
+        }
+        int hit_lit = -1;
+        u32 hit_uid = 0u;
+        u8 subsumed = 0u;
+        for (u32 li = 0u; li < c->n_lits && !subsumed && hit_lit < 0; li++) {
+          Term a = c->lits[li].atom;
+          if (fol_atom_is_eq(a)) {
+            continue;
+          }
+          u8 sgn = c->lits[li].sign;
+          for (u32 u = 0u; u < n_units; u++) {
+            if (u_ids[u] == cur_id || s->clauses[u_ids[u]] == NULL) {
+              continue;
+            }
+            if (cnf_term_ground_eq(a, u_atoms[u], 0u)) {
+              if (sgn == u_signs[u]) {
+                subsumed = 1u;
+              } else {
+                hit_lit = (int)li;
+                hit_uid = u_ids[u];
+              }
+              break;
+            }
+          }
+        }
+        if (subsumed) {
+          cnf_retire(s, cur_id);
+          pass_edits++;
+          total++;
+          break;
+        }
+        if (hit_lit < 0) {
+          break;
+        }
+        u32 nl = c->n_lits - 1u;
+        FolClause *rew = fol_clause_new(nl);
+        if (rew == NULL) {
+          break;
+        }
+        u32 out_i = 0u;
+        for (u32 li = 0u; li < c->n_lits; li++) {
+          if ((int)li != hit_lit) {
+            rew->lits[out_i++] = c->lits[li];
+          }
+        }
+        u8 was_picked = s->cpicked[cur_id];
+        u8 was_goal = (u8)(s->cgoal[cur_id] || s->cgoal[hit_uid]);
+        cnf_retire(s, cur_id);
+        pass_edits++;
+        total++;
+        if (nl == 0u) {
+          cnf_empty_derived(s, rew, FOL_INF_RESOLVE, cur_id, hit_uid);
+          return total;
+        }
+        fol_clause_canon_vars(rew);
+        fol_clause_dedup(rew);
+        if (fol_is_tautology(rew)) {
+          fol_clause_free(rew);
+          break;
+        }
+        i32 nid = cnf_add_clause_traced(s, rew, FOL_INF_RESOLVE, cur_id, hit_uid);
+        if (nid < 0) {
+          fol_clause_free(rew);
+          break;
+        }
+        u32 uid = (u32)nid;
+        s->cage[uid] = 0u;
+        if (was_picked) {
+          s->cgoal[uid] = was_goal;
+          s->cpicked[uid] = 1u;
+        }
+        if (cnf_strip_trivial_stored(s, &uid)) {
+          if (s->status != ATP_RUNNING) {
+            return total;
+          }
+          break;
+        }
+        if (was_picked) {
+          if (s->discount) {
+            cnf_idx_sub_insert(s, uid);
+          }
+          cnf_activate_clause(s, uid);
+        }
+        cur_id = uid;
+      }
+    }
+    if (pass_edits == 0u) {
+      break;
+    }
+  }
+  cnf_flush_deferred(s);
+  return total;
+}
+
+// Eliminate clauses containing a pure non-equality predicate literal (a
+// predicate appearing with only one polarity across all live clauses).
+// Equisatisfiable for refutation; retired clauses are never cited in proofs.
+fn u32 cnf_pure_elim_inputs(CnfState *s) {
+  if (s == NULL || s->status != ATP_RUNNING || s->n < 2u) {
+    return 0u;
+  }
+  u32 max_lab = 0u;
+  for (u32 i = 0u; i < s->n; i++) {
+    const FolClause *c = s->clauses[i];
+    if (c == NULL) {
+      continue;
+    }
+    for (u32 li = 0u; li < c->n_lits; li++) {
+      Term a = c->lits[li].atom;
+      if (term_tag(a) == TAG_CTR && term_ext(a) > max_lab) {
+        max_lab = term_ext(a);
+      }
+    }
+  }
+  if (max_lab >= (1u << 20)) {
+    return 0u;
+  }
+  u8 *pol = (u8 *)calloc((size_t)max_lab + 1u, 1u);
+  if (pol == NULL) {
+    return 0u;
+  }
+  u32 total = 0u;
+  for (u32 pass = 0u; pass < 8u && s->status == ATP_RUNNING; pass++) {
+    memset(pol, 0, (size_t)max_lab + 1u);
+    for (u32 i = 0u; i < s->n; i++) {
+      const FolClause *c = s->clauses[i];
+      if (c == NULL) {
+        continue;
+      }
+      for (u32 li = 0u; li < c->n_lits; li++) {
+        Term a = c->lits[li].atom;
+        if (term_tag(a) != TAG_CTR || fol_atom_is_eq(a)) {
+          continue;
+        }
+        u32 lab = term_ext(a);
+        if (lab <= max_lab) {
+          pol[lab] |= (u8)(c->lits[li].sign ? 2u : 1u);
+        }
+      }
+    }
+    u32 retired = 0u;
+    for (u32 i = 0u; i < s->n; i++) {
+      const FolClause *c = s->clauses[i];
+      if (c == NULL || s->cassume[i] != 0u) {
+        continue;
+      }
+      u8 is_pure = 0u;
+      for (u32 li = 0u; li < c->n_lits; li++) {
+        Term a = c->lits[li].atom;
+        if (term_tag(a) != TAG_CTR || fol_atom_is_eq(a)) {
+          continue;
+        }
+        u32 lab = term_ext(a);
+        if (lab <= max_lab && (pol[lab] == 1u || pol[lab] == 2u)) {
+          is_pure = 1u;
+          break;
+        }
+      }
+      if (is_pure) {
+        cnf_retire(s, i);
+        retired++;
+        total++;
+      }
+    }
+    if (retired == 0u) {
+      break;
+    }
+  }
+  free(pol);
+  cnf_flush_deferred(s);
+  return total;
+}
+
 // Unfold non-recursive function definitions f(X1..Xn) = rhs across the input
 // clause set before saturation, recording every rewrite as a traced
 // FOL_INF_DEMOD step regardless of term ordering orientation. Retires pure
@@ -5407,6 +5660,116 @@ fn u32 cnf_unfold_definitions(CnfState *s) {
     }
     if (pass_unfolds == 0u) break;
   }
+  cnf_flush_deferred(s);
+  return total;
+}
+
+// Fold ground subterm definitions (Twee goal transformation, Vampire
+// definition_folding) bottom-up across all loaded input clauses before
+// saturation begins, tracing each rewrite as FOL_INF_DEMOD.
+fn u32 cnf_fold_tgt_defs(CnfState *s, const i32 *def_cids, u32 n_defs) {
+  if (s == NULL || def_cids == NULL || n_defs == 0u || s->status != ATP_RUNNING) {
+    return 0u;
+  }
+  u32 max_def = 0u;
+  for (u32 k = 0u; k < n_defs; k++) {
+    if (def_cids[k] >= 0 && (u32)def_cids[k] > max_def) {
+      max_def = (u32)def_cids[k];
+    }
+  }
+  u8 *is_def = (u8 *)calloc((size_t)max_def + 1u, 1u);
+  if (is_def == NULL) {
+    return 0u;
+  }
+  for (u32 k = 0u; k < n_defs; k++) {
+    if (def_cids[k] >= 0) {
+      is_def[(u32)def_cids[k]] = 1u;
+    }
+  }
+  u32 total = 0u;
+  for (u32 k = 0u; k < n_defs && s->status == ATP_RUNNING; k++) {
+    if (def_cids[k] < 0) {
+      continue;
+    }
+    u32 def_id = (u32)def_cids[k];
+    FolClause *dc = (def_id < s->n) ? s->clauses[def_id] : NULL;
+    if (dc == NULL || dc->n_lits != 1u || dc->lits[0].sign != 0u ||
+        !fol_atom_is_eq(dc->lits[0].atom)) {
+      continue;
+    }
+    Term plhs = term_ctr_at(dc->lits[0].atom, 0u);
+    Term prhs = term_ctr_at(dc->lits[0].atom, 1u);
+    if (term_tag(plhs) != TAG_CTR) {
+      continue;
+    }
+    u32 root_lab = term_ext(plhs);
+    u32 n_snap = s->n;
+    for (u32 i = 0u; i < n_snap && s->status == ATP_RUNNING; i++) {
+      if (i <= max_def && is_def[i]) {
+        continue;
+      }
+      if (s->clauses[i] == NULL || !cnf_clause_has_label(s->clauses[i], root_lab)) {
+        continue;
+      }
+      if (cnf_late_tick()) {
+        s->status = ATP_ABORTED;
+        break;
+      }
+      u32 cur_id = i;
+      for (u32 step = 0u; step < 64u && s->status == ATP_RUNNING; step++) {
+        if (s->clauses[cur_id] == NULL) {
+          break;
+        }
+        u64 mark = HEAP_NEXT, gc_snap = gc_count(), kbo_snap = cnf_kbo_call_count();
+        FolClause *rew = cnf_demodulate_pre(s, plhs, prhs, s->clauses[cur_id]);
+        if (rew == NULL) {
+          cnf_reclaim(mark, gc_snap, kbo_snap);
+          break;
+        }
+        fol_clause_canon_vars(rew);
+        fol_clause_dedup(rew);
+        u8 was_picked = s->cpicked[cur_id];
+        u8 was_goal = s->cgoal[cur_id];
+        cnf_retire(s, cur_id);
+        total++;
+        if (fol_clause_is_empty(rew)) {
+          cnf_empty_derived(s, rew, FOL_INF_DEMOD, def_id, cur_id);
+          free(is_def);
+          return total;
+        }
+        if (fol_is_tautology(rew)) {
+          fol_clause_free(rew);
+          break;
+        }
+        i32 nid = cnf_add_clause_traced(s, rew, FOL_INF_DEMOD, def_id, cur_id);
+        if (nid < 0) {
+          fol_clause_free(rew);
+          break;
+        }
+        u32 uid = (u32)nid;
+        s->cage[uid] = 0u;
+        if (was_picked) {
+          s->cgoal[uid] = was_goal;
+          s->cpicked[uid] = 1u;
+        }
+        if (cnf_strip_trivial_stored(s, &uid)) {
+          if (s->status != ATP_RUNNING) {
+            free(is_def);
+            return total;
+          }
+          break;
+        }
+        if (was_picked) {
+          if (s->discount) {
+            cnf_idx_sub_insert(s, uid);
+          }
+          cnf_activate_clause(s, uid);
+        }
+        cur_id = uid;
+      }
+    }
+  }
+  free(is_def);
   cnf_flush_deferred(s);
   return total;
 }

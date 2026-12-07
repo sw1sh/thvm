@@ -262,17 +262,28 @@ allocating SAT guards (matching Vampire's `sac=on`). Both
 options default to `Automatic` and use the strategy's settings. Providing
 either option with an automatic strategy selects `"Resolution"`.
 
-`"DefinitionUnfolding" -> True` unfolds non-recursive function definitions
+`"DefinitionUnfolding" -> True` prunes unused propositional equivalences,
+propagates ground unit clauses (traced as resolution), eliminates pure
+non-equality predicates, and unfolds non-recursive function definitions
 `f(X1, ..., Xn) = rhs` across the input clauses before saturation and
 records every rewrite as a demodulation step, avoiding term-ordering
 traps where `rhs` is heavier than `f(X1, ..., Xn)`.
 `"GoalSubtermDefinitions" -> True` applies Twee goal transformation in the
-clausal engine, introducing minimal-precedence unit definitions `t = sk_k`
-for distinct ground compound subterms occurring in goal clauses (emitted as
+clausal engine, introducing born-inter-reduced minimal-precedence unit
+definitions `t = sk_k` for distinct ground compound subterms occurring in goal
+clauses (including native TF0 sort-indexed equality) and folding them bottom-up
+across loaded clauses via traced demodulation steps (emitted as
 `introduced(definition)` leaves) so matching subterms demodulate immediately.
 `"Condensation" -> True` (CLI `--fol-cond=1`) iteratively replaces a clause
 by a strictly shorter factor that subsumes it, recording each reduction as a
 standard factoring step.
+`"GoalTier" -> False` (CLI `--fol-goal-tier=0`) disables the conjecture-ancestry
+priority tier so non-conjecture axioms and goal-derived clauses compete
+uniformly on weight and age.
+`"SInEToAge"` (`True`, `False`, or an integer coefficient `0..255`, CLI
+`--s2a=N`) computes per-symbol SInE relevance levels over the clausified
+problem and postpones goal-distant clauses in the age queue by adding
+`N * sineLevel` to their effective age (Vampire's `sine_to_age`).
 `"LimitedResourceStrategy" -> True` discards passive clauses estimated to
 be unreachable before the time limit. `"SaturationLoop"` chooses `"Discount"`
 or `"Otter"`. `"AgeWeightRatio" -> {age, weight}` sets the ratio of age

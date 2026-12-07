@@ -876,6 +876,16 @@ static int prepass_emit_c(FILE *out, CnfState *s, u32 id, u8 *done,
   if (t->rule == FOL_INF_INPUT) {
     int k = (id2cnf != NULL && id < (u32)map_cap) ? id2cnf[id] : -1;
     if (k <= -2) {
+      for (u32 j = 0u; j < id; j++) {
+        if ((int)j < map_cap && id2cnf[j] <= -2 && !done[j]) {
+          u32 dep_lab = FOL_LAB_SKOLEM_BASE + (u32)(-2 - id2cnf[j]);
+          if (cnf_clause_has_label(c, dep_lab)) {
+            if (!prepass_emit_c(out, s, j, done, id2cnf, map_cap, def_done, depth + 1u)) {
+              return 0;
+            }
+          }
+        }
+      }
       u32 sk_id = (u32)(-2 - k);
       char *txt = prov_clause_text(c);
       if (txt == NULL) return 0;
@@ -1700,7 +1710,7 @@ typedef struct {
   const AtpSineOptions *sine;
 } FofRelevance;
 
-static const AtpSineOptions FOF_SINE_DEFAULT = {3.0f, 2u, 8u};
+static const AtpSineOptions FOF_SINE_DEFAULT = {3.0f, 2u, 8u, 0u};
 
 static long fof_env_long(const char *name, long dflt) {
   const char *e = getenv(name);
@@ -1762,6 +1772,9 @@ static void fof_apply_cli_overrides(FofPpCfg *c) {
   }
   if (getenv("THVM_FOL_DISCOUNT") != NULL) {
     c->discount = fof_env_long("THVM_FOL_DISCOUNT", c->discount) != 0;
+  }
+  if (getenv("THVM_FOL_GOAL_TIER") != NULL) {
+    c->goal_tier = (int)fof_env_long("THVM_FOL_GOAL_TIER", c->goal_tier);
   }
   if (getenv("THVM_FOL_UNFOLD_DEFS") != NULL) {
     c->unfold_defs = fof_env_long("THVM_FOL_UNFOLD_DEFS", c->unfold_defs) != 0;
@@ -1921,7 +1934,7 @@ static int fof_sat_claim(const CnfState *s, u8 whole, u32 steps,
 // in bottom-up order.  Each subterm t gets a fresh minimal-precedence constant
 // sk_k and unit positive definition t = sk_k, emitted as introduced(definition).
 
-enum { FOF_TGT_MAX = 64 };
+enum { FOF_TGT_MAX = 256 };
 
 static int fof_tgt_term_eq(Term a, Term b, u32 depth) {
   if (a == b) {
@@ -1945,8 +1958,27 @@ static int fof_tgt_term_eq(Term a, Term b, u32 depth) {
   return 1;
 }
 
+static u32 fof_tgt_eq_lab_for(u32 lab) {
+  if (g_te_native_neq == 0) {
+    return FOL_LAB_EQ;
+  }
+  int ix = pc_ix_of(lab);
+  if (ix < 0 || ix >= pc_nsyms || pc_sym[ix] == NULL) {
+    return PC_NOT_FOUND;
+  }
+  const char *eq_name = tff_native_fun_eq_name(pc_sym[ix]);
+  if (eq_name == NULL) {
+    return PC_NOT_FOUND;
+  }
+  u32 el = pc_lookup_n(eq_name, strlen(eq_name));
+  if (el == PC_NOT_FOUND || !fol_label_is_eq(el)) {
+    return PC_NOT_FOUND;
+  }
+  return el;
+}
+
 // Returns 1 if t is ground (contains no TAG_FVR) within depth cap.
-static int fof_tgt_collect_term(Term t, Term *out, u32 *nout, u32 depth) {
+static int fof_tgt_collect_term(Term t, Term *out, u32 *out_eq, u32 *nout, u32 depth) {
   if (depth > 64u) {
     return 0;
   }
@@ -1957,17 +1989,21 @@ static int fof_tgt_collect_term(Term t, Term *out, u32 *nout, u32 depth) {
     return 1;
   }
   u32 lab = term_ext(t);
-  if (lab == FOL_LAB_EQ || lab == PC_LAB_TRUE || lab == PC_LAB_FALSE) {
+  if (fol_label_is_eq(lab) || lab == PC_LAB_TRUE || lab == PC_LAB_FALSE) {
     return 0;
   }
   u32 n = term_ctr_n(t);
   int ground = 1;
   for (u32 i = 0; i < n; i++) {
-    if (!fof_tgt_collect_term(term_ctr_at(t, i), out, nout, depth + 1u)) {
+    if (!fof_tgt_collect_term(term_ctr_at(t, i), out, out_eq, nout, depth + 1u)) {
       ground = 0;
     }
   }
   if (!ground || n == 0u || *nout >= FOF_TGT_MAX) {
+    return ground;
+  }
+  u32 eq_lab = fof_tgt_eq_lab_for(lab);
+  if (eq_lab == PC_NOT_FOUND) {
     return ground;
   }
   for (u32 i = 0; i < *nout; i++) {
@@ -1975,12 +2011,41 @@ static int fof_tgt_collect_term(Term t, Term *out, u32 *nout, u32 depth) {
       return 1;
     }
   }
-  out[(*nout)++] = t;
+  out[*nout] = t;
+  out_eq[*nout] = eq_lab;
+  (*nout)++;
   return 1;
 }
 
+static Term fof_tgt_fold_sub(Term t, const Term *tgt_terms, const u32 *tgt_lab,
+                             u32 k, u32 depth) {
+  if (depth > 64u || term_tag(t) != TAG_CTR) {
+    return t;
+  }
+  for (u32 j = 0u; j < k; j++) {
+    if (fof_tgt_term_eq(t, tgt_terms[j], 0u)) {
+      return term_new_ctr(tgt_lab[j], NULL, 0u);
+    }
+  }
+  u32 n = term_ctr_n(t);
+  if (n == 0u || n > 64u) {
+    return t;
+  }
+  Term kids[64];
+  int changed = 0;
+  for (u32 i = 0u; i < n; i++) {
+    Term a = term_ctr_at(t, i);
+    Term b = fof_tgt_fold_sub(a, tgt_terms, tgt_lab, k, depth + 1u);
+    if (b != a) {
+      changed = 1;
+    }
+    kids[i] = b;
+  }
+  return changed ? term_new_ctr(term_ext(t), kids, n) : t;
+}
+
 static u32 fof_tgt_collect(FolClause **cls, const u8 *ccnj, const u8 *sine_keep,
-                           int ncl, Term *out) {
+                           int ncl, Term *out, u32 *out_eq) {
   int has_pos_eq = 0;
   for (int i = 0; i < ncl && !has_pos_eq; i++) {
     if (sine_keep != NULL && !sine_keep[i]) {
@@ -1988,8 +2053,7 @@ static u32 fof_tgt_collect(FolClause **cls, const u8 *ccnj, const u8 *sine_keep,
     }
     for (u32 j = 0; j < cls[i]->n_lits; j++) {
       Term a = cls[i]->lits[j].atom;
-      if (!cls[i]->lits[j].sign && term_tag(a) == TAG_CTR &&
-          term_ext(a) == FOL_LAB_EQ && term_ctr_n(a) == 2u) {
+      if (!cls[i]->lits[j].sign && fol_atom_is_eq(a)) {
         has_pos_eq = 1;
         break;
       }
@@ -2010,7 +2074,7 @@ static u32 fof_tgt_collect(FolClause **cls, const u8 *ccnj, const u8 *sine_keep,
       }
       u32 n = term_ctr_n(a);
       for (u32 k = 0; k < n && nout < FOF_TGT_MAX; k++) {
-        fof_tgt_collect_term(term_ctr_at(a, k), out, &nout, 0u);
+        fof_tgt_collect_term(term_ctr_at(a, k), out, out_eq, &nout, 0u);
       }
     }
   }
@@ -2037,6 +2101,8 @@ static u32 fof_tgt_collect(FolClause **cls, const u8 *ccnj, const u8 *sine_keep,
 // `ccnj` marks conjecture-descended records: those clauses (and their
 // inference descendants, tracked inside the engine) get the pick-best
 // goal bonus.
+static u8 *fof_unused_prop_def_mask(int ncl, const u8 *sine_keep);
+
 static int fof_clausal_prepass_once(FolClause **cls, const u8 *ccnj, int ncl,
                                     const u8 *sine_keep, u32 budget,
                                     const FofPpCfg *cfg, AtpStatus *st_out) {
@@ -2154,17 +2220,20 @@ static int fof_clausal_prepass_once(FolClause **cls, const u8 *ccnj, int ncl,
   // equality-heavy sets rewrite-storm the term heap.
   u32 sk_mark = g_fol_skolem_next;
   Term tgt_terms[FOF_TGT_MAX];
+  u32  tgt_eq[FOF_TGT_MAX];
   u32  tgt_sk[FOF_TGT_MAX];
   u32  tgt_lab[FOF_TGT_MAX];
+  i32  tgt_cids[FOF_TGT_MAX];
   u32  n_tgt = 0u;
+  u32  n_tgt_added = 0u;
   int  tgt_on = cfg->tgt != 0u;
 #ifndef THVM_TPTP_EMBEDDED
   if (!tgt_on && fof_env_long("THVM_FOL_TGT", 0) != 0) {
     tgt_on = 1;
   }
 #endif
-  if (tgt_on && g_te_native_neq == 0) {
-    u32 ncand = fof_tgt_collect(cls, ccnj, sine_keep, ncl, tgt_terms);
+  if (tgt_on) {
+    u32 ncand = fof_tgt_collect(cls, ccnj, sine_keep, ncl, tgt_terms, tgt_eq);
     for (u32 k = 0; k < ncand; k++) {
       if (FOL_LAB_SKOLEM_BASE + g_fol_skolem_next > (u32)EXT_MASK) {
         break;
@@ -2237,18 +2306,20 @@ static int fof_clausal_prepass_once(FolClause **cls, const u8 *ccnj, int ncl,
   int active_axioms = s->sos_on && (sos_mode == FOF_SOS_ACTIVE_AXIOMS || s->sos_all);
   u8 whole = 1u;
   for (u32 k = 0; k < n_tgt && s->status == ATP_RUNNING; k++) {
-    if (HEAP_NEXT + 8u >= heap_lim) {
+    if (HEAP_NEXT + 128u >= heap_lim) {
       break;
     }
     FolClause *dc = fol_clause_new(1u);
     if (dc == NULL) {
       break;
     }
+    Term folded = fof_tgt_fold_sub(tgt_terms[k], tgt_terms, tgt_lab, k, 0u);
     Term sk_const = term_new_ctr(tgt_lab[k], NULL, 0u);
-    Term eq_kids[2] = { tgt_terms[k], sk_const };
-    dc->lits[0].atom = term_new_ctr(FOL_LAB_EQ, eq_kids, 2u);
+    Term eq_kids[2] = { folded, sk_const };
+    dc->lits[0].atom = term_new_ctr(tgt_eq[k], eq_kids, 2u);
     dc->lits[0].sign = 0u;
     i32 cid = cnf_add_clause_goal(s, dc, 1u);
+    tgt_cids[n_tgt_added++] = cid;
     if (id2cnf != NULL && cid >= id2cap) {
       int nc = 2 * cid + 1;
       int *nm = (int *)realloc(id2cnf, sizeof(int) * (size_t)nc);
@@ -2262,12 +2333,20 @@ static int fof_clausal_prepass_once(FolClause **cls, const u8 *ccnj, int ncl,
       id2cnf[cid] = -2 - (int)tgt_sk[k];
     }
   }
+  int unfold_on = cfg->unfold_defs != 0;
+#ifndef THVM_TPTP_EMBEDDED
+  if (!unfold_on && fof_env_long("THVM_FOL_UNFOLD_DEFS", 0) != 0) {
+    unfold_on = 1;
+  }
+#endif
+  u8 *skip_cl = unfold_on ? fof_unused_prop_def_mask(ncl, sine_keep) : NULL;
   for (int i = 0; i < ncl; i++) {
     if (poll_input && cli_fe_late()) {
       s->status = ATP_ABORTED;
       break;
     }
-    if (sine_keep != NULL && !sine_keep[i]) {   // outside the cone
+    if ((sine_keep != NULL && !sine_keep[i]) ||
+        (skip_cl != NULL && skip_cl[i])) {   // outside the cone / unused def
       whole = 0u;
       continue;
     }
@@ -2282,6 +2361,7 @@ static int fof_clausal_prepass_once(FolClause **cls, const u8 *ccnj, int ncl,
     }
     FolClause *c = fol_clause_new(cls[i]->n_lits);
     if (c == NULL) {
+      free(skip_cl);
       thvm_kbo_set_persist(0u);   // restore the safe per-call default
       cnf_set_wall_deadline(0.0);
       free(kbo_w);
@@ -2322,16 +2402,26 @@ static int fof_clausal_prepass_once(FolClause **cls, const u8 *ccnj, int ncl,
       if (s->status != ATP_RUNNING) break;
     }
   }
+  free(skip_cl);
+  if (s->status == ATP_RUNNING && n_tgt_added > 0u && HEAP_NEXT < heap_lim) {
+    cnf_fold_tgt_defs(s, tgt_cids, n_tgt_added);
+  }
   if (s->status == ATP_RUNNING && s->der && HEAP_NEXT < heap_lim) {
     cnf_der_inputs(s);
   }
   if (s->status == ATP_RUNNING && s->cond_on && HEAP_NEXT < heap_lim) {
     cnf_condense_inputs(s);
   }
-  if (s->status == ATP_RUNNING &&
-      (cfg->unfold_defs || fof_env_long("THVM_FOL_UNFOLD_DEFS", 0) != 0) &&
-      HEAP_NEXT < heap_lim) {
-    cnf_unfold_definitions(s);
+  if (s->status == ATP_RUNNING && unfold_on && HEAP_NEXT < heap_lim) {
+    cnf_unit_prop_inputs(s);
+    if (s->status == ATP_RUNNING && HEAP_NEXT < heap_lim) {
+      if (cnf_pure_elim_inputs(s) > 0u) {
+        whole = 0u;
+      }
+    }
+    if (s->status == ATP_RUNNING && HEAP_NEXT < heap_lim) {
+      cnf_unfold_definitions(s);
+    }
   }
   // cnf_run with a wall guard and a heap guard: paramodulation storms
   // can flood the term arena (PUZ001+1 burned the whole 134M-cell
@@ -3192,6 +3282,86 @@ static int fof_relevance_stop(void *context) {
   return cli_fe_late();
 }
 
+static u8 *fof_unused_prop_def_mask(int ncl, const u8 *sine_keep) {
+  if (g_oe_nform <= 0 || g_oe_form[g_oe_nform - 1].clause_end != ncl ||
+      pc_nsyms <= 0) {
+    return NULL;
+  }
+  u32 count = (u32)g_oe_nform;
+  u32 ns = (u32)pc_nsyms + 1u;
+  u32 *seen = (u32 *)calloc(ns, sizeof(u32));
+  u32 *rec_cnt = (u32 *)calloc(ns, sizeof(u32));
+  u8 *skip = NULL;
+  if (seen == NULL || rec_cnt == NULL) {
+    free(seen);
+    free(rec_cnt);
+    return NULL;
+  }
+  int start = 0;
+  for (u32 r = 0u; r < count; r++) {
+    int end = g_oe_form[r].clause_end;
+    int active = 0;
+    for (int c = start; c < end; c++) {
+      if (sine_keep == NULL || sine_keep[c]) {
+        active = 1;
+        break;
+      }
+    }
+    start = end;
+    if (!active) {
+      continue;
+    }
+    FofRelevanceScan scan = {.seen = seen, .stamp = r + 1u, .ignore_eq = 1};
+    if (!fof_relevance_scan(g_oe_form[r].formula, &scan, 0u)) {
+      free(seen);
+      free(rec_cnt);
+      return NULL;
+    }
+    for (u32 ix = 0u; ix < (u32)pc_nsyms; ix++) {
+      if (seen[ix] == r + 1u) {
+        rec_cnt[ix]++;
+      }
+    }
+  }
+  start = 0;
+  for (u32 r = 0u; r < count; r++) {
+    int end = g_oe_form[r].clause_end;
+    Term f = g_oe_form[r].formula;
+    if (!g_oe_form[r].seed && term_tag(f) == TAG_CTR &&
+        term_ext(f) == PC_LAB_IFF && term_ctr_n(f) == 2u) {
+      Term lhs = term_ctr_at(f, 0u);
+      Term rhs = term_ctr_at(f, 1u);
+      int drop = 0;
+      if (term_tag(lhs) == TAG_CTR && term_ctr_n(lhs) == 0u) {
+        int ix = pc_ix_of(term_ext(lhs));
+        if (ix >= 0 && rec_cnt[ix] == 1u && !cnf_term_has_label(rhs, term_ext(lhs))) {
+          drop = 1;
+        }
+      } else if (term_tag(rhs) == TAG_CTR && term_ctr_n(rhs) == 0u) {
+        int ix = pc_ix_of(term_ext(rhs));
+        if (ix >= 0 && rec_cnt[ix] == 1u && !cnf_term_has_label(lhs, term_ext(rhs))) {
+          drop = 1;
+        }
+      }
+      if (drop) {
+        if (skip == NULL) {
+          skip = (u8 *)calloc((size_t)ncl, 1u);
+          if (skip == NULL) {
+            break;
+          }
+        }
+        for (int c = start; c < end; c++) {
+          skip[c] = 1u;
+        }
+      }
+    }
+    start = end;
+  }
+  free(seen);
+  free(rec_cnt);
+  return skip;
+}
+
 static u8 *fof_formula_relevance(int ncl, u32 mepo_limit,
                                  const AtpSineOptions *sine) {
   u32 count = (u32)g_oe_nform;
@@ -3466,8 +3636,8 @@ static const FofPpCfg FOF_SUP_VAMP_SINE[] = {
    .discount = 1, .fsr = 1, .age_depth = 1, .awr_age = 1, .awr_wt = 50, .nwc10 = 20u,
    .goal_tier = -1, .sine = -1, .share = 0.10},
 };
-static const AtpSineOptions FOF_SINE_URR1 = {1.5f, 1u, 0u};
-static const AtpSineOptions FOF_SINE_URR2 = {2.2f, 1u, 8u};
+static const AtpSineOptions FOF_SINE_URR1 = {1.5f, 1u, 0u, 0u};
+static const AtpSineOptions FOF_SINE_URR2 = {2.2f, 1u, 8u, 0u};
 static const FofPpCfg FOF_SUP_SINE_URR[] = {
   {.name = "vamp-urr1", .select = CNF_SELECT_NEG_EQ_LARGEST, .avatar = 1, .sup = 1,
    .discount = 1, .fsr = 1, .der = 1, .urr = 2, .no_br = 1, .sos = FOF_SOS_ACTIVE_AXIOMS,

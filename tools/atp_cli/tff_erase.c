@@ -1974,6 +1974,26 @@ __attribute__((noinline)) static void te_run(const char *text, FofRelevance rele
       }
       *i10_sm_slot(&g_te_eq_map, s) = i + 1;
     }
+    if (g_te_funs.n > 0) {
+      g_te_native_fun_name = (char **)calloc((size_t)g_te_funs.n, sizeof(char *));
+      g_te_native_fun_eq = (int *)calloc((size_t)g_te_funs.n, sizeof(int));
+      if (g_te_native_fun_name != NULL && g_te_native_fun_eq != NULL) {
+        int nf = 0;
+        for (int i = 0; i < g_te_funs.n; i++) {
+          const TeSym *fs = (const TeSym *)g_te_funs.v[i];
+          int eq_slot = *i10_sm_slot(&g_te_eq_map, fs->res);
+          if (eq_slot > 0 && fs->name != NULL) {
+            char *dup = strdup(fs->name);
+            if (dup != NULL) {
+              g_te_native_fun_name[nf] = dup;
+              g_te_native_fun_eq[nf] = eq_slot - 1;
+              nf++;
+            }
+          }
+        }
+        g_te_native_nfun = nf;
+      }
+    }
   } else {
     g_te_guards = (gmode == 1 && !g_te_free_naked && domains.tag == NULL) ? 1 : 0;
   }

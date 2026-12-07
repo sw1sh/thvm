@@ -567,7 +567,7 @@ atpClausalArguments[method_, maxSteps_] /; atpCompletionMethodQ[method] := atpCo
 
 atpClausalArguments[method_, _] := Module[{
     fsr, sos, order, relevance, mepo, sine = None, limit, strategy,
-    unfold, lrs, loop, bsr, urr, der, br, revPol, kws, ageQueue, nwc, fdMode, bdMode, sac, tgt, cond, sineInc, arithAx, sortEnc,
+    unfold, lrs, loop, bsr, urr, der, br, revPol, kws, ageQueue, nwc, fdMode, bdMode, sac, tgt, cond, goalTier, s2a, sineInc, arithAx, sortEnc,
     awr, flags = 0, clausalFlags = 0, awrAge = 0, awrWt = 0, extended = None, args
 },
     fsr = Switch[atpMethodSubopt[method, "ForwardSubsumptionResolution", Automatic],
@@ -726,6 +726,22 @@ atpClausalArguments[method_, _] := Module[{
             Throw[atpFailure[TFindProof::clausalorder, "Condensation", cond], "TATPError"]
         ];
         If[ TrueQ[cond], flags = BitOr[flags, BitShiftLeft[1, 36]]];
+    ];
+    goalTier = atpMethodSubopt[method, "GoalTier", Automatic];
+    If[ goalTier =!= Automatic,
+        If[ ! BooleanQ[goalTier] || Replace[method, {name_, ___} :> name] =!= "Clausal",
+            Throw[atpFailure[TFindProof::clausalorder, "GoalTier", goalTier], "TATPError"]
+        ];
+        flags = BitOr[flags, BitShiftLeft[If[TrueQ[goalTier], 2, 1], 38]];
+    ];
+    s2a = atpMethodSubopt[method, "SInEToAge", Automatic];
+    If[ s2a =!= Automatic,
+        With[{c = Switch[s2a, False | None, 0, True, 1, _Integer /; 0 <= s2a <= 255, s2a, _, -1]},
+            If[ c < 0 || Replace[method, {name_, ___} :> name] =!= "Clausal",
+                Throw[atpFailure[TFindProof::clausalorder, "SInEToAge", s2a], "TATPError"]
+            ];
+            If[ c > 0, flags = BitOr[flags, BitShiftLeft[c, 40]]];
+        ];
     ];
     clausalFlags = flags;
     sineInc = atpMethodSubopt[method, "FormulaSInEIncluded", Automatic];
