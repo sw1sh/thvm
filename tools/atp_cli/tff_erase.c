@@ -1032,20 +1032,45 @@ static const char *ta_guard_schema(TpBuf *body, const char *text, const char *ta
   return tp_skip_blank(strchr(close, ':') + 1);
 }
 
+// Arithmetic theory axiom mode: 0 = all (default), 1 = order/successor only,
+// 2 = none (ground evaluation only, Vampire -tha off).
+static int g_tfa_axiom_mode = 0;
+
+static int ta_axiom_mode(void) {
+#ifndef THVM_TPTP_EMBEDDED
+  const char *e = getenv("THVM_TFA_AXIOMS");
+  if (e != NULL && e[0] != '\0') {
+    int v = atoi(e);
+    if (v >= 0 && v <= 2) {
+      return v;
+    }
+  }
+#endif
+  return g_tfa_axiom_mode;
+}
+
 static void ta_put_axioms(TpBuf *b, int s, const TeArithmeticDomains *domains) {
+  int mode = ta_axiom_mode();
+  if (mode == 2) {
+    return;
+  }
   const int *h = g_ta_has[s];
   int need[TA_NEED_TRUNC + 1];
-  need[TA_NEED_CORE] = 1;
+  memset(need, 0, sizeof need);
+  need[TA_NEED_ORDER] = 1;
   need[TA_NEED_INT] = (s == TA_INT);
-  need[TA_NEED_QUOT] = h[TA_QUOT];
-  need[TA_NEED_QE] = h[TA_QE] || h[TA_RE];
-  need[TA_NEED_QT] = h[TA_QT] || h[TA_RT];
-  need[TA_NEED_QF] = h[TA_QF] || h[TA_RF];
-  need[TA_NEED_MUL] = h[TA_PROD] || need[TA_NEED_QUOT] || need[TA_NEED_QE] ||
-                      need[TA_NEED_QT] || need[TA_NEED_QF];
-  need[TA_NEED_FLOOR] = h[TA_FLOOR];
-  need[TA_NEED_CEIL] = h[TA_CEIL];
-  need[TA_NEED_TRUNC] = h[TA_TRUNC];
+  if (mode == 0) {
+    need[TA_NEED_CORE] = 1;
+    need[TA_NEED_QUOT] = h[TA_QUOT];
+    need[TA_NEED_QE] = h[TA_QE] || h[TA_RE];
+    need[TA_NEED_QT] = h[TA_QT] || h[TA_RT];
+    need[TA_NEED_QF] = h[TA_QF] || h[TA_RF];
+    need[TA_NEED_MUL] = h[TA_PROD] || need[TA_NEED_QUOT] || need[TA_NEED_QE] ||
+                        need[TA_NEED_QT] || need[TA_NEED_QF];
+    need[TA_NEED_FLOOR] = h[TA_FLOOR];
+    need[TA_NEED_CEIL] = h[TA_CEIL];
+    need[TA_NEED_TRUNC] = h[TA_TRUNC];
+  }
   for (size_t i = 0; i < sizeof k_ta_axioms / sizeof k_ta_axioms[0]; i++) {
     const TaAxiom *ax = &k_ta_axioms[i];
     if (!need[ax->need]) {
@@ -1347,7 +1372,9 @@ __attribute__((noinline)) static void te_run(const char *text, FofRelevance rele
   for (int s = 0; s < TA_NSORTS; s++) {
     if (g_ta_theory[s] || domains.type[s] != NULL) {
       ta_put_axioms(&g_te_out, s, &domains);
-      ta_put_facts(&g_te_out, s);
+      if (ta_axiom_mode() == 0) {
+        ta_put_facts(&g_te_out, s);
+      }
     }
   }
   if (domains.tag != NULL) {

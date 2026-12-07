@@ -567,7 +567,8 @@ atpClausalArguments[method_, maxSteps_] /; atpCompletionMethodQ[method] := atpCo
 
 atpClausalArguments[method_, _] := Module[{
     fsr, sos, order, relevance, mepo, sine = None, limit, strategy,
-    unfold, lrs, loop, bsr, urr, der, br, revPol, kws, ageQueue, nwc, awr, flags = 0, awrAge = 0, awrWt = 0, extended = None, args
+    unfold, lrs, loop, bsr, urr, der, br, revPol, kws, ageQueue, nwc, fdMode, bdMode, arithAx,
+    awr, flags = 0, clausalFlags = 0, awrAge = 0, awrWt = 0, extended = None, args
 },
     fsr = Switch[atpMethodSubopt[method, "ForwardSubsumptionResolution", Automatic],
         Automatic, Automatic, False, 0, True, 1, "Discount", 2,
@@ -687,6 +688,34 @@ atpClausalArguments[method_, _] := Module[{
             flags = BitOr[flags, BitShiftLeft[Round[10. v], 14]];
         ];
     ];
+    fdMode = atpMethodSubopt[method, "ForwardDemodulation", Automatic];
+    If[ fdMode =!= Automatic,
+        With[{m = Switch[fdMode, "All" | True, 0, "Preordered", 1, "Off" | False | None, 2, _, -1]},
+            If[ m < 0 || Replace[method, {name_, ___} :> name] =!= "Clausal",
+                Throw[atpFailure[TFindProof::clausalorder, "ForwardDemodulation", fdMode], "TATPError"]
+            ];
+            flags = BitOr[flags, BitShiftLeft[m, 26]];
+        ];
+    ];
+    bdMode = atpMethodSubopt[method, "BackwardDemodulation", Automatic];
+    If[ bdMode =!= Automatic,
+        With[{m = Switch[bdMode, "All" | True, 0, "Preordered", 1, "Off" | False | None, 2, _, -1]},
+            If[ m < 0 || Replace[method, {name_, ___} :> name] =!= "Clausal",
+                Throw[atpFailure[TFindProof::clausalorder, "BackwardDemodulation", bdMode], "TATPError"]
+            ];
+            flags = BitOr[flags, BitShiftLeft[m, 28]];
+        ];
+    ];
+    clausalFlags = flags;
+    arithAx = atpMethodSubopt[method, "ArithmeticAxioms", Automatic];
+    If[ arithAx =!= Automatic,
+        With[{m = Switch[arithAx, "All", 0, "Order", 1, None | False, 2, _, -1]},
+            If[ m < 0 || Replace[method, {name_, ___} :> name] =!= "Clausal",
+                Throw[atpFailure[TFindProof::clausalorder, "ArithmeticAxioms", arithAx], "TATPError"]
+            ];
+            flags = BitOr[flags, BitShiftLeft[m, 32]];
+        ];
+    ];
     awr = atpMethodSubopt[method, "AgeWeightRatio", Automatic];
     If[ awr =!= Automatic,
         If[ ! MatchQ[awr, {a_Integer, w_Integer} /; 0 <= a <= 4294967295 && 0 <= w <= 4294967295 && (a > 0 || w > 0)] ||
@@ -704,7 +733,12 @@ atpClausalArguments[method_, _] := Module[{
     args = {fsr, If[mepo, Replace[limit, Automatic -> 32], 0], sine, sos, Replace[order, {-1, -1, -1} -> None]};
     Which[
         ListQ[extended],
-            Join[args, {ReplacePart[strategy, 1 -> Max[1, First[strategy]]], extended}],
+            With[{s = If[clausalFlags =!= 0 || awrAge > 0 || awrWt > 0 || strategy =!= {-1, -1, -1},
+                    ReplacePart[strategy, 1 -> Max[1, First[strategy]]],
+                    {0, -1, -1}
+                ]},
+                Join[args, {s, extended}]
+            ],
         strategy =!= {-1, -1, -1},
             Append[args, ReplacePart[strategy, 1 -> Max[1, First[strategy]]]],
         True,
@@ -722,7 +756,7 @@ atpClausalStageMethodQ[method : {"Clausal", rules___Rule}] := With[
         "DefinitionUnfolding", "LimitedResourceStrategy", "SaturationLoop", "AgeWeightRatio",
         "BackwardSubsumptionResolution", "UnitResultingResolution", "DestructiveEqualityResolution",
         "BinaryResolution", "ReversePolarity", "KBOWeightScheme", "AgeQueue",
-        "NonGoalWeightCoefficient"
+        "NonGoalWeightCoefficient", "ForwardDemodulation", "BackwardDemodulation", "ArithmeticAxioms"
     }, keys] && MatchQ[atpMethodSubopt[method, "AxiomRelevance", None],
         None | Automatic | "MePo" | "SInE" | {"SInE", ___}]
 ]

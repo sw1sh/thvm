@@ -3092,6 +3092,8 @@ typedef struct {
   u8          no_br;         // disable non-URR binary resolution (Vampire -br off)
   u8          rev_pol;       // reverse polarity on non-equality literals in selection (Vampire -s)
   u8          age_depth;     // derivation-depth age queue: (age, pri, id) min-heap instead of FIFO
+  u8          fd_mode;       // forward demodulation: 0 all (default), 1 preordered, 2 off
+  u8          bd_mode;       // backward demodulation: 0 all (default), 1 preordered, 2 off
   // Active unit positive equalities (the demod rule list): ids append
   // when such a clause moves to active; slots NULLed by backward
   // subsumption are skipped lazily.
@@ -3339,6 +3341,8 @@ fn void      cnf_set_no_br(CnfState *s, u8 on);
 fn void      cnf_set_rev_pol(CnfState *s, u8 on);
 fn void      cnf_set_age_depth(CnfState *s, u8 on);
 fn void      cnf_set_nwc10(CnfState *s, u32 nwc10);
+fn void      cnf_set_fd(CnfState *s, u8 mode);
+fn void      cnf_set_bd(CnfState *s, u8 mode);
 fn u32       cnf_der_inputs(CnfState *s);
 // Age:weight ratio of given-clause selection: `age` oldest-first picks
 // then `wt` lightest-first picks, repeating.  0:0 restores age_ratio.

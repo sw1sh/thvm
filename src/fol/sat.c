@@ -191,7 +191,7 @@
 static void cnf_idx_teardown(FolIdx *ix);
 static void cnf_idx_disable(CnfState *s);
 static void cnf_backward_subsume(CnfState *s, u32 new_id);
-static u32 cnf_ueq_dirs(const CnfState *s, Term atom);
+static u32 cnf_ueq_dirs_mode(const CnfState *s, Term atom, u8 mode);
 static void cnf_idx_sub_insert(CnfState *s, u32 id);
 static void cnf_retire(CnfState *s, u32 i);
 static void cnf_empty_derived(CnfState *s, FolClause *c, FolInference rule,
@@ -1933,6 +1933,16 @@ fn void cnf_set_nwc10(CnfState *s, u32 nwc10) {
     s->nwc10 = nwc10;
   }
 }
+fn void cnf_set_fd(CnfState *s, u8 mode) {
+  if (s != NULL) {
+    s->fd_mode = (mode <= 2u) ? mode : 0u;
+  }
+}
+fn void cnf_set_bd(CnfState *s, u8 mode) {
+  if (s != NULL) {
+    s->bd_mode = (mode <= 2u) ? mode : 0u;
+  }
+}
 fn void cnf_set_awr(CnfState *s, u32 age, u32 wt) { if (s) { s->awr_age = age; s->awr_wt = wt; } }
 fn void cnf_set_lrs(CnfState *s, u8 on) { if (s) { s->lrs_on = on; s->lrs_wcap = ~0u; } }
 
@@ -3007,7 +3017,7 @@ static void cnf_backward_demod(CnfState *s, u32 new_id) {
   // every target this call considers, though, so rename its lhs/rhs
   // ONCE up front instead of once per (rule, target) attempt.
   Term eq_atom = rule->lits[0].atom;
-  u32 dirs = cnf_ueq_dirs(s, eq_atom);
+  u32 dirs = cnf_ueq_dirs_mode(s, eq_atom, s->bd_mode);
   if (dirs == 0u) return;
   Term lhs[2], rhs[2];
   for (u32 k = 0; k < 2u; k++) {
@@ -4477,18 +4487,28 @@ static void cnf_ueq_push(CnfState *s, u32 id, u32 from) {
 // unorientable equation rewrites both ways (Vampire's demodulation by
 // unorientable equations).  Without an ordering demodulation is
 // unconditional and stays side 0 to side 1.
-static u32 cnf_ueq_dirs(const CnfState *s, Term atom) {
+static u32 cnf_ueq_dirs_mode(const CnfState *s, Term atom, u8 mode) {
+  if (mode >= 2u) return 0u;
   if (!cnf_has_ordering(s)) return 1u;
   Term l = term_ctr_at(atom, 0u), r = term_ctr_at(atom, 1u);
   KboCmp c = cnf_compare(s, l, r);
+  if (mode == 1u) {
+    if (c == KBO_GT && term_tag(l) != TAG_FVR) return 1u;
+    if (c == KBO_LT && term_tag(r) != TAG_FVR) return 2u;
+    return 0u;
+  }
   u32 d = 0u;
   if (c != KBO_LT && term_tag(l) != TAG_FVR) d |= 1u;
   if (c != KBO_GT && term_tag(r) != TAG_FVR) d |= 2u;
   return d;
 }
 
+static u32 cnf_ueq_dirs(const CnfState *s, Term atom) {
+  return cnf_ueq_dirs_mode(s, atom, s->fd_mode);
+}
+
 static void cnf_ueq_register(CnfState *s, u32 id) {
-  u32 d = cnf_ueq_dirs(s, s->clauses[id]->lits[0].atom);
+  u32 d = cnf_ueq_dirs_mode(s, s->clauses[id]->lits[0].atom, s->fd_mode);
   if (d & 1u) cnf_ueq_push(s, id, 0u);
   if (d & 2u) cnf_ueq_push(s, id, 1u);
 }
@@ -4762,7 +4782,7 @@ static void cnf_backward_demod_active_axioms(CnfState *s, u32 rule_id) {
     return;
   }
   Term eq_atom = rule->lits[0].atom;
-  u32 dirs = cnf_ueq_dirs(s, eq_atom);
+  u32 dirs = cnf_ueq_dirs_mode(s, eq_atom, s->bd_mode);
   if (dirs == 0u) return;
   Term lhs[2], rhs[2];
   for (u32 k = 0u; k < 2u; k++) {

@@ -3368,6 +3368,30 @@ int main(void) {
     cnf_free(s);
   }
 
+  TEST_BEGIN("fol/demod-preordered-and-off");
+  {
+    // Unorientable commutativity f(X, Y) = f(Y, X):
+    //   mode 0 (all):        registers both directions (dirs == 3)
+    //   mode 1 (preordered): registers neither direction (dirs == 0)
+    //   mode 2 (off):        registers neither direction (dirs == 0)
+    // Oriented equation f(X, a) = X:
+    //   mode 1 (preordered): registers side 0 -> side 1 (dirs == 1)
+    CnfState *s = cnf_init(64);
+    cnf_set_kbo(s, &skbo);
+    Term comm = pred2(0u, pred2(L_f, v(0), v(1)), pred2(L_f, v(1), v(0)));
+    Term orient = pred2(0u, pred2(L_f, v(0), k(L_a)), v(0));
+    CHECK_EQ(cnf_ueq_dirs_mode(s, comm, 0u), 3u);
+    CHECK_EQ(cnf_ueq_dirs_mode(s, comm, 1u), 0u);
+    CHECK_EQ(cnf_ueq_dirs_mode(s, comm, 2u), 0u);
+    CHECK_EQ(cnf_ueq_dirs_mode(s, orient, 1u), 1u);
+    CHECK_EQ(cnf_ueq_dirs_mode(s, orient, 2u), 0u);
+    cnf_set_fd(s, 1u);
+    cnf_set_bd(s, 2u);
+    CHECK_EQ(s->fd_mode, 1u);
+    CHECK_EQ(s->bd_mode, 2u);
+    cnf_free(s);
+  }
+
   thvm_free();
   TEST_REPORT();
 }

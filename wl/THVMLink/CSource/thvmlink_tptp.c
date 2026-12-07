@@ -54,6 +54,7 @@ static void tptp_reset(void) {
   i10_reset();
   g_i10_tff = 0;
   g_i10_alloc_tick = 0;
+  g_tfa_axiom_mode = 0;
   g_tv_cert = NULL;
   g_te_out = (TpBuf){0};
   g_tff_proof_out = (TpBuf){0};
@@ -165,6 +166,9 @@ typedef struct {
   u8  rev_pol;            // 1 reverse polarity in literal selection
   u8  kws;                // KBO weight scheme (0..4)
   u8  age_depth;          // 1 derivation-depth age queue
+  u8  fd_mode;            // forward demodulation: 0 all, 1 preordered, 2 off
+  u8  bd_mode;            // backward demodulation: 0 all, 1 preordered, 2 off
+  u8  tfa_axioms;         // TFA theory axioms: 0 all, 1 order only, 2 none
   u32 nwc10;              // non-goal weight coefficient x10 (0 = default)
   u32 awr_age;
   u32 awr_wt;
@@ -183,6 +187,7 @@ static const char *tptp_solve(const char *text, double deadline, TptpSolveOption
   cli_fe_check("TPTP preprocessing");
   FofRelevance relevance = options.relevance;
   int plain_tff = 0;
+  g_tfa_axiom_mode = (int)options.tfa_axioms;
   if (thf_has_record(pre)) {
     pre = thf_encode(pre);
   } else if (tff_has_record(pre)) {
@@ -270,6 +275,12 @@ static const char *tptp_solve(const char *text, double deadline, TptpSolveOption
       }
       if (options.age_depth) {
         cfg.age_depth = 1u;
+      }
+      if (options.fd_mode > 0u) {
+        cfg.fd_mode = options.fd_mode;
+      }
+      if (options.bd_mode > 0u) {
+        cfg.bd_mode = options.bd_mode;
       }
       if (options.nwc10 > 0u) {
         cfg.nwc10 = options.nwc10;
@@ -501,6 +512,8 @@ static int tptp_library_solve_config(WolframLibraryData libData, mint argc,
   mint select     = extended ? MArgument_getInteger(args[12]) : -1;
   mint avatar     = extended ? MArgument_getInteger(args[13]) : -1;
   mint flags      = flagged ? MArgument_getInteger(args[14]) : 0;
+  u64  uflags     = (u64)flags;
+  u64  flag_mask  = ((1ull << 30) - 1ull) | (3ull << 32);
   mint awr_age    = flagged ? MArgument_getInteger(args[15]) : 0;
   mint awr_wt     = flagged ? MArgument_getInteger(args[16]) : 0;
   if (fsr < 0 || fsr > 2 || limit < 0 || (u64)limit > UINT32_MAX ||
@@ -512,11 +525,13 @@ static int tptp_library_solve_config(WolframLibraryData libData, mint argc,
       boost < -1 || boost > FOF_SPB_GOAL_THEN_UNITS ||
       strategy < TPTP_STRATEGY_DEFAULT || strategy > TPTP_STRATEGY_SUPERPOSITION ||
       select < -1 || select > CNF_SELECT_NEG_EQ_LARGEST_ANY || avatar < -1 || avatar > 2 ||
-      flags < 0 || (flags & ~67108863) != 0 || (((flags >> 5) & 3) > 2) ||
-      (((flags >> 10) & 7) > FOF_KWS_PRECEDENCE) || (((flags >> 14) & 4095) > 4000) ||
+      flags < 0 || (uflags & ~flag_mask) != 0ull || (((uflags >> 5) & 3ull) > 2ull) ||
+      (((uflags >> 10) & 7ull) > FOF_KWS_PRECEDENCE) || (((uflags >> 14) & 4095ull) > 4000ull) ||
+      (((uflags >> 26) & 3ull) > 2ull) || (((uflags >> 28) & 3ull) > 2ull) ||
+      (((uflags >> 32) & 3ull) > 2ull) ||
       awr_age < 0 || (u64)awr_age > UINT32_MAX ||
       awr_wt < 0 || (u64)awr_wt > UINT32_MAX ||
-      (strategy == TPTP_STRATEGY_DEFAULT && (select >= 0 || avatar >= 0 || flags != 0 || awr_age > 0 || awr_wt > 0)) ||
+      (strategy == TPTP_STRATEGY_DEFAULT && (select >= 0 || avatar >= 0 || (uflags & ~(3ull << 32)) != 0ull || awr_age > 0 || awr_wt > 0)) ||
       (strategy == TPTP_STRATEGY_GOAL_PREDICATES && (limit > 0 || tol != 0.0))) {
     libData->UTF8String_disown(MArgument_getUTF8String(args[0]));
     return LIBRARY_FUNCTION_ERROR;
@@ -532,17 +547,20 @@ static int tptp_library_solve_config(WolframLibraryData libData, mint argc,
     .strategy = (int)strategy,
     .select = (int)select,
     .avatar = (int)avatar,
-    .unfold_defs = (u8)((flags & 1) != 0),
-    .lrs = (u8)((flags & 2) != 0),
-    .discount_override = (flags & 4) != 0 ? (u8)((flags & 8) != 0 ? 2u : 1u) : 0u,
-    .bsr = (u8)((flags & 16) != 0),
-    .urr = (u8)((flags >> 5) & 3),
-    .der = (u8)((flags & 128) != 0),
-    .no_br = (u8)((flags & 256) != 0),
-    .rev_pol = (u8)((flags & 512) != 0),
-    .kws = (u8)((flags >> 10) & 7),
-    .age_depth = (u8)((flags & 8192) != 0),
-    .nwc10 = (u32)((flags >> 14) & 4095),
+    .unfold_defs = (u8)((uflags & 1ull) != 0ull),
+    .lrs = (u8)((uflags & 2ull) != 0ull),
+    .discount_override = (uflags & 4ull) != 0ull ? (u8)((uflags & 8ull) != 0ull ? 2u : 1u) : 0u,
+    .bsr = (u8)((uflags & 16ull) != 0ull),
+    .urr = (u8)((uflags >> 5) & 3ull),
+    .der = (u8)((uflags & 128ull) != 0ull),
+    .no_br = (u8)((uflags & 256ull) != 0ull),
+    .rev_pol = (u8)((uflags & 512ull) != 0ull),
+    .kws = (u8)((uflags >> 10) & 7ull),
+    .age_depth = (u8)((uflags & 8192ull) != 0ull),
+    .fd_mode = (u8)((uflags >> 26) & 3ull),
+    .bd_mode = (u8)((uflags >> 28) & 3ull),
+    .tfa_axioms = (u8)((uflags >> 32) & 3ull),
+    .nwc10 = (u32)((uflags >> 14) & 4095ull),
     .awr_age = (u32)awr_age,
     .awr_wt = (u32)awr_wt,
   };

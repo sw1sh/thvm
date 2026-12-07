@@ -292,6 +292,16 @@ depth 0 so light goal and hypothesis clauses activate before heavy axioms).
 clauses with no conjecture ancestry (from `0.1` to `400`, e.g. `2.0`,
 matching Vampire's `nwc`), replacing the default additive non-goal tier
 penalty.
+`"ForwardDemodulation"` and `"BackwardDemodulation"` control unit-equation
+rewriting (`"All"`, `"Preordered"`, or `"Off"`): `"Preordered"` restricts
+demodulation to equations strictly oriented by the term ordering so
+unorientable axioms such as commutativity never rewrite ground subterms
+into incompatible normal forms, and `"Off"` disables that demodulation
+direction.
+`"ArithmeticAxioms"` controls TFA arithmetic theory axiom injection
+(`"All"`, default; `"Order"`, strict total order and successor axioms
+only without ring equations; or `None`, ground evaluation only, matching
+Vampire's `-tha off`).
 
 `"SetOfSupport" -> "Passive"` keeps the background input clauses in
 the passive queue. Inferences still require a parent derived from the

@@ -335,7 +335,7 @@ static int ta_decide(int op, const TaNum *a) {
 // What an axiom needs present for its sort: any operation (the core), the
 // sort $int, multiplication, $quotient, a division family, or a rounding.
 enum {
-  TA_NEED_CORE, TA_NEED_INT, TA_NEED_MUL, TA_NEED_QUOT, TA_NEED_QE, TA_NEED_QT,
+  TA_NEED_ORDER, TA_NEED_CORE, TA_NEED_INT, TA_NEED_MUL, TA_NEED_QUOT, TA_NEED_QE, TA_NEED_QT,
   TA_NEED_QF, TA_NEED_FLOOR, TA_NEED_CEIL, TA_NEED_TRUNC
 };
 
@@ -352,9 +352,10 @@ typedef struct TaAxiom {
 // (tff_erase.c leaves it untagged on that). The selection follows Vampire's
 // TheoryAxioms::apply; the shapes are written here.
 static const TaAxiom k_ta_axioms[] = {
-  {"less_irreflexive", TA_NEED_CORE, "! [X] : ~ {lt}(X,X)"},
-  {"less_transitive", TA_NEED_CORE, "! [X,Y,Z] : (({lt}(X,Y) & {lt}(Y,Z)) => {lt}(X,Z))"},
-  {"less_total", TA_NEED_CORE, "! [X,Y] : ({lt}(X,Y) | {lt}(Y,X) | X = Y)"},
+  {"less_irreflexive", TA_NEED_ORDER, "! [X] : ~ {lt}(X,X)"},
+  {"less_asymmetric", TA_NEED_ORDER, "! [X,Y] : ~ ({lt}(X,Y) & {lt}(Y,X))"},
+  {"less_transitive", TA_NEED_ORDER, "! [X,Y,Z] : (({lt}(X,Y) & {lt}(Y,Z)) => {lt}(X,Z))"},
+  {"less_total", TA_NEED_ORDER, "! [X,Y] : ({lt}(X,Y) | {lt}(Y,X) | X = Y)"},
   {"sum_commutative", TA_NEED_CORE, "! [X,Y] : {sum}(X,Y) = {sum}(Y,X)"},
   {"sum_associative", TA_NEED_CORE, "! [X,Y,Z] : {sum}({sum}(X,Y),Z) = {sum}(X,{sum}(Y,Z))"},
   {"sum_zero", TA_NEED_CORE, "! [X] : {sum}(X,{0}) = X"},
@@ -362,7 +363,7 @@ static const TaAxiom k_ta_axioms[] = {
   {"neg_sum", TA_NEED_CORE, "! [X,Y] : {neg}({sum}(X,Y)) = {sum}({neg}(X),{neg}(Y))"},
   {"neg_neg", TA_NEED_CORE, "! [X] : {neg}({neg}(X)) = X"},
   {"less_sum", TA_NEED_CORE, "! [X,Y,Z] : ({lt}(X,Y) => {lt}({sum}(X,Z),{sum}(Y,Z)))"},
-  {"less_successor", TA_NEED_CORE, "! [X,Y] : ({lt}(X,Y) | {lt}(Y,{sum}(X,{1})))"},
+  {"less_successor", TA_NEED_ORDER, "! [X,Y] : ({lt}(X,Y) | {lt}(Y,{sum}(X,{1})))"},
   {"discrete", TA_NEED_INT, "! [X,Y] : ~ ({lt}(X,Y) & {lt}(Y,{sum}(X,{1})))"},
   {"product_commutative", TA_NEED_MUL, "! [X,Y] : {mul}(X,Y) = {mul}(Y,X)"},
   {"product_associative", TA_NEED_MUL, "! [X,Y,Z] : {mul}({mul}(X,Y),Z) = {mul}(X,{mul}(Y,Z))"},

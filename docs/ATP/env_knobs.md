@@ -53,6 +53,9 @@ operational ones.
 | `THVM_FOL_REV_POL` | off | Reverse polarity of non-equality literals during literal selection (`1` enables, matching Vampire negative selection numbers). Same as `--fol-rev-pol`. |
 | `THVM_FOL_KWS` | `0` | KBO symbol weight scheme (`0` constant, `1` arity, `2` inverse arity, `3` arity squared, `4` precedence). Same as `--fol-kws`. |
 | `THVM_FOL_AGE_DEPTH` | off | Derivation-depth age queue (`1` orders age-lane picks by `(depth, priority, id)` min-heap instead of FIFO insertion order). Same as `--fol-age-depth`. |
+| `THVM_FOL_FD` | `0` | Forward demodulation mode (`0` all equations, `1` preordered only, `2` off). Same as `--fol-fd`. |
+| `THVM_FOL_BD` | `0` | Backward demodulation mode (`0` all equations, `1` preordered only, `2` off). Same as `--fol-bd`. |
+| `THVM_TFA_AXIOMS` | `0` | TFA arithmetic theory axioms (`0` all, `1` order and successor only, `2` none, ground evaluation only). Same as `--tfa-axioms`. |
 | `THVM_ATP_TYPED_PROOF` | off | `1` lifts clausal TF0 refutations to typed TSTP when the proof's sorts can be recovered. Same as `--typed-proof=1`. |
 | `THVM_FOL_AWR` | unset | Age:weight ratio `A:W` of the FOF clausal pre-pass's given-clause choice (`cnf_set_awr`), e.g. `1:1`; overrides `THVM_FOL_AGE_RATIO`. |
 | `THVM_ATP_FOF_SUP` | off (the `sup` lane: 2) | The superposition lane: on CNF/FOF input that is not unit equality, the attempts of `FOF_SUP_SCHEDULE` (`tools/atp_cli/fof_split.c`) share the slice wall, then the lane gives up; `2` also gives up at once on Horn input. |

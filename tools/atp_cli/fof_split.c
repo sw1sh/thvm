@@ -1658,6 +1658,8 @@ typedef struct {
   u8     rev_pol;     // 1 reverse polarity of non-equality literals in selection
   u8     kws;         // KBO weight scheme (FOF_KWS_*)
   u8     age_depth;   // 1 derivation-depth age queue ((age, pri, id) min-heap)
+  u8     fd_mode;     // forward demodulation: 0 all, 1 preordered, 2 off
+  u8     bd_mode;     // backward demodulation: 0 all, 1 preordered, 2 off
   u32    nwc10;       // non-goal weight coefficient x10 (0 = engine default)
   u8     input_eq_resolution;
   int    sos;         // 0 engine default, or an explicit FOF_SOS mode
@@ -1760,6 +1762,14 @@ static void fof_apply_cli_overrides(FofPpCfg *c) {
   if (getenv("THVM_FOL_AGE_DEPTH") != NULL) {
     c->age_depth = fof_env_long("THVM_FOL_AGE_DEPTH", c->age_depth) != 0;
   }
+  if (getenv("THVM_FOL_FD") != NULL) {
+    long fd = fof_env_long("THVM_FOL_FD", c->fd_mode);
+    if (fd >= 0 && fd <= 2) c->fd_mode = (u8)fd;
+  }
+  if (getenv("THVM_FOL_BD") != NULL) {
+    long bd = fof_env_long("THVM_FOL_BD", c->bd_mode);
+    if (bd >= 0 && bd <= 2) c->bd_mode = (u8)bd;
+  }
   const char *awr = getenv("THVM_FOL_AWR");
   unsigned a = 0, w = 0;
   if (awr != NULL && sscanf(awr, "%u:%u", &a, &w) == 2) {
@@ -1787,6 +1797,10 @@ static void fof_pp_cfg_env(FofPpCfg *c) {
   long kws = fof_env_long("THVM_FOL_KWS", 0);
   c->kws = (kws >= 0 && kws <= FOF_KWS_PRECEDENCE) ? (u8)kws : 0u;
   c->age_depth = fof_env_long("THVM_FOL_AGE_DEPTH", 0) != 0;
+  long fd = fof_env_long("THVM_FOL_FD", 0);
+  c->fd_mode = (fd >= 0 && fd <= 2) ? (u8)fd : 0u;
+  long bd = fof_env_long("THVM_FOL_BD", 0);
+  c->bd_mode = (bd >= 0 && bd <= 2) ? (u8)bd : 0u;
   FofOrder order = fof_order_env();
   fof_apply_order(c, &order);
   const char *awr = getenv("THVM_FOL_AWR");
@@ -1939,6 +1953,8 @@ static int fof_clausal_prepass_once(FolClause **cls, const u8 *ccnj, int ncl,
   cnf_set_no_br(s, cfg->no_br);
   cnf_set_rev_pol(s, cfg->rev_pol);
   cnf_set_age_depth(s, cfg->age_depth);
+  cnf_set_fd(s, cfg->fd_mode);
+  cnf_set_bd(s, cfg->bd_mode);
   if (cfg->nwc10 != 0u) cnf_set_nwc10(s, cfg->nwc10);
   u8 kws_mode = cfg->kws;
 #else
@@ -1949,6 +1965,8 @@ static int fof_clausal_prepass_once(FolClause **cls, const u8 *ccnj, int ncl,
   long rev_pol = (getenv("THVM_FOL_REV_POL") != NULL) ? fof_env_long("THVM_FOL_REV_POL", 0) : cfg->rev_pol;
   long kws_env = (getenv("THVM_FOL_KWS") != NULL) ? fof_env_long("THVM_FOL_KWS", 0) : cfg->kws;
   long age_depth = (getenv("THVM_FOL_AGE_DEPTH") != NULL) ? fof_env_long("THVM_FOL_AGE_DEPTH", 0) : cfg->age_depth;
+  long fd_env = (getenv("THVM_FOL_FD") != NULL) ? fof_env_long("THVM_FOL_FD", 0) : cfg->fd_mode;
+  long bd_env = (getenv("THVM_FOL_BD") != NULL) ? fof_env_long("THVM_FOL_BD", 0) : cfg->bd_mode;
   u8 kws_mode = (kws_env >= 0 && kws_env <= FOF_KWS_PRECEDENCE) ? (u8)kws_env : 0u;
   cnf_set_bsr(s, (u8)(bsr != 0));
   cnf_set_urr(s, (urr == 1 || urr == 2) ? (u8)urr : 0u);
@@ -1956,6 +1974,8 @@ static int fof_clausal_prepass_once(FolClause **cls, const u8 *ccnj, int ncl,
   cnf_set_no_br(s, (u8)(no_br != 0));
   cnf_set_rev_pol(s, (u8)(rev_pol != 0));
   cnf_set_age_depth(s, (u8)(age_depth != 0));
+  cnf_set_fd(s, (fd_env >= 0 && fd_env <= 2) ? (u8)fd_env : 0u);
+  cnf_set_bd(s, (bd_env >= 0 && bd_env <= 2) ? (u8)bd_env : 0u);
   if (getenv("THVM_FOL_NWC") == NULL && cfg->nwc10 != 0u) {
     cnf_set_nwc10(s, cfg->nwc10);
   }
