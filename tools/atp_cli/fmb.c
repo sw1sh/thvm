@@ -73,6 +73,10 @@ typedef struct {
   u32     n;
   double  lits, cells;
   int     stopped;             // the wall passed
+  u32     cur_n;               // suspended size when resumable
+  CdclLit cur_act;             // active assumption literal when in_solve
+  u8      in_solve;            // 1 if paused inside cdcl_solve at cur_n
+  u8      resumable;           // 1 if suspended on wall and ready to resume
 } Fmb;
 
 static Fmb g_fmb;
@@ -2271,11 +2275,99 @@ static void fmb_free_all(void) {
   g_fmb_fresh = 0u;
   g_fmb_typed = 0;
   g_fmb_claimed = 0;
+  free(g_fmb_pure);
+  g_fmb_pure = NULL;
+  g_fmb_pure_n = 0;
+}
+
+static int fmb_loop(const char *text, u32 n, int resuming_solve, CdclLit act, int keep_on_wall) {
+  const char *why = NULL;
+  int can_resume = 0;
+  while (why == NULL) {
+    if (!resuming_solve) {
+      n++;
+      double el = 0.0, ec = 0.0;
+      fmb_estimate(n, &el, &ec);
+      if (n > FMB_MAX_N || g_fmb.lits + el > FMB_LIT_BUDGET || g_fmb.cells + ec > FMB_CELL_BUDGET) {
+        why = "ground clause budget";
+        break;
+      }
+      if (fmb_poll(NULL)) {
+        why = "the wall";
+        can_resume = 1;
+        g_fmb.cur_n = n - 1u;
+        g_fmb.in_solve = 0u;
+        break;
+      }
+      g_fmb.cells += ec;
+      u32 actv = cdcl_new_var(g_fmb.sat);
+      if (actv == CDCL_NONE || !fmb_tables(n)) {
+        why = "OOM";
+        break;
+      }
+      act = cdcl_lit(actv, 0);
+      if (!fmb_ground(n) || !fmb_axioms(n, act)) {
+        why = g_fmb.stopped ? "the wall" : "OOM";
+        break;
+      }
+    }
+    resuming_solve = 0;
+    int r = g_fmb.sat->ok ? cdcl_solve(g_fmb.sat, &act, 1u, 0u) : 0;
+    if (r == 1) {
+      fmb_claim(text, n);
+      if (g_fmb_claimed) {
+        break;
+      }
+      why = "model refused";
+      break;
+    }
+    if (r < 0) {
+      if (g_fmb.stopped && !g_fmb.sat->oom) {
+        why = "the wall";
+        can_resume = 1;
+        g_fmb.cur_n = n;
+        g_fmb.cur_act = act;
+        g_fmb.in_solve = 1u;
+      } else {
+        why = g_fmb.stopped ? "the wall" : "OOM";
+      }
+      break;
+    }
+    if (!g_fmb.sat->ok) {
+      why = "no model of any size from here on";
+      break;
+    }
+    CdclLit off = act ^ 1u;
+    cdcl_add_clause(g_fmb.sat, &off, 1u);
+  }
+  int claimed = g_fmb_claimed;
+  if (!claimed && keep_on_wall && can_resume) {
+    g_fmb.resumable = 1u;
+    return 0;
+  }
+#ifndef THVM_TPTP_EMBEDDED
+  u32 maxv = 0;
+  for (u32 i = 0; i < g_fmb.ncl; i++) {
+    u32 v = g_fmb.cl[g_fmb.cl_off[i]];
+    maxv = (v > maxv) ? v : maxv;
+  }
+  fprintf(stderr, "FindProof: finite model builder stopped at size %u: %s "
+          "(%u flat clause(s) of up to %u variables, %.0f ground literal(s), "
+          "%llu conflict(s))\n",
+          n, why != NULL ? why : "claimed", g_fmb.ncl, maxv, g_fmb.lits,
+          (unsigned long long)(g_fmb.sat != NULL ? g_fmb.sat->conflicts : 0u));
+#endif
+  fmb_reset();
+  free(g_fmb_pure);
+  g_fmb_pure = NULL;
+  g_fmb_pure_n = 0;
+  return claimed;
 }
 
 // Search sizes 1, 2, ... until a model is claimed, the budget or the wall
-// stops it, or no size can have one.  Returns 1 iff a model was claimed.
-static int fmb_run(FolClause **cls, int ncl, const char *text) {
+// stops it, or no size can have one.  When keep_on_wall is set and the run
+// pauses cleanly on the wall, g_fmb stays live for fmb_resume().
+static int fmb_run_ex(FolClause **cls, int ncl, const char *text, int keep_on_wall) {
   fmb_reset();
   g_fmb_claimed = 0;
   u8 *skind = NULL;
@@ -2307,75 +2399,37 @@ static int fmb_run(FolClause **cls, int ncl, const char *text) {
       }
     }
   }
+  if (why != NULL) {
+    fmb_reset();
+    free(g_fmb_pure);
+    g_fmb_pure = NULL;
+    g_fmb_pure_n = 0;
+    return 0;
+  }
   g_fmb.sat = cdcl_new();
   if (g_fmb.sat == NULL) {
-    why = "OOM";
-  } else {
-    g_fmb.sat->poll = fmb_poll;
-    g_fmb.sat->mem_limit = (u64)200u << 20;
+    fmb_reset();
+    free(g_fmb_pure);
+    g_fmb_pure = NULL;
+    g_fmb_pure_n = 0;
+    return 0;
   }
-  u32 n = 0;
-  while (why == NULL) {
-    n++;
-    double el = 0.0, ec = 0.0;
-    fmb_estimate(n, &el, &ec);
-    if (n > FMB_MAX_N || g_fmb.lits + el > FMB_LIT_BUDGET || g_fmb.cells + ec > FMB_CELL_BUDGET) {
-      why = "ground clause budget";
-      break;
-    }
-    if (fmb_poll(NULL)) {
-      why = "the wall";
-      break;
-    }
-    g_fmb.cells += ec;
-    u32 actv = cdcl_new_var(g_fmb.sat);
-    if (actv == CDCL_NONE || !fmb_tables(n)) {
-      why = "OOM";
-      break;
-    }
-    CdclLit act = cdcl_lit(actv, 0);
-    if (!fmb_ground(n) || !fmb_axioms(n, act)) {
-      why = g_fmb.stopped ? "the wall" : "OOM";
-      break;
-    }
-    int r = g_fmb.sat->ok ? cdcl_solve(g_fmb.sat, &act, 1u, 0u) : 0;
-    if (r == 1) {
-      fmb_claim(text, n);
-      if (g_fmb_claimed) {
-        break;
-      }
-      why = "model refused";
-      break;
-    }
-    if (r < 0) {
-      why = g_fmb.stopped ? "the wall" : "OOM";
-      break;
-    }
-    if (!g_fmb.sat->ok) {
-      why = "no model of any size from here on";
-      break;
-    }
-    CdclLit off = act ^ 1u;
-    cdcl_add_clause(g_fmb.sat, &off, 1u);
+  g_fmb.sat->poll = fmb_poll;
+  g_fmb.sat->mem_limit = (u64)200u << 20;
+  return fmb_loop(text, 0u, 0, CDCL_NONE, keep_on_wall);
+}
+
+static int fmb_resume(const char *text, int keep_on_wall) {
+  if (!g_fmb.resumable || g_fmb.sat == NULL) {
+    return 0;
   }
-#ifndef THVM_TPTP_EMBEDDED
-  u32 maxv = 0;
-  for (u32 i = 0; i < g_fmb.ncl; i++) {
-    u32 v = g_fmb.cl[g_fmb.cl_off[i]];
-    maxv = (v > maxv) ? v : maxv;
-  }
-  fprintf(stderr, "FindProof: finite model builder stopped at size %u: %s "
-          "(%u flat clause(s) of up to %u variables, %.0f ground literal(s), "
-          "%llu conflict(s))\n",
-          n, why, g_fmb.ncl, maxv, g_fmb.lits,
-          (unsigned long long)(g_fmb.sat != NULL ? g_fmb.sat->conflicts : 0u));
-#endif
-  int claimed = g_fmb_claimed;
-  fmb_reset();
-  free(g_fmb_pure);
-  g_fmb_pure = NULL;
-  g_fmb_pure_n = 0;
-  return claimed;
+  g_fmb.resumable = 0u;
+  g_fmb.stopped = 0;
+  return fmb_loop(text, g_fmb.cur_n, (int)g_fmb.in_solve, g_fmb.cur_act, keep_on_wall);
+}
+
+static int fmb_run(FolClause **cls, int ncl, const char *text) {
+  return fmb_run_ex(cls, ncl, text, 0);
 }
 
 // Input whose models a claim refuses whatever they are: arithmetic (TFA),

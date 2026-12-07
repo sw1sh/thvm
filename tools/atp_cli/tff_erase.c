@@ -1382,6 +1382,7 @@ static void tn_record(I10Input *in);
 static int tn_normalize(I10Input *in);
 static void tv_setup(void);
 static void tv_record(I10Input *in, int norm);
+static int  tv_refute_axioms(void);
 
 static void te_keep_records(const u8 *keep, const int *ends, int count) {
   int to = 0;
@@ -2059,11 +2060,16 @@ static void te_prepare_monotyped(FofRelevance relevance) {
   }
   if (g_cli_tfa && !g_cli_tfa_trivial_sat) {
     tv_setup();
+    int has_conj = 0;
     for (int i = 0; i < g_i10_inputs.n; i++) {
       I10Input *in = (I10Input *)g_i10_inputs.v[i];
       if (in->conj) {
+        has_conj = 1;
         tv_record(in, tn_normalize(in));
       }
+    }
+    if (!has_conj && g_i10_inputs.n > 0) {
+      tv_refute_axioms();
     }
   }
 }

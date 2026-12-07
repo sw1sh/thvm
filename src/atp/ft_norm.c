@@ -3130,6 +3130,9 @@ static int find_redex_ft(AtpState        *s,
   u32 slice_end = slice_first + slice_count;
   if (slice_end > s->n_rules) slice_end = s->n_rules;
   for (AtpFtCell *p = root; p != NULL && p != end_after; p = p->next) {
+    if (atp_norm_deadline_fired(s)) {
+      return -1;
+    }
     if ((p->flags & ATPFT_FLAG_SUBST_FRESH) != 0u) {
       prev = p;
       continue;
@@ -3759,6 +3762,11 @@ static AtpFtCell *atp_normalize_mixmost_ft(AtpState *s, AtpFtCell *t,
     nf_cap = (e && *e) ? (int)strtol(e, NULL, 10) : 0; }
   // Root fixpoint (the loop before WeiterInVO, NFBildung.c:355).
   while (ft_mm_here_fix(&m)) {
+    if (atp_norm_deadline_fired(s)) {
+      m.starved = 1u;
+      m.cut = 1u;
+      break;
+    }
     if (nf_cap > 0 &&
         nf_arena->n_persistent_alive - nf_start > (u64)nf_cap) {
       m.cut = 1u;
@@ -4786,6 +4794,10 @@ static int ft_goal_replay_outer(AtpState *s, AtpFtCell *root,
   u32 r = 0u;
   u8 d = 0u;
   for (AtpFtCell *p = root; p != NULL && p != end_after; p = p->next, k++) {
+    if (atp_norm_deadline_fired(s)) {
+      rp->diverged = 1u;
+      return -1;
+    }
     u8 fresh = (u8)((p->flags & ATPFT_FLAG_SUBST_FRESH) != 0u);
     if (f != NULL && k == f->depth) {
       if (fresh) {
@@ -4962,6 +4974,9 @@ static AtpFtCell *atp_rewrite_normalize_ft_impl(AtpState *s, AtpFtCell *t,
 #endif
   u8 scan_done = 0u;
   for (u32 i = 0; i < step_cap; i++) {
+    if (atp_norm_deadline_fired(s)) {
+      break;
+    }
     AtpFtCell *parent = NULL;
     AtpFtCell *redex  = NULL;
     u32        rule   = 0u;
@@ -4970,6 +4985,9 @@ static AtpFtCell *atp_rewrite_normalize_ft_impl(AtpState *s, AtpFtCell *t,
     if (grp != NULL) {
       hit = ft_goal_replay_outer(s, t, grp, &parent, &redex, &rule, &dir,
                                  &subst);
+      if (hit < 0) {
+        break;
+      }
       if (!hit) {
         scan_done = 1u;
         break;
@@ -4996,6 +5014,9 @@ static AtpFtCell *atp_rewrite_normalize_ft_impl(AtpState *s, AtpFtCell *t,
                           /*try_orient=*/1u, /*try_unorient=*/have_unorient);
     }
 #endif
+    if (hit < 0) {
+      break;
+    }
     if (!hit) {
       scan_done = 1u;
       break;

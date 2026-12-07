@@ -3151,3 +3151,36 @@ static void tv_record(I10Input *in, int norm) {
     prov_intro_note(in->tag, src);
   }
 }
+
+// Refute an unsatisfiable TFA axiom set (no conjecture record) directly via
+// CDCL(T) on the synthetic conjecture $false.
+static int tv_refute_axioms(void) {
+  if (g_tv_facts.n == 0) {
+    return 0;
+  }
+  u64 key = tv_memo_key("__axioms_unsat__");
+  if (tv_memo_has(key)) {
+    return 0;
+  }
+  if (!tv_valid(i10_ffalse())) {
+    tv_memo_put(key);
+    return 0;
+  }
+  const char *tag = te_fresh("arith_unsat");
+  const char *deps = "";
+  for (int i = 0; i < g_tv_usedv.n; i++) {
+    const char *t = (const char *)g_tv_usedv.v[i], *by = prov_intro_src(t);
+    by = (by != NULL) ? by : i10_fmt("file('%s', %s)", g_cli_probpath, t);
+    deps = (i == 0) ? by : i10_fmt("%s, %s", deps, by);
+  }
+  const char *src = i10_fmt("inference(arithmetic_decision, [status(thm)], [%s])", deps);
+  prov_intro_note(tag, src);
+  I10Input *syn = (I10Input *)i10_alloc(sizeof(I10Input));
+  memset(syn, 0, sizeof *syn);
+  syn->tag = tag;
+  syn->role = "axiom";
+  syn->conj = 0;
+  syn->f = i10_ffalse();
+  i10_push(&g_i10_inputs, syn);
+  return 1;
+}
