@@ -323,6 +323,7 @@ static u32 wmo_cells_from_term(Term t, WmoCell *out, u32 cap,
     if (v < REWRITE_MAX_VAR && vmap[v] != 0u) {
       id = vmap[v];
     } else {
+      if (*n_vars >= WMO_MAX_VARS) return 0;
       id = ++(*n_vars);
       if (v < REWRITE_MAX_VAR) vmap[v] = id;
     }
@@ -363,6 +364,7 @@ static u32 wmo_cells_from_ft(const struct AtpFtCell *c, WmoCell *out,
     if (v < REWRITE_MAX_VAR && vmap[v] != 0u) {
       id = vmap[v];
     } else {
+      if (*n_vars >= WMO_MAX_VARS) return 0;
       id = ++(*n_vars);
       if (v < REWRITE_MAX_VAR) vmap[v] = id;
     }
@@ -1637,8 +1639,9 @@ static inline void wmo_unif_copy(WmoUnif *dst, const WmoUnif *src) {
 // (NULL = unbound).  Without this a later read at a gapped index would
 // see uninitialised stack garbage instead of NULL.
 static inline void wmo_unif_extend(WmoUnif *u, u32 vid) {
+  if (vid > WMO_MAX_VARS) vid = WMO_MAX_VARS;
   if (vid <= u->hi) return;
-  for (u32 k = u->hi + 1u; k <= vid && k <= WMO_MAX_VARS; k++) {
+  for (u32 k = u->hi + 1u; k <= vid; k++) {
     u->tvar[k].cells = NULL;
     u->qvar[k].cells = NULL;
   }
@@ -1654,7 +1657,7 @@ static inline void wmo_unif_extend(WmoUnif *u, u32 vid) {
 static void wmo_deref(WmoUnif *u, const WmoCell **cells, u32 *len, u8 *side) {
   u32 guard = 2u * (WMO_MAX_VARS + 1u) + 1u;
   while (guard-- != 0u && (*cells)->is_var && *len == 1u) {
-    if ((*cells)->sym > u->hi) return;          // beyond watermark = unbound
+    if ((*cells)->sym > WMO_MAX_VARS || (*cells)->sym > u->hi) return;
     WmoBind *slot = (*side == 0u) ? &u->qvar[(*cells)->sym]
                                   : &u->tvar[(*cells)->sym];
     if (slot->cells == NULL) return;            // unbound representative
@@ -1679,12 +1682,14 @@ static u8 wmo_unify_cells(const WmoCell *a, u32 alen, u8 aside,
   u8 b_is_var = b->is_var && blen == 1u;
   if (a_is_var && b_is_var && aside == bside && a->sym == b->sym) return 1u;
   if (a_is_var) {
+    if (a->sym > WMO_MAX_VARS) return 0u;
     wmo_unif_extend(u, a->sym);
     WmoBind *slot = (aside == 0u) ? &u->qvar[a->sym] : &u->tvar[a->sym];
     slot->cells = b; slot->off = 0u; slot->len = blen; slot->side = bside;
     return 1u;
   }
   if (b_is_var) {
+    if (b->sym > WMO_MAX_VARS) return 0u;
     wmo_unif_extend(u, b->sym);
     WmoBind *slot = (bside == 0u) ? &u->qvar[b->sym] : &u->tvar[b->sym];
     slot->cells = a; slot->off = 0u; slot->len = alen; slot->side = aside;
@@ -1707,6 +1712,7 @@ static u8 wmo_unify_cells(const WmoCell *a, u32 alen, u8 aside,
 // per-descent copy only carries [0..hi]), and a fresh bind extends hi.
 static u8 wmo_unify_var(u8 vside, u32 vid, const WmoCell *t, u32 tlen,
                         u8 tside, WmoUnif *u, u32 fuel) {
+  if (vid > WMO_MAX_VARS) return 0u;
   WmoBind *slot = (vside == 0u) ? &u->qvar[vid] : &u->tvar[vid];
   if (vid <= u->hi && slot->cells != NULL) {
     return wmo_unify_cells(slot->cells + slot->off, slot->len, slot->side,

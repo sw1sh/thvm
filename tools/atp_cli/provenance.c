@@ -196,29 +196,48 @@ static void prov_var_name(const ProvRec *pr, u32 id, char *nm, size_t cap) {
   }
 }
 
-static void prov_ser_term(Term t, const ProvRec *pr,
+typedef struct { Term t; const char *s; u8 kind; } ProvTermItem;
+static ProvTermItem *g_prov_tser = NULL;
+static u32           g_prov_tser_cap = 0u;
+
+static void prov_tser_push(u32 *n, u8 kind, Term t, const char *s) {
+  FOL_RESERVE(g_prov_tser, g_prov_tser_cap, *n);
+  g_prov_tser[(*n)++] = (ProvTermItem){ t, s, kind };
+}
+
+static void prov_ser_term(Term root, const ProvRec *pr,
                           char *buf, size_t cap, size_t *o) {
   if (g_prov_ser_fail) return;
   char nm[PC_NAME + 16];
-  if (term_tag(t) == TAG_FVR) {
-    prov_var_name(pr, term_ext(t), nm, sizeof nm);
+  u32 sp = 0u;
+  prov_tser_push(&sp, 0u, root, NULL);
+  while (sp > 0u && !g_prov_ser_fail) {
+    ProvTermItem it = g_prov_tser[--sp];
+    if (it.kind != 0u) {
+      prov_emit_s(buf, cap, o, it.s);
+      continue;
+    }
+    Term t = it.t;
+    if (term_tag(t) == TAG_FVR) {
+      prov_var_name(pr, term_ext(t), nm, sizeof nm);
+      prov_emit_s(buf, cap, o, nm);
+      continue;
+    }
+    if (term_tag(t) != TAG_CTR) { g_prov_ser_fail = 1; return; }
+    u32 lab = term_ext(t);
+    if (lab == PC_LAB_TRUE)  { prov_emit_s(buf, cap, o, "$true");  continue; }
+    if (lab == PC_LAB_FALSE) { prov_emit_s(buf, cap, o, "$false"); continue; }
+    if (!prov_sym_name(lab, nm, sizeof nm)) { g_prov_ser_fail = 1; return; }
     prov_emit_s(buf, cap, o, nm);
-    return;
+    u32 n = term_ctr_n(t);
+    if (n == 0u) continue;
+    prov_emit_s(buf, cap, o, "(");
+    prov_tser_push(&sp, 1u, 0, ")");
+    for (u32 i = n; i > 0u; i--) {
+      prov_tser_push(&sp, 0u, term_ctr_at(t, i - 1u), NULL);
+      if (i > 1u) prov_tser_push(&sp, 1u, 0, ",");
+    }
   }
-  if (term_tag(t) != TAG_CTR) { g_prov_ser_fail = 1; return; }
-  u32 lab = term_ext(t);
-  if (lab == PC_LAB_TRUE)  { prov_emit_s(buf, cap, o, "$true");  return; }
-  if (lab == PC_LAB_FALSE) { prov_emit_s(buf, cap, o, "$false"); return; }
-  if (!prov_sym_name(lab, nm, sizeof nm)) { g_prov_ser_fail = 1; return; }
-  prov_emit_s(buf, cap, o, nm);
-  u32 n = term_ctr_n(t);
-  if (n == 0u) return;
-  prov_emit_s(buf, cap, o, "(");
-  for (u32 i = 0; i < n; i++) {
-    if (i > 0) prov_emit_s(buf, cap, o, ",");
-    prov_ser_term(term_ctr_at(t, i), pr, buf, cap, o);
-  }
-  prov_emit_s(buf, cap, o, ")");
 }
 
 // The formula levels run on an explicit stack of text pieces (any

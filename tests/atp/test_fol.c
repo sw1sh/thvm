@@ -3658,6 +3658,44 @@ int main(void) {
     cnf_free(s);
   }
 
+  TEST_BEGIN("fol/paramod-from-var-domain-collapse");
+  {
+    // SWB031+2 regression: superposition must paramodulate FROM a variable
+    // side (X = c into P(a), ~P(b)), regardless of whether c is minimal or
+    // maximal in the KBO precedence.  Refusing var-side paramodulation caused
+    // false Satisfiable claims when the domain collapsed to 1 element.
+    for (int c_max = 0; c_max <= 1; c_max++) {
+      u32 w[32], p[32];
+      for (u32 i = 0; i < 32; i++) { w[i] = 1u; p[i] = i + 1u; }
+      if (c_max) { p[L_c] = 30u; p[L_a] = 2u; p[L_b] = 3u; }
+      else       { p[L_c] = 1u;  p[L_a] = 10u; p[L_b] = 11u; }
+      KboConfig kbo = { .weights = w, .precedence = p, .n_labels = 32u, .var_weight = 1u };
+      CnfState *s = cnf_init(64);
+      cnf_set_kbo(s, &kbo);
+      cnf_set_sup(s, 1u);
+      FolClause *c_eq = fol_clause_new(1);
+      c_eq->lits[0] = (FolLit){ .atom = pred2(0u, v(0), k(L_c)), .sign = 0 };
+      FolClause *c_pa = fol_clause_new(1);
+      c_pa->lits[0] = (FolLit){ .atom = pred1(P_P, k(L_a)), .sign = 0 };
+      FolClause *c_npb = fol_clause_new(1);
+      c_npb->lits[0] = (FolLit){ .atom = pred1(P_P, k(L_b)), .sign = 1 };
+      CHECK(cnf_add_clause(s, c_eq) == 0);
+      CHECK(cnf_add_clause(s, c_pa) == 1);
+      CHECK(cnf_add_clause(s, c_npb) == 2);
+      CHECK_EQ(cnf_run(s), ATP_PROVED);
+      cnf_free(s);
+    }
+    // path_len == 0 (whole-atom rewrite) remains rejected (CAT015-3 guard).
+    FolClause *eq_xy = fol_clause_new(1);
+    eq_xy->lits[0] = (FolLit){ .atom = pred2(0u, v(0), v(1)), .sign = 0 };
+    FolClause *tgt = fol_clause_new(1);
+    tgt->lits[0] = (FolLit){ .atom = pred1(P_P, k(L_a)), .sign = 1 };
+    u32 path[1] = { 0u };
+    CHECK(fol_paramodulate(eq_xy, 0, 0, tgt, 0, path, 0) == NULL);
+    fol_clause_free(eq_xy);
+    fol_clause_free(tgt);
+  }
+
   thvm_free();
   TEST_REPORT();
 }

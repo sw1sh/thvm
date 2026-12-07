@@ -120,6 +120,10 @@ static void tptp_reset(void) {
   g_prov_split = NULL;
   g_prov_nsplit = g_prov_split_cap = 0;
   g_prov_ser_fail = 0;
+  g_prov_ser = NULL;
+  g_prov_ser_cap = 0u;
+  g_prov_tser = NULL;
+  g_prov_tser_cap = 0u;
   g_prov_trivial_cnf = -1;
   g_prov_newsym_seen = NULL;
   g_prov_newsym_cap = 0;

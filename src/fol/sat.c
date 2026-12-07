@@ -433,15 +433,21 @@ static void cnf_grow(u32 *cap, u8 **arr, u32 elsz) {
   }
 }
 
+#define CNF_TERM_MAX_DEPTH 256u
+
 // Symbol-count weight: every CTR node and every variable counts 1,
 // plus 1 per literal.  The pick-best heap key -- smaller = simpler =
 // picked earlier.
-static u32 cnf_term_symcount(Term t) {
-  if (term_tag(t) != TAG_CTR) return 1u;
+static u32 cnf_term_symcount_d(Term t, u32 depth) {
+  if (term_tag(t) != TAG_CTR || depth >= CNF_TERM_MAX_DEPTH) return 1u;
   u32 w = 1u;
   u32 n = term_ctr_n(t);
-  for (u32 i = 0; i < n; i++) w += cnf_term_symcount(term_ctr_at(t, i));
+  for (u32 i = 0; i < n; i++) w += cnf_term_symcount_d(term_ctr_at(t, i), depth + 1u);
   return w;
+}
+
+static u32 cnf_term_symcount(Term t) {
+  return cnf_term_symcount_d(t, 0u);
 }
 
 static u32 cnf_clause_weight(const FolClause *c) {
@@ -723,8 +729,8 @@ static u32 cnf_apq_pop(CnfState *s) {
 // s2a (Vampire sine_to_age): max SInE level over a term's TAG_CTR
 // symbols; a goal-unreachable symbol (or one past the table) contributes
 // ATP_S2A_REMOTE_LVL.  Variables contribute 0.
-static u16 cnf_term_sine_level(const CnfState *s, Term t) {
-  if (term_tag(t) != TAG_CTR) return 0u;
+static u16 cnf_term_sine_level_d(const CnfState *s, Term t, u32 depth) {
+  if (term_tag(t) != TAG_CTR || depth >= CNF_TERM_MAX_DEPTH) return 0u;
   u32 lab = term_ext(t);
   u16 best = fol_label_is_eq(lab) ? 0u :
              ((lab < s->s2a_n_labels &&
@@ -733,10 +739,14 @@ static u16 cnf_term_sine_level(const CnfState *s, Term t) {
   if (best > (u16)ATP_S2A_REMOTE_LVL) best = (u16)ATP_S2A_REMOTE_LVL;
   u32 n = term_ctr_n(t);
   for (u32 i = 0; i < n; i++) {
-    u16 c = cnf_term_sine_level(s, term_ctr_at(t, i));
+    u16 c = cnf_term_sine_level_d(s, term_ctr_at(t, i), depth + 1u);
     if (c > best) best = c;
   }
   return best;
+}
+
+static u16 cnf_term_sine_level(const CnfState *s, Term t) {
+  return cnf_term_sine_level_d(s, t, 0u);
 }
 
 // s2a / slsq: per-clause SInE level = max over its literals' atoms.  0 when off
@@ -1251,7 +1261,11 @@ fn void cnf_set_sac(CnfState *s, u8 on) {
 
 // Variable bitset of a term (dense canon ids).  Sets *over when an id
 // >= 64 appears -- the caller then treats the clause as unsplittable.
-static void fol_term_varmask(Term t, u64 *m, u8 *over) {
+static void fol_term_varmask_d(Term t, u64 *m, u8 *over, u32 depth) {
+  if (depth >= CNF_TERM_MAX_DEPTH) {
+    *over = 1u;
+    return;
+  }
   if (term_tag(t) == TAG_FVR) {
     u32 v = term_ext(t);
     if (v >= 64u) *over = 1u;
@@ -1260,7 +1274,11 @@ static void fol_term_varmask(Term t, u64 *m, u8 *over) {
   }
   if (term_tag(t) != TAG_CTR) return;
   u32 n = term_ctr_n(t);
-  for (u32 i = 0; i < n; i++) fol_term_varmask(term_ctr_at(t, i), m, over);
+  for (u32 i = 0; i < n; i++) fol_term_varmask_d(term_ctr_at(t, i), m, over, depth + 1u);
+}
+
+static void fol_term_varmask(Term t, u64 *m, u8 *over) {
+  fol_term_varmask_d(t, m, over, 0u);
 }
 
 fn u32 fol_components(const FolClause *c, u8 *comp_of) {
@@ -2695,7 +2713,8 @@ static Term cnf_rewrite_try_at(const CnfState *s, Term term, Term lhs, Term rhs)
 // Rewrite-once with optional ordering gate: root match first (see
 // cnf_rewrite_try_at); on a miss, recurse into every child and
 // rebuild if any changed.
-static Term cnf_rewrite_once(const CnfState *s, Term term, Term lhs, Term rhs) {
+static Term cnf_rewrite_once_d(const CnfState *s, Term term, Term lhs, Term rhs, u32 depth) {
+  if (depth >= CNF_TERM_MAX_DEPTH) return term;
   Term hit = cnf_rewrite_try_at(s, term, lhs, rhs);
   if (hit != term) return hit;
   if (term_tag(term) != TAG_CTR) return term;
@@ -2706,12 +2725,16 @@ static Term cnf_rewrite_once(const CnfState *s, Term term, Term lhs, Term rhs) {
   u8 changed = 0u;
   for (u32 i = 0; i < n; i++) {
     Term orig = term_ctr_at(term, i);
-    kids[i] = cnf_rewrite_once(s, orig, lhs, rhs);
+    kids[i] = cnf_rewrite_once_d(s, orig, lhs, rhs, depth + 1u);
     if (kids[i] != orig) changed = 1u;
   }
   Term r = changed ? term_new_ctr(term_ext(term), kids, n) : term;
   term_kids_release(kids, stk);
   return r;
+}
+
+static Term cnf_rewrite_once(const CnfState *s, Term term, Term lhs, Term rhs) {
+  return cnf_rewrite_once_d(s, term, lhs, rhs, 0u);
 }
 
 // A literal's atom is a formula, not a term: only its arguments (an
@@ -2880,12 +2903,17 @@ static u64 cnf_demod_label_bit(u32 label) {
 // sized) LHS, not over an arbitrary target -- unlike cnf_demod_find_at
 // below, which walks a considered clause's structure on every
 // forward-demod attempt.
-static u64 cnf_demod_term_mask(Term t) {
+static u64 cnf_demod_term_mask_d(Term t, u32 depth) {
+  if (depth >= CNF_TERM_MAX_DEPTH) return ~0ull;
   if (term_tag(t) != TAG_CTR) return 0ull;
   u64 m = cnf_demod_label_bit(term_ext(t));
   u32 n = term_ctr_n(t);
-  for (u32 i = 0; i < n; i++) m |= cnf_demod_term_mask(term_ctr_at(t, i));
+  for (u32 i = 0; i < n; i++) m |= cnf_demod_term_mask_d(term_ctr_at(t, i), depth + 1u);
   return m;
+}
+
+static u64 cnf_demod_term_mask(Term t) {
+  return cnf_demod_term_mask_d(t, 0u);
 }
 
 // Register ueq[slot] (ueq_lhs[slot]/ueq_rhs[slot] already written) into
@@ -2998,12 +3026,16 @@ static u32 cnf_demod_find_in_bucket(const CnfState *s, u64 key, u64 mask,
 // EXACT old fixpoint trajectory -- only the per-round search for
 // "which rule wins" gets cheaper.  Past an armed deadline
 // (cnf_late_tick) the scan stops where it is.
-static u32 cnf_demod_find_at(const CnfState *s, Term term,
-                             const FolClause *c, u32 asum,
-                             u32 bound, u64 *mask_out,
-                             const CnfDemodTop *top) {
+static u32 cnf_demod_find_at_d(const CnfState *s, Term term,
+                               const FolClause *c, u32 asum,
+                               u32 bound, u64 *mask_out,
+                               const CnfDemodTop *top, u32 depth) {
   u32 best = bound;
   u64 mask = 0ull;
+  if (depth >= CNF_TERM_MAX_DEPTH) {
+    if (mask_out != NULL) *mask_out = ~0ull;
+    return best;
+  }
   if (cnf_late_tick()) {
     if (mask_out != NULL) *mask_out = 0ull;
     return best;
@@ -3014,8 +3046,8 @@ static u32 cnf_demod_find_at(const CnfState *s, Term term,
     u32 n = term_ctr_n(term);
     for (u32 i = 0; i < n; i++) {
       u64 child_mask = 0ull;
-      best = cnf_demod_find_at(s, term_ctr_at(term, i), c, asum,
-                               best, &child_mask, NULL);
+      best = cnf_demod_find_at_d(s, term_ctr_at(term, i), c, asum,
+                                 best, &child_mask, NULL, depth + 1u);
       mask |= child_mask;
     }
     best = cnf_demod_find_in_bucket(s, cnf_demod_key(label), mask, term, c, asum, best, top);
@@ -3041,6 +3073,13 @@ static u32 cnf_demod_find_at(const CnfState *s, Term term,
   }
   if (mask_out != NULL) *mask_out = mask;
   return best;
+}
+
+static u32 cnf_demod_find_at(const CnfState *s, Term term,
+                             const FolClause *c, u32 asum,
+                             u32 bound, u64 *mask_out,
+                             const CnfDemodTop *top) {
+  return cnf_demod_find_at_d(s, term, c, asum, bound, mask_out, top, 0u);
 }
 
 // Forward demodulation: normalize `*pc` against every unit positive
@@ -3748,14 +3787,19 @@ static u32 cnf_find_trivial_ineq(const FolClause *c) {
   return FOL_MAX_LITS;
 }
 
-static u8 cnf_term_has_fvr(Term t, u32 v) {
+static u8 cnf_term_has_fvr_d(Term t, u32 v, u32 depth) {
+  if (depth >= CNF_TERM_MAX_DEPTH) return 1u;
   if (term_tag(t) == TAG_FVR) return (term_ext(t) == v) ? 1u : 0u;
   if (term_tag(t) != TAG_CTR) return 0u;
   u32 n = term_ctr_n(t);
   for (u32 i = 0u; i < n; i++) {
-    if (cnf_term_has_fvr(term_ctr_at(t, i), v)) return 1u;
+    if (cnf_term_has_fvr_d(term_ctr_at(t, i), v, depth + 1u)) return 1u;
   }
   return 0u;
+}
+
+static u8 cnf_term_has_fvr(Term t, u32 v) {
+  return cnf_term_has_fvr_d(t, v, 0u);
 }
 
 // First destructive equality resolution (DER) literal (X != t or t != X with
