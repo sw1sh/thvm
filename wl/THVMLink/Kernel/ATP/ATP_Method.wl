@@ -72,6 +72,20 @@ TAtpDescribeMethod[name_String] /; KeyExistsQ[$AtpPresetDefaults, name] :=
     Append[$AtpPresetDefaults[name], "GoalDirected" -> Lookup[$AtpPresetGoalDirected, name, False]]
 TAtpDescribeMethod[{name_String, subopts___Rule}] /; KeyExistsQ[$AtpPresetDefaults, name] :=
     Join[TAtpDescribeMethod[name], Association[{subopts}]]
+TAtpDescribeMethod["SMT"] := <|"Engine" -> "SMT", "DecisionProcedure" -> "CongruenceClosure"|>
+TAtpDescribeMethod[{"SMT", subopts___Rule}] := Join[TAtpDescribeMethod["SMT"], Association[{subopts}]]
+TAtpDescribeMethod[name_String] /; KeyExistsQ[$AtpClausalMethodDefaults, name] := Join[
+    <|"Engine" -> "Clausal", "Portfolio" -> MemberQ[{"Clausal", "CASC"}, name], "InProcess" -> (name =!= "Clausal")|>,
+    $AtpClausalMethodDefaults[name]
+]
+TAtpDescribeMethod[{name_String, subopts___Rule}] /; KeyExistsQ[$AtpClausalMethodDefaults, name] := With[
+    {expanded = atpExpandClausalMethod[{name, subopts}]},
+    Join[
+        <|"Engine" -> "Clausal", "Portfolio" -> (MemberQ[{"Clausal", "CASC"}, name] && Length[{subopts}] === 0),
+          "InProcess" -> (name =!= "Clausal" || Length[{subopts}] > 0)|>,
+        If[ ListQ[expanded], Association[Rest[expanded]], <||>]
+    ]
+]
 TAtpDescribeMethod[name : ("Portfolio" | "VampirePortfolio" | "VampirePortfolioCompact" | "AllPresets" | "Automatic")] :=
     <|"Schedule" -> atpScheduleFor[name]|>
 TAtpDescribeMethod[Automatic] :=

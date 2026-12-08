@@ -78,7 +78,8 @@ RelatedTutorials: ["[Theorem Proving with THVMLink](ATP)", "[Methods and Presets
 | `"ENIGMA"` | critical pairs ranked by a learned model |
 | `"SMT"` | decide a ground problem by congruence closure |
 | `"VampireProcess"`, `"EproverProcess"`, `"TweeProcess"`, `"WaldmeisterProcess"` | run the external prover program |
-| `"Clausal"` | prove a first-order problem with FindProof, thvm's clausal prover |
+| `"Clausal"`, `"CASC"` | prove a first-order, typed, higher-order, or equational problem with thvm's clausal/CASC portfolio (`"CASC"` always runs in-process) |
+| `"Superposition"`, `"Resolution"`, `"AVATAR"`, `"FiniteModel"`, `"SInE"`, `"MePo"`, `"GoalPredicates"`, `"GoalWeightedCompletion"` | named first-order, superposition, splitting, premise-selection, and finite-model methods |
 | <code>{*name*, *opt* -> *val*, …}</code> | a configuration with explicit suboptions |
 
 - Any other setting of [Method]() issues the message `TFindProof::badmethod`, and [Automatic]() is used instead. `$AtpMethodPresets` lists the named configurations and schedules.

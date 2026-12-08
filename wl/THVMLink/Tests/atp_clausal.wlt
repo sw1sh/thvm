@@ -1263,3 +1263,60 @@ VerificationTest[
     {"Theorem", True, True},
     TestID -> "ATP/clausal/avatar-reactivate-and-native-nonmonotonic-soundness"
 ]
+
+(* Top-level named clausal, first-order, finite-model, and CASC method presets. *)
+VerificationTest[
+    With[{
+        expected = {"Clausal", "CASC", "Superposition", "Resolution", "AVATAR",
+                    "FiniteModel", "SInE", "MePo", "GoalPredicates", "GoalWeightedCompletion", "SMT"},
+        conj = r[a],
+        ax = {ForAll[x, Or[p[x], q[x]]], ForAll[x, Implies[p[x], r[x]]], ForAll[x, Implies[q[x], r[x]]]},
+        satText = "fof(a1, axiom, p(a)).\nfof(g, conjecture, p(b))."
+    },
+        Block[{WolframInstitute`THVMLink`ATP`Private`atpFindProofBinary = Missing["NotFound"] &},
+            {
+                SubsetQ[$AtpMethodPresets, expected],
+                AllTrue[expected, AssociationQ[TAtpDescribeMethod[#]] &],
+                AllTrue[expected, ListQ[TAtpSchedule[#]] &],
+                TAtpDescribeMethod["Superposition"]["Strategy"],
+                TAtpDescribeMethod["AVATAR"]["SplitAtActivation"],
+                TAtpDescribeMethod[{"SInE", "SineTolerance" -> 3, "SineDepth" -> 2}]["AxiomRelevance"],
+                TFindProof[conj, ax, "Status", Method -> "CASC", TimeConstraint -> 5],
+                TFindProof[conj, ax, "Status", Method -> "Superposition", TimeConstraint -> 5],
+                TFindProof[conj, ax, "Status", Method -> {"AVATAR", "Ordering" -> "LPO"}, TimeConstraint -> 5],
+                TFindProof[conj, ax, "Status", Method -> "Resolution", TimeConstraint -> 5],
+                TFindProof[conj, ax, "Status", Method -> {"SInE", "SineTolerance" -> 2}, TimeConstraint -> 5],
+                TFindProof[conj, ax, "Status", Method -> {"MePo", "PremiseLimit" -> 10}, TimeConstraint -> 5],
+                TFindProof[p[b], {p[a]}, "Status", Method -> "FiniteModel", TimeConstraint -> 5],
+                TFindProof["TPTP" -> satText, "Status", Method -> "FiniteModel", TimeConstraint -> 5],
+                TFindProof["TPTP" -> satText, "Status",
+                    Method -> {"Clausal", "SearchSchedule" -> {{2, "FiniteModel"}, {All, "CASC"}}},
+                    TimeConstraint -> 5]
+            }
+        ]
+    ],
+    {True, True, True, "Superposition", True, {"SInE", "SineTolerance" -> 3, "SineDepth" -> 2},
+     "Proved", "Proved", "Proved", "Proved", "Proved", "Proved", "Refuted",
+     "CounterSatisfiable", "CounterSatisfiable"},
+    TestID -> "ATP/clausal/first-class-method-presets"
+]
+
+(* TFA $abs evaluation and theory axioms, plus THFComprehension option. *)
+VerificationTest[
+    Block[{WolframInstitute`THVMLink`ATP`Private`atpFindProofBinary = Missing["NotFound"] &},
+        With[{
+            tfaAbsEval = "tff(g, conjecture, $abs(-5) = 5).",
+            tfaAbsAx = "tff(g, conjecture, ! [X: $int] : ($less(X, 0) => $abs(X) = $uminus(X))).",
+            thfSimple = "thf(a_t, type, a: $i).\nthf(p_t, type, p: $i > $o).\nthf(ax, axiom, p @ a).\nthf(g, conjecture, p @ a)."
+        },
+            {
+                TFindProof["TPTP" -> tfaAbsEval, "Status", TimeConstraint -> 5],
+                TFindProof["TPTP" -> tfaAbsAx, "Status", TimeConstraint -> 5],
+                TFindProof["TPTP" -> thfSimple, "Status",
+                    Method -> {"Clausal", "THFComprehension" -> True}, TimeConstraint -> 5]
+            }
+        ]
+    ],
+    {"Theorem", "Theorem", "Theorem"},
+    TestID -> "ATP/clausal/tfa-abs-and-thf-comprehension"
+]

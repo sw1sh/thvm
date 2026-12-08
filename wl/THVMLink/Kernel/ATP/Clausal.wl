@@ -45,6 +45,64 @@ TFindProof::clausalpremiselimit = "\"PremiseLimit\" requires \"AxiomRelevance\" 
 
 $atpClausalSpecs = {"Status", "UsedAxioms", "TPTP", "ProofSteps", "TProofObject"};
 
+$AtpClausalMethodDefaults = <|
+    "Clausal" -> <||>,
+    "CASC" -> <||>,
+    "Superposition" -> <|
+        "Strategy" -> "Superposition",
+        "AVATAR" -> True,
+        "SaturationLoop" -> "Discount",
+        "ForwardSubsumptionResolution" -> True,
+        "DestructiveEqualityResolution" -> True
+    |>,
+    "Resolution" -> <|
+        "Strategy" -> "Resolution",
+        "ForwardSubsumptionResolution" -> True
+    |>,
+    "AVATAR" -> <|
+        "Strategy" -> "Superposition",
+        "AVATAR" -> True,
+        "SplitAtActivation" -> True,
+        "SaturationLoop" -> "Discount",
+        "ForwardSubsumptionResolution" -> True,
+        "DestructiveEqualityResolution" -> True
+    |>,
+    "FiniteModel" -> <|"Strategy" -> "FiniteModel"|>,
+    "SInE" -> <|"AxiomRelevance" -> "SInE", "ForwardSubsumptionResolution" -> True|>,
+    "MePo" -> <|"AxiomRelevance" -> "MePo", "ForwardSubsumptionResolution" -> True|>,
+    "GoalPredicates" -> <|"Strategy" -> "GoalPredicates"|>,
+    "GoalWeightedCompletion" -> <|"Strategy" -> "GoalWeightedCompletion"|>
+|>;
+
+$atpClausalMethodNames = Keys[$AtpClausalMethodDefaults];
+
+atpClausalMethodQ[name_String] := KeyExistsQ[$AtpClausalMethodDefaults, name]
+atpClausalMethodQ[{name_String, ___Rule}] := KeyExistsQ[$AtpClausalMethodDefaults, name]
+atpClausalMethodQ[_] := False
+
+atpExpandClausalMethod["Clausal"] := "Clausal"
+atpExpandClausalMethod[method : {"Clausal", ___Rule}] := method
+atpExpandClausalMethod["CASC"] := "Clausal"
+atpExpandClausalMethod[{"CASC", rules___Rule}] := {"Clausal", rules}
+atpExpandClausalMethod[name_String] /; KeyExistsQ[$AtpClausalMethodDefaults, name] :=
+    If[ $AtpClausalMethodDefaults[name] === <||>,
+        "Clausal",
+        Prepend[Normal[$AtpClausalMethodDefaults[name]], "Clausal"]
+    ]
+atpExpandClausalMethod[{name_String, rules___Rule}] /; KeyExistsQ[$AtpClausalMethodDefaults, name] := Module[
+    {base = $AtpClausalMethodDefaults[name], overrides = Association[{rules}], sineKeys, merged},
+    If[ name === "SInE",
+        sineKeys = KeyTake[overrides, {"SineTolerance", "SineDepth", "SineGenerality"}];
+        If[ Length[sineKeys] > 0 && ! KeyExistsQ[overrides, "AxiomRelevance"],
+            overrides = KeyDrop[overrides, {"SineTolerance", "SineDepth", "SineGenerality"}];
+            overrides["AxiomRelevance"] = Prepend[Normal[sineKeys], "SInE"];
+        ]
+    ];
+    merged = Join[base, overrides];
+    If[ Length[merged] === 0, "Clausal", Prepend[Normal[merged], "Clausal"]]
+]
+atpExpandClausalMethod[other_] := other
+
 (* The FindProof executable: THVM_FINDPROOF, then the paclet's LibraryResources, then the PATH,
    scanned here rather than by a shell, so the lookup starts no process. *)
 atpFindProofBinary[] := SelectFirst[
@@ -494,9 +552,10 @@ atpProofSteps[proof_String] := atpTstpStep /@ atpTstpRecords[proof]
 atpClausalCited[r_] :=
     Append[r, "Cited" -> Union[ToExpression /@ StringCases[r["Proof"], RegularExpression["file\\([^,()]*,\\s*ax(\\d+)\\s*\\)"] -> "$1"]]]
 
-atpClausalRun[conjecture_, axioms_List, tc_, fsr_, limit_, sine_, sos_, order_, strategy_ : None, extended_ : None] := With[
+atpClausalRun[conjecture_, axioms_List, tc_, fsr_, limit_, sine_, sos_, order_, strategy_ : None, extended_ : None,
+    forceInProcess_ : False] := With[
     {problem = atpClausalProblem[conjecture, axioms]},
-    atpClausalCited @ If[ limit > 0 || ListQ[sine] || sos =!= Automatic || ListQ[order] || ListQ[strategy] || ListQ[extended],
+    atpClausalCited @ If[ TrueQ[forceInProcess] || limit > 0 || ListQ[sine] || sos =!= Automatic || ListQ[order] || ListQ[strategy] || ListQ[extended],
         atpTptpRunText[problem, tc, fsr, limit, sine, sos, order, strategy, extended],
         atpClausalRunText[problem, tc, fsr]
     ]
@@ -829,6 +888,14 @@ atpClausalArguments[method_, _] := Module[{
         ];
         If[ TrueQ[fgj], awrAge = BitOr[awrAge, BitShiftLeft[1, 32]]];
     ];
+    With[{thfComp = atpMethodSubopt[method, "THFComprehension", Automatic]},
+        If[ thfComp =!= Automatic,
+            If[ ! BooleanQ[thfComp] || Replace[method, {name_, ___} :> name] =!= "Clausal",
+                Throw[atpFailure[TFindProof::clausalorder, "THFComprehension", thfComp], "TATPError"]
+            ];
+            If[ TrueQ[thfComp], awrAge = BitOr[awrAge, BitShiftLeft[1, 33]]];
+        ]
+    ];
     If[ flags =!= 0 || awrAge > 0 || awrWt > 0,
         extended = {flags, awrAge, awrWt}
     ];
@@ -838,7 +905,7 @@ atpClausalArguments[method_, _] := Module[{
     args = {fsr, If[mepo, Replace[limit, Automatic -> 32], 0], sine, sos, Replace[order, {-1, -1, -1} -> None]};
     Which[
         ListQ[extended],
-            With[{s = If[clausalFlags =!= 0 || awrAge > 0 || awrWt > 0 || strategy =!= {-1, -1, -1},
+            With[{s = If[clausalFlags =!= 0 || BitAnd[awrAge, BitShiftLeft[1, 33] - 1] > 0 || awrWt > 0 || strategy =!= {-1, -1, -1},
                     ReplacePart[strategy, 1 -> Max[1, First[strategy]]],
                     {0, -1, -1}
                 ]},
@@ -862,12 +929,14 @@ atpClausalStageMethodQ[method : {"Clausal", rules___Rule}] := With[
         "BackwardSubsumptionResolution", "UnitResultingResolution", "DestructiveEqualityResolution",
         "BinaryResolution", "ReversePolarity", "KBOWeightScheme", "AgeQueue",
         "NonGoalWeightCoefficient", "ForwardDemodulation", "BackwardDemodulation", "ForwardGroundJoinability",
+        "THFComprehension",
         "SplitAtActivation", "GoalSubtermDefinitions", "Condensation", "BlockedClauseElimination", "GoalTier",
         "SInEToAge", "SInESplitCutoff", "FormulaSInEIncluded",
         "ArithmeticAxioms", "SortEncoding", "NamingThreshold"
     }, keys] && MatchQ[atpMethodSubopt[method, "AxiomRelevance", None],
         None | Automatic | "MePo" | "SInE" | {"SInE", ___}]
 ]
+atpClausalStageMethodQ[method_] /; atpClausalMethodQ[method] := atpClausalStageMethodQ[atpExpandClausalMethod[method]]
 atpClausalStageMethodQ[_] := False
 
 atpClausalPlan[method_, plan_, maxSteps_] := (
@@ -881,7 +950,7 @@ atpClausalPlan[method_, plan_, maxSteps_] := (
                     ! atpClausalStageMethodQ[stageMethod],
                     Throw[atpFailure[TFindProof::clausalschedule], "TATPError"]
                 ];
-                {seconds, atpClausalArguments[stageMethod, maxSteps]}
+                {seconds, atpClausalArguments[atpExpandClausalMethod[stageMethod], maxSteps]}
             ]
         ]
     ] /@ plan
@@ -903,10 +972,11 @@ atpClausalSearchSchedule[run_, deadline_, stages_List] := Module[
 atpClausalAnswer[run_, scheduled_, value_, spec_, opts___] := Catch[
     Module[{
         specs = Replace[spec, {All -> $atpClausalSpecs, s_String :> {s}}],
-        method, schedule, tc, maxSteps, r
+        rawMethod, method, schedule, tc, maxSteps, r
     },
         If[ ! SubsetQ[$atpClausalSpecs, specs], Throw[atpFailure[TFindProof::clausalspec, spec], "TATPError"]];
-        method = OptionValue[TFindProof, {opts}, Method];
+        rawMethod = OptionValue[TFindProof, {opts}, Method];
+        method = atpExpandClausalMethod[rawMethod];
         schedule = atpMethodSubopt[method, "SearchSchedule", Automatic];
         tc = OptionValue[TFindProof, {opts}, TimeConstraint];
         maxSteps = OptionValue[TFindProof, {opts}, MaxSteps];
@@ -929,9 +999,16 @@ atpClausalScheduledExpression[conjecture_, axioms_List, deadline_, stages_List] 
     atpClausalCited[atpClausalSearchSchedule[atpTptpRunText[problem, ##] &, deadline, stages]]
 ]
 
-atpClausal[conjecture_, axioms_List, spec_, opts___] := With[{ax = Flatten[{axioms}]},
+atpClausalRunDispatch[conjecture_, axioms_List, _, tc_, config_Association] :=
+    atpClausalRun[conjecture, axioms, tc, config]
+atpClausalRunDispatch[conjecture_, axioms_List, forceInProc_, tc_, args___] :=
+    atpClausalRun[conjecture, axioms, tc, Sequence @@ PadRight[{args}, 7, None], forceInProc]
+
+atpClausal[conjecture_, axioms_List, spec_, opts___] := With[
+    {ax = Flatten[{axioms}],
+     forceInProc = Replace[OptionValue[TFindProof, {opts}, Method], {m_, ___} :> m] === "CASC"},
     atpClausalAnswer[
-        atpClausalRun[conjecture, ax, ##] &,
+        atpClausalRunDispatch[conjecture, ax, forceInProc, ##] &,
         atpClausalScheduledExpression[conjecture, ax, ##] &,
         If[ #2 === "TProofObject", atpClausalValue[#1, ax, #2, conjecture], atpClausalValue[#1, ax, #2]] &,
         spec, opts

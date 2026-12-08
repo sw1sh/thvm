@@ -357,6 +357,8 @@ definitional clausification threshold (`Automatic` defaults to `8`,
 integers `1..62` set the maximum clause product before naming a
 conjunctive disjunct with a fresh auxiliary predicate, and `False`
 falls back to direct distribution or full Tseitin).
+`"THFComprehension" -> True` adds comprehension constants when encoding
+higher-order `thf` problems with higher-order variables.
 
 `"SetOfSupport" -> "Passive"` keeps the background input clauses in
 the passive queue. Inferences still require a parent derived from the
@@ -426,7 +428,9 @@ The possible settings of [Method]() are:
 | `"GoalDirected"`, `"MNF"` | completion together with a search from both sides of the goal |
 | `"VampirePortfolio"` | a schedule of 12 configurations modeled on the Vampire prover |
 | `"VampirePortfolioCompact"` | a schedule of three configurations for short time limits |
-| `"Waldmeister"`, `"WaldmeisterAuto"`, `"VampireUEQ"`, `"Twee"`, `"EProver"`, `"VampireRandom"`, `"ENIGMA"` | named configurations |
+| `"Waldmeister"`, `"WaldmeisterAuto"`, `"VampireUEQ"`, `"Twee"`, `"EProver"`, `"VampireRandom"`, `"ENIGMA"` | named equational completion configurations |
+| `"Clausal"`, `"CASC"` | full multi-strategy CASC portfolio across unit equality, first-order, typed first-order, arithmetic, higher-order, and finite-model search (`"CASC"` always runs in-process) |
+| `"Superposition"`, `"Resolution"`, `"AVATAR"`, `"FiniteModel"`, `"SInE"`, `"MePo"`, `"GoalPredicates"`, `"GoalWeightedCompletion"` | first-class clausal, premise-selection, and model-finding methods that work on both Wolfram Language expressions and `"TPTP" -> text`, and as stages inside `"SearchSchedule"` |
 | `"SMT"` | congruence closure, for a problem without variables |
 | `"VampireProcess"`, `"EproverProcess"`, `"TweeProcess"`, `"WaldmeisterProcess"` | the external prover programs |
 
@@ -437,7 +441,26 @@ The variable `$AtpMethodPresets` lists the named configurations and schedules:
 ```wl
 $AtpMethodPresets
 ```
-<!-- => {"Waldmeister", "WaldmeisterAuto", "VampireUEQ", "Twee", "EProver", "VampireRandom", "ENIGMA", "Portfolio", "VampirePortfolio", "VampirePortfolioCompact", "AllPresets"} -->
+<!-- => {"Waldmeister", "WaldmeisterAuto", "VampireUEQ", "Twee", "EProver", "VampireRandom", "ENIGMA", "Portfolio", "VampirePortfolio", "VampirePortfolioCompact", "AllPresets", "Clausal", "CASC", "Superposition", "Resolution", "AVATAR", "FiniteModel", "SInE", "MePo", "GoalPredicates", "GoalWeightedCompletion", "SMT"} -->
+
+### Top-level clausal, model-finding, and CASC methods
+
+The clausal and model-finding presets can be passed directly as [Method]() (or with overrides as `{name, opt -> val, ...}`) without wrapping them in `{"Clausal", "Strategy" -> ...}`:
+
+```wl
+TFindProof[r[a], {ForAll[x, Or[p[x], q[x]]], ForAll[x, Implies[p[x], r[x]]], ForAll[x, Implies[q[x], r[x]]]}, "Status", Method -> "AVATAR", TimeConstraint -> 5]
+```
+<!-- => "Proved" -->
+
+```wl
+TFindProof[p[b], {p[a]}, "Status", Method -> "FiniteModel", TimeConstraint -> 5]
+```
+<!-- => "Refuted" -->
+
+```wl
+TAtpDescribeMethod["Superposition"]
+```
+<!-- => <|"Engine" -> "Clausal", "Portfolio" -> False, "InProcess" -> True, "Strategy" -> "Superposition", "AVATAR" -> True, "SaturationLoop" -> "Discount", "ForwardSubsumptionResolution" -> True, "DestructiveEqualityResolution" -> True|> -->
 
 ## Named configurations
 
