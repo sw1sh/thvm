@@ -435,7 +435,7 @@ static int pc_curry_name(const char *name) {
 
 #ifdef THVM_TPTP_EMBEDDED
 static void pc_enter(PcParse *p) {
-  if (++p->nest > 4096) {
+  if (++p->nest > 16384) {
     tp_giveup("FOF formula nesting exceeds the parser bound");
   }
   if ((p->pos & 0x3ffu) == 0u) {

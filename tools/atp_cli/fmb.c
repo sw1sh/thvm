@@ -84,6 +84,7 @@ static Fmb g_fmb;
 static int g_fmb_typed = 0;    // main.c: the input was typed (tff), erased to fof
 static int g_fmb_corrupt = 0;  // test hook: negate the found predicate tables before the check
 static int g_fmb_claimed = 0;  // embedded mode: verified finite model found
+static int g_fmb_wall_stopped = 0;
 static u8 *g_fmb_pure = NULL;  // pc_ix -> bit 0 pos, bit 1 neg (1 pure pos, 2 pure neg, 3 mixed)
 static int g_fmb_pure_n = 0;
 
@@ -2511,13 +2512,13 @@ static int fmb_try_multisorted(const char *text) {
     free(sym_off);
     return 0;
   }
-  // Cap multi-sorted search to 25% of remaining FMB wall (at most 0.5s).
+  // Cap multi-sorted search to 15% of remaining FMB wall (at most 1.0s).
   double saved_wall = g_cli_fe_deadline;
   double now = cli_wall_now();
   if (saved_wall > 0.0 && saved_wall > now) {
-    double slice = (saved_wall - now) * 0.25;
-    if (slice > 0.5) {
-      slice = 0.5;
+    double slice = (saved_wall - now) * 0.15;
+    if (slice > 1.0) {
+      slice = 1.0;
     }
     g_cli_fe_deadline = now + slice;
   }
@@ -2537,7 +2538,7 @@ static int fmb_try_multisorted(const char *text) {
   }
   u32 **mtab = (u32 **)calloc(g_fmb.nsym, sizeof(u32 *));
   int claimed = 0;
-  for (u32 iter = 0u; iter < 24u && !claimed && !fmb_poll(NULL) && mtab != NULL; iter++) {
+  for (u32 iter = 0u; iter < 32u && !claimed && !fmb_poll(NULL) && mtab != NULL; iter++) {
     u32 best_i = FMB_MS_MAX_Q;
     for (u32 i = 0u; i < nseen; i++) {
       if (!done[i] && (best_i == FMB_MS_MAX_Q || seen[i].cost < seen[best_i].cost)) {
@@ -2902,6 +2903,9 @@ static int fmb_loop(const char *text, u32 n, int resuming_solve, CdclLit act, in
     }
   }
   int claimed = g_fmb_claimed;
+  if (!claimed && g_fmb.stopped) {
+    g_fmb_wall_stopped = 1;
+  }
   if (!claimed && keep_on_wall && can_resume) {
     g_fmb.resumable = 1u;
     return 0;
@@ -2931,6 +2935,7 @@ static int fmb_loop(const char *text, u32 n, int resuming_solve, CdclLit act, in
 static int fmb_run_ex(FolClause **cls, int ncl, const char *text, int keep_on_wall) {
   fmb_reset();
   g_fmb_claimed = 0;
+  g_fmb_wall_stopped = 0;
   u8 *skind = NULL;
   u32 *sarity = NULL;
   const char *why = fmb_refusal(text, &skind, &sarity);

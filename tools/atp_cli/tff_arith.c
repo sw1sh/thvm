@@ -208,7 +208,7 @@ static ta_i128 ta_floor_div(ta_i128 n, ta_i128 d) {
 
 enum {
   TA_SUM, TA_DIFF, TA_PROD, TA_QUOT, TA_QE, TA_QT, TA_QF, TA_RE, TA_RT, TA_RF,
-  TA_NEG, TA_FLOOR, TA_CEIL, TA_TRUNC, TA_ROUND, TA_TOINT, TA_TORAT, TA_TOREAL,
+  TA_NEG, TA_ABS, TA_FLOOR, TA_CEIL, TA_TRUNC, TA_ROUND, TA_TOINT, TA_TORAT, TA_TOREAL,
   TA_LESS, TA_LESSEQ, TA_GREATER, TA_GREATEREQ, TA_ISINT, TA_ISRAT, TA_DISTINCT,
   TA_NOPS
 };
@@ -232,6 +232,7 @@ static const TaOp k_ta_op[TA_NOPS] = {
   {"$remainder_t", "remainder_t", 2, 0},
   {"$remainder_f", "remainder_f", 2, 0},
   {"$uminus", "neg", 1, 0},
+  {"$abs", "abs", 1, 0},
   {"$floor", "floor", 1, 0},
   {"$ceiling", "ceiling", 1, 0},
   {"$truncate", "truncate", 1, 0},
@@ -352,6 +353,8 @@ static int ta_eval(int op, int s, const TaNum *a, TaNum *r) {
     }
     case TA_NEG:
       return ta_make(s, -(ta_i128)a[0].n, a[0].d, r);
+    case TA_ABS:
+      return ta_make(s, ta_abs(a[0].n), a[0].d, r);
     case TA_FLOOR:
     case TA_CEIL:
     case TA_TRUNC:
@@ -394,7 +397,7 @@ static int ta_decide(int op, const TaNum *a) {
 // sort $int, multiplication, $quotient, a division family, or a rounding.
 enum {
   TA_NEED_ORDER, TA_NEED_CORE, TA_NEED_INT, TA_NEED_MUL, TA_NEED_QUOT, TA_NEED_QE, TA_NEED_QT,
-  TA_NEED_QF, TA_NEED_FLOOR, TA_NEED_CEIL, TA_NEED_TRUNC
+  TA_NEED_QF, TA_NEED_FLOOR, TA_NEED_CEIL, TA_NEED_TRUNC, TA_NEED_ABS
 };
 
 typedef struct TaAxiom {
@@ -448,6 +451,8 @@ static const TaAxiom k_ta_axioms[] = {
    "! [X] : ({lt}(X,{0}) | (~ {lt}(X,{truncate}(X)) & {lt}(X,{sum}({truncate}(X),{1}))))"},
   {"truncate_neg", TA_NEED_TRUNC,
    "! [X] : (~ {lt}(X,{0}) | (~ {lt}({truncate}(X),X) & {lt}({truncate}(X),{sum}(X,{1}))))"},
+  {"abs_nonneg", TA_NEED_ABS, "! [X] : ({lt}(X,{0}) | {abs}(X) = X)"},
+  {"abs_neg", TA_NEED_ABS, "! [X] : (~ {lt}(X,{0}) | {abs}(X) = {neg}(X))"},
 };
 
 // The placeholder of an axiom template and the operation it names.
@@ -455,7 +460,7 @@ static const struct {
   const char *key;
   int op;
 } k_ta_keys[] = {
-  {"sum", TA_SUM}, {"neg", TA_NEG}, {"mul", TA_PROD}, {"lt", TA_LESS}, {"quot", TA_QUOT},
+  {"sum", TA_SUM}, {"neg", TA_NEG}, {"abs", TA_ABS}, {"mul", TA_PROD}, {"lt", TA_LESS}, {"quot", TA_QUOT},
   {"qe", TA_QE}, {"re", TA_RE}, {"qt", TA_QT}, {"rt", TA_RT}, {"qf", TA_QF}, {"rf", TA_RF},
   {"floor", TA_FLOOR}, {"ceiling", TA_CEIL}, {"truncate", TA_TRUNC},
 };

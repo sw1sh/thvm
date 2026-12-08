@@ -68,6 +68,7 @@ static int       g_th_ndecl;
 static char    **g_th_note_rec;
 static char    **g_th_note_src;
 static int       g_th_nnote;
+static int       g_th_note_cap;
 
 static void th_count(void) {
   if (++g_th_nodes > TH_NODE_MAX) {
@@ -266,13 +267,22 @@ static const char *th_fresh(const char *base) {
 }
 
 static void th_note(const char *rec, const char *src) {
-  g_th_note_rec = (char **)realloc(g_th_note_rec, sizeof(char *) * (size_t)(g_th_nnote + 1));
-  g_th_note_src = (char **)realloc(g_th_note_src, sizeof(char *) * (size_t)(g_th_nnote + 1));
-  if (g_th_note_rec == NULL || g_th_note_src == NULL) {
-    i10_fail(I10_RC_INPUT, "out of memory");
+  if (g_th_nnote >= g_th_note_cap) {
+    int ncap = g_th_note_cap > 0 ? g_th_note_cap * 2 : 64;
+    char **nr = (char **)realloc(g_th_note_rec, sizeof(char *) * (size_t)ncap);
+    char **ns = (char **)realloc(g_th_note_src, sizeof(char *) * (size_t)ncap);
+    if (nr == NULL || ns == NULL) {
+      i10_fail(I10_RC_INPUT, "out of memory");
+    }
+    g_th_note_rec = nr;
+    g_th_note_src = ns;
+    g_th_note_cap = ncap;
   }
   g_th_note_rec[g_th_nnote] = strdup(rec);
   g_th_note_src[g_th_nnote] = strdup(src);
+  if (g_th_note_rec[g_th_nnote] == NULL || g_th_note_src[g_th_nnote] == NULL) {
+    i10_fail(I10_RC_INPUT, "out of memory");
+  }
   g_th_nnote++;
 }
 

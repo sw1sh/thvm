@@ -3942,6 +3942,12 @@ static const FofPpCfg FOF_SUP_VAMP_XTRA[] = {
    .discount = 1, .sp = FOF_SP_REVERSE_FREQUENCY, .tgt = 1, .fsr = 1, .der = 1,
    .awr_age = 1, .awr_wt = 1024, .goal_tier = -1, .sine = -1, .input_eq_resolution = 1u,
    .formula_sine = &FOF_SINE_X_SD20, .share = 0.07},
+  {.name = "vamp-x-urr-sac", .select = CNF_SELECT_MAXIMAL_NEG, .avatar = 1, .sac = 1, .sup = 1,
+   .discount = 1, .urr = 2, .fsr = 1, .der = 1,
+   .awr_age = 1, .awr_wt = 128, .goal_tier = -1, .sine = -1, .share = 0.08},
+  {.name = "vamp-x-sat-bce", .select = CNF_SELECT_NEG_EQ_LARGEST, .avatar = 0, .sup = 1,
+   .discount = 0, .bce = 1, .bd_mode = 1, .fsr = 1, .der = 1,
+   .awr_age = 1, .awr_wt = 1, .goal_tier = -1, .sine = -1, .share = 0.07},
 };
 static const AtpSineOptions FOF_SINE_X_SD1  = {1.0f, 1u,  0u, 0u};
 static const AtpSineOptions FOF_SINE_X_SD2  = {1.0f, 2u,  0u, 0u};

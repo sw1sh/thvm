@@ -1192,7 +1192,7 @@ static void ta_put_axioms(TpBuf *b, int s, const TeArithmeticDomains *domains) {
     return;
   }
   const int *h = g_ta_has[s];
-  int need[TA_NEED_TRUNC + 1];
+  int need[TA_NEED_ABS + 1];
   memset(need, 0, sizeof need);
   need[TA_NEED_ORDER] = 1;
   need[TA_NEED_INT] = (s == TA_INT);
@@ -1207,6 +1207,7 @@ static void ta_put_axioms(TpBuf *b, int s, const TeArithmeticDomains *domains) {
     need[TA_NEED_FLOOR] = h[TA_FLOOR];
     need[TA_NEED_CEIL] = h[TA_CEIL];
     need[TA_NEED_TRUNC] = h[TA_TRUNC];
+    need[TA_NEED_ABS] = h[TA_ABS];
   }
   for (size_t i = 0; i < sizeof k_ta_axioms / sizeof k_ta_axioms[0]; i++) {
     const TaAxiom *ax = &k_ta_axioms[i];

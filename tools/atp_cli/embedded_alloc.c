@@ -24,7 +24,7 @@ static void *embedded_malloc(size_t size) {
   if (!g_embedded_active) {
     return malloc(size);
   }
-  const size_t limit = (size_t)512 << 20;
+  const size_t limit = (size_t)1024 << 20;
   if (size > limit - g_embedded_bytes || sizeof(EmbeddedAlloc) > limit - g_embedded_bytes - size) {
     g_embedded_oom = 1;
     return NULL;
