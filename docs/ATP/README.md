@@ -199,3 +199,14 @@ make bin/atp_replay
 THVM_ATP_FLATTERM=1 THVM_ATP_KBO_FLAT=1 THVM_ATP_CP_INDEX=1 THVM_ATP_TRACE_MAX=4194304 \
     bin/atp_replay oa.txt
 ```
+
+The TPTP portfolio that `TFindProof["TPTP" -> text]` runs in process (THVMLink's
+`thvm_wl_tptp_solve`, `wl/THVMLink/CSource/thvmlink_tptp.c`) differs from `bin/FindProof
+--schedule`: it has its own lane order and budgets. The CASC and TPTP benchmarks measure it, and
+`bin/tptp_inproc` runs it on one file through the same entry without a Wolfram kernel; it needs
+only the LibraryLink C headers:
+
+```sh
+make bin/tptp_inproc WL_INCLUDE=<directory holding WolframLibrary.h>
+TPTP=<TPTP root> bin/tptp_inproc --wall=15 --proof Problems/PUZ/PUZ001+1.p
+```

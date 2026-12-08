@@ -358,6 +358,13 @@ $(BIN)/atp_replay: wl/THVMLink/CSource/replay.c $(WL_SRC) $(WL_SRC_ATP) $(WL_TPT
 	  $(WL_TRACE_DEF) $(ATP_DEFINES) $(WL_ATP_DEFINES) -I. -I"$(WL_INCLUDE)" -o $@ $< $(WL_BLOB) \
 	  $(if $(filter Darwin,$(UNAME_S)),-framework Accelerate,-lm -ldl -lpthread)
 
+# Runs THVMLink's in-process TPTP portfolio (TFindProof["TPTP" -> text]) on one problem file
+# through the same entry, without a Wolfram kernel: what the CASC and TPTP benchmarks measure.
+$(BIN)/tptp_inproc: wl/THVMLink/CSource/tptp_inproc.c $(WL_SRC) $(WL_SRC_ATP) $(WL_TPTP_SRC) $(SRC) $(WL_BLOB) | $(BIN)
+	$(CC) $(CFLAGS) $(if $(filter Darwin,$(UNAME_S)),-DACCELERATE_NEW_LAPACK,-D_GNU_SOURCE) \
+	  $(WL_TRACE_DEF) $(ATP_DEFINES) $(WL_ATP_DEFINES) -I. -I"$(WL_INCLUDE)" -o $@ $< $(WL_BLOB) \
+	  $(if $(filter Darwin,$(UNAME_S)),-framework Accelerate,-lm -ldl -lpthread)
+
 wl-test: $(WL_LIB)
 	wolframscript -f $(WL_PACLET)/Tests/run.wls
 
