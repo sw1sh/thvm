@@ -109,7 +109,7 @@ Tabular[{<|
 
 ## All 26 CASC editions (2001 to 2026, 15-second wall limit)
 
-At a 15-second wall-clock limit across all 9,824 unique CASC problems present in TPTP v10.0.0, in-process [TFindProof]() solves **6,171 / 9,824 (62.82%)** (up **+320 solves** from 5,851 at 5 seconds), compared with Vampire 5.0.1 (`casc` + `casc_sat`) at **6,487 / 9,824 (66.03%)**, with **1,108 problems solved exclusively by in-process [TFindProof]()**, **0 soundness mismatches**, and **0 crashes**. In-process [TFindProof]() wins 4 editions outright including `CASC-J11` (2022: 859 vs 819) and leads `THF` by +976 solves (1,475 vs 499, 70.3% vs 23.8%).
+At a 15-second wall-clock limit across all 9,824 unique CASC problems present in TPTP v10.0.0, in-process [TFindProof]() solves **6,229 / 9,824 (63.41%)** (up **+378 solves** from 5,851 at 5 seconds), compared with Vampire 5.0.1 (`casc` + `casc_sat`) at **6,487 / 9,824 (66.03%)**, with **1,107 problems solved exclusively by in-process [TFindProof]()**, **0 soundness mismatches**, and **0 crashes**. In-process [TFindProof]() wins 5 editions outright (`CASC-23`, `CASC-J7`, `CASC-25`, `CASC-26`, and `CASC-J11` at 872 vs 819) and leads `THF` by +972 solves (1,471 vs 499, 70.1% vs 23.8%).
 
 Aggregate solve rates per CASC edition live with [AggregateRows]() and plot 2001 (`CASC-JC`) through 2026 (`CASC-J13`):
 
@@ -383,7 +383,7 @@ With[{
 
 ## Official 120-second CASC timeout (300 stratified problems)
 
-At the official CASC wall-clock time limit of 120 seconds per problem on a stratified 300-problem TPTP v10.0.0 suite (30 problems drawn from each of the 10 main categories), in-process [TFindProof]() solves **247 / 300 (82.3%)**, matching Vampire 5.0.1's **247 / 300 (82.3%)**, with **0 soundness mismatches** and **0 crashes**, leading on `THF` (20 vs 10), `TXF` (28 vs 25), `TF0` (24 vs 22), and `TF1` (26 vs 25) and tying on `TFA` (27 vs 27):
+At the official CASC wall-clock time limit of 120 seconds per problem on a stratified 300-problem TPTP v10.0.0 suite (30 problems drawn from each of the 10 main categories), in-process [TFindProof]() solves **250 / 300 (83.3%)**, ahead of Vampire 5.0.1's **247 / 300 (82.3%)**, with **0 soundness mismatches** and **0 crashes**, leading on `THF` (20 vs 10), `TXF` (28 vs 25), and `TF0` (24 vs 22), tying on `TFA` (27 vs 27) and `TF1` (26 vs 26), and within one solve on `SAT` (29 vs 30), `UEQ` (25 vs 26), and `FOF` (24 vs 25):
 
 ```wl
 With[{
@@ -404,7 +404,7 @@ With[{
         Lookup[byCat120, mainCats],
         ChartLabels -> {Placed[mainCats, Below], None},
         ChartStyle -> {RGBColor[0.12, 0.47, 0.71], RGBColor[0.84, 0.15, 0.16]},
-        ChartLegends -> Placed[{"TFindProof (in-process WL, 120s: 247/300)", "Vampire 5.0.1 (120s: 247/300)"}, Above],
+        ChartLegends -> Placed[{"TFindProof (in-process WL, 120s: 250/300)", "Vampire 5.0.1 (120s: 247/300)"}, Above],
         Frame -> True,
         FrameLabel -> {"TPTP v10.0.0 Category (30 Problems Each)", "Problems Solved (out of 30)"},
         PlotLabel -> "Official 120-Second CASC Timeout Benchmark (300 Stratified TPTP v10.0.0 Problems)",
