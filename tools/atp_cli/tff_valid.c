@@ -3108,6 +3108,16 @@ static void tv_setup(void) {
   g_tv_sk = (I10Vec){0};
   g_tv_skolem = 0;
   g_tv_nsk = 0;
+  g_tv_scope = (I10VSet){0};
+  g_tv_unfold = (I10Vec){0};
+  g_tv_false = NULL;
+  g_tv_cert = NULL;
+  g_tv_used = (I10StrSet){0};
+  g_tv_usedv = (I10Vec){0};
+  g_tv_akey = (I10StrMap){0};
+  g_tv_natoms = 0;
+  g_tv_mkey = (I10StrMap){0};
+  g_tv_nmono = 0;
   memset(&g_tv_defs, 0, sizeof g_tv_defs);
   memset(&g_tv_defv, 0, sizeof g_tv_defv);
   memset(&g_tv_facts, 0, sizeof g_tv_facts);

@@ -953,9 +953,19 @@ static void te_quant(TeWalk *w, const I10Form *f) {
       guards++;
     } else if (may_ex) {
       te_put(w, (guards > 0) ? " & " : ex ? "(" : "((");
-      te_put_tagged(w, tag, f->vs.v[i]->base);
-      te_put(w, " = ");
-      te_put(w, f->vs.v[i]->base);
+      int eq_ix = g_te_native ? *i10_sm_slot(&g_te_eq_map, te_var_sort(f->vs.v[i])) : 0;
+      if (eq_ix > 0) {
+        te_put(w, g_te_native_eq[eq_ix - 1]);
+        te_put(w, "(");
+        te_put_tagged(w, tag, f->vs.v[i]->base);
+        te_put(w, ",");
+        te_put(w, f->vs.v[i]->base);
+        te_put(w, ")");
+      } else {
+        te_put_tagged(w, tag, f->vs.v[i]->base);
+        te_put(w, " = ");
+        te_put(w, f->vs.v[i]->base);
+      }
       guards++;
     }
   }
@@ -983,14 +993,15 @@ static void te_walk(TeWalk *w, const I10Form *f) {
                                                : te_sym_of(a->l->fun)->res;
         int ix = *i10_sm_slot(&g_te_eq_map, sort);
         if (ix > 0) {
+          int ep = f->lit->neg ? -1 : 1;
           if (f->lit->neg) {
             te_put(w, "~");
           }
           te_put(w, g_te_native_eq[ix - 1]);
           te_put(w, "(");
-          te_put_term(w, a->l);
+          te_side(w, a->l, ep);
           te_put(w, ",");
-          te_put_term(w, a->r);
+          te_side(w, a->r, ep);
           te_put(w, ")");
           return;
         }
@@ -1090,8 +1101,11 @@ static void te_put_tag_axioms(TpBuf *b, const char *s, const char *tag) {
       }
       tp_buf_put(b, "] : ", 4);
     }
+    int eq_ix = g_te_native ? *i10_sm_slot(&g_te_eq_map, s) : 0;
     const char *t = g_te_guards ? i10_fmt("%s(%s)).\n", tag, app.s)
-                                : i10_fmt("%s(%s) = %s).\n", tag, app.s, app.s);
+                    : (eq_ix > 0) ? i10_fmt("%s(%s(%s),%s)).\n", g_te_native_eq[eq_ix - 1],
+                                            tag, app.s, app.s)
+                                  : i10_fmt("%s(%s) = %s).\n", tag, app.s, app.s);
     tp_buf_put(b, t, strlen(t));
     free(app.s);
   }
@@ -1100,8 +1114,11 @@ static void te_put_tag_axioms(TpBuf *b, const char *s, const char *tag) {
     prov_intro_note(rec, i10_fmt("introduced(definition, [new_symbols(definition, [%s])])", tag));
     tp_buf_put(b, "fof(", 4);
     te_put_name(b, rec, 1);
+    int eq_ix = g_te_native ? *i10_sm_slot(&g_te_eq_map, s) : 0;
     const char *t = g_te_guards ? i10_fmt(", axiom, ? [X] : %s(X)).\n", tag)
-                                : i10_fmt(", axiom, ? [X] : %s(X) = X).\n", tag);
+                    : (eq_ix > 0) ? i10_fmt(", axiom, ? [X] : %s(%s(X),X)).\n",
+                                            g_te_native_eq[eq_ix - 1], tag)
+                                  : i10_fmt(", axiom, ? [X] : %s(X) = X).\n", tag);
     tp_buf_put(b, t, strlen(t));
   }
 }
@@ -2134,7 +2151,6 @@ __attribute__((noinline)) static void te_run(const char *text, FofRelevance rele
   g_te_native = (gmode == 2 && domains.tag == NULL && !g_cli_tfa && g_te_used.n > 1) ? 1 : 0;
   if (g_te_native) {
     g_te_guards = 0;
-    g_te_bad.n = 0;
     g_te_native_eq = (char **)calloc((size_t)g_te_used.n, sizeof(char *));
     if (g_te_native_eq == NULL) {
       i10_fail(I10_RC_INPUT, "out of memory");

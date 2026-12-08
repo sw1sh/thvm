@@ -362,6 +362,7 @@ static int tptp_load_phase_nm(const char *raw_pre, int is_thf, int is_tff,
                               u8 **goals_out, int *count_out, const char **early_out) {
   tptp_reset();
   embedded_alloc_reset();
+  g_embedded_active = 1;
   HEAP_NEXT = 1;
   g_cli_probpath = "input";
   g_cli_want_proof = g_prov_on = g_tp_ren_on = 1;

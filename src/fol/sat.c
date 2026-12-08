@@ -5503,7 +5503,7 @@ static u8 cnf_idx_partners(CnfState *s, u32 given_id, u32 active_snapshot) {
     return 1u;
   }
 
-  for (u32 k = 0; k + 1u < active_snapshot; k++) {
+  for (u32 k = 0; k < active_snapshot; k++) {
     if (!cnf_is_active(s, given_id) && cnf_park(s, given_id)) return 1u;
     u32 a_id = s->active[k];
     if (a_id == given_id) continue;
@@ -7329,7 +7329,7 @@ fn AtpStatus cnf_step(CnfState *s) {
     return s->status;
   }
   if (!(s->idx_on && cnf_idx_partners(s, given_id, active_snapshot))) {
-    for (u32 k = 0; k + 1u < active_snapshot; k++) {
+    for (u32 k = 0; k < active_snapshot; k++) {
       // Mid-step model flip: see cnf_idx_partners.
       if (!cnf_is_active(s, given_id) && cnf_park(s, given_id)) break;
       u32 a_id = s->active[k];

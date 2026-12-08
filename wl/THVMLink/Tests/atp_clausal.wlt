@@ -1231,3 +1231,35 @@ VerificationTest[
     {"Theorem", "Theorem"},
     TestID -> "ATP/clausal/tfa-product-monotonicity-and-int-gap"
 ]
+
+(* Soundness regressions: SYN375+1 under AVATAR+FSR, and TF0 SortEncoding->Native with nonmonotonic bool sort. *)
+VerificationTest[
+    Block[{WolframInstitute`THVMLink`ATP`Private`atpFindProofBinary = Missing["NotFound"] &},
+        With[{
+            syn375 = "fof(x2126, conjecture, (![X]: (big_p(X) <=> ?[Y]: big_p(Y))) <=> (![X]: big_p(X) <=> ?[Y]: big_p(Y))).",
+            tf0TwoSorts = StringRiffle[{
+                "tff(t_b, type, b: $tType).",
+                "tff(t_s, type, s: $tType).",
+                "tff(t_tt, type, tt: b).",
+                "tff(t_ff, type, ff: b).",
+                "tff(t_a1, type, a1: s).",
+                "tff(t_a2, type, a2: s).",
+                "tff(t_a3, type, a3: s).",
+                "tff(ax_b_ex, axiom, ! [X: b] : (X = tt | X = ff)).",
+                "tff(ax_b_di, axiom, tt != ff).",
+                "tff(ax_s_12, axiom, a1 != a2).",
+                "tff(ax_s_13, axiom, a1 != a3).",
+                "tff(ax_s_23, axiom, a2 != a3)."
+            }, "\n"]
+        },
+            {
+                TFindProof["TPTP" -> syn375, "Status", TimeConstraint -> 5],
+                TFindProof["TPTP" -> tf0TwoSorts, "Status",
+                    Method -> {"Clausal", "SortEncoding" -> "Native"}, TimeConstraint -> 5] =!= "Unsatisfiable",
+                TFindProof["TPTP" -> tf0TwoSorts, "Status", TimeConstraint -> 5] =!= "Unsatisfiable"
+            }
+        ]
+    ],
+    {"Theorem", True, True},
+    TestID -> "ATP/clausal/avatar-reactivate-and-native-nonmonotonic-soundness"
+]

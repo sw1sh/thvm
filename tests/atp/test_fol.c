@@ -3965,6 +3965,38 @@ int main(void) {
     CHECK(cnf_add_clause(s, g2) >= 0);
     CHECK_EQ(cnf_run(s), ATP_PROVED);
     cnf_free(s);
+
+    // 5. AVATAR reactivated clause must still partner with the last slot
+    //    s->active[active_snapshot - 1] (regression for SYN375+1 false SAT).
+    for (u8 use_idx = 0u; use_idx <= 1u; use_idx++) {
+      s = cnf_init(512);
+      cnf_set_kbo(s, &skbo);
+      cnf_set_sup(s, 1u);
+      cnf_set_discount(s, 1u);
+      cnf_set_fsr(s, 1u);
+      cnf_set_avatar(s, 1u);
+      cnf_set_select(s, CNF_SELECT_NEG_EQ_LARGEST);
+      cnf_set_awr(s, 1u, 1u);
+      s->idx_on = use_idx;
+      Term x0 = v(0), y0 = v(1);
+      Term px = pred1(P_P, x0);
+      Term py = pred1(P_P, y0);
+      Term ex_py = fol_mk_ex(y0, py);
+      Term all_px = fol_mk_all(x0, px);
+      Term lhs = fol_mk_all(x0, fol_mk_iff(px, ex_py));
+      Term rhs = fol_mk_iff(all_px, ex_py);
+      Term neg = fol_mk_not(fol_mk_iff(lhs, rhs));
+      Term sk = fol_skolemize(fol_nnf(neg));
+      u32 ncls = 0u;
+      FolClause **cls = fol_pg_extract_clauses(sk, 1u, &ncls);
+      CHECK(cls != NULL && ncls > 0u);
+      for (u32 i = 0u; i < ncls; i++) {
+        CHECK(cnf_add_clause(s, cls[i]) >= 0);
+      }
+      free(cls);
+      CHECK_EQ(cnf_run(s), ATP_PROVED);
+      cnf_free(s);
+    }
   }
 
   thvm_free();
