@@ -640,6 +640,7 @@ static const char *tptp_solve(const char *text, double deadline, TptpSolveOption
   g_tfa_axiom_mode = (int)options.tfa_axioms;
   g_tff_sort_guards = (int)options.tff_guards;
   g_fof_nm_override = options.naming_threshold;
+  tv_emb_memo_reset(fmin(2.0, fmax(0.2, 0.16 * (deadline - cli_wall_now()))));
   if (is_thf) {
     g_tp_has_inc = 0;
     pre = thf_encode(pre);
@@ -993,12 +994,17 @@ static const char *tptp_solve(const char *text, double deadline, TptpSolveOption
     embedded_free(pre);
     r = tptp_run_cfg_list(clauses, goals, count, FOF_SUP_VAMP,
                           sizeof FOF_SUP_VAMP / sizeof FOF_SUP_VAMP[0],
-                          0.26 * wall, deadline, options, heap_base);
+                          0.34 * wall, deadline, options, heap_base);
+    if (r != 0) {
+      return tptp_status_from_r(r);
+    }
+    r = tptp_run_cfg(clauses, goals, count, &TPTP_CFG_UNFOLD,
+                     cli_wall_now() + 0.04 * wall, deadline, options, heap_base);
     if (r != 0) {
       return tptp_status_from_r(r);
     }
     r = tptp_run_cfg(clauses, goals, count, &FOF_PREPASS,
-                     cli_wall_now() + 0.06 * wall, deadline, options, heap_base);
+                     cli_wall_now() + 0.04 * wall, deadline, options, heap_base);
     if (r != 0) {
       return tptp_status_from_r(r);
     }
@@ -1011,18 +1017,18 @@ static const char *tptp_solve(const char *text, double deadline, TptpSolveOption
         embedded_free(pre);
         r = tptp_run_cfg_list(clauses, goals, count, FOF_SUP_TFA_NOAX,
                               sizeof FOF_SUP_TFA_NOAX / sizeof FOF_SUP_TFA_NOAX[0],
-                              0.22 * wall, deadline, options, heap_base);
+                              0.20 * wall, deadline, options, heap_base);
         if (r != 0) {
           return tptp_status_from_r(r);
         }
         r = tptp_run_cfg(clauses, goals, count, &TPTP_CFG_NOAX,
-                         cli_wall_now() + 0.06 * wall, deadline, options, heap_base);
+                         cli_wall_now() + 0.05 * wall, deadline, options, heap_base);
         if (r != 0) {
           return tptp_status_from_r(r);
         }
         r = tptp_run_cfg_list(clauses, goals, count, FOF_SUP_VAMP,
                               sizeof FOF_SUP_VAMP / sizeof FOF_SUP_VAMP[0],
-                              0.12 * wall, deadline, options, heap_base);
+                              0.10 * wall, deadline, options, heap_base);
         if (r != 0) {
           return tptp_status_from_r(r);
         }
@@ -1253,14 +1259,14 @@ static const char *tptp_solve(const char *text, double deadline, TptpSolveOption
     if (fof_sine_first) {
       if (has_inc) {
         r = tptp_run_cfg(clauses, goals, count, &TPTP_CFG_SINE_INC,
-                         cli_wall_now() + 0.12 * rem, deadline, options, heap_base);
+                         cli_wall_now() + 0.16 * rem, deadline, options, heap_base);
         if (r != 0) {
           return tptp_status_from_r(r);
         }
       }
       r = tptp_run_cfg_list(clauses, goals, count, FOF_SUP_SINE_URR,
                             sizeof FOF_SUP_SINE_URR / sizeof FOF_SUP_SINE_URR[0],
-                            0.08 * rem, deadline, options, heap_base);
+                            0.07 * rem, deadline, options, heap_base);
       if (r != 0) {
         return tptp_status_from_r(r);
       }

@@ -1205,3 +1205,29 @@ VerificationTest[
     {TFindProof::clausalorder},
     TestID -> "ATP/clausal/fgj-thf-conj-skolem-tx1-arith"
 ]
+
+(* Commit 11: TFA positive-product monotonicity and small integer gap witness facts. *)
+VerificationTest[
+    Block[{WolframInstitute`THVMLink`ATP`Private`atpFindProofBinary = Missing["NotFound"] &},
+        With[{
+            tfaProdMono = StringRiffle[{
+                "tff(x_t, type, x: $real).",
+                "tff(y_t, type, y: $real).",
+                "tff(h1, hypothesis, $greater(x, 0.0)).",
+                "tff(h2, hypothesis, $greater(y, 2.0)).",
+                "tff(goal, conjecture, $greater($product(x, y), $product(x, 2.0)))."
+            }, "\n"],
+            tfaIntGap = StringRiffle[{
+                "tff(p_t, type, p: $int > $o).",
+                "tff(goal, conjecture, (! [Z: $int] : (($lesseq(5, Z) & $lesseq(Z, 7)) => p(Z))) => ? [X: $int] : p($product(3, X)))."
+            }, "\n"]
+        },
+            {
+                TFindProof["TPTP" -> tfaProdMono, "Status", TimeConstraint -> 5],
+                TFindProof["TPTP" -> tfaIntGap, "Status", TimeConstraint -> 5]
+            }
+        ]
+    ],
+    {"Theorem", "Theorem"},
+    TestID -> "ATP/clausal/tfa-product-monotonicity-and-int-gap"
+]

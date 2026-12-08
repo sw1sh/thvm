@@ -246,11 +246,31 @@ static clock_t tv_cpu_now(void) {
   return clock();
 }
 
+#ifdef THVM_TPTP_EMBEDDED
+static double g_tv_emb_budget_sec = 0.0;
+static u64    g_tv_emb_memo[64];
+static int    g_tv_emb_nmemo = 0;
+
+static void tv_emb_memo_reset(double budget_sec) {
+  g_tv_emb_budget_sec = budget_sec;
+  g_tv_emb_nmemo = 0;
+}
+#endif
+
 // The pass's CPU budget is spent.
 static int tv_spent(void) {
 #ifdef THVM_TPTP_EMBEDDED
   if (cli_fe_late()) {
     return 1;
+  }
+  if (g_tv_emb_budget_sec > 0.0) {
+    clock_t cap = (clock_t)(g_tv_emb_budget_sec * (double)CLOCKS_PER_SEC);
+    clock_t lim = g_tv_wide ? (clock_t)TV_WIDE_MS * CLOCKS_PER_SEC / 1000
+                            : (clock_t)TV_CPU * CLOCKS_PER_SEC;
+    if (cap < lim) {
+      lim = cap;
+    }
+    return tv_cpu_now() - g_tv_t0 > lim;
   }
 #endif
   clock_t lim = g_tv_wide ? (clock_t)TV_WIDE_MS * CLOCKS_PER_SEC / 1000
@@ -3458,7 +3478,11 @@ static u64 tv_memo_key(const char *tag) {
 
 static int tv_memo_has(u64 key) {
 #ifdef THVM_TPTP_EMBEDDED
-  (void)key;
+  for (int i = 0; i < g_tv_emb_nmemo; i++) {
+    if (g_tv_emb_memo[i] == key) {
+      return 1;
+    }
+  }
   return 0;
 #else
   const char *path = getenv("FINDPROOF_TV_MEMO");
@@ -3480,7 +3504,9 @@ static int tv_memo_has(u64 key) {
 // never interleave.
 static void tv_memo_put(u64 key) {
 #ifdef THVM_TPTP_EMBEDDED
-  (void)key;
+  if (g_tv_emb_nmemo < (int)(sizeof g_tv_emb_memo / sizeof g_tv_emb_memo[0])) {
+    g_tv_emb_memo[g_tv_emb_nmemo++] = key;
+  }
 #else
   const char *path = getenv("FINDPROOF_TV_MEMO");
   int fd = (path != NULL && path[0] != '\0') ? open(path, O_WRONLY | O_APPEND | O_CREAT, 0600) : -1;

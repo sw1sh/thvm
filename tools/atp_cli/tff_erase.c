@@ -1297,6 +1297,32 @@ static void ta_put_facts(TpBuf *b, int s) {
         i10_push(&ns, g_ta_numv.v[*i10_sm_slot(&g_ta_numix, nm) - 1]);
       }
     }
+    if (pass == 1 && s == TA_INT && g_ta_present[s].n > 0 && g_ta_present[s].n <= 6) {
+      if (g_ta_has[s][TA_PROD] && ns.n < 8) {
+        TaNum two = {s, 2, 1};
+        const char *nm = ta_num_term(&two)->fun->name->base;
+        if (!i10_ss_has(&set, nm)) {
+          i10_ss_add(&set, nm);
+          i10_push(&ns, g_ta_numv.v[*i10_sm_slot(&g_ta_numix, nm) - 1]);
+        }
+      }
+      qsort(ns.v, (size_t)ns.n, sizeof(void *), ta_cmp_v);
+      int n_orig = ns.n;
+      for (int i = 0; i + 1 < n_orig && ns.n < 8; i++) {
+        const TaNum *a = (const TaNum *)ns.v[i];
+        const TaNum *c = (const TaNum *)ns.v[i + 1];
+        if (a->d == 1 && c->d == 1 && c->n > a->n + 1 && c->n - a->n <= 4) {
+          for (long long v = a->n + 1; v < c->n && ns.n < 8; v++) {
+            TaNum mid = {s, v, 1};
+            const char *nm = ta_num_term(&mid)->fun->name->base;
+            if (!i10_ss_has(&set, nm)) {
+              i10_ss_add(&set, nm);
+              i10_push(&ns, g_ta_numv.v[*i10_sm_slot(&g_ta_numix, nm) - 1]);
+            }
+          }
+        }
+      }
+    }
   }
   qsort(ns.v, (size_t)ns.n, sizeof(void *), ta_cmp_v);
   const char *lt = ta_name_op(s, TA_LESS), *sum = ta_name_op(s, TA_SUM), *neg = ta_name_op(s, TA_NEG);

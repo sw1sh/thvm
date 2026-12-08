@@ -428,6 +428,8 @@ static const TaAxiom k_ta_axioms[] = {
   {"product_one", TA_NEED_MUL, "! [X] : {mul}(X,{1}) = X"},
   {"product_zero", TA_NEED_MUL, "! [X] : {mul}(X,{0}) = {0}"},
   {"distributive", TA_NEED_MUL, "! [X,Y,Z] : {mul}(X,{sum}(Y,Z)) = {sum}({mul}(X,Y),{mul}(X,Z))"},
+  {"product_less_pos", TA_NEED_MUL,
+   "! [X,Y,Z] : (({lt}({0},X) & {lt}(Y,Z)) => {lt}({mul}(X,Y),{mul}(X,Z)))"},
   {"product_cancel", TA_NEED_MUL,
    "! [X,Y,Z] : ((X != {0} & {mul}(X,Y) = {mul}(X,Z)) => Y = Z)"},
   {"quotient_inverse", TA_NEED_QUOT, "! [X,Y] : (Y != {0} => {mul}({quot}(X,Y),Y) = X)"},

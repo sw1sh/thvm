@@ -3899,7 +3899,7 @@ static const FofPpCfg FOF_SUP_VAMP[] = {
    .goal_tier = -1, .sine = -1, .share = 0.08},
 };
 static const AtpSineOptions FOF_SINE_X_SD20 = {1.0f, 20u, 8u, 0u};
-// Additional orthogonal Vampire 5.0.1 CASC slices (Vampire -s 10, LPO+arity, LPO+nwc, FGJ, BCE, URR, slsq, tgt).
+// Additional orthogonal Vampire 5.0.1 CASC slices (Vampire -s 10, LPO+arity, LPO+nwc+FGJ, BCE, URR, slsq, tgt).
 static const FofPpCfg FOF_SUP_VAMP_XTRA[] = {
   {.name = "vamp-x-s10", .select = CNF_SELECT_VAMP_10, .avatar = 1, .sup = 1,
    .discount = 1, .fsr = 1, .der = 1, .awr_age = 1, .awr_wt = 1,
@@ -3909,7 +3909,7 @@ static const FofPpCfg FOF_SUP_VAMP_XTRA[] = {
    .awr_age = 2, .awr_wt = 3, .goal_tier = -1, .sine = 512, .share = 0.12},
   {.name = "vamp-x-lpo-nwc", .select = CNF_SELECT_NEG_EQ_LARGEST_ANY, .avatar = 1, .sup = 1,
    .discount = 1, .lrs = 1, .lpo = 1, .sp = FOF_SP_FREQUENCY, .spb = FOF_SPB_GOAL_THEN_UNITS,
-   .nwc10 = 50u, .s2a = 10000, .fsr = 1, .der = 1, .awr_age = 1, .awr_wt = 4,
+   .nwc10 = 50u, .s2a = 10000, .fgj = 1, .fsr = 1, .der = 1, .awr_age = 1, .awr_wt = 4,
    .goal_tier = -1, .sine = 512, .share = 0.11},
   {.name = "vamp-x-urrs2a", .select = CNF_SELECT_VAMP_10, .avatar = 1, .sup = 1,
    .discount = 1, .lrs = 1, .sp = FOF_SP_OCCURRENCE, .fsr = 1, .der = 1, .urr = 2, .no_br = 1,
@@ -3926,9 +3926,9 @@ static const FofPpCfg FOF_SUP_VAMP_XTRA[] = {
   {.name = "vamp-x-ott-lpo", .select = CNF_SELECT_VAMP_10, .avatar = 1, .sup = 1,
    .discount = 0, .lpo = 1, .sp = FOF_SP_ARITY, .spb = FOF_SPB_GOAL_THEN_UNITS,
    .fsr = 1, .der = 1, .awr_age = 1, .awr_wt = 1, .goal_tier = -1, .sine = 512, .share = 0.09},
-  {.name = "vamp-x-sos-sac", .select = CNF_SELECT_NEG_EQ_LARGEST_ANY, .avatar = 1, .sac = 1, .sup = 1,
-   .discount = 1, .sos = FOF_SOS_ACTIVE_AXIOMS, .fsr = 1, .der = 1,
-   .awr_age = 1, .awr_wt = 4, .goal_tier = -1, .sine = 512, .share = 0.08},
+  {.name = "vamp-x-sos-prec", .select = CNF_SELECT_NEG_LARGEST, .avatar = 1, .sup = 1,
+   .discount = 1, .lrs = 1, .sos = FOF_SOS_ACTIVE_AXIOMS, .kws = FOF_KWS_PRECEDENCE,
+   .fsr = 1, .der = 1, .awr_age = 1, .awr_wt = 1, .goal_tier = -1, .sine = 512, .share = 0.08},
   {.name = "vamp-x-rev", .select = CNF_SELECT_MAXIMAL_NEG, .avatar = 1, .sup = 1,
    .discount = 1, .lrs = 1, .rev_pol = 1, .fsr = 1, .awr_age = 1, .awr_wt = 1,
    .goal_tier = -1, .sine = 512, .share = 0.07},
