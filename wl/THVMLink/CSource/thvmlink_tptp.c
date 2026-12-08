@@ -837,7 +837,7 @@ static const char *tptp_solve(const char *text, double deadline, TptpSolveOption
       {&TPTP_UEQ_EQUALS,        0.03, 0},
       {&TPTP_UEQ_FLATTEN_BARE,  0.03, 0},
       {&TPTP_UEQ_UNFOLD_TGT_BD, 0.12, 0},
-      {&TPTP_UEQ_ENCOMPASS,     0.31, 0},
+      {&TPTP_UEQ_ENCOMPASS,     0.22, 0},
       {&TPTP_UEQ_WM,            0.03, 0},
       {&TPTP_UEQ_TWEE_FREQ,     0.03, 0},
     };
@@ -872,19 +872,22 @@ static const char *tptp_solve(const char *text, double deadline, TptpSolveOption
     }
     embedded_free(pre);
     static const FofPpCfg TPTP_UEQ_CLAUSAL[] = {
+      {.name = "ueq-kbo-tgt", .select = CNF_SELECT_NONE, .avatar = 0, .sup = 1,
+       .discount = 1, .tgt = 1, .fgj = 1, .bd_mode = 1,
+       .fsr = 1, .der = 1, .awr_age = 1, .awr_wt = 1024, .goal_tier = -1, .sine = -1, .share = 0.42},
       {.name = "ueq-lpo-1024", .select = CNF_SELECT_MAXIMAL_NEG, .avatar = 1, .sup = 1,
        .discount = 1, .lpo = 1, .sp = FOF_SP_REVERSE_FREQUENCY, .bd_mode = 1,
-       .fsr = 1, .der = 1, .awr_age = 1, .awr_wt = 1024, .goal_tier = -1, .sine = -1, .share = 0.72},
+       .fsr = 1, .der = 1, .awr_age = 1, .awr_wt = 1024, .goal_tier = -1, .sine = -1, .share = 0.34},
       {.name = "ueq-lpo-arity", .select = CNF_SELECT_VAMP_10, .avatar = 1, .sup = 1,
        .discount = 1, .lrs = 1, .lpo = 1, .sp = FOF_SP_ARITY,
-       .fsr = 1, .der = 1, .awr_age = 1, .awr_wt = 32, .goal_tier = -1, .sine = -1, .share = 0.16},
+       .fsr = 1, .der = 1, .awr_age = 1, .awr_wt = 32, .goal_tier = -1, .sine = -1, .share = 0.14},
       {.name = "ueq-kbo-fgj", .select = CNF_SELECT_VAMP_10, .avatar = 0, .sup = 1,
        .discount = 1, .sp = FOF_SP_ARITY, .fgj = 1,
-       .fsr = 1, .der = 1, .awr_age = 1, .awr_wt = 1, .goal_tier = -1, .sine = -1, .share = 0.12},
+       .fsr = 1, .der = 1, .awr_age = 1, .awr_wt = 1, .goal_tier = -1, .sine = -1, .share = 0.10},
     };
     r = tptp_run_cfg_list(clauses, goals, count, TPTP_UEQ_CLAUSAL,
                           sizeof TPTP_UEQ_CLAUSAL / sizeof TPTP_UEQ_CLAUSAL[0],
-                          0.82 * (deadline - cli_wall_now()), deadline, options, heap_base);
+                          0.90 * (deadline - cli_wall_now()), deadline, options, heap_base);
     if (r != 0) {
       return tptp_status_from_r(r);
     }
