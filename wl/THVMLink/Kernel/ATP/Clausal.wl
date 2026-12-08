@@ -76,9 +76,15 @@ $AtpClausalMethodDefaults = <|
 
 $atpClausalMethodNames = Keys[$AtpClausalMethodDefaults];
 
+$atpProcessMethodNames = {"VampireProcess", "EproverProcess", "TweeProcess"};
+
 atpClausalMethodQ[name_String] := KeyExistsQ[$AtpClausalMethodDefaults, name]
 atpClausalMethodQ[{name_String, ___Rule}] := KeyExistsQ[$AtpClausalMethodDefaults, name]
 atpClausalMethodQ[_] := False
+
+atpProcessMethodQ[name_String] := MemberQ[$atpProcessMethodNames, name]
+atpProcessMethodQ[{name_String, ___Rule}] := MemberQ[$atpProcessMethodNames, name]
+atpProcessMethodQ[_] := False
 
 atpExpandClausalMethod["Clausal"] := "Clausal"
 atpExpandClausalMethod[method : {"Clausal", ___Rule}] := method
@@ -1009,6 +1015,26 @@ atpClausal[conjecture_, axioms_List, spec_, opts___] := With[
      forceInProc = Replace[OptionValue[TFindProof, {opts}, Method], {m_, ___} :> m] === "CASC"},
     atpClausalAnswer[
         atpClausalRunDispatch[conjecture, ax, forceInProc, ##] &,
+        atpClausalScheduledExpression[conjecture, ax, ##] &,
+        If[ #2 === "TProofObject", atpClausalValue[#1, ax, #2, conjecture], atpClausalValue[#1, ax, #2]] &,
+        spec, opts
+    ]
+]
+
+atpClausalProcessExpression[conjecture_, axioms_List, spec_, opts___] := Module[
+    {ax = Flatten[{axioms}], method = OptionValue[TFindProof, {opts}, Method], name, rules, runner, defaults, run},
+    name = Replace[method, {m_, ___} :> m];
+    rules = Replace[method, {{_, sub___} :> {sub}, _ -> {}}];
+    {runner, defaults} = Switch[name,
+        "VampireProcess", {atpRunVampire, Options[WolframInstitute`THVMLink`ATP`TVampireProof]},
+        "EproverProcess", {atpRunEprover, Options[WolframInstitute`THVMLink`ATP`TEproverProof]},
+        "TweeProcess", {atpRunTwee, Options[WolframInstitute`THVMLink`ATP`TTweeProof]}
+    ];
+    run = Function[tc,
+        atpClausalCited @ atpClausalProcessText[atpClausalProblem[conjecture, ax], name, runner, defaults, rules, {opts}, tc]
+    ];
+    atpClausalAnswer[
+        run[#1] &,
         atpClausalScheduledExpression[conjecture, ax, ##] &,
         If[ #2 === "TProofObject", atpClausalValue[#1, ax, #2, conjecture], atpClausalValue[#1, ax, #2]] &,
         spec, opts

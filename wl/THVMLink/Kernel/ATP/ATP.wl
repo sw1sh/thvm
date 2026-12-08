@@ -4767,6 +4767,15 @@ atpWaldmeisterProcessQ[optsList_List] := atpMethodName[optsList] === "Waldmeiste
    default uses thvm's completion engine.  Only the ProofObject-returning
    specs reconstruct; internal specs ("Lemmas", "RawTrace", ...) project
    from the equational result unchanged. *)
+(* External TPTP process methods ("VampireProcess", "EproverProcess", "TweeProcess")
+   on explicit Wolfram Language expressions: render to TPTP fof, run the chosen binary,
+   and return the standard clausal specs or TProofObject. *)
+TFindProof[conjecture_, axioms_List, returnSpec_ ? atpReturnSpecQ, opts : OptionsPattern[]] /;
+        atpProcessMethodQ[OptionValue[TFindProof, {opts}, Method]] :=
+    atpClausalProcessExpression[conjecture, axioms, returnSpec, opts];
+TFindProof[conjecture_, axioms_List, opts : OptionsPattern[]] /;
+        atpProcessMethodQ[OptionValue[TFindProof, {opts}, Method]] :=
+    atpClausalProcessExpression[conjecture, axioms, "TProofObject", opts];
 (* Clausal / first-order methods ("Clausal", "CASC", "Superposition", "Resolution",
    "AVATAR", "FiniteModel", "SInE", "MePo", "GoalPredicates", "GoalWeightedCompletion"). *)
 TFindProof[conjecture_, axioms_List, returnSpec_ ? atpReturnSpecQ, opts : OptionsPattern[]] /;

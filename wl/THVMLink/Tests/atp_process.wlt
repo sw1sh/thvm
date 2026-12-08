@@ -74,7 +74,7 @@ VerificationTest[
     ],
     {
         {
-            {{"/some path/prover", "--mode", "casc", "--proof", "tptp", "-t", ToString[N[7]]}, "p", True, 9},
+            {{"/some path/prover", "--mode", "casc", "--proof", "tptp", "--output_axiom_names", "on", "-t", ToString[N[7]]}, "p", True, 9},
             {{"/some path/prover", "--auto-schedule", "--proof-object", "--tstp-format", "--cpu-limit=7"}, "p", True, 9},
             {{"/some path/prover", "--tstp", "--quiet"}, "p", True, 7}
         },
@@ -129,4 +129,49 @@ VerificationTest[
     ],
     "Satisfiable",
     TestID -> "ATP/process/raw-tptp-keeps-model-status"
+]
+
+(* Explicit Wolfram Language expressions dispatch through VampireProcess, EproverProcess,
+   and TweeProcess, rendering to TPTP fof and mapping cited leaves back to input axioms. *)
+VerificationTest[
+    Module[{
+        output = "% SZS status Theorem for probe\n% SZS output start Proof for probe\nfof(f1, axiom, s1(s2), file('input.p', ax1)).\nfof(f2, axiom, s3(s2), file('input.p', ax2)).\n% SZS output end Proof for probe\n",
+        seen, res
+    },
+        Block[{WolframInstitute`THVMLink`ATP`Private`atpRunLimited},
+            WolframInstitute`THVMLink`ATP`Private`atpRunLimited[argv_, wall_] := (
+                seen = StringContainsQ[Import[Last[argv], "Text"], "fof(goal,conjecture,"];
+                <|"Output" -> output, "Seconds" -> 0., "TimedOut" -> False|>
+            );
+            Table[
+                res = TFindProof[
+                    mortal[socrates],
+                    {ForAll[x, Implies[man[x], mortal[x]]], man[socrates], man[plato]},
+                    {"Status", "UsedAxioms"},
+                    Method -> {method, "Binary" -> "/some path/prover", "Arguments" -> {}}
+                ];
+                {seen, res === <|"Status" -> "Proved", "UsedAxioms" -> {ForAll[x, Implies[man[x], mortal[x]]], man[socrates]}|>},
+                {method, {"VampireProcess", "EproverProcess", "TweeProcess"}}
+            ]
+        ]
+    ],
+    {{True, True}, {True, True}, {True, True}},
+    TestID -> "ATP/process/wl-expression-dispatch"
+]
+
+VerificationTest[
+    If[ ! StringQ[WolframInstitute`THVMLink`ATP`Private`vampireBinary[Automatic]],
+        {True, True},
+        Module[{po = TFindProof[
+                mortal[socrates],
+                {ForAll[x, Implies[man[x], mortal[x]]], man[socrates], man[plato]},
+                Method -> "VampireProcess",
+                TimeConstraint -> 10
+            ]},
+            {Head[po] === TProofObject && po["Status"] === "Theorem",
+             po["UsedAxioms"] === {ForAll[x, Implies[man[x], mortal[x]]], man[socrates]}}
+        ]
+    ],
+    {True, True},
+    TestID -> "ATP/process/vampire-wl-expression-tproofobject"
 ]

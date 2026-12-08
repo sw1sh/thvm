@@ -545,7 +545,7 @@ TAtpSetLearnedScorer[Clear]
 
 ## External prover programs
 
-Four settings run an external prover program on the problem instead of the completion engine, when the program is installed, and convert its proof into the form the completion engine gives. Each takes a named theorem of an [AxiomaticTheory]() theory, and `"WaldmeisterProcess"` also takes explicit equations:
+Four settings run an external prover program on the problem instead of the internal engine, when the program is installed. Each accepts both a named theorem of an [AxiomaticTheory]() theory and explicit Wolfram Language expressions (`conjecture`, `axioms`), and `"VampireProcess"`, `"EproverProcess"`, and `"TweeProcess"` also accept `"TPTP" -> text`:
 
 | | |
 | --- | --- |
@@ -587,20 +587,27 @@ TFindProof["InverseOfInverse", "AbelianGroupAxioms",
 ]
 ```
 
-### Run an external prover on TPTP text
+### Run an external prover on explicit expressions or TPTP text
 
-Pass `"TPTP" -> text` with `"VampireProcess"`, `"EproverProcess"` or
-`"TweeProcess"` to run a reference prover on the same input. The wrapper
-writes the text as UTF-8 and appends the temporary filename to the
-argument list. The chosen executable interprets the problem's language
-and any `include` records. Use an include path supported by that prover
-when the text refers to other files.
+Pass explicit Wolfram Language expressions (`TFindProof[conjecture, axioms, spec, Method -> "VampireProcess"]`) or `"TPTP" -> text` with `"VampireProcess"`, `"EproverProcess"`, or `"TweeProcess"` to run a reference prover directly. On explicit expressions, the conjecture and axioms are rendered as TPTP `fof` records, `"VampireProcess"` passes `--output_axiom_names on` so `"UsedAxioms"` maps cited proof leaves back to the input axioms, and omitting `spec` returns a [TProofObject](). On `"TPTP" -> text`, the wrapper writes the text as UTF-8 and appends the temporary filename to the argument list; use an include path supported by that prover when the text refers to other files.
 
 ```wl
+#| eval: false
+TFindProof[
+    mortal[socrates],
+    {ForAll[x, Implies[man[x], mortal[x]]], man[socrates], man[plato]},
+    {"Status", "UsedAxioms"},
+    Method -> "VampireProcess",
+    TimeConstraint -> 5
+]
+```
+
+```wl
+#| eval: false
 TFindProof[
     "TPTP" -> "tff(goal, conjecture, ! [X: $i] : X = X).",
     {"Status", "UsedAxioms", "TPTP"},
-    Method -> {"VampireProcess", "Arguments" -> {"--mode", "vampire", "--proof", "tptp", "--output_axiom_names", "on", "-t", "5"}},
+    Method -> "VampireProcess",
     TimeConstraint -> 5
 ]
 ```

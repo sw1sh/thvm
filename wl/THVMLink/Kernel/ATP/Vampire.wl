@@ -112,7 +112,7 @@ atpRunVampire[problemFile_String, OptionsPattern[TVampireProof]] := Module[{bin,
     tc = OptionValue[TimeConstraint];
     mode = OptionValue["Mode"];
     argv = atpProcessArgv[
-        bin, problemFile, {"--mode", mode, "--proof", "tptp", "-t", ToString[N[tc]]},
+        bin, problemFile, {"--mode", mode, "--proof", "tptp", "--output_axiom_names", "on", "-t", ToString[N[tc]]},
         OptionValue["Arguments"]
     ];
     If[FailureQ[argv], Return[argv]];
