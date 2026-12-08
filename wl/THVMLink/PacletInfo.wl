@@ -32,9 +32,11 @@ PacletObject[<|
             "Assets" -> {
                 {"Hero", "hero.png"},
                 {"GCNAtpScorer", "gcn_atp.safetensors"},
-                {"CASCBenchmarks", "casc_benchmarks.json"},
-                {"TPTPBenchmarks", "tptp_benchmarks.json"},
-                {"CASCSamples", "casc_samples.json"}
+                {"TPTPResults", "tptp_results.parquet"},
+                {"CASCEditions", "casc_editions.parquet"},
+                {"CASCOfficial", "casc_official.parquet"},
+                {"CASC120s", "casc_120s.parquet"},
+                {"CASCSamples", "casc_samples.parquet"}
             }
         }
     }
