@@ -52,11 +52,18 @@ closed, the conjecture negated) and clausifies them again for grounding:
    share `z`), and a negative `x != y` is removed by substituting `y` for `x`.
    `$true` and `$false` take their values; tautologies drop.
 5. **Clause splitting.** A flat clause with `v` variables has `n^v` ground
-   instances. For each variable `x`, the literals that contain `x` form one
-   part and the rest the other; the parts are joined by a fresh predicate over
-   the variables they share (`A | q(S)` and `B | ~q(S)`). The cheapest such
-   split, by `4^v1 + 4^v2` against `4^v`, is taken when it is cheaper, and
-   both parts are split again.
+   instances. Variables are eliminated one at a time, the one whose
+   literals mention the fewest variables first (the min-degree order of
+   variable elimination): the literals that contain `x` leave the clause
+   as their own clause `A | q(S)`, and the rest keeps `~q(S)`, where `q` is
+   a fresh predicate over the variables `S` the two parts share. The
+   remainder no longer mentions `x`, so a chain of nested definitions
+   (a deep term flattens to one variable per subterm) narrows to a few
+   variables per clause; each part `A` is eliminated the same way. When no
+   elimination narrows the clause, the remainder takes the cheapest
+   two-part split by `4^v1 + 4^v2` against `4^v`, if any. SWW913+1's
+   13-literal conjecture clause flattens to 223 variables: one-split-per-
+   level recursion left 58 of them in one clause, elimination leaves 17.
 6. **Grounding** over the domain `{1..n}`: one SAT variable per predicate cell
    `p(e1..ek)` and per function cell value `f(e1..ek) = d`; every flat clause
    instance; functionality (`f(e..) != d | f(e..) != d'` for `d < d'`); and

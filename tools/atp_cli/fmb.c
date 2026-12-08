@@ -10,10 +10,10 @@
 //   non-variable subterm t is replaced by a fresh variable z and the
 //   literal t != z is added (identical subterms share z), and a negative
 //   x != y is removed by substituting y for x.
-// * Clause splitting: a flat clause whose literals fall into two groups
-//   sharing fewer variables than the clause has is split through a fresh
-//   predicate over the shared variables, so its ground instances drop
-//   from n^v to n^v1 + n^v2.
+// * Clause splitting: variables are eliminated in min-degree order, the
+//   literals that contain x leaving through a fresh predicate over the
+//   variables they share with the rest, so a clause's ground instances
+//   drop from n^v to a sum of n^vi over narrow parts.
 // * Grounding over the domain {0..n-1}: a SAT variable per predicate cell
 //   p(e..) and per function cell value f(e..) = d, functionality (at most
 //   one value per cell) and totality (at least one, guarded by an
@@ -821,6 +821,110 @@ static void fmb_split_store(FmbLit *lits, u32 nl, u32 depth) {
   free(pb);
 }
 
+// Variable elimination before the partition search: the literals that
+// contain x leave the clause with a fresh predicate over the variables they
+// share with the rest, the x of least width first (min-degree order), until
+// no elimination narrows the clause.  Each step removes x from the clause,
+// so a chain of definitions narrows one variable at a time.
+static void fmb_split_elim(FmbLit *lits, u32 nl, u32 depth) {
+  FmbLit *cur = (FmbLit *)malloc((size_t)(nl + 1u) * sizeof(FmbLit));
+  FmbLit *pa = (FmbLit *)malloc((size_t)(nl + 1u) * sizeof(FmbLit));
+  FmbVset *lv = (FmbVset *)malloc((size_t)(nl + 1u) * sizeof(FmbVset));
+  if (cur == NULL || pa == NULL || lv == NULL) {
+    tp_giveup("OOM in the finite model builder");
+  }
+  memcpy(cur, lits, (size_t)nl * sizeof(FmbLit));
+  u32 n = nl;
+  for (;;) {
+    FmbVset all;
+    memset(&all, 0, sizeof all);
+    for (u32 i = 0; i < n; i++) {
+      memset(&lv[i], 0, sizeof lv[i]);
+      fmb_vset_lit(&lv[i], &cur[i]);
+      for (u32 w = 0; w < FMB_MAX_CLAUSE_VARS / 64u; w++) {
+        all.w[w] |= lv[i].w[w];
+      }
+    }
+    u32 v = fmb_vset_count(&all);
+    if (v <= 3u || n < 2u || depth > 256u) {
+      break;
+    }
+    int best_x = -1;
+    u32 best_va = 0, best_sh = 0;
+    for (u32 x = 0; x < FMB_MAX_CLAUSE_VARS; x++) {
+      u64 bit = 1ull << (x & 63u);
+      if (!(all.w[x >> 6] & bit)) {
+        continue;
+      }
+      FmbVset sa, sb;
+      memset(&sa, 0, sizeof sa);
+      memset(&sb, 0, sizeof sb);
+      u32 na = 0;
+      for (u32 i = 0; i < n; i++) {
+        FmbVset *d = (lv[i].w[x >> 6] & bit) ? &sa : &sb;
+        na += (d == &sa);
+        for (u32 w = 0; w < FMB_MAX_CLAUSE_VARS / 64u; w++) {
+          d->w[w] |= lv[i].w[w];
+        }
+      }
+      if (na == n) {
+        continue;
+      }
+      u32 va = fmb_vset_count(&sa), sh = 0;
+      for (u32 w = 0; w < FMB_MAX_CLAUSE_VARS / 64u; w++) {
+        sh += (u32)__builtin_popcountll(sa.w[w] & sb.w[w]);
+      }
+      if (sh > FMB_MAX_ARITY || va >= v) {
+        continue;
+      }
+      if (best_x < 0 || va < best_va || (va == best_va && sh < best_sh)) {
+        best_x = (int)x;
+        best_va = va;
+        best_sh = sh;
+      }
+    }
+    if (best_x < 0) {
+      break;
+    }
+    u32 x = (u32)best_x;
+    u64 bit = 1ull << (x & 63u);
+    FmbVset sa, sb;
+    memset(&sa, 0, sizeof sa);
+    memset(&sb, 0, sizeof sb);
+    u32 na = 0, nb = 0;
+    for (u32 i = 0; i < n; i++) {
+      if (lv[i].w[x >> 6] & bit) {
+        pa[na++] = cur[i];
+        fmb_vset_lit(&sa, &cur[i]);
+      } else {
+        cur[nb++] = cur[i];
+        fmb_vset_lit(&sb, &cur[i]);
+      }
+    }
+    FmbLit q;
+    memset(&q, 0, sizeof q);
+    q.kind = FMB_K_PRED;
+    u32 k = 0;
+    for (u32 y = 0; y < FMB_MAX_CLAUSE_VARS; y++) {
+      u64 b = 1ull << (y & 63u);
+      if ((sa.w[y >> 6] & b) && (sb.w[y >> 6] & b)) {
+        q.a[k++] = y;
+      }
+    }
+    q.sym = fmb_new_sym(0xFFFFFFFFu, k, 1, 1);
+    q.neg = 0u;
+    pa[na++] = q;
+    q.neg = 1u;
+    cur[nb++] = q;
+    n = nb;
+    fmb_split_elim(pa, na, depth + 1u);
+  }
+  fmb_split_store(cur, n, depth);
+  free(cur);
+  free(pa);
+  free(lv);
+}
+
 // Flatten, simplify and split one input clause into the store; the reason
 // when the clause has a shape the builder does not read, else NULL.
 static const char *fmb_flatten(const FolClause *c) {
@@ -837,7 +941,7 @@ static const char *fmb_flatten(const FolClause *c) {
     return f->bad;
   }
   if (fmb_simplify(f)) {
-    fmb_split_store(f->lit, f->nlit, 0u);
+    fmb_split_elim(f->lit, f->nlit, 0u);
   }
   return NULL;
 }
