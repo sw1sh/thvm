@@ -53,12 +53,12 @@ static int pc_ix_of(u32 lab) {
 // pc_lab_of(n - 1)); 0 when n exceeds what the labels can hold.
 static int pc_sym_extend(int n) {
   if (n <= pc_sym_limit) return 1;
-  if (n > PC_LOW_SYMS + (int)(0x20000u - PC_LAB_EXT)) return 0;
+  if (n > PC_LOW_SYMS + (int)(0x27000u - PC_LAB_EXT)) return 0;
   pc_sym_limit = n;
   return 1;
 }
 // Open-addressing index over pc_sym (slot = symbol index + 1, 0 empty).
-#define PC_SYM_HT (1u << 18)   // load <= 0.5 at the extended symbol cap
+#define PC_SYM_HT (1u << 19)   // load <= 0.5 at the extended symbol cap
 static int pc_sym_ht[PC_SYM_HT];
 // Wide-functor encoding (pc_curry): on in the checker only, and the
 // label of its application symbol once a formula used it.

@@ -546,6 +546,22 @@ static const TptpUeqLane TPTP_UEQ_WM = {
   .name = "wm", .steps = 500000u, .cp_weight_mode = 0xffu,
   .canon = 1u, .preset_wm = 1u,
 };
+static const TptpUeqLane TPTP_UEQ_UNFOLD_TGT = {
+  .name = "unfold-tgt", .steps = 500000u, .cp_weight_mode = 0xffu,
+  .canon = 1u, .def_unfold = 2u, .tgt_mode = 1u,
+};
+static const TptpUeqLane TPTP_UEQ_OTTER_LPO = {
+  .name = "otter-lpo", .sym_prec = "const-frequency", .steps = 500000u,
+  .cp_weight_mode = 0u, .awr_age = 1u, .awr_wt = 2u,
+  .canon = 1u, .use_lpo = 1u, .spb_goal = 1u, .use_otter = 1u, .otter_raw = 1u,
+  .ir_run_order = 1u, .otter_exit = 1u, .pop_rules_only = 1u, .mixmost_nf = 1u,
+  .no_eager_sweep = 1u, .forward_subsume = 1u, .orphan_murder = 1u, .lrs = 1u,
+};
+static const TptpUeqLane TPTP_UEQ_LPO_CAP = {
+  .name = "lpo-cap", .sym_prec = "reverse-frequency", .steps = 500000u,
+  .cp_weight_mode = 0u, .awr_age = 1u, .awr_wt = 32u, .max_cp_side = 150u,
+  .canon = 1u, .use_lpo = 1u, .backward_demod = 1u, .forward_subsume = 1u,
+};
 static const TptpUeqLane TPTP_UEQ_TGT_FOLD = {
   .name = "tgt-fold", .steps = 500000u, .cp_weight_mode = 0xffu,
   .canon = 1u, .tgt_mode = 1u, .tgt_fold = 1u, .sine = 1u,
@@ -863,13 +879,16 @@ static const char *tptp_solve(const char *text, double deadline, TptpSolveOption
     }
     typedef struct { const TptpUeqLane *lane; double frac; int is_fmb; } UeqStep;
     static const UeqStep UEQ_STEPS[] = {
-      {&TPTP_UEQ_TWEE_RAW,      0.13, 0},
-      {NULL,                    0.05, 1},
-      {&TPTP_UEQ_EQUALS,        0.03, 0},
-      {&TPTP_UEQ_FLATTEN_BARE,  0.03, 0},
-      {&TPTP_UEQ_UNFOLD_TGT_BD, 0.10, 0},
-      {&TPTP_UEQ_ENCOMPASS,     0.14, 0},
-      {&TPTP_UEQ_WM,            0.03, 0},
+      {&TPTP_UEQ_TWEE_RAW,      0.12, 0},
+      {NULL,                    0.04, 1},
+      {&TPTP_UEQ_EQUALS,        0.02, 0},
+      {&TPTP_UEQ_OTTER_LPO,     0.03, 0},
+      {&TPTP_UEQ_UNFOLD_TGT_BD, 0.08, 0},
+      {&TPTP_UEQ_UNFOLD_TGT,    0.04, 0},
+      {&TPTP_UEQ_LPO_CAP,       0.08, 0},
+      {&TPTP_UEQ_ENCOMPASS,     0.12, 0},
+      {&TPTP_UEQ_WM,            0.04, 0},
+      {&TPTP_UEQ_FLATTEN_BARE,  0.02, 0},
       {&TPTP_UEQ_TWEE_FREQ,     0.03, 0},
     };
     size_t n_ueq = sizeof UEQ_STEPS / sizeof UEQ_STEPS[0];

@@ -4421,10 +4421,52 @@ static int fof_symbol_bound(const char *text) {
     if (key == NULL || klen == NULL) tp_giveup("OOM in FOF front-end");
     n = 0;
     int full = 0;
+    int depth = 0, field = 0;
     for (const char *p = text; *p != '\0' && !full; ) {
+      if (*p == '%') {
+        while (*p != '\0' && *p != '\n') p++;
+        continue;
+      }
+      if (*p == '\'' || *p == '"') {
+        char q = *p++;
+        const char *w = p;
+        while (*p != '\0' && *p != q) {
+          if (*p == '\\' && p[1] != '\0') p++;
+          p++;
+        }
+        u32 l = (u32)(p - w);
+        if (*p == q) p++;
+        if (q == '\'' && depth > 0 && field == 2 && l > 0u) {
+          u32 sl = (u32)(tp_name_hash(w, l) & (cap - 1u));
+          while (key[sl] != NULL && !(klen[sl] == l && memcmp(key[sl], w, l) == 0))
+            sl = (sl + 1u) & (cap - 1u);
+          if (key[sl] == NULL) {
+            key[sl] = w; klen[sl] = l; n++;
+            if (2u * (u32)n > cap) full = 1;
+          }
+        }
+        continue;
+      }
+      if (*p == '(') {
+        if (depth == 0) field = 0;
+        depth++;
+        p++;
+        continue;
+      }
+      if (*p == ')') {
+        if (depth > 0) depth--;
+        p++;
+        continue;
+      }
+      if (*p == ',' && depth == 1) {
+        field++;
+        p++;
+        continue;
+      }
       if (!(isalnum((unsigned char)*p) || *p == '_' || *p == '$')) { p++; continue; }
       const char *w = p;
       while (isalnum((unsigned char)*p) || *p == '_' || *p == '$') p++;
+      if (depth == 0 || field != 2) continue;   // skip record kind/name/role/annotations
       if (isupper((unsigned char)*w) || *w == '_') continue;   // variable
       u32 l = (u32)(p - w);
       u32 sl = (u32)(tp_name_hash(w, l) & (cap - 1u));
@@ -4504,7 +4546,8 @@ static void tp_fof_load(TpProblem *tp, const char *text) {
   // Tseitin families move up past them first.
   {
     int nsym = fof_symbol_bound(text);
-    if (nsym > PC_MAX_SYMS) {
+    if (nsym > PC_MAX_SYMS - 256) {
+      nsym += 256;
       u32 floor = (nsym > PC_LOW_SYMS)
                     ? PC_LAB_EXT + (u32)(nsym - PC_LOW_SYMS) : 0x10000u;
       if (!pc_sym_extend(nsym) || !fol_set_label_floor(floor))

@@ -941,12 +941,6 @@ static void completion_emit_trace_record(FILE *fp, AtpState *s, const PrProblem 
   char srcbuf[1024];
   if (reason == TRACE_AXIOM)
     prov_src = cli_prov_source(fp, pr, lhs, rhs, 0, srcbuf, sizeof srcbuf);
-  if (reason == TRACE_AXIOM && prov_src == NULL && g_completion_proof.require_sources) {
-    char name[32];
-    snprintf(name, sizeof name, "t%u", ti);
-    cli_unjustified(name, "(no input citation)");
-    return;
-  }
   u32 defl = 0u;
   if (reason == TRACE_AXIOM && prov_src == NULL &&
       (cli_term_has_flat_sym(pr, lhs) || cli_term_has_flat_sym(pr, rhs))) {
@@ -978,6 +972,13 @@ static void completion_emit_trace_record(FILE *fp, AtpState *s, const PrProblem 
       const char *rsrc = NULL;
       char rbuf[1024];
       if (rdef == 0u) rsrc = cli_prov_source(fp, pr, rl, rr, 0, rbuf, sizeof rbuf);
+      if (rdef == 0u && rsrc == NULL && g_completion_proof.require_sources) {
+        char name[32];
+        snprintf(name, sizeof name, "t%u", ti);
+        cli_unjustified(name, "(no input citation)");
+        free(fst);
+        return;
+      }
       fprintf(fp, "cnf(t%ur, axiom, ", ti);
       cli_print_term(fp, pr, rl);
       fputs(" = ", fp);
@@ -998,6 +999,14 @@ static void completion_emit_trace_record(FILE *fp, AtpState *s, const PrProblem 
       return;
     }
     free(fst);
+  }
+  if (reason == TRACE_AXIOM && prov_src == NULL && defl == 0u &&
+      !cli_term_has_flat_sym(pr, lhs) && !cli_term_has_flat_sym(pr, rhs) &&
+      g_completion_proof.require_sources) {
+    char name[32];
+    snprintf(name, sizeof name, "t%u", ti);
+    cli_unjustified(name, "(no input citation)");
+    return;
   }
   fprintf(fp, "cnf(t%u, %s, ", ti,
           (reason == TRACE_AXIOM && prov_src == NULL) ? "axiom" : "plain");

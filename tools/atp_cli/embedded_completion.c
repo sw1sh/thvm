@@ -30,6 +30,8 @@ typedef struct {
   u32 max_cp_side;
   u32 other_weight;
   u32 cp_set_ir_budget;
+  u32 auto_max_weight;
+  u32 max_weight_slope;
   int twee_lhs_w;
   int twee_depth_w;
   u8  canon;
@@ -40,6 +42,17 @@ typedef struct {
   u8  tgt_fold;
   u8  preset_wm;
   u8  use_lpo;
+  u8  spb_goal;
+  u8  use_mnf;
+  u8  ground_join;
+  u8  connectedness;
+  u8  use_otter;
+  u8  otter_raw;
+  u8  ir_run_order;
+  u8  otter_exit;
+  u8  pop_rules_only;
+  u8  mixmost_nf;
+  u8  no_eager_sweep;
   u8  encompass_demod;
   u8  simpler_join;
   u8  lazy_ground_join;
@@ -54,6 +67,67 @@ typedef struct {
   u8  sine;
   u8  use_w2_off;
 } TptpUeqLane;
+
+static int tptp_pr_bin_label(Term t, u32 *lab) {
+  if (term_tag(t) != TAG_CTR || term_ctr_n(t) != 2u) {
+    return 0;
+  }
+  *lab = term_ext(t);
+  return 1;
+}
+
+static int tptp_pr_is_fvr(Term t, u32 *v) {
+  if (term_tag(t) != TAG_FVR) {
+    return 0;
+  }
+  *v = term_ext(t);
+  return 1;
+}
+
+static int tptp_pr_app2_vars(Term t, u32 f, u32 a, u32 b) {
+  u32 lab, x, y;
+  return tptp_pr_bin_label(t, &lab) && lab == f &&
+         tptp_pr_is_fvr(term_ctr_at(t, 0), &x) && x == a &&
+         tptp_pr_is_fvr(term_ctr_at(t, 1), &y) && y == b;
+}
+
+static int tptp_pr_distrib_shape(Term big, Term sum, u32 *fo, u32 *go) {
+  u32 f, g, g2, x, y, z;
+  if (!tptp_pr_bin_label(big, &f) || !tptp_pr_bin_label(sum, &g) || f == g) {
+    return 0;
+  }
+  Term a0 = term_ctr_at(big, 0), a1 = term_ctr_at(big, 1);
+  Term s0 = term_ctr_at(sum, 0), s1 = term_ctr_at(sum, 1);
+  if (tptp_pr_is_fvr(a0, &x) && tptp_pr_bin_label(a1, &g2) && g2 == g &&
+      tptp_pr_is_fvr(term_ctr_at(a1, 0), &y) && tptp_pr_is_fvr(term_ctr_at(a1, 1), &z) &&
+      x != y && x != z && y != z &&
+      tptp_pr_app2_vars(s0, f, x, y) && tptp_pr_app2_vars(s1, f, x, z)) {
+    *fo = f;
+    *go = g;
+    return 1;
+  }
+  if (tptp_pr_is_fvr(a1, &z) && tptp_pr_bin_label(a0, &g2) && g2 == g &&
+      tptp_pr_is_fvr(term_ctr_at(a0, 0), &x) && tptp_pr_is_fvr(term_ctr_at(a0, 1), &y) &&
+      x != y && x != z && y != z &&
+      tptp_pr_app2_vars(s0, f, x, z) && tptp_pr_app2_vars(s1, f, y, z)) {
+    *fo = f;
+    *go = g;
+    return 1;
+  }
+  return 0;
+}
+
+static int tptp_pr_otter_expands(const PrProblem *prp) {
+  for (u32 e = 0; e < prp->n_eqns; e++) {
+    u32 f = 0, g = 0;
+    if ((tptp_pr_distrib_shape(prp->eq_l[e], prp->eq_r[e], &f, &g) ||
+         tptp_pr_distrib_shape(prp->eq_r[e], prp->eq_l[e], &f, &g)) &&
+        prp->precedence[f] > prp->precedence[g]) {
+      return 1;
+    }
+  }
+  return 0;
+}
 
 // A solve may unwind through the library's recovery handler.
 static struct {
@@ -98,6 +172,7 @@ static void tptp_completion_reset(void) {
   thvm_atp_set_twee_weights(-1, -1, -1);
   thvm_lpo_invalidate();
   thvm_kbo_invalidate();
+  prov_reset_emitted();
 }
 
 static const char *tptp_completion_status(void) {
@@ -125,6 +200,8 @@ static void tptp_ueq_apply_wm(AtpState *s, const PrProblem *pr) {
   thvm_atp_set_use_emission_order(s, 1u);
   thvm_atp_set_use_intake_order(s, 1u);
   thvm_atp_set_use_mixmost_nf(s, 1u);
+  thvm_atp_set_cp_weight_mode(s, ATP_CP_WEIGHT_MIX);
+  thvm_atp_set_use_incr_ir(s, 1u);
   thvm_atp_set_use_cp_index(s, 1u);
   u32 mc_lab = 0u;
   for (u32 k = 0; k < pr->n_syms; k++) {
@@ -268,8 +345,16 @@ static const char *tptp_ueq_run_lane_inner(int pure_ueq, FolClause **clauses,
     pr_flatten_goal(pr);
   }
   free(conj_eqns);
-  if (lane->sym_prec != NULL) {
-    pr_sym_prec(pr, lane->sym_prec, NULL);
+  if (lane->sym_prec != NULL || lane->spb_goal) {
+    pr_sym_prec(pr, lane->sym_prec, lane->spb_goal ? "1" : NULL);
+    atp_precedence_floor_reserved(pr->precedence, pr->n_syms + PR_LABEL_BASE);
+  }
+  if (lane->otter_exit && !tptp_pr_otter_expands(pr)) {
+    free(cone);
+    free(pr);
+    free(ordering);
+    free(lpo);
+    return "GaveUp";
   }
   *ordering = (KboConfig){
     .weights = pr->weights,
@@ -324,6 +409,35 @@ static const char *tptp_ueq_run_lane_inner(int pure_ueq, FolClause **clauses,
   if (lane->lazy_ground_join) {
     thvm_atp_set_use_lazy_ground_join(state, 1u);
     thvm_atp_set_use_ground_join(state, 0u);
+  } else if (lane->ground_join) {
+    thvm_atp_set_use_ground_join(state, 1u);
+  }
+  if (lane->connectedness) {
+    thvm_atp_set_use_connectedness(state, 1u);
+  }
+  if (lane->auto_max_weight > 0u) {
+    thvm_atp_set_auto_max_cp_weight(state, lane->auto_max_weight);
+    if (lane->max_weight_slope > 0u) {
+      state->auto_max_cp_weight_slope = lane->max_weight_slope;
+    }
+  }
+  if (lane->use_otter) {
+    thvm_atp_set_use_otter(state, 1u);
+  }
+  if (lane->otter_raw) {
+    thvm_atp_set_use_otter_raw(state, 1u);
+  }
+  if (lane->ir_run_order) {
+    thvm_atp_set_use_ir_run_order(state, 1u);
+  }
+  if (lane->pop_rules_only) {
+    state->use_pop_rules_only = 1u;
+  }
+  if (lane->mixmost_nf) {
+    thvm_atp_set_use_mixmost_nf(state, 1u);
+  }
+  if (lane->no_eager_sweep) {
+    thvm_atp_set_use_eager_orphan_sweep(state, 0u);
   }
   if (lane->backward_subsume) {
     thvm_atp_set_use_bwd_subsume(state, 1u);
@@ -376,6 +490,9 @@ static const char *tptp_ueq_run_lane_inner(int pure_ueq, FolClause **clauses,
     thvm_atp_add_equation(state, pr->eq_l[i], pr->eq_r[i]);
   }
   int goal_non_ground = !pr_flat_term_ground(pr->goal_l) || !pr_flat_term_ground(pr->goal_r);
+  if (lane->use_mnf == 1u || (lane->preset_wm && !goal_non_ground && lane->use_mnf != 2u)) {
+    thvm_atp_set_use_mnf(state, 1u);
+  }
   if (goal_non_ground) {
     thvm_atp_set_record_narrow(state, 1u);
     if (!thvm_atp_set_goal_existential(state, pr->goal_l, pr->goal_r)) {
@@ -433,6 +550,7 @@ static const char *tptp_ueq_run_lane_inner(int pure_ueq, FolClause **clauses,
     .path = g_cli_probpath, .deadline_us = now + proof_budget,
     .fof = 1, .resolve_deep = 1, .require_sources = 1, .abort_requested = tptp_completion_poll,
   };
+  prov_reset_emitted();
   int ok = completion_write_proof(g_tptp_completion.stream, state, pr, proof_options);
   ok = fclose(g_tptp_completion.stream) == 0 && ok;
   g_tptp_completion.stream = NULL;

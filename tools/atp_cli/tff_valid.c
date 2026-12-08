@@ -57,7 +57,7 @@
 #define TV_DISEQ  3      // disequations split per case
 #define TV_PROD   256    // products of rows per case
 #define TV_PROD1  32     // of them, products some of whose monomials are new
-#define TV_DEG    4      // degree of a monomial
+#define TV_DEG    6      // degree of a monomial
 #define TV_ATOMS  48
 #define TV_COLS   256    // monomials
 #define TV_ROWS   4096   // rows during elimination
@@ -320,7 +320,8 @@ static int tv_atom(const I10Term *t) {
     }
     int top = tn_op(t);
     g_tv_aint[g_tv_natoms] = (tn_sort(t) == TA_INT || top == TA_FLOOR || top == TA_CEIL ||
-                              top == TA_TRUNC || top == TA_ROUND || top == TA_TOINT);
+                              top == TA_TRUNC || top == TA_ROUND || top == TA_TOINT ||
+                              top == TA_QE || top == TA_QT || top == TA_QF);
     g_tv_aterm[g_tv_natoms] = t;
     *slot = ++g_tv_natoms;
   }
@@ -1532,6 +1533,10 @@ typedef struct TvLeaf {
   int dlit[TV_DISEQ];       // their literals' positions
   long long dscale[TV_DISEQ];     // and the factors their rows are scaled by
   int nd;
+  int isint_atoms[16];      // atoms asserted $is_int in this leaf
+  int nisint;
+  const I10Term *neg_isint[16]; // terms asserted ~$is_int in this leaf
+  int n_neg_isint;
   I10StrSet pos, neg;       // the other literals, by key
   int contra;
 } TvLeaf;
@@ -1577,6 +1582,19 @@ static void tv_add_lit(TvLeaf *lf, const I10Lit *lit, const I10Lit *src) {
       i10_push(&lf->rows, tv_row(d, lit->neg ? TV_GE : TV_GT, TV_I_HYP, g_tv_curlit, 0, 0, g_tv_dscale));
     }
     return;
+  } else if (tn_op(a->l) == TA_ISINT && a->l->nargs == 1) {
+    if (!lit->neg) {
+      int sx = tn_sort(a->l->args[0]);
+      if (sx >= 0) {
+        TvPoly *px = tv_poly_of(a->l->args[0], sx);
+        if (px != NULL && px->n == 1 && g_tv_mdeg[px->m[0]] == 1 && px->a[0] == g_tv_dscale &&
+            lf->nisint < 16) {
+          lf->isint_atoms[lf->nisint++] = g_tv_mat[px->m[0]][0];
+        }
+      }
+    } else if (lf->n_neg_isint < 16) {
+      lf->neg_isint[lf->n_neg_isint++] = a->l->args[0];
+    }
   }
   const char *k = tn_lit_key(0, a);
   if (i10_ss_has(lit->neg ? &lf->pos : &lf->neg, k)) {
@@ -1668,9 +1686,32 @@ static int tv_products_at(TvLeaf *lf, int n, const char *nl, const char *in, int
       continue;
     }
     TvPoly at = {1, &m1, (long long[]){1}};
-    if (*np < TV_PROD && tv_meets(&at, &at, nl) == lv) {
-      i10_push(&lf->rows, tv_row(tv_mul(&at, &at), TV_GE, TV_I_SQ, a, -1, 0, 1));
+    int sq_item = -1;
+    TvPoly *sq = tv_mul(&at, &at);
+    if (sq != NULL && *np < TV_PROD && tv_meets(&at, &at, nl) == lv) {
+      TvRow *sr = tv_row(sq, TV_GE, TV_I_SQ, a, -1, 0, 1);
+      sq_item = sr->item;
+      i10_push(&lf->rows, sr);
       (*np)++;
+    }
+    if (sq != NULL) {
+      for (int i = 0; i < n; i++) {
+        const TvRow *r = (const TvRow *)lf->rows.v[i];
+        if (r->rel != TV_EQ && *np < TV_PROD && (lv == 2 || loose < TV_PROD1) &&
+            tv_meets(sq, r->p, nl) == lv) {
+          TvPoly *p = tv_mul(sq, r->p);
+          if (p != NULL) {
+            if (sq_item < 0) {
+              TvRow *sr = tv_row(sq, TV_GE, TV_I_SQ, a, -1, 0, 1);
+              sq_item = sr->item;
+              i10_push(&lf->rows, sr);
+            }
+            i10_push(&lf->rows, tv_row(p, TV_GE, TV_I_PROD, sq_item, r->item, 0, 1));
+            (*np)++;
+            loose += lv == 1;
+          }
+        }
+      }
     }
     for (int i = 0; i < n; i++) {
       const TvRow *r = (const TvRow *)lf->rows.v[i];
@@ -1731,8 +1772,9 @@ static int tv_products(TvLeaf *lf, int lv) {
 // if a single integer atom v appears in a nonlinear row and the rows mentioning
 // only {1, v, v^2, ...} are falsified at both +inf and -inf within a small
 // Cauchy bound, exhaustively check every integer x in [-lo, hi] in 128-bit.
-static int tv_uni_int_contra(const TvLeaf *lf) {
+static int tv_uni_int_contra(TvLeaf *lf) {
   int nrows = lf->rows.n;
+  int added_eq = 0;
   for (int v = 0; v < g_tv_natoms; v++) {
     if (!g_tv_aint[v]) {
       continue;
@@ -1814,8 +1856,9 @@ static int tv_uni_int_contra(const TvLeaf *lf) {
     if (hi_b < 0 || lo_b < 0 || hi_b + lo_b > 10000) {
       continue;
     }
-    int sat = 0;
-    for (long long x = -lo_b; x <= hi_b && !sat; x++) {
+    int nsol = 0;
+    long long x_only = 0;
+    for (long long x = -lo_b; x <= hi_b && nsol < 2; x++) {
       int ok = 1;
       for (int i = 0; i < nr && ok; i++) {
         __int128 val = 0;
@@ -1831,15 +1874,39 @@ static int tv_uni_int_contra(const TvLeaf *lf) {
         }
       }
       if (ok) {
-        sat = 1;
+        x_only = x;
+        nsol++;
       }
     }
-    if (!sat) {
+    if (nsol == 0) {
       if (g_tv_cert != NULL) {
         g_tv_cert->fail = 1;
       }
       return 1;
     }
+    if (nsol == 1) {
+      int m1 = tv_mono(&v, 1);
+      if (m1 >= 0) {
+        TvPoly *eq = tv_new(2);
+        eq->n = 0;
+        if (x_only != 0) {
+          eq->m[eq->n] = 0;
+          eq->a[eq->n++] = -x_only;
+        }
+        eq->m[eq->n] = m1;
+        eq->a[eq->n++] = 1;
+        i10_push(&lf->rows, tv_row(eq, TV_EQ, TV_I_HYP, 0, 0, 0, 1));
+        added_eq = 1;
+      }
+    }
+  }
+  if (added_eq) {
+    if (g_tv_cert != NULL) {
+      g_tv_cert->fail = 1;
+    }
+    int r = (++g_tv_lps <= TV_LPS && !tv_spent()) && tv_lp((TvRow **)lf->rows.v, lf->rows.n);
+    lf->rows.n = nrows;
+    return r;
   }
   return 0;
 }
@@ -1931,6 +1998,248 @@ static void tv_add_arith_defs(TvLeaf *lf) {
           g_tv_cert->fail = 1;
         }
         i10_push(&lf->rows, tv_row(r2, TV_GT, TV_I_HYP, 0, 0, 0, 1));
+      }
+    } else if ((op == TA_TRUNC || op == TA_ROUND) && t->nargs == 1) {
+      int sx = tn_sort(t->args[0]);
+      if (sx < 0) {
+        continue;
+      }
+      TvPoly *px = tv_poly_of(t->args[0], sx);
+      long long den = g_tv_dscale;
+      if (px == NULL || den <= 0 || den > TV_BIG / 8) {
+        continue;
+      }
+      int aop = (t->args[0]->var == NULL) ? tn_op(t->args[0]) : -1;
+      if (sx == TA_INT || aop == TA_FLOOR || aop == TA_CEIL ||
+          aop == TA_TRUNC || aop == TA_ROUND || aop == TA_TOINT) {
+        TvPoly *eq = tv_lin(den, &pa, -1, px);
+        if (eq != NULL) {
+          if (g_tv_cert != NULL) {
+            g_tv_cert->fail = 1;
+          }
+          i10_push(&lf->rows, tv_row(eq, TV_EQ, TV_I_HYP, 0, 0, 0, 1));
+        }
+        continue;
+      }
+      if (op == TA_ROUND) {
+        // -1/2 <= a - x <= 1/2  <=>  2*den*a - 2*px + den >= 0  and  2*px - 2*den*a + den >= 0
+        TvPoly half = {1, (int[]){0}, (long long[]){den}};
+        TvPoly *t1 = tv_lin(2 * den, &pa, -2, px);
+        TvPoly *t2 = tv_lin(2, px, -2 * den, &pa);
+        TvPoly *r1 = (t1 != NULL) ? tv_lin(1, t1, 1, &half) : NULL;
+        TvPoly *r2 = (t2 != NULL) ? tv_lin(1, t2, 1, &half) : NULL;
+        if (r1 != NULL) {
+          if (g_tv_cert != NULL) g_tv_cert->fail = 1;
+          i10_push(&lf->rows, tv_row(r1, TV_GE, TV_I_HYP, 0, 0, 0, 1));
+        }
+        if (r2 != NULL) {
+          if (g_tv_cert != NULL) g_tv_cert->fail = 1;
+          i10_push(&lf->rows, tv_row(r2, TV_GE, TV_I_HYP, 0, 0, 0, 1));
+        }
+      } else {
+        // |a - x| < 1
+        TvPoly one = {1, (int[]){0}, (long long[]){den}};
+        TvPoly *t1 = tv_lin(den, &pa, -1, px);
+        TvPoly *t2 = tv_lin(1, px, -den, &pa);
+        TvPoly *r1 = (t1 != NULL) ? tv_lin(1, t1, 1, &one) : NULL;
+        TvPoly *r2 = (t2 != NULL) ? tv_lin(1, t2, 1, &one) : NULL;
+        if (r1 != NULL) {
+          if (g_tv_cert != NULL) g_tv_cert->fail = 1;
+          i10_push(&lf->rows, tv_row(r1, TV_GT, TV_I_HYP, 0, 0, 0, 1));
+        }
+        if (r2 != NULL) {
+          if (g_tv_cert != NULL) g_tv_cert->fail = 1;
+          i10_push(&lf->rows, tv_row(r2, TV_GT, TV_I_HYP, 0, 0, 0, 1));
+        }
+      }
+    } else if ((op == TA_QE || op == TA_QF || op == TA_QT ||
+                op == TA_RE || op == TA_RF || op == TA_RT) && t->nargs == 2) {
+      int s = tn_sort(t);
+      if (s < 0) {
+        continue;
+      }
+      TvPoly *pnum = tv_poly_of(t->args[0], s);
+      long long d1 = g_tv_dscale;
+      TvPoly *pden = tv_poly_of(t->args[1], s);
+      long long d2 = g_tv_dscale;
+      if (pnum == NULL || pden == NULL || d1 <= 0 || d2 <= 0) {
+        continue;
+      }
+      int n0 = lf->rows.n;
+      int ni0 = tv_cert_mark();
+      TvCert *saved_cert = g_tv_cert;
+      g_tv_cert = NULL;
+      int sgn = 0, den_nz = 0;
+      TvPoly *neg_den = tv_lin(-1, pden, 0, pden);
+      if (neg_den != NULL && ++g_tv_lps <= TV_LPS && !tv_spent()) {
+        i10_push(&lf->rows, tv_row(neg_den, TV_GE, TV_I_HYP, 0, 0, 0, 1));
+        int lv_ok = tv_products(lf, 2) >= 0 && tv_lp((TvRow **)lf->rows.v, lf->rows.n);
+        lf->rows.n = n0;
+        if (lv_ok) {
+          sgn = 1;
+          den_nz = 1;
+        }
+      }
+      if (!den_nz && ++g_tv_lps <= TV_LPS && !tv_spent()) {
+        i10_push(&lf->rows, tv_row(pden, TV_GE, TV_I_HYP, 0, 0, 0, 1));
+        int lv_ok = tv_products(lf, 2) >= 0 && tv_lp((TvRow **)lf->rows.v, lf->rows.n);
+        lf->rows.n = n0;
+        if (lv_ok) {
+          sgn = -1;
+          den_nz = 1;
+        }
+      }
+      if (!den_nz && ++g_tv_lps <= TV_LPS && !tv_spent()) {
+        i10_push(&lf->rows, tv_row(pden, TV_EQ, TV_I_HYP, 0, 0, 0, 1));
+        den_nz = tv_lp((TvRow **)lf->rows.v, lf->rows.n);
+        lf->rows.n = n0;
+      }
+      if (!den_nz) {
+        // Also check direct disequation y != 0 in lf->dis.
+        for (int di = 0; di < lf->nd && !den_nz; di++) {
+          TvPoly *dd = lf->dis[di];
+          if (dd->n == pden->n) {
+            int same = 1, neg = 1;
+            for (int k = 0; k < dd->n; k++) {
+              if (dd->m[k] != pden->m[k] || dd->a[k] != pden->a[k]) same = 0;
+              if (dd->m[k] != pden->m[k] || dd->a[k] != -pden->a[k]) neg = 0;
+            }
+            if (same || neg) {
+              den_nz = 1;
+            }
+          }
+        }
+      }
+      g_tv_cert = saved_cert;
+      tv_cert_cut(ni0);
+      if (!den_nz) {
+        continue;
+      }
+      // If numerator is identically zero and denominator != 0, quotient and remainder are 0.
+      if (pnum->n == 0) {
+        TvPoly *z = tv_lin(1, &pa, 0, &pa);
+        if (z != NULL) {
+          if (g_tv_cert != NULL) g_tv_cert->fail = 1;
+          i10_push(&lf->rows, tv_row(z, TV_EQ, TV_I_HYP, 0, 0, 0, 1));
+        }
+        continue;
+      }
+      if (op == TA_QE || op == TA_QF) {
+        // r = x - y * q = (d2 * pnum - d1 * q * pden) / (d1 * d2)
+        TvPoly *qp = tv_mul(&pa, pden);
+        TvPoly *rem = (qp != NULL) ? tv_lin(d2, pnum, -d1, qp) : NULL;
+        if (rem != NULL) {
+          if (op == TA_QE || sgn > 0) {
+            // 0 <= r
+            if (g_tv_cert != NULL) g_tv_cert->fail = 1;
+            i10_push(&lf->rows, tv_row(rem, TV_GE, TV_I_HYP, 0, 0, 0, 1));
+            if (sgn != 0) {
+              // r < |y|  <=>  sgn*d1*pden - rem > 0
+              TvPoly *ub = tv_lin(sgn * d1, pden, -1, rem);
+              if (ub != NULL) {
+                if (g_tv_cert != NULL) g_tv_cert->fail = 1;
+                i10_push(&lf->rows, tv_row(ub, TV_GT, TV_I_HYP, 0, 0, 0, 1));
+              }
+            }
+          } else if (op == TA_QF && sgn < 0) {
+            // y < r <= 0  <=>  -rem >= 0 and rem - d1*pden > 0
+            TvPoly *neg_rem = tv_lin(-1, rem, 0, rem);
+            TvPoly *lb = tv_lin(1, rem, -d1, pden);
+            if (neg_rem != NULL) {
+              if (g_tv_cert != NULL) g_tv_cert->fail = 1;
+              i10_push(&lf->rows, tv_row(neg_rem, TV_GE, TV_I_HYP, 0, 0, 0, 1));
+            }
+            if (lb != NULL) {
+              if (g_tv_cert != NULL) g_tv_cert->fail = 1;
+              i10_push(&lf->rows, tv_row(lb, TV_GT, TV_I_HYP, 0, 0, 0, 1));
+            }
+          }
+        }
+      } else if (op == TA_RE || op == TA_RF) {
+        if (op == TA_RE || sgn > 0) {
+          // 0 <= r < |y|
+          TvPoly *r0 = tv_lin(1, &pa, 0, &pa);
+          if (r0 != NULL) {
+            if (g_tv_cert != NULL) g_tv_cert->fail = 1;
+            i10_push(&lf->rows, tv_row(r0, TV_GE, TV_I_HYP, 0, 0, 0, 1));
+          }
+          if (sgn != 0) {
+            TvPoly *ub = tv_lin(sgn, pden, -d2, &pa);
+            if (ub != NULL) {
+              if (g_tv_cert != NULL) g_tv_cert->fail = 1;
+              i10_push(&lf->rows, tv_row(ub, TV_GT, TV_I_HYP, 0, 0, 0, 1));
+            }
+          }
+        } else if (op == TA_RF && sgn < 0) {
+          // y < r <= 0
+          TvPoly *r0 = tv_lin(-1, &pa, 0, &pa);
+          TvPoly *lb = tv_lin(d2, &pa, -1, pden);
+          if (r0 != NULL) {
+            if (g_tv_cert != NULL) g_tv_cert->fail = 1;
+            i10_push(&lf->rows, tv_row(r0, TV_GE, TV_I_HYP, 0, 0, 0, 1));
+          }
+          if (lb != NULL) {
+            if (g_tv_cert != NULL) g_tv_cert->fail = 1;
+            i10_push(&lf->rows, tv_row(lb, TV_GT, TV_I_HYP, 0, 0, 0, 1));
+          }
+        }
+        // Link remainder with matching quotient atom if present: r = x - y * q
+        int want_q = (op == TA_RE) ? TA_QE : TA_QF;
+        for (int b = 0; b < g_tv_natoms && b < TV_ATOMS; b++) {
+          const I10Term *tb = g_tv_aterm[b];
+          if (tb != NULL && tb->var == NULL && tn_op(tb) == want_q && tb->nargs == 2 &&
+              strcmp(tn_key(tb->args[0]), tn_key(t->args[0])) == 0 &&
+              strcmp(tn_key(tb->args[1]), tn_key(t->args[1])) == 0) {
+            int mb = tv_mono(&b, 1);
+            if (mb >= 0) {
+              TvPoly pb = {1, &mb, (long long[]){1}};
+              TvPoly *qp = tv_mul(&pb, pden);
+              TvPoly *rhs = (qp != NULL) ? tv_lin(d2, pnum, -d1, qp) : NULL;
+              TvPoly *eq = (rhs != NULL) ? tv_lin(d1 * d2, &pa, -1, rhs) : NULL;
+              if (eq != NULL) {
+                if (g_tv_cert != NULL) g_tv_cert->fail = 1;
+                i10_push(&lf->rows, tv_row(eq, TV_EQ, TV_I_HYP, 0, 0, 0, 1));
+              }
+            }
+            break;
+          }
+        }
+      } else if (op == TA_QT || op == TA_RT) {
+        // When both num and den have known signs (or num == 0 already handled), add truncation bounds.
+        if (op == TA_RT && sgn != 0) {
+          // -|y| < r < |y|
+          TvPoly *ub = tv_lin(sgn, pden, -d2, &pa);
+          TvPoly *lb = tv_lin(d2, &pa, sgn, pden);
+          if (ub != NULL) {
+            if (g_tv_cert != NULL) g_tv_cert->fail = 1;
+            i10_push(&lf->rows, tv_row(ub, TV_GT, TV_I_HYP, 0, 0, 0, 1));
+          }
+          if (lb != NULL) {
+            if (g_tv_cert != NULL) g_tv_cert->fail = 1;
+            i10_push(&lf->rows, tv_row(lb, TV_GT, TV_I_HYP, 0, 0, 0, 1));
+          }
+        }
+        if (op == TA_RT) {
+          for (int b = 0; b < g_tv_natoms && b < TV_ATOMS; b++) {
+            const I10Term *tb = g_tv_aterm[b];
+            if (tb != NULL && tb->var == NULL && tn_op(tb) == TA_QT && tb->nargs == 2 &&
+                strcmp(tn_key(tb->args[0]), tn_key(t->args[0])) == 0 &&
+                strcmp(tn_key(tb->args[1]), tn_key(t->args[1])) == 0) {
+              int mb = tv_mono(&b, 1);
+              if (mb >= 0) {
+                TvPoly pb = {1, &mb, (long long[]){1}};
+                TvPoly *qp = tv_mul(&pb, pden);
+                TvPoly *rhs = (qp != NULL) ? tv_lin(d2, pnum, -d1, qp) : NULL;
+                TvPoly *eq = (rhs != NULL) ? tv_lin(d1 * d2, &pa, -1, rhs) : NULL;
+                if (eq != NULL) {
+                  if (g_tv_cert != NULL) g_tv_cert->fail = 1;
+                  i10_push(&lf->rows, tv_row(eq, TV_EQ, TV_I_HYP, 0, 0, 0, 1));
+                }
+              }
+              break;
+            }
+          }
+        }
       }
     } else if (op == TA_QUOT && t->nargs == 2) {
       int s = tn_sort(t);
@@ -2038,6 +2347,63 @@ static void tv_add_arith_defs(TvLeaf *lf) {
       i10_push(&lf->rows, tv_row(diff, row->rel, TV_I_HYP, 0, 0, 0, 1));
     }
   }
+  // Check negated $is_int(t): contradictory if t is integral or LP-proved equal to an integer atom.
+  for (int ni = 0; ni < lf->n_neg_isint && !lf->contra; ni++) {
+    const I10Term *t = lf->neg_isint[ni];
+    int sx = tn_sort(t);
+    if (sx < 0) {
+      continue;
+    }
+    TvPoly *px = tv_poly_of(t, sx);
+    long long den = g_tv_dscale;
+    if (px == NULL || den <= 0) {
+      continue;
+    }
+    int all_int = 1;
+    for (int k = 0; k < px->n; k++) {
+      if (!g_tv_mint[px->m[k]] || (px->a[k] % den) != 0) {
+        all_int = 0;
+        break;
+      }
+    }
+    if (all_int) {
+      lf->contra = 1;
+      if (g_tv_cert != NULL) g_tv_cert->fail = 1;
+      break;
+    }
+    // Check if an existing equality row equates px/den to an integral expression (e.g. X = $floor(X)).
+    for (int r = 0; r < lf->rows.n && !lf->contra; r++) {
+      const TvRow *row = (const TvRow *)lf->rows.v[r];
+      if (row->rel != TV_EQ) {
+        continue;
+      }
+      if (px->n == 1 && g_tv_mdeg[px->m[0]] == 1 && px->a[0] == den) {
+        int target_m = px->m[0];
+        long long c_target = 0;
+        int rest_int = 1;
+        for (int k = 0; k < row->p->n; k++) {
+          if (row->p->m[k] == target_m) {
+            c_target = row->p->a[k];
+          } else if (!g_tv_mint[row->p->m[k]]) {
+            rest_int = 0;
+          }
+        }
+        if (c_target != 0 && rest_int) {
+          int div_ok = 1;
+          for (int k = 0; k < row->p->n; k++) {
+            if (row->p->m[k] != target_m && (row->p->a[k] % c_target) != 0) {
+              div_ok = 0;
+              break;
+            }
+          }
+          if (div_ok) {
+            lf->contra = 1;
+            if (g_tv_cert != NULL) g_tv_cert->fail = 1;
+          }
+        }
+      }
+    }
+  }
 }
 
 // The leaf's rows with their products are contradictory: with the products
@@ -2099,6 +2465,15 @@ static int tv_unsigned(const TvLeaf *lf, int *at) {
 // The conjunction of the literals ls is contradictory: each case of its
 // disequations, and when that needs it each sign (positive, zero or
 // negative) of its unsigned atoms.
+static void tv_recompute_mint(void) {
+  for (int id = 0; id < g_tv_nmono; id++) {
+    g_tv_mint[id] = 1;
+    for (int i = 0; i < g_tv_mdeg[id]; i++) {
+      g_tv_mint[id] &= g_tv_aint[g_tv_mat[id][i]];
+    }
+  }
+}
+
 static int tv_leaf(I10Lit **ls, int n) {
   TvLeaf lf;
   memset(&lf, 0, sizeof lf);
@@ -2111,14 +2486,32 @@ static int tv_leaf(I10Lit **ls, int n) {
     g_tv_curlit = i;
     tv_add_lit(&lf, ls[i], src[i]);
   }
+  int saved_aint[16];
+  int n_saved_aint = 0;
+  if (!lf.contra && lf.nisint > 0) {
+    for (int i = 0; i < lf.nisint; i++) {
+      int at = lf.isint_atoms[i];
+      if (at >= 0 && at < TV_ATOMS && !g_tv_aint[at]) {
+        saved_aint[n_saved_aint++] = at;
+        g_tv_aint[at] = 1;
+      }
+    }
+    if (n_saved_aint > 0) {
+      tv_recompute_mint();
+      if (g_tv_cert != NULL) {
+        g_tv_cert->fail = 1;
+      }
+    }
+  }
   if (!lf.contra) {
     tv_add_arith_defs(&lf);
   }
+  int result = 1;
   if (lf.contra) {
     if (g_tv_cert != NULL) {
       tv_cert_case();
     }
-    return 1;
+    goto leaf_done;
   }
   int base = lf.rows.n, bi = tv_cert_mark();
   for (int c = 0; c < (1 << lf.nd); c++) {
@@ -2137,7 +2530,8 @@ static int tv_leaf(I10Lit **ls, int n) {
     int at[TV_SIGNS];
     int ns = tv_unsigned(&lf, at), split = lf.rows.n, si = tv_cert_mark();
     if (ns == 0) {
-      return 0;
+      result = 0;
+      goto leaf_done;
     }
     int ncase = 1;
     for (int i = 0; i < ns; i++) {
@@ -2155,11 +2549,19 @@ static int tv_leaf(I10Lit **ls, int n) {
                                   (d % 3 == 0) ? 1 : (d % 3 == 1) ? 0 : -1, 1));
       }
       if (!tv_case(&lf)) {
-        return 0;
+        result = 0;
+        goto leaf_done;
       }
     }
   }
-  return 1;
+leaf_done:
+  if (n_saved_aint > 0) {
+    for (int i = 0; i < n_saved_aint; i++) {
+      g_tv_aint[saved_aint[i]] = 0;
+    }
+    tv_recompute_mint();
+  }
+  return result;
 }
 
 // --- the negated conjecture -------------------------------------------------

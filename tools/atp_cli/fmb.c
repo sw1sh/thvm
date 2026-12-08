@@ -35,7 +35,7 @@
 // (fof_one_elt_claim), and typed, arithmetic and higher-order input is
 // refused.
 
-#define FMB_MAX_ARITY   32u
+#define FMB_MAX_ARITY   64u
 #define FMB_MAX_N       64u
 #define FMB_LIT_BUDGET  40e6
 #define FMB_CELL_BUDGET 4e6
@@ -592,12 +592,13 @@ static void fmb_split_store(FmbLit *lits, u32 nl, u32 depth) {
     fmb_vset_lit(&all, &lits[i]);
   }
   u32 v = fmb_vset_count(&all);
-  if (v <= 2u || nl < 2u || depth > 64u) {
+  if (v <= 2u || nl < 2u || depth > 128u) {
     fmb_store(lits, nl);
     return;
   }
-  double best = fmb_pow(FMB_SPLIT_K, v);
+  double best = fmb_pow(FMB_SPLIT_K, v < 200u ? v : 200u);
   int best_x = -1;
+  int best_lit = -1;
   for (u32 x = 0; x < FMB_MAX_CLAUSE_VARS; x++) {
     if (!(all.w[x >> 6] & (1ull << (x & 63u)))) {
       continue;
@@ -620,39 +621,175 @@ static void fmb_split_store(FmbLit *lits, u32 nl, u32 depth) {
     if (na == nl) {
       continue;
     }
+    u32 shared = 0;
+    for (u32 i = 0; i < FMB_MAX_CLAUSE_VARS / 64u; i++) {
+      shared += (u32)__builtin_popcountll(sa.w[i] & sb.w[i]);
+    }
+    if (shared > FMB_MAX_ARITY) {
+      continue;
+    }
     u32 va = fmb_vset_count(&sa), vb = fmb_vset_count(&sb);
-    double cost = fmb_pow(FMB_SPLIT_K, va) + fmb_pow(FMB_SPLIT_K, vb);
+    double cost = fmb_pow(FMB_SPLIT_K, va < 200u ? va : 200u) +
+                  fmb_pow(FMB_SPLIT_K, vb < 200u ? vb : 200u);
     if (va < v && cost < best) {
       best = cost;
       best_x = (int)x;
     }
   }
-  if (best_x < 0) {
+  if (best_x < 0 && nl >= 3u && v > 4u) {
+    for (u32 idx = 0; idx < nl; idx++) {
+      FmbVset sa, sb;
+      memset(&sa, 0, sizeof sa);
+      memset(&sb, 0, sizeof sb);
+      fmb_vset_lit(&sa, &lits[idx]);
+      for (u32 i = 0; i < nl; i++) {
+        if (i != idx) {
+          fmb_vset_lit(&sb, &lits[i]);
+        }
+      }
+      u32 shared = 0;
+      for (u32 i = 0; i < FMB_MAX_CLAUSE_VARS / 64u; i++) {
+        shared += (u32)__builtin_popcountll(sa.w[i] & sb.w[i]);
+      }
+      if (shared > FMB_MAX_ARITY) {
+        continue;
+      }
+      u32 va = fmb_vset_count(&sa), vb = fmb_vset_count(&sb);
+      double cost = fmb_pow(FMB_SPLIT_K, va < 200u ? va : 200u) +
+                    fmb_pow(FMB_SPLIT_K, vb < 200u ? vb : 200u);
+      if (va < v && vb < v && cost < best) {
+        best = cost;
+        best_lit = (int)idx;
+      }
+    }
+  }
+  int best_part = 0;
+  u8 *part_a = NULL;
+  if (best_x < 0 && best_lit < 0 && nl >= 4u && v > 6u) {
+    // Greedy 2-partition: grow a half-clause from the smallest literal by adding
+    // whichever remaining literal introduces the fewest new variables, keeping
+    // the cut with minimum cost subject to shared <= FMB_MAX_ARITY.
+    u8 *in_a = (u8 *)calloc(nl, 1u);
+    u8 *best_in_a = (u8 *)calloc(nl, 1u);
+    FmbVset *lvs = (FmbVset *)calloc(nl, sizeof(FmbVset));
+    if (in_a != NULL && best_in_a != NULL && lvs != NULL) {
+      u32 seed = 0u, seed_v = 0xFFFFFFFFu;
+      for (u32 i = 0; i < nl; i++) {
+        fmb_vset_lit(&lvs[i], &lits[i]);
+        u32 lv = fmb_vset_count(&lvs[i]);
+        if (lv < seed_v) {
+          seed_v = lv;
+          seed = i;
+        }
+      }
+      in_a[seed] = 1u;
+      FmbVset cur_a = lvs[seed];
+      for (u32 step = 1u; step + 1u < nl; step++) {
+        FmbVset cur_b;
+        memset(&cur_b, 0, sizeof cur_b);
+        for (u32 i = 0; i < nl; i++) {
+          if (!in_a[i]) {
+            for (u32 w = 0; w < FMB_MAX_CLAUSE_VARS / 64u; w++) {
+              cur_b.w[w] |= lvs[i].w[w];
+            }
+          }
+        }
+        u32 shared = 0u;
+        for (u32 w = 0; w < FMB_MAX_CLAUSE_VARS / 64u; w++) {
+          shared += (u32)__builtin_popcountll(cur_a.w[w] & cur_b.w[w]);
+        }
+        if (shared <= FMB_MAX_ARITY) {
+          u32 va = fmb_vset_count(&cur_a), vb = fmb_vset_count(&cur_b);
+          double cost = fmb_pow(FMB_SPLIT_K, va < 200u ? va : 200u) +
+                        fmb_pow(FMB_SPLIT_K, vb < 200u ? vb : 200u);
+          if (va < v && vb < v && cost < best) {
+            best = cost;
+            best_part = 1;
+            memcpy(best_in_a, in_a, nl);
+          }
+        }
+        // Pick next unpicked literal adding the fewest new variables to cur_a.
+        u32 next_i = nl, best_add = 0xFFFFFFFFu;
+        for (u32 i = 0; i < nl; i++) {
+          if (in_a[i]) {
+            continue;
+          }
+          u32 add = 0u;
+          for (u32 w = 0; w < FMB_MAX_CLAUSE_VARS / 64u; w++) {
+            add += (u32)__builtin_popcountll(lvs[i].w[w] & ~cur_a.w[w]);
+          }
+          if (add < best_add) {
+            best_add = add;
+            next_i = i;
+          }
+        }
+        if (next_i == nl) {
+          break;
+        }
+        in_a[next_i] = 1u;
+        for (u32 w = 0; w < FMB_MAX_CLAUSE_VARS / 64u; w++) {
+          cur_a.w[w] |= lvs[next_i].w[w];
+        }
+      }
+      if (best_part) {
+        part_a = best_in_a;
+        best_in_a = NULL;
+      }
+    }
+    free(in_a);
+    free(best_in_a);
+    free(lvs);
+  }
+  if (best_x < 0 && best_lit < 0 && !best_part) {
     fmb_store(lits, nl);
     return;
   }
-  u32 x = (u32)best_x;
   FmbLit *pa = (FmbLit *)malloc((size_t)(nl + 1u) * sizeof(FmbLit));
   FmbLit *pb = (FmbLit *)malloc((size_t)(nl + 1u) * sizeof(FmbLit));
   if (pa == NULL || pb == NULL) {
+    free(part_a);
     tp_giveup("OOM in the finite model builder");
   }
   u32 na = 0, nb = 0;
   FmbVset sa, sb;
   memset(&sa, 0, sizeof sa);
   memset(&sb, 0, sizeof sb);
-  for (u32 i = 0; i < nl; i++) {
-    FmbVset li;
-    memset(&li, 0, sizeof li);
-    fmb_vset_lit(&li, &lits[i]);
-    if (li.w[x >> 6] & (1ull << (x & 63u))) {
-      pa[na++] = lits[i];
-      fmb_vset_lit(&sa, &lits[i]);
-    } else {
-      pb[nb++] = lits[i];
-      fmb_vset_lit(&sb, &lits[i]);
+  if (best_x >= 0) {
+    u32 x = (u32)best_x;
+    for (u32 i = 0; i < nl; i++) {
+      FmbVset li;
+      memset(&li, 0, sizeof li);
+      fmb_vset_lit(&li, &lits[i]);
+      if (li.w[x >> 6] & (1ull << (x & 63u))) {
+        pa[na++] = lits[i];
+        fmb_vset_lit(&sa, &lits[i]);
+      } else {
+        pb[nb++] = lits[i];
+        fmb_vset_lit(&sb, &lits[i]);
+      }
+    }
+  } else if (best_lit >= 0) {
+    u32 idx = (u32)best_lit;
+    pa[na++] = lits[idx];
+    fmb_vset_lit(&sa, &lits[idx]);
+    for (u32 i = 0; i < nl; i++) {
+      if (i != idx) {
+        pb[nb++] = lits[i];
+        fmb_vset_lit(&sb, &lits[i]);
+      }
+    }
+  } else {
+    for (u32 i = 0; i < nl; i++) {
+      if (part_a[i]) {
+        pa[na++] = lits[i];
+        fmb_vset_lit(&sa, &lits[i]);
+      } else {
+        pb[nb++] = lits[i];
+        fmb_vset_lit(&sb, &lits[i]);
+      }
     }
   }
+  free(part_a);
   FmbLit q;
   memset(&q, 0, sizeof q);
   q.kind = FMB_K_PRED;
@@ -958,6 +1095,56 @@ static int fmb_axioms(u32 n, CdclLit act) {
     }
     if (!fmb_add(g_fmb_buf, m)) {
       return 0;
+    }
+  }
+  // Extend least-number symmetry breaking to unary (and diagonal binary)
+  // function cells when few constants exist: for a fixed prefix ordering
+  // c_0..c_{C-1}, f_0(0)..f_{U-1}(0), g_0(0,0).., f_0(1).., every cell t_k
+  // with max argument A satisfies: t_k = d (for d >= A + 2) => some earlier
+  // cell t_j (j < k) equals d - 1.
+  if (n >= 3u && nconst <= 32u) {
+    const u32 *cells[128];
+    u32 ncells = 0u;
+    for (u32 j = 0; j < g_fmb.nsym && ncells < 128u; j++) {
+      const FmbSym *r = &g_fmb.sym[j];
+      if (!r->pred && r->arity == 0u) {
+        cells[ncells++] = r->tab;
+      }
+    }
+    u32 nunary = 0u;
+    for (u32 j = 0; j < g_fmb.nsym; j++) {
+      if (!g_fmb.sym[j].pred && g_fmb.sym[j].arity == 1u) {
+        nunary++;
+      }
+    }
+    for (u32 a = 0; a + 2u < n && ncells < 128u; a++) {
+      for (u32 j = 0; j < g_fmb.nsym && ncells < 128u; j++) {
+        const FmbSym *r = &g_fmb.sym[j];
+        if (r->pred || r->split) {
+          continue;
+        }
+        const u32 *tab = NULL;
+        if (r->arity == 1u) {
+          tab = r->tab + (size_t)a * n;
+        } else if (r->arity == 2u && nunary < 4u) {
+          tab = r->tab + (size_t)(a * n + a) * n;
+        }
+        if (tab == NULL) {
+          continue;
+        }
+        if (!cdcl_grow((void **)&g_fmb_buf, &g_fmb_buf_cap, (u64)ncells + 2u, sizeof(CdclLit))) {
+          return 0;
+        }
+        u32 m = 0u;
+        g_fmb_buf[m++] = cdcl_lit(tab[n - 1u], 1);
+        for (u32 k = 0u; k < ncells; k++) {
+          g_fmb_buf[m++] = cdcl_lit(cells[k][n - 2u], 0);
+        }
+        if (!fmb_add(g_fmb_buf, m)) {
+          return 0;
+        }
+        cells[ncells++] = tab;
+      }
     }
   }
   return 1;
@@ -2290,9 +2477,9 @@ static void fmb_free_all(void) {
 
 // --- Claessen-Sorensson multi-sorted finite model search -------------------
 
-#define FMB_MS_MAX_SORTS 12u
-#define FMB_MS_MAX_SIZE  6u
-#define FMB_MS_MAX_Q     64u
+#define FMB_MS_MAX_SORTS 32u
+#define FMB_MS_MAX_SIZE  24u
+#define FMB_MS_MAX_Q     384u
 
 static u32 fmb_uf_find(u32 *uf, u32 x) {
   while (uf[x] != x) {
@@ -2319,7 +2506,7 @@ typedef struct {
   double cost;
 } FmbMsNode;
 
-static int fmb_try_multisorted(const char *text) {
+static int fmb_try_multisorted(const char *text, int deep) {
   if (g_fmb.nsym == 0u || g_fmb.ncl == 0u) {
     return 0;
   }
@@ -2333,7 +2520,7 @@ static int fmb_try_multisorted(const char *text) {
     nslots += g_fmb.sym[i].arity + (g_fmb.sym[i].pred ? 0u : 1u);
   }
   sym_off[g_fmb.nsym] = nslots;
-  if (nslots < 2u || nslots > 4096u) {
+  if (nslots < 2u || nslots > 16384u) {
     free(sym_off);
     return 0;
   }
@@ -2512,13 +2699,17 @@ static int fmb_try_multisorted(const char *text) {
     free(sym_off);
     return 0;
   }
-  // Cap multi-sorted search to 15% of remaining FMB wall (at most 1.0s).
+  // Cap early multi-sorted search to 15% of remaining FMB wall (at most 1.0s)
+  // for untyped problems, or 45% (at most 5.0s) for typed (TFN) problems;
+  // deep fallback after single-sorted hits ground clause budget uses the remaining wall.
   double saved_wall = g_cli_fe_deadline;
   double now = cli_wall_now();
-  if (saved_wall > 0.0 && saved_wall > now) {
-    double slice = (saved_wall - now) * 0.15;
-    if (slice > 1.0) {
-      slice = 1.0;
+  if (!deep && saved_wall > 0.0 && saved_wall > now) {
+    double frac = g_fmb_typed ? 0.45 : 0.15;
+    double cap = g_fmb_typed ? 5.0 : 1.0;
+    double slice = (saved_wall - now) * frac;
+    if (slice > cap) {
+      slice = cap;
     }
     g_cli_fe_deadline = now + slice;
   }
@@ -2538,7 +2729,10 @@ static int fmb_try_multisorted(const char *text) {
   }
   u32 **mtab = (u32 **)calloc(g_fmb.nsym, sizeof(u32 *));
   int claimed = 0;
-  for (u32 iter = 0u; iter < 32u && !claimed && !fmb_poll(NULL) && mtab != NULL; iter++) {
+  u32 max_iter = (deep || g_fmb_typed) ? 256u : 32u;
+  double max_el = (deep || g_fmb_typed) ? 12000000.0 : 1500000.0;
+  double max_ec = (deep || g_fmb_typed) ? 1000000.0 : 120000.0;
+  for (u32 iter = 0u; iter < max_iter && !claimed && !fmb_poll(NULL) && mtab != NULL; iter++) {
     u32 best_i = FMB_MS_MAX_Q;
     for (u32 i = 0u; i < nseen; i++) {
       if (!done[i] && (best_i == FMB_MS_MAX_Q || seen[i].cost < seen[best_i].cost)) {
@@ -2599,7 +2793,7 @@ static int fmb_try_multisorted(const char *text) {
         }
         el += inst * (double)w[1];
       }
-      if (el <= 1500000.0 && ec <= 120000.0) {
+      if (el <= max_el && ec <= max_ec) {
         FmbMsNode nd;
         memcpy(nd.sz, next, sizeof next);
         nd.cost = el + 4.0 * ec;
@@ -2845,6 +3039,12 @@ static int fmb_loop(const char *text, u32 n, int resuming_solve, CdclLit act, in
       double el = 0.0, ec = 0.0;
       fmb_estimate(n, &el, &ec);
       if (n > FMB_MAX_N || g_fmb.lits + el > FMB_LIT_BUDGET || g_fmb.cells + ec > FMB_CELL_BUDGET) {
+        if (!fmb_poll(NULL)) {
+          fmb_try_multisorted(text, 1);
+          if (g_fmb_claimed) {
+            break;
+          }
+        }
         why = "ground clause budget";
         break;
       }
@@ -2897,7 +3097,7 @@ static int fmb_loop(const char *text, u32 n, int resuming_solve, CdclLit act, in
     cdcl_add_clause(g_fmb.sat, &off, 1u);
     if (n == 2u && !g_fmb.ms_tried && !fmb_poll(NULL)) {
       g_fmb.ms_tried = 1u;
-      if (fmb_try_multisorted(text)) {
+      if (fmb_try_multisorted(text, 0)) {
         break;
       }
     }

@@ -53,6 +53,7 @@ typedef struct ThDef {
 } ThDef;
 
 static long      g_th_nodes;
+static int       g_thf_comprehension = 0;
 static int       g_th_too_large; // the node cap was hit
 static int       g_th_unfold_on; // unfold definitions (off for the retry)
 static int       g_th_nunfold;   // definitions unfolded
@@ -182,9 +183,14 @@ static ThTm *th_ext(ThTm *t) {
         return th_bool(THK_BIN, th_ext(a), th_ext(b), THC_IFF);
       }
       if (a->ty->fun && (a->k == THK_LAM || b->k == THK_LAM)) {
-        ThVar *v = th_var_new("X", a->ty->dom);
-        ThTm *x = th_var_tm(v);
-        return th_bind(THK_ALL, v, th_ext(th_bool(THK_EQ, th_beta(a, x), th_beta(b, x), 0)));
+        const char *ce = getenv("THVM_ATP_THF_COMP");
+        int comp = g_thf_comprehension || (ce != NULL && ce[0] != '\0' && ce[0] != '0');
+        if (!comp || a->k == THK_CONST || b->k == THK_CONST) {
+          ThVar *v = th_var_new("X", a->ty->dom);
+          ThTm *x = th_var_tm(v);
+          return th_bind(THK_ALL, v, th_ext(th_bool(THK_EQ, th_beta(a, x), th_beta(b, x), 0)));
+        }
+        return th_copy(t, th_ext(a), th_ext(b));
       }
       return th_copy(t, th_ext(a), th_ext(b));
     }
@@ -668,7 +674,7 @@ static void th_put_ext(ThTy *t) {
   th_note(tag, "introduced(theory_axiom, [])");
 }
 
-static int g_thf_comprehension = 0;
+// Comprehension constants (enabled by --thf-comp / g_thf_comprehension).
 
 // A comprehension constant: a fresh symbol of type ty, first-order at arity
 // minar, and its definition ! [Xs] : (lhs = rhs), lhs the constant applied
