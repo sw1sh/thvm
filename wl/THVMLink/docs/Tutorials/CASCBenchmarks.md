@@ -15,30 +15,31 @@ RelatedTutorials: [ATP, AtpMethods, Disproof, TPTPImport, Waldmeister]
 
 | | |
 | --- | --- |
-| <code>[PacletObject]()["WolframInstitute/THVMLink"]["AssetLocation", "TPTPResults"]</code> | raw 5-second per-problem outcomes across all 27,053 TPTP v10.0.0 problems (`Tabular`) |
+| <code>[PacletObject]()["WolframInstitute/THVMLink"]["AssetLocation", "CASC15s"]</code> | raw 15-second per-problem outcomes across all 9,824 unique CASC problems in TPTP v10.0.0 (`Tabular`) |
 | <code>[PacletObject]()["WolframInstitute/THVMLink"]["AssetLocation", "CASCEditions"]</code> | raw problem-to-division membership across all 26 CASC editions, 2001 to 2026 (`Tabular`) |
 | <code>[PacletObject]()["WolframInstitute/THVMLink"]["AssetLocation", "CASCOfficial"]</code> | raw historical official CASC division totals and winning scores (`Tabular`) |
+| <code>[PacletObject]()["WolframInstitute/THVMLink"]["AssetLocation", "TPTPResults"]</code> | raw 5-second per-problem outcomes across all 27,053 TPTP v10.0.0 problems (`Tabular`) |
 | <code>[PacletObject]()["WolframInstitute/THVMLink"]["AssetLocation", "CASC120s"]</code> | raw 120-second official-timeout outcomes on 300 stratified TPTP v10.0.0 problems (`Tabular`) |
 | <code>[PacletObject]()["WolframInstitute/THVMLink"]["AssetLocation", "CASCSamples"]</code> | ten self-contained representative CASC and TPTP problems across all ten logic classes (`Tabular`) |
-| <code>[TFindProof]()["TPTP" -> *text*, "Status", [TimeConstraint]() -> 5]</code> | run the in-process CASC portfolio on TPTP text inside the Wolfram Kernel |
+| <code>[TFindProof]()["TPTP" -> *text*, "Status", [TimeConstraint]() -> 15]</code> | run the in-process CASC portfolio on TPTP text inside the Wolfram Kernel |
 
 ## Experimental setup and raw Tabular assets
 
 All head-to-head measurements were collected on the same 32-vCPU x86-64 Linux host (1 core per problem, zero CPU overlap between provers) against TPTP v10.0.0:
 
 - **In-process `TFindProof`**: `TFindProof["TPTP" -> text, "Status", TimeConstraint -> w]` inside Wolfram 15.0.1 with `THVM_FINDPROOF` unset and no external `FindProof` binary (`$TPTPInProcess === True`). One unified portfolio handles all problem classes automatically.
-- **Vampire 5.0.1**: official release binary (`commit 1b13eaf`), invoked with `--mode casc --cores 1 --memory_limit 2048 -t w`, and with `--mode portfolio --schedule casc_sat` on non-theorem and satisfiable divisions (`SAT`, `FNT`, `TFN`, `THN`, `TNT`). Note that the public Vampire 5.0.1 release binary parses and proves typed higher-order (`THF`) problems natively, but runs a generic first-order schedule on them rather than the separate competition higher-order build; official historical CASC scoreboard figures are joined in alongside the same-hardware numbers for transparency.
+- **Vampire 5.0.1**: official release binary (`commit 1b13eaf`), invoked with `--mode portfolio --schedule casc --cores 1 -t w -p off` on theorem divisions and `--mode portfolio --schedule casc_sat` on non-theorem and satisfiable divisions (`SAT`, `FNT`, `TFN`, `THN`, `TNT`). Note that the public Vampire 5.0.1 release binary parses and proves typed higher-order (`THF`) problems natively, but runs a generic first-order schedule on them rather than the separate competition higher-order build; official historical CASC scoreboard figures are joined in alongside the same-hardware numbers for transparency.
 
-Only raw per-problem records are stored in the paclet assets. Load all five Parquet assets directly as native [Tabular]() objects:
+Only raw per-problem records are stored in the paclet assets. Load all six Parquet assets directly as native [Tabular]() objects:
 
 ```wl
 tables = AssociationMap[
     Import[PacletObject["WolframInstitute/THVMLink"]["AssetLocation", #], "Parquet"] &,
-    {"TPTPResults", "CASCEditions", "CASCOfficial", "CASC120s", "CASCSamples"}
+    {"CASC15s", "CASCEditions", "CASCOfficial", "TPTPResults", "CASC120s", "CASCSamples"}
 ];
 ```
 
-Inspect the dimensions of the five raw [Tabular]() assets:
+Inspect the dimensions of the six raw [Tabular]() assets:
 
 ```wl
 Tabular @ KeyValueMap[<|"Asset" -> #1, "Rows" -> Length[#2], "Columns" -> Length[ColumnKeys[#2]]|> &, tables]
@@ -72,7 +73,11 @@ Define a cumulative solve-time cactus curve helper over a wall-time grid:
 cactusCurve[times_List, grid_List] := With[{t = #}, {t, Total[UnitStep[t - times]]}] & /@ grid;
 ```
 
-Annotate the full 27,053-problem TPTP v10.0.0 table (`tptp`) and the 300-problem official 120-second table (`tptp120`):
+Annotate the 15-second CASC table (`casc15`), the 5-second full TPTP v10.0.0 table (`tptp`), and the 120-second official-timeout table (`tptp120`):
+
+```wl
+casc15 = annotateSolved[tables["CASC15s"]];
+```
 
 ```wl
 tptp = annotateSolved[tables["TPTPResults"]];
@@ -82,37 +87,29 @@ tptp = annotateSolved[tables["TPTPResults"]];
 tptp120 = annotateSolved[tables["CASC120s"]];
 ```
 
-Join the raw CASC edition membership table with `tptp` to build the per-edition CASC view:
+Join the raw CASC edition membership table with `casc15` to build the per-edition 15-second CASC view:
 
 ```wl
-cascJoined = JoinAcross[tables["CASCEditions"], tptp, "Problem", "Inner"];
+cascJoined = JoinAcross[tables["CASCEditions"], casc15, "Problem", "Inner"];
 ```
 
-Filter `tptp` to the 9,824 unique CASC problems present in TPTP v10.0.0:
-
-```wl
-cascUnique = With[{inCasc = AssociationThread[Union[Normal[cascJoined[All, "Problem"]]] -> True]},
-    Select[tptp, KeyExistsQ[inCasc, #Problem] &]
-];
-```
-
-Compute the top-level summary across all 26 CASC editions live from `cascUnique`:
+Compute the top-level 15-second summary across all 26 CASC editions live from `casc15`:
 
 ```wl
 Tabular[{<|
     "Editions" -> Length[Union[Normal[tables["CASCEditions"][All, "Edition"]]]],
-    "UniqueCASCProblems" -> Length[cascUnique],
-    "THVMSolved" -> Count[Normal[cascUnique[All, "THVMSolved"]], True],
-    "VampireSolved" -> Count[Normal[cascUnique[All, "VampireSolved"]], True],
-    "THVMOnly" -> Length[Select[cascUnique, #THVMSolved && !#VampireSolved &]],
-    "VampireOnly" -> Length[Select[cascUnique, !#THVMSolved && #VampireSolved &]],
-    "Mismatches" -> Count[Normal[cascUnique[All, "Mismatch"]], True]
+    "UniqueCASCProblems" -> Length[casc15],
+    "THVMSolved" -> Count[Normal[casc15[All, "THVMSolved"]], True],
+    "VampireSolved" -> Count[Normal[casc15[All, "VampireSolved"]], True],
+    "THVMOnly" -> Length[Select[casc15, #THVMSolved && !#VampireSolved &]],
+    "VampireOnly" -> Length[Select[casc15, !#THVMSolved && #VampireSolved &]],
+    "Mismatches" -> Count[Normal[casc15[All, "Mismatch"]], True]
 |>}]
 ```
 
-## All 26 CASC editions (2001 to 2026)
+## All 26 CASC editions (2001 to 2026, 15-second wall limit)
 
-At a uniform 5-second wall-clock limit across all 9,824 unique CASC problems present in TPTP v10.0.0, in-process [TFindProof]() solves **5,851 / 9,824 (59.56%)** compared with Vampire 5.0.1's **5,564 / 9,824 (56.64%)** (+287 solves, +2.92 percentage points), with **0 soundness mismatches** and **0 crashes**. In-process [TFindProof]() wins **14 of the 26 editions** outright, including `CASC-J13` (2026: 511 vs 462) and `CASC-J12` (2024: 746 vs 740).
+At a 15-second wall-clock limit across all 9,824 unique CASC problems present in TPTP v10.0.0, in-process [TFindProof]() solves **6,171 / 9,824 (62.82%)** (up **+320 solves** from 5,851 at 5 seconds), compared with Vampire 5.0.1 (`casc` + `casc_sat`) at **6,487 / 9,824 (66.03%)**, with **1,108 problems solved exclusively by in-process [TFindProof]()**, **0 soundness mismatches**, and **0 crashes**. In-process [TFindProof]() wins 4 editions outright including `CASC-J11` (2022: 859 vs 819) and leads `THF` by +976 solves (1,475 vs 499, 70.3% vs 23.8%).
 
 Aggregate solve rates per CASC edition live with [AggregateRows]() and plot 2001 (`CASC-JC`) through 2026 (`CASC-J13`):
 
@@ -144,18 +141,18 @@ With[{
         },
         PlotStyle -> {Directive[RGBColor[0.12, 0.47, 0.71], Thick], Directive[RGBColor[0.84, 0.15, 0.16], Thick, Dashed]},
         PlotMarkers -> {Automatic, Small},
-        PlotLegends -> Placed[{"TFindProof (in-process WL, 5s)", "Vampire 5.0.1 (casc + casc_sat, 5s)"}, Above],
+        PlotLegends -> Placed[{"TFindProof (in-process WL, 15s)", "Vampire 5.0.1 (casc + casc_sat, 15s)"}, Above],
         Frame -> True,
         FrameLabel -> {"CASC Edition Year (2001 CASC-JC through 2026 CASC-J13)", "Problems Solved (%)"},
-        PlotLabel -> "All 26 CASC Editions: In-Process TFindProof vs Vampire 5.0.1 (5s Wall)",
-        PlotRange -> {{2000.5, 2026.5}, {25, 90}},
+        PlotLabel -> "All 26 CASC Editions: In-Process TFindProof vs Vampire 5.0.1 (15s Wall)",
+        PlotRange -> {{2000.5, 2026.5}, {25, 95}},
         GridLines -> Automatic,
         ImageSize -> Large
     ]
 ]
 ```
 
-Deduplicate `(Division, Problem)` pairs and compare unique-problem solve rates across the 9 major CASC divisions (`FOF`, `MIX`, `UEQ`, `EPR`, `FNT`, `SAT`, `TFA`, `TFN`, `THF`):
+Deduplicate `(Division, Problem)` pairs and compare unique-problem 15-second solve rates across the 9 major CASC divisions (`FOF`, `MIX`, `UEQ`, `EPR`, `FNT`, `SAT`, `TFA`, `TFN`, `THF`):
 
 ```wl
 With[{
@@ -163,7 +160,7 @@ With[{
     divUnique = JoinAcross[
         Tabular[Map[<|"Division" -> #[[1]], "Problem" -> #[[2]]|> &,
             Union[Normal[tables["CASCEditions"][All, {"Division", "Problem"}]]]]],
-        tptp,
+        casc15,
         "Problem",
         "Inner"
     ]
@@ -186,10 +183,10 @@ With[{
             Lookup[byDiv, divOrder],
             ChartLabels -> {Placed[divOrder, Below], None},
             ChartStyle -> {RGBColor[0.12, 0.47, 0.71], RGBColor[0.84, 0.15, 0.16]},
-            ChartLegends -> Placed[{"TFindProof (in-process WL, 5s)", "Vampire 5.0.1 (casc + casc_sat, 5s)"}, Above],
+            ChartLegends -> Placed[{"TFindProof (in-process WL, 15s)", "Vampire 5.0.1 (casc + casc_sat, 15s)"}, Above],
             Frame -> True,
             FrameLabel -> {"CASC Division (Unique TPTP v10.0.0 Problems)", "Solved (%)"},
-            PlotLabel -> "CASC Division Solve Rates Across All 26 Editions (5s Wall)",
+            PlotLabel -> "CASC Division Solve Rates Across All 26 Editions (15s Wall)",
             PlotRange -> {0, 100},
             GridLines -> {None, Automatic},
             ImageSize -> Large
@@ -198,28 +195,57 @@ With[{
 ]
 ```
 
-Compute and plot the cumulative solve-time cactus curve over all 9,824 unique CASC problems up to the 5-second cutoff:
+Compute and plot the cumulative solve-time cactus curve over all 9,824 unique CASC problems up to the 15-second cutoff:
 
 ```wl
 With[{
-    grid = Subdivide[0.0, 5.0, 50],
-    thvmTimes = Normal[Select[cascUnique, #THVMSolved &][All, "THVMTime"]],
-    vampTimes = Normal[Select[cascUnique, #VampireSolved &][All, "VampireTime"]]
+    grid = Subdivide[0.0, 15.0, 60],
+    thvmTimes = Normal[Select[casc15, #THVMSolved &][All, "THVMTime"]],
+    vampTimes = Normal[Select[casc15, #VampireSolved &][All, "VampireTime"]]
 },
     ListLinePlot[
         {cactusCurve[thvmTimes, grid], cactusCurve[vampTimes, grid]},
         PlotStyle -> {Directive[RGBColor[0.12, 0.47, 0.71], Thick], Directive[RGBColor[0.84, 0.15, 0.16], Thick, Dashed]},
-        PlotLegends -> Placed[{"TFindProof (in-process WL)", "Vampire 5.0.1"}, Above],
+        PlotLegends -> Placed[{"TFindProof (in-process WL)", "Vampire 5.0.1 (casc + casc_sat)"}, Above],
         Frame -> True,
         FrameLabel -> {"Wall Time Cutoff (s)", "Cumulative Unique CASC Problems Solved"},
-        PlotLabel -> "Solve-Time Profile Across 9,824 Unique CASC Problems (2001 to 2026)",
+        PlotLabel -> "Solve-Time Profile Across 9,824 Unique CASC Problems (15s Wall)",
         GridLines -> Automatic,
         ImageSize -> Large
     ]
 ]
 ```
 
-Join recent per-division aggregates (`CASC-28` through `CASC-J13`, 2021 to 2026) with `tables["CASCOfficial"]` to show same-hardware 5-second scores alongside the published historical CASC division winners (which ran with full competition multi-core budgets of 120 to 300 seconds):
+Compare how increasing the timeout from 5 seconds to 15 seconds (combined with the expanded portfolio and timeout-aware finite-model scaling) increases in-process [TFindProof]() solves across categories by joining `casc15` with the 5-second `tptp` table:
+
+```wl
+With[{
+    joined = JoinAcross[
+        casc15[All, {"Problem", "Category", "THVMSolved"}],
+        RenameColumns[tptp[All, {"Problem", "THVMSolved"}], "THVMSolved" -> "THVMSolved5s"],
+        "Problem",
+        "Inner"
+    ]
+},
+    SortBy[
+        TransformColumns[
+            AggregateRows[
+                joined,
+                {
+                    "UniqueCASC" -> Function[Length[#THVMSolved]],
+                    "Solved5s" -> Function[Count[#THVMSolved5s, True]],
+                    "Solved15s" -> Function[Count[#THVMSolved, True]]
+                },
+                "Category"
+            ],
+            "Delta" -> Function[#Solved15s - #Solved5s]
+        ],
+        -#Delta &
+    ]
+]
+```
+
+Join recent per-division 15-second aggregates (`CASC-28` through `CASC-J13`, 2021 to 2026) with `tables["CASCOfficial"]` to show same-hardware 15-second scores alongside the published historical CASC division winners (which ran with full competition multi-core budgets of 120 to 300 seconds):
 
 ```wl
 With[{
@@ -227,8 +253,8 @@ With[{
         Select[cascJoined, #Year >= 2021 &],
         {
             "Tested" -> Function[Length[#THVMSolved]],
-            "TFindProof (5s)" -> Function[Count[#THVMSolved, True]],
-            "Vampire 5.0.1 (5s)" -> Function[Count[#VampireSolved, True]]
+            "TFindProof (15s)" -> Function[Count[#THVMSolved, True]],
+            "Vampire 5.0.1 (15s)" -> Function[Count[#VampireSolved, True]]
         },
         {"Edition", "Year", "Division"}
     ]
@@ -236,7 +262,7 @@ With[{
     SortBy[
         JoinAcross[recentDivs, tables["CASCOfficial"], {"Edition", "Year", "Division"}, "Left"][
             All,
-            {"Edition", "Year", "Division", "Tested", "TFindProof (5s)", "Vampire 5.0.1 (5s)", "OfficialWinner", "OfficialSolved"}
+            {"Edition", "Year", "Division", "Tested", "TFindProof (15s)", "Vampire 5.0.1 (15s)", "OfficialWinner", "OfficialSolved"}
         ],
         {#Year, #Division} &
     ]
@@ -357,7 +383,7 @@ With[{
 
 ## Official 120-second CASC timeout (300 stratified problems)
 
-At the official CASC wall-clock time limit of 120 seconds per problem on a stratified 300-problem TPTP v10.0.0 suite (30 problems drawn from each of the 10 main categories), in-process [TFindProof]() solves **246 / 300 (82.0%)** versus Vampire 5.0.1's **247 / 300 (82.3%)**, with **0 soundness mismatches** and **0 crashes**, leading on `THF` (20 vs 10), `TF0` (28 vs 22), and `TXF` (28 vs 25) and tying on `TFA` (27 vs 27):
+At the official CASC wall-clock time limit of 120 seconds per problem on a stratified 300-problem TPTP v10.0.0 suite (30 problems drawn from each of the 10 main categories), in-process [TFindProof]() solves **247 / 300 (82.3%)**, matching Vampire 5.0.1's **247 / 300 (82.3%)**, with **0 soundness mismatches** and **0 crashes**, leading on `THF` (20 vs 10), `TXF` (28 vs 25), `TF0` (24 vs 22), and `TF1` (26 vs 25) and tying on `TFA` (27 vs 27):
 
 ```wl
 With[{
@@ -378,7 +404,7 @@ With[{
         Lookup[byCat120, mainCats],
         ChartLabels -> {Placed[mainCats, Below], None},
         ChartStyle -> {RGBColor[0.12, 0.47, 0.71], RGBColor[0.84, 0.15, 0.16]},
-        ChartLegends -> Placed[{"TFindProof (in-process WL, 120s: 246/300)", "Vampire 5.0.1 (120s: 247/300)"}, Above],
+        ChartLegends -> Placed[{"TFindProof (in-process WL, 120s: 247/300)", "Vampire 5.0.1 (120s: 247/300)"}, Above],
         Frame -> True,
         FrameLabel -> {"TPTP v10.0.0 Category (30 Problems Each)", "Problems Solved (out of 30)"},
         PlotLabel -> "Official 120-Second CASC Timeout Benchmark (300 Stratified TPTP v10.0.0 Problems)",
