@@ -1027,9 +1027,20 @@ static u32 pp_core_clause(const CnfState *s, u32 c, CdclLit *lits) {
 // CDCL instance as (record v ~sel_c); a solve under every selector
 // fails on a subset of them (the analyzed final conflict), and deletion
 // then drops each record whose removal keeps the rest unsatisfiable,
-// while the solves fit a conflict budget.  NULL (cite every record) on
+// while the solves fit a conflict budget and a wall of PP_CORE_WALL, at
+// most half of what the lane has left (the proof is printed in the
+// rest; a late lane prints none): every core along the way is
+// unsatisfiable, so a stop only leaves it less small.  The deletion pass
+// is a solve per record under all the others; SWV424-1.200's 3716
+// records took 38 s of it past a 2 s lane.  NULL (cite every record) on
 // allocation failure or when the family does not test unsatisfiable.
 #define PP_CORE_CONFLICTS 2000000u
+#define PP_CORE_WALL      2.0
+static double g_pp_core_end = 0.0;
+static int pp_core_late(void *arg) {
+  (void)arg;
+  return cli_fe_late() || cli_wall_now() >= g_pp_core_end;
+}
 static u8 *pp_avatar_core(const CnfState *s) {
   u32 n = s->n_split + s->n_refut;
   if (n == 0u) {
@@ -1054,6 +1065,13 @@ static u8 *pp_avatar_core(const CnfState *s) {
   if (sat == NULL || on == NULL || lits == NULL || as == NULL) {
     goto done;
   }
+  double now  = cli_wall_now();
+  double span = PP_CORE_WALL;
+  if (g_cli_fe_deadline > 0.0 && 0.5 * (g_cli_fe_deadline - now) < span) {
+    span = 0.5 * (g_cli_fe_deadline - now);
+  }
+  g_pp_core_end = now + span;
+  sat->poll     = pp_core_late;
   for (u32 v = 0; v < s->n_guards + n; v++) {
     if (cdcl_new_var(sat) == CDCL_NONE) {
       goto done;
@@ -1077,7 +1095,7 @@ static u8 *pp_avatar_core(const CnfState *s) {
   }
   for (u32 c = 0; c < n; c++) {
     u64 used = sat->conflicts - c0;
-    if (used >= budget) {
+    if (used >= budget || pp_core_late(NULL)) {
       break;
     }
     if (!on[c]) {
