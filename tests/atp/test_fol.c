@@ -3028,6 +3028,65 @@ int main(void) {
     cnf_free(s);
   }
 
+  TEST_BEGIN("fol/sat-ueq-register-oriented");
+  {
+    // A rule the ordering orients when it is registered rewrites every
+    // instance (the ordering is stable under substitution), so it is
+    // marked and its instances are not compared again; each direction of
+    // an unorientable rule is checked per instance.  The root of a
+    // non-variable left side is recorded for the demodulation lookup.
+    CnfState *s = cnf_init(16);
+    cnf_set_kbo(s, &skbo);
+    Term atoms[] = { pred2(0u, pred1(L_f, v(0)), v(0)),
+                     pred2(0u, k(L_b), k(L_a)),
+                     pred2(0u, pred1(L_f, v(0)), pred1(L_f, v(1))) };
+    for (u32 i = 0u; i < 3u; i++) {
+      FolClause *rule = fol_clause_new(1);
+      rule->lits[0] = (FolLit){.atom = atoms[i], .sign = 0};
+      i32 id = cnf_add_clause(s, rule);
+      CHECK(id >= 0);
+      if (id >= 0) {
+        cnf_ueq_register(s, (u32)id);
+      }
+    }
+    CHECK_EQ(s->n_ueq, 4u);
+    CHECK(s->n_ueq == 4u && s->ueq_ori[0] == 1u && s->ueq_ori[1] == 1u &&
+          s->ueq_ori[2] == 0u && s->ueq_ori[3] == 0u);
+    CHECK(kbo_eq(s->ueq_lhs[1], k(L_a)));
+    CHECK(cnf_demod_root_maybe(s, L_f) && cnf_demod_root_maybe(s, L_a));
+    cnf_free(s);
+  }
+
+  TEST_BEGIN("fol/sat-sup-from-variable");
+  {
+    // Under superposition a variable side X of a positive equality
+    // rewrites only when X occurs nowhere else but as a whole side of an
+    // equality: in ~P(X) | X = a and f(X) = b | X = a the literal holding
+    // X lies above X = a in every instance, so only a rewrites.  Plain
+    // paramodulation keeps both directions.
+    CnfState *s = cnf_init(16);
+    cnf_set_kbo(s, &skbo);
+    FolClause *c1 = fol_clause_new(2);
+    c1->lits[0] = (FolLit){ .atom = pred1(P_P, v(0)), .sign = 1 };
+    c1->lits[1] = (FolLit){ .atom = pred2(0u, v(0), k(L_a)), .sign = 0 };
+    FolClause *c2 = fol_clause_new(2);
+    c2->lits[0] = (FolLit){ .atom = pred2(0u, v(0), k(L_a)), .sign = 0 };
+    c2->lits[1] = (FolLit){ .atom = pred2(0u, k(L_b), v(0)), .sign = 0 };
+    FolClause *c3 = fol_clause_new(2);
+    c3->lits[0] = (FolLit){ .atom = pred2(0u, pred1(L_f, v(0)), k(L_b)), .sign = 0 };
+    c3->lits[1] = (FolLit){ .atom = pred2(0u, v(0), k(L_a)), .sign = 0 };
+    CHECK_EQ(cnf_paramod_dirs(s, c1, 1u), 3u);
+    cnf_set_sup(s, 1u);
+    CHECK_EQ(cnf_paramod_dirs(s, c1, 1u), 2u);
+    CHECK_EQ(cnf_paramod_dirs(s, c2, 0u), 3u);
+    CHECK_EQ(cnf_paramod_dirs(s, c2, 1u), 3u);
+    CHECK_EQ(cnf_paramod_dirs(s, c3, 1u), 2u);
+    fol_clause_free(c1);
+    fol_clause_free(c2);
+    fol_clause_free(c3);
+    cnf_free(s);
+  }
+
   TEST_BEGIN("fol/sat-sup-literal-order");
   {
     // Under sup_on an equality literal lies below a predicate literal
@@ -3119,7 +3178,7 @@ int main(void) {
       i32 id = cnf_add_clause(s, rule);
       CHECK(id >= 0);
       if (id >= 0) {
-        cnf_ueq_push(s, (u32)id, 0u);
+        cnf_ueq_push(s, (u32)id, 0u, 0u);
       }
     }
     CHECK_EQ(s->n_ueq, 4u);

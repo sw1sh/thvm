@@ -1846,6 +1846,10 @@ static void fof_kbo_weights(FolClause **clauses, int count, u8 kws,
 
 // Floor on the pre-pass share of the remaining wall (fof_prepass_run).
 static double g_fof_pp_min_frac = 0.0;
+// The last pre-pass's setup time (entry to the first given clause) and step count.
+static double g_fof_pp_enter     = 0.0;
+static double g_fof_pp_setup_sec = 0.0;
+static u32    g_fof_pp_steps     = 0u;
 
 enum {
   FOF_SOS_DISABLED = -1, FOF_SOS_PASSIVE_AXIOMS = 1,
@@ -2568,8 +2572,8 @@ static int fof_clausal_prepass_once(FolClause **cls, const u8 *ccnj, int ncl,
       whole = 0u;
       continue;
     }
-    // $true / $false stay atoms here, which the calculus reads as two
-    // uninterpreted propositions.
+    // A truth constant keeps a saturation from claiming a model: a clause
+    // of false constants alone stays as atoms below.
     for (u32 j = 0; j < cls[i]->n_lits; j++) {
       Term a = cls[i]->lits[j].atom;
       if (term_tag(a) == TAG_CTR &&
@@ -2592,10 +2596,28 @@ static int fof_clausal_prepass_once(FolClause **cls, const u8 *ccnj, int ncl,
       g_fol_skolem_next = sk_mark;
       return 0;
     }
-    for (u32 j = 0; j < cls[i]->n_lits; j++) c->lits[j] = cls[i]->lits[j];
+    // The calculus reads $true/$false as atoms: drop the false literals
+    // ($false, ~$true) of a clause that keeps another literal, and leave
+    // out a clause with a true one ($true, ~$false), which is valid.
+    u32 kept = 0u;
+    u8 valid = 0u;
+    for (u32 j = 0; j < cls[i]->n_lits; j++) {
+      FolLit l = cls[i]->lits[j];
+      u32 lab = (term_tag(l.atom) == TAG_CTR) ? term_ext(l.atom) : 0u;
+      if (lab == PC_LAB_TRUE || lab == PC_LAB_FALSE) {
+        valid |= (u8)((lab == PC_LAB_TRUE) == (l.sign == 0u));
+        continue;
+      }
+      c->lits[kept++] = l;
+    }
+    if (kept == 0u) {
+      for (u32 j = 0; j < cls[i]->n_lits; j++) c->lits[j] = cls[i]->lits[j];
+      kept = cls[i]->n_lits;
+    }
+    c->n_lits = kept;
     // A tautology (the A | ~A the clausifier leaves from an equivalence)
     // is valid, so leaving it out keeps the set whole.
-    if (fol_is_tautology(c)) {
+    if (valid || fol_is_tautology(c)) {
       fol_clause_free(c);
       continue;
     }
@@ -2672,6 +2694,9 @@ static int fof_clausal_prepass_once(FolClause **cls, const u8 *ccnj, int ncl,
   if (wall_guard < 0.0) wall_guard = 0.0;
   double t0 = cli_wall_now();
   double w0 = cli_work_now();
+  if (g_fof_pp_setup_sec == 0.0) {
+    g_fof_pp_setup_sec = t0 - g_fof_pp_enter;
+  }
   // Arm the single-step self-abort so ONE long cnf_step (a giant backward-
   // subsumption sweep, a conclusion flood) trips ATP_ABORTED at the guard
   // instead of overrunning this between-steps poll (GEO340 burned 45s+ in
@@ -2714,6 +2739,7 @@ static int fof_clausal_prepass_once(FolClause **cls, const u8 *ccnj, int ncl,
   thvm_lpo_set_persist(0u);
   AtpStatus st = s->status;
   u32 steps = s->step;
+  g_fof_pp_steps += steps;
   u32 nstore = s->n;
   u32 nguard = s->n_guards;
   u32 nrefut = s->n_refut;
@@ -3800,6 +3826,7 @@ static u8 *fof_goal_predicate_cone(FolClause **cls, const u8 *ccnj, int ncl) {
 
 static int fof_clausal_prepass(FolClause **cls, const u8 *ccnj, int ncl,
                                const FofPpCfg *cfg) {
+  g_fof_pp_enter = cli_wall_now();
   // Step budget: wall-governed by default (cnf_init(0) = 1<<30 steps;
   // the 60%-of-remaining-wall guard + the heap guard in _once are the
   // real bounds -- a fixed step cap predates the indexing speedups and
@@ -4530,13 +4557,15 @@ static int fof_symbol_bound(const char *text) {
         }
         continue;
       }
-      if (*p == '(') {
+      // A bracket nests like a parenthesis: the comma of ![X,Y] does not
+      // end the formula field.
+      if (*p == '(' || *p == '[') {
         if (depth == 0) field = 0;
         depth++;
         p++;
         continue;
       }
-      if (*p == ')') {
+      if (*p == ')' || *p == ']') {
         if (depth > 0) depth--;
         p++;
         continue;

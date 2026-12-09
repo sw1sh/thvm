@@ -250,6 +250,7 @@ fn CnfState *cnf_init(u32 step_cap) {
   s->ueq_lhs = (Term *)calloc(s->cap_ueq, sizeof(Term));
   s->ueq_rhs = (Term *)calloc(s->cap_ueq, sizeof(Term));
   s->ueq_lhs_mask = (u64 *)calloc(s->cap_ueq, sizeof(u64));
+  s->ueq_ori = (u8 *)calloc(s->cap_ueq, sizeof(u8));
   s->trace_cap = CNF_DEFAULT_CAP;
   s->trace = (FolTrace *)calloc(s->trace_cap, sizeof(FolTrace));
   s->cap_deferred = CNF_DEFAULT_CAP;
@@ -264,7 +265,7 @@ fn CnfState *cnf_init(u32 step_cap) {
       s->active == NULL || s->passive == NULL ||
       s->pheap == NULL || s->apq == NULL || s->ueq == NULL ||
       s->ueq_lhs == NULL || s->ueq_rhs == NULL || s->ueq_lhs_mask == NULL ||
-      s->trace == NULL ||
+      s->ueq_ori == NULL || s->trace == NULL ||
       s->deferred_free == NULL) {
     free(s->clauses); free(s->cage); free(s->cweight); free(s->cpri);
     free(s->cmask); free(s->cfunmask); free(s->clitcnt); free(s->cpicked);
@@ -273,7 +274,7 @@ fn CnfState *cnf_init(u32 step_cap) {
     free(s->cfrozen); free(s->cnvars); free(s->cassume); free(s->cguard);
     free(s->parked); free(s->cstale); free(s->cpark_by); free(s->cindexed);
     free(s->active); free(s->passive); free(s->pheap); free(s->apq); free(s->ueq);
-    free(s->ueq_lhs); free(s->ueq_rhs); free(s->ueq_lhs_mask);
+    free(s->ueq_lhs); free(s->ueq_rhs); free(s->ueq_lhs_mask); free(s->ueq_ori);
     free(s->trace); free(s->deferred_free); free(s);
     return NULL;
   }
@@ -415,6 +416,7 @@ fn void cnf_free(CnfState *s) {
   free(s->ueq_lhs);
   free(s->ueq_rhs);
   free(s->ueq_lhs_mask);
+  free(s->ueq_ori);
   free(s->ueq_wc);
   free(s->deferred_free);
   free(s->trace);
@@ -552,6 +554,50 @@ static u16 cnf_clause_litcnt(const FolClause *c) {
   if (pos > 255u) pos = 255u;
   if (neg > 255u) neg = 255u;
   return (u16)((pos << 8) | neg);
+}
+
+// A clause's forward-redundancy prefilter features (cmask, cfunmask,
+// cweight and clitcnt of a stored clause), computed once per candidate
+// and shared by the subsumption and subsumption-resolution passes.
+typedef struct {
+  u64 mask;
+  u64 funmask;
+  u32 weight;
+  u16 litcnt;
+} CnfClauseSig;
+
+// cnf_term_symcount_d and cnf_term_funmask_d in one walk.
+static u32 cnf_term_sig_d(Term t, u32 depth, u64 *funmask) {
+  if (term_tag(t) != TAG_CTR || depth >= CNF_TERM_MAX_DEPTH) {
+    return 1u;
+  }
+  u32 lab = term_ext(t);
+  *funmask |= 1ull << ((lab * 2654435761u) & 63u);
+  u32 w = 1u;
+  u32 n = term_ctr_n(t);
+  for (u32 i = 0; i < n; i++) {
+    w += cnf_term_sig_d(term_ctr_at(t, i), depth + 1u, funmask);
+  }
+  return w;
+}
+
+static void cnf_clause_sig(const CnfState *s, const FolClause *c, CnfClauseSig *g) {
+  u64 f = 0ull;
+  u32 w = 0u;
+  for (u32 i = 0; i < c->n_lits; i++) {
+    w += 1u + cnf_term_sig_d(c->lits[i].atom, 0u, &f);
+  }
+  g->mask    = cnf_mask_for(s, c);
+  g->funmask = f;
+  g->weight  = w;
+  g->litcnt  = cnf_clause_litcnt(c);
+}
+
+static void cnf_stored_sig(const CnfState *s, u32 id, CnfClauseSig *g) {
+  g->mask    = s->cmask[id];
+  g->funmask = s->cfunmask[id];
+  g->weight  = s->cweight[id];
+  g->litcnt  = s->clitcnt[id];
 }
 
 // --- literal index (see the header comment) --------------------------
@@ -2934,12 +2980,16 @@ static u8 cnf_elig(CnfState *s, u32 id, u32 i) {
 // σ(t) at the match site (σ(s) is the matched subterm `term` itself
 // -- thvm_match is one-way, so σ applied to the pattern reproduces
 // the subject).
+// A rule registered strictly oriented (ueq_ori) is set here around its
+// rewrites: every instance is then oriented, so the check is skipped.
+static u8 g_cnf_rw_ori = 0u;
+
 static Term cnf_rewrite_try_at(const CnfState *s, Term term, Term lhs, Term rhs) {
   RewriteSubst subst = {{0}};
   if (thvm_match(lhs, term, &subst)) {
     Term sub_rhs = thvm_subst_apply(rhs, &subst);
     u8 ok = 1u;
-    if (cnf_has_ordering(s)) {
+    if (!g_cnf_rw_ori && cnf_has_ordering(s)) {
       // σ(lhs) == term under a successful one-way match.
       ok = (cnf_compare(s, term, sub_rhs) == KBO_GT) ? 1u : 0u;
     }
@@ -3154,6 +3204,15 @@ static u64 cnf_demod_term_mask(Term t) {
   return cnf_demod_term_mask_d(t, 0u);
 }
 
+static inline u32 cnf_demod_root_hash(u32 label) {
+  return (label * 2654435761u) >> 22;
+}
+
+static inline u8 cnf_demod_root_maybe(const CnfState *s, u32 label) {
+  u32 h = cnf_demod_root_hash(label);
+  return (u8)((s->ueq_root_bits[h >> 6] >> (h & 63u)) & 1ull);
+}
+
 // Register ueq[slot] (ueq_lhs[slot]/ueq_rhs[slot] already written) into
 // the demod index.  A bucket-push failure (OOM) degrades to the
 // wildcard list rather than disabling anything: demodulation is a
@@ -3169,6 +3228,10 @@ static void cnf_demod_index_insert(CnfState *s, u32 slot) {
   // consults ueq_lhs_mask anyway), but keeps this a single
   // unconditional assignment rather than a branch.
   s->ueq_lhs_mask[slot] = cnf_demod_term_mask(lhs);
+  if (!is_var) {
+    u32 h = cnf_demod_root_hash(term_ext(lhs));
+    s->ueq_root_bits[h >> 6] |= 1ull << (h & 63u);
+  }
   // A bare-variable LHS reaches here only without an ordering, where
   // demodulation is unconditional (cnf_ueq_dirs never registers one
   // under an ordering: no reduction ordering orients "X = t").  It
@@ -3204,7 +3267,9 @@ static u8 cnf_demod_candidate_ok(const CnfState *s, u32 slot,
       return 0u;
     }
   }
+  g_cnf_rw_ori = s->ueq_ori[slot];
   Term hit = cnf_rewrite_try_at(s, term, s->ueq_lhs[slot], s->ueq_rhs[slot]);
+  g_cnf_rw_ori = 0u;
   if (hit == term) {
     return 0u;
   }
@@ -3298,9 +3363,12 @@ static u32 cnf_demod_find_at_d(const CnfState *s, Term term,
                                  depth + 1u);
       mask |= child_mask;
     }
-    best = cnf_demod_find_in_bucket(s, cnf_demod_key(label), mask, term, c, asum,
-                                    best, top, allow_nonsub);
-    for (u32 i = 0u; i < n && i < REWRITE_MAX_ARITY && best != 0u; i++) {
+    u8 rooted = cnf_demod_root_maybe(s, label);
+    if (rooted) {
+      best = cnf_demod_find_in_bucket(s, cnf_demod_key(label), mask, term, c, asum,
+                                      best, top, allow_nonsub);
+    }
+    for (u32 i = 0u; rooted && i < n && i < REWRITE_MAX_ARITY && best != 0u; i++) {
       Term child = term_ctr_at(term, i);
       if (term_tag(child) == TAG_CTR) {
         u64 key = cnf_demod_arg_key(label, i, term_ext(child));
@@ -3397,7 +3465,9 @@ static void cnf_forward_demod(CnfState *s, FolClause **pc,
     // was before this round's search began.
     cnf_reclaim(mark, gc_snap, kbo_snap);
     if (best == ~0u) break;
+    g_cnf_rw_ori = s->ueq_ori[best];
     FolClause *d = cnf_demodulate_pre(s, s->ueq_lhs[best], s->ueq_rhs[best], c);
+    g_cnf_rw_ori = 0u;
     if (d == NULL) break;   // unreachable: Phase A already confirmed a hit
     if (s->retain_dead) cnf_fd_pend_push(s, c, s->ueq[best]);
     else fol_clause_free(c);
@@ -3612,13 +3682,19 @@ static u8 cnf_fsub_try(const CnfState *s, u32 i, const FolClause *c,
 }
 
 static u8 cnf_is_subsumed_ex(const CnfState *s, const FolClause *c,
-                             u32 ca, u8 allow_nonsub, u32 *sub_id_out) {
+                             u32 ca, u8 allow_nonsub, u32 *sub_id_out,
+                             const CnfClauseSig *sig) {
   if (c->n_lits > FOL_MAX_LITS) return 0u;
-  u64 cm = cnf_mask_for(s, c);
-  u64 cfun = cnf_clause_funmask(c);
-  u16 clc = cnf_clause_litcnt(c);
+  CnfClauseSig own;
+  if (sig == NULL) {
+    cnf_clause_sig(s, c, &own);
+    sig = &own;
+  }
+  u64 cm = sig->mask;
+  u64 cfun = sig->funmask;
+  u16 clc = sig->litcnt;
   u32 cpos = (u32)(clc >> 8), cneg = (u32)(clc & 0xffu);
-  u32 cw = cnf_clause_weight(c);
+  u32 cw = sig->weight;
   u64 mark = HEAP_NEXT, gc_snap = gc_count(), kbo_snap = cnf_kbo_call_count();
   // Freeze the candidate ONCE; every surviving pattern reuses it.
   FolLit frozen[FOL_MAX_LITS];
@@ -3704,7 +3780,7 @@ static u8 cnf_is_subsumed_ex(const CnfState *s, const FolClause *c,
 
 static u8 cnf_is_subsumed(const CnfState *s, const FolClause *c,
                           u32 ca) {
-  return cnf_is_subsumed_ex(s, c, ca, 0u, NULL);
+  return cnf_is_subsumed_ex(s, c, ca, 0u, NULL, NULL);
 }
 
 typedef struct {
@@ -3846,11 +3922,16 @@ static u32 cnf_fsr_find(CnfState *s, CnfFsrTarget *target, u32 *pivot) {
 
 static FolClause *cnf_fsr_shorten_ex(CnfState *s, const FolClause *c,
                                      const FolLit *frozen, u32 ca, u32 *side,
-                                     u8 allow_nonsub) {
+                                     u8 allow_nonsub, const CnfClauseSig *sig) {
   if (c->n_lits == 0u || c->n_lits > FOL_MAX_LITS || s->n_active == 0u) {
     return NULL;
   }
-  u64 bipolar = cnf_mask_for(s, c);
+  CnfClauseSig own;
+  if (sig == NULL) {
+    cnf_clause_sig(s, c, &own);
+    sig = &own;
+  }
+  u64 bipolar = sig->mask;
   for (u32 i = 0; i < c->n_lits; i++) {
     FolLit opposite = c->lits[i];
     opposite.sign ^= 1u;
@@ -3863,10 +3944,10 @@ static FolClause *cnf_fsr_shorten_ex(CnfState *s, const FolClause *c,
     fol_freeze_lits(c, scratch);
     frozen = scratch;
   }
-  u16 clc = cnf_clause_litcnt(c);
+  u16 clc = sig->litcnt;
   CnfFsrTarget target = {
-    c, frozen, bipolar, cnf_clause_funmask(c),
-    (u32)(clc >> 8), (u32)(clc & 0xffu), cnf_clause_weight(c), ca, allow_nonsub
+    c, frozen, bipolar, sig->funmask,
+    (u32)(clc >> 8), (u32)(clc & 0xffu), sig->weight, ca, allow_nonsub
   };
   u32 pivot = FOL_MAX_LITS;
   *side = cnf_fsr_find(s, &target, &pivot);
@@ -3887,8 +3968,9 @@ static FolClause *cnf_fsr_shorten_ex(CnfState *s, const FolClause *c,
 }
 
 static FolClause *cnf_fsr_shorten(CnfState *s, const FolClause *c,
-                                  const FolLit *frozen, u32 ca, u32 *side) {
-  return cnf_fsr_shorten_ex(s, c, frozen, ca, side, 0u);
+                                  const FolLit *frozen, u32 ca, u32 *side,
+                                  const CnfClauseSig *sig) {
+  return cnf_fsr_shorten_ex(s, c, frozen, ca, side, 0u, sig);
 }
 
 // Backward demodulation: when a fresh unit positive equality lands,
@@ -4811,7 +4893,9 @@ static void cnf_consider(CnfState *s, FolClause *c,
       goto discard;
     }
   }
-  if (cnf_is_subsumed(s, c, asum) || g_cnf_late) {
+  CnfClauseSig sig;
+  cnf_clause_sig(s, c, &sig);
+  if (cnf_is_subsumed_ex(s, c, asum, 0u, NULL, &sig) || g_cnf_late) {
     if (g_cnf_late) s->status = ATP_ABORTED;
     goto discard;
   }
@@ -4820,7 +4904,7 @@ static void cnf_consider(CnfState *s, FolClause *c,
   }
   while (s->fsr) {
     u32 side;
-    FolClause *d = cnf_fsr_shorten(s, c, NULL, asum, &side);
+    FolClause *d = cnf_fsr_shorten(s, c, NULL, asum, &side, &sig);
     if (g_cnf_late) {
       s->status = ATP_ABORTED;
       goto discard;
@@ -4851,7 +4935,8 @@ static void cnf_consider(CnfState *s, FolClause *c,
     if (fol_is_tautology(c)) {
       goto discard;
     }
-    if (cnf_is_subsumed(s, c, asum) || g_cnf_late) {
+    cnf_clause_sig(s, c, &sig);
+    if (cnf_is_subsumed_ex(s, c, asum, 0u, NULL, &sig) || g_cnf_late) {
       if (g_cnf_late) s->status = ATP_ABORTED;
       goto discard;
     }
@@ -5033,6 +5118,57 @@ static KboCmp cnf_ord_cmp(const void *ctx, Term a, Term b) {
   return cnf_compare((const CnfState *)ctx, a, b);
 }
 
+// The directions in which positive equality literal i of c rewrites
+// (bit 0 side 0 into the target, bit 1 side 1).  Under an ordering a side
+// strictly smaller than the other never rewrites (stable under
+// substitution).  Under superposition a variable side X rewrites only
+// when X occurs in no other literal except as a whole side of an
+// equality (Vampire's checkSuperpositionFromVariable): an atom or a
+// function term holding X lies above X in every instance, so the literal
+// holding it lies above the equation, which then is never the larger
+// side of a maximal literal.
+static u32 cnf_paramod_dirs(const CnfState *s, const FolClause *c, u32 i) {
+  Term side[2] = { term_ctr_at(c->lits[i].atom, 0u), term_ctr_at(c->lits[i].atom, 1u) };
+  u32 d = 3u;
+  if (!cnf_has_ordering(s)) {
+    return d;
+  }
+  KboCmp cmp = cnf_compare(s, side[0], side[1]);
+  if (cmp == KBO_GT) {
+    d = 1u;
+  } else if (cmp == KBO_LT) {
+    d = 2u;
+  }
+  if (!s->sup_on) {
+    return d;
+  }
+  for (u32 k = 0u; k < 2u; k++) {
+    if (!(d & (1u << k)) || term_tag(side[k]) != TAG_FVR) {
+      continue;
+    }
+    u32 v = term_ext(side[k]);
+    for (u32 j = 0u; j < c->n_lits; j++) {
+      if (j == i) {
+        continue;
+      }
+      Term a = c->lits[j].atom;
+      u8 hit;
+      if (fol_atom_is_eq(a)) {
+        Term l = term_ctr_at(a, 0u), r = term_ctr_at(a, 1u);
+        hit = (u8)((term_tag(l) == TAG_CTR && cnf_term_has_fvr(l, v)) ||
+                   (term_tag(r) == TAG_CTR && cnf_term_has_fvr(r, v)));
+      } else {
+        hit = cnf_term_has_fvr(a, v);
+      }
+      if (hit) {
+        d &= ~(1u << k);
+        break;
+      }
+    }
+  }
+  return d;
+}
+
 // Root-label unify prefilter: the visited subterm is always a CTR
 // node (the walker skips variables); a CTR from-side with a different
 // root label can never unify with it.  Renaming preserves labels, so
@@ -5094,18 +5230,11 @@ static void cnf_gen_paramod(CnfState *s, u32 eq_id, u32 target_id) {
     if (eqc->lits[i].sign != 0u) continue;          // positive equalities only
     if (!fol_atom_is_eq(eqc->lits[i].atom)) continue;
     if (!cnf_elig(s, eq_id, i)) continue;
-    // Ordering gate on the equation's own sides: only rewrite from a
-    // side that is not strictly smaller.  KBO stability under
-    // substitution makes the pre-unification check a sound
-    // restriction; incomparable sides keep both orientations.
     Term es = term_ctr_at(eqc->lits[i].atom, 0u);
     Term et = term_ctr_at(eqc->lits[i].atom, 1u);
-    u8 allow_fwd = 1u, allow_rev = 1u;
-    if (cnf_has_ordering(s)) {
-      KboCmp cmp = cnf_compare(s, es, et);
-      if (cmp == KBO_GT) allow_rev = 0u;
-      else if (cmp == KBO_LT) allow_fwd = 0u;
-    }
+    u32 dirs = cnf_paramod_dirs(s, eqc, i);
+    if (dirs == 0u) continue;
+    u8 allow_fwd = (u8)(dirs & 1u), allow_rev = (u8)(dirs >> 1);
     // eq_id == target_id overlaps the clause with a renamed copy of
     // itself (fol_paramodulate renames the target), the same literal
     // included: f(f(X)) = g(X) into itself gives f(g(X)) = g(f(X)),
@@ -5269,12 +5398,8 @@ static void cnf_idx_activate(CnfState *s, u32 id) {
       if (!cnf_elig(s, id, i)) continue;
       Term es = term_ctr_at(c->lits[i].atom, 0u);
       Term et = term_ctr_at(c->lits[i].atom, 1u);
-      u8 allow_fwd = 1u, allow_rev = 1u;
-      if (cnf_has_ordering(s)) {
-        KboCmp cmp = cnf_compare(s, es, et);
-        if (cmp == KBO_GT) allow_rev = 0u;
-        else if (cmp == KBO_LT) allow_fwd = 0u;
-      }
+      u32 dirs = cnf_paramod_dirs(s, c, i);
+      u8 allow_fwd = (u8)(dirs & 1u), allow_rev = (u8)(dirs >> 1);
       for (u32 dir = 0u; dir < 2u && s->idx_on; dir++) {
         if ((dir == 0u && !allow_fwd) || (dir == 1u && !allow_rev)) continue;
         Term side = (dir == 0u) ? es : et;
@@ -5492,12 +5617,8 @@ static u8 cnf_idx_partners(CnfState *s, u32 given_id, u32 active_snapshot) {
       if (!cnf_elig(s, given_id, i)) continue;
       Term es = term_ctr_at(g->lits[i].atom, 0u);
       Term et = term_ctr_at(g->lits[i].atom, 1u);
-      u8 allow_fwd = 1u, allow_rev = 1u;
-      if (cnf_has_ordering(s)) {
-        KboCmp cmp = cnf_compare(s, es, et);
-        if (cmp == KBO_GT) allow_rev = 0u;
-        else if (cmp == KBO_LT) allow_fwd = 0u;
-      }
+      u32 dirs = cnf_paramod_dirs(s, g, i);
+      u8 allow_fwd = (u8)(dirs & 1u), allow_rev = (u8)(dirs >> 1);
       for (u32 dir = 0u; dir < 2u; dir++) {
         if ((dir == 0u && !allow_fwd) || (dir == 1u && !allow_rev)) continue;
         Term side = (dir == 0u) ? es : et;
@@ -5700,7 +5821,7 @@ static u32 cnf_pop_passive(CnfState *s) {
 // FOL_RENAME_OFFSET once (see cnf_demodulate_pre); the root-label index
 // (cnf_demod_index_insert) lets cnf_forward_demod retrieve only
 // same-rooted candidates per subterm position.
-static void cnf_ueq_push(CnfState *s, u32 id, u32 from) {
+static void cnf_ueq_push(CnfState *s, u32 id, u32 from, u8 ori) {
   if (s->n_ueq >= s->cap_ueq) {
     // ueq[]/ueq_lhs[]/ueq_rhs[]/ueq_lhs_mask[] are index-parallel:
     // grow all four to the SAME new capacity in one step.  Calling
@@ -5713,11 +5834,13 @@ static void cnf_ueq_push(CnfState *s, u32 id, u32 from) {
     Term *nr = (Term *)realloc(s->ueq_rhs, (size_t)new_cap * sizeof(Term));
     u64  *nm = (u64  *)realloc(s->ueq_lhs_mask,
                                (size_t)new_cap * sizeof(u64));
+    u8   *no = (u8   *)realloc(s->ueq_ori, (size_t)new_cap * sizeof(u8));
     if (nu != NULL) s->ueq = nu;
     if (nl != NULL) s->ueq_lhs = nl;
     if (nr != NULL) s->ueq_rhs = nr;
     if (nm != NULL) s->ueq_lhs_mask = nm;
-    if (nu != NULL && nl != NULL && nr != NULL && nm != NULL)
+    if (no != NULL) s->ueq_ori = no;
+    if (nu != NULL && nl != NULL && nr != NULL && nm != NULL && no != NULL)
       s->cap_ueq = new_cap;
   }
   if (s->n_ueq >= s->cap_ueq) return;
@@ -5727,6 +5850,7 @@ static void cnf_ueq_push(CnfState *s, u32 id, u32 from) {
   s->ueq_lhs[slot] = thvm_rename_vars(term_ctr_at(eq_atom, from), FOL_RENAME_OFFSET);
   s->ueq_rhs[slot] = thvm_rename_vars(term_ctr_at(eq_atom, 1u - from),
                                       FOL_RENAME_OFFSET);
+  s->ueq_ori[slot] = ori;
   cnf_demod_index_insert(s, slot);
   s->n_ueq++;
 }
@@ -5738,11 +5862,13 @@ static void cnf_ueq_push(CnfState *s, u32 id, u32 from) {
 // unorientable equation rewrites both ways (Vampire's demodulation by
 // unorientable equations).  Without an ordering demodulation is
 // unconditional and stays side 0 to side 1.
-static u32 cnf_ueq_dirs_mode(const CnfState *s, Term atom, u8 mode) {
+static u32 cnf_ueq_dirs_cmp(const CnfState *s, Term atom, u8 mode, KboCmp *cmp) {
+  *cmp = KBO_UN;
   if (mode >= 2u) return 0u;
   if (!cnf_has_ordering(s)) return 1u;
   Term l = term_ctr_at(atom, 0u), r = term_ctr_at(atom, 1u);
   KboCmp c = cnf_compare(s, l, r);
+  *cmp = c;
   if (mode == 1u) {
     if (c == KBO_GT && term_tag(l) != TAG_FVR) return 1u;
     if (c == KBO_LT && term_tag(r) != TAG_FVR) return 2u;
@@ -5754,14 +5880,20 @@ static u32 cnf_ueq_dirs_mode(const CnfState *s, Term atom, u8 mode) {
   return d;
 }
 
+static u32 cnf_ueq_dirs_mode(const CnfState *s, Term atom, u8 mode) {
+  KboCmp c;
+  return cnf_ueq_dirs_cmp(s, atom, mode, &c);
+}
+
 static u32 cnf_ueq_dirs(const CnfState *s, Term atom) {
   return cnf_ueq_dirs_mode(s, atom, s->fd_mode);
 }
 
 static void cnf_ueq_register(CnfState *s, u32 id) {
-  u32 d = cnf_ueq_dirs_mode(s, s->clauses[id]->lits[0].atom, s->fd_mode);
-  if (d & 1u) cnf_ueq_push(s, id, 0u);
-  if (d & 2u) cnf_ueq_push(s, id, 1u);
+  KboCmp c;
+  u32 d = cnf_ueq_dirs_cmp(s, s->clauses[id]->lits[0].atom, s->fd_mode, &c);
+  if (d & 1u) cnf_ueq_push(s, id, 0u, c == KBO_GT);
+  if (d & 2u) cnf_ueq_push(s, id, 1u, c == KBO_LT);
 }
 
 // Strip trivial inequalities (t != t) from stored clause *pid in place via
@@ -6182,7 +6314,9 @@ static u8 cnf_discount_pop_demod(CnfState *s, u32 *pid) {
     if (!is_sub && cnf_aset_union(s, s->cassume[rule_id], asum) == ~0u) {
       break;
     }
+    g_cnf_rw_ori = s->ueq_ori[best];
     FolClause *d = cnf_demodulate_pre(s, s->ueq_lhs[best], s->ueq_rhs[best], c);
+    g_cnf_rw_ori = 0u;
     if (d == NULL) break;
     fol_clause_canon_vars(d);
     fol_clause_dedup(d);
@@ -6225,7 +6359,9 @@ static u8 cnf_forward_subresolve(CnfState *s, u32 *pid) {
     u32 side = FOL_NO_PARENT;
     FolLit *fr = cnf_ensure_frozen(s, target);
     u8 allow_ns = (s->avatar_on && s->n_guards > 0u) ? 1u : 0u;
-    FolClause *d = cnf_fsr_shorten_ex(s, s->clauses[target], fr, asum, &side, allow_ns);
+    CnfClauseSig sig;
+    cnf_stored_sig(s, target, &sig);
+    FolClause *d = cnf_fsr_shorten_ex(s, s->clauses[target], fr, asum, &side, allow_ns, &sig);
     if (g_cnf_late) {
       if (d != NULL) fol_clause_free(d);
       s->status = ATP_ABORTED;
@@ -7316,7 +7452,10 @@ fn AtpStatus cnf_step(CnfState *s) {
     s->cpicked[given_id] = 0u;
     u32 sub_by = FOL_NO_PARENT;
     u8 allow_ns = (s->avatar_on && s->n_guards > 0u) ? 1u : 0u;
-    u8 sub = cnf_is_subsumed_ex(s, s->clauses[given_id], s->cassume[given_id], allow_ns, &sub_by);
+    CnfClauseSig gsig;
+    cnf_stored_sig(s, given_id, &gsig);
+    u8 sub = cnf_is_subsumed_ex(s, s->clauses[given_id], s->cassume[given_id], allow_ns, &sub_by,
+                                &gsig);
     s->cpicked[given_id] = 1u;
     if (g_cnf_late) {
       s->status = ATP_ABORTED;

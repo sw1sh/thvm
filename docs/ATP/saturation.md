@@ -78,7 +78,12 @@ final set is one of the input.
   clauses once and checks both clauses' eligible literals for complementary
   pairs. Superposition visits both source and target assignments. Ordered
   superposition checks the instantiated source and target sides after
-  unification. Each inference fires under the ordering restrictions or with fewer
+  unification. Superposition from a variable side X fires only when X
+  occurs in no other literal of its clause except as a whole side of an
+  equation (`cnf_paramod_dirs`, Vampire's `checkSuperpositionFromVariable`):
+  an atom or a function term holding X lies above X in every instance, so
+  the literal holding it lies above the equation, which then is never
+  maximal. Each inference fires under the ordering restrictions or with fewer
   restrictions; extra inferences cost time, never completeness. Two holes
   were closed for the claim: an equation superposed into ITSELF (the same
   literal of a renamed copy) was skipped, which loses `f(g(X)) = g(f(X))`
