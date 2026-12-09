@@ -170,6 +170,9 @@ static void pr_header_line(PrProblem *pr, PrSec sec, const char *body) {
 // Phase 1 (before thvm_atp_init): signature + ordering + variables.
 static void pr_load_header(const char *path, const char *text, PrProblem *pr) {
   memset(pr, 0, sizeof *pr);
+  for (u32 i = 0; i < PR_MAX_SYMS; i++) {
+    pr->sym_def_trace[i] = ATP_TRACE_NONE;
+  }
   snprintf(pr->path, sizeof pr->path, "%s", path);
   pr_walk(pr, text, pr_header_line);
   if (pr->n_syms == 0u) pr_die(pr, "no SIGNATURE symbols", NULL);
