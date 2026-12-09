@@ -252,7 +252,9 @@ Stage 1 on tinygrad's `uop/symbolic.py` and `uop/divandmod.py` and thvm's
 and three measurable outputs (rules proved or refuted, a termination order,
 missing rules from completion). It exercises exactly what the ATP does best
 and needs no GPU. If it finds wrong or missing rules, it pays for itself in
-the compiler before any performance theorem exists.
+the compiler before any performance theorem exists. The per-rule status and
+a termination certificate for all but the value-dependent rules are done:
+[verified_simplifier.md](verified_simplifier.md).
 
 ## Sources
 

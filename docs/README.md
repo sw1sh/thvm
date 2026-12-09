@@ -82,6 +82,10 @@ tutorials are the paclet's pages under `wl/THVMLink/docs/Tutorials/`.
 - [research/formal_kernels.md](research/formal_kernels.md): what is known
   about proving tensor kernels correct and bounding their cost, and a plan
   to do it with the ATP, TypeTheory and the UOp IR.
+- [research/verified_simplifier.md](research/verified_simplifier.md): the
+  index-simplifier rules of tinygrad and thvm proved or refuted with the
+  Wolfram Language, FindProof and Vampire, the thvm rules it fixed, and a
+  termination certificate for most of each rule set.
 - [research/okc_postmortem.md](research/okc_postmortem.md): the Open Kernel
   Challenge on the H200: where our entry finished, what the winners did and
   what carries over to thvm.
