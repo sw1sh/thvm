@@ -421,6 +421,7 @@ static void thvm_set_current_ctx(TContext *ctx) {
 // codegen/autotune.c needs kernel_fire_by_id (uop_kernel.c) so it
 // lives down here, AFTER the interact pass.  Bench-and-pick the
 // winning TOpt per program shape.
+#include "codegen/roofline.c"
 #include "codegen/autotune.c"
 
 // === wnf/ pool ===

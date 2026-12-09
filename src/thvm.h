@@ -1021,11 +1021,12 @@ typedef struct KernelEntry {
   // per-input arrays above (kernel_inputs_reserve) and freed by
   // kernel_free_arrays.
   KernelUopLift cached_lift;
-  // One run's ops and bytes (cg_kernel_estimates), taken from est_root, a
-  // past store_root compared only: a moved or new root takes them again.
-  Term      est_root;
-  u64       est_ops;
-  u64       est_mem;
+  // The ops and bytes of a run as a closed form in the loop extents
+  // (cg_kernel_estimates), built from est_root, a past store_root compared
+  // only: a moved or new root builds it again.  Owned: kernel_free_arrays
+  // frees it.
+  Term              est_root;
+  struct CgEstForm *est_form;
 
   // Snapshot of cached_lift.store_root at materialize time, before any
   // kernel_apply_opt DAG mutations.  axes_reset_to_default restores
@@ -2415,6 +2416,22 @@ void  cg_profile_dump(FILE *fp, u32 top_n);
 // dump.  The Metal backend reads this to route the batched ICB replay
 // through the per-op command-buffer path for TRUE per-kernel GPU time.
 int   cg_profile_kernel_enabled(void);
+// What a run of a kernel must do at least, at the current kvar binding
+// (codegen/profile.c), and its floor, the least time any run can take on
+// the machine it dispatches to, in microseconds, with the time each of
+// the CG_FLOOR_TERMS bounds when terms is not NULL (codegen/roofline.c).
+typedef struct {
+  double lanes;        // the ops the floor counts, each times its lane bytes
+  double fp_lanes;     // the floating-point arithmetic among them
+  double tc_lanes;     // the ops the floor counts times the kernel's narrowest element
+  double load_bytes;   // distinct bytes the loads read, at least
+  double store_bytes;  // distinct bytes the stores write, at least
+  u8     tc;           // a tensor-core template
+  u8     empty;        // a loop runs no times
+} CgFloorInputs;
+#define CG_FLOOR_TERMS 5   // ops, floating-point ops, loads, stores, memory
+fn int    cg_kernel_floor_inputs(KernelEntry *ke, CgFloorInputs *in);
+fn double cg_kernel_floor_us(KernelEntry *ke, double *terms);
 
 // === backend/ ===
 // CPU backend -- only backend for step 12.  Installed by thvm_init.

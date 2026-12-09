@@ -117,6 +117,8 @@ TESTS := \
   $(BIN)/test_term_eq \
   $(BIN)/test_alo_gc \
   $(BIN)/test_kernel_gc_unfired \
+  $(BIN)/test_kernel_estimates \
+  $(BIN)/test_kernel_floor \
   $(BIN)/test_extern_pin \
   $(BIN)/test_bufferize_classify \
   $(BIN)/test_rangeify_unified \
