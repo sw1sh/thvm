@@ -75,6 +75,15 @@ tutorials are the paclet's pages under `wl/THVMLink/docs/Tutorials/`.
   15's `FindEquationalProof` and `ProofObject` as observed, THVMLink's proof
   check, and the spec v2 builds its `FindEquationalProof` on `TFindProof` from.
 
+## research/: studies and post-mortems
+
+- [research/formal_kernels.md](research/formal_kernels.md): what is known
+  about proving tensor kernels correct and bounding their cost, and a plan
+  to do it with the ATP, TypeTheory and the UOp IR.
+- [research/okc_postmortem.md](research/okc_postmortem.md): the Open Kernel
+  Challenge on the H200: where our entry finished, what the winners did and
+  what carries over to thvm.
+
 ## Side tracks
 
 Research and essays outside the two tracks:
