@@ -348,8 +348,8 @@ static void test_abstractions(void) {
 }
 
 // A lifted lambda term that is an instance of another gets the equation
-// between their symbols, and one that is only by capturing a bound variable
-// gets none.
+// between their symbols; one that is only by capturing a bound variable, or
+// only by identifying free variables, gets none.
 static void test_lam_instances(void) {
   static const char *const k_types =
       "thf(nat_type, type, nat: $tType). thf(c_type, type, c: nat)."
@@ -360,7 +360,10 @@ static void test_lam_instances(void) {
        "thf(g, conjecture, (sum @ ^ [X: nat] : (times @ (p @ X) @ X)) = c).",
        "tff(lam2_lam1, axiom, (lam2 = lam1(p)))."},
       {"thf(ax, axiom, ! [F: nat] : ((sum @ ^ [X: nat] : (times @ F @ (s @ X))) = c)).",
-       "thf(g, conjecture, (sum @ ^ [X: nat] : (times @ (p @ X) @ (s @ X))) = c).", NULL}};
+       "thf(g, conjecture, (sum @ ^ [X: nat] : (times @ (p @ X) @ (s @ X))) = c).", NULL},
+      {"thf(ax, axiom, ! [A: nat, B: nat] : ((sum @ ^ [X: nat] : (times @ A @ (times @ B @ X))) = c)).",
+       "thf(g, conjecture, ! [Y: nat] : ((sum @ ^ [X: nat] : (times @ Y @ (times @ Y @ X))) = c)).",
+       NULL}};
   for (size_t i = 0; i < sizeof k_cases / sizeof k_cases[0]; i++) {
     char in[1024];
     snprintf(in, sizeof in, "%s%s%s", k_types, k_cases[i][0], k_cases[i][1]);

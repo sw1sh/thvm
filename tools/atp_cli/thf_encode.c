@@ -1296,7 +1296,10 @@ static void th_put_partials(void) {
 // lets a lambda term of the conjecture meet an axiom's: ITP132^1's
 // ^ [X] : (times @ (p @ X) @ X) is the instance P := p of an axiom's
 // ^ [X] : (times @ (P @ X) @ X), whose lifted symbols lifting alone leaves
-// apart.  At most TH_LAMINST_MAX.
+// apart.  Only when some t is not a variable: an instance that only
+// identifies free variables (QUA004^1's lam7(X) = lam5(X, X)) bridged no
+// gap measured and, as a rewrite rule, costs QUA004^1 its 2.9 s proof.  At
+// most TH_LAMINST_MAX.
 #define TH_LAMINST_MAX 256
 
 typedef struct {
@@ -1382,6 +1385,13 @@ static int th_lam_instance(ThMatch *m, const ThDef *dj, const ThDef *dk) {
     i10_push(&m->tb, dj->xs.v[i]);
   }
   if (!th_match(m, dk->body, dj->body)) {
+    return 0;
+  }
+  int term = 0;
+  for (int i = 0; i < dk->fv.n && !term; i++) {
+    term = m->sub[i]->k != THK_VAR;
+  }
+  if (!term) {
     return 0;
   }
   ThTm *rhs = th_const_tm(dk->c);
