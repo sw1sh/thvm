@@ -205,6 +205,7 @@ static void cnf_trace_new(const CnfState *s, const FolClause *c, FolInference ru
 static void cnf_vgen_free(CnfState *s);
 static u8   cnf_vgen_older(const CnfState *s, u32 a, u32 b);
 static u8   cnf_vgen_consider_raw(CnfState *s);
+static u8   cnf_vgen_subsumed(CnfState *s, const FolClause *c, u32 asum);
 static void cnf_vgen_on_add(CnfState *s, u32 id);
 static void cnf_vgen_on_retire(CnfState *s, u32 id);
 static void cnf_vgen_activate(CnfState *s, u32 id);
@@ -5051,6 +5052,9 @@ static void cnf_consider(CnfState *s, FolClause *c,
   // filters, later inferences on the stored clause) needs dense ids.
   if (!cnf_vgen_consider_raw(s)) fol_clause_canon_vars(c);
   cnf_trace_new(s, c, rule, parent_a, parent_b);
+  if (s->vgen != NULL && cnf_vgen_subsumed(s, c, asum)) {
+    goto discard;
+  }
   cnf_forward_demod(s, &c, asum);
   if (g_cnf_late) {
     s->status = ATP_ABORTED;

@@ -3641,6 +3641,41 @@ int main(void) {
     cnf_free(s);
   }
 
+  TEST_BEGIN("fol/vgen-subsumption-before-demodulation");
+  {
+    // Vampire tries forward subsumption before demodulation: the active
+    // P(f(X)) deletes the conclusion P(f(a)), which f(X) = X would
+    // otherwise rewrite to P(a) and keep.
+    for (u8 on = 0u; on < 2u; on++) {
+      CnfState *s = cnf_init(16);
+      cnf_set_kbo(s, &skbo);
+      cnf_set_discount(s, 1u);
+      if (on) {
+        cnf_set_vgen(s, 1u);
+      }
+      FolClause *rule = fol_clause_new(1);
+      rule->lits[0] = (FolLit){ .atom = pred2(0u, pred1(L_f, v(0)), v(0)), .sign = 0 };
+      FolClause *pf = fol_clause_new(1);
+      pf->lits[0] = (FolLit){ .atom = pred1(P_P, pred1(L_f, v(0))), .sign = 0 };
+      i32 rid = cnf_add_clause(s, rule);
+      i32 pid = cnf_add_clause(s, pf);
+      CHECK(rid >= 0 && pid >= 0);
+      if (rid >= 0 && pid >= 0) {
+        cnf_ueq_register(s, (u32)rid);
+        s->cpicked[rid] = 1u;
+        s->cpicked[pid] = 1u;
+        cnf_idx_sub_insert(s, (u32)rid);
+        cnf_idx_sub_insert(s, (u32)pid);
+        FolClause *c = fol_clause_new(1);
+        c->lits[0] = (FolLit){ .atom = pred1(P_P, pred1(L_f, k(L_a))), .sign = 0 };
+        u32 n0 = s->n;
+        cnf_consider(s, c, FOL_INF_RESOLVE, (u32)pid, (u32)rid);
+        CHECK_EQ(s->n, on ? n0 : n0 + 1u);
+      }
+      cnf_free(s);
+    }
+  }
+
   TEST_BEGIN("fol/vgen-partial-redundancy");
   {
     // Vampire's prc=on: the given ~p(X0) | q(X0) resolves first with the

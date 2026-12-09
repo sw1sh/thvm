@@ -1452,6 +1452,20 @@ static void cnf_vg_eq_factoring(CnfState *s, CnfVgen *vg, u32 g, const FolClause
   }
 }
 
+// Vampire's forward simplification tries subsumption before
+// demodulation (SaturationAlgorithm.cpp:1639-1654): a conclusion an
+// active clause subsumes is deleted unrewritten.
+static u8 cnf_vgen_subsumed(CnfState *s, const FolClause *c, u32 asum) {
+  CnfClauseSig sig;
+  cnf_clause_sig(s, c, &sig);
+  u8 sub = cnf_is_subsumed_ex(s, c, asum, 0u, NULL, &sig);
+  if (g_cnf_late) {
+    s->status = ATP_ABORTED;
+    return 1u;
+  }
+  return sub;
+}
+
 // Vampire's Discount selection (Saturation/Discount.cpp:41-50,
 // SaturationAlgorithm.cpp:906-957): the selected clause meets forward
 // subsumption and subsumption resolution, registered last and so run
