@@ -487,7 +487,11 @@ static const char *tptp_ueq_run_lane_inner(int pure_ueq, FolClause **clauses,
   }
   for (u32 i = 0; i < pr->n_eqns; i++) {
     cli_fe_check("completion axiom intake");
+    u32 nt0 = state->n_trace;
     thvm_atp_add_equation(state, pr->eq_l[i], pr->eq_r[i]);
+    if (pr->eq_def[i] >= PR_LABEL_BASE && state->n_trace > nt0) {
+      pr->sym_def_trace[pr->eq_def[i] - PR_LABEL_BASE] = nt0;
+    }
   }
   int goal_non_ground = !pr_flat_term_ground(pr->goal_l) || !pr_flat_term_ground(pr->goal_r);
   if (lane->use_mnf == 1u || (lane->preset_wm && !goal_non_ground && lane->use_mnf != 2u)) {

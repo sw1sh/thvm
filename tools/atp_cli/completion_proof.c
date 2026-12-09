@@ -344,6 +344,27 @@ static const char *cli_prov_source(FILE *fp, const PrProblem *pr,
   return src;
 }
 
+// A goal-flattening definition (sFlat0 = cJ(sk0)) names a subterm of
+// the negated conjecture, so its body can carry the conjecture's Skolem
+// constants.  The skolemisation record that introduces them must come
+// first, or a checker reads sk0 as reused (ALG281^5): print the
+// conversion chains of the negated-conjecture units before the first
+// such definition.
+static int g_cli_goal_chains_done = 0;
+
+static void cli_emit_goal_chains(FILE *fp) {
+  if (g_cli_goal_chains_done) {
+    return;
+  }
+  g_cli_goal_chains_done = 1;
+  char src[1024];
+  for (int i = 0; i < g_prov_nleaf; i++) {
+    if (g_prov_leaf[i].neg) {
+      (void)prov_src_citation(fp, g_prov_leaf[i].kind, g_prov_leaf[i].ix, src, sizeof src);
+    }
+  }
+}
+
 // --- derivation closure over the completion trace ------------------
 
 // Forward decl (bridge search uses the pair loader defined below).
@@ -944,6 +965,7 @@ static void completion_emit_trace_record(FILE *fp, AtpState *s, const PrProblem 
   u32 defl = 0u;
   if (reason == TRACE_AXIOM && prov_src == NULL &&
       (cli_term_has_flat_sym(pr, lhs) || cli_term_has_flat_sym(pr, rhs))) {
+    cli_emit_goal_chains(fp);
     // Folded record (see cli_fold_chain): raw leaf, then the fold steps.
     Term rl = 0, rr = 0;
     // Heap-allocated: cli_fold_chain recurses (through the definitions
@@ -1575,6 +1597,7 @@ static int completion_write_proof(FILE *out, AtpState *s, const PrProblem *pr,
     return 0;
   }
   g_completion_proof = options;
+  g_cli_goal_chains_done = 0;
   thvm_atp_rederive_deadline(options.deadline_us);
   // FOF-path derivations include fof() conversion records, so the
   // output form is a Proof; pure-CNF input keeps CNFRefutation
