@@ -623,6 +623,7 @@ static const RunCase k_runs[] = {
   {"tfa/not_theorem.p", "CounterSatisfiable", NULL},
   {"tfa/no_model_claim.p", NULL, NULL},
   {"tfa/evaluated.p", "Theorem", NULL},
+  {"tfa/finite_sort.p", "~Theorem", NULL},
   {"txf/bool_vars.p", "Theorem", NULL},
   {"txf/pigeon.p", "Theorem", NULL},
   {"txf/pred_arg.p", "Theorem", NULL},
