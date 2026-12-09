@@ -1,0 +1,21 @@
+#!/usr/bin/env wolframscript
+(* run.wls: check the small-float theorems of SmallFloats.wl in TypeTheory.
+
+     wolframscript -f run.wls
+
+   TypeTheory loads from the directory TYPETHEORY names, or else from the installed paclets. Prints each definition
+   and theorem with its outcome and time, and exits 1 unless every theorem is proved and checked by the kernel. *)
+
+Block[{t0 = AbsoluteTime[], report, failed},
+	If[StringQ[Environment["TYPETHEORY"]], PacletDirectoryLoad[Environment["TYPETHEORY"]]];
+	Needs["WolframInstitute`TypeTheory`"];
+	Get[FileNameJoin[{DirectoryName[$InputFileName], "SmallFloats.wl"}]];
+	report = MemoryConstrained[SmallFloats`SmallFloatReport[], 6*^9, $Failed];
+	If[report === $Failed, Print["out of memory"]; Exit[1]];
+	Scan[
+		Print[#[[1]], "\t", If[StringQ[#[[2]]], #[[2]], ToString[Short[InputForm[#[[2]]], 12]]], "\t", ToString[NumberForm[#[[3]], {4, 2}]], " s"] &,
+		report["Rows"]];
+	failed = Count[report["Rows"], {_, _Failure, _}];
+	Print[Length[report["Rows"]], " declarations, ", failed, " failed, ", Round[AbsoluteTime[] - t0], " s"];
+	Exit[If[failed == 0, 0, 1]]
+]
