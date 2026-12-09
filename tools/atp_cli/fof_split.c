@@ -950,7 +950,7 @@ static int prepass_emit_c(FILE *out, CnfState *s, u32 id, u8 *done,
   static const char *rn[] = {
     "input", "resolution", "factoring", "superposition",
     "equality_resolution", "equality_factoring", "demodulation",
-    "split", "tautology" };
+    "split", "tautology", "evaluation", "gaussian_variable_elimination" };
   const char *rule = ((u32)t->rule < sizeof rn / sizeof rn[0])
                        ? rn[t->rule] : "unknown";
   u32 asum = (s->cassume != NULL) ? s->cassume[id] : 0u;
@@ -993,6 +993,9 @@ static int prepass_emit_c(FILE *out, CnfState *s, u32 id, u8 *done,
     if (t->parent_b != FOL_NO_PARENT && t->parent_b < s->n) {
       if (!first) fputs(", ", out);
       fputs(prepass_name(s, t->parent_b, id2cnf, map_cap, na, sizeof na), out);
+    }
+    if (t->rule == FOL_INF_EVAL || t->rule == FOL_INF_GVE) {
+      fputs(", theory(arithmetic)", out);
     }
     fputs("])).\n", out);
   }
@@ -2460,13 +2463,18 @@ static int fof_clausal_prepass_once(FolClause **cls, const u8 *ccnj, int ncl,
   if (kbo_w != NULL && kbo_p != NULL) {
     for (u32 i = 0; i < n_labels; i++) { kbo_w[i] = 1u; kbo_p[i] = i; }
     fof_symbol_precedence(cls, ccnj, ncl, cfg->sp, cfg->spb, kbo_p, n_labels);
-    fof_kbo_weights(cls, ncl, kws_mode, kbo_p, kbo_w, n_labels);
     if (n_tgt > 0u && cfg->tgt == 1u) {
       for (u32 i = 0; i < n_labels; i++) {
         kbo_p[i] += n_tgt;
       }
       for (u32 k = 0; k < n_tgt; k++) {
         kbo_p[tgt_lab[k]] = k;
+      }
+    }
+    fol_arith_order(kbo_p, n_labels);
+    fof_kbo_weights(cls, ncl, kws_mode, kbo_p, kbo_w, n_labels);
+    if (n_tgt > 0u && cfg->tgt == 1u) {
+      for (u32 k = 0; k < n_tgt; k++) {
         kbo_w[tgt_lab[k]] = 1u;
       }
     }
@@ -2575,6 +2583,7 @@ static int fof_clausal_prepass_once(FolClause **cls, const u8 *ccnj, int ncl,
       thvm_kbo_set_persist(0u);   // restore the safe per-call default
       thvm_lpo_set_persist(0u);
       cnf_set_wall_deadline(0.0);
+      fol_arith_order(NULL, 0u);
       free(kbo_w);
       free(kbo_p);
       cnf_free(s);
@@ -2734,6 +2743,7 @@ static int fof_clausal_prepass_once(FolClause **cls, const u8 *ccnj, int ncl,
   }
   int sat = st == ATP_QUEUE_EMPTY && fof_sat_claim(s, whole, steps, cli_wall_now() - t0);
   cnf_free(s);
+  fol_arith_order(NULL, 0u);
   free(kbo_w); free(kbo_p);
   HEAP_NEXT = heap_mark;
   if (st_out != NULL) *st_out = st;
@@ -4018,6 +4028,44 @@ static const FofPpCfg FOF_SUP_TFA_NOAX[] = {
    .discount = 1, .lpo = 1, .fsr = 1, .der = 1,
    .awr_age = 16, .awr_wt = 1, .goal_tier = -1, .sine = 512, .share = 0.18},
 };
+// TFA stage lists, by attempt name with their shares of the stage: the
+// attempts of FOF_SUP_VAMP and FOF_SUP_TFA_NOAX that a per-attempt sweep of
+// the TFA problems found strongest on each encoding, where the full lists
+// give them too short a slice (docs/ATP/typed_first_order.md).
+typedef struct {
+  const char *name;
+  double      share;
+} FofPick;
+static const FofPick FOF_SUP_TFA_AX2[] = {   // --tfa-axioms=2
+  {"vamp-lpo-sac", 0.4}, {"vamp-lpo-rev", 0.3}, {"vamp-sos", 0.3},
+};
+static const FofPick FOF_SUP_TFA_NAT[] = {   // --tff-guards=2 --tfa-axioms=1
+  {"tfa-lpo-sos", 0.35}, {"vamp-lpo-sac", 0.35}, {"tfa-lpo", 0.30},
+};
+
+// The picked attempts in order, each with its pick's share; out holds n.
+static size_t fof_sup_picks(const FofPick *picks, size_t n, FofPpCfg *out) {
+  const FofPpCfg *lists[2] = {FOF_SUP_VAMP, FOF_SUP_TFA_NOAX};
+  size_t sizes[2] = {sizeof FOF_SUP_VAMP / sizeof FOF_SUP_VAMP[0],
+                     sizeof FOF_SUP_TFA_NOAX / sizeof FOF_SUP_TFA_NOAX[0]};
+  size_t m = 0;
+  for (size_t i = 0; i < n; i++) {
+    const FofPpCfg *hit = NULL;
+    for (size_t l = 0; l < 2u && hit == NULL; l++) {
+      for (size_t k = 0; k < sizes[l] && hit == NULL; k++) {
+        if (strcmp(lists[l][k].name, picks[i].name) == 0) {
+          hit = &lists[l][k];
+        }
+      }
+    }
+    if (hit != NULL) {
+      out[m] = *hit;
+      out[m].share = picks[i].share;
+      m++;
+    }
+  }
+  return m;
+}
 // Dedicated EPR / ground schedule matching Vampire 5.0.1 CASC EPR slices.
 static const FofPpCfg FOF_SUP_EPR[] = {
   {.name = "epr-n10", .select = CNF_SELECT_NEG_EQ_LARGEST, .avatar = 1, .sup = 1,
@@ -4192,6 +4240,7 @@ static int fof_sup_run(FolClause **cls, const u8 *ccnj, int ncl) {
   const FofPpCfg *sched = FOF_SUP_SCHEDULE;
   int n = (int)(sizeof FOF_SUP_SCHEDULE / sizeof FOF_SUP_SCHEDULE[0]);
   int is_vamp = 0;
+  FofPpCfg picked[4];
   if (is_vamp_sine) {
     sched = FOF_SUP_VAMP_SINE;
     n = (int)(sizeof FOF_SUP_VAMP_SINE / sizeof FOF_SUP_VAMP_SINE[0]);
@@ -4206,6 +4255,22 @@ static int fof_sup_run(FolClause **cls, const u8 *ccnj, int ncl) {
     sched = FOF_SUP_VAMP;
     n = (int)(sizeof FOF_SUP_VAMP / sizeof FOF_SUP_VAMP[0]);
     only = NULL;
+    is_vamp = 1;
+  } else if (only != NULL && strcmp(only, "tfa") == 0) {
+    sched = FOF_SUP_TFA_NOAX;
+    n = (int)(sizeof FOF_SUP_TFA_NOAX / sizeof FOF_SUP_TFA_NOAX[0]);
+    only = NULL;
+    is_vamp = 1;
+  } else if (only != NULL && (strcmp(only, "tfa-ax2") == 0 || strcmp(only, "tfa-nat") == 0)) {
+    n = only[4] == 'n'
+        ? (int)fof_sup_picks(FOF_SUP_TFA_NAT, sizeof FOF_SUP_TFA_NAT / sizeof FOF_SUP_TFA_NAT[0], picked)
+        : (int)fof_sup_picks(FOF_SUP_TFA_AX2, sizeof FOF_SUP_TFA_AX2 / sizeof FOF_SUP_TFA_AX2[0], picked);
+    sched = picked;
+    only = NULL;
+    is_vamp = 1;
+  } else if (only != NULL && strncmp(only, "tfa-", 4) == 0) {
+    sched = FOF_SUP_TFA_NOAX;
+    n = (int)(sizeof FOF_SUP_TFA_NOAX / sizeof FOF_SUP_TFA_NOAX[0]);
     is_vamp = 1;
   } else if (only != NULL && strcmp(only, "epr") == 0) {
     sched = FOF_SUP_EPR;
@@ -4529,6 +4594,11 @@ static int fof_choose_branch_positive(FolClause *cl, int c, const int *pos_src, 
 }
 #endif
 
+// Set by the typed front end (tff_erase.c) for a problem with
+// arithmetic: registers its interpreted symbols with src/fol/arith.c
+// once the clause set is interned.  Consumed by the next tp_fof_load.
+static void (*g_fof_arith_attach)(void) = NULL;
+
 #ifdef THVM_TPTP_EMBEDDED
 static void tp_fof_load(const char *text, FolClause ***clauses, u8 **goals, int *count) {
 #else
@@ -4541,6 +4611,9 @@ static void tp_fof_load(TpProblem *tp, const char *text) {
   g_cli_fof_applied = 1;
   pc_sym_reset();
   fol_set_tyeq_range(0u, 0u);
+  fol_arith_reset();
+  void (*arith_attach)(void) = g_fof_arith_attach;
+  g_fof_arith_attach = NULL;
   if (g_te_native_neq > 0) {
     u32 lo = PC_NOT_FOUND;
     for (int i = 0; i < g_te_native_neq; i++) {
@@ -4815,6 +4888,9 @@ static void tp_fof_load(TpProblem *tp, const char *text) {
 
 #endif
 
+  if (arith_attach != NULL) {
+    arith_attach();
+  }
   // Fresh names: the pc_intern table now holds every problem symbol.
   fof_fresh_const(g_fof_true_name, sizeof g_fof_true_name);
   fof_fresh_const(g_fof_false_name, sizeof g_fof_false_name);

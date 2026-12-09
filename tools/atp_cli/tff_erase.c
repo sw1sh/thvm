@@ -333,8 +333,8 @@ static const TaNum *ta_num_of(const I10Term *t) {
   return (*slot != 0) ? (const TaNum *)g_ta_numv.v[*slot - 1] : NULL;
 }
 
-// The numeral x as a constant: equal values of one sort share a symbol.
-static I10Term *ta_num_term(const TaNum *x) {
+// The internal name of numeral x: equal values of one sort share it.
+static const char *ta_num_name(const TaNum *x) {
   char nb[48], db[48];
   const char *name = (x->d == 1)
                        ? i10_fmt("\x01%c%s", "iqr"[x->s], ta_i128_str(x->n, nb))
@@ -347,16 +347,25 @@ static I10Term *ta_num_term(const TaNum *x) {
     i10_push(&g_ta_numv, c);
     *slot = g_ta_numv.n;
   }
-  return i10_app(i10_symbol(name, 0, 0), NULL, 0);
+  return name;
 }
 
-static I10Fun *ta_op_fun(int s, int op, int nargs) {
+// The numeral x as a constant.
+static I10Term *ta_num_term(const TaNum *x) {
+  return i10_app(i10_symbol(ta_num_name(x), 0, 0), NULL, 0);
+}
+
+static const char *ta_op_name(int s, int op) {
   const char *name = i10_fmt("\x02%s_%s", k_ta_word[s], k_ta_op[op].word);
   int *slot = i10_sm_slot(&g_ta_code, name);
   if (*slot == 0) {
     *slot = 1 + s * TA_NOPS + op;
   }
-  return i10_symbol(name, nargs, k_ta_op[op].pred);
+  return name;
+}
+
+static I10Fun *ta_op_fun(int s, int op, int nargs) {
+  return i10_symbol(ta_op_name(s, op), nargs, k_ta_op[op].pred);
 }
 
 static I10Term *ta_op_term(int s, int op, I10Term **args, int n) {
@@ -2256,12 +2265,157 @@ static int tff_has_record(const char *text) {
   return 0;
 }
 
+// --- the clausal engine's arithmetic (src/fol/arith.c) ---------------------
+
+static int tff_arith_fol_op(int op) {
+  switch (op) {
+    case TA_SUM:    return FOL_AR_SUM;
+    case TA_NEG:    return FOL_AR_NEG;
+    case TA_PROD:   return FOL_AR_PROD;
+    case TA_QUOT:   return FOL_AR_QUOT;
+    case TA_QE:     return FOL_AR_QE;
+    case TA_QT:     return FOL_AR_QT;
+    case TA_QF:     return FOL_AR_QF;
+    case TA_RE:     return FOL_AR_RE;
+    case TA_RT:     return FOL_AR_RT;
+    case TA_RF:     return FOL_AR_RF;
+    case TA_ABS:    return FOL_AR_ABS;
+    case TA_FLOOR:  return FOL_AR_FLOOR;
+    case TA_CEIL:   return FOL_AR_CEIL;
+    case TA_TRUNC:  return FOL_AR_TRUNC;
+    case TA_ROUND:  return FOL_AR_ROUND;
+    case TA_TOINT:  return FOL_AR_TOINT;
+    case TA_TORAT:  return FOL_AR_TORAT;
+    case TA_TOREAL: return FOL_AR_TOREAL;
+    case TA_LESS:   return FOL_AR_LESS;
+    case TA_ISINT:  return FOL_AR_ISINT;
+    case TA_ISRAT:  return FOL_AR_ISRAT;
+    default:        return -1;
+  }
+}
+
+static int tff_arith_ta_op(FolArOp op) {
+  for (int i = 0; i < TA_NOPS; i++) {
+    if (tff_arith_fol_op(i) == (int)op) {
+      return i;
+    }
+  }
+  return -1;
+}
+
+static int tff_arith_value(FolArOp op, int s, const FolArNum *args, FolArNum *out) {
+  int ta = tff_arith_ta_op(op);
+  if (ta < 0 || k_ta_op[ta].arity < 1 || k_ta_op[ta].arity > 2) {
+    return 0;
+  }
+  TaNum a[2], r;
+  for (int i = 0; i < k_ta_op[ta].arity; i++) {
+    a[i] = (TaNum){.s = args[i].s, .n = args[i].n, .d = args[i].d};
+  }
+  if (!ta_eval(ta, s, a, &r)) {
+    return 0;
+  }
+  *out = (FolArNum){.s = r.s, .n = r.n, .d = r.d};
+  return 1;
+}
+
+static int tff_arith_truth(FolArOp op, int s, const FolArNum *args) {
+  (void)s;
+  int ta = tff_arith_ta_op(op);
+  if (ta < 0 || k_ta_op[ta].arity < 1 || k_ta_op[ta].arity > 2) {
+    return -1;
+  }
+  TaNum a[2];
+  for (int i = 0; i < k_ta_op[ta].arity; i++) {
+    a[i] = (TaNum){.s = args[i].s, .n = args[i].n, .d = args[i].d};
+  }
+  return ta_decide(ta, a);
+}
+
+// The label of a theory symbol new to the clause set, by its internal
+// name: printed fresh against the problem's names, so the typed proof
+// lift reads it back.  0 when the name is taken or the arena gives out.
+static u32 tff_arith_intern(const TaNum *num, int s, int op) {
+  if (setjmp(g_i10_jb) != 0) {
+    return 0u;
+  }
+  const char *internal = (num != NULL) ? ta_num_name(num) : ta_op_name(s, op);
+  const char *name = te_fofname(internal);
+  if (pc_lookup(name) != PC_NOT_FOUND) {
+    return 0u;
+  }
+  u32 lab = pc_intern(name);
+  return (lab == PC_NOT_FOUND) ? 0u : lab;
+}
+
+static u32 tff_arith_numeral(const FolArNum *x) {
+  if (x->s < 0 || x->s >= TA_NSORTS) {
+    return 0u;
+  }
+  TaNum t = {.s = x->s, .n = x->n, .d = x->d};
+  u32 lab = tff_arith_intern(&t, 0, 0);
+  if (lab != 0u) {
+    fol_arith_num(lab, x);
+  }
+  return lab;
+}
+
+static u32 tff_arith_operation(FolArOp op, int s) {
+  int ta = tff_arith_ta_op(op);
+  if (ta < 0 || s < 0 || s >= TA_NSORTS) {
+    return 0u;
+  }
+  u32 lab = tff_arith_intern(NULL, s, ta);
+  if (lab != 0u) {
+    fol_arith_op(lab, s, op);
+  }
+  return lab;
+}
+
+// Registers the erased numerals and theory symbols the clause set holds
+// (run by tp_fof_load once it interned them).
+static void tff_arith_attach(void) {
+  for (int i = 0; i < g_te_fof.cap; i++) {
+    if (g_te_fof.key[i] == NULL || g_te_fof.val[i] == 0) {
+      continue;
+    }
+    const char *internal = g_te_fof.key[i];
+    u32 lab = pc_lookup((const char *)g_te_fofname.v[g_te_fof.val[i] - 1]);
+    if (lab == PC_NOT_FOUND) {
+      continue;
+    }
+    if (internal[0] == '\x01') {
+      int slot = *i10_sm_slot(&g_ta_numix, internal);
+      if (slot == 0) {
+        continue;
+      }
+      const TaNum *num = (const TaNum *)g_ta_numv.v[slot - 1];
+      FolArNum x = {.s = num->s, .n = num->n, .d = num->d};
+      fol_arith_num(lab, &x);
+    } else if (internal[0] == '\x02') {
+      int code = *i10_sm_slot(&g_ta_code, internal) - 1;
+      int op = (code >= 0) ? tff_arith_fol_op(code % TA_NOPS) : -1;
+      if (op >= 0) {
+        fol_arith_op(lab, code / TA_NOPS, (FolArOp)op);
+      }
+    }
+  }
+  FolArHooks hooks = {
+    .value     = tff_arith_value,
+    .truth     = tff_arith_truth,
+    .numeral   = tff_arith_numeral,
+    .operation = tff_arith_operation,
+  };
+  fol_arith_set_hooks(&hooks);
+}
+
 // The problem text with its tff records erased to fof (text is freed), or
 // a give-up naming what is outside TF0.  The result is malloc'd.
 #include "tff_proof.c"
 
 static char *tff_erase_relevance(char *text, FofRelevance relevance) {
   g_prov_lift = NULL;
+  g_fof_arith_attach = NULL;
   i10_reset();
   prov_intro_reset();
   memset(&g_te_sym, 0, sizeof g_te_sym);
@@ -2316,7 +2470,12 @@ static char *tff_erase_relevance(char *text, FofRelevance relevance) {
 #endif
   if (typed_proof && g_cli_want_proof && !g_cli_tfa_trivial_sat) {
     g_prov_lift = tff_proof_lift;
-  } else {
+  }
+  // The engine's arithmetic names its new numerals in the arena.
+  if (g_cli_tfa && !g_cli_tfa_trivial_sat) {
+    g_fof_arith_attach = tff_arith_attach;
+  }
+  if (g_prov_lift == NULL && g_fof_arith_attach == NULL) {
     i10_arena_free();
   }
   free(text);

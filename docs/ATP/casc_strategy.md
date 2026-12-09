@@ -258,7 +258,10 @@ in 30 s runs of the whole lane on one core, the lane takes SYN485-1 in
 (0.2 s), SWC279+1 in 0.02 s (a give-up) and GEO063-3 in 11.3 s (10.2 s).
 `--fof-sup-only=NAME`
 runs one attempt with the whole slice, and `--fof-sup-only=env` one the
-`--fol-*` knobs configure, for tuning. The rest of the list (large SInE
+`--fol-*` knobs configure, for tuning; `vamp`, `tfa` (the Vampire `tha=off`
+slices for arithmetic, `FOF_SUP_TFA_NOAX`), `tfa-ax2` and `tfa-nat` (the
+TFA stage lists of [typed_first_order.md](typed_first_order.md)) and `epr`
+run a whole list with its shares. The rest of the list (large SInE
 cones of 5k-50k clauses, and runs that fill the term heap with a million
 passive clauses in 10 s) needs what Vampire has and this engine lacks:
 the limited-resource strategy tuned to the run and a faster inner loop.
@@ -469,8 +472,19 @@ on those 150 problems the sequence proves 69: UEQ 24, CNF 17, FOF 14, FNT 7
 and SAT 7 of 30 each.
 
 - **The lists.** `tools/atp_cli/main.c` selects `SEQ_UEQ` for unit-equality
-  CNF, including spliced input, and `SEQ_TFF` for typed first-order input
-  over uninterpreted sorts. Other inputs, including TFA, use `SEQ_REST`.
+  CNF, including spliced input, `SEQ_TFF` for typed first-order input
+  over uninterpreted sorts, and `SEQ_TFA` for typed input with arithmetic.
+  Other inputs use `SEQ_REST`. `SEQ_TFA` is set by hand, not fitted: `wm`
+  first, whose front end runs the arithmetic decision (at a 15 s wall it
+  proves 89 of the 131 TFA gap and guard problems the one-core run
+  proves), then the in-process portfolio's three encodings of the
+  arithmetic with its lists (`sup-vamp`, `sup-tfa-native`, then `sup-tfa`,
+  `sup-tfa-nat` and `sup-tfa-ax2`, the lanes of
+  [typed_first_order.md](typed_first_order.md)'s table), then the
+  `SEQ_REST` lanes that proved TFA problems there (`sup-lpo-sos`,
+  `tgt-fold`, `sup-noax`, `sup-sine-urr`, `fof-avatar`). The three TFA
+  lanes sit at the end of `SCHEDULE[]`, so the concurrent order of other
+  inputs does not change.
   Each list gives the lanes in launch order with limits in seconds at a
   120 s wall. The limits scale with `--wall` (rounded up, at least 1 s).
   Each lane starts from scratch, so a lane may appear twice with a longer

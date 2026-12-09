@@ -622,6 +622,8 @@ static const RunCase k_runs[] = {
   {"tfa/goal_only.p", "Theorem", "--equals-goal=1"},
   {"tfa/not_theorem.p", "CounterSatisfiable", NULL},
   {"tfa/no_model_claim.p", NULL, NULL},
+  {"tfa/evaluated.p", "Theorem", NULL},
+  {"tfa/finite_sort.p", "~Theorem", NULL},
   {"txf/bool_vars.p", "Theorem", NULL},
   {"txf/pigeon.p", "Theorem", NULL},
   {"txf/pred_arg.p", "Theorem", NULL},
@@ -720,6 +722,9 @@ static void test_proof_leaves(void) {
      {"bound_congruence.p', p_f_unit)).",
       "certificate([cut(c1, [h2:1], 1), antisymmetry(a1, h1, c1), equation(e1, [a1:1], 1, $fot(sk_X), $fot(0)), ",
       "congruence(g1, e1, h4), complementary(h3, g1)])"}},
+    {"tfa/evaluated.p",
+     {"evaluated.p', step)).", "p(int_9), inference(evaluation, [status(thm)], [",
+      ", theory(arithmetic)]))."}},
     {"tfa/solved_congruence.p",
      {"solved_congruence.p', p_f_sum)).", "solved_congruence.p', p_f_value)).",
       "certificate([equation(e1, [h1:1], 1, $fot(sk_X), $fot($sum($uminus(b), 3))), congruence(g1, e1, h2), "
@@ -859,6 +864,30 @@ static void test_typed_schedule(void) {
         repeats += order[j] == tgt && cap[j] <= 1.0;
       }
       check(repeats == 1, cases[i].file, "short TFF budget skips an identical retry");
+    }
+  }
+  // TFA input gives the encodings without theory axioms and with native
+  // guards their own limits; other input meets those lanes only in the
+  // unlimited tail.
+  const char *tfa_lanes[] = {"sup-tfa", "sup-tfa-ax2", "sup-tfa-nat", "sup-noax", "sup-tfa-native"};
+  const struct {
+    const char *file;
+    int listed;
+  } tfa_cases[] = {{"tfa/arith_int.p", 1}, {"fof/horn_release_vars.p", 0}};
+  for (size_t i = 0; i < sizeof tfa_cases / sizeof tfa_cases[0]; i++) {
+    char path[512];
+    int order[N_SEQ_MAX];
+    double cap[N_SEQ_MAX];
+    data_path(tfa_cases[i].file, path, sizeof path);
+    int count = sched_sequence(path, 120.0, order, cap);
+    for (size_t l = 0; l < sizeof tfa_lanes / sizeof tfa_lanes[0]; l++) {
+      int ix = sched_lane_ix(tfa_lanes[l]);
+      int listed = 0;
+      for (int j = 0; j < count; j++) {
+        listed |= order[j] == ix && cap[j] < 1e9;
+      }
+      check(ix >= 0 && listed == tfa_cases[i].listed, tfa_cases[i].file,
+            "only TFA input gives the TFA lanes a limit of their own");
     }
   }
 }
@@ -1527,6 +1556,61 @@ static void test_clausal_tgt(void) {
   unlink(p);
 }
 
+// u(2, c) = 4c + 3 by unfolding a recursive definition (tfa/recursive.p):
+// one LPO slice proves it at once with the arithmetic symbols lowest in
+// the precedence and each comparison N > 0 below the equation it guards.
+static void test_tfa_recursive_lpo(void) {
+  char path[1024];
+  data_path("tfa/recursive.p", path, sizeof path);
+  setenv("THVM_ATP_FOF_SUP", "1", 1);
+  setenv("THVM_ATP_FOF_SUP_ONLY", "vamp-lpo-n10", 1);
+  char status[64];
+  run_status(path, 3, 0, NULL, status, sizeof status);
+  unsetenv("THVM_ATP_FOF_SUP");
+  unsetenv("THVM_ATP_FOF_SUP_ONLY");
+  check(strcmp(status, "Theorem") == 0, "tfa recursive definition",
+        "vamp-lpo-n10 alone proves tfa/recursive.p within 3 s");
+}
+
+// The TFA stage lists name attempts of FOF_SUP_VAMP and FOF_SUP_TFA_NOAX;
+// a renamed attempt would drop out of its stage without a trace.
+static void test_tfa_stage_picks(void) {
+  FofPpCfg out[4];
+  size_t n = fof_sup_picks(FOF_SUP_TFA_AX2, sizeof FOF_SUP_TFA_AX2 / sizeof FOF_SUP_TFA_AX2[0], out);
+  check(n == sizeof FOF_SUP_TFA_AX2 / sizeof FOF_SUP_TFA_AX2[0], "tfa stage picks",
+        "every attempt of the no-axiom stage list resolves");
+  check(n > 0 && strcmp(out[0].name, FOF_SUP_TFA_AX2[0].name) == 0 &&
+        out[0].share == FOF_SUP_TFA_AX2[0].share && out[0].lpo == 1,
+        "tfa stage picks", "a pick keeps the attempt's settings and takes the pick's share");
+  n = fof_sup_picks(FOF_SUP_TFA_NAT, sizeof FOF_SUP_TFA_NAT / sizeof FOF_SUP_TFA_NAT[0], out);
+  check(n == sizeof FOF_SUP_TFA_NAT / sizeof FOF_SUP_TFA_NAT[0], "tfa stage picks",
+        "every attempt of the native-guard stage list resolves");
+  FofPick bad = {"no-such-attempt", 1.0};
+  check(fof_sup_picks(&bad, 1u, out) == 0u, "tfa stage picks", "an unknown name picks nothing");
+}
+
+// A $real numeral prints as a decimal when one of at most 60 digits
+// holds it; the search can compute others (1/3, 1/2^100), which have no
+// text, so a proof that names them keeps its untyped form.
+static void test_real_numeral_text(void) {
+  if (setjmp(g_i10_jb) != 0) {
+    check(0, "real numeral text", "formatting failed");
+    return;
+  }
+  TaNum eighths = {TA_REAL, 3, 8};
+  const char *t = tff_proof_real_text(&eighths);
+  check(t != NULL && strcmp(t, "\x03" "0.375") == 0, "real numeral text", "3/8 prints 0.375");
+  TaNum neg = {TA_REAL, -5, 2};
+  t = tff_proof_real_text(&neg);
+  check(t != NULL && strcmp(t, "\x03" "-2.5") == 0, "real numeral text", "-5/2 prints -2.5");
+  TaNum third = {TA_REAL, 1, 3};
+  check(tff_proof_real_text(&third) == NULL, "real numeral text", "1/3 has no decimal");
+  TaNum tiny = {TA_REAL, 1, (ta_i128)1 << 100};
+  check(tff_proof_real_text(&tiny) == NULL, "real numeral text", "1/2^100 needs 100 places");
+  TaNum wide = {TA_REAL, ((ta_i128)1 << 120) + 1, 16};
+  check(tff_proof_real_text(&wide) == NULL, "real numeral text", "scaling past 128 bits");
+}
+
 int main(int argc, char **argv) {
   if (argc == 3 && strcmp(argv[1], "--erase") == 0) {
     return print_erased(argv[2]);
@@ -1553,6 +1637,9 @@ int main(int argc, char **argv) {
   test_thf_trivial_tautology_sat();
   test_tfa_arith_countermodel();
   test_clausal_tgt();
+  test_real_numeral_text();
+  test_tfa_recursive_lpo();
+  test_tfa_stage_picks();
   printf("test_atp_tff: %d checks, %d failed\n", g_checks, g_fails);
   return g_fails != 0;
 }

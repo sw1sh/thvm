@@ -23,6 +23,77 @@ static KboCmp paramod_kbo(const void *cfg, Term a, Term b) {
   return thvm_kbo(a, b, cfg);
 }
 
+// --- interpreted arithmetic (src/fol/arith.c) ---------------------------
+// $int numerals -50..50 at labels 150 + n; the operations at 40..43.
+#define AR_SUM  40u
+#define AR_PROD 41u
+#define AR_NEG  42u
+#define AR_LESS 43u
+
+static u32 ar_lab(int n) { return (u32)(150 + n); }
+static Term ar_num(int n) { return k(ar_lab(n)); }
+static Term ar_sum(Term a, Term b) { return pred2(AR_SUM, a, b); }
+static Term ar_prod(Term a, Term b) { return pred2(AR_PROD, a, b); }
+
+static int ar_value(FolArOp op, int s, const FolArNum *a, FolArNum *out) {
+  switch (op) {
+    case FOL_AR_SUM:  *out = (FolArNum){s, a[0].n + a[1].n, 1}; return 1;
+    case FOL_AR_PROD: *out = (FolArNum){s, a[0].n * a[1].n, 1}; return 1;
+    case FOL_AR_NEG:  *out = (FolArNum){s, -a[0].n, 1}; return 1;
+    default:          return 0;
+  }
+}
+
+static int ar_truth(FolArOp op, int s, const FolArNum *a) {
+  (void)s;
+  return (op == FOL_AR_ISINT) ? (a[0].d == 1) : -1;
+}
+
+static u32 ar_numeral(const FolArNum *x) {
+  if (x->d != 1 || x->n < -50 || x->n > 50) {
+    return 0u;
+  }
+  u32 lab = ar_lab((int)x->n);
+  fol_arith_num(lab, x);
+  return lab;
+}
+
+static u32 ar_operation(FolArOp op, int s) {
+  (void)op;
+  (void)s;
+  return 0u;
+}
+
+// Registers the operations and the numerals 0, 1, 2, 3, 5 and 7; the
+// hook names the rest when evaluation reaches them.
+static void ar_setup(void) {
+  fol_arith_reset();
+  fol_arith_op(AR_SUM, FOL_AR_INT, FOL_AR_SUM);
+  fol_arith_op(AR_PROD, FOL_AR_INT, FOL_AR_PROD);
+  fol_arith_op(AR_NEG, FOL_AR_INT, FOL_AR_NEG);
+  fol_arith_op(AR_LESS, FOL_AR_INT, FOL_AR_LESS);
+  static const int nums[] = {0, 1, 2, 3, 5, 7};
+  for (u32 i = 0; i < sizeof nums / sizeof nums[0]; i++) {
+    FolArNum x = {FOL_AR_INT, nums[i], 1};
+    fol_arith_num(ar_lab(nums[i]), &x);
+  }
+  FolArHooks hooks = {.value = ar_value, .truth = ar_truth,
+                      .numeral = ar_numeral, .operation = ar_operation};
+  fol_arith_set_hooks(&hooks);
+}
+
+static FolClause *ar_clause(u32 n, const Term *atoms, const u8 *signs) {
+  FolClause *c = fol_clause_new(n);
+  for (u32 i = 0; i < n; i++) {
+    c->lits[i] = (FolLit){.atom = atoms[i], .sign = signs[i]};
+  }
+  return c;
+}
+
+static u32 ar_head(Term t) {
+  return (term_tag(t) == TAG_CTR) ? term_ext(t) : 0xFFFFFFFFu;
+}
+
 // The distribution fol_distribute replaced (every joined side
 // distributed again), kept as the oracle its terms must equal.
 static Term dist_ref(Term f) {
@@ -3997,6 +4068,250 @@ int main(void) {
       CHECK_EQ(cnf_run(s), ATP_PROVED);
       cnf_free(s);
     }
+  }
+
+  TEST_BEGIN("fol/arith-evaluate");
+  {
+    ar_setup();
+    u8 taut = 0u;
+    // P(2 + 3) => P(5); P(3 + 3) => P(6), a numeral the hook names.
+    FolClause *c = ar_clause(1u, (Term[]){pred1(P_P, ar_sum(ar_num(2), ar_num(3)))}, (u8[]){0u});
+    FolClause *d = fol_arith_simplify(c, &taut);
+    CHECK(d != NULL && !taut && d->n_lits == 1u);
+    CHECK(d != NULL && ar_head(term_ctr_at(d->lits[0].atom, 0u)) == ar_lab(5));
+    fol_clause_free(c);
+    fol_clause_free(d);
+    c = ar_clause(1u, (Term[]){pred1(P_P, ar_sum(ar_num(3), ar_num(3)))}, (u8[]){0u});
+    d = fol_arith_simplify(c, &taut);
+    CHECK(d != NULL && ar_head(term_ctr_at(d->lits[0].atom, 0u)) == ar_lab(6));
+    fol_clause_free(c);
+    fol_clause_free(d);
+    // P(X + 0) => P(X); P(a) unchanged.
+    c = ar_clause(1u, (Term[]){pred1(P_P, ar_sum(v(0), ar_num(0)))}, (u8[]){0u});
+    d = fol_arith_simplify(c, &taut);
+    CHECK(d != NULL && term_tag(term_ctr_at(d->lits[0].atom, 0u)) == TAG_FVR);
+    fol_clause_free(c);
+    fol_clause_free(d);
+    c = ar_clause(1u, (Term[]){pred1(P_P, k(L_a))}, (u8[]){0u});
+    CHECK(fol_arith_simplify(c, &taut) == NULL && !taut);
+    fol_clause_free(c);
+  }
+
+  TEST_BEGIN("fol/arith-decide-literals");
+  {
+    ar_setup();
+    u8 taut = 0u;
+    Term qa = pred1(P_Q, k(L_a));
+    Term fa = pred1(L_f, k(L_a));
+    // 3 < 2 | Q(a) => Q(a); 2 < 3 | Q(a) is a tautology.
+    FolClause *c = ar_clause(2u, (Term[]){pred2(AR_LESS, ar_num(3), ar_num(2)), qa}, (u8[]){0u, 0u});
+    FolClause *d = fol_arith_simplify(c, &taut);
+    CHECK(d != NULL && d->n_lits == 1u && ar_head(d->lits[0].atom) == P_Q);
+    fol_clause_free(c);
+    fol_clause_free(d);
+    c = ar_clause(2u, (Term[]){pred2(AR_LESS, ar_num(2), ar_num(3)), qa}, (u8[]){0u, 0u});
+    CHECK(fol_arith_simplify(c, &taut) == NULL && taut);
+    fol_clause_free(c);
+    // f(a) = f(a) + 1 is false: dropped when positive, a tautology when
+    // negated; f(a) < f(a) + 1 holds.
+    Term shifted = pred2(FOL_LAB_EQ, fa, ar_sum(fa, ar_num(1)));
+    c = ar_clause(2u, (Term[]){shifted, qa}, (u8[]){0u, 0u});
+    d = fol_arith_simplify(c, &taut);
+    CHECK(d != NULL && d->n_lits == 1u && ar_head(d->lits[0].atom) == P_Q);
+    fol_clause_free(c);
+    fol_clause_free(d);
+    c = ar_clause(2u, (Term[]){shifted, qa}, (u8[]){1u, 0u});
+    CHECK(fol_arith_simplify(c, &taut) == NULL && taut);
+    fol_clause_free(c);
+    c = ar_clause(1u, (Term[]){pred2(AR_LESS, fa, ar_sum(ar_num(1), fa))}, (u8[]){0u});
+    CHECK(fol_arith_simplify(c, &taut) == NULL && taut);
+    fol_clause_free(c);
+    // 2 * X = 5 has no integer solution; 2 * X = 6 does.
+    c = ar_clause(2u, (Term[]){pred2(FOL_LAB_EQ, ar_prod(ar_num(2), v(0)), ar_num(5)),
+                               pred1(P_Q, v(0))}, (u8[]){0u, 0u});
+    d = fol_arith_simplify(c, &taut);
+    CHECK(d != NULL && d->n_lits == 1u && ar_head(d->lits[0].atom) == P_Q);
+    fol_clause_free(c);
+    fol_clause_free(d);
+    c = ar_clause(2u, (Term[]){pred2(FOL_LAB_EQ, ar_prod(ar_num(2), v(0)), ar_num(6)),
+                               pred1(P_Q, v(0))}, (u8[]){0u, 0u});
+    CHECK(fol_arith_simplify(c, &taut) == NULL && !taut);
+    fol_clause_free(c);
+  }
+
+  TEST_BEGIN("fol/arith-lone-variable");
+  {
+    ar_setup();
+    u8 taut = 0u;
+    // X = f(Y) | Q(Y) => Q(Y); X = Y | R(X, Z) => R(X, Z) (Y is alone);
+    // X = f(X) | Q(Y) and X = a | Q(X) stay.
+    FolClause *c = ar_clause(2u, (Term[]){pred2(FOL_LAB_EQ, v(0), pred1(L_f, v(1))),
+                                          pred1(P_Q, v(1))}, (u8[]){0u, 0u});
+    FolClause *d = fol_arith_simplify(c, &taut);
+    CHECK(d != NULL && d->n_lits == 1u && ar_head(d->lits[0].atom) == P_Q);
+    fol_clause_free(c);
+    fol_clause_free(d);
+    c = ar_clause(2u, (Term[]){pred2(FOL_LAB_EQ, v(0), v(1)), pred2(P_R, v(0), v(2))},
+                  (u8[]){0u, 0u});
+    d = fol_arith_simplify(c, &taut);
+    CHECK(d != NULL && d->n_lits == 1u && ar_head(d->lits[0].atom) == P_R);
+    fol_clause_free(c);
+    fol_clause_free(d);
+    c = ar_clause(2u, (Term[]){pred2(FOL_LAB_EQ, v(0), pred1(L_f, v(0))), pred1(P_Q, v(1))},
+                  (u8[]){0u, 0u});
+    CHECK(fol_arith_simplify(c, &taut) == NULL && !taut);
+    fol_clause_free(c);
+    c = ar_clause(2u, (Term[]){pred2(FOL_LAB_EQ, v(0), k(L_a)), pred1(P_Q, v(0))}, (u8[]){0u, 0u});
+    CHECK(fol_arith_simplify(c, &taut) == NULL && !taut);
+    fol_clause_free(c);
+    // X != a is no lone positive side.
+    c = ar_clause(1u, (Term[]){pred2(FOL_LAB_EQ, v(0), k(L_a))}, (u8[]){1u});
+    CHECK(fol_arith_simplify(c, &taut) == NULL && !taut);
+    fol_clause_free(c);
+    // X = a | X = f(Y) | Q(Y) => Q(Y): two values miss an infinite domain;
+    // X = a | X = b alone is false.
+    c = ar_clause(3u, (Term[]){pred2(FOL_LAB_EQ, v(0), k(L_a)), pred2(FOL_LAB_EQ, pred1(L_f, v(1)), v(0)),
+                               pred1(P_Q, v(1))}, (u8[]){0u, 0u, 0u});
+    d = fol_arith_simplify(c, &taut);
+    CHECK(d != NULL && d->n_lits == 1u && ar_head(d->lits[0].atom) == P_Q);
+    fol_clause_free(c);
+    fol_clause_free(d);
+    c = ar_clause(2u, (Term[]){pred2(FOL_LAB_EQ, v(0), k(L_a)), pred2(FOL_LAB_EQ, v(0), k(L_b))},
+                  (u8[]){0u, 0u});
+    d = fol_arith_simplify(c, &taut);
+    CHECK(d != NULL && d->n_lits == 0u && !taut);
+    fol_clause_free(c);
+    fol_clause_free(d);
+    // X = a | X != b and X = a | X = f(X) keep X bound elsewhere.
+    c = ar_clause(2u, (Term[]){pred2(FOL_LAB_EQ, v(0), k(L_a)), pred2(FOL_LAB_EQ, v(0), k(L_b))},
+                  (u8[]){0u, 1u});
+    CHECK(fol_arith_simplify(c, &taut) == NULL && !taut);
+    fol_clause_free(c);
+    c = ar_clause(2u, (Term[]){pred2(FOL_LAB_EQ, v(0), k(L_a)), pred2(FOL_LAB_EQ, v(0), pred1(L_f, v(0)))},
+                  (u8[]){0u, 0u});
+    CHECK(fol_arith_simplify(c, &taut) == NULL && !taut);
+    fol_clause_free(c);
+  }
+
+  TEST_BEGIN("fol/arith-precedence");
+  {
+    ar_setup();
+    u32 prec[256];
+    for (u32 i = 0; i < 256u; i++) {
+      prec[i] = i;
+    }
+    fol_arith_order(prec, 256u);
+    // Numerals, then operations, then every other symbol in its old order.
+    CHECK(prec[ar_lab(7)] < prec[AR_SUM] && prec[ar_lab(0)] < prec[AR_LESS]);
+    CHECK(prec[AR_SUM] < prec[P_Q] && prec[AR_LESS] < prec[L_a]);
+    CHECK(prec[P_Q] < prec[L_a] && prec[L_a] < prec[L_f] && prec[L_f] < prec[200]);
+    // A numeral the evaluation creates joins the numerals.
+    u8 taut = 0u;
+    FolClause *c = ar_clause(1u, (Term[]){pred1(P_Q, ar_sum(ar_num(3), ar_num(3)))}, (u8[]){0u});
+    FolClause *d = fol_arith_simplify(c, &taut);
+    CHECK(d != NULL && prec[ar_lab(6)] < prec[AR_PROD] && prec[ar_lab(6)] < prec[P_Q]);
+    fol_clause_free(c);
+    fol_clause_free(d);
+    u8 distinct = 1u;
+    for (u32 i = 0; i < 256u; i++) {
+      for (u32 j = i + 1u; j < 256u; j++) {
+        distinct &= (prec[i] != prec[j]);
+      }
+    }
+    CHECK(distinct);
+    // Once the table is released, new numerals leave it alone.
+    fol_arith_order(NULL, 0u);
+    u32 before = prec[ar_lab(9)];
+    c = ar_clause(1u, (Term[]){pred1(P_Q, ar_sum(ar_num(2), ar_num(7)))}, (u8[]){0u});
+    d = fol_arith_simplify(c, &taut);
+    CHECK(d != NULL && prec[ar_lab(9)] == before);
+    fol_clause_free(c);
+    fol_clause_free(d);
+  }
+
+  TEST_BEGIN("fol/arith-literal-order");
+  {
+    // With arithmetic registered, a comparison literal lies below an
+    // equality literal under sup_on, which lies below other predicates;
+    // without it the comparison is an ordinary predicate again.
+    ar_setup();
+    u32 w[256], p[256];
+    for (u32 i = 0; i < 256u; i++) {
+      w[i] = 1u;
+      p[i] = i;
+    }
+    KboConfig kc = { .weights = w, .precedence = p, .n_labels = 256u, .var_weight = 1u };
+    CnfState *s = cnf_init(16);
+    cnf_set_kbo(s, &kc);
+    cnf_set_sup(s, 1u);
+    FolLit lt = { .atom = pred2(AR_LESS, ar_num(0), pred1(L_f, k(L_a))), .sign = 1 };
+    FolLit eq = { .atom = pred2(0u, k(L_a), k(L_b)), .sign = 0 };
+    FolLit pq = { .atom = pred1(P_Q, k(L_a)), .sign = 0 };
+    CHECK(cnf_lit_cmp(s, &lt, &eq) == KBO_LT && cnf_lit_cmp(s, &eq, &lt) == KBO_GT);
+    CHECK(cnf_lit_cmp(s, &lt, &pq) == KBO_LT && cnf_lit_cmp(s, &eq, &pq) == KBO_LT);
+    fol_arith_reset();
+    CHECK(cnf_lit_cmp(s, &lt, &eq) == KBO_GT);
+    cnf_free(s);
+  }
+
+  TEST_BEGIN("fol/arith-gaussian-elimination");
+  {
+    ar_setup();
+    // X != Y + 1 | R(X, Y) => R(Y + 1, Y).
+    FolClause *c = ar_clause(2u, (Term[]){pred2(FOL_LAB_EQ, v(0), ar_sum(v(1), ar_num(1))),
+                                          pred2(P_R, v(0), v(1))}, (u8[]){1u, 0u});
+    FolClause *d = fol_arith_gve(c);
+    CHECK(d != NULL && d->n_lits == 1u && ar_head(d->lits[0].atom) == P_R);
+    if (d != NULL && d->n_lits == 1u) {
+      Term x = term_ctr_at(d->lits[0].atom, 0u), y = term_ctr_at(d->lits[0].atom, 1u);
+      CHECK(ar_head(x) == AR_SUM && term_tag(y) == TAG_FVR);
+      CHECK(ar_head(x) == AR_SUM && term_ctr_at(x, 0u) == y &&
+            ar_head(term_ctr_at(x, 1u)) == ar_lab(1));
+    }
+    fol_clause_free(c);
+    fol_clause_free(d);
+    // 2 * X + 3 != 7 | Q(X) => Q(2): 2 divides 3 - 7.
+    c = ar_clause(2u, (Term[]){pred2(FOL_LAB_EQ, ar_sum(ar_prod(ar_num(2), v(0)), ar_num(3)),
+                                     ar_num(7)),
+                               pred1(P_Q, v(0))}, (u8[]){1u, 0u});
+    d = fol_arith_gve(c);
+    CHECK(d != NULL && d->n_lits == 1u && ar_head(d->lits[0].atom) == P_Q &&
+          ar_head(term_ctr_at(d->lits[0].atom, 0u)) == ar_lab(2));
+    fol_clause_free(c);
+    fol_clause_free(d);
+    // 2 * X != f(a) | Q(X): 2 does not divide f(a)'s coefficient over $int.
+    c = ar_clause(2u, (Term[]){pred2(FOL_LAB_EQ, ar_prod(ar_num(2), v(0)), pred1(L_f, k(L_a))),
+                               pred1(P_Q, v(0))}, (u8[]){1u, 0u});
+    CHECK(fol_arith_gve(c) == NULL);
+    fol_clause_free(c);
+    // X != f(X) + 1 | Q(X): X occurs in the rest.
+    c = ar_clause(2u, (Term[]){pred2(FOL_LAB_EQ, v(0), ar_sum(pred1(L_f, v(0)), ar_num(1))),
+                               pred1(P_Q, v(0))}, (u8[]){1u, 0u});
+    CHECK(fol_arith_gve(c) == NULL);
+    fol_clause_free(c);
+  }
+
+  TEST_BEGIN("fol/arith-saturation");
+  {
+    // P(1), ~P(X) | P(X + 2), ~P(7): refuted only by evaluating the sums;
+    // the conclusions trace the evaluation steps.
+    ar_setup();
+    CnfState *s = cnf_init(4096);
+    cnf_set_select(s, CNF_SELECT_NEGATIVE);
+    CHECK(cnf_add_clause(s, ar_clause(1u, (Term[]){pred1(P_P, ar_num(1))}, (u8[]){0u})) >= 0);
+    CHECK(cnf_add_clause(s, ar_clause(2u, (Term[]){pred1(P_P, v(0)),
+                                                   pred1(P_P, ar_sum(v(0), ar_num(2)))},
+                                      (u8[]){1u, 0u})) >= 0);
+    CHECK(cnf_add_clause(s, ar_clause(1u, (Term[]){pred1(P_P, ar_num(7))}, (u8[]){1u})) >= 0);
+    CHECK_EQ(cnf_run(s), ATP_PROVED);
+    u32 evals = 0u;
+    for (u32 i = 0; i < s->n; i++) {
+      evals += (s->trace[i].rule == FOL_INF_EVAL);
+    }
+    CHECK(evals >= 3u);
+    cnf_free(s);
+    fol_arith_reset();
+    CHECK(!fol_arith_on());
   }
 
   thvm_free();

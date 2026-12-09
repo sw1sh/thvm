@@ -403,13 +403,22 @@ static const char *tff_proof_real_text(const TaNum *num) {
   if (d != 1) {
     return NULL;
   }
+  // The text holds at most 60 digits; a numeral the search computed
+  // (1/2^100 halves to 100 places) can need more, and has no text then.
   int scale = twos > fives ? twos : fives;
+  if (scale > 60) {
+    return NULL;
+  }
   ta_i128 v = ta_abs(num->n);
   for (int i = twos; i < scale; i++) {
-    v *= 2;
+    if (!ta_mul_ok(v, 2, &v)) {
+      return NULL;
+    }
   }
   for (int i = fives; i < scale; i++) {
-    v *= 5;
+    if (!ta_mul_ok(v, 5, &v)) {
+      return NULL;
+    }
   }
   char digits[64];
   int nd = 0;

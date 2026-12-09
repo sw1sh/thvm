@@ -40,6 +40,24 @@ If the front end leaves an open problem, the clausal pre-pass and
 superposition configurations run in sequence over one clausification.
 Each attempt gets a deadline within the call's wall time.
 
+A TFA problem is clausified three times in turn, once per encoding of its
+arithmetic (item 5 of [Arithmetic (TFA)](#arithmetic-tfa)):
+
+| Encoding | Attempts, in order (share of the wall) |
+| --- | --- |
+| all theory axioms (`--tfa-axioms=0`) | `FOF_SUP_VAMP` (30%), `sup-unfold` (3%), the pre-pass (3%) |
+| no axioms (`--tfa-axioms=2`, Vampire's `tha=off`) | `FOF_SUP_TFA_NOAX` (18%), `sup-noax` (8%), `FOF_SUP_TFA_AX2` (10%) |
+| order and successor axioms, native sort guards (`--tfa-axioms=1 --tff-guards=2`) | `FOF_SUP_TFA_NAT` (10%), `FOF_SUP_VAMP` (the rest) |
+
+`FOF_SUP_TFA_AX2` and `FOF_SUP_TFA_NAT` (`tools/atp_cli/fof_split.c`) name
+the attempts of the longer lists that a per-attempt sweep of the TFA
+problems (each attempt alone for 5 s, on each encoding) found strongest on
+that encoding but slotted too short or too late there: the LPO attempts
+`vamp-lpo-sac`, `vamp-lpo-rev`, `tfa-lpo-sos` and `tfa-lpo` (and `vamp-sos`).
+They prove ITP390_1, SYO523_1, NUM858_1 and ARI184_1 in under a second of
+their own, where the long lists reached them after 10 s or not within 15 s.
+FindProof selects them with `--fof-sup-only=tfa-ax2` and `tfa-nat`.
+
 The solver uses a private term heap and owns its transient allocations.
 The LibraryLink entry releases them on success, malformed input, resource
 exhaustion and deadline expiry. Wolfram Language decodes the status and
@@ -142,7 +160,7 @@ would leave, which adds tags but never removes a needed one.
 
 ## Arithmetic (TFA)
 
-The arithmetic sorts are sorts like any other, with five additions, after
+The arithmetic sorts are sorts like any other, with six additions, after
 Vampire's treatment of arithmetic (evaluation of interpreted symbols, theory
 normalization, the theory axioms of `Shell/TheoryAxioms.cpp`, and for what
 AVATAR hands to an SMT solver, a decision procedure):
@@ -304,6 +322,57 @@ AVATAR hands to an SMT solver, a decision procedure):
    (and, with `$product`, every product) of two of them whose value is
    among them. A sort that keeps only numerals and uninterpreted symbols
    needs no axioms and is translated as an ordinary sort.
+
+6. **Arithmetic in the search.** Evaluation and normalization see only the
+   input; the clauses the search derives get the same treatment from
+   `src/fol/arith.c`, Vampire's `InterpretedEvaluation`,
+   `PolynomialEvaluation` and `GaussianVariableElimination`. The front end
+   registers the labels of the erased numerals and arithmetic symbols
+   (`tff_arith_attach` in `tools/atp_cli/tff_erase.c`, run by `tp_fof_load`
+   once the clause set is interned) and lends the engine its evaluator
+   (`ta_eval`, `ta_decide`) and its namer for numerals and symbols the
+   clause set lacks, printed fresh against the problem's names. Forward
+   simplification (`cnf_consider` in `src/fol/sat.c`, and an input clause
+   when it is first given) then, until nothing changes:
+   - replaces an operation on numerals by the numeral of its value, and
+     drops 0 from a sum and 1 from a product (a product with 0 is 0,
+     `$uminus($uminus(x))` is `x`): an `evaluation` step;
+   - reads both sides of an equation or comparison as polynomials over the
+     non-arithmetic subterms (monomials collected, products distributed, up
+     to 24 monomials of degree 6), and decides a literal whose sides differ
+     by a numeral, or an integer equation whose constant the gcd of its
+     coefficients does not divide: a true literal makes the clause a
+     tautology, which is deleted, and a false one is dropped (an
+     `evaluation` step);
+   - drops the positive equations `X = t_1`, ..., `X = t_n` when the
+     variable `X` occurs nowhere else in the clause (in no `t_i` either): no
+     `n` values cover an infinite domain, so `X = a | X = b` is false (an
+     `evaluation` step, Vampire's instantiation of `X` with fresh numerals);
+   - turns `X != t | C`, where `X - t` solves to `X = s` with `X` nowhere
+     in `s` (over `$int` the coefficient of `X` must divide every other
+     coefficient, so `2X + 3 != 53` solves to `X = 25`), into `C[X := s]`:
+     a `gaussian_variable_elimination` step.
+
+   The term ordering puts the registered symbols lowest in the precedence,
+   numerals below operations, and a numeral the search creates joins them
+   (`fol_arith_order`, as Vampire ranks interpreted symbols below the
+   rest); the superposition literal ordering puts an arithmetic comparison
+   (`int_less`, `$is_int`, `$is_rat`) below an equation, which is below
+   every other predicate. Under LPO a recursive definition such as
+   `~int_less(int_0,N) | u(N,Y) = f(u(int_sum(N,int_m1),Y))` then keeps
+   its equation maximal, and its ground instances unfold `u(int_2,c)`
+   toward arithmetic while evaluation decides the guards.
+
+   An input clause that arithmetic makes true stays: the numeral facts of
+   item 5 (`int_sum(int_m1,int_1) = int_0`) are the rewrite rules that bind
+   a variable under an operation (`int_sum(X,int_1)`).
+   Each step holds in the standard models, and in the model of the erased
+   problem the argument below builds: the domains, all countably infinite,
+   merge by identifying them, so every element is an integer, a rational
+   and a real at once and each operation applies to all of them, as the
+   theory axioms already assume. A proof cites the step's parent and
+   `theory(arithmetic)`, and the proof checker abstains on such a step
+   rather than refute it in a pure first-order countermodel.
 
 Proofs cite the axioms and facts as `introduced(theory_axiom, [])`, named
 `int_less_transitive`, `rat_value_3`, and so on; a normalized record as
@@ -723,7 +792,8 @@ decided with an axiom instance whose proof cites the axiom, and four the
 wider pass decides: an instance found by matching modulo arithmetic, one
 completed by a second pattern, one completed by a literal of the
 conjecture and by its smallest terms, and one through a Skolemized
-existential axiom), two false conjectures that must not
+existential axiom, and one whose refutation chains sums the search
+evaluates), two false conjectures that must not
 be proved (one of them a monotonic function going down, which the wider pass
 instantiates), and a satisfiable problem that must not be reported
 satisfiable; and on those of `tests/atp/data/txf/`:
