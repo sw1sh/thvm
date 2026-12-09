@@ -5071,6 +5071,57 @@ static KboCmp cnf_ord_cmp(const void *ctx, Term a, Term b) {
   return cnf_compare((const CnfState *)ctx, a, b);
 }
 
+// The directions in which positive equality literal i of c rewrites
+// (bit 0 side 0 into the target, bit 1 side 1).  Under an ordering a side
+// strictly smaller than the other never rewrites (stable under
+// substitution).  Under superposition a variable side X rewrites only
+// when X occurs in no other literal except as a whole side of an
+// equality (Vampire's checkSuperpositionFromVariable): an atom or a
+// function term holding X lies above X in every instance, so the literal
+// holding it lies above the equation, which then is never the larger
+// side of a maximal literal.
+static u32 cnf_paramod_dirs(const CnfState *s, const FolClause *c, u32 i) {
+  Term side[2] = { term_ctr_at(c->lits[i].atom, 0u), term_ctr_at(c->lits[i].atom, 1u) };
+  u32 d = 3u;
+  if (!cnf_has_ordering(s)) {
+    return d;
+  }
+  KboCmp cmp = cnf_compare(s, side[0], side[1]);
+  if (cmp == KBO_GT) {
+    d = 1u;
+  } else if (cmp == KBO_LT) {
+    d = 2u;
+  }
+  if (!s->sup_on) {
+    return d;
+  }
+  for (u32 k = 0u; k < 2u; k++) {
+    if (!(d & (1u << k)) || term_tag(side[k]) != TAG_FVR) {
+      continue;
+    }
+    u32 v = term_ext(side[k]);
+    for (u32 j = 0u; j < c->n_lits; j++) {
+      if (j == i) {
+        continue;
+      }
+      Term a = c->lits[j].atom;
+      u8 hit;
+      if (fol_atom_is_eq(a)) {
+        Term l = term_ctr_at(a, 0u), r = term_ctr_at(a, 1u);
+        hit = (u8)((term_tag(l) == TAG_CTR && cnf_term_has_fvr(l, v)) ||
+                   (term_tag(r) == TAG_CTR && cnf_term_has_fvr(r, v)));
+      } else {
+        hit = cnf_term_has_fvr(a, v);
+      }
+      if (hit) {
+        d &= ~(1u << k);
+        break;
+      }
+    }
+  }
+  return d;
+}
+
 // Root-label unify prefilter: the visited subterm is always a CTR
 // node (the walker skips variables); a CTR from-side with a different
 // root label can never unify with it.  Renaming preserves labels, so
@@ -5132,18 +5183,11 @@ static void cnf_gen_paramod(CnfState *s, u32 eq_id, u32 target_id) {
     if (eqc->lits[i].sign != 0u) continue;          // positive equalities only
     if (!fol_atom_is_eq(eqc->lits[i].atom)) continue;
     if (!cnf_elig(s, eq_id, i)) continue;
-    // Ordering gate on the equation's own sides: only rewrite from a
-    // side that is not strictly smaller.  KBO stability under
-    // substitution makes the pre-unification check a sound
-    // restriction; incomparable sides keep both orientations.
     Term es = term_ctr_at(eqc->lits[i].atom, 0u);
     Term et = term_ctr_at(eqc->lits[i].atom, 1u);
-    u8 allow_fwd = 1u, allow_rev = 1u;
-    if (cnf_has_ordering(s)) {
-      KboCmp cmp = cnf_compare(s, es, et);
-      if (cmp == KBO_GT) allow_rev = 0u;
-      else if (cmp == KBO_LT) allow_fwd = 0u;
-    }
+    u32 dirs = cnf_paramod_dirs(s, eqc, i);
+    if (dirs == 0u) continue;
+    u8 allow_fwd = (u8)(dirs & 1u), allow_rev = (u8)(dirs >> 1);
     // eq_id == target_id overlaps the clause with a renamed copy of
     // itself (fol_paramodulate renames the target), the same literal
     // included: f(f(X)) = g(X) into itself gives f(g(X)) = g(f(X)),
@@ -5307,12 +5351,8 @@ static void cnf_idx_activate(CnfState *s, u32 id) {
       if (!cnf_elig(s, id, i)) continue;
       Term es = term_ctr_at(c->lits[i].atom, 0u);
       Term et = term_ctr_at(c->lits[i].atom, 1u);
-      u8 allow_fwd = 1u, allow_rev = 1u;
-      if (cnf_has_ordering(s)) {
-        KboCmp cmp = cnf_compare(s, es, et);
-        if (cmp == KBO_GT) allow_rev = 0u;
-        else if (cmp == KBO_LT) allow_fwd = 0u;
-      }
+      u32 dirs = cnf_paramod_dirs(s, c, i);
+      u8 allow_fwd = (u8)(dirs & 1u), allow_rev = (u8)(dirs >> 1);
       for (u32 dir = 0u; dir < 2u && s->idx_on; dir++) {
         if ((dir == 0u && !allow_fwd) || (dir == 1u && !allow_rev)) continue;
         Term side = (dir == 0u) ? es : et;
@@ -5530,12 +5570,8 @@ static u8 cnf_idx_partners(CnfState *s, u32 given_id, u32 active_snapshot) {
       if (!cnf_elig(s, given_id, i)) continue;
       Term es = term_ctr_at(g->lits[i].atom, 0u);
       Term et = term_ctr_at(g->lits[i].atom, 1u);
-      u8 allow_fwd = 1u, allow_rev = 1u;
-      if (cnf_has_ordering(s)) {
-        KboCmp cmp = cnf_compare(s, es, et);
-        if (cmp == KBO_GT) allow_rev = 0u;
-        else if (cmp == KBO_LT) allow_fwd = 0u;
-      }
+      u32 dirs = cnf_paramod_dirs(s, g, i);
+      u8 allow_fwd = (u8)(dirs & 1u), allow_rev = (u8)(dirs >> 1);
       for (u32 dir = 0u; dir < 2u; dir++) {
         if ((dir == 0u && !allow_fwd) || (dir == 1u && !allow_rev)) continue;
         Term side = (dir == 0u) ? es : et;

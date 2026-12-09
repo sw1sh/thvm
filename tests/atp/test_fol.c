@@ -2986,6 +2986,36 @@ int main(void) {
     cnf_free(s);
   }
 
+  TEST_BEGIN("fol/sat-sup-from-variable");
+  {
+    // Under superposition a variable side X of a positive equality
+    // rewrites only when X occurs nowhere else but as a whole side of an
+    // equality: in ~P(X) | X = a and f(X) = b | X = a the literal holding
+    // X lies above X = a in every instance, so only a rewrites.  Plain
+    // paramodulation keeps both directions.
+    CnfState *s = cnf_init(16);
+    cnf_set_kbo(s, &skbo);
+    FolClause *c1 = fol_clause_new(2);
+    c1->lits[0] = (FolLit){ .atom = pred1(P_P, v(0)), .sign = 1 };
+    c1->lits[1] = (FolLit){ .atom = pred2(0u, v(0), k(L_a)), .sign = 0 };
+    FolClause *c2 = fol_clause_new(2);
+    c2->lits[0] = (FolLit){ .atom = pred2(0u, v(0), k(L_a)), .sign = 0 };
+    c2->lits[1] = (FolLit){ .atom = pred2(0u, k(L_b), v(0)), .sign = 0 };
+    FolClause *c3 = fol_clause_new(2);
+    c3->lits[0] = (FolLit){ .atom = pred2(0u, pred1(L_f, v(0)), k(L_b)), .sign = 0 };
+    c3->lits[1] = (FolLit){ .atom = pred2(0u, v(0), k(L_a)), .sign = 0 };
+    CHECK_EQ(cnf_paramod_dirs(s, c1, 1u), 3u);
+    cnf_set_sup(s, 1u);
+    CHECK_EQ(cnf_paramod_dirs(s, c1, 1u), 2u);
+    CHECK_EQ(cnf_paramod_dirs(s, c2, 0u), 3u);
+    CHECK_EQ(cnf_paramod_dirs(s, c2, 1u), 3u);
+    CHECK_EQ(cnf_paramod_dirs(s, c3, 1u), 2u);
+    fol_clause_free(c1);
+    fol_clause_free(c2);
+    fol_clause_free(c3);
+    cnf_free(s);
+  }
+
   TEST_BEGIN("fol/sat-sup-literal-order");
   {
     // Under sup_on an equality literal lies below a predicate literal
