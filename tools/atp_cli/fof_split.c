@@ -2040,6 +2040,21 @@ static void fof_apply_cli_overrides(FofPpCfg *c) {
 }
 #endif
 
+// THVM_FOL_TRACE_GIVEN prints symbols as the problem spells them: the
+// reader's stand-ins for quoted and long names map back (tp_ren_note).
+static int fof_trace_sym_name(u32 lab, char *nm, size_t cap) {
+  if (!prov_sym_name(lab, nm, cap)) {
+    return 0;
+  }
+  if (g_tp_ren_cap != 0u) {
+    int sl = tp_ren_slot(nm, strlen(nm));
+    if (sl >= 0 && g_tp_ren[sl].from != NULL) {
+      snprintf(nm, cap, "%s", g_tp_ren[sl].to);
+    }
+  }
+  return 1;
+}
+
 static void fof_pp_cfg_env(FofPpCfg *c) {
   *c = FOF_PREPASS;
   c->select = (int)fof_env_long("THVM_FOL_SELECT", c->select);
@@ -2318,6 +2333,7 @@ static int fof_clausal_prepass_once(FolClause **cls, const u8 *ccnj, int ncl,
                                     const FofPpCfg *cfg, AtpStatus *st_out) {
   CnfState *s = cnf_init(budget);
   if (s == NULL) return 0;
+  cnf_set_trace_namer(fof_trace_sym_name);
   u64 heap_mark = HEAP_NEXT;
   u64 heap_cap = gc_enabled() ? gc_from_end() : thvm_heap_cells();
   u64 heap_lim = heap_cap - (heap_cap >> 2);

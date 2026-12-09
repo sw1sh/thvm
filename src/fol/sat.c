@@ -198,6 +198,7 @@ static void cnf_retire(CnfState *s, u32 i);
 static void cnf_empty_derived(CnfState *s, FolClause *c, FolInference rule,
                               u32 parent_a, u32 parent_b);
 static u32 cnf_aset_union(CnfState *s, u32 x, u32 y);
+static void cnf_trace_given(CnfState *s, u32 id);
 static u8  cnf_aset_subset(const CnfState *s, u32 x, u32 y);
 static const u32 *cnf_aset_list(const CnfState *s, u32 id, u32 *n);
 static void cnf_asets_free(CnfAsets *a);
@@ -6432,6 +6433,7 @@ static AtpStatus cnf_activate_clause(CnfState *s, u32 id) {
       cnf_ueq_register(s, id);
     }
   }
+  cnf_trace_given(s, id);
   return s->status;
 }
 
@@ -7696,6 +7698,118 @@ fn u8 cnf_saturation_complete(const CnfState *s) {
     }
   }
   return 1u;
+}
+
+// === given-clause trace (THVM_FOL_TRACE_GIVEN) =======================
+//
+// THVM_FOL_TRACE_GIVEN=1 prints one stderr line per clause entering the
+// active set, shaped like Vampire's --show_active (with --proof_extra) so
+// the two streams align:
+//   [TG] active: <n>. <lits> <- (<guards>) [<rule> <parents>] {id:..,step:..,nSel:..,w:..,a:..,pri:..,goal:..}
+// <n> counts activations.  The eligible literals (the selected one, else
+// every maximal one) print first and nSel counts them, as Vampire prints
+// a clause after literal selection.  Labels print through the namer
+// (cnf_set_trace_namer), s<label> without one; variables print X<id>.
+
+static const char *cnf_rule_name(FolInference r);
+static int g_cnf_trace_given = -1;
+static int (*g_cnf_trace_namer)(u32 lab, char *buf, size_t cap) = NULL;
+
+fn void cnf_set_trace_namer(int (*namer)(u32 lab, char *buf, size_t cap)) {
+  g_cnf_trace_namer = namer;
+}
+
+static void cnf_trace_term(Term t, FILE *out) {
+  switch (term_tag(t)) {
+    case TAG_FVR: {
+      fprintf(out, "X%u", term_ext(t));
+      return;
+    }
+    case TAG_CTR: {
+      char nm[256];
+      u32  lab = term_ext(t);
+      if (g_cnf_trace_namer == NULL || !g_cnf_trace_namer(lab, nm, sizeof nm)) {
+        snprintf(nm, sizeof nm, "s%u", lab);
+      }
+      fputs(nm, out);
+      u32 n = term_ctr_n(t);
+      if (n > 0u) {
+        fputc('(', out);
+        for (u32 i = 0; i < n; i++) {
+          if (i > 0u) {
+            fputc(',', out);
+          }
+          cnf_trace_term(term_ctr_at(t, i), out);
+        }
+        fputc(')', out);
+      }
+      return;
+    }
+    default: {
+      fputc('?', out);
+      return;
+    }
+  }
+}
+
+static void cnf_trace_lit(FolLit l, FILE *out) {
+  if (fol_atom_is_eq(l.atom)) {
+    cnf_trace_term(term_ctr_at(l.atom, 0), out);
+    fputs(l.sign ? " != " : " = ", out);
+    cnf_trace_term(term_ctr_at(l.atom, 1), out);
+    return;
+  }
+  if (l.sign) {
+    fputc('~', out);
+  }
+  cnf_trace_term(l.atom, out);
+}
+
+static void cnf_trace_given(CnfState *s, u32 id) {
+  if (g_cnf_trace_given < 0) {
+    const char *e = getenv("THVM_FOL_TRACE_GIVEN");
+    g_cnf_trace_given = (e != NULL && e[0] != '\0' && e[0] != '0') ? 1 : 0;
+  }
+  const FolClause *c = s->clauses[id];
+  if (!g_cnf_trace_given || c == NULL) {
+    return;
+  }
+  FILE *out = stderr;
+  u32 nsel = 0u, printed = 0u;
+  fprintf(out, "[TG] active: %u. ", s->n_active);
+  if (c->n_lits == 0u) {
+    fputs("$false", out);
+  }
+  for (u32 pass = 0; pass < 2u; pass++) {
+    for (u32 i = 0; i < c->n_lits; i++) {
+      u8 elig = cnf_elig(s, id, i);
+      if (elig != (pass == 0u)) {
+        continue;
+      }
+      fputs(printed++ > 0u ? " | " : "", out);
+      nsel += elig;
+      cnf_trace_lit(c->lits[i], out);
+    }
+  }
+  if (s->cassume[id] != 0u) {
+    u32 ng;
+    const u32 *g = cnf_aset_list(s, s->cassume[id], &ng);
+    fputs(" <- (", out);
+    for (u32 i = 0; i < ng; i++) {
+      fprintf(out, "%s%u", i > 0u ? "," : "", g[i]);
+    }
+    fputc(')', out);
+  }
+  const FolTrace *t = &s->trace[id];
+  fprintf(out, " [%s", cnf_rule_name(t->rule));
+  if (t->parent_a != FOL_NO_PARENT) {
+    fprintf(out, " %u", t->parent_a);
+  }
+  if (t->parent_b != FOL_NO_PARENT) {
+    fprintf(out, ",%u", t->parent_b);
+  }
+  fprintf(out, "] {id:%u,step:%u,nSel:%u,w:%u,a:%u,pri:%u,goal:%u}\n", id, s->step, nsel,
+          s->cweight[id], s->cage[id], s->cpri[id], s->cgoal[id]);
 }
 
 // === proof printer ===================================================

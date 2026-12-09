@@ -3462,6 +3462,10 @@ fn const CnfFdRec  *cnf_fdrec_at(const CnfState *s, u32 id);
 // followed by the clause's literal list.  Cycles cannot occur (every
 // derived clause's parents have strictly smaller ids).
 fn void      cnf_print_proof (const CnfState *s, void *out, u32 root_id);
+// Symbol names for the THVM_FOL_TRACE_GIVEN given-clause trace: namer
+// writes label `lab`'s name into buf and returns nonzero, or returns 0
+// to print s<lab>.  NULL (the default) prints every label as s<lab>.
+fn void      cnf_set_trace_namer(int (*namer)(u32 lab, char *buf, size_t cap));
 
 // === FOL formula -> CNF pipeline ====================================
 // Formulas are Term trees with reserved CTR labels for connectives.
