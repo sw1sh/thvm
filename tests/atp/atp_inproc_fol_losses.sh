@@ -1,5 +1,5 @@
 #!/bin/bash
-# Four FOF problems of TPTP that the in-process portfolio (bin/tptp_inproc)
+# Five FOF problems of TPTP that the in-process portfolio (bin/tptp_inproc)
 # proved fast before the clausal lanes dropped truth-constant literals and
 # stopped superposing from variables where Vampire does not.
 #
@@ -11,7 +11,12 @@
 # from it and its includes (vamp-sx-s10).  Reading $true and $false as
 # atoms instead took 2652 and 609 steps on the originals, 8738 and 3131 on
 # the simplified texts, and made LCL638+1.005, SEU420+3 and SEU420+4 fast.
-# Each of the four must still be proved by the lane that proves it fastest
+# ITP011+2 likewise: vamp-sx-lpo, the one lane that proves it within 3 s,
+# took 689 steps reading the constants as atoms and takes 1212 now.  Its
+# constants sit inside equivalences of the conjecture, which the clausifier
+# names, so the simplified text (no names, 2944 steps) is no step check
+# there; its axiom clauses after the pre-pass are the simplified text's.
+# Each of the five must still be proved by the lane that proves it fastest
 # alone, and the portfolio must prove GEO528+1 within --wall=15: vamp-pre
 # needs 3524 steps, about all of its FOF_SUP_VAMP slice, and epr-dis-sac
 # (682 steps) proves it when that slice falls short.
@@ -68,7 +73,7 @@ done
 
 # PROBLEM:LANE runs LANE alone for 20 s; an empty LANE runs the portfolio for 15 s.
 for x in LCL/LCL638+1.005:vamp-pre0 SEU/SEU420+3:vamp-pre SEU/SEU420+4:vamp-sx-s10 \
-         GEO/GEO528+1:epr-dis-sac GEO/GEO528+1:; do
+         ITP/ITP011+2:vamp-sx-lpo GEO/GEO528+1:epr-dis-sac GEO/GEO528+1:; do
   p=Problems/${x%%:*}.p
   lane=${x##*:}
   wall=15
