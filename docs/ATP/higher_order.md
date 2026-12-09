@@ -87,7 +87,9 @@ Then on each record, in this order:
    inner lambda terms lifted first. Two lambda terms of one shape (equal up
    to the names of their bound and free variables) share one constant. When
    the body of one is another's with its free variables `Ys := ts` (no `t`
-   mentioning a bound variable), the encoding adds
+   mentioning a bound variable, some `t` not a variable: an instance that
+   only identifies free variables, QUA004^1's `lam7(X) = lam5(X, X)`, costs
+   that problem its 2.9 s proof as a rewrite rule), the encoding adds
    `! [Zs] : (lamJ @ Zs = lamK @ ts)`, `Zs` the free variables of `lamJ`,
    cited as `inference(lambda_instance, [status(thm)], [lamJ_def,
    lamK_def])`; at most 256. Lifting alone keeps the two apart: ITP132^1's
