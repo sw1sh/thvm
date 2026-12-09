@@ -12,6 +12,10 @@
      "uopRunCost"       the writer's cost is "uopCost"[e]
      "uopRunOblivious"  so the cost is the same in every environment: no variable's value changes it (IWHERE
                         evaluates both branches, as the rendered select does)
+     "uopAgree"[g1, g2, e]  the proposition that g1 and g2 agree on every variable e reads
+     "uopLocal"         environments that agree on what e reads give e one value: a function whose value changes
+                        with input k, the others fixed, is computed only by expressions that read k, which is the
+                        compulsory traffic under every kernel's bytes
 
    The index rules of tests/atp/uop_rules/IndexRules.wl, tinygrad's and thvm's, translate onto "costTerm", the syntax
    of an operation count, through IndexRulesOrder.wl's UOp-shaped trees (tinygrad's rules as tinygrad's UOps, where
@@ -60,6 +64,11 @@ valueCases = flatHold @@ Map[
 	With[{v = #}, Hold[{"Introduce"[a, b, ia, ib],
 		"Change"[v["uopRun"[env, a]["first"], "uopRun"[env, b]["first"]] == v["uopValue"[env, a], "uopValue"[env, b]]],
 		"Rewrite"[ia], "Rewrite"[ib]}]] &,
+	$binary];
+localCases = flatHold @@ Map[
+	With[{v = #}, Hold[{"Introduce"[a, b, ia, ib, h], "Cases"[h], "Introduce"[ha, hb],
+		"Change"[v["uopValue"[g1, a], "uopValue"[g1, b]] == v["uopValue"[g2, a], "uopValue"[g2, b]]],
+		"Rewrite"[ia[ha]], "Rewrite"[ib[hb]]}]] &,
 	$binary];
 costCases = flatHold @@ Table[Hold[{"Introduce"[a, b, ia, ib],
 		"Change"["uopRun"[env, a]["second"] + "uopRun"[env, b]["second"] + 1 == "uopCost"[a] + "uopCost"[b] + 1],
@@ -134,6 +143,36 @@ $writerDeclarations = {
 		ForAll[{Typed[g1, NonNegativeIntegers -> Integers], Typed[g2, NonNegativeIntegers -> Integers], Typed[e, "uop"]},
 			"uopRun"[g1, e]["second"] == "uopRun"[g2, e]["second"]],
 		{"Introduce"[g1, g2, e], "Rewrite"["uopRunCost"[g1, e]], "Rewrite"["uopRunCost"[g2, e]]}],
+	TypeTheoryDefinition["uopAgree", Typed[
+		Function[{Typed[g1, NonNegativeIntegers -> Integers], Typed[g2, NonNegativeIntegers -> Integers], Typed[e, "uop"]},
+			InductiveRecursor["uop"][
+				Function[{Typed[u, "uop"]}, TypeUniverse[0]],
+				Function[{Typed[c, Integers]}, True],
+				Function[{Typed[k, NonNegativeIntegers]}, g1[k] == g2[k]],
+				Function[{Typed[a, "uop"], Typed[b, "uop"], Typed[ra, TypeUniverse[0]], Typed[rb, TypeUniverse[0]]}, And[ra, rb]],
+				Function[{Typed[a, "uop"], Typed[b, "uop"], Typed[ra, TypeUniverse[0]], Typed[rb, TypeUniverse[0]]}, And[ra, rb]],
+				Function[{Typed[a, "uop"], Typed[b, "uop"], Typed[ra, TypeUniverse[0]], Typed[rb, TypeUniverse[0]]}, And[ra, rb]],
+				Function[{Typed[a, "uop"], Typed[b, "uop"], Typed[ra, TypeUniverse[0]], Typed[rb, TypeUniverse[0]]}, And[ra, rb]],
+				Function[{Typed[a, "uop"], Typed[b, "uop"], Typed[ra, TypeUniverse[0]], Typed[rb, TypeUniverse[0]]}, And[ra, rb]],
+				Function[{Typed[a, "uop"], Typed[b, "uop"], Typed[ra, TypeUniverse[0]], Typed[rb, TypeUniverse[0]]}, And[ra, rb]],
+				Function[{Typed[a, "uop"], Typed[b, "uop"], Typed[ra, TypeUniverse[0]], Typed[rb, TypeUniverse[0]]}, And[ra, rb]],
+				Function[{Typed[c, "uop"], Typed[t, "uop"], Typed[f, "uop"], Typed[rc, TypeUniverse[0]], Typed[rt, TypeUniverse[0]], Typed[rf, TypeUniverse[0]]},
+					And[rc, And[rt, rf]]],
+				e
+			]
+		],
+		(NonNegativeIntegers -> Integers) -> (NonNegativeIntegers -> Integers) -> "uop" -> TypeUniverse[0]
+	]],
+	costTheorem["uopLocal",
+		ForAll[{Typed[g1, NonNegativeIntegers -> Integers], Typed[g2, NonNegativeIntegers -> Integers], Typed[e, "uop"]},
+			Implies["uopAgree"[g1, g2, e], "uopValue"[g1, e] == "uopValue"[g2, e]]],
+		Evaluate[flatHold[
+			Hold[{"Introduce"[g1, g2, e], "Induction"[e], "Introduce"[c, h], "Reflexivity", "Introduce"[k, h], "Exact"[h]}],
+			localCases,
+			Hold[{"Introduce"[c, t, f, ic, it, if, h], "Cases"[h], "Introduce"[hc, h2], "Cases"[h2], "Introduce"[ht, hf],
+				"Change"["integerSelect"["uopValue"[g1, c], "uopValue"[g1, t], "uopValue"[g1, f]]
+					== "integerSelect"["uopValue"[g2, c], "uopValue"[g2, t], "uopValue"[g2, f]]],
+				"Rewrite"[ic[hc]], "Rewrite"[it[ht]], "Rewrite"[if[hf]]}]]]],
 	TypeTheoryInductiveType["costTerm", TypeUniverse[1], {
 		"costLeaf" -> ForAll[{Typed[k, NonNegativeIntegers]}, "costTerm"],
 		"costConstant" -> "costTerm",
