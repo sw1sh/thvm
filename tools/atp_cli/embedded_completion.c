@@ -531,6 +531,10 @@ static const char *tptp_ueq_run_lane_inner(int pure_ueq, FolClause **clauses,
     } else {
       ret = status == ATP_ABORTED || state->n_cps_dropped_qcap > 0u ? "ResourceOut" : "GaveUp";
     }
+    if (getenv("THVM_ATP_VERBOSE") != NULL) {
+      fprintf(stderr, "TPTP: lane %s engine status %d: budget_out=%u heap_full=%u n_trace=%u\n",
+              lane->name, (int)status, state->budget_out, state->heap_full, state->n_trace);
+    }
     free(pr);
     free(ordering);
     free(lpo);
@@ -558,6 +562,10 @@ static const char *tptp_ueq_run_lane_inner(int pure_ueq, FolClause **clauses,
   free(ordering);
   free(lpo);
   if (!ok) {
+    if (getenv("THVM_ATP_VERBOSE") != NULL) {
+      fprintf(stderr, "TPTP: lane %s proof withheld: %s\n", lane->name,
+              g_cli_n_unjust > 0u ? g_cli_unjust_what : "no goal reaches $false");
+    }
     return tptp_completion_status();
   }
   if (g_curry_nfn > 0) {

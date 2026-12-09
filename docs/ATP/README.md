@@ -210,3 +210,7 @@ only the LibraryLink C headers:
 make bin/tptp_inproc WL_INCLUDE=<directory holding WolframLibrary.h>
 TPTP=<TPTP root> bin/tptp_inproc --wall=15 --proof Problems/PUZ/PUZ001+1.p
 ```
+
+`--ueq-lane=NAME` runs one step of the pure UEQ portfolio alone with the whole wall (a completion
+lane of `UEQ_STEPS`, `fmb`, or a clausal configuration of `TPTP_UEQ_CLAUSAL`), to time the lanes
+one by one.

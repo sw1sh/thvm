@@ -4,10 +4,12 @@
 // and timed on a machine that has only the LibraryLink C headers.
 //
 //   make bin/tptp_inproc WL_INCLUDE=<dir holding WolframLibrary.h>
-//   TPTP=<TPTP root> bin/tptp_inproc [--wall=SECONDS] [--proof] FILE
+//   TPTP=<TPTP root> bin/tptp_inproc [--wall=SECONDS] [--proof] [--ueq-lane=NAME] FILE
 //
 // Prints "% SZS status <status> for FILE" and, with --proof, the returned proof between SZS
-// output lines.  The LibraryLink table provides the functions used by the TPTP entry.
+// output lines.  --ueq-lane=NAME runs one step of the pure UEQ portfolio alone with the whole
+// wall (a TPTP_UEQ_* lane name, fmb, or a TPTP_UEQ_CLAUSAL config name).  The LibraryLink
+// table provides the functions used by the TPTP entry.
 
 #include "wl/THVMLink/CSource/thvmlink.c"
 
@@ -66,12 +68,14 @@ int main(int argc, char **argv) {
       wall = atof(argv[i] + 7);
     } else if (strcmp(argv[i], "--proof") == 0) {
       proof = 1;
+    } else if (strncmp(argv[i], "--ueq-lane=", 11) == 0) {
+      g_tptp_ueq_lane = argv[i] + 11;
     } else {
       file = argv[i];
     }
   }
   if (file == NULL) {
-    fprintf(stderr, "usage: tptp_inproc [--wall=SECONDS] [--proof] FILE\n");
+    fprintf(stderr, "usage: tptp_inproc [--wall=SECONDS] [--proof] [--ueq-lane=NAME] FILE\n");
     return 2;
   }
   char *text = read_file(file);

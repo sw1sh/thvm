@@ -8,6 +8,9 @@ static atomic_flag g_tptp_busy = ATOMIC_FLAG_INIT;
 static int g_tptp_aborted;
 static u32 g_tptp_abort_tick;
 static char *g_tptp_raw_pre = NULL;
+// tptp_inproc --ueq-lane=NAME: run that one step of the pure UEQ portfolio (a completion
+// lane, fmb, or a clausal config) alone with the whole wall, to time lanes one by one.
+static const char *g_tptp_ueq_lane = NULL;
 
 static int embedded_abort_requested(void) {
   if (!g_tptp_aborted && (g_tptp_abort_tick++ & 0x3fu) == 0u &&
@@ -897,7 +900,11 @@ static const char *tptp_solve(const char *text, double deadline, TptpSolveOption
       if (now >= deadline || embedded_abort_requested()) {
         break;
       }
-      double cap = UEQ_STEPS[i].frac * wall;
+      const char *step_name = UEQ_STEPS[i].is_fmb ? "fmb" : UEQ_STEPS[i].lane->name;
+      if (g_tptp_ueq_lane != NULL && strcmp(g_tptp_ueq_lane, step_name) != 0) {
+        continue;
+      }
+      double cap = g_tptp_ueq_lane != NULL ? wall : UEQ_STEPS[i].frac * wall;
       if (UEQ_STEPS[i].is_fmb) {
         cap = fmin(cap, 3.0);
         if (tptp_run_fmb_slice_ex(clauses, count, pre, 0, now + cap, deadline, heap_base, 1)) {
@@ -907,11 +914,18 @@ static const char *tptp_solve(const char *text, double deadline, TptpSolveOption
       } else {
         double slice_end = fmin(deadline, now + cap);
         const char *st = tptp_ueq_run_lane(1, clauses, goals, count, slice_end, UEQ_STEPS[i].lane);
+        if (getenv("THVM_ATP_VERBOSE") != NULL) {
+          fprintf(stderr, "TPTP: ueq lane %s %s %.2fs\n", step_name, st, cli_wall_now() - now);
+        }
         if (tptp_status_decided(st)) {
           embedded_free(pre);
           return st;
         }
       }
+    }
+    if (g_tptp_ueq_lane != NULL) {
+      g_fmb.resumable = 0;
+      g_fmb_wall_stopped = 0;
     }
     if ((g_fmb.resumable || g_fmb_wall_stopped) && count <= 600 && cli_wall_now() < deadline && !embedded_abort_requested()) {
       double fmb_more = wall >= 15.0 ? fmin(14.0, 0.22 * wall) : fmin(1.5, 0.08 * wall);
@@ -941,6 +955,15 @@ static const char *tptp_solve(const char *text, double deadline, TptpSolveOption
        .discount = 1, .sp = FOF_SP_ARITY, .fgj = 1,
        .fsr = 1, .der = 1, .awr_age = 1, .awr_wt = 1, .goal_tier = -1, .sine = -1, .share = 0.08},
     };
+    if (g_tptp_ueq_lane != NULL) {
+      for (size_t i = 0; i < sizeof TPTP_UEQ_CLAUSAL / sizeof TPTP_UEQ_CLAUSAL[0]; i++) {
+        if (strcmp(g_tptp_ueq_lane, TPTP_UEQ_CLAUSAL[i].name) == 0) {
+          r = tptp_run_cfg(clauses, goals, count, &TPTP_UEQ_CLAUSAL[i], deadline, deadline,
+                           options, heap_base);
+        }
+      }
+      return r != 0 ? tptp_status_from_r(r) : cli_wall_now() >= deadline ? "Timeout" : "GaveUp";
+    }
     r = tptp_run_cfg_list(clauses, goals, count, TPTP_UEQ_CLAUSAL,
                           sizeof TPTP_UEQ_CLAUSAL / sizeof TPTP_UEQ_CLAUSAL[0],
                           0.90 * (deadline - cli_wall_now()), deadline, options, heap_base);
