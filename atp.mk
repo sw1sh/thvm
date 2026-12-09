@@ -243,6 +243,7 @@ ATP_TESTS := \
   $(BIN)/test_atp_wpo \
   $(BIN)/test_fol \
   $(BIN)/test_cdcl \
+  $(BIN)/test_vsat \
   $(BIN)/test_fol_pelletier \
   $(BIN)/test_ft_alloc \
   $(BIN)/test_ft \

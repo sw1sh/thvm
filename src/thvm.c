@@ -536,6 +536,11 @@ static inline void *fol_scratch_realloc(void *ptr, size_t size) {
 #endif
 #include "cdcl/_.c"
 #include "cdcl/solve.c"
+// Vampire 5.0.1's AVATAR SAT stack (its MiniSat under its model
+// minimizer): the clausal engine's Vampire trace mode.
+#include "vsat/_.c"
+#include "vsat/solve.c"
+#include "vsat/value.c"
 
 // === fol/ ===
 // First-order clausal reasoning (Vampire/E-class).  Generalises the

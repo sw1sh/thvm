@@ -1,0 +1,209 @@
+#!/usr/bin/env python3
+"""Extract Vampire's AVATAR SAT clause stream from a --show_splitting trace.
+
+  avatar_replay.py VAMPIRE_TRACE [aac=ground|none] [anc=known|all|...] > STREAM
+
+VAMPIRE_TRACE: Vampire's stdout under --show_splitting on.  Each SAT clause
+Vampire adds is logged: "split a clause" (the split clause), "proved" (a
+branch refutation), "registering a non-splittable".  Component names are
+rebuilt as Saturation/Splitter.cpp makes them: components last literal first,
+a ground unit takes its atom's var (positive when the literal is), anything
+else a fresh var, and with aac=ground a ground unit's complement shares it.
+A non-ground component is matched by its literals with variables renamed in
+order of first occurrence, which misses variants that list their literals in
+another order.
+
+STREAM lines, for tests/atp/test_vsat.c:
+  v N            Vampire vars 1..N exist
+  u L            the level of SAT literal L names a component
+  c L1 L2 ...    the SAT clause, literals +v / -v
+  m P | M        recomputeModel: the levels added (P) and removed (M), as
+                 Vampire prints them (2, ~3), comma-separated
+"""
+import re
+import sys
+
+VAR = re.compile(r"\bX\d+\b")
+HEAD = re.compile(r"^(\d+)\. (.*)$")
+
+
+def top_split(s, sep):
+    out, depth, cur, i = [], 0, [], 0
+    while i < len(s):
+        ch = s[i]
+        if ch == "'":
+            j = s.index("'", i + 1)
+            cur.append(s[i:j + 1])
+            i = j + 1
+            continue
+        if ch in "([":
+            depth += 1
+        elif ch in ")]":
+            depth -= 1
+        if depth == 0 and s.startswith(sep, i):
+            out.append("".join(cur))
+            cur = []
+            i += len(sep)
+            continue
+        cur.append(ch)
+        i += 1
+    out.append("".join(cur))
+    return out
+
+
+def clause_parts(text):
+    """(literals, dependence names) of a printed clause 'N. C <- (..) [..] {..}'."""
+    m = HEAD.match(text.strip())
+    body = m.group(2) if m else text.strip()
+    deps = []
+    k = body.find(" <- (")
+    if k >= 0:
+        end = body.index(")", k)
+        deps = [d.strip() for d in body[k + 5:end].split(",") if d.strip()]
+        body = body[:k]
+    else:
+        # the inference annotation " [rule ...]" ends the clause text
+        depth, cut = 0, len(body)
+        for i, ch in enumerate(body):
+            if ch == "'":
+                continue
+            if ch == "(":
+                depth += 1
+            elif ch == ")":
+                depth -= 1
+            elif ch == "[" and depth == 0 and body[i - 1:i] == " ":
+                cut = i - 1
+                break
+        body = body[:cut]
+    return top_split(body.strip(), " | "), deps
+
+
+def lit_parts(lit):
+    """(atom key, positive) of a printed literal."""
+    lit = lit.strip()
+    if lit.startswith("~"):
+        return lit[1:], False
+    for op, pos in ((" != ", False), (" = ", True)):
+        sides = top_split(lit, op)
+        if len(sides) == 2:
+            return "=(" + ",".join(sorted(sides)) + ")", pos
+    return lit, True
+
+
+def sat_lit(name):
+    return -int(name[1:]) if name.startswith("~") else int(name)
+
+
+def level_lit(level):
+    v = level // 2 + 1
+    return -v if level & 1 else v
+
+
+def level_name(level):
+    v = level // 2 + 1
+    return ("~%d" % v) if level & 1 else str(v)
+
+
+class Splitter:
+    def __init__(self, aac, anc):
+        self.aac, self.anc = aac, anc
+        self.nvars = 0
+        self.atom_var = {}
+        self.comp = {}   # component key -> level
+        self.out = []
+
+    def key(self, lits):
+        if len(lits) == 1 and not VAR.search(lits[0]):
+            return ("g",) + lit_parts(lits[0])
+        ren = {}
+        canon = []
+        for lit in lits:
+            canon.append(VAR.sub(lambda m: ren.setdefault(m.group(0), "Y%d" % len(ren)), lit))
+        return ("n", " | ".join(canon))
+
+    def new_var(self):
+        self.nvars += 1
+        self.out.append("v %d" % self.nvars)
+        return self.nvars
+
+    def name(self, lits):
+        k = self.key(lits)
+        if k in self.comp:
+            return self.comp[k]
+        if k[0] == "g":
+            atom, pos = k[1], k[2]
+            v = self.atom_var.get(atom)
+            if v is None:
+                v = self.atom_var[atom] = self.new_var()
+            level = 2 * (v - 1) + (0 if pos else 1)
+            if self.aac:
+                self.comp[("g", atom, not pos)] = level ^ 1
+                self.out.append("u %d" % level_lit(level ^ 1))
+        else:
+            level = 2 * (self.new_var() - 1)
+        self.comp[k] = level
+        self.out.append("u %d" % level_lit(level))
+        return level
+
+    def components(self, lits):
+        n = len(lits)
+        vs = [set(VAR.findall(l)) for l in lits]
+        root = list(range(n))
+
+        def find(x):
+            while root[x] != x:
+                x = root[x]
+            return x
+        for i in range(n):
+            for j in range(i + 1, n):
+                if vs[i] & vs[j]:
+                    a, b = find(i), find(j)
+                    root[max(a, b)] = min(a, b)
+        groups = {}
+        for i in range(n):
+            groups.setdefault(find(i), []).append(lits[i])
+        return [groups[r] for r in sorted(groups, reverse=True)]
+
+    def clause(self, lits):
+        self.out.append("c " + " ".join(str(l) for l in lits))
+
+    def split(self, text):
+        lits, deps = clause_parts(text)
+        names = [self.name(c) for c in self.components(lits)]
+        self.clause([-sat_lit(d) for d in deps] + [level_lit(l) for l in names])
+
+    def nonsplit(self, text):
+        lits, deps = clause_parts(text)
+        level = self.name(lits)
+        self.clause(sorted([-sat_lit(d) for d in deps] + [level_lit(level)]))
+
+    def proved(self, text):
+        names = re.findall(r" <- \(([^)]*)\)", text)
+        self.clause([-sat_lit(n.strip()) for n in names])
+
+    def model(self, text):
+        m = re.match(r"\+ (.*?)\t - (.*)$", text)
+        self.out.append("m %s | %s" % (m.group(1).rstrip(","), m.group(2).strip().rstrip(",")))
+
+
+def main():
+    opts = dict(a.split("=", 1) for a in sys.argv[2:])
+    sp = Splitter(opts.get("aac", "ground") != "none", opts.get("anc", "known"))
+    for line in open(sys.argv[1], errors="replace"):
+        line = line.rstrip("\n")
+        if not line.startswith("[AVATAR] "):
+            continue
+        rest = line[9:]
+        if rest.startswith("split a clause: "):
+            sp.split(rest[16:])
+        elif rest.startswith("registering a non-splittable: "):
+            sp.nonsplit(rest[30:])
+        elif rest.startswith("proved "):
+            sp.proved(rest[7:])
+        elif rest.startswith("recomputeModel: "):
+            sp.model(rest[16:])
+    print("\n".join(sp.out))
+
+
+if __name__ == "__main__":
+    main()
