@@ -1531,6 +1531,28 @@ static void test_clausal_tgt(void) {
   unlink(p);
 }
 
+// A $real numeral prints as a decimal when one of at most 60 digits
+// holds it; the search can compute others (1/3, 1/2^100), which have no
+// text, so a proof that names them keeps its untyped form.
+static void test_real_numeral_text(void) {
+  if (setjmp(g_i10_jb) != 0) {
+    check(0, "real numeral text", "formatting failed");
+    return;
+  }
+  TaNum eighths = {TA_REAL, 3, 8};
+  const char *t = tff_proof_real_text(&eighths);
+  check(t != NULL && strcmp(t, "\x03" "0.375") == 0, "real numeral text", "3/8 prints 0.375");
+  TaNum neg = {TA_REAL, -5, 2};
+  t = tff_proof_real_text(&neg);
+  check(t != NULL && strcmp(t, "\x03" "-2.5") == 0, "real numeral text", "-5/2 prints -2.5");
+  TaNum third = {TA_REAL, 1, 3};
+  check(tff_proof_real_text(&third) == NULL, "real numeral text", "1/3 has no decimal");
+  TaNum tiny = {TA_REAL, 1, (ta_i128)1 << 100};
+  check(tff_proof_real_text(&tiny) == NULL, "real numeral text", "1/2^100 needs 100 places");
+  TaNum wide = {TA_REAL, ((ta_i128)1 << 120) + 1, 16};
+  check(tff_proof_real_text(&wide) == NULL, "real numeral text", "scaling past 128 bits");
+}
+
 int main(int argc, char **argv) {
   if (argc == 3 && strcmp(argv[1], "--erase") == 0) {
     return print_erased(argv[2]);
@@ -1557,6 +1579,7 @@ int main(int argc, char **argv) {
   test_thf_trivial_tautology_sat();
   test_tfa_arith_countermodel();
   test_clausal_tgt();
+  test_real_numeral_text();
   printf("test_atp_tff: %d checks, %d failed\n", g_checks, g_fails);
   return g_fails != 0;
 }
