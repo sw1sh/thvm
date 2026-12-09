@@ -9,8 +9,9 @@
 // rejected it (a Skolem constant of the conjecture in an axiom).  And a
 // one-core schedule slot whose front end decided prints the proof whatever
 // its own limit left.  And the clausal lanes read an input clause's $false
-// literal as false, with a proof CheckProof verifies.  Each run is a
-// FindProof run in a forked child, on tests/atp/data/fof/.
+// literal as false, with a proof CheckProof verifies, and the front end
+// counts a large problem's symbols past a quantifier's variable list.
+// Each run is a FindProof run in a forked child, on tests/atp/data/fof/.
 //
 // It links the whole FindProof translation unit; FINDPROOF_LIB renames
 // its main.
@@ -174,6 +175,31 @@ static void test_slice_rebuild(void) {
   check(strstr(g_out, "SZS status Theorem") != NULL &&
             strstr(g_out, "SZS output end Proof") != NULL,
         "horn_release_vars.p as a slice at --wall=0.3", what);
+}
+
+// The front end sizes its label range from fof_symbol_bound's count of
+// the distinct symbols in the text.  The count read the comma of a
+// quantifier's variable list, ![X,Y], as the end of the formula field
+// and skipped the rest of the formula, so the parser of a large problem
+// whose symbols follow such lists (HWV094+1, HWV123+1, BIO004+1 of TPTP)
+// ran out of labels and gave up: "problem exceeds symbol bound".
+static void test_symbol_bound_brackets(void) {
+  const u32 n = 70000u;
+  size_t cap = (size_t)n * 48u + 64u;
+  char *text = (char *)malloc(cap);
+  if (text == NULL) {
+    check(0, "symbol bound", "malloc failed");
+    return;
+  }
+  size_t len = 0;
+  for (u32 i = 0; i < n; i++) {
+    len += (size_t)snprintf(text + len, cap - len, "fof(a%u, axiom, ! [X,Y] : p(X,Y,c%u)).\n", i, i);
+  }
+  int bound = fof_symbol_bound(text);
+  free(text);
+  char what[128];
+  snprintf(what, sizeof what, "want at least %u symbols counted, got %d", n + 1u, bound);
+  check(bound >= (int)n + 1, "symbol bound", what);
 }
 
 // A clause's $false literal is false: the clausal lane alone (sup-vamp's
@@ -365,6 +391,7 @@ int main(void) {
   test_horn_release_leaf();
   test_slice_rebuild();
   test_truth_constant_literal();
+  test_symbol_bound_brackets();
   test_quantified_nnf();
   test_structural_skolemization();
   test_structural_cnf();

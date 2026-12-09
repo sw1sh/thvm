@@ -4474,13 +4474,15 @@ static int fof_symbol_bound(const char *text) {
         }
         continue;
       }
-      if (*p == '(') {
+      // A bracket nests like a parenthesis: the comma of ![X,Y] does not
+      // end the formula field.
+      if (*p == '(' || *p == '[') {
         if (depth == 0) field = 0;
         depth++;
         p++;
         continue;
       }
-      if (*p == ')') {
+      if (*p == ')' || *p == ']') {
         if (depth > 0) depth--;
         p++;
         continue;
