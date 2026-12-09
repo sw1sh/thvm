@@ -29,6 +29,13 @@ static Term uop_iconst(i64 v) {
   return uop_const(DT_INT32, (u32)(i32)v);
 }
 
+// 1 iff `v` is an int32.  A rule folds a constant on the host only if it is:
+// uop_iconst would wrap a larger one, and the rewritten C `int` would then
+// compute something else, or overflow where the original did not.
+static int uop_fits_i32(i64 v) {
+  return v >= INT32_MIN && v <= INT32_MAX;
+}
+
 // 1 iff `t` is c*x or x*c with c CONST: *c_out = c, *x_out = x.
 static int uop_match_const_mul(Term t, i64 *c_out, Term *x_out) {
   if (term_tag(t) != TAG_UOP || term_ext(t) != UOP_IMUL) return 0;
@@ -505,7 +512,7 @@ static Term uop_fold_add_divmod_recombine(Term a, Term b) {
             && heap_read(term_val(q_inner) + 0) == base) {
           Term qi_div = heap_read(term_val(q_inner) + 1);
           i64 qid;
-          if (uop_iconst_value(qi_div, &qid) && qid == div) {
+          if (uop_iconst_value(qi_div, &qid) && qid == div && uop_fits_i32(div * e)) {
             Term head = uop_int_binary(UOP_IMOD, base, uop_iconst(div * e));
             return uop_recombine_rebuild(head, terms, nt, i, j);
           }
@@ -558,10 +565,10 @@ fn Term uop_simplify_int_binary(u32 opcode, Term a, Term b) {
           Term lhs = heap_read(term_val(a) + 0);
           Term rhs = heap_read(term_val(a) + 1);
           i64 inner_c;
-          if (uop_iconst_value(rhs, &inner_c)) {
+          if (uop_iconst_value(rhs, &inner_c) && uop_fits_i32(inner_c + bv)) {
             return uop_int_binary(UOP_IADD, lhs, uop_iconst(inner_c + bv));
           }
-          if (uop_iconst_value(lhs, &inner_c)) {
+          if (uop_iconst_value(lhs, &inner_c) && uop_fits_i32(inner_c + bv)) {
             return uop_int_binary(UOP_IADD, rhs, uop_iconst(inner_c + bv));
           }
         }
@@ -569,11 +576,11 @@ fn Term uop_simplify_int_binary(u32 opcode, Term a, Term b) {
           Term lhs = heap_read(term_val(a) + 0);
           Term rhs = heap_read(term_val(a) + 1);
           i64 inner_c;
-          if (uop_iconst_value(rhs, &inner_c)) {
+          if (uop_iconst_value(rhs, &inner_c) && uop_fits_i32(bv - inner_c)) {
             return uop_int_binary(UOP_IADD, lhs, uop_iconst(bv - inner_c));
           }
           // (c1 - x) + c2 -> (c1 + c2) - x.
-          if (uop_iconst_value(lhs, &inner_c)) {
+          if (uop_iconst_value(lhs, &inner_c) && uop_fits_i32(inner_c + bv)) {
             return uop_int_binary(UOP_ISUB, uop_iconst(inner_c + bv), rhs);
           }
         }
@@ -584,14 +591,14 @@ fn Term uop_simplify_int_binary(u32 opcode, Term a, Term b) {
         Term x1, x2;
         if (uop_match_const_mul(a, &c1, &x1)
             && uop_match_const_mul(b, &c2, &x2)
-            && x1 == x2) {
+            && x1 == x2 && uop_fits_i32(c1 + c2)) {
           return uop_int_binary(UOP_IMUL, x1, uop_iconst(c1 + c2));
         }
         // x + (c*x) -> (c+1)*x, either order.
-        if (uop_match_const_mul(b, &c1, &x1) && a == x1) {
+        if (uop_match_const_mul(b, &c1, &x1) && a == x1 && uop_fits_i32(c1 + 1)) {
           return uop_int_binary(UOP_IMUL, x1, uop_iconst(c1 + 1));
         }
-        if (uop_match_const_mul(a, &c1, &x1) && b == x1) {
+        if (uop_match_const_mul(a, &c1, &x1) && b == x1 && uop_fits_i32(c1 + 1)) {
           return uop_int_binary(UOP_IMUL, x1, uop_iconst(c1 + 1));
         }
         // x + x -> x*2 (tinygrad uop/symbolic.py:245).
@@ -608,7 +615,9 @@ fn Term uop_simplify_int_binary(u32 opcode, Term a, Term b) {
         int m1 = uop_match_const_mul(b, &c1b, &x1b);
         if (!m0) { x0 = t1; c0 = 1; }
         if (!m1) { x1b = b; c1b = 1; }
-        if (x0 == x1b) {
+        // A CONST x is the constant fold's, which keeps its int32 check.
+        i64 xc;
+        if (x0 == x1b && uop_fits_i32(c0 + c1b) && !uop_iconst_value(x0, &xc)) {
           Term combined = uop_int_binary(UOP_IMUL, x0, uop_iconst(c0 + c1b));
           return uop_int_binary(UOP_IADD, y, combined);
         }
@@ -639,10 +648,10 @@ fn Term uop_simplify_int_binary(u32 opcode, Term a, Term b) {
           Term lhs = heap_read(term_val(a) + 0);
           Term rhs = heap_read(term_val(a) + 1);
           i64 inner_c;
-          if (uop_iconst_value(rhs, &inner_c)) {
+          if (uop_iconst_value(rhs, &inner_c) && uop_fits_i32(inner_c - bv)) {
             return uop_int_binary(UOP_IADD, lhs, uop_iconst(inner_c - bv));
           }
-          if (uop_iconst_value(lhs, &inner_c)) {
+          if (uop_iconst_value(lhs, &inner_c) && uop_fits_i32(inner_c - bv)) {
             return uop_int_binary(UOP_IADD, rhs, uop_iconst(inner_c - bv));
           }
         }
@@ -650,7 +659,7 @@ fn Term uop_simplify_int_binary(u32 opcode, Term a, Term b) {
           Term lhs = heap_read(term_val(a) + 0);
           Term rhs = heap_read(term_val(a) + 1);
           i64 inner_c;
-          if (uop_iconst_value(rhs, &inner_c)) {
+          if (uop_iconst_value(rhs, &inner_c) && uop_fits_i32(inner_c + bv)) {
             return uop_int_binary(UOP_ISUB, lhs, uop_iconst(inner_c + bv));
           }
         }
@@ -662,10 +671,12 @@ fn Term uop_simplify_int_binary(u32 opcode, Term a, Term b) {
         Term lhs = heap_read(term_val(b) + 0);
         Term rhs = heap_read(term_val(b) + 1);
         i64 inner_c;
-        if (term_ext(b) == UOP_ISUB && uop_iconst_value(lhs, &inner_c)) {
+        if (term_ext(b) == UOP_ISUB && uop_iconst_value(lhs, &inner_c)
+            && uop_fits_i32(av - inner_c)) {
           return uop_int_binary(UOP_IADD, rhs, uop_iconst(av - inner_c));
         }
-        if (term_ext(b) == UOP_IADD && uop_iconst_value(rhs, &inner_c)) {
+        if (term_ext(b) == UOP_IADD && uop_iconst_value(rhs, &inner_c)
+            && uop_fits_i32(av - inner_c)) {
           return uop_int_binary(UOP_ISUB, uop_iconst(av - inner_c), lhs);
         }
       }
@@ -678,7 +689,7 @@ fn Term uop_simplify_int_binary(u32 opcode, Term a, Term b) {
       // (x * c1) * c2 -> x * (c1 * c2).
       if (b_const && term_tag(a) == TAG_UOP && term_ext(a) == UOP_IMUL) {
         i64 inner_c; Term xnum;
-        if (uop_match_const_mul(a, &inner_c, &xnum)) {
+        if (uop_match_const_mul(a, &inner_c, &xnum) && uop_fits_i32(inner_c * bv)) {
           return uop_int_binary(UOP_IMUL, xnum, uop_iconst(inner_c * bv));
         }
       }
@@ -706,20 +717,21 @@ fn Term uop_simplify_int_binary(u32 opcode, Term a, Term b) {
           return uop_iconst(lo / bv);
         }
       }
-      // (c*x + y) / c -> x for y in [0, c), and (c*x) / c -> x.
+      // (c*x + y) / c -> x for y in [0, c) and x >= 0, and (c*x) / c -> x.
+      // IDIV truncates: for x < 0 and y > 0 the quotient is x + 1.
       if (b_const && bv > 0) {
         i64 c;
         Term x, y;
         if (uop_match_affine_numerator(a, &c, &x, &y) && c == bv) {
-          if (y == 0 || uop_term_strictly_below(y, c)) return x;
+          if (y == 0 || (uop_term_strictly_below(y, c) && uop_term_nonneg(x))) return x;
         }
       }
-      // An affine numerator at any IADD depth (uop_affine_rest_ok):
+      // An affine numerator at any IADD depth (uop_affine_rest_ok), x >= 0:
       // (m*d*x + rest) / d -> m*x + rest/d, (c*x + rest) / (n*c) -> x / n.
       if (b_const && bv > 0 && !a_const) {
         i64 c;
         Term x, rest;
-        if (uop_match_affine_numerator_deep(a, bv, &c, &x, &rest)) {
+        if (uop_match_affine_numerator_deep(a, bv, &c, &x, &rest) && uop_term_nonneg(x)) {
           if (c % bv == 0) {
             Term term_x = uop_int_binary(UOP_IMUL, x, uop_iconst(c / bv));
             Term term_r = uop_int_binary(UOP_IDIV, rest, b);
@@ -746,13 +758,13 @@ fn Term uop_simplify_int_binary(u32 opcode, Term a, Term b) {
         Term inner_num = heap_read(term_val(a) + 0);
         Term inner_den = heap_read(term_val(a) + 1);
         i64 c1;
-        if (uop_iconst_value(inner_den, &c1) && c1 > 0
+        if (uop_iconst_value(inner_den, &c1) && c1 > 0 && uop_fits_i32(c1 * bv)
             && uop_term_nonneg(inner_num)) {
           return uop_int_binary(UOP_IDIV, inner_num, uop_iconst(c1 * bv));
         }
       }
       // (x//c + a)//d -> (x + a*c)//(c*d) (tinygrad uop/divandmod.py:101), for
-      // x, a >= 0 under C truncation and no overflow in a*c or c*d.
+      // x, a >= 0 under C truncation, with a*c, c*d and x + a*c in int32.
       if (b_const && bv > 0
           && term_tag(a) == TAG_UOP && term_ext(a) == UOP_IADD
           && uop_term_nonneg(a)) {
@@ -771,8 +783,10 @@ fn Term uop_simplify_int_binary(u32 opcode, Term a, Term b) {
           i64 cv;
           if (uop_iconst_value(heap_read(term_val(inner_div) + 1), &cv)
               && cv > 0) {
-            i64 ac, cd;
-            if (uop_chk_mul(av_a, cv, &ac) && uop_chk_mul(cv, bv, &cd)) {
+            i64 ac, cd, xlo, xhi;
+            if (uop_chk_mul(av_a, cv, &ac) && uop_chk_mul(cv, bv, &cd)
+                && uop_fits_i32(ac) && uop_fits_i32(cd)
+                && uop_int_bounds(x, &xlo, &xhi) && uop_fits_i32(xhi + ac)) {
               Term num = uop_int_binary(UOP_IADD, x, uop_iconst(ac));
               return uop_int_binary(UOP_IDIV, num, uop_iconst(cd));
             }
@@ -831,22 +845,22 @@ fn Term uop_simplify_int_binary(u32 opcode, Term a, Term b) {
           return qc == 0 ? a : uop_int_binary(UOP_ISUB, a, uop_iconst(qc));
         }
       }
-      // (c*x + y) % c -> y for y in [0, c), and (c*x) % c -> 0.
+      // (c*x + y) % c -> y for y in [0, c) and x >= 0, and (c*x) % c -> 0.
+      // IMOD truncates: for x < 0 and y > 0 the remainder is y - c.
       if (b_const && bv > 0) {
         i64 c;
         Term x, y;
         if (uop_match_affine_numerator(a, &c, &x, &y) && c == bv) {
-          (void)x;
-          if (y == 0)                                  return uop_iconst(0);
-          if (uop_term_strictly_below(y, c))           return y;
+          if (y == 0)                                                return uop_iconst(0);
+          if (uop_term_strictly_below(y, c) && uop_term_nonneg(x))   return y;
         }
       }
-      // At any IADD depth (uop_affine_rest_ok): (m*d*x + rest) % d -> rest % d,
-      // and (c*x + rest) % (n*c) -> c*(x % n) + rest.
+      // At any IADD depth (uop_affine_rest_ok), x >= 0: (m*d*x + rest) % d ->
+      // rest % d, and (c*x + rest) % (n*c) -> c*(x % n) + rest.
       if (b_const && bv > 0 && !a_const) {
         i64 c;
         Term x, rest;
-        if (uop_match_affine_numerator_deep(a, bv, &c, &x, &rest)) {
+        if (uop_match_affine_numerator_deep(a, bv, &c, &x, &rest) && uop_term_nonneg(x)) {
           if (c % bv == 0) {
             return uop_int_binary(UOP_IMOD, rest, b);
           }
@@ -884,7 +898,8 @@ fn Term uop_simplify_int_binary(u32 opcode, Term a, Term b) {
         }
       }
       // remove_nested_mod (tinygrad uop/divandmod.py:27-35):
-      // (a%(k*c) + b) % c -> (a + b) % c, all addends >= 0 as C `%` truncates.
+      // (a%(k*c) + b) % c -> (a + b) % c, all addends >= 0 as C `%` truncates
+      // and a + b in int32.
       if (b_const && bv > 0 && !a_const && term_tag(a) == TAG_UOP
           && term_ext(a) == UOP_IADD) {
         Term terms[16];
@@ -906,7 +921,9 @@ fn Term uop_simplify_int_binary(u32 opcode, Term a, Term b) {
             rebuilt = (rebuilt == 0) ? term_i
                                      : uop_int_binary(UOP_IADD, rebuilt, term_i);
           }
-          if (all_nonneg && any_stripped && rebuilt != 0) {
+          i64 rlo, rhi;
+          if (all_nonneg && any_stripped && rebuilt != 0
+              && uop_int_bounds(rebuilt, &rlo, &rhi) && uop_fits_i32(rhi)) {
             return uop_int_binary(UOP_IMOD, rebuilt, b);
           }
         }
@@ -960,7 +977,7 @@ fn Term uop_simplify_int_binary(u32 opcode, Term a, Term b) {
           if (uop_iconst_value(lhs, &c0))      x = rhs;
           else if (uop_iconst_value(rhs, &c0)) x = lhs;
           i64 nc;
-          if (x != 0 && uop_chk_sub(bv, c0, &nc))
+          if (x != 0 && uop_chk_sub(bv, c0, &nc) && uop_fits_i32(nc))
             return uop_int_binary(UOP_ILT, x, uop_iconst(nc));
         }
         if (term_ext(a) == UOP_ISUB) {
@@ -968,7 +985,7 @@ fn Term uop_simplify_int_binary(u32 opcode, Term a, Term b) {
           i64 c0;
           if (uop_iconst_value(heap_read(term_val(a) + 1), &c0)) {
             i64 nc;
-            if (uop_chk_add(bv, c0, &nc))
+            if (uop_chk_add(bv, c0, &nc) && uop_fits_i32(nc))
               return uop_int_binary(UOP_ILT, lhs, uop_iconst(nc));
           }
         }
@@ -1271,6 +1288,28 @@ static Term uop_fold_where_closure(Term cond, Term t, Term f) {
   return uop_iwhere(cond, nt, nf);
 }
 
+// 1 iff `t` is 0 or 1: a compare, an IAND or IOR of such, or an int term
+// bounded to [0, 1].  Past depth 64 the answer is 0.
+static int uop_cond_01(Term t, u32 depth) {
+  if (depth > 64) return 0;
+  if (term_tag(t) == TAG_UOP) {
+    switch (term_ext(t)) {
+      case UOP_ILT:
+      case UOP_CMPLT:
+      case UOP_CMPEQ:
+        return 1;
+      case UOP_IAND:
+      case UOP_IOR:
+        return uop_cond_01(heap_read(term_val(t) + 0), depth + 1)
+               && uop_cond_01(heap_read(term_val(t) + 1), depth + 1);
+      default:
+        break;
+    }
+  }
+  i64 lo, hi;
+  return uop_int_bounds(t, &lo, &hi) && lo >= 0 && hi <= 1;
+}
+
 static Term uop_simplify_iwhere_body(Term cond, Term then_v, Term else_v) {
   i64 cv;
   if (uop_iconst_value(cond, &cv)) {
@@ -1284,12 +1323,12 @@ static Term uop_simplify_iwhere_body(Term cond, Term then_v, Term else_v) {
     if (r != 0) return r;
   }
   // a.where(b.where(c, d), d) -> (a & b).where(c, d), the PAD-mask shape
-  // (tinygrad uop/symbolic.py:256-257).
+  // (tinygrad uop/symbolic.py:256-257), for 0/1 a and b: 2 & 1 is 0.
   if (term_tag(then_v) == TAG_UOP && term_ext(then_v) == UOP_IWHERE) {
     Term inner_cond = heap_read(term_val(then_v) + 0);
     Term inner_then = heap_read(term_val(then_v) + 1);
     Term inner_else = heap_read(term_val(then_v) + 2);
-    if (inner_else == else_v) {
+    if (inner_else == else_v && uop_cond_01(cond, 0) && uop_cond_01(inner_cond, 0)) {
       Term combined = uop_int_binary(UOP_IAND, cond, inner_cond);
       return uop_iwhere(combined, inner_then, else_v);
     }

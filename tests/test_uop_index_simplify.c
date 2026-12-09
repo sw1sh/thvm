@@ -76,9 +76,10 @@ static i64 ieval(Term t, i64 x) {
   u32 op  = term_ext(t);
   u64 loc = term_val(t);
   switch (op) {
-    case UOP_CONST: return (i64)(i32)term_val(heap_read(loc));
-    case UOP_RANGE: return x;
-    default:        break;
+    case UOP_CONST:  return (i64)(i32)term_val(heap_read(loc));
+    case UOP_RANGE:  return x;
+    case UOP_IWHERE: return ieval(heap_read(loc + (ieval(heap_read(loc), x) != 0 ? 1 : 2)), x);
+    default:         break;
   }
   i64 a = ieval(heap_read(loc), x);
   i64 b = ieval(heap_read(loc + 1), x);
@@ -89,6 +90,9 @@ static i64 ieval(Term t, i64 x) {
     case UOP_IMUL: v = a * b;  break;
     case UOP_ISHR: v = a >> b; break;
     case UOP_ILT:  v = a < b;  break;
+    case UOP_IAND: v = a & b;  break;
+    case UOP_IOR:  v = a | b;  break;
+    case UOP_IXOR: v = a ^ b;  break;
     case UOP_IDIV:
     case UOP_IMOD:
       if (b == 0) {
@@ -106,6 +110,31 @@ static i64 ieval(Term t, i64 x) {
   }
   return v;
 }
+
+// The points r in [lo, hi] where `p`, every RANGE set to r, differs from
+// ref(r), the C value of the term before simplification.
+static int ieval_mismatches(Term p, i64 (*ref)(i64), i64 lo, i64 hi) {
+  int bad = 0;
+  for (i64 r = lo; r <= hi; r++) {
+    bad += ieval(p, r) != ref(r);
+  }
+  return bad;
+}
+
+// C values of the terms the "verified/" tests build, before simplification
+// (docs/research/verified_simplifier.md lists the rules they pin).
+static i64 ref_affine_div(i64 r)      { return (3 * (r - 64) + r % 3) / 3; }
+static i64 ref_affine_mod(i64 r)      { return (3 * (r - 64) + r % 3) % 3; }
+static i64 ref_deep_div_mul(i64 r)    { return (6 * (r - 64) + r % 3) / 3; }
+static i64 ref_deep_div_frac(i64 r)   { return (3 * (r - 64) + r % 3) / 6; }
+static i64 ref_deep_mod_mul(i64 r)    { return (6 * (r - 64) + r % 3) % 3; }
+static i64 ref_deep_mod_frac(i64 r)   { return (3 * (r - 64) + r % 3) % 6; }
+static i64 ref_ilt_add_const(i64 r)   { return (-1073741824 + (r ^ 536870911)) < 1610612736; }
+static i64 ref_ilt_sub_const(i64 r)   { return ((r ^ 536870911) - 1073741824) < 1073741829; }
+static i64 ref_div_add_div(i64 r)     { return ((r + 2147483640) / 2 + 4) / 3; }
+static i64 ref_nested_mod(i64 r)      { return (r % 8 + (r + 3) % 16) % 4; }
+static i64 ref_where_and(i64 r)       { return (r & 1) ? ((r & 2) ? r + 10 : 0) : 0; }
+static i64 ref_add_const_fold(i64 r)  { return (r * -268435456 + 1073741824) + 1073741824; }
 
 int main(void) {
   // THVM_NO_FAST_IDIV=0 keeps the rewrite on, as tinygrad's DISABLE_FAST_IDIV=0
@@ -1307,6 +1336,89 @@ int main(void) {
     CHECK(secs < 2.0);
     CHECK_EQ(shash(wm), 0x3d989531e7008ff8ull);
     CHECK_EQ(shash(wp), 0x127cb1947f463466ull);
+  }
+
+  // === Counterexamples of tests/atp/uop_rules (docs/research/verified_simplifier.md) ===
+  // Each term is built through the simplifier and must keep, at every point,
+  // the value C gives the unsimplified term, with no int32 overflow and no
+  // zero divisor on the way.
+  {
+    Term vr   = uop_range(700, KAX_LOOP, 65);
+    Term vx   = uop_int_binary(UOP_ISUB, vr, uop_iconst(64));  // [-64, 0]
+    Term vy   = uop_int_binary(UOP_IMOD, vr, uop_iconst(3));   // [0, 2]
+    Term v3x  = uop_int_binary(UOP_IMUL, uop_iconst(3), vx);
+    Term v6x  = uop_int_binary(UOP_IMUL, uop_iconst(6), vx);
+    Term v3xy = uop_int_binary(UOP_IADD, v3x, vy);
+    Term v6xy = uop_int_binary(UOP_IADD, v6x, vy);
+    Term v8   = uop_range(701, KAX_LOOP, 8);
+    Term vbr  = uop_range(702, KAX_LOOP, 2147483647);         // [0, 2^31 - 2]
+    Term vxor = uop_int_binary(UOP_IXOR, v8, uop_iconst(536870911));  // no bounds
+
+    // (c*x + y) / c -> x holds under floor division only: C truncates
+    // (3*-1 + 1) / 3 to 0, not -1.
+    TEST_BEGIN("verified/affine-div-negative-x");
+    ieval_bad = 0;
+    CHECK_EQ(ieval_mismatches(uop_int_binary(UOP_IDIV, v3xy, uop_iconst(3)), ref_affine_div, 0, 64), 0);
+    CHECK_EQ(ieval_bad, 0);
+    TEST_BEGIN("verified/affine-mod-negative-x");
+    ieval_bad = 0;
+    CHECK_EQ(ieval_mismatches(uop_int_binary(UOP_IMOD, v3xy, uop_iconst(3)), ref_affine_mod, 0, 64), 0);
+    CHECK_EQ(ieval_bad, 0);
+    TEST_BEGIN("verified/deep-affine-negative-x");
+    ieval_bad = 0;
+    CHECK_EQ(ieval_mismatches(uop_int_binary(UOP_IDIV, v6xy, uop_iconst(3)), ref_deep_div_mul, 0, 64), 0);
+    CHECK_EQ(ieval_mismatches(uop_int_binary(UOP_IDIV, v3xy, uop_iconst(6)), ref_deep_div_frac, 0, 64), 0);
+    CHECK_EQ(ieval_mismatches(uop_int_binary(UOP_IMOD, v6xy, uop_iconst(3)), ref_deep_mod_mul, 0, 64), 0);
+    CHECK_EQ(ieval_mismatches(uop_int_binary(UOP_IMOD, v3xy, uop_iconst(6)), ref_deep_mod_frac, 0, 64), 0);
+    CHECK_EQ(ieval_bad, 0);
+
+    // A constant moved across `<` is folded on the host; 1610612736 + 2^30
+    // is no int32, and its wrapped value flips the compare.  (The XOR has no
+    // bounds, so the bounds fold does not decide the compare first.)
+    TEST_BEGIN("verified/ilt-const-move-int32");
+    ieval_bad = 0;
+    Term vadd = uop_int_binary(UOP_IADD, uop_iconst(-1073741824), vxor);
+    CHECK_EQ(ieval_mismatches(uop_int_binary(UOP_ILT, vadd, uop_iconst(1610612736)), ref_ilt_add_const, 0, 7), 0);
+    Term vsub = uop_int_binary(UOP_ISUB, vxor, uop_iconst(1073741824));
+    CHECK_EQ(ieval_mismatches(uop_int_binary(UOP_ILT, vsub, uop_iconst(1073741829)), ref_ilt_sub_const, 0, 7), 0);
+    CHECK_EQ(ieval_bad, 0);
+
+    // Rewrites whose right side adds back what the left side divided or
+    // reduced away overflow near INT32_MAX.
+    TEST_BEGIN("verified/div-add-div-int32");
+    ieval_bad = 0;
+    Term vbig = uop_int_binary(UOP_IADD, v8, uop_iconst(2147483640));
+    Term vdad = uop_int_binary(UOP_IDIV,
+                  uop_int_binary(UOP_IADD, uop_int_binary(UOP_IDIV, vbig, two), uop_iconst(4)), uop_iconst(3));
+    CHECK_EQ(ieval_mismatches(vdad, ref_div_add_div, 0, 7), 0);
+    CHECK_EQ(ieval_bad, 0);
+    TEST_BEGIN("verified/nested-mod-int32");
+    ieval_bad = 0;
+    Term vnm = uop_int_binary(UOP_IMOD,
+                 uop_int_binary(UOP_IADD, uop_int_binary(UOP_IMOD, vbr, uop_iconst(8)),
+                                          uop_int_binary(UOP_IMOD, uop_int_binary(UOP_IADD, vbr, uop_iconst(3)),
+                                                         uop_iconst(16))), uop_iconst(4));
+    CHECK_EQ(ieval_mismatches(vnm, ref_nested_mod, 2147483630, 2147483644), 0);
+    CHECK_EQ(ieval_bad, 0);
+
+    // a.where(b.where(t, f), f) -> (a & b).where(t, f) needs 0/1 conditions:
+    // r & 1 and r & 2 are both nonzero at r = 3, their AND is 0.
+    TEST_BEGIN("verified/where-and-non-bool");
+    ieval_bad = 0;
+    Term va  = uop_int_binary(UOP_IAND, v8, one);
+    Term vb  = uop_int_binary(UOP_IAND, v8, two);
+    Term vwa = uop_iwhere(va, uop_iwhere(vb, uop_int_binary(UOP_IADD, v8, ten), zero), zero);
+    CHECK_EQ(ieval_mismatches(vwa, ref_where_and, 0, 7), 0);
+    CHECK_EQ(ieval_bad, 0);
+
+    // (x + 2^30) + 2^30 must not fold to x + INT32_MIN: for x in
+    // [-7*2^28, -2^28] the left side fits and the folded one overflows.
+    TEST_BEGIN("verified/add-const-fold-int32");
+    ieval_bad = 0;
+    Term vm  = uop_int_binary(UOP_IMUL, v8, uop_iconst(-268435456));
+    Term vac = uop_int_binary(UOP_IADD, uop_int_binary(UOP_IADD, vm, uop_iconst(1073741824)), uop_iconst(1073741824));
+    CHECK_EQ(ieval_mismatches(vac, ref_add_const_fold, 1, 7), 0);
+    CHECK_EQ(ieval_bad, 0);
   }
 
   thvm_free();
