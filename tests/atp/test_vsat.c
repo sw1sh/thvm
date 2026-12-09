@@ -2,7 +2,7 @@
 // decision order on fresh variables, the model minimizer, and replays of
 // the SAT clause streams of Vampire runs, whose every model must come out
 // as Vampire's.  A stream (tools/vampire_align/avatar_replay.py) has lines
-// "v N" (vars 1..N exist), "u L" (literal L's level names a component),
+// "n" (amm=off: no minimizer), "v N" (vars 1..N exist), "u L" (literal L's level names a component),
 // "c L1 L2 ..." (a SAT clause) and "m P | M" (Vampire's recomputeModel:
 // the levels it selected and dropped), ';' or newline separated.  Extra
 // stream files on the command line are replayed too.
@@ -91,7 +91,9 @@ static int replay(const char *text, const char *label, int *models) {
     memcpy(row, p, n);
     row[n] = '\0';
     p = (*end != '\0') ? end + 1 : end;
-    if (row[0] == 'v') {
+    if (row[0] == 'n') {
+      s->amm = 0u;
+    } else if (row[0] == 'v') {
       nvars = (u32)atoi(row + 2);
       vsat_ensure_vars(s, nvars);
     } else if (row[0] == 'u') {

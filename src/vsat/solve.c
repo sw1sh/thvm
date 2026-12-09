@@ -31,9 +31,13 @@ static void vsat_stk_push(Vsat *s, u32 i, u32 l) {
   if (s->stk_n >= s->stk_cap) {
     u32 nc = (s->stk_cap == 0u) ? 64u : 2u * s->stk_cap;
     void *a = realloc(s->stk_i, (size_t)nc * sizeof(u32));
-    if (a != NULL) s->stk_i = (u32 *)a;
+    if (a != NULL) {
+      s->stk_i = (u32 *)a;
+    }
     void *b = realloc(s->stk_l, (size_t)nc * sizeof(u32));
-    if (b != NULL) s->stk_l = (u32 *)b;
+    if (b != NULL) {
+      s->stk_l = (u32 *)b;
+    }
     if (a == NULL || b == NULL) {
       s->oom = 1u;
       return;

@@ -290,17 +290,39 @@ static void vsat_new_var(Vsat *s) {
       realloc(s->heap_idx, (size_t)nc * sizeof(i32)),
       realloc(s->trail,    (size_t)nc * sizeof(u32)),
     };
-    if (p[0] != NULL) s->watches  = (VsatWatches *)p[0];
-    if (p[1] != NULL) s->assigns  = (i8 *)p[1];
-    if (p[2] != NULL) s->reason   = (u32 *)p[2];
-    if (p[3] != NULL) s->level    = (u32 *)p[3];
-    if (p[4] != NULL) s->polarity = (u8 *)p[4];
-    if (p[5] != NULL) s->decision = (u8 *)p[5];
-    if (p[6] != NULL) s->seen     = (u8 *)p[6];
-    if (p[7] != NULL) s->activity = (double *)p[7];
-    if (p[8] != NULL) s->heap     = (u32 *)p[8];
-    if (p[9] != NULL) s->heap_idx = (i32 *)p[9];
-    if (p[10] != NULL) s->trail   = (u32 *)p[10];
+    if (p[0] != NULL) {
+      s->watches = (VsatWatches *)p[0];
+    }
+    if (p[1] != NULL) {
+      s->assigns = (i8 *)p[1];
+    }
+    if (p[2] != NULL) {
+      s->reason = (u32 *)p[2];
+    }
+    if (p[3] != NULL) {
+      s->level = (u32 *)p[3];
+    }
+    if (p[4] != NULL) {
+      s->polarity = (u8 *)p[4];
+    }
+    if (p[5] != NULL) {
+      s->decision = (u8 *)p[5];
+    }
+    if (p[6] != NULL) {
+      s->seen = (u8 *)p[6];
+    }
+    if (p[7] != NULL) {
+      s->activity = (double *)p[7];
+    }
+    if (p[8] != NULL) {
+      s->heap = (u32 *)p[8];
+    }
+    if (p[9] != NULL) {
+      s->heap_idx = (i32 *)p[9];
+    }
+    if (p[10] != NULL) {
+      s->trail = (u32 *)p[10];
+    }
     for (u32 k = 0; k < 11u; k++) {
       if (p[k] == NULL) {
         s->oom = 1u;
@@ -552,12 +574,24 @@ static void vsat_ensure_vars(Vsat *s, u32 n) {
       realloc(s->mheap,     (size_t)nc * sizeof(u32)),
       realloc(s->mheap_pos, (size_t)nc * sizeof(u32)),
     };
-    if (p[0] != NULL) s->asgn      = (u8 *)p[0];
-    if (p[1] != NULL) s->watcher   = (VsatStack *)p[1];
-    if (p[2] != NULL) s->clidx     = (VsatStack *)p[2];
-    if (p[3] != NULL) s->unscnt    = (u32 *)p[3];
-    if (p[4] != NULL) s->mheap     = (u32 *)p[4];
-    if (p[5] != NULL) s->mheap_pos = (u32 *)p[5];
+    if (p[0] != NULL) {
+      s->asgn = (u8 *)p[0];
+    }
+    if (p[1] != NULL) {
+      s->watcher = (VsatStack *)p[1];
+    }
+    if (p[2] != NULL) {
+      s->clidx = (VsatStack *)p[2];
+    }
+    if (p[3] != NULL) {
+      s->unscnt = (u32 *)p[3];
+    }
+    if (p[4] != NULL) {
+      s->mheap = (u32 *)p[4];
+    }
+    if (p[5] != NULL) {
+      s->mheap_pos = (u32 *)p[5];
+    }
     for (u32 k = 0; k < 6u; k++) {
       if (p[k] == NULL) {
         s->oom = 1u;
@@ -608,6 +642,13 @@ static void vsat_add_clause(Vsat *s, const i32 *lits, u32 n) {
     }
     cl[m++] = cl[i];
   }
+  u32 top = 0u;
+  for (u32 i = 0; i < m; i++) {
+    top = ((u32)abs(cl[i]) > top) ? (u32)abs(cl[i]) : top;
+  }
+  if (top > s->nvars) {
+    vsat_ensure_vars(s, top);
+  }
   s->mvalid = 0u;
   s->scratch.n = 0u;
   for (u32 i = 0; i < m; i++) {
@@ -625,11 +666,17 @@ static void vsat_add_clause(Vsat *s, const i32 *lits, u32 n) {
   if (s->n_scl >= s->scl_cap) {
     u32 nc = (s->scl_cap == 0u) ? 64u : 2u * s->scl_cap;
     void *p0 = realloc(s->scl,     (size_t)nc * sizeof(i32 *));
-    if (p0 != NULL) s->scl = (i32 **)p0;
+    if (p0 != NULL) {
+      s->scl = (i32 **)p0;
+    }
     void *p1 = realloc(s->scl_n,   (size_t)nc * sizeof(u32));
-    if (p1 != NULL) s->scl_n = (u32 *)p1;
+    if (p1 != NULL) {
+      s->scl_n = (u32 *)p1;
+    }
     void *p2 = realloc(s->scl_sat, (size_t)nc);
-    if (p2 != NULL) s->scl_sat = (u8 *)p2;
+    if (p2 != NULL) {
+      s->scl_sat = (u8 *)p2;
+    }
     if (p0 == NULL || p1 == NULL || p2 == NULL) {
       s->oom = 1u;
       free(cl);

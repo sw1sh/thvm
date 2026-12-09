@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """Extract Vampire's AVATAR SAT clause stream from a --show_splitting trace.
 
-  avatar_replay.py VAMPIRE_TRACE [aac=ground|none] [anc=known|all|...] > STREAM
+  avatar_replay.py VAMPIRE_TRACE [aac=ground|none] [anc=..] [amm=off] > STREAM
+  avatar_replay.py --compare VAMPIRE_TRACE THVM_TRACE [aac=..] [anc=..]
 
 VAMPIRE_TRACE: Vampire's stdout under --show_splitting on.  Each SAT clause
 Vampire adds is logged: "split a clause" (the split clause), "proved" (a
@@ -9,17 +10,26 @@ branch refutation), "registering a non-splittable".  Component names are
 rebuilt as Saturation/Splitter.cpp makes them: components last literal first,
 a ground unit takes its atom's var (positive when the literal is), anything
 else a fresh var, and with aac=ground a ground unit's complement shares it.
-A non-ground component is matched by its literals with variables renamed in
-order of first occurrence, which misses variants that list their literals in
-another order.
+A non-ground component is matched up to variants, as Vampire's component
+index retrieves them: the least rendering over literal orders and equation
+orientations, variables renamed by first occurrence.
 
 STREAM lines, for tests/atp/test_vsat.c:
+  n              no model minimizer (amm=off), first if present
   v N            Vampire vars 1..N exist
   u L            the level of SAT literal L names a component
   c L1 L2 ...    the SAT clause, literals +v / -v
   m P | M        recomputeModel: the levels added (P) and removed (M), as
                  Vampire prints them (2, ~3), comma-separated
+
+--compare lines the stream up against the AVATAR events of a thvm trace
+under THVM_FOL_VAVATAR and THVM_FOL_TRACE_GIVEN ("[TG] split: deps -> names",
+"[TG] proved: deps", "[TG] non-splittable: ...", "[TG] recomputeModel: +:"
+and "-:"): each SAT clause as a sorted literal set, each model as its two
+lists, and reports how many events and models match before the first
+difference.
 """
+import itertools
 import re
 import sys
 
@@ -55,6 +65,8 @@ def clause_parts(text):
     """(literals, dependence names) of a printed clause 'N. C <- (..) [..] {..}'."""
     m = HEAD.match(text.strip())
     body = m.group(2) if m else text.strip()
+    if body.startswith("!["):
+        body = body[body.index("]: ") + 3:]
     deps = []
     k = body.find(" <- (")
     if k >= 0:
@@ -115,11 +127,24 @@ class Splitter:
     def key(self, lits):
         if len(lits) == 1 and not VAR.search(lits[0]):
             return ("g",) + lit_parts(lits[0])
-        ren = {}
-        canon = []
+        forms = []
         for lit in lits:
-            canon.append(VAR.sub(lambda m: ren.setdefault(m.group(0), "Y%d" % len(ren)), lit))
-        return ("n", " | ".join(canon))
+            f = {lit}
+            for op in (" != ", " = "):
+                sides = top_split(lit, op)
+                if len(sides) == 2:
+                    f.add(sides[1] + op + sides[0])
+                    break
+            forms.append(sorted(f))
+        best = None
+        orders = itertools.permutations(range(len(lits))) if len(lits) <= 6 else [range(len(lits))]
+        for order in orders:
+            for pick in itertools.product(*(forms[i] for i in order)):
+                ren = {}
+                text = " | ".join(VAR.sub(lambda m: ren.setdefault(m.group(0), "Y%d" % len(ren)), l) for l in pick)
+                if best is None or text < best:
+                    best = text
+        return ("n", best)
 
     def new_var(self):
         self.nvars += 1
@@ -186,10 +211,11 @@ class Splitter:
         self.out.append("m %s | %s" % (m.group(1).rstrip(","), m.group(2).strip().rstrip(",")))
 
 
-def main():
-    opts = dict(a.split("=", 1) for a in sys.argv[2:])
+def stream(path, opts):
     sp = Splitter(opts.get("aac", "ground") != "none", opts.get("anc", "known"))
-    for line in open(sys.argv[1], errors="replace"):
+    if opts.get("amm", "on") == "off":
+        sp.out.append("n")
+    for line in open(path, errors="replace"):
         line = line.rstrip("\n")
         if not line.startswith("[AVATAR] "):
             continue
@@ -202,7 +228,69 @@ def main():
             sp.proved(rest[7:])
         elif rest.startswith("recomputeModel: "):
             sp.model(rest[16:])
-    print("\n".join(sp.out))
+    return sp.out
+
+
+def vampire_events(out):
+    ev = []
+    for row in out:
+        if row.startswith("c "):
+            ev.append(("c", " ".join(str(l) for l in sorted(int(x) for x in row[2:].split()))))
+        elif row.startswith("m "):
+            plus, minus = row[2:].split("|")
+            ev.append(("m", ",".join(plus.split(",")).strip() + " | " + minus.strip()))
+    return ev
+
+
+def thvm_events(path):
+    ev, plus = [], None
+    for line in open(path, errors="replace"):
+        if not line.startswith("[TG] ") or line.startswith("[TG] active"):
+            continue
+        event, _, rest = line[5:].rstrip("\n").partition(":")
+        toks = rest.split()
+        if event == "recomputeModel":
+            if toks[:1] == ["+:"]:
+                plus = ",".join(toks[1:])
+            elif toks[:1] == ["-:"]:
+                ev.append(("m", (plus or "") + " | " + ",".join(toks[1:])))
+            continue
+        if event not in ("split", "proved", "non-splittable"):
+            continue
+        if "->" in toks:
+            k = toks.index("->")
+            deps, names = toks[:k], toks[k + 1:]
+        elif event == "proved":
+            deps, names = toks, []
+        else:
+            deps, names = [], toks
+        lits = sorted({-sat_lit(d) for d in deps} | {sat_lit(n) for n in names})
+        ev.append(("c", " ".join(str(l) for l in lits)))
+    return ev
+
+
+def compare(vpath, tpath, opts):
+    v, t = vampire_events(stream(vpath, opts)), thvm_events(tpath)
+    n = 0
+    while n < len(v) and n < len(t) and v[n] == t[n]:
+        n += 1
+    vm = sum(1 for e in v if e[0] == "m")
+    tm = sum(1 for e in t if e[0] == "m")
+    mm = sum(1 for e in v[:n] if e[0] == "m")
+    print("AVATAR events: vampire %d (%d models), thvm %d (%d models)" % (len(v), vm, len(t), tm))
+    print("matching prefix: %d events, %d models" % (n, mm))
+    if n < len(v) or n < len(t):
+        show = lambda e: "end" if e is None else ("clause " if e[0] == "c" else "model + ") + e[1]
+        print("first difference at event %d:" % (n + 1))
+        print("  vampire: %s" % show(v[n] if n < len(v) else None))
+        print("  thvm:    %s" % show(t[n] if n < len(t) else None))
+
+
+def main():
+    if sys.argv[1] == "--compare":
+        compare(sys.argv[2], sys.argv[3], dict(a.split("=", 1) for a in sys.argv[4:]))
+        return
+    print("\n".join(stream(sys.argv[1], dict(a.split("=", 1) for a in sys.argv[2:]))))
 
 
 if __name__ == "__main__":
