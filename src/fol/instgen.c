@@ -148,6 +148,8 @@ typedef struct FolIg {
   u32        uf_cap;
   u32       *kb;               // key scratch
   u32        kb_cap;
+  u64       *seen;             // fingerprints of the pairs unified, the instances made
+  u32        seen_cap, seen_n;
   CdclLit   *lb;               // clause scratch
   u32        lb_cap;
   double     lits;             // literals of S
@@ -849,12 +851,121 @@ static u32 ig_inst(FolIg *g, u32 c, u32 base, u32 *out) {
   return nv;
 }
 
+#define IG_SEEN_MAX (1u << 23)
+
+// Whether the fingerprint h (odd) was seen before, recording it.  Past
+// IG_SEEN_MAX it records nothing more and reports nothing seen.
+static int ig_seen(FolIg *g, u64 h) {
+  if (2u * ((u64)g->seen_n + 1u) > g->seen_cap) {
+    if (g->seen_cap >= IG_SEEN_MAX) {
+      return 0;
+    }
+    u32 ncap = (g->seen_cap == 0u) ? 4096u : 2u * g->seen_cap;
+    u64 *nt = (u64 *)calloc(ncap, sizeof(u64));
+    if (nt == NULL) {
+      return 0;
+    }
+    for (u32 i = 0; i < g->seen_cap; i++) {
+      u64 x = g->seen[i];
+      if (x != 0u) {
+        u32 s = (u32)(x >> 17) & (ncap - 1u);
+        while (nt[s] != 0u) {
+          s = (s + 1u) & (ncap - 1u);
+        }
+        nt[s] = x;
+      }
+    }
+    free(g->seen);
+    g->seen     = nt;
+    g->seen_cap = ncap;
+  }
+  for (u32 s = (u32)(h >> 17) & (g->seen_cap - 1u);; s = (s + 1u) & (g->seen_cap - 1u)) {
+    if (g->seen[s] == h) {
+      return 1;
+    }
+    if (g->seen[s] == 0u) {
+      g->seen[s] = h;
+      g->seen_n++;
+      return 0;
+    }
+  }
+}
+
+static u64 ig_mix(u64 h) {
+  h ^= h >> 33;
+  h *= 0xff51afd7ed558ccdull;
+  h ^= h >> 33;
+  h *= 0xc4ceb9fe1a85ec53ull;
+  h ^= h >> 33;
+  return h | 1u;
+}
+
+// Whether the pair of c's literal sc and d's literal sd (d's equation
+// mirrored when flip) was unified before, recording it: its instances are
+// in S already.  A fingerprint collision only skips a pair, which costs
+// completeness, never soundness (Inst-Gen claims no model).
+static int ig_tried(FolIg *g, u32 c, u32 sc, u32 d, u32 sd, int flip) {
+  if (c > d) {
+    u32 t = c;
+    c = d;
+    d = t;
+    t = sc;
+    sc = sd;
+    sd = t;
+  }
+  u64 h = (((u64)c << 32) | d) * 0x9E3779B97F4A7C15ull;
+  h ^= (((u64)sc << 33) | ((u64)sd << 1) | (u64)(flip != 0)) * 0xC2B2AE3D27D4EB4Full;
+  return ig_seen(g, ig_mix(h));
+}
+
+// The fingerprint of the instance of c (its variables from base on) under
+// the unifier: each variable's image, a constant or its class's rank among
+// c's variables.  Every variable of c occurs in it, so the image fixes the
+// instance up to renaming at nv words where the instance has nargs.  0
+// when the instance is c itself.
+static u64 ig_inst_key(FolIg *g, u32 c, u32 base) {
+  u32 nv = g->cl[c].nv;
+  for (u32 x = 0; x < nv; x++) {
+    g->um[ig_find(g, x + base)] = IG_NONE;
+  }
+  u64 h = ((u64)c + 1u) * 0x9E3779B97F4A7C15ull;
+  u32 k = 0u;
+  for (u32 x = 0; x < nv; x++) {
+    u32 r = ig_find(g, x + base);
+    u32 v = g->uc[r];
+    if (v == IG_NONE) {
+      if (g->um[r] == IG_NONE) {
+        g->um[r] = k++;
+      }
+      v = g->um[r] | IG_VAR;
+    }
+    h = (h ^ v) * 0x100000001b3ull;
+  }
+  return (k == nv) ? 0u : ig_mix(h);
+}
+
 // Unify the selected literals of c and d (renamed apart, the equation of
 // d mirrored when flip) and add both instances.  New clauses counted in
 // *added; 0 when memory or the budget ran out.
 static int ig_pair(FolIg *g, u32 c, u32 d, int flip, u32 *added) {
   const IgCl *cc = &g->cl[c];
   const IgCl *dc = &g->cl[d];
+  {
+    // Two different constants at one position: no unifier.
+    u32 pl = g->tl[g->tm[cc->t].lit + cc->sel] >> 1;
+    u32 n  = g->pred[pl].arity;
+    const u32 *xa = ig_cargs(g, c) + ig_lit_off(g, cc->t, cc->sel);
+    const u32 *ya = ig_cargs(g, d) + ig_lit_off(g, dc->t, dc->sel);
+    for (u32 j = 0; j < n; j++) {
+      u32 x = xa[j], y = ya[flip ? (n - 1u - j) : j];
+      if (!((x | y) & IG_VAR) && x != y) {
+        return 1;
+      }
+    }
+    if (ig_tried(g, c, cc->sel, d, dc->sel, flip)) {
+      return 1;
+    }
+  }
   u32 nvc = cc->nv, nvd = dc->nv;
   u32 tot = nvc + nvd;
   if (tot + 1u > g->uf_cap) {
@@ -884,6 +995,15 @@ static int ig_pair(FolIg *g, u32 c, u32 d, int flip, u32 *added) {
       return 1;
     }
   }
+  // An instance made before (clauses with many literals over a few
+  // variables repeat theirs across partners) is not rebuilt.
+  u64 kc = ig_inst_key(g, c, 0u);
+  u64 kd = ig_inst_key(g, d, nvc);
+  int newc = kc != 0u && !ig_seen(g, kc);
+  int newd = kd != 0u && !ig_seen(g, kd);
+  if (!newc && !newd) {
+    return 1;
+  }
   u32 tc = cc->t, td = dc->t;
   u32 nc = g->tm[tc].nargs, nd = g->tm[td].nargs;
   if (!ig_grow32((void **)&g->kb, &g->kb_cap, (u64)nc + nd + 2u, sizeof(u32))) {
@@ -891,8 +1011,8 @@ static int ig_pair(FolIg *g, u32 c, u32 d, int flip, u32 *added) {
   }
   u32 *ic = g->kb;
   u32 *id = g->kb + nc + 1u;
-  u32 vc = ig_inst(g, c, 0u, ic);
-  u32 vd = ig_inst(g, d, nvc, id);
+  u32 vc = newc ? ig_inst(g, c, 0u, ic) : IG_NONE;
+  u32 vd = newd ? ig_inst(g, d, nvc, id) : IG_NONE;
   // ig_add may move kb: copy the instances out first.
   u32 *buf = (u32 *)malloc(((size_t)nc + nd + 2u) * sizeof(u32));
   if (buf == NULL) {
@@ -1997,6 +2117,7 @@ static void fol_ig_free(FolIg *g) {
   free(g->lb);
   free(g->core);
   free(g->ax_sub);
+  free(g->seen);
   free(g->pfact);
   free(g->pnfact);
   free(g->pfacts);

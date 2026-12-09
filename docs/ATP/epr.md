@@ -31,7 +31,12 @@ variable in the CDCL solver of `src/cdcl/`) and one solver:
   unsatisfiable abstraction refutes the input, since every clause is an
   instance of an input clause. Between solves the model extends over the
   atoms of the new instances while each has a true literal, so the solver
-  runs again only when an instance is false in the model. A round that adds
+  runs again only when an instance is false in the model. A pair of
+  selected literals is unified once, and an instance made before is not
+  rebuilt: a 64-bit fingerprint names each pair, and each instance by its
+  variables' images (a few dozen words, where a SYN8xx clause has some 1700
+  arguments). A collision only skips work, so it costs completeness, never
+  soundness: a saturation claims nothing. A round that adds
   nothing saturates the set: the input is satisfiable, but the
   abstraction's model is not a model of it, so the lane claims nothing from
   a saturation.
@@ -115,8 +120,11 @@ lane undecided.
   problems, of predicates of arity 40 and more): Inst-Gen saturates some
   of them, but a saturation is not a checked model.
 * Problems where Inst-Gen progresses slowly: the MSC015 problems (one
-  instance per round), and the SYN8xx and SYO58x refutations, whose rounds
-  take a third of a second to a second each. Superposition decides these.
+  instance per round), the PLA031 planning problems (one 9-ary state
+  predicate, whose reachable states a round extends by one step:
+  PLA031-1.004 takes 48 s alone), and the SYN8xx and SYO58x refutations,
+  whose rounds take a third of a second to a second each. Superposition
+  decides most of these.
 * Ground instances too hard for the solver within the wall: the
   pigeonhole SYN914-1, and HWV077-1 and HWV083-1, whose first solve does
   not end.
