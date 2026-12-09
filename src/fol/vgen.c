@@ -67,6 +67,9 @@ typedef struct CnfVgenS {
   u8         *in;                // in the generating indices
   FolClause **cl;                // the clause it was indexed as
   u64         next, cur;
+  u32         act, cidx, cur_cidx, misc;   // see cnf_vgen_consider_raw
+  u32         snap_n;  u8 snap_ok;         // the conclusion cnf_consider got
+  FolLit      snap[FOL_MAX_LITS];
   CnfVgTid   *tid;   u32 tid_cap, tid_n, tid_next;
   VtEnt      *hit;   u32 n_hit, cap_hit;
   Term       *tbuf;  u32 n_tbuf, cap_tbuf;
@@ -187,17 +190,53 @@ static u8 cnf_vgen_older(const CnfState *s, u32 a, u32 b) {
   return (vg->num[a] != vg->num[b]) ? (vg->num[a] < vg->num[b]) : (a < b);
 }
 
-// cnf_consider's entry: a new clause takes the next number; one this
-// file built keeps its variable numbering.
+// Numbers.  Vampire numbers a clause when it is built: an input in
+// reading order, a given's conclusions in generation order, and a clause
+// that forward simplification replaces after all of them, the replacement
+// taking the next number when the replaced clause is simplified
+// (SaturationAlgorithm::newClausesToUnprocessed pops the new clauses off a
+// stack, so the last conclusion is simplified first).  Only their order
+// matters here, so a number is the key
+//   (activation, kind, index): kind 0 a conclusion, index its place in
+//   the activation; kind 1 a replaced conclusion, index reversed; kind 3
+//   a clause made outside the generating rules;
+// an input is numbered before any activation.
+#define CNF_VG_ACT(a)   ((u64)(a) << 40)
+#define CNF_VG_KIND(k)  ((u64)(k) << 32)
+
+// cnf_consider's entry: a new clause takes its number; one this file
+// built keeps its variable numbering.
 static u8 cnf_vgen_consider_raw(CnfState *s) {
   CnfVgen *vg = s->vgen;
   if (vg == NULL) {
     return 0u;
   }
-  vg->cur = ++vg->next;
   u8 raw = vg->raw;
   vg->raw = 0u;
+  if (raw) {
+    vg->cur_cidx = ++vg->cidx;
+    vg->cur = CNF_VG_ACT(vg->act) | vg->cur_cidx;
+  } else {
+    vg->snap_ok = 0u;
+    vg->cur = (vg->act == 0u) ? ++vg->next : (CNF_VG_ACT(vg->act) | CNF_VG_KIND(3u) | ++vg->misc);
+  }
   return raw;
+}
+
+// Did forward simplification replace the conclusion cnf_consider got?
+static u8 cnf_vg_replaced(const CnfVgen *vg, const FolClause *c) {
+  if (!vg->snap_ok) {
+    return 0u;
+  }
+  if (c->n_lits != vg->snap_n) {
+    return 1u;
+  }
+  for (u32 i = 0; i < c->n_lits; i++) {
+    if (c->lits[i].atom != vg->snap[i].atom || c->lits[i].sign != vg->snap[i].sign) {
+      return 1u;
+    }
+  }
+  return 0u;
 }
 
 // --- term age (TermSharing ids) ---------------------------------------
@@ -296,10 +335,18 @@ static void cnf_vgen_on_add(CnfState *s, u32 id) {
   if (vg == NULL || !cnf_vg_grow(vg, id + 1u)) {
     return;
   }
-  vg->num[id] = vg->cur ? vg->cur : ++vg->next;
-  vg->cur = 0u;
-  vg->in[id] = 0u;
   FolClause *c = s->clauses[id];
+  if (vg->cur == 0u) {
+    vg->num[id] = (vg->act == 0u) ? ++vg->next
+                                  : (CNF_VG_ACT(vg->act) | CNF_VG_KIND(3u) | ++vg->misc);
+  } else if (cnf_vg_replaced(vg, c)) {
+    vg->num[id] = CNF_VG_ACT(vg->act) | CNF_VG_KIND(1u) | (0xFFFFFFFFu - vg->cur_cidx);
+  } else {
+    vg->num[id] = vg->cur;
+  }
+  vg->cur = 0u;
+  vg->snap_ok = 0u;
+  vg->in[id] = 0u;
   for (u32 i = 0; i < c->n_lits; i++) {
     Term at = c->lits[i].atom;
     if (term_tag(at) != TAG_CTR) {
@@ -995,8 +1042,14 @@ static void cnf_vg_emit(CnfState *s, FolClause *r, FolInference rule, u32 pa, u3
   CnfVgen *vg = s->vgen;
   if (r != NULL) {
     vg->raw = 1u;
+    vg->snap_n = r->n_lits;
+    for (u32 i = 0; i < r->n_lits; i++) {
+      vg->snap[i] = r->lits[i];
+    }
+    vg->snap_ok = 1u;
     cnf_consider(s, r, rule, pa, pb);
     vg->raw = 0u;
+    vg->snap_ok = 0u;
     cnf_reclaim_consider(s, m.n0, m.mark, m.gc, m.kbo);
   } else {
     cnf_reclaim(m.mark, m.gc, m.kbo);
@@ -1408,6 +1461,8 @@ static void cnf_vgen_generate(CnfState *s, u32 g) {
   vg->generating = 1u;
   vg->n_post = 0u;
   vg->cur = 0u;
+  vg->act++;
+  vg->cidx = 0u;
   cnf_vg_resolution(s, vg, g, gc);
   if (s->status == ATP_RUNNING) {
     cnf_vg_factoring(s, vg, g, gc);

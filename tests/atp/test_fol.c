@@ -3532,7 +3532,8 @@ int main(void) {
     // of the vtree test, each in a clause with its own marker r_k, activate
     // in that order; the given ~sum(X0,X1,X2) | q(X0,X1,X2) resolves with
     // them in substitution-tree order (Vampire's 6, 18, 1, 3, 5, 17, 23)
-    // and the conclusions are numbered as they are built.
+    // and the conclusions of the first activation are numbered as they are
+    // built.
     enum { F_ADD = 60u, F_AI = 62u, F_MI = 63u, F_INV = 64u,
            F_X = 65u, F_Y = 66u, F_Z = 67u, P_SUM = 70u, P_Q3 = 71u, P_R0 = 72u };
     CnfState *s = cnf_init(64);
@@ -3578,7 +3579,7 @@ int main(void) {
         has |= (term_tag(a) == TAG_CTR && term_ext(a) == P_R0 + want[i]);
       }
       CHECK(has);
-      CHECK_EQ(s->vgen->num[8u + i], (u64)(9u + i));
+      CHECK_EQ(s->vgen->num[8u + i], ((u64)1u << 40) | (u64)(i + 1u));
     }
     cnf_free(s);
   }
@@ -3605,7 +3606,7 @@ int main(void) {
       g->lits[1] = (FolLit){ .atom = pred1(P_Q, v(0)), .sign = 0 };
       CHECK_EQ(cnf_add_clause(s, g), 2);
       CHECK_EQ(cnf_step(s), ATP_RUNNING);
-      made[prc] = s->vgen->next;
+      made[prc] = s->vgen->cidx;
       cnf_free(s);
     }
     CHECK_EQ(made[0], made[1] + 1u);
