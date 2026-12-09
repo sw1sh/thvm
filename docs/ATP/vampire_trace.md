@@ -59,7 +59,13 @@ Vampire's `AWPassiveClauseContainer`
   age queue by (age, weight, input type, number); a negated conjecture's
   descendants come before an assumption's, before an axiom's.
 - Ages: a generating inference gets the oldest parent's age plus one; a
-  demodulated clause keeps its own (`Kernel/Inference.cpp`).
+  simplification's conclusion keeps the age of the clause it simplified
+  (`Kernel/Inference.cpp`, `SimplifyingInference1` and `2`): the
+  rewritten clause's under demodulation, under subsumption resolution
+  the age of the clause that loses the literal, under trivial inequality
+  removal, destructive equality resolution and condensation the
+  simplified clause's, through a chain of them the generating
+  conclusion's.
 
 ## Vampire's literal ordering
 
