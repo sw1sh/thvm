@@ -259,8 +259,9 @@ in 30 s runs of the whole lane on one core, the lane takes SYN485-1 in
 `--fof-sup-only=NAME`
 runs one attempt with the whole slice, and `--fof-sup-only=env` one the
 `--fol-*` knobs configure, for tuning; `vamp`, `tfa` (the Vampire `tha=off`
-slices for arithmetic, `FOF_SUP_TFA_NOAX`) and `epr` run a whole list
-with its shares. The rest of the list (large SInE
+slices for arithmetic, `FOF_SUP_TFA_NOAX`), `tfa-ax2` and `tfa-nat` (the
+TFA stage lists of [typed_first_order.md](typed_first_order.md)) and `epr`
+run a whole list with its shares. The rest of the list (large SInE
 cones of 5k-50k clauses, and runs that fill the term heap with a million
 passive clauses in 10 s) needs what Vampire has and this engine lacks:
 the limited-resource strategy tuned to the run and a faster inner loop.

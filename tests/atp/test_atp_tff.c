@@ -1547,6 +1547,23 @@ static void test_tfa_recursive_lpo(void) {
         "vamp-lpo-n10 alone proves tfa/recursive.p within 3 s");
 }
 
+// The TFA stage lists name attempts of FOF_SUP_VAMP and FOF_SUP_TFA_NOAX;
+// a renamed attempt would drop out of its stage without a trace.
+static void test_tfa_stage_picks(void) {
+  FofPpCfg out[4];
+  size_t n = fof_sup_picks(FOF_SUP_TFA_AX2, sizeof FOF_SUP_TFA_AX2 / sizeof FOF_SUP_TFA_AX2[0], out);
+  check(n == sizeof FOF_SUP_TFA_AX2 / sizeof FOF_SUP_TFA_AX2[0], "tfa stage picks",
+        "every attempt of the no-axiom stage list resolves");
+  check(n > 0 && strcmp(out[0].name, FOF_SUP_TFA_AX2[0].name) == 0 &&
+        out[0].share == FOF_SUP_TFA_AX2[0].share && out[0].lpo == 1,
+        "tfa stage picks", "a pick keeps the attempt's settings and takes the pick's share");
+  n = fof_sup_picks(FOF_SUP_TFA_NAT, sizeof FOF_SUP_TFA_NAT / sizeof FOF_SUP_TFA_NAT[0], out);
+  check(n == sizeof FOF_SUP_TFA_NAT / sizeof FOF_SUP_TFA_NAT[0], "tfa stage picks",
+        "every attempt of the native-guard stage list resolves");
+  FofPick bad = {"no-such-attempt", 1.0};
+  check(fof_sup_picks(&bad, 1u, out) == 0u, "tfa stage picks", "an unknown name picks nothing");
+}
+
 // A $real numeral prints as a decimal when one of at most 60 digits
 // holds it; the search can compute others (1/3, 1/2^100), which have no
 // text, so a proof that names them keeps its untyped form.
@@ -1597,6 +1614,7 @@ int main(int argc, char **argv) {
   test_clausal_tgt();
   test_real_numeral_text();
   test_tfa_recursive_lpo();
+  test_tfa_stage_picks();
   printf("test_atp_tff: %d checks, %d failed\n", g_checks, g_fails);
   return g_fails != 0;
 }

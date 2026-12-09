@@ -4010,6 +4010,44 @@ static const FofPpCfg FOF_SUP_TFA_NOAX[] = {
    .discount = 1, .lpo = 1, .fsr = 1, .der = 1,
    .awr_age = 16, .awr_wt = 1, .goal_tier = -1, .sine = 512, .share = 0.18},
 };
+// TFA stage lists, by attempt name with their shares of the stage: the
+// attempts of FOF_SUP_VAMP and FOF_SUP_TFA_NOAX that a per-attempt sweep of
+// the TFA problems found strongest on each encoding, where the full lists
+// give them too short a slice (docs/ATP/typed_first_order.md).
+typedef struct {
+  const char *name;
+  double      share;
+} FofPick;
+static const FofPick FOF_SUP_TFA_AX2[] = {   // --tfa-axioms=2
+  {"vamp-lpo-sac", 0.4}, {"vamp-lpo-rev", 0.3}, {"vamp-sos", 0.3},
+};
+static const FofPick FOF_SUP_TFA_NAT[] = {   // --tff-guards=2 --tfa-axioms=1
+  {"tfa-lpo-sos", 0.35}, {"vamp-lpo-sac", 0.35}, {"tfa-lpo", 0.30},
+};
+
+// The picked attempts in order, each with its pick's share; out holds n.
+static size_t fof_sup_picks(const FofPick *picks, size_t n, FofPpCfg *out) {
+  const FofPpCfg *lists[2] = {FOF_SUP_VAMP, FOF_SUP_TFA_NOAX};
+  size_t sizes[2] = {sizeof FOF_SUP_VAMP / sizeof FOF_SUP_VAMP[0],
+                     sizeof FOF_SUP_TFA_NOAX / sizeof FOF_SUP_TFA_NOAX[0]};
+  size_t m = 0;
+  for (size_t i = 0; i < n; i++) {
+    const FofPpCfg *hit = NULL;
+    for (size_t l = 0; l < 2u && hit == NULL; l++) {
+      for (size_t k = 0; k < sizes[l] && hit == NULL; k++) {
+        if (strcmp(lists[l][k].name, picks[i].name) == 0) {
+          hit = &lists[l][k];
+        }
+      }
+    }
+    if (hit != NULL) {
+      out[m] = *hit;
+      out[m].share = picks[i].share;
+      m++;
+    }
+  }
+  return m;
+}
 // Dedicated EPR / ground schedule matching Vampire 5.0.1 CASC EPR slices.
 static const FofPpCfg FOF_SUP_EPR[] = {
   {.name = "epr-n10", .select = CNF_SELECT_NEG_EQ_LARGEST, .avatar = 1, .sup = 1,
@@ -4184,6 +4222,7 @@ static int fof_sup_run(FolClause **cls, const u8 *ccnj, int ncl) {
   const FofPpCfg *sched = FOF_SUP_SCHEDULE;
   int n = (int)(sizeof FOF_SUP_SCHEDULE / sizeof FOF_SUP_SCHEDULE[0]);
   int is_vamp = 0;
+  FofPpCfg picked[4];
   if (is_vamp_sine) {
     sched = FOF_SUP_VAMP_SINE;
     n = (int)(sizeof FOF_SUP_VAMP_SINE / sizeof FOF_SUP_VAMP_SINE[0]);
@@ -4202,6 +4241,13 @@ static int fof_sup_run(FolClause **cls, const u8 *ccnj, int ncl) {
   } else if (only != NULL && strcmp(only, "tfa") == 0) {
     sched = FOF_SUP_TFA_NOAX;
     n = (int)(sizeof FOF_SUP_TFA_NOAX / sizeof FOF_SUP_TFA_NOAX[0]);
+    only = NULL;
+    is_vamp = 1;
+  } else if (only != NULL && (strcmp(only, "tfa-ax2") == 0 || strcmp(only, "tfa-nat") == 0)) {
+    n = only[4] == 'n'
+        ? (int)fof_sup_picks(FOF_SUP_TFA_NAT, sizeof FOF_SUP_TFA_NAT / sizeof FOF_SUP_TFA_NAT[0], picked)
+        : (int)fof_sup_picks(FOF_SUP_TFA_AX2, sizeof FOF_SUP_TFA_AX2 / sizeof FOF_SUP_TFA_AX2[0], picked);
+    sched = picked;
     only = NULL;
     is_vamp = 1;
   } else if (only != NULL && strncmp(only, "tfa-", 4) == 0) {

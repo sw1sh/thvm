@@ -40,6 +40,24 @@ If the front end leaves an open problem, the clausal pre-pass and
 superposition configurations run in sequence over one clausification.
 Each attempt gets a deadline within the call's wall time.
 
+A TFA problem is clausified three times in turn, once per encoding of its
+arithmetic (item 5 of [Arithmetic (TFA)](#arithmetic-tfa)):
+
+| Encoding | Attempts, in order (share of the wall) |
+| --- | --- |
+| all theory axioms (`--tfa-axioms=0`) | `FOF_SUP_VAMP` (30%), `sup-unfold` (3%), the pre-pass (3%) |
+| no axioms (`--tfa-axioms=2`, Vampire's `tha=off`) | `FOF_SUP_TFA_NOAX` (18%), `sup-noax` (8%), `FOF_SUP_TFA_AX2` (10%) |
+| order and successor axioms, native sort guards (`--tfa-axioms=1 --tff-guards=2`) | `FOF_SUP_TFA_NAT` (10%), `FOF_SUP_VAMP` (the rest) |
+
+`FOF_SUP_TFA_AX2` and `FOF_SUP_TFA_NAT` (`tools/atp_cli/fof_split.c`) name
+the attempts of the longer lists that a per-attempt sweep of the TFA
+problems (each attempt alone for 5 s, on each encoding) found strongest on
+that encoding but slotted too short or too late there: the LPO attempts
+`vamp-lpo-sac`, `vamp-lpo-rev`, `tfa-lpo-sos` and `tfa-lpo` (and `vamp-sos`).
+They prove ITP390_1, SYO523_1, NUM858_1 and ARI184_1 in under a second of
+their own, where the long lists reached them after 10 s or not within 15 s.
+FindProof selects them with `--fof-sup-only=tfa-ax2` and `tfa-nat`.
+
 The solver uses a private term heap and owns its transient allocations.
 The LibraryLink entry releases them on success, malformed input, resource
 exhaustion and deadline expiry. Wolfram Language decodes the status and

@@ -1054,19 +1054,21 @@ static const char *tptp_solve(const char *text, double deadline, TptpSolveOption
   // --- 3. TFA portfolio (CDCL(T) already ran; full axioms -> tha=off -> order-only+native) ---
   if (is_tfa && use_portfolio) {
     embedded_free(pre);
+    FofPpCfg picks[4];
+    size_t n_picks;
     r = tptp_run_cfg_list(clauses, goals, count, FOF_SUP_VAMP,
                           sizeof FOF_SUP_VAMP / sizeof FOF_SUP_VAMP[0],
-                          0.34 * wall, deadline, options, heap_base);
+                          0.30 * wall, deadline, options, heap_base);
     if (r != 0) {
       return tptp_status_from_r(r);
     }
     r = tptp_run_cfg(clauses, goals, count, &TPTP_CFG_UNFOLD,
-                     cli_wall_now() + 0.04 * wall, deadline, options, heap_base);
+                     cli_wall_now() + 0.03 * wall, deadline, options, heap_base);
     if (r != 0) {
       return tptp_status_from_r(r);
     }
     r = tptp_run_cfg(clauses, goals, count, &FOF_PREPASS,
-                     cli_wall_now() + 0.04 * wall, deadline, options, heap_base);
+                     cli_wall_now() + 0.03 * wall, deadline, options, heap_base);
     if (r != 0) {
       return tptp_status_from_r(r);
     }
@@ -1079,17 +1081,18 @@ static const char *tptp_solve(const char *text, double deadline, TptpSolveOption
         embedded_free(pre);
         r = tptp_run_cfg_list(clauses, goals, count, FOF_SUP_TFA_NOAX,
                               sizeof FOF_SUP_TFA_NOAX / sizeof FOF_SUP_TFA_NOAX[0],
-                              0.20 * wall, deadline, options, heap_base);
+                              0.18 * wall, deadline, options, heap_base);
         if (r != 0) {
           return tptp_status_from_r(r);
         }
         r = tptp_run_cfg(clauses, goals, count, &TPTP_CFG_NOAX,
-                         cli_wall_now() + 0.05 * wall, deadline, options, heap_base);
+                         cli_wall_now() + 0.08 * wall, deadline, options, heap_base);
         if (r != 0) {
           return tptp_status_from_r(r);
         }
-        r = tptp_run_cfg_list(clauses, goals, count, FOF_SUP_VAMP,
-                              sizeof FOF_SUP_VAMP / sizeof FOF_SUP_VAMP[0],
+        n_picks = fof_sup_picks(FOF_SUP_TFA_AX2, sizeof FOF_SUP_TFA_AX2 / sizeof FOF_SUP_TFA_AX2[0],
+                                picks);
+        r = tptp_run_cfg_list(clauses, goals, count, picks, n_picks,
                               0.10 * wall, deadline, options, heap_base);
         if (r != 0) {
           return tptp_status_from_r(r);
@@ -1105,6 +1108,13 @@ static const char *tptp_solve(const char *text, double deadline, TptpSolveOption
                           &pre, &clauses, &goals, &count, &early)) {
         heap_base = HEAP_NEXT;
         embedded_free(pre);
+        n_picks = fof_sup_picks(FOF_SUP_TFA_NAT, sizeof FOF_SUP_TFA_NAT / sizeof FOF_SUP_TFA_NAT[0],
+                                picks);
+        r = tptp_run_cfg_list(clauses, goals, count, picks, n_picks,
+                              0.10 * wall, deadline, options, heap_base);
+        if (r != 0) {
+          return tptp_status_from_r(r);
+        }
         r = tptp_run_cfg_list(clauses, goals, count, FOF_SUP_VAMP,
                               sizeof FOF_SUP_VAMP / sizeof FOF_SUP_VAMP[0],
                               deadline - cli_wall_now(), deadline, options, heap_base);
