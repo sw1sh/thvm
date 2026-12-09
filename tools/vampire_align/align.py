@@ -112,12 +112,38 @@ def lit_local(lit):
     return lit_str(lit, {}), lit
 
 
+def orientations(lit):
+    """An equation whose sides differ only in their variables reads either way
+    round; any other literal has the orientation lit_local gave it."""
+    neg, kind, args = lit
+    if kind == "=" and lit_str(lit, {}) == lit_str((neg, kind, (args[1], args[0])), {}):
+        return (lit, (neg, kind, (args[1], args[0])))
+    return (lit,)
+
+
 def canon(lits):
+    """Literals sorted by their variable-blind key, variables renamed in order
+    of first occurrence; among literals of one key the next is the one that
+    prints smallest under the renaming so far, so variants of a clause print
+    alike whatever their literal order."""
     if not lits:
         return "$false"
     keyed = sorted((lit_local(l) for l in lits), key=lambda kl: kl[0])
     ren = {}
-    return " | ".join(lit_str(l, ren) for _, l in keyed)
+    out = []
+    i = 0
+    while i < len(keyed):
+        j = i
+        while j < len(keyed) and keyed[j][0] == keyed[i][0]:
+            j += 1
+        group = [l for _, l in keyed[i:j]]
+        while group:
+            best = min(((lit_str(o, dict(ren)), g, o) for g, l in enumerate(group)
+                        for o in orientations(l)))
+            group.pop(best[1])
+            out.append(lit_str(best[2], ren))
+        i = j
+    return " | ".join(out)
 
 
 def split_clause(body):
@@ -153,12 +179,19 @@ def parse_extras(x):
 
 
 def read_trace(path):
+    """The activations of the trace's last saturation run: thvm numbers its
+    activations, and a run that starts over (the SInE cone's retry on the
+    whole set, a later schedule attempt) restarts at 1."""
     out = []
+    runs = 0
     with open(path, errors="replace") as f:
         for line in f:
             m = LINE.match(line.rstrip("\n"))
             if not m:
                 continue
+            if m.group(1) == "TG" and m.group(2) == "1":
+                out = []
+                runs += 1
             body, guards, inf, extras = split_clause(m.group(3))
             if body == "$false":
                 lits = []
@@ -175,6 +208,8 @@ def read_trace(path):
                 "inf": inf,
                 "extra": ex,
             })
+    if runs > 1:
+        print(f"{path}: {runs} saturation runs, aligning the last", file=sys.stderr)
     return out
 
 
