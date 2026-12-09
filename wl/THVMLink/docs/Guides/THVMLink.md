@@ -7,7 +7,7 @@ Paclet: WolframInstitute/THVMLink
 URI: WolframInstitute/THVMLink/guide/THVMLink
 Description: Lambda terms and their reduction as interaction nets, lazy tensor graphs compiled to kernels, gradients, memory plans, runtime snapshots and equational theorem proving
 Keywords: [interaction net, lambda calculus, superposition, reduction, tensor, lazy graph, kernel, automatic differentiation, gradient, training, memory plan, snapshot, theorem proving, equational logic]
-RelatedTutorials: [Overview, Tensors, Train, Gpt2, ATP, AtpMethods, CASCBenchmarks, Disproof, FindReplacePath, TPTPImport, Waldmeister, SMT, GnnGuidance]
+RelatedTutorials: [Overview, Tensors, Train, Gpt2, ATP, AtpMethods, CASCBenchmarks, Disproof, FindReplacePath, TPTPImport, Waldmeister, SMT, GnnGuidance, FormalKernels]
 Links: ["[thvm source repository](https://github.com/sw1sh/thvm)", "[Neural Networks](https://reference.wolfram.com/language/guide/NeuralNetworks.html)", "[Theorem Proving](https://reference.wolfram.com/language/guide/TheoremProving.html)"]
 ---
 
@@ -98,6 +98,7 @@ THVMLink computes with `thvm`, a runtime that evaluates programs by rewriting an
 - `TKernel` a scheduled kernel as an object with properties
 - `TKernelSource` the C or Metal source code of a kernel
 - `TKernelFlops` an estimate of the arithmetic operations in one dispatch of a kernel
+- `TIndexCertificate` the rewrites of index arithmetic made while scheduling, each with the rule that justifies it
 - `TKernelProposed` candidate optimizations of the loop schedule of a kernel
 - `TKernelApplyOpt` apply an optimization to the loop schedule of a kernel
 - `TKernelCount` the number of entries in the kernel table of the runtime
