@@ -10,6 +10,10 @@ static void pr_die(const PrProblem *pr, const char *why, const char *at) {
 
 #define TP_COMPLETION_QUEUE_CAP 200000u
 #define TP_COMPLETION_RSS_GROWTH (512LL << 20)
+// Trace cap of a lane run: the search records to the default cap
+// (ATP_MAX_TRACE) only, and a proof needs the lineage of every rule, so a
+// lane raises the cap as FindProof --proof does (tools/atp_cli/main.c).
+#define TP_COMPLETION_TRACE_CAP 16777216u
 
 typedef struct {
   u32 steps;
@@ -144,6 +148,11 @@ static struct {
 static int tptp_completion_poll(void) {
   if ((g_tptp_completion.polls++ & 0x3ffu) == 0u && g_tptp_completion.rss_base > 0) {
     long long rss = thvm_atp_live_rss_bytes();
+    // Proof-only trace entries (past the default cap) do not count, as in
+    // the engine's own guard.
+    if (g_tptp_completion.state != NULL) {
+      rss -= (long long)g_tptp_completion.state->trace_x_bytes;
+    }
     if (rss > g_tptp_completion.rss_base + TP_COMPLETION_RSS_GROWTH) {
       g_tptp_completion.exhausted = 1;
     }
@@ -379,6 +388,11 @@ static const char *tptp_ueq_run_lane_inner(int pure_ueq, FolClause **clauses,
     return "ResourceOut";
   }
   state->trace_pack = 1u;
+  // Entries past the default cap are proof-only: the search treats them as
+  // absent, so the raised cap leaves the search as it was.
+  if (state->t_max < TP_COMPLETION_TRACE_CAP) {
+    state->t_max = TP_COMPLETION_TRACE_CAP;
+  }
   if (lane->preset_wm) {
     tptp_ueq_apply_wm(state, pr);
   }
@@ -485,9 +499,18 @@ static const char *tptp_ueq_run_lane_inner(int pure_ueq, FolClause **clauses,
   if (lane->use_lpo) {
     thvm_atp_arm_lpo_wall(cap_sec);
   }
+  // The trace id of each fresh symbol's definition, for the proof's fold
+  // steps (cli_def_trace_of), recorded at the feed as the bench does.
+  for (u32 i = 0; i < PR_MAX_SYMS; i++) {
+    pr->sym_def_trace[i] = ATP_TRACE_NONE;
+  }
   for (u32 i = 0; i < pr->n_eqns; i++) {
     cli_fe_check("completion axiom intake");
+    u32 nt0 = state->n_trace;
     thvm_atp_add_equation(state, pr->eq_l[i], pr->eq_r[i]);
+    if (pr->eq_def[i] >= PR_LABEL_BASE && state->n_trace > nt0) {
+      pr->sym_def_trace[pr->eq_def[i] - PR_LABEL_BASE] = nt0;
+    }
   }
   int goal_non_ground = !pr_flat_term_ground(pr->goal_l) || !pr_flat_term_ground(pr->goal_r);
   if (lane->use_mnf == 1u || (lane->preset_wm && !goal_non_ground && lane->use_mnf != 2u)) {
