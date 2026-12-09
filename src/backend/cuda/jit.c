@@ -785,6 +785,35 @@ fn int cuda_tc_tile_dispatch_shape(struct KernelEntry *ke, u32 *grid_x,
   return 1;
 }
 
+// A kernel's launch geometry.  When the lifted DAG carries per-axis OPT
+// axes (a LOCAL split from propose.c / the autotune sweep), the flat
+// output_numel shape cannot express the tg/tt block geometry the renderer
+// decodes -- derive (grid, block) from the DAG's axis types instead
+// (cuda_dag_dispatch_shape).  Otherwise the flat shape: total threads =
+// output_numel (one promoted output element per thread; the renderer's
+// `tid >= total` guard makes a slightly-over-sized grid safe).  A
+// scalar-output kernel (output_numel <= 1, e.g. a full reduce) launches a
+// single thread.
+fn void cuda_launch_shape(struct KernelEntry *ke, u32 *grid_x, u32 *block_x) {
+  if (cuda_tc_tile_dispatch_shape(ke, grid_x, block_x)) {
+    return;
+  }
+  if (cuda_dag_has_opt_axes(ke) && cuda_dag_dispatch_shape(ke, grid_x, block_x)) {
+    return;
+  }
+  u64 total = ke->output_numel;
+  if (total == 0) total = 1;
+  u32 block = 256;
+  if ((u64)block > total) {
+    // Round the block down to the nearest warp multiple that still
+    // covers `total`, never below 32 (warp granularity).
+    block = (u32)((total + 31) / 32 * 32);
+    if (block < 32) block = 32;
+  }
+  *block_x = block;
+  *grid_x  = (u32)((total + block - 1) / block);
+}
+
 // === Raw injected kernel (KernelEntry.custom_program) ================
 // Compile the caller-supplied CUDA-C source through the EXISTING nvrtc
 // + module-cache path (cuda_jit_compile: source-hash cache, on-disk PTX
@@ -1114,32 +1143,8 @@ fn int cuda_dispatch_kernel(struct KernelEntry *ke,
     args[1 + n_in + i] = &kvar_val[i];
   }
 
-  // Launch geometry.  When the lifted DAG carries per-axis OPT axes
-  // (a LOCAL split from propose.c / the autotune sweep), the flat
-  // output_numel shape cannot express the tg/tt block geometry the
-  // renderer decodes -- derive (grid, block) from the DAG's axis
-  // types instead (cuda_dag_dispatch_shape).  Otherwise fall back to
-  // the flat one-thread-per-output shape.
   u32 grid_x = 0, block_x = 0;
-  if (cuda_tc_tile_dispatch_shape(ke, &grid_x, &block_x)) {
-    // Tiled WMMA matmul: one block per output tile (see the function).
-  } else if (!(cuda_dag_has_opt_axes(ke)
-        && cuda_dag_dispatch_shape(ke, &grid_x, &block_x))) {
-    // Flat: total threads = output_numel (one promoted output element
-    // per thread; the renderer's `tid >= total` guard makes a
-    // slightly-over-sized grid safe).  A scalar-output kernel
-    // (output_numel <= 1, e.g. a full reduce) launches a single thread.
-    u64 total = ke->output_numel;
-    if (total == 0) total = 1;
-    block_x = 256;
-    if ((u64)block_x > total) {
-      // Round the block down to the nearest warp multiple that still
-      // covers `total`, never below 32 (warp granularity).
-      block_x = (u32)((total + 31) / 32 * 32);
-      if (block_x < 32) block_x = 32;
-    }
-    grid_x = (u32)((total + block_x - 1) / block_x);
-  }
+  cuda_launch_shape(ke, &grid_x, &block_x);
 
   int rc = cuda_jit_launch(func, grid_x, block_x, args);
   if (rc != 0 && getenv("THVM_CUDA_LAUNCH_TRACE")) {
