@@ -1,0 +1,458 @@
+(* IndexRules.wl - the integer index-simplifier rules of tinygrad and thvm, one
+   Association per rule.
+
+   A rule says: for all integers, "Hypotheses" imply LHS == RHS (or, when the
+   sides are comparisons, LHS <=> RHS); a rule with "Conclusion" instead states
+   a bound.  The expression keys are RuleDelayed, so nothing evaluates (x + 0
+   stays x + 0); IndexRulesCheck.wl reads them held.
+
+   Division: Quotient and Mod are floor division (tinygrad's FLOORDIV and
+   FLOORMOD, Python's // and %); cdiv and cmod are C truncation (thvm's
+   UOP_IDIV and UOP_IMOD, tinygrad's CDIV and CMOD).  iconst[e] is a constant
+   the simplifier folds on the host: thvm computes it in i64 and uop_iconst
+   truncates it to int32.  ceilq[a, b] is the exact ceiling of a/b; pyceil and
+   pyfloor are Python's math.ceil(a/b) and math.floor(a/b), through a double.
+   where[c, t, f] selects t when the integer c is nonzero; If takes a Boolean.
+   F and G are unknown functions.
+
+   A hypothesis restates what the code checks: a CONST's value, a vmin/vmax
+   bound (lo <= x <= hi, with the code's test on lo and hi), or thvm's
+   structural uop_term_nonneg (x >= 0).  A RANGE is 0 <= r < e.  "Constants"
+   names the independent CONST arguments, which the grid instances fix to
+   small values; a hypothesis v == expression then fixes a dependent one.
+
+   Sources: tinygrad commit 97da54b9d (tinygrad/uop/symbolic.py,
+   tinygrad/uop/divandmod.py, tinygrad/uop/ops.py) and src/uop/index_simplify.c. *)
+
+BeginPackage["IndexRules`"]
+
+$IndexRules::usage = "$IndexRules is the list of rule Associations."
+
+(* The heads the rules share with IndexRulesCheck.wl. *)
+{cdiv, cmod, iconst, ceilq, pyceil, pyfloor, where, F, G}
+
+Begin["`Private`"]
+
+tg = "tinygrad/uop/symbolic.py:"
+dm = "tinygrad/uop/divandmod.py:"
+ops = "tinygrad/uop/ops.py:"
+th = "src/uop/index_simplify.c:"
+
+$IndexRules = Join[
+    (* ---------------------------------------------------------------- tinygrad symbolic_simple *)
+    Map[Append[#, "Division" -> "Floor"] &, {
+        <|"ID" -> "tg.add0", "Source" -> tg <> "95", "LHS" :> x + 0, "RHS" :> x|>,
+        <|"ID" -> "tg.mul1", "Source" -> tg <> "96", "LHS" :> x * 1, "RHS" :> x|>,
+        <|"ID" -> "tg.xor0", "Source" -> tg <> "97", "LHS" :> BitXor[x, 0], "RHS" :> x|>,
+        <|"ID" -> "tg.divself", "Source" -> tg <> "98", "LHS" :> Quotient[x, x], "RHS" :> 1,
+            "Note" -> "x // x is undefined at x == 0; the rule defines it there (a refinement)"|>,
+        <|"ID" -> "tg.div1", "Source" -> tg <> "99", "LHS" :> Quotient[x, 1], "RHS" :> x|>,
+        <|"ID" -> "tg.divm1", "Source" -> tg <> "100", "LHS" :> Quotient[x, -1], "RHS" :> -x|>,
+        <|"ID" -> "tg.xorxy", "Source" -> tg <> "101", "LHS" :> BitXor[BitXor[x, y], y], "RHS" :> x|>,
+        <|"ID" -> "tg.modmod", "Source" -> tg <> "102", "LHS" :> Mod[Mod[x, y], y], "RHS" :> Mod[x, y]|>,
+        <|"ID" -> "tg.recomb1", "Source" -> tg <> "49", "Constants" -> {"d", "m"},
+            "LHS" :> Mod[b, d] * m + Quotient[b, d] * (d * m), "RHS" :> b * m|>,
+        <|"ID" -> "tg.recomb2", "Source" -> tg <> "51-52", "Constants" -> {"d", "e", "m"}, "Hypotheses" :> {d > 0},
+            "LHS" :> Mod[Quotient[b, e], d] * m + Quotient[b, e * d] * (d * m), "RHS" :> Quotient[b, e] * m|>,
+        <|"ID" -> "tg.recomb3", "Source" -> tg <> "55-57", "Constants" -> {"d", "f", "m"},
+            "Hypotheses" :> {d > 0, f > 0},
+            "LHS" :> Mod[Quotient[b, d], f] * (d * m) + Mod[b, d] * m, "RHS" :> Mod[b, d * f] * m|>,
+        <|"ID" -> "tg.andself", "Source" -> tg <> "107", "LHS" :> BitAnd[x, x], "RHS" :> x|>,
+        <|"ID" -> "tg.orself", "Source" -> tg <> "107", "LHS" :> BitOr[x, x], "RHS" :> x|>,
+        <|"ID" -> "tg.maxself", "Source" -> tg <> "107", "LHS" :> Max[x, x], "RHS" :> x|>,
+        <|"ID" -> "tg.ltself", "Source" -> tg <> "116", "LHS" :> x < x, "RHS" :> False|>,
+        <|"ID" -> "tg.modself", "Source" -> tg <> "117", "LHS" :> Mod[x, x], "RHS" :> 0,
+            "Note" -> "x % x is undefined at x == 0; the rule defines it there (a refinement)"|>,
+        <|"ID" -> "tg.xorself", "Source" -> tg <> "118", "LHS" :> BitXor[x, x], "RHS" :> 0|>,
+        <|"ID" -> "tg.and0", "Source" -> tg <> "119", "LHS" :> BitAnd[x, 0], "RHS" :> 0|>,
+        <|"ID" -> "tg.andshr", "Source" -> tg <> "122-123", "Constants" -> {"m", "k"},
+            "Hypotheses" :> {BitOr[m, BitShiftLeft[1, k] - 1] == -1, 0 <= k, k < 64},
+            "LHS" :> BitShiftRight[BitAnd[x, m], k], "RHS" :> BitShiftRight[x, k]|>,
+        <|"ID" -> "tg.neself", "Source" -> tg <> "124", "LHS" :> x != x, "RHS" :> False|>,
+        <|"ID" -> "tg.wheresame", "Source" -> tg <> "166", "Booleans" -> {"c"}, "LHS" :> If[c, v, v], "RHS" :> v|>,
+        <|"ID" -> "tg.wherenest", "Source" -> tg <> "169", "Booleans" -> {"a", "b"},
+            "LHS" :> If[a, If[b, t, f], f], "RHS" :> If[a && b, t, f]|>,
+
+        (* ---------------------------------------------------------------- tinygrad symbolic *)
+        <|"ID" -> "tg.comb1", "Source" -> tg <> "242", "Constants" -> {"c0", "c1"},
+            "LHS" :> x * c0 + x * c1, "RHS" :> x * (c0 + c1)|>,
+        <|"ID" -> "tg.comb2", "Source" -> tg <> "243", "Constants" -> {"c0", "c1"},
+            "LHS" :> (y + x * c0) + x * c1, "RHS" :> y + x * (c0 + c1)|>,
+        <|"ID" -> "tg.comb3", "Source" -> tg <> "244", "Constants" -> {"c"}, "LHS" :> x + x * c, "RHS" :> x * (c + 1)|>,
+        <|"ID" -> "tg.comb4", "Source" -> tg <> "245", "Constants" -> {"c"},
+            "LHS" :> (y + x) + x * c, "RHS" :> y + x * (c + 1)|>,
+        <|"ID" -> "tg.comb5", "Source" -> tg <> "246", "Constants" -> {"c"},
+            "LHS" :> (y + x * c) + x, "RHS" :> y + x * (c + 1)|>,
+        <|"ID" -> "tg.comb6", "Source" -> tg <> "247", "LHS" :> x + x, "RHS" :> x * 2|>,
+        <|"ID" -> "tg.comb7", "Source" -> tg <> "248", "LHS" :> (y + x) + x, "RHS" :> y + x * 2|>,
+        <|"ID" -> "tg.negadd", "Source" -> tg <> "250", "Constants" -> {"c"}, "LHS" :> -1 * (x + c), "RHS" :> (-x) + (-c)|>,
+        <|"ID" -> "tg.distrib", "Source" -> tg <> "251", "Constants" -> {"y", "c"},
+            "LHS" :> y * (x + c), "RHS" :> y * x + y * c|>,
+        <|"ID" -> "tg.wherenot", "Source" -> tg <> "253", "Booleans" -> {"c"}, "LHS" :> If[! c, t, f], "RHS" :> If[c, f, t]|>,
+        <|"ID" -> "tg.wherealu", "Source" -> tg <> "256", "Booleans" -> {"c"},
+            "LHS" :> If[c, t, f] + If[c, tt, ff], "RHS" :> If[c, t + tt, f + ff]|>,
+        <|"ID" -> "tg.maxleft", "Source" -> tg <> "266", "Hypotheses" :> {lx <= x <= hx, ly <= y <= hy, lx >= hy},
+            "LHS" :> Max[x, y], "RHS" :> x|>,
+        <|"ID" -> "tg.maxright", "Source" -> tg <> "266", "Hypotheses" :> {lx <= x <= hx, ly <= y <= hy, hx <= ly},
+            "LHS" :> Max[x, y], "RHS" :> y|>,
+        <|"ID" -> "tg.assocadd", "Source" -> tg <> "270", "Constants" -> {"c1", "c2"},
+            "LHS" :> (x + c1) + c2, "RHS" :> x + (c1 + c2)|>,
+        <|"ID" -> "tg.assocmul", "Source" -> tg <> "270", "Constants" -> {"c1", "c2"},
+            "LHS" :> (x * c1) * c2, "RHS" :> x * (c1 * c2)|>,
+        <|"ID" -> "tg.assocand", "Source" -> tg <> "270", "Constants" -> {"c1", "c2"},
+            "LHS" :> BitAnd[BitAnd[x, c1], c2], "RHS" :> BitAnd[x, BitAnd[c1, c2]]|>,
+        <|"ID" -> "tg.assocor", "Source" -> tg <> "270", "Constants" -> {"c1", "c2"},
+            "LHS" :> BitOr[BitOr[x, c1], c2], "RHS" :> BitOr[x, BitOr[c1, c2]]|>,
+        <|"ID" -> "tg.assocmax", "Source" -> tg <> "270", "Constants" -> {"c1", "c2"},
+            "LHS" :> Max[Max[x, c1], c2], "RHS" :> Max[x, Max[c1, c2]]|>,
+        <|"ID" -> "tg.ltadd", "Source" -> tg <> "272", "Constants" -> {"c0", "c1"},
+            "LHS" :> c0 + x < c1, "RHS" :> x < c1 - c0|>,
+        <|"ID" -> "tg.divdiv", "Source" -> tg <> "274", "Constants" -> {"c1", "c2"}, "Hypotheses" :> {c2 > 0},
+            "LHS" :> Quotient[Quotient[x, c1], c2], "RHS" :> Quotient[x, c1 * c2]|>,
+        <|"ID" -> "tg.ltmulpos.exact", "Source" -> tg <> "277-278", "Constants" -> {"c0", "c1"},
+            "Hypotheses" :> {c0 > 0, c1 > 0}, "LHS" :> c0 * x < c1, "RHS" :> x < ceilq[c1, c0],
+            "Note" -> "the rule with an exact ceil(c1/c0); tg.ltmulpos is the code's float math.ceil"|>,
+        <|"ID" -> "tg.ltmulpos", "Source" -> tg <> "277-278", "Hypotheses" :> {c0 > 0, c1 > 0},
+            "LHS" :> c0 * x < c1, "RHS" :> x < pyceil[c1, c0],
+            "Note" -> "math.ceil(c1.arg/c0.arg): Python's true division rounds c1/c0 to a double"|>,
+        <|"ID" -> "tg.ltmulneg.exact", "Source" -> tg <> "280-281", "Constants" -> {"c0", "c1"},
+            "Hypotheses" :> {c0 < 0, c0 != -1, c1 <= 0}, "LHS" :> c0 * x < c1, "RHS" :> -x < -Quotient[-c1, -c0]|>,
+        <|"ID" -> "tg.ltmulneg", "Source" -> tg <> "280-281", "Hypotheses" :> {c0 < 0, c0 != -1, c1 <= 0},
+            "LHS" :> c0 * x < c1, "RHS" :> -x < -pyfloor[-c1, -c0],
+            "Note" -> "math.floor(-c1.arg/-c0.arg) through a double"|>,
+        <|"ID" -> "tg.ltdiv", "Source" -> tg <> "283-284", "Constants" -> {"c", "d"}, "Hypotheses" :> {d > 0},
+            "LHS" :> Quotient[x, d] < c, "RHS" :> x < c * d|>,
+        <|"ID" -> "tg.constend.add", "Source" -> tg <> "286", "Constants" -> {"c1"},
+            "LHS" :> (x + c1) + y, "RHS" :> (x + y) + c1|>,
+        <|"ID" -> "tg.constend.mul", "Source" -> tg <> "287", "Constants" -> {"c1"},
+            "LHS" :> (x * c1) * y, "RHS" :> (x * y) * c1|>,
+        (* lt_folding (symbolic.py:174-178) with two scaled terms and an unscaled w;
+           g is any common divisor of the factors and c, the code's gcd being one. *)
+        <|"ID" -> "tg.ltfold", "Source" -> tg <> "174-178,290", "Constants" -> {"g", "a", "b", "k"},
+            "Hypotheses" :> {g > 1, ca == g * a, cb == g * b, c == g * k, c > 0, lw <= w <= hw, lw >= 0, hw < g},
+            "LHS" :> ca * u + cb * v + w < c, "RHS" :> a * u + b * v < k|>,
+        <|"ID" -> "tg.negneglt", "Source" -> tg <> "291", "LHS" :> x * -1 < y * -1, "RHS" :> y < x|>,
+        (* canonicalize_simplex (symbolic.py:180-191): not (X < 1) for X = a0*x0 + a1*x1 + x2 *)
+        <|"ID" -> "tg.simplex", "Source" -> tg <> "180-191,293", "Constants" -> {"a0", "a1"},
+            "Hypotheses" :> {a0 > 0, a1 > 0, x0 >= 0, x1 >= 0, x2 >= 0},
+            "LHS" :> ! (a0 * x0 + a1 * x1 + x2 < 1), "RHS" :> ! (x0 + x1 + x2 < 1)|>,
+        <|"ID" -> "tg.rangemod", "Source" -> tg <> "295", "Hypotheses" :> {0 <= r < e}, "LHS" :> Mod[r, e], "RHS" :> r|>,
+        <|"ID" -> "tg.rangediv", "Source" -> tg <> "296", "Hypotheses" :> {0 <= r < e}, "LHS" :> Quotient[r, e], "RHS" :> 0|>,
+
+        (* ---------------------------------------------------------------- tinygrad divandmod *)
+        <|"ID" -> "tg.dm.divaddiv", "Source" -> dm <> "99", "Constants" -> {"c", "a", "d"}, "Hypotheses" :> {d > 0},
+            "LHS" :> Quotient[Quotient[x, c] + a, d], "RHS" :> Quotient[x + a * c, c * d],
+            "Note" -> "the code tests d > 0 only; its comment says c > 0 too"|>,
+        <|"ID" -> "tg.dm.splitconst", "Source" -> dm <> "101-102", "Constants" -> {"c", "d"}, "Hypotheses" :> {d > 0, Mod[c, d] != c},
+            "LHS" :> Quotient[x + c, d], "RHS" :> Quotient[x + Mod[c, d], d] + Quotient[c, d]|>,
+        <|"ID" -> "tg.dm.constres", "Source" -> dm <> "13",
+            "Hypotheses" :> {lq <= Quotient[x, y], Quotient[x, y] <= hq, lq == hq},
+            "LHS" :> Mod[x, y], "RHS" :> x - lq * y|>,
+        <|"ID" -> "tg.dm.nesteddiv", "Source" -> dm <> "23", "Constants" -> {"c", "k"}, "Hypotheses" :> {c > 0, k > 0},
+            "LHS" :> Quotient[Mod[x, k * c], c], "RHS" :> Mod[Quotient[x, c], k]|>,
+        <|"ID" -> "tg.dm.rmnestedmod", "Source" -> dm <> "26-33", "Constants" -> {"c", "k"}, "Hypotheses" :> {c > 0},
+            "LHS" :> Mod[Mod[a, k * c] + b, c], "RHS" :> Mod[a + b, c]|>,
+        (* fold_divmod_congruence (divandmod.py:42-46) for x = f*v + k0 with a
+           remainder choice r (f = r + c*m) whose rem = r*v + k0%c has bounds
+           that agree on rem // c *)
+        <|"ID" -> "tg.dm.congruence.div", "Source" -> dm <> "42-46", "Constants" -> {"c", "r", "m", "k0"},
+            "Hypotheses" :> {c > 0, f == r + c * m, lr <= r * v + Mod[k0, c], r * v + Mod[k0, c] <= hr,
+                Quotient[lr, c] == Quotient[hr, c]},
+            "LHS" :> Quotient[f * v + k0, c], "RHS" :> Quotient[f - r, c] * v + Quotient[k0, c] + Quotient[lr, c]|>,
+        <|"ID" -> "tg.dm.congruence.mod", "Source" -> dm <> "42-46", "Constants" -> {"c", "r", "m", "k0"},
+            "Hypotheses" :> {c > 0, f == r + c * m, lr <= r * v + Mod[k0, c], r * v + Mod[k0, c] <= hr,
+                Quotient[lr, c] == Quotient[hr, c]},
+            "LHS" :> Mod[f * v + k0, c], "RHS" :> (r * v + Mod[k0, c]) - Quotient[lr, c] * c|>,
+        <|"ID" -> "tg.dm.congruence2.div", "Source" -> dm <> "42-46",
+            "Constants" -> {"c", "r1", "m1", "r2", "m2", "k0"},
+            "Hypotheses" :> {c > 0, f1 == r1 + c * m1, f2 == r2 + c * m2, lr <= r1 * v1 + r2 * v2 + Mod[k0, c],
+                r1 * v1 + r2 * v2 + Mod[k0, c] <= hr, Quotient[lr, c] == Quotient[hr, c]},
+            "LHS" :> Quotient[f1 * v1 + f2 * v2 + k0, c],
+            "RHS" :> Quotient[f1 - r1, c] * v1 + Quotient[f2 - r2, c] * v2 + Quotient[k0, c] + Quotient[lr, c]|>,
+        (* gcd_with_remainder (divandmod.py:49-53): x = g*u + k0, c = g*cp *)
+        <|"ID" -> "tg.dm.gcdrem.div", "Source" -> dm <> "49-53", "Constants" -> {"g", "cp", "k0"},
+            "Hypotheses" :> {g > 1, cp > 0, u + Mod[Quotient[k0, g], cp] >= 0},
+            "LHS" :> Quotient[g * u + k0, g * cp], "RHS" :> Quotient[u + Mod[Quotient[k0, g], cp], cp] + Quotient[k0, g * cp]|>,
+        <|"ID" -> "tg.dm.gcdrem.mod", "Source" -> dm <> "49-53", "Constants" -> {"g", "cp", "k0"},
+            "Hypotheses" :> {g > 1, cp > 0, u + Mod[Quotient[k0, g], cp] >= 0},
+            "LHS" :> Mod[g * u + k0, g * cp], "RHS" :> Mod[u + Mod[Quotient[k0, g], cp], cp] * g + Mod[k0, g]|>,
+        (* nest_by_factor (divandmod.py:55-67): c = f*q, 1 < f < c *)
+        <|"ID" -> "tg.dm.nestfactor.div", "Source" -> dm <> "58-61", "Constants" -> {"f", "q"}, "Hypotheses" :> {f > 1, q > 1},
+            "LHS" :> Quotient[x, f * q], "RHS" :> Quotient[Quotient[x, f], q]|>,
+        <|"ID" -> "tg.dm.nestfactor.mod", "Source" -> dm <> "62-67", "Constants" -> {"a", "f", "q", "k0"},
+            "Hypotheses" :> {f > 1, q > 1, a * t + k0 >= 0, Quotient[a * t + k0, f] >= 0,
+                0 <= Mod[a, f] * t + Mod[k0, f], Mod[a, f] * t + Mod[k0, f] < f},
+            "LHS" :> Mod[a * t + k0, f * q], "RHS" :> Mod[Quotient[a * t + k0, f], q] * f + (Mod[a, f] * t + Mod[k0, f])|>,
+        (* divide_by_gcd (divandmod.py:75-79): a symbolic common factor g *)
+        <|"ID" -> "tg.dm.divgcd.div", "Source" -> dm <> "76-79", "Constants" -> {"g"},
+            "LHS" :> Quotient[g * a, g * b], "RHS" :> Quotient[a, b]|>,
+        <|"ID" -> "tg.dm.divgcd.mod", "Source" -> dm <> "76-79", "Constants" -> {"g"},
+            "LHS" :> Mod[g * a, g * b], "RHS" :> Mod[a, b] * g|>,
+        (* factor_remainder (divandmod.py:81-94): x = c1*t1 + d*t2 + w, y = d *)
+        <|"ID" -> "tg.dm.factorrem.div", "Source" -> dm <> "82-94", "Constants" -> {"c1", "d"},
+            "Hypotheses" :> {d >= 0, c1 * t1 + d * t2 + w >= 0, t1 * Mod[c1, d] + w >= 0, Mod[c1, d] != c1},
+            "LHS" :> Quotient[c1 * t1 + d * t2 + w, d], "RHS" :> Quotient[t1 * Mod[c1, d] + w, d] + (t1 * Quotient[c1, d] + t2)|>,
+        <|"ID" -> "tg.dm.factorrem.mod", "Source" -> dm <> "82-94", "Constants" -> {"c1", "d"},
+            "Hypotheses" :> {d >= 0, c1 * t1 + d * t2 + w >= 0, t1 * Mod[c1, d] + w >= 0, Mod[c1, d] != c1},
+            "LHS" :> Mod[c1 * t1 + d * t2 + w, d], "RHS" :> Mod[t1 * Mod[c1, d] + w, d]|>,
+
+        (* ---------------------------------------------------------------- tinygrad vmin/vmax (UOp._min_max) *)
+        <|"ID" -> "tg.mm.add", "Source" -> ops <> "972", "Hypotheses" :> {la <= x <= ha, lb <= y <= hb},
+            "Conclusion" :> la + lb <= x + y <= ha + hb|>,
+        <|"ID" -> "tg.mm.sub", "Source" -> ops <> "973", "Hypotheses" :> {la <= x <= ha, lb <= y <= hb},
+            "Conclusion" :> la - hb <= x - y <= ha - lb|>,
+        <|"ID" -> "tg.mm.and", "Source" -> ops <> "974-975", "Hypotheses" :> {la <= x <= ha, c >= 0},
+            "Conclusion" :> 0 <= BitAnd[x, c] && BitAnd[x, c] <= If[la < 0, c, Min[ha, c]]|>,
+        <|"ID" -> "tg.mm.mul", "Source" -> ops <> "976", "Hypotheses" :> {la <= x <= ha, lb <= y <= hb},
+            "Conclusion" :> Min[la * lb, la * hb, ha * lb, ha * hb] <= x * y <= Max[la * lb, la * hb, ha * lb, ha * hb]|>,
+        <|"ID" -> "tg.mm.shr", "Source" -> ops <> "979", "Hypotheses" :> {la <= x <= ha, 0 <= s, s < 64},
+            "Conclusion" :> BitShiftRight[la, s] <= BitShiftRight[x, s] <= BitShiftRight[ha, s]|>,
+        <|"ID" -> "tg.mm.cmodconst", "Source" -> ops <> "981-982", "Hypotheses" :> {la <= x <= ha, c > 0},
+            "Conclusion" :> If[la > 0, 0, If[la > -c, la, -(c - 1)]] <= cmod[x, c] <= If[ha < 0, 0, If[ha < c, ha, c - 1]]|>,
+        <|"ID" -> "tg.mm.cmodpos", "Source" -> ops <> "983", "Hypotheses" :> {la <= x <= ha, lb <= y <= hb, lb > 0},
+            "Conclusion" :> If[la >= 0, 0, -(hb - 1)] <= cmod[x, y] <= If[la >= 0, hb - 1, If[ha <= 0, 0, hb - 1]]|>,
+        <|"ID" -> "tg.mm.cmodneg", "Source" -> ops <> "984", "Hypotheses" :> {la <= x <= ha, lb <= y <= hb, hb < 0},
+            "Conclusion" :> If[la >= 0, 0, -(-lb - 1)] <= cmod[x, y] <= If[la >= 0, -lb - 1, If[ha <= 0, 0, -lb - 1]]|>,
+        <|"ID" -> "tg.mm.cdiv", "Source" -> ops <> "985-988", "Hypotheses" :> {la <= x <= ha, lb <= y <= hb, lb * hb > 0},
+            "Conclusion" :> Min[cdiv[la, lb], cdiv[la, hb], cdiv[ha, lb], cdiv[ha, hb]] <= cdiv[x, y]
+                <= Max[cdiv[la, lb], cdiv[la, hb], cdiv[ha, lb], cdiv[ha, hb]]|>,
+        <|"ID" -> "tg.mm.fdiv", "Source" -> ops <> "989-992", "Hypotheses" :> {la <= x <= ha, lb <= y <= hb, lb * hb > 0},
+            "Conclusion" :> Min[Quotient[la, lb], Quotient[la, hb], Quotient[ha, lb], Quotient[ha, hb]] <= Quotient[x, y]
+                <= Max[Quotient[la, lb], Quotient[la, hb], Quotient[ha, lb], Quotient[ha, hb]]|>,
+        <|"ID" -> "tg.mm.fmodconst", "Source" -> ops <> "996", "Hypotheses" :> {la <= x <= ha, c > 0},
+            "Conclusion" :> If[Quotient[la, c] == Quotient[ha, c], Mod[la, c], 0] <= Mod[x, c]
+                <= If[Quotient[la, c] == Quotient[ha, c], Mod[ha, c], c - 1]|>,
+        <|"ID" -> "tg.mm.fmodconstneg", "Source" -> ops <> "997", "Hypotheses" :> {la <= x <= ha, c < 0},
+            "Conclusion" :> If[Quotient[la, c] == Quotient[ha, c], Mod[la, c], c + 1] <= Mod[x, c]
+                <= If[Quotient[la, c] == Quotient[ha, c], Mod[ha, c], 0]|>,
+        <|"ID" -> "tg.mm.fmodpos", "Source" -> ops <> "998", "Hypotheses" :> {lb <= y <= hb, lb > 0},
+            "Conclusion" :> 0 <= Mod[x, y] <= hb - 1|>,
+        <|"ID" -> "tg.mm.fmodneg", "Source" -> ops <> "999", "Hypotheses" :> {lb <= y <= hb, hb < 0},
+            "Conclusion" :> lb + 1 <= Mod[x, y] <= 0|>,
+        <|"ID" -> "tg.mm.xorneg", "Source" -> ops <> "1000-1001", "Hypotheses" :> {la <= x <= ha},
+            "Conclusion" :> BitNot[ha] <= BitXor[x, -1] <= BitNot[la]|>,
+        <|"ID" -> "tg.mm.max", "Source" -> ops <> "1002", "Hypotheses" :> {la <= x <= ha, lb <= y <= hb},
+            "Conclusion" :> Max[la, lb] <= Max[x, y] <= Max[ha, hb]|>,
+        <|"ID" -> "tg.mm.lt", "Source" -> ops <> "1003", "Hypotheses" :> {la <= x <= ha, lb <= y <= hb},
+            "Conclusion" :> Implies[ha < lb, x < y] && Implies[x < y, la < hb]|>,
+        <|"ID" -> "tg.mm.ne", "Source" -> ops <> "1004", "Hypotheses" :> {la <= x <= ha, lb <= y <= hb},
+            "Conclusion" :> Implies[ha < lb || hb < la, x != y] && Implies[x != y, ! (la == ha && ha == lb && lb == hb)]|>,
+        <|"ID" -> "tg.mm.where", "Source" -> ops <> "1008", "Booleans" -> {"c"}, "Hypotheses" :> {lt <= t <= ht, lf <= f <= hf},
+            "Conclusion" :> Min[lt, lf] <= If[c, t, f] <= Max[ht, hf]|>
+    }],
+
+    Map[Append[#, "Division" -> "Truncation"] &, {
+        (* ---------------------------------------------------------------- thvm uop_simplify_int_binary: IADD *)
+        <|"ID" -> "th.add0", "Source" -> th <> "559", "LHS" :> 0 + x, "RHS" :> x|>,
+        <|"ID" -> "th.addcc", "Source" -> th <> "569", "Constants" -> {"c1", "c2"},
+            "Hypotheses" :> {-2147483648 <= c1 + c2 <= 2147483647},
+            "LHS" :> (x + c1) + c2, "RHS" :> x + iconst[c1 + c2]|>,
+        <|"ID" -> "th.addcc.l", "Source" -> th <> "572", "Constants" -> {"c1", "c2"},
+            "Hypotheses" :> {-2147483648 <= c1 + c2 <= 2147483647},
+            "LHS" :> (c1 + x) + c2, "RHS" :> x + iconst[c1 + c2]|>,
+        <|"ID" -> "th.subcadd", "Source" -> th <> "580", "Constants" -> {"c1", "c2"},
+            "Hypotheses" :> {-2147483648 <= c2 - c1 <= 2147483647},
+            "LHS" :> (x - c1) + c2, "RHS" :> x + iconst[c2 - c1]|>,
+        <|"ID" -> "th.csubadd", "Source" -> th <> "584", "Constants" -> {"c1", "c2"},
+            "Hypotheses" :> {-2147483648 <= c1 + c2 <= 2147483647},
+            "LHS" :> (c1 - x) + c2, "RHS" :> iconst[c1 + c2] - x|>,
+        <|"ID" -> "th.comb", "Source" -> th <> "595", "Constants" -> {"c1", "c2"},
+            "Hypotheses" :> {-2147483648 <= c1 + c2 <= 2147483647},
+            "LHS" :> c1 * x + c2 * x, "RHS" :> x * iconst[c1 + c2]|>,
+        <|"ID" -> "th.comb.r", "Source" -> th <> "599", "Constants" -> {"c"}, "Hypotheses" :> {-2147483648 <= c + 1 <= 2147483647},
+            "LHS" :> x + c * x, "RHS" :> x * iconst[c + 1]|>,
+        <|"ID" -> "th.comb.l", "Source" -> th <> "602", "Constants" -> {"c"}, "Hypotheses" :> {-2147483648 <= c + 1 <= 2147483647},
+            "LHS" :> c * x + x, "RHS" :> x * iconst[c + 1]|>,
+        <|"ID" -> "th.xx", "Source" -> th <> "605", "LHS" :> x + x, "RHS" :> x * 2|>,
+        <|"ID" -> "th.comb3", "Source" -> th <> "621", "Constants" -> {"c0", "c1"},
+            "Hypotheses" :> {-2147483648 <= c0 + c1 <= 2147483647},
+            "LHS" :> (y + c0 * x) + c1 * x, "RHS" :> y + x * iconst[c0 + c1]|>,
+        <|"ID" -> "th.comb3.1", "Source" -> th <> "621", "Constants" -> {"c1"},
+            "Hypotheses" :> {-2147483648 <= 1 + c1 <= 2147483647},
+            "LHS" :> (y + x) + c1 * x, "RHS" :> y + x * iconst[1 + c1]|>,
+        <|"ID" -> "th.comb3.2", "Source" -> th <> "621", "Constants" -> {"c0"},
+            "Hypotheses" :> {-2147483648 <= c0 + 1 <= 2147483647},
+            "LHS" :> (y + c0 * x) + x, "RHS" :> y + x * iconst[c0 + 1]|>,
+        <|"ID" -> "th.constend", "Source" -> th <> "632", "Constants" -> {"c1"}, "LHS" :> (x + c1) + y, "RHS" :> (x + y) + c1|>,
+        (* uop_fold_add_divmod_recombine (index_simplify.c:459-524): the div-term's
+           CONST w must equal div*mul in i64 *)
+        <|"ID" -> "th.recomb1", "Source" -> th <> "476", "Constants" -> {"d", "m"}, "Hypotheses" :> {d > 0, w == d * m},
+            "LHS" :> cmod[b, d] * m + cdiv[b, d] * w, "RHS" :> b * m|>,
+        <|"ID" -> "th.recomb2", "Source" -> th <> "486", "Constants" -> {"d", "e", "m"},
+            "Hypotheses" :> {d > 0, w == d * m, q == e * d},
+            "LHS" :> cmod[cdiv[b, e], d] * m + cdiv[b, q] * w, "RHS" :> cdiv[b, e] * m|>,
+        <|"ID" -> "th.recomb3", "Source" -> th <> "504", "Constants" -> {"d", "f"}, "Hypotheses" :> {d > 0, f > 0, -2147483648 <= d * f <= 2147483647},
+            "LHS" :> cmod[cdiv[b, d], f] * d + cmod[b, d], "RHS" :> cmod[b, iconst[d * f]]|>,
+
+        (* ---------------------------------------------------------------- ISUB, IMUL *)
+        <|"ID" -> "th.sub0", "Source" -> th <> "642", "LHS" :> x - 0, "RHS" :> x|>,
+        <|"ID" -> "th.subself", "Source" -> th <> "643", "LHS" :> x - x, "RHS" :> 0|>,
+        <|"ID" -> "th.addcsub", "Source" -> th <> "652", "Constants" -> {"c1", "c2"},
+            "Hypotheses" :> {-2147483648 <= c1 - c2 <= 2147483647},
+            "LHS" :> (x + c1) - c2, "RHS" :> x + iconst[c1 - c2]|>,
+        <|"ID" -> "th.addcsub.l", "Source" -> th <> "655", "Constants" -> {"c1", "c2"},
+            "Hypotheses" :> {-2147483648 <= c1 - c2 <= 2147483647},
+            "LHS" :> (c1 + x) - c2, "RHS" :> x + iconst[c1 - c2]|>,
+        <|"ID" -> "th.subcsub", "Source" -> th <> "663", "Constants" -> {"c1", "c2"},
+            "Hypotheses" :> {-2147483648 <= c1 + c2 <= 2147483647},
+            "LHS" :> (x - c1) - c2, "RHS" :> x - iconst[c1 + c2]|>,
+        <|"ID" -> "th.csubcsub", "Source" -> th <> "676", "Constants" -> {"c1", "c2"},
+            "Hypotheses" :> {-2147483648 <= c1 - c2 <= 2147483647},
+            "LHS" :> c1 - (c2 - x), "RHS" :> x + iconst[c1 - c2]|>,
+        <|"ID" -> "th.csubaddc", "Source" -> th <> "680", "Constants" -> {"c1", "c2"},
+            "Hypotheses" :> {-2147483648 <= c1 - c2 <= 2147483647},
+            "LHS" :> c1 - (x + c2), "RHS" :> iconst[c1 - c2] - x|>,
+        <|"ID" -> "th.mul0", "Source" -> th <> "686", "LHS" :> x * 0, "RHS" :> 0|>,
+        <|"ID" -> "th.mul1", "Source" -> th <> "688", "LHS" :> x * 1, "RHS" :> x|>,
+        <|"ID" -> "th.mulcc", "Source" -> th <> "693", "Constants" -> {"c1", "c2"},
+            "Hypotheses" :> {-2147483648 <= c1 * c2 <= 2147483647},
+            "LHS" :> (x * c1) * c2, "RHS" :> x * iconst[c1 * c2]|>,
+        <|"ID" -> "th.mulconstend", "Source" -> th <> "703", "Constants" -> {"c1"}, "LHS" :> (x * c1) * y, "RHS" :> (x * y) * c1|>,
+
+        (* ---------------------------------------------------------------- IDIV (C truncation) *)
+        <|"ID" -> "th.div1", "Source" -> th <> "709", "LHS" :> cdiv[x, 1], "RHS" :> x|>,
+        <|"ID" -> "th.zerodiv", "Source" -> th <> "710", "LHS" :> cdiv[0, x], "RHS" :> 0|>,
+        <|"ID" -> "th.divself", "Source" -> th <> "711", "Constants" -> {"c"}, "LHS" :> cdiv[c, c], "RHS" :> 1|>,
+        <|"ID" -> "th.canceldiv", "Source" -> th <> "716", "Constants" -> {"c"},
+            "Hypotheses" :> {x >= 0, lo <= x <= hi, c > 0, cdiv[lo, c] == cdiv[hi, c]},
+            "LHS" :> cdiv[x, c], "RHS" :> iconst[cdiv[lo, c]]|>,
+        <|"ID" -> "th.cdivc", "Source" -> th <> "726", "Constants" -> {"c"}, "Hypotheses" :> {c > 0},
+            "LHS" :> cdiv[c * x, c], "RHS" :> x|>,
+        <|"ID" -> "th.affinediv", "Source" -> th <> "726", "Constants" -> {"c"}, "Hypotheses" :> {c > 0, y >= 0, y <= hy, hy < c, x >= 0},
+            "LHS" :> cdiv[c * x + y, c], "RHS" :> x|>,
+        <|"ID" -> "th.deepdiv.mul", "Source" -> th <> "735", "Constants" -> {"c", "d"},
+            "Hypotheses" :> {c > 0, d > 0, cmod[c, d] == 0, r >= 0, x >= 0},
+            "LHS" :> cdiv[c * x + r, d], "RHS" :> x * iconst[cdiv[c, d]] + cdiv[r, d]|>,
+        <|"ID" -> "th.deepdiv.frac", "Source" -> th <> "740", "Constants" -> {"c", "d"},
+            "Hypotheses" :> {c > 0, d > 0, cmod[d, c] == 0, cmod[c, d] != 0, r >= 0, r <= hr, hr < c, x >= 0},
+            "LHS" :> cdiv[c * x + r, d], "RHS" :> cdiv[x, iconst[cdiv[d, c]]]|>,
+        <|"ID" -> "th.mulcdiv", "Source" -> th <> "750", "Constants" -> {"c1", "d"}, "Hypotheses" :> {d > 0, c1 > 0, cmod[d, c1] == 0},
+            "LHS" :> cdiv[c1 * x, d], "RHS" :> cdiv[x, iconst[cdiv[d, c1]]]|>,
+        <|"ID" -> "th.divdiv", "Source" -> th <> "763", "Constants" -> {"c1", "c2"}, "Hypotheses" :> {c2 > 0, c1 > 0, x >= 0, -2147483648 <= c1 * c2 <= 2147483647},
+            "LHS" :> cdiv[cdiv[x, c1], c2], "RHS" :> cdiv[x, iconst[c1 * c2]]|>,
+        <|"ID" -> "th.divaddiv", "Source" -> th <> "791", "Constants" -> {"c", "a", "d"},
+            "Hypotheses" :> {d > 0, c > 0, x >= 0, a >= 0, x <= hx, hx + a * c <= 2147483647, c * d <= 2147483647},
+            "LHS" :> cdiv[cdiv[x, c] + a, d], "RHS" :> cdiv[x + iconst[a * c], iconst[c * d]]|>,
+        <|"ID" -> "th.moddiv", "Source" -> th <> "804", "Constants" -> {"c", "kc"}, "Hypotheses" :> {c > 0, kc > 0, cmod[kc, c] == 0},
+            "LHS" :> cdiv[cmod[r, kc], c], "RHS" :> cmod[cdiv[r, c], iconst[cdiv[kc, c]]]|>,
+        <|"ID" -> "th.splitconst", "Source" -> th <> "824", "Constants" -> {"c", "d"}, "Hypotheses" :> {d > 0, c >= d, x >= 0},
+            "LHS" :> cdiv[x + c, d], "RHS" :> cdiv[x + iconst[cmod[c, d]], d] + iconst[cdiv[c, d]]|>,
+
+        (* ---------------------------------------------------------------- IMOD (C truncation) *)
+        <|"ID" -> "th.mod1", "Source" -> th <> "830", "LHS" :> cmod[x, 1], "RHS" :> 0|>,
+        <|"ID" -> "th.zeromod", "Source" -> th <> "831", "LHS" :> cmod[0, x], "RHS" :> 0|>,
+        <|"ID" -> "th.modself", "Source" -> th <> "833", "LHS" :> cmod[x, x], "RHS" :> 0|>,
+        <|"ID" -> "th.rangemod", "Source" -> th <> "837", "Constants" -> {"c"}, "Hypotheses" :> {0 <= r < e, e <= c, c > 0},
+            "LHS" :> cmod[r, c], "RHS" :> r|>,
+        <|"ID" -> "th.cancelmod", "Source" -> th <> "845", "Constants" -> {"c"},
+            "Hypotheses" :> {x >= 0, lo <= x <= hi, c > 0, cdiv[lo, c] == cdiv[hi, c]},
+            "LHS" :> cmod[x, c], "RHS" :> x - iconst[cdiv[lo, c] * c]|>,
+        <|"ID" -> "th.cmodc", "Source" -> th <> "855", "Constants" -> {"c"}, "Hypotheses" :> {c > 0},
+            "LHS" :> cmod[c * x, c], "RHS" :> 0|>,
+        <|"ID" -> "th.affinemod", "Source" -> th <> "855", "Constants" -> {"c"}, "Hypotheses" :> {c > 0, y >= 0, y <= hy, hy < c, x >= 0},
+            "LHS" :> cmod[c * x + y, c], "RHS" :> y|>,
+        <|"ID" -> "th.deepmod.mul", "Source" -> th <> "865", "Constants" -> {"c", "d"},
+            "Hypotheses" :> {c > 0, d > 0, cmod[c, d] == 0, r >= 0, x >= 0},
+            "LHS" :> cmod[c * x + r, d], "RHS" :> cmod[r, d]|>,
+        <|"ID" -> "th.deepmod.frac", "Source" -> th <> "870", "Constants" -> {"c", "d"},
+            "Hypotheses" :> {c > 0, d > 0, cmod[d, c] == 0, cmod[c, d] != 0, r >= 0, r <= hr, hr < c, x >= 0},
+            "LHS" :> cmod[c * x + r, d], "RHS" :> cmod[x, iconst[cdiv[d, c]]] * c + r|>,
+        <|"ID" -> "th.residue", "Source" -> th <> "896", "Constants" -> {"c", "m"},
+            "Hypotheses" :> {m > 1, c >= m, cmod[c, m] != 0, x >= 0, y >= 0},
+            "LHS" :> cmod[c * x + y, m], "RHS" :> cmod[x * iconst[cmod[c, m]] + y, m]|>,
+        <|"ID" -> "th.rmnested", "Source" -> th <> "927", "Constants" -> {"c", "kc"},
+            "Hypotheses" :> {c > 0, kc > 0, cmod[kc, c] == 0, a >= 0, b >= 0, a <= ha, b <= hb, ha + hb <= 2147483647},
+            "LHS" :> cmod[cmod[a, kc] + b, c], "RHS" :> cmod[a + b, c]|>,
+        <|"ID" -> "th.modmod", "Source" -> th <> "938", "Constants" -> {"c", "kc"}, "Hypotheses" :> {c > 0, kc > 0, cmod[kc, c] == 0},
+            "LHS" :> cmod[cmod[r, kc], c], "RHS" :> cmod[r, c]|>,
+
+        (* ---------------------------------------------------------------- ILT *)
+        <|"ID" -> "th.ltself", "Source" -> th <> "943", "LHS" :> x < x, "RHS" :> False|>,
+        <|"ID" -> "th.rangelt", "Source" -> th <> "947", "Constants" -> {"c"}, "Hypotheses" :> {0 <= r < e, e <= c, c > 0},
+            "LHS" :> r < c, "RHS" :> True|>,
+        <|"ID" -> "th.rangelt0", "Source" -> th <> "952", "Constants" -> {"c"}, "Hypotheses" :> {0 <= r, c <= 0},
+            "LHS" :> r < c, "RHS" :> False|>,
+        <|"ID" -> "th.ltbounds.1", "Source" -> th <> "959", "Hypotheses" :> {lo <= x <= hi, hi < c}, "LHS" :> x < c, "RHS" :> True|>,
+        <|"ID" -> "th.ltbounds.0", "Source" -> th <> "960", "Hypotheses" :> {lo <= x <= hi, lo >= c}, "LHS" :> x < c, "RHS" :> False|>,
+        <|"ID" -> "th.gtbounds.1", "Source" -> th <> "966", "Hypotheses" :> {lo <= x <= hi, lo > c}, "LHS" :> c < x, "RHS" :> True|>,
+        <|"ID" -> "th.gtbounds.0", "Source" -> th <> "967", "Hypotheses" :> {lo <= x <= hi, hi <= c}, "LHS" :> c < x, "RHS" :> False|>,
+        <|"ID" -> "th.ltaddc", "Source" -> th <> "981", "Constants" -> {"c0", "c1"}, "Hypotheses" :> {-2147483648 <= c1 - c0 <= 2147483647},
+            "LHS" :> c0 + x < c1, "RHS" :> x < iconst[c1 - c0]|>,
+        <|"ID" -> "th.ltsubc", "Source" -> th <> "989", "Constants" -> {"c0", "c1"}, "Hypotheses" :> {-2147483648 <= c1 + c0 <= 2147483647},
+            "LHS" :> x - c0 < c1, "RHS" :> x < iconst[c1 + c0]|>,
+        <|"ID" -> "th.ltmul.pos", "Source" -> th <> "1001", "Constants" -> {"c0", "c1"}, "Hypotheses" :> {c0 > 1},
+            "LHS" :> c0 * x < c1, "RHS" :> x < iconst[ceilq[c1, c0]]|>,
+        <|"ID" -> "th.ltmul.neg", "Source" -> th <> "1001", "Constants" -> {"c0", "c1"}, "Hypotheses" :> {c0 < -1},
+            "LHS" :> c0 * x < c1, "RHS" :> x * -1 < iconst[ceilq[c1, -c0]]|>,
+        <|"ID" -> "th.ltdiv.pos", "Source" -> th <> "1013", "Constants" -> {"c", "d"},
+            "Hypotheses" :> {d > 0, x >= 0, -2147483648 <= c * d <= 2147483647},
+            "LHS" :> cdiv[x, d] < c, "RHS" :> x < iconst[c * d]|>,
+        <|"ID" -> "th.ltdiv.m1", "Source" -> th <> "1016", "Constants" -> {"c", "d"},
+            "Hypotheses" :> {d == -1, -2147483648 <= c * d <= 2147483647},
+            "LHS" :> cdiv[x, d] < c, "RHS" :> iconst[c * d] < x|>,
+        <|"ID" -> "th.ltdiv.neg", "Source" -> th <> "1016", "Constants" -> {"c", "d"},
+            "Hypotheses" :> {d < 0, lo <= x <= hi, hi <= 0, -2147483648 <= c * d <= 2147483647},
+            "LHS" :> cdiv[x, d] < c, "RHS" :> iconst[c * d] < x|>,
+        <|"ID" -> "th.negneglt", "Source" -> th <> "1025", "LHS" :> x * -1 < y * -1, "RHS" :> y < x|>,
+        (* lt_folding (index_simplify.c:1028-1065): ca, cb the non-unit coefficients,
+           w the unit terms with bounds in [0, g); g is any common divisor *)
+        <|"ID" -> "th.ltfold", "Source" -> th <> "1062", "Constants" -> {"g", "a", "b", "k"},
+            "Hypotheses" :> {g > 1, ca == g * a, cb == g * b, c == g * k, c > 0, lw <= w <= hw, lw >= 0, hw < g},
+            "LHS" :> ca * u + cb * v + w < c, "RHS" :> u * iconst[a] + v * iconst[b] < iconst[k]|>,
+
+        (* ---------------------------------------------------------------- IAND, IOR, IXOR *)
+        <|"ID" -> "th.and0", "Source" -> th <> "1069", "LHS" :> BitAnd[x, 0], "RHS" :> 0|>,
+        <|"ID" -> "th.and1", "Source" -> th <> "1072", "Hypotheses" :> {0 <= b <= 1}, "LHS" :> BitAnd[1, b], "RHS" :> b|>,
+        <|"ID" -> "th.andself", "Source" -> th <> "1073", "LHS" :> BitAnd[a, a], "RHS" :> a|>,
+        <|"ID" -> "th.andcc", "Source" -> th <> "1079", "Constants" -> {"c1", "c2"},
+            "LHS" :> BitAnd[BitAnd[x, c1], c2], "RHS" :> BitAnd[x, iconst[BitAnd[c1, c2]]]|>,
+        <|"ID" -> "th.or0", "Source" -> th <> "1086", "LHS" :> BitOr[x, 0], "RHS" :> x|>,
+        <|"ID" -> "th.or1", "Source" -> th <> "1088", "Hypotheses" :> {0 <= b <= 1}, "LHS" :> BitOr[b, 1], "RHS" :> 1|>,
+        <|"ID" -> "th.orself", "Source" -> th <> "1089", "LHS" :> BitOr[a, a], "RHS" :> a|>,
+        <|"ID" -> "th.orcc", "Source" -> th <> "1095", "Constants" -> {"c1", "c2"},
+            "LHS" :> BitOr[BitOr[x, c1], c2], "RHS" :> BitOr[x, iconst[BitOr[c1, c2]]]|>,
+        <|"ID" -> "th.xor0", "Source" -> th <> "1101", "LHS" :> BitXor[x, 0], "RHS" :> x|>,
+        <|"ID" -> "th.xorself", "Source" -> th <> "1103", "LHS" :> BitXor[x, x], "RHS" :> 0|>,
+        <|"ID" -> "th.xorxy.1", "Source" -> th <> "1108", "LHS" :> BitXor[BitXor[x, y], y], "RHS" :> x|>,
+        <|"ID" -> "th.xorxy.2", "Source" -> th <> "1109", "LHS" :> BitXor[BitXor[x, y], x], "RHS" :> y|>,
+        <|"ID" -> "th.xorxy.3", "Source" -> th <> "1114", "LHS" :> BitXor[y, BitXor[x, y]], "RHS" :> x|>,
+        <|"ID" -> "th.xorxy.4", "Source" -> th <> "1115", "LHS" :> BitXor[x, BitXor[x, y]], "RHS" :> y|>,
+
+        (* ---------------------------------------------------------------- IWHERE (a nonzero cond selects) *)
+        <|"ID" -> "th.wheresame", "Source" -> th <> "1318", "LHS" :> where[c, v, v], "RHS" :> v|>,
+        <|"ID" -> "th.closure.t", "Source" -> th <> "1277", "Hypotheses" :> {0 <= c <= 1},
+            "LHS" :> where[c, F[c], f], "RHS" :> where[c, F[1], f]|>,
+        <|"ID" -> "th.closure.f", "Source" -> th <> "1281", "LHS" :> where[c, t, G[c]], "RHS" :> where[c, t, G[0]]|>,
+        <|"ID" -> "th.whereand", "Source" -> th <> "1332", "Hypotheses" :> {0 <= a <= 1, 0 <= b <= 1},
+            "LHS" :> where[a, where[b, t, f], f], "RHS" :> where[BitAnd[a, b], t, f]|>,
+        <|"ID" -> "th.whereor", "Source" -> th <> "1342", "LHS" :> where[a, t, where[b, t, f]], "RHS" :> where[BitOr[a, b], t, f]|>,
+
+        (* ---------------------------------------------------------------- uop_int_bounds and uop_term_nonneg *)
+        <|"ID" -> "th.b.add", "Source" -> th <> "160", "Hypotheses" :> {la <= x <= ha, lb <= y <= hb},
+            "Conclusion" :> la + lb <= x + y <= ha + hb|>,
+        <|"ID" -> "th.b.sub", "Source" -> th <> "168", "Hypotheses" :> {la <= x <= ha, lb <= y <= hb},
+            "Conclusion" :> la - hb <= x - y <= ha - lb|>,
+        <|"ID" -> "th.b.mulc", "Source" -> th <> "183", "Hypotheses" :> {lb <= y <= hb},
+            "Conclusion" :> If[c >= 0, c * lb, c * hb] <= c * y <= If[c >= 0, c * hb, c * lb]|>,
+        <|"ID" -> "th.b.mul", "Source" -> th <> "193", "Hypotheses" :> {la <= x <= ha, lb <= y <= hb},
+            "Conclusion" :> Min[la * lb, la * hb, ha * lb, ha * hb] <= x * y <= Max[la * lb, la * hb, ha * lb, ha * hb]|>,
+        <|"ID" -> "th.b.div", "Source" -> th <> "203", "Hypotheses" :> {la <= x <= ha, d > 0, la >= 0},
+            "Conclusion" :> cdiv[la, d] <= cdiv[x, d] <= cdiv[ha, d]|>,
+        <|"ID" -> "th.b.modsmall", "Source" -> th <> "215", "Hypotheses" :> {la <= x <= ha, c > 0, la >= 0, ha < c},
+            "Conclusion" :> la <= cmod[x, c] <= ha|>,
+        <|"ID" -> "th.b.mod", "Source" -> th <> "220", "Hypotheses" :> {c > 0, x >= 0}, "Conclusion" :> 0 <= cmod[x, c] <= c - 1|>,
+        <|"ID" -> "th.b.shr", "Source" -> th <> "233", "Hypotheses" :> {la <= x <= ha, 0 <= s, s < 32, la >= 0},
+            "Conclusion" :> BitShiftRight[la, s] <= BitShiftRight[x, s] <= BitShiftRight[ha, s]|>,
+        <|"ID" -> "th.b.where", "Source" -> th <> "249", "Hypotheses" :> {lx <= x <= hx, ly <= y <= hy},
+            "Conclusion" :> Min[lx, ly] <= where[c, x, y] <= Max[hx, hy]|>,
+        <|"ID" -> "th.b.and", "Source" -> th <> "263", "Hypotheses" :> {0 <= x <= 1, 0 <= y <= 1}, "Conclusion" :> 0 <= BitAnd[x, y] <= 1|>,
+        <|"ID" -> "th.b.or", "Source" -> th <> "263", "Hypotheses" :> {0 <= x <= 1, 0 <= y <= 1}, "Conclusion" :> 0 <= BitOr[x, y] <= 1|>,
+        <|"ID" -> "th.nonneg.add", "Source" -> th <> "66", "Hypotheses" :> {a >= 0, b >= 0}, "Conclusion" :> a + b >= 0 && a * b >= 0|>,
+        <|"ID" -> "th.nonneg.div", "Source" -> th <> "74", "Hypotheses" :> {a >= 0, d > 0},
+            "Conclusion" :> cdiv[a, d] >= 0 && cmod[a, d] >= 0|>
+    }]
+]
+
+End[]
+
+EndPackage[]
