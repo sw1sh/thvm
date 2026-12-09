@@ -17,6 +17,9 @@ spends the budget):
 vampire --decode '<strategy>' --show_active on --proof_extra free -p off PROBLEM.p
 ```
 
+`--show_preprocessing on` adds the clause set the saturation starts from,
+one `[PP] final: N. <clause>` line per clause.
+
 `THVM_FOL_TRACE_GIVEN=1` makes the clausal engine print its activations in
 the same layout, on stderr, with the selected literals first, the AVATAR
 guards after `<-`, the rule and parents, then
@@ -41,6 +44,17 @@ occurrence. It reports:
 - inside the prefix, activations whose selected literals differ;
 - the first divergence, with each side's metadata and where the other
   prover activated that clause.
+
+Where literals of equal key leave the renaming open, or an equality's two
+sides have the same key (`X0 = X1`), the canonical form is the least
+rendering over those choices.
+
+`align.py --input VAMPIRE_TRACE THVM_TRACE` compares the initial clause
+sets instead: Vampire's `[PP] final:` lines against the `[TP] final:`
+lines `THVM_FOL_TRACE_GIVEN=1` prints for each input clause the engine
+receives (numbered as Vampire numbers them under the preprocessing
+below), as multisets with repeated literals dropped, then both in clause
+number order.
 
 ## Vampire's preprocessing: `THVM_FOL_VPP`
 

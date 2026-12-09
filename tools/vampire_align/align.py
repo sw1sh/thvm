@@ -2,6 +2,7 @@
 """Align a Vampire given-clause trace with a thvm one, content-canonically.
 
   align.py VAMPIRE_TRACE THVM_TRACE [--show N] [--json OUT]
+  align.py --input VAMPIRE_TRACE THVM_TRACE [--show N] [--json OUT]
 
 VAMPIRE_TRACE: Vampire's stdout under --show_active on (--proof_extra free adds
 the age and weight columns).  THVM_TRACE: the stderr of a thvm run under
@@ -16,12 +17,19 @@ annotations and the selected-literal order are kept as metadata, not content.
 Reports the matching prefix, the first divergence with both clauses'
 metadata, where each side's divergent clause appears in the other trace,
 and the overlap of the two activation sets.
+
+--input compares the clause sets the saturation starts from instead:
+Vampire's "[PP] final:" lines (--show_preprocessing on) against thvm's
+"[TP] final:" lines (THVM_FOL_TRACE_GIVEN=1, tools/atp_cli/vampire_pp.c),
+as multisets, and then both in clause number order.
 """
+import itertools
 import json
 import re
 import sys
 
 LINE = re.compile(r"^\[(SA|TG)\] active: (\d+)\. (.*)$")
+FINAL = re.compile(r"^\[(PP|TP)\] final: (\d+)\. (.*)$")
 
 
 class Parser:
@@ -112,12 +120,53 @@ def lit_local(lit):
     return lit_str(lit, {}), lit
 
 
+CANON_VARIANTS = 5040
+
+
 def canon(lits):
+    """The clause up to variable names, literal order and the symmetry of
+    equality: literals sorted by their variable-blind key, then the least
+    rendering over the orders of equal-key literals and the orientations
+    of equalities whose two sides have the same key."""
     if not lits:
         return "$false"
     keyed = sorted((lit_local(l) for l in lits), key=lambda kl: kl[0])
-    ren = {}
-    return " | ".join(lit_str(l, ren) for _, l in keyed)
+    groups = []
+    for k, l in keyed:
+        if groups and groups[-1][0] == k:
+            groups[-1][1].append(l)
+        else:
+            groups.append((k, [l]))
+    choices = []
+    total = 1
+    for k, ls in groups:
+        flips = []
+        for l in ls:
+            neg, kind, args = l
+            alt = (neg, kind, (args[1], args[0])) if kind == "=" else None
+            flips.append([l, alt] if alt is not None and lit_str(alt, {}) == k else [l])
+        orders = list(itertools.permutations(range(len(ls)))) if len(ls) <= 7 else [tuple(range(len(ls)))]
+        n = len(orders)
+        for f in flips:
+            n *= len(f)
+        choices.append((orders, flips))
+        total *= n
+    if total == 1 or total > CANON_VARIANTS:
+        ren = {}
+        return " | ".join(lit_str(l, ren) for _, l in keyed)
+
+    def group_variants(orders, flips):
+        for order in orders:
+            for picks in itertools.product(*(flips[i] for i in order)):
+                yield picks
+
+    best = None
+    for combo in itertools.product(*(list(group_variants(o, f)) for o, f in choices)):
+        ren = {}
+        txt = " | ".join(lit_str(l, ren) for picks in combo for l in picks)
+        if best is None or txt < best:
+            best = txt
+    return best
 
 
 def split_clause(body):
@@ -152,11 +201,11 @@ def parse_extras(x):
     return d
 
 
-def read_trace(path):
+def read_trace(path, pattern=LINE):
     out = []
     with open(path, errors="replace") as f:
         for line in f:
-            m = LINE.match(line.rstrip("\n"))
+            m = pattern.match(line.rstrip("\n"))
             if not m:
                 continue
             body, guards, inf, extras = split_clause(m.group(3))
@@ -168,6 +217,7 @@ def read_trace(path):
             nsel = int(ex.get("nSel", "0") or 0)
             out.append({
                 "n": int(m.group(2)),
+                "lits": lits,
                 "canon": canon(lits),
                 "sel": canon(lits[:nsel]) if nsel else "",
                 "raw": body,
@@ -189,8 +239,63 @@ def short(s, n=160):
     return s if len(s) <= n else s[:n - 3] + "..."
 
 
+def dedup_canon(lits):
+    """canon of the clause with its repeated literals dropped (Vampire's
+    preprocessed clauses can repeat one; thvm's insertion merges them)."""
+    seen = {}
+    for neg, kind, args in lits:
+        key = (neg, kind, tuple(sorted(args, key=repr)) if kind == "=" else args)
+        seen.setdefault(key, (neg, kind, args))
+    return canon(list(seen.values()))
+
+
+def compare_inputs(v, t, show, jout):
+    from collections import Counter
+    for c in v + t:
+        c["canon"] = dedup_canon(c["lits"])
+    cv = Counter(c["canon"] for c in v)
+    ct = Counter(c["canon"] for c in t)
+    common = sum((cv & ct).values())
+    vonly = cv - ct
+    tonly = ct - cv
+    vs = [c["canon"] for c in sorted(v, key=lambda c: c["n"])]
+    ts = [c["canon"] for c in sorted(t, key=lambda c: c["n"])]
+    p = 0
+    while p < min(len(vs), len(ts)) and vs[p] == ts[p]:
+        p += 1
+    res = {
+        "vampire_clauses": len(v),
+        "thvm_clauses": len(t),
+        "common": common,
+        "vampire_only": sum(vonly.values()),
+        "thvm_only": sum(tonly.values()),
+        "equal_sets": not vonly and not tonly,
+        "number_order_prefix": p,
+    }
+    print("vampire %d clauses, thvm %d clauses, %d in common" % (len(v), len(t), common))
+    print("clause sets %s" % ("equal" if res["equal_sets"] else "differ"))
+    print("in clause number order: equal over the first %d" % p)
+    for name, d in (("vampire-only", vonly), ("thvm-only", tonly)):
+        for k, (c, n) in enumerate(sorted(d.items())):
+            if k >= show:
+                print("  %s: ... %d more" % (name, len(d) - show))
+                break
+            print("  %s%s: %s" % (name, " x%d" % n if n > 1 else "", short(c)))
+    if p < min(len(vs), len(ts)):
+        print("  first number-order difference at %d: vampire %s | thvm %s"
+              % (p + 1, short(vs[p], 70), short(ts[p], 70)))
+    if jout:
+        res["vampire_only_clauses"] = sorted(vonly)
+        res["thvm_only_clauses"] = sorted(tonly)
+        with open(jout, "w") as f:
+            json.dump(res, f, indent=1)
+
+
 def main():
     args = sys.argv[1:]
+    inputs = "--input" in args
+    if inputs:
+        args.remove("--input")
     show = 5
     jout = None
     if "--show" in args:
@@ -201,6 +306,9 @@ def main():
         k = args.index("--json")
         jout = args[k + 1]
         del args[k:k + 2]
+    if inputs:
+        compare_inputs(read_trace(args[0], FINAL), read_trace(args[1], FINAL), show, jout)
+        return
     v = read_trace(args[0])
     t = read_trace(args[1])
     n = min(len(v), len(t))
