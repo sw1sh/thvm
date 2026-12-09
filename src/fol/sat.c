@@ -201,6 +201,14 @@ static u32 cnf_aset_union(CnfState *s, u32 x, u32 y);
 static void cnf_trace_given(CnfState *s, u32 id);
 static void cnf_trace_new(const CnfState *s, const FolClause *c, FolInference rule,
                           u32 parent_a, u32 parent_b);
+// Vampire's generation order (src/fol/vgen.c, THVM_FOL_VGEN).
+static void cnf_vgen_free(CnfState *s);
+static u8   cnf_vgen_older(const CnfState *s, u32 a, u32 b);
+static u8   cnf_vgen_consider_raw(CnfState *s);
+static void cnf_vgen_on_add(CnfState *s, u32 id);
+static void cnf_vgen_on_retire(CnfState *s, u32 id);
+static void cnf_vgen_activate(CnfState *s, u32 id);
+static const u8 *cnf_vgen_order(const CnfState *s, u32 id, u32 *nsel);
 static u8  cnf_aset_subset(const CnfState *s, u32 x, u32 y);
 static const u32 *cnf_aset_list(const CnfState *s, u32 id, u32 *n);
 static void cnf_asets_free(CnfAsets *a);
@@ -331,6 +339,10 @@ fn CnfState *cnf_init(u32 step_cap) {
     const char *e = getenv("THVM_FOL_VQ");
     if (e != NULL && e[0] != '\0' && e[0] != '0') cnf_set_vq(s, 1u);
   }
+  {
+    const char *e = getenv("THVM_FOL_VGEN");
+    if (e != NULL && e[0] != '\0' && e[0] != '0') cnf_set_vgen(s, 1u);
+  }
   if (s->idx_on) {
     s->cact   = (u32 *)calloc(s->cap, sizeof(u32));
     s->cpeq   = (u8 *)calloc(s->cap, 1);
@@ -364,6 +376,7 @@ static void cnf_fd_free(CnfFdRec *r) {
 
 fn void cnf_free(CnfState *s) {
   if (s == NULL) return;
+  cnf_vgen_free(s);
   for (u32 i = 0; i < s->n; i++) {
     if (s->clauses[i] != NULL) fol_clause_free(s->clauses[i]);
     if (s->corpse != NULL && s->corpse[i] != NULL) fol_clause_free(s->corpse[i]);
@@ -652,6 +665,22 @@ static u64 cnf_idx_fsub_key(Term atom, u8 sign, u64 a0, u64 a1) {
   return 1ull + (h << 8 >> 8);
 }
 
+// The keys under which a stored equation matching this target literal
+// with its arguments swapped sits (g_fol_eq_sym, symmetric subsumption).
+static u32 cnf_idx_fsub_swapped(Term atom, u8 sign, u64 a0, u64 a1, u64 *cand) {
+  u32 n = 0u;
+  if (!g_fol_eq_sym || !fol_atom_is_eq(atom)) {
+    return 0u;
+  }
+  if (a1 != CNF_ARG_VAR && a1 != CNF_ARG_NONE) {
+    cand[n++] = cnf_idx_fsub_key(atom, sign, a1, CNF_ARG_NONE);
+  }
+  if (a0 != CNF_ARG_VAR && a0 != CNF_ARG_NONE) {
+    cand[n++] = cnf_idx_fsub_key(atom, sign, CNF_ARG_VAR, a0);
+  }
+  return n;
+}
+
 static void cnf_idx_reset(FolIdx *ix) {
   for (u32 i = 0; i < ix->cap; i++) ix->slots[i].n = 0u;
 }
@@ -772,7 +801,7 @@ static u8 cnf_pq_less(const CnfState *s, u32 a, u32 b) {
     u8 ta = cnf_vq_input_type(s->cgoal[a]), tb = cnf_vq_input_type(s->cgoal[b]);
     if (ta != tb) return (ta > tb) ? 1u : 0u;
   }
-  return (a < b) ? 1u : 0u;   // tie: older first
+  return cnf_vgen_older(s, a, b);   // tie: older first
 }
 
 static void cnf_pq_push(CnfState *s, u32 id) {
@@ -828,7 +857,7 @@ static u8 cnf_apq_less(const CnfState *s, u32 a, u32 b) {
     // Vampire AgeQueue::lessThan
     return (cnf_vq_input_type(s->cgoal[a]) > cnf_vq_input_type(s->cgoal[b])) ? 1u : 0u;
   }
-  return (a < b) ? 1u : 0u;
+  return cnf_vgen_older(s, a, b);
 }
 
 static void cnf_apq_push(CnfState *s, u32 id) {
@@ -1292,6 +1321,7 @@ static i32 cnf_add_clause_traced(CnfState *s, FolClause *c,
   }
   u32 id = s->n;
   s->clauses[id] = c;
+  if (s->vgen != NULL) cnf_vgen_on_add(s, id);
   // Goal-relatedness inherits from either parent.  cweight stays the
   // TRUE symbol count (the subsumption prefilter depends on it); the
   // heap key cpri adds a large penalty to clauses with no conjecture
@@ -3919,7 +3949,7 @@ static u8 cnf_is_subsumed_ex(const CnfState *s, const FolClause *c,
   u8 want_ns = allow_nonsub;
   u32 ns_id = FOL_NO_PARENT;
   if (s->idx_on) {
-    u64 keys[3u * FOL_MAX_LITS];
+    u64 keys[5u * FOL_MAX_LITS];
     u32 nkeys = 0u;
     for (u32 i = 0; i < c->n_lits && !hit; i++) {
       Term atom = c->lits[i].atom;
@@ -3927,8 +3957,8 @@ static u8 cnf_is_subsumed_ex(const CnfState *s, const FolClause *c,
       u8 sign = c->lits[i].sign;
       u64 a0 = cnf_idx_arg0(atom);
       u64 a1 = cnf_idx_arg1(atom);
-      u64 cand[3];
-      u32 ncand = 0u;
+      u64 cand[5];
+      u32 ncand = cnf_idx_fsub_swapped(atom, sign, a0, a1, cand);
       if (a0 == CNF_ARG_NONE) {
         cand[ncand++] = cnf_idx_fsub_key(atom, sign, CNF_ARG_NONE, CNF_ARG_NONE);
       } else {
@@ -4060,7 +4090,7 @@ static u32 cnf_fsr_find(CnfState *s, CnfFsrTarget *target, u32 *pivot) {
     *pivot = ns_pivot;
     return ns_side;
   }
-  u64 keys[6u * FOL_MAX_LITS];
+  u64 keys[10u * FOL_MAX_LITS];
   u32 nkeys = 0u;
   for (u32 i = 0; i < c->n_lits && !g_cnf_late; i++) {
     Term atom = c->lits[i].atom;
@@ -4070,8 +4100,8 @@ static u32 cnf_fsr_find(CnfState *s, CnfFsrTarget *target, u32 *pivot) {
     u64 a0 = cnf_idx_arg0(atom);
     u64 a1 = cnf_idx_arg1(atom);
     for (u8 sign = 0; sign < 2; sign++) {
-      u64 cand[3];
-      u32 ncand = 0u;
+      u64 cand[5];
+      u32 ncand = cnf_idx_fsub_swapped(atom, sign, a0, a1, cand);
       if (a0 == CNF_ARG_NONE) {
         cand[ncand++] = cnf_idx_fsub_key(atom, sign, CNF_ARG_NONE, CNF_ARG_NONE);
       } else {
@@ -4228,6 +4258,7 @@ static void cnf_bdem_try(CnfState *s, u32 new_id, u32 dirs,
   if (is_sub) {
     // Clobber the old slot; defer free (or retain as a corpse so a
     // proof emitter can still print the cited parent).
+    if (s->vgen != NULL) cnf_vgen_on_retire(s, i);
     s->clauses[i] = NULL;
     if (s->retain_dead) {
       s->corpse[i] = old;
@@ -4406,6 +4437,7 @@ static void cnf_bsub_try(CnfState *s, u32 new_id, const FolClause *new_c,
 // inference loops skip NULL slots), its memory at the end of the step,
 // or into corpse[] when a proof may still cite it.
 static void cnf_retire(CnfState *s, u32 i) {
+  if (s->vgen != NULL) cnf_vgen_on_retire(s, i);
   FolClause *old = s->clauses[i];
   s->clauses[i] = NULL;
   if (s->retain_dead) {
@@ -4947,7 +4979,7 @@ static void cnf_consider(CnfState *s, FolClause *c,
   // Canonize FIRST: binary inferences leave second-premise variables
   // in the renamed range; every downstream consumer (demod, the
   // filters, later inferences on the stored clause) needs dense ids.
-  fol_clause_canon_vars(c);
+  if (!cnf_vgen_consider_raw(s)) fol_clause_canon_vars(c);
   cnf_trace_new(s, c, rule, parent_a, parent_b);
   cnf_forward_demod(s, &c, asum);
   if (g_cnf_late) {
@@ -6651,6 +6683,7 @@ static AtpStatus cnf_activate_clause(CnfState *s, u32 id) {
     }
   }
   s->active[s->n_active++] = id;
+  if (s->vgen != NULL) cnf_vgen_activate(s, id);
   if (s->idx_on) {
     s->cact[id] = s->n_active - 1u;
     if (!s->idx_res_valid) cnf_idx_rebuild(s);   // config changed (or first step)
@@ -7632,6 +7665,9 @@ static u8 cnf_arith_given(CnfState *s, u32 id) {
 }
 
 // One Otter-style given-clause step.
+// Vampire's generating inferences in Vampire's order (THVM_FOL_VGEN).
+#include "vgen.c"
+
 fn AtpStatus cnf_step(CnfState *s) {
   if (s == NULL) return ATP_ABORTED;
   if (s->status != ATP_RUNNING) return s->status;
@@ -7751,6 +7787,13 @@ fn AtpStatus cnf_step(CnfState *s) {
   if (s->urr_mode > 0u) {
     cnf_gen_urr(s, given_id);
     if (s->status != ATP_RUNNING) return s->status;
+  }
+  if (s->vgen != NULL) {
+    cnf_vgen_generate(s, given_id);
+    if (s->status != ATP_RUNNING) return s->status;
+    s->step++;
+    cnf_flush_deferred(s);
+    return s->status;
   }
 
   // Self-inferences first.
@@ -8012,7 +8055,12 @@ static void cnf_trace_given(CnfState *s, u32 id) {
   if (c->n_lits == 0u) {
     fputs("$false", out);
   }
-  for (u32 pass = 0; pass < 2u; pass++) {
+  const u8 *vord = cnf_vgen_order(s, id, &nsel);
+  for (u32 i = 0; vord != NULL && i < c->n_lits; i++) {
+    fputs(i > 0u ? " | " : "", out);
+    cnf_trace_lit(c->lits[vord[i]], out);
+  }
+  for (u32 pass = 0; vord == NULL && pass < 2u; pass++) {
     for (u32 i = 0; i < c->n_lits; i++) {
       u8 elig = cnf_elig(s, id, i);
       if (elig != (pass == 0u)) {

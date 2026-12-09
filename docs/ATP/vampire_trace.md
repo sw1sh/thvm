@@ -85,6 +85,37 @@ Vampire's `LexComparator`; 15 and 16 are its `SpassLiteralSelector` numbers
 21 and 22 (`Kernel/SpassLiteralSelector.cpp`): the heaviest negative
 literal, under 21 only when several literals are maximal.
 
+## Vampire's generation order: `THVM_FOL_VGEN`
+
+`--fol-vgen=1` (`THVM_FOL_VGEN=1`) runs the given clause's generating
+inferences as Vampire 5.0.1 does (`src/fol/vgen.c`):
+
+- Numbers. A clause gets Vampire's number when it is built
+  (`Kernel/Clause.cpp`), and the passive queues break their last tie by
+  it, so equal keys activate in Vampire's order.
+- Literal order. Activation reorders the given's literals as Vampire's
+  selector leaves them, selected first; the given then enters the indices
+  before its inferences run (`Saturation/SaturationAlgorithm.cpp`,
+  `activate`), and a clause deleted meanwhile leaves them after.
+- Partners. Binary resolution, the superposition subterm index and its
+  left-side index are Vampire's substitution trees (`src/fol/vtree.c`,
+  `Indexing/SubstitutionTree*`), so partners come back in Vampire's order.
+- Rules and conclusions. The rules run in `CompositeGIE`'s order (binary
+  resolution, factoring, forward then backward superposition, equality
+  resolution, equality factoring); positions follow
+  `EqHelper::getSubtermIterator` and `getSuperpositionLHSIterator`, the
+  literals of a conclusion are laid out as each rule builds them, the
+  variables numbered in order of first application (`RobSubstitution`),
+  and an equation's sides are ordered as `TermSharing::argNormGt` orders
+  them. Subsumption then matches an equation either way round, as
+  Vampire's `MLMatcher` does.
+
+`--fol-prc=1` (`THVM_FOL_PRC=1`) adds Vampire's partial redundancy check
+`prc=on` (`Shell/PartialRedundancyHandler.cpp`): when a positive unit
+resolves a literal away, or a unit equation rewrites a clause into a
+smaller one, that instance of the clause is recorded, and later
+resolutions and superpositions on an instance of it are skipped.
+
 ## What still separates the traces
 
 The first divergence of each traced problem, and the Vampire mechanism
@@ -108,8 +139,4 @@ behind it, is the list of what trace-level parity still needs:
 - Literal ordering: Vampire compares literals of different predicates by
   a predicate precedence, so fewer literals are maximal than in the
   engine, which changes what Spass selection 21 selects.
-- The set-of-support preload order (`sos=on`) and Vampire's clause
-  numbers: among clauses of equal key Vampire activates the lower number,
-  and it numbers a given clause's conclusions in the order its
-  substitution trees return the partners, not in the order the partners
-  were activated.
+- The set-of-support preload order (`sos=on`).

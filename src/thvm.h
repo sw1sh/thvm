@@ -3180,6 +3180,7 @@ typedef struct {
   // per-literal 1) times the non-goal coefficient, and a demodulated
   // clause keeping its premise's age.
   u8          vq_on;
+  struct CnfVgenS *vgen;     // Vampire's generation order (src/fol/vgen.c), NULL off
   i32         vq_balance;
   u8          goal_next;     // the next traced add is conjecture-related (cnf_store_new)
   // Active unit positive equalities (the demod rule list): ids append
@@ -3446,6 +3447,7 @@ fn void      cnf_set_fd(CnfState *s, u8 mode);
 fn void      cnf_set_bd(CnfState *s, u8 mode);
 fn void      cnf_set_fgj(CnfState *s, u8 on);
 fn void      cnf_set_vq(CnfState *s, u8 on);
+fn void      cnf_set_vgen(CnfState *s, u8 on);
 fn u32       cnf_der_inputs(CnfState *s);
 // Age:weight ratio of given-clause selection: `age` oldest-first picks
 // then `wt` lightest-first picks, repeating.  0:0 restores age_ratio.
