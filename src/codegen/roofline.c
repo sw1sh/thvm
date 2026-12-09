@@ -118,6 +118,25 @@ static double cg_cpu_ghz(char const *model, char const **source) {
 #define CG_HOST_VEC 16
 #endif
 
+#if defined(__x86_64__)
+#include <cpuid.h>
+// AVX2 in the CPU (CPUID leaf 7) and its YMM state saved by the OS (XCR0),
+// read directly: __builtin_cpu_supports needs the runtime library's
+// __cpu_model, which zig's static musl and macOS builds of FindProof lack.
+static int cg_cpu_avx2(void) {
+  unsigned a, b, c, d, lo, hi;
+  if (!__get_cpuid(1, &a, &b, &c, &d) || !(c & bit_OSXSAVE)) {
+    return 0;
+  }
+  __asm__ volatile("xgetbv" : "=a"(lo), "=d"(hi) : "c"(0));
+  (void)hi;
+  if ((lo & 6u) != 6u || !__get_cpuid_count(7, 0, &a, &b, &c, &d)) {
+    return 0;
+  }
+  return (b & bit_AVX2) != 0;
+}
+#endif
+
 // A CPU core.  vec is the wider of what either route that runs a kernel can
 // use: the JIT's code, AVX2 for a native x86-64 build (backend/cpu/jit.c:
 // -march=native -mno-avx512f) and SSE or NEON otherwise, and the walker's,
@@ -148,7 +167,7 @@ static CgMachine cg_machine_cpu(void) {
   }
   CgMachine c = m;
 #if defined(__x86_64__)
-  c.vec = (cpu_jit_native() && __builtin_cpu_supports("avx2")) ? 32 : 16;
+  c.vec = (cpu_jit_native() && cg_cpu_avx2()) ? 32 : 16;
 #else
   c.vec = 16;
 #endif
