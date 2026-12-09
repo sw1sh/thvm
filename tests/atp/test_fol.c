@@ -3584,6 +3584,27 @@ int main(void) {
     cnf_free(s);
   }
 
+  TEST_BEGIN("fol/vgen-symmetric-subsumption");
+  {
+    // Under THVM_FOL_VGEN an equation's sides keep Vampire's order, so
+    // subsumption matches an equation either way round: f(X0, g(X0)) = a
+    // subsumes a = f(X1, g(X1)), while a second state keeps it on after
+    // the first is freed.
+    CnfState *other = cnf_init(16);
+    cnf_set_vgen(other, 1u);
+    CnfState *s = cnf_init(16);
+    cnf_set_vgen(s, 1u);
+    cnf_free(other);
+    FolClause *ax = fol_clause_new(1);
+    ax->lits[0] = (FolLit){ .atom = pred2(0u, pred2(L_c, v(0), pred1(L_f, v(0))), k(L_a)), .sign = 0 };
+    CHECK_EQ(cnf_add_active_axiom(s, ax), 0);
+    FolClause *c = fol_clause_new(1);
+    c->lits[0] = (FolLit){ .atom = pred2(0u, k(L_a), pred2(L_c, v(1), pred1(L_f, v(1)))), .sign = 0 };
+    CHECK(cnf_is_subsumed(s, c, 0u));
+    fol_clause_free(c);
+    cnf_free(s);
+  }
+
   TEST_BEGIN("fol/vgen-partial-redundancy");
   {
     // Vampire's prc=on: the given ~p(X0) | q(X0) resolves first with the

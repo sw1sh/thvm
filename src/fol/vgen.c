@@ -155,7 +155,7 @@ fn void cnf_set_vgen(CnfState *s, u8 on) {
     vg->num[i] = ++vg->next;
   }
   s->vgen = vg;
-  g_fol_eq_sym = 1u;
+  g_fol_eq_sym++;
 }
 
 static void cnf_vgen_free(CnfState *s) {
@@ -163,7 +163,7 @@ static void cnf_vgen_free(CnfState *s) {
   if (vg == NULL) {
     return;
   }
-  g_fol_eq_sym = 0u;
+  g_fol_eq_sym--;
   for (u32 i = 0; i < vg->cap; i++) {
     free(vg->ord[i]);
   }

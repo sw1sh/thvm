@@ -368,10 +368,11 @@ static inline int cnf_late_tick(void);
 // only that prefix -- a full RewriteSubst copy per literal trial is
 // 512 bytes, and ground patterns (fact-heavy problems) need no copy
 // at all.
-// Subsumption matches an equation either way round when set, as
-// Vampire's MLMatcher does (Kernel/MLMatcher.cpp, MatchingUtils::match
-// on commutative literals); cnf_set_vgen sets it.
-static u8 g_fol_eq_sym = 0u;
+// Subsumption matches an equation either way round while it is nonzero,
+// as Vampire's MLMatcher does (Kernel/MLMatcher.cpp, MatchingUtils::match
+// on commutative literals): the number of live states under
+// THVM_FOL_VGEN (cnf_set_vgen, cnf_vgen_free).
+static u32 g_fol_eq_sym = 0u;
 
 static u8 fol_eq_swappable(Term a, Term b) {
   return g_fol_eq_sym && fol_atom_is_eq(a) && fol_atom_is_eq(b) &&

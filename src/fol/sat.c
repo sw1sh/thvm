@@ -348,6 +348,8 @@ fn CnfState *cnf_init(u32 step_cap) {
     s->drc = (e != NULL && e[0] == '1') ? 1u : 0u;
     e = getenv("THVM_FOL_DOE");
     s->doe = (e != NULL && e[0] == '1') ? 1u : 0u;
+    e = getenv("THVM_FOL_BS");
+    s->bs_off = (e != NULL && e[0] == '0') ? 1u : 0u;
   }
   if (s->idx_on) {
     s->cact   = (u32 *)calloc(s->cap, sizeof(u32));
@@ -538,10 +540,12 @@ static u64 cnf_clause_mask_fine(const FolClause *c) {
     m |= 1ull << (h & 63u);
     if (term_tag(a) != TAG_CTR) continue;
     u32 n = term_ctr_n(a);
+    // An equation's sides share one position under symmetric subsumption.
+    u8 sym = g_fol_eq_sym && fol_atom_is_eq(a);
     for (u32 p = 0; p < n; p++) {
       Term ap = term_ctr_at(a, p);
       if (term_tag(ap) != TAG_CTR) continue;
-      u32 hf = (h ^ ((p + 1u) * 0x85EBCA6Bu)) + term_ext(ap) * 2246822519u;
+      u32 hf = (h ^ (((sym ? 0u : p) + 1u) * 0x85EBCA6Bu)) + term_ext(ap) * 2246822519u;
       m |= 1ull << (hf & 63u);
     }
   }
@@ -5263,7 +5267,7 @@ static void cnf_consider(CnfState *s, FolClause *c,
   if (s->discount) return;   // the given simplifies the active set instead
   for (u32 id = first; id < last && s->status == ATP_RUNNING; id++) {
     if (s->clauses[id] == NULL || s->cpicked[id]) continue;
-    cnf_backward_subsume(s, id);
+    if (!s->bs_off) cnf_backward_subsume(s, id);
     if (s->status != ATP_RUNNING) return;
     if (s->bsr) cnf_backward_subresolve(s, id);
     if (s->status != ATP_RUNNING) return;
@@ -6723,7 +6727,7 @@ static u8 cnf_forward_subresolve(CnfState *s, u32 *pid) {
     s->cpicked[(u32)nid] = 1u;
     *pid = (u32)nid;
   }
-  if (changed && !s->discount && s->status == ATP_RUNNING) {
+  if (changed && !s->discount && !s->bs_off && s->status == ATP_RUNNING) {
     cnf_backward_subsume(s, *pid);
   }
   return (s->status != ATP_RUNNING) ? 1u : 0u;
@@ -7826,7 +7830,7 @@ fn AtpStatus cnf_step(CnfState *s) {
   }
   if (s->discount) {
     cnf_idx_sub_insert(s, given_id);
-    cnf_backward_subsume(s, given_id);
+    if (!s->bs_off) cnf_backward_subsume(s, given_id);
     if (s->status != ATP_RUNNING) return s->status;
     if (s->bsr) {
       cnf_backward_subresolve(s, given_id);

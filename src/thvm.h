@@ -3183,6 +3183,7 @@ typedef struct {
   struct CnfVgenS *vgen;     // Vampire's generation order (src/fol/vgen.c), NULL off
   u8          drc;           // demodulation at a positive unit's side: 0 ordering, 1 encompassment
   u8          doe;           // demodulate equational literals only (Vampire doe=on)
+  u8          bs_off;        // no backward subsumption (Vampire's default bs=off)
   i32         vq_balance;
   u8          goal_next;     // the next traced add is conjecture-related (cnf_store_new)
   // Active unit positive equalities (the demod rule list): ids append
