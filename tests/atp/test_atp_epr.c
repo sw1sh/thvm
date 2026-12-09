@@ -132,6 +132,8 @@ static void test_engine(void) {
         "Inst-Gen refutes the non-Horn set");
   check(g != NULL && g->rounds >= 1u && core_instances(g), "instgen_core",
         "a core of instances after at least one round");
+  check(g != NULL && g->sat == NULL, "core_frees_solver",
+        "the refutation releases its solver before the core solve");
   printf("  Inst-Gen, non-Horn: status %d, %u clause(s), core %u\n",
          g ? g->status : -1, g ? g->ncl : 0u, g ? g->ncore : 0u);
   fol_ig_free(g);

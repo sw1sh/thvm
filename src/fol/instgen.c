@@ -2228,8 +2228,15 @@ static FolIg *fol_instgen(FolClause **cls, u32 ncl, const FolIgOpts *o) {
       return g;
     }
   }
-  if (ig_loop(g) == FOL_IG_UNSAT && !ig_core(g)) {
-    ig_set(g, FOL_IG_UNKNOWN, "no core within the wall");
+  if (ig_loop(g) == FOL_IG_UNSAT) {
+    // The core solver holds S a second time: release the first one (a
+    // refutation reads no model) before it, where the in-process
+    // portfolio caps a solve's allocations at 1 GB.
+    cdcl_free(g->sat);
+    g->sat = NULL;
+    if (!ig_core(g)) {
+      ig_set(g, FOL_IG_UNKNOWN, "no core within the wall or the memory");
+    }
   }
   return g;
 }
