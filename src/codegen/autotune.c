@@ -818,9 +818,16 @@ static char const *kautotune_seq_str(KOptSeq const *seq, char *buf,
   return buf;
 }
 
+// Candidates the search skipped by their floor, since thvm_init.
+static u64 KAUTOTUNE_PRUNED = 0;
+
+fn u64 kernel_autotune_pruned(void) {
+  return KAUTOTUNE_PRUNED;
+}
+
 static int kautotune_bench_seq(u32 kid, KernelEntry *ke, KOptSeq const *seq,
                                u32 n_runs, KautotuneOutStat const *baseline,
-                               u64 early_stop, u64 *out_us) {
+                               u64 best_us, u64 *out_us) {
   static int seq_tr = -1;
   if (seq_tr < 0) seq_tr = (getenv("THVM_AUTOTUNE_TRACE") != NULL);
   char ops[48 * KAUTOTUNE_SEQ_MAX];
@@ -830,6 +837,19 @@ static int kautotune_bench_seq(u32 kid, KernelEntry *ke, KOptSeq const *seq,
       fprintf(stderr, "[seq] kid=%u%s APPLY-FAIL\n", kid,
               kautotune_seq_str(seq, ops, sizeof(ops)));
     }
+    axes_reset_to_default(ke);
+    return 0;
+  }
+  // A candidate whose floor exceeds the best time by more than the timer's
+  // microsecond cannot measure faster (Roofline.wl's pruneSound): skip it
+  // before it compiles or runs.
+  double floor = cg_kernel_floor_us(ke, NULL);
+  if (best_us != 0 && floor > (double)best_us + 1.0) {
+    if (seq_tr) {
+      fprintf(stderr, "[seq] kid=%u%s PRUNED floor=%.1f us best=%llu us\n", kid,
+              kautotune_seq_str(seq, ops, sizeof(ops)), floor, (unsigned long long)best_us);
+    }
+    KAUTOTUNE_PRUNED++;
     axes_reset_to_default(ke);
     return 0;
   }
@@ -852,7 +872,7 @@ static int kautotune_bench_seq(u32 kid, KernelEntry *ke, KOptSeq const *seq,
     return 0;
   }
   if (out_us != NULL) {
-    *out_us = kernel_bench_us(kid, n_runs, early_stop);
+    *out_us = kernel_bench_us(kid, n_runs, best_us * 3);
   }
   return 1;
 }
@@ -1419,7 +1439,7 @@ static int kautotune_bench_and_store(u32 kid, KernelEntry *ke,
     seen[n_seen++] = seq;
     u64 us = 0;
     int ok = kautotune_bench_seq(kid, ke, &seq, n_runs, &baseline_stat,
-                                 best_us * 3, &us);
+                                 best_us, &us);
     if (cand_tr) {
       fprintf(stderr,
               "[cand] kid=%u op=%u axis=%u arg=%u -> %s us=%llu (base=%llu)\n",
@@ -1455,7 +1475,7 @@ static int kautotune_bench_and_store(u32 kid, KernelEntry *ke,
           seen[n_seen++] = seq;
         }
         u64 us = 0;
-        if (!kautotune_bench_seq(kid, ke, &seq, n_runs, &baseline_stat, best_us * 3, &us)) {
+        if (!kautotune_bench_seq(kid, ke, &seq, n_runs, &baseline_stat, best_us, &us)) {
           continue;
         }
         if (us < best_us) {
