@@ -69,6 +69,8 @@ Returns an empty string when kernel_lift_to_uop declines (too many inputs, no sc
 Equivalent property surface: TKernel[kid$][\"Source\"] and TKernel[kid$][\"Source\", backend$]."];
 SetUsage[TKernelFlops, "TKernelFlops[kid$] gives the static flop estimate for one execution of kid$, equal to TKernel[kid$][\"Flops\"].
 Sums over the lifted UOp DAG (1 flop per elementwise op per element, 1 flop per reduce source element); 0 for movement and load."];
+SetUsage[TIndexCertificate, "TIndexCertificate[expr$] realizes expr$ and gives the certificate of the index simplifier: <|\"Nodes\" -> $$, \"Steps\" -> $$|>, every rewrite of index arithmetic it made while scheduling, each with the rule that justifies it.
+TIndexCertificate[expr$, \"Rewrites\"] gives the steps as {rule$ -> (before$ -> after$), $$}, the index expressions written in C."];
 SetUsage[TKernelDispatchKind, "TKernelDispatchKind[kid$] gives the route the last fire of kid$ took, equal to TKernel[kid$][\"DispatchKind\"].
 Possible routes: \"none\", \"blas-dot\", \"blas-gemv\", \"blas-gemm\", \"jit\", \"interpreter\", \"metal-jit\", \"metal-op\", \"tile\", \"metal-tile\", \"metal-gemm\", \"metal-conv\", \"metal-alias\", \"cuda-jit\", \"custom\"."];
 SetUsage[TKernelDispatchCount, "TKernelDispatchCount[kid$] gives the cumulative number of times kid$ has fired since thvm_init, equal to TKernel[kid$][\"DispatchCount\"]."];
@@ -396,8 +398,9 @@ kernelRowAsoc[kid_Integer] := Block[{row = TKernelTable[][[kid]]},
                            OpCount, Program, ProgramKey, Fired, Spliced,
                            ConsumerCount
      codegen output      : Source[backend], JitDylibPath
-     dispatch profile    : Flops, DispatchKind, DispatchCount, TotalUs,
-                           AvgUs, GFlopsPerSec *)
+     cost and floor      : Flops, Bytes, FloorUs, FloorTerms
+     dispatch profile    : DispatchKind, DispatchCount, TotalUs, AvgUs,
+                           GFlopsPerSec *)
 $tKernelProperties = {
     "Kid",
     "Term",
@@ -417,6 +420,9 @@ $tKernelProperties = {
     "Source",
     "JitDylibPath",
     "Flops",
+    "Bytes",
+    "FloorUs",
+    "FloorTerms",
     "DispatchKind",
     "DispatchCount",
     "TotalUs",
@@ -475,6 +481,10 @@ tKernelProp[k:TKernel[a_Association], "Source"] := TKernelSource[a["Kid"]]
 tKernelProp[k:TKernel[a_Association], "Source", backend_String] := TKernelSource[a["Kid"], backend]
 tKernelProp[k:TKernel[a_Association], "JitDylibPath"] := (ensureInit[]; $kernelJitDylibPathFn[a["Kid"]])
 tKernelProp[k:TKernel[a_Association], "Flops"] := (ensureInit[]; $kernelFlopsFn[a["Kid"]])
+tKernelProp[k:TKernel[a_Association], "Bytes"] := (ensureInit[]; $kernelBytesFn[a["Kid"]])
+tKernelProp[k:TKernel[a_Association], "FloorUs"] := (ensureInit[]; First[$kernelFloorFn[a["Kid"]]])
+tKernelProp[k:TKernel[a_Association], "FloorTerms"] := (ensureInit[];
+    AssociationThread[{"Ops", "FloatOps", "Loads", "Stores", "Memory"}, Rest[$kernelFloorFn[a["Kid"]]]])
 tKernelProp[k:TKernel[a_Association], "DispatchKind"] := (ensureInit[]; decodeDispatchKind[$kernelDispatchKindFn[a["Kid"]]])
 tKernelProp[k:TKernel[a_Association], "DispatchCount"] := (ensureInit[]; $kernelDispatchCountFn[a["Kid"]])
 tKernelProp[k:TKernel[a_Association], "TotalUs"] := (ensureInit[]; $kernelTotalUsFn[a["Kid"]])
@@ -549,6 +559,37 @@ TKernelSource[kid_Integer, "C"] := (ensureInit[]; $kernelSourceCFn[kid])
 TKernelSource[kid_Integer, "Metal"] := (ensureInit[]; $kernelSourceMetalFn[kid])
 TKernelSource[kid_Integer, b_String] := Failure["UnknownBackend", <|"Message" -> "TKernelSource backend must be \"C\" or \"Metal\"", "Backend" -> b|>]
 TKernelFlops[kid_Integer] := (ensureInit[]; $kernelFlopsFn[kid])
+
+(* The certificate is recorded in C (src/uop/cert.c) while TRealize schedules expr, and read back
+   through a file, the format tests/atp/uop_rules/UOpCertificate.wl replays in TypeTheory. *)
+TIndexCertificate[expr_] := Module[{file = FileNameJoin[{$TemporaryDirectory, "thvm-cert-" <> CreateUUID[] <> ".wl"}]},
+    ensureInit[];
+    $uopCertBeginFn[];
+    WithCleanup[TRealize[expr], $uopCertEndFn[file]];
+    WithCleanup[If[FileExistsQ[file], Get[file], Failure["NoCertificate", <|"File" -> file|>]], Quiet[DeleteFile[file]]]
+]
+TIndexCertificate[expr_, "Rewrites"] := With[{cert = TIndexCertificate[expr]},
+    If[FailureQ[cert], cert, certRewrites[cert]]
+]
+
+$certOperators = <|"IADD" -> " + ", "ISUB" -> " - ", "IMUL" -> " * ", "IDIV" -> " / ", "IMOD" -> " % ", "ILT" -> " < ",
+    "IAND" -> " & ", "IOR" -> " | ", "IXOR" -> " ^ ", "ISHR" -> " >> ", "ISHL" -> " << "|>;
+certText[nodes_, id_] := certNodeText[nodes, nodes[id]]
+certNodeText[nodes_, {"CONST", v_}] := ToString[v]
+certNodeText[nodes_, {"RANGE", axis_, _}] := "a" <> ToString[axis]
+certNodeText[nodes_, {"IWHERE", c_, t_, f_}] := certOperand[nodes, c] <> " ? " <> certOperand[nodes, t] <> " : " <> certOperand[nodes, f]
+certNodeText[nodes_, {op_String, a_Integer, b_Integer}] /; KeyExistsQ[$certOperators, op] :=
+    certOperand[nodes, a] <> $certOperators[op] <> certOperand[nodes, b]
+certNodeText[nodes_, {"INVALID"}] := "invalid"
+certNodeText[nodes_, _] := "leaf"
+certOperand[nodes_, id_] := With[{t = certText[nodes, id]},
+    If[MatchQ[nodes[id], {"IWHERE", __} | {op_String, _Integer, _Integer} /; KeyExistsQ[$certOperators, op]], "(" <> t <> ")", t]
+]
+certRewrites[cert_] := With[{nodes = Association[#[[1]] -> Rest[#] & /@ cert["Nodes"]]},
+    Map[
+        Function[step, step[[1]] -> (certNodeText[nodes, Prepend[step[[3 ;; -2]], step[[2]]]] -> certText[nodes, step[[-1]]])],
+        cert["Steps"]]
+]
 TKernelStoreRoot[kid_Integer] := With[{raw = (ensureInit[]; $kernelStoreRootFn[kid])},
     If[raw === 0, Missing["LiftDeclined"], TTerm[raw]]
 ]

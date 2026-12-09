@@ -18,6 +18,9 @@ source. There are four pieces:
 - `THVM_KERNEL_PROFILE` prints each kernel's fastest fire beside its floor,
   and BEAM search (`src/codegen/autotune.c`) skips a candidate whose floor
   exceeds the best time so far.
+- In the Wolfram Language, a `TKernel`'s `"Bytes"`, `"FloorUs"` and
+  `"FloorTerms"` give the estimate, the floor and each resource's bound
+  (the THVMLink tutorial `FormalKernels`).
 
 ## The theorems
 

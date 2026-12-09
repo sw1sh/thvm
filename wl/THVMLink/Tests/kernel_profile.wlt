@@ -62,3 +62,24 @@ VerificationTest[
     True,
     TestID -> "kernel-profile/fusion-gaps-schema"
 ]
+
+VerificationTest[
+    TInit[];
+    a = TTensorCreate @ NumericArray[Range[1., 8.], "Real32"];
+    k = TKernel[TMaterialize[a^2]];
+    k[];
+    {k["Flops"], k["Bytes"]},
+    {8, 64},
+    TestID -> "kernel-profile/bytes-read-and-written"
+]
+
+VerificationTest[
+    TInit[];
+    a = TTensorCreate @ NumericArray[Range[1., 8.], "Real32"];
+    k = TKernel[TMaterialize[a^2]];
+    k[];
+    terms = k["FloorTerms"];
+    {Keys[terms], k["FloorUs"] > 0, k["FloorUs"] == Max[Values[terms]]},
+    {{"Ops", "FloatOps", "Loads", "Stores", "Memory"}, True, True},
+    TestID -> "kernel-profile/floor-is-the-largest-bound"
+]

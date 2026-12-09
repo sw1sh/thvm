@@ -159,3 +159,9 @@ TYPETHEORY=/path/to/TypeTheory wolframscript -f run.wls replay ../../../cert.wl
 The replay prints the semantics check and the steps by rule, method and
 outcome, and fails unless the semantics agree with C, every step is proved
 and every proof checks. Run it memory-capped.
+
+From the Wolfram Language, `TIndexCertificate[expr]` realizes any tensor
+expression with the certificate on and gives the same association (the
+writer is `uop_cert_write`, `src/uop/cert.c`), which `UOpCertificate.wl`
+replays as it replays the probe's; `TIndexCertificate[expr, "Rewrites"]`
+writes each step in C.

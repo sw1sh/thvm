@@ -6,15 +6,7 @@
 // padding, dilation and groups, a transposed convolution, pooling, a matmul
 // with a transposed operand, softmax, layernorm, tri and a chain of movement
 // ops) with uop_cert_begin() on, and writes every rewrite the index simplifier
-// made as a Wolfram Language expression:
-//
-//   <|"Nodes" -> {{id, "IADD", a, b}, {id, "CONST", v}, {id, "RANGE", axis, extent},
-//                 {id, "IWHERE", c, t, f}, {id, "INVALID"}, {id, "LEAF", opcode}, ...},
-//     "Steps" -> {{rule, "IADD", a, b, result}, {rule, "IWHERE", c, t, f, result}, ...}|>
-//
-// Ids are node numbers in the file; a step's rule is its IndexRules.wl ID, or
-// None for a rewrite whose return names none. Identical steps are written once.
-// An OPT node takes its target's id.
+// made as a Wolfram Language expression (uop_cert_write, src/uop/cert.c).
 // tests/atp/uop_rules/UOpCertificate.wl replays the steps in TypeTheory.
 #include "../../src/thvm.c"
 
@@ -50,106 +42,6 @@ static int conv(char const *name, Conv c) {
   u32 xd[4] = {c.n, c.c, c.h, c.w}, wd[4] = {c.cout, c.c / c.groups, c.kh, c.kw};
   Tensor none = {0};
   return realized(name, nn_conv2d(leaf(4, xd), leaf(4, wd), none, c.groups, c.stride, c.dilation, c.pad));
-}
-
-// The node table: each term met gets the next id, its children first.
-static Term *seen;
-static u32   nseen, capseen;
-static FILE *out;
-
-static u32 node_id(Term t) {
-  // An upcast or unroll axis (OPT over a RANGE) is its target, as the renderers
-  // print it and as uop_int_bounds bounds it.
-  while (term_tag(t) == TAG_UOP && term_ext(t) == UOP_OPT) {
-    t = heap_read(term_val(t) + 0);
-  }
-  for (u32 i = 0; i < nseen; i++) {
-    if (seen[i] == t) {
-      return i + 1;
-    }
-  }
-  u32 kids[3] = {0};
-  u32 nk = 0;
-  if (term_tag(t) == TAG_UOP) {
-    switch (term_ext(t)) {
-      case UOP_IADD: case UOP_ISUB: case UOP_IMUL: case UOP_IDIV: case UOP_IMOD:
-      case UOP_ILT: case UOP_IAND: case UOP_IOR: case UOP_IXOR: case UOP_ISHR: case UOP_ISHL:
-        nk = 2;
-        break;
-      case UOP_IWHERE:
-        nk = 3;
-        break;
-      default:
-        break;
-    }
-  }
-  for (u32 k = 0; k < nk; k++) {
-    kids[k] = node_id(heap_read(term_val(t) + k));
-  }
-  if (nseen == capseen) {
-    capseen = capseen ? 2 * capseen : 1024;
-    seen    = realloc(seen, capseen * sizeof *seen);
-  }
-  seen[nseen++] = t;
-  u32 id = nseen;
-  fprintf(out, "%s{%u, ", id == 1 ? "" : ",\n  ", id);
-  i64 v;
-  if (uop_iconst_value(t, &v)) {
-    fprintf(out, "\"CONST\", %lld}", (long long)v);
-    return id;
-  }
-  if (term_tag(t) != TAG_UOP) {
-    fprintf(out, "\"LEAF\", \"tag%u\"}", term_tag(t));
-    return id;
-  }
-  switch (term_ext(t)) {
-    case UOP_IADD: fprintf(out, "\"IADD\", %u, %u}", kids[0], kids[1]); break;
-    case UOP_ISUB: fprintf(out, "\"ISUB\", %u, %u}", kids[0], kids[1]); break;
-    case UOP_IMUL: fprintf(out, "\"IMUL\", %u, %u}", kids[0], kids[1]); break;
-    case UOP_IDIV: fprintf(out, "\"IDIV\", %u, %u}", kids[0], kids[1]); break;
-    case UOP_IMOD: fprintf(out, "\"IMOD\", %u, %u}", kids[0], kids[1]); break;
-    case UOP_ILT:  fprintf(out, "\"ILT\", %u, %u}", kids[0], kids[1]); break;
-    case UOP_IAND: fprintf(out, "\"IAND\", %u, %u}", kids[0], kids[1]); break;
-    case UOP_IOR:  fprintf(out, "\"IOR\", %u, %u}", kids[0], kids[1]); break;
-    case UOP_IXOR: fprintf(out, "\"IXOR\", %u, %u}", kids[0], kids[1]); break;
-    case UOP_ISHR: fprintf(out, "\"ISHR\", %u, %u}", kids[0], kids[1]); break;
-    case UOP_ISHL: fprintf(out, "\"ISHL\", %u, %u}", kids[0], kids[1]); break;
-    case UOP_IWHERE: fprintf(out, "\"IWHERE\", %u, %u, %u}", kids[0], kids[1], kids[2]); break;
-    case UOP_INVALID: fprintf(out, "\"INVALID\"}"); break;
-    case UOP_RANGE: {
-      u32 ext = uop_range_extent(t);
-      if (ext & KVAR_FLAG) {
-        fprintf(out, "\"RANGE\", %u, \"kvar%u\"}", uop_range_axis_id(t), ext & ~KVAR_FLAG);
-      } else {
-        fprintf(out, "\"RANGE\", %u, %u}", uop_range_axis_id(t), ext);
-      }
-      break;
-    }
-    default: fprintf(out, "\"LEAF\", %u}", term_ext(t)); break;
-  }
-  return id;
-}
-
-static char const *opname(u32 op) {
-  switch (op) {
-    case UOP_IADD: return "IADD";
-    case UOP_ISUB: return "ISUB";
-    case UOP_IMUL: return "IMUL";
-    case UOP_IDIV: return "IDIV";
-    case UOP_IMOD: return "IMOD";
-    case UOP_ILT:  return "ILT";
-    case UOP_IAND: return "IAND";
-    case UOP_IOR:  return "IOR";
-    case UOP_IXOR: return "IXOR";
-    case UOP_ISHR: return "ISHR";
-    case UOP_ISHL: return "ISHL";
-    case UOP_IWHERE: return "IWHERE";
-    default: return "?";
-  }
-}
-
-static int same_step(UopCertStep const *x, UopCertStep const *y) {
-  return x->opcode == y->opcode && x->a == y->a && x->b == y->b && x->c == y->c;
 }
 
 int main(int argc, char **argv) {
@@ -203,45 +95,14 @@ int main(int argc, char **argv) {
   }
   uop_cert_end();
 
-  out = fopen(argv[1], "w");
+  FILE *out = fopen(argv[1], "w");
   if (out == NULL) {
     perror(argv[1]);
     return 2;
   }
-  fprintf(out, "<|\"Nodes\" -> {\n  ");
-  u32 *ids = malloc(5 * (u64)uop_cert_len * sizeof *ids);
-  u32  kept = 0;
-  for (u32 i = 0; i < uop_cert_len; i++) {
-    UopCertStep const *s = &uop_cert_steps[i];
-    int dup = 0;
-    for (u32 j = 0; j < i && !dup; j++) {
-      dup = same_step(s, &uop_cert_steps[j]);
-    }
-    if (dup) {
-      continue;
-    }
-    u32 *r = &ids[5 * kept++];
-    r[0] = i;
-    r[1] = node_id(s->a);
-    r[2] = node_id(s->b);
-    r[3] = s->opcode == UOP_IWHERE ? node_id(s->c) : 0;
-    r[4] = node_id(s->result);
-  }
-  fprintf(out, "},\n\"Steps\" -> {\n");
-  u32 untagged = 0;
-  for (u32 k = 0; k < kept; k++) {
-    u32 const *r = &ids[5 * k];
-    UopCertStep const *s = &uop_cert_steps[r[0]];
-    untagged += s->rule == NULL;
-    fprintf(out, "%s  {%s%s%s, \"%s\", %u, %u, ", k == 0 ? "" : ",\n",
-            s->rule ? "\"" : "", s->rule ? s->rule : "None", s->rule ? "\"" : "", opname(s->opcode), r[1], r[2]);
-    if (s->opcode == UOP_IWHERE) {
-      fprintf(out, "%u, ", r[3]);
-    }
-    fprintf(out, "%u}", r[4]);
-  }
-  fprintf(out, "}|>\n");
+  u32 nodes, untagged;
+  u32 kept = uop_cert_write(out, &nodes, &untagged);
   fclose(out);
-  fprintf(stderr, "%u steps, %u distinct, %u nodes, %u with no rule\n", uop_cert_len, kept, nseen, untagged);
+  fprintf(stderr, "%u steps, %u distinct, %u nodes, %u with no rule\n", uop_cert_len, kept, nodes, untagged);
   return ok ? 0 : 1;
 }

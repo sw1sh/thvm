@@ -588,6 +588,10 @@ $atpHeapRecycleFn := $atpHeapRecycleFn = load["thvm_wl_atp_heap_recycle", {}, In
 $kernelSourceCFn := $kernelSourceCFn = load["thvm_wl_kernel_source_c", {Integer}, "UTF8String"];
 $kernelSourceMetalFn := $kernelSourceMetalFn = load["thvm_wl_kernel_source_metal", {Integer}, "UTF8String"];
 $kernelFlopsFn := $kernelFlopsFn = load["thvm_wl_kernel_flops", {Integer}, Integer];
+$kernelBytesFn := $kernelBytesFn = load["thvm_wl_kernel_bytes", {Integer}, Integer];
+$kernelFloorFn := $kernelFloorFn = load["thvm_wl_kernel_floor", {Integer}, {Real, 1}];
+$uopCertBeginFn := $uopCertBeginFn = load["thvm_wl_uop_cert_begin", {}, Integer];
+$uopCertEndFn := $uopCertEndFn = load["thvm_wl_uop_cert_end", {"UTF8String"}, Integer];
 $kernelStoreRootFn := $kernelStoreRootFn = load["thvm_wl_kernel_store_root", {Integer}, Integer];
 $kernelDispatchKindFn := $kernelDispatchKindFn = load["thvm_wl_kernel_dispatch_kind", {Integer}, Integer];
 $kernelDispatchCountFn := $kernelDispatchCountFn = load["thvm_wl_kernel_dispatch_count", {Integer}, Integer];

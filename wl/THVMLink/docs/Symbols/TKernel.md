@@ -32,6 +32,9 @@ RelatedGuides: [THVMLink]
   | `"InputCount"` | the number of input tensors |
   | `"InputTensors"` | the input tensors |
   | `"Flops"` | the estimated number of arithmetic operations in one dispatch |
+  | `"Bytes"` | the estimated number of bytes one dispatch reads and writes |
+  | `"FloorUs"` | the roofline floor: the least time, in microseconds, any dispatch can take on the machine the kernel runs on |
+  | `"FloorTerms"` | the time each resource bounds, in microseconds: `"Ops"`, `"FloatOps"`, `"Loads"`, `"Stores"` and `"Memory"` |
   | `"Source"` | the source code the kernel compiles from |
   | `"DispatchKind"` | how the last dispatch ran, such as `"jit"` for natively compiled code |
   | `"DispatchCount"` | the number of dispatches so far |
@@ -126,7 +129,7 @@ Every property the kernel object has:
 Information[k, "Properties"]
 ```
 
-<!-- => {"Kid", "Term", "OutputTid", "OutputShape", "OutputDtype", "OutputNumel", "InputCount", "InputTids", "InputTensors", "OpCount", "Program", "ProgramKey", "Fired", "Spliced", "ConsumerCount", "Source", "JitDylibPath", "Flops", "DispatchKind", "DispatchCount", "TotalUs", "AvgUs", "GFlopsPerSec"} -->
+<!-- => {"Kid", "Term", "OutputTid", "OutputShape", "OutputDtype", "OutputNumel", "InputCount", "InputTids", "InputTensors", "OpCount", "Program", "ProgramKey", "Fired", "Spliced", "ConsumerCount", "Source", "JitDylibPath", "Flops", "Bytes", "FloorUs", "FloorTerms", "DispatchKind", "DispatchCount", "TotalUs", "AvgUs", "GFlopsPerSec"} -->
 
 Dispatch it:
 

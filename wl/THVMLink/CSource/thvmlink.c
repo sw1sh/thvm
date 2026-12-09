@@ -2673,6 +2673,65 @@ EXTERN_C DLLEXPORT int thvm_wl_kernel_flops(WolframLibraryData l, mint a,
   return LIBRARY_NO_ERROR;
 }
 
+EXTERN_C DLLEXPORT int thvm_wl_kernel_bytes(WolframLibraryData l, mint a,
+                                            MArgument *args, MArgument res) {
+  (void)l;(void)a;
+  u32 kid = (u32)MArgument_getInteger(args[0]);
+  u64 ops = 0, mem = 0;
+  if (kid > 0 && kid < KERNELS_NEXT) {
+    cg_kernel_estimates(&KERNELS[kid], &ops, &mem);
+  }
+  MArgument_setInteger(res, (mint)mem);
+  return LIBRARY_NO_ERROR;
+}
+
+// The index simplifier's certificate (src/uop/cert.c): begin records every
+// rewrite until end, which writes the steps to the file at args[0] and gives
+// their number, -1 when the file does not open.
+EXTERN_C DLLEXPORT int thvm_wl_uop_cert_begin(WolframLibraryData l, mint a,
+                                              MArgument *args, MArgument res) {
+  (void)l;(void)a;(void)args;
+  uop_cert_begin();
+  MArgument_setInteger(res, 0);
+  return LIBRARY_NO_ERROR;
+}
+
+EXTERN_C DLLEXPORT int thvm_wl_uop_cert_end(WolframLibraryData l, mint a,
+                                            MArgument *args, MArgument res) {
+  (void)a;
+  char *path = MArgument_getUTF8String(args[0]);
+  uop_cert_end();
+  FILE *f = fopen(path, "w");
+  l->UTF8String_disown(path);
+  if (f == NULL) {
+    MArgument_setInteger(res, -1);
+    return LIBRARY_NO_ERROR;
+  }
+  u32 nodes, untagged;
+  u32 kept = uop_cert_write(f, &nodes, &untagged);
+  fclose(f);
+  MArgument_setInteger(res, (mint)kept);
+  return LIBRARY_NO_ERROR;
+}
+
+// The roofline floor in microseconds, then the time each of the
+// CG_FLOOR_TERMS bounds gives; all 0 where the floor declines.
+EXTERN_C DLLEXPORT int thvm_wl_kernel_floor(WolframLibraryData l, mint a,
+                                            MArgument *args, MArgument res) {
+  (void)a;
+  u32 kid = (u32)MArgument_getInteger(args[0]);
+  mint n = 1 + CG_FLOOR_TERMS;
+  MTensor out;
+  l->MTensor_new(MType_Real, 1, &n, &out);
+  double *dst = l->MTensor_getRealData(out);
+  memset(dst, 0, (size_t)n * sizeof *dst);
+  if (kid > 0 && kid < KERNELS_NEXT) {
+    dst[0] = cg_kernel_floor_us(&KERNELS[kid], dst + 1);
+  }
+  MArgument_setMTensor(res, out);
+  return LIBRARY_NO_ERROR;
+}
+
 // Expose KERNELS[kid].cached_lift.store_root as a raw Term integer that
 // WL can wrap in TTerm and walk with TTermExpr/TTermSubexprs.  Use case:
 // inspect the lifted DAG for residual UOP_BUFFERIZE / TAG_TEN leaves
