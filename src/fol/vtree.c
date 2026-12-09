@@ -52,7 +52,6 @@ typedef struct {
   u32  id;      // clause id
   u32  lit;     // literal index
   u32  sub;     // tie key inside one clause and literal (term trees)
-  Term term;    // the indexed term (term trees)
 } VtEnt;
 
 typedef struct {
@@ -60,7 +59,7 @@ typedef struct {
   u32    child_var;
   u32   *kid;
   VtEnt *ent;
-  u32    n, cap;
+  u32    n, cap_kid, cap_ent;
   u8     leaf;
   u8     sorted;
 } VtNode;
@@ -100,7 +99,7 @@ static u8 vt_grow(void **p, u32 *cap, u32 need, size_t sz) {
   if (need <= *cap) {
     return 1u;
   }
-  u32 nc = (*cap == 0u) ? 64u : *cap;
+  u32 nc = (*cap == 0u) ? 4u : *cap;
   while (nc < need) {
     nc *= 2u;
   }
@@ -395,7 +394,7 @@ static u32 vt_child_by_top(FolVt *x, u32 node, u8 kind, u32 sym, u8 create) {
     if (!create) {
       return VT_NONE;
     }
-    if (!vt_grow((void **)&nd->kid, &nd->cap, nd->n + 1u, sizeof(u32))) {
+    if (!vt_grow((void **)&nd->kid, &nd->cap_kid, nd->n + 1u, sizeof(u32))) {
       x->oom = 1u;
       return VT_NONE;
     }
@@ -419,7 +418,7 @@ static u32 vt_child_by_top(FolVt *x, u32 node, u8 kind, u32 sym, u8 create) {
   if (!create) {
     return VT_NONE;
   }
-  if (!vt_grow((void **)&nd->kid, &nd->cap, nd->n + 1u, sizeof(u32))) {
+  if (!vt_grow((void **)&nd->kid, &nd->cap_kid, nd->n + 1u, sizeof(u32))) {
     x->oom = 1u;
     return VT_NONE;
   }
@@ -510,7 +509,7 @@ static void vt_leaf_eff(FolVt *x, u32 node) {
 
 static void vt_leaf_insert(FolVt *x, u32 node, VtEnt e) {
   VtNode *nd = &x->node[node];
-  if (!vt_grow((void **)&nd->ent, &nd->cap, nd->n + 1u, sizeof(VtEnt))) {
+  if (!vt_grow((void **)&nd->ent, &nd->cap_ent, nd->n + 1u, sizeof(VtEnt))) {
     x->oom = 1u;
     return;
   }
