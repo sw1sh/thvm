@@ -3345,6 +3345,90 @@ int main(void) {
     cnf_free(s);
   }
 
+  TEST_BEGIN("fol/selection-vampire-e");
+  {
+    // Vampire's ELiteralSelector (30 to 35) on
+    //   ~P(a) | X != Y | Q(a) | ~R(f(a),X) | ~P(f(a))
+    // whose negative literals weigh 2, 3, 4, 3 and score 100 * diff +
+    // weight 102, 3, 304, 203.
+    CnfState *s = cnf_init(64);
+    cnf_set_kbo(s, &skbo);
+    FolClause *c = fol_clause_new(5);
+    c->lits[0] = (FolLit){ .atom = pred1(P_P, k(L_a)), .sign = 1 };
+    c->lits[1] = (FolLit){ .atom = pred2(0u, v(0), v(1)), .sign = 1 };
+    c->lits[2] = (FolLit){ .atom = pred1(P_Q, k(L_a)), .sign = 0 };
+    c->lits[3] = (FolLit){ .atom = pred2(P_R, pred1(L_f, k(L_a)), v(0)), .sign = 1 };
+    c->lits[4] = (FolLit){ .atom = pred1(P_P, pred1(L_f, k(L_a))), .sign = 1 };
+    i32 id = cnf_add_clause(s, c);
+    CHECK(id >= 0);
+    static const struct { CnfSelection sel; u32 want; } cases[] = {
+      { CNF_SELECT_E_31, 1u },   // the variable disequality
+      { CNF_SELECT_E_32, 0u },   // the lightest negative literal
+      { CNF_SELECT_E_33, 3u },   // the largest score
+      { CNF_SELECT_E_34, 4u },   // the largest score of a ground one
+      { CNF_SELECT_E_35, 4u },   // ground first
+    };
+    for (u32 i = 0; i < sizeof cases / sizeof cases[0]; i++) {
+      cnf_set_select(s, cases[i].sel);
+      cnf_elig_ensure(s, (u32)id);
+      CHECK_EQ(s->csel[id], cases[i].want);
+    }
+    // 30 selects every negative literal.
+    cnf_set_select(s, CNF_SELECT_E_30);
+    CHECK(!cnf_elig(s, (u32)id, 2u) && cnf_elig(s, (u32)id, 0u) && cnf_elig(s, (u32)id, 1u) &&
+          cnf_elig(s, (u32)id, 3u) && cnf_elig(s, (u32)id, 4u));
+    // Without a ground negative literal 34 falls back to the maximal
+    // literals and 35 takes the best non-ground one.
+    FolClause *d = fol_clause_new(3);
+    d->lits[0] = (FolLit){ .atom = pred2(P_R, pred1(L_f, k(L_a)), v(0)), .sign = 1 };
+    d->lits[1] = (FolLit){ .atom = pred2(0u, v(0), v(1)), .sign = 1 };
+    d->lits[2] = (FolLit){ .atom = pred1(P_Q, v(0)), .sign = 0 };
+    i32 jd = cnf_add_clause(s, d);
+    CHECK(jd >= 0);
+    cnf_set_select(s, CNF_SELECT_E_34);
+    cnf_elig_ensure(s, (u32)jd);
+    CHECK_EQ(s->csel[jd], ~0u);
+    cnf_set_select(s, CNF_SELECT_E_35);
+    cnf_elig_ensure(s, (u32)jd);
+    CHECK_EQ(s->csel[jd], 0u);
+    cnf_free(s);
+  }
+
+  TEST_BEGIN("fol/selection-vampire-lookahead");
+  {
+    // Vampire's lookahead selection counts each literal's generating
+    // inferences against the active set: with Q(a) active, ~Q(X) resolves
+    // once and ~P(X) never, so ~P(X) is selected although the 1003
+    // comparator alone prefers ~Q(X) (the greater Lex header).
+    for (u32 complete = 0; complete < 2u; complete++) {
+      CnfState *s = cnf_init(64);
+      cnf_set_kbo(s, &skbo);
+      cnf_set_sup(s, 1u);
+      cnf_set_select(s, complete ? CNF_SELECT_LOOKAHEAD_11 : CNF_SELECT_LOOKAHEAD_1011);
+      FolClause *qa = fol_clause_new(1);
+      qa->lits[0] = (FolLit){ .atom = pred1(P_Q, k(L_a)), .sign = 0 };
+      i32 qid = cnf_add_clause(s, qa);
+      CHECK(qid >= 0);
+      cnf_activate_clause(s, (u32)qid);
+      FolClause *c = fol_clause_new(2);
+      c->lits[0] = (FolLit){ .atom = pred1(P_P, v(0)), .sign = 1 };
+      c->lits[1] = (FolLit){ .atom = pred1(P_Q, v(0)), .sign = 1 };
+      i32 id = cnf_add_clause(s, c);
+      CHECK(id >= 0);
+      cnf_activate_clause(s, (u32)id);
+      CHECK_EQ(s->csel[id], 0u);
+      // Nothing active to count against: the comparator decides.
+      FolClause *d = fol_clause_new(2);
+      d->lits[0] = (FolLit){ .atom = pred1(P_P, v(0)), .sign = 1 };
+      d->lits[1] = (FolLit){ .atom = pred1(P_R, v(0)), .sign = 1 };
+      i32 jd = cnf_add_clause(s, d);
+      CHECK(jd >= 0);
+      cnf_elig_ensure(s, (u32)jd);
+      CHECK_EQ(s->csel[jd], 1u);
+      cnf_free(s);
+    }
+  }
+
   TEST_BEGIN("fol/vq-literal-ordering");
   {
     // Vampire's literal ordering under --fol-vq (Kernel/Ordering.cpp,

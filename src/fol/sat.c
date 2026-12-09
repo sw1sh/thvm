@@ -2765,11 +2765,11 @@ static int cnf_vsel_lex(FolLit x, FolLit y) {
   return c;
 }
 
-static int cnf_vsel_cmp(const CnfState *s, FolLit x, FolLit y) {
+static int cnf_vsel_cmp_as(const CnfState *s, CnfSelection sel, FolLit x, FolLit y) {
   u8 xeq = fol_atom_is_eq(x.atom);
   u8 yeq = fol_atom_is_eq(y.atom);
   int c = 0;
-  switch (s->cnf_select) {
+  switch (sel) {
     case CNF_SELECT_VAMP_1002: {
       c = cnf_vsel_ucmp(cnf_term_symcount(x.atom), cnf_term_symcount(y.atom));
       break;
@@ -2782,10 +2782,10 @@ static int cnf_vsel_cmp(const CnfState *s, FolLit x, FolLit y) {
       if (c == 0) {
         c = cnf_vsel_ucmp(cnf_vsel_top_vars(y.atom), cnf_vsel_top_vars(x.atom));
       }
-      if (c == 0 && s->cnf_select == CNF_SELECT_VAMP_1003) {
+      if (c == 0 && sel == CNF_SELECT_VAMP_1003) {
         c = cnf_vsel_ucmp(cnf_vsel_distinct_vars(y.atom), cnf_vsel_distinct_vars(x.atom));
       }
-      if (c == 0 && s->cnf_select == CNF_SELECT_VAMP_1004) {
+      if (c == 0 && sel == CNF_SELECT_VAMP_1004) {
         c = cnf_vsel_ucmp(cnf_vsel_var_occs(y.atom, 0u), cnf_vsel_var_occs(x.atom, 0u));
         if (c == 0) {
           c = cnf_vsel_ucmp(cnf_term_symcount(x.atom), cnf_term_symcount(y.atom));
@@ -2811,6 +2811,112 @@ static int cnf_vsel_cmp(const CnfState *s, FolLit x, FolLit y) {
     }
   }
   return c != 0 ? c : cnf_vsel_lex(x, y);
+}
+
+static int cnf_vsel_cmp(const CnfState *s, FolLit x, FolLit y) {
+  return cnf_vsel_cmp_as(s, s->cnf_select, x, y);
+}
+
+// ELiteralSelector's literal measures (Kernel/ELiteralSelector.cpp:39-56):
+// lit_standard_diff is the weight difference of an equality's sides, else
+// the weight less the predicate; lit_sel_diff_weight is 100 times it plus
+// the weight.
+static u32 cnf_esel_diff_weight(Term atom) {
+  u32 w = cnf_term_symcount(atom);
+  u32 d = w - 1u;
+  if (fol_atom_is_eq(atom)) {
+    u32 w0 = cnf_term_symcount(term_ctr_at(atom, 0u));
+    u32 w1 = cnf_term_symcount(term_ctr_at(atom, 1u));
+    d = (w0 > w1) ? w0 - w1 : w1 - w0;
+  }
+  return 100u * d + w;
+}
+
+static u8 cnf_term_ground(Term t, u32 depth) {
+  if (term_tag(t) == TAG_FVR) {
+    return 0u;
+  }
+  if (term_tag(t) != TAG_CTR || depth >= CNF_TERM_MAX_DEPTH) {
+    return 1u;
+  }
+  for (u32 i = 0; i < term_ctr_n(t); i++) {
+    if (!cnf_term_ground(term_ctr_at(t, i), depth + 1u)) {
+      return 0u;
+    }
+  }
+  return 1u;
+}
+
+// The selected literal when several are selected: cnf_elig_ensure keeps
+// the set in cmaxlits.
+#define CNF_SEL_SET 0xFFFFFFFEu
+
+// ELiteralSelector::doSelection (Kernel/ELiteralSelector.cpp:58-160):
+// scans the literals last to first and keeps the first best, so ties go
+// to the later literal.  ~0u: no negative literal qualifies, the maximal
+// literals are selected.
+static u32 cnf_esel(const CnfState *s, const FolClause *c) {
+  u32 best = ~0u, best_v = 0u;
+  u8  best_g = 0u;
+  u32 n_neg = 0u;
+  for (u32 i = c->n_lits; i-- > 0u;) {
+    FolLit l = c->lits[i];
+    if (cnf_sel_sign(s, l) != 1u) {
+      continue;
+    }
+    n_neg++;
+    switch (s->cnf_select) {
+      case CNF_SELECT_E_30: {
+        best = i;
+        break;
+      }
+      case CNF_SELECT_E_31: {
+        if (best == ~0u && fol_atom_is_eq(l.atom) &&
+            term_tag(term_ctr_at(l.atom, 0u)) == TAG_FVR &&
+            term_tag(term_ctr_at(l.atom, 1u)) == TAG_FVR) {
+          best = i;
+        }
+        break;
+      }
+      case CNF_SELECT_E_32: {
+        u32 w = cnf_term_symcount(l.atom);
+        if (best == ~0u || w < best_v) {
+          best = i;
+          best_v = w;
+        }
+        break;
+      }
+      case CNF_SELECT_E_33:
+      case CNF_SELECT_E_34: {
+        if (s->cnf_select == CNF_SELECT_E_34 && !cnf_term_ground(l.atom, 0u)) {
+          break;
+        }
+        u32 v = cnf_esel_diff_weight(l.atom);
+        if (best == ~0u || v > best_v) {
+          best = i;
+          best_v = v;
+        }
+        break;
+      }
+      case CNF_SELECT_E_35: {
+        u8 g = cnf_term_ground(l.atom, 0u);
+        if (best_g && !g) {
+          break;
+        }
+        u32 v = cnf_esel_diff_weight(l.atom);
+        if (best == ~0u || (!best_g && g) || v > best_v) {
+          best = i;
+          best_v = v;
+          best_g = g;
+        }
+        break;
+      }
+      default: {
+        break;
+      }
+    }
+  }
+  return (s->cnf_select == CNF_SELECT_E_30 && n_neg > 1u) ? CNF_SEL_SET : best;
 }
 
 static u32 cnf_select_lit(const CnfState *s, const FolClause *c, u64 max_mask) {
@@ -2942,6 +3048,14 @@ static u32 cnf_select_lit(const CnfState *s, const FolClause *c, u64 max_mask) {
         }
       }
       return best;
+    }
+    case CNF_SELECT_E_30:
+    case CNF_SELECT_E_31:
+    case CNF_SELECT_E_32:
+    case CNF_SELECT_E_33:
+    case CNF_SELECT_E_34:
+    case CNF_SELECT_E_35: {
+      return (c->n_lits <= 1u) ? ~0u : cnf_esel(s, c);
     }
     case CNF_SELECT_VAMP_2: {
       if (c->n_lits <= 1u) {
@@ -3344,6 +3458,8 @@ static u8 cnf_lit_maximal(const CnfState *s, const FolClause *c, u32 i) {
   return 1u;
 }
 
+static u32 cnf_la_select(CnfState *s, const FolClause *c, u64 max_mask);
+
 // Fill the per-clause eligibility cache: selected literal +
 // maximal-literal bitmask (FOL_MAX_LITS = 64 fits a u64 exactly).
 // Static per clause for a fixed config, so the O(lits^2) ordering
@@ -3363,18 +3479,251 @@ static void cnf_elig_ensure(CnfState *s, u32 id) {
     if (cnf_lit_maximal(s, c, i)) m |= 1ull << i;
   }
   s->cmaxlits[id] = m;
-  s->csel[id] = cnf_select_lit(s, c, m);
+  u8 la = s->cnf_select == CNF_SELECT_LOOKAHEAD_11 || s->cnf_select == CNF_SELECT_LOOKAHEAD_1011;
+  s->csel[id] = la ? cnf_la_select(s, c, m) : cnf_select_lit(s, c, m);
+  if (s->csel[id] == CNF_SEL_SET) {
+    // E's 30: every negative literal, kept as the eligible set.
+    u64 neg = 0ull;
+    for (u32 i = 0; i < c->n_lits && i < 64u; i++) {
+      neg |= (u64)(cnf_sel_sign(s, c->lits[i]) == 1u) << i;
+    }
+    s->cmaxlits[id] = neg;
+  }
   s->celig_valid[id] = 1u;
 }
 
 // Eligibility under selection + ordering: when the selection policy
 // picked a literal, only that literal participates; otherwise the
 // literal must be maximal.  The standard "eligible literal" of
-// ordered resolution / superposition.
+// ordered resolution / superposition.  A selection of several literals
+// (CNF_SEL_SET) keeps them in cmaxlits.
 static u8 cnf_elig(CnfState *s, u32 id, u32 i) {
   cnf_elig_ensure(s, id);
-  if (s->csel[id] != ~0u) return (i == s->csel[id]) ? 1u : 0u;
+  if (s->csel[id] != ~0u && s->csel[id] != CNF_SEL_SET) return (i == s->csel[id]) ? 1u : 0u;
   return (i < 64u) ? (u8)((s->cmaxlits[id] >> i) & 1ull) : 1u;
+}
+
+// --- Vampire's lookahead selection -----------------------------------
+// LookaheadLiteralSelector (Kernel/LookaheadLiteralSelector.cpp:179-338)
+// selects the literal with the fewest generating inferences against the
+// active set when the clause activates: binary resolutions with the
+// active selected literals, superpositions from it into their subterms
+// and into it from their equations, and its own equality resolution
+// (GenIteratorIterator, lines 40-140).  Ties go to the greatest literal
+// by Vampire's 1003 comparator chain (lines 222-238).
+
+#define CNF_LA_SUB_CAP 256u
+
+// Two terms unify once the second is renamed apart.
+static u8 cnf_la_unify(Term a, Term b) {
+  RewriteSubst sub;
+  memset(&sub, 0, sizeof sub);
+  return thvm_unify(a, thvm_rename_vars(b, FOL_RENAME_OFFSET), &sub);
+}
+
+static void cnf_la_subterms_add(Term t, u8 self, Term *out, u32 *n, u32 depth) {
+  if (term_tag(t) != TAG_CTR || depth >= CNF_TERM_MAX_DEPTH) {
+    return;
+  }
+  if (self) {
+    for (u32 k = 0; k < *n; k++) {
+      if (kbo_eq(out[k], t)) {
+        return;
+      }
+    }
+    if (*n < CNF_LA_SUB_CAP) {
+      out[(*n)++] = t;
+    }
+  }
+  for (u32 i = 0; i < term_ctr_n(t); i++) {
+    cnf_la_subterms_add(term_ctr_at(t, i), 1u, out, n, depth + 1u);
+  }
+}
+
+// The distinct non-variable subterms superposition may rewrite in a
+// literal (EqHelper::getSubtermIterator): an equality's sides that are
+// not smaller, a predicate atom's arguments.
+static u32 cnf_la_subterms(const CnfState *s, FolLit l, Term *out) {
+  u32 n = 0u;
+  if (!fol_atom_is_eq(l.atom)) {
+    cnf_la_subterms_add(l.atom, 0u, out, &n, 0u);
+    return n;
+  }
+  Term   x = term_ctr_at(l.atom, 0u), y = term_ctr_at(l.atom, 1u);
+  KboCmp o = cnf_compare(s, x, y);
+  if (o != KBO_LT) {
+    cnf_la_subterms_add(x, 1u, out, &n, 1u);
+  }
+  if (o == KBO_LT || o == KBO_UN) {
+    cnf_la_subterms_add(y, 1u, out, &n, 1u);
+  }
+  return n;
+}
+
+// The sides of a positive equality superposition rewrites with
+// (EqHelper::getLHSIterator): those not smaller than the other.
+static u32 cnf_la_lhs(const CnfState *s, FolLit l, Term *out) {
+  if (l.sign != 0u || !fol_atom_is_eq(l.atom)) {
+    return 0u;
+  }
+  Term   x = term_ctr_at(l.atom, 0u), y = term_ctr_at(l.atom, 1u);
+  KboCmp o = cnf_compare(s, x, y);
+  u32    n = 0u;
+  if (o == KBO_GT || o == KBO_UN) {
+    out[n++] = x;
+  }
+  if (o == KBO_LT || o == KBO_UN) {
+    out[n++] = y;
+  }
+  return n;
+}
+
+static u32 cnf_la_count(CnfState *s, FolLit l) {
+  Term ls[2], lsub[CNF_LA_SUB_CAP], asub[CNF_LA_SUB_CAP], alhs[2];
+  u32  nls  = cnf_la_lhs(s, l, ls);
+  u32  nsub = cnf_la_subterms(s, l, lsub);
+  u8   eq   = fol_atom_is_eq(l.atom);
+  u32  n    = 0u;
+  for (u32 k = 0; k < s->n_active; k++) {
+    u32 a = s->active[k];
+    const FolClause *ac = s->clauses[a];
+    if (ac == NULL || s->cstale[a] || !cnf_is_active(s, a)) {
+      continue;
+    }
+    for (u32 j = 0; j < ac->n_lits; j++) {
+      if (!cnf_elig(s, a, j)) {
+        continue;
+      }
+      FolLit al = ac->lits[j];
+      u8     aeq = fol_atom_is_eq(al.atom);
+      if (!eq && !aeq && al.sign != l.sign && term_tag(l.atom) == TAG_CTR &&
+          term_tag(al.atom) == TAG_CTR && term_ext(l.atom) == term_ext(al.atom) &&
+          cnf_la_unify(l.atom, al.atom)) {
+        n++;
+      }
+      if (nls > 0u) {
+        u32 na = cnf_la_subterms(s, al, asub);
+        for (u32 x = 0; x < nls; x++) {
+          for (u32 y = 0; y < na; y++) {
+            n += cnf_la_unify(ls[x], asub[y]);
+          }
+        }
+      }
+      u32 nal = cnf_la_lhs(s, al, alhs);
+      for (u32 x = 0; x < nsub; x++) {
+        for (u32 y = 0; y < nal; y++) {
+          n += cnf_la_unify(lsub[x], alhs[y]);
+        }
+      }
+    }
+  }
+  if (eq && l.sign != 0u) {
+    RewriteSubst sub;
+    memset(&sub, 0, sizeof sub);
+    n += thvm_unify(term_ctr_at(l.atom, 0u), term_ctr_at(l.atom, 1u), &sub);
+  }
+  return n;
+}
+
+// MatchingUtils::isVariant (Kernel/Matcher.cpp:51-77): the same header and
+// arguments equal up to a bijective renaming, an equality's also reversed.
+static u8 cnf_la_variant_t(Term a, Term b, u32 *va, u32 *vb, u32 *nv, u32 depth) {
+  if (term_tag(a) == TAG_FVR || term_tag(b) == TAG_FVR) {
+    if (term_tag(a) != TAG_FVR || term_tag(b) != TAG_FVR) {
+      return 0u;
+    }
+    for (u32 i = 0; i < *nv; i++) {
+      if (va[i] == term_ext(a) || vb[i] == term_ext(b)) {
+        return va[i] == term_ext(a) && vb[i] == term_ext(b);
+      }
+    }
+    if (*nv >= 64u) {
+      return 0u;
+    }
+    va[*nv] = term_ext(a);
+    vb[(*nv)++] = term_ext(b);
+    return 1u;
+  }
+  if (term_tag(a) != TAG_CTR || term_tag(b) != TAG_CTR || term_ext(a) != term_ext(b) ||
+      term_ctr_n(a) != term_ctr_n(b) || depth >= CNF_TERM_MAX_DEPTH) {
+    return 0u;
+  }
+  for (u32 i = 0; i < term_ctr_n(a); i++) {
+    if (!cnf_la_variant_t(term_ctr_at(a, i), term_ctr_at(b, i), va, vb, nv, depth + 1u)) {
+      return 0u;
+    }
+  }
+  return 1u;
+}
+
+static u8 cnf_la_variant(FolLit x, FolLit y) {
+  u32 va[64], vb[64], nv = 0u;
+  if (x.sign != y.sign) {
+    return 0u;
+  }
+  if (cnf_la_variant_t(x.atom, y.atom, va, vb, &nv, 0u)) {
+    return 1u;
+  }
+  if (!fol_atom_is_eq(x.atom) || !fol_atom_is_eq(y.atom)) {
+    return 0u;
+  }
+  nv = 0u;
+  return cnf_la_variant_t(term_ctr_at(x.atom, 0u), term_ctr_at(y.atom, 1u), va, vb, &nv, 1u) &&
+         cnf_la_variant_t(term_ctr_at(x.atom, 1u), term_ctr_at(y.atom, 0u), va, vb, &nv, 1u);
+}
+
+// LookaheadLiteralSelector::doSelection: the complete 11 chooses among the
+// negative literals (and a lone positive maximal one), else selects the
+// maximal literals; 1011 among all literals.  Variants are dropped first,
+// as removeVariants does it.
+static u32 cnf_la_select(CnfState *s, const FolClause *c, u64 max_mask) {
+  if (c->n_lits <= 1u) {
+    return ~0u;
+  }
+  u32 cand[64], n = 0u;
+  if (s->cnf_select == CNF_SELECT_LOOKAHEAD_11) {
+    for (u32 i = c->n_lits; i-- > 0u;) {
+      if (i < 64u && cnf_sel_sign(s, c->lits[i]) == 1u) {
+        cand[n++] = i;
+      }
+    }
+    if (n == 0u) {
+      return ~0u;
+    }
+  } else {
+    for (u32 i = 0; i < c->n_lits && i < 64u; i++) {
+      cand[n++] = i;
+    }
+  }
+  for (u32 i = 0; n > 0u && i < n - 1u; i++) {
+    for (u32 j = i + 1u; j < n; j++) {
+      if (cnf_la_variant(c->lits[cand[i]], c->lits[cand[j]])) {
+        n--;
+        cand[j] = cand[n];
+      }
+    }
+  }
+  if (s->cnf_select == CNF_SELECT_LOOKAHEAD_11 && __builtin_popcountll(max_mask) == 1) {
+    u32 m = (u32)__builtin_ctzll(max_mask);
+    if (cnf_sel_sign(s, c->lits[m]) == 0u) {
+      cand[n++] = m;
+    }
+  }
+  if (n == 1u) {
+    return cand[0];
+  }
+  u64 mark = HEAP_NEXT, gc_snap = gc_count(), kbo_snap = cnf_kbo_call_count();
+  u32 best = ~0u, best_n = 0u;
+  for (u32 k = 0; k < n; k++) {
+    u32 cnt = cnf_la_count(s, c->lits[cand[k]]);
+    if (best == ~0u || cnt < best_n ||
+        (cnt == best_n && cnf_vsel_cmp_as(s, CNF_SELECT_VAMP_1003, c->lits[best], c->lits[cand[k]]) < 0)) {
+      best = cand[k];
+      best_n = cnt;
+    }
+  }
+  cnf_reclaim(mark, gc_snap, kbo_snap);
+  return best;
 }
 
 // Try lhs -> rhs (renamed apart from any target clause) at exactly
@@ -6842,6 +7191,11 @@ static AtpStatus cnf_activate_clause(CnfState *s, u32 id) {
       s->status = ATP_ABORTED;
       return s->status;
     }
+  }
+  if (s->cnf_select == CNF_SELECT_LOOKAHEAD_11 || s->cnf_select == CNF_SELECT_LOOKAHEAD_1011) {
+    // Vampire selects as the clause activates, against the active set.
+    s->celig_valid[id] = 0u;
+    cnf_elig_ensure(s, id);
   }
   s->active[s->n_active++] = id;
   if (s->idx_on) {

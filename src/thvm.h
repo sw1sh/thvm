@@ -3022,6 +3022,18 @@ typedef enum {
   // heaviest negative literal, the last of equals; else the maximal ones.
   CNF_SELECT_SPASS_21           = 15, // only when several literals are maximal
   CNF_SELECT_SPASS_22           = 16, // always
+  // Vampire's ELiteralSelector (Kernel/ELiteralSelector.cpp), Vampire's
+  // 30 to 35, E's selections as Vampire ports them; else the maximal ones.
+  CNF_SELECT_E_30               = 17, // every negative literal
+  CNF_SELECT_E_31               = 18, // a negative X = Y between variables
+  CNF_SELECT_E_32               = 19, // the lightest negative literal
+  CNF_SELECT_E_33               = 20, // the negative literal of the largest 100 * diff + weight
+  CNF_SELECT_E_34               = 21, // as 33 among ground negative literals
+  CNF_SELECT_E_35               = 22, // as 34, a non-ground one when none is ground
+  // Vampire's LookaheadLiteralSelector (Kernel/LookaheadLiteralSelector.cpp):
+  // the literal with the fewest generating inferences against the active set.
+  CNF_SELECT_LOOKAHEAD_11       = 23, // complete: among negative literals
+  CNF_SELECT_LOOKAHEAD_1011     = 24, // incomplete: among all literals
 } CnfSelection;
 
 // Literal-index bucket: the (atom root label, sign) key's entry list.

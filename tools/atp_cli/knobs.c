@@ -152,7 +152,7 @@ static const AtpKnob KNOBS[] = {
   {"fol-index",              "THVM_FOL_INDEX",           1, "(clausal pre-pass literal indexing: partner lists + subsumption buckets; 0 disables)"},
   {"fol-avatar",             "THVM_FOL_AVATAR",          1, "(clausal pre-pass AVATAR variable-disjoint component splitting; 0 disables)"},
   {"fol-sac",                "THVM_FOL_SAC",             1, "(AVATAR split at activation: 1 defers splitting from clause generation to clause activation, matching Vampire -sac on)"},
-  {"fol-select",             "THVM_FOL_SELECT",          1, "(clausal literal selection: 0 none, 1 first-neg, 2 first-pos, 3 largest-neg, 4 neg-eq-largest, 5 largest-any, 6 maximal-neg, 7 all-neg-largest, 8 neg-eq-largest-any, 9 Vampire 10, 10 Vampire 2, 11-14 Vampire 1002, 1003, 1004, 1010 with their exact comparator chains, 15-16 Vampire 21, 22 (Spass))"},
+  {"fol-select",             "THVM_FOL_SELECT",          1, "(clausal literal selection: 0 none, 1 first-neg, 2 first-pos, 3 largest-neg, 4 neg-eq-largest, 5 largest-any, 6 maximal-neg, 7 all-neg-largest, 8 neg-eq-largest-any, 9 Vampire 10, 10 Vampire 2, 11-14 Vampire 1002, 1003, 1004, 1010 with their exact comparator chains, 15-16 Vampire 21, 22 (Spass), 17-22 Vampire 30-35 (E), 23-24 Vampire 11, 1011 (lookahead))"},
   {"fol-unfold-defs",        "THVM_FOL_UNFOLD_DEFS",     1, "(clausal preprocessing: 1 unfold non-recursive function definitions before saturation)"},
   {"fol-bsr",                "THVM_FOL_BSR",             1, "(clausal simplification: 1 enable backward subsumption resolution)"},
   {"fol-urr",                "THVM_FOL_URR",             1, "(clausal inference: 0 off, 1 empty-clause unit-resulting resolution, 2 full unit-resulting resolution)"},

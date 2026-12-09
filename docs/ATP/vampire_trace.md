@@ -104,6 +104,26 @@ Vampire's `LexComparator`; 15 and 16 are its `SpassLiteralSelector` numbers
 21 and 22 (`Kernel/SpassLiteralSelector.cpp`): the heaviest negative
 literal, under 21 only when several literals are maximal.
 
+17 to 22 are Vampire's `ELiteralSelector` numbers 30 to 35
+(`Kernel/ELiteralSelector.cpp`), each falling back to the maximal
+literals: 30 every negative literal, 31 a negative equality between two
+variables, 32 the lightest negative literal, 33 the negative literal with
+the largest `100 * diff + weight` (`diff` the weight difference of an
+equation's sides, else the weight less one), 34 the same among ground
+negative literals, 35 a ground one first. Each scans the literals last
+to first and keeps the first best, so ties go to the later literal.
+
+23 and 24 are Vampire's `LookaheadLiteralSelector` numbers 11 and 1011
+(`Kernel/LookaheadLiteralSelector.cpp`): as the clause activates, the
+literal with the fewest generating inferences against the active set
+(binary resolutions with eligible literals, superpositions from it into
+their rewritable subterms and into it from their equations, its own
+equality resolution), ties to the greatest by the 1003 comparator chain;
+11 chooses among the negative literals and a lone positive maximal one,
+and selects the maximal literals in a clause without negative literals,
+1011 among all literals. A Vampire strategy with a negative number
+(`dis-1011`, `lrs-34`) adds `--fol-rev-pol=1`.
+
 ## What still separates the traces
 
 The first divergence of each traced problem, and the Vampire mechanism
