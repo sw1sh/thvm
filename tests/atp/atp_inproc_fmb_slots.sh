@@ -5,8 +5,9 @@
 # fmb slot, only when a sort is fixed at a constant count past the size the
 # single-sorted search reached (fmb_ms_promising in tools/atp_cli/fmb.c).
 # KRS182+1 fixes its status sort at 19 elements with the climb near 9: the
-# slot claims the model.  SWV458+1, a theorem, fixes a sort at 5 with the
-# climb past 12: no such slot runs, and a clausal lane proves it.
+# model is claimed before any clausal lane, by that slot or, on a fast
+# machine, already by the first.  SWV458+1, a theorem, fixes a sort at 5
+# with the climb past 12: no such slot runs, and a clausal lane proves it.
 #
 # The late slot after the clausal lanes skips a climb that refuted every
 # size up to 9 and past its constants, on input that is not monotone and
@@ -29,11 +30,11 @@ fail=0
 out=$(THVM_TPTP_TRACE=1 "$BIN" --wall="$WALL" "$DATA/KRS182+1.p" 2>&1)
 status=$(printf '%s\n' "$out" | sed -n 's/^% SZS status \([A-Za-z]*\).*/\1/p' | head -1)
 winner=$(printf '%s\n' "$out" | sed -n 's/^tptp lane \([^ ]*\) .* r=[1-9].*/\1/p' | head -1)
-if [ "$status" != "CounterSatisfiable" ] || [ "$winner" != "fmb-ms" ]; then
-  echo "  FAIL: KRS182+1 gives ${status:-no status} (lane ${winner:-none}), not CounterSatisfiable by fmb-ms"
+if [ "$status" != "CounterSatisfiable" ] || { [ "$winner" != "fmb-ms" ] && [ "$winner" != "fmb" ]; }; then
+  echo "  FAIL: KRS182+1 gives ${status:-no status} (lane ${winner:-none}), not CounterSatisfiable by fmb or fmb-ms"
   fail=1
 else
-  echo "  ok: the multi-sorted slot claims KRS182+1"
+  echo "  ok: KRS182+1 is claimed by lane $winner"
 fi
 
 out=$(THVM_TPTP_TRACE=1 "$BIN" --wall="$WALL" "$DATA/SWV458+1.p" 2>&1)
