@@ -1,0 +1,1785 @@
+// vampire_pp.c -- Vampire 5.0.1's preprocessing of a clause set, for the
+// given-clause trace parity of docs/ATP/vampire_trace.md.
+//
+// The steps run in the order of Shell/Preprocess.cpp:73-460 on a
+// clausified problem: SInE selection, unused predicate definition removal
+// (pure predicates), function definition elimination, inequality
+// splitting, equality resolution with deletion and the Twee goal
+// transformation.  Each is a port of the Vampire file named at its
+// function and keeps Vampire's unit list order and clause numbers: a
+// clause the step creates takes the next number, as Clause::fromStack
+// does, so the engine can take the clauses in Vampire's number order.
+//
+// Vampire orders the two sides of an equality by its term sharing
+// (Kernel/Term.cpp:1534-1575, Indexing/TermSharing.cpp:316-332): a
+// non-variable side first, two variables by number, two terms by the
+// order the parser built them.  Inequality splitting and definition
+// discovery read that order, so vpp_build numbers the terms and symbols
+// of the input in the parser's order (Parse/TPTP.cpp, endTerm, adds a
+// symbol when its term ends, after its arguments).
+
+enum { VPP_AXIOM = 0u, VPP_GOAL = 1u, VPP_ASSUMPTION = 2u };   // thvm's ccnj values
+
+typedef struct {
+  u8    ss;     // sine_selection: 0 off, 1 axioms, 2 included
+  u32   sd;     // sine_depth, 0 unlimited
+  float st;     // sine_tolerance: 1 strict, -1 unlimited
+  u32   sgt;    // sine_generality_threshold
+  u8    updr;   // unused_predicate_definition_removal
+  u8    fde;    // function_definition_elimination: 0 none, 1 all, 2 unused
+  u32   ins;    // inequality_splitting weight threshold, 0 off
+  u8    erd;    // equality_resolution_with_deletion
+  u8    tgt;    // twee_goal_transformation: 0 off, 1 ground, 2 full
+} VppCfg;
+
+typedef struct {
+  u32  (*fresh)(void *ctx, const char *name, u32 arity, u8 pred);   // a new symbol's label, 0 if the name is taken
+  u8   (*protect)(void *ctx, u32 lab);   // interpreted or built-in: never removed or defined away
+  u32  (*eq_lab)(void *ctx, u32 fun);    // the equality between terms headed by fun
+  void  *ctx;
+} VppHooks;
+
+typedef struct {
+  FolClause *c;
+  u32        num;       // Vampire's clause number: inputs by position, then creation order
+  i32        src;       // the input clause it descends from, -1 if introduced
+  u8         role;      // VPP_AXIOM, VPP_GOAL or VPP_ASSUMPTION
+  u8         cand;      // a SInE candidate (Shell/SineUtils.cpp:392-393)
+  u8         changed;   // not the input clause as read
+} VppUnit;
+
+typedef struct {
+  Term t;
+  u32  hash;
+  u32  id;
+} VppTid;
+
+typedef struct {
+  VppUnit  *u;
+  u32       n, cap;
+  u32       num_next;
+  u32      *vnum;       // label -> Vampire symbol number + 1 (0 unnumbered)
+  u8       *vpred;      // label -> 1 if numbered as a predicate
+  u32       nlab;
+  u32       npred, nfun;
+  VppTid   *tid;
+  u32       tid_cap, tid_n;
+  u32       fresh_next; // Signature::_nextFreshSymbolNumber
+  VppHooks  hooks;
+  u32       n_ins, n_erd, n_fde, n_pure, n_tgt, n_sine_out, n_entry;
+} Vpp;
+
+// --- terms -----------------------------------------------------------------
+
+static u8 vpp_is_var(Term t) {
+  return term_tag(t) == TAG_FVR;
+}
+
+static u32 vpp_mix(u32 h, u32 x) {
+  h ^= x + 0x9e3779b9u + (h << 6) + (h >> 2);
+  return h;
+}
+
+static u32 vpp_hash(Term t) {
+  switch (term_tag(t)) {
+    case TAG_FVR: {
+      return vpp_mix(0x51u, term_ext(t));
+    }
+    case TAG_CTR: {
+      u32 h = vpp_mix(0xc7u, term_ext(t));
+      u32 n = term_ctr_n(t);
+      for (u32 i = 0; i < n; i++) {
+        h = vpp_mix(h, vpp_hash(term_ctr_at(t, i)));
+      }
+      return h;
+    }
+    default: {
+      return 0u;
+    }
+  }
+}
+
+static u8 vpp_eq(Term a, Term b) {
+  if (a == b) {
+    return 1u;
+  }
+  if (term_tag(a) != term_tag(b) || term_ext(a) != term_ext(b)) {
+    return 0u;
+  }
+  if (term_tag(a) != TAG_CTR) {
+    return term_tag(a) == TAG_FVR;
+  }
+  u32 n = term_ctr_n(a);
+  if (n != term_ctr_n(b)) {
+    return 0u;
+  }
+  for (u32 i = 0; i < n; i++) {
+    if (!vpp_eq(term_ctr_at(a, i), term_ctr_at(b, i))) {
+      return 0u;
+    }
+  }
+  return 1u;
+}
+
+static u8 vpp_ground(Term t) {
+  switch (term_tag(t)) {
+    case TAG_FVR: {
+      return 0u;
+    }
+    case TAG_CTR: {
+      u32 n = term_ctr_n(t);
+      for (u32 i = 0; i < n; i++) {
+        if (!vpp_ground(term_ctr_at(t, i))) {
+          return 0u;
+        }
+      }
+      return 1u;
+    }
+    default: {
+      return 1u;
+    }
+  }
+}
+
+// Term::weight: one per symbol and variable occurrence.
+static u32 vpp_weight(Term t) {
+  if (term_tag(t) != TAG_CTR) {
+    return 1u;
+  }
+  u32 w = 1u, n = term_ctr_n(t);
+  for (u32 i = 0; i < n; i++) {
+    w += vpp_weight(term_ctr_at(t, i));
+  }
+  return w;
+}
+
+static u8 vpp_has_label(Term t, u32 lab) {
+  if (term_tag(t) != TAG_CTR) {
+    return 0u;
+  }
+  if (term_ext(t) == lab) {
+    return 1u;
+  }
+  u32 n = term_ctr_n(t);
+  for (u32 i = 0; i < n; i++) {
+    if (vpp_has_label(term_ctr_at(t, i), lab)) {
+      return 1u;
+    }
+  }
+  return 0u;
+}
+
+static u8 vpp_has_var(Term t, u32 var) {
+  switch (term_tag(t)) {
+    case TAG_FVR: {
+      return term_ext(t) == var;
+    }
+    case TAG_CTR: {
+      u32 n = term_ctr_n(t);
+      for (u32 i = 0; i < n; i++) {
+        if (vpp_has_var(term_ctr_at(t, i), var)) {
+          return 1u;
+        }
+      }
+      return 0u;
+    }
+    default: {
+      return 0u;
+    }
+  }
+}
+
+// t with each variable vars[i] replaced by vals[i].
+static Term vpp_subst(Term t, const u32 *vars, const Term *vals, u32 nv) {
+  switch (term_tag(t)) {
+    case TAG_FVR: {
+      for (u32 i = 0; i < nv; i++) {
+        if (vars[i] == term_ext(t)) {
+          return vals[i];
+        }
+      }
+      return t;
+    }
+    case TAG_CTR: {
+      u32 n = term_ctr_n(t);
+      if (n == 0u) {
+        return t;
+      }
+      Term  stack_kids[16];
+      Term *kids = n <= 16u ? stack_kids : (Term *)malloc(sizeof(Term) * n);
+      if (kids == NULL) {
+        return t;
+      }
+      u8 changed = 0u;
+      for (u32 i = 0; i < n; i++) {
+        Term a = term_ctr_at(t, i);
+        kids[i] = vpp_subst(a, vars, vals, nv);
+        changed |= (u8)(kids[i] != a);
+      }
+      Term r = changed ? term_new_ctr(term_ext(t), kids, n) : t;
+      if (kids != stack_kids) {
+        free(kids);
+      }
+      return r;
+    }
+    default: {
+      return t;
+    }
+  }
+}
+
+// The distinct variables of t in left-to-right order (VariableIterator).
+static void vpp_vars(Term t, u32 *vars, u32 *nv, u32 cap) {
+  switch (term_tag(t)) {
+    case TAG_FVR: {
+      for (u32 i = 0; i < *nv; i++) {
+        if (vars[i] == term_ext(t)) {
+          return;
+        }
+      }
+      if (*nv < cap) {
+        vars[(*nv)++] = term_ext(t);
+      }
+      return;
+    }
+    case TAG_CTR: {
+      u32 n = term_ctr_n(t);
+      for (u32 i = 0; i < n; i++) {
+        vpp_vars(term_ctr_at(t, i), vars, nv, cap);
+      }
+      return;
+    }
+    default: {
+      return;
+    }
+  }
+}
+
+static FolClause *vpp_clause_copy(const FolClause *c) {
+  FolClause *d = fol_clause_new(c->n_lits);
+  if (d == NULL) {
+    return NULL;
+  }
+  for (u32 i = 0; i < c->n_lits; i++) {
+    d->lits[i] = c->lits[i];
+  }
+  return d;
+}
+
+// --- Vampire's numbering of symbols and terms ------------------------------
+
+static u8 vpp_grow_labels(Vpp *v, u32 lab) {
+  if (lab < v->nlab) {
+    return 1u;
+  }
+  u32 ncap = v->nlab ? v->nlab : 1024u;
+  while (ncap <= lab) {
+    ncap *= 2u;
+  }
+  u32 *nn = (u32 *)realloc(v->vnum, sizeof(u32) * ncap);
+  if (nn == NULL) {
+    return 0u;
+  }
+  v->vnum = nn;
+  u8 *np = (u8 *)realloc(v->vpred, ncap);
+  if (np == NULL) {
+    return 0u;
+  }
+  v->vpred = np;
+  memset(v->vnum + v->nlab, 0, sizeof(u32) * (ncap - v->nlab));
+  memset(v->vpred + v->nlab, 0, ncap - v->nlab);
+  v->nlab = ncap;
+  return 1u;
+}
+
+// Signature::addPredicate / addFunction: the next number of the kind.
+// Equality is predicate 0 (Kernel/Signature.cpp).
+static void vpp_number_symbol(Vpp *v, u32 lab, u8 pred) {
+  if (!vpp_grow_labels(v, lab) || v->vnum[lab] != 0u) {
+    return;
+  }
+  if (pred && fol_label_is_eq(lab)) {
+    v->vnum[lab] = 1u;
+  } else {
+    v->vnum[lab] = 1u + (pred ? v->npred++ : v->nfun++);
+  }
+  v->vpred[lab] = pred;
+}
+
+// The sharing id of a term: assigned when first seen, arguments first.
+static u32 vpp_tid(Vpp *v, Term t) {
+  if (term_tag(t) != TAG_CTR) {
+    return 0u;
+  }
+  u32 n = term_ctr_n(t);
+  for (u32 i = 0; i < n; i++) {
+    vpp_tid(v, term_ctr_at(t, i));
+  }
+  if (v->tid_n * 2u >= v->tid_cap) {
+    u32     ncap = v->tid_cap ? v->tid_cap * 2u : 4096u;
+    VppTid *nt = (VppTid *)calloc(ncap, sizeof(VppTid));
+    if (nt == NULL) {
+      return ~0u;
+    }
+    for (u32 i = 0; i < v->tid_cap; i++) {
+      if (v->tid[i].t != 0) {
+        u32 h = v->tid[i].hash & (ncap - 1u);
+        while (nt[h].t != 0) {
+          h = (h + 1u) & (ncap - 1u);
+        }
+        nt[h] = v->tid[i];
+      }
+    }
+    free(v->tid);
+    v->tid = nt;
+    v->tid_cap = ncap;
+  }
+  u32 hash = vpp_hash(t);
+  u32 h = hash & (v->tid_cap - 1u);
+  while (v->tid[h].t != 0) {
+    if (v->tid[h].hash == hash && vpp_eq(v->tid[h].t, t)) {
+      return v->tid[h].id;
+    }
+    h = (h + 1u) & (v->tid_cap - 1u);
+  }
+  v->tid[h] = (VppTid){ t, hash, v->tid_n++ };
+  vpp_number_symbol(v, term_ext(t), 0u);
+  return v->tid[h].id;
+}
+
+static void vpp_number_clause(Vpp *v, const FolClause *c) {
+  for (u32 i = 0; i < c->n_lits; i++) {
+    Term a = c->lits[i].atom;
+    if (term_tag(a) != TAG_CTR) {
+      continue;
+    }
+    u32 n = term_ctr_n(a);
+    for (u32 j = 0; j < n; j++) {
+      vpp_tid(v, term_ctr_at(a, j));
+    }
+    vpp_number_symbol(v, term_ext(a), 1u);
+  }
+}
+
+// The two sides of an equality in Vampire's argument order.
+static void vpp_eq_sides(Vpp *v, Term atom, Term *a0, Term *a1) {
+  Term x = term_ctr_at(atom, 0), y = term_ctr_at(atom, 1);
+  u8   swap;
+  if (vpp_is_var(x) != vpp_is_var(y)) {
+    swap = vpp_is_var(x);
+  } else if (vpp_is_var(x)) {
+    swap = term_ext(x) > term_ext(y);
+  } else {
+    swap = vpp_tid(v, x) > vpp_tid(v, y);
+  }
+  *a0 = swap ? y : x;
+  *a1 = swap ? x : y;
+}
+
+// --- the unit list ---------------------------------------------------------
+
+static u8 vpp_reserve(Vpp *v, u32 n) {
+  if (n <= v->cap) {
+    return 1u;
+  }
+  u32 ncap = v->cap ? v->cap : 256u;
+  while (ncap < n) {
+    ncap *= 2u;
+  }
+  VppUnit *nu = (VppUnit *)realloc(v->u, sizeof(VppUnit) * ncap);
+  if (nu == NULL) {
+    return 0u;
+  }
+  v->u = nu;
+  v->cap = ncap;
+  return 1u;
+}
+
+// The input type of an inference: the greatest of its premises'
+// (Kernel/Inference.cpp), an assumption below the goal.
+static u8 vpp_role_max(u8 a, u8 b) {
+  u8 ra = a == VPP_GOAL ? 2u : a == VPP_ASSUMPTION ? 1u : 0u;
+  u8 rb = b == VPP_GOAL ? 2u : b == VPP_ASSUMPTION ? 1u : 0u;
+  return ra >= rb ? a : b;
+}
+
+// A unit for clause c, derived from unit `from` (or introduced, from = ~0).
+static VppUnit vpp_unit_new(Vpp *v, FolClause *c, u32 from, u8 role) {
+  VppUnit u = { c, v->num_next++, -1, role, 0u, 1u };
+  if (from != ~0u) {
+    u.src = v->u[from].src;
+    u.cand = v->u[from].cand;
+  }
+  return u;
+}
+
+static u32 vpp_fresh(Vpp *v, const char *prefix, u32 arity, u8 pred) {
+  for (u32 tries = 0; tries < 1000000u; tries++) {
+    char name[48];
+    snprintf(name, sizeof name, "%s%u", prefix, v->fresh_next++);
+    u32 lab = v->hooks.fresh(v->hooks.ctx, name, arity, pred);
+    if (lab == ~0u) {
+      return 0u;
+    }
+    if (lab != 0u) {
+      vpp_number_symbol(v, lab, pred);
+      return lab;
+    }
+  }
+  return 0u;
+}
+
+static u8 vpp_protected(const Vpp *v, u32 lab) {
+  return fol_label_is_eq(lab) || (v->hooks.protect != NULL && v->hooks.protect(v->hooks.ctx, lab));
+}
+
+// --- SInE (Shell/SineUtils.cpp:290-501) -----------------------------------
+
+typedef struct {
+  u32 *ids;
+  u32  n;
+} VppSyms;
+
+static int vpp_u32_cmp(const void *a, const void *b) {
+  u32 x = *(const u32 *)a, y = *(const u32 *)b;
+  return x < y ? -1 : x > y;
+}
+
+static void vpp_sym_add(Vpp *v, u32 lab, u8 pred, u32 *buf, u32 *n, u32 cap) {
+  vpp_number_symbol(v, lab, pred);
+  u32 id = lab < v->nlab && v->vnum[lab] != 0u ? (v->vnum[lab] - 1u) * 3u + (pred ? 0u : 1u) : ~0u;
+  for (u32 i = 0; i < *n; i++) {
+    if (buf[i] == id) {
+      return;
+    }
+  }
+  if (*n < cap) {
+    buf[(*n)++] = id;
+  }
+}
+
+static void vpp_term_syms(Vpp *v, Term t, u32 *buf, u32 *n, u32 cap) {
+  if (term_tag(t) != TAG_CTR) {
+    return;
+  }
+  vpp_sym_add(v, term_ext(t), 0u, buf, n, cap);
+  u32 k = term_ctr_n(t);
+  for (u32 i = 0; i < k; i++) {
+    vpp_term_syms(v, term_ctr_at(t, i), buf, n, cap);
+  }
+}
+
+// SineSymbolExtractor::extractSymIds: each symbol once, sorted by id
+// (predicate number * 3, function number * 3 + 1).
+static VppSyms vpp_unit_syms(Vpp *v, const FolClause *c) {
+  u32 cap = 8u;
+  for (u32 i = 0; i < c->n_lits; i++) {
+    cap += vpp_weight(c->lits[i].atom);
+  }
+  u32 *buf = (u32 *)malloc(sizeof(u32) * cap);
+  u32  n = 0u;
+  if (buf == NULL) {
+    return (VppSyms){ NULL, 0u };
+  }
+  for (u32 i = 0; i < c->n_lits; i++) {
+    Term a = c->lits[i].atom;
+    if (term_tag(a) != TAG_CTR) {
+      continue;
+    }
+    vpp_sym_add(v, term_ext(a), 1u, buf, &n, cap);
+    u32 k = term_ctr_n(a);
+    for (u32 j = 0; j < k; j++) {
+      vpp_term_syms(v, term_ctr_at(a, j), buf, &n, cap);
+    }
+  }
+  qsort(buf, n, sizeof(u32), vpp_u32_cmp);
+  return (VppSyms){ buf, n };
+}
+
+typedef struct {
+  u32 *u;
+  u32  n, cap;
+} VppU32s;
+
+static u8 vpp_push_u32(VppU32s *s, u32 x) {
+  if (s->n == s->cap) {
+    u32  ncap = s->cap ? s->cap * 2u : 8u;
+    u32 *nu = (u32 *)realloc(s->u, sizeof(u32) * ncap);
+    if (nu == NULL) {
+      return 0u;
+    }
+    s->u = nu;
+    s->cap = ncap;
+  }
+  s->u[s->n++] = x;
+  return 1u;
+}
+
+static u8 vpp_sine(Vpp *v, const VppCfg *cfg) {
+  u32      n = v->n;
+  VppSyms *syms = (VppSyms *)calloc(n ? n : 1u, sizeof(VppSyms));
+  if (syms == NULL) {
+    return 0u;
+  }
+  u32 bound = 3u;
+  for (u32 i = 0; i < n; i++) {
+    syms[i] = vpp_unit_syms(v, v->u[i].c);
+    for (u32 k = 0; k < syms[i].n; k++) {
+      if (syms[i].ids[k] != ~0u && syms[i].ids[k] + 1u > bound) {
+        bound = syms[i].ids[k] + 1u;
+      }
+    }
+  }
+  u32     *gen = (u32 *)calloc(bound, sizeof(u32));
+  VppU32s *def = (VppU32s *)calloc(bound, sizeof(VppU32s));
+  u8      *sel = (u8 *)calloc(n ? n : 1u, 1u);
+  u32     *queue = (u32 *)malloc(sizeof(u32) * (2u * n + 2u));
+  u32     *order = (u32 *)malloc(sizeof(u32) * (n + 1u));
+  VppU32s  nosym = { NULL, 0u, 0u };
+  u8       ok = gen != NULL && def != NULL && sel != NULL && queue != NULL && order != NULL;
+  for (u32 i = 0; ok && i < n; i++) {
+    for (u32 k = 0; k < syms[i].n; k++) {
+      if (syms[i].ids[k] != ~0u) {
+        gen[syms[i].ids[k]]++;
+      }
+    }
+  }
+  u32 qh = 0u, qt = 0u, no = 0u;
+  u8  strict = cfg->st == 1.0f || cfg->st == 0.0f;
+  for (u32 i = 0; ok && i < n; i++) {
+    if (!v->u[i].cand) {
+      sel[i] = 1u;
+      order[no++] = i;
+      queue[qt++] = i;
+      continue;
+    }
+    // SineSelector::updateDefRelation
+    const VppSyms *s = &syms[i];
+    if (s->n == 0u) {
+      ok &= vpp_push_u32(&nosym, i);
+      continue;
+    }
+    u32 least = s->ids[0], lv = gen[least];
+    u32 eqn = 0u;
+    u32 *eqg = (u32 *)malloc(sizeof(u32) * s->n);
+    if (eqg == NULL) {
+      ok = 0u;
+      break;
+    }
+    if (lv <= cfg->sgt) {
+      ok &= vpp_push_u32(&def[least], i);
+    }
+    for (u32 k = 1; k < s->n; k++) {
+      u32 sym = s->ids[k], val = gen[sym];
+      if (val <= cfg->sgt) {
+        ok &= vpp_push_u32(&def[sym], i);
+      }
+      if (val < lv) {
+        least = sym;
+        lv = val;
+        eqn = 0u;
+      } else if (val == lv) {
+        eqg[eqn++] = sym;
+      }
+    }
+    if (strict) {
+      if (lv > cfg->sgt) {
+        ok &= vpp_push_u32(&def[least], i);
+        while (eqn > 0u) {
+          ok &= vpp_push_u32(&def[eqg[--eqn]], i);
+        }
+      }
+    } else {
+      u32 limit = cfg->st == -1.0f ? ~0u : (u32)(int)((float)lv * cfg->st);
+      if (limit > cfg->sgt) {
+        for (u32 k = 0; k < s->n; k++) {
+          u32 val = gen[s->ids[k]];
+          if (val > cfg->sgt && val <= limit) {
+            ok &= vpp_push_u32(&def[s->ids[k]], i);
+          }
+        }
+      }
+    }
+    free(eqg);
+  }
+  // Breadth-first over the D-relation; ~0 marks the end of a depth.
+  u32 depth = 0u;
+  if (ok) {
+    queue[qt++] = ~0u;
+  }
+  while (ok && qh < qt) {
+    u32 i = queue[qh++];
+    if (i == ~0u) {
+      depth++;
+      if (cfg->sd != 0u && depth == cfg->sd) {
+        break;
+      }
+      if (qh < qt) {
+        queue[qt++] = ~0u;
+      }
+      continue;
+    }
+    for (u32 k = 0; k < syms[i].n; k++) {
+      u32 sym = syms[i].ids[k];
+      if (sym == ~0u) {
+        continue;
+      }
+      // _def[sym] is a pushed list: the latest unit first.
+      for (u32 j = def[sym].n; j > 0u; j--) {
+        u32 du = def[sym].u[j - 1u];
+        if (!sel[du]) {
+          sel[du] = 1u;
+          order[no++] = du;
+          queue[qt++] = du;
+        }
+      }
+      def[sym].n = 0u;
+    }
+  }
+  // The selected units in selection order, then the ones without
+  // symbols in their order (lines 486-491).
+  if (ok) {
+    for (u32 j = 0; j < nosym.n; j++) {
+      order[no++] = nosym.u[j];
+      sel[nosym.u[j]] = 1u;
+    }
+    VppUnit *nu = (VppUnit *)malloc(sizeof(VppUnit) * (v->cap ? v->cap : 1u));
+    if (nu != NULL) {
+      for (u32 k = 0; k < no; k++) {
+        nu[k] = v->u[order[k]];
+      }
+      for (u32 i = 0; i < n; i++) {
+        if (!sel[i]) {
+          fol_clause_free(v->u[i].c);
+        }
+      }
+      free(v->u);
+      v->u = nu;
+      v->n_sine_out = n - no;
+      v->n = no;
+    } else {
+      ok = 0u;
+    }
+  }
+  for (u32 i = 0; i < n; i++) {
+    free(syms[i].ids);
+  }
+  for (u32 s = 0; def != NULL && s < bound; s++) {
+    free(def[s].u);
+  }
+  free(syms);
+  free(gen);
+  free(def);
+  free(sel);
+  free(queue);
+  free(order);
+  free(nosym.u);
+  return ok;
+}
+
+// --- unused predicate definition removal (Shell/PredicateDefinition.cpp:336-358)
+//
+// On a clause set the step removes pure predicates: a predicate that
+// occurs with one polarity only takes every clause it occurs in with it,
+// until none is left (collectReplacements, replacePurePred).  The result
+// does not depend on the removal order.
+
+static u8 vpp_updr(Vpp *v) {
+  u32  nl = v->nlab;
+  u32 *pocc = (u32 *)calloc(nl ? nl : 1u, sizeof(u32));
+  u32 *nocc = (u32 *)calloc(nl ? nl : 1u, sizeof(u32));
+  u8  *dead = (u8 *)calloc(v->n ? v->n : 1u, 1u);
+  u8  *pure = (u8 *)calloc(nl ? nl : 1u, 1u);
+  if (pocc == NULL || nocc == NULL || dead == NULL || pure == NULL) {
+    free(pocc);
+    free(nocc);
+    free(dead);
+    free(pure);
+    return 0u;
+  }
+  for (u32 i = 0; i < v->n; i++) {
+    const FolClause *c = v->u[i].c;
+    for (u32 j = 0; j < c->n_lits; j++) {
+      Term a = c->lits[j].atom;
+      u32  lab = term_tag(a) == TAG_CTR ? term_ext(a) : 0u;
+      if (lab < nl) {
+        (c->lits[j].sign ? nocc : pocc)[lab]++;
+      }
+    }
+  }
+  u8 grew = 1u;
+  while (grew) {
+    grew = 0u;
+    for (u32 lab = 0; lab < nl; lab++) {
+      if (!pure[lab] && ((pocc[lab] == 0u) != (nocc[lab] == 0u)) && !vpp_protected(v, lab)) {
+        pure[lab] = 1u;
+        grew = 1u;
+      }
+    }
+    for (u32 i = 0; grew && i < v->n; i++) {
+      if (dead[i]) {
+        continue;
+      }
+      const FolClause *c = v->u[i].c;
+      u8               hit = 0u;
+      for (u32 j = 0; j < c->n_lits && !hit; j++) {
+        Term a = c->lits[j].atom;
+        hit = term_tag(a) == TAG_CTR && term_ext(a) < nl && pure[term_ext(a)];
+      }
+      if (!hit) {
+        continue;
+      }
+      dead[i] = 1u;
+      for (u32 j = 0; j < c->n_lits; j++) {
+        Term a = c->lits[j].atom;
+        u32  lab = term_tag(a) == TAG_CTR ? term_ext(a) : 0u;
+        if (lab < nl) {
+          (c->lits[j].sign ? nocc : pocc)[lab]--;
+        }
+      }
+    }
+  }
+  u32 k = 0u;
+  for (u32 i = 0; i < v->n; i++) {
+    if (dead[i]) {
+      fol_clause_free(v->u[i].c);
+      v->n_pure++;
+    } else {
+      v->u[k++] = v->u[i];
+    }
+  }
+  v->n = k;
+  free(pocc);
+  free(nocc);
+  free(dead);
+  free(pure);
+  return 1u;
+}
+
+// --- function definition elimination (Shell/FunctionDefinition.cpp) -------
+
+enum { VPP_DEF_UNTOUCHED, VPP_DEF_SAFE, VPP_DEF_LOOP, VPP_DEF_BLOCKED, VPP_DEF_UNFOLDED, VPP_DEF_REMOVED };
+
+typedef struct {
+  u32  fun;
+  Term lhs, rhs;
+  u8   mark;
+  u8  *arg_occurs;   // per lhs argument: occurs in the unfolded rhs
+  VppUnit unit;      // the definition clause
+} VppDef;
+
+// FunctionDefinition::defines (lines 821-905), first-order.
+static u8 vpp_defines(Vpp *v, Term lhs, Term rhs) {
+  if (vpp_is_var(lhs) || vpp_is_var(rhs) || term_tag(lhs) != TAG_CTR) {
+    return 0u;
+  }
+  u32 f = term_ext(lhs);
+  if (vpp_protected(v, f) || vpp_has_label(rhs, f)) {
+    return 0u;
+  }
+  u32 n = term_ctr_n(lhs);
+  if (n == 0u) {
+    return term_ctr_n(rhs) == 0u;
+  }
+  for (u32 i = 0; i < n; i++) {
+    Term a = term_ctr_at(lhs, i);
+    if (!vpp_is_var(a)) {
+      return 0u;
+    }
+    for (u32 j = 0; j < i; j++) {
+      if (term_ext(term_ctr_at(lhs, j)) == term_ext(a)) {
+        return 0u;
+      }
+    }
+  }
+  u32 rv[256], nrv = 0u;
+  vpp_vars(rhs, rv, &nrv, 256u);
+  for (u32 k = 0; k < nrv; k++) {
+    u8 found = 0u;
+    for (u32 i = 0; i < n && !found; i++) {
+      found = term_ext(term_ctr_at(lhs, i)) == rv[k];
+    }
+    if (!found) {
+      return 0u;
+    }
+  }
+  return 1u;
+}
+
+// FunctionDefinition::isFunctionDefinition (lines 761-804).
+static u8 vpp_is_def(Vpp *v, const FolClause *c, Term *lhs, Term *rhs) {
+  if (c->n_lits != 1u || c->lits[0].sign || !fol_atom_is_eq(c->lits[0].atom)) {
+    return 0u;
+  }
+  Term a0, a1;
+  vpp_eq_sides(v, c->lits[0].atom, &a0, &a1);
+  if (vpp_is_var(a0) || vpp_is_var(a1)) {
+    return 0u;
+  }
+  if (vpp_defines(v, a0, a1)) {
+    *lhs = a0;
+    *rhs = a1;
+    return 1u;
+  }
+  if (vpp_defines(v, a1, a0)) {
+    *lhs = a1;
+    *rhs = a0;
+    return 1u;
+  }
+  return 0u;
+}
+
+typedef struct {
+  VppDef **by_fun;   // label -> definition
+  u32      nl;
+} VppDefs;
+
+static VppDef *vpp_def_of(const VppDefs *d, Term t) {
+  if (term_tag(t) != TAG_CTR || term_ext(t) >= d->nl) {
+    return NULL;
+  }
+  return d->by_fun[term_ext(t)];
+}
+
+// The unfolded term: a defined symbol's occurrence becomes its right-hand
+// side over the unfolded arguments (FunctionDefinition::applyDefinitions,
+// lines 534-721; the right-hand sides are unfolded already).
+static Term vpp_unfold(const VppDefs *d, Term t, u8 *changed, u8 *role) {
+  if (term_tag(t) != TAG_CTR) {
+    return t;
+  }
+  VppDef *def = vpp_def_of(d, t);
+  if (def != NULL && def->mark != VPP_DEF_BLOCKED) {
+    u32  n = term_ctr_n(t);
+    u32  vars[64];
+    Term vals[64];
+    u32  nv = 0u;
+    for (u32 i = 0; i < n && nv < 64u; i++) {
+      if (def->arg_occurs == NULL || def->arg_occurs[i]) {
+        vars[nv] = term_ext(term_ctr_at(def->lhs, i));
+        vals[nv++] = vpp_unfold(d, term_ctr_at(t, i), changed, role);
+      }
+    }
+    *changed = 1u;
+    *role = vpp_role_max(*role, def->unit.role);
+    return vpp_subst(def->rhs, vars, vals, nv);
+  }
+  u32 n = term_ctr_n(t);
+  if (n == 0u) {
+    return t;
+  }
+  Term  stack_kids[16];
+  Term *kids = n <= 16u ? stack_kids : (Term *)malloc(sizeof(Term) * n);
+  if (kids == NULL) {
+    return t;
+  }
+  u8 any = 0u;
+  for (u32 i = 0; i < n; i++) {
+    Term a = term_ctr_at(t, i);
+    kids[i] = vpp_unfold(d, a, changed, role);
+    any |= (u8)(kids[i] != a);
+  }
+  Term r = any ? term_new_ctr(term_ext(t), kids, n) : t;
+  if (kids != stack_kids) {
+    free(kids);
+  }
+  return r;
+}
+
+static FolClause *vpp_unfold_clause(const VppDefs *d, const FolClause *c, u8 *role) {
+  u8         changed = 0u;
+  FolClause *r = vpp_clause_copy(c);
+  if (r == NULL) {
+    return NULL;
+  }
+  for (u32 i = 0; i < r->n_lits; i++) {
+    Term a = r->lits[i].atom;
+    if (term_tag(a) != TAG_CTR || term_ctr_n(a) == 0u) {
+      continue;
+    }
+    u32   n = term_ctr_n(a);
+    Term  stack_kids[16];
+    Term *kids = n <= 16u ? stack_kids : (Term *)malloc(sizeof(Term) * n);
+    if (kids == NULL) {
+      continue;
+    }
+    u8 any = 0u;
+    for (u32 j = 0; j < n; j++) {
+      Term x = term_ctr_at(a, j);
+      kids[j] = vpp_unfold(d, x, &changed, role);
+      any |= (u8)(kids[j] != x);
+    }
+    if (any) {
+      r->lits[i].atom = term_new_ctr(term_ext(a), kids, n);
+    }
+    if (kids != stack_kids) {
+      free(kids);
+    }
+  }
+  if (!changed) {
+    fol_clause_free(r);
+    return NULL;
+  }
+  return r;
+}
+
+// FunctionDefinition::assignArgOccursData (lines 461-526): which lhs
+// arguments occur in the rhs once the safe definitions in it unfold.
+static void vpp_arg_occurs_walk(const VppDefs *d, VppDef *upd, Term t) {
+  switch (term_tag(t)) {
+    case TAG_FVR: {
+      u32 n = term_ctr_n(upd->lhs);
+      for (u32 i = 0; i < n; i++) {
+        if (term_ext(term_ctr_at(upd->lhs, i)) == term_ext(t)) {
+          upd->arg_occurs[i] = 1u;
+        }
+      }
+      return;
+    }
+    case TAG_CTR: {
+      VppDef *def = vpp_def_of(d, t);
+      if (def != NULL && def->mark == VPP_DEF_BLOCKED) {
+        def = NULL;
+      }
+      u32 n = term_ctr_n(t);
+      for (u32 i = 0; i < n; i++) {
+        if (def == NULL || def->arg_occurs == NULL || def->arg_occurs[i]) {
+          vpp_arg_occurs_walk(d, upd, term_ctr_at(t, i));
+        }
+      }
+      return;
+    }
+    default: {
+      return;
+    }
+  }
+}
+
+static void vpp_arg_occurs(const VppDefs *d, VppDef *upd) {
+  u32 n = term_ctr_n(upd->lhs);
+  if (n == 0u) {
+    return;
+  }
+  upd->arg_occurs = (u8 *)calloc(n, 1u);
+  if (upd->arg_occurs != NULL) {
+    vpp_arg_occurs_walk(d, upd, upd->rhs);
+  }
+}
+
+// FunctionDefinition::checkDefinitions (lines 363-454): a depth-first
+// walk from a definition through the right-hand sides it uses.  A
+// definition whose walk returns to itself is blocked (kept as a clause);
+// the others become safe, each after the definitions its rhs uses.
+typedef struct {
+  Term     term;   // the current-level term, 0 for none
+  u32      next;   // its next argument to visit
+  VppDef  *checking;
+  VppDef  *argdef;
+} VppDefFrame;
+
+static void vpp_check_defs(VppDefs *d, VppDef *def0, VppDef ***safe, u32 *nsafe,
+                           VppDef ***blocked, u32 *nblocked) {
+  VppDefFrame *st = NULL;
+  u32          sn = 0u, scap = 0u;
+  Term         t = def0->lhs;
+  u8           t_empty = 0u;
+  for (;;) {
+    if (t_empty) {
+      VppDefFrame f = st[--sn];
+      if (f.checking != NULL && f.checking->mark == VPP_DEF_LOOP) {
+        vpp_arg_occurs(d, f.checking);
+        (*safe)[(*nsafe)++] = f.checking;
+        f.checking->mark = VPP_DEF_SAFE;
+      }
+    } else if (term_tag(t) == TAG_CTR) {
+      Term    trm = t;
+      VppDef *checked = NULL;
+      for (;;) {
+        VppDef *dd = vpp_def_of(d, trm);
+        if (dd != NULL && dd->mark == VPP_DEF_BLOCKED) {
+          dd = NULL;
+        }
+        if (term_ctr_n(trm) > 0u || checked != NULL) {
+          if (sn == scap) {
+            scap = scap ? scap * 2u : 16u;
+            VppDefFrame *ns = (VppDefFrame *)realloc(st, sizeof(VppDefFrame) * scap);
+            if (ns == NULL) {
+              free(st);
+              return;
+            }
+            st = ns;
+          }
+          st[sn++] = (VppDefFrame){ trm, 0u, checked, dd };
+        }
+        if (dd == NULL) {
+          break;
+        }
+        if (dd->mark == VPP_DEF_UNTOUCHED) {
+          dd->mark = VPP_DEF_LOOP;
+          trm = dd->rhs;
+          checked = dd;
+          continue;
+        }
+        if (dd->mark == VPP_DEF_LOOP) {
+          VppDef *back;
+          do {
+            back = st[--sn].checking;
+          } while (back == NULL);
+          back->mark = VPP_DEF_BLOCKED;
+          if (sn > 0u) {
+            st[sn - 1u].argdef = NULL;
+          }
+          (*blocked)[(*nblocked)++] = back;
+        }
+        break;
+      }
+    }
+    // The next argument: the cursor on top of the stack advances, skipping
+    // the arguments a safe definition drops.
+    if (sn == 0u) {
+      break;
+    }
+    VppDefFrame *f = &st[sn - 1u];
+    u32          n = term_ctr_n(f->term);
+    if (f->argdef != NULL && f->argdef->arg_occurs != NULL) {
+      while (f->next < n && !f->argdef->arg_occurs[f->next]) {
+        f->next++;
+      }
+    }
+    if (f->next < n) {
+      t = term_ctr_at(f->term, f->next++);
+      t_empty = 0u;
+    } else {
+      t_empty = 1u;
+    }
+  }
+  free(st);
+}
+
+static void vpp_defs_free(VppDefs *d, VppDef **all, u32 nall) {
+  for (u32 i = 0; i < nall; i++) {
+    free(all[i]->arg_occurs);
+    free(all[i]);
+  }
+  free(d->by_fun);
+}
+
+// Collect the definitions in list order, one per symbol, out of the list.
+static u32 vpp_collect_defs(Vpp *v, VppDefs *d, VppDef **all) {
+  u32 nall = 0u, k = 0u;
+  for (u32 i = 0; i < v->n; i++) {
+    Term lhs, rhs;
+    if (vpp_is_def(v, v->u[i].c, &lhs, &rhs) && term_ext(lhs) < d->nl &&
+        d->by_fun[term_ext(lhs)] == NULL) {
+      VppDef *def = (VppDef *)calloc(1u, sizeof(VppDef));
+      if (def != NULL) {
+        *def = (VppDef){ term_ext(lhs), lhs, rhs, VPP_DEF_UNTOUCHED, NULL, v->u[i] };
+        d->by_fun[def->fun] = def;
+        all[nall++] = def;
+        continue;
+      }
+    }
+    v->u[k++] = v->u[i];
+  }
+  v->n = k;
+  return nall;
+}
+
+// FunctionDefinition::removeAllDefinitions (lines 242-361).
+static u8 vpp_fde_all(Vpp *v) {
+  VppDefs  d = { (VppDef **)calloc(v->nlab ? v->nlab : 1u, sizeof(VppDef *)), v->nlab };
+  VppDef **all = (VppDef **)malloc(sizeof(VppDef *) * (v->n + 1u));
+  VppDef **safe = (VppDef **)malloc(sizeof(VppDef *) * (v->n + 1u));
+  VppDef **blocked = (VppDef **)malloc(sizeof(VppDef *) * (v->n + 1u));
+  if (d.by_fun == NULL || all == NULL || safe == NULL || blocked == NULL) {
+    free(d.by_fun);
+    free(all);
+    free(safe);
+    free(blocked);
+    return 0u;
+  }
+  u32 nall = vpp_collect_defs(v, &d, all);
+  u32 nsafe = 0u, nblocked = 0u;
+  // Vampire walks its DHMap of definitions; the symbol order stands in.
+  for (u32 lab = 0; lab < d.nl && nall > 0u; lab++) {
+    VppDef *def = d.by_fun[lab];
+    if (def != NULL && def->mark == VPP_DEF_UNTOUCHED) {
+      vpp_check_defs(&d, def, &safe, &nsafe, &blocked, &nblocked);
+    }
+  }
+  // Blocked definitions go back to the front of the list.
+  u32 nb = 0u;
+  for (u32 i = 0; i < nblocked; i++) {
+    nb += blocked[i]->mark == VPP_DEF_BLOCKED;
+  }
+  if (nb > 0u && vpp_reserve(v, v->n + nb)) {
+    memmove(v->u + nb, v->u, sizeof(VppUnit) * v->n);
+    for (u32 i = 0, k = 0u; i < nblocked; i++) {
+      VppDef *def = blocked[i];
+      if (def->mark != VPP_DEF_BLOCKED) {
+        continue;
+      }
+      v->u[k++] = def->unit;
+      def->unit.c = NULL;
+      d.by_fun[def->fun] = NULL;
+    }
+    v->n += nb;
+  }
+  for (u32 i = 0; i < nsafe; i++) {
+    VppDef *def = safe[i];
+    def->mark = VPP_DEF_BLOCKED;
+    u8   changed = 0u;
+    u8   role = def->unit.role;
+    Term rhs = vpp_unfold(&d, def->rhs, &changed, &role);
+    if (changed) {
+      def->rhs = rhs;
+      v->num_next++;
+    }
+    def->unit.role = role;
+    def->mark = VPP_DEF_UNFOLDED;
+    v->n_fde++;
+  }
+  for (u32 i = 0; i < v->n; i++) {
+    u8         role = v->u[i].role;
+    FolClause *r = vpp_unfold_clause(&d, v->u[i].c, &role);
+    if (r != NULL) {
+      fol_clause_free(v->u[i].c);
+      v->u[i] = vpp_unit_new(v, r, i, role);
+    }
+  }
+  for (u32 i = 0; i < nall; i++) {
+    fol_clause_free(all[i]->unit.c);
+  }
+  vpp_defs_free(&d, all, nall);
+  free(all);
+  free(safe);
+  free(blocked);
+  return 1u;
+}
+
+static void vpp_count_funs(Term t, u32 *occ, u32 nl, int add) {
+  if (term_tag(t) != TAG_CTR) {
+    return;
+  }
+  if (term_ext(t) < nl) {
+    occ[term_ext(t)] = (u32)((int)occ[term_ext(t)] + add);
+  }
+  u32 n = term_ctr_n(t);
+  for (u32 i = 0; i < n; i++) {
+    vpp_count_funs(term_ctr_at(t, i), occ, nl, add);
+  }
+}
+
+// FunctionDefinition::removeUnusedDefinitions (lines 139-218): a
+// definition of a symbol used nowhere else goes, transitively; the
+// definitions that stay return to the front of the list.
+static u8 vpp_fde_unused(Vpp *v) {
+  u32      nl = v->nlab;
+  VppDefs  d = { (VppDef **)calloc(nl ? nl : 1u, sizeof(VppDef *)), nl };
+  VppDef **all = (VppDef **)malloc(sizeof(VppDef *) * (v->n + 1u));
+  u32     *occ = (u32 *)calloc(nl ? nl : 1u, sizeof(u32));
+  VppDef **todo = (VppDef **)malloc(sizeof(VppDef *) * (v->n + 1u));
+  if (d.by_fun == NULL || all == NULL || occ == NULL || todo == NULL) {
+    free(d.by_fun);
+    free(all);
+    free(occ);
+    free(todo);
+    return 0u;
+  }
+  for (u32 i = 0; i < v->n; i++) {
+    const FolClause *c = v->u[i].c;
+    for (u32 j = 0; j < c->n_lits; j++) {
+      Term a = c->lits[j].atom;
+      for (u32 k = 0; term_tag(a) == TAG_CTR && k < term_ctr_n(a); k++) {
+        vpp_count_funs(term_ctr_at(a, k), occ, nl, 1);
+      }
+    }
+  }
+  u32 nall = vpp_collect_defs(v, &d, all);
+  u32 nt = 0u;
+  for (u32 i = 0; i < nall; i++) {
+    if (occ[all[i]->fun] == 1u) {
+      todo[nt++] = all[i];
+    }
+  }
+  while (nt > 0u) {
+    VppDef *def = todo[--nt];
+    def->mark = VPP_DEF_REMOVED;
+    Term a = def->unit.c->lits[0].atom;
+    for (u32 k = 0; k < 2u; k++) {
+      vpp_count_funs(term_ctr_at(a, k), occ, nl, -1);
+    }
+    for (u32 j = 0; j < nall; j++) {
+      VppDef *o = all[j];
+      if (o->mark == VPP_DEF_UNTOUCHED && occ[o->fun] == 1u && vpp_has_label(a, o->fun)) {
+        u8 queued = 0u;
+        for (u32 q = 0; q < nt && !queued; q++) {
+          queued = todo[q] == o;
+        }
+        if (!queued) {
+          todo[nt++] = o;
+        }
+      }
+    }
+  }
+  u32 keep = 0u;
+  for (u32 i = 0; i < nall; i++) {
+    keep += all[i]->mark != VPP_DEF_REMOVED;
+  }
+  if (keep > 0u && vpp_reserve(v, v->n + keep)) {
+    memmove(v->u + keep, v->u, sizeof(VppUnit) * v->n);
+    for (u32 i = 0, k = 0u; i < nall; i++) {
+      if (all[i]->mark != VPP_DEF_REMOVED) {
+        v->u[k++] = all[i]->unit;
+        all[i]->unit.c = NULL;
+      }
+    }
+    v->n += keep;
+  }
+  for (u32 i = 0; i < nall; i++) {
+    if (all[i]->unit.c != NULL) {
+      v->n_fde++;
+      fol_clause_free(all[i]->unit.c);
+    }
+  }
+  vpp_defs_free(&d, all, nall);
+  free(all);
+  free(occ);
+  free(todo);
+  return 1u;
+}
+
+// --- inequality splitting (Shell/InequalitySplitting.cpp:56-213) ----------
+
+static u8 vpp_ins_side(Term t, u32 thr) {
+  return term_tag(t) == TAG_CTR && vpp_ground(t) && vpp_weight(t) >= thr;
+}
+
+static u8 vpp_ins_lit(FolLit l, u32 thr) {
+  return l.sign && fol_atom_is_eq(l.atom) &&
+         (vpp_ins_side(term_ctr_at(l.atom, 0), thr) || vpp_ins_side(term_ctr_at(l.atom, 1), thr));
+}
+
+static u8 vpp_ins(Vpp *v, u32 thr) {
+  VppUnit *defs = NULL;
+  u32      nd = 0u, dcap = 0u;
+  for (u32 i = 0; i < v->n; i++) {
+    FolClause *c = v->u[i].c;
+    u32        first = c->n_lits;
+    for (u32 j = 0; j < c->n_lits && first == c->n_lits; j++) {
+      if (vpp_ins_lit(c->lits[j], thr)) {
+        first = j;
+      }
+    }
+    if (first == c->n_lits) {
+      continue;
+    }
+    FolClause *r = vpp_clause_copy(c);
+    if (r == NULL) {
+      continue;
+    }
+    for (u32 j = first; j < c->n_lits; j++) {
+      if (!vpp_ins_lit(c->lits[j], thr)) {
+        continue;
+      }
+      Term a0, a1;
+      vpp_eq_sides(v, c->lits[j].atom, &a0, &a1);
+      Term s = a1, t = a0;
+      if (!vpp_ins_side(a0, thr)) {
+        s = a0;
+        t = a1;
+      }
+      u32        p = vpp_fresh(v, "sP", 1u, 1u);
+      FolClause *dc = fol_clause_new(1u);
+      if (p == 0u || dc == NULL) {
+        fol_clause_free(dc);
+        continue;
+      }
+      dc->lits[0].atom = term_new_ctr(p, &t, 1u);
+      dc->lits[0].sign = 1u;
+      if (nd == dcap) {
+        dcap = dcap ? dcap * 2u : 16u;
+        VppUnit *nu = (VppUnit *)realloc(defs, sizeof(VppUnit) * dcap);
+        if (nu == NULL) {
+          fol_clause_free(dc);
+          continue;
+        }
+        defs = nu;
+      }
+      defs[nd++] = vpp_unit_new(v, dc, ~0u, v->u[i].role);
+      r->lits[j].atom = term_new_ctr(p, &s, 1u);
+      r->lits[j].sign = 0u;
+      v->n_ins++;
+    }
+    fol_clause_free(c);
+    v->u[i] = vpp_unit_new(v, r, i, v->u[i].role);
+  }
+  // The definitions go in before the last unit, the latest first
+  // (List::DelIterator::insert at the end of the walk).
+  if (nd > 0u && vpp_reserve(v, v->n + nd)) {
+    VppUnit last = v->u[v->n - 1u];
+    for (u32 k = 0; k < nd; k++) {
+      v->u[v->n - 1u + k] = defs[nd - 1u - k];
+    }
+    v->u[v->n - 1u + nd] = last;
+    v->n += nd;
+  }
+  free(defs);
+  return 1u;
+}
+
+// --- equality resolution with deletion (Shell/EqResWithDeletion.cpp:32-105)
+
+static u8 vpp_erd_lit(Vpp *v, FolLit l, u32 *var, Term *val) {
+  if (!l.sign || !fol_atom_is_eq(l.atom)) {
+    return 0u;
+  }
+  Term t0, t1;
+  vpp_eq_sides(v, l.atom, &t0, &t1);
+  if (vpp_is_var(t0) && !vpp_has_var(t1, term_ext(t0))) {
+    *var = term_ext(t0);
+    *val = t1;
+    return 1u;
+  }
+  if (vpp_is_var(t1) && !vpp_has_var(t0, term_ext(t1))) {
+    *var = term_ext(t1);
+    *val = t0;
+    return 1u;
+  }
+  return 0u;
+}
+
+static u8 vpp_erd(Vpp *v) {
+  for (u32 i = 0; i < v->n; i++) {
+    for (;;) {
+      FolClause *c = v->u[i].c;
+      u32        var = 0u, hit = c->n_lits;
+      Term       val = 0;
+      for (u32 j = 0; j < c->n_lits && hit == c->n_lits; j++) {
+        if (vpp_erd_lit(v, c->lits[j], &var, &val)) {
+          hit = j;
+        }
+      }
+      if (hit == c->n_lits) {
+        break;
+      }
+      FolClause *r = fol_clause_new(c->n_lits - 1u);
+      if (r == NULL) {
+        break;
+      }
+      for (u32 j = 0, k = 0u; j < c->n_lits; j++) {
+        if (j != hit) {
+          r->lits[k].atom = vpp_subst(c->lits[j].atom, &var, &val, 1u);
+          r->lits[k++].sign = c->lits[j].sign;
+        }
+      }
+      fol_clause_free(c);
+      v->u[i] = vpp_unit_new(v, r, i, v->u[i].role);
+      v->n_erd++;
+    }
+  }
+  return 1u;
+}
+
+// --- the Twee goal transformation (Shell/TweeGoalTransformation.cpp:51-221)
+
+typedef struct {
+  Term key;      // the defined term, its variables renamed X0, X1, ...
+  u32  sym;      // 0: not worth a definition
+} VppTgtDef;
+
+typedef struct {
+  VppTgtDef *d;
+  u32        n, cap;
+  VppUnit   *units;   // the definitions, in creation order
+  u32        nu, ucap;
+  u8         ground_only;
+  u8         used;
+} VppTgt;
+
+static Term vpp_tgt_term(Vpp *v, VppTgt *g, Term t);
+
+static Term vpp_tgt_args(Vpp *v, VppTgt *g, Term t) {
+  u32 n = term_ctr_n(t);
+  if (n == 0u) {
+    return t;
+  }
+  Term  stack_kids[16];
+  Term *kids = n <= 16u ? stack_kids : (Term *)malloc(sizeof(Term) * n);
+  if (kids == NULL) {
+    return t;
+  }
+  u8 any = 0u;
+  for (u32 i = 0; i < n; i++) {
+    Term a = term_ctr_at(t, i);
+    kids[i] = vpp_tgt_term(v, g, a);
+    any |= (u8)(kids[i] != a);
+  }
+  Term r = any ? term_new_ctr(term_ext(t), kids, n) : t;
+  if (kids != stack_kids) {
+    free(kids);
+  }
+  return r;
+}
+
+// Definizator::transformSubterm on the term with its arguments transformed.
+static Term vpp_tgt_term(Vpp *v, VppTgt *g, Term t) {
+  if (term_tag(t) != TAG_CTR) {
+    return t;
+  }
+  t = vpp_tgt_args(v, g, t);
+  u8 ground = vpp_ground(t);
+  if (term_ctr_n(t) == 0u || (!ground && g->ground_only)) {
+    return t;
+  }
+  u32 vars[64], nv = 0u;
+  vpp_vars(t, vars, &nv, 64u);
+  Term key = t;
+  if (!ground) {
+    Term vals[64];
+    for (u32 i = 0; i < nv; i++) {
+      vals[i] = term_new_fvr(i);
+    }
+    key = vpp_subst(t, vars, vals, nv);
+  }
+  for (u32 i = 0; i < g->n; i++) {
+    if (vpp_eq(g->d[i].key, key)) {
+      if (g->d[i].sym == 0u) {
+        return t;
+      }
+      Term args[64];
+      for (u32 k = 0; k < nv; k++) {
+        args[k] = term_new_fvr(vars[k]);
+      }
+      g->used = 1u;
+      return term_new_ctr(g->d[i].sym, args, nv);
+    }
+  }
+  if (g->n == g->cap) {
+    g->cap = g->cap ? g->cap * 2u : 16u;
+    VppTgtDef *nd = (VppTgtDef *)realloc(g->d, sizeof(VppTgtDef) * g->cap);
+    if (nd == NULL) {
+      return t;
+    }
+    g->d = nd;
+  }
+  if (vpp_weight(t) <= nv + 1u) {
+    g->d[g->n++] = (VppTgtDef){ key, 0u };
+    return t;
+  }
+  u32        sym = vpp_fresh(v, "sF", nv, 0u);
+  FolClause *dc = fol_clause_new(1u);
+  if (sym == 0u || dc == NULL) {
+    fol_clause_free(dc);
+    return t;
+  }
+  Term args[64];
+  for (u32 k = 0; k < nv; k++) {
+    args[k] = term_new_fvr(vars[k]);
+  }
+  Term res = term_new_ctr(sym, args, nv);
+  Term sides[2] = { t, res };
+  u32  eq = v->hooks.eq_lab != NULL ? v->hooks.eq_lab(v->hooks.ctx, term_ext(t)) : FOL_LAB_EQ;
+  dc->lits[0].atom = term_new_ctr(eq, sides, 2u);
+  dc->lits[0].sign = 0u;
+  if (g->nu == g->ucap) {
+    g->ucap = g->ucap ? g->ucap * 2u : 16u;
+    VppUnit *nu = (VppUnit *)realloc(g->units, sizeof(VppUnit) * g->ucap);
+    if (nu == NULL) {
+      fol_clause_free(dc);
+      return t;
+    }
+    g->units = nu;
+  }
+  g->units[g->nu++] = vpp_unit_new(v, dc, ~0u, VPP_AXIOM);
+  g->d[g->n++] = (VppTgtDef){ key, sym };
+  g->used = 1u;
+  v->n_tgt++;
+  return res;
+}
+
+static u8 vpp_tgt(Vpp *v, u8 ground_only) {
+  VppTgt g = { NULL, 0u, 0u, NULL, 0u, 0u, ground_only, 0u };
+  for (u32 i = 0; i < v->n; i++) {
+    if (v->u[i].role != VPP_GOAL) {
+      continue;
+    }
+    FolClause *c = v->u[i].c;
+    FolClause *r = vpp_clause_copy(c);
+    if (r == NULL) {
+      continue;
+    }
+    g.used = 0u;
+    for (u32 j = 0; j < r->n_lits; j++) {
+      Term a = r->lits[j].atom;
+      if (term_tag(a) == TAG_CTR) {
+        r->lits[j].atom = vpp_tgt_args(v, &g, a);
+      }
+    }
+    if (!g.used) {
+      fol_clause_free(r);
+      continue;
+    }
+    fol_clause_free(c);
+    v->u[i] = vpp_unit_new(v, r, i, VPP_GOAL);
+  }
+  // Problem::addUnits puts the pushed list of definitions, the latest
+  // first, in front of the units.
+  if (g.nu > 0u && vpp_reserve(v, v->n + g.nu)) {
+    memmove(v->u + g.nu, v->u, sizeof(VppUnit) * v->n);
+    for (u32 k = 0; k < g.nu; k++) {
+      v->u[k] = g.units[g.nu - 1u - k];
+    }
+    v->n += g.nu;
+  }
+  free(g.d);
+  free(g.units);
+  return 1u;
+}
+
+// --- the input's entry into saturation ----------------------------------
+//
+// SaturationAlgorithm::init adds the input clauses in list order
+// (Saturation/SaturationAlgorithm.cpp:698-713).  An axiom under sos=on
+// goes through the immediate simplifiers at once (addInputSOSClause,
+// lines 643-665); the other clauses wait on the _newClauses stack and meet
+// them when newClausesToUnprocessed pops it, the last one first (lines
+// 805-822).  Of the simplifiers createISE puts first (lines 1786-1793),
+// duplicate literal removal and trivial inequality removal rewrite a
+// first-order clause, each into a new clause; tautologies are left to
+// the engine's insertion, which drops them.
+
+static u8 vpp_lit_same(FolLit a, FolLit b) {
+  if (a.sign != b.sign) {
+    return 0u;
+  }
+  if (vpp_eq(a.atom, b.atom)) {
+    return 1u;
+  }
+  return fol_atom_is_eq(a.atom) && fol_atom_is_eq(b.atom) &&
+         term_ext(a.atom) == term_ext(b.atom) &&
+         vpp_eq(term_ctr_at(a.atom, 0), term_ctr_at(b.atom, 1)) &&
+         vpp_eq(term_ctr_at(a.atom, 1), term_ctr_at(b.atom, 0));
+}
+
+// DuplicateLiteralRemovalISE::simplify (Inferences/InferenceEngine.cpp:
+// 306-394): the later copies go.
+static FolClause *vpp_dlr(const FolClause *c) {
+  u32 dup = 0u;
+  for (u32 i = 1; i < c->n_lits; i++) {
+    for (u32 j = 0; j < i; j++) {
+      if (vpp_lit_same(c->lits[i], c->lits[j])) {
+        dup++;
+        break;
+      }
+    }
+  }
+  if (dup == 0u) {
+    return NULL;
+  }
+  FolClause *r = fol_clause_new(c->n_lits - dup);
+  if (r == NULL) {
+    return NULL;
+  }
+  for (u32 i = 0, k = 0u; i < c->n_lits; i++) {
+    u8 seen = 0u;
+    for (u32 j = 0; j < i && !seen; j++) {
+      seen = vpp_lit_same(c->lits[i], c->lits[j]);
+    }
+    if (!seen) {
+      r->lits[k++] = c->lits[i];
+    }
+  }
+  return r;
+}
+
+// TrivialInequalitiesRemovalISE::simplify (lines 448-483): s != s goes.
+static u8 vpp_trivial_ineq(FolLit l) {
+  return l.sign && fol_atom_is_eq(l.atom) && vpp_eq(term_ctr_at(l.atom, 0), term_ctr_at(l.atom, 1));
+}
+
+static FolClause *vpp_tir(const FolClause *c) {
+  u32 n = 0u;
+  for (u32 i = 0; i < c->n_lits; i++) {
+    n += !vpp_trivial_ineq(c->lits[i]);
+  }
+  if (n == c->n_lits) {
+    return NULL;
+  }
+  FolClause *r = fol_clause_new(n);
+  if (r == NULL) {
+    return NULL;
+  }
+  for (u32 i = 0, k = 0u; i < c->n_lits; i++) {
+    if (!vpp_trivial_ineq(c->lits[i])) {
+      r->lits[k++] = c->lits[i];
+    }
+  }
+  return r;
+}
+
+static void vpp_entry_one(Vpp *v, u32 i) {
+  for (;;) {
+    FolClause *r = vpp_dlr(v->u[i].c);
+    if (r == NULL) {
+      r = vpp_tir(v->u[i].c);
+    }
+    if (r == NULL) {
+      return;
+    }
+    fol_clause_free(v->u[i].c);
+    v->u[i] = vpp_unit_new(v, r, i, v->u[i].role);
+    v->n_entry++;
+  }
+}
+
+static u8 vpp_entry(Vpp *v, u8 sos) {
+  for (u32 i = 0; i < v->n; i++) {
+    if (sos && v->u[i].role == VPP_AXIOM) {
+      vpp_entry_one(v, i);
+    }
+  }
+  for (u32 i = v->n; i > 0u; i--) {
+    if (!(sos && v->u[i - 1u].role == VPP_AXIOM)) {
+      vpp_entry_one(v, i - 1u);
+    }
+  }
+  return 1u;
+}
+
+// --- the pipeline -----------------------------------------------------------
+
+static void vpp_free(Vpp *v) {
+  for (u32 i = 0; i < v->n; i++) {
+    fol_clause_free(v->u[i].c);
+  }
+  free(v->u);
+  free(v->vnum);
+  free(v->vpred);
+  free(v->tid);
+  memset(v, 0, sizeof *v);
+}
+
+// The units of the input clauses keep[i] selects (all when keep is NULL),
+// numbered in the parser's order.  cand[i] marks the SInE candidates.
+static u8 vpp_build(Vpp *v, FolClause **cls, const u8 *role, const u8 *cand,
+                    const u8 *keep, int ncl, const VppHooks *hooks) {
+  memset(v, 0, sizeof *v);
+  v->hooks = *hooks;
+  if (!vpp_reserve(v, (u32)ncl + 1u)) {
+    return 0u;
+  }
+  v->npred = 1u;
+  for (int i = 0; i < ncl; i++) {
+    vpp_number_clause(v, cls[i]);
+  }
+  for (int i = 0; i < ncl; i++) {
+    if (keep != NULL && !keep[i]) {
+      continue;
+    }
+    FolClause *c = vpp_clause_copy(cls[i]);
+    if (c == NULL) {
+      return 0u;
+    }
+    v->u[v->n++] = (VppUnit){ c, (u32)i + 1u, i, role[i], cand != NULL ? cand[i] : 0u, 0u };
+  }
+  v->num_next = (u32)ncl + 1u;
+  return 1u;
+}
+
+// Preprocess::preprocess's steps on a clause set, in its order.
+static u8 vpp_run(Vpp *v, const VppCfg *cfg) {
+  u8 ok = 1u;
+  if (ok && cfg->ss != 0u) {
+    ok = vpp_sine(v, cfg);
+  }
+  if (ok && cfg->updr) {
+    ok = vpp_updr(v);
+  }
+  if (ok && cfg->fde == 1u) {
+    ok = vpp_fde_all(v);
+  }
+  if (ok && cfg->fde == 2u) {
+    ok = vpp_fde_unused(v);
+  }
+  if (ok && cfg->ins > 0u) {
+    ok = vpp_ins(v, cfg->ins);
+  }
+  if (ok && cfg->erd) {
+    ok = vpp_erd(v);
+  }
+  if (ok && cfg->tgt != 0u) {
+    ok = vpp_tgt(v, cfg->tgt == 1u);
+  }
+  return ok;
+}
+
+static int vpp_num_cmp(const void *a, const void *b) {
+  u32 x = ((const VppUnit *)a)->num, y = ((const VppUnit *)b)->num;
+  return x < y ? -1 : x > y;
+}
+
+// The units in Vampire's clause number order, the order its passive
+// container breaks ties in.
+static void vpp_sort_by_number(Vpp *v) {
+  qsort(v->u, v->n, sizeof(VppUnit), vpp_num_cmp);
+}
+
+// The units' entry into saturation (vpp_entry) and the order the engine
+// takes them in.  SaturationAlgorithm::init
+// adds the input clauses in list order (Saturation/SaturationAlgorithm.cpp:
+// 698-713); under sos=on an axiom is activated at once (addInputClause,
+// lines 594-611), the other clauses reach the passive container, whose
+// ties go by clause number.  So with sos the axioms come first in list
+// order, then the rest by number.
+static u8 vpp_order_for_engine(Vpp *v, u8 sos) {
+  if (!vpp_entry(v, sos)) {
+    return 0u;
+  }
+  if (!sos) {
+    vpp_sort_by_number(v);
+    return 1u;
+  }
+  VppUnit *rest = (VppUnit *)malloc(sizeof(VppUnit) * (v->n + 1u));
+  if (rest == NULL) {
+    return 0u;
+  }
+  u32 na = 0u, nr = 0u;
+  for (u32 i = 0; i < v->n; i++) {
+    if (v->u[i].role == VPP_AXIOM) {
+      v->u[na++] = v->u[i];
+    } else {
+      rest[nr++] = v->u[i];
+    }
+  }
+  qsort(rest, nr, sizeof(VppUnit), vpp_num_cmp);
+  memcpy(v->u + na, rest, sizeof(VppUnit) * nr);
+  free(rest);
+  return 1u;
+}
+
+static u8 vpp_active(const VppCfg *cfg) {
+  return cfg->ss != 0u || cfg->updr || cfg->fde != 0u || cfg->ins > 0u || cfg->erd || cfg->tgt != 0u;
+}
+
+// One "[TP] final: N. <clause> {goal:G}" line per clause the engine
+// receives, in the layout of Vampire's --show_preprocessing "[PP] final:"
+// lines (THVM_FOL_TRACE_GIVEN; tools/vampire_align/align.py --input).
+static void vpp_trace_final(const FolClause *c, u32 num, u8 role) {
+  if (g_cnf_trace_given < 0) {
+    const char *e = getenv("THVM_FOL_TRACE_GIVEN");
+    g_cnf_trace_given = (e != NULL && e[0] != '\0' && e[0] != '0') ? 1 : 0;
+  }
+  if (!g_cnf_trace_given) {
+    return;
+  }
+  fprintf(stderr, "[TP] final: %u. ", num);
+  if (c->n_lits == 0u) {
+    fputs("$false", stderr);
+  }
+  for (u32 i = 0; i < c->n_lits; i++) {
+    fputs(i > 0u ? " | " : "", stderr);
+    cnf_trace_lit(c->lits[i], stderr);
+  }
+  fprintf(stderr, " {goal:%u}\n", role == VPP_GOAL ? 1u : 0u);
+}
