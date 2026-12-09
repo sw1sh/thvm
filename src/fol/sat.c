@@ -1350,6 +1350,12 @@ static i32 cnf_add_clause_traced(CnfState *s, FolClause *c,
     // Vampire: a simplifying inference keeps its main premise's age
     // (Kernel/Inference.cpp:434-442); a demodulation's is the rewritten clause.
     age = s->cage[parent_b];
+  } else if (s->vgen != NULL && rule != FOL_INF_INPUT &&
+             ((parent_b != FOL_NO_PARENT) ? s->clauses[parent_b] == NULL
+                                          : (parent_a != FOL_NO_PARENT && s->clauses[parent_a] == NULL))) {
+    // Every other simplifying inference keeps its main premise's age too
+    // (Kernel/Inference.cpp:425-441): the premise it replaced, retired.
+    age = s->cage[(parent_b != FOL_NO_PARENT) ? parent_b : parent_a];
   } else if (rule != FOL_INF_INPUT) {
     u32 a_age = (parent_a != FOL_NO_PARENT) ? s->cage[parent_a] : 0u;
     u32 b_age = (parent_b != FOL_NO_PARENT) ? s->cage[parent_b] : 0u;
@@ -7760,7 +7766,8 @@ fn AtpStatus cnf_step(CnfState *s) {
     // Discount: the given meets the active set only now -- forward-demodulate
     // against active unit equalities that arrived while it sat in passive,
     // drop if subsumed, simplify via FSR, then backward-simplify active.
-    if (cnf_discount_pop_demod(s, &given_id)) {
+    if ((s->vgen != NULL && !s->avatar_on) ? cnf_vgen_select(s, given_id)
+                                           : cnf_discount_pop_demod(s, &given_id)) {
       s->step++;
       cnf_flush_deferred(s);
       return s->status;
@@ -8165,7 +8172,7 @@ static void cnf_trace_new(const CnfState *s, const FolClause *c, FolInference ru
     const char *e = getenv("THVM_FOL_TRACE_NEW");
     g_cnf_trace_new = (e != NULL && e[0] != '\0' && e[0] != '0') ? 1 : 0;
   }
-  if (!g_cnf_trace_new) {
+  if (!g_cnf_trace_new || (s->vgen != NULL && s->vgen->quiet)) {
     return;
   }
   FILE *out = stderr;

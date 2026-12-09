@@ -3605,6 +3605,42 @@ int main(void) {
     cnf_free(s);
   }
 
+  TEST_BEGIN("fol/vgen-selection-replacement-to-passive");
+  {
+    // Vampire's Discount selection: a selected clause that f(X) = X
+    // rewrites is not activated; P(a) replaces P(f(a)) in passive and
+    // keeps its age, as every simplifying inference does.
+    CnfState *s = cnf_init(16);
+    cnf_set_kbo(s, &skbo);
+    cnf_set_discount(s, 1u);
+    cnf_set_vgen(s, 1u);
+    FolClause *rule = fol_clause_new(1);
+    rule->lits[0] = (FolLit){ .atom = pred2(0u, pred1(L_f, v(0)), v(0)), .sign = 0 };
+    i32 rid = cnf_add_clause(s, rule);
+    CHECK(rid >= 0);
+    if (rid >= 0) {
+      cnf_ueq_register(s, (u32)rid);
+    }
+    FolClause *c = fol_clause_new(1);
+    c->lits[0] = (FolLit){ .atom = pred1(P_P, pred1(L_f, k(L_a))), .sign = 0 };
+    i32 id = cnf_add_clause(s, c);
+    CHECK(id >= 0);
+    if (id >= 0) {
+      s->cage[id] = 3u;
+      s->cpicked[id] = 1u;
+      u32 n0 = s->n;
+      CHECK_EQ(cnf_vgen_select(s, (u32)id), 1u);
+      CHECK(s->clauses[id] == NULL);
+      CHECK_EQ(s->n, n0 + 1u);
+      const FolClause *r = s->clauses[n0];
+      CHECK(r != NULL && r->n_lits == 1u && kbo_eq(r->lits[0].atom, pred1(P_P, k(L_a))));
+      CHECK_EQ(s->cpicked[n0], 0u);
+      CHECK_EQ(s->cage[n0], 3u);
+      CHECK_EQ(cnf_vgen_select(s, n0), 0u);
+    }
+    cnf_free(s);
+  }
+
   TEST_BEGIN("fol/vgen-partial-redundancy");
   {
     // Vampire's prc=on: the given ~p(X0) | q(X0) resolves first with the

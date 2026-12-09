@@ -81,6 +81,7 @@ typedef struct CnfVgenS {
   u8          prc;
   u8          raw;
   u8          generating;
+  u8          quiet;   // cnf_trace_new skips a selected clause's replacement
 } CnfVgen;
 
 static void cnf_vg_remove(CnfState *s, CnfVgen *vg, u32 id);
@@ -1449,6 +1450,81 @@ static void cnf_vg_eq_factoring(CnfState *s, CnfVgen *vg, u32 g, const FolClause
       }
     }
   }
+}
+
+// Vampire's Discount selection (Saturation/Discount.cpp:41-50,
+// SaturationAlgorithm.cpp:906-957): the selected clause meets forward
+// subsumption and subsumption resolution, registered last and so run
+// first (SaturationAlgorithm.cpp:1652-1654), then forward demodulation
+// (1639), one rewrite. A replacement goes back to the unprocessed clauses
+// (addNewClause, here cnf_consider) and so to passive, and nothing is
+// activated. Returns 1 when the given is not activated.
+static u8 cnf_vgen_select(CnfState *s, u32 id) {
+  FolClause *c = s->clauses[id];
+  u32 asum = s->cassume[id];
+  CnfClauseSig sig;
+  cnf_stored_sig(s, id, &sig);
+  s->cpicked[id] = 0u;
+  u8 sub = cnf_is_subsumed_ex(s, c, asum, 0u, NULL, &sig);
+  s->cpicked[id] = 1u;
+  if (g_cnf_late) {
+    s->status = ATP_ABORTED;
+    return 1u;
+  }
+  if (sub) {
+    cnf_retire(s, id);
+    return 1u;
+  }
+  FolClause *d = NULL;
+  FolInference rule = FOL_INF_RESOLVE;
+  u32 side = FOL_NO_PARENT;
+  if (s->fsr) {
+    d = cnf_fsr_shorten_ex(s, c, cnf_ensure_frozen(s, id), asum, &side, 0u, &sig);
+  }
+  if (d == NULL && !g_cnf_late && s->n_ueq > 0u) {
+    u64 mark = HEAP_NEXT, gc_snap = gc_count(), kbo_snap = cnf_kbo_call_count();
+    u32 best = ~0u;
+    for (u32 li = 0; li < c->n_lits; li++) {
+      Term a = c->lits[li].atom;
+      if (s->doe && !fol_atom_is_eq(a)) {
+        continue;
+      }
+      if (c->lits[li].sign != 0u || !fol_atom_is_eq(a)) {
+        u32 na = (term_tag(a) == TAG_CTR) ? term_ctr_n(a) : 0u;
+        for (u32 k = 0; k < na; k++) {
+          best = cnf_demod_find_at(s, term_ctr_at(a, k), c, asum, best, NULL, NULL);
+        }
+        continue;
+      }
+      for (u32 k = 0; k < 2u; k++) {
+        CnfDemodTop top = { li, term_ctr_at(a, 1u - k) };
+        best = cnf_demod_find_at(s, term_ctr_at(a, k), c, asum, best, NULL, &top);
+      }
+    }
+    cnf_reclaim(mark, gc_snap, kbo_snap);
+    if (best != ~0u && !g_cnf_late) {
+      g_cnf_rw_ori = s->ueq_ori[best];
+      d = cnf_demodulate_pre(s, s->ueq_lhs[best], s->ueq_rhs[best], c);
+      g_cnf_rw_ori = 0u;
+      rule = FOL_INF_DEMOD;
+      side = s->ueq[best];
+    }
+  }
+  if (g_cnf_late) {
+    if (d != NULL) {
+      fol_clause_free(d);
+    }
+    s->status = ATP_ABORTED;
+    return 1u;
+  }
+  if (d == NULL) {
+    return 0u;
+  }
+  cnf_retire(s, id);
+  s->vgen->quiet = 1u;
+  cnf_consider(s, d, rule, side, id);
+  s->vgen->quiet = 0u;
+  return 1u;
 }
 
 // The given's conclusions, after cnf_gen_urr, in Vampire's rule order.
