@@ -344,9 +344,10 @@ AVATAR hands to an SMT solver, a decision procedure):
      coefficients does not divide: a true literal makes the clause a
      tautology, which is deleted, and a false one is dropped (an
      `evaluation` step);
-   - drops a positive equation `X = t` whose variable `X` occurs nowhere
-     else in the clause (in `t` neither): no `t` equals every element of a
-     domain with two (an `evaluation` step);
+   - drops the positive equations `X = t_1`, ..., `X = t_n` when the
+     variable `X` occurs nowhere else in the clause (in no `t_i` either): no
+     `n` values cover an infinite domain, so `X = a | X = b` is false (an
+     `evaluation` step, Vampire's instantiation of `X` with fresh numerals);
    - turns `X != t | C`, where `X - t` solves to `X = s` with `X` nowhere
      in `s` (over `$int` the coefficient of `X` must divide every other
      coefficient, so `2X + 3 != 53` solves to `X = 25`), into `C[X := s]`:

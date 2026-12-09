@@ -4168,6 +4168,29 @@ int main(void) {
     c = ar_clause(1u, (Term[]){pred2(FOL_LAB_EQ, v(0), k(L_a))}, (u8[]){1u});
     CHECK(fol_arith_simplify(c, &taut) == NULL && !taut);
     fol_clause_free(c);
+    // X = a | X = f(Y) | Q(Y) => Q(Y): two values miss an infinite domain;
+    // X = a | X = b alone is false.
+    c = ar_clause(3u, (Term[]){pred2(FOL_LAB_EQ, v(0), k(L_a)), pred2(FOL_LAB_EQ, pred1(L_f, v(1)), v(0)),
+                               pred1(P_Q, v(1))}, (u8[]){0u, 0u, 0u});
+    d = fol_arith_simplify(c, &taut);
+    CHECK(d != NULL && d->n_lits == 1u && ar_head(d->lits[0].atom) == P_Q);
+    fol_clause_free(c);
+    fol_clause_free(d);
+    c = ar_clause(2u, (Term[]){pred2(FOL_LAB_EQ, v(0), k(L_a)), pred2(FOL_LAB_EQ, v(0), k(L_b))},
+                  (u8[]){0u, 0u});
+    d = fol_arith_simplify(c, &taut);
+    CHECK(d != NULL && d->n_lits == 0u && !taut);
+    fol_clause_free(c);
+    fol_clause_free(d);
+    // X = a | X != b and X = a | X = f(X) keep X bound elsewhere.
+    c = ar_clause(2u, (Term[]){pred2(FOL_LAB_EQ, v(0), k(L_a)), pred2(FOL_LAB_EQ, v(0), k(L_b))},
+                  (u8[]){0u, 1u});
+    CHECK(fol_arith_simplify(c, &taut) == NULL && !taut);
+    fol_clause_free(c);
+    c = ar_clause(2u, (Term[]){pred2(FOL_LAB_EQ, v(0), k(L_a)), pred2(FOL_LAB_EQ, v(0), pred1(L_f, v(0)))},
+                  (u8[]){0u, 0u});
+    CHECK(fol_arith_simplify(c, &taut) == NULL && !taut);
+    fol_clause_free(c);
   }
 
   TEST_BEGIN("fol/arith-precedence");

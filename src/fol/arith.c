@@ -703,9 +703,25 @@ static Term fol_ar_eval(Term t, u32 depth) {
 
 static int fol_ar_occurs(Term t, Term x, u32 depth);
 
-// X = t with the variable X nowhere else in the clause: false for every X
-// once the domain has two elements, as a domain holding the integers or
-// the rationals does.
+// l is X = t with t free of the variable X.
+static int fol_ar_naked_eq(const FolLit *l, Term x) {
+  Term a = l->atom;
+  if (l->sign != 0u || term_tag(a) != TAG_CTR || !fol_atom_is_eq(a)) {
+    return 0;
+  }
+  for (u32 k = 0; k < 2u; k++) {
+    Term s = term_ctr_at(a, k);
+    if (term_tag(s) == TAG_FVR && term_ext(s) == term_ext(x) &&
+        !fol_ar_occurs(term_ctr_at(a, 1u - k), x, 0u)) {
+      return 1;
+    }
+  }
+  return 0;
+}
+
+// X = t_1 | ... | X = t_n | C with the variable X in no t_i and not in C:
+// false for every X once the domain has more than n elements, as a domain
+// holding the integers or the rationals does, so each X = t_i goes.
 static int fol_ar_lone_side(const FolClause *c, u32 i, Term atom) {
   if (c->lits[i].sign != 0u || term_tag(atom) != TAG_CTR || !fol_atom_is_eq(atom)) {
     return 0;
@@ -716,7 +732,8 @@ static int fol_ar_lone_side(const FolClause *c, u32 i, Term atom) {
       continue;
     }
     u32 j = 0u;
-    while (j < c->n_lits && (j == i || !fol_ar_occurs(c->lits[j].atom, x, 0u))) {
+    while (j < c->n_lits && (j == i || !fol_ar_occurs(c->lits[j].atom, x, 0u) ||
+                             fol_ar_naked_eq(&c->lits[j], x))) {
       j++;
     }
     if (j == c->n_lits) {
