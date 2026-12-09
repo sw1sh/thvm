@@ -329,6 +329,7 @@ fn CnfState *cnf_init(u32 step_cap) {
     const char *e = getenv("THVM_FOL_VQ");
     if (e != NULL && e[0] != '\0' && e[0] != '0') cnf_set_vq(s, 1u);
   }
+  cnf_set_vavatar(s, getenv("THVM_FOL_VAVATAR"));
   if (s->idx_on) {
     s->cact   = (u32 *)calloc(s->cap, sizeof(u32));
     s->cpeq   = (u8 *)calloc(s->cap, 1);
@@ -409,6 +410,14 @@ fn void cnf_free(CnfState *s) {
   free(s->model);
   cnf_asets_free(&s->asets);
   cdcl_free(s->sat);
+  vsat_free(s->vsat);
+  for (u32 g = 0; g < s->n_guards && s->vav_comp != NULL; g++) {
+    fol_clause_free(s->vav_comp[g]);
+  }
+  free(s->vav_comp);
+  free(s->vav_name);
+  free(s->vav_lvl);
+  free(s->vav_sel);
   free(s->parked);
   free(s->cstale);
   free(s->cpark_by);
@@ -1490,6 +1499,46 @@ fn void cnf_set_sac(CnfState *s, u8 on) {
   if (s != NULL) s->sac = on ? 1u : 0u;
 }
 
+// Vampire's AVATAR defaults (Shell/Options.cpp:2038-2122): aac=ground,
+// anc=known, amm=on; the spec's key=value pairs override them.
+fn void cnf_set_vavatar(CnfState *s, const char *spec) {
+  if (s == NULL) {
+    return;
+  }
+  s->vav_on = (spec != NULL && spec[0] != '\0' && strcmp(spec, "0") != 0) ? 1u : 0u;
+  s->vav_aac = 1u;
+  s->vav_anc = 1u;
+  s->vav_amm = 1u;
+  if (!s->vav_on) {
+    return;
+  }
+  static const char *anc[] = { "none", "known", "all_dependent", "all" };
+  for (const char *p = spec; *p != '\0';) {
+    const char *end = strchr(p, ':');
+    size_t n = (end == NULL) ? strlen(p) : (size_t)(end - p);
+    const char *eq = memchr(p, '=', n);
+    if (eq != NULL) {
+      size_t kn = (size_t)(eq - p), vn = n - kn - 1u;
+      const char *v = eq + 1;
+      if (kn == 3u && strncmp(p, "aac", 3) == 0) {
+        s->vav_aac = (vn == 4u && strncmp(v, "none", 4) == 0) ? 0u : 1u;
+      } else if (kn == 3u && strncmp(p, "amm", 3) == 0) {
+        s->vav_amm = (vn == 3u && strncmp(v, "off", 3) == 0) ? 0u : 1u;
+      } else if (kn == 3u && strncmp(p, "anc", 3) == 0) {
+        for (u8 k = 0; k < 4u; k++) {
+          if (strlen(anc[k]) == vn && strncmp(v, anc[k], vn) == 0) {
+            s->vav_anc = k;
+          }
+        }
+      }
+    }
+    p += n;
+    if (*p == ':') {
+      p++;
+    }
+  }
+}
+
 // Variable bitset of a term (dense canon ids).  Sets *over when an id
 // >= 64 appears -- the caller then treats the clause as unsplittable.
 static void fol_term_varmask_d(Term t, u64 *m, u8 *over, u32 depth) {
@@ -1871,9 +1920,20 @@ static u8 cnf_comp_rehash(CnfState *s, u32 ncap) {
 
 // Name guard g's component clause id (hash h) in the index.  A failed
 // insert only costs the memo: a re-derived copy takes a fresh guard.
+static FolClause *cnf_vav_copy(const FolClause *c) {
+  FolClause *d = fol_clause_new(c->n_lits);
+  if (d != NULL) {
+    memcpy(d->lits, c->lits, (size_t)c->n_lits * sizeof(FolLit));
+  }
+  return d;
+}
+
 static void cnf_guard_name(CnfState *s, u32 g, u32 id, u32 h) {
   s->guard_comp[g] = id;
   s->guard_hash[g] = h;
+  if (s->vav_on && s->vav_comp[g] == NULL) {
+    s->vav_comp[g] = cnf_vav_copy(s->clauses[id]);
+  }
   if (2u * (s->n_guards + 1u) > s->comp_slot_cap &&
       !cnf_comp_rehash(s, (s->comp_slot_cap == 0u) ? 256u : 2u * s->comp_slot_cap)) {
     return;
@@ -1890,7 +1950,9 @@ static void cnf_guard_name(CnfState *s, u32 g, u32 id, u32 h) {
 // equality; fol_clause_eq is literal-order-insensitive), ~0u when none.
 // Only live clauses match, never a --proof corpse, so a run with --proof
 // searches exactly like one without: a guard whose component clause died
-// just misses, and the re-derived component spends a fresh guard.
+// just misses, and the re-derived component spends a fresh guard.  In
+// Vampire AVATAR mode a name outlives its clause, as in Vampire's
+// component index (Splitter.cpp:1072-1087).
 static u32 cnf_guard_find(const CnfState *s, const FolClause *comp, u32 h) {
   if (s->comp_slot_cap == 0u) {
     return ~0u;
@@ -1902,7 +1964,8 @@ static u32 cnf_guard_find(const CnfState *s, const FolClause *comp, u32 h) {
       continue;
     }
     u32 id = s->guard_comp[g];
-    const FolClause *have = (id < s->n) ? s->clauses[id] : NULL;
+    const FolClause *have = s->vav_on ? s->vav_comp[g]
+                          : (id < s->n) ? s->clauses[id] : NULL;
     if (have != NULL && cnf_comp_eq(have, comp)) {
       return g;
     }
@@ -1947,6 +2010,19 @@ static u32 cnf_guard_alloc(CnfState *s, u8 val) {
     if (p0 == NULL || p1 == NULL || p2 == NULL) {
       return ~0u;
     }
+    if (s->vav_on) {
+      void *p3 = realloc(s->vav_name, (size_t)nc * sizeof(u32));
+      if (p3 != NULL) {
+        s->vav_name = (u32 *)p3;
+      }
+      void *p4 = realloc(s->vav_comp, (size_t)nc * sizeof(FolClause *));
+      if (p4 != NULL) {
+        s->vav_comp = (FolClause **)p4;
+      }
+      if (p3 == NULL || p4 == NULL) {
+        return ~0u;
+      }
+    }
     s->cap_guards = nc;
   }
   u32 v = cdcl_new_var(s->sat);
@@ -1958,6 +2034,10 @@ static u32 cnf_guard_alloc(CnfState *s, u8 val) {
   s->guard_comp[g] = ~0u;
   s->guard_hash[g] = 0u;
   s->model[g] = val;
+  if (s->vav_on) {
+    s->vav_name[g] = ~0u;
+    s->vav_comp[g] = NULL;
+  }
   return g;
 }
 
@@ -1982,6 +2062,118 @@ static u8 cnf_sat_add(CnfState *s, u32 pos, u32 neg) {
   cdcl_add_clause(s->sat, lits, n);
   free(lits);
   return s->sat->oom ? 0u : 1u;
+}
+
+// --- Vampire AVATAR mode ---------------------------------------------------
+// The guard theory doubles in Vampire's SAT stack (src/vsat/) under
+// Vampire's names (Saturation/Splitter.cpp:593-602, 1166-1229): a
+// non-ground component takes a fresh var, positive; a ground unit L the
+// var of its atom (SAT2FO::toSAT), positive when L is, so A and ~A are
+// one var's two literals.  Split level 2 * (var - 1) + (L negative)
+// names the guard.  Each SAT clause Vampire adds reaches vsat, and the
+// model is Vampire's (cnf_vav_recompute).  The engine's CDCL instance
+// keeps the same theory, with g | g' and ~g | ~g' for the guards of two
+// complementary units (what the shared var says), and still decides the
+// close and its proof.
+
+static i32 cnf_vav_lit(u32 level) {
+  i32 v = (i32)(level / 2u + 1u);
+  return (level & 1u) ? -v : v;
+}
+
+// A fresh Vampire var (1-based; 0 when memory runs out), its two levels
+// unused and unselected.
+static u32 cnf_vav_new_var(CnfState *s) {
+  if (s->vsat == NULL) {
+    s->vsat = vsat_new();
+    if (s->vsat == NULL) {
+      return 0u;
+    }
+    s->vsat->amm      = s->vav_amm;
+    s->vsat->poll     = cnf_sat_poll;
+    s->vsat->poll_arg = NULL;
+  }
+  u32 v = s->vav_nvars + 1u;
+  if (2u * v > s->vav_lvl_cap) {
+    u32 nc = (s->vav_lvl_cap == 0u) ? 64u : 2u * s->vav_lvl_cap;
+    void *p0 = realloc(s->vav_lvl, (size_t)nc * sizeof(u32));
+    if (p0 != NULL) {
+      s->vav_lvl = (u32 *)p0;
+    }
+    void *p1 = realloc(s->vav_sel, (size_t)nc);
+    if (p1 != NULL) {
+      s->vav_sel = (u8 *)p1;
+    }
+    if (p0 == NULL || p1 == NULL) {
+      return 0u;
+    }
+    s->vav_lvl_cap = nc;
+  }
+  s->vav_lvl[2u * v - 2u] = ~0u;
+  s->vav_lvl[2u * v - 1u] = ~0u;
+  s->vav_sel[2u * v - 2u] = 0u;
+  s->vav_sel[2u * v - 1u] = 0u;
+  s->vav_nvars = v;
+  vsat_ensure_vars(s->vsat, v);
+  return s->vsat->oom ? 0u : v;
+}
+
+// THVM_FOL_TRACE_GIVEN also logs Vampire's AVATAR events in its
+// --show_splitting words: "[TG] <event>: <SAT literals>".
+static void cnf_vav_trace(const CnfState *s, const char *event, u32 set, const u32 *gp, u32 np) {
+  static int on = -1;
+  if (on < 0) {
+    const char *e = getenv("THVM_FOL_TRACE_GIVEN");
+    on = (e != NULL && e[0] != '\0' && e[0] != '0') ? 1 : 0;
+  }
+  if (!on) {
+    return;
+  }
+  u32 n;
+  const u32 *g = cnf_aset_list(s, set, &n);
+  fprintf(stderr, "[TG] %s:", event);
+  for (u32 i = 0; i < n + np; i++) {
+    u32 l = s->vav_name[(i < n) ? g[i] : gp[i - n]];
+    fprintf(stderr, " %s%u", (l & 1u) ? "~" : "", l / 2u + 1u);
+    if (i + 1u == n && np > 0u) {
+      fputs(" ->", stderr);
+    }
+  }
+  fputc('\n', stderr);
+}
+
+static void cnf_vav_bind(CnfState *s, u32 g, u32 level) {
+  s->vav_name[g]   = level;
+  s->vav_lvl[level] = g;
+}
+
+// Vampire's SAT clause ~deps | names: the negated levels of assumption
+// set `neg` (Splitter::collectDependenceLits, Splitter.cpp:634-641) and
+// the levels of guards gp[0..np).  vsat sorts the literals and drops a
+// tautology; adding marks the model stale either way
+// (Splitter::addSatClauseToSolver, Splitter.cpp:1495-1498).
+static void cnf_vav_add(CnfState *s, const char *event, u32 neg, const u32 *gp, u32 np) {
+  cnf_vav_trace(s, event, neg, gp, np);
+  s->vav_dirty = 1u;
+  if (s->vsat == NULL) {
+    return;
+  }
+  u32 nn;
+  const u32 *gn = cnf_aset_list(s, neg, &nn);
+  i32 *lits = (i32 *)malloc(((size_t)nn + np + 1u) * sizeof(i32));
+  if (lits == NULL) {
+    s->vsat->oom = 1u;
+    return;
+  }
+  u32 n = 0u;
+  for (u32 i = 0; i < nn; i++) {
+    lits[n++] = -cnf_vav_lit(s->vav_name[gn[i]]);
+  }
+  for (u32 i = 0; i < np; i++) {
+    lits[n++] = cnf_vav_lit(s->vav_name[gp[i]]);
+  }
+  vsat_add_clause(s->vsat, lits, n);
+  free(lits);
 }
 
 // ACTIVE = every guard of the clause's assumption set is TRUE under
@@ -2072,6 +2264,12 @@ static void cnf_model_adopt(CnfState *s, const signed char *m) {
 // back to the all-TRUE keep-all model (everything active).
 static u8 cnf_avatar_solve(CnfState *s) {
   if (s->sat == NULL) return 1u;
+  if (s->vav_on) {
+    // Vampire recomputes its model once the clauses are processed
+    // (Splitter::onAllProcessed): cnf_step's next pick.
+    s->vav_dirty = 1u;
+    return 1u;
+  }
   int r = cdcl_solve(s->sat, NULL, 0u, 0u);
   if (r == 0) return 0u;
   if (r < 0) {
@@ -2152,17 +2350,20 @@ static int cnf_u32_cmp(const void *a, const void *b) {
 // event) frees c and returns the recorded original.  Returns -2 when
 // the clause does not split (c untouched; caller stores normally) and
 // -1 on allocation failure (c untouched; the caller stores it whole,
-// which is sound).
+// which is sound).  With single, a clause of one component is named as
+// a component (Vampire's anc=all, cnf_vav_nonsplit).
 static i32 cnf_try_split(CnfState *s, FolClause *c, FolInference rule,
                          u32 parent_a, u32 parent_b, u8 goal_force,
-                         i32 existing_id) {
-  if (!s->avatar_on || c == NULL || c->n_lits < 2u) return -2;
+                         i32 existing_id, u8 single) {
+  if (!s->avatar_on || c == NULL || (c->n_lits < 2u && !single)) {
+    return -2;
+  }
   // Scoped splitting (avatar_on == 2): spend guards on INPUT clauses
   // and conjecture-descended conclusions only.  Unscoped runs on
   // flood-class problems split axiom-side junk before the case
   // analysis near the goal starts.  Splitting scope is a strategy
   // choice, never a soundness one.
-  if (s->avatar_on == 2u && rule != FOL_INF_INPUT && !goal_force) {
+  if (s->avatar_on == 2u && rule != FOL_INF_INPUT && !goal_force && !single) {
     u8 goal = 0u;
     if (parent_a != FOL_NO_PARENT && s->cgoal[parent_a]) goal = 1u;
     if (parent_b != FOL_NO_PARENT && s->cgoal[parent_b]) goal = 1u;
@@ -2170,7 +2371,9 @@ static i32 cnf_try_split(CnfState *s, FolClause *c, FolInference rule,
   }
   u8 comp_of[FOL_MAX_LITS];
   u32 m = fol_components(c, comp_of);
-  if (m < 2u) return -2;
+  if (m < 2u && !single) {
+    return -2;
+  }
   u32 asum = (existing_id >= 0)
       ? s->cassume[(u32)existing_id]
       : cnf_aset_union(s,
@@ -2181,11 +2384,20 @@ static i32 cnf_try_split(CnfState *s, FolClause *c, FolInference rule,
   u32 comp_guard[FOL_MAX_LITS], comp_h[FOL_MAX_LITS], comp_set[FOL_MAX_LITS];
   u32 opp_guard[FOL_MAX_LITS];
   i32 comp_id[FOL_MAX_LITS];
-  u8  fresh[FOL_MAX_LITS];
+  u8  fresh[FOL_MAX_LITS], gunit[FOL_MAX_LITS];
+  // Vampire AVATAR mode, -aac ground: the complementary unit of a fresh
+  // ground component, named by the other literal of its var.
+  FolClause *compl_c[FOL_MAX_LITS];
+  u32 compl_guard[FOL_MAX_LITS], compl_set[FOL_MAX_LITS];
   u32 n_fresh = 0u;
+  for (u32 k = 0; k < m; k++) {
+    compl_c[k] = NULL;
+    compl_guard[k] = ~0u;
+  }
   for (u32 k = 0; k < m; k++) {
     opp_guard[k] = ~0u;
     comp_id[k] = -1;
+    gunit[k] = 0u;
     u32 cn = 0u;
     for (u32 i = 0; i < c->n_lits; i++)
       if (comp_of[i] == k) cn++;
@@ -2210,6 +2422,7 @@ static i32 cnf_try_split(CnfState *s, FolClause *c, FolInference rule,
                       .sign = (u8)(1u - comp[k]->lits[0].sign) };
         FolClause oc = { .lits = &ol, .n_lits = 1u };
         opp_guard[k] = cnf_guard_find(s, &oc, cnf_comp_hash(&oc));
+        gunit[k] = 1u;
       }
     }
     n_fresh += fresh[k];
@@ -2228,6 +2441,10 @@ static i32 cnf_try_split(CnfState *s, FolClause *c, FolInference rule,
     if (pos == ~0u) goto fail;
     u32 e = cnf_split_slot(s, pos, asum, ~0u);
     if (e != ~0u) {
+      if (s->vav_on) {
+        // Vampire adds a re-derived split clause again (Splitter.cpp:1050).
+        cnf_vav_add(s, single ? "non-splittable" : "split", asum, comp_guard, m);
+      }
       for (u32 k = 0; k < m; k++) fol_clause_free(comp[k]);
       if (existing_id < 0) {
         fol_clause_free(c);
@@ -2259,6 +2476,9 @@ static i32 cnf_try_split(CnfState *s, FolClause *c, FolInference rule,
   }
   if (pick == ~0u) pick = fallback_pick;
   if (covered) pick = ~0u;
+  if (s->vav_on) {
+    pick = ~0u;   // a new name waits for Vampire's next model
+  }
   // Fresh guards first, so a failure leaves nothing stored (an orphan
   // guard is a free variable of the theory).
   for (u32 k = 0; k < m; k++) {
@@ -2267,6 +2487,49 @@ static i32 cnf_try_split(CnfState *s, FolClause *c, FolInference rule,
     if (comp_guard[k] == ~0u) goto fail;
     comp_set[k] = cnf_aset_intern(s, &comp_guard[k], 1u);
     if (comp_set[k] == ~0u) goto fail;
+    if (s->vav_on && s->vav_aac && gunit[k] && opp_guard[k] == ~0u) {
+      compl_c[k] = fol_clause_new(1u);
+      if (compl_c[k] == NULL) {
+        goto fail;
+      }
+      compl_c[k]->lits[0].atom = comp[k]->lits[0].atom;
+      compl_c[k]->lits[0].sign = (u8)(1u - comp[k]->lits[0].sign);
+      compl_guard[k] = cnf_guard_alloc(s, 0u);
+      if (compl_guard[k] == ~0u) {
+        goto fail;
+      }
+      compl_set[k] = cnf_aset_intern(s, &compl_guard[k], 1u);
+      if (compl_set[k] == ~0u) {
+        goto fail;
+      }
+    }
+  }
+  if (s->vav_on) {
+    // Vampire names the components last literal first: getComponents
+    // pushes the roots in ascending order and its iterator pops the top
+    // (Splitter.cpp:895-955, Lib/Stack.hpp).  A fresh ground unit takes
+    // its atom's var, new unless the opposite unit is named
+    // (addGroundComponent, Splitter.cpp:1189-1229).
+    for (u32 kk = 0; kk < m; kk++) {
+      u32 k = m - 1u - kk;
+      if (!fresh[k]) {
+        continue;
+      }
+      if (gunit[k] && opp_guard[k] != ~0u && s->vav_name[opp_guard[k]] != ~0u &&
+          s->vav_lvl[s->vav_name[opp_guard[k]] ^ 1u] == ~0u) {
+        cnf_vav_bind(s, comp_guard[k], s->vav_name[opp_guard[k]] ^ 1u);
+        continue;
+      }
+      u32 v = cnf_vav_new_var(s);
+      if (v == 0u) {
+        goto fail;
+      }
+      u32 lvl = 2u * (v - 1u) + ((gunit[k] && comp[k]->lits[0].sign) ? 1u : 0u);
+      if (compl_guard[k] != ~0u) {
+        cnf_vav_bind(s, compl_guard[k], lvl ^ 1u);
+      }
+      cnf_vav_bind(s, comp_guard[k], lvl);
+    }
   }
   if (pos == ~0u) {
     for (u32 k = 0; k < m; k++) gl[k] = comp_guard[k];
@@ -2285,10 +2548,29 @@ static i32 cnf_try_split(CnfState *s, FolClause *c, FolInference rule,
   if (orig < 0) goto fail;
   s->cpicked[(u32)orig] = 1u;
   s->cgoal[(u32)orig] |= goal_force;   // components inherit below
-  for (u32 k = 0; k < m; k++) {
+  i32 compl_id[FOL_MAX_LITS];
+  for (u32 kk = 0; kk < m; kk++) {
+    // Vampire mode stores in Vampire's order, the complement first
+    // (Splitter.cpp:1219-1226), so equal keys tie as Vampire's numbers do.
+    u32 k = s->vav_on ? m - 1u - kk : kk;
+    compl_id[k] = -1;
     if (!fresh[k]) {
       fol_clause_free(comp[k]);   // the guard's component clause stands
       continue;
+    }
+    if (compl_c[k] != NULL) {
+      u32 hq = cnf_comp_hash(compl_c[k]);
+      compl_id[k] = cnf_add_clause_traced(s, compl_c[k], FOL_INF_SPLIT,
+                                          (u32)orig, FOL_NO_PARENT);
+      if (compl_id[k] < 0) {
+        g_fol_lost++;
+        fol_clause_free(compl_c[k]);
+      } else {
+        s->cassume[(u32)compl_id[k]] = compl_set[k];
+        s->cguard[(u32)compl_id[k]]  = compl_guard[k] + 1u;
+        cnf_guard_name(s, compl_guard[k], (u32)compl_id[k], hq);
+      }
+      compl_c[k] = NULL;
     }
     i32 idc = cnf_add_clause_traced(s, comp[k], FOL_INF_SPLIT,
                                     (u32)orig, FOL_NO_PARENT);
@@ -2316,6 +2598,9 @@ static i32 cnf_try_split(CnfState *s, FolClause *c, FolInference rule,
   // re-solve; UNSAT here means every branch combination is already
   // refuted.
   u8 need_solve = 0u;
+  if (s->vav_on) {
+    cnf_vav_add(s, single ? "non-splittable" : "split", asum, comp_guard, m);
+  }
   if (!cnf_sat_add(s, pos, asum)) {
     s->n_sat_unknown++;
   } else if (!s->sat->ok) {
@@ -2326,6 +2611,39 @@ static i32 cnf_try_split(CnfState *s, FolClause *c, FolInference rule,
     u8 sat = 0u;
     for (u32 i = 0; i < np && !sat; i++) sat = s->model[gp[i]];
     if (!sat) need_solve = 1u;
+  }
+  if (s->vav_on) {
+    // Two complementary units share Vampire's var: one of them holds
+    // (g | g', recorded against the component, which the definitions
+    // alone justify), and the exclusion below says at most one does.
+    for (u32 k = 0; k < m && s->status == ATP_RUNNING; k++) {
+      if (compl_id[k] >= 0) {
+        opp_guard[k] = compl_guard[k];
+      }
+      if (!fresh[k] || !gunit[k] || comp_id[k] < 0 || opp_guard[k] == ~0u ||
+          s->vav_name[opp_guard[k]] != (s->vav_name[comp_guard[k]] ^ 1u)) {
+        continue;
+      }
+      u32 pair[2] = { comp_guard[k], opp_guard[k] };
+      if (pair[0] > pair[1]) {
+        pair[0] = opp_guard[k];
+        pair[1] = comp_guard[k];
+      }
+      u32 cov = cnf_aset_intern(s, pair, 2u);
+      if (cov == ~0u || !cnf_split_reserve(s) || cnf_split_slot(s, cov, 0u, ~0u) != ~0u) {
+        continue;
+      }
+      u32 ec = s->n_split++;
+      s->split_pos[ec]  = cov;
+      s->split_neg[ec]  = 0u;
+      s->split_orig[ec] = (u32)comp_id[k];
+      cnf_split_slot(s, cov, 0u, ec);
+      if (!cnf_sat_add(s, cov, 0u)) {
+        s->n_sat_unknown++;
+      } else if (!s->sat->ok) {
+        s->status = ATP_PROVED;
+      }
+    }
   }
   // Link complementary ground unit components (A and ~A) directly in the
   // SAT solver as the 1-step binary-resolution exclusion (~g_A | ~g_notA),
@@ -2376,8 +2694,172 @@ static i32 cnf_try_split(CnfState *s, FolClause *c, FolInference rule,
   }
   return orig;
 fail:
-  for (u32 k = 0; k < m; k++) fol_clause_free(comp[k]);
+  for (u32 k = 0; k < m; k++) {
+    fol_clause_free(comp[k]);
+    fol_clause_free(compl_c[k]);
+  }
   return -1;
+}
+
+// Vampire AVATAR mode: component guard g, named but its clause gone,
+// is selected again: store the clause anew (Splitter.cpp:796-808).
+static void cnf_vav_readd(CnfState *s, u32 g) {
+  u32 old = s->guard_comp[g];
+  if (!s->model[g] || old >= s->n || s->clauses[old] != NULL || s->vav_comp[g] == NULL) {
+    return;
+  }
+  u32 gs = cnf_aset_intern(s, &g, 1u);
+  FolClause *cc = cnf_vav_copy(s->vav_comp[g]);
+  if (gs == ~0u || cc == NULL) {
+    fol_clause_free(cc);
+    return;
+  }
+  i32 id = cnf_add_clause_traced(s, cc, FOL_INF_SPLIT, s->trace[old].parent_a, FOL_NO_PARENT);
+  if (id < 0) {
+    fol_clause_free(cc);
+    return;
+  }
+  s->cassume[(u32)id] = gs;
+  s->cguard[(u32)id]  = g + 1u;
+  s->guard_comp[g]    = (u32)id;
+}
+
+// Vampire AVATAR mode: Splitter::handleNonSplittable under -anc known,
+// all_dependent or all (Saturation/Splitter.cpp:705-868).  A clause of
+// one component that is a variant of a named component g is redundant
+// for the first-order part: it becomes the SAT clause ~deps | g, once per
+// distinct clause, unless it depends on g itself.  Under anc=all (or
+// all_dependent, with assumptions) an unnamed one is named first, as a
+// split of one component.  Returns the record standing for c, which is
+// then consumed unless it is the stored existing_id, or -2 (c untouched).
+static i32 cnf_vav_nonsplit(CnfState *s, FolClause *c, FolInference rule,
+                            u32 parent_a, u32 parent_b, u8 goal_force,
+                            i32 existing_id) {
+  if (!s->vav_on || !s->avatar_on || s->vav_anc == 0u || c == NULL || c->n_lits == 0u) {
+    return -2;
+  }
+  if (existing_id >= 0 && s->cguard[(u32)existing_id] != 0u) {
+    return -2;   // a component (Splitter.cpp:986-988)
+  }
+  if (fol_components(c, NULL) > 1u) {
+    return -2;
+  }
+  u32 asum = (existing_id >= 0)
+      ? s->cassume[(u32)existing_id]
+      : cnf_aset_union(s,
+          (parent_a != FOL_NO_PARENT) ? s->cassume[parent_a] : 0u,
+          (parent_b != FOL_NO_PARENT) ? s->cassume[parent_b] : 0u);
+  FolClause *key = cnf_vav_copy(c);
+  if (asum == ~0u || key == NULL) {
+    fol_clause_free(key);
+    return -2;
+  }
+  fol_clause_canon_vars(key);
+  u32 g = cnf_guard_find(s, key, cnf_comp_hash(key));
+  fol_clause_free(key);
+  if (g == ~0u) {
+    if (s->vav_anc == 3u || (s->vav_anc == 2u && asum != 0u)) {
+      i32 r = cnf_try_split(s, c, rule, parent_a, parent_b, goal_force, existing_id, 1u);
+      return (r >= 0) ? r : -2;
+    }
+    return -2;
+  }
+  u32 gs = cnf_aset_intern(s, &g, 1u);
+  if (gs == ~0u || !cnf_split_reserve(s)) {
+    return -2;
+  }
+  cnf_vav_readd(s, g);
+  u32 e = cnf_aset_subset(s, gs, asum) ? s->n_split : cnf_split_slot(s, gs, asum, ~0u);
+  if (e != ~0u) {
+    // Self-dependent, or the same SAT clause again: only redundant.
+    i32 rec = (existing_id >= 0) ? existing_id
+            : (e < s->n_split) ? (i32)s->split_orig[e] : (i32)s->guard_comp[g];
+    if (existing_id < 0) {
+      fol_clause_free(c);
+    }
+    return rec;
+  }
+  i32 id = (existing_id >= 0) ? existing_id
+                              : cnf_add_clause_traced(s, c, rule, parent_a, parent_b);
+  if (id < 0) {
+    return -2;
+  }
+  s->cpicked[(u32)id] = 1u;   // provenance-only, like a split original
+  s->cgoal[(u32)id]  |= goal_force;
+  e = s->n_split++;
+  s->split_pos[e]  = gs;
+  s->split_neg[e]  = asum;
+  s->split_orig[e] = (u32)id;
+  cnf_split_slot(s, gs, asum, e);
+  cnf_vav_add(s, "non-splittable", asum, &g, 1u);
+  if (!cnf_sat_add(s, gs, asum)) {
+    s->n_sat_unknown++;
+  } else if (!s->sat->ok) {
+    s->status = ATP_PROVED;
+  }
+  return id;
+}
+
+// Vampire AVATAR mode: Splitter::onAllProcessed (Saturation/
+// Splitter.cpp:665-703) once a given clause's conclusions are stored.
+// Solve, read vars 1..n through the minimizer and update the selection
+// (SplittingBranchSelector::updateSelection, Splitter.cpp:385-444): a
+// true var selects its positive level and drops the negative one, a
+// false var the reverse, a don't care drops both.  The selection is the
+// guards' model.  Vampire's theory is the engine's, so the engine's
+// CDCL instance confirms an unsatisfiable one and decides the close.
+static void cnf_vav_recompute(CnfState *s) {
+  s->vav_dirty = 0u;
+  if (s->vsat == NULL || s->sat == NULL) {
+    return;
+  }
+  int r = vsat_solve(s->vsat);
+  if (r == 0) {
+    int c = cdcl_solve(s->sat, NULL, 0u, 0u);
+    if (c == 0) {
+      s->status = ATP_PROVED;
+      return;
+    }
+    s->vav_mismatch++;
+    cnf_model_adopt(s, (c > 0) ? s->sat->model : NULL);
+    return;
+  }
+  if (r < 0) {
+    s->n_sat_unknown++;
+    cnf_model_adopt(s, NULL);
+    return;
+  }
+  u32 *add = (u32 *)malloc(((size_t)s->n_guards + 1u) * 2u * sizeof(u32));
+  u32 nadd = 0u, nrem = 0u;
+  for (u32 v = 1; v <= s->vav_nvars; v++) {
+    int a = vsat_value(s->vsat, v);
+    u32 lv[2] = { 2u * (v - 1u), 2u * (v - 1u) + 1u };
+    for (u32 k = 0; k < 2u; k++) {
+      u8 now = ((k == 0u ? a == 1 : a == 0) && s->vav_lvl[lv[k]] != ~0u) ? 1u : 0u;
+      if (now != s->vav_sel[lv[k]] && add != NULL) {
+        if (now) {
+          add[nadd++] = s->vav_lvl[lv[k]];
+        } else {
+          add[s->n_guards + 1u + nrem++] = s->vav_lvl[lv[k]];
+        }
+      }
+      s->vav_sel[lv[k]] = now;
+    }
+  }
+  if (add != NULL) {
+    cnf_vav_trace(s, "recomputeModel: +", 0u, add, nadd);
+    cnf_vav_trace(s, "recomputeModel: -", 0u, add + s->n_guards + 1u, nrem);
+    free(add);
+  }
+  signed char *m = (signed char *)malloc((size_t)s->n_guards + 1u);
+  if (m != NULL) {
+    for (u32 g = 0; g < s->n_guards; g++) {
+      u32 l = s->vav_name[g];
+      m[g] = (signed char)((l != ~0u) ? s->vav_sel[l] : s->model[g]);
+    }
+  }
+  cnf_model_adopt(s, m);
+  free(m);
 }
 
 // Shared store: the AVATAR split attempt, else the plain traced add.
@@ -2386,8 +2868,14 @@ static i32 cnf_store_new(CnfState *s, FolClause *c, FolInference rule,
                          u32 parent_a, u32 parent_b, u8 goal_force) {
   if (s == NULL || c == NULL) return -1;
   if (!s->sac) {
-    i32 sp = cnf_try_split(s, c, rule, parent_a, parent_b, goal_force, -1);
+    i32 sp = cnf_try_split(s, c, rule, parent_a, parent_b, goal_force, -1, 0u);
     if (sp >= 0) return sp;
+    if (sp == -2) {
+      sp = cnf_vav_nonsplit(s, c, rule, parent_a, parent_b, goal_force, -1);
+      if (sp >= 0) {
+        return sp;
+      }
+    }
   }
   // The goal mark must be in place before the clause enters the heaps:
   // lowering a stored key in place breaks the heap order, and a re-pushed
@@ -4579,6 +5067,10 @@ static void cnf_empty_derived(CnfState *s, FolClause *c, FolInference rule,
     fol_clause_free(c);
     return;
   }
+  if (s->vav_on) {
+    // Splitter::handleEmptyClause (Splitter.cpp:1500-1541) adds every one.
+    cnf_vav_add(s, "proved", asum, NULL, 0u);
+  }
   // The recorded refutation masks stay an ANTICHAIN: a new empty
   // whose assumptions contain a recorded mask adds nothing (its SAT
   // clause is propositionally subsumed) -- drop it; and a new
@@ -4623,7 +5115,8 @@ static void cnf_empty_derived(CnfState *s, FolClause *c, FolInference rule,
   // Lazy 1-guard complement promotion: when a single guard g standing for a
   // ground unit L is unconditionally refuted ($false <- {g}), ~L is an
   // unconditional theorem (cassume = 0u) that simplifies across all branches.
-  if (s->status == ATP_RUNNING) {
+  // Vampire has none; its complementary component plays the part.
+  if (s->status == ATP_RUNNING && !s->vav_on) {
     u32 ng = 0u;
     const u32 *gl = cnf_aset_list(s, asum, &ng);
     if (ng == 1u && gl != NULL) {
@@ -7636,6 +8129,12 @@ fn AtpStatus cnf_step(CnfState *s) {
     s->status = ATP_ABORTED;
     return s->status;
   }
+  if (s->vav_on && s->vav_dirty) {
+    cnf_vav_recompute(s);
+    if (s->status != ATP_RUNNING) {
+      return s->status;
+    }
+  }
 
   u32 given_id = cnf_pop_passive(s);
   if (given_id == ~0u) {
@@ -7713,14 +8212,19 @@ fn AtpStatus cnf_step(CnfState *s) {
   if (s->avatar_on && s->sac) {
     i32 sp = cnf_try_split(s, s->clauses[given_id], s->trace[given_id].rule,
                            FOL_NO_PARENT, FOL_NO_PARENT, s->cgoal[given_id],
-                           (i32)given_id);
+                           (i32)given_id, 0u);
+    if (sp == -2) {
+      sp = cnf_vav_nonsplit(s, s->clauses[given_id], s->trace[given_id].rule,
+                            FOL_NO_PARENT, FOL_NO_PARENT, s->cgoal[given_id],
+                            (i32)given_id);
+    }
     if (sp >= 0) {
       s->step++;
       cnf_flush_deferred(s);
       return s->status;
     }
   }
-  if (s->avatar_on && cnf_avatar_unit_link(s, given_id)) {
+  if (s->avatar_on && !s->vav_on && cnf_avatar_unit_link(s, given_id)) {
     s->step++;
     cnf_flush_deferred(s);
     return s->status;

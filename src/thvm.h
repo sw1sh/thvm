@@ -3058,6 +3058,7 @@ typedef struct {
 } CnfAsets;
 
 struct CdclS;
+struct VsatS;
 
 typedef struct {
   FolClause **clauses;
@@ -3368,6 +3369,25 @@ typedef struct {
   u32        *refut_id;      //   one per conditional empty clause (its id)
   u32         n_refut, cap_refut;
   struct CdclS *sat;         // the guard theory, one var per guard
+  // Vampire AVATAR mode (cnf_set_vavatar / THVM_FOL_VAVATAR): the guard
+  // theory also runs in Vampire's SAT stack (src/vsat/) under Vampire's
+  // component names, and the model is Vampire's, recomputed after the
+  // conclusions of a given clause are stored (docs/ATP/vampire_trace.md).
+  u8            vav_on;
+  u8            vav_aac;     // 1: complementary ground components (aac=ground)
+  u8            vav_anc;     // nonsplittable components: 0 none, 1 known,
+                             //   2 all_dependent, 3 all
+  u8            vav_amm;     // 1: Vampire's model minimizer (amm=on)
+  u8            vav_dirty;   // a SAT clause or name since the last model
+  struct VsatS *vsat;
+  u32          *vav_name;    // by guard: Vampire split level,
+                             //   2 * (var - 1) + 1 when negative
+  FolClause   **vav_comp;    // by guard: its component clause (owned copy)
+  u32          *vav_lvl;     // by level: its guard, ~0u when unused
+  u8           *vav_sel;     // by level: selected in Vampire's model
+  u32           vav_nvars, vav_lvl_cap;
+  u32           vav_mismatch; // Vampire's theory unsatisfiable, the
+                              //   engine's not (diagnostic)
   // SAT-model-guided activation (full AVATAR's focusing discipline):
   // model[g] = guard g's value in the solver's last model (guards
   // allocated since enter TRUE; all-TRUE = the keep-all fallback).  A
@@ -3457,6 +3477,9 @@ fn void      cnf_lrs_tick    (CnfState *s, u32 remaining_picks);
 // default read at cnf_init).  Call before any clause is added.
 fn void      cnf_set_avatar  (CnfState *s, u8 on);
 fn void      cnf_set_sac     (CnfState *s, u8 on);
+// Vampire AVATAR mode: spec "1" for Vampire's defaults, or Vampire's
+// option syntax ("aac=none:anc=all:amm=off"); "0" or NULL turns it off.
+fn void      cnf_set_vavatar (CnfState *s, const char *spec);
 
 // Partition a clause's literals into variable-disjoint components (two
 // literals connect iff they share a variable; ground literals are
