@@ -865,6 +865,30 @@ static void test_typed_schedule(void) {
       check(repeats == 1, cases[i].file, "short TFF budget skips an identical retry");
     }
   }
+  // TFA input gives the encodings without theory axioms and with native
+  // guards their own limits; other input meets those lanes only in the
+  // unlimited tail.
+  const char *tfa_lanes[] = {"sup-tfa", "sup-tfa-ax2", "sup-tfa-nat", "sup-noax", "sup-tfa-native"};
+  const struct {
+    const char *file;
+    int listed;
+  } tfa_cases[] = {{"tfa/arith_int.p", 1}, {"fof/horn_release_vars.p", 0}};
+  for (size_t i = 0; i < sizeof tfa_cases / sizeof tfa_cases[0]; i++) {
+    char path[512];
+    int order[N_SEQ_MAX];
+    double cap[N_SEQ_MAX];
+    data_path(tfa_cases[i].file, path, sizeof path);
+    int count = sched_sequence(path, 120.0, order, cap);
+    for (size_t l = 0; l < sizeof tfa_lanes / sizeof tfa_lanes[0]; l++) {
+      int ix = sched_lane_ix(tfa_lanes[l]);
+      int listed = 0;
+      for (int j = 0; j < count; j++) {
+        listed |= order[j] == ix && cap[j] < 1e9;
+      }
+      check(ix >= 0 && listed == tfa_cases[i].listed, tfa_cases[i].file,
+            "only TFA input gives the TFA lanes a limit of their own");
+    }
+  }
 }
 
 static void test_sine_selection(void) {

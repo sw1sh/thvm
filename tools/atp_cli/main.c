@@ -499,6 +499,11 @@ static const SchedSlice SCHEDULE[] = {
   {"fmb",     "--fmb-slice=2",                             0.0},
   // A short typed-input attempt, also available via --lane.
   {"sup-pred", "--fof-sup=1 --fof-sup-only=sup-pred",       0.0},
+  // TFA only, run from SEQ_TFA: FOF_SUP_TFA_NOAX without theory axioms,
+  // and the TFA stage lists of fof_split.c on their encodings.
+  {"sup-tfa", "--fof-sup=1 --fof-sup-only=tfa --tfa-axioms=2", 0.0},
+  {"sup-tfa-ax2", "--fof-sup=1 --fof-sup-only=tfa-ax2 --tfa-axioms=2", 0.0},
+  {"sup-tfa-nat", "--fof-sup=1 --fof-sup-only=tfa-nat --tff-guards=2 --tfa-axioms=1", 0.0},
 };
 enum { N_SCHED = (int)(sizeof(SCHEDULE) / sizeof(SCHEDULE[0])) };
 
@@ -542,8 +547,6 @@ static const SeqSlice SEQ_REST[] = {
   {"wm", 1.0},
   {"fmb", 6.0},
   {"sup-vamp", 32.0},
-  {"sup-tfa-native", 16.0},
-  {"sup-noax", 4.0},
   {"tgt-fold", 1.0},
   {"sup-sine-urr", 4.0},
   {"sup-sine-tgt", 8.0},
@@ -609,6 +612,23 @@ static const SeqSlice SEQ_TFF[] = {
   {"tgt-ax", 4.0},
   {"tgt-fold", 2.0},
   {"encompass", 6.0},
+};
+// TFA input: the arithmetic decision in the first lane's front end (wm),
+// then the three encodings of the in-process TFA portfolio (thvmlink_tptp.c)
+// with its lists, and the SEQ_REST lanes that won TFA problems at 15 s.
+static const SeqSlice SEQ_TFA[] = {
+  {"wm", 1.0},
+  {"sup-vamp", 32.0},
+  {"sup-tfa-native", 16.0},
+  {"sup-tfa", 16.0},
+  {"sup-tfa-nat", 8.0},
+  {"sup-tfa-ax2", 8.0},
+  {"sup-lpo-sos", 12.0},
+  {"tgt-fold", 1.0},
+  {"sup-noax", 4.0},
+  {"sup-sine-urr", 4.0},
+  {"fof-avatar", 1.0},
+  {"fof-selL", 1.0},
 };
 enum { N_SEQ_MAX = N_SCHED + 64 };
 
@@ -698,21 +718,18 @@ static int sched_sequence(const char *file, double wall, int *order, double *cap
       seq = SEQ_TFF;
       n_seq = sizeof SEQ_TFF / sizeof SEQ_TFF[0];
       break;
-    case SCHED_REST:
     case SCHED_TFA:
+      seq = SEQ_TFA;
+      n_seq = sizeof SEQ_TFA / sizeof SEQ_TFA[0];
+      break;
+    case SCHED_REST:
       break;
   }
   double scale = wall / 120.0;
   double typed_cap[N_SCHED] = {0};
   int n = 0;
   for (size_t k = 0; k < n_seq && n < N_SEQ_MAX - N_SCHED; k++) {
-    if (kind != SCHED_TFA &&
-        (strcmp(seq[k].lane, "sup-noax") == 0 ||
-         strcmp(seq[k].lane, "sup-tfa-native") == 0)) {
-      continue;
-    }
-    if ((kind == SCHED_TF1 || kind == SCHED_TFA) &&
-        strcmp(seq[k].lane, "fmb") == 0) {
+    if (kind == SCHED_TF1 && strcmp(seq[k].lane, "fmb") == 0) {
       continue;
     }
     if (kind == SCHED_TF1 &&
