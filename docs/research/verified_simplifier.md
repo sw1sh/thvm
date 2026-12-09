@@ -8,7 +8,9 @@ rules are tinygrad's `uop/symbolic.py`, `uop/divandmod.py` and the bounds of
 tinygrad, and in thvm 13 rules that compute a wrong value and 17 that can
 introduce a signed overflow the program did not have. The thvm rules are
 fixed, except three reassociations kept on purpose, and the fixed rules are
-proved.
+proved. Both rule sets terminate once five value-dependent rules (four in
+tinygrad, one in thvm) are set aside, and a test of normal forms on small
+terms finds five tinygrad rules thvm lacks and no wrong rewrite in either.
 
 ## Method
 
@@ -226,6 +228,60 @@ Each of these is bounded by its guard. Whether they terminate together with
 the rest is open: it needs an order that reads a constant's value, such as
 an interpretation of each constant by its magnitude.
 
+## Missing rules
+
+Completion adds a rule for every critical pair whose two sides do not
+rewrite to one term. `tests/atp/uop_rules/canon.py` tests the same property
+from the other end. It enumerates every index term up to a size over `x` in
+[0, 8), `y` in [0, 6), positive constants, `+`, and `*`, `//`, `%` by a
+constant. It simplifies each with tinygrad's `UOp.simplify` and with thvm's
+constructors (`tests/atp/probe_uop_canon.c`), then groups the terms by their
+values on the whole domain. A normal form whose value differs from its
+term's is a wrong rewrite.
+
+| Terms up to 7 nodes (16,454) | tinygrad | thvm |
+| --- | --- | --- |
+| value classes | 2,411 | 2,411 |
+| classes with more than one normal form | 180 | 1,403 |
+| wrong normal forms | 0 | 0 |
+
+Up to 9 nodes (382,214 terms, 20,651 value classes) neither system rewrites
+wrongly either; tinygrad leaves 3,118 classes with more than one normal
+form, thvm 16,596. Equal values on the domain mean equal under the bounds
+both simplifiers know for `x` and `y`, so each class with more than one
+normal form is a rewrite a complete simplifier would make. Many hold only
+for these small bounds, such as `(x*9)//8 -> x` for `x < 8`. The sharper
+measure is the comparison of the two systems, as each rule tinygrad applies
+is a general one.
+
+The normal forms agree on 11,972 terms, and on 2,434 more up to the order
+of `+` and `*` operands. On 659 terms thvm's normal form is larger. Those
+come from five tinygrad rules that thvm does not have:
+
+1. distributing a constant over a sum, `(x*2 + 1)*2 -> x*4 + 2`
+   (`uop/symbolic.py:251`), the largest group;
+2. the remainder of a sum with a constant, `(x + 2) % 2 -> x % 2`
+   (`uop/divandmod.py`, `fold_divmod_general`); thvm has the quotient form
+   (`th.splitconst`) only;
+3. like terms that are not the inner sum's right operand,
+   `(x*2 + y) + x -> y + x*3` and `x + (x + 1) -> x*2 + 1`: tinygrad
+   matches the operands of `+` and `*` in either order, thvm's rules look
+   at one;
+4. dividing the numerator and the divisor by their greatest common divisor,
+   `(x*2 + 2)//4 -> (x + 1)//2` (`uop/divandmod.py:49-53`);
+5. moving a constant out of a nested sum, `x + (y + 1) -> (x + y) + 1`, so
+   that `(x + (y + 1)) + 1` folds to `(x + y) + 2`.
+
+On 1,228 more terms the two differ at equal size, from the same rules
+(distribution alone accounts for most) and tinygrad's
+`(x*3)//2 -> x + x//2` (`uop/divandmod.py:81-94`). On 161 terms tinygrad's
+normal form is larger, almost all its factored
+remainder `(x*4) % 6 -> ((x*2) % 3)*2` (`uop/divandmod.py:49-53`), a form
+tinygrad chooses. Porting the five rules, each with the int32 guards of the
+fixes above, would bring thvm's index normal forms to tinygrad's on these
+terms; it changes the index expressions of most generated kernels, so it is
+left to its own change.
+
 ## Reproducing
 
 The Wolfram Language checks need a kernel (run them memory-capped); the
@@ -238,16 +294,20 @@ wolframscript -f run.wls check out 0 1 20         # out/wl-0.tsv: every problem,
 VAMPIRE=/path/to/vampire ./prove.sh out 60        # out/provers.tsv
 python3 merge.py verdicts.tsv out                 # one status per rule
 wolframscript -f run.wls order                    # the termination rounds
+python3 canon.py emit canon 7                     # the canonical-forms test
+python3 canon.py tinygrad canon                   # with tinygrad on PYTHONPATH (Python 3.11 or later)
+../../../bin/probe_uop_canon canon/terms.txt 8 6 > canon/th.tsv   # make bin/probe_uop_canon
+python3 canon.py report canon
 ```
 
 ## Next
 
 The rest of stage 1: a termination order that covers the value-dependent
-rules, and completion over the set with AC for addition and multiplication
-(confluence). The rounds' interpretations are AC-compatible (coefficient 1
-on addition and multiplication), so they carry over to rewriting modulo AC.
-The critical pairs that do not join are simplifications neither simplifier
-performs.
+rules, the five missing rules above, and symbolic completion over the set
+with AC for addition and multiplication (confluence), which would also find
+missing rules outside the enumerated terms. The rounds' interpretations are
+AC-compatible (coefficient 1 on addition and multiplication), so they carry
+over to rewriting modulo AC.
 
 FindProof gives `$remainder_t` and `$remainder_f` only their defining
 equation, without the range (`docs/ATP/typed_first_order.md`), so some
