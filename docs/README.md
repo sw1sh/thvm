@@ -104,6 +104,9 @@ tutorials are the paclet's pages under `wl/THVMLink/docs/Tutorials/`.
 - [research/roofline.md](research/roofline.md): machine records for a CPU
   core and a CUDA device, each kernel's roofline floor from them, the
   theorems that make it a lower bound and BEAM pruning by it sound.
+- [research/machine_code.md](research/machine_code.md): every address the
+  C, CUDA and Metal renderers print, parsed back and checked against its
+  UOp node and against C's integer rules, and the int32 overflow it found.
 - [research/okc_postmortem.md](research/okc_postmortem.md): the Open Kernel
   Challenge on the H200: where our entry finished, what the winners did and
   what carries over to thvm.

@@ -220,7 +220,13 @@ Each stage stands on its own and is useful before the next starts.
    effect, not timing or the memory model. On NVIDIA, validate thvm's rendered
    CUDA C against its UOp kernel; PTX semantics can come from the Lean work,
    and `ptxas` stays outside. On the CPU, TypeTheory's machine libraries
-   already match compiled arm64 and x86-64 code.
+   already match compiled arm64 and x86-64 code. Done for addresses
+   ([machine_code.md](machine_code.md)): every address of the probe's
+   kernels, as the C, CUDA and Metal renderers print it, parses back to its
+   node and evaluates exactly under C's integer rules at every point of the
+   loop box; the check found int32 overflow past `2^31`, now computed in 64
+   bits as tinygrad's `select_dtype` does. Values, loads and stores,
+   64-bit constants and views, and AMD's instructions are next.
 7. **RTL (research).** For an open core (Vortex, tiny-gpu), prove instruction
    latencies and throughputs from the Verilog by bounded model checking and
    use them as stage 5's axioms, now theorems. This is the only route to
