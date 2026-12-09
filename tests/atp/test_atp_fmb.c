@@ -4,7 +4,10 @@
 // directly.  Models of size 2 and 3 (one with equality and a function) are
 // claimed with a FiniteModel block; unit-equality input reaches the
 // builder; a chain of 180 nested terms is split narrow; 70 distinct
-// constants are fixed in a sort of their own; a theorem is never claimed;
+// constants are fixed in a sort of their own; a monotone input's sizes
+// passed by unsolved (the test hook g_fmb_pass) are revisited after the
+// largest size is built, those below the model refuted; a non-monotone
+// input passes none; a theorem is never claimed;
 // a model the check rejects (the test hook g_fmb_corrupt negates the found
 // predicate tables) is not printed; arithmetic (TFA), polymorphic (TF1)
 // and higher-order (TH0) input is never claimed; THVM_ATP_FMB=0 makes the
@@ -32,8 +35,10 @@ static char g_out[65536];
 
 // FindProof's output on path (standard output in g_out) and its SZS
 // status; lane runs it as the fmb lane, env is a NAME=VALUE pair or NULL,
-// corrupt sets the builder's test hook in the child.
-static void run(const char *path, int lane, const char *env, int corrupt, char *status, size_t cap) {
+// hooks sets the builder's test hooks in the child (HOOK_CORRUPT, HOOK_PASS).
+#define HOOK_CORRUPT 1
+#define HOOK_PASS    2
+static void run(const char *path, int lane, const char *env, int hooks, char *status, size_t cap) {
   status[0] = '\0';
   g_out[0] = '\0';
   int fd[2];
@@ -59,7 +64,8 @@ static void run(const char *path, int lane, const char *env, int corrupt, char *
     if (env != NULL) {
       putenv((char *)env);
     }
-    g_fmb_corrupt = corrupt;
+    g_fmb_corrupt = (hooks & HOOK_CORRUPT) != 0;
+    g_fmb_pass = (hooks & HOOK_PASS) != 0;
     char *argv[] = {(char *)"FindProof", (char *)"--szs", (char *)"--wall=20", (char *)path, NULL};
     int rc = findproof_main(4, argv);
     fflush(stdout);
@@ -147,7 +153,29 @@ int main(void) {
   printf("  theorem.p: %s\n", st);
 
   snprintf(path, sizeof path, "%ssize2.p", d);
-  run(path, 1, NULL, 1, st, sizeof st);
+  run(path, 1, NULL, HOOK_PASS, st, sizeof st);
+  check(strcmp(st, "Satisfiable") == 0 && has("'fmb_$i_2'") && !has("'fmb_$i_3'"), "pass_mono",
+        "a size passed by, read back from the tables of the largest size");
+  printf("  size2.p, every size passed by: %s\n", st);
+
+  snprintf(path, sizeof path, "%sfive_distinct.p", d);
+  run(path, 1, NULL, HOOK_PASS, st, sizeof st);
+  check(strcmp(st, "Satisfiable") == 0 && has("'fmb_$i_5'") && !has("'fmb_$i_6'"), "pass_refuted_below",
+        "the sizes passed by below the model refuted on revisit");
+  printf("  five_distinct.p, every size passed by: %s\n", st);
+
+  snprintf(path, sizeof path, "%sexact_five.p", d);
+  run(path, 1, NULL, 0, st, sizeof st);
+  check(strcmp(st, "Satisfiable") == 0 && has("'fmb_$i_5'") && !has("'fmb_$i_6'"), "exact_five",
+        "a model of exactly five elements");
+  printf("  exact_five.p: %s\n", st);
+  run(path, 1, NULL, HOOK_PASS, st, sizeof st);
+  check(strcmp(st, "Satisfiable") == 0 && has("'fmb_$i_5'") && !has("'fmb_$i_6'"), "pass_exact_five",
+        "a non-monotone input passes no size by");
+  printf("  exact_five.p, every size passed by: %s\n", st);
+
+  snprintf(path, sizeof path, "%ssize2.p", d);
+  run(path, 1, NULL, HOOK_CORRUPT, st, sizeof st);
   check(strcmp(st, "Satisfiable") != 0 && !has("FiniteModel"), "corrupt",
         "a model the check rejects is not claimed");
   printf("  size2.p, the found predicate tables negated: %s\n", st);

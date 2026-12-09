@@ -77,6 +77,37 @@ assumption is then fixed false, which retires its totality clauses while the
 learnt clauses stay. An unsatisfiable answer without assumptions means no size
 from `n` up has a model, and the builder stops.
 
+When the input is monotone (no positive equation with a naked variable;
+see **Monotonicity** below), a size the solver does not decide within
+30000 conflicts (`FMB_SIZE_CONFLICTS`) is passed by: its assumption stays
+open and the next size is built. A model of a monotone input extends to
+every larger size, so passing a size loses no model, and a refuted size
+closes every open size below it. Climbing one refuted size at
+a time stalls where the refutations are hard: the HWV state-machine
+problems (HWV039_10 to HWV051_20) name 201 state constants that must
+collapse into a few elements, and every size below the model's (14 to 25)
+is a pigeonhole-like refutation; the search stopped at size 8 after 30 s.
+When the ground budget stops the climb, the sizes passed by are revisited,
+smallest first, each with a budget doubling from 60000 conflicts
+(`fmb_revisit`; half the time left while the multi-sorted search still has
+vectors, and whatever that search leaves), and the model is read from the
+tables of the largest size built. A slice the wall stops during the
+revisits resumes them. The instances of the larger elements do not block a
+smaller size's model: by monotonicity they are satisfiable beside it.
+Stopping the climb earlier, once the ground set has grown 8, 16 or 32
+times since the first size passed by, was measured too: it speeds up
+LCL255-1 (model at size 5, the ground set growing 18 times by size 7) but
+cuts off the HWV models at sizes past 20, and solved 129 to 130 of 211
+satisfiable problems Vampire solves at 15 s, against 135 without it, at
+30 s (121 before sizes were passed by).
+
+A non-monotone input passes no size by. Its larger sizes may have no model
+(GEO078-4 and SWW435-1 have models of sizes 6 and 3 that need more than the
+budget, and passing them lost both), and a revisited size would meet the
+instances of the larger elements, which nothing guards. Revisiting in step
+with the climb, at equal or a quarter of its conflicts, was measured too:
+the revisits spent themselves on the hard refutations and solved fewer.
+
 **Symmetry breaking** is Paradox's least-number heuristic over the constants
 (Skolem constants included), in order of first occurrence: constant `c_i`
 takes a value at most `i`, and `c_i = d > 1` only if some earlier constant is
@@ -145,7 +176,10 @@ On the 211 FNT, SAT and TFN problems Vampire 5.0.1 solves and the in-process
 portfolio did not at 15 s, the builder alone at 30 s goes from 66 to 121:
 the 49 KRS problems at size 19 (median 1.1 s), HWV049_3 at 62 (Vampire tried
 77 first), ITP385_1, LAT109-1, SWW863+1, SWW901+1 and SWW921+1. The
-in-process portfolio at 15 s goes from 41 to 100 of them.
+in-process portfolio at 15 s goes from 41 to 100 of them. Passing
+undecided sizes takes the builder alone to 135: 16 HWV models at sizes 14
+to 25, which take it 10 to 28 s and so stay out of the in-process reach
+at 15 s.
 
 ## Soundness
 

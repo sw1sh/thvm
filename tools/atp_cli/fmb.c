@@ -24,7 +24,10 @@
 //   c_i = d > 0 only if some earlier c_j = d - 1.
 // * Budget: the ground literals and cells of the next size are counted
 //   before it is built; past FMB_LIT_BUDGET / FMB_CELL_BUDGET the builder
-//   stops without a verdict.  The SAT search polls the wall.
+//   stops without a verdict.  The SAT search polls the wall.  When the
+//   input is monotone, a size not decided within FMB_SIZE_CONFLICTS is
+//   passed by for the next one; once the budget stops the climb, the sizes
+//   passed by are revisited with doubling budgets (fmb_revisit).
 // * Sorts: past size 2, a multi-sorted search over inferred sorts (see
 //   "multi-sorted search" below) sizes each sort apart.
 //
@@ -42,6 +45,8 @@
 #define FMB_LIT_BUDGET  40e6
 #define FMB_CELL_BUDGET 4e6
 #define FMB_EVAL_BUDGET 400e6
+#define FMB_SIZE_CONFLICTS 30000u
+#define FMB_OPEN_MAX 64u
 
 enum { FMB_K_PRED = 1, FMB_K_FUN = 2, FMB_K_EQ = 3, FMB_K_TRUE = 4 };
 
@@ -83,11 +88,17 @@ typedef struct {
   u8      peq_free;            // a positive equation of variables in no slot
   u32    *peq;                 // positive equations before splitting: fmb_note_peq
   u32     npeq, peq_cap;
+  u32     nopen;               // sizes passed by, ascending: fmb_revisit
+  u32     open_n[FMB_OPEN_MAX];
+  CdclLit open_act[FMB_OPEN_MAX];
+  u64     open_budget[FMB_OPEN_MAX];
+  u8      mono;                // fmb_monotone(), read at size 1
 } Fmb;
 
 static Fmb g_fmb;
 static int g_fmb_typed = 0;    // main.c: the input was typed (tff), erased to fof
 static int g_fmb_corrupt = 0;  // test hook: negate the found predicate tables before the check
+static int g_fmb_pass = 0;     // test hook: pass every new size by unsolved
 static int g_fmb_claimed = 0;  // embedded mode: verified finite model found
 static int g_fmb_wall_stopped = 0;
 static u8 *g_fmb_pure = NULL;  // pc_ix -> bit 0 pos, bit 1 neg (1 pure pos, 2 pure neg, 3 mixed)
@@ -2281,7 +2292,8 @@ static void fmb_claim_tables(const char *text, u32 n) {
 }
 
 // claim it (print, exit 0).  Returns, the claim refused, when a check fails.
-static void fmb_claim(const char *text, u32 n) {
+// The model of size n read from the tables of size tn >= n.
+static void fmb_claim(const char *text, u32 n, u32 tn) {
   const signed char *m = g_fmb.sat->model;
   for (u32 i = 0; i < g_fmb.nsym; i++) {
     FmbSym *s = &g_fmb.sym[i];
@@ -2291,13 +2303,25 @@ static void fmb_claim(const char *text, u32 n) {
     if (s->val == NULL) {
       return;
     }
+    u32 e[FMB_MAX_ARITY];
+    memset(e, 0, sizeof e);
     for (u32 t = 0; t < ntup; t++) {
+      size_t ix = 0;
+      for (u32 k = 0; k < s->arity; k++) {
+        ix = ix * tn + e[k];
+      }
+      for (u32 k = s->arity; k-- > 0;) {
+        if (++e[k] < n) {
+          break;
+        }
+        e[k] = 0;
+      }
       if (s->pred) {
-        s->val[t] = (m[s->tab[t]] == 1) ? 1u : 0u;
+        s->val[t] = (m[s->tab[ix]] == 1) ? 1u : 0u;
         continue;
       }
       for (u32 d = 0; d < n; d++) {
-        if (m[s->tab[(size_t)t * n + d]] == 1) {
+        if (m[s->tab[ix * tn + d]] == 1) {
           s->val[t] = d;
           break;
         }
@@ -3500,6 +3524,57 @@ static int fmb_ms_promising(void) {
   return 0;
 }
 
+// No positive equation with a naked variable: a model of one size extends
+// to every larger size, and the instances of the larger elements are
+// satisfiable beside a smaller size's model (Claessen, Lillieström and
+// Smallbone 2011).
+static int fmb_monotone(void) {
+  if (g_fmb.peq_free) {
+    return 0;
+  }
+  for (u32 i = 0; i < g_fmb.npeq; i++) {
+    if (g_fmb.peq[2u * i + 1u] >> 31) {
+      return 0;
+    }
+  }
+  return 1;
+}
+
+static void fmb_close(u32 i) {
+  CdclLit off = g_fmb.open_act[i] ^ 1u;
+  cdcl_add_clause(g_fmb.sat, &off, 1u);
+  g_fmb.nopen--;
+  for (u32 j = i; j < g_fmb.nopen; j++) {
+    g_fmb.open_n[j] = g_fmb.open_n[j + 1u];
+    g_fmb.open_act[j] = g_fmb.open_act[j + 1u];
+    g_fmb.open_budget[j] = g_fmb.open_budget[j + 1u];
+  }
+}
+
+// Solve the sizes passed by, smallest first, each budget doubling when it
+// runs out; tn is the tables' size.  1 when a model was claimed, -1 when
+// one was refused, 0 when none is left or the wall passed.
+static int fmb_revisit(const char *text, u32 tn) {
+  while (g_fmb.nopen > 0u && g_fmb.sat->ok) {
+    int r = cdcl_solve(g_fmb.sat, &g_fmb.open_act[0], 1u, g_fmb.open_budget[0]);
+    switch (r) {
+      case 1:
+        fmb_claim(text, g_fmb.open_n[0], tn);
+        return g_fmb_claimed ? 1 : -1;
+      case 0:
+        fmb_close(0u);
+        break;
+      default:
+        if (g_fmb.stopped || g_fmb.sat->oom) {
+          return 0;
+        }
+        g_fmb.open_budget[0] *= 2u;
+        break;
+    }
+  }
+  return 0;
+}
+
 static int fmb_loop(const char *text, u32 n, int resuming_solve, CdclLit act, int keep_on_wall) {
   const char *why = NULL;
   int can_resume = 0;
@@ -3511,13 +3586,50 @@ static int fmb_loop(const char *text, u32 n, int resuming_solve, CdclLit act, in
       double el = 0.0, ec = 0.0;
       fmb_estimate(n, &el, &ec);
       if (n > FMB_MAX_N || g_fmb.lits + el > FMB_LIT_BUDGET || g_fmb.cells + ec > FMB_CELL_BUDGET) {
+        if (g_fmb.nopen > 0u && !fmb_poll(NULL)) {
+          // The sizes passed by take the rest, half of it while the
+          // multi-sorted search has vectors left.
+          double saved = g_cli_fe_deadline, now = cli_wall_now();
+          int ms_left = !g_fmb.ms_tried || (g_fmb_ms != NULL && !g_fmb_ms->done);
+          if (ms_left && saved > now) {
+            g_cli_fe_deadline = now + 0.5 * (saved - now);
+          }
+          int rv = fmb_revisit(text, n - 1u);
+          g_cli_fe_deadline = saved;
+          if (!cli_fe_late() && !g_fmb.sat->oom) {
+            g_fmb.stopped = 0;
+          }
+          if (rv != 0) {
+            why = (rv > 0) ? NULL : "model refused";
+            break;
+          }
+        }
         if (!fmb_poll(NULL)) {
           fmb_try_multisorted(text, 1);
           if (g_fmb_claimed) {
             break;
           }
         }
-        why = "ground clause budget";
+        // What the multi-sorted search leaves goes back to the sizes
+        // passed by.
+        if (g_fmb.nopen > 0u && !fmb_poll(NULL)) {
+          int rv = fmb_revisit(text, n - 1u);
+          if (rv != 0) {
+            why = (rv > 0) ? NULL : "model refused";
+            break;
+          }
+        }
+        if (!g_fmb.sat->ok) {
+          why = "no model of any size from here on";
+        } else if (g_fmb.nopen > 0u && g_fmb.stopped && !g_fmb.sat->oom) {
+          // A resumed slice comes back here, to the same open sizes.
+          why = "the wall";
+          can_resume = 1;
+          g_fmb.cur_n = n - 1u;
+          g_fmb.in_solve = 0u;
+        } else {
+          why = "ground clause budget";
+        }
         break;
       }
       if (fmb_poll(NULL)) {
@@ -3534,22 +3646,28 @@ static int fmb_loop(const char *text, u32 n, int resuming_solve, CdclLit act, in
         break;
       }
       act = cdcl_lit(actv, 0);
+      if (n == 1u) {
+        g_fmb.mono = (u8)fmb_monotone();
+      }
       if (!fmb_ground(n) || !fmb_axioms(n, act)) {
         why = g_fmb.stopped ? "the wall" : "OOM";
         break;
       }
     }
     resuming_solve = 0;
-    int r = g_fmb.sat->ok ? cdcl_solve(g_fmb.sat, &act, 1u, 0u) : 0;
+    // A monotone input loses nothing by passing a size: a model of it
+    // extends to every larger one (and fmb_revisit still tries it).
+    u64 budget = (g_fmb.mono && g_fmb.nopen < FMB_OPEN_MAX) ? FMB_SIZE_CONFLICTS : 0u;
+    int r = !g_fmb.sat->ok ? 0 : (g_fmb_pass && budget != 0u) ? -1 : cdcl_solve(g_fmb.sat, &act, 1u, budget);
     if (r == 1) {
-      fmb_claim(text, n);
+      fmb_claim(text, n, n);
       if (g_fmb_claimed) {
         break;
       }
       why = "model refused";
       break;
     }
-    if (r < 0) {
+    if (r < 0 && (g_fmb.stopped || g_fmb.sat->oom)) {
       if (g_fmb.stopped && !g_fmb.sat->oom) {
         why = "the wall";
         can_resume = 1;
@@ -3561,15 +3679,26 @@ static int fmb_loop(const char *text, u32 n, int resuming_solve, CdclLit act, in
       }
       break;
     }
-    if (!g_fmb.sat->ok) {
-      why = "no model of any size from here on";
-      break;
-    }
-    CdclLit off = act ^ 1u;
-    cdcl_add_clause(g_fmb.sat, &off, 1u);
-    if (n == 2u && !g_fmb.ms_tried && !fmb_poll(NULL)) {
-      if (fmb_try_multisorted(text, 0)) {
+    if (r < 0) {
+      // Pass the size by unrefuted: its totality assumption stays open.
+      g_fmb.open_n[g_fmb.nopen] = n;
+      g_fmb.open_act[g_fmb.nopen] = act;
+      g_fmb.open_budget[g_fmb.nopen] = 2u * FMB_SIZE_CONFLICTS;
+      g_fmb.nopen++;
+    } else {
+      if (!g_fmb.sat->ok) {
+        why = "no model of any size from here on";
         break;
+      }
+      CdclLit off = act ^ 1u;
+      cdcl_add_clause(g_fmb.sat, &off, 1u);
+      while (g_fmb.nopen > 0u && g_fmb.mono) {
+        fmb_close(0u);
+      }
+      if (n == 2u && !g_fmb.ms_tried && !fmb_poll(NULL)) {
+        if (fmb_try_multisorted(text, 0)) {
+          break;
+        }
       }
     }
   }
