@@ -4170,6 +4170,67 @@ int main(void) {
     fol_clause_free(c);
   }
 
+  TEST_BEGIN("fol/arith-precedence");
+  {
+    ar_setup();
+    u32 prec[256];
+    for (u32 i = 0; i < 256u; i++) {
+      prec[i] = i;
+    }
+    fol_arith_order(prec, 256u);
+    // Numerals, then operations, then every other symbol in its old order.
+    CHECK(prec[ar_lab(7)] < prec[AR_SUM] && prec[ar_lab(0)] < prec[AR_LESS]);
+    CHECK(prec[AR_SUM] < prec[P_Q] && prec[AR_LESS] < prec[L_a]);
+    CHECK(prec[P_Q] < prec[L_a] && prec[L_a] < prec[L_f] && prec[L_f] < prec[200]);
+    // A numeral the evaluation creates joins the numerals.
+    u8 taut = 0u;
+    FolClause *c = ar_clause(1u, (Term[]){pred1(P_Q, ar_sum(ar_num(3), ar_num(3)))}, (u8[]){0u});
+    FolClause *d = fol_arith_simplify(c, &taut);
+    CHECK(d != NULL && prec[ar_lab(6)] < prec[AR_PROD] && prec[ar_lab(6)] < prec[P_Q]);
+    fol_clause_free(c);
+    fol_clause_free(d);
+    u8 distinct = 1u;
+    for (u32 i = 0; i < 256u; i++) {
+      for (u32 j = i + 1u; j < 256u; j++) {
+        distinct &= (prec[i] != prec[j]);
+      }
+    }
+    CHECK(distinct);
+    // Once the table is released, new numerals leave it alone.
+    fol_arith_order(NULL, 0u);
+    u32 before = prec[ar_lab(9)];
+    c = ar_clause(1u, (Term[]){pred1(P_Q, ar_sum(ar_num(2), ar_num(7)))}, (u8[]){0u});
+    d = fol_arith_simplify(c, &taut);
+    CHECK(d != NULL && prec[ar_lab(9)] == before);
+    fol_clause_free(c);
+    fol_clause_free(d);
+  }
+
+  TEST_BEGIN("fol/arith-literal-order");
+  {
+    // With arithmetic registered, a comparison literal lies below an
+    // equality literal under sup_on, which lies below other predicates;
+    // without it the comparison is an ordinary predicate again.
+    ar_setup();
+    u32 w[256], p[256];
+    for (u32 i = 0; i < 256u; i++) {
+      w[i] = 1u;
+      p[i] = i;
+    }
+    KboConfig kc = { .weights = w, .precedence = p, .n_labels = 256u, .var_weight = 1u };
+    CnfState *s = cnf_init(16);
+    cnf_set_kbo(s, &kc);
+    cnf_set_sup(s, 1u);
+    FolLit lt = { .atom = pred2(AR_LESS, ar_num(0), pred1(L_f, k(L_a))), .sign = 1 };
+    FolLit eq = { .atom = pred2(0u, k(L_a), k(L_b)), .sign = 0 };
+    FolLit pq = { .atom = pred1(P_Q, k(L_a)), .sign = 0 };
+    CHECK(cnf_lit_cmp(s, &lt, &eq) == KBO_LT && cnf_lit_cmp(s, &eq, &lt) == KBO_GT);
+    CHECK(cnf_lit_cmp(s, &lt, &pq) == KBO_LT && cnf_lit_cmp(s, &eq, &pq) == KBO_LT);
+    fol_arith_reset();
+    CHECK(cnf_lit_cmp(s, &lt, &eq) == KBO_GT);
+    cnf_free(s);
+  }
+
   TEST_BEGIN("fol/arith-gaussian-elimination");
   {
     ar_setup();
@@ -4186,7 +4247,16 @@ int main(void) {
     }
     fol_clause_free(c);
     fol_clause_free(d);
-    // 2 * X != f(a) | Q(X): no unit coefficient over $int, no variable.
+    // 2 * X + 3 != 7 | Q(X) => Q(2): 2 divides 3 - 7.
+    c = ar_clause(2u, (Term[]){pred2(FOL_LAB_EQ, ar_sum(ar_prod(ar_num(2), v(0)), ar_num(3)),
+                                     ar_num(7)),
+                               pred1(P_Q, v(0))}, (u8[]){1u, 0u});
+    d = fol_arith_gve(c);
+    CHECK(d != NULL && d->n_lits == 1u && ar_head(d->lits[0].atom) == P_Q &&
+          ar_head(term_ctr_at(d->lits[0].atom, 0u)) == ar_lab(2));
+    fol_clause_free(c);
+    fol_clause_free(d);
+    // 2 * X != f(a) | Q(X): 2 does not divide f(a)'s coefficient over $int.
     c = ar_clause(2u, (Term[]){pred2(FOL_LAB_EQ, ar_prod(ar_num(2), v(0)), pred1(L_f, k(L_a))),
                                pred1(P_Q, v(0))}, (u8[]){1u, 0u});
     CHECK(fol_arith_gve(c) == NULL);

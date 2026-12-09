@@ -2744,12 +2744,19 @@ static KboCmp cnf_mset_cmp(const CnfState *s, const Term *m, u32 nm,
 
 // The superposition calculus's literal ordering (sup_on): an equality
 // literal is below every predicate literal (Vampire's predicate
-// levels); predicate literals compare by their atoms, the negative one
-// greater on equal atoms; equality literals by the multiset extension
-// over their sides, a negative literal counting each side twice.
+// levels) except an arithmetic comparison, which is below both
+// (fol_arith_pred); predicate literals compare by their atoms, the
+// negative one greater on equal atoms; equality literals by the
+// multiset extension over their sides, a negative literal counting each
+// side twice.
+static u8 cnf_lit_level(Term atom) {
+  return fol_atom_is_eq(atom) ? 1u : (fol_arith_on() && fol_arith_pred(atom)) ? 0u : 2u;
+}
+
 static KboCmp cnf_lit_cmp(const CnfState *s, const FolLit *a, const FolLit *b) {
-  u8 ea = fol_atom_is_eq(a->atom), eb = fol_atom_is_eq(b->atom);
-  if (ea != eb) return ea ? KBO_LT : KBO_GT;
+  u8 la = cnf_lit_level(a->atom), lb = cnf_lit_level(b->atom);
+  if (la != lb) return la < lb ? KBO_LT : KBO_GT;
+  u8 ea = (la == 1u);
   if (!ea) {
     KboCmp c = cnf_compare(s, a->atom, b->atom);
     if (c == KBO_EQ && a->sign != b->sign) return a->sign ? KBO_GT : KBO_LT;

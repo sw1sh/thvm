@@ -329,10 +329,20 @@ AVATAR hands to an SMT solver, a decision procedure):
    - drops a positive equation `X = t` whose variable `X` occurs nowhere
      else in the clause (in `t` neither): no `t` equals every element of a
      domain with two (an `evaluation` step);
-   - turns `X != t | C`, where `X - t` solves to `X = s` with `X` a monomial
-     of coefficient 1 or -1 (any nonzero one over `$rat` and `$real`) and
-     nowhere in `s`, into `C[X := s]`: a `gaussian_variable_elimination`
-     step.
+   - turns `X != t | C`, where `X - t` solves to `X = s` with `X` nowhere
+     in `s` (over `$int` the coefficient of `X` must divide every other
+     coefficient, so `2X + 3 != 53` solves to `X = 25`), into `C[X := s]`:
+     a `gaussian_variable_elimination` step.
+
+   The term ordering puts the registered symbols lowest in the precedence,
+   numerals below operations, and a numeral the search creates joins them
+   (`fol_arith_order`, as Vampire ranks interpreted symbols below the
+   rest); the superposition literal ordering puts an arithmetic comparison
+   (`int_less`, `$is_int`, `$is_rat`) below an equation, which is below
+   every other predicate. Under LPO a recursive definition such as
+   `~int_less(int_0,N) | u(N,Y) = f(u(int_sum(N,int_m1),Y))` then keeps
+   its equation maximal, and its ground instances unfold `u(int_2,c)`
+   toward arithmetic while evaluation decides the guards.
 
    An input clause that arithmetic makes true stays: the numeral facts of
    item 5 (`int_sum(int_m1,int_1) = int_0`) are the rewrite rules that bind

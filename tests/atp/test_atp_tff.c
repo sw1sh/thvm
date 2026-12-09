@@ -1531,6 +1531,22 @@ static void test_clausal_tgt(void) {
   unlink(p);
 }
 
+// u(2, c) = 4c + 3 by unfolding a recursive definition (tfa/recursive.p):
+// one LPO slice proves it at once with the arithmetic symbols lowest in
+// the precedence and each comparison N > 0 below the equation it guards.
+static void test_tfa_recursive_lpo(void) {
+  char path[1024];
+  data_path("tfa/recursive.p", path, sizeof path);
+  setenv("THVM_ATP_FOF_SUP", "1", 1);
+  setenv("THVM_ATP_FOF_SUP_ONLY", "vamp-lpo-n10", 1);
+  char status[64];
+  run_status(path, 3, 0, NULL, status, sizeof status);
+  unsetenv("THVM_ATP_FOF_SUP");
+  unsetenv("THVM_ATP_FOF_SUP_ONLY");
+  check(strcmp(status, "Theorem") == 0, "tfa recursive definition",
+        "vamp-lpo-n10 alone proves tfa/recursive.p within 3 s");
+}
+
 // A $real numeral prints as a decimal when one of at most 60 digits
 // holds it; the search can compute others (1/3, 1/2^100), which have no
 // text, so a proof that names them keeps its untyped form.
@@ -1580,6 +1596,7 @@ int main(int argc, char **argv) {
   test_tfa_arith_countermodel();
   test_clausal_tgt();
   test_real_numeral_text();
+  test_tfa_recursive_lpo();
   printf("test_atp_tff: %d checks, %d failed\n", g_checks, g_fails);
   return g_fails != 0;
 }

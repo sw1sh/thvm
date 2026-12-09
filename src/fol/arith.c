@@ -15,7 +15,7 @@
 //     divide; a true literal makes the clause a tautology, a false one
 //     is dropped;
 //   * X != t | C becomes C[X := s] when the disequation solves to X = s
-//     with X nowhere in s (a unit coefficient over $int);
+//     with X nowhere in s (over $int, X's coefficient dividing the rest);
 //   * X = t | C, with X nowhere else, becomes C: the erased problem's
 //     domain holds the integers or the rationals, so no t equals all X.
 // Every step holds in the standard models of the three sorts, and in the
@@ -50,10 +50,19 @@ static u8         g_fol_ar_fail     = 0u;
 #define FOL_AR_DEG   6u
 #define FOL_AR_DEPTH 256u
 
+// The precedence table of the running saturation (fol_arith_order).
+#define FOL_AR_PREC_BAND (1u << 20)
+static u32 *g_fol_ar_prec     = NULL;
+static u32  g_fol_ar_prec_n   = 0u;
+static u32  g_fol_ar_prec_num = 0u;   // next numeral precedence, counting up
+static u32  g_fol_ar_prec_op  = 0u;   // next operation precedence, counting down
+
 // The tables are persistent scratch (fol_scratch_realloc): a reset clears
 // them, since the in-process solver releases its own allocations between
 // problems.
 fn void fol_arith_reset(void) {
+  g_fol_ar_prec   = NULL;
+  g_fol_ar_prec_n = 0u;
   if (g_fol_ar_sym != NULL) {
     memset(g_fol_ar_sym, 0, (size_t)g_fol_ar_cap * sizeof *g_fol_ar_sym);
   }
@@ -129,6 +138,42 @@ static void fol_ar_num_index(u32 k) {
   g_fol_ar_numht[h] = k + 1u;
 }
 
+static void fol_ar_prec_place(u32 lab, u8 kind) {
+  if (g_fol_ar_prec == NULL || lab >= g_fol_ar_prec_n || g_fol_ar_prec_num >= g_fol_ar_prec_op) {
+    return;
+  }
+  g_fol_ar_prec[lab] = (kind == FOL_AR_K_NUM) ? g_fol_ar_prec_num++ : g_fol_ar_prec_op--;
+}
+
+// Moves the arithmetic symbols below every other symbol of the precedence
+// table prec (distinct values over n_labels labels), numerals below
+// operations, as Vampire's PrecedenceOrdering places interpreted symbols
+// (Kernel/Ordering.cpp, compareFunctionPrecedences). A recursive
+// definition f(X) = t over arithmetic then orients toward t under LPO
+// wherever its instance can, and a numeral the evaluation creates while
+// the saturation runs takes its place in the same band. prec NULL ends
+// the table's use.
+fn void fol_arith_order(u32 *prec, u32 n_labels) {
+  g_fol_ar_prec   = NULL;
+  g_fol_ar_prec_n = 0u;
+  if (prec == NULL || !fol_arith_on()) {
+    return;
+  }
+  for (u32 i = 0; i < n_labels; i++) {
+    prec[i] += FOL_AR_PREC_BAND;
+  }
+  g_fol_ar_prec     = prec;
+  g_fol_ar_prec_n   = n_labels;
+  g_fol_ar_prec_num = 0u;
+  g_fol_ar_prec_op  = FOL_AR_PREC_BAND - 1u;
+  u32 n = (g_fol_ar_cap < n_labels) ? g_fol_ar_cap : n_labels;
+  for (u32 lab = 0; lab < n; lab++) {
+    if (g_fol_ar_sym[lab].kind != FOL_AR_K_NONE) {
+      fol_ar_prec_place(lab, g_fol_ar_sym[lab].kind);
+    }
+  }
+}
+
 fn void fol_arith_num(u32 lab, const FolArNum *x) {
   FolArSym *y = fol_ar_slot(lab);
   if (y == NULL || fol_ar_num_find(x) != 0u) {
@@ -169,6 +214,7 @@ fn void fol_arith_num(u32 lab, const FolArNum *x) {
   y->s = (u8)x->s;
   y->num = k;
   g_fol_ar_nreg++;
+  fol_ar_prec_place(lab, FOL_AR_K_NUM);
 }
 
 fn void fol_arith_op(u32 lab, int s, FolArOp op) {
@@ -181,6 +227,7 @@ fn void fol_arith_op(u32 lab, int s, FolArOp op) {
   y->op = (u8)op;
   g_fol_ar_op_lab[s][op] = lab;
   g_fol_ar_nreg++;
+  fol_ar_prec_place(lab, FOL_AR_K_OP);
 }
 
 static const FolArSym *fol_ar_sym_of(Term t) {
@@ -192,6 +239,12 @@ static const FolArSym *fol_ar_sym_of(Term t) {
     return NULL;
   }
   return &g_fol_ar_sym[lab];
+}
+
+fn u8 fol_arith_pred(Term atom) {
+  const FolArSym *y = fol_ar_sym_of(atom);
+  return y != NULL && y->kind == FOL_AR_K_OP &&
+         (y->op == FOL_AR_LESS || y->op == FOL_AR_ISINT || y->op == FOL_AR_ISRAT);
 }
 
 static const FolArNum *fol_ar_num_of(Term t) {
@@ -777,11 +830,11 @@ static Term fol_ar_poly_term(const FolArPoly *p) {
 
 // The solution for the variable of monomial j of p = 0 (p - c X with every
 // coefficient divided by -c), as a term; 0 when it has none.
+// The solution of p = 0 for its monomial j, a lone variable X, or 0. Over
+// $int the coefficient of X must divide every other one (2X + 3 = 53 is
+// X = 25), so the solution stays an integer polynomial.
 static Term fol_ar_solve(const FolArPoly *p, u32 j) {
   const FolArNum *a = &p->m[j].c;
-  if (p->s == FOL_AR_INT && !(a->d == 1 && (a->n == 1 || a->n == -1))) {
-    return 0;
-  }
   Term x = p->m[j].at[0];
   FolArPoly *q = (FolArPoly *)malloc(sizeof *q);
   if (q == NULL) {
@@ -806,6 +859,10 @@ static Term fol_ar_solve(const FolArPoly *p, u32 j) {
       FolArMono m = p->m[i];
       if (!fol_ar_mul(&p->m[i].c, &f, &m.c)) {
         break;
+      }
+      if (p->s == FOL_AR_INT && m.c.d != 1) {
+        free(q);
+        return 0;
       }
       q->m[q->n++] = m;
     }

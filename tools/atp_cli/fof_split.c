@@ -2445,13 +2445,18 @@ static int fof_clausal_prepass_once(FolClause **cls, const u8 *ccnj, int ncl,
   if (kbo_w != NULL && kbo_p != NULL) {
     for (u32 i = 0; i < n_labels; i++) { kbo_w[i] = 1u; kbo_p[i] = i; }
     fof_symbol_precedence(cls, ccnj, ncl, cfg->sp, cfg->spb, kbo_p, n_labels);
-    fof_kbo_weights(cls, ncl, kws_mode, kbo_p, kbo_w, n_labels);
     if (n_tgt > 0u && cfg->tgt == 1u) {
       for (u32 i = 0; i < n_labels; i++) {
         kbo_p[i] += n_tgt;
       }
       for (u32 k = 0; k < n_tgt; k++) {
         kbo_p[tgt_lab[k]] = k;
+      }
+    }
+    fol_arith_order(kbo_p, n_labels);
+    fof_kbo_weights(cls, ncl, kws_mode, kbo_p, kbo_w, n_labels);
+    if (n_tgt > 0u && cfg->tgt == 1u) {
+      for (u32 k = 0; k < n_tgt; k++) {
         kbo_w[tgt_lab[k]] = 1u;
       }
     }
@@ -2560,6 +2565,7 @@ static int fof_clausal_prepass_once(FolClause **cls, const u8 *ccnj, int ncl,
       thvm_kbo_set_persist(0u);   // restore the safe per-call default
       thvm_lpo_set_persist(0u);
       cnf_set_wall_deadline(0.0);
+      fol_arith_order(NULL, 0u);
       free(kbo_w);
       free(kbo_p);
       cnf_free(s);
@@ -2719,6 +2725,7 @@ static int fof_clausal_prepass_once(FolClause **cls, const u8 *ccnj, int ncl,
   }
   int sat = st == ATP_QUEUE_EMPTY && fof_sat_claim(s, whole, steps, cli_wall_now() - t0);
   cnf_free(s);
+  fol_arith_order(NULL, 0u);
   free(kbo_w); free(kbo_p);
   HEAP_NEXT = heap_mark;
   if (st_out != NULL) *st_out = st;

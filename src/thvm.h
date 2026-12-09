@@ -2823,6 +2823,8 @@ fn void       fol_arith_reset(void);
 fn void       fol_arith_num(u32 lab, const FolArNum *x);
 fn void       fol_arith_op(u32 lab, int s, FolArOp op);
 fn void       fol_arith_set_hooks(const FolArHooks *hooks);
+fn void       fol_arith_order(u32 *prec, u32 n_labels);
+fn u8         fol_arith_pred(Term atom);
 fn u8         fol_arith_on(void);
 // The clause with interpreted subterms evaluated and decided literals
 // dropped, or NULL when nothing changes; *taut is set (and NULL
