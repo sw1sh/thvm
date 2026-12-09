@@ -109,7 +109,7 @@ Searches on single-operator axiomatizations such as those of the Sheffer stroke 
 
 ## Comparing with other provers
 
-The setting `"WaldmeisterProcess"` runs the Waldmeister program itself, when it is installed, and converts its proof to a [ProofObject](). Without the program, the result is a [Failure]() with the tag `"ExternalNoProof"`:
+The setting `"WaldmeisterProcess"` runs the Waldmeister program `wmcli` itself, found through the environment variable `WMCLI` or on the `PATH`, and converts its proof to a [ProofObject](). Without the program, it issues the message `TWaldmeisterProof::nowm` and returns a [Failure](); when the program finds no proof, the result is a [Failure]() with the tag `"ExternalNoProof"`:
 
 ```wl
 TFindProof["InverseOfInverse", "AbelianGroupAxioms", Method -> "WaldmeisterProcess", TimeConstraint -> 10]
