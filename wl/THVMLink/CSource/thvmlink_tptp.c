@@ -1228,6 +1228,28 @@ static const char *tptp_solve(const char *text, double deadline, TptpSolveOption
         return early;
       }
     }
+    // What is left of the wall: the plain encoding (reloaded after the
+    // higher-order phases) under the SInE superposition lanes, which the
+    // lists above lack.
+    if (cli_wall_now() < deadline && !embedded_abort_requested()) {
+      const char *early = NULL;
+      int loaded = !ho || tptp_load_phase(g_tptp_raw_pre, 1, 0, 0, 0, 0, no_rel, deadline,
+                                          &pre, &clauses, &goals, &count, &early);
+      if (loaded) {
+        if (ho) {
+          heap_base = HEAP_NEXT;
+          embedded_free(pre);
+        }
+        r = tptp_run_cfg_list(clauses, goals, count, FOF_SUP_VAMP_SINE,
+                              sizeof FOF_SUP_VAMP_SINE / sizeof FOF_SUP_VAMP_SINE[0],
+                              deadline - cli_wall_now(), deadline, options, heap_base);
+        if (r != 0) {
+          return tptp_status_from_r(r);
+        }
+      } else if (tptp_status_decided(early)) {
+        return early;
+      }
+    }
     return embedded_abort_requested() || cli_wall_now() >= deadline ? "Timeout" : "GaveUp";
   }
 

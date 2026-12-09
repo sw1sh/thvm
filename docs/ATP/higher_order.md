@@ -227,6 +227,9 @@ runs them as a phase of their own for a THF problem with a variable of
 function type, after the plain lanes and before the comprehension phase,
 and FindProof has them as the lane `thf-partial` (sup-vamp with
 `--thf-partial=2`, which exits at once on input without `thf(` records).
+Whatever wall the in-process phases leave goes to the plain encoding
+under the SInE superposition lanes (`FOF_SUP_VAMP_SINE` in
+`tools/atp_cli/fof_split.c`).
 
 ## Why it is sound
 
