@@ -1255,7 +1255,7 @@ static i32 cnf_add_clause_traced(CnfState *s, FolClause *c,
   // heap key cpri adds a large penalty to clauses with no conjecture
   // ancestry, so the (small) goal cone always pops first while the
   // FIFO age lane keeps axiom-side saturation fair.
-  u8 goal = 0u;
+  u8 goal = s->goal_next;
   if (parent_a != FOL_NO_PARENT && s->cgoal[parent_a]) goal = 1u;
   if (parent_b != FOL_NO_PARENT && s->cgoal[parent_b]) goal = 1u;
   u32 age = 0u;
@@ -2346,18 +2346,12 @@ static i32 cnf_store_new(CnfState *s, FolClause *c, FolInference rule,
     i32 sp = cnf_try_split(s, c, rule, parent_a, parent_b, goal_force, -1);
     if (sp >= 0) return sp;
   }
+  // The goal mark must be in place before the clause enters the heaps:
+  // lowering a stored key in place breaks the heap order, and a re-pushed
+  // twin cannot rise past its stale self.
+  s->goal_next = goal_force;
   i32 id = cnf_add_clause_traced(s, c, rule, parent_a, parent_b);
-  if (id >= 0 && goal_force && !s->cgoal[id]) {
-    s->cgoal[id] = 1u;
-    s->cpri[id]  = s->cweight[id];   // drop the non-goal penalty
-    // The heap entry was pushed with the penalized key; the goal key
-    // is only SMALLER, so correct it by re-pushing -- the stale
-    // duplicate is skipped via cpicked when it surfaces later.
-    cnf_pq_push(s, (u32)id);
-    if (s->age_depth || s->s2a_coeff > 0u) {
-      cnf_apq_push(s, (u32)id);
-    }
-  }
+  s->goal_next = 0u;
   return id;
 }
 

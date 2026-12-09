@@ -3161,6 +3161,7 @@ typedef struct {
   u8          fd_mode;       // forward demodulation: 0 all (default), 1 preordered, 2 off
   u8          bd_mode;       // backward demodulation: 0 all (default), 1 preordered, 2 off
   u8          fgj_on;        // forward ground joinability redundancy check (Vampire fgj=on)
+  u8          goal_next;     // the next traced add is conjecture-related (cnf_store_new)
   // Active unit positive equalities (the demod rule list): ids append
   // when such a clause moves to active; slots NULLed by backward
   // subsumption are skipped lazily.
