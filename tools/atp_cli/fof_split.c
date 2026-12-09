@@ -4533,6 +4533,7 @@ static int fof_choose_branch_positive(FolClause *cl, int c, const int *pos_src, 
 static void tp_fof_load(const char *text, FolClause ***clauses, u8 **goals, int *count) {
 #else
 static void fmb_lane(FolClause **cls, int ncl, const char *text);
+static void epr_lane(FolClause **cls, int ncl, const char *text);
 
 static void tp_fof_load(TpProblem *tp, const char *text) {
   thvm_init();
@@ -4853,6 +4854,8 @@ static void tp_fof_load(TpProblem *tp, const char *text) {
   thvm_heap_exhaust_jmp = g_tp_giveup_trap;
 }
 #else
+  // The epr lane (epr.c), its proofs citing the lineage just recorded.
+  epr_lane(cls, ncl, text);
   if (fof_sup_mode() > 0 && !g_fof_split_child) {
     fof_sup_lane(cls, ccnj, ncl, oe_sat);
   }

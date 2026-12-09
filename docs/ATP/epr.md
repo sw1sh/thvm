@@ -1,0 +1,109 @@
+# Effectively propositional problems: Inst-Gen and grounding to SAT
+
+A clause set is effectively propositional (EPR, the Bernays-Schoenfinkel
+class) when no function symbol of positive arity occurs: the Herbrand
+universe is the finite set of constants, so the problem is decidable by
+grounding. Superposition is not a decision procedure here and saturates
+slowly on the large hardware (HWV), planning (PLA) and software (SWV)
+problems of the class. The `epr` lane decides them by instantiation and a
+SAT solver instead, in the manner of iProver.
+
+The engine is `src/fol/instgen.c` (`fol_instgen()`); the lane around it,
+its proofs and its model check are `tools/atp_cli/epr.c`. Its tests are
+`bin/test_atp_epr` (`tests/atp/test_atp_epr.c`, problems in
+`tests/atp/data/epr/`).
+
+## The engine
+
+Two procedures share one clause store, one atom table (an atom's id is its
+variable in the CDCL solver of `src/cdcl/`) and one solver:
+
+* **Full grounding.** When the ground instances fit `EPR_GROUND_LITS`
+  literals (`THVM_ATP_EPR_GROUND` overrides), every clause enters the solver
+  instantiated over the constants. A satisfiable solve is then a Herbrand
+  model, an unsatisfiable one refutes the input.
+* **Inst-Gen** (Ganzinger and Korovin, "New Directions in Instantiation-Based
+  Theorem Proving", LICS 2003; Korovin, "iProver", IJCAR 2008). Each clause
+  enters as its ground abstraction, every variable mapped to one fresh
+  constant `bot`. While the abstraction is satisfiable, every clause selects
+  a literal true in the model, and two selected literals of opposite sign
+  whose atoms unify add their clauses' instances under the unifier. An
+  unsatisfiable abstraction refutes the input, since every clause is an
+  instance of an input clause. Between solves the model extends over the
+  atoms of the new instances while each has a true literal, so the solver
+  runs again only when an instance is false in the model. A round that adds
+  nothing saturates the set: the input is satisfiable, but the
+  abstraction's model is not a model of it, so the lane claims nothing from
+  a saturation.
+
+**Fact guards.** A fact predicate is one whose positive occurrences are all
+ground unit clauses (the `nextState(constB3, constB4)` and
+`succ(s0, s1)` tables of the HWV and SWV problems). The full grounding
+instantiates a clause only where its negative literals on fact predicates
+hold, joining those literals over the facts, and sizes the grounding the
+same way. Elsewhere the clause is true in the least interpretation of the
+fact predicates, which every model of the grounded part extends to. This
+cuts the groundings of HWV039-1 to HWV049-1 from about 6e6 literals to 2e5,
+and of HWV039-2 to HWV049-2 from 1.6e8 to 4.7e6.
+
+**Equality** between constants is axiomatized lazily. Reflexivity enters
+up front; an equation and its mirror are one atom, so symmetry needs no
+clause. The full grounding repairs each model the solver returns: an
+equation false between two constants of one class (the union of the true
+equations) gets the transitivity instances along a path of true equations,
+and two atoms of a predicate over the same classes with different values
+get the substitution instances from one to the other. The facts grow with
+the classes: an atom over the classes of a true fact atom becomes a fact,
+and the clauses it guards are grounded at it. Each repair adds a clause the
+model violates, so the loop ends; a model with no violation is a model of
+the axioms. Inst-Gen adds transitivity and the substitution clauses (one per
+predicate argument) when the set saturates without them. The n^3
+transitivity instances and the substitution instances over n constants are
+never all made.
+
+## Answers and proofs
+
+`Unsatisfiable` (or `Theorem`) comes with an unsatisfiable core of ground
+instances (a solve under one selector per clause, then deletion-based
+minimization within the wall). The proof prints:
+
+* each input clause of the core with its clausification lineage (the
+  front end's `c<k>` records), or as a `file()` leaf when it has none;
+* each equality axiom used as `inference(equality_axiom, [status(thm)],
+  [theory(equality)])`, valid in every model of equality;
+* each instance as `inference(instantiate, [status(thm)], [parent])`;
+* `$false` by `inference(sat_refutation, [status(thm)], [...])` from the
+  instances, which `tools/proof_check.c` checks by its propositional
+  route.
+
+A checked step cites at most `PC_MAX_PARENTS` (1024) records, so a larger
+core closes through `inference(conjunction, ...)` records of 1000 instances
+each, and `$false` cites those.
+
+`Satisfiable` (or `CounterSatisfiable`) comes only from the full grounding,
+and only once the model is checked against the problem as parsed (the
+records of `g_oe_form`, universally closed, the conjecture negated): the
+domain is the equality classes of the constants (`bot` left out unless it
+is the only constant), a predicate holds of a tuple of classes when its
+atom over them is true, and an atom the grounding never made is false.
+`fof_claim_refusal` refuses a claim the clausification cannot support
+(distinct objects, arithmetic). A record false in the model leaves the
+lane undecided.
+
+## Where it runs
+
+* **The CLI** (`bin/FindProof`): the `epr` lane (`--epr-slice=2`,
+  `THVM_ATP_EPR_SLICE=2`) runs both procedures alone over its wall on EPR
+  input and gives up at once on anything else.
+
+## What it does not decide
+
+* Satisfiable problems whose grounding exceeds the budget (the SYN8xx
+  problems, of predicates of arity 40 and more): Inst-Gen saturates some
+  of them, but a saturation is not a checked model.
+* Problems where Inst-Gen progresses slowly: the MSC015 problems (one
+  instance per round), and the SYN8xx and SYO58x refutations, whose rounds
+  take a third of a second to a second each. Superposition decides these.
+* Ground instances too hard for the solver within the wall: the
+  pigeonhole SYN914-1, and HWV077-1 and HWV083-1, whose first solve does
+  not end.

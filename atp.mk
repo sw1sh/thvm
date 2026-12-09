@@ -228,6 +228,7 @@ ATP_TESTS := \
   $(BIN)/test_atp_thf \
   $(BIN)/test_atp_proof_leaves \
   $(BIN)/test_atp_fmb \
+  $(BIN)/test_atp_epr \
   $(BIN)/test_atp_saturation \
   $(BIN)/test_atp_avatar \
   $(BIN)/test_bench_atp \
@@ -587,6 +588,14 @@ $(BIN)/test_atp_tff: tests/atp/test_atp_tff.c tools/thvm_atp_cli.c tools/proof_c
 # The finite model builder (tools/atp_cli/fmb.c): FindProof's models on
 # tests/atp/data/fmb/, over the FindProof TU like test_atp_tff.
 $(BIN)/test_atp_fmb: tests/atp/test_atp_fmb.c tools/thvm_atp_cli.c tools/proof_check.c $(wildcard tools/atp_cli/*.c tools/atp_cli/*.h) tests/atp/test_atp_wolfram_bench.c $(SRC) | $(BIN)
+	$(CC) $(CFLAGS) $(TEST_DEFINES) $(ATP_DEFINES) \
+	  -DTHVM_ATP_AC -DATP_MNF \
+	  -o $@ $< $(TEST_LDFLAGS)
+
+# Inst-Gen and grounding to SAT (src/fol/instgen.c, tools/atp_cli/epr.c):
+# the engine, and FindProof's epr lane on tests/atp/data/epr/ with its
+# proofs checked, over the FindProof TU like test_atp_fmb.
+$(BIN)/test_atp_epr: tests/atp/test_atp_epr.c tools/thvm_atp_cli.c tools/proof_check.c $(wildcard tools/atp_cli/*.c tools/atp_cli/*.h) tests/atp/test_atp_wolfram_bench.c $(SRC) | $(BIN)
 	$(CC) $(CFLAGS) $(TEST_DEFINES) $(ATP_DEFINES) \
 	  -DTHVM_ATP_AC -DATP_MNF \
 	  -o $@ $< $(TEST_LDFLAGS)

@@ -62,6 +62,10 @@ analysis.
   encoding (miniscoping, flattening, splitting, grounding), symmetry breaking,
   the budget, the check that makes a claim sound, and where it runs in the
   schedule.
+* [epr.md](epr.md): effectively propositional problems (no function
+  symbols): Inst-Gen and fact-guarded grounding to SAT, lazy equality
+  between constants, the core proofs and checked models, and where the lane
+  runs.
 * [saturation.md](saturation.md): when a saturation answers Satisfiable /
   CounterSatisfiable: the completeness argument for the clausal pre-pass
   and for the ifeq encoding of Horn sets, and the conditions the code
