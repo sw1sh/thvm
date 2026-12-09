@@ -92,7 +92,12 @@ inferences as Vampire 5.0.1 does (`src/fol/vgen.c`):
 
 - Numbers. A clause gets Vampire's number when it is built
   (`Kernel/Clause.cpp`), and the passive queues break their last tie by
-  it, so equal keys activate in Vampire's order.
+  it, so equal keys activate in Vampire's order. Vampire simplifies a
+  given's conclusions only after building them all, last first
+  (`SaturationAlgorithm::newClausesToUnprocessed`), so a conclusion that
+  forward simplification replaces is numbered after every conclusion of
+  its activation, in reverse order; the engine keeps the key
+  (activation, replaced, index) that orders clauses the same way.
 - Literal order. Activation reorders the given's literals as Vampire's
   selector leaves them, selected first; the given then enters the indices
   before its inferences run (`Saturation/SaturationAlgorithm.cpp`,
@@ -109,6 +114,15 @@ inferences as Vampire 5.0.1 does (`src/fol/vgen.c`):
   and an equation's sides are ordered as `TermSharing::argNormGt` orders
   them. Subsumption then matches an equation either way round, as
   Vampire's `MLMatcher` does.
+- Selection. Vampire's Discount loop simplifies a selected clause before
+  activating it (`Saturation/Discount.cpp`, `forwardSimplify`): forward
+  subsumption and subsumption resolution first, then one demodulation
+  step. A clause replaced there goes back to passive through the
+  unprocessed clauses, and that selection activates nothing; the engine
+  otherwise activates the replacement at once. A new conclusion, too,
+  meets subsumption before demodulation, so one an active clause subsumes
+  is deleted unrewritten. Every simplifying inference, not demodulation
+  alone, keeps its main premise's age (`Kernel/Inference.cpp`).
 
 `--fol-prc=1` (`THVM_FOL_PRC=1`) adds Vampire's partial redundancy check
 `prc=on` (`Shell/PartialRedundancyHandler.cpp`): when a positive unit
@@ -116,9 +130,11 @@ resolves a literal away, or a unit equation rewrites a clause into a
 smaller one, that instance of the clause is recorded, and later
 resolutions and superpositions on an instance of it are skipped.
 
-Three Vampire defaults the strategy strings leave implicit also shape the
-trace. Vampire 5 runs no backward demodulation unless `bd` is set
-(`--fol-bd=2`). Its demodulation of a positive unit at the top of a side
+Five Vampire defaults the strategy strings leave implicit also shape the
+trace. Vampire 5's symbol precedence is by frequency, rare symbols greatest
+(`sp=frequency`, `--fol-sp=1`). It runs no backward demodulation unless
+`bd` is set (`--fol-bd=2`), and no backward subsumption unless `bs` is
+(`--fol-bs=0`). Its demodulation of a positive unit at the top of a side
 is checked by encompassment (`drc=encompass`, `--fol-drc=1`): a clause of
 more than one literal is always redundant, a unit when the redex is a
 proper instance of the rule. `doe=on` (`--fol-doe=1`) demodulates
@@ -129,7 +145,12 @@ On BOO017-1 under its CASC strategy
 knobs activates Vampire's 372 clauses in Vampire's order and builds
 Vampire's 1,646 conclusions in Vampire's order; the traces part only
 after the empty clause, where Vampire still builds the rest of the last
-given's conclusions.
+given's conclusions. Across the 77 BOO problems run under the same
+strategy (`--fol-sp=1 --fol-bd=2 --fol-bs=0` and the four knobs), 19
+match Vampire's activations to the end (BOO003-1, BOO004-1, BOO006-1,
+BOO009-1, BOO011-1, BOO013-1 among them), and the matched activation
+prefixes add up to 14,513, from 779 under the earlier mapping of the
+strategy (`--fol-sp=3`, none of these knobs).
 
 ## What still separates the traces
 
@@ -155,3 +176,26 @@ behind it, is the list of what trace-level parity still needs:
   a predicate precedence, so fewer literals are maximal than in the
   engine, which changes what Spass selection 21 selects.
 - The set-of-support preload order (`sos=on`).
+- Under `THVM_FOL_VGEN`, what the engine still approximates:
+  - Term ages. `TermSharing::argNormGt` orders two non-variable sides by
+    the age of their shared terms; the engine keeps a registry of the
+    terms it has built, in its own order, so a disequality between two
+    fresh terms can come out reversed (BOO020-1).
+  - Replacement chains. A conclusion simplified in several steps takes
+    one number per step in Vampire, interleaved round by round with the
+    other conclusions' steps; the engine numbers it once, in the first
+    round.
+  - Variable numbers under `prc=on`. Vampire applies the unifier to a
+    recorded clause's variables in hash-map order before building a
+    superposition, which shifts the conclusion's variable numbers; the
+    engine applies them in variable order.
+  - Leaf order. A sorted leaf of Vampire's term indices orders the
+    entries of one clause by literal id, then by the term's address; the
+    engine orders them by literal position, then by term age, so two
+    partners in one clause can come back swapped (BOO019-1, BOO068-1).
+  - Forward simplification rounds. Vampire tries subsumption resolution
+    before demodulation and demodulates one step per round, deleting a
+    clause subsumed after any step; the engine runs subsumption first,
+    then demodulates to normal form, then subsumption resolution.
+  - The last activation. After the empty clause Vampire still builds the
+    rest of the given's conclusions; the engine stops.
