@@ -236,6 +236,60 @@ static void test_comprehension(void) {
   free(out);
 }
 
+// The higher-order Skolemization and the partial applications, with
+// THVM_ATP_THF_PARTIAL set: an existential the clausal form Skolemizes (in
+// an axiom, or under a negative position of the conjecture) becomes a
+// Skolem function applied to the variables of its scope, one of negative
+// polarity in an axiom stays, and each constant whose partial application
+// has a variable's type gets a symbol for it.
+static void test_partial(void) {
+  static const char *const k_has[] = {
+    "tff(ax, axiom, (! [X: $i] : r(X, thf_sk_1(X)))).\n",
+    "(? [Y: $i] : r(Y, X",
+    "tff(g, conjecture, ((! [X2: $i] : (p(thf_sk_2(X2)) & r(thf_sk_2(X2), X2))) => ",
+    "tff(thf_sk_1_pa0_def, axiom, (! [X",
+    "(app_i_i(thf_sk_1_pa0, X",
+    "r_pa1: $i > fn_i_o).\n",
+    "tff(p_pa0_def, axiom, (! [X",
+  };
+  static const char *const k_lacks[] = {"thf_sk_3"};
+  setenv("THVM_ATP_THF_PARTIAL", "1", 1);
+  char why[512];
+  char *out = encode("thf(r_type, type, r: $i > $i > $o). thf(p_type, type, p: $i > $o)."
+                     "thf(ax, axiom, ! [X: $i] : ? [Y: $i] : (r @ X @ Y))."
+                     "thf(neg, axiom, ! [X: $i] : ((? [Y: $i] : (r @ Y @ X)) => (p @ X)))."
+                     "thf(g, conjecture, (! [X: $i] : ? [Y: $i] : ((p @ Y) & (r @ Y @ X))) => "
+                     "? [F: $i > $i, P: $i > $o] : ! [X: $i] : ((r @ X @ (F @ X)) & (P @ X))).",
+                     why, sizeof why);
+  unsetenv("THVM_ATP_THF_PARTIAL");
+  if (out == NULL) {
+    check(0, "partial", why);
+    return;
+  }
+  for (size_t i = 0; i < sizeof k_has / sizeof k_has[0]; i++) {
+    char what[8192];
+    snprintf(what, sizeof what, "missing \"%s\" in:\n%s", k_has[i], out);
+    check(strstr(out, k_has[i]) != NULL, "partial", what);
+  }
+  for (size_t i = 0; i < sizeof k_lacks / sizeof k_lacks[0]; i++) {
+    char what[8192];
+    snprintf(what, sizeof what, "unwanted \"%s\" in:\n%s", k_lacks[i], out);
+    check(strstr(out, k_lacks[i]) == NULL, "partial", what);
+  }
+  free(out);
+  out = encode("thf(r_type, type, r: $i > $i > $o). thf(p_type, type, p: $i > $o)."
+               "thf(ax, axiom, ! [X: $i] : ? [Y: $i] : (r @ X @ Y))."
+               "thf(g, conjecture, ? [P: $i > $o] : ! [X: $i] : (P @ X)).", why, sizeof why);
+  if (out == NULL) {
+    check(0, "partial off", why);
+    return;
+  }
+  char what[8192];
+  snprintf(what, sizeof what, "Skolemized or partial without THVM_ATP_THF_PARTIAL:\n%s", out);
+  check(strstr(out, "thf_sk_") == NULL && strstr(out, "_pa0") == NULL, "partial off", what);
+  free(out);
+}
+
 // A definition is unfolded into the records that use it and dropped, and each
 // changed record cites it.
 static void test_unfold(void) {
@@ -245,7 +299,7 @@ static void test_unfold(void) {
                      "! [X: $i] : ((A @ X) => (B @ X))))."
                      "thf(t_type, type, t: ($i > $o) > $o)."
                      "thf(t_def, definition, t = (^ [A: $i > $o] : (s @ A @ A)))."
-                     "thf(g, conjecture, ! [P: $i > $o] : (t @ P)).",
+                     "thf(g, conjecture, ? [P: $i > $o] : (t @ P)).",
                      why, sizeof why);
   if (out == NULL) {
     check(0, "unfold", why);
@@ -253,7 +307,7 @@ static void test_unfold(void) {
   }
   char what[8192];
   snprintf(what, sizeof what, "not unfolded:\n%s", out);
-  check(strstr(out, "tff(g, conjecture, (! [P: fn_i_o] : (! [X") != NULL &&
+  check(strstr(out, "tff(g, conjecture, (? [P: fn_i_o] : (! [X") != NULL &&
             strstr(out, "(app_i_o(P, X") != NULL,
         "unfold", what);
   check(strstr(out, "s_def") == NULL && strstr(out, "t_def") == NULL && strstr(out, "s:") == NULL &&
@@ -301,8 +355,14 @@ static char g_run_out[32768];
 
 // FindProof's SZS status for path (a direct run in a forked child, its
 // standard output in g_run_out), or "" when it prints none.
-static void run_status(const char *path, int wall, int proof, const char *comp, char *status,
-                       size_t cap) {
+// The flags of the sup-vamp and thf-partial lanes (main.c SCHEDULE): a
+// lane re-executes FindProof, which this test cannot, so a case passes the
+// lane's flags instead.
+#define SUP_VAMP    "--fof-sup=1 --fof-sup-only=vamp"
+#define THF_PARTIAL SUP_VAMP " --thf-partial=1"
+
+static void run_status(const char *path, int wall, int proof, const char *comp,
+                       const char *flags, char *status, size_t cap) {
   status[0] = '\0';
   g_run_out[0] = '\0';
   int fd[2];
@@ -325,10 +385,18 @@ static void run_status(const char *path, int wall, int proof, const char *comp, 
     } else {
       unsetenv("THVM_ATP_THF_COMPREHENSION");
     }
+    unsetenv("THVM_ATP_THF_PARTIAL");
     char wallarg[32];
     snprintf(wallarg, sizeof wallarg, "--wall=%d", wall);
-    char *argv[6] = {(char *)"FindProof", (char *)"--szs", wallarg};
+    char flagbuf[256];
+    char *argv[16] = {(char *)"FindProof", (char *)"--szs", wallarg};
     int argc = 3;
+    if (flags != NULL) {
+      snprintf(flagbuf, sizeof flagbuf, "%s", flags);
+      for (char *tok = strtok(flagbuf, " "); tok != NULL && argc < 12; tok = strtok(NULL, " ")) {
+        argv[argc++] = tok;
+      }
+    }
     if (proof) {
       argv[argc++] = (char *)"--proof";
     }
@@ -366,34 +434,45 @@ static void run_status(const char *path, int wall, int proof, const char *comp, 
 }
 
 typedef struct {
-  const char *file;   // under tests/atp/data/thf/
-  const char *want;   // NULL: neither Theorem nor a model claim
-  const char *comp;   // THVM_ATP_THF_COMPREHENSION, or NULL for unset
+  const char *file;     // under tests/atp/data/thf/
+  const char *want;     // NULL: neither Theorem nor a model claim
+  const char *comp;     // THVM_ATP_THF_COMPREHENSION, or NULL for unset
+  const char *flags;    // FindProof flags, or NULL for the default run
 } RunCase;
 
 static const RunCase k_runs[] = {
-  {"apply_var.p", "Theorem", NULL},
-  {"lambda_lift.p", "Theorem", NULL},
-  {"funext.p", "Theorem", NULL},
-  {"definition.p", "Theorem", NULL},
-  {"bool_term.p", "Theorem", NULL},
-  {"conn_term.p", "Theorem", NULL},
-  {"bools_differ.p", NULL, NULL},
-  {"lift_free_var.p", NULL, NULL},
-  {"choice.p", "Theorem", NULL},
-  {"choice_empty.p", NULL, NULL},
-  {"description.p", "Theorem", NULL},
-  {"description_multiple.p", NULL, NULL},
-  {"poly_description.p", "Theorem", NULL},
-  {"poly_th1.p", "Theorem", NULL},
-  {"poly_constructor.p", "Theorem", NULL},
-  {"poly_general_false.p", NULL, NULL},
-  {"poly_axioms.p", "Unsatisfiable", NULL},
-  {"comp_k.p", "GaveUp", "0"},
-  {"comp_k.p", "Theorem", "1"},
-  {"comp_leibniz.p", "Theorem", "1"},
-  {"bools_differ.p", NULL, "1"},
-  {"lift_free_var.p", NULL, "1"},
+  {"apply_var.p", "Theorem", NULL, NULL},
+  {"lambda_lift.p", "Theorem", NULL, NULL},
+  {"funext.p", "Theorem", NULL, NULL},
+  {"definition.p", "Theorem", NULL, NULL},
+  {"bool_term.p", "Theorem", NULL, NULL},
+  {"conn_term.p", "Theorem", NULL, NULL},
+  {"bools_differ.p", NULL, NULL, NULL},
+  {"lift_free_var.p", NULL, NULL, NULL},
+  {"choice.p", "Theorem", NULL, NULL},
+  {"choice_empty.p", NULL, NULL, NULL},
+  {"description.p", "Theorem", NULL, NULL},
+  {"description_multiple.p", NULL, NULL, NULL},
+  {"poly_description.p", "Theorem", NULL, NULL},
+  {"poly_th1.p", "Theorem", NULL, NULL},
+  {"poly_constructor.p", "Theorem", NULL, NULL},
+  {"poly_general_false.p", NULL, NULL, NULL},
+  {"poly_axioms.p", "Unsatisfiable", NULL, NULL},
+  {"comp_k.p", "GaveUp", "0", NULL},
+  {"comp_k.p", "Theorem", "1", NULL},
+  {"comp_leibniz.p", "Theorem", "1", NULL},
+  {"bools_differ.p", NULL, "1", NULL},
+  {"lift_free_var.p", NULL, "1", NULL},
+  {"ho_skolem.p", "GaveUp", NULL, SUP_VAMP},
+  {"ho_skolem.p", "Theorem", NULL, THF_PARTIAL},
+  {"ho_skolem_false.p", NULL, NULL, THF_PARTIAL},
+  {"partial_app.p", "GaveUp", NULL, SUP_VAMP},
+  {"partial_app.p", "Theorem", NULL, THF_PARTIAL},
+  {"partial_false.p", NULL, NULL, THF_PARTIAL},
+  {"bools_differ.p", NULL, NULL, THF_PARTIAL},
+  {"lift_free_var.p", NULL, NULL, THF_PARTIAL},
+  {"choice_empty.p", NULL, NULL, THF_PARTIAL},
+  {"poly_general_false.p", NULL, NULL, THF_PARTIAL},
 };
 
 static void data_path(const char *file, char *path, size_t cap) {
@@ -409,9 +488,9 @@ static void test_runs(void) {
     char path[1024];
     data_path(c->file, path, sizeof path);
     char status[64];
-    run_status(path, 20, 0, c->comp, status, sizeof status);
-    printf("  %-20s %-4s %s\n", c->file, c->comp != NULL ? c->comp : "-",
-           status[0] != '\0' ? status : "(no status)");
+    run_status(path, 20, 0, c->comp, c->flags, status, sizeof status);
+    printf("  %-20s %-4s %-48s %s\n", c->file, c->comp != NULL ? c->comp : "-",
+           c->flags != NULL ? c->flags : "-", status[0] != '\0' ? status : "(no status)");
     char what[200];
     if (c->want != NULL) {
       snprintf(what, sizeof what, "status %s, want %s", status, c->want);
@@ -431,19 +510,24 @@ static void test_proof_leaves(void) {
   static const struct {
     const char *file;
     const char *want[2];
+    const char *flags;
   } k_leaves[] = {
     {"lambda_lift.p", {"lambda_lift.p', at_c_def)).",
-                       "introduced(definition, [new_symbols(definition, [lam1])]))."}},
-    {"funext.p", {"funext.p', f_is_g)).", "introduced(theory_axiom, []))."}},
-    {"definition.p", {"definition.p', goal), [definition_unfolding([subset_def])]).", NULL}},
-    {"choice.p", {"choice.p', p_a)).", "introduced(axiom_of_choice, [new_symbols(axiom_of_choice, ["}},
-    {"description.p", {"description.p', unique)).", "introduced(axiom_of_choice, [new_symbols(axiom_of_choice, [thf_description_"}},
+                       "introduced(definition, [new_symbols(definition, [lam1])]))."}, NULL},
+    {"funext.p", {"funext.p', f_is_g)).", "introduced(theory_axiom, []))."}, NULL},
+    {"definition.p",
+     {"definition.p', goal), [definition_unfolding([subset_def]), new_symbols(skolem, [thf_csk_1, thf_csk_2, thf_csk_3])]).", NULL},
+     NULL},
+    {"choice.p", {"choice.p', p_a)).", "introduced(axiom_of_choice, [new_symbols(axiom_of_choice, ["}, NULL},
+    {"description.p", {"description.p', unique)).", "introduced(axiom_of_choice, [new_symbols(axiom_of_choice, [thf_description_"}, NULL},
+    {"ho_skolem.p", {"ho_skolem.p', goal), [new_symbols(skolem, [thf_sk_1])]).",
+                     "introduced(definition, [new_symbols(definition, [thf_sk_1_pa0])]))."}, THF_PARTIAL},
   };
   for (size_t i = 0; i < sizeof k_leaves / sizeof k_leaves[0]; i++) {
     char path[1024];
     data_path(k_leaves[i].file, path, sizeof path);
     char status[64];
-    run_status(path, 20, 1, NULL, status, sizeof status);
+    run_status(path, 20, 1, NULL, k_leaves[i].flags, status, sizeof status);
     for (int j = 0; j < 2 && k_leaves[i].want[j] != NULL; j++) {
       char what[33000];
       snprintf(what, sizeof what, "no leaf ending \"%s\" (status %s):\n%s", k_leaves[i].want[j],
@@ -481,6 +565,7 @@ int main(int argc, char **argv) {
   }
   test_encode();
   test_comprehension();
+  test_partial();
   test_unfold();
   test_unfold_too_large();
   test_runs();

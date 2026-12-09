@@ -78,6 +78,7 @@ static void tptp_reset(void) {
   g_tff_sort_guards = 0;
   g_fof_nm_override = -1;
   g_thf_comprehension = 0;
+  g_thf_partial = 0;
   g_thf_has_ho_var = 0;
   tff_native_reset();
   g_tv_cert = NULL;
@@ -377,6 +378,8 @@ static const char *tptp_status_from_r(int r) {
   return NULL;
 }
 
+// thf_comp: bit 0 adds the THF comprehension constants, bit 1 the
+// higher-order Skolem functions and partial applications (thf_encode.c).
 static int tptp_load_phase_nm(const char *raw_pre, int is_thf, int is_tff,
                               int tfa_axioms, int tff_guards, int thf_comp,
                               int nm_override, FofRelevance relevance, double deadline,
@@ -392,7 +395,8 @@ static int tptp_load_phase_nm(const char *raw_pre, int is_thf, int is_tff,
   g_embedded_cnf_abort = embedded_abort_requested;
   g_tfa_axiom_mode = tfa_axioms;
   g_tff_sort_guards = tff_guards;
-  g_thf_comprehension = thf_comp;
+  g_thf_comprehension = thf_comp & 1;
+  g_thf_partial = (thf_comp >> 1) & 1;
   g_fof_nm_override = nm_override;
   *early_out = NULL;
   char *pre = embedded_strdup(raw_pre);
@@ -686,6 +690,7 @@ static const char *tptp_solve(const char *text, double deadline, TptpSolveOption
   g_tfa_axiom_mode = (int)options.tfa_axioms;
   g_tff_sort_guards = (int)options.tff_guards;
   g_thf_comprehension = (int)options.thf_comp;
+  g_thf_partial = 0;
   g_fof_nm_override = options.naming_threshold;
   tv_emb_memo_reset(fmin(2.0, fmax(0.2, 0.16 * (deadline - cli_wall_now()))));
   if (is_thf) {
@@ -1179,9 +1184,31 @@ static const char *tptp_solve(const char *text, double deadline, TptpSolveOption
         return st;
       }
     }
-    if (g_thf_has_ho_var && g_tptp_raw_pre != NULL && cli_wall_now() < deadline && !embedded_abort_requested()) {
+    // A variable of function type: the encoding with higher-order Skolem
+    // functions and partial applications as terms (thf_encode.c th_hosk,
+    // th_put_partials), then with the comprehension constants.
+    int ho = g_thf_has_ho_var && g_tptp_raw_pre != NULL;
+    FofRelevance no_rel = {0};
+    if (ho && cli_wall_now() < deadline && !embedded_abort_requested()) {
       const char *early = NULL;
-      FofRelevance no_rel = {0};
+      if (tptp_load_phase(g_tptp_raw_pre, 1, 0, 0, 0, 2, no_rel, deadline,
+                          &pre, &clauses, &goals, &count, &early)) {
+        heap_base = HEAP_NEXT;
+        embedded_free(pre);
+        if (g_thf_npartial > 0) {
+          r = tptp_run_cfg_list(clauses, goals, count, FOF_SUP_VAMP,
+                                sizeof FOF_SUP_VAMP / sizeof FOF_SUP_VAMP[0],
+                                0.10 * wall, deadline, options, heap_base);
+          if (r != 0) {
+            return tptp_status_from_r(r);
+          }
+        }
+      } else if (tptp_status_decided(early)) {
+        return early;
+      }
+    }
+    if (ho && cli_wall_now() < deadline && !embedded_abort_requested()) {
+      const char *early = NULL;
       if (tptp_load_phase(g_tptp_raw_pre, 1, 0, 0, 0, 1, no_rel, deadline,
                           &pre, &clauses, &goals, &count, &early)) {
         heap_base = HEAP_NEXT;

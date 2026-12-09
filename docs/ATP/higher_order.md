@@ -194,6 +194,40 @@ everywhere gained 6 problems and lost 5 (proofs of 0.1 s among them). So they ra
 `thf(` records), with two slices of the one-core sequence (`SEQ_REST`, 1 s
 and 4 s at a 120 s wall), while every other lane runs the plain encoding.
 
+### Higher-order Skolem functions and partial applications (`THVM_ATP_THF_PARTIAL`)
+
+Clausal form makes a Skolem function a first-order symbol, and the encoding
+gives a constant that is always applied the arity of its fewest arguments,
+so neither is a value of a function sort. A witness built from them is out
+of reach: `(! [X] : ? [Y] : (r @ X @ Y)) => ? [F: $i > $i] : ! [X] :
+(r @ X @ (F @ X))` (SYN996^1, `ho_skolem.p`) needs `F :=` the Skolem
+function of the antecedent, and a predicate variable that must be `q`
+(`partial_app.p`) needs `q` as a value of `fn_i_o`. With the option on, two
+steps run before the arities are computed:
+
+1. Higher-order Skolemization (`th_hosk`). An existential that clausal form
+   would Skolemize (a `?` at positive polarity or a `!` at negative
+   polarity, the conjecture counted negated) becomes a fresh constant
+   `thf_sk_N` applied to the variables of its scope that occur in its body,
+   when that constant or one of its partial applications has the type of a
+   variable bound somewhere in the problem. The record's proof leaf adds
+   `[new_symbols(skolem, [thf_sk_N])]` to its `file()` source.
+2. Partial applications (`th_put_partials`). A constant `c` of arity `m`
+   (the Skolem functions and lifted lambda terms included) whose application
+   to `k < m` arguments has the type of a bound variable gets the symbol
+   `c_pak` of arity `k`, defined by
+   `! [X1, ..., Xm] : (c_pak(X1, ..., Xk) @ ... @ Xm = c(X1, ..., Xm))` (an
+   equivalence at result type `$o`) and cited as `introduced(definition,
+   ...)`; at most 256 of them.
+
+The new symbols and axioms slow the search where no witness needs them
+(turned on for every lane, they cost SEU674^1 its 6 s proof at a 15 s
+wall). So the in-process portfolio (`wl/THVMLink/CSource/thvmlink_tptp.c`)
+runs them as a phase of their own for a THF problem with a variable of
+function type, after the plain lanes and before the comprehension phase,
+and FindProof has them as the lane `thf-partial` (sup-vamp with
+`--thf-partial=2`, which exits at once on input without `thf(` records).
+
 ## Why it is sound
 
 TPTP's THF semantics is Henkin semantics with extensionality. Take a Henkin
@@ -222,6 +256,15 @@ keeps a model:
    functions.
 7. For each choice type, interpret the fresh function by that type's
    choice operator in the TH0 model. Its witness axiom then holds.
+8. Interpret a higher-order Skolem function `thf_sk_N`, for the
+   existential `? [Y] : P` with scope variables `Xs`, as the denotation of
+   `^ [Xs] : (@+ [Y] : P)`: it is in the domain because `M` denotes every
+   lambda term over its choice operators, and it picks a witness wherever
+   one exists, so the Skolemized record keeps its truth value. This step
+   needs choice, which TPTP's THF semantics has (SYN996^1 is rated Theorem,
+   and CounterSatisfiable without choice).
+9. Interpret a partial application `c_pak(X1, ..., Xk)` as the denotation
+   of `c @ X1 @ ... @ Xk`; its definition then holds by application.
 
 So `M` gives a model of the TF0 encoding, in which `$o` is two-valued as
 FOOL requires, and the typed translation of
@@ -266,7 +309,12 @@ including a false type-universal conjecture with a fact at one type; and
 two theorems whose witness the problem does not hold
 (`comp_k.p`, `comp_leibniz.p`), which give up without the comprehension
 constants and are proved with them, while the false conjectures stay
-unproved with them too.
+unproved with them too; likewise two theorems whose witness is a Skolem
+function or a partial application (`ho_skolem.p`, `partial_app.p`), which
+give up without `THVM_ATP_THF_PARTIAL` and are proved with it, and two
+false conjectures that the new symbols must not prove (`ho_skolem_false.p`:
+the antecedent's Skolem function, with its arguments swapped, is no
+witness; `partial_false.p`).
 
 ## Results
 
