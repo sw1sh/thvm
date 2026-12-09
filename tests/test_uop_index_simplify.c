@@ -1419,6 +1419,16 @@ int main(void) {
     Term vac = uop_int_binary(UOP_IADD, uop_int_binary(UOP_IADD, vm, uop_iconst(1073741824)), uop_iconst(1073741824));
     CHECK_EQ(ieval_mismatches(vac, ref_add_const_fold, 1, 7), 0);
     CHECK_EQ(ieval_bad, 0);
+
+    // C leaves a shift by a count outside [0, 31] undefined, on the host that
+    // folds two constants as on the device: such a shift stays a node.
+    TEST_BEGIN("verified/shift-fold-count-in-range");
+    CHECK_EQ(term_ext(uop_int_binary(UOP_ISHR, uop_iconst(5), uop_iconst(32))), UOP_ISHR);
+    CHECK_EQ(term_ext(uop_int_binary(UOP_ISHR, uop_iconst(5), uop_iconst(-1))), UOP_ISHR);
+    CHECK_EQ(term_ext(uop_int_binary(UOP_ISHL, uop_iconst(5), uop_iconst(32))), UOP_ISHL);
+    i64 shv;
+    CHECK(uop_iconst_value(uop_int_binary(UOP_ISHR, uop_iconst(-8), one), &shv) && shv == -4);
+    CHECK(uop_iconst_value(uop_int_binary(UOP_ISHL, uop_iconst(3), uop_iconst(31)), &shv) && shv == INT32_MIN);
   }
 
   // === The certificate (src/uop/cert.c): each rewrite is a step naming its rule ===

@@ -548,8 +548,12 @@ fn Term uop_simplify_int_binary(u32 opcode, Term a, Term b) {
       case UOP_IAND: return uop_rule("th.fold.and", uop_iconst(av & bv));
       case UOP_IOR:  return uop_rule("th.fold.or", uop_iconst(av | bv));
       case UOP_IXOR: return uop_rule("th.fold.xor", uop_iconst(av ^ bv));
-      case UOP_ISHR: return uop_rule("th.fold.shr", uop_iconst((i64)((i32)av >> (i32)bv)));
-      case UOP_ISHL: return uop_rule("th.fold.shl", uop_iconst((i64)(i32)((u32)(i32)av << (i32)bv)));
+      case UOP_ISHR:
+        if (bv < 0 || bv > 31) return 0;
+        return uop_rule("th.fold.shr", uop_iconst((i64)((i32)av >> (i32)bv)));
+      case UOP_ISHL:
+        if (bv < 0 || bv > 31) return 0;
+        return uop_rule("th.fold.shl", uop_iconst((i64)(i32)((u32)(i32)av << (i32)bv)));
       default: break;
     }
   }
