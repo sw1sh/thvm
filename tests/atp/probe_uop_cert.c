@@ -161,7 +161,7 @@ int main(int argc, char **argv) {
   ok &= conv("conv2d-depthwise", (Conv){2, 3, 6, 5, 3, 3, 2, 3, {2, 1}, {1, 1}, {1, 1, 0, 0}});
   {
     u32 xd[4] = {1, 4, 4, 5}, wd[4] = {4, 3, 3, 3}, s[2] = {2, 2}, d[2] = {1, 1}, op[2] = {1, 1};
-    i32 p[2] = {1, 1};
+    i32 p[4] = {1, 1, 1, 1};
     Tensor none = {0};
     ok &= realized("conv_transpose2d", nn_conv_transpose2d(leaf(4, xd), leaf(4, wd), none, 2, s, d, p, op));
   }
