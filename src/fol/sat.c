@@ -8408,7 +8408,10 @@ static u8 cnf_parked_redundant(const CnfState *s, u32 id) {
 // needs ran and every deletion was a redundancy: a KBO attached (total
 // on ground terms), a selection that picks negative literals only (or
 // none), no incomplete restriction (SOS, disabled binary resolution,
-// reversed polarity, LRS drop, or lost clause).  Under AVATAR, the final
+// reversed polarity, LRS drop, or lost clause), and the literal ordering
+// the theorem is proved for: not Vampire's (vq_on), which puts a negative
+// literal below its complement and compares equations blind to their
+// signs.  Under AVATAR, the final
 // guard model must additionally satisfy every recorded split and
 // refutation clause with no unknown CDCL solve, no missing TRUE component,
 // no active clause left parked, and every live active clause processed,
@@ -8438,7 +8441,7 @@ fn u8 cnf_saturation_complete(const CnfState *s) {
       s->cnf_select != CNF_SELECT_VAMP_2) {
     return 0u;
   }
-  if (s->sos_on || s->no_br || s->rev_pol || s->lrs_dropped != 0u) {
+  if (s->sos_on || s->no_br || s->rev_pol || s->lrs_dropped != 0u || s->vq_on) {
     return 0u;
   }
   if (!s->avatar_on) {
