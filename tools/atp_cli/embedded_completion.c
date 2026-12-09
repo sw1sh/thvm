@@ -141,13 +141,35 @@ static struct {
   char *curried_proof;
   size_t proof_len;
   long long rss_base;
+  u64 heap_meter_cells;
   u32 polls;
   int exhausted;
 } g_tptp_completion;
 
+// Process RSS less the resident pages of the embedded heap's first
+// heap_meter_cells cells: the mapping bounds the heap, so the lane's RSS
+// guard bounds the growth outside it (indexes, queues, trace arrays).
+static long long tptp_completion_rss(void) {
+  long long rss = thvm_atp_live_rss_bytes();
+#ifndef _WIN32
+  long pg = sysconf(_SC_PAGESIZE);
+  size_t np = pg > 0 ? (size_t)(g_tptp_completion.heap_meter_cells * sizeof(Term) / (u64)pg) : 0u;
+  unsigned char *vec = np > 0u ? malloc(np) : NULL;
+  if (rss > 0 && vec != NULL && mincore((void *)HEAP, np * (size_t)pg, (void *)vec) == 0) {
+    size_t res = 0;
+    for (size_t i = 0; i < np; i++) {
+      res += vec[i] & 1u;
+    }
+    rss -= (long long)res * pg;
+  }
+  free(vec);
+#endif
+  return rss;
+}
+
 static int tptp_completion_poll(void) {
   if ((g_tptp_completion.polls++ & 0x3ffu) == 0u && g_tptp_completion.rss_base > 0) {
-    long long rss = thvm_atp_live_rss_bytes();
+    long long rss = tptp_completion_rss();
     // Proof-only trace entries (past the default cap) do not count, as in
     // the engine's own guard.
     if (g_tptp_completion.state != NULL) {
@@ -375,7 +397,7 @@ static const char *tptp_ueq_run_lane_inner(int pure_ueq, FolClause **clauses,
     .precedence = pr->precedence,
     .n_labels = pr->n_syms + PR_LABEL_BASE,
   };
-  g_tptp_completion.rss_base = thvm_atp_live_rss_bytes();
+  g_tptp_completion.rss_base = tptp_completion_rss();
   thvm_atp_abort_hook = tptp_completion_poll;
   u32 max_steps = lane->steps > 0u ? lane->steps : 500000u;
   AtpState *state = thvm_atp_init(ordering, max_steps);
@@ -483,7 +505,9 @@ static const char *tptp_ueq_run_lane_inner(int pure_ueq, FolClause **clauses,
     thvm_atp_set_use_lrs(state, 1u);
   }
   thvm_atp_set_max_cp_queue(state, TP_COMPLETION_QUEUE_CAP);
-  if (g_embedded_heap_cells > 0u) {
+  // Without a collector the lane's allocations fill the embedded heap: a
+  // budget ends the run first (tptp_ueq_run_lane collects when it can).
+  if (g_embedded_heap_cells > 0u && !gc_enabled()) {
     thvm_atp_set_max_alloc(state, (g_embedded_heap_cells * 3u) / 4u);
   }
   double remaining = deadline - cli_wall_now();
@@ -617,6 +641,14 @@ static const char *tptp_ueq_run_lane(int pure_ueq, FolClause **clauses,
                                      const u8 *conj, int count,
                                      double deadline, const TptpUeqLane *lane) {
   u64 heap_base = HEAP_NEXT;
+  // The lane collects the embedded heap past heap_base, as FindProof's
+  // engine collects its own: its run is bounded by its live set, not by
+  // everything it allocates.
+  GcLane gc_lane = {0};
+  volatile int lane_gc = gc_embedded_lane_begin(heap_base, g_embedded_heap_cells, &gc_lane);
+  // The lane's permanent tail holds proof-only trace entries, which the
+  // guard discounts through trace_x_bytes instead.
+  g_tptp_completion.heap_meter_cells = lane_gc ? gc_lane.perm_lo : g_embedded_heap_cells;
   jmp_buf *saved_giveup = g_tp_giveup_trap;
   jmp_buf *saved_exhaust = thvm_heap_exhaust_jmp;
   double saved_fe = g_cli_fe_deadline;
@@ -632,6 +664,9 @@ static const char *tptp_ueq_run_lane(int pure_ueq, FolClause **clauses,
           thvm_heap_exhausted || g_tptp_completion.exhausted ? "ResourceOut" : "GaveUp";
   }
   tptp_completion_reset();
+  if (lane_gc) {
+    gc_embedded_lane_end(&gc_lane);
+  }
   HEAP_NEXT = heap_base;
   thvm_heap_exhausted = 0;
   g_tp_giveup_trap = saved_giveup;

@@ -6,7 +6,9 @@
 #   encompass GRP752-1: a lane records the trace past the default cap, as
 #     FindProof --proof does;
 #   unfold-tgt-bd GRP727-1: a lane records each definition's trace id, which
-#     the proof's fold steps cite.
+#     the proof's fold steps cite;
+#   unfold-tgt-bd GRP729-1: a lane collects its part of the embedded heap
+#     instead of stopping at an allocation budget.
 # And a lane stops at its wall: twee-raw on LAT086-1 spends seconds of one
 # step treating the critical pairs of large overlaps, and ran 4 s past a
 # 2 s wall when only the step polled the deadline.
@@ -46,6 +48,7 @@ while read -r lane prob why; do
 done <<'EOF'
 encompass GRP752-1 trace past the default cap
 unfold-tgt-bd GRP727-1 definition trace ids
+unfold-tgt-bd GRP729-1 lane heap collection
 EOF
 
 # The lane's own time (THVM_ATP_VERBOSE), so the process start-up is not

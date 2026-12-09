@@ -214,3 +214,12 @@ TPTP=<TPTP root> bin/tptp_inproc --wall=15 --proof Problems/PUZ/PUZ001+1.p
 `--ueq-lane=NAME` runs one step of the pure UEQ portfolio alone with the whole wall (a completion
 lane of `UEQ_STEPS`, `fmb`, or a clausal configuration of `TPTP_UEQ_CLAUSAL`), to time the lanes
 one by one.
+
+The solver runs on its own heap of 2^26 cells. A completion lane
+(`tools/atp_cli/embedded_completion.c`) collects the cells past what the solver built before it as
+FindProof's engine collects its heap: they become two semi-spaces for `thvm_atp_gc_collect`, with
+an eighth on top as a permanent tail for the proof-only trace (`gc_embedded_lane_begin`,
+`src/heap/collect.c`). So a lane runs as long as its live set fits, records the trace to the cap
+FindProof `--proof` uses, and its RSS guard (512 MB of growth) bounds the memory outside the heap,
+whose mapping bounds the rest. `tests/atp/atp_inproc_lanes.sh` checks the proofs of lanes that
+once lost them.
