@@ -57,6 +57,7 @@ struct ThTy {
   const char *sort;   // its TF0 sort, given at emission
   const char *app;    // a function type's application symbol, given at emission
   int used;           // the sort occurs in the translation
+  int quant;          // a variable of the problem has this type (thf_encode.c)
   struct ThConst *choice;
   struct ThConst *description;
 };
@@ -100,9 +101,10 @@ typedef struct ThRec {
   const char *tag;
   const char *origin;
   const char *role;
-  int noted;
   int conj;
-  int drop;           // a definition unfolded everywhere (thf_encode.c)
+  int drop;             // a definition unfolded everywhere (thf_encode.c)
+  const char *unfolded; // the definitions it took, for its citation (thf_encode.c)
+  const char *skolems;  // its higher-order Skolem symbols, for its citation
   ThTm *f;
 } ThRec;
 

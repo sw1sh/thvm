@@ -84,6 +84,8 @@ static void tptp_reset(void) {
   g_tff_sort_guards = 0;
   g_fof_nm_override = -1;
   g_thf_comprehension = 0;
+  g_thf_partial = 0;
+  g_thf_abstractions = 0;
   g_thf_has_ho_var = 0;
   tff_native_reset();
   g_tv_cert = NULL;
@@ -403,6 +405,9 @@ static const char *tptp_status_from_r(int r) {
   return NULL;
 }
 
+// thf_comp: bit 0 adds the THF comprehension constants, bit 1 the
+// higher-order Skolem functions and partial applications, bit 2 the
+// abstractions of the conjecture's formulas (thf_encode.c).
 static int tptp_load_phase_nm(const char *raw_pre, int is_thf, int is_tff,
                               int tfa_axioms, int tff_guards, int thf_comp,
                               int nm_override, FofRelevance relevance, double deadline,
@@ -418,7 +423,9 @@ static int tptp_load_phase_nm(const char *raw_pre, int is_thf, int is_tff,
   g_embedded_cnf_abort = embedded_abort_requested;
   g_tfa_axiom_mode = tfa_axioms;
   g_tff_sort_guards = tff_guards;
-  g_thf_comprehension = thf_comp;
+  g_thf_comprehension = thf_comp & 1;
+  g_thf_partial = (thf_comp >> 1) & 1;
+  g_thf_abstractions = (thf_comp >> 2) & 1;
   g_fof_nm_override = nm_override;
   *early_out = NULL;
   char *pre = embedded_strdup(raw_pre);
@@ -756,6 +763,8 @@ static const char *tptp_solve(const char *text, double deadline, TptpSolveOption
   g_tfa_axiom_mode = (int)options.tfa_axioms;
   g_tff_sort_guards = (int)options.tff_guards;
   g_thf_comprehension = (int)options.thf_comp;
+  g_thf_partial = 0;
+  g_thf_abstractions = 0;
   g_fof_nm_override = options.naming_threshold;
   tv_emb_memo_reset(fmin(2.0, fmax(0.2, 0.16 * (deadline - cli_wall_now()))));
   if (is_thf) {
@@ -1297,11 +1306,17 @@ static const char *tptp_solve(const char *text, double deadline, TptpSolveOption
     if (r != 0) {
       return tptp_status_from_r(r);
     }
-    r = tptp_run_cfg_list(clauses, goals, count, FOF_SUP_SCHEDULE,
-                          sizeof FOF_SUP_SCHEDULE / sizeof FOF_SUP_SCHEDULE[0],
-                          0.06 * wall, deadline, options, heap_base);
-    if (r != 0) {
-      return tptp_status_from_r(r);
+    // A variable of function type and abstractions of the conjecture's
+    // formulas: the superposition lanes run on that encoding below instead.
+    int ho = g_thf_has_ho_var && g_tptp_raw_pre != NULL;
+    int abs_phase = ho && g_thf_nabs > 0;
+    if (!abs_phase) {
+      r = tptp_run_cfg_list(clauses, goals, count, FOF_SUP_SCHEDULE,
+                            sizeof FOF_SUP_SCHEDULE / sizeof FOF_SUP_SCHEDULE[0],
+                            0.06 * wall, deadline, options, heap_base);
+      if (r != 0) {
+        return tptp_status_from_r(r);
+      }
     }
     r = tptp_run_cfg_list(clauses, goals, count, FOF_SUP_VAMP_XTRA,
                           sizeof FOF_SUP_VAMP_XTRA / sizeof FOF_SUP_VAMP_XTRA[0],
@@ -1317,9 +1332,53 @@ static const char *tptp_solve(const char *text, double deadline, TptpSolveOption
         return st;
       }
     }
-    if (g_thf_has_ho_var && g_tptp_raw_pre != NULL && cli_wall_now() < deadline && !embedded_abort_requested()) {
+    // A variable of function type: the encoding with higher-order Skolem
+    // functions and partial applications as terms (thf_encode.c th_hosk,
+    // th_put_partials), then with the comprehension constants.
+    FofRelevance no_rel = {0};
+    // The abstractions of the conjecture's formulas (thf_encode.c
+    // th_put_abstractions; the plain encoding counted them in g_thf_nabs)
+    // under the plain superposition lanes, in the main phase's slot for
+    // them, so the phases below start no later: each lane proves some of
+    // the witnesses they supply in under 0.25 s (ANA129^1, SEV074^5,
+    // SEV260^5, SEV384^5).  Without the comprehension constants, which
+    // swamp the search for ANA129^1.
+    if (abs_phase && cli_wall_now() < deadline && !embedded_abort_requested()) {
       const char *early = NULL;
-      FofRelevance no_rel = {0};
+      if (tptp_load_phase(g_tptp_raw_pre, 1, 0, 0, 0, 4, no_rel, deadline,
+                          &pre, &clauses, &goals, &count, &early)) {
+        heap_base = HEAP_NEXT;
+        embedded_free(pre);
+        r = tptp_run_cfg_list(clauses, goals, count, FOF_SUP_SCHEDULE,
+                              sizeof FOF_SUP_SCHEDULE / sizeof FOF_SUP_SCHEDULE[0],
+                              0.06 * wall, deadline, options, heap_base);
+        if (r != 0) {
+          return tptp_status_from_r(r);
+        }
+      } else if (tptp_status_decided(early)) {
+        return early;
+      }
+    }
+    if (ho && cli_wall_now() < deadline && !embedded_abort_requested()) {
+      const char *early = NULL;
+      if (tptp_load_phase(g_tptp_raw_pre, 1, 0, 0, 0, 2, no_rel, deadline,
+                          &pre, &clauses, &goals, &count, &early)) {
+        heap_base = HEAP_NEXT;
+        embedded_free(pre);
+        if (g_thf_npartial > 0) {
+          r = tptp_run_cfg_list(clauses, goals, count, FOF_SUP_VAMP,
+                                sizeof FOF_SUP_VAMP / sizeof FOF_SUP_VAMP[0],
+                                0.10 * wall, deadline, options, heap_base);
+          if (r != 0) {
+            return tptp_status_from_r(r);
+          }
+        }
+      } else if (tptp_status_decided(early)) {
+        return early;
+      }
+    }
+    if (ho && cli_wall_now() < deadline && !embedded_abort_requested()) {
+      const char *early = NULL;
       if (tptp_load_phase(g_tptp_raw_pre, 1, 0, 0, 0, 1, no_rel, deadline,
                           &pre, &clauses, &goals, &count, &early)) {
         heap_base = HEAP_NEXT;
@@ -1332,6 +1391,48 @@ static const char *tptp_solve(const char *text, double deadline, TptpSolveOption
         }
         r = tptp_run_cfg(clauses, goals, count, &FOF_PREPASS,
                          cli_wall_now() + 0.06 * wall, deadline, options, heap_base);
+        if (r != 0) {
+          return tptp_status_from_r(r);
+        }
+      } else if (tptp_status_decided(early)) {
+        return early;
+      }
+    }
+    // What is left of the wall: the plain encoding (reloaded after the
+    // higher-order phases) under the SInE superposition lanes, which the
+    // lists above lack.
+    if (cli_wall_now() < deadline && !embedded_abort_requested()) {
+      const char *early = NULL;
+      int loaded = !ho || tptp_load_phase(g_tptp_raw_pre, 1, 0, 0, 0, 0, no_rel, deadline,
+                                          &pre, &clauses, &goals, &count, &early);
+      if (loaded) {
+        if (ho) {
+          heap_base = HEAP_NEXT;
+          embedded_free(pre);
+        }
+        r = tptp_run_cfg_list(clauses, goals, count, FOF_SUP_VAMP_SINE,
+                              sizeof FOF_SUP_VAMP_SINE / sizeof FOF_SUP_VAMP_SINE[0],
+                              deadline - cli_wall_now(), deadline, options, heap_base);
+        if (r != 0) {
+          return tptp_status_from_r(r);
+        }
+      } else if (tptp_status_decided(early)) {
+        return early;
+      }
+    }
+    // Wall that every lane above leaves by saturating: the abstractions'
+    // encoding again, under the superposition lanes with all of it (the
+    // main phase's slot is short for a loaded machine: SEV074^5 gave up at
+    // 10 s with it).
+    if (abs_phase && cli_wall_now() < deadline && !embedded_abort_requested()) {
+      const char *early = NULL;
+      if (tptp_load_phase(g_tptp_raw_pre, 1, 0, 0, 0, 4, no_rel, deadline,
+                          &pre, &clauses, &goals, &count, &early)) {
+        heap_base = HEAP_NEXT;
+        embedded_free(pre);
+        r = tptp_run_cfg_list(clauses, goals, count, FOF_SUP_SCHEDULE,
+                              sizeof FOF_SUP_SCHEDULE / sizeof FOF_SUP_SCHEDULE[0],
+                              deadline - cli_wall_now(), deadline, options, heap_base);
         if (r != 0) {
           return tptp_status_from_r(r);
         }

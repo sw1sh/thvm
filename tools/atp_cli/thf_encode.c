@@ -24,16 +24,26 @@
 //   * a constant that is always applied to at least m arguments becomes a
 //     first-order symbol of arity m, applied further through app;
 //   * each function sort gets the axiom of functional extensionality,
-//     ! [F, G] : ((! [X] : app(F, X) = app(G, X)) => F = G).
+//     ! [F, G] : ((! [X] : app(F, X) = app(G, X)) => F = G);
+//   * with THVM_ATP_THF_PARTIAL (a phase of the in-process portfolio, the
+//     thf-partial lane), an existential that clausal form would Skolemize
+//     becomes a fresh constant thf_sk_N applied to the variables of its
+//     scope when it or one of its partial applications has the type of a
+//     bound variable (th_hosk), and a constant c of arity m whose partial
+//     application to k < m arguments has such a type gets a symbol c_pak of
+//     arity k, defined by ! [Xs] : (c_pak(X1..Xk) @ ... @ Xm = c(X1..Xm))
+//     (th_put_partials), so that either can be a witness.
 // Booleans in term position stay TX0, which tff_fool.c translates: $o has
 // the two elements tt and ff there, which is Boolean extensionality.
-// Each step holds in every Henkin model with extensionality, so a
+// Each step holds in every Henkin model with extensionality (the
+// Skolem functions of th_hosk in one with choice, TPTP's semantics), so a
 // refutation of the translation refutes the problem; a model of the
 // translation need not be one, so no THF problem is ever reported
 // satisfiable (g_cli_thf).  Lifted lambda terms are cited in a proof as
 // introduced(definition, ...), the extensionality axioms as
 // introduced(theory_axiom, []), and a record that took a definition adds
-// [definition_unfolding([...])] to its file() source.
+// [definition_unfolding([...])] to its file() source, one with Skolem
+// functions [new_symbols(skolem, [...])].
 // docs/ATP/higher_order.md has the
 // soundness argument.
 
@@ -50,10 +60,19 @@ typedef struct ThEnv {
 typedef struct ThDef {
   const char *tag;
   ThTm *f;
+  ThConst *c;   // a lifted lambda term ^ [xs] : body as c @ fv; NULL otherwise
+  ThTy *ty;
+  I10Vec xs;
+  I10Vec fv;
+  ThTm *body;
 } ThDef;
 
 static long      g_th_nodes;
 static int       g_thf_comprehension = 0;
+static int       g_thf_partial = 0;  // th_hosk and th_put_partials (THVM_ATP_THF_PARTIAL)
+static int       g_thf_npartial;     // Skolem functions and partial applications made
+static int       g_thf_abstractions = 0;  // th_put_abstractions (THVM_ATP_THF_ABSTRACTIONS)
+static int       g_thf_nabs;         // abstractions made (or, with the option off, due)
 static int       g_th_too_large; // the node cap was hit
 static int       g_th_unfold_on; // unfold definitions (off for the retry)
 static int       g_th_nunfold;   // definitions unfolded
@@ -353,6 +372,11 @@ static ThTm *th_lift_lam(ThTm *t) {
     ThDef *d = (ThDef *)i10_alloc(sizeof(ThDef));
     d->tag = th_fresh(i10_fmt("%s_def", c->name));
     d->f = f;
+    d->c = c;
+    d->ty = t->ty;
+    d->xs = xs;
+    d->fv = fv;
+    d->body = body;
     i10_push(&g_th_defs, d);
     th_note(d->tag, i10_fmt("introduced(definition, [new_symbols(definition, [%s])])", c->name));
   }
@@ -891,13 +915,36 @@ static void th_unfold(void) {
       th_put(&b, (j > 0) ? ", " : "");
       th_put_name(&b, c->deftag, 1);
     }
-    const char *tag = th_name_str(r->tag, 1);
-    const char *source = r->origin == NULL ? tag : th_name_str(r->origin, 1);
-    th_note(tag, i10_fmt("file('%s', %s), [definition_unfolding([%.*s])]",
-                         g_cli_probpath, source, (int)b.n, b.s));
-    r->noted = 1;
+    r->unfolded = i10_strn(b.s, b.n);
     free(b.s);
   }
+}
+
+// A record's citation: its file() source, with the definitions it took, the
+// type instantiation it is and the Skolem symbols it introduced.
+static void th_note_rec(const ThRec *r) {
+  if (r->unfolded == NULL && r->origin == NULL && r->skolems == NULL) {
+    return;
+  }
+  const char *tag = th_name_str(r->tag, 1);
+  const char *source = r->origin == NULL ? tag : th_name_str(r->origin, 1);
+  const char *file = g_cli_probpath != NULL ? g_cli_probpath : "input";
+  TpBuf b;
+  memset(&b, 0, sizeof b);
+  if (r->unfolded != NULL) {
+    th_put(&b, "definition_unfolding([");
+    th_put(&b, r->unfolded);
+    th_put(&b, "])");
+  } else if (r->origin != NULL) {
+    th_put(&b, "type_instantiation");
+  }
+  if (r->skolems != NULL) {
+    th_put(&b, (b.n > 0) ? ", new_symbols(skolem, [" : "new_symbols(skolem, [");
+    th_put(&b, r->skolems);
+    th_put(&b, "])");
+  }
+  th_note(tag, i10_fmt("file('%s', %s), [%.*s]", file, source, (int)b.n, b.s));
+  free(b.s);
 }
 
 static void th_description_axiom(ThConst *description, ThTy *domain) {
@@ -1036,80 +1083,134 @@ static int th_all_tautologies(void) {
 
 static int g_th_nskolem = 0;
 
-static int th_has_quant_of_type(const ThTm *t, const ThTy *want) {
-  if (t == NULL) {
-    return 0;
+// The types of the problem's bound variables (ThTy.quant): the types at
+// which a term can instantiate a variable.
+static void th_mark_quant(const ThTm *t) {
+  switch (t->k) {
+    case THK_ALL:
+    case THK_EX:
+    case THK_LAM:
+      t->v->ty->quant = 1;
+      th_mark_quant(t->a);
+      return;
+    case THK_APP:
+    case THK_BIN:
+    case THK_EQ:
+      th_mark_quant(t->a);
+      th_mark_quant(t->b);
+      return;
+    case THK_NOT:
+      th_mark_quant(t->a);
+      return;
+    default:
+      return;
   }
-  if ((t->k == THK_ALL || t->k == THK_EX) && t->v != NULL && t->v->ty == want) {
-    return 1;
-  }
-  return th_has_quant_of_type(t->a, want) || th_has_quant_of_type(t->b, want);
 }
 
-static int th_problem_quantifies_type(const ThTy *want) {
+static void th_mark_quants(void) {
+  for (int i = 0; i < g_th_tys.n; i++) {
+    ((ThTy *)g_th_tys.v[i])->quant = 0;
+  }
   for (int i = 0; i < g_th_recs.n; i++) {
     const ThRec *r = (const ThRec *)g_th_recs.v[i];
-    if (!r->drop && th_has_quant_of_type(r->f, want)) {
+    if (!r->drop) {
+      th_mark_quant(r->f);
+    }
+  }
+  for (int i = 0; i < g_th_defs.n; i++) {
+    th_mark_quant(((ThDef *)g_th_defs.v[i])->f);
+  }
+}
+
+// Does A1 > ... > An > B, applied to k < n arguments, have the type of a
+// bound variable?
+static int th_partial_quant(const ThTy *ty, int n) {
+  for (int k = 0; k < n; k++) {
+    if (ty->quant) {
       return 1;
     }
+    ty = ty->cod;
   }
   return 0;
 }
 
-// Curried higher-order Skolemization of top-level ![X_1..X_k] : ?[Y] : body
-// in axioms when the problem actually quantifies over functions of type
-// A_1 > ... > A_k > B so sk : A_1 > ... > A_k > B is a first-class function
-// constant (applied via app) that higher-order variables F can unify with
-// directly (e.g. SYO527^1 Axiom of Choice).
-static ThTm *th_curried_skolem(ThTm *f) {
-  ThVar *xs[2];
-  int k = 0;
-  ThTm *cur = f;
-  while (cur != NULL && cur->k == THK_ALL && k < 2) {
-    xs[k++] = cur->v;
-    cur = cur->a;
-  }
-  if (k == 0 || cur == NULL || cur->k != THK_EX) {
-    return f;
-  }
-  int changed = 0;
-  while (cur != NULL && cur->k == THK_EX) {
-    ThVar *yv = cur->v;
-    ThTy *ty = yv->ty;
-    for (int i = k - 1; i >= 0; i--) {
-      ty = th_ty_fun(xs[i]->ty, ty);
+static void th_add_skolem(ThRec *r, const ThConst *sk) {
+  const char *name = th_name_str(sk->name, 0);
+  r->skolems = (r->skolems == NULL) ? name : i10_fmt("%s, %s", r->skolems, name);
+}
+
+// Higher-order Skolemization.  A quantifier that the clausal form
+// Skolemizes (? in a positive position, ! in a negative one; a conjecture
+// counts negated), with n >= 1 variables free in its scope, becomes
+// sk @ X1 @ ... @ Xn for a fresh sk : A1 > ... > An > B, when sk applied to
+// fewer than n arguments has the type of a bound variable: th_put_partials
+// then makes that partial application a term the variable can take.  The
+// Skolem function of ! [X] : ? [Y] : (r @ X @ Y) so witnesses
+// ? [F] : ! [X] : (r @ X @ (F @ X)), which the clausal Skolemization of the
+// encoding, a first-order symbol, cannot (SYN996^1).  Quantifiers under
+// <=>, <~> or inside terms, and the rest, are left to the clausal form.
+// Interpreting sk by the choice operator of a Henkin model with choice
+// (TPTP's semantics: SYN996^1 is a theorem only with choice) keeps the
+// record true.
+static ThTm *th_hosk(ThRec *r, ThTm *t, int pol, I10Vec *scope) {
+  switch (t->k) {
+    case THK_NOT:
+      return th_copy(t, th_hosk(r, t->a, -pol, scope), NULL);
+    case THK_BIN:
+      switch (t->op) {
+        case THC_AND:
+        case THC_OR:
+          return th_copy(t, th_hosk(r, t->a, pol, scope), th_hosk(r, t->b, pol, scope));
+        case THC_IMP:
+          return th_copy(t, th_hosk(r, t->a, -pol, scope), th_hosk(r, t->b, pol, scope));
+        case THC_NOR:
+        case THC_NAND:
+          return th_copy(t, th_hosk(r, t->a, -pol, scope), th_hosk(r, t->b, -pol, scope));
+        default:
+          return t;
+      }
+    case THK_ALL:
+    case THK_EX: {
+      if ((t->k == THK_EX) == (pol > 0)) {
+        I10Vec deps;
+        memset(&deps, 0, sizeof deps);
+        for (int i = 0; i < scope->n; i++) {
+          if (th_occurs(t->a, (ThVar *)scope->v[i])) {
+            i10_push(&deps, scope->v[i]);
+          }
+        }
+        ThTy *ty = t->v->ty;
+        for (int i = deps.n - 1; i >= 0; i--) {
+          ty = th_ty_fun(((ThVar *)deps.v[i])->ty, ty);
+        }
+        if (deps.n > 0 && th_partial_quant(ty, deps.n)) {
+          ThConst *sk = (ThConst *)i10_alloc(sizeof(ThConst));
+          sk->name = th_fresh(i10_fmt("thf_sk_%d", ++g_th_nskolem));
+          sk->ty = ty;
+          sk->minar = -1;
+          sk->lam = 1;
+          i10_push(&g_th_lams, sk);
+          th_add_skolem(r, sk);
+          g_thf_npartial++;
+          ThEnv env = {t->v, th_spine(th_const_tm(sk), (ThVar **)deps.v, deps.n), NULL};
+          return th_hosk(r, th_subst(t->a, &env), pol, scope);
+        }
+      }
+      i10_push(scope, t->v);
+      ThTm *body = th_hosk(r, t->a, pol, scope);
+      scope->n--;
+      return th_copy(t, body, NULL);
     }
-    if (!th_problem_quantifies_type(ty)) {
-      break;
-    }
-    ThConst *sk = (ThConst *)i10_alloc(sizeof(ThConst));
-    sk->name = i10_fmt("thf_sk_%d", ++g_th_nskolem);
-    sk->ty = ty;
-    sk->minar = 0;
-    sk->lam = 1;
-    i10_push(&g_th_lams, sk);
-    ThTm *app = th_const_tm(sk);
-    for (int i = 0; i < k; i++) {
-      app = th_app_raw(app, th_var_tm(xs[i]));
-    }
-    ThEnv env = {yv, app, NULL};
-    cur = th_subst(cur->a, &env);
-    changed = 1;
+    default:
+      return t;
   }
-  if (!changed) {
-    return f;
-  }
-  for (int i = k - 1; i >= 0; i--) {
-    cur = th_bind(THK_ALL, xs[i], cur);
-  }
-  return cur;
 }
 
 // Skolemize leading function-typed universal quantifiers of a conjecture
 // (! [F : A > B, ...] : body) into fresh THF constants before th_arity runs,
 // so fully applied function parameters become direct first-order functions
 // without app wrappers or function-extensionality axioms (e.g. SEV002^5).
-static ThTm *th_conj_skolem(ThTm *f) {
+static ThTm *th_conj_skolem(ThRec *r, ThTm *f) {
   ThTm *cur = f;
   while (cur != NULL && cur->k == THK_ALL && cur->v != NULL &&
          cur->v->ty != NULL && cur->v->ty->fun) {
@@ -1119,10 +1220,395 @@ static ThTm *th_conj_skolem(ThTm *f) {
     sk->minar = -1;
     sk->lam = 1;
     i10_push(&g_th_lams, sk);
+    th_add_skolem(r, sk);
     ThEnv env = {cur->v, th_const_tm(sk), NULL};
     cur = th_subst(cur->a, &env);
   }
   return cur;
+}
+
+// Partial applications as terms.  A constant c : A1 > ... > An > B,
+// first-order at arity m, gets for each k < m at which c @ X1 @ ... @ Xk
+// has the type of a bound variable a symbol c_pak of c's type, first-order
+// at arity k, defined by ! [X1..Xm] : (c_pak @ X1 @ ... @ Xm = c @ X1 @ ...
+// @ Xm): c_pak(X1, ..., Xk) is that partial application as a value, which
+// the variable can take (SYO266^5: ? [S] : ... (S @ X) ..., with S := cQ).
+// It denotes c, so its definition holds in every model.  At most
+// TH_PARTIAL_MAX of them, in the order of the constants.
+#define TH_PARTIAL_MAX 256
+
+
+static void th_put_partial(ThConst *c, int k) {
+  ThVar **xs = (ThVar **)i10_alloc(sizeof(ThVar *) * (size_t)c->minar);
+  ThTy *ty = c->ty;
+  for (int j = 0; j < c->minar; j++) {
+    xs[j] = th_var_new("X", ty->dom);
+    ty = ty->cod;
+  }
+  ThConst *p = (ThConst *)i10_alloc(sizeof(ThConst));
+  p->name = th_fresh(i10_fmt("%s_pa%d", c->name, k));
+  p->ty = c->ty;
+  p->minar = k;
+  p->lam = 1;
+  i10_push(&g_th_lams, p);
+  ThTm *lhs = th_spine(th_const_tm(p), xs, c->minar);
+  ThTm *rhs = th_spine(th_const_tm(c), xs, c->minar);
+  ThTm *f = (ty == g_th_o) ? th_bool(THK_BIN, lhs, rhs, THC_IFF) : th_bool(THK_EQ, lhs, rhs, 0);
+  for (int j = c->minar - 1; j >= 0; j--) {
+    f = th_bind(THK_ALL, xs[j], f);
+  }
+  const char *tag = th_fresh(i10_fmt("%s_def", p->name));
+  th_put_rec(tag, "axiom", f);
+  th_note(tag, i10_fmt("introduced(definition, [new_symbols(definition, [%s])])",
+                       th_name_str(p->name, 0)));
+}
+
+static void th_put_partials(void) {
+  I10Vec cs;
+  memset(&cs, 0, sizeof cs);
+  for (int i = 0; i < g_th_consts.n; i++) {
+    i10_push(&cs, g_th_consts.v[i]);
+  }
+  for (int i = 0; i < g_th_lams.n; i++) {
+    i10_push(&cs, g_th_lams.v[i]);
+  }
+  int n = 0;
+  for (int i = 0; i < cs.n; i++) {
+    ThConst *c = (ThConst *)cs.v[i];
+    ThTy *ty = c->ty;
+    for (int k = 0; k < c->minar && n < TH_PARTIAL_MAX; k++) {
+      if (ty->quant) {
+        th_put_partial(c, k);
+        n++;
+        g_thf_npartial++;
+      }
+      ty = ty->cod;
+    }
+  }
+}
+
+// --- instances among the lifted lambda terms -----------------------------------
+
+// A lifted lambda term ^ [Xs] : bodyJ whose body is another's with its free
+// variables Ys := ts, bodyK[Ys := ts] (no t mentioning an Xs), denotes the
+// same function as lamK @ ts: ! [Zs] : (lamJ @ Zs = lamK @ ts), Zs the free
+// variables of lamJ, holds in every extensional Henkin model.  The equation
+// lets a lambda term of the conjecture meet an axiom's: ITP132^1's
+// ^ [X] : (times @ (p @ X) @ X) is the instance P := p of an axiom's
+// ^ [X] : (times @ (P @ X) @ X), whose lifted symbols lifting alone leaves
+// apart.  At most TH_LAMINST_MAX.
+#define TH_LAMINST_MAX 256
+
+typedef struct {
+  const I10Vec *pv;  // the pattern's free variables, and what each matched
+  ThTm **sub;
+  I10Vec pb;         // bound variables of the pattern and the term, paired
+  I10Vec tb;
+} ThMatch;
+
+static int th_occurs_any(const ThTm *t, const I10Vec *vs) {
+  for (int i = 0; i < vs->n; i++) {
+    if (th_occurs(t, (const ThVar *)vs->v[i])) {
+      return 1;
+    }
+  }
+  return 0;
+}
+
+static int th_match(ThMatch *m, const ThTm *p, ThTm *t) {
+  if (p->ty != t->ty) {
+    return 0;
+  }
+  switch (p->k) {
+    case THK_VAR: {
+      for (int i = m->pb.n - 1; i >= 0; i--) {
+        if (m->pb.v[i] == p->v) {
+          return t->k == THK_VAR && t->v == m->tb.v[i];
+        }
+      }
+      for (int i = 0; i < m->pv->n; i++) {
+        if (m->pv->v[i] == p->v) {
+          if (m->sub[i] != NULL) {
+            return th_tm_eq(m->sub[i], t);
+          }
+          if (th_occurs_any(t, &m->tb)) {
+            return 0;
+          }
+          m->sub[i] = t;
+          return 1;
+        }
+      }
+      return 0;
+    }
+    case THK_CONST:
+      return t->k == THK_CONST && t->c == p->c;
+    case THK_LAM:
+    case THK_ALL:
+    case THK_EX: {
+      if (t->k != p->k || t->v->ty != p->v->ty) {
+        return 0;
+      }
+      i10_push(&m->pb, p->v);
+      i10_push(&m->tb, t->v);
+      int ok = th_match(m, p->a, t->a);
+      m->pb.n--;
+      m->tb.n--;
+      return ok;
+    }
+    default:
+      if (t->k != p->k || t->op != p->op || (p->a == NULL) != (t->a == NULL) ||
+          (p->b == NULL) != (t->b == NULL)) {
+        return 0;
+      }
+      return (p->a == NULL || th_match(m, p->a, t->a)) &&
+             (p->b == NULL || th_match(m, p->b, t->b));
+  }
+}
+
+// m's sub holds room for dk's free variables.
+static int th_lam_instance(ThMatch *m, const ThDef *dj, const ThDef *dk) {
+  if (dk->ty != dj->ty || dk->xs.n != dj->xs.n || dk->fv.n == 0) {
+    return 0;
+  }
+  m->pv = &dk->fv;
+  memset(m->sub, 0, sizeof(ThTm *) * (size_t)dk->fv.n);
+  m->pb.n = 0;
+  m->tb.n = 0;
+  for (int i = 0; i < dk->xs.n; i++) {
+    if (((ThVar *)dk->xs.v[i])->ty != ((ThVar *)dj->xs.v[i])->ty) {
+      return 0;
+    }
+    i10_push(&m->pb, dk->xs.v[i]);
+    i10_push(&m->tb, dj->xs.v[i]);
+  }
+  if (!th_match(m, dk->body, dj->body)) {
+    return 0;
+  }
+  ThTm *rhs = th_const_tm(dk->c);
+  for (int i = 0; i < dk->fv.n; i++) {
+    rhs = th_app_raw(rhs, m->sub[i]);
+  }
+  ThTm *lhs = th_spine(th_const_tm(dj->c), (ThVar **)dj->fv.v, dj->fv.n);
+  ThTm *f = th_bool(THK_EQ, lhs, rhs, 0);
+  for (int i = dj->fv.n - 1; i >= 0; i--) {
+    f = th_bind(THK_ALL, (ThVar *)dj->fv.v[i], f);
+  }
+  ThDef *d = (ThDef *)i10_alloc(sizeof(ThDef));
+  d->tag = th_fresh(i10_fmt("%s_%s", dj->c->name, dk->c->name));
+  d->f = f;
+  i10_push(&g_th_defs, d);
+  th_note(d->tag, i10_fmt("inference(lambda_instance, [status(thm)], [%s, %s])", dj->tag, dk->tag));
+  return 1;
+}
+
+static void th_lam_instances(void) {
+  int n = g_th_defs.n;
+  int nfv = 0;
+  for (int i = 0; i < n; i++) {
+    const ThDef *d = (const ThDef *)g_th_defs.v[i];
+    if (d->c != NULL && d->fv.n > nfv) {
+      nfv = d->fv.n;
+    }
+  }
+  if (nfv == 0) {
+    return;
+  }
+  ThMatch m;
+  memset(&m, 0, sizeof m);
+  m.sub = (ThTm **)i10_alloc(sizeof(ThTm *) * (size_t)nfv);
+  int made = 0;
+  for (int j = 0; j < n && made < TH_LAMINST_MAX; j++) {
+    const ThDef *dj = (const ThDef *)g_th_defs.v[j];
+    for (int k = 0; dj->c != NULL && k < n && made < TH_LAMINST_MAX; k++) {
+      const ThDef *dk = (const ThDef *)g_th_defs.v[k];
+      if (k != j && dk->c != NULL) {
+        made += th_lam_instance(&m, dj, dk);
+      }
+    }
+  }
+}
+
+// Abstractions of the conjecture's formulas as terms
+// (THVM_ATP_THF_ABSTRACTIONS).  A predicate variable often takes a formula of
+// the problem abstracted over some of its variables: a closure or induction
+// proof instantiates Xp := ^ [X, Y] : ((r @ X @ Y) | (X = Y)), the formula
+// the conjecture states of its X and Y (SEV074^5), or an induction the
+// statement of its conclusion about its variable (ANA129^1).  For each
+// subformula psi of the conjecture (atoms and equations included) and each
+// type A1 > ... > An > $o (n <= TH_ABS_ARGS) of a bound variable, every
+// choice of distinct free
+// variables X1..Xn of psi of those types gets a symbol absK of arity m,
+// defined by ! [Y1..Ym, X1..Xn] : (absK(Y1, ..., Ym) @ X1 @ ... @ Xn <=> psi)
+// for the other free variables Ys of psi: it denotes the lambda term
+// ^ [Ys, Xs] : psi, so its definition holds in every Henkin model, like a
+// lifted lambda term's.  One per shape, at most TH_ABS_MAX, none that is
+// the head of an atom up to eta.
+#define TH_ABS_MAX  64
+#define TH_ABS_ARGS 3
+
+typedef struct {
+  I10StrSet seen;
+  I10Vec    preds;  // ThTy *: the predicate types of bound variables
+  int       n;
+  int       dry;    // count them only
+} ThAbs;
+
+// psi is h @ ... @ X1 @ ... @ Xn: its abstraction is h itself, up to eta.
+static int th_abs_eta(const ThTm *psi, ThVar **xs, int n) {
+  for (int i = n - 1; i >= 0; i--) {
+    if (psi->k != THK_APP || psi->b->k != THK_VAR || psi->b->v != xs[i]) {
+      return 0;
+    }
+    psi = psi->a;
+  }
+  return 1;
+}
+
+static void th_put_abs(ThAbs *a, ThTm *psi, ThVar **xs, int n) {
+  if (th_abs_eta(psi, xs, n)) {
+    return;
+  }
+  TpBuf key;
+  memset(&key, 0, sizeof key);
+  I10Vec bound;
+  memset(&bound, 0, sizeof bound);
+  I10Vec ys;
+  memset(&ys, 0, sizeof ys);
+  for (int i = 0; i < n; i++) {
+    i10_push(&bound, xs[i]);
+    const char *s = i10_fmt("x%d ", xs[i]->ty->id);
+    tp_buf_put(&key, s, strlen(s));
+  }
+  th_key(&key, psi, &bound, &ys);
+  const char *k = i10_strn(key.s, key.n);
+  free(key.s);
+  if (i10_ss_has(&a->seen, k)) {
+    return;
+  }
+  i10_ss_add(&a->seen, k);
+  if (a->dry) {
+    a->n++;
+    return;
+  }
+  ThTy *ty = psi->ty;
+  for (int i = n - 1; i >= 0; i--) {
+    ty = th_ty_fun(xs[i]->ty, ty);
+  }
+  for (int i = ys.n - 1; i >= 0; i--) {
+    ty = th_ty_fun(((ThVar *)ys.v[i])->ty, ty);
+  }
+  ThConst *c = (ThConst *)i10_alloc(sizeof(ThConst));
+  c->name = th_fresh(i10_fmt("abs%d", ++a->n));
+  c->ty = ty;
+  c->minar = ys.n;
+  c->lam = 1;
+  i10_push(&g_th_lams, c);
+  ThTm *lhs = th_spine(th_spine(th_const_tm(c), (ThVar **)ys.v, ys.n), xs, n);
+  ThTm *f = th_bool(THK_BIN, lhs, psi, THC_IFF);
+  for (int i = n - 1; i >= 0; i--) {
+    f = th_bind(THK_ALL, xs[i], f);
+  }
+  for (int i = ys.n - 1; i >= 0; i--) {
+    f = th_bind(THK_ALL, (ThVar *)ys.v[i], f);
+  }
+  const char *tag = th_fresh(i10_fmt("%s_def", c->name));
+  th_put_rec(tag, "axiom", f);
+  th_note(tag, i10_fmt("introduced(definition, [new_symbols(definition, [%s])])", c->name));
+}
+
+// Every choice of distinct variables of fv for the argument types of pt.
+static void th_abs_choose(ThAbs *a, ThTm *psi, const I10Vec *fv, const ThTy *pt, ThVar **xs,
+                          int k) {
+  if (!pt->fun) {
+    th_put_abs(a, psi, xs, k);
+    return;
+  }
+  for (int i = 0; i < fv->n && a->n < TH_ABS_MAX; i++) {
+    ThVar *v = (ThVar *)fv->v[i];
+    int taken = v->ty != pt->dom;
+    for (int j = 0; j < k && !taken; j++) {
+      taken = xs[j] == v;
+    }
+    if (!taken) {
+      xs[k] = v;
+      th_abs_choose(a, psi, fv, pt->cod, xs, k + 1);
+    }
+  }
+}
+
+static void th_abs_walk(ThAbs *a, ThTm *t) {
+  switch (t->k) {
+    case THK_NOT:
+    case THK_BIN:
+    case THK_ALL:
+    case THK_EX:
+    case THK_EQ:
+    case THK_APP:
+      break;
+    default:
+      return;
+  }
+  TpBuf key;
+  memset(&key, 0, sizeof key);
+  I10Vec bound;
+  memset(&bound, 0, sizeof bound);
+  I10Vec fv;
+  memset(&fv, 0, sizeof fv);
+  th_key(&key, t, &bound, &fv);
+  free(key.s);
+  for (int i = 0; i < a->preds.n && a->n < TH_ABS_MAX; i++) {
+    ThVar *xs[TH_ABS_ARGS];
+    th_abs_choose(a, t, &fv, (const ThTy *)a->preds.v[i], xs, 0);
+  }
+  switch (t->k) {
+    case THK_NOT:
+    case THK_ALL:
+    case THK_EX:
+      th_abs_walk(a, t->a);
+      break;
+    case THK_EQ:
+      if (t->a->ty != g_th_o) {
+        break;
+      }
+      th_abs_walk(a, t->a);
+      th_abs_walk(a, t->b);
+      break;
+    case THK_BIN:
+      th_abs_walk(a, t->a);
+      th_abs_walk(a, t->b);
+      break;
+    default:
+      break;
+  }
+}
+
+static void th_put_abstractions(int dry) {
+  ThAbs a;
+  memset(&a, 0, sizeof a);
+  a.dry = dry;
+  th_mark_quants();
+  for (int i = 0; i < g_th_tys.n; i++) {
+    ThTy *t = (ThTy *)g_th_tys.v[i];
+    const ThTy *r = t;
+    int n = 0;
+    while (r->fun && n <= TH_ABS_ARGS) {
+      r = r->cod;
+      n++;
+    }
+    if (t->quant && t->fun && n <= TH_ABS_ARGS && r == g_th_o) {
+      i10_push(&a.preds, t);
+    }
+  }
+  if (a.preds.n == 0) {
+    return;
+  }
+  for (int i = 0; i < g_th_recs.n && a.n < TH_ABS_MAX; i++) {
+    ThRec *r = (ThRec *)g_th_recs.v[i];
+    if (!r->drop && strcmp(r->role, "conjecture") == 0) {
+      th_abs_walk(&a, r->f);
+    }
+  }
+  g_thf_nabs = a.n;
 }
 
 __attribute__((noinline)) static void th_run(const char *text) {
@@ -1139,15 +1625,38 @@ __attribute__((noinline)) static void th_run(const char *text) {
   th_description_axioms();
   th_unfold();
   g_th_nskolem = 0;
+  int partial = g_thf_partial;
+  {
+    const char *e = getenv("THVM_ATP_THF_PARTIAL");
+    if (e != NULL && e[0] != '\0') {
+      partial = e[0] != '0';
+    }
+  }
   for (int i = 0; i < g_th_recs.n; i++) {
     ThRec *r = (ThRec *)g_th_recs.v[i];
     if (!r->drop) {
       r->f = th_lift(th_ext(th_norm(r->f)));
       if (strcmp(r->role, "conjecture") == 0) {
-        r->f = th_conj_skolem(r->f);
-      } else {
-        r->f = th_curried_skolem(r->f);
+        r->f = th_conj_skolem(r, r->f);
       }
+    }
+  }
+  th_lam_instances();
+  if (partial) {
+    th_mark_quants();
+    I10Vec scope;
+    memset(&scope, 0, sizeof scope);
+    for (int i = 0; i < g_th_recs.n; i++) {
+      ThRec *r = (ThRec *)g_th_recs.v[i];
+      if (!r->drop) {
+        r->f = th_hosk(r, r->f, strcmp(r->role, "conjecture") == 0 ? -1 : 1, &scope);
+      }
+    }
+    th_mark_quants();
+  }
+  for (int i = 0; i < g_th_recs.n; i++) {
+    const ThRec *r = (const ThRec *)g_th_recs.v[i];
+    if (!r->drop) {
       th_arity(r->f);
     }
   }
@@ -1157,11 +1666,7 @@ __attribute__((noinline)) static void th_run(const char *text) {
   for (int i = 0; i < g_th_recs.n; i++) {
     const ThRec *r = (const ThRec *)g_th_recs.v[i];
     if (!r->drop) {
-      if (r->origin != NULL && !r->noted) {
-        const char *source = th_name_str(r->origin, 1);
-        const char *file = g_cli_probpath != NULL ? g_cli_probpath : "input";
-        th_note(th_name_str(r->tag, 1), i10_fmt("file('%s', %s), [type_instantiation]", file, source));
-      }
+      th_note_rec(r);
       th_put_rec(r->tag, r->role, r->f);
     }
   }
@@ -1170,11 +1675,16 @@ __attribute__((noinline)) static void th_run(const char *text) {
     th_put_rec(d->tag, "axiom", d->f);
   }
   int problem_ho_var = g_thf_has_ho_var;
+  if (partial) {
+    th_put_partials();
+  }
   {
     const char *e = getenv("THVM_ATP_THF_COMPREHENSION");
     if (g_thf_comprehension || (e != NULL && e[0] != '\0' && e[0] != '0')) {
       th_put_comprehension();
     }
+    e = getenv("THVM_ATP_THF_ABSTRACTIONS");
+    th_put_abstractions(!g_thf_abstractions && (e == NULL || e[0] == '\0' || e[0] == '0'));
   }
   // Every function sort in use gets extensionality, which may use more.
   I10StrSet done;
@@ -1255,6 +1765,8 @@ static void th_reset(void) {
   g_th_nodes     = 0;
   g_th_too_large = 0;
   g_th_nunfold   = 0;
+  g_thf_npartial = 0;
+  g_thf_nabs     = 0;
   g_cli_thf_trivial_sat = 0;
   memset(&g_th_tys, 0, sizeof g_th_tys);
   memset(&g_th_tymap, 0, sizeof g_th_tymap);

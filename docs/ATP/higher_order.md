@@ -85,7 +85,16 @@ Then on each record, in this order:
    fresh constant `lamN`, defined by the axiom
    `! [Ys, Xs] : (lamN @ Ys @ Xs = t)` (`<=>` when `t` is a formula), its
    inner lambda terms lifted first. Two lambda terms of one shape (equal up
-   to the names of their bound and free variables) share one constant.
+   to the names of their bound and free variables) share one constant. When
+   the body of one is another's with its free variables `Ys := ts` (no `t`
+   mentioning a bound variable), the encoding adds
+   `! [Zs] : (lamJ @ Zs = lamK @ ts)`, `Zs` the free variables of `lamJ`,
+   cited as `inference(lambda_instance, [status(thm)], [lamJ_def,
+   lamK_def])`; at most 256. Lifting alone keeps the two apart: ITP132^1's
+   conjecture holds `^ [X] : (times @ (p @ X) @ X)` and an axiom
+   `^ [X] : (times @ (P @ X) @ X)`, and only the equation `lamJ = lamK(p)`
+   lets them unify (`lam_instance.p`; `lam_instance_false.p` holds a pair
+   that matches only by capturing the bound variable, and gets none).
 4. **Sorts and application.** `$i`, `$o` and the declared types are TF0
    sorts as they are. A function type `A > B` becomes a fresh sort `fn_A_B`
    (`fn_i_o` for `$i > $o`), and application at that type a fresh symbol
@@ -194,6 +203,74 @@ everywhere gained 6 problems and lost 5 (proofs of 0.1 s among them). So they ra
 `thf(` records), with two slices of the one-core sequence (`SEQ_REST`, 1 s
 and 4 s at a 120 s wall), while every other lane runs the plain encoding.
 
+### Abstractions of the conjecture's formulas (`THVM_ATP_THF_ABSTRACTIONS`)
+
+Closure and induction arguments instantiate a predicate variable with a
+formula the conjecture states of some of its variables: `abs_closure.p`
+(after SEV074^5) needs `P := ^ [U, V] : ((r @ U @ V) | (U = V))`, its
+conclusion abstracted over `X` and `Y`; an induction instantiates the
+induction predicate with the conclusion's atom abstracted over its variable
+(`abs_induction.p`, after ANA129^1). With the option on, every subformula
+`psi` of the conjecture (an atom, an equation, a negation, a binary
+connective or a quantifier), every type `A1 > ... > An > $o` (`n <= 3`) of
+a bound variable and every choice of distinct free variables
+`X1, ..., Xn` of `psi` of those types give a symbol `absK` of arity `m`,
+defined by `! [Ys, Xs] : (absK(Y1, ..., Ym) @ X1 @ ... @ Xn <=> psi)` for
+the other free variables `Ys` of `psi`; one per shape, at most 64, none for
+an atom `h @ ... @ X1 @ ... @ Xn` (its abstraction is `h`). Each denotes the
+lambda term `^ [Ys, Xs] : psi`, so the soundness argument covers it like a
+lifted lambda term. With the option off the encoder still counts them
+(`g_thf_nabs`). For a problem with a variable of function type and at
+least one abstraction, the in-process portfolio runs the main phase's
+plain superposition lanes (`FOF_SUP_SCHEDULE`, 0.06 of the wall) on the
+encoding with the abstractions instead, after the other main-phase lanes,
+so the partial-application and comprehension phases start no later (the
+wall of a hard problem ends within them, and a comprehension-phase proof
+near the wall, ALG267^1's or SYO881^1's, is lost to any delay). Each lane
+finds some witnesses in under 0.25 s (ANA129^1, SEV074^5, SEV260^5,
+SEV384^5), and the wall that every later lane leaves by saturating goes to
+the same lanes on that encoding (on a loaded machine, SEV074^5 otherwise
+gives up at 10 s of 15). They run without the comprehension constants, which swamp
+ANA129^1's search; added to the comprehension phase's encoding, they cost
+SEV124^5, SEV129^5, ALG251^3 and LCL715^1 their 9 to 11 s proofs.
+
+### Higher-order Skolem functions and partial applications (`THVM_ATP_THF_PARTIAL`)
+
+Clausal form makes a Skolem function a first-order symbol, and the encoding
+gives a constant that is always applied the arity of its fewest arguments,
+so neither is a value of a function sort. A witness built from them is out
+of reach: `(! [X] : ? [Y] : (r @ X @ Y)) => ? [F: $i > $i] : ! [X] :
+(r @ X @ (F @ X))` (SYN996^1, `ho_skolem.p`) needs `F :=` the Skolem
+function of the antecedent, and a predicate variable that must be `q`
+(`partial_app.p`) needs `q` as a value of `fn_i_o`. With the option on, two
+steps run before the arities are computed:
+
+1. Higher-order Skolemization (`th_hosk`). An existential that clausal form
+   would Skolemize (a `?` at positive polarity or a `!` at negative
+   polarity, the conjecture counted negated) becomes a fresh constant
+   `thf_sk_N` applied to the variables of its scope that occur in its body,
+   when that constant or one of its partial applications has the type of a
+   variable bound somewhere in the problem. The record's proof leaf adds
+   `[new_symbols(skolem, [thf_sk_N])]` to its `file()` source.
+2. Partial applications (`th_put_partials`). A constant `c` of arity `m`
+   (the Skolem functions and lifted lambda terms included) whose application
+   to `k < m` arguments has the type of a bound variable gets the symbol
+   `c_pak` of arity `k`, defined by
+   `! [X1, ..., Xm] : (c_pak(X1, ..., Xk) @ ... @ Xm = c(X1, ..., Xm))` (an
+   equivalence at result type `$o`) and cited as `introduced(definition,
+   ...)`; at most 256 of them.
+
+The new symbols and axioms slow the search where no witness needs them
+(turned on for every lane, they cost SEU674^1 its 6 s proof at a 15 s
+wall). So the in-process portfolio (`wl/THVMLink/CSource/thvmlink_tptp.c`)
+runs them as a phase of their own for a THF problem with a variable of
+function type, after the main phase and before the comprehension phase,
+and FindProof has them as the lane `thf-partial` (sup-vamp with
+`--thf-partial=2`, which exits at once on input without `thf(` records).
+Whatever wall the in-process phases leave goes to the plain encoding
+under the SInE superposition lanes (`FOF_SUP_VAMP_SINE` in
+`tools/atp_cli/fof_split.c`).
+
 ## Why it is sound
 
 TPTP's THF semantics is Henkin semantics with extensionality. Take a Henkin
@@ -222,6 +299,18 @@ keeps a model:
    functions.
 7. For each choice type, interpret the fresh function by that type's
    choice operator in the TH0 model. Its witness axiom then holds.
+8. Interpret a higher-order Skolem function `thf_sk_N`, for the
+   existential `? [Y] : P` with scope variables `Xs`, as the denotation of
+   `^ [Xs] : (@+ [Y] : P)`: it is in the domain because `M` denotes every
+   lambda term over its choice operators, and it picks a witness wherever
+   one exists, so the Skolemized record keeps its truth value. This step
+   needs choice, which TPTP's THF semantics has (SYN996^1 is rated Theorem,
+   and CounterSatisfiable without choice).
+9. Interpret a partial application `c_pak(X1, ..., Xk)` as the denotation
+   of `c @ X1 @ ... @ Xk`; its definition then holds by application.
+10. A lambda-instance equation `lamJ @ Zs = lamK @ ts` holds: by step 3 its
+    sides denote `^ [Xs] : bodyJ` and `^ [Xs] : bodyK[Ys := ts]`, the same
+    term because no `t` mentions an `Xs`.
 
 So `M` gives a model of the TF0 encoding, in which `$o` is two-valued as
 FOOL requires, and the typed translation of
@@ -266,7 +355,16 @@ including a false type-universal conjecture with a fact at one type; and
 two theorems whose witness the problem does not hold
 (`comp_k.p`, `comp_leibniz.p`), which give up without the comprehension
 constants and are proved with them, while the false conjectures stay
-unproved with them too.
+unproved with them too; likewise two theorems whose witness is a Skolem
+function or a partial application (`ho_skolem.p`, `partial_app.p`), which
+give up without `THVM_ATP_THF_PARTIAL` and are proved with it, and two
+false conjectures that the new symbols must not prove (`ho_skolem_false.p`:
+the antecedent's Skolem function, with its arguments swapped, is no
+witness; `partial_false.p`); two theorems whose witness is an abstraction
+of their conclusion (`abs_closure.p`, `abs_induction.p`), with their false
+variants (`abs_closure_false.p`, `abs_induction_false.p`); and a lambda
+term that is an instance of another (`lam_instance.p`), with a pair that is
+one only by capture (`lam_instance_false.p`).
 
 ## Results
 

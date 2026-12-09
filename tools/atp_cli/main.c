@@ -508,6 +508,11 @@ static const SchedSlice SCHEDULE[] = {
   {"sup-tfa", "--fof-sup=1 --fof-sup-only=tfa --tfa-axioms=2", 0.0},
   {"sup-tfa-ax2", "--fof-sup=1 --fof-sup-only=tfa-ax2 --tfa-axioms=2", 0.0},
   {"sup-tfa-nat", "--fof-sup=1 --fof-sup-only=tfa-nat --tff-guards=2 --tfa-axioms=1", 0.0},
+  // HIGHER-ORDER SKOLEM FUNCTIONS AND PARTIAL APPLICATIONS (thf_encode.c
+  // th_hosk, th_put_partials) under sup-vamp: witnesses such as F := a
+  // Skolem function or P := r @ X (SYN996^1, SYO317^5).  =2 exits at once
+  // without thf().
+  {"thf-partial", "--fof-sup=1 --fof-sup-only=vamp --thf-partial=2", 0.0},
 };
 enum { N_SCHED = (int)(sizeof(SCHEDULE) / sizeof(SCHEDULE[0])) };
 
@@ -1887,7 +1892,9 @@ int main(int argc, char **argv) {
         tp_giveup(TP_GATE_FOF);
       }
       const char *tc = getenv("THVM_ATP_THF_COMPREHENSION");
-      if (tc != NULL && atoi(tc) >= 2 && !tp_raw_marker(raw, "thf(")) {
+      const char *tpa = getenv("THVM_ATP_THF_PARTIAL");
+      if (((tc != NULL && atoi(tc) >= 2) || (tpa != NULL && atoi(tpa) >= 2)) &&
+          !tp_raw_marker(raw, "thf(")) {
         g_cli_szs_wanted = szs;
         g_cli_probpath   = file;
         tp_giveup("thf slice: input has no thf() record");
