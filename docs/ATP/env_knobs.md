@@ -37,6 +37,7 @@ operational ones.
 | `THVM_ATP_CP_DATASET` | unset | When set to a filename, capture the ENIGMA CP dataset (WL bridge). |
 | `THVM_ATP_THF_COMPREHENSION` | off | Higher-order (TH0) input: `1` adds the comprehension constants of [higher_order.md](higher_order.md) (K, I, pointwise `not`/`and`/`or`, equality sections) for every function type in use; `2` also gives up at once on input without a `thf(` record (the `thf-comp` lane). Same as `--thf-comprehension`. |
 | `THVM_ATP_THF_PARTIAL` | off | Higher-order (TH0) input: `1` turns existentials into higher-order Skolem functions and adds a symbol for each partial application of a constant that has a bound variable's type ([higher_order.md](higher_order.md)); `2` also gives up at once on input without a `thf(` record (the `thf-partial` lane). Same as `--thf-partial`. |
+| `THVM_ATP_THF_ABSTRACTIONS` | off | Higher-order (TH0) input: `1` adds a symbol for each abstraction of a compound subformula of the conjecture over free variables whose types a bound predicate variable takes ([higher_order.md](higher_order.md)). Same as `--thf-abstractions`. |
 | `THVM_FOL_AGE_RATIO` | 5 | FOF clausal pre-pass pick-given interleave (1 pure FIFO, 0 pure best-first). |
 | `THVM_FOL_GOAL_TIER` | on | FOF pre-pass conjecture-ancestry selection tier; `0` drops it. |
 | `THVM_FOL_INDEX` | on | FOF pre-pass literal indexing (partner lists + subsumption buckets); `0` restores the full scans (byte-identical trajectory). |

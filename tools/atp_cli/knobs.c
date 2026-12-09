@@ -141,6 +141,7 @@ static const AtpKnob KNOBS[] = {
   {"fof-slice",              "THVM_ATP_FOF_SLICE",       1, "(FOF-portfolio slice gate: 2 = give up unless the input carries a fof() record)"},
   {"thf-comprehension",      "THVM_ATP_THF_COMPREHENSION", 1, "(higher-order input: 1 adds comprehension constants (K, I, pointwise not/and/or, equality sections) per function type; 2 also gives up unless the input carries a thf() record)"},
   {"thf-partial",            "THVM_ATP_THF_PARTIAL",     1, "(higher-order input: 1 Skolemizes existentials as higher-order Skolem functions and adds symbols for the partial applications that have a bound variable's type; 2 also gives up unless the input carries a thf() record)"},
+  {"thf-abstractions",       "THVM_ATP_THF_ABSTRACTIONS", 1, "(higher-order input: 1 adds a symbol for each abstraction of a compound subformula of the conjecture over free variables whose types a bound predicate variable takes)"},
   {"fmb",                    "THVM_ATP_FMB",             1, "(finite model builder: 0 = off: a concurrent schedule does not launch the fmb lane, and the lane gives up at once)"},
   {"fmb-slice",              "THVM_ATP_FMB_SLICE",       1, "(the schedule's fmb slice: 2 = the finite model builder alone over the whole wall, any input, then give up)"},
   {"fof-split",              "THVM_ATP_FOF_SPLIT",       1, "(k-bounded ground case splitting for near-Horn FOF; 2 = give up if inapplicable)"},

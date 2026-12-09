@@ -290,6 +290,44 @@ static void test_partial(void) {
   free(out);
 }
 
+// The abstractions of the conjecture's formulas (THVM_ATP_THF_ABSTRACTIONS):
+// the disjunction of the conclusion, abstracted over X and Y in both
+// orders, and nothing without the option.
+static void test_abstractions(void) {
+  static const char *const k_in =
+      "thf(r_type, type, r: $i > $i > $o)."
+      "thf(g, conjecture, ! [X: $i, Y: $i] : ((! [P: $i > $i > $o] : "
+      "(((! [U: $i, V: $i] : ((r @ U @ V) => (P @ U @ V))) & (! [U: $i] : (P @ U @ U))) "
+      "=> (P @ X @ Y))) => ((r @ X @ Y) | (X = Y)))).";
+  static const char *const k_has[] = {
+      ", X), Y) <=> (r(X, Y) | (X = Y)))))).",
+      ", Y), X) <=> (r(X, Y) | (X = Y)))))).",
+      ", U), V) <=> (r(U, V) => app_i_o(app_i_i_o(P, U), V)))))))."};
+  setenv("THVM_ATP_THF_ABSTRACTIONS", "1", 1);
+  char why[512];
+  char *out = encode(k_in, why, sizeof why);
+  unsetenv("THVM_ATP_THF_ABSTRACTIONS");
+  if (out == NULL) {
+    check(0, "abstractions", why);
+    return;
+  }
+  for (size_t i = 0; i < sizeof k_has / sizeof k_has[0]; i++) {
+    char what[8192];
+    snprintf(what, sizeof what, "missing \"%s\" in:\n%.6000s", k_has[i], out);
+    check(strstr(out, k_has[i]) != NULL, "abstractions", what);
+  }
+  free(out);
+  out = encode(k_in, why, sizeof why);
+  if (out == NULL) {
+    check(0, "abstractions off", why);
+    return;
+  }
+  char what[8192];
+  snprintf(what, sizeof what, "abstractions without THVM_ATP_THF_ABSTRACTIONS:\n%s", out);
+  check(strstr(out, "abs1") == NULL, "abstractions off", what);
+  free(out);
+}
+
 // A definition is unfolded into the records that use it and dropped, and each
 // changed record cites it.
 static void test_unfold(void) {
@@ -355,11 +393,12 @@ static char g_run_out[32768];
 
 // FindProof's SZS status for path (a direct run in a forked child, its
 // standard output in g_run_out), or "" when it prints none.
-// The flags of the sup-vamp and thf-partial lanes (main.c SCHEDULE): a
-// lane re-executes FindProof, which this test cannot, so a case passes the
-// lane's flags instead.
+// The flags of the sup-vamp and thf-partial lanes (main.c SCHEDULE), and
+// sup-vamp with the abstractions: a lane re-executes FindProof, which this
+// test cannot, so a case passes the lane's flags instead.
 #define SUP_VAMP    "--fof-sup=1 --fof-sup-only=vamp"
 #define THF_PARTIAL SUP_VAMP " --thf-partial=1"
+#define THF_ABS     SUP_VAMP " --thf-abstractions=1"
 
 static void run_status(const char *path, int wall, int proof, const char *comp,
                        const char *flags, char *status, size_t cap) {
@@ -473,6 +512,13 @@ static const RunCase k_runs[] = {
   {"lift_free_var.p", NULL, NULL, THF_PARTIAL},
   {"choice_empty.p", NULL, NULL, THF_PARTIAL},
   {"poly_general_false.p", NULL, NULL, THF_PARTIAL},
+  {"abs_closure.p", "GaveUp", NULL, SUP_VAMP},
+  {"abs_closure.p", "Theorem", NULL, THF_ABS},
+  {"abs_closure_false.p", NULL, "1", THF_ABS},
+  {"bools_differ.p", NULL, "1", THF_ABS},
+  {"lift_free_var.p", NULL, "1", THF_ABS},
+  {"choice_empty.p", NULL, "1", THF_ABS},
+  {"poly_general_false.p", NULL, "1", THF_ABS},
 };
 
 static void data_path(const char *file, char *path, size_t cap) {
@@ -566,6 +612,7 @@ int main(int argc, char **argv) {
   test_encode();
   test_comprehension();
   test_partial();
+  test_abstractions();
   test_unfold();
   test_unfold_too_large();
   test_runs();

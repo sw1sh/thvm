@@ -66,6 +66,7 @@ static long      g_th_nodes;
 static int       g_thf_comprehension = 0;
 static int       g_thf_partial = 0;  // th_hosk and th_put_partials (THVM_ATP_THF_PARTIAL)
 static int       g_thf_npartial;     // Skolem functions and partial applications made
+static int       g_thf_abstractions = 0;  // th_put_abstractions (THVM_ATP_THF_ABSTRACTIONS)
 static int       g_th_too_large; // the node cap was hit
 static int       g_th_unfold_on; // unfold definitions (off for the retry)
 static int       g_th_nunfold;   // definitions unfolded
@@ -1275,6 +1276,147 @@ static void th_put_partials(void) {
   }
 }
 
+// Abstractions of the conjecture's formulas as terms
+// (THVM_ATP_THF_ABSTRACTIONS).  A predicate variable often takes a formula of
+// the problem abstracted over some of its variables: a closure or induction
+// proof instantiates Xp := ^ [X, Y] : ((r @ X @ Y) | (X = Y)), the formula
+// the conjecture states of its X and Y (SEV074^5).  For each compound
+// subformula psi of the conjecture and each type A1 > ... > An > $o
+// (n <= TH_ABS_ARGS) of a bound variable, every choice of distinct free
+// variables X1..Xn of psi of those types gets a symbol absK of arity m,
+// defined by ! [Y1..Ym, X1..Xn] : (absK(Y1, ..., Ym) @ X1 @ ... @ Xn <=> psi)
+// for the other free variables Ys of psi: it denotes the lambda term
+// ^ [Ys, Xs] : psi, so its definition holds in every Henkin model, like a
+// lifted lambda term's.  One per shape, at most TH_ABS_MAX.
+#define TH_ABS_MAX  64
+#define TH_ABS_ARGS 3
+
+typedef struct {
+  I10StrSet seen;
+  I10Vec    preds;  // ThTy *: the predicate types of bound variables
+  int       n;
+} ThAbs;
+
+static void th_put_abs(ThAbs *a, ThTm *psi, ThVar **xs, int n) {
+  TpBuf key;
+  memset(&key, 0, sizeof key);
+  I10Vec bound;
+  memset(&bound, 0, sizeof bound);
+  I10Vec ys;
+  memset(&ys, 0, sizeof ys);
+  for (int i = 0; i < n; i++) {
+    i10_push(&bound, xs[i]);
+    const char *s = i10_fmt("x%d ", xs[i]->ty->id);
+    tp_buf_put(&key, s, strlen(s));
+  }
+  th_key(&key, psi, &bound, &ys);
+  const char *k = i10_strn(key.s, key.n);
+  free(key.s);
+  if (i10_ss_has(&a->seen, k)) {
+    return;
+  }
+  i10_ss_add(&a->seen, k);
+  ThTy *ty = psi->ty;
+  for (int i = n - 1; i >= 0; i--) {
+    ty = th_ty_fun(xs[i]->ty, ty);
+  }
+  for (int i = ys.n - 1; i >= 0; i--) {
+    ty = th_ty_fun(((ThVar *)ys.v[i])->ty, ty);
+  }
+  ThConst *c = (ThConst *)i10_alloc(sizeof(ThConst));
+  c->name = th_fresh(i10_fmt("abs%d", ++a->n));
+  c->ty = ty;
+  c->minar = ys.n;
+  c->lam = 1;
+  i10_push(&g_th_lams, c);
+  ThTm *lhs = th_spine(th_spine(th_const_tm(c), (ThVar **)ys.v, ys.n), xs, n);
+  ThTm *f = th_bool(THK_BIN, lhs, psi, THC_IFF);
+  for (int i = n - 1; i >= 0; i--) {
+    f = th_bind(THK_ALL, xs[i], f);
+  }
+  for (int i = ys.n - 1; i >= 0; i--) {
+    f = th_bind(THK_ALL, (ThVar *)ys.v[i], f);
+  }
+  const char *tag = th_fresh(i10_fmt("%s_def", c->name));
+  th_put_rec(tag, "axiom", f);
+  th_note(tag, i10_fmt("introduced(definition, [new_symbols(definition, [%s])])", c->name));
+}
+
+// Every choice of distinct variables of fv for the argument types of pt.
+static void th_abs_choose(ThAbs *a, ThTm *psi, const I10Vec *fv, const ThTy *pt, ThVar **xs,
+                          int k) {
+  if (!pt->fun) {
+    th_put_abs(a, psi, xs, k);
+    return;
+  }
+  for (int i = 0; i < fv->n && a->n < TH_ABS_MAX; i++) {
+    ThVar *v = (ThVar *)fv->v[i];
+    int taken = v->ty != pt->dom;
+    for (int j = 0; j < k && !taken; j++) {
+      taken = xs[j] == v;
+    }
+    if (!taken) {
+      xs[k] = v;
+      th_abs_choose(a, psi, fv, pt->cod, xs, k + 1);
+    }
+  }
+}
+
+static void th_abs_walk(ThAbs *a, ThTm *t) {
+  switch (t->k) {
+    case THK_NOT:
+    case THK_BIN:
+    case THK_ALL:
+    case THK_EX:
+      break;
+    default:
+      return;
+  }
+  TpBuf key;
+  memset(&key, 0, sizeof key);
+  I10Vec bound;
+  memset(&bound, 0, sizeof bound);
+  I10Vec fv;
+  memset(&fv, 0, sizeof fv);
+  th_key(&key, t, &bound, &fv);
+  free(key.s);
+  for (int i = 0; i < a->preds.n && a->n < TH_ABS_MAX; i++) {
+    ThVar *xs[TH_ABS_ARGS];
+    th_abs_choose(a, t, &fv, (const ThTy *)a->preds.v[i], xs, 0);
+  }
+  th_abs_walk(a, t->a);
+  if (t->k == THK_BIN) {
+    th_abs_walk(a, t->b);
+  }
+}
+
+static void th_put_abstractions(void) {
+  ThAbs a;
+  memset(&a, 0, sizeof a);
+  th_mark_quants();
+  for (int i = 0; i < g_th_tys.n; i++) {
+    ThTy *t = (ThTy *)g_th_tys.v[i];
+    const ThTy *r = t;
+    int n = 0;
+    while (r->fun && n <= TH_ABS_ARGS) {
+      r = r->cod;
+      n++;
+    }
+    if (t->quant && t->fun && n <= TH_ABS_ARGS && r == g_th_o) {
+      i10_push(&a.preds, t);
+    }
+  }
+  if (a.preds.n == 0) {
+    return;
+  }
+  for (int i = 0; i < g_th_recs.n && a.n < TH_ABS_MAX; i++) {
+    ThRec *r = (ThRec *)g_th_recs.v[i];
+    if (!r->drop && strcmp(r->role, "conjecture") == 0) {
+      th_abs_walk(&a, r->f);
+    }
+  }
+}
+
 __attribute__((noinline)) static void th_run(const char *text) {
   thf_read(text);
   if (g_th_polymorphic) {
@@ -1345,6 +1487,10 @@ __attribute__((noinline)) static void th_run(const char *text) {
     const char *e = getenv("THVM_ATP_THF_COMPREHENSION");
     if (g_thf_comprehension || (e != NULL && e[0] != '\0' && e[0] != '0')) {
       th_put_comprehension();
+    }
+    e = getenv("THVM_ATP_THF_ABSTRACTIONS");
+    if (g_thf_abstractions || (e != NULL && e[0] != '\0' && e[0] != '0')) {
+      th_put_abstractions();
     }
   }
   // Every function sort in use gets extensionality, which may use more.

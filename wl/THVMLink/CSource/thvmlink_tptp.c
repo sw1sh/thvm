@@ -79,6 +79,7 @@ static void tptp_reset(void) {
   g_fof_nm_override = -1;
   g_thf_comprehension = 0;
   g_thf_partial = 0;
+  g_thf_abstractions = 0;
   g_thf_has_ho_var = 0;
   tff_native_reset();
   g_tv_cert = NULL;
@@ -379,7 +380,8 @@ static const char *tptp_status_from_r(int r) {
 }
 
 // thf_comp: bit 0 adds the THF comprehension constants, bit 1 the
-// higher-order Skolem functions and partial applications (thf_encode.c).
+// higher-order Skolem functions and partial applications, bit 2 the
+// abstractions of the conjecture's formulas (thf_encode.c).
 static int tptp_load_phase_nm(const char *raw_pre, int is_thf, int is_tff,
                               int tfa_axioms, int tff_guards, int thf_comp,
                               int nm_override, FofRelevance relevance, double deadline,
@@ -397,6 +399,7 @@ static int tptp_load_phase_nm(const char *raw_pre, int is_thf, int is_tff,
   g_tff_sort_guards = tff_guards;
   g_thf_comprehension = thf_comp & 1;
   g_thf_partial = (thf_comp >> 1) & 1;
+  g_thf_abstractions = (thf_comp >> 2) & 1;
   g_fof_nm_override = nm_override;
   *early_out = NULL;
   char *pre = embedded_strdup(raw_pre);
@@ -691,6 +694,7 @@ static const char *tptp_solve(const char *text, double deadline, TptpSolveOption
   g_tff_sort_guards = (int)options.tff_guards;
   g_thf_comprehension = (int)options.thf_comp;
   g_thf_partial = 0;
+  g_thf_abstractions = 0;
   g_fof_nm_override = options.naming_threshold;
   tv_emb_memo_reset(fmin(2.0, fmax(0.2, 0.16 * (deadline - cli_wall_now()))));
   if (is_thf) {
@@ -1221,6 +1225,24 @@ static const char *tptp_solve(const char *text, double deadline, TptpSolveOption
         }
         r = tptp_run_cfg(clauses, goals, count, &FOF_PREPASS,
                          cli_wall_now() + 0.06 * wall, deadline, options, heap_base);
+        if (r != 0) {
+          return tptp_status_from_r(r);
+        }
+      } else if (tptp_status_decided(early)) {
+        return early;
+      }
+    }
+    // The comprehension constants and the abstractions of the conjecture's
+    // formulas under the first plain superposition lane (sup-av-max), which
+    // proves the witnesses the abstractions supply (SEV174^5, SEV384^5).
+    if (ho && cli_wall_now() < deadline && !embedded_abort_requested()) {
+      const char *early = NULL;
+      if (tptp_load_phase(g_tptp_raw_pre, 1, 0, 0, 0, 5, no_rel, deadline,
+                          &pre, &clauses, &goals, &count, &early)) {
+        heap_base = HEAP_NEXT;
+        embedded_free(pre);
+        r = tptp_run_cfg(clauses, goals, count, &FOF_SUP_SCHEDULE[0],
+                         cli_wall_now() + 0.10 * wall, deadline, options, heap_base);
         if (r != 0) {
           return tptp_status_from_r(r);
         }
