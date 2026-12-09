@@ -2808,6 +2808,13 @@ static void fmb_free_all(void) {
   free(g_fmb_bhash);
   g_fmb_bhash = NULL;
   g_fmb_bhash_cap = 0u;
+  free(g_fmb_fids);
+  g_fmb_fids = NULL;
+  g_fmb_nfids = g_fmb_fids_cap = 0u;
+  free(g_fmb_memo);
+  g_fmb_memo = NULL;
+  g_fmb_nmemo = 0u;
+  g_fmb_memo_gen = 1u;
   free(g_fmb_ren);
   g_fmb_ren = NULL;
   g_fmb_ren_cap = 0u;
