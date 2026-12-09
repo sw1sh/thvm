@@ -136,7 +136,7 @@ is refuted:
   one variable of a flat clause occupies, or that an equation `x = y` joins,
   fall into one sort (union-find over slots and variables). A model whose
   sorts all have size `N` is a model of size `N` of the clauses.
-* **Monotonicity** (Claessen, Lillieström and Smallbone, CADE 2011): a sort
+* **Monotonicity** (Claessen, Lilliestrom and Smallbone, CADE 2011): a sort
   is monotonic when no positive equation of the flat clauses has a naked
   variable of it, one no `f(..) != x` of its clause defines. Copying an
   element of a monotonic sort keeps a model a model, so it may be smaller

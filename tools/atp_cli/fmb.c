@@ -2835,7 +2835,7 @@ static void fmb_free_all(void) {
 //   fall into one sort.  A variable in no slot (x = y alone) takes the
 //   free sort.  A model whose sorts all have size N is a model of size N
 //   of the unsorted clauses.
-// * Monotonicity (Claessen, Lillieström and Smallbone, "Sort It Out with
+// * Monotonicity (Claessen, Lilliestrom and Smallbone, "Sort It Out with
 //   Monotonicity", CADE 2011): a sort is monotonic when no positive
 //   equation of the flat clauses before splitting has a naked variable of
 //   it, one that no f(..) != x of its clause defines.  Copying an element
@@ -3654,7 +3654,7 @@ static int fmb_ms_promising(void) {
 
 // No positive equation with a naked variable: a model of one size extends
 // to every larger size, and the instances of the larger elements are
-// satisfiable beside a smaller size's model (Claessen, Lillieström and
+// satisfiable beside a smaller size's model (Claessen, Lilliestrom and
 // Smallbone 2011).
 static int fmb_monotone(void) {
   if (g_fmb.peq_free) {
