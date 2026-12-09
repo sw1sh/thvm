@@ -253,6 +253,10 @@ static int uop_int_bounds_d(Term t, i64 *lo, i64 *hi, u32 depth) {
     case UOP_ILT:
       *lo = 0; *hi = 1;
       return 1;
+    case UOP_OPT:
+      // An opt's axis (outer*k + OPT(inner) after a split) is its target's
+      // value, as tinygrad's UPCAST and UNROLL RANGEs are plain RANGEs.
+      return uop_int_bounds_d(heap_read(term_val(t) + 0), lo, hi, depth + 1);
     case UOP_IAND:
     case UOP_IOR: {
       // [0, 1] only for operands in [0, 1]: on wider ints the ops are bitwise.

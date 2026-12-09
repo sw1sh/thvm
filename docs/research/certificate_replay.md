@@ -10,11 +10,10 @@ every step kept the value of the address it rewrote.
 
 On twelve programs (five conv2d configurations, conv_transpose2d,
 max_pool2d, a matmul of transposed operands, softmax, layernorm, tri and a
-chain of pad, permute, shrink, flip and reshape) the simplifier made 159
-rewrites, 149 of them distinct, over 475 index nodes, and named the rule of
-every one. TypeTheory proves all 149; the kernel checks each proof as a
-theorem of one environment. The replay takes about 4 minutes on two cores
-and 0.15 GB.
+chain of pad, permute, shrink, flip and reshape) the simplifier made 303
+rewrites, 176 of them distinct, over 535 index nodes, and named the rule of
+every one. TypeTheory proves all 176; the kernel checks each proof as a
+theorem of one environment. The replay takes about 4 minutes on two cores.
 
 ## The certificate
 
@@ -36,6 +35,11 @@ certificate on and writes it as a Wolfram Language association: the nodes
 (`{id, "IADD", a, b}`, `{id, "CONST", v}`, `{id, "RANGE", axis, extent}`,
 `{id, "IWHERE", c, t, f}`, `{id, "INVALID"}`, `{id, "LEAF", opcode}`) and
 the steps (`{rule, opcode, operands..., result}`), each distinct step once.
+An OPT node (an upcast or unroll axis after a split) is its target, the
+range it splits off, as the renderers print it and as `uop_int_bounds`
+bounds it. Since bounds see through an OPT (stage 6,
+[machine_code.md](machine_code.md)), the simplifier folds through split
+axes, which took the count from 149 distinct rewrites to 176.
 
 Tagging the returns found one more bug, outside what stage 1 had stated:
 the folds of two constants under `>>` and `<<` shifted by any count, which
@@ -139,8 +143,9 @@ trusted: a step proved by any method is a theorem about the nodes.
   one asked for. The kernel-level theorem of the plan, the kernel's output
   equals the tensor program's denotation, needs the semantics of loads,
   stores and reductions over buffers.
-- int32 overflow stays a per-rule property from stage 1, not a property
-  of the replayed steps.
+- The steps are about exact integers. That the rendered text computes them
+  without overflow is stage 6's check of each address
+  ([machine_code.md](machine_code.md)), not a property of the steps.
 
 ## Reproducing
 

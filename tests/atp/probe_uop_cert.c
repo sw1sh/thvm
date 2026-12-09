@@ -14,6 +14,7 @@
 //
 // Ids are node numbers in the file; a step's rule is its IndexRules.wl ID, or
 // None for a rewrite whose return names none. Identical steps are written once.
+// An OPT node takes its target's id.
 // tests/atp/uop_rules/UOpCertificate.wl replays the steps in TypeTheory.
 #include "../../src/thvm.c"
 
@@ -57,6 +58,11 @@ static u32   nseen, capseen;
 static FILE *out;
 
 static u32 node_id(Term t) {
+  // An upcast or unroll axis (OPT over a RANGE) is its target, as the renderers
+  // print it and as uop_int_bounds bounds it.
+  while (term_tag(t) == TAG_UOP && term_ext(t) == UOP_OPT) {
+    t = heap_read(term_val(t) + 0);
+  }
   for (u32 i = 0; i < nseen; i++) {
     if (seen[i] == t) {
       return i + 1;

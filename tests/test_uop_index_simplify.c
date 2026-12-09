@@ -1431,6 +1431,22 @@ int main(void) {
     CHECK(uop_iconst_value(uop_int_binary(UOP_ISHL, uop_iconst(3), uop_iconst(31)), &shv) && shv == INT32_MIN);
   }
 
+  // A split axis is outer*k + OPT(inner) (src/uop/apply_opt_dag.c); the OPT is
+  // its target's value, as tinygrad's UPCAST range is a plain range, so its
+  // bounds are the target's and outer*4 + OPT(inner) < 32 folds to 1.
+  {
+    Term so  = uop_range(820, KAX_LOOP, 8);
+    Term si  = uop_range(821, KAX_UPCAST, 4);
+    Term sop = uop_opt(si, UOP_OPT_UPCAST, 4);
+    Term lin = uop_int_binary(UOP_IADD, uop_int_binary(UOP_IMUL, so, uop_iconst(4)), sop);
+    TEST_BEGIN("bounds/opt-is-its-target");
+    i64 blo, bhi;
+    CHECK(uop_int_bounds(sop, &blo, &bhi) && blo == 0 && bhi == 3);
+    CHECK(uop_int_bounds(lin, &blo, &bhi) && blo == 0 && bhi == 31);
+    i64 lt;
+    CHECK(uop_iconst_value(uop_int_binary(UOP_ILT, lin, uop_iconst(32)), &lt) && lt == 1);
+  }
+
   // === The certificate (src/uop/cert.c): each rewrite is a step naming its rule ===
   {
     Term cr = uop_range(800, KAX_LOOP, 8);
