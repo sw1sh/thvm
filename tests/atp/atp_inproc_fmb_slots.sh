@@ -1,0 +1,45 @@
+#!/bin/bash
+# The in-process FOF/CNF portfolio (tptp_solve section 6 in
+# wl/THVMLink/CSource/thvmlink_tptp.c) gives the finite model builder's
+# multi-sorted search a slot of its own (lane fmb-ms) right after the first
+# fmb slot, only when a sort is fixed at a constant count past the size the
+# single-sorted search reached (fmb_ms_promising in tools/atp_cli/fmb.c).
+# KRS182+1 fixes its status sort at 19 elements with the climb near 9: the
+# slot claims the model.  SWV458+1, a theorem, fixes a sort at 5 with the
+# climb past 12: no such slot runs, and a clausal lane proves it.  Both
+# problems are TPTP's, their axioms inlined (tests/atp/data/inproc_fmb/).
+#
+# Usage: tests/atp/atp_inproc_fmb_slots.sh [bin/tptp_inproc]
+#   WALL (default 30) is the portfolio's --wall; the slots are fractions of
+#   it.  Build the binary with
+#   make bin/tptp_inproc WL_INCLUDE=<directory holding WolframLibrary.h>.
+set -u
+ROOT=$(cd "$(dirname "$0")/../.." && pwd)
+BIN=${1:-$ROOT/bin/tptp_inproc}
+WALL=${WALL:-30}
+DATA=$ROOT/tests/atp/data/inproc_fmb
+fail=0
+
+out=$(THVM_TPTP_TRACE=1 "$BIN" --wall="$WALL" "$DATA/KRS182+1.p" 2>&1)
+status=$(printf '%s\n' "$out" | sed -n 's/^% SZS status \([A-Za-z]*\).*/\1/p' | head -1)
+winner=$(printf '%s\n' "$out" | sed -n 's/^tptp lane \([^ ]*\) .* r=[1-9].*/\1/p' | head -1)
+if [ "$status" != "CounterSatisfiable" ] || [ "$winner" != "fmb-ms" ]; then
+  echo "  FAIL: KRS182+1 gives ${status:-no status} (lane ${winner:-none}), not CounterSatisfiable by fmb-ms"
+  fail=1
+else
+  echo "  ok: the multi-sorted slot claims KRS182+1"
+fi
+
+out=$(THVM_TPTP_TRACE=1 "$BIN" --wall="$WALL" "$DATA/SWV458+1.p" 2>&1)
+status=$(printf '%s\n' "$out" | sed -n 's/^% SZS status \([A-Za-z]*\).*/\1/p' | head -1)
+if [ "$status" != "Theorem" ] || printf '%s\n' "$out" | grep -q '^tptp lane fmb-ms '; then
+  echo "  FAIL: SWV458+1 gives ${status:-no status}, or ran the multi-sorted slot"
+  fail=1
+else
+  echo "  ok: SWV458+1 is proved with no multi-sorted slot"
+fi
+
+if [ $fail -ne 0 ]; then
+  exit 1
+fi
+echo "atp_inproc_fmb_slots: ok"

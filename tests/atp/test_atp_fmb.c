@@ -4,7 +4,9 @@
 // directly.  Models of size 2 and 3 (one with equality and a function) are
 // claimed with a FiniteModel block; unit-equality input reaches the
 // builder; a chain of 180 nested terms is split narrow; 70 distinct
-// constants are fixed in a sort of their own; a monotone input's sizes
+// constants are fixed in a sort of their own, and the portfolio's
+// multi-sorted slot is offered only for a fixed sort past the size the
+// single-sorted climb reached; a monotone input's sizes
 // passed by unsolved (the test hook g_fmb_pass) are revisited after the
 // largest size is built, those below the model refuted; a non-monotone
 // input passes none; a nest of 36 quantifiers is checked at size 2; a
@@ -143,6 +145,34 @@ int main(void) {
   check(strcmp(st, "Satisfiable") == 0 && has("'fmb_$i_70'") && !has("'fmb_$i_71'"), "distinct_sort",
         "70 distinct constants fixed in a sort of their own");
   printf("  distinct_sort.p: %s\n", st);
+
+  // The portfolio's multi-sorted slot (fmb_ms_promising): a sort fixed at
+  // a constant count past the size the single-sorted climb reached.
+  {
+    FmbMs ms;
+    memset(&ms, 0, sizeof ms);
+    ms.nsorts = 2u;
+    ms.fixed[1] = 1u;
+    ms.cap[1] = 19u;
+    FmbMs *saved_ms = g_fmb_ms;
+    u32 saved_n = g_fmb.cur_n;
+    g_fmb_ms = &ms;
+    g_fmb.cur_n = 9u;
+    int ahead = fmb_ms_promising();
+    g_fmb.cur_n = 19u;
+    int reached = fmb_ms_promising();
+    ms.fixed[1] = 0u;
+    g_fmb.cur_n = 9u;
+    int unfixed = fmb_ms_promising();
+    ms.fixed[1] = 1u;
+    ms.done = 1u;
+    int spent = fmb_ms_promising();
+    g_fmb_ms = saved_ms;
+    g_fmb.cur_n = saved_n;
+    check(ahead && !reached && !unfixed && !spent, "ms_promising",
+          "only a fixed sort past the climb, with vectors left");
+    printf("  ms_promising: ahead %d, reached %d, unfixed %d, spent %d\n", ahead, reached, unfixed, spent);
+  }
 
   snprintf(path, sizeof path, "%stheorem.p", d);
   run(path, 0, NULL, 0, st, sizeof st);

@@ -168,9 +168,18 @@ sort is fixed, else 15% (at most 1 s; 45% and 5 s for typed input). The
 search state stays: a resumed slot gives it the same share first when a
 sort is fixed, and the rest of the space is searched when the single-sorted
 search reaches its budget. The in-process portfolio
-(`wl/THVMLink/CSource/thvmlink_tptp.c`) resumes the builder at once, for
-`min(6, 0.2 * wall)` seconds, when the first slot ends with a sort fixed and
-vectors left (`fmb_ms_promising`).
+(`wl/THVMLink/CSource/thvmlink_tptp.c`) gives the multi-sorted search a
+slot of its own at once, for `min(3, 0.1 * wall)` seconds, when the first
+slot ends with vectors left and a sort fixed at a constant count past the
+size the single-sorted search reached (`fmb_ms_promising`: the KRS status
+sort takes 19 elements with the climb at 9). The single-sorted search
+waits for its next slot where it stopped (`fmb_resume_ms`). The test was
+a fixed sort alone, and the slot `min(6, 0.2 * wall)` with half of it for
+the single-sorted search: of the 6,263 FOF, FNT, MIX, SAT and EPR problems
+of the library it held after the first slot on 550, 487 of them theorems
+or unsatisfiable, and the slot claimed only KRS models. On a second run
+over them the size test keeps every KRS problem and drops 365 of the 465
+theorems and unsatisfiable problems the old test held on.
 
 On the 211 FNT, SAT and TFN problems Vampire 5.0.1 solves and the in-process
 portfolio did not at 15 s, the builder alone at 30 s goes from 66 to 121:
