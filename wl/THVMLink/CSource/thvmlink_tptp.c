@@ -1264,12 +1264,12 @@ static const char *tptp_solve(const char *text, double deadline, TptpSolveOption
     // budget, else Inst-Gen in a shorter slot (superposition decides most
     // such problems, and some only it: on the MSC015 problems Inst-Gen
     // adds one instance per round).  At a 15 s wall the lane alone decides
-    // 38 EPR gap problems by grounding, each within 4.8 s, and 122 guard
-    // problems, 119 of them within 2 s; it refutes 13 gap problems by
-    // Inst-Gen, 10 of them within 1.3 s.
+    // 38 EPR gap problems by grounding, each within 4.8 s (up to 7 s under
+    // load, hence 45%), and 122 guard problems, 119 of them within 2 s; it
+    // refutes 13 gap problems by Inst-Gen, 10 of them within 1.3 s.
     if (is_epr) {
       double rem = deadline - cli_wall_now();
-      r = epr_slice(clauses, count, pre, EPR_GROUND, cli_wall_now() + fmin(40.0, 0.30 * rem),
+      r = epr_slice(clauses, count, pre, EPR_GROUND, cli_wall_now() + fmin(40.0, 0.45 * rem),
                     deadline, heap_base);
       if (r == 0) {
         r = epr_slice(clauses, count, pre, EPR_INSTGEN, cli_wall_now() + fmin(20.0, 0.10 * rem),
