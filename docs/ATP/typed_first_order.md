@@ -348,6 +348,14 @@ AVATAR hands to an SMT solver, a decision procedure):
      variable `X` occurs nowhere else in the clause (in no `t_i` either): no
      `n` values cover an infinite domain, so `X = a | X = b` is false (an
      `evaluation` step, Vampire's instantiation of `X` with fresh numerals);
+     and likewise drops the comparisons and positive equations that hold
+     `X` only as a linear monomial (`2X + f(Y) < a`, never under another
+     symbol) when they all fail as `X` grows, or all as it shrinks, and no
+     other literal holds `X`: the domain has no bound in either direction,
+     so `~int_less(sk0,int_sum(X,sk1))` is false, as ALASCA's variable
+     elimination finds (Vampire, `Inferences/ALASCA/VariableElimination.cpp`).
+     ARI603_1 of TPTP ends in that clause; `X < a | b < X` bounds `X` from
+     both sides and stays;
    - turns `X != t | C`, where `X - t` solves to `X = s` with `X` nowhere
      in `s` (over `$int` the coefficient of `X` must divide every other
      coefficient, so `2X + 3 != 53` solves to `X = 25`), into `C[X := s]`:
