@@ -83,7 +83,19 @@ may claim `Satisfiable` or `CounterSatisfiable` once
 invariant on the final guard model: no unknown CDCL solve, every TRUE
 guard owns a component clause, every recorded split and refutation clause
 is satisfied by the model, no live parked clause is active under the
-model, and every live active clause has been processed.
+model, and every live active clause has been processed. A clause parked
+by another clause's conditional simplification (subsumed, rewritten or cut
+by a clause whose assumptions it lacks; `cnf_park_by` records that clause)
+is exempt from the last two when that clause is in the final saturated
+set (live, activated, not parked, its assumptions true) or is itself
+exempt so (`cnf_parked_redundant`): it is redundant in the final branch.
+The activation matters: a derived unit that matches an existing component
+is handed to that component by the AVATAR link and never activated, and
+when the unit subsumed the component in the same step, neither does
+inferences. SWV501-1.040 and SWV505-1.030 (unsatisfiable) reach such a
+state; exempting by the assumptions alone claimed them satisfiable. With
+the exemption the array problems SWV504, SWV507, SWV549, SWV550 and their
+kin, which saturate in milliseconds, are claimed.
 
 ## The guard layer
 

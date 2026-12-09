@@ -2,7 +2,8 @@
 // (docs/ATP/saturation.md): the clausal pre-pass on non-Horn input, the
 // equational engine on the ifeq encoding of Horn input, and the refusals:
 // the or-encoding without the pre-pass, a knob off the claim's
-// configuration, a multi-goal conjunction.  Direct runs of the problems in
+// configuration, a multi-goal conjunction; under AVATAR, clauses parked as
+// redundant (avatar_parked.p).  Direct runs of the problems in
 // tests/atp/data/saturation/, each in a forked child.  The soundness cases
 // are self_overlap.p (a clausal saturation that skips an equation's overlap
 // with itself claims a model of it), multi_goal_ueq.p (the engine's
@@ -29,8 +30,8 @@ static void check(int ok, const char *name, const char *what) {
   }
 }
 
-// FindProof's SZS status for a direct run over path with the extra flag
-// (NULL for none), or "" when it prints none.
+// FindProof's SZS status for a direct run over path with the extra flags
+// (space-separated, NULL for none), or "" when it prints none.
 static void run_status(const char *path, const char *flag, char *status,
                        size_t cap) {
   status[0] = '\0';
@@ -49,14 +50,15 @@ static void run_status(const char *path, const char *flag, char *status,
       dup2(dn, 2);
     }
     unsetenv("FINDPROOF_SLICE");
-    char *argv[] = {(char *)"FindProof", (char *)"--szs", (char *)"--wall=20",
-                    (char *)path, NULL, NULL};
-    int argc = 4;
-    if (flag != NULL) {
-      argv[4] = argv[3];
-      argv[3] = (char *)flag;
-      argc = 5;
+    char *argv[16] = {(char *)"FindProof", (char *)"--szs", (char *)"--wall=20"};
+    int argc = 3;
+    char flags[512];
+    snprintf(flags, sizeof flags, "%s", flag != NULL ? flag : "");
+    for (char *t = strtok(flags, " "); t != NULL && argc < 14; t = strtok(NULL, " ")) {
+      argv[argc++] = t;
     }
+    argv[argc++] = (char *)path;
+    argv[argc] = NULL;
     int rc = findproof_main(argc, argv);
     fflush(stdout);
     _exit(rc);
@@ -108,6 +110,10 @@ static const RunCase k_runs[] = {
   {"nonhorn_csat.p",   "--fol-avatar=1","CounterSatisfiable", NULL},
   {"nonhorn_unsat.p",  NULL,            "Unsatisfiable",      NULL},
   {"nonhorn_unsat.p",  "--fol-avatar=1","Unsatisfiable",      NULL},
+  // Clauses parked by a conditional simplification whose clause is in the
+  // final saturated set are redundant: the AVATAR saturation certifies.
+  {"avatar_parked.p",  "--fof-sup=1 --fof-sup-only=sup-av --fol-select=4 --fol-sp=3 --fol-discount=1 --fol-avatar=1",
+                                        "Satisfiable",        NULL},
   // Incomplete clausal restrictions must refuse saturation claims.
   {"nonhorn_sat.p",    "--fol-br=0",    NULL,                 "Satisfiable"},
   {"nonhorn_sat.p",    "--fol-rev-pol=1", NULL,               "Satisfiable"},

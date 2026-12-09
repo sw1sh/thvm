@@ -1902,11 +1902,12 @@ static u8 cnf_is_active(CnfState *s, u32 id) {
 }
 
 // Park an inactive clause for later reactivation (a passive pop, or
-// an active clause hit as a skipped inference partner).  cstale
+// an active clause hit as a skipped inference partner), or one that
+// clause by (~0u: none) simplified under assumptions id lacks.  cstale
 // dedups: one parked entry per deactivation cycle.  0 on OOM -- the
 // caller then just keeps the clause active (sound; activation only
 // steers the search).
-static u8 cnf_park_by(CnfState *s, u32 id, u32 by_asum) {
+static u8 cnf_park_by(CnfState *s, u32 id, u32 by) {
   if (s->cstale[id]) return 1u;   // already parked
   if (s->n_parked >= s->cap_parked) {
     cnf_grow(&s->cap_parked, (u8 **)&s->parked, sizeof(u32));
@@ -1914,7 +1915,7 @@ static u8 cnf_park_by(CnfState *s, u32 id, u32 by_asum) {
   }
   s->parked[s->n_parked++] = id;
   s->cstale[id]   = 1u;
-  s->cpark_by[id] = by_asum;
+  s->cpark_by[id] = by;
   return 1u;
 }
 
@@ -1948,7 +1949,7 @@ static void cnf_model_adopt(CnfState *s, const signed char *m) {
       continue;
     }
     if (m != NULL && s->cpark_by[id] != ~0u) {
-      if (cnf_aset_active(s, s->cpark_by[id])) {
+      if (cnf_aset_active(s, s->cassume[s->cpark_by[id]])) {
         s->parked[keep++] = id;
         continue;
       }
@@ -3939,7 +3940,7 @@ static void cnf_bdem_try(CnfState *s, u32 new_id, u32 dirs,
         return;
       }
     }
-  } else if (!cnf_park_by(s, i, s->cassume[new_id])) {
+  } else if (!cnf_park_by(s, i, new_id)) {
     fol_clause_free(d);
     cnf_reclaim(mark, gc_snap, kbo_snap);
     return;
@@ -4092,7 +4093,7 @@ static void cnf_bsub_try(CnfState *s, u32 new_id, const FolClause *new_c,
     if (is_sub) {
       cnf_retire(s, i);
     } else {
-      cnf_park_by(s, i, s->cassume[new_id]);
+      cnf_park_by(s, i, new_id);
     }
   }
 }
@@ -4553,7 +4554,7 @@ static void cnf_backward_subresolve(CnfState *s, u32 new_id) {
       fol_clause_dedup(d);
       if (is_sub) {
         cnf_retire(s, i);
-      } else if (!cnf_park_by(s, i, s->cassume[new_id])) {
+      } else if (!cnf_park_by(s, i, new_id)) {
         fol_clause_free(d);
         cnf_reclaim(mark, gc_snap, kbo_snap);
         continue;
@@ -6141,7 +6142,7 @@ static u8 cnf_discount_pop_demod(CnfState *s, u32 *pid) {
     fol_clause_dedup(d);
     if (is_sub) {
       cnf_retire(s, cur_id);
-    } else if (!cnf_park_by(s, cur_id, s->cassume[rule_id])) {
+    } else if (!cnf_park_by(s, cur_id, rule_id)) {
       fol_clause_free(d);
       break;
     }
@@ -6195,7 +6196,7 @@ static u8 cnf_forward_subresolve(CnfState *s, u32 *pid) {
     fol_clause_dedup(d);
     if (is_sub) {
       cnf_retire(s, target);
-    } else if (!cnf_park_by(s, target, s->cassume[side])) {
+    } else if (!cnf_park_by(s, target, side)) {
       fol_clause_free(d);
       break;
     }
@@ -6282,7 +6283,7 @@ static void cnf_bdem_active_try(CnfState *s, u32 rule_id, u32 dirs,
   fol_clause_dedup(d);
   if (is_sub) {
     cnf_retire(s, i);
-  } else if (!cnf_park_by(s, i, s->cassume[rule_id])) {
+  } else if (!cnf_park_by(s, i, rule_id)) {
     fol_clause_free(d);
     cnf_reclaim(mark, gc_snap, kbo_snap);
     return;
@@ -7246,7 +7247,7 @@ fn AtpStatus cnf_step(CnfState *s) {
         cnf_flush_deferred(s);
         return s->status;
       }
-      if (cnf_park_by(s, given_id, s->cassume[sub_by])) {
+      if (cnf_park_by(s, given_id, sub_by)) {
         s->step++;
         cnf_flush_deferred(s);
         return s->status;
@@ -7384,6 +7385,26 @@ static u8 cnf_aset_any_true(const CnfState *s, u32 x) {
   return 0u;
 }
 
+// A clause parked by clause b's conditional simplification (subsumed,
+// rewritten or cut) is redundant in the final branch when b is live with
+// its assumptions true and either belongs to the final saturated set
+// (activated, not parked) or is itself redundant so.  A unit the AVATAR
+// link handed to its component is never activated, so a component it
+// subsumed in the same step stays a refusal.
+static u8 cnf_parked_redundant(const CnfState *s, u32 id) {
+  for (u32 hop = 0u; hop < 64u && s->cstale[id]; hop++) {
+    u32 b = s->cpark_by[id];
+    if (b >= s->n || s->clauses[b] == NULL || !cnf_aset_all_true(s, s->cassume[b])) {
+      return 0u;
+    }
+    if (!s->cstale[b]) {
+      return (s->cindexed[b] & 2u) != 0u;
+    }
+    id = b;
+  }
+  return 0u;
+}
+
 // An empty passive set certifies the clauses given to the state
 // satisfiable (Bachmair and Ganzinger's saturation theorem; with AVATAR,
 // Voronkov CAV 2014 Theorem 2) only when every inference the calculus
@@ -7393,7 +7414,8 @@ static u8 cnf_aset_any_true(const CnfState *s, u32 x) {
 // reversed polarity, LRS drop, or lost clause).  Under AVATAR, the final
 // guard model must additionally satisfy every recorded split and
 // refutation clause with no unknown CDCL solve, no missing TRUE component,
-// no active clause left parked, and every live active clause processed.
+// no active clause left parked, and every live active clause processed,
+// except a clause made redundant by the final set (cnf_parked_redundant).
 // docs/ATP/saturation.md and docs/ATP/avatar.md have the argument.
 fn u8 cnf_saturation_complete(const CnfState *s) {
   if (s == NULL || s->status != ATP_QUEUE_EMPTY || g_fol_lost != 0u) {
@@ -7446,13 +7468,14 @@ fn u8 cnf_saturation_complete(const CnfState *s) {
   }
   for (u32 i = 0u; i < s->n_parked; i++) {
     u32 id = s->parked[i];
-    if (s->clauses[id] != NULL && cnf_aset_all_true(s, s->cassume[id])) {
+    if (s->clauses[id] != NULL && cnf_aset_all_true(s, s->cassume[id]) &&
+        !cnf_parked_redundant(s, id)) {
       return 0u;
     }
   }
   for (u32 id = 0u; id < s->n; id++) {
     if (s->clauses[id] != NULL && cnf_aset_all_true(s, s->cassume[id]) &&
-        s->cpicked[id] == 0u) {
+        s->cpicked[id] == 0u && !cnf_parked_redundant(s, id)) {
       return 0u;
     }
   }
