@@ -15,6 +15,12 @@
          searches a termination certificate for the tinygrad rules and for
          the thvm rules (IndexRuleTermination)
 
+     wolframscript -f run.wls replay CERT
+         proves every step of the certificate CERT that bin/probe_uop_cert
+         wrote, in TypeTheory (UOpCertificate.wl), and prints the outcome by
+         rule and method; the TypeTheory paclet is loaded from the directory
+         TYPETHEORY names, or else from the installed paclets
+
    prove.sh runs the TPTP files through bin/tptp_inproc (the in-process
    portfolio TFindProof["TPTP" -> text] calls) and Vampire; merge.py turns the
    verdicts of both into one status per rule. *)
@@ -83,5 +89,22 @@ Switch[First[args, ""],
             {sys, {"tinygrad", "thvm"}}
         ]
     ],
-    _, Print["usage: run.wls emit OUT | check OUT SHARD NSHARDS [SECONDS [PATTERN]] | order"]; Exit[1]
+    "replay", Block[{t0 = AbsoluteTime[], env, res, failed},
+        If[StringQ[Environment["TYPETHEORY"]], PacletDirectoryLoad[Environment["TYPETHEORY"]]];
+        Needs["WolframInstitute`TypeTheory`"];
+        Get[FileNameJoin[{dir, "UOpCertificate.wl"}]];
+        env = UOpCertificate`UOpEnvironment[];
+        If[Head[env] =!= WolframInstitute`TypeTheory`TypeTheoryEnvironment, Print[env]; Exit[1]];
+        failed = UOpCertificate`UOpSemanticsCheck[env];
+        Print["C's /, %, < and IWHERE on signed literals: ", failed, " cases differ from C"];
+        If[failed =!= 0, Exit[1]];
+        res = UOpCertificate`UOpReplay[env, Get[args[[2]]]];
+        KeyValueMap[Print[StringRiffle[#1, "\t"], "\t", #2] &, KeySort[res["Counts"]]];
+        failed = Select[res["Rows"], #Outcome === "Failed" &];
+        Scan[Print["failed: ", #Rule, " ", Short[#Detail, 5]] &, failed];
+        Print[Length[res["Rows"]], " steps, ", Length[failed], " failed, every proof checked by the kernel: ",
+            res["Checked"] === True, ", ", Round[AbsoluteTime[] - t0], " s"];
+        If[failed =!= {} || res["Checked"] =!= True, Exit[1]]
+    ],
+    _, Print["usage: run.wls emit OUT | check OUT SHARD NSHARDS [SECONDS [PATTERN]] | order | replay CERT"]; Exit[1]
 ]
