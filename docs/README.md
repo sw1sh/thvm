@@ -75,7 +75,8 @@ tutorials are the paclet's pages under `wl/THVMLink/docs/Tutorials/`.
   why a proof of the encoding is a proof of the problem.
 - [ATP/vampire_trace.md](ATP/vampire_trace.md): aligning the clausal engine's
   given-clause stream with Vampire's, and the knobs that follow Vampire's
-  passive container and literal selection.
+  passive container, literal selection and AVATAR (its MiniSat and model
+  minimizer in `src/vsat/`).
 - [ATP/v2_find_equational_proof.md](ATP/v2_find_equational_proof.md): Wolfram
   15's `FindEquationalProof` and `ProofObject` as observed, THVMLink's proof
   check, and the spec v2 builds its `FindEquationalProof` on `TFindProof` from.
