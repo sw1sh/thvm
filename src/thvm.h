@@ -3147,6 +3147,14 @@ typedef struct {
   // are no false negatives, so this never changes which rule wins,
   // only how many provably-impossible attempts get skipped before it.
   u64        *ueq_lhs_mask;
+  // ueq_ori[k]: the rule was strictly oriented (lhs > rhs) when it was
+  // registered.  Reduction orderings are stable under substitution, so
+  // every instance is oriented too and its rewrites skip the
+  // per-instance ordering check.
+  u8         *ueq_ori;
+  // One bit per hashed root label of a registered non-variable rule
+  // left side: a position whose label bit is clear has no rule bucket.
+  u64         ueq_root_bits[16];
   // Deferred-free queue for backward subsumption: when a derived
   // clause subsumes an older one, the slot in clauses[] is NULLed
   // immediately but the FolClause* gets pushed here and freed at
