@@ -519,6 +519,18 @@ static Term rand_nnf(u32 *s, u32 d) {
   return (r & 1u) ? fol_mk_and(x, y) : fol_mk_or(x, y);
 }
 
+typedef struct {
+  u64 got[32];
+  u32 n;
+} VtGot;
+
+static void vt_got_hit(void *ctx, const VtEnt *e) {
+  VtGot *g = (VtGot *)ctx;
+  if (g->n < 32u) {
+    g->got[g->n++] = e->num;
+  }
+}
+
 int main(void) {
   thvm_init();
 
@@ -3374,6 +3386,110 @@ int main(void) {
     CHECK_EQ(cnf_pq_pop(s), (u32)ih);   // equal key and age: the assumption first
     CHECK_EQ(cnf_pq_pop(s), (u32)ia);
     cnf_free(s);
+  }
+
+  TEST_BEGIN("fol/vtree-boo017-partner-order");
+  {
+    // BOO017-1 under Vampire: clause 21's selected literal ~sum(X0,X1,X3)
+    // resolves against the positive sum literals activated as 23, 5, 6,
+    // 17, 18, 1, 3 and gets its partners back in the order 6, 18, 1, 3, 5,
+    // 17, 23 (conclusions 27 to 33 of Vampire's --show_new trace).  The
+    // labels follow Vampire's symbol numbers: add, multiply,
+    // additive_identity, multiplicative_identity, inverse, x, y, z.
+    enum { F_ADD = 60u, F_AI = 62u, F_MI = 63u, F_INV = 64u,
+           F_X = 65u, F_Y = 66u, F_Z = 67u, P_SUM = 70u };
+    Term sum[7];
+    u64  num[7] = { 23u, 5u, 6u, 17u, 18u, 1u, 3u };
+    Term s3[3];
+    s3[0] = k(F_X); s3[1] = k(F_Y); s3[2] = k(F_Z);
+    sum[0] = term_new_ctr(P_SUM, s3, 3);
+    s3[0] = k(F_AI); s3[1] = v(0); s3[2] = v(0);
+    sum[1] = term_new_ctr(P_SUM, s3, 3);
+    s3[0] = v(0); s3[1] = k(F_AI); s3[2] = v(0);
+    sum[2] = term_new_ctr(P_SUM, s3, 3);
+    s3[0] = pred1(F_INV, v(0)); s3[1] = v(0); s3[2] = k(F_MI);
+    sum[3] = term_new_ctr(P_SUM, s3, 3);
+    s3[0] = v(0); s3[1] = pred1(F_INV, v(0)); s3[2] = k(F_MI);
+    sum[4] = term_new_ctr(P_SUM, s3, 3);
+    s3[0] = v(0); s3[1] = v(1); s3[2] = pred2(F_ADD, v(0), v(1));
+    sum[5] = term_new_ctr(P_SUM, s3, 3);
+    s3[0] = v(1); s3[1] = v(0); s3[2] = v(2);
+    sum[6] = term_new_ctr(P_SUM, s3, 3);
+    s3[0] = v(0); s3[1] = v(1); s3[2] = v(3);
+    Term query = term_new_ctr(P_SUM, s3, 3);
+    FolVt *vt = (FolVt *)calloc(1, sizeof(FolVt));
+    VtTree tr = { VT_NONE, 0u };
+    for (u32 i = 0; i < 7u; i++) {
+      fol_vt_insert_lit(vt, &tr, sum[i], (VtEnt){ .num = num[i], .id = (u32)num[i] - 1u });
+    }
+    CHECK(!vt->oom);
+    VtGot g = {0};
+    fol_vt_unify_lit(vt, &tr, query, vt_got_hit, &g);
+    u64 want[7] = { 6u, 18u, 1u, 3u, 5u, 17u, 23u };
+    CHECK_EQ(g.n, 7u);
+    for (u32 i = 0; i < 7u && i < g.n; i++) {
+      CHECK_EQ(g.got[i], want[i]);
+    }
+    // sum(inverse(c), c, Z) meets 17 by its function child, then 1 and 3
+    // through variable children.
+    s3[0] = pred1(F_INV, k(F_X)); s3[1] = k(F_X); s3[2] = v(5);
+    g.n = 0u;
+    fol_vt_unify_lit(vt, &tr, term_new_ctr(P_SUM, s3, 3), vt_got_hit, &g);
+    CHECK_EQ(g.n, 3u);
+    u64 inv[3] = { 1u, 3u, 17u };
+    u32 seen = 0u;
+    for (u32 i = 0; i < g.n; i++) {
+      for (u32 j = 0; j < 3u; j++) {
+        seen += (g.got[i] == inv[j]);
+      }
+    }
+    CHECK_EQ(seen, 3u);
+    // Removing every entry empties the tree.
+    for (u32 i = 0; i < 7u; i++) {
+      fol_vt_remove_lit(vt, &tr, sum[i], (u32)num[i] - 1u, 0u, 0u);
+      g.n = 0u;
+      fol_vt_unify_lit(vt, &tr, query, vt_got_hit, &g);
+      CHECK_EQ(g.n, 6u - i);
+    }
+    CHECK_EQ(tr.root, VT_NONE);
+    fol_vt_free(vt);
+  }
+
+  TEST_BEGIN("fol/vtree-term-index-and-leaf-order");
+  {
+    // A term tree binds S0 to the term and S1 to its sort.  Seven entries
+    // under one key turn the leaf into a list sorted by clause number.
+    FolVt *vt = (FolVt *)calloc(1, sizeof(FolVt));
+    VtTree tr = { VT_NONE, 0u };
+    Term fa = pred1(L_f, k(L_a));
+    for (u32 i = 0; i < 7u; i++) {
+      u64 n = (i * 5u) % 7u + 10u;
+      fol_vt_insert_term(vt, &tr, fa, (VtEnt){ .num = n, .id = (u32)n });
+    }
+    fol_vt_insert_term(vt, &tr, pred1(L_f, v(3)), (VtEnt){ .num = 3u, .id = 3u });
+    fol_vt_insert_term(vt, &tr, k(L_b), (VtEnt){ .num = 4u, .id = 4u });
+    VtGot g = {0};
+    fol_vt_unify_term(vt, &tr, pred1(L_f, v(7)), vt_got_hit, &g);
+    CHECK_EQ(g.n, 8u);
+    u64 prev = 0u;
+    u32 sorted = 1u, has3 = 0u;
+    for (u32 i = 0; i < g.n; i++) {
+      if (g.got[i] == 3u) {
+        has3 = 1u;
+        continue;
+      }
+      sorted &= (g.got[i] > prev);
+      prev = g.got[i];
+    }
+    CHECK(sorted && has3);
+    g.n = 0u;
+    fol_vt_unify_term(vt, &tr, v(1), vt_got_hit, &g);
+    CHECK_EQ(g.n, 9u);
+    g.n = 0u;
+    fol_vt_unify_term(vt, &tr, pred1(L_f, k(L_b)), vt_got_hit, &g);
+    CHECK_EQ(g.n, 1u);
+    CHECK_EQ(g.got[0], 3u);
+    fol_vt_free(vt);
   }
 
   TEST_BEGIN("fol/discount-pop-demod-and-fixpoint-fsr");

@@ -857,6 +857,11 @@ fn FolClause *fol_demodulate(const FolClause *eq_clause, const FolClause *target
 // called from forward simplification in sat.c.
 #include "arith.c"
 
+// === Vampire's substitution tree ====================================
+// The partner order of Vampire's generating indices, for the clausal
+// engine's Vampire mode (src/fol/vgen.c).
+#include "vtree.c"
+
 // === saturation loop ================================================
 // CnfState + given-clause driver.  See `sat.c` for the
 // implementation; we include it here so the single-TU build sees
