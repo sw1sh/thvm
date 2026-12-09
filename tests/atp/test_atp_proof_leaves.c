@@ -8,8 +8,9 @@
 // unit was printed as an axiom of the problem file, and a proof checker
 // rejected it (a Skolem constant of the conjecture in an axiom).  And a
 // one-core schedule slot whose front end decided prints the proof whatever
-// its own limit left.  Each run is a FindProof run in a forked child, on
-// tests/atp/data/fof/.
+// its own limit left.  And a completion proof under encompassment
+// demodulation is emitted and checks.  Each run is a FindProof run in a
+// forked child, on tests/atp/data/fof/ and tests/atp/data/ueq/.
 //
 // It links the whole FindProof translation unit; FINDPROOF_LIB renames
 // its main.
@@ -301,7 +302,90 @@ static void test_completion_writer(void) {
   thvm_atp_free(state);
 }
 
+// FindProof --check --szs on a proof text, in a forked child; the
+// verdict line lands in out.
+static void run_check(const char *proof, char *out, size_t cap) {
+  out[0] = '\0';
+  char tmp[] = "/tmp/thvm_proof_leaves_XXXXXX";
+  int tfd = mkstemp(tmp);
+  if (tfd < 0) {
+    return;
+  }
+  size_t len = strlen(proof);
+  if (write(tfd, proof, len) != (ssize_t)len) {
+    close(tfd);
+    unlink(tmp);
+    return;
+  }
+  close(tfd);
+  int fd[2];
+  if (pipe(fd) != 0) {
+    unlink(tmp);
+    return;
+  }
+  fflush(stdout);
+  fflush(stderr);
+  pid_t pid = fork();
+  if (pid == 0) {
+    close(fd[0]);
+    dup2(fd[1], 1);
+    int dn = open("/dev/null", O_WRONLY);
+    if (dn >= 0) {
+      dup2(dn, 2);
+    }
+    int rc = proof_check_main(tmp, 1);
+    fflush(stdout);
+    _exit(rc);
+  }
+  close(fd[1]);
+  size_t n = 0;
+  for (;;) {
+    char sink[4096];
+    ssize_t r = read(fd[0], sink, sizeof sink);
+    if (r <= 0) {
+      break;
+    }
+    size_t keep = (size_t)r;
+    if (keep > cap - 1 - n) {
+      keep = cap - 1 - n;
+    }
+    memcpy(out + n, sink, keep);
+    n += keep;
+  }
+  out[n] = '\0';
+  close(fd[0]);
+  if (pid > 0) {
+    waitpid(pid, NULL, 0);
+  }
+  unlink(tmp);
+}
+
+// Encompassment demodulation rewrites with an unorientable equation
+// wherever the skolem-ground order decreases, and that order compares
+// variables by id.  The emitter's replay of a treatment must run on the
+// numbering the engine normalized under (the queue's renumbered pair), or a
+// commutativity step picks the other instance, the record does not follow
+// from its parent, and the proof is withheld (LAT147-1 under the encompass
+// lane: solved in a second, no proof).
+static void test_encompass_proof(void) {
+  const char *name = "LAT147-1.p --encompass-demod";
+  char path[1024];
+  data_path("ueq/LAT147-1.p", path, sizeof path);
+  static const char *const flags[] = {"--encompass-demod", "--max-steps=5000000", "--fof-sat=0"};
+  run_proof(path, 20, flags, 3, NULL);
+  char what[66000];
+  snprintf(what, sizeof what, "want Unsatisfiable with a proof:\n%.2000s", g_out);
+  check(strstr(g_out, "SZS status Unsatisfiable") != NULL &&
+            strstr(g_out, "SZS output end") != NULL,
+        name, what);
+  char verdict[4096];
+  run_check(g_out, verdict, sizeof verdict);
+  snprintf(what, sizeof what, "want the proof VerifiedGood:\n%s", verdict);
+  check(strstr(verdict, "SZS status VerifiedGood") != NULL, name, what);
+}
+
 int main(void) {
+  test_encompass_proof();
   test_horn_release_leaf();
   test_slice_rebuild();
   test_quantified_nnf();

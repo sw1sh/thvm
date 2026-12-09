@@ -20,6 +20,11 @@ static u64 HEAP_PERM_USED = 0;   // permanent-tail cells handed out
 // back to HEAP_CAP.
 #ifdef THVM_TPTP_EMBEDDED
 static u64 g_embedded_heap_cells;
+// Set while a completion lane of the in-process TPTP solver collects its own
+// part of the embedded heap (gc_embedded_lane_begin), whose top cells
+// [g_lane_perm_lo, + g_lane_perm_cells) are the lane's permanent tail.
+static int g_embedded_lane_gc;
+static u64 g_lane_perm_lo, g_lane_perm_cells;
 #endif
 
 fn u64 thvm_heap_cells(void) {
@@ -96,6 +101,14 @@ fn u64 thvm_heap_map_cells(void) {
 // Bump-allocate n permanent cells; 0 when the tail is absent or full
 // (a real loc is never 0: the tail starts past both semi-spaces).
 fn u64 heap_perm_alloc(u64 n) {
+#ifdef THVM_TPTP_EMBEDDED
+  if (g_embedded_lane_gc) {
+    if (n == 0 || HEAP_PERM_USED + n > g_lane_perm_cells) return 0;
+    u64 loc = g_lane_perm_lo + HEAP_PERM_USED;
+    HEAP_PERM_USED += n;
+    return loc;
+  }
+#endif
   if (n == 0 || HEAP_PERM_USED + n > thvm_heap_perm_cells()) return 0;
   u64 loc = thvm_heap_cells() + HEAP_PERM_USED;
   HEAP_PERM_USED += n;
@@ -141,11 +154,65 @@ fn u64 gc_count(void)        { return GC_COUNT; }
 fn int gc_enabled(void) {
 #ifdef THVM_TPTP_EMBEDDED
   if (g_embedded_heap_cells != 0) {
-    return 0;
+    return g_embedded_lane_gc;
   }
 #endif
   return GC_ENABLED;
 }
+
+#ifdef THVM_TPTP_EMBEDDED
+// A lane's permanent tail (perm_lo, the first cell past its semi-spaces) and
+// the kernel heap's collector state, kept while the lane collects.
+typedef struct {
+  u64 perm_lo;
+  int enabled;
+  u64 space, from_start, from_end, to_start, to_end, count, perm_used;
+} GcLane;
+
+// The cells [lo, hi) of the embedded heap become two semi-spaces that the
+// completion engine collects (thvm_atp_gc_collect) for one lane, so a lane
+// runs as long as its live set fits instead of until its allocations fill
+// the heap.  An eighth of the region on top is the lane's permanent tail
+// (heap_perm_alloc), where the proof-only trace goes as under FindProof
+// --proof.  The cells below lo hold what the solver built before the lane
+// and never move.  The collection moves the roots it is given alone: the
+// runtime's side tables name the kernel's heap, not this one.  0 (nothing
+// changed) when the region is too small to split.
+fn int gc_embedded_lane_begin(u64 lo, u64 hi, GcLane *saved) {
+  if (g_embedded_heap_cells == 0 || g_embedded_lane_gc || hi <= lo ||
+      (hi - lo) / 4 < 4 * GC_MARGIN) {
+    return 0;
+  }
+  u64 perm      = (hi - lo) / 8;
+  u64 space     = (hi - lo - perm) / 2;
+  *saved = (GcLane){lo + 2 * space, GC_ENABLED, GC_SPACE_SZ, GC_FROM_START,
+                    GC_FROM_END, GC_TO_START, GC_TO_END, GC_COUNT, HEAP_PERM_USED};
+  g_lane_perm_lo    = saved->perm_lo;
+  g_lane_perm_cells = hi - g_lane_perm_lo;
+  HEAP_PERM_USED    = 0;
+  GC_ENABLED    = 1;
+  GC_SPACE_SZ   = space;
+  GC_FROM_START = lo;
+  GC_FROM_END   = lo + space;
+  GC_TO_START   = lo + space;
+  GC_TO_END     = lo + 2 * space;
+  g_embedded_lane_gc = 1;
+  return 1;
+}
+
+// Back to the kernel heap's collector state; the caller rewinds HEAP_NEXT.
+fn void gc_embedded_lane_end(const GcLane *saved) {
+  g_embedded_lane_gc = 0;
+  GC_ENABLED    = saved->enabled;
+  GC_SPACE_SZ   = saved->space;
+  GC_FROM_START = saved->from_start;
+  GC_FROM_END   = saved->from_end;
+  GC_TO_START   = saved->to_start;
+  GC_TO_END     = saved->to_end;
+  GC_COUNT      = saved->count;
+  HEAP_PERM_USED = saved->perm_used;
+}
+#endif
 fn u64 gc_from_start(void)   { return GC_FROM_START; }
 fn u64 gc_from_end(void)     { return GC_FROM_END; }
 
@@ -407,6 +474,20 @@ fn void gc_collect(Term *roots, u32 n_roots) {
   GC_COUNT++;
   GC_ALO_WORK_LEN = 0;
   u64 alloc = gc_space_base(GC_TO_START);
+#ifdef THVM_TPTP_EMBEDDED
+  if (g_embedded_lane_gc) {
+    for (u32 i = 0; i < n_roots; i++) {
+      if (roots[i] != 0) roots[i] = gc_evacuate(roots[i], &alloc);
+    }
+    u64 swap_start = GC_FROM_START, swap_end = GC_FROM_END;
+    GC_FROM_START = GC_TO_START;
+    GC_FROM_END   = GC_TO_END;
+    GC_TO_START   = swap_start;
+    GC_TO_END     = swap_end;
+    HEAP_NEXT = alloc;
+    return;
+  }
+#endif
   materialized_loc_gc_before();
 
   for (u32 i = 0; i < n_roots; i++) {

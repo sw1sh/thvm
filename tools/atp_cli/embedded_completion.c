@@ -10,6 +10,10 @@ static void pr_die(const PrProblem *pr, const char *why, const char *at) {
 
 #define TP_COMPLETION_QUEUE_CAP 200000u
 #define TP_COMPLETION_RSS_GROWTH (512LL << 20)
+// Trace cap of a lane run: the search records to the default cap
+// (ATP_MAX_TRACE) only, and a proof needs the lineage of every rule, so a
+// lane raises the cap as FindProof --proof does (tools/atp_cli/main.c).
+#define TP_COMPLETION_TRACE_CAP 16777216u
 
 typedef struct {
   u32 steps;
@@ -137,13 +141,40 @@ static struct {
   char *curried_proof;
   size_t proof_len;
   long long rss_base;
+  u64 heap_meter_cells;
   u32 polls;
   int exhausted;
 } g_tptp_completion;
 
+// Process RSS less the resident pages of the embedded heap's first
+// heap_meter_cells cells: the mapping bounds the heap, so the lane's RSS
+// guard bounds the growth outside it (indexes, queues, trace arrays).
+static long long tptp_completion_rss(void) {
+  long long rss = thvm_atp_live_rss_bytes();
+#ifndef _WIN32
+  long pg = sysconf(_SC_PAGESIZE);
+  size_t np = pg > 0 ? (size_t)(g_tptp_completion.heap_meter_cells * sizeof(Term) / (u64)pg) : 0u;
+  unsigned char *vec = np > 0u ? malloc(np) : NULL;
+  if (rss > 0 && vec != NULL && mincore((void *)HEAP, np * (size_t)pg, (void *)vec) == 0) {
+    size_t res = 0;
+    for (size_t i = 0; i < np; i++) {
+      res += vec[i] & 1u;
+    }
+    rss -= (long long)res * pg;
+  }
+  free(vec);
+#endif
+  return rss;
+}
+
 static int tptp_completion_poll(void) {
   if ((g_tptp_completion.polls++ & 0x3ffu) == 0u && g_tptp_completion.rss_base > 0) {
-    long long rss = thvm_atp_live_rss_bytes();
+    long long rss = tptp_completion_rss();
+    // Proof-only trace entries (past the default cap) do not count, as in
+    // the engine's own guard.
+    if (g_tptp_completion.state != NULL) {
+      rss -= (long long)g_tptp_completion.state->trace_x_bytes;
+    }
     if (rss > g_tptp_completion.rss_base + TP_COMPLETION_RSS_GROWTH) {
       g_tptp_completion.exhausted = 1;
     }
@@ -366,7 +397,7 @@ static const char *tptp_ueq_run_lane_inner(int pure_ueq, FolClause **clauses,
     .precedence = pr->precedence,
     .n_labels = pr->n_syms + PR_LABEL_BASE,
   };
-  g_tptp_completion.rss_base = thvm_atp_live_rss_bytes();
+  g_tptp_completion.rss_base = tptp_completion_rss();
   thvm_atp_abort_hook = tptp_completion_poll;
   u32 max_steps = lane->steps > 0u ? lane->steps : 500000u;
   AtpState *state = thvm_atp_init(ordering, max_steps);
@@ -379,6 +410,11 @@ static const char *tptp_ueq_run_lane_inner(int pure_ueq, FolClause **clauses,
     return "ResourceOut";
   }
   state->trace_pack = 1u;
+  // Entries past the default cap are proof-only: the search treats them as
+  // absent, so the raised cap leaves the search as it was.
+  if (state->t_max < TP_COMPLETION_TRACE_CAP) {
+    state->t_max = TP_COMPLETION_TRACE_CAP;
+  }
   if (lane->preset_wm) {
     tptp_ueq_apply_wm(state, pr);
   }
@@ -469,7 +505,9 @@ static const char *tptp_ueq_run_lane_inner(int pure_ueq, FolClause **clauses,
     thvm_atp_set_use_lrs(state, 1u);
   }
   thvm_atp_set_max_cp_queue(state, TP_COMPLETION_QUEUE_CAP);
-  if (g_embedded_heap_cells > 0u) {
+  // Without a collector the lane's allocations fill the embedded heap: a
+  // budget ends the run first (tptp_ueq_run_lane collects when it can).
+  if (g_embedded_heap_cells > 0u && !gc_enabled()) {
     thvm_atp_set_max_alloc(state, (g_embedded_heap_cells * 3u) / 4u);
   }
   double remaining = deadline - cli_wall_now();
@@ -484,6 +522,11 @@ static const char *tptp_ueq_run_lane_inner(int pure_ueq, FolClause **clauses,
   thvm_atp_set_wall_deadline(state, cap_sec);
   if (lane->use_lpo) {
     thvm_atp_arm_lpo_wall(cap_sec);
+  }
+  // The trace id of each fresh symbol's definition, for the proof's fold
+  // steps (cli_def_trace_of), recorded at the feed as the bench does.
+  for (u32 i = 0; i < PR_MAX_SYMS; i++) {
+    pr->sym_def_trace[i] = ATP_TRACE_NONE;
   }
   for (u32 i = 0; i < pr->n_eqns; i++) {
     cli_fe_check("completion axiom intake");
@@ -535,6 +578,10 @@ static const char *tptp_ueq_run_lane_inner(int pure_ueq, FolClause **clauses,
     } else {
       ret = status == ATP_ABORTED || state->n_cps_dropped_qcap > 0u ? "ResourceOut" : "GaveUp";
     }
+    if (getenv("THVM_ATP_VERBOSE") != NULL) {
+      fprintf(stderr, "TPTP: lane %s engine status %d: budget_out=%u heap_full=%u n_trace=%u\n",
+              lane->name, (int)status, state->budget_out, state->heap_full, state->n_trace);
+    }
     free(pr);
     free(ordering);
     free(lpo);
@@ -562,6 +609,10 @@ static const char *tptp_ueq_run_lane_inner(int pure_ueq, FolClause **clauses,
   free(ordering);
   free(lpo);
   if (!ok) {
+    if (getenv("THVM_ATP_VERBOSE") != NULL) {
+      fprintf(stderr, "TPTP: lane %s proof withheld: %s\n", lane->name,
+              g_cli_n_unjust > 0u ? g_cli_unjust_what : "no goal reaches $false");
+    }
     return tptp_completion_status();
   }
   if (g_curry_nfn > 0) {
@@ -590,6 +641,14 @@ static const char *tptp_ueq_run_lane(int pure_ueq, FolClause **clauses,
                                      const u8 *conj, int count,
                                      double deadline, const TptpUeqLane *lane) {
   u64 heap_base = HEAP_NEXT;
+  // The lane collects the embedded heap past heap_base, as FindProof's
+  // engine collects its own: its run is bounded by its live set, not by
+  // everything it allocates.
+  GcLane gc_lane = {0};
+  volatile int lane_gc = gc_embedded_lane_begin(heap_base, g_embedded_heap_cells, &gc_lane);
+  // The lane's permanent tail holds proof-only trace entries, which the
+  // guard discounts through trace_x_bytes instead.
+  g_tptp_completion.heap_meter_cells = lane_gc ? gc_lane.perm_lo : g_embedded_heap_cells;
   jmp_buf *saved_giveup = g_tp_giveup_trap;
   jmp_buf *saved_exhaust = thvm_heap_exhaust_jmp;
   double saved_fe = g_cli_fe_deadline;
@@ -605,6 +664,12 @@ static const char *tptp_ueq_run_lane(int pure_ueq, FolClause **clauses,
           thvm_heap_exhausted || g_tptp_completion.exhausted ? "ResourceOut" : "GaveUp";
   }
   tptp_completion_reset();
+  // An LPO lane armed the comparator's wall (thvm_atp_arm_lpo_wall); left armed, its passed
+  // deadline would cut short every LPO comparison of the steps after it.
+  thvm_atp_arm_lpo_wall(0.0);
+  if (lane_gc) {
+    gc_embedded_lane_end(&gc_lane);
+  }
   HEAP_NEXT = heap_base;
   thvm_heap_exhausted = 0;
   g_tp_giveup_trap = saved_giveup;

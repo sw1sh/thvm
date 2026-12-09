@@ -991,6 +991,41 @@ static int atp_rd_phase_term(AtpState *s, Term *cl, Term *cr, const AtpRdWin *w,
   return ok;
 }
 
+// A view phase run on the variable numbering the engine normalized
+// under.  The queue stores a treated CP renumbered (thvm_normalize_vars,
+// lhs then rhs), so the pop normalize sees those ids, and the
+// skolem-ground gate of encompassment demodulation orders variables by
+// id: replayed in another numbering, a step by a permutative equation
+// (commutativity) can pick the other instance.  The phase runs on the
+// renumbered pair, lhs first or (swap) rhs first, and its steps are
+// renamed back, so the chain stays in the caller's numbering.
+static int atp_rd_phase_renum(AtpState *s, Term *cl, Term *cr,
+                              const AtpRdWin *w, u8 ft, u8 doE, u8 sides,
+                              u8 ofirst, u8 swap, AtpRederiveStep *out,
+                              u32 cap, u32 *n_out) {
+  Term xl = *cl, xr = *cr;
+  if (swap) {
+    thvm_normalize_vars(&xr, &xl);
+  } else {
+    thvm_normalize_vars(&xl, &xr);
+  }
+  RewriteSubst back;
+  memset(&back, 0, sizeof back);
+  if (!thvm_match(xl, *cl, &back) || !thvm_match(xr, *cr, &back)) return 0;
+  u32 n0 = *n_out;
+  int ok = ft ? atp_rd_phase_ft(s, &xl, &xr, w, doE, sides, 64u, out, cap,
+                                n_out)
+              : atp_rd_phase_term(s, &xl, &xr, w, doE, sides, ofirst, 64u,
+                                  out, cap, n_out);
+  for (u32 j = n0; j < *n_out; j++) {
+    out[j].l = thvm_subst_apply(out[j].l, &back);
+    out[j].r = thvm_subst_apply(out[j].r, &back);
+  }
+  *cl = thvm_subst_apply(xl, &back);
+  *cr = thvm_subst_apply(xr, &back);
+  return ok;
+}
+
 // Normalize ONE term over window `w` (mixmost), returning its NF and the
 // intermediate terms + cited equations in st_t[] / st_eq[] (st_t[j] is
 // the term after step j).  0 on an empty window, a step without a trace
@@ -1118,8 +1153,9 @@ static int atp_rd_late(void) {
 }
 
 // THVM_ATP_RD_DEBUG=1: one line per re-derivation (rung 0 = miss;
-// 1+r rung r of the first pass, 101+r second pass, 1000+k meet, 2000+k
-// wide; +5000 on the symbol-filtered fast pass).  =2 also prints each
+// 1+r rung r of the first pass, 101+r second pass, +50 for a rung's
+// swapped numbering, 1000+k meet, 2000+k wide; +5000 on the
+// symbol-filtered fast pass).  =2 also prints each
 // missed rung's replay.
 static u64 g_atp_rd_t0 = 0u;
 static int atp_rd_dbg(void) {
@@ -1225,42 +1261,54 @@ static u32 atp_rd_ladder(AtpState *s, u32 ti, u32 reason, u32 p_a,
     for (u32 ri = 0; ri < nt; ri++) {
       const AtpRdRung *rg = &tab[ri];
       if (pass > 0u && (rg->ft == first_ft) != (pass == 1u)) continue;
-      if (atp_rd_late()) return 0u;
-      u64 hp = thvm_atp_heap_checkpoint();
-      u64 g0 = gc_count();
-      u32 n = 0u;
-      Term cl = pl, cr = pr;
-      AtpRdWin wv = { view, p_a, 0u, 0u, ATP_RD_FULL, rg->inc };
-      AtpRdWin wf = { form, p_a, 0u, 0u, ATP_RD_FULL, 1u };
-      AtpRdWin wsl = { view, p_a, uid0, n_sl, ATP_RD_SLICE, 1u };
-      int ok = 1;
-      if (rg->shape == ATP_RD_TWO) {
-        ok = rg->ft ? atp_rd_phase_ft(s, &cl, &cr, &wf, 0u, rg->sides, 64u,
-                                      out, cap, &n)
-                    : atp_rd_phase_term(s, &cl, &cr, &wf, 0u, rg->sides, 1u,
-                                        64u, out, cap, &n);
-      } else if (rg->shape == ATP_RD_SL || rg->shape == ATP_RD_SL1) {
-        u32 steps = (rg->shape == ATP_RD_SL) ? 16u : 1u;
-        ok = rg->ft ? atp_rd_phase_ft(s, &cl, &cr, &wsl, rg->doE, rg->sides,
-                                      steps, out, cap, &n)
-                    : atp_rd_phase_term(s, &cl, &cr, &wsl, rg->doE, rg->sides,
-                                        0u, steps, out, cap, &n);
-        if (ok && rg->shape == ATP_RD_SL1 && n == 0u) ok = 0;
+      // The view phase of a TWO rung runs on the pushed pair's numbering,
+      // in the pair's side order and then swapped; a PLAIN rung's parent
+      // is stored in the pushed numbering already, and tries the swapped
+      // one second (atp_rd_phase_renum).
+      u8 n_sw = (rg->shape == ATP_RD_TWO || rg->shape == ATP_RD_PLAIN) ? 2u : 1u;
+      for (u8 sw = 0u; sw < n_sw; sw++) {
+        if (atp_rd_late()) return 0u;
+        u64 hp = thvm_atp_heap_checkpoint();
+        u64 g0 = gc_count();
+        u32 n = 0u;
+        Term cl = pl, cr = pr;
+        AtpRdWin wv = { view, p_a, 0u, 0u, ATP_RD_FULL, rg->inc };
+        AtpRdWin wf = { form, p_a, 0u, 0u, ATP_RD_FULL, 1u };
+        AtpRdWin wsl = { view, p_a, uid0, n_sl, ATP_RD_SLICE, 1u };
+        int ok = 1;
+        if (rg->shape == ATP_RD_TWO) {
+          ok = rg->ft ? atp_rd_phase_ft(s, &cl, &cr, &wf, 0u, rg->sides, 64u,
+                                        out, cap, &n)
+                      : atp_rd_phase_term(s, &cl, &cr, &wf, 0u, rg->sides, 1u,
+                                          64u, out, cap, &n);
+        } else if (rg->shape == ATP_RD_SL || rg->shape == ATP_RD_SL1) {
+          u32 steps = (rg->shape == ATP_RD_SL) ? 16u : 1u;
+          ok = rg->ft ? atp_rd_phase_ft(s, &cl, &cr, &wsl, rg->doE, rg->sides,
+                                        steps, out, cap, &n)
+                      : atp_rd_phase_term(s, &cl, &cr, &wsl, rg->doE, rg->sides,
+                                          0u, steps, out, cap, &n);
+          if (ok && rg->shape == ATP_RD_SL1 && n == 0u) ok = 0;
+        }
+        if (ok && (rg->shape == ATP_RD_TWO || sw == 1u)) {
+          ok = atp_rd_phase_renum(s, &cl, &cr, &wv, rg->ft, rg->doE, rg->sides,
+                                  rg->ofirst, rg->shape == ATP_RD_TWO ? sw : 1u,
+                                  out, cap, &n);
+        } else if (ok && rg->shape != ATP_RD_SL) {
+          ok = rg->ft ? atp_rd_phase_ft(s, &cl, &cr, &wv, rg->doE, rg->sides,
+                                        64u, out, cap, &n)
+                      : atp_rd_phase_term(s, &cl, &cr, &wv, rg->doE, rg->sides,
+                                          rg->ofirst, 64u, out, cap, &n);
+        }
+        u32 code = tag + 1u + (pass == 0u ? 200u : (pass - 1u) * 100u) + ri +
+                   50u * sw;
+        if (ok && n > 0u && atp_rd_lands(reason, cl, cr, el, er)) {
+          atp_rd_note(ti, reason, code, n);
+          return n;
+        }
+        if (atp_rd_dbg() == 2)
+          atp_rd_miss_dump(s, ti, code, ok, n, cl, cr, el, er, pl, pr, out);
+        if (gc_count() == g0) thvm_atp_heap_reset(hp);
       }
-      if (ok && rg->shape != ATP_RD_SL) {
-        ok = rg->ft ? atp_rd_phase_ft(s, &cl, &cr, &wv, rg->doE, rg->sides,
-                                      64u, out, cap, &n)
-                    : atp_rd_phase_term(s, &cl, &cr, &wv, rg->doE, rg->sides,
-                                        rg->ofirst, 64u, out, cap, &n);
-      }
-      u32 code = tag + 1u + (pass == 0u ? 200u : (pass - 1u) * 100u) + ri;
-      if (ok && n > 0u && atp_rd_lands(reason, cl, cr, el, er)) {
-        atp_rd_note(ti, reason, code, n);
-        return n;
-      }
-      if (atp_rd_dbg() == 2)
-        atp_rd_miss_dump(s, ti, code, ok, n, cl, cr, el, er, pl, pr, out);
-      if (gc_count() == g0) thvm_atp_heap_reset(hp);
     }
   }
   if (reason != TRACE_FVI) {

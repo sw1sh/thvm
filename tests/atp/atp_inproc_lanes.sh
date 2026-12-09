@@ -1,0 +1,77 @@
+#!/bin/bash
+# In-process completion lanes (bin/tptp_inproc --ueq-lane=NAME runs one step
+# of THVMLink's TFindProof["TPTP" -> ...] portfolio alone) report
+# Unsatisfiable with a proof that FindProof --check verifies.  Each case
+# once lost its proof or its run:
+#   encompass GRP752-1: a lane records the trace past the default cap, as
+#     FindProof --proof does;
+#   unfold-tgt-bd GRP727-1: a lane records each definition's trace id, which
+#     the proof's fold steps cite;
+#   unfold-tgt-bd GRP729-1: a lane collects its part of the embedded heap
+#     instead of stopping at an allocation budget.
+# And a lane stops at its wall: twee-raw on LAT086-1 spends seconds of one
+# step treating the critical pairs of large overlaps, and ran 4 s past a
+# 2 s wall when only the step polled the deadline; the clausal ueq-lpo-arity
+# on LAT080-1 ran 25 s on a 1 s wall inside LPO comparisons of large terms.
+#
+# Usage: tests/atp/atp_inproc_lanes.sh [bin/tptp_inproc [bin/FindProof]]
+#   WALL (default 30) is each proof case's --wall.  Run from a built tree
+#   (make bin/tptp_inproc bin/FindProof).
+set -u
+ROOT=$(cd "$(dirname "$0")/../.." && pwd)
+INPROC=${1:-$ROOT/bin/tptp_inproc}
+FP=${2:-$ROOT/bin/FindProof}
+WALL=${WALL:-30}
+DATA=$ROOT/tests/atp/data/ueq
+TMP=$(mktemp -d)
+trap 'rm -rf "$TMP"' EXIT
+fail=0
+
+szs() {
+  sed -n 's/^% SZS status \([A-Za-z]*\).*/\1/p' "$1" | head -1
+}
+
+while read -r lane prob why; do
+  "$INPROC" --ueq-lane="$lane" --wall="$WALL" --proof "$DATA/$prob.p" > "$TMP/$prob.out" 2>/dev/null
+  status=$(szs "$TMP/$prob.out")
+  sed -n '/^% SZS output start/,/^% SZS output end/p' "$TMP/$prob.out" > "$TMP/$prob.proof"
+  verdict=
+  if [ -s "$TMP/$prob.proof" ]; then
+    THVM_PROOFCHECK_WALL=60 "$FP" --szs --check "$TMP/$prob.proof" > "$TMP/$prob.check" 2>/dev/null
+    verdict=$(szs "$TMP/$prob.check")
+  fi
+  if [ "$status" = Unsatisfiable ] && [ "$verdict" = VerifiedGood ]; then
+    echo "  ok: $lane $prob ($why)"
+  else
+    echo "  FAIL: $lane $prob ($why): status ${status:-none}, proof check ${verdict:-none}"
+    fail=1
+  fi
+done <<'EOF'
+encompass GRP752-1 trace past the default cap
+unfold-tgt-bd GRP727-1 definition trace ids
+unfold-tgt-bd GRP729-1 lane heap collection
+EOF
+
+# The lane's own time (THVM_ATP_VERBOSE), so the process start-up is not
+# counted.
+secs=$(THVM_ATP_VERBOSE=1 "$INPROC" --ueq-lane=twee-raw --wall=2 "$DATA/LAT086-1.p" 2>&1 >/dev/null |
+       sed -n 's/^TPTP: ueq lane twee-raw [A-Za-z]* \([0-9.]*\)s$/\1/p')
+if awk -v t="${secs:-99}" 'BEGIN { exit !(t < 3.0) }'; then
+  echo "  ok: twee-raw LAT086-1 stops at its 2 s wall (${secs} s)"
+else
+  echo "  FAIL: twee-raw LAT086-1 ran ${secs:-?} s on a 2 s wall"
+  fail=1
+fi
+
+# The whole process, in whole seconds (SECONDS), so a stop at the wall reads
+# 1 or 2.
+start=$SECONDS
+"$INPROC" --ueq-lane=ueq-lpo-arity --wall=1 "$DATA/LAT080-1.p" > /dev/null 2>&1
+secs=$((SECONDS - start))
+if [ "$secs" -le 3 ]; then
+  echo "  ok: ueq-lpo-arity LAT080-1 stops at its 1 s wall (${secs} s)"
+else
+  echo "  FAIL: ueq-lpo-arity LAT080-1 ran ${secs} s on a 1 s wall"
+  fail=1
+fi
+exit $fail

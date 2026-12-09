@@ -8,6 +8,9 @@ static atomic_flag g_tptp_busy = ATOMIC_FLAG_INIT;
 static int g_tptp_aborted;
 static u32 g_tptp_abort_tick;
 static char *g_tptp_raw_pre = NULL;
+// tptp_inproc --ueq-lane=NAME: run that one step of the pure UEQ portfolio (a completion
+// lane, fmb, or a clausal config) alone with the whole wall, to time lanes one by one.
+static const char *g_tptp_ueq_lane = NULL;
 
 static int embedded_abort_requested(void) {
   if (!g_tptp_aborted && (g_tptp_abort_tick++ & 0x3fu) == 0u &&
@@ -264,6 +267,10 @@ static int tptp_run_cfg(FolClause **clauses, const u8 *goals, int count,
   jmp_buf lane_jb;
   g_tp_giveup_trap = thvm_heap_exhaust_jmp = &lane_jb;
   thvm_heap_exhausted = 0;
+  // One LPO comparison of large terms can outlast the lane (ueq-lpo-arity ran 25 s on a 1 s
+  // wall on LAT080-1), and the saturation loop polls only between comparisons: the comparator
+  // stops at the lane's end too.
+  thvm_atp_arm_lpo_wall(lane_end - now);
   int result = 0;
   if (setjmp(lane_jb) == 0) {
     result = fof_clausal_prepass(clauses, goals, count, &cfg);
@@ -271,6 +278,7 @@ static int tptp_run_cfg(FolClause **clauses, const u8 *goals, int count,
     g_cli_prepass_proof = NULL;
     result = 0;
   }
+  thvm_atp_arm_lpo_wall(0.0);
   thvm_heap_exhausted = 0;
   g_embedded_oom = 0;
   g_tp_giveup_trap = saved_giveup;
@@ -880,53 +888,6 @@ static const char *tptp_solve(const char *text, double deadline, TptpSolveOption
       embedded_free(pre);
       return g_cli_fof_conjecture ? "CounterSatisfiable" : "Satisfiable";
     }
-    typedef struct { const TptpUeqLane *lane; double frac; int is_fmb; } UeqStep;
-    static const UeqStep UEQ_STEPS[] = {
-      {&TPTP_UEQ_TWEE_RAW,      0.12, 0},
-      {NULL,                    0.04, 1},
-      {&TPTP_UEQ_EQUALS,        0.02, 0},
-      {&TPTP_UEQ_OTTER_LPO,     0.03, 0},
-      {&TPTP_UEQ_UNFOLD_TGT_BD, 0.08, 0},
-      {&TPTP_UEQ_UNFOLD_TGT,    0.04, 0},
-      {&TPTP_UEQ_LPO_CAP,       0.08, 0},
-      {&TPTP_UEQ_ENCOMPASS,     0.12, 0},
-      {&TPTP_UEQ_WM,            0.04, 0},
-      {&TPTP_UEQ_FLATTEN_BARE,  0.02, 0},
-      {&TPTP_UEQ_TWEE_FREQ,     0.03, 0},
-    };
-    size_t n_ueq = sizeof UEQ_STEPS / sizeof UEQ_STEPS[0];
-    for (size_t i = 0; i < n_ueq; i++) {
-      double now = cli_wall_now();
-      if (now >= deadline || embedded_abort_requested()) {
-        break;
-      }
-      double cap = UEQ_STEPS[i].frac * wall;
-      if (UEQ_STEPS[i].is_fmb) {
-        cap = fmin(cap, 3.0);
-        if (tptp_run_fmb_slice_ex(clauses, count, pre, 0, now + cap, deadline, heap_base, 1)) {
-          embedded_free(pre);
-          return g_cli_fof_conjecture ? "CounterSatisfiable" : "Satisfiable";
-        }
-      } else {
-        double slice_end = fmin(deadline, now + cap);
-        const char *st = tptp_ueq_run_lane(1, clauses, goals, count, slice_end, UEQ_STEPS[i].lane);
-        if (tptp_status_decided(st)) {
-          embedded_free(pre);
-          return st;
-        }
-      }
-    }
-    if ((g_fmb.resumable || g_fmb_wall_stopped) && count <= 600 && cli_wall_now() < deadline && !embedded_abort_requested()) {
-      double fmb_more = wall >= 15.0 ? fmin(14.0, 0.22 * wall) : fmin(1.5, 0.08 * wall);
-      int ok = g_fmb.resumable
-                 ? tptp_resume_fmb_slice(pre, 0, cli_wall_now() + fmb_more, deadline, heap_base)
-                 : tptp_run_fmb_slice(clauses, count, pre, 0, cli_wall_now() + fmb_more, deadline, heap_base);
-      if (ok) {
-        embedded_free(pre);
-        return g_cli_fof_conjecture ? "CounterSatisfiable" : "Satisfiable";
-      }
-    }
-    embedded_free(pre);
     static const FofPpCfg TPTP_UEQ_CLAUSAL[] = {
       {.name = "ueq-kbo-tgt", .select = CNF_SELECT_NONE, .avatar = 0, .sup = 1,
        .discount = 1, .tgt = 1, .fgj = 1, .bd_mode = 1,
@@ -944,6 +905,92 @@ static const char *tptp_solve(const char *text, double deadline, TptpSolveOption
        .discount = 1, .sp = FOF_SP_ARITY, .fgj = 1,
        .fsr = 1, .der = 1, .awr_age = 1, .awr_wt = 1, .goal_tier = -1, .sine = -1, .share = 0.08},
     };
+    // A step runs a completion lane, a clausal configuration (cfg) or the finite-model finder.
+    typedef struct {
+      const TptpUeqLane *lane;
+      const FofPpCfg    *cfg;
+      double             frac;
+      int                is_fmb;
+    } UeqStep;
+    static const UeqStep UEQ_STEPS[] = {
+      {&TPTP_UEQ_TWEE_RAW,      NULL,                 0.168, 0},
+      {NULL,                    NULL,                 0.04,  1},
+      {&TPTP_UEQ_EQUALS,        NULL,                 0.028, 0},
+      {&TPTP_UEQ_OTTER_LPO,     NULL,                 0.042, 0},
+      {&TPTP_UEQ_UNFOLD_TGT_BD, NULL,                 0.112, 0},
+      {&TPTP_UEQ_UNFOLD_TGT,    NULL,                 0.056, 0},
+      {&TPTP_UEQ_LPO_CAP,       NULL,                 0.112, 0},
+      {&TPTP_UEQ_ENCOMPASS,     NULL,                 0.168, 0},
+      {&TPTP_UEQ_WM,            NULL,                 0.056, 0},
+      {&TPTP_UEQ_FLATTEN_BARE,  NULL,                 0.028, 0},
+      {&TPTP_UEQ_TWEE_FREQ,     NULL,                 0.042, 0},
+      {NULL,                    &TPTP_UEQ_CLAUSAL[1], 0.08,  0},
+    };
+    size_t n_ueq = sizeof UEQ_STEPS / sizeof UEQ_STEPS[0];
+    for (size_t i = 0; i < n_ueq; i++) {
+      double now = cli_wall_now();
+      if (now >= deadline || embedded_abort_requested()) {
+        break;
+      }
+      const UeqStep *step = &UEQ_STEPS[i];
+      const char *step_name = step->is_fmb       ? "fmb"
+                              : step->cfg != NULL ? step->cfg->name
+                                                  : step->lane->name;
+      // --ueq-lane runs a clausal configuration from TPTP_UEQ_CLAUSAL below instead.
+      if (g_tptp_ueq_lane != NULL &&
+          (step->cfg != NULL || strcmp(g_tptp_ueq_lane, step_name) != 0)) {
+        continue;
+      }
+      double cap = g_tptp_ueq_lane != NULL ? wall : step->frac * wall;
+      if (step->is_fmb) {
+        cap = fmin(cap, 3.0);
+        if (tptp_run_fmb_slice_ex(clauses, count, pre, 0, now + cap, deadline, heap_base, 1)) {
+          embedded_free(pre);
+          return g_cli_fof_conjecture ? "CounterSatisfiable" : "Satisfiable";
+        }
+        continue;
+      }
+      double slice_end = fmin(deadline, now + cap);
+      const char *st;
+      if (step->cfg != NULL) {
+        int got = tptp_run_cfg(clauses, goals, count, step->cfg, slice_end, deadline, options,
+                               heap_base);
+        st = got != 0 ? tptp_status_from_r(got) : "GaveUp";
+      } else {
+        st = tptp_ueq_run_lane(1, clauses, goals, count, slice_end, step->lane);
+      }
+      if (getenv("THVM_ATP_VERBOSE") != NULL) {
+        fprintf(stderr, "TPTP: ueq lane %s %s %.2fs\n", step_name, st, cli_wall_now() - now);
+      }
+      if (tptp_status_decided(st)) {
+        embedded_free(pre);
+        return st;
+      }
+    }
+    if (g_tptp_ueq_lane != NULL) {
+      g_fmb.resumable = 0;
+      g_fmb_wall_stopped = 0;
+    }
+    if ((g_fmb.resumable || g_fmb_wall_stopped) && count <= 600 && cli_wall_now() < deadline && !embedded_abort_requested()) {
+      double fmb_more = wall >= 15.0 ? fmin(14.0, 0.22 * wall) : fmin(1.5, 0.08 * wall);
+      int ok = g_fmb.resumable
+                 ? tptp_resume_fmb_slice(pre, 0, cli_wall_now() + fmb_more, deadline, heap_base)
+                 : tptp_run_fmb_slice(clauses, count, pre, 0, cli_wall_now() + fmb_more, deadline, heap_base);
+      if (ok) {
+        embedded_free(pre);
+        return g_cli_fof_conjecture ? "CounterSatisfiable" : "Satisfiable";
+      }
+    }
+    embedded_free(pre);
+    if (g_tptp_ueq_lane != NULL) {
+      for (size_t i = 0; i < sizeof TPTP_UEQ_CLAUSAL / sizeof TPTP_UEQ_CLAUSAL[0]; i++) {
+        if (strcmp(g_tptp_ueq_lane, TPTP_UEQ_CLAUSAL[i].name) == 0) {
+          r = tptp_run_cfg(clauses, goals, count, &TPTP_UEQ_CLAUSAL[i], deadline, deadline,
+                           options, heap_base);
+        }
+      }
+      return r != 0 ? tptp_status_from_r(r) : cli_wall_now() >= deadline ? "Timeout" : "GaveUp";
+    }
     r = tptp_run_cfg_list(clauses, goals, count, TPTP_UEQ_CLAUSAL,
                           sizeof TPTP_UEQ_CLAUSAL / sizeof TPTP_UEQ_CLAUSAL[0],
                           0.90 * (deadline - cli_wall_now()), deadline, options, heap_base);

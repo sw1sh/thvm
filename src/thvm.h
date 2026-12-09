@@ -4781,6 +4781,10 @@ typedef struct {
   u64  alloc_acc;
   u64  alloc_mark;
   u8   budget_out;
+  // The wall deadline (wall_deadline_us) passed while a step pushed critical
+  // pairs: generation stops there and the step ends the run as ATP_TIMEOUT,
+  // instead of treating the rest of the step's pairs first.
+  u8   wall_out;
   u8   *trace_eq_buf;     // append-only packed (lhs,rhs) pairs
   u64   trace_eq_len;     // bytes used
   u64   trace_eq_cap;     // bytes allocated

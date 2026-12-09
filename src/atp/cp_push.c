@@ -257,6 +257,22 @@ static void atp_cp_raw_pend(AtpState *s, Term raw_lhs, Term raw_rhs,
 static u32 g_pb_n        = 0u;
 static u8  g_pb_flushing = 0u;
 
+// Whether the wall deadline has passed (and wall_out raised): forming or
+// treating one critical pair of a large overlap can take milliseconds, and
+// a step thousands of them, so generation stops at the next pair instead
+// of at the next step, which ends the run.  Checked only where no pair is
+// half formed: a former arms its pair's state (the treat stash, the fused
+// emit) before the push that consumes it.
+static u8 atp_wall_out(AtpState *s) {
+  if (!s->wall_out && s->wall_deadline_us != 0u) {
+    u64 now = atp_now_us();
+    if (now != 0u && now >= s->wall_deadline_us) {
+      s->wall_out = 1u;
+    }
+  }
+  return s->wall_out;
+}
+
 static u32 atp_push_cps_traced(AtpState *s, const CriticalPair *cps,
                                u32 ncps, u32 parent_a, u32 parent_b,
                                u32 rule_a, u32 rule_b) {
@@ -307,6 +323,7 @@ static u32 atp_push_cps_traced(AtpState *s, const CriticalPair *cps,
     }
   }
   for (u32 i = 0; i < ncps; i++) {
+    if (i > 0u && atp_wall_out(s)) break;
     g_cp_push_deprio = 0u;   // per-CP: set only by the GJ-keep block below
     Term cp_lhs = cps[i].lhs;
     Term cp_rhs = cps[i].rhs;
