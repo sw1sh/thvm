@@ -2721,8 +2721,11 @@ static int fof_clausal_prepass_once(FolClause **cls, const u8 *ccnj, int ncl,
   FolClause **pcls = cls;
   u8 *pcnj = (u8 *)ccnj;
   int pn = ncl;
+  long fde = 0;
 #ifndef THVM_TPTP_EMBEDDED
-  if (fof_env_long("THVM_FOL_FDE", 0) == 1) {
+  fde = fof_env_long("THVM_FOL_FDE", 0);
+#endif
+  if (fde == 1) {
     fde_drop = (u8 *)calloc((size_t)ncl + 1u, 1u);
     if (fde_drop != NULL) {
       fde_order = fof_fde_unused(cls, ncl, sine_keep, fde_drop);
@@ -2747,7 +2750,6 @@ static int fof_clausal_prepass_once(FolClause **cls, const u8 *ccnj, int ncl,
       free(kc);
     }
   }
-#endif
   u32 n_labels = FOL_LAB_SKOLEM_BASE + g_fol_skolem_next + 1u;
   u32 *kbo_w = (u32 *)malloc(sizeof(u32) * (size_t)n_labels);
   u32 *kbo_p = (u32 *)malloc(sizeof(u32) * (size_t)n_labels);
