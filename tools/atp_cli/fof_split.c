@@ -2542,8 +2542,8 @@ static int fof_clausal_prepass_once(FolClause **cls, const u8 *ccnj, int ncl,
       whole = 0u;
       continue;
     }
-    // $true / $false stay atoms here, which the calculus reads as two
-    // uninterpreted propositions.
+    // A truth constant keeps a saturation from claiming a model: a clause
+    // of false constants alone stays as atoms below.
     for (u32 j = 0; j < cls[i]->n_lits; j++) {
       Term a = cls[i]->lits[j].atom;
       if (term_tag(a) == TAG_CTR &&
@@ -2565,10 +2565,28 @@ static int fof_clausal_prepass_once(FolClause **cls, const u8 *ccnj, int ncl,
       g_fol_skolem_next = sk_mark;
       return 0;
     }
-    for (u32 j = 0; j < cls[i]->n_lits; j++) c->lits[j] = cls[i]->lits[j];
+    // The calculus reads $true/$false as atoms: drop the false literals
+    // ($false, ~$true) of a clause that keeps another literal, and leave
+    // out a clause with a true one ($true, ~$false), which is valid.
+    u32 kept = 0u;
+    u8 valid = 0u;
+    for (u32 j = 0; j < cls[i]->n_lits; j++) {
+      FolLit l = cls[i]->lits[j];
+      u32 lab = (term_tag(l.atom) == TAG_CTR) ? term_ext(l.atom) : 0u;
+      if (lab == PC_LAB_TRUE || lab == PC_LAB_FALSE) {
+        valid |= (u8)((lab == PC_LAB_TRUE) == (l.sign == 0u));
+        continue;
+      }
+      c->lits[kept++] = l;
+    }
+    if (kept == 0u) {
+      for (u32 j = 0; j < cls[i]->n_lits; j++) c->lits[j] = cls[i]->lits[j];
+      kept = cls[i]->n_lits;
+    }
+    c->n_lits = kept;
     // A tautology (the A | ~A the clausifier leaves from an equivalence)
     // is valid, so leaving it out keeps the set whole.
-    if (fol_is_tautology(c)) {
+    if (valid || fol_is_tautology(c)) {
       fol_clause_free(c);
       continue;
     }

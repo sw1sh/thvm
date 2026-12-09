@@ -8,8 +8,9 @@
 // unit was printed as an axiom of the problem file, and a proof checker
 // rejected it (a Skolem constant of the conjecture in an axiom).  And a
 // one-core schedule slot whose front end decided prints the proof whatever
-// its own limit left.  Each run is a FindProof run in a forked child, on
-// tests/atp/data/fof/.
+// its own limit left.  And the clausal lanes read an input clause's $false
+// literal as false, with a proof CheckProof verifies.  Each run is a
+// FindProof run in a forked child, on tests/atp/data/fof/.
 //
 // It links the whole FindProof translation unit; FINDPROOF_LIB renames
 // its main.
@@ -175,6 +176,65 @@ static void test_slice_rebuild(void) {
         "horn_release_vars.p as a slice at --wall=0.3", what);
 }
 
+// A clause's $false literal is false: the clausal lane alone (sup-vamp's
+// vamp-n10 attempt) proves truth_iff_false.p, whose axiom clausifies to
+// ~ok(triple(U,V,bad)) | $false, and CheckProof verifies the proof.
+static void test_truth_constant_literal(void) {
+  const char *name = "truth_iff_false.p --fof-sup-only=vamp-n10";
+  char path[1024];
+  data_path("fof/truth_iff_false.p", path, sizeof path);
+  static const char *const flags[] = {"--fof-sup=1", "--fof-sup-only=vamp-n10"};
+  run_proof(path, 10, flags, 2, NULL);
+  char what[66000];
+  snprintf(what, sizeof what, "want a Theorem with a proof:\n%s", g_out);
+  check(strstr(g_out, "SZS status Theorem") != NULL &&
+            strstr(g_out, "SZS output end Proof") != NULL,
+        name, what);
+  const char *a = strstr(g_out, "% SZS output start");
+  const char *b = strstr(g_out, "% SZS output end");
+  if (a == NULL || b == NULL) {
+    return;
+  }
+  b = strchr(b, '\n');
+  char tmp[] = "/tmp/test_atp_proof_leaves_XXXXXX";
+  int fd = mkstemp(tmp);
+  if (fd < 0) {
+    check(0, name, "mkstemp failed");
+    return;
+  }
+  size_t len = (b != NULL) ? (size_t)(b + 1 - a) : strlen(a);
+  check(write(fd, a, len) == (ssize_t)len, name, "short write");
+  close(fd);
+  g_out[0] = '\0';
+  int pfd[2];
+  if (pipe(pfd) == 0) {
+    fflush(stdout);
+    pid_t pid = fork();
+    if (pid == 0) {
+      close(pfd[0]);
+      dup2(pfd[1], 1);
+      char *argv[] = {(char *)"CheckProof", (char *)"--szs", tmp, NULL};
+      int rc = findproof_main(3, argv);
+      fflush(stdout);
+      _exit(rc);
+    }
+    close(pfd[1]);
+    size_t n = 0;
+    ssize_t r;
+    while ((r = read(pfd[0], g_out + n, sizeof g_out - 1 - n)) > 0) {
+      n += (size_t)r;
+    }
+    g_out[n] = '\0';
+    close(pfd[0]);
+    if (pid > 0) {
+      waitpid(pid, NULL, 0);
+    }
+  }
+  unlink(tmp);
+  snprintf(what, sizeof what, "want VerifiedGood from CheckProof, got:\n%.300s", g_out);
+  check(strstr(g_out, "SZS status VerifiedGood") != NULL, name, what);
+}
+
 static void test_quantified_nnf(void) {
   thvm_init();
   Term x = term_new_fvr(0);
@@ -304,6 +364,7 @@ static void test_completion_writer(void) {
 int main(void) {
   test_horn_release_leaf();
   test_slice_rebuild();
+  test_truth_constant_literal();
   test_quantified_nnf();
   test_structural_skolemization();
   test_structural_cnf();
