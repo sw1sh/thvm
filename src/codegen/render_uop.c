@@ -483,6 +483,46 @@ static int rmu_is_int_binary(Term t) {
   }
 }
 
+static u32 rmu_dtype_of(Term t);
+
+// tinygrad's select_dtype (uop/ops.py:1655-1659): an index node computes in
+// int64 where its bounds leave int32, and so does every node over it
+// (least_upper_dtype of the operands); C's int would overflow, which is
+// undefined.  Unknown bounds (a loaded value) keep int.
+static int rmu_index_wide(Term t) {
+  if (term_tag(t) != TAG_UOP) return 0;
+  u32 n;
+  switch (term_ext(t)) {
+    case UOP_IADD: case UOP_ISUB: case UOP_IMUL: case UOP_IDIV: case UOP_IMOD:
+    case UOP_ILT:  case UOP_IAND: case UOP_IOR:  case UOP_IXOR: case UOP_ISHR:
+    case UOP_ISHL:
+      n = 2;
+      break;
+    case UOP_IWHERE:
+      n = 3;
+      break;
+    case UOP_RANGE: {
+      i64 lo, hi;
+      return uop_int_bounds(t, &lo, &hi) && hi > INT32_MAX;
+    }
+    default:
+      return 0;
+  }
+  // A value op of another int dtype renders in its own type.
+  u32 dt = rmu_dtype_of(t);
+  if (dtype_is_int(dt) && dt != DT_INT32 && !dtype_is_bool(dt)) return 0;
+  i64 lo, hi;
+  if (uop_int_bounds(t, &lo, &hi) && (lo < INT32_MIN || hi > INT32_MAX)) return 1;
+  for (u32 i = 0; i < n; i++) {
+    if (rmu_index_wide(heap_read(term_val(t) + i))) return 1;
+  }
+  return 0;
+}
+
+static char const *rmu_index_wide_type(void) {
+  return (RMU_TARGET == CG_TARGET_METAL) ? "long" : "long long";
+}
+
 static void rmu_emit_term(Term t, FILE *fp) {
   if (RMU_HOIST_N > 0) {
     char const *hn = rmu_hoist_lookup(t);
@@ -560,6 +600,7 @@ static void rmu_emit_term(Term t, FILE *fp) {
       Term a = heap_read(loc + 0);
       Term b = heap_read(loc + 1);
       u32  dt = rmu_dtype_of(t);
+      int  wide = rmu_index_wide(t);
       int  div = op == UOP_IDIV || op == UOP_IMOD;
       // A divisor other than a nonzero CONST is guarded, as the walker is: a
       // zero gives 0, where tinygrad's C divide traps.
@@ -570,7 +611,8 @@ static void rmu_emit_term(Term t, FILE *fp) {
           && dtype_is_int(dt) && (dt != DT_INT32 || guard) && !dtype_is_bool(dt)) {
         // A value op of another int dtype computes in its own type: a uint32
         // shift right is logical, an int64 one keeps its high bits.
-        char const *ty = (RMU_TARGET == CG_TARGET_C) ? rmu_c_type_name(dt)
+        char const *ty = (dt == DT_INT32 && wide)   ? rmu_index_wide_type()
+                       : (RMU_TARGET == CG_TARGET_C) ? rmu_c_type_name(dt)
                                                      : rmu_gpu_alu_type_name(dt);
         if (guard) {
           fprintf(fp, "(((%s)(", ty);
@@ -584,17 +626,19 @@ static void rmu_emit_term(Term t, FILE *fp) {
         fputs(guard ? ")))" : "))", fp);
         return;
       }
+      // An operand already of the node's type prints bare.
+      char const *cast = wide ? rmu_index_wide_type() : "int";
       fputc('(', fp);
-      if (rmu_is_int_binary(a)) {
+      if (rmu_is_int_binary(a) && (!wide || rmu_index_wide(a))) {
         rmu_emit_term(a, fp);
       } else {
-        fputs("(int)(", fp);  rmu_emit_term(a, fp);  fputc(')', fp);
+        fprintf(fp, "(%s)(", cast);  rmu_emit_term(a, fp);  fputc(')', fp);
       }
       fprintf(fp, " %s ", rmu_int_op_name(op));
-      if (rmu_is_int_binary(b)) {
+      if (rmu_is_int_binary(b) && (!wide || rmu_index_wide(b))) {
         rmu_emit_term(b, fp);
       } else {
-        fputs("(int)(", fp);  rmu_emit_term(b, fp);  fputc(')', fp);
+        fprintf(fp, "(%s)(", cast);  rmu_emit_term(b, fp);  fputc(')', fp);
       }
       fputc(')', fp);
       return;
@@ -3438,7 +3482,9 @@ static u32 rmu_hoist_lane_invariant(Term t,
       && rmu_term_axes_in_set(t, scope_axes, n_scope)) {
     // Maximal lane-invariant subtree: hoist it whole.
     if (*n_hoist >= RMU_HOIST_MAX) return 0;
-    const char *ty = rmu_term_is_index(t) ? "int" : "__auto_type";
+    const char *ty = !rmu_term_is_index(t) ? "__auto_type"
+                   : rmu_index_wide(t)     ? rmu_index_wide_type()
+                                           : "int";
     char tmp[40];
     int tn = snprintf(tmp, sizeof(tmp), "_sh%u_%u", red_axis, *n_hoist);
     if (tn <= 0 || (u32)tn + 1 > name_pool_cap - *pool_used) return 0;

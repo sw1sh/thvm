@@ -104,6 +104,7 @@ TESTS := \
   $(BIN)/test_cpu_jit_cache \
   $(BIN)/test_cpu_jit_via_uop \
   $(BIN)/test_cpu_jit_nonfinite \
+  $(BIN)/test_index_wide \
   $(BIN)/test_cpu_jit_f64_reduce \
   $(BIN)/test_uop_walk_domain \
   $(BIN)/test_int_reduce_exact \

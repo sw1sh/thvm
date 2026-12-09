@@ -272,7 +272,7 @@ static int uop_int_bounds_d(Term t, i64 *lo, i64 *hi, u32 depth) {
   }
 }
 
-static int uop_int_bounds(Term t, i64 *lo, i64 *hi) {
+fn int uop_int_bounds(Term t, i64 *lo, i64 *hi) {
   return uop_int_bounds_d(t, lo, hi, 0);
 }
 

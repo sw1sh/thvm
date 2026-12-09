@@ -1873,6 +1873,7 @@ fn Term uop_reduce_src    (Term red);
 fn Term uop_int_binary(u32 opcode, Term a, Term b);              // IADD/ISUB/IMUL/IDIV/IMOD/ILT/IAND/IOR/IXOR/ISHR
 fn Term uop_fast_idiv_rule(Term t, void *user);                  // late: x//c -> (x*m)>>s, x%c -> x-c*(x//c)
 fn Term uop_iwhere   (Term cond, Term then_v, Term else_v);
+fn int  uop_int_bounds(Term t, i64 *lo, i64 *hi);                 // tinygrad vmin/vmax; 0 = unknown
 
 // === Movement-op range swizzlers ===
 // RESHAPE handler. Maps consumer's `out_rngs` (rank = out_ndim, with extents
