@@ -138,9 +138,9 @@ except where preprocessing moves a clause. `fde=unused` does
 (`Shell/FunctionDefinition.cpp`, `removeUnusedDefinitions`): it takes
 the first unit definition of each function out of the list, drops the
 ones whose function occurs nowhere else and puts the rest back at the
-front. `--fol-fde=1` does the same before the engine loads the clauses;
-with it the engine loads SWV294-1's 708 axioms that Vampire keeps in
-Vampire's order.
+front. Vampire's preprocessing (`--fol-fde=2`, below) does the same
+before the engine loads the clauses; with it the engine loads
+SWV294-1's 708 axioms that Vampire keeps in Vampire's order.
 
 ## What still separates the traces
 

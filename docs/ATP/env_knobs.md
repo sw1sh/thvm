@@ -54,7 +54,6 @@ operational ones.
 | `THVM_FOL_DER` | off | Destructive equality resolution (`X != t \| C => C{X->t}`, `1` enables). Same as `--fol-der`. |
 | `THVM_FOL_BR` | on | Ordinary binary resolution (`0` disables, typically paired with `THVM_FOL_URR=2`). Same as `--fol-br`. |
 | `THVM_FOL_UNFOLD_DEFS` | off | Prune unused propositional equivalences, propagate ground units, eliminate pure predicates, and unfold non-recursive function definitions before clausal saturation (`1` enables). Same as `--fol-unfold-defs`. |
-| `THVM_FOL_FDE` | off | Vampire's `fde=unused` before clausal saturation (`1` enables): the first unit definition `f(X1,...,Xn) = t` of each function is dropped when `f` occurs nowhere else (again while dropping one leaves another so), and the remaining definitions load first, in input order, as Vampire puts them back at the front of its clause list (`Shell/FunctionDefinition.cpp`). Same as `--fol-fde`. |
 | `THVM_FOL_REV_POL` | off | Reverse polarity of non-equality literals during literal selection (`1` enables, matching Vampire negative selection numbers). Same as `--fol-rev-pol`. |
 | `THVM_FOL_KWS` | `0` | KBO symbol weight scheme (`0` constant, `1` arity, `2` inverse arity, `3` arity squared, `4` precedence). Same as `--fol-kws`. |
 | `THVM_FOL_AGE_DEPTH` | off | Derivation-depth age queue (`1` orders age-lane picks by `(depth, priority, id)` min-heap instead of FIFO insertion order). Same as `--fol-age-depth`. |

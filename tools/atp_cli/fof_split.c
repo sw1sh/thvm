@@ -2376,197 +2376,6 @@ static u32 fof_tgt_collect(FolClause **cls, const u8 *ccnj, const u8 *sine_keep,
 // goal bonus.
 static u8 *fof_unused_prop_def_mask(int ncl, const u8 *sine_keep);
 
-static u8 fof_fde_occurs(Term t, u32 f) {
-  if (term_tag(t) != TAG_CTR) {
-    return 0u;
-  }
-  if (term_ext(t) == f) {
-    return 1u;
-  }
-  u32 n = term_ctr_n(t);
-  for (u32 i = 0; i < n; i++) {
-    if (fof_fde_occurs(term_ctr_at(t, i), f)) {
-      return 1u;
-    }
-  }
-  return 0u;
-}
-
-// The variables of t all among the n distinct variables vars[].
-static u8 fof_fde_vars_in(Term t, const Term *vars, u32 n) {
-  if (term_tag(t) == TAG_FVR) {
-    for (u32 i = 0; i < n; i++) {
-      if (term_ext(vars[i]) == term_ext(t)) {
-        return 1u;
-      }
-    }
-    return 0u;
-  }
-  if (term_tag(t) != TAG_CTR) {
-    return 1u;
-  }
-  u32 k = term_ctr_n(t);
-  for (u32 i = 0; i < k; i++) {
-    if (!fof_fde_vars_in(term_ctr_at(t, i), vars, n)) {
-      return 0u;
-    }
-  }
-  return 1u;
-}
-
-// The symbol lhs = rhs defines, read as Vampire's FunctionDefinition::
-// defines does (Shell/FunctionDefinition.cpp:820-905): lhs f(X1,...,Xn)
-// over distinct variables, rhs a non-variable term without f over some
-// of them; a constant only by a constant.  ~0u when it defines none.
-static u32 fof_fde_defines(Term lhs, Term rhs) {
-  if (term_tag(lhs) != TAG_CTR || term_tag(rhs) != TAG_CTR) {
-    return ~0u;
-  }
-  u32 f = term_ext(lhs);
-  if (f < g_fol_ar_cap && g_fol_ar_sym != NULL && g_fol_ar_sym[f].kind != FOL_AR_K_NONE) {
-    return ~0u;
-  }
-  if (fof_fde_occurs(rhs, f)) {
-    return ~0u;
-  }
-  u32 n = term_ctr_n(lhs);
-  if (n == 0u) {
-    return (term_ctr_n(rhs) == 0u) ? f : ~0u;
-  }
-  Term vars[FOL_MAX_LITS];
-  if (n > FOL_MAX_LITS) {
-    return ~0u;
-  }
-  for (u32 i = 0; i < n; i++) {
-    vars[i] = term_ctr_at(lhs, i);
-    if (term_tag(vars[i]) != TAG_FVR) {
-      return ~0u;
-    }
-    for (u32 j = 0; j < i; j++) {
-      if (term_ext(vars[j]) == term_ext(vars[i])) {
-        return ~0u;
-      }
-    }
-  }
-  return fof_fde_vars_in(rhs, vars, n) ? f : ~0u;
-}
-
-static void fof_fde_count(Term t, u32 *occ, u32 n_labels) {
-  if (term_tag(t) != TAG_CTR) {
-    return;
-  }
-  if (term_ext(t) < n_labels) {
-    occ[term_ext(t)]++;
-  }
-  u32 n = term_ctr_n(t);
-  for (u32 i = 0; i < n; i++) {
-    fof_fde_count(term_ctr_at(t, i), occ, n_labels);
-  }
-}
-
-// Takes back the occurrences a dropped definition's side t held; a
-// definition whose function is left with its own occurrence alone is
-// due for dropping too.
-static void fof_fde_uncount(Term t, u32 *occ, u32 n_labels, const int *defcl,
-                            int *todo, int *ntodo) {
-  if (term_tag(t) != TAG_CTR) {
-    return;
-  }
-  u32 g = term_ext(t);
-  if (g < n_labels && --occ[g] == 1u && defcl[g] >= 0) {
-    todo[(*ntodo)++] = defcl[g];
-  }
-  u32 n = term_ctr_n(t);
-  for (u32 i = 0; i < n; i++) {
-    fof_fde_uncount(term_ctr_at(t, i), occ, n_labels, defcl, todo, ntodo);
-  }
-}
-
-// The function the unit clause c defines, else ~0u
-// (FunctionDefinition::isFunctionDefinition, lines 762-804: either side).
-static u32 fof_fde_def(const FolClause *c) {
-  if (c->n_lits != 1u || c->lits[0].sign != 0u || !fol_atom_is_eq(c->lits[0].atom)) {
-    return ~0u;
-  }
-  Term l = term_ctr_at(c->lits[0].atom, 0), r = term_ctr_at(c->lits[0].atom, 1);
-  u32 f = fof_fde_defines(l, r);
-  return (f != ~0u) ? f : fof_fde_defines(r, l);
-}
-
-// Vampire's fde=unused (Shell/FunctionDefinition.cpp:136-218,
-// removeUnusedDefinitions): the first unit definition of each function
-// comes out of the clause list; a definition whose function occurs
-// nowhere else is dropped, again while dropping one leaves another so;
-// the rest go back at the front, in the order they were found.  Returns
-// the load order of the ncl clauses (NULL when there is no definition),
-// the dropped ones in their places, and marks them in drop.  Clauses outside keep (the SInE
-// cone) are not in the list.
-static int *fof_fde_unused(FolClause **cls, int ncl, const u8 *keep, u8 *drop) {
-  u32 n_labels = FOL_LAB_SKOLEM_BASE + g_fol_skolem_next + 1u;
-  u32 *occ = (u32 *)calloc(n_labels, sizeof(u32));
-  int *defcl = (int *)malloc(sizeof(int) * (size_t)n_labels);
-  u8 *isdef = (u8 *)calloc((size_t)ncl + 1u, 1u);
-  int *todo = (int *)malloc(sizeof(int) * ((size_t)ncl + 1u));
-  int *order = (int *)malloc(sizeof(int) * ((size_t)ncl + 1u));
-  if (occ == NULL || defcl == NULL || isdef == NULL || todo == NULL || order == NULL) {
-    free(occ); free(defcl); free(isdef); free(todo); free(order);
-    return NULL;
-  }
-  for (u32 i = 0; i < n_labels; i++) {
-    defcl[i] = -1;
-  }
-  int nfound = 0;
-  for (int i = 0; i < ncl; i++) {
-    if (keep != NULL && !keep[i]) {
-      continue;
-    }
-    const FolClause *c = cls[i];
-    u32 f = fof_fde_def(c);
-    if (f < n_labels && defcl[f] < 0) {
-      defcl[f] = i;
-      isdef[i] = 1u;
-      order[nfound++] = i;
-    }
-    for (u32 j = 0; j < c->n_lits; j++) {
-      Term at = c->lits[j].atom;
-      u32 k = (term_tag(at) == TAG_CTR) ? term_ctr_n(at) : 0u;
-      for (u32 q = 0; q < k; q++) {
-        fof_fde_count(term_ctr_at(at, q), occ, n_labels);
-      }
-    }
-  }
-  int ntodo = 0;
-  for (int k = 0; k < nfound; k++) {
-    if (occ[fof_fde_def(cls[order[k]])] == 1u) {
-      todo[ntodo++] = order[k];
-    }
-  }
-  while (ntodo > 0) {
-    int i = todo[--ntodo];
-    drop[i] = 1u;
-    Term a = cls[i]->lits[0].atom;
-    fof_fde_uncount(term_ctr_at(a, 0), occ, n_labels, defcl, todo, &ntodo);
-    fof_fde_uncount(term_ctr_at(a, 1), occ, n_labels, defcl, todo, &ntodo);
-  }
-  int n = 0;
-  for (int k = 0; k < nfound; k++) {
-    if (!drop[order[k]]) {
-      order[n++] = order[k];
-    }
-  }
-  for (int i = 0; i < ncl; i++) {
-    if (!isdef[i] || drop[i]) {
-      order[n++] = i;
-    }
-  }
-  free(occ); free(defcl); free(isdef); free(todo);
-  if (nfound == 0) {
-    free(order);
-    return NULL;
-  }
-  return order;
-}
-
 static int fof_clausal_prepass_once(FolClause **cls, const u8 *ccnj, int ncl,
                                     const u8 *sine_keep, u32 budget,
                                     const FofPpCfg *cfg, AtpStatus *st_out) {
@@ -2714,42 +2523,6 @@ static int fof_clausal_prepass_once(FolClause **cls, const u8 *ccnj, int ncl,
       n_tgt++;
     }
   }
-  // --fol-fde=1: Vampire's fde=unused, before the symbol counts the
-  // precedence reads (Vampire scans the problem after preprocessing).
-  u8 *fde_drop = NULL;
-  int *fde_order = NULL;
-  FolClause **pcls = cls;
-  u8 *pcnj = (u8 *)ccnj;
-  int pn = ncl;
-  long fde = 0;
-#ifndef THVM_TPTP_EMBEDDED
-  fde = fof_env_long("THVM_FOL_FDE", 0);
-#endif
-  if (fde == 1) {
-    fde_drop = (u8 *)calloc((size_t)ncl + 1u, 1u);
-    if (fde_drop != NULL) {
-      fde_order = fof_fde_unused(cls, ncl, sine_keep, fde_drop);
-    }
-    int nd = 0;
-    for (int i = 0; fde_order != NULL && i < ncl; i++) {
-      nd += fde_drop[i];
-    }
-    FolClause **kc = (nd > 0) ? (FolClause **)malloc(sizeof(*kc) * (size_t)ncl) : NULL;
-    u8 *kg = (kc != NULL) ? (u8 *)malloc((size_t)ncl) : NULL;
-    if (kg != NULL) {
-      pn = 0;
-      for (int i = 0; i < ncl; i++) {
-        if (!fde_drop[i]) {
-          kc[pn] = cls[i];
-          kg[pn++] = ccnj[i];
-        }
-      }
-      pcls = kc;
-      pcnj = kg;
-    } else {
-      free(kc);
-    }
-  }
   u32 n_labels = FOL_LAB_SKOLEM_BASE + g_fol_skolem_next + 1u;
   u32 *kbo_w = (u32 *)malloc(sizeof(u32) * (size_t)n_labels);
   u32 *kbo_p = (u32 *)malloc(sizeof(u32) * (size_t)n_labels);
@@ -2758,7 +2531,7 @@ static int fof_clausal_prepass_once(FolClause **cls, const u8 *ccnj, int ncl,
   LpoConfig lpo = { .precedence = kbo_p, .n_labels = n_labels, .total = 1u };
   if (kbo_w != NULL && kbo_p != NULL) {
     for (u32 i = 0; i < n_labels; i++) { kbo_w[i] = 1u; kbo_p[i] = i; }
-    fof_symbol_precedence(pcls, pcnj, pn, cfg->sp, cfg->spb, kbo_p, n_labels);
+    fof_symbol_precedence(cls, ccnj, ncl, cfg->sp, cfg->spb, kbo_p, n_labels);
     if (n_tgt > 0u && cfg->tgt == 1u) {
       for (u32 i = 0; i < n_labels; i++) {
         kbo_p[i] += n_tgt;
@@ -2768,7 +2541,7 @@ static int fof_clausal_prepass_once(FolClause **cls, const u8 *ccnj, int ncl,
       }
     }
     fol_arith_order(kbo_p, n_labels);
-    fof_kbo_weights(pcls, pn, kws_mode, kbo_p, kbo_w, n_labels);
+    fof_kbo_weights(cls, ncl, kws_mode, kbo_p, kbo_w, n_labels);
     if (n_tgt > 0u && cfg->tgt == 1u) {
       for (u32 k = 0; k < n_tgt; k++) {
         kbo_w[tgt_lab[k]] = 1u;
@@ -2778,7 +2551,7 @@ static int fof_clausal_prepass_once(FolClause **cls, const u8 *ccnj, int ncl,
     if (cfg->lpo) {
       cnf_set_lpo(s, &lpo);
     }
-    fof_trace_precedence(pcls, pn, kbo_p, kbo_w, n_labels);
+    fof_trace_precedence(cls, ncl, kbo_p, kbo_w, n_labels);
   }
   // Persist the KBO per-term weight/hash memo across the whole pre-pass
   // instead of the "safe default" of invalidating it on every single
@@ -2855,15 +2628,13 @@ static int fof_clausal_prepass_once(FolClause **cls, const u8 *ccnj, int ncl,
   }
 #endif
   u8 *skip_cl = unfold_on ? fof_unused_prop_def_mask(ncl, sine_keep) : NULL;
-  for (int ii = 0; ii < ncl; ii++) {
-    int i = (fde_order != NULL) ? fde_order[ii] : ii;
+  for (int i = 0; i < ncl; i++) {
     if (poll_input && cli_fe_late()) {
       s->status = ATP_ABORTED;
       break;
     }
     if ((sine_keep != NULL && !sine_keep[i]) ||
-        (skip_cl != NULL && skip_cl[i]) ||
-        (fde_drop != NULL && fde_drop[i])) {   // outside the cone / unused def
+        (skip_cl != NULL && skip_cl[i])) {   // outside the cone / unused def
       whole = 0u;
       continue;
     }
@@ -2879,8 +2650,6 @@ static int fof_clausal_prepass_once(FolClause **cls, const u8 *ccnj, int ncl,
     FolClause *c = fol_clause_new(cls[i]->n_lits);
     if (c == NULL) {
       free(skip_cl);
-      free(fde_drop); free(fde_order);
-      if (pcls != cls) { free(pcls); free(pcnj); }
       thvm_kbo_set_persist(0u);   // restore the safe per-call default
       thvm_lpo_set_persist(0u);
       cnf_set_wall_deadline(0.0);
@@ -3068,8 +2837,6 @@ static int fof_clausal_prepass_once(FolClause **cls, const u8 *ccnj, int ncl,
   cnf_free(s);
   fol_arith_order(NULL, 0u);
   free(kbo_w); free(kbo_p);
-  free(fde_drop); free(fde_order);
-  if (pcls != cls) { free(pcls); free(pcnj); }
   HEAP_NEXT = heap_mark;
   if (st_out != NULL) *st_out = st;
   if (sat) {
