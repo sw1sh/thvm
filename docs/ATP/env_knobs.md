@@ -64,6 +64,8 @@ operational ones.
 | `THVM_FOL_PRC` | off | `1` (CLI `--fol-prc=1`), with `THVM_FOL_VGEN=1`: Vampire's partial redundancy check (`prc=on`): an instance of a clause that a unit resolved or rewrote into a smaller clause is recorded, and later resolutions and superpositions on such instances are skipped (`src/fol/vgen.c`). |
 | `THVM_FOL_HYP_GOAL` | 1 | `0`: TPTP `hypothesis` clauses are Vampire's assumptions: in the set of support and SInE seeds, but no goal clauses for `--fol-vq`'s `nwc` and tie order. Same as `--fol-hyp-goal`. |
 | `THVM_FOL_FD` | `0` | Forward demodulation mode (`0` all equations, `1` preordered only, `2` off). Same as `--fol-fd`. |
+| `THVM_FOL_DRC` | `0` | Demodulation at the top of a side of a positive equation: `0` only when the ordering makes the rule instance smaller than the clause, `1` by encompassment as Vampire's `drc=encompass` (a clause of more than one literal always; a unit when the redex is a proper instance of the rule's left side). Same as `--fol-drc`. |
+| `THVM_FOL_DOE` | off | `1`: clausal demodulation rewrites equational literals only, as Vampire's `doe=on`. Same as `--fol-doe`. |
 | `THVM_FOL_BD` | `0` | Backward demodulation mode (`0` all equations, `1` preordered only, `2` off). Same as `--fol-bd`. |
 | `THVM_TFA_AXIOMS` | `0` | TFA arithmetic theory axioms (`0` all, `1` order and successor only, `2` none, ground evaluation only). Same as `--tfa-axioms`. |
 | `THVM_TFF_GUARDS` | `0` | TF0 nonmonotonic sort encoding (`0` tag functions, `1` Claessen-Lilliestrom-Smallbone guard predicates, `2` native sort-indexed equality predicates without tags). Same as `--tff-guards`. |

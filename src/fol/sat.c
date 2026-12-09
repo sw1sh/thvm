@@ -343,6 +343,12 @@ fn CnfState *cnf_init(u32 step_cap) {
     const char *e = getenv("THVM_FOL_VGEN");
     if (e != NULL && e[0] != '\0' && e[0] != '0') cnf_set_vgen(s, 1u);
   }
+  {
+    const char *e = getenv("THVM_FOL_DRC");
+    s->drc = (e != NULL && e[0] == '1') ? 1u : 0u;
+    e = getenv("THVM_FOL_DOE");
+    s->doe = (e != NULL && e[0] == '1') ? 1u : 0u;
+  }
   if (s->idx_on) {
     s->cact   = (u32 *)calloc(s->cap, sizeof(u32));
     s->cpeq   = (u8 *)calloc(s->cap, 1);
@@ -3136,6 +3142,49 @@ static u8 cnf_lit_gt(const CnfState *s, const FolLit *x, const FolLit *y) {
   return cnf_mset_gt(s, mx, nx, my, ny);
 }
 
+// Is b a variant of a (a renaming of its variables)?
+static u8 cnf_term_variant_rec(Term a, Term b, u32 *va, u32 *vb, u32 *n, u32 depth) {
+  if (depth >= CNF_TERM_MAX_DEPTH) {
+    return 0u;
+  }
+  if (term_tag(a) == TAG_FVR || term_tag(b) == TAG_FVR) {
+    if (term_tag(a) != TAG_FVR || term_tag(b) != TAG_FVR) {
+      return 0u;
+    }
+    u32 x = term_ext(a), y = term_ext(b);
+    for (u32 i = 0; i < *n; i++) {
+      if (va[i] == x || vb[i] == y) {
+        return va[i] == x && vb[i] == y;
+      }
+    }
+    if (*n >= REWRITE_MAX_VAR) {
+      return 0u;
+    }
+    va[*n] = x;
+    vb[*n] = y;
+    (*n)++;
+    return 1u;
+  }
+  if (term_tag(a) != TAG_CTR || term_tag(b) != TAG_CTR) {
+    return a == b;
+  }
+  u32 k = term_ctr_n(a);
+  if (term_ext(a) != term_ext(b) || term_ctr_n(b) != k) {
+    return 0u;
+  }
+  for (u32 i = 0; i < k; i++) {
+    if (!cnf_term_variant_rec(term_ctr_at(a, i), term_ctr_at(b, i), va, vb, n, depth + 1u)) {
+      return 0u;
+    }
+  }
+  return 1u;
+}
+
+static u8 cnf_term_variant(Term a, Term b) {
+  u32 va[REWRITE_MAX_VAR], vb[REWRITE_MAX_VAR], n = 0u;
+  return cnf_term_variant_rec(a, b, va, vb, &n, 0u);
+}
+
 // Demodulation as a redundancy (Bachmair and Ganzinger): rewriting C
 // with l = r at the instance l' = r' deletes C, which is redundant only
 // when l' = r' is smaller than C.  That holds at a strict subterm, in a
@@ -3143,10 +3192,17 @@ static u8 cnf_lit_gt(const CnfState *s, const FolLit *x, const FolLit *y) {
 // above l' is greater than both l' and r'), but not always at the top
 // of a side of a positive equation l' = t: there {l', r'} < {l', t}
 // needs t > r', or another literal of C greater than l' = r'.
+// Under encompassment (drc 1, Vampire's drc=encompass,
+// Inferences/DemodulationHelper.cpp:34-108) a clause of more than one
+// literal is always redundant, and a unit is when l' is a proper
+// instance of l (the matcher is no renaming on l).
 static u8 cnf_demod_top_ok(const CnfState *s, const FolClause *c, u32 li,
-                           Term other, Term lsig, Term rsig) {
+                           Term other, Term lsig, Term rsig, Term lhs) {
   if (!cnf_has_ordering(s) || cnf_compare(s, other, rsig) == KBO_GT) {
     return 1u;
+  }
+  if (s->drc == 1u) {
+    return c->n_lits > 1u || !cnf_term_variant(lhs, lsig);
   }
   Term me[2] = { lsig, rsig };
   for (u32 j = 0; j < c->n_lits; j++) {
@@ -3307,7 +3363,7 @@ static Term cnf_rewrite_lit(const CnfState *s, const FolClause *c, u32 li,
   for (u32 k = 0; k < 2u; k++) {
     Term hit = cnf_rewrite_try_at(s, side[k], lhs, rhs);
     if (hit != side[k] &&
-        cnf_demod_top_ok(s, c, li, side[1u - k], side[k], hit)) {
+        cnf_demod_top_ok(s, c, li, side[1u - k], side[k], hit, lhs)) {
       out[k] = hit;
       continue;
     }
@@ -3356,7 +3412,7 @@ static FolClause *cnf_demodulate_pre(const CnfState *s, Term lhs, Term rhs,
   u8 any_change = 0u;
   for (u32 i = 0; i < n; i++) {
     Term raw = target->lits[i].atom;
-    Term re  = cnf_rewrite_lit(s, target, i, lhs, rhs);
+    Term re  = (s->doe && !fol_atom_is_eq(raw)) ? raw : cnf_rewrite_lit(s, target, i, lhs, rhs);
     if (re != raw) any_change = 1u;
     cache[i] = re;
   }
@@ -3519,7 +3575,8 @@ static u8 cnf_demod_candidate_ok(const CnfState *s, u32 slot,
   if (hit == term) {
     return 0u;
   }
-  return top == NULL || cnf_demod_top_ok(s, c, top->li, top->other, term, hit);
+  return top == NULL || cnf_demod_top_ok(s, c, top->li, top->other, term, hit,
+                                         s->ueq_lhs[slot]);
 }
 
 static u32 cnf_demod_find_in_bucket(const CnfState *s, u64 key, u64 mask,
@@ -3681,6 +3738,9 @@ static void cnf_forward_demod(CnfState *s, FolClause **pc,
     u32 best = ~0u;
     for (u32 li = 0; li < c->n_lits; li++) {
       Term a = c->lits[li].atom;
+      if (s->doe && !fol_atom_is_eq(a)) {
+        continue;   // Vampire doe=on (Inferences/ForwardDemodulation.cpp:80)
+      }
       if (c->lits[li].sign != 0u || !fol_atom_is_eq(a)) {
         u32 na = (term_tag(a) == TAG_CTR) ? term_ctr_n(a) : 0u;
         for (u32 k = 0; k < na; k++) {

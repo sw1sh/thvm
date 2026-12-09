@@ -3069,6 +3069,40 @@ int main(void) {
     cnf_free(s);
   }
 
+  TEST_BEGIN("fol/sat-demod-encompassment-and-doe");
+  {
+    // f(X) = X rewrites the unit f(a) = a at the top of a side only under
+    // encompassment (Vampire's drc=encompass): f(a) is a proper instance
+    // of f(X), though the instance f(a) = a is no smaller than the clause.
+    // Under doe (demodulate equational literals only) P(f(a)) stays.
+    for (u8 mode = 0u; mode < 3u; mode++) {
+      CnfState *s = cnf_init(16);
+      cnf_set_kbo(s, &skbo);
+      s->drc = (mode == 1u);
+      s->doe = (mode == 2u);
+      FolClause *rule = fol_clause_new(1);
+      rule->lits[0] = (FolLit){ .atom = pred2(0u, pred1(L_f, v(0)), v(0)), .sign = 0 };
+      i32 id = cnf_add_clause(s, rule);
+      CHECK(id >= 0);
+      if (id >= 0) {
+        cnf_ueq_register(s, (u32)id);
+      }
+      FolClause *c = fol_clause_new(1);
+      c->lits[0] = (FolLit){ .atom = pred2(0u, pred1(L_f, k(L_a)), k(L_a)), .sign = 0 };
+      cnf_forward_demod(s, &c, 0u);
+      CHECK(c != NULL && kbo_eq(term_ctr_at(c->lits[0].atom, 0u),
+                                mode == 1u ? k(L_a) : pred1(L_f, k(L_a))));
+      fol_clause_free(c);
+      FolClause *d = fol_clause_new(1);
+      d->lits[0] = (FolLit){ .atom = pred1(P_P, pred1(L_f, k(L_a))), .sign = 0 };
+      cnf_forward_demod(s, &d, 0u);
+      CHECK(d != NULL && kbo_eq(d->lits[0].atom,
+                                pred1(P_P, mode == 2u ? pred1(L_f, k(L_a)) : k(L_a))));
+      fol_clause_free(d);
+      cnf_free(s);
+    }
+  }
+
   TEST_BEGIN("fol/sat-sup-from-variable");
   {
     // Under superposition a variable side X of a positive equality

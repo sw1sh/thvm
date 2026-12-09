@@ -116,6 +116,21 @@ resolves a literal away, or a unit equation rewrites a clause into a
 smaller one, that instance of the clause is recorded, and later
 resolutions and superpositions on an instance of it are skipped.
 
+Three Vampire defaults the strategy strings leave implicit also shape the
+trace. Vampire 5 runs no backward demodulation unless `bd` is set
+(`--fol-bd=2`). Its demodulation of a positive unit at the top of a side
+is checked by encompassment (`drc=encompass`, `--fol-drc=1`): a clause of
+more than one literal is always redundant, a unit when the redex is a
+proper instance of the rule. `doe=on` (`--fol-doe=1`) demodulates
+equational literals only.
+
+On BOO017-1 under its CASC strategy
+(`dis+1003_16_to=lpo:...:prc=on:doe=on:av=off`), the engine with these
+knobs activates Vampire's 372 clauses in Vampire's order and builds
+Vampire's 1,646 conclusions in Vampire's order; the traces part only
+after the empty clause, where Vampire still builds the rest of the last
+given's conclusions.
+
 ## What still separates the traces
 
 The first divergence of each traced problem, and the Vampire mechanism
