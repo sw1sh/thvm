@@ -205,7 +205,13 @@ Each stage stands on its own and is useful before the next starts.
    bandwidth, Brent-style), and prove the model's prediction, not the
    hardware's; calibrate the model against AMD's timing traces (`sqtt.py`)
    and Nsight. Use the lower bounds to prune BEAM soundly: a candidate whose
-   proved lower bound exceeds the best measured time cannot win.
+   proved lower bound exceeds the best measured time cannot win. Done for
+   lower bounds ([roofline.md](roofline.md)): the roofline bound, the
+   distinct elements of an affine index and the pruning rule are TypeTheory
+   theorems; machine records for a CPU core and a CUDA device give every
+   kernel a floor, which no kernel of the Python suite beats and which BEAM
+   uses to skip candidates uncompiled; the CUDA record's check on a GPU,
+   records per machine and upper bounds are next.
 6. **Machine code.** On AMD, lift a kernel's compiled instructions to a UOp
    term through tinygrad's pseudocode-to-UOp semantics and prove it equal to
    the source kernel with stages 1 and 2. The pseudocode is text extracted

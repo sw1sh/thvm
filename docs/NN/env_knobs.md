@@ -112,7 +112,7 @@ update the matching row here in the same change. The ATP rows (`THVM_ATP*`,
 
 | Knob | Default | Effect |
 | --- | --- | --- |
-| `THVM_KERNEL_PROFILE` | off | Per-kernel wall-time profile (top N rows). |
+| `THVM_KERNEL_PROFILE` | off | Per-kernel wall-time profile (top N rows), with each kernel's fastest fire beside its floor ([research/roofline.md](../research/roofline.md)). |
 | `THVM_DUMP_KERNEL_SRC` | off | Dump generated kernel source. |
 | `THVM_DUMP_TILE_JIT_SRC` | off | Dump tiled-JIT kernel source. |
 | `THVM_KCNT` | off | Kernel-count debug. |
