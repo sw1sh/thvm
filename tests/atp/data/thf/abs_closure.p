@@ -5,9 +5,9 @@
 % Status   : Theorem
 % Comments : The witness P := ^ [U, V] : ((r @ U @ V) | (U = V)) is the
 %            conclusion abstracted over X and Y, no term of the problem and
-%            no comprehension constant; the abstractions of the problem's
-%            formulas (THVM_ATP_THF_COMPREHENSION) supply it (after
-%            SEV074^5).
+%            no comprehension constant; the abstractions of the
+%            conjecture's formulas (THVM_ATP_THF_ABSTRACTIONS) supply it
+%            (after SEV074^5).
 %------------------------------------------------------------------------------
 thf(r_type, type, r: $i > $i > $o).
 thf(goal, conjecture,

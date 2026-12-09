@@ -199,13 +199,16 @@ and 4 s at a 120 s wall), while every other lane runs the plain encoding.
 Closure and induction arguments instantiate a predicate variable with a
 formula the conjecture states of some of its variables: `abs_closure.p`
 (after SEV074^5) needs `P := ^ [U, V] : ((r @ U @ V) | (U = V))`, its
-conclusion abstracted over `X` and `Y`. With the option on, every compound
-subformula `psi` of the conjecture (a negation, a binary connective or a
-quantifier), every type `A1 > ... > An > $o` (`n <= 3`) of a bound variable
-and every choice of distinct free variables `X1, ..., Xn` of `psi` of those
-types give a symbol `absK` of arity `m`, defined by
-`! [Ys, Xs] : (absK(Y1, ..., Ym) @ X1 @ ... @ Xn <=> psi)` for the other
-free variables `Ys` of `psi`; one per shape, at most 64. Each denotes the
+conclusion abstracted over `X` and `Y`; an induction instantiates the
+induction predicate with the conclusion's atom abstracted over its variable
+(`abs_induction.p`, after ANA129^1). With the option on, every subformula
+`psi` of the conjecture (an atom, an equation, a negation, a binary
+connective or a quantifier), every type `A1 > ... > An > $o` (`n <= 3`) of
+a bound variable and every choice of distinct free variables
+`X1, ..., Xn` of `psi` of those types give a symbol `absK` of arity `m`,
+defined by `! [Ys, Xs] : (absK(Y1, ..., Ym) @ X1 @ ... @ Xn <=> psi)` for
+the other free variables `Ys` of `psi`; one per shape, at most 64, none for
+an atom `h @ ... @ X1 @ ... @ Xn` (its abstraction is `h`). Each denotes the
 lambda term `^ [Ys, Xs] : psi`, so the soundness argument covers it like a
 lifted lambda term. The in-process portfolio runs them with the
 comprehension constants under the first plain superposition lane
@@ -336,9 +339,9 @@ function or a partial application (`ho_skolem.p`, `partial_app.p`), which
 give up without `THVM_ATP_THF_PARTIAL` and are proved with it, and two
 false conjectures that the new symbols must not prove (`ho_skolem_false.p`:
 the antecedent's Skolem function, with its arguments swapped, is no
-witness; `partial_false.p`); and a theorem whose witness is an abstraction
-of its conclusion (`abs_closure.p`), with its false variant
-(`abs_closure_false.p`).
+witness; `partial_false.p`); and two theorems whose witness is an abstraction
+of their conclusion (`abs_closure.p`, `abs_induction.p`), with their false
+variants (`abs_closure_false.p`, `abs_induction_false.p`).
 
 ## Results
 

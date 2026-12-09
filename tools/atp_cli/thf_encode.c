@@ -1280,14 +1280,17 @@ static void th_put_partials(void) {
 // (THVM_ATP_THF_ABSTRACTIONS).  A predicate variable often takes a formula of
 // the problem abstracted over some of its variables: a closure or induction
 // proof instantiates Xp := ^ [X, Y] : ((r @ X @ Y) | (X = Y)), the formula
-// the conjecture states of its X and Y (SEV074^5).  For each compound
-// subformula psi of the conjecture and each type A1 > ... > An > $o
-// (n <= TH_ABS_ARGS) of a bound variable, every choice of distinct free
+// the conjecture states of its X and Y (SEV074^5), or an induction the
+// statement of its conclusion about its variable (ANA129^1).  For each
+// subformula psi of the conjecture (atoms and equations included) and each
+// type A1 > ... > An > $o (n <= TH_ABS_ARGS) of a bound variable, every
+// choice of distinct free
 // variables X1..Xn of psi of those types gets a symbol absK of arity m,
 // defined by ! [Y1..Ym, X1..Xn] : (absK(Y1, ..., Ym) @ X1 @ ... @ Xn <=> psi)
 // for the other free variables Ys of psi: it denotes the lambda term
 // ^ [Ys, Xs] : psi, so its definition holds in every Henkin model, like a
-// lifted lambda term's.  One per shape, at most TH_ABS_MAX.
+// lifted lambda term's.  One per shape, at most TH_ABS_MAX, none that is
+// the head of an atom up to eta.
 #define TH_ABS_MAX  64
 #define TH_ABS_ARGS 3
 
@@ -1297,7 +1300,21 @@ typedef struct {
   int       n;
 } ThAbs;
 
+// psi is h @ ... @ X1 @ ... @ Xn: its abstraction is h itself, up to eta.
+static int th_abs_eta(const ThTm *psi, ThVar **xs, int n) {
+  for (int i = n - 1; i >= 0; i--) {
+    if (psi->k != THK_APP || psi->b->k != THK_VAR || psi->b->v != xs[i]) {
+      return 0;
+    }
+    psi = psi->a;
+  }
+  return 1;
+}
+
 static void th_put_abs(ThAbs *a, ThTm *psi, ThVar **xs, int n) {
+  if (th_abs_eta(psi, xs, n)) {
+    return;
+  }
   TpBuf key;
   memset(&key, 0, sizeof key);
   I10Vec bound;
@@ -1368,6 +1385,8 @@ static void th_abs_walk(ThAbs *a, ThTm *t) {
     case THK_BIN:
     case THK_ALL:
     case THK_EX:
+    case THK_EQ:
+    case THK_APP:
       break;
     default:
       return;
@@ -1384,9 +1403,25 @@ static void th_abs_walk(ThAbs *a, ThTm *t) {
     ThVar *xs[TH_ABS_ARGS];
     th_abs_choose(a, t, &fv, (const ThTy *)a->preds.v[i], xs, 0);
   }
-  th_abs_walk(a, t->a);
-  if (t->k == THK_BIN) {
-    th_abs_walk(a, t->b);
+  switch (t->k) {
+    case THK_NOT:
+    case THK_ALL:
+    case THK_EX:
+      th_abs_walk(a, t->a);
+      break;
+    case THK_EQ:
+      if (t->a->ty != g_th_o) {
+        break;
+      }
+      th_abs_walk(a, t->a);
+      th_abs_walk(a, t->b);
+      break;
+    case THK_BIN:
+      th_abs_walk(a, t->a);
+      th_abs_walk(a, t->b);
+      break;
+    default:
+      break;
   }
 }
 

@@ -292,7 +292,8 @@ static void test_partial(void) {
 
 // The abstractions of the conjecture's formulas (THVM_ATP_THF_ABSTRACTIONS):
 // the disjunction of the conclusion, abstracted over X and Y in both
-// orders, and nothing without the option.
+// orders, its atom r @ X @ Y not (that is r), and nothing without the
+// option; an atom abstracted over one of its variables.
 static void test_abstractions(void) {
   static const char *const k_in =
       "thf(r_type, type, r: $i > $i > $o)."
@@ -316,6 +317,24 @@ static void test_abstractions(void) {
     snprintf(what, sizeof what, "missing \"%s\" in:\n%.6000s", k_has[i], out);
     check(strstr(out, k_has[i]) != NULL, "abstractions", what);
   }
+  char eta[8192];
+  snprintf(eta, sizeof eta, "the atom r @ U @ V abstracted over U and V in:\n%.6000s", out);
+  check(strstr(out, "U), V) <=> r(U, V))") == NULL, "abstractions eta", eta);
+  free(out);
+  static const char *const k_ind =
+      "thf(q_type, type, q: $i > $o). thf(f_type, type, f: $i > $i > $i)."
+      "thf(ind, axiom, ! [P: $i > $o, Y: $i] : ((P @ Y) => (P @ (f @ Y @ Y))))."
+      "thf(g, conjecture, ! [X: $i, N: $i] : (q @ (f @ X @ N))).";
+  setenv("THVM_ATP_THF_ABSTRACTIONS", "1", 1);
+  out = encode(k_ind, why, sizeof why);
+  unsetenv("THVM_ATP_THF_ABSTRACTIONS");
+  if (out == NULL) {
+    check(0, "abstractions of an atom", why);
+    return;
+  }
+  char atom[8192];
+  snprintf(atom, sizeof atom, "missing the atom abstracted over N in:\n%.6000s", out);
+  check(strstr(out, "(X), N) <=> q(f(X, N)))))).") != NULL, "abstractions of an atom", atom);
   free(out);
   out = encode(k_in, why, sizeof why);
   if (out == NULL) {
@@ -515,6 +534,9 @@ static const RunCase k_runs[] = {
   {"abs_closure.p", "GaveUp", NULL, SUP_VAMP},
   {"abs_closure.p", "Theorem", NULL, THF_ABS},
   {"abs_closure_false.p", NULL, "1", THF_ABS},
+  {"abs_induction.p", "GaveUp", NULL, SUP_VAMP},
+  {"abs_induction.p", "Theorem", NULL, THF_ABS},
+  {"abs_induction_false.p", NULL, NULL, THF_ABS},
   {"bools_differ.p", NULL, "1", THF_ABS},
   {"lift_free_var.p", NULL, "1", THF_ABS},
   {"choice_empty.p", NULL, "1", THF_ABS},
