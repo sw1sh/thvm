@@ -521,17 +521,22 @@ The clausal engine can repeat a search of the Vampire prover clause for clause: 
 | `--fol-vavatar=1` | AVATAR: the names of the split components, the SAT solver (the MiniSat that Vampire bundles, under its model minimizer) and the model updates |
 | `--fol-vgen=1` | the generating inferences: partners in Vampire's order, through its substitution trees, the order of its rules, the layout and numbering of each conclusion, and the simplification of a selected clause |
 
-Each option of a Vampire strategy string has a FindProof flag. On the Boolean algebra problem `BOO017-1`, under Vampire's competition strategy for it (`dis+1003_16_to=lpo:prc=on:fde=unused:erd=off:bce=on:nwc=2:cond=fast:doe=on:av=off`), this command selects Vampire's 372 clauses in Vampire's order and derives its 1,646 conclusions in the same order:
+Each option of a Vampire strategy string has a FindProof flag. On the Boolean algebra problem `BOO017-1` of the TPTP library, under Vampire's competition strategy for it (`dis+1003_16_to=lpo:prc=on:fde=unused:erd=off:bce=on:nwc=2:cond=fast:doe=on:av=off`), this run of the FindProof program the paclet ships, with the environment variable `TPTP` naming the library's directory for the problem's `include`, selects Vampire's 372 clauses in Vampire's order and derives its 1,646 conclusions in the same order:
 
-```
-THVM_FOL_BCE=1 FindProof --szs --wall=20 --fof-sup=3 --fof-sup-only=env \
-    --fol-vq=1 --fol-vgen=1 --fol-prc=1 --fol-drc=1 --fol-doe=1 --fol-hyp-goal=0 \
-    --fol-sup=1 --fol-discount=1 --fol-avatar=0 --fol-awr=1:16 --fol-age-depth=1 \
-    --fol-lpo=1 --fol-cond=1 --fol-nwc=2 --fol-select=12 --fol-sp=1 --fol-fsr=1 \
-    --fol-bd=2 --fol-bs=0 BOO017-1.p
+```wl
+#| eval: false
+RunProcess[
+    {$AtpClausalProver, "--szs", "--wall=20", "--fof-sup=3", "--fof-sup-only=env",
+        "--fol-vq=1", "--fol-vgen=1", "--fol-prc=1", "--fol-drc=1", "--fol-doe=1", "--fol-hyp-goal=0",
+        "--fol-sup=1", "--fol-discount=1", "--fol-avatar=0", "--fol-awr=1:16", "--fol-age-depth=1",
+        "--fol-lpo=1", "--fol-cond=1", "--fol-nwc=2", "--fol-select=12", "--fol-sp=1", "--fol-fsr=1",
+        "--fol-bd=2", "--fol-bs=0", "BOO017-1.p"},
+    "StandardOutput",
+    ProcessEnvironment -> Join[GetEnvironment[], <|"THVM_FOL_BCE" -> "1"|>]
+]
 ```
 
-With `THVM_FOL_TRACE_GIVEN=1`, FindProof prints each clause it selects in the layout of Vampire's `--show_active on`, so that the two traces can be compared line by line. Exact agreement is not reachable on every problem: some of Vampire's choices depend on the memory addresses and creation order of its shared terms.
+With the environment variable `THVM_FOL_TRACE_GIVEN` set to `"1"`, FindProof prints each clause it selects, on its standard error, in the layout of Vampire's `--show_active on`, so that the two traces can be compared line by line. Exact agreement is not reachable on every problem: some of Vampire's choices depend on the memory addresses and creation order of its shared terms.
 
 ## External prover programs
 
