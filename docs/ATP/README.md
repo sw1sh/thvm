@@ -207,8 +207,9 @@ THVM_ATP_FLATTERM=1 THVM_ATP_KBO_FLAT=1 THVM_ATP_CP_INDEX=1 THVM_ATP_TRACE_MAX=4
 The TPTP portfolio that `TFindProof["TPTP" -> text]` runs in process (THVMLink's
 `thvm_wl_tptp_solve`, `wl/THVMLink/CSource/thvmlink_tptp.c`) differs from `bin/FindProof
 --schedule`: it has its own lane order and budgets. The CASC and TPTP benchmarks measure it, and
-`bin/tptp_inproc` runs it on one file through the same entry without a Wolfram kernel; it needs
-only the LibraryLink C headers:
+`bin/tptp_inproc` runs it through the same entry without a Wolfram kernel; it needs only the
+LibraryLink C headers. Given several files it solves them in turn in one process, as a kernel
+calls the entry again and again, so state one call leaves behind shows up in the next:
 
 ```sh
 make bin/tptp_inproc WL_INCLUDE=<directory holding WolframLibrary.h>

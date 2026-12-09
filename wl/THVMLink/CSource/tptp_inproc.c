@@ -1,15 +1,17 @@
-// tptp_inproc.c - run THVMLink's in-process TPTP portfolio on one problem file, without a
+// tptp_inproc.c - run THVMLink's in-process TPTP portfolio on problem files, without a
 // Wolfram kernel: the thvm_wl_tptp_solve entry that TFindProof["TPTP" -> text] calls with
 // default options (wl/THVMLink/Kernel/ATP/Clausal.wl), so the path the paclet ships can be run
 // and timed on a machine that has only the LibraryLink C headers.
 //
 //   make bin/tptp_inproc WL_INCLUDE=<dir holding WolframLibrary.h>
-//   TPTP=<TPTP root> bin/tptp_inproc [--wall=SECONDS] [--proof] [--ueq-lane=NAME] FILE
+//   TPTP=<TPTP root> bin/tptp_inproc [--wall=SECONDS] [--proof] [--ueq-lane=NAME] FILE...
 //
 // Prints "% SZS status <status> for FILE" and, with --proof, the returned proof between SZS
-// output lines.  --ueq-lane=NAME runs one step of the pure UEQ portfolio alone with the whole
-// wall (a TPTP_UEQ_* lane name, fmb, or a TPTP_UEQ_CLAUSAL config name).  The LibraryLink
-// table provides the functions used by the TPTP entry.
+// output lines.  Several files are solved in turn in one process, as a kernel calls the entry
+// again and again, so state one call leaves behind shows up in the next.  --ueq-lane=NAME
+// runs one step of the pure UEQ portfolio alone with the whole wall (a TPTP_UEQ_* lane name,
+// fmb, or a TPTP_UEQ_CLAUSAL config name).  The LibraryLink table provides the functions used
+// by the TPTP entry.
 
 #include "wl/THVMLink/CSource/thvmlink.c"
 
@@ -59,50 +61,26 @@ static char *read_file(const char *path) {
   return buf;
 }
 
-int main(int argc, char **argv) {
-  double      wall  = 15.0;
-  int         proof = 0;
-  const char *file  = NULL;
-  for (int i = 1; i < argc; i++) {
-    if (strncmp(argv[i], "--wall=", 7) == 0) {
-      wall = atof(argv[i] + 7);
-    } else if (strcmp(argv[i], "--proof") == 0) {
-      proof = 1;
-    } else if (strncmp(argv[i], "--ueq-lane=", 11) == 0) {
-      g_tptp_ueq_lane = argv[i] + 11;
-    } else {
-      file = argv[i];
-    }
-  }
-  if (file == NULL) {
-    fprintf(stderr, "usage: tptp_inproc [--wall=SECONDS] [--proof] [--ueq-lane=NAME] FILE\n");
-    return 2;
-  }
+// One call of the entry on one file, printed as the header describes.
+static int solve_file(WolframLibraryData lib, const char *file, double wall, int proof) {
   char *text = read_file(file);
   if (text == NULL) {
     fprintf(stderr, "tptp_inproc: cannot read %s\n", file);
     return 2;
   }
-
-  static struct st_WolframNumericArrayLibrary_Functions naf;
-  static struct st_WolframLibraryData                   lib;
-  naf.MNumericArray_new            = fake_na_new;
-  naf.MNumericArray_getData        = fake_na_data;
-  lib.UTF8String_disown            = fake_disown;
-  lib.AbortQ                       = fake_abort;
-  lib.numericarrayLibraryFunctions = &naf;
-
   MArgument     args[2];
   MArgument     res;
   MNumericArray out = NULL;
   args[0].utf8string = &text;
   args[1].real       = &wall;
   res.numeric        = &out;
-  if (thvm_wl_tptp_solve(&lib, 2, args, res) != 0 || out == NULL) {
+  int rc = thvm_wl_tptp_solve(lib, 2, args, res);
+  free(text);
+  if (rc != 0 || out == NULL) {
     printf("%% SZS status Error for %s\n", file);
+    fflush(stdout);
     return 1;
   }
-
   char *status = out->data;
   char *body   = strchr(status, '\n');
   if (body != NULL) {
@@ -114,5 +92,49 @@ int main(int argc, char **argv) {
     printf("%% SZS output start Proof for %s\n%s%s", file, body, body[n - 1u] == '\n' ? "" : "\n");
     printf("%% SZS output end Proof for %s\n", file);
   }
+  fflush(stdout);
+  free(out->data);
+  free(out);
   return 0;
+}
+
+int main(int argc, char **argv) {
+  double wall   = 15.0;
+  int    proof  = 0;
+  int    nfiles = 0;
+  for (int i = 1; i < argc; i++) {
+    if (strncmp(argv[i], "--wall=", 7) == 0) {
+      wall = atof(argv[i] + 7);
+    } else if (strcmp(argv[i], "--proof") == 0) {
+      proof = 1;
+    } else if (strncmp(argv[i], "--ueq-lane=", 11) == 0) {
+      g_tptp_ueq_lane = argv[i] + 11;
+    } else {
+      nfiles++;
+    }
+  }
+  if (nfiles == 0) {
+    fprintf(stderr, "usage: tptp_inproc [--wall=SECONDS] [--proof] [--ueq-lane=NAME] FILE...\n");
+    return 2;
+  }
+
+  static struct st_WolframNumericArrayLibrary_Functions naf;
+  static struct st_WolframLibraryData                   lib;
+  naf.MNumericArray_new            = fake_na_new;
+  naf.MNumericArray_getData        = fake_na_data;
+  lib.UTF8String_disown            = fake_disown;
+  lib.AbortQ                       = fake_abort;
+  lib.numericarrayLibraryFunctions = &naf;
+
+  int rc = 0;
+  for (int i = 1; i < argc; i++) {
+    if (strncmp(argv[i], "--", 2) == 0) {
+      continue;
+    }
+    int r = solve_file(&lib, argv[i], wall, proof);
+    if (r > rc) {
+      rc = r;
+    }
+  }
+  return rc;
 }
