@@ -7,6 +7,9 @@
 #     FindProof --proof does;
 #   unfold-tgt-bd GRP727-1: a lane records each definition's trace id, which
 #     the proof's fold steps cite.
+# And a lane stops at its wall: twee-raw on LAT086-1 spends seconds of one
+# step treating the critical pairs of large overlaps, and ran 4 s past a
+# 2 s wall when only the step polled the deadline.
 #
 # Usage: tests/atp/atp_inproc_lanes.sh [bin/tptp_inproc [bin/FindProof]]
 #   WALL (default 30) is each proof case's --wall.  Run from a built tree
@@ -44,4 +47,15 @@ done <<'EOF'
 encompass GRP752-1 trace past the default cap
 unfold-tgt-bd GRP727-1 definition trace ids
 EOF
+
+# The lane's own time (THVM_ATP_VERBOSE), so the process start-up is not
+# counted.
+secs=$(THVM_ATP_VERBOSE=1 "$INPROC" --ueq-lane=twee-raw --wall=2 "$DATA/LAT086-1.p" 2>&1 >/dev/null |
+       sed -n 's/^TPTP: ueq lane twee-raw [A-Za-z]* \([0-9.]*\)s$/\1/p')
+if awk -v t="${secs:-99}" 'BEGIN { exit !(t < 3.0) }'; then
+  echo "  ok: twee-raw LAT086-1 stops at its 2 s wall (${secs} s)"
+else
+  echo "  FAIL: twee-raw LAT086-1 ran ${secs:-?} s on a 2 s wall"
+  fail=1
+fi
 exit $fail

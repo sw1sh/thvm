@@ -1759,6 +1759,7 @@ static int atp_lpo_wall_hook(void) {
 
 fn void thvm_atp_set_wall_deadline(AtpState *s, double seconds_from_now) {
   if (s == NULL) return;
+  s->wall_out = 0u;
   if (seconds_from_now <= 0.0) {
     s->wall_deadline_us = 0u;
     s->wall_budget_us   = 0u;
@@ -3122,7 +3123,7 @@ static AtpStatus thvm_atp_step_impl(AtpState *s) {
     atp_dbg_abort_site("heap-full", s);
     return ATP_ABORTED;
   }
-  if (s->budget_out) return ATP_TIMEOUT;
+  if (s->budget_out || s->wall_out) return ATP_TIMEOUT;
 
 #ifdef ATP_CP_GROUND_JOIN
   // WM RueckwaertsGrundzusammenfuehrbarkeit (ArbeitsAufnahme,
