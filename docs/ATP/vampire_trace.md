@@ -74,16 +74,29 @@ literal, under 21 only when several literals are maximal.
 
 ## What still separates the traces
 
-The first divergence of each pilot, and the Vampire mechanism behind it,
-is the list of what is missing for trace-level parity:
+The first divergence of each traced problem, and the Vampire mechanism
+behind it, is the list of what trace-level parity still needs:
 
-- AVATAR: Vampire names components and asks its SAT solver for a model;
-  on a fresh split the model's branch is not the engine's (the component
-  of the earliest literal).
+- AVATAR's model. Vampire names the components of a split clause with
+  SAT variables, the last literal's component first, names a ground
+  negative component by its atom's variable negated, and asks minisat for
+  a model, which a minimizer then trims (`Saturation/Splitter.cpp`,
+  `SAT/MinimizingSolver.cpp`). Minisat decides fresh variables false in
+  the order its activity heap returns them; on LAT030-1 that makes the
+  last literal's component (named `~1`) the branch, on SYO678-1 the third
+  of four positive components (`+2`, the heap returning 1, 4, 3). The
+  engine takes the earliest literal's component instead.
 - Preprocessing the engine lacks: inequality splitting
-  (`Shell/InequalitySplitting.cpp`), the goal definitions of `tgt=ground`
-  on non-equational goals, unused predicate definition removal.
-- Clause numbers: among clauses of equal weight, age and input type,
-  Vampire activates the lower number, and it numbers a given clause's
-  conclusions in the order its substitution trees return the partners,
-  not in the order the partners were activated.
+  (`Shell/InequalitySplitting.cpp`), equality resolution with deletion on
+  the input (`Shell/EqResWithDeletion.cpp`), the definitions and folding
+  of `tgt=ground` on a non-equational goal, unused predicate definition
+  removal, and SInE with a depth limit on small inputs (`sd=1`), which
+  the engine runs only past 512 clauses.
+- Literal ordering: Vampire compares literals of different predicates by
+  a predicate precedence, so fewer literals are maximal than in the
+  engine, which changes what Spass selection 21 selects.
+- The set-of-support preload order (`sos=on`) and Vampire's clause
+  numbers: among clauses of equal key Vampire activates the lower number,
+  and it numbers a given clause's conclusions in the order its
+  substitution trees return the partners, not in the order the partners
+  were activated.
