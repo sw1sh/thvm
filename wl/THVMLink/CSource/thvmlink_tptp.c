@@ -75,6 +75,7 @@ static void tptp_reset(void) {
   fof_sine_cache_invalidate();
   fmb_free_all();
   g_fmb_wall_stopped = 0;
+  g_fmb_deep = 0;
   i10_reset();
   fol_arith_reset();
   g_fof_arith_attach = NULL;
@@ -1735,7 +1736,9 @@ static const char *tptp_solve(const char *text, double deadline, TptpSolveOption
     if (r != 0) {
       return tptp_status_from_r(r);
     }
-    if (pre != NULL && (g_fmb.resumable || g_fmb_wall_stopped) && cli_wall_now() < deadline && !embedded_abort_requested()) {
+    // Not for a climb that refuted its sizes deep past its constants (fmb_deep).
+    if (pre != NULL && (g_fmb.resumable || g_fmb_wall_stopped) && !g_fmb_deep && cli_wall_now() < deadline &&
+        !embedded_abort_requested()) {
       double fmb_cap = !g_cli_fof_conjecture ? 24.0 : 18.0;
       double fmb_frac = !g_cli_fof_conjecture ? 0.28 : 0.20;
       double fmb_rem_frac = !g_cli_fof_conjecture ? 0.75 : 0.55;

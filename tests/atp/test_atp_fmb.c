@@ -6,7 +6,8 @@
 // builder; a chain of 180 nested terms is split narrow; 70 distinct
 // constants are fixed in a sort of their own, and the portfolio's
 // multi-sorted slot is offered only for a fixed sort past the size the
-// single-sorted climb reached; a monotone input's sizes
+// single-sorted climb reached, its late slot not for a non-monotone climb
+// refuted past FMB_DEEP_N and its constants; a monotone input's sizes
 // passed by unsolved (the test hook g_fmb_pass) are revisited after the
 // largest size is built, those below the model refuted; a non-monotone
 // input passes none; a nest of 36 quantifiers is checked at size 2; a
@@ -172,6 +173,42 @@ int main(void) {
     check(ahead && !reached && !unfixed && !spent, "ms_promising",
           "only a fixed sort past the climb, with vectors left");
     printf("  ms_promising: ahead %d, reached %d, unfixed %d, spent %d\n", ahead, reached, unfixed, spent);
+  }
+
+  // A late slot skips a deep climb (fmb_deep): non-monotone input, every
+  // size up to FMB_DEEP_N refuted and past its constants.
+  {
+    Fmb saved = g_fmb;
+    FmbMs *saved_ms = g_fmb_ms;
+    FmbSym sym[12];
+    memset(sym, 0, sizeof sym);
+    memset(&g_fmb, 0, sizeof g_fmb);
+    g_fmb_ms = NULL;
+    g_fmb.sat = cdcl_new();
+    g_fmb.sym = sym;
+    g_fmb.nsym = 3u;
+    g_fmb.refuted_n = FMB_DEEP_N;
+    int deep = fmb_deep();
+    g_fmb.refuted_n = FMB_DEEP_N - 1u;
+    int shallow = fmb_deep();
+    g_fmb.refuted_n = FMB_DEEP_N;
+    g_fmb.mono = 1u;
+    int mono = fmb_deep();
+    g_fmb.mono = 0u;
+    FmbMs ms;
+    memset(&ms, 0, sizeof ms);
+    g_fmb_ms = &ms;
+    int vectors = fmb_deep();
+    g_fmb_ms = NULL;
+    g_fmb.nsym = 12u;
+    int consts = fmb_deep();
+    cdcl_free(g_fmb.sat);
+    g_fmb = saved;
+    g_fmb_ms = saved_ms;
+    check(deep && !shallow && !mono && !vectors && !consts, "deep",
+          "only a non-monotone climb refuted past FMB_DEEP_N and its constants, no vector left");
+    printf("  deep: deep %d, shallow %d, mono %d, vectors left %d, 12 constants %d\n", deep, shallow, mono,
+           vectors, consts);
   }
 
   snprintf(path, sizeof path, "%stheorem.p", d);

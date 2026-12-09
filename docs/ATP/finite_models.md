@@ -181,6 +181,21 @@ or unsatisfiable, and the slot claimed only KRS models. On a second run
 over them the size test keeps every KRS problem and drops 365 of the 465
 theorems and unsatisfiable problems the old test held on.
 
+The portfolio's late slot after the clausal lanes (`min(24, 0.28 * wall)`
+for input without a conjecture) is skipped when the climb refuted every
+size up to 9 (`FMB_DEEP_N`) and past the input's constant count, on input
+that is not monotone, with no multi-sorted vector left (`fmb_deep`).
+Splitting cuts the ground set of the LAT lattice identities about 9 times
+(4.1 million literals at size 9 against 35.8 million), so the first slot
+refutes sizes 1 to 11 where it used to stop on the ground budget at 9, and
+the late slot spent 4 to 4.5 s of a 15 s wall on one or two more sizes,
+time the unit-equality lanes after it need to prove them (LAT194-1 to
+LAT214-1, BOO020-1, HEN011-3). Over 1,146 problems of every category
+traced at 15 s, the late slot claimed 10 models, each after a climb that
+had refuted at most size 6; the test skips 17 slots (58 s), all on
+theorems and unsatisfiable problems. The constant count keeps an input
+whose constants may need more elements than the climb reached.
+
 On the 211 FNT, SAT and TFN problems Vampire 5.0.1 solves and the in-process
 portfolio did not at 15 s, the builder alone at 30 s goes from 66 to 121:
 the 49 KRS problems at size 19 (median 1.1 s), HWV049_3 at 62 (Vampire tried

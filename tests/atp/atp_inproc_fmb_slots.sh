@@ -6,7 +6,13 @@
 # single-sorted search reached (fmb_ms_promising in tools/atp_cli/fmb.c).
 # KRS182+1 fixes its status sort at 19 elements with the climb near 9: the
 # slot claims the model.  SWV458+1, a theorem, fixes a sort at 5 with the
-# climb past 12: no such slot runs, and a clausal lane proves it.  Both
+# climb past 12: no such slot runs, and a clausal lane proves it.
+#
+# The late slot after the clausal lanes skips a climb that refuted every
+# size up to 9 and past its constants, on input that is not monotone and
+# with no multi-sorted vector left (fmb_deep).  LAT194-1's lattice
+# identities refute sizes 1 to 11 in the first slot: the first slot is its
+# only fmb lane, and the unit-equality lanes that follow prove it.  The
 # problems are TPTP's, their axioms inlined (tests/atp/data/inproc_fmb/).
 #
 # Usage: tests/atp/atp_inproc_fmb_slots.sh [bin/tptp_inproc]
@@ -37,6 +43,16 @@ if [ "$status" != "Theorem" ] || printf '%s\n' "$out" | grep -q '^tptp lane fmb-
   fail=1
 else
   echo "  ok: SWV458+1 is proved with no multi-sorted slot"
+fi
+
+out=$(THVM_TPTP_TRACE=1 "$BIN" --wall="$WALL" "$DATA/LAT194-1.p" 2>&1)
+status=$(printf '%s\n' "$out" | sed -n 's/^% SZS status \([A-Za-z]*\).*/\1/p' | head -1)
+nfmb=$(printf '%s\n' "$out" | grep -c '^tptp lane fmb')
+if [ "$status" != "Unsatisfiable" ] || [ "$nfmb" -ne 1 ]; then
+  echo "  FAIL: LAT194-1 gives ${status:-no status} with $nfmb fmb lanes, not Unsatisfiable with the first slot alone"
+  fail=1
+else
+  echo "  ok: LAT194-1 is refuted with no late fmb slot"
 fi
 
 if [ $fail -ne 0 ]; then
