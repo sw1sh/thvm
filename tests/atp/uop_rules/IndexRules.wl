@@ -242,8 +242,26 @@ $IndexRules = Join[
     }],
 
     Map[Append[#, "Division" -> "Truncation"] &, {
+        (* ---------------------------------------------------------------- thvm uop_simplify_int_binary: two CONSTs *)
+        <|"ID" -> "th.fold.add", "Source" -> th <> "538", "Constants" -> {"a", "b"}, "LHS" :> a + b, "RHS" :> iconst[a + b]|>,
+        <|"ID" -> "th.fold.sub", "Source" -> th <> "539", "Constants" -> {"a", "b"}, "LHS" :> a - b, "RHS" :> iconst[a - b]|>,
+        <|"ID" -> "th.fold.mul", "Source" -> th <> "540", "Constants" -> {"a", "b"}, "LHS" :> a * b, "RHS" :> iconst[a * b]|>,
+        <|"ID" -> "th.fold.div", "Source" -> th <> "543", "Constants" -> {"a", "b"}, "Hypotheses" :> {b != 0},
+            "LHS" :> cdiv[a, b], "RHS" :> iconst[cdiv[a, b]]|>,
+        <|"ID" -> "th.fold.mod", "Source" -> th <> "546", "Constants" -> {"a", "b"}, "Hypotheses" :> {b != 0},
+            "LHS" :> cmod[a, b], "RHS" :> iconst[cmod[a, b]]|>,
+        <|"ID" -> "th.fold.lt", "Source" -> th <> "547", "Constants" -> {"a", "b"}, "LHS" :> a < b, "RHS" :> iconst[If[a < b, 1, 0]] == 1|>,
+        <|"ID" -> "th.fold.and", "Source" -> th <> "548", "Constants" -> {"a", "b"}, "LHS" :> BitAnd[a, b], "RHS" :> iconst[BitAnd[a, b]]|>,
+        <|"ID" -> "th.fold.or", "Source" -> th <> "549", "Constants" -> {"a", "b"}, "LHS" :> BitOr[a, b], "RHS" :> iconst[BitOr[a, b]]|>,
+        <|"ID" -> "th.fold.xor", "Source" -> th <> "550", "Constants" -> {"a", "b"}, "LHS" :> BitXor[a, b], "RHS" :> iconst[BitXor[a, b]]|>,
+        <|"ID" -> "th.fold.shr", "Source" -> th <> "553", "Constants" -> {"a", "b"}, "Hypotheses" :> {0 <= b <= 31},
+            "LHS" :> BitShiftRight[a, b], "RHS" :> iconst[BitShiftRight[a, b]]|>,
+        <|"ID" -> "th.fold.shl", "Source" -> th <> "556", "Constants" -> {"a", "b"}, "Hypotheses" :> {0 <= b <= 31},
+            "LHS" :> BitShiftLeft[a, b], "RHS" :> iconst[BitShiftLeft[a, b]]|>,
+
         (* ---------------------------------------------------------------- thvm uop_simplify_int_binary: IADD *)
         <|"ID" -> "th.add0", "Source" -> th <> "563", "LHS" :> 0 + x, "RHS" :> x|>,
+        <|"ID" -> "th.add0.r", "Source" -> th <> "564", "LHS" :> x + 0, "RHS" :> x|>,
         <|"ID" -> "th.addcc", "Source" -> th <> "573", "Constants" -> {"c1", "c2"},
             "Hypotheses" :> {-2147483648 <= c1 + c2 <= 2147483647},
             "LHS" :> (x + c1) + c2, "RHS" :> x + iconst[c1 + c2]|>,
@@ -273,6 +291,7 @@ $IndexRules = Join[
         <|"ID" -> "th.comb3.2", "Source" -> th <> "625", "Constants" -> {"c0"},
             "Hypotheses" :> {-2147483648 <= c0 + 1 <= 2147483647},
             "LHS" :> (y + c0 * x) + x, "RHS" :> y + x * iconst[c0 + 1]|>,
+        <|"ID" -> "th.comb3.0", "Source" -> th <> "625", "LHS" :> (y + x) + x, "RHS" :> y + x * iconst[1 + 1]|>,
         <|"ID" -> "th.constend", "Source" -> th <> "636", "Constants" -> {"c1"}, "LHS" :> (x + c1) + y, "RHS" :> (x + y) + c1|>,
         (* uop_fold_add_divmod_recombine (index_simplify.c:459-524): the div-term's
            CONST w must equal div*mul in i64 *)
@@ -302,7 +321,9 @@ $IndexRules = Join[
         <|"ID" -> "th.csubaddc", "Source" -> th <> "684", "Constants" -> {"c1", "c2"},
             "Hypotheses" :> {-2147483648 <= c1 - c2 <= 2147483647},
             "LHS" :> c1 - (x + c2), "RHS" :> iconst[c1 - c2] - x|>,
+        <|"ID" -> "th.mul0.l", "Source" -> th <> "689", "LHS" :> 0 * x, "RHS" :> 0|>,
         <|"ID" -> "th.mul0", "Source" -> th <> "690", "LHS" :> x * 0, "RHS" :> 0|>,
+        <|"ID" -> "th.mul1.l", "Source" -> th <> "691", "LHS" :> 1 * x, "RHS" :> x|>,
         <|"ID" -> "th.mul1", "Source" -> th <> "692", "LHS" :> x * 1, "RHS" :> x|>,
         <|"ID" -> "th.mulcc", "Source" -> th <> "697", "Constants" -> {"c1", "c2"},
             "Hypotheses" :> {-2147483648 <= c1 * c2 <= 2147483647},
@@ -401,16 +422,21 @@ $IndexRules = Join[
             "LHS" :> ca * u + cb * v + w < c, "RHS" :> u * iconst[a] + v * iconst[b] < iconst[k]|>,
 
         (* ---------------------------------------------------------------- IAND, IOR, IXOR *)
+        <|"ID" -> "th.and0.l", "Source" -> th <> "1072", "LHS" :> BitAnd[0, x], "RHS" :> 0|>,
         <|"ID" -> "th.and0", "Source" -> th <> "1073", "LHS" :> BitAnd[x, 0], "RHS" :> 0|>,
-        <|"ID" -> "th.and1", "Source" -> th <> "1076", "Hypotheses" :> {0 <= b <= 1}, "LHS" :> BitAnd[1, b], "RHS" :> b|>,
+        <|"ID" -> "th.and1.l", "Source" -> th <> "1075", "Hypotheses" :> {0 <= b <= 1}, "LHS" :> BitAnd[1, b], "RHS" :> b|>,
+        <|"ID" -> "th.and1", "Source" -> th <> "1076", "Hypotheses" :> {0 <= b <= 1}, "LHS" :> BitAnd[b, 1], "RHS" :> b|>,
         <|"ID" -> "th.andself", "Source" -> th <> "1077", "LHS" :> BitAnd[a, a], "RHS" :> a|>,
         <|"ID" -> "th.andcc", "Source" -> th <> "1083", "Constants" -> {"c1", "c2"},
             "LHS" :> BitAnd[BitAnd[x, c1], c2], "RHS" :> BitAnd[x, iconst[BitAnd[c1, c2]]]|>,
+        <|"ID" -> "th.or0.l", "Source" -> th <> "1089", "LHS" :> BitOr[0, x], "RHS" :> x|>,
         <|"ID" -> "th.or0", "Source" -> th <> "1090", "LHS" :> BitOr[x, 0], "RHS" :> x|>,
+        <|"ID" -> "th.or1.l", "Source" -> th <> "1091", "Hypotheses" :> {0 <= b <= 1}, "LHS" :> BitOr[1, b], "RHS" :> 1|>,
         <|"ID" -> "th.or1", "Source" -> th <> "1092", "Hypotheses" :> {0 <= b <= 1}, "LHS" :> BitOr[b, 1], "RHS" :> 1|>,
         <|"ID" -> "th.orself", "Source" -> th <> "1093", "LHS" :> BitOr[a, a], "RHS" :> a|>,
         <|"ID" -> "th.orcc", "Source" -> th <> "1099", "Constants" -> {"c1", "c2"},
             "LHS" :> BitOr[BitOr[x, c1], c2], "RHS" :> BitOr[x, iconst[BitOr[c1, c2]]]|>,
+        <|"ID" -> "th.xor0.l", "Source" -> th <> "1104", "LHS" :> BitXor[0, x], "RHS" :> x|>,
         <|"ID" -> "th.xor0", "Source" -> th <> "1105", "LHS" :> BitXor[x, 0], "RHS" :> x|>,
         <|"ID" -> "th.xorself", "Source" -> th <> "1107", "LHS" :> BitXor[x, x], "RHS" :> 0|>,
         <|"ID" -> "th.xorxy.1", "Source" -> th <> "1112", "LHS" :> BitXor[BitXor[x, y], y], "RHS" :> x|>,
@@ -419,10 +445,14 @@ $IndexRules = Join[
         <|"ID" -> "th.xorxy.4", "Source" -> th <> "1119", "LHS" :> BitXor[x, BitXor[x, y]], "RHS" :> y|>,
 
         (* ---------------------------------------------------------------- IWHERE (a nonzero cond selects) *)
+        <|"ID" -> "th.wherec.t", "Source" -> th <> "1320", "Constants" -> {"c"}, "Hypotheses" :> {c != 0}, "LHS" :> where[c, t, f], "RHS" :> t|>,
+        <|"ID" -> "th.wherec.f", "Source" -> th <> "1320", "LHS" :> where[0, t, f], "RHS" :> f|>,
         <|"ID" -> "th.wheresame", "Source" -> th <> "1322", "LHS" :> where[c, v, v], "RHS" :> v|>,
         <|"ID" -> "th.closure.t", "Source" -> th <> "1281", "Hypotheses" :> {0 <= c <= 1},
             "LHS" :> where[c, F[c], f], "RHS" :> where[c, F[1], f]|>,
         <|"ID" -> "th.closure.f", "Source" -> th <> "1285", "LHS" :> where[c, t, G[c]], "RHS" :> where[c, t, G[0]]|>,
+        <|"ID" -> "th.closure.tf", "Source" -> th <> "1292", "Hypotheses" :> {0 <= c <= 1},
+            "LHS" :> where[c, F[c], G[c]], "RHS" :> where[c, F[1], G[0]]|>,
         <|"ID" -> "th.whereand", "Source" -> th <> "1336", "Hypotheses" :> {0 <= a <= 1, 0 <= b <= 1},
             "LHS" :> where[a, where[b, t, f], f], "RHS" :> where[BitAnd[a, b], t, f]|>,
         <|"ID" -> "th.whereor", "Source" -> th <> "1346", "LHS" :> where[a, t, where[b, t, f]], "RHS" :> where[BitOr[a, b], t, f]|>,
