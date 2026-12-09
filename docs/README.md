@@ -107,6 +107,9 @@ tutorials are the paclet's pages under `wl/THVMLink/docs/Tutorials/`.
 - [research/machine_code.md](research/machine_code.md): every address the
   C, CUDA and Metal renderers print, parsed back and checked against its
   UOp node and against C's integer rules, and the int32 overflow it found.
+- [research/rtl.md](research/rtl.md): tiny-gpu's instruction periods
+  proved from its Verilog by unbounded model checking, for every program
+  and memory timing.
 - [research/okc_postmortem.md](research/okc_postmortem.md): the Open Kernel
   Challenge on the H200: where our entry finished, what the winners did and
   what carries over to thvm.

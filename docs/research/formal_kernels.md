@@ -231,6 +231,12 @@ Each stage stands on its own and is useful before the next starts.
    latencies and throughputs from the Verilog by bounded model checking and
    use them as stage 5's axioms, now theorems. This is the only route to
    "from the chip's Verilog" and works only where the Verilog is public.
+   Done for tiny-gpu ([rtl.md](rtl.md)): every instruction's period, for
+   every program and memory timing, is proved from the RTL by unbounded
+   model checking (f + 8 cycles, f + d + 10 for loads and stores, f and d
+   the memory waits), so a block's time is a count of instructions times
+   proved unit costs. The whole chip (memory controllers shared by the
+   cores), Vortex, and proofs for all thread counts are next.
 
 What to stop doing: building instruction-set formalizations from scratch
 (PTX in Lean and AMD's pseudocode exist), and keeping separate IRs for the

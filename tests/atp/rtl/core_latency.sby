@@ -1,0 +1,29 @@
+[tasks]
+t1_w3
+t2_w3
+t4_w3
+t2_w7
+cover
+
+[options]
+~cover: mode prove
+cover: mode cover
+cover: depth 40
+
+[engines]
+~cover: abc pdr
+cover: smtbmc yices
+
+[script]
+read -formal tinygpu.v
+read -formal core_latency.sv
+t1_w3: chparam -set T 1 -set W 3 core_latency
+t2_w3: chparam -set T 2 -set W 3 core_latency
+t4_w3: chparam -set T 4 -set W 3 core_latency
+t2_w7: chparam -set T 2 -set W 7 core_latency
+cover: chparam -set T 2 -set W 3 core_latency
+prep -top core_latency
+
+[files]
+tinygpu.v
+core_latency.sv
