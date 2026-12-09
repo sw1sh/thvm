@@ -3559,6 +3559,48 @@ int main(void) {
     cnf_free(s);
   }
 
+  TEST_BEGIN("fol/avatar-saturation-parked-redundant");
+  {
+    // A clause parked by another's conditional simplification is redundant
+    // only when that clause, or the end of its parking chain, is in the final
+    // saturated set: live, activated, not parked, its assumptions true.  A
+    // unit the AVATAR link hands to its component is never activated, and a
+    // parking cycle leaves no clause in the set.
+    CnfState *s = cnf_init(256);
+    cnf_set_kbo(s, &skbo);
+    cnf_set_select(s, CNF_SELECT_NEG_EQ_LARGEST);
+    cnf_set_avatar(s, 1u);
+    FolClause *c1 = fol_clause_new(2);
+    c1->lits[0] = (FolLit){ .atom = pred1(P_P, k(L_a)), .sign = 0 };
+    c1->lits[1] = (FolLit){ .atom = pred1(P_Q, k(L_b)), .sign = 0 };
+    FolClause *c2 = fol_clause_new(2);
+    c2->lits[0] = (FolLit){ .atom = pred1(P_P, k(L_a)), .sign = 1 };
+    c2->lits[1] = (FolLit){ .atom = pred1(P_R, k(L_c)), .sign = 0 };
+    CHECK(cnf_add_clause(s, c1) >= 0);
+    CHECK(cnf_add_clause(s, c2) >= 0);
+    CHECK_EQ(cnf_run(s), ATP_QUEUE_EMPTY);
+    CHECK_EQ(cnf_saturation_complete(s), 1u);
+    u32 act[2];
+    u32 na = 0u;
+    for (u32 id = 0u; id < s->n && na < 2u; id++) {
+      if (s->clauses[id] != NULL && (s->cindexed[id] & 2u) != 0u && !s->cstale[id] &&
+          cnf_aset_all_true(s, s->cassume[id])) {
+        act[na++] = id;
+      }
+    }
+    CHECK_EQ(na, 2u);
+    if (na == 2u) {
+      CHECK(cnf_park_by(s, act[0], act[1]));
+      CHECK_EQ(cnf_saturation_complete(s), 1u);
+      s->cindexed[act[1]] &= (u8)~2u;
+      CHECK_EQ(cnf_saturation_complete(s), 0u);
+      s->cindexed[act[1]] |= 2u;
+      CHECK(cnf_park_by(s, act[1], act[0]));
+      CHECK_EQ(cnf_saturation_complete(s), 0u);
+    }
+    cnf_free(s);
+  }
+
   TEST_BEGIN("fol/avatar-split-at-activation");
   {
     // With sac=1, splittable input clauses do NOT split at birth (n_split == 0),

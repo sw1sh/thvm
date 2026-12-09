@@ -52,11 +52,18 @@ closed, the conjecture negated) and clausifies them again for grounding:
    share `z`), and a negative `x != y` is removed by substituting `y` for `x`.
    `$true` and `$false` take their values; tautologies drop.
 5. **Clause splitting.** A flat clause with `v` variables has `n^v` ground
-   instances. For each variable `x`, the literals that contain `x` form one
-   part and the rest the other; the parts are joined by a fresh predicate over
-   the variables they share (`A | q(S)` and `B | ~q(S)`). The cheapest such
-   split, by `4^v1 + 4^v2` against `4^v`, is taken when it is cheaper, and
-   both parts are split again.
+   instances. Variables are eliminated one at a time, the one whose
+   literals mention the fewest variables first (the min-degree order of
+   variable elimination): the literals that contain `x` leave the clause
+   as their own clause `A | q(S)`, and the rest keeps `~q(S)`, where `q` is
+   a fresh predicate over the variables `S` the two parts share. The
+   remainder no longer mentions `x`, so a chain of nested definitions
+   (a deep term flattens to one variable per subterm) narrows to a few
+   variables per clause; each part `A` is eliminated the same way. When no
+   elimination narrows the clause, the remainder takes the cheapest
+   two-part split by `4^v1 + 4^v2` against `4^v`, if any. SWW913+1's
+   13-literal conjecture clause flattens to 223 variables: one-split-per-
+   level recursion left 58 of them in one clause, elimination leaves 17.
 6. **Grounding** over the domain `{1..n}`: one SAT variable per predicate cell
    `p(e1..ek)` and per function cell value `f(e1..ek) = d`; every flat clause
    instance; functionality (`f(e..) != d | f(e..) != d'` for `d < d'`); and
@@ -69,6 +76,37 @@ totality clause per cell under the new size's assumption; the old size's
 assumption is then fixed false, which retires its totality clauses while the
 learnt clauses stay. An unsatisfiable answer without assumptions means no size
 from `n` up has a model, and the builder stops.
+
+When the input is monotone (no positive equation with a naked variable;
+see **Monotonicity** below), a size the solver does not decide within
+30000 conflicts (`FMB_SIZE_CONFLICTS`) is passed by: its assumption stays
+open and the next size is built. A model of a monotone input extends to
+every larger size, so passing a size loses no model, and a refuted size
+closes every open size below it. Climbing one refuted size at
+a time stalls where the refutations are hard: the HWV state-machine
+problems (HWV039_10 to HWV051_20) name 201 state constants that must
+collapse into a few elements, and every size below the model's (14 to 25)
+is a pigeonhole-like refutation; the search stopped at size 8 after 30 s.
+When the ground budget stops the climb, the sizes passed by are revisited,
+smallest first, each with a budget doubling from 60000 conflicts
+(`fmb_revisit`; half the time left while the multi-sorted search still has
+vectors, and whatever that search leaves), and the model is read from the
+tables of the largest size built. A slice the wall stops during the
+revisits resumes them. The instances of the larger elements do not block a
+smaller size's model: by monotonicity they are satisfiable beside it.
+Stopping the climb earlier, once the ground set has grown 8, 16 or 32
+times since the first size passed by, was measured too: it speeds up
+LCL255-1 (model at size 5, the ground set growing 18 times by size 7) but
+cuts off the HWV models at sizes past 20, and solved 129 to 130 of 211
+satisfiable problems Vampire solves at 15 s, against 135 without it, at
+30 s (121 before sizes were passed by).
+
+A non-monotone input passes no size by. Its larger sizes may have no model
+(GEO078-4 and SWW435-1 have models of sizes 6 and 3 that need more than the
+budget, and passing them lost both), and a revisited size would meet the
+instances of the larger elements, which nothing guards. Revisiting in step
+with the climb, at equal or a quarter of its conflicts, was measured too:
+the revisits spent themselves on the hard refutations and solved fewer.
 
 **Symmetry breaking** is Paradox's least-number heuristic over the constants
 (Skolem constants included), in order of first occurrence: constant `c_i`
@@ -84,6 +122,73 @@ memory. The solver's clause arena is capped at 800 MB. The search polls its
 deadline every 256 conflicts and 1024 decisions, the grounding every 65536
 instances.
 
+## Multi-sorted search
+
+One domain for every symbol makes a problem pay for its largest sort
+everywhere, and climbing to that size means refuting every smaller one. The
+KRS status problems (KRS177+1 to KRS271+1) name 19 status constants that
+must be distinct, so the single-sorted search had to show that 19 constants
+do not fit in 12 elements (a pigeonhole refutation) before trying 19. The
+multi-sorted search (Reger, Suda and Voronkov, SAT 2016) runs after size 2
+is refuted:
+
+* **Sorts.** The argument and value positions (slots) of the symbols that
+  one variable of a flat clause occupies, or that an equation `x = y` joins,
+  fall into one sort (union-find over slots and variables). A model whose
+  sorts all have size `N` is a model of size `N` of the clauses.
+* **Monotonicity** (Claessen, Lillieström and Smallbone, CADE 2011): a sort
+  is monotonic when no positive equation of the flat clauses has a naked
+  variable of it, one no `f(..) != x` of its clause defines. Copying an
+  element of a monotonic sort keeps a model a model, so it may be smaller
+  than the domain; every other sort takes the largest size. The equations
+  are read before splitting (`fmb_note_peq`), since splitting can move the
+  defining literal into the other part.
+* **Bounds.** A sort no function of arity one or more returns needs no more
+  elements than its constants. When no positive equation of the sort exists
+  at all, giving each constant an element of its own keeps a model, so such
+  a sort is fixed at its constant count, constant `i` at element `i`.
+* **Search.** Each size vector is grounded into a fresh solver, the
+  totality and symmetry clauses of sort `s` under an assumption `m_s`. An
+  unsatisfiable answer's failed assumptions name the sorts that must grow:
+  a model with a larger sort outside that core, restricted to the current
+  sizes, falsifies only that sort's totality, and a model with a smaller
+  monotonic sort in the core grows into one at the current sizes. So no
+  vector agreeing on those terms has a model (a nogood), and only the
+  core's sorts grow. Vectors are taken smallest first by the sum of the
+  sizes of the sorts not fixed (Vampire's order), then by ground literals
+  (20 million at most); a solve past its conflict budget (20000, doubling)
+  grows every sort. Ordered by ground literals alone, KRS206+1 grew a cheap
+  sort to 90 elements before its model at sizes 19, 6 and 3.
+* **Claim.** The model is spread over one domain of the largest size, a
+  smaller sort reading its last element for the elements past its size,
+  and checked like any other.
+
+The early call gets half of the builder's remaining slot (at most 8 s) when a
+sort is fixed, else 15% (at most 1 s; 45% and 5 s for typed input). The
+search state stays: a resumed slot gives it the same share first when a
+sort is fixed, and the rest of the space is searched when the single-sorted
+search reaches its budget. The in-process portfolio
+(`wl/THVMLink/CSource/thvmlink_tptp.c`) resumes the builder at once, for
+`min(6, 0.2 * wall)` seconds, when the first slot ends with a sort fixed and
+vectors left (`fmb_ms_promising`).
+
+On the 211 FNT, SAT and TFN problems Vampire 5.0.1 solves and the in-process
+portfolio did not at 15 s, the builder alone at 30 s goes from 66 to 121:
+the 49 KRS problems at size 19 (median 1.1 s), HWV049_3 at 62 (Vampire tried
+77 first), ITP385_1, LAT109-1, SWW863+1, SWW901+1 and SWW921+1. The
+in-process portfolio at 15 s goes from 41 to 100 of them. Passing
+undecided sizes takes the builder alone to 135: 16 HWV models at sizes 14
+to 25, which take it 10 to 28 s and so stay out of the in-process reach
+at 15 s.
+
+In-process, typed input without a conjecture (TF0, Satisfiable or
+Unsatisfiable) gives the builder `min(14, 0.45 * wall)` after the first
+proof lanes. On the 337 TF0 problems of the library without a conjecture
+at 15 s, 0.20 of the wall solved 123, 0.45 solved 125 (HWV120_10 and
+HWV121_10, no refutation lost), and the builder first, at 0.45, solved
+124. The one-core CLI list for typed input (`SEQ_TFF`) already gives the
+`fmb` lane 48 s of 120.
+
 ## Soundness
 
 A model is claimed only after every original record evaluates true in it:
@@ -95,9 +200,14 @@ make the claim of a false one. The evaluator searches a block of like
 quantifiers over a conjunction (`?`) or a disjunction (`!`) by backtracking,
 each part tested as soon as the block variables it mentions are bound, so a
 conjecture binding 12 variables over 40 conjuncts costs a few hundred
-bindings instead of `6^12`; formulas past 4000 levels take an explicit-stack
-evaluator, and a record that needs more than 400 million evaluation steps is
-not read, which refuses the claim.
+bindings instead of `6^12`. A block's truth depends only on the values of
+its free variables, so the evaluator keeps it per binding of them (up to
+ten free variables, a million entries per model): a nest of quantifiers
+each over the last one's variable, the shape of a modal translation, costs
+work linear in its depth instead of the domain size to the depth. Formulas
+past 4000 levels take an explicit-stack evaluator, and a record that needs
+more than 400 million evaluation steps is not read, which refuses the
+claim.
 
 The claim keeps every refusal of the one-element claim (`fof_one_elt_claim`,
 [casc_strategy.md](casc_strategy.md) section 3.2): numbers and distinct
@@ -184,9 +294,9 @@ concurrent order and makes the lane give up at once
 
 ## What it does not do yet
 
-* Sort inference (Paradox's, or Vampire's multi-sorted builder): one domain
-  for every sort, so a problem whose sorts need different sizes needs the
-  largest everywhere.
+* Sort-aware single-sorted climbing: past the multi-sorted search's
+  budget, the single-sorted search still refutes every size on its way up
+  (the HWV TFN problems need 14 to 25 elements and stall at 8).
 * Function cells in the symmetry breaking beyond the constants.
 * A Tseitin name or Skolem function past arity 16 (wide conjectures the
   miniscoping does not narrow) stops the builder.
