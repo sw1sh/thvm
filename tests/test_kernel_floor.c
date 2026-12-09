@@ -5,7 +5,8 @@
 // coefficients separate (a transpose, a slice, a matmul's operands), one
 // element for a broadcast and nothing for a load under an IWHERE branch (a
 // pad), and each op times the bytes of its lanes (two for a half add), or,
-// for a tensor core, of the kernel's narrowest element, never more.
+// for a tensor core, of the kernel's narrowest element, never more.  The floor
+// predicts the route a kernel takes, so it is the same before its first run.
 #include "../src/thvm.c"
 #include "test.h"
 
@@ -92,6 +93,7 @@ int main(void) {
     kernel_compute_consumer_counts();
     KernelEntry *ke = &KERNELS[kid];
     axes_reset_to_default(ke);
+    double unfired = cg_kernel_floor_us(ke, NULL);
     kernel_bench_fire(kid);
     CgFloorInputs in;
     double t[CG_FLOOR_TERMS];
@@ -109,7 +111,7 @@ int main(void) {
     }
     f += in.store_bytes != STORE[which] || in.lanes != LANES[which] || in.fp_lanes != FP[which];
     f += in.tc_lanes <= 0 || in.tc_lanes > in.lanes;
-    f += floor > (double)us + 1.0;
+    f += floor > (double)us + 1.0 || floor != unfired;
   }
   printf("  %s (%d failures)\n", f == 0 ? "ok" : "FAIL", f);
   return f == 0 ? 0 : 1;

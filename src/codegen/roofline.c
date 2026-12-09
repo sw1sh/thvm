@@ -106,16 +106,29 @@ static double cg_cpu_ghz(char const *model, char const **source) {
 #endif
 }
 
-// A CPU core.  vec is what the kernel's code can use: AVX2 for a native
-// x86-64 build (backend/cpu/jit.c: -march=native -mno-avx512f), SSE or NEON
-// otherwise, and 64 bytes for the walker, which runs thvm's own code.  The
-// ports bound shipping cores: at most 12 ALU instructions issue per cycle
+// The widest vector, in bytes, thvm's own code was compiled for: what the
+// walker (backend/cpu/interpret.c) can use.
+#if defined(__AVX512F__)
+#define CG_HOST_VEC 64
+#elif defined(__AVX__)
+#define CG_HOST_VEC 32
+#elif defined(__ARM_FEATURE_SVE)
+#define CG_HOST_VEC 256   // SVE's longest vector, 2048 bits
+#else
+#define CG_HOST_VEC 16
+#endif
+
+// A CPU core.  vec is the wider of what either route that runs a kernel can
+// use: the JIT's code, AVX2 for a native x86-64 build (backend/cpu/jit.c:
+// -march=native -mno-avx512f) and SSE or NEON otherwise, and the walker's,
+// thvm's own code (CG_HOST_VEC); the JIT can decline a kernel the walker
+// then runs.  The ports bound shipping cores: at most 12 ALU instructions issue per cycle
 // (Zen 5: 6 integer and 4 vector pipes; Golden Cove: 5 and 3; Apple M4: 8
 // and 4), at most 4 floating-point pipes (Zen 4 and 5, Lion Cove, Apple M,
 // Neoverse V2), 4 loads and 2 stores of a vector per cycle.  The caches and
 // memory are ceilings over CPU sockets (AMD's 1152 MB V-Cache EPYC; MI300A's
 // 5.3 TB/s of HBM).
-static CgMachine cg_machine_cpu(int walker) {
+static CgMachine cg_machine_cpu(void) {
   static CgMachine m;
   static int ready = 0;
   static char model[128];
@@ -139,9 +152,7 @@ static CgMachine cg_machine_cpu(int walker) {
 #else
   c.vec = 16;
 #endif
-  if (walker) {
-    c.vec = 64;
-  }
+  c.vec = c.vec > CG_HOST_VEC ? c.vec : CG_HOST_VEC;
   c.load = 4 * c.vec;
   c.store = 2 * c.vec;
   return c;
@@ -233,22 +244,20 @@ fn double cg_kernel_floor_us(KernelEntry *ke, double *terms) {
     }
   }
   CgFloorInputs in;
-  if (ke == NULL || !cg_kernel_floor_inputs(ke, &in) || in.empty) {
+  if (ke == NULL || kernel_is_custom(ke) || !cg_kernel_floor_inputs(ke, &in) || in.empty) {
     return 0;
   }
   Backend *b = (ke->output_tid > 0 && ke->output_tid < TENS_NEXT) ? TENS[ke->output_tid].backend : NULL;
   if (b == NULL) {
     b = DEFAULT_BACKEND;
   }
-  u32 kid = (u32)(ke - KERNELS);
   CgMachine m;
   double sms, issue;
   if (b == &CPU_BACKEND) {
-    u32 route = cg_kernel_dispatch_kind(kid);
-    if (route == KDISPATCH_BLAS_GEMM || route == KDISPATCH_CUSTOM) {
+    if (cpu_blas_takes(ke)) {
       return 0;
     }
-    m = cg_machine_cpu(route == KDISPATCH_INTERPRETER);
+    m = cg_machine_cpu();
     sms = 1;
     issue = 1;
 #ifdef THVM_HAS_CUDA
