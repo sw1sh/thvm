@@ -150,14 +150,16 @@ static CgMachine cg_machine_cpu(int walker) {
 #ifdef THVM_HAS_CUDA
 // Dense tensor-core FP16 operations per cycle per SM, by compute
 // capability, from NVIDIA's peak rates over SM count and boost clock (V100
-// and T4 1024, A100 2048, GA10x and AD10x 1024, H100 4096, B200 8192).
+// and T4 1024, A100 2048, GA10x and AD10x 1024, H100 4096, B200 8192, GB20x
+// 1024), and twice the last generation's for one not listed.
 static double cg_cuda_tc_ops(int sm) {
   if (sm < 70) return 0;
   if (sm < 80) return 1024;
   if (sm == 80) return 2048;
   if (sm < 90) return 1024;
   if (sm < 100) return 4096;
-  if (sm < 110) return 8192;
+  if (sm < 120) return 8192;
+  if (sm < 130) return 1024;
   return 16384;
 }
 
