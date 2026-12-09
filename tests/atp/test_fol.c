@@ -519,6 +519,18 @@ static Term rand_nnf(u32 *s, u32 d) {
   return (r & 1u) ? fol_mk_and(x, y) : fol_mk_or(x, y);
 }
 
+typedef struct {
+  u64 got[32];
+  u32 n;
+} VtGot;
+
+static void vt_got_hit(void *ctx, const VtEnt *e) {
+  VtGot *g = (VtGot *)ctx;
+  if (g->n < 32u) {
+    g->got[g->n++] = e->num;
+  }
+}
+
 int main(void) {
   thvm_init();
 
@@ -3057,6 +3069,40 @@ int main(void) {
     cnf_free(s);
   }
 
+  TEST_BEGIN("fol/sat-demod-encompassment-and-doe");
+  {
+    // f(X) = X rewrites the unit f(a) = a at the top of a side only under
+    // encompassment (Vampire's drc=encompass): f(a) is a proper instance
+    // of f(X), though the instance f(a) = a is no smaller than the clause.
+    // Under doe (demodulate equational literals only) P(f(a)) stays.
+    for (u8 mode = 0u; mode < 3u; mode++) {
+      CnfState *s = cnf_init(16);
+      cnf_set_kbo(s, &skbo);
+      s->drc = (mode == 1u);
+      s->doe = (mode == 2u);
+      FolClause *rule = fol_clause_new(1);
+      rule->lits[0] = (FolLit){ .atom = pred2(0u, pred1(L_f, v(0)), v(0)), .sign = 0 };
+      i32 id = cnf_add_clause(s, rule);
+      CHECK(id >= 0);
+      if (id >= 0) {
+        cnf_ueq_register(s, (u32)id);
+      }
+      FolClause *c = fol_clause_new(1);
+      c->lits[0] = (FolLit){ .atom = pred2(0u, pred1(L_f, k(L_a)), k(L_a)), .sign = 0 };
+      cnf_forward_demod(s, &c, 0u);
+      CHECK(c != NULL && kbo_eq(term_ctr_at(c->lits[0].atom, 0u),
+                                mode == 1u ? k(L_a) : pred1(L_f, k(L_a))));
+      fol_clause_free(c);
+      FolClause *d = fol_clause_new(1);
+      d->lits[0] = (FolLit){ .atom = pred1(P_P, pred1(L_f, k(L_a))), .sign = 0 };
+      cnf_forward_demod(s, &d, 0u);
+      CHECK(d != NULL && kbo_eq(d->lits[0].atom,
+                                pred1(P_P, mode == 2u ? pred1(L_f, k(L_a)) : k(L_a))));
+      fol_clause_free(d);
+      cnf_free(s);
+    }
+  }
+
   TEST_BEGIN("fol/sat-sup-from-variable");
   {
     // Under superposition a variable side X of a positive equality
@@ -3561,6 +3607,288 @@ int main(void) {
     CHECK_EQ(cnf_pq_pop(s), (u32)ih);   // equal key and age: the assumption first
     CHECK_EQ(cnf_pq_pop(s), (u32)ia);
     cnf_free(s);
+  }
+
+  TEST_BEGIN("fol/vtree-boo017-partner-order");
+  {
+    // BOO017-1 under Vampire: clause 21's selected literal ~sum(X0,X1,X3)
+    // resolves against the positive sum literals activated as 23, 5, 6,
+    // 17, 18, 1, 3 and gets its partners back in the order 6, 18, 1, 3, 5,
+    // 17, 23 (conclusions 27 to 33 of Vampire's --show_new trace).  The
+    // labels follow Vampire's symbol numbers: add, multiply,
+    // additive_identity, multiplicative_identity, inverse, x, y, z.
+    enum { F_ADD = 60u, F_AI = 62u, F_MI = 63u, F_INV = 64u,
+           F_X = 65u, F_Y = 66u, F_Z = 67u, P_SUM = 70u };
+    Term sum[7];
+    u64  num[7] = { 23u, 5u, 6u, 17u, 18u, 1u, 3u };
+    Term s3[3];
+    s3[0] = k(F_X); s3[1] = k(F_Y); s3[2] = k(F_Z);
+    sum[0] = term_new_ctr(P_SUM, s3, 3);
+    s3[0] = k(F_AI); s3[1] = v(0); s3[2] = v(0);
+    sum[1] = term_new_ctr(P_SUM, s3, 3);
+    s3[0] = v(0); s3[1] = k(F_AI); s3[2] = v(0);
+    sum[2] = term_new_ctr(P_SUM, s3, 3);
+    s3[0] = pred1(F_INV, v(0)); s3[1] = v(0); s3[2] = k(F_MI);
+    sum[3] = term_new_ctr(P_SUM, s3, 3);
+    s3[0] = v(0); s3[1] = pred1(F_INV, v(0)); s3[2] = k(F_MI);
+    sum[4] = term_new_ctr(P_SUM, s3, 3);
+    s3[0] = v(0); s3[1] = v(1); s3[2] = pred2(F_ADD, v(0), v(1));
+    sum[5] = term_new_ctr(P_SUM, s3, 3);
+    s3[0] = v(1); s3[1] = v(0); s3[2] = v(2);
+    sum[6] = term_new_ctr(P_SUM, s3, 3);
+    s3[0] = v(0); s3[1] = v(1); s3[2] = v(3);
+    Term query = term_new_ctr(P_SUM, s3, 3);
+    FolVt *vt = (FolVt *)calloc(1, sizeof(FolVt));
+    VtTree tr = { VT_NONE, 0u };
+    for (u32 i = 0; i < 7u; i++) {
+      fol_vt_insert_lit(vt, &tr, sum[i], (VtEnt){ .num = num[i], .id = (u32)num[i] - 1u });
+    }
+    CHECK(!vt->oom);
+    VtGot g = {0};
+    fol_vt_unify_lit(vt, &tr, query, vt_got_hit, &g);
+    u64 want[7] = { 6u, 18u, 1u, 3u, 5u, 17u, 23u };
+    CHECK_EQ(g.n, 7u);
+    for (u32 i = 0; i < 7u && i < g.n; i++) {
+      CHECK_EQ(g.got[i], want[i]);
+    }
+    // sum(inverse(c), c, Z) meets 17 by its function child, then 1 and 3
+    // through variable children.
+    s3[0] = pred1(F_INV, k(F_X)); s3[1] = k(F_X); s3[2] = v(5);
+    g.n = 0u;
+    fol_vt_unify_lit(vt, &tr, term_new_ctr(P_SUM, s3, 3), vt_got_hit, &g);
+    CHECK_EQ(g.n, 3u);
+    u64 inv[3] = { 1u, 3u, 17u };
+    u32 seen = 0u;
+    for (u32 i = 0; i < g.n; i++) {
+      for (u32 j = 0; j < 3u; j++) {
+        seen += (g.got[i] == inv[j]);
+      }
+    }
+    CHECK_EQ(seen, 3u);
+    // Removing every entry empties the tree.
+    for (u32 i = 0; i < 7u; i++) {
+      fol_vt_remove_lit(vt, &tr, sum[i], (u32)num[i] - 1u, 0u, 0u);
+      g.n = 0u;
+      fol_vt_unify_lit(vt, &tr, query, vt_got_hit, &g);
+      CHECK_EQ(g.n, 6u - i);
+    }
+    CHECK_EQ(tr.root, VT_NONE);
+    fol_vt_free(vt);
+  }
+
+  TEST_BEGIN("fol/vtree-term-index-and-leaf-order");
+  {
+    // A term tree binds S0 to the term and S1 to its sort.  Seven entries
+    // under one key turn the leaf into a list sorted by clause number.
+    FolVt *vt = (FolVt *)calloc(1, sizeof(FolVt));
+    VtTree tr = { VT_NONE, 0u };
+    Term fa = pred1(L_f, k(L_a));
+    for (u32 i = 0; i < 7u; i++) {
+      u64 n = (i * 5u) % 7u + 10u;
+      fol_vt_insert_term(vt, &tr, fa, (VtEnt){ .num = n, .id = (u32)n });
+    }
+    fol_vt_insert_term(vt, &tr, pred1(L_f, v(3)), (VtEnt){ .num = 3u, .id = 3u });
+    fol_vt_insert_term(vt, &tr, k(L_b), (VtEnt){ .num = 4u, .id = 4u });
+    VtGot g = {0};
+    fol_vt_unify_term(vt, &tr, pred1(L_f, v(7)), vt_got_hit, &g);
+    CHECK_EQ(g.n, 8u);
+    u64 prev = 0u;
+    u32 sorted = 1u, has3 = 0u;
+    for (u32 i = 0; i < g.n; i++) {
+      if (g.got[i] == 3u) {
+        has3 = 1u;
+        continue;
+      }
+      sorted &= (g.got[i] > prev);
+      prev = g.got[i];
+    }
+    CHECK(sorted && has3);
+    g.n = 0u;
+    fol_vt_unify_term(vt, &tr, v(1), vt_got_hit, &g);
+    CHECK_EQ(g.n, 9u);
+    g.n = 0u;
+    fol_vt_unify_term(vt, &tr, pred1(L_f, k(L_b)), vt_got_hit, &g);
+    CHECK_EQ(g.n, 1u);
+    CHECK_EQ(g.got[0], 3u);
+    fol_vt_free(vt);
+  }
+
+  TEST_BEGIN("fol/vgen-resolution-order-and-numbers");
+  {
+    // Vampire's generation order (src/fol/vgen.c): the BOO017-1 sum literals
+    // of the vtree test, each in a clause with its own marker r_k, activate
+    // in that order; the given ~sum(X0,X1,X2) | q(X0,X1,X2) resolves with
+    // them in substitution-tree order (Vampire's 6, 18, 1, 3, 5, 17, 23)
+    // and the conclusions of the first activation are numbered as they are
+    // built.
+    enum { F_ADD = 60u, F_AI = 62u, F_MI = 63u, F_INV = 64u,
+           F_X = 65u, F_Y = 66u, F_Z = 67u, P_SUM = 70u, P_Q3 = 71u, P_R0 = 72u };
+    CnfState *s = cnf_init(64);
+    cnf_set_vgen(s, 1u);
+    cnf_set_select(s, CNF_SELECT_NEGATIVE);
+    CHECK(s->vgen != NULL);
+    Term s3[3];
+    Term sum[7];
+    s3[0] = k(F_X); s3[1] = k(F_Y); s3[2] = k(F_Z);
+    sum[0] = term_new_ctr(P_SUM, s3, 3);
+    s3[0] = k(F_AI); s3[1] = v(0); s3[2] = v(0);
+    sum[1] = term_new_ctr(P_SUM, s3, 3);
+    s3[0] = v(0); s3[1] = k(F_AI); s3[2] = v(0);
+    sum[2] = term_new_ctr(P_SUM, s3, 3);
+    s3[0] = pred1(F_INV, v(0)); s3[1] = v(0); s3[2] = k(F_MI);
+    sum[3] = term_new_ctr(P_SUM, s3, 3);
+    s3[0] = v(0); s3[1] = pred1(F_INV, v(0)); s3[2] = k(F_MI);
+    sum[4] = term_new_ctr(P_SUM, s3, 3);
+    s3[0] = v(0); s3[1] = v(1); s3[2] = pred2(F_ADD, v(0), v(1));
+    sum[5] = term_new_ctr(P_SUM, s3, 3);
+    s3[0] = v(1); s3[1] = v(0); s3[2] = v(2);
+    sum[6] = term_new_ctr(P_SUM, s3, 3);
+    for (u32 i = 0; i < 7u; i++) {
+      FolClause *c = fol_clause_new(2);
+      c->lits[0] = (FolLit){ .atom = sum[i], .sign = 0 };
+      c->lits[1] = (FolLit){ .atom = k(P_R0 + i), .sign = 0 };
+      CHECK_EQ(cnf_add_active_axiom(s, c), (i32)i);
+    }
+    s3[0] = v(0); s3[1] = v(1); s3[2] = v(2);
+    FolClause *g = fol_clause_new(2);
+    g->lits[0] = (FolLit){ .atom = term_new_ctr(P_SUM, s3, 3), .sign = 1 };
+    g->lits[1] = (FolLit){ .atom = term_new_ctr(P_Q3, s3, 3), .sign = 0 };
+    CHECK_EQ(cnf_add_clause(s, g), 7);
+    CHECK_EQ(cnf_step(s), ATP_RUNNING);
+    u32 want[7] = { 2u, 4u, 5u, 6u, 1u, 3u, 0u };
+    CHECK_EQ(s->n, 15u);
+    for (u32 i = 0; i < 7u && 8u + i < s->n; i++) {
+      const FolClause *r = s->clauses[8u + i];
+      CHECK(r != NULL && r->n_lits == 2u);
+      u8 has = 0u;
+      for (u32 j = 0; r != NULL && j < r->n_lits; j++) {
+        Term a = r->lits[j].atom;
+        has |= (term_tag(a) == TAG_CTR && term_ext(a) == P_R0 + want[i]);
+      }
+      CHECK(has);
+      CHECK_EQ(s->vgen->num[8u + i], ((u64)1u << 40) | (u64)(i + 1u));
+    }
+    cnf_free(s);
+  }
+
+  TEST_BEGIN("fol/vgen-symmetric-subsumption");
+  {
+    // Under THVM_FOL_VGEN an equation's sides keep Vampire's order, so
+    // subsumption matches an equation either way round: f(X0, g(X0)) = a
+    // subsumes a = f(X1, g(X1)), while a second state keeps it on after
+    // the first is freed.
+    CnfState *other = cnf_init(16);
+    cnf_set_vgen(other, 1u);
+    CnfState *s = cnf_init(16);
+    cnf_set_vgen(s, 1u);
+    cnf_free(other);
+    FolClause *ax = fol_clause_new(1);
+    ax->lits[0] = (FolLit){ .atom = pred2(0u, pred2(L_c, v(0), pred1(L_f, v(0))), k(L_a)), .sign = 0 };
+    CHECK_EQ(cnf_add_active_axiom(s, ax), 0);
+    FolClause *c = fol_clause_new(1);
+    c->lits[0] = (FolLit){ .atom = pred2(0u, k(L_a), pred2(L_c, v(1), pred1(L_f, v(1)))), .sign = 0 };
+    CHECK(cnf_is_subsumed(s, c, 0u));
+    fol_clause_free(c);
+    cnf_free(s);
+  }
+
+  TEST_BEGIN("fol/vgen-selection-replacement-to-passive");
+  {
+    // Vampire's Discount selection: a selected clause that f(X) = X
+    // rewrites is not activated; P(a) replaces P(f(a)) in passive and
+    // keeps its age, as every simplifying inference does.
+    CnfState *s = cnf_init(16);
+    cnf_set_kbo(s, &skbo);
+    cnf_set_discount(s, 1u);
+    cnf_set_vgen(s, 1u);
+    FolClause *rule = fol_clause_new(1);
+    rule->lits[0] = (FolLit){ .atom = pred2(0u, pred1(L_f, v(0)), v(0)), .sign = 0 };
+    i32 rid = cnf_add_clause(s, rule);
+    CHECK(rid >= 0);
+    if (rid >= 0) {
+      cnf_ueq_register(s, (u32)rid);
+    }
+    FolClause *c = fol_clause_new(1);
+    c->lits[0] = (FolLit){ .atom = pred1(P_P, pred1(L_f, k(L_a))), .sign = 0 };
+    i32 id = cnf_add_clause(s, c);
+    CHECK(id >= 0);
+    if (id >= 0) {
+      s->cage[id] = 3u;
+      s->cpicked[id] = 1u;
+      u32 n0 = s->n;
+      CHECK_EQ(cnf_vgen_select(s, (u32)id), 1u);
+      CHECK(s->clauses[id] == NULL);
+      CHECK_EQ(s->n, n0 + 1u);
+      const FolClause *r = s->clauses[n0];
+      CHECK(r != NULL && r->n_lits == 1u && kbo_eq(r->lits[0].atom, pred1(P_P, k(L_a))));
+      CHECK_EQ(s->cpicked[n0], 0u);
+      CHECK_EQ(s->cage[n0], 3u);
+      CHECK_EQ(cnf_vgen_select(s, n0), 0u);
+    }
+    cnf_free(s);
+  }
+
+  TEST_BEGIN("fol/vgen-subsumption-before-demodulation");
+  {
+    // Vampire tries forward subsumption before demodulation: the active
+    // P(f(X)) deletes the conclusion P(f(a)), which f(X) = X would
+    // otherwise rewrite to P(a) and keep.
+    for (u8 on = 0u; on < 2u; on++) {
+      CnfState *s = cnf_init(16);
+      cnf_set_kbo(s, &skbo);
+      cnf_set_discount(s, 1u);
+      if (on) {
+        cnf_set_vgen(s, 1u);
+      }
+      FolClause *rule = fol_clause_new(1);
+      rule->lits[0] = (FolLit){ .atom = pred2(0u, pred1(L_f, v(0)), v(0)), .sign = 0 };
+      FolClause *pf = fol_clause_new(1);
+      pf->lits[0] = (FolLit){ .atom = pred1(P_P, pred1(L_f, v(0))), .sign = 0 };
+      i32 rid = cnf_add_clause(s, rule);
+      i32 pid = cnf_add_clause(s, pf);
+      CHECK(rid >= 0 && pid >= 0);
+      if (rid >= 0 && pid >= 0) {
+        cnf_ueq_register(s, (u32)rid);
+        s->cpicked[rid] = 1u;
+        s->cpicked[pid] = 1u;
+        cnf_idx_sub_insert(s, (u32)rid);
+        cnf_idx_sub_insert(s, (u32)pid);
+        FolClause *c = fol_clause_new(1);
+        c->lits[0] = (FolLit){ .atom = pred1(P_P, pred1(L_f, k(L_a))), .sign = 0 };
+        u32 n0 = s->n;
+        cnf_consider(s, c, FOL_INF_RESOLVE, (u32)pid, (u32)rid);
+        CHECK_EQ(s->n, on ? n0 : n0 + 1u);
+      }
+      cnf_free(s);
+    }
+  }
+
+  TEST_BEGIN("fol/vgen-partial-redundancy");
+  {
+    // Vampire's prc=on: the given ~p(X0) | q(X0) resolves first with the
+    // unit p(Y), which records the instance X0 -> Y of the given; the
+    // resolution with p(a), an instance of it, is then skipped.
+    u64 made[2];
+    for (u8 prc = 0u; prc <= 1u; prc++) {
+      CnfState *s = cnf_init(64);
+      cnf_set_vgen(s, 1u);
+      cnf_set_select(s, CNF_SELECT_NEGATIVE);
+      s->vgen->prc = prc;
+      FolClause *py = fol_clause_new(1);
+      py->lits[0] = (FolLit){ .atom = pred1(P_P, v(0)), .sign = 0 };
+      CHECK_EQ(cnf_add_active_axiom(s, py), 0);
+      FolClause *pa = fol_clause_new(1);
+      pa->lits[0] = (FolLit){ .atom = pred1(P_P, k(L_a)), .sign = 0 };
+      CHECK_EQ(cnf_add_active_axiom(s, pa), 1);
+      FolClause *g = fol_clause_new(2);
+      g->lits[0] = (FolLit){ .atom = pred1(P_P, v(0)), .sign = 1 };
+      g->lits[1] = (FolLit){ .atom = pred1(P_Q, v(0)), .sign = 0 };
+      CHECK_EQ(cnf_add_clause(s, g), 2);
+      CHECK_EQ(cnf_step(s), ATP_RUNNING);
+      made[prc] = s->vgen->cidx;
+      cnf_free(s);
+    }
+    CHECK_EQ(made[0], made[1] + 1u);
   }
 
   TEST_BEGIN("fol/discount-pop-demod-and-fixpoint-fsr");

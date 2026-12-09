@@ -368,6 +368,39 @@ static inline int cnf_late_tick(void);
 // only that prefix -- a full RewriteSubst copy per literal trial is
 // 512 bytes, and ground patterns (fact-heavy problems) need no copy
 // at all.
+// Subsumption matches an equation either way round while it is nonzero,
+// as Vampire's MLMatcher does (Kernel/MLMatcher.cpp, MatchingUtils::match
+// on commutative literals): the number of live states under
+// THVM_FOL_VGEN (cnf_set_vgen, cnf_vgen_free).
+static u32 g_fol_eq_sym = 0u;
+
+static u8 fol_eq_swappable(Term a, Term b) {
+  return g_fol_eq_sym && fol_atom_is_eq(a) && fol_atom_is_eq(b) &&
+         term_ext(a) == term_ext(b);
+}
+
+// Match pattern atom a onto b, b's arguments swapped when swap is set.
+static u8 fol_match_atom(Term a, Term b, RewriteSubst *subst, u8 swap) {
+  if (!swap) {
+    return thvm_match(a, b, subst);
+  }
+  return thvm_match(term_ctr_at(a, 0u), term_ctr_at(b, 1u), subst) &&
+         thvm_match(term_ctr_at(a, 1u), term_ctr_at(b, 0u), subst);
+}
+
+// Does a match b in some orientation, from empty bindings?
+static u8 fol_match_atom_any(Term a, Term b, RewriteSubst *subst, u32 nvars) {
+  if (nvars > 0u) memset(subst->bindings, 0, nvars * sizeof(Term));
+  if (thvm_match(a, b, subst)) {
+    return 1u;
+  }
+  if (!fol_eq_swappable(a, b)) {
+    return 0u;
+  }
+  if (nvars > 0u) memset(subst->bindings, 0, nvars * sizeof(Term));
+  return fol_match_atom(a, b, subst, 1u);
+}
+
 static u8 fol_subsume_rec(const FolClause *c1, const u8 *order,
                           const u64 *cand, u32 k, const FolLit *c2_lits,
                           u64 used, RewriteSubst *subst, u32 nvars) {
@@ -380,12 +413,15 @@ static u8 fol_subsume_rec(const FolClause *c1, const u8 *order,
     if (cnf_late_tick()) return 0u;
     Term snap[REWRITE_MAX_VAR];
     if (nvars > 0u) memcpy(snap, subst->bindings, nvars * sizeof(Term));
-    if (thvm_match(l1->atom, c2_lits[j].atom, subst) &&
-        fol_subsume_rec(c1, order, cand, k + 1u, c2_lits, used | (1ull << j),
-                        subst, nvars)) {
-      return 1u;
+    u8 nsw = fol_eq_swappable(l1->atom, c2_lits[j].atom) ? 2u : 1u;
+    for (u8 sw = 0u; sw < nsw; sw++) {
+      if (fol_match_atom(l1->atom, c2_lits[j].atom, subst, sw) &&
+          fol_subsume_rec(c1, order, cand, k + 1u, c2_lits, used | (1ull << j),
+                          subst, nvars)) {
+        return 1u;
+      }
+      if (nvars > 0u) memcpy(subst->bindings, snap, nvars * sizeof(Term));
     }
-    if (nvars > 0u) memcpy(subst->bindings, snap, nvars * sizeof(Term));
   }
   return 0u;
 }
@@ -441,7 +477,7 @@ fn u8 fol_subsumes_frozen_nv(const FolClause *c1, const FolLit *frozen,
     for (u32 j = 0; j < n2; j++) {
       Term b = frozen[j].atom;
       if (frozen[j].sign != c1->lits[i].sign) continue;
-      if (term_tag(a) == TAG_CTR && term_tag(b) == TAG_CTR) {
+      if (term_tag(a) == TAG_CTR && term_tag(b) == TAG_CTR && !fol_eq_swappable(a, b)) {
         u32 na = term_ctr_n(a);
         if (term_ext(a) != term_ext(b) || na != term_ctr_n(b)) {
           continue;
@@ -467,8 +503,7 @@ fn u8 fol_subsumes_frozen_nv(const FolClause *c1, const FolLit *frozen,
           }
         }
       }
-      if (nvars > 0u) memset(subst.bindings, 0, nvars * sizeof(Term));
-      if (thvm_match(a, b, &subst)) m |= 1ull << j;
+      if (fol_match_atom_any(a, b, &subst, nvars)) m |= 1ull << j;
     }
     if (m == 0ull) return 0u;
     cand[i] = m;
@@ -512,7 +547,7 @@ static u32 fol_subresolve_pivot(const FolClause *side, const FolLit *target,
     same[i] = opposite[i] = 0ull;
     for (u32 j = 0; j < n; j++) {
       Term b = target[j].atom;
-      if (a_ctr && term_tag(b) == TAG_CTR) {
+      if (a_ctr && term_tag(b) == TAG_CTR && !fol_eq_swappable(a, b)) {
         if (a_ext != term_ext(b) || a_n != term_ctr_n(b)) {
           continue;
         }
@@ -534,10 +569,7 @@ static u32 fol_subresolve_pivot(const FolClause *side, const FolLit *target,
       if (cnf_late_tick()) {
         return FOL_MAX_LITS;
       }
-      if (nvars != 0u) {
-        memset(subst.bindings, 0, (size_t)nvars * sizeof(Term));
-      }
-      if (thvm_match(a, b, &subst)) {
+      if (fol_match_atom_any(a, b, &subst, nvars)) {
         u64 *matches = (lit.sign == target[j].sign) ? same : opposite;
         matches[i] |= 1ull << j;
       }
@@ -565,12 +597,15 @@ static u32 fol_subresolve_pivot(const FolClause *side, const FolLit *target,
       if (cnf_late_tick()) {
         return FOL_MAX_LITS;
       }
-      if (nvars != 0u) {
-        memset(subst.bindings, 0, (size_t)nvars * sizeof(Term));
-      }
-      if (thvm_match(side->lits[i].atom, target[pivot].atom, &subst) &&
-          fol_subsume_rec(side, order, same, 1u, target, 1ull << pivot, &subst, nvars)) {
-        return pivot;
+      u8 nsw = fol_eq_swappable(side->lits[i].atom, target[pivot].atom) ? 2u : 1u;
+      for (u8 sw = 0u; sw < nsw; sw++) {
+        if (nvars != 0u) {
+          memset(subst.bindings, 0, (size_t)nvars * sizeof(Term));
+        }
+        if (fol_match_atom(side->lits[i].atom, target[pivot].atom, &subst, sw) &&
+            fol_subsume_rec(side, order, same, 1u, target, 1ull << pivot, &subst, nvars)) {
+          return pivot;
+        }
       }
     }
   }
@@ -856,6 +891,11 @@ fn FolClause *fol_demodulate(const FolClause *eq_clause, const FolClause *target
 // Evaluation and Gaussian variable elimination for TPTP TFA problems,
 // called from forward simplification in sat.c.
 #include "arith.c"
+
+// === Vampire's substitution tree ====================================
+// The partner order of Vampire's generating indices, for the clausal
+// engine's Vampire mode (src/fol/vgen.c).
+#include "vtree.c"
 
 // === saturation loop ================================================
 // CnfState + given-clause driver.  See `sat.c` for the

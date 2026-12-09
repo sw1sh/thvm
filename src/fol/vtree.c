@@ -1,0 +1,1128 @@
+// Vampire 5.0.1's substitution tree, ported for the order in which it
+// returns unification partners (Indexing/SubstitutionTree.hpp,
+// SubstitutionTree_impl.hpp, SubstitutionTree_Nodes.hpp).
+//
+// Vampire numbers a clause when it creates it, and among passive clauses
+// of equal weight, age and input type it activates the lower number first.
+// A given clause's conclusions are numbered in the order its inference
+// rules meet their partners, which is the order these trees return them.
+// The clausal engine's Vampire mode (THVM_FOL_VGEN, src/fol/vgen.c) keeps
+// the generating indices in this structure so its conclusions come out in
+// that order.
+//
+// The tree stores the substitution {S0 -> t0, ..., Sn -> tn} of a key
+// (a literal's arguments, or a term and its sort) with its variables
+// renamed in order of first occurrence.  A node binds its childVar to the
+// term each child holds; a child's term may contain special variables
+// that nodes further down bind.  What fixes the retrieval order:
+//
+// - Insertion with REORDERING (SubstitutionTree_impl.hpp:84-298): a node
+//   with a single child that the key would not descend into is removed
+//   and its binding postponed; postponed bindings are put back above the
+//   node the key stops at, the ones whose term holds no special variable
+//   first, each kind by decreasing variable.  New special variables are
+//   numbered in left-to-right preorder of the disagreement positions; a
+//   new chain binds the remaining variables highest first.
+// - Children (SubstitutionTree_Nodes.hpp, SubstitutionTree.hpp:411-516):
+//   an intermediate node keeps up to three children in insertion order
+//   (a removal moves the last child into the hole) and turns into a list
+//   sorted by top symbol, variables first, when a fourth arrives; a leaf
+//   keeps up to six entries newest first and then turns into a list
+//   sorted by (clause number, literal, term), Index.hpp:42-110, a term
+//   compared by its address, which follows its age.
+// - Retrieval (SubstitutionTree.hpp:1272-1400): depth first; where the
+//   node's variable is bound to a function term the child with that top
+//   comes first, then the variable children, else all children in order.
+//   Whether that binding is a variable is the same under every most
+//   general unifier, so any complete unifier reproduces the order.
+
+#define VT_NONE 0xFFFFFFFFu
+
+enum { VT_FUN = 0u, VT_VAR = 1u, VT_SVAR = 2u, VT_QVAR = 3u };
+
+typedef struct {
+  u32 sym;      // label, or variable number
+  u32 args;     // first argument slot
+  u16 n;
+  u8  kind;
+  u8  shared;   // 0: a node's private copy, which holds special variables
+} VtCell;
+
+typedef struct {
+  u64  num;     // the clause's Vampire number (leaf order)
+  u32  id;      // clause id
+  u32  lit;     // literal index
+  u32  sub;     // which term of the literal (term trees)
+  u32  age;     // leaf order inside one clause and literal: the term's age
+} VtEnt;
+
+typedef struct {
+  u32    slot;       // slot holding the node's term
+  u32    child_var;
+  u32   *kid;
+  VtEnt *ent;
+  u32    n, cap_kid, cap_ent;
+  u8     leaf;
+  u8     sorted;
+} VtNode;
+
+typedef struct {
+  u32 root;
+  u32 next_var;
+} VtTree;
+
+typedef struct {
+  u32 parent;   // VT_NONE: the tree's root
+  u32 pos;
+} VtRef;
+
+typedef struct {
+  u32 var;
+  u32 orig;
+} VtSplit;
+
+typedef struct FolVtS {
+  VtCell *cell;   u32 n_cell, cap_cell;
+  u32    *slot;   u32 n_slot, cap_slot;
+  u32    *htab;   u32 hcap, hn;        // interned shared cells
+  VtNode *node;   u32 n_node, cap_node;
+  u32    *freen;  u32 n_free, cap_free;
+  u32    *svb;    u32 cap_svb, n_svb;  // insertion: special variable bindings
+  VtSplit *spl;   u32 n_spl, cap_spl;  // insertion: postponed splits
+  u32    *wst;    u32 n_wst, cap_wst;  // insertion and removal: walk stack
+  u32    *bnd[4]; u32 cap_bnd[4];      // retrieval: bindings by variable kind
+  u32    *trail;  u32 n_trail, cap_trail;
+  u32    *ren;    u32 cap_ren;         // key normalization: var -> number
+  u32    *ren_used; u32 n_ren_used, cap_ren_used;
+  u8      oom;
+} FolVt;
+
+static u8 vt_grow(void **p, u32 *cap, u32 need, size_t sz) {
+  if (need <= *cap) {
+    return 1u;
+  }
+  u32 nc = (*cap == 0u) ? 4u : *cap;
+  while (nc < need) {
+    nc *= 2u;
+  }
+  void *q = realloc(*p, (size_t)nc * sz);
+  if (q == NULL) {
+    return 0u;
+  }
+  *p = q;
+  *cap = nc;
+  return 1u;
+}
+
+static void fol_vt_free(FolVt *x) {
+  if (x == NULL) {
+    return;
+  }
+  for (u32 i = 0; i < x->n_node; i++) {
+    free(x->node[i].kid);
+    free(x->node[i].ent);
+  }
+  free(x->cell); free(x->slot); free(x->htab); free(x->node); free(x->freen);
+  free(x->svb); free(x->spl); free(x->wst); free(x->trail); free(x->ren);
+  free(x->ren_used);
+  for (u32 k = 0; k < 4u; k++) {
+    free(x->bnd[k]);
+  }
+  free(x);
+}
+
+// --- cells ----------------------------------------------------------
+
+static u32 vt_slots(FolVt *x, u32 n) {
+  if (!vt_grow((void **)&x->slot, &x->cap_slot, x->n_slot + n + 1u, sizeof(u32))) {
+    x->oom = 1u;
+    return VT_NONE;
+  }
+  u32 s = x->n_slot;
+  x->n_slot += n;
+  return s;
+}
+
+static u32 vt_cell_raw(FolVt *x, u8 kind, u32 sym, u16 n, u8 shared) {
+  if (!vt_grow((void **)&x->cell, &x->cap_cell, x->n_cell + 1u, sizeof(VtCell))) {
+    x->oom = 1u;
+    return VT_NONE;
+  }
+  u32 args = (n > 0u) ? vt_slots(x, n) : 0u;
+  if (args == VT_NONE) {
+    return VT_NONE;
+  }
+  u32 c = x->n_cell++;
+  x->cell[c] = (VtCell){ .sym = sym, .args = args, .n = n, .kind = kind, .shared = shared };
+  return c;
+}
+
+static u32 vt_hash(u8 kind, u32 sym, u16 n, const u32 *a) {
+  u64 h = 0x9E3779B97F4A7C15ull ^ ((u64)kind << 40) ^ ((u64)n << 32) ^ sym;
+  for (u16 i = 0; i < n; i++) {
+    h = (h ^ a[i]) * 0x100000001B3ull;
+    h ^= h >> 29;
+  }
+  return (u32)(h ^ (h >> 32));
+}
+
+static u8 vt_rehash(FolVt *x, u32 ncap) {
+  u32 *t = (u32 *)malloc((size_t)ncap * sizeof(u32));
+  if (t == NULL) {
+    return 0u;
+  }
+  for (u32 i = 0; i < ncap; i++) {
+    t[i] = VT_NONE;
+  }
+  for (u32 i = 0; i < x->hcap; i++) {
+    u32 c = x->htab[i];
+    if (c == VT_NONE) {
+      continue;
+    }
+    const VtCell *e = &x->cell[c];
+    u32 h = vt_hash(e->kind, e->sym, e->n, &x->slot[e->args]) & (ncap - 1u);
+    while (t[h] != VT_NONE) {
+      h = (h + 1u) & (ncap - 1u);
+    }
+    t[h] = c;
+  }
+  free(x->htab);
+  x->htab = t;
+  x->hcap = ncap;
+  return 1u;
+}
+
+// The shared cell (kind, sym, a[0..n)), created on first use.
+static u32 vt_intern(FolVt *x, u8 kind, u32 sym, u16 n, const u32 *a) {
+  if ((x->hn + 1u) * 2u > x->hcap && !vt_rehash(x, x->hcap ? x->hcap * 2u : 1024u)) {
+    x->oom = 1u;
+    return VT_NONE;
+  }
+  u32 h = vt_hash(kind, sym, n, a) & (x->hcap - 1u);
+  for (;;) {
+    u32 c = x->htab[h];
+    if (c == VT_NONE) {
+      break;
+    }
+    const VtCell *e = &x->cell[c];
+    if (e->kind == kind && e->sym == sym && e->n == n &&
+        (n == 0u || memcmp(&x->slot[e->args], a, (size_t)n * sizeof(u32)) == 0)) {
+      return c;
+    }
+    h = (h + 1u) & (x->hcap - 1u);
+  }
+  u32 c = vt_cell_raw(x, kind, sym, n, 1u);
+  if (c == VT_NONE) {
+    return VT_NONE;
+  }
+  for (u16 i = 0; i < n; i++) {
+    x->slot[x->cell[c].args + i] = a[i];
+  }
+  x->htab[h] = c;
+  x->hn++;
+  return c;
+}
+
+static u32 vt_var(FolVt *x, u8 kind, u32 v) {
+  return vt_intern(x, kind, v, 0u, NULL);
+}
+
+static void vt_ren_reset(FolVt *x) {
+  for (u32 i = 0; i < x->n_ren_used; i++) {
+    x->ren[x->ren_used[i]] = VT_NONE;
+  }
+  x->n_ren_used = 0u;
+}
+
+// A thvm term as a shared cell, its variables numbered in order of first
+// occurrence, left to right (Renaming::normalizeVariables over Vampire's
+// VariableIterator, Kernel/TermIterators.cpp:29-59).
+static u32 vt_from_term(FolVt *x, Term t, u8 vkind, u32 depth) {
+  if (term_tag(t) == TAG_FVR) {
+    u32 id = term_ext(t);
+    u32 old = x->cap_ren;
+    if (!vt_grow((void **)&x->ren, &x->cap_ren, id + 1u, sizeof(u32))) {
+      x->oom = 1u;
+      return VT_NONE;
+    }
+    for (u32 i = old; i < x->cap_ren; i++) {
+      x->ren[i] = VT_NONE;
+    }
+    if (x->ren[id] == VT_NONE) {
+      if (!vt_grow((void **)&x->ren_used, &x->cap_ren_used, x->n_ren_used + 1u, sizeof(u32))) {
+        x->oom = 1u;
+        return VT_NONE;
+      }
+      x->ren[id] = x->n_ren_used;
+      x->ren_used[x->n_ren_used++] = id;
+    }
+    return vt_var(x, vkind, x->ren[id]);
+  }
+  if (term_tag(t) != TAG_CTR || depth > 256u) {
+    x->oom = 1u;
+    return VT_NONE;
+  }
+  u32 n = term_ctr_n(t);
+  u32 a[64];
+  if (n > 64u) {
+    x->oom = 1u;
+    return VT_NONE;
+  }
+  for (u32 i = 0; i < n; i++) {
+    a[i] = vt_from_term(x, term_ctr_at(t, i), vkind, depth + 1u);
+    if (a[i] == VT_NONE) {
+      return VT_NONE;
+    }
+  }
+  return vt_intern(x, VT_FUN, term_ext(t), (u16)n, a);
+}
+
+static u8 vt_is_var(const FolVt *x, u32 c) {
+  return x->cell[c].kind != VT_FUN;
+}
+
+// TermList::sameTop.
+static u8 vt_same_top(const FolVt *x, u32 a, u32 b) {
+  return x->cell[a].kind == x->cell[b].kind && x->cell[a].sym == x->cell[b].sym;
+}
+
+// TermList::Top::compare (Kernel/Term.hpp:233-254): variables before
+// function symbols; variables by (number, special); functions by symbol.
+static int vt_top_cmp(u8 ka, u32 sa, u8 kb, u32 sb) {
+  u8 fa = (ka == VT_FUN), fb = (kb == VT_FUN);
+  if (fa != fb) {
+    return fa ? 1 : -1;
+  }
+  if (sa != sb) {
+    return (sa < sb) ? -1 : 1;
+  }
+  if (!fa && ka != kb) {
+    return (ka == VT_SVAR) ? 1 : -1;
+  }
+  return 0;
+}
+
+// TermList equality: shared cells are interned, and a private copy holds
+// a special variable no key does.
+static u8 vt_eq(u32 a, u32 b) {
+  return a == b;
+}
+
+static u8 vt_has_spec(const FolVt *x, u32 c) {
+  return x->cell[c].kind == VT_FUN && !x->cell[c].shared;
+}
+
+// Term::cloneNonShared: a shallow private copy.
+static u32 vt_clone(FolVt *x, u32 c) {
+  VtCell src = x->cell[c];
+  u32 d = vt_cell_raw(x, src.kind, src.sym, src.n, 0u);
+  if (d == VT_NONE) {
+    return VT_NONE;
+  }
+  for (u16 i = 0; i < src.n; i++) {
+    x->slot[x->cell[d].args + i] = x->slot[src.args + i];
+  }
+  return d;
+}
+
+// --- nodes ----------------------------------------------------------
+
+static u32 vt_node_new(FolVt *x, u32 term, u8 leaf, u32 child_var) {
+  u32 i;
+  if (x->n_free > 0u) {
+    i = x->freen[--x->n_free];
+  } else {
+    if (!vt_grow((void **)&x->node, &x->cap_node, x->n_node + 1u, sizeof(VtNode))) {
+      x->oom = 1u;
+      return VT_NONE;
+    }
+    i = x->n_node++;
+    x->node[i] = (VtNode){0};
+  }
+  u32 s = vt_slots(x, 1u);
+  if (s == VT_NONE) {
+    return VT_NONE;
+  }
+  x->slot[s] = term;
+  VtNode *nd = &x->node[i];
+  nd->slot = s;
+  nd->child_var = child_var;
+  nd->n = 0u;
+  nd->leaf = leaf;
+  nd->sorted = 0u;
+  return i;
+}
+
+static void vt_node_free(FolVt *x, u32 i) {
+  x->node[i].n = 0u;
+  if (vt_grow((void **)&x->freen, &x->cap_free, x->n_free + 1u, sizeof(u32))) {
+    x->freen[x->n_free++] = i;
+  }
+}
+
+static u32 vt_term(const FolVt *x, u32 node) {
+  return x->slot[x->node[node].slot];
+}
+
+static u32 vt_ref_get(const FolVt *x, const VtTree *t, VtRef r) {
+  return (r.parent == VT_NONE) ? t->root : x->node[r.parent].kid[r.pos];
+}
+
+static void vt_ref_set(FolVt *x, VtTree *t, VtRef r, u32 v) {
+  if (r.parent == VT_NONE) {
+    t->root = v;
+  } else {
+    x->node[r.parent].kid[r.pos] = v;
+  }
+}
+
+static int vt_kid_cmp(const FolVt *x, u32 a, u32 b) {
+  const VtCell *ca = &x->cell[vt_term(x, a)], *cb = &x->cell[vt_term(x, b)];
+  return vt_top_cmp(ca->kind, ca->sym, cb->kind, cb->sym);
+}
+
+// IntermediateNode::childByTop: the position of the child with top
+// (kind, sym), or VT_NONE; with create, a new empty position (appended to
+// an unsorted node, at its place in a sorted one).
+static u32 vt_child_by_top(FolVt *x, u32 node, u8 kind, u32 sym, u8 create) {
+  VtNode *nd = &x->node[node];
+  if (!nd->sorted) {
+    for (u32 i = 0; i < nd->n; i++) {
+      const VtCell *c = &x->cell[vt_term(x, nd->kid[i])];
+      if (c->kind == kind && c->sym == sym) {
+        return i;
+      }
+    }
+    if (!create) {
+      return VT_NONE;
+    }
+    if (!vt_grow((void **)&nd->kid, &nd->cap_kid, nd->n + 1u, sizeof(u32))) {
+      x->oom = 1u;
+      return VT_NONE;
+    }
+    nd->kid[nd->n] = VT_NONE;
+    return nd->n++;
+  }
+  u32 lo = 0u, hi = nd->n;
+  while (lo < hi) {
+    u32 mid = (lo + hi) / 2u;
+    const VtCell *c = &x->cell[vt_term(x, nd->kid[mid])];
+    int r = vt_top_cmp(c->kind, c->sym, kind, sym);
+    if (r == 0) {
+      return mid;
+    }
+    if (r < 0) {
+      lo = mid + 1u;
+    } else {
+      hi = mid;
+    }
+  }
+  if (!create) {
+    return VT_NONE;
+  }
+  if (!vt_grow((void **)&nd->kid, &nd->cap_kid, nd->n + 1u, sizeof(u32))) {
+    x->oom = 1u;
+    return VT_NONE;
+  }
+  memmove(&nd->kid[lo + 1u], &nd->kid[lo], (size_t)(nd->n - lo) * sizeof(u32));
+  nd->kid[lo] = VT_NONE;
+  nd->n++;
+  return lo;
+}
+
+// IntermediateNode::remove: an unsorted node moves its last child into
+// the hole (UArrIntermediateNode::remove).
+static void vt_child_remove(FolVt *x, u32 node, u8 kind, u32 sym) {
+  VtNode *nd = &x->node[node];
+  for (u32 i = 0; i < nd->n; i++) {
+    const VtCell *c = &x->cell[vt_term(x, nd->kid[i])];
+    if (c->kind != kind || c->sym != sym) {
+      continue;
+    }
+    if (nd->sorted) {
+      memmove(&nd->kid[i], &nd->kid[i + 1u], (size_t)(nd->n - i - 1u) * sizeof(u32));
+      nd->n--;
+    } else {
+      nd->n--;
+      nd->kid[i] = nd->kid[nd->n];
+    }
+    return;
+  }
+}
+
+// ensureIntermediateNodeEfficiency: a fourth child sorts the node.
+static void vt_inter_eff(FolVt *x, u32 node) {
+  VtNode *nd = &x->node[node];
+  if (nd->leaf || nd->sorted || nd->n <= 3u) {
+    return;
+  }
+  for (u32 i = 1; i < nd->n; i++) {
+    u32 v = nd->kid[i];
+    u32 j = i;
+    while (j > 0u && vt_kid_cmp(x, nd->kid[j - 1u], v) > 0) {
+      nd->kid[j] = nd->kid[j - 1u];
+      j--;
+    }
+    nd->kid[j] = v;
+  }
+  nd->sorted = 1u;
+}
+
+// LiteralClause / TermLiteralClause order: clause number, then literal.
+static int vt_ent_cmp(const VtEnt *a, const VtEnt *b) {
+  if (a->num != b->num) {
+    return (a->num < b->num) ? -1 : 1;
+  }
+  if (a->lit != b->lit) {
+    return (a->lit < b->lit) ? -1 : 1;
+  }
+  if (a->age != b->age) {
+    return (a->age < b->age) ? -1 : 1;
+  }
+  return 0;
+}
+
+static void vt_leaf_sort(VtNode *nd) {
+  for (u32 i = 1; i < nd->n; i++) {
+    VtEnt v = nd->ent[i];
+    u32 j = i;
+    while (j > 0u && vt_ent_cmp(&nd->ent[j - 1u], &v) > 0) {
+      nd->ent[j] = nd->ent[j - 1u];
+      j--;
+    }
+    nd->ent[j] = v;
+  }
+}
+
+// ensureLeafEfficiency: past six entries the leaf sorts.  An unsorted leaf
+// is a list entries are pushed onto; it is kept as an array read backwards.
+static void vt_leaf_eff(FolVt *x, u32 node) {
+  VtNode *nd = &x->node[node];
+  if (!nd->sorted && nd->n > 5u) {
+    for (u32 i = 0; i < nd->n / 2u; i++) {
+      VtEnt tmp = nd->ent[i];
+      nd->ent[i] = nd->ent[nd->n - 1u - i];
+      nd->ent[nd->n - 1u - i] = tmp;
+    }
+    vt_leaf_sort(nd);
+    nd->sorted = 1u;
+  }
+}
+
+static void vt_leaf_insert(FolVt *x, u32 node, VtEnt e) {
+  VtNode *nd = &x->node[node];
+  if (!vt_grow((void **)&nd->ent, &nd->cap_ent, nd->n + 1u, sizeof(VtEnt))) {
+    x->oom = 1u;
+    return;
+  }
+  if (!nd->sorted) {
+    nd->ent[nd->n++] = e;
+    return;
+  }
+  u32 j = nd->n++;
+  while (j > 0u && vt_ent_cmp(&nd->ent[j - 1u], &e) > 0) {
+    nd->ent[j] = nd->ent[j - 1u];
+    j--;
+  }
+  nd->ent[j] = e;
+}
+
+static void vt_leaf_remove(FolVt *x, u32 node, u32 id, u32 lit, u32 sub) {
+  VtNode *nd = &x->node[node];
+  // The list removes the first match from its head, the newest entry.
+  u32 n = nd->n;
+  for (u32 k = 0; k < n; k++) {
+    u32 i = nd->sorted ? k : n - 1u - k;
+    VtEnt *e = &nd->ent[i];
+    if (e->id == id && e->lit == lit && e->sub == sub) {
+      memmove(&nd->ent[i], &nd->ent[i + 1u], (size_t)(n - i - 1u) * sizeof(VtEnt));
+      nd->n--;
+      return;
+    }
+  }
+}
+
+// --- the binding map of an insertion or removal ----------------------
+
+static u8 vt_sv_init(FolVt *x, u32 need) {
+  if (!vt_grow((void **)&x->svb, &x->cap_svb, need, sizeof(u32))) {
+    x->oom = 1u;
+    return 0u;
+  }
+  for (u32 i = 0; i < x->cap_svb; i++) {
+    x->svb[i] = VT_NONE;
+  }
+  x->n_svb = 0u;
+  return 1u;
+}
+
+static void vt_sv_set(FolVt *x, u32 v, u32 c) {
+  if (v >= x->cap_svb) {
+    u32 old = x->cap_svb;
+    if (!vt_grow((void **)&x->svb, &x->cap_svb, v + 1u, sizeof(u32))) {
+      x->oom = 1u;
+      return;
+    }
+    for (u32 i = old; i < x->cap_svb; i++) {
+      x->svb[i] = VT_NONE;
+    }
+  }
+  if (x->svb[v] == VT_NONE) {
+    x->n_svb++;
+  }
+  x->svb[v] = c;
+}
+
+static u32 vt_sv_get(const FolVt *x, u32 v) {
+  return (v < x->cap_svb) ? x->svb[v] : VT_NONE;
+}
+
+static void vt_sv_del(FolVt *x, u32 v) {
+  if (v < x->cap_svb && x->svb[v] != VT_NONE) {
+    x->svb[v] = VT_NONE;
+    x->n_svb--;
+  }
+}
+
+static void vt_wpush(FolVt *x, u32 a, u32 b) {
+  if (!vt_grow((void **)&x->wst, &x->cap_wst, x->n_wst + 2u, sizeof(u32))) {
+    x->oom = 1u;
+    return;
+  }
+  x->wst[x->n_wst++] = a;
+  x->wst[x->n_wst++] = b;
+}
+
+// BindingComparator over UnresolvedSplitRecord (SubstitutionTree_impl.hpp:
+// 56-71): the first popped holds no special variable, then the higher var.
+static u32 vt_split_pop(FolVt *x) {
+  u32 best = 0u;
+  for (u32 i = 1; i < x->n_spl; i++) {
+    u8 hb = vt_has_spec(x, x->spl[best].orig), hi = vt_has_spec(x, x->spl[i].orig);
+    if ((hi < hb) || (hi == hb && x->spl[i].var > x->spl[best].var)) {
+      best = i;
+    }
+  }
+  return best;
+}
+
+// --- insertion ------------------------------------------------------
+
+// SubstitutionTree::insert with REORDERING (SubstitutionTree_impl.hpp:84-298).
+// The binding map svb holds the key's bindings.
+static void vt_insert(FolVt *x, VtTree *t, VtEnt e) {
+  VtRef pn = { VT_NONE, 0u };
+  if (t->root == VT_NONE) {
+    if (x->n_svb == 0u) {
+      u32 lf = vt_node_new(x, VT_NONE, 1u, 0u);
+      if (lf == VT_NONE) {
+        return;
+      }
+      vt_leaf_insert(x, lf, e);
+      t->root = lf;
+      return;
+    }
+    u32 k0 = 0u;
+    while (vt_sv_get(x, k0) == VT_NONE) {
+      k0++;
+    }
+    t->root = vt_node_new(x, VT_NONE, 0u, k0);
+    if (t->root == VT_NONE) {
+      return;
+    }
+  }
+  if (x->n_svb == 0u) {
+    vt_leaf_eff(x, t->root);
+    vt_leaf_insert(x, t->root, e);
+    return;
+  }
+  x->n_spl = 0u;
+  for (u32 guard = 0; guard < 1000000u && !x->oom; guard++) {
+    // start:
+    for (;;) {
+      u32 cur = vt_ref_get(x, t, pn);
+      VtNode *nd = &x->node[cur];
+      u8 can_postpone = 0u;
+      if (!nd->leaf && !nd->sorted) {
+        can_postpone = (nd->n == 1u);
+        if (can_postpone) {
+          u32 child = nd->kid[0];
+          u32 ct = vt_term(x, child);
+          u32 bt = vt_sv_get(x, nd->child_var);
+          u8 drop = 0u;
+          if (bt != VT_NONE) {
+            drop = !vt_same_top(x, bt, ct);
+          } else if (vt_is_var(x, ct) || x->cell[ct].shared) {
+            drop = 1u;
+          } else {
+            can_postpone = 0u;
+          }
+          if (drop) {
+            if (!vt_grow((void **)&x->spl, &x->cap_spl, x->n_spl + 1u, sizeof(VtSplit))) {
+              x->oom = 1u;
+              return;
+            }
+            x->spl[x->n_spl++] = (VtSplit){ nd->child_var, ct };
+            x->slot[x->node[child].slot] = vt_term(x, cur);
+            vt_ref_set(x, t, pn, child);
+            vt_node_free(x, cur);
+            continue;
+          }
+        }
+      }
+      if (x->n_spl == 0u) {
+        can_postpone = 1u;
+      }
+      if (!can_postpone) {
+        while (x->n_spl > 0u) {
+          u32 bi = vt_split_pop(x);
+          VtSplit r = x->spl[bi];
+          x->spl[bi] = x->spl[--x->n_spl];
+          u32 node = vt_ref_get(x, t, pn);
+          u32 nn = vt_node_new(x, vt_term(x, node), 0u, r.var);
+          if (nn == VT_NONE) {
+            return;
+          }
+          x->slot[x->node[node].slot] = r.orig;
+          vt_ref_set(x, t, pn, nn);
+          const VtCell *c = &x->cell[r.orig];
+          u32 p = vt_child_by_top(x, nn, c->kind, c->sym, 1u);
+          if (p == VT_NONE) {
+            return;
+          }
+          x->node[nn].kid[p] = node;
+        }
+      }
+      break;
+    }
+    u32 inode = vt_ref_get(x, t, pn);
+    if (x->node[inode].leaf) {
+      return;
+    }
+    u32 bv = x->node[inode].child_var;
+    u32 term = vt_sv_get(x, bv);
+    vt_sv_del(x, bv);
+    VtRef pparent = pn;
+    const VtCell *tc = &x->cell[term];
+    u32 pos = vt_child_by_top(x, inode, tc->kind, tc->sym, 1u);
+    if (pos == VT_NONE) {
+      return;
+    }
+    pn = (VtRef){ inode, pos };
+    if (x->node[inode].kid[pos] == VT_NONE) {
+      // The remaining bindings, highest variable first.
+      while (x->n_svb > 0u) {
+        u32 hv = x->cap_svb;
+        while (hv > 0u && x->svb[hv - 1u] == VT_NONE) {
+          hv--;
+        }
+        u32 b = hv - 1u;
+        u32 bt = x->svb[b];
+        vt_sv_del(x, b);
+        u32 in2 = vt_node_new(x, term, 0u, b);
+        if (in2 == VT_NONE) {
+          return;
+        }
+        vt_ref_set(x, t, pn, in2);
+        term = bt;
+        const VtCell *c2 = &x->cell[term];
+        u32 p2 = vt_child_by_top(x, in2, c2->kind, c2->sym, 1u);
+        if (p2 == VT_NONE) {
+          return;
+        }
+        pn = (VtRef){ in2, p2 };
+      }
+      u32 lf = vt_node_new(x, term, 1u, 0u);
+      if (lf == VT_NONE) {
+        return;
+      }
+      vt_ref_set(x, t, pn, lf);
+      vt_leaf_insert(x, lf, e);
+      vt_inter_eff(x, vt_ref_get(x, t, pparent));
+      return;
+    }
+    // Walk the child's term (ss) against the inserted one (tt): where they
+    // disagree the child's term gets a new special variable.
+    u32 tslot = vt_slots(x, 1u);
+    if (tslot == VT_NONE) {
+      return;
+    }
+    x->slot[tslot] = term;
+    u32 ss = x->node[x->node[inode].kid[pos]].slot, tt = tslot;
+    x->n_wst = 0u;
+    for (;;) {
+      u32 sc = x->slot[ss], tcell = x->slot[tt];
+      if (!vt_eq(sc, tcell) && vt_same_top(x, sc, tcell)) {
+        if (x->cell[sc].shared) {
+          u32 cl = vt_clone(x, sc);
+          if (cl == VT_NONE) {
+            return;
+          }
+          x->slot[ss] = cl;
+          sc = cl;
+        }
+        u32 n = x->cell[sc].n;
+        for (u32 i = n; i-- > 1u;) {
+          vt_wpush(x, x->cell[sc].args + i, x->cell[tcell].args + i);
+        }
+        ss = x->cell[sc].args;
+        tt = x->cell[tcell].args;
+        continue;
+      }
+      if (!vt_same_top(x, sc, tcell)) {
+        u32 v;
+        if (x->cell[sc].kind != VT_SVAR) {
+          v = t->next_var++;
+          if (!vt_grow((void **)&x->spl, &x->cap_spl, x->n_spl + 1u, sizeof(VtSplit))) {
+            x->oom = 1u;
+            return;
+          }
+          x->spl[x->n_spl++] = (VtSplit){ v, sc };
+          u32 sv = vt_var(x, VT_SVAR, v);
+          if (sv == VT_NONE) {
+            return;
+          }
+          x->slot[ss] = sv;
+        } else {
+          v = x->cell[sc].sym;
+        }
+        vt_sv_set(x, v, tcell);
+      }
+      if (x->n_wst == 0u) {
+        break;
+      }
+      tt = x->wst[--x->n_wst];
+      ss = x->wst[--x->n_wst];
+    }
+    if (x->n_svb == 0u) {
+      u32 lf = vt_ref_get(x, t, pn);
+      vt_leaf_eff(x, lf);
+      vt_leaf_insert(x, lf, e);
+      return;
+    }
+  }
+}
+
+// --- removal --------------------------------------------------------
+
+// SubstitutionTree::remove (SubstitutionTree_impl.hpp:309-389): find the
+// leaf, drop the entry, and unlink the chain of nodes left empty.
+static void vt_remove(FolVt *x, VtTree *t, u32 id, u32 lit, u32 sub) {
+  if (t->root == VT_NONE) {
+    return;
+  }
+  VtRef hist[512];
+  u32 nh = 0u;
+  VtRef pn = { VT_NONE, 0u };
+  while (!x->node[vt_ref_get(x, t, pn)].leaf) {
+    if (nh >= 512u) {
+      return;
+    }
+    hist[nh++] = pn;
+    u32 inode = vt_ref_get(x, t, pn);
+    u32 tv = vt_sv_get(x, x->node[inode].child_var);
+    if (tv == VT_NONE) {
+      return;
+    }
+    u32 p = vt_child_by_top(x, inode, x->cell[tv].kind, x->cell[tv].sym, 0u);
+    if (p == VT_NONE) {
+      return;
+    }
+    pn = (VtRef){ inode, p };
+    u32 s = vt_term(x, x->node[inode].kid[p]);
+    if (s == tv) {
+      continue;
+    }
+    x->n_wst = 0u;
+    vt_wpush(x, s, tv);
+    while (x->n_wst > 0u) {
+      u32 b = x->wst[--x->n_wst];
+      u32 a = x->wst[--x->n_wst];
+      if (a == b) {
+        continue;
+      }
+      if (x->cell[a].kind == VT_SVAR) {
+        vt_sv_set(x, x->cell[a].sym, b);
+        continue;
+      }
+      if (x->cell[a].kind != VT_FUN || x->cell[b].kind != VT_FUN) {
+        continue;
+      }
+      for (u32 i = x->cell[a].n; i-- > 0u;) {
+        vt_wpush(x, x->slot[x->cell[a].args + i], x->slot[x->cell[b].args + i]);
+      }
+    }
+  }
+  u32 lf = vt_ref_get(x, t, pn);
+  vt_leaf_remove(x, lf, id, lit, sub);
+  vt_leaf_eff(x, lf);
+  for (;;) {
+    u32 cur = vt_ref_get(x, t, pn);
+    if (x->node[cur].n != 0u) {
+      return;
+    }
+    u32 term = vt_term(x, cur);
+    if (nh == 0u) {
+      vt_node_free(x, cur);
+      t->root = VT_NONE;
+      return;
+    }
+    u32 parent = vt_ref_get(x, t, hist[nh - 1u]);
+    vt_child_remove(x, parent, x->cell[term].kind, x->cell[term].sym);
+    vt_node_free(x, cur);
+    pn = hist[--nh];
+    vt_inter_eff(x, vt_ref_get(x, t, pn));
+  }
+}
+
+// --- keys -----------------------------------------------------------
+
+// A literal's key: S_i bound to argument i, variables renamed.
+static u8 vt_bind_args(FolVt *x, VtTree *t, Term atom) {
+  u32 n = (term_tag(atom) == TAG_CTR) ? term_ctr_n(atom) : 0u;
+  if (!vt_sv_init(x, n + 8u)) {
+    return 0u;
+  }
+  vt_ren_reset(x);
+  for (u32 i = 0; i < n; i++) {
+    u32 c = vt_from_term(x, term_ctr_at(atom, i), VT_VAR, 0u);
+    if (c == VT_NONE) {
+      return 0u;
+    }
+    vt_sv_set(x, i, c);
+  }
+  if (t->next_var < n) {
+    t->next_var = n;
+  }
+  return 1u;
+}
+
+// A term's key: S0 the term, S1 its sort (one sort, $i).
+#define VT_SORT_LAB 0xFFFFFFF0u
+static u8 vt_bind_term(FolVt *x, VtTree *t, Term term) {
+  if (!vt_sv_init(x, 16u)) {
+    return 0u;
+  }
+  vt_ren_reset(x);
+  u32 c = vt_from_term(x, term, VT_VAR, 0u);
+  u32 srt = vt_intern(x, VT_FUN, VT_SORT_LAB, 0u, NULL);
+  if (c == VT_NONE || srt == VT_NONE) {
+    return 0u;
+  }
+  vt_sv_set(x, 0u, c);
+  vt_sv_set(x, 1u, srt);
+  if (t->next_var < 2u) {
+    t->next_var = 2u;
+  }
+  return 1u;
+}
+
+static void fol_vt_insert_lit(FolVt *x, VtTree *t, Term atom, VtEnt e) {
+  if (vt_bind_args(x, t, atom)) {
+    vt_insert(x, t, e);
+  }
+}
+
+static void fol_vt_remove_lit(FolVt *x, VtTree *t, Term atom, u32 id, u32 lit, u32 sub) {
+  if (vt_bind_args(x, t, atom)) {
+    vt_remove(x, t, id, lit, sub);
+  }
+}
+
+static void fol_vt_insert_term(FolVt *x, VtTree *t, Term term, VtEnt e) {
+  if (vt_bind_term(x, t, term)) {
+    vt_insert(x, t, e);
+  }
+}
+
+static void fol_vt_remove_term(FolVt *x, VtTree *t, Term term, u32 id, u32 lit, u32 sub) {
+  if (vt_bind_term(x, t, term)) {
+    vt_remove(x, t, id, lit, sub);
+  }
+}
+
+// --- retrieval ------------------------------------------------------
+
+static u32 *vt_bslot(FolVt *x, u32 c) {
+  const VtCell *e = &x->cell[c];
+  u8 k = e->kind;
+  if (e->sym >= x->cap_bnd[k]) {
+    u32 old = x->cap_bnd[k];
+    if (!vt_grow((void **)&x->bnd[k], &x->cap_bnd[k], e->sym + 1u, sizeof(u32))) {
+      x->oom = 1u;
+      return NULL;
+    }
+    for (u32 i = old; i < x->cap_bnd[k]; i++) {
+      x->bnd[k][i] = VT_NONE;
+    }
+  }
+  return &x->bnd[k][e->sym];
+}
+
+static u32 vt_deref(FolVt *x, u32 c) {
+  while (x->cell[c].kind != VT_FUN) {
+    u32 *b = vt_bslot(x, c);
+    if (b == NULL || *b == VT_NONE) {
+      return c;
+    }
+    c = *b;
+  }
+  return c;
+}
+
+static u8 vt_bind(FolVt *x, u32 var, u32 val) {
+  u32 *b = vt_bslot(x, var);
+  if (b == NULL || !vt_grow((void **)&x->trail, &x->cap_trail, x->n_trail + 1u, sizeof(u32))) {
+    x->oom = 1u;
+    return 0u;
+  }
+  *b = val;
+  x->trail[x->n_trail++] = var;
+  return 1u;
+}
+
+static void vt_undo(FolVt *x, u32 mark) {
+  while (x->n_trail > mark) {
+    u32 v = x->trail[--x->n_trail];
+    u32 *b = vt_bslot(x, v);
+    if (b != NULL) {
+      *b = VT_NONE;
+    }
+  }
+}
+
+static u8 vt_occurs(FolVt *x, u32 var, u32 c, u32 depth) {
+  c = vt_deref(x, c);
+  if (c == var) {
+    return 1u;
+  }
+  if (x->cell[c].kind != VT_FUN || depth > 512u) {
+    return 0u;
+  }
+  for (u16 i = 0; i < x->cell[c].n; i++) {
+    if (vt_occurs(x, var, x->slot[x->cell[c].args + i], depth + 1u)) {
+      return 1u;
+    }
+  }
+  return 0u;
+}
+
+static u8 vt_unify(FolVt *x, u32 a, u32 b, u32 depth) {
+  a = vt_deref(x, a);
+  b = vt_deref(x, b);
+  if (a == b) {
+    return 1u;
+  }
+  if (depth > 512u) {
+    return 0u;
+  }
+  if (x->cell[a].kind != VT_FUN) {
+    return !vt_occurs(x, a, b, 0u) && vt_bind(x, a, b);
+  }
+  if (x->cell[b].kind != VT_FUN) {
+    return !vt_occurs(x, b, a, 0u) && vt_bind(x, b, a);
+  }
+  if (x->cell[a].sym != x->cell[b].sym || x->cell[a].n != x->cell[b].n) {
+    return 0u;
+  }
+  for (u16 i = 0; i < x->cell[a].n; i++) {
+    if (!vt_unify(x, x->slot[x->cell[a].args + i], x->slot[x->cell[b].args + i], depth + 1u)) {
+      return 0u;
+    }
+  }
+  return 1u;
+}
+
+typedef void (*VtHit)(void *ctx, const VtEnt *e);
+
+static void vt_visit(FolVt *x, u32 node, VtHit hit, void *ctx, u32 depth);
+
+static void vt_try_child(FolVt *x, u32 sv, u32 child, VtHit hit, void *ctx, u32 depth) {
+  u32 mark = x->n_trail;
+  if (vt_unify(x, sv, vt_term(x, child), 0u)) {
+    vt_visit(x, child, hit, ctx, depth + 1u);
+  }
+  vt_undo(x, mark);
+}
+
+// Iterator::findNextLeaf with selectPotentiallyUnifiableChildren
+// (SubstitutionTree.hpp:1272-1350, 1407-1424).
+static void vt_visit(FolVt *x, u32 node, VtHit hit, void *ctx, u32 depth) {
+  if (x->node[node].leaf) {
+    u32 n = x->node[node].n;
+    u8 sorted = x->node[node].sorted;
+    for (u32 k = 0; k < n; k++) {
+      hit(ctx, &x->node[node].ent[sorted ? k : n - 1u - k]);
+    }
+    return;
+  }
+  if (depth > 1024u) {
+    return;
+  }
+  u32 sv = vt_var(x, VT_SVAR, x->node[node].child_var);
+  if (sv == VT_NONE) {
+    return;
+  }
+  u32 top = vt_deref(x, sv);
+  u8 fun = (x->cell[top].kind == VT_FUN);
+  u32 n = x->node[node].n;
+  if (fun) {
+    u32 first = vt_child_by_top(x, node, VT_FUN, x->cell[top].sym, 0u);
+    if (first != VT_NONE) {
+      vt_try_child(x, sv, x->node[node].kid[first], hit, ctx, depth);
+    }
+  }
+  for (u32 k = 0; k < n; k++) {
+    u32 child = x->node[node].kid[k];
+    if (fun && !vt_is_var(x, vt_term(x, child))) {
+      continue;
+    }
+    vt_try_child(x, sv, child, hit, ctx, depth);
+  }
+}
+
+// Every entry whose key unifies with the query, in Vampire's order.  The
+// query's variables live apart from the tree's; args[0..n) are the
+// query's bindings of S0..S(n-1).
+static void vt_query(FolVt *x, VtTree *t, const u32 *args, u32 n, VtHit hit, void *ctx) {
+  if (t->root == VT_NONE) {
+    return;
+  }
+  u32 mark = x->n_trail;
+  for (u32 i = 0; i < n; i++) {
+    u32 sv = vt_var(x, VT_SVAR, i);
+    if (sv == VT_NONE || !vt_bind(x, sv, args[i])) {
+      vt_undo(x, mark);
+      return;
+    }
+  }
+  vt_visit(x, t->root, hit, ctx, 0u);
+  vt_undo(x, mark);
+}
+
+static void fol_vt_unify_lit(FolVt *x, VtTree *t, Term atom, VtHit hit, void *ctx) {
+  u32 n = (term_tag(atom) == TAG_CTR) ? term_ctr_n(atom) : 0u;
+  u32 a[64];
+  if (n > 64u) {
+    return;
+  }
+  vt_ren_reset(x);
+  for (u32 i = 0; i < n; i++) {
+    a[i] = vt_from_term(x, term_ctr_at(atom, i), VT_QVAR, 0u);
+    if (a[i] == VT_NONE) {
+      return;
+    }
+  }
+  vt_query(x, t, a, n, hit, ctx);
+}
+
+static void fol_vt_unify_term(FolVt *x, VtTree *t, Term term, VtHit hit, void *ctx) {
+  u32 a[2];
+  vt_ren_reset(x);
+  a[0] = vt_from_term(x, term, VT_QVAR, 0u);
+  a[1] = vt_intern(x, VT_FUN, VT_SORT_LAB, 0u, NULL);
+  if (a[0] == VT_NONE || a[1] == VT_NONE) {
+    return;
+  }
+  vt_query(x, t, a, 2u, hit, ctx);
+}

@@ -3193,6 +3193,10 @@ typedef struct {
   // per-literal 1) times the non-goal coefficient, and a demodulated
   // clause keeping its premise's age.
   u8          vq_on;
+  struct CnfVgenS *vgen;     // Vampire's generation order (src/fol/vgen.c), NULL off
+  u8          drc;           // demodulation at a positive unit's side: 0 ordering, 1 encompassment
+  u8          doe;           // demodulate equational literals only (Vampire doe=on)
+  u8          bs_off;        // no backward subsumption (Vampire's default bs=off)
   i32         vq_balance;
   // Vampire's literal comparison mode under vq_on (cnf_set_lcm /
   // THVM_FOL_LCM, Vampire's lcm): 0 standard (every predicate on one
@@ -3484,6 +3488,7 @@ fn void      cnf_set_bd(CnfState *s, u8 mode);
 fn void      cnf_set_fgj(CnfState *s, u8 on);
 fn void      cnf_set_vq(CnfState *s, u8 on);
 fn void      cnf_set_lcm(CnfState *s, u8 mode);
+fn void      cnf_set_vgen(CnfState *s, u8 on);
 fn u32       cnf_der_inputs(CnfState *s);
 // Age:weight ratio of given-clause selection: `age` oldest-first picks
 // then `wt` lightest-first picks, repeating.  0:0 restores age_ratio.
