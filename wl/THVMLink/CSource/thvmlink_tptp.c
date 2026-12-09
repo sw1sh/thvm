@@ -990,7 +990,8 @@ static const char *tptp_solve(const char *text, double deadline, TptpSolveOption
       embedded_free(pre);
       return tptp_status_from_r(r);
     }
-    double tf0_fmb_cap = g_cli_fof_conjecture ? fmin(5.0, 0.15 * wall) : fmin(14.0, 0.20 * wall);
+    // Without a conjecture, 0.45 of a short wall (docs/ATP/finite_models.md).
+    double tf0_fmb_cap = g_cli_fof_conjecture ? fmin(5.0, 0.15 * wall) : fmin(14.0, 0.45 * wall);
     if (tptp_run_fmb_slice(clauses, count, pre, 1,
                            cli_wall_now() + tf0_fmb_cap, deadline, heap_base)) {
       embedded_free(pre);

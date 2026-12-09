@@ -181,6 +181,14 @@ undecided sizes takes the builder alone to 135: 16 HWV models at sizes 14
 to 25, which take it 10 to 28 s and so stay out of the in-process reach
 at 15 s.
 
+In-process, typed input without a conjecture (TF0, Satisfiable or
+Unsatisfiable) gives the builder `min(14, 0.45 * wall)` after the first
+proof lanes. On the 337 TF0 problems of the library without a conjecture
+at 15 s, 0.20 of the wall solved 123, 0.45 solved 125 (HWV120_10 and
+HWV121_10, no refutation lost), and the builder first, at 0.45, solved
+124. The one-core CLI list for typed input (`SEQ_TFF`) already gives the
+`fmb` lane 48 s of 120.
+
 ## Soundness
 
 A model is claimed only after every original record evaluates true in it:
