@@ -1168,11 +1168,17 @@ static const char *tptp_solve(const char *text, double deadline, TptpSolveOption
     if (r != 0) {
       return tptp_status_from_r(r);
     }
-    r = tptp_run_cfg_list(clauses, goals, count, FOF_SUP_SCHEDULE,
-                          sizeof FOF_SUP_SCHEDULE / sizeof FOF_SUP_SCHEDULE[0],
-                          0.06 * wall, deadline, options, heap_base);
-    if (r != 0) {
-      return tptp_status_from_r(r);
+    // A variable of function type and abstractions of the conjecture's
+    // formulas: the superposition lanes run on that encoding below instead.
+    int ho = g_thf_has_ho_var && g_tptp_raw_pre != NULL;
+    int abs_phase = ho && g_thf_nabs > 0;
+    if (!abs_phase) {
+      r = tptp_run_cfg_list(clauses, goals, count, FOF_SUP_SCHEDULE,
+                            sizeof FOF_SUP_SCHEDULE / sizeof FOF_SUP_SCHEDULE[0],
+                            0.06 * wall, deadline, options, heap_base);
+      if (r != 0) {
+        return tptp_status_from_r(r);
+      }
     }
     r = tptp_run_cfg_list(clauses, goals, count, FOF_SUP_VAMP_XTRA,
                           sizeof FOF_SUP_VAMP_XTRA / sizeof FOF_SUP_VAMP_XTRA[0],
@@ -1191,8 +1197,30 @@ static const char *tptp_solve(const char *text, double deadline, TptpSolveOption
     // A variable of function type: the encoding with higher-order Skolem
     // functions and partial applications as terms (thf_encode.c th_hosk,
     // th_put_partials), then with the comprehension constants.
-    int ho = g_thf_has_ho_var && g_tptp_raw_pre != NULL;
     FofRelevance no_rel = {0};
+    // The abstractions of the conjecture's formulas (thf_encode.c
+    // th_put_abstractions; the plain encoding counted them in g_thf_nabs)
+    // under the plain superposition lanes, in the main phase's slot for
+    // them, so the phases below start no later: each lane proves some of
+    // the witnesses they supply in under 0.25 s (ANA129^1, SEV074^5,
+    // SEV260^5, SEV384^5).  Without the comprehension constants, which
+    // swamp the search for ANA129^1.
+    if (abs_phase && cli_wall_now() < deadline && !embedded_abort_requested()) {
+      const char *early = NULL;
+      if (tptp_load_phase(g_tptp_raw_pre, 1, 0, 0, 0, 4, no_rel, deadline,
+                          &pre, &clauses, &goals, &count, &early)) {
+        heap_base = HEAP_NEXT;
+        embedded_free(pre);
+        r = tptp_run_cfg_list(clauses, goals, count, FOF_SUP_SCHEDULE,
+                              sizeof FOF_SUP_SCHEDULE / sizeof FOF_SUP_SCHEDULE[0],
+                              0.06 * wall, deadline, options, heap_base);
+        if (r != 0) {
+          return tptp_status_from_r(r);
+        }
+      } else if (tptp_status_decided(early)) {
+        return early;
+      }
+    }
     if (ho && cli_wall_now() < deadline && !embedded_abort_requested()) {
       const char *early = NULL;
       if (tptp_load_phase(g_tptp_raw_pre, 1, 0, 0, 0, 2, no_rel, deadline,
@@ -1232,24 +1260,6 @@ static const char *tptp_solve(const char *text, double deadline, TptpSolveOption
         return early;
       }
     }
-    // The comprehension constants and the abstractions of the conjecture's
-    // formulas under the first plain superposition lane (sup-av-max), which
-    // proves the witnesses the abstractions supply (SEV174^5, SEV384^5).
-    if (ho && cli_wall_now() < deadline && !embedded_abort_requested()) {
-      const char *early = NULL;
-      if (tptp_load_phase(g_tptp_raw_pre, 1, 0, 0, 0, 5, no_rel, deadline,
-                          &pre, &clauses, &goals, &count, &early)) {
-        heap_base = HEAP_NEXT;
-        embedded_free(pre);
-        r = tptp_run_cfg(clauses, goals, count, &FOF_SUP_SCHEDULE[0],
-                         cli_wall_now() + 0.10 * wall, deadline, options, heap_base);
-        if (r != 0) {
-          return tptp_status_from_r(r);
-        }
-      } else if (tptp_status_decided(early)) {
-        return early;
-      }
-    }
     // What is left of the wall: the plain encoding (reloaded after the
     // higher-order phases) under the SInE superposition lanes, which the
     // lists above lack.
@@ -1264,6 +1274,26 @@ static const char *tptp_solve(const char *text, double deadline, TptpSolveOption
         }
         r = tptp_run_cfg_list(clauses, goals, count, FOF_SUP_VAMP_SINE,
                               sizeof FOF_SUP_VAMP_SINE / sizeof FOF_SUP_VAMP_SINE[0],
+                              deadline - cli_wall_now(), deadline, options, heap_base);
+        if (r != 0) {
+          return tptp_status_from_r(r);
+        }
+      } else if (tptp_status_decided(early)) {
+        return early;
+      }
+    }
+    // Wall that every lane above leaves by saturating: the abstractions'
+    // encoding again, under the superposition lanes with all of it (the
+    // main phase's slot is short for a loaded machine: SEV074^5 gave up at
+    // 10 s with it).
+    if (abs_phase && cli_wall_now() < deadline && !embedded_abort_requested()) {
+      const char *early = NULL;
+      if (tptp_load_phase(g_tptp_raw_pre, 1, 0, 0, 0, 4, no_rel, deadline,
+                          &pre, &clauses, &goals, &count, &early)) {
+        heap_base = HEAP_NEXT;
+        embedded_free(pre);
+        r = tptp_run_cfg_list(clauses, goals, count, FOF_SUP_SCHEDULE,
+                              sizeof FOF_SUP_SCHEDULE / sizeof FOF_SUP_SCHEDULE[0],
                               deadline - cli_wall_now(), deadline, options, heap_base);
         if (r != 0) {
           return tptp_status_from_r(r);

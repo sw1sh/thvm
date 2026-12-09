@@ -219,11 +219,20 @@ defined by `! [Ys, Xs] : (absK(Y1, ..., Ym) @ X1 @ ... @ Xn <=> psi)` for
 the other free variables `Ys` of `psi`; one per shape, at most 64, none for
 an atom `h @ ... @ X1 @ ... @ Xn` (its abstraction is `h`). Each denotes the
 lambda term `^ [Ys, Xs] : psi`, so the soundness argument covers it like a
-lifted lambda term. The in-process portfolio runs them with the
-comprehension constants under the first plain superposition lane
-(`sup-av-max`, 0.10 of the wall) after the comprehension phase; on that
-phase's own encoding they cost SEV124^5, SEV129^5, ALG251^3 and LCL715^1
-their 9 to 11 s proofs.
+lifted lambda term. With the option off the encoder still counts them
+(`g_thf_nabs`). For a problem with a variable of function type and at
+least one abstraction, the in-process portfolio runs the main phase's
+plain superposition lanes (`FOF_SUP_SCHEDULE`, 0.06 of the wall) on the
+encoding with the abstractions instead, after the other main-phase lanes,
+so the partial-application and comprehension phases start no later (the
+wall of a hard problem ends within them, and a comprehension-phase proof
+near the wall, ALG267^1's or SYO881^1's, is lost to any delay). Each lane
+finds some witnesses in under 0.25 s (ANA129^1, SEV074^5, SEV260^5,
+SEV384^5), and the wall that every later lane leaves by saturating goes to
+the same lanes on that encoding (on a loaded machine, SEV074^5 otherwise
+gives up at 10 s of 15). They run without the comprehension constants, which swamp
+ANA129^1's search; added to the comprehension phase's encoding, they cost
+SEV124^5, SEV129^5, ALG251^3 and LCL715^1 their 9 to 11 s proofs.
 
 ### Higher-order Skolem functions and partial applications (`THVM_ATP_THF_PARTIAL`)
 
@@ -255,7 +264,7 @@ The new symbols and axioms slow the search where no witness needs them
 (turned on for every lane, they cost SEU674^1 its 6 s proof at a 15 s
 wall). So the in-process portfolio (`wl/THVMLink/CSource/thvmlink_tptp.c`)
 runs them as a phase of their own for a THF problem with a variable of
-function type, after the plain lanes and before the comprehension phase,
+function type, after the main phase and before the comprehension phase,
 and FindProof has them as the lane `thf-partial` (sup-vamp with
 `--thf-partial=2`, which exits at once on input without `thf(` records).
 Whatever wall the in-process phases leave goes to the plain encoding

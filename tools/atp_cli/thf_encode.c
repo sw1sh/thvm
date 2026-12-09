@@ -72,6 +72,7 @@ static int       g_thf_comprehension = 0;
 static int       g_thf_partial = 0;  // th_hosk and th_put_partials (THVM_ATP_THF_PARTIAL)
 static int       g_thf_npartial;     // Skolem functions and partial applications made
 static int       g_thf_abstractions = 0;  // th_put_abstractions (THVM_ATP_THF_ABSTRACTIONS)
+static int       g_thf_nabs;         // abstractions made (or, with the option off, due)
 static int       g_th_too_large; // the node cap was hit
 static int       g_th_unfold_on; // unfold definitions (off for the retry)
 static int       g_th_nunfold;   // definitions unfolded
@@ -1449,6 +1450,7 @@ typedef struct {
   I10StrSet seen;
   I10Vec    preds;  // ThTy *: the predicate types of bound variables
   int       n;
+  int       dry;    // count them only
 } ThAbs;
 
 // psi is h @ ... @ X1 @ ... @ Xn: its abstraction is h itself, up to eta.
@@ -1484,6 +1486,10 @@ static void th_put_abs(ThAbs *a, ThTm *psi, ThVar **xs, int n) {
     return;
   }
   i10_ss_add(&a->seen, k);
+  if (a->dry) {
+    a->n++;
+    return;
+  }
   ThTy *ty = psi->ty;
   for (int i = n - 1; i >= 0; i--) {
     ty = th_ty_fun(xs[i]->ty, ty);
@@ -1576,9 +1582,10 @@ static void th_abs_walk(ThAbs *a, ThTm *t) {
   }
 }
 
-static void th_put_abstractions(void) {
+static void th_put_abstractions(int dry) {
   ThAbs a;
   memset(&a, 0, sizeof a);
+  a.dry = dry;
   th_mark_quants();
   for (int i = 0; i < g_th_tys.n; i++) {
     ThTy *t = (ThTy *)g_th_tys.v[i];
@@ -1601,6 +1608,7 @@ static void th_put_abstractions(void) {
       th_abs_walk(&a, r->f);
     }
   }
+  g_thf_nabs = a.n;
 }
 
 __attribute__((noinline)) static void th_run(const char *text) {
@@ -1676,9 +1684,7 @@ __attribute__((noinline)) static void th_run(const char *text) {
       th_put_comprehension();
     }
     e = getenv("THVM_ATP_THF_ABSTRACTIONS");
-    if (g_thf_abstractions || (e != NULL && e[0] != '\0' && e[0] != '0')) {
-      th_put_abstractions();
-    }
+    th_put_abstractions(!g_thf_abstractions && (e == NULL || e[0] == '\0' || e[0] == '0'));
   }
   // Every function sort in use gets extensionality, which may use more.
   I10StrSet done;
@@ -1760,6 +1766,7 @@ static void th_reset(void) {
   g_th_too_large = 0;
   g_th_nunfold   = 0;
   g_thf_npartial = 0;
+  g_thf_nabs     = 0;
   g_cli_thf_trivial_sat = 0;
   memset(&g_th_tys, 0, sizeof g_th_tys);
   memset(&g_th_tymap, 0, sizeof g_th_tymap);
