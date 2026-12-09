@@ -124,6 +124,18 @@ and selects the maximal literals in a clause without negative literals,
 1011 among all literals. A Vampire strategy with a negative number
 (`dis-1011`, `lrs-34`) adds `--fol-rev-pol=1`.
 
+Under `sos=on` Vampire moves each input axiom straight into active, in
+the order of its preprocessed clause list
+(`Saturation/SaturationAlgorithm.cpp`, `addInputSOSClause`), and the
+engine's `--fol-sos=2` loads them in input order: the two orders agree
+except where preprocessing moves a clause. `fde=unused` does
+(`Shell/FunctionDefinition.cpp`, `removeUnusedDefinitions`): it takes
+the first unit definition of each function out of the list, drops the
+ones whose function occurs nowhere else and puts the rest back at the
+front. `--fol-fde=1` does the same before the engine loads the clauses;
+with it the engine loads SWV294-1's 708 axioms that Vampire keeps in
+Vampire's order.
+
 ## What still separates the traces
 
 The first divergence of each traced problem, and the Vampire mechanism
@@ -142,10 +154,12 @@ behind it, is the list of what trace-level parity still needs:
   (`Shell/InequalitySplitting.cpp`), equality resolution with deletion on
   the input (`Shell/EqResWithDeletion.cpp`), the definitions and folding
   of `tgt=ground` on a non-equational goal, unused predicate definition
-  removal, and SInE with a depth limit on small inputs (`sd=1`), which
-  the engine runs only past 512 clauses.
-- The set-of-support preload order (`sos=on`) and Vampire's clause
-  numbers: among clauses of equal key Vampire activates the lower number,
+  removal (on SWV294-1 pure predicate elimination drops 767 of the
+  axioms the engine loads, the first of them at activation 37), and SInE
+  with a depth limit on small inputs (`sd=1`), which the engine runs only
+  past 512 clauses.
+- Vampire's clause numbers: among clauses of equal key Vampire activates
+  the lower number,
   and it numbers a given clause's conclusions in the order its
   substitution trees return the partners, not in the order the partners
   were activated.
