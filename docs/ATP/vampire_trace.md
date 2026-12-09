@@ -1,8 +1,8 @@
 # Aligning the clausal engine with Vampire's given-clause stream
 
 How to compare the clausal engine (`src/fol/sat.c`) with Vampire 5.0.1
-activation by activation, and the knobs that bring its passive container
-and literal selection to Vampire's.
+activation by activation, and the knobs that bring its input clauses,
+passive container and literal selection to Vampire's.
 
 ## The two traces
 
@@ -41,6 +41,57 @@ occurrence. It reports:
 - inside the prefix, activations whose selected literals differ;
 - the first divergence, with each side's metadata and where the other
   prover activated that clause.
+
+## Vampire's preprocessing: `THVM_FOL_VPP`
+
+`--fol-vpp=1` (`THVM_FOL_VPP=1`) runs Vampire's preprocessing of a clause
+set (`tools/atp_cli/vampire_pp.c`) before the clausal engine starts, in
+the order of `Shell/Preprocess.cpp`. Each step is a port of the Vampire
+file named below and has the knob of the strategy option it mirrors;
+`--fol-vpp=1` turns on the three that Vampire runs by default (`updr`,
+`fde=all`, `erd`), the others stay off as in Vampire:
+
+| Step | Vampire option | Knob | Vampire source |
+| --- | --- | --- | --- |
+| SInE selection | `ss`, `sd`, `st`, `sgt` | `--fol-ss`, `--fol-sd`, `--fol-st`, `--fol-sgt` | `Shell/SineUtils.cpp` |
+| unused predicate definition removal (pure predicates) | `updr` | `--fol-updr` | `Shell/PredicateDefinition.cpp` |
+| function definition elimination | `fde=all`, `fde=unused` | `--fol-fde=1`, `--fol-fde=2` | `Shell/FunctionDefinition.cpp` |
+| inequality splitting | `ins=N` | `--fol-ins=N` | `Shell/InequalitySplitting.cpp` |
+| equality resolution with deletion | `erd` | `--fol-erd` | `Shell/EqResWithDeletion.cpp` |
+| Twee goal transformation | `tgt=ground`, `tgt=full` | `--fol-vtgt=1`, `--fol-vtgt=2` | `Shell/TweeGoalTransformation.cpp` |
+
+A Vampire strategy string maps over directly: `ins=1` is `--fol-ins=1`,
+`fde=unused:erd=off` is `--fol-fde=2 --fol-erd=0`, `sd=1:ss=axioms` is
+`--fol-ss=1 --fol-sd=1`. The steps read the engine's clause roles, so
+`hypothesis` clauses are Vampire's assumptions (not goals, which the Twee
+goal transformation rewrites) only under `--fol-hyp-goal=0`. SInE's
+candidates are the clauses of Vampire's
+axiom roles (`axiom`, `plain`, `definition`; `Parse/TPTP.cpp`), or the included ones under `--fol-ss=2`. When SInE
+leaves clauses out, a saturation no longer shows the problem
+satisfiable. The engine's own SInE cone past 512 clauses is off under
+these knobs.
+
+The steps keep Vampire's unit list and clause numbers: the input clauses
+are numbered in file order, and each clause a step creates takes the next
+number. Vampire orders the two sides of an equality by the order its
+parser built the terms, and inequality splitting and definition discovery
+read that order, so the module numbers the input's terms and symbols the
+way the parser does (`Parse/TPTP.cpp`, `Indexing/TermSharing.cpp`). It
+then models the clauses' entry into saturation
+(`Saturation/SaturationAlgorithm.cpp`, `init`, `addInputClause`,
+`newClausesToUnprocessed`, `createISE`):
+
+- Duplicate literal removal and trivial inequality removal rewrite a
+  clause into a new numbered one, under `sos=on` the axioms first in list
+  order, then the other clauses in reverse list order (the order they pop
+  off Vampire's `_newClauses` stack).
+- The engine receives the clauses in clause number order, the order
+  Vampire's passive container breaks ties in, except that under `sos=on`
+  the axioms come first, in list order, the order Vampire activates them.
+
+Clauses a step rewrote or introduced are cited in a `--proof` as clauses
+of the problem file, which a proof checker rejects: the module serves
+trace parity, and the portfolio's defaults leave it off.
 
 ## Vampire's passive container: `THVM_FOL_VQ`
 
@@ -86,12 +137,11 @@ behind it, is the list of what trace-level parity still needs:
   last literal's component (named `~1`) the branch, on SYO678-1 the third
   of four positive components (`+2`, the heap returning 1, 4, 3). The
   engine takes the earliest literal's component instead.
-- Preprocessing the engine lacks: inequality splitting
-  (`Shell/InequalitySplitting.cpp`), equality resolution with deletion on
-  the input (`Shell/EqResWithDeletion.cpp`), the definitions and folding
-  of `tgt=ground` on a non-equational goal, unused predicate definition
-  removal, and SInE with a depth limit on small inputs (`sd=1`), which
-  the engine runs only past 512 clauses.
+- The order the input clauses meet AVATAR when it splits at insertion
+  (`sac` off). Vampire splits them as they leave its unprocessed queue,
+  which they enter in reverse list order; the engine splits them as they
+  are inserted, in clause number order. Passing Vampire's clause numbers
+  to the engine as its tie-break would let it insert in Vampire's order.
 - Literal ordering: Vampire compares literals of different predicates by
   a predicate precedence, so fewer literals are maximal than in the
   engine, which changes what Spass selection 21 selects.

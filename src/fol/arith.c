@@ -249,6 +249,11 @@ fn u8 fol_arith_pred(Term atom) {
          (y->op == FOL_AR_LESS || y->op == FOL_AR_ISINT || y->op == FOL_AR_ISRAT);
 }
 
+// Whether the label is an interpreted numeral or operation.
+fn u8 fol_arith_symbol(u32 lab) {
+  return lab < g_fol_ar_cap && g_fol_ar_sym[lab].kind != FOL_AR_K_NONE;
+}
+
 static const FolArNum *fol_ar_num_of(Term t) {
   const FolArSym *y = fol_ar_sym_of(t);
   return (y != NULL && y->kind == FOL_AR_K_NUM) ? &g_fol_ar_num[y->num] : NULL;
