@@ -91,6 +91,62 @@ memory. The solver's clause arena is capped at 800 MB. The search polls its
 deadline every 256 conflicts and 1024 decisions, the grounding every 65536
 instances.
 
+## Multi-sorted search
+
+One domain for every symbol makes a problem pay for its largest sort
+everywhere, and climbing to that size means refuting every smaller one. The
+KRS status problems (KRS177+1 to KRS271+1) name 19 status constants that
+must be distinct, so the single-sorted search had to show that 19 constants
+do not fit in 12 elements (a pigeonhole refutation) before trying 19. The
+multi-sorted search (Reger, Suda and Voronkov, SAT 2016) runs after size 2
+is refuted:
+
+* **Sorts.** The argument and value positions (slots) of the symbols that
+  one variable of a flat clause occupies, or that an equation `x = y` joins,
+  fall into one sort (union-find over slots and variables). A model whose
+  sorts all have size `N` is a model of size `N` of the clauses.
+* **Monotonicity** (Claessen, Lillieström and Smallbone, CADE 2011): a sort
+  is monotonic when no positive equation of the flat clauses has a naked
+  variable of it, one no `f(..) != x` of its clause defines. Copying an
+  element of a monotonic sort keeps a model a model, so it may be smaller
+  than the domain; every other sort takes the largest size. The equations
+  are read before splitting (`fmb_note_peq`), since splitting can move the
+  defining literal into the other part.
+* **Bounds.** A sort no function of arity one or more returns needs no more
+  elements than its constants. When no positive equation of the sort exists
+  at all, giving each constant an element of its own keeps a model, so such
+  a sort is fixed at its constant count, constant `i` at element `i`.
+* **Search.** Each size vector is grounded into a fresh solver, the
+  totality and symmetry clauses of sort `s` under an assumption `m_s`. An
+  unsatisfiable answer's failed assumptions name the sorts that must grow:
+  a model with a larger sort outside that core, restricted to the current
+  sizes, falsifies only that sort's totality, and a model with a smaller
+  monotonic sort in the core grows into one at the current sizes. So no
+  vector agreeing on those terms has a model (a nogood), and only the
+  core's sorts grow. Vectors are taken smallest first by the sum of the
+  sizes of the sorts not fixed (Vampire's order), then by ground literals
+  (20 million at most); a solve past its conflict budget (20000, doubling)
+  grows every sort. Ordered by ground literals alone, KRS206+1 grew a cheap
+  sort to 90 elements before its model at sizes 19, 6 and 3.
+* **Claim.** The model is spread over one domain of the largest size, a
+  smaller sort reading its last element for the elements past its size,
+  and checked like any other.
+
+The early call gets half of the builder's remaining slot (at most 8 s) when a
+sort is fixed, else 15% (at most 1 s; 45% and 5 s for typed input). The
+search state stays: a resumed slot gives it the same share first when a
+sort is fixed, and the rest of the space is searched when the single-sorted
+search reaches its budget. The in-process portfolio
+(`wl/THVMLink/CSource/thvmlink_tptp.c`) resumes the builder at once, for
+`min(6, 0.2 * wall)` seconds, when the first slot ends with a sort fixed and
+vectors left (`fmb_ms_promising`).
+
+On the 211 FNT, SAT and TFN problems Vampire 5.0.1 solves and the in-process
+portfolio did not at 15 s, the builder alone at 30 s goes from 66 to 121:
+the 49 KRS problems at size 19 (median 1.1 s), HWV049_3 at 62 (Vampire tried
+77 first), ITP385_1, LAT109-1, SWW863+1, SWW901+1 and SWW921+1. The
+in-process portfolio at 15 s goes from 41 to 100 of them.
+
 ## Soundness
 
 A model is claimed only after every original record evaluates true in it:
@@ -191,9 +247,9 @@ concurrent order and makes the lane give up at once
 
 ## What it does not do yet
 
-* Sort inference (Paradox's, or Vampire's multi-sorted builder): one domain
-  for every sort, so a problem whose sorts need different sizes needs the
-  largest everywhere.
+* Sort-aware single-sorted climbing: past the multi-sorted search's
+  budget, the single-sorted search still refutes every size on its way up
+  (the HWV TFN problems need 14 to 25 elements and stall at 8).
 * Function cells in the symmetry breaking beyond the constants.
 * A Tseitin name or Skolem function past arity 16 (wide conjectures the
   miniscoping does not narrow) stops the builder.

@@ -3,12 +3,12 @@
 // schedule's fmb lane (THVM_ATP_FMB_SLICE=2, what --fmb-slice=2 sets) or
 // directly.  Models of size 2 and 3 (one with equality and a function) are
 // claimed with a FiniteModel block; unit-equality input reaches the
-// builder; a chain of 180 nested terms is split narrow; a theorem is never
-// claimed; a model the check rejects (the test hook g_fmb_corrupt negates
-// the found predicate tables) is not printed;
-// arithmetic (TFA), polymorphic (TF1) and higher-order (TH0) input is
-// never claimed; THVM_ATP_FMB=0 makes the lane give up at once; a direct
-// run runs no builder.
+// builder; a chain of 180 nested terms is split narrow; 70 distinct
+// constants are fixed in a sort of their own; a theorem is never claimed;
+// a model the check rejects (the test hook g_fmb_corrupt negates the found
+// predicate tables) is not printed; arithmetic (TFA), polymorphic (TF1)
+// and higher-order (TH0) input is never claimed; THVM_ATP_FMB=0 makes the
+// lane give up at once; a direct run runs no builder.
 //
 // It links the whole FindProof translation unit; FINDPROOF_LIB renames
 // its main.
@@ -130,6 +130,12 @@ int main(void) {
   check(strcmp(st, "Satisfiable") == 0 && has("'fmb_$i_2'") && !has("'fmb_$i_3'"), "deep_chain",
         "a 180-variable definition chain split narrow enough to ground size 2");
   printf("  deep_chain.p: %s\n", st);
+
+  snprintf(path, sizeof path, "%sdistinct_sort.p", d);
+  run(path, 1, NULL, 0, st, sizeof st);
+  check(strcmp(st, "Satisfiable") == 0 && has("'fmb_$i_70'") && !has("'fmb_$i_71'"), "distinct_sort",
+        "70 distinct constants fixed in a sort of their own");
+  printf("  distinct_sort.p: %s\n", st);
 
   snprintf(path, sizeof path, "%stheorem.p", d);
   run(path, 0, NULL, 0, st, sizeof st);

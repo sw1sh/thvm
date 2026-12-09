@@ -25,6 +25,8 @@
 // * Budget: the ground literals and cells of the next size are counted
 //   before it is built; past FMB_LIT_BUDGET / FMB_CELL_BUDGET the builder
 //   stops without a verdict.  The SAT search polls the wall.
+// * Sorts: past size 2, a multi-sorted search over inferred sorts (see
+//   "multi-sorted search" below) sizes each sort apart.
 //
 // A model is claimed only after every ORIGINAL record formula (as parsed,
 // universally closed, the conjecture negated: g_oe_form) evaluates true
@@ -78,6 +80,9 @@ typedef struct {
   u8      in_solve;            // 1 if paused inside cdcl_solve at cur_n
   u8      resumable;           // 1 if suspended on wall and ready to resume
   u8      ms_tried;            // 1 if multi-sorted pass already ran
+  u8      peq_free;            // a positive equation of variables in no slot
+  u32    *peq;                 // positive equations before splitting: fmb_note_peq
+  u32     npeq, peq_cap;
 } Fmb;
 
 static Fmb g_fmb;
@@ -101,7 +106,11 @@ static int fmb_slice_mode(void) {
 }
 #endif
 
+static void fmb_ms_free(void);
+
 static void fmb_reset(void) {
+  fmb_ms_free();
+  free(g_fmb.peq);
   for (u32 i = 0; i < g_fmb.nsym; i++) {
     free(g_fmb.sym[i].tab);
     free(g_fmb.sym[i].val);
@@ -925,6 +934,91 @@ static void fmb_split_elim(FmbLit *lits, u32 nl, u32 depth) {
   free(lv);
 }
 
+static u32 fmb_uf_find(u32 *uf, u32 x) {
+  while (uf[x] != x) {
+    uf[x] = uf[uf[x]];
+    x = uf[x];
+  }
+  return x;
+}
+
+static void fmb_uf_union(u32 *uf, u32 a, u32 b) {
+  a = fmb_uf_find(uf, a);
+  b = fmb_uf_find(uf, b);
+  if (a != b) {
+    if (a < b) {
+      uf[b] = a;
+    } else {
+      uf[a] = b;
+    }
+  }
+}
+
+// Positive equations of a flat clause before it is split: the slot of
+// each, and whether a variable of it is naked.  Records go to g_fmb.peq as
+// (symbol, position | naked << 31) pairs.
+static void fmb_note_peq(const FmbFlat *f) {
+  u32 uf[FMB_MAX_CLAUSE_VARS], slot[FMB_MAX_CLAUSE_VARS][2];
+  u8 def[FMB_MAX_CLAUSE_VARS];
+  for (u32 v = 0; v < FMB_MAX_CLAUSE_VARS; v++) {
+    uf[v] = v;
+    slot[v][0] = 0xFFFFFFFFu;
+    def[v] = 0u;
+  }
+  for (u32 i = 0; i < f->nlit; i++) {
+    const FmbLit *l = &f->lit[i];
+    if (l->kind == FMB_K_EQ) {
+      fmb_uf_union(uf, l->a[0], l->a[1]);
+    } else if (l->kind == FMB_K_FUN && l->neg) {
+      def[l->a[g_fmb.sym[l->sym].arity]] = 1u;
+    }
+  }
+  for (u32 i = 0; i < f->nlit; i++) {
+    const FmbLit *l = &f->lit[i];
+    if (l->kind != FMB_K_PRED && l->kind != FMB_K_FUN) {
+      continue;
+    }
+    u32 na = g_fmb.sym[l->sym].arity + (l->kind == FMB_K_FUN ? 1u : 0u);
+    for (u32 k = 0; k < na; k++) {
+      u32 r = fmb_uf_find(uf, l->a[k]);
+      if (slot[r][0] == 0xFFFFFFFFu) {
+        slot[r][0] = l->sym;
+        slot[r][1] = k;
+      }
+    }
+  }
+  for (u32 i = 0; i < f->nlit; i++) {
+    const FmbLit *l = &f->lit[i];
+    if (l->neg || (l->kind != FMB_K_FUN && l->kind != FMB_K_EQ)) {
+      continue;
+    }
+    u32 sym, pos, naked;
+    if (l->kind == FMB_K_FUN) {
+      u32 y = l->a[g_fmb.sym[l->sym].arity];
+      sym = l->sym;
+      pos = g_fmb.sym[l->sym].arity;
+      naked = !def[y];
+    } else {
+      u32 r = fmb_uf_find(uf, l->a[0]);
+      naked = !def[l->a[0]] || !def[l->a[1]];
+      if (slot[r][0] == 0xFFFFFFFFu) {
+        g_fmb.peq_free = 1u;
+        continue;
+      }
+      sym = slot[r][0];
+      pos = slot[r][1];
+    }
+    if (g_fmb.npeq >= (1u << 24) ||
+        !cdcl_grow((void **)&g_fmb.peq, &g_fmb.peq_cap, 2u * ((u64)g_fmb.npeq + 1u), sizeof(u32))) {
+      g_fmb.peq_free = 1u;
+      continue;
+    }
+    g_fmb.peq[2u * g_fmb.npeq] = sym;
+    g_fmb.peq[2u * g_fmb.npeq + 1u] = pos | (naked << 31);
+    g_fmb.npeq++;
+  }
+}
+
 // Flatten, simplify and split one input clause into the store; the reason
 // when the clause has a shape the builder does not read, else NULL.
 static const char *fmb_flatten(const FolClause *c) {
@@ -941,6 +1035,7 @@ static const char *fmb_flatten(const FolClause *c) {
     return f->bad;
   }
   if (fmb_simplify(f)) {
+    fmb_note_peq(f);
     fmb_split_elim(f->lit, f->nlit, 0u);
   }
   return NULL;
@@ -2579,565 +2674,838 @@ static void fmb_free_all(void) {
   g_fmb_pure_n = 0;
 }
 
-// --- Claessen-Sorensson multi-sorted finite model search -------------------
+// --- multi-sorted search -----------------------------------------------------
+// After Reger, Suda and Voronkov, "Finding Finite Models in Multi-Sorted
+// First-Order Logic" (SAT 2016), over the flat clauses:
+//
+// * Sorts.  The argument and value positions of the symbols (slots) that
+//   one variable of a clause occupies, or that an equation x = y joins,
+//   fall into one sort.  A variable in no slot (x = y alone) takes the
+//   free sort.  A model whose sorts all have size N is a model of size N
+//   of the unsorted clauses.
+// * Monotonicity (Claessen, Lillieström and Smallbone, "Sort It Out with
+//   Monotonicity", CADE 2011): a sort is monotonic when no positive
+//   equation of the flat clauses before splitting has a naked variable of
+//   it, one that no f(..) != x of its clause defines.  Copying an element
+//   of a monotonic sort keeps a model a model, so the sort may be smaller
+//   than the domain; every other sort takes the largest size.
+// * Bounds.  A sort that no function of arity one or more returns needs no
+//   more elements than it has constants: the substructure the constants
+//   generate is a model of the universal clauses.  When no positive
+//   equation of the sort exists at all, splitting each constant's element
+//   into a copy of its own keeps the model, so such a sort is fixed at its
+//   constant count, constant i at element i.
+// * Search.  Each size vector is grounded into a fresh solver; the
+//   totality and symmetry clauses of sort s are guarded by an assumption
+//   m_s.  An unsatisfiable solve's failed assumptions (its core) name the
+//   sorts that must grow: restricting a model with larger sorts outside
+//   the core to the current sizes falsifies only their totality, and a
+//   model with smaller monotonic sorts in the core grows into one at the
+//   current sizes, so no vector that agrees on those terms has a model (a
+//   nogood).  Vectors are taken cheapest first by ground literals, and
+//   only the core's sorts grow.  A solve past its conflict budget passes
+//   its vector by unrefuted, growing every sort, and the budget doubles.
+// * Claim.  The model is spread over one domain of the largest size, each
+//   smaller monotonic sort copying its last element, and checked by
+//   fmb_claim_tables like any other.
 
-#define FMB_MS_MAX_SORTS 32u
-#define FMB_MS_MAX_SIZE  24u
-#define FMB_MS_MAX_Q     384u
-
-static u32 fmb_uf_find(u32 *uf, u32 x) {
-  while (uf[x] != x) {
-    uf[x] = uf[uf[x]];
-    x = uf[x];
-  }
-  return x;
-}
-
-static void fmb_uf_union(u32 *uf, u32 a, u32 b) {
-  a = fmb_uf_find(uf, a);
-  b = fmb_uf_find(uf, b);
-  if (a != b) {
-    if (a < b) {
-      uf[b] = a;
-    } else {
-      uf[a] = b;
-    }
-  }
-}
+#define FMB_MS_MAX_SORTS   255u
+#define FMB_MS_MAX_SIZE    255u
+#define FMB_MS_QCAP        65536u
+#define FMB_MS_NOGOODS     65536u
+#define FMB_MS_LIT_BUDGET  20e6
+#define FMB_MS_CELL_BUDGET 3e6
+#define FMB_MS_EXPAND_MAX  16e6
+#define FMB_MS_CONFLICTS   20000u
+#define FMB_MS_CANON_MAX   128u
 
 typedef struct {
-  u8     sz[FMB_MS_MAX_SORTS];
   double cost;
-} FmbMsNode;
+  u32    ix;                 // the vector, seen + ix * nsorts
+} FmbMsQ;
 
-static int fmb_try_multisorted(const char *text, int deep) {
-  if (g_fmb.nsym == 0u || g_fmb.ncl == 0u) {
-    return 0;
+typedef struct {
+  u32 ix;                    // the refuted vector
+  u64 core[4];
+} FmbMsNogood;
+
+typedef struct {
+  u32          nsorts;
+  u32         *sym_off;      // first slot of each symbol, nsym + 1 entries
+  u16         *slot_sort;
+  u64         *cl_voff;      // first variable of each clause in var_sort
+  u16         *var_sort;
+  u8           mono[FMB_MS_MAX_SORTS];
+  u8           fixed[FMB_MS_MAX_SORTS];
+  u32          cap[FMB_MS_MAX_SORTS];
+  u8           any_nonmono;
+  FmbMsQ      *q;            // open vectors, a binary heap by cost
+  u32          nq, qcap;
+  u8          *seen;         // every vector queued, nsorts bytes each
+  u32          nseen, seen_cap;
+  u32         *seen_h;       // seen index + 1
+  u32          seen_hcap;
+  FmbMsNogood *ng;
+  u32          nng, ng_cap;
+  u64          budget;       // conflicts per solve
+  u8           done;         // the search space is spent
+} FmbMs;
+
+static FmbMs *g_fmb_ms = NULL;
+
+static void fmb_ms_free(void) {
+  FmbMs *ms = g_fmb_ms;
+  if (ms == NULL) {
+    return;
   }
-  u32 *sym_off = (u32 *)malloc((size_t)(g_fmb.nsym + 1u) * sizeof(u32));
-  if (sym_off == NULL) {
-    return 0;
+  free(ms->sym_off);
+  free(ms->slot_sort);
+  free(ms->cl_voff);
+  free(ms->var_sort);
+  free(ms->q);
+  free(ms->seen);
+  free(ms->seen_h);
+  free(ms->ng);
+  free(ms);
+  g_fmb_ms = NULL;
+}
+
+// The ground literals and cells of size vector sz.
+static void fmb_ms_cost(const FmbMs *ms, const u8 *sz, double *el, double *ec) {
+  double l = 0.0, c = 0.0;
+  for (u32 i = 0; i < g_fmb.nsym; i++) {
+    const FmbSym *s = &g_fmb.sym[i];
+    double nt = 1.0;
+    for (u32 k = 0; k < s->arity; k++) {
+      nt *= (double)sz[ms->slot_sort[ms->sym_off[i] + k]];
+    }
+    if (s->pred) {
+      c += nt;
+    } else {
+      double rv = (double)sz[ms->slot_sort[ms->sym_off[i] + s->arity]];
+      c += nt * rv;
+      l += nt * rv * (rv + 1.0);
+    }
   }
-  u32 nslots = 0u;
-  for (u32 i = 0u; i < g_fmb.nsym; i++) {
-    sym_off[i] = nslots;
-    nslots += g_fmb.sym[i].arity + (g_fmb.sym[i].pred ? 0u : 1u);
-  }
-  sym_off[g_fmb.nsym] = nslots;
-  if (nslots < 2u || nslots > 16384u) {
-    free(sym_off);
-    return 0;
-  }
-  u32 *uf = (u32 *)malloc((size_t)nslots * sizeof(u32));
-  if (uf == NULL) {
-    free(sym_off);
-    return 0;
-  }
-  for (u32 i = 0u; i < nslots; i++) {
-    uf[i] = i;
-  }
-  // Unify slots sharing a variable in any clause or equated by FMB_K_EQ.
-  for (u32 ci = 0u; ci < g_fmb.ncl; ci++) {
+  for (u32 ci = 0; ci < g_fmb.ncl; ci++) {
     const u32 *w = g_fmb.cl + g_fmb.cl_off[ci];
-    u32 nv = w[0], nl = w[1];
-    i32 vslot[FMB_MAX_CLAUSE_VARS];
-    for (u32 v = 0u; v < nv; v++) {
-      vslot[v] = -1;
+    const u16 *vs = ms->var_sort + ms->cl_voff[ci];
+    double inst = 1.0;
+    for (u32 v = 0; v < w[0]; v++) {
+      inst *= (double)sz[vs[v]];
     }
-    u32 p = 2u;
-    for (u32 i = 0u; i < nl; i++) {
-      u32 kind = w[p] & 0xFFu;
-      u32 si = w[p + 1u];
-      const u32 *a = w + p + 2u;
-      if (kind == FMB_K_PRED || kind == FMB_K_FUN) {
-        const FmbSym *s = &g_fmb.sym[si];
-        u32 na = s->arity + ((kind == FMB_K_FUN) ? 1u : 0u);
-        for (u32 k = 0u; k < na; k++) {
-          u32 sl = sym_off[si] + k;
-          u32 v = a[k];
-          if (vslot[v] < 0) {
-            vslot[v] = (i32)sl;
-          } else {
-            fmb_uf_union(uf, (u32)vslot[v], sl);
-          }
-        }
-        p += 2u + na;
-      } else if (kind == FMB_K_EQ) {
-        p += 4u;
-      } else {
-        p += 2u;
-      }
-    }
-    for (int pass = 0; pass < 2; pass++) {
-      p = 2u;
-      for (u32 i = 0u; i < nl; i++) {
-        u32 kind = w[p] & 0xFFu;
-        u32 si = w[p + 1u];
-        const u32 *a = w + p + 2u;
-        if (kind == FMB_K_PRED) {
-          p += 2u + g_fmb.sym[si].arity;
-        } else if (kind == FMB_K_FUN) {
-          p += 3u + g_fmb.sym[si].arity;
-        } else if (kind == FMB_K_EQ) {
-          i32 s0 = vslot[a[0]], s1 = vslot[a[1]];
-          if (s0 >= 0 && s1 >= 0) {
-            fmb_uf_union(uf, (u32)s0, (u32)s1);
-          } else if (s0 >= 0) {
-            vslot[a[1]] = s0;
-          } else if (s1 >= 0) {
-            vslot[a[0]] = s1;
-          }
-          p += 4u;
-        } else {
-          p += 2u;
-        }
-      }
+    l += inst * (double)w[1];
+  }
+  *el = l;
+  *ec = c;
+}
+
+// Every sort that is not monotonic takes the largest size.
+static void fmb_ms_normalize(const FmbMs *ms, u8 *sz) {
+  if (!ms->any_nonmono) {
+    return;
+  }
+  u32 top = 1u;
+  for (u32 s = 0; s < ms->nsorts; s++) {
+    top = (sz[s] > top) ? sz[s] : top;
+  }
+  for (u32 s = 0; s < ms->nsorts; s++) {
+    if (!ms->mono[s]) {
+      sz[s] = (u8)top;
     }
   }
-  u32 *slot_sort = (u32 *)malloc((size_t)nslots * sizeof(u32));
-  u32 root_map[FMB_MS_MAX_SORTS];
-  u32 nsorts = 0u;
-  int too_many = 0;
-  if (slot_sort == NULL) {
-    free(uf);
-    free(sym_off);
+}
+
+static int fmb_ms_excluded(const FmbMs *ms, const u8 *sz) {
+  for (u32 g = 0; g < ms->nng; g++) {
+    const FmbMsNogood *ng = &ms->ng[g];
+    const u8 *r = ms->seen + (size_t)ng->ix * ms->nsorts;
+    int hit = 1;
+    for (u32 s = 0; s < ms->nsorts && hit; s++) {
+      if ((ng->core[s >> 6] >> (s & 63u)) & 1u) {
+        hit = ms->mono[s] ? (sz[s] <= r[s]) : (sz[s] == r[s]);
+      } else if (!ms->mono[s]) {
+        hit = (sz[s] >= r[s]);
+      }
+    }
+    if (hit) {
+      return 1;
+    }
+  }
+  return 0;
+}
+
+static u32 fmb_ms_hash(const FmbMs *ms, const u8 *sz) {
+  u64 h = 1469598103934665603ull;
+  for (u32 s = 0; s < ms->nsorts; s++) {
+    h = (h ^ sz[s]) * 1099511628211ull;
+  }
+  return (u32)(h >> 17);
+}
+
+// Queue sz unless it was queued before or is past the ground budget; 0
+// when memory runs out.
+static int fmb_ms_push(FmbMs *ms, const u8 *sz) {
+  u32 ns = ms->nsorts;
+  if (2u * (ms->nseen + 1u) > ms->seen_hcap) {
+    u32 ncap = (ms->seen_hcap == 0u) ? 1024u : 2u * ms->seen_hcap;
+    u32 *nh = (u32 *)calloc(ncap, sizeof(u32));
+    if (nh == NULL) {
+      return 0;
+    }
+    for (u32 i = 0; i < ms->nseen; i++) {
+      u32 sl = fmb_ms_hash(ms, ms->seen + (size_t)i * ns) & (ncap - 1u);
+      while (nh[sl] != 0u) {
+        sl = (sl + 1u) & (ncap - 1u);
+      }
+      nh[sl] = i + 1u;
+    }
+    free(ms->seen_h);
+    ms->seen_h = nh;
+    ms->seen_hcap = ncap;
+  }
+  u32 sl = fmb_ms_hash(ms, sz) & (ms->seen_hcap - 1u);
+  while (ms->seen_h[sl] != 0u) {
+    if (memcmp(ms->seen + (size_t)(ms->seen_h[sl] - 1u) * ns, sz, ns) == 0) {
+      return 1;
+    }
+    sl = (sl + 1u) & (ms->seen_hcap - 1u);
+  }
+  double el = 0.0, ec = 0.0;
+  fmb_ms_cost(ms, sz, &el, &ec);
+  if (el > FMB_MS_LIT_BUDGET || ec > FMB_MS_CELL_BUDGET || ms->nq >= FMB_MS_QCAP) {
+    return 1;
+  }
+  if (!cdcl_grow((void **)&ms->seen, &ms->seen_cap, ((u64)ms->nseen + 1u) * ns, 1u) ||
+      !cdcl_grow((void **)&ms->q, &ms->qcap, (u64)ms->nq + 1u, sizeof(FmbMsQ))) {
     return 0;
   }
-  for (u32 i = 0u; i < nslots; i++) {
-    u32 r = fmb_uf_find(uf, i);
-    u32 found = nsorts;
-    for (u32 j = 0u; j < nsorts; j++) {
-      if (root_map[j] == r) {
-        found = j;
-        break;
-      }
-    }
-    if (found == nsorts) {
-      if (nsorts >= FMB_MS_MAX_SORTS) {
-        too_many = 1;
-        break;
-      }
-      root_map[nsorts++] = r;
-    }
-    slot_sort[i] = found;
+  memcpy(ms->seen + (size_t)ms->nseen * ns, sz, ns);
+  ms->seen_h[sl] = ms->nseen + 1u;
+  u32 sum = 0u;
+  for (u32 t = 0; t < ns; t++) {
+    sum += ms->fixed[t] ? 0u : sz[t];
   }
-  free(uf);
-  if (too_many || nsorts < 2u) {
-    free(slot_sort);
-    free(sym_off);
-    return 0;
+  u32 i = ms->nq++;
+  ms->q[i].cost = (double)sum * 1e12 + el + 4.0 * ec;
+  ms->q[i].ix = ms->nseen++;
+  while (i > 0u && ms->q[(i - 1u) / 2u].cost > ms->q[i].cost) {
+    FmbMsQ t = ms->q[i];
+    ms->q[i] = ms->q[(i - 1u) / 2u];
+    ms->q[(i - 1u) / 2u] = t;
+    i = (i - 1u) / 2u;
   }
-  // Mark non-monotonic sorts (those with any positive variable equality x = y)
-  // and record each clause's variable sorts.
-  u8 nonmono[FMB_MS_MAX_SORTS];
-  memset(nonmono, 0, sizeof nonmono);
-  u8 *cl_vsort = (u8 *)malloc((size_t)g_fmb.ncl * FMB_MAX_CLAUSE_VARS);
-  if (cl_vsort == NULL) {
-    free(slot_sort);
-    free(sym_off);
-    return 0;
-  }
-  for (u32 ci = 0u; ci < g_fmb.ncl; ci++) {
-    const u32 *w = g_fmb.cl + g_fmb.cl_off[ci];
-    u32 nv = w[0], nl = w[1];
-    u8 *vs = cl_vsort + (size_t)ci * FMB_MAX_CLAUSE_VARS;
-    memset(vs, 0xFF, nv);
-    u32 p = 2u;
-    for (u32 i = 0u; i < nl; i++) {
-      u32 kind = w[p] & 0xFFu;
-      u32 si = w[p + 1u];
-      const u32 *a = w + p + 2u;
-      if (kind == FMB_K_PRED || kind == FMB_K_FUN) {
-        const FmbSym *s = &g_fmb.sym[si];
-        u32 na = s->arity + ((kind == FMB_K_FUN) ? 1u : 0u);
-        for (u32 k = 0u; k < na; k++) {
-          vs[a[k]] = (u8)slot_sort[sym_off[si] + k];
-        }
-        p += 2u + na;
-      } else if (kind == FMB_K_EQ) {
-        p += 4u;
-      } else {
-        p += 2u;
-      }
+  return 1;
+}
+
+static u32 fmb_ms_pop(FmbMs *ms) {
+  u32 top = ms->q[0].ix;
+  ms->q[0] = ms->q[--ms->nq];
+  u32 i = 0;
+  for (;;) {
+    u32 l = 2u * i + 1u, r = l + 1u, m = i;
+    if (l < ms->nq && ms->q[l].cost < ms->q[m].cost) {
+      m = l;
     }
-    for (int pass = 0; pass < 2; pass++) {
-      p = 2u;
-      for (u32 i = 0u; i < nl; i++) {
-        u32 kind = w[p] & 0xFFu, neg = (w[p] >> 8) & 1u;
-        u32 si = w[p + 1u];
-        const u32 *a = w + p + 2u;
-        if (kind == FMB_K_PRED) {
-          p += 2u + g_fmb.sym[si].arity;
-        } else if (kind == FMB_K_FUN) {
-          p += 3u + g_fmb.sym[si].arity;
-        } else if (kind == FMB_K_EQ) {
-          if (vs[a[0]] != 0xFFu && vs[a[1]] == 0xFFu) {
-            vs[a[1]] = vs[a[0]];
-          } else if (vs[a[1]] != 0xFFu && vs[a[0]] == 0xFFu) {
-            vs[a[0]] = vs[a[1]];
-          }
-          if (!neg && vs[a[0]] < nsorts) {
-            nonmono[vs[a[0]]] = 1u;
-          }
-          p += 4u;
-        } else {
-          p += 2u;
-        }
-      }
+    if (r < ms->nq && ms->q[r].cost < ms->q[m].cost) {
+      m = r;
     }
-    for (u32 v = 0u; v < nv; v++) {
-      if (vs[v] == 0xFFu) {
-        vs[v] = 0u;
-      }
-    }
-  }
-  int has_mono = 0;
-  for (u32 sr = 0u; sr < nsorts; sr++) {
-    if (!nonmono[sr]) {
-      has_mono = 1;
-    }
-  }
-  if (!has_mono) {
-    free(cl_vsort);
-    free(slot_sort);
-    free(sym_off);
-    return 0;
-  }
-  // Cap early multi-sorted search to 15% of remaining FMB wall (at most 1.0s)
-  // for untyped problems, or 45% (at most 5.0s) for typed (TFN) problems;
-  // deep fallback after single-sorted hits ground clause budget uses the remaining wall.
-  double saved_wall = g_cli_fe_deadline;
-  double now = cli_wall_now();
-  if (!deep && saved_wall > 0.0 && saved_wall > now) {
-    double frac = g_fmb_typed ? 0.45 : 0.15;
-    double cap = g_fmb_typed ? 5.0 : 1.0;
-    double slice = (saved_wall - now) * frac;
-    if (slice > cap) {
-      slice = cap;
-    }
-    g_cli_fe_deadline = now + slice;
-  }
-  FmbMsNode seen[FMB_MS_MAX_Q];
-  u8 done[FMB_MS_MAX_Q];
-  u32 nseen = 0u;
-  memset(done, 0, sizeof done);
-  // Seed with (1, 1, ..., 1) already tried or cheap neighbors with one sort = 2.
-  {
-    FmbMsNode init;
-    memset(&init, 0, sizeof init);
-    for (u32 sr = 0u; sr < nsorts; sr++) {
-      init.sz[sr] = 1u;
-    }
-    init.cost = 1.0;
-    seen[nseen++] = init;
-  }
-  u32 **mtab = (u32 **)calloc(g_fmb.nsym, sizeof(u32 *));
-  int claimed = 0;
-  u32 max_iter = (deep || g_fmb_typed) ? 256u : 32u;
-  double max_el = (deep || g_fmb_typed) ? 12000000.0 : 1500000.0;
-  double max_ec = (deep || g_fmb_typed) ? 1000000.0 : 120000.0;
-  for (u32 iter = 0u; iter < max_iter && !claimed && !fmb_poll(NULL) && mtab != NULL; iter++) {
-    u32 best_i = FMB_MS_MAX_Q;
-    for (u32 i = 0u; i < nseen; i++) {
-      if (!done[i] && (best_i == FMB_MS_MAX_Q || seen[i].cost < seen[best_i].cost)) {
-        best_i = i;
-      }
-    }
-    if (best_i == FMB_MS_MAX_Q) {
+    if (m == i) {
       break;
     }
-    done[best_i] = 1u;
-    const u8 *sz = seen[best_i].sz;
-    u32 max_sz = 1u;
-    for (u32 sr = 0u; sr < nsorts; sr++) {
-      if (sz[sr] > max_sz) {
-        max_sz = sz[sr];
-      }
-    }
-    // Enqueue single-step neighbors (keeping non-monotonic sorts at max_sz).
-    for (u32 sr = 0u; sr < nsorts && nseen < FMB_MS_MAX_Q; sr++) {
-      if (sz[sr] >= FMB_MS_MAX_SIZE) {
-        continue;
-      }
-      u8 next[FMB_MS_MAX_SORTS];
-      memcpy(next, sz, sizeof next);
-      next[sr]++;
-      u32 nmax = (next[sr] > max_sz) ? next[sr] : max_sz;
-      for (u32 j = 0u; j < nsorts; j++) {
-        if (nonmono[j] && next[j] < nmax) {
-          next[j] = (u8)nmax;
-        }
-      }
-      int dup = 0;
-      for (u32 i = 0u; i < nseen; i++) {
-        if (memcmp(seen[i].sz, next, nsorts) == 0) {
-          dup = 1;
-          break;
-        }
-      }
-      if (dup) {
-        continue;
-      }
-      double el = 0.0, ec = 0.0;
-      for (u32 i = 0u; i < g_fmb.nsym; i++) {
-        const FmbSym *s = &g_fmb.sym[i];
-        double nt = 1.0;
-        for (u32 k = 0u; k < s->arity; k++) {
-          nt *= (double)next[slot_sort[sym_off[i] + k]];
-        }
-        u32 rv = s->pred ? 1u : next[slot_sort[sym_off[i] + s->arity]];
-        ec += nt * (double)rv;
-      }
-      for (u32 ci = 0u; ci < g_fmb.ncl; ci++) {
-        const u32 *w = g_fmb.cl + g_fmb.cl_off[ci];
-        const u8 *vs = cl_vsort + (size_t)ci * FMB_MAX_CLAUSE_VARS;
-        double inst = 1.0;
-        for (u32 v = 0u; v < w[0]; v++) {
-          inst *= (double)next[vs[v]];
-        }
-        el += inst * (double)w[1];
-      }
-      if (el <= max_el && ec <= max_ec) {
-        FmbMsNode nd;
-        memcpy(nd.sz, next, sizeof next);
-        nd.cost = el + 4.0 * ec;
-        seen[nseen++] = nd;
-      }
-    }
-    // Skip uniform tuples (single-sorted fmb_loop handles those incrementally).
-    int uniform = 1;
-    for (u32 sr = 1u; sr < nsorts; sr++) {
-      if (sz[sr] != sz[0]) {
-        uniform = 0;
-        break;
-      }
-    }
-    if (uniform) {
+    FmbMsQ t = ms->q[i];
+    ms->q[i] = ms->q[m];
+    ms->q[m] = t;
+    i = m;
+  }
+  return top;
+}
+
+// Queue the vectors one larger in each sort of core (the sorts that are not
+// monotonic grow together); 0 when memory runs out.
+static int fmb_ms_grow(FmbMs *ms, const u8 *sz, const u64 *core) {
+  u8 next[FMB_MS_MAX_SORTS];
+  int nm_done = 0;
+  for (u32 s = 0; s < ms->nsorts; s++) {
+    if (!((core[s >> 6] >> (s & 63u)) & 1u) || ms->fixed[s] || sz[s] >= ms->cap[s]) {
       continue;
     }
-    Cdcl *msat = cdcl_new();
-    if (msat == NULL) {
+    if (!ms->mono[s]) {
+      if (nm_done) {
+        continue;
+      }
+      nm_done = 1;
+    }
+    memcpy(next, sz, ms->nsorts);
+    next[s]++;
+    fmb_ms_normalize(ms, next);
+    if (!fmb_ms_push(ms, next)) {
+      return 0;
+    }
+  }
+  return 1;
+}
+
+// Sorts, monotonicity, bounds and the fixed sorts, and the first vector
+// queued; 0 when the clauses offer nothing the single-sorted search lacks
+// (one open sort and nothing fixed) or a limit is passed.
+static int fmb_ms_init(void) {
+  fmb_ms_free();
+  if (g_fmb.nsym == 0u || g_fmb.ncl == 0u || g_fmb.peq_free) {
+    return 0;
+  }
+  FmbMs *ms = (FmbMs *)calloc(1u, sizeof(FmbMs));
+  if (ms == NULL) {
+    return 0;
+  }
+  g_fmb_ms = ms;
+  ms->sym_off = (u32 *)malloc((size_t)(g_fmb.nsym + 1u) * sizeof(u32));
+  ms->cl_voff = (u64 *)malloc((size_t)(g_fmb.ncl + 1u) * sizeof(u64));
+  if (ms->sym_off == NULL || ms->cl_voff == NULL) {
+    return 0;
+  }
+  u64 nslots = 0u;
+  for (u32 i = 0; i < g_fmb.nsym; i++) {
+    ms->sym_off[i] = (u32)nslots;
+    nslots += g_fmb.sym[i].arity + (g_fmb.sym[i].pred ? 0u : 1u);
+  }
+  ms->sym_off[g_fmb.nsym] = (u32)nslots;
+  u64 nvt = 0u;
+  for (u32 ci = 0; ci < g_fmb.ncl; ci++) {
+    ms->cl_voff[ci] = nvt;
+    nvt += g_fmb.cl[g_fmb.cl_off[ci]];
+  }
+  ms->cl_voff[g_fmb.ncl] = nvt;
+  if (nslots == 0u || nslots + nvt >= 0x7FFFFFFFu) {
+    return 0;
+  }
+  u32 nn = (u32)(nslots + nvt);
+  u32 *uf = (u32 *)malloc((size_t)nn * sizeof(u32));
+  u16 *root_sort = (u16 *)malloc((size_t)nn * sizeof(u16));
+  ms->slot_sort = (u16 *)malloc((size_t)nslots * sizeof(u16));
+  ms->var_sort = (u16 *)malloc((size_t)(nvt + 1u) * sizeof(u16));
+  if (uf == NULL || root_sort == NULL || ms->slot_sort == NULL || ms->var_sort == NULL) {
+    free(uf);
+    free(root_sort);
+    return 0;
+  }
+  for (u32 i = 0; i < nn; i++) {
+    uf[i] = i;
+    root_sort[i] = 0xFFFFu;
+  }
+  for (u32 ci = 0; ci < g_fmb.ncl; ci++) {
+    const u32 *w = g_fmb.cl + g_fmb.cl_off[ci];
+    u32 base = (u32)(nslots + ms->cl_voff[ci]);
+    u32 p = 2u;
+    for (u32 i = 0; i < w[1]; i++) {
+      u32 kind = w[p] & 0xFFu, si = w[p + 1u];
+      const u32 *a = w + p + 2u;
+      switch (kind) {
+        case FMB_K_PRED:
+        case FMB_K_FUN: {
+          u32 na = g_fmb.sym[si].arity + (kind == FMB_K_FUN ? 1u : 0u);
+          for (u32 k = 0; k < na; k++) {
+            fmb_uf_union(uf, base + a[k], ms->sym_off[si] + k);
+          }
+          p += 2u + na;
+          break;
+        }
+        case FMB_K_EQ:
+          fmb_uf_union(uf, base + a[0], base + a[1]);
+          p += 4u;
+          break;
+        default:
+          p += 2u;
+          break;
+      }
+    }
+  }
+  u32 ns = 0u, free_sort = 0xFFFFFFFFu;
+  int ok = 1;
+  for (u32 i = 0; i < nn && ok; i++) {
+    u32 r = fmb_uf_find(uf, i);
+    if (root_sort[r] == 0xFFFFu) {
+      if (i >= nslots && free_sort != 0xFFFFFFFFu) {
+        root_sort[r] = (u16)free_sort;
+      } else if (ns >= FMB_MS_MAX_SORTS) {
+        ok = 0;
+        break;
+      } else {
+        if (i >= nslots) {
+          free_sort = ns;
+        }
+        root_sort[r] = (u16)ns++;
+      }
+    }
+    if (i < nslots) {
+      ms->slot_sort[i] = root_sort[r];
+    } else {
+      ms->var_sort[i - nslots] = root_sort[r];
+    }
+  }
+  free(uf);
+  free(root_sort);
+  if (!ok) {
+    return 0;
+  }
+  ms->nsorts = ns;
+  u8 strong[FMB_MS_MAX_SORTS], has_fun[FMB_MS_MAX_SORTS];
+  u32 nconst[FMB_MS_MAX_SORTS];
+  for (u32 s = 0; s < ns; s++) {
+    ms->mono[s] = 1u;
+    strong[s] = 1u;
+    has_fun[s] = 0u;
+    nconst[s] = 0u;
+  }
+  for (u32 i = 0; i < g_fmb.npeq; i++) {
+    u32 pos = g_fmb.peq[2u * i + 1u];
+    u32 s = ms->slot_sort[ms->sym_off[g_fmb.peq[2u * i]] + (pos & 0x7FFFFFFFu)];
+    strong[s] = 0u;
+    if (pos >> 31) {
+      ms->mono[s] = 0u;
+    }
+  }
+  if (free_sort != 0xFFFFFFFFu) {
+    strong[free_sort] = 0u;
+  }
+  for (u32 i = 0; i < g_fmb.nsym; i++) {
+    const FmbSym *sy = &g_fmb.sym[i];
+    if (sy->pred) {
+      continue;
+    }
+    u32 s = ms->slot_sort[ms->sym_off[i] + sy->arity];
+    if (sy->arity == 0u) {
+      nconst[s]++;
+    } else {
+      has_fun[s] = 1u;
+    }
+  }
+  u32 bound[FMB_MS_MAX_SORTS];
+  for (u32 s = 0; s < ns; s++) {
+    ms->any_nonmono |= (u8)!ms->mono[s];
+    bound[s] = (has_fun[s] || s == free_sort) ? 0u : (nconst[s] > 0u ? nconst[s] : 1u);
+    ms->cap[s] = (bound[s] > 0u && ms->mono[s] && bound[s] < FMB_MS_MAX_SIZE) ? bound[s] : FMB_MS_MAX_SIZE;
+  }
+  // Fix the strongly monotonic bounded sorts, smallest first, while the
+  // vector with them fixed and every other sort at 1 costs no more than a
+  // quarter of the budget.
+  u8 sz[FMB_MS_MAX_SORTS];
+  for (u32 s = 0; s < ns; s++) {
+    sz[s] = 1u;
+  }
+  for (;;) {
+    u32 best = 0xFFFFFFFFu;
+    for (u32 s = 0; s < ns; s++) {
+      if (!ms->fixed[s] && strong[s] && ms->mono[s] && bound[s] > 1u && bound[s] <= FMB_MS_MAX_SIZE &&
+          (best == 0xFFFFFFFFu || bound[s] < bound[best])) {
+        best = s;
+      }
+    }
+    if (best == 0xFFFFFFFFu) {
       break;
     }
-    msat->poll = fmb_poll;
-    msat->mem_limit = (u64)100u << 20;
-    int ok = cdcl_grow((void **)&g_fmb_buf, &g_fmb_buf_cap, FMB_MAX_CLAUSE_LITS * 4u + 16u, sizeof(CdclLit));
-    for (u32 i = 0u; i < g_fmb.nsym; i++) {
-      mtab[i] = NULL;
+    strong[best] = 0u;
+    u8 trial[FMB_MS_MAX_SORTS];
+    memcpy(trial, sz, ns);
+    trial[best] = (u8)bound[best];
+    fmb_ms_normalize(ms, trial);
+    double el = 0.0, ec = 0.0;
+    fmb_ms_cost(ms, trial, &el, &ec);
+    if (el > 0.25 * FMB_MS_LIT_BUDGET || ec > 0.25 * FMB_MS_CELL_BUDGET) {
+      continue;
     }
-    for (u32 i = 0u; i < g_fmb.nsym && ok; i++) {
-      const FmbSym *s = &g_fmb.sym[i];
-      u32 ntup = 1u;
-      for (u32 k = 0u; k < s->arity; k++) {
-        ntup *= sz[slot_sort[sym_off[i] + k]];
-      }
-      u32 vals = s->pred ? 1u : sz[slot_sort[sym_off[i] + s->arity]];
-      mtab[i] = (u32 *)malloc(((size_t)ntup * vals + 1u) * sizeof(u32));
-      if (mtab[i] == NULL) {
+    ms->fixed[best] = 1u;
+    memcpy(sz, trial, ns);
+  }
+  u32 open = 0u, fixed_big = 0u;
+  for (u32 s = 0; s < ns; s++) {
+    open += (u32)(!ms->fixed[s] && ms->mono[s] && ms->cap[s] > 1u);
+    fixed_big += (u32)(ms->fixed[s] && bound[s] > 1u);
+  }
+  open += (u32)ms->any_nonmono;
+  if (open < 2u && fixed_big == 0u) {
+    return 0;
+  }
+  ms->budget = FMB_MS_CONFLICTS;
+  fmb_ms_normalize(ms, sz);
+  return fmb_ms_push(ms, sz);
+}
+
+// Ground the flat clauses at size vector sz into a fresh solver: cells,
+// functionality, totality and constant symmetry, the last two guarded by
+// the sort's assumption mark[s] (CDCL_NONE for a fixed sort).  NULL when
+// memory or the wall stops it; base[i] is the first cell of symbol i.
+static Cdcl *fmb_ms_ground(const FmbMs *ms, const u8 *sz, u32 *base, CdclLit *mark) {
+  Cdcl *s = cdcl_new();
+  if (s == NULL) {
+    return NULL;
+  }
+  s->poll = fmb_poll;
+  s->mem_limit = (u64)1 << 30;
+  int ok = cdcl_grow((void **)&g_fmb_buf, &g_fmb_buf_cap,
+                     (u64)FMB_MAX_CLAUSE_LITS * 4u + 16u + FMB_MS_MAX_SIZE + FMB_MS_CANON_MAX, sizeof(CdclLit));
+  for (u32 t = 0; t < ms->nsorts && ok; t++) {
+    mark[t] = CDCL_NONE;
+    if (!ms->fixed[t]) {
+      u32 v = cdcl_new_var(s);
+      ok = (v != CDCL_NONE);
+      mark[t] = cdcl_lit(v, 0);
+    }
+  }
+  for (u32 i = 0; i < g_fmb.nsym && ok; i++) {
+    const FmbSym *sy = &g_fmb.sym[i];
+    double nt = 1.0;
+    for (u32 k = 0; k < sy->arity; k++) {
+      nt *= (double)sz[ms->slot_sort[ms->sym_off[i] + k]];
+    }
+    u64 ncell = (u64)nt * (sy->pred ? 1u : sz[ms->slot_sort[ms->sym_off[i] + sy->arity]]);
+    base[i] = s->nvars;
+    for (u64 j = 0; j < ncell && ok; j++) {
+      ok = (cdcl_new_var(s) == base[i] + (u32)j);
+    }
+  }
+  u64 tick = 0u;
+  u32 e[FMB_MAX_CLAUSE_VARS];
+  for (u32 ci = 0; ci < g_fmb.ncl && ok && s->ok; ci++) {
+    const u32 *w = g_fmb.cl + g_fmb.cl_off[ci];
+    u32 nv = w[0], nl = w[1];
+    const u16 *vs = ms->var_sort + ms->cl_voff[ci];
+    memset(e, 0, nv * sizeof(u32));
+    for (;;) {
+      if ((++tick & 0xFFFFu) == 0u && fmb_poll(NULL)) {
         ok = 0;
         break;
       }
-      for (size_t j = 0u; j < (size_t)ntup * vals; j++) {
-        u32 v = cdcl_new_var(msat);
-        if (v == CDCL_NONE) {
-          ok = 0;
-          break;
+      u32 m = 0u, p = 2u;
+      int sat = 0;
+      for (u32 i = 0; i < nl; i++) {
+        u32 kind = w[p] & 0xFFu, neg = (w[p] >> 8) & 1u, si = w[p + 1u];
+        const u32 *a = w + p + 2u;
+        switch (kind) {
+          case FMB_K_PRED:
+          case FMB_K_FUN: {
+            const FmbSym *sy = &g_fmb.sym[si];
+            u32 ix = 0u;
+            for (u32 k = 0; k < sy->arity; k++) {
+              ix = ix * sz[ms->slot_sort[ms->sym_off[si] + k]] + e[a[k]];
+            }
+            if (kind == FMB_K_FUN) {
+              ix = ix * sz[ms->slot_sort[ms->sym_off[si] + sy->arity]] + e[a[sy->arity]];
+              p += 3u + sy->arity;
+            } else {
+              p += 2u + sy->arity;
+            }
+            g_fmb_buf[m++] = cdcl_lit(base[si] + ix, (int)neg);
+            break;
+          }
+          case FMB_K_EQ:
+            sat |= ((e[a[0]] == e[a[1]]) != (neg != 0u));
+            p += 4u;
+            break;
+          default:
+            p += 2u;
+            break;
         }
-        mtab[i][j] = v;
       }
-    }
-    // Ground clauses over mixed-radix sort sizes.
-    u64 tick = 0u;
-    for (u32 ci = 0u; ci < g_fmb.ncl && ok && msat->ok; ci++) {
-      const u32 *w = g_fmb.cl + g_fmb.cl_off[ci];
-      u32 nv = w[0], nl = w[1];
-      const u8 *vs = cl_vsort + (size_t)ci * FMB_MAX_CLAUSE_VARS;
-      u32 e[FMB_MAX_CLAUSE_VARS];
-      memset(e, 0, nv * sizeof(u32));
-      for (;;) {
-        if ((++tick & 0xFFFFu) == 0u && fmb_poll(NULL)) {
-          ok = 0;
-          break;
-        }
-        u32 m = 0u, p = 2u;
-        int sat = 0;
-        for (u32 i = 0u; i < nl; i++) {
-          u32 kind = w[p] & 0xFFu, neg = (w[p] >> 8) & 1u;
-          u32 si = w[p + 1u];
-          const FmbSym *s = &g_fmb.sym[si];
-          const u32 *a = w + p + 2u;
-          switch (kind) {
-            case FMB_K_PRED: {
-              u32 ix = 0u;
-              for (u32 k = 0u; k < s->arity; k++) {
-                ix = ix * sz[slot_sort[sym_off[si] + k]] + e[a[k]];
-              }
-              g_fmb_buf[m++] = cdcl_lit(mtab[si][ix], (int)neg);
-              p += 2u + s->arity;
-              break;
-            }
-            case FMB_K_FUN: {
-              u32 ix = 0u;
-              for (u32 k = 0u; k < s->arity; k++) {
-                ix = ix * sz[slot_sort[sym_off[si] + k]] + e[a[k]];
-              }
-              u32 rsz = sz[slot_sort[sym_off[si] + s->arity]];
-              g_fmb_buf[m++] = cdcl_lit(mtab[si][(size_t)ix * rsz + e[a[s->arity]]], (int)neg);
-              p += 3u + s->arity;
-              break;
-            }
-            case FMB_K_EQ: {
-              if ((e[a[0]] == e[a[1]]) != (neg != 0u)) {
-                sat = 1;
-              }
-              p += 4u;
-              break;
-            }
-            default:
-              p += 2u;
-              break;
-          }
-        }
-        if (!sat) {
-          cdcl_add_clause(msat, g_fmb_buf, m);
-          if (msat->oom) {
-            ok = 0;
-            break;
-          }
-        }
-        if (!msat->ok) {
-          break;
-        }
-        int end = 1;
-        for (u32 k = nv; k-- > 0;) {
-          if (++e[k] < sz[vs[k]]) {
-            end = 0;
-            break;
-          }
-          e[k] = 0u;
-        }
-        if (end) {
+      if (!sat) {
+        cdcl_add_clause(s, g_fmb_buf, m);
+        if (s->oom || !s->ok) {
           break;
         }
       }
+      int end = 1;
+      for (u32 k = nv; k-- > 0;) {
+        if (++e[k] < sz[vs[k]]) {
+          end = 0;
+          break;
+        }
+        e[k] = 0u;
+      }
+      if (end) {
+        break;
+      }
     }
-    // Functionality, totality, and per-sort constant symmetry breaking.
-    u32 nconst[FMB_MS_MAX_SORTS];
-    memset(nconst, 0, sizeof nconst);
-    for (u32 i = 0u; i < g_fmb.nsym && ok && msat->ok; i++) {
-      const FmbSym *s = &g_fmb.sym[i];
-      if (s->pred) {
+  }
+  u32 nconst[FMB_MS_MAX_SORTS];
+  memset(nconst, 0, sizeof nconst);
+  u32 *cst = (u32 *)malloc((size_t)ms->nsorts * FMB_MS_CANON_MAX * sizeof(u32));
+  ok = ok && (cst != NULL);
+  for (u32 i = 0; i < g_fmb.nsym && ok && s->ok && !s->oom; i++) {
+    const FmbSym *sy = &g_fmb.sym[i];
+    if (sy->pred) {
+      continue;
+    }
+    u32 ntup = 1u;
+    for (u32 k = 0; k < sy->arity; k++) {
+      ntup *= sz[ms->slot_sort[ms->sym_off[i] + k]];
+    }
+    u32 rs = ms->slot_sort[ms->sym_off[i] + sy->arity], rv = sz[rs];
+    for (u32 t = 0; t < ntup && s->ok && !s->oom; t++) {
+      u32 c0 = base[i] + t * rv;
+      for (u32 d2 = 1u; d2 < rv; d2++) {
+        for (u32 d1 = 0; d1 < d2; d1++) {
+          CdclLit b[2] = {cdcl_lit(c0 + d1, 1), cdcl_lit(c0 + d2, 1)};
+          cdcl_add_clause(s, b, 2u);
+        }
+      }
+      u32 m = 0u;
+      if (mark[rs] != CDCL_NONE) {
+        g_fmb_buf[m++] = mark[rs] ^ 1u;
+      }
+      for (u32 d = 0; d < rv; d++) {
+        g_fmb_buf[m++] = cdcl_lit(c0 + d, 0);
+      }
+      cdcl_add_clause(s, g_fmb_buf, m);
+    }
+    if (sy->arity != 0u) {
+      continue;
+    }
+    // The k-th constant of a sort takes an element no larger than k, and
+    // (for the first FMB_MS_CANON_MAX) element d > 0 only when an earlier
+    // constant takes d - 1; a fixed sort's k-th constant is element k.
+    u32 k = nconst[rs]++;
+    if (k < FMB_MS_CANON_MAX) {
+      cst[rs * FMB_MS_CANON_MAX + k] = i;
+    }
+    for (u32 d = 0; d < rv && s->ok; d++) {
+      if (ms->fixed[rs]) {
+        CdclLit u = cdcl_lit(base[i] + d, d != k);
+        cdcl_add_clause(s, &u, 1u);
         continue;
       }
-      u32 ntup = 1u;
-      for (u32 k = 0u; k < s->arity; k++) {
-        ntup *= sz[slot_sort[sym_off[i] + k]];
-      }
-      u32 rsr = slot_sort[sym_off[i] + s->arity];
-      u32 rsz = sz[rsr];
-      for (u32 t = 0u; t < ntup && ok && msat->ok; t++) {
-        const u32 *cell = mtab[i] + (size_t)t * rsz;
-        for (u32 d2 = 1u; d2 < rsz; d2++) {
-          for (u32 d1 = 0u; d1 < d2; d1++) {
-            CdclLit b[2] = { cdcl_lit(cell[d1], 1), cdcl_lit(cell[d2], 1) };
-            cdcl_add_clause(msat, b, 2u);
-          }
+      u32 m = 0u;
+      g_fmb_buf[m++] = mark[rs] ^ 1u;
+      g_fmb_buf[m++] = cdcl_lit(base[i] + d, 1);
+      if (d > k) {
+        cdcl_add_clause(s, g_fmb_buf, m);
+      } else if (d > 0u && k < FMB_MS_CANON_MAX) {
+        for (u32 j = 0; j < k; j++) {
+          g_fmb_buf[m++] = cdcl_lit(base[cst[rs * FMB_MS_CANON_MAX + j]] + d - 1u, 0);
         }
-        for (u32 d = 0u; d < rsz; d++) {
-          g_fmb_buf[d] = cdcl_lit(cell[d], 0);
-        }
-        cdcl_add_clause(msat, g_fmb_buf, rsz);
-        if (msat->oom) {
-          ok = 0;
-        }
-      }
-      if (s->arity == 0u && ok && msat->ok) {
-        u32 ci = nconst[rsr]++;
-        for (u32 d = ci + 1u; d < rsz; d++) {
-          CdclLit u = cdcl_lit(mtab[i][d], 1);
-          cdcl_add_clause(msat, &u, 1u);
-        }
+        cdcl_add_clause(s, g_fmb_buf, m);
       }
     }
-    int r = (ok && msat->ok) ? cdcl_solve(msat, NULL, 0u, 0u) : 0;
-    if (r == 1) {
-      // Expand multi-sorted model to single domain of size max_sz by cloning
-      // the last element of each monotonic sort, then verify via fmb_claim_tables.
-      u32 max_ar = 0u;
-      for (u32 i = 0u; i < g_fmb.nsym; i++) {
-        if (g_fmb.sym[i].arity > max_ar) {
-          max_ar = g_fmb.sym[i].arity;
-        }
+  }
+  free(cst);
+  if (!ok || s->oom) {
+    cdcl_free(s);
+    return NULL;
+  }
+  return s;
+}
+
+// Spread the model of solver s at sz over one domain of the largest size N,
+// a smaller sort's elements past its size reading as its last, and check
+// it; 1 when claimed.
+static int fmb_ms_claim(const FmbMs *ms, const u8 *sz, const Cdcl *s, const u32 *base, const char *text) {
+  u32 n = 1u;
+  for (u32 t = 0; t < ms->nsorts; t++) {
+    n = (sz[t] > n) ? sz[t] : n;
+  }
+  double total = 0.0;
+  for (u32 i = 0; i < g_fmb.nsym; i++) {
+    if (!g_fmb.sym[i].split) {
+      total += fmb_pow((double)n, g_fmb.sym[i].arity);
+    }
+  }
+  if (total > FMB_MS_EXPAND_MAX) {
+    return 0;
+  }
+  int ok = 1;
+  for (u32 i = 0; i < g_fmb.nsym && ok; i++) {
+    FmbSym *sy = &g_fmb.sym[i];
+    free(sy->val);
+    sy->val = NULL;
+    if (sy->split) {
+      continue;
+    }
+    u32 ntup = (u32)fmb_pow((double)n, sy->arity);
+    sy->val = (u32 *)calloc((size_t)ntup + 1u, sizeof(u32));
+    if (sy->val == NULL) {
+      ok = 0;
+      break;
+    }
+    u32 e[FMB_MAX_ARITY];
+    memset(e, 0, sizeof e);
+    u32 rv = sy->pred ? 1u : sz[ms->slot_sort[ms->sym_off[i] + sy->arity]];
+    for (u32 t = 0; t < ntup; t++) {
+      u32 ix = 0u;
+      for (u32 k = 0; k < sy->arity; k++) {
+        u32 as = sz[ms->slot_sort[ms->sym_off[i] + k]];
+        ix = ix * as + ((e[k] < as) ? e[k] : as - 1u);
       }
-      if (fmb_pow((double)max_sz, max_ar) <= 200000.0) {
-        int vok = 1;
-        for (u32 i = 0u; i < g_fmb.nsym && vok; i++) {
-          FmbSym *s = &g_fmb.sym[i];
-          u32 ntup = (u32)fmb_pow((double)max_sz, s->arity);
-          free(s->val);
-          s->val = (u32 *)calloc((size_t)ntup + 1u, sizeof(u32));
-          if (s->val == NULL) {
-            vok = 0;
+      if (sy->pred) {
+        sy->val[t] = (s->model[base[i] + ix] == 1) ? 1u : 0u;
+        if (g_fmb_corrupt) {
+          sy->val[t] = !sy->val[t];
+        }
+      } else {
+        for (u32 d = 0; d < rv; d++) {
+          if (s->model[base[i] + ix * rv + d] == 1) {
+            sy->val[t] = d;
             break;
           }
-          u32 e[FMB_MAX_ARITY];
-          memset(e, 0, sizeof e);
-          u32 rsz = s->pred ? 1u : sz[slot_sort[sym_off[i] + s->arity]];
-          for (u32 t = 0u; t < ntup; t++) {
-            u32 mix = 0u;
-            for (u32 k = 0u; k < s->arity; k++) {
-              u32 asz = sz[slot_sort[sym_off[i] + k]];
-              u32 clamped = (e[k] < asz) ? e[k] : (asz - 1u);
-              mix = mix * asz + clamped;
-            }
-            if (s->pred) {
-              s->val[t] = (msat->model[mtab[i][mix]] == 1) ? 1u : 0u;
-            } else {
-              for (u32 d = 0u; d < rsz; d++) {
-                if (msat->model[mtab[i][(size_t)mix * rsz + d]] == 1) {
-                  s->val[t] = d;
-                  break;
-                }
-              }
-            }
-            for (u32 k = s->arity; k-- > 0;) {
-              if (++e[k] < max_sz) {
-                break;
-              }
-              e[k] = 0u;
-            }
-          }
-        }
-        if (vok) {
-          fmb_claim_tables(text, max_sz);
-          claimed = g_fmb_claimed;
-        }
-        if (!claimed) {
-          for (u32 i = 0u; i < g_fmb.nsym; i++) {
-            free(g_fmb.sym[i].val);
-            g_fmb.sym[i].val = NULL;
-          }
         }
       }
+      for (u32 k = sy->arity; k-- > 0;) {
+        if (++e[k] < n) {
+          break;
+        }
+        e[k] = 0u;
+      }
     }
-    for (u32 i = 0u; i < g_fmb.nsym; i++) {
-      free(mtab[i]);
-    }
-    cdcl_free(msat);
   }
-  free(mtab);
-  free(cl_vsort);
-  free(slot_sort);
-  free(sym_off);
+  if (ok) {
+    fmb_claim_tables(text, n);
+  }
+  if (!g_fmb_claimed) {
+    for (u32 i = 0; i < g_fmb.nsym; i++) {
+      free(g_fmb.sym[i].val);
+      g_fmb.sym[i].val = NULL;
+    }
+  }
+  return g_fmb_claimed;
+}
+
+// The sorts of an unsatisfiable solve's failed assumptions.
+static void fmb_ms_core(const FmbMs *ms, const Cdcl *s, const CdclLit *mark, u64 *core) {
+  for (u32 j = 0; j < s->final_n; j++) {
+    for (u32 t = 0; t < ms->nsorts; t++) {
+      if (mark[t] != CDCL_NONE && cdcl_var(mark[t]) == cdcl_var(s->final[j])) {
+        core[t >> 6] |= 1ull << (t & 63u);
+      }
+    }
+  }
+}
+
+// Put vector ix back at the head of the queue, its solve cut by the wall.
+static void fmb_ms_requeue(FmbMs *ms, u32 ix) {
+  u32 i = ms->nq++;
+  ms->q[i].ix = ix;
+  ms->q[i].cost = -1.0;
+  while (i > 0u) {
+    FmbMsQ t = ms->q[i];
+    ms->q[i] = ms->q[(i - 1u) / 2u];
+    ms->q[(i - 1u) / 2u] = t;
+    i = (i - 1u) / 2u;
+  }
+}
+
+// Search the size vectors, cheapest first, until a model is claimed, the
+// space is spent or the wall passes; the search state stays for a later
+// call.  An early call (deep 0, the single-sorted loop past size 2) takes a
+// share of the remaining wall: half when a sort is fixed, else 15% (45%
+// for typed input), at most 1 s (5 s typed, 8 s with a fixed sort).
+static int fmb_try_multisorted(const char *text, int deep) {
+  if (!g_fmb.ms_tried) {
+    g_fmb.ms_tried = 1u;
+    if (!fmb_ms_init()) {
+      fmb_ms_free();
+      return 0;
+    }
+  }
+  FmbMs *ms = g_fmb_ms;
+  if (ms == NULL || ms->done) {
+    return 0;
+  }
+  double saved_wall = g_cli_fe_deadline;
+  double now = cli_wall_now();
+  if (!deep && saved_wall > 0.0 && saved_wall > now) {
+    int fixed = 0;
+    for (u32 t = 0; t < ms->nsorts; t++) {
+      fixed |= ms->fixed[t];
+    }
+    double frac = fixed ? 0.5 : (g_fmb_typed ? 0.45 : 0.15);
+    double cap = fixed ? 8.0 : (g_fmb_typed ? 5.0 : 1.0);
+    double slice = (saved_wall - now) * frac;
+    g_cli_fe_deadline = now + ((slice > cap) ? cap : slice);
+  }
+  u32 *base = (u32 *)malloc((size_t)g_fmb.nsym * sizeof(u32));
+  CdclLit mark[FMB_MS_MAX_SORTS];
+  u8 sz[FMB_MS_MAX_SORTS];
+  int claimed = 0;
+  while (base != NULL && !claimed && ms->nq > 0u && !fmb_poll(NULL)) {
+    u32 ix = fmb_ms_pop(ms);
+    memcpy(sz, ms->seen + (size_t)ix * ms->nsorts, ms->nsorts);
+    if (fmb_ms_excluded(ms, sz)) {
+      continue;
+    }
+    Cdcl *s = fmb_ms_ground(ms, sz, base, mark);
+    if (s == NULL) {
+      if (g_fmb.stopped) {
+        fmb_ms_requeue(ms, ix);
+      }
+      break;
+    }
+    CdclLit as[FMB_MS_MAX_SORTS];
+    u32 na = 0u;
+    for (u32 t = 0; t < ms->nsorts; t++) {
+      if (mark[t] != CDCL_NONE) {
+        as[na++] = mark[t];
+      }
+    }
+    int r = s->ok ? cdcl_solve(s, as, na, ms->budget) : 0;
+    u64 core[4] = {0u, 0u, 0u, 0u};
+    if (r == 1) {
+      claimed = fmb_ms_claim(ms, sz, s, base, text);
+      if (!claimed) {
+        ms->done = 1u;
+      }
+    } else if (r == 0) {
+      fmb_ms_core(ms, s, mark, core);
+      if (ms->nng < FMB_MS_NOGOODS &&
+          cdcl_grow((void **)&ms->ng, &ms->ng_cap, (u64)ms->nng + 1u, sizeof(FmbMsNogood))) {
+        ms->ng[ms->nng].ix = ix;
+        memcpy(ms->ng[ms->nng].core, core, sizeof core);
+        ms->nng++;
+      }
+      if (!fmb_ms_grow(ms, sz, core)) {
+        ms->done = 1u;
+      }
+    } else if (!g_fmb.stopped && !s->oom) {
+      for (u32 t = 0; t < ms->nsorts; t++) {
+        core[t >> 6] |= 1ull << (t & 63u);
+      }
+      ms->budget *= 2u;
+      if (!fmb_ms_grow(ms, sz, core)) {
+        ms->done = 1u;
+      }
+    } else if (g_fmb.stopped) {
+      fmb_ms_requeue(ms, ix);
+    }
+    cdcl_free(s);
+  }
+  if (ms->nq == 0u) {
+    ms->done = 1u;
+  }
+  free(base);
   g_cli_fe_deadline = saved_wall;
-  g_fmb.stopped = 0;
+  if (!claimed && !cli_fe_late()) {
+    g_fmb.stopped = 0;
+  }
   return claimed;
+}
+
+// The multi-sorted search fixed a sort at its constant count and has
+// vectors left: a portfolio gives it a second slice at once.
+static int fmb_ms_promising(void) {
+  if (g_fmb_ms == NULL || g_fmb_ms->done) {
+    return 0;
+  }
+  for (u32 t = 0; t < g_fmb_ms->nsorts; t++) {
+    if (g_fmb_ms->fixed[t]) {
+      return 1;
+    }
+  }
+  return 0;
 }
 
 static int fmb_loop(const char *text, u32 n, int resuming_solve, CdclLit act, int keep_on_wall) {
   const char *why = NULL;
   int can_resume = 0;
-  while (why == NULL) {
+  // A resumed slice shares with a promising multi-sorted search first.
+  int ms_claimed = g_fmb.ms_tried && fmb_ms_promising() && !fmb_poll(NULL) && fmb_try_multisorted(text, 0);
+  while (why == NULL && !ms_claimed) {
     if (!resuming_solve) {
       n++;
       double el = 0.0, ec = 0.0;
@@ -3200,7 +3568,6 @@ static int fmb_loop(const char *text, u32 n, int resuming_solve, CdclLit act, in
     CdclLit off = act ^ 1u;
     cdcl_add_clause(g_fmb.sat, &off, 1u);
     if (n == 2u && !g_fmb.ms_tried && !fmb_poll(NULL)) {
-      g_fmb.ms_tried = 1u;
       if (fmb_try_multisorted(text, 0)) {
         break;
       }
