@@ -170,7 +170,10 @@ Each stage stands on its own and is useful before the next starts.
    fragment with its exact denotation, and an export from THVMLink (both
    sides are Wolfram Language expressions). Theorem shape: for every input,
    kernel K's output equals the tensor program's denotation. Proof: replay of
-   the rule certificate from stage 1.
+   the rule certificate from stage 1. The index part is done
+   ([certificate_replay.md](certificate_replay.md)): the simplifier records
+   its rewrites on real kernels and TypeTheory proves every step; loads,
+   stores and reductions are next.
 3. **Rounding.** New libraries after the pattern of `MachineReals.wl` for the
    formats kernels use: BF16, FP16, FP8 (E4M3, E5M2) and NVFP4 (E2M1 values
    with E4M3 block scales). These formats are small (FP8 has 256 values, E2M1
@@ -254,7 +257,9 @@ missing rules from completion). It exercises exactly what the ATP does best
 and needs no GPU. If it finds wrong or missing rules, it pays for itself in
 the compiler before any performance theorem exists. The per-rule status and
 a termination certificate for all but the value-dependent rules are done:
-[verified_simplifier.md](verified_simplifier.md).
+[verified_simplifier.md](verified_simplifier.md). Its rules then serve
+stage 2's replay of the simplifier's certificate on real kernels:
+[certificate_replay.md](certificate_replay.md).
 
 ## Sources
 

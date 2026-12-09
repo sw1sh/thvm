@@ -14,8 +14,8 @@ terms finds five tinygrad rules thvm lacks and no wrong rewrite in either.
 
 ## Method
 
-**The corpus.** `tests/atp/uop_rules/IndexRules.wl` holds 189 rules, 89 from
-tinygrad and 100 from thvm, one Association each: hypotheses (what the code
+**The corpus.** `tests/atp/uop_rules/IndexRules.wl` holds 212 rules, 89 from
+tinygrad and 123 from thvm, one Association each: hypotheses (what the code
 checks before it rewrites: a constant's value, a bound from `vmin`/`vmax` or
 `uop_int_bounds`, `uop_term_nonneg`, divisibility) imply that the left side
 equals the right side, or for a bound rule, that a value lies in the range
@@ -69,16 +69,16 @@ verdict counts when one decider proves the rule and none refutes it.
 
 | Status | tinygrad | thvm |
 | --- | --- | --- |
-| proved | 70 | 86 |
-| proved on its grid instances | 13 | 14 |
+| proved | 70 | 107 |
+| proved on its grid instances | 13 | 16 |
 | refuted | 2 | 0 (7 before the fixes) |
 | unknown | 4 | 0 |
 
 `tests/atp/uop_rules/verdicts.tsv` gives each rule's status, the deciders
 behind it and, for a refuted rule, the model. A rule proved only on its grid
 instances has symbolic constants that make its general form nonlinear, and
-no decider closed that form in 60 seconds. In the int32 readings, 66 thvm
-rules hold, and 5 hold only on wrapping hardware (the reassociations of
+no decider closed that form in 60 seconds. In the int32 readings, 78 thvm
+rules hold, and 6 hold only on wrapping hardware (the reassociations of
 item 4 below); before the fixes, 12 computed a wrong value there and 17 more
 could overflow.
 
@@ -135,19 +135,33 @@ it is not fixed here, as tinygrad is upstream.
    more rules failed in C but held in W, among them `(x + c1) + c2 ->
    x + (c1 + c2)` at `c1 = c2 = 2^30`, `x = -2^30`, where the folded `2^31`
    wraps. The same check removes the overflow from 12 of them. The other
-   five are three reassociations, as in tinygrad: `(x + c) + y ->
+   six are three reassociations, as in tinygrad: `(x + c) + y ->
    (x + y) + c`, `(x*c)*y -> (x*y)*c`, and `(y + c0*x) + c1*x ->
-   y + (c0+c1)*x` (three variants), whose `(c0+c1)*x` can overflow where
+   y + (c0+c1)*x` (four variants), whose `(c0+c1)*x` can overflow where
    `y + c0*x` and the sum did not. They stay, as tinygrad (the
    specification of the NN track) performs them too: the value is right on
    wrapping hardware, and the remaining risk is a compiler that exploits
    the overflow.
+
+5. **A host fold with undefined behavior.** Found while tagging the rules
+   for the certificate ([certificate_replay.md](certificate_replay.md)):
+   the folds of two constants under `>>` and `<<` shifted by any count,
+   which C leaves undefined outside [0, 31], on the host as on the device.
+   They now decline such a count and leave the node
+   (`verified/shift-fold-count-in-range`).
 
 `tests/test_uop_index_simplify.c` checks each fix on the rewritten term
 (`verified/...`): it evaluates the simplified tree and a C reference over a
 range of inputs. All of these checks failed before the fixes.
 `IndexRules.wl` states the fixed guards as hypotheses, and every thvm rule
 was decided again with them.
+
+The certificate also named 23 rewrites the corpus had not stated: the
+mirror images of the identity rules (`0 * x`, `BitAnd[0, x]`, ...), the
+constant folds of two constants (`th.fold.*`), the constant-condition
+folds of IWHERE, `(y + x) + x -> y + x*2` and the closure fold that
+substitutes into both branches. They are in the corpus and decided like the
+rest; `th.comb3.0` is the fourth variant of item 4's reassociation.
 
 ### Not decided
 
@@ -179,11 +193,11 @@ weakly and some strictly; those are removed.
 
 | | tinygrad | thvm |
 | --- | --- | --- |
-| rewrite rules | 68 | 87 |
-| removed by linear interpretations | 59, in 3 rounds | 81, in 2 rounds |
+| rewrite rules | 68 | 110 |
+| removed by linear interpretations | 59, in 3 rounds | 93, in 2 rounds |
 | left, weakly decreasing in every round | 5 | 4 |
 | value-dependent, set aside | 4 | 1 |
-| instance of a host fold | 0 | 1 |
+| instance of a host fold | 0 | 12 |
 
 Only division or remainder gets a coefficient above 1 (2 or 3); addition
 and multiplication keep coefficient 1 in every round. The rules left after

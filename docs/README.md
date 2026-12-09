@@ -86,6 +86,10 @@ tutorials are the paclet's pages under `wl/THVMLink/docs/Tutorials/`.
   index-simplifier rules of tinygrad and thvm proved or refuted with the
   Wolfram Language, FindProof and Vampire, the thvm rules it fixed, and a
   termination certificate for most of each rule set.
+- [research/certificate_replay.md](research/certificate_replay.md): the
+  index simplifier's certificate of rewrite steps on real kernels, each
+  step proved in TypeTheory against an exact semantics of index
+  expressions.
 - [research/okc_postmortem.md](research/okc_postmortem.md): the Open Kernel
   Challenge on the H200: where our entry finished, what the winners did and
   what carries over to thvm.
