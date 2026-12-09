@@ -497,6 +497,10 @@ static const SchedSlice SCHEDULE[] = {
   // Not launched from here: run_schedule's concurrent order puts it first
   // with a short slot, and the one-core lists below run it second.
   {"fmb",     "--fmb-slice=2",                             0.0},
+  // Inst-Gen and grounding to SAT (epr.c) alone over its wall: decides
+  // effectively propositional input, gives up at once on any other.  The
+  // concurrent order launches it second, the one-core lists third.
+  {"epr",     "--epr-slice=2",                             0.0},
   // A short typed-input attempt, also available via --lane.
   {"sup-pred", "--fof-sup=1 --fof-sup-only=sup-pred",       0.0},
 };
@@ -541,6 +545,9 @@ static const SeqSlice SEQ_UEQ[] = {
 static const SeqSlice SEQ_REST[] = {
   {"wm", 1.0},
   {"fmb", 6.0},
+  // Placed by hand: at a 15 s wall the lane decides 51 of the 52 EPR gap
+  // problems it solves within 4 s; on other input it gives up at once.
+  {"epr", 8.0},
   {"sup-vamp", 32.0},
   {"sup-tfa-native", 16.0},
   {"sup-noax", 4.0},
@@ -1013,16 +1020,22 @@ static int run_schedule(const char *self, const char *file, double wall,
   } else {
     // The finite model builder first, in a slot of its own for a tenth of
     // the wall (most models it finds take well under a second), then
-    // every proof lane with the whole remaining wall.  It runs once: the
+    // every proof lane with the whole remaining wall, the epr lane first
+    // (it exits at once on input outside its fragment).  It runs once: the
     // slot is reused when it ends, and a lane is never live twice.
     int fmb = sched_lane_ix("fmb");
     int pred = sched_lane_ix("sup-pred");
+    int epr = sched_lane_ix("epr");
     if (fmb >= 0 && fmb_mode()) {
       order[end] = fmb;
       cap[end++] = fmb_slot_sec(wall);
     }
+    if (epr >= 0) {
+      order[end] = epr;
+      cap[end++] = 1e9;
+    }
     for (int i = 0; i < N_SCHED; i++) {
-      if (i != fmb && i != pred) {
+      if (i != fmb && i != pred && i != epr) {
         order[end] = i;
         cap[end++] = 1e9;
       }
@@ -1946,11 +1959,11 @@ int main(int argc, char **argv) {
       // FOF records (or non-unit / non-equational CNF) go through the
       // clausal front-end; pure UEQ input keeps the byte-identical
       // tp_parse path.
-      // The fmb slice clausifies unit equality too.
+      // The fmb and epr slices clausify unit equality too.
       if (g_cli_relevance_ranked && *pre == '\0') {
         tp_giveup("no relevant TPTP formulas");
       }
-      if (tp_needs_clausal(pre) || fmb_slice_mode() || fof_sup_mode() == 3 || relevance.sine != NULL || relevance.mepo_limit > 0) {
+      if (tp_needs_clausal(pre) || fmb_slice_mode() || epr_slice_mode() || fof_sup_mode() == 3 || relevance.sine != NULL || relevance.mepo_limit > 0) {
         tp_fof_load(&tp, pre);
       } else if (fof_sup_mode() > 0) {
         tp_giveup(TP_GATE_SUP_UEQ);

@@ -65,6 +65,7 @@ static void tptp_sys_free(void *p) {
 #include "../../../tools/atp_cli/thf_read.c"
 #include "../../../tools/atp_cli/thf_encode.c"
 #include "../../../tools/atp_cli/fmb.c"
+#include "../../../tools/atp_cli/epr.c"
 #include "../../../tools/atp_cli/embedded_alloc_off.h"
 
 static void tptp_reset(void) {
@@ -1258,6 +1259,26 @@ static const char *tptp_solve(const char *text, double deadline, TptpSolveOption
                               cli_wall_now() + fmin(3.5, 0.06 * wall), deadline, heap_base, fmb_keep)) {
       embedded_free(pre);
       return g_cli_fof_conjecture ? "CounterSatisfiable" : "Satisfiable";
+    }
+    // tools/atp_cli/epr.c: grounding to SAT where the grounding fits its
+    // budget, else Inst-Gen in a shorter slot (superposition decides most
+    // such problems, and some only it: on the MSC015 problems Inst-Gen
+    // adds one instance per round).  At a 15 s wall the lane alone decides
+    // 38 EPR gap problems by grounding, each within 4.8 s (up to 7 s under
+    // load, hence 45%), and 122 guard problems, 119 of them within 2 s; it
+    // refutes 13 gap problems by Inst-Gen, 10 of them within 1.3 s.
+    if (is_epr) {
+      double rem = deadline - cli_wall_now();
+      r = epr_slice(clauses, count, pre, EPR_GROUND, cli_wall_now() + fmin(40.0, 0.45 * rem),
+                    deadline, heap_base);
+      if (r == 0) {
+        r = epr_slice(clauses, count, pre, EPR_INSTGEN, cli_wall_now() + fmin(20.0, 0.10 * rem),
+                      deadline, heap_base);
+      }
+      if (r != 0) {
+        embedded_free(pre);
+        return tptp_status_from_r(r);
+      }
     }
   }
   if (!g_fmb.resumable && !(fmb_keep && g_fmb_wall_stopped)) {

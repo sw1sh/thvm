@@ -142,6 +142,7 @@ static const AtpKnob KNOBS[] = {
   {"thf-comprehension",      "THVM_ATP_THF_COMPREHENSION", 1, "(higher-order input: 1 adds comprehension constants (K, I, pointwise not/and/or, equality sections) per function type; 2 also gives up unless the input carries a thf() record)"},
   {"fmb",                    "THVM_ATP_FMB",             1, "(finite model builder: 0 = off: a concurrent schedule does not launch the fmb lane, and the lane gives up at once)"},
   {"fmb-slice",              "THVM_ATP_FMB_SLICE",       1, "(the schedule's fmb slice: 2 = the finite model builder alone over the whole wall, any input, then give up)"},
+  {"epr-slice",              "THVM_ATP_EPR_SLICE",       1, "(the schedule's epr slice: 2 = Inst-Gen and grounding to SAT alone over the whole wall on effectively propositional input, then give up)"},
   {"fof-split",              "THVM_ATP_FOF_SPLIT",       1, "(k-bounded ground case splitting for near-Horn FOF; 2 = give up if inapplicable)"},
   {"fof-split-k",            "THVM_ATP_FOF_SPLIT_K",     1, "(fof-split or-clause bound, default 4)"},
   {"fol-age-ratio",          "THVM_FOL_AGE_RATIO",       1, "(clausal pre-pass pick-given interleave: every Nth pick FIFO; 1 pure FIFO, 0 pure best-first, default 5)"},

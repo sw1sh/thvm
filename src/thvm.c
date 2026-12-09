@@ -544,6 +544,8 @@ static inline void *fol_scratch_realloc(void *ptr, size_t size) {
 // from src/unify and on kbo_eq for structural literal comparison;
 // must come after both.
 #include "fol/_.c"
+// Inst-Gen and grounding to SAT for effectively propositional clause sets.
+#include "fol/instgen.c"
 #ifdef THVM_TPTP_EMBEDDED
 #include "../tools/atp_cli/embedded_alloc_off.h"
 #endif
