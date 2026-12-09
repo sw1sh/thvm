@@ -6,20 +6,20 @@ Context: WolframInstitute`THVMLink`ATP`
 ContextPath: [Global`]
 Paclet: WolframInstitute/THVMLink
 URI: WolframInstitute/THVMLink/tutorial/AtpMethods
-Keywords: [theorem proving, ATP, Method, preset, portfolio, Waldmeister, Vampire, Twee, EProver, SInE, AutoPrecedence, GoalDirected, ENIGMA]
+Keywords: [theorem proving, ATP, Method, preset, portfolio, completion, superposition, resolution, AVATAR, literal selection, Waldmeister, Vampire, Twee, EProver, SInE, MePo, AutoPrecedence, GoalDirected, ENIGMA]
 RelatedGuides: [THVMLink]
 RelatedTutorials: [ATP, CASCBenchmarks, Waldmeister, GnnGuidance, SMT, TPTPImport, Disproof]
 ---
 
-The completion engine of [TFindProof]() has many settings: how the critical pairs (CPs) waiting in its queue are ranked, which ordering orients equations into rewrite rules, whether the search also works from both sides of the goal, which redundant critical pairs are deleted, and whether the axioms are filtered before the search. The [Method]() option gathers them. A setting takes one of these forms:
+[TFindProof]() has two proof engines. Completion turns the equations of a theory into rewrite rules, ranking the critical pairs (CPs) waiting in its queue and orienting equations with a term ordering; it is the engine for equational theories. The clausal engine reasons by resolution and superposition over clauses, so it handles quantifiers, connectives and predicates as well as equations, and it is the engine for problems given as TPTP text. The [Method]() option chooses the engine and its settings. A setting takes one of these forms:
 
 | | |
 | --- | --- |
-| <code>[Method]() -> {"Completion", *opt* -> *val*, …}</code> | a single configuration with explicit suboptions |
-| <code>[Method]() -> "*name*"</code> | a named configuration modeled on another prover, such as `"Waldmeister"` |
-| <code>[Method]() -> {"*name*", *opt* -> *val*, …}</code> | a named configuration with some suboptions changed |
-| <code>[Method]() -> "*schedule*"</code> | a schedule of configurations tried in turn, such as `"Portfolio"` |
 | <code>[Method]() -> [Automatic]()</code> | a schedule chosen from the structure of the axioms (default) |
+| <code>[Method]() -> "*name*"</code> | a named configuration or schedule, such as `"Waldmeister"`, `"Portfolio"` or `"Superposition"` |
+| <code>[Method]() -> {"*name*", *opt* -> *val*, …}</code> | a named configuration with some suboptions changed |
+| <code>[Method]() -> {"Completion", *opt* -> *val*, …}</code> | a single completion configuration with explicit suboptions |
+| <code>[Method]() -> {"Clausal", *opt* -> *val*, …}</code> | a single clausal attempt with explicit suboptions |
 
 These functions show what a setting does and support the learned configuration:
 
@@ -32,7 +32,35 @@ These functions show what a setting does and support the learned configuration:
 | <code>[TAtpTrainScorer]()[*dataset*]</code> | train a model that ranks critical pairs |
 | <code>[TAtpSetLearnedScorer]()[*model*]</code> | make *model* the ranking of the `"ENIGMA"` configuration |
 
-## Examples by problem
+## Methods
+
+The possible settings of [Method]() are:
+
+| | |
+| --- | --- |
+| [Automatic]() | detect the structure of the axioms, such as a group, a ring or a single-operator axiomatization, try configurations suited to it, then the `"Portfolio"` schedule (default) |
+| `"Portfolio"` | four completion configurations: the `"Mix2"` ranking, the LPO with an automatic precedence, the `"Gt"` ranking, and `"GoalDirected"` |
+| `"Completion"` | plain unfailing completion, with the `"Gt"` ranking and the Knuth-Bendix ordering (KBO) |
+| `"GoalDirected"`, `"MNF"` | completion together with a search from both sides of the goal |
+| `"Waldmeister"`, `"WaldmeisterAuto"`, `"VampireUEQ"`, `"Twee"`, `"EProver"`, `"VampireRandom"`, `"ENIGMA"` | named completion configurations, modeled on other provers |
+| `"VampirePortfolio"` | a schedule of 12 completion configurations modeled on the Vampire prover |
+| `"VampirePortfolioCompact"` | a schedule of three completion configurations for short time limits |
+| `"AllPresets"` | the `"Waldmeister"`, `"VampireUEQ"`, `"Twee"` and `"EProver"` configurations in turn |
+| `"Clausal"`, `"CASC"` | the clausal portfolio of the CADE ATP System Competition (CASC): unit equality, first-order, typed first-order with arithmetic, higher-order and finite-model search |
+| `"Superposition"`, `"Resolution"`, `"AVATAR"`, `"FiniteModel"`, `"SInE"`, `"MePo"`, `"GoalPredicates"`, `"GoalWeightedCompletion"` | single clausal attempts |
+| `"SMT"` | congruence closure, for a problem without variables |
+| `"VampireProcess"`, `"EproverProcess"`, `"TweeProcess"`, `"WaldmeisterProcess"` | the external prover programs |
+
+Since [Automatic]() ends with the `"Portfolio"` schedule, it proves every theorem that `"Portfolio"` proves, given time for both. Any other setting issues the message `TFindProof::badmethod`, and [Automatic]() runs instead.
+
+The variable `$AtpMethodPresets` lists the named configurations and schedules:
+
+```wl
+$AtpMethodPresets
+```
+<!-- => {"Waldmeister", "WaldmeisterAuto", "VampireUEQ", "Twee", "EProver", "VampireRandom", "ENIGMA", "Portfolio", "VampirePortfolio", "VampirePortfolioCompact", "AllPresets", "Clausal", "CASC", "Superposition", "Resolution", "AVATAR", "FiniteModel", "SInE", "MePo", "GoalPredicates", "GoalWeightedCompletion", "SMT"} -->
+
+## Completion
 
 ### A group theorem
 
@@ -87,382 +115,7 @@ TFindProof["InverseOfInverse", "AbelianGroupAxioms", "RelevantAxioms", Method ->
 ```
 <!-- => <|"Kept" -> {Inactive[Equal][a_ ⊗ (b_ ⊗ c_), (a_ ⊗ b_) ⊗ c_], Inactive[Equal][a_ ⊗ b_, b_ ⊗ a_], Inactive[Equal][a_ ⊗ OverTilde[1], a_], Inactive[Equal][a_ ⊗ OverBar[a_], OverTilde[1]]}, "Dropped" -> {}, "Mode" -> "SInE"|> -->
 
-### Premise selection for clausal search
-
-`Method -> {"Clausal", "AxiomRelevance" -> "SInE"}` runs the clausal
-SInE attempt in the Wolfram Kernel. For typed first-order input it
-selects original formulas before type erasure. Use
-`{"SInE", "SineTolerance" -> 3, "SineDepth" -> 2, "SineGenerality" -> 8}`
-as the value of `"AxiomRelevance"` to tune the relative trigger tolerance,
-propagation depth, and unconditional frequency threshold. A depth of 0
-continues to closure. A tolerance of [Infinity]() permits every symbol
-in a formula to trigger it. The FindProof equivalent is
-`--fof-sup=1 --fof-sup-only=sup-sine` with
-`--formula-sine-tolerance`, `--formula-sine-depth`, and
-`--formula-sine-generality`. Use `-1` for unlimited tolerance on the command line.
-Set `"FormulaSInEIncluded" -> True` (CLI `--formula-sine-included=1`) to keep
-all top-level formulas in the main problem file as SInE seeds and prune only
-formulas pulled in through `include(...)` directives (Vampire's `ss=included`).
-
-`Method -> {"Clausal", "AxiomRelevance" -> "MePo"}` runs the clausal
-superposition attempt with weighted premise selection in the Wolfram
-Kernel. The selector ranks input formulas by their symbols in common
-with the goal, gives rare matches more weight, then uses the symbols
-from selected formulas to guide the next round.
-
-Both clausal attempts derive equality resolvents from compound
-disequalities in the selected input before the main search. The
-`"TPTP"` result records these as `equality_resolution` steps.
-
-```wl
-TFindProof[
-    "TPTP" -> "fof(bridge, axiom, ! [X] : (p(X) => q(X))).\nfof(fact, axiom, p(a)).\nfof(goal, conjecture, q(a)).",
-    {"Status", "UsedAxioms"},
-    Method -> {"Clausal", "AxiomRelevance" -> "MePo", "PremiseLimit" -> 2},
-    TimeConstraint -> 10
-]
-```
-
-`"PremiseLimit"` caps the number of premises chosen by the ranking. The cap counts input formulas, which can each
-produce several clauses. It defaults to
-32. The attempt keeps the conjecture and symbol-free input records
-outside that limit. It can prove a conjecture from the selected
-premises. A search that exhausts a proper subset gives up, since those
-premises are only part of the original problem.
-
-For typed first-order input, MePo ranks the original formulas before
-type erasure. Generated Boolean definitions, sort axioms, and arithmetic
-axioms use no premise slots. The proof cites original premises by name.
-
-The equivalent FindProof attempt is
-`--fof-sup=1 --fof-sup-only=sup-mepo --fof-mepo-limit=2`.
-Use the usual clausal method to run the default portfolio.
-
-`"SetOfSupport" -> True` starts with background clauses active and
-restricts generating inferences in the clausal search to those with at
-least one parent descended from the negated conjecture. Use it
-alongside `"AxiomRelevance"` to apply both restrictions. An exhausted
-set-of-support search gives up. `"SetOfSupport" -> False` allows
-inferences between background axioms. [Automatic]() uses the solver's
-usual setting. An explicit Boolean runs inside the Wolfram Kernel.
-The FindProof flag for the same search is `--fol-sos=2`.
-Use `"SetOfSupport" -> "All"` to make every literal of each initially
-active input clause eligible. Its FindProof flag is `--fol-sos=3`.
-Both settings run inside the Wolfram Kernel.
-
-```wl
-TFindProof[
-    "TPTP" -> StringRiffle[{
-        "tff(p_type, type, p: $i > $o).",
-        "tff(q_type, type, q: $i > $o).",
-        "tff(fact, axiom, p(a)).",
-        "tff(bridge, axiom, ! [X: $i] : (p(X) => q(X))).",
-        "tff(goal, conjecture, q(a))."
-    }, "\n"],
-    {"Status", "UsedAxioms"},
-    Method -> {
-        "Clausal",
-        "AxiomRelevance" -> {"SInE", "SineTolerance" -> 1, "SineDepth" -> 2, "SineGenerality" -> 0},
-        "SetOfSupport" -> True
-    },
-    TimeConstraint -> 10
-]
-```
-
-### Goal-weighted completion on TPTP input
-
-Use `"Strategy" -> "GoalWeightedCompletion"` inside the `"Clausal"`
-method to turn the clauses into equations and run completion in the
-Wolfram kernel. The engine raises the priority cost of critical pairs
-whose symbols fall outside the negated conjecture. The strategy shares
-the typed reader and arithmetic proof path with the other clausal strategies.
-
-```wl
-TFindProof[
-    "TPTP" -> "fof(eq, axiom, a = b).\nfof(noise, axiom, h(c) = c).\nfof(goal, conjecture, a = b).",
-    {"Status", "UsedAxioms"},
-    Method -> {"Clausal", "Strategy" -> "GoalWeightedCompletion"},
-    TimeConstraint -> 5
-]
-```
-<!-- => <|"Status" -> "Theorem", "UsedAxioms" -> {"eq"}|> -->
-
-| Setting | Default | Effect |
-| --- | --- | --- |
-| `"GoalWeightMode"` | `1` | `0` disables weighting, `1` weights non-goal symbols, and `2` also weights variables. Corresponds to `--tgt-sel`. |
-| `"NonGoalWeight"` | `4` | Integer factor of at least two for symbols outside the goal. Corresponds to `--tgt-nongoal`. |
-| `"LRS"` | [True]() | Limited Resource Strategy uses the time budget to prune the critical-pair queue. Corresponds to `--lrs`. |
-| `"GoalConeRequired"` | [True]() | With goal weighting enabled, give up early if there are no goal symbols or if they cover the signature. Corresponds to `--tgt-sel-exit`. |
-| `"SInE"` | [True]() | Select equations when the encoded problem exceeds the completion engine's equation capacity. `False` corresponds to `THVM_ATP_SINE=0`. |
-| [MaxSteps]() | `500000` | Completion step cap, also applied to completion stages in a schedule. |
-
-The strategy reports a theorem when it produces a refutation. A saturated
-equation set or an inapplicable encoding yields `"GaveUp"`, allowing a later
-stage in `"SearchSchedule"` to try the clauses directly. The `"TPTP"`
-result includes the equality-encoding steps and the completion trace.
-
-### Schedule clausal attempts in-process
-
-Use `"SearchSchedule"` inside the `"Clausal"` method to run a sequence
-of native attempts. Each stage is `{seconds, method}`. The method is
-`"Clausal"` or a list starting with `"Clausal"` and containing the
-stage's options. Set all search options inside the stages.
-
-Every stage receives at most its cap or the remaining [TimeConstraint](),
-whichever is smaller. Use [All]() as the cap to give a stage all the
-remaining time. A stage that finishes early leaves the unused time for
-later stages. A proof, a model status, or an input error ends the search.
-With [Automatic]() or [Infinity]() as the total time constraint, the
-schedule has 60 seconds.
-
-The first MePo attempt below considers one premise and gives up. The
-second considers two and proves the goal.
-
-```wl
-TFindProof[
-    "TPTP" -> "fof(bridge, axiom, ! [X] : (p(X) => q(X))).\nfof(fact, axiom, p(a)).\nfof(goal, conjecture, q(a)).",
-    {"Status", "UsedAxioms"},
-    Method -> {"Clausal", "SearchSchedule" -> {
-        {1, {"Clausal", "AxiomRelevance" -> "MePo", "PremiseLimit" -> 1}},
-        {All, {"Clausal", "AxiomRelevance" -> "MePo", "PremiseLimit" -> 2}}
-    }},
-    TimeConstraint -> 10
-]
-```
-
-The same schedule form accepts Wolfram Language conjectures and axioms.
-A stage with the bare `"Clausal"` method uses the library's sequential
-clausal search. Every stage runs inside the Wolfram Kernel.
-
-### Configure a single clausal attempt
-
-`"Strategy" -> "Resolution"` runs one resolution attempt with ordered
-rewriting and paramodulation. `"Strategy" -> "Superposition"` runs one
-Discount-loop superposition attempt (with AVATAR enabled by default) and
-accepts the same relevance, ordering, selection and splitting options.
-`"Strategy" -> "GoalPredicates"` runs the `sup-pred` superposition attempt,
-which selects premises that share a predicate with the goal. The latter
-uses its own relevance filter.
-`"Strategy" -> "FiniteModel"` runs the in-process conflict-driven clause-learning
-(CDCL) finite-model finder over increasing domain sizes, returning
-`"Satisfiable"` or `"CounterSatisfiable"` with a `FiniteModel` witness when a
-finite countermodel exists.
-
-`"LiteralSelection"` accepts `None`, `"Negative"`, `"Positive"`,
-`"LargestNegative"`, `"LargestNegativeEquality"` (preferring negative
-equalities, then largest negative literal), `"Largest"` (single largest
-literal of either polarity, tie-breaking positive first, incomplete),
-`"MaximalNegative"` (select a negative literal only when it is maximal),
-`"AllNegativeLargest"` (select the largest negative literal only in
-all-negative clauses), `"LargestNegativePreference"` (prefer negative
-equalities, then largest literal of either polarity, tie-breaking negative
-first, incomplete), `"MaximalComplex"` (complete Vampire `-s 10`: pick the
-best literal by negative-equality, size, and negative tie-break across all
-literals, selecting it if negative or falling back to all maximal literals if
-positive) and `"MaximalSize"` (complete Vampire `-s 2`: pick the largest
-literal across all literals, selecting it if negative or falling back to all
-maximal literals if positive).
-`"AVATAR" -> True` enables splitting across the search. `"AVATAR" -> "Goal"`
-restricts it to input clauses and clauses derived from the goal.
-`"SplitAtActivation" -> True` defers AVATAR splitting from clause generation
-until a clause is selected as the given clause (after forward demodulation
-and forward subsumption resolution), preventing passive junk clauses from
-allocating SAT guards (matching Vampire's `sac=on`). Both
-options default to `Automatic` and use the strategy's settings. Providing
-either option with an automatic strategy selects `"Resolution"`.
-
-`"DefinitionUnfolding" -> True` prunes unused propositional equivalences,
-propagates ground unit clauses (traced as resolution), eliminates pure
-non-equality predicates, and unfolds non-recursive function definitions
-`f(X1, ..., Xn) = rhs` across the input clauses before saturation and
-records every rewrite as a demodulation step, avoiding term-ordering
-traps where `rhs` is heavier than `f(X1, ..., Xn)`.
-`"GoalSubtermDefinitions" -> True` applies Twee goal transformation in the
-clausal engine, introducing born-inter-reduced minimal-precedence unit
-definitions `t = sk_k` for distinct ground compound subterms occurring in goal
-clauses (including native TF0 sort-indexed equality) and folding them bottom-up
-across loaded clauses via traced demodulation steps (emitted as
-`introduced(definition)` leaves) so matching subterms demodulate immediately.
-`"Condensation" -> True` (CLI `--fol-cond=1`) iteratively replaces a clause
-by a strictly shorter factor that subsumes it, recording each reduction as a
-standard factoring step.
-`"BlockedClauseElimination" -> True` iteratively drops pure-literal and
-first-order blocked clauses before saturation while preserving
-equisatisfiability for both refutation and finite-model search.
-`"GoalTier" -> False` (CLI `--fol-goal-tier=0`) disables the conjecture-ancestry
-priority tier so non-conjecture axioms and goal-derived clauses compete
-uniformly on weight and age.
-`"SInEToAge"` (`True`, `False`, or an integer coefficient `0..255`, CLI
-`--s2a=N`) computes per-symbol SInE relevance levels over the clausified
-problem and postpones goal-distant clauses in the age queue by adding
-`N * sineLevel` to their effective age (Vampire's `sine_to_age`).
-`"SInESplitCutoff"` (`False`, `None`, or an integer cutoff `0..255`, CLI
-`--fol-slsq=N`) computes per-symbol SInE levels over the preprocessed clause
-set and splits passive selection into two queues (`sineLevel <= N` and
-`sineLevel > N`), alternating picks 1:1 between them (Vampire's
-`sine_level_split_queue`).
-`"LimitedResourceStrategy" -> True` discards passive clauses estimated to
-be unreachable before the time limit. `"SaturationLoop"` chooses `"Discount"`
-or `"Otter"`. `"AgeWeightRatio" -> {age, weight}` sets the ratio of age
-picks to weight picks.
-`"BackwardSubsumptionResolution" -> True` uses each newly activated clause
-to shorten existing active clauses by one-way subsumption resolution,
-retiring the longer clause.
-`"UnitResultingResolution"` performs unit-resulting resolution (URR)
-against active unit clauses, recording standard binary resolution chains:
-`"EmptyClauseOnly"` emits only direct contradictions (empty clauses), while
-`True` also emits derived unit clauses.
-`"DestructiveEqualityResolution" -> True` eliminates any negative equality
-`X != t` where the variable `X` does not occur in `t` by substituting `t`
-for `X` across the clause and retiring the original clause, recording each
-step as equality resolution.
-`"BinaryResolution" -> False` suppresses ordinary binary resolution so
-clause-level resolution runs solely through unit-resulting resolution (as
-in Vampire's `br=off` mode).
-`"ReversePolarity" -> True` flips the polarity of non-equality literals
-when applying `"LiteralSelection"`, matching Vampire's negative selection
-numbers (`-10`, `-1002`, `-1010`).
-`"KBOWeightScheme"` assigns admissible KBO symbol weights: `"Constant"`
-(all weights 1, default), `"Arity"` (`arity + 1`), `"InverseArity"`,
-`"AritySquared"` (`arity^2 + 1`), or `"Precedence"` (compact rank along
-the symbol precedence).
-`"AgeQueue"` selects how age-lane picks order passive clauses: `"FIFO"`
-(insertion order, default) or `"DerivationDepth"` (Vampire's
-`(derivationDepth, priority, id)` min-heap, where all input clauses have
-depth 0 so light goal and hypothesis clauses activate before heavy axioms).
-`"NonGoalWeightCoefficient"` sets a multiplicative priority weight on
-clauses with no conjecture ancestry (from `0.1` to `400`, e.g. `2.0`,
-matching Vampire's `nwc`), replacing the default additive non-goal tier
-penalty.
-`"ForwardDemodulation"` and `"BackwardDemodulation"` control unit-equation
-rewriting (`"All"`, `"Preordered"`, or `"Off"`): `"Preordered"` restricts
-demodulation to equations strictly oriented by the term ordering so
-unorientable axioms such as commutativity never rewrite ground subterms
-into incompatible normal forms, and `"Off"` disables that demodulation
-direction.
-`"ArithmeticAxioms"` controls TFA arithmetic theory axiom injection
-(`"All"`, default; `"Order"`, strict total order and successor axioms
-only without ring equations; or `None`, ground evaluation only, matching
-Vampire's `-tha off`).
-`"SortEncoding"` selects how non-monotonic TF0 sorts are protected
-during sort erasure (`"Tags"`, default, using tag functions `tag_s(X)`
-and fixed-point axioms `tag_s(f(Xs)) = f(Xs)`; `"Guards"`, using
-Claessen-Lilliestrom-Smallbone unary guard predicates `tag_s(X)` so
-variable-headed positive equalities stay bare variables under
-superposition; or `"Native"`, emitting one sort-indexed equality
-predicate per monomorphic sort with zero tag wrappers or guards so
-retraction equations such as `j(i(X)) = X` remain unit demodulators).
-`"NamingThreshold"` sets the polarity-aware Plaisted-Greenbaum
-definitional clausification threshold (`Automatic` defaults to `8`,
-integers `1..62` set the maximum clause product before naming a
-conjunctive disjunct with a fresh auxiliary predicate, and `False`
-falls back to direct distribution or full Tseitin).
-`"THFComprehension" -> True` adds comprehension constants when encoding
-higher-order `thf` problems with higher-order variables.
-
-`"SetOfSupport" -> "Passive"` keeps the background input clauses in
-the passive queue. Inferences still require a parent derived from the
-goal. With reverse frequency precedence this reproduces the clausal
-configuration of `FindProof --lane=fof-sos`.
-
-```wl
-TFindProof[
-    "TPTP" -> "fof(fact, axiom, p(a)).\nfof(noise, axiom, q(a)).\nfof(goal, conjecture, p(a)).",
-    {"Status", "UsedAxioms"},
-    Method -> {"Clausal", "Strategy" -> "Resolution", "SetOfSupport" -> "Passive",
-        "SymbolPrecedence" -> "ReverseFrequency"},
-    TimeConstraint -> 5
-]
-```
-
-### Ordering for clausal search
-
-`"Ordering" -> "KBO"` uses the Knuth-Bendix ordering in the clausal
-search. Use `"LPO"` for lexicographic path ordering.
-`"SymbolPrecedence"` chooses how the ordering ranks symbols.
-`"SymbolPrecedenceBoost" -> "GoalThenUnits"` ranks symbols in the
-goal above others and gives symbols in unit clauses a higher rank
-within each group. Each option defaults to [Automatic](), which uses
-the attempt's usual setting.
-
-```wl
-TFindProof[
-    "TPTP" -> StringRiffle[{
-        "tff(f_type, type, f: $i > $i).",
-        "tff(g_type, type, g: $i > $i).",
-        "tff(a_type, type, a: $i).",
-        "tff(rule, axiom, ! [X: $i] : f(g(X)) = g(f(X))).",
-        "tff(fact, axiom, f(a) = a).",
-        "tff(goal, conjecture, f(g(a)) = g(a))."
-    }, "\n"],
-    {"Status", "UsedAxioms"},
-    Method -> {
-        "Clausal", "AxiomRelevance" -> "SInE", "SetOfSupport" -> True,
-        "Ordering" -> "LPO", "SymbolPrecedence" -> "Arity",
-        "SymbolPrecedenceBoost" -> "GoalThenUnits"
-    },
-    TimeConstraint -> 10
-]
-```
-
-The same single FindProof attempt uses
-`--fof-sup=1 --fof-sup-only=sup-sine --fol-sos=2 --fol-lpo=1 --fol-sp=3 --fol-spb=3`.
-An explicit clausal ordering option runs the expression input in the
-Wolfram Kernel as well.
-
-For THF input, the same native method accepts choice and definite
-description. The binder `@- [X: A] : P` denotes the unique object of
-type `A` satisfying `P` when exactly one exists. Its typed operator
-form is `@@- @ A`. The result is unconstrained when the predicate has
-zero matches or several matches.
-
-## Methods
-
-The possible settings of [Method]() are:
-
-| | |
-| --- | --- |
-| [Automatic]() | detect the structure of the axioms, such as a group, a ring or a single-operator axiomatization, try configurations suited to it, then the `"Portfolio"` schedule (default) |
-| `"Portfolio"` | four configurations: the `"Mix2"` ranking, the LPO with an automatic precedence, the `"Gt"` ranking, and `"GoalDirected"` |
-| `"Completion"` | plain unfailing completion, with the `"Gt"` ranking and the Knuth-Bendix ordering (KBO) |
-| `"GoalDirected"`, `"MNF"` | completion together with a search from both sides of the goal |
-| `"VampirePortfolio"` | a schedule of 12 configurations modeled on the Vampire prover |
-| `"VampirePortfolioCompact"` | a schedule of three configurations for short time limits |
-| `"Waldmeister"`, `"WaldmeisterAuto"`, `"VampireUEQ"`, `"Twee"`, `"EProver"`, `"VampireRandom"`, `"ENIGMA"` | named equational completion configurations |
-| `"Clausal"`, `"CASC"` | full multi-strategy CASC portfolio across unit equality, first-order, typed first-order, arithmetic, higher-order, and finite-model search (`"CASC"` always runs in-process) |
-| `"Superposition"`, `"Resolution"`, `"AVATAR"`, `"FiniteModel"`, `"SInE"`, `"MePo"`, `"GoalPredicates"`, `"GoalWeightedCompletion"` | first-class clausal, premise-selection, and model-finding methods that work on both Wolfram Language expressions and `"TPTP" -> text`, and as stages inside `"SearchSchedule"` |
-| `"SMT"` | congruence closure, for a problem without variables |
-| `"VampireProcess"`, `"EproverProcess"`, `"TweeProcess"`, `"WaldmeisterProcess"` | the external prover programs |
-
-Since [Automatic]() ends with the `"Portfolio"` schedule, it proves every theorem that `"Portfolio"` proves, given time for both. Any other setting issues the message `TFindProof::badmethod`, and [Automatic]() runs instead.
-
-The variable `$AtpMethodPresets` lists the named configurations and schedules:
-
-```wl
-$AtpMethodPresets
-```
-<!-- => {"Waldmeister", "WaldmeisterAuto", "VampireUEQ", "Twee", "EProver", "VampireRandom", "ENIGMA", "Portfolio", "VampirePortfolio", "VampirePortfolioCompact", "AllPresets", "Clausal", "CASC", "Superposition", "Resolution", "AVATAR", "FiniteModel", "SInE", "MePo", "GoalPredicates", "GoalWeightedCompletion", "SMT"} -->
-
-### Top-level clausal, model-finding, and CASC methods
-
-The clausal and model-finding presets can be passed directly as [Method]() (or with overrides as `{name, opt -> val, ...}`) without wrapping them in `{"Clausal", "Strategy" -> ...}`:
-
-```wl
-TFindProof[r[a], {ForAll[x, Or[p[x], q[x]]], ForAll[x, Implies[p[x], r[x]]], ForAll[x, Implies[q[x], r[x]]]}, "Status", Method -> "AVATAR", TimeConstraint -> 5]
-```
-<!-- => "Proved" -->
-
-```wl
-TFindProof[p[b], {p[a]}, "Status", Method -> "FiniteModel", TimeConstraint -> 5]
-```
-<!-- => "Refuted" -->
-
-```wl
-TAtpDescribeMethod["Superposition"]
-```
-<!-- => <|"Engine" -> "Clausal", "Portfolio" -> False, "InProcess" -> True, "Strategy" -> "Superposition", "AVATAR" -> True, "SaturationLoop" -> "Discount", "ForwardSubsumptionResolution" -> True, "DestructiveEqualityResolution" -> True|> -->
-
-## Named configurations
+### Named configurations
 
 Each named configuration sets the suboptions after the defaults of a prover. [TAtpDescribeMethod]() gives them:
 
@@ -496,7 +149,78 @@ The random selection of `"VampireRandom"` is seeded, so its search is reproducib
 TFindProof["InverseOfInverse", "AbelianGroupAxioms", Method -> {"VampireRandom", "RandomSeed" -> 17}, TimeConstraint -> 10]
 ```
 
-## Learned ranking of critical pairs
+### Suboptions of completion
+
+The suboptions of a completion configuration are:
+
+| Suboption | Values | Effect |
+| --- | --- | --- |
+| `"CriticalPairWeight"` | `"Add"`, `"Max"`, `"Ord"`, `"Gt"`, `"Mix"`, `"Mix2"`, `"Unif"`, `"Goal"`, `"Twee"`, `"ConjSym"`, `"Diversity"`, `"RelLevel"`, `"Staggered"`, `"Learned"` | how critical pairs are ranked; `"Gt"` by default, `"Learned"` by the model of `"ENIGMA"` |
+| `"Ordering"` | `"KBO"`, `"LPO"` | the ordering that orients equations; LPO can orient rules whose right side repeats a variable, which KBO cannot |
+| `"AutoPrecedence"` | [True](), [False](), `"Occurrence"` | choose the precedence of the symbols from the structure of the axioms, as Waldmeister does, or rank the rarest symbols highest, as Vampire and E can |
+| `"Precedence"` | a list of symbols | an explicit precedence |
+| `"SkolemHighest"` | [True](), [False]() | rank the constants of the goal above every operator |
+| `"AxiomRelevance"` | [None](), `"Safe"`, `"Connected"`, `"SInE"` | the filter applied to the axioms |
+| `"MaxWeight"` | an integer | delete critical pairs with more symbols than this; `0` for no bound |
+| `"AutoMaxWeight"` | an integer | set aside critical pairs above a growing weight bound, and process them when the queue is empty |
+| `"GoalInterleave"` | an integer | select the critical pair closest to the goal once in every *n* selections |
+| `"SelectionRatio"` | an integer | select the oldest critical pair once in every *n* selections |
+| `"GroundJoin"` | [True](), [False]() | delete critical pairs whose ground instances all rewrite to a common term |
+| `"Connectedness"` | [True](), [False]() | delete critical pairs whose sides are joined through terms smaller than their common ancestor |
+| `"UnfailingCP"` | [True](), [False]() | form critical pairs with both sides of equations that cannot be oriented |
+| `"RHSInterreduce"` | [True](), [False]() | simplify the right sides of rules with each new rule |
+| `"CPSetInterreduce"` | [True](), [False]() | simplify the whole queue with the rules from time to time |
+| `"BackwardSubsume"`, `"BackwardDemod"` | [True](), [False]() | delete older rules that a new rule subsumes, and simplify older rules with new ones |
+| `"ForwardSubsume"` | [True](), [False]() | skip a new critical pair that a queued one subsumes |
+| `"LRS"` | [True](), [False]() | the limited resource strategy of Vampire: delete critical pairs that cannot be reached in the time left |
+| `"SetOfSupport"` | [True](), [False]() | prefer critical pairs that involve the symbols of the goal |
+| `"RandomRatio"`, `"RandomSeed"` | integers | select a random critical pair once in every *n* selections, from a seeded generator |
+| `"SymbolWeights"`, `"VarWeight"` | weights | the weights of the symbols and of variables in KBO |
+
+Waldmeister's order of operations has suboptions of its own, such as `"EmissionOrder"` and `"FormationFifo"`, described in [The Waldmeister Method in THVMLink](paclet:WolframInstitute/THVMLink/tutorial/Waldmeister). Unspecified suboptions keep the defaults of the engine.
+
+### Schedules
+
+[TAtpSchedule]() gives the configurations a setting tries. The compact Vampire schedule:
+
+```wl
+TAtpSchedule["VampirePortfolioCompact"]
+```
+<!-- => {"VampireUEQ", "Twee", {"Completion", "CriticalPairWeight" -> "Mix2", "AutoPrecedence" -> True, "AutoMaxWeight" -> 20}} -->
+
+For a problem, [Automatic]() puts the configurations it chose for the structure of the axioms before the `"Portfolio"` schedule:
+
+```wl
+TAtpSchedule[Automatic, x \[CircleTimes] y == y \[CircleTimes] x, "AbelianGroupAxioms"]
+```
+<!-- => {{"Completion", "CriticalPairWeight" -> "Mix", "Ordering" -> "KBO", "AutoPrecedence" -> True, "SelectionRatio" -> 51, "RHSInterreduce" -> True, "UnfailingCP" -> True, "CPSetInterreduce" -> True}, {"Completion", "CriticalPairWeight" -> "Gt", "GoalInterleave" -> 50, "AutoPrecedence" -> True}, {"Completion", "CriticalPairWeight" -> "Gt", "GoalInterleave" -> 50}, {"Completion", "CriticalPairWeight" -> "Mix2"}, {"Completion", "Ordering" -> "LPO", "AutoPrecedence" -> True}, {"Completion", "CriticalPairWeight" -> "Gt"}, "GoalDirected"} -->
+
+For a schedule, [TAtpDescribeMethod]() gives the entries under `"Schedule"`:
+
+```wl
+TAtpDescribeMethod["VampirePortfolioCompact"]
+```
+<!-- => <|"Schedule" -> {"VampireUEQ", "Twee", {"Completion", "CriticalPairWeight" -> "Mix2", "AutoPrecedence" -> True, "AutoMaxWeight" -> 20}}|> -->
+
+A schedule shares the [TimeConstraint]() of [TFindProof]() among its entries: each entry gets the time left in proportion to its weight among the entries left. The weight of an entry is 1, doubled for each of the first *n* entries with the option <code>[PortfolioFrontLoad]() -> *n*</code>, whose default is 1, and multiplied by *w* for an entry <code>{*name*, …, "ScheduleShare" -> *w*}</code>. <code>[PortfolioFrontLoad]() -> 0</code> shares the time equally among plain entries. With the default <code>[TimeConstraint]() -> [Infinity]()</code>, each entry gets 60 seconds per unit of weight. The option [MaxSteps]() bounds the number of critical pairs a configuration processes; its default, [Automatic](), is 200000, 500000 for the `"Waldmeister"` configuration, and for `"WaldmeisterAuto"` as many as its slice of the time allows.
+
+### Deleting redundant critical pairs
+
+The redundancy criteria of Twee, together with backward simplification and a weight bound, keep the queue small over a long completion, at some cost for each step:
+
+```wl
+TFindProof["InverseOfComposite", "AbelianGroupAxioms", Method -> {"Completion", "GroundJoin" -> True, "Connectedness" -> True, "BackwardSubsume" -> True, "BackwardDemod" -> True, "AutoMaxWeight" -> 20}, TimeConstraint -> 10]
+```
+
+### Combinators
+
+The axioms of combinatory logic have right sides that repeat a variable, such as the rule of the combinator `s`, which needs LPO. With application written as [CenterDot](), `s k k` behaves as the identity:
+
+```wl
+TFindProof[ForAll[x, ((s \[CenterDot] k) \[CenterDot] k) \[CenterDot] x == x], {ForAll[{x, y, z}, ((s \[CenterDot] x) \[CenterDot] y) \[CenterDot] z == (x \[CenterDot] z) \[CenterDot] (y \[CenterDot] z)], ForAll[{x, y}, (k \[CenterDot] x) \[CenterDot] y == x]}, Method -> {"Completion", "Ordering" -> "LPO", "AutoPrecedence" -> True, "CriticalPairWeight" -> "Add"}, TimeConstraint -> 10]
+```
+
+### Learned ranking of critical pairs
 
 The `"ENIGMA"` configuration ranks critical pairs with a model of how likely each is to be used in a proof, the approach of the ENIGMA (Efficient learNing-based Inference Guiding MAchine) provers. Without a model of your own, it uses a built-in logistic regression. The model is trained on proofs in four steps: prove some theorems while recording the features of each processed critical pair, label each critical pair by whether the proof uses it, train a model on the labeled features, and make the model the ranking of the configuration.
 
@@ -543,9 +267,275 @@ TAtpSetLearnedScorer[Clear]
 
 [TAtpCpDataset]() and [TAtpTrainScorer]() also take the name of an [AxiomaticTheory]() theory and use its notable theorems. A model that reads the structure of each critical pair as a graph, rather than fixed features, is the subject of [Learned Guidance: a GNN for Critical-Pair Selection](paclet:WolframInstitute/THVMLink/tutorial/GnnGuidance).
 
+## Clausal search
+
+The clausal engine saturates a set of clauses: it repeatedly selects a clause from a passive queue, derives its conclusions with the active clauses, and simplifies and deletes redundant clauses, until it derives the empty clause or no clause is left. It takes Wolfram Language expressions, written out as TPTP formulas, or TPTP text given as `"TPTP" -> text`.
+
+`"Clausal"` and `"CASC"` run the whole clausal portfolio, which chooses its attempts from the kind of problem. Every clausal setting runs in the Wolfram Kernel, through the THVMLink library, with one exception: on Wolfram Language expressions, `"Clausal"` without suboptions, or with `"ForwardSubsumptionResolution"` alone, runs FindProof, the clausal prover program the paclet ships for Linux and macOS, whose location `$AtpClausalProver` gives.
+
+### Single attempts
+
+A clausal preset runs one attempt of the portfolio:
+
+| | |
+| --- | --- |
+| `"Superposition"` | a superposition attempt in the Discount loop, with AVATAR splitting, forward subsumption resolution and destructive equality resolution |
+| `"Resolution"` | a resolution attempt with ordered rewriting and paramodulation, and forward subsumption resolution |
+| `"AVATAR"` | as `"Superposition"`, splitting each clause when it is selected rather than when it is derived |
+| `"FiniteModel"` | a search for a finite model over increasing domain sizes, by conflict-driven clause learning (CDCL) |
+| `"SInE"`, `"MePo"` | the clausal attempt on the premises chosen by SInE or by MePo |
+| `"GoalPredicates"` | superposition on the premises that share a predicate with the goal |
+| `"GoalWeightedCompletion"` | the clauses written as equations, then completion that ranks last the critical pairs with symbols outside the goal |
+
+A case split, which the equational methods cannot make:
+
+```wl
+TFindProof[r[a], {ForAll[x, Or[p[x], q[x]]], ForAll[x, Implies[p[x], r[x]]], ForAll[x, Implies[q[x], r[x]]]}, "Status", Method -> "AVATAR", TimeConstraint -> 5]
+```
+<!-- => "Proved" -->
+
+`"FiniteModel"` refutes a conjecture with a countermodel:
+
+```wl
+TFindProof[p[b], {p[a]}, "Status", Method -> "FiniteModel", TimeConstraint -> 5]
+```
+<!-- => "Refuted" -->
+
+[TAtpDescribeMethod]() gives the suboptions a preset sets:
+
+```wl
+TAtpDescribeMethod["Superposition"]
+```
+<!-- => <|"Engine" -> "Clausal", "Portfolio" -> False, "InProcess" -> True, "Strategy" -> "Superposition", "AVATAR" -> True, "SaturationLoop" -> "Discount", "ForwardSubsumptionResolution" -> True, "DestructiveEqualityResolution" -> True|> -->
+
+<code>{"*preset*", *opt* -> *val*, …}</code> changes or adds suboptions, and <code>{"Clausal", "Strategy" -> *strategy*, *opt* -> *val*, …}</code> spells out an attempt in full. Given without a `"Strategy"`, the suboptions of the search loop, of inferences and splitting, of simplification and of preprocessing below, and `"LiteralSelection"`, `"ReversePolarity"` and `"KBOWeightScheme"`, run a `"Resolution"` attempt; `"ForwardSubsumptionResolution"`, `"NamingThreshold"` and the suboptions of premises, symbol precedence and typed input leave the choice of attempt as it is.
+
+### Selecting premises
+
+`Method -> {"Clausal", "AxiomRelevance" -> "SInE"}` runs the clausal attempt on the premises that SInE reaches from the goal by following shared symbols. For typed first-order input, it selects the original formulas before their types are erased. Use `{"SInE", "SineTolerance" -> 3, "SineDepth" -> 2, "SineGenerality" -> 8}` as the value of `"AxiomRelevance"` to tune the relative trigger tolerance, the propagation depth and the unconditional frequency threshold. A depth of 0 continues to closure, and a tolerance of [Infinity]() lets every symbol of a formula trigger it. `"FormulaSInEIncluded" -> True` keeps every formula of the main problem as a seed and prunes only the formulas pulled in by `include(...)` directives, as Vampire's `ss=included` does. The FindProof flags for the same attempt are `--fof-sup=1 --fof-sup-only=sup-sine` with `--formula-sine-tolerance`, `--formula-sine-depth`, `--formula-sine-generality` and `--formula-sine-included`.
+
+`Method -> {"Clausal", "AxiomRelevance" -> "MePo"}` ranks the input formulas by the symbols they share with the goal, giving rare symbols more weight, then uses the symbols of the selected formulas to guide the next round. `"PremiseLimit"`, 32 by default, caps the number of premises chosen; it counts input formulas, each of which can give several clauses. The conjecture and formulas without symbols are kept outside the limit, and so are, for typed input, the generated Boolean definitions, sort axioms and arithmetic axioms. An attempt that saturates a proper subset of the premises gives up, since those premises are only part of the problem. The FindProof flags are `--fof-sup=1 --fof-sup-only=sup-mepo --fof-mepo-limit=2`.
+
+Both attempts derive equality resolvents from compound disequalities in the selected input before the main search, and the `"TPTP"` result records them as `equality_resolution` steps:
+
+```wl
+TFindProof[
+    "TPTP" -> "fof(bridge, axiom, ! [X] : (p(X) => q(X))).\nfof(fact, axiom, p(a)).\nfof(goal, conjecture, q(a)).",
+    {"Status", "UsedAxioms"},
+    Method -> {"Clausal", "AxiomRelevance" -> "MePo", "PremiseLimit" -> 2},
+    TimeConstraint -> 10
+]
+```
+
+`"SetOfSupport" -> True` starts with the background clauses active and allows only inferences with at least one parent descended from the negated conjecture; an exhausted search then gives up. `"All"` also makes every literal of the initially active clauses eligible, and `"Passive"` keeps the background clauses in the passive queue while still requiring a parent derived from the goal. `False` allows inferences between background axioms, and [Automatic]() uses the attempt's usual setting. The FindProof flags are `--fol-sos=2` for [True]() and `--fol-sos=3` for `"All"`. Premise selection and the set of support combine:
+
+```wl
+TFindProof[
+    "TPTP" -> StringRiffle[{
+        "tff(p_type, type, p: $i > $o).",
+        "tff(q_type, type, q: $i > $o).",
+        "tff(fact, axiom, p(a)).",
+        "tff(bridge, axiom, ! [X: $i] : (p(X) => q(X))).",
+        "tff(goal, conjecture, q(a))."
+    }, "\n"],
+    {"Status", "UsedAxioms"},
+    Method -> {
+        "Clausal",
+        "AxiomRelevance" -> {"SInE", "SineTolerance" -> 1, "SineDepth" -> 2, "SineGenerality" -> 0},
+        "SetOfSupport" -> True
+    },
+    TimeConstraint -> 10
+]
+```
+
+With reverse frequency precedence, the passive set of support reproduces the attempt of `FindProof --lane=fof-sos`:
+
+```wl
+TFindProof[
+    "TPTP" -> "fof(fact, axiom, p(a)).\nfof(noise, axiom, q(a)).\nfof(goal, conjecture, p(a)).",
+    {"Status", "UsedAxioms"},
+    Method -> {"Clausal", "Strategy" -> "Resolution", "SetOfSupport" -> "Passive",
+        "SymbolPrecedence" -> "ReverseFrequency"},
+    TimeConstraint -> 5
+]
+```
+
+### Ordering and literal selection
+
+`"Ordering"` chooses the Knuth-Bendix ordering (`"KBO"`) or the lexicographic path ordering (`"LPO"`) for the clauses. `"SymbolPrecedence"` chooses how the ordering ranks symbols, and `"SymbolPrecedenceBoost" -> "GoalThenUnits"` ranks the symbols of the goal above the others and, within each group, gives the symbols of unit clauses a higher rank:
+
+```wl
+TFindProof[
+    "TPTP" -> StringRiffle[{
+        "tff(f_type, type, f: $i > $i).",
+        "tff(g_type, type, g: $i > $i).",
+        "tff(a_type, type, a: $i).",
+        "tff(rule, axiom, ! [X: $i] : f(g(X)) = g(f(X))).",
+        "tff(fact, axiom, f(a) = a).",
+        "tff(goal, conjecture, f(g(a)) = g(a))."
+    }, "\n"],
+    {"Status", "UsedAxioms"},
+    Method -> {
+        "Clausal", "AxiomRelevance" -> "SInE", "SetOfSupport" -> True,
+        "Ordering" -> "LPO", "SymbolPrecedence" -> "Arity",
+        "SymbolPrecedenceBoost" -> "GoalThenUnits"
+    },
+    TimeConstraint -> 10
+]
+```
+
+The same attempt in FindProof is `--fof-sup=1 --fof-sup-only=sup-sine --fol-sos=2 --fol-lpo=1 --fol-sp=3 --fol-spb=3`.
+
+A clause takes part in inferences through its selected literals, or through its maximal literals when none is selected. `"LiteralSelection"` chooses them:
+
+| Value | Selected literals |
+| --- | --- |
+| [None]() | none: the maximal literals take part |
+| `"Negative"` | the first negative literal |
+| `"Positive"` | the first positive literal |
+| `"LargestNegative"` | the largest negative literal |
+| `"LargestNegativeEquality"` | a negative equality, else the largest negative literal |
+| `"Largest"` | the largest literal of either sign, positive on ties (incomplete) |
+| `"MaximalNegative"` | a negative literal, only when it is maximal |
+| `"AllNegativeLargest"` | the largest negative literal, only in a clause whose literals are all negative |
+| `"LargestNegativePreference"` | a negative equality, else the largest literal of either sign, negative on ties (incomplete) |
+| `"MaximalComplex"` | Vampire's selection 10: the best literal by negative equality, size and sign, selected when negative, else all maximal literals |
+| `"MaximalSize"` | Vampire's selection 2: the largest literal, selected when negative, else all maximal literals |
+
+`"ReversePolarity" -> True` flips the sign of predicate literals for selection, as Vampire's negative selection numbers (`-10`, `-1002`, `-1010`) do.
+
+### Suboptions of a clausal attempt
+
+The search loop:
+
+| Suboption | Values | Effect |
+| --- | --- | --- |
+| `"Strategy"` | `"Resolution"`, `"Superposition"`, `"GoalPredicates"`, `"FiniteModel"`, `"GoalWeightedCompletion"` | the kind of attempt |
+| `"SaturationLoop"` | `"Discount"`, `"Otter"` | simplify with the active clauses only (Discount), or with the passive clauses too (Otter) |
+| `"AgeWeightRatio"` | `{age, weight}` | the ratio of picks of the oldest passive clause to picks of the lightest |
+| `"AgeQueue"` | `"FIFO"`, `"DerivationDepth"` | order the age picks by insertion, or by derivation depth as Vampire does, so light input clauses come before heavy axioms |
+| `"NonGoalWeightCoefficient"` | a number from `0.1` to `400` | multiply the weight of clauses not descended from the conjecture, as Vampire's `nwc` does |
+| `"GoalTier"` | [True](), [False]() | give clauses descended from the conjecture priority over the others; [False]() lets them compete on weight and age alone |
+| `"LimitedResourceStrategy"` | [True](), [False]() | discard passive clauses that cannot be reached before the time limit |
+| `"SInEToAge"` | [True](), [False](), an integer from `0` to `255` | add *n* times the SInE level of a clause to its age, postponing clauses far from the goal (Vampire's `s2a`) |
+| `"SInESplitCutoff"` | [False](), an integer from `0` to `255` | alternate passive picks between clauses at SInE level at most *n* and the rest (Vampire's `slsq`) |
+
+Inferences and splitting:
+
+| Suboption | Values | Effect |
+| --- | --- | --- |
+| `"BinaryResolution"` | [True](), [False]() | [False]() leaves resolution to unit-resulting resolution, as Vampire's `br=off` does |
+| `"UnitResultingResolution"` | [False](), `"EmptyClauseOnly"`, [True]() | resolve a clause against active unit clauses down to the empty clause only, or down to a unit clause as well |
+| `"AVATAR"` | [False](), [True](), `"Goal"` | split clauses into components that share no variables and choose a branch with a SAT solver; `"Goal"` splits only input clauses and clauses derived from the goal |
+| `"SplitAtActivation"` | [True](), [False]() | split a clause when it is selected, after its simplification, rather than when it is derived (Vampire's `sac=on`) |
+
+Simplification:
+
+| Suboption | Values | Effect |
+| --- | --- | --- |
+| `"ForwardSubsumptionResolution"` | [False](), [True](), `"Discount"` | shorten a new or selected clause by one-way subsumption resolution with an active clause; `"Discount"` only in Discount attempts |
+| `"BackwardSubsumptionResolution"` | [True](), [False]() | shorten active clauses with a newly activated clause |
+| `"ForwardDemodulation"`, `"BackwardDemodulation"` | `"All"`, `"Preordered"`, `"Off"` | rewrite with unit equations; `"Preordered"` uses only the equations the ordering orients, so commutativity never rewrites ground terms |
+| `"DestructiveEqualityResolution"` | [True](), [False]() | remove a literal `X != t`, with `X` not in `t`, by substituting `t` for `X` in the rest of the clause |
+| `"Condensation"` | [True](), [False]() | replace a clause by a shorter factor that subsumes it |
+| `"ForwardGroundJoinability"` | [True](), [False]() | delete a new equation whose ground instances the active equations all join |
+
+Preprocessing:
+
+| Suboption | Values | Effect |
+| --- | --- | --- |
+| `"DefinitionUnfolding"` | [True](), [False]() | before saturation, prune unused propositional equivalences, propagate ground unit clauses, eliminate pure predicates and unfold non-recursive function definitions |
+| `"GoalSubtermDefinitions"` | [True](), [False]() | name each ground compound subterm of the goal by a fresh constant, as Twee's goal transformation does, so matching subterms rewrite at once |
+| `"BlockedClauseElimination"` | [True](), [False]() | drop pure and blocked clauses before saturation |
+| `"NamingThreshold"` | [Automatic](), an integer from `1` to `62`, [False]() | the clause count above which clausification names a subformula by a fresh predicate; [Automatic]() is 8, and [False]() never names |
+
+A suboption left unset keeps the attempt's usual setting. The premise suboptions `"AxiomRelevance"`, `"PremiseLimit"`, `"SetOfSupport"` and `"FormulaSInEIncluded"`, the ordering suboptions `"Ordering"`, `"SymbolPrecedence"` (`"Occurrence"`, `"Frequency"`, `"ReverseFrequency"`, `"Arity"`, `"ReverseArity"`), `"SymbolPrecedenceBoost"` ([None](), `"Goal"`, `"Units"`, `"GoalThenUnits"`) and `"KBOWeightScheme"` (`"Constant"`, `"Arity"`, `"InverseArity"`, `"AritySquared"`, `"Precedence"`), and `"LiteralSelection"` and `"ReversePolarity"` are described above; the suboptions for typed and higher-order input are described below.
+
+### Goal-weighted completion on TPTP input
+
+Use `"Strategy" -> "GoalWeightedCompletion"` inside the `"Clausal"` method to turn the clauses into equations and run completion in the Wolfram Kernel. The engine raises the cost of critical pairs whose symbols fall outside the negated conjecture. The strategy shares the typed reader and arithmetic proof path with the other clausal strategies:
+
+```wl
+TFindProof[
+    "TPTP" -> "fof(eq, axiom, a = b).\nfof(noise, axiom, h(c) = c).\nfof(goal, conjecture, a = b).",
+    {"Status", "UsedAxioms"},
+    Method -> {"Clausal", "Strategy" -> "GoalWeightedCompletion"},
+    TimeConstraint -> 5
+]
+```
+<!-- => <|"Status" -> "Theorem", "UsedAxioms" -> {"eq"}|> -->
+
+It takes these suboptions:
+
+| Suboption | Default | Effect |
+| --- | --- | --- |
+| `"GoalWeightMode"` | `1` | `0` disables the weighting, `1` weights symbols outside the goal, and `2` also weights variables |
+| `"NonGoalWeight"` | `4` | the factor, at least 2, for symbols outside the goal |
+| `"LRS"` | [True]() | the limited resource strategy: use the time budget to prune the critical-pair queue |
+| `"GoalConeRequired"` | [True]() | with goal weighting, give up at once when the goal has no symbols or its symbols cover the signature |
+| `"SInE"` | [True]() | select equations when the encoded problem exceeds the capacity of the completion engine |
+| [MaxSteps]() | `500000` | the cap on completion steps, also applied to completion stages of a schedule |
+
+The strategy reports a theorem when it derives a refutation. A saturated set of equations, or a problem the encoding does not apply to, gives `"GaveUp"`, so that a later stage of a `"SearchSchedule"` can try the clauses directly. The `"TPTP"` result includes the steps of the equality encoding and the completion trace.
+
+### Schedules of clausal attempts
+
+`"SearchSchedule"` inside the `"Clausal"` method runs a sequence of attempts. Each stage is `{seconds, method}`, where the method is `"Clausal"` or a list that starts with `"Clausal"` and holds the stage's suboptions; every search suboption goes inside a stage. A stage gets at most its cap or the time left of the [TimeConstraint](), whichever is smaller, and [All]() as the cap gives it all the time left. A stage that finishes early leaves its unused time to the later ones, and a proof, a model or an input error ends the search. With [Automatic]() or [Infinity]() as the time constraint, the schedule has 60 seconds.
+
+The first MePo attempt below considers one premise and gives up; the second considers two and proves the goal:
+
+```wl
+TFindProof[
+    "TPTP" -> "fof(bridge, axiom, ! [X] : (p(X) => q(X))).\nfof(fact, axiom, p(a)).\nfof(goal, conjecture, q(a)).",
+    {"Status", "UsedAxioms"},
+    Method -> {"Clausal", "SearchSchedule" -> {
+        {1, {"Clausal", "AxiomRelevance" -> "MePo", "PremiseLimit" -> 1}},
+        {All, {"Clausal", "AxiomRelevance" -> "MePo", "PremiseLimit" -> 2}}
+    }},
+    TimeConstraint -> 10
+]
+```
+
+A schedule accepts Wolfram Language conjectures and axioms as well. A stage with the bare `"Clausal"` method runs the library's sequential clausal portfolio, and every stage runs in the Wolfram Kernel.
+
+### Typed and higher-order input
+
+For typed first-order input, the clausal engine accepts rank-one polymorphism with arithmetic and Boolean terms (TX1), including Boolean type arguments, conditionals and locally bound functions. Polymorphic arithmetic uses ground evaluation and theory axioms restricted to each numeric type. Three suboptions concern typed input:
+
+| Suboption | Values | Effect |
+| --- | --- | --- |
+| `"ArithmeticAxioms"` | `"All"`, `"Order"`, [None]() | add the arithmetic theory axioms, only those of the strict order and the successor, or none, evaluating ground terms alone (Vampire's `-tha off`) |
+| `"SortEncoding"` | `"Tags"`, `"Guards"`, `"Native"` | how sorts are erased: by tag functions with axioms `tag_s(f(Xs)) = f(Xs)`, by unary guard predicates (the encoding of Claessen, Lilliestrom and Smallbone), or by one equality predicate per sort, which keeps retraction equations such as `j(i(X)) = X` as unit rewrite rules |
+| `"THFComprehension"` | [True](), [False]() | add comprehension constants when encoding higher-order problems with higher-order variables |
+
+The engine reads higher-order `thf` input with monomorphic types or rank-one polymorphism. Give polymorphic symbols explicit type arguments, for example `id @ (list @ $i) @ X`; the prover selects a bounded set of type instances, and `"UsedAxioms"` names the original axioms of the instances a proof cites. A higher-order search that exhausts its encoding returns `"GaveUp"`. The input may use choice and definite description: the binder `@- [X: A] : P` denotes the unique object of type `A` that satisfies `P` when there is exactly one, and its typed operator form is `@@- @ A`. When no object or several objects satisfy `P`, the result is unconstrained.
+
+### Following Vampire's search
+
+The clausal engine can repeat a search of the Vampire prover clause for clause: given one of Vampire's strategies, it selects the clauses Vampire selects, in Vampire's order, and derives the same conclusions. Four modes of the FindProof program do this, each porting one part of Vampire 5.0.1. They serve to compare the two provers: no [Method]() setting turns them on, and the portfolio does not use them.
+
+| FindProof flag | The part of the search that follows Vampire |
+| --- | --- |
+| `--fol-vpp=1` | the preprocessing: unused predicate definition removal, function definition elimination and equality resolution with deletion, numbering the clauses as Vampire does |
+| `--fol-vq=1` | the passive queue: the balance of age and weight picks, the clause weights and their ties, and the literal ordering |
+| `--fol-vavatar=1` | AVATAR: the names of the split components, the SAT solver (the MiniSat that Vampire bundles, under its model minimizer) and the model updates |
+| `--fol-vgen=1` | the generating inferences: partners in Vampire's order, through its substitution trees, the order of its rules, the layout and numbering of each conclusion, and the simplification of a selected clause |
+
+Each option of a Vampire strategy string has a FindProof flag. On the Boolean algebra problem `BOO017-1`, under Vampire's competition strategy for it (`dis+1003_16_to=lpo:prc=on:fde=unused:erd=off:bce=on:nwc=2:cond=fast:doe=on:av=off`), this command selects Vampire's 372 clauses in Vampire's order and derives its 1,646 conclusions in the same order:
+
+```
+THVM_FOL_BCE=1 FindProof --szs --wall=20 --fof-sup=3 --fof-sup-only=env \
+    --fol-vq=1 --fol-vgen=1 --fol-prc=1 --fol-drc=1 --fol-doe=1 --fol-hyp-goal=0 \
+    --fol-sup=1 --fol-discount=1 --fol-avatar=0 --fol-awr=1:16 --fol-age-depth=1 \
+    --fol-lpo=1 --fol-cond=1 --fol-nwc=2 --fol-select=12 --fol-sp=1 --fol-fsr=1 \
+    --fol-bd=2 --fol-bs=0 BOO017-1.p
+```
+
+With `THVM_FOL_TRACE_GIVEN=1`, FindProof prints each clause it selects in the layout of Vampire's `--show_active on`, so that the two traces can be compared line by line. Exact agreement is not reachable on every problem: some of Vampire's choices depend on the memory addresses and creation order of its shared terms.
+
 ## External prover programs
 
-Four settings run an external prover program on the problem instead of the internal engine, when the program is installed. Each accepts both a named theorem of an [AxiomaticTheory]() theory and explicit Wolfram Language expressions (`conjecture`, `axioms`), and `"VampireProcess"`, `"EproverProcess"`, and `"TweeProcess"` also accept `"TPTP" -> text`:
+Four settings run an external prover program on the problem instead of the internal engines, when the program is installed. Each accepts both a named theorem of an [AxiomaticTheory]() theory and explicit Wolfram Language expressions (`conjecture`, `axioms`), and `"VampireProcess"`, `"EproverProcess"` and `"TweeProcess"` also accept `"TPTP" -> text`:
 
 | | |
 | --- | --- |
@@ -572,13 +562,7 @@ TFindProof["InverseOfInverse", "AbelianGroupAxioms", Method -> "WaldmeisterProce
 
 `"VampireProcess"` and `"EproverProcess"` give such an [Association]() unless they are given `"LiftToProofObject" -> True`, and `"TweeProcess"` always gives one. When a program is not installed, or gives no proof, the result is a [Failure]() with the tag `"ExternalNoProof"`. The setting `"Binary"` gives the location of the program, and with `"ParseFormulas" -> True` the statements of an [Association]() are parsed into Wolfram Language expressions. The builders behind these settings are [TVampireProofObject](), [TEproverProofObject](), [TTweeProofObject]() and [TWaldmeisterProofObject](), and the conversion from the SZS (Sutcliffe-Zimmer-Schulz) output format of the provers is [TSZSDerivationToProofObject]().
 
-`"VampireProcess"`, `"EproverProcess"` and `"TweeProcess"` accept
-`"Arguments" -> {arg1, arg2, ...}`. The list replaces the built-in
-flags. Each string becomes one command-line argument, and the wrapper
-appends the generated problem filename. Keep the prover's proof-output
-flags in the list when requesting a proof. [TimeConstraint]() still
-sets the wrapper's wall-clock limit, with two seconds of grace for
-Vampire and E.
+`"VampireProcess"`, `"EproverProcess"` and `"TweeProcess"` accept `"Arguments" -> {arg1, arg2, ...}`, which replaces the built-in flags. Each string becomes one command-line argument, and the wrapper appends the name of the generated problem file. Keep the prover's proof-output flags in the list when requesting a proof. [TimeConstraint]() still sets the wrapper's wall-clock limit, with two seconds of grace for Vampire and E:
 
 ```wl
 TFindProof["InverseOfInverse", "AbelianGroupAxioms",
@@ -589,7 +573,7 @@ TFindProof["InverseOfInverse", "AbelianGroupAxioms",
 
 ### Run an external prover on explicit expressions or TPTP text
 
-Pass explicit Wolfram Language expressions (`TFindProof[conjecture, axioms, spec, Method -> "VampireProcess"]`) or `"TPTP" -> text` with `"VampireProcess"`, `"EproverProcess"`, or `"TweeProcess"` to run a reference prover directly. On explicit expressions, the conjecture and axioms are rendered as TPTP `fof` records, `"VampireProcess"` passes `--output_axiom_names on` so `"UsedAxioms"` maps cited proof leaves back to the input axioms, and omitting `spec` returns a [TProofObject](). On `"TPTP" -> text`, the wrapper writes the text as UTF-8 and appends the temporary filename to the argument list; use an include path supported by that prover when the text refers to other files.
+Pass explicit Wolfram Language expressions (`TFindProof[conjecture, axioms, spec, Method -> "VampireProcess"]`) or `"TPTP" -> text` with `"VampireProcess"`, `"EproverProcess"` or `"TweeProcess"` to run a reference prover directly. Explicit expressions are rendered as TPTP `fof` records; `"VampireProcess"` passes `--output_axiom_names on`, so that `"UsedAxioms"` maps the cited proof leaves back to the input axioms, and omitting *spec* returns a [TProofObject](). With `"TPTP" -> text`, the wrapper writes the text as UTF-8 and appends the temporary file name to the arguments; use an include path the prover supports when the text refers to other files.
 
 ```wl
 #| eval: false
@@ -612,101 +596,4 @@ TFindProof[
 ]
 ```
 
-`"Status"` gives the prover's SZS status word. `"TPTP"` gives its proof text
-when the output includes an SZS proof block, and `"UsedAxioms"` gives
-the names cited by the proof's `file` sources. Vampire's
-`--output_axiom_names on` retains the source names. For the native route, leave
-[Method]() at [Automatic]() or choose `"Clausal"`. Both settings solve
-the text in the Wolfram Kernel and return a [Failure]() if the native
-entry is unavailable.
-
-For typed first-order input, the native route accepts rank-one
-polymorphism with arithmetic and Boolean terms (TX1), including
-Boolean type arguments, conditionals, and locally bound functions.
-Polymorphic arithmetic uses ground evaluation and theory axioms
-restricted to each numeric type.
-
-The native route reads higher-order `thf` input with monomorphic types
-or rank-one polymorphism. Use explicit type arguments with polymorphic
-symbols, for example `id @ (list @ $i) @ X`. The native prover selects a
-bounded set of type instances. `"UsedAxioms"` reports the names of the
-original axioms for the instances cited in the proof. A higher-order
-search that exhausts the encoding returns `"GaveUp"`.
-
-## Suboptions
-
-The suboptions of a configuration are:
-
-| Suboption | Values | Effect |
-| --- | --- | --- |
-| `"CriticalPairWeight"` | `"Add"`, `"Max"`, `"Ord"`, `"Gt"`, `"Mix"`, `"Mix2"`, `"Unif"`, `"Goal"`, `"Twee"`, `"ConjSym"`, `"Diversity"`, `"RelLevel"`, `"Staggered"`, `"Learned"` | how critical pairs are ranked; `"Gt"` by default, `"Learned"` by the model of `"ENIGMA"` |
-| `"Ordering"` | `"KBO"`, `"LPO"` | the ordering that orients equations; LPO can orient rules whose right side repeats a variable, which KBO cannot |
-| `"AutoPrecedence"` | [True](), [False](), `"Occurrence"` | choose the precedence of the symbols from the structure of the axioms, as Waldmeister does, or rank the rarest symbols highest, as Vampire and E can |
-| `"Precedence"` | a list of symbols | an explicit precedence |
-| `"SkolemHighest"` | [True](), [False]() | rank the constants of the goal above every operator |
-| `"AxiomRelevance"` | [None](), `"Safe"`, `"Connected"`, `"SInE"`, `"MePo"` | the filter applied to the axioms. `"MePo"` is for the in-process `"Clausal"` method |
-| `"PremiseLimit"` | positive integer | cap for premises ranked by the `"MePo"` selector, 32 by default |
-| `"SetOfSupport"` | [Automatic](), [True](), [False](), `"All"` | restrict generating inferences to the conjecture cone. `"All"` makes every literal of initially active input clauses eligible |
-| `"Ordering"` | [Automatic](), `"KBO"`, `"LPO"` | clausal term ordering |
-| `"SymbolPrecedence"` | [Automatic](), `"Occurrence"`, `"Frequency"`, `"ReverseFrequency"`, `"Arity"`, `"ReverseArity"` | symbol label order, rare symbols first, common symbols first, higher or lower arity first |
-| `"SymbolPrecedenceBoost"` | [Automatic](), [None](), `"Goal"`, `"Units"`, `"GoalThenUnits"` | give a higher rank to goal symbols, unit-clause symbols, or both in that order |
-| `"MaxWeight"` | an integer | delete critical pairs with more symbols than this; `0` for no bound |
-| `"AutoMaxWeight"` | an integer | set aside critical pairs above a growing weight bound, and process them when the queue is empty |
-| `"GoalInterleave"` | an integer | select the critical pair closest to the goal once in every *n* selections |
-| `"SelectionRatio"` | an integer | select the oldest critical pair once in every *n* selections |
-| `"GroundJoin"` | [True](), [False]() | delete critical pairs whose ground instances all rewrite to a common term |
-| `"Connectedness"` | [True](), [False]() | delete critical pairs whose sides are joined through terms smaller than their common ancestor |
-| `"UnfailingCP"` | [True](), [False]() | form critical pairs with both sides of equations that cannot be oriented |
-| `"RHSInterreduce"` | [True](), [False]() | simplify the right sides of rules with each new rule |
-| `"CPSetInterreduce"` | [True](), [False]() | simplify the whole queue with the rules from time to time |
-| `"BackwardSubsume"`, `"BackwardDemod"` | [True](), [False]() | delete older rules that a new rule subsumes, and simplify older rules with new ones |
-| `"ForwardSubsume"` | [True](), [False]() | skip a new critical pair that a queued one subsumes |
-| `"LRS"` | [True](), [False]() | the limited resource strategy of Vampire: delete critical pairs that cannot be reached in the time left |
-| `"SetOfSupport"` | [True](), [False]() | prefer critical pairs that involve the symbols of the goal |
-| `"RandomRatio"`, `"RandomSeed"` | integers | select a random critical pair once in every *n* selections, from a seeded generator |
-| `"SymbolWeights"`, `"VarWeight"` | weights | the weights of the symbols and of variables in KBO |
-
-Waldmeister's order of operations has suboptions of its own, such as `"EmissionOrder"` and `"FormationFifo"`, described in [The Waldmeister Method in THVMLink](paclet:WolframInstitute/THVMLink/tutorial/Waldmeister). Unspecified suboptions keep the defaults of the engine.
-
-## Schedules
-
-[TAtpSchedule]() gives the configurations a setting tries. The compact Vampire schedule:
-
-```wl
-TAtpSchedule["VampirePortfolioCompact"]
-```
-<!-- => {"VampireUEQ", "Twee", {"Completion", "CriticalPairWeight" -> "Mix2", "AutoPrecedence" -> True, "AutoMaxWeight" -> 20}} -->
-
-For a problem, [Automatic]() puts the configurations it chose for the structure of the axioms before the `"Portfolio"` schedule:
-
-```wl
-TAtpSchedule[Automatic, x \[CircleTimes] y == y \[CircleTimes] x, "AbelianGroupAxioms"]
-```
-<!-- => {{"Completion", "CriticalPairWeight" -> "Mix", "Ordering" -> "KBO", "AutoPrecedence" -> True, "SelectionRatio" -> 51, "RHSInterreduce" -> True, "UnfailingCP" -> True, "CPSetInterreduce" -> True}, {"Completion", "CriticalPairWeight" -> "Gt", "GoalInterleave" -> 50, "AutoPrecedence" -> True}, {"Completion", "CriticalPairWeight" -> "Gt", "GoalInterleave" -> 50}, {"Completion", "CriticalPairWeight" -> "Mix2"}, {"Completion", "Ordering" -> "LPO", "AutoPrecedence" -> True}, {"Completion", "CriticalPairWeight" -> "Gt"}, "GoalDirected"} -->
-
-For a schedule, [TAtpDescribeMethod]() gives the entries under `"Schedule"`:
-
-```wl
-TAtpDescribeMethod["VampirePortfolioCompact"]
-```
-<!-- => <|"Schedule" -> {"VampireUEQ", "Twee", {"Completion", "CriticalPairWeight" -> "Mix2", "AutoPrecedence" -> True, "AutoMaxWeight" -> 20}}|> -->
-
-A schedule shares the [TimeConstraint]() of [TFindProof]() among its entries: each entry gets the time left in proportion to its weight among the entries left. The weight of an entry is 1, doubled for each of the first *n* entries with the option <code>[PortfolioFrontLoad]() -> *n*</code>, whose default is 1, and multiplied by *w* for an entry <code>{*name*, …, "ScheduleShare" -> *w*}</code>. <code>[PortfolioFrontLoad]() -> 0</code> shares the time equally among plain entries. With the default <code>[TimeConstraint]() -> [Infinity]()</code>, each entry gets 60 seconds per unit of weight. The option [MaxSteps]() bounds the number of critical pairs a configuration processes; its default, [Automatic](), is 200000, 500000 for the `"Waldmeister"` configuration, and for `"WaldmeisterAuto"` as many as its slice of the time allows.
-
-## More configurations
-
-### Deleting redundant critical pairs
-
-The redundancy criteria of Twee, together with backward simplification and a weight bound, keep the queue small over a long completion, at some cost for each step:
-
-```wl
-TFindProof["InverseOfComposite", "AbelianGroupAxioms", Method -> {"Completion", "GroundJoin" -> True, "Connectedness" -> True, "BackwardSubsume" -> True, "BackwardDemod" -> True, "AutoMaxWeight" -> 20}, TimeConstraint -> 10]
-```
-
-### Combinators
-
-The axioms of combinatory logic have right sides that repeat a variable, such as the rule of the combinator `s`, which needs LPO. With application written as [CenterDot](), `s k k` behaves as the identity:
-
-```wl
-TFindProof[ForAll[x, ((s \[CenterDot] k) \[CenterDot] k) \[CenterDot] x == x], {ForAll[{x, y, z}, ((s \[CenterDot] x) \[CenterDot] y) \[CenterDot] z == (x \[CenterDot] z) \[CenterDot] (y \[CenterDot] z)], ForAll[{x, y}, (k \[CenterDot] x) \[CenterDot] y == x]}, Method -> {"Completion", "Ordering" -> "LPO", "AutoPrecedence" -> True, "CriticalPairWeight" -> "Add"}, TimeConstraint -> 10]
-```
+`"Status"` gives the prover's SZS status word, `"TPTP"` its proof text when the output includes an SZS proof block, and `"UsedAxioms"` the names cited by the proof's `file` sources. For the native route on TPTP text, leave [Method]() at [Automatic]() or choose `"Clausal"`: both solve the text in the Wolfram Kernel, and return a [Failure]() if the native entry is unavailable.

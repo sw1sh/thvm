@@ -11,7 +11,7 @@ RelatedGuides: [THVMLink]
 RelatedTutorials: [AtpMethods, CASCBenchmarks, Disproof, SMT, TPTPImport, FindReplacePath, Waldmeister]
 ---
 
-THVMLink proves theorems of equational logic: given axioms that are equations, each holding for all values of its variables, it searches for a proof that a further equation follows from them. Its automated theorem prover is unfailing Knuth-Bendix completion, the method of the Waldmeister, Twee and Vampire provers on equational problems. Completion orients the axioms into rewrite rules, adds the equations that arise where two rules overlap (the critical pairs), and proves the conjecture when its two sides rewrite to the same term. Equations that cannot be oriented are kept and applied in whichever direction makes a term smaller, which is what makes the completion unfailing. Problems without variables are decided by congruence closure instead.
+THVMLink proves theorems of equational logic: given axioms that are equations, each holding for all values of its variables, it searches for a proof that a further equation follows from them. Its automated theorem prover is unfailing Knuth-Bendix completion, the method of the Waldmeister, Twee and Vampire provers on equational problems. Completion orients the axioms into rewrite rules, adds the equations that arise where two rules overlap (the critical pairs), and proves the conjecture when its two sides rewrite to the same term. Equations that cannot be oriented are kept and applied in whichever direction makes a term smaller, which is what makes the completion unfailing. Problems without variables are decided by congruence closure instead. For problems with quantifiers, connectives and predicates, and for problems given as TPTP text, [TFindProof]() has a second engine, resolution and superposition over clauses, described in [Methods and Presets for TFindProof](paclet:WolframInstitute/THVMLink/tutorial/AtpMethods) and measured in [CASC and TPTP Benchmarks](paclet:WolframInstitute/THVMLink/tutorial/CASCBenchmarks).
 
 | | |
 | --- | --- |
@@ -152,10 +152,11 @@ The [Method]() option sets the strategy of the search: how critical pairs are ra
 | --- | --- |
 | [Automatic]() | detect the structure of the axioms, try configurations suited to it, then the `"Portfolio"` schedule (default) |
 | `"Completion"`, `"GoalDirected"` | plain completion, and completion with a search from both sides of the goal |
-| `"Waldmeister"`, `"Twee"`, `"VampireUEQ"`, `"EProver"`, `"VampireRandom"` | configurations modeled on those provers |
-| `"Portfolio"`, `"VampirePortfolio"`, `"VampirePortfolioCompact"` | schedules of configurations |
+| `"Waldmeister"`, `"WaldmeisterAuto"`, `"Twee"`, `"VampireUEQ"`, `"EProver"`, `"VampireRandom"` | configurations modeled on those provers |
+| `"Portfolio"`, `"VampirePortfolio"`, `"VampirePortfolioCompact"`, `"AllPresets"` | schedules of configurations |
 | `"ENIGMA"` | critical pairs ranked by a learned model |
 | `"SMT"` | congruence closure, for a ground problem |
+| `"Clausal"`, `"Superposition"`, `"Resolution"`, `"FiniteModel"`, … | the clausal engine, for first-order, typed and higher-order problems |
 | <code>{*name*, *opt* -> *val*, …}</code> | a configuration with explicit suboptions |
 
 [TAtpSchedule]() shows the configurations a setting tries. For the group problem, [Automatic]() puts three configurations suited to a group first and the four of the `"Portfolio"` schedule after them:
