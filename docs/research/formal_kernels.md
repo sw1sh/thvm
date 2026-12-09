@@ -181,6 +181,9 @@ Each stage stands on its own and is useful before the next starts.
    Theorems become "equal within a proved error bound", which is how the
    challenge's rules read ("accurate to BF16 precision"). A lossless weight
    codec (decode after encode is the identity) is a theorem of the same kind.
+   Done for conversions ([rounding.md](rounding.md)): the standard model is
+   proved once for every mantissa width, and thvm's conversions are swept on
+   every f32 input; the error of f32 accumulation is next.
 4. **Cost semantics.** Cost as a writer effect beside the value, calf style,
    with noninterference, defined by structural recursion on the same UOp
    term. Theorems: closed-form cost of a kernel in its shape variables; cost

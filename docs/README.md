@@ -90,6 +90,9 @@ tutorials are the paclet's pages under `wl/THVMLink/docs/Tutorials/`.
   index simplifier's certificate of rewrite steps on real kernels, each
   step proved in TypeTheory against an exact semantics of index
   expressions.
+- [research/rounding.md](research/rounding.md): BF16, FP16, FP8 and E2M1
+  as TypeTheory theorems for every mantissa width (spacing, the standard
+  model), and a sweep of every f32 input through thvm's conversions.
 - [research/okc_postmortem.md](research/okc_postmortem.md): the Open Kernel
   Challenge on the H200: where our entry finished, what the winners did and
   what carries over to thvm.
