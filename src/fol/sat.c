@@ -329,6 +329,10 @@ fn CnfState *cnf_init(u32 step_cap) {
     const char *e = getenv("THVM_FOL_VQ");
     if (e != NULL && e[0] != '\0' && e[0] != '0') cnf_set_vq(s, 1u);
   }
+  {
+    const char *e = getenv("THVM_FOL_LCM");
+    if (e != NULL && e[0] != '\0') cnf_set_lcm(s, (u8)atoi(e));
+  }
   if (s->idx_on) {
     s->cact   = (u32 *)calloc(s->cap, sizeof(u32));
     s->cpeq   = (u8 *)calloc(s->cap, 1);
@@ -1178,9 +1182,18 @@ static u32 cnf_pri_key(const CnfState *s, const FolClause *c, u32 w, u8 goal) {
                             : w + CNF_NONGOAL_PENALTY;
 }
 
+// Vampire's simplifying inferences keep their main premise's age
+// (Kernel/Inference.cpp:426-452; subsumption resolution's main premise
+// is the clause that loses the literal, SATSubsumptionAndResolution.cpp
+// :764-776).  A simplification names that premise here for the clause
+// it adds next; cnf_add_clause_traced takes it, under Vampire mode.
+static u32 g_cnf_age_of = FOL_NO_PARENT;
+
 static i32 cnf_add_clause_traced(CnfState *s, FolClause *c,
                                  FolInference rule,
                                  u32 parent_a, u32 parent_b) {
+  u32 age_of = g_cnf_age_of;
+  g_cnf_age_of = FOL_NO_PARENT;
   if (s == NULL || c == NULL) return -1;
   // Assumption set: the parents' union.  Component clauses get their
   // {guard} singleton patched in by the splitter.
@@ -1304,6 +1317,8 @@ static i32 cnf_add_clause_traced(CnfState *s, FolClause *c,
   u32 age = 0u;
   if (rule == FOL_INF_SPLIT && parent_a != FOL_NO_PARENT) {
     age = s->cage[parent_a];
+  } else if (s->vq_on && age_of != FOL_NO_PARENT) {
+    age = s->cage[age_of];
   } else if (s->vq_on && rule == FOL_INF_DEMOD && parent_b != FOL_NO_PARENT) {
     // Vampire: a simplifying inference keeps its main premise's age
     // (Kernel/Inference.cpp:434-442); a demodulation's is the rewritten clause.
@@ -2557,6 +2572,13 @@ fn void cnf_set_vq(CnfState *s, u8 on) {
     s->vq_on = on;
     s->vq_balance = 0;
     if (on) cnf_set_age_depth(s, 1u);   // the age queue is the derivation-depth heap
+    cnf_elig_invalidate(s);
+  }
+}
+fn void cnf_set_lcm(CnfState *s, u8 mode) {
+  if (s != NULL) {
+    s->lcm = (mode <= 2u) ? mode : 0u;
+    cnf_elig_invalidate(s);
   }
 }
 fn void cnf_set_lrs(CnfState *s, u8 on) { if (s) { s->lrs_on = on; s->lrs_wcap = ~0u; } }
@@ -2754,11 +2776,11 @@ static int cnf_vsel_lex(FolLit x, FolLit y) {
   return c;
 }
 
-static int cnf_vsel_cmp(const CnfState *s, FolLit x, FolLit y) {
+static int cnf_vsel_cmp_as(const CnfState *s, CnfSelection sel, FolLit x, FolLit y) {
   u8 xeq = fol_atom_is_eq(x.atom);
   u8 yeq = fol_atom_is_eq(y.atom);
   int c = 0;
-  switch (s->cnf_select) {
+  switch (sel) {
     case CNF_SELECT_VAMP_1002: {
       c = cnf_vsel_ucmp(cnf_term_symcount(x.atom), cnf_term_symcount(y.atom));
       break;
@@ -2771,10 +2793,10 @@ static int cnf_vsel_cmp(const CnfState *s, FolLit x, FolLit y) {
       if (c == 0) {
         c = cnf_vsel_ucmp(cnf_vsel_top_vars(y.atom), cnf_vsel_top_vars(x.atom));
       }
-      if (c == 0 && s->cnf_select == CNF_SELECT_VAMP_1003) {
+      if (c == 0 && sel == CNF_SELECT_VAMP_1003) {
         c = cnf_vsel_ucmp(cnf_vsel_distinct_vars(y.atom), cnf_vsel_distinct_vars(x.atom));
       }
-      if (c == 0 && s->cnf_select == CNF_SELECT_VAMP_1004) {
+      if (c == 0 && sel == CNF_SELECT_VAMP_1004) {
         c = cnf_vsel_ucmp(cnf_vsel_var_occs(y.atom, 0u), cnf_vsel_var_occs(x.atom, 0u));
         if (c == 0) {
           c = cnf_vsel_ucmp(cnf_term_symcount(x.atom), cnf_term_symcount(y.atom));
@@ -2800,6 +2822,112 @@ static int cnf_vsel_cmp(const CnfState *s, FolLit x, FolLit y) {
     }
   }
   return c != 0 ? c : cnf_vsel_lex(x, y);
+}
+
+static int cnf_vsel_cmp(const CnfState *s, FolLit x, FolLit y) {
+  return cnf_vsel_cmp_as(s, s->cnf_select, x, y);
+}
+
+// ELiteralSelector's literal measures (Kernel/ELiteralSelector.cpp:39-56):
+// lit_standard_diff is the weight difference of an equality's sides, else
+// the weight less the predicate; lit_sel_diff_weight is 100 times it plus
+// the weight.
+static u32 cnf_esel_diff_weight(Term atom) {
+  u32 w = cnf_term_symcount(atom);
+  u32 d = w - 1u;
+  if (fol_atom_is_eq(atom)) {
+    u32 w0 = cnf_term_symcount(term_ctr_at(atom, 0u));
+    u32 w1 = cnf_term_symcount(term_ctr_at(atom, 1u));
+    d = (w0 > w1) ? w0 - w1 : w1 - w0;
+  }
+  return 100u * d + w;
+}
+
+static u8 cnf_term_ground(Term t, u32 depth) {
+  if (term_tag(t) == TAG_FVR) {
+    return 0u;
+  }
+  if (term_tag(t) != TAG_CTR || depth >= CNF_TERM_MAX_DEPTH) {
+    return 1u;
+  }
+  for (u32 i = 0; i < term_ctr_n(t); i++) {
+    if (!cnf_term_ground(term_ctr_at(t, i), depth + 1u)) {
+      return 0u;
+    }
+  }
+  return 1u;
+}
+
+// The selected literal when several are selected: cnf_elig_ensure keeps
+// the set in cmaxlits.
+#define CNF_SEL_SET 0xFFFFFFFEu
+
+// ELiteralSelector::doSelection (Kernel/ELiteralSelector.cpp:58-160):
+// scans the literals last to first and keeps the first best, so ties go
+// to the later literal.  ~0u: no negative literal qualifies, the maximal
+// literals are selected.
+static u32 cnf_esel(const CnfState *s, const FolClause *c) {
+  u32 best = ~0u, best_v = 0u;
+  u8  best_g = 0u;
+  u32 n_neg = 0u;
+  for (u32 i = c->n_lits; i-- > 0u;) {
+    FolLit l = c->lits[i];
+    if (cnf_sel_sign(s, l) != 1u) {
+      continue;
+    }
+    n_neg++;
+    switch (s->cnf_select) {
+      case CNF_SELECT_E_30: {
+        best = i;
+        break;
+      }
+      case CNF_SELECT_E_31: {
+        if (best == ~0u && fol_atom_is_eq(l.atom) &&
+            term_tag(term_ctr_at(l.atom, 0u)) == TAG_FVR &&
+            term_tag(term_ctr_at(l.atom, 1u)) == TAG_FVR) {
+          best = i;
+        }
+        break;
+      }
+      case CNF_SELECT_E_32: {
+        u32 w = cnf_term_symcount(l.atom);
+        if (best == ~0u || w < best_v) {
+          best = i;
+          best_v = w;
+        }
+        break;
+      }
+      case CNF_SELECT_E_33:
+      case CNF_SELECT_E_34: {
+        if (s->cnf_select == CNF_SELECT_E_34 && !cnf_term_ground(l.atom, 0u)) {
+          break;
+        }
+        u32 v = cnf_esel_diff_weight(l.atom);
+        if (best == ~0u || v > best_v) {
+          best = i;
+          best_v = v;
+        }
+        break;
+      }
+      case CNF_SELECT_E_35: {
+        u8 g = cnf_term_ground(l.atom, 0u);
+        if (best_g && !g) {
+          break;
+        }
+        u32 v = cnf_esel_diff_weight(l.atom);
+        if (best == ~0u || (!best_g && g) || v > best_v) {
+          best = i;
+          best_v = v;
+          best_g = g;
+        }
+        break;
+      }
+      default: {
+        break;
+      }
+    }
+  }
+  return (s->cnf_select == CNF_SELECT_E_30 && n_neg > 1u) ? CNF_SEL_SET : best;
 }
 
 static u32 cnf_select_lit(const CnfState *s, const FolClause *c, u64 max_mask) {
@@ -2932,6 +3060,14 @@ static u32 cnf_select_lit(const CnfState *s, const FolClause *c, u64 max_mask) {
       }
       return best;
     }
+    case CNF_SELECT_E_30:
+    case CNF_SELECT_E_31:
+    case CNF_SELECT_E_32:
+    case CNF_SELECT_E_33:
+    case CNF_SELECT_E_34:
+    case CNF_SELECT_E_35: {
+      return (c->n_lits <= 1u) ? ~0u : cnf_esel(s, c);
+    }
     case CNF_SELECT_VAMP_2: {
       if (c->n_lits <= 1u) {
         return ~0u;
@@ -3035,6 +3171,190 @@ static KboCmp cnf_lit_cmp(const CnfState *s, const FolLit *a, const FolLit *b) {
   return cnf_mset_cmp(s, ma, na, mb, nb);
 }
 
+// Vampire's literal ordering (vq_on), PrecedenceOrdering::compare
+// (Kernel/Ordering.cpp:268-298): complementary literals put the negative
+// one below; then the predicate levels, equality lowest, an interpreted
+// (arithmetic) predicate next and every other predicate above it, all
+// predicates on one level unless lcm orders them by precedence
+// (predLevelsFromOptsAndPrec, Ordering.cpp:841-858); equalities by
+// compareEqualities (Kernel/Ordering_Equality.cpp:22-55), blind to their
+// signs; other literals by comparePredicates, reversed among negative
+// literals under lcm=reverse.  comparePredicates is LPO's precedence on
+// different predicates and its arguments left to right on one
+// (Kernel/LPO.cpp:32-57), and KBO's argument weight, then the predicate
+// precedence, then the variable condition (Kernel/KBO.cpp:47-69,720-760),
+// the predicate symbol itself weighing nothing.
+static u32 cnf_vlit_prec(const CnfState *s, u32 lab) {
+  const u32 *p = NULL;
+  u32        n = 0u;
+  if (s->cnf_lpo != NULL) {
+    p = s->cnf_lpo->precedence;
+    n = s->cnf_lpo->n_labels;
+  } else if (s->cnf_kbo != NULL) {
+    p = s->cnf_kbo->precedence;
+    n = s->cnf_kbo->n_labels;
+  }
+  return (p != NULL && lab < n) ? p[lab] : lab;
+}
+
+static i64 cnf_vlit_level(const CnfState *s, Term atom) {
+  if (fol_atom_is_eq(atom)) {
+    return 0;
+  }
+  i64 base = (s->lcm != 0u) ? 1 + (i64)cnf_vlit_prec(s, term_ext(atom)) : 1;
+  return (fol_arith_on() && fol_arith_pred(atom)) ? base : base + 0x1000;
+}
+
+// Adds coef times the KBO weight of t to *w and its variable occurrences
+// to cnt[] over the variables in vars[].
+static void cnf_vlit_kbo_walk(const KboConfig *k, Term t, int coef, i64 *w,
+                              u32 *vars, i32 *cnt, u32 *nv, u32 depth) {
+  if (term_tag(t) == TAG_FVR) {
+    *w += coef * (i64)k->var_weight;
+    u32 v = term_ext(t), i = 0u;
+    while (i < *nv && vars[i] != v) {
+      i++;
+    }
+    if (i == *nv && *nv < 64u) {
+      vars[(*nv)++] = v;
+      cnt[i] = 0;
+    }
+    if (i < 64u) {
+      cnt[i] += coef;
+    }
+    return;
+  }
+  if (term_tag(t) != TAG_CTR || depth >= CNF_TERM_MAX_DEPTH) {
+    return;
+  }
+  u32 lab = term_ext(t);
+  *w += coef * (i64)((lab < k->n_labels) ? k->weights[lab] : 1u);
+  for (u32 i = 0; i < term_ctr_n(t); i++) {
+    cnf_vlit_kbo_walk(k, term_ctr_at(t, i), coef, w, vars, cnt, nv, depth + 1u);
+  }
+}
+
+static KboCmp cnf_vlit_preds(const CnfState *s, Term x, Term y) {
+  u32 p1 = term_ext(x), p2 = term_ext(y);
+  u8  kbo = s->cnf_lpo == NULL && s->cnf_rpo == NULL && s->cnf_wpo == NULL && s->cnf_kbo != NULL;
+  if (p1 == p2) {
+    if (kbo) {
+      return cnf_compare(s, x, y);
+    }
+    for (u32 i = 0; i < term_ctr_n(x); i++) {
+      KboCmp c = cnf_compare(s, term_ctr_at(x, i), term_ctr_at(y, i));
+      if (c != KBO_EQ) {
+        return c;
+      }
+    }
+    return KBO_EQ;
+  }
+  KboCmp prec = cnf_vlit_prec(s, p1) > cnf_vlit_prec(s, p2) ? KBO_GT : KBO_LT;
+  if (!kbo) {
+    return prec;
+  }
+  u32 vars[64];
+  i32 cnt[64];
+  u32 nv = 0u;
+  i64 w  = 0;
+  for (u32 i = 0; i < term_ctr_n(x); i++) {
+    cnf_vlit_kbo_walk(s->cnf_kbo, term_ctr_at(x, i), 1, &w, vars, cnt, &nv, 1u);
+  }
+  for (u32 i = 0; i < term_ctr_n(y); i++) {
+    cnf_vlit_kbo_walk(s->cnf_kbo, term_ctr_at(y, i), -1, &w, vars, cnt, &nv, 1u);
+  }
+  u8 pos = 0u, neg = 0u;
+  for (u32 i = 0; i < nv; i++) {
+    pos |= (u8)(cnt[i] > 0);
+    neg |= (u8)(cnt[i] < 0);
+  }
+  KboCmp r = (w > 0) ? KBO_GT : (w < 0) ? KBO_LT : prec;
+  if ((r == KBO_LT && pos) || (r == KBO_GT && neg)) {
+    return KBO_UN;
+  }
+  return r;
+}
+
+static KboCmp cnf_vlit_eqs(const CnfState *s, Term x, Term y) {
+  Term s1 = term_ctr_at(x, 0u), s2 = term_ctr_at(x, 1u);
+  Term t1 = term_ctr_at(y, 0u), t2 = term_ctr_at(y, 1u);
+  if (kbo_eq(s1, t1)) {
+    return cnf_compare(s, s2, t2);
+  }
+  if (kbo_eq(s1, t2)) {
+    return cnf_compare(s, s2, t1);
+  }
+  if (kbo_eq(s2, t1)) {
+    return cnf_compare(s, s1, t2);
+  }
+  if (kbo_eq(s2, t2)) {
+    return cnf_compare(s, s1, t1);
+  }
+  KboCmp c11 = cnf_compare(s, s1, t1);
+  if (c11 == KBO_LT) {
+    KboCmp r = cnf_vlit_eqs(s, y, x);
+    return (r == KBO_GT) ? KBO_LT : (r == KBO_LT) ? KBO_GT : r;
+  }
+  KboCmp c22 = cnf_compare(s, s2, t2);
+  if (c11 == KBO_GT) {
+    switch (c22) {
+      case KBO_GT: {
+        return KBO_GT;
+      }
+      case KBO_LT: {
+        KboCmp c12 = cnf_compare(s, s1, t2);
+        return (c12 == KBO_GT || c12 == KBO_LT) ? c12 : KBO_UN;
+      }
+      default: {
+        return (cnf_compare(s, s1, t2) == KBO_GT) ? KBO_GT : KBO_UN;
+      }
+    }
+  }
+  switch (c22) {
+    case KBO_GT: {
+      return (cnf_compare(s, s2, t1) == KBO_GT) ? KBO_GT : KBO_UN;
+    }
+    case KBO_LT: {
+      return (cnf_compare(s, t2, s1) == KBO_GT) ? KBO_LT : KBO_UN;
+    }
+    default: {
+      KboCmp c12 = cnf_compare(s, s1, t2);
+      if (c12 == KBO_GT) {
+        return (cnf_compare(s, s2, t1) == KBO_GT) ? KBO_GT : KBO_UN;
+      }
+      if (c12 == KBO_LT) {
+        return (cnf_compare(s, t1, s2) == KBO_GT) ? KBO_LT : KBO_UN;
+      }
+      return KBO_UN;
+    }
+  }
+}
+
+static KboCmp cnf_vlit_cmp(const CnfState *s, const FolLit *a, const FolLit *b) {
+  Term x = a->atom, y = b->atom;
+  if (term_tag(x) != TAG_CTR || term_tag(y) != TAG_CTR) {
+    return cnf_compare(s, x, y);
+  }
+  if (kbo_eq(x, y)) {
+    return (a->sign == b->sign) ? KBO_EQ : a->sign ? KBO_LT : KBO_GT;
+  }
+  i64 la = cnf_vlit_level(s, x), lb = cnf_vlit_level(s, y);
+  if (la != lb) {
+    return la < lb ? KBO_LT : KBO_GT;
+  }
+  if (la == 0) {
+    return cnf_vlit_eqs(s, x, y);
+  }
+  if (s->lcm == 2u && (a->sign || b->sign)) {
+    if (!(a->sign && b->sign)) {
+      return a->sign ? KBO_LT : KBO_GT;
+    }
+    KboCmp r = cnf_vlit_preds(s, x, y);
+    return (r == KBO_GT) ? KBO_LT : (r == KBO_LT) ? KBO_GT : r;
+  }
+  return cnf_vlit_preds(s, x, y);
+}
+
 // The superposition literal ordering (Bachmair and Ganzinger): a
 // literal is the multiset of its sides, s = t as {s, t} and s != t as
 // {s, s, t, t}; a predicate atom A reads as A = TOP, TOP below every
@@ -3132,7 +3452,7 @@ static u8 cnf_demod_top_ok(const CnfState *s, const FolClause *c, u32 li,
 
 // Ordered-inference gate: literal i of `c` is maximal iff no other
 // literal is strictly greater in the literal ordering (cnf_lit_gt by
-// default, cnf_lit_cmp under sup_on; incomparable counts as
+// default, cnf_lit_cmp under sup_on, cnf_vlit_cmp under vq_on; incomparable counts as
 // not-greater -- the sound over-approximation; ordering stability
 // under substitution makes the pre-unification check a safe
 // restriction).  Without an ordering every literal is maximal, i.e.
@@ -3141,12 +3461,15 @@ static u8 cnf_lit_maximal(const CnfState *s, const FolClause *c, u32 i) {
   if (!cnf_has_ordering(s)) return 1u;
   for (u32 j = 0; j < c->n_lits; j++) {
     if (j == i) continue;
-    u8 gt = s->sup_on ? (cnf_lit_cmp(s, &c->lits[j], &c->lits[i]) == KBO_GT)
+    u8 gt = s->vq_on  ? (cnf_vlit_cmp(s, &c->lits[j], &c->lits[i]) == KBO_GT)
+          : s->sup_on ? (cnf_lit_cmp(s, &c->lits[j], &c->lits[i]) == KBO_GT)
                       : cnf_lit_gt(s, &c->lits[j], &c->lits[i]);
     if (gt) return 0u;
   }
   return 1u;
 }
+
+static u32 cnf_la_select(CnfState *s, const FolClause *c, u64 max_mask);
 
 // Fill the per-clause eligibility cache: selected literal +
 // maximal-literal bitmask (FOL_MAX_LITS = 64 fits a u64 exactly).
@@ -3167,18 +3490,251 @@ static void cnf_elig_ensure(CnfState *s, u32 id) {
     if (cnf_lit_maximal(s, c, i)) m |= 1ull << i;
   }
   s->cmaxlits[id] = m;
-  s->csel[id] = cnf_select_lit(s, c, m);
+  u8 la = s->cnf_select == CNF_SELECT_LOOKAHEAD_11 || s->cnf_select == CNF_SELECT_LOOKAHEAD_1011;
+  s->csel[id] = la ? cnf_la_select(s, c, m) : cnf_select_lit(s, c, m);
+  if (s->csel[id] == CNF_SEL_SET) {
+    // E's 30: every negative literal, kept as the eligible set.
+    u64 neg = 0ull;
+    for (u32 i = 0; i < c->n_lits && i < 64u; i++) {
+      neg |= (u64)(cnf_sel_sign(s, c->lits[i]) == 1u) << i;
+    }
+    s->cmaxlits[id] = neg;
+  }
   s->celig_valid[id] = 1u;
 }
 
 // Eligibility under selection + ordering: when the selection policy
 // picked a literal, only that literal participates; otherwise the
 // literal must be maximal.  The standard "eligible literal" of
-// ordered resolution / superposition.
+// ordered resolution / superposition.  A selection of several literals
+// (CNF_SEL_SET) keeps them in cmaxlits.
 static u8 cnf_elig(CnfState *s, u32 id, u32 i) {
   cnf_elig_ensure(s, id);
-  if (s->csel[id] != ~0u) return (i == s->csel[id]) ? 1u : 0u;
+  if (s->csel[id] != ~0u && s->csel[id] != CNF_SEL_SET) return (i == s->csel[id]) ? 1u : 0u;
   return (i < 64u) ? (u8)((s->cmaxlits[id] >> i) & 1ull) : 1u;
+}
+
+// --- Vampire's lookahead selection -----------------------------------
+// LookaheadLiteralSelector (Kernel/LookaheadLiteralSelector.cpp:179-338)
+// selects the literal with the fewest generating inferences against the
+// active set when the clause activates: binary resolutions with the
+// active selected literals, superpositions from it into their subterms
+// and into it from their equations, and its own equality resolution
+// (GenIteratorIterator, lines 40-140).  Ties go to the greatest literal
+// by Vampire's 1003 comparator chain (lines 222-238).
+
+#define CNF_LA_SUB_CAP 256u
+
+// Two terms unify once the second is renamed apart.
+static u8 cnf_la_unify(Term a, Term b) {
+  RewriteSubst sub;
+  memset(&sub, 0, sizeof sub);
+  return thvm_unify(a, thvm_rename_vars(b, FOL_RENAME_OFFSET), &sub);
+}
+
+static void cnf_la_subterms_add(Term t, u8 self, Term *out, u32 *n, u32 depth) {
+  if (term_tag(t) != TAG_CTR || depth >= CNF_TERM_MAX_DEPTH) {
+    return;
+  }
+  if (self) {
+    for (u32 k = 0; k < *n; k++) {
+      if (kbo_eq(out[k], t)) {
+        return;
+      }
+    }
+    if (*n < CNF_LA_SUB_CAP) {
+      out[(*n)++] = t;
+    }
+  }
+  for (u32 i = 0; i < term_ctr_n(t); i++) {
+    cnf_la_subterms_add(term_ctr_at(t, i), 1u, out, n, depth + 1u);
+  }
+}
+
+// The distinct non-variable subterms superposition may rewrite in a
+// literal (EqHelper::getSubtermIterator): an equality's sides that are
+// not smaller, a predicate atom's arguments.
+static u32 cnf_la_subterms(const CnfState *s, FolLit l, Term *out) {
+  u32 n = 0u;
+  if (!fol_atom_is_eq(l.atom)) {
+    cnf_la_subterms_add(l.atom, 0u, out, &n, 0u);
+    return n;
+  }
+  Term   x = term_ctr_at(l.atom, 0u), y = term_ctr_at(l.atom, 1u);
+  KboCmp o = cnf_compare(s, x, y);
+  if (o != KBO_LT) {
+    cnf_la_subterms_add(x, 1u, out, &n, 1u);
+  }
+  if (o == KBO_LT || o == KBO_UN) {
+    cnf_la_subterms_add(y, 1u, out, &n, 1u);
+  }
+  return n;
+}
+
+// The sides of a positive equality superposition rewrites with
+// (EqHelper::getLHSIterator): those not smaller than the other.
+static u32 cnf_la_lhs(const CnfState *s, FolLit l, Term *out) {
+  if (l.sign != 0u || !fol_atom_is_eq(l.atom)) {
+    return 0u;
+  }
+  Term   x = term_ctr_at(l.atom, 0u), y = term_ctr_at(l.atom, 1u);
+  KboCmp o = cnf_compare(s, x, y);
+  u32    n = 0u;
+  if (o == KBO_GT || o == KBO_UN) {
+    out[n++] = x;
+  }
+  if (o == KBO_LT || o == KBO_UN) {
+    out[n++] = y;
+  }
+  return n;
+}
+
+static u32 cnf_la_count(CnfState *s, FolLit l) {
+  Term ls[2], lsub[CNF_LA_SUB_CAP], asub[CNF_LA_SUB_CAP], alhs[2];
+  u32  nls  = cnf_la_lhs(s, l, ls);
+  u32  nsub = cnf_la_subterms(s, l, lsub);
+  u8   eq   = fol_atom_is_eq(l.atom);
+  u32  n    = 0u;
+  for (u32 k = 0; k < s->n_active; k++) {
+    u32 a = s->active[k];
+    const FolClause *ac = s->clauses[a];
+    if (ac == NULL || s->cstale[a] || !cnf_is_active(s, a)) {
+      continue;
+    }
+    for (u32 j = 0; j < ac->n_lits; j++) {
+      if (!cnf_elig(s, a, j)) {
+        continue;
+      }
+      FolLit al = ac->lits[j];
+      u8     aeq = fol_atom_is_eq(al.atom);
+      if (!eq && !aeq && al.sign != l.sign && term_tag(l.atom) == TAG_CTR &&
+          term_tag(al.atom) == TAG_CTR && term_ext(l.atom) == term_ext(al.atom) &&
+          cnf_la_unify(l.atom, al.atom)) {
+        n++;
+      }
+      if (nls > 0u) {
+        u32 na = cnf_la_subterms(s, al, asub);
+        for (u32 x = 0; x < nls; x++) {
+          for (u32 y = 0; y < na; y++) {
+            n += cnf_la_unify(ls[x], asub[y]);
+          }
+        }
+      }
+      u32 nal = cnf_la_lhs(s, al, alhs);
+      for (u32 x = 0; x < nsub; x++) {
+        for (u32 y = 0; y < nal; y++) {
+          n += cnf_la_unify(lsub[x], alhs[y]);
+        }
+      }
+    }
+  }
+  if (eq && l.sign != 0u) {
+    RewriteSubst sub;
+    memset(&sub, 0, sizeof sub);
+    n += thvm_unify(term_ctr_at(l.atom, 0u), term_ctr_at(l.atom, 1u), &sub);
+  }
+  return n;
+}
+
+// MatchingUtils::isVariant (Kernel/Matcher.cpp:51-77): the same header and
+// arguments equal up to a bijective renaming, an equality's also reversed.
+static u8 cnf_la_variant_t(Term a, Term b, u32 *va, u32 *vb, u32 *nv, u32 depth) {
+  if (term_tag(a) == TAG_FVR || term_tag(b) == TAG_FVR) {
+    if (term_tag(a) != TAG_FVR || term_tag(b) != TAG_FVR) {
+      return 0u;
+    }
+    for (u32 i = 0; i < *nv; i++) {
+      if (va[i] == term_ext(a) || vb[i] == term_ext(b)) {
+        return va[i] == term_ext(a) && vb[i] == term_ext(b);
+      }
+    }
+    if (*nv >= 64u) {
+      return 0u;
+    }
+    va[*nv] = term_ext(a);
+    vb[(*nv)++] = term_ext(b);
+    return 1u;
+  }
+  if (term_tag(a) != TAG_CTR || term_tag(b) != TAG_CTR || term_ext(a) != term_ext(b) ||
+      term_ctr_n(a) != term_ctr_n(b) || depth >= CNF_TERM_MAX_DEPTH) {
+    return 0u;
+  }
+  for (u32 i = 0; i < term_ctr_n(a); i++) {
+    if (!cnf_la_variant_t(term_ctr_at(a, i), term_ctr_at(b, i), va, vb, nv, depth + 1u)) {
+      return 0u;
+    }
+  }
+  return 1u;
+}
+
+static u8 cnf_la_variant(FolLit x, FolLit y) {
+  u32 va[64], vb[64], nv = 0u;
+  if (x.sign != y.sign) {
+    return 0u;
+  }
+  if (cnf_la_variant_t(x.atom, y.atom, va, vb, &nv, 0u)) {
+    return 1u;
+  }
+  if (!fol_atom_is_eq(x.atom) || !fol_atom_is_eq(y.atom)) {
+    return 0u;
+  }
+  nv = 0u;
+  return cnf_la_variant_t(term_ctr_at(x.atom, 0u), term_ctr_at(y.atom, 1u), va, vb, &nv, 1u) &&
+         cnf_la_variant_t(term_ctr_at(x.atom, 1u), term_ctr_at(y.atom, 0u), va, vb, &nv, 1u);
+}
+
+// LookaheadLiteralSelector::doSelection: the complete 11 chooses among the
+// negative literals (and a lone positive maximal one), else selects the
+// maximal literals; 1011 among all literals.  Variants are dropped first,
+// as removeVariants does it.
+static u32 cnf_la_select(CnfState *s, const FolClause *c, u64 max_mask) {
+  if (c->n_lits <= 1u) {
+    return ~0u;
+  }
+  u32 cand[64], n = 0u;
+  if (s->cnf_select == CNF_SELECT_LOOKAHEAD_11) {
+    for (u32 i = c->n_lits; i-- > 0u;) {
+      if (i < 64u && cnf_sel_sign(s, c->lits[i]) == 1u) {
+        cand[n++] = i;
+      }
+    }
+    if (n == 0u) {
+      return ~0u;
+    }
+  } else {
+    for (u32 i = 0; i < c->n_lits && i < 64u; i++) {
+      cand[n++] = i;
+    }
+  }
+  for (u32 i = 0; n > 0u && i < n - 1u; i++) {
+    for (u32 j = i + 1u; j < n; j++) {
+      if (cnf_la_variant(c->lits[cand[i]], c->lits[cand[j]])) {
+        n--;
+        cand[j] = cand[n];
+      }
+    }
+  }
+  if (s->cnf_select == CNF_SELECT_LOOKAHEAD_11 && __builtin_popcountll(max_mask) == 1) {
+    u32 m = (u32)__builtin_ctzll(max_mask);
+    if (cnf_sel_sign(s, c->lits[m]) == 0u) {
+      cand[n++] = m;
+    }
+  }
+  if (n == 1u) {
+    return cand[0];
+  }
+  u64 mark = HEAP_NEXT, gc_snap = gc_count(), kbo_snap = cnf_kbo_call_count();
+  u32 best = ~0u, best_n = 0u;
+  for (u32 k = 0; k < n; k++) {
+    u32 cnt = cnf_la_count(s, c->lits[cand[k]]);
+    if (best == ~0u || cnt < best_n ||
+        (cnt == best_n && cnf_vsel_cmp_as(s, CNF_SELECT_VAMP_1003, c->lits[best], c->lits[cand[k]]) < 0)) {
+      best = cand[k];
+      best_n = cnt;
+    }
+  }
+  cnf_reclaim(mark, gc_snap, kbo_snap);
+  return best;
 }
 
 // Try lhs -> rhs (renamed apart from any target clause) at exactly
@@ -4871,6 +5427,7 @@ static void cnf_backward_subresolve(CnfState *s, u32 new_id) {
         continue;
       }
       u32 n_before = s->n;
+      g_cnf_age_of = i;
       if (cnf_store_new(s, d, FOL_INF_RESOLVE, new_id, i, 0u) < 0) {
         fol_clause_free(d);
       }
@@ -4921,10 +5478,21 @@ static FolClause *cnf_condense_step(const FolClause *c) {
   return NULL;
 }
 
+// cnf_add_clause_traced for a clause keeping age_of's age under Vampire
+// mode (FOL_NO_PARENT: a generating conclusion's age).
+static i32 cnf_add_aged(CnfState *s, FolClause *c, FolInference rule,
+                        u32 parent_a, u32 parent_b, u32 age_of) {
+  g_cnf_age_of = age_of;
+  return cnf_add_clause_traced(s, c, rule, parent_a, parent_b);
+}
+
 static void cnf_consider(CnfState *s, FolClause *c,
                          FolInference rule,
                          u32 parent_a, u32 parent_b) {
   if (c == NULL) return;
+  // A simplification's conclusion keeps the age of the clause it
+  // simplified, through a chain of them the generating conclusion's.
+  u32 age_of = FOL_NO_PARENT;
   if (s->status != ATP_RUNNING) { fol_clause_free(c); return; }
   // One given can generate thousands of conclusions; poll the wall here
   // too so a step that floods cnf_consider (rather than one long
@@ -4981,7 +5549,7 @@ static void cnf_consider(CnfState *s, FolClause *c,
     }
     fol_clause_canon_vars(d);
     fol_clause_dedup(d);
-    i32 orig = cnf_add_clause_traced(s, c, rule, parent_a, parent_b);
+    i32 orig = cnf_add_aged(s, c, rule, parent_a, parent_b, age_of);
     if (orig < 0) {
       fol_clause_free(d);
       break;
@@ -4991,6 +5559,7 @@ static void cnf_consider(CnfState *s, FolClause *c,
     }
     s->cpicked[(u32)orig] = 1u;
     cnf_retire(s, (u32)orig);
+    age_of = (u32)orig;
     c = d;
     rule = ar_rule;
     parent_a = (u32)orig;
@@ -5010,7 +5579,7 @@ static void cnf_consider(CnfState *s, FolClause *c,
     if (ti == FOL_MAX_LITS) break;
     FolClause *d = cnf_drop_lit_copy(c, ti);
     if (d == NULL) break;
-    i32 orig = cnf_add_clause_traced(s, c, rule, parent_a, parent_b);
+    i32 orig = cnf_add_aged(s, c, rule, parent_a, parent_b, age_of);
     if (orig < 0) {
       fol_clause_free(d);
       break;
@@ -5020,6 +5589,7 @@ static void cnf_consider(CnfState *s, FolClause *c,
     }
     s->cpicked[(u32)orig] = 1u;
     cnf_retire(s, (u32)orig);
+    age_of = (u32)orig;
     c = d;
     rule = FOL_INF_REFLEX;
     parent_a = (u32)orig;
@@ -5038,7 +5608,7 @@ static void cnf_consider(CnfState *s, FolClause *c,
     if (d == NULL) break;
     fol_clause_canon_vars(d);
     fol_clause_dedup(d);
-    i32 orig = cnf_add_clause_traced(s, c, rule, parent_a, parent_b);
+    i32 orig = cnf_add_aged(s, c, rule, parent_a, parent_b, age_of);
     if (orig < 0) {
       fol_clause_free(d);
       break;
@@ -5048,6 +5618,7 @@ static void cnf_consider(CnfState *s, FolClause *c,
     }
     s->cpicked[(u32)orig] = 1u;
     cnf_retire(s, (u32)orig);
+    age_of = (u32)orig;
     c = d;
     rule = FOL_INF_REFLEX;
     parent_a = (u32)orig;
@@ -5065,13 +5636,14 @@ static void cnf_consider(CnfState *s, FolClause *c,
       if (ti == FOL_MAX_LITS) break;
       FolClause *d2 = cnf_drop_lit_copy(c, ti);
       if (d2 == NULL) break;
-      i32 o2 = cnf_add_clause_traced(s, c, rule, parent_a, parent_b);
+      i32 o2 = cnf_add_aged(s, c, rule, parent_a, parent_b, age_of);
       if (o2 < 0) {
         fol_clause_free(d2);
         break;
       }
       s->cpicked[(u32)o2] = 1u;
       cnf_retire(s, (u32)o2);
+      age_of = (u32)o2;
       c = d2;
       rule = FOL_INF_REFLEX;
       parent_a = (u32)o2;
@@ -5089,7 +5661,7 @@ static void cnf_consider(CnfState *s, FolClause *c,
     if (d == NULL) {
       break;
     }
-    i32 orig = cnf_add_clause_traced(s, c, rule, parent_a, parent_b);
+    i32 orig = cnf_add_aged(s, c, rule, parent_a, parent_b, age_of);
     if (orig < 0) {
       fol_clause_free(d);
       break;
@@ -5099,6 +5671,7 @@ static void cnf_consider(CnfState *s, FolClause *c,
     }
     s->cpicked[(u32)orig] = 1u;
     cnf_retire(s, (u32)orig);
+    age_of = (u32)orig;
     c = d;
     rule = FOL_INF_FACTOR;
     parent_a = (u32)orig;
@@ -5127,7 +5700,7 @@ static void cnf_consider(CnfState *s, FolClause *c,
       break;
     }
     // Record the generating inference before replacing its conclusion.
-    i32 orig = cnf_add_clause_traced(s, c, rule, parent_a, parent_b);
+    i32 orig = cnf_add_aged(s, c, rule, parent_a, parent_b, age_of);
     if (orig < 0) {
       fol_clause_free(d);
       break;
@@ -5137,6 +5710,7 @@ static void cnf_consider(CnfState *s, FolClause *c,
     }
     s->cpicked[(u32)orig] = 1u;
     cnf_retire(s, (u32)orig);
+    age_of = (u32)orig;
     c = d;
     rule = FOL_INF_RESOLVE;
     parent_a = side;
@@ -5160,6 +5734,7 @@ static void cnf_consider(CnfState *s, FolClause *c,
   // stored clause on the plain path, the components on a split (the
   // provenance-only original is cpicked and skipped).
   u32 first = s->n;
+  g_cnf_age_of = age_of;
   cnf_store_new(s, c, rule, parent_a, parent_b, 0u);
   if (s->retain_dead) {
     cnf_fd_clear_pending(s);
@@ -6137,7 +6712,7 @@ static u8 cnf_strip_trivial_stored(CnfState *s, u32 *pid) {
       cnf_empty_derived(s, d, FOL_INF_REFLEX, cur_id, FOL_NO_PARENT);
       return 1u;
     }
-    i32 nid = cnf_add_clause_traced(s, d, FOL_INF_REFLEX, cur_id, FOL_NO_PARENT);
+    i32 nid = cnf_add_aged(s, d, FOL_INF_REFLEX, cur_id, FOL_NO_PARENT, cur_id);
     if (nid < 0) {
       fol_clause_free(d);
       return 1u;
@@ -6171,7 +6746,7 @@ static u8 cnf_der_stored(CnfState *s, u32 *pid, u8 mark_picked) {
       fol_clause_free(d);
       return 1u;
     }
-    i32 nid = cnf_add_clause_traced(s, d, FOL_INF_REFLEX, cur_id, FOL_NO_PARENT);
+    i32 nid = cnf_add_aged(s, d, FOL_INF_REFLEX, cur_id, FOL_NO_PARENT, cur_id);
     if (nid < 0) {
       fol_clause_free(d);
       return 1u;
@@ -6224,7 +6799,7 @@ fn u32 cnf_der_inputs(CnfState *s) {
       if (d == NULL) break;
       fol_clause_canon_vars(d);
       fol_clause_dedup(d);
-      i32 mid = cnf_add_clause_traced(s, cur, FOL_INF_REFLEX, prev, FOL_NO_PARENT);
+      i32 mid = cnf_add_aged(s, cur, FOL_INF_REFLEX, prev, FOL_NO_PARENT, prev);
       if (mid < 0) {
         fol_clause_free(d);
         break;
@@ -6235,6 +6810,7 @@ fn u32 cnf_der_inputs(CnfState *s) {
       cur = d;
     }
     if (cur != NULL && s->status == ATP_RUNNING) {
+      g_cnf_age_of = prev;
       if (cnf_store_new(s, cur, FOL_INF_REFLEX, prev, FOL_NO_PARENT, goal) < 0) {
         fol_clause_free(cur);
       }
@@ -6273,7 +6849,7 @@ fn u32 cnf_condense_inputs(CnfState *s) {
       if (d == NULL) {
         break;
       }
-      i32 mid = cnf_add_clause_traced(s, cur, FOL_INF_FACTOR, prev, FOL_NO_PARENT);
+      i32 mid = cnf_add_aged(s, cur, FOL_INF_FACTOR, prev, FOL_NO_PARENT, prev);
       if (mid < 0) {
         fol_clause_free(d);
         break;
@@ -6285,6 +6861,7 @@ fn u32 cnf_condense_inputs(CnfState *s) {
       total++;
     }
     if (cur != NULL && s->status == ATP_RUNNING) {
+      g_cnf_age_of = prev;
       if (cnf_store_new(s, cur, FOL_INF_FACTOR, prev, FOL_NO_PARENT, goal) < 0) {
         fol_clause_free(cur);
       }
@@ -6620,7 +7197,7 @@ static u8 cnf_forward_subresolve(CnfState *s, u32 *pid) {
       if (g_cnf_late) s->status = ATP_ABORTED;
       return 1u;
     }
-    i32 nid = cnf_add_clause_traced(s, d, FOL_INF_RESOLVE, side, target);
+    i32 nid = cnf_add_aged(s, d, FOL_INF_RESOLVE, side, target, target);
     if (nid < 0) {
       fol_clause_free(d);
       return 1u;
@@ -6646,6 +7223,11 @@ static AtpStatus cnf_activate_clause(CnfState *s, u32 id) {
       s->status = ATP_ABORTED;
       return s->status;
     }
+  }
+  if (s->cnf_select == CNF_SELECT_LOOKAHEAD_11 || s->cnf_select == CNF_SELECT_LOOKAHEAD_1011) {
+    // Vampire selects as the clause activates, against the active set.
+    s->celig_valid[id] = 0u;
+    cnf_elig_ensure(s, id);
   }
   s->active[s->n_active++] = id;
   if (s->idx_on) {
@@ -7858,7 +8440,10 @@ static u8 cnf_parked_redundant(const CnfState *s, u32 id) {
 // needs ran and every deletion was a redundancy: a KBO attached (total
 // on ground terms), a selection that picks negative literals only (or
 // none), no incomplete restriction (SOS, disabled binary resolution,
-// reversed polarity, LRS drop, or lost clause).  Under AVATAR, the final
+// reversed polarity, LRS drop, or lost clause), and the literal ordering
+// the theorem is proved for: not Vampire's (vq_on), which puts a negative
+// literal below its complement and compares equations blind to their
+// signs.  Under AVATAR, the final
 // guard model must additionally satisfy every recorded split and
 // refutation clause with no unknown CDCL solve, no missing TRUE component,
 // no active clause left parked, and every live active clause processed,
@@ -7888,7 +8473,7 @@ fn u8 cnf_saturation_complete(const CnfState *s) {
       s->cnf_select != CNF_SELECT_VAMP_2) {
     return 0u;
   }
-  if (s->sos_on || s->no_br || s->rev_pol || s->lrs_dropped != 0u) {
+  if (s->sos_on || s->no_br || s->rev_pol || s->lrs_dropped != 0u || s->vq_on) {
     return 0u;
   }
   if (!s->avatar_on) {

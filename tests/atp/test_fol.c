@@ -3230,6 +3230,41 @@ int main(void) {
     cnf_free(s);
   }
 
+  // Vampire mode: a simplification's conclusion keeps the age of the
+  // clause it simplified (Kernel/Inference.cpp:426-452), here a
+  // generated clause of age 1 that forward subsumption resolution and
+  // trivial inequality removal shorten; otherwise the age grows by one
+  // per step.
+  TEST_BEGIN("fol/vq-simplification-age");
+  for (u8 vq = 0u; vq < 2u; vq++) {
+    CnfState *s = cnf_init(16);
+    cnf_set_discount(s, 1u);
+    cnf_set_fsr(s, 1u);
+    if (vq) {
+      cnf_set_vq(s, 1u);
+    }
+    FolClause *side = fol_clause_new(2);
+    side->lits[0] = (FolLit){.atom = pred1(P_Q, v(0)), .sign = 0};
+    side->lits[1] = (FolLit){.atom = pred1(P_P, pred1(L_f, v(0))), .sign = 0};
+    cnf_add_clause(s, side);
+    CHECK(cnf_step(s) == ATP_RUNNING);
+    FolClause *target = fol_clause_new(3);
+    target->lits[0] = (FolLit){.atom = pred1(P_P, pred1(L_f, k(L_a))), .sign = 1};
+    target->lits[1] = (FolLit){.atom = pred1(P_Q, k(L_a)), .sign = 0};
+    target->lits[2] = (FolLit){.atom = pred1(P_R, k(L_b)), .sign = 0};
+    cnf_consider(s, target, FOL_INF_RESOLVE, 0u, 0u);
+    CHECK(s->n == 3u && s->trace[2].rule == FOL_INF_RESOLVE && s->trace[2].parent_b == 1u);
+    CHECK_EQ(s->cage[1], 1u);
+    CHECK_EQ(s->cage[2], vq ? 1u : 2u);
+    FolClause *triv = fol_clause_new(2);
+    triv->lits[0] = (FolLit){.atom = pred2(FOL_LAB_EQ, k(L_a), k(L_a)), .sign = 1};
+    triv->lits[1] = (FolLit){.atom = pred1(P_R, k(L_a)), .sign = 0};
+    cnf_consider(s, triv, FOL_INF_RESOLVE, 0u, 0u);
+    CHECK(s->n == 5u && s->trace[4].rule == FOL_INF_REFLEX && s->trace[4].parent_a == 3u);
+    CHECK_EQ(s->cage[4], vq ? 1u : 2u);
+    cnf_free(s);
+  }
+
   TEST_BEGIN("fol/subsumption-resolution-consistent-matching");
   {
     FolLit side_lits[] = {{.atom = pred1(P_P, v(0)), .sign = 0},
@@ -3342,6 +3377,158 @@ int main(void) {
     cnf_set_select(s, CNF_SELECT_SPASS_22);
     cnf_elig_ensure(s, (u32)jd);
     CHECK_EQ(s->csel[jd], 0u);
+    cnf_free(s);
+  }
+
+  TEST_BEGIN("fol/selection-vampire-e");
+  {
+    // Vampire's ELiteralSelector (30 to 35) on
+    //   ~P(a) | X != Y | Q(a) | ~R(f(a),X) | ~P(f(a))
+    // whose negative literals weigh 2, 3, 4, 3 and score 100 * diff +
+    // weight 102, 3, 304, 203.
+    CnfState *s = cnf_init(64);
+    cnf_set_kbo(s, &skbo);
+    FolClause *c = fol_clause_new(5);
+    c->lits[0] = (FolLit){ .atom = pred1(P_P, k(L_a)), .sign = 1 };
+    c->lits[1] = (FolLit){ .atom = pred2(0u, v(0), v(1)), .sign = 1 };
+    c->lits[2] = (FolLit){ .atom = pred1(P_Q, k(L_a)), .sign = 0 };
+    c->lits[3] = (FolLit){ .atom = pred2(P_R, pred1(L_f, k(L_a)), v(0)), .sign = 1 };
+    c->lits[4] = (FolLit){ .atom = pred1(P_P, pred1(L_f, k(L_a))), .sign = 1 };
+    i32 id = cnf_add_clause(s, c);
+    CHECK(id >= 0);
+    static const struct { CnfSelection sel; u32 want; } cases[] = {
+      { CNF_SELECT_E_31, 1u },   // the variable disequality
+      { CNF_SELECT_E_32, 0u },   // the lightest negative literal
+      { CNF_SELECT_E_33, 3u },   // the largest score
+      { CNF_SELECT_E_34, 4u },   // the largest score of a ground one
+      { CNF_SELECT_E_35, 4u },   // ground first
+    };
+    for (u32 i = 0; i < sizeof cases / sizeof cases[0]; i++) {
+      cnf_set_select(s, cases[i].sel);
+      cnf_elig_ensure(s, (u32)id);
+      CHECK_EQ(s->csel[id], cases[i].want);
+    }
+    // 30 selects every negative literal.
+    cnf_set_select(s, CNF_SELECT_E_30);
+    CHECK(!cnf_elig(s, (u32)id, 2u) && cnf_elig(s, (u32)id, 0u) && cnf_elig(s, (u32)id, 1u) &&
+          cnf_elig(s, (u32)id, 3u) && cnf_elig(s, (u32)id, 4u));
+    // Without a ground negative literal 34 falls back to the maximal
+    // literals and 35 takes the best non-ground one.
+    FolClause *d = fol_clause_new(3);
+    d->lits[0] = (FolLit){ .atom = pred2(P_R, pred1(L_f, k(L_a)), v(0)), .sign = 1 };
+    d->lits[1] = (FolLit){ .atom = pred2(0u, v(0), v(1)), .sign = 1 };
+    d->lits[2] = (FolLit){ .atom = pred1(P_Q, v(0)), .sign = 0 };
+    i32 jd = cnf_add_clause(s, d);
+    CHECK(jd >= 0);
+    cnf_set_select(s, CNF_SELECT_E_34);
+    cnf_elig_ensure(s, (u32)jd);
+    CHECK_EQ(s->csel[jd], ~0u);
+    cnf_set_select(s, CNF_SELECT_E_35);
+    cnf_elig_ensure(s, (u32)jd);
+    CHECK_EQ(s->csel[jd], 0u);
+    cnf_free(s);
+  }
+
+  TEST_BEGIN("fol/selection-vampire-lookahead");
+  {
+    // Vampire's lookahead selection counts each literal's generating
+    // inferences against the active set: with Q(a) active, ~Q(X) resolves
+    // once and ~P(X) never, so ~P(X) is selected although the 1003
+    // comparator alone prefers ~Q(X) (the greater Lex header).
+    for (u32 complete = 0; complete < 2u; complete++) {
+      CnfState *s = cnf_init(64);
+      cnf_set_kbo(s, &skbo);
+      cnf_set_sup(s, 1u);
+      cnf_set_select(s, complete ? CNF_SELECT_LOOKAHEAD_11 : CNF_SELECT_LOOKAHEAD_1011);
+      FolClause *qa = fol_clause_new(1);
+      qa->lits[0] = (FolLit){ .atom = pred1(P_Q, k(L_a)), .sign = 0 };
+      i32 qid = cnf_add_clause(s, qa);
+      CHECK(qid >= 0);
+      cnf_activate_clause(s, (u32)qid);
+      FolClause *c = fol_clause_new(2);
+      c->lits[0] = (FolLit){ .atom = pred1(P_P, v(0)), .sign = 1 };
+      c->lits[1] = (FolLit){ .atom = pred1(P_Q, v(0)), .sign = 1 };
+      i32 id = cnf_add_clause(s, c);
+      CHECK(id >= 0);
+      cnf_activate_clause(s, (u32)id);
+      CHECK_EQ(s->csel[id], 0u);
+      // Nothing active to count against: the comparator decides.
+      FolClause *d = fol_clause_new(2);
+      d->lits[0] = (FolLit){ .atom = pred1(P_P, v(0)), .sign = 1 };
+      d->lits[1] = (FolLit){ .atom = pred1(P_R, v(0)), .sign = 1 };
+      i32 jd = cnf_add_clause(s, d);
+      CHECK(jd >= 0);
+      cnf_elig_ensure(s, (u32)jd);
+      CHECK_EQ(s->csel[jd], 1u);
+      cnf_free(s);
+    }
+  }
+
+  TEST_BEGIN("fol/vq-literal-ordering");
+  {
+    // Vampire's literal ordering under --fol-vq (Kernel/Ordering.cpp,
+    // PrecedenceOrdering::compare).  Precedence a < b < P < Q < f.
+    static const u32 VW[16] = {1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1};
+    static const u32 VP[16] = {0,5,6,4,0,0,0,0,0,0, 1,2,7,3,0,0};
+    KboConfig vkbo = { .weights = VW, .precedence = VP, .n_labels = 16, .var_weight = 1u };
+    LpoConfig vlpo = { .precedence = VP, .n_labels = 16, .total = 1u };
+    CnfState *s = cnf_init(64);
+    cnf_set_kbo(s, &vkbo);
+    cnf_set_lpo(s, &vlpo);
+    cnf_set_sup(s, 1u);
+    // LPO puts Q(a) above P(f(f(a))) by the predicate precedence alone,
+    // where LPO on the atoms has P(f(f(a))) above Q(a) (f > Q).
+    FolLit qa   = { .atom = pred1(P_Q, k(L_a)), .sign = 0 };
+    FolLit npff = { .atom = pred1(P_P, pred1(L_f, pred1(L_f, k(L_a)))), .sign = 1 };
+    FolLit pa   = { .atom = pred1(P_P, k(L_a)), .sign = 0 };
+    FolLit npa  = { .atom = pred1(P_P, k(L_a)), .sign = 1 };
+    FolClause *c = fol_clause_new(3);
+    c->lits[0] = qa;
+    c->lits[1] = npff;
+    c->lits[2] = pa;
+    i32 id = cnf_add_clause(s, c);
+    CHECK(id >= 0);
+    cnf_set_select(s, CNF_SELECT_SPASS_21);
+    cnf_elig_ensure(s, (u32)id);
+    CHECK_EQ(s->cmaxlits[id], 2ull);
+    cnf_set_vq(s, 1u);
+    cnf_elig_ensure(s, (u32)id);
+    CHECK_EQ(s->cmaxlits[id], 1ull);
+    CHECK_EQ(s->csel[id], ~0u);
+    // The negative one of complementary literals is the smaller.
+    CHECK_EQ(cnf_vlit_cmp(s, &npa, &pa), KBO_LT);
+    CHECK_EQ(cnf_vlit_cmp(s, &pa, &npa), KBO_GT);
+    // Equalities compare blind to their signs: f(a) = a above
+    // f(a) != d since a > d, where the doubled negative literal is the
+    // greater multiset.
+    FolLit e1 = { .atom = pred2(0u, pred1(L_f, k(L_a)), k(L_a)), .sign = 0 };
+    FolLit e2 = { .atom = pred2(0u, pred1(L_f, k(L_a)), k(L_d)), .sign = 1 };
+    CHECK_EQ(cnf_vlit_cmp(s, &e1, &e2), KBO_GT);
+    CHECK_EQ(cnf_lit_cmp(s, &e1, &e2), KBO_LT);
+    // An equality is below every predicate literal.
+    CHECK_EQ(cnf_vlit_cmp(s, &e1, &pa), KBO_LT);
+    // KBO: the argument weight first (P(f(f(a))) above Q(a)), the
+    // precedence on equal weights (Q(a) above P(b)), and the variable
+    // condition (P(f(X)) and Q(Y) incomparable).
+    cnf_set_lpo(s, NULL);
+    FolLit pb  = { .atom = pred1(P_P, k(L_b)), .sign = 0 };
+    FolLit pfx = { .atom = pred1(P_P, pred1(L_f, v(0))), .sign = 0 };
+    FolLit qy  = { .atom = pred1(P_Q, v(1)), .sign = 0 };
+    CHECK_EQ(cnf_vlit_cmp(s, &npff, &qa), KBO_GT);
+    CHECK_EQ(cnf_vlit_cmp(s, &qa, &pb), KBO_GT);
+    CHECK_EQ(cnf_vlit_cmp(s, &pfx, &qy), KBO_UN);
+    // lcm=predicate: predicates by precedence before anything else;
+    // lcm=reverse as well, and within one predicate a negative literal
+    // below a positive one and the order reversed among negative ones.
+    cnf_set_lcm(s, 1u);
+    CHECK_EQ(cnf_vlit_cmp(s, &npff, &qa), KBO_LT);
+    cnf_set_lcm(s, 2u);
+    FolLit nqa  = { .atom = pred1(P_Q, k(L_a)), .sign = 1 };
+    FolLit qb   = { .atom = pred1(P_Q, k(L_b)), .sign = 0 };
+    FolLit nqfa = { .atom = pred1(P_Q, pred1(L_f, k(L_a))), .sign = 1 };
+    CHECK_EQ(cnf_vlit_cmp(s, &nqa, &pb), KBO_GT);
+    CHECK_EQ(cnf_vlit_cmp(s, &nqa, &qb), KBO_LT);
+    CHECK_EQ(cnf_vlit_cmp(s, &nqa, &nqfa), KBO_GT);
     cnf_free(s);
   }
 

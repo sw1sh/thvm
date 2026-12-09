@@ -202,12 +202,19 @@ def parse_extras(x):
 
 
 def read_trace(path, pattern=LINE):
+    """The activations of the trace's last saturation run: thvm numbers its
+    activations, and a run that starts over (the SInE cone's retry on the
+    whole set, a later schedule attempt) restarts at 1."""
     out = []
+    runs = 0
     with open(path, errors="replace") as f:
         for line in f:
             m = pattern.match(line.rstrip("\n"))
             if not m:
                 continue
+            if m.group(1) == "TG" and m.group(2) == "1":
+                out = []
+                runs += 1
             body, guards, inf, extras = split_clause(m.group(3))
             if body == "$false":
                 lits = []
@@ -225,6 +232,8 @@ def read_trace(path, pattern=LINE):
                 "inf": inf,
                 "extra": ex,
             })
+    if runs > 1:
+        print(f"{path}: {runs} saturation runs, aligning the last", file=sys.stderr)
     return out
 
 

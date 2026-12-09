@@ -124,7 +124,45 @@ Vampire's `AWPassiveClauseContainer`
   age queue by (age, weight, input type, number); a negated conjecture's
   descendants come before an assumption's, before an axiom's.
 - Ages: a generating inference gets the oldest parent's age plus one; a
-  demodulated clause keeps its own (`Kernel/Inference.cpp`).
+  simplification's conclusion keeps the age of the clause it simplified
+  (`Kernel/Inference.cpp`, `SimplifyingInference1` and `2`): the
+  rewritten clause's under demodulation, under subsumption resolution
+  the age of the clause that loses the literal, under trivial inequality
+  removal, destructive equality resolution and condensation the
+  simplified clause's, through a chain of them the generating
+  conclusion's.
+
+## Vampire's literal ordering
+
+Under `--fol-vq=1` the engine also orders literals as Vampire does
+(`PrecedenceOrdering::compare`, `Kernel/Ordering.cpp`), which decides the
+maximal literals and so what the complete selections select:
+
+- Of complementary literals the negative one is the smaller.
+- Predicate levels come first: equality lowest, an interpreted
+  (arithmetic) predicate next, every other predicate above. Vampire's
+  literal comparison mode `lcm` is `--fol-lcm` (`THVM_FOL_LCM`): under
+  `0` (standard, the default) all other predicates share one level,
+  under `1` (predicate) and `2` (reverse) the levels follow the
+  predicate precedence.
+- Two equalities compare by `compareEqualities`
+  (`Kernel/Ordering_Equality.cpp`), blind to their signs.
+- Two predicate literals compare by `comparePredicates`: under LPO by the
+  predicate precedence alone, and argument by argument on one predicate
+  (`Kernel/LPO.cpp`); under KBO by the weight of the arguments, the
+  predicate symbol weighing nothing, then the predicate precedence, then
+  the variable condition (`Kernel/KBO.cpp`). Under `lcm=reverse` a
+  negative literal is below a positive one of the same predicate and the
+  order is reversed among negative ones.
+
+The precedence is the engine's (`--fol-sp`, `--fol-spb`), which numbers
+predicates and functions in one order; only the order within each kind
+matters, and it is Vampire's when the scheme is: `--fol-sp=1` is
+Vampire's default `frequency` (rare symbols greater, ties by first
+occurrence), so a strategy without `sp` runs with `--fol-sp=1`.
+`THVM_FOL_TRACE_GIVEN` prints the precedence first, smallest symbol
+first, predicates and functions apart, as `name/arity:weight`: compare
+it with Vampire's `--show_ordering on`.
 
 `--fol-hyp-goal=0` (`THVM_FOL_HYP_GOAL=0`) reads TPTP `hypothesis` clauses
 as Vampire does, as assumptions: they stay in the set of support but their
@@ -136,6 +174,38 @@ numbers 1002, 1003, 1004 and 1010 with their exact comparator chains
 Vampire's `LexComparator`; 15 and 16 are its `SpassLiteralSelector` numbers
 21 and 22 (`Kernel/SpassLiteralSelector.cpp`): the heaviest negative
 literal, under 21 only when several literals are maximal.
+
+17 to 22 are Vampire's `ELiteralSelector` numbers 30 to 35
+(`Kernel/ELiteralSelector.cpp`), each falling back to the maximal
+literals: 30 every negative literal, 31 a negative equality between two
+variables, 32 the lightest negative literal, 33 the negative literal with
+the largest `100 * diff + weight` (`diff` the weight difference of an
+equation's sides, else the weight less one), 34 the same among ground
+negative literals, 35 a ground one first. Each scans the literals last
+to first and keeps the first best, so ties go to the later literal.
+
+23 and 24 are Vampire's `LookaheadLiteralSelector` numbers 11 and 1011
+(`Kernel/LookaheadLiteralSelector.cpp`): as the clause activates, the
+literal with the fewest generating inferences against the active set
+(binary resolutions with eligible literals, superpositions from it into
+their rewritable subterms and into it from their equations, its own
+equality resolution), ties to the greatest by the 1003 comparator chain;
+11 chooses among the negative literals and a lone positive maximal one,
+and selects the maximal literals in a clause without negative literals,
+1011 among all literals. A Vampire strategy with a negative number
+(`dis-1011`, `lrs-34`) adds `--fol-rev-pol=1`.
+
+Under `sos=on` Vampire moves each input axiom straight into active, in
+the order of its preprocessed clause list
+(`Saturation/SaturationAlgorithm.cpp`, `addInputSOSClause`), and the
+engine's `--fol-sos=2` loads them in input order: the two orders agree
+except where preprocessing moves a clause. `fde=unused` does
+(`Shell/FunctionDefinition.cpp`, `removeUnusedDefinitions`): it takes
+the first unit definition of each function out of the list, drops the
+ones whose function occurs nowhere else and puts the rest back at the
+front. Vampire's preprocessing (`--fol-fde=2`, below) does the same
+before the engine loads the clauses; with it the engine loads
+SWV294-1's 708 axioms that Vampire keeps in Vampire's order.
 
 ## What still separates the traces
 
@@ -156,11 +226,8 @@ behind it, is the list of what trace-level parity still needs:
   which they enter in reverse list order; the engine splits them as they
   are inserted, in clause number order. Passing Vampire's clause numbers
   to the engine as its tie-break would let it insert in Vampire's order.
-- Literal ordering: Vampire compares literals of different predicates by
-  a predicate precedence, so fewer literals are maximal than in the
-  engine, which changes what Spass selection 21 selects.
-- The set-of-support preload order (`sos=on`) and Vampire's clause
-  numbers: among clauses of equal key Vampire activates the lower number,
+- Vampire's clause numbers: among clauses of equal key Vampire activates
+  the lower number,
   and it numbers a given clause's conclusions in the order its
   substitution trees return the partners, not in the order the partners
   were activated.
