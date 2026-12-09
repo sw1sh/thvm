@@ -110,6 +110,11 @@ tutorials are the paclet's pages under `wl/THVMLink/docs/Tutorials/`.
 - [research/rtl.md](research/rtl.md): tiny-gpu's instruction periods
   proved from its Verilog by unbounded model checking, for every program
   and memory timing.
+- [research/typetheory/TensorKernels.md](research/typetheory/TensorKernels.md):
+  a tutorial in the TypeTheory paclet's page format, proving an index rule,
+  a certificate step, a cost bound, the roofline bound and BEAM pruning
+  from scratch; its THVMLink counterpart is the paclet tutorial
+  `FormalKernels`.
 - [research/okc_postmortem.md](research/okc_postmortem.md): the Open Kernel
   Challenge on the H200: where our entry finished, what the winners did and
   what carries over to thvm.

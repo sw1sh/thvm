@@ -152,7 +152,11 @@ is cheap. Nothing has to be proved per kernel from scratch.
 
 ## Plan
 
-Each stage stands on its own and is useful before the next starts.
+Each stage stands on its own and is useful before the next starts. Two
+tutorials walk through the results: the THVMLink paclet's `FormalKernels`
+(`wl/THVMLink/docs/Tutorials/FormalKernels.md`) on a compiled transpose,
+and [typetheory/TensorKernels.md](typetheory/TensorKernels.md), in the
+TypeTheory paclet's page format, proving the theorems from scratch.
 
 1. **A verified simplifier.** Translate thvm's index rules and tinygrad's
    `uop/symbolic.py` and `uop/divandmod.py` into TPTP's typed arithmetic
