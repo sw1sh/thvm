@@ -4660,6 +4660,46 @@ static void cnf_consider(CnfState *s, FolClause *c,
   if (fol_is_tautology(c)) {
     goto discard;
   }
+  // Interpreted arithmetic (src/fol/arith.c): evaluation, then Gaussian
+  // variable elimination, each a traced step of its own.
+  for (u32 ar = 0u; ar < 16u && fol_arith_on(); ar++) {
+    u8 taut = 0u;
+    FolInference ar_rule = FOL_INF_EVAL;
+    FolClause *d = fol_arith_simplify(c, &taut);
+    if (taut) {
+      goto discard;
+    }
+    if (d == NULL) {
+      d = fol_arith_gve(c);
+      ar_rule = FOL_INF_GVE;
+    }
+    if (d == NULL) {
+      break;
+    }
+    fol_clause_canon_vars(d);
+    fol_clause_dedup(d);
+    i32 orig = cnf_add_clause_traced(s, c, rule, parent_a, parent_b);
+    if (orig < 0) {
+      fol_clause_free(d);
+      break;
+    }
+    if (s->retain_dead) {
+      cnf_fd_clear_pending(s);
+    }
+    s->cpicked[(u32)orig] = 1u;
+    cnf_retire(s, (u32)orig);
+    c = d;
+    rule = ar_rule;
+    parent_a = (u32)orig;
+    parent_b = FOL_NO_PARENT;
+    if (fol_clause_is_empty(c)) {
+      cnf_empty_derived(s, c, rule, parent_a, parent_b);
+      return;
+    }
+    if (fol_is_tautology(c)) {
+      goto discard;
+    }
+  }
   // Trivial inequality removal (t != t): strip immediately via traced
   // equality_resolution so demodulated equations close on the spot.
   for (;;) {
@@ -7188,6 +7228,37 @@ static void cnf_gen_urr(CnfState *s, u32 given_id) {
   cnf_reclaim_consider(s, n_before, mark, gc_snap, kbo_snap);
 }
 
+// Interpreted arithmetic (src/fol/arith.c) on an input clause, which
+// reached the given loop without cnf_consider: retire it for its
+// simplification.  An input that arithmetic makes true stays: the
+// theory facts (int_sum(int_m1,int_1) = int_0) are the rewrite rules
+// that instantiate a variable under an operation (int_sum(X,int_1)).
+static u8 cnf_arith_given(CnfState *s, u32 id) {
+  if (!fol_arith_on() || s->trace[id].rule != FOL_INF_INPUT) {
+    return 0u;
+  }
+  u8 taut = 0u;
+  FolInference rule = FOL_INF_EVAL;
+  FolClause *d = fol_arith_simplify(s->clauses[id], &taut);
+  if (taut) {
+    return 0u;
+  }
+  if (d == NULL) {
+    d = fol_arith_gve(s->clauses[id]);
+    rule = FOL_INF_GVE;
+  }
+  if (d == NULL) {
+    return 0u;
+  }
+  if (fol_is_tautology(d)) {
+    fol_clause_free(d);
+    return 0u;
+  }
+  cnf_retire(s, id);
+  cnf_consider(s, d, rule, id, FOL_NO_PARENT);
+  return 1u;
+}
+
 // One Otter-style given-clause step.
 fn AtpStatus cnf_step(CnfState *s) {
   if (s == NULL) return ATP_ABORTED;
@@ -7205,6 +7276,11 @@ fn AtpStatus cnf_step(CnfState *s) {
     // saturated-cone retry, any Satisfiable claim) misreads it.
     s->status = (s->lrs_on && s->lrs_dropped > 0u) ? ATP_ABORTED
                                                    : ATP_QUEUE_EMPTY;
+    return s->status;
+  }
+  if (cnf_arith_given(s, given_id)) {
+    s->step++;
+    cnf_flush_deferred(s);
     return s->status;
   }
 
@@ -7479,6 +7555,8 @@ static const char *cnf_rule_name(FolInference r) {
     case FOL_INF_EQ_FACTOR: return "eq-factor";
     case FOL_INF_DEMOD:     return "demod";
     case FOL_INF_SPLIT:     return "split";
+    case FOL_INF_EVAL:      return "evaluation";
+    case FOL_INF_GVE:       return "gve";
     default:                return "?";
   }
 }

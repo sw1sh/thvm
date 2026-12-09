@@ -2679,6 +2679,10 @@ typedef enum {
   // cguard[id]-1 (see the sat.c splitting section).
   FOL_INF_SPLIT      = 7,
   FOL_INF_AVATAR_NEG = 8,
+  // Interpreted arithmetic (src/fol/arith.c): evaluation and Gaussian
+  // variable elimination, each from parent_a and the arithmetic theory.
+  FOL_INF_EVAL       = 9,
+  FOL_INF_GVE        = 10,
 } FolInference;
 
 #define FOL_NO_PARENT 0xFFFFFFFFu
@@ -2785,6 +2789,48 @@ fn u32        fol_clause_nvars(const FolClause *c);
 //   (b) it contains a positive equality (s = s).
 // Cheap O(n^2) scan.
 fn u8         fol_is_tautology(const FolClause *c);
+
+// Interpreted arithmetic (TPTP TFA, src/fol/arith.c).  The typed front
+// end registers which labels are numerals and arithmetic operations of
+// $int, $rat and $real; forward simplification then evaluates them.
+enum { FOL_AR_INT, FOL_AR_RAT, FOL_AR_REAL, FOL_AR_NSORTS };
+typedef enum {
+  FOL_AR_SUM, FOL_AR_NEG, FOL_AR_PROD, FOL_AR_QUOT,
+  FOL_AR_QE, FOL_AR_QT, FOL_AR_QF, FOL_AR_RE, FOL_AR_RT, FOL_AR_RF,
+  FOL_AR_ABS, FOL_AR_FLOOR, FOL_AR_CEIL, FOL_AR_TRUNC, FOL_AR_ROUND,
+  FOL_AR_TOINT, FOL_AR_TORAT, FOL_AR_TOREAL,
+  FOL_AR_LESS, FOL_AR_ISINT, FOL_AR_ISRAT,
+  FOL_AR_NOPS
+} FolArOp;
+__extension__ typedef __int128 fol_ar_i128;
+// A numeral of sort s: n/d with d > 0 and the fraction reduced.
+typedef struct {
+  int         s;
+  fol_ar_i128 n;
+  fol_ar_i128 d;
+} FolArNum;
+// The front end's side: the value or truth of an operation on numerals
+// (operands of sort s), and labels for values and operations the
+// problem does not name yet (each registered before it is returned; 0
+// when there is none).
+typedef struct {
+  int (*value)(FolArOp op, int s, const FolArNum *args, FolArNum *out);
+  int (*truth)(FolArOp op, int s, const FolArNum *args);
+  u32 (*numeral)(const FolArNum *x);
+  u32 (*operation)(FolArOp op, int s);
+} FolArHooks;
+fn void       fol_arith_reset(void);
+fn void       fol_arith_num(u32 lab, const FolArNum *x);
+fn void       fol_arith_op(u32 lab, int s, FolArOp op);
+fn void       fol_arith_set_hooks(const FolArHooks *hooks);
+fn u8         fol_arith_on(void);
+// The clause with interpreted subterms evaluated and decided literals
+// dropped, or NULL when nothing changes; *taut is set (and NULL
+// returned) when a literal holds.
+fn FolClause *fol_arith_simplify(const FolClause *c, u8 *taut);
+// X != t | C as C[X := s] when the disequation solves to X = s with X
+// nowhere in s; NULL when no literal does.
+fn FolClause *fol_arith_gve(const FolClause *c);
 
 // CnfState declarations follow AtpStatus -- see search for
 // "FOL saturation loop" below.

@@ -622,6 +622,7 @@ static const RunCase k_runs[] = {
   {"tfa/goal_only.p", "Theorem", "--equals-goal=1"},
   {"tfa/not_theorem.p", "CounterSatisfiable", NULL},
   {"tfa/no_model_claim.p", NULL, NULL},
+  {"tfa/evaluated.p", "Theorem", NULL},
   {"txf/bool_vars.p", "Theorem", NULL},
   {"txf/pigeon.p", "Theorem", NULL},
   {"txf/pred_arg.p", "Theorem", NULL},
@@ -720,6 +721,9 @@ static void test_proof_leaves(void) {
      {"bound_congruence.p', p_f_unit)).",
       "certificate([cut(c1, [h2:1], 1), antisymmetry(a1, h1, c1), equation(e1, [a1:1], 1, $fot(sk_X), $fot(0)), ",
       "congruence(g1, e1, h4), complementary(h3, g1)])"}},
+    {"tfa/evaluated.p",
+     {"evaluated.p', step)).", "p(int_9), inference(evaluation, [status(thm)], [",
+      ", theory(arithmetic)]))."}},
     {"tfa/solved_congruence.p",
      {"solved_congruence.p', p_f_sum)).", "solved_congruence.p', p_f_value)).",
       "certificate([equation(e1, [h1:1], 1, $fot(sk_X), $fot($sum($uminus(b), 3))), congruence(g1, e1, h2), "

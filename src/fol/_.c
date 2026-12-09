@@ -852,6 +852,11 @@ fn FolClause *fol_demodulate(const FolClause *eq_clause, const FolClause *target
   return r;
 }
 
+// === interpreted arithmetic =========================================
+// Evaluation and Gaussian variable elimination for TPTP TFA problems,
+// called from forward simplification in sat.c.
+#include "arith.c"
+
 // === saturation loop ================================================
 // CnfState + given-clause driver.  See `sat.c` for the
 // implementation; we include it here so the single-TU build sees

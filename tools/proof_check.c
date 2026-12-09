@@ -2708,7 +2708,8 @@ static void pc_parse_source(const char *src, PcStep *st) {
   // Parents: the THIRD argument.  A compound parent (a nested inference,
   // an unnamed intermediate) cannot be resolved to a record: flag it so
   // countermodels over the partial premise set never become verdicts.
-  // theory(equality) cites built-in equality, which every route has.
+  // theory(equality) cites built-in equality, which every route has; any
+  // other theory (arithmetic) is a premise no route here models.
   const PcGt *pl = g->kid[2];
   if (!pl->is_list) {
     st->par_compound = 1;
@@ -2717,7 +2718,9 @@ static void pc_parse_source(const char *src, PcStep *st) {
       const PcGt *p = pl->kid[i];
       if (p->is_list) { st->par_compound = 1; continue; }
       if (p->nkid == 0) { pc_add_parent(st, p->functor); continue; }
-      if (strcmp(p->functor, "theory") == 0) continue;
+      if (strcmp(p->functor, "theory") == 0 && p->nkid == 1 &&
+          !p->kid[0]->is_list && p->kid[0]->nkid == 0 &&
+          strcmp(p->kid[0]->functor, "equality") == 0) continue;
       st->par_compound = 1;
     }
   }

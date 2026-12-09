@@ -72,6 +72,8 @@ static void tptp_reset(void) {
   fmb_free_all();
   g_fmb_wall_stopped = 0;
   i10_reset();
+  fol_arith_reset();
+  g_fof_arith_attach = NULL;
   g_i10_tff = 0;
   g_i10_alloc_tick = 0;
   g_tfa_axiom_mode = 0;

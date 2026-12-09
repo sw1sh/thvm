@@ -258,7 +258,9 @@ in 30 s runs of the whole lane on one core, the lane takes SYN485-1 in
 (0.2 s), SWC279+1 in 0.02 s (a give-up) and GEO063-3 in 11.3 s (10.2 s).
 `--fof-sup-only=NAME`
 runs one attempt with the whole slice, and `--fof-sup-only=env` one the
-`--fol-*` knobs configure, for tuning. The rest of the list (large SInE
+`--fol-*` knobs configure, for tuning; `vamp`, `tfa` (the Vampire `tha=off`
+slices for arithmetic, `FOF_SUP_TFA_NOAX`) and `epr` run a whole list
+with its shares. The rest of the list (large SInE
 cones of 5k-50k clauses, and runs that fill the term heap with a million
 passive clauses in 10 s) needs what Vampire has and this engine lacks:
 the limited-resource strategy tuned to the run and a faster inner loop.

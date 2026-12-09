@@ -950,7 +950,7 @@ static int prepass_emit_c(FILE *out, CnfState *s, u32 id, u8 *done,
   static const char *rn[] = {
     "input", "resolution", "factoring", "superposition",
     "equality_resolution", "equality_factoring", "demodulation",
-    "split", "tautology" };
+    "split", "tautology", "evaluation", "gaussian_variable_elimination" };
   const char *rule = ((u32)t->rule < sizeof rn / sizeof rn[0])
                        ? rn[t->rule] : "unknown";
   u32 asum = (s->cassume != NULL) ? s->cassume[id] : 0u;
@@ -993,6 +993,9 @@ static int prepass_emit_c(FILE *out, CnfState *s, u32 id, u8 *done,
     if (t->parent_b != FOL_NO_PARENT && t->parent_b < s->n) {
       if (!first) fputs(", ", out);
       fputs(prepass_name(s, t->parent_b, id2cnf, map_cap, na, sizeof na), out);
+    }
+    if (t->rule == FOL_INF_EVAL || t->rule == FOL_INF_GVE) {
+      fputs(", theory(arithmetic)", out);
     }
     fputs("])).\n", out);
   }
@@ -4189,6 +4192,15 @@ static int fof_sup_run(FolClause **cls, const u8 *ccnj, int ncl) {
     n = (int)(sizeof FOF_SUP_VAMP / sizeof FOF_SUP_VAMP[0]);
     only = NULL;
     is_vamp = 1;
+  } else if (only != NULL && strcmp(only, "tfa") == 0) {
+    sched = FOF_SUP_TFA_NOAX;
+    n = (int)(sizeof FOF_SUP_TFA_NOAX / sizeof FOF_SUP_TFA_NOAX[0]);
+    only = NULL;
+    is_vamp = 1;
+  } else if (only != NULL && strncmp(only, "tfa-", 4) == 0) {
+    sched = FOF_SUP_TFA_NOAX;
+    n = (int)(sizeof FOF_SUP_TFA_NOAX / sizeof FOF_SUP_TFA_NOAX[0]);
+    is_vamp = 1;
   } else if (only != NULL && strcmp(only, "epr") == 0) {
     sched = FOF_SUP_EPR;
     n = (int)(sizeof FOF_SUP_EPR / sizeof FOF_SUP_EPR[0]);
@@ -4511,6 +4523,11 @@ static int fof_choose_branch_positive(FolClause *cl, int c, const int *pos_src, 
 }
 #endif
 
+// Set by the typed front end (tff_erase.c) for a problem with
+// arithmetic: registers its interpreted symbols with src/fol/arith.c
+// once the clause set is interned.  Consumed by the next tp_fof_load.
+static void (*g_fof_arith_attach)(void) = NULL;
+
 #ifdef THVM_TPTP_EMBEDDED
 static void tp_fof_load(const char *text, FolClause ***clauses, u8 **goals, int *count) {
 #else
@@ -4522,6 +4539,9 @@ static void tp_fof_load(TpProblem *tp, const char *text) {
   g_cli_fof_applied = 1;
   pc_sym_reset();
   fol_set_tyeq_range(0u, 0u);
+  fol_arith_reset();
+  void (*arith_attach)(void) = g_fof_arith_attach;
+  g_fof_arith_attach = NULL;
   if (g_te_native_neq > 0) {
     u32 lo = PC_NOT_FOUND;
     for (int i = 0; i < g_te_native_neq; i++) {
@@ -4796,6 +4816,9 @@ static void tp_fof_load(TpProblem *tp, const char *text) {
 
 #endif
 
+  if (arith_attach != NULL) {
+    arith_attach();
+  }
   // Fresh names: the pc_intern table now holds every problem symbol.
   fof_fresh_const(g_fof_true_name, sizeof g_fof_true_name);
   fof_fresh_const(g_fof_false_name, sizeof g_fof_false_name);
