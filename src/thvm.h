@@ -3011,6 +3011,17 @@ typedef enum {
   CNF_SELECT_NEG_EQ_LARGEST_ANY = 8,  // Vampire 1010: neg eq, then largest of any sign, tie neg
   CNF_SELECT_VAMP_10            = 9,  // Vampire 10 (complete): best by (neg eq, size, neg); if pos, all maximal
   CNF_SELECT_VAMP_2             = 10, // Vampire 2 (complete): best by (size, pos); if pos, all maximal
+  // Vampire's incomplete BestLiteralSelector (Kernel/BestLiteralSelector.hpp)
+  // with its comparator chains (Kernel/LiteralSelector.cpp:84-103): the single
+  // best literal by the chain, Vampire's LexComparator last.
+  CNF_SELECT_VAMP_1002          = 11, // MaximalSize, Lex
+  CNF_SELECT_VAMP_1003          = 12, // NoPositiveEquality, LeastTopLevelVariables, LeastDistinctVariables, Lex
+  CNF_SELECT_VAMP_1004          = 13, // NoPositiveEquality, LeastTopLevelVariables, LeastVariables, MaximalSize, Lex
+  CNF_SELECT_VAMP_1010          = 14, // NegativeEquality, MaximalSize, Negative, Lex
+  // Vampire's SpassLiteralSelector (Kernel/SpassLiteralSelector.cpp): the
+  // heaviest negative literal, the last of equals; else the maximal ones.
+  CNF_SELECT_SPASS_21           = 15, // only when several literals are maximal
+  CNF_SELECT_SPASS_22           = 16, // always
 } CnfSelection;
 
 // Literal-index bucket: the (atom root label, sign) key's entry list.

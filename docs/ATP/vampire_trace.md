@@ -1,8 +1,8 @@
 # Aligning the clausal engine with Vampire's given-clause stream
 
 How to compare the clausal engine (`src/fol/sat.c`) with Vampire 5.0.1
-activation by activation, and the knob that brings its passive container
-to Vampire's.
+activation by activation, and the knobs that bring its passive container
+and literal selection to Vampire's.
 
 ## The two traces
 
@@ -64,6 +64,13 @@ Vampire's `AWPassiveClauseContainer`
 `--fol-hyp-goal=0` (`THVM_FOL_HYP_GOAL=0`) reads TPTP `hypothesis` clauses
 as Vampire does, as assumptions: they stay in the set of support but their
 descendants are no goal clauses (`Kernel/Inference.hpp`, `isGoal`).
+
+`--fol-select` 11 to 14 are Vampire's incomplete `BestLiteralSelector`
+numbers 1002, 1003, 1004 and 1010 with their exact comparator chains
+(`Kernel/LiteralSelector.cpp`, `Kernel/LiteralComparators.hpp`), down to
+Vampire's `LexComparator`; 15 and 16 are its `SpassLiteralSelector` numbers
+21 and 22 (`Kernel/SpassLiteralSelector.cpp`): the heaviest negative
+literal, under 21 only when several literals are maximal.
 
 ## What still separates the traces
 

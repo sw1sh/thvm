@@ -3303,6 +3303,48 @@ int main(void) {
     cnf_free(s);
   }
 
+  TEST_BEGIN("fol/selection-vampire-best-and-spass");
+  {
+    // Vampire's BestLiteralSelector chains (1002, 1003, 1004, 1010) and
+    // SpassLiteralSelector (21, 22) on the clause of the test above, whose
+    // Lex headers (2 * predicate + positive) are 3, 4, 0, 3.
+    CnfState *s = cnf_init(64);
+    cnf_set_kbo(s, &skbo);
+    FolClause *c = fol_clause_new(4);
+    c->lits[0] = (FolLit){ .atom = pred1(P_P, pred1(L_f, k(L_a))), .sign = 0 };
+    c->lits[1] = (FolLit){ .atom = pred1(P_Q, k(L_a)), .sign = 1 };
+    c->lits[2] = (FolLit){ .atom = pred2(0u, k(L_a), k(L_b)), .sign = 1 };
+    c->lits[3] = (FolLit){ .atom = pred1(P_P, k(L_a)), .sign = 0 };
+    i32 id = cnf_add_clause(s, c);
+    CHECK(id >= 0);
+    static const struct { CnfSelection sel; u32 want; } cases[] = {
+      { CNF_SELECT_VAMP_1002, 0u },   // largest, then the greater header
+      { CNF_SELECT_VAMP_1003, 1u },   // no variables anywhere: the greatest header
+      { CNF_SELECT_VAMP_1004, 0u },   // largest, then the greater header
+      { CNF_SELECT_VAMP_1010, 2u },   // the negative equality
+      { CNF_SELECT_SPASS_22,  2u },   // the heaviest negative literal
+    };
+    for (u32 i = 0; i < sizeof cases / sizeof cases[0]; i++) {
+      cnf_set_select(s, cases[i].sel);
+      cnf_elig_ensure(s, (u32)id);
+      CHECK_EQ(s->csel[id], cases[i].want);
+    }
+    // ~P(a) | P(f(a)): one maximal literal, so Spass 21 selects it (the
+    // maximal fallback) while Spass 22 still takes the negative literal.
+    FolClause *d = fol_clause_new(2);
+    d->lits[0] = (FolLit){ .atom = pred1(P_P, k(L_a)), .sign = 1 };
+    d->lits[1] = (FolLit){ .atom = pred1(P_P, pred1(L_f, k(L_a))), .sign = 0 };
+    i32 jd = cnf_add_clause(s, d);
+    CHECK(jd >= 0);
+    cnf_set_select(s, CNF_SELECT_SPASS_21);
+    cnf_elig_ensure(s, (u32)jd);
+    CHECK_EQ(s->csel[jd], ~0u);
+    cnf_set_select(s, CNF_SELECT_SPASS_22);
+    cnf_elig_ensure(s, (u32)jd);
+    CHECK_EQ(s->csel[jd], 0u);
+    cnf_free(s);
+  }
+
   TEST_BEGIN("fol/vq-passive-keys-and-first-pick");
   {
     // Vampire's queue keys: weight without the per-literal +1, times 10 for

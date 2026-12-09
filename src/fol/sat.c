@@ -2669,6 +2669,139 @@ static inline u8 cnf_sel_sign(const CnfState *s, FolLit lit) {
   return (u8)(1u - lit.sign);
 }
 
+// Vampire's literal comparators (Kernel/LiteralComparators.hpp), each
+// returning <0, 0, >0 as Vampire's LESS, EQUAL, GREATER.  Vampire numbers
+// predicates and functions apart, both in order of first occurrence; the
+// label order of the reader is the same order within each kind.
+static int cnf_vsel_ucmp(u32 x, u32 y) {
+  return (x > y) - (x < y);
+}
+
+static u32 cnf_vsel_var_occs(Term t, u32 depth) {
+  if (term_tag(t) == TAG_FVR) {
+    return 1u;
+  }
+  if (term_tag(t) != TAG_CTR || depth >= CNF_TERM_MAX_DEPTH) {
+    return 0u;
+  }
+  u32 n = 0u;
+  for (u32 i = 0; i < term_ctr_n(t); i++) {
+    n += cnf_vsel_var_occs(term_ctr_at(t, i), depth + 1u);
+  }
+  return n;
+}
+
+static void cnf_vsel_vars(Term t, u32 *vars, u32 *nv, u32 depth) {
+  if (term_tag(t) == TAG_FVR) {
+    for (u32 i = 0; i < *nv; i++) {
+      if (vars[i] == term_ext(t)) {
+        return;
+      }
+    }
+    if (*nv < 64u) {
+      vars[(*nv)++] = term_ext(t);
+    }
+    return;
+  }
+  if (term_tag(t) != TAG_CTR || depth >= CNF_TERM_MAX_DEPTH) {
+    return;
+  }
+  for (u32 i = 0; i < term_ctr_n(t); i++) {
+    cnf_vsel_vars(term_ctr_at(t, i), vars, nv, depth + 1u);
+  }
+}
+
+static u32 cnf_vsel_distinct_vars(Term atom) {
+  u32 vars[64];
+  u32 nv = 0u;
+  cnf_vsel_vars(atom, vars, &nv, 0u);
+  return nv;
+}
+
+static u32 cnf_vsel_top_vars(Term atom) {
+  u32 n = 0u;
+  for (u32 i = 0; i < term_ctr_n(atom); i++) {
+    n += (term_tag(term_ctr_at(atom, i)) == TAG_FVR);
+  }
+  return n;
+}
+
+// LexComparator: the header (2 * predicate + 1 if positive), then the
+// subterms in preorder: functors by number, a term above a variable,
+// variables by number.
+static int cnf_vsel_lex_term(Term a, Term b, u32 depth) {
+  u8 ac = term_tag(a) == TAG_CTR;
+  u8 bc = term_tag(b) == TAG_CTR;
+  if (ac && bc) {
+    int c = cnf_vsel_ucmp(term_ext(a), term_ext(b));
+    for (u32 i = 0; c == 0 && depth < CNF_TERM_MAX_DEPTH && i < term_ctr_n(a); i++) {
+      c = cnf_vsel_lex_term(term_ctr_at(a, i), term_ctr_at(b, i), depth + 1u);
+    }
+    return c;
+  }
+  if (ac != bc) {
+    return ac ? 1 : -1;
+  }
+  return cnf_vsel_ucmp(term_ext(a), term_ext(b));
+}
+
+static int cnf_vsel_lex(FolLit x, FolLit y) {
+  int c = cnf_vsel_ucmp(2u * term_ext(x.atom) + (x.sign == 0u),
+                        2u * term_ext(y.atom) + (y.sign == 0u));
+  for (u32 i = 0; c == 0 && i < term_ctr_n(x.atom); i++) {
+    c = cnf_vsel_lex_term(term_ctr_at(x.atom, i), term_ctr_at(y.atom, i), 1u);
+  }
+  return c;
+}
+
+static int cnf_vsel_cmp(const CnfState *s, FolLit x, FolLit y) {
+  u8 xeq = fol_atom_is_eq(x.atom);
+  u8 yeq = fol_atom_is_eq(y.atom);
+  int c = 0;
+  switch (s->cnf_select) {
+    case CNF_SELECT_VAMP_1002: {
+      c = cnf_vsel_ucmp(cnf_term_symcount(x.atom), cnf_term_symcount(y.atom));
+      break;
+    }
+    case CNF_SELECT_VAMP_1003:
+    case CNF_SELECT_VAMP_1004: {
+      u8 xpe = xeq && x.sign == 0u;
+      u8 ype = yeq && y.sign == 0u;
+      c = (xpe != ype) ? (xpe ? -1 : 1) : 0;
+      if (c == 0) {
+        c = cnf_vsel_ucmp(cnf_vsel_top_vars(y.atom), cnf_vsel_top_vars(x.atom));
+      }
+      if (c == 0 && s->cnf_select == CNF_SELECT_VAMP_1003) {
+        c = cnf_vsel_ucmp(cnf_vsel_distinct_vars(y.atom), cnf_vsel_distinct_vars(x.atom));
+      }
+      if (c == 0 && s->cnf_select == CNF_SELECT_VAMP_1004) {
+        c = cnf_vsel_ucmp(cnf_vsel_var_occs(y.atom, 0u), cnf_vsel_var_occs(x.atom, 0u));
+        if (c == 0) {
+          c = cnf_vsel_ucmp(cnf_term_symcount(x.atom), cnf_term_symcount(y.atom));
+        }
+      }
+      break;
+    }
+    case CNF_SELECT_VAMP_1010: {
+      u8 xne = xeq && x.sign != 0u;
+      u8 yne = yeq && y.sign != 0u;
+      c = (xne != yne) ? (xne ? 1 : -1) : 0;
+      if (c == 0) {
+        c = cnf_vsel_ucmp(cnf_term_symcount(x.atom), cnf_term_symcount(y.atom));
+      }
+      if (c == 0) {
+        u8 xn = cnf_sel_sign(s, x), yn = cnf_sel_sign(s, y);
+        c = (xn != yn) ? (xn ? 1 : -1) : 0;
+      }
+      break;
+    }
+    default: {
+      break;
+    }
+  }
+  return c != 0 ? c : cnf_vsel_lex(x, y);
+}
+
 static u32 cnf_select_lit(const CnfState *s, const FolClause *c, u64 max_mask) {
   if (s == NULL || c == NULL || s->cnf_select == CNF_SELECT_NONE) return ~0u;
   switch (s->cnf_select) {
@@ -2759,6 +2892,43 @@ static u32 cnf_select_lit(const CnfState *s, const FolClause *c, u64 max_mask) {
       }
       if (s->cnf_select == CNF_SELECT_VAMP_10 && !best_neg) {
         return ~0u;
+      }
+      return best;
+    }
+    case CNF_SELECT_SPASS_21:
+    case CNF_SELECT_SPASS_22: {
+      if (c->n_lits <= 1u) {
+        return ~0u;
+      }
+      if (s->cnf_select == CNF_SELECT_SPASS_21 && __builtin_popcountll(max_mask) < 2) {
+        return ~0u;
+      }
+      u32 best = ~0u, best_w = 0u;
+      for (u32 i = c->n_lits; i-- > 0u;) {
+        if (cnf_sel_sign(s, c->lits[i]) != 1u) {
+          continue;
+        }
+        u32 w = cnf_term_symcount(c->lits[i].atom);
+        if (best == ~0u || w > best_w) {
+          best = i;
+          best_w = w;
+        }
+      }
+      return best;
+    }
+    case CNF_SELECT_VAMP_1002:
+    case CNF_SELECT_VAMP_1003:
+    case CNF_SELECT_VAMP_1004:
+    case CNF_SELECT_VAMP_1010: {
+      // BestLiteralSelector::doSelection: the first literal no later one beats.
+      if (c->n_lits <= 1u) {
+        return ~0u;
+      }
+      u32 best = 0u;
+      for (u32 i = 1; i < c->n_lits; i++) {
+        if (cnf_vsel_cmp(s, c->lits[best], c->lits[i]) < 0) {
+          best = i;
+        }
       }
       return best;
     }

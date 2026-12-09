@@ -74,8 +74,8 @@ tutorials are the paclet's pages under `wl/THVMLink/docs/Tutorials/`.
   higher-order TPTP (TH0) through an applicative first-order encoding, and
   why a proof of the encoding is a proof of the problem.
 - [ATP/vampire_trace.md](ATP/vampire_trace.md): aligning the clausal engine's
-  given-clause stream with Vampire's, and the knob that follows Vampire's
-  passive container.
+  given-clause stream with Vampire's, and the knobs that follow Vampire's
+  passive container and literal selection.
 - [ATP/v2_find_equational_proof.md](ATP/v2_find_equational_proof.md): Wolfram
   15's `FindEquationalProof` and `ProofObject` as observed, THVMLink's proof
   check, and the spec v2 builds its `FindEquationalProof` on `TFindProof` from.
