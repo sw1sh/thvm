@@ -495,6 +495,23 @@ static const FofPpCfg TPTP_CFG_LPO_SOS = {
   .discount = 1, .lpo = 1, .sp = FOF_SP_FREQUENCY, .sos = FOF_SOS_ACTIVE_ALL,
   .rev_pol = 1u, .fsr = 1, .awr_age = 5, .awr_wt = 1, .goal_tier = -1, .sine = -1, .share = 1.0,
 };
+// Four lanes of FOF_SUP_EPR for FOF problems outside EPR, which that list
+// never reaches: alone they prove problems in 0.02 to 0.1 s that the rest
+// of the non-EPR schedule proves late or not at all.
+static const FofPpCfg TPTP_EPR_LANES[] = {
+  {.name = "epr-lpo", .select = CNF_SELECT_NEG_EQ_LARGEST_ANY, .avatar = 1, .sup = 1,
+   .discount = 1, .lrs = 1, .lpo = 1, .fsr = 0, .der = 1, .awr_age = 1, .awr_wt = 16,
+   .goal_tier = -1, .sine = -1, .share = 0.30},
+  {.name = "epr-prec", .select = CNF_SELECT_VAMP_2, .avatar = 1, .sup = 1,
+   .discount = 1, .lrs = 1, .kws = FOF_KWS_PRECEDENCE, .fsr = 1, .der = 1,
+   .awr_age = 1, .awr_wt = 1, .goal_tier = -1, .sine = -1, .share = 0.20},
+  {.name = "epr-dis-sac", .select = CNF_SELECT_VAMP_10, .avatar = 1, .sac = 1, .sup = 1,
+   .discount = 1, .fsr = 1, .bsr = 1, .der = 1, .awr_age = 1, .awr_wt = 1,
+   .goal_tier = -1, .sine = -1, .share = 0.25},
+  {.name = "epr-ott-21", .select = CNF_SELECT_NEG_LARGEST, .avatar = 0, .sup = 1,
+   .discount = 0, .fsr = 0, .der = 1, .awr_age = 1, .awr_wt = 1,
+   .goal_tier = -1, .sine = -1, .share = 0.25},
+};
 // FOF_SUP_SCHEDULE's sup-av alone, the one lane of that list with wins here.
 static const FofPpCfg TPTP_CFG_AV = {
   .name = "sup-av", .select = CNF_SELECT_NEGATIVE, .avatar = 1, .sup = 1,
@@ -1438,6 +1455,16 @@ static const char *tptp_solve(const char *text, double deadline, TptpSolveOption
     if (r != 0) {
       return tptp_status_from_r(r);
     }
+    // Paid from TPTP_CFG_LPO_SOS, which proved no FOF problem in a traced run
+    // of 3557 FOF/MIX problems, and on large FOF from SINE_TGT and SINE_REV.
+    if (is_fof) {
+      r = tptp_run_cfg_list(clauses, goals, count, TPTP_EPR_LANES,
+                            sizeof TPTP_EPR_LANES / sizeof TPTP_EPR_LANES[0],
+                            0.03 * rem, deadline, options, heap_base);
+      if (r != 0) {
+        return tptp_status_from_r(r);
+      }
+    }
     if (!fof_sine_first) {
       r = tptp_run_cfg_list(clauses, goals, count, FOF_SUP_SINE_URR,
                             sizeof FOF_SUP_SINE_URR / sizeof FOF_SUP_SINE_URR[0],
@@ -1448,7 +1475,7 @@ static const char *tptp_solve(const char *text, double deadline, TptpSolveOption
     }
     if (large_in && is_fof) {
       r = tptp_run_cfg(clauses, goals, count, &TPTP_CFG_SINE_TGT,
-                       cli_wall_now() + 0.05 * rem, deadline, options, heap_base);
+                       cli_wall_now() + 0.035 * rem, deadline, options, heap_base);
       if (r != 0) {
         return tptp_status_from_r(r);
       }
@@ -1475,7 +1502,7 @@ static const char *tptp_solve(const char *text, double deadline, TptpSolveOption
         return tptp_status_from_r(r);
       }
     }
-    if (!(large_in && is_fof)) {
+    if (!is_fof) {
       r = tptp_run_cfg(clauses, goals, count, &TPTP_CFG_LPO_SOS,
                        cli_wall_now() + 0.035 * rem, deadline, options, heap_base);
       if (r != 0) {
@@ -1484,7 +1511,8 @@ static const char *tptp_solve(const char *text, double deadline, TptpSolveOption
     }
     if (large_in) {
       r = tptp_run_cfg(clauses, goals, count, &TPTP_CFG_SINE_REV,
-                       cli_wall_now() + 0.05 * rem, deadline, options, heap_base);
+                       cli_wall_now() + (is_fof ? 0.035 : 0.05) * rem, deadline, options,
+                       heap_base);
       if (r != 0) {
         return tptp_status_from_r(r);
       }
