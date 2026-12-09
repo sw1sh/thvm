@@ -347,6 +347,41 @@ static void test_abstractions(void) {
   free(out);
 }
 
+// A lifted lambda term that is an instance of another gets the equation
+// between their symbols, and one that is only by capturing a bound variable
+// gets none.
+static void test_lam_instances(void) {
+  static const char *const k_types =
+      "thf(nat_type, type, nat: $tType). thf(c_type, type, c: nat)."
+      "thf(times_type, type, times: nat > nat > nat). thf(s_type, type, s: nat > nat)."
+      "thf(sum_type, type, sum: (nat > nat) > nat). thf(p_type, type, p: nat > nat).";
+  static const char *const k_cases[][3] = {
+      {"thf(ax, axiom, ! [F: nat > nat] : ((sum @ ^ [X: nat] : (times @ (F @ X) @ X)) = c)).",
+       "thf(g, conjecture, (sum @ ^ [X: nat] : (times @ (p @ X) @ X)) = c).",
+       "tff(lam2_lam1, axiom, (lam2 = lam1(p)))."},
+      {"thf(ax, axiom, ! [F: nat] : ((sum @ ^ [X: nat] : (times @ F @ (s @ X))) = c)).",
+       "thf(g, conjecture, (sum @ ^ [X: nat] : (times @ (p @ X) @ (s @ X))) = c).", NULL}};
+  for (size_t i = 0; i < sizeof k_cases / sizeof k_cases[0]; i++) {
+    char in[1024];
+    snprintf(in, sizeof in, "%s%s%s", k_types, k_cases[i][0], k_cases[i][1]);
+    char why[512];
+    char *out = encode(in, why, sizeof why);
+    if (out == NULL) {
+      check(0, "lambda instances", why);
+      continue;
+    }
+    char what[8192];
+    if (k_cases[i][2] != NULL) {
+      snprintf(what, sizeof what, "missing \"%s\" in:\n%.6000s", k_cases[i][2], out);
+      check(strstr(out, k_cases[i][2]) != NULL, "lambda instances", what);
+    } else {
+      snprintf(what, sizeof what, "an equation by capture in:\n%.6000s", out);
+      check(strstr(out, "_lam") == NULL, "lambda instances", what);
+    }
+    free(out);
+  }
+}
+
 // A definition is unfolded into the records that use it and dropped, and each
 // changed record cites it.
 static void test_unfold(void) {
@@ -537,6 +572,8 @@ static const RunCase k_runs[] = {
   {"abs_induction.p", "GaveUp", NULL, SUP_VAMP},
   {"abs_induction.p", "Theorem", NULL, THF_ABS},
   {"abs_induction_false.p", NULL, NULL, THF_ABS},
+  {"lam_instance.p", "Theorem", NULL, SUP_VAMP},
+  {"lam_instance_false.p", NULL, NULL, SUP_VAMP},
   {"bools_differ.p", NULL, "1", THF_ABS},
   {"lift_free_var.p", NULL, "1", THF_ABS},
   {"choice_empty.p", NULL, "1", THF_ABS},
@@ -635,6 +672,7 @@ int main(int argc, char **argv) {
   test_comprehension();
   test_partial();
   test_abstractions();
+  test_lam_instances();
   test_unfold();
   test_unfold_too_large();
   test_runs();

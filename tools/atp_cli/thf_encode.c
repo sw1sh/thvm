@@ -60,6 +60,11 @@ typedef struct ThEnv {
 typedef struct ThDef {
   const char *tag;
   ThTm *f;
+  ThConst *c;   // a lifted lambda term ^ [xs] : body as c @ fv; NULL otherwise
+  ThTy *ty;
+  I10Vec xs;
+  I10Vec fv;
+  ThTm *body;
 } ThDef;
 
 static long      g_th_nodes;
@@ -366,6 +371,11 @@ static ThTm *th_lift_lam(ThTm *t) {
     ThDef *d = (ThDef *)i10_alloc(sizeof(ThDef));
     d->tag = th_fresh(i10_fmt("%s_def", c->name));
     d->f = f;
+    d->c = c;
+    d->ty = t->ty;
+    d->xs = xs;
+    d->fv = fv;
+    d->body = body;
     i10_push(&g_th_defs, d);
     th_note(d->tag, i10_fmt("introduced(definition, [new_symbols(definition, [%s])])", c->name));
   }
@@ -1276,6 +1286,147 @@ static void th_put_partials(void) {
   }
 }
 
+// --- instances among the lifted lambda terms -----------------------------------
+
+// A lifted lambda term ^ [Xs] : bodyJ whose body is another's with its free
+// variables Ys := ts, bodyK[Ys := ts] (no t mentioning an Xs), denotes the
+// same function as lamK @ ts: ! [Zs] : (lamJ @ Zs = lamK @ ts), Zs the free
+// variables of lamJ, holds in every extensional Henkin model.  The equation
+// lets a lambda term of the conjecture meet an axiom's: ITP132^1's
+// ^ [X] : (times @ (p @ X) @ X) is the instance P := p of an axiom's
+// ^ [X] : (times @ (P @ X) @ X), whose lifted symbols lifting alone leaves
+// apart.  At most TH_LAMINST_MAX.
+#define TH_LAMINST_MAX 256
+
+typedef struct {
+  const I10Vec *pv;  // the pattern's free variables, and what each matched
+  ThTm **sub;
+  I10Vec pb;         // bound variables of the pattern and the term, paired
+  I10Vec tb;
+} ThMatch;
+
+static int th_occurs_any(const ThTm *t, const I10Vec *vs) {
+  for (int i = 0; i < vs->n; i++) {
+    if (th_occurs(t, (const ThVar *)vs->v[i])) {
+      return 1;
+    }
+  }
+  return 0;
+}
+
+static int th_match(ThMatch *m, const ThTm *p, ThTm *t) {
+  if (p->ty != t->ty) {
+    return 0;
+  }
+  switch (p->k) {
+    case THK_VAR: {
+      for (int i = m->pb.n - 1; i >= 0; i--) {
+        if (m->pb.v[i] == p->v) {
+          return t->k == THK_VAR && t->v == m->tb.v[i];
+        }
+      }
+      for (int i = 0; i < m->pv->n; i++) {
+        if (m->pv->v[i] == p->v) {
+          if (m->sub[i] != NULL) {
+            return th_tm_eq(m->sub[i], t);
+          }
+          if (th_occurs_any(t, &m->tb)) {
+            return 0;
+          }
+          m->sub[i] = t;
+          return 1;
+        }
+      }
+      return 0;
+    }
+    case THK_CONST:
+      return t->k == THK_CONST && t->c == p->c;
+    case THK_LAM:
+    case THK_ALL:
+    case THK_EX: {
+      if (t->k != p->k || t->v->ty != p->v->ty) {
+        return 0;
+      }
+      i10_push(&m->pb, p->v);
+      i10_push(&m->tb, t->v);
+      int ok = th_match(m, p->a, t->a);
+      m->pb.n--;
+      m->tb.n--;
+      return ok;
+    }
+    default:
+      if (t->k != p->k || t->op != p->op || (p->a == NULL) != (t->a == NULL) ||
+          (p->b == NULL) != (t->b == NULL)) {
+        return 0;
+      }
+      return (p->a == NULL || th_match(m, p->a, t->a)) &&
+             (p->b == NULL || th_match(m, p->b, t->b));
+  }
+}
+
+// m's sub holds room for dk's free variables.
+static int th_lam_instance(ThMatch *m, const ThDef *dj, const ThDef *dk) {
+  if (dk->ty != dj->ty || dk->xs.n != dj->xs.n || dk->fv.n == 0) {
+    return 0;
+  }
+  m->pv = &dk->fv;
+  memset(m->sub, 0, sizeof(ThTm *) * (size_t)dk->fv.n);
+  m->pb.n = 0;
+  m->tb.n = 0;
+  for (int i = 0; i < dk->xs.n; i++) {
+    if (((ThVar *)dk->xs.v[i])->ty != ((ThVar *)dj->xs.v[i])->ty) {
+      return 0;
+    }
+    i10_push(&m->pb, dk->xs.v[i]);
+    i10_push(&m->tb, dj->xs.v[i]);
+  }
+  if (!th_match(m, dk->body, dj->body)) {
+    return 0;
+  }
+  ThTm *rhs = th_const_tm(dk->c);
+  for (int i = 0; i < dk->fv.n; i++) {
+    rhs = th_app_raw(rhs, m->sub[i]);
+  }
+  ThTm *lhs = th_spine(th_const_tm(dj->c), (ThVar **)dj->fv.v, dj->fv.n);
+  ThTm *f = th_bool(THK_EQ, lhs, rhs, 0);
+  for (int i = dj->fv.n - 1; i >= 0; i--) {
+    f = th_bind(THK_ALL, (ThVar *)dj->fv.v[i], f);
+  }
+  ThDef *d = (ThDef *)i10_alloc(sizeof(ThDef));
+  d->tag = th_fresh(i10_fmt("%s_%s", dj->c->name, dk->c->name));
+  d->f = f;
+  i10_push(&g_th_defs, d);
+  th_note(d->tag, i10_fmt("inference(lambda_instance, [status(thm)], [%s, %s])", dj->tag, dk->tag));
+  return 1;
+}
+
+static void th_lam_instances(void) {
+  int n = g_th_defs.n;
+  int nfv = 0;
+  for (int i = 0; i < n; i++) {
+    const ThDef *d = (const ThDef *)g_th_defs.v[i];
+    if (d->c != NULL && d->fv.n > nfv) {
+      nfv = d->fv.n;
+    }
+  }
+  if (nfv == 0) {
+    return;
+  }
+  ThMatch m;
+  memset(&m, 0, sizeof m);
+  m.sub = (ThTm **)i10_alloc(sizeof(ThTm *) * (size_t)nfv);
+  int made = 0;
+  for (int j = 0; j < n && made < TH_LAMINST_MAX; j++) {
+    const ThDef *dj = (const ThDef *)g_th_defs.v[j];
+    for (int k = 0; dj->c != NULL && k < n && made < TH_LAMINST_MAX; k++) {
+      const ThDef *dk = (const ThDef *)g_th_defs.v[k];
+      if (k != j && dk->c != NULL) {
+        made += th_lam_instance(&m, dj, dk);
+      }
+    }
+  }
+}
+
 // Abstractions of the conjecture's formulas as terms
 // (THVM_ATP_THF_ABSTRACTIONS).  A predicate variable often takes a formula of
 // the problem abstracted over some of its variables: a closure or induction
@@ -1482,6 +1633,7 @@ __attribute__((noinline)) static void th_run(const char *text) {
       }
     }
   }
+  th_lam_instances();
   if (partial) {
     th_mark_quants();
     I10Vec scope;

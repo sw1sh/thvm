@@ -85,7 +85,16 @@ Then on each record, in this order:
    fresh constant `lamN`, defined by the axiom
    `! [Ys, Xs] : (lamN @ Ys @ Xs = t)` (`<=>` when `t` is a formula), its
    inner lambda terms lifted first. Two lambda terms of one shape (equal up
-   to the names of their bound and free variables) share one constant.
+   to the names of their bound and free variables) share one constant. When
+   the body of one is another's with its free variables `Ys := ts` (no `t`
+   mentioning a bound variable), the encoding adds
+   `! [Zs] : (lamJ @ Zs = lamK @ ts)`, `Zs` the free variables of `lamJ`,
+   cited as `inference(lambda_instance, [status(thm)], [lamJ_def,
+   lamK_def])`; at most 256. Lifting alone keeps the two apart: ITP132^1's
+   conjecture holds `^ [X] : (times @ (p @ X) @ X)` and an axiom
+   `^ [X] : (times @ (P @ X) @ X)`, and only the equation `lamJ = lamK(p)`
+   lets them unify (`lam_instance.p`; `lam_instance_false.p` holds a pair
+   that matches only by capturing the bound variable, and gets none).
 4. **Sorts and application.** `$i`, `$o` and the declared types are TF0
    sorts as they are. A function type `A > B` becomes a fresh sort `fn_A_B`
    (`fn_i_o` for `$i > $o`), and application at that type a fresh symbol
@@ -290,6 +299,9 @@ keeps a model:
    and CounterSatisfiable without choice).
 9. Interpret a partial application `c_pak(X1, ..., Xk)` as the denotation
    of `c @ X1 @ ... @ Xk`; its definition then holds by application.
+10. A lambda-instance equation `lamJ @ Zs = lamK @ ts` holds: by step 3 its
+    sides denote `^ [Xs] : bodyJ` and `^ [Xs] : bodyK[Ys := ts]`, the same
+    term because no `t` mentions an `Xs`.
 
 So `M` gives a model of the TF0 encoding, in which `$o` is two-valued as
 FOOL requires, and the typed translation of
@@ -339,9 +351,11 @@ function or a partial application (`ho_skolem.p`, `partial_app.p`), which
 give up without `THVM_ATP_THF_PARTIAL` and are proved with it, and two
 false conjectures that the new symbols must not prove (`ho_skolem_false.p`:
 the antecedent's Skolem function, with its arguments swapped, is no
-witness; `partial_false.p`); and two theorems whose witness is an abstraction
+witness; `partial_false.p`); two theorems whose witness is an abstraction
 of their conclusion (`abs_closure.p`, `abs_induction.p`), with their false
-variants (`abs_closure_false.p`, `abs_induction_false.p`).
+variants (`abs_closure_false.p`, `abs_induction_false.p`); and a lambda
+term that is an instance of another (`lam_instance.p`), with a pair that is
+one only by capture (`lam_instance_false.p`).
 
 ## Results
 
