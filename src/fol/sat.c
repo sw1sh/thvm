@@ -199,6 +199,8 @@ static void cnf_empty_derived(CnfState *s, FolClause *c, FolInference rule,
                               u32 parent_a, u32 parent_b);
 static u32 cnf_aset_union(CnfState *s, u32 x, u32 y);
 static void cnf_trace_given(CnfState *s, u32 id);
+static void cnf_trace_new(const CnfState *s, const FolClause *c, FolInference rule,
+                          u32 parent_a, u32 parent_b);
 static u8  cnf_aset_subset(const CnfState *s, u32 x, u32 y);
 static const u32 *cnf_aset_list(const CnfState *s, u32 id, u32 *n);
 static void cnf_asets_free(CnfAsets *a);
@@ -4946,6 +4948,7 @@ static void cnf_consider(CnfState *s, FolClause *c,
   // in the renamed range; every downstream consumer (demod, the
   // filters, later inferences on the stored clause) needs dense ids.
   fol_clause_canon_vars(c);
+  cnf_trace_new(s, c, rule, parent_a, parent_b);
   cnf_forward_demod(s, &c, asum);
   if (g_cnf_late) {
     s->status = ATP_ABORTED;
@@ -8039,6 +8042,37 @@ static void cnf_trace_given(CnfState *s, u32 id) {
   }
   fprintf(out, "] {id:%u,step:%u,nSel:%u,w:%u,a:%u,pri:%u,goal:%u}\n", id, s->step, nsel,
           s->cweight[id], s->cage[id], s->cpri[id], s->cgoal[id]);
+}
+
+// THVM_FOL_TRACE_NEW=1: one line per conclusion as it enters forward
+// simplification, the counterpart of Vampire's --show_new.
+static int g_cnf_trace_new = -1;
+static void cnf_trace_new(const CnfState *s, const FolClause *c, FolInference rule,
+                          u32 parent_a, u32 parent_b) {
+  if (g_cnf_trace_new < 0) {
+    const char *e = getenv("THVM_FOL_TRACE_NEW");
+    g_cnf_trace_new = (e != NULL && e[0] != '\0' && e[0] != '0') ? 1 : 0;
+  }
+  if (!g_cnf_trace_new) {
+    return;
+  }
+  FILE *out = stderr;
+  fputs("[TN] new: ", out);
+  if (c->n_lits == 0u) {
+    fputs("$false", out);
+  }
+  for (u32 i = 0; i < c->n_lits; i++) {
+    fputs(i > 0u ? " | " : "", out);
+    cnf_trace_lit(c->lits[i], out);
+  }
+  fprintf(out, " [%s", cnf_rule_name(rule));
+  if (parent_a != FOL_NO_PARENT) {
+    fprintf(out, " %u", parent_a);
+  }
+  if (parent_b != FOL_NO_PARENT) {
+    fprintf(out, ",%u", parent_b);
+  }
+  fprintf(out, "] {step:%u}\n", s->step);
 }
 
 // === proof printer ===================================================

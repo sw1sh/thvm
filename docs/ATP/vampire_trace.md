@@ -42,6 +42,19 @@ occurrence. It reports:
 - the first divergence, with each side's metadata and where the other
   prover activated that clause.
 
+## The creation order
+
+Vampire's `--show_new on` prints each clause as it is built, numbered,
+before any simplification; `THVM_FOL_TRACE_NEW=1` prints the engine's
+conclusions as `[TN] new:` lines when they enter forward simplification.
+`tools/vampire_align/align_new.py VAMPIRE_TRACE THVM_TRACE [--show N]
+[--json OUT]` reads both traces with the activations, keeps the generating
+inferences (resolution, superposition, factoring, equality resolution and
+factoring, unit-resulting resolution), groups the conclusions under the
+activation that made them, and reports the activation prefix, how many
+activations and conclusions agree in order before the first difference,
+that difference with the conclusions around it, and the two sides as sets.
+
 ## Vampire's passive container: `THVM_FOL_VQ`
 
 `--fol-vq=1` (`THVM_FOL_VQ=1`) replaces the engine's age/weight queue with
