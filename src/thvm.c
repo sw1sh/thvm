@@ -284,6 +284,7 @@ static void thvm_set_current_ctx(TContext *ctx) {
 #include "uop/scatter.c"
 #include "uop/cast.c"
 #include "uop/bitcast.c"
+#include "uop/cert.c"
 #include "uop/index_simplify.c"
 #include "uop/index.c"
 #include "uop/where.c"

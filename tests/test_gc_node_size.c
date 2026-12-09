@@ -96,6 +96,24 @@ int main(void) {
   CHECK(term_val(held[0]) != 0);
   CHECK(cells_are(held[0], 2, 1));
 
+  // The index simplifier's certificate is read after the realizes it spans,
+  // so a collection moves the nodes its steps name (uop/cert.c).
+  TEST_BEGIN("gc/certificate-steps-move");
+  Term crange = uop_range(0, KAX_LOOP, 8);
+  uop_cert_begin();
+  uop_int_binary(UOP_IMUL, crange, uop_const(DT_INT32, 1));
+  uop_cert_end();
+  u64 clo = gc_from_start();
+  u64 chi = HEAP_NEXT;
+  gc_collect(NULL, 0);
+  scribble(clo, chi);
+  CHECK_EQ(uop_cert_len, 1);
+  UopCertStep cs = uop_cert_steps[0];
+  CHECK(term_tag(cs.a) == TAG_UOP && term_ext(cs.a) == UOP_RANGE && cs.result == cs.a);
+  CHECK_EQ(term_val(heap_read(term_val(cs.a) + 2)), 8);
+  CHECK(term_tag(cs.b) == TAG_UOP && term_ext(cs.b) == UOP_CONST);
+  CHECK_EQ(term_val(heap_read(term_val(cs.b))), 1);
+
   thvm_free();
   TEST_REPORT();
 }

@@ -1421,6 +1421,29 @@ int main(void) {
     CHECK_EQ(ieval_bad, 0);
   }
 
+  // === The certificate (src/uop/cert.c): each rewrite is a step naming its rule ===
+  {
+    Term cr = uop_range(800, KAX_LOOP, 8);
+    TEST_BEGIN("cert/step-names-its-rule");
+    uop_cert_begin();
+    Term cm = uop_int_binary(UOP_IMUL, cr, one);
+    Term cw = uop_iwhere(zero, cr, ten);
+    Term cn = uop_int_binary(UOP_IADD, cr, two);
+    uop_cert_end();
+    CHECK_EQ(cm, cr);
+    CHECK_EQ(cw, ten);
+    CHECK_EQ(term_ext(cn), UOP_IADD);
+    CHECK_EQ(uop_cert_len, 2);
+    CHECK(uop_cert_steps[0].opcode == UOP_IMUL && uop_cert_steps[0].a == cr && uop_cert_steps[0].b == one);
+    CHECK(uop_cert_steps[0].result == cr && strcmp(uop_cert_steps[0].rule, "th.mul1") == 0);
+    CHECK(uop_cert_steps[1].opcode == UOP_IWHERE && uop_cert_steps[1].c == ten);
+    CHECK(uop_cert_steps[1].result == ten && strcmp(uop_cert_steps[1].rule, "th.wherec.f") == 0);
+
+    TEST_BEGIN("cert/off-records-nothing");
+    uop_int_binary(UOP_IMUL, cr, one);
+    CHECK_EQ(uop_cert_len, 2);
+  }
+
   thvm_free();
   TEST_REPORT();
 }

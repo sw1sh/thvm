@@ -411,6 +411,15 @@ static void gc_evacuate_side_tables(u64 *alloc) {
   for (u32 i = 0; i < WNF_LAST_STACK_LEN; i++) {
     WNF_LAST_STACK[i] = gc_evacuate(WNF_LAST_STACK[i], alloc);
   }
+  // The index simplifier's certificate (uop/cert.c), read after the realizes it spans.
+  for (u32 i = 0; i < uop_cert_len; i++) {
+    Term *f[4] = {&uop_cert_steps[i].a, &uop_cert_steps[i].b, &uop_cert_steps[i].c, &uop_cert_steps[i].result};
+    for (u32 j = 0; j < 4; j++) {
+      if (*f[j] != 0) {
+        *f[j] = gc_evacuate(*f[j], alloc);
+      }
+    }
+  }
   // TenDesc.grad: a leaf's lazy gradient, read or summed onto after this realize.
   for (u32 t = 0; t < TENS_NEXT; t++) {
     if (TENS[t].grad != 0) {
