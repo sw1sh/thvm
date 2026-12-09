@@ -4191,6 +4191,46 @@ int main(void) {
                   (u8[]){0u, 0u});
     CHECK(fol_arith_simplify(c, &taut) == NULL && !taut);
     fol_clause_free(c);
+    // ~(a < X + b) fails once X is large (ARI603_1's last step);
+    // X < a | 2 * X < b | Q(Y) => Q(Y), both failing for X large.
+    c = ar_clause(1u, (Term[]){pred2(AR_LESS, k(L_a), ar_sum(v(0), k(L_b)))}, (u8[]){1u});
+    d = fol_arith_simplify(c, &taut);
+    CHECK(d != NULL && d->n_lits == 0u && !taut);
+    fol_clause_free(c);
+    fol_clause_free(d);
+    c = ar_clause(3u, (Term[]){pred2(AR_LESS, v(0), k(L_a)),
+                               pred2(AR_LESS, ar_prod(ar_num(2), v(0)), k(L_b)),
+                               pred1(P_Q, v(1))}, (u8[]){0u, 0u, 0u});
+    d = fol_arith_simplify(c, &taut);
+    CHECK(d != NULL && d->n_lits == 1u && ar_head(d->lits[0].atom) == P_Q);
+    fol_clause_free(c);
+    fol_clause_free(d);
+    // a < X | X = b | Q(Y) => Q(Y): X small misses b too.
+    c = ar_clause(3u, (Term[]){pred2(AR_LESS, k(L_a), v(0)), pred2(FOL_LAB_EQ, v(0), k(L_b)),
+                               pred1(P_Q, v(1))}, (u8[]){0u, 0u, 0u});
+    d = fol_arith_simplify(c, &taut);
+    CHECK(d != NULL && d->n_lits == 1u && ar_head(d->lits[0].atom) == P_Q);
+    fol_clause_free(c);
+    fol_clause_free(d);
+    // X < a | b < X bounds X from both sides (true for b < a); X < f(X),
+    // X * X < a, X < a | Q(X) and X < a | X != b keep X.
+    c = ar_clause(2u, (Term[]){pred2(AR_LESS, v(0), k(L_a)), pred2(AR_LESS, k(L_b), v(0))},
+                  (u8[]){0u, 0u});
+    CHECK(fol_arith_simplify(c, &taut) == NULL && !taut);
+    fol_clause_free(c);
+    c = ar_clause(1u, (Term[]){pred2(AR_LESS, v(0), pred1(L_f, v(0)))}, (u8[]){0u});
+    CHECK(fol_arith_simplify(c, &taut) == NULL && !taut);
+    fol_clause_free(c);
+    c = ar_clause(1u, (Term[]){pred2(AR_LESS, ar_prod(v(0), v(0)), k(L_a))}, (u8[]){0u});
+    CHECK(fol_arith_simplify(c, &taut) == NULL && !taut);
+    fol_clause_free(c);
+    c = ar_clause(2u, (Term[]){pred2(AR_LESS, v(0), k(L_a)), pred1(P_Q, v(0))}, (u8[]){0u, 0u});
+    CHECK(fol_arith_simplify(c, &taut) == NULL && !taut);
+    fol_clause_free(c);
+    c = ar_clause(2u, (Term[]){pred2(AR_LESS, v(0), k(L_a)), pred2(FOL_LAB_EQ, v(0), k(L_b))},
+                  (u8[]){0u, 1u});
+    CHECK(fol_arith_simplify(c, &taut) == NULL && !taut);
+    fol_clause_free(c);
   }
 
   TEST_BEGIN("fol/arith-precedence");

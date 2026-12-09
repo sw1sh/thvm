@@ -17,7 +17,9 @@
 //   * X != t | C becomes C[X := s] when the disequation solves to X = s
 //     with X nowhere in s (over $int, X's coefficient dividing the rest);
 //   * X = t | C, with X nowhere else, becomes C: the erased problem's
-//     domain holds the integers or the rationals, so no t equals all X.
+//     domain holds the integers or the rationals, so no t equals all X;
+//     so does ~(a < X + b) | C, since no b bounds every X (ALASCA's
+//     variable elimination).
 // Every step holds in the standard models of the three sorts, and in the
 // one-domain model the erasure merges them into (each domain countably
 // infinite and identified with the others, so each operation applies to
@@ -539,20 +541,25 @@ static void fol_ar_acc(FolArPoly *p, Term t, const FolArMono *mul, u32 depth) {
   fol_ar_add_mono(p, &m);
 }
 
-// p = l - r; 0 when either side holds no arithmetic at its top, the
-// sides overflow the caps, or no sort is known.
-static int fol_ar_diff(FolArPoly *p, Term l, Term r) {
-  if (fol_ar_sym_of(l) == NULL && fol_ar_sym_of(r) == NULL) {
-    return 0;
-  }
+// p = l - r over sort s, or over the sort of the sides' arithmetic when s
+// is -1; 0 when the sides overflow the caps or no sort is known.
+static int fol_ar_diff_in(FolArPoly *p, Term l, Term r, int s) {
   g_fol_ar_fail = 0u;
-  p->s = -1;
+  p->s = s;
   p->n = 0u;
   FolArMono one = {.c = {0, 1, 1}, .deg = 0u};
   FolArMono minus = {.c = {0, -1, 1}, .deg = 0u};
   fol_ar_acc(p, l, &one, 0u);
   fol_ar_acc(p, r, &minus, 0u);
   return !g_fol_ar_fail && p->s >= 0;
+}
+
+// p = l - r; 0 also when neither side holds arithmetic at its top.
+static int fol_ar_diff(FolArPoly *p, Term l, Term r) {
+  if (fol_ar_sym_of(l) == NULL && fol_ar_sym_of(r) == NULL) {
+    return 0;
+  }
+  return fol_ar_diff_in(p, l, r, -1);
 }
 
 // --- literals ----------------------------------------------------------------
@@ -719,24 +726,92 @@ static int fol_ar_naked_eq(const FolLit *l, Term x) {
   return 0;
 }
 
-// X = t_1 | ... | X = t_n | C with the variable X in no t_i and not in C:
-// false for every X once the domain has more than n elements, as a domain
-// holding the integers or the rationals does, so each X = t_i goes.
-static int fol_ar_lone_side(const FolClause *c, u32 i, Term atom) {
-  if (c->lits[i].sign != 0u || term_tag(atom) != TAG_CTR || !fol_atom_is_eq(atom)) {
+// How literal l fails as the variable X moves away: 1 once X is large
+// enough, -1 once X is small enough, 2 for all but finitely many X, 0 when
+// it need not fail.  X must stand alone in l: as a side of a positive
+// equation (X = f(Y)), or as a linear monomial of a comparison or a
+// positive equation (2X + f(Y) < a), never under another symbol.
+static int fol_ar_escape(const FolLit *l, Term x) {
+  Term a = l->atom;
+  if (term_tag(a) != TAG_CTR) {
     return 0;
   }
-  for (u32 k = 0; k < 2u; k++) {
-    Term x = term_ctr_at(atom, k);
-    if (term_tag(x) != TAG_FVR || fol_ar_occurs(term_ctr_at(atom, 1u - k), x, 0u)) {
+  u8 eq = fol_atom_is_eq(a);
+  const FolArSym *y = fol_ar_sym_of(a);
+  if (eq ? l->sign != 0u : (y == NULL || y->kind != FOL_AR_K_OP || y->op != FOL_AR_LESS)) {
+    return 0;
+  }
+  if (eq && fol_ar_naked_eq(l, x)) {
+    return 2;
+  }
+  FolArPoly p;
+  if (eq ? !fol_ar_diff(&p, term_ctr_at(a, 0u), term_ctr_at(a, 1u))
+         : !fol_ar_diff_in(&p, term_ctr_at(a, 1u), term_ctr_at(a, 0u), y->s)) {
+    return 0;
+  }
+  int dir = 0;
+  for (u32 i = 0; i < p.n; i++) {
+    const FolArMono *m = &p.m[i];
+    if (m->deg == 1u && term_tag(m->at[0]) == TAG_FVR && term_ext(m->at[0]) == term_ext(x)) {
+      dir = eq ? 2 : ((m->c.n > 0) == (l->sign != 0u)) ? 1 : -1;
       continue;
     }
+    for (u32 k = 0; k < m->deg; k++) {
+      if (fol_ar_occurs(m->at[k], x, 0u)) {
+        return 0;
+      }
+    }
+  }
+  return dir;
+}
+
+static void fol_ar_vars(Term t, Term *out, u32 *n, u32 depth) {
+  if (term_tag(t) == TAG_FVR) {
+    for (u32 i = 0; i < *n; i++) {
+      if (term_ext(out[i]) == term_ext(t)) {
+        return;
+      }
+    }
+    if (*n < 8u) {
+      out[(*n)++] = t;
+    }
+    return;
+  }
+  if (term_tag(t) != TAG_CTR || depth > FOL_AR_DEPTH) {
+    return;
+  }
+  for (u32 i = 0; i < term_ctr_n(t); i++) {
+    fol_ar_vars(term_ctr_at(t, i), out, n, depth + 1u);
+  }
+}
+
+// Literal i of c, with atom, goes when some variable X of it stands alone
+// in every literal of c that holds X and all of them fail as X moves the
+// same way (fol_ar_escape): X = a | X = f(Y) | C and ~(a < X + b) | C
+// are both C, since a domain holding the integers or the rationals has
+// more elements than any finite set and no bound in either direction.
+// ALASCA's variable elimination (Vampire, Inferences/ALASCA/
+// VariableElimination.cpp) drops such literals the same way.
+static int fol_ar_lone_side(const FolClause *c, u32 i, Term atom) {
+  FolLit li = {.atom = atom, .sign = c->lits[i].sign};
+  if (term_tag(atom) != TAG_CTR ||
+      (fol_atom_is_eq(atom) ? li.sign != 0u : !fol_arith_pred(atom))) {
+    return 0;
+  }
+  Term xs[8];
+  u32  nx = 0u;
+  fol_ar_vars(atom, xs, &nx, 0u);
+  for (u32 v = 0; v < nx; v++) {
+    int dir = fol_ar_escape(&li, xs[v]);
     u32 j = 0u;
-    while (j < c->n_lits && (j == i || !fol_ar_occurs(c->lits[j].atom, x, 0u) ||
-                             fol_ar_naked_eq(&c->lits[j], x))) {
+    while (dir != 0 && j < c->n_lits) {
+      if (j != i && fol_ar_occurs(c->lits[j].atom, xs[v], 0u)) {
+        int d = fol_ar_escape(&c->lits[j], xs[v]);
+        dir = (d == 0 || (d != 2 && dir != 2 && d != dir)) ? 0 : (dir == 2) ? d : dir;
+      }
       j++;
     }
-    if (j == c->n_lits) {
+    if (dir != 0) {
       return 1;
     }
   }
