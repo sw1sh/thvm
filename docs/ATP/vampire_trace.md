@@ -61,6 +61,38 @@ Vampire's `AWPassiveClauseContainer`
 - Ages: a generating inference gets the oldest parent's age plus one; a
   demodulated clause keeps its own (`Kernel/Inference.cpp`).
 
+## Vampire's literal ordering
+
+Under `--fol-vq=1` the engine also orders literals as Vampire does
+(`PrecedenceOrdering::compare`, `Kernel/Ordering.cpp`), which decides the
+maximal literals and so what the complete selections select:
+
+- Of complementary literals the negative one is the smaller.
+- Predicate levels come first: equality lowest, an interpreted
+  (arithmetic) predicate next, every other predicate above. Vampire's
+  literal comparison mode `lcm` is `--fol-lcm` (`THVM_FOL_LCM`): under
+  `0` (standard, the default) all other predicates share one level,
+  under `1` (predicate) and `2` (reverse) the levels follow the
+  predicate precedence.
+- Two equalities compare by `compareEqualities`
+  (`Kernel/Ordering_Equality.cpp`), blind to their signs.
+- Two predicate literals compare by `comparePredicates`: under LPO by the
+  predicate precedence alone, and argument by argument on one predicate
+  (`Kernel/LPO.cpp`); under KBO by the weight of the arguments, the
+  predicate symbol weighing nothing, then the predicate precedence, then
+  the variable condition (`Kernel/KBO.cpp`). Under `lcm=reverse` a
+  negative literal is below a positive one of the same predicate and the
+  order is reversed among negative ones.
+
+The precedence is the engine's (`--fol-sp`, `--fol-spb`), which numbers
+predicates and functions in one order; only the order within each kind
+matters, and it is Vampire's when the scheme is: `--fol-sp=1` is
+Vampire's default `frequency` (rare symbols greater, ties by first
+occurrence), so a strategy without `sp` runs with `--fol-sp=1`.
+`THVM_FOL_TRACE_GIVEN` prints the precedence first, smallest symbol
+first, predicates and functions apart, as `name/arity:weight`: compare
+it with Vampire's `--show_ordering on`.
+
 `--fol-hyp-goal=0` (`THVM_FOL_HYP_GOAL=0`) reads TPTP `hypothesis` clauses
 as Vampire does, as assumptions: they stay in the set of support but their
 descendants are no goal clauses (`Kernel/Inference.hpp`, `isGoal`).
@@ -92,9 +124,6 @@ behind it, is the list of what trace-level parity still needs:
   of `tgt=ground` on a non-equational goal, unused predicate definition
   removal, and SInE with a depth limit on small inputs (`sd=1`), which
   the engine runs only past 512 clauses.
-- Literal ordering: Vampire compares literals of different predicates by
-  a predicate precedence, so fewer literals are maximal than in the
-  engine, which changes what Spass selection 21 selects.
 - The set-of-support preload order (`sos=on`) and Vampire's clause
   numbers: among clauses of equal key Vampire activates the lower number,
   and it numbers a given clause's conclusions in the order its

@@ -329,6 +329,10 @@ fn CnfState *cnf_init(u32 step_cap) {
     const char *e = getenv("THVM_FOL_VQ");
     if (e != NULL && e[0] != '\0' && e[0] != '0') cnf_set_vq(s, 1u);
   }
+  {
+    const char *e = getenv("THVM_FOL_LCM");
+    if (e != NULL && e[0] != '\0') cnf_set_lcm(s, (u8)atoi(e));
+  }
   if (s->idx_on) {
     s->cact   = (u32 *)calloc(s->cap, sizeof(u32));
     s->cpeq   = (u8 *)calloc(s->cap, 1);
@@ -2557,6 +2561,13 @@ fn void cnf_set_vq(CnfState *s, u8 on) {
     s->vq_on = on;
     s->vq_balance = 0;
     if (on) cnf_set_age_depth(s, 1u);   // the age queue is the derivation-depth heap
+    cnf_elig_invalidate(s);
+  }
+}
+fn void cnf_set_lcm(CnfState *s, u8 mode) {
+  if (s != NULL) {
+    s->lcm = (mode <= 2u) ? mode : 0u;
+    cnf_elig_invalidate(s);
   }
 }
 fn void cnf_set_lrs(CnfState *s, u8 on) { if (s) { s->lrs_on = on; s->lrs_wcap = ~0u; } }
@@ -3035,6 +3046,190 @@ static KboCmp cnf_lit_cmp(const CnfState *s, const FolLit *a, const FolLit *b) {
   return cnf_mset_cmp(s, ma, na, mb, nb);
 }
 
+// Vampire's literal ordering (vq_on), PrecedenceOrdering::compare
+// (Kernel/Ordering.cpp:268-298): complementary literals put the negative
+// one below; then the predicate levels, equality lowest, an interpreted
+// (arithmetic) predicate next and every other predicate above it, all
+// predicates on one level unless lcm orders them by precedence
+// (predLevelsFromOptsAndPrec, Ordering.cpp:841-858); equalities by
+// compareEqualities (Kernel/Ordering_Equality.cpp:22-55), blind to their
+// signs; other literals by comparePredicates, reversed among negative
+// literals under lcm=reverse.  comparePredicates is LPO's precedence on
+// different predicates and its arguments left to right on one
+// (Kernel/LPO.cpp:32-57), and KBO's argument weight, then the predicate
+// precedence, then the variable condition (Kernel/KBO.cpp:47-69,720-760),
+// the predicate symbol itself weighing nothing.
+static u32 cnf_vlit_prec(const CnfState *s, u32 lab) {
+  const u32 *p = NULL;
+  u32        n = 0u;
+  if (s->cnf_lpo != NULL) {
+    p = s->cnf_lpo->precedence;
+    n = s->cnf_lpo->n_labels;
+  } else if (s->cnf_kbo != NULL) {
+    p = s->cnf_kbo->precedence;
+    n = s->cnf_kbo->n_labels;
+  }
+  return (p != NULL && lab < n) ? p[lab] : lab;
+}
+
+static i64 cnf_vlit_level(const CnfState *s, Term atom) {
+  if (fol_atom_is_eq(atom)) {
+    return 0;
+  }
+  i64 base = (s->lcm != 0u) ? 1 + (i64)cnf_vlit_prec(s, term_ext(atom)) : 1;
+  return (fol_arith_on() && fol_arith_pred(atom)) ? base : base + 0x1000;
+}
+
+// Adds coef times the KBO weight of t to *w and its variable occurrences
+// to cnt[] over the variables in vars[].
+static void cnf_vlit_kbo_walk(const KboConfig *k, Term t, int coef, i64 *w,
+                              u32 *vars, i32 *cnt, u32 *nv, u32 depth) {
+  if (term_tag(t) == TAG_FVR) {
+    *w += coef * (i64)k->var_weight;
+    u32 v = term_ext(t), i = 0u;
+    while (i < *nv && vars[i] != v) {
+      i++;
+    }
+    if (i == *nv && *nv < 64u) {
+      vars[(*nv)++] = v;
+      cnt[i] = 0;
+    }
+    if (i < 64u) {
+      cnt[i] += coef;
+    }
+    return;
+  }
+  if (term_tag(t) != TAG_CTR || depth >= CNF_TERM_MAX_DEPTH) {
+    return;
+  }
+  u32 lab = term_ext(t);
+  *w += coef * (i64)((lab < k->n_labels) ? k->weights[lab] : 1u);
+  for (u32 i = 0; i < term_ctr_n(t); i++) {
+    cnf_vlit_kbo_walk(k, term_ctr_at(t, i), coef, w, vars, cnt, nv, depth + 1u);
+  }
+}
+
+static KboCmp cnf_vlit_preds(const CnfState *s, Term x, Term y) {
+  u32 p1 = term_ext(x), p2 = term_ext(y);
+  u8  kbo = s->cnf_lpo == NULL && s->cnf_rpo == NULL && s->cnf_wpo == NULL && s->cnf_kbo != NULL;
+  if (p1 == p2) {
+    if (kbo) {
+      return cnf_compare(s, x, y);
+    }
+    for (u32 i = 0; i < term_ctr_n(x); i++) {
+      KboCmp c = cnf_compare(s, term_ctr_at(x, i), term_ctr_at(y, i));
+      if (c != KBO_EQ) {
+        return c;
+      }
+    }
+    return KBO_EQ;
+  }
+  KboCmp prec = cnf_vlit_prec(s, p1) > cnf_vlit_prec(s, p2) ? KBO_GT : KBO_LT;
+  if (!kbo) {
+    return prec;
+  }
+  u32 vars[64];
+  i32 cnt[64];
+  u32 nv = 0u;
+  i64 w  = 0;
+  for (u32 i = 0; i < term_ctr_n(x); i++) {
+    cnf_vlit_kbo_walk(s->cnf_kbo, term_ctr_at(x, i), 1, &w, vars, cnt, &nv, 1u);
+  }
+  for (u32 i = 0; i < term_ctr_n(y); i++) {
+    cnf_vlit_kbo_walk(s->cnf_kbo, term_ctr_at(y, i), -1, &w, vars, cnt, &nv, 1u);
+  }
+  u8 pos = 0u, neg = 0u;
+  for (u32 i = 0; i < nv; i++) {
+    pos |= (u8)(cnt[i] > 0);
+    neg |= (u8)(cnt[i] < 0);
+  }
+  KboCmp r = (w > 0) ? KBO_GT : (w < 0) ? KBO_LT : prec;
+  if ((r == KBO_LT && pos) || (r == KBO_GT && neg)) {
+    return KBO_UN;
+  }
+  return r;
+}
+
+static KboCmp cnf_vlit_eqs(const CnfState *s, Term x, Term y) {
+  Term s1 = term_ctr_at(x, 0u), s2 = term_ctr_at(x, 1u);
+  Term t1 = term_ctr_at(y, 0u), t2 = term_ctr_at(y, 1u);
+  if (kbo_eq(s1, t1)) {
+    return cnf_compare(s, s2, t2);
+  }
+  if (kbo_eq(s1, t2)) {
+    return cnf_compare(s, s2, t1);
+  }
+  if (kbo_eq(s2, t1)) {
+    return cnf_compare(s, s1, t2);
+  }
+  if (kbo_eq(s2, t2)) {
+    return cnf_compare(s, s1, t1);
+  }
+  KboCmp c11 = cnf_compare(s, s1, t1);
+  if (c11 == KBO_LT) {
+    KboCmp r = cnf_vlit_eqs(s, y, x);
+    return (r == KBO_GT) ? KBO_LT : (r == KBO_LT) ? KBO_GT : r;
+  }
+  KboCmp c22 = cnf_compare(s, s2, t2);
+  if (c11 == KBO_GT) {
+    switch (c22) {
+      case KBO_GT: {
+        return KBO_GT;
+      }
+      case KBO_LT: {
+        KboCmp c12 = cnf_compare(s, s1, t2);
+        return (c12 == KBO_GT || c12 == KBO_LT) ? c12 : KBO_UN;
+      }
+      default: {
+        return (cnf_compare(s, s1, t2) == KBO_GT) ? KBO_GT : KBO_UN;
+      }
+    }
+  }
+  switch (c22) {
+    case KBO_GT: {
+      return (cnf_compare(s, s2, t1) == KBO_GT) ? KBO_GT : KBO_UN;
+    }
+    case KBO_LT: {
+      return (cnf_compare(s, t2, s1) == KBO_GT) ? KBO_LT : KBO_UN;
+    }
+    default: {
+      KboCmp c12 = cnf_compare(s, s1, t2);
+      if (c12 == KBO_GT) {
+        return (cnf_compare(s, s2, t1) == KBO_GT) ? KBO_GT : KBO_UN;
+      }
+      if (c12 == KBO_LT) {
+        return (cnf_compare(s, t1, s2) == KBO_GT) ? KBO_LT : KBO_UN;
+      }
+      return KBO_UN;
+    }
+  }
+}
+
+static KboCmp cnf_vlit_cmp(const CnfState *s, const FolLit *a, const FolLit *b) {
+  Term x = a->atom, y = b->atom;
+  if (term_tag(x) != TAG_CTR || term_tag(y) != TAG_CTR) {
+    return cnf_compare(s, x, y);
+  }
+  if (kbo_eq(x, y)) {
+    return (a->sign == b->sign) ? KBO_EQ : a->sign ? KBO_LT : KBO_GT;
+  }
+  i64 la = cnf_vlit_level(s, x), lb = cnf_vlit_level(s, y);
+  if (la != lb) {
+    return la < lb ? KBO_LT : KBO_GT;
+  }
+  if (la == 0) {
+    return cnf_vlit_eqs(s, x, y);
+  }
+  if (s->lcm == 2u && (a->sign || b->sign)) {
+    if (!(a->sign && b->sign)) {
+      return a->sign ? KBO_LT : KBO_GT;
+    }
+    KboCmp r = cnf_vlit_preds(s, x, y);
+    return (r == KBO_GT) ? KBO_LT : (r == KBO_LT) ? KBO_GT : r;
+  }
+  return cnf_vlit_preds(s, x, y);
+}
+
 // The superposition literal ordering (Bachmair and Ganzinger): a
 // literal is the multiset of its sides, s = t as {s, t} and s != t as
 // {s, s, t, t}; a predicate atom A reads as A = TOP, TOP below every
@@ -3132,7 +3327,7 @@ static u8 cnf_demod_top_ok(const CnfState *s, const FolClause *c, u32 li,
 
 // Ordered-inference gate: literal i of `c` is maximal iff no other
 // literal is strictly greater in the literal ordering (cnf_lit_gt by
-// default, cnf_lit_cmp under sup_on; incomparable counts as
+// default, cnf_lit_cmp under sup_on, cnf_vlit_cmp under vq_on; incomparable counts as
 // not-greater -- the sound over-approximation; ordering stability
 // under substitution makes the pre-unification check a safe
 // restriction).  Without an ordering every literal is maximal, i.e.
@@ -3141,7 +3336,8 @@ static u8 cnf_lit_maximal(const CnfState *s, const FolClause *c, u32 i) {
   if (!cnf_has_ordering(s)) return 1u;
   for (u32 j = 0; j < c->n_lits; j++) {
     if (j == i) continue;
-    u8 gt = s->sup_on ? (cnf_lit_cmp(s, &c->lits[j], &c->lits[i]) == KBO_GT)
+    u8 gt = s->vq_on  ? (cnf_vlit_cmp(s, &c->lits[j], &c->lits[i]) == KBO_GT)
+          : s->sup_on ? (cnf_lit_cmp(s, &c->lits[j], &c->lits[i]) == KBO_GT)
                       : cnf_lit_gt(s, &c->lits[j], &c->lits[i]);
     if (gt) return 0u;
   }

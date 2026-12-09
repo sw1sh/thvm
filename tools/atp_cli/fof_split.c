@@ -2056,6 +2056,53 @@ static int fof_trace_sym_name(u32 lab, char *nm, size_t cap) {
   return 1;
 }
 
+// THVM_FOL_TRACE_GIVEN also prints the precedence the clausal ordering
+// uses, smallest first, predicates and functions apart, as `name/arity`
+// with the KBO weight after a colon: Vampire's --show_ordering lists.
+static void fof_trace_precedence(FolClause **clauses, int count, const u32 *prec,
+                                 const u32 *weights, u32 n_labels) {
+  const char *e = getenv("THVM_FOL_TRACE_GIVEN");
+  if (e == NULL || e[0] == '\0' || e[0] == '0') {
+    return;
+  }
+  FofSymbolStats *stats = (FofSymbolStats *)calloc(n_labels, sizeof(*stats));
+  u8 *pred = (u8 *)calloc(n_labels, 1);
+  u64 *keys = (u64 *)malloc((size_t)n_labels * sizeof(*keys));
+  if (stats != NULL && pred != NULL && keys != NULL) {
+    for (int i = 0; i < count; i++) {
+      for (u32 j = 0; j < clauses[i]->n_lits; j++) {
+        Term atom = clauses[i]->lits[j].atom;
+        fof_census_term(atom, stats, 0u, n_labels);
+        if (term_tag(atom) == TAG_CTR && term_ext(atom) < n_labels) {
+          pred[term_ext(atom)] = 1u;
+        }
+      }
+    }
+    for (u32 kind = 0; kind < 2u; kind++) {
+      u32 k = 0u;
+      for (u32 i = 0; i < n_labels; i++) {
+        if (stats[i].frequency > 0u && pred[i] == (u8)(kind == 0u) && !fol_label_is_eq(i)) {
+          keys[k++] = ((u64)prec[i] << 32) | i;
+        }
+      }
+      qsort(keys, k, sizeof(*keys), fof_u64_cmp);
+      fputs(kind == 0u ? "[TG] predicates:" : "[TG] functions:", stderr);
+      for (u32 r = 0; r < k; r++) {
+        u32 lab = (u32)(keys[r] & 0xFFFFFFFFu);
+        char nm[256];
+        if (!fof_trace_sym_name(lab, nm, sizeof nm)) {
+          snprintf(nm, sizeof nm, "s%u", lab);
+        }
+        fprintf(stderr, " %s/%u:%u", nm, stats[lab].arity, weights[lab]);
+      }
+      fputc('\n', stderr);
+    }
+  }
+  free(stats);
+  free(pred);
+  free(keys);
+}
+
 static void fof_pp_cfg_env(FofPpCfg *c) {
   *c = FOF_PREPASS;
   c->select = (int)fof_env_long("THVM_FOL_SELECT", c->select);
@@ -2504,6 +2551,7 @@ static int fof_clausal_prepass_once(FolClause **cls, const u8 *ccnj, int ncl,
     if (cfg->lpo) {
       cnf_set_lpo(s, &lpo);
     }
+    fof_trace_precedence(cls, ncl, kbo_p, kbo_w, n_labels);
   }
   // Persist the KBO per-term weight/hash memo across the whole pre-pass
   // instead of the "safe default" of invalidating it on every single

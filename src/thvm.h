@@ -3181,6 +3181,11 @@ typedef struct {
   // clause keeping its premise's age.
   u8          vq_on;
   i32         vq_balance;
+  // Vampire's literal comparison mode under vq_on (cnf_set_lcm /
+  // THVM_FOL_LCM, Vampire's lcm): 0 standard (every predicate on one
+  // level), 1 predicate (levels by precedence), 2 reverse (and negative
+  // literals below positive ones).
+  u8          lcm;
   u8          goal_next;     // the next traced add is conjecture-related (cnf_store_new)
   // Active unit positive equalities (the demod rule list): ids append
   // when such a clause moves to active; slots NULLed by backward
@@ -3446,6 +3451,7 @@ fn void      cnf_set_fd(CnfState *s, u8 mode);
 fn void      cnf_set_bd(CnfState *s, u8 mode);
 fn void      cnf_set_fgj(CnfState *s, u8 on);
 fn void      cnf_set_vq(CnfState *s, u8 on);
+fn void      cnf_set_lcm(CnfState *s, u8 mode);
 fn u32       cnf_der_inputs(CnfState *s);
 // Age:weight ratio of given-clause selection: `age` oldest-first picks
 // then `wt` lightest-first picks, repeating.  0:0 restores age_ratio.

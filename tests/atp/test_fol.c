@@ -3345,6 +3345,74 @@ int main(void) {
     cnf_free(s);
   }
 
+  TEST_BEGIN("fol/vq-literal-ordering");
+  {
+    // Vampire's literal ordering under --fol-vq (Kernel/Ordering.cpp,
+    // PrecedenceOrdering::compare).  Precedence a < b < P < Q < f.
+    static const u32 VW[16] = {1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1};
+    static const u32 VP[16] = {0,5,6,4,0,0,0,0,0,0, 1,2,7,3,0,0};
+    KboConfig vkbo = { .weights = VW, .precedence = VP, .n_labels = 16, .var_weight = 1u };
+    LpoConfig vlpo = { .precedence = VP, .n_labels = 16, .total = 1u };
+    CnfState *s = cnf_init(64);
+    cnf_set_kbo(s, &vkbo);
+    cnf_set_lpo(s, &vlpo);
+    cnf_set_sup(s, 1u);
+    // LPO puts Q(a) above P(f(f(a))) by the predicate precedence alone,
+    // where LPO on the atoms has P(f(f(a))) above Q(a) (f > Q).
+    FolLit qa   = { .atom = pred1(P_Q, k(L_a)), .sign = 0 };
+    FolLit npff = { .atom = pred1(P_P, pred1(L_f, pred1(L_f, k(L_a)))), .sign = 1 };
+    FolLit pa   = { .atom = pred1(P_P, k(L_a)), .sign = 0 };
+    FolLit npa  = { .atom = pred1(P_P, k(L_a)), .sign = 1 };
+    FolClause *c = fol_clause_new(3);
+    c->lits[0] = qa;
+    c->lits[1] = npff;
+    c->lits[2] = pa;
+    i32 id = cnf_add_clause(s, c);
+    CHECK(id >= 0);
+    cnf_set_select(s, CNF_SELECT_SPASS_21);
+    cnf_elig_ensure(s, (u32)id);
+    CHECK_EQ(s->cmaxlits[id], 2ull);
+    cnf_set_vq(s, 1u);
+    cnf_elig_ensure(s, (u32)id);
+    CHECK_EQ(s->cmaxlits[id], 1ull);
+    CHECK_EQ(s->csel[id], ~0u);
+    // The negative one of complementary literals is the smaller.
+    CHECK_EQ(cnf_vlit_cmp(s, &npa, &pa), KBO_LT);
+    CHECK_EQ(cnf_vlit_cmp(s, &pa, &npa), KBO_GT);
+    // Equalities compare blind to their signs: f(a) = a above
+    // f(a) != d since a > d, where the doubled negative literal is the
+    // greater multiset.
+    FolLit e1 = { .atom = pred2(0u, pred1(L_f, k(L_a)), k(L_a)), .sign = 0 };
+    FolLit e2 = { .atom = pred2(0u, pred1(L_f, k(L_a)), k(L_d)), .sign = 1 };
+    CHECK_EQ(cnf_vlit_cmp(s, &e1, &e2), KBO_GT);
+    CHECK_EQ(cnf_lit_cmp(s, &e1, &e2), KBO_LT);
+    // An equality is below every predicate literal.
+    CHECK_EQ(cnf_vlit_cmp(s, &e1, &pa), KBO_LT);
+    // KBO: the argument weight first (P(f(f(a))) above Q(a)), the
+    // precedence on equal weights (Q(a) above P(b)), and the variable
+    // condition (P(f(X)) and Q(Y) incomparable).
+    cnf_set_lpo(s, NULL);
+    FolLit pb  = { .atom = pred1(P_P, k(L_b)), .sign = 0 };
+    FolLit pfx = { .atom = pred1(P_P, pred1(L_f, v(0))), .sign = 0 };
+    FolLit qy  = { .atom = pred1(P_Q, v(1)), .sign = 0 };
+    CHECK_EQ(cnf_vlit_cmp(s, &npff, &qa), KBO_GT);
+    CHECK_EQ(cnf_vlit_cmp(s, &qa, &pb), KBO_GT);
+    CHECK_EQ(cnf_vlit_cmp(s, &pfx, &qy), KBO_UN);
+    // lcm=predicate: predicates by precedence before anything else;
+    // lcm=reverse as well, and within one predicate a negative literal
+    // below a positive one and the order reversed among negative ones.
+    cnf_set_lcm(s, 1u);
+    CHECK_EQ(cnf_vlit_cmp(s, &npff, &qa), KBO_LT);
+    cnf_set_lcm(s, 2u);
+    FolLit nqa  = { .atom = pred1(P_Q, k(L_a)), .sign = 1 };
+    FolLit qb   = { .atom = pred1(P_Q, k(L_b)), .sign = 0 };
+    FolLit nqfa = { .atom = pred1(P_Q, pred1(L_f, k(L_a))), .sign = 1 };
+    CHECK_EQ(cnf_vlit_cmp(s, &nqa, &pb), KBO_GT);
+    CHECK_EQ(cnf_vlit_cmp(s, &nqa, &qb), KBO_LT);
+    CHECK_EQ(cnf_vlit_cmp(s, &nqa, &nqfa), KBO_GT);
+    cnf_free(s);
+  }
+
   TEST_BEGIN("fol/vq-passive-keys-and-first-pick");
   {
     // Vampire's queue keys: weight without the per-literal +1, times 10 for
