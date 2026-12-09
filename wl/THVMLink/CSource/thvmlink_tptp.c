@@ -264,6 +264,10 @@ static int tptp_run_cfg(FolClause **clauses, const u8 *goals, int count,
   jmp_buf lane_jb;
   g_tp_giveup_trap = thvm_heap_exhaust_jmp = &lane_jb;
   thvm_heap_exhausted = 0;
+  // One LPO comparison of large terms can outlast the lane (ueq-lpo-arity ran 25 s on a 1 s
+  // wall on LAT080-1), and the saturation loop polls only between comparisons: the comparator
+  // stops at the lane's end too.
+  thvm_atp_arm_lpo_wall(lane_end - now);
   int result = 0;
   if (setjmp(lane_jb) == 0) {
     result = fof_clausal_prepass(clauses, goals, count, &cfg);
@@ -271,6 +275,7 @@ static int tptp_run_cfg(FolClause **clauses, const u8 *goals, int count,
     g_cli_prepass_proof = NULL;
     result = 0;
   }
+  thvm_atp_arm_lpo_wall(0.0);
   thvm_heap_exhausted = 0;
   g_embedded_oom = 0;
   g_tp_giveup_trap = saved_giveup;

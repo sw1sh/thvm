@@ -11,7 +11,8 @@
 #     instead of stopping at an allocation budget.
 # And a lane stops at its wall: twee-raw on LAT086-1 spends seconds of one
 # step treating the critical pairs of large overlaps, and ran 4 s past a
-# 2 s wall when only the step polled the deadline.
+# 2 s wall when only the step polled the deadline; the clausal ueq-lpo-arity
+# on LAT080-1 ran 25 s on a 1 s wall inside LPO comparisons of large terms.
 #
 # Usage: tests/atp/atp_inproc_lanes.sh [bin/tptp_inproc [bin/FindProof]]
 #   WALL (default 30) is each proof case's --wall.  Run from a built tree
@@ -59,6 +60,18 @@ if awk -v t="${secs:-99}" 'BEGIN { exit !(t < 3.0) }'; then
   echo "  ok: twee-raw LAT086-1 stops at its 2 s wall (${secs} s)"
 else
   echo "  FAIL: twee-raw LAT086-1 ran ${secs:-?} s on a 2 s wall"
+  fail=1
+fi
+
+# The whole process, in whole seconds (SECONDS), so a stop at the wall reads
+# 1 or 2.
+start=$SECONDS
+"$INPROC" --ueq-lane=ueq-lpo-arity --wall=1 "$DATA/LAT080-1.p" > /dev/null 2>&1
+secs=$((SECONDS - start))
+if [ "$secs" -le 3 ]; then
+  echo "  ok: ueq-lpo-arity LAT080-1 stops at its 1 s wall (${secs} s)"
+else
+  echo "  FAIL: ueq-lpo-arity LAT080-1 ran ${secs} s on a 1 s wall"
   fail=1
 fi
 exit $fail

@@ -664,6 +664,9 @@ static const char *tptp_ueq_run_lane(int pure_ueq, FolClause **clauses,
           thvm_heap_exhausted || g_tptp_completion.exhausted ? "ResourceOut" : "GaveUp";
   }
   tptp_completion_reset();
+  // An LPO lane armed the comparator's wall (thvm_atp_arm_lpo_wall); left armed, its passed
+  // deadline would cut short every LPO comparison of the steps after it.
+  thvm_atp_arm_lpo_wall(0.0);
   if (lane_gc) {
     gc_embedded_lane_end(&gc_lane);
   }
