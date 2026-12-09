@@ -7,7 +7,8 @@
 // constants are fixed in a sort of their own; a monotone input's sizes
 // passed by unsolved (the test hook g_fmb_pass) are revisited after the
 // largest size is built, those below the model refuted; a non-monotone
-// input passes none; a theorem is never claimed;
+// input passes none; a nest of 36 quantifiers is checked at size 2; a
+// theorem is never claimed;
 // a model the check rejects (the test hook g_fmb_corrupt negates the found
 // predicate tables) is not printed; arithmetic (TFA), polymorphic (TF1)
 // and higher-order (TH0) input is never claimed; THVM_ATP_FMB=0 makes the
@@ -163,6 +164,12 @@ int main(void) {
   check(strcmp(st, "Satisfiable") == 0 && has("'fmb_$i_5'") && !has("'fmb_$i_6'"), "pass_refuted_below",
         "the sizes passed by below the model refuted on revisit");
   printf("  five_distinct.p, every size passed by: %s\n", st);
+
+  snprintf(path, sizeof path, "%sdeep_nest.p", d);
+  run(path, 1, NULL, 0, st, sizeof st);
+  check(strcmp(st, "Satisfiable") == 0 && has("'fmb_$i_2'"), "deep_nest",
+        "a nest of 36 quantifiers checked once per binding of its free variables");
+  printf("  deep_nest.p: %s\n", st);
 
   snprintf(path, sizeof path, "%sexact_five.p", d);
   run(path, 1, NULL, 0, st, sizeof st);

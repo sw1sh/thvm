@@ -1630,7 +1630,23 @@ typedef struct {
   u32  parts, np;
   Term body;
   u8   split;   // 0: no part structure (body evaluated whole)
+  u32  fids, nf;  // variables free in f, in g_fmb_fids; nf FMB_MEMO_OFF: not memoized
 } FmbBlock;
+
+// A block's truth depends only on its free variables: fmb_eval_block keeps
+// it per binding of them, so a nest of quantifiers each over the last one's
+// variable (a modal translation, LCL669+1.010) takes linear work, not n to
+// the depth.  Keys pack each value in 6 bits (FMB_MAX_N is 64).
+#define FMB_MEMO_FREE 10u
+#define FMB_MEMO_OFF  0xFFFFFFFFu
+#define FMB_MEMO_MAX  (1u << 20)
+
+typedef struct {
+  u64 key;
+  u32 blk;      // block index + 1
+  u32 gen;      // g_fmb_memo_gen when written: older entries are empty
+  u32 val;
+} FmbMemo;
 
 static FmbPart  *g_fmb_parts = NULL;
 static u32       g_fmb_nparts = 0u, g_fmb_parts_cap = 0u;
@@ -1640,12 +1656,69 @@ static FmbBlock *g_fmb_blocks = NULL;
 static u32       g_fmb_nblocks = 0u, g_fmb_blocks_cap = 0u;
 static u32      *g_fmb_bhash = NULL;   // block index + 1 by Term
 static u32       g_fmb_bhash_cap = 0u;
+static u32      *g_fmb_fids = NULL;
+static u32       g_fmb_nfids = 0u, g_fmb_fids_cap = 0u;
+static FmbMemo  *g_fmb_memo = NULL;    // open addressing, FMB_MEMO_MAX slots
+static u32       g_fmb_nmemo = 0u, g_fmb_memo_gen = 1u;
 
 static void fmb_blocks_reset(void) {
-  g_fmb_nparts = g_fmb_nbids = g_fmb_nblocks = 0u;
+  g_fmb_nparts = g_fmb_nbids = g_fmb_nblocks = g_fmb_nfids = 0u;
   if (g_fmb_bhash != NULL) {
     memset(g_fmb_bhash, 0, g_fmb_bhash_cap * sizeof(u32));
   }
+  if (g_fmb_nmemo > 0u && ++g_fmb_memo_gen == 0u) {
+    memset(g_fmb_memo, 0, (size_t)FMB_MEMO_MAX * sizeof(FmbMemo));
+    g_fmb_memo_gen = 1u;
+  }
+  g_fmb_nmemo = 0u;
+}
+
+// The variables free in t beyond the bound ones, appended to g_fmb_fids
+// once each; 0 when there are more than FMB_MEMO_FREE, the walk is too
+// deep, or memory runs out.
+static int fmb_free_ids(Term t, u32 *bound, u32 nb, u32 from, u32 depth) {
+  if (depth > 200u || nb >= 256u) {
+    return 0;
+  }
+  if (term_tag(t) == TAG_FVR) {
+    u32 id = term_ext(t);
+    for (u32 i = 0; i < nb; i++) {
+      if (bound[i] == id) {
+        return 1;
+      }
+    }
+    for (u32 i = from; i < g_fmb_nfids; i++) {
+      if (g_fmb_fids[i] == id) {
+        return 1;
+      }
+    }
+    if (g_fmb_nfids - from >= FMB_MEMO_FREE ||
+        !cdcl_grow((void **)&g_fmb_fids, &g_fmb_fids_cap, (u64)g_fmb_nfids + 1u, sizeof(u32))) {
+      return 0;
+    }
+    g_fmb_fids[g_fmb_nfids++] = id;
+    return 1;
+  }
+  if (term_tag(t) != TAG_CTR) {
+    return 0;
+  }
+  u32 lab = term_ext(t);
+  u32 nk = term_ctr_n(t);
+  u32 first = 0u;
+  if ((lab == FOL_LAB_ALL || lab == FOL_LAB_EX) && nk == 2u) {
+    Term v = term_ctr_at(t, 0u);
+    if (term_tag(v) != TAG_FVR) {
+      return 0;
+    }
+    bound[nb++] = term_ext(v);
+    first = 1u;
+  }
+  for (u32 i = first; i < nk; i++) {
+    if (!fmb_free_ids(term_ctr_at(t, i), bound, nb, from, depth + 1u)) {
+      return 0;
+    }
+  }
+  return 1;
 }
 
 // 1 + the index of the last block variable occurring free in t (formula
@@ -1787,6 +1860,12 @@ static const FmbBlock *fmb_block_of(Term f) {
   }
   b.body = g;
   g_fmb_nbids += b.k;
+  u32 bound[256];
+  b.fids = g_fmb_nfids;
+  b.nf = fmb_free_ids(f, bound, 0u, b.fids, 0u) ? g_fmb_nfids - b.fids : FMB_MEMO_OFF;
+  if (b.nf == FMB_MEMO_OFF) {
+    g_fmb_nfids = b.fids;
+  }
   b.parts = g_fmb_nparts;
   if (!fmb_collect_parts(g, lab == FOL_LAB_EX, 0, 0u)) {
     return NULL;
@@ -1823,11 +1902,53 @@ static int fmb_eval_parts(u32 from, u32 to, int exists, u32 n, double *work, u32
   return exists ? 1 : 0;
 }
 
+static int fmb_eval_block_bound(const FmbBlock *bp, Term f, u32 n, double *work, u32 depth);
+
 static int fmb_eval_block(Term f, u32 n, double *work, u32 depth) {
   const FmbBlock *bp = fmb_block_of(f);
   if (bp == NULL) {
     return -1;
   }
+  u32 blk = (u32)(bp - g_fmb_blocks) + 1u;
+  int memo = bp->nf != FMB_MEMO_OFF;
+  u64 key = 0u;
+  for (u32 i = 0; memo && i < bp->nf; i++) {
+    u32 id = g_fmb_fids[bp->fids + i];
+    i32 v = (id < g_fmb_env_cap) ? g_fmb_env[id] : -1;
+    if (v < 0) {
+      memo = 0;
+    } else {
+      key = (key << 6) | (u64)v;
+    }
+  }
+  if (memo && g_fmb_memo == NULL) {
+    g_fmb_memo = (FmbMemo *)calloc(FMB_MEMO_MAX, sizeof(FmbMemo));
+    memo = g_fmb_memo != NULL;
+  }
+  u32 sl = 0u;
+  if (memo) {
+    sl = (u32)(((key ^ ((u64)blk << 40)) * 0x9E3779B97F4A7C15ull) >> 42) & (FMB_MEMO_MAX - 1u);
+    while (g_fmb_memo[sl].gen == g_fmb_memo_gen) {
+      if (g_fmb_memo[sl].blk == blk && g_fmb_memo[sl].key == key) {
+        return (int)g_fmb_memo[sl].val;
+      }
+      sl = (sl + 1u) & (FMB_MEMO_MAX - 1u);
+    }
+  }
+  int r = fmb_eval_block_bound(bp, f, n, work, depth);
+  // The slot may be taken by now (inner blocks); a quarter of the table
+  // stays empty so probing ends.
+  if (memo && r >= 0 && g_fmb_nmemo < FMB_MEMO_MAX / 4u * 3u) {
+    while (g_fmb_memo[sl].gen == g_fmb_memo_gen) {
+      sl = (sl + 1u) & (FMB_MEMO_MAX - 1u);
+    }
+    g_fmb_memo[sl] = (FmbMemo){ key, blk, g_fmb_memo_gen, (u32)r };
+    g_fmb_nmemo++;
+  }
+  return r;
+}
+
+static int fmb_eval_block_bound(const FmbBlock *bp, Term f, u32 n, double *work, u32 depth) {
   FmbBlock b = *bp;   // the arrays may move while inner blocks are built
   int exists = (term_ext(f) == FOL_LAB_EX);
   u32 lo[FMB_BLOCK_VARS + 2u];   // parts of level i: [lo[i], lo[i + 1])

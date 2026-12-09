@@ -200,9 +200,14 @@ make the claim of a false one. The evaluator searches a block of like
 quantifiers over a conjunction (`?`) or a disjunction (`!`) by backtracking,
 each part tested as soon as the block variables it mentions are bound, so a
 conjecture binding 12 variables over 40 conjuncts costs a few hundred
-bindings instead of `6^12`; formulas past 4000 levels take an explicit-stack
-evaluator, and a record that needs more than 400 million evaluation steps is
-not read, which refuses the claim.
+bindings instead of `6^12`. A block's truth depends only on the values of
+its free variables, so the evaluator keeps it per binding of them (up to
+ten free variables, a million entries per model): a nest of quantifiers
+each over the last one's variable, the shape of a modal translation, costs
+work linear in its depth instead of the domain size to the depth. Formulas
+past 4000 levels take an explicit-stack evaluator, and a record that needs
+more than 400 million evaluation steps is not read, which refuses the
+claim.
 
 The claim keeps every refusal of the one-element claim (`fof_one_elt_claim`,
 [casc_strategy.md](casc_strategy.md) section 3.2): numbers and distinct
