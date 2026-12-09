@@ -24,8 +24,16 @@ typedef struct {
   // Otherwise zero -- distinguish "no GPU samples" from "0 us".
   u64           gpu_us;
   u64           gpu_samples;    // # of GPU-time samples folded in
+  // With THVM_KERNEL_PROFILE: the fastest fire, the floor at it
+  // (cg_kernel_floor_us), and the largest floor over (time + 1 us) of any
+  // fire, above 1 only if a machine figure under the floor is wrong.
+  u64           min_us;
+  double        floor_us;
+  double        worst;
 } KProfileSlot;
 static KProfileSlot K_PROFILE[KPROFILE_CAP];
+#define CG_PROFILE_SNAP 9
+_Static_assert(sizeof(KProfileSlot) <= CG_PROFILE_SNAP * sizeof(u64), "the snapshot holds a slot");
 
 fn void cg_profile_reset(void) {
   memset(K_PROFILE, 0, sizeof(K_PROFILE));
@@ -870,6 +878,15 @@ void cg_profile_record(u32 kid, KDispatchKind kind, u64 elapsed_us) {
   s->kind            = kind;
   s->dispatch_count += 1;
   s->total_us       += elapsed_us;
+  if (cg_profile_kernel_enabled()) {
+    double floor = cg_kernel_floor_us(&KERNELS[kid], NULL);
+    double ratio = floor / ((double)elapsed_us + 1.0);
+    s->worst = ratio > s->worst ? ratio : s->worst;
+    if (s->dispatch_count == 1 || elapsed_us < s->min_us) {
+      s->min_us   = elapsed_us;
+      s->floor_us = floor;
+    }
+  }
 }
 
 u32 cg_kernel_dispatch_kind(u32 kid) {
@@ -885,27 +902,17 @@ u32 cg_kernel_dispatch_kind(u32 kid) {
 // benched tile variant takes a different dispatch route than the captured
 // baseline, the search would leave `kind` wrong and the warm replay's
 // batching would diverge from the capture's.  Snapshot before the search,
-// restore after, so the search is profile-state-neutral.  Opaque u64[4]
-// blob (KProfileSlot is 5 u64-sized fields) so the caller needs no struct.
-void cg_profile_snapshot(u32 kid, u64 out[6]) {
-  for (u32 i = 0; i < 6; i++) out[i] = 0;
+// restore after, so the search is profile-state-neutral.  An opaque blob of
+// CG_PROFILE_SNAP u64s, so the caller needs no struct.
+void cg_profile_snapshot(u32 kid, u64 out[CG_PROFILE_SNAP]) {
+  memset(out, 0, CG_PROFILE_SNAP * sizeof(u64));
   if (kid == 0 || kid >= KPROFILE_CAP) return;
-  KProfileSlot const *s = &K_PROFILE[kid];
-  out[0] = (u64)s->kind;
-  out[1] = s->dispatch_count;
-  out[2] = s->total_us;
-  out[3] = s->gpu_us;
-  out[4] = s->gpu_samples;
+  memcpy(out, &K_PROFILE[kid], sizeof(KProfileSlot));
 }
 
-void cg_profile_restore(u32 kid, u64 const in[6]) {
+void cg_profile_restore(u32 kid, u64 const in[CG_PROFILE_SNAP]) {
   if (kid == 0 || kid >= KPROFILE_CAP) return;
-  KProfileSlot *s = &K_PROFILE[kid];
-  s->kind           = (KDispatchKind)in[0];
-  s->dispatch_count = in[1];
-  s->total_us       = in[2];
-  s->gpu_us         = in[3];
-  s->gpu_samples    = in[4];
+  memcpy(&K_PROFILE[kid], in, sizeof(KProfileSlot));
 }
 
 fn u64 cg_kernel_dispatch_count(u32 kid) {
@@ -926,6 +933,10 @@ void cg_profile_record_gpu(u32 kid, u64 gpu_us) {
   KProfileSlot *s = &K_PROFILE[kid];
   s->gpu_us      += gpu_us;
   s->gpu_samples += 1;
+  if (cg_profile_kernel_enabled()) {
+    double ratio = cg_kernel_floor_us(&KERNELS[kid], NULL) / ((double)gpu_us + 1.0);
+    s->worst = ratio > s->worst ? ratio : s->worst;
+  }
 }
 
 fn u64 cg_kernel_gpu_us(u32 kid) {
@@ -991,7 +1002,7 @@ void cg_profile_dump(FILE *fp, u32 top_n) {
   }
   fprintf(fp, "\n[thvm prof] %u kernels with samples, total_wall=%llu us\n",
           nkids, (unsigned long long)total_all);
-  fprintf(fp, "[thvm prof]  kid    fires       total_us       avg_us  pct       gpu_us   avg_gpu  route       flops/fire  shape\n");
+  fprintf(fp, "[thvm prof]  kid    fires       total_us       avg_us  pct       gpu_us   avg_gpu  route       flops/fire     min_us   floor_us  floor%%  shape\n");
   for (u32 i = 0; i < top_n; i++) {
     u32 kid = kids[i];
     KProfileSlot const *s = &K_PROFILE[kid];
@@ -1008,7 +1019,10 @@ void cg_profile_dump(FILE *fp, u32 top_n) {
     }
     snprintf(shape_buf + n, (int)sizeof(shape_buf) - n, "]");
     u64 flops = cg_kernel_flops(ke);
-    fprintf(fp, "[thvm prof] %4u %8llu %14llu %12llu %4.1f%% %12llu %9llu %-10s %11llu  %s\n",
+    // floor% is the floor over the fastest fire; a '!' marks a fire faster
+    // than its floor allows.
+    double eff = 100.0 * s->floor_us / ((double)s->min_us + 1.0);
+    fprintf(fp, "[thvm prof] %4u %8llu %14llu %12llu %4.1f%% %12llu %9llu %-10s %11llu %10llu %10.2f %6.1f%s %s\n",
             kid,
             (unsigned long long)s->dispatch_count,
             (unsigned long long)s->total_us,
@@ -1018,6 +1032,10 @@ void cg_profile_dump(FILE *fp, u32 top_n) {
             (unsigned long long)avg_gpu,
             kdispatch_tag(s->kind),
             (unsigned long long)flops,
+            (unsigned long long)s->min_us,
+            s->floor_us,
+            eff,
+            s->worst > 1.0 ? "!" : " ",
             shape_buf);
   }
   fflush(fp);

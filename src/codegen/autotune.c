@@ -1348,7 +1348,7 @@ static int kautotune_bench_and_store(u32 kid, KernelEntry *ke,
   // decision reads it).  The PSO cache is rekeyed by a GC-invariant DAG
   // content hash (metal _.m), so the search's hash-cons GC no longer collides
   // the captured kernels' cached PSOs.
-  u64 prof_snap[6];
+  u64 prof_snap[CG_PROFILE_SNAP];
   cg_profile_snapshot(kid, prof_snap);
   int iso_setup = kautotune_iso_begin(kid);
   if (!iso_setup) {
