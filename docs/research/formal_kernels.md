@@ -190,7 +190,12 @@ Each stage stands on its own and is useful before the next starts.
    never increases under a rewrite; I/O lower bounds for a function
    (pebbling arguments for matmul and attention, entropy of a fixed encoding
    for weights). Check the closed forms against `Estimates` and
-   `src/codegen/profile.c` numerically.
+   `src/codegen/profile.c` numerically. Done for index expressions
+   ([cost_semantics.md](cost_semantics.md)): the writer with
+   noninterference, the cost of every index rule, locality (the
+   compulsory-traffic floor), and thvm's estimate as a closed form in the
+   loop extents, which the check against tinygrad corrected twice; whole
+   kernels and fast-memory bounds are next.
 5. **Machine axioms and time bounds.** A record of hypotheses per device:
    bandwidth per memory level, peak rate per data type and unit, number of
    streaming multiprocessors, registers and shared memory per multiprocessor,
