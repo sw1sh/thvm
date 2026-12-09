@@ -52,6 +52,7 @@ fn void kernel_free_arrays(KernelEntry *ke) {
   free(ke->input_chain_composed); ke->input_chain_composed = NULL;
   free(ke->custom_program); ke->custom_program = NULL;
   free(ke->custom_name);    ke->custom_name    = NULL;
+  free(ke->est_form);       ke->est_form       = NULL;
   ke->n_inputs   = 0;
   ke->inputs_cap = 0;
   // A GC-stripped kernel can still be reached through a stale

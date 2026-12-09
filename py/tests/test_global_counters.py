@@ -21,9 +21,8 @@ class TestGlobalCounters(unittest.TestCase):
         GlobalCounters.reset()
         (a + b).realize()
         self.assertEqual(GlobalCounters.kernel_count, 1)
-        # One add per element, and the index arithmetic, which tinygrad counts too.
-        self.assertGreaterEqual(GlobalCounters.global_ops, n)
-        self.assertLessEqual(GlobalCounters.global_ops, 3 * n)
+        # One add per element: tinygrad leaves address arithmetic out (ignore_indexing).
+        self.assertEqual(GlobalCounters.global_ops, n)
         self.assertEqual(GlobalCounters.global_mem, 3 * n * 4)
         GlobalCounters.reset()
         self.assertEqual((GlobalCounters.kernel_count, GlobalCounters.global_ops, GlobalCounters.global_mem), (0, 0, 0))

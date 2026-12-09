@@ -1021,11 +1021,12 @@ typedef struct KernelEntry {
   // per-input arrays above (kernel_inputs_reserve) and freed by
   // kernel_free_arrays.
   KernelUopLift cached_lift;
-  // One run's ops and bytes (cg_kernel_estimates), taken from est_root, a
-  // past store_root compared only: a moved or new root takes them again.
-  Term      est_root;
-  u64       est_ops;
-  u64       est_mem;
+  // The ops and bytes of a run as a closed form in the loop extents
+  // (cg_kernel_estimates), built from est_root, a past store_root compared
+  // only: a moved or new root builds it again.  Owned: kernel_free_arrays
+  // frees it.
+  Term              est_root;
+  struct CgEstForm *est_form;
 
   // Snapshot of cached_lift.store_root at materialize time, before any
   // kernel_apply_opt DAG mutations.  axes_reset_to_default restores

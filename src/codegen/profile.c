@@ -34,35 +34,90 @@ fn void cg_profile_reset(void) {
 // tinygrad's Estimates.from_uops (renderer/__init__.py:26-61) over a lifted
 // DAG, where a node runs once per value of the RANGE axes it reads, its free
 // axes (a REDUCE binds its own): an ALU node charges the product of their
-// extents in ops and a REDUCE one combine per iteration of its source, and a
+// extents in ops, unless an address reads it (tinygrad estimates kernels
+// with ignore_indexing, codegen/__init__.py:437, at the pinned commit), and
+// a REDUCE one combine per iteration of its source, and a
 // buffer's loads, and apart its stores, charge the bytes their addresses
-// span, capped at the buffer's size.  Free axes are a bitmask over the first
-// 64 axes met; a node past them charges as if it ran once.
+// span, capped at the buffer's size (at the bounds of its symbolic dims, as
+// tinygrad's max_numel).  Free axes are a bitmask over the first 64 axes met;
+// a node past them charges as if it ran once.
+//
+// The walk keeps the charges as a closed form in the axes' extents, as
+// tinygrad's Estimates are symbolic: ops is a sum of terms coef * the product
+// of the term's axes' extents, and a buffer's bytes the sum of its terms,
+// capped.  A kvar extent takes its bound value each time the form is
+// evaluated, so a symbolic kernel counts the extents it runs.
+#define CG_EST_OPS UINT32_MAX
 typedef struct {
-  u64  *memo_loc;
-  u64  *memo_axes;
-  u32   memo_cap, memo_n;
-  u32   axis_id[64];
-  u64   axis_ext[64];
-  u32   n_axes;
-  Term  buf[64];
-  u8    buf_store[64];
-  u64   buf_bytes[64], buf_acc[64];
-  u32   n_bufs;
-  u64   ops;
+  u64 axes;
+  u64 coef;
+  u32 buf;   // CG_EST_OPS, or the buffer whose bytes the term charges
+} CgEstTerm;
+
+struct CgEstForm {
+  u32       n_axes, n_bufs, n_terms;
+  u8        symbolic;
+  u64       ops, mem;       // the value, when no extent is a kvar
+  u32       axis_ext[64];   // packed: KVAR_FLAG marks a kvar
+  u64       buf_bytes[64];
+  CgEstTerm terms[];
+};
+typedef struct CgEstForm CgEstForm;
+
+// A node met: its free axes, and the axes of the ops it charges unless it
+// computes an address (tinygrad's ignore_indexing, codegen/__init__.py:437).
+typedef struct {
+  u64 loc;      // term_val + 1; 0 is an empty slot
+  u64 axes;
+  u64 charge;
+  u8  charged;
+  u8  address;
+} CgEstNode;
+
+typedef struct {
+  CgEstNode *memo;
+  u32        memo_cap, memo_n;
+  Term      *addrs;
+  u32        n_addrs, addrs_cap;
+  u32        axis_id[64];
+  u32        axis_ext[64];
+  u32        n_axes;
+  Term       buf[64];
+  u8         buf_store[64];
+  u64        buf_bytes[64];
+  u32        n_bufs;
+  CgEstTerm *terms;
+  u32        n_terms, terms_cap;
 } CgEst;
 
-static u64 cg_est_prod(CgEst const *e, u64 axes) {
-  u64 p = 1;
-  for (u32 i = 0; i < e->n_axes; i++) {
-    if ((axes >> i) & 1) {
-      p = e->axis_ext[i] != 0 && p > UINT64_MAX / e->axis_ext[i] ? UINT64_MAX : p * e->axis_ext[i];
-    }
-  }
-  return p;
+static u64 cg_est_mul(u64 a, u64 b) {
+  return b != 0 && a > UINT64_MAX / b ? UINT64_MAX : a * b;
 }
 
-static u64 cg_est_axis(CgEst *e, u32 id, u64 ext) {
+static u64 cg_est_add(u64 a, u64 b) {
+  return a > UINT64_MAX - b ? UINT64_MAX : a + b;
+}
+
+static void cg_est_term(CgEst *e, u64 axes, u64 coef, u32 buf) {
+  for (u32 i = 0; i < e->n_terms; i++) {
+    if (e->terms[i].axes == axes && e->terms[i].buf == buf) {
+      e->terms[i].coef = cg_est_add(e->terms[i].coef, coef);
+      return;
+    }
+  }
+  if (e->n_terms == e->terms_cap) {
+    u32 cap = e->terms_cap ? 2 * e->terms_cap : 16;
+    CgEstTerm *t = (CgEstTerm *)realloc(e->terms, cap * sizeof *t);
+    if (t == NULL) {
+      return;
+    }
+    e->terms = t;
+    e->terms_cap = cap;
+  }
+  e->terms[e->n_terms++] = (CgEstTerm){axes, coef, buf};
+}
+
+static u64 cg_est_axis(CgEst *e, u32 id, u32 ext) {
   for (u32 i = 0; i < e->n_axes; i++) {
     if (e->axis_id[i] == id) {
       return 1ull << i;
@@ -91,16 +146,38 @@ static void cg_est_access(CgEst *e, Term buf, u64 axes, u8 store) {
     }
     u64 numel = 1;
     for (u32 d = 0; d < uop_buffer_ndim(buf); d++) {
-      numel *= uop_buffer_dim(buf, d);
+      numel = cg_est_mul(numel, kvar_extent_static(uop_buffer_dim(buf, d)));
     }
     e->buf[k] = buf;
     e->buf_store[k] = store;
-    e->buf_bytes[k] = numel * isz;
-    e->buf_acc[k] = 0;
+    e->buf_bytes[k] = cg_est_mul(numel, isz);
     e->n_bufs++;
   }
-  u64 acc = e->buf_acc[k] + cg_est_prod(e, axes) * isz;
-  e->buf_acc[k] = acc < e->buf_bytes[k] ? acc : e->buf_bytes[k];
+  cg_est_term(e, axes, isz, k);
+}
+
+static CgEstNode *cg_est_find(CgEst *e, u64 loc) {
+  u32 h = (u32)((loc * 0x9E3779B97F4A7C15ull) >> 40) & (e->memo_cap - 1);
+  while (e->memo[h].loc != 0) {
+    if (e->memo[h].loc == loc + 1) {
+      return &e->memo[h];
+    }
+    h = (h + 1) & (e->memo_cap - 1);
+  }
+  return NULL;
+}
+
+static void cg_est_address(CgEst *e, Term a) {
+  if (e->n_addrs == e->addrs_cap) {
+    u32 cap = e->addrs_cap ? 2 * e->addrs_cap : 16;
+    Term *t = (Term *)realloc(e->addrs, cap * sizeof *t);
+    if (t == NULL) {
+      return;
+    }
+    e->addrs = t;
+    e->addrs_cap = cap;
+  }
+  e->addrs[e->n_addrs++] = a;
 }
 
 static u64 cg_est_axes(CgEst *e, Term t, u32 depth) {
@@ -108,15 +185,13 @@ static u64 cg_est_axes(CgEst *e, Term t, u32 depth) {
     return 0;
   }
   u64 loc = term_val(t);
-  u32 h = (u32)((loc * 0x9E3779B97F4A7C15ull) >> 40) & (e->memo_cap - 1);
-  while (e->memo_loc[h] != 0) {
-    if (e->memo_loc[h] == loc + 1) {
-      return e->memo_axes[h];
-    }
-    h = (h + 1) & (e->memo_cap - 1);
+  CgEstNode const *seen = cg_est_find(e, loc);
+  if (seen != NULL) {
+    return seen->axes;
   }
   u32 op = term_ext(t);
-  u64 axes = 0;
+  u64 axes = 0, charge = 0;
+  u8  charged = 0;
   switch (op) {
     case UOP_RANGE:
       axes = cg_est_axis(e, uop_range_axis_id(t), uop_range_extent(t));
@@ -126,7 +201,8 @@ static u64 cg_est_axes(CgEst *e, Term t, u32 depth) {
       break;
     case UOP_REDUCE: {
       axes = cg_est_axes(e, uop_reduce_src(t), depth + 1);
-      e->ops += cg_est_prod(e, axes);
+      charge = axes;
+      charged = 1;
       for (u32 i = 0; i < uop_reduce_n_axes(t); i++) {
         axes &= ~cg_est_axis(e, uop_reduce_axis(t, i), 1);
       }
@@ -135,10 +211,12 @@ static u64 cg_est_axes(CgEst *e, Term t, u32 depth) {
     case UOP_INDEX_E:
       axes = cg_est_axes(e, heap_read(loc + 1), depth + 1);
       cg_est_access(e, heap_read(loc + 0), axes, 0);
+      cg_est_address(e, heap_read(loc + 1));
       break;
     case UOP_STORE:
       axes = cg_est_axes(e, heap_read(loc + 1), depth + 1);
       cg_est_access(e, heap_read(loc + 0), axes, 1);
+      cg_est_address(e, heap_read(loc + 1));
       axes |= cg_est_axes(e, heap_read(loc + 2), depth + 1);
       break;
     case UOP_AFTER:
@@ -150,7 +228,8 @@ static u64 cg_est_axes(CgEst *e, Term t, u32 depth) {
       }
       if (uop_is_unary_elementwise((u8)op) || uop_is_binary_elementwise((u8)op)
           || op == UOP_IADD || op == UOP_ISUB || op == UOP_IMUL || op == UOP_ILT || op == UOP_IWHERE) {
-        e->ops += cg_est_prod(e, axes);
+        charge = axes;
+        charged = 1;
       }
       break;
     }
@@ -158,51 +237,147 @@ static u64 cg_est_axes(CgEst *e, Term t, u32 depth) {
   if (2 * (e->memo_n + 1) > e->memo_cap) {
     // Grow, rehashing, so the walk stays linear in the DAG.
     u32 cap = e->memo_cap * 2;
-    u64 *nl = (u64 *)calloc(cap, sizeof(u64)), *na = (u64 *)calloc(cap, sizeof(u64));
-    if (nl == NULL || na == NULL) {
-      free(nl); free(na);
+    CgEstNode *nm = (CgEstNode *)calloc(cap, sizeof *nm);
+    if (nm == NULL) {
       return axes;
     }
     for (u32 k = 0; k < e->memo_cap; k++) {
-      if (e->memo_loc[k] == 0) continue;
-      u32 g = (u32)(((e->memo_loc[k] - 1) * 0x9E3779B97F4A7C15ull) >> 40) & (cap - 1);
-      while (nl[g] != 0) g = (g + 1) & (cap - 1);
-      nl[g] = e->memo_loc[k];
-      na[g] = e->memo_axes[k];
+      if (e->memo[k].loc == 0) continue;
+      u32 g = (u32)(((e->memo[k].loc - 1) * 0x9E3779B97F4A7C15ull) >> 40) & (cap - 1);
+      while (nm[g].loc != 0) g = (g + 1) & (cap - 1);
+      nm[g] = e->memo[k];
     }
-    free(e->memo_loc); free(e->memo_axes);
-    e->memo_loc = nl;
-    e->memo_axes = na;
+    free(e->memo);
+    e->memo = nm;
     e->memo_cap = cap;
   }
-  h = (u32)((loc * 0x9E3779B97F4A7C15ull) >> 40) & (e->memo_cap - 1);
-  while (e->memo_loc[h] != 0) h = (h + 1) & (e->memo_cap - 1);
-  e->memo_loc[h] = loc + 1;
-  e->memo_axes[h] = axes;
+  u32 h = (u32)((loc * 0x9E3779B97F4A7C15ull) >> 40) & (e->memo_cap - 1);
+  while (e->memo[h].loc != 0) h = (h + 1) & (e->memo_cap - 1);
+  e->memo[h] = (CgEstNode){loc + 1, axes, charge, charged, 0};
   e->memo_n++;
   return axes;
 }
 
-// A run's ops and bytes, cached on the kernel for the root they were taken
-// from.  0 for a kernel with no lifted DAG.
-fn void cg_kernel_estimates(KernelEntry *ke, u64 *ops, u64 *mem) {
-  if (ke->est_root != ke->cached_lift.store_root || ke->est_root == 0) {
-    CgEst e = {0};
-    e.memo_cap = 1024;
-    e.memo_loc = (u64 *)calloc(e.memo_cap, sizeof(u64));
-    e.memo_axes = (u64 *)calloc(e.memo_cap, sizeof(u64));
-    if (e.memo_loc != NULL && e.memo_axes != NULL && ke->cached_lift.store_root != 0) {
-      cg_est_axes(&e, ke->cached_lift.store_root, 0);
+// Marks t and everything it reads, through the edges the walk took, as
+// address computation.
+static void cg_est_exclude(CgEst *e, Term t, u32 depth) {
+  if (term_tag(t) != TAG_UOP || depth > 4096) {
+    return;
+  }
+  u64 loc = term_val(t);
+  CgEstNode *n = cg_est_find(e, loc);
+  if (n == NULL || n->address) {
+    return;
+  }
+  n->address = 1;
+  u32 op = term_ext(t);
+  switch (op) {
+    case UOP_RANGE:
+      break;
+    case UOP_OPT:
+      cg_est_exclude(e, uop_opt_target(t), depth + 1);
+      break;
+    case UOP_REDUCE:
+      cg_est_exclude(e, uop_reduce_src(t), depth + 1);
+      break;
+    case UOP_INDEX_E:
+      cg_est_exclude(e, heap_read(loc + 1), depth + 1);
+      break;
+    case UOP_STORE:
+      cg_est_exclude(e, heap_read(loc + 1), depth + 1);
+      cg_est_exclude(e, heap_read(loc + 2), depth + 1);
+      break;
+    case UOP_AFTER:
+      cg_est_exclude(e, heap_read(loc + 0), depth + 1);
+      cg_est_exclude(e, heap_read(loc + 1), depth + 1);
+      break;
+    default:
+      for (u8 i = 0; i < uop_arity((u8)op) && i < MAX_UOP_SRC; i++) {
+        cg_est_exclude(e, heap_read(loc + i), depth + 1);
+      }
+      break;
+  }
+}
+
+static void cg_est_eval(CgEstForm const *f, u64 *ops, u64 *mem) {
+  u64 ext[64], acc[64] = {0}, o = 0, m = 0;
+  for (u32 i = 0; i < f->n_axes; i++) {
+    ext[i] = kvar_extent_runtime(f->axis_ext[i]);
+  }
+  for (u32 t = 0; t < f->n_terms; t++) {
+    u64 v = f->terms[t].coef;
+    for (u32 i = 0; i < f->n_axes; i++) {
+      if ((f->terms[t].axes >> i) & 1) {
+        v = cg_est_mul(v, ext[i]);
+      }
     }
-    free(e.memo_loc);
-    free(e.memo_axes);
-    ke->est_ops = e.ops;
-    ke->est_mem = 0;
-    for (u32 k = 0; k < e.n_bufs; k++) ke->est_mem += e.buf_acc[k];
+    if (f->terms[t].buf == CG_EST_OPS) {
+      o = cg_est_add(o, v);
+    } else {
+      acc[f->terms[t].buf] = cg_est_add(acc[f->terms[t].buf], v);
+    }
+  }
+  for (u32 k = 0; k < f->n_bufs; k++) {
+    m = cg_est_add(m, acc[k] < f->buf_bytes[k] ? acc[k] : f->buf_bytes[k]);
+  }
+  *ops = o;
+  *mem = m;
+}
+
+static CgEstForm *cg_est_build(Term root) {
+  CgEst e = {0};
+  e.memo_cap = 1024;
+  e.memo = (CgEstNode *)calloc(e.memo_cap, sizeof *e.memo);
+  if (e.memo != NULL) {
+    cg_est_axes(&e, root, 0);
+    for (u32 i = 0; i < e.n_addrs; i++) {
+      cg_est_exclude(&e, e.addrs[i], 0);
+    }
+    for (u32 k = 0; k < e.memo_cap; k++) {
+      if (e.memo[k].charged && !e.memo[k].address) {
+        cg_est_term(&e, e.memo[k].charge, 1, CG_EST_OPS);
+      }
+    }
+  }
+  free(e.memo);
+  free(e.addrs);
+  CgEstForm *f = (CgEstForm *)malloc(sizeof *f + e.n_terms * sizeof(CgEstTerm));
+  if (f != NULL) {
+    f->n_axes = e.n_axes;
+    f->n_bufs = e.n_bufs;
+    f->n_terms = e.n_terms;
+    f->symbolic = 0;
+    for (u32 i = 0; i < e.n_axes; i++) {
+      f->axis_ext[i] = e.axis_ext[i];
+      f->symbolic |= kvar_extent_is_var(e.axis_ext[i]) != 0;
+    }
+    memcpy(f->buf_bytes, e.buf_bytes, e.n_bufs * sizeof(u64));
+    memcpy(f->terms, e.terms, e.n_terms * sizeof(CgEstTerm));
+    cg_est_eval(f, &f->ops, &f->mem);
+  }
+  free(e.terms);
+  return f;
+}
+
+// A run's ops and bytes: the kernel's closed form, built once for the root
+// it was taken from, at the current kvar binding.  0 for a kernel with no
+// lifted DAG.
+fn void cg_kernel_estimates(KernelEntry *ke, u64 *ops, u64 *mem) {
+  if (ke->est_form == NULL || ke->est_root != ke->cached_lift.store_root) {
+    free(ke->est_form);
+    ke->est_form = ke->cached_lift.store_root != 0 ? cg_est_build(ke->cached_lift.store_root) : NULL;
     ke->est_root = ke->cached_lift.store_root;
   }
-  *ops = ke->est_ops;
-  *mem = ke->est_mem;
+  CgEstForm const *f = ke->est_form;
+  if (f == NULL) {
+    *ops = 0;
+    *mem = 0;
+  } else if (f->symbolic) {
+    cg_est_eval(f, ops, mem);
+  } else {
+    *ops = f->ops;
+    *mem = f->mem;
+  }
 }
 
 fn u64 cg_kernel_flops(KernelEntry const *ke) {
