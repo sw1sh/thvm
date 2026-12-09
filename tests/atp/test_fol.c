@@ -3303,6 +3303,37 @@ int main(void) {
     cnf_free(s);
   }
 
+  TEST_BEGIN("fol/vq-passive-keys-and-first-pick");
+  {
+    // Vampire's queue keys: weight without the per-literal +1, times 10 for
+    // a goal clause and times nwc (default 10) x 10 otherwise.  The goal mark
+    // of an input is in place when it enters the heaps, so the first pick,
+    // by weight, is the negated conjecture; an assumption (cgoal 2) keeps
+    // the non-goal key.
+    CnfState *s = cnf_init(64);
+    cnf_set_kbo(s, &skbo);
+    cnf_set_vq(s, 1u);
+    cnf_set_awr(s, 1u, 4u);
+    FolClause *ax = fol_clause_new(1);
+    ax->lits[0] = (FolLit){ .atom = pred1(P_P, k(L_a)), .sign = 0 };
+    FolClause *hy = fol_clause_new(1);
+    hy->lits[0] = (FolLit){ .atom = pred1(P_Q, k(L_b)), .sign = 0 };
+    FolClause *gl = fol_clause_new(1);
+    gl->lits[0] = (FolLit){ .atom = pred1(P_Q, pred1(L_f, k(L_a))), .sign = 1 };
+    i32 ia = cnf_add_clause(s, ax);
+    i32 ih = cnf_add_clause_goal(s, hy, 2u);
+    i32 ig = cnf_add_clause_goal(s, gl, 1u);
+    CHECK(ia >= 0 && ih >= 0 && ig >= 0);
+    CHECK_EQ(s->cpri[ia], 200u);
+    CHECK_EQ(s->cpri[ih], 200u);
+    CHECK_EQ(s->cpri[ig], 30u);
+    CHECK_EQ(s->cgoal[ig], 1u);
+    CHECK_EQ(cnf_pq_pop(s), (u32)ig);
+    CHECK_EQ(cnf_pq_pop(s), (u32)ih);   // equal key and age: the assumption first
+    CHECK_EQ(cnf_pq_pop(s), (u32)ia);
+    cnf_free(s);
+  }
+
   TEST_BEGIN("fol/discount-pop-demod-and-fixpoint-fsr");
   {
     // Fixpoint FSR: active P(a) and Q(a) shorten (~P(a) | ~Q(a) | R(a)) to R(a)

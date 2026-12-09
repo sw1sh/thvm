@@ -1898,6 +1898,7 @@ typedef struct {
   int    sos;         // 0 engine default, or an explicit FOF_SOS mode
   u8     unfold_defs; // 1 unfold non-recursive function definitions before saturation
   u8     tgt;         // 1 Twee goal transformation: ground goal subterm definitions
+  u8     vq;          // 1 Vampire's passive container (cnf_set_vq)
 } FofPpCfg;
 
 static const FofPpCfg FOF_PREPASS = {
@@ -2431,6 +2432,7 @@ static int fof_clausal_prepass_once(FolClause **cls, const u8 *ccnj, int ncl,
   }
 #endif
   cnf_set_awr(s, cfg->awr_age, cfg->awr_wt);
+  if (cfg->vq) cnf_set_vq(s, 1u);
   if (cfg->goal_tier >= 0) s->goal_tier = (u32)cfg->goal_tier;
   // --proof: keep backward-subsumed clauses printable and remember
   // which CNF record each input clause id maps to, so a refutation
@@ -4796,8 +4798,13 @@ static void tp_fof_load(TpProblem *tp, const char *text) {
     }
     if (pc_nsyms >= pc_sym_limit - 1) tp_giveup("problem exceeds symbol bound");
     int is_conj = (strcmp(rolebuf, "conjecture") == 0);
-    int conj_mark = is_conj || (strcmp(rolebuf, "negated_conjecture") == 0) ||
-                    (strcmp(rolebuf, "hypothesis") == 0);
+    // THVM_FOL_HYP_GOAL=0: a hypothesis is marked 2, apart from the
+    // conjecture, as Vampire reads it: an assumption, whose descendants
+    // are no goal clauses (Kernel/Inference.hpp:826) yet stay in the set
+    // of support.
+    int conj_mark = (is_conj || strcmp(rolebuf, "negated_conjecture") == 0) ? 1
+                    : strcmp(rolebuf, "hypothesis") != 0              ? 0
+                    : fof_env_long("THVM_FOL_HYP_GOAL", 1) != 0       ? 1 : 2;
     if (is_conj) {
       if (++n_conjectures > 1) tp_giveup("multiple conjecture records");
       g_cli_fof_conjecture = 1;

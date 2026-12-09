@@ -3161,6 +3161,15 @@ typedef struct {
   u8          fd_mode;       // forward demodulation: 0 all (default), 1 preordered, 2 off
   u8          bd_mode;       // backward demodulation: 0 all (default), 1 preordered, 2 off
   u8          fgj_on;        // forward ground joinability redundancy check (Vampire fgj=on)
+  // Vampire passive container (cnf_set_vq / THVM_FOL_VQ): clause selection
+  // as Saturation/AWPassiveClauseContainers.cpp does it -- the
+  // deterministic age:weight balance, the weight queue keyed by
+  // (weightForClauseSelection, age, goal, id) and the age queue by
+  // (age, weightForClauseSelection, goal, id), Vampire's clause weight (no
+  // per-literal 1) times the non-goal coefficient, and a demodulated
+  // clause keeping its premise's age.
+  u8          vq_on;
+  i32         vq_balance;
   u8          goal_next;     // the next traced add is conjecture-related (cnf_store_new)
   // Active unit positive equalities (the demod rule list): ids append
   // when such a clause moves to active; slots NULLed by backward
@@ -3425,6 +3434,7 @@ fn void      cnf_set_nwc10(CnfState *s, u32 nwc10);
 fn void      cnf_set_fd(CnfState *s, u8 mode);
 fn void      cnf_set_bd(CnfState *s, u8 mode);
 fn void      cnf_set_fgj(CnfState *s, u8 on);
+fn void      cnf_set_vq(CnfState *s, u8 on);
 fn u32       cnf_der_inputs(CnfState *s);
 // Age:weight ratio of given-clause selection: `age` oldest-first picks
 // then `wt` lightest-first picks, repeating.  0:0 restores age_ratio.

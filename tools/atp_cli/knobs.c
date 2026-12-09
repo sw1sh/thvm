@@ -161,6 +161,8 @@ static const AtpKnob KNOBS[] = {
   {"fol-rev-pol",            "THVM_FOL_REV_POL",         1, "(clausal literal selection: 1 reverse polarity of non-equality literals, as in Vampire negative selection numbers)"},
   {"fol-kws",                "THVM_FOL_KWS",             1, "(clausal KBO weight scheme: 0 constant, 1 arity, 2 inverse arity, 3 arity squared, 4 precedence)"},
   {"fol-age-depth",          "THVM_FOL_AGE_DEPTH",       1, "(clausal age queue: 0 FIFO insertion order (default), 1 Vampire derivation-depth (age, pri, id) min-heap)"},
+  {"fol-vq",                 "THVM_FOL_VQ",              1, "(clausal passive container: 1 Vampire's AWPassiveClauseContainer -- deterministic age:weight balance, Vampire clause weight times nwc, (weight, age, goal, id) and (age, weight, goal, id) queues)"},
+  {"fol-hyp-goal",           "THVM_FOL_HYP_GOAL",        1, "(TPTP hypothesis records: 1 (default) mark them conjecture-related like the negated conjecture, 0 mark them as Vampire's assumptions: in the set of support but no goal clauses under --fol-vq)"},
   {"fol-fd",                 "THVM_FOL_FD",              1, "(clausal forward demodulation: 0 all (default), 1 preordered only, 2 off)"},
   {"fol-bd",                 "THVM_FOL_BD",              1, "(clausal backward demodulation: 0 all (default), 1 preordered only, 2 off)"},
   {"tfa-axioms",             "THVM_TFA_AXIOMS",          1, "(TFA arithmetic theory axioms: 0 all (default), 1 order and successor only, 2 none (ground evaluation only))"},

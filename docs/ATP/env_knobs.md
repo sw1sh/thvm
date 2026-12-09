@@ -58,6 +58,8 @@ operational ones.
 | `THVM_FOL_KWS` | `0` | KBO symbol weight scheme (`0` constant, `1` arity, `2` inverse arity, `3` arity squared, `4` precedence). Same as `--fol-kws`. |
 | `THVM_FOL_AGE_DEPTH` | off | Derivation-depth age queue (`1` orders age-lane picks by `(depth, priority, id)` min-heap instead of FIFO insertion order). Same as `--fol-age-depth`. |
 | `THVM_FOL_TRACE_GIVEN` | off | `1`: print each clause the clausal engine (`src/fol/sat.c`) activates to stderr as `[TG] active: N. <eligible literals> \| <rest> <- (guards) [rule parents] {id,step,nSel,w,a,pri,goal}`, in the layout of Vampire's `--show_active`, for `tools/vampire_align/align.py` ([vampire_trace.md](vampire_trace.md)). |
+| `THVM_FOL_VQ` | off | `1`: the clausal engine's passive container follows Vampire's `AWPassiveClauseContainer`: the balance age/weight choice, weight without the per-literal `+1`, `nwc` on non-goal clauses only, ties by age then input type, demodulated clauses keep their age ([vampire_trace.md](vampire_trace.md)). Same as `--fol-vq`. |
+| `THVM_FOL_HYP_GOAL` | 1 | `0`: TPTP `hypothesis` clauses are Vampire's assumptions: in the set of support and SInE seeds, but no goal clauses for `--fol-vq`'s `nwc` and tie order. Same as `--fol-hyp-goal`. |
 | `THVM_FOL_FD` | `0` | Forward demodulation mode (`0` all equations, `1` preordered only, `2` off). Same as `--fol-fd`. |
 | `THVM_FOL_BD` | `0` | Backward demodulation mode (`0` all equations, `1` preordered only, `2` off). Same as `--fol-bd`. |
 | `THVM_TFA_AXIOMS` | `0` | TFA arithmetic theory axioms (`0` all, `1` order and successor only, `2` none, ground evaluation only). Same as `--tfa-axioms`. |

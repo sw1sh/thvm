@@ -1,7 +1,8 @@
 # Aligning the clausal engine with Vampire's given-clause stream
 
 How to compare the clausal engine (`src/fol/sat.c`) with Vampire 5.0.1
-activation by activation.
+activation by activation, and the knob that brings its passive container
+to Vampire's.
 
 ## The two traces
 
@@ -40,3 +41,42 @@ occurrence. It reports:
 - inside the prefix, activations whose selected literals differ;
 - the first divergence, with each side's metadata and where the other
   prover activated that clause.
+
+## Vampire's passive container: `THVM_FOL_VQ`
+
+`--fol-vq=1` (`THVM_FOL_VQ=1`) replaces the engine's age/weight queue with
+Vampire's `AWPassiveClauseContainer`
+(`Saturation/AWPassiveClauseContainers.cpp`):
+
+- The age/weight choice is Vampire's balance: a weight pick subtracts the
+  age ratio, an age pick adds the weight ratio, and the first pick is by
+  weight.
+- The weight is Vampire's (`Kernel/Clause.cpp`): the symbol count without
+  the engine's `+1` per literal. `nwc` multiplies non-goal clauses only
+  (`Clause::computeWeightForClauseSelection`), and it is 10 unless set, as
+  Vampire's default is.
+- Ties: the weight queue orders by (weight, age, input type, number), the
+  age queue by (age, weight, input type, number); a negated conjecture's
+  descendants come before an assumption's, before an axiom's.
+- Ages: a generating inference gets the oldest parent's age plus one; a
+  demodulated clause keeps its own (`Kernel/Inference.cpp`).
+
+`--fol-hyp-goal=0` (`THVM_FOL_HYP_GOAL=0`) reads TPTP `hypothesis` clauses
+as Vampire does, as assumptions: they stay in the set of support but their
+descendants are no goal clauses (`Kernel/Inference.hpp`, `isGoal`).
+
+## What still separates the traces
+
+The first divergence of each pilot, and the Vampire mechanism behind it,
+is the list of what is missing for trace-level parity:
+
+- AVATAR: Vampire names components and asks its SAT solver for a model;
+  on a fresh split the model's branch is not the engine's (the component
+  of the earliest literal).
+- Preprocessing the engine lacks: inequality splitting
+  (`Shell/InequalitySplitting.cpp`), the goal definitions of `tgt=ground`
+  on non-equational goals, unused predicate definition removal.
+- Clause numbers: among clauses of equal weight, age and input type,
+  Vampire activates the lower number, and it numbers a given clause's
+  conclusions in the order its substitution trees return the partners,
+  not in the order the partners were activated.

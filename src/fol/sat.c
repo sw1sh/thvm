@@ -325,6 +325,10 @@ fn CnfState *cnf_init(u32 step_cap) {
       if (v > 0.0 && v < 400.0) s->nwc10 = (u32)(v * 10.0 + 0.5);
     }
   }
+  {
+    const char *e = getenv("THVM_FOL_VQ");
+    if (e != NULL && e[0] != '\0' && e[0] != '0') cnf_set_vq(s, 1u);
+  }
   if (s->idx_on) {
     s->cact   = (u32 *)calloc(s->cap, sizeof(u32));
     s->cpeq   = (u8 *)calloc(s->cap, 1);
@@ -752,8 +756,20 @@ static void cnf_idx_disable(CnfState *s) {
 
 // --- passive priority heap (min by (cweight, id)) -------------------
 
+// Vampire's UnitInputType of a clause with cgoal bits g (Kernel/Inference.hpp:34-42):
+// NEGATED_CONJECTURE 3 above ASSUMPTION 1 above AXIOM 0.
+static inline u8 cnf_vq_input_type(u8 g) {
+  return (g & 1u) ? 3u : (g & 2u) ? 1u : 0u;
+}
+
 static u8 cnf_pq_less(const CnfState *s, u32 a, u32 b) {
   if (s->cpri[a] != s->cpri[b]) return (s->cpri[a] < s->cpri[b]) ? 1u : 0u;
+  if (s->vq_on) {
+    // Vampire WeightQueue::lessThan: weight, age, input type (goal first), number.
+    if (s->cage[a] != s->cage[b]) return (s->cage[a] < s->cage[b]) ? 1u : 0u;
+    u8 ta = cnf_vq_input_type(s->cgoal[a]), tb = cnf_vq_input_type(s->cgoal[b]);
+    if (ta != tb) return (ta > tb) ? 1u : 0u;
+  }
   return (a < b) ? 1u : 0u;   // tie: older first
 }
 
@@ -805,6 +821,10 @@ static u8 cnf_apq_less(const CnfState *s, u32 a, u32 b) {
   }
   if (s->cpri[a] != s->cpri[b]) {
     return (s->cpri[a] < s->cpri[b]) ? 1u : 0u;
+  }
+  if (s->vq_on && cnf_vq_input_type(s->cgoal[a]) != cnf_vq_input_type(s->cgoal[b])) {
+    // Vampire AgeQueue::lessThan
+    return (cnf_vq_input_type(s->cgoal[a]) > cnf_vq_input_type(s->cgoal[b])) ? 1u : 0u;
   }
   return (a < b) ? 1u : 0u;
 }
@@ -1139,6 +1159,25 @@ static void cnf_fd_clear_pending(CnfState *s) {
 
 // Internal: append clause + record trace metadata.  Used by every
 // inference path so the provenance DAG stays consistent.
+// The pick-best key of a clause of weight w (cnf_clause_weight).  Non-goal
+// deprioritization: multiplicative Vampire-style nwc when set (key = w *
+// nwc), else the legacy additive tier penalty.  Under cnf_set_vq the key is
+// Vampire's weightForClauseSelection (Kernel/Clause.cpp:615-627): the
+// literal weights alone (w less one per literal) times the coefficient's
+// numerator for a non-goal clause, its denominator for a goal descendant;
+// nwc10/10 is that fraction.
+static u32 cnf_pri_key(const CnfState *s, const FolClause *c, u32 w, u8 goal) {
+  if (s->vq_on) {
+    // Clause::computeWeightForClauseSelection: Vampire's nwc defaults to 10
+    // (Shell/Options.cpp, NonGoalWeightOptionValue).
+    u32 vw = w - c->n_lits;
+    return vw * ((goal & 1u) ? 10u : (s->nwc10 != 0u) ? s->nwc10 : 100u);
+  }
+  return (goal || s->goal_tier == 0u) ? w
+         : (s->nwc10 != 0u) ? (w * s->nwc10) / 10u
+                            : w + CNF_NONGOAL_PENALTY;
+}
+
 static i32 cnf_add_clause_traced(CnfState *s, FolClause *c,
                                  FolInference rule,
                                  u32 parent_a, u32 parent_b) {
@@ -1256,12 +1295,19 @@ static i32 cnf_add_clause_traced(CnfState *s, FolClause *c,
   // heap key cpri adds a large penalty to clauses with no conjecture
   // ancestry, so the (small) goal cone always pops first while the
   // FIFO age lane keeps axiom-side saturation fair.
+  // cgoal bits: 1 descends from a negated conjecture, 2 from a hypothesis
+  // that the reader marks apart (THVM_FOL_HYP_GOAL=0); nonzero is
+  // conjecture-related.
   u8 goal = s->goal_next;
-  if (parent_a != FOL_NO_PARENT && s->cgoal[parent_a]) goal = 1u;
-  if (parent_b != FOL_NO_PARENT && s->cgoal[parent_b]) goal = 1u;
+  if (parent_a != FOL_NO_PARENT) goal |= s->cgoal[parent_a];
+  if (parent_b != FOL_NO_PARENT) goal |= s->cgoal[parent_b];
   u32 age = 0u;
   if (rule == FOL_INF_SPLIT && parent_a != FOL_NO_PARENT) {
     age = s->cage[parent_a];
+  } else if (s->vq_on && rule == FOL_INF_DEMOD && parent_b != FOL_NO_PARENT) {
+    // Vampire: a simplifying inference keeps its main premise's age
+    // (Kernel/Inference.cpp:434-442); a demodulation's is the rewritten clause.
+    age = s->cage[parent_b];
   } else if (rule != FOL_INF_INPUT) {
     u32 a_age = (parent_a != FOL_NO_PARENT) ? s->cage[parent_a] : 0u;
     u32 b_age = (parent_b != FOL_NO_PARENT) ? s->cage[parent_b] : 0u;
@@ -1274,11 +1320,7 @@ static i32 cnf_add_clause_traced(CnfState *s, FolClause *c,
   s->cgoal[id]   = goal;
   s->csine[id]   = cnf_clause_sine_level(s, c);   // s2a: 0 when off
   s->cweight[id] = w;
-  // Non-goal deprioritization: multiplicative Vampire-style nwc when
-  // set (key = w * nwc), else the legacy additive tier penalty.
-  s->cpri[id]    = (goal || s->goal_tier == 0u) ? w
-                   : (s->nwc10 != 0u) ? (w * s->nwc10) / 10u
-                                      : w + CNF_NONGOAL_PENALTY;
+  s->cpri[id]    = cnf_pri_key(s, c, w, goal);
   s->cmask[id]    = cnf_mask_for(s, c);
   s->cfunmask[id] = cnf_clause_funmask(c);
   s->clitcnt[id]  = cnf_clause_litcnt(c);
@@ -2242,7 +2284,7 @@ static i32 cnf_try_split(CnfState *s, FolClause *c, FolInference rule,
                                 : cnf_add_clause_traced(s, c, rule, parent_a, parent_b);
   if (orig < 0) goto fail;
   s->cpicked[(u32)orig] = 1u;
-  if (goal_force) s->cgoal[(u32)orig] = 1u;   // components inherit below
+  s->cgoal[(u32)orig] |= goal_force;   // components inherit below
   for (u32 k = 0; k < m; k++) {
     if (!fresh[k]) {
       fol_clause_free(comp[k]);   // the guard's component clause stands
@@ -2368,8 +2410,7 @@ fn i32 cnf_add_clause_goal(CnfState *s, FolClause *c, u8 goal_related) {
   if (s == NULL || c == NULL) return -1;
   fol_clause_canon_vars(c);
   return cnf_store_new(s, c, FOL_INF_INPUT,
-                       FOL_NO_PARENT, FOL_NO_PARENT,
-                       goal_related ? 1u : 0u);
+                       FOL_NO_PARENT, FOL_NO_PARENT, goal_related);
 }
 
 // Ordering-aware demodulation: when CnfState carries a reduction
@@ -2478,7 +2519,7 @@ fn void cnf_set_rev_pol(CnfState *s, u8 on) {
 }
 fn void cnf_set_age_depth(CnfState *s, u8 on) {
   if (s != NULL) {
-    u8 want = on ? 1u : 0u;
+    u8 want = (on || s->vq_on) ? 1u : 0u;
     if (want && !s->age_depth) {
       s->n_apq = 0u;
       for (u32 i = 0; i < s->n; i++) {
@@ -2511,6 +2552,13 @@ fn void cnf_set_fgj(CnfState *s, u8 on) {
   }
 }
 fn void cnf_set_awr(CnfState *s, u32 age, u32 wt) { if (s) { s->awr_age = age; s->awr_wt = wt; } }
+fn void cnf_set_vq(CnfState *s, u8 on) {
+  if (s) {
+    s->vq_on = on;
+    s->vq_balance = 0;
+    if (on) cnf_set_age_depth(s, 1u);   // the age queue is the derivation-depth heap
+  }
+}
 fn void cnf_set_lrs(CnfState *s, u8 on) { if (s) { s->lrs_on = on; s->lrs_wcap = ~0u; } }
 
 // Limited-resource watermark: keep roughly the `remaining_picks`
@@ -4422,8 +4470,8 @@ static void cnf_empty_derived(CnfState *s, FolClause *c, FolInference rule,
             if (oid >= 0) {
               s->cassume[(u32)oid] = 0u;
               if (s->cgoal[(u32)id] || s->cgoal[cid_g]) {
-                s->cgoal[(u32)oid] = 1u;
-                s->cpri[(u32)oid]  = s->cweight[(u32)oid];
+                s->cgoal[(u32)oid] = s->cgoal[(u32)id] | s->cgoal[cid_g];
+                s->cpri[(u32)oid]  = cnf_pri_key(s, oc, s->cweight[(u32)oid], s->cgoal[(u32)oid]);
                 cnf_pq_push(s, (u32)oid);
                 if (s->age_depth || s->s2a_coeff > 0u) {
                   cnf_apq_push(s, (u32)oid);
@@ -5705,7 +5753,18 @@ static u8 cnf_idx_partners(CnfState *s, u32 given_id, u32 active_snapshot) {
 static u32 cnf_pop_passive(CnfState *s) {
   s->pick_count++;
   u8 age_turn;
-  if (s->awr_age + s->awr_wt > 0u) {
+  if (s->vq_on) {
+    // Vampire AWPassiveClauseContainer::popSelected/byWeight: a positive
+    // balance picks by weight, a negative one by age, zero by weight unless
+    // the age share is larger; a weight pick costs the age share, an age
+    // pick earns the weight share.
+    i32 a = (s->awr_age + s->awr_wt > 0u) ? (i32)s->awr_age : 1;
+    i32 w = (s->awr_age + s->awr_wt > 0u) ? (i32)s->awr_wt : 1;
+    u8 by_weight = (s->vq_balance > 0) || (s->vq_balance == 0 && a <= w) || a == 0;
+    if (w == 0) by_weight = 0u;
+    s->vq_balance += by_weight ? -a : w;
+    age_turn = (u8)!by_weight;
+  } else if (s->awr_age + s->awr_wt > 0u) {
     age_turn = (s->pick_count % (s->awr_age + s->awr_wt)) < s->awr_age;
   } else {
     age_turn = (s->age_ratio != 0u &&
