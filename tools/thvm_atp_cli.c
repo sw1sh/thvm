@@ -91,6 +91,7 @@
 #include "atp_cli/horn_back.c"
 #include "atp_cli/fof_prepass.c"
 #include "atp_cli/provenance.c"
+#include "atp_cli/vampire_pp.c"
 #include "atp_cli/fof_split.c"
 #include "atp_cli/tptp_pr.c"
 #include "atp_cli/fmb.c"

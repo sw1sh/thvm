@@ -3011,6 +3011,29 @@ typedef enum {
   CNF_SELECT_NEG_EQ_LARGEST_ANY = 8,  // Vampire 1010: neg eq, then largest of any sign, tie neg
   CNF_SELECT_VAMP_10            = 9,  // Vampire 10 (complete): best by (neg eq, size, neg); if pos, all maximal
   CNF_SELECT_VAMP_2             = 10, // Vampire 2 (complete): best by (size, pos); if pos, all maximal
+  // Vampire's incomplete BestLiteralSelector (Kernel/BestLiteralSelector.hpp)
+  // with its comparator chains (Kernel/LiteralSelector.cpp:84-103): the single
+  // best literal by the chain, Vampire's LexComparator last.
+  CNF_SELECT_VAMP_1002          = 11, // MaximalSize, Lex
+  CNF_SELECT_VAMP_1003          = 12, // NoPositiveEquality, LeastTopLevelVariables, LeastDistinctVariables, Lex
+  CNF_SELECT_VAMP_1004          = 13, // NoPositiveEquality, LeastTopLevelVariables, LeastVariables, MaximalSize, Lex
+  CNF_SELECT_VAMP_1010          = 14, // NegativeEquality, MaximalSize, Negative, Lex
+  // Vampire's SpassLiteralSelector (Kernel/SpassLiteralSelector.cpp): the
+  // heaviest negative literal, the last of equals; else the maximal ones.
+  CNF_SELECT_SPASS_21           = 15, // only when several literals are maximal
+  CNF_SELECT_SPASS_22           = 16, // always
+  // Vampire's ELiteralSelector (Kernel/ELiteralSelector.cpp), Vampire's
+  // 30 to 35, E's selections as Vampire ports them; else the maximal ones.
+  CNF_SELECT_E_30               = 17, // every negative literal
+  CNF_SELECT_E_31               = 18, // a negative X = Y between variables
+  CNF_SELECT_E_32               = 19, // the lightest negative literal
+  CNF_SELECT_E_33               = 20, // the negative literal of the largest 100 * diff + weight
+  CNF_SELECT_E_34               = 21, // as 33 among ground negative literals
+  CNF_SELECT_E_35               = 22, // as 34, a non-ground one when none is ground
+  // Vampire's LookaheadLiteralSelector (Kernel/LookaheadLiteralSelector.cpp):
+  // the literal with the fewest generating inferences against the active set.
+  CNF_SELECT_LOOKAHEAD_11       = 23, // complete: among negative literals
+  CNF_SELECT_LOOKAHEAD_1011     = 24, // incomplete: among all literals
 } CnfSelection;
 
 // Literal-index bucket: the (atom root label, sign) key's entry list.
@@ -3047,6 +3070,7 @@ typedef struct {
 } CnfAsets;
 
 struct CdclS;
+struct VsatS;
 
 typedef struct {
   FolClause **clauses;
@@ -3161,6 +3185,21 @@ typedef struct {
   u8          fd_mode;       // forward demodulation: 0 all (default), 1 preordered, 2 off
   u8          bd_mode;       // backward demodulation: 0 all (default), 1 preordered, 2 off
   u8          fgj_on;        // forward ground joinability redundancy check (Vampire fgj=on)
+  // Vampire passive container (cnf_set_vq / THVM_FOL_VQ): clause selection
+  // as Saturation/AWPassiveClauseContainers.cpp does it -- the
+  // deterministic age:weight balance, the weight queue keyed by
+  // (weightForClauseSelection, age, goal, id) and the age queue by
+  // (age, weightForClauseSelection, goal, id), Vampire's clause weight (no
+  // per-literal 1) times the non-goal coefficient, and a demodulated
+  // clause keeping its premise's age.
+  u8          vq_on;
+  i32         vq_balance;
+  // Vampire's literal comparison mode under vq_on (cnf_set_lcm /
+  // THVM_FOL_LCM, Vampire's lcm): 0 standard (every predicate on one
+  // level), 1 predicate (levels by precedence), 2 reverse (and negative
+  // literals below positive ones).
+  u8          lcm;
+  u8          goal_next;     // the next traced add is conjecture-related (cnf_store_new)
   // Active unit positive equalities (the demod rule list): ids append
   // when such a clause moves to active; slots NULLed by backward
   // subsumption are skipped lazily.
@@ -3347,6 +3386,25 @@ typedef struct {
   u32        *refut_id;      //   one per conditional empty clause (its id)
   u32         n_refut, cap_refut;
   struct CdclS *sat;         // the guard theory, one var per guard
+  // Vampire AVATAR mode (cnf_set_vavatar / THVM_FOL_VAVATAR): the guard
+  // theory also runs in Vampire's SAT stack (src/vsat/) under Vampire's
+  // component names, and the model is Vampire's, recomputed after the
+  // conclusions of a given clause are stored (docs/ATP/vampire_trace.md).
+  u8            vav_on;
+  u8            vav_aac;     // 1: complementary ground components (aac=ground)
+  u8            vav_anc;     // nonsplittable components: 0 none, 1 known,
+                             //   2 all_dependent, 3 all
+  u8            vav_amm;     // 1: Vampire's model minimizer (amm=on)
+  u8            vav_dirty;   // a SAT clause or name since the last model
+  struct VsatS *vsat;
+  u32          *vav_name;    // by guard: Vampire split level,
+                             //   2 * (var - 1) + 1 when negative
+  FolClause   **vav_comp;    // by guard: its component clause (owned copy)
+  u32          *vav_lvl;     // by level: its guard, ~0u when unused
+  u8           *vav_sel;     // by level: selected in Vampire's model
+  u32           vav_nvars, vav_lvl_cap;
+  u32           vav_mismatch; // Vampire's theory unsatisfiable, the
+                              //   engine's not (diagnostic)
   // SAT-model-guided activation (full AVATAR's focusing discipline):
   // model[g] = guard g's value in the solver's last model (guards
   // allocated since enter TRUE; all-TRUE = the keep-all fallback).  A
@@ -3424,6 +3482,8 @@ fn void      cnf_set_nwc10(CnfState *s, u32 nwc10);
 fn void      cnf_set_fd(CnfState *s, u8 mode);
 fn void      cnf_set_bd(CnfState *s, u8 mode);
 fn void      cnf_set_fgj(CnfState *s, u8 on);
+fn void      cnf_set_vq(CnfState *s, u8 on);
+fn void      cnf_set_lcm(CnfState *s, u8 mode);
 fn u32       cnf_der_inputs(CnfState *s);
 // Age:weight ratio of given-clause selection: `age` oldest-first picks
 // then `wt` lightest-first picks, repeating.  0:0 restores age_ratio.
@@ -3435,6 +3495,9 @@ fn void      cnf_lrs_tick    (CnfState *s, u32 remaining_picks);
 // default read at cnf_init).  Call before any clause is added.
 fn void      cnf_set_avatar  (CnfState *s, u8 on);
 fn void      cnf_set_sac     (CnfState *s, u8 on);
+// Vampire AVATAR mode: spec "1" for Vampire's defaults, or Vampire's
+// option syntax ("aac=none:anc=all:amm=off"); "0" or NULL turns it off.
+fn void      cnf_set_vavatar (CnfState *s, const char *spec);
 
 // Partition a clause's literals into variable-disjoint components (two
 // literals connect iff they share a variable; ground literals are
@@ -3461,6 +3524,10 @@ fn const CnfFdRec  *cnf_fdrec_at(const CnfState *s, u32 id);
 // followed by the clause's literal list.  Cycles cannot occur (every
 // derived clause's parents have strictly smaller ids).
 fn void      cnf_print_proof (const CnfState *s, void *out, u32 root_id);
+// Symbol names for the THVM_FOL_TRACE_GIVEN given-clause trace: namer
+// writes label `lab`'s name into buf and returns nonzero, or returns 0
+// to print s<lab>.  NULL (the default) prints every label as s<lab>.
+fn void      cnf_set_trace_namer(int (*namer)(u32 lab, char *buf, size_t cap));
 
 // === FOL formula -> CNF pipeline ====================================
 // Formulas are Term trees with reserved CTR labels for connectives.

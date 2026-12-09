@@ -53,6 +53,7 @@ static void tptp_sys_free(void *p) {
 #include "../../../tools/atp_cli/fof_read.c"
 #include "../../../tools/atp_cli/fof_prepass.c"
 #include "../../../tools/atp_cli/provenance.c"
+#include "../../../tools/atp_cli/vampire_pp.c"
 #include "../../../tools/atp_cli/fof_split.c"
 #include "../../../tools/atp_cli/proof_rewrite.c"
 #include "../../../tools/atp_cli/completion_proof.c"

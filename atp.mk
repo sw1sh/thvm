@@ -242,7 +242,9 @@ ATP_TESTS := \
   $(BIN)/test_wpo \
   $(BIN)/test_atp_wpo \
   $(BIN)/test_fol \
+  $(BIN)/test_vampire_pp \
   $(BIN)/test_cdcl \
+  $(BIN)/test_vsat \
   $(BIN)/test_fol_pelletier \
   $(BIN)/test_ft_alloc \
   $(BIN)/test_ft \
@@ -275,6 +277,8 @@ $(BIN)/test_atp_recover: tests/atp/test_atp_recover.c $(SRC) | $(BIN)
 # Every tests/atp/test_<name>.c without its own rule below.
 $(BIN)/test_%: tests/atp/test_%.c $(SRC) | $(BIN)
 	$(CC) $(CFLAGS) $(TEST_DEFINES) $(ATP_DEFINES) -o $@ $< $(TEST_LDFLAGS)
+
+$(BIN)/test_vampire_pp: tools/atp_cli/vampire_pp.c
 
 # Stage 1 AtpFt allocator -- src/atp/ft_alloc.c is gated on
 # THVM_ATPFT_ALLOC; nothing in src/thvm.c includes it yet, so only the

@@ -12,7 +12,10 @@
 // Skolem constant of the negated conjecture (skolem_split.p; CheckProof
 // abstained on such definitions before).  many_components.p needs more
 // than the 256 guards the bitset layer had; incremental.p a guard theory
-// the old node-budgeted DPLL could not close.
+// the old node-budgeted DPLL could not close.  The three run again under
+// THVM_FOL_VAVATAR=1, Vampire's component names, SAT solver and model
+// updates (src/vsat/), which must leave refutations CheckProof verifies;
+// vampire_names.p checks the names and the first models themselves.
 //
 // Each run is a FindProof run in a forked child over the FindProof
 // translation unit with its main renamed (FINDPROOF_LIB); the checker runs
@@ -34,6 +37,7 @@ static void check(int ok, const char *name, const char *what) {
 }
 
 static char g_out[1 << 20];
+static int  g_keep_stderr = 0;
 
 // Read fd to EOF into g_out.
 static void slurp(int fd) {
@@ -67,9 +71,13 @@ static void run_findproof(int argc, char **argv) {
   if (pid == 0) {
     close(fd[0]);
     dup2(fd[1], 1);
-    int dn = open("/dev/null", O_WRONLY);
-    if (dn >= 0) {
-      dup2(dn, 2);
+    if (g_keep_stderr) {
+      dup2(fd[1], 2);
+    } else {
+      int dn = open("/dev/null", O_WRONLY);
+      if (dn >= 0) {
+        dup2(dn, 2);
+      }
     }
     int rc = findproof_main(argc, argv);
     fflush(stdout);
@@ -133,10 +141,45 @@ static void test_problem(const char *file, const char *want) {
   check(strstr(g_out, "SZS status VerifiedGood") != NULL, file, what);
 }
 
+// Vampire's names: the negated conjecture's three ground negative
+// components are named last literal first (~1 for ~r(c)), the first model
+// selects ~1 alone, and each branch refutation moves to the next literal,
+// with the refuted literal's complement (aac=ground) selected.
+static void test_vampire_names(void) {
+  char path[1024];
+  data_path("avatar/vampire_names.p", path, sizeof path);
+  char *fp[] = {(char *)"FindProof", (char *)"--szs", (char *)"--wall=20",
+                (char *)"--fof-sup=1", (char *)"--fof-sup-only=sup-av", path};
+  setenv("THVM_FOL_TRACE_GIVEN", "1", 1);
+  g_keep_stderr = 1;
+  run_findproof(6, fp);
+  g_keep_stderr = 0;
+  unsetenv("THVM_FOL_TRACE_GIVEN");
+  char what[512];
+  snprintf(what, sizeof what, "want Unsatisfiable, got:\n%.300s", g_out);
+  check(strstr(g_out, "SZS status Unsatisfiable") != NULL, "vampire_names.p", what);
+  const char *split = strstr(g_out, "[TG] split: ");
+  const char *first = strstr(g_out, "[TG] recomputeModel: +:");
+  check(split != NULL && strncmp(split, "[TG] split: ~3 ~2 ~1\n", 21) == 0,
+        "vampire_names.p", "the split clause is not ~1 | ~2 | ~3 named last literal first");
+  check(first != NULL && strncmp(first, "[TG] recomputeModel: +: ~1\n", 27) == 0,
+        "vampire_names.p", "the first model does not select ~1 alone");
+  check(strstr(g_out, "[TG] proved: ~1\n[TG] recomputeModel: +: 1 ~2\n[TG] recomputeModel: -: ~1\n") != NULL,
+        "vampire_names.p", "refuting ~1 does not move the model to 1, ~2");
+  check(strstr(g_out, "[TG] proved: ~2\n[TG] recomputeModel: +: 2 ~3\n[TG] recomputeModel: -: ~2\n") != NULL,
+        "vampire_names.p", "refuting ~2 does not move the model to 2, ~3");
+}
+
 int main(void) {
   test_problem("avatar/many_components.p", "Unsatisfiable");
   test_problem("avatar/incremental.p", "Unsatisfiable");
   test_problem("avatar/skolem_split.p", "Theorem");
+  setenv("THVM_FOL_VAVATAR", "1", 1);
+  test_problem("avatar/many_components.p", "Unsatisfiable");
+  test_problem("avatar/incremental.p", "Unsatisfiable");
+  test_problem("avatar/skolem_split.p", "Theorem");
+  test_vampire_names();
+  unsetenv("THVM_FOL_VAVATAR");
   printf("test_atp_avatar: %d checks, %d failed\n", g_checks, g_fails);
   return g_fails != 0;
 }

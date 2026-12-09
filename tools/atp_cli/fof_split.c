@@ -1898,6 +1898,8 @@ typedef struct {
   int    sos;         // 0 engine default, or an explicit FOF_SOS mode
   u8     unfold_defs; // 1 unfold non-recursive function definitions before saturation
   u8     tgt;         // 1 Twee goal transformation: ground goal subterm definitions
+  u8     vq;          // 1 Vampire's passive container (cnf_set_vq)
+  VppCfg vpp;         // Vampire's preprocessing steps (vampire_pp.c)
 } FofPpCfg;
 
 static const FofPpCfg FOF_PREPASS = {
@@ -1915,6 +1917,44 @@ static const AtpSineOptions FOF_SINE_DEFAULT = {3.0f, 2u, 8u, 0u};
 static long fof_env_long(const char *name, long dflt) {
   const char *e = getenv(name);
   return (e != NULL && e[0] != '\0') ? atol(e) : dflt;
+}
+
+// Vampire's preprocessing (vampire_pp.c): THVM_FOL_VPP=1 takes Vampire's
+// defaults (updr on, fde=all, erd on); each option's knob overrides them.
+static void fof_vpp_env(VppCfg *p) {
+  if (fof_env_long("THVM_FOL_VPP", 0) != 0) {
+    p->updr = 1u;
+    p->fde = 1u;
+    p->erd = 1u;
+  }
+  if (getenv("THVM_FOL_UPDR") != NULL) {
+    p->updr = fof_env_long("THVM_FOL_UPDR", 0) != 0;
+  }
+  if (getenv("THVM_FOL_FDE") != NULL) {
+    long fde = fof_env_long("THVM_FOL_FDE", 0);
+    p->fde = (fde == 1 || fde == 2) ? (u8)fde : 0u;
+  }
+  if (getenv("THVM_FOL_INS") != NULL) {
+    long ins = fof_env_long("THVM_FOL_INS", 0);
+    p->ins = ins > 0 ? (u32)ins : 0u;
+  }
+  if (getenv("THVM_FOL_ERD") != NULL) {
+    p->erd = fof_env_long("THVM_FOL_ERD", 0) != 0;
+  }
+  if (getenv("THVM_FOL_VTGT") != NULL) {
+    long tgt = fof_env_long("THVM_FOL_VTGT", 0);
+    p->tgt = (tgt == 1 || tgt == 2) ? (u8)tgt : 0u;
+  }
+  if (getenv("THVM_FOL_SS") != NULL) {
+    long ss = fof_env_long("THVM_FOL_SS", 0);
+    p->ss = (ss == 1 || ss == 2) ? (u8)ss : 0u;
+  }
+  long sd = fof_env_long("THVM_FOL_SD", (long)p->sd);
+  p->sd = sd > 0 ? (u32)sd : 0u;
+  long sgt = fof_env_long("THVM_FOL_SGT", (long)p->sgt);
+  p->sgt = sgt > 0 ? (u32)sgt : 0u;
+  const char *st = getenv("THVM_FOL_ST");
+  p->st = (st != NULL && st[0] != '\0') ? (float)atof(st) : (p->st != 0.0f ? p->st : 1.0f);
 }
 
 static long fof_order_option(const char *env, const char *flag, long maximum) {
@@ -2037,8 +2077,71 @@ static void fof_apply_cli_overrides(FofPpCfg *c) {
     long v = fof_env_long("THVM_ATP_FOF_SINE", 1);
     c->sine = (v == 0) ? -1 : (v > 1) ? v : c->sine;
   }
+  fof_vpp_env(&c->vpp);
 }
 #endif
+
+// THVM_FOL_TRACE_GIVEN prints symbols as the problem spells them: the
+// reader's stand-ins for quoted and long names map back (tp_ren_note).
+static int fof_trace_sym_name(u32 lab, char *nm, size_t cap) {
+  if (!prov_sym_name(lab, nm, cap)) {
+    return 0;
+  }
+  if (g_tp_ren_cap != 0u) {
+    int sl = tp_ren_slot(nm, strlen(nm));
+    if (sl >= 0 && g_tp_ren[sl].from != NULL) {
+      snprintf(nm, cap, "%s", g_tp_ren[sl].to);
+    }
+  }
+  return 1;
+}
+
+// THVM_FOL_TRACE_GIVEN also prints the precedence the clausal ordering
+// uses, smallest first, predicates and functions apart, as `name/arity`
+// with the KBO weight after a colon: Vampire's --show_ordering lists.
+static void fof_trace_precedence(FolClause **clauses, int count, const u32 *prec,
+                                 const u32 *weights, u32 n_labels) {
+  const char *e = getenv("THVM_FOL_TRACE_GIVEN");
+  if (e == NULL || e[0] == '\0' || e[0] == '0') {
+    return;
+  }
+  FofSymbolStats *stats = (FofSymbolStats *)calloc(n_labels, sizeof(*stats));
+  u8 *pred = (u8 *)calloc(n_labels, 1);
+  u64 *keys = (u64 *)malloc((size_t)n_labels * sizeof(*keys));
+  if (stats != NULL && pred != NULL && keys != NULL) {
+    for (int i = 0; i < count; i++) {
+      for (u32 j = 0; j < clauses[i]->n_lits; j++) {
+        Term atom = clauses[i]->lits[j].atom;
+        fof_census_term(atom, stats, 0u, n_labels);
+        if (term_tag(atom) == TAG_CTR && term_ext(atom) < n_labels) {
+          pred[term_ext(atom)] = 1u;
+        }
+      }
+    }
+    for (u32 kind = 0; kind < 2u; kind++) {
+      u32 k = 0u;
+      for (u32 i = 0; i < n_labels; i++) {
+        if (stats[i].frequency > 0u && pred[i] == (u8)(kind == 0u) && !fol_label_is_eq(i)) {
+          keys[k++] = ((u64)prec[i] << 32) | i;
+        }
+      }
+      qsort(keys, k, sizeof(*keys), fof_u64_cmp);
+      fputs(kind == 0u ? "[TG] predicates:" : "[TG] functions:", stderr);
+      for (u32 r = 0; r < k; r++) {
+        u32 lab = (u32)(keys[r] & 0xFFFFFFFFu);
+        char nm[256];
+        if (!fof_trace_sym_name(lab, nm, sizeof nm)) {
+          snprintf(nm, sizeof nm, "s%u", lab);
+        }
+        fprintf(stderr, " %s/%u:%u", nm, stats[lab].arity, weights[lab]);
+      }
+      fputc('\n', stderr);
+    }
+  }
+  free(stats);
+  free(pred);
+  free(keys);
+}
 
 static void fof_pp_cfg_env(FofPpCfg *c) {
   *c = FOF_PREPASS;
@@ -2078,6 +2181,7 @@ static void fof_pp_cfg_env(FofPpCfg *c) {
   // above 512 clauses, =0 off, N>1 sets the threshold.
   long v = fof_env_long("THVM_ATP_FOF_SINE", 1);
   c->sine = (v == 0) ? -1 : (v > 1) ? v : c->sine;
+  fof_vpp_env(&c->vpp);
   // THVM_ATP_FOF_SAT_WALL: the pre-pass share of the REMAINING wall,
   // percent (default 60 -- the historical guard).  95+ hands the whole
   // slice wall to the clausal saturation: the pure-saturation lanes,
@@ -2313,11 +2417,22 @@ static u32 fof_tgt_collect(FolClause **cls, const u8 *ccnj, const u8 *sine_keep,
 // goal bonus.
 static u8 *fof_unused_prop_def_mask(int ncl, const u8 *sine_keep);
 
-static int fof_clausal_prepass_once(FolClause **cls, const u8 *ccnj, int ncl,
+// What Vampire's preprocessing (vampire_pp.c) made of the input clauses:
+// per clause the input clause it is (-1 when it was rewritten or
+// introduced) and Vampire's clause number, and how many SInE left out.
+typedef struct {
+  const i32 *src;
+  const u32 *num;
+  u32        dropped;
+} FofVppMap;
+
+static int fof_clausal_prepass_body(FolClause **cls, const u8 *ccnj, int ncl,
                                     const u8 *sine_keep, u32 budget,
-                                    const FofPpCfg *cfg, AtpStatus *st_out) {
+                                    const FofPpCfg *cfg, AtpStatus *st_out,
+                                    const FofVppMap *vm) {
   CnfState *s = cnf_init(budget);
   if (s == NULL) return 0;
+  cnf_set_trace_namer(fof_trace_sym_name);
   u64 heap_mark = HEAP_NEXT;
   u64 heap_cap = gc_enabled() ? gc_from_end() : thvm_heap_cells();
   u64 heap_lim = heap_cap - (heap_cap >> 2);
@@ -2415,6 +2530,7 @@ static int fof_clausal_prepass_once(FolClause **cls, const u8 *ccnj, int ncl,
   }
 #endif
   cnf_set_awr(s, cfg->awr_age, cfg->awr_wt);
+  if (cfg->vq) cnf_set_vq(s, 1u);
   if (cfg->goal_tier >= 0) s->goal_tier = (u32)cfg->goal_tier;
   // --proof: keep backward-subsumed clauses printable and remember
   // which CNF record each input clause id maps to, so a refutation
@@ -2486,6 +2602,7 @@ static int fof_clausal_prepass_once(FolClause **cls, const u8 *ccnj, int ncl,
     if (cfg->lpo) {
       cnf_set_lpo(s, &lpo);
     }
+    fof_trace_precedence(cls, ncl, kbo_p, kbo_w, n_labels);
   }
   // Persist the KBO per-term weight/hash memo across the whole pre-pass
   // instead of the "safe default" of invalidating it on every single
@@ -2561,7 +2678,10 @@ static int fof_clausal_prepass_once(FolClause **cls, const u8 *ccnj, int ncl,
     unfold_on = 1;
   }
 #endif
-  u8 *skip_cl = unfold_on ? fof_unused_prop_def_mask(ncl, sine_keep) : NULL;
+  u8 *skip_cl = unfold_on && vm == NULL ? fof_unused_prop_def_mask(ncl, sine_keep) : NULL;
+  if (vm != NULL && vm->dropped > 0u) {
+    whole = 0u;
+  }
   for (int i = 0; i < ncl; i++) {
     if (poll_input && cli_fe_late()) {
       s->status = ATP_ABORTED;
@@ -2621,6 +2741,7 @@ static int fof_clausal_prepass_once(FolClause **cls, const u8 *ccnj, int ncl,
       fol_clause_free(c);
       continue;
     }
+    vpp_trace_final(c, vm != NULL ? vm->num[i] : (u32)i + 1u, ccnj[i]);
     i32 cid = (active_axioms && !ccnj[i]) ? cnf_add_active_axiom(s, c)
                                          : cnf_add_clause_goal(s, c, ccnj[i]);
     if (cid < 0) {
@@ -2635,7 +2756,7 @@ static int fof_clausal_prepass_once(FolClause **cls, const u8 *ccnj, int ncl,
         id2cap = nc;
       }
     }
-    if (id2cnf != NULL && cid >= 0 && cid < id2cap) id2cnf[cid] = i;
+    if (id2cnf != NULL && cid >= 0 && cid < id2cap) id2cnf[cid] = vm != NULL ? vm->src[i] : i;
     if (s->status != ATP_RUNNING) {
       break;
     }
@@ -2816,6 +2937,114 @@ static int fof_clausal_prepass_once(FolClause **cls, const u8 *ccnj, int ncl,
   (void)ndropped;
 #endif
   return 0;
+}
+
+// --- Vampire's preprocessing (vampire_pp.c) --------------------------------
+// The symbols it introduces (sP<n>, sF<n>) enter the reader's table; a
+// later attempt that introduces the same name reuses the symbol.
+static u32 *g_fof_vpp_labs = NULL;
+static u32  g_fof_vpp_nlabs = 0u;
+static u32  g_fof_vpp_cap = 0u;
+
+static u32 fof_vpp_fresh(void *ctx, const char *name, u32 arity, u8 pred) {
+  (void)ctx;
+  (void)arity;
+  (void)pred;
+  u32 lab = pc_lookup(name);
+  if (lab != PC_NOT_FOUND) {
+    for (u32 i = 0; i < g_fof_vpp_nlabs; i++) {
+      if (g_fof_vpp_labs[i] == lab) {
+        return lab;
+      }
+    }
+    return 0u;
+  }
+  if (g_fof_vpp_nlabs == g_fof_vpp_cap) {
+    u32  ncap = g_fof_vpp_cap ? g_fof_vpp_cap * 2u : 64u;
+    u32 *nl = (u32 *)realloc(g_fof_vpp_labs, sizeof(u32) * ncap);
+    if (nl == NULL) {
+      return ~0u;
+    }
+    g_fof_vpp_labs = nl;
+    g_fof_vpp_cap = ncap;
+  }
+  lab = pc_intern(name);
+  if (lab == PC_NOT_FOUND) {
+    return ~0u;
+  }
+  g_fof_vpp_labs[g_fof_vpp_nlabs++] = lab;
+  return lab;
+}
+
+// Vampire's protected and interpreted symbols: never pure, never defined.
+static u8 fof_vpp_protect(void *ctx, u32 lab) {
+  (void)ctx;
+  return lab < PC_LAB_BASE || fol_arith_symbol(lab);
+}
+
+static u32 fof_vpp_eq_lab(void *ctx, u32 fun) {
+  (void)ctx;
+  u32 eq = fof_tgt_eq_lab_for(fun);
+  return eq == PC_NOT_FOUND ? FOL_LAB_EQ : eq;
+}
+
+static u8 *fof_vpp_candidates(const u8 *ccnj, int ncl, u8 ss);
+
+// Whether the pre-pass puts the axioms into the active set at once (the
+// sos_mode of fof_clausal_prepass_body).
+static u8 fof_vpp_sos_axioms(const FofPpCfg *cfg) {
+  long sos = cfg->sos;
+#ifndef THVM_TPTP_EMBEDDED
+  if (getenv("THVM_FOL_SOS") != NULL) {
+    sos = fof_env_long("THVM_FOL_SOS", 0);
+  }
+#endif
+  return sos == FOF_SOS_ACTIVE_AXIOMS || sos == FOF_SOS_ACTIVE_ALL;
+}
+
+static int fof_clausal_prepass_once(FolClause **cls, const u8 *ccnj, int ncl,
+                                    const u8 *sine_keep, u32 budget,
+                                    const FofPpCfg *cfg, AtpStatus *st_out) {
+  if (!vpp_active(&cfg->vpp)) {
+    return fof_clausal_prepass_body(cls, ccnj, ncl, sine_keep, budget, cfg, st_out, NULL);
+  }
+  u8 *cand = fof_vpp_candidates(ccnj, ncl, cfg->vpp.ss);
+  if (cand == NULL) {
+    return 0;
+  }
+  u64      heap_mark = HEAP_NEXT;
+  VppHooks hooks = { fof_vpp_fresh, fof_vpp_protect, fof_vpp_eq_lab, NULL };
+  Vpp      v;
+  u8       ok = vpp_build(&v, cls, ccnj, cand, sine_keep, ncl, &hooks) && vpp_run(&v, &cfg->vpp);
+  free(cand);
+  FolClause **vcls = ok ? (FolClause **)malloc(sizeof(FolClause *) * (v.n + 1u)) : NULL;
+  u8         *vccnj = ok ? (u8 *)malloc(v.n + 1u) : NULL;
+  i32        *vsrc = ok ? (i32 *)malloc(sizeof(i32) * (v.n + 1u)) : NULL;
+  u32        *vnum = ok ? (u32 *)malloc(sizeof(u32) * (v.n + 1u)) : NULL;
+  int         r = 0;
+  if (vcls != NULL && vccnj != NULL && vsrc != NULL && vnum != NULL &&
+      vpp_order_for_engine(&v, fof_vpp_sos_axioms(cfg))) {
+    for (u32 i = 0; i < v.n; i++) {
+      vcls[i] = v.u[i].c;
+      vccnj[i] = v.u[i].role;
+      vsrc[i] = v.u[i].changed ? -1 : v.u[i].src;
+      vnum[i] = v.u[i].num;
+    }
+#ifndef THVM_TPTP_EMBEDDED
+    fprintf(stderr, "FindProof: Vampire preprocessing: %d -> %u clause(s) (sine -%u, "
+            "pure -%u, fde %u, ins %u, erd %u, tgt %u, entry %u)\n", ncl, v.n, v.n_sine_out,
+            v.n_pure, v.n_fde, v.n_ins, v.n_erd, v.n_tgt, v.n_entry);
+#endif
+    FofVppMap vm = { vsrc, vnum, v.n_sine_out };
+    r = fof_clausal_prepass_body(vcls, vccnj, (int)v.n, NULL, budget, cfg, st_out, &vm);
+  }
+  free(vcls);
+  free(vccnj);
+  free(vsrc);
+  free(vnum);
+  vpp_free(&v);
+  HEAP_NEXT = heap_mark;
+  return r;
 }
 
 // --- one-element-model satisfiability gate --------------------------------
@@ -3100,12 +3329,36 @@ typedef struct {
   int  provenance;
   u8   seed;
   u8   in_main;
+  u8   vampire_axiom;   // Vampire reads the role as an axiom (Parse/TPTP.cpp:1298-1307), a SInE candidate
 } FofInputRecord;
 
 static FofInputRecord *g_oe_form = NULL;
 static int   g_oe_nform = 0;
 static int   g_oe_cap = 0;
 static int   g_oe_role_bad = 0;    // a role outside the axiom/conjecture family
+
+// The SInE candidates of Vampire's preprocessing: Vampire's axioms
+// (ss=axioms) or the included records (ss=included), read off the
+// records when they index the clauses.
+static u8 *fof_vpp_candidates(const u8 *ccnj, int ncl, u8 ss) {
+  u8 *cand = (u8 *)calloc((size_t)ncl + 1u, 1u);
+  if (cand == NULL) {
+    return NULL;
+  }
+  if (g_oe_nform > 0 && g_oe_form[g_oe_nform - 1].clause_end == ncl) {
+    for (int r = 0, start = 0; r < g_oe_nform; r++) {
+      for (int c = start; c < g_oe_form[r].clause_end; c++) {
+        cand[c] = ss == 2u ? (u8)!g_oe_form[r].in_main : g_oe_form[r].vampire_axiom;
+      }
+      start = g_oe_form[r].clause_end;
+    }
+  } else {
+    for (int c = 0; c < ncl; c++) {
+      cand[c] = ss == 2u ? 0u : (u8)(ccnj[c] == 0u);
+    }
+  }
+  return cand;
+}
 
 static int fof_oe_role_ok(const char *role) {
   static const char *ok[] = {
@@ -3855,7 +4108,7 @@ static int fof_clausal_prepass(FolClause **cls, const u8 *ccnj, int ncl,
     if (sine_keep == NULL) {
       return 0;
     }
-  } else if (cfg->sine >= 0 && ncl > cfg->sine) {
+  } else if (cfg->sine >= 0 && ncl > cfg->sine && !vpp_active(&cfg->vpp)) {
     sine_keep = fof_sine_cone(cls, ccnj, ncl, (int)cfg->sine);
   }
   AtpStatus st = ATP_RUNNING;
@@ -4780,8 +5033,13 @@ static void tp_fof_load(TpProblem *tp, const char *text) {
     }
     if (pc_nsyms >= pc_sym_limit - 1) tp_giveup("problem exceeds symbol bound");
     int is_conj = (strcmp(rolebuf, "conjecture") == 0);
-    int conj_mark = is_conj || (strcmp(rolebuf, "negated_conjecture") == 0) ||
-                    (strcmp(rolebuf, "hypothesis") == 0);
+    // THVM_FOL_HYP_GOAL=0: a hypothesis is marked 2, apart from the
+    // conjecture, as Vampire reads it: an assumption, whose descendants
+    // are no goal clauses (Kernel/Inference.hpp:826) yet stay in the set
+    // of support.
+    int conj_mark = (is_conj || strcmp(rolebuf, "negated_conjecture") == 0) ? 1
+                    : strcmp(rolebuf, "hypothesis") != 0              ? 0
+                    : fof_env_long("THVM_FOL_HYP_GOAL", 1) != 0       ? 1 : 2;
     if (is_conj) {
       if (++n_conjectures > 1) tp_giveup("multiple conjecture records");
       g_cli_fof_conjecture = 1;
@@ -4851,7 +5109,10 @@ static void tp_fof_load(TpProblem *tp, const char *text) {
       if (cls_rec != NULL) cls_rec[ncl] = rec_ix;
       ncl++;
     }
-    g_oe_form[g_oe_nform++] = (FofInputRecord){f, ncl, rec_ix, sine_seed, tp_rec_in_main(n_rec)};
+    u8 vampire_axiom = strcmp(rolebuf, "axiom") == 0 || strcmp(rolebuf, "plain") == 0 ||
+                       strcmp(rolebuf, "definition") == 0;
+    g_oe_form[g_oe_nform++] = (FofInputRecord){f, ncl, rec_ix, sine_seed, tp_rec_in_main(n_rec),
+                                               vampire_axiom};
     free(recc);
   }
   fol_set_poll(NULL);
