@@ -25,10 +25,10 @@ RelatedTutorials: [ATP, AtpMethods, Disproof, TPTPImport, Waldmeister]
 
 ## Experimental setup and raw Tabular assets
 
-All head-to-head measurements were collected on the same 32-vCPU x86-64 Linux host (1 core per problem, zero CPU overlap between provers) against TPTP v10.0.0:
+All measurements run against TPTP v10.0.0 on x86-64 Linux, one CPU per problem:
 
-- **In-process `TFindProof`**: `TFindProof["TPTP" -> text, "Status", TimeConstraint -> w]` inside Wolfram 15.0.1 with `THVM_FINDPROOF` unset and no external `FindProof` binary (`$TPTPInProcess === True`). One unified portfolio handles all problem classes automatically.
-- **Vampire 5.0.1**: official release binary (`commit 1b13eaf`), invoked with `--mode portfolio --schedule casc --cores 1 -t w -p off` on theorem divisions and `--mode portfolio --schedule casc_sat` on non-theorem and satisfiable divisions (`SAT`, `FNT`, `TFN`, `THN`, `TNT`). Note that the public Vampire 5.0.1 release binary parses and proves typed higher-order (`THF`) problems natively, but runs a generic first-order schedule on them rather than the separate competition higher-order build; official historical CASC scoreboard figures are joined in alongside the same-hardware numbers for transparency.
+- **In-process `TFindProof`**: the portfolio that `TFindProof["TPTP" -> text, "Status", TimeConstraint -> w]` runs inside the Wolfram Kernel through the THVMLink library, with no external `FindProof` binary (`$TPTPInProcess === True`). One unified portfolio handles all problem classes automatically. The 15-second table measures the current release, run through `bin/tptp_inproc`, the same library entry without a kernel, on 16-vCPU machines with 14 problems at a time. The 5-second and 120-second tables measure an earlier build, before the portfolio changes the 15-second table reflects, run in Wolfram 15.0.1 on a 32-vCPU host with no overlap between provers.
+- **Vampire 5.0.1**: official release binary (`commit 1b13eaf`), invoked on the 32-vCPU host with `--mode portfolio --schedule casc --cores 1 -t w -p off` on theorem divisions and `--mode portfolio --schedule casc_sat` on non-theorem and satisfiable divisions (`SAT`, `FNT`, `TFN`, `THN`, `TNT`). The public Vampire 5.0.1 release binary parses and proves typed higher-order (`THF`) problems natively, but runs a generic first-order schedule on them rather than the separate competition higher-order build. Official historical CASC scoreboard figures are joined in alongside these numbers for comparison.
 
 Only raw per-problem records are stored in the paclet assets. Load all six Parquet assets directly as native [Tabular]() objects:
 
@@ -109,7 +109,7 @@ Tabular[{<|
 
 ## All 26 CASC editions (2001 to 2026, 15-second wall limit)
 
-At a 15-second wall-clock limit across all 9,824 unique CASC problems present in TPTP v10.0.0, in-process [TFindProof]() solves **6,229 / 9,824 (63.41%)** (up **+378 solves** from 5,851 at 5 seconds), compared with Vampire 5.0.1 (`casc` + `casc_sat`) at **6,487 / 9,824 (66.03%)**, with **1,107 problems solved exclusively by in-process [TFindProof]()**, **0 soundness mismatches**, and **0 crashes**. In-process [TFindProof]() wins 5 editions outright (`CASC-23`, `CASC-J7`, `CASC-25`, `CASC-26`, and `CASC-J11` at 872 vs 819) and leads `THF` by +972 solves (1,471 vs 499, 70.1% vs 23.8%).
+At a 15-second wall-clock limit across all 9,824 unique CASC problems present in TPTP v10.0.0, in-process [TFindProof]() solves **6,737 / 9,824 (68.58%)**, compared with Vampire 5.0.1 (`casc` + `casc_sat`) at **6,487 / 9,824 (66.03%)**, with **1,250 problems solved only by in-process [TFindProof]()** and 1,000 only by Vampire, **0 soundness mismatches** and **0 crashes**. In-process [TFindProof]() solves more than Vampire in 15 of the 26 editions, from `CASC-J5` (2010) through `CASC-J13` (2026) except `CASC-29` and `CASC-30`. The lead comes from `THF` (1,584 vs 499, 68.1% vs 21.5%), where the public Vampire binary runs a first-order schedule; Vampire solves more in every other category, 5,988 against 5,153 outside `THF`.
 
 Aggregate solve rates per CASC edition live with [AggregateRows]() and plot 2001 (`CASC-JC`) through 2026 (`CASC-J13`):
 
@@ -141,7 +141,7 @@ With[{
         },
         PlotStyle -> {Directive[RGBColor[0.12, 0.47, 0.71], Thick], Directive[RGBColor[0.84, 0.15, 0.16], Thick, Dashed]},
         PlotMarkers -> {Automatic, Small},
-        PlotLegends -> Placed[{"TFindProof (in-process WL, 15s)", "Vampire 5.0.1 (casc + casc_sat, 15s)"}, Above],
+        PlotLegends -> Placed[{"TFindProof (in-process, 15s)", "Vampire 5.0.1 (casc + casc_sat, 15s)"}, Above],
         Frame -> True,
         FrameLabel -> {"CASC Edition Year (2001 CASC-JC through 2026 CASC-J13)", "Problems Solved (%)"},
         PlotLabel -> "All 26 CASC Editions: In-Process TFindProof vs Vampire 5.0.1 (15s Wall)",
@@ -183,7 +183,7 @@ With[{
             Lookup[byDiv, divOrder],
             ChartLabels -> {Placed[divOrder, Below], None},
             ChartStyle -> {RGBColor[0.12, 0.47, 0.71], RGBColor[0.84, 0.15, 0.16]},
-            ChartLegends -> Placed[{"TFindProof (in-process WL, 15s)", "Vampire 5.0.1 (casc + casc_sat, 15s)"}, Above],
+            ChartLegends -> Placed[{"TFindProof (in-process, 15s)", "Vampire 5.0.1 (casc + casc_sat, 15s)"}, Above],
             Frame -> True,
             FrameLabel -> {"CASC Division (Unique TPTP v10.0.0 Problems)", "Solved (%)"},
             PlotLabel -> "CASC Division Solve Rates Across All 26 Editions (15s Wall)",
@@ -206,7 +206,7 @@ With[{
     ListLinePlot[
         {cactusCurve[thvmTimes, grid], cactusCurve[vampTimes, grid]},
         PlotStyle -> {Directive[RGBColor[0.12, 0.47, 0.71], Thick], Directive[RGBColor[0.84, 0.15, 0.16], Thick, Dashed]},
-        PlotLegends -> Placed[{"TFindProof (in-process WL)", "Vampire 5.0.1 (casc + casc_sat)"}, Above],
+        PlotLegends -> Placed[{"TFindProof (in-process, 15s)", "Vampire 5.0.1 (casc + casc_sat, 15s)"}, Above],
         Frame -> True,
         FrameLabel -> {"Wall Time Cutoff (s)", "Cumulative Unique CASC Problems Solved"},
         PlotLabel -> "Solve-Time Profile Across 9,824 Unique CASC Problems (15s Wall)",
@@ -216,7 +216,7 @@ With[{
 ]
 ```
 
-Compare how increasing the timeout from 5 seconds to 15 seconds (combined with the expanded portfolio and timeout-aware finite-model scaling) increases in-process [TFindProof]() solves across categories by joining `casc15` with the 5-second `tptp` table:
+Compare the 15-second solves of the current release with the 5-second solves of the earlier build, category by category, by joining `casc15` with the 5-second `tptp` table; the difference combines the longer time limit with the portfolio changes between the two builds:
 
 ```wl
 With[{
@@ -245,7 +245,7 @@ With[{
 ]
 ```
 
-Join recent per-division 15-second aggregates (`CASC-28` through `CASC-J13`, 2021 to 2026) with `tables["CASCOfficial"]` to show same-hardware 15-second scores alongside the published historical CASC division winners (which ran with full competition multi-core budgets of 120 to 300 seconds):
+Join recent per-division 15-second aggregates (`CASC-28` through `CASC-J13`, 2021 to 2026) with `tables["CASCOfficial"]` to show the 15-second scores alongside the published historical CASC division winners (which ran with full competition multi-core budgets of 120 to 300 seconds):
 
 ```wl
 With[{
@@ -271,7 +271,7 @@ With[{
 
 ## Full TPTP v10.0.0 library (all 27,053 problems)
 
-Separately from CASC selection, both provers were evaluated across the entire TPTP v10.0.0 release (all 27,053 problems) at a 5-second wall-clock limit. In-process [TFindProof]() solves **14,921 / 27,053 (55.15%)** versus Vampire 5.0.1's **14,865 / 27,053 (54.95%)** (+56 solves overall), with **0 soundness mismatches against Vampire** and **0 crashes**, including **2,143 problems solved by in-process [TFindProof]() that Vampire 5.0.1 did not solve within 5 seconds**.
+Separately from CASC selection, both provers were evaluated across the entire TPTP v10.0.0 release (all 27,053 problems) at a 5-second wall-clock limit, with the earlier build of the portfolio. In-process [TFindProof]() solves **14,921 / 27,053 (55.15%)** versus Vampire 5.0.1's **14,865 / 27,053 (54.95%)** (+56 solves overall), with **0 soundness mismatches against Vampire** and **0 crashes**, including **2,143 problems solved by in-process [TFindProof]() that Vampire 5.0.1 did not solve within 5 seconds**.
 
 Aggregate the full 27,053-problem table across all 10 standard TPTP v10.0.0 categories (`CNF`, `FNT`, `FOF`, `SAT`, `TF0`, `TF1`, `TFA`, `THF`, `TXF`, `UEQ`):
 
@@ -383,7 +383,7 @@ With[{
 
 ## Official 120-second CASC timeout (300 stratified problems)
 
-At the official CASC wall-clock time limit of 120 seconds per problem on a stratified 300-problem TPTP v10.0.0 suite (30 problems drawn from each of the 10 main categories), in-process [TFindProof]() solves **250 / 300 (83.3%)**, ahead of Vampire 5.0.1's **247 / 300 (82.3%)**, with **0 soundness mismatches** and **0 crashes**, leading on `THF` (20 vs 10), `TXF` (28 vs 25), and `TF0` (24 vs 22), tying on `TFA` (27 vs 27) and `TF1` (26 vs 26), and within one solve on `SAT` (29 vs 30), `UEQ` (25 vs 26), and `FOF` (24 vs 25):
+At the official CASC wall-clock time limit of 120 seconds per problem on a stratified 300-problem TPTP v10.0.0 suite (30 problems drawn from each of the 10 main categories), the earlier build of in-process [TFindProof]() solves **250 / 300 (83.3%)**, ahead of Vampire 5.0.1's **247 / 300 (82.3%)**, with **0 soundness mismatches** and **0 crashes**, leading on `THF` (20 vs 10), `TXF` (28 vs 25), and `TF0` (24 vs 22), tying on `TFA` (27 vs 27) and `TF1` (26 vs 26), and within one solve on `SAT` (29 vs 30), `UEQ` (25 vs 26), and `FOF` (24 vs 25):
 
 ```wl
 With[{
