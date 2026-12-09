@@ -1182,9 +1182,18 @@ static u32 cnf_pri_key(const CnfState *s, const FolClause *c, u32 w, u8 goal) {
                             : w + CNF_NONGOAL_PENALTY;
 }
 
+// Vampire's simplifying inferences keep their main premise's age
+// (Kernel/Inference.cpp:426-452; subsumption resolution's main premise
+// is the clause that loses the literal, SATSubsumptionAndResolution.cpp
+// :764-776).  A simplification names that premise here for the clause
+// it adds next; cnf_add_clause_traced takes it, under Vampire mode.
+static u32 g_cnf_age_of = FOL_NO_PARENT;
+
 static i32 cnf_add_clause_traced(CnfState *s, FolClause *c,
                                  FolInference rule,
                                  u32 parent_a, u32 parent_b) {
+  u32 age_of = g_cnf_age_of;
+  g_cnf_age_of = FOL_NO_PARENT;
   if (s == NULL || c == NULL) return -1;
   // Assumption set: the parents' union.  Component clauses get their
   // {guard} singleton patched in by the splitter.
@@ -1308,6 +1317,8 @@ static i32 cnf_add_clause_traced(CnfState *s, FolClause *c,
   u32 age = 0u;
   if (rule == FOL_INF_SPLIT && parent_a != FOL_NO_PARENT) {
     age = s->cage[parent_a];
+  } else if (s->vq_on && age_of != FOL_NO_PARENT) {
+    age = s->cage[age_of];
   } else if (s->vq_on && rule == FOL_INF_DEMOD && parent_b != FOL_NO_PARENT) {
     // Vampire: a simplifying inference keeps its main premise's age
     // (Kernel/Inference.cpp:434-442); a demodulation's is the rewritten clause.
@@ -5416,6 +5427,7 @@ static void cnf_backward_subresolve(CnfState *s, u32 new_id) {
         continue;
       }
       u32 n_before = s->n;
+      g_cnf_age_of = i;
       if (cnf_store_new(s, d, FOL_INF_RESOLVE, new_id, i, 0u) < 0) {
         fol_clause_free(d);
       }
@@ -5466,10 +5478,21 @@ static FolClause *cnf_condense_step(const FolClause *c) {
   return NULL;
 }
 
+// cnf_add_clause_traced for a clause keeping age_of's age under Vampire
+// mode (FOL_NO_PARENT: a generating conclusion's age).
+static i32 cnf_add_aged(CnfState *s, FolClause *c, FolInference rule,
+                        u32 parent_a, u32 parent_b, u32 age_of) {
+  g_cnf_age_of = age_of;
+  return cnf_add_clause_traced(s, c, rule, parent_a, parent_b);
+}
+
 static void cnf_consider(CnfState *s, FolClause *c,
                          FolInference rule,
                          u32 parent_a, u32 parent_b) {
   if (c == NULL) return;
+  // A simplification's conclusion keeps the age of the clause it
+  // simplified, through a chain of them the generating conclusion's.
+  u32 age_of = FOL_NO_PARENT;
   if (s->status != ATP_RUNNING) { fol_clause_free(c); return; }
   // One given can generate thousands of conclusions; poll the wall here
   // too so a step that floods cnf_consider (rather than one long
@@ -5526,7 +5549,7 @@ static void cnf_consider(CnfState *s, FolClause *c,
     }
     fol_clause_canon_vars(d);
     fol_clause_dedup(d);
-    i32 orig = cnf_add_clause_traced(s, c, rule, parent_a, parent_b);
+    i32 orig = cnf_add_aged(s, c, rule, parent_a, parent_b, age_of);
     if (orig < 0) {
       fol_clause_free(d);
       break;
@@ -5536,6 +5559,7 @@ static void cnf_consider(CnfState *s, FolClause *c,
     }
     s->cpicked[(u32)orig] = 1u;
     cnf_retire(s, (u32)orig);
+    age_of = (u32)orig;
     c = d;
     rule = ar_rule;
     parent_a = (u32)orig;
@@ -5555,7 +5579,7 @@ static void cnf_consider(CnfState *s, FolClause *c,
     if (ti == FOL_MAX_LITS) break;
     FolClause *d = cnf_drop_lit_copy(c, ti);
     if (d == NULL) break;
-    i32 orig = cnf_add_clause_traced(s, c, rule, parent_a, parent_b);
+    i32 orig = cnf_add_aged(s, c, rule, parent_a, parent_b, age_of);
     if (orig < 0) {
       fol_clause_free(d);
       break;
@@ -5565,6 +5589,7 @@ static void cnf_consider(CnfState *s, FolClause *c,
     }
     s->cpicked[(u32)orig] = 1u;
     cnf_retire(s, (u32)orig);
+    age_of = (u32)orig;
     c = d;
     rule = FOL_INF_REFLEX;
     parent_a = (u32)orig;
@@ -5583,7 +5608,7 @@ static void cnf_consider(CnfState *s, FolClause *c,
     if (d == NULL) break;
     fol_clause_canon_vars(d);
     fol_clause_dedup(d);
-    i32 orig = cnf_add_clause_traced(s, c, rule, parent_a, parent_b);
+    i32 orig = cnf_add_aged(s, c, rule, parent_a, parent_b, age_of);
     if (orig < 0) {
       fol_clause_free(d);
       break;
@@ -5593,6 +5618,7 @@ static void cnf_consider(CnfState *s, FolClause *c,
     }
     s->cpicked[(u32)orig] = 1u;
     cnf_retire(s, (u32)orig);
+    age_of = (u32)orig;
     c = d;
     rule = FOL_INF_REFLEX;
     parent_a = (u32)orig;
@@ -5610,13 +5636,14 @@ static void cnf_consider(CnfState *s, FolClause *c,
       if (ti == FOL_MAX_LITS) break;
       FolClause *d2 = cnf_drop_lit_copy(c, ti);
       if (d2 == NULL) break;
-      i32 o2 = cnf_add_clause_traced(s, c, rule, parent_a, parent_b);
+      i32 o2 = cnf_add_aged(s, c, rule, parent_a, parent_b, age_of);
       if (o2 < 0) {
         fol_clause_free(d2);
         break;
       }
       s->cpicked[(u32)o2] = 1u;
       cnf_retire(s, (u32)o2);
+      age_of = (u32)o2;
       c = d2;
       rule = FOL_INF_REFLEX;
       parent_a = (u32)o2;
@@ -5634,7 +5661,7 @@ static void cnf_consider(CnfState *s, FolClause *c,
     if (d == NULL) {
       break;
     }
-    i32 orig = cnf_add_clause_traced(s, c, rule, parent_a, parent_b);
+    i32 orig = cnf_add_aged(s, c, rule, parent_a, parent_b, age_of);
     if (orig < 0) {
       fol_clause_free(d);
       break;
@@ -5644,6 +5671,7 @@ static void cnf_consider(CnfState *s, FolClause *c,
     }
     s->cpicked[(u32)orig] = 1u;
     cnf_retire(s, (u32)orig);
+    age_of = (u32)orig;
     c = d;
     rule = FOL_INF_FACTOR;
     parent_a = (u32)orig;
@@ -5672,7 +5700,7 @@ static void cnf_consider(CnfState *s, FolClause *c,
       break;
     }
     // Record the generating inference before replacing its conclusion.
-    i32 orig = cnf_add_clause_traced(s, c, rule, parent_a, parent_b);
+    i32 orig = cnf_add_aged(s, c, rule, parent_a, parent_b, age_of);
     if (orig < 0) {
       fol_clause_free(d);
       break;
@@ -5682,6 +5710,7 @@ static void cnf_consider(CnfState *s, FolClause *c,
     }
     s->cpicked[(u32)orig] = 1u;
     cnf_retire(s, (u32)orig);
+    age_of = (u32)orig;
     c = d;
     rule = FOL_INF_RESOLVE;
     parent_a = side;
@@ -5705,6 +5734,7 @@ static void cnf_consider(CnfState *s, FolClause *c,
   // stored clause on the plain path, the components on a split (the
   // provenance-only original is cpicked and skipped).
   u32 first = s->n;
+  g_cnf_age_of = age_of;
   cnf_store_new(s, c, rule, parent_a, parent_b, 0u);
   if (s->retain_dead) {
     cnf_fd_clear_pending(s);
@@ -6682,7 +6712,7 @@ static u8 cnf_strip_trivial_stored(CnfState *s, u32 *pid) {
       cnf_empty_derived(s, d, FOL_INF_REFLEX, cur_id, FOL_NO_PARENT);
       return 1u;
     }
-    i32 nid = cnf_add_clause_traced(s, d, FOL_INF_REFLEX, cur_id, FOL_NO_PARENT);
+    i32 nid = cnf_add_aged(s, d, FOL_INF_REFLEX, cur_id, FOL_NO_PARENT, cur_id);
     if (nid < 0) {
       fol_clause_free(d);
       return 1u;
@@ -6716,7 +6746,7 @@ static u8 cnf_der_stored(CnfState *s, u32 *pid, u8 mark_picked) {
       fol_clause_free(d);
       return 1u;
     }
-    i32 nid = cnf_add_clause_traced(s, d, FOL_INF_REFLEX, cur_id, FOL_NO_PARENT);
+    i32 nid = cnf_add_aged(s, d, FOL_INF_REFLEX, cur_id, FOL_NO_PARENT, cur_id);
     if (nid < 0) {
       fol_clause_free(d);
       return 1u;
@@ -6769,7 +6799,7 @@ fn u32 cnf_der_inputs(CnfState *s) {
       if (d == NULL) break;
       fol_clause_canon_vars(d);
       fol_clause_dedup(d);
-      i32 mid = cnf_add_clause_traced(s, cur, FOL_INF_REFLEX, prev, FOL_NO_PARENT);
+      i32 mid = cnf_add_aged(s, cur, FOL_INF_REFLEX, prev, FOL_NO_PARENT, prev);
       if (mid < 0) {
         fol_clause_free(d);
         break;
@@ -6780,6 +6810,7 @@ fn u32 cnf_der_inputs(CnfState *s) {
       cur = d;
     }
     if (cur != NULL && s->status == ATP_RUNNING) {
+      g_cnf_age_of = prev;
       if (cnf_store_new(s, cur, FOL_INF_REFLEX, prev, FOL_NO_PARENT, goal) < 0) {
         fol_clause_free(cur);
       }
@@ -6818,7 +6849,7 @@ fn u32 cnf_condense_inputs(CnfState *s) {
       if (d == NULL) {
         break;
       }
-      i32 mid = cnf_add_clause_traced(s, cur, FOL_INF_FACTOR, prev, FOL_NO_PARENT);
+      i32 mid = cnf_add_aged(s, cur, FOL_INF_FACTOR, prev, FOL_NO_PARENT, prev);
       if (mid < 0) {
         fol_clause_free(d);
         break;
@@ -6830,6 +6861,7 @@ fn u32 cnf_condense_inputs(CnfState *s) {
       total++;
     }
     if (cur != NULL && s->status == ATP_RUNNING) {
+      g_cnf_age_of = prev;
       if (cnf_store_new(s, cur, FOL_INF_FACTOR, prev, FOL_NO_PARENT, goal) < 0) {
         fol_clause_free(cur);
       }
@@ -7165,7 +7197,7 @@ static u8 cnf_forward_subresolve(CnfState *s, u32 *pid) {
       if (g_cnf_late) s->status = ATP_ABORTED;
       return 1u;
     }
-    i32 nid = cnf_add_clause_traced(s, d, FOL_INF_RESOLVE, side, target);
+    i32 nid = cnf_add_aged(s, d, FOL_INF_RESOLVE, side, target, target);
     if (nid < 0) {
       fol_clause_free(d);
       return 1u;

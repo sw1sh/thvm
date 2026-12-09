@@ -3230,6 +3230,41 @@ int main(void) {
     cnf_free(s);
   }
 
+  // Vampire mode: a simplification's conclusion keeps the age of the
+  // clause it simplified (Kernel/Inference.cpp:426-452), here a
+  // generated clause of age 1 that forward subsumption resolution and
+  // trivial inequality removal shorten; otherwise the age grows by one
+  // per step.
+  TEST_BEGIN("fol/vq-simplification-age");
+  for (u8 vq = 0u; vq < 2u; vq++) {
+    CnfState *s = cnf_init(16);
+    cnf_set_discount(s, 1u);
+    cnf_set_fsr(s, 1u);
+    if (vq) {
+      cnf_set_vq(s, 1u);
+    }
+    FolClause *side = fol_clause_new(2);
+    side->lits[0] = (FolLit){.atom = pred1(P_Q, v(0)), .sign = 0};
+    side->lits[1] = (FolLit){.atom = pred1(P_P, pred1(L_f, v(0))), .sign = 0};
+    cnf_add_clause(s, side);
+    CHECK(cnf_step(s) == ATP_RUNNING);
+    FolClause *target = fol_clause_new(3);
+    target->lits[0] = (FolLit){.atom = pred1(P_P, pred1(L_f, k(L_a))), .sign = 1};
+    target->lits[1] = (FolLit){.atom = pred1(P_Q, k(L_a)), .sign = 0};
+    target->lits[2] = (FolLit){.atom = pred1(P_R, k(L_b)), .sign = 0};
+    cnf_consider(s, target, FOL_INF_RESOLVE, 0u, 0u);
+    CHECK(s->n == 3u && s->trace[2].rule == FOL_INF_RESOLVE && s->trace[2].parent_b == 1u);
+    CHECK_EQ(s->cage[1], 1u);
+    CHECK_EQ(s->cage[2], vq ? 1u : 2u);
+    FolClause *triv = fol_clause_new(2);
+    triv->lits[0] = (FolLit){.atom = pred2(FOL_LAB_EQ, k(L_a), k(L_a)), .sign = 1};
+    triv->lits[1] = (FolLit){.atom = pred1(P_R, k(L_a)), .sign = 0};
+    cnf_consider(s, triv, FOL_INF_RESOLVE, 0u, 0u);
+    CHECK(s->n == 5u && s->trace[4].rule == FOL_INF_REFLEX && s->trace[4].parent_a == 3u);
+    CHECK_EQ(s->cage[4], vq ? 1u : 2u);
+    cnf_free(s);
+  }
+
   TEST_BEGIN("fol/subsumption-resolution-consistent-matching");
   {
     FolLit side_lits[] = {{.atom = pred1(P_P, v(0)), .sign = 0},
