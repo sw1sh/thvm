@@ -28,7 +28,8 @@
 //   (a removal moves the last child into the hole) and turns into a list
 //   sorted by top symbol, variables first, when a fourth arrives; a leaf
 //   keeps up to six entries newest first and then turns into a list
-//   sorted by (clause number, literal), Index.hpp:42-58.
+//   sorted by (clause number, literal, term), Index.hpp:42-110, a term
+//   compared by its address, which follows its age.
 // - Retrieval (SubstitutionTree.hpp:1272-1400): depth first; where the
 //   node's variable is bound to a function term the child with that top
 //   comes first, then the variable children, else all children in order.
@@ -51,7 +52,8 @@ typedef struct {
   u64  num;     // the clause's Vampire number (leaf order)
   u32  id;      // clause id
   u32  lit;     // literal index
-  u32  sub;     // tie key inside one clause and literal (term trees)
+  u32  sub;     // which term of the literal (term trees)
+  u32  age;     // leaf order inside one clause and literal: the term's age
 } VtEnt;
 
 typedef struct {
@@ -474,8 +476,8 @@ static int vt_ent_cmp(const VtEnt *a, const VtEnt *b) {
   if (a->lit != b->lit) {
     return (a->lit < b->lit) ? -1 : 1;
   }
-  if (a->sub != b->sub) {
-    return (a->sub < b->sub) ? -1 : 1;
+  if (a->age != b->age) {
+    return (a->age < b->age) ? -1 : 1;
   }
   return 0;
 }

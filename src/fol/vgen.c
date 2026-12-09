@@ -936,7 +936,8 @@ static void cnf_vg_index(CnfState *s, CnfVgen *vg, u32 id, const FolClause *c, u
     for (u32 k = 0; k < m; k++) {
       Term t = vg->tbuf[base + k];
       if (add) {
-        fol_vt_insert_term(vt, &vg->sub, t, (VtEnt){ .num = vg->num[id], .id = id, .lit = li, .sub = k });
+        fol_vt_insert_term(vt, &vg->sub, t, (VtEnt){ .num = vg->num[id], .id = id, .lit = li, .sub = k,
+                                                      .age = cnf_vg_tid(vg, t) });
       } else {
         fol_vt_remove_term(vt, &vg->sub, t, id, li, k);
       }
@@ -947,7 +948,8 @@ static void cnf_vg_index(CnfState *s, CnfVgen *vg, u32 id, const FolClause *c, u
     for (u32 k = 0; k < ns; k++) {
       Term t = term_ctr_at(l.atom, side[k]);
       if (add) {
-        fol_vt_insert_term(vt, &vg->lhs, t, (VtEnt){ .num = vg->num[id], .id = id, .lit = li, .sub = side[k] });
+        fol_vt_insert_term(vt, &vg->lhs, t, (VtEnt){ .num = vg->num[id], .id = id, .lit = li, .sub = side[k],
+                                                      .age = cnf_vg_tid(vg, t) });
       } else {
         fol_vt_remove_term(vt, &vg->lhs, t, id, li, side[k]);
       }
