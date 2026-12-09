@@ -92,9 +92,22 @@ lane undecided.
 
 ## Where it runs
 
+* **In process** (`wl/THVMLink/CSource/thvmlink_tptp.c`, the FOF and CNF
+  portfolio): on EPR input, right after the first finite model building
+  slice and before superposition. Where the grounding fits its budget, the
+  lane grounds for 30% of the remaining wall (at most 40 s); where it does
+  not, Inst-Gen runs for 10% (at most 20 s), since superposition decides
+  most such problems sooner and some only it decides (the MSC015 problems,
+  where Inst-Gen adds one instance per round). At a 15 s wall the lane
+  alone decides 38 problems of the EPR gap list by grounding, each within
+  4.8 s, and 122 of the guard list, 119 of them within 2 s; it refutes 13
+  gap problems by Inst-Gen, 10 of them within 1.3 s.
 * **The CLI** (`bin/FindProof`): the `epr` lane (`--epr-slice=2`,
   `THVM_ATP_EPR_SLICE=2`) runs both procedures alone over its wall on EPR
-  input and gives up at once on anything else.
+  input and gives up at once on anything else. The concurrent schedule
+  launches it right after the finite model builder; the one-core list
+  (`SEQ_REST` in `tools/atp_cli/main.c`) runs it third, for 8 s per 120 s
+  of wall.
 
 ## What it does not decide
 
