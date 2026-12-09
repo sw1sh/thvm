@@ -75,6 +75,7 @@ static void tptp_reset(void) {
   fof_sine_cache_invalidate();
   fmb_free_all();
   g_fmb_wall_stopped = 0;
+  g_fmb_deep = 0;
   i10_reset();
   fol_arith_reset();
   g_fof_arith_attach = NULL;
@@ -375,8 +376,10 @@ static int tptp_run_fmb_slice(FolClause **clauses, int count, const char *pre,
   return tptp_run_fmb_slice_ex(clauses, count, pre, is_typed, slice_end, deadline, heap_base, 0);
 }
 
+// ms_only: the multi-sorted search alone (fmb_resume_ms), the builder kept
+// for a later slice.
 static int tptp_resume_fmb_slice_ex(const char *pre, int is_typed, double slice_end,
-                                    double deadline, u64 heap_base, int keep_on_wall) {
+                                    double deadline, u64 heap_base, int ms_only) {
   if (!g_fmb.resumable) {
     return 0;
   }
@@ -389,9 +392,14 @@ static int tptp_resume_fmb_slice_ex(const char *pre, int is_typed, double slice_
   double saved_fe = g_cli_fe_deadline;
   g_cli_fe_deadline = slice_end;
   g_fmb_typed = is_typed;
-  int claimed = fmb_resume(pre, keep_on_wall);
+  double now = cli_wall_now();
+  int claimed = ms_only ? fmb_resume_ms(pre) : fmb_resume(pre, 0);
   g_cli_fe_deadline = saved_fe;
   HEAP_NEXT = heap_base;
+  if (g_tptp_trace) {
+    fprintf(stderr, "tptp lane %-20s %7.3f..%7.3f r=%d\n", ms_only ? "fmb-ms" : "fmb-resume",
+            now - g_tptp_t0, cli_wall_now() - g_tptp_t0, claimed);
+  }
   return claimed;
 }
 
@@ -1541,10 +1549,11 @@ static const char *tptp_solve(const char *text, double deadline, TptpSolveOption
         return tptp_status_from_r(r);
       }
     }
-    // A sort fixed at its constant count (the KRS status constants): the
-    // multi-sorted search takes a second slice at once.
+    // A sort fixed at its constant count past the size the climb reached
+    // (the KRS status constants): the multi-sorted search alone takes a
+    // second slice at once.
     if (fmb_keep && fmb_ms_promising() &&
-        tptp_resume_fmb_slice_ex(pre, 0, cli_wall_now() + fmin(6.0, 0.2 * wall), deadline, heap_base, 1)) {
+        tptp_resume_fmb_slice_ex(pre, 0, cli_wall_now() + fmin(3.0, 0.1 * wall), deadline, heap_base, 1)) {
       embedded_free(pre);
       return g_cli_fof_conjecture ? "CounterSatisfiable" : "Satisfiable";
     }
@@ -1727,7 +1736,9 @@ static const char *tptp_solve(const char *text, double deadline, TptpSolveOption
     if (r != 0) {
       return tptp_status_from_r(r);
     }
-    if (pre != NULL && (g_fmb.resumable || g_fmb_wall_stopped) && cli_wall_now() < deadline && !embedded_abort_requested()) {
+    // Not for a climb that refuted its sizes deep past its constants (fmb_deep).
+    if (pre != NULL && (g_fmb.resumable || g_fmb_wall_stopped) && !g_fmb_deep && cli_wall_now() < deadline &&
+        !embedded_abort_requested()) {
       double fmb_cap = !g_cli_fof_conjecture ? 24.0 : 18.0;
       double fmb_frac = !g_cli_fof_conjecture ? 0.28 : 0.20;
       double fmb_rem_frac = !g_cli_fof_conjecture ? 0.75 : 0.55;

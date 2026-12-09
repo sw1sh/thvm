@@ -47,6 +47,7 @@
 #define FMB_EVAL_BUDGET 400e6
 #define FMB_SIZE_CONFLICTS 30000u
 #define FMB_OPEN_MAX 64u
+#define FMB_DEEP_N 9u
 
 enum { FMB_K_PRED = 1, FMB_K_FUN = 2, FMB_K_EQ = 3, FMB_K_TRUE = 4 };
 
@@ -93,6 +94,7 @@ typedef struct {
   CdclLit open_act[FMB_OPEN_MAX];
   u64     open_budget[FMB_OPEN_MAX];
   u8      mono;                // fmb_monotone(), read at size 1
+  u32     refuted_n;           // every size up to this one refuted
 } Fmb;
 
 static Fmb g_fmb;
@@ -101,6 +103,8 @@ static int g_fmb_corrupt = 0;  // test hook: negate the found predicate tables b
 static int g_fmb_pass = 0;     // test hook: pass every new size by unsolved
 static int g_fmb_claimed = 0;  // embedded mode: verified finite model found
 static int g_fmb_wall_stopped = 0;
+static int g_fmb_ms_only = 0;  // a resumed slice runs the multi-sorted search alone
+static int g_fmb_deep = 0;     // the last climb ended deep without a model (fmb_deep)
 static u8 *g_fmb_pure = NULL;  // pc_ix -> bit 0 pos, bit 1 neg (1 pure pos, 2 pure neg, 3 mixed)
 static int g_fmb_pure_n = 0;
 
@@ -3638,18 +3642,26 @@ static int fmb_try_multisorted(const char *text, int deep) {
   return claimed;
 }
 
-// The multi-sorted search fixed a sort at its constant count and has
-// vectors left: a portfolio gives it a second slice at once.
-static int fmb_ms_promising(void) {
+// The multi-sorted search has vectors left and fixed a sort at its
+// constant count, past the size the climb has reached when ahead: the KRS
+// status constants take 19 elements with the climb at 9, where most
+// theorems fix a sort of 2 to 5 below it.
+static int fmb_ms_fixed(int ahead) {
   if (g_fmb_ms == NULL || g_fmb_ms->done) {
     return 0;
   }
   for (u32 t = 0; t < g_fmb_ms->nsorts; t++) {
-    if (g_fmb_ms->fixed[t]) {
+    if (g_fmb_ms->fixed[t] && (!ahead || g_fmb_ms->cap[t] > g_fmb.cur_n)) {
       return 1;
     }
   }
   return 0;
+}
+
+// A portfolio gives the multi-sorted search a slice of its own at once
+// (fmb_resume_ms).
+static int fmb_ms_promising(void) {
+  return fmb_ms_fixed(1);
 }
 
 // No positive equation with a naked variable: a model of one size extends
@@ -3703,11 +3715,32 @@ static int fmb_revisit(const char *text, u32 tn) {
   return 0;
 }
 
+// A climb of non-monotone input that refuted every size up to FMB_DEEP_N
+// and past its constants, with no multi-sorted vector left: a late slot
+// would add a size or two, each a solve over millions of ground literals
+// (docs/ATP/finite_models.md).
+static int fmb_deep(void) {
+  if (g_fmb.sat == NULL || g_fmb.mono || (g_fmb_ms != NULL && !g_fmb_ms->done)) {
+    return 0;
+  }
+  u32 nconst = 0;
+  for (u32 i = 0; i < g_fmb.nsym; i++) {
+    nconst += (u32)(!g_fmb.sym[i].pred && g_fmb.sym[i].arity == 0u);
+  }
+  return g_fmb.refuted_n >= FMB_DEEP_N && g_fmb.refuted_n >= nconst;
+}
+
 static int fmb_loop(const char *text, u32 n, int resuming_solve, CdclLit act, int keep_on_wall) {
   const char *why = NULL;
   int can_resume = 0;
-  // A resumed slice shares with a promising multi-sorted search first.
-  int ms_claimed = g_fmb.ms_tried && fmb_ms_promising() && !fmb_poll(NULL) && fmb_try_multisorted(text, 0);
+  // A resumed slice shares with a multi-sorted search that fixed a sort
+  // first; one of fmb_resume_ms gives it the whole slice and leaves the
+  // climb where it stopped.
+  int ms_claimed = g_fmb.ms_tried && fmb_ms_fixed(0) && !fmb_poll(NULL) && fmb_try_multisorted(text, g_fmb_ms_only);
+  if (!ms_claimed && g_fmb_ms_only) {
+    why = "the wall";
+    can_resume = 1;
+  }
   while (why == NULL && !ms_claimed) {
     if (!resuming_solve) {
       n++;
@@ -3818,6 +3851,7 @@ static int fmb_loop(const char *text, u32 n, int resuming_solve, CdclLit act, in
         why = "no model of any size from here on";
         break;
       }
+      g_fmb.refuted_n = n;
       CdclLit off = act ^ 1u;
       cdcl_add_clause(g_fmb.sat, &off, 1u);
       while (g_fmb.nopen > 0u && g_fmb.mono) {
@@ -3834,6 +3868,7 @@ static int fmb_loop(const char *text, u32 n, int resuming_solve, CdclLit act, in
   if (!claimed && g_fmb.stopped) {
     g_fmb_wall_stopped = 1;
   }
+  g_fmb_deep = !claimed && fmb_deep();
   if (!claimed && keep_on_wall && can_resume) {
     g_fmb.resumable = 1u;
     return 0;
@@ -3864,6 +3899,7 @@ static int fmb_run_ex(FolClause **cls, int ncl, const char *text, int keep_on_wa
   fmb_reset();
   g_fmb_claimed = 0;
   g_fmb_wall_stopped = 0;
+  g_fmb_deep = 0;
   u8 *skind = NULL;
   u32 *sarity = NULL;
   const char *why = fmb_refusal(text, &skind, &sarity);
@@ -3920,6 +3956,15 @@ static int fmb_resume(const char *text, int keep_on_wall) {
   g_fmb.resumable = 0u;
   g_fmb.stopped = 0;
   return fmb_loop(text, g_fmb.cur_n, (int)g_fmb.in_solve, g_fmb.cur_act, keep_on_wall);
+}
+
+// The multi-sorted search alone over the slice; the builder stays
+// resumable unless it claims.
+static int fmb_resume_ms(const char *text) {
+  g_fmb_ms_only = 1;
+  int claimed = fmb_resume(text, 1);
+  g_fmb_ms_only = 0;
+  return claimed;
 }
 
 static int fmb_run(FolClause **cls, int ncl, const char *text) {
