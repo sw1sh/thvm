@@ -127,6 +127,18 @@ inapplicable:
   resolution of their own. The two clauses are equivalent. A proof prints
   the clausified record and then an `equality_resolution_with_deletion`
   step from it.
+- **Equality proxy** (`FofPpCfg.ep`, `fof_ep_replace`,
+  `tools/atp_cli/fof_split.c`): a lane with `ep` set writes each equality
+  literal `s = t` of its input as `sQ(s,t)` for a fresh predicate, with
+  reflexivity (`ep=1`, R), symmetry (`2`, RS) and transitivity (`3`, RST)
+  axioms but no congruence (Vampire's `ep`, `Shell/EqualityProxy.cpp`;
+  `THVM_FOL_EP` in the CLI). The replaced clauses follow from the inputs
+  and the definition `sQ(X,Y) <=> X = Y`, so a refutation answers for the
+  problem; without congruence a saturation does not, and the lane claims
+  no model. A proof prints the definition, an `equality_proxy_replacement`
+  step per replaced input and an `equality_proxy_axiom` step per axiom;
+  CheckProof confirms a replacement by mapping `sQ` back to `=`
+  (`pc_ep_replacement_matches`, `tools/proof_check.c`).
 - **Wide-functor currying** (`tp_curry_wide`, `--curry`): an n-ary
   functor with arity > 8 (e.g. TOP052's `tuple/16`) is decomposed into nested
   binary `ap2` applications so the arity-8 flatterm reader can load it. Sound
@@ -669,8 +681,8 @@ rewrite. Provenance is explicit end-to-end:
   records citing their premise cone.
 - **FOF**: the conversion chain is emitted per record --
   `nnf_transformation -> skolemisation -> cnf_transformation`, then
-  `equality_resolution_with_deletion` where that changed the clause --
-  followed by
+  `equality_resolution_with_deletion` where that changed the clause and
+  `equality_proxy_replacement` in an equality proxy lane -- followed by
   `resolution` / `superposition` / `equality_resolution` steps from the
   clausal pre-pass, closing at `$false` (verified on SEU140+2, 1.4 s,
   2026-07-16).

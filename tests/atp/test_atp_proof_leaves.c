@@ -18,7 +18,8 @@
 // proof cites only the equations), and stays when the goal uses it.  And
 // SInE over included formulas only keeps a no-include problem whole.  And
 // an input clause X != c | p(X) enters as p(c).  And SInE goal guessing
-// seeds a formula with a symbol no other formula uses.  Each run is a FindProof
+// seeds a formula with a symbol no other formula uses.  And the equality
+// proxy proves with a checked proof and claims no model.  Each run is a FindProof
 // run in a forked child, on tests/atp/data/fof/ and tests/atp/data/ueq/.
 //
 // It links the whole FindProof translation unit; FINDPROOF_LIB renames
@@ -487,6 +488,62 @@ static void test_erd_input(void) {
   unlink(tmp);
 }
 
+// The equality proxy (--fol-ep, Vampire's ep): under RST the literals of
+// ~p(X) | X = b, b = c and the goal's a != c become proxy literals, and
+// with p(a) the transitivity axiom refutes them.  The proof prints the proxy's
+// definition, a replacement step per input and the axiom's step, and
+// CheckProof verifies it.  Under R alone a = b, p(a) and ~p(b) saturate
+// (no congruence), and the lane must not claim CounterSatisfiable for
+// what is a theorem.
+static int write_problem(char *tmp, const char *text) {
+  int fd = mkstemp(tmp);
+  if (fd < 0) {
+    return 0;
+  }
+  FILE *f = fdopen(fd, "w");
+  fputs(text, f);
+  fclose(f);
+  return 1;
+}
+
+static void test_equality_proxy(void) {
+  const char *name = "equality proxy RST";
+  char tmp[] = "/tmp/test_atp_ep_XXXXXX";
+  if (!write_problem(tmp, "fof(a1, axiom, ![X]: (p(X) => X = b)).\n"
+                          "fof(a2, axiom, p(a)).\n"
+                          "fof(a3, axiom, b = c).\n"
+                          "fof(goal, conjecture, a = c).\n")) {
+    check(0, name, "mkstemp failed");
+    return;
+  }
+  static const char *const rst[] = {"--fof-sup=1", "--fof-sup-only=env", "--fol-sup=1",
+                                    "--fol-ep=3"};
+  run_proof(tmp, 10, rst, 4, NULL);
+  char what[66000];
+  snprintf(what, sizeof what, "want a Theorem through the proxy:\n%s", g_out);
+  check(strstr(g_out, "SZS status Theorem") != NULL &&
+            strstr(g_out, "fof(eqproxy_def, definition") != NULL &&
+            strstr(g_out, "inference(equality_proxy_replacement") != NULL &&
+            strstr(g_out, "inference(equality_proxy_axiom") != NULL,
+        name, what);
+  check_proof_verified(name);
+  unlink(tmp);
+  name = "equality proxy R claims no model";
+  char tmp2[] = "/tmp/test_atp_ep_XXXXXX";
+  if (!write_problem(tmp2, "fof(a1, axiom, a = b).\n"
+                           "fof(a2, axiom, p(a)).\n"
+                           "fof(goal, conjecture, p(b)).\n")) {
+    check(0, name, "mkstemp failed");
+    return;
+  }
+  static const char *const r[] = {"--fof-sup=1", "--fof-sup-only=env", "--fol-sup=1",
+                                  "--fol-ep=1"};
+  run_proof(tmp2, 10, r, 4, NULL);
+  snprintf(what, sizeof what, "want no CounterSatisfiable:\n%s", g_out);
+  check(strstr(g_out, "CounterSatisfiable") == NULL, name, what);
+  unlink(tmp2);
+}
+
 // A clause's $false literal is false: the clausal lane alone (sup-vamp's
 // vamp-n10 attempt) proves truth_iff_false.p, whose axiom clausifies to
 // ~ok(triple(U,V,bad)) | $false, and CheckProof verifies the proof.
@@ -724,6 +781,7 @@ int main(void) {
   test_sine_included_no_include();
   test_erd_input();
   test_sine_goal_guessing();
+  test_equality_proxy();
   test_quantified_nnf();
   test_structural_skolemization();
   test_structural_cnf();

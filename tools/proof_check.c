@@ -4364,6 +4364,67 @@ static int pc_cnf_step_matches(Term parent, Term conclusion) {
   return matches;
 }
 
+// The clause `t` with every atom L(s,t) turned into s = t, or 0 past
+// the depth bound.  Only connectives are entered: L is a predicate.
+static Term pc_ep_unproxy(Term t, u32 L, u32 depth) {
+  if (depth > 4096u || term_tag(t) != TAG_CTR) {
+    return depth > 4096u ? 0 : t;
+  }
+  u32 lab = term_ext(t), n = term_ctr_n(t);
+  if (lab == L && n == 2u) {
+    Term kids[2] = { term_ctr_at(t, 0), term_ctr_at(t, 1) };
+    return term_new_ctr(PC_LAB_EQ, kids, 2u);
+  }
+  if ((lab != PC_LAB_OR && lab != PC_LAB_NOT) || n > 2u) {
+    return t;
+  }
+  Term kids[2];
+  for (u32 i = 0; i < n; i++) {
+    kids[i] = pc_ep_unproxy(term_ctr_at(t, i), L, depth + 1u);
+    if (kids[i] == 0) {
+      return 0;
+    }
+  }
+  return term_new_ctr(lab, kids, n);
+}
+
+// Vampire's equality_proxy_replacement: the conclusion is the clause
+// parent with its equality literals s = t written L(s,t), where the other
+// parent defines L(X,Y) <=> X = Y.  Then the parents entail it.
+static int pc_ep_replacement_matches(Term clause, Term def, Term conclusion) {
+  Term d = pc_strip_forall(def);
+  if (term_tag(d) != TAG_CTR || term_ext(d) != PC_LAB_IFF || term_ctr_n(d) != 2u) {
+    return 0;
+  }
+  Term p = term_ctr_at(d, 0), e = term_ctr_at(d, 1);
+  if (term_tag(p) == TAG_CTR && term_ext(p) == PC_LAB_EQ) {
+    Term tmp = p;
+    p = e;
+    e = tmp;
+  }
+  if (term_tag(p) != TAG_CTR || term_ctr_n(p) != 2u || term_ext(p) == PC_LAB_EQ ||
+      term_ext(p) >= PC_LAB_NOT || term_tag(e) != TAG_CTR || term_ext(e) != PC_LAB_EQ ||
+      term_ctr_n(e) != 2u) {
+    return 0;
+  }
+  Term x = term_ctr_at(p, 0), y = term_ctr_at(p, 1);
+  Term l = term_ctr_at(e, 0), r = term_ctr_at(e, 1);
+  if (term_tag(x) != TAG_FVR || term_tag(y) != TAG_FVR || term_ext(x) == term_ext(y) ||
+      term_tag(l) != TAG_FVR || term_tag(r) != TAG_FVR ||
+      !((term_ext(l) == term_ext(x) && term_ext(r) == term_ext(y)) ||
+        (term_ext(l) == term_ext(y) && term_ext(r) == term_ext(x)))) {
+    return 0;
+  }
+  if (pc_has_label(clause, term_ext(p))) {
+    return 0;
+  }
+  u64 mark = HEAP_NEXT;
+  Term back = pc_ep_unproxy(pc_strip_forall(conclusion), term_ext(p), 0u);
+  int matches = back != 0 && pc_alpha_eq(back, pc_strip_forall(clause));
+  HEAP_NEXT = mark;
+  return matches;
+}
+
 // Semantic check by the step's status claim(s):
 //   thm (alone or among others) : parents |= conclusion; a countermodel
 //                                 refutes the claim.
@@ -4431,6 +4492,13 @@ static int pc_check_entail(const PcStep *st, const char **why) {
       strcmp(st->rule_name, "cnf_transformation") == 0 &&
       pc_cnf_step_matches(par[0], st->formula)) {
     *why = "clause of the distributed universal matrix";
+    return PC_VALID;
+  }
+  if (st->n_parents == 2 && !st->par_compound &&
+      strcmp(st->rule_name, "equality_proxy_replacement") == 0 &&
+      (pc_ep_replacement_matches(par[0], par[1], st->formula) ||
+       pc_ep_replacement_matches(par[1], par[0], st->formula))) {
+    *why = "equality literals written with their defined proxy";
     return PC_VALID;
   }
   Term concl = pc_is_false(st->formula) ? 0 : st->formula;

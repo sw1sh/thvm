@@ -86,6 +86,7 @@ file named below and has the knob of the strategy option it mirrors;
 | inequality splitting | `ins=N` | `--fol-ins=N` | `Shell/InequalitySplitting.cpp` |
 | equality resolution with deletion | `erd` | `--fol-erd` | `Shell/EqResWithDeletion.cpp` |
 | Twee goal transformation | `tgt=ground`, `tgt=full` | `--fol-vtgt=1`, `--fol-vtgt=2` | `Shell/TweeGoalTransformation.cpp` |
+| equality proxy | `ep=R`, `ep=RS`, `ep=RST` | `--fol-ep=1`, `--fol-ep=2`, `--fol-ep=3` | `Shell/EqualityProxy.cpp` |
 
 A Vampire strategy string maps over directly: `ins=1` is `--fol-ins=1`,
 `fde=unused:erd=off` is `--fol-fde=2 --fol-erd=0`, `sd=1:ss=axioms` is
