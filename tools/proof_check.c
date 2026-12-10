@@ -192,6 +192,40 @@ static int pc_nnf_step_matches(Term parent, Term conclusion) {
   HEAP_NEXT = mark;
   return matches;
 }
+// Vampire's unused_predicate_definition_removal (makeImplFromDef in
+// Shell/PredicateDefinition.cpp): the conclusion is one half of the
+// parent's equivalence under the same universal prefix.
+static int pc_definition_half(Term parent, Term concl) {
+  u32 nv = 0u;
+  Term g = parent;
+  while (term_tag(g) == TAG_CTR && term_ext(g) == PC_LAB_ALL && term_ctr_n(g) == 2u) {
+    nv++;
+    g = term_ctr_at(g, 1);
+  }
+  if (term_tag(g) != TAG_CTR || term_ext(g) != PC_LAB_IFF || term_ctr_n(g) != 2u) {
+    return 0;
+  }
+  Term *vars = (Term *)malloc(sizeof(Term) * (nv + 1u));
+  if (vars == NULL) {
+    return 0;
+  }
+  g = parent;
+  for (u32 i = 0; i < nv; i++) {
+    vars[i] = term_ctr_at(g, 0);
+    g = term_ctr_at(g, 1);
+  }
+  u64 mark = HEAP_NEXT;
+  Term a = fol_mk_imp(term_ctr_at(g, 0), term_ctr_at(g, 1));
+  Term b = fol_mk_imp(term_ctr_at(g, 1), term_ctr_at(g, 0));
+  for (u32 i = nv; i-- > 0u;) {
+    a = fol_mk_all(vars[i], a);
+    b = fol_mk_all(vars[i], b);
+  }
+  free(vars);
+  int ok = pc_alpha_eq(a, concl) || pc_alpha_eq(b, concl);
+  HEAP_NEXT = mark;
+  return ok;
+}
 // Strip leading universal quantifiers -> matrix (bound vars become free
 // pattern variables usable by thvm_match).
 static Term pc_strip_forall(Term f) {
@@ -3990,6 +4024,29 @@ static int pc_skolem_step_matches(Term parent, Term conclusion, const u32 *names
   return matches;
 }
 
+// A skolemisation step that introduces no symbol only moves universal
+// quantifiers to the front: the conclusion's matrix is the replayed
+// Skolemization's up to a renaming of variables, whatever order the two
+// universal prefixes list them in.
+static int pc_prenex_step_matches(Term parent, Term conclusion) {
+  u64 mark = HEAP_NEXT;
+  u32 saved_next = g_fol_skolem_next;
+  u8 saved_out = g_fol_sk_out;
+  Term normal = fol_nnf_bounded(pc_close(parent), 65536u);
+  int matches = 0;
+  if (normal != 0) {
+    fol_reset_skolem();
+    Term skolemized = fol_skolemize(normal);
+    if (!g_fol_sk_out && g_fol_skolem_next == 0u) {
+      matches = pc_alpha_match(pc_strip_forall(skolemized), pc_strip_forall(conclusion), NULL, 0u);
+    }
+  }
+  g_fol_skolem_next = saved_next;
+  g_fol_sk_out = saved_out;
+  HEAP_NEXT = mark;
+  return matches;
+}
+
 // Semantic skolemisation check: the legacy profile's `skolemize` and
 // every profile's FOREIGN esa records that declare new symbols (a
 // prover's skolemisation / cnf_transformation).  `specified` == 1: the
@@ -4343,13 +4400,94 @@ static Term pc_cnf_clause_shape(Term formula) {
   return result;
 }
 
+// The variables of t (at most cap occurrences) appended to vs; 0 past the
+// cap or the depth bound.
+static int pc_term_vars(Term t, u32 *vs, u32 *n, u32 cap, u32 depth) {
+  if (depth > 4096u) {
+    return 0;
+  }
+  if (term_tag(t) == TAG_FVR) {
+    if (*n >= cap) {
+      return 0;
+    }
+    vs[(*n)++] = term_ext(t);
+    return 1;
+  }
+  if (term_tag(t) != TAG_CTR) {
+    return 1;
+  }
+  for (u32 i = 0; i < term_ctr_n(t); i++) {
+    if (!pc_term_vars(term_ctr_at(t, i), vs, n, cap, depth + 1u)) {
+      return 0;
+    }
+  }
+  return 1;
+}
+
+// Do the literals a[i..n) and the unused ones of b agree as multisets under
+// m's one renaming of variables?  Depth first, each attempt's new bindings
+// undone on backtrack; *budget bounds the attempts.
+static int pc_lits_variant(const Term *a, const Term *b, int n, int i, u32 used,
+                           const PcAlphaMatch *m, u32 *budget) {
+  if (i == n) {
+    return 1;
+  }
+  u32 vs[64], nvs = 0u;
+  if (!pc_term_vars(a[i], vs, &nvs, 64u, 0u)) {
+    return 0;
+  }
+  for (int j = 0; j < n; j++) {
+    if ((used >> j) & 1u) {
+      continue;
+    }
+    if (*budget == 0u) {
+      return 0;
+    }
+    (*budget)--;
+    u8 fresh[64];
+    for (u32 k = 0; k < nvs; k++) {
+      fresh[k] = (u8)(vs[k] < PC_MAX_RVARS && m->ab[vs[k]] == -1);
+    }
+    if (pc_alpha_rec(a[i], b[j], m, NULL) &&
+        pc_lits_variant(a, b, n, i + 1, used | (1u << j), m, budget)) {
+      return 1;
+    }
+    for (u32 k = 0; k < nvs; k++) {
+      if (fresh[k] && m->ab[vs[k]] != -1) {
+        m->ba[m->ab[vs[k]]] = -1;
+        m->ab[vs[k]] = -1;
+      }
+    }
+  }
+  return 0;
+}
+
+// The two clauses are variants: the same literals in any order, up to a
+// renaming of variables (the prover's clausifier and fol_distribute order
+// a clause's literals differently).
+static int pc_clause_variant(Term x, Term y) {
+  Term la[PC_SUP_LITS], lb[PC_SUP_LITS];
+  int na = 0, nb = 0;
+  if (!pc_clause_lits(x, la, &na) || !pc_clause_lits(y, lb, &nb) || na != nb) {
+    return 0;
+  }
+  static int ab[PC_MAX_RVARS], ba[PC_MAX_RVARS];
+  for (u32 i = 0; i < PC_MAX_RVARS; i++) {
+    ab[i] = -1;
+    ba[i] = -1;
+  }
+  PcAlphaMatch match = {ab, ba, NULL, 0u};
+  u32 budget = 1u << 16;
+  return pc_lits_variant(la, lb, na, 0, 0u, &match, &budget);
+}
+
 static int pc_cnf_has_clause(Term cnf, Term clause) {
   if (fol_is_and(cnf)) {
     return pc_cnf_has_clause(term_ctr_at(cnf, 0), clause) ||
            pc_cnf_has_clause(term_ctr_at(cnf, 1), clause);
   }
   Term shape = pc_cnf_clause_shape(cnf);
-  return shape != 0 && pc_alpha_eq(shape, clause);
+  return shape != 0 && (pc_alpha_eq(shape, clause) || pc_clause_variant(shape, clause));
 }
 
 // Each clause in the bounded distribution of a universal matrix is a
@@ -4701,6 +4839,18 @@ static int pc_check_entail(const PcStep *st, const char **why) {
       strcmp(st->rule_name, "cnf_transformation") == 0 &&
       pc_cnf_step_matches(par[0], st->formula)) {
     *why = "clause of the distributed universal matrix";
+    return PC_VALID;
+  }
+  if (st->n_parents == 1 && !st->par_compound && st->new_sym[0] == '\0' &&
+      st->n_new_syms == 0 && strcmp(st->rule_name, "skolemisation") == 0 &&
+      pc_prenex_step_matches(par[0], st->formula)) {
+    *why = "universal quantifiers moved to the front";
+    return PC_VALID;
+  }
+  if (st->n_parents == 1 && !st->par_compound &&
+      strcmp(st->rule_name, "unused_predicate_definition_removal") == 0 &&
+      pc_definition_half(par[0], st->formula)) {
+    *why = "one half of the definition";
     return PC_VALID;
   }
   if (st->n_parents == 2 && !st->par_compound &&

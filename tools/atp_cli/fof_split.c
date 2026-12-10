@@ -195,8 +195,7 @@ static int prov_rec_new(const char *name, size_t name_len,
 }
 
 static void prov_rec_stage(int rec, int is_conj, Term orig_f, Term nnf, Term sk,
-                           u32 sk0, u32 skn, u32 ts0, u32 tsn, int tseitin,
-                           const PcParse *scope) {
+                           u32 sk0, u32 skn, u32 ts0, u32 tsn, int tseitin) {
   if (rec < 0 || rec >= g_prov_nrec) return;
   ProvRec *r = &g_prov_rec[rec];
   r->is_conj = is_conj;
@@ -206,12 +205,17 @@ static void prov_rec_stage(int rec, int is_conj, Term orig_f, Term nnf, Term sk,
   r->sk0 = sk0; r->skn = skn;
   r->ts0 = ts0; r->tsn = tsn;
   r->tseitin = tseitin;
-  r->nv = scope->nv;
-  if (scope->nv > 0) {
-    r->vnames = (char **)calloc((size_t)scope->nv, sizeof(char *));
-    if (r->vnames != NULL)
-      for (int i = 0; i < scope->nv; i++) r->vnames[i] = strdup(pc_vname[i]);
-  }
+}
+
+// The names of the record's variable ids 0 .. nv-1 (the parse's pc_vname,
+// or the record a definition or a half was made from).
+static void prov_rec_names(int rec, char *const *names, int nv) {
+  if (rec < 0 || rec >= g_prov_nrec || names == NULL || nv <= 0) return;
+  ProvRec *r = &g_prov_rec[rec];
+  r->vnames = (char **)calloc((size_t)nv, sizeof(char *));
+  if (r->vnames == NULL) return;
+  r->nv = nv;
+  for (int i = 0; i < nv; i++) r->vnames[i] = (names[i] != NULL) ? strdup(names[i]) : NULL;
 }
 
 // Pass-B serialization: fresh symbol names are final, stage terms
@@ -243,9 +247,12 @@ static void prov_serialize_all(FolClause **cls, const int *cls_rec, int ncl,
         pr->text = orig_txt;
       }
     }
-    if (pr->nm_sym != 0u && pr->t_orig != 0) {
+    if ((pr->nm_sym != 0u || pr->pd_parent != 0) && pr->t_orig != 0) {
       free(pr->text);
       pr->text = prov_formula_text(pr->t_orig, pr);
+    }
+    if (pr->t_pd != 0) {
+      pr->pd = prov_formula_text(pr->t_pd, pr);
     }
     if (pr->t_named != 0) {
       pr->named = prov_formula_text(pr->t_named, pr);
@@ -253,7 +260,8 @@ static void prov_serialize_all(FolClause **cls, const int *cls_rec, int ncl,
     if (pr->t_nnf != 0) pr->nnf = prov_formula_text(pr->t_nnf, pr);
     if (pr->t_sk != 0 && pr->t_sk != pr->t_nnf)
       pr->sk = prov_formula_text(pr->t_sk, pr);
-    pr->t_orig = pr->t_nnf = pr->t_sk = pr->t_named = 0;   // heap handles die with the load pass
+    // heap handles die with the load pass
+    pr->t_orig = pr->t_nnf = pr->t_sk = pr->t_named = pr->t_pd = 0;
   }
 }
 
@@ -345,6 +353,11 @@ static int prov_emit_rec(FILE *fp, int rec) {
     fprintf(fp, "fof(f%d, plain, %s, introduced(definition, "
                 "[new_symbols(naming, [%s%u])])).\n",
             rec, r->text, g_fof_def_prefix, r->nm_sym - 1u);
+  } else if (r->pd_parent != 0) {
+    if (!prov_emit_rec(fp, r->pd_parent - 1)) return 0;
+    fprintf(fp, "fof(f%d, plain, %s, inference(unused_predicate_definition_removal, "
+                "[status(thm)], [f%d])).\n",
+            rec, r->text, r->pd_parent - 1);
   } else if (intro != NULL) {
     fprintf(fp, "%s(f%d, %s, %s, %s).\n", form, rec, r->role, r->text, intro);
   } else {
@@ -359,6 +372,13 @@ static int prov_emit_rec(FILE *fp, int rec) {
                 "inference(negated_conjecture, [status(cth)], [%s])).\n",
             rec, r->text, prev);
     snprintf(prev, sizeof prev, "f%d_neg", rec);
+  }
+  if (r->pd_on) {
+    if (r->pd == NULL) return 0;
+    fprintf(fp, "fof(f%d_pd, plain, %s, inference(unused_predicate_definition_removal, "
+                "[status(thm)], [%s])).\n",
+            rec, r->pd, prev);
+    snprintf(prev, sizeof prev, "f%d_pd", rec);
   }
   if (r->nm_ndef > 0) {
     if (r->named == NULL) return 0;
@@ -2812,6 +2832,21 @@ done:
 // (fof_updr_constants).
 static FofUpdr g_fof_updr = {0};
 
+// The lane mask of the clause set tp_fof_load returned: per clause, left
+// out of the given-clause lanes (the other half of a definition, or a
+// definition that goes).  A lane reads it only for that very array.
+typedef struct {
+  u8         *drop;
+  FolClause **cls;
+  int         ncl;
+} FofPd;
+static FofPd g_fof_pd = {0};
+
+static const u8 *fof_pd_mask(FolClause *const *cls, int ncl) {
+  return (g_fof_pd.drop != NULL && g_fof_pd.cls == cls && g_fof_pd.ncl == ncl) ? g_fof_pd.drop
+                                                                                : NULL;
+}
+
 // Mark in mask (per symbol index, fmb_scan_pure's encoding: 1 true, 2
 // false) the predicates of skind 1 the cascade removed.
 static void fof_updr_constants(u8 *mask, int n, const u8 *skind) {
@@ -3111,16 +3146,20 @@ static int fof_clausal_prepass_body(FolClause **cls, const u8 *ccnj, int ncl,
   if (vm != NULL && vm->dropped > 0u) {
     whole = 0u;
   }
+  // The halves fof_pd_records cut away: as with the pure predicates, the
+  // rest is satisfiable exactly when the whole set is.
+  const u8 *pd_drop = (vm == NULL) ? fof_pd_mask(cls, ncl) : NULL;
   FofUpdr updr = {0};
   {
     u8 *out = NULL;
-    if (sine_keep != NULL || skip_cl != NULL) {
+    if (sine_keep != NULL || skip_cl != NULL || pd_drop != NULL) {
       out = (u8 *)calloc((size_t)ncl + 1u, 1u);
       for (int i = 0; out != NULL && i < ncl; i++) {
-        out[i] = (u8)((sine_keep != NULL && !sine_keep[i]) || (skip_cl != NULL && skip_cl[i]));
+        out[i] = (u8)((sine_keep != NULL && !sine_keep[i]) || (skip_cl != NULL && skip_cl[i]) ||
+                      (pd_drop != NULL && pd_drop[i]));
       }
     }
-    if (out != NULL || (sine_keep == NULL && skip_cl == NULL)) {
+    if (out != NULL || (sine_keep == NULL && skip_cl == NULL && pd_drop == NULL)) {
       fof_updr(cls, ncl, out, &updr);
     }
     free(out);
@@ -3135,7 +3174,7 @@ static int fof_clausal_prepass_body(FolClause **cls, const u8 *ccnj, int ncl,
       whole = 0u;
       continue;
     }
-    if (updr.drop != NULL && updr.drop[i]) {
+    if ((updr.drop != NULL && updr.drop[i]) || (pd_drop != NULL && pd_drop[i])) {
       continue;
     }
     // A truth constant keeps a saturation from claiming a model: a clause
@@ -3468,11 +3507,28 @@ static int fof_clausal_prepass_once(FolClause **cls, const u8 *ccnj, int ncl,
   if (cand == NULL) {
     return 0;
   }
+  // Vampire with updr never sees the halves of the definitions it cuts;
+  // without updr it reads both halves, which together say what the
+  // definition says.
+  const u8 *pd_drop = cfg->vpp.updr ? fof_pd_mask(cls, ncl) : NULL;
+  u8       *keep = NULL;
+  if (pd_drop != NULL) {
+    keep = (u8 *)malloc((size_t)ncl + 1u);
+    if (keep == NULL) {
+      free(cand);
+      return 0;
+    }
+    for (int i = 0; i < ncl; i++) {
+      keep[i] = (u8)((sine_keep == NULL || sine_keep[i]) && !pd_drop[i]);
+    }
+  }
   u64      heap_mark = HEAP_NEXT;
   VppHooks hooks = { fof_vpp_fresh, fof_vpp_protect, fof_vpp_eq_lab, NULL };
   Vpp      v;
-  u8       ok = vpp_build(&v, cls, ccnj, cand, sine_keep, ncl, &hooks) && vpp_run(&v, &cfg->vpp);
+  u8       ok = vpp_build(&v, cls, ccnj, cand, keep != NULL ? keep : sine_keep, ncl, &hooks) &&
+                vpp_run(&v, &cfg->vpp);
   free(cand);
+  free(keep);
   FolClause **vcls = ok ? (FolClause **)malloc(sizeof(FolClause *) * (v.n + 1u)) : NULL;
   u8         *vccnj = ok ? (u8 *)malloc(v.n + 1u) : NULL;
   i32        *vsrc = ok ? (i32 *)malloc(sizeof(i32) * (v.n + 1u)) : NULL;
@@ -5445,6 +5501,9 @@ static int fof_ud_preds(Term f, u32 *seen, u32 mark, u32 **list, u32 *n, u32 *ca
 static u32 *g_ud_argv = NULL;
 static u32 *g_ud_bound = NULL;
 static u32  g_ud_vcap = 0u;
+// The stamp fof_ud_head writes into g_ud_argv.  The table outlives each
+// caller and each solve, so a stamp is never reused.
+static u32  g_ud_mark = 0u;
 
 static int fof_ud_fit(u32 id) {
   if (id < g_ud_vcap) {
@@ -5517,8 +5576,11 @@ static int fof_ud_extra_free(Term rhs, u32 mark) {
 }
 
 // The head predicate (symbol index) when f is a definition in Vampire's
-// sense (PredicateDefinition::scan, tryGetDef), else -1.
-static int fof_ud_head(Term f, u32 *mark, u32 *seen, u32 *seen_mark) {
+// sense (PredicateDefinition::scan, tryGetDef): ![X..]: (L <=> F) or
+// (F <=> L), L the literal p(X..) or ~p(X..) over distinct variables, p
+// not in F, F's free variables among the X..; else -1.  *side_out is the
+// equivalence argument L is, *neg_out 1 when L is negative.
+static int fof_ud_head(Term f, u32 *seen, u32 *seen_mark, u32 *side_out, u8 *neg_out) {
   while (term_tag(f) == TAG_CTR && term_ext(f) == FOL_LAB_ALL) {
     f = term_ctr_at(f, 1u);
   }
@@ -5528,23 +5590,28 @@ static int fof_ud_head(Term f, u32 *mark, u32 *seen, u32 *seen_mark) {
   for (u32 side = 0u; side < 2u; side++) {
     Term head = term_ctr_at(f, side);
     Term rhs = term_ctr_at(f, 1u - side);
+    u8 neg = 0u;
+    if (term_tag(head) == TAG_CTR && term_ext(head) == FOL_LAB_NOT) {
+      head = term_ctr_at(head, 0u);
+      neg = 1u;
+    }
     if (term_tag(head) != TAG_CTR || fol_is_connective(term_ext(head)) ||
-        fol_label_is_eq(term_ext(head))) {
+        fof_updr_protected(term_ext(head))) {
       continue;
     }
     int p = pc_ix_of(term_ext(head));
     if (p < 0) {
       continue;
     }
-    (*mark)++;
+    u32 mark = ++g_ud_mark;
     int args_ok = 1;
     for (u32 i = 0u; i < term_ctr_n(head) && args_ok; i++) {
       Term a = term_ctr_at(head, i);
       if (term_tag(a) != TAG_FVR || !fof_ud_fit(term_ext(a)) ||
-          g_ud_argv[term_ext(a)] == *mark) {
+          g_ud_argv[term_ext(a)] == mark) {
         args_ok = 0;
       } else {
-        g_ud_argv[term_ext(a)] = *mark;
+        g_ud_argv[term_ext(a)] = mark;
       }
     }
     if (!args_ok) {
@@ -5554,7 +5621,13 @@ static int fof_ud_head(Term f, u32 *mark, u32 *seen, u32 *seen_mark) {
     u32 *list = NULL, n = 0u, cap = 0u;
     int bad = fof_ud_preds(rhs, seen, *seen_mark, &list, &n, &cap) < 0;
     free(list);
-    if (!bad && seen[p] != *seen_mark && !fof_ud_extra_free(rhs, *mark)) {
+    if (!bad && seen[p] != *seen_mark && !fof_ud_extra_free(rhs, mark)) {
+      if (side_out != NULL) {
+        *side_out = side;
+      }
+      if (neg_out != NULL) {
+        *neg_out = neg;
+      }
       return p;
     }
   }
@@ -5564,7 +5637,8 @@ static int fof_ud_head(Term f, u32 *mark, u32 *seen, u32 *seen_mark) {
 // Remove the unused predicate definitions when that leaves only unit
 // equations; the clause arrays are compacted in place.  Returns the new
 // clause count.
-static int fof_drop_unused_defs_ueq(FolClause **cls, u8 *ccnj, int *cls_rec, int ncl) {
+static int fof_drop_unused_defs_ueq(FolClause **cls, u8 *ccnj, int *cls_rec, u8 *lane_drop,
+                                    int ncl) {
   g_fof_udefs_dropped = 0;
   int nform = g_oe_nform;
   if (nform <= 0 || g_oe_form[nform - 1].clause_end != ncl || pc_nsyms <= 0) {
@@ -5593,7 +5667,7 @@ static int fof_drop_unused_defs_ueq(FolClause **cls, u8 *ccnj, int *cls_rec, int
   for (u32 i = 0u; i < ns; i++) {
     def_of[i] = -1;
   }
-  u32 seen_mark = 0u, mark = 0u;
+  u32 seen_mark = 0u;
   // Every record that leaves a clause other than a unit equation has to
   // go, so it has to be the one definition of its head; a definition
   // always leaves a clause with its head predicate.
@@ -5602,7 +5676,7 @@ static int fof_drop_unused_defs_ueq(FolClause **cls, u8 *ccnj, int *cls_rec, int
     head_of[r] = -1;
     for (int c = start; c < end; c++) {
       if (!(cls[c]->n_lits == 1u && fol_atom_is_eq(cls[c]->lits[0].atom))) {
-        int p = fof_ud_head(g_oe_form[r].formula, &mark, seen, &seen_mark);
+        int p = fof_ud_head(g_oe_form[r].formula, seen, &seen_mark, NULL, NULL);
         if (p < 0 || def_of[p] >= 0) {
           goto done;
         }
@@ -5674,6 +5748,9 @@ static int fof_drop_unused_defs_ueq(FolClause **cls, u8 *ccnj, int *cls_rec, int
       if (cls_rec != NULL) {
         cls_rec[k] = cls_rec[c];
       }
+      if (lane_drop != NULL) {
+        lane_drop[k] = lane_drop[c];
+      }
       k++;
     }
     start = end;
@@ -5690,6 +5767,323 @@ done:
   free(work);
   free(list);
   return out;
+}
+
+// --- predicate definitions by polarity (Vampire updr) ----------------------
+// Vampire's unused predicate definition removal on the formulas, before
+// clausification (Shell/PredicateDefinition.cpp: scan, tryGetDef,
+// PredData::isEliminable, eliminatePredicateDefinition, makeImplFromDef).
+// An occurrence under an equivalence counts for both polarities.  When the
+// one such occurrence of p is the head of its definition (fof_ud_head) and
+// p occurs elsewhere with at most one polarity, the definition keeps only
+// the half that polarity can use: F => p when p occurs only negatively,
+// p => F when only positively; and it goes when p occurs nowhere else.  The
+// body then counts with the half's polarity, which can free the body's own
+// predicates (PUZ077+1's westof, then duewest and vert, then west and
+// north).  The kept half follows from the definition, and a model of the
+// rest extends to p by p := F, which keeps the one-polarity occurrences
+// true, so a saturation still answers.  The given-clause lanes clausify the
+// kept half alone (PUZ077+1: 203 clauses and no Skolem function where both
+// halves give 884 clauses and 73 Skolem functions of up to 2 arguments);
+// every other consumer reads the other half too, so the clause set as a
+// whole says what the input says and a finite model of it is one of the
+// input's.
+
+typedef struct {
+  Term kept;    // the half the given-clause lanes keep, 0 when the record stays whole
+  Term other;   // the other half
+  u8   gone;    // a definition of a predicate used nowhere else: the lanes leave it out
+} FofPdRec;
+
+typedef struct { Term t; i32 pol; } FofPdTask;
+static FofPdTask *g_pd_task = NULL;
+static u32        g_pd_task_cap = 0u;
+
+// Add `add` to cnt[3 * symbol + {0 positive, 1 negative, 2 both}] for every
+// predicate atom of f, at polarity pol.
+static void fof_pd_count(Term f, i32 pol, i32 add, u32 *cnt) {
+  u32 nt = 0u;
+  FOL_RESERVE(g_pd_task, g_pd_task_cap, nt);
+  g_pd_task[nt++] = (FofPdTask){f, pol};
+  while (nt > 0u) {
+    FofPdTask k = g_pd_task[--nt];
+    Term x = k.t;
+    if (term_tag(x) != TAG_CTR) {
+      continue;
+    }
+    u32 lab = term_ext(x);
+    if (!fol_is_connective(lab)) {
+      int ix = fof_updr_protected(lab) ? -1 : pc_ix_of(lab);
+      if (ix >= 0) {
+        cnt[3u * (u32)ix + (k.pol > 0 ? 0u : k.pol < 0 ? 1u : 2u)] += (u32)add;
+      }
+      continue;
+    }
+    u32 n = term_ctr_n(x);
+    FOL_RESERVE(g_pd_task, g_pd_task_cap, nt + n);
+    switch (lab) {
+      case FOL_LAB_NOT:
+        g_pd_task[nt++] = (FofPdTask){term_ctr_at(x, 0u), -k.pol};
+        break;
+      case FOL_LAB_IMP:
+        g_pd_task[nt++] = (FofPdTask){term_ctr_at(x, 0u), -k.pol};
+        g_pd_task[nt++] = (FofPdTask){term_ctr_at(x, 1u), k.pol};
+        break;
+      case FOL_LAB_IFF:
+        g_pd_task[nt++] = (FofPdTask){term_ctr_at(x, 0u), 0};
+        g_pd_task[nt++] = (FofPdTask){term_ctr_at(x, 1u), 0};
+        break;
+      case FOL_LAB_ALL:
+      case FOL_LAB_EX:
+        g_pd_task[nt++] = (FofPdTask){term_ctr_at(x, 1u), k.pol};
+        break;
+      default:
+        for (u32 i = 0; i < n; i++) {
+          g_pd_task[nt++] = (FofPdTask){term_ctr_at(x, i), k.pol};
+        }
+        break;
+    }
+  }
+}
+
+// The two halves of the definition f, ![X..]: (A <=> B) with the head at
+// argument `side`: ![X..]: (head => body) and ![X..]: (body => head), the
+// first one into *kept when head_first.
+static void fof_pd_halves(Term f, u32 side, u8 head_first, Term *kept, Term *other) {
+  u32 nv = 0u;
+  Term g = f;
+  while (term_tag(g) == TAG_CTR && term_ext(g) == FOL_LAB_ALL) {
+    nv++;
+    g = term_ctr_at(g, 1u);
+  }
+  Term head = term_ctr_at(g, side);
+  Term body = term_ctr_at(g, 1u - side);
+  Term a = fol_mk_imp(head, body);
+  Term b = fol_mk_imp(body, head);
+  Term *vars = (Term *)malloc(sizeof(Term) * (nv + 1u));
+  if (vars == NULL) {
+    tp_giveup("OOM in FOF front-end");
+  }
+  g = f;
+  for (u32 i = 0; i < nv; i++) {
+    vars[i] = term_ctr_at(g, 0u);
+    g = term_ctr_at(g, 1u);
+  }
+  for (u32 i = nv; i-- > 0u;) {
+    a = fol_mk_all(vars[i], a);
+    b = fol_mk_all(vars[i], b);
+  }
+  free(vars);
+  *kept = head_first ? a : b;
+  *other = head_first ? b : a;
+}
+
+// Per formula of f[0..n), what the given-clause lanes keep of it; NULL
+// when every formula stays whole.  *nhalf and *ngone count the definitions
+// cut to a half and left out.
+static FofPdRec *fof_pd_records(const Term *f, int n, int *nhalf, int *ngone) {
+  *nhalf = *ngone = 0;
+  u32 ns = (pc_nsyms > 0) ? (u32)pc_nsyms : 0u;
+  if (n <= 0 || ns == 0u) {
+    return NULL;
+  }
+  u32 *cnt = (u32 *)calloc(3u * (size_t)ns, sizeof(u32));
+  int *def_of = (int *)malloc((size_t)ns * sizeof(int));
+  u8 *enq = (u8 *)calloc((size_t)ns, 1u);
+  u32 *stack = (u32 *)malloc((size_t)ns * sizeof(u32));
+  u32 *seen = (u32 *)calloc((size_t)ns, sizeof(u32));
+  u32 *side = (u32 *)calloc((size_t)n, sizeof(u32));
+  u8 *neg = (u8 *)calloc((size_t)n, 1u);
+  u32 *list = NULL, nl = 0u, lcap = 0u;
+  FofPdRec *res = NULL;
+  if (cnt == NULL || def_of == NULL || enq == NULL || stack == NULL || seen == NULL ||
+      side == NULL || neg == NULL) {
+    goto done;
+  }
+  for (u32 q = 0; q < ns; q++) {
+    def_of[q] = -1;
+  }
+  for (int r = 0; r < n; r++) {
+    fof_pd_count(f[r], 1, 1, cnt);
+  }
+  u32 seen_mark = 0u;
+  int ndef = 0;
+  for (int r = 0; r < n; r++) {
+    int q = fof_ud_head(f[r], seen, &seen_mark, &side[r], &neg[r]);
+    if (q >= 0 && def_of[q] < 0) {
+      def_of[q] = r;
+      ndef++;
+    }
+  }
+  if (ndef == 0) {
+    goto done;
+  }
+#define FOF_PD_ELIMINABLE(q)                                                \
+  (def_of[q] >= 0 && cnt[3u * (q) + 2u] == 1u &&                            \
+   (cnt[3u * (q)] == 0u || cnt[3u * (q) + 1u] == 0u))
+  u32 nst = 0u;
+  for (u32 q = 0; q < ns; q++) {
+    if (FOF_PD_ELIMINABLE(q)) {
+      enq[q] = 1u;
+      stack[nst++] = q;
+    }
+  }
+  while (nst > 0u) {
+    u32 q = stack[--nst];
+    enq[q] = 0u;
+    if (!FOF_PD_ELIMINABLE(q)) {
+      continue;
+    }
+    int r = def_of[q];
+    def_of[q] = -1;
+    if (res == NULL) {
+      res = (FofPdRec *)calloc((size_t)n, sizeof(FofPdRec));
+      if (res == NULL) {
+        goto done;
+      }
+    }
+    fof_pd_count(f[r], 1, -1, cnt);
+    if (cnt[3u * q] == 0u && cnt[3u * q + 1u] == 0u) {
+      res[r].gone = 1u;
+      (*ngone)++;
+    } else {
+      u8 fwd = cnt[3u * q + 1u] == 0u;
+      fof_pd_halves(f[r], side[r], (u8)(fwd != neg[r]), &res[r].kept, &res[r].other);
+      fof_pd_count(res[r].kept, 1, 1, cnt);
+      (*nhalf)++;
+    }
+    seen_mark++;
+    nl = 0u;
+    if (fof_ud_preds(f[r], seen, seen_mark, &list, &nl, &lcap) < 0) {
+      break;
+    }
+    for (u32 i = 0; i < nl; i++) {
+      u32 m = list[i];
+      if (!enq[m] && FOF_PD_ELIMINABLE(m)) {
+        enq[m] = 1u;
+        stack[nst++] = m;
+      }
+    }
+  }
+#undef FOF_PD_ELIMINABLE
+done:
+  free(cnt);
+  free(def_of);
+  free(enq);
+  free(stack);
+  free(seen);
+  free(side);
+  free(neg);
+  free(list);
+  if (res != NULL && *nhalf == 0 && *ngone == 0) {
+    free(res);
+    res = NULL;
+  }
+  return res;
+}
+
+// A record as pass A1 of tp_fof_load read it.
+typedef struct {
+  Term        f, orig;     // the formula to refute from (a conjecture negated) and as read
+  const char *body;        // the record's text, its name first
+  size_t      nm_len;
+  int         rec_ix;      // provenance record, -1 without --proof
+  u32         n_rec;
+  int         is_conj, conj_mark;
+  char        role[32];
+} FofRead;
+
+// The clausified set as pass A2 grows it.
+typedef struct {
+  FolClause **cls;
+  u8         *ccnj;
+  int        *cls_rec;
+  int         cap, ncl;
+  u8         *drop;        // per clause: left out of the given-clause lanes (fof_pd_records)
+  int         drop_cap;
+} FofSink;
+
+// Clausify g0, a formula of record q, into the sink.  Nested equivalences
+// whose NNF would explode are named first (fol_name_iff); each definition
+// is clausified as a formula of its own.  rec is the provenance record g0's
+// clauses cite (-1 none), staged with is_conj and orig; t_pd, when set, is
+// g0 as fof_pd_records cut it from the record's formula.  drop marks the
+// clauses as left out of the given-clause lanes.
+static void fof_sink_formula(FofSink *s, const FofRead *q, Term g0, int rec, int is_conj,
+                             Term orig, Term t_pd, u8 drop) {
+  Term *nm_def = NULL;
+  u32 n_nm = 0u;
+  u32 nm_ts0 = g_fol_tseitin_next;
+  Term named = fol_name_iff(g0, FOF_IFF_NAME_ATOMS, &nm_def, &n_nm);
+  if (n_nm > 0u && (g_cli_verbose || getenv("THVM_TPTP_TRACE") != NULL)) {
+    fprintf(stderr, "TPTP: record %.*s: %u equivalence operand(s) named\n",
+            (int)(q->nm_len < 96 ? q->nm_len : 96), q->body, n_nm);
+  }
+  int nm_first = g_prov_nrec;
+  for (u32 k = 0; k <= n_nm; k++) {
+    Term g = (k == 0u) ? named : nm_def[k - 1u];
+    u32 sk0 = g_fol_skolem_next;
+    u32 ts0 = g_fol_tseitin_next;
+    Term nnf = 0, sk = 0;
+    u32 nc = 0;
+    int rec_tseitin = 0;
+    FolClause **recc = fof_clausify_one(g, &nnf, &sk, &nc, &rec_tseitin);
+    if (fol_labels_exhausted()) {
+      char why[160];
+      snprintf(why, sizeof why, "clausification exhausted the Skolem/definition "
+               "label space (%u Skolem, %u definition labels)",
+               g_fol_skolem_next, g_fol_tseitin_next);
+      tp_giveup(why);
+    }
+    if (recc == NULL) {
+      char why[256];
+      snprintf(why, sizeof why, "clausification failed (record %.*s%s)",
+               (int)(q->nm_len < 96 ? q->nm_len : 96), q->body,
+               rec_tseitin ? ", Tseitin" : "");
+      tp_giveup(why);
+    }
+    int crec = rec;
+    if (rec >= 0 && k == 0u) {
+      prov_rec_stage(rec, is_conj, orig, nnf, sk, sk0, g_fol_skolem_next,
+                     ts0, g_fol_tseitin_next, rec_tseitin);
+      if (t_pd != 0) {
+        g_prov_rec[rec].t_pd = t_pd;
+        g_prov_rec[rec].pd_on = 1;
+      }
+      if (n_nm > 0u) {
+        g_prov_rec[rec].t_named = named;
+        g_prov_rec[rec].nm_def0 = nm_first;
+        g_prov_rec[rec].nm_ndef = (int)n_nm;
+      }
+    } else if (rec >= 0 && g_prov_on) {
+      char dname[32];
+      int dn = snprintf(dname, sizeof dname, "nm%u", nm_ts0 + k - 1u);
+      crec = prov_rec_new(dname, (size_t)dn, "plain", "", 0);
+      if (crec >= 0) {
+        prov_rec_stage(crec, 0, g, nnf, sk, sk0, g_fol_skolem_next,
+                       ts0, g_fol_tseitin_next, rec_tseitin);
+        prov_rec_names(crec, g_prov_rec[rec].vnames, g_prov_rec[rec].nv);
+        g_prov_rec[crec].nm_sym = nm_ts0 + k;
+        g_prov_rec[crec].nm_first = nm_first;
+      }
+    }
+    for (u32 i = 0; i < nc; i++) {
+      fof_cls_reserve(&s->cls, &s->ccnj, &s->cls_rec, &s->cap, s->ncl);
+      if ((drop || s->drop != NULL) && s->drop_cap < s->cap) {
+        u8 *nd = (u8 *)realloc(s->drop, (size_t)s->cap);
+        if (nd == NULL) tp_giveup("OOM in FOF front-end");
+        memset(nd + s->drop_cap, 0, (size_t)(s->cap - s->drop_cap));
+        s->drop = nd;
+        s->drop_cap = s->cap;
+      }
+      s->cls[s->ncl] = recc[i];
+      s->ccnj[s->ncl] = (u8)q->conj_mark;
+      if (s->cls_rec != NULL) s->cls_rec[s->ncl] = crec;
+      if (s->drop != NULL) s->drop[s->ncl] = drop;
+      s->ncl++;
+    }
+    free(recc);
+  }
 }
 
 static jmp_buf g_fof_oom_jb;
@@ -5846,6 +6240,8 @@ static void tp_fof_load(TpProblem *tp, const char *text) {
   }
   fol_reset_skolem();
   fol_reset_tseitin();   // aux labels run per-problem, across records
+  free(g_fof_pd.drop);
+  g_fof_pd = (FofPd){0};
   prov_def_reset();      // definition symbols are declared once per problem
   g_fof_or_used = g_fof_eq_used = g_fof_not_used = 0;
   g_fof_or_ncl = g_fof_tseitin_recs = 0;
@@ -5880,8 +6276,9 @@ static void tp_fof_load(TpProblem *tp, const char *text) {
   }
   fol_set_poll(fof_fe_poll);
 
-  // Pass A: parse + clausify every record.  Terms persist (no engine
-  // session runs before serialization, so nothing moves the heap).
+  // Pass A: parse every record (A1), then clausify (A2).  Terms persist
+  // (no engine session runs before serialization, so nothing moves the
+  // heap).
   FolClause **cls = NULL;
   u8 *ccnj = NULL;
   int cls_cap = 0;
@@ -5897,6 +6294,9 @@ static void tp_fof_load(TpProblem *tp, const char *text) {
   }
   int ncl = 0;
   int n_conjectures = 0;
+  // Pass A1: parse every record.
+  FofRead *rd = NULL;
+  int nrd = 0, rd_cap = 0;
   const char *p = text;
   for (u32 n_rec = 0;; n_rec++) {
     if ((n_rec & 63u) == 0u) {
@@ -5986,6 +6386,34 @@ static void tp_fof_load(TpProblem *tp, const char *text) {
     Term orig_f = f;
     if (is_conj) f = fol_mk_not(f);      // refutation: negate the conjecture
     if (!fof_oe_role_ok(rolebuf)) g_oe_role_bad = 1;
+    if (rec_ix >= 0) prov_rec_names(rec_ix, pc_vname, scope.nv);
+    if (nrd >= rd_cap) {
+      rd_cap = (rd_cap == 0) ? 1024 : 2 * rd_cap;
+      FofRead *nr = (FofRead *)realloc(rd, sizeof *rd * (size_t)rd_cap);
+      if (nr == NULL) tp_giveup("OOM in FOF front-end");
+      rd = nr;
+    }
+    rd[nrd] = (FofRead){f, orig_f, body, nm_len, rec_ix, n_rec, is_conj, conj_mark, {0}};
+    memcpy(rd[nrd].role, rolebuf, sizeof rd[nrd].role);
+    nrd++;
+  }
+  // Pass A2: the definitions by polarity over every formula, then the
+  // clauses.  Clausify WITHOUT resetting the Skolem counter (fresh across
+  // records).
+  Term *rd_f = (Term *)malloc(sizeof(Term) * ((size_t)nrd + 1u));
+  if (rd_f == NULL) tp_giveup("OOM in FOF front-end");
+  for (int i = 0; i < nrd; i++) rd_f[i] = rd[i].f;
+  int pd_half = 0, pd_gone = 0;
+  FofPdRec *pd = fof_pd_records(rd_f, nrd, &pd_half, &pd_gone);
+  free(rd_f);
+  if (pd != NULL && (g_cli_verbose || getenv("THVM_TPTP_TRACE") != NULL)) {
+    fprintf(stderr, "TPTP: predicate definitions by polarity: %d cut to a half, %d left "
+            "out of the given-clause lanes\n", pd_half, pd_gone);
+  }
+  FofSink sink = {cls, ccnj, cls_rec, cls_cap, 0, NULL, 0};
+  for (int i = 0; i < nrd; i++) {
+    if ((i & 63) == 0) cli_fe_check("FOF clausification");
+    const FofRead *q = &rd[i];
     if (g_oe_nform >= g_oe_cap) {
       int ncap = (g_oe_cap == 0) ? 1024 : 2 * g_oe_cap;
       FofInputRecord *nf = realloc(g_oe_form, sizeof *nf * (size_t)ncap);
@@ -5993,81 +6421,42 @@ static void tp_fof_load(TpProblem *tp, const char *text) {
       g_oe_form = nf;
       g_oe_cap = ncap;
     }
-    u8 sine_seed = strcmp(rolebuf, "axiom") != 0 && strcmp(rolebuf, "definition") != 0 &&
-                   strcmp(rolebuf, "lemma") != 0 && strcmp(rolebuf, "theorem") != 0 &&
-                   strcmp(rolebuf, "corollary") != 0 && strcmp(rolebuf, "plain") != 0;
-    // Clausify WITHOUT resetting the Skolem counter (fresh across records).
-    // Nested equivalences whose NNF would explode are named first; each
-    // definition is clausified as a formula of its own.
-    Term *nm_def = NULL;
-    u32 n_nm = 0u;
-    u32 nm_ts0 = g_fol_tseitin_next;
-    Term named = fol_name_iff(f, FOF_IFF_NAME_ATOMS, &nm_def, &n_nm);
-    if (n_nm > 0u && (g_cli_verbose || getenv("THVM_TPTP_TRACE") != NULL)) {
-      fprintf(stderr, "TPTP: record %.*s: %u equivalence operand(s) named\n",
-              (int)(nm_len < 96 ? nm_len : 96), body, n_nm);
-    }
-    int nm_def0 = g_prov_nrec;
-    for (u32 k = 0; k <= n_nm; k++) {
-      Term g = (k == 0u) ? named : nm_def[k - 1u];
-      u32 sk0 = g_fol_skolem_next;
-      u32 ts0 = g_fol_tseitin_next;
-      Term nnf = 0, sk = 0;
-      u32 nc = 0;
-      int rec_tseitin = 0;
-      FolClause **recc = fof_clausify_one(g, &nnf, &sk, &nc, &rec_tseitin);
-      if (fol_labels_exhausted()) {
-        char why[160];
-        snprintf(why, sizeof why, "clausification exhausted the Skolem/definition "
-                 "label space (%u Skolem, %u definition labels)",
-                 g_fol_skolem_next, g_fol_tseitin_next);
-        tp_giveup(why);
-      }
-      if (recc == NULL) {
-        char why[256];
-        snprintf(why, sizeof why, "clausification failed (record %.*s%s)",
-                 (int)(nm_len < 96 ? nm_len : 96), body,
-                 rec_tseitin ? ", Tseitin" : "");
-        tp_giveup(why);
-      }
-      int crec = rec_ix;
-      if (rec_ix >= 0 && k == 0u) {
-        prov_rec_stage(rec_ix, is_conj, orig_f, nnf, sk, sk0, g_fol_skolem_next,
-                       ts0, g_fol_tseitin_next, rec_tseitin, &scope);
-        if (n_nm > 0u) {
-          g_prov_rec[rec_ix].t_named = named;
-          g_prov_rec[rec_ix].nm_def0 = rec_ix + 1;
-          g_prov_rec[rec_ix].nm_ndef = (int)n_nm;
-          nm_def0 = rec_ix + 1;
-        }
-      } else if (rec_ix >= 0 && g_prov_on) {
+    u8 sine_seed = strcmp(q->role, "axiom") != 0 && strcmp(q->role, "definition") != 0 &&
+                   strcmp(q->role, "lemma") != 0 && strcmp(q->role, "theorem") != 0 &&
+                   strcmp(q->role, "corollary") != 0 && strcmp(q->role, "plain") != 0;
+    Term kept = (pd != NULL) ? pd[i].kept : 0;
+    fof_sink_formula(&sink, q, kept != 0 ? kept : q->f, q->rec_ix, q->is_conj, q->orig, kept,
+                     (u8)(pd != NULL && pd[i].gone));
+    if (kept != 0) {
+      int drec = -1;
+      if (q->rec_ix >= 0 && g_prov_on) {
         char dname[32];
-        int dn = snprintf(dname, sizeof dname, "nm%u", nm_ts0 + k - 1u);
-        crec = prov_rec_new(dname, (size_t)dn, "plain", "", 0);
-        if (crec >= 0) {
-          prov_rec_stage(crec, 0, g, nnf, sk, sk0, g_fol_skolem_next,
-                         ts0, g_fol_tseitin_next, rec_tseitin, &scope);
-          g_prov_rec[crec].nm_sym = nm_ts0 + k;
-          g_prov_rec[crec].nm_first = nm_def0;
+        int dn = snprintf(dname, sizeof dname, "pd%d", q->rec_ix);
+        drec = prov_rec_new(dname, (size_t)dn, "plain", "", 0);
+        if (drec >= 0) {
+          g_prov_rec[drec].pd_parent = q->rec_ix + 1;
+          prov_rec_names(drec, g_prov_rec[q->rec_ix].vnames, g_prov_rec[q->rec_ix].nv);
         }
       }
-      for (u32 i = 0; i < nc; i++) {
-        fof_cls_reserve(&cls, &ccnj, &cls_rec, &cls_cap, ncl);
-        cls[ncl] = recc[i];
-        ccnj[ncl] = (u8)conj_mark;
-        if (cls_rec != NULL) cls_rec[ncl] = crec;
-        ncl++;
-      }
-      free(recc);
+      fof_sink_formula(&sink, q, pd[i].other, drec, 0, pd[i].other, 0, 1u);
     }
-    u8 vampire_axiom = strcmp(rolebuf, "axiom") == 0 || strcmp(rolebuf, "plain") == 0 ||
-                       strcmp(rolebuf, "definition") == 0;
-    g_oe_form[g_oe_nform++] = (FofInputRecord){f, ncl, rec_ix, sine_seed, tp_rec_in_main(n_rec),
-                                               vampire_axiom, (u8)(strcmp(rolebuf, "hypothesis") == 0)};
+    u8 vampire_axiom = strcmp(q->role, "axiom") == 0 || strcmp(q->role, "plain") == 0 ||
+                       strcmp(q->role, "definition") == 0;
+    g_oe_form[g_oe_nform++] = (FofInputRecord){q->f, sink.ncl, q->rec_ix, sine_seed,
+                                               tp_rec_in_main(q->n_rec), vampire_axiom,
+                                               (u8)(strcmp(q->role, "hypothesis") == 0)};
   }
+  free(pd);
+  free(rd);
+  cls = sink.cls;
+  ccnj = sink.ccnj;
+  cls_rec = sink.cls_rec;
+  cls_cap = sink.cap;
+  ncl = sink.ncl;
+  u8 *pd_drop = sink.drop;
   fol_set_poll(NULL);
   if (ncl == 0) tp_giveup("no TPTP records parsed");
-  ncl = fof_drop_unused_defs_ueq(cls, ccnj, cls_rec, ncl);
+  ncl = fof_drop_unused_defs_ueq(cls, ccnj, cls_rec, pd_drop, ncl);
   if (g_fof_udefs_dropped > 0 && (g_cli_verbose || getenv("THVM_TPTP_TRACE") != NULL)) {
     fprintf(stderr, "TPTP: %d unused predicate definition(s) removed: unit equalities left\n",
             g_fof_udefs_dropped);
@@ -6084,6 +6473,7 @@ static void tp_fof_load(TpProblem *tp, const char *text) {
       (g_cli_verbose || getenv("THVM_TPTP_TRACE") != NULL)) {
     fprintf(stderr, "TPTP: pure predicates remove %u clause(s)\n", g_fof_updr.ndrop);
   }
+  g_fof_pd = (FofPd){pd_drop, cls, ncl};
   {
     u8 *skind = (u8 *)calloc((size_t)pc_nsyms + 1u, 1u);
     u32 *sarity = (u32 *)calloc((size_t)pc_nsyms + 1u, sizeof(u32));

@@ -374,7 +374,9 @@ static void test_sine_text_no_seed(void) {
 
 // Vampire's unused predicate definition removal (fof_drop_unused_defs_ueq):
 // leq's definition goes when nothing else uses leq and the rest is unit
-// equations, so no proof cites it; with leq in the goal it stays.
+// equations, so no proof cites it; with leq in the goal it stays.  The
+// polarity pass (fof_pd_records) reads the same definition first, and the
+// head-argument stamps it leaves must not hide the definition here.
 static void test_unused_definition(void) {
   static const char *const goals[2] = {"![X]: addition(zero,X) = X", "![X]: leq(zero,X)"};
   for (int k = 0; k < 2; k++) {
@@ -390,14 +392,21 @@ static void test_unused_definition(void) {
                "fof(order, axiom, ![X,Y]: (leq(X,Y) <=> addition(X,Y) = Y)).\n"
                "fof(goal, conjecture, %s).\n", goals[k]);
     fclose(f);
+    setenv("THVM_TPTP_TRACE", "1", 1);
+    g_run_stderr = 1;
     run_proof(tmp, 10, NULL, 0, NULL);
+    g_run_stderr = 0;
+    unsetenv("THVM_TPTP_TRACE");
     unlink(tmp);
     char what[66000];
     snprintf(what, sizeof what, "want a Theorem with a proof%s:\n%s",
-             k == 0 ? " that does not cite order" : " that cites order", g_out);
+             k == 0 ? " that does not cite order, the rest unit equations"
+                    : " that cites order", g_out);
     int cites = strstr(g_out, ", order)") != NULL;
+    int ueq = strstr(g_out, "unused predicate definition(s) removed: unit equalities left") != NULL;
     check(strstr(g_out, "SZS status Theorem") != NULL &&
-              strstr(g_out, "SZS output end Proof") != NULL && cites == (k == 1),
+              strstr(g_out, "SZS output end Proof") != NULL && cites == (k == 1) &&
+              ueq == (k == 0),
           k == 0 ? "unused definition removed" : "used definition kept", what);
   }
 }
@@ -627,6 +636,51 @@ static void test_iff_naming(void) {
         name, what);
   check_proof_verified(name);
   unlink(tmp);
+}
+
+// Predicate definitions by polarity (fof_pd_records, Vampire's updr on
+// the formulas): p occurs only negatively, so its definition keeps
+// (q(X) | t(X)) => p(X); then q does, so the definition with the negative
+// head ~q(X) on the right keeps the half without the existential, and no
+// Skolem function is made.  The proof prints both halves as
+// unused_predicate_definition_removal steps, which CheckProof confirms.
+static void test_definition_halves(void) {
+  const char *name = "predicate definitions by polarity";
+  char tmp[] = "/tmp/test_atp_pd_XXXXXX";
+  if (!write_problem(tmp, "fof(d1, axiom, ![X]: (~(?[Y]: (r(X,Y) & s(Y))) <=> ~q(X))).\n"
+                          "fof(d2, axiom, ![X]: (p(X) <=> (q(X) | t(X)))).\n"
+                          "fof(a1, axiom, r(a,b)).\n"
+                          "fof(a2, axiom, s(b)).\n"
+                          "fof(goal, conjecture, p(a)).\n")) {
+    check(0, name, "mkstemp failed");
+    return;
+  }
+  static const char *const flags[] = {"--fof-sup=1", "--fof-sup-only=env", "--fol-sup=1",
+                                      "--fmb=0"};
+  run_proof(tmp, 10, flags, 4, NULL);
+  char what[66000];
+  snprintf(what, sizeof what, "want a Theorem through both definitions' halves:\n%s", g_out);
+  const char *first = strstr(g_out, "inference(unused_predicate_definition_removal");
+  check(strstr(g_out, "SZS status Theorem") != NULL && first != NULL &&
+            strstr(first + 1, "inference(unused_predicate_definition_removal") != NULL &&
+            strstr(g_out, "new_symbols(skolem") == NULL,
+        name, what);
+  check_proof_verified(name);
+  unlink(tmp);
+
+  // The lane leaves out q(X) => ?[Y]: r(X,Y), and its saturation of the
+  // rest still answers: q(a) does not follow.
+  const char *sat = "predicate definition half saturation";
+  char tmp2[] = "/tmp/test_atp_pd_XXXXXX";
+  if (!write_problem(tmp2, "fof(d1, axiom, ![X]: (q(X) <=> ?[Y]: r(X,Y))).\n"
+                           "fof(goal, conjecture, q(a)).\n")) {
+    check(0, sat, "mkstemp failed");
+    return;
+  }
+  run_proof(tmp2, 10, flags, 4, NULL);
+  snprintf(what, sizeof what, "want CounterSatisfiable from the saturation:\n%s", g_out);
+  check(strstr(g_out, "SZS status CounterSatisfiable") != NULL, sat, what);
+  unlink(tmp2);
 }
 
 // The Twee goal transformation (THVM_FOL_TGT=1, Vampire's tgt=ground and
@@ -921,6 +975,7 @@ int main(void) {
   test_sine_goal_guessing();
   test_equality_proxy();
   test_updr_saturation();
+  test_definition_halves();
   test_tgt_nested_definitions();
   test_iff_naming();
   test_quantified_nnf();

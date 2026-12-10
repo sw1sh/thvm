@@ -98,6 +98,12 @@ typedef struct {
   char *named;
   int   nm_def0, nm_ndef, nm_first;
   u32   nm_sym;
+  // Predicate definitions by polarity (fof_pd_records): the half of the
+  // record's definition the given-clause lanes keep (pd_on), and on the
+  // record of the other half its source record + 1 (pd_parent).
+  Term  t_pd;
+  char *pd;
+  int   pd_on, pd_parent;
 } ProvRec;
 
 typedef struct {

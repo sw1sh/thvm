@@ -154,6 +154,31 @@ inapplicable:
   constant of its polarity (`fof_updr_constants`, called from
   `fmb_scan_pure` in `tools/atp_cli/fmb.c`), then checks the model as for
   any other pure predicate.
+- **Predicate definitions by polarity** (`fof_pd_records`,
+  `tools/atp_cli/fof_split.c`): before clausification, a definition
+  `![X..]: (p(X..) <=> F)` (the literal may be `~p(X..)`, on either side)
+  whose predicate occurs under no other equivalence and elsewhere with one
+  polarity only keeps the half that polarity uses, `F => p` when `p` occurs
+  only negatively and `p => F` when only positively, and goes when `p`
+  occurs nowhere else. The body then counts with the half's polarity, which
+  can free its own predicates in turn (Vampire's default `updr`,
+  `Shell/PredicateDefinition.cpp`, `eliminatePredicateDefinition`). The
+  given-clause lanes clausify the kept half alone: PUZ077+1 gives 203
+  clauses and no Skolem function, as Vampire does, where both halves gave
+  884 clauses and 73 Skolem functions of up to 2 arguments. The kept half
+  follows from the definition, and a model of the rest extends to `p` by
+  `p := F`, so a saturation still answers. Every other consumer (the finite
+  model builder, the SAT and EPR lanes, the equational encoding) reads the
+  other half too, so its clause set says what the input says. A proof
+  prints the kept half as an `unused_predicate_definition_removal` step
+  from the definition (the other half, when a proof uses it, as a record of
+  its own with the same step); CheckProof confirms that the conclusion is
+  one half of the parent's equivalence (`pc_definition_half`,
+  `tools/proof_check.c`). The halves' proofs also brought two CheckProof
+  paths: a `skolemisation` that declares no symbol is replayed and its
+  matrix compared whatever the order of its binders
+  (`pc_prenex_step_matches`), and a clause of a record's CNF matches up to
+  literal order and variable renaming (`pc_clause_variant`).
 - **Function definition unfolding in one lane** (`FofPpCfg.fde`,
   `tools/atp_cli/fof_split.c`): the `vamp-sx-thf` lane rewrites each
   non-recursive function definition `f(X..) = t` into the other input
