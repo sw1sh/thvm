@@ -569,7 +569,10 @@ division by zero, rounding tie, or overflow), the witness holds in the standard
 model `(Z, Q, R)` and both `FindProof` and Wolfram Language `TFindProof` report
 `CounterSatisfiable` (or `Satisfiable` when there is no conjecture).
 `ta_prove_existentials` proves an existential conjecture of the same kind
-by a witness that makes it true. Both try the variables' values from a pool
+by a witness that makes it true; under `--proof` the proof is the negated
+conjecture's instance at the witness (`inference(instantiation, ...)` with
+a `bind(X, value)` for each variable) evaluated to `$false`
+(`tc_witness_proof`). Both try the variables' values from a pool
 (small integers and fractions, the problem's numerals and their neighbors)
 on a grid, and for the last variable also the roots of its literals' sides
 with the other values fixed, the points between and beyond them, and for

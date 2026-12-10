@@ -1333,7 +1333,7 @@ static int tc_deadline_poll(void *arg) {
 }
 #endif
 
-static char *tc_proof(const I10Input *in, const char *src) {
+static void tc_reset(void) {
   memset(&g_tc_out, 0, sizeof g_tc_out);
   memset(&g_tc_bv, 0, sizeof g_tc_bv);
   memset(&g_tc_bn, 0, sizeof g_tc_bn);
@@ -1350,6 +1350,29 @@ static char *tc_proof(const I10Input *in, const char *src) {
   g_tc_occ = NULL;
   g_tc_nocc = 0;
   g_tc_n = 0;
+}
+
+// The proof of the conjecture conj by a witness (ta_prove_existentials):
+// conj, its negation, the negation's instance inst at the witness (binds
+// its bind(X, value) items), and that instance evaluated to $false.
+static char *tc_witness_proof(const I10Form *conj, const I10Form *inst, const char *binds, const char *src) {
+  tc_reset();
+  const char *c = tc_rec("conjecture", tc_form(conj), src);
+  const char *n = tc_rec("negated_conjecture", i10_fmt("~ (%s)", tc_form(conj)),
+                         i10_fmt("inference(negated_conjecture, [status(cth)], [%s])", c));
+  const char *i = tc_rec("plain", i10_fmt("~ (%s)", tc_form(inst)),
+                         i10_fmt("inference(instantiation, [status(thm)%s], [%s])", binds, n));
+  tc_rec("plain", "$false", i10_fmt("inference(evaluation, [status(thm)], [%s])", i));
+  const char *body = "";
+  for (int k = 0; k < g_tc_out.n; k++) {
+    body = i10_fmt("%s%s\n", body, (const char *)g_tc_out.v[k]);
+  }
+  return strdup(i10_fmt("%% SZS output start Proof for %s\n%s%% SZS output end Proof for %s\n", g_cli_probpath,
+                        body, g_cli_probpath));
+}
+
+static char *tc_proof(const I10Input *in, const char *src) {
+  tc_reset();
   const char *last = NULL;
   for (int i = 0; i < g_tv_fs.n; i++) {
 #ifdef THVM_TPTP_EMBEDDED

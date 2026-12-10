@@ -1469,6 +1469,10 @@ static void te_put_const(TpBuf *b, const I10Input *in, const char *role) {
 }
 
 static void tf_run(int *record_end);
+static I10Form *tf_sub_form(I10Form *f, const I10Name *p, I10Term *r);
+static I10Form *ta_rw(const I10Form *f);
+static const char *tc_num(const TaNum *x);                  // tff_cert.c
+static char *tc_witness_proof(const I10Form *conj, const I10Form *inst, const char *binds, const char *src);
 static void tf1_run(FofRelevance relevance, TeArithmeticDomains *domains);
 static u8 *tff_select_relevance(FofRelevance relevance);
 static void tn_record(I10Input *in);
@@ -1511,6 +1515,7 @@ typedef struct TaCm {
   int         nvars;
   int         var_is_const[TA_CM_MAX_VARS];
   long long   var_id[TA_CM_MAX_VARS];
+  I10Name    *var_nm[TA_CM_MAX_VARS];
   const char *var_name[TA_CM_MAX_VARS];
   int         var_sort[TA_CM_MAX_VARS];
   TaNum       val[TA_CM_MAX_VARS];
@@ -1704,6 +1709,7 @@ static int ta_cm_strip(TaCm *cm, const I10Form *f, int want) {
         int k = cm->nvars++;
         cm->var_is_const[k] = 0;
         cm->var_id[k] = f->vs.v[i]->id;
+        cm->var_nm[k] = f->vs.v[i];
         cm->var_sort[k] = s;
       }
       return ta_cm_strip(cm, f->k[0], 0);
@@ -1719,6 +1725,7 @@ static int ta_cm_strip(TaCm *cm, const I10Form *f, int want) {
         int k = cm->nvars++;
         cm->var_is_const[k] = 0;
         cm->var_id[k] = f->vs.v[i]->id;
+        cm->var_nm[k] = f->vs.v[i];
         cm->var_sort[k] = s;
       }
       return ta_cm_strip(cm, f->k[0], 1);
@@ -2222,6 +2229,29 @@ static void ta_prove_existentials(void) {
       }
     }
     if (found) {
+      if (g_cli_want_proof && g_cli_prepass_proof == NULL) {
+        // The proof: the negated conjecture's instance at the witness,
+        // evaluated (the forms rewritten first, so that the witness's
+        // numerals stay unevaluated in it).
+        I10Form   **ks    = (I10Form **)i10_alloc(sizeof(I10Form *) * (size_t)(cm.nforms + 1));
+        const char *binds = "";
+        for (int f = 0; f < cm.nforms; f++) {
+          I10Form *g = ta_rw(cm.forms[f]);
+          for (int k = 0; k < cm.nvars; k++) {
+            g = tf_sub_form(g, cm.var_nm[k], ta_num_term(&cm.val[k]));
+          }
+          ks[f] = cm.want[f] ? g : i10_f1(I10F_NOT, g);
+        }
+        for (int k = 0; k < cm.nvars; k++) {
+          binds = i10_fmt("%s, bind(%s, %s)", binds, cm.var_nm[k]->base, tc_num(&cm.val[k]));
+        }
+        I10Form    *inst = (cm.nforms == 1) ? ks[0] : i10_flist(I10F_AND, ks, cm.nforms);
+        I10Form    *conj = ta_rw(in->f);
+        const char *file = i10_fmt("file('%s', %s)", g_cli_probpath, in->tag);
+        g_cli_prepass_proof = tc_witness_proof(
+            conj, inst, binds,
+            (conj == in->f) ? file : i10_fmt("inference(theory_normalization, [status(thm)], [%s])", file));
+      }
       const char *src = i10_fmt("inference(arithmetic_decision, [status(thm)], [file('%s', %s)])",
                                 g_cli_probpath, in->tag);
       prov_intro_note(in->tag, src);
