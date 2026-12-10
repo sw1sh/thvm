@@ -624,6 +624,8 @@ static const RunCase k_runs[] = {
   {"tfa/no_model_claim.p", NULL, NULL},
   {"tfa/two_atom_equation.p", "Theorem", NULL},
   {"tfa/two_atom_equation_sat.p", "~Theorem", NULL},
+  {"tfa/degree_eleven.p", "Theorem", NULL},
+  {"tfa/degree_eleven_sat.p", "~Theorem", NULL},
   {"tfa/evaluated.p", "Theorem", NULL},
   {"tfa/finite_sort.p", "~Theorem", NULL},
   {"txf/bool_vars.p", "Theorem", NULL},

@@ -58,7 +58,8 @@
 #define TV_DISEQ  3      // disequations split per case
 #define TV_PROD   256    // products of rows per case
 #define TV_PROD1  32     // of them, products some of whose monomials are new
-#define TV_DEG    6      // degree of a monomial
+#define TV_DEG    6      // degree of a product of rows
+#define TV_MDEG   12     // degree of a monomial
 #define TV_ATOMS  48
 #define TV_COLS   256    // monomials
 #define TV_ROWS   4096   // rows during elimination
@@ -128,7 +129,7 @@ static I10StrMap g_tv_mkey;     // a monomial's key -> id + 1
 static int       g_tv_nmono;
 static int       g_tv_mint[TV_COLS];
 static int       g_tv_mdeg[TV_COLS];
-static int       g_tv_mat[TV_COLS][TV_DEG];
+static int       g_tv_mat[TV_COLS][TV_MDEG];
 static int       g_tv_leaves;
 static int       g_tv_lps;
 static clock_t   g_tv_t0;
@@ -335,7 +336,7 @@ static int tv_int_cmp(const void *a, const void *b) {
 
 // The id of the monomial of the atoms at (ascending), or -1 past the caps.
 static int tv_mono(const int *at, int deg) {
-  if (deg > TV_DEG) {
+  if (deg > TV_MDEG) {
     return -1;
   }
   const char *k = "";
@@ -468,8 +469,8 @@ static TvPoly *tv_from_tn(const TnPoly *d) {
   TvPair *ps = (TvPair *)i10_alloc(sizeof(TvPair) * (size_t)(d->n + 1));
   for (int i = 0; i < d->n; i++) {
     const TnMono *m = d->m[i];
-    int at[TV_DEG];
-    if (m->n > TV_DEG) {
+    int at[TV_MDEG];
+    if (m->n > TV_MDEG) {
       return NULL;
     }
     for (int j = 0; j < m->n; j++) {
@@ -1889,14 +1890,14 @@ static int tv_uni_int_contra(TvLeaf *lf) {
       continue;
     }
     int has_nl = 0;
-    long long c[64][TV_DEG + 1];
+    long long c[64][TV_MDEG + 1];
     int rel[64], deg[64];
     int nr = 0;
     for (int i = 0; i < nrows && nr < 64; i++) {
       const TvRow *r = (const TvRow *)lf->rows.v[i];
       const TvPoly *p = r->p;
       int only_v = 1, dmax = 0;
-      long long coef[TV_DEG + 1];
+      long long coef[TV_MDEG + 1];
       memset(coef, 0, sizeof coef);
       for (int k = 0; k < p->n; k++) {
         int m = p->m[k], d = g_tv_mdeg[m];
@@ -1963,6 +1964,19 @@ static int tv_uni_int_contra(TvLeaf *lf) {
       }
     }
     if (hi_b < 0 || lo_b < 0 || hi_b + lo_b > 10000) {
+      continue;
+    }
+    // Every value in the range must fit the 128-bit evaluation.
+    long double reach = (long double)((hi_b > lo_b) ? hi_b : lo_b), most = 0.0L;
+    for (int i = 0; i < nr; i++) {
+      long double sum = 0.0L, pw = 1.0L;
+      for (int k = 0; k <= deg[i]; k++) {
+        sum += fabsl((long double)c[i][k]) * pw;
+        pw *= reach;
+      }
+      most = (sum > most) ? sum : most;
+    }
+    if (most > 1e36L) {
       continue;
     }
     int nsol = 0;
