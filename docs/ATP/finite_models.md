@@ -228,7 +228,18 @@ bindings instead of `6^12`. A block's truth depends only on the values of
 its free variables, so the evaluator keeps it per binding of them (up to
 ten free variables, a million entries per model): a nest of quantifiers
 each over the last one's variable, the shape of a modal translation, costs
-work linear in its depth instead of the domain size to the depth. Formulas
+work linear in its depth instead of the domain size to the depth. A chain
+of one connective (the parser nests a conjunction of k parts k deep) is
+read left to right on an explicit stack, and the builder's own
+miniscoping takes it apart the same way. Each quantifier variable of a
+record tries first the value its Skolem term takes in the found tables:
+the builder's clausification (`fmb_clausify`) is told, through the hooks
+`g_fol_sk_note` and `g_fol_rect_note` of `src/fol/cnf.c`, which variable
+each Skolem term replaced and which binders the rectification renamed,
+and keeps the term's arguments as the record's variable ids.
+That changes the order of the search, never its verdict: a QBF in FOF
+(HWV071+1, 17 alternating blocks over 450 variables) is then read along
+one binding per value of its universals instead of searched. Formulas
 past 4000 levels take an explicit-stack evaluator, and a record that needs
 more than 400 million evaluation steps is not read, which refuses the
 claim.
@@ -247,7 +258,7 @@ Arithmetic (TFA, `g_cli_tfa`), polymorphic (TF1, `g_cli_tf1`), higher-order
 inputs are refused. Pure-polarity predicates (occurring only positively or only
 negatively in the input formulas) are fixed to constant true or constant false
 with zero SAT cells regardless of arity, and non-pure symbols are supported up
-to arity `FMB_MAX_ARITY = 32`.
+to arity `FMB_MAX_ARITY = 64`.
 `g_cli_tfa`), polymorphic (TF1, `g_cli_tf1`) and higher-order input (TH0,
 encoded in TF0, `g_cli_thf`) are refused on their own count as well: number
 sorts are infinite in every model, a model of the TF1 translation need not be

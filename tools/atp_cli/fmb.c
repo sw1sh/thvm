@@ -1613,6 +1613,143 @@ static int fmb_eval_flat(Term f, u32 n, double *work) {
   return r;
 }
 
+typedef struct {
+  Term *v;
+  u32   n, cap;
+} FmbTerms;
+
+static int fmb_push_term(FmbTerms *s, Term t) {
+  if (!cdcl_grow((void **)&s->v, &s->cap, (u64)s->n + 1u, sizeof(Term))) {
+    return 0;
+  }
+  s->v[s->n++] = t;
+  return 1;
+}
+
+// The operands of a chain of the binary connective lab, left to right,
+// appended to out; 0 when memory runs out.  An explicit stack: the parser
+// nests a conjunction of k parts k deep.
+static int fmb_chain(Term t, u32 lab, FmbTerms *out) {
+  FmbTerms st = { NULL, 0u, 0u };
+  int ok = fmb_push_term(&st, t);
+  while (ok && st.n > 0u) {
+    Term x = st.v[--st.n];
+    if (term_tag(x) == TAG_CTR && term_ext(x) == lab && term_ctr_n(x) == 2u) {
+      ok = fmb_push_term(&st, term_ctr_at(x, 1u)) && fmb_push_term(&st, term_ctr_at(x, 0u));
+    } else {
+      ok = fmb_push_term(out, x);
+    }
+  }
+  free(st.v);
+  return ok;
+}
+
+// Skolem witnesses of the builder's own clausification (fmb_clausify): a
+// quantifier node of an original record, and the Skolem term that replaced
+// its variable, its arguments read as the record's variable ids.  The
+// evaluator tries that value first at the node; the order of the search
+// changes, never its verdict.  A QBF in FOL (HWV071+1: 17 alternating
+// blocks over 450 variables) is then read along one path per binding of
+// its universals instead of searched.
+typedef struct {
+  Term node;
+  u32  lab;
+  u32  args, na;   // the arguments' variable ids, in g_fmb_wargs
+} FmbWit;
+
+static FmbWit *g_fmb_wit = NULL;
+static u32     g_fmb_nwit = 0u, g_fmb_wit_cap = 0u;
+static u32    *g_fmb_wargs = NULL;
+static u32     g_fmb_nwargs = 0u, g_fmb_wargs_cap = 0u;
+static u32    *g_fmb_whash = NULL;   // witness index + 1 by node
+static u32     g_fmb_whash_cap = 0u;
+
+static void fmb_wit_clear(void) {
+  g_fmb_nwit = g_fmb_nwargs = 0u;
+  if (g_fmb_whash != NULL) {
+    memset(g_fmb_whash, 0, g_fmb_whash_cap * sizeof(u32));
+  }
+}
+
+static u32 fmb_wit_slot(Term node, u32 cap) {
+  return (u32)(((u64)node * 0x9E3779B97F4A7C15ull) >> 32) & (cap - 1u);
+}
+
+static const FmbWit *fmb_wit_find(Term node) {
+  if (g_fmb_nwit == 0u) {
+    return NULL;
+  }
+  u32 sl = fmb_wit_slot(node, g_fmb_whash_cap);
+  while (g_fmb_whash[sl] != 0u) {
+    if (g_fmb_wit[g_fmb_whash[sl] - 1u].node == node) {
+      return &g_fmb_wit[g_fmb_whash[sl] - 1u];
+    }
+    sl = (sl + 1u) & (g_fmb_whash_cap - 1u);
+  }
+  return NULL;
+}
+
+// Keep the first witness of a node; 0 when memory runs out.
+static int fmb_wit_add(Term node, u32 lab, const u32 *args, u32 na) {
+  if (fmb_wit_find(node) != NULL) {
+    return 1;
+  }
+  if (2u * (g_fmb_nwit + 1u) > g_fmb_whash_cap) {
+    u32 ncap = (g_fmb_whash_cap == 0u) ? 1024u : 2u * g_fmb_whash_cap;
+    u32 *nh = (u32 *)calloc(ncap, sizeof(u32));
+    if (nh == NULL) {
+      return 0;
+    }
+    for (u32 w = 0; w < g_fmb_nwit; w++) {
+      u32 sl = fmb_wit_slot(g_fmb_wit[w].node, ncap);
+      while (nh[sl] != 0u) {
+        sl = (sl + 1u) & (ncap - 1u);
+      }
+      nh[sl] = w + 1u;
+    }
+    free(g_fmb_whash);
+    g_fmb_whash = nh;
+    g_fmb_whash_cap = ncap;
+  }
+  if (!cdcl_grow((void **)&g_fmb_wit, &g_fmb_wit_cap, (u64)g_fmb_nwit + 1u, sizeof(FmbWit)) ||
+      !cdcl_grow((void **)&g_fmb_wargs, &g_fmb_wargs_cap, (u64)g_fmb_nwargs + na + 1u, sizeof(u32))) {
+    return 0;
+  }
+  memcpy(g_fmb_wargs + g_fmb_nwargs, args, na * sizeof(u32));
+  g_fmb_wit[g_fmb_nwit] = (FmbWit){ node, lab, g_fmb_nwargs, na };
+  g_fmb_nwargs += na;
+  u32 sl = fmb_wit_slot(node, g_fmb_whash_cap);
+  while (g_fmb_whash[sl] != 0u) {
+    sl = (sl + 1u) & (g_fmb_whash_cap - 1u);
+  }
+  g_fmb_whash[sl] = ++g_fmb_nwit;
+  return 1;
+}
+
+// The value the witness of node gives under the environment, 0 when there
+// is none or an argument is unbound.
+static u32 fmb_witness(Term node, u32 n) {
+  const FmbWit *w = fmb_wit_find(node);
+  if (w == NULL || w->na > FMB_MAX_ARITY) {
+    return 0u;
+  }
+  const FmbSym *s = fmb_find(w->lab, w->na, 0);
+  if (s == NULL || s->val == NULL) {
+    return 0u;
+  }
+  u32 args[FMB_MAX_ARITY];
+  for (u32 i = 0; i < w->na; i++) {
+    u32 id = g_fmb_wargs[w->args + i];
+    i32 v = (id < g_fmb_env_cap) ? g_fmb_env[id] : -1;
+    if (v < 0 || (u32)v >= n) {
+      return 0u;
+    }
+    args[i] = (u32)v;
+  }
+  u32 v = fmb_table(s, args, w->na, n);
+  return (v < n) ? v : 0u;
+}
+
 // The same truth, faster: a block of like quantifiers over a conjunction
 // (?) or disjunction (!) is searched by backtracking, each part tested as
 // soon as the block variables it mentions are bound (a NLP conjecture
@@ -1656,6 +1793,8 @@ static FmbPart  *g_fmb_parts = NULL;
 static u32       g_fmb_nparts = 0u, g_fmb_parts_cap = 0u;
 static u32      *g_fmb_bids = NULL;
 static u32       g_fmb_nbids = 0u, g_fmb_bids_cap = 0u;
+static Term     *g_fmb_bnodes = NULL;   // each block variable's quantifier node
+static u32       g_fmb_bnodes_cap = 0u;
 static FmbBlock *g_fmb_blocks = NULL;
 static u32       g_fmb_nblocks = 0u, g_fmb_blocks_cap = 0u;
 static u32      *g_fmb_bhash = NULL;   // block index + 1 by Term
@@ -1780,8 +1919,13 @@ static int fmb_collect_parts(Term f, int exists, int neg, u32 depth) {
   if (depth < 200u && term_tag(f) == TAG_CTR) {
     u32 lab = term_ext(f);
     if (!neg && ((exists && lab == FOL_LAB_AND) || (!exists && lab == FOL_LAB_OR))) {
-      return fmb_collect_parts(term_ctr_at(f, 0u), exists, 0, depth + 1u) &&
-             fmb_collect_parts(term_ctr_at(f, 1u), exists, 0, depth + 1u);
+      FmbTerms c = { NULL, 0u, 0u };
+      int ok = fmb_chain(f, lab, &c);
+      for (u32 i = 0; ok && i < c.n; i++) {
+        ok = fmb_collect_parts(c.v[i], exists, 0, depth + 1u);
+      }
+      free(c.v);
+      return ok;
     }
     if (!neg && !exists && lab == FOL_LAB_IMP) {
       return fmb_collect_parts(term_ctr_at(f, 0u), exists, 1, depth + 1u) &&
@@ -1833,7 +1977,9 @@ static const FmbBlock *fmb_block_of(Term f) {
     sl = (sl + 1u) & (g_fmb_bhash_cap - 1u);
   }
   if (!cdcl_grow((void **)&g_fmb_blocks, &g_fmb_blocks_cap, (u64)g_fmb_nblocks + 1u, sizeof(FmbBlock)) ||
-      !cdcl_grow((void **)&g_fmb_bids, &g_fmb_bids_cap, (u64)g_fmb_nbids + FMB_BLOCK_VARS, sizeof(u32))) {
+      !cdcl_grow((void **)&g_fmb_bids, &g_fmb_bids_cap, (u64)g_fmb_nbids + FMB_BLOCK_VARS, sizeof(u32)) ||
+      !cdcl_grow((void **)&g_fmb_bnodes, &g_fmb_bnodes_cap, (u64)g_fmb_nbids + FMB_BLOCK_VARS,
+                 sizeof(Term))) {
     return NULL;
   }
   u32 lab = term_ext(f);
@@ -1856,6 +2002,7 @@ static const FmbBlock *fmb_block_of(Term f) {
     if (dup) {
       break;
     }
+    g_fmb_bnodes[b.ids + b.k] = g;
     g_fmb_bids[b.ids + b.k++] = term_ext(v);
     g = term_ctr_at(g, 1u);
   }
@@ -1888,6 +2035,17 @@ static const FmbBlock *fmb_block_of(Term f) {
 }
 
 static int fmb_eval_rec(Term f, u32 n, double *work, u32 depth);
+
+static Term *g_fmb_cstk = NULL;
+static u32   g_fmb_ncstk = 0u, g_fmb_cstk_cap = 0u;
+
+static int fmb_cpush(Term t) {
+  if (!cdcl_grow((void **)&g_fmb_cstk, &g_fmb_cstk_cap, (u64)g_fmb_ncstk + 1u, sizeof(Term))) {
+    return 0;
+  }
+  g_fmb_cstk[g_fmb_ncstk++] = t;
+  return 1;
+}
 
 // Parts [from, to) of block b under the current environment: for exists,
 // 0 when one is false; for forall, 1 when one is true; -1 unreadable.
@@ -1957,7 +2115,7 @@ static int fmb_eval_block_bound(const FmbBlock *bp, Term f, u32 n, double *work,
   int exists = (term_ext(f) == FOL_LAB_EX);
   u32 lo[FMB_BLOCK_VARS + 2u];   // parts of level i: [lo[i], lo[i + 1])
   i32 saved[FMB_BLOCK_VARS];
-  u32 val[FMB_BLOCK_VARS];
+  u32 val[FMB_BLOCK_VARS], wit[FMB_BLOCK_VARS], cnt[FMB_BLOCK_VARS];
   u32 p = b.parts;
   for (u32 lv = 0; lv <= b.k; lv++) {
     lo[lv] = p;
@@ -1983,10 +2141,13 @@ static int fmb_eval_block_bound(const FmbBlock *bp, Term f, u32 n, double *work,
     }
     saved[i] = g_fmb_env[id];
   }
-  // Depth-first over the bindings; i is the variable being set.
+  // Depth-first over the bindings; i is the variable being set, its values
+  // tried from its witness on (cnt of them so far).
   int result = exists ? 0 : 1;
   u32 i = 0;
-  val[0] = 0u;
+  wit[0] = fmb_witness(g_fmb_bnodes[b.ids], n);
+  cnt[0] = 0u;
+  val[0] = wit[0];
   for (;;) {
     if (*work > FMB_EVAL_BUDGET) {
       result = -1;
@@ -2007,18 +2168,21 @@ static int fmb_eval_block_bound(const FmbBlock *bp, Term f, u32 n, double *work,
     }
     if (deeper) {
       i++;
-      val[i] = 0u;
+      wit[i] = fmb_witness(g_fmb_bnodes[b.ids + i], n);
+      cnt[i] = 0u;
+      val[i] = wit[i];
       continue;
     }
-    while (++val[i] == n) {
+    while (++cnt[i] == n) {
       if (i == 0u) {
         break;
       }
       i--;
     }
-    if (val[i] == n) {
+    if (cnt[i] == n) {
       break;
     }
+    val[i] = (wit[i] + cnt[i]) % n;
   }
   for (u32 j = 0; j < b.k; j++) {
     g_fmb_env[g_fmb_bids[b.ids + j]] = saved[j];
@@ -2040,12 +2204,34 @@ static int fmb_eval_rec(Term f, u32 n, double *work, u32 depth) {
       int r = fmb_eval_rec(term_ctr_at(f, 0u), n, work, depth + 1u);
       return (r < 0) ? r : !r;
     }
-    case FOL_LAB_AND: case FOL_LAB_OR: case FOL_LAB_IMP: case FOL_LAB_IFF: {
+    case FOL_LAB_AND: case FOL_LAB_OR: {
+      // A chain of one connective goes left to right on an explicit stack:
+      // the parser nests a conjunction of k parts k deep.
+      u32 base = g_fmb_ncstk;
+      if (!fmb_cpush(f)) {
+        return -1;
+      }
+      while (g_fmb_ncstk > base) {
+        Term x = g_fmb_cstk[--g_fmb_ncstk];
+        if (term_tag(x) == TAG_CTR && term_ext(x) == lab && term_ctr_n(x) == 2u) {
+          *work += 1.0;
+          if (!fmb_cpush(term_ctr_at(x, 1u)) || !fmb_cpush(term_ctr_at(x, 0u))) {
+            g_fmb_ncstk = base;
+            return -1;
+          }
+          continue;
+        }
+        int a = fmb_eval_rec(x, n, work, depth + 1u);
+        if (a < 0 || (lab == FOL_LAB_AND && !a) || (lab == FOL_LAB_OR && a)) {
+          g_fmb_ncstk = base;
+          return a;
+        }
+      }
+      return lab == FOL_LAB_AND;
+    }
+    case FOL_LAB_IMP: case FOL_LAB_IFF: {
       int a = fmb_eval_rec(term_ctr_at(f, 0u), n, work, depth + 1u);
       if (a < 0) {
-        return a;
-      }
-      if ((lab == FOL_LAB_AND && !a) || (lab == FOL_LAB_OR && a)) {
         return a;
       }
       if (lab == FOL_LAB_IMP && !a) {
@@ -2486,54 +2672,43 @@ static void fmb_fol_poll(void) {
   }
 }
 
-// 1 when variable id occurs free in t, 0 when not, -1 past the depth bound.
-static int fmb_free_in(Term t, u32 id, u32 depth) {
-  if (depth > FMB_MINI_DEPTH) {
+// 1 when variable id occurs free in t, 0 when not, -1 when memory runs out.
+static FmbTerms g_fmb_walk = { NULL, 0u, 0u };
+
+static int fmb_free_in(Term t, u32 id) {
+  FmbTerms *st = &g_fmb_walk;
+  st->n = 0u;
+  if (!fmb_push_term(st, t)) {
     return -1;
   }
-  if (term_tag(t) == TAG_FVR) {
-    return term_ext(t) == id;
-  }
-  if (term_tag(t) != TAG_CTR) {
-    return 0;
-  }
-  u32 lab = term_ext(t);
-  u32 nk = term_ctr_n(t);
-  u32 first = 0u;
-  if (lab == FOL_LAB_ALL || lab == FOL_LAB_EX) {
-    Term v = term_ctr_at(t, 0u);
-    if (term_tag(v) == TAG_FVR && term_ext(v) == id) {
-      return 0;
+  while (st->n > 0u) {
+    Term x = st->v[--st->n];
+    if (term_tag(x) == TAG_FVR) {
+      if (term_ext(x) == id) {
+        return 1;
+      }
+      continue;
     }
-    first = 1u;
-  }
-  for (u32 i = first; i < nk; i++) {
-    int r = fmb_free_in(term_ctr_at(t, i), id, depth + 1u);
-    if (r != 0) {
-      return r;
+    if (term_tag(x) != TAG_CTR) {
+      continue;
+    }
+    u32 lab = term_ext(x);
+    u32 nk = term_ctr_n(x);
+    u32 first = 0u;
+    if (lab == FOL_LAB_ALL || lab == FOL_LAB_EX) {
+      Term v = term_ctr_at(x, 0u);
+      if (term_tag(v) == TAG_FVR && term_ext(v) == id) {
+        continue;
+      }
+      first = 1u;
+    }
+    for (u32 i = first; i < nk; i++) {
+      if (!fmb_push_term(st, term_ctr_at(x, i))) {
+        return -1;
+      }
     }
   }
   return 0;
-}
-
-typedef struct {
-  Term *v;
-  u32   n, cap;
-} FmbTerms;
-
-static int fmb_chain(Term t, u32 lab, FmbTerms *out, u32 depth) {
-  if (depth > FMB_MINI_DEPTH) {
-    return 0;
-  }
-  if (term_tag(t) == TAG_CTR && term_ext(t) == lab) {
-    return fmb_chain(term_ctr_at(t, 0u), lab, out, depth + 1u) &&
-           fmb_chain(term_ctr_at(t, 1u), lab, out, depth + 1u);
-  }
-  if (!cdcl_grow((void **)&out->v, &out->cap, (u64)out->n + 1u, sizeof(Term))) {
-    return 0;
-  }
-  out->v[out->n++] = t;
-  return 1;
 }
 
 static Term fmb_join(u32 lab, const Term *v, u32 n) {
@@ -2548,7 +2723,7 @@ static Term fmb_join(u32 lab, const Term *v, u32 n) {
 // Quantifier q over x and body b, pushed as far in as it goes; 0 past
 // the depth bound.
 static Term fmb_push_q(u32 q, Term x, Term b, u32 depth) {
-  int fr = fmb_free_in(b, term_ext(x), 0u);
+  int fr = fmb_free_in(b, term_ext(x));
   if (fr == 0) {
     return b;
   }
@@ -2564,7 +2739,7 @@ static Term fmb_push_q(u32 q, Term x, Term b, u32 depth) {
     return whole;
   }
   FmbTerms c = { NULL, 0u, 0u };
-  if (!fmb_chain(b, lab, &c, 0u)) {
+  if (!fmb_chain(b, lab, &c)) {
     free(c.v);
     return whole;
   }
@@ -2582,7 +2757,7 @@ static Term fmb_push_q(u32 q, Term x, Term b, u32 depth) {
     // Parts mentioning x first, the rest after: q x (with) op (rest).
     u32 m = 0;
     for (u32 i = 0; i < c.n; i++) {
-      if (fmb_free_in(c.v[i], term_ext(x), 0u) != 0) {
+      if (fmb_free_in(c.v[i], term_ext(x)) != 0) {
         Term t = c.v[m];
         c.v[m++] = c.v[i];
         c.v[i] = t;
@@ -2611,13 +2786,17 @@ static Term fmb_mini(Term f, u32 depth) {
   u32 lab = term_ext(f);
   switch (lab) {
     case FOL_LAB_AND: case FOL_LAB_OR: {
-      Term a = fmb_mini(term_ctr_at(f, 0u), depth + 1u);
-      Term b = (a != 0) ? fmb_mini(term_ctr_at(f, 1u), depth + 1u) : 0;
-      if (b == 0) {
-        return 0;
+      FmbTerms c = { NULL, 0u, 0u };
+      Term r = fmb_chain(f, lab, &c) ? 1 : 0;
+      for (u32 i = 0; r != 0 && i < c.n; i++) {
+        c.v[i] = fmb_mini(c.v[i], depth + 1u);
+        r = c.v[i];
       }
-      Term k[2] = { a, b };
-      return term_new_ctr(lab, k, 2u);
+      if (r != 0) {
+        r = fmb_join(lab, c.v, c.n);
+      }
+      free(c.v);
+      return r;
     }
     case FOL_LAB_ALL: case FOL_LAB_EX: {
       Term b = fmb_mini(term_ctr_at(f, 1u), depth + 1u);
@@ -2636,10 +2815,14 @@ static Term fmb_mini(Term f, u32 depth) {
 // merge the two X (a weaker clause set, so refutations stay sound, but a
 // model of it need not be one of the record: LCL641+1.001's).  Every
 // binder gets a fresh id here, above the record's own; 0 past the depth
-// bound.
-static i32 *g_fmb_ren = NULL;
-static u32  g_fmb_ren_cap = 0u;
-static u32  g_fmb_fresh = 0u;
+// bound.  Each fresh id keeps its quantifier node and its original id for
+// the witnesses (g_fmb_wnode, g_fmb_worig).
+static i32  *g_fmb_ren = NULL;
+static u32   g_fmb_ren_cap = 0u;
+static u32   g_fmb_fresh = 0u;
+static Term *g_fmb_wnode = NULL;
+static u32  *g_fmb_worig = NULL;
+static u32   g_fmb_wnode_cap = 0u, g_fmb_worig_cap = 0u;
 
 static Term fmb_rename(Term t, u32 depth) {
   if (depth > FMB_MINI_DEPTH) {
@@ -2674,6 +2857,12 @@ static Term fmb_rename(Term t, u32 depth) {
     }
     i32 saved = g_fmb_ren[id];
     u32 nid = g_fmb_fresh++;
+    if (!cdcl_grow((void **)&g_fmb_wnode, &g_fmb_wnode_cap, (u64)nid + 1u, sizeof(Term)) ||
+        !cdcl_grow((void **)&g_fmb_worig, &g_fmb_worig_cap, (u64)nid + 1u, sizeof(u32))) {
+      return 0;
+    }
+    g_fmb_wnode[nid] = t;
+    g_fmb_worig[nid] = id;
     g_fmb_ren[id] = (i32)nid;
     Term body = fmb_rename(term_ctr_at(t, 1u), depth + 1u);
     g_fmb_ren[id] = saved;
@@ -2682,6 +2871,19 @@ static Term fmb_rename(Term t, u32 depth) {
     }
     Term k[2] = { term_new_fvr(nid), body };
     return term_new_ctr(lab, k, 2u);
+  }
+  if ((lab == FOL_LAB_AND || lab == FOL_LAB_OR) && nk == 2u) {
+    FmbTerms c = { NULL, 0u, 0u };
+    Term r = fmb_chain(t, lab, &c) ? 1 : 0;
+    for (u32 i = 0; r != 0 && i < c.n; i++) {
+      c.v[i] = fmb_rename(c.v[i], depth + 1u);
+      r = c.v[i];
+    }
+    if (r != 0) {
+      r = fmb_join(lab, c.v, c.n);
+    }
+    free(c.v);
+    return r;
   }
   Term small[8];
   Term *kids = (nk <= 8u) ? small : (Term *)malloc(nk * sizeof(Term));
@@ -2704,6 +2906,69 @@ static Term fmb_rename(Term t, u32 depth) {
   return r;
 }
 
+// The variables the Skolemization of one record replaced, with their terms.
+static u32  *g_fmb_skv = NULL;
+static Term *g_fmb_skt = NULL;
+static u32   g_fmb_nsk = 0u, g_fmb_skv_cap = 0u, g_fmb_skt_cap = 0u;
+
+// A binder the rectification renamed (a quantifier the miniscoping
+// distributed over a conjunction, or a copy the NNF made of an
+// equivalence) keeps its node and original id under the new id.  The
+// record's binders hold ids [g_fmb_wbase, g_fmb_fresh_hi).
+static u32 g_fmb_wbase = 0u, g_fmb_fresh_hi = 0u;
+
+static void fmb_rect_note(u32 var_id, u32 renamed) {
+  if (!cdcl_grow((void **)&g_fmb_wnode, &g_fmb_wnode_cap, (u64)renamed + 1u, sizeof(Term)) ||
+      !cdcl_grow((void **)&g_fmb_worig, &g_fmb_worig_cap, (u64)renamed + 1u, sizeof(u32))) {
+    return;
+  }
+  for (u32 i = g_fmb_fresh_hi; i < renamed; i++) {
+    g_fmb_wnode[i] = 0;
+  }
+  int known = var_id >= g_fmb_wbase && var_id < g_fmb_fresh_hi;
+  g_fmb_wnode[renamed] = known ? g_fmb_wnode[var_id] : 0;
+  g_fmb_worig[renamed] = known ? g_fmb_worig[var_id] : 0u;
+  if (renamed + 1u > g_fmb_fresh_hi) {
+    g_fmb_fresh_hi = renamed + 1u;
+  }
+}
+
+static void fmb_sk_note(u32 var_id, Term sk) {
+  if (cdcl_grow((void **)&g_fmb_skv, &g_fmb_skv_cap, (u64)g_fmb_nsk + 1u, sizeof(u32)) &&
+      cdcl_grow((void **)&g_fmb_skt, &g_fmb_skt_cap, (u64)g_fmb_nsk + 1u, sizeof(Term))) {
+    g_fmb_skv[g_fmb_nsk] = var_id;
+    g_fmb_skt[g_fmb_nsk] = sk;
+    g_fmb_nsk++;
+  }
+}
+
+// The notes of a record whose fresh ids start at base, as witnesses of its
+// quantifier nodes.  A variable or an argument outside the ids the record's
+// binders took leaves its node without one.
+static void fmb_sk_take(u32 base) {
+  for (u32 k = 0; k < g_fmb_nsk; k++) {
+    u32 v = g_fmb_skv[k];
+    Term sk = g_fmb_skt[k];
+    if (v < base || v >= g_fmb_fresh_hi || g_fmb_wnode[v] == 0 || term_tag(sk) != TAG_CTR ||
+        term_ctr_n(sk) > FMB_MAX_ARITY) {
+      continue;
+    }
+    u32 na = term_ctr_n(sk), args[FMB_MAX_ARITY];
+    u32 i = 0;
+    for (; i < na; i++) {
+      Term a = term_ctr_at(sk, i);
+      if (term_tag(a) != TAG_FVR || term_ext(a) < base || term_ext(a) >= g_fmb_fresh_hi ||
+          g_fmb_wnode[term_ext(a)] == 0) {
+        break;
+      }
+      args[i] = g_fmb_worig[term_ext(a)];
+    }
+    if (i == na && !fmb_wit_add(g_fmb_wnode[v], term_ext(sk), args, na)) {
+      return;
+    }
+  }
+}
+
 static void fmb_mcls_free(void) {
   for (u32 i = 0; i < g_fmb_nmcls; i++) {
     fol_clause_free(g_fmb_mcls[i]);
@@ -2719,6 +2984,7 @@ static int fmb_clausify(void) {
   jmp_buf *heap0 = thvm_heap_exhaust_jmp;
   volatile int ok = 1;
   fmb_mcls_free();
+  fmb_wit_clear();
   thvm_heap_exhaust_jmp = &g_fmb_jb;
   if (setjmp(g_fmb_jb) != 0) {
     ok = 0;
@@ -2728,7 +2994,8 @@ static int fmb_clausify(void) {
       for (u32 i = 0; i < g_fmb_ren_cap; i++) {
         g_fmb_ren[i] = -1;
       }
-      g_fmb_fresh = pc_max_var(g_oe_form[r].formula) + 1u;
+      u32 base = pc_max_var(g_oe_form[r].formula) + 1u;
+      g_fmb_fresh = base;
       Term apart = fmb_rename(g_oe_form[r].formula, 0u);
       if (apart == 0) {
         ok = 0;
@@ -2736,7 +3003,15 @@ static int fmb_clausify(void) {
       }
       Term nnf = fol_nnf(apart);
       Term mini = fmb_mini(nnf, 0u);
+      g_fmb_nsk = 0u;
+      g_fmb_wbase = base;
+      g_fmb_fresh_hi = g_fmb_fresh;
+      g_fol_sk_note = fmb_sk_note;
+      g_fol_rect_note = fmb_rect_note;
       Term sk = fol_skolemize_min((mini != 0) ? mini : nnf);
+      g_fol_sk_note = NULL;
+      g_fol_rect_note = NULL;
+      fmb_sk_take(base);
       u32 nc = 0;
       FolClause **recc = fol_pg_extract_clauses(sk, 2u, &nc);
       if (recc == NULL || fol_labels_exhausted() ||
@@ -2759,6 +3034,8 @@ static int fmb_clausify(void) {
     }
   }
   fol_set_poll(NULL);
+  g_fol_sk_note = NULL;
+  g_fol_rect_note = NULL;
   thvm_heap_exhaust_jmp = heap0;
   thvm_heap_exhausted = 0;
   g_fol_skolem_next = sk0;
@@ -2768,6 +3045,7 @@ static int fmb_clausify(void) {
   g_fol_ts_out = tsout0;
   if (!ok) {
     fmb_mcls_free();
+    fmb_wit_clear();
   }
   return ok;
 }
@@ -2806,6 +3084,36 @@ static void fmb_free_all(void) {
   free(g_fmb_bids);
   g_fmb_bids = NULL;
   g_fmb_nbids = g_fmb_bids_cap = 0u;
+  free(g_fmb_bnodes);
+  g_fmb_bnodes = NULL;
+  g_fmb_bnodes_cap = 0u;
+  free(g_fmb_cstk);
+  g_fmb_cstk = NULL;
+  g_fmb_ncstk = g_fmb_cstk_cap = 0u;
+  free(g_fmb_walk.v);
+  g_fmb_walk = (FmbTerms){ NULL, 0u, 0u };
+  free(g_fmb_wit);
+  g_fmb_wit = NULL;
+  g_fmb_nwit = g_fmb_wit_cap = 0u;
+  free(g_fmb_wargs);
+  g_fmb_wargs = NULL;
+  g_fmb_nwargs = g_fmb_wargs_cap = 0u;
+  free(g_fmb_whash);
+  g_fmb_whash = NULL;
+  g_fmb_whash_cap = 0u;
+  free(g_fmb_wnode);
+  g_fmb_wnode = NULL;
+  g_fmb_wnode_cap = 0u;
+  free(g_fmb_worig);
+  g_fmb_worig = NULL;
+  g_fmb_worig_cap = 0u;
+  free(g_fmb_skv);
+  g_fmb_skv = NULL;
+  g_fmb_skv_cap = 0u;
+  free(g_fmb_skt);
+  g_fmb_skt = NULL;
+  g_fmb_skt_cap = 0u;
+  g_fmb_nsk = 0u;
   free(g_fmb_blocks);
   g_fmb_blocks = NULL;
   g_fmb_nblocks = g_fmb_blocks_cap = 0u;
