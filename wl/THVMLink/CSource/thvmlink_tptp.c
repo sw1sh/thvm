@@ -581,6 +581,61 @@ static const FofPpCfg TPTP_CFG_NOAX = {
   .discount = 1, .fsr = 1, .awr_age = 1, .awr_wt = 1,
   .goal_tier = -1, .sine = 512, .share = 1.0,
 };
+// Vampire 5.0.1's casc strategies, each run as tools/casc/vstrat.py maps it
+// onto the clausal engine (its string above it; options the engine lacks are
+// left out).  They won 960 of the 1,000 problems Vampire proves at 15 s and
+// this portfolio did not (tools/casc/vampire_winners_gap15.tsv); alone, 26
+// of the 40 most frequent winners proved 318 of the 733 such problems that
+// take the clausal path within 3 s, 164 within 0.3 s.  tools/casc/fit_inproc.py
+// picked these seven and their shares from those runs, after FOF_SUP_VAMP,
+// against the problems the phase delays past the wall.
+static const AtpSineOptions TPTP_SINE_VC1 = {3.0f, 10u, 0u, 0u};
+static const AtpSineOptions TPTP_SINE_VC2 = {1.0f, 0u, 8u, 0u};
+static const AtpSineOptions TPTP_SINE_VC3 = {1.0f, 1u, 50u, 0u};
+static const AtpSineOptions TPTP_SINE_VC4 = {1.0f, 0u, 0u, 0u};
+static const AtpSineOptions TPTP_SINE_VC5 = {1.0f, 2u, 10u, 0u};
+static const AtpSineOptions TPTP_SINE_VC6 = {1.0f, 20u, 8u, 0u};
+static const FofPpCfg TPTP_VCASC_LANES[] = {
+  // dis+1010_3_tgt=full:plsq=on:drc=off:fde=unused:sp=arity:acc=on:nwc=20:flr=on:sac=on:avsqc=2:s2pl=on:st=3:avsq=on:s2at=5:avsqr=52993,1048576:sd=10:gtg=exists_sym:ss=axioms
+  {.name = "vc-dis+1010_3", .select = CNF_SELECT_VAMP_1010, .avatar = 1, .sup = 1, .discount = 1,
+   .sac = 1, .sp = FOF_SP_ARITY, .der = 1, .age_depth = 1, .bd_mode = 2, .nwc10 = 200,
+   .unfold_defs = 1, .tgt = 1, .input_eq_resolution = 1, .vq = 1, .drc = 1, .bs_off = 1, .fsr = 1,
+   .awr_age = 1, .awr_wt = 3, .goal_tier = -1, .sine = -1, .formula_sine = &TPTP_SINE_VC1,
+   .share = 0.323},
+  // ott+10_1_drc=ordering:urr=on:br=off:s2a=on:cond=on:gtg=position:ss=axioms:sgt=8
+  {.name = "vc-ott+10_1", .select = CNF_SELECT_VAMP_10, .avatar = 1, .sup = 1, .discount = 0,
+   .sp = FOF_SP_FREQUENCY, .s2a = 1, .urr = 2, .der = 1, .cond = 1, .no_br = 1, .age_depth = 1,
+   .bd_mode = 2, .unfold_defs = 1, .input_eq_resolution = 1, .bs_off = 1, .fsr = 1, .awr_age = 1,
+   .awr_wt = 1, .goal_tier = -1, .sine = -1, .formula_sine = &TPTP_SINE_VC2, .share = 0.065},
+  // lrs+10_3_tgt=ground:fde=none:sp=reverse_arity:lcm=predicate:sd=1:av=off:ss=axioms:sgt=50
+  {.name = "vc-lrs+10_3", .select = CNF_SELECT_VAMP_10, .avatar = 0, .sup = 1, .discount = 0,
+   .lrs = 1, .sp = FOF_SP_REVERSE_ARITY, .der = 1, .age_depth = 1, .bd_mode = 2, .tgt = 1,
+   .input_eq_resolution = 1, .lcm = 1, .drc = 1, .bs_off = 1, .fsr = 1, .awr_age = 1, .awr_wt = 3,
+   .goal_tier = -1, .sine = -1, .formula_sine = &TPTP_SINE_VC3, .share = 0.290},
+  // lrs+34_16:1_anc=all_dependent:to=lpo:sp=unary_first:sos=on:urr=full:fd=off:sac=on:aac=none:bd=preordered:ss=axioms
+  {.name = "vc-lrs+34_16:1", .select = CNF_SELECT_E_34, .avatar = 1, .sup = 1, .discount = 0,
+   .sac = 1, .lrs = 1, .lpo = 1, .sp = FOF_SP_UNARY_FIRST, .sos = FOF_SOS_ACTIVE_AXIOMS, .urr = 2,
+   .der = 1, .age_depth = 1, .fd_mode = 2, .bd_mode = 1, .unfold_defs = 1, .input_eq_resolution = 1,
+   .vq = 1, .drc = 1, .bs_off = 1, .fsr = 1, .awr_age = 16, .awr_wt = 1, .goal_tier = -1,
+   .sine = -1, .formula_sine = &TPTP_SINE_VC4, .share = 0.065},
+  // dis-1010_1_anc=none:sims=off:etr=on:sos=on:spb=units:nwc=2:sd=2:kws=arity:aac=none:ss=axioms:sgt=10
+  {.name = "vc-dis-1010_1", .select = CNF_SELECT_VAMP_1010, .avatar = 1, .sup = 1, .discount = 1,
+   .sp = FOF_SP_FREQUENCY, .spb = FOF_SPB_UNITS, .kws = FOF_KWS_ARITY, .sos = FOF_SOS_ACTIVE_AXIOMS,
+   .der = 1, .rev_pol = 1, .age_depth = 1, .bd_mode = 2, .nwc10 = 20, .unfold_defs = 1,
+   .input_eq_resolution = 1, .vq = 1, .drc = 1, .bs_off = 1, .fsr = 1, .awr_age = 1, .awr_wt = 1,
+   .goal_tier = -1, .sine = -1, .formula_sine = &TPTP_SINE_VC5, .share = 0.097},
+  // lrs+1010_4_to=lpo:drc=off:sp=weighted_frequency:spb=goal_then_units:nwc=5:lftc=50:s2a=on:fgj=on:bd=all
+  {.name = "vc-lrs+1010_4", .select = CNF_SELECT_VAMP_1010, .avatar = 1, .sup = 1, .discount = 0,
+   .lrs = 1, .lpo = 1, .sp = FOF_SP_WEIGHTED_FREQUENCY, .spb = FOF_SPB_GOAL_THEN_UNITS, .s2a = 1,
+   .der = 1, .age_depth = 1, .fgj = 1, .nwc10 = 50, .unfold_defs = 1, .drc = 1, .bs_off = 1,
+   .fsr = 1, .awr_age = 1, .awr_wt = 4, .goal_tier = -1, .sine = -1, .share = 0.065},
+  // lrs-1002_1_sd=20:ss=axioms:sgt=8
+  {.name = "vc-lrs-1002_1", .select = CNF_SELECT_VAMP_1002, .avatar = 1, .sup = 1, .discount = 0,
+   .lrs = 1, .sp = FOF_SP_FREQUENCY, .der = 1, .rev_pol = 1, .age_depth = 1, .bd_mode = 2,
+   .unfold_defs = 1, .input_eq_resolution = 1, .vq = 1, .drc = 1, .bs_off = 1, .fsr = 1,
+   .awr_age = 1, .awr_wt = 1, .goal_tier = -1, .sine = -1, .formula_sine = &TPTP_SINE_VC6,
+   .share = 0.097},
+};
 
 static const TptpUeqLane TPTP_UEQ_TWEE_RAW = {
   .name = "twee-raw", .steps = 500000u, .cp_weight_mode = 8u, .cp_set_ir_budget = 5u,
@@ -868,6 +923,7 @@ static const FofPpCfg *tptp_lane_by_name(const char *name) {
     {&TPTP_CFG_NATIVE_SOS, 1u},
     {&TPTP_CFG_NATIVE_S2A, 1u},
     {&TPTP_CFG_NOAX, 1u},
+    {TPTP_VCASC_LANES, sizeof TPTP_VCASC_LANES / sizeof TPTP_VCASC_LANES[0]},
   };
   for (size_t l = 0; l < sizeof LISTS / sizeof LISTS[0]; l++) {
     for (size_t i = 0; i < LISTS[l].n; i++) {
@@ -1769,6 +1825,13 @@ static const char *tptp_solve(const char *text, double deadline, TptpSolveOption
     if (r != 0) {
       return tptp_status_from_r(r);
     }
+    // 1.55 s at a 15 s wall, paid half by FOF_SUP_VAMP_XTRA below.
+    r = tptp_run_cfg_list(clauses, goals, count, TPTP_VCASC_LANES,
+                          sizeof TPTP_VCASC_LANES / sizeof TPTP_VCASC_LANES[0],
+                          0.11 * rem, deadline, options, heap_base);
+    if (r != 0) {
+      return tptp_status_from_r(r);
+    }
     r = tptp_run_cfg_list(clauses, goals, count, FOF_SUP_VAMP_SINE,
                           sizeof FOF_SUP_VAMP_SINE / sizeof FOF_SUP_VAMP_SINE[0],
                           0.08 * rem, deadline, options, heap_base);
@@ -1844,7 +1907,7 @@ static const char *tptp_solve(const char *text, double deadline, TptpSolveOption
     }
     r = tptp_run_cfg_list(clauses, goals, count, FOF_SUP_VAMP_XTRA,
                           sizeof FOF_SUP_VAMP_XTRA / sizeof FOF_SUP_VAMP_XTRA[0],
-                          (large_in ? 0.08 : 0.14) * rem, deadline, options, heap_base);
+                          (large_in ? 0.04 : 0.07) * rem, deadline, options, heap_base);
     if (r != 0) {
       return tptp_status_from_r(r);
     }

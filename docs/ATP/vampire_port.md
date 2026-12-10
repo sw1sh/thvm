@@ -163,6 +163,10 @@ by category, with the workstream that owns the technique.
 problems Vampire 5.0.1 solves at 15 s and the in-process portfolio does
 not (casc mode, `--intent sat` for satisfiable ones; 960 solved in that
 run), and `tools/casc/vampire_unsupported.tsv` the table over them.
+`vstrat.py cfgc NAME SPEC [THVM_FOL_*=V...]` turns a spec, with the
+engine settings a lane carries as fields, into an initializer: the
+in-process portfolio's `TPTP_VCASC_LANES` were written that way from the
+specs whose runs `tools/casc/fit_inproc.py` picked ([README.md](README.md)).
 
 ## Proof steps: Vampire SZS to thvm ProofObject
 

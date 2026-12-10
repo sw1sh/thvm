@@ -10,6 +10,12 @@
 # tools/casc/vstrat.py spec writes from a Vampire strategy string); a spec
 # with an unknown field is an Error.
 #
+# After FOF_SUP_VAMP the portfolio runs TPTP_VCASC_LANES, Vampire 5.0.1's
+# casc strategies as the engine runs them.  SEU058+1 of TPTP (Mizar's
+# funct_1 theorem 137, 38 formulas) is proved by vc-lrs+10_3 alone in 184
+# given-clause steps, about 0.02 s, and by no other lane of the portfolio
+# within 15 s: the portfolio proves it only when it reaches that list.
+#
 # Usage: tests/atp/atp_inproc_fof_sched.sh [bin/tptp_inproc]
 #   WALL (default 30) is the portfolio's --wall; the lanes' slices are
 #   fractions of it.  Build the binary with
@@ -67,6 +73,26 @@ if [ "$status" != "Error" ]; then
   fail=1
 else
   echo "  ok: a spec with an unknown field is an Error"
+fi
+
+VPROB=$ROOT/tests/atp/data/fof/SEU058+1.p
+out=$(THVM_TPTP_TRACE=1 "$BIN" --wall="$WALL" "$VPROB" 2>&1)
+status=$(printf '%s\n' "$out" | sed -n 's/^% SZS status \([A-Za-z]*\).*/\1/p' | head -1)
+winner=$(printf '%s\n' "$out" | sed -n 's/^tptp lane \([^ ]*\) .* r=[1-9].*/\1/p' | head -1)
+if [ "$status" != "Theorem" ] || [ "${winner#vc-}" = "$winner" ]; then
+  echo "  FAIL: the portfolio gives ${status:-no status} on SEU058+1 (lane ${winner:-none}), not a proof by a vc- lane"
+  fail=1
+else
+  echo "  ok: the portfolio proves SEU058+1 (lane $winner)"
+fi
+
+status=$(THVM_TPTP_LANE=vc-lrs+10_3 "$BIN" --wall=10 "$VPROB" 2>/dev/null |
+         sed -n 's/^% SZS status \([A-Za-z]*\).*/\1/p' | head -1)
+if [ "$status" != "Theorem" ]; then
+  echo "  FAIL: the lane vc-lrs+10_3 alone gives ${status:-no status} on SEU058+1"
+  fail=1
+else
+  echo "  ok: the lane vc-lrs+10_3 alone proves SEU058+1"
 fi
 
 if [ $fail -ne 0 ]; then
