@@ -2453,6 +2453,9 @@ static void tff_arith_attach(void) {
 // a give-up naming what is outside TF0.  The result is malloc'd.
 #include "tff_proof.c"
 
+// Set by tests that read the translated records after the erasure.
+static int g_te_keep_nodes;
+
 static char *tff_erase_relevance(char *text, FofRelevance relevance) {
   g_prov_lift = NULL;
   g_fof_arith_attach = NULL;
@@ -2494,6 +2497,7 @@ static char *tff_erase_relevance(char *text, FofRelevance relevance) {
   if (setjmp(g_i10_jb) != 0) {
     char why[sizeof g_i10_msg + 32];
     snprintf(why, sizeof why, "typed input: %s", g_i10_msg);
+    g_i10_nodes_apart = 0;
     g_i10_tff = 0;
     tff_native_reset();
     i10_arena_free();
@@ -2501,7 +2505,9 @@ static char *tff_erase_relevance(char *text, FofRelevance relevance) {
     free(text);
     tp_giveup(why);
   }
+  g_i10_nodes_apart = 1;
   te_run(text, relevance);
+  g_i10_nodes_apart = 0;
   g_i10_tff = 0;
   int typed_proof = !g_cli_tf1 && !g_cli_thf;
 #ifndef THVM_TPTP_EMBEDDED
@@ -2517,6 +2523,10 @@ static char *tff_erase_relevance(char *text, FofRelevance relevance) {
   }
   if (g_prov_lift == NULL && g_fof_arith_attach == NULL) {
     i10_arena_free();
+  } else if (!g_cli_tf1 && !g_te_keep_nodes) {
+    // The records are written out; the search and the proof lift read
+    // only the symbols and tables (TF1's names hold their types as terms).
+    i10_nodes_free();
   }
   free(text);
   return g_te_out.s;

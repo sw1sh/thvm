@@ -1628,6 +1628,14 @@ static void test_passes_share(void) {
   char why[256];
   char *out = erase(text, why, sizeof why);
   check(out != NULL, "passes share", why);
+  // The arena stays for the search's numerals and the proof lift, but the
+  // records' nodes are freed once written out.
+  check(out == NULL || (g_i10_arena != NULL && g_i10_nodes == NULL), "passes share",
+        "the erasure keeps the records' nodes");
+  free(out);
+  g_te_keep_nodes = 1;
+  out = erase(text, why, sizeof why);
+  g_te_keep_nodes = 0;
   if (out == NULL) {
     return;
   }

@@ -138,6 +138,12 @@ contains a symbol it cannot recover. At the command line,
 input signature in the proof text. The in-process proof uses the
 signature of the given problem and declares the new witnesses.
 
+The translation keeps its term and formula nodes in an arena of their own
+and frees it once the erased text is written: the clausal search (which
+names new numerals) and the proof lift read only the symbol, numeral and
+name tables, so the nodes no longer count against the in-process load's
+memory cap while the clauses are built.
+
 The `GoalWeightedCompletion` strategy takes the same clausified input and
 encodes it as unit equations for the completion engine. It first rules out
 a one-element interpretation, which the encoding cannot represent with
