@@ -136,8 +136,8 @@ With[{
 },
     ListLinePlot[
         {
-            Normal[byEdition[All, {"Year", "THVMPct"}]],
-            Normal[byEdition[All, {"Year", "VampirePct"}]]
+            Values[Normal[byEdition[All, {"Year", "THVMPct"}]]],
+            Values[Normal[byEdition[All, {"Year", "VampirePct"}]]]
         },
         PlotStyle -> {Directive[RGBColor[0.12, 0.47, 0.71], Thick], Directive[RGBColor[0.84, 0.15, 0.16], Thick, Dashed]},
         PlotMarkers -> {Automatic, Small},
