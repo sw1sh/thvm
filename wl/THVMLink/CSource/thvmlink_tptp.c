@@ -498,12 +498,12 @@ static int tptp_load_phase(const char *raw_pre, int is_thf, int is_tff,
                             -1, relevance, deadline, pre_out, clauses_out, goals_out, count_out, early_out);
 }
 
-static const AtpSineOptions TPTP_SINE_INC  = {1.2f, 3u, 20u, 1u};
-static const AtpSineOptions TPTP_SINE_TGT  = {1.0f, 1u, 0u,  0u};
-static const AtpSineOptions TPTP_SINE_REV  = {1.0f, 2u, 10u, 0u};
-static const AtpSineOptions TPTP_SINE_NSOS = {1.5f, 2u, 0u,  0u};
-static const AtpSineOptions TPTP_SINE_S2A  = {1.0f, 0u, 8u,  0u};
-static const AtpSineOptions TPTP_SINE_VS   = {1.0f, 20u, 8u, 0u};
+static const AtpSineOptions TPTP_SINE_INC  = {1.2f, 3u, 20u, 1u, 0u};
+static const AtpSineOptions TPTP_SINE_TGT  = {1.0f, 1u, 0u,  0u, 0u};
+static const AtpSineOptions TPTP_SINE_REV  = {1.0f, 2u, 10u, 0u, 0u};
+static const AtpSineOptions TPTP_SINE_NSOS = {1.5f, 2u, 0u,  0u, 0u};
+static const AtpSineOptions TPTP_SINE_S2A  = {1.0f, 0u, 8u,  0u, 0u};
+static const AtpSineOptions TPTP_SINE_VS   = {1.0f, 20u, 8u, 0u, 0u};
 
 static const FofPpCfg TPTP_CFG_SINE_INC = {
   .name = "sup-sine-inc", .select = CNF_SELECT_NEG_EQ_LARGEST, .avatar = 1, .sup = 1,
@@ -2011,7 +2011,7 @@ static int tptp_library_solve_config(WolframLibraryData libData, mint argc,
   u32 nm_bits = (u32)((uflags >> 56) & 63ull);
   int nm_val = (nm_bits == 0u) ? -1 : (nm_bits == 63u) ? 0 : (int)nm_bits;
   AtpSineOptions sine = {(float)tol, (u32)depth, (u32)generality,
-                         (u8)((uflags & (1ull << 37)) != 0ull)};
+                         (u8)((uflags & (1ull << 37)) != 0ull), 0u};
   FofOrder order = {(int)lpo, (int)precedence, (int)boost};
   const int sos_modes[] = {0, FOF_SOS_DISABLED, FOF_SOS_ACTIVE_AXIOMS, FOF_SOS_ACTIVE_ALL, FOF_SOS_PASSIVE_AXIOMS};
   TptpSolveOptions options = {

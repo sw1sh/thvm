@@ -17,7 +17,8 @@
 // predicate nothing else uses goes when the rest is unit equations (the
 // proof cites only the equations), and stays when the goal uses it.  And
 // SInE over included formulas only keeps a no-include problem whole.  And
-// an input clause X != c | p(X) enters as p(c).  Each run is a FindProof
+// an input clause X != c | p(X) enters as p(c).  And SInE goal guessing
+// seeds a formula with a symbol no other formula uses.  Each run is a FindProof
 // run in a forked child, on tests/atp/data/fof/ and tests/atp/data/ueq/.
 //
 // It links the whole FindProof translation unit; FINDPROOF_LIB renames
@@ -419,6 +420,44 @@ static void check_proof_verified(const char *name) {
   check(strstr(g_out, "SZS status VerifiedGood") != NULL, name, what);
 }
 
+// Goal guessing for SInE (--formula-sine-gtg=4, Vampire's gtg=exists_sym):
+// a3 holds k, a function symbol no other formula uses, so it is a seed, and
+// the one wave of depth 1 reaches a2 from it.  Without goal guessing the
+// goal reaches a1 alone, and the selection is no proof.
+static void run_sine_gtg(const char *path, const char *gtg) {
+  const char *flags[] = {"--fof-sup=1", "--fof-sup-only=sup-sine", "--formula-sine-tolerance=1",
+                         "--formula-sine-depth=1", "--formula-sine-generality=0", gtg};
+  run_proof(path, 10, flags, 6, NULL);
+}
+
+static void test_sine_goal_guessing(void) {
+  char tmp[] = "/tmp/test_atp_sine_gtg_XXXXXX";
+  int fd = mkstemp(tmp);
+  if (fd < 0) {
+    check(0, "SInE goal guessing", "mkstemp failed");
+    return;
+  }
+  FILE *f = fdopen(fd, "w");
+  fprintf(f, "fof(a1, axiom, ![X]: (p(X) => q(X))).\n"
+             "fof(a2, axiom, ![X]: (r(X) => p(X))).\n"
+             "fof(a3, axiom, r(a) & t(k)).\n"
+             "fof(goal, conjecture, q(a)).\n");
+  fclose(f);
+  run_sine_gtg(tmp, "--formula-sine-gtg=0");
+  char what[66000];
+  snprintf(what, sizeof what, "want no verdict without goal guessing:\n%s", g_out);
+  check(strstr(g_out, "SZS status Theorem") == NULL &&
+            strstr(g_out, "SZS status CounterSatisfiable") == NULL,
+        "SInE without goal guessing", what);
+  run_sine_gtg(tmp, "--formula-sine-gtg=4");
+  snprintf(what, sizeof what, "want a Theorem with a proof:\n%s", g_out);
+  check(strstr(g_out, "SZS status Theorem") != NULL &&
+            strstr(g_out, "SZS output end Proof") != NULL,
+        "SInE goal guessing exists_sym", what);
+  check_proof_verified("SInE goal guessing exists_sym");
+  unlink(tmp);
+}
+
 // Equality resolution with deletion on the input (fof_erd_inputs, Vampire's
 // erd): ![X]: (X = c => p(X)) clausifies to X != c | p(X), which enters as
 // p(c), also in a lane without destructive equality resolution of its own
@@ -684,6 +723,7 @@ int main(void) {
   test_unused_definition();
   test_sine_included_no_include();
   test_erd_input();
+  test_sine_goal_guessing();
   test_quantified_nnf();
   test_structural_skolemization();
   test_structural_cnf();

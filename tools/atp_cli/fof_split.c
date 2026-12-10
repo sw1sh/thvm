@@ -1928,7 +1928,7 @@ typedef struct {
   const AtpSineOptions *sine;
 } FofRelevance;
 
-static const AtpSineOptions FOF_SINE_DEFAULT = {3.0f, 2u, 8u, 0u};
+static const AtpSineOptions FOF_SINE_DEFAULT = {3.0f, 2u, 8u, 0u, 0u};
 
 static long fof_env_long(const char *name, long dflt) {
   const char *e = getenv(name);
@@ -3346,6 +3346,7 @@ typedef struct {
   u8   seed;
   u8   in_main;
   u8   vampire_axiom;   // Vampire reads the role as an axiom (Parse/TPTP.cpp:1298-1307), a SInE candidate
+  u8   hypothesis;      // a seed that goal guessing makes a candidate, as Vampire's assumptions
 } FofInputRecord;
 
 static FofInputRecord *g_oe_form = NULL;
@@ -3933,6 +3934,111 @@ static u8 *fof_unused_prop_def_mask(int ncl, const u8 *sine_keep) {
   return skip;
 }
 
+// --- goal guessing (Vampire gtg, Shell/GoalGuessing.cpp) -------------------
+// A formula that looks like a goal is a SInE seed: with exists_top one
+// whose top is an existential or a negated universal, with exists_sym one
+// holding a function symbol no other formula uses (gtgl 1; Vampire counts
+// a symbol once per unit, Shell/Property.cpp:240-249); all is exists_sym.
+// position marks the last unit read, but Vampire records it only after
+// reading SMT-LIB (Unit::onParsingEnd, Shell/UIHelper.cpp:212), so on TPTP
+// it marks nothing.  Whatever the mode, a hypothesis is a candidate
+// (Shell/SineUtils.cpp:392-393).
+enum {
+  FOF_GTG_OFF, FOF_GTG_ALL, FOF_GTG_EXISTS_TOP, FOF_GTG_EXISTS_ALL, FOF_GTG_EXISTS_SYM,
+  FOF_GTG_POSITION
+};
+
+typedef struct {
+  u32 *seen, *uses;
+  u32  stamp;
+  u8   count;   // 1: count each symbol's formulas; 0: look for a symbol of one formula
+  u8   found;
+} FofGtgScan;
+
+// The function symbols of t, an atom's argument (Vampire's TermFunIterator
+// past the predicate).
+static int fof_gtg_term(Term t, FofGtgScan *g, u32 depth) {
+  if (term_tag(t) != TAG_CTR) {
+    return 1;
+  }
+  if (depth > 512) {
+    return 0;
+  }
+  int ix = pc_ix_of(term_ext(t));
+  if (ix >= 0 && g->seen[ix] != g->stamp) {
+    g->seen[ix] = g->stamp;
+    if (g->count) {
+      g->uses[ix]++;
+    } else if (g->uses[ix] <= 1u) {
+      g->found = 1u;
+    }
+  }
+  for (u32 i = 0; i < term_ctr_n(t); i++) {
+    if (!fof_gtg_term(term_ctr_at(t, i), g, depth + 1u)) {
+      return 0;
+    }
+  }
+  return 1;
+}
+
+static int fof_gtg_formula(Term f, FofGtgScan *g, u32 depth) {
+  if (term_tag(f) != TAG_CTR) {
+    return 1;
+  }
+  if (depth > 512) {
+    return 0;
+  }
+  u32 lab = term_ext(f);
+  u32 first = 0u;
+  if (fol_is_connective(lab)) {
+    first = (lab == FOL_LAB_ALL || lab == FOL_LAB_EX) ? 1u : 0u;
+  }
+  for (u32 i = first; i < term_ctr_n(f); i++) {
+    Term a = term_ctr_at(f, i);
+    if (!(fol_is_connective(lab) ? fof_gtg_formula(a, g, depth + 1u) : fof_gtg_term(a, g, depth + 1u))) {
+      return 0;
+    }
+  }
+  return 1;
+}
+
+static int fof_guess_goals(u8 *seeds, u32 count, u8 mode) {
+  u8 top = mode == FOF_GTG_EXISTS_TOP || mode == FOF_GTG_EXISTS_ALL;
+  u8 sym = mode == FOF_GTG_EXISTS_SYM || mode == FOF_GTG_EXISTS_ALL || mode == FOF_GTG_ALL;
+  for (u32 i = 0; i < count; i++) {
+    if (g_oe_form[i].hypothesis) {
+      seeds[i] = 0u;
+    }
+    Term f = g_oe_form[i].formula;
+    u32  lab = term_tag(f) == TAG_CTR ? term_ext(f) : 0u;
+    if (top && (lab == FOL_LAB_EX ||
+                (lab == FOL_LAB_NOT && term_tag(term_ctr_at(f, 0u)) == TAG_CTR &&
+                 term_ext(term_ctr_at(f, 0u)) == FOL_LAB_ALL))) {
+      seeds[i] = 1u;
+    }
+  }
+  if (!sym) {
+    return 1;
+  }
+  u32 ns = (u32)pc_nsyms + 1u;
+  FofGtgScan g = {calloc(ns, sizeof(u32)), calloc(ns, sizeof(u32)), 0u, 1u, 0u};
+  int ok = g.seen != NULL && g.uses != NULL;
+  for (u8 pass = 0u; ok && pass < 2u; pass++) {
+    g.count = (u8)(pass == 0u);
+    for (u32 i = 0; ok && i < count; i++) {
+      g.stamp++;
+      g.found = 0u;
+      ok = fof_gtg_formula(g_oe_form[i].formula, &g, 0u);
+      if (g.found) {
+        seeds[i] = 1u;
+      }
+    }
+  }
+  free(g.seen);
+  free(g.uses);
+  return ok;
+}
+
 static u8 *fof_formula_relevance(int ncl, u32 mepo_limit,
                                  const AtpSineOptions *sine) {
   u32 count = (u32)g_oe_nform;
@@ -3958,6 +4064,10 @@ static u8 *fof_formula_relevance(int ncl, u32 mepo_limit,
   for (u32 i = 0; i < count; i++) {
     seeds[i] = (u8)(g_oe_form[i].seed ||
                     (sine != NULL && sine->included_only && g_oe_form[i].in_main));
+  }
+  if (mepo_limit == 0 && sine != NULL && sine->goal_guess != FOF_GTG_OFF &&
+      !fof_guess_goals(seeds, count, sine->goal_guess)) {
+    goto done;
   }
   if (cached_scan) {
     offsets = g_fof_frel_cache.offsets;
@@ -4221,7 +4331,7 @@ static const FofPpCfg FOF_SUP_VAMP[] = {
    .discount = 0, .kws = FOF_KWS_PRECEDENCE, .fsr = 1, .der = 1, .awr_age = 1, .awr_wt = 4,
    .goal_tier = -1, .sine = -1, .share = 0.08},
 };
-static const AtpSineOptions FOF_SINE_X_SD20 = {1.0f, 20u, 8u, 0u};
+static const AtpSineOptions FOF_SINE_X_SD20 = {1.0f, 20u, 8u, 0u, 0u};
 // Additional orthogonal Vampire 5.0.1 CASC slices (Vampire -s 10, LPO+arity, LPO+nwc+FGJ, BCE, URR, slsq, tgt).
 static const FofPpCfg FOF_SUP_VAMP_XTRA[] = {
   {.name = "vamp-x-s10", .select = CNF_SELECT_VAMP_10, .avatar = 1, .sup = 1,
@@ -4272,11 +4382,11 @@ static const FofPpCfg FOF_SUP_VAMP_XTRA[] = {
    .discount = 0, .bce = 1, .bd_mode = 1, .fsr = 1, .der = 1,
    .awr_age = 1, .awr_wt = 1, .goal_tier = -1, .sine = -1, .share = 0.07},
 };
-static const AtpSineOptions FOF_SINE_X_SD1  = {1.0f, 1u,  0u, 0u};
-static const AtpSineOptions FOF_SINE_X_SD2  = {1.0f, 2u,  0u, 0u};
-static const AtpSineOptions FOF_SINE_X_SGT4 = {1.0f, 0u,  4u, 0u};
-static const AtpSineOptions FOF_SINE_X_ST3  = {3.0f, 1u,  0u, 0u};
-static const AtpSineOptions FOF_SINE_X_ST5  = {5.0f, 3u,  0u, 0u};
+static const AtpSineOptions FOF_SINE_X_SD1  = {1.0f, 1u,  0u, 0u, 0u};
+static const AtpSineOptions FOF_SINE_X_SD2  = {1.0f, 2u,  0u, 0u, 0u};
+static const AtpSineOptions FOF_SINE_X_SGT4 = {1.0f, 0u,  4u, 0u, 0u};
+static const AtpSineOptions FOF_SINE_X_ST3  = {3.0f, 1u,  0u, 0u, 0u};
+static const AtpSineOptions FOF_SINE_X_ST5  = {5.0f, 3u,  0u, 0u, 0u};
 // Formula-SInE Vampire 5.0.1 CASC super-winners for FOF, THF, TF0, TF1.
 static const FofPpCfg FOF_SUP_SINE_XTRA[] = {
   {.name = "vamp-sx-s10", .select = CNF_SELECT_VAMP_10, .avatar = 1, .sup = 1,
@@ -4409,8 +4519,8 @@ static const FofPpCfg FOF_SUP_VAMP_SINE[] = {
    .discount = 1, .fsr = 1, .age_depth = 1, .awr_age = 1, .awr_wt = 50, .nwc10 = 20u,
    .goal_tier = -1, .sine = -1, .share = 0.10},
 };
-static const AtpSineOptions FOF_SINE_URR1 = {1.5f, 1u, 0u, 0u};
-static const AtpSineOptions FOF_SINE_URR2 = {2.2f, 1u, 8u, 0u};
+static const AtpSineOptions FOF_SINE_URR1 = {1.5f, 1u, 0u, 0u, 0u};
+static const AtpSineOptions FOF_SINE_URR2 = {2.2f, 1u, 8u, 0u, 0u};
 static const FofPpCfg FOF_SUP_SINE_URR[] = {
   {.name = "vamp-urr1", .select = CNF_SELECT_NEG_EQ_LARGEST, .avatar = 1, .sup = 1,
    .discount = 1, .fsr = 1, .der = 1, .urr = 2, .no_br = 1, .sos = FOF_SOS_ACTIVE_AXIOMS,
@@ -4503,6 +4613,11 @@ static FofRelevance fof_requested_relevance(AtpSineOptions *sine) {
     sine->generality = fof_uint_option("THVM_ATP_FORMULA_SINE_GENERALITY", "formula-sine-generality",
                                        sine->generality, 0u);
     sine->included_only = (u8)(fof_env_long("THVM_ATP_FORMULA_SINE_INCLUDED", 0) != 0);
+    long gtg = fof_env_long("THVM_ATP_FORMULA_SINE_GTG", 0);
+    if (gtg < FOF_GTG_OFF || gtg > FOF_GTG_POSITION) {
+      tp_giveup("formula-sine-gtg must be 0 (off) to 5 (position)");
+    }
+    sine->goal_guess = (u8)gtg;
     result.sine = sine;
   }
   return result;
@@ -5495,7 +5610,7 @@ static void tp_fof_load(TpProblem *tp, const char *text) {
     u8 vampire_axiom = strcmp(rolebuf, "axiom") == 0 || strcmp(rolebuf, "plain") == 0 ||
                        strcmp(rolebuf, "definition") == 0;
     g_oe_form[g_oe_nform++] = (FofInputRecord){f, ncl, rec_ix, sine_seed, tp_rec_in_main(n_rec),
-                                               vampire_axiom};
+                                               vampire_axiom, (u8)(strcmp(rolebuf, "hypothesis") == 0)};
     free(recc);
   }
   fol_set_poll(NULL);
