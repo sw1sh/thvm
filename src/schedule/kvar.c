@@ -122,26 +122,20 @@ void kvar_reset(void) {
 }
 
 // ---- RANGE-extent encoding helpers ---------------------------------
-// A RANGE leaf packs its extent as NUM(extent) in the UOP_RANGE
-// heap layout.  When the
-// KVAR_FLAG bit (bit 31) is set, the remaining 31 bits hold the kvar
-// id; the static numeric extent is kvar_hi(id) (the upper bound --
-// BS=512 covers BS=4 and BS=32 in the symbolic regime, so buffers /
-// dispatch shapes are sized against the worst case and the actual
-// per-fire value is what's bound via setBytes:).
-//
-// Layout (within a u32 extent slot):
-//   bit 31      : KVAR_FLAG  (1 = variable, 0 = literal extent)
-//   bits 30..0  : var_id when flag set, literal extent otherwise
-// (KVAR_FLAG_BIT / KVAR_FLAG / KVAR_ID_MASK / KVAR_USED_CAP are in
-// thvm.h so the renderer + Metal backend can use them directly.)
+// A RANGE leaf packs its extent as NUM(extent) in the UOP_RANGE heap
+// layout.  A value of KVAR_BASE or more (the top 2^28 of the u32) is the
+// kvar KVAR_BASE | id; the static numeric extent is kvar_hi(id) (the
+// upper bound -- BS=512 covers BS=4 and BS=32 in the symbolic regime,
+// so buffers / dispatch shapes are sized against the worst case and the
+// actual per-fire value is what's bound via setBytes:).  Every smaller
+// value is a literal extent, so a dim or begin past 2^31 is itself.
 
 u32 kvar_pack_extent(u32 var_id) {
-  return KVAR_FLAG | (var_id & KVAR_ID_MASK);
+  return KVAR_BASE | (var_id & KVAR_ID_MASK);
 }
 
 int kvar_extent_is_var(u32 packed_extent) {
-  return (packed_extent & KVAR_FLAG) != 0;
+  return packed_extent >= KVAR_BASE;
 }
 
 u32 kvar_extent_var_id(u32 packed_extent) {

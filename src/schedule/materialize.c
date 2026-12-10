@@ -3546,7 +3546,7 @@ static int view_apply_shrink(View const *src, u64 expr_loc, View *out) {
   for (u32 i = 0; i < src->shape.ndim; i++) {
     u32 b = (u32)term_val(heap_read(expr_loc + 2 + 2 * i));
     u32 e = (u32)term_val(heap_read(expr_loc + 3 + 2 * i));
-    // A kvar-packed begin (KVAR_FLAG) is a runtime row offset: start_pos of a
+    // A kvar-packed begin (KVAR_BASE | id) is a runtime row offset: start_pos of a
     // KV-cache append (`cache_kv[:, :, start_pos:start_pos+seqlen]`, tinygrad's
     // examples/gpt2.py:35).  Resolve it (kvar_set_runtime) before the offset
     // arithmetic.  The caller packs the end as pack(begin) + T, so `e - b` on
@@ -3564,8 +3564,8 @@ static int view_apply_shrink(View const *src, u64 expr_loc, View *out) {
     if (e <= b || e > src->shape.dims[i]) return 0;
     ts.dims[i] = e - b;
     // numel at the static (hi) bound, as view_create, view_apply_reshape and
-    // view_apply_expand size it: `e - b` of a `{0, pack(S)}` slice keeps
-    // KVAR_FLAG, and the raw packed value would overflow the u32 product.
+    // view_apply_expand size it: `e - b` of a `{0, pack(S)}` slice stays
+    // packed, and the raw packed value would overflow the u32 product.
     // ts.dims[i] keeps the packed extent, so the symbolic axis survives.
     t_numel  *= kvar_extent_static(e - b);
     add_off  += (i32)b * src->strides[i];

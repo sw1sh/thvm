@@ -483,7 +483,7 @@ static int udg_affine_add(Term t, i64 mul, UdgAffine *a, u32 depth) {
     case UOP_RANGE: {
       u32 id  = uop_range_axis_id(t);
       u32 ext = uop_range_extent(t);
-      if (ext == 0 || (ext & 0x80000000u) != 0) return 0;
+      if (ext == 0 || kvar_extent_is_var(ext)) return 0;
       for (u32 i = 0; i < a->n; i++) {
         if (a->axis[i] == id) {
           if (a->extent[i] != ext) return 0;
@@ -546,7 +546,7 @@ u64 uop_dag_store_full_bytes(Term store) {
   u32 ndim = uop_buffer_ndim(buf);
   for (u32 d = 0; d < ndim; d++) {
     u32 dim = uop_buffer_dim(buf, d);
-    if (dim == 0 || (dim & 0x80000000u) != 0) return 0;
+    if (dim == 0 || kvar_extent_is_var(dim)) return 0;
     numel *= dim;
   }
   UdgAffine a;

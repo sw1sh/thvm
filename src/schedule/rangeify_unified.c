@@ -1676,7 +1676,7 @@ static Term ru_build_addr_with_dims(Term const *rngs, u8 ndim,
     }
     dims = local_dims;
   }
-  u32 strides[RU_MAX_AXES] = {0};
+  u64 strides[RU_MAX_AXES] = {0};
   strides[ndim - 1] = 1;
   for (i8 a = (i8)ndim - 2; a >= 0; a--) {
     // A symbolic (kvar) dim strides by its upper bound, as shape_numel and
@@ -1693,8 +1693,7 @@ static Term ru_build_addr_with_dims(Term const *rngs, u8 ndim,
       continue;
     }
     if (strides[a] != 1) {
-      term = uop_int_binary(UOP_IMUL, term,
-                            uop_const(DT_INT32, strides[a]));
+      term = uop_int_binary(UOP_IMUL, term, uop_index_const((i64)strides[a]));
     }
     acc = (acc == 0) ? term : uop_int_binary(UOP_IADD, acc, term);
   }
@@ -1765,29 +1764,29 @@ static int ru_chain_foldable(u32 tid) {
 static Term ru_compose_one_view(Term cur, View const *pv) {
   u32 ndim = pv->shape.ndim;
   if (ndim == 0) {
-    return pv->offset != 0 ? uop_const(DT_INT32, pv->offset) : uop_const(DT_INT32, 0);
+    return uop_index_const(pv->offset);
   }
-  u32 suffix[MAX_DIM];
+  u64 suffix[MAX_DIM];
   suffix[ndim - 1] = 1;
   for (i32 d = (i32)ndim - 2; d >= 0; d--) {
     // A symbolic dim counts its upper bound (the worst-case layout); the raw
     // packed extent would make every coordinate 0.
     suffix[d] = suffix[d + 1] * kvar_extent_static(pv->shape.dims[d + 1]);
   }
-  Term acc = pv->offset != 0 ? uop_const(DT_INT32, pv->offset) : 0;
+  Term acc = pv->offset != 0 ? uop_index_const(pv->offset) : 0;
   for (u32 d = 0; d < ndim; d++) {
     if (pv->strides[d] == 0) continue;          // broadcast: no contribution
     Term coord = cur;
     if (suffix[d] != 1) {
-      coord = uop_int_binary(UOP_IDIV, coord, uop_const(DT_INT32, suffix[d]));
+      coord = uop_int_binary(UOP_IDIV, coord, uop_index_const((i64)suffix[d]));
     }
     if (d != 0) {
       // The upper bound again, as in the suffix.
       coord = uop_int_binary(UOP_IMOD, coord,
-                             uop_const(DT_INT32, kvar_extent_static(pv->shape.dims[d])));
+                             uop_index_const(kvar_extent_static(pv->shape.dims[d])));
     }
     if (pv->strides[d] != 1) {
-      coord = uop_int_binary(UOP_IMUL, coord, uop_const(DT_INT32, pv->strides[d]));
+      coord = uop_int_binary(UOP_IMUL, coord, uop_index_const(pv->strides[d]));
     }
     acc = (acc == 0) ? coord : uop_int_binary(UOP_IADD, acc, coord);
   }
@@ -2196,14 +2195,14 @@ static Term ru_ten_leaf_addr(u32 tid, Term const *coords, u32 ndim) {
   if (plain) {
     addr = ru_build_addr_with_dims(coords, (u8)ndim, v->shape.dims);
   } else {
-    Term acc = (v->offset != 0) ? uop_const(DT_INT32, (u32)v->offset) : 0;
+    Term acc = (v->offset != 0) ? uop_index_const(v->offset) : 0;
     for (u32 d = 0; d < ndim; d++) {
       if (v->strides[d] == 0) {
         continue;
       }
       Term c = coords[d];
       if (v->strides[d] != 1) {
-        c = uop_int_binary(UOP_IMUL, c, uop_const(DT_INT32, (u32)v->strides[d]));
+        c = uop_int_binary(UOP_IMUL, c, uop_index_const(v->strides[d]));
       }
       acc = (acc == 0) ? c : uop_int_binary(UOP_IADD, acc, c);
     }
@@ -2226,15 +2225,15 @@ static Term ru_ten_leaf_addr(u32 tid, Term const *coords, u32 ndim) {
 static void ru_reshape_coords(Term const *oc, Shape const *os, Term *ic,
                               Shape const *is) {
   Term flat   = ru_build_addr_with_dims(oc, (u8)os->ndim, os->dims);
-  u32  suffix = 1;
+  u64  suffix = 1;
   for (i32 d = (i32)is->ndim - 1; d >= 0; d--) {
     u32  ext = kvar_extent_static(is->dims[d]);
     Term c   = flat;
     if (suffix != 1) {
-      c = uop_int_binary(UOP_IDIV, c, uop_const(DT_INT32, suffix));
+      c = uop_int_binary(UOP_IDIV, c, uop_index_const((i64)suffix));
     }
     if (d != 0) {
-      c = uop_int_binary(UOP_IMOD, c, uop_const(DT_INT32, ext));
+      c = uop_int_binary(UOP_IMOD, c, uop_index_const(ext));
     }
     ic[d] = c;
     suffix *= ext;
@@ -2376,7 +2375,7 @@ static Term ru_lower_gather(Term self, u64 loc, RuRangeMap const *rm) {
   Term iv    = uop_cast(ru_read_operand_at_ranges(idx, is.dims, rm), DT_INT32);
   Term valid = uop_int_binary(UOP_IAND,
       uop_int_binary(UOP_ILT, uop_const(DT_INT32, (u32)-1), iv),
-      uop_int_binary(UOP_ILT, iv, uop_const(DT_INT32, ss.dims[dim])));
+      uop_int_binary(UOP_ILT, iv, uop_index_const(ss.dims[dim])));
   Term coords[RU_MAX_AXES];
   for (u8 a = 0; a < rm->in_ndim; a++) {
     coords[a] = rm->in_rngs[a];
@@ -2454,7 +2453,7 @@ static void ru_lower_scatter(u32 i, RuRangeMap const *rm) {
   Term sv    = ru_index_leaf(heap_read(loc + 2), e, is.ndim);
   Term valid = uop_int_binary(UOP_IAND,
       uop_int_binary(UOP_ILT, uop_const(DT_INT32, (u32)-1), iv),
-      uop_int_binary(UOP_ILT, iv, uop_const(DT_INT32, bs.dims[dim])));
+      uop_int_binary(UOP_ILT, iv, uop_index_const(bs.dims[dim])));
   Term t[RU_MAX_AXES];
   for (u32 a = 0; a < is.ndim; a++) {
     t[a] = e[a];
@@ -2506,10 +2505,10 @@ static Term ru_pad_wrap_where(u64 loc, RuRangeMap const *rm, Term body) {
     if (r == 0) continue;
     Term lo = 0;
     if (begin > 0) {
-      Term s_m1 = uop_const(DT_INT32, begin - 1);
+      Term s_m1 = uop_index_const((i64)begin - 1);
       lo = uop_int_binary(UOP_ILT, s_m1, r);   // (begin-1) < r  iff  r >= begin
     }
-    Term hi_bound = uop_const(DT_INT32, in_dim + begin);
+    Term hi_bound = uop_index_const((i64)in_dim + begin);
     Term hi = uop_int_binary(UOP_ILT, r, hi_bound);
     Term axis_cond = (lo == 0) ? hi : uop_int_binary(UOP_IAND, lo, hi);
     cond_acc = (cond_acc == 0) ? axis_cond

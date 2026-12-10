@@ -135,10 +135,10 @@ TPaddingCausalMask[attentionMask_List, neg_ : -1.*^9] := With[{s = Length[attent
     TTensorCreate[N @ Table[If[j <= i && attentionMask[[j]] == 1, 0., neg], {i, s}, {j, s}]]
 ]
 
-(* A kvar-PACKED shape dim is 2^31 + vid: the leading axis of a
-   symbolic-sequence tensor reads back >= 2^31 from tUopShape.  This is
-   the discriminator the symbolic-seq attention branch keys off. *)
-$kvarPackBase = 2^31
+(* A kvar-PACKED shape dim is $kvarPackBase + vid: the leading axis of a
+   symbolic-sequence tensor reads back >= $kvarPackBase from tUopShape.  This
+   is the discriminator the symbolic-seq attention branch keys off. *)
+$kvarPackBase = 15 * 2^28  (* KVAR_BASE in src/thvm.h *)
 symDimQ[d_] := IntegerQ[d] && d >= $kvarPackBase
 symVid[d_] := d - $kvarPackBase  (* recover vid from a packed dim *)
 
@@ -149,7 +149,7 @@ symLeadingQ[t_TTerm] := With[{s = tUopShape[t]},
     ListQ[s] && Length[s] >= 1 && symDimQ[First[s]]
 ]
 
-(* The kvar-PACKED extent for symbolic dim vid (KVAR_FLAG | vid in C): pass it
+(* The kvar-PACKED extent for symbolic dim vid (KVAR_BASE | vid in C): pass it
    as a SHRINK bound / reshape dim so the movement op carries the symbolic
    axis (view_apply_shrink decodes a packed bound via kvar_extent_runtime). *)
 TKVarPack[vid_Integer] := $kvarPackBase + vid

@@ -16,7 +16,7 @@ int main(void){ thvm_init(); int f=0;
   u32 hi=8,nH=2,dH=2,dim=nH*dH,s=kvar_alloc("s",1,hi); kvar_set_runtime(s,4); u32 P=kvar_pack_extent(s);
   float scale=0.7071067811865475f;
   Term Q=term_new(0,TAG_TEN,DT_FP32,tenf(hi,s,dim,0)),K=term_new(0,TAG_TEN,DT_FP32,tenf(hi,s,dim,1)),V=term_new(0,TAG_TEN,DT_FP32,tenf(hi,s,dim,2));
-  Term ri=term_new(0,TAG_TEN,DT_FP32,ramp_xp(hi,s,0,(u32)0x80000000u|s)),rj=term_new(0,TAG_TEN,DT_FP32,ramp_xp(hi,s,1,(u32)0x80000000u|s));
+  Term ri=term_new(0,TAG_TEN,DT_FP32,ramp_xp(hi,s,0,kvar_pack_extent(s))),rj=term_new(0,TAG_TEN,DT_FP32,ramp_xp(hi,s,1,kvar_pack_extent(s)));
   Term mask=B(uop_binary(UOP_MUL,uop_binary(UOP_CMPLT,uop_binary(UOP_ADD,ri,uop_unary(UOP_NEG,rj)),uop_const(DT_FP32,ru_f32_bits(0.f))),uop_const(DT_FP32,ru_f32_bits(-30.f))),5);
   u32 snh[3]={P,nH,dH},perm[3]={1,0,2},sd[2]={P,dH},s1d[3]={P,1,dH},_1sd[3]={1,P,dH},ssd[3]={P,P,dH},ss[2]={P,P},s1[2]={P,1},ss1[3]={P,P,1};
   Term acc=0;

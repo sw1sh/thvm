@@ -37,7 +37,7 @@ VerificationTest[
    BOUND length, not the kvar upper bound.  The readback resolves symbolic dims
    (thvm_wl_tensor_read via kvar_extent_runtime), so it returns the valid
    {bound,3} region instead of trying to allocate a NumericArray at the raw
-   kvar-packed 2^31-ish extent (which would spike RAM by ~25 GB). *)
+   kvar-packed extent of about 2^32 (which would spike RAM by ~50 GB). *)
 VerificationTest[
     TInit[];
     vid = TKVarAlloc[1, 16];
@@ -80,7 +80,7 @@ VerificationTest[
    1/(i+1) for j<=i and 0 for j>i; the output out[i,0] = causal-weighted avg
    of V[0..i] = (1/(i+1)) sum_{j<=i} j = i/2.
 
-   The {S,1}/{1,S} ramp reshapes pass the kvar-PACKED extent (2^31 + vid)
+   The {S,1}/{1,S} ramp reshapes pass the kvar-PACKED extent (15 * 2^28 + vid)
    directly as the shape dim so the symbolic axis survives the movement op
    (the same value the C reference writes into view.shape).  TTensorData then
    reads the bound {S,..} region back through the buffer's static (hi) strides.
@@ -92,7 +92,7 @@ VerificationTest[
             scores, masked, m, me, e, sm, se, w, weights, vmat, we, ve, outT, out},
         TInit[];
         vid = TKVarAlloc[1, hi];
-        sym = 2^31 + vid;                              (* kvar-packed extent *)
+        sym = 15 * 2^28 + vid;                         (* kvar-packed extent, KVAR_BASE + vid *)
         er[t_] := TRealize[t];                         (* realize -> contiguous leaf *)
         TKVarSet[vid, 4];
         ramp = TSymbolicAxis[TTensorCreate[N @ Range[0, hi - 1]], 0, vid];
@@ -143,7 +143,7 @@ VerificationTest[
     Module[{hi = 8, vid, sym, er, ramp, ri, rj, mask, m, me, e, sm, se, w},
         TInit[];
         vid = TKVarAlloc[1, hi];
-        sym = 2^31 + vid;
+        sym = 15 * 2^28 + vid;
         er[t_] := TRealize[t];
         TKVarSet[vid, 6];
         ramp = TSymbolicAxis[TTensorCreate[N @ Range[0, hi - 1]], 0, vid];
@@ -195,7 +195,7 @@ VerificationTest[
     Module[{hi = 8, dim = 4, nHeads = 2, dHead = 2, vid, sym, er, x, splitHead},
         TInit[];
         vid = TKVarAlloc[1, hi];
-        sym = 2^31 + vid;
+        sym = 15 * 2^28 + vid;
         er[t_] := TRealize[t];
         TKVarSet[vid, 4];
         x = TSymbolicAxis[
@@ -244,7 +244,7 @@ VerificationTest[
              heads, buildSlot},
             TInit[];
             vid = TKVarAlloc[1, hi];
-            sym = 2^31 + vid;
+            sym = 15 * 2^28 + vid;
             er[t_] := TRealize[t];
             TKVarSet[vid, Sval];
             qT = TSymbolicAxis[TTensorCreate[qHost], 0, vid];
@@ -341,7 +341,7 @@ VerificationTest[
              buildSlot, attn, r1, hid},
             TInit[];
             vid = TKVarAlloc[1, hi];
-            sym = 2^31 + vid;
+            sym = 15 * 2^28 + vid;
             er[t_] := TRealize[t];
             TKVarSet[vid, Sval];
             xT = TSymbolicAxis[TTensorCreate[xHost], 0, vid];
@@ -410,7 +410,7 @@ VerificationTest[
 
    The construction above is now packaged behind the PUBLIC ops:
    TMultiHeadAttention auto-selects the eager symbolic branch when Q's
-   leading (sequence) axis is kvar-PACKED (>= 2^31), and TCausalMaskSym
+   leading (sequence) axis is kvar-PACKED (>= 15 * 2^28), and TCausalMaskSym
    builds the symbolic {S,S} causal bias.  This test calls only those
    public ops -- TMultiHeadAttention[Q, K, V, nHeads, TCausalMaskSym[vid,
    hi]] on symbolic-seq {S,dim} Q,K,V -- and asserts against an

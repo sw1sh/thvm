@@ -2547,7 +2547,7 @@ static u64 metal_tile_jit_hash(KernelEntry const *ke) {
   // The var id token is stable across BS values, so this preserves
   // the cross-BS sharing we want.
   for (u32 i = 0; i < n_vars; i++) {
-    h ^= (u64)(KVAR_FLAG | used_vars[i]); h *= 0x100000001b3ULL;
+    h ^= (u64)kvar_pack_extent(used_vars[i]); h *= 0x100000001b3ULL;
   }
   {
     u32 n_app = tile_anno_applied_opts_count(ke);

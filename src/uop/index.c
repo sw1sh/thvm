@@ -32,9 +32,9 @@ fn u32 uop_range_extent(Term r) {
   return (u32)term_val(heap_read(term_val(r) + 2));
 }
 
-// The literal extent, or a kvar range's upper bound kvar_hi (KVAR_FLAG, bit 31,
-// marks one; the low 31 bits are the kvar id): buffer sizes and dispatch shapes
-// must fit the worst case.
+// The literal extent, or a kvar range's upper bound kvar_hi (an extent of
+// KVAR_BASE or more is one; the low 28 bits are the kvar id): buffer sizes and
+// dispatch shapes must fit the worst case.
 fn u32 uop_range_static_extent(Term r) {
   return kvar_extent_static(uop_range_extent(r));
 }

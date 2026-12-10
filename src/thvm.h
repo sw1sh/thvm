@@ -660,7 +660,7 @@ struct KernelEntry;
 // === kvar visible-from-KernelEntry forward block =====================
 // The per-kernel runtime-binding tables embedded in KernelEntry need
 // KVAR_USED_CAP at type-definition time.  Hoist just the cap up here;
-// the rest of the kvar surface (`KVAR_FLAG_BIT`, the helper fn decls)
+// the rest of the kvar surface (`KVAR_BASE`, the helper fn decls)
 // stays in the schedule section below so it sits next to its module.
 #define KVAR_USED_CAP 8
 
@@ -1579,9 +1579,11 @@ typedef Term (*PrimFn)(Term *args);
 // into the MSL source (as `V_<name>`) and the actual numeric extent
 // gets bound as a `constant uint` kernel arg at dispatch time.  See
 // src/schedule/kvar.c for the full design notes.
-#define KVAR_FLAG_BIT 31u
-#define KVAR_FLAG     (1u << KVAR_FLAG_BIT)
-#define KVAR_ID_MASK  (KVAR_FLAG - 1u)
+// A kvar extent is KVAR_BASE | id, the top 2^28 values of the u32 slot, so a
+// packed end pack(begin) + T stays a kvar; every smaller value, 2^31 and past
+// included, is a literal extent.
+#define KVAR_BASE     0xF0000000u
+#define KVAR_ID_MASK  0x0FFFFFFFu
 // KVAR_USED_CAP is hoisted near `struct KernelEntry;` above so the
 // per-kernel binding tables can use it at type-definition time.
 //

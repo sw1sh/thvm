@@ -19,8 +19,8 @@ int main(void){ thvm_init(); int f=0;
   Term Q=term_new(0,TAG_TEN,DT_FP32,ten2(P,d,1.0f)), K=term_new(0,TAG_TEN,DT_FP32,ten2(P,d,1.0f));
   Term V=term_new(0,TAG_TEN,DT_FP32, ramp_xp(hi,s,0,d));        // V[j,k]=j  {S,d}
   // causal mask {S,S} from ramp expands
-  Term ri=term_new(0,TAG_TEN,DT_FP32, ramp_xp(hi,s,0,(u32)0x80000000u|s)); // {S,1}->{S,S}: ri[i,j]=i
-  Term rj=term_new(0,TAG_TEN,DT_FP32, ramp_xp(hi,s,1,(u32)0x80000000u|s)); // {1,S}->{S,S}: rj[i,j]=j
+  Term ri=term_new(0,TAG_TEN,DT_FP32, ramp_xp(hi,s,0,kvar_pack_extent(s))); // {S,1}->{S,S}: ri[i,j]=i
+  Term rj=term_new(0,TAG_TEN,DT_FP32, ramp_xp(hi,s,1,kvar_pack_extent(s))); // {1,S}->{S,S}: rj[i,j]=j
   Term mask=er(uop_binary(UOP_MUL, uop_binary(UOP_CMPLT, uop_binary(UOP_ADD,ri,uop_unary(UOP_NEG,rj)), uop_const(DT_FP32,ru_f32_bits(0.0f))), uop_const(DT_FP32,ru_f32_bits(-30.0f))));
   // scores = einsum ik,jk->ij  (reduce over d=axis2)
   u32 s1d[3]={P,1,d}, _1sd[3]={1,P,d}, ssd[3]={P,P,d}, ss[2]={P,P}, s1[2]={P,1};

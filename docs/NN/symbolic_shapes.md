@@ -32,13 +32,18 @@ symbolic dimension (see the [GPT-2 tutorial](../../wl/THVMLink/docs/Tutorials/Gp
 [src/schedule/kvar.c](../../src/schedule/kvar.c) is a small registry.
 `kvar_alloc(name, lo, hi)` returns a `var_id`; the kvar remembers `[lo, hi]`.
 
-A dimension extent is a plain `u32`. Bit 31 (`KVAR_FLAG`) marks a packed kvar:
+A dimension extent is a plain `u32`. The top `2^28` values, from `KVAR_BASE`
+(`0xF0000000`), are packed kvars; every smaller value, `2^31` and past
+included, is a literal extent:
 
 ```
-kvar_pack_extent(id)   -> KVAR_FLAG | id      (bit 31 set, id in the low bits)
-kvar_extent_is_var(e)  -> (e & KVAR_FLAG) != 0
+kvar_pack_extent(id)   -> KVAR_BASE | id      (id in the low 28 bits)
+kvar_extent_is_var(e)  -> e >= KVAR_BASE
 kvar_extent_var_id(e)  -> e & KVAR_ID_MASK
 ```
+
+A slice end packed as `kvar_pack_extent(id) + T` stays a kvar, so `e - b` on
+the raw values is the slice length `T`.
 
 A `Shape` whose `dims[i] = kvar_pack_extent(id)` is symbolic on axis `i`. That
 is the only producer; everything downstream reads extents through one of two

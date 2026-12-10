@@ -201,11 +201,23 @@ int main(void) {
   check_render("render/int32-operand-of-wide", mixed, CG_TARGET_C,
                "((long long)((((int)(a0) * (int)(64)) + (int)(a1))) + (long long)(2147483000))");
 
+  // A kvar is KVAR_BASE | id; an extent or begin past 2^31 is a literal, and a
+  // packed end pack(begin) + T stays a kvar.
+  TEST_BEGIN("kvar/literal-past-2^31");
+  CHECK(!kvar_extent_is_var(1u << 31));
+  CHECK(!kvar_extent_is_var((1u << 31) + 16));
+  CHECK_EQ(kvar_extent_static((1u << 31) + 16), (1u << 31) + 16);
+  CHECK(kvar_extent_is_var(kvar_pack_extent(3)));
+  CHECK_EQ(kvar_extent_var_id(kvar_pack_extent(3)), 3);
+  CHECK(kvar_extent_is_var(kvar_pack_extent(3) + 4096));
+  CHECK_EQ((kvar_pack_extent(3) + 4096) - kvar_pack_extent(3), 4096);
+
   // The index of each window, run on the CPU.
   u32 rows = (1u << 19) + 1;
   check_slice("cpu/head", rows, 0);
   check_slice("cpu/below-2^31", rows, (1u << 31) - COLS);
   check_slice("cpu/across-2^31", rows, (1u << 31) - COLS / 2);
+  check_slice("cpu/from-2^31", rows, 1u << 31);
 
   thvm_free();
   TEST_REPORT();

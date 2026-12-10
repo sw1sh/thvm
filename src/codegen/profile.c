@@ -88,7 +88,7 @@ struct CgEstForm {
   u8           tc;            // a tensor-core template (UOP_OPT_TC)
   u8           narrow;        // the narrowest element any of its values has
   u64          ops, mem;      // the value, when no extent is a kvar
-  u32          axis_ext[64];  // packed: KVAR_FLAG marks a kvar
+  u32          axis_ext[64];  // packed: KVAR_BASE | id marks a kvar
   u64          buf_bytes[64];
   u8           buf_isz[64];
   CgEstAccess *acc;           // after the terms, in the same block

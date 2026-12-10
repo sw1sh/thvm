@@ -1250,7 +1250,7 @@ static u32 rmu_gd_l_stride(RmuGlobalDecode const *g, u32 aid) {
 }
 
 // Open a loop, or bind a thread position, for RANGE `r`; `gctx` (may be NULL)
-// holds the thread decode.  A kvar extent (KVAR_FLAG) bounds the loop by the
+// holds the thread decode.  A kvar extent (KVAR_BASE | id) bounds the loop by the
 // kernel argument `V_<name>`; only loop bounds take a kvar extent.
 static void rmu_emit_range_open_ctx(Term r, FILE *fp, u32 depth,
                                     u32 opt_kind,

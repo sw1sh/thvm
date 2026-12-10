@@ -16,15 +16,14 @@ fn void apply_movement_op_shrink(u32 ndim,
   // but unified_fold_chain_scan flags that slot input_chain_composed, so the
   // backend binds the raw buffer and only this index applies the offset.
   for (u32 i = 0; i < ndim; i++) {
-    // A kvar-packed begin (KVAR_FLAG) is a runtime row offset, as in a
+    // A kvar-packed begin (KVAR_BASE | id) is a runtime row offset, as in a
     // decode's posTable[pos:pos+1]: use the bound value (kvar_hi if
     // unbound), as view_apply_shrink does; a literal begin passes through.
     u32 ss = kvar_extent_runtime(begin_end[2 * i]);
     if (ss == 0) {
       in_rngs[i] = out_rngs[i];
     } else {
-      Term ss_const = uop_const(DT_INT32, ss);
-      in_rngs[i] = uop_int_binary(UOP_IADD, out_rngs[i], ss_const);
+      in_rngs[i] = uop_int_binary(UOP_IADD, out_rngs[i], uop_index_const(ss));
     }
   }
 }
@@ -50,7 +49,7 @@ fn void apply_movement_op_flip(u32 ndim,
       in_rngs[i] = out_rngs[i];
     } else {
       // indexing.py:175: (s-1)-a
-      Term sm1 = uop_const(DT_INT32, (in_shape[i] > 0) ? (in_shape[i] - 1) : 0);
+      Term sm1 = uop_index_const((in_shape[i] > 0) ? (i64)in_shape[i] - 1 : 0);
       in_rngs[i] = uop_int_binary(UOP_ISUB, sm1, out_rngs[i]);
     }
   }
@@ -88,13 +87,13 @@ fn void apply_movement_op_pad(u32 ndim,
       continue;
     }
     Term r        = out_rngs[i];
-    Term hi_bound = uop_const(DT_INT32, in_shape[i] + ss);
+    Term hi_bound = uop_index_const((i64)in_shape[i] + ss);
     Term cond_hi  = uop_int_binary(UOP_ILT, r, hi_bound);
     Term cond;
     if (ss == 0) {
       cond = cond_hi;
     } else {
-      Term s_m1   = uop_const(DT_INT32, ss - 1);
+      Term s_m1    = uop_index_const((i64)ss - 1);
       Term cond_lo = uop_int_binary(UOP_ILT, s_m1, r);
       cond = uop_int_binary(UOP_IAND, cond_lo, cond_hi);
     }
@@ -102,8 +101,7 @@ fn void apply_movement_op_pad(u32 ndim,
     if (ss == 0) {
       shifted = r;
     } else {
-      Term ss_const = uop_const(DT_INT32, ss);
-      shifted = uop_int_binary(UOP_ISUB, r, ss_const);
+      shifted = uop_int_binary(UOP_ISUB, r, uop_index_const(ss));
     }
     in_rngs[i] = uop_iwhere(cond, shifted, uop_invalid());
   }
@@ -255,8 +253,7 @@ fn int apply_movement_op_reshape(u32 out_ndim, u32 const *out_shape,
       if (out_shape[idx] == 1) continue;
       Term term = out_rngs[idx];
       if (suffix != 1) {
-        term = uop_int_binary(UOP_IMUL, term,
-                              uop_const(DT_INT32, (u32)suffix));
+        term = uop_int_binary(UOP_IMUL, term, uop_index_const((i64)suffix));
       }
       flat = (flat == 0) ? term : uop_int_binary(UOP_IADD, flat, term);
       suffix *= out_shape[idx];
@@ -273,15 +270,13 @@ fn int apply_movement_op_reshape(u32 out_ndim, u32 const *out_shape,
       }
       Term expr = flat;
       if (in_suffix != 1) {
-        expr = uop_int_binary(UOP_IDIV, expr,
-                              uop_const(DT_INT32, (u32)in_suffix));
+        expr = uop_int_binary(UOP_IDIV, expr, uop_index_const((i64)in_suffix));
       }
       // The group's outermost axis needs no IMOD: flat / in_suffix is
       // already below its extent.
       int outermost = (idx == i_start);
       if (!outermost) {
-        expr = uop_int_binary(UOP_IMOD, expr,
-                              uop_const(DT_INT32, in_shape[idx]));
+        expr = uop_int_binary(UOP_IMOD, expr, uop_index_const(in_shape[idx]));
       }
       in_rngs[idx] = expr;
       in_suffix *= in_shape[idx];

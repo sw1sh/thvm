@@ -54,7 +54,7 @@ static int hand_opt_snapshot_axes(KernelEntry const *ke, HandOptAxes *out) {
 
 // tinygrad's k.upcastable_dims (postrange.py:99-101), thvm's LOOP standing for
 // WEAK; out[] gets the slots.  A symbolic (kvar) extent packs its var id
-// (0x80000000 | id), so skip it as isinstance(s, int) does.
+// (KVAR_BASE | id), so skip it as isinstance(s, int) does.
 static u32 hand_opt_upcastable_dims(HandOptAxes const *ax, u32 *out) {
   u32 n = 0;
   for (u32 i = 0; i < ax->n; i++) {

@@ -122,8 +122,8 @@ static u32 node_id(Term t) {
     case UOP_INVALID: fprintf(out, "\"INVALID\"}"); break;
     case UOP_RANGE: {
       u32 ext = uop_range_extent(t);
-      if (ext & KVAR_FLAG) {
-        fprintf(out, "\"RANGE\", %u, \"kvar%u\"}", uop_range_axis_id(t), ext & ~KVAR_FLAG);
+      if (kvar_extent_is_var(ext)) {
+        fprintf(out, "\"RANGE\", %u, \"kvar%u\"}", uop_range_axis_id(t), kvar_extent_var_id(ext));
       } else {
         fprintf(out, "\"RANGE\", %u, %u}", uop_range_axis_id(t), ext);
       }
