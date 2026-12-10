@@ -321,7 +321,7 @@ EXPORT uint64_t py_ten_external(uint32_t dtype, uint32_t ndim, uint32_t const *d
 // A CPU TAG_TEN's buffer, with its view's element offset and strides (in
 // elements, 0 broadcasts, MAX_DIM of them); NULL off the CPU.  The pointer
 // stays valid while the tensor is pinned.
-EXPORT void *py_ten_data(uint64_t t, int32_t *offset, int32_t *strides) {
+EXPORT void *py_ten_data(uint64_t t, int64_t *offset, int64_t *strides) {
   if (term_tag(t) != TAG_TEN) {
     return NULL;
   }

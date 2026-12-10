@@ -2341,9 +2341,9 @@ static int metal_gather_strided(u32 dst_buf_id, u32 src_buf_id,
   for (u32 ci = 0; ci < nchain; ci++) {
     View const *cv = chain[ci];
     if (cv->shape.ndim < 1 || cv->shape.ndim > (u32)MAX_DIM) return -1;
-    if (cv->offset < 0) return -1;
+    if (cv->offset < 0 || cv->offset > INT32_MAX) return -1;
     for (u32 a = 0; a < cv->shape.ndim; a++)
-      if (cv->strides[a] < 0) return -1;
+      if (cv->strides[a] < 0 || cv->strides[a] > INT32_MAX) return -1;
   }
 
   id<MTLComputePipelineState> pso = metal_gather_pso(elem_bytes);
@@ -2410,9 +2410,9 @@ static int metal_gather_encode_on(id<MTLComputeCommandEncoder> enc,
   for (u32 ci = 0; ci < nchain; ci++) {
     View const *cv = chain[ci];
     if (cv->shape.ndim < 1 || cv->shape.ndim > (u32)MAX_DIM) return -1;
-    if (cv->offset < 0) return -1;
+    if (cv->offset < 0 || cv->offset > INT32_MAX) return -1;
     for (u32 a = 0; a < cv->shape.ndim; a++)
-      if (cv->strides[a] < 0) return -1;
+      if (cv->strides[a] < 0 || cv->strides[a] > INT32_MAX) return -1;
   }
   id<MTLComputePipelineState> pso = metal_gather_pso(elem_bytes);
   if (pso == nil) return -1;

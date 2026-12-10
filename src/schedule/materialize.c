@@ -3390,7 +3390,7 @@ fn u64 materialize_boundary_at(u32 i)           { return i < BOUNDARY_ORDER_LEN 
 // reshape fitter knows it spans no memory.  At most ndim blocks.
 typedef struct {
   u32 merged_dim;          // logical size of merged block
-  i32 stride;              // stride of the inner-most axis in the block
+  i64 stride;              // stride of the inner-most axis in the block
   u32 expand_real_dim;     // merged_dim if stride!=0 else 0; tracks
                            //   how much memory width the block spans
 } MergedDim;
@@ -3404,10 +3404,10 @@ static u32 view_merge_dims(View const *v, MergedDim *out) {
   u8 merging = (v->shape.dims[0] == 1);
   for (u32 i = 1; i < v->shape.ndim; i++) {
     u32 s  = v->shape.dims[i];
-    i32 st = v->strides[i];
+    i64 st = v->strides[i];
     if (s == 1) continue;                                  // unit axes always merge
     MergedDim *last = &out[n - 1];
-    if (merging || last->stride == (i32)s * st) {
+    if (merging || last->stride == (i64)s * st) {
       last->merged_dim     *= s;
       last->stride          = st;
       last->expand_real_dim = st ? (merging ? s : last->expand_real_dim * s) : 0;
@@ -3448,13 +3448,13 @@ static int view_apply_reshape(View const *src, u64 expr_loc, View *out) {
   MergedDim merged[MAX_DIM];
   u32 n_merged = view_merge_dims(src, merged);
 
-  i32 strides_rev[MAX_DIM];   // collected back-to-front
+  i64 strides_rev[MAX_DIM];   // collected back-to-front
   u32 strides_n = 0;
   i32 r_idx = (i32)t_ndim - 1;
 
   for (i32 mi = (i32)n_merged - 1; mi >= 0 && r_idx >= 0; mi--) {
     u32 acc        = 1;
-    i32 new_stride = merged[mi].stride;
+    i64 new_stride = merged[mi].stride;
     u32 real_dim   = merged[mi].expand_real_dim;
     while (acc < merged[mi].merged_dim
         && acc != merged[mi].merged_dim
@@ -3466,7 +3466,7 @@ static int view_apply_reshape(View const *src, u64 expr_loc, View *out) {
       strides_rev[strides_n++] = new_stride;
       if (new_dim != 1) {
         acc        *= new_dim;
-        new_stride *= (acc < real_dim) ? (i32)new_dim : 0;
+        new_stride *= (acc < real_dim) ? (i64)new_dim : 0;
       }
     }
     if (acc != merged[mi].merged_dim) return 0;   // mismatch: the caller falls back
@@ -3482,10 +3482,10 @@ static int view_apply_reshape(View const *src, u64 expr_loc, View *out) {
   for (u32 i = t_ndim; i < MAX_DIM; i++) out->strides[i] = 0;
   // Contig iff the resulting strides are canonical row-major.
   out->contiguous = 1;
-  i32 cs = 1;
+  i64 cs = 1;
   for (i32 i = (i32)t_ndim - 1; i >= 0; i--) {
     if (out->strides[i] != cs) { out->contiguous = 0; break; }
-    cs *= (i32)ts.dims[i];
+    cs *= (i64)ts.dims[i];
   }
   if (out->offset != 0) out->contiguous = 0;
   return 1;
@@ -3541,7 +3541,7 @@ static int view_apply_shrink(View const *src, u64 expr_loc, View *out) {
   // Valid on a non-contiguous source too: the offset grows by begin * stride
   // per axis and the strides stay.
   Shape ts = {0}; ts.ndim = src->shape.ndim;
-  i32 add_off = 0;
+  i64 add_off = 0;
   u32 t_numel = 1;
   for (u32 i = 0; i < src->shape.ndim; i++) {
     u32 b = (u32)term_val(heap_read(expr_loc + 2 + 2 * i));
@@ -3568,7 +3568,7 @@ static int view_apply_shrink(View const *src, u64 expr_loc, View *out) {
     // packed, and the raw packed value would overflow the u32 product.
     // ts.dims[i] keeps the packed extent, so the symbolic axis survives.
     t_numel  *= kvar_extent_static(e - b);
-    add_off  += (i32)b * src->strides[i];
+    add_off  += (i64)b * src->strides[i];
   }
   out->shape  = ts;
   out->numel  = t_numel;
@@ -3594,7 +3594,7 @@ static int view_apply_flip(View const *src, u64 expr_loc, View *out) {
   for (u32 i = 0; i < src->shape.ndim; i++) {
     if (mask & (1u << i)) {
       out->strides[i] = -src->strides[i];
-      out->offset += (i32)(src->shape.dims[i] - 1) * src->strides[i];
+      out->offset += (i64)(src->shape.dims[i] - 1) * src->strides[i];
       any = 1;
     } else {
       out->strides[i] = src->strides[i];
@@ -3862,14 +3862,14 @@ static Term materialize_root_alias(Term t, int record_replay) {
   // without a chain, a walk over every element with one.
   u32 max_idx = 0;
   if (d->nviews == 0) {
-    i32 m = d->view.offset;
+    i64 m = d->view.offset;
     for (u32 i = 0; i < d->view.shape.ndim; i++) {
       // Resolve a symbolic (kvar) dim to its hi bound: the gather buffer is
       // sized at the worst case; the raw kvar-packed extent would make
       // (dim-1)*stride ~= INT_MAX*stride and corrupt the allocation size.
       u32 dim_s = kvar_extent_static(d->view.shape.dims[i]);
       if (dim_s > 1 && d->view.strides[i] > 0)
-        m += (i32)(dim_s - 1) * d->view.strides[i];
+        m += (i64)(dim_s - 1) * d->view.strides[i];
     }
     max_idx = (u32)m;
   } else {

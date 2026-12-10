@@ -548,8 +548,8 @@ typedef struct {
 
 typedef struct {
   Shape shape;
-  i32   strides[MAX_DIM];       // 0 = broadcast, negative = flip
-  i32   offset;                 // element offset into buffer
+  i64   strides[MAX_DIM];       // 0 = broadcast, negative = flip
+  i64   offset;                 // element offset into buffer
   u32   numel;                  // product of shape
   u8    contiguous;             // 1 if row-major from offset 0
 } View;

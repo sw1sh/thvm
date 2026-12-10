@@ -1376,7 +1376,7 @@ EXTERN_C DLLEXPORT int thvm_wl_tensor_read(WolframLibraryData libData, mint argc
   {
     i64 expect = 1;  // C-order stride the bound shape would have if packed tight
     for (int i = (int)nd - 1; i >= 0; i--) {
-      if (d->view.strides[i] != (i32)expect) { contiguous = 0; break; }
+      if (d->view.strides[i] != expect) { contiguous = 0; break; }
       expect *= (i64)dims[i];
     }
   }

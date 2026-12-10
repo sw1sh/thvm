@@ -29,7 +29,7 @@ fn Term interact_assign_with(Term dst, Term src) {
 
   // A KV-cache append's dst is a shrunk row view: writing its numel at its
   // element offset leaves the other rows untouched.
-  if (tensor_assign(dst_tid, src_tid, (u64)(u32)dd->view.offset) != 0) {
+  if (tensor_assign(dst_tid, src_tid, (u64)dd->view.offset) != 0) {
     return dst;
   }
   kernel_assign_write_record(dd->backend, dd->buf_id);

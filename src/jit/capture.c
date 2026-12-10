@@ -2972,8 +2972,8 @@ fn u32 jit_replay(u32 slot) {
         // As interact_assign_with: a KV-cache append target reads its row from
         // the live kvar, since view.offset holds only the capture step's row.
         u64 off_elems = (dd->assign_kvar_id != 0)
-            ? (u64)kvar_runtime(dd->assign_kvar_id) * (u32)dd->view.strides[0]
-            : (u64)(u32)dd->view.offset;
+            ? (u64)kvar_runtime(dd->assign_kvar_id) * (u64)dd->view.strides[0]
+            : (u64)dd->view.offset;
         // tensor_assign writes and reads the tensors' buffers, so a rebound
         // input stands in for the copy and the tensors keep their own.
         u32 dbuf = dd->buf_id, sbuf = sd->buf_id;

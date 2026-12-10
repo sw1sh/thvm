@@ -163,9 +163,9 @@ static int tile_analyze_conv2d_flat_impl(KernelEntry const *ke,
   u32 p     = wv->shape.dims[2];
   u32 batch = 1;
   u32 c_in = 0, h = 0, w = 0;
-  i32 x_offset = 0;
-  i32 x_stride_b = 0;
-  i32 x_stride0 = 0, x_stride1 = 0, x_stride2 = 0;
+  i64 x_offset = 0;
+  i64 x_stride_b = 0;
+  i64 x_stride0 = 0, x_stride1 = 0, x_stride2 = 0;
   u32 patch_base = 0, patch_count = 0;
   if (c_out == 0 || k == 0 || p == 0) {
     return 0;
@@ -278,6 +278,14 @@ static int tile_analyze_conv2d_flat_impl(KernelEntry const *ke,
   if (wv->strides[2] != 0) {
     return 0;
   }
+  // The tile kernels take int strides and offsets.
+  i64 const view_ints[8] = {wv->offset, wv->strides[0], wv->strides[1], x_offset,
+                            x_stride_b, x_stride0,      x_stride1,      x_stride2};
+  for (u32 i = 0; i < 8; i++) {
+    if (view_ints[i] != (i32)view_ints[i]) {
+      return 0;
+    }
+  }
 
   memset(out, 0, sizeof(TileConv2DInfo));
   out->dtype     = DT_FP32;
@@ -296,14 +304,14 @@ static int tile_analyze_conv2d_flat_impl(KernelEntry const *ke,
   out->batch     = batch;
   out->patches   = p;
   out->spatial_patches = spatial_patches;
-  out->w_offset  = wv->offset;
-  out->w_stride0 = wv->strides[0];
-  out->w_stride1 = wv->strides[1];
-  out->x_offset  = x_offset;
-  out->x_stride_b = x_stride_b;
-  out->x_stride0 = x_stride0;
-  out->x_stride1 = x_stride1;
-  out->x_stride2 = x_stride2;
+  out->w_offset  = (i32)wv->offset;
+  out->w_stride0 = (i32)wv->strides[0];
+  out->w_stride1 = (i32)wv->strides[1];
+  out->x_offset  = (i32)x_offset;
+  out->x_stride_b = (i32)x_stride_b;
+  out->x_stride0 = (i32)x_stride0;
+  out->x_stride1 = (i32)x_stride1;
+  out->x_stride2 = (i32)x_stride2;
   out->threads   = tile_conv2d_threads_from_opts(ke);
   out->outputs_per_thread = tile_conv2d_outputs_from_opts(ke);
   out->reduce_unroll = tile_conv2d_reduce_unroll_from_opts(ke, k);

@@ -112,10 +112,10 @@ fn u64 cpu_jit_hash(KernelEntry const *ke) {
         && (!ke->input_views[i].contiguous || chained)) {
       View const *v = &ke->input_views[i];
       h ^= (u64)v->shape.ndim;  h *= 0x100000001b3ULL;
-      h ^= (u64)(u32)v->offset; h *= 0x100000001b3ULL;
+      h ^= (u64)v->offset;      h *= 0x100000001b3ULL;
       for (u32 a = 0; a < v->shape.ndim; a++) {
         h ^= (u64)v->shape.dims[a];     h *= 0x100000001b3ULL;
-        h ^= (u64)(u32)v->strides[a];   h *= 0x100000001b3ULL;
+        h ^= (u64)v->strides[a];        h *= 0x100000001b3ULL;
       }
       if (chained) {
         h ^= 0xC4u;                     h *= 0x100000001b3ULL;
@@ -123,10 +123,10 @@ fn u64 cpu_jit_hash(KernelEntry const *ke) {
         for (u8 k = 0; k < TENS[tid].nviews; k++) {
           View const *pv = &TENS[tid].prior_views[k];
           h ^= (u64)pv->shape.ndim;     h *= 0x100000001b3ULL;
-          h ^= (u64)(u32)pv->offset;    h *= 0x100000001b3ULL;
+          h ^= (u64)pv->offset;         h *= 0x100000001b3ULL;
           for (u32 a = 0; a < pv->shape.ndim; a++) {
             h ^= (u64)pv->shape.dims[a];   h *= 0x100000001b3ULL;
-            h ^= (u64)(u32)pv->strides[a]; h *= 0x100000001b3ULL;
+            h ^= (u64)pv->strides[a];      h *= 0x100000001b3ULL;
           }
         }
       }

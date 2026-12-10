@@ -1350,7 +1350,9 @@ static int udg_addr_decode_leaf(Term t, u32 coeff, UopDagAddrCoeffsView *out) {
   }
   i32 ival = 0;
   if (udg_match_iconst_signed(t, &ival)) {
-    out->offset += (i32)((i64)ival * (i64)coeff);
+    i64 off = (i64)out->offset + (i64)ival * (i64)coeff;
+    if (off != (i32)off) return 0;
+    out->offset = (i32)off;
     return 1;
   }
   return 0;

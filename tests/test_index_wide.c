@@ -158,7 +158,65 @@ static void check_wide_add(char const *name, u32 dtype, u64 c) {
   CHECK_EQ(bad, 0);
 }
 
+// 2 * (first + i * step) for i < 16 read back from a kernel over `in`.
+static void check_double(char const *name, Term in, u32 first, i32 step) {
+  TEST_BEGIN(name);
+  Term done = term_resolve(thvm_realize(uop_binary(UOP_ADD, in, in)));
+  CHECK(term_tag(done) == TAG_TEN);
+  if (term_tag(done) != TAG_TEN) {
+    return;
+  }
+  u8 got[16];
+  TENS[term_val(done)].backend->buf_read(TENS[term_val(done)].buf_id, got, sizeof got);
+  u32 bad = 0;
+  for (i32 i = 0; i < 16; i++) {
+    bad += got[i] != (u8)(2 * ((i32)first + i * step));
+  }
+  if (bad != 0) {
+    fprintf(stderr, "  %s: %u of 16 wrong, got[0] = %u\n", name, bad, got[0]);
+  }
+  CHECK_EQ(bad, 0);
+}
+
+// A realized buffer of 2^31 + 16 bytes, written only at its tail, so it costs a
+// few pages (they fault in on first touch, src/backend/cpu/buf_alloc.c).  A
+// SHRINK of the tail is an alias at offset 2^31 and a flip of the buffer one at
+// 2^31 + 15, stride -1 (View's i64 fields); a kernel over an alias composes its
+// offset into the address, where an i32 offset was negative.
+static void check_tail_alias(void) {
+  u32 const n = (1u << 31) + 16;
+  Shape     s = {0};
+  s.ndim      = 1;
+  s.dims[0]   = n;
+  u32 tid     = tensor_alloc(&CPU_BACKEND, s, DT_UINT8);
+  u8 *data    = (u8 *)CPU_BUFS[TENS[tid].buf_id].data;
+  for (u32 i = 0; i < 16; i++) {
+    data[(1u << 31) + i] = (u8)(i + 1);
+  }
+  Term src   = term_new(0, TAG_TEN, DT_UINT8, tid);
+  u32  be[2] = { 1u << 31, n };
+  TEST_BEGIN("view/shrink-alias-offset-past-2^31");
+  u32 tail = view_resolve(uop_shrink(src, 1, be));
+  CHECK(tail != 0);
+  TEST_BEGIN("view/flip-alias-offset-past-2^31");
+  u32 flip = view_resolve(uop_flip(src, 1));
+  CHECK(flip != 0);
+  if (tail == 0 || flip == 0) {
+    return;
+  }
+  CHECK_EQ(TENS[tail].buf_id, TENS[tid].buf_id);
+  CHECK_EQ(TENS[tail].view.offset, (i64)1 << 31);
+  CHECK_EQ(TENS[flip].view.offset, ((i64)1 << 31) + 15);
+  CHECK_EQ(TENS[flip].view.strides[0], (i64)-1);
+  u32 const head[2] = { 0, 16 };
+  check_double("cpu/kernel-reads-tail-alias", term_new(0, TAG_TEN, DT_UINT8, tail), 1, 1);
+  check_double("cpu/kernel-reads-flip-alias", uop_shrink(term_new(0, TAG_TEN, DT_UINT8, flip), 1, head), 16, -1);
+}
+
 int main(void) {
+  // check_tail_alias allocates 2^31 + 16 bytes, past the default single-buffer
+  // ceiling, which is read once, at the first allocation.
+  setenv("THVM_MAX_BUF_BYTES", "0", 1);
   thvm_init();
 
   check_wide_consts();
@@ -218,6 +276,7 @@ int main(void) {
   check_slice("cpu/below-2^31", rows, (1u << 31) - COLS);
   check_slice("cpu/across-2^31", rows, (1u << 31) - COLS / 2);
   check_slice("cpu/from-2^31", rows, 1u << 31);
+  check_tail_alias();
 
   // A shape of KVAR_BASE elements or more fails instead of wrapping: a pool
   // window of 46341 over 2 * 46341 - 1 (a cumulative op's) unfolds to about

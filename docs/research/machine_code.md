@@ -129,10 +129,12 @@ implement C11's integer semantics; `ptxas` and Metal's compiler likewise.
   constant with `uop_index_const`, an int64 CONST past int32, and a
   symbolic dimension is marked by the top `2^28` values of the extent
   (`KVAR_BASE`), not by bit 31. A lazy graph past `2^31` elements indexes
-  exactly. A realized buffer's view keeps `i32` strides and offset
-  (`src/thvm.h`), so a buffer read past element `2^31` is not yet
-  expressible. Dims are `u32`: a shape of `2^32 - 2^28` elements or more is
-  refused where it is built (`nn_call`, THVMLink, py) instead of wrapping.
+  exactly, and so does a realized buffer: a view's strides and offset are
+  `i64` (`View`, `src/thvm.h`). The Metal strided gather and the tiled
+  convolution take `int` strides, so they decline a view past int32 and the
+  general path runs it. Dims are `u32`: a shape of `2^32 - 2^28` elements or
+  more is refused where it is built (`nn_call`, THVMLink, py) instead of
+  wrapping.
 - An address with an unknown bound (a symbolic shape's variable, a loaded
   value, a tree deeper than the 64 levels `uop_int_bounds` walks) keeps
   `int`; tinygrad widens on the variable's declared range.

@@ -3,7 +3,7 @@ bytes (py_ten_external) with its release callback, the buffer pointer back out (
 and the term a pin handle holds (py_pin_get)."""
 import ctypes
 import unittest
-from ctypes import POINTER, c_int32, c_uint32, c_uint64, c_void_p
+from ctypes import POINTER, c_int64, c_uint32, c_uint64, c_void_p
 
 import numpy as np
 
@@ -16,7 +16,7 @@ _lib.py_ten_external.restype = c_uint64
 _lib.py_ten_external.argtypes = [c_uint32, c_uint32, POINTER(c_uint32), c_void_p, c_uint64,
                                  _RELEASE, c_void_p]
 _lib.py_ten_data.restype = c_void_p
-_lib.py_ten_data.argtypes = [c_uint64, POINTER(c_int32), POINTER(c_int32)]
+_lib.py_ten_data.argtypes = [c_uint64, POINTER(c_int64), POINTER(c_int64)]
 _lib.py_pin_get.restype = c_uint64
 _lib.py_pin_get.argtypes = [c_uint64]
 
@@ -31,7 +31,7 @@ class TestFlatAbi(unittest.TestCase):
         dims = (c_uint32 * 2)(2, 3)
         t = _lib.py_ten_external(K.FP32, 2, dims, _HOST.ctypes.data, _HOST.nbytes, _ON_RELEASE, 7)
         self.assertNotEqual(t, 0)
-        off, strides = c_int32(), (c_int32 * K.MAX_DIM)()
+        off, strides = c_int64(), (c_int64 * K.MAX_DIM)()
         self.assertEqual(_lib.py_ten_data(t, ctypes.byref(off), strides), _HOST.ctypes.data)
         self.assertEqual((off.value, strides[0], strides[1]), (0, 3, 1))
         x = Tensor._from_term(Term(t), dtypes.float32, (2, 3))
