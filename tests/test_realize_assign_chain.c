@@ -47,6 +47,21 @@ static Term chain(Term x, u32 n) {
 int main(void) {
   thvm_init();
 
+  TEST_BEGIN("realize-assign-chain/a-write-is-claimed-once-before-any-realize");
+  {
+    // Pass 0, before the first realize opens one: every cell is claimed once, past the
+    // set's first growth.
+    CHECK(ASSIGN_PASS_EPOCH == 0);
+    int once = 1;
+    for (u64 loc = 1; loc <= 10000; loc++) {
+      once &= assign_fire_claim(4 * loc) == 1;
+    }
+    for (u64 loc = 1; loc <= 10000; loc++) {
+      once &= assign_fire_claim(4 * loc) == 0;
+    }
+    CHECK(once);
+  }
+
   TEST_BEGIN("realize-assign-chain/thirty-writes");
   {
     Term r = thvm_realize(chain(ten4(2.0f), 30));
@@ -111,6 +126,35 @@ int main(void) {
     float got[4] = {0};
     CPU_BACKEND.buf_read(TENS[(u32)term_val(term_resolve(r))].buf_id, got, sizeof got);
     CHECK(got[0] == 7.0f && got[1] == 7.0f && got[2] == 3.0f && got[3] == 3.0f);
+  }
+
+  TEST_BEGIN("realize-assign-chain/updates-of-one-buffer-each-fire-once");
+  {
+    // py's chained x += 1 on a realized x: x_n = ASSIGN(x_{n-1}, x_{n-1} + 1), each write
+    // into the buffer the one before wrote, reading it.
+    for (u32 n = 1; n <= 12; n++) {
+      Term x0 = ten4(0.0f), x = x0, one = ten4(1.0f);
+      for (u32 i = 0; i < n; i++) {
+        x = mk_assign(x, uop_binary(UOP_ADD, x, one));
+      }
+      (void)thvm_realize(x);
+      CHECK(thvm_realize_error()[0] == '\0');
+      CHECK(first(x0) == (float)n);
+    }
+  }
+
+  TEST_BEGIN("realize-assign-chain/two-update-chains-realize-together");
+  {
+    Term a0 = ten4(0.0f), b0 = ten4(0.0f), a = a0, b = b0, one = ten4(1.0f);
+    for (u32 i = 0; i < 6; i++) {
+      a = mk_assign(a, uop_binary(UOP_ADD, a, one));
+      b = mk_assign(b, uop_binary(UOP_ADD, b, one));
+    }
+    Term k[2] = {a, b};
+    (void)thvm_realize_many(term_new_ctr(0, k, 2));
+    CHECK(thvm_realize_error()[0] == '\0');
+    CHECK(first(a0) == 6.0f);
+    CHECK(first(b0) == 6.0f);
   }
 
   TEST_REPORT();

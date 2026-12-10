@@ -79,31 +79,73 @@ fn void assign_pass_epoch_bump(void) {
   if (ASSIGN_PASS_EPOCH == 0) ASSIGN_PASS_EPOCH = 1;
 }
 
-// ASSIGN firing memo, keyed by the cell's heap loc and the pass epoch: an
-// ASSIGN reachable from several roots (Adam's `m` update, also read by the
-// param update) writes its buffer once per pass, not once per visit.
-#define ASSIGN_FIRE_MEMO_CAP 8192u
-static u64 ASSIGN_FIRE_LOC[ASSIGN_FIRE_MEMO_CAP];
-static u32 ASSIGN_FIRE_EPOCH[ASSIGN_FIRE_MEMO_CAP];
-// 1 the first time `loc` is claimed this pass, 0 on every re-visit.
+// ASSIGN firing memo: the heap locs of the ASSIGN cells fired this pass, an
+// exact set.  An ASSIGN reachable from several roots (Adam's `m` update, also
+// read by the param update) writes its buffer once per pass, not once per
+// visit; a second write would apply a self-update such as x += 1 twice.  A slot
+// holds its pass as ASSIGN_PASS_EPOCH + 1, so a zeroed slot is free even in
+// pass 0 (before the first realize), and a slot of an older pass is free too: a
+// new pass starts empty.
+static u64 *ASSIGN_FIRE_LOC       = NULL;
+static u64 *ASSIGN_FIRE_STAMP     = NULL;
+static u32  ASSIGN_FIRE_CAP       = 0;     // power of two
+static u32  ASSIGN_FIRE_LEN       = 0;     // claims stamped ASSIGN_FIRE_LEN_STAMP
+static u64  ASSIGN_FIRE_LEN_STAMP = 0;
+
+static u32 assign_fire_hash(u64 loc) {
+  return (u32)((loc * 0x9E3779B97F4A7C15ull) >> 32);
+}
+
+// Double the set, keeping the claims stamped `stamp`.
+static void assign_fire_grow(u64 stamp) {
+  u32  cap    = ASSIGN_FIRE_CAP != 0 ? 2 * ASSIGN_FIRE_CAP : 4096u;
+  u64 *locs   = (u64 *)calloc(cap, sizeof(u64));
+  u64 *stamps = (u64 *)calloc(cap, sizeof(u64));
+  if (locs == NULL || stamps == NULL) {
+    thvm_fatal("assign_fire_claim: out of memory");
+  }
+  for (u32 j = 0; j < ASSIGN_FIRE_CAP; j++) {
+    if (ASSIGN_FIRE_STAMP[j] != stamp) {
+      continue;
+    }
+    u32 i = assign_fire_hash(ASSIGN_FIRE_LOC[j]) & (cap - 1);
+    while (stamps[i] == stamp) {
+      i = (i + 1) & (cap - 1);
+    }
+    stamps[i] = stamp;
+    locs[i]   = ASSIGN_FIRE_LOC[j];
+  }
+  free(ASSIGN_FIRE_LOC);
+  free(ASSIGN_FIRE_STAMP);
+  ASSIGN_FIRE_LOC   = locs;
+  ASSIGN_FIRE_STAMP = stamps;
+  ASSIGN_FIRE_CAP   = cap;
+}
+
+// 1 the first time `loc` is claimed this pass, 0 on every re-visit.  Claims
+// are never removed within a pass, so a probe ends at the first free slot.
 fn int assign_fire_claim(u64 loc) {
   if (loc == 0) return 1;
-  u32 h = (u32)((loc >> 4) % ASSIGN_FIRE_MEMO_CAP);
-  for (u32 probe = 0; probe < 4; probe++) {
-    u32 i = (h + probe) % ASSIGN_FIRE_MEMO_CAP;
-    if (ASSIGN_FIRE_EPOCH[i] == ASSIGN_PASS_EPOCH && ASSIGN_FIRE_LOC[i] == loc)
-      return 0;                                  // already fired this pass
-    if (ASSIGN_FIRE_EPOCH[i] != ASSIGN_PASS_EPOCH) {  // free / stale slot
-      ASSIGN_FIRE_EPOCH[i] = ASSIGN_PASS_EPOCH;
-      ASSIGN_FIRE_LOC[i] = loc;
-      return 1;                                  // claimed -- fire it
+  u64 stamp = (u64)ASSIGN_PASS_EPOCH + 1;
+  if (ASSIGN_FIRE_LEN_STAMP != stamp) {
+    ASSIGN_FIRE_LEN       = 0;
+    ASSIGN_FIRE_LEN_STAMP = stamp;
+  }
+  if (2 * (ASSIGN_FIRE_LEN + 1) > ASSIGN_FIRE_CAP) {
+    assign_fire_grow(stamp);
+  }
+  u32 mask = ASSIGN_FIRE_CAP - 1;
+  for (u32 i = assign_fire_hash(loc) & mask;; i = (i + 1) & mask) {
+    if (ASSIGN_FIRE_STAMP[i] != stamp) {
+      ASSIGN_FIRE_STAMP[i] = stamp;
+      ASSIGN_FIRE_LOC[i]   = loc;
+      ASSIGN_FIRE_LEN++;
+      return 1;
+    }
+    if (ASSIGN_FIRE_LOC[i] == loc) {
+      return 0;
     }
   }
-  // All four probes hold this pass's entries: overwrite the base slot.  A
-  // mis-claim costs a re-fire, never a dropped assign.
-  ASSIGN_FIRE_EPOCH[h] = ASSIGN_PASS_EPOCH;
-  ASSIGN_FIRE_LOC[h] = loc;
-  return 1;
 }
 
 // Cross-backend kernel inputs.  A kernel runs on its output's backend; an
