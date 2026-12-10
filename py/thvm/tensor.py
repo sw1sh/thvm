@@ -399,10 +399,19 @@ class Tensor(OpMixin, metaclass=_TensorMeta):
         buffer (an arange, a constant) stays lazy, as tinygrad realizes only what needs storage
         (tensor.py:219-225, uop/ops.py:785), but a full has storage; contiguous() gives anything a
         buffer, when realized.  thvm's full is a constant inside a graph, so a computation over one
-        folds as one."""
-        ts = [t for t in (self, *lst) if not _TH.term_reads_no_buffer(t.term) or _lazy_full(t)]
+        folds as one.  A view of storage (see _as_view) realizes the storage and stays a view of it,
+        as tinygrad's SINK references only the base (schedule/prepare.py:209-210)."""
+        roots: "list[Tensor]" = []
+        for t in (self, *lst):
+            while t._view is not None:
+                t = t._view[0]
+            if all(t is not r for r in roots):
+                roots.append(t)
+        ts = [t for t in roots if not _TH.term_reads_no_buffer(t.term) or _lazy_full(t)]
         if ts:
             _realize_now(*ts, share=True)
+            for t in ts:
+                _refresh_views(t)
         return self
 
     def _realize(self, *lst: "Tensor", share: bool = False) -> "Tensor":

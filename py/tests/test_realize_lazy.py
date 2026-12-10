@@ -38,6 +38,26 @@ class TestRealizeLazy(unittest.TestCase):
         b.realize()
         self.assertEqual(b.numpy().shape, (4,))
 
+    def test_a_view_realizes_its_buffer(self):
+        # tinygrad's SINK references only the base (schedule/prepare.py:209-210): realizing a view of
+        # a buffer runs nothing and leaves it a view, which reads the buffer's later writes.
+        a = Tensor([1.0, 2.0, 3.0, 4.0]).realize()
+        v = a[1:3]
+        GlobalCounters.reset()
+        v.realize()
+        self.assertEqual(GlobalCounters.kernel_count, 0)
+        a.assign(Tensor([10.0, 20.0, 30.0, 40.0])).realize()
+        self.assertEqual(v.tolist(), [20.0, 30.0])
+
+    def test_a_written_view_realizes_the_write(self):
+        # tinygrad's test_nonoverlapping_shrink_assignment shape: realizing the view written into
+        # runs the write and gathers nothing.
+        a = Tensor.arange(8).float().clone().realize()
+        GlobalCounters.reset()
+        a[0:2].assign(Tensor.full((2,), 7.0)).realize()
+        self.assertEqual(GlobalCounters.kernel_count, 1)
+        self.assertEqual(a.tolist(), [7.0, 7.0, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0])
+
 
 if __name__ == "__main__":
     unittest.main()
