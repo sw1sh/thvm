@@ -58,6 +58,7 @@
 
 #define TV_LEAVES 1024   // models checked per conjecture
 #define TV_DISEQ  3      // disequations split per case
+#define TV_DISEQS 32     // of the disequations read, to choose them from
 #define TV_PROD   256    // products of rows per case
 #define TV_PROD1  32     // of them, products some of whose monomials are new
 #define TV_DEG    6      // degree of a product of rows
@@ -71,8 +72,13 @@
 #define TV_LPS    1024   // eliminations per case
 #define TV_CPU    2      // seconds per conjecture
 #define TV_WIDE_MS 2000  // CPU milliseconds of the wide pass
-#define TV_CNF    4      // clauses of an axiom
+#define TV_CNF    8      // clauses of an axiom
 #define TV_CLAUSE 8      // literals of a clause
+#define TV_GROUND 2      // rounds joining ground clauses
+#define TV_UNIV   6      // terms a universal of the negated conjecture ranges over
+#define TV_UINST  16     // instances of one such universal
+#define TV_UTOTAL 64     // instances of them all
+#define TV_UVARS  4      // and its variables
 #define TV_INST   96     // instances of clauses per conjecture
 #define TV_BIG    (1LL << 60)
 #define TV_DEFER  4      // equations a pattern sets aside when matched modulo arithmetic
@@ -154,6 +160,7 @@ typedef struct TvProv {
   int       k;
   I10Term **bind;
   I10Vec    defs;   // the tags of the definitions unfolded in it
+  I10Form  *pre;    // the negated conjecture: before tv_univ, when that changed it
 } TvProv;
 
 static I10Vec        g_tv_fs;      // the pass's formulas (I10Form *)
@@ -1641,10 +1648,10 @@ static int tv_elim(I10Lit **ls, int n, I10Lit ***out) {
 
 typedef struct TvLeaf {
   I10Vec rows;              // TvRow *
-  TvPoly *dis[TV_DISEQ];    // disequations p != 0
-  const I10Lit *dsrc[TV_DISEQ];   // and their literals, as given
-  int dlit[TV_DISEQ];       // their literals' positions
-  long long dscale[TV_DISEQ];     // and the factors their rows are scaled by
+  TvPoly *dis[TV_DISEQS];   // disequations p != 0
+  const I10Lit *dsrc[TV_DISEQS];  // and their literals, as given
+  int dlit[TV_DISEQS];      // their literals' positions
+  long long dscale[TV_DISEQS];    // and the factors their rows are scaled by
   int nd;
   int isint_atoms[16];      // atoms asserted $is_int in this leaf
   int nisint;
@@ -1679,7 +1686,7 @@ static void tv_add_lit(TvLeaf *lf, const I10Lit *lit, const I10Lit *src) {
         if (c != NULL) {
           c->identity = g_tv_curlit;
         }
-      } else if ((d->n > 1 || d->m[0] != 0) && lf->nd < TV_DISEQ) {
+      } else if ((d->n > 1 || d->m[0] != 0) && lf->nd < TV_DISEQS) {
         lf->dsrc[lf->nd] = src;
         lf->dlit[lf->nd] = g_tv_curlit;
         lf->dscale[lf->nd] = g_tv_dscale;
@@ -3078,6 +3085,52 @@ static int tv_split_atoms(TvLeaf *lf, int *at) {
   return n;
 }
 
+// Of more than TV_DISEQ disequations p != 0, the ones to split on: first
+// those whose p the rows force to 0 (p > 0 and p < 0 both refuted by
+// elimination), each a contradiction alone, then the others in order.
+static void tv_pick_diseqs(TvLeaf *lf) {
+  if (lf->nd <= TV_DISEQ) {
+    return;
+  }
+  int     n = lf->rows.n, ni = tv_cert_mark(), front = 0;
+  TvCert *saved = g_tv_cert;
+  g_tv_cert     = NULL;
+  for (int i = 0; i < lf->nd && front < TV_DISEQ && !tv_spent(); i++) {
+    int zero = 1;
+    for (int sg = 1; sg >= -1 && zero; sg -= 2) {
+      TvPoly  z = {0, NULL, NULL};
+      TvPoly *d = (sg > 0) ? lf->dis[i] : tv_lin(-1, lf->dis[i], 0, &z);
+      if (d == NULL) {
+        zero = 0;
+        break;
+      }
+      i10_push(&lf->rows, tv_row(d, TV_GT, TV_I_HYP, 0, 0, 0, 1));
+      zero = tv_lp((TvRow **)lf->rows.v, lf->rows.n);
+      lf->rows.n = n;
+    }
+    if (zero) {
+      TvPoly       *d  = lf->dis[i];
+      const I10Lit *sr = lf->dsrc[i];
+      int           dl = lf->dlit[i];
+      long long     ds = lf->dscale[i];
+      for (int j = i; j > front; j--) {
+        lf->dis[j]    = lf->dis[j - 1];
+        lf->dsrc[j]   = lf->dsrc[j - 1];
+        lf->dlit[j]   = lf->dlit[j - 1];
+        lf->dscale[j] = lf->dscale[j - 1];
+      }
+      lf->dis[front]    = d;
+      lf->dsrc[front]   = sr;
+      lf->dlit[front]   = dl;
+      lf->dscale[front] = ds;
+      front++;
+    }
+  }
+  g_tv_cert = saved;
+  tv_cert_cut(ni);
+  lf->nd = TV_DISEQ;
+}
+
 // The conjunction of the literals ls is contradictory: each case of its
 // disequations, and when that needs it each sign (positive, zero or
 // negative) of its unsigned atoms.
@@ -3129,6 +3182,7 @@ static int tv_leaf(I10Lit **ls, int n) {
     }
     goto leaf_done;
   }
+  tv_pick_diseqs(&lf);
   int base = lf.rows.n, bi = tv_cert_mark();
   for (int c = 0; c < (1 << lf.nd); c++) {
     lf.rows.n = base;
@@ -3191,8 +3245,163 @@ static const TvDef *tv_def_of(const I10Term *p) {
   return (d != NULL && d->np == p->nargs) ? d : NULL;
 }
 
+// The terms a universal of the negated conjecture ranges over, smallest
+// first, and the instances left (tv_univ).
+static I10Vec g_tv_upool;
+static int    g_tv_ubudget;
+static int    g_tv_keep_univ;    // tv_nnf keeps universals
+static int    g_tv_under_univ;   // the universals tv_nnf is inside
+
+static int tv_upool_free(const I10Term *t, I10VSet bound) {
+  if (t->var != NULL) {
+    return !i10_vs_has(bound, t->var);
+  }
+  for (int i = 0; i < t->nargs; i++) {
+    if (!tv_upool_free(t->args[i], bound)) {
+      return 0;
+    }
+  }
+  return 1;
+}
+
+// The subterms of t free of bound, not $o and not yet seen, into out by size.
+static void tv_upool_term(const I10Term *t, I10VSet bound, I10StrSet *seen, I10Vec *out) {
+  for (int i = 0; t->var == NULL && i < t->nargs; i++) {
+    tv_upool_term(t->args[i], bound, seen, out);
+  }
+  const char *k = tn_key(t);
+  if (strcmp(tv_sort_of(t), "$o") == 0 || !tv_upool_free(t, bound) || i10_ss_has(seen, k)) {
+    return;
+  }
+  i10_ss_add(seen, k);
+  int at = out->n;
+  i10_push(out, (void *)t);
+  while (at > 0 && tv_size((const I10Term *)out->v[at - 1]) > tv_size(t)) {
+    out->v[at] = out->v[at - 1];
+    at--;
+  }
+  out->v[at] = (void *)t;
+}
+
+static void tv_upool_bound(const I10Form *f, I10VSet *bound) {
+  if (f->kind == I10F_ALL) {
+    *bound = i10_vs_union(*bound, f->vs);
+  }
+  for (int i = 0; f->kind != I10F_LIT && i < f->n; i++) {
+    tv_upool_bound(f->k[i], bound);
+  }
+}
+
+static void tv_upool_form(const I10Form *f, I10VSet bound, I10StrSet *seen, I10Vec *out) {
+  if (f->kind != I10F_LIT) {
+    for (int i = 0; i < f->n; i++) {
+      tv_upool_form(f->k[i], bound, seen, out);
+    }
+    return;
+  }
+  const I10Atom *a = f->lit->a;
+  if (a->eq) {
+    tv_upool_term(a->l, bound, seen, out);
+    tv_upool_term(a->r, bound, seen, out);
+    return;
+  }
+  for (int i = 0; i < a->l->nargs; i++) {
+    tv_upool_term(a->l->args[i], bound, seen, out);
+  }
+}
+
+// The terms of sort the universal f ranges over: the pool's in its own
+// body first, then the rest of the pool's, smallest first.
+static int tv_univ_cands(const I10Form *f, const char *sort, const I10Term **cand) {
+  I10VSet   bound = f->vs;
+  I10StrSet seen;
+  I10Vec    own = {NULL, 0, 0};
+  memset(&seen, 0, sizeof seen);
+  tv_upool_bound(f->k[0], &bound);
+  tv_upool_form(f->k[0], bound, &seen, &own);
+  int n = 0;
+  for (int pass = 0; pass < 2; pass++) {
+    const I10Vec *from = (pass == 0) ? &own : &g_tv_upool;
+    for (int i = 0; i < from->n && n < TV_UNIV; i++) {
+      const I10Term *t = (const I10Term *)from->v[i];
+      if (strcmp(tv_sort_of(t), sort) == 0 && (pass == 0 || !i10_ss_has(&seen, tn_key(t)))) {
+        cand[n++] = t;
+      }
+    }
+  }
+  return n;
+}
+
+// The outermost universals of f.
+static int tv_univ_count(const I10Form *f) {
+  int n = (f->kind == I10F_ALL);
+  for (int i = 0; (f->kind == I10F_AND || f->kind == I10F_OR) && i < f->n; i++) {
+    n += tv_univ_count(f->k[i]);
+  }
+  return n;
+}
+
+// f with each outermost universal (of at most TV_UVARS variables) replaced
+// by the conjunction of at most share of its instances, TV_UINST, and what
+// is left of g_tv_ubudget; past them $true.
+static I10Form *tv_univ_level(I10Form *f, int share) {
+  switch (f->kind) {
+    case I10F_AND:
+    case I10F_OR: {
+      I10Form **ks = (I10Form **)i10_alloc(sizeof(I10Form *) * (size_t)(f->n + 1));
+      int same = 1;
+      for (int i = 0; i < f->n; i++) {
+        ks[i] = tv_univ_level(f->k[i], share);
+        same = same && ks[i] == f->k[i];
+      }
+      return same ? f : i10_flist(f->kind, ks, f->n);
+    }
+    case I10F_ALL: {
+      const I10Term *cand[TV_UVARS][TV_UNIV];
+      int            nc[TV_UVARS], total = 1;
+      if (f->vs.n > TV_UVARS) {
+        return i10_ftrue();
+      }
+      for (int v = 0; v < f->vs.n; v++) {
+        nc[v] = tv_univ_cands(f, te_var_sort(f->vs.v[v]), cand[v]);
+        total *= nc[v];
+        total = (total < TV_UINST) ? total : TV_UINST;
+      }
+      total = (total < share) ? total : share;
+      total = (total < g_tv_ubudget) ? total : g_tv_ubudget;
+      if (total <= 0) {
+        return i10_ftrue();
+      }
+      g_tv_ubudget -= total;
+      I10Form **ks = (I10Form **)i10_alloc(sizeof(I10Form *) * (size_t)(total + 1));
+      for (int c = 0; c < total; c++) {
+        I10Form *b = f->k[0];
+        for (int v = 0, x = c; v < f->vs.n; x /= nc[v], v++) {
+          b = tf_sub_form(b, f->vs.v[v], (I10Term *)cand[v][x % nc[v]]);
+        }
+        ks[c] = b;
+      }
+      return i10_flist(I10F_AND, ks, total);
+    }
+    default:
+      return f;
+  }
+}
+
+// f, in negation normal form, with its universals instantiated a nesting
+// level at a time, each level's sharing what is left of g_tv_ubudget: a
+// weakening, as dropping them was, so a refutation stays one.
+static I10Form *tv_univ(I10Form *f) {
+  for (int n; (n = tv_univ_count(f)) > 0;) {
+    int share = g_tv_ubudget / n;
+    f = tv_univ_level(f, (share > 0) ? share : 1);
+  }
+  return f;
+}
+
 // f when pos, else ~f, in negation normal form: an existential's variables
-// fresh constants, a universal $true, defined predicates unfolded. When
+// fresh constants, a universal $true (kept, under g_tv_keep_univ, with each
+// existential inside it $true), defined predicates unfolded. When
 // requested, retain the unfolded heads as axiom-instantiation triggers.
 static I10Form *tv_nnf(const I10Form *f, int pos, int depth, I10Vec *triggers) {
   switch (f->kind) {
@@ -3241,6 +3450,15 @@ static I10Form *tv_nnf(const I10Form *f, int pos, int depth, I10Vec *triggers) {
       return tv_nnf(i10_connective(f->conn, f->k[0], f->k[1]), pos, depth, triggers);
     default: {
       if ((f->kind == I10F_ALL) == pos) {
+        if (!g_tv_keep_univ) {
+          return i10_ftrue();
+        }
+        g_tv_under_univ++;
+        I10Form *b = tv_nnf(f->k[0], pos, depth, NULL);
+        g_tv_under_univ--;
+        return i10_fq(I10F_ALL, f->vs, b);
+      }
+      if (g_tv_under_univ > 0) {
         return i10_ftrue();
       }
       I10Form *b = f->k[0];
@@ -4361,12 +4579,12 @@ static int tv_complete(int k, I10Term **bind, const I10Vec *terms, I10StrSet *do
 // one is false.  The first pass matches the patterns that hold every
 // variable of a clause, syntactically; the wide pass matches modulo
 // arithmetic, and the partial patterns too, completing what they bind.
-static int tv_instances(const I10Vec *terms, int from, I10StrSet *done, I10Vec *out) {
+static int tv_instances(const I10Vec *terms, int from, I10StrSet *done, I10Vec *out, int ground) {
   for (int i = from; i < terms->n && !(g_tv_wide && tv_spent()); i++) {
     const I10Term *t = (const I10Term *)terms->v[i];
     for (int k = 0; k < g_tv_facts.n; k++) {
       const TvFact *f = (const TvFact *)g_tv_facts.v[k];
-      int np = g_tv_wide ? f->pats.n + f->part.n : f->wide ? 0 : f->pats.n;
+      int np = (ground && f->vs.n > 0) ? 0 : g_tv_wide ? f->pats.n + f->part.n : f->wide ? 0 : f->pats.n;
       for (int j = 0; j < np; j++) {
         const I10Term *q = (const I10Term *)((j < f->pats.n) ? f->pats.v[j] : f->part.v[j - f->pats.n]);
         I10Term **bind = (I10Term **)i10_alloc(sizeof(I10Term *) * (size_t)(f->vs.n + 1));
@@ -4474,7 +4692,20 @@ static int tv_pass(I10Form *f) {
   memset(conj, 0, sizeof *conj);
   memset(&g_tv_unfold, 0, sizeof g_tv_unfold);
   I10Vec triggers = {NULL, 0, 0};
-  i10_push(&g_tv_fs, tv_nnf(f, 0, 0, g_tv_wide ? &triggers : NULL));
+  g_tv_keep_univ = 1;
+  g_tv_under_univ = 0;
+  I10Form *nf = tv_nnf(f, 0, 0, g_tv_wide ? &triggers : NULL);
+  g_tv_keep_univ = 0;
+  I10VSet   bound = i10_vs_empty();
+  I10StrSet useen;
+  memset(&useen, 0, sizeof useen);
+  memset(&g_tv_upool, 0, sizeof g_tv_upool);
+  tv_upool_bound(nf, &bound);
+  tv_upool_form(nf, bound, &useen, &g_tv_upool);
+  g_tv_ubudget = TV_UTOTAL;
+  I10Form *uf = tv_univ(nf);
+  conj->pre = (uf != nf) ? nf : NULL;
+  i10_push(&g_tv_fs, uf);
   i10_push(&g_tv_fprov, conj);
   conj->defs = g_tv_unfold;
   tv_ground_lits((const I10Form *)g_tv_fs.v[0]);
@@ -4490,6 +4721,16 @@ static int tv_pass(I10Form *f) {
       }
     }
   }
+  // The ground clauses that share a term with the formulas join first, in
+  // rounds of their own, since joining one instantiates nothing.
+  for (int round = 0, from = 0, upto = 0; round < TV_GROUND && r && upto < g_tv_fs.n; round++) {
+    for (int i = upto; i < g_tv_fs.n; i++) {
+      tv_form_terms((const I10Form *)g_tv_fs.v[i], &terms, &seen);
+    }
+    upto = g_tv_fs.n;
+    r = tv_instances(&terms, from, &done, &g_tv_fs, 1);
+    from = terms.n;
+  }
   for (int round = 0, from = 0, upto = 0; round < 2 && r; round++) {
     for (int i = upto; i < g_tv_fs.n; i++) {
       tv_form_terms((const I10Form *)g_tv_fs.v[i], &terms, &seen);
@@ -4498,7 +4739,7 @@ static int tv_pass(I10Form *f) {
     if (g_tv_wide && round == 0) {
       r = tv_seed(&terms, &done, &g_tv_fs);
     }
-    r = r && tv_instances(&terms, from, &done, &g_tv_fs);
+    r = r && tv_instances(&terms, from, &done, &g_tv_fs, 0);
     from = terms.n;
   }
   return !r || tv_smt();

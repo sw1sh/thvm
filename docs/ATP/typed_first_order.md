@@ -220,13 +220,18 @@ AVATAR hands to an SMT solver, a decision procedure):
    a coefficient past 64 bits, leaves its literal as it was.
 4. **Decision.** A conjecture that holds in arithmetic, given some of the
    axioms, is proved before the search, as an SMT solver would prove it.
-   Its negation is Skolemized (a universal quantifier in it is dropped, a
-   weakening), predicates with a definition `! [Xs] : (p(Xs) <=> F)` among
+   Its negation is Skolemized, a universal quantifier in it instantiated
+   on the terms free of bound variables (those in its own body first, then
+   the smallest, up to six a variable and 16 instances), one nesting level
+   at a time with the levels sharing 64 instances, and dropped past them (an
+   existential inside a universal is dropped too; each is a weakening);
+   predicates with a definition `! [Xs] : (p(Xs) <=> F)` among
    the axioms are unfolded, and the other axioms that are universal clauses
-   (up to four per axiom) are instantiated on its terms: a subterm of a
-   clause that holds all of its variables is matched against them, for two
-   rounds, a ground clause joins when it shares such a subterm, and an
-   instance loses its false literals. The conjunction is decided by
+   (up to eight per axiom) are instantiated on its terms: a ground clause
+   joins when it shares a subterm with the formulas, for two rounds of its
+   own (joining one instantiates nothing), then a subterm of a clause that
+   holds all of its variables is matched against them, for two rounds, and
+   an instance loses its false literals. The conjunction is decided by
    CDCL(T), as an SMT solver decides it:
 
    - the SAT solver (`src/cdcl/`) has a variable per atom (an equation in
@@ -248,7 +253,9 @@ AVATAR hands to an SMT solver, a decision procedure):
      decision.
 
    A case, a conjunction of literals with the equations `x = c` its integer
-   bounds imply (`c <= x <= c`), is refuted by linear arithmetic with its
+   bounds imply (`c <= x <= c`), splits on up to three of its disequations
+   `p != 0` (`p > 0` or `p < 0`), first those whose `p` its rows force to 0
+   (`tv_pick_diseqs`), and is refuted by linear arithmetic with its
    monomials as unknowns (Fourier-Motzkin elimination), after adding the
    products of pairs of its inequalities, of its equations and atoms, and
    the squares of its atoms, those whose nonlinear monomials all occur in
@@ -565,6 +572,18 @@ and the conjecture to false in exact 3-valued Kleene arithmetic (rejecting any
 division by zero, rounding tie, or overflow), the witness holds in the standard
 model `(Z, Q, R)` and both `FindProof` and Wolfram Language `TFindProof` report
 `CounterSatisfiable` (or `Satisfiable` when there is no conjecture).
+`ta_prove_existentials` proves an existential conjecture of the same kind
+by a witness that makes it true; under `--proof` the proof is the negated
+conjecture's instance at the witness (`inference(instantiation, ...)` with
+a `bind(X, value)` for each variable) evaluated to `$false`
+(`tc_witness_proof`). Both try the variables' values from a pool
+(small integers and fractions, the problem's numerals and their neighbors)
+on a grid, and for the last variable also the roots of its literals' sides
+with the other values fixed, the points between and beyond them, and for
+an integer the integers next to each root (`ta_cm_solve_last`): a literal
+linear in the variable keeps its truth between two roots, so these values
+meet every way of satisfying such literals, as `0.4 X + 5.2 <= Y <= 0.25 +
+1.5 X` at `X = 5` gives `Y` between `7.2` and `7.75` (ARI733_1).
 
 ## Booleans as terms (TX0)
 
