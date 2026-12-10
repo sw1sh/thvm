@@ -839,7 +839,10 @@ static void rh_bits_fill(RhBits *b, Term const *roots, u32 n, UOpMap const *kidx
 // it, under the roots that hold such a write without being one; or with cross,
 // the largest that read it and hold no write at all, under the roots that read
 // it and hold no write superseding it.  A copy is no such subterm, and a copy
-// that holds no write is no such root (its reads run in the first wave).
+// that holds no write is no such root (its reads run in the first wave).  A
+// node's read bits hold its sources' outside the write superseding a state, so
+// a node without k's holds no such subterm: the walk skips it, and a chain of n
+// writes takes n short walks, not n walks over the chain.
 static u32 rh_frontier(RhBits const *b, Term const *roots, u32 n, u64 key, u32 k, int cross,
                        UOpMap const *kidx, UOpMap const *copies, Term **out) {
   UOpWalk w     = {0};
@@ -849,7 +852,7 @@ static u32 rh_frontier(RhBits const *b, Term const *roots, u32 n, u64 key, u32 k
   for (u32 i = 0; i < n; i++) {
     if (!rh_row_of(b, roots[i], &r) || (rh_is_copy(roots[i], copies) && !b->anyw[r])) continue;
     int sup = rh_has(rh_sup(b, r), k);
-    if (cross ? !sup && rh_has(rh_read(b, r), k) : sup && rh_write_key(roots[i], copies) != key) {
+    if (rh_has(rh_read(b, r), k) && (cross ? !sup : sup && rh_write_key(roots[i], copies) != key)) {
       uop_walk_push(&w, roots[i]);
     }
   }
@@ -861,7 +864,7 @@ static u32 rh_frontier(RhBits const *b, Term const *roots, u32 n, u64 key, u32 k
       int reads;
       if (rh_row_of(b, c, &r)) {
         reads = rh_has(rh_read(b, r), k);
-        if (rh_has(rh_sup(b, r), k) || (cross && reads && b->anyw[r])) {
+        if (reads && (rh_has(rh_sup(b, r), k) || (cross && b->anyw[r]))) {
           uop_walk_push(&w, c);
           continue;
         }
