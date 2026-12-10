@@ -1901,6 +1901,7 @@ typedef struct {
   u8     unfold_defs; // 1 unfold non-recursive function definitions before saturation
   u8     tgt;         // 1 Twee goal transformation: ground goal subterm definitions
   u8     vq;          // 1 Vampire's passive container and literal ordering (cnf_set_vq mode 1)
+  u8     vorder;      // 1 Vampire's passive container and generation order (fof_lane_vampire_order)
   VppCfg vpp;         // Vampire's preprocessing steps (vampire_pp.c)
 } FofPpCfg;
 
@@ -2436,6 +2437,21 @@ typedef struct {
   u32        dropped;
 } FofVppMap;
 
+// A lane's .vorder runs Vampire's passive container (mode 2: without its
+// literal ordering, so a saturation still answers) and generation order
+// unless THVM_FOL_VQ / THVM_FOL_VGEN say otherwise; .vq asks for the
+// literal ordering too.
+static void fof_lane_vampire_order(CnfState *s, const FofPpCfg *cfg) {
+  if (cfg->vq) {
+    cnf_set_vq(s, 1u);
+  } else if (cfg->vorder && getenv("THVM_FOL_VQ") == NULL) {
+    cnf_set_vq(s, 2u);
+  }
+  if (cfg->vorder && getenv("THVM_FOL_VGEN") == NULL) {
+    cnf_set_vgen(s, 1u);
+  }
+}
+
 static int fof_clausal_prepass_body(FolClause **cls, const u8 *ccnj, int ncl,
                                     const u8 *sine_keep, u32 budget,
                                     const FofPpCfg *cfg, AtpStatus *st_out,
@@ -2540,7 +2556,7 @@ static int fof_clausal_prepass_body(FolClause **cls, const u8 *ccnj, int ncl,
   }
 #endif
   cnf_set_awr(s, cfg->awr_age, cfg->awr_wt);
-  if (cfg->vq) cnf_set_vq(s, 1u);
+  fof_lane_vampire_order(s, cfg);
   if (cfg->goal_tier >= 0) s->goal_tier = (u32)cfg->goal_tier;
   // --proof: keep backward-subsumed clauses printable and remember
   // which CNF record each input clause id maps to, so a refutation
