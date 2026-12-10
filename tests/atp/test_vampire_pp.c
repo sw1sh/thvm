@@ -279,6 +279,65 @@ int main(void) {
     }
   }
 
+  TEST_BEGIN("vpp/sine-levels");
+  {
+    // ~p(a) (goal); p(X) | ~q(X); q(b); r(c); q(X) | ~w(X); w(d).
+    // Generality: q 3, p 2, w 2, the constants 1.  Strict, threshold 0:
+    // only p(X) | ~q(X) (least general p) is reached.  Threshold 3 makes
+    // every symbol trigger: q reaches q(b) and q(X) | ~w(X) in round 2,
+    // w then w(d) in round 3; r(c) stays unreached.  Tolerance 1.5 adds
+    // q to the triggers of p(X) | ~q(X) and q(X) | ~w(X) only; an
+    // unlimited one gives threshold 3's levels.  A clause keep leaves out
+    // takes no part.
+    struct { float st; u32 sgt; u8 drop1; u8 want[6]; } cases[] = {
+      { 1.0f,  0u, 0u, { 0u, 1u, 255u, 255u, 255u, 255u } },
+      { 1.0f,  3u, 0u, { 0u, 1u, 2u, 255u, 2u, 3u } },
+      { 1.5f,  0u, 0u, { 0u, 1u, 255u, 255u, 2u, 255u } },
+      { -1.0f, 0u, 0u, { 0u, 1u, 2u, 255u, 2u, 3u } },
+      { 1.0f,  3u, 1u, { 0u, 255u, 255u, 255u, 255u, 255u } },
+    };
+    for (u32 t = 0; t < sizeof cases / sizeof cases[0]; t++) {
+      FolClause *cls[6] = {
+        cl1(neg(f1(P_P, k(L_A)))),
+        cl2(pos(f1(P_P, v(0))), neg(f1(P_Q, v(0)))),
+        cl1(pos(f1(P_Q, k(L_B)))),
+        cl1(pos(f1(P_R, k(L_C)))),
+        cl2(pos(f1(P_Q, v(0))), neg(f1(P_W, v(0)))),
+        cl1(pos(f1(P_W, k(L_D)))),
+      };
+      u8  role[6] = { VPP_GOAL, 0u, 0u, 0u, 0u, 0u };
+      u8  keep[6] = { 1u, 0u, 1u, 1u, 1u, 1u };
+      u8 *lv = vpp_sine_levels(cls, role, cases[t].drop1 ? keep : NULL, 6,
+                               cases[t].st, cases[t].sgt);
+      CHECK(lv != NULL);
+      for (u32 i = 0; lv != NULL && i < 6u; i++) {
+        CHECK_EQ(lv[i], cases[t].want[i]);
+      }
+      free(lv);
+      for (u32 i = 0; i < 6u; i++) {
+        fol_clause_free(cls[i]);
+      }
+    }
+    // Equality is a symbol: in q(X) | X = b it is the least general one
+    // (one clause; q is in two, b in three), and no reached clause has
+    // it, so the clause stays unreached although q is reached through
+    // p(X) | ~q(X).
+    FolClause *ec[5] = {
+      cl1(neg(f1(P_P, k(L_A)))),
+      cl2(pos(f1(P_P, v(0))), neg(f1(P_Q, v(0)))),
+      cl2(pos(f1(P_Q, v(0))), pos(f2(L_EQ, v(0), k(L_B)))),
+      cl1(pos(f1(P_R, k(L_B)))),
+      cl1(pos(f1(P_W, k(L_B)))),
+    };
+    u8  erole[5] = { VPP_GOAL, 0u, 0u, 0u, 0u };
+    u8 *elv = vpp_sine_levels(ec, erole, NULL, 5, 1.0f, 0u);
+    CHECK(elv != NULL && elv[0] == 0u && elv[1] == 1u && elv[2] == 255u);
+    free(elv);
+    for (u32 i = 0; i < 5u; i++) {
+      fol_clause_free(ec[i]);
+    }
+  }
+
   TEST_BEGIN("vpp/entry-simplification-order");
   {
     // Every unit repeats a literal.  Under sos the axiom is simplified at

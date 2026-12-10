@@ -4030,6 +4030,36 @@ int main(void) {
     cnf_free(s);
   }
 
+  TEST_BEGIN("fol/input-age");
+  {
+    // Vampire's sine_to_age gives an input clause its SInE level as its
+    // age (cnf_set_input_age).  P(a), Q(b), P(c) weigh the same, so under
+    // Vampire's passive container both queues order them by age: P(c)
+    // (age 0, the default restored) first, then Q(b) (1), then P(a) (3).
+    CnfState *s = cnf_init(16);
+    cnf_set_vq(s, 1u);
+    FolClause *pa = fol_clause_new(1);
+    pa->lits[0] = (FolLit){ .atom = pred1(P_P, k(L_a)), .sign = 0 };
+    FolClause *qb = fol_clause_new(1);
+    qb->lits[0] = (FolLit){ .atom = pred1(P_Q, k(L_b)), .sign = 0 };
+    FolClause *rc = fol_clause_new(1);
+    rc->lits[0] = (FolLit){ .atom = pred1(P_P, k(L_c)), .sign = 0 };
+    cnf_set_input_age(s, 3u);
+    i32 pid = cnf_add_clause(s, pa);
+    cnf_set_input_age(s, 1u);
+    i32 qid = cnf_add_clause(s, qb);
+    cnf_set_input_age(s, 0u);
+    i32 rid = cnf_add_clause(s, rc);
+    CHECK_EQ(s->cage[pid], 3u);
+    CHECK_EQ(s->cage[qid], 1u);
+    CHECK_EQ(s->cage[rid], 0u);
+    cnf_step(s);
+    CHECK(s->cpicked[rid] && !s->cpicked[qid] && !s->cpicked[pid]);
+    cnf_step(s);
+    CHECK(s->cpicked[qid] && !s->cpicked[pid]);
+    cnf_free(s);
+  }
+
   TEST_BEGIN("fol/reverse-polarity-selection");
   {
     // On (P(a) | ~Q(a) | a != b):

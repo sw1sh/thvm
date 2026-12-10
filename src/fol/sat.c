@@ -1366,7 +1366,7 @@ static i32 cnf_add_clause_traced(CnfState *s, FolClause *c,
   u8 goal = s->goal_next;
   if (parent_a != FOL_NO_PARENT) goal |= s->cgoal[parent_a];
   if (parent_b != FOL_NO_PARENT) goal |= s->cgoal[parent_b];
-  u32 age = 0u;
+  u32 age = (rule == FOL_INF_INPUT) ? s->age_next : 0u;
   if (rule == FOL_INF_SPLIT && parent_a != FOL_NO_PARENT) {
     age = s->cage[parent_a];
   } else if (s->vq_on && age_of != FOL_NO_PARENT) {
@@ -3041,6 +3041,13 @@ fn void cnf_set_urr(CnfState *s, u8 mode) {
   if (s != NULL) {
     s->urr_mode = (mode <= 2u) ? mode : 0u;
     s->idx_res_valid = 0u;
+  }
+}
+// Vampire's sine_to_age (SaturationAlgorithm::addInputClause): the input
+// clauses added next take `age`, their SInE level; 0 restores the default.
+fn void cnf_set_input_age(CnfState *s, u32 age) {
+  if (s != NULL) {
+    s->age_next = age;
   }
 }
 fn void cnf_set_der(CnfState *s, u8 on) {

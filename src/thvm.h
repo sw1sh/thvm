@@ -3232,6 +3232,7 @@ typedef struct {
   // literals below positive ones).
   u8          lcm;
   u8          goal_next;     // the next traced add is conjecture-related (cnf_store_new)
+  u32         age_next;      // the next input clause's age (Vampire sine_to_age), else 0
   // Active unit positive equalities (the demod rule list): ids append
   // when such a clause moves to active; slots NULLed by backward
   // subsumption are skipped lazily.
@@ -3507,6 +3508,7 @@ fn void      cnf_set_fsr(CnfState *s, u8 on);
 fn void      cnf_set_bsr(CnfState *s, u8 on);
 fn void      cnf_set_urr(CnfState *s, u8 mode);
 fn void      cnf_set_der(CnfState *s, u8 on);
+fn void      cnf_set_input_age(CnfState *s, u32 age);
 fn void      cnf_set_no_br(CnfState *s, u8 on);
 fn void      cnf_set_rev_pol(CnfState *s, u8 on);
 fn void      cnf_set_age_depth(CnfState *s, u8 on);

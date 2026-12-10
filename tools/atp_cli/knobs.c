@@ -138,6 +138,8 @@ static const AtpKnob KNOBS[] = {
   {"fof-sat",                "THVM_ATP_FOF_SAT",         1, "(non-Horn clausal-saturation pre-pass step cap; default wall-governed, 0 disables)"},
   {"fof-sine",               "THVM_ATP_FOF_SINE",        1, "(clausal pre-pass SInE cone above N clausified clauses; 0 off, 1 = default threshold 512, N>1 = threshold N)"},
   {"s2a",                    "THVM_ATP_S2A",             0, "(Vampire sine_to_age: postpone goal-distant CPs in the age dimension by effective age = cp_seq + N*sine_level; unset/0 off, N = coeff)"},
+  {"s2at",                   "THVM_ATP_S2AT",            0, "(Vampire sine_to_age_tolerance for the s2a levels under --fol-vq: 1 strict (default), -1 unlimited)"},
+  {"s2agt",                  "THVM_ATP_S2AGT",           0, "(Vampire sine_to_age_generality_threshold for the s2a levels under --fol-vq, default 0)"},
   {"fof-slice",              "THVM_ATP_FOF_SLICE",       1, "(FOF-portfolio slice gate: 2 = give up unless the input carries a fof() record)"},
   {"thf-comprehension",      "THVM_ATP_THF_COMPREHENSION", 1, "(higher-order input: 1 adds comprehension constants (K, I, pointwise not/and/or, equality sections) per function type; 2 also gives up unless the input carries a thf() record)"},
   {"thf-partial",            "THVM_ATP_THF_PARTIAL",     1, "(higher-order input: 1 Skolemizes existentials as higher-order Skolem functions and adds symbols for the partial applications that have a bound variable's type; 2 also gives up unless the input carries a thf() record)"},
