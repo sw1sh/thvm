@@ -94,6 +94,9 @@ tutorials are the paclet's pages under `wl/THVMLink/docs/Tutorials/`.
   index simplifier's certificate of rewrite steps on real kernels, each
   step proved in TypeTheory against an exact semantics of index
   expressions.
+- [research/kernel_value.md](research/kernel_value.md): whole kernels
+  (loads, reductions, stores) proved in TypeTheory to compute the Wolfram
+  Language's value of their tensor programs, at every output point.
 - [research/rounding.md](research/rounding.md): BF16, FP16, FP8 and E2M1
   as TypeTheory theorems for every mantissa width (spacing, the standard
   model), and a sweep of every f32 input through thvm's conversions; the

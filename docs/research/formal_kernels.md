@@ -176,8 +176,13 @@ TypeTheory paclet's page format, proving the theorems from scratch.
    kernel K's output equals the tensor program's denotation. Proof: replay of
    the rule certificate from stage 1. The index part is done
    ([certificate_replay.md](certificate_replay.md)): the simplifier records
-   its rewrites on real kernels and TypeTheory proves every step; loads,
-   stores and reductions are next.
+   its rewrites on real kernels and TypeTheory proves every step. Done for
+   whole kernels at fixed shapes too ([kernel_value.md](kernel_value.md)):
+   a kernel's lifted DAG becomes a TypeTheory value with loads, stores and
+   reductions, and at every output point its address and value are proved
+   equal to the Wolfram Language's value of the program on symbolic arrays;
+   symbolic shapes, schedules of several kernels and operations beyond + and
+   * are next.
 3. **Rounding.** New libraries after the pattern of `MachineReals.wl` for the
    formats kernels use: BF16, FP16, FP8 (E4M3, E5M2) and NVFP4 (E2M1 values
    with E4M3 block scales). These formats are small (FP8 has 256 values, E2M1

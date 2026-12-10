@@ -143,8 +143,9 @@ trusted: a step proved by any method is a theorem about the nodes.
   what its NumberTheory library states for natural numbers.
 - The theorem proved is about addresses: each simplified index equals the
   one asked for. The kernel-level theorem of the plan, the kernel's output
-  equals the tensor program's denotation, needs the semantics of loads,
-  stores and reductions over buffers.
+  equals the tensor program's denotation, is
+  [kernel_value.md](kernel_value.md)'s, with the semantics of loads, stores
+  and reductions over buffers.
 - The steps are about exact integers. That the rendered text computes them
   without overflow is stage 6's check of each address
   ([machine_code.md](machine_code.md)), not a property of the steps.
