@@ -640,6 +640,8 @@ static const RunCase k_runs[] = {
   {"tfa/degree_eleven_sat.p", "~Theorem", NULL},
   {"tfa/degree_three.p", "Theorem", NULL},
   {"tfa/degree_three_sat.p", "~Theorem", NULL},
+  {"tfa/quotient_signs.p", "Theorem", NULL},
+  {"tfa/quotient_signs_sat.p", "~Theorem", NULL},
   {"tfa/evaluated.p", "Theorem", NULL},
   {"tfa/finite_sort.p", "~Theorem", NULL},
   {"txf/bool_vars.p", "Theorem", NULL},

@@ -67,6 +67,7 @@
 #define TV_ROWS   4096   // rows during elimination
 #define TV_UNFOLD 3      // nested definition unfoldings
 #define TV_SIGNS  3      // atoms split by sign per case
+#define TV_UNSIGN 16     // unsigned atoms tried for a forced sign
 #define TV_LPS    1024   // eliminations per case
 #define TV_CPU    2      // seconds per conjecture
 #define TV_WIDE_MS 2000  // CPU milliseconds of the wide pass
@@ -2391,17 +2392,121 @@ static int tv_uni_int_contra(TvLeaf *lf) {
   return 0;
 }
 
+typedef struct {
+  int atom;
+  TvPoly *pnum, *pden;
+  long long d1, d2;
+  int sgn;   // +1 if den > 0, -1 if den < 0, 0 if only den != 0
+} TvQuotInfo;
+
+static int tv_split_atoms(TvLeaf *lf, int *at);
+
+// Whether the products of pairs and elimination refute the leaf's rows,
+// in each sign (positive, zero, negative) of its unsigned atoms when that
+// needs it.  Uncertified: it only decides which rows to add.
+static int tv_refuted_signed(TvLeaf *lf) {
+  int n  = lf->rows.n;
+  int ok = tv_products(lf, 2) >= 0 && tv_lp((TvRow **)lf->rows.v, lf->rows.n);
+  lf->rows.n = n;
+  int at[TV_SIGNS];
+  int ns = ok ? 0 : tv_split_atoms(lf, at);
+  if (ok || ns == 0) {
+    return ok;
+  }
+  int ncase = 1;
+  for (int i = 0; i < ns; i++) {
+    ncase *= 3;
+  }
+  for (int c = 0; c < ncase; c++) {
+    if (++g_tv_lps > TV_LPS || tv_spent()) {
+      return 0;
+    }
+    for (int i = 0, d = c; i < ns; i++, d /= 3) {
+      TvPoly *p = tv_new(1);
+      p->n = 1;
+      p->m[0] = at[i];
+      p->a[0] = (d % 3 == 2) ? -1 : 1;
+      i10_push(&lf->rows, tv_row(p, (d % 3 == 1) ? TV_EQ : TV_GT, TV_I_SPLIT, 1, g_tv_mat[at[i]][0],
+                                 (d % 3 == 0) ? 1 : (d % 3 == 1) ? 0 : -1, 1));
+    }
+    int r = tv_products(lf, 2) >= 0 && tv_lp((TvRow **)lf->rows.v, lf->rows.n);
+    lf->rows.n = n;
+    if (!r) {
+      return 0;
+    }
+  }
+  return 1;
+}
+
+// The definition q * den = num of the real quotient t, atom a, into the
+// leaf's rows when they show den nonzero (its sign by tv_refuted_signed);
+// 0 when they do not, to try again once the other quotients' definitions
+// are in.
+static int tv_quot_def(TvLeaf *lf, int a, const I10Term *t, const TvPoly *pa, TvQuotInfo *qs, int *nq) {
+  int s = tn_sort(t);
+  if (s < 0) {
+    return 1;
+  }
+  TvPoly *pnum = tv_poly_of(t->args[0], s);
+  long long d1 = g_tv_dscale;
+  TvPoly *pden = tv_poly_of(t->args[1], s);
+  long long d2 = g_tv_dscale;
+  if (pnum == NULL || pden == NULL || d1 <= 0 || d2 <= 0) {
+    return 1;
+  }
+  // Check whether den > 0, den < 0, or den != 0 is implied by existing leaf rows.
+  int n0 = lf->rows.n;
+  int ni0 = tv_cert_mark();
+  TvCert *saved_cert = g_tv_cert;
+  g_tv_cert = NULL;
+  int sgn = 0, den_nz = 0;
+  TvPoly *neg_den = tv_lin(-1, pden, 0, pden);
+  if (neg_den != NULL && ++g_tv_lps <= TV_LPS && !tv_spent()) {
+    i10_push(&lf->rows, tv_row(neg_den, TV_GE, TV_I_HYP, 0, 0, 0, 1));
+    int lv_ok = tv_refuted_signed(lf);
+    lf->rows.n = n0;
+    if (lv_ok) {
+      sgn = 1;
+      den_nz = 1;
+    }
+  }
+  if (!den_nz && ++g_tv_lps <= TV_LPS && !tv_spent()) {
+    i10_push(&lf->rows, tv_row(pden, TV_GE, TV_I_HYP, 0, 0, 0, 1));
+    int lv_ok = tv_refuted_signed(lf);
+    lf->rows.n = n0;
+    if (lv_ok) {
+      sgn = -1;
+      den_nz = 1;
+    }
+  }
+  if (!den_nz && ++g_tv_lps <= TV_LPS && !tv_spent()) {
+    i10_push(&lf->rows, tv_row(pden, TV_EQ, TV_I_HYP, 0, 0, 0, 1));
+    den_nz = tv_lp((TvRow **)lf->rows.v, lf->rows.n);
+    lf->rows.n = n0;
+  }
+  g_tv_cert = saved_cert;
+  tv_cert_cut(ni0);
+  if (den_nz) {
+    TvPoly *prod = tv_mul(pa, pden);
+    TvPoly *eq = (prod != NULL) ? tv_lin(d1, prod, -d2, pnum) : NULL;
+    if (eq != NULL) {
+      if (g_tv_cert != NULL) {
+        g_tv_cert->fail = 1;
+      }
+      i10_push(&lf->rows, tv_row(eq, TV_EQ, TV_I_HYP, 0, 0, 0, 1));
+    }
+    if (sgn != 0 && *nq < 16) {
+      qs[(*nq)++] = (TvQuotInfo){a, pnum, pden, d1, d2, sgn};
+    }
+  }
+  return den_nz;
+}
+
 // Add defining linear/product constraints for $floor, $to_int, $ceiling,
 // $to_real, $to_rat, and (when den != 0 is LP-implied) $quotient atoms.
 static void tv_add_arith_defs(TvLeaf *lf) {
-  typedef struct {
-    int atom;
-    TvPoly *pnum, *pden;
-    long long d1, d2;
-    int sgn;   // +1 if den > 0, -1 if den < 0, 0 if only den != 0
-  } TvQuotInfo;
   TvQuotInfo qs[16];
-  int nq = 0;
+  int nq = 0, retry[16], nretry = 0;
   for (int a = 0; a < g_tv_natoms && a < TV_ATOMS; a++) {
     const I10Term *t = g_tv_aterm[a];
     if (t == NULL || t->var != NULL) {
@@ -2722,63 +2827,16 @@ static void tv_add_arith_defs(TvLeaf *lf) {
         }
       }
     } else if (op == TA_QUOT && t->nargs == 2) {
-      int s = tn_sort(t);
-      if (s < 0) {
-        continue;
-      }
-      TvPoly *pnum = tv_poly_of(t->args[0], s);
-      long long d1 = g_tv_dscale;
-      TvPoly *pden = tv_poly_of(t->args[1], s);
-      long long d2 = g_tv_dscale;
-      if (pnum == NULL || pden == NULL || d1 <= 0 || d2 <= 0) {
-        continue;
-      }
-      // Check whether den > 0, den < 0, or den != 0 is implied by existing leaf rows.
-      int n0 = lf->rows.n;
-      int ni0 = tv_cert_mark();
-      TvCert *saved_cert = g_tv_cert;
-      g_tv_cert = NULL;
-      int sgn = 0, den_nz = 0;
-      TvPoly *neg_den = tv_lin(-1, pden, 0, pden);
-      if (neg_den != NULL && ++g_tv_lps <= TV_LPS && !tv_spent()) {
-        i10_push(&lf->rows, tv_row(neg_den, TV_GE, TV_I_HYP, 0, 0, 0, 1));
-        int lv_ok = tv_products(lf, 2) >= 0 && tv_lp((TvRow **)lf->rows.v, lf->rows.n);
-        lf->rows.n = n0;
-        if (lv_ok) {
-          sgn = 1;
-          den_nz = 1;
-        }
-      }
-      if (!den_nz && ++g_tv_lps <= TV_LPS && !tv_spent()) {
-        i10_push(&lf->rows, tv_row(pden, TV_GE, TV_I_HYP, 0, 0, 0, 1));
-        int lv_ok = tv_products(lf, 2) >= 0 && tv_lp((TvRow **)lf->rows.v, lf->rows.n);
-        lf->rows.n = n0;
-        if (lv_ok) {
-          sgn = -1;
-          den_nz = 1;
-        }
-      }
-      if (!den_nz && ++g_tv_lps <= TV_LPS && !tv_spent()) {
-        i10_push(&lf->rows, tv_row(pden, TV_EQ, TV_I_HYP, 0, 0, 0, 1));
-        den_nz = tv_lp((TvRow **)lf->rows.v, lf->rows.n);
-        lf->rows.n = n0;
-      }
-      g_tv_cert = saved_cert;
-      tv_cert_cut(ni0);
-      if (den_nz) {
-        TvPoly *prod = tv_mul(&pa, pden);
-        TvPoly *eq = (prod != NULL) ? tv_lin(d1, prod, -d2, pnum) : NULL;
-        if (eq != NULL) {
-          if (g_tv_cert != NULL) {
-            g_tv_cert->fail = 1;
-          }
-          i10_push(&lf->rows, tv_row(eq, TV_EQ, TV_I_HYP, 0, 0, 0, 1));
-        }
-        if (sgn != 0 && nq < 16) {
-          qs[nq++] = (TvQuotInfo){a, pnum, pden, d1, d2, sgn};
-        }
+      if (!tv_quot_def(lf, a, t, &pa, qs, &nq) && nretry < 16) {
+        retry[nretry++] = a;
       }
     }
+  }
+  for (int k = 0; k < nretry; k++) {
+    int    a  = retry[k];
+    int    m1 = tv_mono(&a, 1);
+    TvPoly pa = {1, &m1, (long long[]){1}};
+    tv_quot_def(lf, a, g_tv_aterm[a], &pa, qs, &nq);
   }
   // Cross-multiply direct quotient comparisons (q_i - q_j >= 0 or > 0) when
   // both denominators have known nonzero signs (e.g. ARI630_1).
@@ -2913,9 +2971,9 @@ static int tv_case(TvLeaf *lf) {
   return r;
 }
 
-// Up to TV_SIGNS atoms of the leaf's nonlinear monomials whose sign no row
+// Up to max atoms of the leaf's nonlinear monomials whose sign no row
 // a + c rel 0 bounds, into at (their degree-one monomials).
-static int tv_unsigned(const TvLeaf *lf, int *at) {
+static int tv_unsigned(const TvLeaf *lf, int *at, int max) {
   char nl[TV_ATOMS] = {0}, sg[TV_ATOMS] = {0};
   for (int i = 0; i < lf->rows.n; i++) {
     const TvPoly *p = ((const TvRow *)lf->rows.v[i])->p;
@@ -2937,10 +2995,62 @@ static int tv_unsigned(const TvLeaf *lf, int *at) {
     }
   }
   int n = 0;
-  for (int a = 0; a < g_tv_natoms && n < TV_SIGNS; a++) {
+  for (int a = 0; a < g_tv_natoms && n < max; a++) {
     if (nl[a] && !sg[a]) {
       at[n] = tv_mono(&a, 1);
       n += at[n] >= 0;
+    }
+  }
+  return n;
+}
+
+// The atoms to split a case by sign: up to TV_SIGNS of its unsigned atoms,
+// first those whose sign the products of pairs force, each found with the
+// signs found before it assumed (q > 0 from q * (x - a) = 1 and x > a, then
+// m > 0 from m >= q * (b - a)), then the others in tv_unsigned's order.
+static int tv_split_atoms(TvLeaf *lf, int *at) {
+  int cand[TV_UNSIGN];
+  int nc = tv_unsigned(lf, cand, TV_UNSIGN);
+  if (nc <= TV_SIGNS) {
+    memcpy(at, cand, (size_t)nc * sizeof *at);
+    return nc;
+  }
+  int     n0    = lf->rows.n, ni0 = tv_cert_mark();
+  TvCert *saved = g_tv_cert;
+  g_tv_cert     = NULL;
+  char used[TV_UNSIGN] = {0};
+  int  n = 0, grew = 1;
+  while (grew && n < TV_SIGNS && !tv_spent()) {
+    grew = 0;
+    for (int i = 0; i < nc && n < TV_SIGNS; i++) {
+      for (int sgn = 1; !used[i] && sgn >= -1 && ++g_tv_lps <= TV_LPS; sgn -= 2) {
+        int     nr    = lf->rows.n;
+        TvPoly *other = tv_new(1);
+        other->n      = 1;
+        other->m[0]   = cand[i];
+        other->a[0]   = -sgn;
+        i10_push(&lf->rows, tv_row(other, TV_GE, TV_I_HYP, 0, 0, 0, 1));
+        int forced = tv_products(lf, 2) >= 0 && tv_lp((TvRow **)lf->rows.v, lf->rows.n);
+        lf->rows.n = nr;
+        if (forced) {
+          TvPoly *sign = tv_new(1);
+          sign->n      = 1;
+          sign->m[0]   = cand[i];
+          sign->a[0]   = sgn;
+          i10_push(&lf->rows, tv_row(sign, TV_GT, TV_I_HYP, 0, 0, 0, 1));
+          used[i]  = 1;
+          at[n++]  = cand[i];
+          grew     = 1;
+        }
+      }
+    }
+  }
+  lf->rows.n = n0;
+  g_tv_cert  = saved;
+  tv_cert_cut(ni0);
+  for (int i = 0; i < nc && n < TV_SIGNS; i++) {
+    if (!used[i]) {
+      at[n++] = cand[i];
     }
   }
   return n;
@@ -3012,7 +3122,7 @@ static int tv_leaf(I10Lit **ls, int n) {
       continue;
     }
     int at[TV_SIGNS];
-    int ns = tv_unsigned(&lf, at), split = lf.rows.n, si = tv_cert_mark();
+    int ns = tv_split_atoms(&lf, at), split = lf.rows.n, si = tv_cert_mark();
     if (ns == 0) {
       result = 0;
       goto leaf_done;

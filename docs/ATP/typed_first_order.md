@@ -266,16 +266,23 @@ AVATAR hands to an SMT solver, a decision procedure):
    these products, nonnegative on the inequalities, whose monomials cancel
    and whose constant is negative, or zero with a strict row in it
    (`tv_prod3`): `a, b, c > 1` refute `abc + 2 <= a + b + c` through
-   `(a - 1)(b - 1)(c - 1) >= 0` and the products of pairs. The simplex only chooses the products; Fourier-Motzkin
-   elimination then refutes the case exactly from the ones its combination
-   uses, so rounding can lose a refutation but never make one. When that is
-   not enough either, each sign
-   (positive, zero, negative) of the atoms of its nonlinear monomials that
-   nothing bounds is a case too, so that `q = 0` gives `q b = 0` and `q > 0`
-   gives `(q - 1)(b - 1) >= 0`. An integer `x` and `$to_rat(x)` are
-   one unknown, since `$to_rat` is an order embedding. The caps (models,
-   products, monomials, rows, two seconds) only leave a conjecture
-   undecided.
+   `(a - 1)(b - 1)(c - 1) >= 0` and the products of pairs. The simplex
+   only chooses the products; Fourier-Motzkin elimination then refutes the
+   case exactly from the ones its combination uses, so rounding can lose a
+   refutation but never make one. When that is not enough either, each
+   sign (positive, zero, negative) of up to three atoms of its nonlinear
+   monomials that nothing bounds is a case too, so that `q = 0` gives
+   `q b = 0` and `q > 0` gives `(q - 1)(b - 1) >= 0`. The atoms whose sign
+   the products of pairs force come first, each found with the signs
+   before it assumed (`tv_split_atoms`): `q (x - a) = 1` and `x > a` force
+   `q > 0`, which with `m >= q (b - a)` and `b > a` forces `m > 0`. A real
+   quotient `q = $quotient(x, y)` gets its definition `q y = x` when the
+   case refutes `y = 0` and, through the same sign cases, `y <= 0` or
+   `y >= 0` (a quotient whose denominator's sign needs another quotient's
+   definition is tried again after the others). An integer `x` and
+   `$to_rat(x)` are one unknown, since `$to_rat` is an order embedding.
+   The caps (models, products, monomials, rows, two seconds) only leave a
+   conjecture undecided.
 
    When that fails, a second, wider pass runs, for the instances syntactic
    matching misses (what Vampire's unification with abstraction and theory
