@@ -4279,6 +4279,45 @@ int main(void) {
     }
   }
 
+  TEST_BEGIN("fol/wide-clauses");
+  for (u32 sat = 0u; sat <= 1u; sat++) {
+    // W(X0..X49) | Q(X1), ~W(Y0..Y49) | Q(Y0), then ~Q(a) (unsatisfiable)
+    // or ~Q(a) | R(b,b) (satisfiable).  Every refutation resolves two
+    // premises of 49 or 50 variables on W, renamed apart: past 64 binding
+    // slots a variable never bound, the resolvent was never made, and the
+    // set saturated with every wide clause lost (the SYN8xx and HWV057-1
+    // modal and QBF translations, predicates of arity 40 to 114).
+    enum { P_W = 4u, NW = 50u };
+    g_fol_lost = 0u;
+    CnfState *s = cnf_init(256);
+    cnf_set_kbo(s, &skbo);
+    cnf_set_select(s, CNF_SELECT_NEG_EQ_LARGEST);
+    Term xs[NW];
+    for (u32 i = 0; i < NW; i++) {
+      xs[i] = v(i);
+    }
+    FolClause *w = fol_clause_new(2);
+    w->lits[0] = (FolLit){ .atom = term_new_ctr(P_W, xs, NW), .sign = 0 };
+    w->lits[1] = (FolLit){ .atom = pred1(P_Q, v(1)), .sign = 0 };
+    FolClause *r = fol_clause_new(2);
+    r->lits[0] = (FolLit){ .atom = term_new_ctr(P_W, xs, NW), .sign = 1 };
+    r->lits[1] = (FolLit){ .atom = pred1(P_Q, v(0)), .sign = 0 };
+    FolClause *g = fol_clause_new(sat ? 2u : 1u);
+    g->lits[0] = (FolLit){ .atom = pred1(P_Q, k(L_a)), .sign = 1 };
+    if (sat) {
+      g->lits[1] = (FolLit){ .atom = pred2(P_R, k(L_b), k(L_b)), .sign = 0 };
+    }
+    CHECK(cnf_add_clause(s, w) >= 0);
+    CHECK(cnf_add_clause(s, r) >= 0);
+    CHECK(cnf_add_clause(s, g) >= 0);
+    CHECK_EQ(cnf_run(s), sat ? ATP_QUEUE_EMPTY : ATP_PROVED);
+    CHECK_EQ(g_fol_lost, 0u);
+    if (sat) {
+      CHECK_EQ(cnf_saturation_complete(s), 1u);
+    }
+    cnf_free(s);
+  }
+
   TEST_BEGIN("fol/avatar-saturation-parked-redundant");
   {
     // A clause parked by another's conditional simplification is redundant

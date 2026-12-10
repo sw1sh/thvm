@@ -1425,7 +1425,7 @@ static i32 cnf_add_clause_traced(CnfState *s, FolClause *c,
   }
   s->cnvars[id]  = fol_clause_nvars(c);
   // Past FOL_RENAME_OFFSET variables a rename-apart lands on the other
-  // premise's ids or past REWRITE_MAX_VAR, where unification fails.
+  // premise's ids or past FOL_MAX_VAR, where unification fails.
   if (s->cnvars[id] > FOL_RENAME_OFFSET) g_fol_lost++;
   s->trace[id].rule     = rule;
   s->trace[id].parent_a = parent_a;
@@ -4005,7 +4005,7 @@ static u8 cnf_term_variant_rec(Term a, Term b, u32 *va, u32 *vb, u32 *n, u32 dep
         return va[i] == x && vb[i] == y;
       }
     }
-    if (*n >= REWRITE_MAX_VAR) {
+    if (*n >= FOL_MAX_VAR) {
       return 0u;
     }
     va[*n] = x;
@@ -4029,7 +4029,7 @@ static u8 cnf_term_variant_rec(Term a, Term b, u32 *va, u32 *vb, u32 *n, u32 dep
 }
 
 static u8 cnf_term_variant(Term a, Term b) {
-  u32 va[REWRITE_MAX_VAR], vb[REWRITE_MAX_VAR], n = 0u;
+  u32 va[FOL_MAX_VAR], vb[FOL_MAX_VAR], n = 0u;
   return cnf_term_variant_rec(a, b, va, vb, &n, 0u);
 }
 
@@ -4143,9 +4143,9 @@ static u8 cnf_elig(CnfState *s, u32 id, u32 i) {
 
 // Two terms unify once the second is renamed apart.
 static u8 cnf_la_unify(Term a, Term b) {
-  RewriteSubst sub;
+  FolSubst sub;
   memset(&sub, 0, sizeof sub);
-  return thvm_unify(a, thvm_rename_vars(b, FOL_RENAME_OFFSET), &sub);
+  return fol_unify(a, thvm_rename_vars(b, FOL_RENAME_OFFSET), &sub);
 }
 
 static void cnf_la_subterms_add(Term t, u8 self, Term *out, u32 *n, u32 depth) {
@@ -4245,9 +4245,9 @@ static u32 cnf_la_count(CnfState *s, FolLit l) {
     }
   }
   if (eq && l.sign != 0u) {
-    RewriteSubst sub;
+    FolSubst sub;
     memset(&sub, 0, sizeof sub);
-    n += thvm_unify(term_ctr_at(l.atom, 0u), term_ctr_at(l.atom, 1u), &sub);
+    n += fol_unify(term_ctr_at(l.atom, 0u), term_ctr_at(l.atom, 1u), &sub);
   }
   return n;
 }
@@ -4371,9 +4371,9 @@ static u32 cnf_la_select(CnfState *s, const FolClause *c, u64 max_mask) {
 static u8 g_cnf_rw_ori = 0u;
 
 static Term cnf_rewrite_try_at(const CnfState *s, Term term, Term lhs, Term rhs) {
-  RewriteSubst subst = {{0}};
-  if (thvm_match(lhs, term, &subst)) {
-    Term sub_rhs = thvm_subst_apply(rhs, &subst);
+  FolSubst subst = {{0}};
+  if (fol_match(lhs, term, &subst)) {
+    Term sub_rhs = fol_subst_apply(rhs, &subst);
     u8 ok = 1u;
     if (!g_cnf_rw_ori && cnf_has_ordering(s)) {
       // σ(lhs) == term under a successful one-way match.

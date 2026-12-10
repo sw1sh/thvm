@@ -307,6 +307,11 @@ static u32 g_fol_lab_skolem  = 0x20000u;
 #define FOL_LAB_SKOLEM_BASE g_fol_lab_skolem
 
 static u32 g_fol_skolem_next = 0u;
+// Told each variable the Skolemization replaces and the term replacing it,
+// and each binder the rectification renames (the finite model builder
+// reads its witnesses from them).
+static void (*g_fol_sk_note)(u32 var_id, Term sk) = NULL;
+static void (*g_fol_rect_note)(u32 var_id, u32 renamed) = NULL;
 // Set when a Skolem or Tseitin family runs out of labels (the CTR label
 // field is 18 bits): a label past its range would alias an existing
 // symbol, so the clausification must be abandoned, never wrapped.
@@ -736,6 +741,9 @@ static Term fol_rectify(Term f) {
           fol_run_map_fit(id);
           g_vr_task[nt++] = (FolVrTask){ g_fol_run_map[id], id, FOL_VR_RESTORE };
           g_fol_run_map[id] = term_new_fvr(next++);
+          if (g_fol_rect_note != NULL) {
+            g_fol_rect_note(id, next - 1u);
+          }
         }
       }
       g_vr_task[nt++] = (FolVrTask){ x, 0u, FOL_VR_BUILD };
@@ -831,6 +839,9 @@ static Term fol_skolemize_impl(Term f, u8 tight) {
             g_fol_skolem_next++;
             fol_run_map_fit(id);
             g_fol_run_map[id] = term_new_ctr(sk_label, na ? args : NULL, na);
+            if (g_fol_sk_note != NULL) {
+              g_fol_sk_note(id, g_fol_run_map[id]);
+            }
           }
           Term substituted = fol_var_subst_run(inner);
           for (u32 i = 0; i < run; i++) {
@@ -845,6 +856,9 @@ static Term fol_skolemize_impl(Term f, u8 tight) {
         if (sk_term == 0) {
           fol_sk_val(&nv, g);   // not a variable binder, or labels spent
           break;
+        }
+        if (g_fol_sk_note != NULL) {
+          g_fol_sk_note(term_ext(var), sk_term);
         }
         Term substituted = fol_var_subst(body, term_ext(var), sk_term);
         fol_sk_push(&nt, substituted, n_univ, 0u, FOL_SK_EVAL);

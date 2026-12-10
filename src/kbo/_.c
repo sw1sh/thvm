@@ -36,9 +36,12 @@
 //     differing argument.  Touched variable ids are tracked so the
 //     balance table is cleared in O(#touched) rather than memset.
 //
-// Both use fixed-size arrays sized by KBO_MAX_VAR.  No heap
-// allocation, no IC reduction.
+// Both use fixed-size arrays sized by KBO_BAL_VAR, the clausal
+// engine's variable range: a variable past it would escape the
+// variable condition.  No heap allocation, no IC reduction.
 
+#define KBO_BAL_VAR FOL_MAX_VAR
+// The equational engine's balance tables (src/atp/ground_join.c).
 #define KBO_MAX_VAR 64
 
 // Forward-decls so kbo_eq can short-circuit via the structural-hash
@@ -159,7 +162,7 @@ static void kbo_addto(Term t, int sign, const KboConfig *cfg,
   switch (term_tag(t)) {
     case TAG_FVR: {
       u32 id = term_ext(t);
-      if (id < KBO_MAX_VAR) bal[id] += sign;
+      if (id < KBO_BAL_VAR) bal[id] += sign;
       *wb += (long long)sign * (long long)cfg->var_weight;
       return;
     }
@@ -215,11 +218,11 @@ static KboCmp thvm_kbo_naive(Term s, Term t, const KboConfig *cfg) {
 
 static KboCmp kbo_rec(Term s, Term t, const KboConfig *cfg) {
   long long wb = 0;                       // weight(s) - weight(t)
-  int bal[KBO_MAX_VAR] = {0};              // count(s,v) - count(t,v)
+  int bal[KBO_BAL_VAR] = {0};              // count(s,v) - count(t,v)
   if (kbo_diff(s, t, cfg, &wb, bal)) return KBO_EQ;
 
   u8 s_dom = 1, t_dom = 1;                 // s/t dominates: balance never -/+
-  for (u32 i = 0; i < KBO_MAX_VAR; i++) {
+  for (u32 i = 0; i < KBO_BAL_VAR; i++) {
     if (bal[i] < 0) s_dom = 0;
     if (bal[i] > 0) t_dom = 0;
   }
@@ -268,8 +271,8 @@ static KboCmp kbo_rec(Term s, Term t, const KboConfig *cfg) {
 
 typedef struct {
   const KboConfig *cfg;
-  int  bal[KBO_MAX_VAR];
-  u32  touched[KBO_MAX_VAR];
+  int  bal[KBO_BAL_VAR];
+  u32  touched[KBO_BAL_VAR];
   u32  n_touched;
 } KboLin;
 
@@ -299,7 +302,7 @@ static inline u32 kbo_ctr_children(Term t, u64 *base) {
 
 // Bump variable `id`'s balance by `delta`, recording first touch.
 static inline void kbo_bump(KboLin *st, u32 id, int delta) {
-  if (id >= KBO_MAX_VAR) return;
+  if (id >= KBO_BAL_VAR) return;
   int prev = st->bal[id];
   if (prev == 0) st->touched[st->n_touched++] = id;
   st->bal[id] = prev + delta;
@@ -589,7 +592,7 @@ static inline void kbo_memo_merge(KboMemoTask *k, const KboWMemoEnt *ce) {
 
 // Compute (and cache) the weight + variable profile of subtree `t`.
 // Memoizes every CTR node, so a node already seen this epoch is O(1).
-// Variable ids >= KBO_MAX_VAR are out of balance range and are counted only
+// Variable ids >= KBO_BAL_VAR are out of balance range and are counted only
 // toward the weight (matching kbo_bump's id guard).  Iterative over
 // explicit task and walk stacks so an arbitrarily deep term cannot
 // overflow the C stack (the diagnosed SIGSEGV site under WM-FPA).
@@ -763,7 +766,7 @@ static KboWMemoEnt *kbo_subtree_memo(const KboConfig *cfg, Term t) {
             if (term_tag(c) == TAG_FVR) {
               k->w += (long long)cfg->var_weight;
               u32 id = term_ext(c);
-              if (id < KBO_MAX_VAR && !k->ovf) {
+              if (id < KBO_BAL_VAR && !k->ovf) {
                 if (!kbo_vprof_add(k->vid, k->vcnt, &k->vc, id, +1)) {
                   k->ovf = 1u;
                 }
@@ -1216,7 +1219,7 @@ static KboCmp kbo_lin_rek(KboLin *st, Term s, Term t, long long phidiff,
 // touched list) and cleared via that list before every return, so it is
 // all-zero on entry AND exit of each call.  The scope is therefore kept
 // in ONE file-static KboLin zeroed once (calloc-equivalent), instead of a
-// fresh stack KboLin with a KBO_MAX_VAR-int zeroing loop on every call --
+// fresh stack KboLin with a KBO_BAL_VAR-int zeroing loop on every call --
 // KBO is in the saturation hot path (millions of calls), and the per-call
 // 64-int memset dominated the comparator.  Single-threaded saturation, so
 // the shared scope is safe.  Behavior-identical to the per-call version.
