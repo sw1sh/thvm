@@ -4809,7 +4809,9 @@ static int fof_ud_preds(Term f, u32 *seen, u32 mark, u32 **list, u32 *n, u32 *ca
 }
 
 // Per variable id: the mark of the head arguments, and how many binders
-// of the walk in progress bind it.
+// of the walk in progress bind it.  Kept, like the clausifier's tables,
+// in fol_scratch_realloc memory: an in-process reload resets the solve's
+// allocator under tp_fof_load.
 static u32 *g_ud_argv = NULL;
 static u32 *g_ud_bound = NULL;
 static u32  g_ud_vcap = 0u;
@@ -4822,12 +4824,12 @@ static int fof_ud_fit(u32 id) {
   while (ncap <= id) {
     ncap *= 2u;
   }
-  u32 *na = (u32 *)realloc(g_ud_argv, (size_t)ncap * sizeof(u32));
+  u32 *na = (u32 *)fol_scratch_realloc(g_ud_argv, (size_t)ncap * sizeof(u32));
   if (na == NULL) {
     return 0;
   }
   g_ud_argv = na;
-  u32 *nb = (u32 *)realloc(g_ud_bound, (size_t)ncap * sizeof(u32));
+  u32 *nb = (u32 *)fol_scratch_realloc(g_ud_bound, (size_t)ncap * sizeof(u32));
   if (nb == NULL) {
     return 0;
   }
