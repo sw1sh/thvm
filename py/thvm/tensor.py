@@ -458,13 +458,16 @@ class Tensor(OpMixin, metaclass=_TensorMeta):
         """Lazy in-place update (tinygrad tensor.py:236-274): UOP_ASSIGN(self, x) writes x into
         self's buffer when realized, keeping the buffer, so a JIT capture can replay it."""
         x = x if isinstance(x, Tensor) else Tensor(x, dtype=self._dtype)
+        if int(x.term) == int(self.term):
+            return self
+        x = x._broadcast_to(self._shape)
         # A view of a buffer (the kv-cache write `cache[:, :, p:p+n].assign(...)`) stores x through
         # the view, as tinygrad's (tensor.py:250-267): the buffer becomes AFTER(buffer, ASSIGN(view,
         # x)), a pending assign that writes only the view's elements, and every view of it reads past
         # the write.  A view that is not one alias of the buffer (through a bitcast or a detach, a
         # packed dtype) has its base take x where the view reads it, writing the whole buffer.
         if self._view is not None:
-            xv = x._broadcast_to(self._shape).cast(self._dtype)
+            xv = x.cast(self._dtype)
             root = self
             while root._view is not None:
                 root = root._view[0]
@@ -484,7 +487,7 @@ class Tensor(OpMixin, metaclass=_TensorMeta):
         if tag != _TAG_TEN and not _holds_buffer(self.term):
             # A pending value has no buffer to write, so it takes x's value, as tinygrad initializes
             # one that views no live tensor (tensor.py:253-257).
-            self.term = x._broadcast_to(self._shape).term
+            self.term = x.term
             _LAZY_FULLS.pop(id(self), None)
             return self
         # A second assign to a pending one writes its buffer, x reading the first: chains stay flat,
