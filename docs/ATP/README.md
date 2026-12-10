@@ -228,6 +228,20 @@ the superposition lists share the rest. `--ueq-lane=NAME` runs one of those step
 whole wall (a completion lane, `fmb`, or a configuration of `TPTP_UEQ_CLAUSAL`), to time the lanes
 one by one, and `tools/casc/fit_inproc_ueq.py` simulates schedules on such runs.
 
+On other untyped input (FOF, and CNF beyond unit equality) the portfolio runs the finite-model
+finder's first slot, then the EPR branch or the clausal lists in order, each for a fraction of the
+time left: `FOF_SUP_VAMP`, `TPTP_VCASC_LANES`, `TPTP_VCASC2_LANES`, the SInE, unfolding and
+reverse-polarity lanes, `FOF_SUP_VAMP_XTRA` and `sup-av`; then the finite-model finder resumes, the
+UEQ lanes run, and FOF input is clausified again with naming for a last pass. The two `TPTP_VCASC`
+lists hold Vampire 5.0.1 casc strategies as the clausal engine runs them
+([vampire_port.md](vampire_port.md), `tools/casc/vstrat.py`). `tools/casc/fit_inproc.py` fits such a
+list: it reads runs of each candidate lane alone (`THVM_TPTP_LANE`) and a traced run of the
+portfolio (`THVM_TPTP_TRACE`), and counts the problems a phase inserted after a given list decides
+against those it delays past the wall, with the lists after it optionally scaled down to pay for it
+(`--scale`). The runs alone predict a shorter slot only for lanes without lrs (Vampire's limited
+resource strategy), which plan their pruning against their own wall, so a fitted list counts only
+after a paired run of the portfolio with and without it.
+
 The solver runs on its own heap of 2^26 cells. A completion lane
 (`tools/atp_cli/embedded_completion.c`) collects the cells past what the solver built before it as
 FindProof's engine collects its heap: they become two semi-spaces for `thvm_atp_gc_collect`, with

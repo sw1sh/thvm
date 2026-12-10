@@ -1322,6 +1322,49 @@ static void test_clausal_precedence(void) {
   fof_symbol_precedence(clauses, goals, 3, FOF_SP_ARITY, FOF_SPB_GOAL_THEN_UNITS, ranks, LABELS);
   check(ranks[COMMON] > ranks[GOAL] && ranks[GOAL] > ranks[UNIT] && ranks[UNIT] > ranks[RARE],
         "clausal goal then units", "tier first and unit membership breaks ties among goal symbols");
+  // Vampire's other sp values: COMMON occurs 5 times, the others once; the
+  // clause lengths weigh COMMON 9, RARE and GOAL 2, UNIT 1.
+  fof_symbol_precedence(clauses, goals, 3, FOF_SP_UNARY_FIRST, FOF_SPB_NONE, ranks, LABELS);
+  check(ranks[UNIT] > ranks[RARE] && ranks[RARE] > ranks[GOAL] && ranks[GOAL] > ranks[COMMON],
+        "clausal unary first", "unary greatest, then arity, then rare");
+  fof_symbol_precedence(clauses, goals, 3, FOF_SP_UNARY_FREQUENCY, FOF_SPB_NONE, ranks, LABELS);
+  check(ranks[UNIT] > ranks[GOAL] && ranks[UNIT] > ranks[RARE] && ranks[RARE] > ranks[COMMON],
+        "clausal unary frequency", "unary greatest, then rare");
+  fof_symbol_precedence(clauses, goals, 3, FOF_SP_CONST_MAX, FOF_SPB_NONE, ranks, LABELS);
+  check(ranks[GOAL] > ranks[RARE] && ranks[COMMON] > ranks[RARE] && ranks[RARE] > ranks[UNIT],
+        "clausal const max", "constants greatest, then arity");
+  fof_symbol_precedence(clauses, goals, 3, FOF_SP_CONST_MIN, FOF_SPB_NONE, ranks, LABELS);
+  check(ranks[UNIT] > ranks[RARE] && ranks[RARE] > ranks[GOAL] && ranks[RARE] > ranks[COMMON],
+        "clausal const min", "constants least, then reverse arity");
+  fof_symbol_precedence(clauses, goals, 3, FOF_SP_CONST_FREQUENCY, FOF_SPB_NONE, ranks, LABELS);
+  check(ranks[RARE] > ranks[GOAL] && ranks[UNIT] > ranks[GOAL] && ranks[GOAL] > ranks[COMMON],
+        "clausal const frequency", "constants least, then rare");
+  fof_symbol_precedence(clauses, goals, 3, FOF_SP_FREQUENCY, FOF_SPB_NONE, ranks, LABELS);
+  check(ranks[GOAL] > ranks[UNIT], "clausal frequency tie", "equal counts keep label order");
+  fof_symbol_precedence(clauses, goals, 3, FOF_SP_WEIGHTED_FREQUENCY, FOF_SPB_NONE, ranks, LABELS);
+  check(ranks[UNIT] > ranks[GOAL] && ranks[GOAL] > ranks[COMMON],
+        "clausal weighted frequency", "occurrences weighed by clause length");
+  fof_symbol_precedence(clauses, goals, 3, FOF_SP_REVERSE_WEIGHTED_FREQUENCY, FOF_SPB_NONE, ranks,
+                        LABELS);
+  check(ranks[COMMON] > ranks[GOAL] && ranks[GOAL] > ranks[UNIT],
+        "clausal reverse weighted frequency", "heavy occurrences greater");
+  // Vampire's other kws values over the frequency precedence.
+  u32 weights[LABELS];
+  fof_symbol_precedence(clauses, goals, 3, FOF_SP_FREQUENCY, FOF_SPB_NONE, ranks, LABELS);
+  memset(weights, 0, sizeof weights);
+  fof_kbo_weights(clauses, 3, FOF_KWS_INV_PRECEDENCE, ranks, weights, LABELS);
+  check(weights[COMMON] == 4u && weights[GOAL] == 1u && weights[RARE] > weights[GOAL],
+        "kws inverse precedence", "the greatest symbol weighs 1");
+  memset(weights, 0, sizeof weights);
+  fof_kbo_weights(clauses, 3, FOF_KWS_FREQUENCY, ranks, weights, LABELS);
+  check(weights[COMMON] == 5u && weights[RARE] == 1u, "kws frequency", "weight is the count");
+  memset(weights, 0, sizeof weights);
+  fof_kbo_weights(clauses, 3, FOF_KWS_INV_FREQUENCY, ranks, weights, LABELS);
+  check(weights[COMMON] == 1u && weights[RARE] == 5u, "kws inverse frequency", "rare symbols heavy");
+  memset(weights, 0, sizeof weights);
+  fof_kbo_weights(clauses, 3, FOF_KWS_INV_ARITY_SQUARED, ranks, weights, LABELS);
+  check(weights[RARE] == 1u && weights[UNIT] == 4u && weights[COMMON] == 5u,
+        "kws inverse arity squared", "max arity squared less arity squared, plus one");
   fol_clause_free(background);
   fol_clause_free(fact);
   fol_clause_free(target);

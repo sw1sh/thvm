@@ -133,6 +133,42 @@ the winning strategy verbatim.  Three patterns dominate:
    | `ss=axioms` | SInE selects among axioms only | thvm's SInE always filters axioms only |
    | `sgt=8` | `sine_generality_threshold` | `"SineGenerality" -> 8` (the default) |
 
+## Decoding casc strategy strings: `tools/casc/vstrat.py`
+
+`vampire --mode casc` prints each attempt's strategy before it runs it
+(`% lrs+1010_1_sos=on:sac=on:sd=2:ss=axioms_49 on PROBLEM for
+(49ds/...)`); the last such line before the SZS status names the winner.
+`tools/casc/vstrat.py` decodes one into its fields: the saturation
+algorithm (`dis`, `lrs`, `ott`, `fmb`, `z3`), the selection with its sign
+(negative reverses the polarity of non-equality literals), the age:weight
+ratio (a single `N` is `1:N`, as `vampire --encode` shows), the options as
+`short=value` pairs and the time limit in deciseconds. Option names and
+defaults come from `tools/casc/vampire_options.tsv`, written by
+`vstrat.py options` from `vampire --show_options on
+--show_experimental_options on`.
+
+`vstrat.py decode STRATEGY` prints each option with its long name and how
+it maps onto the clausal engine (`ok`, `approx`, `same`, `noop`,
+`random`, `unsup`); `vstrat.py spec STRATEGY` prints the
+`THVM_TPTP_LANE='cfg:...'` spec that runs the mapped configuration in
+process ([env_knobs.md](env_knobs.md)), and `vstrat.py cinit NAME
+STRATEGY` a `FofPpCfg` initializer. The mapping starts from Vampire's
+defaults where they differ from the engine's: `bd=off`, `bs=off`,
+`drc=encompass`, `sp=frequency`, a derivation-depth age, and `updr` with
+`fde=all` (the engine's `unfold_defs`).
+
+`vstrat.py table WINNERS.tsv` counts, for each option value the engine
+lacks or only approximates, the problems whose winning strategy sets it,
+by category, with the workstream that owns the technique.
+`tools/casc/vampire_winners_gap15.tsv` holds the winners on the 1,000
+problems Vampire 5.0.1 solves at 15 s and the in-process portfolio does
+not (casc mode, `--intent sat` for satisfiable ones; 960 solved in that
+run), and `tools/casc/vampire_unsupported.tsv` the table over them.
+`vstrat.py cfgc NAME SPEC [THVM_FOL_*=V...]` turns a spec, with the
+engine settings a lane carries as fields, into an initializer: the
+in-process portfolio's `TPTP_VCASC_LANES` were written that way from the
+specs whose runs `tools/casc/fit_inproc.py` picked ([README.md](README.md)).
+
 ## Proof steps: Vampire SZS to thvm ProofObject
 
 `TVampireProof` and the `"VampireProcess"` method lift Vampire's SZS
