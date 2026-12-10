@@ -95,6 +95,31 @@ int main(void) {
   CHECK(add_buf[2] == 20.0f);   // 2 * 10
   CHECK(add_buf[3] == 22.0f);   // 2 * 11
 
+  // An alias TEN as a kernel input: rangeify composes its view into the
+  // address (the center's offset 5 and strides [4, 1]; the flip's offset 15
+  // and strides [-4, -1]), and the backend reads the raw buffer.
+  u32  center = (u32)term_val(materialize_uop_in_env(uop_shrink(src, 2, be), 0));
+  u32  flip   = (u32)term_val(materialize_uop_in_env(uop_flip(src, 3), 0));
+  struct { char const *name; u32 tid; f32 want[4]; } alias_reads[2] = {
+    { "view-shrink/alias-as-kernel-input", center, { 12.0f, 14.0f, 20.0f, 22.0f } },
+    { "view-shrink/flip-alias-as-kernel-input", flip, { 32.0f, 30.0f, 28.0f, 26.0f } },
+  };
+  for (u32 r = 0; r < 2; r++) {
+    TEST_BEGIN(alias_reads[r].name);
+    CHECK_EQ(TENS[alias_reads[r].tid].buf_id, TENS[src_tid].buf_id);
+    Term at = term_new(0, TAG_TEN, DT_FP32, alias_reads[r].tid);
+    Term ar = term_resolve(thvm_realize(uop_binary(UOP_ADD, at, at)));
+    CHECK_EQ(term_tag(ar), TAG_TEN);
+    if (term_tag(ar) != TAG_TEN) {
+      continue;
+    }
+    f32 got[4] = {0};
+    TENS[term_val(ar)].backend->buf_read(TENS[term_val(ar)].buf_id, got, sizeof got);
+    for (u32 i = 0; i < 4; i++) {
+      CHECK(got[i] == alias_reads[r].want[i]);
+    }
+  }
+
   thvm_free();
   TEST_REPORT();
 }

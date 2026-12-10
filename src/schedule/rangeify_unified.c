@@ -1733,20 +1733,21 @@ static Term ru_build_input_addr_for(RuRangeMap const *rm, u64 loc) {
   return ru_build_addr_from_ranges(rm->in_rngs, rm->in_ndim);
 }
 
-// A TAG_TEN with prior views (td->nviews > 0) is read at a row-major flat index
-// of its public view; composing prior_views[nviews-1] .. [0] into that address
-// (coord[d] = (flat / suffix[d]) % dims[d], times strides[d], plus the offset)
-// reads the raw buffer directly.  1 if that applies: a contiguous offset-0
-// public view, non-negative strides and offsets, no packed dtype.  Otherwise
-// the backend gathers the view at dispatch.
+// A TAG_TEN is read at a row-major flat index of its public view; composing
+// that view when it is not row-major from 0 (an alias of a slice or a flip),
+// then prior_views[nviews-1] .. [0], into the address (coord[d] = (flat /
+// suffix[d]) % dims[d], times strides[d], plus the offset) reads the raw buffer
+// directly, as tendesc_strided_index does.  1 if that applies: some view to
+// compose, prior views with non-negative strides and offsets, no packed dtype.
+// Otherwise the backend gathers the view at dispatch.
 static int ru_chain_foldable(u32 tid) {
   if (tid == 0 || tid >= TENS_NEXT) return 0;
   TenDesc const *td = &TENS[tid];
-  if (td->nviews == 0 || td->prior_views == NULL) return 0;
   if (dtype_is_packed(td->dtype)) return 0;
-  // The flat address indexes prior_views[nviews-1] only from a contiguous,
-  // offset-0 public view.
-  if (!td->view.contiguous || td->view.offset != 0) return 0;
+  if (td->nviews == 0) {
+    return !td->view.contiguous || td->view.offset != 0;
+  }
+  if (td->prior_views == NULL) return 0;
   for (u8 k = 0; k < td->nviews; k++) {
     View const *pv = &td->prior_views[k];
     if (pv->shape.ndim < 1 || pv->shape.ndim > MAX_DIM) return 0;
@@ -1804,15 +1805,19 @@ static int ru_view_composes_as_identity(View const *pv) {
   return 1;
 }
 
-// Compose the tid's prior views into `addr0`, skipping the identity ones, and
-// flag the tid in RU_TID_CHAIN_COMPOSED; addr0 is returned unchanged when the
-// chain does not fold (ru_chain_foldable).  TENS[tid] is shared, so the views
-// are never merged in place.
+// Compose the tid's views into `addr0`, the public view unless it is row-major
+// from 0, then the prior views but the identity ones, and flag the tid in
+// RU_TID_CHAIN_COMPOSED; addr0 is returned unchanged when they do not fold
+// (ru_chain_foldable).  TENS[tid] is shared, so the views are never merged in
+// place.
 static Term ru_compose_view_chain(Term addr0, u32 tid) {
   if (addr0 == 0) return addr0;
   if (!ru_chain_foldable(tid)) return addr0;
   TenDesc const *td = &TENS[tid];
   Term cur = addr0;
+  if (!td->view.contiguous || td->view.offset != 0) {
+    cur = ru_compose_one_view(cur, &td->view);
+  }
   for (i32 k = (i32)td->nviews - 1; k >= 0; k--) {
     if (ru_view_composes_as_identity(&td->prior_views[k])) continue;
     cur = ru_compose_one_view(cur, &td->prior_views[k]);
@@ -2150,10 +2155,10 @@ static Term ru_rewrite_child(Term old_child, Term in_addr,
   } else if (ctag == TAG_TEN || ctag == TAG_VAR) {
     // A TAG_VAR is a symbolic input slot like a TAG_TEN: visit() binds it via
     // input_slot_dedup_var, and materialize.c's unified_rewrite_buffer_for_var
-    // swaps in its UOP_BUFFER.  A TAG_TEN that already carries prior views (a
-    // chained intermediate reused across realizes) composes them into the
-    // address here; chains visit()'s view_resolve mints later are flagged by
-    // materialize.c's unified_fold_chain_scan.
+    // swaps in its UOP_BUFFER.  A TAG_TEN that already carries a view (an
+    // alias of a slice, a chained intermediate reused across realizes)
+    // composes it into the address here; chains visit()'s view_resolve mints
+    // later are flagged by materialize.c's unified_fold_chain_scan.
     Term addr = in_addr;
     if (ctag == TAG_TEN) {
       u32 tid = (u32)term_val(resolved);
