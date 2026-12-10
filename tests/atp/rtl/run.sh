@@ -2,10 +2,10 @@
 # run.sh [WORKDIR]: prove tiny-gpu's instruction periods from its RTL with SymbiYosys (docs/research/rtl.md).
 #
 # Fetches tiny-gpu at the pinned commit into WORKDIR (default external/tiny-gpu; tiny-gpu ships without a license,
-# so the repo keeps only the harness), converts its SystemVerilog with sv2v, runs every task of core_latency.sby, then
-# the mutants below, each a period off by one cycle, which must be refuted. Needs yosys, sby, yices and ABC (the OSS
-# CAD Suite) and sv2v on PATH. Prints one line per task and per mutant; exits 1 unless every task passes and every
-# mutant fails.
+# so the repo keeps only the harness), converts its SystemVerilog with sv2v, runs every task of core_latency.sby and
+# gpu_latency.sby, then the mutants below, each a period off by one cycle, which must be refuted. Needs yosys, sby,
+# yices, ABC and the slang plugin (the OSS CAD Suite) and sv2v on PATH. Prints one line per task and per mutant;
+# exits 1 unless every task passes and every mutant fails.
 set -u
 HERE=$(cd "$(dirname "$0")" && pwd)
 W=${1:-$HERE/../../../external/tiny-gpu}
@@ -15,11 +15,11 @@ if [ ! -f src/core.sv ]; then
   curl -fsSL "https://codeload.github.com/adam-maj/tiny-gpu/tar.gz/$PIN" | tar -xzf - --strip-components=1 || exit 1
 fi
 mkdir -p formal && sv2v -w formal/tinygpu.v src/*.sv || exit 1
-cp "$HERE"/core_latency.sv "$HERE"/core_latency.sby formal/
+cp "$HERE"/core_latency.sv "$HERE"/core_latency.sby "$HERE"/gpu_latency.sv "$HERE"/gpu_latency.sby formal/
 cd formal || exit 1
 
 ok=1
-for job in core_latency; do
+for job in core_latency gpu_latency; do
   sby -f $job.sby > $job.log 2>&1 || ok=0
   grep -E 'DONE \(' $job.log | sed -E 's/^SBY [0-9:]+ //'
 done
@@ -43,4 +43,6 @@ mutant() {
 mutant core_latency.sv t2_w3 's/: fwait \+ 8;/: fwait + 9;/'
 mutant core_latency.sv t2_w3 's/fwait \+ dmax\[T\] \+ 10/fwait + dmax[T] + 9/'
 mutant core_latency.sv t2_w3 's/since >= fwait \+ 7/since >= fwait + 6/'
+mutant gpu_latency.sv k2_bmc 's/fwait == F \+ 2/fwait == F + 1/'
+mutant gpu_latency.sv k2_bmc 's/\(rounds - 1\) \* \(D \+ 6\)/(rounds - 1) * (D + 5)/'
 [ $ok = 1 ]

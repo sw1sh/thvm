@@ -109,7 +109,8 @@ tutorials are the paclet's pages under `wl/THVMLink/docs/Tutorials/`.
   UOp node and against C's integer rules, and the int32 overflow it found.
 - [research/rtl.md](research/rtl.md): tiny-gpu's instruction periods
   proved from its Verilog by unbounded model checking, for every program
-  and memory timing.
+  and memory timing, on one core and on the two-core chip with the delays
+  its memory controllers and contention add.
 - [research/typetheory/TensorKernels.md](research/typetheory/TensorKernels.md):
   a tutorial in the TypeTheory paclet's page format, proving an index rule,
   a certificate step, a cost bound, the roofline bound and BEAM pruning

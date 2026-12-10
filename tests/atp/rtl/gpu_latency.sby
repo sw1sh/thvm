@@ -1,0 +1,30 @@
+[tasks]
+k2_t2_c1
+k2_bmc
+cover_k2
+
+[options]
+k2_t2_c1: mode prove
+k2_bmc: mode bmc
+k2_bmc: depth 32
+cover_k2: mode cover
+cover_k2: depth 50
+
+[engines]
+k2_t2_c1: aiger rIC3
+k2_bmc: smtbmc yices
+cover_k2: smtbmc yices
+
+[script]
+plugin -i slang
+read_slang -G K=2 -G T=2 -G C=1 -G F=0 -G D=0 -G FH=6 -G DH=22 --top gpu_latency tinygpu.v gpu_latency.sv
+prep -top gpu_latency
+flatten
+memory_map -formal
+techmap
+opt -fast
+setundef -anyseq
+
+[files]
+tinygpu.v
+gpu_latency.sv

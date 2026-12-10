@@ -12,6 +12,9 @@ SystemVerilog:
 - `tests/atp/rtl/core_latency.sv` states one compute core's instruction
   periods for every program and every memory timing, and
   `core_latency.sby` proves them with SymbiYosys.
+- `tests/atp/rtl/gpu_latency.sv` states them for the whole chip (two
+  cores, the dispatcher and the two memory controllers), with the delay
+  the controllers add and the most that contention between the cores adds.
 - `tests/atp/rtl/run.sh` fetches the pinned commit, converts it to Verilog
   with sv2v, runs every proof and checks that wrong periods are refuted.
 
@@ -65,6 +68,54 @@ A cover task reaches each case: a memory instruction whose fetch and lane
 both waited W cycles, one with no waits at full thread count, a non-memory
 instruction, and RET with done.
 
+## The whole chip
+
+`gpu_latency.sv` places the cores in tiny-gpu's top level, `gpu.sv`: K
+cores of T threads, the dispatcher that hands each core its blocks, the
+device control register that holds the thread count, and the two memory
+controllers that share program memory's one channel and data memory's C
+channels among the cores. The host writes the thread count, then raises
+start and holds it; the program words and the data stay free. Program
+memory answers a request after F waiting cycles and data memory after D.
+The monitor watches each core's own ports, so f and d include whatever the
+controllers and the other cores add. With n the core's thread count for
+its block and R = ceil(n / C) the rounds its lanes take on C channels, for
+every program:
+
+- the periods are f + 8 and, for LDR and STR, f + d + 10, as for the core
+  alone;
+- f >= F + 2, and for LDR and STR d >= D + 4 + (R - 1)(D + 6): the program
+  memory controller adds two cycles to a fetch, the core's register stage
+  and the data controller four to a lane, and lanes past the first C wait
+  for a channel in rounds of D + 6;
+- when the kernel is one block, only core 0 runs and both bounds are
+  equalities, so the periods are exactly F + 10 and
+  F + D + 16 + (R - 1)(D + 6);
+- f <= FH and d <= DH: the most that contention between the cores adds.
+
+| Task | Cores K | Threads T | Channels C | F | D | FH | DH | Engine | Time |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| `k2_t2_c1` | 2 | 2 | 1 | 0 | 0 | 6 | 22 | rIC3 | 238 s |
+| `k2_bmc` | 2 | 2 | 1 | 0 | 0 | 6 | 22 | yices, depth 32 | 263 s |
+
+The bounds are tight: the cover task `cover_k2` reaches a fetch that
+waited 6 cycles and a load that waited 22, both on core 1, which the
+controllers serve after core 0, at steps 19 and 43 of a run (80 s). On an
+idle chip a fetch waits 2 cycles and a load of two lanes on one channel
+10, so a non-memory instruction takes 10 cycles and a memory instruction
+22; with the second core contending, a fetch waits up to 4 cycles more and
+a load up to 12 more, and a memory instruction takes up to 38.
+
+ABC's PDR, which proves the core in seconds, did not finish the chip
+within an hour. rIC3, an IC3 model checker in the OSS CAD Suite, proves
+it: in 53 minutes with the contention bounds loose at 200 cycles, and in 4
+minutes with the tight ones. super_prove, ABC's portfolio, proves the
+tight statement independently in under 10 minutes. `k2_bmc` checks the same
+assertions on every run of up to 32 cycles, which is enough to refute the
+mutants below quickly. K is at least 2: with one core, the program memory
+controller's index of its consumer has width `$clog2(1)` = 0, which sv2v
+turns into part-selects that slang rejects.
+
 ## What a failed proof looks like
 
 Each period changed by one cycle is refuted with a counterexample trace:
@@ -74,23 +125,29 @@ Each period changed by one cycle is refuted with a counterexample trace:
 | non-memory period f + 9 | the period assertion, frame 11 |
 | memory period f + d + 9 | the period assertion, frame 13 |
 | RET's done at f + 6 | the done assertion, frame 9 |
+| chip: one block's fetch wait F + 1 | the one-block fetch assertion, frame 15 |
+| chip: lane rounds of D + 5 | the one-block load assertion, frame 27 |
 
 `run.sh` runs these mutants after the proofs and fails if one survives.
 
 ## What is trusted
 
 - **sv2v**, which converts tiny-gpu's SystemVerilog to the Verilog the
-  tools read, and **yosys**, which elaborates it.
+  tools read, and **yosys** and its **slang** frontend, which elaborate
+  it.
   The proofs are about the converted text. tiny-gpu's own simulation tests
   run on the same conversion (its Makefile uses sv2v and Icarus).
-- **The engines**: ABC's PDR for the proofs, yices through yosys-smtbmc
-  for covers and for replaying counterexamples. No proof certificate is
+- **The engines**: ABC's PDR for the core and rIC3 for the chip, yices
+  through yosys-smtbmc for covers, bounded checks and replaying
+  counterexamples. No proof certificate is
   produced or checked; a refuted mutant is evidence that the assertions
   bite, not proof that the engine is sound.
 - **The harness**: the monitors that count cycles and waits, and the
-  assumptions: the thread count and block id fixed for the block, every
-  memory request answered within W cycles. A wrong assumption makes the
-  theorem about a different chip.
+  assumptions: for the core, the thread count and block id fixed for the
+  block and every memory request answered within W cycles; for the chip,
+  the thread count written before start, start held, and memories that
+  answer after F and D cycles. A wrong assumption makes the theorem about
+  a different chip.
 
 ## Limits
 
@@ -98,11 +155,11 @@ Each period changed by one cycle is refuted with a counterexample trace:
   set by the scheduler's states, not by any arithmetic pipeline; the
   method carries over to a real core (Vortex is the next candidate), the
   numbers do not.
-- One core. The whole chip adds the dispatcher and two memory controllers
-  shared by the cores, whose arbitration lengthens f and d; bounding that
-  is the next step.
-- The parameters are fixed per task (T, W); a statement for all T needs a
-  parameterized proof or induction on the design's structure.
+- The parameters are fixed per task (T, W, K, C, F, D). The chip is proved
+  for two cores of two threads on one data channel with memories that
+  answer at once; larger configurations take the model checker longer than
+  an hour, and a statement for all of them needs a parameterized proof or
+  induction on the design's structure.
 - Liveness is stated as a bound (the next request within W + 8 or
   2W + 10 cycles) under bounded memory response. tiny-gpu's own memory is
   outside the chip; its response time is an assumption.
@@ -114,12 +171,13 @@ Each period changed by one cycle is refuted with a counterexample trace:
 
 ## Reproducing
 
-With the OSS CAD Suite (yosys, sby, yices, ABC) and sv2v on `PATH`:
+With the OSS CAD Suite (yosys, sby, yices, ABC, rIC3 and the slang
+plugin) and sv2v on `PATH`:
 
 ```bash
 tests/atp/rtl/run.sh
 ```
 
 It prints each task's verdict and each mutant's, and exits 1 unless every
-proof passes and every mutant is refuted. It takes a few minutes on one
-core per task.
+proof passes and every mutant is refuted. It takes about 10 minutes on a
+machine of 16 cores, which runs each file's tasks side by side.

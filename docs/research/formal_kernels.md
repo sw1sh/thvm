@@ -239,8 +239,11 @@ TypeTheory paclet's page format, proving the theorems from scratch.
    every program and memory timing, is proved from the RTL by unbounded
    model checking (f + 8 cycles, f + d + 10 for loads and stores, f and d
    the memory waits), so a block's time is a count of instructions times
-   proved unit costs. The whole chip (memory controllers shared by the
-   cores), Vortex, and proofs for all thread counts are next.
+   proved unit costs. The whole chip, two cores sharing the memory
+   controllers, is proved too: the controllers add 2 cycles to a fetch and
+   4 to a lane, and contention at most 4 and 12 more, bounds the model
+   checker also reaches. Vortex, larger configurations and proofs for all
+   thread counts are next.
 
 What to stop doing: building instruction-set formalizations from scratch
 (PTX in Lean and AMD's pseudocode exist), and keeping separate IRs for the
