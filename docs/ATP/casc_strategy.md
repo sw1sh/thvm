@@ -139,6 +139,18 @@ inapplicable:
   step per replaced input and an `equality_proxy_axiom` step per axiom;
   CheckProof confirms a replacement by mapping `sQ` back to `=`
   (`pc_ep_replacement_matches`, `tools/proof_check.c`).
+- **Pure predicate cascade** (`fof_updr`, `tools/atp_cli/fof_split.c`):
+  every clausal lane drops, from the clauses it keeps, each clause with a
+  predicate that occurs there with one polarity only, until no such
+  predicate is left (Vampire's default `updr`,
+  `Shell/PredicateDefinition.cpp`, here over clauses). Each dropped clause
+  holds a literal of a predicate that was pure when it went, so the rest is
+  satisfiable exactly when the whole set is, and a saturation of the rest
+  still answers. The finite model builder reads the cascade over the whole
+  clause set (`g_fof_updr`) and fixes each removed predicate to the
+  constant of its polarity (`fof_updr_constants`, called from
+  `fmb_scan_pure` in `tools/atp_cli/fmb.c`), then checks the model as for
+  any other pure predicate.
 - **Wide-functor currying** (`tp_curry_wide`, `--curry`): an n-ary
   functor with arity > 8 (e.g. TOP052's `tuple/16`) is decomposed into nested
   binary `ap2` applications so the arity-8 flatterm reader can load it. Sound

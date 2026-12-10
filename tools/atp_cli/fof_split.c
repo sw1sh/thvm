@@ -2616,6 +2616,152 @@ static void fof_ep_end(u32 ts_mark) {
   g_ep_lab = 0u;
 }
 
+// --- pure predicates (Vampire updr, clause level) --------------------------
+// A predicate that occurs with one polarity only among the live clauses is
+// pure: its clauses go, and that can leave more predicates pure.  The
+// clauses left mention no removed predicate, and each removed clause has a
+// literal of a predicate pure when it went, so a model of the rest that
+// gives every removed predicate the constant value of its polarity models
+// all clauses: the rest is satisfiable exactly when they are, and a
+// saturation of it still answers.  Equality, the truth constants and the
+// arithmetic predicates stay.
+typedef struct {
+  u8  *drop;    // per clause: removed by the cascade
+  u8  *val;     // per label: 1 (true) or 2 (false) for a removed predicate
+  u32  nlab;
+  u32  ndrop;
+} FofUpdr;
+
+static void fof_updr_free(FofUpdr *u) {
+  free(u->drop);
+  free(u->val);
+  *u = (FofUpdr){0};
+}
+
+static u8 fof_updr_protected(u32 lab) {
+  return lab < PC_LAB_BASE || fol_label_is_eq(lab) || fol_arith_symbol(lab);
+}
+
+// The cascade over the clauses without skip[c]; the number removed.
+static u32 fof_updr(FolClause **cls, int ncl, const u8 *skip, FofUpdr *u) {
+  *u = (FofUpdr){0};
+  u32 nlab = 0u;
+  u64 nocc = 0u;
+  for (int c = 0; c < ncl; c++) {
+    if (skip != NULL && skip[c]) {
+      continue;
+    }
+    for (u32 j = 0; j < cls[c]->n_lits; j++) {
+      Term a = cls[c]->lits[j].atom;
+      if (term_tag(a) == TAG_CTR && !fof_updr_protected(term_ext(a))) {
+        nlab = term_ext(a) >= nlab ? term_ext(a) + 1u : nlab;
+        nocc++;
+      }
+    }
+  }
+  if (nocc == 0u || nlab > (1u << 22) || nocc >= 0xFFFFFFFFull) {
+    return 0u;
+  }
+  u32 *cnt = (u32 *)calloc(2u * (size_t)nlab, sizeof(u32));
+  u32 *start = (u32 *)calloc((size_t)nlab + 1u, sizeof(u32));
+  u32 *fill = (u32 *)malloc(((size_t)nlab + 1u) * sizeof(u32));
+  u32 *occ = (u32 *)malloc((size_t)nocc * sizeof(u32));
+  u32 *queue = (u32 *)malloc((size_t)nlab * sizeof(u32));
+  u8 *drop = (u8 *)calloc((size_t)ncl + 1u, 1u);
+  u8 *val = (u8 *)calloc((size_t)nlab, 1u);
+  u32 ndrop = 0u;
+  if (cnt == NULL || start == NULL || fill == NULL || occ == NULL || queue == NULL ||
+      drop == NULL || val == NULL) {
+    goto done;
+  }
+  for (int c = 0; c < ncl; c++) {
+    if (skip != NULL && skip[c]) {
+      continue;
+    }
+    for (u32 j = 0; j < cls[c]->n_lits; j++) {
+      Term a = cls[c]->lits[j].atom;
+      if (term_tag(a) == TAG_CTR && !fof_updr_protected(term_ext(a))) {
+        cnt[2u * term_ext(a) + (cls[c]->lits[j].sign ? 1u : 0u)]++;
+        start[term_ext(a) + 1u]++;
+      }
+    }
+  }
+  for (u32 l = 0; l < nlab; l++) {
+    start[l + 1u] += start[l];
+  }
+  memcpy(fill, start, ((size_t)nlab + 1u) * sizeof(u32));
+  for (int c = 0; c < ncl; c++) {
+    if (skip != NULL && skip[c]) {
+      continue;
+    }
+    for (u32 j = 0; j < cls[c]->n_lits; j++) {
+      Term a = cls[c]->lits[j].atom;
+      if (term_tag(a) == TAG_CTR && !fof_updr_protected(term_ext(a))) {
+        occ[fill[term_ext(a)]++] = (u32)c;
+      }
+    }
+  }
+  u32 nq = 0u;
+  for (u32 l = 0; l < nlab; l++) {
+    if ((cnt[2u * l] == 0u) != (cnt[2u * l + 1u] == 0u)) {
+      val[l] = cnt[2u * l] != 0u ? 1u : 2u;
+      queue[nq++] = l;
+    }
+  }
+  while (nq > 0u) {
+    u32 l = queue[--nq];
+    for (u32 k = start[l]; k < start[l + 1u]; k++) {
+      u32 c = occ[k];
+      if (drop[c]) {
+        continue;
+      }
+      drop[c] = 1u;
+      ndrop++;
+      for (u32 j = 0; j < cls[c]->n_lits; j++) {
+        Term a = cls[c]->lits[j].atom;
+        if (term_tag(a) != TAG_CTR || fof_updr_protected(term_ext(a))) {
+          continue;
+        }
+        u32 m = term_ext(a);
+        cnt[2u * m + (cls[c]->lits[j].sign ? 1u : 0u)]--;
+        if (val[m] == 0u && (cnt[2u * m] == 0u) != (cnt[2u * m + 1u] == 0u)) {
+          val[m] = cnt[2u * m] != 0u ? 1u : 2u;
+          queue[nq++] = m;
+        }
+      }
+    }
+  }
+done:
+  free(cnt);
+  free(start);
+  free(fill);
+  free(occ);
+  free(queue);
+  if (ndrop == 0u) {
+    free(drop);
+    free(val);
+    return 0u;
+  }
+  *u = (FofUpdr){drop, val, nlab, ndrop};
+  return ndrop;
+}
+
+// The removed predicates of the whole clause set (tp_fof_load), for the
+// finite model builder: it reads each as the constant of its polarity
+// (fof_updr_constants).
+static FofUpdr g_fof_updr = {0};
+
+// Mark in mask (per symbol index, fmb_scan_pure's encoding: 1 true, 2
+// false) the predicates of skind 1 the cascade removed.
+static void fof_updr_constants(u8 *mask, int n, const u8 *skind) {
+  for (int i = 0; i < n && g_fof_updr.val != NULL; i++) {
+    u32 lab = pc_lab_of(i);
+    if (skind[i] == 1u && lab < g_fof_updr.nlab && g_fof_updr.val[lab] != 0u) {
+      mask[i] = g_fof_updr.val[lab];
+    }
+  }
+}
+
 // What Vampire's preprocessing (vampire_pp.c) made of the input clauses:
 // per clause the input clause it is (-1 when it was rewritten or
 // introduced) and Vampire's clause number, and how many SInE left out.
@@ -2904,6 +3050,20 @@ static int fof_clausal_prepass_body(FolClause **cls, const u8 *ccnj, int ncl,
   if (vm != NULL && vm->dropped > 0u) {
     whole = 0u;
   }
+  FofUpdr updr = {0};
+  {
+    u8 *out = NULL;
+    if (sine_keep != NULL || skip_cl != NULL) {
+      out = (u8 *)calloc((size_t)ncl + 1u, 1u);
+      for (int i = 0; out != NULL && i < ncl; i++) {
+        out[i] = (u8)((sine_keep != NULL && !sine_keep[i]) || (skip_cl != NULL && skip_cl[i]));
+      }
+    }
+    if (out != NULL || (sine_keep == NULL && skip_cl == NULL)) {
+      fof_updr(cls, ncl, out, &updr);
+    }
+    free(out);
+  }
   for (int i = 0; i < ncl; i++) {
     if (poll_input && cli_fe_late()) {
       s->status = ATP_ABORTED;
@@ -2912,6 +3072,9 @@ static int fof_clausal_prepass_body(FolClause **cls, const u8 *ccnj, int ncl,
     if ((sine_keep != NULL && !sine_keep[i]) ||
         (skip_cl != NULL && skip_cl[i])) {   // outside the cone / unused def
       whole = 0u;
+      continue;
+    }
+    if (updr.drop != NULL && updr.drop[i]) {
       continue;
     }
     // A truth constant keeps a saturation from claiming a model: a clause
@@ -2926,6 +3089,7 @@ static int fof_clausal_prepass_body(FolClause **cls, const u8 *ccnj, int ncl,
     FolClause *c = fol_clause_new(cls[i]->n_lits);
     if (c == NULL) {
       free(skip_cl);
+      fof_updr_free(&updr);
       fof_ep_end(ts_mark);
       thvm_kbo_set_persist(0u);   // restore the safe per-call default
       thvm_lpo_set_persist(0u);
@@ -2993,6 +3157,7 @@ static int fof_clausal_prepass_body(FolClause **cls, const u8 *ccnj, int ncl,
     }
   }
   free(skip_cl);
+  fof_updr_free(&updr);
   if (s->status == ATP_RUNNING && n_tgt_added > 0u && HEAP_NEXT < heap_lim) {
     cnf_fold_tgt_defs(s, tgt_cids, n_tgt_added);
   }
@@ -5838,6 +6003,11 @@ static void tp_fof_load(TpProblem *tp, const char *text) {
   int n_erd = fof_erd_inputs(cls, ncl, erd_pre);
   if (n_erd > 0 && (g_cli_verbose || getenv("THVM_TPTP_TRACE") != NULL)) {
     fprintf(stderr, "TPTP: equality resolution with deletion on %d clause(s)\n", n_erd);
+  }
+  fof_updr_free(&g_fof_updr);
+  if (fof_updr(cls, ncl, NULL, &g_fof_updr) > 0u &&
+      (g_cli_verbose || getenv("THVM_TPTP_TRACE") != NULL)) {
+    fprintf(stderr, "TPTP: pure predicates remove %u clause(s)\n", g_fof_updr.ndrop);
   }
   {
     u8 *skind = (u8 *)calloc((size_t)pc_nsyms + 1u, 1u);

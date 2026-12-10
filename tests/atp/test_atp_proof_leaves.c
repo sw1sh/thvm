@@ -19,7 +19,8 @@
 // SInE over included formulas only keeps a no-include problem whole.  And
 // an input clause X != c | p(X) enters as p(c).  And SInE goal guessing
 // seeds a formula with a symbol no other formula uses.  And the equality
-// proxy proves with a checked proof and claims no model.  Each run is a FindProof
+// proxy proves with a checked proof and claims no model.  And a saturation
+// after the pure predicate cascade claims a model.  Each run is a FindProof
 // run in a forked child, on tests/atp/data/fof/ and tests/atp/data/ueq/.
 //
 // It links the whole FindProof translation unit; FINDPROOF_LIB renames
@@ -544,6 +545,29 @@ static void test_equality_proxy(void) {
   unlink(tmp2);
 }
 
+// Pure predicates (fof_updr, Vampire's updr at the clause level): s is
+// pure, then p, then r, so only a != b is left, and the lane's saturation
+// of it claims CounterSatisfiable.  Without the cascade the clause
+// s(X) | ~p(X) | p(f(X)) and p(a) saturate without end.
+static void test_updr_saturation(void) {
+  const char *name = "pure predicate cascade";
+  char tmp[] = "/tmp/test_atp_updr_XXXXXX";
+  if (!write_problem(tmp, "fof(a1, axiom, ![X]: (s(X) | ~p(X) | p(f(X)))).\n"
+                          "fof(a2, axiom, p(a)).\n"
+                          "fof(a3, axiom, a != b).\n"
+                          "fof(goal, conjecture, r(b)).\n")) {
+    check(0, name, "mkstemp failed");
+    return;
+  }
+  static const char *const flags[] = {"--fof-sup=1", "--fof-sup-only=env", "--fol-sup=1",
+                                      "--fol-select=1", "--fmb=0"};
+  run_proof(tmp, 10, flags, 5, NULL);
+  char what[66000];
+  snprintf(what, sizeof what, "want CounterSatisfiable from the saturation:\n%s", g_out);
+  check(strstr(g_out, "SZS status CounterSatisfiable") != NULL, name, what);
+  unlink(tmp);
+}
+
 // A clause's $false literal is false: the clausal lane alone (sup-vamp's
 // vamp-n10 attempt) proves truth_iff_false.p, whose axiom clausifies to
 // ~ok(triple(U,V,bad)) | $false, and CheckProof verifies the proof.
@@ -782,6 +806,7 @@ int main(void) {
   test_erd_input();
   test_sine_goal_guessing();
   test_equality_proxy();
+  test_updr_saturation();
   test_quantified_nnf();
   test_structural_skolemization();
   test_structural_cnf();
