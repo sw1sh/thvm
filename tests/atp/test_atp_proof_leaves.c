@@ -257,6 +257,15 @@ static void test_sine_text_select(void) {
   g_tp_text_pruned = 0;
   rc = tp_sine_text(chunks, 1u, NULL, 0u, 100u, 100u, &out, &rng, &nrng);
   check(rc == 0 && !g_tp_text_pruned, name, "want a text within the symbol range left as it is");
+  // A record the text ends inside (an open quote) is the parser's to report,
+  // not a failed selection, which the caller reads as out of memory; with a
+  // deferred include body the selection reports it itself.
+  memcpy(body + len - 6, "('x).\n", 6);
+  TsChunk bad[2] = {{body, SIZE_MAX}, {main_text, 0}};
+  rc = tp_sine_text(bad, 1u, NULL, 0u, 100u, 100u, &out, &rng, &nrng);
+  check(rc == 0, name, "want malformed problem text left to the parser");
+  rc = tp_sine_text(chunks, 2u, NULL, 0u, 100u, 100u, &out, &rng, &nrng);
+  check(rc == -3, name, "want a malformed deferred include body reported as such");
   free(body);
 }
 

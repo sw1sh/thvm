@@ -140,8 +140,8 @@ static int ts_role_is(const char *r, size_t n, const char *w) {
 // annotations).  The symbols of a formula are its lower words, $-words
 // but $true and $false, quoted atoms, distinct objects and numbers, and
 // equality (= and !=, one symbol as Vampire counts it); variables and
-// connectives are none.  A type record lists no symbols.  0 on OOM, at the
-// wall, or on a record the text ends inside.
+// connectives are none.  A type record lists no symbols.  0 on OOM or at
+// the wall, -1 on a record, quote or comment the text ends inside.
 static int ts_scan_chunk(TsScan *sc, u32 chunk, const char *text) {
   const u64 eq = TS_FNV(TS_FNV0, '=');
   const char *p = text;
@@ -178,12 +178,12 @@ static int ts_scan_chunk(TsScan *sc, u32 chunk, const char *text) {
     for (;;) {
       char c = *p;
       if (c == '\0') {
-        return 0;
+        return -1;
       }
       if (c == '\'' || c == '"') {
         const char *q = tp_quote_end(p);
         if (q == NULL) {
-          return 0;
+          return -1;
         }
         if (formula) {
           const char *w = (c == '\'') ? p + 1 : p;
@@ -208,7 +208,7 @@ static int ts_scan_chunk(TsScan *sc, u32 chunk, const char *text) {
       if (c == '/' && p[1] == '*') {
         const char *q = strstr(p + 2, "*/");
         if (q == NULL) {
-          return 0;
+          return -1;
         }
         p = q + 2;
         continue;
@@ -488,17 +488,22 @@ static void ts_put_record(TpBuf *buf, const char *s, const TsRec *x, int include
 // symbols.  On a selection, *out receives the new problem text (the
 // selected records in order, each deferred body's at its offset of chunk
 // 0) and *inc_out / *ninc_out its include ranges, and 1 is returned; 0
-// leaves the text as it is; -1 is a failure (OOM, the wall, a record the
-// text ends inside), -2 a text without a record to select from (no
-// conjecture, hypothesis or other non-axiom role).
+// leaves the text as it is; -1 is a failure (OOM, the wall), -2 a text
+// without a record to select from (no conjecture, hypothesis or other
+// non-axiom role), -3 a record, quote or comment that the text ends inside
+// when a deferred include body is part of it; without one, malformed text
+// is left to the parser.
 static int tp_sine_text(const TsChunk *chunks, u32 nchunk, const TsRange *inc, u32 ninc,
                         u32 max_syms, u32 cap, char **out, TsRange **inc_out, u32 *ninc_out) {
   TsScan sc = {0};
   int rc = -1;
   u8 *keep = NULL;
   double t0 = cli_wall_now();
+  // Malformed text is left to the parser, which says where it fails.
   for (u32 c = 0; c < nchunk; c++) {
-    if (!ts_scan_chunk(&sc, c, chunks[c].s)) {
+    int ok = ts_scan_chunk(&sc, c, chunks[c].s);
+    if (ok <= 0) {
+      rc = ok == 0 ? -1 : nchunk == 1u ? 0 : -3;
       goto done;
     }
   }

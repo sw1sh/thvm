@@ -364,6 +364,14 @@ static char *tp_preprocess(const char *problem_path, const char *raw) {
     if (rc == -2) {
       tp_giveup("problem exceeds symbol bound, and no conjecture selects from it");
     }
+    if (rc == -3) {
+#ifdef THVM_TPTP_EMBEDDED
+      tp_giveup("a TPTP file ends inside a record, quote or comment");
+#else
+      fprintf(stderr, "FindProof: a TPTP file ends inside a record, quote or comment\n");
+      exit(2);
+#endif
+    }
     if (rc < 0) {
 #ifdef THVM_TPTP_EMBEDDED
       cli_fe_check("TPTP premise selection");
