@@ -1,5 +1,6 @@
 #include <ctype.h>
 #include <fcntl.h>
+#include <stddef.h>
 #include <sys/stat.h>
 #include <sys/time.h>
 
@@ -726,8 +727,121 @@ static int tptp_status_decided(const char *st) {
                         strcmp(st, "Satisfiable") == 0 || strcmp(st, "CounterSatisfiable") == 0);
 }
 
+// THVM_TPTP_LANE=cfg:KEY=VALUE,...: a clausal lane spelled out by its FofPpCfg fields, so a
+// configuration runs in process without a build (tools/casc/vstrat.py spec writes one from a
+// Vampire strategy string).  awr=A:W, fsine=TOLERANCE/DEPTH/GENERALITY/INCLUDED (formula SInE),
+// vpp.st a float; every other key an integer field.  Unnamed fields are zero, apart from
+// sup=1, goal_tier=-1 and sine=-1.
+typedef struct {
+  const char *key;
+  size_t      off;
+  size_t      size;
+} TptpCfgField;
+
+#define TPTP_CFG_FIELD(f) {#f, offsetof(FofPpCfg, f), sizeof(((FofPpCfg *)0)->f)}
+static const TptpCfgField TPTP_CFG_FIELDS[] = {
+  TPTP_CFG_FIELD(select),   TPTP_CFG_FIELD(avatar),      TPTP_CFG_FIELD(sac),
+  TPTP_CFG_FIELD(lrs),      TPTP_CFG_FIELD(sp),          TPTP_CFG_FIELD(spb),
+  TPTP_CFG_FIELD(s2a),      TPTP_CFG_FIELD(slsq),        TPTP_CFG_FIELD(sup),
+  TPTP_CFG_FIELD(discount), TPTP_CFG_FIELD(goal_tier),   TPTP_CFG_FIELD(sine),
+  TPTP_CFG_FIELD(lpo),      TPTP_CFG_FIELD(fsr),         TPTP_CFG_FIELD(bsr),
+  TPTP_CFG_FIELD(urr),      TPTP_CFG_FIELD(der),         TPTP_CFG_FIELD(cond),
+  TPTP_CFG_FIELD(bce),      TPTP_CFG_FIELD(no_br),       TPTP_CFG_FIELD(rev_pol),
+  TPTP_CFG_FIELD(kws),      TPTP_CFG_FIELD(age_depth),   TPTP_CFG_FIELD(fd_mode),
+  TPTP_CFG_FIELD(bd_mode),  TPTP_CFG_FIELD(fgj),         TPTP_CFG_FIELD(nwc10),
+  TPTP_CFG_FIELD(input_eq_resolution),                   TPTP_CFG_FIELD(sos),
+  TPTP_CFG_FIELD(unfold_defs),                           TPTP_CFG_FIELD(tgt),
+  TPTP_CFG_FIELD(vq),       TPTP_CFG_FIELD(vpp.ss),      TPTP_CFG_FIELD(vpp.sd),
+  TPTP_CFG_FIELD(vpp.sgt),  TPTP_CFG_FIELD(vpp.updr),    TPTP_CFG_FIELD(vpp.fde),
+  TPTP_CFG_FIELD(vpp.ins),  TPTP_CFG_FIELD(vpp.erd),     TPTP_CFG_FIELD(vpp.tgt),
+};
+#undef TPTP_CFG_FIELD
+
+static int tptp_cfg_set(FofPpCfg *c, AtpSineOptions *sine, const char *key, const char *val) {
+  if (strcmp(key, "awr") == 0) {
+    return sscanf(val, "%u:%u", &c->awr_age, &c->awr_wt) == 2;
+  }
+  if (strcmp(key, "fsine") == 0) {
+    unsigned depth = 0u, gen = 0u, incl = 0u;
+    if (sscanf(val, "%f/%u/%u/%u", &sine->tolerance, &depth, &gen, &incl) != 4) {
+      return 0;
+    }
+    sine->depth = depth;
+    sine->generality = gen;
+    sine->included_only = (u8)(incl != 0u);
+    c->formula_sine = sine;
+    return 1;
+  }
+  if (strcmp(key, "vpp.st") == 0) {
+    c->vpp.st = (float)atof(val);
+    return 1;
+  }
+  char *end;
+  long v = strtol(val, &end, 10);
+  if (end == val || *end != '\0') {
+    return 0;
+  }
+  for (size_t i = 0; i < sizeof TPTP_CFG_FIELDS / sizeof TPTP_CFG_FIELDS[0]; i++) {
+    const TptpCfgField *f = &TPTP_CFG_FIELDS[i];
+    if (strcmp(f->key, key) != 0) {
+      continue;
+    }
+    char *at = (char *)c + f->off;
+    switch (f->size) {
+      case 1: {
+        u8 x = (u8)v;
+        memcpy(at, &x, 1);
+        return 1;
+      }
+      case 4: {
+        int32_t x = (int32_t)v;
+        memcpy(at, &x, 4);
+        return 1;
+      }
+      case 8: {
+        int64_t x = (int64_t)v;
+        memcpy(at, &x, 8);
+        return 1;
+      }
+      default:
+        return 0;
+    }
+  }
+  return 0;
+}
+
+static int tptp_cfg_parse(const char *spec, FofPpCfg *c, AtpSineOptions *sine) {
+  *c = (FofPpCfg){.name = "cfg", .sup = 1, .goal_tier = -1, .sine = -1, .share = 1.0};
+  *sine = (AtpSineOptions){0};
+  const char *p = spec;
+  while (*p != '\0') {
+    char   item[96];
+    size_t n = strcspn(p, ",");
+    if (n == 0u || n >= sizeof item) {
+      return 0;
+    }
+    memcpy(item, p, n);
+    item[n] = '\0';
+    p += n + (p[n] == ',' ? 1u : 0u);
+    char *eq = strchr(item, '=');
+    if (eq == NULL) {
+      return 0;
+    }
+    *eq = '\0';
+    if (!tptp_cfg_set(c, sine, item, eq + 1)) {
+      return 0;
+    }
+  }
+  return 1;
+}
+
 // THVM_TPTP_LANE: an in-process clausal lane by name, run alone over the whole wall.
 static const FofPpCfg *tptp_lane_by_name(const char *name) {
+  static FofPpCfg       spec_cfg;
+  static AtpSineOptions spec_sine;
+  if (strncmp(name, "cfg:", 4) == 0) {
+    return tptp_cfg_parse(name + 4, &spec_cfg, &spec_sine) ? &spec_cfg : NULL;
+  }
   static const struct {
     const FofPpCfg *list;
     size_t          n;

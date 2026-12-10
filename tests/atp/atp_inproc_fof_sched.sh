@@ -5,7 +5,10 @@
 # combinator fixed point, 4 clauses) is proved by vamp-s-urr in a fraction
 # of a second and by none of the portfolio's other lanes within 15 s, so
 # the portfolio proves it only when it reaches those lanes.  The lane
-# alone (THVM_TPTP_LANE) proves it too.
+# alone (THVM_TPTP_LANE) proves it too, and so does the same configuration
+# spelled out by its fields (THVM_TPTP_LANE=cfg:..., which
+# tools/casc/vstrat.py spec writes from a Vampire strategy string); a spec
+# with an unknown field is an Error.
 #
 # Usage: tests/atp/atp_inproc_fof_sched.sh [bin/tptp_inproc]
 #   WALL (default 30) is the portfolio's --wall; the lanes' slices are
@@ -35,6 +38,25 @@ if [ "$status" != "Unsatisfiable" ]; then
   fail=1
 else
   echo "  ok: the lane vamp-s-urr alone proves COL043-2"
+fi
+
+SPEC='cfg:select=4,avatar=1,discount=1,fsr=1,urr=2,no_br=1,age_depth=1,awr=1:1'
+status=$(THVM_TPTP_LANE="$SPEC" "$BIN" --wall=10 "$PROB" 2>/dev/null |
+         sed -n 's/^% SZS status \([A-Za-z]*\).*/\1/p' | head -1)
+if [ "$status" != "Unsatisfiable" ]; then
+  echo "  FAIL: vamp-s-urr spelled out as $SPEC gives ${status:-no status} on COL043-2"
+  fail=1
+else
+  echo "  ok: vamp-s-urr spelled out by its fields proves COL043-2"
+fi
+
+status=$(THVM_TPTP_LANE='cfg:select=4,nosuchfield=1' "$BIN" --wall=10 "$PROB" 2>/dev/null |
+         sed -n 's/^% SZS status \([A-Za-z]*\).*/\1/p' | head -1)
+if [ "$status" != "Error" ]; then
+  echo "  FAIL: a spec with an unknown field gives ${status:-no status}, not Error"
+  fail=1
+else
+  echo "  ok: a spec with an unknown field is an Error"
 fi
 
 if [ $fail -ne 0 ]; then
