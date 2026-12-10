@@ -27,6 +27,7 @@ typedef struct {
 typedef struct {
   const char *name;
   const char *sym_prec;
+  const char *kws;
   u32 steps;
   u32 cp_weight_mode;
   u32 awr_age;
@@ -70,6 +71,8 @@ typedef struct {
   u8  require_cone;
   u8  sine;
   u8  use_w2_off;
+  u8  kmz;
+  u8  bd_preordered;
 } TptpUeqLane;
 
 static int tptp_pr_bin_label(Term t, u32 *lab) {
@@ -380,6 +383,7 @@ static const char *tptp_ueq_run_lane_inner(int pure_ueq, FolClause **clauses,
     pr_sym_prec(pr, lane->sym_prec, lane->spb_goal ? "1" : NULL);
     atp_precedence_floor_reserved(pr->precedence, pr->n_syms + PR_LABEL_BASE);
   }
+  pr_kws(pr, lane->kws, lane->kmz);
   if (lane->otter_exit && !tptp_pr_otter_expands(pr)) {
     free(cone);
     free(pr);
@@ -480,6 +484,9 @@ static const char *tptp_ueq_run_lane_inner(int pure_ueq, FolClause **clauses,
   }
   if (lane->backward_demod) {
     thvm_atp_set_use_bwd_demod(state, 1u);
+  }
+  if (lane->bd_preordered) {
+    thvm_atp_set_use_bd_preordered(state, 1u);
   }
   if (lane->forward_subsume) {
     thvm_atp_set_use_fwd_subsume(state, 1u);
