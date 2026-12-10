@@ -102,6 +102,7 @@ every program:
 | `k2_bmc` | 2 | 2 | 1 | 0 | 0 | 6 | 22 | yices, depth 32 | 263 s |
 | `f1d1_prove` | 2 | 2 | 1 | 1 | 1 | 8 | 26 | rIC3 | 26 min |
 | `f2d3_prove` | 2 | 2 | 1 | 2 | 3 | 10 | 34 | rIC3 | 49 min |
+| `t4c2_prove` | 2 | 4 | 2 | 0 | 0 | 6 | 22 | rIC3 | 3 h 26 min |
 
 The bounds are tight: the cover task `cover_k2` reaches a fetch that
 waited 6 cycles and a load that waited 22, both on core 1, which the
@@ -130,12 +131,12 @@ above and `cover_k2`); the others run on their own
 (`sby -f gpu_latency.sby f2d3_prove`), and their times are on a 32-core
 machine running other proofs beside them.
 
-Four threads on two channels take the same two rounds, and `t4c2_cover`
-reaches the same bounds, 6 and 22; `t4c2_prove`, which would show that
-nothing exceeds them, ran for two hours without an answer. Four threads
+Four threads on two channels take the same two rounds: `t4c2_cover`
+reaches the same bounds, 6 and 22, and `t4c2_prove` shows that nothing
+exceeds them, in three and a half hours. Four threads
 on one channel take four rounds, and the most a lane waits is above 60
 cycles: rIC3 refutes DH = 49 and DH = 60, and the simulated run below
-reaches 66; DH = 80 ran for over an hour without an answer.
+reaches 66; DH = 80 ran for nearly four hours without an answer.
 
 ### Reset
 
@@ -212,10 +213,10 @@ refuted with a counterexample trace:
   method carries over to a real core (Vortex is the next candidate), the
   numbers do not.
 - The parameters are fixed per task (T, W, K, C, F, D). The chip's bounds
-  are proved for two cores of two threads in the configurations of the
-  table; each takes the model checker up to an hour, four threads per core
-  take it longer than two, and a statement for all configurations needs a
-  parameterized proof or induction on the design's structure.
+  are proved for two cores in the configurations of the table: two threads
+  per core take the model checker up to an hour, four threads on two
+  channels three and a half, and a statement for all configurations needs
+  a parameterized proof or induction on the design's structure.
   With three cores on one channel there is no bound (a core can starve);
   three cores on more channels were not tried.
 - The core's liveness is stated as a bound (the next request within W + 8

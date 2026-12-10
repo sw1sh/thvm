@@ -241,7 +241,8 @@ TypeTheory paclet's page format, proving the theorems from scratch.
    model checking (f + 8 cycles, f + d + 10 for loads and stores, f and d
    the memory waits), so a block's time is a count of instructions times
    proved unit costs. The whole chip, two cores sharing the memory
-   controllers, is proved too: the controllers add 2 cycles to a fetch and
+   controllers, is proved too, with two threads per core and with four on
+   two data channels: the controllers add 2 cycles to a fetch and
    4 to a lane, and contention at most 4 and 12 more, bounds the model
    checker also reaches; with slower memories the bounds are 2F + 6 and
    4D + 22. Two facts about the design came out: its reset must be held
