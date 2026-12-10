@@ -105,6 +105,23 @@ another write's target (forwarding would retarget that write), and
 any reader of a write whose kernel reads its own dst, even through
 an earlier kernel (the kernel would re-fire on the written state).
 
+py's `contiguous()` is tinygrad's STAGE: a `UOP_BUFFERIZE` with no
+ranges, which materialize lowers before anything else
+(`materialize_stage`, as tinygrad's `stage_to_anon_store`,
+`schedule/prepare.py:226-231`).  A src that has storage already, a
+whole buffer, a pending write or a COPY, stands for itself; any other
+compiles as its own kernel, whose output every reader takes.  A reader
+inside a kernel fires that kernel first through the output's
+`producer_kid`; a realize root that only views the output (sort ends in
+a flatten) and a write whose src is the output read it as
+`AFTER(view, KERNEL)`, which wnf reduces by firing the kernel
+(`materialize_after_producer`).  A STAGE lowers once per realize, however
+many parents reach it, and py maps each one a realize lowered to its
+buffer in every live tensor (`thvm_stage_lowered`, tinygrad's
+becomes_map), so it never computes again.  A partial write into a
+pending STAGE first gives it a buffer of its own, as tinygrad's assign
+does (`tensor.py:261-262`).  A STAGE's gradient is the identity.
+
 ## Pass 3: Lift kernel boundary to UOp DAG root
 
 - File: [src/schedule/kernel_lift.c](../../src/schedule/kernel_lift.c)

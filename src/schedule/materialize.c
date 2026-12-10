@@ -4832,6 +4832,24 @@ static int kernel_reads_buf(u32 kid, Backend *b, u32 buf) {
   return hit;
 }
 
+// A TEN whose producing kernel has not run, read where no kernel dispatch
+// fires it (the realize root, the src of a write), as AFTER(ten, KERNEL k):
+// wnf fires k before it reads ten, as tinygrad's AFTER(buffer, store).  A
+// reader inside a kernel needs none of this: the dispatch fires its inputs'
+// producers.
+static Term materialize_after_producer(Term ten) {
+  if (term_tag(ten) != TAG_TEN) return ten;
+  u32 tid = (u32)term_val(ten);
+  if (tid == 0 || tid >= TENS_NEXT) return ten;
+  u32 kid = TENS[tid].producer_kid;
+  if (kid == 0 || kid >= KERNELS_NEXT || KERNELS[kid].dispatched) return ten;
+  u32 out = KERNELS[kid].output_tid;
+  u64 kloc = heap_alloc(2);
+  heap_set(kloc + 0, term_new(0, TAG_TEN, TENS[out].dtype, out));
+  heap_set(kloc + 1, term_new(0, TAG_NUM, DT_INT32, kid));
+  return uop_after(ten, term_new(0, TAG_UOP, UOP_KERNEL, kloc));
+}
+
 // A read of ASSIGN(dst, src) whose src compiled to a kernel K reads K's
 // output, the value the write stores, so the reader compiles in this pass
 // instead of after the write fires: tinygrad schedules a read of AFTER(buf,
@@ -4915,7 +4933,7 @@ static void materialize_inner_assigns_rec(Term term, u8 *visited, u64 cap) {
           materialize_inner_assigns_rec(heap_read(cloc + 0), visited, cap);
         }
         Term csrc     = heap_read(cloc + 1);
-        Term csrc_mat = thvm_materialize(csrc);
+        Term csrc_mat = materialize_after_producer(thvm_materialize(csrc));
         if (csrc_mat != csrc) {
           heap_set(cloc + 1, csrc_mat);
           MATERIALIZE_WRITES_RESOLVED++;
@@ -4982,6 +5000,170 @@ static void materialize_inner_copies(Term term) {
   u8 *visited = (u8 *)calloc(cap, 1);
   if (visited == NULL) return;  // OOM: skip (re-entries stay idempotent)
   materialize_inner_copies_rec(term, visited, cap);
+  free(visited);
+}
+
+// The bare STAGEs the open realize lowered, each with the TEN that holds its
+// value: tinygrad's STAGE is one node, so it is one buffer however many
+// parents reach it, and after the realize every live tensor reads that buffer
+// (its becomes_map; py's _becomes reads the pairs, thvm_stage_lowered).
+// Reset at each outermost realize: a STAGE is hash-consed, and the same one
+// built after a write into what it reads must compute again, as tinygrad's
+// does once the earlier one became a buffer.  A collection moves the STAGEs
+// with the heap (gc_evacuate_side_tables).
+static Term *STAGE_DONE_FROM = NULL;
+static Term *STAGE_DONE_TO   = NULL;
+static u32   STAGE_DONE_LEN  = 0;
+static u32   STAGE_DONE_CAP  = 0;
+
+static void stage_done_reset(void) {
+  STAGE_DONE_LEN = 0;
+}
+
+static Term stage_done_lookup(Term t) {
+  for (u32 i = 0; i < STAGE_DONE_LEN; i++) {
+    if (term_val(STAGE_DONE_FROM[i]) == term_val(t)) {
+      return STAGE_DONE_TO[i];
+    }
+  }
+  return 0;
+}
+
+static void stage_done_add(Term t, Term ten) {
+  if (STAGE_DONE_LEN == STAGE_DONE_CAP) {
+    u32 cap = STAGE_DONE_CAP != 0 ? 2 * STAGE_DONE_CAP : 64;
+    STAGE_DONE_FROM = (Term *)realloc(STAGE_DONE_FROM, (size_t)cap * sizeof(Term));
+    STAGE_DONE_TO   = (Term *)realloc(STAGE_DONE_TO, (size_t)cap * sizeof(Term));
+    if (STAGE_DONE_FROM == NULL || STAGE_DONE_TO == NULL) {
+      thvm_fatal("materialize: out of memory for the lowered STAGEs");
+    }
+    STAGE_DONE_CAP = cap;
+  }
+  STAGE_DONE_FROM[STAGE_DONE_LEN] = t;
+  STAGE_DONE_TO[STAGE_DONE_LEN]   = ten;
+  STAGE_DONE_LEN++;
+}
+
+// The STAGEs the last realize lowered (from) with the TEN each reads as (to),
+// those whose kernel ran and whose buffer outlived the realize; the count, at
+// most cap.
+fn u32 thvm_stage_lowered(Term *from, Term *to, u32 cap) {
+  u32 n = 0;
+  for (u32 i = 0; i < STAGE_DONE_LEN && n < cap; i++) {
+    u32 tid = (u32)term_val(STAGE_DONE_TO[i]);
+    if (tid == 0 || tid >= TENS_NEXT) {
+      continue;
+    }
+    u32      kid = TENS[tid].producer_kid;
+    Backend *b   = TENS[tid].backend;
+    u32      buf = TENS[tid].buf_id;
+    if (kid != 0 && kid < KERNELS_NEXT && !KERNELS[kid].dispatched) {
+      continue;
+    }
+    if (b == NULL || buf == 0 || (b->buf_refcount != NULL && b->buf_refcount(buf) == 0)) {
+      continue;
+    }
+    from[n] = STAGE_DONE_FROM[i];
+    to[n++] = STAGE_DONE_TO[i];
+  }
+  return n;
+}
+
+// tinygrad's bare STAGE, py's contiguous() (uop_bufferize_new with no ranges):
+// src in a buffer of its own (schedule/prepare.py:226-231).  A src that has
+// storage already, a whole buffer, a pending write into one (an ASSIGN or an
+// AFTER) or a COPY, is its own; anything else compiles as its own kernel, the
+// anonymous store, whose output the readers take.  At the root that is the
+// kernel itself, which wnf fires; inside a graph its output TEN, whose
+// producer_kid fires it before any reader.  Each STAGE lowers once per
+// realize (stage_done_lookup).
+static Term materialize_stage(Term t, int inner) {
+  Term done = stage_done_lookup(t);
+  if (done != 0) {
+    return inner ? done : materialize_after_producer(done);
+  }
+  Term src = term_resolve(heap_read(term_val(t) + 0));
+  if (term_tag(src) == TAG_TEN) {
+    u32 tid = (u32)term_val(src);
+    if (tid != 0 && tid < TENS_NEXT && TENS[tid].producer_kid == 0) {
+      TenDesc const *td = &TENS[tid];
+      int whole = td->nviews == 0 && td->view.contiguous && td->view.offset == 0;
+      if (whole) {
+        return src;
+      }
+      Term g = materialize_root_alias(src, 1);
+      if (g != src) {
+        stage_done_add(t, g);
+      }
+      return g;
+    }
+    return inner ? src : materialize_after_producer(src);
+  }
+  if (term_tag(src) == TAG_UOP) {
+    u32 op = term_ext(src);
+    if (op == UOP_BUFFERIZE && uop_bufferize_n_ranges(src) == 0) {
+      Term r = materialize_stage(src, 1);
+      if (term_tag(r) != TAG_TEN) {
+        return r;
+      }
+      stage_done_add(t, r);
+      return inner ? r : materialize_after_producer(r);
+    }
+    if (op == UOP_ASSIGN || op == UOP_AFTER || op == UOP_COPY) {
+      return inner ? src : thvm_materialize(src);
+    }
+  }
+  Term mat = thvm_materialize(src);
+  // A root view of a kernel output comes back as AFTER(view, KERNEL); inside a
+  // graph the view is enough, as the reading kernel fires the producer.
+  if (inner && term_tag(mat) == TAG_UOP && term_ext(mat) == UOP_AFTER
+      && term_tag(heap_read(term_val(mat) + 0)) == TAG_TEN) {
+    mat = heap_read(term_val(mat) + 0);
+  }
+  if (term_tag(mat) == TAG_UOP && term_ext(mat) == UOP_KERNEL) {
+    Term out = heap_read(term_val(mat) + 0);
+    stage_done_add(t, out);
+    return inner ? out : mat;
+  }
+  if (term_tag(mat) == TAG_TEN) {
+    stage_done_add(t, mat);
+  }
+  return mat;
+}
+
+// Lower every bare STAGE under term (materialize_stage) before the writes and
+// copies it may stand over are resolved.
+static void materialize_inner_stages_rec(Term term, u8 *visited, u64 cap) {
+  if (term_tag(term) != TAG_UOP) return;
+  u32 op = term_ext(term);
+  if (op == UOP_KERNEL) return;
+  u8 ar = op == UOP_AFTER ? 2 : uop_arity((u8)op);
+  if (ar == 0) return;
+  u64 loc = term_val(term);
+  if (loc < cap && visited[loc]) return;
+  if (loc < cap) visited[loc] = 1;
+  for (u8 i = 0; i < ar; i++) {
+    Term child = heap_read(loc + i);
+    if (term_tag(child) != TAG_UOP) continue;
+    if (term_ext(child) == UOP_BUFFERIZE && uop_bufferize_n_ranges(child) == 0) {
+      Term r = materialize_stage(child, 1);
+      if (r != child) {
+        heap_set(loc + i, r);
+        MATERIALIZE_WRITES_RESOLVED++;
+      }
+      materialize_inner_stages_rec(r, visited, cap);
+    } else {
+      materialize_inner_stages_rec(child, visited, cap);
+    }
+  }
+}
+
+static void materialize_inner_stages(Term term) {
+  if (term_tag(term) != TAG_UOP) return;
+  u64 cap = HEAP_NEXT > 0 ? HEAP_NEXT : 1;
+  u8 *visited = (u8 *)calloc(cap, 1);
+  if (visited == NULL) thvm_fatal("materialize: out of memory for the stage walk");
+  materialize_inner_stages_rec(term, visited, cap);
   free(visited);
 }
 
@@ -5115,6 +5297,10 @@ fn Term thvm_materialize(Term term) {
   if (term_ext(term) == UOP_DETACH) {
     return thvm_materialize(heap_read(term_val(term) + 0));
   }
+  // A bare BUFFERIZE: tinygrad's STAGE, py's contiguous() (materialize_stage).
+  if (term_ext(term) == UOP_BUFFERIZE && uop_bufferize_n_ranges(term) == 0) {
+    return materialize_stage(term, 0);
+  }
   // UOP_COPY: a lazy device transfer (materialize_copy).
   if (term_ext(term) == UOP_COPY) {
     return materialize_copy(term);
@@ -5138,7 +5324,7 @@ fn Term thvm_materialize(Term term) {
     }
     materialize_dst_chain(loc);
     Term src_cell   = heap_read(loc + 1);
-    Term src_mat    = thvm_materialize(src_cell);
+    Term src_mat    = materialize_after_producer(thvm_materialize(src_cell));
     if (src_mat != src_cell) {
       heap_set(loc + 1, src_mat);
       MATERIALIZE_WRITES_RESOLVED++;
@@ -5147,13 +5333,16 @@ fn Term thvm_materialize(Term term) {
   }
   // AFTER is reduced by wnf too: its write fires, then it reads as its buffer.
   if (term_ext(term) == UOP_AFTER) {
+    materialize_inner_stages(term);
     materialize_inner_assigns(term);
     return term;
   }
   // Materialize the src of every nested ASSIGN in place.  An ASSIGN inside an
   // outer ASSIGN's src, or deep in a compound UOp (Adam's
   // `w - lr * mAfter / denom`), would otherwise keep a raw UOp src that wnf
-  // cannot reduce to a TEN, and never fire.
+  // cannot reduce to a TEN, and never fire.  The STAGEs go first: one may
+  // stand over a write.
+  materialize_inner_stages(term);
   materialize_inner_assigns(term);
   // Resolve the UOP_COPY children before the boundary classifier runs
   // (materialize_inner_copies).
@@ -5181,6 +5370,11 @@ fn Term thvm_materialize(Term term) {
                                    || CURRENT_BACKEND == &CPU_BACKEND);
       if (!kernel_path) {
         Term alias_term = term_new(0, TAG_TEN, ad->dtype, alias_tid);
+        // A plain view of a kernel output (of a STAGE, materialize_stage)
+        // reads past that kernel.
+        if (ad->producer_kid != 0) {
+          return materialize_after_producer(alias_term);
+        }
         // Under a capture, record the gather as a replayable JIT_OP_GATHER, so
         // it re-runs off the live source each step instead of baking the
         // capture step's bytes (a re-firing reduce broadcast, a KV cache an

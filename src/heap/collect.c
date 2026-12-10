@@ -467,6 +467,10 @@ static void gc_evacuate_side_tables(u64 *alloc) {
       }
     }
   }
+  // The STAGEs the open realize lowered (materialize_stage).
+  for (u32 i = 0; i < STAGE_DONE_LEN; i++) {
+    STAGE_DONE_FROM[i] = gc_evacuate(STAGE_DONE_FROM[i], alloc);
+  }
 }
 
 // Where a from-space node's base cell lives after evacuation; ~0 when the

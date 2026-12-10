@@ -364,6 +364,9 @@ static RealizeMarks realize_begin(u32 device) {
   // bufferize_classify / thvm_materialize directly never populate the cache
   // (gated by the scope counter).
   materialized_loc_clear();
+  if (materialized_loc_scope_depth() == 0) {
+    stage_done_reset();
+  }
   REALIZE_ABORT_MARKS       = m;
   REALIZE_ABORT_SCOPE_DEPTH = materialized_loc_scope_depth();
   REALIZE_ABORT_ACTIVE      = 1;
@@ -379,16 +382,22 @@ static Term realize_end(RealizeMarks m, Term res) {
   kernel_fire_scope_end();
 
   // Tracing-GC preserve: walk the live root set (the result, every child of
-  // a bundle, WNF_LAST_STACK, DEFS, the WL-pinned Terms) once.
-  u32   n_kids = (term_tag(res) == TAG_CTR) ? term_ctr_n(res) : 0;
-  Term *kids   = (n_kids != 0) ? (Term *)malloc((size_t)n_kids * sizeof(Term)) : NULL;
-  if (n_kids != 0 && kids == NULL) {
+  // a bundle, WNF_LAST_STACK, DEFS, the WL-pinned Terms) once, with the buffer
+  // of each STAGE the realize lowered, which the host's tensors read from now
+  // on (thvm_stage_lowered).
+  u32   n_kids  = (term_tag(res) == TAG_CTR) ? term_ctr_n(res) : 0;
+  u32   n_extra = n_kids + STAGE_DONE_LEN;
+  Term *kids    = (n_extra != 0) ? (Term *)malloc((size_t)n_extra * sizeof(Term)) : NULL;
+  if (n_extra != 0 && kids == NULL) {
     thvm_fatal("realize: out of memory for a bundle's roots");
   }
   for (u32 i = 0; i < n_kids; i++) {
     kids[i] = term_ctr_at(res, i);
   }
-  (void)mark_gc_preserve_all_roots_plus(res, kids, n_kids);
+  for (u32 i = 0; i < STAGE_DONE_LEN; i++) {
+    kids[n_kids + i] = STAGE_DONE_TO[i];
+  }
+  (void)mark_gc_preserve_all_roots_plus(res, kids, n_extra);
   free(kids);
   // Capture-time mark-park: the fwd_reclaim analogue for the capture path
   // (which skips fwd_reclaim -- recorded buffers are jit_pinned and exempt

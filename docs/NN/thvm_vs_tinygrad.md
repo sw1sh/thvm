@@ -401,7 +401,7 @@ Grouped by purpose. Defaults from source; "toggle" = any non-`0`/non-empty value
   param updates over one backward) and raises when one kernel would need
   both states (`test_crossunder_assign`, marked TODO with the values thvm
   computes).
-- **MULTI / TUPLE / FUNCTION+grad_fxn** - *large*. No custom grad functions; blocks higher-order grads.  A tensor-level `AFTER` exists for one use, py's view assign: `AFTER(buffer, ASSIGN(view, x))` with a single write as its dependency, where tinygrad's AFTER takes any number.
+- **MULTI / TUPLE / FUNCTION+grad_fxn** - *large*. No custom grad functions; blocks higher-order grads.  A tensor-level `AFTER` exists for two uses, each with a single dependency where tinygrad's AFTER takes any number: py's view assign, `AFTER(buffer, ASSIGN(view, x))`, and a realize root or a write's src that reads the buffer of a STAGE (py's `contiguous()`) before its kernel runs, `AFTER(view, KERNEL)` (`materialize_after_producer` in `src/schedule/materialize.c`).
 - **Higher-order gradients (grad of grad)** - *large*. thvm grads are AST Terms, not differentiable Tensors; would need `TENS[tid].grad` rearchitected as a Tensor.
 - **LARS / Muon optimizers** - *medium each*. Only SGD + Adam; Muon aliased to Adam.
 

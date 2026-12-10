@@ -1455,6 +1455,11 @@ static Term interact_grad_dispatch(Term grad_term) {
       // realize runs on one backend, so gy passes straight through.
       return grad_bwd_for_child(heap_read(y_loc), gy);
 
+    case UOP_BUFFERIZE:
+      // A bare one is py's contiguous(), tinygrad's STAGE, whose gradient is
+      // the identity (mixin/gradient.py:84).
+      return grad_bwd_for_child(heap_read(y_loc), gy);
+
     case UOP_CAST: {
       // tinygrad mixin/gradient.py:67.
       Term src = heap_read(y_loc);
