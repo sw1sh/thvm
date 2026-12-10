@@ -258,7 +258,18 @@ AVATAR hands to an SMT solver, a decision procedure):
    again with up to 32 products some of whose nonlinear monomials occur in
    its rows, the others new, as `(b2 + 1)` times one equation and `(b1 + 1)`
    times another cancel each other's new monomials when two cross
-   multiplications are compared. When that is not enough either, each sign
+   multiplications are compared. A case with nonlinear monomials that still
+   stands gets products of degree 3: its inequalities in pairs, those of
+   degree 1 also in triples and times the squares of its atoms, and its
+   equations times its atoms and pairs of atoms (up to 1024). The phase one
+   of a floating-point simplex looks for a combination of the rows and
+   these products, nonnegative on the inequalities, whose monomials cancel
+   and whose constant is negative, or zero with a strict row in it
+   (`tv_prod3`): `a, b, c > 1` refute `abc + 2 <= a + b + c` through
+   `(a - 1)(b - 1)(c - 1) >= 0` and the products of pairs. The simplex only chooses the products; Fourier-Motzkin
+   elimination then refutes the case exactly from the ones its combination
+   uses, so rounding can lose a refutation but never make one. When that is
+   not enough either, each sign
    (positive, zero, negative) of the atoms of its nonlinear monomials that
    nothing bounds is a case too, so that `q = 0` gives `q b = 0` and `q > 0`
    gives `(q - 1)(b - 1) >= 0`. An integer `x` and `$to_rat(x)` are
