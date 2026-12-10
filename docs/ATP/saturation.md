@@ -120,7 +120,7 @@ final set is one of the input.
 | no LRS discard (`--fol-lrs`) | the limited-resource strategy throws clauses away |
 | not Vampire's literal ordering (`--fol-vq=1`; `--fol-vq=2` is only the passive container) | Vampire's literal ordering puts a negative literal below its complement and compares equations blind to their signs, not the ordering the theorem is proved for |
 | without AVATAR: no parked clause; with AVATAR: no unknown CDCL solve, every TRUE guard has its component, every split/refutation event holds in the final model, no active clause is parked and every live active clause was given, unless the clause that simplified it under its own assumptions is in the final saturated set, directly or through the clauses that retired it as redundant (`cnf_parked_redundant`) | ensures the active saturated set covers the whole input under the final model |
-| `g_fol_lost == 0` | a clause or conclusion past `FOL_MAX_LITS` (64 literals), a failed allocation, a clause with more variables than the rename-apart offset (32), a position below `CP_MAX_DEPTH` (64) never superposed into |
+| `g_fol_lost == 0` | a clause or conclusion past `FOL_MAX_LITS` (64 literals), a failed allocation, a clause with more variables than the rename-apart offset (128, half of `FOL_MAX_VAR`), a position below `CP_MAX_DEPTH` (64) never superposed into |
 | the state held the whole clause set | a SInE cone, a node wider than `REWRITE_MAX_ARITY`, or an atom left as `$true` / `$false` leaves part of the problem out |
 | not a fof-split branch | a branch is one case of a case split |
 | `g_fof_claim_why == NULL` | the input read as the problem means it (below) |

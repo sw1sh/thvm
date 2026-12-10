@@ -986,14 +986,14 @@ fn FolClause *fol_arith_gve(const FolClause *c) {
     }
     for (u32 j = 0; j < p.n; j++) {
       if (p.m[j].deg != 1u || term_tag(p.m[j].at[0]) != TAG_FVR ||
-          term_ext(p.m[j].at[0]) >= REWRITE_MAX_VAR) {
+          term_ext(p.m[j].at[0]) >= FOL_MAX_VAR) {
         continue;
       }
       Term sol = fol_ar_solve(&p, j);
       if (sol == 0) {
         continue;
       }
-      RewriteSubst sub = {{0}};
+      FolSubst sub = {{0}};
       sub.bindings[term_ext(p.m[j].at[0])] = sol;
       FolClause *r = fol_clause_new(c->n_lits - 1u);
       if (r == NULL) {
@@ -1004,7 +1004,7 @@ fn FolClause *fol_arith_gve(const FolClause *c) {
         if (l == i) {
           continue;
         }
-        r->lits[k].atom = thvm_subst_apply(c->lits[l].atom, &sub);
+        r->lits[k].atom = fol_subst_apply(c->lits[l].atom, &sub);
         r->lits[k].sign = c->lits[l].sign;
         k++;
       }
