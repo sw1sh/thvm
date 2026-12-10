@@ -73,6 +73,7 @@ typedef struct {
   u8  use_w2_off;
   u8  kmz;
   u8  bd_preordered;
+  u8  narrow_queue;
 } TptpUeqLane;
 
 static int tptp_pr_bin_label(Term t, u32 *lab) {
@@ -294,6 +295,11 @@ static const char *tptp_ueq_run_lane_inner(int pure_ueq, FolClause **clauses,
       free(tp);
       return "GaveUp";
     }
+  }
+  // The critical-goal queue differs from the greedy walk only on an existential goal.
+  if (lane->narrow_queue && !g_cli_goal_existential) {
+    free(tp);
+    return "GaveUp";
   }
   tp_curry_wide(tp);
   cli_fe_check("equation encoding");
@@ -549,6 +555,9 @@ static const char *tptp_ueq_run_lane_inner(int pure_ueq, FolClause **clauses,
   }
   if (goal_non_ground) {
     thvm_atp_set_record_narrow(state, 1u);
+    if (lane->narrow_queue) {
+      thvm_atp_set_use_narrow_queue(state, 1u);
+    }
     if (!thvm_atp_set_goal_existential(state, pr->goal_l, pr->goal_r)) {
       free(cone);
       free(pr);

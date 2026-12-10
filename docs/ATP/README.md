@@ -217,13 +217,16 @@ TPTP=<TPTP root> bin/tptp_inproc --wall=15 --proof Problems/PUZ/PUZ001+1.p
 ```
 
 On a pure UEQ problem the portfolio runs `UEQ_STEPS` in order, each step for its fraction of the
-wall: the completion lanes, the finite-model finder second (at most 3 s), and last the clausal
-configuration `ueq-lpo-tgt`, which proves in under a second some problems the completion lanes
-miss. A step that gives up early hands its time on. Then the finite-model finder resumes (0.22 of
-the wall, at most 14 s), and the clausal configurations of `TPTP_UEQ_CLAUSAL` and the
-superposition lists share the rest. `--ueq-lane=NAME` runs one of those steps alone with the whole
-wall (a completion lane, `fmb`, or a configuration of `TPTP_UEQ_CLAUSAL`), to time the lanes one
-by one, and `tools/casc/fit_inproc_ueq.py` simulates schedules on such runs.
+wall: the completion lanes, with the finite-model finder second (at most 3 s). Besides the
+Waldmeister and Twee lanes, some lanes follow Vampire's winning UEQ strategies: `kws-prec` weighs
+symbols by their precedence with the precedence-maximal unary symbol at weight 0 (`kws=precedence`,
+`kmz=on`) under goal transformation and the LRS loop, `lpo-goal` and `lpo-ground` order by LPO, and
+`narrowq` closes an existential goal by best-first narrowing (the critical-goal queue) and gives up
+at once on a ground one. A step that gives up early hands its time on. Then the finite-model finder
+resumes (0.22 of the wall, at most 14 s), and the clausal configurations of `TPTP_UEQ_CLAUSAL` and
+the superposition lists share the rest. `--ueq-lane=NAME` runs one of those steps alone with the
+whole wall (a completion lane, `fmb`, or a configuration of `TPTP_UEQ_CLAUSAL`), to time the lanes
+one by one, and `tools/casc/fit_inproc_ueq.py` simulates schedules on such runs.
 
 The solver runs on its own heap of 2^26 cells. A completion lane
 (`tools/atp_cli/embedded_completion.c`) collects the cells past what the solver built before it as

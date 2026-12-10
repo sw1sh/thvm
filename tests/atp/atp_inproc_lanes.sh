@@ -8,7 +8,13 @@
 #   unfold-tgt-bd GRP727-1: a lane records each definition's trace id, which
 #     the proof's fold steps cite;
 #   unfold-tgt-bd GRP729-1: a lane collects its part of the embedded heap
-#     instead of stopping at an allocation budget.
+#     instead of stopping at an allocation budget;
+#   narrowq COL037-1: the critical-goal queue closes an existential goal
+#     whose axioms have no critical pairs, where the other lanes saturate at
+#     once, and the proof cites the narrowing steps;
+#   lpo-goal RNG130-1: the LPO lane's proof (FindProof's LPO_GOAL below);
+#   kws-prec GRP670-1: KBO weights by precedence, the maximal unary symbol at
+#     weight 0 (Vampire's kws=precedence:kmz=on).
 # And a lane stops at its wall: twee-raw on LAT086-1 spends seconds of one
 # step treating the critical pairs of large overlaps, and ran 4 s past a
 # 2 s wall when only the step polled the deadline; the clausal ueq-lpo-arity
@@ -68,6 +74,9 @@ done <<'EOF'
 encompass GRP752-1 trace past the default cap
 unfold-tgt-bd GRP727-1 definition trace ids
 unfold-tgt-bd GRP729-1 lane heap collection
+narrowq COL037-1 critical-goal queue
+lpo-goal RNG130-1 LPO lane
+kws-prec GRP670-1 precedence weights with kmz
 EOF
 
 LPO_GOAL="--preset=none --horn=0 --fof-sat=0 --ord=lpo --sym-prec=arity --spb-goal
