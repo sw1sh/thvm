@@ -135,6 +135,7 @@ _uop_leaf_tids = _bind("py_uop_leaf_tids", c_uint32,
                        c_uint64, ctypes.POINTER(c_uint32), c_uint32)
 _grad_err_take     = _bind("py_grad_err_take",     c_char_p)
 _assign_base = _bind("py_assign_base", c_uint64, c_uint64)
+_view_store = _bind("py_view_store", c_uint64, c_uint64, c_uint64, c_uint64)
 _uop_reaches = _bind("py_uop_reaches", None, ctypes.POINTER(c_uint64), c_uint32,
                      ctypes.POINTER(c_uint64), c_uint32, ctypes.POINTER(ctypes.c_uint8))
 _uop_substitute = _bind("py_uop_substitute", c_uint64, c_uint64, ctypes.POINTER(c_uint64),
@@ -179,6 +180,7 @@ class _Constants:
     MUL = _read_uint32_const("py_const_UOP_MUL")
     NEG = _read_uint32_const("py_const_UOP_NEG")
     ASSIGN = _read_uint32_const("py_const_UOP_ASSIGN")
+    AFTER = _read_uint32_const("py_const_UOP_AFTER")
     CONST = _read_uint32_const("py_const_UOP_CONST")
     CMPLT = _read_uint32_const("py_const_UOP_CMPLT")
     CMPEQ = _read_uint32_const("py_const_UOP_CMPEQ")
@@ -548,8 +550,14 @@ class Thvm:
                                        c_int32(1 if on else 0)))
 
     def assign_base(self, t: Term) -> Term:
-        """The buffer under `t`'s ASSIGN chain (t itself when it is no ASSIGN)."""
+        """The buffer under `t`'s ASSIGN and AFTER chain (t itself when it is neither)."""
         return Term(int(_assign_base(c_uint64(int(t)))))
+
+    def view_store(self, view: Term, base: Term, x: Term) -> "Term | None":
+        """AFTER(base, ASSIGN(view, x)), base once x is stored through view, or None when view is
+        not one alias of base's buffer."""
+        r = int(_view_store(c_uint64(int(view)), c_uint64(int(base)), c_uint64(int(x))))
+        return Term(r) if r else None
 
     def uop_reaches(self, roots: "list[Term]", targets: "list[Term]") -> "list[bool]":
         """Which of `targets` occur under one of `roots`."""

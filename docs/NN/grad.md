@@ -87,6 +87,7 @@ plus an outer combiner. The adjoint table mirrors tinygrad / JAX:
 | `CMPLT/CMPEQ`     | non-differentiable; emits scalar zero                               |
 | `BITCAST/CONST/LOAD` | non-differentiable; cotangent dies                                |
 | `ASSIGN(dst, v)`  | `gy` to `v`, none to `dst`: an assign or a clone passes the cotangent to the value it writes (tinygrad `mixin/gradient.py:98-99`) |
+| `AFTER(d, ASSIGN(V(d), v))` | A write through `V`, a chain of RESHAPE, SHRINK, PERMUTE and FLIP over `d` (py's view assign): `V(gy)` to the ASSIGN, so to `v`; `where(m, 0, gy)` to `d`, with `m` the mask of the elements `V` writes, ones pushed back through each op's row above (tinygrad's `partial_store_gradient`, `mixin/gradient.py:52-63`) |
 | `KERNEL(...)`     | `grad_kernel_backprop` (see below)                                  |
 
 The outer combiner for binary ops is `UOP_ADD(BWD_a, BWD_b)`

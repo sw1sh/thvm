@@ -274,12 +274,16 @@ static u32 rw_state(u64 key) {
 }
 
 // The state an ASSIGN supersedes: its dst operand resolved through view
-// movement ops (the chain materialize aliases to the target buffer).
+// movement ops (the chain materialize aliases to the target buffer).  An AFTER
+// there is the state its write left.
 static int rw_sup_key(Term dst, u64 *key) {
   Term t = rw_resolve(dst);
   for (int hops = 0; hops < 256; hops++) {
     if (term_tag(t) != TAG_UOP || !op_is_view_movement((u8)term_ext(t))) break;
     t = rw_resolve(heap_read(term_val(t) + 0));
+  }
+  if (term_tag(t) == TAG_UOP && term_ext(t) == UOP_AFTER) {
+    t = rw_resolve(heap_read(term_val(t) + 1));
   }
   if (term_tag(t) == TAG_UOP && term_ext(t) == UOP_ASSIGN) {
     *key = term_val(t);
@@ -338,7 +342,8 @@ static int rw_note_assign(u64 loc, u32 edge, u32 r) {
 }
 
 // Push the heap children of node `t`.  Only a view movement op reached as
-// an ASSIGN dst passes the dst role to its source.
+// an ASSIGN dst passes the dst role to its source.  An AFTER reads the state
+// its write leaves, so its buffer is no read of the prior state.
 static int rw_push_children(Term t, u32 edge) {
   u64 loc = term_val(t);
   switch (term_tag(t)) {
@@ -346,6 +351,10 @@ static int rw_push_children(Term t, u32 edge) {
       u8 op = (u8)term_ext(t);
       if (op == UOP_ASSIGN) {
         return rw_push(heap_read(loc + 1), RW_EDGE_READ)
+            && rw_push(heap_read(loc + 0), RW_EDGE_DST);
+      }
+      if (op == UOP_AFTER) {
+        return rw_push(heap_read(loc + 1), edge == RW_EDGE_DST ? RW_EDGE_DST : RW_EDGE_READ)
             && rw_push(heap_read(loc + 0), RW_EDGE_DST);
       }
       u32 child = (edge == RW_EDGE_DST && op_is_view_movement(op)) ? RW_EDGE_DST : RW_EDGE_READ;

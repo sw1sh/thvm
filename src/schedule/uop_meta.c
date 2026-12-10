@@ -195,9 +195,10 @@ static int term_shape_in_uncached(Term t, u32 env_id, Shape *out) {
     }
     return 0;
   }
+  // AFTER = [node, dep] has node's shape.
   if (uop_is_unary_elementwise(op) || op == UOP_LOAD || op == UOP_FLIP
       || op == UOP_CAST || op == UOP_BITCAST || op == UOP_DETACH
-      || op == UOP_COPY) {
+      || op == UOP_COPY || op == UOP_AFTER) {
     return term_shape_in(heap_read(loc), 0, out);
   }
   // BUFFERIZE has its value's shape, as tinygrad's STAGE does

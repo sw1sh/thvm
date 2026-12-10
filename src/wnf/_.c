@@ -170,6 +170,22 @@ enter:
         whnf = next;
         goto apply;
       }
+      if (op == UOP_AFTER) {
+        // tinygrad's AFTER(node, dep) is node once dep has run: a write
+        // through a view of node's buffer (py's view assign) fires, then the
+        // whole buffer reads past it.
+        u64 aloc = term_val(next);
+        if (BUDGET_HIT) BAIL_AT(next);
+        WNF_S_POS = s_pos;
+        Term dep_w = wnf(heap_read(aloc + 1));
+        s_pos = WNF_S_POS;
+        if (term_tag(dep_w) == TAG_TEN) {
+          next = heap_read(aloc + 0);
+          goto enter;
+        }
+        whnf = next;
+        goto apply;
+      }
       // Any other UOP is WHNF once no child is active (uop_child_is_active: a
       // DP, a KERNEL or ASSIGN, or a UOP over one); F_UOP_CHILD frames drive
       // each active child in turn.

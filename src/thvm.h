@@ -1884,6 +1884,8 @@ fn Term uop_int_node(u32 opcode, Term a, Term b);                // the same nod
 fn Term uop_fast_idiv_rule(Term t, void *user);                  // late: x//c -> (x*m)>>s, x%c -> x-c*(x//c)
 fn Term uop_iwhere   (Term cond, Term then_v, Term else_v);
 fn int  uop_int_bounds(Term t, i64 *lo, i64 *hi);                 // tinygrad vmin/vmax; 0 = unknown
+fn u32  uop_src_count(Term t);                                    // the sources a rewrite reaches
+fn Term uop_src_at(Term t, u32 i);
 
 // === Movement-op range swizzlers ===
 // RESHAPE handler. Maps consumer's `out_rngs` (rank = out_ndim, with extents

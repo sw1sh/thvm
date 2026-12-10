@@ -329,6 +329,12 @@ static inline u32 grad_dep_hash(u64 loc, Term target) {
   return (u32)h & (GRAD_DEP_CAP - 1);
 }
 
+// The operands the chain rule walks: uop_arity's, and both of a tensor-level
+// AFTER's (the buffer and the write through its view).
+static u8 grad_src_n(u8 op) {
+  return op == UOP_AFTER ? 2 : uop_arity(op);
+}
+
 static int grad_depends_on_target(Term t, Term target) {
   if (target == 0) {
     return 1;
@@ -380,7 +386,7 @@ static int grad_depends_on_target(Term t, Term target) {
       e->target   = target;
       e->visiting = 1;
       e->result   = 1;
-      u8 ar = uop_arity((u8)op);
+      u8 ar = grad_src_n((u8)op);
       u8 res = 0;
       for (u8 i = 0; i < ar; i++) {
         if (grad_depends_on_target(heap_read(loc + i), target)) {
@@ -479,7 +485,7 @@ static u32 grad_op_diff_slot_mask(u8 op) {
     case UOP_GATHER:  return 0x1u;   // src
     case UOP_SCATTER: return 0x5u;   // base, src
     case UOP_ASSIGN:  return 0x2u;   // the value, not the dst
-    default:          return (1u << uop_arity(op)) - 1u;
+    default:          return (1u << grad_src_n(op)) - 1u;
   }
 }
 
@@ -494,7 +500,7 @@ static void grad_prewalk_descend_children(u8 op, u64 loc, Term target) {
     return;
   }
   u32 mask = grad_op_diff_slot_mask(op);
-  u8  ar   = uop_arity(op);
+  u8  ar   = grad_src_n(op);
   for (u8 i = 0; i < ar; i++) {
     if (mask & (1u << i)) {
       grad_prewalk_credit_and_descend(heap_read(loc + i), target);
@@ -765,6 +771,115 @@ static Term grad_zero_written(Term g, Term idx, u32 dim) {
   }
   term_dtype_in(g, 0, &dt);
   return uop_scatter(g, idx, grad_full(dt, &is, 0), dim, SCATTER_REPLACE, 0);
+}
+
+// The buffer a term stands for past its pending writes: down ASSIGN dsts and
+// AFTER nodes, as py_assign_base walks.
+static Term grad_storage_of(Term t) {
+  t = term_resolve(t);
+  while (term_tag(t) == TAG_UOP
+         && (term_ext(t) == UOP_ASSIGN || term_ext(t) == UOP_AFTER)) {
+    t = term_resolve(heap_read(term_val(t) + 0));
+  }
+  return t;
+}
+
+static int grad_is_store_view(Term t) {
+  if (term_tag(t) != TAG_UOP) {
+    return 0;
+  }
+  u8 op = term_ext(t);
+  return op == UOP_RESHAPE || op == UOP_SHRINK || op == UOP_PERMUTE || op == UOP_FLIP;
+}
+
+// View op `mop` (a RESHAPE, SHRINK, PERMUTE or FLIP) applied to g in place of
+// its source.
+static Term grad_view_forward(Term mop, Term g) {
+  u64 loc = term_val(mop);
+  if (term_ext(mop) == UOP_FLIP) {
+    return uop_flip(g, (u32)term_val(heap_read(loc + 1)));
+  }
+  u32 ndim = (u32)term_val(heap_read(loc + 1));
+  u32 n    = term_ext(mop) == UOP_SHRINK ? 2 * ndim : ndim;
+  u32 args[2 * MAX_DIM];
+  for (u32 i = 0; i < n; i++) {
+    args[i] = (u32)term_val(heap_read(loc + 2 + i));
+  }
+  switch (term_ext(mop)) {
+    case UOP_RESHAPE: return uop_reshape(g, ndim, args);
+    case UOP_SHRINK:  return uop_shrink(g, ndim, args);
+    default:          return uop_permute(g, ndim, args);
+  }
+}
+
+// The adjoint of view op `mop` on g, a value of mop's shape: g at mop's source
+// shape, zero where a SHRINK drops (the RESHAPE, SHRINK, PERMUTE and FLIP rows
+// below).  0 when the source has no shape.
+static Term grad_view_adjoint(Term mop, Term g) {
+  u64   loc = term_val(mop);
+  Shape s;
+  if (!term_shape_in(heap_read(loc), 0, &s)) {
+    return 0;
+  }
+  u32 a[2 * MAX_DIM];
+  switch (term_ext(mop)) {
+    case UOP_RESHAPE:
+      return uop_reshape(g, s.ndim, s.dims);
+    case UOP_FLIP:
+      return uop_flip(g, (u32)term_val(heap_read(loc + 1)));
+    case UOP_PERMUTE:
+      for (u32 i = 0; i < s.ndim; i++) {
+        a[term_val(heap_read(loc + 2 + i))] = i;
+      }
+      return uop_permute(g, s.ndim, a);
+    default:
+      for (u32 i = 0; i < s.ndim; i++) {
+        u32 e = (u32)term_val(heap_read(loc + 3 + 2 * i));
+        a[2 * i + 0] = (u32)term_val(heap_read(loc + 2 + 2 * i));
+        a[2 * i + 1] = s.dims[i] > e ? s.dims[i] - e : 0;
+      }
+      return uop_pad(g, s.ndim, a);
+  }
+}
+
+// tinygrad's AFTER(dest, STORE(view, x)) rules (mixin/gradient.py:95-102): the
+// write through `view` replaces that region of dest (partial_store_gradient,
+// :52-63), so dest gets g outside it and the write, which the ASSIGN rule
+// passes to x, gets g read through the view.  0 when the view is no chain of
+// RESHAPE, SHRINK, PERMUTE and FLIP over dest.
+static int grad_after_store(Term dest, Term view, Term g, Term *g_dest, Term *g_view) {
+  Term base = grad_storage_of(dest);
+  Term path[MAX_DIM * 8];
+  u32  n = 0;
+  Term b = term_resolve(view);
+  while (grad_storage_of(b) != base && grad_is_store_view(b) && n < MAX_DIM * 8) {
+    path[n++] = b;
+    b = term_resolve(heap_read(term_val(b) + 0));
+  }
+  if (grad_storage_of(b) != base) {
+    return 0;
+  }
+  *g_view = g;
+  if (n == 0) {
+    *g_dest = grad_zero_at(dest);
+    return 1;
+  }
+  for (u32 i = n; i-- > 0;) {
+    *g_view = grad_view_forward(path[i], *g_view);
+  }
+  Shape vs;
+  if (!term_shape_in(path[0], 0, &vs)) {
+    return 0;
+  }
+  Term mask = grad_full(DT_BOOL, &vs, 1);
+  for (u32 i = 0; i < n && mask != 0; i++) {
+    mask = grad_view_adjoint(path[i], mask);
+  }
+  if (mask == 0) {
+    return 0;
+  }
+  *g_dest = uop_where(mask, grad_zero_at(dest), g);
+  return 1;
 }
 
 // The SCATTER MAX / MIN row of the table: tinygrad's amax M.maximum(T)
@@ -1352,6 +1467,21 @@ static Term interact_grad_dispatch(Term grad_term) {
       // tinygrad mixin/gradient.py:105-106: a bitcast has no gradient.
       return grad_zero_at(y);
 
+    case UOP_AFTER: {
+      Term dest = heap_read(y_loc + 0);
+      Term dep  = heap_read(y_loc + 1);
+      Term dr   = term_resolve(dep);
+      Term g    = grad_gy_at(gy, y);
+      Term g_dest = 0, g_view = 0;
+      if (g == 0 || term_tag(dr) != TAG_UOP || term_ext(dr) != UOP_ASSIGN
+          || !grad_after_store(dest, heap_read(term_val(dr) + 0), g, &g_dest, &g_view)) {
+        grad_err_set("grad: no gradient rule for a write through this view");
+        return grad_zero_at(y);
+      }
+      return uop_binary(UOP_ADD, grad_bwd_for_child(dest, g_dest),
+                        grad_bwd_for_child(dep, g_view));
+    }
+
     case UOP_ASSIGN:
       // tinygrad mixin/gradient.py:98-99: an assign (or a clone) passes the
       // cotangent to the value it writes.
@@ -1398,8 +1528,8 @@ static inline void uop_act_memo_next_gen(void) {
   }
 }
 
-// Whether wnf must descend into UOP child t: a DP0/DP1, KERNEL or ASSIGN has
-// a rule to fire, and a passive UOP may hide one below.
+// Whether wnf must descend into UOP child t: a DP0/DP1, KERNEL, ASSIGN or
+// AFTER has a rule to fire, and a passive UOP may hide one below.
 fn u8 uop_child_is_active(Term t) {
   // Checked before term_resolve, which unwraps a grad DP0 to cell[0]: wnf must
   // still descend into it, or the DP0 survives and materialize bails on it.
@@ -1410,7 +1540,7 @@ fn u8 uop_child_is_active(Term t) {
   if (tag == TAG_DP0 || tag == TAG_DP1) return 1;
   if (tag == TAG_UOP) {
     u32 op = term_ext(r);
-    if (op == UOP_KERNEL || op == UOP_ASSIGN) return 1;
+    if (op == UOP_KERNEL || op == UOP_ASSIGN || op == UOP_AFTER) return 1;
     return uop_has_active_descendant_memo(r);
   }
   return 0;
@@ -1419,7 +1549,7 @@ fn u8 uop_child_is_active(Term t) {
 static u8 uop_has_active_descendant_memo(Term t) {
   if (term_tag(t) != TAG_UOP) return 0;
   u32 op = term_ext(t);
-  if (op == UOP_KERNEL || op == UOP_ASSIGN) return 0;
+  if (op == UOP_KERNEL || op == UOP_ASSIGN || op == UOP_AFTER) return 0;
   u8 ar = uop_arity((u8)op);
   u64 loc = term_val(t);
   // One generation per uop_next_active_child scan, whose sibling slots share

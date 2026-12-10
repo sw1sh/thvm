@@ -1106,7 +1106,7 @@ static int bufferize_reads_no_buffer_rec(Term t, u32 *budget) {
   switch (op) {
     case UOP_KERNEL: case UOP_BUFFERIZE: case UOP_BUFFER: case UOP_DEFINE_VAR:
     case UOP_ASSIGN: case UOP_GATHER:    case UOP_SCATTER: case UOP_COPY:
-    case UOP_LOAD:   case UOP_INDEX_E:   case UOP_STORE:
+    case UOP_LOAD:   case UOP_INDEX_E:   case UOP_STORE:   case UOP_AFTER:
       return 0;
   }
   u64 loc = term_val(t);

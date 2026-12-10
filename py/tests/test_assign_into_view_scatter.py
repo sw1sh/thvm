@@ -2,11 +2,9 @@
 
 The GPT2 kv-cache write `cache[:, :, p:p+n, :, :].assign(stack(xk, xv))`
 relies on this: each decode step writes one position's keys/values into a
-persistent cache, then reads the whole `[:p+1]` slice back.  thvm's eager
-UOP_ASSIGN writes one contiguous run at the view's offset, so a view of a
+persistent cache, then reads the whole `[:p+1]` slice back.  A view of a
 buffer (a shrink, reshape, permute, flip or detach of it, or of a view of it)
-hands x to its base, which takes it where the view reads it, down to the
-buffer, on the device, as tinygrad's assign through a view.
+stores x through the view, as tinygrad's assign does (test_view_assign_after).
 """
 import unittest
 

@@ -388,7 +388,7 @@ Grouped by purpose. Defaults from source; "toggle" = any non-`0`/non-empty value
   same values and gradients, one add per extra piece, except that a -0.0
   reads +0.0 (0 + -0.0), where tinygrad keeps -0.0 on both its stack and
   its pad paths.
-- **MULTI / AFTER / TUPLE / FUNCTION+grad_fxn** - *large*. No custom grad functions; blocks higher-order grads.
+- **MULTI / TUPLE / FUNCTION+grad_fxn** - *large*. No custom grad functions; blocks higher-order grads.  A tensor-level `AFTER` exists for one use, py's view assign: `AFTER(buffer, ASSIGN(view, x))` with a single write as its dependency, where tinygrad's AFTER takes any number.
 - **Higher-order gradients (grad of grad)** - *large*. thvm grads are AST Terms, not differentiable Tensors; would need `TENS[tid].grad` rearchitected as a Tensor.
 - **LARS / Muon optimizers** - *medium each*. Only SGD + Adam; Muon aliased to Adam.
 

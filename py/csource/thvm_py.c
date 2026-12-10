@@ -573,12 +573,24 @@ EXPORT uint32_t py_uop_leaf_tids(uint64_t root, uint32_t *out, uint32_t cap) {
 
 // The buffer an ASSIGN chain writes: a second assign to a pending one writes
 // that buffer, its value reading the first, as tinygrad's AFTER chain does.
+// An AFTER (a write through a view, py_view_store) is its buffer too.
 EXPORT uint64_t py_assign_base(uint64_t t) {
   Term a = term_resolve((Term)t);
-  while (term_tag(a) == TAG_UOP && term_ext(a) == UOP_ASSIGN) {
+  while (term_tag(a) == TAG_UOP && (term_ext(a) == UOP_ASSIGN || term_ext(a) == UOP_AFTER)) {
     a = term_resolve(heap_read(term_val(a) + 0));
   }
   return a;
+}
+
+// tinygrad's view assign (tensor.py:236-274): base after x is stored through
+// view, AFTER(base, ASSIGN(view, x)), which writes only the view's elements.  0
+// when the view is not one alias of base's buffer (view_store_fits).
+EXPORT uint64_t py_view_store(uint64_t view, uint64_t base, uint64_t x) {
+  View v;
+  if (!view_store_fits((Term)view, (Term)base, &v)) {
+    return 0;
+  }
+  return uop_after((Term)base, uop_binary(UOP_ASSIGN, (Term)view, (Term)x));
 }
 
 // out[i] = 1 iff targets[i] occurs under one of roots[]: realize() takes along
@@ -600,19 +612,18 @@ EXPORT void py_uop_reaches(uint64_t const *roots, uint32_t n_roots, uint64_t con
     if (uop_map_get(&want, n, &hit)) {
       out[(u32)hit - 1] = 1;
     }
-    u8 op = term_ext(n);
-    for (u8 s = 0; op != UOP_KERNEL && s < uop_arity(op); s++) {
-      uop_walk_push(&w, term_resolve(heap_read(term_val(n) + s)));
+    for (u32 s = 0; s < uop_src_count(n); s++) {
+      uop_walk_push(&w, term_resolve(uop_src_at(n, s)));
     }
   }
   uop_walk_free(&w);
   uop_map_free(&want);
 }
 
-// The ASSIGNs under roots (not inside a KERNEL), each in from[] with what it
-// reads as once fired in to[]: its dst, ASSIGNs in the dst mapped too, as
-// tinygrad's realize maps every assign it ran to its buffer.  Returns the
-// count, at most cap.
+// The ASSIGNs and AFTERs under roots (not inside a KERNEL), each in from[] with
+// what it reads as once fired in to[]: an ASSIGN's dst, an AFTER's buffer, the
+// ones in those mapped too, as tinygrad's realize maps every assign it ran to
+// its buffer.  Returns the count, at most cap.
 EXPORT uint32_t py_assign_dsts(uint64_t const *roots, uint32_t n_roots, uint64_t *from,
                                uint64_t *to, uint32_t cap) {
   UOpWalk w = {0};
@@ -623,12 +634,12 @@ EXPORT uint32_t py_assign_dsts(uint64_t const *roots, uint32_t n_roots, uint64_t
   Term t;
   while ((t = uop_walk_pop(&w)) != 0) {
     u8 op = term_ext(t);
-    if (op == UOP_ASSIGN && n < cap) {
+    if ((op == UOP_ASSIGN || op == UOP_AFTER) && n < cap) {
       from[n] = t;
       to[n++] = term_resolve(heap_read(term_val(t)));
     }
-    for (u8 s = 0; op != UOP_KERNEL && s < uop_arity(op); s++) {
-      uop_walk_push(&w, term_resolve(heap_read(term_val(t) + s)));
+    for (u32 s = 0; s < uop_src_count(t); s++) {
+      uop_walk_push(&w, term_resolve(uop_src_at(t, s)));
     }
   }
   uop_walk_free(&w);
@@ -701,6 +712,7 @@ EXPORT uint32_t py_const_UOP_ADD(void)   { return UOP_ADD; }
 EXPORT uint32_t py_const_UOP_MUL(void)   { return UOP_MUL; }
 EXPORT uint32_t py_const_UOP_NEG(void)   { return UOP_NEG; }
 EXPORT uint32_t py_const_UOP_ASSIGN(void){ return UOP_ASSIGN; }
+EXPORT uint32_t py_const_UOP_AFTER(void) { return UOP_AFTER; }
 EXPORT uint32_t py_const_UOP_CONST(void) { return UOP_CONST; }
 EXPORT uint32_t py_const_UOP_CMPLT(void) { return UOP_CMPLT; }
 EXPORT uint32_t py_const_UOP_CMPEQ(void) { return UOP_CMPEQ; }

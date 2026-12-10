@@ -35,11 +35,10 @@ fn void uop_leaf_tids(Term root, u32 *out_tids, u32 cap, u32 *n_out) {
     visited[loc] = 1;
 
     if (tag == TAG_UOP) {
-      u32 op = term_ext(t);
-      u8 ar  = uop_arity((u8)op);
-      for (u8 i = 0; i < ar; i++) {
+      u32 ar = uop_src_count(t);
+      for (u32 i = 0; i < ar; i++) {
         if (sp + 1 >= HEAP_NEXT) break;
-        stack[sp++] = heap_read(loc + i);
+        stack[sp++] = uop_src_at(t, i);
       }
     } else if (tag == TAG_DP0 || tag == TAG_DP1) {
       if (sp + 1 < HEAP_NEXT) stack[sp++] = heap_read(loc);

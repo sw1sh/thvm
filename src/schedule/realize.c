@@ -616,6 +616,7 @@ fn Term thvm_realize(Term expr) {
   for (int iter = 0; iter < THVM_REALIZE_MAX_ITERS; iter++) {
     u32 kn0   = KERNELS_NEXT;
     u64 itrs0 = ITRS;
+    u64 dr0   = MATERIALIZE_DSTS_RESOLVED;
     // Cold-start lever: parallel-compile every kernel the prior iteration's
     // materialize emitted BEFORE this wnf fires them one-at-a-time.  Without
     // this, each kernel's first dispatch blocks on its own serial clang
@@ -638,7 +639,10 @@ fn Term thvm_realize(Term expr) {
     xpass_cc_populate(res);
     Term mat = thvm_materialize(res);
     iters_used = iter + 1;
-    if (KERNELS_NEXT == kn0 && ITRS == itrs0) { res = mat; break; }
+    if (KERNELS_NEXT == kn0 && ITRS == itrs0 && MATERIALIZE_DSTS_RESOLVED == dr0) {
+      res = mat;
+      break;
+    }
     kernel_compute_consumer_counts();
     res = mat;
   }
@@ -728,6 +732,7 @@ fn Term thvm_realize_many(Term ctr_term) {
     for (int iter = 0; iter < THVM_REALIZE_MAX_ITERS; iter++) {
       u32 kn0   = KERNELS_NEXT;
       u64 itrs0 = ITRS;
+      u64 dr0   = MATERIALIZE_DSTS_RESOLVED;
       // Cold-start lever: parallel-compile the prior iteration's emitted
       // kernels before the per-child wnf below fires them serially (see
       // thvm_realize for the full rationale).  Idempotent + cache-keyed.
@@ -755,7 +760,7 @@ fn Term thvm_realize_many(Term ctr_term) {
                 iters_used, KERNELS_NEXT - kn0, (unsigned long long)(ITRS - itrs0));
       }
       iters_used++;
-      if (KERNELS_NEXT == kn0 && ITRS == itrs0) break;
+      if (KERNELS_NEXT == kn0 && ITRS == itrs0 && MATERIALIZE_DSTS_RESOLVED == dr0) break;
       kernel_compute_consumer_counts();
       if (n_waves > 1 && realize_wave_done(all, lo, hi)) break;
     }

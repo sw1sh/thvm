@@ -3722,8 +3722,46 @@ static u32 view_resolve(Term t) {
   return view_resolve_inner(t, view_chain_needs_boundary_base(t));
 }
 
+// The alias an AFTER's write lands in, on any backend: no kernel reads it, and
+// tensor_assign writes each element where its view puts it.
+static u32 view_resolve_dst(Term t) {
+  return view_resolve_inner(t, 0);
+}
+
+// Whether a write through `view`, a chain of RESHAPE, SHRINK, PERMUTE and FLIP
+// over `base` (a buffer, or pending writes into one), lands in one alias of the
+// buffer, as materialize_after_dst resolves it once the writes before it fire.
+fn int view_store_fits(Term view, Term base, View *out) {
+  Term t = term_resolve(view);
+  if (t == term_resolve(base)) {
+    while (term_tag(t) == TAG_UOP
+           && (term_ext(t) == UOP_ASSIGN || term_ext(t) == UOP_AFTER)) {
+      t = term_resolve(heap_read(term_val(t) + 0));
+    }
+    u32 tid = term_tag(t) == TAG_TEN ? (u32)term_val(t) : 0;
+    if (tid == 0 || tid >= TENS_NEXT || dtype_is_packed(TENS[tid].dtype)) return 0;
+    *out = TENS[tid].view;
+    return 1;
+  }
+  if (term_tag(t) != TAG_UOP) return 0;
+  u64  loc = term_val(t);
+  View src;
+  switch (term_ext(t)) {
+    case UOP_RESHAPE: case UOP_SHRINK: case UOP_PERMUTE: case UOP_FLIP:
+      if (!view_store_fits(heap_read(loc), base, &src)) return 0;
+      break;
+    default:
+      return 0;
+  }
+  switch (term_ext(t)) {
+    case UOP_RESHAPE: return view_apply_reshape(&src, loc, out);
+    case UOP_SHRINK:  return view_apply_shrink (&src, loc, out);
+    case UOP_PERMUTE: return view_apply_permute(&src, loc, out);
+    default:          return view_apply_flip   (&src, loc, out);
+  }
+}
+
 static u32 view_resolve_inner(Term t, int boundary_base) {
-  if (CURRENT_BACKEND == NULL || !CURRENT_BACKEND->view_aware) return 0;
   u8 tag = term_tag(t);
   if (tag == TAG_TEN) {
     u32 tid = (u32)term_val(t);
@@ -4664,6 +4702,24 @@ static Term emit_kernel_for_boundary(u32 bi) {
   return kernel_term;
 }
 
+// The realize fixpoint counts each resolution below as progress: the write
+// fires in the next pass, which may emit no kernel.
+static u64 MATERIALIZE_DSTS_RESOLVED = 0;
+
+// An AFTER's write through a view of its buffer: the view becomes a TAG_TEN
+// alias of the buffer, where interact_assign writes.  A view over a write still
+// pending (another AFTER) stays until that one fires and reduces to the buffer.
+static void materialize_after_dst(u64 aloc) {
+  Term dst = heap_read(aloc + 0);
+  if (term_tag(dst) == TAG_UOP && op_is_view_movement(term_ext(dst))) {
+    u32 alias = view_resolve_dst(dst);
+    if (alias != 0) {
+      heap_set(aloc + 0, term_new(0, TAG_TEN, TENS[alias].dtype, alias));
+      MATERIALIZE_DSTS_RESOLVED++;
+    }
+  }
+}
+
 // Walk a UOp DAG for UOP_ASSIGN nodes at any depth and materialize each one's
 // src in place (heap_set on cell + 1), so the surrounding emission sees a
 // kernel chain producing a TEN, not a raw UOp graph.  Stops at non-UOp tags and
@@ -4672,7 +4728,7 @@ static void materialize_inner_assigns_rec(Term term, u8 *visited, u64 cap) {
   if (term_tag(term) != TAG_UOP) return;
   u32 op = term_ext(term);
   if (op == UOP_KERNEL) return;
-  u8 ar = uop_arity((u8)op);
+  u8 ar = op == UOP_AFTER ? 2 : uop_arity((u8)op);
   if (ar == 0) return;
   u64 loc = term_val(term);
   // Each node once: walking a shared node once per incoming edge is exponential
@@ -4684,6 +4740,10 @@ static void materialize_inner_assigns_rec(Term term, u8 *visited, u64 cap) {
     if (term_tag(child) != TAG_UOP) continue;
     if (term_ext(child) == UOP_ASSIGN) {
       u64  cloc     = term_val(child);
+      if (op == UOP_AFTER) {
+        materialize_after_dst(cloc);
+        materialize_inner_assigns_rec(heap_read(cloc + 0), visited, cap);
+      }
       Term csrc     = heap_read(cloc + 1);
       Term csrc_mat = thvm_materialize(csrc);
       if (csrc_mat != csrc) heap_set(cloc + 1, csrc_mat);
@@ -4889,6 +4949,11 @@ fn Term thvm_materialize(Term term) {
     Term src_cell   = heap_read(loc + 1);
     Term src_mat    = thvm_materialize(src_cell);
     if (src_mat != src_cell) heap_set(loc + 1, src_mat);
+    return term;
+  }
+  // AFTER is reduced by wnf too: its write fires, then it reads as its buffer.
+  if (term_ext(term) == UOP_AFTER) {
+    materialize_inner_assigns(term);
     return term;
   }
   // Materialize the src of every nested ASSIGN in place.  An ASSIGN inside an

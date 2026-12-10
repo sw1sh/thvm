@@ -37,8 +37,8 @@ _LEAF_TENSORS: "weakref.WeakValueDictionary[int, Tensor]" = \
 # Each float full still a lazy constant: backward() makes it a leaf (Tensor.ones as a weight).
 # Keyed by id: a WeakSet finds a member by ==, which on Tensors builds an elementwise compare.
 _LAZY_FULLS: "weakref.WeakValueDictionary[int, Tensor]" = weakref.WeakValueDictionary()
-# Tensors whose term is a pending UOP_ASSIGN.  Every realize takes them along, so one fired inside
-# another tensor's realize never stays a term whose kernel the kernel GC strips.
+# Tensors whose term is a pending UOP_ASSIGN or AFTER.  Every realize takes them along, so one fired
+# inside another tensor's realize never stays a term whose kernel the kernel GC strips.
 _PENDING_ASSIGNS: "weakref.WeakValueDictionary[int, Tensor]" = weakref.WeakValueDictionary()
 
 
@@ -66,7 +66,7 @@ def _becomes(ts, old, assigns, share: bool) -> None:
     node."""
     roots = [(o, t.term) for t, o in zip(ts, old)
              if int(o) != int(t.term) and _TH.term_tag(o) == _TAG_UOP
-             and (_TH.term_ext(o) == K.ASSIGN
+             and (_holds_buffer(o)
                   or share and not _TH.term_reads_no_buffer(o) and _TH.view_chain(o) is None)]
     pairs = {int(a): (a, d) for a, d in assigns}
     pairs |= {int(o): (o, n) for o, n in roots}
@@ -79,6 +79,11 @@ def _becomes(ts, old, assigns, share: bool) -> None:
         if int(r) != int(x.term):
             x.term = r
             x._pin(lazy=x._pin_id != 0)
+
+
+def _holds_buffer(t) -> bool:
+    """Whether t is a pending write into a buffer: an ASSIGN, or an AFTER (a write through a view)."""
+    return _TH.term_tag(t) == _TAG_UOP and _TH.term_ext(t) in (K.ASSIGN, K.AFTER)
 
 
 def _refresh_views(base: "Tensor") -> None:
@@ -453,19 +458,30 @@ class Tensor(OpMixin, metaclass=_TensorMeta):
         """Lazy in-place update (tinygrad tensor.py:236-274): UOP_ASSIGN(self, x) writes x into
         self's buffer when realized, keeping the buffer, so a JIT capture can replay it."""
         x = x if isinstance(x, Tensor) else Tensor(x, dtype=self._dtype)
-        # A view of a buffer (the kv-cache write `cache[:, :, p:p+n].assign(...)`): its base takes x
-        # where the view reads it, as tinygrad's STORE through the view (tensor.py:250-267), down to
-        # the buffer, a pending assign like any other; UOP_ASSIGN would write one contiguous run at
-        # the view's offset.
+        # A view of a buffer (the kv-cache write `cache[:, :, p:p+n].assign(...)`) stores x through
+        # the view, as tinygrad's (tensor.py:250-267): the buffer becomes AFTER(buffer, ASSIGN(view,
+        # x)), a pending assign that writes only the view's elements, and every view of it reads past
+        # the write.  A view that is not one alias of the buffer (through a bitcast or a detach, a
+        # packed dtype) has its base take x where the view reads it, writing the whole buffer.
         if self._view is not None:
+            xv = x._broadcast_to(self._shape).cast(self._dtype)
+            root = self
+            while root._view is not None:
+                root = root._view[0]
+            after = _TH.view_store(self.term, root.term, xv.term)
+            if after is not None:
+                root.term = after
+                _PENDING_ASSIGNS[id(root)] = root
+                _refresh_views(root)
+                return self
             base, fwd, inv = self._view
-            xb, inside = inv(x._broadcast_to(self._shape).cast(self._dtype))
+            xb, inside = inv(xv)
             base.assign(xb if inside is None else inside.where(xb, base))
             self.term = fwd(base).term
             _refresh_views(base)
             return self
         tag = int(_TH.term_tag(self.term))
-        if tag != _TAG_TEN and not (tag == _TAG_UOP and _TH.term_ext(self.term) == K.ASSIGN):
+        if tag != _TAG_TEN and not _holds_buffer(self.term):
             # A pending value has no buffer to write, so it takes x's value, as tinygrad initializes
             # one that views no live tensor (tensor.py:253-257).
             self.term = x._broadcast_to(self._shape).term
@@ -1265,8 +1281,7 @@ class Tensor(OpMixin, metaclass=_TensorMeta):
         """out as a view of self when self is a buffer, a pending assign into one, or a view of one, so
         an assign into out writes self (see assign()): fwd remakes out from self, inv takes a value
         of out's shape to self's shape and the mask of the elements out reads (None: all of them)."""
-        tag = int(_TH.term_tag(self.term))
-        if self._view is not None or tag == _TAG_TEN or (tag == _TAG_UOP and _TH.term_ext(self.term) == K.ASSIGN):
+        if self._view is not None or int(_TH.term_tag(self.term)) == _TAG_TEN or _holds_buffer(self.term):
             out._view = (self, fwd, inv)
         return out
 
