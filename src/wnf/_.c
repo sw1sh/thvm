@@ -153,6 +153,13 @@ enter:
           next = heap_read(aloc + 0);
           goto enter;
         }
+        // Fired earlier this pass: the write landed with its src's kernels, so
+        // it reads as dst without running them again (a later realize
+        // iteration reaches every write of a chain anew).
+        if (assign_fire_claimed(aloc)) {
+          next = heap_read(aloc + 0);
+          goto enter;
+        }
         if (wnf_stuck(aloc)) {
           whnf = next;
           goto apply;

@@ -130,8 +130,18 @@ view, a pad's gated read included, whose address is the store's
 wherever the gate holds (`addr_same_ungated`): a src that reads dst
 permuted, flipped, shifted or reduced keeps its own output and the
 copy, as tinygrad gives such a value a buffer of its own
-(`fix_store_hazard`, `schedule/prepare.py:89-101`).  Two writes of
-one value in a row, `ASSIGN(ASSIGN(dst, v), v)`, are the first, as
+(`fix_store_hazard`, `schedule/prepare.py:89-101`).  A write into an
+earlier write of one buffer, `ASSIGN(ASSIGN(x, s1), s2)` (py's
+repeated `x += 1`, tinygrad's store into the first write's AFTER,
+which its assign walks down to the buffer, `tensor.py:259-262`),
+stores into x too once the earlier write fired this pass or its
+kernel stores into x (`store_target_dst`), and in the latter case
+only when that kernel feeds the new one (`kernel_feeds`), so the two
+stores land in order.  A read of such a write forwards through the
+chain, so n updates compile in one pass and run n kernels, as
+tinygrad's do; wnf reads a write that fired earlier in the pass as
+its dst without reducing its src again (`assign_fire_claimed`).  Two
+writes of one value in a row, `ASSIGN(ASSIGN(dst, v), v)`, are the first, as
 tinygrad drops the second store (`schedule/prepare.py:246-247`): the
 second would compile `v` again, its first kernel now storing into
 dst.  Such a kernel

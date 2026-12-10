@@ -143,6 +143,62 @@ int main(void) {
     }
   }
 
+  TEST_BEGIN("realize-assign-chain/a-chain-of-updates-is-one-kernel-each");
+  {
+    // tinygrad runs each update's kernel once, storing into the buffer: no
+    // copy, and no re-run of an update that already landed.
+    Term x0 = ten4(0.0f), x = x0, one = ten4(1.0f);
+    for (u32 i = 0; i < 8; i++) {
+      x = mk_assign(x, uop_binary(UOP_ADD, x, one));
+    }
+    u64 k0 = GC_COUNTS[0];
+    (void)thvm_realize(x);
+    CHECK(thvm_realize_error()[0] == '\0');
+    CHECK(first(x0) == 8.0f);
+    CHECK(GC_COUNTS[0] - k0 == 8);
+  }
+
+  TEST_BEGIN("realize-assign-chain/a-write-reading-none-of-a-pending-one-lands-after-it");
+  {
+    // The second write stores into the buffer only once the first one has.
+    Term x0 = ten4(0.0f);
+    Term x1 = mk_assign(x0, uop_binary(UOP_ADD, x0, ten4(1.0f)));
+    Term x2 = mk_assign(x1, uop_binary(UOP_MUL, ten4(3.0f), ten4(2.0f)));
+    (void)thvm_realize(x2);
+    CHECK(thvm_realize_error()[0] == '\0');
+    CHECK(first(x0) == 6.0f);
+  }
+
+  TEST_BEGIN("realize-assign-chain/reads-between-updates-keep-their-values");
+  {
+    // tinygrad's test_pending_assign_chain_preserves_intermediate_reads, one
+    // realize per read as its item() calls, then all reads in one realize.
+    for (u32 together = 0; together < 2; together++) {
+      Term x0 = ten4(0.0f), one = ten4(1.0f), zero = ten4(0.0f), x = x0, k[4];
+      for (u32 i = 0; i < 3; i++) {
+        k[i] = uop_binary(UOP_ADD, x, zero);
+        x    = mk_assign(x, uop_binary(UOP_ADD, x, one));
+      }
+      k[3] = x;
+      if (together) {
+        Term r = thvm_realize_many(term_new_ctr(0, k, 4));
+        CHECK(thvm_realize_error()[0] == '\0');
+        for (u32 i = 0; i < 4; i++) {
+          k[i] = term_ctr_at(r, i);
+        }
+      } else {
+        for (u32 i = 0; i < 4; i++) {
+          k[i] = thvm_realize(k[i]);
+          CHECK(thvm_realize_error()[0] == '\0');
+        }
+      }
+      for (u32 i = 0; i < 3; i++) {
+        CHECK(first(k[i]) == (float)i);
+      }
+      CHECK(first(x0) == 3.0f);
+    }
+  }
+
   TEST_BEGIN("realize-assign-chain/two-update-chains-realize-together");
   {
     Term a0 = ten4(0.0f), b0 = ten4(0.0f), a = a0, b = b0, one = ten4(1.0f);

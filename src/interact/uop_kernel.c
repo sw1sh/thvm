@@ -148,6 +148,17 @@ fn int assign_fire_claim(u64 loc) {
   }
 }
 
+// 1 iff `loc` was claimed this pass: its write landed, its src's kernels with it.
+fn int assign_fire_claimed(u64 loc) {
+  u64 stamp = (u64)ASSIGN_PASS_EPOCH + 1;
+  if (loc == 0 || ASSIGN_FIRE_LEN_STAMP != stamp || ASSIGN_FIRE_LEN == 0) return 0;
+  u32 mask = ASSIGN_FIRE_CAP - 1;
+  for (u32 i = assign_fire_hash(loc) & mask;; i = (i + 1) & mask) {
+    if (ASSIGN_FIRE_STAMP[i] != stamp) return 0;
+    if (ASSIGN_FIRE_LOC[i] == loc) return 1;
+  }
+}
+
 // Cross-backend kernel inputs.  A kernel runs on its output's backend; an
 // input on another backend (a CPU weight feeding a Metal net) is staged there
 // once and reused across re-fires, as tinygrad moves operands to the kernel's
