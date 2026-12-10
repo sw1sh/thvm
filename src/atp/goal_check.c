@@ -7,6 +7,22 @@ static u32 atp_goals_first_unjoined(const AtpState *s) {
   return 0;
 }
 
+// Symbols of t added to n, counted only up to just past cap.
+static u32 atp_goal_size_capped(Term t, u32 cap, u32 n) {
+  if (n > cap) {
+    return n;
+  }
+  n++;
+  if (term_tag(t) != TAG_CTR) {
+    return n;
+  }
+  u32 k = term_ctr_n(t);
+  for (u32 i = 0; i < k && n <= cap; i++) {
+    n = atp_goal_size_capped(term_ctr_at(t, i), cap, n);
+  }
+  return n;
+}
+
 fn AtpStatus thvm_atp_goal_check(AtpState *s) {
   if (s == NULL || s->goal_lhs == 0) return ATP_RUNNING;
 
@@ -35,6 +51,14 @@ fn AtpStatus thvm_atp_goal_check(AtpState *s) {
     // pairs, and only the goal chain belongs in the recording.
     s->narrow_rec_active = 1u;
     for (u32 i = 0; i < ATP_NARROW_BUDGET; i++) {
+      // Each greedy step instantiates the goal and keeps it, so the goal grows with every
+      // step, and each step unifies every position with every rule: on a grown goal one
+      // check outlasts the wall in occurs checks (lpo-cap on GRP656-10).  The cap is read
+      // before a step, as every step taken is in the proof recording.
+      u32 sz = atp_goal_size_capped(lhs, ATP_NARROW_MAX_GOAL, 0u);
+      if (atp_goal_size_capped(rhs, ATP_NARROW_MAX_GOAL, sz) > ATP_NARROW_MAX_GOAL) {
+        break;
+      }
       Term new_lhs = 0, new_rhs = 0;
       u8 ok = thvm_atp_narrow_step(s, lhs, rhs,
                                    &new_lhs, &new_rhs,

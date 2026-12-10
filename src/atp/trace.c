@@ -505,13 +505,31 @@ fn u32 thvm_atp_proof_extract(AtpState *s, AtpProofStep *out, u32 cap) {
   // proof rewrites the equation L == R: first L down to its normal
   // form, then R down to the same normal form, ending at NF == NF.
   u32  n = 0;
-  Term nf_lhs, nf_rhs;
-  u32  n0;
+  Term nf_lhs = 0, nf_rhs = 0;
+  u32  n0 = 0;
+  u8   ft_replay = 0u;
 #if defined(THVM_ATPFT_NORM) && defined(THVM_ATPFT_RULES)
-  if (s->use_mixmost_nf) {
+  ft_replay = s->use_mixmost_nf;
+#endif
+  if (!ft_replay) {
+    nf_lhs = atp_proof_record_side(s, s->goal_lhs, 0u, out, cap, &n);
+    n0 = n;                               // boundary: side-0 steps in [0, n0)
+    nf_rhs = atp_proof_record_side(s, s->goal_rhs, 1u, out, cap, &n);
+#if defined(THVM_ATPFT_NORM) && defined(THVM_ATPFT_RULES)
+    // The search's goal check normalizes on the FT path, in another order than this Term-side
+    // record: on a non-confluent R the record can miss a join the search reached (RNG130-1
+    // under LPO), where the FT replay below still meets it.
+    if (!kbo_eq(nf_lhs, nf_rhs)) {
+      n = 0u;
+      ft_replay = 1u;
+    }
+#endif
+  }
+#if defined(THVM_ATPFT_NORM) && defined(THVM_ATPFT_RULES)
+  if (ft_replay) {
     // Order-faithful extraction: replay the goal reduction in the SAME
     // FT-mixmost (WM innermost) order the search proved with, recording
-    // AtpProofSteps.  The Term-side outermost record below reaches
+    // AtpProofSteps.  The Term-side outermost record above reaches
     // DIFFERENT (non-joining) normal forms on the non-confluent proof-
     // time R -- nf_lhs != nf_rhs -> return 0 -> empty-goal-chain.
     atp_ft_mirror_ensure(s);
@@ -523,13 +541,8 @@ fn u32 thvm_atp_proof_extract(AtpState *s, AtpProofStep *out, u32 cap) {
     AtpFtCell *rf = atp_rewrite_normalize_ft_proofsteps(
         s, ft_from_term(a, s->goal_rhs, 0), ATP_PROOF_MAX_STEPS, 1u, out, &n, cap);
     nf_rhs = ft_to_term(rf);
-  } else
-#endif
-  {
-    nf_lhs = atp_proof_record_side(s, s->goal_lhs, 0u, out, cap, &n);
-    n0 = n;                               // boundary: side-0 steps in [0, n0)
-    nf_rhs = atp_proof_record_side(s, s->goal_rhs, 1u, out, cap, &n);
   }
+#endif
 
   if (getenv("THVM_ATP_GOAL_NF_DEBUG")) {
     char lb[512], rb[512];

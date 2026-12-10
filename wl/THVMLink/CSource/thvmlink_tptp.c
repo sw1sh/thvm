@@ -591,10 +591,6 @@ static const TptpUeqLane TPTP_UEQ_EQUALS = {
   .name = "equals", .steps = 500000u, .cp_weight_mode = 0xffu,
   .canon = 1u, .equals_goal = 2u, .preset_wm = 1u,
 };
-static const TptpUeqLane TPTP_UEQ_FLATTEN_BARE = {
-  .name = "flatten-bare", .steps = 500000u, .cp_weight_mode = 0xffu,
-  .canon = 1u, .flatten_goal = 1u,
-};
 static const TptpUeqLane TPTP_UEQ_UNFOLD_TGT_BD = {
   .name = "unfold-tgt-bd", .steps = 500000u, .cp_weight_mode = 0u,
   .awr_age = 1u, .awr_wt = 4u, .canon = 1u, .def_unfold = 2u,
@@ -604,20 +600,13 @@ static const TptpUeqLane TPTP_UEQ_ENCOMPASS = {
   .name = "encompass", .steps = 5000000u, .cp_weight_mode = 0xffu,
   .canon = 1u, .preset_wm = 1u, .encompass_demod = 1u,
 };
-static const TptpUeqLane TPTP_UEQ_TWEE_FREQ = {
-  .name = "twee-freq", .sym_prec = "frequency", .steps = 500000u,
-  .cp_weight_mode = 8u, .cp_set_ir_budget = 5u, .twee_lhs_w = 1,
-  .canon = 1u, .flatten_goal = 1u, .simpler_join = 1u, .lazy_ground_join = 1u,
-  .backward_subsume = 1u, .backward_demod = 1u, .cp_set_interreduce = 1u,
-  .orphan_murder = 1u, .use_w2_off = 1u,
-};
 static const TptpUeqLane TPTP_UEQ_WM = {
   .name = "wm", .steps = 500000u, .cp_weight_mode = 0xffu,
   .canon = 1u, .preset_wm = 1u,
 };
-static const TptpUeqLane TPTP_UEQ_UNFOLD_TGT = {
-  .name = "unfold-tgt", .steps = 500000u, .cp_weight_mode = 0xffu,
-  .canon = 1u, .def_unfold = 2u, .tgt_mode = 1u,
+static const TptpUeqLane TPTP_UEQ_NARROWQ = {
+  .name = "narrowq", .steps = 500000u, .cp_weight_mode = 0xffu,
+  .canon = 1u, .preset_wm = 1u, .narrow_queue = 1u,
 };
 static const TptpUeqLane TPTP_UEQ_OTTER_LPO = {
   .name = "otter-lpo", .sym_prec = "const-frequency", .steps = 500000u,
@@ -630,6 +619,23 @@ static const TptpUeqLane TPTP_UEQ_LPO_CAP = {
   .name = "lpo-cap", .sym_prec = "reverse-frequency", .steps = 500000u,
   .cp_weight_mode = 0u, .awr_age = 1u, .awr_wt = 32u, .max_cp_side = 150u,
   .canon = 1u, .use_lpo = 1u, .backward_demod = 1u, .forward_subsume = 1u,
+};
+static const TptpUeqLane TPTP_UEQ_KWS_PREC = {
+  .name = "kws-prec", .steps = 500000u, .def_unfold = 1u, .sym_prec = "unary-frequency",
+  .kws = "precedence", .kmz = 1u, .cp_weight_mode = 0u, .awr_age = 1u, .awr_wt = 4u,
+  .canon = 1u, .tgt_mode = 1u, .tgt_fold = 1u, .backward_demod = 1u, .forward_subsume = 1u,
+  .lrs = 1u,
+};
+static const TptpUeqLane TPTP_UEQ_LPO_GROUND = {
+  .name = "lpo-ground", .steps = 500000u, .def_unfold = 1u, .sym_prec = "unary-frequency",
+  .cp_weight_mode = 0u, .awr_age = 1u, .awr_wt = 12u, .canon = 1u, .use_lpo = 1u,
+  .tgt_mode = 2u, .tgt_fold = 1u, .backward_demod = 1u, .bd_preordered = 1u,
+  .forward_subsume = 1u, .lrs = 1u,
+};
+static const TptpUeqLane TPTP_UEQ_LPO_GOAL = {
+  .name = "lpo-goal", .steps = 500000u, .def_unfold = 1u, .sym_prec = "arity", .spb_goal = 1u,
+  .cp_weight_mode = 0u, .awr_age = 1u, .awr_wt = 32u, .canon = 1u, .use_lpo = 1u,
+  .backward_demod = 1u, .forward_subsume = 1u, .lrs = 1u,
 };
 static const TptpUeqLane TPTP_UEQ_TGT_FOLD = {
   .name = "tgt-fold", .steps = 500000u, .cp_weight_mode = 0xffu,
@@ -1031,18 +1037,18 @@ static const char *tptp_solve(const char *text, double deadline, TptpSolveOption
       int                is_fmb;
     } UeqStep;
     static const UeqStep UEQ_STEPS[] = {
-      {&TPTP_UEQ_TWEE_RAW,      NULL,                 0.168, 0},
+      {&TPTP_UEQ_TWEE_RAW,      NULL,                 0.173, 0},
       {NULL,                    NULL,                 0.04,  1},
-      {&TPTP_UEQ_EQUALS,        NULL,                 0.028, 0},
-      {&TPTP_UEQ_OTTER_LPO,     NULL,                 0.042, 0},
-      {&TPTP_UEQ_UNFOLD_TGT_BD, NULL,                 0.112, 0},
-      {&TPTP_UEQ_UNFOLD_TGT,    NULL,                 0.056, 0},
-      {&TPTP_UEQ_LPO_CAP,       NULL,                 0.112, 0},
-      {&TPTP_UEQ_ENCOMPASS,     NULL,                 0.168, 0},
-      {&TPTP_UEQ_WM,            NULL,                 0.056, 0},
-      {&TPTP_UEQ_FLATTEN_BARE,  NULL,                 0.028, 0},
-      {&TPTP_UEQ_TWEE_FREQ,     NULL,                 0.042, 0},
-      {NULL,                    &TPTP_UEQ_CLAUSAL[1], 0.08,  0},
+      {&TPTP_UEQ_EQUALS,        NULL,                 0.007, 0},
+      {&TPTP_UEQ_NARROWQ,       NULL,                 0.067, 0},
+      {&TPTP_UEQ_OTTER_LPO,     NULL,                 0.009, 0},
+      {&TPTP_UEQ_UNFOLD_TGT_BD, NULL,                 0.020, 0},
+      {&TPTP_UEQ_LPO_CAP,       NULL,                 0.007, 0},
+      {&TPTP_UEQ_ENCOMPASS,     NULL,                 0.300, 0},
+      {&TPTP_UEQ_WM,            NULL,                 0.020, 0},
+      {&TPTP_UEQ_KWS_PREC,      NULL,                 0.360, 0},
+      {&TPTP_UEQ_LPO_GROUND,    NULL,                 0.047, 0},
+      {&TPTP_UEQ_LPO_GOAL,      NULL,                 0.033, 0},
     };
     size_t n_ueq = sizeof UEQ_STEPS / sizeof UEQ_STEPS[0];
     for (size_t i = 0; i < n_ueq; i++) {

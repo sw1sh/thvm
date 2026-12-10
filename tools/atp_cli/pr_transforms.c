@@ -639,3 +639,58 @@ static void pr_sym_prec(PrProblem *prp, const char *symprec,
     }
   }
 }
+
+// KBO symbol weights from a Vampire kbo_weight_scheme (Kernel/KBO.cpp weightsFromOpts):
+// const | precedence | inv-precedence | arity | inv-arity | arity-sq | inv-arity-sq |
+// frequency | inv-frequency.  It runs after pr_sym_prec, since the precedence schemes read
+// the precedence.  kmz (kbo_max_zero) zeroes the weight of the precedence-maximal symbol when
+// it is unary: KBO admits weight 0 only there (a weight-0 constant would weigh less than a
+// variable), a stricter guard than Vampire's arity != 0.  Every other weight stays >= 1.
+static void pr_kws(PrProblem *prp, const char *kws, int kmz) {
+  u32 cap = prp->n_syms + PR_LABEL_BASE;
+  if (kws == NULL || kws[0] == '\0' || cap <= PR_LABEL_BASE) {
+    return;
+  }
+  const Term *l = prp->eq_l, *r = prp->eq_r;
+  u32 n = prp->n_eqns;
+  Term gl = prp->goal_l, gr = prp->goal_r;
+  if (strcmp(kws, "const") == 0) {
+    for (u32 k = PR_LABEL_BASE; k < cap; k++) {
+      prp->weights[k] = 1u;
+    }
+  } else if (strcmp(kws, "precedence") == 0) {
+    atp_precedence_weights_g(l, r, n, gl, gr, cap, prp->precedence, prp->weights, 0);
+  } else if (strcmp(kws, "inv-precedence") == 0) {
+    atp_precedence_weights_g(l, r, n, gl, gr, cap, prp->precedence, prp->weights, 1);
+  } else if (strcmp(kws, "arity") == 0) {
+    atp_arity_weights_g(l, r, n, gl, gr, cap, prp->weights, 0);
+  } else if (strcmp(kws, "inv-arity") == 0) {
+    atp_arity_weights_g(l, r, n, gl, gr, cap, prp->weights, 1);
+  } else if (strcmp(kws, "arity-sq") == 0) {
+    atp_arity_weights_g(l, r, n, gl, gr, cap, prp->weights, 2);
+  } else if (strcmp(kws, "inv-arity-sq") == 0) {
+    atp_arity_weights_g(l, r, n, gl, gr, cap, prp->weights, 3);
+  } else if (strcmp(kws, "frequency") == 0) {
+    atp_frequency_weights_g(l, r, n, gl, gr, cap, prp->weights);
+  } else if (strcmp(kws, "inv-frequency") == 0) {
+    atp_inv_frequency_weights_g(l, r, n, gl, gr, cap, prp->weights);
+  }
+  if (kmz) {
+    u32 max_l = PR_LABEL_BASE;
+    for (u32 k = PR_LABEL_BASE + 1u; k < cap; k++) {
+      if (prp->precedence[k] > prp->precedence[max_l]) {
+        max_l = k;
+      }
+    }
+    if (prp->syms[max_l - PR_LABEL_BASE].arity == 1u) {
+      prp->weights[max_l] = 0u;
+    }
+  }
+  if (getenv("THVM_ATP_DEBUG_SYMPREC") != NULL) {
+    fprintf(stderr, "KWS[%s%s] label: prec / weight\n", kws, kmz ? "+kmz" : "");
+    for (u32 k = PR_LABEL_BASE; k < cap; k++) {
+      fprintf(stderr, "  %-22s %u / %u\n", prp->syms[k - PR_LABEL_BASE].name,
+              prp->precedence[k], prp->weights[k]);
+    }
+  }
+}
