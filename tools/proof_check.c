@@ -4009,7 +4009,7 @@ static int pc_skolem_step_matches(Term parent, Term conclusion, const u32 *names
   u64 mark = HEAP_NEXT;
   u32 saved_next = g_fol_skolem_next;
   u8 saved_out = g_fol_sk_out;
-  Term normal = fol_nnf_bounded(pc_close(parent), 4096u);
+  Term normal = fol_nnf_bounded(pc_close(parent), 65536u);
   int matches = 0;
   // FindProof's clausifier Skolemizes over the free variables of the
   // existential's scope (fol_skolemize_min); other provers over every
@@ -4513,10 +4513,10 @@ static int pc_cnf_step_matches(Term parent, Term conclusion) {
   Term clause = pc_cnf_clause_shape(pc_strip_forall(conclusion));
   int matches = 0;
   if (clause != 0) {
-    Term normal = fol_nnf_bounded(parent, 4096u);
+    Term normal = fol_nnf_bounded(parent, 65536u);
     if (normal != 0) {
       Term matrix = pc_strip_forall(normal);
-      if (!pc_has_quant(matrix) && pc_cnf_est(matrix) <= 64.0) {
+      if (!pc_has_quant(matrix) && pc_cnf_est(matrix) <= 4096.0) {
         matches = pc_cnf_has_clause(fol_distribute(matrix), clause);
       }
     }

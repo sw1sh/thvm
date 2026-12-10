@@ -927,6 +927,19 @@ static void test_structural_cnf(void) {
         "all literals must use the same variable renaming");
   check(!pc_cnf_step_matches(quantified, invented), "CNF distribution",
         "an existential under a connective cannot be distributed as a universal");
+
+  // One implication into 200 conjuncts (BIO004+1's records): 200 clauses.
+  static char wide[8192];
+  size_t o = (size_t)snprintf(wide, sizeof wide, "![X]:(~a(X) | (c0(X)");
+  for (int i = 1; i < 200; i++) {
+    o += (size_t)snprintf(wide + o, sizeof wide - o, " & c%d(X)", i);
+  }
+  snprintf(wide + o, sizeof wide - o, "))");
+  Term wide_parent = pc_parse_read(wide, &scope);
+  check(pc_cnf_step_matches(wide_parent, pc_parse_read("~a(U) | c157(U)", &scope)),
+        "CNF distribution", "a record of 200 clauses supplies each of them");
+  check(!pc_cnf_step_matches(wide_parent, pc_parse_read("~a(U) | c200(U)", &scope)),
+        "CNF distribution", "a clause outside the record's 200 is not one of them");
 }
 
 static int proof_abort(void) {
