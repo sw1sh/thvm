@@ -3221,6 +3221,7 @@ typedef struct {
   // per-literal 1) times the non-goal coefficient, and a demodulated
   // clause keeping its premise's age.
   u8          vq_on;
+  u8          vq_lit;        // and Vampire's literal ordering (cnf_set_vq mode 1)
   struct CnfVgenS *vgen;     // Vampire's generation order (src/fol/vgen.c), NULL off
   u8          drc;           // demodulation at a positive unit's side: 0 ordering, 1 encompassment
   u8          doe;           // demodulate equational literals only (Vampire doe=on)

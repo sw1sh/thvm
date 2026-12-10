@@ -82,6 +82,7 @@ typedef struct CnfVgenS {
   u8          raw;
   u8          generating;
   u8          quiet;   // cnf_trace_new skips a selected clause's replacement
+  u8          entered; // cnf_vgen_entry ran
 } CnfVgen;
 
 static void cnf_vg_remove(CnfState *s, CnfVgen *vg, u32 id);
@@ -1466,6 +1467,57 @@ static u8 cnf_vgen_subsumed(CnfState *s, const FolClause *c, u32 asum) {
     return 1u;
   }
   return sub;
+}
+
+// Vampire's entry (SaturationAlgorithm::init, newClausesToUnprocessed):
+// the input clauses reach forward simplification off the _newClauses
+// stack, the last one first, so an input goes when an input after it
+// subsumes it, and of two variants the earlier one goes.  Under Otter a
+// retained clause also simplifies the stored ones backward
+// (Otter::onClauseRetained), subsumption only when backward subsumption
+// is on.  Under Discount only active clauses simplify, and under sos the
+// axioms enter active unsimplified, so nothing goes then (nor when a
+// caller made clauses active itself).  The inputs not
+// reached yet, and provenance-only records (cpicked, standing for their
+// components), are parked (cstale) while the pass runs: no subsumer.
+static void cnf_vgen_entry(CnfState *s) {
+  s->vgen->entered = 1u;
+  if (s->discount || s->sos_on || s->n_active != 0u || s->n == 0u) {
+    return;
+  }
+  u32 n = s->n;
+  u8 *hid = (u8 *)calloc(n, 1u);
+  if (hid == NULL) {
+    return;
+  }
+  for (u32 i = 0; i < n; i++) {
+    if (s->clauses[i] != NULL && !s->cstale[i] &&
+        (s->cpicked[i] || (s->cassume[i] == 0u && s->trace[i].rule == FOL_INF_INPUT))) {
+      s->cstale[i] = 1u;
+      hid[i] = s->cpicked[i] ? 1u : 2u;
+    }
+  }
+  for (u32 i = n; i-- > 0u && s->status == ATP_RUNNING;) {
+    if (hid[i] != 2u || s->clauses[i] == NULL) {
+      continue;
+    }
+    hid[i] = 0u;
+    if (cnf_is_subsumed_ex(s, s->clauses[i], 0u, 0u, NULL, NULL)) {
+      cnf_retire(s, i);
+    }
+    s->cstale[i] = 0u;
+    if (g_cnf_late) {
+      s->status = ATP_ABORTED;
+    } else if (s->clauses[i] != NULL && !s->bs_off) {
+      cnf_backward_subsume(s, i);
+    }
+  }
+  for (u32 i = 0; i < n; i++) {
+    if (hid[i]) {
+      s->cstale[i] = 0u;
+    }
+  }
+  free(hid);
 }
 
 // Vampire's Discount selection (Saturation/Discount.cpp:41-50,

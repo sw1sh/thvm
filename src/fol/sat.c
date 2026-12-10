@@ -209,6 +209,7 @@ static u8   cnf_vgen_subsumed(CnfState *s, const FolClause *c, u32 asum);
 static void cnf_vgen_on_add(CnfState *s, u32 id);
 static void cnf_vgen_on_retire(CnfState *s, u32 id);
 static void cnf_vgen_activate(CnfState *s, u32 id);
+static void cnf_vgen_entry(CnfState *s);
 static const u8 *cnf_vgen_order(const CnfState *s, u32 id, u32 *nsel);
 static u8  cnf_aset_subset(const CnfState *s, u32 x, u32 y);
 static const u32 *cnf_aset_list(const CnfState *s, u32 id, u32 *n);
@@ -338,7 +339,7 @@ fn CnfState *cnf_init(u32 step_cap) {
   }
   {
     const char *e = getenv("THVM_FOL_VQ");
-    if (e != NULL && e[0] != '\0' && e[0] != '0') cnf_set_vq(s, 1u);
+    if (e != NULL && e[0] != '\0' && e[0] != '0') cnf_set_vq(s, e[0] == '2' ? 2u : 1u);
   }
   {
     const char *e = getenv("THVM_FOL_LCM");
@@ -3113,7 +3114,8 @@ fn void cnf_set_fgj(CnfState *s, u8 on) {
 fn void cnf_set_awr(CnfState *s, u32 age, u32 wt) { if (s) { s->awr_age = age; s->awr_wt = wt; } }
 fn void cnf_set_vq(CnfState *s, u8 on) {
   if (s) {
-    s->vq_on = on;
+    s->vq_on = on ? 1u : 0u;
+    s->vq_lit = (on == 1u) ? 1u : 0u;
     s->vq_balance = 0;
     if (on) cnf_set_age_depth(s, 1u);   // the age queue is the derivation-depth heap
     cnf_elig_invalidate(s);
@@ -3715,7 +3717,7 @@ static KboCmp cnf_lit_cmp(const CnfState *s, const FolLit *a, const FolLit *b) {
   return cnf_mset_cmp(s, ma, na, mb, nb);
 }
 
-// Vampire's literal ordering (vq_on), PrecedenceOrdering::compare
+// Vampire's literal ordering (vq_lit), PrecedenceOrdering::compare
 // (Kernel/Ordering.cpp:268-298): complementary literals put the negative
 // one below; then the predicate levels, equality lowest, an interpreted
 // (arithmetic) predicate next and every other predicate above it, all
@@ -4046,7 +4048,7 @@ static u8 cnf_demod_top_ok(const CnfState *s, const FolClause *c, u32 li,
 
 // Ordered-inference gate: literal i of `c` is maximal iff no other
 // literal is strictly greater in the literal ordering (cnf_lit_gt by
-// default, cnf_lit_cmp under sup_on, cnf_vlit_cmp under vq_on; incomparable counts as
+// default, cnf_lit_cmp under sup_on, cnf_vlit_cmp under vq_lit; incomparable counts as
 // not-greater -- the sound over-approximation; ordering stability
 // under substitution makes the pre-unification check a safe
 // restriction).  Without an ordering every literal is maximal, i.e.
@@ -4055,7 +4057,7 @@ static u8 cnf_lit_maximal(const CnfState *s, const FolClause *c, u32 i) {
   if (!cnf_has_ordering(s)) return 1u;
   for (u32 j = 0; j < c->n_lits; j++) {
     if (j == i) continue;
-    u8 gt = s->vq_on  ? (cnf_vlit_cmp(s, &c->lits[j], &c->lits[i]) == KBO_GT)
+    u8 gt = s->vq_lit ? (cnf_vlit_cmp(s, &c->lits[j], &c->lits[i]) == KBO_GT)
           : s->sup_on ? (cnf_lit_cmp(s, &c->lits[j], &c->lits[i]) == KBO_GT)
                       : cnf_lit_gt(s, &c->lits[j], &c->lits[i]);
     if (gt) return 0u;
@@ -8838,6 +8840,12 @@ fn AtpStatus cnf_step(CnfState *s) {
     }
   }
 
+  if (s->vgen != NULL && !s->vgen->entered) {
+    cnf_vgen_entry(s);
+    if (s->status != ATP_RUNNING) {
+      return s->status;
+    }
+  }
   u32 given_id = cnf_pop_passive(s);
   if (given_id == ~0u) {
     // LRS discarded passive clauses: a drained queue is then a
@@ -9073,7 +9081,7 @@ static u8 cnf_parked_redundant(const CnfState *s, u32 id) {
 // on ground terms), a selection that picks negative literals only (or
 // none), no incomplete restriction (SOS, disabled binary resolution,
 // reversed polarity, LRS drop, or lost clause), and the literal ordering
-// the theorem is proved for: not Vampire's (vq_on), which puts a negative
+// the theorem is proved for: not Vampire's (vq_lit), which puts a negative
 // literal below its complement and compares equations blind to their
 // signs.  Under AVATAR, the final
 // guard model must additionally satisfy every recorded split and
@@ -9105,7 +9113,7 @@ fn u8 cnf_saturation_complete(const CnfState *s) {
       s->cnf_select != CNF_SELECT_VAMP_2) {
     return 0u;
   }
-  if (s->sos_on || s->no_br || s->rev_pol || s->lrs_dropped != 0u || s->vq_on) {
+  if (s->sos_on || s->no_br || s->rev_pol || s->lrs_dropped != 0u || s->vq_lit) {
     return 0u;
   }
   if (!s->avatar_on) {

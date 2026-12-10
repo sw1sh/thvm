@@ -1900,7 +1900,7 @@ typedef struct {
   int    sos;         // 0 engine default, or an explicit FOF_SOS mode
   u8     unfold_defs; // 1 unfold non-recursive function definitions before saturation
   u8     tgt;         // 1 Twee goal transformation: ground goal subterm definitions
-  u8     vq;          // 1 Vampire's passive container (cnf_set_vq)
+  u8     vq;          // 1 Vampire's passive container and literal ordering (cnf_set_vq mode 1)
   VppCfg vpp;         // Vampire's preprocessing steps (vampire_pp.c)
 } FofPpCfg;
 
