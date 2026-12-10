@@ -39,10 +39,9 @@ CLAUSAL = ["ueq-kbo-tgt", "ueq-lpo-tgt", "ueq-lpo-1024", "ueq-lpo-arity", "ueq-k
 
 # The schedule in thvmlink_tptp.c: the steps at fractions of the wall, then the clausal
 # configurations sharing 0.9 of what the steps and the resume leave.
-CURRENT = [("twee-raw", 0.167), ("equals", 0.007), ("narrowq", 0.067), ("otter-lpo", 0.009),
-           ("unfold-tgt-bd", 0.119), ("unfold-tgt", 0.080), ("lpo-cap", 0.007),
-           ("encompass", 0.267), ("wm", 0.067), ("twee-freq", 0.035), ("kws-prec", 0.147),
-           ("lpo-ground", 0.047), ("lpo-goal", 0.040)]
+CURRENT = [("twee-raw", 0.173), ("equals", 0.007), ("narrowq", 0.067), ("otter-lpo", 0.009),
+           ("unfold-tgt-bd", 0.020), ("lpo-cap", 0.007), ("encompass", 0.300), ("wm", 0.020),
+           ("kws-prec", 0.360), ("lpo-ground", 0.047), ("lpo-goal", 0.033)]
 CURRENT_CLAUSAL = [("ueq-kbo-tgt", 0.34), ("ueq-lpo-tgt", 0.22), ("ueq-lpo-1024", 0.24),
                    ("ueq-lpo-arity", 0.12), ("ueq-kbo-fgj", 0.08)]
 
