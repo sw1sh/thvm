@@ -950,7 +950,8 @@ static int prepass_emit_c(FILE *out, CnfState *s, u32 id, u8 *done,
   static const char *rn[] = {
     "input", "resolution", "factoring", "superposition",
     "equality_resolution", "equality_factoring", "demodulation",
-    "split", "tautology", "evaluation", "gaussian_variable_elimination" };
+    "split", "tautology", "evaluation", "gaussian_variable_elimination",
+    "arithmetic_tautology" };
   const char *rule = ((u32)t->rule < sizeof rn / sizeof rn[0])
                        ? rn[t->rule] : "unknown";
   u32 asum = (s->cassume != NULL) ? s->cassume[id] : 0u;
@@ -993,9 +994,10 @@ static int prepass_emit_c(FILE *out, CnfState *s, u32 id, u8 *done,
     if (t->parent_b != FOL_NO_PARENT && t->parent_b < s->n) {
       if (!first) fputs(", ", out);
       fputs(prepass_name(s, t->parent_b, id2cnf, map_cap, na, sizeof na), out);
+      first = 0;
     }
-    if (t->rule == FOL_INF_EVAL || t->rule == FOL_INF_GVE) {
-      fputs(", theory(arithmetic)", out);
+    if (t->rule == FOL_INF_EVAL || t->rule == FOL_INF_GVE || t->rule == FOL_INF_ARITH) {
+      fputs(first ? "theory(arithmetic)" : ", theory(arithmetic)", out);
     }
     fputs("])).\n", out);
   }

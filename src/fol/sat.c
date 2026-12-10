@@ -432,6 +432,7 @@ fn void cnf_free(CnfState *s) {
   free(s->split_slot);
   free(s->refut_mask);
   free(s->refut_id);
+  free(s->ar_units);
   free(s->guard_comp);
   free(s->guard_hash);
   free(s->comp_slot);
@@ -7813,6 +7814,89 @@ static u8 cnf_forward_subresolve(CnfState *s, u32 *pid) {
   return (s->status != ATP_RUNNING) ? 1u : 0u;
 }
 
+// The theory check, AVATAR modulo arithmetic (Reger, Suda and Voronkov,
+// GCAI 2016; Vampire's sas=z3): an activated ground unit that is an
+// arithmetic comparison or equation, or an equation between terms, is read
+// with the other active ones by linear arithmetic (fol_arith_refute). A
+// refuted core L1..Lk gives the arithmetic tautology ~L1 | ... | ~Lk, which
+// resolves with each unit in turn down to the empty clause under the union
+// of their assumptions. The intermediate clauses are provenance only, never
+// given.
+#define CNF_AR_CAND 256u
+static void cnf_arith_theory(CnfState *s, u32 id) {
+  const FolClause *c = s->clauses[id];
+  if (c == NULL || c->n_lits != 1u || s->cnvars[id] != 0u || !fol_arith_theory_lit(c->lits[0])) {
+    return;
+  }
+  u32 w = 0u;
+  u8 seen = 0u;
+  for (u32 i = 0; i < s->n_ar_units; i++) {
+    u32 u = s->ar_units[i];
+    if (s->clauses[u] != NULL) {
+      seen |= (u == id);
+      s->ar_units[w++] = u;
+    }
+  }
+  s->n_ar_units = w;
+  if (!seen && !cnf_u32_push(&s->ar_units, &s->n_ar_units, &s->cap_ar_units, id)) {
+    return;
+  }
+  FolLit lits[CNF_AR_CAND];
+  u32    ids[CNF_AR_CAND];
+  u32    n = 1u;
+  lits[0] = c->lits[0];
+  ids[0]  = id;
+  for (u32 i = s->n_ar_units; i-- > 0u && n < CNF_AR_CAND;) {
+    u32 u = s->ar_units[i];
+    if (u == id || s->cstale[u] || !cnf_is_active(s, u)) {
+      continue;
+    }
+    lits[n] = s->clauses[u]->lits[0];
+    ids[n++] = u;
+  }
+  u32 core[64];
+  u32 k = fol_arith_refute(lits, n, core);
+  if (k == 0u) {
+    return;
+  }
+  FolLit neg[64];
+  for (u32 i = 0; i < k; i++) {
+    neg[i].atom = lits[core[i]].atom;
+    neg[i].sign = (u8)(1u - lits[core[i]].sign);
+  }
+  FolClause *t = fol_clause_new(k);
+  if (t == NULL) {
+    return;
+  }
+  memcpy(t->lits, neg, (size_t)k * sizeof(FolLit));
+  i32 prev = cnf_add_clause_traced(s, t, FOL_INF_ARITH, FOL_NO_PARENT, FOL_NO_PARENT);
+  if (prev < 0) {
+    fol_clause_free(t);
+    return;
+  }
+  s->cpicked[(u32)prev] = 1u;
+  for (u32 i = 0; i < k; i++) {
+    FolClause *r = fol_clause_new(k - 1u - i);
+    if (r == NULL) {
+      return;
+    }
+    if (k - 1u - i > 0u) {
+      memcpy(r->lits, neg + i + 1u, (size_t)(k - 1u - i) * sizeof(FolLit));
+    }
+    if (i + 1u == k) {
+      cnf_empty_derived(s, r, FOL_INF_RESOLVE, (u32)prev, ids[core[i]]);
+      return;
+    }
+    i32 rid = cnf_add_clause_traced(s, r, FOL_INF_RESOLVE, (u32)prev, ids[core[i]]);
+    if (rid < 0) {
+      fol_clause_free(r);
+      return;
+    }
+    s->cpicked[(u32)rid] = 1u;
+    prev = rid;
+  }
+}
+
 static AtpStatus cnf_activate_clause(CnfState *s, u32 id) {
   cnf_ensure_frozen(s, id);
   if (s->cindexed[id] & 2u) {
@@ -7981,6 +8065,9 @@ fn i32 cnf_add_active_axiom(CnfState *s, FolClause *c) {
     cnf_idx_sub_insert(s, uid);
   }
   cnf_activate_clause(s, uid);
+  if (fol_arith_on() && s->status == ATP_RUNNING) {
+    cnf_arith_theory(s, uid);
+  }
   if (s->discount && s->status == ATP_RUNNING) {
     cnf_backward_demod_active_axioms(s, uid);
   }
@@ -8945,6 +9032,10 @@ fn AtpStatus cnf_step(CnfState *s) {
   if (cnf_activate_clause(s, given_id) != ATP_RUNNING) {
     return s->status;
   }
+  if (fol_arith_on()) {
+    cnf_arith_theory(s, given_id);
+    if (s->status != ATP_RUNNING) return s->status;
+  }
   if (s->urr_mode > 0u) {
     cnf_gen_urr(s, given_id);
     if (s->status != ATP_RUNNING) return s->status;
@@ -9309,6 +9400,7 @@ static const char *cnf_rule_name(FolInference r) {
     case FOL_INF_SPLIT:     return "split";
     case FOL_INF_EVAL:      return "evaluation";
     case FOL_INF_GVE:       return "gve";
+    case FOL_INF_ARITH:     return "arithmetic";
     default:                return "?";
   }
 }

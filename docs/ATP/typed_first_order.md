@@ -361,6 +361,16 @@ AVATAR hands to an SMT solver, a decision procedure):
      coefficient, so `2X + 3 != 53` solves to `X = 25`), into `C[X := s]`:
      a `gaussian_variable_elimination` step.
 
+   Beside these simplifications, the active ground units that compare or
+   equate terms are refuted together by linear arithmetic (Fourier-Motzkin
+   with integer tightening), the arithmetic part of Vampire's AVATAR
+   modulo theories: the refuted core's negation is an
+   `arithmetic_tautology` step that resolves with the units to the empty
+   clause ([avatar.md](avatar.md), Arithmetic of ground units). An
+   element's value in one arithmetic sort says nothing of its value in
+   another in the merged model below, so a literal that would read a term
+   in a second sort is left out of the rows.
+
    The term ordering puts the registered symbols lowest in the precedence,
    numerals below operations, and a numeral the search creates joins them
    (`fol_arith_order`, as Vampire ranks interpreted symbols below the

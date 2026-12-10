@@ -1013,3 +1013,553 @@ fn FolClause *fol_arith_gve(const FolClause *c) {
   }
   return NULL;
 }
+
+// --- ground refutation (AVATAR modulo arithmetic) ----------------------------
+//
+// A set of ground literals is refuted when linear arithmetic derives a false
+// constant from it: Vampire hands the same literals to Z3 (sas=z3; Reger,
+// Suda and Voronkov, "AVATAR Modulo Theories", GCAI 2016). Each monomial of
+// the literals' polynomials is one unknown, a nonlinear monomial and a
+// non-arithmetic subterm included. Equations are eliminated first, then
+// Fourier-Motzkin elimination combines the inequalities, and a row whose
+// unknowns are all integer-valued is rounded: p > 0 becomes p - 1 >= 0 and
+// the constant of a row divided by the gcd of its coefficients rounds down,
+// as integer cuts do. A disequation p != 0 refutes when p > 0 and p < 0 each
+// refute with the rest. Every derived row holds in the standard models, so
+// the literals of a refuted core cannot hold together.
+
+#define FOL_AR_RCAND 256u    // candidate literals read
+#define FOL_AR_RLITS 64u     // literals of one system (provenance bits)
+#define FOL_AR_RVARS 48u     // unknowns of one system
+#define FOL_AR_RROWS 768u    // rows during elimination
+#define FOL_AR_RDISEQ 8u
+#define FOL_AR_RLIM  (((fol_ar_i128)1) << 100)
+
+enum { FOL_AR_REL_EQ, FOL_AR_REL_GE, FOL_AR_REL_GT, FOL_AR_REL_NE };
+
+// A literal as rel(sum a[i] * unknown v[i] + k), integer coefficients.
+typedef struct {
+  u8          rel;
+  u8          n;
+  u8          v[FOL_AR_MONOS];
+  fol_ar_i128 a[FOL_AR_MONOS];
+  fol_ar_i128 k;
+} FolArLin;
+
+typedef struct {
+  u32          nv;
+  u32          n;
+  fol_ar_i128 *c;       // FOL_AR_RROWS rows of nv coefficients
+  fol_ar_i128 *k;
+  u8          *rel;
+  u64         *src;
+  u8           vint[FOL_AR_RVARS];
+} FolArSys;
+
+// The literal as a polynomial compared with 0 (p > 0, p >= 0, p = 0 or
+// p != 0): 2 for a comparison or an equation of arithmetic, 1 for an
+// equation of two other terms (p->s is -1: its sort is the sort of the
+// arithmetic that holds the terms), 0 when it is neither.
+static int fol_ar_lit_poly(FolLit l, FolArPoly *p, u8 *rel) {
+  Term a = l.atom;
+  if (term_tag(a) != TAG_CTR) {
+    return 0;
+  }
+  if (fol_atom_is_eq(a)) {
+    Term x = term_ctr_at(a, 0u), y = term_ctr_at(a, 1u);
+    *rel = l.sign ? FOL_AR_REL_NE : FOL_AR_REL_EQ;
+    if (fol_ar_sym_of(x) != NULL || fol_ar_sym_of(y) != NULL) {
+      return fol_ar_diff_in(p, x, y, -1) ? 2 : 0;
+    }
+    if (x == y || fol_ar_tcmp(x, y, 0u) == 0) {
+      return 0;
+    }
+    p->s = -1;
+    p->n = 2u;
+    p->m[0] = (FolArMono){.c = {0, 1, 1}, .deg = 1u, .at = {x}};
+    p->m[1] = (FolArMono){.c = {0, -1, 1}, .deg = 1u, .at = {y}};
+    return 1;
+  }
+  const FolArSym *y = fol_ar_sym_of(a);
+  if (y == NULL || y->kind != FOL_AR_K_OP || y->op != FOL_AR_LESS) {
+    return 0;
+  }
+  if (l.sign) {
+    *rel = FOL_AR_REL_GE;
+    return fol_ar_diff_in(p, term_ctr_at(a, 0u), term_ctr_at(a, 1u), y->s) ? 2 : 0;
+  }
+  *rel = FOL_AR_REL_GT;
+  return fol_ar_diff_in(p, term_ctr_at(a, 1u), term_ctr_at(a, 0u), y->s) ? 2 : 0;
+}
+
+fn u8 fol_arith_theory_lit(FolLit l) {
+  if (!fol_arith_on()) {
+    return 0u;
+  }
+  FolArPoly *p = (FolArPoly *)malloc(sizeof *p);
+  if (p == NULL) {
+    return 0u;
+  }
+  u8 rel;
+  int k = fol_ar_lit_poly(l, p, &rel);
+  free(p);
+  return (u8)(k > 0 ? k : 0);
+}
+
+static int fol_ar_big(fol_ar_i128 x) {
+  return x > FOL_AR_RLIM || x < -FOL_AR_RLIM;
+}
+
+static fol_ar_i128 fol_ar_floor_div(fol_ar_i128 a, fol_ar_i128 b) {
+  fol_ar_i128 q = a / b;
+  return (q * b != a && ((a < 0) != (b < 0))) ? q - 1 : q;
+}
+
+// Row i rounded and reduced: 1 when it is a false constant, -1 past the
+// size limit, 2 when it is a true constant (to be dropped), else 0.
+static int fol_ar_row_norm(FolArSys *S, u32 i) {
+  fol_ar_i128 *c = S->c + (size_t)i * S->nv;
+  fol_ar_i128 g = 0;
+  u8 isint = 1u;
+  for (u32 j = 0; j < S->nv; j++) {
+    if (c[j] != 0) {
+      if (fol_ar_big(c[j])) {
+        return -1;
+      }
+      g = fol_ar_gcd(g, c[j]);
+      isint &= S->vint[j];
+    }
+  }
+  fol_ar_i128 k = S->k[i];
+  if (fol_ar_big(k)) {
+    return -1;
+  }
+  if (g == 0) {
+    u8 ok = (S->rel[i] == FOL_AR_REL_EQ) ? (k == 0) : (S->rel[i] == FOL_AR_REL_GE) ? (k >= 0) : (k > 0);
+    return ok ? 2 : 1;
+  }
+  if (isint) {
+    if (S->rel[i] == FOL_AR_REL_GT) {
+      k -= 1;
+      S->rel[i] = FOL_AR_REL_GE;
+    }
+    if (S->rel[i] == FOL_AR_REL_EQ && k % g != 0) {
+      return 1;
+    }
+    k = fol_ar_floor_div(k, g);
+  } else {
+    g = fol_ar_gcd(g, k);
+    k /= (g > 0) ? g : 1;
+  }
+  if (g > 1) {
+    for (u32 j = 0; j < S->nv; j++) {
+      c[j] /= g;
+    }
+  }
+  S->k[i] = k;
+  return 0;
+}
+
+static void fol_ar_row_drop(FolArSys *S, u32 i) {
+  u32 last = S->n - 1u;
+  if (i != last) {
+    memcpy(S->c + (size_t)i * S->nv, S->c + (size_t)last * S->nv, (size_t)S->nv * sizeof(fol_ar_i128));
+    S->k[i] = S->k[last];
+    S->rel[i] = S->rel[last];
+    S->src[i] = S->src[last];
+  }
+  S->n--;
+}
+
+// Row d = x * row i + y * row j (x > 0 unless row i is an equation).
+static int fol_ar_row_comb(FolArSys *S, u32 d, fol_ar_i128 x, u32 i, fol_ar_i128 y, u32 j) {
+  fol_ar_i128 *cd = S->c + (size_t)d * S->nv;
+  const fol_ar_i128 *ci = S->c + (size_t)i * S->nv;
+  const fol_ar_i128 *cj = S->c + (size_t)j * S->nv;
+  for (u32 v = 0; v < S->nv; v++) {
+    fol_ar_i128 a, b;
+    if (!fol_ar_mul_ok(x, ci[v], &a) || !fol_ar_mul_ok(y, cj[v], &b)) {
+      return 0;
+    }
+    cd[v] = a + b;
+  }
+  fol_ar_i128 a, b;
+  if (!fol_ar_mul_ok(x, S->k[i], &a) || !fol_ar_mul_ok(y, S->k[j], &b)) {
+    return 0;
+  }
+  S->k[d] = a + b;
+  u8 ri = S->rel[i], rj = S->rel[j];
+  S->rel[d] = (ri == FOL_AR_REL_GT || rj == FOL_AR_REL_GT) ? FOL_AR_REL_GT
+              : (ri == FOL_AR_REL_EQ && rj == FOL_AR_REL_EQ) ? FOL_AR_REL_EQ : FOL_AR_REL_GE;
+  S->src[d] = S->src[i] | S->src[j];
+  return 1;
+}
+
+// Normalizes every row; 1 refuted (*core set), -1 gave up, else 0.
+static int fol_ar_sys_norm(FolArSys *S, u64 *core) {
+  for (u32 i = 0; i < S->n;) {
+    int r = fol_ar_row_norm(S, i);
+    if (r == 1) {
+      *core = S->src[i];
+      return 1;
+    }
+    if (r == -1) {
+      return -1;
+    }
+    if (r == 2) {
+      fol_ar_row_drop(S, i);
+      continue;
+    }
+    i++;
+  }
+  return 0;
+}
+
+// Elimination over the system: 1 refuted (*core holds the rows' sources),
+// 0 when no false row arises, -1 when a cap stops it.
+static int fol_ar_sys_solve(FolArSys *S, u64 *core) {
+  int r = fol_ar_sys_norm(S, core);
+  if (r != 0) {
+    return r;
+  }
+  for (u32 e = 0; e < S->n;) {
+    if (S->rel[e] != FOL_AR_REL_EQ) {
+      e++;
+      continue;
+    }
+    const fol_ar_i128 *ce = S->c + (size_t)e * S->nv;
+    u32 j = S->nv;
+    for (u32 v = 0; v < S->nv; v++) {
+      if (ce[v] != 0 && (j == S->nv || fol_ar_abs(ce[v]) < fol_ar_abs(ce[j]))) {
+        j = v;
+      }
+    }
+    fol_ar_i128 a = ce[j];
+    fol_ar_i128 x = fol_ar_abs(a);
+    for (u32 i = 0; i < S->n; i++) {
+      fol_ar_i128 b = S->c[(size_t)i * S->nv + j];
+      if (i == e || b == 0) {
+        continue;
+      }
+      if (!fol_ar_row_comb(S, i, x, i, (a > 0) ? -b : b, e)) {
+        return -1;
+      }
+    }
+    fol_ar_row_drop(S, e);
+    r = fol_ar_sys_norm(S, core);
+    if (r != 0) {
+      return r;
+    }
+    e = 0u;
+  }
+  for (;;) {
+    u32 best = S->nv;
+    u64 cost = ~0ull;
+    for (u32 v = 0; v < S->nv; v++) {
+      u32 np = 0u, nn = 0u;
+      for (u32 i = 0; i < S->n; i++) {
+        fol_ar_i128 b = S->c[(size_t)i * S->nv + v];
+        np += (b > 0);
+        nn += (b < 0);
+      }
+      if (np + nn == 0u) {
+        continue;
+      }
+      u64 k = (u64)np * nn;
+      if (k < cost) {
+        cost = k;
+        best = v;
+      }
+    }
+    if (best == S->nv) {
+      return 0;
+    }
+    u32 n0 = S->n;
+    if (n0 + cost > FOL_AR_RROWS) {
+      return -1;
+    }
+    for (u32 i = 0; i < n0; i++) {
+      fol_ar_i128 bi = S->c[(size_t)i * S->nv + best];
+      if (bi <= 0) {
+        continue;
+      }
+      for (u32 j = 0; j < n0; j++) {
+        fol_ar_i128 bj = S->c[(size_t)j * S->nv + best];
+        if (bj >= 0) {
+          continue;
+        }
+        if (!fol_ar_row_comb(S, S->n, -bj, i, bi, j)) {
+          return -1;
+        }
+        S->n++;
+      }
+    }
+    for (u32 i = n0; i-- > 0;) {
+      if (S->c[(size_t)i * S->nv + best] != 0) {
+        fol_ar_row_drop(S, i);
+      }
+    }
+    r = fol_ar_sys_norm(S, core);
+    if (r != 0) {
+      return r;
+    }
+  }
+}
+
+static void fol_ar_sys_add(FolArSys *S, const FolArLin *L, int neg, u8 rel, u64 bit) {
+  u32 i = S->n++;
+  fol_ar_i128 *c = S->c + (size_t)i * S->nv;
+  memset(c, 0, (size_t)S->nv * sizeof *c);
+  for (u32 t = 0; t < L->n; t++) {
+    c[L->v[t]] = neg ? -L->a[t] : L->a[t];
+  }
+  S->k[i] = neg ? -L->k : L->k;
+  S->rel[i] = rel;
+  S->src[i] = bit;
+}
+
+// The literals of mask refuted: 1 with *core, 0, or -1 when a cap stops it.
+static int fol_ar_refute_mask(FolArSys *S, const FolArLin *L, u32 nl, u64 mask, u64 *core) {
+  S->n = 0u;
+  for (u32 i = 0; i < nl; i++) {
+    if (((mask >> i) & 1u) && L[i].rel != FOL_AR_REL_NE) {
+      fol_ar_sys_add(S, &L[i], 0, L[i].rel, 1ull << i);
+    }
+  }
+  u32 base = S->n;
+  size_t bytes = (size_t)base * S->nv * sizeof(fol_ar_i128);
+  fol_ar_i128 *save_c = (fol_ar_i128 *)malloc(bytes + 1u);
+  fol_ar_i128 *save_k = (fol_ar_i128 *)malloc((size_t)base * sizeof(fol_ar_i128) + 1u);
+  u8 *save_rel = (u8 *)malloc((size_t)base + 1u);
+  u64 *save_src = (u64 *)malloc((size_t)base * sizeof(u64) + 1u);
+  if (save_c == NULL || save_k == NULL || save_rel == NULL || save_src == NULL) {
+    free(save_c);
+    free(save_k);
+    free(save_rel);
+    free(save_src);
+    return -1;
+  }
+  memcpy(save_c, S->c, bytes);
+  memcpy(save_k, S->k, (size_t)base * sizeof(fol_ar_i128));
+  memcpy(save_rel, S->rel, base);
+  memcpy(save_src, S->src, (size_t)base * sizeof(u64));
+  int r = fol_ar_sys_solve(S, core);
+  u32 nd = 0u;
+  for (u32 d = 0; r == 0 && d < nl && nd < FOL_AR_RDISEQ; d++) {
+    if (!((mask >> d) & 1u) || L[d].rel != FOL_AR_REL_NE) {
+      continue;
+    }
+    nd++;
+    u64 side[2] = {0u, 0u};
+    int ok = 1;
+    for (int sgn = 0; sgn < 2 && ok; sgn++) {
+      S->n = base;
+      memcpy(S->c, save_c, bytes);
+      memcpy(S->k, save_k, (size_t)base * sizeof(fol_ar_i128));
+      memcpy(S->rel, save_rel, base);
+      memcpy(S->src, save_src, (size_t)base * sizeof(u64));
+      fol_ar_sys_add(S, &L[d], sgn, FOL_AR_REL_GT, 1ull << d);
+      int rs = fol_ar_sys_solve(S, &side[sgn]);
+      ok = (rs == 1);
+    }
+    if (ok) {
+      *core = side[0] | side[1];
+      r = 1;
+    }
+  }
+  free(save_c);
+  free(save_k);
+  free(save_rel);
+  free(save_src);
+  return r;
+}
+
+// p compared with 0 by rel as an integer row over the unknowns keys[0..nk),
+// its coefficients scaled by their common denominator: 0 when an unknown
+// has no slot or a number is too large.
+static int fol_ar_lin_of(const FolArPoly *p, u8 rel, const FolArMono *keys, u32 nk, FolArLin *l) {
+  l->rel = rel;
+  l->n = 0u;
+  l->k = 0;
+  fol_ar_i128 den = 1;
+  for (u32 t = 0; t < p->n; t++) {
+    fol_ar_i128 g = fol_ar_gcd(den, p->m[t].c.d);
+    if (!fol_ar_mul_ok(den / g, p->m[t].c.d, &den)) {
+      return 0;
+    }
+  }
+  if (den <= 0 || fol_ar_big(den)) {
+    return 0;
+  }
+  for (u32 t = 0; t < p->n; t++) {
+    fol_ar_i128 a;
+    if (!fol_ar_mul_ok(p->m[t].c.n, den / p->m[t].c.d, &a) || fol_ar_big(a)) {
+      return 0;
+    }
+    if (p->m[t].deg == 0u) {
+      l->k += a;
+      continue;
+    }
+    u32 v = 0u;
+    while (v < nk && !fol_ar_same_atoms(&keys[v], &p->m[t])) {
+      v++;
+    }
+    if (v == nk) {
+      return 0;
+    }
+    l->v[l->n] = (u8)v;
+    l->a[l->n] = a;
+    l->n++;
+  }
+  return 1;
+}
+
+fn u32 fol_arith_refute(const FolLit *lits, u32 n, u32 *core) {
+  if (n == 0u || !fol_arith_on()) {
+    return 0u;
+  }
+  if (n > FOL_AR_RCAND) {
+    n = FOL_AR_RCAND;
+  }
+  FolArPoly *P = (FolArPoly *)malloc((size_t)n * sizeof *P);
+  u8 *rel = (u8 *)malloc(n);
+  u8 *ok = (u8 *)calloc(n, 1);
+  FolArMono *keys = (FolArMono *)malloc(FOL_AR_RVARS * sizeof *keys);
+  FolArLin *L = (FolArLin *)malloc(FOL_AR_RLITS * sizeof *L);
+  u32 *pick = (u32 *)malloc(FOL_AR_RLITS * sizeof *pick);
+  FolArSys S = {0};
+  S.c = (fol_ar_i128 *)malloc((size_t)FOL_AR_RROWS * FOL_AR_RVARS * sizeof(fol_ar_i128));
+  S.k = (fol_ar_i128 *)malloc(FOL_AR_RROWS * sizeof(fol_ar_i128));
+  S.rel = (u8 *)malloc(FOL_AR_RROWS);
+  S.src = (u64 *)malloc(FOL_AR_RROWS * sizeof(u64));
+  u32 out = 0u;
+  if (P == NULL || rel == NULL || ok == NULL || keys == NULL || L == NULL || pick == NULL ||
+      S.c == NULL || S.k == NULL || S.rel == NULL || S.src == NULL) {
+    goto done;
+  }
+  for (u32 i = 0; i < n; i++) {
+    ok[i] = (u8)(fol_ar_lit_poly(lits[i], &P[i], &rel[i]) > 0 && P[i].n > 0u);
+  }
+  if (!ok[0]) {
+    goto done;
+  }
+  // The literals connected to the first through shared unknowns, nearest
+  // first, while the unknowns fit.
+  u32 nk = 0u, npick = 0u;
+  i8 ksort[FOL_AR_RVARS];
+  ok[0] = 2u;
+  pick[npick++] = 0u;
+  for (u32 q = 0; q < npick; q++) {
+    const FolArPoly *p = &P[pick[q]];
+    for (u32 t = 0; t < p->n; t++) {
+      if (p->m[t].deg == 0u) {
+        continue;
+      }
+      u32 v = 0u;
+      while (v < nk && !fol_ar_same_atoms(&keys[v], &p->m[t])) {
+        v++;
+      }
+      if (v == nk) {
+        if (nk == FOL_AR_RVARS) {
+          goto build;
+        }
+        keys[nk++] = p->m[t];
+      }
+    }
+    for (u32 i = 1; i < n && npick < FOL_AR_RLITS; i++) {
+      if (ok[i] != 1u) {
+        continue;
+      }
+      u8 meets = 0u;
+      for (u32 t = 0; t < P[i].n && !meets; t++) {
+        for (u32 u = 0; u < p->n && !meets; u++) {
+          meets = P[i].m[t].deg > 0u && fol_ar_same_atoms(&P[i].m[t], &p->m[u]);
+        }
+      }
+      if (meets) {
+        ok[i] = 2u;
+        pick[npick++] = i;
+      }
+    }
+  }
+build:;
+  // Each picked literal whose unknowns all have a slot, as integer rows. An
+  // unknown has one sort: the comparisons and equations of arithmetic fix
+  // it first, in order, then the equations between other terms, which
+  // join unknowns of one sort only. A literal that would give an unknown a
+  // second sort is left out: an element's value as an integer and as a
+  // rational are unrelated in the model of the erased problem.
+  u32 nl = 0u;
+  u32 from[FOL_AR_RLITS];
+  for (u32 v = 0; v < nk; v++) {
+    ksort[v] = -1;
+  }
+  for (u32 pass = 0; pass < 2u; pass++) {
+    for (u32 q = 0; q < npick; q++) {
+      const FolArPoly *p = &P[pick[q]];
+      if ((p->s >= 0) != (pass == 0u) || !fol_ar_lin_of(p, rel[pick[q]], keys, nk, &L[nl])) {
+        continue;
+      }
+      i8 s = (i8)p->s;
+      u8 fits = 1u;
+      for (u32 t = 0; t < L[nl].n && fits; t++) {
+        i8 ks = ksort[L[nl].v[t]];
+        if (ks >= 0 && s >= 0 && ks != s) {
+          fits = 0u;
+        } else if (ks >= 0) {
+          s = ks;
+        }
+      }
+      if (!fits) {
+        continue;
+      }
+      for (u32 t = 0; t < L[nl].n && s >= 0; t++) {
+        ksort[L[nl].v[t]] = s;
+      }
+      from[nl++] = pick[q];
+    }
+  }
+  u8 has0 = 0u;
+  for (u32 i = 0; i < nl; i++) {
+    has0 |= (from[i] == 0u);
+  }
+  if (!has0) {
+    goto done;
+  }
+  S.nv = nk;
+  for (u32 v = 0; v < nk; v++) {
+    S.vint[v] = (u8)(ksort[v] == FOL_AR_INT);
+  }
+  u64 all = (nl == 64u) ? ~0ull : ((1ull << nl) - 1u);
+  u64 cr = 0u;
+  if (fol_ar_refute_mask(&S, L, nl, all, &cr) != 1) {
+    goto done;
+  }
+  // Shrink the core: drop each literal whose removal keeps it refuted.
+  for (u32 i = 0; i < nl && __builtin_popcountll(cr) > 1; i++) {
+    if (!((cr >> i) & 1u)) {
+      continue;
+    }
+    u64 c2 = 0u;
+    if (fol_ar_refute_mask(&S, L, nl, cr & ~(1ull << i), &c2) == 1) {
+      cr = c2;
+    }
+  }
+  for (u32 i = 0; i < nl; i++) {
+    if ((cr >> i) & 1u) {
+      core[out++] = from[i];
+    }
+  }
+done:
+  free(P);
+  free(rel);
+  free(ok);
+  free(keys);
+  free(L);
+  free(pick);
+  free(S.c);
+  free(S.k);
+  free(S.rel);
+  free(S.src);
+  return out;
+}

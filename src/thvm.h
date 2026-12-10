@@ -2711,6 +2711,9 @@ typedef enum {
   // variable elimination, each from parent_a and the arithmetic theory.
   FOL_INF_EVAL       = 9,
   FOL_INF_GVE        = 10,
+  // A ground clause valid in arithmetic, no parents: the negation of
+  // literals that linear arithmetic refutes together (fol_arith_refute).
+  FOL_INF_ARITH      = 11,
 } FolInference;
 
 #define FOL_NO_PARENT 0xFFFFFFFFu
@@ -2861,6 +2864,14 @@ fn FolClause *fol_arith_simplify(const FolClause *c, u8 *taut);
 // X != t | C as C[X := s] when the disequation solves to X = s with X
 // nowhere in s; NULL when no literal does.
 fn FolClause *fol_arith_gve(const FolClause *c);
+// Whether fol_arith_refute reads ground literal l: 2 for a comparison or
+// an equation of arithmetic, 1 for an equation of two other terms (read
+// only with arithmetic that holds them), 0 otherwise.
+fn u8         fol_arith_theory_lit(FolLit l);
+// Ground literals lits[0..n) refuted by linear arithmetic: the indices of
+// a refuted subset (at most 64, connected to lits[0]) into core, and their
+// number; 0 when none is found.
+fn u32        fol_arith_refute(const FolLit *lits, u32 n, u32 *core);
 
 // CnfState declarations follow AtpStatus -- see search for
 // "FOL saturation loop" below.
@@ -3458,6 +3469,10 @@ typedef struct {
   u32         n_models;      // model moves (diagnostic)
   u32         n_sat_unknown; // guard-theory solves that gave up (memory
                              //   or the deadline; diagnostic)
+  // Activated ground arithmetic units, read together by the theory check
+  // (cnf_arith_theory, fol_arith_refute).
+  u32        *ar_units;
+  u32         n_ar_units, cap_ar_units;
 } CnfState;
 
 fn CnfState *cnf_init        (u32 step_cap);
