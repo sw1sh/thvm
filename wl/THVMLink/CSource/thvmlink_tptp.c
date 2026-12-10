@@ -637,6 +637,34 @@ static const FofPpCfg TPTP_VCASC_LANES[] = {
    .share = 0.097},
 };
 
+// Three more of the casc winners, run after TPTP_VCASC_LANES.  None uses
+// lrs (the limited resource strategy, which plans against its own wall), so
+// their 3 s runs alone predict what a shorter slot decides.
+// tools/casc/fit_inproc.py picked the first two from 66 such candidates
+// against the traces of the portfolio with TPTP_VCASC_LANES.
+static const AtpSineOptions TPTP_SINE_VC7 = {9.0f, 0u, 0u, 0u};
+static const AtpSineOptions TPTP_SINE_VC8 = {1.0f, 0u, 20u, 0u};
+static const FofPpCfg TPTP_VCASC2_LANES[] = {
+  // dis+1011_93_tgt=ground:spb=goal_then_units:lsd=100:nwc=1.2:lftc=20:kws=inv_precedence:bs=on:av=off
+  {.name = "vc-dis+1011_93", .select = CNF_SELECT_LOOKAHEAD_1011, .avatar = 0, .sup = 1,
+   .discount = 1, .sp = FOF_SP_FREQUENCY, .spb = FOF_SPB_GOAL_THEN_UNITS,
+   .kws = FOF_KWS_INV_PRECEDENCE, .der = 1, .age_depth = 1, .bd_mode = 2, .nwc10 = 12,
+   .unfold_defs = 1, .tgt = 1, .vq = 1, .drc = 1, .fsr = 1, .awr_age = 1, .awr_wt = 93,
+   .goal_tier = -1, .sine = -1, .share = 0.667},
+  // dis-1010_2:3_sfv=off:fde=unused:sp=reverse_frequency:flr=on:st=9:av=off:ss=axioms
+  {.name = "vc-dis-1010_2:3", .select = CNF_SELECT_VAMP_1010, .avatar = 0, .sup = 1, .discount = 1,
+   .sp = FOF_SP_REVERSE_FREQUENCY, .der = 1, .rev_pol = 1, .age_depth = 1, .bd_mode = 2,
+   .unfold_defs = 1, .input_eq_resolution = 1, .vq = 1, .drc = 1, .bs_off = 1, .fsr = 1,
+   .awr_age = 2, .awr_wt = 3, .goal_tier = -1, .sine = -1, .formula_sine = &TPTP_SINE_VC7,
+   .share = 0.250},
+  // dis-1011_10_tgt=ground:plsq=on:lsd=10:nwc=5:s2agt=64:s2a=on:av=off:ss=axioms:sgt=20
+  {.name = "vc-dis-1011_10", .select = CNF_SELECT_LOOKAHEAD_1011, .avatar = 0, .sup = 1,
+   .discount = 1, .sp = FOF_SP_FREQUENCY, .s2a = 1, .der = 1, .rev_pol = 1, .age_depth = 1,
+   .bd_mode = 2, .nwc10 = 50, .unfold_defs = 1, .tgt = 1, .input_eq_resolution = 1, .vq = 1,
+   .drc = 1, .bs_off = 1, .fsr = 1, .awr_age = 1, .awr_wt = 10, .goal_tier = -1, .sine = -1,
+   .formula_sine = &TPTP_SINE_VC8, .share = 0.083},
+};
+
 static const TptpUeqLane TPTP_UEQ_TWEE_RAW = {
   .name = "twee-raw", .steps = 500000u, .cp_weight_mode = 8u, .cp_set_ir_budget = 5u,
   .canon = 0u, .flatten_goal = 1u, .simpler_join = 1u, .lazy_ground_join = 1u,
@@ -924,6 +952,7 @@ static const FofPpCfg *tptp_lane_by_name(const char *name) {
     {&TPTP_CFG_NATIVE_S2A, 1u},
     {&TPTP_CFG_NOAX, 1u},
     {TPTP_VCASC_LANES, sizeof TPTP_VCASC_LANES / sizeof TPTP_VCASC_LANES[0]},
+    {TPTP_VCASC2_LANES, sizeof TPTP_VCASC2_LANES / sizeof TPTP_VCASC2_LANES[0]},
   };
   for (size_t l = 0; l < sizeof LISTS / sizeof LISTS[0]; l++) {
     for (size_t i = 0; i < LISTS[l].n; i++) {
@@ -1825,10 +1854,16 @@ static const char *tptp_solve(const char *text, double deadline, TptpSolveOption
     if (r != 0) {
       return tptp_status_from_r(r);
     }
-    // 1.55 s at a 15 s wall, paid half by FOF_SUP_VAMP_XTRA below.
+    // 1.55 s and 0.7 s at a 15 s wall, paid by FOF_SUP_VAMP_XTRA below.
     r = tptp_run_cfg_list(clauses, goals, count, TPTP_VCASC_LANES,
                           sizeof TPTP_VCASC_LANES / sizeof TPTP_VCASC_LANES[0],
                           0.11 * rem, deadline, options, heap_base);
+    if (r != 0) {
+      return tptp_status_from_r(r);
+    }
+    r = tptp_run_cfg_list(clauses, goals, count, TPTP_VCASC2_LANES,
+                          sizeof TPTP_VCASC2_LANES / sizeof TPTP_VCASC2_LANES[0],
+                          0.05 * rem, deadline, options, heap_base);
     if (r != 0) {
       return tptp_status_from_r(r);
     }
@@ -1907,7 +1942,7 @@ static const char *tptp_solve(const char *text, double deadline, TptpSolveOption
     }
     r = tptp_run_cfg_list(clauses, goals, count, FOF_SUP_VAMP_XTRA,
                           sizeof FOF_SUP_VAMP_XTRA / sizeof FOF_SUP_VAMP_XTRA[0],
-                          (large_in ? 0.04 : 0.07) * rem, deadline, options, heap_base);
+                          (large_in ? 0.02 : 0.035) * rem, deadline, options, heap_base);
     if (r != 0) {
       return tptp_status_from_r(r);
     }

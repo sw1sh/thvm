@@ -15,6 +15,9 @@
 # funct_1 theorem 137, 38 formulas) is proved by vc-lrs+10_3 alone in 184
 # given-clause steps, about 0.02 s, and by no other lane of the portfolio
 # within 15 s: the portfolio proves it only when it reaches that list.
+# TPTP_VCASC2_LANES follows: LCL895+1 (an equational hoop theorem, 9
+# formulas) is proved by vc-dis+1011_93 alone in about 0.05 s, and the
+# portfolio without that list times out on it at a 30 s wall.
 #
 # Usage: tests/atp/atp_inproc_fof_sched.sh [bin/tptp_inproc]
 #   WALL (default 30) is the portfolio's --wall; the lanes' slices are
@@ -93,6 +96,26 @@ if [ "$status" != "Theorem" ]; then
   fail=1
 else
   echo "  ok: the lane vc-lrs+10_3 alone proves SEU058+1"
+fi
+
+LPROB=$ROOT/tests/atp/data/fof/LCL895+1.p
+out=$(THVM_TPTP_TRACE=1 "$BIN" --wall="$WALL" "$LPROB" 2>&1)
+status=$(printf '%s\n' "$out" | sed -n 's/^% SZS status \([A-Za-z]*\).*/\1/p' | head -1)
+winner=$(printf '%s\n' "$out" | sed -n 's/^tptp lane \([^ ]*\) .* r=[1-9].*/\1/p' | head -1)
+if [ "$status" != "Theorem" ] || [ "$winner" != "vc-dis+1011_93" ]; then
+  echo "  FAIL: the portfolio gives ${status:-no status} on LCL895+1 (lane ${winner:-none}), not a proof by vc-dis+1011_93"
+  fail=1
+else
+  echo "  ok: the portfolio proves LCL895+1 (lane $winner)"
+fi
+
+status=$(THVM_TPTP_LANE=vc-dis+1011_93 "$BIN" --wall=10 "$LPROB" 2>/dev/null |
+         sed -n 's/^% SZS status \([A-Za-z]*\).*/\1/p' | head -1)
+if [ "$status" != "Theorem" ]; then
+  echo "  FAIL: the lane vc-dis+1011_93 alone gives ${status:-no status} on LCL895+1"
+  fail=1
+else
+  echo "  ok: the lane vc-dis+1011_93 alone proves LCL895+1"
 fi
 
 if [ $fail -ne 0 ]; then

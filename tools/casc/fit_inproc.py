@@ -25,6 +25,12 @@ slots shrink in proportion, so a problem it decided stays decided if the lane
 needed no more than K of its slot (and the shifted time still fits), and
 everything after it starts (1 - K) of its time on that problem earlier.
 
+The fit is a simulation from runs cut at their own walls. A lane with lrs (Vampire's
+limited resource strategy) plans its pruning against its wall, so its 3 s run does not
+predict a 0.3 s slot (on UEQ one such lane proved 285 problems at a 2.2 s wall, and only
+253 of its 8 s runs finished within 2.2 s), and results depend on the load: count a
+fitted list only after a paired run of both builds at 7 jobs each.
+
 Only problems on the branch the phase is in count: the EPR branch (its trace
 runs epr-n10) or the other one (--branch epr or other).  Problems are split by a
 hash of their name: one in --holdout (default 3) is held out of the fit; the
@@ -51,6 +57,9 @@ LISTS = {
                  "vamp-x-bce vamp-x-ott-lpo vamp-x-sos-prec vamp-x-rev vamp-x-nosup vamp-x-slsq "
                  "vamp-x-tgt vamp-x-urr-sac vamp-x-sat-bce",
     "SINE_URR": "vamp-urr1 vamp-urr2",
+    "VCASC": "vc-dis+1010_3 vc-ott+10_1 vc-lrs+10_3 vc-lrs+34_16:1 vc-dis-1010_1 vc-lrs+1010_4 "
+             "vc-lrs-1002_1",
+    "VCASC2": "vc-dis+1011_93 vc-dis-1010_2:3 vc-dis-1011_10",
     "AV": "sup-av",
     "FMB": "fmb",
 }
