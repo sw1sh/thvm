@@ -2,7 +2,9 @@
 // buffer and reading the one before along several paths, as a chain of py
 // clone()s.  wnf leaves a write stuck until its src compiles; one it met stuck
 // earlier in the same realize step is not walked again (wnf_stuck), or the
-// walk is exponential in the chain's length.
+// walk is exponential in the chain's length.  A read of a compiled write reads
+// its src kernel's output in the same pass (materialize_write_forward), unless
+// that kernel reads the write's dst or the read may lead to a write's target.
 #include "../src/thvm.c"
 #include "test.h"
 
@@ -63,6 +65,52 @@ int main(void) {
     CHECK(term_tag(r) == TAG_CTR);
     CHECK(first(term_ctr_at(r, 0)) == 21.0f);
     CHECK(first(term_ctr_at(r, 1)) == 31.0f);
+  }
+
+  TEST_BEGIN("realize-assign-chain/forwarded-writes-land");
+  {
+    Term d1 = ten4(0.0f), d2 = ten4(0.0f);
+    Term a1 = mk_assign(d1, uop_binary(UOP_ADD, ten4(2.0f), ten4(1.0f)));
+    Term a2 = mk_assign(d2, uop_binary(UOP_MUL, a1, a1));
+    Term r  = thvm_realize(uop_binary(UOP_ADD, a2, a1));
+    CHECK(thvm_realize_error()[0] == '\0');
+    CHECK(first(r) == 12.0f);
+    CHECK(first(d1) == 3.0f);
+    CHECK(first(d2) == 9.0f);
+  }
+
+  TEST_BEGIN("realize-assign-chain/self-read-write-reads-the-copy");
+  {
+    // The write's kernel reads its own dst: a re-fire after the write would read 3, so the
+    // reads take the written buffer.
+    Term x = ten4(2.0f);
+    Term a = mk_assign(x, uop_binary(UOP_ADD, x, ten4(1.0f)));
+    Term r = thvm_realize(uop_binary(UOP_ADD, uop_binary(UOP_MUL, a, ten4(2.0f)),
+                                     uop_binary(UOP_MUL, a, ten4(3.0f))));
+    CHECK(thvm_realize_error()[0] == '\0');
+    CHECK(first(r) == 15.0f);
+    CHECK(first(x) == 3.0f);
+  }
+
+  TEST_BEGIN("realize-assign-chain/view-write-into-a-pending-write-lands-in-its-buffer");
+  {
+    // py's a[0:2].assign(x) on a full: AFTER(a, ASSIGN(SHRINK(a), x)) with a itself a pending
+    // write.  The SHRINK leads to the write's target, so it keeps reading a, not a's kernel output.
+    Term d  = ten4(0.0f);
+    Term a  = mk_assign(d, uop_binary(UOP_ADD, ten4(2.0f), ten4(1.0f)));
+    u32  be[2] = {0, 2};
+    Shape s2 = {0};
+    s2.ndim    = 1;
+    s2.dims[0] = 2;
+    u32   xt = tensor_alloc(&CPU_BACKEND, s2, DT_FP32);
+    float xv[2] = {7.0f, 7.0f};
+    CPU_BACKEND.buf_write(TENS[xt].buf_id, xv, sizeof xv);
+    Term w = uop_after(a, mk_assign(uop_shrink(a, 1, be), term_new(0, TAG_TEN, DT_FP32, xt)));
+    Term r = thvm_realize(w);
+    CHECK(thvm_realize_error()[0] == '\0');
+    float got[4] = {0};
+    CPU_BACKEND.buf_read(TENS[(u32)term_val(term_resolve(r))].buf_id, got, sizeof got);
+    CHECK(got[0] == 7.0f && got[1] == 7.0f && got[2] == 3.0f && got[3] == 3.0f);
   }
 
   TEST_REPORT();

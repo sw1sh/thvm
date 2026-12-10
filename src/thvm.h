@@ -1011,6 +1011,11 @@ typedef struct KernelEntry {
   // Heap-resident; gc_evacuate_side_tables walks it.
   Term      compute_bufferize;
 
+  // A pending ASSIGN whose readers read this kernel's output instead
+  // (materialize_write_forward): its write fires once, from the output the
+  // first dispatch filled.  Heap-resident; gc_evacuate_side_tables walks it.
+  Term      post_write;
+
   // Cached output of kernel_lift_to_uop, populated by
   // emit_kernel_for_boundary.  When the lift declines,
   // cached_lift.store_root stays 0.  All Term-typed fields

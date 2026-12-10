@@ -91,6 +91,20 @@ The unified rangeify walk then writes one `UOP_BUFFERIZE` term and
 one store root per boundary (`rangeify_unified_store_root_at`), which
 the lift reads.
 
+A pending write, `ASSIGN(dst, src)`, is no boundary: wnf fires it
+(`interact_assign`) once its src is a tensor.  Before the classifier
+runs, `materialize_inner_assigns` compiles each nested write's src in
+place, and a value read of that write then reads the src kernel's
+output instead (`materialize_write_forward`), as tinygrad schedules a
+read of `AFTER(buf, STORE)` with its store.  The write itself fires
+right after that kernel's first dispatch (`KernelEntry.post_write`),
+so a chain of writes, each read by the next, compiles in one pass.
+Two kinds of reader keep the write and wait one realize iteration
+for it to land: a movement, BITCAST or DETACH, which may lead to
+another write's target (forwarding would retarget that write), and
+any reader of a write whose kernel reads its own dst, even through
+an earlier kernel (the kernel would re-fire on the written state).
+
 ## Pass 3: Lift kernel boundary to UOp DAG root
 
 - File: [src/schedule/kernel_lift.c](../../src/schedule/kernel_lift.c)

@@ -4782,6 +4782,108 @@ static void materialize_dst_chain(u64 loc) {
   if (dst_mat != dst) heap_set(loc + 0, dst_mat);
 }
 
+// 1 iff kernel kid, or a kernel feeding it, reads buffer buf of backend b.  A
+// symbolic slot, bound only at fire time, counts as a read.
+static u32 KRB_STAMP[KERNELS_CAP];
+static u32 KRB_GEN = 0;
+static int kernel_reads_buf(u32 kid, Backend *b, u32 buf) {
+  if (++KRB_GEN == 0) {
+    memset(KRB_STAMP, 0, sizeof KRB_STAMP);
+    KRB_GEN = 1;
+  }
+  u32 cap = 64, n = 0;
+  u32 *stack = (u32 *)malloc(cap * sizeof(u32));
+  if (stack == NULL) {
+    return 1;
+  }
+  stack[n++] = kid;
+  KRB_STAMP[kid] = KRB_GEN;
+  int hit = 0;
+  while (n > 0 && !hit) {
+    KernelEntry const *ke = &KERNELS[stack[--n]];
+    for (u32 i = 0; i < ke->n_inputs && !hit; i++) {
+      u32 tid = ke->input_tids[i];
+      if (tid == 0 || tid >= TENS_NEXT) {
+        hit = 1;
+        break;
+      }
+      if (TENS[tid].backend == b && TENS[tid].buf_id == buf) {
+        hit = 1;
+        break;
+      }
+      u32 pk = TENS[tid].producer_kid;
+      if (pk == 0 || pk >= KERNELS_NEXT || KRB_STAMP[pk] == KRB_GEN) {
+        continue;
+      }
+      KRB_STAMP[pk] = KRB_GEN;
+      if (n == cap) {
+        cap *= 2;
+        u32 *grown = (u32 *)realloc(stack, cap * sizeof(u32));
+        if (grown == NULL) {
+          hit = 1;
+          break;
+        }
+        stack = grown;
+      }
+      stack[n++] = pk;
+    }
+  }
+  free(stack);
+  return hit;
+}
+
+// A read of ASSIGN(dst, src) whose src compiled to a kernel K reads K's
+// output, the value the write stores, so the reader compiles in this pass
+// instead of after the write fires: tinygrad schedules a read of AFTER(buf,
+// STORE) with the store (schedule/__init__.py:57-65), where thvm took one
+// realize iteration per pending write in a chain.  The output TEN's
+// producer_kid fires K before the reader, and the write fires right after K
+// first runs (KernelEntry.post_write).  Not when K reads dst's buffer, even
+// through an earlier kernel: K re-fires after the write, reading the written
+// state, so its readers must read the copy.  Returns K's output TEN, or 0 to
+// keep the read.
+static Term materialize_write_forward(u64 cloc) {
+  Term dst = term_resolve(heap_read(cloc + 0));
+  Term src = term_resolve(heap_read(cloc + 1));
+  if (term_tag(dst) != TAG_TEN || term_tag(src) != TAG_UOP || term_ext(src) != UOP_KERNEL) {
+    return 0;
+  }
+  Term out = heap_read(term_val(src) + 0);
+  u32  kid = (u32)term_val(heap_read(term_val(src) + 1));
+  if (term_tag(out) != TAG_TEN || kid == 0 || kid >= KERNELS_NEXT) {
+    return 0;
+  }
+  KernelEntry *ke = &KERNELS[kid];
+  Term         a  = term_new(0, TAG_UOP, UOP_ASSIGN, cloc);
+  if (ke->post_write == a) {
+    return out;
+  }
+  u32 dt = (u32)term_val(dst), ot = (u32)term_val(out);
+  if (ke->post_write != 0 || ke->dispatched || ke->stripped
+      || dt == 0 || dt >= TENS_NEXT || ot == 0 || ot >= TENS_NEXT) {
+    return 0;
+  }
+  TenDesc const *dd = &TENS[dt];
+  TenDesc const *od = &TENS[ot];
+  Shape as;
+  u32   adt = 0;
+  if (!term_shape_in(a, 0, &as) || !term_dtype_in(a, 0, &adt) || adt != od->dtype
+      || dd->dtype != od->dtype || dd->backend != od->backend
+      || as.ndim != od->view.shape.ndim) {
+    return 0;
+  }
+  for (u32 d = 0; d < as.ndim; d++) {
+    if (as.dims[d] != od->view.shape.dims[d]) {
+      return 0;
+    }
+  }
+  if (dd->buf_id != 0 && kernel_reads_buf(kid, dd->backend, dd->buf_id)) {
+    return 0;
+  }
+  ke->post_write = a;
+  return out;
+}
+
 // Walk a UOp DAG for UOP_ASSIGN nodes at any depth and materialize each one's
 // src in place (heap_set on cell + 1), so the surrounding emission sees a
 // kernel chain producing a TEN, not a raw UOp graph.  Stops at non-UOp tags and
@@ -4819,6 +4921,19 @@ static void materialize_inner_assigns_rec(Term term, u8 *visited, u64 cap) {
           MATERIALIZE_WRITES_RESOLVED++;
         }
         if (op != UOP_AFTER) materialize_dst_chain(cloc);
+      }
+      // A value read of a compiled write reads its src kernel's output
+      // (materialize_write_forward).  An AFTER's dependency is no read, and a
+      // movement, BITCAST or DETACH may lead to a write's target, as
+      // tinygrad's assign walks down to the storage it writes (tensor.py:
+      // 259-262): forwarding there would retarget that write.
+      if (op != UOP_AFTER && !op_is_view_movement((u8)op) && op != UOP_PAD
+          && op != UOP_BITCAST && op != UOP_DETACH) {
+        Term fwd = materialize_write_forward(cloc);
+        if (fwd != 0) {
+          heap_set(loc + i, fwd);
+          MATERIALIZE_WRITES_RESOLVED++;
+        }
       }
     } else {
       materialize_inner_assigns_rec(child, visited, cap);

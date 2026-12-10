@@ -257,6 +257,24 @@ fn u32 kernel_stale_fire_take(void) {
   return kid;
 }
 
+fn Term interact_assign_with(Term dst, Term src);
+
+// The write materialize forwarded to this kernel (KernelEntry.post_write):
+// its dst takes the output this first dispatch filled, once.  A re-fire may
+// read inputs a later write changed, so it copies nothing.
+static void kernel_post_write_fire(KernelEntry *ke) {
+  Term a = ke->post_write;
+  if (a == 0) {
+    return;
+  }
+  ke->post_write = 0;
+  u64  aloc = term_val(a);
+  Term dst  = term_resolve(heap_read(aloc + 0));
+  if (term_tag(dst) == TAG_TEN && assign_fire_claim(aloc)) {
+    (void)interact_assign_with(dst, term_new(0, TAG_TEN, TENS[ke->output_tid].dtype, ke->output_tid));
+  }
+}
+
 fn void kernel_fire_by_id(u32 kid) {
   if (kid == 0 || kid >= KERNELS_NEXT) return;
   KernelEntry *ke = &KERNELS[kid];
@@ -387,6 +405,7 @@ fn void kernel_fire_by_id(u32 kid) {
       ke->fire_pass       = ASSIGN_PASS_EPOCH;
       ITRS++;
       multi_emit(RULE_UOP_KERNEL, MULTI_TERM, (u64)kid, 0, 0);
+      kernel_post_write_fire(ke);
       return;
     }
 #endif
@@ -422,6 +441,9 @@ fn void kernel_fire_by_id(u32 kid) {
 
   ITRS++;
   multi_emit(RULE_UOP_KERNEL, MULTI_TERM, (u64)kid, 0, 0);
+  if (ke->dispatched) {
+    kernel_post_write_fire(ke);
+  }
 }
 
 // 1 iff `t` is a kernel that ran and that the kernel GC then stripped: the
