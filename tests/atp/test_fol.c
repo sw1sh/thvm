@@ -4316,6 +4316,64 @@ int main(void) {
     cnf_free(s);
   }
 
+  TEST_BEGIN("fol/vgen-deep-terms-no-claim");
+  for (u32 tc = 0; tc < 2u; tc++) {
+    // tc 0: p(f^300(X)) | q(X), ~p(f^300(a)), ~q(a): unsatisfiable, and
+    // f^300(a) is deeper than the generating indices take a key, so
+    // Vampire's generation order never resolves the p literals.  tc 1:
+    // ~q(X) | p(f^520(X)), q(a): in the resolvent X sits below the depth
+    // at which the substitution walker follows a binding.  A walker that
+    // stops leaves an inference out, or (tc 1) a variable in place of a,
+    // so neither run may claim a saturation, nor keep p(f^520(Y))
+    // (SYN986+1.004 of TPTP, terms 513 deep).
+    g_fol_lost = 0u;
+    CnfState *s = cnf_init(256);
+    cnf_set_kbo(s, &skbo);
+    cnf_set_select(s, CNF_SELECT_NEG_EQ_LARGEST);
+    cnf_set_vgen(s, 1u);
+    u32 depth = tc ? 520u : 300u;
+    Term fx = v(0), fa = k(L_a);
+    for (u32 i = 0; i < depth; i++) {
+      fx = pred1(L_f, fx);
+      fa = pred1(L_f, fa);
+    }
+    if (tc == 0u) {
+      FolClause *c1 = fol_clause_new(2);
+      c1->lits[0] = (FolLit){ .atom = pred1(P_P, fx), .sign = 0 };
+      c1->lits[1] = (FolLit){ .atom = pred1(P_Q, v(0)), .sign = 0 };
+      FolClause *c2 = fol_clause_new(1);
+      c2->lits[0] = (FolLit){ .atom = pred1(P_P, fa), .sign = 1 };
+      FolClause *c3 = fol_clause_new(1);
+      c3->lits[0] = (FolLit){ .atom = pred1(P_Q, k(L_a)), .sign = 1 };
+      CHECK(cnf_add_clause(s, c1) >= 0);
+      CHECK(cnf_add_clause(s, c2) >= 0);
+      CHECK(cnf_add_clause(s, c3) >= 0);
+    } else {
+      FolClause *c1 = fol_clause_new(2);
+      c1->lits[0] = (FolLit){ .atom = pred1(P_Q, v(0)), .sign = 1 };
+      c1->lits[1] = (FolLit){ .atom = pred1(P_P, fx), .sign = 0 };
+      FolClause *c2 = fol_clause_new(1);
+      c2->lits[0] = (FolLit){ .atom = pred1(P_Q, k(L_a)), .sign = 0 };
+      CHECK(cnf_add_clause(s, c1) >= 0);
+      CHECK(cnf_add_clause(s, c2) >= 0);
+    }
+    AtpStatus st = cnf_run(s);
+    CHECK(st == ATP_PROVED || cnf_saturation_complete(s) == 0u);
+    for (u32 i = 0; tc == 1u && i < s->n; i++) {
+      const FolClause *c = s->clauses[i];
+      if (c == NULL || c->n_lits != 1u || term_ext(c->lits[0].atom) != P_P) {
+        continue;
+      }
+      Term t = term_ctr_at(c->lits[0].atom, 0);
+      while (term_tag(t) == TAG_CTR && term_ctr_n(t) == 1u) {
+        t = term_ctr_at(t, 0);
+      }
+      CHECK(term_tag(t) != TAG_FVR);
+    }
+    cnf_free(s);
+  }
+  g_fol_lost = 0u;
+
   TEST_BEGIN("fol/avatar-saturation-parked-redundant");
   {
     // A clause parked by another's conditional simplification is redundant

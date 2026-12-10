@@ -340,6 +340,9 @@ inferences as Vampire 5.0.1 does (`src/fol/vgen.c`):
 - Partners. Binary resolution, the superposition subterm index and its
   left-side index are Vampire's substitution trees (`src/fol/vtree.c`,
   `Indexing/SubstitutionTree*`), so partners come back in Vampire's order.
+  A key deeper or wider than the trees take, and a conclusion deeper than
+  the substitution walker follows, leave inferences out; each one counts
+  in `g_fol_lost`, so the run claims no saturation.
 - Rules and conclusions. The rules run in `CompositeGIE`'s order (binary
   resolution, factoring, forward then backward superposition, equality
   resolution, equality factoring); positions follow

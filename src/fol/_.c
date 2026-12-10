@@ -32,7 +32,8 @@ fn Term fol_subst_apply(Term t, const FolSubst *b) {
 
 // Clauses the layer could not represent: a clause or conclusion past
 // FOL_MAX_LITS, a failed allocation, a position or variable past the
-// walkers' bounds (sat.c).  Each is a clause some caller silently goes
+// walkers' bounds (sat.c, vgen.c), a key past the substitution trees'
+// (vtree.c).  Each is a clause some caller silently goes
 // without, so a saturation certifies nothing once this moved
 // (cnf_saturation_complete).  Never reset: a process reads it whole.
 static u64 g_fol_lost = 0u;
