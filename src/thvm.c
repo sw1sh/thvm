@@ -585,7 +585,8 @@ static inline void *fol_scratch_realloc(void *ptr, size_t size) {
 #include "heap/collect.c"
 
 // Root ordering for a realize_many bundle (tinygrad's RAW/WAR edges at
-// root granularity).  Read-only walk; used by thvm_realize_many.
+// root granularity), and the copy of a prior-state read out of its
+// overwrite's root (realize_waves_hoist); used by thvm_realize(_many).
 #include "schedule/realize_waves.c"
 
 // thvm_realize: materialize + wnf + per-step buffer pool boundary

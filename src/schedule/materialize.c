@@ -181,6 +181,11 @@ typedef struct {
 static MaterializedLocEntry MATERIALIZED_LOC_TABLE[MATERIALIZED_LOC_CAP];
 static u32                  MATERIALIZED_LOC_LEN = 0;
 
+// The realize fixpoint counts as progress each write whose dst or src a pass
+// resolved in place: the write fires in the next pass, which may emit no
+// kernel.
+static u64 MATERIALIZE_WRITES_RESOLVED = 0;
+
 // Cross-sub-pass shared buffers.  A TAG_CTR bundle materializes one child per
 // thvm_materialize sub-pass.  A boundary two or more roots reach
 // (xpass_is_shared) is cached by the first sub-pass and recorded there with
@@ -1102,6 +1107,7 @@ static void materialize_subst_cached_rec(Term term, u8 *visited, u64 cap) {
       u32 cached_tid = materialized_loc_lookup(term_val(src));
       if (cached_tid != 0 && subst_journal_record(loc + 1, src)) {
         heap_set(loc + 1, term_new(0, TAG_TEN, TENS[cached_tid].dtype, cached_tid));
+        MATERIALIZE_WRITES_RESOLVED++;
       } else {
         materialize_subst_cached_rec(src, visited, cap);
       }
@@ -4702,10 +4708,6 @@ static Term emit_kernel_for_boundary(u32 bi) {
   return kernel_term;
 }
 
-// The realize fixpoint counts each resolution below as progress: the write
-// fires in the next pass, which may emit no kernel.
-static u64 MATERIALIZE_DSTS_RESOLVED = 0;
-
 // An AFTER's write through a view of its buffer: the view becomes a TAG_TEN
 // alias of the buffer, where interact_assign writes.  A view over a write still
 // pending (another AFTER) stays until that one fires and reduces to the buffer.
@@ -4715,7 +4717,7 @@ static void materialize_after_dst(u64 aloc) {
     u32 alias = view_resolve_dst(dst);
     if (alias != 0) {
       heap_set(aloc + 0, term_new(0, TAG_TEN, TENS[alias].dtype, alias));
-      MATERIALIZE_DSTS_RESOLVED++;
+      MATERIALIZE_WRITES_RESOLVED++;
     }
   }
 }
@@ -4758,7 +4760,10 @@ static void materialize_inner_assigns_rec(Term term, u8 *visited, u64 cap) {
       }
       Term csrc     = heap_read(cloc + 1);
       Term csrc_mat = thvm_materialize(csrc);
-      if (csrc_mat != csrc) heap_set(cloc + 1, csrc_mat);
+      if (csrc_mat != csrc) {
+        heap_set(cloc + 1, csrc_mat);
+        MATERIALIZE_WRITES_RESOLVED++;
+      }
       if (op != UOP_AFTER) materialize_dst_chain(cloc);
     } else {
       materialize_inner_assigns_rec(child, visited, cap);
@@ -4957,12 +4962,16 @@ fn Term thvm_materialize(Term term) {
       u32 dst_alias = view_resolve(dst_cell);
       if (dst_alias != 0) {
         heap_set(loc + 0, term_new(0, TAG_TEN, TENS[dst_alias].dtype, dst_alias));
+        MATERIALIZE_WRITES_RESOLVED++;
       }
     }
     materialize_dst_chain(loc);
     Term src_cell   = heap_read(loc + 1);
     Term src_mat    = thvm_materialize(src_cell);
-    if (src_mat != src_cell) heap_set(loc + 1, src_mat);
+    if (src_mat != src_cell) {
+      heap_set(loc + 1, src_mat);
+      MATERIALIZE_WRITES_RESOLVED++;
+    }
     return term;
   }
   // AFTER is reduced by wnf too: its write fires, then it reads as its buffer.

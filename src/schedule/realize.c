@@ -514,6 +514,8 @@ static Term realize_end(RealizeMarks m, Term res) {
   return res;
 }
 
+static Term realize_roots(Term const *roots, u32 n, u32 label);
+
 fn Term thvm_realize(Term expr) {
   HOT_REALIZE_CALLS++;
   REALIZE_ERROR[0] = '\0';
@@ -543,6 +545,12 @@ fn Term thvm_realize(Term expr) {
   // boundary.  Per-param TAdam ASSIGNs land here.  Returns 0 when the
   // bundle's roots form an assign cycle (see thvm_realize_error).
   if (term_tag(resolved) == TAG_CTR) return thvm_realize_many(resolved);
+  // A read of a buffer state the root also overwrites realizes from a copy
+  // taken in an earlier root (realize_waves_hoist), as a bundle.
+  if (realize_waves_hoist(&resolved, 1, NULL)) {
+    Term res = realize_roots(&resolved, 1, 0);
+    return res != 0 ? term_ctr_at(res, 0) : 0;
+  }
 
   // Device routing (tinygrad's "the device is in the graph"): realize the
   // graph on the device its leaves place it on (term_device_in), not a
@@ -616,7 +624,7 @@ fn Term thvm_realize(Term expr) {
   for (int iter = 0; iter < THVM_REALIZE_MAX_ITERS; iter++) {
     u32 kn0   = KERNELS_NEXT;
     u64 itrs0 = ITRS;
-    u64 dr0   = MATERIALIZE_DSTS_RESOLVED;
+    u64 dr0   = MATERIALIZE_WRITES_RESOLVED;
     // Cold-start lever: parallel-compile every kernel the prior iteration's
     // materialize emitted BEFORE this wnf fires them one-at-a-time.  Without
     // this, each kernel's first dispatch blocks on its own serial clang
@@ -639,7 +647,7 @@ fn Term thvm_realize(Term expr) {
     xpass_cc_populate(res);
     Term mat = thvm_materialize(res);
     iters_used = iter + 1;
-    if (KERNELS_NEXT == kn0 && ITRS == itrs0 && MATERIALIZE_DSTS_RESOLVED == dr0) {
+    if (KERNELS_NEXT == kn0 && ITRS == itrs0 && MATERIALIZE_WRITES_RESOLVED == dr0) {
       res = mat;
       break;
     }
@@ -683,46 +691,59 @@ static int realize_wave_done(Term const *all, u32 lo, u32 hi) {
 //
 // Roots that read a buffer's prior state must finish before another
 // root's ASSIGN overwrites it (realize_waves: tinygrad's WAR edges, at
-// root granularity).  The fixpoint loop runs wave by wave, wnf'ing and
-// materializing only the released roots: materialize compiles nested
-// ASSIGN srcs in place (materialize_inner_assigns), so an unreleased
-// root must not be touched early.  The loc -> tid cache, fire scope and
-// pool watermarks span every wave.  Returns 0, with thvm_realize_error
-// set, when the roots' WAR edges form a cycle (tinygrad raises "cycle
-// detected in assign graph", schedule/__init__.py:82).
-fn Term thvm_realize_many(Term ctr_term) {
-  HOT_REALIZE_CALLS++;
-  REALIZE_ERROR[0] = '\0';
-  (void)kernel_stale_fire_take();
-  REALIZE_DEAD_DEVICE = -1;
-  ctr_term = thvm_realize_low_space(ctr_term);
-  if (term_tag(ctr_term) != TAG_CTR) return thvm_realize(ctr_term);
-  u32 n = term_ctr_n(ctr_term);
-  if (n == 0) return ctr_term;
-  Term *all      = (Term *)malloc((size_t)n * sizeof(Term));
-  u32  *order    = (u32 *)malloc((size_t)n * sizeof(u32));
-  u32  *wave_end = (u32 *)malloc((size_t)n * sizeof(u32));
+// root granularity), and such a read under the overwrite's own root is
+// first copied in an earlier root (realize_waves_hoist).  The fixpoint
+// loop runs wave by wave, wnf'ing and materializing only the released
+// roots: materialize compiles nested ASSIGN srcs in place
+// (materialize_inner_assigns), so an unreleased root must not be touched
+// early.  The loc -> tid cache, fire scope and pool watermarks span every
+// wave.  Returns a bundle of the n roots' results, or 0, with
+// thvm_realize_error set, when the roots' WAR edges form a cycle
+// (tinygrad raises "cycle detected in assign graph",
+// schedule/__init__.py:82).
+static Term realize_roots(Term const *roots, u32 n, u32 label) {
+  RealizeMarks marks = realize_begin(CURRENT_CTX->default_device);
+  Term *src = (Term *)malloc((size_t)n * sizeof(Term));
+  if (src == NULL) {
+    thvm_fatal("realize_many: out of memory for the bundle's roots");
+  }
+  memcpy(src, roots, (size_t)n * sizeof(Term));
+  Term *extra = NULL;
+  u32   m     = realize_waves_hoist(src, n, &extra);
+  u32   nt    = n + m;
+  if (m != 0) {
+    Term *grown = (Term *)realloc(src, (size_t)nt * sizeof(Term));
+    if (grown == NULL) {
+      thvm_fatal("realize_many: out of memory for the bundle's roots");
+    }
+    src = grown;
+    memcpy(src + n, extra, (size_t)m * sizeof(Term));
+    free(extra);
+  }
+  Term *all      = (Term *)malloc((size_t)nt * sizeof(Term));
+  u32  *order    = (u32 *)malloc((size_t)nt * sizeof(u32));
+  u32  *wave_end = (u32 *)malloc((size_t)nt * sizeof(u32));
   if (all == NULL || order == NULL || wave_end == NULL) {
     thvm_fatal("realize_many: out of memory for the bundle's roots");
   }
   u8   has_assign = 0;
-  for (u32 i = 0; i < n; i++) all[i] = term_ctr_at(ctr_term, i);
-  u32 n_waves = realize_waves(all, n, order, wave_end, &has_assign);
+  u32 n_waves = realize_waves(src, nt, order, wave_end, &has_assign);
   if (n_waves == 0) {
     snprintf(REALIZE_ERROR, sizeof REALIZE_ERROR,
              "realize_many: cycle detected in assign graph");
+    free(src);
     free(all);
     free(order);
     free(wave_end);
+    (void)realize_end(marks, 0);
     return 0;
   }
-  for (u32 p = 0; p < n; p++) all[p] = term_ctr_at(ctr_term, order[p]);
+  for (u32 p = 0; p < nt; p++) all[p] = src[order[p]];
+  free(src);
 
-  RealizeMarks marks = realize_begin(CURRENT_CTX->default_device);
   u32 kn_at_call_start = KERNELS_NEXT;
 
-  u32  label = term_ext(ctr_term);
-  Term mat   = ctr_term;
+  Term mat   = 0;
   int iters_used = 0;
   int kcnt_dbg = (getenv("THVM_KCNT") != NULL);
   if (kcnt_dbg && has_assign) fprintf(stderr, "DBG realize_many waves: %u\n", n_waves);
@@ -732,7 +753,7 @@ fn Term thvm_realize_many(Term ctr_term) {
     for (int iter = 0; iter < THVM_REALIZE_MAX_ITERS; iter++) {
       u32 kn0   = KERNELS_NEXT;
       u64 itrs0 = ITRS;
-      u64 dr0   = MATERIALIZE_DSTS_RESOLVED;
+      u64 dr0   = MATERIALIZE_WRITES_RESOLVED;
       // Cold-start lever: parallel-compile the prior iteration's emitted
       // kernels before the per-child wnf below fires them serially (see
       // thvm_realize for the full rationale).  Idempotent + cache-keyed.
@@ -742,7 +763,7 @@ fn Term thvm_realize_many(Term ctr_term) {
       // fire its kernels / ASSIGNs.  Materialize then walks the
       // released bundle, sharing forward-kernel dedup across roots.
       for (u32 p = lo; p < hi; p++) all[p] = wnf(all[p]);
-      Term wnf_ctr = term_new_ctr(label, all, n);
+      Term wnf_ctr = term_new_ctr(label, all, nt);
       // Count cross-subgraph consumers over the whole bundle (after every
       // child's wnf has driven its backward) so the arena planner sees a
       // forward activation shared by sibling grad targets.  Re-populated
@@ -753,26 +774,26 @@ fn Term thvm_realize_many(Term ctr_term) {
       // order, so a released root is never the last reader of a buffer
       // an unreleased one still needs.
       xpass_cc_populate(wnf_ctr);
-      mat = thvm_materialize(hi == n ? wnf_ctr : term_new_ctr(label, all, hi));
+      mat = thvm_materialize(hi == nt ? wnf_ctr : term_new_ctr(label, all, hi));
       for (u32 p = lo; p < hi; p++) all[p] = term_ctr_at(mat, p);
       if (kcnt_dbg) {
         fprintf(stderr, "DBG realize_many iter %d: emitted %u kernels (ITRS+%llu)\n",
                 iters_used, KERNELS_NEXT - kn0, (unsigned long long)(ITRS - itrs0));
       }
       iters_used++;
-      if (KERNELS_NEXT == kn0 && ITRS == itrs0 && MATERIALIZE_DSTS_RESOLVED == dr0) break;
+      if (KERNELS_NEXT == kn0 && ITRS == itrs0 && MATERIALIZE_WRITES_RESOLVED == dr0) break;
       kernel_compute_consumer_counts();
       if (n_waves > 1 && realize_wave_done(all, lo, hi)) break;
     }
     lo = hi;
   }
   Term res = mat;
-  if (n_waves > 1) {
-    Term *out = (Term *)malloc((size_t)n * sizeof(Term));
+  if (n_waves > 1 || m != 0) {
+    Term *out = (Term *)malloc((size_t)nt * sizeof(Term));
     if (out == NULL) {
       thvm_fatal("realize_many: out of memory for the bundle's roots");
     }
-    for (u32 p = 0; p < n; p++) out[order[p]] = all[p];
+    for (u32 p = 0; p < nt; p++) out[order[p]] = all[p];
     res = term_new_ctr(label, out, n);
     free(out);
   }
@@ -781,8 +802,27 @@ fn Term thvm_realize_many(Term ctr_term) {
   free(wave_end);
   if (kcnt_dbg) {
     fprintf(stderr, "DBG realize_many emit: %u kernels in %d iters (%u children)\n",
-            KERNELS_NEXT - kn_at_call_start, iters_used, n);
+            KERNELS_NEXT - kn_at_call_start, iters_used, nt);
   }
 
   return realize_end(marks, res);
+}
+
+fn Term thvm_realize_many(Term ctr_term) {
+  HOT_REALIZE_CALLS++;
+  REALIZE_ERROR[0] = '\0';
+  (void)kernel_stale_fire_take();
+  REALIZE_DEAD_DEVICE = -1;
+  ctr_term = thvm_realize_low_space(ctr_term);
+  if (term_tag(ctr_term) != TAG_CTR) return thvm_realize(ctr_term);
+  u32 n = term_ctr_n(ctr_term);
+  if (n == 0) return ctr_term;
+  Term *roots = (Term *)malloc((size_t)n * sizeof(Term));
+  if (roots == NULL) {
+    thvm_fatal("realize_many: out of memory for the bundle's roots");
+  }
+  for (u32 i = 0; i < n; i++) roots[i] = term_ctr_at(ctr_term, i);
+  Term res = realize_roots(roots, n, term_ext(ctr_term));
+  free(roots);
+  return res;
 }

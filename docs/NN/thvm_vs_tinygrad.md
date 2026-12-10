@@ -388,6 +388,15 @@ Grouped by purpose. Defaults from source; "toggle" = any non-`0`/non-empty value
   same values and gradients, one add per extra piece, except that a -0.0
   reads +0.0 (0 + -0.0), where tinygrad keeps -0.0 on both its stack and
   its pad paths.
+- **A read of a buffer state its own realize overwrites** (deviation).
+  tinygrad orders reads and writes per kernel and raises "cycle detected in
+  assign graph" where one root needs a buffer both before and after a write
+  (`test/runtime/test_assign.py:183-197, 820-843`, each marked TODO there
+  with the intended value).  thvm copies each such read into a new buffer
+  in an earlier root (`realize_waves_hoist` in
+  `src/schedule/realize_waves.c`), so it computes the intended values and
+  those `assertRaises` tests fail.  Two roots that each read the state the
+  other overwrites (`test_crossunder_assign`) still raise, as in tinygrad.
 - **MULTI / TUPLE / FUNCTION+grad_fxn** - *large*. No custom grad functions; blocks higher-order grads.  A tensor-level `AFTER` exists for one use, py's view assign: `AFTER(buffer, ASSIGN(view, x))` with a single write as its dependency, where tinygrad's AFTER takes any number.
 - **Higher-order gradients (grad of grad)** - *large*. thvm grads are AST Terms, not differentiable Tensors; would need `TENS[tid].grad` rearchitected as a Tensor.
 - **LARS / Muon optimizers** - *medium each*. Only SGD + Adam; Muon aliased to Adam.

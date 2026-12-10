@@ -22,7 +22,8 @@
 // demand; they only order the roots inside a wave.
 //
 // Root edges cannot reorder a prior-state read and a write that sit under
-// the SAME root; tinygrad orders those per kernel.
+// the SAME root; tinygrad orders those per kernel.  realize_waves_hoist (at
+// the end of this file) copies such a read in an earlier root first.
 
 // A root set is a bitset of RW_W words over the bundle's roots, kept in one
 // word pool and named by its offset there, so any number of roots fits
@@ -607,4 +608,329 @@ fn u32 realize_waves(Term const *roots, u32 n, u32 *order, u32 *wave_end, u8 *ha
   }
   free(indeg);
   return n_waves;
+}
+
+// ---- realize_waves_hoist: a prior-state read out of its overwrite's root ----
+//
+// Root edges cannot order a read of a buffer state against a write that
+// supersedes it under the SAME root: wnf fires the write when the root reaches
+// it, and a kernel of the root that reads the old state may run after it
+// (`a.assign(x); a + a_old * 3`, a read between two writes).  tinygrad orders
+// those per kernel and raises "cycle detected" where one kernel would need both
+// states (test_assign.py:183-196 and 820-843, each marked TODO there, where
+// the intended value is the read realized before the write).  So each such
+// read, the largest subterm that reads the state and holds no write
+// superseding it, is copied in an earlier root: ASSIGN(a new buffer, subterm)
+// joins the bundle and the roots read the copy, which realize_waves orders
+// before the write.  A read inside the superseding write's own src needs no
+// copy, as the write's src fires before its store.
+
+enum { RH_ROUNDS = 64 };
+
+typedef struct { Term w; u64 key; } RhWrite;
+
+// Per UOp node, over the bundle's superseded states: the states it holds a
+// write superseding (sup) and the states it reads outside such a write (read).
+typedef struct {
+  UOpMap row;    // node -> 1 + its row
+  u64   *bits;   // per row: `words` sup words, then `words` read words
+  u32    rows, cap, words;
+} RhBits;
+
+// A from -> to list for uop_substitute_many.
+typedef struct { Term *from, *to; u32 n, cap; } RhMap;
+
+static void *rh_grow(void *p, u32 *cap, u32 need, size_t elem) {
+  if (need <= *cap) return p;
+  u32 c = *cap ? *cap : 64;
+  while (c < need) c *= 2;
+  void *q = realloc(p, (size_t)c * elem);
+  if (q == NULL) thvm_fatal("realize_waves_hoist: out of memory");
+  *cap = c;
+  return q;
+}
+
+static void rh_map_add(RhMap *m, Term from, Term to) {
+  if (m->n == m->cap) {
+    u32   cap = m->cap ? 2 * m->cap : 16;
+    Term *f   = (Term *)realloc(m->from, (size_t)cap * sizeof(Term));
+    Term *t   = (Term *)realloc(m->to, (size_t)cap * sizeof(Term));
+    if (f == NULL || t == NULL) thvm_fatal("realize_waves_hoist: out of memory");
+    m->from = f;
+    m->to   = t;
+    m->cap  = cap;
+  }
+  m->from[m->n] = from;
+  m->to[m->n++] = to;
+}
+
+// The state write w supersedes: an ASSIGN's dst or an AFTER's base, through
+// view movement ops (a KV-cache row), as rw_sup_key; 0 when it is neither a
+// buffer nor a pending write.
+static u64 rh_prior_key(Term w) {
+  Term p = term_resolve(heap_read(term_val(w) + 0));
+  for (int hops = 0; hops < 256; hops++) {
+    if (term_tag(p) != TAG_UOP || !op_is_view_movement((u8)term_ext(p))) break;
+    p = term_resolve(heap_read(term_val(p) + 0));
+  }
+  if (term_tag(p) == TAG_UOP && (term_ext(p) == UOP_ASSIGN || term_ext(p) == UOP_AFTER)) {
+    return term_val(p);
+  }
+  if (term_tag(p) == TAG_UOP && term_ext(p) == UOP_KERNEL) p = heap_read(term_val(p) + 0);
+  if (term_tag(p) != TAG_TEN) return 0;
+  u32 tid = (u32)term_val(p);
+  if (tid == 0 || tid >= TENS_NEXT) return 0;
+  return rw_base_key(tid);
+}
+
+// A copy this pass made: an ASSIGN into one of its new buffers.
+static int rh_is_copy(Term t, UOpMap const *copies) {
+  Term v;
+  return term_tag(t) == TAG_UOP && term_ext(t) == UOP_ASSIGN
+      && uop_map_get(copies, heap_read(term_val(t) + 0), &v);
+}
+
+// The state t supersedes when t is a write (not a copy), else 0.
+static u64 rh_write_key(Term t, UOpMap const *copies) {
+  if (term_tag(t) != TAG_UOP || (term_ext(t) != UOP_ASSIGN && term_ext(t) != UOP_AFTER)) return 0;
+  if (rh_is_copy(t, copies)) return 0;
+  return rh_prior_key(t);
+}
+
+// Every write under the roots (not inside a KERNEL) with the state it supersedes.
+static u32 rh_writes(Term const *roots, u32 n, UOpMap const *copies, RhWrite **out) {
+  UOpWalk  w  = {0};
+  RhWrite *ws = NULL;
+  u32      nw = 0, cap = 0;
+  for (u32 i = 0; i < n; i++) uop_walk_push(&w, roots[i]);
+  Term t;
+  while ((t = uop_walk_pop(&w)) != 0) {
+    u64 key = rh_write_key(t, copies);
+    if (key != 0) {
+      ws       = (RhWrite *)rh_grow(ws, &cap, nw + 1, sizeof(RhWrite));
+      ws[nw++] = (RhWrite){ t, key };
+    }
+    for (u32 s = 0; s < uop_src_count(t); s++) uop_walk_push(&w, uop_src_at(t, s));
+  }
+  uop_walk_free(&w);
+  *out = ws;
+  return nw;
+}
+
+// The superseded state a leaf (a buffer) is, as an index into kidx, or -1.
+static int rh_leaf_key(Term c, UOpMap const *kidx) {
+  Term r = term_resolve(c);
+  if (term_tag(r) != TAG_TEN) return -1;
+  u32 tid = (u32)term_val(r);
+  if (tid == 0 || tid >= TENS_NEXT) return -1;
+  Term v;
+  return uop_map_get(kidx, (Term)rw_base_key(tid), &v) ? (int)v - 1 : -1;
+}
+
+static u64 *rh_sup(RhBits const *b, u32 r)  { return b->bits + (size_t)r * 2 * b->words; }
+static u64 *rh_read(RhBits const *b, u32 r) { return rh_sup(b, r) + b->words; }
+static int  rh_has(u64 const *words, u32 k) { return (int)((words[k >> 6] >> (k & 63)) & 1); }
+
+static int rh_row_of(RhBits const *b, Term t, u32 *r) {
+  Term v;
+  if (term_tag(t) != TAG_UOP || !uop_map_get(&b->row, t, &v)) return 0;
+  *r = (u32)v - 1;
+  return 1;
+}
+
+// Post-order over the roots: a node's states are its sources', except that a
+// write drops the reads of the state it supersedes (its src reads it before
+// its store) and a write that is itself a superseded state reads as it.
+static void rh_bits_fill(RhBits *b, Term const *roots, u32 n, UOpMap const *kidx,
+                         UOpMap const *copies) {
+  Term *stack = NULL;
+  u32   sp = 0, scap = 0, r;
+  for (u32 i = 0; i < n; i++) {
+    if (term_tag(roots[i]) != TAG_UOP) continue;
+    stack       = (Term *)rh_grow(stack, &scap, sp + 1, sizeof(Term));
+    stack[sp++] = roots[i];
+  }
+  while (sp > 0) {
+    Term t = stack[sp - 1];
+    if (rh_row_of(b, t, &r)) {
+      sp--;
+      continue;
+    }
+    u32 ns      = uop_src_count(t);
+    int pending = 0;
+    for (u32 i = 0; i < ns; i++) {
+      Term c = uop_src_at(t, i);
+      if (c != 0 && term_tag(c) == TAG_UOP && !rh_row_of(b, c, &r)) {
+        stack       = (Term *)rh_grow(stack, &scap, sp + 1, sizeof(Term));
+        stack[sp++] = c;
+        pending     = 1;
+      }
+    }
+    if (pending) continue;
+    sp--;
+    b->bits  = (u64 *)rh_grow(b->bits, &b->cap, (b->rows + 1) * 2 * b->words, sizeof(u64));
+    u32  row = b->rows++;
+    u64 *sup = rh_sup(b, row), *rd = rh_read(b, row);
+    memset(sup, 0, 2 * (size_t)b->words * sizeof(u64));
+    for (u32 i = 0; i < ns; i++) {
+      Term c = uop_src_at(t, i);
+      if (c == 0) continue;
+      if (rh_row_of(b, c, &r)) {
+        u64 const *cs = rh_sup(b, r), *cr = rh_read(b, r);
+        for (u32 x = 0; x < b->words; x++) {
+          sup[x] |= cs[x];
+          rd[x]  |= cr[x];
+        }
+      } else {
+        int k = rh_leaf_key(c, kidx);
+        if (k >= 0) rd[k >> 6] |= 1ULL << (k & 63);
+      }
+    }
+    Term v;
+    u64  own = rh_write_key(t, copies);
+    if (own != 0 && uop_map_get(kidx, (Term)own, &v)) {
+      u32 k = (u32)v - 1;
+      sup[k >> 6] |= 1ULL << (k & 63);
+      rd[k >> 6]  &= ~(1ULL << (k & 63));
+    }
+    if ((term_ext(t) == UOP_ASSIGN || term_ext(t) == UOP_AFTER)
+        && uop_map_get(kidx, (Term)term_val(t), &v)) {
+      u32 k = (u32)v - 1;
+      rd[k >> 6] |= 1ULL << (k & 63);
+    }
+    (void)uop_map_put(&b->row, t, (Term)(row + 1));
+  }
+  free(stack);
+}
+
+// The largest subterms that read state k (key) and hold no write superseding
+// it, under the roots that hold such a write without being one; a copy is none.
+static u32 rh_frontier(RhBits const *b, Term const *roots, u32 n, u64 key, u32 k,
+                       UOpMap const *kidx, UOpMap const *copies, Term **out) {
+  UOpWalk w     = {0};
+  UOpMap  seen  = {0};
+  Term   *front = NULL;
+  u32     nf    = 0, cap = 0, r;
+  for (u32 i = 0; i < n; i++) {
+    if (rh_row_of(b, roots[i], &r) && rh_has(rh_sup(b, r), k)
+        && rh_write_key(roots[i], copies) != key) {
+      uop_walk_push(&w, roots[i]);
+    }
+  }
+  Term t;
+  while ((t = uop_walk_pop(&w)) != 0) {
+    for (u32 i = 0; i < uop_src_count(t); i++) {
+      Term c = uop_src_at(t, i);
+      if (c == 0 || rh_write_key(c, copies) == key || rh_is_copy(c, copies)) continue;
+      int reads;
+      if (rh_row_of(b, c, &r)) {
+        if (rh_has(rh_sup(b, r), k)) {
+          uop_walk_push(&w, c);
+          continue;
+        }
+        reads = rh_has(rh_read(b, r), k);
+      } else {
+        reads = rh_leaf_key(c, kidx) == (int)k;
+      }
+      if (reads && uop_map_put(&seen, c, 1)) {
+        front       = (Term *)rh_grow(front, &cap, nf + 1, sizeof(Term));
+        front[nf++] = c;
+      }
+    }
+  }
+  uop_walk_free(&w);
+  uop_map_free(&seen);
+  *out = front;
+  return nf;
+}
+
+// Copy each read in front[0..nf) into a new buffer, add the copies to all[],
+// and substitute them into all[0..*nall) with the writes superseding the state
+// (ws entries with this key) kept whole.  The count of copies made.
+static u32 rh_copy(Term **all, u32 *nall, u32 *acap, RhWrite const *ws, u32 nw, u64 key,
+                   Term const *front, u32 nf, UOpMap *copies) {
+  RhMap m    = {0};
+  u32   made = 0, n0 = *nall;
+  for (u32 i = 0; i < nw; i++) {
+    if (ws[i].key == key) rh_map_add(&m, ws[i].w, ws[i].w);
+  }
+  for (u32 i = 0; i < nf; i++) {
+    Shape sh;
+    u32   dt;
+    Term  h = term_resolve(front[i]);
+    if (!term_shape_in(h, 0, &sh) || !term_dtype_in(h, 0, &dt) || shape_numel(sh) == 0) continue;
+    Term dst  = term_new(0, TAG_TEN, dt, tensor_alloc(CURRENT_BACKEND, sh, dt));
+    Term copy = uop_binary(UOP_ASSIGN, dst, front[i]);
+    (void)uop_map_put(copies, dst, 1);
+    rh_map_add(&m, front[i], copy);
+    *all            = (Term *)rh_grow(*all, acap, *nall + 1, sizeof(Term));
+    (*all)[(*nall)++] = copy;
+    made++;
+  }
+  if (made != 0) uop_substitute_many(*all, n0, m.from, m.to, m.n);
+  free(m.from);
+  free(m.to);
+  return made;
+}
+
+// Copy the prior-state reads that share a root with a write superseding their
+// state into earlier roots (see above).  roots[0..n) are rewritten to read the
+// copies, which come back in *extra (the caller frees it); the count of copies
+// is returned.  With extra NULL it only answers whether some read needs a
+// copy (1 or 0), allocating and rewriting nothing.  A copy's buffer is
+// allocated here, so a realize hoists inside its pool scope.
+fn u32 realize_waves_hoist(Term *roots, u32 n, Term **extra) {
+  UOpMap copies = {0};
+  u32    nall = n, acap = 0, found = 0;
+  Term  *all  = (Term *)rh_grow(NULL, &acap, n, sizeof(Term));
+  for (u32 i = 0; i < n; i++) all[i] = term_resolve(roots[i]);
+  for (u32 round = 0; round < RH_ROUNDS; round++) {
+    RhWrite *ws = NULL;
+    u32      nw = rh_writes(all, nall, &copies, &ws);
+    if (nw == 0 || (nall == 1 && nw == 1 && ws[0].w == all[0])) {
+      free(ws);
+      break;
+    }
+    UOpMap kidx  = {0};
+    u64   *keys  = NULL;
+    u32    nkeys = 0, kcap = 0;
+    for (u32 i = 0; i < nw; i++) {
+      Term v;
+      if (!uop_map_get(&kidx, (Term)ws[i].key, &v)) {
+        (void)uop_map_put(&kidx, (Term)ws[i].key, (Term)(nkeys + 1));
+        keys          = (u64 *)rh_grow(keys, &kcap, nkeys + 1, sizeof(u64));
+        keys[nkeys++] = ws[i].key;
+      }
+    }
+    RhBits b = { .words = (nkeys + 63) / 64 };
+    rh_bits_fill(&b, all, nall, &kidx, &copies);
+    int hoisted = 0;
+    for (u32 k = 0; k < nkeys && !hoisted && !found; k++) {
+      Term *front = NULL;
+      u32   nf    = rh_frontier(&b, all, nall, keys[k], k, &kidx, &copies, &front);
+      if (nf != 0 && extra == NULL) {
+        found = 1;
+      } else if (nf != 0) {
+        hoisted = rh_copy(&all, &nall, &acap, ws, nw, keys[k], front, nf, &copies) != 0;
+      }
+      free(front);
+    }
+    free(keys);
+    free(b.bits);
+    uop_map_free(&b.row);
+    uop_map_free(&kidx);
+    free(ws);
+    if (found || !hoisted) break;
+  }
+  uop_map_free(&copies);
+  u32 m = nall - n;
+  if (extra == NULL || m == 0) {
+    free(all);
+    if (extra != NULL) *extra = NULL;
+    return extra == NULL ? found : 0;
+  }
+  for (u32 i = 0; i < n; i++) roots[i] = all[i];
+  memmove(all, all + n, (size_t)m * sizeof(Term));
+  *extra = all;
+  return m;
 }
