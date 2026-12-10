@@ -3752,6 +3752,41 @@ int main(void) {
     }
   }
 
+  TEST_BEGIN("fol/vgen-paramodulates-without-superposition");
+  {
+    // tests/atp/data/saturation/self_overlap.p: f(f(X)) = g(X) superposed
+    // into itself gives f(g(X)) = g(f(X)), which refutes
+    // f(g(a)) != g(f(a)). Vampire's generating inferences are its
+    // superposition calculus: without superposition and an ordering they
+    // would skip every paramodulation and saturate, so the engine
+    // generates there as without VGEN; with them VGEN superposes.
+    enum { F_G = 15u };
+    for (u32 sup = 0; sup < 2u; sup++) {
+      CnfState *s = cnf_init(256);
+      cnf_set_vgen(s, 1u);
+      if (sup) {
+        cnf_set_kbo(s, &skbo);
+        cnf_set_sup(s, 1u);
+      }
+      FolClause *c[3];
+      c[0] = fol_clause_new(1);
+      c[0]->lits[0] = (FolLit){ .atom = pred2(FOL_LAB_EQ, pred1(L_f, pred1(L_f, v(0))),
+                                              pred1(F_G, v(0))), .sign = 0 };
+      c[1] = fol_clause_new(2);
+      c[1]->lits[0] = (FolLit){ .atom = pred1(P_P, k(L_b)), .sign = 0 };
+      c[1]->lits[1] = (FolLit){ .atom = pred1(P_Q, k(L_b)), .sign = 0 };
+      c[2] = fol_clause_new(1);
+      c[2]->lits[0] = (FolLit){ .atom = pred2(FOL_LAB_EQ, pred1(L_f, pred1(F_G, k(L_a))),
+                                              pred1(F_G, pred1(L_f, k(L_a)))), .sign = 1 };
+      for (u32 i = 0; i < 3u; i++) {
+        CHECK(cnf_add_clause_goal(s, c[i], (u8)(i == 2u)) >= 0);
+      }
+      CHECK_EQ(cnf_run(s), ATP_PROVED);
+      CHECK_EQ(s->vgen->gen, sup);
+      cnf_free(s);
+    }
+  }
+
   TEST_BEGIN("fol/vgen-resolution-order-and-numbers");
   {
     // Vampire's generation order (src/fol/vgen.c): the BOO017-1 sum literals

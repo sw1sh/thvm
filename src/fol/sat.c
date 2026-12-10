@@ -8964,7 +8964,7 @@ fn AtpStatus cnf_step(CnfState *s) {
     cnf_gen_urr(s, given_id);
     if (s->status != ATP_RUNNING) return s->status;
   }
-  if (s->vgen != NULL) {
+  if (s->vgen != NULL && s->vgen->gen) {
     cnf_vgen_generate(s, given_id);
     if (s->status != ATP_RUNNING) return s->status;
     s->step++;

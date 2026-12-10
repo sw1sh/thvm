@@ -306,6 +306,13 @@ in another order than Vampire's, and the activations part at 40.
 `--fol-vgen=1` (`THVM_FOL_VGEN=1`) runs the given clause's generating
 inferences as Vampire 5.0.1 does (`src/fol/vgen.c`):
 
+- Calculus. Vampire's generating inferences are its superposition
+  calculus, so the given clauses generate in Vampire's order only under
+  `cnf_set_sup` with an ordering, or when no input clause has an
+  equation; otherwise they generate as without the mode, since
+  Vampire's rules would skip every paramodulation and a saturation would
+  claim a model (`cnf_vgen_entry`, `tests/atp/data/saturation/self_overlap.p`).
+
 - Entry. Vampire forward-simplifies its input clauses off a stack, the
   last one first (`SaturationAlgorithm::init`, `newClausesToUnprocessed`),
   so before the first given an input goes when an input after it subsumes

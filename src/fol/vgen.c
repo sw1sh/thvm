@@ -83,6 +83,7 @@ typedef struct CnfVgenS {
   u8          generating;
   u8          quiet;   // cnf_trace_new skips a selected clause's replacement
   u8          entered; // cnf_vgen_entry ran
+  u8          gen;     // the given clauses generate in Vampire's order (cnf_vgen_entry)
 } CnfVgen;
 
 static void cnf_vg_remove(CnfState *s, CnfVgen *vg, u32 id);
@@ -1480,8 +1481,27 @@ static u8 cnf_vgen_subsumed(CnfState *s, const FolClause *c, u32 asum) {
 // caller made clauses active itself).  The inputs not
 // reached yet, and provenance-only records (cpicked, standing for their
 // components), are parked (cstale) while the pass runs: no subsumer.
+// Whether an input clause holds an equation.
+static u8 cnf_vg_input_eq(const CnfState *s) {
+  for (u32 i = 0; i < s->n; i++) {
+    const FolClause *c = s->clauses[i];
+    for (u32 k = 0; c != NULL && k < c->n_lits; k++) {
+      if (fol_atom_is_eq(c->lits[k].atom)) {
+        return 1u;
+      }
+    }
+  }
+  return 0u;
+}
+
 static void cnf_vgen_entry(CnfState *s) {
   s->vgen->entered = 1u;
+  // Vampire's generating inferences are its superposition calculus. Under
+  // the engine's other calculi (no superposition, or no ordering) the
+  // given clauses of a problem with equations generate as without VGEN:
+  // Vampire's would skip every paramodulation, and a saturation would
+  // claim a model of an unsatisfiable problem.
+  s->vgen->gen = (s->sup_on && cnf_has_ordering(s)) || !cnf_vg_input_eq(s);
   if (s->discount || s->sos_on || s->n_active != 0u || s->n == 0u) {
     return;
   }
