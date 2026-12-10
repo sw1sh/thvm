@@ -122,9 +122,10 @@ trace parity, and the portfolio's defaults leave it off.
 
 ## Vampire's passive container: `THVM_FOL_VQ`
 
-`--fol-vq=1` (`THVM_FOL_VQ=1`) replaces the engine's age/weight queue with
+`--fol-vq=2` (`THVM_FOL_VQ=2`) replaces the engine's age/weight queue with
 Vampire's `AWPassiveClauseContainer`
-(`Saturation/AWPassiveClauseContainers.cpp`):
+(`Saturation/AWPassiveClauseContainers.cpp`); `--fol-vq=1` adds Vampire's
+literal ordering (below). The container:
 
 - The age/weight choice is Vampire's balance: a weight pick subtracts the
   age ratio, an age pick adds the weight ratio, and the first pick is by
@@ -304,6 +305,21 @@ in another order than Vampire's, and the activations part at 40.
 
 `--fol-vgen=1` (`THVM_FOL_VGEN=1`) runs the given clause's generating
 inferences as Vampire 5.0.1 does (`src/fol/vgen.c`):
+
+- Calculus. Vampire's generating inferences are its superposition
+  calculus, so the given clauses generate in Vampire's order only under
+  `cnf_set_sup` with an ordering, or when no input clause has an
+  equation; otherwise they generate as without the mode, since
+  Vampire's rules would skip every paramodulation and a saturation would
+  claim a model (`cnf_vgen_entry`, `tests/atp/data/saturation/self_overlap.p`).
+
+- Entry. Vampire forward-simplifies its input clauses off a stack, the
+  last one first (`SaturationAlgorithm::init`, `newClausesToUnprocessed`),
+  so before the first given an input goes when an input after it subsumes
+  it, and of two variants the earlier one goes; under Otter a retained
+  input also subsumes stored ones backward when backward subsumption is on
+  (`Otter::onClauseRetained`). Under Discount and `sos` nothing goes
+  (`cnf_vgen_entry`).
 
 - Numbers. A clause gets Vampire's number when it is built
   (`Kernel/Clause.cpp`), and the passive queues break their last tie by

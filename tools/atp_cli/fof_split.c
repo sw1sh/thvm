@@ -1885,6 +1885,8 @@ typedef struct {
   int    lrs;         // limited-resource strategy
   long   sp, spb;     // FOF_SP and FOF_SPB precedence modes
   long   s2a;         // sine_to_age coefficient, 0 off
+  float  s2at;        // sine_to_age_tolerance (0 = Vampire's 1)
+  u32    s2agt;       // sine_to_age_generality_threshold
   u32    slsq;        // sine_level_split_queue cutoff, 0 off
   int    sup;         // cnf_set_sup: the superposition calculus
   int    discount;    // cnf_set_discount: only active clauses simplify
@@ -1916,7 +1918,7 @@ typedef struct {
   int    sos;         // 0 engine default, or an explicit FOF_SOS mode
   u8     unfold_defs; // 1 unfold non-recursive function definitions before saturation
   u8     tgt;         // 1 Twee goal transformation: ground goal subterm definitions
-  u8     vq;          // 1 Vampire's passive container (cnf_set_vq)
+  u8     vq;          // 1 Vampire's passive container and literal ordering (cnf_set_vq mode 1)
   VppCfg vpp;         // Vampire's preprocessing steps (vampire_pp.c)
 } FofPpCfg;
 
@@ -2064,6 +2066,12 @@ static void fof_apply_cli_overrides(FofPpCfg *c) {
   if (getenv("THVM_ATP_S2A") != NULL) {
     c->s2a = fof_env_long("THVM_ATP_S2A", c->s2a);
   }
+  if (getenv("THVM_ATP_S2AT") != NULL) {
+    c->s2at = (float)atof(getenv("THVM_ATP_S2AT"));
+  }
+  if (getenv("THVM_ATP_S2AGT") != NULL) {
+    c->s2agt = (u32)fof_env_long("THVM_ATP_S2AGT", (long)c->s2agt);
+  }
   if (getenv("THVM_FOL_BR") != NULL) {
     c->no_br = fof_env_long("THVM_FOL_BR", 1) == 0;
   }
@@ -2168,6 +2176,8 @@ static void fof_pp_cfg_env(FofPpCfg *c) {
   c->sac = fof_env_long("THVM_FOL_SAC", 0) != 0;
   c->lrs = fof_env_long("THVM_FOL_LRS", 0) != 0;
   c->s2a = fof_env_long("THVM_ATP_S2A", 0);
+  c->s2at = (getenv("THVM_ATP_S2AT") != NULL) ? (float)atof(getenv("THVM_ATP_S2AT")) : 0.0f;
+  c->s2agt = (u32)fof_env_long("THVM_ATP_S2AGT", 0);
   long slsq = fof_env_long("THVM_FOL_SLSQ", 0);
   c->slsq = slsq > 0 ? (u32)slsq : 0u;
   c->sup = fof_env_long("THVM_FOL_SUP", 0) != 0;
@@ -2648,7 +2658,12 @@ static int fof_clausal_prepass_body(FolClause **cls, const u8 *ccnj, int ncl,
   // s2a (Vampire sine_to_age): compute the per-symbol SInE level table
   // over the input clauses and arm the cnf age lane so goal-distant
   // clauses are postponed.  THVM_ATP_S2A=<coeff> (0/unset = off).
-  if (cfg->s2a > 0) {
+  // Under Vampire's passive container the levels are Vampire's: each
+  // input clause takes its SInE level as its age (vpp_sine_levels).
+  u8 *s2a_age = NULL;
+  if (cfg->s2a > 0 && s->vq_on) {
+    s2a_age = vpp_sine_levels(cls, ccnj, sine_keep, ncl, cfg->s2at, cfg->s2agt);
+  } else if (cfg->s2a > 0) {
     u32 nlab = 0;
     u8 *lvl = fof_sine_sym_levels(cls, ccnj, ncl, &nlab);
     if (lvl != NULL) {
@@ -2722,6 +2737,7 @@ static int fof_clausal_prepass_body(FolClause **cls, const u8 *ccnj, int ncl,
     FolClause *c = fol_clause_new(cls[i]->n_lits);
     if (c == NULL) {
       free(skip_cl);
+      free(s2a_age);
       thvm_kbo_set_persist(0u);   // restore the safe per-call default
       thvm_lpo_set_persist(0u);
       cnf_set_wall_deadline(0.0);
@@ -2760,8 +2776,10 @@ static int fof_clausal_prepass_body(FolClause **cls, const u8 *ccnj, int ncl,
       continue;
     }
     vpp_trace_final(c, vm != NULL ? vm->num[i] : (u32)i + 1u, ccnj[i]);
+    cnf_set_input_age(s, s2a_age != NULL ? s2a_age[i] : 0u);
     i32 cid = (active_axioms && !ccnj[i]) ? cnf_add_active_axiom(s, c)
                                          : cnf_add_clause_goal(s, c, ccnj[i]);
+    cnf_set_input_age(s, 0u);
     if (cid < 0) {
       whole = 0u;
     }
@@ -2784,6 +2802,7 @@ static int fof_clausal_prepass_body(FolClause **cls, const u8 *ccnj, int ncl,
     }
   }
   free(skip_cl);
+  free(s2a_age);
   if (s->status == ATP_RUNNING && n_tgt_added > 0u && HEAP_NEXT < heap_lim) {
     cnf_fold_tgt_defs(s, tgt_cids, n_tgt_added);
   }

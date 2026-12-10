@@ -3715,6 +3715,80 @@ int main(void) {
     fol_vt_free(vt);
   }
 
+  TEST_BEGIN("fol/vgen-entry-subsumption");
+  {
+    // Vampire simplifies the input clauses last first: of the variants
+    // P(X) | Q(X) and P(Y) | Q(Y) the first goes, R(a) goes to the later
+    // R(X); S(b) goes to the earlier S(X) only by backward subsumption,
+    // so it stays when that is off.  Discount simplifies none of them.
+    enum { P_R1 = 80u, P_S1 = 81u };
+    for (u32 mode = 0; mode < 3u; mode++) {
+      CnfState *s = cnf_init(32);
+      cnf_set_vgen(s, 1u);
+      cnf_set_select(s, CNF_SELECT_NEGATIVE);
+      s->bs_off = (mode == 1u) ? 1u : 0u;
+      cnf_set_discount(s, (mode == 2u) ? 1u : 0u);
+      FolClause *c[6];
+      for (u32 i = 0; i < 2u; i++) {
+        c[i] = fol_clause_new(2);
+        c[i]->lits[0] = (FolLit){ .atom = pred1(P_P, v(i)), .sign = 0 };
+        c[i]->lits[1] = (FolLit){ .atom = pred1(P_Q, v(i)), .sign = 0 };
+      }
+      c[2] = fol_clause_new(1);
+      c[2]->lits[0] = (FolLit){ .atom = pred1(P_R1, k(L_a)), .sign = 0 };
+      c[3] = fol_clause_new(1);
+      c[3]->lits[0] = (FolLit){ .atom = pred1(P_R1, v(0)), .sign = 0 };
+      c[4] = fol_clause_new(1);
+      c[4]->lits[0] = (FolLit){ .atom = pred1(P_S1, v(0)), .sign = 0 };
+      c[5] = fol_clause_new(1);
+      c[5]->lits[0] = (FolLit){ .atom = pred1(P_S1, k(L_b)), .sign = 0 };
+      for (u32 i = 0; i < 6u; i++) {
+        CHECK_EQ(cnf_add_clause(s, c[i]), (i32)i);
+      }
+      CHECK_EQ(cnf_step(s), ATP_RUNNING);
+      u8 want[6] = { 0u, 1u, 0u, 1u, 1u, (mode == 1u) ? 1u : 0u };
+      for (u32 i = 0; i < 6u; i++) {
+        CHECK_EQ(s->clauses[i] != NULL, (mode == 2u) ? 1u : want[i]);
+      }
+      cnf_free(s);
+    }
+  }
+
+  TEST_BEGIN("fol/vgen-paramodulates-without-superposition");
+  {
+    // tests/atp/data/saturation/self_overlap.p: f(f(X)) = g(X) superposed
+    // into itself gives f(g(X)) = g(f(X)), which refutes
+    // f(g(a)) != g(f(a)). Vampire's generating inferences are its
+    // superposition calculus: without superposition and an ordering they
+    // would skip every paramodulation and saturate, so the engine
+    // generates there as without VGEN; with them VGEN superposes.
+    enum { F_G = 15u };
+    for (u32 sup = 0; sup < 2u; sup++) {
+      CnfState *s = cnf_init(256);
+      cnf_set_vgen(s, 1u);
+      if (sup) {
+        cnf_set_kbo(s, &skbo);
+        cnf_set_sup(s, 1u);
+      }
+      FolClause *c[3];
+      c[0] = fol_clause_new(1);
+      c[0]->lits[0] = (FolLit){ .atom = pred2(FOL_LAB_EQ, pred1(L_f, pred1(L_f, v(0))),
+                                              pred1(F_G, v(0))), .sign = 0 };
+      c[1] = fol_clause_new(2);
+      c[1]->lits[0] = (FolLit){ .atom = pred1(P_P, k(L_b)), .sign = 0 };
+      c[1]->lits[1] = (FolLit){ .atom = pred1(P_Q, k(L_b)), .sign = 0 };
+      c[2] = fol_clause_new(1);
+      c[2]->lits[0] = (FolLit){ .atom = pred2(FOL_LAB_EQ, pred1(L_f, pred1(F_G, k(L_a))),
+                                              pred1(F_G, pred1(L_f, k(L_a)))), .sign = 1 };
+      for (u32 i = 0; i < 3u; i++) {
+        CHECK(cnf_add_clause_goal(s, c[i], (u8)(i == 2u)) >= 0);
+      }
+      CHECK_EQ(cnf_run(s), ATP_PROVED);
+      CHECK_EQ(s->vgen->gen, sup);
+      cnf_free(s);
+    }
+  }
+
   TEST_BEGIN("fol/vgen-resolution-order-and-numbers");
   {
     // Vampire's generation order (src/fol/vgen.c): the BOO017-1 sum literals
@@ -4032,6 +4106,36 @@ int main(void) {
     cnf_free(s);
   }
 
+  TEST_BEGIN("fol/input-age");
+  {
+    // Vampire's sine_to_age gives an input clause its SInE level as its
+    // age (cnf_set_input_age).  P(a), Q(b), P(c) weigh the same, so under
+    // Vampire's passive container both queues order them by age: P(c)
+    // (age 0, the default restored) first, then Q(b) (1), then P(a) (3).
+    CnfState *s = cnf_init(16);
+    cnf_set_vq(s, 1u);
+    FolClause *pa = fol_clause_new(1);
+    pa->lits[0] = (FolLit){ .atom = pred1(P_P, k(L_a)), .sign = 0 };
+    FolClause *qb = fol_clause_new(1);
+    qb->lits[0] = (FolLit){ .atom = pred1(P_Q, k(L_b)), .sign = 0 };
+    FolClause *rc = fol_clause_new(1);
+    rc->lits[0] = (FolLit){ .atom = pred1(P_P, k(L_c)), .sign = 0 };
+    cnf_set_input_age(s, 3u);
+    i32 pid = cnf_add_clause(s, pa);
+    cnf_set_input_age(s, 1u);
+    i32 qid = cnf_add_clause(s, qb);
+    cnf_set_input_age(s, 0u);
+    i32 rid = cnf_add_clause(s, rc);
+    CHECK_EQ(s->cage[pid], 3u);
+    CHECK_EQ(s->cage[qid], 1u);
+    CHECK_EQ(s->cage[rid], 0u);
+    cnf_step(s);
+    CHECK(s->cpicked[rid] && !s->cpicked[qid] && !s->cpicked[pid]);
+    cnf_step(s);
+    CHECK(s->cpicked[qid] && !s->cpicked[pid]);
+    cnf_free(s);
+  }
+
   TEST_BEGIN("fol/reverse-polarity-selection");
   {
     // On (P(a) | ~Q(a) | a != b):
@@ -4147,6 +4251,32 @@ int main(void) {
     s->cnf_select = CNF_SELECT_NONE;
     CHECK_EQ(cnf_saturation_complete(s), 1u);
     cnf_free(s);
+  }
+
+  TEST_BEGIN("fol/vq-container-keeps-saturation-claims");
+  {
+    // (P(a) | Q(b)) & (~P(a) | R(c)) saturates under Vampire's passive
+    // container and generation order either way; only mode 1, which adds
+    // Vampire's literal ordering, keeps the saturation from answering.
+    for (u32 mode = 1; mode <= 2u; mode++) {
+      CnfState *s = cnf_init(256);
+      cnf_set_kbo(s, &skbo);
+      cnf_set_select(s, CNF_SELECT_NEG_EQ_LARGEST);
+      cnf_set_vq(s, (u8)mode);
+      cnf_set_vgen(s, 1u);
+      CHECK(s->vq_on == 1u && s->vq_lit == (mode == 1u));
+      FolClause *c1 = fol_clause_new(2);
+      c1->lits[0] = (FolLit){ .atom = pred1(P_P, k(L_a)), .sign = 0 };
+      c1->lits[1] = (FolLit){ .atom = pred1(P_Q, k(L_b)), .sign = 0 };
+      FolClause *c2 = fol_clause_new(2);
+      c2->lits[0] = (FolLit){ .atom = pred1(P_P, k(L_a)), .sign = 1 };
+      c2->lits[1] = (FolLit){ .atom = pred1(P_R, k(L_c)), .sign = 0 };
+      CHECK(cnf_add_clause(s, c1) >= 0);
+      CHECK(cnf_add_clause(s, c2) >= 0);
+      CHECK_EQ(cnf_run(s), ATP_QUEUE_EMPTY);
+      CHECK_EQ(cnf_saturation_complete(s), (mode == 2u) ? 1u : 0u);
+      cnf_free(s);
+    }
   }
 
   TEST_BEGIN("fol/avatar-saturation-parked-redundant");

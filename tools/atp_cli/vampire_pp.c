@@ -677,6 +677,153 @@ static u8 vpp_sine(Vpp *v, const VppCfg *cfg) {
   return ok;
 }
 
+// The largest label in t, counting its symbol occurrences into *nodes.
+static u32 vpp_sine_max_label(Term t, u32 m, u32 *nodes) {
+  if (term_tag(t) != TAG_CTR) {
+    return m;
+  }
+  u32 lab = term_ext(t);
+  if (lab > m) {
+    m = lab;
+  }
+  (*nodes)++;
+  u32 n = term_ctr_n(t);
+  for (u32 i = 0; i < n; i++) {
+    m = vpp_sine_max_label(term_ctr_at(t, i), m, nodes);
+  }
+  return m;
+}
+
+// The clause's symbols as SineSymbolExtractor ids (label * 2 + 1 for a
+// predicate, label * 2 for a function; every equality is predicate 0, as
+// in vpp_unit_syms), each once (stamp marks the ones seen for this clause).
+static void vpp_sine_unit_syms(Term t, u8 pred, u32 *out, u32 *n, u32 *stamp, u32 mark) {
+  if (term_tag(t) != TAG_CTR) {
+    return;
+  }
+  u32 lab = term_ext(t);
+  u32 id  = (pred && fol_label_is_eq(lab) ? FOL_LAB_EQ : lab) * 2u + pred;
+  if (stamp[id] != mark) {
+    stamp[id] = mark;
+    out[(*n)++] = id;
+  }
+  u32 k = term_ctr_n(t);
+  for (u32 i = 0; i < k; i++) {
+    vpp_sine_unit_syms(term_ctr_at(t, i), 0u, out, n, stamp, mark);
+  }
+}
+
+// Vampire's sine_to_age levels: Shell/Preprocess.cpp runs SineSelector
+// with justForSineLevels under s2a (tolerance s2at, generality threshold
+// s2agt, no depth limit; Shell/SineUtils.cpp updateDefRelation and
+// perform).  A clause that is not an axiom is level 0, an axiom the
+// D-relation reaches in round k is level k, an unreached one keeps 255
+// (Inference's uint8 default).  SaturationAlgorithm::addInputClause makes
+// the level the clause's age.  Clauses keep leaves out (SInE dropped
+// them) take no part.  A malloc'd per-clause array, NULL on OOM.
+static u8 *vpp_sine_levels(FolClause **cls, const u8 *role, const u8 *keep, int ncl,
+                           float tol, u32 sgt) {
+  u32 maxlab = 0u, nocc = 0u;
+  for (int c = 0; c < ncl; c++) {
+    for (u32 i = 0; i < cls[c]->n_lits; i++) {
+      maxlab = vpp_sine_max_label(cls[c]->lits[i].atom, maxlab, &nocc);
+    }
+  }
+  u32  nid   = 2u * maxlab + 2u;
+  u8  *lvl   = (u8 *)malloc((size_t)ncl + 1u);
+  u32 *off   = (u32 *)malloc(sizeof(u32) * ((size_t)ncl + 1u));
+  u32 *syms  = (u32 *)malloc(sizeof(u32) * ((size_t)nocc + 1u));
+  u32 *stamp = (u32 *)calloc(nid, sizeof(u32));
+  u32 *gen   = (u32 *)calloc(nid, sizeof(u32));
+  u32 *doff  = (u32 *)calloc((size_t)nid + 1u, sizeof(u32));
+  u32 *dunit = (u32 *)malloc(sizeof(u32) * ((size_t)nocc + 1u));
+  u32 *queue = (u32 *)malloc(sizeof(u32) * ((size_t)ncl + 1u));
+  u8  *used  = (u8 *)calloc(nid, 1u);
+  u8  *trig  = (u8 *)malloc((size_t)nocc + 1u);
+  if (lvl == NULL || off == NULL || syms == NULL || stamp == NULL || gen == NULL ||
+      doff == NULL || dunit == NULL || queue == NULL || used == NULL || trig == NULL) {
+    free(off); free(syms); free(stamp); free(gen); free(doff); free(dunit);
+    free(queue); free(used); free(trig); free(lvl);
+    return NULL;
+  }
+  u32 n = 0u;
+  for (int c = 0; c < ncl; c++) {
+    off[c] = n;
+    for (u32 i = 0; i < cls[c]->n_lits && (keep == NULL || keep[c]); i++) {
+      vpp_sine_unit_syms(cls[c]->lits[i].atom, 1u, syms, &n, stamp, (u32)c + 1u);
+    }
+    for (u32 k = off[c]; k < n; k++) {
+      gen[syms[k]]++;
+    }
+  }
+  off[ncl] = n;
+  // updateDefRelation: an axiom is triggered by its least general symbols
+  // (and, under a tolerance, every symbol up to that generality times it)
+  // and always by the symbols at or under the generality threshold.
+  u8 strict = tol == 1.0f || tol == 0.0f;
+  for (int c = 0; c < ncl; c++) {
+    u32 lv = ~0u;
+    for (u32 k = off[c]; k < off[c + 1]; k++) {
+      trig[k] = gen[syms[k]] <= sgt;
+      if (gen[syms[k]] < lv) {
+        lv = gen[syms[k]];
+      }
+    }
+    u32 limit = strict ? lv : tol < 0.0f ? ~0u : (u32)(int)((float)lv * tol);
+    for (u32 k = off[c]; k < off[c + 1]; k++) {
+      u32 g = gen[syms[k]];
+      if (role[c] != 0u) {
+        trig[k] = 0u;
+      } else if (g > sgt && (strict ? g == lv : g <= limit)) {
+        trig[k] = 1u;
+      }
+      doff[syms[k] + 1u] += trig[k];
+    }
+  }
+  for (u32 i = 0; i < nid; i++) {
+    doff[i + 1u] += doff[i];
+  }
+  memset(stamp, 0, sizeof(u32) * nid);
+  for (int c = 0; c < ncl; c++) {
+    for (u32 k = off[c]; k < off[c + 1]; k++) {
+      if (trig[k]) {
+        dunit[doff[syms[k]] + stamp[syms[k]]++] = (u32)c;
+      }
+    }
+  }
+  // perform: breadth first from the non-axioms over the D-relation; a
+  // symbol's defining axioms are taken once.
+  u32 qh = 0u, qt = 0u;
+  for (int c = 0; c < ncl; c++) {
+    u8 seed = role[c] != 0u && (keep == NULL || keep[c]);
+    lvl[c] = seed ? 0u : 255u;
+    if (seed) {
+      queue[qt++] = (u32)c;
+    }
+  }
+  while (qh < qt) {
+    u32 c = queue[qh++];
+    u8  next = lvl[c] < 254u ? (u8)(lvl[c] + 1u) : 254u;
+    for (u32 k = off[c]; k < off[c + 1]; k++) {
+      u32 sym = syms[k];
+      if (used[sym]) {
+        continue;
+      }
+      used[sym] = 1u;
+      for (u32 j = doff[sym]; j < doff[sym + 1u]; j++) {
+        u32 d = dunit[j];
+        if (lvl[d] == 255u && role[d] == 0u) {
+          lvl[d] = next;
+          queue[qt++] = d;
+        }
+      }
+    }
+  }
+  free(off); free(syms); free(stamp); free(gen); free(doff); free(dunit);
+  free(queue); free(used); free(trig);
+  return lvl;
+}
+
 // --- unused predicate definition removal (Shell/PredicateDefinition.cpp:336-358)
 //
 // On a clause set the step removes pure predicates: a predicate that
