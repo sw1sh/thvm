@@ -3068,9 +3068,7 @@ static void stranded_range_collect_addr(RangeAxisSet *iter_axes,
 // A node strands iff some aid in free_aids(value) is neither in the consumer's
 // iter set nor fuse-bound.
 typedef struct {
-  RangeAxisSet **sets;    // loc-indexed; sets[loc] = node's free-aid set (owned)
-  u8            *done;    // loc-indexed; 1 once computed (cache "no free aids" too)
-  u32            cap;
+  UOpMap sets;    // loc -> the node's free-aid set (an owned RangeAxisSet *)
 } StrandFreeCache;
 
 static RangeAxisSet const *strand_free_aids(StrandFreeCache *c, Term t,
@@ -3083,7 +3081,8 @@ static RangeAxisSet const *strand_free_aids(StrandFreeCache *c, Term t,
   if (term_tag(r) != TAG_UOP) return out;
   u8  op  = term_ext(r);
   u64 loc = term_val(r);
-  if (loc < c->cap && c->done[loc]) return c->sets[loc];
+  Term hit;
+  if (uop_map_get(&c->sets, (Term)loc, &hit)) return (RangeAxisSet const *)(uintptr_t)hit;
   if (op == UOP_RANGE) {
     range_axis_add(out, (u32)term_val(heap_read(loc + 0)));
   } else if (op == UOP_KERNEL || op == UOP_BUFFER) {
@@ -3125,14 +3124,11 @@ static RangeAxisSet const *strand_free_aids(StrandFreeCache *c, Term t,
       for (u32 j = 0; j < cs->n; j++) range_axis_add(out, cs->axes[j]);
     }
   }
-  if (loc < c->cap && !c->done[loc]) {
-    RangeAxisSet *saved = (RangeAxisSet *)malloc(sizeof(RangeAxisSet));
-    if (saved != NULL) {
-      *saved = *out;
-      c->sets[loc] = saved;
-      c->done[loc] = 1;
-      return saved;
-    }
+  RangeAxisSet *saved = (RangeAxisSet *)malloc(sizeof(RangeAxisSet));
+  if (saved != NULL) {
+    *saved = *out;
+    (void)uop_map_put(&c->sets, (Term)loc, (Term)(uintptr_t)saved);
+    return saved;
   }
   return out;
 }
@@ -3153,23 +3149,19 @@ static int bufferize_strand_check_deep(RangeAxisSet const *iter,
   return 0;
 }
 
-// The loc-keyed free-aid cache of bufferize_strand_check_deep.
+// The loc-keyed free-aid cache of bufferize_strand_check_deep, opened for
+// every kernel emission: a map, so it costs the nodes it caches, not the heap.
 static void strand_free_cache_open(StrandFreeCache *c) {
-  u64 cap = HEAP_NEXT;
-  c->sets = (cap > 0) ? (RangeAxisSet **)calloc(cap, sizeof(RangeAxisSet *)) : NULL;
-  c->done = (cap > 0) ? (u8 *)calloc(cap, 1) : NULL;
-  c->cap  = (c->sets != NULL && c->done != NULL) ? (u32)cap : 0;
-  if (c->cap == 0) { free(c->sets); free(c->done); c->sets = NULL; c->done = NULL; }
+  memset(c, 0, sizeof *c);
 }
 
 static void strand_free_cache_close(StrandFreeCache *c) {
-  if (c->sets != NULL)
-    for (u32 i = 0; i < c->cap; i++) free(c->sets[i]);
-  free(c->sets);
-  free(c->done);
-  c->sets = NULL;
-  c->done = NULL;
-  c->cap = 0;
+  for (u32 i = 0; i < c->sets.cap; i++) {
+    if (c->sets.keys[i] != 0) {
+      free((void *)(uintptr_t)c->sets.vals[i]);
+    }
+  }
+  uop_map_free(&c->sets);
 }
 
 // Would inlining this BUFFERIZE strand a range in its consumer?  A free
@@ -3929,6 +3921,9 @@ static u32 view_resolve_inner(Term t, int boundary_base) {
     }
   }
 
+  // PAD and non-movement ops bail before the walk under them (down a chain of
+  // pending writes, an AFTER's buffer state).
+  if (!op_is_view_movement(op)) return 0;
   // The source: another movement chain, a CONST, a leaf.
   u32 src_tid = view_resolve_inner(heap_read(loc), boundary_base);
   if (src_tid == 0) return 0;
