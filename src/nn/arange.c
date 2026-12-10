@@ -2,8 +2,9 @@
 // of a lazy full of step plus start - step, cast to dtype, a sum codegen folds
 // to index math (uop/reduce_collapse.c).  _pool unfolds a window of n by
 // repeating its input about n times, an index past int32 once n passes 2^15,
-// so a longer ramp takes its counts as q * 2^15 + r from two short ramps of
-// ones, times step: the folded value.
+// so a longer ramp takes its counts as q * 2^15 + r from a count of the q
+// blocks and a short ramp of ones, times step: the folded value.  The block
+// count splits again past 2^15 (past 2^30 elements).
 #define NN_RAMP_MAX (1u << 15)
 
 // 1 iff the int v lies outside int32.
@@ -20,11 +21,25 @@ static Tensor nn_ramp(u32 n, u32 dt, double v) {
   return nn_reduce(REDUCE_SUM, nn_pool(x, 1, &n, &one, &one), 1, &axis, 0);
 }
 
+// 1, 2, ..., n in int dtype dt: one ramp, or past NN_RAMP_MAX the counts
+// (b - 1) * 2^15 + r over the blocks b of 2^15, b itself a count.
+static Tensor nn_count(u32 n, u32 dt) {
+  if (n <= NN_RAMP_MAX) {
+    return nn_ramp(n, dt, 1);
+  }
+  u32 q = (n + NN_RAMP_MAX - 1) / NN_RAMP_MAX, flat = q * NN_RAMP_MAX;
+  u32 qs[2] = {q, 1}, rs[2] = {1, NN_RAMP_MAX}, keep[2] = {0, n};
+  Tensor b  = nn_count(q, dt);
+  Tensor hi = nn_binop(UOP_MUL, nn_sub(b, nn_scalar(b, 1, 0)), nn_scalar(b, NN_RAMP_MAX, 0));
+  Tensor r  = nn_binop(UOP_ADD, nn_reshape(hi, 2, qs), nn_reshape(nn_ramp(NN_RAMP_MAX, dt, 1), 2, rs));
+  return nn_move(UOP_SHRINK, nn_reshape(r, 1, &flat), 1, keep);
+}
+
 fn Tensor nn_arange(double start, double stop, double step, u32 dtype) {
   // ceil((stop - start) / step) without libm, which libthvm_py does not link.
   double len = step != 0 ? (stop - start) / step : 0;
   Tensor r = {0, dtype, {1, {0}}};
-  if (len > (double)UINT32_MAX) {
+  if (len > (double)(KVAR_BASE - NN_RAMP_MAX)) {
     return r;
   }
   u32 n = len > 0 ? (u32)len : 0;
@@ -44,12 +59,7 @@ fn Tensor nn_arange(double start, double stop, double step, u32 dtype) {
   if (n <= NN_RAMP_MAX) {
     r = nn_ramp(n, acc, step);
   } else {
-    u32 q = (n + NN_RAMP_MAX - 1) / NN_RAMP_MAX, flat = q * NN_RAMP_MAX;
-    u32 qs[2] = {q, 1}, rs[2] = {1, NN_RAMP_MAX}, keep[2] = {0, n};
-    Tensor qr = nn_ramp(q, idt, 1);
-    Tensor hi = nn_binop(UOP_MUL, nn_sub(qr, nn_scalar(qr, 1, 0)), nn_scalar(qr, NN_RAMP_MAX, 0));
-    r = nn_binop(UOP_ADD, nn_reshape(hi, 2, qs), nn_reshape(nn_ramp(NN_RAMP_MAX, idt, 1), 2, rs));
-    r = nn_move(UOP_SHRINK, nn_reshape(r, 1, &flat), 1, keep);
+    r = nn_count(n, idt);
     r = nn_binop(UOP_MUL, nn_cast(r, acc), nn_scalar(nn_cast(r, acc), step, is_float));
   }
   r = nn_binop(UOP_ADD, r, nn_scalar(r, start - step, is_float));

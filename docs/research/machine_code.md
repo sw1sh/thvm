@@ -123,13 +123,16 @@ implement C11's integer semantics; `ptxas` and Metal's compiler likewise.
 - Addresses only. Values, loads and stores, reductions and the loop
   structure itself (each range's bounds, the mapping of GPU threads to
   ranges) are not checked. The kernel-level theorem needs them.
-- An index constant is exact past int32 (`uop_index_const`, an int64
-  CONST), but the index builders (`src/schedule/indexing.c`,
-  `src/schedule/rangeify_unified.c`) still compute offsets in int32, and a
-  view's strides and offset are `i32` (`src/thvm.h`), so an offset of
-  `2^31` or more cannot be expressed; tensors of `2^31` elements or more
-  fail before rendering. The widening covers sums that pass `2^31` from
-  smaller parts.
+- Index constants, extents and slice offsets are exact past int32: the
+  index builders (`src/schedule/indexing.c`,
+  `src/schedule/rangeify_unified.c`) compute in 64 bits and build each
+  constant with `uop_index_const`, an int64 CONST past int32, and a
+  symbolic dimension is marked by the top `2^28` values of the extent
+  (`KVAR_BASE`), not by bit 31. A lazy graph past `2^31` elements indexes
+  exactly. A realized buffer's view keeps `i32` strides and offset
+  (`src/thvm.h`), so a buffer read past element `2^31` is not yet
+  expressible. Dims are `u32`: a shape of `2^32 - 2^28` elements or more is
+  refused where it is built (`nn_call`, THVMLink, py) instead of wrapping.
 - An address with an unknown bound (a symbolic shape's variable, a loaded
   value, a tree deeper than the 64 levels `uop_int_bounds` walks) keeps
   `int`; tinygrad widens on the variable's declared range.

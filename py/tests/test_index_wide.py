@@ -29,6 +29,26 @@ class TestIndexWide(unittest.TestCase):
         got = wide_ramp()[::2**20 + 3][2040:2048].numpy()
         np.testing.assert_array_equal(got, ((2040 + np.arange(8)) * (2**20 + 3)) % 4096)
 
+    def test_arange_tail(self):
+        # 2**31 + 16 counts take 65537 blocks of 2**15, a block count past one ramp (src/nn/arange.c).
+        got = Tensor.arange(2**31 + 16, dtype=dtypes.int64)[-16:].numpy()
+        np.testing.assert_array_equal(got, 2**31 + np.arange(16, dtype=np.int64))
+
+    def test_cumsum_of_2_22(self):
+        # Its 256-wide chunk windows unfold to about 512 * 2**22 = 2**31 elements, within u32 dims.
+        got = Tensor.ones(2**22, dtype=dtypes.int32).cumsum()[-3:].numpy()
+        np.testing.assert_array_equal(got, [2**22 - 2, 2**22 - 1, 2**22])
+
+    def test_shape_past_kvar_base_raises(self):
+        # Shapes of 2**32 - 2**28 elements or more, which C dims cannot hold, raise instead of wrapping:
+        # a window of 46341 over 92681 and a cumsum of 2**24 (its chunk windows) unfold to about 2**33.
+        with self.assertRaises(ValueError):
+            Tensor.ones(46341)._cumalu(0, "sum")
+        with self.assertRaises(ValueError):
+            Tensor.ones(2**24, dtype=dtypes.int32).cumsum()
+        with self.assertRaises(ValueError):
+            Tensor.ones(2**16).reshape(1, 2**16).expand(2**16, 2**16)
+
     def test_sum_of_expand(self):
         got = Tensor.ones(1, dtype=dtypes.float32).expand(2**31 + 16).sum().numpy()
         self.assertEqual(float(got), float(np.float32(2**31 + 16)))

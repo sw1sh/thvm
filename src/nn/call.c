@@ -25,7 +25,8 @@
 //   POW          t: base, exponent
 //   exp, log, sigmoid, tanh, relu, gelu, gelu_erf, erf, rsqrt, square, sign, abs
 //                t: x (ids NN_OP_COUNT + NN_EXP ..)
-// with n = rank(w) - 2 spatial axes; a negative axis counts from the end.
+// with n = rank(w) - 2 spatial axes; a negative axis counts from the end.  A
+// shape with KVAR_BASE elements or more fails (src/thvm.h).
 
 // The NN_OP_* ids by name, so a host need not hard-code them.
 static char const *const NN_OP_NAMES[NN_OP_COUNT + NN_ELEMENTWISE_COUNT] = {
@@ -81,16 +82,16 @@ fn Tensor nn_call(u32 op, Tensor const *t, u32 nt, i32 const *ia, u32 ni, double
       if (ni < 1 || n > 2 * MAX_DIM) {
         return fail;
       }
-      u64 numel = 1, seen = 0;
+      u64 seen = 0;
       for (u32 i = 0; i < n; i++) {
         arg[i] = (u32)ia[1 + i];
-        numel *= arg[i];
         seen |= arg[i] < 64 ? 1ull << arg[i] : 0;
       }
+      u64 numel = n <= MAX_DIM ? shape_numel_wide(n, arg) : KVAR_BASE;
       int ok = 0;
       switch (mv) {
-        case UOP_RESHAPE: ok = n <= MAX_DIM && numel == shape_numel(t[0].shape); break;
-        case UOP_EXPAND:  ok = n == nd; break;
+        case UOP_RESHAPE: ok = numel < KVAR_BASE && numel == shape_numel_wide(nd, t[0].shape.dims); break;
+        case UOP_EXPAND:  ok = n == nd && numel < KVAR_BASE; break;
         case UOP_PERMUTE: ok = n == nd && seen == (nd < 64 ? (1ull << nd) - 1 : 0); break;
         case UOP_PAD:
         case UOP_SHRINK:  ok = n == 2 * nd; break;
@@ -102,6 +103,15 @@ fn Tensor nn_call(u32 op, Tensor const *t, u32 nt, i32 const *ia, u32 ni, double
       }
       for (u32 i = 0; mv == UOP_SHRINK && ok && i < nd; i++) {
         ok = arg[2 * i] <= arg[2 * i + 1] && arg[2 * i + 1] <= t[0].shape.dims[i];
+      }
+      if (mv == UOP_PAD && ok) {
+        u32 padded[MAX_DIM];
+        for (u32 i = 0; ok && i < nd; i++) {
+          u64 d = (u64)t[0].shape.dims[i] + arg[2 * i] + arg[2 * i + 1];
+          ok = d < KVAR_BASE || kvar_extent_is_var(t[0].shape.dims[i]);
+          padded[i] = (u32)d;
+        }
+        ok = ok && shape_numel_wide(nd, padded) < KVAR_BASE;
       }
       return ok ? nn_move(mv, t[0], n, arg) : fail;
     }
@@ -116,7 +126,7 @@ fn Tensor nn_call(u32 op, Tensor const *t, u32 nt, i32 const *ia, u32 ni, double
       for (u32 i = 1; i < ni; i++) {
         s.dims[i - 1] = (u32)ia[i];
       }
-      return nn_full(ra[0], (u32)ia[0], s);
+      return shape_numel_wide(s.ndim, s.dims) < KVAR_BASE ? nn_full(ra[0], (u32)ia[0], s) : fail;
     }
     case NN_OP_BINOP: {
       return ni >= 1 && t[1].t != 0 ? nn_binop((u32)ia[0], t[0], t[1]) : fail;

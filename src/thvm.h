@@ -1581,7 +1581,8 @@ typedef Term (*PrimFn)(Term *args);
 // src/schedule/kvar.c for the full design notes.
 // A kvar extent is KVAR_BASE | id, the top 2^28 values of the u32 slot, so a
 // packed end pack(begin) + T stays a kvar; every smaller value, 2^31 and past
-// included, is a literal extent.
+// included, is a literal extent.  A literal dim and a shape's element count
+// stay below KVAR_BASE: nn_call, THVMLink and py refuse a shape past it.
 #define KVAR_BASE     0xF0000000u
 #define KVAR_ID_MASK  0x0FFFFFFFu
 // KVAR_USED_CAP is hoisted near `struct KernelEntry;` above so the

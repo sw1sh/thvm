@@ -2,7 +2,9 @@
 // become windows of k with stride s and dilation d, giving shape
 // (prefix..., o_0, ..., k_0, ...); each (o, k) slice is the window at output
 // position o.  The constructor sequence is Tensor._pool's (py/thvm/tensor.py),
-// so both build one graph.
+// so both build one graph.  The repeat holds about k * (i + d) elements per
+// window axis, so a window whose repeat reaches KVAR_BASE elements fails
+// (a cumulative op over 46341 or more, k = n over 2n - 1).
 
 // Python's // for a positive divisor.
 static i64 nn_floordiv(i64 a, i64 b) {
@@ -35,20 +37,26 @@ fn Tensor nn_pool(Tensor x, u32 nk, u32 const *k, u32 const *s, u32 const *d) {
   // 1 before every repeated axis, expand it, merge it back.
   u32 unsq[MAX_DIM], expd[MAX_DIM], fin[MAX_DIM], nu = 0;
   for (u32 a = 0; a < nd; a++) {
-    u32 r = 1;
+    i64 r = 1;
     if (a >= noop) {
       u32 j = a - noop;
-      r = (u32)nn_floordiv((i64)k[j] * ((i64)i_[j] * f[j] + d[j]) + i_[j] - 1, i_[j]);
+      r = nn_floordiv((i64)k[j] * ((i64)i_[j] * f[j] + d[j]) + i_[j] - 1, i_[j]);
+    }
+    if (r * (i64)kvar_extent_static(in.shape.dims[a]) >= (i64)KVAR_BASE) {
+      return fail;
     }
     if (r != 1) {
       unsq[nu] = 1;
-      expd[nu] = r;
+      expd[nu] = (u32)r;
       nu++;
     }
     unsq[nu] = in.shape.dims[a];
     expd[nu] = in.shape.dims[a];
     nu++;
-    fin[a] = r * in.shape.dims[a];
+    fin[a] = (u32)r * in.shape.dims[a];
+  }
+  if (shape_numel_wide(nd, fin) >= KVAR_BASE) {
+    return fail;
   }
   x = nn_reshape(x, nu, unsq);
   x = nn_expand(x, nu, expd);

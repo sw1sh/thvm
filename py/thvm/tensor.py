@@ -296,6 +296,12 @@ class Tensor(OpMixin, metaclass=_TensorMeta):
         t.term = term
         t._dtype = dtype
         t._shape = tuple(int(d) for d in shape)
+        n = 1
+        for d in t._shape:
+            n *= d
+        if n >= K.KVAR_BASE or max(t._shape, default=0) >= K.KVAR_BASE:
+            # C dims are u32 and the top 2^28 values mark symbolic dims (src/thvm.h KVAR_BASE).
+            raise ValueError(f"shape {t._shape}: thvm shapes hold fewer than 2**32 - 2**28 elements")
         t.is_param = True
         t.grad = None
         t._pin_id = 0

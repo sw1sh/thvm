@@ -1112,6 +1112,18 @@ EXTERN_C DLLEXPORT int thvm_wl_step_end(WolframLibraryData libData, mint argc,
 // arrive as Integer / Real arrays; we pack into Shape / dtype bits
 // on the C side and return a TAG_TEN-tagged term (packed Term value).
 
+// raw[0..n) as u32s into out; 0 when one is negative or past UINT32_MAX (a
+// kvar-packed dim, KVAR_BASE | id, is a u32).
+static int wl_u32s(mint const *raw, mint n, u32 *out) {
+  for (mint i = 0; i < n; i++) {
+    if (raw[i] < 0 || raw[i] > (mint)UINT32_MAX) {
+      return 0;
+    }
+    out[i] = (u32)raw[i];
+  }
+  return 1;
+}
+
 EXTERN_C DLLEXPORT int thvm_wl_tensor_alloc(WolframLibraryData libData, mint argc,
                                             MArgument *args, MArgument res) {
   (void)libData; (void)argc;
@@ -1120,10 +1132,11 @@ EXTERN_C DLLEXPORT int thvm_wl_tensor_alloc(WolframLibraryData libData, mint arg
   MTensor sh   = MArgument_getMTensor(args[1]);
   mint *dims   = libData->MTensor_getIntegerData(sh);
   mint rank    = libData->MTensor_getFlattenedLength(sh);
-  Shape shape;
+  Shape shape = {0};
   shape.ndim = (u32)rank;
-  for (mint i = 0; i < rank && i < MAX_DIM; i++) shape.dims[i] = (u32)dims[i];
-  for (mint i = rank; i < MAX_DIM; i++)          shape.dims[i] = 0;
+  if (rank > MAX_DIM || !wl_u32s(dims, rank, shape.dims) || shape_numel_wide(shape.ndim, shape.dims) >= KVAR_BASE) {
+    return LIBRARY_DIMENSION_ERROR;
+  }
   u32 id = tensor_alloc(CURRENT_BACKEND, shape, (u32)dtype);
   // Return the full TAG_TEN term (packed), so WL-side TTerm wrappers
   // can inspect tag/ext/val uniformly with other terms.
@@ -2265,8 +2278,8 @@ static int movement_op_shared(WolframLibraryData libData, MArgument *args,
   if (n > MAX_DIM) {
     return LIBRARY_DIMENSION_ERROR;
   }
-  for (mint i = 0; i < n; i++) buf[i] = (u32)raw[i];
-  if (!wl_movement_ok(kind, src, (u32)n, buf)) {
+  if (!wl_u32s(raw, n, buf) || (kind != WL_MOVE_PERMUTE && shape_numel_wide((u32)n, buf) >= KVAR_BASE)
+      || !wl_movement_ok(kind, src, (u32)n, buf)) {
     return LIBRARY_DIMENSION_ERROR;
   }
   Term r = ctor(src, (u32)n, buf);
@@ -2300,7 +2313,9 @@ static int pad_shrink_shared(WolframLibraryData libData, MArgument *args,
   mint     n   = libData->MTensor_getFlattenedLength(be);
   mint    *raw = libData->MTensor_getIntegerData(be);
   u32      buf[2 * MAX_DIM];
-  for (mint i = 0; i < n && i < (mint)(2 * MAX_DIM); i++) buf[i] = (u32)raw[i];
+  if (n > (mint)(2 * MAX_DIM) || !wl_u32s(raw, n, buf)) {
+    return LIBRARY_DIMENSION_ERROR;
+  }
   Term r = ctor(src, (u32)(n / 2), buf);
   MArgument_setInteger(res, (mint)r);
   return LIBRARY_NO_ERROR;
@@ -2354,6 +2369,9 @@ EXTERN_C DLLEXPORT int thvm_wl_nn(WolframLibraryData libData, mint argc, MArgume
     }
   }
   for (mint i = 0; i < ni; i++) {
+    if (iraw[i] < INT32_MIN || iraw[i] > (mint)UINT32_MAX) {
+      return LIBRARY_FUNCTION_ERROR;
+    }
     ia[i] = (i32)iraw[i];
   }
   for (mint i = 0; i < nr; i++) {

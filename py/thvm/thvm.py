@@ -173,6 +173,7 @@ class _Constants:
     TAG_TEN = _read_uint32_const("py_const_TAG_TEN")
     TAG_UOP = _read_uint32_const("py_const_TAG_UOP")
     MAX_DIM = _read_uint32_const("py_const_MAX_DIM")
+    KVAR_BASE = _read_uint32_const("py_const_KVAR_BASE")
     SCOPE_GLOBAL = _read_uint32_const("py_const_UOP_SCOPE_GLOBAL")
     ADD = _read_uint32_const("py_const_UOP_ADD")
     MUL = _read_uint32_const("py_const_UOP_MUL")

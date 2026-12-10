@@ -548,6 +548,7 @@ EXPORT void py_cg_profile_dump(uint32_t top_n) {
 EXPORT uint32_t py_const_TAG_TEN(void) { return TAG_TEN; }
 EXPORT uint32_t py_const_TAG_UOP(void) { return TAG_UOP; }
 EXPORT uint32_t py_const_MAX_DIM(void) { return MAX_DIM; }
+EXPORT uint32_t py_const_KVAR_BASE(void) { return KVAR_BASE; }
 
 // Marks or unmarks a leaf for the single walk, in which grad_leaf_sup adds the
 // leaf's cotangent to TenDesc.grad; py_backward marks its leaves itself.

@@ -219,6 +219,26 @@ int main(void) {
   check_slice("cpu/across-2^31", rows, (1u << 31) - COLS / 2);
   check_slice("cpu/from-2^31", rows, 1u << 31);
 
+  // A shape of KVAR_BASE elements or more fails instead of wrapping: a pool
+  // window of 46341 over 2 * 46341 - 1 (a cumulative op's) unfolds to about
+  // 2^32, a reshape of 2^16 x 2^16 holds 2^32.
+  TEST_BEGIN("nn/pool-past-kvar-base-fails");
+  u32 one = 1, win = 46341;
+  Tensor xs = nn_full(1.0, DT_FP32, (Shape){ .ndim = 1, .dims = { 2 * 46341 - 1 } });
+  CHECK(nn_pool(xs, 1, &win, &one, &one).t == 0);
+  win = 40000;
+  Tensor xm = nn_full(1.0, DT_FP32, (Shape){ .ndim = 1, .dims = { 2 * 40000 - 1 } });
+  CHECK(nn_pool(xm, 1, &win, &one, &one).t != 0);
+  TEST_BEGIN("nn/call-reshape-past-kvar-base-fails");
+  Tensor row = nn_full(1.0, DT_FP32, (Shape){ .ndim = 2, .dims = { 1, 1u << 16 } });
+  i32 ok_mv[3]  = { UOP_EXPAND, 1 << 4, 1 << 16 };
+  i32 big_mv[3] = { UOP_EXPAND, 1 << 16, 1 << 16 };
+  CHECK(nn_call(NN_OP_MOVE, &row, 1, ok_mv, 3, NULL, 0).t != 0);
+  CHECK(nn_call(NN_OP_MOVE, &row, 1, big_mv, 3, NULL, 0).t == 0);
+  i32 full[3] = { DT_FP32, 1 << 16, 1 << 16 };
+  double one_d = 1.0;
+  CHECK(nn_call(NN_OP_FULL, NULL, 0, full, 3, &one_d, 1).t == 0);
+
   thvm_free();
   TEST_REPORT();
 }
