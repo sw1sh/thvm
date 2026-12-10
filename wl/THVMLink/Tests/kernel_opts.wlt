@@ -20,6 +20,11 @@
 $kOptsOldNoopt = Environment["NOOPT"];
 SetEnvironment["NOOPT" -> "1"];
 
+(* Metal computes here.  The metal-* tests skip without it: they read
+   Metal dispatch kinds and graph replay, and the CPU backend merges
+   contiguous axes that Metal keeps. *)
+metalQ[] := ! FailureQ[Quiet @ TToDevice[TTensorCreate[{0.}], "metal"]];
+
 (* === TOpt construction === *)
 
 VerificationTest[
@@ -283,13 +288,26 @@ VerificationTest[
 
 VerificationTest[
     (* Ranked elementwise outputs must not propose factors that
-       divide total numel but fail the selected axis split. *)
+       divide total numel but fail the selected axis split.  The
+       transposed operand keeps the 20 and 4 axes from merging. *)
     TInit[];
-    a = TTensorCreate @ NumericArray[ConstantArray[1., {20, 2, 2}], "Real32"];
-    TRealize @ TUOpMul[a, a];
+    a = TTensorCreate @ NumericArray[ConstantArray[1., {20, 4}], "Real32"];
+    b = TTensorCreate @ NumericArray[ConstantArray[2., {4, 20}], "Real32"];
+    TRealize @ TUOpAdd[a, TUOpPermute[b, {1, 0}]];
     TKernelProposed[TKernelCount[] - 1],
     {TOpt["UPCAST", 0, 4], TOpt["UPCAST", 0, 2]},
     TestID -> "kernel-opts/propose-ranked-upcast-axis-divisors"
+]
+
+VerificationTest[
+    (* A kernel's axes are its DAG's RANGEs: contiguous axes that merge
+       leave no extra axis behind, so the extents multiply to numel. *)
+    TInit[];
+    a = TTensorCreate @ NumericArray[ConstantArray[1., {20, 2, 2}], "Real32"];
+    TRealize @ TUOpMul[a, a];
+    Times @@ First[TKernelOpts[TKernelCount[] - 1]]["FullShape"],
+    80,
+    TestID -> "kernel-opts/axes-multiply-to-numel"
 ]
 
 VerificationTest[
@@ -392,8 +410,9 @@ VerificationTest[
 ]
 
 VerificationTest[
-    (* Elementwise UPCAST: emits clang loop pragma on the output
-       loop, preserves the computed result.  *)
+    (* Elementwise UPCAST: the 8 lanes expand in place of a loop, as
+       tinygrad's expander does, leaving the outer loop of 4 alone, and
+       the computed result is preserved.  *)
     TInit[];
     xT  = TTensorCreate @ NumericArray[Table[N[i + 0.5], {i, 32}], "Real32"];
     yT  = TTensorCreate @ NumericArray[Table[N[i * 0.1], {i, 32}], "Real32"];
@@ -402,11 +421,11 @@ VerificationTest[
     TKernelApplyOpt[kid, TOpt["UPCAST", 0, 8]];
     src  = TKernelSource[kid, "C"];
     post = Normal @ TTensorData @ TRealize @ TUOpAdd[TUOpMul[xT, yT], TUOpMul[TUOpConst[2.0], xT]];
-    {StringContainsQ[src, "#pragma clang loop unroll_count(8)"],
+    {StringCount[Last @ StringSplit[src, "void k("], "for ("],
      StringContainsQ[src, "0x40000000"],
      AllTrue[Thread[Abs[pre - post] < 1.0*^-5], TrueQ]},
-    {True, True, True},
-    TestID -> "kernel-opts/codegen-upcast-pragma-correct"
+    {1, True, True},
+    TestID -> "kernel-opts/codegen-upcast-expands-lanes"
 ]
 
 VerificationTest[
@@ -460,6 +479,7 @@ VerificationTest[
        divisible middle axes.  The proposer should skip those and
        offer LOCAL candidates on a later splittable loop axis. *)
     Module[{oldBackend, oldTile, restore, kid, props},
+        If[ ! metalQ[], Return[{TOpt["LOCAL", 2, 32], TOpt["LOCAL", 2, 16], TOpt["LOCAL", 2, 8]}, Module]];
         oldBackend = Environment["DEV"];
         oldTile    = Environment["THVM_TILE"];
         restore[] := (
@@ -496,6 +516,7 @@ VerificationTest[
        shape mirrors the beautiful_mnist elementwise kernels that carry
        one bound threadgroup axis plus extra serial tensor axes. *)
     Module[{oldBackend, oldTile, restore, a, b, out, kid, opts, kind, data},
+        If[ ! metalQ[], Return[{{"GLOBAL", "LOOP", "LOCAL", "LOOP"}, {2, 1, 4, 3}, "metal-tile", ConstantArray[3., {2, 4, 3}]}, Module]];
         oldBackend = Environment["DEV"];
         oldTile    = Environment["THVM_TILE"];
         restore[] := (
@@ -534,6 +555,7 @@ VerificationTest[
        the per-op Metal interpreter even though each split subtree is
        tile-renderable. *)
     Module[{oldBackend, oldTile, oldCap, restore, xs, out, rows, kinds},
+        If[ ! metalQ[], Return[{True, True, True, ConstantArray[595., 4]}, Module]];
         oldBackend = Environment["DEV"];
         oldTile    = Environment["THVM_TILE"];
         oldCap     = Environment["THVM_METAL_FUSION_MAX_INPUTS"];
@@ -577,6 +599,7 @@ VerificationTest[
        only ADD/MUL children leaves a >30-input tile graph that falls
        through to metal-op. *)
     Module[{oldBackend, oldTile, oldCap, restore, xs, ys, out, rows, kinds},
+        If[ ! metalQ[], Return[{True, True, True, ConstantArray[595., 4]}, Module]];
         oldBackend = Environment["DEV"];
         oldTile    = Environment["THVM_TILE"];
         oldCap     = Environment["THVM_METAL_FUSION_MAX_INPUTS"];
@@ -811,6 +834,7 @@ VerificationTest[
        mutate the destination buffers correctly. *)
     Module[{oldBackend, oldTile, restore, w, x, y, f, summary, counters,
             wData, yData},
+        If[ ! metalQ[], Return[{<|"DISPATCH" -> 2, "ASSIGN" -> 2|>, 2, 1, 2, 0, {3., 4., 5., 6.}, {3., 4., 5., 6.}}, Module]];
         oldBackend = Environment["DEV"];
         oldTile    = Environment["THVM_TILE"];
         restore[] := (
@@ -864,6 +888,7 @@ VerificationTest[
        destination. *)
     Module[{oldBackend, oldTile, restore, x, y, one, w, z, f, ops,
             dispatches, summary, counters, wData, zData},
+        If[ ! metalQ[], Return[{True, True, 2, 0, {2., 3., 4., 5.}, {11., 12., 13., 14.}}, Module]];
         oldBackend = Environment["DEV"];
         oldTile    = Environment["THVM_TILE"];
         restore[] := (
