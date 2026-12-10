@@ -14,10 +14,14 @@
    The non-tiled simdgroup paths (direct-load + threadgroup-staged) already
    carried a_trans/b_trans/lda/ldb; the tiled path was the remaining gap. *)
 
+(* Metal computes here; TContextNew["metal"] falls back to the default device, so its
+   slot never says. *)
+metalQ[] := ! FailureQ[Quiet @ TToDevice[TTensorCreate[{0.}], "metal"]];
+
 VerificationTest[
     TInit[]; TReset[];
     Module[{ctx = TContextNew["metal"], av, wv, ref, sd, rel},
-        If[ ctx === 0, Return[True]];   (* skip on no-Metal platforms *)
+        If[ ! metalQ[], TContextDestroy[ctx]; Return[True, Module]];   (* skip on no-Metal platforms *)
         SeedRandom[7];
         av = RandomReal[{-1, 1}, {64, 96}];
         wv = RandomReal[{-1, 1}, {128, 96}];   (* {out, in}; B = Transpose[wv] is {in, out} *)
@@ -28,7 +32,7 @@ VerificationTest[
                     w = TTensorCreate @ NumericArray[wv, "Real32"]},
                 Max @ Abs @ Flatten[Normal @ TRealize @ TMatMul[a, Transpose[w]] - ref] / sd]];
         TContextDestroy[ctx];
-        rel < 0.01 || ctx === 0
+        rel < 0.01
     ],
     True,
     TestID -> "metal/transposed-matmul-matches-host-nontiny"
@@ -39,7 +43,7 @@ VerificationTest[
 VerificationTest[
     TInit[]; TReset[];
     Module[{ctx = TContextNew["metal"], av, wv, ref, sd, rel},
-        If[ ctx === 0, Return[True]];
+        If[ ! metalQ[], TContextDestroy[ctx]; Return[True, Module]];
         SeedRandom[11];
         av = RandomReal[{-1, 1}, {128, 256}];
         wv = RandomReal[{-1, 1}, {512, 256}];
@@ -50,7 +54,7 @@ VerificationTest[
                     w = TTensorCreate @ NumericArray[wv, "Real32"]},
                 Max @ Abs @ Flatten[Normal @ TRealize @ TMatMul[a, Transpose[w]] - ref] / sd]];
         TContextDestroy[ctx];
-        rel < 0.01 || ctx === 0
+        rel < 0.01
     ],
     True,
     TestID -> "metal/transposed-matmul-nonsquare-tiled"
@@ -61,7 +65,7 @@ VerificationTest[
 VerificationTest[
     TInit[]; TReset[];
     Module[{ctx = TContextNew["metal"], av, wv, ref, sd, rel},
-        If[ ctx === 0, Return[True]];
+        If[ ! metalQ[], TContextDestroy[ctx]; Return[True, Module]];
         SeedRandom[11];
         av = RandomReal[{-1, 1}, {128, 256}];
         wv = RandomReal[{-1, 1}, {512, 256}];
@@ -72,7 +76,7 @@ VerificationTest[
                     wt = TTensorCreate @ NumericArray[Transpose[wv], "Real32"]},
                 Max @ Abs @ Flatten[Normal @ TRealize @ TMatMul[a, wt] - ref] / sd]];
         TContextDestroy[ctx];
-        rel < 0.01 || ctx === 0
+        rel < 0.01
     ],
     True,
     TestID -> "metal/transposed-matmul-contiguous-noregression"
@@ -87,7 +91,7 @@ VerificationTest[
    leaving the rest zero.  Shapes from the smallest the tile picker accepts up
    to the decoder's, in f32 and bf16. *)
 transposedFirst[cases_List] := Module[{ctx = TContextNew["metal"], ok},
-    If[ ctx === 0, Return[ConstantArray[True, Length[cases]]]];
+    If[ ! metalQ[], TContextDestroy[ctx]; Return[ConstantArray[True, Length[cases]], Module]];
     ok = Function[{k, m, n, dtype},
         Module[{av, bv},
             SeedRandom[k + m + n];

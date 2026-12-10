@@ -6,6 +6,10 @@
    context (TContextNew["metal"]).  Skipped on platforms without
    Metal (TContextNew returns 0).  *)
 
+(* Metal computes here; TContextNew["metal"] falls back to the default device, so its
+   slot never says. *)
+metalQ[] := ! FailureQ[Quiet @ TToDevice[TTensorCreate[{0.}], "metal"]];
+
 VerificationTest[
     TInit[]; TReset[];
     x = TTensorCreate @ NumericArray[{0.0}, "Real32"];
@@ -21,14 +25,14 @@ VerificationTest[
     (* f32 elementwise add via Metal. *)
     TInit[]; TReset[];
     Module[{ctx = TContextNew["metal"], result},
-        If[ ctx === 0, Return[True]];   (* skip on no-Metal platforms *)
+        If[ ! metalQ[], TContextDestroy[ctx]; Return[True, Module]];   (* skip on no-Metal platforms *)
         result = TInContext[ctx,
             a = TTensorCreate @ NumericArray[{1.0, 2.0, 3.0, 4.0}, "Real32"];
             b = TTensorCreate @ NumericArray[{0.5, 0.5, 0.5, 0.5}, "Real32"];
             Normal @ TTensorData @ TRealize[a + b]
         ];
         TContextDestroy[ctx];
-        result === {1.5, 2.5, 3.5, 4.5} || ctx === 0
+        result === {1.5, 2.5, 3.5, 4.5}
     ],
     True,
     TestID -> "metal/f32-add"
@@ -38,14 +42,14 @@ VerificationTest[
     (* i32 elementwise add via Metal -- new in Phase I. *)
     TInit[]; TReset[];
     Module[{ctx = TContextNew["metal"], result},
-        If[ ctx === 0, Return[True]];
+        If[ ! metalQ[], TContextDestroy[ctx]; Return[True, Module]];
         result = TInContext[ctx,
             a = TTensorCreate @ NumericArray[{1, 2, 3, 4}, "Integer32"];
             b = TTensorCreate @ NumericArray[{10, 20, 30, 40}, "Integer32"];
             Normal @ TTensorData @ TRealize[a + b]
         ];
         TContextDestroy[ctx];
-        result === {11, 22, 33, 44} || ctx === 0
+        result === {11, 22, 33, 44}
     ],
     True,
     TestID -> "metal/i32-add"
@@ -55,7 +59,7 @@ VerificationTest[
     (* f32 matmul should route through the direct Metal GEMM shader. *)
     TInit[]; TReset[];
     Module[{ctx = TContextNew["metal"], result},
-        If[ ctx === 0, Return[True]];
+        If[ ! metalQ[], TContextDestroy[ctx]; Return[True, Module]];
         result = TInContext[ctx,
             a = TTensorCreate @ NumericArray[{{1., 2., 3.}, {4., 5., 6.}}, "Real32"];
             b = TTensorCreate @ NumericArray[{{7., 8.}, {9., 10.}, {11., 12.}}, "Real32"];
@@ -65,7 +69,7 @@ VerificationTest[
              TKernelDispatchKind[kid]}
         ];
         TContextDestroy[ctx];
-        result === {{{58., 64.}, {139., 154.}}, "metal-tile"} || ctx === 0
+        result === {{{58., 64.}, {139., 154.}}, "metal-tile"}
     ],
     True,
     TestID -> "metal/f32-matmul-direct-gemm"
@@ -76,7 +80,7 @@ VerificationTest[
        edge tiles and the second K block. *)
     TInit[]; TReset[];
     Module[{ctx = TContextNew["metal"], result, aData, bData, ref},
-        If[ ctx === 0, Return[True]];
+        If[ ! metalQ[], TContextDestroy[ctx]; Return[True, Module]];
         aData = ArrayReshape[N[Mod[Range[17 * 23], 7] - 3], {17, 23}];
         bData = ArrayReshape[N[Mod[Range[23 * 19], 5] - 2], {23, 19}];
         ref = aData . bData;
@@ -108,7 +112,7 @@ VerificationTest[
        garbage).  Asserts the full {8,500} output is correct. *)
     TInit[]; TReset[];
     Module[{ctx = TContextNew["metal"], result, aData, bData, ref},
-        If[ ctx === 0, Return[True]];
+        If[ ! metalQ[], TContextDestroy[ctx]; Return[True, Module]];
         SeedRandom[11];
         aData = RandomReal[{-1, 1}, {8, 16}];
         bData = RandomReal[{-1, 1}, {16, 500}];
@@ -146,7 +150,7 @@ VerificationTest[
         );
         SetEnvironment["DEV" -> "metal"];
         SetEnvironment["THVM_METAL_SPECIALIZED" -> "0"];
-        If[ ctx === 0, restore[]; Return[True]];
+        If[ ! metalQ[], restore[]; TContextDestroy[ctx]; Return[True, Module]];
         result = TInContext[ctx,
             w = TTensorCreate @ NumericArray[
                 {{1., 2., 3.}, {4., 5., 6.}}, "Real32"];
@@ -175,7 +179,7 @@ VerificationTest[
             SetEnvironment["THVM_METAL_SPECIALIZED" -> oldSpecialized],
             SetEnvironment["THVM_METAL_SPECIALIZED" -> ""]];
         SetEnvironment["THVM_METAL_SPECIALIZED" -> "1"];
-        If[ ctx === 0, restore[]; Return[True]];
+        If[ ! metalQ[], restore[]; TContextDestroy[ctx]; Return[True, Module]];
         result = TInContext[ctx,
             w = TTensorCreate @ NumericArray[
                 {{1., 2., 3.}, {4., 5., 6.}}, "Real32"];
@@ -187,7 +191,7 @@ VerificationTest[
         ];
         TContextDestroy[ctx];
         restore[];
-        result === {{50., 122.}, "metal-tile"} || ctx === 0
+        result === {{50., 122.}, "metal-tile"}
     ],
     True,
     TestID -> "metal/f32-matvec-specialized-still-generic"
@@ -205,7 +209,7 @@ VerificationTest[
             SetEnvironment["DEV" -> oldBackend],
             SetEnvironment["DEV" -> ""]];
         SetEnvironment["DEV" -> "metal"];
-        If[ ctx === 0, restore[]; Return[True]];
+        If[ ! metalQ[], restore[]; TContextDestroy[ctx]; Return[True, Module]];
         aData = ArrayReshape[N[Mod[Range[17 * 23], 7] - 3], {17, 23}];
         bData = ArrayReshape[N[Mod[Range[23 * 19], 5] - 2], {23, 19}];
         ref = aData . bData;
@@ -245,7 +249,7 @@ VerificationTest[
                 SetEnvironment["AUTOTUNE" -> ""]]
         );
         SetEnvironment["AUTOTUNE" -> "1"];
-        If[ ctx === 0, restore[]; Return[True]];
+        If[ ! metalQ[], restore[]; TContextDestroy[ctx]; Return[True, Module]];
         result = TInContext[ctx,
             x = TZeros[{1, 8, 8}];
             w = TTensorCreate @ NumericArray[
@@ -293,7 +297,7 @@ VerificationTest[
         );
         SetEnvironment["THVM_METAL_SPECIALIZED" -> "0"];
         SetEnvironment["THVM_TILE" -> "1"];
-        If[ ctx === 0, restore[]; Return[True]];
+        If[ ! metalQ[], restore[]; TContextDestroy[ctx]; Return[True, Module]];
         xHost = ConstantArray[1., {2, 6, 6}];
         wHost = N @ ArrayReshape[Range[54], {3, 2, 3, 3}];
         expected = Table[
@@ -331,7 +335,7 @@ VerificationTest[
             SetEnvironment["THVM_METAL_SPECIALIZED" -> oldSpecialized],
             SetEnvironment["THVM_METAL_SPECIALIZED" -> ""]];
         SetEnvironment["THVM_METAL_SPECIALIZED" -> "1"];
-        If[ ctx === 0, restore[]; Return[True]];
+        If[ ! metalQ[], restore[]; TContextDestroy[ctx]; Return[True, Module]];
         xHost = ConstantArray[1., {2, 6, 6}];
         wHost = N @ ArrayReshape[Range[54], {3, 2, 3, 3}];
         expected = Table[
@@ -358,14 +362,14 @@ VerificationTest[
     (* i32 elementwise mul. *)
     TInit[]; TReset[];
     Module[{ctx = TContextNew["metal"], result},
-        If[ ctx === 0, Return[True]];
+        If[ ! metalQ[], TContextDestroy[ctx]; Return[True, Module]];
         result = TInContext[ctx,
             a = TTensorCreate @ NumericArray[{2, 3, 4, 5}, "Integer32"];
             b = TTensorCreate @ NumericArray[{2, 2, 2, 2}, "Integer32"];
             Normal @ TTensorData @ TRealize[a * b]
         ];
         TContextDestroy[ctx];
-        result === {4, 6, 8, 10} || ctx === 0
+        result === {4, 6, 8, 10}
     ],
     True,
     TestID -> "metal/i32-mul"
@@ -375,13 +379,13 @@ VerificationTest[
     (* i32 reduce-sum. *)
     TInit[]; TReset[];
     Module[{ctx = TContextNew["metal"], result},
-        If[ ctx === 0, Return[True]];
+        If[ ! metalQ[], TContextDestroy[ctx]; Return[True, Module]];
         result = TInContext[ctx,
             a = TTensorCreate @ NumericArray[{1, 2, 3, 4, 5}, "Integer32"];
             Normal @ TTensorData @ TRealize @ TUOpReduce[a, 0, "SUM"]
         ];
         TContextDestroy[ctx];
-        result === {15} || ctx === 0
+        result === {15}
     ],
     True,
     TestID -> "metal/i32-reduce-sum"
@@ -395,7 +399,7 @@ VerificationTest[
        a Metal context should CAST to i32 / f32 first. *)
     TInit[]; TReset[];
     Module[{ctx = TContextNew["metal"], result},
-        If[ ctx === 0, Return[True]];
+        If[ ! metalQ[], TContextDestroy[ctx]; Return[True, Module]];
         result = TInContext[ctx,
             a = TTensorCreate @ NumericArray[{1, 2, 3, 4}, "Integer8"];
             Normal @ TTensorData[a]
@@ -414,7 +418,7 @@ VerificationTest[
        inputs rather than the old fall-through to `float`. *)
     TInit[]; TReset[];
     Module[{ctx = TContextNew["metal"], src},
-        If[ ctx === 0, Return[True]];
+        If[ ! metalQ[], TContextDestroy[ctx]; Return[True, Module]];
         src = TInContext[ctx,
             a = TTensorCreate[{1., 2., 3., 4.}, "bf16"];
             b = TTensorCreate[{0.5, 0.5, 0.5, 0.5}, "bf16"];
@@ -435,7 +439,7 @@ VerificationTest[
        back to bf16 on store.  Values are bf16-exact here (dyadic). *)
     TInit[]; TReset[];
     Module[{ctx = TContextNew["metal"], result},
-        If[ ctx === 0, Return[True]];
+        If[ ! metalQ[], TContextDestroy[ctx]; Return[True, Module]];
         result = TInContext[ctx,
             a = TTensorCreate[{1., 2., 3., 4.}, "bf16"];
             b = TTensorCreate[{0.5, 0.5, 0.25, 0.25}, "bf16"];
@@ -456,7 +460,7 @@ VerificationTest[
        fallback -- still GPU-resident (metal-tile). *)
     TInit[]; TReset[];
     Module[{ctx = TContextNew["metal"], result, aData, bData, ref},
-        If[ ctx === 0, Return[True]];
+        If[ ! metalQ[], TContextDestroy[ctx]; Return[True, Module]];
         aData = N @ Round[ArrayReshape[Mod[Range[16 * 24], 5]/4 - 1/2, {16, 24}], 0.25];
         bData = N @ Round[ArrayReshape[Mod[Range[24 * 16], 3]/2 - 1/2, {24, 16}], 0.25];
         ref = aData . bData;
@@ -486,7 +490,7 @@ VerificationTest[
        did not. *)
     TInit[]; TReset[];
     Module[{ctx = TContextNew["metal"], check, result},
-        If[ ctx === 0, Return[True]];
+        If[ ! metalQ[], TContextDestroy[ctx]; Return[{0., 0., 0., 0., 0., 0.}, Module]];
         check[{co_, ci_, h_, w_}] := Module[{xData, wData, bData, ref, got},
             xData = Table[(Mod[7 i + 3 j + 5 k, 17] - 8) / 8., {i, ci}, {j, h}, {k, w}];
             wData = Table[(Mod[3 o + 5 i, 9] - 4) / 8., {o, co}, {i, ci}, {a, 1}, {b, 1}];
@@ -512,7 +516,7 @@ VerificationTest[
        M3 Max; numerics covered by the tiled-GEMM bounds test. *)
     TInit[]; TReset[];
     Module[{ctx = TContextNew["metal"], src},
-        If[ ctx === 0, Return[True]];
+        If[ ! metalQ[], TContextDestroy[ctx]; Return[True, Module]];
         src = TInContext[ctx,
             a = TTensorCreate[RandomReal[{-1, 1}, {768, 3072}], "f32"];
             b = TTensorCreate[RandomReal[{-1, 1}, {3072, 3072}], "f32"];

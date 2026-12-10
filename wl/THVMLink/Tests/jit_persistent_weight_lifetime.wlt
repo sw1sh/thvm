@@ -30,6 +30,10 @@
 
 (* minimal FLUX double-stream block: the joint-attention sub-DAG is SHARED by
    both returned roots, so the bundled TRealize[{img,txt}] recycles buffers. *)
+(* Metal computes here; TContextNew["metal"] falls back to the default device, so its
+   slot never says. *)
+metalQ[] := ! FailureQ[Quiet @ TToDevice[TTensorCreate[{0.}], "metal"]];
+
 ClearAll[pwBlock];
 pwBlock[img0_, txt0_, w_, cfg_] := Module[
     {h, dh, eps, scale, simg, stxt, dim, qi, ki, vi, qt, kt, vt,
@@ -82,7 +86,7 @@ pwTrial[seed_, nB_, dim_, heads_, hd_, simg_, stxt_] := Module[
 VerificationTest[
     TInit[]; TReset[];
     Module[{ctx = TContextNew["metal"], worst},
-        If[ ctx === 0, Return[True]];            (* skip on no-Metal platforms *)
+        If[ ! metalQ[], TContextDestroy[ctx]; Return[True, Module]];            (* skip on no-Metal platforms *)
         SetEnvironment["THVM_METAL_FREELIST_BYTES" -> "1000"];
         worst = TInContext[ctx,
             Max @ Flatten @ Table[pwTrial[s, 5, 96, 4, 24, 8, 12], {s, {3, 4, 17}}]];

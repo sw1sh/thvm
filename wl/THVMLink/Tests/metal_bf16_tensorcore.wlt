@@ -10,10 +10,14 @@
    accumulate in f32; a bf16 output is staged f32->bf16 through threadgroup
    memory at the store.  rel error stays at bf16 rounding (~0.02), not garbage. *)
 
+(* Metal computes here; TContextNew["metal"] falls back to the default device, so its
+   slot never says. *)
+metalQ[] := ! FailureQ[Quiet @ TToDevice[TTensorCreate[{0.}], "metal"]];
+
 VerificationTest[
     TInit[]; TReset[];
     Module[{ctx = TContextNew["metal"], worst},
-        If[ ctx === 0, Return[True]];   (* skip on non-Metal platforms *)
+        If[ ! metalQ[], TContextDestroy[ctx]; Return[True, Module]];   (* skip on non-Metal platforms *)
         worst = TInContext[ctx,
             SeedRandom[7];
             Max @ Map[
@@ -29,7 +33,7 @@ VerificationTest[
                         Max @ Abs @ Flatten[yb - ref] / sd]],
                 {{64, 512, 1024}, {256, 3072, 3072}, {264, 1040, 2056}}]];
         TContextDestroy[ctx];
-        worst < 0.05 || ctx === 0
+        worst < 0.05
     ],
     True,
     TestID -> "metal/bf16-tensorcore-matmul-matches-f32"
@@ -52,7 +56,7 @@ VerificationTest[
     SetEnvironment["THVM_TC_BATCHED" -> "1"];
     Module[{ctx = TContextNew["metal"], h = 24, sq = 64, sk = 64, dh = 128,
             qd, kd, vd, refScores, refV, mkR, bmm, bmmM, worst},
-        If[ ctx === 0, Return[True]];   (* skip on non-Metal platforms *)
+        If[ ! metalQ[], TContextDestroy[ctx]; Return[True, Module]];   (* skip on non-Metal platforms *)
         SeedRandom[424242];
         qd = RandomReal[{-1, 1}, {sq, h, dh}];
         kd = RandomReal[{-1, 1}, {sk, h, dh}];
@@ -81,7 +85,7 @@ VerificationTest[
                     Max @ Abs @ Flatten[ov - refV] / sd2]]];
         TContextDestroy[ctx];
         SetEnvironment["THVM_TC_BATCHED" -> "0"];
-        worst < 0.05 || ctx === 0
+        worst < 0.05
     ],
     True,
     TestID -> "metal/bf16-batched-attention-tiled-matches-cpu"

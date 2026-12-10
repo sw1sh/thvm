@@ -4,6 +4,10 @@
    compute it are not replayed.  Small tensors on the default device. *)
 
 (* A realized argument: every replay computes on that call's tensor. *)
+(* Metal computes here; TContextNew["metal"] falls back to the default device, so its
+   slot never says. *)
+metalQ[] := ! FailureQ[Quiet @ TToDevice[TTensorCreate[{0.}], "metal"]];
+
 VerificationTest[
     TInit[]; TReset[];
     Module[{f = TJit[Function[x, TRealize[x * 2. + 1.]]]},
@@ -69,7 +73,7 @@ VerificationTest[
 VerificationTest[
     TInit[]; TReset[];
     Module[{ctx = TContextNew["metal"], ok},
-        If[ ctx === 0, Return[True]];
+        If[ ! metalQ[], TContextDestroy[ctx]; Return[True, Module]];
         ok = TInContext[ctx,
             Module[{w = TRealize[TTensorCreate[N @ Range[64]]], pruned, xs},
                 pruned = TJit[Function[x, TRealize[TRealize[w * 2.] + x]], "Prune" -> True];
@@ -88,7 +92,7 @@ VerificationTest[
 VerificationTest[
     TInit[]; TReset[];
     Module[{ctx = TContextNew["metal"], ok},
-        If[ ctx === 0, Return[True]];
+        If[ ! metalQ[], TContextDestroy[ctx]; Return[True, Module]];
         ok = TInContext[ctx,
             Module[{hs = Table[N[Mod[k Range[64], 7]] + k, {k, 4}], ws, body, pruned, xs, want},
                 ws = TRealize[TTensorCreate[#]] & /@ hs;
@@ -111,7 +115,7 @@ VerificationTest[
 VerificationTest[
     TInit[]; TReset[];
     Module[{ctx = TContextNew["metal"], ok},
-        If[ ctx === 0, Return[True]];
+        If[ ! metalQ[], TContextDestroy[ctx]; Return[{True, True, True}, Module]];
         ok = TInContext[ctx,
             Module[{hs = Table[N[Mod[k Range[64], 7]] + k, {k, 4}], ws, cache = <||>, load, first, second, xs, r1, kept, r2},
                 ws = TRealize[TTensorCreate[#]] & /@ hs;

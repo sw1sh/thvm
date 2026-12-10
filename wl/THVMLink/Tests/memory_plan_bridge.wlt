@@ -5,6 +5,10 @@
    ADD materialize.  Higher-level joining + topo-depth derivation
    lives in MemoryPlan.wl (mp2). *)
 
+(* Metal computes here; TContextNew["metal"] falls back to the default device, so its
+   slot never says. *)
+metalQ[] := ! FailureQ[Quiet @ TToDevice[TTensorCreate[{0.}], "metal"]];
+
 VerificationTest[
     TInit[];
     TReset[];
@@ -132,7 +136,7 @@ VerificationTest[
     TInit[];
     TReset[];
     Module[{ctx = TContextNew["metal"], ok},
-        If[ctx === 0, Return[True]];
+        If[ ! metalQ[], TContextDestroy[ctx]; Return[True, Module]];
         ok = TInContext[ctx,
             a = TTensorCreate @ NumericArray[{1., 2., 3., 4.}, "Real32"];
             b = TTensorCreate @ NumericArray[{0.5, 0.5, 0.5, 0.5}, "Real32"];

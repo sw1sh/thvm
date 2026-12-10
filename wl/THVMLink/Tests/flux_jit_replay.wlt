@@ -29,6 +29,10 @@
        not a paclet file).  img0/txt0 {S*, dim}; the joint attention sub-DAG
        (concat q/k/v -> attention -> split) is SHARED by both returned roots,
        which is what makes the bundled TRealize[{img,txt}] recycle buffers. --- *)
+(* Metal computes here; TContextNew["metal"] falls back to the default device, so its
+   slot never says. *)
+metalQ[] := ! FailureQ[Quiet @ TToDevice[TTensorCreate[{0.}], "metal"]];
+
 ClearAll[fxBlock];
 fxBlock[img0_, txt0_, w_, cfg_] := Module[
     {h, dh, eps, scale, simg, stxt, dim, qi, ki, vi, qt, kt, vt,
@@ -83,11 +87,11 @@ fxJitTrial[seed_, nB_, dim_, heads_, hd_, simg_, stxt_] := Module[
 VerificationTest[
     TInit[]; TReset[];
     Module[{ctx = TContextNew["metal"], worst},
-        If[ ctx === 0, Return[True]];   (* skip on no-Metal platforms *)
+        If[ ! metalQ[], TContextDestroy[ctx]; Return[True, Module]];   (* skip on no-Metal platforms *)
         worst = TInContext[ctx,
             Max @ Flatten @ Table[fxJitTrial[s, 5, 96, 4, 24, 8, 12], {s, {3, 4, 17, 23, 42}}]];
         TContextDestroy[ctx];
-        worst < 1.*^-4 || ctx === 0
+        worst < 1.*^-4
     ],
     True,
     TestID -> "flux/jit-replay-matches-direct-chained-double-block"
@@ -98,7 +102,7 @@ VerificationTest[
 VerificationTest[
     TInit[]; TReset[];
     Module[{ctx = TContextNew["metal"], rnd, w, fwd, x0, direct, jc, rep},
-        If[ ctx === 0, Return[True]];
+        If[ ! metalQ[], TContextDestroy[ctx]; Return[True, Module]];
         rnd[d__] := TToDevice[
             TTensorCreate @ NumericArray[RandomReal[{0.5, 1.5}, {d}], "Real32"], "metal"];
         rep = TInContext[ctx,
@@ -110,7 +114,7 @@ VerificationTest[
             jc = TJit[fwd];  jc[x0];
             Max @ Abs @ Flatten[direct - N @ Normal @ jc[x0]]];
         TContextDestroy[ctx];
-        rep < 1.*^-4 || ctx === 0
+        rep < 1.*^-4
     ],
     True,
     TestID -> "flux/jit-replay-matches-direct-hazard-free-chain"
@@ -127,7 +131,7 @@ VerificationTest[
     TInit[]; TReset[];
     Module[{ctx = TContextNew["metal"], cfg, rnd, mkW, Ws, fwd, imgA, txtA, txtB,
             directB, jc, cap, rep, repVsDirectB, repVsCap},
-        If[ ctx === 0, Return[True]];
+        If[ ! metalQ[], TContextDestroy[ctx]; Return[True, Module]];
         cfg = <|"heads" -> 4, "head_dim" -> 24, "eps" -> 1.*^-6|>;
         rnd[lo_, hi_, d__] := TToDevice[
             TTensorCreate @ NumericArray[RandomReal[{lo, hi}, {d}], "Real32"], "metal"];
@@ -152,7 +156,7 @@ VerificationTest[
             rep = N @ Normal @ jc[imgA, txtB];
             {Max @ Abs @ Flatten[rep - directB], Max @ Abs @ Flatten[rep - cap]}];
         TContextDestroy[ctx];
-        repVsDirectB < 1.*^-4 && repVsCap > 1.*^-3 || ctx === 0
+        repVsDirectB < 1.*^-4 && repVsCap > 1.*^-3
     ],
     True,
     TestID -> "flux/jit-replay-rebinds-changed-text-encoding-single-shot"
@@ -175,7 +179,7 @@ VerificationTest[
     Needs["WolframInstitute`THVMLink`Examples`"];
     Module[{md = Environment["HOME"] <> "/.cache/thvm/flux2-klein-4b", apple, bird},
         If[ ! FileExistsQ @ FileNameJoin[{md, "transformer",
-                "diffusion_pytorch_model.safetensors"}], Return[True]];   (* skip: no weights *)
+                "diffusion_pytorch_model.safetensors"}], Return[True, Module]];   (* skip: no weights *)
         (* COLD captures the velocity on the apple prompt; the WARM bird replay must
            NOT collapse to the apple -- a clearly different image (different prompt).
            Fully-qualify FluxGenerate: the bare symbol parses into Global` (the .wlt's
