@@ -853,6 +853,22 @@ static int tptp_status_decided(const char *st) {
                         strcmp(st, "Satisfiable") == 0 || strcmp(st, "CounterSatisfiable") == 0);
 }
 
+// A completion lane on the clausal input after the clausal phases, traced
+// (THVM_TPTP_TRACE) as ueq-<name> like the clausal lanes: r=1 a proof, 2 a model.
+static const char *tptp_ueq_tail_lane(FolClause **clauses, const u8 *goals, int count,
+                                      double end, const TptpUeqLane *lane) {
+  double now = cli_wall_now();
+  const char *st = tptp_ueq_run_lane(0, clauses, goals, count, end, lane);
+  if (g_tptp_trace) {
+    int r = !tptp_status_decided(st)                                                  ? 0
+            : strcmp(st, "Satisfiable") == 0 || strcmp(st, "CounterSatisfiable") == 0 ? 2
+                                                                                       : 1;
+    fprintf(stderr, "tptp lane ueq-%-16s %7.3f..%7.3f r=%d\n", lane->name, now - g_tptp_t0,
+            cli_wall_now() - g_tptp_t0, r);
+  }
+  return st;
+}
+
 // THVM_TPTP_LANE=cfg:KEY=VALUE,...: a clausal lane spelled out by its FofPpCfg fields, so a
 // configuration runs in process without a build (tools/casc/vstrat.py spec writes one from a
 // Vampire strategy string).  awr=A:W, fsine=TOLERANCE/DEPTH/GENERALITY/INCLUDED (formula SInE),
@@ -1633,9 +1649,9 @@ static const char *tptp_solve(const char *text, double deadline, TptpSolveOption
       return tptp_status_from_r(r);
     }
     if (cli_wall_now() < deadline && !embedded_abort_requested()) {
-      const char *st = tptp_ueq_run_lane(0, clauses, goals, count,
-                                         fmin(deadline, cli_wall_now() + 0.04 * wall),
-                                         &TPTP_UEQ_TGT_FOLD);
+      const char *st = tptp_ueq_tail_lane(clauses, goals, count,
+                                          fmin(deadline, cli_wall_now() + 0.04 * wall),
+                                          &TPTP_UEQ_TGT_FOLD);
       if (tptp_status_decided(st)) {
         return st;
       }
@@ -2045,15 +2061,15 @@ static const char *tptp_solve(const char *text, double deadline, TptpSolveOption
       double ueq_rem = deadline - cli_wall_now();
       double ueq_budget = (is_fof && wall >= 12.0 && g_tptp_raw_pre != NULL && options.naming_threshold < 0)
                             ? 0.35 * ueq_rem : ueq_rem;
-      const char *st = tptp_ueq_run_lane(0, clauses, goals, count,
-                                         fmin(deadline, cli_wall_now() + 0.5 * ueq_budget),
-                                         &TPTP_UEQ_TGT_FOLD);
+      const char *st = tptp_ueq_tail_lane(clauses, goals, count,
+                                          fmin(deadline, cli_wall_now() + 0.5 * ueq_budget),
+                                          &TPTP_UEQ_TGT_FOLD);
       if (tptp_status_decided(st)) {
         return st;
       }
-      st = tptp_ueq_run_lane(0, clauses, goals, count,
-                             fmin(deadline, cli_wall_now() + 0.5 * ueq_budget),
-                             &TPTP_UEQ_WM);
+      st = tptp_ueq_tail_lane(clauses, goals, count,
+                              fmin(deadline, cli_wall_now() + 0.5 * ueq_budget),
+                              &TPTP_UEQ_WM);
       if (tptp_status_decided(st)) {
         return st;
       }

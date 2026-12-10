@@ -13,7 +13,8 @@
 # size up to 9 and past its constants, on input that is not monotone and
 # with no multi-sorted vector left (fmb_deep).  LAT194-1's lattice
 # identities refute sizes 1 to 11 in the first slot: the first slot is its
-# only fmb lane, and the unit-equality lanes that follow prove it.
+# only fmb lane, and the unit-equality lanes that follow prove it (their
+# trace lines name them ueq-NAME).
 #
 # On a pure unit-equality problem the completion steps leave the finder's
 # resume its slot: LAT101-1 is satisfiable, no completion lane gives up on
@@ -54,11 +55,12 @@ fi
 out=$(THVM_TPTP_TRACE=1 "$BIN" --wall="$WALL" "$DATA/LAT194-1.p" 2>&1)
 status=$(printf '%s\n' "$out" | sed -n 's/^% SZS status \([A-Za-z]*\).*/\1/p' | head -1)
 nfmb=$(printf '%s\n' "$out" | grep -c '^tptp lane fmb')
-if [ "$status" != "Unsatisfiable" ] || [ "$nfmb" -ne 1 ]; then
-  echo "  FAIL: LAT194-1 gives ${status:-no status} with $nfmb fmb lanes, not Unsatisfiable with the first slot alone"
+winner=$(printf '%s\n' "$out" | sed -n 's/^tptp lane \([^ ]*\) .* r=[1-9].*/\1/p' | head -1)
+if [ "$status" != "Unsatisfiable" ] || [ "$nfmb" -ne 1 ] || [ "${winner#ueq-}" = "$winner" ]; then
+  echo "  FAIL: LAT194-1 gives ${status:-no status} with $nfmb fmb lanes (lane ${winner:-none}), not Unsatisfiable by a ueq- lane with the first slot alone"
   fail=1
 else
-  echo "  ok: LAT194-1 is refuted with no late fmb slot"
+  echo "  ok: LAT194-1 is refuted by lane $winner with no late fmb slot"
 fi
 
 out=$("$BIN" --wall=15 "$DATA/LAT101-1.p" 2>&1)
