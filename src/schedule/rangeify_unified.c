@@ -1909,10 +1909,77 @@ static void ru_free_axis_add_free(RuFreeAxisSet *s, u32 aid, u8 atype) {
   }
 }
 
+// The nodes one ru_collect_free_axes_rec call has entered, keyed by heap loc
+// and the REDUCE scope (its bound axes) they were entered under, with the
+// least depth: a node met again in the same scope no deeper adds nothing, and
+// walking every path of a DAG is exponential (a chain of pending writes, each
+// read twice).  Open addressing, a generation per outermost call, kept at most
+// half full.
+typedef struct { u64 loc; u32 scope; u32 depth; u32 gen; } RuFreeAxisSeen;
+static RuFreeAxisSeen *RU_FA_SEEN       = NULL;
+static u32             RU_FA_SEEN_CAP   = 0;
+static u32             RU_FA_SEEN_LEN   = 0;
+static u32             RU_FA_SEEN_GEN   = 0;
+static u32             RU_FA_SCOPE      = 0;   // the REDUCE scope being walked
+static u32             RU_FA_SCOPE_NEXT = 0;   // scopes handed out this call
+
+static RuFreeAxisSeen *ru_fa_seen_slot(u64 loc, u32 scope) {
+  u32 mask = RU_FA_SEEN_CAP - 1;
+  u64 h    = (loc * 0x9e3779b97f4a7c15ULL) ^ ((u64)scope * 0xc2b2ae3d27d4eb4fULL);
+  for (u32 i = (u32)(h >> 32) & mask;; i = (i + 1) & mask) {
+    RuFreeAxisSeen *e = &RU_FA_SEEN[i];
+    if (e->gen != RU_FA_SEEN_GEN || (e->loc == loc && e->scope == scope)) {
+      return e;
+    }
+  }
+}
+
+// 1 when loc was entered in the current scope at a depth no greater; records
+// this entry otherwise.
+static int ru_fa_seen(u64 loc, u32 depth) {
+  if (2 * (RU_FA_SEEN_LEN + 1) > RU_FA_SEEN_CAP) {
+    RuFreeAxisSeen *old  = RU_FA_SEEN;
+    u32             ocap = RU_FA_SEEN_CAP;
+    RU_FA_SEEN_CAP = ocap != 0 ? 2 * ocap : 1024;
+    RU_FA_SEEN     = (RuFreeAxisSeen *)calloc(RU_FA_SEEN_CAP, sizeof(RuFreeAxisSeen));
+    if (RU_FA_SEEN == NULL) {
+      thvm_fatal("ru_collect_free_axes_rec: out of memory");
+    }
+    for (u32 i = 0; i < ocap; i++) {
+      if (old[i].gen == RU_FA_SEEN_GEN) {
+        *ru_fa_seen_slot(old[i].loc, old[i].scope) = old[i];
+      }
+    }
+    free(old);
+  }
+  RuFreeAxisSeen *e = ru_fa_seen_slot(loc, RU_FA_SCOPE);
+  if (e->gen == RU_FA_SEEN_GEN) {
+    if (e->depth <= depth) {
+      return 1;
+    }
+    e->depth = depth;
+    return 0;
+  }
+  *e = (RuFreeAxisSeen){ .loc = loc, .scope = RU_FA_SCOPE, .depth = depth, .gen = RU_FA_SEEN_GEN };
+  RU_FA_SEEN_LEN++;
+  return 0;
+}
+
 // Add the free RANGE leaves of `t` to `s`, not entering BUFFER, BUFFERIZE or
 // KERNEL (their ranges are scoped separately).
 static void ru_collect_free_axes_rec(Term t, RuFreeAxisSet *s, u32 depth) {
   if (depth > 128) return;
+  if (depth == 0) {
+    RU_FA_SEEN_LEN   = 0;
+    RU_FA_SCOPE      = 0;
+    RU_FA_SCOPE_NEXT = 0;
+    if (++RU_FA_SEEN_GEN == 0) {
+      RU_FA_SEEN_GEN = 1;
+      if (RU_FA_SEEN != NULL) {
+        memset(RU_FA_SEEN, 0, (size_t)RU_FA_SEEN_CAP * sizeof(RuFreeAxisSeen));
+      }
+    }
+  }
   Term r = term_resolve(t);
   if (term_tag(r) != TAG_UOP) return;
   u8 op = term_ext(r);
@@ -1924,6 +1991,7 @@ static void ru_collect_free_axes_rec(Term t, RuFreeAxisSet *s, u32 depth) {
   }
   if (op == UOP_BUFFER || op == UOP_BUFFERIZE || op == UOP_KERNEL) return;
   u64 loc = term_val(r);
+  if (ru_fa_seen(loc, depth)) return;
   if (op == UOP_REDUCE) {
     // A REDUCE binds all its axes in its body, as tinygrad's ended_ranges is
     // its whole src[1:] (uop/ops.py:58, 470-480).
@@ -1937,7 +2005,10 @@ static void ru_collect_free_axes_rec(Term t, RuFreeAxisSet *s, u32 depth) {
         pushed_count++;
       }
     }
+    u32 scope   = RU_FA_SCOPE;
+    RU_FA_SCOPE = ++RU_FA_SCOPE_NEXT;
     ru_collect_free_axes_rec(uop_reduce_src(r), s, depth + 1);
+    RU_FA_SCOPE  = scope;
     s->n_bound -= pushed_count;
     return;
   }
