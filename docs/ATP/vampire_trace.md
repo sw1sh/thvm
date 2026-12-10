@@ -126,7 +126,9 @@ trace parity, and the portfolio's defaults leave it off.
 `--fol-vq=2` (`THVM_FOL_VQ=2`) replaces the engine's age/weight queue with
 Vampire's `AWPassiveClauseContainer`
 (`Saturation/AWPassiveClauseContainers.cpp`); `--fol-vq=1` adds Vampire's
-literal ordering (below). The container:
+literal ordering (below). A clausal lane whose configuration sets `.vorder`
+runs mode 2 with `THVM_FOL_VGEN=1` unless the variables are set
+(`fof_lane_vampire_order`); a lane's `.vq` asks for mode 1. The container:
 
 - The age/weight choice is Vampire's balance: a weight pick subtracts the
   age ratio, an age pick adds the weight ratio, and the first pick is by

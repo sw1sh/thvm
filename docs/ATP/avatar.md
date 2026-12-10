@@ -87,8 +87,17 @@ model, and every live active clause has been processed. A clause parked
 by another clause's conditional simplification (subsumed, rewritten or cut
 by a clause whose assumptions it lacks; `cnf_park_by` records that clause)
 is exempt from the last two when that clause is in the final saturated
-set (live, activated, not parked, its assumptions true) or is itself
-exempt so (`cnf_parked_redundant`): it is redundant in the final branch.
+set (live, activated, not parked, its assumptions true), is itself exempt
+so, or was retired as redundant by clauses that are (`cnf_parked_redundant`,
+`cnf_final_covered`): it is redundant in the final branch. A retirement
+records the clauses it is redundant by (`cnf_retired_by`: the subsumer, or
+the simplifier and the simplified clause, under a subset of its
+assumptions) at backward subsumption, demodulation and subsumption
+resolution and at the given clause's forward demodulation and
+subsumption resolution; a clause retired elsewhere is not followed. Under
+`THVM_FOL_VGEN` the clause that parks the hypothesis of
+`tests/atp/data/saturation/avatar_parked.p` is rewritten away later, and
+the claim holds through the rewriting unit and the rewritten clause.
 The activation matters: a derived unit that matches an existing component
 is handed to that component by the AVATAR link and never activated, and
 when the unit subsumed the component in the same step, neither does

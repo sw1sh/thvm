@@ -10,7 +10,8 @@
 // conjunction of goals saturates on an unsatisfiable problem) and the
 // rebound_*.p theorems (a clausifier that merges two binders of one name
 // saturates) and fof_off_mixed.p under --fof=0 (the unit-equality reader
-// skips its fof record).
+// skips its fof record).  Also a lane's Vampire container and generation
+// order option (fof_lane_vampire_order).
 //
 // It links the whole FindProof translation unit; FINDPROOF_LIB renames
 // its main.
@@ -114,6 +115,11 @@ static const RunCase k_runs[] = {
   // final saturated set are redundant: the AVATAR saturation certifies.
   {"avatar_parked.p",  "--fof-sup=1 --fof-sup-only=sup-av --fol-select=4 --fol-sp=3 --fol-discount=1 --fol-avatar=1",
                                         "Satisfiable",        NULL},
+  // Under Vampire's generation order the clause that parks the hypothesis
+  // is rewritten away later; the rewriting unit and the rewritten clause
+  // are in the final set, so the hypothesis is still redundant.
+  {"avatar_parked.p",  "--fof-sup=1 --fof-sup-only=sup-av --fol-select=4 --fol-sp=3 --fol-discount=1 --fol-avatar=1 --fol-vgen=1",
+                                        "Satisfiable",        NULL},
   // Incomplete clausal restrictions must refuse saturation claims.
   {"nonhorn_sat.p",    "--fol-br=0",    NULL,                 "Satisfiable"},
   {"nonhorn_sat.p",    "--fol-rev-pol=1", NULL,               "Satisfiable"},
@@ -139,7 +145,64 @@ static void data_path(const char *file, char *path, size_t cap) {
            (slash != NULL) ? src : ".", file);
 }
 
+// A lane's .vorder runs Vampire's passive container without its literal
+// ordering (THVM_FOL_VQ mode 2, under which a saturation still answers) and
+// Vampire's generation order unless THVM_FOL_VQ / THVM_FOL_VGEN are set; a
+// lane without it runs neither; .vq asks for the literal ordering
+// (fof_lane_vampire_order). In a forked child, which exits with the number
+// of failed cases.
+static void check_lane_vampire_order(void) {
+  static const struct {
+    const char *vq, *vgen;
+    u8          lane_vq, vorder, on, lit, gen;
+  } k[] = {
+    {NULL, NULL, 0u, 0u, 0u, 0u, 0u},
+    {NULL, NULL, 0u, 1u, 1u, 0u, 1u},
+    {NULL, NULL, 1u, 0u, 1u, 1u, 0u},
+    {NULL, NULL, 1u, 1u, 1u, 1u, 1u},
+    {"0",  "0",  0u, 1u, 0u, 0u, 0u},
+    {"1",  NULL, 0u, 1u, 1u, 1u, 1u},
+  };
+  fflush(stdout);
+  pid_t pid = fork();
+  if (pid == 0) {
+    thvm_init();
+    int bad = 0;
+    for (size_t i = 0; i < sizeof k / sizeof k[0]; i++) {
+      if (k[i].vq != NULL) {
+        setenv("THVM_FOL_VQ", k[i].vq, 1);
+      } else {
+        unsetenv("THVM_FOL_VQ");
+      }
+      if (k[i].vgen != NULL) {
+        setenv("THVM_FOL_VGEN", k[i].vgen, 1);
+      } else {
+        unsetenv("THVM_FOL_VGEN");
+      }
+      FofPpCfg cfg;
+      memset(&cfg, 0, sizeof cfg);
+      cfg.vq = k[i].lane_vq;
+      cfg.vorder = k[i].vorder;
+      CnfState *s = cnf_init(64u);
+      fof_lane_vampire_order(s, &cfg);
+      if (s->vq_on != k[i].on || s->vq_lit != k[i].lit || (s->vgen != NULL) != k[i].gen) {
+        printf("  FAIL lane-vampire-order case %zu: vq_on %u vq_lit %u vgen %d\n", i,
+               s->vq_on, s->vq_lit, s->vgen != NULL);
+        bad++;
+      }
+      cnf_free(s);
+    }
+    fflush(stdout);
+    _exit(bad);
+  }
+  int wst = 0;
+  waitpid(pid, &wst, 0);
+  check(WIFEXITED(wst) && WEXITSTATUS(wst) == 0, "lane-vampire-order",
+        "a lane's container, literal ordering or generation order");
+}
+
 int main(void) {
+  check_lane_vampire_order();
   for (size_t i = 0; i < sizeof k_runs / sizeof k_runs[0]; i++) {
     const RunCase *c = &k_runs[i];
     char path[1024];
