@@ -5246,6 +5246,36 @@ static int ten_is_plain(TenDesc const *d) {
   return d->view.contiguous && d->view.offset == 0 && d->nviews == 0;
 }
 
+// 1 iff address a is b once each IWHERE(c, x, INVALID) in it reads as x: a pad
+// gates its read's address, which is b where the gate holds and reads nothing
+// elsewhere.
+static int addr_same_ungated(Term a, Term b, u32 depth) {
+  if (a == b) {
+    return 1;
+  }
+  if (depth > 64 || term_tag(a) != TAG_UOP || term_tag(b) != TAG_UOP) {
+    return 0;
+  }
+  u64 al = term_val(a), bl = term_val(b);
+  u32 op = term_ext(a);
+  if (op == UOP_IWHERE) {
+    Term e = heap_read(al + 2);
+    if (term_tag(e) == TAG_UOP && term_ext(e) == UOP_INVALID) {
+      return addr_same_ungated(heap_read(al + 1), b, depth + 1);
+    }
+  }
+  if (op != term_ext(b)) {
+    return 0;
+  }
+  u8 ar = uop_arity((u8)op);
+  for (u8 i = 0; i < ar; i++) {
+    if (!addr_same_ungated(heap_read(al + i), heap_read(bl + i), depth + 1)) {
+      return 0;
+    }
+  }
+  return ar > 0;
+}
+
 // 1 when kernel `ke`, storing into dd's buffer, reads that buffer only where it
 // stores: through a plain view of it at the store's own address and outside any
 // REDUCE, so each element is read once, before its own write.  tinygrad keeps
@@ -5297,7 +5327,7 @@ static int store_target_reads_in_place(KernelEntry const *ke, TenDesc const *dd)
       case UOP_INDEX_E: {
         u32 inst = uop_buffer_inst_get(heap_read(loc + 0));
         if (inst >= 1 && inst - 1 < n && hit[inst - 1]) {
-          ok = heap_read(loc + 1) == addr;
+          ok = addr_same_ungated(heap_read(loc + 1), addr, 0);
           uop_walk_push(&w, heap_read(loc + 1));
           continue;
         }

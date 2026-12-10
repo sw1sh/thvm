@@ -137,6 +137,56 @@ int main(void) {
     CHECK(eq4(r, 8, 12, 16, 20));
   }
 
+  TEST_BEGIN("assign-store-target/a-padded-read-at-the-store-stays-in-place");
+  {
+    // x + pad(x[:, 0:2]) (tinygrad's test_permuted_assignment_masked_view_possible):
+    // the pad gates x's address, which is the store's wherever it reads.
+    u32   dims[2] = {4, 4};
+    float v[16];
+    for (int i = 0; i < 16; i++) {
+      v[i] = (float)i;
+    }
+    Term x     = ten(2, dims, v);
+    u32  xt    = (u32)term_val(x);
+    u32  sh[4] = {0, 4, 0, 2}, pd[4] = {0, 0, 0, 2};
+    u64  k0    = GC_COUNTS[0];
+    (void)thvm_realize(mk_assign(x, uop_binary(UOP_ADD, x, uop_pad(uop_shrink(x, 2, sh), 2, pd))));
+    CHECK(thvm_realize_error()[0] == '\0');
+    float out[16];
+    CPU_BACKEND.buf_read(TENS[xt].buf_id, out, sizeof out);
+    int ok = 1;
+    for (int i = 0; i < 16; i++) {
+      ok &= out[i] == ((i % 4) < 2 ? 2.0f * (float)i : (float)i);
+    }
+    CHECK(ok);
+    CHECK(last_kernel_stores(xt));
+    CHECK(GC_COUNTS[0] - k0 == 1);
+  }
+
+  TEST_BEGIN("assign-store-target/a-shifted-padded-read-keeps-the-copy");
+  {
+    // x + pad(x[:, 0:3], one column before): element j reads x[j - 1], which the
+    // store overwrites first.
+    u32   dims[2] = {4, 4};
+    float v[16];
+    for (int i = 0; i < 16; i++) {
+      v[i] = (float)i;
+    }
+    Term x     = ten(2, dims, v);
+    u32  xt    = (u32)term_val(x);
+    u32  sh[4] = {0, 4, 0, 3}, pd[4] = {0, 0, 1, 0};
+    (void)thvm_realize(mk_assign(x, uop_binary(UOP_ADD, x, uop_pad(uop_shrink(x, 2, sh), 2, pd))));
+    CHECK(thvm_realize_error()[0] == '\0');
+    float out[16];
+    CPU_BACKEND.buf_read(TENS[xt].buf_id, out, sizeof out);
+    int ok = 1;
+    for (int i = 0; i < 16; i++) {
+      ok &= out[i] == ((i % 4) >= 1 ? 2.0f * (float)i - 1.0f : (float)i);
+    }
+    CHECK(ok);
+    CHECK(!last_kernel_stores(xt));
+  }
+
   TEST_BEGIN("assign-store-target/a-repeated-write-is-one");
   {
     // x.assign(v); x.assign(v): one kernel, storing into x.

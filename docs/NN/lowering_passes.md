@@ -112,7 +112,9 @@ kernel must be the root ASSIGN's own src kernel, whose output no other
 root or later read takes, of dst's dtype, shape and device, with one
 STORE that writes every element (`uop_dag_store_full_bytes`), into a
 plain dst (contiguous, offset 0).  It may read dst only where it
-stores and outside any REDUCE (`store_target_reads_in_place`): a src
+stores and outside any REDUCE (`store_target_reads_in_place`), a pad's
+gated read included, whose address is the store's wherever the gate
+holds (`addr_same_ungated`): a src
 that reads dst permuted, flipped, shrunk or reduced keeps its own
 output and the copy, as tinygrad gives such a value a buffer of its
 own (`fix_store_hazard`, `schedule/prepare.py:89-101`).  Two writes of
