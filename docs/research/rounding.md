@@ -1,4 +1,4 @@
-# Rounding: the small float formats, proved and swept
+# Rounding: small float formats and f32 sums, proved and swept
 
 Stage 3 of [formal_kernels.md](formal_kernels.md). Kernels store BF16, FP16
 and FP8 (E4M3, E5M2), and NVFP4 stores E2M1 elements with E4M3 block
@@ -19,6 +19,10 @@ evidence that thvm's conversions are that rounding. Both are here:
 Together: for every finite f32 `x` in a format's normal range, thvm's
 conversion `y` of `x` satisfies `|y - x| <= 2^-(m+1) |x|`, with no input
 left out.
+
+Kernels also accumulate. [Accumulation](#accumulation) proves the error of
+a sum or a dot product of any length, added in any order, from the same
+standard model, and checks thvm's SUM and matmul kernels against it.
 
 ## The formats
 
@@ -116,6 +120,85 @@ sweep checks all 1,016 products: dequantization to BF16 or FP16 adds no
 error. thvm has no E2M1 conversion yet; these are the facts one would rest
 on.
 
+## Accumulation
+
+A SUM kernel adds f32 terms and a matmul adds f32 products, each operation
+rounded to the nearest f32. With m = 23, `floatStandardModelAbove` is f32's
+standard model, with the unit roundoff u = 2^-24:
+
+```
+|fl(a + b) - (a + b)| <= u |a + b|        |fl(a b) - a b| <= u |a b|
+```
+
+for results in the normal range. An exact sum below the normal range is a
+multiple of the least subnormal and so is itself an f32: an addition is
+exact there. Overflow, and products that underflow, are outside the model.
+
+`tests/atp/float_rounding/Accumulation.wl` proves the bound for any number
+of terms from this model alone, as TypeTheory theorems over the natural
+numbers. Write w = 1/u, s for the exact sum, c for the computed one and A
+for the sum of the terms' magnitudes. A value is at depth d when
+
+```
+w^d |c - s| <= ((w + 1)^d - w^d) A,   that is   |c - s| <= ((1 + u)^d - 1) A
+```
+
+An exact value is at depth 0, and a rounded one at depth 1 by the standard
+model itself.
+
+| Theorem | Statement |
+| --- | --- |
+| `accMergeUpper`, `accMergeLower` | two values at depth d, added and rounded, give a value at depth d + 1, with the sum of their magnitudes |
+| `accDeepen` | a value at depth d is at every greater depth |
+| `accGammaPower` | `w (w + 1)^n <= w^(n+1) + n (w + 1)^n`, that is `(1 + u)^n - 1 <= n u / (1 - n u)` |
+| `accGamma` | at depth n, `(w - n) |c - s| <= n A`: Higham's gamma(n) = n u / (1 - n u) |
+| `accRunningSum` | a running sum `c[j+1] = fl(c[j] + y[j])` whose start and terms are at depth e is at depth e + n after n additions |
+
+The merge and the deepening are the two steps of an induction on a
+summation tree, so every order of the additions has the bound of its
+deepest leaf. A sum of n terms is within gamma(n - 1) A, and a dot product
+of n terms within gamma(n) A, since each product adds one rounding.
+`accRunningSum` carries out the induction for the running sum, with e = 0
+from a SUM's first term and e = 1 from a dot product's first product. The
+library has no type of trees, so the induction over any other tree is
+written out by hand and is not a theorem. TypeTheory's arithmetic tactics
+decide inequalities of natural numbers, so a signed value is a difference
+of two naturals, as TypeTheory builds the integers, and `|x| <= M` is the
+pair `xa <= xb + M`, `xb <= xa + M`. The theorems are generic in w, so
+`w = 2^(m+1)` gives the bound for a BF16 or FP16 accumulator too.
+
+`bin/probe_sum_error` checks thvm's SUM and matmul kernels against these
+bounds on the CPU. Its inputs are f32 with full 24-bit significands, chosen
+so that every exact sum is a whole multiple of one power of two (2^-53 for
+sums, 2^-70 for dot products) and fits 128 bits. The check
+`(2^24 - k) |c - s| <= k A` is then integer arithmetic, with no rounding of
+its own. It uses four patterns:
+
+- mixed: random signs;
+- positive: all terms positive;
+- cancel: each term next to its negation, shifted by one to eight units in
+  the last place;
+- absorb: one large term among small ones 26 binades below it, so that the
+  small ones are rounded away.
+
+| Kernel | Shapes | Terms | Worst error, as a fraction of the bound |
+| --- | --- | --- | --- |
+| SUM of one row | 1 x n | 2 to 16 | 0.705 (absorb, 7 terms) |
+| SUM of one row | 1 x n | 100, 1000, 4096 | 0.514, 0.384, 0.638 (absorb) |
+| SUM split in two | 1 x n | 65,536 and 1,048,576 | 0.0017, 0.0025 (absorb) |
+| SUM over either axis | 64 x 1000, 1000 x 64, 3 x 70000 | 1000 to 70,000 | 0.486 (absorb, 64 x 1000) |
+| matmul | 1 x 2 x 1 to 33 x 257 x 31 | 2 to 1024 | 0.380 (positive, 2 terms) |
+
+No output of the 72 cases exceeds its bound, and the results are the same
+with kernel opts off (`NOOPT=1`), in the UOp walker instead of the JIT
+(`THVM_CPU_JIT_WARMUP=1000000000`) and without BLAS
+(`THVM_CPU_BLAS_DISABLE=1`). Up to 4096 terms the absorbing sums come
+within a factor of three of the bound: their error grows with n, as the
+bound does. thvm splits
+a reduction of 32,768 terms or more in two, as tinygrad's `split_reduceop`
+does, and then most small terms are added to each other before the large
+one, so the error falls to a few thousandths of the bound.
+
 ## What is trusted
 
 The TypeTheory kernel, which checks every proof; the probe's oracle (a
@@ -126,28 +209,38 @@ that the probe calls the functions thvm uses (`src/dtype/fp8.c`,
 the sweep (x86-64 Linux with GCC); `tests/test_fp16_convert.c` also holds it
 to the F16C instructions where they exist.
 
+The accumulation theorems take the standard model of each addition and
+product as a hypothesis, which holds when the machine rounds f32 arithmetic
+to nearest, IEEE 754's default. A fused multiply-add rounds once where the
+theorems allow two, so it stays within the bound. The probe checks the
+kernels' results on the machine that ran it (x86-64 Linux with clang), not
+their instructions.
+
 ## Limits
 
-- Conversions only. The error of arithmetic, a sum or a dot product
-  accumulated in f32, is the next layer: the theorems are generic in m, so
-  `floatStandardModelAbove` with m = 23 is f32's standard model (TypeTheory's
-  `MachineRealsSpacing.wl` proves binary64's), from which a dot product's
-  bound, n u / (1 - n u) of the sum of absolute products with u = 2^-24,
-  follows by induction on n.
+- Sums and dot products only. Other arithmetic in a kernel (exp, division,
+  a softmax) has no proved error yet, and a theorem about a whole kernel
+  would compose these bounds through its UOp term.
+- The accumulation bound is for the running sum as a theorem and for other
+  summation trees by the induction written out above. The probe sees the
+  error of thvm's actual order but proves nothing about which order a
+  kernel uses.
 - The library states the values and the rounding; the overflow and NaN rules
   are checked by the sweep against their documentation, not proved.
-- The sweep checks the conversions on the CPU. Metal and CUDA kernels
-  convert with the device's instructions or with thvm's rendered helpers;
-  those are not swept.
+- The sweeps run on the CPU. Metal and CUDA kernels convert with the
+  device's instructions or with thvm's rendered helpers, and reduce in their
+  own orders; neither is swept, though the accumulation theorems hold for
+  every order.
 
 ## Reproducing
 
 ```bash
-make bin/probe_float_rounding
+make bin/probe_float_rounding bin/probe_sum_error
 bin/probe_float_rounding                    # every f32, every thread
+bin/probe_sum_error                         # SUM and matmul kernels, about a second
 cd tests/atp/float_rounding
 TYPETHEORY=/path/to/TypeTheory wolframscript -f run.wls
 ```
 
 Run the TypeTheory check memory-capped; it takes about a minute and checks
-every theorem.
+every theorem of `SmallFloats.wl` and `Accumulation.wl`.

@@ -187,7 +187,12 @@ TypeTheory paclet's page format, proving the theorems from scratch.
    codec (decode after encode is the identity) is a theorem of the same kind.
    Done for conversions ([rounding.md](rounding.md)): the standard model is
    proved once for every mantissa width, and thvm's conversions are swept on
-   every f32 input; the error of f32 accumulation is next.
+   every f32 input. Done for accumulation too: a sum or dot product of n
+   terms, computed in any order, is within gamma(n) A of the exact one, with
+   gamma(n) = n u / (1 - n u) and A the sum of the terms' magnitudes, and
+   thvm's CPU SUM and matmul kernels are checked against that bound; the
+   other arithmetic of a kernel (exp, division) and the GPU reduction orders
+   are next.
 4. **Cost semantics.** Cost as a writer effect beside the value, calf style,
    with noninterference, defined by structural recursion on the same UOp
    term. Theorems: closed-form cost of a kernel in its shape variables; cost

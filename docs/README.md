@@ -96,7 +96,9 @@ tutorials are the paclet's pages under `wl/THVMLink/docs/Tutorials/`.
   expressions.
 - [research/rounding.md](research/rounding.md): BF16, FP16, FP8 and E2M1
   as TypeTheory theorems for every mantissa width (spacing, the standard
-  model), and a sweep of every f32 input through thvm's conversions.
+  model), and a sweep of every f32 input through thvm's conversions; the
+  error of an f32 sum or dot product of any length and order, proved and
+  checked against thvm's SUM and matmul kernels.
 - [research/cost_semantics.md](research/cost_semantics.md): a cost writer
   beside the value of index expressions in TypeTheory, the cost of every
   index rule, locality as the base of compulsory traffic, and thvm's
