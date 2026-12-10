@@ -119,6 +119,14 @@ inapplicable:
   from a THF one, runs the in-process unit-equality portfolio
   (`wl/THVMLink/CSource/thvmlink_tptp.c`), which proves KLE100+1 from the
   Kleene algebra axioms once `leq`'s definition is gone, and REL024+2.
+- **Equality resolution with deletion** (`fof_erd_inputs`,
+  `tools/atp_cli/fof_split.c`): every input clause `X != t | C` with `X`
+  not in `t` becomes `C{X->t}`, repeated until no such literal is left
+  (Vampire's default `erd`, `Shell/EqResWithDeletion.cpp`), so every lane
+  sees the reduced clause set, not only the lanes with destructive equality
+  resolution of their own. The two clauses are equivalent. A proof prints
+  the clausified record and then an `equality_resolution_with_deletion`
+  step from it.
 - **Wide-functor currying** (`tp_curry_wide`, `--curry`): an n-ary
   functor with arity > 8 (e.g. TOP052's `tuple/16`) is decomposed into nested
   binary `ap2` applications so the arity-8 flatterm reader can load it. Sound
@@ -660,7 +668,9 @@ rewrite. Provenance is explicit end-to-end:
 - **Horn releases**: released units carry `inference(hyper_resolution, ...)`
   records citing their premise cone.
 - **FOF**: the conversion chain is emitted per record --
-  `nnf_transformation -> skolemisation -> cnf_transformation` -- followed by
+  `nnf_transformation -> skolemisation -> cnf_transformation`, then
+  `equality_resolution_with_deletion` where that changed the clause --
+  followed by
   `resolution` / `superposition` / `equality_resolution` steps from the
   clausal pre-pass, closing at `$false` (verified on SEU140+2, 1.4 s,
   2026-07-16).

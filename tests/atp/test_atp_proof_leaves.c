@@ -16,8 +16,8 @@
 // from the records the text-level SInE selects.  And a definition of a
 // predicate nothing else uses goes when the rest is unit equations (the
 // proof cites only the equations), and stays when the goal uses it.  And
-// SInE over included formulas only keeps a no-include problem whole.  Each
-// run is a FindProof
+// SInE over included formulas only keeps a no-include problem whole.  And
+// an input clause X != c | p(X) enters as p(c).  Each run is a FindProof
 // run in a forked child, on tests/atp/data/fof/ and tests/atp/data/ueq/.
 //
 // It links the whole FindProof translation unit; FINDPROOF_LIB renames
@@ -371,20 +371,9 @@ static void test_sine_included_no_include(void) {
         "SInE included, no include", what);
 }
 
-// A clause's $false literal is false: the clausal lane alone (sup-vamp's
-// vamp-n10 attempt) proves truth_iff_false.p, whose axiom clausifies to
-// ~ok(triple(U,V,bad)) | $false, and CheckProof verifies the proof.
-static void test_truth_constant_literal(void) {
-  const char *name = "truth_iff_false.p --fof-sup-only=vamp-n10";
-  char path[1024];
-  data_path("fof/truth_iff_false.p", path, sizeof path);
-  static const char *const flags[] = {"--fof-sup=1", "--fof-sup-only=vamp-n10"};
-  run_proof(path, 10, flags, 2, NULL);
+// CheckProof on the proof in g_out says VerifiedGood.
+static void check_proof_verified(const char *name) {
   char what[66000];
-  snprintf(what, sizeof what, "want a Theorem with a proof:\n%s", g_out);
-  check(strstr(g_out, "SZS status Theorem") != NULL &&
-            strstr(g_out, "SZS output end Proof") != NULL,
-        name, what);
   const char *a = strstr(g_out, "% SZS output start");
   const char *b = strstr(g_out, "% SZS output end");
   if (a == NULL || b == NULL) {
@@ -428,6 +417,52 @@ static void test_truth_constant_literal(void) {
   unlink(tmp);
   snprintf(what, sizeof what, "want VerifiedGood from CheckProof, got:\n%.300s", g_out);
   check(strstr(g_out, "SZS status VerifiedGood") != NULL, name, what);
+}
+
+// Equality resolution with deletion on the input (fof_erd_inputs, Vampire's
+// erd): ![X]: (X = c => p(X)) clausifies to X != c | p(X), which enters as
+// p(c), also in a lane without destructive equality resolution of its own
+// (vamp-lrg).  The proof derives p(c) from the cnf record in a step of its
+// own, and CheckProof verifies it.
+static void test_erd_input(void) {
+  const char *name = "erd on input clauses";
+  char tmp[] = "/tmp/test_atp_erd_XXXXXX";
+  int fd = mkstemp(tmp);
+  if (fd < 0) {
+    check(0, name, "mkstemp failed");
+    return;
+  }
+  FILE *f = fdopen(fd, "w");
+  fprintf(f, "fof(ax, axiom, ![X]: (X = c => p(X))).\n"
+             "fof(goal, conjecture, p(c)).\n");
+  fclose(f);
+  static const char *const flags[] = {"--fof-sup=1", "--fof-sup-only=vamp-lrg"};
+  run_proof(tmp, 10, flags, 2, NULL);
+  char what[66000];
+  snprintf(what, sizeof what, "want a Theorem whose proof derives p(c) by erd:\n%s", g_out);
+  check(strstr(g_out, "SZS status Theorem") != NULL &&
+            strstr(g_out, ", plain, X0 != c | p(X0), inference(cnf_transformation") != NULL &&
+            strstr(g_out, ", plain, p(c), inference(equality_resolution_with_deletion") != NULL,
+        name, what);
+  check_proof_verified(name);
+  unlink(tmp);
+}
+
+// A clause's $false literal is false: the clausal lane alone (sup-vamp's
+// vamp-n10 attempt) proves truth_iff_false.p, whose axiom clausifies to
+// ~ok(triple(U,V,bad)) | $false, and CheckProof verifies the proof.
+static void test_truth_constant_literal(void) {
+  const char *name = "truth_iff_false.p --fof-sup-only=vamp-n10";
+  char path[1024];
+  data_path("fof/truth_iff_false.p", path, sizeof path);
+  static const char *const flags[] = {"--fof-sup=1", "--fof-sup-only=vamp-n10"};
+  run_proof(path, 10, flags, 2, NULL);
+  char what[66000];
+  snprintf(what, sizeof what, "want a Theorem with a proof:\n%s", g_out);
+  check(strstr(g_out, "SZS status Theorem") != NULL &&
+            strstr(g_out, "SZS output end Proof") != NULL,
+        name, what);
+  check_proof_verified(name);
 }
 
 static void test_quantified_nnf(void) {
@@ -648,6 +683,7 @@ int main(void) {
   test_sine_text_problem();
   test_unused_definition();
   test_sine_included_no_include();
+  test_erd_input();
   test_quantified_nnf();
   test_structural_skolemization();
   test_structural_cnf();

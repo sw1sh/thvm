@@ -217,13 +217,22 @@ static void prov_rec_stage(int rec, int is_conj, Term orig_f, Term nnf, Term sk,
 // Pass-B serialization: fresh symbol names are final, stage terms
 // still live.  Fills the per-record formula texts and the per-clause
 // CNF texts (g_prov_cnf parallels the load-time cls[] array).
-static void prov_serialize_all(FolClause **cls, const int *cls_rec, int ncl) {
+// erd_pre[c], when not NULL, is clause c before equality resolution with
+// deletion (fof_erd_inputs).
+static void prov_serialize_all(FolClause **cls, const int *cls_rec, int ncl,
+                               FolClause *const *erd_pre) {
   g_prov_cnf = (ProvCnf *)calloc((size_t)(ncl + 1), sizeof(ProvCnf));
   if (g_prov_cnf == NULL) { g_prov_on = 0; return; }
   g_prov_ncnf = ncl;
   for (int c = 0; c < ncl; c++) {
     g_prov_cnf[c].rec = (cls_rec != NULL) ? cls_rec[c] : -1;
     g_prov_cnf[c].text = prov_clause_text(cls[c]);
+    if (erd_pre != NULL && erd_pre[c] != NULL) {
+      g_prov_cnf[c].pre = prov_clause_text(erd_pre[c]);
+      if (g_prov_cnf[c].pre == NULL) {
+        g_prov_cnf[c].text = NULL;
+      }
+    }
   }
   for (int r = 0; r < g_prov_nrec; r++) {
     ProvRec *pr = &g_prov_rec[r];
@@ -417,14 +426,17 @@ static int prov_emit_cnf(FILE *fp, int k) {
   ProvRec *r = &g_prov_rec[c->rec];
   char last[32];
   prov_rec_last(r, c->rec, last, sizeof last);
-  fprintf(fp, "cnf(c%d, plain, %s, inference(cnf_transformation, "
-              "[status(esa)", k, c->text);
+  // A clause equality resolution with deletion changed is the cnf
+  // record c<k>_pre and the resolution step c<k> after it.
+  const char *ctext = (c->pre != NULL) ? c->pre : c->text;
+  fprintf(fp, "cnf(c%d%s, plain, %s, inference(cnf_transformation, "
+              "[status(esa)", k, (c->pre != NULL) ? "_pre" : "", ctext);
   if (r->tseitin && r->tsn > r->ts0) {
     // Declare only the definitions THIS clause introduces: mentioned here,
     // and not already declared by an earlier-emitted clause.
     u32 first = 1u;
     for (u32 s = r->ts0; s < r->tsn; s++) {
-      if (!prov_def_mentions(c->text, s)) continue;
+      if (!prov_def_mentions(ctext, s)) continue;
       if (!prov_def_claim(s)) continue;
       fprintf(fp, "%s%s%u", first ? ", new_symbols(definition, [" : ",",
               g_fof_def_prefix, s);
@@ -433,6 +445,10 @@ static int prov_emit_cnf(FILE *fp, int k) {
     if (!first) fprintf(fp, "])");
   }
   fprintf(fp, "], [%s])).\n", last);
+  if (c->pre != NULL) {
+    fprintf(fp, "cnf(c%d, plain, %s, inference(equality_resolution_with_deletion, "
+                "[status(thm)], [c%d_pre])).\n", k, c->text, k);
+  }
   return 1;
 }
 
@@ -4753,6 +4769,65 @@ static void fof_cls_reserve(FolClause ***cls, u8 **ccnj, int **cls_rec,
   *cap = ncap;
 }
 
+// --- equality resolution with deletion (Vampire erd) ----------------------
+// Vampire's default preprocessing (Shell/EqResWithDeletion.cpp) on every
+// input clause: X != t | C with X not in t becomes C{X->t}, until no such
+// literal is left.  The two are equivalent, so a saturation still answers
+// for the problem.  A clause is never emptied: X != t alone stays for the
+// saturation to refute.  pre[c], when pre is not NULL, keeps clause c as
+// it was, for the proof's cnf record ahead of the erd step.  Returns how
+// many clauses changed.
+static int fof_erd_inputs(FolClause **cls, int ncl, FolClause **pre) {
+  int changed = 0;
+  for (int c = 0; c < ncl; c++) {
+    int did = 0;
+    for (;;) {
+      FolClause *cl = cls[c];
+      u32        var = 0u, hit = cl->n_lits;
+      Term       val = 0;
+      for (u32 j = 0; cl->n_lits > 1u && j < cl->n_lits && hit == cl->n_lits; j++) {
+        FolLit l = cl->lits[j];
+        if (!l.sign || !fol_atom_is_eq(l.atom)) {
+          continue;
+        }
+        Term t0 = term_ctr_at(l.atom, 0u);
+        Term t1 = term_ctr_at(l.atom, 1u);
+        if (vpp_is_var(t0) && !vpp_has_var(t1, term_ext(t0))) {
+          var = term_ext(t0);
+          val = t1;
+          hit = j;
+        } else if (vpp_is_var(t1) && !vpp_has_var(t0, term_ext(t1))) {
+          var = term_ext(t1);
+          val = t0;
+          hit = j;
+        }
+      }
+      if (hit == cl->n_lits) {
+        break;
+      }
+      FolClause *r = fol_clause_new(cl->n_lits - 1u);
+      if (r == NULL) {
+        break;
+      }
+      for (u32 j = 0, k = 0u; j < cl->n_lits; j++) {
+        if (j != hit) {
+          r->lits[k].atom = vpp_subst(cl->lits[j].atom, &var, &val, 1u);
+          r->lits[k++].sign = cl->lits[j].sign;
+        }
+      }
+      if (pre != NULL && pre[c] == NULL) {
+        pre[c] = cl;
+      } else {
+        fol_clause_free(cl);
+      }
+      cls[c] = r;
+      did = 1;
+    }
+    changed += did;
+  }
+  return changed;
+}
+
 // --- unused predicate definitions (Vampire updr) ---------------------------
 // Vampire removes a definition ![X..]: (p(X..) <=> F) of a predicate that no
 // other unit uses (Shell/PredicateDefinition.cpp: p's arguments are distinct
@@ -5430,6 +5505,13 @@ static void tp_fof_load(TpProblem *tp, const char *text) {
     fprintf(stderr, "TPTP: %d unused predicate definition(s) removed: unit equalities left\n",
             g_fof_udefs_dropped);
   }
+  FolClause **erd_pre = g_prov_on ? (FolClause **)calloc((size_t)ncl + 1u, sizeof(FolClause *))
+                                  : NULL;
+  if (g_prov_on && erd_pre == NULL) tp_giveup("OOM in FOF front-end");
+  int n_erd = fof_erd_inputs(cls, ncl, erd_pre);
+  if (n_erd > 0 && (g_cli_verbose || getenv("THVM_TPTP_TRACE") != NULL)) {
+    fprintf(stderr, "TPTP: equality resolution with deletion on %d clause(s)\n", n_erd);
+  }
   {
     u8 *skind = (u8 *)calloc((size_t)pc_nsyms + 1u, 1u);
     u32 *sarity = (u32 *)calloc((size_t)pc_nsyms + 1u, sizeof(u32));
@@ -5506,7 +5588,13 @@ static void tp_fof_load(TpProblem *tp, const char *text) {
 
   // Conversion-lineage serialization: fresh symbol-family prefixes are
   // final and the stage terms are still live.
-  if (g_prov_on) prov_serialize_all(cls, cls_rec, ncl);
+  if (g_prov_on) prov_serialize_all(cls, cls_rec, ncl, erd_pre);
+  if (erd_pre != NULL) {
+    for (int c = 0; c < ncl; c++) {
+      if (erd_pre[c] != NULL) fol_clause_free(erd_pre[c]);
+    }
+    free(erd_pre);
+  }
   free(cls_rec);
 #ifdef THVM_TPTP_EMBEDDED
   for (int c = 0; c < ncl; c++) {
