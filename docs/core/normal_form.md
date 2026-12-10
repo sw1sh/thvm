@@ -296,17 +296,23 @@ Per-fire flow:
    deferred -- the step session's globals race under MT).
 
 Composition with `materialize`: `thvm_realize` (src/schedule/realize.c)
-wraps an `nf` / `materialize` loop --
+wraps a `wnf` / `materialize` loop, run until a pass emits no kernel,
+fires no interaction and resolves no write.  That is its only bound: a
+chain of writes that each wait for the one before takes a pass per
+write, and a loop cut short would return the chain half done --
 
 ```c
-Term res = nf(expr);
-for (int iter = 0; iter < 16; iter++) {
+Term res = expr;
+for (;;) {
   u32 kn0 = KERNELS_NEXT;
+  u64 itrs0 = ITRS, dr0 = MATERIALIZE_WRITES_RESOLVED;
+  res = wnf(res);
   Term mat = thvm_materialize(res);
-  if (KERNELS_NEXT == kn0) { res = mat; break; }
+  if (KERNELS_NEXT == kn0 && ITRS == itrs0 && MATERIALIZE_WRITES_RESOLVED == dr0) { res = mat; break; }
   kernel_compute_consumer_counts();
-  res = nf(mat);
+  res = mat;
 }
+res = wnf(res);
 ```
 
 `nf` reduces every UOp redex it can; `materialize` compiles the

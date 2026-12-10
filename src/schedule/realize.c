@@ -13,8 +13,6 @@
 // to mark every buffer the result depends on as preserved.
 // The pool then rolls back skipping preserved bufs.
 
-#define THVM_REALIZE_MAX_ITERS 64
-
 // Forward decl: CTR-bundle entry point used by thvm_realize when a
 // caller hands us a TAG_CTR of independent root Terms (e.g. all the
 // per-param ASSIGNs of one Adam step).  Defined below.
@@ -609,8 +607,8 @@ fn Term thvm_realize(Term expr) {
   //   - materialize compiles whatever lazy UOP compute survived.
   //     Materialize is graph -> kernel compile, NEVER fires
   //     interactions.
-  // Bounded wnf<->materialize fixpoint loop (same shape + guard as
-  // thvm_realize_many).  Iteration 0's wnf drives every interaction --
+  // wnf<->materialize fixpoint loop (same shape + guard as
+  // thvm_realize_many), run until a pass makes no progress.  Iteration 0's wnf drives every interaction --
   // including the FULL chain-rule backward -- on the kernel-free tensor
   // graph, so the complete forward+backward sink emerges before any
   // kernel exists (an activation shared by forward and a backward
@@ -626,11 +624,14 @@ fn Term thvm_realize(Term expr) {
   // stranded as a live UOP (the assign's dst never updated).  The
   // fixpoint guard -- no new kernel emitted AND no interaction fired --
   // bounds the loop and keeps a converged forward/backward graph at the
-  // same two effective passes it always took.
+  // same two effective passes it always took.  It is the only bound: a
+  // chain of writes that each wait for the one before (py's x[0] += 1
+  // repeated) takes a pass per write, and a loop cut short returns the
+  // chain half done, whose next realize fires the landed writes again.
   Term res = expr;
   u32 kn_at_call_start = KERNELS_NEXT;
   int iters_used = 0;
-  for (int iter = 0; iter < THVM_REALIZE_MAX_ITERS; iter++) {
+  for (int iter = 0;; iter++) {
     u32 kn0   = KERNELS_NEXT;
     u64 itrs0 = ITRS;
     u64 dr0   = MATERIALIZE_WRITES_RESOLVED;
@@ -784,7 +785,7 @@ static Term realize_roots(Term const *roots, u32 n, u32 label) {
   u32 lo = 0;
   for (u32 w = 0; w < n_waves; w++) {
     u32 hi = wave_end[w];
-    for (int iter = 0; iter < THVM_REALIZE_MAX_ITERS; iter++) {
+    for (;;) {
       u32 kn0   = KERNELS_NEXT;
       u64 itrs0 = ITRS;
       u64 dr0   = MATERIALIZE_WRITES_RESOLVED;
