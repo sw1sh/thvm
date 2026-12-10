@@ -27,12 +27,7 @@ static int g_embedded_lane_gc;
 static u64 g_lane_perm_lo, g_lane_perm_cells;
 #endif
 
-fn u64 thvm_heap_cells(void) {
-#ifdef THVM_TPTP_EMBEDDED
-  if (g_embedded_heap_cells != 0) {
-    return g_embedded_heap_cells;
-  }
-#endif
+static u64 heap_cells_req(void) {
   static u64 cells = 0;
   if (cells == 0) {
     cells = HEAP_CAP;
@@ -51,7 +46,7 @@ fn u64 thvm_heap_cells(void) {
 
 // THVM_BOOK_CELLS, else BOOK_CAP.  The book heap is mmap-backed, so the large
 // default costs no RSS until written.
-fn u64 thvm_book_cells(void) {
+static u64 book_cells_req(void) {
   static u64 cells = 0;
   if (cells == 0) {
     cells = BOOK_CAP;
@@ -75,12 +70,7 @@ static u64 HEAP_PERM_REQ = 0;
 // getenv; it counts only before the heap is first mapped.
 fn void thvm_heap_request_perm_cells(u64 cells) { HEAP_PERM_REQ = cells; }
 
-fn u64 thvm_heap_perm_cells(void) {
-#ifdef THVM_TPTP_EMBEDDED
-  if (g_embedded_heap_cells != 0) {
-    return 0;
-  }
-#endif
+static u64 perm_cells_req(void) {
   static u64 cells = ~0ull;
   if (cells == ~0ull) {
     cells = (HEAP_PERM_REQ <= (1ULL << 30)) ? HEAP_PERM_REQ : 0;
@@ -92,6 +82,108 @@ fn u64 thvm_heap_perm_cells(void) {
     }
   }
   return cells;
+}
+
+#ifndef _WIN32
+#include <sys/resource.h>
+#endif
+
+// Under a finite address-space limit (ulimit -v, a competition harness's
+// memory limit) the arenas shrink to map within 0.6 of it: mmap reserves
+// address space, and the defaults (4.6 GB of tensor descriptors alone)
+// failed under ulimit -v 6000000 before a run started.  When the defaults
+// do not fit, the tensor table and the book heap, which a proof search does
+// not use, take a sixteenth of theirs; the heap and its permanent tail share
+// what is left, and a search that outgrows a smaller heap ends at the
+// engine's heap-full stop.
+static u64 heap_as_limit(void) {
+  static u64 lim = ~0ull;
+  if (lim == ~0ull) {
+    lim = 0;
+#ifndef _WIN32
+    struct rlimit rl;
+    if (getrlimit(RLIMIT_AS, &rl) == 0 && rl.rlim_cur != RLIM_INFINITY) {
+      lim = (u64)rl.rlim_cur;
+    }
+#endif
+  }
+  return lim;
+}
+
+// Bytes of the arenas besides the heap, its permanent tail and the book.
+static double heap_as_other_bytes(void) {
+  return (double)ALO_STATE_CAP * sizeof(AloState) +
+         (double)KERNELS_CAP * (sizeof(KernelEntry) + sizeof(void *)) +
+         (double)CPU_BUFS_CAP * sizeof(CpuBuf);
+}
+
+// 1 when the default arenas do not fit the address-space limit.
+static int heap_as_small(void) {
+  static int small = -1;
+  if (small < 0) {
+    u64 lim = heap_as_limit();
+    double all = (double)TENS_CAP_MAX * sizeof(TenDesc) + heap_as_other_bytes() +
+                 (double)(heap_cells_req() + perm_cells_req() + book_cells_req()) * sizeof(Term);
+    small = (lim != 0 && all > 0.6 * (double)lim) ? 1 : 0;
+  }
+  return small;
+}
+
+fn u64 thvm_tens_cap(void) {
+  return heap_as_small() ? (TENS_CAP_MAX >> 4) : TENS_CAP_MAX;
+}
+
+fn u64 thvm_book_cells(void) {
+  u64 c = book_cells_req();
+  return heap_as_small() && c > (1ULL << 20) ? (c >> 4) : c;
+}
+
+// The share of the requested heap and permanent tail that fits the limit.
+static double heap_as_scale(void) {
+  static double f = -1.0;
+  if (f >= 0.0) {
+    return f;
+  }
+  f = 1.0;
+  if (!heap_as_small()) {
+    return f;
+  }
+  double fixed = (double)thvm_tens_cap() * sizeof(TenDesc) +
+                 (double)thvm_book_cells() * sizeof(Term) + heap_as_other_bytes();
+  double room = 0.6 * (double)heap_as_limit() - fixed;
+  double want = (double)(heap_cells_req() + perm_cells_req()) * sizeof(Term);
+  if (want > room) {
+    f = (room > 0.0) ? room / want : 0.0;
+  }
+  return f;
+}
+
+// A requested size scaled by heap_as_scale, in whole multiples of 2^20 cells, at least `floor`.
+static u64 heap_as_fit(u64 cells, u64 floor) {
+  double f = heap_as_scale();
+  if (f >= 1.0 || cells == 0) {
+    return cells;
+  }
+  u64 c = ((u64)((double)cells * f)) & ~((1ULL << 20) - 1u);
+  return (c < floor) ? floor : c;
+}
+
+fn u64 thvm_heap_cells(void) {
+#ifdef THVM_TPTP_EMBEDDED
+  if (g_embedded_heap_cells != 0) {
+    return g_embedded_heap_cells;
+  }
+#endif
+  return heap_as_fit(heap_cells_req(), 1ULL << 20);
+}
+
+fn u64 thvm_heap_perm_cells(void) {
+#ifdef THVM_TPTP_EMBEDDED
+  if (g_embedded_heap_cells != 0) {
+    return 0;
+  }
+#endif
+  return heap_as_fit(perm_cells_req(), 1ULL << 20);
 }
 
 fn u64 thvm_heap_map_cells(void) {

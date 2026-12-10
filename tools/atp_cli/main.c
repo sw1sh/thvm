@@ -2411,7 +2411,26 @@ int main(int argc, char **argv) {
   bench_argv[2] = (char *)max_steps;
   bench_argv[3] = (char *)wall;
   bench_argv[4] = NULL;
+  // A fatal engine error (a table that cannot grow under a memory limit:
+  // "atp_dt: node pool OOM", "atp_trace_eq_store: OOM" on LAT392-1) ends the
+  // run with ResourceOut, as the memory guards do, instead of exit(1) with no
+  // status.
+  static jmp_buf fatal_jb;
+  thvm_heap_exhaust_jmp = &fatal_jb;
+  if (setjmp(fatal_jb) != 0) {
+    thvm_heap_exhaust_jmp = NULL;
+    alarm(0);
+    if (szs && getenv("FINDPROOF_SLICE") == NULL && !g_cli_fe_decided &&
+        !g_cli_szs_printed) {
+      char    line[1100];
+      int     n = snprintf(line, sizeof line, "%% SZS status ResourceOut for %s\n", file);
+      ssize_t w = write((real_stdout >= 0) ? real_stdout : 1, line, (size_t)n);
+      (void)w;
+    }
+    _exit(1);
+  }
   int rc = atp_bench_run(4, bench_argv, pr_text);
+  thvm_heap_exhaust_jmp = NULL;
   free(pr_text);
   alarm(0);
 

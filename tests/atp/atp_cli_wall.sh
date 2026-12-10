@@ -11,6 +11,10 @@
 #     30 s alarm grace;
 #   the default configuration with --proof: after the search stopped at
 #     the wall, a census of the 248k queued pairs ran the run to 2x the wall;
+#   the same under ulimit -v 6000000: the arenas fit the address-space
+#     limit, so the run starts and prints a status by the same bound
+#     (the engine's arena map failed, after the front end's session kept
+#     its own arenas mapped);
 #   the CASC command line (--schedule --proof, --wall=6, by 7.5 s);
 #   FindProof --wall=30 sent SIGINT 2 s in: gone 1 s later;
 #   tptp_inproc --ueq-lane=kws-prec --wall=3 (a limited resource strategy lane): ends by 4.5 s.
@@ -50,6 +54,8 @@ wall_case "FindProof LPO" 4500 "$FP" $BASE --ord=lpo --sym-prec=arity --wall=3 "
 wall_case "FindProof Otter" 4500 "$FP" $BASE --ord=lpo --sym-prec=const-frequency --spb-prec \
   --otter --otter-raw --ir-run-order --pop-rules-only --forward-subsume --lrs --awr=2 --wall=3 "$PROB"
 wall_case "FindProof default --proof" 4500 "$FP" --proof --szs --wall=3 "$PROB"
+wall_case "FindProof ulimit -v 6000000" 4500 \
+  bash -c 'ulimit -v 6000000 && exec "$0" "$@"' "$FP" --proof --szs --wall=3 "$PROB"
 wall_case "FindProof --schedule --proof" 7500 "$FP" --schedule --proof --szs --wall=6 "$PROB"
 wall_case "tptp_inproc kws-prec lane" 4500 "$INPROC" --ueq-lane=kws-prec --wall=3 "$PROB"
 
