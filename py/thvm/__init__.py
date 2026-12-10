@@ -6,7 +6,8 @@ from .tensor import Tensor
 from .dtypes import dtypes, DType
 from .device import Device
 from .helpers import Context
-from ._misc import Variable, TinyJit, UOp
+from ._misc import Variable, TinyJit
+from .uop_ops import UOp
 from .helpers import GlobalCounters, function, getenv
 from .from_tinygrad import from_tinygrad
 

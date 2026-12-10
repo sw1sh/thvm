@@ -23,6 +23,7 @@ from ._misc import capturing
 from .helpers import CAPTURING, TRAINING, argfix, argsort, ceildiv, make_tuple
 from .mixin import OpMixin, _align_left
 from .thvm import K, Term, Thvm
+from .uop_ops import UOp
 
 
 _TH = Thvm()
@@ -277,6 +278,10 @@ class Tensor(OpMixin, metaclass=_TensorMeta):
             self.term = data.term
             self._dtype = data._dtype
             self._shape = data._shape
+        elif isinstance(data, UOp) and not isinstance(data, int):
+            self.term = data._term
+            self._dtype = data.dtype
+            self._shape = data.shape
         elif data is None:
             self.term = Term(0)
             self._dtype = to_dtype(dtype) if dtype is not None else dtypes.default_float
@@ -375,6 +380,20 @@ class Tensor(OpMixin, metaclass=_TensorMeta):
     def device(self) -> str: return Device.DEFAULT
     @property
     def ndim(self) -> int: return len(self._shape)
+
+    @property
+    def uop(self) -> UOp:
+        """The term as tinygrad's UOp (thvm.uop.ops): its base, op, realized buffer, store and after."""
+        return UOp._of(self)
+
+    @uop.setter
+    def uop(self, u: UOp) -> None:
+        """Take u's term, as tinygrad's `t.uop = t.uop.after(t.uop.store(v))` makes t the write."""
+        self.term = u._term
+        self._dtype, self._shape = u.dtype, u.shape
+        if _holds_buffer(self.term):
+            _PENDING_ASSIGNS[id(self)] = self
+            _refresh_views(self)
 
     def numel(self) -> int:
         n = 1

@@ -139,6 +139,8 @@ _uop_leaf_tids = _bind("py_uop_leaf_tids", c_uint32,
                        c_uint64, ctypes.POINTER(c_uint32), c_uint32)
 _grad_err_take     = _bind("py_grad_err_take",     c_char_p)
 _assign_base = _bind("py_assign_base", c_uint64, c_uint64)
+_uop_base = _bind("py_uop_base", c_uint64, c_uint64)
+_uop_op_name = _bind("py_uop_op_name", c_char_p, c_uint64)
 _view_store = _bind("py_view_store", c_uint64, c_uint64, c_uint64, c_uint64)
 _uop_reaches = _bind("py_uop_reaches", None, ctypes.POINTER(c_uint64), c_uint32,
                      ctypes.POINTER(c_uint64), c_uint32, ctypes.POINTER(ctypes.c_uint8))
@@ -557,6 +559,15 @@ class Thvm:
     def assign_base(self, t: Term) -> Term:
         """The buffer under `t`'s ASSIGN and AFTER chain (t itself when it is neither)."""
         return Term(int(_assign_base(c_uint64(int(t)))))
+
+    def uop_base(self, t: Term) -> Term:
+        """`t` under its movement ops and DETACH, tinygrad's UOp.base."""
+        return Term(int(_uop_base(c_uint64(int(t)))))
+
+    def uop_op_name(self, t: Term) -> "str | None":
+        """tinygrad's Ops name for `t`'s op, None for an op it has none for."""
+        name = _uop_op_name(c_uint64(int(t)))
+        return name.decode() if name is not None else None
 
     def view_store(self, view: Term, base: Term, x: Term) -> "Term | None":
         """AFTER(base, ASSIGN(view, x)), base once x is stored through view, or None when view is

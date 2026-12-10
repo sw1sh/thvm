@@ -7,18 +7,16 @@ import functools
 import types
 
 from .helpers import getenv
+from .uop_ops import UOp
 
 
-class BoundVar(int):
+class BoundVar(int, UOp):
     """A bound Variable: an int, so it serves as a shrink bound and in arithmetic, with
-    tinygrad's `.val`; it is also thvm's UOp, which gpt2's forward tests tokens for."""
+    tinygrad's `.val`; it is also a UOp, which gpt2's forward tests tokens for."""
 
     @property
     def val(self) -> int:
         return int(self)
-
-
-UOp = BoundVar
 
 
 class Variable:

@@ -615,6 +615,66 @@ EXPORT uint64_t py_assign_base(uint64_t t) {
   return a;
 }
 
+// tinygrad's UOp.base (uop/ops.py): t under its movement ops and DETACH.
+EXPORT uint64_t py_uop_base(uint64_t t) {
+  Term a = term_resolve((Term)t);
+  while (term_tag(a) == TAG_UOP) {
+    switch (term_ext(a)) {
+      case UOP_RESHAPE: case UOP_PERMUTE: case UOP_EXPAND: case UOP_PAD:
+      case UOP_SHRINK:  case UOP_FLIP:    case UOP_DETACH:
+        a = term_resolve(heap_read(term_val(a) + 0));
+        break;
+      default:
+        return a;
+    }
+  }
+  return a;
+}
+
+// tinygrad's Ops name for t's op (uop/ops.py), NULL for an op it has none for.
+// A tensor is a BUFFER, a pending contiguous() (a bare BUFFERIZE) a STAGE, and
+// a pending write, ASSIGN or AFTER, the AFTER tinygrad's assign makes.
+EXPORT char const *py_uop_op_name(uint64_t t) {
+  Term a = term_resolve((Term)t);
+  if (term_tag(a) == TAG_TEN) {
+    return "BUFFER";
+  }
+  if (term_tag(a) != TAG_UOP) {
+    return NULL;
+  }
+  switch (term_ext(a)) {
+    case UOP_CONST:      return "CONST";
+    case UOP_RESHAPE:    return "RESHAPE";
+    case UOP_PERMUTE:    return "PERMUTE";
+    case UOP_EXPAND:     return "EXPAND";
+    case UOP_PAD:        return "PAD";
+    case UOP_SHRINK:     return "SHRINK";
+    case UOP_FLIP:       return "FLIP";
+    case UOP_DETACH:     return "DETACH";
+    case UOP_ADD:        return "ADD";
+    case UOP_MUL:        return "MUL";
+    case UOP_NEG:        return "NEG";
+    case UOP_RECIP:      return "RECIP";
+    case UOP_EXP2:       return "EXP2";
+    case UOP_LOG2:       return "LOG2";
+    case UOP_SQRT:       return "SQRT";
+    case UOP_SIN:        return "SIN";
+    case UOP_POW:        return "POW";
+    case UOP_CMPLT:      return "CMPLT";
+    case UOP_CMPEQ:      return "CMPEQ";
+    case UOP_REDUCE:     return "REDUCE";
+    case UOP_CAST:       return "CAST";
+    case UOP_BITCAST:    return "BITCAST";
+    case UOP_THREEFRY:   return "THREEFRY";
+    case UOP_COPY:       return "COPY";
+    case UOP_DEFINE_VAR: return "DEFINE_VAR";
+    case UOP_BUFFERIZE:  return "STAGE";
+    case UOP_ASSIGN:     return "AFTER";
+    case UOP_AFTER:      return "AFTER";
+    default:             return NULL;
+  }
+}
+
 // tinygrad's view assign (tensor.py:236-274): base after x is stored through
 // view, AFTER(base, ASSIGN(view, x)), which writes only the view's elements.  0
 // when the view is not one alias of base's buffer (view_store_fits).
