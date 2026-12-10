@@ -11,7 +11,8 @@
 // passed by unsolved (the test hook g_fmb_pass) are revisited after the
 // largest size is built, those below the model refuted; a non-monotone
 // input passes none; a nest of 36 quantifiers is checked at size 2, a
-// block of 70 existentials along its Skolem witnesses; a theorem is never
+// block of 70 existentials along its Skolem witnesses, and a record past
+// the evaluation budget again miniscoped; a theorem is never
 // claimed; past the label range, a problem true when every atom is true is
 // Satisfiable and one with a negation or a conjecture is not; the
 // symmetry breaking numbers typed input's constants as declared and
@@ -248,6 +249,12 @@ int main(void) {
   check(strcmp(st, "Satisfiable") == 0 && has("'fmb_$i_2'"), "wide_witness",
         "70 existentials checked along their Skolem witnesses");
   printf("  wide_witness.p: %s\n", st);
+
+  snprintf(path, sizeof path, "%swide_scope.p", d);
+  run(path, 1, NULL, 0, st, sizeof st);
+  check(strcmp(st, "Satisfiable") == 0 && has("'fmb_$i_2'"), "wide_scope",
+        "a record past the evaluation budget checked miniscoped");
+  printf("  wide_scope.p: %s\n", st);
 
   snprintf(path, sizeof path, "%sexact_five.p", d);
   run(path, 1, NULL, 0, st, sizeof st);

@@ -263,9 +263,14 @@ and keeps the term's arguments as the record's variable ids.
 That changes the order of the search, never its verdict: a QBF in FOF
 (HWV071+1, 17 alternating blocks over 450 variables) is then read along
 one binding per value of its universals instead of searched. Formulas
-past 4000 levels take an explicit-stack evaluator, and a record that needs
-more than 400 million evaluation steps is not read, which refuses the
-claim.
+past 4000 levels take an explicit-stack evaluator. Past 400 million
+evaluation steps, the records left are read again with their binders
+renamed apart, in negation normal form and miniscoped (`fmb_eval_mini`),
+under a second budget of the same size: SWW912+1's `SEP_CLAUSES` nests a
+seven-variable conjunction of nineteen parts under fourteen universal
+variables, past the first budget at 2 elements, and miniscoped each part
+binds only its own. A record past both budgets is not read, which refuses
+the claim (PUZ015-3: unit clauses of 14 variables, `3^14` bindings each).
 
 The claim keeps every refusal of the one-element claim (`fof_one_elt_claim`,
 [casc_strategy.md](casc_strategy.md) section 3.2): numbers and distinct

@@ -2652,9 +2652,12 @@ static const char *fmb_refusal(const char *text, u8 **skind, u32 **sarity) {
   return why;
 }
 
-// Read the SAT model into tables, check every original record in it, and
-// Verify pre-populated symbol tables s->val for domain size n against the
-// original formulas and claim the model when every record evaluates true.
+static int fmb_eval_mini(Term f, u32 n, double *work);
+
+// Check the symbol tables s->val of size n against every original record
+// and claim the model when all of them evaluate true.  Past the
+// evaluation budget, the records left are read miniscoped (fmb_eval_mini)
+// under a second budget.
 static void fmb_claim_tables(const char *text, u32 n) {
   u8 *skind = NULL;
   u32 *sarity = NULL;
@@ -2664,13 +2667,16 @@ static void fmb_claim_tables(const char *text, u32 n) {
       g_fmb_pc[i] = fmb_find(pc_lab_of(i), sarity[i], skind[i] == 1u);
     }
   }
-  double work = 0.0;
+  double work = 0.0, mwork = 0.0;
   fmb_blocks_reset();
   for (int r = 0; why == NULL && r < g_oe_nform; r++) {
     for (u32 i = 0; i < g_fmb_env_cap; i++) {
       g_fmb_env[i] = -1;
     }
     int t = fmb_eval(g_oe_form[r].formula, n, &work);
+    if (t < 0 && work > FMB_EVAL_BUDGET) {
+      t = fmb_eval_mini(g_oe_form[r].formula, n, &mwork);
+    }
     if (t != 1) {
       why = (t == 0) ? "a record is false in the model" : "a record could not be evaluated";
     }
@@ -3164,6 +3170,37 @@ static int fmb_clausify(void) {
     fmb_wit_clear();
   }
   return ok;
+}
+
+// Record f read again with its binders apart, in negation normal form and
+// miniscoped (fmb_rename, fol_nnf, fmb_mini): an equivalent formula whose
+// quantifiers range over the parts that mention them.  SWW912+1's
+// SEP_CLAUSES nests a seven-variable conjunction of nineteen parts under
+// fourteen universal variables, past FMB_EVAL_BUDGET in a model of 2
+// elements; miniscoped, each part binds only its own.  -1 when the heap
+// runs out or the evaluation does not finish.
+static int fmb_eval_mini(Term f, u32 n, double *work) {
+  jmp_buf *heap0 = thvm_heap_exhaust_jmp;
+  volatile int t = -1;
+  thvm_heap_exhaust_jmp = &g_fmb_jb;
+  if (setjmp(g_fmb_jb) == 0) {
+    for (u32 i = 0; i < g_fmb_ren_cap; i++) {
+      g_fmb_ren[i] = -1;
+    }
+    g_fmb_fresh = pc_max_var(f) + 1u;
+    Term apart = fmb_rename(f, 0u);
+    if (apart != 0) {
+      Term nnf = fol_nnf(apart);
+      Term mini = fmb_mini(nnf, 0u);
+      for (u32 i = 0; i < g_fmb_env_cap; i++) {
+        g_fmb_env[i] = -1;
+      }
+      t = fmb_eval((mini != 0) ? mini : nnf, n, work);
+    }
+  }
+  thvm_heap_exhaust_jmp = heap0;
+  thvm_heap_exhausted = 0;
+  return t;
 }
 
 // --- the driver --------------------------------------------------------------
