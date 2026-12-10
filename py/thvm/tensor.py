@@ -37,6 +37,10 @@ _LEAF_TENSORS: "weakref.WeakValueDictionary[int, Tensor]" = \
 # Each float full still a lazy constant: backward() makes it a leaf (Tensor.ones as a weight).
 # Keyed by id: a WeakSet finds a member by ==, which on Tensors builds an elementwise compare.
 _LAZY_FULLS: "weakref.WeakValueDictionary[int, Tensor]" = weakref.WeakValueDictionary()
+# Each full made with storage (Tensor.full and its kin): tinygrad's is a store into an ALLOC
+# (mixin/creation.py full), so realize() gives it a buffer and a write through a view of it lands in
+# it.  thvm keeps it a lazy constant until one of those happens (_lazy_full).
+_FULLS: "weakref.WeakValueDictionary[int, Tensor]" = weakref.WeakValueDictionary()
 # Tensors whose term is a pending UOP_ASSIGN or AFTER.  Every realize takes them along, so one fired
 # inside another tensor's realize never stays a term whose kernel the kernel GC strips.
 _PENDING_ASSIGNS: "weakref.WeakValueDictionary[int, Tensor]" = weakref.WeakValueDictionary()
@@ -84,6 +88,18 @@ def _becomes(ts, old, assigns, share: bool) -> None:
 def _holds_buffer(t) -> bool:
     """Whether t is a pending write into a buffer: an ASSIGN, or an AFTER (a write through a view)."""
     return _TH.term_tag(t) == _TAG_UOP and _TH.term_ext(t) in (K.ASSIGN, K.AFTER)
+
+
+def _lazy_full(t) -> bool:
+    """Whether t is a full with no buffer yet, its constant or a lazy setitem merge into it."""
+    return _FULLS.get(id(t)) is t and _TH.term_reads_no_buffer(t.term)
+
+
+def _has_storage(t) -> bool:
+    """Whether t is a buffer, a pending write into one, or a view of either."""
+    while t._view is not None:
+        t = t._view[0]
+    return int(_TH.term_tag(t.term)) == _TAG_TEN or _holds_buffer(t.term)
 
 
 def _refresh_views(base: "Tensor") -> None:
@@ -375,9 +391,10 @@ class Tensor(OpMixin, metaclass=_TensorMeta):
         """Run thvm's pipeline and swap each term for its TAG_TEN; several tensors realize in one
         realize_many pass (tinygrad tensor.py:219-225), so shared kernels emit once.  Every pending
         assign realizes with it, ordered against the reads as below.  A tensor whose graph reads no
-        buffer (an arange, a full) stays lazy, as tinygrad realizes only what needs storage
-        (tensor.py:217-222, uop/ops.py:747); contiguous() gives it a buffer."""
-        ts = [t for t in (self, *lst) if not _TH.term_reads_no_buffer(t.term)]
+        buffer (an arange, a constant) stays lazy, as tinygrad realizes only what needs storage
+        (tensor.py:219-225, uop/ops.py:785), but a full has storage; contiguous() gives anything a
+        buffer.  thvm's full is a constant inside a graph, so a computation over one folds as one."""
+        ts = [t for t in (self, *lst) if not _TH.term_reads_no_buffer(t.term) or _lazy_full(t)]
         if ts:
             _realize_now(*ts, share=True)
         return self
@@ -471,6 +488,13 @@ class Tensor(OpMixin, metaclass=_TensorMeta):
             root = self
             while root._view is not None:
                 root = root._view[0]
+            if _lazy_full(root):
+                # A write through a view of a full gives the full a buffer holding its value, as
+                # tinygrad's lands in the full's ALLOC (tensor.py:259-270).
+                root.term = _TH.binary(K.ASSIGN, _TH.ten_create(root._dtype.thvm_id, list(root._shape)),
+                                       root.term)
+                _PENDING_ASSIGNS[id(root)] = root
+                _refresh_views(root)
             after = _TH.view_store(self.term, root.term, xv.term)
             if after is not None:
                 root.term = after
@@ -486,8 +510,15 @@ class Tensor(OpMixin, metaclass=_TensorMeta):
         tag = int(_TH.term_tag(self.term))
         if tag != _TAG_TEN and not _holds_buffer(self.term):
             # A pending value has no buffer to write, so it takes x's value, as tinygrad initializes
-            # one that views no live tensor (tensor.py:253-257).
-            self.term = x.term
+            # one that views no live tensor (tensor.py:253-257): a copy of x's storage, if x has
+            # any, so a later write into self leaves x alone.
+            if int(_TH.term_tag(x.term)) == _TAG_TEN or _holds_buffer(x.term) or x._view is not None \
+                    or _TH.view_chain(x.term) is not None:
+                self.term = _TH.binary(K.ASSIGN, _TH.ten_create(self._dtype.thvm_id, list(self._shape)),
+                                       x.term)
+                _PENDING_ASSIGNS[id(self)] = self
+            else:
+                self.term = x.term
             _LAZY_FULLS.pop(id(self), None)
             return self
         # A second assign to a pending one writes its buffer, x reading the first: chains stay flat,
@@ -497,12 +528,15 @@ class Tensor(OpMixin, metaclass=_TensorMeta):
         return self
 
     def replace(self, x: "Tensor") -> "Tensor":
-        """Take x's data, dtype and shape (tinygrad tensor.py:227-234)."""
+        """Take x's data, dtype and shape (tinygrad tensor.py:227-234): self is no view of what it
+        viewed, and no full."""
         x = x if isinstance(x, Tensor) else Tensor(x, dtype=self._dtype)
         self.term = x.term
         self._dtype = x._dtype
         self._shape = x._shape
+        self._view = None
         _LAZY_FULLS.pop(id(self), None)
+        _FULLS.pop(id(self), None)
         self._pin()
         return self
 
@@ -610,14 +644,17 @@ class Tensor(OpMixin, metaclass=_TensorMeta):
         return cls(arr, dtype=dtype)
 
     @classmethod
-    def full(cls, shape, fill_value, dtype: DType | None = None, **kw) -> "Tensor":
-        """fill_value everywhere, in dtype or the one fill_value implies: a lazy constant, as
-        tinygrad's Tensor(fill_value).reshape(1s).expand(shape) (mixin/creation.py full)."""
+    def full(cls, shape, fill_value, dtype: DType | None = None, buffer: bool = True, **kw) -> "Tensor":
+        """fill_value everywhere, in dtype or the one fill_value implies (tinygrad mixin/creation.py
+        full): a lazy constant, which with `buffer` has storage as tinygrad's store into an ALLOC
+        (see _FULLS)."""
         Device.canonicalize(kw.get("device"))
         dt = to_dtype(dtype) if dtype is not None else dtypes.from_py(fill_value)
         t = _const_broadcast(fill_value, argfix(shape), dt)
         if dtypes.is_float(dt):
             _LAZY_FULLS[id(t)] = t
+        if buffer:
+            _FULLS[id(t)] = t
         return t
 
     @classmethod
@@ -796,8 +833,8 @@ class Tensor(OpMixin, metaclass=_TensorMeta):
     def randn_like(self, dtype: DType | None = None, **kw) -> "Tensor":
         return Tensor.randn(*self._shape, dtype=dtype or self._dtype, **kw)
 
-    def full_like(self, fill_value, dtype: DType | None = None, **kw) -> "Tensor":
-        return Tensor.full(self._shape, fill_value, dtype=dtype or self._dtype)
+    def full_like(self, fill_value, dtype: DType | None = None, buffer: bool = True, **kw) -> "Tensor":
+        return Tensor.full(self._shape, fill_value, dtype=dtype or self._dtype, buffer=buffer)
 
     def ones_like(self, **kw) -> "Tensor": return self.full_like(1, **kw)
     def zeros_like(self, **kw) -> "Tensor": return self.full_like(0, **kw)
@@ -1281,10 +1318,11 @@ class Tensor(OpMixin, metaclass=_TensorMeta):
                              Tensor.ones(*new_shape, dtype=dtypes.bool)._pad_zero(pX)))
 
     def _as_view(self, out: "Tensor", fwd, inv) -> "Tensor":
-        """out as a view of self when self is a buffer, a pending assign into one, or a view of one, so
-        an assign into out writes self (see assign()): fwd remakes out from self, inv takes a value
-        of out's shape to self's shape and the mask of the elements out reads (None: all of them)."""
-        if self._view is not None or int(_TH.term_tag(self.term)) == _TAG_TEN or _holds_buffer(self.term):
+        """out as a view of self when self is a buffer, a pending assign into one, a full, or a view of
+        one, so an assign into out writes self (see assign()): fwd remakes out from self, inv takes a
+        value of out's shape to self's shape and the mask of the elements out reads (None: all)."""
+        if self._view is not None or int(_TH.term_tag(self.term)) == _TAG_TEN or _holds_buffer(self.term) \
+                or _lazy_full(self):
             out._view = (self, fwd, inv)
         return out
 
@@ -1571,7 +1609,9 @@ class Tensor(OpMixin, metaclass=_TensorMeta):
                 not isinstance(indices, (tuple, list)):
             indices = [indices]
         basic = not any(isinstance(i, (Tensor, list, tuple, np.ndarray)) for i in indices)
-        storage = int(_TH.term_tag(self.term)) == _TAG_TEN or self._view is not None or _holds_buffer(self.term)
+        # A full with no buffer, or a view of one, takes the merged value, as tinygrad's replaces an
+        # unrealized tensor (tensor.py:518-520).
+        storage = _has_storage(self)
         if storage and basic:
             view = self._getitem(list(indices))
             if view._view is not None:
@@ -1585,7 +1625,10 @@ class Tensor(OpMixin, metaclass=_TensorMeta):
             if self._view is None and basic:
                 _refresh_views(self)
         else:
+            full = _lazy_full(self)
             self.replace(merged)
+            if full:
+                _FULLS[id(self)] = self
 
     # An in-place op assigns (tinygrad tensor.py:506-517).
     def __iadd__(self, x):      return self.assign(self.add(x))

@@ -1,6 +1,7 @@
-"""realize() runs only what needs storage, as tinygrad's (tensor.py:217-222, uop/ops.py:747): a graph that
-reads no buffer (an arange, a full, a setitem into either) stays lazy, with no kernel and no memory, until
-its data is read; contiguous() gives it a buffer.
+"""realize() runs only what needs storage, as tinygrad's (tensor.py:219-225, uop/ops.py:785): a graph that
+reads neither a buffer nor a full (an arange, a constant, a setitem into either) stays lazy, with no
+kernel and no memory, until its data is read; a full has storage (test_full_storage), and contiguous()
+gives anything a buffer.
 
     make py && DEV=cpu PYTHONPATH=py python -m pytest py/tests/test_realize_lazy.py -q
 """
@@ -17,7 +18,7 @@ class TestRealizeLazy(unittest.TestCase):
         t = Tensor.arange(4, dtype=dtypes.int32).reshape(2, 2)
         t[1] = 5
         t.realize()
-        Tensor.ones(3).realize()
+        Tensor.full((3,), 1.0, buffer=False).realize()
         self.assertEqual(GlobalCounters.kernel_count, 0)
         self.assertEqual(GlobalCounters.global_mem, 0)
         self.assertEqual(t.tolist(), [[0, 1], [5, 5]])
