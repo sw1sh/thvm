@@ -4881,6 +4881,11 @@ static int fof_choose_branch_positive(FolClause *cl, int c, const int *pos_src, 
 // once the clause set is interned.  Consumed by the next tp_fof_load.
 static void (*g_fof_arith_attach)(void) = NULL;
 
+// Set when the problem is past the label range and positive
+// (fmb_positive_claim, tools/atp_cli/fmb.c): Satisfiable without a parse.
+static int g_fmb_positive_sat = 0;
+static int fmb_positive_claim(const char *text);
+
 #ifdef THVM_TPTP_EMBEDDED
 static void tp_fof_load(const char *text, FolClause ***clauses, u8 **goals, int *count) {
 #else
@@ -4891,6 +4896,7 @@ static void tp_fof_load(TpProblem *tp, const char *text) {
   thvm_init();
 #endif
   g_cli_fof_applied = 1;
+  g_fmb_positive_sat = 0;
   pc_sym_reset();
   fol_set_tyeq_range(0u, 0u);
   fol_arith_reset();
@@ -4924,8 +4930,17 @@ static void tp_fof_load(TpProblem *tp, const char *text) {
       nsym += 256;
       u32 floor = (nsym > PC_LOW_SYMS)
                     ? PC_LAB_EXT + (u32)(nsym - PC_LOW_SYMS) : 0x10000u;
-      if (!pc_sym_extend(nsym) || !fol_set_label_floor(floor))
+      if (!pc_sym_extend(nsym) || !fol_set_label_floor(floor)) {
+        if (fmb_positive_claim(text)) {
+#ifdef THVM_TPTP_EMBEDDED
+          *clauses = NULL;
+          *goals = NULL;
+          *count = 0;
+#endif
+          return;
+        }
         tp_giveup("problem exceeds symbol bound");
+      }
     }
   }
   thvm_heap_exhausted = 0;

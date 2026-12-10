@@ -12,7 +12,8 @@
 // largest size is built, those below the model refuted; a non-monotone
 // input passes none; a nest of 36 quantifiers is checked at size 2, a
 // block of 70 existentials along its Skolem witnesses; a theorem is never
-// claimed;
+// claimed; past the label range, a problem true when every atom is true is
+// Satisfiable and one with a negation or a conjecture is not;
 // a model the check rejects (the test hook g_fmb_corrupt negates the found
 // predicate tables) is not printed; arithmetic (TFA), polymorphic (TF1)
 // and higher-order (TH0) input is never claimed; THVM_ATP_FMB=0 makes the
@@ -322,6 +323,35 @@ int main(void) {
       printf("  tf0_fmb: %s\n", st);
       unlink(tp);
     }
+  }
+
+  // Past the label range (200 thousand names): a problem whose records are
+  // all true when every atom is (no negation, equality or conjecture) is
+  // Satisfiable without a parse; one negated fact or a conjecture is not.
+  for (int v = 0; v < 3; v++) {
+    static const char *name[] = { "positive_wide", "negated_wide", "conjecture_wide" };
+    char tp[128] = "/tmp/thvm_fmb_wide_XXXXXX";
+    int fd = mkstemp(tp);
+    FILE *f = (fd >= 0) ? fdopen(fd, "w") : NULL;
+    if (f == NULL) {
+      check(0, name[v], "temporary file");
+      continue;
+    }
+    fprintf(f, "fof(rule, axiom, ! [X] : (r(X, c0) | ? [Y] : (r(Y, X) & q(Y)))).\n");
+    for (int i = 0; i < 100000; i++) {
+      fprintf(f, "fof(k%d, axiom, r(c%d, 'd %d')).\n", i, i, i);
+    }
+    if (v == 1) {
+      fprintf(f, "fof(neg, axiom, ~ r(c0, c1)).\n");
+    } else if (v == 2) {
+      fprintf(f, "fof(goal, conjecture, q(c0)).\n");
+    }
+    fclose(f);
+    run(tp, 0, NULL, 0, st, sizeof st);
+    check((strcmp(st, "Satisfiable") == 0) == (v == 0), name[v],
+          v == 0 ? "Satisfiable past the label range" : "not claimed");
+    printf("  %s: %s\n", name[v], st);
+    unlink(tp);
   }
 
   if (g_fails == 0) {

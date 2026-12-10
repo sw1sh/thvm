@@ -478,6 +478,11 @@ static int tptp_load_phase_nm(const char *raw_pre, int is_thf, int is_tff,
   pre = tp_unquote_names(pre);
   tp_shorten_names(pre);
   tp_fof_load(pre, clauses_out, goals_out, count_out);
+  if (g_fmb_positive_sat) {
+    embedded_free(pre);
+    *early_out = "Satisfiable";
+    return 0;
+  }
   if (g_cli_fof_trivial) {
     embedded_free(pre);
     *early_out = g_cli_prepass_proof != NULL
@@ -829,6 +834,10 @@ static const char *tptp_solve(const char *text, double deadline, TptpSolveOption
   u8 *goals;
   int count;
   tp_fof_load(pre, &clauses, &goals, &count);
+  if (g_fmb_positive_sat) {
+    embedded_free(pre);
+    return "Satisfiable";
+  }
   if (!is_ueq && is_thf && count > 0) {
     int all_ueq = 1;
     for (int i = 0; i < count; i++) {

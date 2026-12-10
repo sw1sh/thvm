@@ -4286,6 +4286,139 @@ static int fmb_input_refused(void) {
   return g_cli_tfa || g_cli_tf1 || g_cli_thf || g_te_native_neq != 0;
 }
 
+// A problem past the label range (tp_fof_load) is still decided when
+// every record is true once every atom is: fof and cnf records with no
+// negation, no equality and no $-symbol, none a conjecture.  Their
+// formulas build atoms with conjunction, disjunction and quantifiers,
+// which keep truth, so any domain and any reading of the function
+// symbols make a model with every predicate true.  The MeSH and SUMO fact
+// bases of MED011+1 and NLP263+1 (0.6 and 1 million ground facts over 0.3
+// and 0.4 million names) are of that shape, past the 0.15 million labels
+// a symbol may take.  1 when the text is.
+static int fmb_positive_text(const char *text) {
+  static const char *roles[] = { "axiom", "hypothesis", "definition", "assumption", "lemma",
+                                 "theorem", "corollary", "negated_conjecture", "plain", NULL };
+  const char *p = text;
+  int nrec = 0;
+  for (;;) {
+    while (isspace((unsigned char)*p) || *p == '%' || (*p == '/' && p[1] == '*')) {
+      if (*p == '%') {
+        while (*p != '\0' && *p != '\n') {
+          p++;
+        }
+      } else if (*p == '/') {
+        const char *e = strstr(p + 2, "*/");
+        if (e == NULL) {
+          return 0;
+        }
+        p = e + 2;
+      } else {
+        p++;
+      }
+    }
+    if (*p == '\0') {
+      return nrec > 0;
+    }
+    if (!((p[0] == 'f' && p[1] == 'o' && p[2] == 'f') || (p[0] == 'c' && p[1] == 'n' && p[2] == 'f'))) {
+      return 0;
+    }
+    p += 3;
+    while (isspace((unsigned char)*p)) {
+      p++;
+    }
+    if (*p != '(') {
+      return 0;
+    }
+    p++;
+    int depth = 1, field = 0;
+    const char *role = NULL;
+    size_t rlen = 0u;
+    while (depth > 0) {
+      char c = *p;
+      if (c == '\0') {
+        return 0;
+      }
+      if (c == '%') {
+        while (*p != '\0' && *p != '\n') {
+          p++;
+        }
+        continue;
+      }
+      if (c == '/' && p[1] == '*') {
+        const char *e = strstr(p + 2, "*/");
+        if (e == NULL) {
+          return 0;
+        }
+        p = e + 2;
+        continue;
+      }
+      if (c == '\'' || c == '"') {
+        p++;
+        while (*p != '\0' && *p != c) {
+          if (*p == '\\' && p[1] != '\0') {
+            p++;
+          }
+          p++;
+        }
+        if (*p == '\0') {
+          return 0;
+        }
+        p++;
+        continue;
+      }
+      if (c == '(' || c == '[') {
+        depth++;
+      } else if (c == ')' || c == ']') {
+        depth--;
+      } else if (c == ',' && depth == 1) {
+        field++;
+      } else if (field == 1 && depth == 1 && (isalnum((unsigned char)c) || c == '_')) {
+        if (role != NULL && role + rlen != p) {
+          return 0;
+        }
+        if (role == NULL) {
+          role = p;
+        }
+        rlen++;
+      } else if (field == 2 && (c == '~' || c == '=' || c == '$')) {
+        return 0;
+      }
+      p++;
+    }
+    int ok = 0;
+    for (int k = 0; roles[k] != NULL && !ok; k++) {
+      ok = role != NULL && strlen(roles[k]) == rlen && memcmp(role, roles[k], rlen) == 0;
+    }
+    while (isspace((unsigned char)*p)) {
+      p++;
+    }
+    if (!ok || field < 2 || *p != '.') {
+      return 0;
+    }
+    p++;
+    nrec++;
+  }
+}
+
+// The answer for a positive problem past the label range: 1, with the
+// status printed and the process ended in the CLI, the flag set for the
+// portfolio in process; 0 when the text is not positive.
+static int fmb_positive_claim(const char *text) {
+  if (fmb_input_refused() || g_cli_relevance_pruned || g_fof_split_child || !fmb_positive_text(text)) {
+    return 0;
+  }
+  g_fmb_positive_sat = 1;
+#ifndef THVM_TPTP_EMBEDDED
+  if (g_cli_szs_wanted) {
+    printf("%% SZS status Satisfiable for %s\n", g_cli_probpath);
+  }
+  fflush(stdout);
+  fprintf(stderr, "FindProof: past the label range, every record is true when every atom is\n");
+  exit(0);
+#endif
+  return 1;
+}
+
 #ifndef THVM_TPTP_EMBEDDED
 // The fmb slot of a concurrent schedule (run_schedule): a tenth of the
 // wall, between 1 and 15 seconds.

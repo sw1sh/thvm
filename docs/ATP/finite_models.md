@@ -323,7 +323,21 @@ solved took under half a second. So it gets a short slot of its own, early:
   30 s), placed by hand.
 
 A direct run (no `--schedule`) runs no builder; `--lane=fmb` or
-`--fmb-slice=2` runs it alone. `THVM_ATP_FMB=0` drops the slot from the
+`--fmb-slice=2` runs it alone.
+
+A problem with more names than the labels a symbol may take (about 0.15
+million) cannot be read at all. The front end (`tp_fof_load`) still
+answers one kind of it (`fmb_positive_claim`): when every record is a
+`fof` or `cnf` record without negation, equality or `$`-symbol and none is
+a conjecture, its formulas build atoms with conjunction, disjunction and
+quantifiers alone, so every predicate true over any domain is a model, and
+the status is `Satisfiable` with no model printed. Input that is typed,
+arithmetic, higher-order, pruned by premise selection or a `fof-split`
+branch is not claimed. The MeSH and SUMO fact bases of MED011+1 and
+NLP263+1 (0.6 and 1 million ground facts over 0.3 and 0.4 million names)
+are decided this way in 3 to 4.5 s, where Vampire takes 7. The theorems
+over the SUMO base (NLP260+1 to NLP262+1) and HWV132-1 (unsatisfiable)
+still stop at the label bound. `THVM_ATP_FMB=0` drops the slot from the
 concurrent order and makes the lane give up at once
 ([env_knobs.md](env_knobs.md)).
 
