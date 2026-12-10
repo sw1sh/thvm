@@ -15,7 +15,8 @@
 // claimed; past the label range, a problem true when every atom is true is
 // Satisfiable and one with a negation or a conjecture is not; the
 // symmetry breaking numbers typed input's constants as declared and
-// untyped input's as the text first names them;
+// untyped input's as the text first names them; the multi-sorted search
+// grows a monotonic sort by a quarter after a cheap refutation;
 // a model the check rejects (the test hook g_fmb_corrupt negates the found
 // predicate tables) is not printed; arithmetic (TFA), polymorphic (TF1)
 // and higher-order (TH0) input is never claimed; THVM_ATP_FMB=0 makes the
@@ -397,6 +398,39 @@ int main(void) {
     g_fmb_typed = 0;
     fmb_reset();
     pc_sym_reset();
+  }
+
+  // Multi-sorted growth: each monotonic sort of the core one larger, a
+  // quarter larger after a cheap refutation, never past its bound.
+  {
+    static const struct { u32 jump, cap0; const char *want; } gc[] = {
+      { 0u, FMB_MS_MAX_SIZE, "9,4 8,5 " },
+      { 1u, FMB_MS_MAX_SIZE, "10,4 8,5 " },
+      { 1u, 9u, "9,4 8,5 " },
+    };
+    for (u32 c = 0; c < 3u; c++) {
+      memset(&g_fmb, 0, sizeof g_fmb);
+      FmbMs *ms = (FmbMs *)calloc(1u, sizeof(FmbMs));
+      ms->nsorts = 2u;
+      ms->mono[0] = ms->mono[1] = 1u;
+      ms->cap[0] = gc[c].cap0;
+      ms->cap[1] = FMB_MS_MAX_SIZE;
+      u8 sz[2] = { 8u, 4u };
+      u64 core[4] = { 3u, 0u, 0u, 0u };
+      int ok = fmb_ms_grow(ms, sz, core, (int)gc[c].jump);
+      char got[64] = "";
+      for (u32 k = 0; k < ms->nseen; k++) {
+        snprintf(got + strlen(got), sizeof got - strlen(got), "%u,%u ",
+                 ms->seen[2u * k], ms->seen[2u * k + 1u]);
+      }
+      check(ok && strcmp(got, gc[c].want) == 0, "ms_grow", gc[c].want);
+      printf("  ms_grow from 8,4%s, bound %u: %s\n", gc[c].jump ? " cheap" : "", gc[c].cap0, got);
+      free(ms->q);
+      free(ms->seen);
+      free(ms->seen_h);
+      free(ms);
+    }
+    memset(&g_fmb, 0, sizeof g_fmb);
   }
 
   if (g_fails == 0) {

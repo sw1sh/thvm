@@ -3297,6 +3297,7 @@ static void fmb_free_all(void) {
 #define FMB_MS_CELL_BUDGET 3e6
 #define FMB_MS_EXPAND_MAX  16e6
 #define FMB_MS_CONFLICTS   20000u
+#define FMB_MS_JUMP_CONFLICTS 100u
 #define FMB_MS_CANON_MAX   128u
 
 typedef struct {
@@ -3501,9 +3502,20 @@ static u32 fmb_ms_pop(FmbMs *ms) {
   return top;
 }
 
-// Queue the vectors one larger in each sort of core (the sorts that are not
-// monotonic grow together); 0 when memory runs out.
-static int fmb_ms_grow(FmbMs *ms, const u8 *sz, const u64 *core) {
+fn u32 fmb_ms_step(u32 v, int jump) {
+  return v + ((jump && v >= 4u) ? v / 4u : 1u);
+}
+
+// Queue the vectors a step larger in each sort of core (the sorts that are
+// not monotonic grow together, by one).  After a refutation within
+// FMB_MS_JUMP_CONFLICTS a monotonic sort grows by a quarter: a model at a
+// size passed over extends to the larger one.  HWV049_1 refutes every
+// size below its model at 62 in a few conflicts each; grounding the sizes
+// one apart took 2 s where one sort grows (HWV049_1) and found no model
+// in 15 s where two do (HWV049_4).  Growing the core's sorts jointly found
+// HWV049_4 in 0.7 s but overshot on ITP310_10 (31 sorts) into a vector
+// that took 5.8 s to solve.  0 when memory runs out.
+static int fmb_ms_grow(FmbMs *ms, const u8 *sz, const u64 *core, int jump) {
   u8 next[FMB_MS_MAX_SORTS];
   int nm_done = 0;
   for (u32 s = 0; s < ms->nsorts; s++) {
@@ -3517,7 +3529,8 @@ static int fmb_ms_grow(FmbMs *ms, const u8 *sz, const u64 *core) {
       nm_done = 1;
     }
     memcpy(next, sz, ms->nsorts);
-    next[s]++;
+    u32 v = ms->mono[s] ? fmb_ms_step(sz[s], jump) : sz[s] + 1u;
+    next[s] = (u8)((v < ms->cap[s]) ? v : ms->cap[s]);
     fmb_ms_normalize(ms, next);
     if (!fmb_ms_push(ms, next)) {
       return 0;
@@ -4045,7 +4058,7 @@ static int fmb_try_multisorted(const char *text, int deep) {
         memcpy(ms->ng[ms->nng].core, core, sizeof core);
         ms->nng++;
       }
-      if (!fmb_ms_grow(ms, sz, core)) {
+      if (!fmb_ms_grow(ms, sz, core, s->conflicts <= FMB_MS_JUMP_CONFLICTS)) {
         ms->done = 1u;
       }
     } else if (!g_fmb.stopped && !s->oom) {
@@ -4053,7 +4066,7 @@ static int fmb_try_multisorted(const char *text, int deep) {
         core[t >> 6] |= 1ull << (t & 63u);
       }
       ms->budget *= 2u;
-      if (!fmb_ms_grow(ms, sz, core)) {
+      if (!fmb_ms_grow(ms, sz, core, 0)) {
         ms->done = 1u;
       }
     } else if (g_fmb.stopped) {

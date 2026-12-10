@@ -169,6 +169,17 @@ is refuted:
   (20 million at most); a solve past its conflict budget (20000, doubling)
   grows every sort. Ordered by ground literals alone, KRS206+1 grew a cheap
   sort to 90 elements before its model at sizes 19, 6 and 3.
+* **Growth** (`fmb_ms_grow`). After a refutation within 100 conflicts
+  (`FMB_MS_JUMP_CONFLICTS`) a monotonic sort of the core grows by a quarter
+  instead of one (from 4 elements up): a model at a size passed over
+  extends to the larger one. HWV049_1 and HWV049_3 refute every size
+  below their models at 62 in a few conflicts each. Grounding the sizes one
+  apart took the builder 2.1 to 2.3 s where one sort grows (HWV049_1,
+  HWV049_3) and found no model in 15 s where two do (HWV049_2, HWV049_4);
+  they now take 0.5 and 3.4 to 3.7 s (Vampire's portfolio starts them at
+  77 elements, `fmbss=77`, and takes 3.8 to 7.5 s). Growing every sort of
+  the core at once found HWV049_4 in 0.7 s but overshot on ITP310_10, whose
+  cores name many of its 31 sorts, into a vector that took 5.8 s to solve.
 * **Claim.** The model is spread over one domain of the largest size, a
   smaller sort reading its last element for the elements past its size,
   and checked like any other.
@@ -356,9 +367,7 @@ concurrent order and makes the lane give up at once
 ## What it does not do yet
 
 * Sort-aware single-sorted climbing: past the multi-sorted search's
-  budget, the single-sorted search still refutes every size on its way up
-  (HWV049_2 and HWV049_4, which Vampire solves in 4 to 7 s, stop at size
-  18 at 15 s).
+  budget, the single-sorted search still refutes every size on its way up.
 * Function cells in the symmetry breaking beyond the constants.
 * A Tseitin name or Skolem function past arity 16 (wide conjectures the
   miniscoping does not narrow) stops the builder.
