@@ -136,6 +136,13 @@ the first sighting of a variable binds it, subsequent sightings
 check `kbo_eq(existing, current)`. Used in rewriting (find a redex)
 and in CP filtering (subsumption).
 
+The clausal engine (`src/fol/`) matches, unifies and substitutes through
+the `_n` entries (`thvm_match_n`, `thvm_unify_n`, ...) over a `FolSubst`
+of `FOL_MAX_VAR` (256) slots: a clause keeps up to 128 variables, the
+other premise of an inference renamed above them. The modal and QBF
+translations (SYN8xx, HWV05x) carry predicates of 40 to 114 arguments,
+past the equational engine's 64 slots.
+
 ### Substitution application
 
 `thvm_subst_apply(template, &subst)` walks the template and replaces
