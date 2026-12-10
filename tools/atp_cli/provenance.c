@@ -104,6 +104,12 @@ typedef struct {
   Term  t_pd;
   char *pd;
   int   pd_on, pd_parent;
+  // Vampire's naming (fol_name_vampire): the ENNF the named formula
+  // folds, and on a definition record pd_naming when pd is the half of
+  // the definition the clause set keeps.
+  Term  t_ennf;
+  char *ennf;
+  int   pd_naming;
 } ProvRec;
 
 typedef struct {

@@ -197,6 +197,26 @@ inapplicable:
   and the record with its operands named as a `definition_folding` step
   that cites them; CheckProof confirms that step by unfolding the names
   (`pc_fold_matches`, `tools/proof_check.c`).
+- **Vampire's naming** (`fol_name_vampire`, `src/fol/cnf.c`;
+  `THVM_ATP_FOF_VNM=1`): names subformulas as Vampire's `Shell/Naming.cpp`
+  does, on the extended NNF (`fol_ennf`: negations on atoms, equivalences
+  kept, a negated one an exclusive or) and before Skolemization, at the
+  naming threshold `nm` (`THVM_ATP_FOF_NM`, 8). Bottom-up, each subformula
+  counts the clauses its CNF would have, as it stands and, under an
+  equivalence, negated; a conjunction that is not on top, a disjunction or
+  an equivalence whose count reaches `nm + 1` has its largest argument
+  replaced by a fresh atom `def<n>(X..)` over the argument's free
+  variables. Outside equivalences every ENNF position is positive, so the
+  clause set takes only `def<n>(X..) => G` there, and a definition's
+  existentials Skolemize over its own variables. ITP021+4 names 1086
+  subformulas this way, against Vampire's 1104 `sP` names. A proof prints
+  the record's ENNF (`ennf_transformation`), each definition as the
+  equivalence it is (`introduced(definition, [new_symbols(naming,
+  [def<n>])])`), the record folded into the names (`definition_folding`),
+  and the half a one-way definition keeps (`definition_half`). CheckProof recomputes the ENNF
+  (`pc_ennf_step_matches`) and confirms the half (`pc_definition_half`).
+  It is off by default: across the in-process lanes, which were tuned
+  with the equivalence naming, it loses more problems than it gains.
 - **Wide-functor currying** (`tp_curry_wide`, `--curry`): an n-ary
   functor with arity > 8 (e.g. TOP052's `tuple/16`) is decomposed into nested
   binary `ap2` applications so the arity-8 flatterm reader can load it. Sound

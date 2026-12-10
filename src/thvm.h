@@ -3581,11 +3581,21 @@ fn Term fol_mk_ex (Term var, Term body);
 fn Term fol_nnf(Term f);
 // The same conversion, or zero when it exhausts its task budget.
 fn Term fol_nnf_bounded(Term f, u64 visits);
+// The extended NNF: negations on atoms, -> gone, <-> kept; the negation
+// of p <-> q is the exclusive or ¬(ennf(p) <-> ennf(q)).
+fn Term fol_ennf(Term f);
 // Name the operands of nested equivalences by fresh Tseitin atoms when
 // f's NNF would hold more than `cap` atoms; the definitions
 // ![X..] : (d(X..) <-> G), innermost first, come back in *defs (valid until
 // the next call).  Returns f itself when no naming is needed.
 fn Term fol_name_iff(Term f, u32 cap, Term **defs, u32 *ndefs);
+// Vampire's naming (Shell/Naming.cpp) at threshold nm on fol_ennf(f),
+// which comes back in *ennf: the named formula, the definitions
+// ![X..] : (d(X..) <-> G) innermost first in *defs, and in *kept what the
+// clause set takes of each (the definition under an equivalence, else
+// ![X..] : (d(X..) -> G)); all valid until the next call.  f itself, and
+// *ennf zero, when nothing is named.
+fn Term fol_name_vampire(Term f, u32 nm, Term *ennf, Term **defs, Term **kept, u32 *ndefs);
 
 // Skolemization: replaces every `∃y` with sk_n(x1..xk), where x1..xk
 // are the enclosing ∀-bound vars (past REWRITE_MAX_ARITY of them, only

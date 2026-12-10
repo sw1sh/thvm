@@ -712,6 +712,42 @@ static void test_tgt_nested_definitions(void) {
   unlink(tmp);
 }
 
+// Vampire's naming (fol_name_vampire, THVM_ATP_FOF_VNM=1) at threshold 2:
+// a1's disjunction names both conjunctions (one-way definitions), a2's
+// equivalence both of its sides (equivalences).  The proof folds the
+// record's ENNF into the names, keeps the needed half of each one-way
+// definition, and CheckProof confirms every step.
+static void test_vampire_naming(void) {
+  const char *name = "Vampire naming";
+  char tmp[] = "/tmp/test_atp_vnm_XXXXXX";
+  if (!write_problem(tmp, "fof(a1, axiom, ![X]: (p(X) | (q1(X) & q2(X) & q3(X)) | "
+                          "(r1(X) & r2(X) & r3(X)))).\n"
+                          "fof(a2, axiom, ![X]: ((a(X) | b(X)) <=> (c(X) & (d(X) | e(X))))).\n"
+                          "fof(a3, axiom, ~p(k)).\n"
+                          "fof(a4, axiom, ~r2(k)).\n"
+                          "fof(a5, axiom, a(k)).\n"
+                          "fof(goal, conjecture, q3(k) & c(k)).\n")) {
+    check(0, name, "mkstemp failed");
+    return;
+  }
+  static const char *const flags[] = {"--fof-sup=1", "--fof-sup-only=env", "--fol-sup=1",
+                                      "--fmb=0"};
+  setenv("THVM_ATP_FOF_VNM", "1", 1);
+  setenv("THVM_ATP_FOF_NM", "2", 1);
+  run_proof(tmp, 10, flags, 4, NULL);
+  unsetenv("THVM_ATP_FOF_VNM");
+  unsetenv("THVM_ATP_FOF_NM");
+  char what[66000];
+  snprintf(what, sizeof what, "want a Theorem through named subformulas:\n%s", g_out);
+  check(strstr(g_out, "SZS status Theorem") != NULL &&
+            strstr(g_out, "inference(ennf_transformation") != NULL &&
+            strstr(g_out, "inference(definition_folding") != NULL &&
+            strstr(g_out, "inference(definition_half") != NULL,
+        name, what);
+  check_proof_verified(name);
+  unlink(tmp);
+}
+
 // Pure predicates (fof_updr, Vampire's updr at the clause level): s is
 // pure, then p, then r, so only a != b is left, and the lane's saturation
 // of it claims CounterSatisfiable.  Without the cascade the clause
@@ -800,6 +836,7 @@ static void test_structural_skolemization(void) {
   Term existing = pc_parse_read("p(w) & (?[Y]:r(Y))", &scope);
   check(!pc_skolem_step_matches(existing, joined, names, 1u), "Skolemization",
         "a witness cannot reuse a symbol in its parent");
+
 }
 
 static void test_structural_cnf(void) {
@@ -976,6 +1013,7 @@ int main(void) {
   test_equality_proxy();
   test_updr_saturation();
   test_definition_halves();
+  test_vampire_naming();
   test_tgt_nested_definitions();
   test_iff_naming();
   test_quantified_nnf();

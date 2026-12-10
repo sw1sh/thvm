@@ -257,11 +257,14 @@ static void prov_serialize_all(FolClause **cls, const int *cls_rec, int ncl,
     if (pr->t_named != 0) {
       pr->named = prov_formula_text(pr->t_named, pr);
     }
+    if (pr->t_ennf != 0) {
+      pr->ennf = prov_formula_text(pr->t_ennf, pr);
+    }
     if (pr->t_nnf != 0) pr->nnf = prov_formula_text(pr->t_nnf, pr);
     if (pr->t_sk != 0 && pr->t_sk != pr->t_nnf)
       pr->sk = prov_formula_text(pr->t_sk, pr);
     // heap handles die with the load pass
-    pr->t_orig = pr->t_nnf = pr->t_sk = pr->t_named = pr->t_pd = 0;
+    pr->t_orig = pr->t_nnf = pr->t_sk = pr->t_named = pr->t_pd = pr->t_ennf = 0;
   }
 }
 
@@ -375,10 +378,14 @@ static int prov_emit_rec(FILE *fp, int rec) {
   }
   if (r->pd_on) {
     if (r->pd == NULL) return 0;
-    fprintf(fp, "fof(f%d_pd, plain, %s, inference(unused_predicate_definition_removal, "
-                "[status(thm)], [%s])).\n",
-            rec, r->pd, prev);
+    fprintf(fp, "fof(f%d_pd, plain, %s, inference(%s, [status(thm)], [%s])).\n", rec, r->pd,
+            r->pd_naming ? "definition_half" : "unused_predicate_definition_removal", prev);
     snprintf(prev, sizeof prev, "f%d_pd", rec);
+  }
+  if (r->ennf != NULL) {
+    fprintf(fp, "fof(f%d_ennf, plain, %s, inference(ennf_transformation, [status(thm)], [%s])).\n",
+            rec, r->ennf, prev);
+    snprintf(prev, sizeof prev, "f%d_ennf", rec);
   }
   if (r->nm_ndef > 0) {
     if (r->named == NULL) return 0;
@@ -1481,6 +1488,13 @@ static int g_fof_tseitin_recs = 0;   // records clausified definitionally
 // A record's NNF above this many atoms has its nested equivalences
 // named (fol_name_iff); SYN007+1.014's would hold 402,653,182.
 #define FOF_IFF_NAME_ATOMS (1u << 16)
+
+// Vampire's naming before Skolemization (fol_name_vampire, at the naming
+// threshold) in place of the equivalence naming alone: THVM_ATP_FOF_VNM=1.
+static int fof_vampire_naming(void) {
+  const char *e = getenv("THVM_ATP_FOF_VNM");
+  return e != NULL && atoi(e) != 0;
+}
 
 // One formula's clauses: NNF, Skolemization, then definitional or
 // distributive CNF.  NULL when the clausifier fails.
@@ -6011,17 +6025,19 @@ typedef struct {
 // clauses as left out of the given-clause lanes.
 static void fof_sink_formula(FofSink *s, const FofRead *q, Term g0, int rec, int is_conj,
                              Term orig, Term t_pd, u8 drop) {
-  Term *nm_def = NULL;
+  Term *nm_def = NULL, *nm_kept = NULL, ennf = 0;
   u32 n_nm = 0u;
   u32 nm_ts0 = g_fol_tseitin_next;
-  Term named = fol_name_iff(g0, FOF_IFF_NAME_ATOMS, &nm_def, &n_nm);
+  u32 vnm = fof_vampire_naming() ? fof_naming_threshold() : 0u;
+  Term named = vnm > 0u ? fol_name_vampire(g0, vnm, &ennf, &nm_def, &nm_kept, &n_nm)
+                        : fol_name_iff(g0, FOF_IFF_NAME_ATOMS, &nm_def, &n_nm);
   if (n_nm > 0u && (g_cli_verbose || getenv("THVM_TPTP_TRACE") != NULL)) {
-    fprintf(stderr, "TPTP: record %.*s: %u equivalence operand(s) named\n",
+    fprintf(stderr, "TPTP: record %.*s: %u subformula(s) named\n",
             (int)(q->nm_len < 96 ? q->nm_len : 96), q->body, n_nm);
   }
   int nm_first = g_prov_nrec;
   for (u32 k = 0; k <= n_nm; k++) {
-    Term g = (k == 0u) ? named : nm_def[k - 1u];
+    Term g = (k == 0u) ? named : nm_kept != NULL ? nm_kept[k - 1u] : nm_def[k - 1u];
     u32 sk0 = g_fol_skolem_next;
     u32 ts0 = g_fol_tseitin_next;
     Term nnf = 0, sk = 0;
@@ -6052,6 +6068,7 @@ static void fof_sink_formula(FofSink *s, const FofRead *q, Term g0, int rec, int
       }
       if (n_nm > 0u) {
         g_prov_rec[rec].t_named = named;
+        g_prov_rec[rec].t_ennf = ennf;
         g_prov_rec[rec].nm_def0 = nm_first;
         g_prov_rec[rec].nm_ndef = (int)n_nm;
       }
@@ -6060,11 +6077,16 @@ static void fof_sink_formula(FofSink *s, const FofRead *q, Term g0, int rec, int
       int dn = snprintf(dname, sizeof dname, "nm%u", nm_ts0 + k - 1u);
       crec = prov_rec_new(dname, (size_t)dn, "plain", "", 0);
       if (crec >= 0) {
-        prov_rec_stage(crec, 0, g, nnf, sk, sk0, g_fol_skolem_next,
+        prov_rec_stage(crec, 0, nm_def[k - 1u], nnf, sk, sk0, g_fol_skolem_next,
                        ts0, g_fol_tseitin_next, rec_tseitin);
         prov_rec_names(crec, g_prov_rec[rec].vnames, g_prov_rec[rec].nv);
         g_prov_rec[crec].nm_sym = nm_ts0 + k;
         g_prov_rec[crec].nm_first = nm_first;
+        if (g != nm_def[k - 1u]) {
+          g_prov_rec[crec].t_pd = g;
+          g_prov_rec[crec].pd_on = 1;
+          g_prov_rec[crec].pd_naming = 1;
+        }
       }
     }
     for (u32 i = 0; i < nc; i++) {

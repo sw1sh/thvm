@@ -4024,6 +4024,16 @@ static int pc_skolem_step_matches(Term parent, Term conclusion, const u32 *names
   return matches;
 }
 
+// The parent's extended NNF (fol_ennf: negations on atoms, equivalences
+// kept, a negated one written as ~(p <=> q) over the normal forms of p
+// and q) is the conclusion up to bound variable names.
+static int pc_ennf_step_matches(Term parent, Term conclusion) {
+  u64 mark = HEAP_NEXT;
+  int matches = pc_alpha_eq(fol_ennf(pc_close(parent)), conclusion);
+  HEAP_NEXT = mark;
+  return matches;
+}
+
 // A skolemisation step that introduces no symbol only moves universal
 // quantifiers to the front: the conclusion's matrix is the replayed
 // Skolemization's up to a renaming of variables, whatever order the two
@@ -4848,9 +4858,16 @@ static int pc_check_entail(const PcStep *st, const char **why) {
     return PC_VALID;
   }
   if (st->n_parents == 1 && !st->par_compound &&
-      strcmp(st->rule_name, "unused_predicate_definition_removal") == 0 &&
+      (strcmp(st->rule_name, "unused_predicate_definition_removal") == 0 ||
+       strcmp(st->rule_name, "definition_half") == 0) &&
       pc_definition_half(par[0], st->formula)) {
     *why = "one half of the definition";
+    return PC_VALID;
+  }
+  if (st->n_parents == 1 && !st->par_compound &&
+      strcmp(st->rule_name, "ennf_transformation") == 0 &&
+      pc_ennf_step_matches(par[0], st->formula)) {
+    *why = "the extended negation normal form of the parent";
     return PC_VALID;
   }
   if (st->n_parents == 2 && !st->par_compound &&
