@@ -892,13 +892,16 @@ TTerm /: Tanh[t_TTerm ? tensorTermQ] := TTanh[t]
 TTerm /: Exp[t_TTerm ? tensorTermQ] := TUOpExp2[TUOpMul[t, TUOpConst[N[Log2[E]], inheritDType[t]]]]
 TTerm /: Log[t_TTerm ? tensorTermQ] := TUOpMul[TUOpLog2[t], TUOpConst[N[Log[2]], inheritDType[t]]]
 
-(* Total[t]: REDUCE_SUM along axis 0 (matches WL's Total which sums
-   the outermost level).  Total[t, axis] reduces along an arbitrary
-   axis (1-indexed in WL convention; the runtime is 0-indexed so we
-   subtract).  Total[t, All] sums every axis to a scalar via repeated
-   reductions. *)
+(* Total's levels as the Wolfram Language's: Total[t] sums the outermost
+   level, Total[t, n] the levels 1 through n, Total[t, {n}] level n
+   alone and Total[t, {m, n}] levels m through n (the runtime's axes
+   count from 0).  Total[t, All] sums every axis to a scalar via
+   repeated reductions. *)
 TTerm /: Total[t_TTerm ? tensorTermQ] := TUOpReduce[t, 0, "SUM"]
-TTerm /: Total[t_TTerm ? tensorTermQ, axis_Integer] := TUOpReduce[t, axis - 1, "SUM"]
+TTerm /: Total[t_TTerm ? tensorTermQ, 1] := TUOpReduce[t, 0, "SUM"]
+TTerm /: Total[t_TTerm ? tensorTermQ, n_Integer ? Positive] := tSumAxes[t, Range[0, Min[n, Length[tUopShape[t]]] - 1]]
+TTerm /: Total[t_TTerm ? tensorTermQ, {n_Integer ? Positive}] := TUOpReduce[t, n - 1, "SUM"]
+TTerm /: Total[t_TTerm ? tensorTermQ, {m_Integer ? Positive, n_Integer ? Positive}] := tSumAxes[t, Range[m - 1, n - 1]]
 (* Total[t, All] sums every axis to a scalar -- a `.sum()` over all axes,
    so it carries the sum_acc_dtype f32 accumulation (tSumAxes). *)
 TTerm /: Total[t_TTerm ? tensorTermQ, All] := tSumAxes[t, Range[0, Length[tUopShape[t]] - 1]]

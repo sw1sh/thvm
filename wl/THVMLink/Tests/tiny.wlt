@@ -54,9 +54,19 @@ VerificationTest[
 VerificationTest[
     TInit[];
     m = TTensorCreate @ NumericArray[{{1.0, 2.0}, {3.0, 4.0}}, "Real32"];
-    Normal @ TTensorData @ TRealize @ Total[m, 2],
+    Normal @ TTensorData @ TRealize @ Total[m, {2}],
     {3.0, 7.0},
     TestID -> "tiny/sum-axis"
+]
+
+(* Total's levels are the Wolfram Language's: Total[m, 2] sums levels 1 and 2. *)
+VerificationTest[
+    TInit[];
+    t = TTensorCreate @ NumericArray[ArrayReshape[N @ Range[24], {2, 3, 4}], "Real32"];
+    Append[Normal @ TTensorData @ TRealize @ # & /@ {Total[t, 2], Total[t, {2}], Total[t, {2, 3}]},
+        First @ Normal @ TTensorData @ TRealize @ Total[t, 5]],
+    N @ With[{l = ArrayReshape[Range[24], {2, 3, 4}]}, {Total[l, 2], Total[l, {2}], Total[l, {2, 3}], Total[l, 5]}],
+    TestID -> "tiny/sum-levels"
 ]
 
 (* tiny/gemm: ones(N,N) @ eye(N) = ones(N,N).  eye supplied host-side. *)
