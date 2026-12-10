@@ -1,0 +1,28 @@
+[tasks]
+live_k2
+live_k3
+
+[options]
+mode live
+
+[engines]
+aiger suprove
+
+[script]
+plugin -i slang
+live_k2: read_slang --empty-blackboxes -G K=2 -G T=2 -G C=1 -G F=0 -G D=0 --top gpu_live tinygpu.v gpu_live.sv
+live_k3: read_slang --empty-blackboxes -G K=3 -G T=2 -G C=1 -G F=0 -G D=0 --top gpu_live tinygpu.v gpu_live.sv
+delete =live_check
+read_rtlil live.il
+hierarchy -top gpu_live
+prep -top gpu_live
+flatten
+memory_map -formal
+techmap
+opt -fast
+setundef -anyseq
+
+[files]
+tinygpu.v
+gpu_live.sv
+live.il

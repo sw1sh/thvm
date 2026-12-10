@@ -12,9 +12,12 @@ SystemVerilog:
 - `tests/atp/rtl/core_latency.sv` states one compute core's instruction
   periods for every program and every memory timing, and
   `core_latency.sby` proves them with SymbiYosys.
-- `tests/atp/rtl/gpu_latency.sv` states them for the whole chip (two
+- `tests/atp/rtl/gpu_latency.sv` states them for the whole chip (the
   cores, the dispatcher and the two memory controllers), with the delay
   the controllers add and the most that contention between the cores adds.
+- `tests/atp/rtl/gpu_live.sv` asks whether the chip serves every core's
+  loads eventually: it does with two cores, and with three on one data
+  channel the third can wait forever (`starve_tb.v` runs such a case).
 - `tests/atp/rtl/run.sh` fetches the pinned commit, converts it to Verilog
   with sv2v, runs every proof and checks that wrong periods are refuted.
 
@@ -97,6 +100,8 @@ every program:
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
 | `k2_t2_c1` | 2 | 2 | 1 | 0 | 0 | 6 | 22 | rIC3 | 238 s |
 | `k2_bmc` | 2 | 2 | 1 | 0 | 0 | 6 | 22 | yices, depth 32 | 263 s |
+| `f1d1_prove` | 2 | 2 | 1 | 1 | 1 | 8 | 26 | rIC3 | 26 min |
+| `f2d3_prove` | 2 | 2 | 1 | 2 | 3 | 10 | 34 | rIC3 | 49 min |
 
 The bounds are tight: the cover task `cover_k2` reaches a fetch that
 waited 6 cycles and a load that waited 22, both on core 1, which the
@@ -116,9 +121,59 @@ mutants below quickly. K is at least 2: with one core, the program memory
 controller's index of its consumer has width `$clog2(1)` = 0, which sv2v
 turns into part-selects that slang rejects.
 
+Slower memories move the bounds to FH = 2F + 6 and DH = 4D + 22: on an
+idle chip a fetch waits F + 2 and a load of two lanes 2D + 10, and the
+other core adds F + 4 to a fetch and two rounds of D + 6 to a load, one
+for each of its lanes. The cover tasks `f1d1_cover` and `f2d3_cover`
+reach each bound. The default tasks are the three of F = D = 0 (the two
+above and `cover_k2`); the others run on their own
+(`sby -f gpu_latency.sby f2d3_prove`), and their times are on a 32-core
+machine running other proofs beside them.
+
+Four threads on two channels take the same two rounds, and `t4c2_cover`
+reaches the same bounds, 6 and 22; `t4c2_prove`, which would show that
+nothing exceeds them, ran for two hours without an answer. Four threads
+on one channel take four rounds, and the most a lane waits is above 60
+cycles: rIC3 refutes DH = 49 and DH = 60, and the simulated run below
+reaches 66; DH = 80 ran for over an hour without an answer.
+
+### Reset
+
+The harness holds reset for two cycles (`RC = 2`). The dispatcher resets
+each core from a register it sets during its own reset
+(`src/dispatch.sv:45-50`), so a core sees reset one cycle late. With reset
+held for one cycle, a core runs that first cycle from its power-up state
+while the memory controllers come out of reset, and a fetch it requests
+then is answered after the core has been reset: when F >= 2 the answer
+lands on the core's first real fetch, sooner than F + 2. `f2d3_bmc`
+refutes the one-cycle reset at frame 13 on that lower bound. A host must
+hold tiny-gpu's reset for at least two cycles.
+
+### Three cores: a core can wait forever
+
+With three cores on one data channel there is no bound to prove. The data
+memory controller hands a free channel to the waiting consumer of lowest
+index (`src/controller.sv:72-93` scans them from 0), so cores 0 and 1 can
+keep the channel busy while core 2 waits. `gpu_live.sv` states the
+property directly, on the harness of `gpu_latency.sv` without its
+monitors: infinitely often, no lane of the last core is waiting for a data
+channel. super_prove proves it for two cores (`live_k2`, 4 minutes) and
+refutes it for three (`live_k3`, under a minute). yosys-slang reads no
+liveness assertions, so the property is a `$live` cell written in RTLIL
+(`live.il`) and linked in place of an empty module.
+
+super_prove's counterexample is a lasso without a trace, so `starve_tb.v`
+runs one in Icarus Verilog: every instruction a load, memories that answer
+at once, one block per core. In 5,000 cycles cores 0 and 1 have 416 and
+415 loads served and core 2 none: its lanes wait from the 18th cycle after
+start to the end. With two cores, core 1's longest wait in the same run is
+18 cycles. The contention bounds of the three-core chip were refuted at
+every value tried (DH = 38, 42, 48 and 60).
+
 ## What a failed proof looks like
 
-Each period changed by one cycle is refuted with a counterexample trace:
+Each period changed by one cycle, and the reset shortened by one, is
+refuted with a counterexample trace:
 
 | Mutant | Refuted at |
 | --- | --- |
@@ -127,6 +182,7 @@ Each period changed by one cycle is refuted with a counterexample trace:
 | RET's done at f + 6 | the done assertion, frame 9 |
 | chip: one block's fetch wait F + 1 | the one-block fetch assertion, frame 15 |
 | chip: lane rounds of D + 5 | the one-block load assertion, frame 27 |
+| chip: reset held one cycle (`RC = 1`, `f2d3_bmc`) | the fetch lower bound, frame 13 |
 
 `run.sh` runs these mutants after the proofs and fails if one survives.
 
@@ -137,17 +193,17 @@ Each period changed by one cycle is refuted with a counterexample trace:
   it.
   The proofs are about the converted text. tiny-gpu's own simulation tests
   run on the same conversion (its Makefile uses sv2v and Icarus).
-- **The engines**: ABC's PDR for the core and rIC3 for the chip, yices
-  through yosys-smtbmc for covers, bounded checks and replaying
-  counterexamples. No proof certificate is
-  produced or checked; a refuted mutant is evidence that the assertions
+- **The engines**: ABC's PDR for the core, rIC3 for the chip, super_prove
+  for liveness, yices through yosys-smtbmc for covers, bounded checks and
+  replaying counterexamples, and Icarus Verilog for the starvation run. No
+  proof certificate is produced or checked; a refuted mutant is evidence that the assertions
   bite, not proof that the engine is sound.
 - **The harness**: the monitors that count cycles and waits, and the
   assumptions: for the core, the thread count and block id fixed for the
   block and every memory request answered within W cycles; for the chip,
-  the thread count written before start, start held, and memories that
-  answer after F and D cycles. A wrong assumption makes the theorem about
-  a different chip.
+  the thread count written before start, start held, reset held two
+  cycles, and memories that answer after F and D cycles. A wrong
+  assumption makes the theorem about a different chip.
 
 ## Limits
 
@@ -155,13 +211,16 @@ Each period changed by one cycle is refuted with a counterexample trace:
   set by the scheduler's states, not by any arithmetic pipeline; the
   method carries over to a real core (Vortex is the next candidate), the
   numbers do not.
-- The parameters are fixed per task (T, W, K, C, F, D). The chip is proved
-  for two cores of two threads on one data channel with memories that
-  answer at once; larger configurations take the model checker longer than
-  an hour, and a statement for all of them needs a parameterized proof or
-  induction on the design's structure.
-- Liveness is stated as a bound (the next request within W + 8 or
-  2W + 10 cycles) under bounded memory response. tiny-gpu's own memory is
+- The parameters are fixed per task (T, W, K, C, F, D). The chip's bounds
+  are proved for two cores of two threads in the configurations of the
+  table; each takes the model checker up to an hour, four threads per core
+  take it longer than two, and a statement for all configurations needs a
+  parameterized proof or induction on the design's structure.
+  With three cores on one channel there is no bound (a core can starve);
+  three cores on more channels were not tried.
+- The core's liveness is stated as a bound (the next request within W + 8
+  or 2W + 10 cycles) under bounded memory response, and the chip's as
+  eventual service of the last core's lanes. tiny-gpu's own memory is
   outside the chip; its response time is an assumption.
 - Values are not proved: the theorems are about timing only. Branch
   divergence is unimplemented in tiny-gpu (all threads take the last
@@ -171,13 +230,15 @@ Each period changed by one cycle is refuted with a counterexample trace:
 
 ## Reproducing
 
-With the OSS CAD Suite (yosys, sby, yices, ABC, rIC3 and the slang
-plugin) and sv2v on `PATH`:
+With the OSS CAD Suite (yosys, sby, yices, ABC, rIC3, super_prove, Icarus
+Verilog and the slang plugin) and sv2v on `PATH`:
 
 ```bash
 tests/atp/rtl/run.sh
 ```
 
-It prints each task's verdict and each mutant's, and exits 1 unless every
-proof passes and every mutant is refuted. It takes about 10 minutes on a
-machine of 16 cores, which runs each file's tasks side by side.
+It prints each task's verdict, the starvation run and each mutant's
+verdict, and exits 1 unless every
+task ends as expected and every mutant is refuted. It takes about 20
+minutes on a machine of 32 cores, which runs each file's tasks side by
+side.

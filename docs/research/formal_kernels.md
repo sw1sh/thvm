@@ -242,8 +242,11 @@ TypeTheory paclet's page format, proving the theorems from scratch.
    proved unit costs. The whole chip, two cores sharing the memory
    controllers, is proved too: the controllers add 2 cycles to a fetch and
    4 to a lane, and contention at most 4 and 12 more, bounds the model
-   checker also reaches. Vortex, larger configurations and proofs for all
-   thread counts are next.
+   checker also reaches; with slower memories the bounds are 2F + 6 and
+   4D + 22. Two facts about the design came out: its reset must be held
+   two cycles, and with three cores on one data channel a core can wait
+   forever (liveness refuted, and a simulated run shows it). Vortex and
+   proofs for all configurations are next.
 
 What to stop doing: building instruction-set formalizations from scratch
 (PTX in Lean and AMD's pseudocode exist), and keeping separate IRs for the

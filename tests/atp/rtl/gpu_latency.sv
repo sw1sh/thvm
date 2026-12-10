@@ -18,7 +18,7 @@
 `default_nettype none
 module gpu_latency #(
   parameter K = 1, parameter T = 2, parameter C = 1, parameter F = 0, parameter D = 0,
-  parameter FH = 2, parameter DH = 4
+  parameter FH = 2, parameter DH = 4, parameter RC = 2
 ) (
   input wire           clk,
   input wire           start,
@@ -29,9 +29,16 @@ module gpu_latency #(
 );
   localparam TB = $clog2(T) + 1;
 
-  reg init = 1'b1;
-  always @(posedge clk) init <= 1'b0;
-  wire reset = init;
+  // Reset holds for RC cycles. The dispatcher resets the cores a cycle after its own reset, so with RC = 1 a core
+  // runs from its power-up state while the memory controllers are already out of reset, and a request it makes
+  // then is served after it has been reset: when F >= 2 the answer lands on its first real fetch.
+  reg [1:0] rcount = 2'd0;
+  wire      reset  = rcount < RC;
+  always @(posedge clk) begin
+    if (reset) begin
+      rcount <= rcount + 2'd1;
+    end
+  end
 
   reg started = 1'b0;
   always @(posedge clk) started <= reset ? 1'b0 : (started || start);
