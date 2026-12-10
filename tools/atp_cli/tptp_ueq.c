@@ -252,6 +252,72 @@ static u8 tp_rec_in_main(u32 rec_ix) {
 // starts mid-line and a /* */ block are blanked last: the record scanner
 // would read them as formula text.  A text too large to read whole is cut
 // down by tp_sine_text.
+// Append an include's expansion to b without its comment lines.
+static void tp_put_uncommented(TpBuf *b, const char *body) {
+  const char *bp = body;
+  while (*bp != '\0') {
+    const char *beol = strchr(bp, '\n');
+    size_t bll = (beol != NULL) ? (size_t)(beol - bp) : strlen(bp);
+    const char *bt = bp;
+    size_t btl = bll;
+    while (btl > 0 && isspace((unsigned char)*bt)) { bt++; btl--; }
+    if (!(btl > 0 && *bt == '%')) {
+      tp_buf_put(b, bp, bll);
+      tp_buf_put(b, "\n", 1);
+    }
+    if (beol == NULL) break;
+    bp = beol + 1;
+  }
+}
+
+// Put each deferred include body huge[0..n) (offsets ascending) back where
+// its include stood in *out, as the inline path copies a smaller one: its
+// comment lines dropped, the copy an include range.  The include ranges
+// *lo/*hi (*nr of them) after an insertion shift by its length.
+static void tp_splice_huge(TpBuf *out, const TsChunk *huge, u32 n, size_t **lo, size_t **hi,
+                           u32 *nr, u32 *cap) {
+  TpBuf nb = {0};
+  tp_buf_put(&nb, "", 0);
+  u32 nmax = *nr + n;
+  size_t *nl = (size_t *)malloc(((size_t)nmax + 1u) * sizeof(size_t));
+  size_t *nh = (size_t *)malloc(((size_t)nmax + 1u) * sizeof(size_t));
+  if (nl == NULL || nh == NULL) {
+    tp_giveup("TPTP preprocessing: out of memory");
+  }
+  u32 k = 0u, ri = 0u;
+  size_t from = 0u;
+  for (u32 h = 0; h <= n; h++) {
+    size_t at = (h < n) ? huge[h].at : out->n;
+    size_t shift = nb.n - from;
+    tp_buf_put(&nb, out->s + from, at - from);
+    while (ri < *nr && (*lo)[ri] < at) {
+      nl[k] = (*lo)[ri] + shift;
+      nh[k] = (*hi)[ri] + shift;
+      k++;
+      ri++;
+    }
+    from = at;
+    if (h == n) {
+      break;
+    }
+    size_t blo = nb.n;
+    tp_put_uncommented(&nb, huge[h].s);
+    if (nb.n > blo) {
+      nl[k] = blo;
+      nh[k] = nb.n;
+      k++;
+    }
+  }
+  free(out->s);
+  *out = nb;
+  free(*lo);
+  free(*hi);
+  *lo = nl;
+  *hi = nh;
+  *nr = k;
+  *cap = nmax + 1u;
+}
+
 static char *tp_preprocess(const char *problem_path, const char *raw) {
   free(g_tp_rec_in_main);
   g_tp_rec_in_main = NULL;
@@ -297,21 +363,7 @@ static char *tp_preprocess(const char *problem_path, const char *raw) {
         continue;
       }
       size_t lo = out.n;
-      // drop the comment lines of the expansion too
-      const char *bp = body;
-      while (*bp != '\0') {
-        const char *beol = strchr(bp, '\n');
-        size_t bll = (beol != NULL) ? (size_t)(beol - bp) : strlen(bp);
-        const char *bt = bp;
-        size_t btl = bll;
-        while (btl > 0 && isspace((unsigned char)*bt)) { bt++; btl--; }
-        if (!(btl > 0 && *bt == '%')) {
-          tp_buf_put(&out, bp, bll);
-          tp_buf_put(&out, "\n", 1);
-        }
-        if (beol == NULL) break;
-        bp = beol + 1;
-      }
+      tp_put_uncommented(&out, body);
       size_t hi = out.n;
       free(body);
       if (hi > lo) {
@@ -358,11 +410,14 @@ static char *tp_preprocess(const char *problem_path, const char *raw) {
     int rc = tp_sine_text(chunks, 1u + n_huge, rin, n_inc, TP_SINE_TEXT_SYMS, TP_SINE_TEXT_CAP,
                           &sel, &rout, &nout);
     free(rin);
+    if (rc == -2) {
+      // Nothing to select from: the text goes on whole, as one within the
+      // symbol range does, and the parser decides what becomes of it.
+      tp_splice_huge(&out, huge, n_huge, &inc_lo, &inc_hi, &n_inc, &cap_inc);
+      tp_blank_comments(out.s);
+    }
     for (u32 i = 0; i < n_huge; i++) {
       free((char *)huge[i].s);
-    }
-    if (rc == -2) {
-      tp_giveup("problem exceeds symbol bound, and no conjecture selects from it");
     }
     if (rc == -3) {
 #ifdef THVM_TPTP_EMBEDDED
@@ -372,7 +427,7 @@ static char *tp_preprocess(const char *problem_path, const char *raw) {
       exit(2);
 #endif
     }
-    if (rc < 0) {
+    if (rc == -1) {
 #ifdef THVM_TPTP_EMBEDDED
       cli_fe_check("TPTP premise selection");
 #endif

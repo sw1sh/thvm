@@ -98,7 +98,10 @@ inapplicable:
   records. An include file of 64 MB or more is never copied into the
   problem text; the selection reads it where it was loaded. The lanes then
   run on the selected records as on any problem. Without a non-axiom
-  record there is nothing to select from, and the problem is ResourceOut.
+  record there is nothing to select from: the text goes on whole, each
+  deferred include body back where its include stood (`tp_splice_huge`),
+  and a signature past the label range then gives up in the clausifier
+  (ResourceOut).
 - **SInE axiom selection** (`tp_sine_select`): for oversized knowledge bases
   (CSR family, 8k+ clauses) goal-directed relevance pruning cuts the problem
   to the reachable slice before the capacity checks. The trigger discipline
