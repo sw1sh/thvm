@@ -485,7 +485,11 @@ u64             dtype_storage_bytes(u32 dt, u64 numel);
                              //   uop/sym.c lowers to xpow or xpow_int at emit.
 #define UOP_THREEFRY    46   // heap = [x, key]; tinygrad's Ops.THREEFRY over uint64 x and key,
                              //   thvm_threefry (codegen/threefry.c) in kernels and the walker.
-// 47-50: unassigned.
+// Identity forward; the cotangent passing it back is made contiguous (tinygrad
+// Ops.CONTIGUOUS_BACKWARD, mixin/gradient.py:68).  Heap = [src].  materialize
+// strips it with DETACH (materialize_strip_detach).
+#define UOP_CONTIGUOUS_BACKWARD 47
+// 48-50: unassigned.
 // UOP_COPY: lazy device transfer.  Heap = [src, NUM(device+1)] (arity 1,
 //   src is the only child; the trailing NUM holds the EXPLICIT target
 //   device, device+1 so generic=-1 stores as 0).  The COPY carries src's

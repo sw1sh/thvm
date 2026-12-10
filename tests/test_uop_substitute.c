@@ -63,6 +63,9 @@ int main(void) {
     Term d = uop_substitute(uop_detach(x), &a, &b, 1);   // a DETACH is not hash-consed
     CHECK_EQ(term_ext(d), UOP_DETACH);
     CHECK_EQ(heap_read(term_val(d)), x2);
+    Term cb = uop_substitute(uop_contiguous_backward(x), &a, &b, 1);
+    CHECK_EQ(term_ext(cb), UOP_CONTIGUOUS_BACKWARD);
+    CHECK_EQ(heap_read(term_val(cb)), x2);
     CHECK_EQ(uop_substitute(uop_copy_dev(x, 0), &a, &b, 1), uop_copy_dev(x2, 0));
     CHECK_EQ(uop_substitute(x, &c, &c, 1), x);
   }
@@ -71,7 +74,7 @@ int main(void) {
   {
     u64 loc = heap_alloc(1);
     heap_set(loc, a);
-    CHECK(substitute_stops(term_new(0, TAG_UOP, 47, loc), a, b));
+    CHECK(substitute_stops(term_new(0, TAG_UOP, 48, loc), a, b));
   }
 
   thvm_free();

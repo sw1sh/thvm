@@ -58,6 +58,7 @@ _uop_reduce = _bind("py_uop_reduce", c_uint64,
                     c_uint32, c_uint32, ctypes.POINTER(c_uint32), c_uint64)
 _uop_store = _bind("py_uop_store", c_uint64, c_uint64, c_uint64, c_uint64)
 _uop_detach = _bind("py_uop_detach", c_uint64, c_uint64)
+_uop_contiguous_backward = _bind("py_uop_contiguous_backward", c_uint64, c_uint64)
 _uop_gather = _bind("py_uop_gather", c_uint64, c_uint64, c_uint64, c_uint32)
 _uop_scatter = _bind("py_uop_scatter", c_uint64, c_uint64, c_uint64, c_uint64,
                      c_uint32, c_uint32, c_uint32)
@@ -312,6 +313,9 @@ class Thvm:
 
     def detach(self, src: Term) -> Term:
         return Term(_uop_detach(c_uint64(int(src))))
+
+    def contiguous_backward(self, src: Term) -> Term:
+        return Term(_uop_contiguous_backward(c_uint64(int(src))))
 
     def gather(self, src: Term, idx: Term, dim: int) -> Term:
         """UOP_GATHER, or Term(0) when the operands fail uop_gather's checks."""

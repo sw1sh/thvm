@@ -17,6 +17,7 @@ fn u8 uop_arity(u8 op) {
     case UOP_RESHAPE: case UOP_PERMUTE: case UOP_EXPAND:
     case UOP_PAD:     case UOP_SHRINK:  case UOP_FLIP:
     case UOP_REDUCE:  case UOP_LOAD:    case UOP_DETACH:
+    case UOP_CONTIGUOUS_BACKWARD:
     case UOP_CAST:    case UOP_BITCAST:
     // COPY = [src, NUM(device + 1)].
     case UOP_COPY:
@@ -198,7 +199,7 @@ static int term_shape_in_uncached(Term t, u32 env_id, Shape *out) {
   // AFTER = [node, dep] has node's shape.
   if (uop_is_unary_elementwise(op) || op == UOP_LOAD || op == UOP_FLIP
       || op == UOP_CAST || op == UOP_BITCAST || op == UOP_DETACH
-      || op == UOP_COPY || op == UOP_AFTER) {
+      || op == UOP_CONTIGUOUS_BACKWARD || op == UOP_COPY || op == UOP_AFTER) {
     return term_shape_in(heap_read(loc), 0, out);
   }
   // BUFFERIZE has its value's shape, as tinygrad's STAGE does
@@ -333,7 +334,8 @@ fn int term_dtype_in(Term t, u32 env_id, u32 *out) {
         || op == UOP_PAD     || op == UOP_SHRINK  || op == UOP_FLIP
         || op == UOP_REDUCE  || op == UOP_LOAD    || op == UOP_ASSIGN
         || op == UOP_BUFFERIZE || op == UOP_COPY
-        || op == UOP_GATHER  || op == UOP_SCATTER) {
+        || op == UOP_GATHER  || op == UOP_SCATTER
+        || op == UOP_DETACH  || op == UOP_CONTIGUOUS_BACKWARD) {
       Term src0 = heap_read(loc);
       return term_dtype_in(src0, env_id, out);
     }

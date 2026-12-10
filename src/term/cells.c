@@ -62,6 +62,7 @@ fn u32 term_cells(Term t, Term const *mem) {
         case UOP_INVALID:     return 1;       // [NUM(0)]
         case UOP_DEFINE_VAR:  return 1;       // [NUM(packed_extent)]
         case UOP_DETACH:      return 1;       // [src]
+        case UOP_CONTIGUOUS_BACKWARD: return 1; // [src]
         case UOP_RANGE:                       // [NUM(axis_id), NUM(axis_type), NUM(extent)]
         case UOP_IWHERE: case UOP_STORE:      // [cond,then,else] / [buf,addr,value]
         case UOP_OPT:                         // [target, NUM(kind), NUM(factor)]

@@ -107,6 +107,15 @@ int main(void) {
   check_leaf_sup(g_neg, a);
   CHECK_EQ(term_ext(sup_grad(g_neg)), UOP_NEG);
 
+  TEST_BEGIN("grad/no-target-contiguous-backward-stages-cotangent");
+  // tinygrad mixin/gradient.py:68: the cotangent passes as ctx.contiguous().
+  Term cb   = uop_contiguous_backward(a);
+  Term g_cb = wnf(uop_grad(cb, gy));
+  check_leaf_sup(g_cb, a);
+  CHECK_EQ(term_ext(sup_grad(g_cb)), UOP_BUFFERIZE);
+  CHECK_EQ(uop_bufferize_n_ranges(sup_grad(g_cb)), 0u);
+  CHECK_EQ(heap_read(term_val(sup_grad(g_cb))), gy);
+
   TEST_BEGIN("grad/no-target-reduce-sum-expands-cotangent");
   Term red = uop_reduce(REDUCE_SUM, 0, a);
   Term g_red = wnf(uop_grad(red, gy));

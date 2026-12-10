@@ -135,8 +135,9 @@ enter:
         whnf = interact_kernel(next);
         goto apply;
       }
-      if (op == UOP_DETACH) {
-        // Forward, DETACH is the identity: unwrap to its child.
+      if (op == UOP_DETACH || op == UOP_CONTIGUOUS_BACKWARD) {
+        // Forward, DETACH and CONTIGUOUS_BACKWARD are the identity: unwrap to
+        // the child.
         next = heap_read(term_val(next) + 0);
         goto enter;
       }

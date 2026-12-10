@@ -1501,6 +1501,18 @@ static Term interact_grad_dispatch(Term grad_term) {
       // Stop-gradient: the child is a constant to the backward.
       return grad_zero_at(y);
 
+    case UOP_CONTIGUOUS_BACKWARD: {
+      // tinygrad mixin/gradient.py:68: the cotangent, contiguous (STAGE, as
+      // UOp.contiguous at uop/ops.py:587-591 leaves a buffer or a STAGE as is).
+      Term g = term_resolve(gy);
+      int  is_stage = term_tag(g) == TAG_UOP && term_ext(g) == UOP_BUFFERIZE
+                   && uop_bufferize_n_ranges(g) == 0;
+      int  is_base  = term_tag(g) == TAG_TEN && TENS[term_val(g)].nviews == 0
+                   && TENS[term_val(g)].view.contiguous && TENS[term_val(g)].view.offset == 0;
+      Term gc = (is_stage || is_base) ? gy : uop_bufferize_new(gy, UOP_SCOPE_GLOBAL, 0, 0, NULL);
+      return grad_bwd_for_child(heap_read(y_loc), gc);
+    }
+
     default:
       return grad_term;
   }

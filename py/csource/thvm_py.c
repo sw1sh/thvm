@@ -79,6 +79,7 @@ EXPORT uint64_t py_uop_store(uint64_t buf, uint64_t addr, uint64_t value) {
 }
 
 EXPORT uint64_t py_uop_detach(uint64_t src) { return uop_detach(src); }
+EXPORT uint64_t py_uop_contiguous_backward(uint64_t src) { return uop_contiguous_backward(src); }
 
 // Indexed ops (uop/gather.c, uop/scatter.c): 0 when the operands fail the
 // constructor's checks; the frontend raises.
@@ -651,6 +652,7 @@ EXPORT char const *py_uop_op_name(uint64_t t) {
     case UOP_SHRINK:     return "SHRINK";
     case UOP_FLIP:       return "FLIP";
     case UOP_DETACH:     return "DETACH";
+    case UOP_CONTIGUOUS_BACKWARD: return "CONTIGUOUS_BACKWARD";
     case UOP_ADD:        return "ADD";
     case UOP_MUL:        return "MUL";
     case UOP_NEG:        return "NEG";

@@ -3258,6 +3258,7 @@ static char const *bypass_dbg_op_name(u8 op) {
     case UOP_STORE:       return "STORE";
     case UOP_BUFFERIZE:   return "BUFFERIZE";
     case UOP_DETACH:      return "DETACH";
+    case UOP_CONTIGUOUS_BACKWARD: return "CONTIGUOUS_BACKWARD";
     case UOP_GATHER:      return "GATHER";
     case UOP_SCATTER:     return "SCATTER";
     default:              return "?";
@@ -4989,6 +4990,11 @@ static Term materialize_write_forward(u64 cloc) {
 // at UOP_KERNEL.
 static void materialize_store_target(u64 loc, u32 kids0);
 
+// The identity-forward gradient markers, DETACH and CONTIGUOUS_BACKWARD.
+static int op_is_grad_marker(u32 op) {
+  return op == UOP_DETACH || op == UOP_CONTIGUOUS_BACKWARD;
+}
+
 static void materialize_inner_assigns_rec(Term term, u8 *visited, u64 cap) {
   if (term_tag(term) != TAG_UOP) return;
   u32 op = term_ext(term);
@@ -5029,11 +5035,11 @@ static void materialize_inner_assigns_rec(Term term, u8 *visited, u64 cap) {
       }
       // A value read of a compiled write reads its src kernel's output
       // (materialize_write_forward).  An AFTER's dependency is no read, and a
-      // movement, BITCAST or DETACH may lead to a write's target, as
+      // movement, BITCAST, DETACH or CONTIGUOUS_BACKWARD may lead to a write's target, as
       // tinygrad's assign walks down to the storage it writes (tensor.py:
       // 259-262): forwarding there would retarget that write.
       if (op != UOP_AFTER && !op_is_view_movement((u8)op) && op != UOP_PAD
-          && op != UOP_BITCAST && op != UOP_DETACH) {
+          && op != UOP_BITCAST && !op_is_grad_marker(op)) {
         Term fwd = materialize_write_forward(cloc);
         if (fwd != 0) {
           heap_set(loc + i, fwd);
@@ -5270,13 +5276,14 @@ static void materialize_inner_stages(Term term) {
   free(visited);
 }
 
-// Strip UOP_DETACH(x) -> x in place across a UOp DAG, chains included, so the
-// stop-gradient marker never reaches kernel lifting, the renderer or the
-// walker: it is the identity on values, and the backward was built before
-// materialize.
+// Strip UOP_DETACH(x) and UOP_CONTIGUOUS_BACKWARD(x) -> x in place across a
+// UOp DAG, chains included, so the gradient markers never reach kernel
+// lifting, the renderer or the walker: they are the identity on values, and
+// the backward was built before materialize (tinygrad's
+// schedule/rangeify.py:163-164).
 static Term materialize_strip_detach_rec(Term term, u8 *visited, u64 cap) {
   for (int hops = 0; hops < 64 && term_tag(term) == TAG_UOP
-                     && term_ext(term) == UOP_DETACH; hops++) {
+                     && op_is_grad_marker(term_ext(term)); hops++) {
     term = heap_read(term_val(term) + 0);
   }
   if (term_tag(term) != TAG_UOP) return term;
@@ -5302,7 +5309,7 @@ static Term materialize_strip_detach(Term term) {
   u8 *visited = (u8 *)calloc(cap, 1);
   if (visited == NULL) {  // OOM: skip memoization, still de-DETACH the root
     for (int hops = 0; hops < 64 && term_tag(term) == TAG_UOP
-                       && term_ext(term) == UOP_DETACH; hops++)
+                       && op_is_grad_marker(term_ext(term)); hops++)
       term = heap_read(term_val(term) + 0);
     return term;
   }
@@ -5639,9 +5646,9 @@ fn Term thvm_materialize(Term term) {
     // produced one instead of re-emitting its kernel.
     materialize_subst_cached_inplace(term);
   }
-  // DETACH is the identity at runtime and the backward is already built: unwrap
-  // it.
-  if (term_ext(term) == UOP_DETACH) {
+  // DETACH and CONTIGUOUS_BACKWARD are the identity at runtime and the backward
+  // is already built: unwrap them.
+  if (op_is_grad_marker(term_ext(term))) {
     return thvm_materialize(heap_read(term_val(term) + 0));
   }
   // A bare BUFFERIZE: tinygrad's STAGE, py's contiguous() (materialize_stage).

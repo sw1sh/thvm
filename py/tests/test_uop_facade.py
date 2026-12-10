@@ -81,6 +81,19 @@ class TestUOpFacade(unittest.TestCase):
         self.assertEqual(head.tolist(), [3.0])
         self.assertEqual(full.tolist(), [1.0, 2.0])
 
+    def test_contiguous_backward_is_its_own_op(self):
+        t = Tensor([[1, 2], [3, 4]]).contiguous().realize()
+        cb = t.contiguous_backward()
+        self.assertIs(cb.uop.base.op, Ops.CONTIGUOUS_BACKWARD)
+        cb[:, 1:2].assign(Tensor.ones(2, 1, dtype=dtypes.int).contiguous().realize())
+        self.assertEqual(cb.tolist(), [[1, 1], [3, 1]])
+
+    def test_a_gradient_through_contiguous_backward_is_unchanged(self):
+        x = Tensor([[1.0, 2.0], [3.0, 4.0]])
+        w = Tensor([[5.0, 6.0], [7.0, 8.0]])
+        (x.permute(1, 0).contiguous_backward() * w).sum().backward()
+        self.assertEqual(x.grad.tolist(), [[5.0, 7.0], [6.0, 8.0]])
+
     def test_a_bound_variable_is_a_uop(self):
         self.assertIsInstance(Variable("i", 0, 4).bind(2), UOp)
         self.assertEqual(Variable("i", 0, 4).bind(2) + 1, 3)

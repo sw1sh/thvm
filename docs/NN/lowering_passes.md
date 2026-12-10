@@ -105,7 +105,7 @@ kernel that stores into its write's dst (below) is the write: the
 reader reads dst through an alias whose `producer_kid` is that
 kernel, so the kernel runs first and nothing is copied.  Two kinds
 of reader keep the write and wait one realize iteration for it to
-land: a movement, BITCAST or DETACH, which may lead to another
+land: a movement, BITCAST, DETACH or CONTIGUOUS_BACKWARD, which may lead to another
 write's target (forwarding would retarget that write), and any
 reader of a write whose kernel keeps its own output and reads its
 own dst, even through an earlier kernel (the kernel would re-fire on

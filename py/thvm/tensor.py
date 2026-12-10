@@ -488,10 +488,11 @@ class Tensor(OpMixin, metaclass=_TensorMeta):
         return Tensor._from_term(_TH.stage(t), self._dtype, self._shape)
 
     def contiguous_backward(self) -> "Tensor":
-        """tinygrad mixin/elementwise.py:68-72: the identity forward; tinygrad's gradient through it
-        is made contiguous, a layout choice with the same values, which thvm's scheduler makes on its
-        own."""
-        return self
+        """tinygrad mixin/elementwise.py:50-54: UOP_CONTIGUOUS_BACKWARD, the identity forward, and
+        the gradient through it made contiguous (mixin/gradient.py:68)."""
+        t = Tensor._from_term(_TH.contiguous_backward(self.term), self._dtype, self._shape)
+        t._pin(lazy=True)
+        return self._as_view(t, lambda b: b.contiguous_backward(), lambda x: (x, None))
 
     def clone(self, device=None) -> "Tensor":
         """Fresh storage holding self's value, a lazy assign into a new buffer, so backward() reaches
