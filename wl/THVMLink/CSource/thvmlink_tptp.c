@@ -829,7 +829,7 @@ static const char *tptp_solve(const char *text, double deadline, TptpSolveOption
   u8 *goals;
   int count;
   tp_fof_load(pre, &clauses, &goals, &count);
-  if (!is_ueq && is_thf && count > 0) {
+  if (!is_ueq && !is_tff && count > 0) {
     int all_ueq = 1;
     for (int i = 0; i < count; i++) {
       if (clauses[i] == NULL || clauses[i]->n_lits != 1u ||
@@ -840,6 +840,9 @@ static const char *tptp_solve(const char *text, double deadline, TptpSolveOption
     }
     if (all_ueq) {
       is_ueq = 1;
+      if (g_tptp_trace) {
+        fprintf(stderr, "tptp: %d clause(s), all unit equations: the UEQ portfolio\n", count);
+      }
     }
   }
   const char *proved = g_cli_fof_conjecture ? "Theorem" : "Unsatisfiable";

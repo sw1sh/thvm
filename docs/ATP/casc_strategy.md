@@ -109,6 +109,16 @@ inapplicable:
   disables).
 - **FOF / non-unit CNF front end** (`--fof`, default on): clausify and
   encode into unit equations -- section 3.1.
+- **Unused predicate definitions** (`fof_drop_unused_defs_ueq`,
+  `tools/atp_cli/fof_split.c`): a definition `![X..]: (p(X..) <=> F)` of a
+  predicate no other formula uses goes (Vampire's `updr`,
+  `Shell/PredicateDefinition.cpp`; removing one can leave another unused)
+  when what is left clausifies to unit equations only. The definition is a
+  conservative extension, so a proof or a saturation of the rest answers for
+  the problem. A clause set of unit equations, from a FOF or CNF problem as
+  from a THF one, runs the in-process unit-equality portfolio
+  (`wl/THVMLink/CSource/thvmlink_tptp.c`), which proves KLE100+1 from the
+  Kleene algebra axioms once `leq`'s definition is gone, and REL024+2.
 - **Wide-functor currying** (`tp_curry_wide`, `--curry`): an n-ary
   functor with arity > 8 (e.g. TOP052's `tuple/16`) is decomposed into nested
   binary `ap2` applications so the arity-8 flatterm reader can load it. Sound

@@ -4753,6 +4753,313 @@ static void fof_cls_reserve(FolClause ***cls, u8 **ccnj, int **cls_rec,
   *cap = ncap;
 }
 
+// --- unused predicate definitions (Vampire updr) ---------------------------
+// Vampire removes a definition ![X..]: (p(X..) <=> F) of a predicate that no
+// other unit uses (Shell/PredicateDefinition.cpp: p's arguments are distinct
+// variables, F does not use p and has no other free variable), and repeats
+// while a removal leaves another definition unused.  Here the removal
+// decides whether a problem is unit-equational: the records go only when
+// every clause left is a unit equation, and the in-process portfolio then
+// runs its unit-equality schedule (KLE100+1's leq).  A definition of an
+// otherwise unused predicate is a conservative extension, so a refutation
+// or a saturation of the rest answers for the problem.
+typedef struct { Term t; u8 exit; } FofUdTask;
+static FofUdTask *g_ud_task = NULL;
+static u32        g_ud_task_cap = 0u;
+static int        g_fof_udefs_dropped = 0;
+
+// The distinct predicates of formula f (symbol indices, stamped `mark` in
+// seen[]) appended to *list; -1 on OOM.
+static int fof_ud_preds(Term f, u32 *seen, u32 mark, u32 **list, u32 *n, u32 *cap) {
+  u32 nt = 0u;
+  FOL_RESERVE(g_ud_task, g_ud_task_cap, nt);
+  g_ud_task[nt++] = (FofUdTask){f, 0u};
+  while (nt > 0u) {
+    Term x = g_ud_task[--nt].t;
+    if (term_tag(x) != TAG_CTR) {
+      continue;
+    }
+    u32 lab = term_ext(x);
+    if (fol_is_connective(lab)) {
+      u32 first = (lab == FOL_LAB_ALL || lab == FOL_LAB_EX) ? 1u : 0u;
+      u32 k = term_ctr_n(x);
+      FOL_RESERVE(g_ud_task, g_ud_task_cap, nt + k);
+      for (u32 i = first; i < k; i++) {
+        g_ud_task[nt++] = (FofUdTask){term_ctr_at(x, i), 0u};
+      }
+      continue;
+    }
+    int ix = fol_label_is_eq(lab) ? -1 : pc_ix_of(lab);
+    if (ix < 0 || seen[ix] == mark) {
+      continue;
+    }
+    seen[ix] = mark;
+    if (*n >= *cap) {
+      u32 ncap = (*cap == 0u) ? 16u : 2u * *cap;
+      u32 *nl = (u32 *)realloc(*list, (size_t)ncap * sizeof(u32));
+      if (nl == NULL) {
+        return -1;
+      }
+      *list = nl;
+      *cap = ncap;
+    }
+    (*list)[(*n)++] = (u32)ix;
+  }
+  return 0;
+}
+
+// Per variable id: the mark of the head arguments, and how many binders
+// of the walk in progress bind it.
+static u32 *g_ud_argv = NULL;
+static u32 *g_ud_bound = NULL;
+static u32  g_ud_vcap = 0u;
+
+static int fof_ud_fit(u32 id) {
+  if (id < g_ud_vcap) {
+    return 1;
+  }
+  u32 ncap = (g_ud_vcap == 0u) ? 256u : g_ud_vcap;
+  while (ncap <= id) {
+    ncap *= 2u;
+  }
+  u32 *na = (u32 *)realloc(g_ud_argv, (size_t)ncap * sizeof(u32));
+  if (na == NULL) {
+    return 0;
+  }
+  g_ud_argv = na;
+  u32 *nb = (u32 *)realloc(g_ud_bound, (size_t)ncap * sizeof(u32));
+  if (nb == NULL) {
+    return 0;
+  }
+  g_ud_bound = nb;
+  memset(g_ud_argv + g_ud_vcap, 0, (size_t)(ncap - g_ud_vcap) * sizeof(u32));
+  memset(g_ud_bound + g_ud_vcap, 0, (size_t)(ncap - g_ud_vcap) * sizeof(u32));
+  g_ud_vcap = ncap;
+  return 1;
+}
+
+// Does F (the side of the equivalence that is not the head) have a free
+// variable that is no head argument (g_ud_argv[id] != mark)?  1 also on OOM.
+static int fof_ud_extra_free(Term rhs, u32 mark) {
+  u32 nt = 0u;
+  FOL_RESERVE(g_ud_task, g_ud_task_cap, nt);
+  g_ud_task[nt++] = (FofUdTask){rhs, 0u};
+  int extra = 0;
+  while (nt > 0u) {
+    FofUdTask k = g_ud_task[--nt];
+    Term x = k.t;
+    if (k.exit) {
+      g_ud_bound[term_ext(term_ctr_at(x, 0u))]--;
+      continue;
+    }
+    if (term_tag(x) == TAG_FVR) {
+      u32 id = term_ext(x);
+      if (!fof_ud_fit(id) || (g_ud_bound[id] == 0u && g_ud_argv[id] != mark)) {
+        extra = 1;
+      }
+      continue;
+    }
+    if (term_tag(x) != TAG_CTR) {
+      continue;
+    }
+    u32 lab = term_ext(x);
+    u32 n = term_ctr_n(x);
+    u32 first = 0u;
+    if (lab == FOL_LAB_ALL || lab == FOL_LAB_EX) {
+      Term v = term_ctr_at(x, 0u);
+      if (term_tag(v) != TAG_FVR || !fof_ud_fit(term_ext(v))) {
+        extra = 1;
+        continue;
+      }
+      g_ud_bound[term_ext(v)]++;
+      FOL_RESERVE(g_ud_task, g_ud_task_cap, nt + 1u);
+      g_ud_task[nt++] = (FofUdTask){x, 1u};
+      first = 1u;
+    }
+    FOL_RESERVE(g_ud_task, g_ud_task_cap, nt + n);
+    for (u32 i = n; i-- > first;) {
+      g_ud_task[nt++] = (FofUdTask){term_ctr_at(x, i), 0u};
+    }
+  }
+  return extra;
+}
+
+// The head predicate (symbol index) when f is a definition in Vampire's
+// sense (PredicateDefinition::scan, tryGetDef), else -1.
+static int fof_ud_head(Term f, u32 *mark, u32 *seen, u32 *seen_mark) {
+  while (term_tag(f) == TAG_CTR && term_ext(f) == FOL_LAB_ALL) {
+    f = term_ctr_at(f, 1u);
+  }
+  if (term_tag(f) != TAG_CTR || term_ext(f) != FOL_LAB_IFF) {
+    return -1;
+  }
+  for (u32 side = 0u; side < 2u; side++) {
+    Term head = term_ctr_at(f, side);
+    Term rhs = term_ctr_at(f, 1u - side);
+    if (term_tag(head) != TAG_CTR || fol_is_connective(term_ext(head)) ||
+        fol_label_is_eq(term_ext(head))) {
+      continue;
+    }
+    int p = pc_ix_of(term_ext(head));
+    if (p < 0) {
+      continue;
+    }
+    (*mark)++;
+    int args_ok = 1;
+    for (u32 i = 0u; i < term_ctr_n(head) && args_ok; i++) {
+      Term a = term_ctr_at(head, i);
+      if (term_tag(a) != TAG_FVR || !fof_ud_fit(term_ext(a)) ||
+          g_ud_argv[term_ext(a)] == *mark) {
+        args_ok = 0;
+      } else {
+        g_ud_argv[term_ext(a)] = *mark;
+      }
+    }
+    if (!args_ok) {
+      continue;
+    }
+    (*seen_mark)++;
+    u32 *list = NULL, n = 0u, cap = 0u;
+    int bad = fof_ud_preds(rhs, seen, *seen_mark, &list, &n, &cap) < 0;
+    free(list);
+    if (!bad && seen[p] != *seen_mark && !fof_ud_extra_free(rhs, *mark)) {
+      return p;
+    }
+  }
+  return -1;
+}
+
+// Remove the unused predicate definitions when that leaves only unit
+// equations; the clause arrays are compacted in place.  Returns the new
+// clause count.
+static int fof_drop_unused_defs_ueq(FolClause **cls, u8 *ccnj, int *cls_rec, int ncl) {
+  g_fof_udefs_dropped = 0;
+  int nform = g_oe_nform;
+  if (nform <= 0 || g_oe_form[nform - 1].clause_end != ncl || pc_nsyms <= 0) {
+    return ncl;
+  }
+  int nonueq = 0;
+  for (int c = 0; c < ncl; c++) {
+    nonueq += !(cls[c]->n_lits == 1u && fol_atom_is_eq(cls[c]->lits[0].atom));
+  }
+  if (nonueq == 0) {
+    return ncl;
+  }
+  u32 ns = (u32)pc_nsyms;
+  u32 *seen = (u32 *)calloc(ns, sizeof(u32));
+  u32 *rec_cnt = (u32 *)calloc(ns, sizeof(u32));
+  int *def_of = (int *)malloc((size_t)ns * sizeof(int));
+  int *head_of = (int *)malloc((size_t)nform * sizeof(int));
+  u8 *drop = (u8 *)calloc((size_t)nform, 1u);
+  int *work = (int *)malloc((size_t)nform * sizeof(int));
+  u32 *list = NULL, nl = 0u, lcap = 0u;
+  int out = ncl;
+  if (seen == NULL || rec_cnt == NULL || def_of == NULL || head_of == NULL || drop == NULL ||
+      work == NULL) {
+    goto done;
+  }
+  for (u32 i = 0u; i < ns; i++) {
+    def_of[i] = -1;
+  }
+  u32 seen_mark = 0u, mark = 0u;
+  // Every record that leaves a clause other than a unit equation has to
+  // go, so it has to be the one definition of its head; a definition
+  // always leaves a clause with its head predicate.
+  for (int r = 0, start = 0; r < nform; r++) {
+    int end = g_oe_form[r].clause_end;
+    head_of[r] = -1;
+    for (int c = start; c < end; c++) {
+      if (!(cls[c]->n_lits == 1u && fol_atom_is_eq(cls[c]->lits[0].atom))) {
+        int p = fof_ud_head(g_oe_form[r].formula, &mark, seen, &seen_mark);
+        if (p < 0 || def_of[p] >= 0) {
+          goto done;
+        }
+        def_of[p] = r;
+        head_of[r] = p;
+        break;
+      }
+    }
+    start = end;
+  }
+  for (int r = 0; r < nform; r++) {
+    seen_mark++;
+    nl = 0u;
+    if (fof_ud_preds(g_oe_form[r].formula, seen, seen_mark, &list, &nl, &lcap) < 0) {
+      goto done;
+    }
+    for (u32 i = 0u; i < nl; i++) {
+      rec_cnt[list[i]]++;
+    }
+  }
+  int nw = 0;
+  for (int r = 0; r < nform; r++) {
+    if (head_of[r] >= 0 && rec_cnt[head_of[r]] == 1u) {
+      work[nw++] = r;
+      drop[r] = 1u;
+    }
+  }
+  int ndrop = 0;
+  while (nw > 0) {
+    int r = work[--nw];
+    ndrop++;
+    seen_mark++;
+    nl = 0u;
+    if (fof_ud_preds(g_oe_form[r].formula, seen, seen_mark, &list, &nl, &lcap) < 0) {
+      goto done;
+    }
+    for (u32 i = 0u; i < nl; i++) {
+      u32 q = list[i];
+      rec_cnt[q]--;
+      int d = def_of[q];
+      if (rec_cnt[q] == 1u && d >= 0 && !drop[d]) {
+        drop[d] = 1u;
+        work[nw++] = d;
+      }
+    }
+  }
+  if (ndrop == 0) {
+    goto done;
+  }
+  for (int r = 0, start = 0; r < nform; r++) {
+    int end = g_oe_form[r].clause_end;
+    for (int c = start; c < end && !drop[r]; c++) {
+      if (!(cls[c]->n_lits == 1u && fol_atom_is_eq(cls[c]->lits[0].atom))) {
+        goto done;
+      }
+    }
+    start = end;
+  }
+  int k = 0;
+  for (int r = 0, start = 0; r < nform; r++) {
+    int end = g_oe_form[r].clause_end;
+    for (int c = start; c < end; c++) {
+      if (drop[r]) {
+        fol_clause_free(cls[c]);
+        continue;
+      }
+      cls[k] = cls[c];
+      ccnj[k] = ccnj[c];
+      if (cls_rec != NULL) {
+        cls_rec[k] = cls_rec[c];
+      }
+      k++;
+    }
+    start = end;
+    g_oe_form[r].clause_end = k;
+  }
+  g_fof_udefs_dropped = ndrop;
+  out = k;
+done:
+  free(seen);
+  free(rec_cnt);
+  free(def_of);
+  free(head_of);
+  free(drop);
+  free(work);
+  free(list);
+  return out;
+}
+
 static jmp_buf g_fof_oom_jb;
 
 // Clausification abandons at the wall: the fol walkers' poll hook jumps
@@ -5116,6 +5423,11 @@ static void tp_fof_load(TpProblem *tp, const char *text) {
   }
   fol_set_poll(NULL);
   if (ncl == 0) tp_giveup("no TPTP records parsed");
+  ncl = fof_drop_unused_defs_ueq(cls, ccnj, cls_rec, ncl);
+  if (g_fof_udefs_dropped > 0 && (g_cli_verbose || getenv("THVM_TPTP_TRACE") != NULL)) {
+    fprintf(stderr, "TPTP: %d unused predicate definition(s) removed: unit equalities left\n",
+            g_fof_udefs_dropped);
+  }
   {
     u8 *skind = (u8 *)calloc((size_t)pc_nsyms + 1u, 1u);
     u32 *sarity = (u32 *)calloc((size_t)pc_nsyms + 1u, sizeof(u32));

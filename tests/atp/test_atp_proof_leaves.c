@@ -13,7 +13,10 @@
 // input clause's $false literal as false, with a proof CheckProof
 // verifies, and the front end counts a large problem's symbols past a
 // quantifier's variable list, and a problem past the label range proves
-// from the records the text-level SInE selects.  Each run is a FindProof
+// from the records the text-level SInE selects.  And a definition of a
+// predicate nothing else uses goes when the rest is unit equations (the
+// proof cites only the equations), and stays when the goal uses it.  Each
+// run is a FindProof
 // run in a forked child, on tests/atp/data/fof/ and tests/atp/data/ueq/.
 //
 // It links the whole FindProof translation unit; FINDPROOF_LIB renames
@@ -295,6 +298,36 @@ static void test_sine_text_problem(void) {
   }
 }
 
+// Vampire's unused predicate definition removal (fof_drop_unused_defs_ueq):
+// leq's definition goes when nothing else uses leq and the rest is unit
+// equations, so no proof cites it; with leq in the goal it stays.
+static void test_unused_definition(void) {
+  static const char *const goals[2] = {"![X]: addition(zero,X) = X", "![X]: leq(zero,X)"};
+  for (int k = 0; k < 2; k++) {
+    char tmp[] = "/tmp/test_atp_unused_def_XXXXXX";
+    int fd = mkstemp(tmp);
+    if (fd < 0) {
+      check(0, "unused definition", "mkstemp failed");
+      return;
+    }
+    FILE *f = fdopen(fd, "w");
+    fprintf(f, "fof(comm, axiom, ![X,Y]: addition(X,Y) = addition(Y,X)).\n"
+               "fof(unit, axiom, ![X]: addition(X,zero) = X).\n"
+               "fof(order, axiom, ![X,Y]: (leq(X,Y) <=> addition(X,Y) = Y)).\n"
+               "fof(goal, conjecture, %s).\n", goals[k]);
+    fclose(f);
+    run_proof(tmp, 10, NULL, 0, NULL);
+    unlink(tmp);
+    char what[66000];
+    snprintf(what, sizeof what, "want a Theorem with a proof%s:\n%s",
+             k == 0 ? " that does not cite order" : " that cites order", g_out);
+    int cites = strstr(g_out, ", order)") != NULL;
+    check(strstr(g_out, "SZS status Theorem") != NULL &&
+              strstr(g_out, "SZS output end Proof") != NULL && cites == (k == 1),
+          k == 0 ? "unused definition removed" : "used definition kept", what);
+  }
+}
+
 // A clause's $false literal is false: the clausal lane alone (sup-vamp's
 // vamp-n10 attempt) proves truth_iff_false.p, whose axiom clausifies to
 // ~ok(triple(U,V,bad)) | $false, and CheckProof verifies the proof.
@@ -570,6 +603,7 @@ int main(void) {
   test_symbol_bound_brackets();
   test_sine_text_select();
   test_sine_text_problem();
+  test_unused_definition();
   test_quantified_nnf();
   test_structural_skolemization();
   test_structural_cnf();
