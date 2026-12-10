@@ -40,6 +40,7 @@ Backend CUDA_BACKEND = {
   .buf_read        = cuda_buf_read,
   .buf_write       = cuda_buf_write,
   .buf_copy        = cuda_buf_copy,
+  .buf_write_at    = cuda_buf_write_at,
   .buf_refcount        = cuda_buf_refcount,
   .buf_freelist_push   = cuda_buf_freelist_push,
   .buf_freelist_remove = cuda_buf_freelist_remove,

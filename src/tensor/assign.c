@@ -1,8 +1,10 @@
 // tensor/assign.c - write one tensor's elements into another's buffer.
 //
 // tensor_assign(dst, src, off) writes src's view.numel elements into
-// dst's buffer from element `off` on: a weight update writes the whole
-// buffer at 0, a KV-cache append writes one row of the cache.  Matching
+// dst's elements, the first at buffer element `off`: a weight update
+// writes the whole buffer at 0, a KV-cache append one row of the cache,
+// and a dst view that is not one run (a column, a block, a transpose)
+// each element where its strides put it.  Matching
 // dtypes copy the storage bytes, so every dtype's bit patterns survive
 // (NaN payloads, subnormals, packed nibbles).  Differing dtypes store
 // each value at dst's dtype as a CAST kernel stores it, through the CPU
@@ -17,7 +19,7 @@
 // round trip that reads through src's backend and writes through dst's,
 // the memcpy a cross-device COPY lowers to (tinygrad engine/realize.py
 // exec_copy).  Returns 0 once dst is written, -1 if a host buffer could
-// not be allocated.
+// not be allocated or the backend refused a write.
 
 // Each value leaves src in src's own lane, as a CAST kernel reads it: a
 // float as a double, which a bool dst tests for != 0 and an int dst
@@ -65,18 +67,82 @@ static int tensor_assign_nibbles(TenDesc *dd, u64 off, u8 const *vals, u32 n) {
     u8 *b = &bytes[p >> 1];
     *b = (p & 1u) ? (u8)((*b & 0x0Fu) | (u8)(v << 4)) : (u8)((*b & 0xF0u) | v);
   }
-  if (dd->backend->buf_write_at != NULL) {
-    dd->backend->buf_write_at(dd->buf_id, first, bytes + first, end - first);
-  } else {
-    dd->backend->buf_write(dd->buf_id, bytes, end);
-  }
+  int rc = dd->backend->buf_write_at(dd->buf_id, first, bytes + first, end - first);
   free(bytes);
+  return rc;
+}
+
+// 1 when dst's elements are one run of its buffer in row-major order (a
+// whole buffer, a row, a KV-cache row): size-1 axes aside, each stride is
+// the product of the extents inside it.
+static int tensor_assign_is_run(TenDesc const *dd) {
+  if (dd->nviews != 0) {
+    return 0;
+  }
+  if (dd->view.contiguous) {
+    return 1;
+  }
+  i64 inner = 1;
+  for (i32 a = (i32)dd->view.shape.ndim - 1; a >= 0; a--) {
+    u32 d = kvar_extent_static(dd->view.shape.dims[a]);
+    if (d == 1) {
+      continue;
+    }
+    if (dd->view.strides[a] != inner) {
+      return 0;
+    }
+    inner *= d;
+  }
+  return 1;
+}
+
+// The buffer element dst's k-th element lands on: through the view's
+// strides from element `off` (a KV-cache append's live row in place of
+// view.offset), or through the view chain.
+static u64 tensor_assign_target(TenDesc const *dd, u64 off, u32 k) {
+  if (dd->nviews != 0) {
+    return tendesc_strided_index(dd, k);
+  }
+  i64 acc = (i64)off;
+  u32 rem = k;
+  for (i32 a = (i32)dd->view.shape.ndim - 1; a >= 0; a--) {
+    u32 d = kvar_extent_static(dd->view.shape.dims[a]);
+    acc += (i64)(rem % d) * dd->view.strides[a];
+    rem /= d;
+  }
+  return (u64)acc;
+}
+
+// Write n values at dst's dtype to their targets through dst's view, one
+// buf_write_at per run of consecutive targets: a column is one write per
+// row, a block one per row of the block.  view_resolve gives packed
+// nibble dtypes no view, so none reaches here.
+static int tensor_assign_scatter(TenDesc *dd, u64 off, u8 const *vals, u32 n) {
+  if (dtype_is_packed(dd->dtype)) {
+    return -1;
+  }
+  u64 esz = dtype_storage_bytes(dd->dtype, 1);
+  u32 k   = 0;
+  while (k < n) {
+    u64 t0  = tensor_assign_target(dd, off, k);
+    u32 len = 1;
+    while (k + len < n && tensor_assign_target(dd, off, k + len) == t0 + len) {
+      len++;
+    }
+    if (dd->backend->buf_write_at(dd->buf_id, t0 * esz, vals + (u64)k * esz, (u64)len * esz) != 0) {
+      return -1;
+    }
+    k += len;
+  }
   return 0;
 }
 
-// Write src's elements into dst's buffer from element `dst_off` on:
-// the bytes when the dtypes match, the values at dst's dtype when they
-// differ.  0 on success.  ASSIGN and its JIT replay both write this way.
+// Write src's elements into dst's elements, which start at buffer element
+// `dst_off`: the bytes when the dtypes match, the values at dst's dtype
+// when they differ.  A dst that is not one run of its buffer (a column, a
+// block, a transpose, a flip) takes each element where its view puts it,
+// as tinygrad's STORE through a view.  0 on success.  ASSIGN and its JIT
+// replay both write this way.
 fn int tensor_assign(u32 dst_id, u32 src_id, u64 dst_off) {
   TenDesc *dd       = &TENS[dst_id];
   TenDesc *sd       = &TENS[src_id];
@@ -84,8 +150,9 @@ fn int tensor_assign(u32 dst_id, u32 src_id, u64 dst_off) {
   u64      nbytes   = dtype_storage_bytes(dd->dtype, numel);
   u64      byte_off = dtype_storage_bytes(dd->dtype, dst_off);
   int      same     = (dd->dtype == sd->dtype);
+  int      run      = tensor_assign_is_run(dd);
   int      nibbles  = dtype_is_packed(dd->dtype) && ((dst_off | numel) & 1u);
-  if (same && !nibbles && dd->backend == sd->backend) {
+  if (run && same && !nibbles && dd->backend == sd->backend) {
     if (dd->backend->buf_copy_at != NULL
         && dd->backend->buf_copy_at(dd->buf_id, byte_off, sd->buf_id, nbytes) == 0) {
       return 0;
@@ -102,15 +169,12 @@ fn int tensor_assign(u32 dst_id, u32 src_id, u64 dst_off) {
   if (in != NULL && out != NULL) {
     sd->backend->buf_read(sd->buf_id, in, sbytes);
     if (same || tensor_assign_convert(out, dd->dtype, in, sd->dtype, numel) == 0) {
-      if (nibbles) {
+      if (!run) {
+        rc = tensor_assign_scatter(dd, dst_off, (u8 const *)out, numel);
+      } else if (nibbles) {
         rc = tensor_assign_nibbles(dd, dst_off, (u8 const *)out, numel);
       } else {
-        if (dd->backend->buf_write_at != NULL) {
-          dd->backend->buf_write_at(dd->buf_id, byte_off, out, nbytes);
-        } else {
-          dd->backend->buf_write(dd->buf_id, out, nbytes);   // whole-buffer (byte_off == 0)
-        }
-        rc = 0;
+        rc = dd->backend->buf_write_at(dd->buf_id, byte_off, out, nbytes);
       }
     }
   }

@@ -37,6 +37,7 @@ TESTS := \
   $(BIN)/test_uop_walk_c_types \
   $(BIN)/test_fp8_nonfinite \
   $(BIN)/test_assign_dtypes \
+  $(BIN)/test_assign_view \
   $(BIN)/test_fp16_convert \
   $(BIN)/test_sym_reshape \
   $(BIN)/test_sym_expand \

@@ -206,7 +206,10 @@ tinygrad/gradient.py:17.
 ASSIGN copies the source's storage bytes into the destination when
 the dtypes match, for every dtype, so NaN payloads, subnormals and
 packed nibbles survive; a destination view of packed nibbles that
-starts or ends inside a byte keeps the byte's other nibble.  When they
+starts or ends inside a byte keeps the byte's other nibble.  A
+destination view that is not one run of its buffer (a column, a block,
+a transpose, a flip) takes each element where the view's strides put
+it and leaves the rest, as tinygrad's STORE through a view.  When they
 differ it stores the source values
 at the destination dtype as a CAST kernel would (`tensor_assign` in
 [src/tensor/assign.c](../../src/tensor/assign.c)): it reads each value in

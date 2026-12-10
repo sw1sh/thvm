@@ -1490,6 +1490,20 @@ static int metal_buf_write(u32 buf_id, const void *src, u64 nbytes) {
   return 0;
 }
 
+// Write nbytes host bytes at byte_off (a KV-cache row, one run of a view
+// assign); refuses a span past the buffer.
+static int metal_buf_write_at(u32 buf_id, u64 byte_off, const void *src, u64 nbytes) {
+  metal_dispatch_flush();
+  metal_drain_pending();
+  if (buf_id == 0 || buf_id >= METAL_BUFS_NEXT) return -1;
+  if (METAL_BUFS[buf_id].buf == nil)            return -1;
+  if (METAL_BUFS[buf_id].refcount == 0)         return -1;
+  u64 off = METAL_BUFS[buf_id].byte_offset;
+  if (byte_off + nbytes > METAL_BUFS[buf_id].nbytes - off) return -1;
+  memcpy((char *)[METAL_BUFS[buf_id].buf contents] + off + byte_off, src, (size_t)nbytes);
+  return 0;
+}
+
 static int metal_buf_copy(u32 dst_buf_id, u32 src_buf_id, u64 nbytes) {
   if (dst_buf_id == 0 || dst_buf_id >= METAL_BUFS_NEXT) return -1;
   if (src_buf_id == 0 || src_buf_id >= METAL_BUFS_NEXT) return -1;
@@ -6279,6 +6293,7 @@ Backend METAL_BACKEND = {
   .buf_read        = metal_buf_read,
   .buf_write       = metal_buf_write,
   .buf_copy        = metal_buf_copy,
+  .buf_write_at    = metal_buf_write_at,
   .buf_refcount        = thvm_metal_buf_refcount,
   .buf_freelist_push   = thvm_metal_buf_freelist_push,
   .buf_freelist_remove = thvm_metal_buf_freelist_remove,
