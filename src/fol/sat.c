@@ -249,6 +249,12 @@ fn CnfState *cnf_init(u32 step_cap) {
       s->cpark_by[i] = ~0u;
     }
   }
+  s->cret_by     = (u32 *)malloc((size_t)s->cap * 2u * sizeof(u32));
+  if (s->cret_by != NULL) {
+    for (u32 i = 0; i < 2u * s->cap; i++) {
+      s->cret_by[i] = ~0u;
+    }
+  }
   s->cindexed    = (u8 *)calloc(s->cap, 1);
   s->cap_active = CNF_DEFAULT_CAP;
   s->active = (u32 *)calloc(s->cap_active, sizeof(u32));
@@ -274,7 +280,7 @@ fn CnfState *cnf_init(u32 step_cap) {
       s->celig_valid == NULL || s->cgoal == NULL || s->cfrozen == NULL ||
       s->cnvars == NULL || s->cassume == NULL || s->cguard == NULL ||
       s->parked == NULL || s->cstale == NULL || s->cpark_by == NULL ||
-      s->cindexed == NULL ||
+      s->cret_by == NULL || s->cindexed == NULL ||
       s->active == NULL || s->passive == NULL ||
       s->pheap == NULL || s->apq == NULL || s->ueq == NULL ||
       s->ueq_lhs == NULL || s->ueq_rhs == NULL || s->ueq_lhs_mask == NULL ||
@@ -285,7 +291,7 @@ fn CnfState *cnf_init(u32 step_cap) {
     free(s->csel); free(s->cmaxlits); free(s->celig_valid); free(s->cgoal);
     free(s->csine); free(s->s2a_sym_slvl);
     free(s->cfrozen); free(s->cnvars); free(s->cassume); free(s->cguard);
-    free(s->parked); free(s->cstale); free(s->cpark_by); free(s->cindexed);
+    free(s->parked); free(s->cstale); free(s->cpark_by); free(s->cret_by); free(s->cindexed);
     free(s->active); free(s->passive); free(s->pheap); free(s->apq); free(s->ueq);
     free(s->ueq_lhs); free(s->ueq_rhs); free(s->ueq_lhs_mask); free(s->ueq_ori);
     free(s->trace); free(s->deferred_free); free(s);
@@ -450,6 +456,7 @@ fn void cnf_free(CnfState *s) {
   free(s->parked);
   free(s->cstale);
   free(s->cpark_by);
+  free(s->cret_by);
   free(s->cindexed);
   free(s->active);
   free(s->passive);
@@ -1306,6 +1313,8 @@ static i32 cnf_add_clause_traced(CnfState *s, FolClause *c,
     if (nl != NULL) s->cstale = (u8 *)nl;
     void *npb = realloc(s->cpark_by, (size_t)nc * sizeof(u32));
     if (npb != NULL) s->cpark_by = (u32 *)npb;
+    void *nrb = realloc(s->cret_by, (size_t)nc * 2u * sizeof(u32));
+    if (nrb != NULL) s->cret_by = (u32 *)nrb;
     void *nxi = realloc(s->cindexed, (size_t)nc);
     if (nxi != NULL) s->cindexed = (u8 *)nxi;
     void *nd = NULL;
@@ -1337,7 +1346,7 @@ static i32 cnf_add_clause_traced(CnfState *s, FolClause *c,
         nfm == NULL || nlc == NULL || np == NULL ||
         ns == NULL || nx == NULL || nv == NULL || ng == NULL ||
         nf == NULL || nn == NULL || nu == NULL || nb == NULL || nl == NULL ||
-        npb == NULL || nxi == NULL || (s->corpse != NULL && nd == NULL)) {
+        npb == NULL || nrb == NULL || nxi == NULL || (s->corpse != NULL && nd == NULL)) {
       g_fol_lost++;
       return -1;
     }
@@ -1401,6 +1410,8 @@ static i32 cnf_add_clause_traced(CnfState *s, FolClause *c,
   s->cpicked[id]  = 0u;
   s->cstale[id]   = 0u;
   s->cpark_by[id] = ~0u;
+  s->cret_by[2u * id] = ~0u;
+  s->cret_by[2u * id + 1u] = ~0u;
   s->cindexed[id] = 0u;
   s->celig_valid[id] = 0u;
   // Freeze eagerly in Otter mode; in Discount mode passive clauses are never
@@ -2267,6 +2278,14 @@ static u8 cnf_park_by(CnfState *s, u32 id, u32 by) {
 
 static u8 cnf_park(CnfState *s, u32 id) {
   return cnf_park_by(s, id, ~0u);
+}
+
+// Retired clause i is redundant by w1 and w2 (~0u: none), clauses under a
+// subset of its assumptions: the subsumer, or the simplifier and the
+// replacement (cnf_parked_redundant follows them).
+static void cnf_retired_by(CnfState *s, u32 i, u32 w1, u32 w2) {
+  s->cret_by[2u * i] = w1;
+  s->cret_by[2u * i + 1u] = w2;
 }
 
 // Adopt a model (m[g] the solver's value of guard g; NULL: every guard
@@ -5417,6 +5436,9 @@ static void cnf_bdem_try(CnfState *s, u32 new_id, u32 dirs,
   if (fol_is_tautology(d)) {
     fol_clause_free(d);
     cnf_reclaim(mark, gc_snap, kbo_snap);
+    if (is_sub) {
+      cnf_retired_by(s, i, new_id, ~0u);
+    }
     return;
   }
   if (cnf_is_subsumed(s, d, du)) {
@@ -5424,7 +5446,10 @@ static void cnf_bdem_try(CnfState *s, u32 new_id, u32 dirs,
     cnf_reclaim(mark, gc_snap, kbo_snap);
     return;
   }
-  cnf_add_clause_traced(s, d, FOL_INF_DEMOD, new_id, i);
+  i32 rid = cnf_add_clause_traced(s, d, FOL_INF_DEMOD, new_id, i);
+  if (rid >= 0 && is_sub) {
+    cnf_retired_by(s, i, new_id, (u32)rid);
+  }
   cnf_reclaim_consider(s, n_before, mark, gc_snap, kbo_snap);   // add may have failed
 }
 
@@ -5551,6 +5576,7 @@ static void cnf_bsub_try(CnfState *s, u32 new_id, const FolClause *new_c,
   if (sub) {
     if (is_sub) {
       cnf_retire(s, i);
+      cnf_retired_by(s, i, new_id, ~0u);
     } else {
       cnf_park_by(s, i, new_id);
     }
@@ -6031,12 +6057,18 @@ static void cnf_backward_subresolve(CnfState *s, u32 new_id) {
       if (fol_is_tautology(d)) {
         fol_clause_free(d);
         cnf_reclaim(mark, gc_snap, kbo_snap);
+        if (is_sub) {
+          cnf_retired_by(s, i, new_id, ~0u);
+        }
         continue;
       }
       u32 n_before = s->n;
       g_cnf_age_of = i;
-      if (cnf_store_new(s, d, FOL_INF_RESOLVE, new_id, i, 0u) < 0) {
+      i32 rid = cnf_store_new(s, d, FOL_INF_RESOLVE, new_id, i, 0u);
+      if (rid < 0) {
         fol_clause_free(d);
+      } else if (is_sub && s->clauses[rid] == d) {
+        cnf_retired_by(s, i, new_id, (u32)rid);
       }
       cnf_reclaim_consider(s, n_before, mark, gc_snap, kbo_snap);
       // Re-fetch new_c in case s->clauses grew (new_c pointer itself is heap-stable).
@@ -7752,6 +7784,9 @@ static u8 cnf_discount_pop_demod(CnfState *s, u32 *pid) {
       fol_clause_free(d);
       return 1u;
     }
+    if (is_sub) {
+      cnf_retired_by(s, cur_id, rule_id, (u32)nid);
+    }
     s->cpicked[(u32)nid] = 1u;
     *pid = (u32)nid;
     if (cnf_strip_trivial_stored(s, pid)) return 1u;
@@ -7812,6 +7847,9 @@ static u8 cnf_forward_subresolve(CnfState *s, u32 *pid) {
     if (nid < 0) {
       fol_clause_free(d);
       return 1u;
+    }
+    if (is_sub) {
+      cnf_retired_by(s, target, side, (u32)nid);
     }
     s->cpicked[(u32)nid] = 1u;
     *pid = (u32)nid;
@@ -9054,24 +9092,35 @@ static u8 cnf_aset_any_true(const CnfState *s, u32 x) {
   return 0u;
 }
 
-// A clause parked by clause b's conditional simplification (subsumed,
-// rewritten or cut) is redundant in the final branch when b is live with
-// its assumptions true and either belongs to the final saturated set
-// (activated, not parked) or is itself redundant so.  A unit the AVATAR
-// link handed to its component is never activated, so a component it
-// subsumed in the same step stays a refusal.
-static u8 cnf_parked_redundant(const CnfState *s, u32 id) {
-  for (u32 hop = 0u; hop < 64u && s->cstale[id]; hop++) {
-    u32 b = s->cpark_by[id];
-    if (b >= s->n || s->clauses[b] == NULL || !cnf_aset_all_true(s, s->cassume[b])) {
-      return 0u;
-    }
-    if (!s->cstale[b]) {
-      return (s->cindexed[b] & 2u) != 0u;
-    }
-    id = b;
+// Whether clause c belongs to the final saturated set, its assumptions
+// true: live, activated and not parked; parked by a clause that does
+// (cnf_park_by); or retired as redundant by clauses that do
+// (cnf_retired_by), since a clause redundant by redundant clauses is
+// redundant by what makes them so. A unit the AVATAR link handed to its
+// component is never activated, and a clause retired without a recorded
+// reason is not followed, so both stay refusals. *budget bounds the walk.
+static u8 cnf_final_covered(const CnfState *s, u32 c, u32 *budget) {
+  if (*budget == 0u || c >= s->n || !cnf_aset_all_true(s, s->cassume[c])) {
+    return 0u;
   }
-  return 0u;
+  (*budget)--;
+  if (s->clauses[c] == NULL) {
+    u32 w1 = s->cret_by[2u * c], w2 = s->cret_by[2u * c + 1u];
+    return w1 != ~0u && cnf_final_covered(s, w1, budget) &&
+           (w2 == ~0u || cnf_final_covered(s, w2, budget));
+  }
+  if (s->cstale[c]) {
+    return s->cpark_by[c] != ~0u && cnf_final_covered(s, s->cpark_by[c], budget);
+  }
+  return (s->cindexed[c] & 2u) != 0u;
+}
+
+// A clause parked by clause b's conditional simplification (subsumed,
+// rewritten or cut) is redundant in the final branch when b belongs to the
+// final saturated set (cnf_final_covered).
+static u8 cnf_parked_redundant(const CnfState *s, u32 id) {
+  u32 budget = 256u;
+  return s->cstale[id] && s->cpark_by[id] != ~0u && cnf_final_covered(s, s->cpark_by[id], &budget);
 }
 
 // An empty passive set certifies the clauses given to the state

@@ -114,6 +114,11 @@ static const RunCase k_runs[] = {
   // final saturated set are redundant: the AVATAR saturation certifies.
   {"avatar_parked.p",  "--fof-sup=1 --fof-sup-only=sup-av --fol-select=4 --fol-sp=3 --fol-discount=1 --fol-avatar=1",
                                         "Satisfiable",        NULL},
+  // Under Vampire's generation order the clause that parks the hypothesis
+  // is rewritten away later; the rewriting unit and the rewritten clause
+  // are in the final set, so the hypothesis is still redundant.
+  {"avatar_parked.p",  "--fof-sup=1 --fof-sup-only=sup-av --fol-select=4 --fol-sp=3 --fol-discount=1 --fol-avatar=1 --fol-vgen=1",
+                                        "Satisfiable",        NULL},
   // Incomplete clausal restrictions must refuse saturation claims.
   {"nonhorn_sat.p",    "--fol-br=0",    NULL,                 "Satisfiable"},
   {"nonhorn_sat.p",    "--fol-rev-pol=1", NULL,               "Satisfiable"},

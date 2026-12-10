@@ -3456,6 +3456,7 @@ typedef struct {
   u32         n_parked, cap_parked;
   u8         *cstale;
   u32        *cpark_by;      // ~0u: parked for own guards; else the clause that simplified id
+  u32        *cret_by;       // 2 per clause: the clauses a retired clause is redundant by, ~0u none
   u8         *cindexed;      // bit 0: in sub/bdem idx; bit 1: in active/res/sup/ueq idx
   u32         n_models;      // model moves (diagnostic)
   u32         n_sat_unknown; // guard-theory solves that gave up (memory
