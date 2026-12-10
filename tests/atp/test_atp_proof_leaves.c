@@ -879,6 +879,10 @@ static void test_structural_skolemization(void) {
         "a witness over every enclosing universal");
   check(!pc_skolem_step_matches(scoped, short_by_one, g_name, 1u), "Skolemization",
         "a witness cannot drop a universal its scope uses");
+  Term reordered = pc_parse_read(
+      "![X,A,E]:(~p(A,E) | (~m(X,E) | (m(g(A,X),A) & m(X,g(A,X)))))", &scope);
+  check(pc_skolem_step_matches(scoped, reordered, g_name, 1u), "Skolemization",
+        "the conclusion's universal prefix may come in any order");
 }
 
 static void test_structural_cnf(void) {

@@ -4013,12 +4013,14 @@ static int pc_skolem_step_matches(Term parent, Term conclusion, const u32 *names
   int matches = 0;
   // FindProof's clausifier Skolemizes over the free variables of the
   // existential's scope (fol_skolemize_min); other provers over every
-  // enclosing universal.
+  // enclosing universal.  The replay leaves every universal implicit, so
+  // the conclusion's prefix may list them in any order.
   for (int pass = 0; normal != 0 && !matches && pass < 2; pass++) {
     fol_reset_skolem();
     Term skolemized = pass == 0 ? fol_skolemize_min(normal) : fol_skolemize(normal);
     if (!g_fol_sk_out && g_fol_skolem_next == count) {
-      matches = pc_alpha_match(pc_close(skolemized), pc_close(conclusion), names, count);
+      matches = pc_alpha_match(pc_strip_forall(skolemized), pc_strip_forall(conclusion), names,
+                               count);
     }
   }
   g_fol_skolem_next = saved_next;
