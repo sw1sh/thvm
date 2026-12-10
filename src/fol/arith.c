@@ -1414,6 +1414,134 @@ static int fol_ar_lin_of(const FolArPoly *p, u8 rel, const FolArMono *keys, u32 
   return 1;
 }
 
+// Whether monomials a and b hold a common atom.
+static int fol_ar_mono_meet(const FolArMono *a, const FolArMono *b) {
+  for (u32 i = 0; i < a->deg; i++) {
+    for (u32 j = 0; j < b->deg; j++) {
+      if (fol_ar_tcmp(a->at[i], b->at[j], 0u) == 0) {
+        return 1;
+      }
+    }
+  }
+  return 0;
+}
+
+// k / e for monomials whose atoms are sorted, coefficient 1: 0 unless every
+// atom of e is one of k's.
+static int fol_ar_mono_div(const FolArMono *k, const FolArMono *e, FolArMono *out) {
+  u32 i = 0u, j = 0u, d = 0u;
+  while (i < k->deg) {
+    int c = (j < e->deg) ? fol_ar_tcmp(k->at[i], e->at[j], 0u) : -1;
+    if (c == 0) {
+      i++;
+      j++;
+    } else if (c < 0) {
+      out->at[d++] = k->at[i++];
+    } else {
+      return 0;
+    }
+  }
+  if (j < e->deg || d == 0u) {
+    return 0;
+  }
+  out->deg = d;
+  out->c = (FolArNum){k->c.s, 1, 1};
+  return 1;
+}
+
+#define FOL_AR_RPROD 32u     // product rows of one system
+
+// Each equation P = 0 of the rows times the monomials m that make one of its
+// monomials a nonlinear unknown, as the rows P * m = 0: x * y meets x = t as
+// t * y, which Z3 sees in the literals Vampire hands it. The new unknowns
+// join keys while they fit; 1 when a row was added.
+static int fol_ar_products(const FolArPoly *P, const u8 *rel, FolArMono *keys, u32 *nk, i8 *ksort,
+                           FolArLin *L, u32 *from, u32 *nl) {
+  FolArPoly *Q = (FolArPoly *)malloc(sizeof *Q);
+  FolArMono *seen = (FolArMono *)malloc(FOL_AR_RPROD * sizeof *seen);
+  u32 *seen_q = (u32 *)malloc(FOL_AR_RPROD * sizeof *seen_q);
+  if (Q == NULL || seen == NULL || seen_q == NULL) {
+    free(Q);
+    free(seen);
+    free(seen_q);
+    return 0;
+  }
+  u32 nl0 = *nl, nk0 = *nk, ns = 0u;
+  for (u32 q = 0; q < nl0 && *nl < FOL_AR_RLITS && ns < FOL_AR_RPROD; q++) {
+    const FolArPoly *p = &P[from[q]];
+    if (rel[from[q]] != FOL_AR_REL_EQ || L[q].n == 0u) {
+      continue;
+    }
+    i8 s = ksort[L[q].v[0]];
+    for (u32 t = 0; t < p->n && *nl < FOL_AR_RLITS && ns < FOL_AR_RPROD; t++) {
+      if (p->m[t].deg == 0u) {
+        continue;
+      }
+      for (u32 k = 0; k < nk0 && *nl < FOL_AR_RLITS && ns < FOL_AR_RPROD; k++) {
+        FolArMono m;
+        // An equation of two terms holds in every sort; one of arithmetic
+        // multiplies only within its own.
+        i8 ps = (s >= 0) ? s : ksort[k];
+        if (keys[k].deg < 2u || (s >= 0 && ksort[k] >= 0 && ksort[k] != s) ||
+            !fol_ar_mono_div(&keys[k], &p->m[t], &m)) {
+          continue;
+        }
+        u8 dup = 0u;
+        for (u32 i = 0; i < ns && !dup; i++) {
+          dup = (seen_q[i] == q && fol_ar_same_atoms(&seen[i], &m));
+        }
+        if (dup) {
+          continue;
+        }
+        seen[ns] = m;
+        seen_q[ns++] = q;
+        g_fol_ar_fail = 0u;
+        Q->s = p->s;
+        Q->n = 0u;
+        for (u32 u = 0; u < p->n && !g_fol_ar_fail; u++) {
+          FolArMono w;
+          if (fol_ar_mono_mul(&p->m[u], &m, &w)) {
+            fol_ar_add_mono(Q, &w);
+          }
+        }
+        if (g_fol_ar_fail) {
+          continue;
+        }
+        u32 save = *nk;
+        u8 fits = 1u;
+        for (u32 u = 0; u < Q->n && fits; u++) {
+          if (Q->m[u].deg == 0u) {
+            continue;
+          }
+          u32 v = 0u;
+          while (v < *nk && !fol_ar_same_atoms(&keys[v], &Q->m[u])) {
+            v++;
+          }
+          if (v == *nk) {
+            fits = (u8)(*nk < FOL_AR_RVARS);
+            if (fits) {
+              keys[*nk] = Q->m[u];
+              ksort[(*nk)++] = ps;
+            }
+          } else if (ksort[v] >= 0 && ps >= 0 && ksort[v] != ps) {
+            fits = 0u;
+          }
+        }
+        if (!fits || !fol_ar_lin_of(Q, FOL_AR_REL_EQ, keys, *nk, &L[*nl])) {
+          *nk = save;
+          continue;
+        }
+        from[*nl] = from[q];
+        (*nl)++;
+      }
+    }
+  }
+  free(Q);
+  free(seen);
+  free(seen_q);
+  return *nl > nl0;
+}
+
 fn u32 fol_arith_refute(const FolLit *lits, u32 n, u32 *core) {
   if (n == 0u || !fol_arith_on()) {
     return 0u;
@@ -1473,7 +1601,7 @@ fn u32 fol_arith_refute(const FolLit *lits, u32 n, u32 *core) {
       u8 meets = 0u;
       for (u32 t = 0; t < P[i].n && !meets; t++) {
         for (u32 u = 0; u < p->n && !meets; u++) {
-          meets = P[i].m[t].deg > 0u && fol_ar_same_atoms(&P[i].m[t], &p->m[u]);
+          meets = fol_ar_mono_meet(&P[i].m[t], &p->m[u]);
         }
       }
       if (meets) {
@@ -1532,7 +1660,16 @@ build:;
   }
   u64 all = (nl == 64u) ? ~0ull : ((1ull << nl) - 1u);
   u64 cr = 0u;
-  if (fol_ar_refute_mask(&S, L, nl, all, &cr) != 1) {
+  int r = fol_ar_refute_mask(&S, L, nl, all, &cr);
+  if (r == 0 && fol_ar_products(P, rel, keys, &nk, ksort, L, from, &nl)) {
+    S.nv = nk;
+    for (u32 v = 0; v < nk; v++) {
+      S.vint[v] = (u8)(ksort[v] == FOL_AR_INT);
+    }
+    all = (nl == 64u) ? ~0ull : ((1ull << nl) - 1u);
+    r = fol_ar_refute_mask(&S, L, nl, all, &cr);
+  }
+  if (r != 1) {
     goto done;
   }
   // Shrink the core: drop each literal whose removal keeps it refuted.
@@ -1546,7 +1683,11 @@ build:;
     }
   }
   for (u32 i = 0; i < nl; i++) {
-    if ((cr >> i) & 1u) {
+    u8 dup = 0u;
+    for (u32 j = 0; j < out && !dup; j++) {
+      dup = (core[j] == from[i]);
+    }
+    if (((cr >> i) & 1u) && !dup) {
       core[out++] = from[i];
     }
   }

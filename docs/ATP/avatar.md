@@ -252,8 +252,12 @@ active ones (`cnf_arith_theory` in `src/fol/sat.c`, `fol_arith_refute` in
 `src/fol/arith.c`). The literals are read as linear rows over their
 non-arithmetic subterms, products of them included, and refuted by
 Gaussian elimination of the equations and Fourier-Motzkin elimination of
-the inequalities, with the integer tightening of `$int` rows. A refuted
-core `L1, ..., Lk` gives the clause `~L1 | ... | ~Lk`, an
+the inequalities, with the integer tightening of `$int` rows. When that
+leaves them consistent, each equation `P = 0` is also multiplied by the
+monomials `m` that turn one of its monomials into a product the rows
+already hold, as the row `P * m = 0`: `x = t` meets `x * y` as `t * y`,
+which is how a definition reaches a nonlinear term (at most 32 such rows).
+A refuted core `L1, ..., Lk` gives the clause `~L1 | ... | ~Lk`, an
 `arithmetic_tautology` step citing `theory(arithmetic)`, which resolves
 with the units down to the empty clause under the union of their
 assumptions: a refutation of the branch, like any other. Under the plain
@@ -294,7 +298,8 @@ calculus the same empty clause ends the proof.
   units by linear arithmetic, so the components `c < 3` and `5 < c` exclude
   each other once both are active; the SAT solver itself still sees only
   guards, so it may pick a model that arithmetic rejects and learn the
-  conflict one refutation at a time, and nonlinear arithmetic is opaque.
+  conflict one refutation at a time, and nonlinear arithmetic is opaque
+  beyond the products of equations.
 - **The schedule.** The AVATAR lanes keep their slots and walls from the
   fit made with the old layer; a refit over every lane is the remedy for
   attempts that now finish sooner or later than their slot assumes.

@@ -5070,6 +5070,19 @@ int main(void) {
     CHECK_EQ(fol_arith_refute(l8, 2u, core), 0u);
     FolLit l9[2] = {{pred2(AR_RLESS, a, b), 0}, {pred2(AR_RLESS, b, a), 0}};
     CHECK_EQ(fol_arith_refute(l9, 2u, core), 2u);
+    // a * c != b * c with a = b: the row (a - b) * c = 0 refutes them, which
+    // no linear reading of the unknowns a * c and b * c does.
+    FolLit l10[2] = {{pred2(FOL_LAB_EQ, ar_prod(a, c), ar_prod(b, c)), 1}, {pred2(FOL_LAB_EQ, a, b), 0}};
+    CHECK_EQ(fol_arith_refute(l10, 2u, core), 2u);
+    // f(b) = d * f(c), f(c) = c * f(a), e = d * c and f(b) != e * f(a), the
+    // shape of an unfolded factorial: d * f(c) = d * c * f(a) = e * f(a).
+    Term fb = pred1(L_f, b), fc = pred1(L_f, c), e = k(2002u);
+    FolLit l11[4] = {{pred2(FOL_LAB_EQ, fb, ar_prod(e, fa)), 1},
+                     {pred2(FOL_LAB_EQ, fb, ar_prod(d, fc)), 0},
+                     {pred2(FOL_LAB_EQ, fc, ar_prod(c, fa)), 0},
+                     {pred2(FOL_LAB_EQ, e, ar_prod(d, c)), 0}};
+    CHECK_EQ(fol_arith_refute(l11, 4u, core), 4u);
+    CHECK_EQ(fol_arith_refute(l11, 3u, core), 0u);
   }
 
   TEST_BEGIN("fol/arith-theory-check");

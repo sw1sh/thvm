@@ -368,7 +368,8 @@ AVATAR hands to an SMT solver, a decision procedure):
 
    Beside these simplifications, the active ground units that compare or
    equate terms are refuted together by linear arithmetic (Fourier-Motzkin
-   with integer tightening), the arithmetic part of Vampire's AVATAR
+   with integer tightening, and the products of their equations with the
+   monomials of their nonlinear terms), the arithmetic part of Vampire's AVATAR
    modulo theories: the refuted core's negation is an
    `arithmetic_tautology` step that resolves with the units to the empty
    clause ([avatar.md](avatar.md), Arithmetic of ground units). An
