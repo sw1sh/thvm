@@ -1506,26 +1506,55 @@ static u8 uop_has_active_descendant_memo(Term t);
 
 // Memo for the transitive active scan, a generation per outermost call: a
 // shared sub-DAG (Adam's gT in gT*gT and 0.1*gT) would walk exponentially.
-#define UOP_ACT_MEMO_CAP (1u << 14)
-typedef struct { u32 gen; u64 valid_loc; u8 result; u8 visiting; } UopActMemoEntry;
-static UopActMemoEntry UOP_ACT_MEMO[UOP_ACT_MEMO_CAP];
-static u32 UOP_ACT_MEMO_GEN = 0;
-static u32 UOP_ACT_MEMO_DEPTH = 0;     // re-entrant guard
-static u32 UOP_ACT_SCAN_DEPTH = 0;
+// Open addressing over a power-of-two table kept at most half full, which
+// grows with the scanned DAG: a fixed table that filled up probed every slot
+// per lookup and then read an unscanned node as inactive.
+typedef struct { u64 loc; u32 gen; u8 result; u8 visiting; } UopActMemoEntry;
+static UopActMemoEntry *UOP_ACT_MEMO       = NULL;
+static u32              UOP_ACT_MEMO_CAP   = 0;   // power of two
+static u32              UOP_ACT_MEMO_LEN   = 0;   // entries of the current generation
+static u32              UOP_ACT_MEMO_GEN   = 0;
+static u32              UOP_ACT_MEMO_DEPTH = 0;   // re-entrant guard
+static u32              UOP_ACT_SCAN_DEPTH = 0;
 
 static inline u32 uop_act_memo_hash(u64 loc) {
   loc ^= loc >> 33; loc *= 0xff51afd7ed558ccdULL;
   loc ^= loc >> 33; loc *= 0xc4ceb9fe1a85ec53ULL;
   loc ^= loc >> 33;
-  return (u32)loc & (UOP_ACT_MEMO_CAP - 1);
+  return (u32)loc;
 }
 
 static inline void uop_act_memo_next_gen(void) {
+  UOP_ACT_MEMO_LEN = 0;
   UOP_ACT_MEMO_GEN++;
   if (UOP_ACT_MEMO_GEN == 0) {
     UOP_ACT_MEMO_GEN = 1;
-    memset(UOP_ACT_MEMO, 0, sizeof(UOP_ACT_MEMO));
+    if (UOP_ACT_MEMO != NULL) memset(UOP_ACT_MEMO, 0, (size_t)UOP_ACT_MEMO_CAP * sizeof(UopActMemoEntry));
   }
+}
+
+// loc's entry in the current generation, or the free slot it would take.
+static UopActMemoEntry *uop_act_memo_slot(u64 loc) {
+  u32 mask = UOP_ACT_MEMO_CAP - 1;
+  for (u32 i = uop_act_memo_hash(loc) & mask;; i = (i + 1) & mask) {
+    UopActMemoEntry *e = &UOP_ACT_MEMO[i];
+    if (e->gen != UOP_ACT_MEMO_GEN || e->loc == loc) return e;
+  }
+}
+
+// Room for one more entry, keeping the current generation's.
+static void uop_act_memo_reserve(void) {
+  if (UOP_ACT_MEMO_CAP != 0 && 2 * (UOP_ACT_MEMO_LEN + 1) <= UOP_ACT_MEMO_CAP) return;
+  UopActMemoEntry *old  = UOP_ACT_MEMO;
+  u32              ocap = UOP_ACT_MEMO_CAP;
+  u32              cap  = ocap != 0 ? 2 * ocap : 4096;
+  UOP_ACT_MEMO = (UopActMemoEntry *)calloc(cap, sizeof(UopActMemoEntry));
+  if (UOP_ACT_MEMO == NULL) thvm_fatal("uop_child_is_active: out of memory for the scan memo");
+  UOP_ACT_MEMO_CAP = cap;
+  for (u32 i = 0; i < ocap; i++) {
+    if (old[i].gen == UOP_ACT_MEMO_GEN) *uop_act_memo_slot(old[i].loc) = old[i];
+  }
+  free(old);
 }
 
 // Whether wnf must descend into UOP child t: a DP0/DP1, KERNEL, ASSIGN or
@@ -1557,35 +1586,29 @@ static u8 uop_has_active_descendant_memo(Term t) {
   u8 outer = (UOP_ACT_MEMO_DEPTH == 0 && UOP_ACT_SCAN_DEPTH == 0);
   if (outer) uop_act_memo_next_gen();
   UOP_ACT_MEMO_DEPTH++;
-  // `visiting` breaks cycles.
-  u32 idx = uop_act_memo_hash(loc);
-  for (u32 probe = 0; probe < UOP_ACT_MEMO_CAP; probe++) {
-    u32 i = (idx + probe) & (UOP_ACT_MEMO_CAP - 1);
-    UopActMemoEntry *e = &UOP_ACT_MEMO[i];
-    if (e->gen == UOP_ACT_MEMO_GEN && e->valid_loc == loc) {
-      UOP_ACT_MEMO_DEPTH--;
-      if (outer) UOP_ACT_MEMO_DEPTH = 0;
-      return e->visiting ? 0 : e->result;
+  uop_act_memo_reserve();
+  UopActMemoEntry *e = uop_act_memo_slot(loc);
+  u8 res = 0;
+  if (e->gen == UOP_ACT_MEMO_GEN) {
+    // `visiting` breaks cycles.
+    res = e->visiting ? 0 : e->result;
+  } else {
+    e->gen      = UOP_ACT_MEMO_GEN;
+    e->loc      = loc;
+    e->visiting = 1;
+    e->result   = 0;
+    UOP_ACT_MEMO_LEN++;
+    for (u8 c = 0; c < ar; c++) {
+      if (uop_child_is_active(heap_read(loc + c))) { res = 1; break; }
     }
-    if (e->gen != UOP_ACT_MEMO_GEN) {
-      e->gen       = UOP_ACT_MEMO_GEN;
-      e->valid_loc = loc;
-      e->visiting  = 1;
-      e->result    = 0;
-      u8 res = 0;
-      for (u8 c = 0; c < ar; c++) {
-        if (uop_child_is_active(heap_read(loc + c))) { res = 1; break; }
-      }
-      e->visiting = 0;
-      e->result   = res;
-      UOP_ACT_MEMO_DEPTH--;
-      if (outer) UOP_ACT_MEMO_DEPTH = 0;
-      return res;
-    }
+    // The scan below may have grown the table.
+    e           = uop_act_memo_slot(loc);
+    e->visiting = 0;
+    e->result   = res;
   }
   UOP_ACT_MEMO_DEPTH--;
   if (outer) UOP_ACT_MEMO_DEPTH = 0;
-  return 0;
+  return res;
 }
 
 // First active-or-active-bearing child slot index in a UOP at or
