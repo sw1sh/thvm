@@ -26,8 +26,8 @@
 // and the squares of the sums and differences of two atoms that it
 // multiplies (a Positivstellensatz certificate of low degree), and for
 // integer unknowns with cuts (p > 0 is p >= 1; the gcd of the coefficients
-// divides the constant); then with products of degree 3 a simplex picks
-// (tv_prod3); when that is not enough, each sign (positive,
+// divides the constant); then with products of degree 3 and up a simplex
+// picks (tv_prod3); when that is not enough, each sign (positive,
 // zero, negative) of the atoms of its nonlinear monomials that no row
 // bounds is a case.  An integer x and $to_rat(x) are one unknown, since
 // $to_rat is an order embedding.  Fourier-Motzkin elimination decides the
@@ -1881,13 +1881,13 @@ static int tv_products(TvLeaf *lf, int lv) {
   return loose;
 }
 
-// --- products of degree 3, chosen by linear programming ----------------------
+// --- products of degree 3 and up, chosen by linear programming --------------
 //
 // When the products of pairs leave a case with nonlinear monomials
 // unrefuted, its inequalities are multiplied in pairs, those of degree 1
-// also in triples and by the squares of its atoms, and its equations by its
-// atoms and pairs of atoms (at most TV_P3 products, each of degree at most
-// TV_DEG).  The phase one of a floating-point simplex (tv_simplex) looks for
+// also in triples, fours and up to the case's degree, and by the squares of
+// its atoms, and its equations by its atoms and pairs of atoms (at most
+// TV_P3 products, each of degree at most TV_DEG).  The phase one of a floating-point simplex (tv_simplex) looks for
 // a combination of the rows and products, nonnegative on inequalities, whose
 // nonconstant monomials cancel and whose constant is negative, or zero with
 // a strict row in it.  The simplex only chooses: Fourier-Motzkin elimination
@@ -1898,9 +1898,10 @@ static int tv_products(TvLeaf *lf, int lv) {
 #define TV_PIVOTS 2048   // simplex pivots per search
 
 // A product of the search: row a times row b (b < 0: row a alone) and row c
-// (c < 0: none); an equation, row a, times atoms b and c (c < 0: none); or
-// the square of atom a times row b (b < 0: none).
-enum { TV_C_ROWS, TV_C_EQATOMS, TV_C_SQ };
+// (c < 0: none); an equation, row a, times atoms b and c (c < 0: none); the
+// square of atom a times row b (b < 0: none); or product a of the search
+// times row b (TV_C_MUL).
+enum { TV_C_ROWS, TV_C_EQATOMS, TV_C_SQ, TV_C_MUL };
 typedef struct TvCand {
   TvPoly *p;
   int     rel;
@@ -2010,9 +2011,13 @@ done:
 }
 
 // Candidate c's row, with its certificate items.
-static TvRow *tv_cand_row(const TvLeaf *lf, const TvCand *c) {
+static TvRow *tv_cand_row(const TvLeaf *lf, const TvCand *cs, const TvCand *c) {
   TvRow *const *rs = (TvRow *const *)lf->rows.v;
   switch (c->kind) {
+    case TV_C_MUL: {
+      TvRow *ra = tv_cand_row(lf, cs, &cs[c->a]);
+      return (ra != NULL) ? tv_row(c->p, c->rel, TV_I_PROD, ra->item, rs[c->b]->item, 0, 1) : NULL;
+    }
     case TV_C_ROWS: {
       const TvRow *ra = rs[c->a], *rb = rs[c->b];
       if (c->c < 0) {
@@ -2093,13 +2098,30 @@ static int tv_prod3(TvLeaf *lf) {
       }
     }
   }
+  int lo = nc, dmax = 0;
   for (int i = 0; nl && i < n; i++) {
+    dmax = (dg[i] > dmax) ? dg[i] : dmax;
     for (int j = i; j < n && rs[i]->rel != TV_EQ && dg[i] == 1; j++) {
       TvPoly *ij = (rs[j]->rel != TV_EQ && dg[j] == 1) ? tv_mul(rs[i]->p, rs[j]->p) : NULL;
       for (int k = j; k < n && ij != NULL; k++) {
         if (rs[k]->rel != TV_EQ && dg[k] == 1) {
           int strict = rs[i]->rel == TV_GT && rs[j]->rel == TV_GT && rs[k]->rel == TV_GT;
           tv_cand_put(cs, &nc, tv_mul(ij, rs[k]->p), strict ? TV_GT : TV_GE, TV_C_ROWS, i, j, k);
+        }
+      }
+    }
+  }
+  // Products of four or more inequalities of degree 1, up to the case's
+  // degree, while they take at most half the candidates (Handelman's
+  // representation of a polynomial positive on a polyhedron): u, v - u, z
+  // and w - 1 - z positive give (u + v + w + 1)^5 > (u + v + z)^3.
+  for (int d = 4, hi = nc; d <= dmax && d <= TV_DEG && hi > lo; d++, lo = hi, hi = nc) {
+    for (int c = lo; c < hi && nc < TV_P3 / 2; c++) {
+      int last = (cs[c].kind == TV_C_MUL) ? cs[c].b : cs[c].c;
+      for (int k = last; k < n && nc < TV_P3 / 2; k++) {
+        if (rs[k]->rel != TV_EQ && dg[k] == 1) {
+          int strict = cs[c].rel == TV_GT && rs[k]->rel == TV_GT;
+          tv_cand_put(cs, &nc, tv_mul(cs[c].p, rs[k]->p), strict ? TV_GT : TV_GE, TV_C_MUL, c, k, -1);
         }
       }
     }
@@ -2203,7 +2225,7 @@ static int tv_prod3(TvLeaf *lf) {
         }
         int nb = ns;
         for (int s = n; s < n + nc; s++) {
-          TvRow *r = use[s] ? tv_cand_row(lf, &cs[s - n]) : NULL;
+          TvRow *r = use[s] ? tv_cand_row(lf, cs, &cs[s - n]) : NULL;
           if (r != NULL) {
             sel[ns++] = r;
           }

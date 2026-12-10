@@ -266,7 +266,11 @@ AVATAR hands to an SMT solver, a decision procedure):
    these products, nonnegative on the inequalities, whose monomials cancel
    and whose constant is negative, or zero with a strict row in it
    (`tv_prod3`): `a, b, c > 1` refute `abc + 2 <= a + b + c` through
-   `(a - 1)(b - 1)(c - 1) >= 0` and the products of pairs. The simplex
+   `(a - 1)(b - 1)(c - 1) >= 0` and the products of pairs. Products of
+   four or more inequalities of degree 1, up to the case's degree, join
+   while they take at most half the candidates (Handelman's representation
+   of a polynomial positive on a polyhedron): `a, b, c > 0` refute
+   `(a + b + c)^4 < abc (a + b + c)`. The simplex
    only chooses the products; Fourier-Motzkin elimination then refutes the
    case exactly from the ones its combination uses, so rounding can lose a
    refutation but never make one. When that is not enough either, each
