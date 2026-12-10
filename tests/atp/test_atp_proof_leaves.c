@@ -712,6 +712,32 @@ static void test_tgt_nested_definitions(void) {
   unlink(tmp);
 }
 
+// The witness for Y depends on A and X but not on E: its Skolem function
+// takes two arguments, and CheckProof replays that Skolemization.
+static void test_tight_skolem_proof(void) {
+  const char *name = "Skolem function over the scope's variables";
+  char tmp[] = "/tmp/test_atp_tsk_XXXXXX";
+  if (!write_problem(tmp, "fof(a, axiom, ![A,E]: (p(A,E) => ![X]: (m(X,E) => "
+                          "?[Y]: (m(Y,A) & m(X,Y))))).\n"
+                          "fof(b, axiom, p(a,e)).\n"
+                          "fof(c, axiom, m(x,e)).\n"
+                          "fof(goal, conjecture, ?[Y]: (m(Y,a) & m(x,Y))).\n")) {
+    check(0, name, "mkstemp failed");
+    return;
+  }
+  static const char *const flags[] = {"--fof-sup=1", "--fof-sup-only=env", "--fol-sup=1",
+                                      "--fmb=0"};
+  run_proof(tmp, 10, flags, 4, NULL);
+  char what[66000];
+  snprintf(what, sizeof what, "want a Theorem through a two-argument Skolem function:\n%s",
+           g_out);
+  check(strstr(g_out, "SZS status Theorem") != NULL &&
+            strstr(g_out, "new_symbols(skolem, [sk") != NULL,
+        name, what);
+  check_proof_verified(name);
+  unlink(tmp);
+}
+
 // Vampire's naming (fol_name_vampire, THVM_ATP_FOF_VNM=1) at threshold 2:
 // a1's disjunction names both conjunctions (one-way definitions), a2's
 // equivalence both of its sides (equivalences).  The proof folds the
@@ -837,6 +863,22 @@ static void test_structural_skolemization(void) {
   check(!pc_skolem_step_matches(existing, joined, names, 1u), "Skolemization",
         "a witness cannot reuse a symbol in its parent");
 
+  // FindProof's clausifier (fol_skolemize_min) passes a witness only the
+  // universals its scope uses: g(A,X) and not g(A,E,X).
+  Term scoped = pc_parse_read("![A,E,X]:(~p(A,E) | (~m(X,E) | ?[Y]:(m(Y,A) & m(X,Y))))", &scope);
+  Term tight = pc_parse_read("![A,E,X]:(~p(A,E) | (~m(X,E) | (m(g(A,X),A) & m(X,g(A,X)))))",
+                             &scope);
+  Term loose = pc_parse_read(
+      "![A,E,X]:(~p(A,E) | (~m(X,E) | (m(g(A,E,X),A) & m(X,g(A,E,X)))))", &scope);
+  Term short_by_one = pc_parse_read("![A,E,X]:(~p(A,E) | (~m(X,E) | (m(g(X),A) & m(X,g(X)))))",
+                                    &scope);
+  u32 g_name[] = {pc_lookup("g")};
+  check(pc_skolem_step_matches(scoped, tight, g_name, 1u), "Skolemization",
+        "a witness over the universals its scope uses");
+  check(pc_skolem_step_matches(scoped, loose, g_name, 1u), "Skolemization",
+        "a witness over every enclosing universal");
+  check(!pc_skolem_step_matches(scoped, short_by_one, g_name, 1u), "Skolemization",
+        "a witness cannot drop a universal its scope uses");
 }
 
 static void test_structural_cnf(void) {
@@ -1015,6 +1057,7 @@ int main(void) {
   test_definition_halves();
   test_vampire_naming();
   test_tgt_nested_definitions();
+  test_tight_skolem_proof();
   test_iff_naming();
   test_quantified_nnf();
   test_structural_skolemization();

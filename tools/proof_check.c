@@ -4011,9 +4011,12 @@ static int pc_skolem_step_matches(Term parent, Term conclusion, const u32 *names
   u8 saved_out = g_fol_sk_out;
   Term normal = fol_nnf_bounded(pc_close(parent), 4096u);
   int matches = 0;
-  if (normal != 0) {
+  // FindProof's clausifier Skolemizes over the free variables of the
+  // existential's scope (fol_skolemize_min); other provers over every
+  // enclosing universal.
+  for (int pass = 0; normal != 0 && !matches && pass < 2; pass++) {
     fol_reset_skolem();
-    Term skolemized = fol_skolemize(normal);
+    Term skolemized = pass == 0 ? fol_skolemize_min(normal) : fol_skolemize(normal);
     if (!g_fol_sk_out && g_fol_skolem_next == count) {
       matches = pc_alpha_match(pc_close(skolemized), pc_close(conclusion), names, count);
     }
