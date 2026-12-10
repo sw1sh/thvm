@@ -2225,29 +2225,24 @@ static int atp_bench_run(int argc, char **argv, const char *pr_text) {
     thvm_atp_set_record_cp_graphs(s, 1u);
   }
 
-  // Arm the wall deadline under --ord=lpo for BOTH the engine (its per-step
-  // and per-normalize deadline polls) and the LPO comparator (its mid-
-  // comparison self-abort).  Both are required: within a single saturation
-  // step a huge-term LPO comparison OR a huge-term normalize (CP overlaps
-  // blow up to ~90k nodes) can each run tens of seconds, and the completion
-  // loop below polls the wall only BETWEEN steps -- so without these a slow
-  // LPO run overruns --wall (RC=124).  Gated on use_lpo: the KBO path's
-  // steps finish in ms and already self-terminate via the between-steps
-  // check, so it is left byte-unchanged (no engine deadline, no norm poll).
-  if (wall_cap > 0.0 && use_lpo) {
+  // Arm the wall deadline for the engine (its per-step, per-CP and
+  // per-normalize polls) and, under --ord=lpo, for the LPO comparator (its
+  // mid-comparison self-abort).  The loop below checks the wall only
+  // between steps, and one step can run for seconds under either order: on
+  // LAT392-1 (KBO) generating one rule's critical pairs, each normalized at
+  // push, ran past --wall=5 to the 30 s alarm grace.  The LRS horizon plans
+  // against the same deadline.
+  if (wall_cap > 0.0) {
     thvm_atp_set_wall_deadline(s, wall_cap);
-    thvm_atp_arm_lpo_wall(wall_cap);
+    if (use_lpo) {
+      thvm_atp_arm_lpo_wall(wall_cap);
+    }
   }
-  // THVM_ATP_LRS=1 turns on the Vampire Limited Resource Strategy.  Also
-  // wires the user-loop `wall_cap` into thvm_atp_set_wall_deadline so the
-  // LRS horizon has a budget to plan against (covers the KBO+LRS case not
-  // armed above); the engine's saturation stays bounded by the same
-  // wall_cap, so the timing is comparable to LRS=0.
+  // THVM_ATP_LRS=1 turns on the Vampire Limited Resource Strategy.
   {
     const char *lrs = getenv("THVM_ATP_LRS");
     if (lrs != NULL && lrs[0] != '\0' && lrs[0] != '0') {
       thvm_atp_set_use_lrs(s, 1u);
-      if (wall_cap > 0.0) thvm_atp_set_wall_deadline(s, wall_cap);
     }
   }
   // THVM_ATP_OTTER=1 (--otter): Vampire Otter/LRS simplification set --
@@ -2714,6 +2709,11 @@ static int atp_bench_run(int argc, char **argv, const char *pr_text) {
       break;
     }
   }
+  // The engine reports its wall deadline as ATP_TIMEOUT, as it does the
+  // step cap; a run stopped by the wall is reported as one (SZS Timeout).
+  if (st == ATP_TIMEOUT && s->wall_deadline_us != 0u && atp_now_us() >= s->wall_deadline_us) {
+    st = ATP_RUNNING;
+  }
   double el = (double)(clock() - t0) / CLOCKS_PER_SEC;
 
   g_atp_bench_status = (int)st;
@@ -2955,14 +2955,23 @@ static int atp_bench_run(int argc, char **argv, const char *pr_text) {
   printf("   gc: passes=%llu  live-after-last=%llu cells\n",
          (unsigned long long)gc_count(),
          (unsigned long long)(HEAP_NEXT - gc_from_start()));
-  { u32 mn = 0, mx = 0, bins[12];
+  // The size census unpacks every queued pair, which takes seconds on a
+  // large queue (LAT392-1: 248k pairs of 2,700 symbols each ran a --wall=6
+  // run to 10 s), so a run its wall stopped skips it.
+  if (s->wall_deadline_us != 0u && atp_now_us() >= s->wall_deadline_us) {
+    printf("   cp-size: skipped past the wall\n");
+  } else {
+    u32 mn = 0, mx = 0, bins[12];
     double mean = 0.0;
     u32 qlen = thvm_atp_cp_size_stats(s, &mn, &mx, &mean, bins, 12u, 10u);
     printf("   cp-size: live=%u  min=%u  mean=%.1f  max=%u\n",
            qlen, mn, mean, mx);
     printf("   cp-size histogram (bucket=10 symbols):\n     ");
-    for (u32 b = 0; b < 12u; b++) printf("[%u-%u)=%u ", b*10u, (b+1u)*10u, bins[b]);
-    printf("\n"); }
+    for (u32 b = 0; b < 12u; b++) {
+      printf("[%u-%u)=%u ", b * 10u, (b + 1u) * 10u, bins[b]);
+    }
+    printf("\n");
+  }
   atp_mem_census(s);
 
 #ifdef ATP_FV_INDEX

@@ -763,7 +763,17 @@ char const *backend_unavailable_reason(i32 dev) {
     return ctx_ensure_backend(dev) != NULL ? "" : BACKEND_FAILED[dev];
 }
 
+void thvm_free(void);
+
 void thvm_init(void) {
+  // A second init over a live session tears it down first, as the
+  // libraries' init entries do: FindProof's front end and its engine each
+  // call thvm_init, and the first session's arenas (3.7 GB under ulimit -v
+  // 6000000, 11 GB unlimited) stayed mapped, so the engine's own arena map
+  // failed under an address-space limit.
+  if (HEAP != NULL) {
+    thvm_free();
+  }
   init_ctx_arrays(CURRENT_CTX);
   // Bind the main thread's WNF spine routing to the just-allocated
   // ctx state.  Worker threads spawned by the parallel pool re-bind

@@ -1736,6 +1736,18 @@ static int atp_norm_deadline_fired(AtpState *s) {
   return 0;
 }
 
+// Unthrottled wall test for loops whose every iteration is a whole rewrite
+// step (the recorded normalizers below): on one huge term a step takes
+// milliseconds, so the 256-call throttle above let an Otter run on LAT392-1
+// pass a 3 s wall by 5 s.
+static int atp_wall_passed(const AtpState *s) {
+  if (s->wall_deadline_us == 0u) {
+    return 0;
+  }
+  u64 now = atp_now_us();
+  return now != 0u && now >= s->wall_deadline_us;
+}
+
 // Absolute wall deadline (us) exposed to the LPO comparator via the
 // zero-arg hook below.  The comparator has no AtpState handle, so the
 // deadline lives here as a file-global that thvm_atp_arm_lpo_wall sets;
@@ -1951,6 +1963,9 @@ static Term atp_rewrite_normalize_record(AtpState *s,
   if (dl < 0) dl = (getenv("THVM_ATP_NORMLOG") != NULL) ? 1 : 0;
   u32 in_sz = dl ? atp_symbol_count(t) : 0;
   for (u32 it = 0; it < step_cap; it++) {
+    if (atp_wall_passed(s)) {
+      break;
+    }
     u8  pos[ATP_PROOF_MAX_DEPTH];
     u32 rule = 0;
     u8  pos_len = 0, fwd = 1u, fired = 0;
@@ -2000,6 +2015,9 @@ static Term atp_rewrite_normalize_slice_record(AtpState *s, Term t,
   if (dl < 0) dl = (getenv("THVM_ATP_NORMLOG") != NULL) ? 1 : 0;
   u32 in_sz = dl ? atp_symbol_count(t) : 0;
   for (u32 it = 0; it < step_cap; it++) {
+    if (atp_wall_passed(s)) {
+      break;
+    }
     u8  pos[ATP_PROOF_MAX_DEPTH];
     u32 rule = 0;
     u8  pos_len = 0, fwd = 1u, fired = 0;

@@ -344,7 +344,17 @@ wall limit.)
   slices, and scales with `THVM_ATP_SCHED_MAX_PAR` (exit-fast slices cost
   nothing on inapplicable problems). Proof checking bounds its own term store and abstains
   (`Unknown`) rather than exhausting memory. Still set a sane
-  `STAREXEC_MAX_MEM` on the job.
+  `STAREXEC_MAX_MEM` on the job. Under an address-space limit (`ulimit -v`)
+  the runtime's arenas shrink to map within 0.6 of it (`src/heap/collect.c`),
+  so a run starts under limits from about 3 GB up, and an engine table
+  that cannot grow (an index pool, the proof's equation store) ends the run
+  with `ResourceOut` rather than an exit without a status
+  (`tests/atp/atp_cli_wall.sh`).
+- Wall. A single configuration polls its wall inside a search step
+  (critical-pair generation, normalization, the Otter replay), not only
+  between steps, and ends with `Timeout` at the wall; SIGINT and SIGTERM end
+  it even when the parent started it with them ignored
+  (`tests/atp/atp_cli_wall.sh`).
 - Regenerate the tarball after any source change. `mk_tarball.sh` copies the
   live sources; the Makefile depends on `tools/thvm_atp_cli.c` and the
   `#include`d `tools/proof_check.c` and `tools/atp_cli/*.c`, so a checker-only

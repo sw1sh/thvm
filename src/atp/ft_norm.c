@@ -3151,6 +3151,110 @@ static int find_redex_ft(AtpState        *s,
   return 0;
 }
 
+#define FT_RESUME_DEPTH 256u
+
+// The child indices from root down to target, found in one preorder walk;
+// 0 when target is not in root's span or lies deeper than FT_RESUME_DEPTH.
+static int ft_path_to(const AtpFtCell *root, const AtpFtCell *target, u16 *idx, u32 *len) {
+  u16 left[FT_RESUME_DEPTH];
+  u32 depth = 0u;
+  const AtpFtCell *p = root;
+  for (;;) {
+    if (p == target) {
+      *len = depth;
+      return 1;
+    }
+    if ((p->sym & WF_VAR_BIT) == 0u && p->arity > 0u) {
+      if (depth == FT_RESUME_DEPTH) {
+        return 0;
+      }
+      left[depth] = p->arity;
+      idx[depth]  = 0u;
+      depth++;
+      p = p->next;
+      continue;
+    }
+    p = p->next;
+    while (depth > 0u) {
+      if (--left[depth - 1u] > 0u) {
+        idx[depth - 1u]++;
+        break;
+      }
+      depth--;
+    }
+    if (depth == 0u || p == NULL) {
+      return 0;
+    }
+  }
+}
+
+// find_redex_ft after a splice at position pos[0..pos_len) of root: the
+// redex a scan from the root would find, without re-trying the cells that
+// scan would pass and that an earlier scan of this normalize already tried.
+// Those are the cells before the position in preorder that are not its
+// ancestors: their subterms are unchanged and the rule set is too, so they
+// are still not redexes.  The scan tries the ancestors root first, then
+// walks on from the position.  A rescan from the root re-tried the whole
+// prefix at every step: on kws-prec (REL045-1) normalizing pushed critical
+// pairs took a third of the search.
+static int find_redex_ft_resume(AtpState        *s,
+                                AtpFtCell       *root,
+                                const u16       *pos,
+                                u32              pos_len,
+                                u32              slice_first,
+                                u32              slice_count,
+                                AtpFtCell      **parent_out,
+                                AtpFtCell      **redex_out,
+                                u32             *rule_out,
+                                u8              *dir_out,
+                                AtpFtSubst      *subst_buf,
+                                u8               try_orient,
+                                u8               try_unorient) {
+  u32 slice_end = slice_first + slice_count;
+  if (slice_end > s->n_rules) {
+    slice_end = s->n_rules;
+  }
+  AtpFtCell *p    = root;
+  AtpFtCell *prev = NULL;
+  for (u32 d = 0; d < pos_len; d++) {
+    if (atp_norm_deadline_fired(s)) {
+      return -1;
+    }
+    if ((p->flags & ATPFT_FLAG_SUBST_FRESH) == 0u &&
+        ft_cell_try_rules(s, p, slice_first, slice_end, try_orient, try_unorient,
+                          subst_buf, rule_out, dir_out)) {
+      *parent_out = prev;
+      *redex_out  = p;
+      return 1;
+    }
+    AtpFtCell *child = p->next;
+    prev = p;
+    for (u16 i = 0; i < pos[d]; i++) {
+      prev  = child->end;
+      child = child->end->next;
+    }
+    p = child;
+  }
+  AtpFtCell *end_after = (root->end != NULL) ? root->end->next : NULL;
+  for (; p != NULL && p != end_after; p = p->next) {
+    if (atp_norm_deadline_fired(s)) {
+      return -1;
+    }
+    if ((p->flags & ATPFT_FLAG_SUBST_FRESH) != 0u) {
+      prev = p;
+      continue;
+    }
+    if (ft_cell_try_rules(s, p, slice_first, slice_end, try_orient, try_unorient,
+                          subst_buf, rule_out, dir_out)) {
+      *parent_out = prev;
+      *redex_out  = p;
+      return 1;
+    }
+    prev = p;
+  }
+  return 0;
+}
+
 // --- WM mixmost normalization strategy --------------------------------
 //
 // Port of Waldmeister's DEFAULT normal-form strategy `-nf mixmost`
@@ -4975,6 +5079,17 @@ static AtpFtCell *atp_rewrite_normalize_ft_impl(AtpState *s, AtpFtCell *t,
   if (grp != NULL) use_ri = 0;
 #endif
   u8 scan_done = 0u;
+  // The position of the last splice, where the next scan resumes
+  // (find_redex_ft_resume); THVM_NO_FT_RESUME=1 rescans from the root, for
+  // an ON-vs-OFF byte-identity sweep.
+  static _Atomic int no_resume = -1;
+  if (no_resume < 0) {
+    const char *e = getenv("THVM_NO_FT_RESUME");
+    no_resume = (e != NULL && e[0] != '0' && e[0] != '\0') ? 1 : 0;
+  }
+  u16 rpos[FT_RESUME_DEPTH];
+  u32 rpos_len  = 0u;
+  u8  have_rpos = 0u;
   for (u32 i = 0; i < step_cap; i++) {
     if (atp_norm_deadline_fired(s)) {
       break;
@@ -4984,6 +5099,15 @@ static AtpFtCell *atp_rewrite_normalize_ft_impl(AtpState *s, AtpFtCell *t,
     u32        rule   = 0u;
     u8         dir    = 0u;
     int hit = 0;
+    if (grp == NULL && have_rpos
+#ifdef THVM_ATPFT_RI
+        && !use_ri
+#endif
+    ) {
+      hit = find_redex_ft_resume(s, t, rpos, rpos_len, slice_first, slice_count,
+                                 &parent, &redex, &rule, &dir, &subst,
+                                 /*try_orient=*/1u, /*try_unorient=*/have_unorient);
+    } else
     if (grp != NULL) {
       hit = ft_goal_replay_outer(s, t, grp, &parent, &redex, &rule, &dir,
                                  &subst);
@@ -5029,6 +5153,7 @@ static AtpFtCell *atp_rewrite_normalize_ft_impl(AtpState *s, AtpFtCell *t,
     if (record) {
       have_pos = ft_find_position(t, redex, pos, &pos_len);
     }
+    have_rpos = (u8)(!no_resume && ft_path_to(t, redex, rpos, &rpos_len));
     u32 redex_k = 0u;
     if (grec != NULL) {
       for (const AtpFtCell *c = t; c != redex; c = c->next) {

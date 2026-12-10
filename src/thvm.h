@@ -526,7 +526,9 @@ u64             dtype_storage_bytes(u32 dt, u64 numel);
 // === Capacities ===
 #define HEAP_CAP     (1ULL << 28)   // 256M cells * 8B = 2 GiB.  Cheney splits in half (1 GiB per semi-space).  Bumped from 1<<26 so the HVM bench fib_nat (~1.2B cells over its tree) fits without GC.
 #define WNF_CAP      (1ULL << 16)   // 64K stack slots.
-#define TENS_CAP     (1ULL << 24)   // 16M tensor descriptor slots (mmap-backed, virtual-only; the Krea 12B DiT forward generates >4M views, and the JIT capture of one forward must fit before replays reuse its buffers).
+#define TENS_CAP_MAX (1ULL << 24)   // 16M tensor descriptor slots (mmap-backed, virtual-only; the Krea 12B DiT forward generates >4M views, and the JIT capture of one forward must fit before replays reuse its buffers).
+fn u64 thvm_tens_cap(void);        // TENS_CAP_MAX, less under an address-space limit (heap/collect.c)
+#define TENS_CAP     thvm_tens_cap()
 #define KERNELS_CAP  (1ULL << 18)   // 256K compiled kernels.
 #define BOOK_CAP     (1ULL << 28)   // 256M cells of static def template heap (2 GiB) -- iter Z+? per-thread arena needs at V>=8 SAT collapse.
 #define DEFS_CAP     256            // max named definitions for TAG_REF.

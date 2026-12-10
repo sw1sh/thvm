@@ -1638,7 +1638,7 @@ fn u8 rangeify_unified_index_axes_lookup(u64 index_loc, Term *out_rngs,
 // (ru_compose_view_chain, ru_ten_leaf_addr).  materialize.c's input_slot_dedup
 // copies it to ke->input_chain_composed, so the backend binds the raw buffer
 // instead of first gathering the view, which would apply the views twice.
-static u8 RU_TID_CHAIN_COMPOSED[TENS_CAP];
+static u8 RU_TID_CHAIN_COMPOSED[TENS_CAP_MAX];
 
 fn int rangeify_unified_tid_chain_composed(u32 tid) {
   if (tid == 0 || tid >= TENS_CAP) return 0;
