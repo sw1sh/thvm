@@ -599,8 +599,8 @@ TGrad::args = "TGrad differentiates a term with respect to a tensor term or a li
    buffer's prior state realizes before another root's TAssign overwrites
    it (tinygrad schedule/__init__.py WAR edges), so in
    TRealize[{TAssign[b, beta * b], f[b]}] f reads the OLD b.  Roots that
-   each read what the other overwrites return
-   Failure["TRealize", ...] ("cycle detected in assign graph"). *)
+   each read what the other overwrites read copies of the old buffers,
+   taken first. *)
 TRealize[{}] := {}
 TRealize[exprs_List] /; AllTrue[exprs, termLikeQ] := Module[{raw, n},
     ensureInit[];

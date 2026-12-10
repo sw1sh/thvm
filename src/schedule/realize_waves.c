@@ -23,7 +23,10 @@
 //
 // Root edges cannot reorder a prior-state read and a write that sit under
 // the SAME root; tinygrad orders those per kernel.  realize_waves_hoist (at
-// the end of this file) copies such a read in an earlier root first.
+// the end of this file) copies such a read in an earlier root first, and
+// copies the reads that close a cycle between roots.  No WAR edge enters a
+// copy that holds no write but copies, so a root that reaches its node reads
+// its result, not the states it reads.
 
 // A root set is a bitset of RW_W words over the bundle's roots, kept in one
 // word pool and named by its offset there, so any number of roots fits
@@ -47,7 +50,7 @@ typedef struct {
 
 typedef struct { Term t; u32 edge; } RwItem;
 
-typedef struct { u64 loc; u8 used; RwSet roots; } RwRootLoc;
+typedef struct { u64 loc; u8 used, copy, opaque; RwSet roots; } RwRootLoc;
 
 // A visited-set slot: a heap loc, or a kernel id tagged RW_SEEN_KERNEL.
 typedef struct { u64 key; u32 stamp; } RwSeen;   // stamp: epoch << 2 | edge bits
@@ -74,6 +77,7 @@ static RwRootLoc *RW_ROOTLOC     = NULL;
 static u32        RW_ROOTLOC_CAP = 0;    // power of two, >= 2 * n
 static RwSet     *RW_WAR_SUCC    = NULL; // per root
 static RwSet     *RW_RAW_PRED    = NULL; // per root
+static u8         RW_WALK_WROTE  = 0;    // the last walk reached a write (not a copy)
 static u32        RW_ROOTS_CAP   = 0;
 
 // A new empty set into *out; 0 on OOM.  The pool may move, so a set is
@@ -490,6 +494,10 @@ static int rw_walk_root(Term root, u32 r) {
       RwRootLoc *rl = rw_rootloc_slot(loc);
       if (rl->used) {
         rw_set_or(RW_RAW_PRED[r], rl->roots);
+        if (rl->opaque) continue;
+      }
+      if (tag == TAG_UOP && term_ext(t) == UOP_ASSIGN && !(rl->used && rl->copy)) {
+        RW_WALK_WROTE = 1;
       }
     }
     if (tag == TAG_UOP && term_ext(t) == UOP_ASSIGN && !rw_note_assign(loc, edge, r)) return 0;
@@ -498,13 +506,15 @@ static int rw_walk_root(Term root, u32 r) {
   return 1;
 }
 
-// Order roots[0..n) for realize_many.  Returns the number of waves (>= 1)
+// Order roots[0..n) for realize_many; roots[n_plain..n) are
+// realize_waves_hoist's copies.  Returns the number of waves (>= 1)
 // and fills order[] with root indices in execution order and wave_end[w]
 // with the end of wave w in order[]; returns 0 when the roots' WAR edges
 // form a cycle.  A bundle with no ASSIGN, or one the analysis cannot
 // finish (OOM), is a single wave in the given order; *has_assign reports
 // whether some root reaches an ASSIGN.
-fn u32 realize_waves(Term const *roots, u32 n, u32 *order, u32 *wave_end, u8 *has_assign) {
+fn u32 realize_waves(Term const *roots, u32 n, u32 n_plain, u32 *order, u32 *wave_end,
+                     u8 *has_assign) {
   *has_assign = 0;
   for (u32 i = 0; i < n; i++) order[i] = i;
   wave_end[0] = n;
@@ -524,9 +534,18 @@ fn u32 realize_waves(Term const *roots, u32 n, u32 *order, u32 *wave_end, u8 *ha
       rl->used = 1;
       rl->loc  = term_val(t);
     }
+    if (i >= n_plain) rl->copy = 1;
     rw_set_add(rl->roots, i);
   }
-  for (u32 r = 0; r < n; r++) {
+  // The copies first: each that reaches no write but copies is opaque to the
+  // roots walked after it.
+  for (u32 r = n_plain; r < n; r++) {
+    RW_WALK_WROTE = 0;
+    if (!rw_walk_root(roots[r], r)) return 1;
+    Term t = rw_resolve(roots[r]);
+    if (!RW_WALK_WROTE && rw_is_node(term_tag(t))) rw_rootloc_slot(term_val(t))->opaque = 1;
+  }
+  for (u32 r = 0; r < n_plain; r++) {
     if (!rw_walk_root(roots[r], r)) return 1;
   }
 
@@ -624,17 +643,27 @@ fn u32 realize_waves(Term const *roots, u32 n, u32 *order, u32 *wave_end, u8 *ha
 // joins the bundle and the roots read the copy, which realize_waves orders
 // before the write.  A read inside the superseding write's own src needs no
 // copy, as the write's src fires before its store.
+//
+// Root granularity also makes cycles that kernels would not: two roots each
+// reading the state the other overwrites, as two param updates over one
+// backward do (tinygrad realizes the reads in kernels of their own first).
+// On such a cycle the cross pass copies the reads in every root that does
+// not overwrite the state it reads, each read holding no write, so the roots
+// that read a copy no longer read the states it does.
 
-enum { RH_ROUNDS = 64 };
+// One state's reads are copied per round; a backstop on the rounds.
+enum { RH_ROUNDS = 1024 };
 
 typedef struct { Term w; u64 key; } RhWrite;
 
 // Per UOp node, over the bundle's superseded states: the states it holds a
-// write superseding (sup) and the states it reads outside such a write (read).
+// write superseding (sup) and the states it reads outside such a write (read),
+// and whether it holds any write (copies aside).
 typedef struct {
   UOpMap row;    // node -> 1 + its row
   u64   *bits;   // per row: `words` sup words, then `words` read words
-  u32    rows, cap, words;
+  u8    *anyw;   // per row
+  u32    rows, cap, wcap, words;
 } RhBits;
 
 // A from -> to list for uop_substitute_many.
@@ -769,9 +798,11 @@ static void rh_bits_fill(RhBits *b, Term const *roots, u32 n, UOpMap const *kidx
     if (pending) continue;
     sp--;
     b->bits  = (u64 *)rh_grow(b->bits, &b->cap, (b->rows + 1) * 2 * b->words, sizeof(u64));
+    b->anyw  = (u8 *)rh_grow(b->anyw, &b->wcap, b->rows + 1, sizeof(u8));
     u32  row = b->rows++;
     u64 *sup = rh_sup(b, row), *rd = rh_read(b, row);
     memset(sup, 0, 2 * (size_t)b->words * sizeof(u64));
+    b->anyw[row] = (term_ext(t) == UOP_ASSIGN || term_ext(t) == UOP_AFTER) && !rh_is_copy(t, copies);
     for (u32 i = 0; i < ns; i++) {
       Term c = uop_src_at(t, i);
       if (c == 0) continue;
@@ -781,6 +812,7 @@ static void rh_bits_fill(RhBits *b, Term const *roots, u32 n, UOpMap const *kidx
           sup[x] |= cs[x];
           rd[x]  |= cr[x];
         }
+        b->anyw[row] |= b->anyw[r];
       } else {
         int k = rh_leaf_key(c, kidx);
         if (k >= 0) rd[k >> 6] |= 1ULL << (k & 63);
@@ -804,16 +836,20 @@ static void rh_bits_fill(RhBits *b, Term const *roots, u32 n, UOpMap const *kidx
 }
 
 // The largest subterms that read state k (key) and hold no write superseding
-// it, under the roots that hold such a write without being one; a copy is none.
-static u32 rh_frontier(RhBits const *b, Term const *roots, u32 n, u64 key, u32 k,
+// it, under the roots that hold such a write without being one; or with cross,
+// the largest that read it and hold no write at all, under the roots that read
+// it and hold no write superseding it.  A copy is no such subterm, and a copy
+// that holds no write is no such root (its reads run in the first wave).
+static u32 rh_frontier(RhBits const *b, Term const *roots, u32 n, u64 key, u32 k, int cross,
                        UOpMap const *kidx, UOpMap const *copies, Term **out) {
   UOpWalk w     = {0};
   UOpMap  seen  = {0};
   Term   *front = NULL;
   u32     nf    = 0, cap = 0, r;
   for (u32 i = 0; i < n; i++) {
-    if (rh_row_of(b, roots[i], &r) && rh_has(rh_sup(b, r), k)
-        && rh_write_key(roots[i], copies) != key) {
+    if (!rh_row_of(b, roots[i], &r) || (rh_is_copy(roots[i], copies) && !b->anyw[r])) continue;
+    int sup = rh_has(rh_sup(b, r), k);
+    if (cross ? !sup && rh_has(rh_read(b, r), k) : sup && rh_write_key(roots[i], copies) != key) {
       uop_walk_push(&w, roots[i]);
     }
   }
@@ -824,11 +860,11 @@ static u32 rh_frontier(RhBits const *b, Term const *roots, u32 n, u64 key, u32 k
       if (c == 0 || rh_write_key(c, copies) == key || rh_is_copy(c, copies)) continue;
       int reads;
       if (rh_row_of(b, c, &r)) {
-        if (rh_has(rh_sup(b, r), k)) {
+        reads = rh_has(rh_read(b, r), k);
+        if (rh_has(rh_sup(b, r), k) || (cross && reads && b->anyw[r])) {
           uop_walk_push(&w, c);
           continue;
         }
-        reads = rh_has(rh_read(b, r), k);
       } else {
         reads = rh_leaf_key(c, kidx) == (int)k;
       }
@@ -846,7 +882,8 @@ static u32 rh_frontier(RhBits const *b, Term const *roots, u32 n, u64 key, u32 k
 
 // Copy each read in front[0..nf) into a new buffer, add the copies to all[],
 // and substitute them into all[0..*nall) with the writes superseding the state
-// (ws entries with this key) kept whole.  The count of copies made.
+// (ws entries with this key) kept whole, so a write's dst stays its buffer.
+// The count of copies made.
 static u32 rh_copy(Term **all, u32 *nall, u32 *acap, RhWrite const *ws, u32 nw, u64 key,
                    Term const *front, u32 nf, UOpMap *copies) {
   RhMap m    = {0};
@@ -874,16 +911,20 @@ static u32 rh_copy(Term **all, u32 *nall, u32 *acap, RhWrite const *ws, u32 nw, 
 }
 
 // Copy the prior-state reads that share a root with a write superseding their
-// state into earlier roots (see above).  roots[0..n) are rewritten to read the
-// copies, which come back in *extra (the caller frees it); the count of copies
-// is returned.  With extra NULL it only answers whether some read needs a
-// copy (1 or 0), allocating and rewriting nothing.  A copy's buffer is
+// state into earlier roots, or with cross, the reads in the roots that hold no
+// such write (see above).  roots[0..n) are the bundle's roots and
+// roots[n..n+nc) the copies an earlier call made; all are rewritten to read
+// the new copies, which come back in *extra (the caller frees it); the count
+// of copies is returned.  With extra NULL it only answers whether some read
+// needs a copy (1 or 0), allocating and rewriting nothing.  A copy's buffer is
 // allocated here, so a realize hoists inside its pool scope.
-fn u32 realize_waves_hoist(Term *roots, u32 n, Term **extra) {
+fn u32 realize_waves_hoist(Term *roots, u32 n, u32 nc, int cross, Term **extra) {
   UOpMap copies = {0};
-  u32    nall = n, acap = 0, found = 0;
-  Term  *all  = (Term *)rh_grow(NULL, &acap, n, sizeof(Term));
-  for (u32 i = 0; i < n; i++) all[i] = term_resolve(roots[i]);
+  u32    n0   = n + nc;
+  u32    nall = n0, acap = 0, found = 0;
+  Term  *all  = (Term *)rh_grow(NULL, &acap, n0, sizeof(Term));
+  for (u32 i = 0; i < n0; i++) all[i] = term_resolve(roots[i]);
+  for (u32 i = n; i < n0; i++) (void)uop_map_put(&copies, heap_read(term_val(all[i]) + 0), 1);
   for (u32 round = 0; round < RH_ROUNDS; round++) {
     RhWrite *ws = NULL;
     u32      nw = rh_writes(all, nall, &copies, &ws);
@@ -907,7 +948,7 @@ fn u32 realize_waves_hoist(Term *roots, u32 n, Term **extra) {
     int hoisted = 0;
     for (u32 k = 0; k < nkeys && !hoisted && !found; k++) {
       Term *front = NULL;
-      u32   nf    = rh_frontier(&b, all, nall, keys[k], k, &kidx, &copies, &front);
+      u32   nf    = rh_frontier(&b, all, nall, keys[k], k, cross, &kidx, &copies, &front);
       if (nf != 0 && extra == NULL) {
         found = 1;
       } else if (nf != 0) {
@@ -917,20 +958,21 @@ fn u32 realize_waves_hoist(Term *roots, u32 n, Term **extra) {
     }
     free(keys);
     free(b.bits);
+    free(b.anyw);
     uop_map_free(&b.row);
     uop_map_free(&kidx);
     free(ws);
     if (found || !hoisted) break;
   }
   uop_map_free(&copies);
-  u32 m = nall - n;
+  u32 m = nall - n0;
   if (extra == NULL || m == 0) {
     free(all);
     if (extra != NULL) *extra = NULL;
     return extra == NULL ? found : 0;
   }
-  for (u32 i = 0; i < n; i++) roots[i] = all[i];
-  memmove(all, all + n, (size_t)m * sizeof(Term));
+  for (u32 i = 0; i < n0; i++) roots[i] = all[i];
+  memmove(all, all + n0, (size_t)m * sizeof(Term));
   *extra = all;
   return m;
 }

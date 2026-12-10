@@ -1,8 +1,8 @@
 // test_realize_many_war.c - realize_many orders its roots like tinygrad's
 // create_schedule (tinygrad/schedule/__init__.py:32-83): a root reading a
 // buffer's prior state runs before another root's ASSIGN overwrites that
-// buffer, whatever the CTR order, and roots that each read what the other
-// overwrites fail with a recoverable "cycle" error instead of exiting.
+// buffer, whatever the CTR order.  Roots that each read what the other
+// overwrites, a cycle at root granularity, read copies taken first.
 // The ordering walk runs on every multi-root realize, so it must not keep
 // memory in proportion to the heap once it returns.
 #include "../src/thvm.c"
@@ -55,23 +55,20 @@ int main(void) {
   }
 
   // test_assign.py:268-277: a += b and b += (a + 9) read each other's
-  // prior state; tinygrad raises "cycle detected in assign graph".
-  TEST_BEGIN("realize-many-war/crossunder-cycle-is-recoverable");
+  // prior state.  tinygrad raises "cycle detected in assign graph" there,
+  // marked TODO with these values.
+  TEST_BEGIN("realize-many-war/crossunder-reads-copies");
   {
     Term a = ten4(2.0f), b = ten4(3.0f);
     Term c  = uop_binary(UOP_ADD, a, ten4(9.0f));
     Term aa = mk_assign(a, uop_binary(UOP_ADD, a, b));
     Term bb = mk_assign(b, uop_binary(UOP_ADD, b, c));
-    Term kids[2] = {aa, bb};
-    Term ctr = term_new_ctr(0, kids, 2);
-    CHECK(thvm_realize_many(ctr) == 0);
-    CHECK(strstr(thvm_realize_error(), "cycle") != NULL);
-    CHECK(thvm_realize(ctr) == 0);
-    CHECK(strstr(thvm_realize_error(), "cycle") != NULL);
-    CHECK(first(a) == 2.0f && first(b) == 3.0f);
+    CHECK(realize2(aa, bb) != 0);
+    CHECK(thvm_realize_error()[0] == '\0');
+    CHECK(first(a) == 5.0f && first(b) == 14.0f);
   }
 
-  TEST_BEGIN("realize-many-war/realize-after-cycle");
+  TEST_BEGIN("realize-many-war/realize-after-crossunder");
   {
     Term p = ten4(4.0f), q = ten4(1.0f);
     Term r = realize2(mk_assign(p, uop_binary(UOP_ADD, p, q)), q);
@@ -138,7 +135,7 @@ int main(void) {
     u32 order[2], wave_end[2];
     u8  has_assign = 0;
     long long rss0 = thvm_atp_live_rss_bytes();
-    CHECK(realize_waves(roots, 2, order, wave_end, &has_assign) == 1);
+    CHECK(realize_waves(roots, 2, 2, order, wave_end, &has_assign) == 1);
     long long rss1 = thvm_atp_live_rss_bytes();
     CHECK(has_assign == 1);
     CHECK(rss0 > 0 && rss1 - rss0 < (2LL << 20));

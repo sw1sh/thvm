@@ -99,23 +99,17 @@ VerificationTest[
     TestID -> "assign/realize-list-reads-prior-state-reader-first"
 ]
 
-(* a += b and b += (a + 9) each read what the other overwrites: tinygrad
-   raises "cycle detected in assign graph"; TRealize returns a Failure,
-   leaves both buffers untouched, and the next TRealize still runs. *)
+(* a += b and b += (a + 9) each read what the other overwrites, a cycle at
+   root granularity: tinygrad raises "cycle detected in assign graph" there,
+   marked TODO with these values; thvm reads copies of the prior states. *)
 VerificationTest[
     TInit[];
     a = TTensorCreate @ NumericArray[{2., 2.}, "Real32"];
     b = TTensorCreate @ NumericArray[{3., 3.}, "Real32"];
     r = TRealize[{TAssign[a, a + b], TAssign[b, b + (a + 9.0)]}];
-    ok = TRealize[{TAssign[a, a + 1.0], b}];
-    {
-        FailureQ[r],
-        StringContainsQ[r["MessageTemplate"], "cycle"],
-        Normal @ TTensorData[a],
-        Normal @ TTensorData[b]
-    },
-    {True, True, {3., 3.}, {3., 3.}},
-    TestID -> "assign/realize-list-cycle-fails"
+    {FailureQ[r], Normal @ TTensorData[a], Normal @ TTensorData[b]},
+    {False, {5., 5.}, {14., 14.}},
+    TestID -> "assign/realize-list-cycle-reads-copies"
 ]
 
 (* === TWnf re-fires kernels across loop iterations: each

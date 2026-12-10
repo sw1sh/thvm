@@ -5,8 +5,8 @@
 # ASSIGN overwrites that buffer (a write-after-read edge), whatever order
 # the roots were passed in.  tinygrad/schedule/__init__.py:32-83 builds
 # the same RAW + WAR edges over kernels; thvm builds them over the realize
-# roots, so a cycle between roots raises instead of silently depending on
-# argument order.  The cases below are ported from tinygrad
+# roots, and where root granularity closes a cycle the roots read copies of
+# the prior states taken first.  The cases below are ported from tinygrad
 # test/runtime/test_assign.py; tinygrad's `a += b` is tensor.py:536
 # `self.assign(self.add(x))`, spelled out here as an explicit assign.
 import contextlib
@@ -129,16 +129,17 @@ class TestAssignWar(unittest.TestCase):
         np.testing.assert_allclose(a.numpy(), 5)
         np.testing.assert_allclose(b.numpy(), 8)
 
-    # test_assign.py:268-277: tinygrad marks the cycle "TODO: broken now".
+    # test_assign.py:268-277: tinygrad raises "cycle detected" there, marked
+    # "TODO: broken now" with these values.
     def test_crossunder_assign(self):
         a = Tensor.full((4,), 2).contiguous().realize()
         b = Tensor.full((4,), 3).contiguous().realize()
         c = a + 9
         a.assign(a + b)
         b.assign(b + c)
-        with self.assertRaisesRegex(RuntimeError, "cycle"):
-            Tensor.realize(a, b)
-        # The error is recoverable: the process keeps realizing.
+        Tensor.realize(a, b)
+        np.testing.assert_allclose(a.numpy(), 2 + 3)
+        np.testing.assert_allclose(b.numpy(), 3 + 2 + 9)
         p = Tensor.full((2,), 4).contiguous().realize()
         q = Tensor.full((2,), 1).contiguous().realize()
         p.assign(p + q)
@@ -223,17 +224,37 @@ class TestAssignWar(unittest.TestCase):
         # 1 - 0.999 in float32 is 1.3e-5 off, about 1e-6 on p after two steps.
         np.testing.assert_allclose(got, p_np, rtol=1e-5, atol=1e-5)
 
-    def test_lazy_grad_bundle_raises(self):
+    def test_lazy_grad_bundle(self):
         # Root granularity: each param update reaches the whole backward,
-        # which reads every other param, so the roots form a WAR cycle.
-        # The in-tree optimizers realize the grads first (schedule_step).
+        # which reads every other param, so the roots form a WAR cycle;
+        # tinygrad realizes the grads in kernels of their own first.
         rng = np.random.default_rng(0)
-        x = Tensor(rng.standard_normal((2, 3)).astype(np.float32))
-        w1 = Tensor(rng.standard_normal((3, 4)).astype(np.float32)).realize()
-        w2 = Tensor(rng.standard_normal((4, 2)).astype(np.float32)).realize()
+        xn = rng.standard_normal((2, 3)).astype(np.float32)
+        w1n = rng.standard_normal((3, 4)).astype(np.float32)
+        w2n = rng.standard_normal((4, 2)).astype(np.float32)
+        x, w1, w2 = Tensor(xn), Tensor(w1n).realize(), Tensor(w2n).realize()
         ((x @ w1).relu() @ w2).sum().backward()
-        with self.assertRaisesRegex(RuntimeError, "cycle"):
-            Tensor.realize(*[p.assign(p - p.grad * 0.1) for p in (w1, w2)])
+        Tensor.realize(*[p.assign(p - p.grad * 0.1) for p in (w1, w2)])
+        h = xn @ w1n
+        g2 = np.maximum(h, 0).T @ np.ones((2, 2), np.float32)
+        g1 = xn.T @ ((np.ones((2, 2), np.float32) @ w2n.T) * (h > 0))
+        np.testing.assert_allclose(w1.numpy(), w1n - 0.1 * g1, rtol=1e-5, atol=1e-6)
+        np.testing.assert_allclose(w2.numpy(), w2n - 0.1 * g2, rtol=1e-5, atol=1e-6)
+
+    # test_assign.py:254-266: each reduce reads the buffer the other root
+    # overwrites.
+    def test_assign_double_diamond_reduce(self):
+        a0 = Tensor.full((16, 16), 10).contiguous().realize()
+        a1 = Tensor.full((16, 16), 20).contiguous().realize()
+        b0 = Tensor.full((16,), 1).contiguous().realize()
+        b1 = Tensor.full((16,), 2).contiguous().realize()
+        r0 = (a0 - b1.contiguous()).sum(1)
+        r1 = (a1 - b0.contiguous()).sum(1)
+        b0.assign(r0 * b0)
+        b1.assign(r1 * b1)
+        Tensor.realize(b0, b1)
+        np.testing.assert_equal(b0.numpy(), 128)
+        np.testing.assert_equal(b1.numpy(), 608)
 
 
 if __name__ == "__main__":

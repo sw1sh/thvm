@@ -547,7 +547,7 @@ fn Term thvm_realize(Term expr) {
   if (term_tag(resolved) == TAG_CTR) return thvm_realize_many(resolved);
   // A read of a buffer state the root also overwrites realizes from a copy
   // taken in an earlier root (realize_waves_hoist), as a bundle.
-  if (realize_waves_hoist(&resolved, 1, NULL)) {
+  if (realize_waves_hoist(&resolved, 1, 0, 0, NULL)) {
     Term res = realize_roots(&resolved, 1, 0);
     return res != 0 ? term_ctr_at(res, 0) : 0;
   }
@@ -676,6 +676,22 @@ static int realize_wave_done(Term const *all, u32 lo, u32 hi) {
   return 1;
 }
 
+// realize_waves_hoist over the bundle src[0..*nt) (n roots, then the copies so
+// far); the new copies are appended and *nt grows.
+static Term *realize_roots_hoist(Term *src, u32 n, u32 *nt, int cross) {
+  Term *extra = NULL;
+  u32   m     = realize_waves_hoist(src, n, *nt - n, cross, &extra);
+  if (m == 0) return src;
+  Term *grown = (Term *)realloc(src, (size_t)(*nt + m) * sizeof(Term));
+  if (grown == NULL) {
+    thvm_fatal("realize_many: out of memory for the bundle's roots");
+  }
+  memcpy(grown + *nt, extra, (size_t)m * sizeof(Term));
+  free(extra);
+  *nt += m;
+  return grown;
+}
+
 // Multi-root realize: caller bundles N independent root Terms in a
 // TAG_CTR; we run a single materialize + wnf loop over the bundle so
 // shared forward kernels dedup across roots, then drive each child
@@ -692,14 +708,15 @@ static int realize_wave_done(Term const *all, u32 lo, u32 hi) {
 // Roots that read a buffer's prior state must finish before another
 // root's ASSIGN overwrites it (realize_waves: tinygrad's WAR edges, at
 // root granularity), and such a read under the overwrite's own root is
-// first copied in an earlier root (realize_waves_hoist).  The fixpoint
+// first copied in an earlier root (realize_waves_hoist), as are the reads
+// that close a cycle between roots.  The fixpoint
 // loop runs wave by wave, wnf'ing and materializing only the released
 // roots: materialize compiles nested ASSIGN srcs in place
 // (materialize_inner_assigns), so an unreleased root must not be touched
 // early.  The loc -> tid cache, fire scope and pool watermarks span every
 // wave.  Returns a bundle of the n roots' results, or 0, with
-// thvm_realize_error set, when the roots' WAR edges form a cycle
-// (tinygrad raises "cycle detected in assign graph",
+// thvm_realize_error set, when the roots' WAR edges form a cycle no copy
+// breaks (tinygrad raises "cycle detected in assign graph",
 // schedule/__init__.py:82).
 static Term realize_roots(Term const *roots, u32 n, u32 label) {
   RealizeMarks marks = realize_begin(CURRENT_CTX->default_device);
@@ -708,18 +725,8 @@ static Term realize_roots(Term const *roots, u32 n, u32 label) {
     thvm_fatal("realize_many: out of memory for the bundle's roots");
   }
   memcpy(src, roots, (size_t)n * sizeof(Term));
-  Term *extra = NULL;
-  u32   m     = realize_waves_hoist(src, n, &extra);
-  u32   nt    = n + m;
-  if (m != 0) {
-    Term *grown = (Term *)realloc(src, (size_t)nt * sizeof(Term));
-    if (grown == NULL) {
-      thvm_fatal("realize_many: out of memory for the bundle's roots");
-    }
-    src = grown;
-    memcpy(src + n, extra, (size_t)m * sizeof(Term));
-    free(extra);
-  }
+  u32 nt = n;
+  src = realize_roots_hoist(src, n, &nt, 0);
   Term *all      = (Term *)malloc((size_t)nt * sizeof(Term));
   u32  *order    = (u32 *)malloc((size_t)nt * sizeof(u32));
   u32  *wave_end = (u32 *)malloc((size_t)nt * sizeof(u32));
@@ -727,7 +734,21 @@ static Term realize_roots(Term const *roots, u32 n, u32 label) {
     thvm_fatal("realize_many: out of memory for the bundle's roots");
   }
   u8   has_assign = 0;
-  u32 n_waves = realize_waves(src, nt, order, wave_end, &has_assign);
+  u32 n_waves = realize_waves(src, nt, n, order, wave_end, &has_assign);
+  if (n_waves == 0) {
+    // A cycle between roots: copy the reads that close it, and order again.
+    u32 nt0 = nt;
+    src = realize_roots_hoist(src, n, &nt, 1);
+    if (nt != nt0) {
+      all      = (Term *)realloc(all, (size_t)nt * sizeof(Term));
+      order    = (u32 *)realloc(order, (size_t)nt * sizeof(u32));
+      wave_end = (u32 *)realloc(wave_end, (size_t)nt * sizeof(u32));
+      if (all == NULL || order == NULL || wave_end == NULL) {
+        thvm_fatal("realize_many: out of memory for the bundle's roots");
+      }
+      n_waves = realize_waves(src, nt, n, order, wave_end, &has_assign);
+    }
+  }
   if (n_waves == 0) {
     snprintf(REALIZE_ERROR, sizeof REALIZE_ERROR,
              "realize_many: cycle detected in assign graph");
@@ -788,7 +809,7 @@ static Term realize_roots(Term const *roots, u32 n, u32 label) {
     lo = hi;
   }
   Term res = mat;
-  if (n_waves > 1 || m != 0) {
+  if (n_waves > 1 || nt != n) {
     Term *out = (Term *)malloc((size_t)nt * sizeof(Term));
     if (out == NULL) {
       thvm_fatal("realize_many: out of memory for the bundle's roots");

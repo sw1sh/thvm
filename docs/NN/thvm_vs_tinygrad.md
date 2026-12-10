@@ -396,7 +396,11 @@ Grouped by purpose. Defaults from source; "toggle" = any non-`0`/non-empty value
   in an earlier root (`realize_waves_hoist` in
   `src/schedule/realize_waves.c`), so it computes the intended values and
   those `assertRaises` tests fail.  Two roots that each read the state the
-  other overwrites (`test_crossunder_assign`) still raise, as in tinygrad.
+  other overwrites read copies the same way: there tinygrad computes when
+  its kernels break the cycle (`test_assign_double_diamond_reduce`, two
+  param updates over one backward) and raises when one kernel would need
+  both states (`test_crossunder_assign`, marked TODO with the values thvm
+  computes).
 - **MULTI / TUPLE / FUNCTION+grad_fxn** - *large*. No custom grad functions; blocks higher-order grads.  A tensor-level `AFTER` exists for one use, py's view assign: `AFTER(buffer, ASSIGN(view, x))` with a single write as its dependency, where tinygrad's AFTER takes any number.
 - **Higher-order gradients (grad of grad)** - *large*. thvm grads are AST Terms, not differentiable Tensors; would need `TENS[tid].grad` rearchitected as a Tensor.
 - **LARS / Muon optimizers** - *medium each*. Only SGD + Adam; Muon aliased to Adam.
