@@ -521,9 +521,9 @@ class Tensor(OpMixin, metaclass=_TensorMeta):
                 self.term = x.term
             _LAZY_FULLS.pop(id(self), None)
             return self
-        # A second assign to a pending one writes its buffer, x reading the first: chains stay flat,
-        # as tinygrad's AFTER over one buffer.
-        self.term = _TH.binary(K.ASSIGN, _TH.assign_base(self.term), x.term)
+        # A second assign to a pending one writes the state the first leaves, as tinygrad's store
+        # into the first's AFTER (tensor.py:259-270), so the first fires before it.
+        self.term = _TH.binary(K.ASSIGN, self.term, x.term)
         _PENDING_ASSIGNS[id(self)] = self
         return self
 

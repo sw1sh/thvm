@@ -4720,6 +4720,18 @@ static void materialize_after_dst(u64 aloc) {
   }
 }
 
+// A write chained onto a pending one, ASSIGN(ASSIGN or AFTER, src) (py's second
+// assign, tinygrad's store into the first write's AFTER): wnf fires the dst
+// first, so its src compiles too.
+static void materialize_dst_chain(u64 loc) {
+  Term dst = heap_read(loc + 0);
+  if (term_tag(dst) != TAG_UOP || (term_ext(dst) != UOP_ASSIGN && term_ext(dst) != UOP_AFTER)) {
+    return;
+  }
+  Term dst_mat = thvm_materialize(dst);
+  if (dst_mat != dst) heap_set(loc + 0, dst_mat);
+}
+
 // Walk a UOp DAG for UOP_ASSIGN nodes at any depth and materialize each one's
 // src in place (heap_set on cell + 1), so the surrounding emission sees a
 // kernel chain producing a TEN, not a raw UOp graph.  Stops at non-UOp tags and
@@ -4747,6 +4759,7 @@ static void materialize_inner_assigns_rec(Term term, u8 *visited, u64 cap) {
       Term csrc     = heap_read(cloc + 1);
       Term csrc_mat = thvm_materialize(csrc);
       if (csrc_mat != csrc) heap_set(cloc + 1, csrc_mat);
+      if (op != UOP_AFTER) materialize_dst_chain(cloc);
     } else {
       materialize_inner_assigns_rec(child, visited, cap);
     }
@@ -4946,6 +4959,7 @@ fn Term thvm_materialize(Term term) {
         heap_set(loc + 0, term_new(0, TAG_TEN, TENS[dst_alias].dtype, dst_alias));
       }
     }
+    materialize_dst_chain(loc);
     Term src_cell   = heap_read(loc + 1);
     Term src_mat    = thvm_materialize(src_cell);
     if (src_mat != src_cell) heap_set(loc + 1, src_mat);
