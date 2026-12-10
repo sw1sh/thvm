@@ -142,6 +142,7 @@ _assign_base = _bind("py_assign_base", c_uint64, c_uint64)
 _uop_base = _bind("py_uop_base", c_uint64, c_uint64)
 _uop_op_name = _bind("py_uop_op_name", c_char_p, c_uint64)
 _view_store = _bind("py_view_store", c_uint64, c_uint64, c_uint64, c_uint64)
+_after = _bind("py_after", c_uint64, c_uint64, c_uint64)
 _uop_reaches = _bind("py_uop_reaches", None, ctypes.POINTER(c_uint64), c_uint32,
                      ctypes.POINTER(c_uint64), c_uint32, ctypes.POINTER(ctypes.c_uint8))
 _uop_substitute = _bind("py_uop_substitute", c_uint64, c_uint64, ctypes.POINTER(c_uint64),
@@ -574,6 +575,10 @@ class Thvm:
         not one alias of base's buffer."""
         r = int(_view_store(c_uint64(int(view)), c_uint64(int(base)), c_uint64(int(x))))
         return Term(r) if r else None
+
+    def after(self, node: Term, dep: Term) -> Term:
+        """AFTER(node, dep): node once the write dep fired."""
+        return Term(int(_after(c_uint64(int(node)), c_uint64(int(dep)))))
 
     def uop_reaches(self, roots: "list[Term]", targets: "list[Term]") -> "list[bool]":
         """Which of `targets` occur under one of `roots`."""

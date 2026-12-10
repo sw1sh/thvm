@@ -98,18 +98,28 @@ class UOp:
         return UOp._of(t, store=(self._t, src._t))
 
     def after(self, *srcs: "UOp") -> "UOp":
-        """self once the store src ran: the store itself when it writes self or self is a view (the
-        enclosing after() places it), else self's buffer after the store through its view."""
+        """self once every store in srcs ran, tinygrad's AFTER.  A store into self is self's write
+        (or, when self is a view, the store itself, which the enclosing after() places); a store
+        through a view of self's buffer, or into another buffer, runs first."""
         from .tensor import Tensor
-        if len(srcs) != 1 or srcs[0]._store is None:
-            raise NotImplementedError("thvm's after() takes one store")
-        dst, x = srcs[0]._store
-        if int(dst.term) == int(self._t.term) or self._t._view is not None:
+        if not srcs or any(s._store is None for s in srcs):
+            raise NotImplementedError("thvm's after() takes stores")
+        if self._t._view is not None:
+            if len(srcs) != 1:
+                raise NotImplementedError("thvm's after() of a view takes one store")
             return srcs[0]
-        after = _TH.view_store(dst.term, self._t.term, x.term)
-        if after is None:
-            raise NotImplementedError("the store's target is no view of this buffer")
-        return UOp._of(Tensor._from_term(after, self.dtype, self._t.shape))
+        me = self._t.term
+        term = me
+        for s in srcs:
+            dst, x = s._store
+            if int(dst.term) == int(me):
+                term = s._term if int(term) == int(me) else _TH.after(term, s._term)
+                continue
+            if int(_TH.uop_base(dst.term)) == int(_TH.uop_base(me)) \
+                    and _TH.view_store(dst.term, me, x.term) is None:
+                raise NotImplementedError("the store's target is no view of this buffer")
+            term = _TH.after(term, s._term)
+        return UOp._of(Tensor._from_term(term, self.dtype, self._t.shape))
 
     @staticmethod
     def const(b, dtype=None) -> "UOp":

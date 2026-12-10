@@ -1,7 +1,7 @@
 """tinygrad's Tensor.uop (tensor.py, uop/ops.py) over thvm's term, as tinygrad's test/runtime/test_assign.py
 reads it: an in-place assign keeps `x.uop.base.realized` the same Buffer, a view's base is its buffer,
 an unrealized value's base op names its computation in tinygrad's Ops, Tensor(buf_uop) wraps a buffer,
-and `t.uop = t.uop.after(t.uop.store(v))` writes v into t.
+`t.uop = t.uop.after(t.uop.store(v))` writes v into t, and one after() takes several stores.
 
     make py && DEV=cpu PYTHONPATH=py python -m pytest py/tests/test_uop_facade.py -q
 """
@@ -65,6 +65,21 @@ class TestUOpFacade(unittest.TestCase):
         t = Tensor.zeros(6).contiguous().realize()
         t.uop = t.uop.after(t[:3].uop.after(t[:3].uop.store(Tensor.ones(3).uop)))
         self.assertEqual(t.tolist(), [1., 1., 1., 0., 0., 0.])
+
+    def test_after_two_stores_runs_both(self):
+        a, b, c = Tensor.zeros(10).contiguous(), Tensor.zeros(10).contiguous(), Tensor.ones(10).contiguous()
+        Tensor.realize(a, b, c)
+        a = Tensor(a.uop.after(a.uop.store(c.uop), b.uop.store(c.uop)))
+        self.assertEqual(a.tolist(), [1.0] * 10)
+        self.assertEqual(b.tolist(), [1.0] * 10)
+
+    def test_after_a_store_of_another_size_runs_it(self):
+        full, head = Tensor.zeros(2).contiguous(), Tensor.zeros(1).contiguous()
+        full_src, head_src = Tensor([1.0, 2.0]).contiguous(), Tensor([3.0]).contiguous()
+        Tensor.realize(full, head, full_src, head_src)
+        head = Tensor(head.uop.after(head.uop.store(head_src.uop), full.uop.store(full_src.uop)))
+        self.assertEqual(head.tolist(), [3.0])
+        self.assertEqual(full.tolist(), [1.0, 2.0])
 
     def test_a_bound_variable_is_a_uop(self):
         self.assertIsInstance(Variable("i", 0, 4).bind(2), UOp)

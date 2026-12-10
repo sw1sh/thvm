@@ -686,6 +686,11 @@ EXPORT uint64_t py_view_store(uint64_t view, uint64_t base, uint64_t x) {
   return uop_after((Term)base, uop_binary(UOP_ASSIGN, (Term)view, (Term)x));
 }
 
+// AFTER(node, dep), tinygrad's node.after(dep): node once the write dep fired.
+EXPORT uint64_t py_after(uint64_t node, uint64_t dep) {
+  return uop_after((Term)node, (Term)dep);
+}
+
 // out[i] = 1 iff targets[i] occurs under one of roots[]: realize() takes along
 // the pending assigns its roots read.
 EXPORT void py_uop_reaches(uint64_t const *roots, uint32_t n_roots, uint64_t const *targets,
