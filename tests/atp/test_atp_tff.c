@@ -630,6 +630,7 @@ static const RunCase k_runs[] = {
   {"tfa/witness.p", "Theorem", NULL},
   {"tfa/witness_between.p", "Theorem", NULL},
   {"tfa/witness_between_sat.p", "~Theorem", NULL},
+  {"tfa/PUZ133_2.p", "Theorem", NULL},
   {"tfa/mod_idempotent.p", "Theorem", NULL},
   {"tfa/power_monotone.p", "Theorem", NULL},
   {"tfa/decreasing.p", NULL, NULL},

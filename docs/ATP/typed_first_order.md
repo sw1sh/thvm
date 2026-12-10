@@ -223,10 +223,11 @@ AVATAR hands to an SMT solver, a decision procedure):
    Its negation is Skolemized (a universal quantifier in it is dropped, a
    weakening), predicates with a definition `! [Xs] : (p(Xs) <=> F)` among
    the axioms are unfolded, and the other axioms that are universal clauses
-   (up to four per axiom) are instantiated on its terms: a subterm of a
-   clause that holds all of its variables is matched against them, for two
-   rounds, a ground clause joins when it shares such a subterm, and an
-   instance loses its false literals. The conjunction is decided by
+   (up to eight per axiom) are instantiated on its terms: a ground clause
+   joins when it shares a subterm with the formulas, for two rounds of its
+   own (joining one instantiates nothing), then a subterm of a clause that
+   holds all of its variables is matched against them, for two rounds, and
+   an instance loses its false literals. The conjunction is decided by
    CDCL(T), as an SMT solver decides it:
 
    - the SAT solver (`src/cdcl/`) has a variable per atom (an equation in
@@ -248,7 +249,9 @@ AVATAR hands to an SMT solver, a decision procedure):
      decision.
 
    A case, a conjunction of literals with the equations `x = c` its integer
-   bounds imply (`c <= x <= c`), is refuted by linear arithmetic with its
+   bounds imply (`c <= x <= c`), splits on up to three of its disequations
+   `p != 0` (`p > 0` or `p < 0`), first those whose `p` its rows force to 0
+   (`tv_pick_diseqs`), and is refuted by linear arithmetic with its
    monomials as unknowns (Fourier-Motzkin elimination), after adding the
    products of pairs of its inequalities, of its equations and atoms, and
    the squares of its atoms, those whose nonlinear monomials all occur in

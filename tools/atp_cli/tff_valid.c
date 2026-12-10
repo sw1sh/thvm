@@ -58,6 +58,7 @@
 
 #define TV_LEAVES 1024   // models checked per conjecture
 #define TV_DISEQ  3      // disequations split per case
+#define TV_DISEQS 32     // of the disequations read, to choose them from
 #define TV_PROD   256    // products of rows per case
 #define TV_PROD1  32     // of them, products some of whose monomials are new
 #define TV_DEG    6      // degree of a product of rows
@@ -71,8 +72,9 @@
 #define TV_LPS    1024   // eliminations per case
 #define TV_CPU    2      // seconds per conjecture
 #define TV_WIDE_MS 2000  // CPU milliseconds of the wide pass
-#define TV_CNF    4      // clauses of an axiom
+#define TV_CNF    8      // clauses of an axiom
 #define TV_CLAUSE 8      // literals of a clause
+#define TV_GROUND 2      // rounds joining ground clauses
 #define TV_INST   96     // instances of clauses per conjecture
 #define TV_BIG    (1LL << 60)
 #define TV_DEFER  4      // equations a pattern sets aside when matched modulo arithmetic
@@ -1641,10 +1643,10 @@ static int tv_elim(I10Lit **ls, int n, I10Lit ***out) {
 
 typedef struct TvLeaf {
   I10Vec rows;              // TvRow *
-  TvPoly *dis[TV_DISEQ];    // disequations p != 0
-  const I10Lit *dsrc[TV_DISEQ];   // and their literals, as given
-  int dlit[TV_DISEQ];       // their literals' positions
-  long long dscale[TV_DISEQ];     // and the factors their rows are scaled by
+  TvPoly *dis[TV_DISEQS];   // disequations p != 0
+  const I10Lit *dsrc[TV_DISEQS];  // and their literals, as given
+  int dlit[TV_DISEQS];      // their literals' positions
+  long long dscale[TV_DISEQS];    // and the factors their rows are scaled by
   int nd;
   int isint_atoms[16];      // atoms asserted $is_int in this leaf
   int nisint;
@@ -1679,7 +1681,7 @@ static void tv_add_lit(TvLeaf *lf, const I10Lit *lit, const I10Lit *src) {
         if (c != NULL) {
           c->identity = g_tv_curlit;
         }
-      } else if ((d->n > 1 || d->m[0] != 0) && lf->nd < TV_DISEQ) {
+      } else if ((d->n > 1 || d->m[0] != 0) && lf->nd < TV_DISEQS) {
         lf->dsrc[lf->nd] = src;
         lf->dlit[lf->nd] = g_tv_curlit;
         lf->dscale[lf->nd] = g_tv_dscale;
@@ -3078,6 +3080,52 @@ static int tv_split_atoms(TvLeaf *lf, int *at) {
   return n;
 }
 
+// Of more than TV_DISEQ disequations p != 0, the ones to split on: first
+// those whose p the rows force to 0 (p > 0 and p < 0 both refuted by
+// elimination), each a contradiction alone, then the others in order.
+static void tv_pick_diseqs(TvLeaf *lf) {
+  if (lf->nd <= TV_DISEQ) {
+    return;
+  }
+  int     n = lf->rows.n, ni = tv_cert_mark(), front = 0;
+  TvCert *saved = g_tv_cert;
+  g_tv_cert     = NULL;
+  for (int i = 0; i < lf->nd && front < TV_DISEQ && !tv_spent(); i++) {
+    int zero = 1;
+    for (int sg = 1; sg >= -1 && zero; sg -= 2) {
+      TvPoly  z = {0, NULL, NULL};
+      TvPoly *d = (sg > 0) ? lf->dis[i] : tv_lin(-1, lf->dis[i], 0, &z);
+      if (d == NULL) {
+        zero = 0;
+        break;
+      }
+      i10_push(&lf->rows, tv_row(d, TV_GT, TV_I_HYP, 0, 0, 0, 1));
+      zero = tv_lp((TvRow **)lf->rows.v, lf->rows.n);
+      lf->rows.n = n;
+    }
+    if (zero) {
+      TvPoly       *d  = lf->dis[i];
+      const I10Lit *sr = lf->dsrc[i];
+      int           dl = lf->dlit[i];
+      long long     ds = lf->dscale[i];
+      for (int j = i; j > front; j--) {
+        lf->dis[j]    = lf->dis[j - 1];
+        lf->dsrc[j]   = lf->dsrc[j - 1];
+        lf->dlit[j]   = lf->dlit[j - 1];
+        lf->dscale[j] = lf->dscale[j - 1];
+      }
+      lf->dis[front]    = d;
+      lf->dsrc[front]   = sr;
+      lf->dlit[front]   = dl;
+      lf->dscale[front] = ds;
+      front++;
+    }
+  }
+  g_tv_cert = saved;
+  tv_cert_cut(ni);
+  lf->nd = TV_DISEQ;
+}
+
 // The conjunction of the literals ls is contradictory: each case of its
 // disequations, and when that needs it each sign (positive, zero or
 // negative) of its unsigned atoms.
@@ -3129,6 +3177,7 @@ static int tv_leaf(I10Lit **ls, int n) {
     }
     goto leaf_done;
   }
+  tv_pick_diseqs(&lf);
   int base = lf.rows.n, bi = tv_cert_mark();
   for (int c = 0; c < (1 << lf.nd); c++) {
     lf.rows.n = base;
@@ -4361,12 +4410,12 @@ static int tv_complete(int k, I10Term **bind, const I10Vec *terms, I10StrSet *do
 // one is false.  The first pass matches the patterns that hold every
 // variable of a clause, syntactically; the wide pass matches modulo
 // arithmetic, and the partial patterns too, completing what they bind.
-static int tv_instances(const I10Vec *terms, int from, I10StrSet *done, I10Vec *out) {
+static int tv_instances(const I10Vec *terms, int from, I10StrSet *done, I10Vec *out, int ground) {
   for (int i = from; i < terms->n && !(g_tv_wide && tv_spent()); i++) {
     const I10Term *t = (const I10Term *)terms->v[i];
     for (int k = 0; k < g_tv_facts.n; k++) {
       const TvFact *f = (const TvFact *)g_tv_facts.v[k];
-      int np = g_tv_wide ? f->pats.n + f->part.n : f->wide ? 0 : f->pats.n;
+      int np = (ground && f->vs.n > 0) ? 0 : g_tv_wide ? f->pats.n + f->part.n : f->wide ? 0 : f->pats.n;
       for (int j = 0; j < np; j++) {
         const I10Term *q = (const I10Term *)((j < f->pats.n) ? f->pats.v[j] : f->part.v[j - f->pats.n]);
         I10Term **bind = (I10Term **)i10_alloc(sizeof(I10Term *) * (size_t)(f->vs.n + 1));
@@ -4490,6 +4539,16 @@ static int tv_pass(I10Form *f) {
       }
     }
   }
+  // The ground clauses that share a term with the formulas join first, in
+  // rounds of their own, since joining one instantiates nothing.
+  for (int round = 0, from = 0, upto = 0; round < TV_GROUND && r && upto < g_tv_fs.n; round++) {
+    for (int i = upto; i < g_tv_fs.n; i++) {
+      tv_form_terms((const I10Form *)g_tv_fs.v[i], &terms, &seen);
+    }
+    upto = g_tv_fs.n;
+    r = tv_instances(&terms, from, &done, &g_tv_fs, 1);
+    from = terms.n;
+  }
   for (int round = 0, from = 0, upto = 0; round < 2 && r; round++) {
     for (int i = upto; i < g_tv_fs.n; i++) {
       tv_form_terms((const I10Form *)g_tv_fs.v[i], &terms, &seen);
@@ -4498,7 +4557,7 @@ static int tv_pass(I10Form *f) {
     if (g_tv_wide && round == 0) {
       r = tv_seed(&terms, &done, &g_tv_fs);
     }
-    r = r && tv_instances(&terms, from, &done, &g_tv_fs);
+    r = r && tv_instances(&terms, from, &done, &g_tv_fs, 0);
     from = terms.n;
   }
   return !r || tv_smt();
