@@ -593,6 +593,18 @@ fn Term uop_simplify_int_binary(u32 opcode, Term a, Term b) {
           }
         }
       }
+      // c2 + (x + c1) and c2 + (c1 + x) -> x + (c1 + c2), th.addcc's mirror images.
+      if (a_const && term_tag(b) == TAG_UOP && term_ext(b) == UOP_IADD) {
+        Term lhs = heap_read(term_val(b) + 0);
+        Term rhs = heap_read(term_val(b) + 1);
+        i64 inner_c;
+        if (uop_iconst_value(rhs, &inner_c) && uop_fits_i32(inner_c + av)) {
+          return uop_rule("th.addcc.r", uop_int_binary(UOP_IADD, lhs, uop_iconst(inner_c + av)));
+        }
+        if (uop_iconst_value(lhs, &inner_c) && uop_fits_i32(inner_c + av)) {
+          return uop_rule("th.addcc.rl", uop_int_binary(UOP_IADD, rhs, uop_iconst(inner_c + av)));
+        }
+      }
       // (c1*x) + (c2*x) -> (c1+c2)*x (tinygrad uop/symbolic.py:240).
       {
         i64 c1, c2;
@@ -936,6 +948,41 @@ fn Term uop_simplify_int_binary(u32 opcode, Term a, Term b) {
           Term inner = uop_int_binary(UOP_IADD, var_t, uop_iconst(c_mod_d));
           Term inner_div = uop_int_binary(UOP_IDIV, inner, uop_iconst(bv));
           return uop_rule("th.splitconst", uop_int_binary(UOP_IADD, inner_div, uop_iconst(c_div_d)));
+        }
+      }
+      // factor_remainder (tinygrad uop/divandmod.py:83-96): of non-negative
+      // terms, a multiple c*x with c >= d leaves (c%d)*x in the numerator and
+      // (c/d)*x in the quotient, a constant likewise: (x*3)/2 -> x/2 + x.
+      if (b_const && bv > 1 && !a_const && term_tag(a) == TAG_UOP
+          && (term_ext(a) == UOP_IADD || term_ext(a) == UOP_IMUL)) {
+        Term terms[16];
+        u32  nt = 0;
+        if (uop_iadd_tree_collect_const_mul(a, terms, &nt, 16, 0)) {
+          Term rem = 0, quo = 0;
+          u32  i;
+          for (i = 0; i < nt && uop_term_nonneg(terms[i]); i++) {
+            i64 c; Term x;
+            Term r = terms[i], q = 0;
+            if (uop_iconst_value(r, &c) && c >= bv) {
+              q = uop_iconst(c / bv);
+              r = c % bv ? uop_iconst(c % bv) : 0;
+            } else if (uop_match_const_mul(r, &c, &x) && c >= bv) {
+              q = uop_int_binary(UOP_IMUL, x, uop_iconst(c / bv));
+              r = c % bv ? uop_int_binary(UOP_IMUL, x, uop_iconst(c % bv)) : 0;
+            }
+            if (r != 0) {
+              rem = rem == 0 ? r : uop_int_binary(UOP_IADD, rem, r);
+            }
+            if (q != 0) {
+              quo = quo == 0 ? q : uop_int_binary(UOP_IADD, quo, q);
+            }
+          }
+          if (i == nt && quo != 0) {
+            if (rem == 0) {
+              return uop_rule("th.factorrem", quo);
+            }
+            return uop_rule("th.factorrem", uop_int_binary(UOP_IADD, uop_int_binary(UOP_IDIV, rem, b), quo));
+          }
         }
       }
       break;

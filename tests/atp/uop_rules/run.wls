@@ -100,6 +100,8 @@ Switch[First[args, ""],
         If[failed =!= 0, Exit[1]];
         res = UOpCertificate`UOpReplay[env, Get[args[[2]]]];
         KeyValueMap[Print[StringRiffle[#1, "\t"], "\t", #2] &, KeySort[res["Counts"]]];
+        KeyValueMap[Print[#1, ": ", Length[#2], " steps, ", Total[Lookup[#2, "Seconds"]], " s"] &,
+            KeySort[GroupBy[res["Rows"], #Method &]]];
         failed = Select[res["Rows"], #Outcome === "Failed" &];
         Scan[Print["failed: ", #Rule, " ", Short[#Detail, 5]] &, failed];
         Print[Length[res["Rows"]], " steps, ", Length[failed], " failed, every proof checked by the kernel: ",

@@ -144,6 +144,10 @@ static i64 ref_gcddiv_rem(i64 r)      { return (6 * r + 25) / 10; }
 static i64 ref_gcddiv_rem_negative(i64 r) { return (-6 * r + 25) / 10; }
 static i64 ref_comb3_any(i64 r)       { return r + (r + r * 2); }
 static i64 ref_constend_any(i64 r)    { return (r + (r + 1)) + 1; }
+static i64 ref_factorrem(i64 r)       { return (3 * r) / 2; }
+static i64 ref_addcc_left(i64 r)      { return 2 + (r + 1); }
+static i64 ref_factorrem_sum(i64 r)   { return (5 * r + (r % 3) * 2 + 7) / 3; }
+static i64 ref_factorrem_negative(i64 r) { return ((r % 5) * 4 - r) / 3; }
 
 // 1 iff the certificate recorded a step by `rule`.
 static int cert_has(char const *rule) {
@@ -1583,6 +1587,45 @@ int main(void) {
     ieval_bad = 0;
     CHECK_EQ(ieval_mismatches(t, ref_constend_any, 0, 64), 0);
     CHECK_EQ(ieval_bad, 0);
+
+    // (x*3)/2 -> x/2 + x, and every coefficient and constant of a sum at once.
+    TEST_BEGIN("missing/factor-remainder");
+    uop_cert_begin();
+    t = uop_int_binary(UOP_IDIV, uop_int_binary(UOP_IMUL, mr, uop_iconst(3)), two);
+    uop_cert_end();
+    CHECK(cert_has("th.factorrem"));
+    CHECK_EQ(term_ext(t), UOP_IADD);
+    lhs = heap_read(term_val(t) + 0);
+    CHECK(term_ext(lhs) == UOP_IDIV && heap_read(term_val(lhs) + 0) == mr && heap_read(term_val(t) + 1) == mr);
+    ieval_bad = 0;
+    CHECK_EQ(ieval_mismatches(t, ref_factorrem, 0, 64), 0);
+    t = uop_int_binary(UOP_IDIV, uop_int_binary(UOP_IADD, uop_int_binary(UOP_IADD, uop_int_binary(UOP_IMUL, mr, uop_iconst(5)),
+                       uop_int_binary(UOP_IMUL, uop_int_binary(UOP_IMOD, mr, uop_iconst(3)), two)), uop_iconst(7)), uop_iconst(3));
+    CHECK_EQ(ieval_mismatches(t, ref_factorrem_sum, 0, 64), 0);
+    // C truncates: at x = 7, ((x%5)*4 - x)/3 is 1/3 = 0, but the split
+    // ((x%5) - x)/3 + x%5 is -5/3 + 2 = 1, so a negative term keeps the rule off.
+    uop_cert_begin();
+    t = uop_int_binary(UOP_IDIV, uop_int_binary(UOP_IADD, uop_int_binary(UOP_IMUL, uop_int_binary(UOP_IMOD, mr, uop_iconst(5)),
+                       uop_iconst(4)), mneg), uop_iconst(3));
+    uop_cert_end();
+    CHECK(!cert_has("th.factorrem"));
+    CHECK_EQ(ieval_mismatches(t, ref_factorrem_negative, 0, 64), 0);
+    CHECK_EQ(ieval_bad, 0);
+
+    // 2 + (x + 1) -> x + 3 and 2 + (1 + x) -> x + 3, a constant left of a sum.
+    TEST_BEGIN("missing/constant-left-of-sum");
+    uop_cert_begin();
+    t = uop_int_binary(UOP_IADD, two, uop_int_binary(UOP_IADD, mr, one));
+    uop_cert_end();
+    CHECK(cert_has("th.addcc.r"));
+    CHECK(term_ext(t) == UOP_IADD && heap_read(term_val(t) + 0) == mr);
+    CHECK(uop_iconst_value(heap_read(term_val(t) + 1), &cv) && cv == 3);
+    ieval_bad = 0;
+    CHECK_EQ(ieval_mismatches(t, ref_addcc_left, 0, 64), 0);
+    CHECK_EQ(ieval_bad, 0);
+    t = uop_int_binary(UOP_IADD, two, uop_int_node(UOP_IADD, one, mr));
+    CHECK(term_ext(t) == UOP_IADD && heap_read(term_val(t) + 0) == mr);
+    CHECK(uop_iconst_value(heap_read(term_val(t) + 1), &cv) && cv == 3);
   }
 
   // A split axis is outer*k + OPT(inner) (src/uop/apply_opt_dag.c); the OPT is
