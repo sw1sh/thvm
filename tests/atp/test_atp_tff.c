@@ -1611,6 +1611,40 @@ static void test_real_numeral_text(void) {
   check(tff_proof_real_text(&wide) == NULL, "real numeral text", "scaling past 128 bits");
 }
 
+// The translation's passes give a record they leave as it is back as the
+// same formula, not a copy: HWV088_2's 29 MB of mostly propositional
+// records, copied once per pass, ran past the embedded allocator's 1 GB.
+static void test_passes_share(void) {
+  const char *text =
+    "tff(s_type,type,s:$tType). tff(c_decl,type,c:s). tff(n_decl,type,n:$int)."
+    "tff(p_decl,type,p:s>$o). tff(q_decl,type,q:(s*s)>$o). tff(f_decl,type,f:s>s)."
+    "tff(r_decl,type,r:$int>$o)."
+    "tff(plain,axiom,![X:s]:(p(X) <=> (~q(X,f(c)) | f(X) = c)))."
+    "tff(arith,axiom,r($sum(n,1))).";
+  char why[256];
+  char *out = erase(text, why, sizeof why);
+  check(out != NULL, "passes share", why);
+  if (out == NULL) {
+    return;
+  }
+  const I10Input *plain = NULL;
+  for (int i = 0; i < g_i10_inputs.n; i++) {
+    const I10Input *in = (const I10Input *)g_i10_inputs.v[i];
+    if (strcmp(in->tag, "plain") == 0) {
+      plain = in;
+    }
+  }
+  check(g_cli_tfa && plain != NULL, "passes share", "the problem reads as TFA with its record");
+  if (g_cli_tfa && plain != NULL) {
+    check(tf_form(plain->f) == plain->f, "passes share", "the FOOL translation copies the record");
+    check(ta_rw(plain->f) == plain->f, "passes share", "the arithmetic rewriting copies the record");
+    g_tn_changed = 0;
+    check(tn_form(plain->f) == plain->f && !g_tn_changed, "passes share",
+          "the normalization copies the record");
+  }
+  free(out);
+}
+
 int main(int argc, char **argv) {
   if (argc == 3 && strcmp(argv[1], "--erase") == 0) {
     return print_erased(argv[2]);
@@ -1640,6 +1674,7 @@ int main(int argc, char **argv) {
   test_real_numeral_text();
   test_tfa_recursive_lpo();
   test_tfa_stage_picks();
+  test_passes_share();
   printf("test_atp_tff: %d checks, %d failed\n", g_checks, g_fails);
   return g_fails != 0;
 }

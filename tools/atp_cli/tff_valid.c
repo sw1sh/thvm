@@ -3228,16 +3228,33 @@ static int tv_smt(void) {
 }
 
 // The subterms of t with an uninterpreted head that hold all of vs.
+// Whether every variable of vs occurs in t.
+static int tv_holds_vars(const I10Term *t, I10VSet vs) {
+  for (int v = 0; v < vs.n; v++) {
+    if (!tn_occurs(t, vs.v[v])) {
+      return 0;
+    }
+  }
+  return 1;
+}
+
+// Whether the variable x occurs in one of the literals ls.
+static int tv_lits_hold(I10Lit *const *ls, int n, const I10Name *x) {
+  for (int j = 0; j < n; j++) {
+    if (tn_occurs(ls[j]->a->l, x) || (ls[j]->a->eq && tn_occurs(ls[j]->a->r, x))) {
+      return 1;
+    }
+  }
+  return 0;
+}
+
 static void tv_pats(TvFact *f, I10Term *t) {
   if (t->var != NULL) {
     return;
   }
-  if (t->fun->name->base[0] != '\x01' && t->fun->name->base[0] != '\x02') {
-    I10Form *lit = i10_flit(i10_lit(0, i10_atom(0, t, NULL)));
-    if (i10_vs_diff(f->vs, i10_free(lit)).n == 0) {
-      i10_push(&f->pats, t);
-      return;
-    }
+  if (t->fun->name->base[0] != '\x01' && t->fun->name->base[0] != '\x02' && tv_holds_vars(t, f->vs)) {
+    i10_push(&f->pats, t);
+    return;
   }
   for (int i = 0; i < t->nargs; i++) {
     tv_pats(f, t->args[i]);
@@ -3443,11 +3460,21 @@ static void tv_add_fact_form(const I10Form *form, const char *tag) {
     t->sk1 = g_tv_sk.n;
     t->n = cl->n;
     t->lits = (I10Lit **)cl->v;
-    I10Form **ks = (I10Form **)i10_alloc(sizeof(I10Form *) * (size_t)(cl->n + 1));
-    for (int j = 0; j < cl->n; j++) {
-      ks[j] = i10_flit(t->lits[j]);
+    // The variables of vs that occur in the clause.
+    int keep = 0;
+    for (int v = 0; v < vs.n; v++) {
+      keep += tv_lits_hold(t->lits, t->n, vs.v[v]);
     }
-    t->vs = i10_vs_inter(vs, i10_free(i10_flist(I10F_OR, ks, cl->n)));
+    t->vs = vs;
+    if (keep < vs.n) {
+      t->vs.v = (I10Name **)i10_alloc(sizeof(I10Name *) * (size_t)(keep + 1));
+      t->vs.n = 0;
+      for (int v = 0; v < vs.n; v++) {
+        if (tv_lits_hold(t->lits, t->n, vs.v[v])) {
+          t->vs.v[t->vs.n++] = vs.v[v];
+        }
+      }
+    }
     for (int j = 0; j < cl->n; j++) {
       tv_pats(t, t->lits[j]->a->l);
       if (t->lits[j]->a->eq) {
@@ -3586,7 +3613,7 @@ static int tv_emit(int k, I10Term **bind, I10StrSet *done, I10Vec *out) {
       l = tf_sub_term(l, f->vs.v[v], bind[v]);
       r = (r != NULL) ? tf_sub_term(r, f->vs.v[v], bind[v]) : NULL;
     }
-    I10Form *g = tn_lit(i10_lit(f->lits[c]->neg, i10_atom(f->lits[c]->a->eq, l, r)));
+    I10Form *g = tn_lit(i10_flit(i10_lit(f->lits[c]->neg, i10_atom(f->lits[c]->a->eq, l, r))));
     if (i10_is_true(g)) {
       return 1;
     }
