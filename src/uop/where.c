@@ -9,7 +9,7 @@ static int uop_where_const_truth(Term cond, int *truth) {
     memcpy(&v, &bits, sizeof v);
     *truth = (v != 0.0f);
   } else {
-    *truth = (bits != 0);
+    *truth = (uop_const_payload(cond) != 0);
   }
   return 1;
 }

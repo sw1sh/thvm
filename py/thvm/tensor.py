@@ -135,6 +135,14 @@ def _host_bytes(arr: np.ndarray, dt: DType) -> bytes:
     return bytes(out)
 
 
+# An int crosses into C as a double, which holds one exactly to 2**53; a wider one takes a buffer.
+_EXACT_INT = 2**53
+
+
+def _lazy_int(v) -> bool:
+    return not isinstance(v, int) or -_EXACT_INT <= v <= _EXACT_INT
+
+
 def _const_broadcast(value, shape, dtype: DType) -> "Tensor":
     """A lazy constant of `shape`, EXPAND(RESHAPE(CONST)) with no host buffer, like tinygrad's
     const_like (uop/ops.py:603-605)."""
@@ -145,6 +153,8 @@ def _const_broadcast(value, shape, dtype: DType) -> "Tensor":
         value &= (1 << bits) - 1
         if not dtypes.is_unsigned(dtype) and value >> (bits - 1):
             value -= 1 << bits
+        if not _lazy_int(value):
+            return Tensor(np.full(shape, value, dtype=_to_np_dtype(dtype)), dtype=dtype)
     return Tensor._from_nn(_TH.nn("full", [], [dtype.thvm_id, *shape], [float(value)]), "full")
 
 
@@ -245,9 +255,8 @@ class Tensor(OpMixin, metaclass=_TensorMeta):
             self.term = Term(0)
             self._dtype = to_dtype(dtype) if dtype is not None else dtypes.default_float
             self._shape = ()
-        elif isinstance(data, (bool, int, float)) and (not isinstance(data, int) or -2**31 <= data < 2**31):
-            # A Python scalar is a lazy CONST, as tinygrad's (tensor.py:72-86); an int past int32 takes
-            # a buffer, since a CONST holds 32 bits.
+        elif isinstance(data, (bool, int, float)) and _lazy_int(data):
+            # A Python scalar is a lazy CONST, as tinygrad's (tensor.py:72-86).
             self._dtype = to_dtype(dtype) if dtype is not None else dtypes.from_py(data)
             self._shape = ()
             self.term = _const_broadcast(data, (), self._dtype).term
@@ -578,12 +587,9 @@ class Tensor(OpMixin, metaclass=_TensorMeta):
     @classmethod
     def full(cls, shape, fill_value, dtype: DType | None = None, **kw) -> "Tensor":
         """fill_value everywhere, in dtype or the one fill_value implies: a lazy constant, as
-        tinygrad's Tensor(fill_value).reshape(1s).expand(shape) (mixin/creation.py full), but for
-        an int past int32, which a CONST holds only the low 32 bits of."""
+        tinygrad's Tensor(fill_value).reshape(1s).expand(shape) (mixin/creation.py full)."""
         Device.canonicalize(kw.get("device"))
         dt = to_dtype(dtype) if dtype is not None else dtypes.from_py(fill_value)
-        if isinstance(fill_value, int) and not -2**31 <= fill_value < 2**31:
-            return cls(np.full(argfix(shape), fill_value, dtype=_to_np_dtype(dt)), dtype=dt)
         t = _const_broadcast(fill_value, argfix(shape), dt)
         if dtypes.is_float(dt):
             _LAZY_FULLS[id(t)] = t
@@ -1633,8 +1639,7 @@ class Tensor(OpMixin, metaclass=_TensorMeta):
         dtype = to_dtype(dtype)
         if lo < dtype.min or dtype.max < hi:
             raise OverflowError(f"arange [{start}, {stop}) is not representable in dtype {dtype}")
-        if not dtypes.is_float(dtype) and any(abs(int(v)) > 2**31 - 1 for v in (start, stop, step)):
-            # An int CONST holds 32 bits, so the lazy ramp cannot carry a wider start or step.
+        if not dtypes.is_float(dtype) and not all(_lazy_int(int(v)) for v in (start, stop, step)):
             return Tensor(np.arange(start, stop, step, dtype=_to_np_dtype(dtype)), dtype=dtype)
         return Tensor._from_nn(_TH.nn("arange", [], [dtype.thvm_id], [start, stop, step]), "arange")
 

@@ -123,10 +123,13 @@ implement C11's integer semantics; `ptxas` and Metal's compiler likewise.
 - Addresses only. Values, loads and stores, reductions and the loop
   structure itself (each range's bounds, the mapping of GPU threads to
   ranges) are not checked. The kernel-level theorem needs them.
-- An index constant holds 32 bits (`uop_iconst`) and a view's strides and
-  offset are `i32` (`src/thvm.h`), so an offset of `2^31` or more cannot be
-  expressed; tensors of `2^31` elements or more fail before rendering. The
-  widening covers sums that pass `2^31` from smaller parts.
+- An index constant is exact past int32 (`uop_index_const`, an int64
+  CONST), but the index builders (`src/schedule/indexing.c`,
+  `src/schedule/rangeify_unified.c`) still compute offsets in int32, and a
+  view's strides and offset are `i32` (`src/thvm.h`), so an offset of
+  `2^31` or more cannot be expressed; tensors of `2^31` elements or more
+  fail before rendering. The widening covers sums that pass `2^31` from
+  smaller parts.
 - An address with an unknown bound (a symbolic shape's variable, a loaded
   value, a tree deeper than the 64 levels `uop_int_bounds` walks) keeps
   `int`; tinygrad widens on the variable's declared range.

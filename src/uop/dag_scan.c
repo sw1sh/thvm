@@ -188,12 +188,27 @@ u32 uop_dag_buffer_instance(Term t) {
   return uop_buffer_inst_get(t);
 }
 
+// A 64-bit integer CONST whose value its low 32 bits do not carry gives 0.
 int uop_dag_const_payload(Term t, u32 *out_dtype, u32 *out_bits) {
   if (term_tag(t) != TAG_UOP || term_ext(t) != UOP_CONST) return 0;
   Term inner = heap_read(term_val(t) + 0);
   if (term_tag(inner) != TAG_NUM) return 0;
-  if (out_dtype != NULL) *out_dtype = term_ext(inner);
+  u32 dtype = term_ext(inner);
+  if (uop_const_dtype_wide(dtype)) {
+    u64 p = uop_const_payload(t);
+    if (dtype == DT_INT64 ? (i64)p != (i64)(i32)p : p > UINT32_MAX) return 0;
+  }
+  if (out_dtype != NULL) *out_dtype = dtype;
   if (out_bits  != NULL) *out_bits  = (u32)term_val(inner);
+  return 1;
+}
+
+// 1 with *out = the payload's 32 bits when `c` is a CONST (uop_const_raw) in
+// [INT32_MIN, UINT32_MAX]; a 64-bit one past that matches no pattern here.
+static int udg_const_u32(Term c, u32 *out) {
+  i64 v;
+  if (!uop_const_raw(c, &v) || v < INT32_MIN || v > (i64)UINT32_MAX) return 0;
+  *out = (u32)v;
   return 1;
 }
 
@@ -258,10 +273,8 @@ static int udg_extract_addr_arm(Term arm, u32 *out_axis_id, u32 *out_coeff) {
   } else {
     return 0;
   }
-  Term cnum = heap_read(term_val(c) + 0);
-  if (term_tag(cnum) != TAG_NUM) return 0;
-  u32 cv = (u32)term_val(cnum);
-  if (cv == 0) return 0;
+  u32 cv;
+  if (!udg_const_u32(c, &cv) || cv == 0) return 0;
   *out_axis_id = uop_range_axis_id(r);
   *out_coeff   = cv;
   return 1;
@@ -486,9 +499,9 @@ static int udg_affine_add(Term t, i64 mul, UdgAffine *a, u32 depth) {
       return 1;
     }
     case UOP_CONST: {
-      Term num = heap_read(term_val(t) + 0);
-      if (term_tag(num) != TAG_NUM || term_val(num) > 0x7fffffffull) return 0;
-      a->constant += mul * (i64)term_val(num);
+      i64 v;
+      if (!uop_const_raw(t, &v) || v < 0 || v > INT32_MAX) return 0;
+      a->constant += mul * v;
       return 1;
     }
     // An OPT (UPCAST, UNROLL, LOCAL) says how its range is launched, not what
@@ -509,9 +522,9 @@ static int udg_affine_add(Term t, i64 mul, UdgAffine *a, u32 depth) {
       } else {
         return 0;
       }
-      Term num = heap_read(term_val(c) + 0);
-      if (term_tag(num) != TAG_NUM || term_val(num) > 0x7fffffffull) return 0;
-      return udg_affine_add(other, mul * (i64)term_val(num), a, depth + 1);
+      i64 v;
+      if (!uop_const_raw(c, &v) || v < 0 || v > INT32_MAX) return 0;
+      return udg_affine_add(other, mul * v, a, depth + 1);
     }
     default:
       return 0;
@@ -579,11 +592,8 @@ static int udg_match_idiv_const(Term t, Term *out_num, u32 *out_div) {
   if (term_tag(t) != TAG_UOP || term_ext(t) != UOP_IDIV) return 0;
   Term a = heap_read(term_val(t) + 0);
   Term b = heap_read(term_val(t) + 1);
-  if (term_tag(b) != TAG_UOP || term_ext(b) != UOP_CONST) return 0;
-  Term bnum = heap_read(term_val(b) + 0);
-  if (term_tag(bnum) != TAG_NUM) return 0;
+  if (!udg_const_u32(b, out_div)) return 0;
   *out_num = a;
-  *out_div = (u32)term_val(bnum);
   return 1;
 }
 
@@ -591,11 +601,8 @@ static int udg_match_imod_const(Term t, Term *out_num, u32 *out_div) {
   if (term_tag(t) != TAG_UOP || term_ext(t) != UOP_IMOD) return 0;
   Term a = heap_read(term_val(t) + 0);
   Term b = heap_read(term_val(t) + 1);
-  if (term_tag(b) != TAG_UOP || term_ext(b) != UOP_CONST) return 0;
-  Term bnum = heap_read(term_val(b) + 0);
-  if (term_tag(bnum) != TAG_NUM) return 0;
+  if (!udg_const_u32(b, out_div)) return 0;
   *out_num = a;
-  *out_div = (u32)term_val(bnum);
   return 1;
 }
 
@@ -606,13 +613,11 @@ static int udg_match_imul_const(Term t, Term *out_t, u32 *out_coeff) {
   Term b = heap_read(term_val(t) + 1);
   Term other = 0; u32 coeff = 0;
   if (term_tag(a) == TAG_UOP && term_ext(a) == UOP_CONST) {
-    Term anum = heap_read(term_val(a) + 0);
-    if (term_tag(anum) != TAG_NUM) return 0;
-    coeff = (u32)term_val(anum); other = b;
+    if (!udg_const_u32(a, &coeff)) return 0;
+    other = b;
   } else if (term_tag(b) == TAG_UOP && term_ext(b) == UOP_CONST) {
-    Term bnum = heap_read(term_val(b) + 0);
-    if (term_tag(bnum) != TAG_NUM) return 0;
-    coeff = (u32)term_val(bnum); other = a;
+    if (!udg_const_u32(b, &coeff)) return 0;
+    other = a;
   } else {
     return 0;
   }
@@ -626,10 +631,9 @@ static int udg_is_range_axis(Term t, u32 want_axis_id) {
 }
 
 static int udg_match_iconst_signed(Term t, i32 *out_v) {
-  if (term_tag(t) != TAG_UOP || term_ext(t) != UOP_CONST) return 0;
-  Term num = heap_read(term_val(t) + 0);
-  if (term_tag(num) != TAG_NUM) return 0;
-  *out_v = (i32)term_val(num);
+  i64 v;
+  if (!uop_const_raw(t, &v) || v < INT32_MIN || v > INT32_MAX) return 0;
+  *out_v = (i32)v;
   return 1;
 }
 
@@ -873,8 +877,8 @@ static int udg_x_has_rq_divmod(Term t, u32 axis_r_q, int depth) {
     if (term_tag(num) == TAG_UOP && term_ext(num) == UOP_RANGE
         && uop_range_axis_id(num) == axis_r_q
         && term_tag(den) == TAG_UOP && term_ext(den) == UOP_CONST) {
-      Term dnum = heap_read(term_val(den) + 0);
-      if (term_tag(dnum) == TAG_NUM && (u32)term_val(dnum) >= 2) return 1;
+      u32 d;
+      if (udg_const_u32(den, &d) && d >= 2) return 1;
     }
   }
   if (op == UOP_RANGE || op == UOP_CONST || op == UOP_BUFFER) return 0;

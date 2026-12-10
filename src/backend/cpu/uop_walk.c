@@ -253,9 +253,13 @@ static i64 uwalk_int_wrap(u32 dt, i64 v) {
   return (i64)u;
 }
 
-// An int CONST's 32-bit payload as const_to_tendesc reads it: an unsigned dtype
-// zero-extends and wraps to its width, any other sign-extends.
-static i64 uwalk_const_int(u32 dt, u32 bits) {
+// An int CONST's value as const_to_tendesc reads it: a 64-bit dtype's whole
+// payload; a narrower unsigned one zero-extends and wraps to its width, any
+// other sign-extends.
+static i64 uwalk_const_int(Term t, u32 dt, u32 bits) {
+  if (uop_const_dtype_wide(dt)) {
+    return (i64)uop_const_payload(t);
+  }
   if (dtype_kind(dt) == DK_UINT) {
     return uwalk_int_wrap(dt, (i64)bits);
   }
@@ -690,7 +694,7 @@ static double uwalk_eval_float(UWalkCtx *c, Term t, u32 dt) {
         union { u32 b; f32 f; } pun = { .b = bits };
         return (double)pun.f;
       }
-      return uwalk_int_to_f64(dt, uwalk_const_int(dt, bits));
+      return uwalk_int_to_f64(dt, uwalk_const_int(t, dt, bits));
     }
     case UOP_INDEX_E: {
       Term buf  = heap_read(loc + 0);
@@ -797,7 +801,7 @@ static i64 uwalk_eval_int(UWalkCtx *c, Term t) {
         union { u32 b; f32 f; } pun = { .b = bits };
         return (i64)pun.f;
       }
-      return uwalk_const_int(dt, bits);
+      return uwalk_const_int(t, dt, bits);
     }
     case UOP_RANGE: {
       u32 axis_id = term_val(heap_read(loc + 0));

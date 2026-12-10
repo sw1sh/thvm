@@ -80,8 +80,99 @@ static void check_slice(char const *name, u32 rows, u32 lo) {
   }
 }
 
+// A 64-bit integer CONST keeps its whole value in a second heap cell, so an
+// index constant past int32 (uop_index_const) and a fold over it are exact.
+static void check_wide_consts(void) {
+  i64 v = 0;
+
+  TEST_BEGIN("const/int64-whole-value");
+  CHECK(uop_const_int(uop_const64(DT_INT64, (1ULL << 40) + 3), &v));
+  CHECK_EQ(v, ((i64)1 << 40) + 3);
+  CHECK_EQ(uop_const_payload(uop_const64(DT_UINT64, UINT64_MAX)), UINT64_MAX);
+  CHECK(uop_const_int(uop_const(DT_INT64, (u32)-5), &v));
+  CHECK_EQ(v, -5);
+  CHECK_EQ(uop_const(DT_INT64, (u32)-5), uop_const64(DT_INT64, (u64)(i64)-5));
+
+  TEST_BEGIN("const/high-bits-tell-consts-apart");
+  CHECK(uop_const64(DT_INT64, 1ULL << 32) != uop_const64(DT_INT64, 0));
+  CHECK_EQ(uop_const64(DT_INT64, 1ULL << 32), uop_const64(DT_INT64, 1ULL << 32));
+
+  TEST_BEGIN("const/index-const-width");
+  CHECK_EQ(uop_index_const(7), uop_const(DT_INT32, 7));
+  CHECK_EQ(uop_index_const(INT32_MIN), uop_const(DT_INT32, (u32)INT32_MIN));
+  CHECK_EQ(term_ext(heap_read(term_val(uop_index_const((i64)INT32_MAX + 1)))), DT_INT64);
+  CHECK_EQ(term_ext(heap_read(term_val(uop_index_const((i64)INT32_MIN - 1)))), DT_INT64);
+
+  TEST_BEGIN("const/fold-exact-past-int32");
+  CHECK(uop_const_int(uop_int_binary(UOP_IADD, uop_index_const(INT32_MAX), uop_index_const(1)), &v));
+  CHECK_EQ(v, (i64)INT32_MAX + 1);
+  Term sq = uop_int_binary(UOP_IMUL, uop_index_const(1 << 20), uop_index_const(1 << 20));
+  CHECK(uop_const_int(sq, &v));
+  CHECK_EQ(v, (i64)1 << 40);
+  CHECK_EQ(uop_int_binary(UOP_ISUB, sq, uop_index_const((i64)1 << 40)), uop_const(DT_INT32, 0));
+
+  TEST_BEGIN("const/fold-narrow-wraps-in-its-dtype");
+  CHECK_EQ(uop_int_binary(UOP_IADD, uop_const(DT_UINT8, 255), uop_const(DT_UINT8, 1)),
+           uop_const(DT_UINT8, 0));
+  CHECK_EQ(uop_int_binary(UOP_IADD, uop_const(DT_UINT32, 0xFFFFFFFFu), uop_const(DT_UINT32, 1)),
+           uop_const(DT_UINT32, 0));
+
+  // tinygrad renderer/cstyle.py:36-37.
+  check_render("render/int64-const", uop_const64(DT_INT64, 1ULL << 33), CG_TARGET_C, "8589934592ll");
+  check_render("render/int64-negative", uop_const(DT_INT64, (u32)-5), CG_TARGET_C, "-5ll");
+  check_render("render/int64-min", uop_const64(DT_INT64, 1ULL << 63), CG_TARGET_C,
+               "(-9223372036854775807ll-1)");
+  check_render("render/uint64-max", uop_const64(DT_UINT64, UINT64_MAX), CG_TARGET_C,
+               "18446744073709551615ull");
+}
+
+// x + c over int64 or uint64 elements, c past 32 bits, run on the CPU.
+static void check_wide_add(char const *name, u32 dtype, u64 c) {
+  TEST_BEGIN(name);
+  u64 v[8];
+  for (u32 i = 0; i < 8; i++) {
+    v[i] = i;
+  }
+  Shape s   = {0};
+  s.ndim    = 1;
+  s.dims[0] = 8;
+  u32 tid = tensor_alloc(&CPU_BACKEND, s, dtype);
+  CPU_BACKEND.buf_write(TENS[tid].buf_id, v, sizeof v);
+  u32 const one[1]  = { 1 };
+  u32 const dims[1] = { 8 };
+  Term cc   = uop_expand(uop_reshape(uop_const64(dtype, c), 1, one), 1, dims);
+  Term done = term_resolve(thvm_realize(uop_binary(UOP_ADD, term_new(0, TAG_TEN, dtype, tid), cc)));
+  CHECK(term_tag(done) == TAG_TEN);
+  if (term_tag(done) != TAG_TEN) {
+    return;
+  }
+  u64 got[8];
+  TENS[term_val(done)].backend->buf_read(TENS[term_val(done)].buf_id, got, sizeof got);
+  u32 bad = 0;
+  for (u32 i = 0; i < 8; i++) {
+    bad += got[i] != c + i;
+  }
+  if (bad != 0) {
+    fprintf(stderr, "  %s: %u of 8 wrong, got[1] = %llu\n", name, bad, (unsigned long long)got[1]);
+  }
+  CHECK_EQ(bad, 0);
+}
+
 int main(void) {
   thvm_init();
+
+  check_wide_consts();
+  check_wide_add("cpu/int64-add-past-32-bits", DT_INT64, (1ULL << 40) + 3);
+  check_wide_add("cpu/uint64-add-past-63-bits", DT_UINT64, (1ULL << 63) + 5);
+  Tensor f = nn_full((double)((1LL << 40) + 3), DT_INT64, (Shape){ .ndim = 1, .dims = { 4 } });
+  TEST_BEGIN("nn/full-int64-keeps-high-bits");
+  i64  fv = 0;
+  Term fc = f.t;
+  while (term_tag(fc) == TAG_UOP && (term_ext(fc) == UOP_EXPAND || term_ext(fc) == UOP_RESHAPE)) {
+    fc = heap_read(term_val(fc));
+  }
+  CHECK(uop_const_int(fc, &fv));
+  CHECK_EQ(fv, ((i64)1 << 40) + 3);
 
   Term a0 = uop_range(0, KAX_LOOP, COLS);
   Term a1 = uop_range(1, KAX_LOOP, 64);

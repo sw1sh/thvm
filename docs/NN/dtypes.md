@@ -215,15 +215,22 @@ reaches a float rounded once.  tinygrad casts a weak (Python-scalar)
 value before assigning and raises on any other mismatch
 (tensor.py:243-244).
 
-A CONST's payload is a u32.  A float payload is the f32 bits of the
-value truncated to the CONST's dtype: `uop_const` rounds f16 / bf16 /
-fp8 payloads through their storage encoding, as tinygrad's
-`DType.const` truncates in every `UOp.const` (dtype.py:79-84).  An
-f64 CONST is therefore f32-precise.  An integer payload is the low 32
+A CONST's payload is a u32, or a u64 for an int64 or uint64 CONST,
+whose second heap cell holds the high 32 bits (`uop_const64`; read any
+payload with `uop_const_payload`).  A float payload is the f32 bits of
+the value truncated to the CONST's dtype: `uop_const` rounds f16 / bf16
+/ fp8 payloads through their storage encoding, as tinygrad's
+`DType.const` truncates in every `UOp.const` (dtype.py:79-84).  An f64
+CONST is therefore f32-precise.  A 64-bit integer payload is the whole
+value, rendered with tinygrad's `ll` / `ull` suffix
+(renderer/cstyle.py:36-37).  A narrower integer payload is the low 32
 bits of the value, so a signed narrow int is sign-extended, and an
 unsigned int payload zero-extends: a u32 0xFFFFFFFF reads as 4294967295
 in `const_to_tendesc`, in the legacy C emit (`4294967295u`, as tinygrad
-renders it, renderer/cstyle.py:29-30) and in the UOp walker.
+renders it, renderer/cstyle.py:29-30) and in the UOp walker.  A fold of
+two narrow integer CONSTs wraps to their dtype; an index fold
+(`uop_index_const`) is exact, int32 while the value fits and int64
+past it.
 
 Folding rules, all at the constructor level:
 - `CAST(x, x.dtype) -> x`

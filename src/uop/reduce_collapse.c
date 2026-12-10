@@ -85,11 +85,9 @@ static Term rc_find_range(Term body, u32 aid) {
 }
 
 static int rc_const_i32(Term t, i32 *out) {
-  if (term_tag(t) != TAG_UOP || term_ext(t) != UOP_CONST) return 0;
-  u64 loc = term_val(t);
-  Term num = heap_read(loc + 0);
-  if (term_tag(num) != TAG_NUM) return 0;
-  *out = (i32)term_val(num);
+  i64 v;
+  if (!uop_const_raw(t, &v) || v < INT32_MIN || v > INT32_MAX) return 0;
+  *out = (i32)v;
   return 1;
 }
 

@@ -66,12 +66,20 @@ static u32 uop_bitcast_const_load(u32 dt, u32 raw) {
   return bits;
 }
 
-// 0 declines the fold.
-static Term uop_bitcast_const(u32 src_dt, u32 bits, u32 dst_dt) {
+// 0 declines the fold.  An 8-byte one keeps the payload verbatim: int64 <->
+// uint64 all 64 bits, a float64 its f32 bits, so an int64 whose value its low
+// 32 bits do not hold stays a node.
+static Term uop_bitcast_const(Term c, u32 src_dt, u32 bits, u32 dst_dt) {
   if (dtype_is_packed(src_dt) || dtype_is_packed(dst_dt)) {
     return 0;
   }
   if (dtype_itemsize(dst_dt) == 8) {
+    if (uop_const_dtype_wide(src_dt) && uop_const_dtype_wide(dst_dt)) {
+      return uop_const64(dst_dt, uop_const_payload(c));
+    }
+    if (uop_const_dtype_wide(src_dt) && uop_const_payload(c) != bits) {
+      return 0;
+    }
     return uop_const(dst_dt, bits);
   }
   u32 raw = uop_bitcast_const_store(src_dt, bits);
@@ -103,7 +111,7 @@ fn Term uop_bitcast(Term src, u32 dst_dtype) {
   if (term_tag(src) == TAG_UOP && term_ext(src) == UOP_CONST) {
     Term num = heap_read(term_val(src));
     if (term_tag(num) == TAG_NUM) {
-      Term folded = uop_bitcast_const(term_ext(num), (u32)term_val(num), dst_dtype);
+      Term folded = uop_bitcast_const(src, term_ext(num), (u32)term_val(num), dst_dtype);
       if (folded != 0) {
         return folded;
       }

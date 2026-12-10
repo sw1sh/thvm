@@ -3,9 +3,13 @@
 // to index math (uop/reduce_collapse.c).  _pool unfolds a window of n by
 // repeating its input about n times, an index past int32 once n passes 2^15,
 // so a longer ramp takes its counts as q * 2^15 + r from two short ramps of
-// ones, times step: the folded value.  start and step fit int32 (an int CONST
-// holds 32 bits; Tensor.arange takes wider ones from numpy).
+// ones, times step: the folded value.
 #define NN_RAMP_MAX (1u << 15)
+
+// 1 iff the int v lies outside int32.
+static int nn_arange_wide(double v) {
+  return v < -2147483648.0 || v > 2147483647.0;
+}
 
 // v, 2v, ..., nv in dtype dt: _cumalu's zero pad, pool and sum over a full of v.
 static Tensor nn_ramp(u32 n, u32 dt, double v) {
@@ -29,9 +33,13 @@ fn Tensor nn_arange(double start, double stop, double step, u32 dtype) {
     r.t = term_new(0, TAG_TEN, dtype, tensor_alloc(CURRENT_BACKEND, r.shape, dtype));
     return r;
   }
-  // An int ramp runs in int32, or int64 for a 64-bit one or one past 2^31.
+  // An int ramp runs in int32, or int64 for a 64-bit one, one past 2^31
+  // elements, or one whose start, step or values leave int32.
   int is_float = dtype_is_float(dtype);
-  u32 idt = n > 2147483647u || dtype == DT_INT64 || dtype == DT_UINT64 ? DT_INT64 : DT_INT32;
+  int wide     = n > 2147483647u || dtype == DT_INT64 || dtype == DT_UINT64
+              || nn_arange_wide(start - step) || nn_arange_wide(step)
+              || nn_arange_wide(start + (double)(n - 1) * step);
+  u32 idt = wide ? DT_INT64 : DT_INT32;
   u32 acc = is_float ? nn_promote(dtype, DT_FP32) : idt;
   if (n <= NN_RAMP_MAX) {
     r = nn_ramp(n, acc, step);

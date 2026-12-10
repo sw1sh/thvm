@@ -82,6 +82,12 @@ int main(void) {
   CHECK_EQ(HEAP[term_val(fuc) + 0], term_new(0, TAG_TEN, DT_FP32, 1));
   CHECK_EQ(HEAP[term_val(fuc) + 1], term_new(0, TAG_TEN, DT_FP32, 2));
 
+  TEST_BEGIN("gc-node-size/int64-const-moves-both-cells");
+  Term wc = collect_one(uop_const64(DT_INT64, (5ULL << 32) | 7), 0);
+  i64  wv = 0;
+  CHECK(uop_const_int(wc, &wv));
+  CHECK_EQ(wv, (i64)((5ULL << 32) | 7));
+
   // Loc 0 reads as "none" (an unbound book binder, assign_fire_claim), so no
   // node may live there: not the first allocation, nor the first cell a
   // collection evacuates into the lower semi-space.

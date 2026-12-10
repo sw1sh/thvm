@@ -1,20 +1,22 @@
 // A lazy constant of `shape`: EXPAND(RESHAPE(CONST)) with no buffer, tinygrad's
 // const_like (uop/ops.py:603-605).  A float dtype keeps v's f32 bits, an int
-// dtype the low 32 bits of its truncation, through 64 bits so 0xFFFFFFFF stays
-// itself, where (i32) of it overflows to INT32_MIN.
+// dtype its truncation, through 64 bits so 0xFFFFFFFF stays itself, where (i32)
+// of it overflows to INT32_MIN; a 64-bit dtype keeps every bit (uop_const64).
 fn Tensor nn_full(double v, u32 dtype, Shape shape) {
-  u32 bits;
+  u64 bits;
   if (dtype_is_float(dtype)) {
     f32 f = (f32)v;
-    memcpy(&bits, &f, sizeof bits);
+    u32 b;
+    memcpy(&b, &f, sizeof b);
+    bits = b;
   } else {
-    bits = (v >= 0) ? (u32)(u64)v : (u32)(i64)v;
+    bits = (v >= 0) ? (u64)v : (u64)(i64)v;
   }
   u32 ones[MAX_DIM] = {0};
   for (u32 i = 0; i < MAX_DIM; i++) {
     ones[i] = 1;
   }
-  Tensor c = {uop_const(dtype, bits), dtype, {0, {0}}};
+  Tensor c = {uop_const64(dtype, bits), dtype, {0, {0}}};
   return nn_expand(nn_reshape(c, shape.ndim, ones), shape.ndim, shape.dims);
 }
 

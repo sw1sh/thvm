@@ -367,12 +367,7 @@ fn int uop_matmul_mn_axes(Term root, u32 *out_m_axis, u32 *out_m_extent,
 // can split M or N over several LOOP ranges.  A contiguous split folds into
 // one flat range, which keeps every address; any other shape is left as is.
 static int rec_tc_const_i64(Term t, i64 *out) {
-  t = term_resolve(t);
-  if (term_tag(t) != TAG_UOP || term_ext(t) != UOP_CONST) return 0;
-  Term num = heap_read(term_val(t));
-  if (term_tag(num) != TAG_NUM) return 0;
-  *out = (i64)(i32)(u32)term_val(num);
-  return 1;
+  return uop_const_raw(term_resolve(t), out);
 }
 // The stride of RANGE `axis_id` in linear index `t`; *ok = 0 when the axis sits
 // under a non-linear op.

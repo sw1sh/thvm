@@ -114,9 +114,8 @@ static int sym_const(Term t, double *v) {
   }
   while (sym_is(t, UOP_RESHAPE) || sym_is(t, UOP_EXPAND)) t = heap_read(term_val(t));
   if (!sym_is(t, UOP_CONST)) return 0;
-  Term c = heap_read(term_val(t));
-  u32  b = (u32)term_val(c);
-  *v = dtype_is_signed(term_ext(c)) ? (double)(i32)b : (double)b;
+  u64 b = uop_const_payload(t);
+  *v = dtype_is_signed(term_ext(heap_read(term_val(t)))) ? (double)(i64)b : (double)b;
   return 1;
 }
 

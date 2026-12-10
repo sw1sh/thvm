@@ -1859,6 +1859,12 @@ void thvm_metal_buf_free_borrowed(u32 buf_id);
 // structure.  Materialization (commit 3) consumes a graph built
 // from these.
 fn Term uop_const  (u32 dtype, u32 bits);
+fn int  uop_const_raw(Term t, i64 *out);
+fn Term uop_const64(u32 dtype, u64 bits);
+fn int  uop_const_dtype_wide(u32 dtype);
+fn u64  uop_const_payload(Term t);
+fn int  uop_const_int(Term t, i64 *out);
+fn Term uop_index_const(i64 v);
 // REDUCE-node accessors (centralised so the heap layout can evolve
 // without touching every call site).  Caller passes a TAG_UOP cell with
 // op==UOP_REDUCE.

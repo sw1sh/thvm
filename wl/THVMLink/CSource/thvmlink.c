@@ -1912,6 +1912,12 @@ EXTERN_C DLLEXPORT int thvm_wl_uop_const(WolframLibraryData libData, mint argc,
   mint    dtype = MArgument_getInteger(args[0]);
   mreal   value = MArgument_getReal   (args[1]);
   u32 bits;
+  if (uop_const_dtype_wide((u32)dtype)) {
+    // A 64-bit integer keeps every bit a Real64 carries (2^53).
+    Term w = uop_const64((u32)dtype, value >= 0 ? (u64)value : (u64)(i64)value);
+    MArgument_setInteger(res, (mint)w);
+    return LIBRARY_NO_ERROR;
+  }
   if (dtype_is_float((u32)dtype)) {
     // UOP_CONST stores its payload in a u32 ext slot, so all float
     // constants pass through an f32 intermediate at materialize

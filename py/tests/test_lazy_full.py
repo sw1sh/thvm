@@ -40,6 +40,21 @@ class TestLazyFull(unittest.TestCase):
         big = Tensor.full((2,), 2**40, dtype=dtypes.int64).numpy()
         np.testing.assert_array_equal(big, np.full(2, 2**40, np.int64))
 
+    def test_wide_ints_stay_lazy_and_exact(self):
+        # An int64 CONST holds 64 bits, so a full, scalar or arange past int32 builds no buffer.
+        from thvm.tensor import _TH
+        for t in (Tensor.full((2,), 2**40 + 3, dtype=dtypes.int64), Tensor(2**40 + 3),
+                  Tensor.arange(2**33, 2**33 + 3)):
+            self.assertTrue(_TH.term_reads_no_buffer(t.term))
+        np.testing.assert_array_equal(Tensor.full((2,), -(2**40) - 3, dtype=dtypes.int64).numpy(),
+                                      np.full(2, -(2**40) - 3, np.int64))
+        x = Tensor(np.array([1, 2], np.int64))
+        np.testing.assert_array_equal((x + 2**40).numpy(), np.array([1, 2], np.int64) + 2**40)
+        # Past 2**53 a double cannot carry the value: a buffer holds it, exactly.
+        np.testing.assert_array_equal((x + 2**60 + 1).numpy(), np.array([1, 2], np.int64) + 2**60 + 1)
+        np.testing.assert_array_equal(Tensor.full((2,), 2**63 + 5, dtype=dtypes.uint64).numpy(),
+                                      np.full(2, 2**63 + 5, np.uint64))
+
 
 if __name__ == "__main__":
     unittest.main()

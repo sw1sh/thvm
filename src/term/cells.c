@@ -41,7 +41,8 @@ fn u32 term_cells(Term t, Term const *mem) {
     case TAG_UOP: {
       u32 op = term_ext(t);
       switch (op) {
-        case UOP_CONST: return 1;
+        case UOP_CONST:                       // [NUM(bits)], + [NUM(high bits)] at 64 bits
+          return uop_const_dtype_wide(term_ext(mem[loc])) ? 2 : 1;
         case UOP_KERNEL: case UOP_ASSIGN: return 2;
         case UOP_NEG: case UOP_RECIP: case UOP_EXP2: case UOP_SIN:
         case UOP_LOG2: case UOP_SQRT: case UOP_LOAD:

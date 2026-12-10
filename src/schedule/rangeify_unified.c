@@ -1689,7 +1689,7 @@ static Term ru_build_addr_with_dims(Term const *rngs, u8 ndim,
     Term term = rngs[a];
     // Drop CONST(0) addends and stride-1 IMULs to keep the tree tight.
     if (term_tag(term) == TAG_UOP && term_ext(term) == UOP_CONST
-        && term_val(heap_read(term_val(term) + 0)) == 0) {
+        && uop_const_payload(term) == 0) {
       continue;
     }
     if (strides[a] != 1) {

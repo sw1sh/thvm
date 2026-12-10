@@ -569,6 +569,17 @@ static void rmu_emit_term(Term t, FILE *fp) {
                            ? ".0" : "";
           fprintf(fp, signbit(fv) ? "(%s%s)" : "%s%s", lit, frac);
         }
+      } else if (dtype == DT_INT64) {
+        // tinygrad renderer/cstyle.py:36-37: a 64-bit literal carries its type.
+        // INT64_MIN has no literal: its magnitude overflows long long.
+        long long v = (long long)uop_const_payload(t);
+        if (v == INT64_MIN) {
+          fputs("(-9223372036854775807ll-1)", fp);
+        } else {
+          fprintf(fp, "%lldll", v);
+        }
+      } else if (dtype == DT_UINT64) {
+        fprintf(fp, "%lluull", (unsigned long long)uop_const_payload(t));
       } else if (dtype_kind(dtype) == DK_UINT) {
         // An unsigned payload wraps to the dtype width (as const_to_tendesc
         // fills it) and prints unsigned (tinygrad renderer/cstyle.py:29-30).
@@ -605,7 +616,7 @@ static void rmu_emit_term(Term t, FILE *fp) {
       // A divisor other than a nonzero CONST is guarded, as the walker is: a
       // zero gives 0, where tinygrad's C divide traps.
       int  guard = div && !(term_tag(b) == TAG_UOP && term_ext(b) == UOP_CONST
-                            && term_val(heap_read(term_val(b))) != 0);
+                            && uop_const_payload(b) != 0);
       if ((div || op == UOP_IAND || op == UOP_IOR || op == UOP_IXOR || op == UOP_ISHR
            || op == UOP_ISHL)
           && dtype_is_int(dt) && (dt != DT_INT32 || guard) && !dtype_is_bool(dt)) {
@@ -3371,15 +3382,9 @@ static u32 rmu_hoist_shared_loads(Term red_src,
   return n_hoist;
 }
 
-// 1 and *out for an integer UOP_CONST, else 0 (as index_simplify.c's static
-// uop_iconst_value, which the unity build includes after this file).
+// 1 and *out for an integer UOP_CONST, else 0.
 static int rmu_const_int(Term t, i64 *out) {
-  if (term_tag(t) != TAG_UOP || term_ext(t) != UOP_CONST) return 0;
-  Term num = heap_read(term_val(t) + 0);
-  if (term_tag(num) != TAG_NUM) return 0;
-  if (!dtype_is_int(term_ext(num))) return 0;
-  *out = (i64)(i32)term_val(num);  // DT_INT32 sign-extension
-  return 1;
+  return uop_const_int(t, out);
 }
 
 // 1 if `t` has a RANGE leaf `axis_id`; an OPT is transparent.

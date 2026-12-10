@@ -88,151 +88,151 @@ tg.wheresame	tinygrad/uop/symbolic.py:166	proved	findproof/Axioms findproof/Buil
 tg.xor0	tinygrad/uop/symbolic.py:97	proved	WL Bits		
 tg.xorself	tinygrad/uop/symbolic.py:118	proved	WL Bits		
 tg.xorxy	tinygrad/uop/symbolic.py:101	proved	WL Bits		
-th.add0	src/uop/index_simplify.c:567	proved	findproof/Axioms findproof/Builtin vampire/Axioms vampire/Builtin WL Z	ok	
-th.add0.r	src/uop/index_simplify.c:568	proved	WL Z	ok	
-th.addcc	src/uop/index_simplify.c:577	proved	findproof/Axioms findproof/Builtin vampire/Axioms vampire/Builtin WL Z	ok	
-th.addcc.l	src/uop/index_simplify.c:580	proved	findproof/Axioms findproof/Builtin vampire/Axioms vampire/Builtin WL Z	ok	
-th.addcsub	src/uop/index_simplify.c:701	proved	findproof/Axioms findproof/Builtin vampire/Axioms vampire/Builtin WL Z	ok	
-th.addcsub.l	src/uop/index_simplify.c:704	proved	findproof/Axioms findproof/Builtin vampire/Axioms vampire/Builtin WL Z	ok	
-th.affinediv	src/uop/index_simplify.c:801	proved	findproof/Axioms	ok	
-th.affinemod	src/uop/index_simplify.c:1015	proved	vampire/Axioms vampire/Builtin	ok	
-th.and0	src/uop/index_simplify.c:1246	proved	WL Bits		
-th.and0.l	src/uop/index_simplify.c:1245	proved	WL Bits		
-th.and1	src/uop/index_simplify.c:1249	proved	WL Bits		
-th.and1.l	src/uop/index_simplify.c:1248	proved	WL Bits		
-th.andcc	src/uop/index_simplify.c:1256	proved	WL Bits		
-th.andself	src/uop/index_simplify.c:1250	proved	WL Bits		
-th.b.add	src/uop/index_simplify.c:160	proved	findproof/Axioms findproof/Builtin vampire/Axioms vampire/Builtin WL Z		
-th.b.and	src/uop/index_simplify.c:263	proved	WL Bits		
-th.b.div	src/uop/index_simplify.c:203	proved	findproof/Axioms vampire/Builtin		
-th.b.mod	src/uop/index_simplify.c:220	proved	findproof/Axioms vampire/Axioms vampire/Builtin		
-th.b.modsmall	src/uop/index_simplify.c:215	proved	findproof/Axioms vampire/Axioms vampire/Builtin		
-th.b.mul	src/uop/index_simplify.c:193	proved	vampire/Axioms vampire/Builtin		
-th.b.mulc	src/uop/index_simplify.c:183	proved	findproof/Axioms findproof/Builtin vampire/Axioms vampire/Builtin		
-th.b.or	src/uop/index_simplify.c:263	proved	WL Bits		
-th.b.shr	src/uop/index_simplify.c:233	proved	WL Bits		
-th.b.sub	src/uop/index_simplify.c:168	proved	findproof/Axioms findproof/Builtin vampire/Axioms vampire/Builtin WL Z		
-th.b.where	src/uop/index_simplify.c:249	proved	findproof/Axioms findproof/Builtin vampire/Axioms vampire/Builtin WL Z		
-th.canceldiv	src/uop/index_simplify.c:792	proved	findproof/Axioms vampire/Builtin	ok	
-th.cancelmod	src/uop/index_simplify.c:1005	instances	3 grid instances proved	ok	
-th.cdivc	src/uop/index_simplify.c:801	proved	findproof/Axioms	ok	
-th.closure.f	src/uop/index_simplify.c:1467	proved	findproof/Axioms findproof/Builtin vampire/Axioms vampire/Builtin WL Z	ok	
-th.closure.t	src/uop/index_simplify.c:1467	proved	findproof/Axioms findproof/Builtin vampire/Axioms vampire/Builtin WL Z	ok	
-th.closure.tf	src/uop/index_simplify.c:1467	proved	WL Z	ok	
-th.cmodc	src/uop/index_simplify.c:1014	proved	vampire/Axioms	ok	
-th.comb	src/uop/index_simplify.c:615	proved	findproof/Axioms findproof/Builtin vampire/Axioms vampire/Builtin WL Z	ok	
-th.comb.l	src/uop/index_simplify.c:622	proved	findproof/Axioms findproof/Builtin vampire/Axioms vampire/Builtin WL Z	ok	
-th.comb.r	src/uop/index_simplify.c:619	proved	findproof/Axioms findproof/Builtin vampire/Axioms vampire/Builtin WL Z	ok	
-th.comb3	src/uop/index_simplify.c:633	proved	findproof/Axioms findproof/Builtin vampire/Axioms vampire/Builtin WL Z	ub-int32	C th.comb3.g2 {"x" -> -165191050, "y" -> 14}
-th.comb3.0	src/uop/index_simplify.c:633	proved	WL Z	ub-int32	C th.comb3.0 {"x" -> -1073741826, "y" -> 4}
-th.comb3.1	src/uop/index_simplify.c:633	proved	findproof/Axioms findproof/Builtin vampire/Axioms vampire/Builtin WL Z	ub-int32	C th.comb3.1.g2 {"x" -> -1073741826, "y" -> 4}
-th.comb3.2	src/uop/index_simplify.c:633	proved	findproof/Axioms findproof/Builtin vampire/Axioms vampire/Builtin WL Z	ub-int32	C th.comb3.2.g2 {"x" -> -1073741826, "y" -> 4}
-th.constend	src/uop/index_simplify.c:668	proved	findproof/Axioms findproof/Builtin vampire/Axioms vampire/Builtin WL Z	ub-int32	C th.constend {"c1" -> 3, "x" -> -2147483648, "y" -> -3}
-th.csubadd	src/uop/index_simplify.c:592	proved	findproof/Axioms findproof/Builtin vampire/Axioms vampire/Builtin WL Z	ok	
-th.csubaddc	src/uop/index_simplify.c:729	proved	findproof/Axioms findproof/Builtin vampire/Axioms vampire/Builtin WL Z	ok	
-th.csubcsub	src/uop/index_simplify.c:725	proved	findproof/Axioms findproof/Builtin vampire/Axioms vampire/Builtin WL Z	ok	
-th.deepdiv.frac	src/uop/index_simplify.c:816	instances	3 grid instances proved	ok	
-th.deepdiv.mul	src/uop/index_simplify.c:813	instances	3 grid instances proved	ok	
-th.deepmod.frac	src/uop/index_simplify.c:1030	instances	3 grid instances proved	ok	
-th.deepmod.mul	src/uop/index_simplify.c:1025	instances	3 grid instances proved	ok	
-th.div1	src/uop/index_simplify.c:784	proved	findproof/Axioms vampire/Axioms vampire/Builtin WL Z	ok	
-th.divaddiv	src/uop/index_simplify.c:916	instances	3 grid instances proved	ok	
-th.divdiv	src/uop/index_simplify.c:888	instances	3 grid instances proved	ok	
-th.divself	src/uop/index_simplify.c:786	proved	findproof/Axioms vampire/Axioms vampire/Builtin	ok	
-th.fold.add	src/uop/index_simplify.c:542	proved	WL Z	ok	
-th.fold.and	src/uop/index_simplify.c:552	proved	WL Bits		
-th.fold.div	src/uop/index_simplify.c:547	instances	3 grid instances proved	ok	
-th.fold.lt	src/uop/index_simplify.c:551	proved	WL Z	ok	
-th.fold.mod	src/uop/index_simplify.c:550	instances	3 grid instances proved	ok	
-th.fold.mul	src/uop/index_simplify.c:544	proved	WL Z	ok	
-th.fold.or	src/uop/index_simplify.c:553	proved	WL Bits		
-th.fold.shl	src/uop/index_simplify.c:560	proved	WL Bits		
-th.fold.shr	src/uop/index_simplify.c:557	proved	WL Bits		
-th.fold.sub	src/uop/index_simplify.c:543	proved	WL Z	ok	
-th.fold.xor	src/uop/index_simplify.c:554	proved	WL Bits		
-th.gtbounds.0	src/uop/index_simplify.c:1144	proved	findproof/Axioms findproof/Builtin vampire/Axioms vampire/Builtin WL Z	ok	
-th.gtbounds.1	src/uop/index_simplify.c:1143	proved	findproof/Axioms findproof/Builtin vampire/Axioms vampire/Builtin WL Z	ok	
-th.ltaddc	src/uop/index_simplify.c:1158	proved	findproof/Axioms findproof/Builtin vampire/Axioms vampire/Builtin WL Z	ok	
-th.ltbounds.0	src/uop/index_simplify.c:1137	proved	findproof/Axioms findproof/Builtin vampire/Axioms vampire/Builtin WL Z	ok	
-th.ltbounds.1	src/uop/index_simplify.c:1136	proved	findproof/Axioms findproof/Builtin vampire/Axioms vampire/Builtin WL Z	ok	
-th.ltdiv.m1	src/uop/index_simplify.c:1193	proved	findproof/Axioms vampire/Axioms vampire/Builtin	ok	
-th.ltdiv.neg	src/uop/index_simplify.c:1193	proved	findproof/Axioms vampire/Builtin	ok	
-th.ltdiv.pos	src/uop/index_simplify.c:1190	proved	findproof/Axioms vampire/Axioms	ok	
-th.ltfold	src/uop/index_simplify.c:1239	proved	findproof/Axioms findproof/Builtin vampire/Axioms vampire/Builtin	ok	
-th.ltmul.neg	src/uop/index_simplify.c:1178	proved	findproof/Axioms findproof/Builtin	ok	
-th.ltmul.pos	src/uop/index_simplify.c:1178	proved	findproof/Axioms findproof/Builtin	ok	
-th.ltself	src/uop/index_simplify.c:1120	proved	findproof/Axioms findproof/Builtin vampire/Axioms vampire/Builtin WL Z	ok	
-th.ltsubc	src/uop/index_simplify.c:1166	proved	findproof/Axioms findproof/Builtin vampire/Axioms vampire/Builtin WL Z	ok	
-th.mod1	src/uop/index_simplify.c:990	proved	findproof/Axioms findproof/Builtin vampire/Axioms vampire/Builtin WL Z	ok	
-th.moddiv	src/uop/index_simplify.c:930	instances	3 grid instances proved	ok	
-th.modmod	src/uop/index_simplify.c:1115	instances	3 grid instances proved	ok	
-th.modself	src/uop/index_simplify.c:993	proved	findproof/Axioms vampire/Axioms vampire/Builtin	ok	
-th.mul0	src/uop/index_simplify.c:735	proved	findproof/Axioms findproof/Builtin vampire/Axioms vampire/Builtin WL Z	ok	
-th.mul0.l	src/uop/index_simplify.c:734	proved	WL Z	ok	
-th.mul1	src/uop/index_simplify.c:737	proved	findproof/Axioms findproof/Builtin vampire/Axioms vampire/Builtin WL Z	ok	
-th.mul1.l	src/uop/index_simplify.c:736	proved	WL Z	ok	
-th.mulcc	src/uop/index_simplify.c:768	proved	findproof/Axioms findproof/Builtin vampire/Axioms vampire/Builtin WL Z	ok	
-th.mulcdiv	src/uop/index_simplify.c:826	instances	3 grid instances proved	ok	
-th.mulconstend	src/uop/index_simplify.c:778	proved	findproof/Axioms findproof/Builtin vampire/Axioms vampire/Builtin WL Z	ub-int32	C th.mulconstend {"c1" -> 0, "x" -> 2, "y" -> -1090524410}
-th.negneglt	src/uop/index_simplify.c:1202	proved	findproof/Axioms findproof/Builtin vampire/Axioms vampire/Builtin WL Z	ok	
-th.nonneg.add	src/uop/index_simplify.c:66	proved	findproof/Axioms findproof/Builtin vampire/Axioms vampire/Builtin		
-th.nonneg.div	src/uop/index_simplify.c:74	proved	findproof/Axioms vampire/Axioms vampire/Builtin		
-th.or0	src/uop/index_simplify.c:1263	proved	WL Bits		
-th.or0.l	src/uop/index_simplify.c:1262	proved	WL Bits		
-th.or1	src/uop/index_simplify.c:1265	proved	WL Bits		
-th.or1.l	src/uop/index_simplify.c:1264	proved	WL Bits		
-th.orcc	src/uop/index_simplify.c:1272	proved	WL Bits		
-th.orself	src/uop/index_simplify.c:1266	proved	WL Bits		
-th.rangelt	src/uop/index_simplify.c:1124	proved	findproof/Axioms findproof/Builtin vampire/Axioms vampire/Builtin WL Z	ok	
-th.rangelt0	src/uop/index_simplify.c:1129	proved	findproof/Axioms findproof/Builtin vampire/Axioms vampire/Builtin WL Z	ok	
-th.rangemod	src/uop/index_simplify.c:997	proved	findproof/Axioms vampire/Axioms vampire/Builtin	ok	
-th.recomb1	src/uop/index_simplify.c:506	proved	findproof/Axioms findproof/Builtin vampire/Axioms	ok	
-th.recomb2	src/uop/index_simplify.c:506	instances	3 grid instances proved	ok	
-th.recomb3	src/uop/index_simplify.c:521	instances	3 grid instances proved	ok	
-th.residue	src/uop/index_simplify.c:1073	instances	3 grid instances proved	ok	
-th.rmnested	src/uop/index_simplify.c:1104	instances	3 grid instances proved	ok	
-th.splitconst	src/uop/index_simplify.c:950	proved	findproof/Axioms	ok	
-th.sub0	src/uop/index_simplify.c:691	proved	findproof/Axioms findproof/Builtin vampire/Axioms vampire/Builtin WL Z	ok	
-th.subcadd	src/uop/index_simplify.c:588	proved	findproof/Axioms findproof/Builtin vampire/Axioms vampire/Builtin WL Z	ok	
-th.subcsub	src/uop/index_simplify.c:712	proved	findproof/Axioms findproof/Builtin vampire/Axioms vampire/Builtin WL Z	ok	
-th.subself	src/uop/index_simplify.c:692	proved	findproof/Axioms findproof/Builtin vampire/Axioms vampire/Builtin WL Z	ok	
-th.whereand	src/uop/index_simplify.c:1512	proved	WL Bits		
-th.wherec.f	src/uop/index_simplify.c:1495	proved	WL Z	ok	
-th.wherec.t	src/uop/index_simplify.c:1495	proved	WL Z	ok	
-th.whereor	src/uop/index_simplify.c:1521	proved	WL Bits		
-th.wheresame	src/uop/index_simplify.c:1497	proved	findproof/Axioms findproof/Builtin vampire/Axioms vampire/Builtin WL Z	ok	
-th.xor0	src/uop/index_simplify.c:1278	proved	WL Bits		
-th.xor0.l	src/uop/index_simplify.c:1277	proved	WL Bits		
-th.xorself	src/uop/index_simplify.c:1280	proved	WL Bits		
-th.xorxy.1	src/uop/index_simplify.c:1285	proved	WL Bits		
-th.xorxy.2	src/uop/index_simplify.c:1286	proved	WL Bits		
-th.xorxy.3	src/uop/index_simplify.c:1291	proved	WL Bits		
-th.xorxy.4	src/uop/index_simplify.c:1292	proved	WL Bits		
-th.xx	src/uop/index_simplify.c:625	proved	findproof/Axioms findproof/Builtin vampire/Axioms vampire/Builtin WL Z	ok	
-th.zerodiv	src/uop/index_simplify.c:785	proved	findproof/Axioms findproof/Builtin vampire/Axioms vampire/Builtin	ok	
-th.zeromod	src/uop/index_simplify.c:991	proved	findproof/Axioms findproof/Builtin vampire/Axioms vampire/Builtin	ok	
-th.comb3.l	src/uop/index_simplify.c:634	proved	WL Z	ub-int32	C th.comb3.l.g2 {"x" -> -165191050, "y" -> 14}
-th.comb3.l.0	src/uop/index_simplify.c:634	proved	WL Z	ub-int32	C th.comb3.l.0 {"x" -> -1073741826, "y" -> 4}
-th.comb3.l.1	src/uop/index_simplify.c:634	proved	WL Z	ub-int32	C th.comb3.l.1.g2 {"x" -> -1073741826, "y" -> 4}
-th.comb3.l.2	src/uop/index_simplify.c:634	proved	WL Z	ub-int32	C th.comb3.l.2.g2 {"x" -> -1073741826, "y" -> 4}
-th.comb3.r	src/uop/index_simplify.c:635	proved	WL Z	ub-int32	C th.comb3.r.g2 {"x" -> -165191050, "y" -> 14}
-th.comb3.r.0	src/uop/index_simplify.c:635	proved	WL Z	ub-int32	C th.comb3.r.0 {"x" -> -1073741826, "y" -> 4}
-th.comb3.r.1	src/uop/index_simplify.c:635	proved	WL Z	ub-int32	C th.comb3.r.1.g2 {"x" -> -1073741826, "y" -> 4}
-th.comb3.r.2	src/uop/index_simplify.c:635	proved	WL Z	ub-int32	C th.comb3.r.2.g2 {"x" -> -1073741826, "y" -> 4}
-th.comb3.rl	src/uop/index_simplify.c:636	proved	WL Z	ub-int32	C th.comb3.rl.g2 {"x" -> -165191050, "y" -> 14}
-th.comb3.rl.0	src/uop/index_simplify.c:636	proved	WL Z	ub-int32	C th.comb3.rl.0 {"x" -> -1073741826, "y" -> 4}
-th.comb3.rl.1	src/uop/index_simplify.c:636	proved	WL Z	ub-int32	C th.comb3.rl.1.g2 {"x" -> -1073741826, "y" -> 4}
-th.comb3.rl.2	src/uop/index_simplify.c:636	proved	WL Z	ub-int32	C th.comb3.rl.2.g2 {"x" -> -1073741826, "y" -> 4}
-th.constend.l	src/uop/index_simplify.c:668	proved	WL Z	ub-int32	C th.constend.l {"c1" -> 3, "x" -> -2147483648, "y" -> -3}
-th.constend.r	src/uop/index_simplify.c:668	proved	WL Z	ub-int32	C th.constend.r {"c1" -> 3, "x" -> -2147483648, "y" -> -3}
-th.constend.rl	src/uop/index_simplify.c:668	proved	WL Z	ub-int32	C th.constend.rl {"c1" -> 3, "x" -> -2147483648, "y" -> -3}
-th.distribute	src/uop/index_simplify.c:747	instances	3 grid instances proved	ok	
-th.distribute.l	src/uop/index_simplify.c:747	instances	3 grid instances proved	ok	
-th.distribute.r	src/uop/index_simplify.c:747	instances	3 grid instances proved	ok	
-th.distribute.rl	src/uop/index_simplify.c:747	instances	3 grid instances proved	ok	
-th.gcddiv	src/uop/index_simplify.c:870	instances	3 grid instances proved	ok	
-th.gcddiv.rem	src/uop/index_simplify.c:874	instances	3 grid instances proved	ok	
-th.splitconst.mod	src/uop/index_simplify.c:1048	instances	3 grid instances proved	ok	
-th.addcc.r	src/uop/index_simplify.c:602	proved	WL Z	ok	
-th.addcc.rl	src/uop/index_simplify.c:605	proved	WL Z	ok	
-th.factorrem	src/uop/index_simplify.c:982	instances	3 grid instances proved	ok	
+th.add0	src/uop/index_simplify.c:589	proved	findproof/Axioms findproof/Builtin vampire/Axioms vampire/Builtin WL Z	ok	
+th.add0.r	src/uop/index_simplify.c:590	proved	WL Z	ok	
+th.addcc	src/uop/index_simplify.c:599	proved	findproof/Axioms findproof/Builtin vampire/Axioms vampire/Builtin WL Z	ok	
+th.addcc.l	src/uop/index_simplify.c:602	proved	findproof/Axioms findproof/Builtin vampire/Axioms vampire/Builtin WL Z	ok	
+th.addcsub	src/uop/index_simplify.c:723	proved	findproof/Axioms findproof/Builtin vampire/Axioms vampire/Builtin WL Z	ok	
+th.addcsub.l	src/uop/index_simplify.c:726	proved	findproof/Axioms findproof/Builtin vampire/Axioms vampire/Builtin WL Z	ok	
+th.affinediv	src/uop/index_simplify.c:823	proved	findproof/Axioms	ok	
+th.affinemod	src/uop/index_simplify.c:1037	proved	vampire/Axioms vampire/Builtin	ok	
+th.and0	src/uop/index_simplify.c:1268	proved	WL Bits		
+th.and0.l	src/uop/index_simplify.c:1267	proved	WL Bits		
+th.and1	src/uop/index_simplify.c:1271	proved	WL Bits		
+th.and1.l	src/uop/index_simplify.c:1270	proved	WL Bits		
+th.andcc	src/uop/index_simplify.c:1278	proved	WL Bits		
+th.andself	src/uop/index_simplify.c:1272	proved	WL Bits		
+th.b.add	src/uop/index_simplify.c:154	proved	findproof/Axioms findproof/Builtin vampire/Axioms vampire/Builtin WL Z		
+th.b.and	src/uop/index_simplify.c:257	proved	WL Bits		
+th.b.div	src/uop/index_simplify.c:197	proved	findproof/Axioms vampire/Builtin		
+th.b.mod	src/uop/index_simplify.c:214	proved	findproof/Axioms vampire/Axioms vampire/Builtin		
+th.b.modsmall	src/uop/index_simplify.c:209	proved	findproof/Axioms vampire/Axioms vampire/Builtin		
+th.b.mul	src/uop/index_simplify.c:187	proved	vampire/Axioms vampire/Builtin		
+th.b.mulc	src/uop/index_simplify.c:177	proved	findproof/Axioms findproof/Builtin vampire/Axioms vampire/Builtin		
+th.b.or	src/uop/index_simplify.c:257	proved	WL Bits		
+th.b.shr	src/uop/index_simplify.c:227	proved	WL Bits		
+th.b.sub	src/uop/index_simplify.c:162	proved	findproof/Axioms findproof/Builtin vampire/Axioms vampire/Builtin WL Z		
+th.b.where	src/uop/index_simplify.c:243	proved	findproof/Axioms findproof/Builtin vampire/Axioms vampire/Builtin WL Z		
+th.canceldiv	src/uop/index_simplify.c:814	proved	findproof/Axioms vampire/Builtin	ok	
+th.cancelmod	src/uop/index_simplify.c:1027	instances	3 grid instances proved	ok	
+th.cdivc	src/uop/index_simplify.c:823	proved	findproof/Axioms	ok	
+th.closure.f	src/uop/index_simplify.c:1489	proved	findproof/Axioms findproof/Builtin vampire/Axioms vampire/Builtin WL Z	ok	
+th.closure.t	src/uop/index_simplify.c:1489	proved	findproof/Axioms findproof/Builtin vampire/Axioms vampire/Builtin WL Z	ok	
+th.closure.tf	src/uop/index_simplify.c:1489	proved	WL Z	ok	
+th.cmodc	src/uop/index_simplify.c:1036	proved	vampire/Axioms	ok	
+th.comb	src/uop/index_simplify.c:637	proved	findproof/Axioms findproof/Builtin vampire/Axioms vampire/Builtin WL Z	ok	
+th.comb.l	src/uop/index_simplify.c:644	proved	findproof/Axioms findproof/Builtin vampire/Axioms vampire/Builtin WL Z	ok	
+th.comb.r	src/uop/index_simplify.c:641	proved	findproof/Axioms findproof/Builtin vampire/Axioms vampire/Builtin WL Z	ok	
+th.comb3	src/uop/index_simplify.c:655	proved	findproof/Axioms findproof/Builtin vampire/Axioms vampire/Builtin WL Z	ub-int32	C th.comb3.g2 {"x" -> -165191050, "y" -> 14}
+th.comb3.0	src/uop/index_simplify.c:655	proved	WL Z	ub-int32	C th.comb3.0 {"x" -> -1073741826, "y" -> 4}
+th.comb3.1	src/uop/index_simplify.c:655	proved	findproof/Axioms findproof/Builtin vampire/Axioms vampire/Builtin WL Z	ub-int32	C th.comb3.1.g2 {"x" -> -1073741826, "y" -> 4}
+th.comb3.2	src/uop/index_simplify.c:655	proved	findproof/Axioms findproof/Builtin vampire/Axioms vampire/Builtin WL Z	ub-int32	C th.comb3.2.g2 {"x" -> -1073741826, "y" -> 4}
+th.constend	src/uop/index_simplify.c:690	proved	findproof/Axioms findproof/Builtin vampire/Axioms vampire/Builtin WL Z	ub-int32	C th.constend {"c1" -> 3, "x" -> -2147483648, "y" -> -3}
+th.csubadd	src/uop/index_simplify.c:614	proved	findproof/Axioms findproof/Builtin vampire/Axioms vampire/Builtin WL Z	ok	
+th.csubaddc	src/uop/index_simplify.c:751	proved	findproof/Axioms findproof/Builtin vampire/Axioms vampire/Builtin WL Z	ok	
+th.csubcsub	src/uop/index_simplify.c:747	proved	findproof/Axioms findproof/Builtin vampire/Axioms vampire/Builtin WL Z	ok	
+th.deepdiv.frac	src/uop/index_simplify.c:838	instances	3 grid instances proved	ok	
+th.deepdiv.mul	src/uop/index_simplify.c:835	instances	3 grid instances proved	ok	
+th.deepmod.frac	src/uop/index_simplify.c:1052	instances	3 grid instances proved	ok	
+th.deepmod.mul	src/uop/index_simplify.c:1047	instances	3 grid instances proved	ok	
+th.div1	src/uop/index_simplify.c:806	proved	findproof/Axioms vampire/Axioms vampire/Builtin WL Z	ok	
+th.divaddiv	src/uop/index_simplify.c:938	instances	3 grid instances proved	ok	
+th.divdiv	src/uop/index_simplify.c:910	instances	3 grid instances proved	ok	
+th.divself	src/uop/index_simplify.c:808	proved	findproof/Axioms vampire/Axioms vampire/Builtin	ok	
+th.fold.add	src/uop/index_simplify.c:559	proved	WL Z	ok	
+th.fold.and	src/uop/index_simplify.c:573	proved	WL Bits		
+th.fold.div	src/uop/index_simplify.c:568	instances	3 grid instances proved	ok	
+th.fold.lt	src/uop/index_simplify.c:572	proved	WL Z	ok	
+th.fold.mod	src/uop/index_simplify.c:571	instances	3 grid instances proved	ok	
+th.fold.mul	src/uop/index_simplify.c:565	proved	WL Z	ok	
+th.fold.or	src/uop/index_simplify.c:574	proved	WL Bits		
+th.fold.shl	src/uop/index_simplify.c:582	proved	WL Bits		
+th.fold.shr	src/uop/index_simplify.c:579	proved	WL Bits		
+th.fold.sub	src/uop/index_simplify.c:562	proved	WL Z	ok	
+th.fold.xor	src/uop/index_simplify.c:575	proved	WL Bits		
+th.gtbounds.0	src/uop/index_simplify.c:1166	proved	findproof/Axioms findproof/Builtin vampire/Axioms vampire/Builtin WL Z	ok	
+th.gtbounds.1	src/uop/index_simplify.c:1165	proved	findproof/Axioms findproof/Builtin vampire/Axioms vampire/Builtin WL Z	ok	
+th.ltaddc	src/uop/index_simplify.c:1180	proved	findproof/Axioms findproof/Builtin vampire/Axioms vampire/Builtin WL Z	ok	
+th.ltbounds.0	src/uop/index_simplify.c:1159	proved	findproof/Axioms findproof/Builtin vampire/Axioms vampire/Builtin WL Z	ok	
+th.ltbounds.1	src/uop/index_simplify.c:1158	proved	findproof/Axioms findproof/Builtin vampire/Axioms vampire/Builtin WL Z	ok	
+th.ltdiv.m1	src/uop/index_simplify.c:1215	proved	findproof/Axioms vampire/Axioms vampire/Builtin	ok	
+th.ltdiv.neg	src/uop/index_simplify.c:1215	proved	findproof/Axioms vampire/Builtin	ok	
+th.ltdiv.pos	src/uop/index_simplify.c:1212	proved	findproof/Axioms vampire/Axioms	ok	
+th.ltfold	src/uop/index_simplify.c:1261	proved	findproof/Axioms findproof/Builtin vampire/Axioms vampire/Builtin	ok	
+th.ltmul.neg	src/uop/index_simplify.c:1200	proved	findproof/Axioms findproof/Builtin	ok	
+th.ltmul.pos	src/uop/index_simplify.c:1200	proved	findproof/Axioms findproof/Builtin	ok	
+th.ltself	src/uop/index_simplify.c:1142	proved	findproof/Axioms findproof/Builtin vampire/Axioms vampire/Builtin WL Z	ok	
+th.ltsubc	src/uop/index_simplify.c:1188	proved	findproof/Axioms findproof/Builtin vampire/Axioms vampire/Builtin WL Z	ok	
+th.mod1	src/uop/index_simplify.c:1012	proved	findproof/Axioms findproof/Builtin vampire/Axioms vampire/Builtin WL Z	ok	
+th.moddiv	src/uop/index_simplify.c:952	instances	3 grid instances proved	ok	
+th.modmod	src/uop/index_simplify.c:1137	instances	3 grid instances proved	ok	
+th.modself	src/uop/index_simplify.c:1015	proved	findproof/Axioms vampire/Axioms vampire/Builtin	ok	
+th.mul0	src/uop/index_simplify.c:757	proved	findproof/Axioms findproof/Builtin vampire/Axioms vampire/Builtin WL Z	ok	
+th.mul0.l	src/uop/index_simplify.c:756	proved	WL Z	ok	
+th.mul1	src/uop/index_simplify.c:759	proved	findproof/Axioms findproof/Builtin vampire/Axioms vampire/Builtin WL Z	ok	
+th.mul1.l	src/uop/index_simplify.c:758	proved	WL Z	ok	
+th.mulcc	src/uop/index_simplify.c:790	proved	findproof/Axioms findproof/Builtin vampire/Axioms vampire/Builtin WL Z	ok	
+th.mulcdiv	src/uop/index_simplify.c:848	instances	3 grid instances proved	ok	
+th.mulconstend	src/uop/index_simplify.c:800	proved	findproof/Axioms findproof/Builtin vampire/Axioms vampire/Builtin WL Z	ub-int32	C th.mulconstend {"c1" -> 0, "x" -> 2, "y" -> -1090524410}
+th.negneglt	src/uop/index_simplify.c:1224	proved	findproof/Axioms findproof/Builtin vampire/Axioms vampire/Builtin WL Z	ok	
+th.nonneg.add	src/uop/index_simplify.c:60	proved	findproof/Axioms findproof/Builtin vampire/Axioms vampire/Builtin		
+th.nonneg.div	src/uop/index_simplify.c:68	proved	findproof/Axioms vampire/Axioms vampire/Builtin		
+th.or0	src/uop/index_simplify.c:1285	proved	WL Bits		
+th.or0.l	src/uop/index_simplify.c:1284	proved	WL Bits		
+th.or1	src/uop/index_simplify.c:1287	proved	WL Bits		
+th.or1.l	src/uop/index_simplify.c:1286	proved	WL Bits		
+th.orcc	src/uop/index_simplify.c:1294	proved	WL Bits		
+th.orself	src/uop/index_simplify.c:1288	proved	WL Bits		
+th.rangelt	src/uop/index_simplify.c:1146	proved	findproof/Axioms findproof/Builtin vampire/Axioms vampire/Builtin WL Z	ok	
+th.rangelt0	src/uop/index_simplify.c:1151	proved	findproof/Axioms findproof/Builtin vampire/Axioms vampire/Builtin WL Z	ok	
+th.rangemod	src/uop/index_simplify.c:1019	proved	findproof/Axioms vampire/Axioms vampire/Builtin	ok	
+th.recomb1	src/uop/index_simplify.c:500	proved	findproof/Axioms findproof/Builtin vampire/Axioms	ok	
+th.recomb2	src/uop/index_simplify.c:500	instances	3 grid instances proved	ok	
+th.recomb3	src/uop/index_simplify.c:515	instances	3 grid instances proved	ok	
+th.residue	src/uop/index_simplify.c:1095	instances	3 grid instances proved	ok	
+th.rmnested	src/uop/index_simplify.c:1126	instances	3 grid instances proved	ok	
+th.splitconst	src/uop/index_simplify.c:972	proved	findproof/Axioms	ok	
+th.sub0	src/uop/index_simplify.c:713	proved	findproof/Axioms findproof/Builtin vampire/Axioms vampire/Builtin WL Z	ok	
+th.subcadd	src/uop/index_simplify.c:610	proved	findproof/Axioms findproof/Builtin vampire/Axioms vampire/Builtin WL Z	ok	
+th.subcsub	src/uop/index_simplify.c:734	proved	findproof/Axioms findproof/Builtin vampire/Axioms vampire/Builtin WL Z	ok	
+th.subself	src/uop/index_simplify.c:714	proved	findproof/Axioms findproof/Builtin vampire/Axioms vampire/Builtin WL Z	ok	
+th.whereand	src/uop/index_simplify.c:1534	proved	WL Bits		
+th.wherec.f	src/uop/index_simplify.c:1517	proved	WL Z	ok	
+th.wherec.t	src/uop/index_simplify.c:1517	proved	WL Z	ok	
+th.whereor	src/uop/index_simplify.c:1543	proved	WL Bits		
+th.wheresame	src/uop/index_simplify.c:1519	proved	findproof/Axioms findproof/Builtin vampire/Axioms vampire/Builtin WL Z	ok	
+th.xor0	src/uop/index_simplify.c:1300	proved	WL Bits		
+th.xor0.l	src/uop/index_simplify.c:1299	proved	WL Bits		
+th.xorself	src/uop/index_simplify.c:1302	proved	WL Bits		
+th.xorxy.1	src/uop/index_simplify.c:1307	proved	WL Bits		
+th.xorxy.2	src/uop/index_simplify.c:1308	proved	WL Bits		
+th.xorxy.3	src/uop/index_simplify.c:1313	proved	WL Bits		
+th.xorxy.4	src/uop/index_simplify.c:1314	proved	WL Bits		
+th.xx	src/uop/index_simplify.c:647	proved	findproof/Axioms findproof/Builtin vampire/Axioms vampire/Builtin WL Z	ok	
+th.zerodiv	src/uop/index_simplify.c:807	proved	findproof/Axioms findproof/Builtin vampire/Axioms vampire/Builtin	ok	
+th.zeromod	src/uop/index_simplify.c:1013	proved	findproof/Axioms findproof/Builtin vampire/Axioms vampire/Builtin	ok	
+th.comb3.l	src/uop/index_simplify.c:656	proved	WL Z	ub-int32	C th.comb3.l.g2 {"x" -> -165191050, "y" -> 14}
+th.comb3.l.0	src/uop/index_simplify.c:656	proved	WL Z	ub-int32	C th.comb3.l.0 {"x" -> -1073741826, "y" -> 4}
+th.comb3.l.1	src/uop/index_simplify.c:656	proved	WL Z	ub-int32	C th.comb3.l.1.g2 {"x" -> -1073741826, "y" -> 4}
+th.comb3.l.2	src/uop/index_simplify.c:656	proved	WL Z	ub-int32	C th.comb3.l.2.g2 {"x" -> -1073741826, "y" -> 4}
+th.comb3.r	src/uop/index_simplify.c:657	proved	WL Z	ub-int32	C th.comb3.r.g2 {"x" -> -165191050, "y" -> 14}
+th.comb3.r.0	src/uop/index_simplify.c:657	proved	WL Z	ub-int32	C th.comb3.r.0 {"x" -> -1073741826, "y" -> 4}
+th.comb3.r.1	src/uop/index_simplify.c:657	proved	WL Z	ub-int32	C th.comb3.r.1.g2 {"x" -> -1073741826, "y" -> 4}
+th.comb3.r.2	src/uop/index_simplify.c:657	proved	WL Z	ub-int32	C th.comb3.r.2.g2 {"x" -> -1073741826, "y" -> 4}
+th.comb3.rl	src/uop/index_simplify.c:658	proved	WL Z	ub-int32	C th.comb3.rl.g2 {"x" -> -165191050, "y" -> 14}
+th.comb3.rl.0	src/uop/index_simplify.c:658	proved	WL Z	ub-int32	C th.comb3.rl.0 {"x" -> -1073741826, "y" -> 4}
+th.comb3.rl.1	src/uop/index_simplify.c:658	proved	WL Z	ub-int32	C th.comb3.rl.1.g2 {"x" -> -1073741826, "y" -> 4}
+th.comb3.rl.2	src/uop/index_simplify.c:658	proved	WL Z	ub-int32	C th.comb3.rl.2.g2 {"x" -> -1073741826, "y" -> 4}
+th.constend.l	src/uop/index_simplify.c:690	proved	WL Z	ub-int32	C th.constend.l {"c1" -> 3, "x" -> -2147483648, "y" -> -3}
+th.constend.r	src/uop/index_simplify.c:690	proved	WL Z	ub-int32	C th.constend.r {"c1" -> 3, "x" -> -2147483648, "y" -> -3}
+th.constend.rl	src/uop/index_simplify.c:690	proved	WL Z	ub-int32	C th.constend.rl {"c1" -> 3, "x" -> -2147483648, "y" -> -3}
+th.distribute	src/uop/index_simplify.c:769	instances	3 grid instances proved	ok	
+th.distribute.l	src/uop/index_simplify.c:769	instances	3 grid instances proved	ok	
+th.distribute.r	src/uop/index_simplify.c:769	instances	3 grid instances proved	ok	
+th.distribute.rl	src/uop/index_simplify.c:769	instances	3 grid instances proved	ok	
+th.gcddiv	src/uop/index_simplify.c:892	instances	3 grid instances proved	ok	
+th.gcddiv.rem	src/uop/index_simplify.c:896	instances	3 grid instances proved	ok	
+th.splitconst.mod	src/uop/index_simplify.c:1070	instances	3 grid instances proved	ok	
+th.addcc.r	src/uop/index_simplify.c:624	proved	WL Z	ok	
+th.addcc.rl	src/uop/index_simplify.c:627	proved	WL Z	ok	
+th.factorrem	src/uop/index_simplify.c:1004	instances	3 grid instances proved	ok	

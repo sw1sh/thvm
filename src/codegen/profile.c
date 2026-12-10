@@ -517,11 +517,11 @@ static int cg_est_affine(CgEst *e, CgEstAccess *a, Term t, i64 k, u32 depth) {
       for (u32 i = 0; i < 2; i++) {
         Term c = heap_read(loc + i);
         if (term_tag(c) == TAG_UOP && term_ext(c) == UOP_CONST) {
-          Term num = heap_read(term_val(c));
-          if (term_tag(num) != TAG_NUM || dtype_is_float(term_ext(num)) || dtype_itemsize(term_ext(num)) > 4) {
+          i64 v;
+          if (!uop_const_int(c, &v)) {
             return 0;
           }
-          return cg_est_affine(e, a, heap_read(loc + 1 - i), k * (i64)(i32)term_val(num), depth + 1);
+          return cg_est_affine(e, a, heap_read(loc + 1 - i), k * v, depth + 1);
         }
       }
       return 0;

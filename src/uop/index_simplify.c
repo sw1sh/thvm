@@ -6,13 +6,7 @@
 
 // 1 with *out set when `t` is an integer CONST.
 static int uop_iconst_value(Term t, i64 *out) {
-  if (term_tag(t) != TAG_UOP || term_ext(t) != UOP_CONST) return 0;
-  Term num = heap_read(term_val(t));
-  if (term_tag(num) != TAG_NUM) return 0;
-  u32 dtype = term_ext(num);
-  if (!dtype_is_int(dtype)) return 0;
-  *out = (i64)(i32)term_val(num);  // DT_INT32 sign-extension
-  return 1;
+  return uop_const_int(t, out);
 }
 
 // 1 with *out = the extent (kvar-packed when symbolic) when `t` is a RANGE.
@@ -24,14 +18,14 @@ static int uop_range_extent_into(Term t, u32 *out) {
   return 1;
 }
 
-// A DT_INT32 CONST of `v`, truncated: index values stay within int32.
+// The index constant `v` (uop_index_const: int64 past int32).
 static Term uop_iconst(i64 v) {
-  return uop_const(DT_INT32, (u32)(i32)v);
+  return uop_index_const(v);
 }
 
 // 1 iff `v` is an int32.  A rule folds a constant on the host only if it is:
-// uop_iconst would wrap a larger one, and the rewritten C `int` would then
-// compute something else, or overflow where the original did not.
+// the rules are verified for int32 constants (tests/atp/uop_rules), and a fold
+// past int32 could overflow in C `int` where the original did not.
 static int uop_fits_i32(i64 v) {
   return v >= INT32_MIN && v <= INT32_MAX;
 }
@@ -527,6 +521,26 @@ static Term uop_fold_add_divmod_recombine(Term a, Term b) {
   return 0;
 }
 
+// The fold to `r` of an ALU over the CONSTs `a` and `b`.  tinygrad keeps the
+// ALU's dtype (uop/symbolic.py:30-32); a narrow int CONST here holds only its
+// width, so r wraps to it.  An int32 or int64 index stays exact (uop_iconst).
+static Term uop_fold_iconst(Term a, Term b, i64 r) {
+  u32 dt = term_ext(heap_read(term_val(a)));
+  if (dt != term_ext(heap_read(term_val(b))) || dt == DT_INT32 || dt == DT_INT64) {
+    return uop_iconst(r);
+  }
+  u32 width = dtype_info(dt)->bits;
+  u64 v     = (u64)r;
+  if (width < 64) {
+    u64 mask = (1ULL << width) - 1;
+    v &= mask;
+    if (dtype_kind(dt) == DK_SINT && ((v >> (width - 1)) & 1)) {
+      v |= ~mask;
+    }
+  }
+  return uop_const64(dt, v);
+}
+
 // 1 iff `t` is the INVALID sentinel.
 static int uop_is_invalid(Term t) {
   return term_tag(t) == TAG_UOP && term_ext(t) == UOP_INVALID;
@@ -538,25 +552,33 @@ fn Term uop_simplify_int_binary(u32 opcode, Term a, Term b) {
   int b_const = uop_iconst_value(b, &bv);
 
   if (a_const && b_const) {
+    i64 r;
     switch (opcode) {
-      case UOP_IADD: return uop_rule("th.fold.add", uop_iconst(av + bv));
-      case UOP_ISUB: return uop_rule("th.fold.sub", uop_iconst(av - bv));
-      case UOP_IMUL: return uop_rule("th.fold.mul", uop_iconst(av * bv));
+      case UOP_IADD:
+        if (__builtin_add_overflow(av, bv, &r)) return 0;
+        return uop_rule("th.fold.add", uop_fold_iconst(a, b, r));
+      case UOP_ISUB:
+        if (__builtin_sub_overflow(av, bv, &r)) return 0;
+        return uop_rule("th.fold.sub", uop_fold_iconst(a, b, r));
+      case UOP_IMUL:
+        if (__builtin_mul_overflow(av, bv, &r)) return 0;
+        return uop_rule("th.fold.mul", uop_fold_iconst(a, b, r));
       case UOP_IDIV:
-        if (bv == 0) return 0;
-        return uop_rule("th.fold.div", uop_iconst(av / bv));
+        if (bv == 0 || (av == INT64_MIN && bv == -1)) return 0;
+        return uop_rule("th.fold.div", uop_fold_iconst(a, b, av / bv));
       case UOP_IMOD:
-        if (bv == 0) return 0;
-        return uop_rule("th.fold.mod", uop_iconst(av % bv));
+        if (bv == 0 || (av == INT64_MIN && bv == -1)) return 0;
+        return uop_rule("th.fold.mod", uop_fold_iconst(a, b, av % bv));
       case UOP_ILT:  return uop_rule("th.fold.lt", uop_iconst(av < bv ? 1 : 0));
-      case UOP_IAND: return uop_rule("th.fold.and", uop_iconst(av & bv));
-      case UOP_IOR:  return uop_rule("th.fold.or", uop_iconst(av | bv));
-      case UOP_IXOR: return uop_rule("th.fold.xor", uop_iconst(av ^ bv));
+      case UOP_IAND: return uop_rule("th.fold.and", uop_fold_iconst(a, b, av & bv));
+      case UOP_IOR:  return uop_rule("th.fold.or", uop_fold_iconst(a, b, av | bv));
+      case UOP_IXOR: return uop_rule("th.fold.xor", uop_fold_iconst(a, b, av ^ bv));
+      // A shift folds an int32 value only, in int32 as the rendered C `int`.
       case UOP_ISHR:
-        if (bv < 0 || bv > 31) return 0;
+        if (bv < 0 || bv > 31 || !uop_fits_i32(av)) return 0;
         return uop_rule("th.fold.shr", uop_iconst((i64)((i32)av >> (i32)bv)));
       case UOP_ISHL:
-        if (bv < 0 || bv > 31) return 0;
+        if (bv < 0 || bv > 31 || !uop_fits_i32(av)) return 0;
         return uop_rule("th.fold.shl", uop_iconst((i64)(i32)((u32)(i32)av << (i32)bv)));
       default: break;
     }
