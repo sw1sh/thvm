@@ -374,7 +374,9 @@ static void test_sine_text_no_seed(void) {
 
 // Vampire's unused predicate definition removal (fof_drop_unused_defs_ueq):
 // leq's definition goes when nothing else uses leq and the rest is unit
-// equations, so no proof cites it; with leq in the goal it stays.
+// equations, so no proof cites it; with leq in the goal it stays.  The
+// polarity pass (fof_pd_records) reads the same definition first, and the
+// head-argument stamps it leaves must not hide the definition here.
 static void test_unused_definition(void) {
   static const char *const goals[2] = {"![X]: addition(zero,X) = X", "![X]: leq(zero,X)"};
   for (int k = 0; k < 2; k++) {
@@ -390,14 +392,21 @@ static void test_unused_definition(void) {
                "fof(order, axiom, ![X,Y]: (leq(X,Y) <=> addition(X,Y) = Y)).\n"
                "fof(goal, conjecture, %s).\n", goals[k]);
     fclose(f);
+    setenv("THVM_TPTP_TRACE", "1", 1);
+    g_run_stderr = 1;
     run_proof(tmp, 10, NULL, 0, NULL);
+    g_run_stderr = 0;
+    unsetenv("THVM_TPTP_TRACE");
     unlink(tmp);
     char what[66000];
     snprintf(what, sizeof what, "want a Theorem with a proof%s:\n%s",
-             k == 0 ? " that does not cite order" : " that cites order", g_out);
+             k == 0 ? " that does not cite order, the rest unit equations"
+                    : " that cites order", g_out);
     int cites = strstr(g_out, ", order)") != NULL;
+    int ueq = strstr(g_out, "unused predicate definition(s) removed: unit equalities left") != NULL;
     check(strstr(g_out, "SZS status Theorem") != NULL &&
-              strstr(g_out, "SZS output end Proof") != NULL && cites == (k == 1),
+              strstr(g_out, "SZS output end Proof") != NULL && cites == (k == 1) &&
+              ueq == (k == 0),
           k == 0 ? "unused definition removed" : "used definition kept", what);
   }
 }
@@ -629,6 +638,168 @@ static void test_iff_naming(void) {
   unlink(tmp);
 }
 
+// Predicate definitions by polarity (fof_pd_records, Vampire's updr on
+// the formulas): p occurs only negatively, so its definition keeps
+// (q(X) | t(X)) => p(X); then q does, so the definition with the negative
+// head ~q(X) on the right keeps the half without the existential, and no
+// Skolem function is made.  The proof prints both halves as
+// unused_predicate_definition_removal steps, which CheckProof confirms.
+static void test_definition_halves(void) {
+  const char *name = "predicate definitions by polarity";
+  char tmp[] = "/tmp/test_atp_pd_XXXXXX";
+  if (!write_problem(tmp, "fof(d1, axiom, ![X]: (~(?[Y]: (r(X,Y) & s(Y))) <=> ~q(X))).\n"
+                          "fof(d2, axiom, ![X]: (p(X) <=> (q(X) | t(X)))).\n"
+                          "fof(a1, axiom, r(a,b)).\n"
+                          "fof(a2, axiom, s(b)).\n"
+                          "fof(goal, conjecture, p(a)).\n")) {
+    check(0, name, "mkstemp failed");
+    return;
+  }
+  static const char *const flags[] = {"--fof-sup=1", "--fof-sup-only=env", "--fol-sup=1",
+                                      "--fmb=0"};
+  run_proof(tmp, 10, flags, 4, NULL);
+  char what[66000];
+  snprintf(what, sizeof what, "want a Theorem through both definitions' halves:\n%s", g_out);
+  const char *first = strstr(g_out, "inference(unused_predicate_definition_removal");
+  check(strstr(g_out, "SZS status Theorem") != NULL && first != NULL &&
+            strstr(first + 1, "inference(unused_predicate_definition_removal") != NULL &&
+            strstr(g_out, "new_symbols(skolem") == NULL,
+        name, what);
+  check_proof_verified(name);
+  unlink(tmp);
+
+  // The lane leaves out q(X) => ?[Y]: r(X,Y), and its saturation of the
+  // rest still answers: q(a) does not follow.
+  const char *sat = "predicate definition half saturation";
+  char tmp2[] = "/tmp/test_atp_pd_XXXXXX";
+  if (!write_problem(tmp2, "fof(d1, axiom, ![X]: (q(X) <=> ?[Y]: r(X,Y))).\n"
+                           "fof(goal, conjecture, q(a)).\n")) {
+    check(0, sat, "mkstemp failed");
+    return;
+  }
+  run_proof(tmp2, 10, flags, 4, NULL);
+  snprintf(what, sizeof what, "want CounterSatisfiable from the saturation:\n%s", g_out);
+  check(strstr(g_out, "SZS status CounterSatisfiable") != NULL, sat, what);
+  unlink(tmp2);
+}
+
+// The Twee goal transformation (THVM_FOL_TGT=1, Vampire's tgt=ground and
+// its sF symbols): the goal's subterms f(a), f(f(a)), g(f(f(a))) and
+// g(a) get constants, the second defined over the first.  CheckProof
+// confirms each definition; before, the use of sk0 in f(sk0) = sk1 read
+// as a second introduction of sk0.
+static void test_tgt_nested_definitions(void) {
+  const char *name = "goal transformation definitions";
+  char tmp[] = "/tmp/test_atp_tgt_XXXXXX";
+  if (!write_problem(tmp, "fof(a1, axiom, ![X]: (p(X) => f(f(X)) = X)).\n"
+                          "fof(a2, axiom, p(a)).\n"
+                          "fof(goal, conjecture, g(f(f(a))) = g(a)).\n")) {
+    check(0, name, "mkstemp failed");
+    return;
+  }
+  static const char *const flags[] = {"--fof-sup=1", "--fof-sup-only=env", "--fol-sup=1",
+                                      "--fmb=0"};
+  setenv("THVM_FOL_TGT", "1", 1);
+  run_proof(tmp, 10, flags, 4, NULL);
+  unsetenv("THVM_FOL_TGT");
+  char what[66000];
+  snprintf(what, sizeof what, "want a Theorem through nested goal definitions:\n%s", g_out);
+  const char *first = strstr(g_out, "introduced(definition");
+  check(strstr(g_out, "SZS status Theorem") != NULL && first != NULL &&
+            strstr(first + 1, "introduced(definition") != NULL,
+        name, what);
+  check_proof_verified(name);
+  unlink(tmp);
+}
+
+// The witness for Y depends on A and X but not on E: its Skolem function
+// takes two arguments, and CheckProof replays that Skolemization.
+static void test_tight_skolem_proof(void) {
+  const char *name = "Skolem function over the scope's variables";
+  char tmp[] = "/tmp/test_atp_tsk_XXXXXX";
+  if (!write_problem(tmp, "fof(a, axiom, ![A,E]: (p(A,E) => ![X]: (m(X,E) => "
+                          "?[Y]: (m(Y,A) & m(X,Y))))).\n"
+                          "fof(b, axiom, p(a,e)).\n"
+                          "fof(c, axiom, m(x,e)).\n"
+                          "fof(goal, conjecture, ?[Y]: (m(Y,a) & m(x,Y))).\n")) {
+    check(0, name, "mkstemp failed");
+    return;
+  }
+  static const char *const flags[] = {"--fof-sup=1", "--fof-sup-only=env", "--fol-sup=1",
+                                      "--fmb=0"};
+  run_proof(tmp, 10, flags, 4, NULL);
+  char what[66000];
+  snprintf(what, sizeof what, "want a Theorem through a two-argument Skolem function:\n%s",
+           g_out);
+  check(strstr(g_out, "SZS status Theorem") != NULL &&
+            strstr(g_out, "new_symbols(skolem, [sk") != NULL,
+        name, what);
+  check_proof_verified(name);
+  unlink(tmp);
+}
+
+// a1's disjunction of three conjunctions would distribute to 27 clauses,
+// past the naming threshold 8: the clausifier names two of them
+// (fol_pg_extract_clauses), and CheckProof replays that CNF.
+static void test_definitional_cnf_proof(void) {
+  const char *name = "definitional CNF";
+  char tmp[] = "/tmp/test_atp_dcnf_XXXXXX";
+  if (!write_problem(tmp, "fof(a1, axiom, ![X]: ((p1(X) & p2(X) & p3(X)) | "
+                          "(q1(X) & q2(X) & q3(X)) | (r1(X) & r2(X) & r3(X)))).\n"
+                          "fof(a2, axiom, ~p1(a)).\n"
+                          "fof(a3, axiom, ~q2(a)).\n"
+                          "fof(goal, conjecture, r3(a)).\n")) {
+    check(0, name, "mkstemp failed");
+    return;
+  }
+  static const char *const flags[] = {"--fof-sup=1", "--fof-sup-only=env", "--fol-sup=1",
+                                      "--fmb=0"};
+  run_proof(tmp, 10, flags, 4, NULL);
+  char what[66000];
+  snprintf(what, sizeof what, "want a Theorem through named subformulas:\n%s", g_out);
+  check(strstr(g_out, "SZS status Theorem") != NULL &&
+            strstr(g_out, "new_symbols(definition, [def") != NULL,
+        name, what);
+  check_proof_verified(name);
+  unlink(tmp);
+}
+
+// Vampire's naming (fol_name_vampire, THVM_ATP_FOF_VNM=1) at threshold 2:
+// a1's disjunction names both conjunctions (one-way definitions), a2's
+// equivalence both of its sides (equivalences).  The proof folds the
+// record's ENNF into the names, keeps the needed half of each one-way
+// definition, and CheckProof confirms every step.
+static void test_vampire_naming(void) {
+  const char *name = "Vampire naming";
+  char tmp[] = "/tmp/test_atp_vnm_XXXXXX";
+  if (!write_problem(tmp, "fof(a1, axiom, ![X]: (p(X) | (q1(X) & q2(X) & q3(X)) | "
+                          "(r1(X) & r2(X) & r3(X)))).\n"
+                          "fof(a2, axiom, ![X]: ((a(X) | b(X)) <=> (c(X) & (d(X) | e(X))))).\n"
+                          "fof(a3, axiom, ~p(k)).\n"
+                          "fof(a4, axiom, ~r2(k)).\n"
+                          "fof(a5, axiom, a(k)).\n"
+                          "fof(goal, conjecture, q3(k) & c(k)).\n")) {
+    check(0, name, "mkstemp failed");
+    return;
+  }
+  static const char *const flags[] = {"--fof-sup=1", "--fof-sup-only=env", "--fol-sup=1",
+                                      "--fmb=0"};
+  setenv("THVM_ATP_FOF_VNM", "1", 1);
+  setenv("THVM_ATP_FOF_NM", "2", 1);
+  run_proof(tmp, 10, flags, 4, NULL);
+  unsetenv("THVM_ATP_FOF_VNM");
+  unsetenv("THVM_ATP_FOF_NM");
+  char what[66000];
+  snprintf(what, sizeof what, "want a Theorem through named subformulas:\n%s", g_out);
+  check(strstr(g_out, "SZS status Theorem") != NULL &&
+            strstr(g_out, "inference(ennf_transformation") != NULL &&
+            strstr(g_out, "inference(definition_folding") != NULL &&
+            strstr(g_out, "inference(definition_half") != NULL,
+        name, what);
+  check_proof_verified(name);
+  unlink(tmp);
+}
+
 // Pure predicates (fof_updr, Vampire's updr at the clause level): s is
 // pure, then p, then r, so only a != b is left, and the lane's saturation
 // of it claims CounterSatisfiable.  Without the cascade the clause
@@ -717,6 +888,27 @@ static void test_structural_skolemization(void) {
   Term existing = pc_parse_read("p(w) & (?[Y]:r(Y))", &scope);
   check(!pc_skolem_step_matches(existing, joined, names, 1u), "Skolemization",
         "a witness cannot reuse a symbol in its parent");
+
+  // FindProof's clausifier (fol_skolemize_min) passes a witness only the
+  // universals its scope uses: g(A,X) and not g(A,E,X).
+  Term scoped = pc_parse_read("![A,E,X]:(~p(A,E) | (~m(X,E) | ?[Y]:(m(Y,A) & m(X,Y))))", &scope);
+  Term tight = pc_parse_read("![A,E,X]:(~p(A,E) | (~m(X,E) | (m(g(A,X),A) & m(X,g(A,X)))))",
+                             &scope);
+  Term loose = pc_parse_read(
+      "![A,E,X]:(~p(A,E) | (~m(X,E) | (m(g(A,E,X),A) & m(X,g(A,E,X)))))", &scope);
+  Term short_by_one = pc_parse_read("![A,E,X]:(~p(A,E) | (~m(X,E) | (m(g(X),A) & m(X,g(X)))))",
+                                    &scope);
+  u32 g_name[] = {pc_lookup("g")};
+  check(pc_skolem_step_matches(scoped, tight, g_name, 1u), "Skolemization",
+        "a witness over the universals its scope uses");
+  check(pc_skolem_step_matches(scoped, loose, g_name, 1u), "Skolemization",
+        "a witness over every enclosing universal");
+  check(!pc_skolem_step_matches(scoped, short_by_one, g_name, 1u), "Skolemization",
+        "a witness cannot drop a universal its scope uses");
+  Term reordered = pc_parse_read(
+      "![X,A,E]:(~p(A,E) | (~m(X,E) | (m(g(A,X),A) & m(X,g(A,X)))))", &scope);
+  check(pc_skolem_step_matches(scoped, reordered, g_name, 1u), "Skolemization",
+        "the conclusion's universal prefix may come in any order");
 }
 
 static void test_structural_cnf(void) {
@@ -735,6 +927,19 @@ static void test_structural_cnf(void) {
         "all literals must use the same variable renaming");
   check(!pc_cnf_step_matches(quantified, invented), "CNF distribution",
         "an existential under a connective cannot be distributed as a universal");
+
+  // One implication into 200 conjuncts (BIO004+1's records): 200 clauses.
+  static char wide[8192];
+  size_t o = (size_t)snprintf(wide, sizeof wide, "![X]:(~a(X) | (c0(X)");
+  for (int i = 1; i < 200; i++) {
+    o += (size_t)snprintf(wide + o, sizeof wide - o, " & c%d(X)", i);
+  }
+  snprintf(wide + o, sizeof wide - o, "))");
+  Term wide_parent = pc_parse_read(wide, &scope);
+  check(pc_cnf_step_matches(wide_parent, pc_parse_read("~a(U) | c157(U)", &scope)),
+        "CNF distribution", "a record of 200 clauses supplies each of them");
+  check(!pc_cnf_step_matches(wide_parent, pc_parse_read("~a(U) | c200(U)", &scope)),
+        "CNF distribution", "a clause outside the record's 200 is not one of them");
 }
 
 static int proof_abort(void) {
@@ -892,6 +1097,11 @@ int main(void) {
   test_sine_goal_guessing();
   test_equality_proxy();
   test_updr_saturation();
+  test_definition_halves();
+  test_vampire_naming();
+  test_tgt_nested_definitions();
+  test_tight_skolem_proof();
+  test_definitional_cnf_proof();
   test_iff_naming();
   test_quantified_nnf();
   test_structural_skolemization();

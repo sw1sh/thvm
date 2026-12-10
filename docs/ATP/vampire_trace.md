@@ -81,7 +81,7 @@ file named below and has the knob of the strategy option it mirrors;
 | Step | Vampire option | Knob | Vampire source |
 | --- | --- | --- | --- |
 | SInE selection | `ss`, `sd`, `st`, `sgt` | `--fol-ss`, `--fol-sd`, `--fol-st`, `--fol-sgt` | `Shell/SineUtils.cpp` |
-| unused predicate definition removal (pure predicates) | `updr` | `--fol-updr` | `Shell/PredicateDefinition.cpp` |
+| unused predicate definition removal (definition halves on the formulas, `fof_pd_records`; pure predicates on the clauses) | `updr` | `--fol-updr` | `Shell/PredicateDefinition.cpp` |
 | function definition elimination | `fde=all`, `fde=unused` | `--fol-fde=1`, `--fol-fde=2` | `Shell/FunctionDefinition.cpp` |
 | inequality splitting | `ins=N` | `--fol-ins=N` | `Shell/InequalitySplitting.cpp` |
 | equality resolution with deletion | `erd` | `--fol-erd` | `Shell/EqResWithDeletion.cpp` |

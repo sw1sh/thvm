@@ -145,6 +145,7 @@ static void tptp_reset(void) {
   g_oe_form = NULL;
   g_oe_nform = g_oe_cap = 0;
   g_fof_updr = (FofUpdr){0};
+  g_fof_pd = (FofPd){0};
   g_oe_key = NULL;
   g_oe_val = NULL;
   g_oe_nvar = 0;

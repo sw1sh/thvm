@@ -164,11 +164,15 @@ fn u32 fol_depth(Term t, u32 cap) {
 // `negate` selects positive (0) or negated (1) descent.  Atoms get
 // wrapped in `¬` only when `negate == 1`.
 //
+// The extended NNF (ENNF, Vampire's Shell/NNF.cpp ennf) keeps the
+// equivalences: p <-> q -> ennf(p) <-> ennf(q), and ¬(p <-> q) -> the
+// exclusive or of ennf(p) and ennf(q), written ¬(ennf(p) <-> ennf(q)).
+//
 // Post-order over an explicit stack: an EVAL task rewrites one node
 // under its polarity, pushing the constructor task that joins its
 // children's results; the results wait on a value stack.
 
-enum { FOL_NNF_EVAL, FOL_NNF_AND, FOL_NNF_OR, FOL_NNF_ALL, FOL_NNF_EX };
+enum { FOL_NNF_EVAL, FOL_NNF_AND, FOL_NNF_OR, FOL_NNF_ALL, FOL_NNF_EX, FOL_NNF_IFF, FOL_NNF_XOR };
 
 typedef struct { Term t; u8 op; u8 neg; } FolNnfTask;
 static FolNnfTask *g_nnf_task = NULL;
@@ -187,7 +191,7 @@ static void fol_nnf_val(u32 *nv, Term t) {
   g_nnf_val[(*nv)++] = t;
 }
 
-fn Term fol_nnf_bounded(Term f, u64 visits) {
+static Term fol_nnf_walk(Term f, u64 visits, u8 keep_iff) {
   u32 nt = 0u, nv = 0u;
   fol_nnf_push(&nt, f, FOL_NNF_EVAL, 0u);
   while (nt > 0u && visits > 0u) {
@@ -229,6 +233,12 @@ fn Term fol_nnf_bounded(Term f, u64 visits) {
             // ~(p <-> q)  <=>  (p & ~q) | (~p & q)
             Term p = term_ctr_at(g, 0u);
             Term q = term_ctr_at(g, 1u);
+            if (keep_iff) {
+              fol_nnf_push(&nt, 0, neg ? FOL_NNF_XOR : FOL_NNF_IFF, 0u);
+              fol_nnf_push(&nt, q, FOL_NNF_EVAL, 0u);
+              fol_nnf_push(&nt, p, FOL_NNF_EVAL, 0u);
+              break;
+            }
             u8 outer = neg ? FOL_NNF_OR : FOL_NNF_AND;
             u8 inner = neg ? FOL_NNF_AND : FOL_NNF_OR;
             fol_nnf_push(&nt, 0, outer, 0u);
@@ -262,6 +272,14 @@ fn Term fol_nnf_bounded(Term f, u64 visits) {
         fol_nnf_val(&nv, (k.op == FOL_NNF_AND) ? fol_mk_and(p, q) : fol_mk_or(p, q));
         break;
       }
+      case FOL_NNF_IFF:
+      case FOL_NNF_XOR: {
+        Term q = g_nnf_val[--nv];
+        Term p = g_nnf_val[--nv];
+        Term e = fol_mk_iff(p, q);
+        fol_nnf_val(&nv, (k.op == FOL_NNF_XOR) ? fol_mk_not(e) : e);
+        break;
+      }
       default: {
         Term body = g_nnf_val[--nv];
         fol_nnf_val(&nv, (k.op == FOL_NNF_ALL) ? fol_mk_all(k.t, body)
@@ -273,8 +291,16 @@ fn Term fol_nnf_bounded(Term f, u64 visits) {
   return nt == 0u ? g_nnf_val[0] : 0;
 }
 
+fn Term fol_nnf_bounded(Term f, u64 visits) {
+  return fol_nnf_walk(f, visits, 0u);
+}
+
 fn Term fol_nnf(Term f) {
-  return fol_nnf_bounded(f, UINT64_MAX);
+  return fol_nnf_walk(f, UINT64_MAX, 0u);
+}
+
+fn Term fol_ennf(Term f) {
+  return fol_nnf_walk(f, UINT64_MAX, 1u);
 }
 
 // === Skolemization ===================================================
@@ -1609,6 +1635,331 @@ fn Term fol_name_iff(Term f, u32 cap, Term **defs, u32 *ndefs) {
   v = fol_nm_walk(f, 1u, ndefs);
   *defs = g_nm_defs;
   return v.t;
+}
+
+// === Vampire's naming (Shell/Naming.cpp) =============================
+//
+// On the ENNF of f (fol_ennf), every subformula counts the clauses its
+// CNF would have: pos as it stands, and under an equivalence neg as its
+// negation.  A literal counts 1; a conjunction sums its arguments' pos
+// and multiplies their neg, a disjunction the other way round; p <-> q
+// counts negl*posr + negr*posl clauses, and its negation posl*posr +
+// negl*negr.  Counts stop at the threshold T = nm + 1.  Bottom-up over
+// each maximal run of one junction (the n-ary formula Vampire's
+// flattening makes), while the counts reach T the argument with the
+// largest count is replaced by a name (Naming::apply_sub):
+//   - a conjunction that is not on top: when sum >= T and the largest
+//     pos > 1 (under an equivalence also when the product of the neg
+//     reaches T);
+//   - a disjunction: when the product of the pos >= T and the largest pos
+//     > 1 (under an equivalence also when the sum of the neg reaches T);
+//   - an equivalence or exclusive or: one side or both, by the rules of
+//     the IFF case below.
+// A name is a fresh Tseitin atom d(X..) over the subformula's free
+// variables.  Its definition ![X..] : (d(X..) <-> G) comes back in *defs
+// (innermost first), and in *kept what the clause set needs of it: the
+// definition itself under an equivalence, elsewhere the half
+// ![X..] : (d(X..) -> G), since every other ENNF position is positive.
+// When nothing is named f comes back unchanged and *ennf is 0.
+
+enum { FOL_VN_TOP, FOL_VN_OTHER, FOL_VN_IFF };
+enum { FOL_VN_EVAL, FOL_VN_JUNCTION, FOL_VN_EQUIV, FOL_VN_QUANT };
+
+typedef struct { Term t; u32 n; u8 op, where; } FolVnTask;
+static FolVnTask *g_vn_task = NULL;
+static u32        g_vn_task_cap = 0u;
+static FolNmVal  *g_vn_val = NULL;
+static u32        g_vn_val_cap = 0u;
+static Term      *g_vn_args = NULL;
+static u32        g_vn_args_cap = 0u;
+static Term      *g_vn_spine = NULL;
+static u32        g_vn_spine_cap = 0u;
+static Term      *g_vn_defs = NULL;
+static u32        g_vn_defs_cap = 0u;
+static Term      *g_vn_kept = NULL;
+static u32        g_vn_kept_cap = 0u;
+static u32        g_vn_ndefs = 0u;
+static u32        g_vn_T = 9u;
+
+static u32 fol_vn_min(u32 a, u32 b) {
+  return a < b ? a : b;
+}
+
+static Term fol_vn_name(Term g, u8 iff) {
+  u32 n = fol_nm_free_vars(g);
+  Term atom = fol_fresh_aux(g_nm_vars, n);
+  Term def = fol_mk_iff(atom, g);
+  Term kept = iff ? def : fol_mk_imp(atom, g);
+  for (u32 i = n; i-- > 0u;) {
+    def = fol_mk_all(g_nm_vars[i], def);
+    kept = iff ? def : fol_mk_all(g_nm_vars[i], kept);
+  }
+  FOL_RESERVE(g_vn_defs, g_vn_defs_cap, g_vn_ndefs);
+  FOL_RESERVE(g_vn_kept, g_vn_kept_cap, g_vn_ndefs);
+  g_vn_defs[g_vn_ndefs] = def;
+  g_vn_kept[g_vn_ndefs] = kept;
+  g_vn_ndefs++;
+  return atom;
+}
+
+// The maximal run of x's junction label: its arguments, left to right,
+// into g_vn_args.
+static u32 fol_vn_args(Term x) {
+  u32 lab = term_ext(x), ns = 0u, na = 0u;
+  FOL_RESERVE(g_vn_spine, g_vn_spine_cap, ns);
+  g_vn_spine[ns++] = x;
+  while (ns > 0u) {
+    Term y = g_vn_spine[--ns];
+    if (term_tag(y) == TAG_CTR && term_ext(y) == lab && term_ctr_n(y) == 2u) {
+      FOL_RESERVE(g_vn_spine, g_vn_spine_cap, ns + 2u);
+      g_vn_spine[ns++] = term_ctr_at(y, 1u);
+      g_vn_spine[ns++] = term_ctr_at(y, 0u);
+    } else {
+      FOL_RESERVE(g_vn_args, g_vn_args_cap, na);
+      g_vn_args[na++] = y;
+    }
+  }
+  return na;
+}
+
+// x's run rebuilt with arguments v[0..n), in x's own shape.
+static Term fol_vn_rebuild(Term x, const FolNmVal *v, u32 n) {
+  u8 same = 1u;
+  u32 na = fol_vn_args(x);
+  for (u32 i = 0; i < na && i < n && same; i++) {
+    same = g_vn_args[i] == v[i].t;
+  }
+  if (same) {
+    return x;
+  }
+  u32 lab = term_ext(x), ns = 0u, nv = 0u, ia = 0u;
+  // Post-order over the run: a spine node is pushed twice, the second
+  // time (tagged by a null slot before it) to join its two results.
+  FOL_RESERVE(g_vn_spine, g_vn_spine_cap, ns);
+  g_vn_spine[ns++] = x;
+  while (ns > 0u) {
+    Term y = g_vn_spine[--ns];
+    if (y == 0) {
+      Term spine = g_vn_spine[--ns];
+      Term b = g_vn_args[--nv];
+      Term a = g_vn_args[--nv];
+      Term kids[2] = { a, b };
+      g_vn_args[nv++] = (a == term_ctr_at(spine, 0u) && b == term_ctr_at(spine, 1u))
+                          ? spine : term_new_ctr(lab, kids, 2u);
+      continue;
+    }
+    if (term_tag(y) == TAG_CTR && term_ext(y) == lab && term_ctr_n(y) == 2u) {
+      FOL_RESERVE(g_vn_spine, g_vn_spine_cap, ns + 4u);
+      g_vn_spine[ns++] = y;
+      g_vn_spine[ns++] = 0;
+      g_vn_spine[ns++] = term_ctr_at(y, 1u);
+      g_vn_spine[ns++] = term_ctr_at(y, 0u);
+    } else {
+      FOL_RESERVE(g_vn_args, g_vn_args_cap, nv);
+      g_vn_args[nv++] = v[ia++].t;
+    }
+  }
+  return g_vn_args[0];
+}
+
+// Naming::apply_sub's AND and OR cases over the run's arguments v[0..n).
+static FolNmVal fol_vn_junction(Term x, FolNmVal *v, u32 n, u8 where) {
+  u8 is_and = term_ext(x) == FOL_LAB_AND;
+  u32 T = g_vn_T;
+  FolNmVal out = { 0, 0u, 0u };
+  for (;;) {
+    fol_poll();
+    u32 sum = 0u, prod = 1u, max_pos = 0u, max_neg = 0u, i_pos = 0u, i_neg = 0u;
+    for (u32 i = 0; i < n; i++) {
+      u32 c = v[i].pos;
+      if (is_and) {
+        sum = fol_vn_min(T, sum + c);
+      } else {
+        prod = fol_vn_min(T, prod * c);
+      }
+      if (c > max_pos) {
+        max_pos = c;
+        i_pos = i;
+      }
+      if (where == FOL_VN_IFF) {
+        u32 d = v[i].neg;
+        if (is_and) {
+          prod = fol_vn_min(T, prod * d);
+        } else {
+          sum = fol_vn_min(T, sum + d);
+        }
+        if (d > max_neg) {
+          max_neg = d;
+          i_neg = i;
+        }
+      }
+    }
+    // The count that grows as the junction distributes, and the other.
+    u32 grow = is_and ? sum : prod;
+    u32 other = is_and ? prod : sum;
+    u8 split = 0u;
+    u8 open = is_and ? (where != FOL_VN_IFF || prod > 1u)
+                     : (max_pos > 0u && (where != FOL_VN_IFF || prod > 1u));
+    if (open) {
+      if ((!is_and || where != FOL_VN_TOP) && max_pos > 1u && grow >= T) {
+        split |= 1u;
+      }
+      if (where == FOL_VN_IFF && other >= T && max_neg > 1u) {
+        split |= 2u;
+      }
+    }
+    if (split == 0u || g_fol_ts_out) {
+      out.t = fol_vn_rebuild(x, v, n);
+      out.pos = grow;
+      out.neg = other;
+      return out;
+    }
+    u32 m = (split == 1u || (split == 3u && grow > other) || max_neg == 1u) ? i_pos : i_neg;
+    v[m].t = fol_vn_name(v[m].t, where == FOL_VN_IFF);
+    v[m].pos = 1u;
+    v[m].neg = 1u;
+  }
+}
+
+// Naming::apply_sub's IFF and XOR cases; v[0], v[1] count the two sides
+// as they stand.
+static FolNmVal fol_vn_equiv(Term x, FolNmVal *v, u8 where) {
+  u8 xor = term_ext(x) == FOL_LAB_NOT;
+  Term e = xor ? term_ctr_at(x, 0u) : x;
+  u32 T = g_vn_T;
+  // An exclusive or reads each side's counts the other way round.
+  u32 posl = xor ? v[0].neg : v[0].pos, negl = xor ? v[0].pos : v[0].neg;
+  u32 posr = xor ? v[1].neg : v[1].pos, negr = xor ? v[1].pos : v[1].neg;
+  Term l = v[0].t, r = v[1].t;
+  FolNmVal out = { 0, 0u, 0u };
+  u8 done = 0u, left = 0u;
+  if (where == FOL_VN_TOP && ((posl == 1u && posr == 1u) || (negl == 1u && negr == 1u))) {
+    out.pos = fol_vn_min(T, posl > posr ? posl : posr);
+    out.neg = out.pos;
+    done = 1u;
+  } else {
+    out.pos = fol_vn_min(negl * posr + negr * posl, T);
+    out.neg = fol_vn_min(posl * posr + negl * negr, T);
+    if (out.pos < T) {
+      if (where != FOL_VN_IFF || out.neg < T) {
+        done = 1u;
+      } else {
+        left = posl * posr > negl * negr ? (posl >= posr) : (negl >= negr);
+      }
+    } else {
+      left = negl * posr > negr * posl ? (negl >= posr) : (posl >= negr);
+      if (left ? (posr + negr >= T) : (posl + negl >= T)) {
+        l = fol_vn_name(l, 1u);
+        r = fol_vn_name(r, 1u);
+        out.pos = out.neg = 2u;
+        done = 1u;
+      }
+    }
+    if (!done) {
+      if (left) {
+        l = fol_vn_name(l, 1u);
+        out.neg = fol_vn_min(posr + negr, T);
+      } else {
+        r = fol_vn_name(r, 1u);
+        out.neg = fol_vn_min(posl + negl, T);
+      }
+      out.pos = out.neg;
+    }
+  }
+  if (l == term_ctr_at(e, 0u) && r == term_ctr_at(e, 1u)) {
+    out.t = x;
+  } else {
+    Term ne = fol_mk_iff(l, r);
+    out.t = xor ? fol_mk_not(ne) : ne;
+  }
+  return out;
+}
+
+static void fol_vn_push(u32 *nt, Term t, u32 n, u8 op, u8 where) {
+  FOL_RESERVE(g_vn_task, g_vn_task_cap, *nt);
+  g_vn_task[(*nt)++] = (FolVnTask){ t, n, op, where };
+}
+
+fn Term fol_name_vampire(Term f, u32 nm, Term *ennf, Term **defs, Term **kept, u32 *ndefs) {
+  *ennf = 0;
+  *defs = NULL;
+  *kept = NULL;
+  *ndefs = 0u;
+  if (nm == 0u || nm >= 32767u) {
+    return f;
+  }
+  g_vn_T = nm + 1u;
+  g_vn_ndefs = 0u;
+  u64 mark = HEAP_NEXT;
+  Term e = fol_ennf(f);
+  u32 nt = 0u, nv = 0u;
+  fol_vn_push(&nt, e, 0u, FOL_VN_EVAL, FOL_VN_TOP);
+  while (nt > 0u) {
+    fol_poll();
+    FolVnTask k = g_vn_task[--nt];
+    Term x = k.t;
+    switch (k.op) {
+      case FOL_VN_EVAL: {
+        u32 lab = term_tag(x) == TAG_CTR ? term_ext(x) : 0u;
+        if (lab == FOL_LAB_AND || lab == FOL_LAB_OR) {
+          u8 wk = (lab == FOL_LAB_OR && k.where == FOL_VN_TOP) ? FOL_VN_OTHER : k.where;
+          u32 na = fol_vn_args(x);
+          fol_vn_push(&nt, x, na, FOL_VN_JUNCTION, k.where);
+          FOL_RESERVE(g_vn_task, g_vn_task_cap, nt + na);
+          for (u32 i = na; i-- > 0u;) {
+            g_vn_task[nt++] = (FolVnTask){ g_vn_args[i], 0u, FOL_VN_EVAL, wk };
+          }
+        } else if (lab == FOL_LAB_IFF ||
+                   (lab == FOL_LAB_NOT && term_tag(term_ctr_at(x, 0u)) == TAG_CTR &&
+                    term_ext(term_ctr_at(x, 0u)) == FOL_LAB_IFF)) {
+          Term q = lab == FOL_LAB_IFF ? x : term_ctr_at(x, 0u);
+          fol_vn_push(&nt, x, 2u, FOL_VN_EQUIV, k.where);
+          fol_vn_push(&nt, term_ctr_at(q, 1u), 0u, FOL_VN_EVAL, FOL_VN_IFF);
+          fol_vn_push(&nt, term_ctr_at(q, 0u), 0u, FOL_VN_EVAL, FOL_VN_IFF);
+        } else if (lab == FOL_LAB_ALL || lab == FOL_LAB_EX) {
+          fol_vn_push(&nt, x, 1u, FOL_VN_QUANT, k.where);
+          fol_vn_push(&nt, term_ctr_at(x, 1u), 0u, FOL_VN_EVAL, k.where);
+        } else {
+          FOL_RESERVE(g_vn_val, g_vn_val_cap, nv);
+          g_vn_val[nv++] = (FolNmVal){ x, 1u, 1u };
+        }
+        break;
+      }
+      case FOL_VN_JUNCTION: {
+        FolNmVal out = fol_vn_junction(x, g_vn_val + nv - k.n, k.n, k.where);
+        nv -= k.n;
+        g_vn_val[nv++] = out;
+        break;
+      }
+      case FOL_VN_EQUIV: {
+        FolNmVal out = fol_vn_equiv(x, g_vn_val + nv - 2u, k.where);
+        nv -= 2u;
+        g_vn_val[nv++] = out;
+        break;
+      }
+      default: {
+        FolNmVal b = g_vn_val[nv - 1u];
+        if (b.t != term_ctr_at(x, 1u)) {
+          Term kids[2] = { term_ctr_at(x, 0u), b.t };
+          b.t = term_new_ctr(term_ext(x), kids, 2u);
+        } else {
+          b.t = x;
+        }
+        g_vn_val[nv - 1u] = b;
+        break;
+      }
+    }
+  }
+  if (g_vn_ndefs == 0u) {
+    // Nothing named: the ENNF copy is garbage no other term refers to.
+    HEAP_NEXT = mark;
+    return f;
+  }
+  *ennf = e;
+  *defs = g_vn_defs;
+  *kept = g_vn_kept;
+  *ndefs = g_vn_ndefs;
+  return g_vn_val[0].t;
 }
 
 // Append a clause from a literal list (literals are copied).
