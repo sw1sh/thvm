@@ -1684,9 +1684,12 @@ static u8 *fof_sine_sym_levels(FolClause **cls, const u8 *ccnj, int ncl,
   return lvl;
 }
 
+// Symbol precedences, Vampire's sp values (Shell/Options.hpp SymbolPrecedence): greater last.
 enum {
   FOF_SP_OCCURRENCE, FOF_SP_FREQUENCY, FOF_SP_REVERSE_FREQUENCY,
-  FOF_SP_ARITY, FOF_SP_REVERSE_ARITY
+  FOF_SP_ARITY, FOF_SP_REVERSE_ARITY, FOF_SP_UNARY_FIRST, FOF_SP_UNARY_FREQUENCY,
+  FOF_SP_CONST_MAX, FOF_SP_CONST_MIN, FOF_SP_CONST_FREQUENCY, FOF_SP_WEIGHTED_FREQUENCY,
+  FOF_SP_REVERSE_WEIGHTED_FREQUENCY
 };
 
 enum { FOF_SPB_NONE, FOF_SPB_GOAL, FOF_SPB_UNITS, FOF_SPB_GOAL_THEN_UNITS };
@@ -1699,13 +1702,14 @@ typedef struct {
 
 typedef struct {
   u32 frequency;
+  u32 wfrequency;   // each occurrence counted as often as its clause has literals
   u32 arity;
   u8  groups;
 } FofSymbolStats;
 
 enum { FOF_SYMBOL_IN_UNIT = 1u, FOF_SYMBOL_IN_GOAL = 2u };
 
-static void fof_census_term(Term term, FofSymbolStats *stats, u8 groups, u32 n_labels) {
+static void fof_census_term(Term term, FofSymbolStats *stats, u8 groups, u32 n_labels, u32 w) {
   if (term_tag(term) != TAG_CTR) {
     return;
   }
@@ -1713,11 +1717,12 @@ static void fof_census_term(Term term, FofSymbolStats *stats, u8 groups, u32 n_l
   u32 arity = term_ctr_n(term);
   if (label < n_labels && !(g_te_native_neq > 0 && fol_label_is_eq(label))) {
     stats[label].frequency++;
+    stats[label].wfrequency += w;
     stats[label].arity = arity;
     stats[label].groups |= groups;
   }
   for (u32 i = 0; i < arity; i++) {
-    fof_census_term(term_ctr_at(term, i), stats, groups, n_labels);
+    fof_census_term(term_ctr_at(term, i), stats, groups, n_labels, w);
   }
 }
 
@@ -1749,7 +1754,7 @@ static void fof_symbol_precedence(FolClause **clauses, const u8 *goals, int coun
       groups |= FOF_SYMBOL_IN_UNIT;
     }
     for (u32 j = 0; j < clause->n_lits; j++) {
-      fof_census_term(clause->lits[j].atom, stats, groups, n_labels);
+      fof_census_term(clause->lits[j].atom, stats, groups, n_labels, clause->n_lits);
     }
   }
   u8 mask = 0u;
@@ -1761,11 +1766,25 @@ static void fof_symbol_precedence(FolClause **clauses, const u8 *goals, int coun
   }
   for (u32 i = 0; i < n_labels; i++) {
     u32 primary = i;
+    u32 a = stats[i].arity > 0x7FFFu ? 0x7FFFu : stats[i].arity;
+    u32 rare = 0xFFFFu - (stats[i].frequency > 0xFFFFu ? 0xFFFFu : stats[i].frequency);
     switch (precedence) {
       case FOF_SP_FREQUENCY: primary = UINT32_MAX - stats[i].frequency; break;
       case FOF_SP_REVERSE_FREQUENCY: primary = stats[i].frequency; break;
       case FOF_SP_ARITY: primary = stats[i].arity; break;
       case FOF_SP_REVERSE_ARITY: primary = UINT32_MAX - stats[i].arity; break;
+      // Unary symbols greatest, the rest by arity, ties rare symbols greater.
+      case FOF_SP_UNARY_FIRST: primary = ((a == 1u ? 0xFFFFu : a) << 16) | rare; break;
+      // Unary symbols greatest, then rare symbols greater.
+      case FOF_SP_UNARY_FREQUENCY: primary = ((a == 1u ? 1u : 0u) << 16) | rare; break;
+      // Constants greatest, the rest by arity.
+      case FOF_SP_CONST_MAX: primary = ((a == 0u ? 1u : 0u) << 16) | a; break;
+      // Constants least, the rest by reverse arity.
+      case FOF_SP_CONST_MIN: primary = ((a == 0u ? 0u : 1u) << 16) | (0x7FFFu - a); break;
+      // Constants least, the rest rare symbols greater.
+      case FOF_SP_CONST_FREQUENCY: primary = ((a == 0u ? 0u : 1u) << 16) | rare; break;
+      case FOF_SP_WEIGHTED_FREQUENCY: primary = UINT32_MAX - stats[i].wfrequency; break;
+      case FOF_SP_REVERSE_WEIGHTED_FREQUENCY: primary = stats[i].wfrequency; break;
       default: break;
     }
     u64 tier = stats[i].groups & mask;
@@ -1785,6 +1804,10 @@ enum {
   FOF_KWS_INV_ARITY = 2,
   FOF_KWS_ARITY_SQUARED = 3,
   FOF_KWS_PRECEDENCE = 4,
+  FOF_KWS_INV_PRECEDENCE = 5,
+  FOF_KWS_FREQUENCY = 6,
+  FOF_KWS_INV_FREQUENCY = 7,
+  FOF_KWS_INV_ARITY_SQUARED = 8,
 };
 
 // Assign admissible KBO symbol weights (all >= var_weight == 1) according to
@@ -1797,12 +1820,12 @@ static void fof_kbo_weights(FolClause **clauses, int count, u8 kws,
   for (int i = 0; i < count; i++) {
     FolClause *clause = clauses[i];
     for (u32 j = 0; j < clause->n_lits; j++) {
-      fof_census_term(clause->lits[j].atom, stats, 0u, n_labels);
+      fof_census_term(clause->lits[j].atom, stats, 0u, n_labels, 1u);
     }
   }
-  if (kws == FOF_KWS_PRECEDENCE) {
+  if (kws == FOF_KWS_PRECEDENCE || kws == FOF_KWS_INV_PRECEDENCE) {
     // Compact rank over occurring symbols only so weights stay bounded and
-    // strictly monotonic with precedence.
+    // strictly monotonic with precedence (inv: antitonic).
     u32 n_occ = 0u;
     for (u32 i = 0; i < n_labels; i++) {
       if (stats[i].frequency > 0u) n_occ++;
@@ -1818,7 +1841,7 @@ static void fof_kbo_weights(FolClause **clauses, int count, u8 kws,
       qsort(keys, k, sizeof(*keys), fof_u64_cmp);
       for (u32 r = 0u; r < k; r++) {
         u32 sym = (u32)(keys[r] & 0xFFFFFFFFu);
-        weights[sym] = r + 1u;
+        weights[sym] = kws == FOF_KWS_PRECEDENCE ? r + 1u : k - r;
       }
       free(keys);
     }
@@ -1826,18 +1849,25 @@ static void fof_kbo_weights(FolClause **clauses, int count, u8 kws,
     return;
   }
   u32 max_arity = 0u;
+  u32 max_freq = 0u;
   for (u32 i = 0; i < n_labels; i++) {
     if (stats[i].frequency > 0u && stats[i].arity > max_arity) {
       max_arity = stats[i].arity;
+    }
+    if (stats[i].frequency > max_freq) {
+      max_freq = stats[i].frequency;
     }
   }
   for (u32 i = 0; i < n_labels; i++) {
     if (stats[i].frequency == 0u) continue;
     u32 a = stats[i].arity;
     switch (kws) {
-      case FOF_KWS_ARITY:         weights[i] = a + 1u; break;
-      case FOF_KWS_INV_ARITY:     weights[i] = (max_arity - a) + 1u; break;
-      case FOF_KWS_ARITY_SQUARED: weights[i] = a * a + 1u; break;
+      case FOF_KWS_ARITY:             weights[i] = a + 1u; break;
+      case FOF_KWS_INV_ARITY:         weights[i] = (max_arity - a) + 1u; break;
+      case FOF_KWS_ARITY_SQUARED:     weights[i] = a * a + 1u; break;
+      case FOF_KWS_INV_ARITY_SQUARED: weights[i] = (max_arity * max_arity - a * a) + 1u; break;
+      case FOF_KWS_FREQUENCY:         weights[i] = stats[i].frequency; break;
+      case FOF_KWS_INV_FREQUENCY:     weights[i] = (max_freq - stats[i].frequency) + 1u; break;
       default: break;
     }
   }
@@ -1976,7 +2006,7 @@ static long fof_order_option(const char *env, const char *flag, long maximum) {
 static FofOrder fof_order_env(void) {
   return (FofOrder){
     .lpo = (int)fof_order_option("THVM_FOL_LPO", "fol-lpo", 1),
-    .precedence = (int)fof_order_option("THVM_FOL_SP", "fol-sp", FOF_SP_REVERSE_ARITY),
+    .precedence = (int)fof_order_option("THVM_FOL_SP", "fol-sp", FOF_SP_REVERSE_WEIGHTED_FREQUENCY),
     .boost = (int)fof_order_option("THVM_FOL_SPB", "fol-spb", FOF_SPB_GOAL_THEN_UNITS),
   };
 }
@@ -2054,7 +2084,7 @@ static void fof_apply_cli_overrides(FofPpCfg *c) {
   }
   if (getenv("THVM_FOL_KWS") != NULL) {
     long kws = fof_env_long("THVM_FOL_KWS", c->kws);
-    if (kws >= 0 && kws <= FOF_KWS_PRECEDENCE) c->kws = (u8)kws;
+    if (kws >= 0 && kws <= FOF_KWS_INV_ARITY_SQUARED) c->kws = (u8)kws;
   }
   if (getenv("THVM_FOL_AGE_DEPTH") != NULL) {
     c->age_depth = fof_env_long("THVM_FOL_AGE_DEPTH", c->age_depth) != 0;
@@ -2112,7 +2142,7 @@ static void fof_trace_precedence(FolClause **clauses, int count, const u32 *prec
     for (int i = 0; i < count; i++) {
       for (u32 j = 0; j < clauses[i]->n_lits; j++) {
         Term atom = clauses[i]->lits[j].atom;
-        fof_census_term(atom, stats, 0u, n_labels);
+        fof_census_term(atom, stats, 0u, n_labels, 1u);
         if (term_tag(atom) == TAG_CTR && term_ext(atom) < n_labels) {
           pred[term_ext(atom)] = 1u;
         }
@@ -2163,7 +2193,7 @@ static void fof_pp_cfg_env(FofPpCfg *c) {
   c->no_br = fof_env_long("THVM_FOL_BR", 1) == 0;
   c->rev_pol = fof_env_long("THVM_FOL_REV_POL", 0) != 0;
   long kws = fof_env_long("THVM_FOL_KWS", 0);
-  c->kws = (kws >= 0 && kws <= FOF_KWS_PRECEDENCE) ? (u8)kws : 0u;
+  c->kws = (kws >= 0 && kws <= FOF_KWS_INV_ARITY_SQUARED) ? (u8)kws : 0u;
   c->age_depth = fof_env_long("THVM_FOL_AGE_DEPTH", 0) != 0;
   long fd = fof_env_long("THVM_FOL_FD", 0);
   c->fd_mode = (fd >= 0 && fd <= 2) ? (u8)fd : 0u;
@@ -2513,7 +2543,7 @@ static int fof_clausal_prepass_body(FolClause **cls, const u8 *ccnj, int ncl,
   long age_depth = (getenv("THVM_FOL_AGE_DEPTH") != NULL) ? fof_env_long("THVM_FOL_AGE_DEPTH", 0) : cfg->age_depth;
   long fd_env = (getenv("THVM_FOL_FD") != NULL) ? fof_env_long("THVM_FOL_FD", 0) : cfg->fd_mode;
   long bd_env = (getenv("THVM_FOL_BD") != NULL) ? fof_env_long("THVM_FOL_BD", 0) : cfg->bd_mode;
-  u8 kws_mode = (kws_env >= 0 && kws_env <= FOF_KWS_PRECEDENCE) ? (u8)kws_env : 0u;
+  u8 kws_mode = (kws_env >= 0 && kws_env <= FOF_KWS_INV_ARITY_SQUARED) ? (u8)kws_env : 0u;
   cnf_set_bsr(s, (u8)(bsr != 0));
   cnf_set_urr(s, (urr == 1 || urr == 2) ? (u8)urr : 0u);
   cnf_set_der(s, (u8)(der != 0));
