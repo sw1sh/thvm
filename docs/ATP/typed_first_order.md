@@ -472,6 +472,16 @@ lemma prints it (rewritten, or normalized) gets a third case clause for its
 zero sign, the lemma's literals and `l = r`, refuted as `complementary` to
 the rewritten disequation, so that its trichotomy resolves.
 
+When no equation of a case has a unit coefficient left, the wide pass
+also solves an integer equation `a x + b y + c = 0` of two atoms over a
+parameter (`tv_param`): with `g = gcd(a, b)` dividing `c`, its integer
+solutions are `x = x0 + (b/g) t` and `y = y0 - (a/g) t` for a fresh
+integer constant `t`, and the other literals are rewritten with both. So
+`5a + 11b = 1` with `-36 < ab < -2` becomes a polynomial in `t` alone,
+which the integer root bound refutes (ARI664_1, ARI667_1, ARI668_1). A
+case refuted that way keeps no certificate: the parameter is no
+consequence of the literals.
+
 Before a certificate is written it is redone over the polynomials of its
 literals (`tc_check`), apart from the rows the decision computed with:
 each step's polynomial and relation, the multipliers' signs, the

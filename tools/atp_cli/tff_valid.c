@@ -43,7 +43,8 @@
 // incomplete is completed by another pattern, by a literal of the negated
 // conjecture, or by 0, 1 and the smallest terms of its sort (tv_complete),
 // a clause yields at most a quarter of the instances, and a case first
-// substitutes its equations (tv_elim).  Any instance of a clause holds, so
+// substitutes its equations (tv_elim), an integer equation of two atoms
+// without a unit coefficient over a fresh integer parameter (tv_param).  Any instance of a clause holds, so
 // this only changes which are tried.
 //
 // Every slice of a schedule parses the problem again.  The decision reads
@@ -1485,6 +1486,93 @@ static void tv_cert_congruence(int j, int eq, const I10Lit *now) {
 // the replacements keep its meaning.  Into *out; returns their number.
 // When the leaf's literals are derived (g_tv_cert->src), so are the
 // eliminations, on the literals as printed.
+// An integer equation a x + b y + c = 0 over two atoms, neither inside
+// the other, with gcd(a, b) dividing c and neither coefficient a unit: its
+// integer solutions are x = x0 + (b/g) t, y = y0 - (a/g) t for an integer t
+// (a fresh constant), with a x0 + b y0 + c = 0. Returns 1 with the atoms and
+// their values.
+static int tv_param(const I10Atom *e, I10Term **x, I10Term **vx, I10Term **y, I10Term **vy) {
+  if (tn_sort(e->l) != TA_INT) {
+    return 0;
+  }
+  g_tn_fail = 0;
+  TnPoly *d = tn_add(tn_poly(e->l, TA_INT), tn_scale(tn_poly(e->r, TA_INT), tn_num(TA_INT, -1)));
+  if (g_tn_fail || d->n < 2 || d->n > 3) {
+    return 0;
+  }
+  const TnMono *m[2] = {NULL, NULL};
+  ta_i128 c = 0;
+  int nm = 0;
+  for (int i = 0; i < d->n; i++) {
+    if (d->m[i]->n == 0) {
+      c = d->m[i]->c.n;
+    } else if (d->m[i]->n == 1 && nm < 2) {
+      m[nm++] = d->m[i];
+    } else {
+      return 0;
+    }
+  }
+  if (nm != 2 || tv_inside(m[0]->atoms[0], m[1]->keys[0]) || tv_inside(m[1]->atoms[0], m[0]->keys[0])) {
+    return 0;
+  }
+  ta_i128 a = m[0]->c.n, b = m[1]->c.n, big = (ta_i128)1 << 40;
+  if (a == 1 || a == -1 || b == 1 || b == -1 || ta_abs(a) > big || ta_abs(b) > big ||
+      ta_abs(c) > big * big) {
+    return 0;
+  }
+  // Extended Euclid on |a|, |b|: g = |a| u + |b| w.
+  ta_i128 r0 = (a < 0) ? -a : a, r1 = (b < 0) ? -b : b, u0 = 1, u1 = 0, w0 = 0, w1 = 1;
+  while (r1 != 0) {
+    ta_i128 q = r0 / r1, t;
+    t = r0 - q * r1;
+    r0 = r1;
+    r1 = t;
+    t = u0 - q * u1;
+    u0 = u1;
+    u1 = t;
+    t = w0 - q * w1;
+    w0 = w1;
+    w1 = t;
+  }
+  ta_i128 g = r0;
+  if (g == 0 || c % g != 0) {
+    return 0;
+  }
+  // a x0 + b y0 = -c.
+  ta_i128 k = -c / g;
+  ta_i128 x0 = ((a < 0) ? -u0 : u0) * k, y0 = ((b < 0) ? -w0 : w0) * k;
+  ta_i128 bg = b / g, ag = a / g;
+  // Reduce x0 into [0, |b/g|) so the values stay small.
+  ta_i128 mb = (bg < 0) ? -bg : bg;
+  ta_i128 q = x0 / mb - ((x0 % mb) < 0 ? 1 : 0);
+  if (q != 0) {
+    x0 -= q * mb;
+    y0 += q * ((bg < 0) ? -ag : ag);
+  }
+  TeSym *ts = (TeSym *)i10_alloc(sizeof(TeSym));
+  ts->name = te_fresh(i10_fmt("tvP%d", g_tv_nsk++));
+  ts->nargs = 0;
+  ts->args = (const char **)i10_alloc(sizeof(char *));
+  ts->res = k_ta_sort[TA_INT];
+  te_sym_put(ts);
+  I10Term *t = i10_app(i10_symbol(ts->name, 0, 0), NULL, 0);
+  TaNum fx, fy, cx, cy;
+  if (!ta_make(TA_INT, bg, 1, &fx) || !ta_make(TA_INT, -ag, 1, &fy) || !ta_make(TA_INT, x0, 1, &cx) ||
+      !ta_make(TA_INT, y0, 1, &cy)) {
+    return 0;
+  }
+  TnPoly *px = tn_add(tn_const(TA_INT, cx), tn_scale(tn_atom(TA_INT, t), fx));
+  TnPoly *py = tn_add(tn_const(TA_INT, cy), tn_scale(tn_atom(TA_INT, t), fy));
+  if (g_tn_fail) {
+    return 0;
+  }
+  *x = m[0]->atoms[0];
+  *vx = tn_render(px, 0, NULL);
+  *y = m[1]->atoms[0];
+  *vy = tn_render(py, 0, NULL);
+  return 1;
+}
+
 static int tv_elim(I10Lit **ls, int n, I10Lit ***out) {
   I10Lit **r = (I10Lit **)i10_alloc(sizeof(I10Lit *) * (size_t)(n + 1));
   char *used = (char *)i10_alloc((size_t)n + 1);
@@ -1502,7 +1590,28 @@ static int tv_elim(I10Lit **ls, int n, I10Lit ***out) {
       }
     }
     if (best < 0) {
-      break;
+      // Else an integer equation of two atoms, solved over a parameter;
+      // a certificate has no step for that.
+      I10Term *b = NULL, *w = NULL;
+      for (int i = 0; i < n && best < 0; i++) {
+        if (!used[i] && !r[i]->neg && r[i]->a->eq && tv_param(r[i]->a, &a, &v, &b, &w)) {
+          best = i;
+        }
+      }
+      if (best < 0) {
+        break;
+      }
+      used[best] = 1;
+      if (cert) {
+        g_tv_cert->fail = 1;
+      }
+      const char *ka = tn_key(a), *kb = tn_key(b);
+      for (int j = 0; j < n; j++) {
+        if (j != best) {
+          r[j] = tv_canon_lit(tv_canon_lit(r[j], ka, v), kb, w);
+        }
+      }
+      continue;
     }
     used[best] = 1;
     const char *k = tn_key(a);
