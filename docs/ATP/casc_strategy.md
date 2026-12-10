@@ -805,11 +805,24 @@ formula in an expanded equivalence can use independent variable names.
 The usual entailment check handles steps that differ from this normal
 form.
 
+CheckProof also replays FindProof's own clausification. A `skolemisation`
+step is compared with both Skolemizations of its parent, over the
+universals the existential's scope uses (`fol_skolemize_min`, the
+clausifier's) and over every enclosing universal, with the conclusion's
+universal prefix in any order (`pc_skolem_step_matches`). A
+`cnf_transformation` step that uses the clausifier's names `def<n>` is
+checked with every other named clause of the same parent: the parent's
+definitional CNF is replayed (`fol_pg_extract_clauses` at the naming
+threshold, or `fol_tseitin_extract_clauses`), and one shift of the name
+numbers must make each of those clauses a clause of the replay
+(`pc_defcnf_group_matches`). Each name must be fresh, and maps only to the
+group's own names.
+
 What strict CheckProof still cannot confirm is esa conversion (the FOF
-equality encoding and its `ifeq`/`true`/`false` helper axioms, Tseitin
-definitional CNF), large NNF/prenex equivalences beyond its bounded
-saturation, and terms wider than its arity cap (TOP052-1's tuple/140): those
-proofs stay `Unknown`, never `VerifiedBad`.
+equality encoding and its `ifeq`/`true`/`false` helper axioms, other
+provers' definitional CNF), large NNF/prenex equivalences beyond its
+bounded saturation, and terms wider than its arity cap (TOP052-1's
+tuple/140): those proofs stay `Unknown`, never `VerifiedBad`.
 
 Verification is two-layer, both verified 2026-07-16 on a fresh LAT171-1
 portfolio proof (0.3 s to prove):
