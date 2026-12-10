@@ -7631,15 +7631,16 @@ int main(void) {
     }
   }
 
-  TEST_BEGIN("atp/ir-run-order-checks-instances-with-the-run-ordering");
+  TEST_BEGIN("atp/interreduce-checks-instances-with-the-run-ordering");
   {
     // An LPO run whose KBO disagrees on one instance of commutativity:
     // A = f(a,a) is LPO-greater than B = i(i(f(a,e))) (f above i in the
     // LPO precedence) but KBO-smaller (i weighs 0, i above f in KBO).
     // The older rule f(A,B) -> e is therefore reducible by f(x,y) =
-    // f(y,x) under the run's ordering only.  The FT walk checks the
-    // instance with KBO and keeps the rule; --ir-run-order checks it
-    // with the run's LPO, retires the rule and requeues it.
+    // f(y,x) under the run's ordering only.  The FT walk orders the
+    // instance by the run's LPO, as the flatterm normalizer does
+    // (ft_cell_try_rules), and so does --ir-run-order: either way the
+    // rule is retired and requeued, where a KBO check would keep it.
     static u32 irro_prec[5] = {0, 1, 2, 4, 3};
     static const LpoConfig IRRO_LPO = { .precedence = irro_prec, .n_labels = 5 };
     #define V(id) term_new(0, TAG_FVR, (id), 0)
@@ -7659,9 +7660,9 @@ int main(void) {
       CHECK_EQ(comm.count, 1u);
       CHECK_EQ(s->r_orient[comm.first], 0u);     // unorientable
       u32 n_cps0 = s->n_cps;
-      CHECK_EQ(thvm_atp_interreduce(s, comm), ro ? 1u : 0u);
-      CHECK_EQ(s->n_rules, ro ? 1u : 2u);
-      CHECK_EQ(s->n_cps, n_cps0 + (ro ? 1u : 0u));  // the requeue
+      CHECK_EQ(thvm_atp_interreduce(s, comm), 1u);
+      CHECK_EQ(s->n_rules, 1u);
+      CHECK_EQ(s->n_cps, n_cps0 + 1u);  // the requeue
       thvm_atp_free(s);
     }
     #undef V
