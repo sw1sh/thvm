@@ -714,7 +714,8 @@ static I10Form *tf_quant(const I10Form *f) {
   }
   if (no == 0 || !tf_expand_ok(no, tf_size_form(f->k[0]))) {
     tf_keep_vars(f->vs.v, n);
-    return i10_fq(f->kind, f->vs, tf_form(f->k[0]));
+    I10Form *b = tf_form(f->k[0]);
+    return (b == f->k[0]) ? (I10Form *)f : i10_fq(f->kind, f->vs, b);
   }
   g_tf_active = 1;
   int ncase = 1 << no;
@@ -738,16 +739,56 @@ static I10Form *tf_quant(const I10Form *f) {
   return (rest.n > 0) ? i10_fq(f->kind, i10_vs_of((I10Name **)rest.v, rest.n), body) : body;
 }
 
+// Whether tf_any(t) is t as it is: no FOOL construct, $o argument or
+// variable, or $let symbol in it.
+static int tf_plain(const I10Term *t) {
+  if (t->fool != I10X_PLAIN || tf_is_o(tf_sort(t))) {
+    return 0;
+  }
+  if (t->var != NULL) {
+    return 1;
+  }
+  if (tf_let_of(t->fun) != NULL) {
+    return 0;
+  }
+  for (int i = 0; i < t->nargs; i++) {
+    if (!tf_plain(t->args[i])) {
+      return 0;
+    }
+  }
+  return 1;
+}
+
+// Whether tf_holds(p) is the atom p as it is.
+static int tf_plain_atom(const I10Term *p) {
+  if (p->fool != I10X_PLAIN || p->var != NULL || !tf_is_o(tf_sort(p)) || tf_let_of(p->fun) != NULL) {
+    return 0;
+  }
+  for (int i = 0; i < p->nargs; i++) {
+    if (!tf_plain(p->args[i])) {
+      return 0;
+    }
+  }
+  return 1;
+}
+
+// f translated, sharing the subformulas the translation leaves as they are.
 static I10Form *tf_form(const I10Form *f) {
   switch (f->kind) {
     case I10F_LIT: {
       const I10Atom *a = f->lit->a;
       if (!a->eq) {
+        if (tf_plain_atom(a->l)) {
+          return f->lit->neg ? i10_f1(I10F_NOT, i10_flit(i10_lit(0, (I10Atom *)a))) : (I10Form *)f;
+        }
         I10Form *g = tf_holds(a->l);
         return f->lit->neg ? i10_f1(I10F_NOT, g) : g;
       }
       if (tf_is_o(tf_sort(a->l))) {
         return tf_o_equation(f->lit->neg, a->l, a->r);
+      }
+      if (tf_plain(a->l) && tf_plain(a->r)) {
+        return (I10Form *)f;
       }
       int saved = tf_open();
       I10Term *l = tf_any(a->l);
@@ -757,9 +798,19 @@ static I10Form *tf_form(const I10Form *f) {
     case I10F_EX:
       return tf_quant(f);
     default: {
-      I10Form **ks = (I10Form **)i10_alloc(sizeof(I10Form *) * (size_t)(f->n + 1));
+      I10Form **ks = NULL;
       for (int i = 0; i < f->n; i++) {
-        ks[i] = tf_form(f->k[i]);
+        I10Form *k = tf_form(f->k[i]);
+        if (k != f->k[i] && ks == NULL) {
+          ks = (I10Form **)i10_alloc(sizeof(I10Form *) * (size_t)(f->n + 1));
+          memcpy(ks, f->k, sizeof(I10Form *) * (size_t)i);
+        }
+        if (ks != NULL) {
+          ks[i] = k;
+        }
+      }
+      if (ks == NULL) {
+        return (I10Form *)f;
       }
       I10Form *g = i10_flist(f->kind, ks, f->n);
       g->conn = f->conn;

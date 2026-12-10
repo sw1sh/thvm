@@ -433,18 +433,27 @@ static I10Form *ta_pred(int s, int op, I10Term *a, I10Term *b) {
 
 static const char *ta_rw_term(const I10Term *t, I10Term **out);
 
-// t's arguments rewritten into *args; the first one's sort, and in *ground
-// whether every one is a numeral.
+// t's arguments rewritten into *args, which is t->args itself when that
+// changes none of them; the first one's sort, and in *ground whether every
+// one is a numeral.
 static const char *ta_rw_args(const I10Term *t, I10Term ***args, int *ground) {
-  *args = (I10Term **)i10_alloc(sizeof(I10Term *) * (size_t)(t->nargs > 0 ? t->nargs : 1));
+  *args = t->args;
   const char *a0 = NULL;
   *ground = 1;
   for (int i = 0; i < t->nargs; i++) {
-    const char *a = ta_rw_term(t->args[i], &(*args)[i]);
+    I10Term *x;
+    const char *a = ta_rw_term(t->args[i], &x);
+    if (x != t->args[i] && *args == t->args) {
+      *args = (I10Term **)i10_alloc(sizeof(I10Term *) * (size_t)(t->nargs + 1));
+      memcpy(*args, t->args, sizeof(I10Term *) * (size_t)i);
+    }
+    if (*args != t->args) {
+      (*args)[i] = x;
+    }
     if (i == 0) {
       a0 = a;
     }
-    if (ta_num_of((*args)[i]) == NULL) {
+    if (ta_num_of(x) == NULL) {
       *ground = 0;
     }
   }
@@ -501,7 +510,7 @@ static const char *ta_rw_term(const I10Term *t, I10Term **out) {
   int ground;
   const char *a0 = ta_rw_args(t, &args, &ground);
   if (name[0] != '\x03') {
-    *out = i10_app(t->fun, args, t->nargs);
+    *out = (args == t->args) ? (I10Term *)t : i10_app(t->fun, args, t->nargs);
     return te_sym_find(name)->res;
   }
   int op = ta_op_ix(name + 1), s = ta_sort_ix(a0);
@@ -551,12 +560,17 @@ static I10Form *ta_apply_predicate(int op, int s, I10Term **args, int n, int gro
   }
 }
 
-static I10Form *ta_rw_lit(const I10Lit *lit) {
+// The literal lf rewritten: lf itself when that changes none of its terms.
+static I10Form *ta_rw_lit(const I10Form *lf) {
+  const I10Lit *lit = lf->lit;
   const I10Atom *a = lit->a;
   if (a->eq) {
     I10Term *l, *r;
     ta_rw_term(a->l, &l);
     ta_rw_term(a->r, &r);
+    if (l == a->l && r == a->r && (ta_num_of(l) == NULL || ta_num_of(r) == NULL)) {
+      return (I10Form *)lf;
+    }
     return ta_lit(l, lit->neg, r);
   }
   const I10Term *p = a->l;
@@ -564,43 +578,69 @@ static I10Form *ta_rw_lit(const I10Lit *lit) {
   I10Term **args;
   int ground;
   const char *a0 = ta_rw_args(p, &args, &ground);
+  if (name[0] != '\x03' && args == p->args && !lit->neg) {
+    return (I10Form *)lf;
+  }
   I10Form *f = name[0] == '\x03'
     ? ta_apply_predicate(ta_op_ix(name + 1), ta_sort_ix(a0), args, p->nargs, ground)
-    : i10_flit(i10_lit(0, i10_atom(0, i10_app(p->fun, args, p->nargs), NULL)));
+    : i10_flit(i10_lit(0, (args == p->args) ? (I10Atom *)a
+                                            : i10_atom(0, i10_app(p->fun, args, p->nargs), NULL)));
   return lit->neg ? ta_not(f) : f;
 }
 
+// f rewritten, sharing the subformulas that do not change.
 static I10Form *ta_rw(const I10Form *f) {
   switch (f->kind) {
     case I10F_LIT:
-      return ta_rw_lit(f->lit);
-    case I10F_NOT:
-      return ta_not(ta_rw(f->k[0]));
+      return ta_rw_lit(f);
+    case I10F_NOT: {
+      I10Form *k = ta_rw(f->k[0]);
+      return (k == f->k[0] && !ta_const(k)) ? (I10Form *)f : ta_not(k);
+    }
     case I10F_AND:
     case I10F_OR: {
-      int conj = (f->kind == I10F_AND);
+      int conj = (f->kind == I10F_AND), copied = 0;
       I10Vec ks = {NULL, 0, 0};
       for (int i = 0; i < f->n; i++) {
         I10Form *k = ta_rw(f->k[i]);
         if (conj ? i10_is_false(k) : i10_is_true(k)) {
           return k;
         }
-        if (!ta_const(k)) {
+        if (!copied && (k != f->k[i] || ta_const(k))) {
+          copied = 1;
+          for (int j = 0; j < i; j++) {
+            i10_push(&ks, f->k[j]);
+          }
+        }
+        if (copied && !ta_const(k)) {
           i10_push(&ks, k);
         }
+      }
+      if (!copied && f->n > 1) {
+        return (I10Form *)f;
+      }
+      if (!copied && f->n == 1) {
+        return f->k[0];
       }
       if (ks.n == 0) {
         return ta_truth(conj);
       }
       return (ks.n == 1) ? (I10Form *)ks.v[0] : i10_flist(f->kind, (I10Form **)ks.v, ks.n);
     }
-    case I10F_EQUIV:
-      return ta_iff(ta_rw(f->k[0]), ta_rw(f->k[1]));
-    case I10F_CONN:
-      return ta_conn(f->conn, ta_rw(f->k[0]), ta_rw(f->k[1]));
+    case I10F_EQUIV: {
+      I10Form *a = ta_rw(f->k[0]), *b = ta_rw(f->k[1]);
+      return (a == f->k[0] && b == f->k[1] && !ta_const(a) && !ta_const(b)) ? (I10Form *)f
+                                                                           : ta_iff(a, b);
+    }
+    case I10F_CONN: {
+      I10Form *a = ta_rw(f->k[0]), *b = ta_rw(f->k[1]);
+      return (a == f->k[0] && b == f->k[1] && !ta_const(a) && !ta_const(b))
+        ? (I10Form *)f
+        : ta_conn(f->conn, a, b);
+    }
     default: {
       I10Form *b = ta_rw(f->k[0]);
-      return ta_const(b) ? b : i10_fq(f->kind, f->vs, b);
+      return ta_const(b) ? b : (b == f->k[0]) ? (I10Form *)f : i10_fq(f->kind, f->vs, b);
     }
   }
 }
@@ -2413,6 +2453,9 @@ static void tff_arith_attach(void) {
 // a give-up naming what is outside TF0.  The result is malloc'd.
 #include "tff_proof.c"
 
+// Set by tests that read the translated records after the erasure.
+static int g_te_keep_nodes;
+
 static char *tff_erase_relevance(char *text, FofRelevance relevance) {
   g_prov_lift = NULL;
   g_fof_arith_attach = NULL;
@@ -2454,6 +2497,7 @@ static char *tff_erase_relevance(char *text, FofRelevance relevance) {
   if (setjmp(g_i10_jb) != 0) {
     char why[sizeof g_i10_msg + 32];
     snprintf(why, sizeof why, "typed input: %s", g_i10_msg);
+    g_i10_nodes_apart = 0;
     g_i10_tff = 0;
     tff_native_reset();
     i10_arena_free();
@@ -2461,7 +2505,9 @@ static char *tff_erase_relevance(char *text, FofRelevance relevance) {
     free(text);
     tp_giveup(why);
   }
+  g_i10_nodes_apart = 1;
   te_run(text, relevance);
+  g_i10_nodes_apart = 0;
   g_i10_tff = 0;
   int typed_proof = !g_cli_tf1 && !g_cli_thf;
 #ifndef THVM_TPTP_EMBEDDED
@@ -2477,6 +2523,10 @@ static char *tff_erase_relevance(char *text, FofRelevance relevance) {
   }
   if (g_prov_lift == NULL && g_fof_arith_attach == NULL) {
     i10_arena_free();
+  } else if (!g_cli_tf1 && !g_te_keep_nodes) {
+    // The records are written out; the search and the proof lift read
+    // only the symbols and tables (TF1's names hold their types as terms).
+    i10_nodes_free();
   }
   free(text);
   return g_te_out.s;

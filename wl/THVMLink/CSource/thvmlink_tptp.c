@@ -1239,6 +1239,30 @@ static const char *tptp_solve(const char *text, double deadline, TptpSolveOption
     if (r != 0) {
       return tptp_status_from_r(r);
     }
+    // The tfa workstream's slot: order-only axioms and native arithmetic,
+    // early, for the proofs the ground arithmetic check (fol_arith_refute)
+    // closes within a few thousand steps.
+    static const FofPick FOF_SUP_TFA_TH[] = {
+      {"vamp-pre", 0.3}, {"vamp-lpo", 0.25}, {"vamp-sos", 0.25}, {"vamp-lpo-sac", 0.2},
+    };
+    if (g_tptp_raw_pre != NULL && cli_wall_now() < deadline && !embedded_abort_requested()) {
+      const char *early = NULL;
+      FofRelevance no_rel = {0};
+      if (tptp_load_phase(g_tptp_raw_pre, 0, 1, 1, 2, 0, no_rel, deadline,
+                          &pre, &clauses, &goals, &count, &early)) {
+        heap_base = HEAP_NEXT;
+        embedded_free(pre);
+        n_picks = fof_sup_picks(FOF_SUP_TFA_TH, sizeof FOF_SUP_TFA_TH / sizeof FOF_SUP_TFA_TH[0],
+                                picks);
+        r = tptp_run_cfg_list(clauses, goals, count, picks, n_picks,
+                              0.10 * wall, deadline, options, heap_base);
+        if (r != 0) {
+          return tptp_status_from_r(r);
+        }
+      } else if (tptp_status_decided(early)) {
+        return early;
+      }
+    }
     if (g_tptp_raw_pre != NULL && cli_wall_now() < deadline && !embedded_abort_requested()) {
       const char *early = NULL;
       FofRelevance no_rel = {0};

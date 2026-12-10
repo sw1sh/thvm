@@ -24,11 +24,13 @@ static KboCmp paramod_kbo(const void *cfg, Term a, Term b) {
 }
 
 // --- interpreted arithmetic (src/fol/arith.c) ---------------------------
-// $int numerals -50..50 at labels 150 + n; the operations at 40..43.
-#define AR_SUM  40u
-#define AR_PROD 41u
-#define AR_NEG  42u
-#define AR_LESS 43u
+// $int numerals -50..50 at labels 150 + n; the operations at 40..43, and
+// the $rat comparison at 44 for the tests that register it.
+#define AR_SUM   40u
+#define AR_PROD  41u
+#define AR_NEG   42u
+#define AR_LESS  43u
+#define AR_RLESS 44u
 
 static u32 ar_lab(int n) { return (u32)(150 + n); }
 static Term ar_num(int n) { return k(ar_lab(n)); }
@@ -5018,6 +5020,109 @@ int main(void) {
                                pred1(P_Q, v(0))}, (u8[]){1u, 0u});
     CHECK(fol_arith_gve(c) == NULL);
     fol_clause_free(c);
+  }
+
+  TEST_BEGIN("fol/arith-ground-refute");
+  {
+    // Ground literals refuted by linear arithmetic, with the core that the
+    // refutation uses; a, b, c, d are $int constants by their comparisons.
+    ar_setup();
+    Term a = k(L_a), b = k(L_b), c = k(L_c), d = k(L_d);
+    u32 core[64];
+    // a < b, b < c, ~(a < c), and d < a, which the refutation does not need.
+    FolLit l1[4] = {{pred2(AR_LESS, a, b), 0}, {pred2(AR_LESS, b, c), 0},
+                    {pred2(AR_LESS, a, c), 1}, {pred2(AR_LESS, d, a), 0}};
+    u32 n = fol_arith_refute(l1, 4u, core);
+    CHECK_EQ(n, 3u);
+    CHECK(n == 3u && core[0] == 0u && core[1] == 1u && core[2] == 2u);
+    CHECK_EQ(fol_arith_refute(l1, 2u, core), 0u);
+    CHECK_EQ(fol_arith_refute(l1 + 3, 1u, core), 0u);
+    // No integer lies strictly between a and a + 1.
+    FolLit l2[2] = {{pred2(AR_LESS, a, b), 0}, {pred2(AR_LESS, b, ar_sum(a, ar_num(1))), 0}};
+    CHECK_EQ(fol_arith_refute(l2, 2u, core), 2u);
+    // 2 * a = 2 * b + 1 has no integer solution.
+    FolLit l3[1] = {{pred2(FOL_LAB_EQ, ar_prod(ar_num(2), a),
+                           ar_sum(ar_prod(ar_num(2), b), ar_num(1))), 0}};
+    CHECK_EQ(fol_arith_refute(l3, 1u, core), 1u);
+    // a <= b, b <= a and a != b.
+    FolLit l4[3] = {{pred2(FOL_LAB_EQ, a, b), 1}, {pred2(AR_LESS, b, a), 1},
+                    {pred2(AR_LESS, a, b), 1}};
+    CHECK_EQ(fol_arith_refute(l4, 3u, core), 3u);
+    CHECK_EQ(fol_arith_refute(l4, 2u, core), 0u);
+    // f(a) + f(a) = 7 equates an unknown to 7/2; f(a) is one unknown.
+    Term fa = pred1(L_f, a);
+    FolLit l5[2] = {{pred2(FOL_LAB_EQ, ar_sum(fa, fa), ar_num(7)), 0}, {pred2(AR_LESS, a, fa), 0}};
+    CHECK_EQ(fol_arith_refute(l5, 2u, core), 1u);
+    CHECK(core[0] == 0u);
+    // A literal that is no arithmetic comparison is not read.
+    FolLit l6[1] = {{pred1(P_Q, a), 0}};
+    CHECK(!fol_arith_theory_lit(l6[0]));
+    CHECK_EQ(fol_arith_refute(l6, 1u, core), 0u);
+    // a = c joins two unknowns: a < b, b < c, c = a.
+    FolLit l7[3] = {{pred2(AR_LESS, a, b), 0}, {pred2(AR_LESS, b, c), 0},
+                    {pred2(FOL_LAB_EQ, c, a), 0}};
+    CHECK_EQ(fol_arith_theory_lit(l7[2]), 1u);
+    CHECK_EQ(fol_arith_refute(l7, 3u, core), 3u);
+    // a < b over $int and b < a over $rat: an element's value in one sort
+    // says nothing of its value in another, so a is two unknowns.
+    fol_arith_op(AR_RLESS, FOL_AR_RAT, FOL_AR_LESS);
+    FolLit l8[2] = {{pred2(AR_LESS, a, b), 0}, {pred2(AR_RLESS, b, a), 0}};
+    CHECK_EQ(fol_arith_refute(l8, 2u, core), 0u);
+    FolLit l9[2] = {{pred2(AR_RLESS, a, b), 0}, {pred2(AR_RLESS, b, a), 0}};
+    CHECK_EQ(fol_arith_refute(l9, 2u, core), 2u);
+    // a * c != b * c with a = b: the row (a - b) * c = 0 refutes them, which
+    // no linear reading of the unknowns a * c and b * c does.
+    FolLit l10[2] = {{pred2(FOL_LAB_EQ, ar_prod(a, c), ar_prod(b, c)), 1}, {pred2(FOL_LAB_EQ, a, b), 0}};
+    CHECK_EQ(fol_arith_refute(l10, 2u, core), 2u);
+    // f(b) = d * f(c), f(c) = c * f(a), e = d * c and f(b) != e * f(a), the
+    // shape of an unfolded factorial: d * f(c) = d * c * f(a) = e * f(a).
+    Term fb = pred1(L_f, b), fc = pred1(L_f, c), e = k(2002u);
+    FolLit l11[4] = {{pred2(FOL_LAB_EQ, fb, ar_prod(e, fa)), 1},
+                     {pred2(FOL_LAB_EQ, fb, ar_prod(d, fc)), 0},
+                     {pred2(FOL_LAB_EQ, fc, ar_prod(c, fa)), 0},
+                     {pred2(FOL_LAB_EQ, e, ar_prod(d, c)), 0}};
+    CHECK_EQ(fol_arith_refute(l11, 4u, core), 4u);
+    CHECK_EQ(fol_arith_refute(l11, 3u, core), 0u);
+  }
+
+  TEST_BEGIN("fol/arith-theory-check");
+  {
+    // a < b, b < c, ~(a < c) as input units: no inference applies, the
+    // theory check refutes them through the arithmetic tautology
+    // ~(a < b) | ~(b < c) | a < c.
+    ar_setup();
+    Term a = k(L_a), b = k(L_b), c = k(L_c);
+    CnfState *s = cnf_init(4096);
+    CHECK(cnf_add_clause(s, ar_clause(1u, (Term[]){pred2(AR_LESS, a, b)}, (u8[]){0u})) >= 0);
+    CHECK(cnf_add_clause(s, ar_clause(1u, (Term[]){pred2(AR_LESS, b, c)}, (u8[]){0u})) >= 0);
+    CHECK(cnf_add_clause(s, ar_clause(1u, (Term[]){pred2(AR_LESS, a, c)}, (u8[]){1u})) >= 0);
+    CHECK_EQ(cnf_run(s), ATP_PROVED);
+    u32 lemmas = 0u;
+    for (u32 i = 0; i < s->n; i++) {
+      lemmas += (s->trace[i].rule == FOL_INF_ARITH);
+    }
+    CHECK_EQ(lemmas, 1u);
+    cnf_free(s);
+    // Under AVATAR, b < a | c < a splits; a + 1 < b refutes the first
+    // branch and a < c the second, each by arithmetic alone.
+    s = cnf_init(4096);
+    cnf_set_avatar(s, 1u);
+    CHECK(cnf_add_clause(s, ar_clause(2u, (Term[]){pred2(AR_LESS, b, a), pred2(AR_LESS, c, a)},
+                                      (u8[]){0u, 0u})) >= 0);
+    CHECK(cnf_add_clause(s, ar_clause(1u, (Term[]){pred2(AR_LESS, ar_sum(a, ar_num(1)), b)},
+                                      (u8[]){0u})) >= 0);
+    CHECK(cnf_add_clause(s, ar_clause(1u, (Term[]){pred2(AR_LESS, a, c)}, (u8[]){0u})) >= 0);
+    CHECK_EQ(cnf_run(s), ATP_PROVED);
+    CHECK_EQ(s->n_refut, 2u);
+    cnf_free(s);
+    // Without arithmetic the same units saturate.
+    fol_arith_reset();
+    s = cnf_init(4096);
+    CHECK(cnf_add_clause(s, ar_clause(1u, (Term[]){pred2(AR_LESS, a, b)}, (u8[]){0u})) >= 0);
+    CHECK(cnf_add_clause(s, ar_clause(1u, (Term[]){pred2(AR_LESS, b, c)}, (u8[]){0u})) >= 0);
+    CHECK(cnf_add_clause(s, ar_clause(1u, (Term[]){pred2(AR_LESS, a, c)}, (u8[]){1u})) >= 0);
+    CHECK_EQ(cnf_run(s), ATP_QUEUE_EMPTY);
+    cnf_free(s);
   }
 
   TEST_BEGIN("fol/arith-saturation");

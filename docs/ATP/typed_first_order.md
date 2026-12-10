@@ -40,14 +40,19 @@ If the front end leaves an open problem, the clausal pre-pass and
 superposition configurations run in sequence over one clausification.
 Each attempt gets a deadline within the call's wall time.
 
-A TFA problem is clausified three times in turn, once per encoding of its
+A TFA problem is clausified four times in turn, by three encodings of its
 arithmetic (item 5 of [Arithmetic (TFA)](#arithmetic-tfa)):
 
 | Encoding | Attempts, in order (share of the wall) |
 | --- | --- |
 | all theory axioms (`--tfa-axioms=0`) | `FOF_SUP_VAMP` (30%), `sup-unfold` (3%), the pre-pass (3%) |
+| order and successor axioms, native sort guards (`--tfa-axioms=1 --tff-guards=2`) | `vamp-pre`, `vamp-lpo`, `vamp-sos`, `vamp-lpo-sac` (10%) |
 | no axioms (`--tfa-axioms=2`, Vampire's `tha=off`) | `FOF_SUP_TFA_NOAX` (18%), `sup-noax` (8%), `FOF_SUP_TFA_AX2` (10%) |
 | order and successor axioms, native sort guards (`--tfa-axioms=1 --tff-guards=2`) | `FOF_SUP_TFA_NAT` (10%), `FOF_SUP_VAMP` (the rest) |
+
+The second row is the early slot of the ground arithmetic check (item 6):
+the attempts in which it closes its proofs within a few thousand steps,
+which the last row reaches only past 10 s.
 
 `FOF_SUP_TFA_AX2` and `FOF_SUP_TFA_NAT` (`tools/atp_cli/fof_split.c`) name
 the attempts of the longer lists that a per-attempt sweep of the TFA
@@ -132,6 +137,12 @@ contains a symbol it cannot recover. At the command line,
 `--typed-proof=1` requests the same reconstruction and includes the
 input signature in the proof text. The in-process proof uses the
 signature of the given problem and declares the new witnesses.
+
+The translation keeps its term and formula nodes in an arena of their own
+and frees it once the erased text is written: the clausal search (which
+names new numerals) and the proof lift read only the symbol, numeral and
+name tables, so the nodes no longer count against the in-process load's
+memory cap while the clauses are built.
 
 The `GoalWeightedCompletion` strategy takes the same clausified input and
 encodes it as unit equations for the completion engine. It first rules out
@@ -247,13 +258,35 @@ AVATAR hands to an SMT solver, a decision procedure):
    again with up to 32 products some of whose nonlinear monomials occur in
    its rows, the others new, as `(b2 + 1)` times one equation and `(b1 + 1)`
    times another cancel each other's new monomials when two cross
-   multiplications are compared. When that is not enough either, each sign
-   (positive, zero, negative) of the atoms of its nonlinear monomials that
-   nothing bounds is a case too, so that `q = 0` gives `q b = 0` and `q > 0`
-   gives `(q - 1)(b - 1) >= 0`. An integer `x` and `$to_rat(x)` are
-   one unknown, since `$to_rat` is an order embedding. The caps (models,
-   products, monomials, rows, two seconds) only leave a conjecture
-   undecided.
+   multiplications are compared. A case with nonlinear monomials that still
+   stands gets products of degree 3: its inequalities in pairs, those of
+   degree 1 also in triples and times the squares of its atoms, and its
+   equations times its atoms and pairs of atoms (up to 1024). The phase one
+   of a floating-point simplex looks for a combination of the rows and
+   these products, nonnegative on the inequalities, whose monomials cancel
+   and whose constant is negative, or zero with a strict row in it
+   (`tv_prod3`): `a, b, c > 1` refute `abc + 2 <= a + b + c` through
+   `(a - 1)(b - 1)(c - 1) >= 0` and the products of pairs. Products of
+   four or more inequalities of degree 1, up to the case's degree, join
+   while they take at most half the candidates (Handelman's representation
+   of a polynomial positive on a polyhedron): `a, b, c > 0` refute
+   `(a + b + c)^4 < abc (a + b + c)`. The simplex
+   only chooses the products; Fourier-Motzkin elimination then refutes the
+   case exactly from the ones its combination uses, so rounding can lose a
+   refutation but never make one. When that is not enough either, each
+   sign (positive, zero, negative) of up to three atoms of its nonlinear
+   monomials that nothing bounds is a case too, so that `q = 0` gives
+   `q b = 0` and `q > 0` gives `(q - 1)(b - 1) >= 0`. The atoms whose sign
+   the products of pairs force come first, each found with the signs
+   before it assumed (`tv_split_atoms`): `q (x - a) = 1` and `x > a` force
+   `q > 0`, which with `m >= q (b - a)` and `b > a` forces `m > 0`. A real
+   quotient `q = $quotient(x, y)` gets its definition `q y = x` when the
+   case refutes `y = 0` and, through the same sign cases, `y <= 0` or
+   `y >= 0` (a quotient whose denominator's sign needs another quotient's
+   definition is tried again after the others). An integer `x` and
+   `$to_rat(x)` are one unknown, since `$to_rat` is an order embedding.
+   The caps (models, products, monomials, rows, two seconds) only leave a
+   conjecture undecided.
 
    When that fails, a second, wider pass runs, for the instances syntactic
    matching misses (what Vampire's unification with abstraction and theory
@@ -361,6 +394,17 @@ AVATAR hands to an SMT solver, a decision procedure):
      coefficient, so `2X + 3 != 53` solves to `X = 25`), into `C[X := s]`:
      a `gaussian_variable_elimination` step.
 
+   Beside these simplifications, the active ground units that compare or
+   equate terms are refuted together by linear arithmetic (Fourier-Motzkin
+   with integer tightening, and the products of their equations with the
+   monomials of their nonlinear terms), the arithmetic part of Vampire's AVATAR
+   modulo theories: the refuted core's negation is an
+   `arithmetic_tautology` step that resolves with the units to the empty
+   clause ([avatar.md](avatar.md), Arithmetic of ground units). An
+   element's value in one arithmetic sort says nothing of its value in
+   another in the merged model below, so a literal that would read a term
+   in a second sort is left out of the rows.
+
    The term ordering puts the registered symbols lowest in the precedence,
    numerals below operations, and a numeral the search creates joins them
    (`fol_arith_order`, as Vampire ranks interpreted symbols below the
@@ -455,6 +499,16 @@ disequation the leaf splits on that the case reads otherwise than the
 lemma prints it (rewritten, or normalized) gets a third case clause for its
 zero sign, the lemma's literals and `l = r`, refuted as `complementary` to
 the rewritten disequation, so that its trichotomy resolves.
+
+When no equation of a case has a unit coefficient left, the wide pass
+also solves an integer equation `a x + b y + c = 0` of two atoms over a
+parameter (`tv_param`): with `g = gcd(a, b)` dividing `c`, its integer
+solutions are `x = x0 + (b/g) t` and `y = y0 - (a/g) t` for a fresh
+integer constant `t`, and the other literals are rewritten with both. So
+`5a + 11b = 1` with `-36 < ab < -2` becomes a polynomial in `t` alone,
+which the integer root bound refutes (ARI664_1, ARI667_1, ARI668_1). A
+case refuted that way keeps no certificate: the parameter is no
+consequence of the literals.
 
 Before a certificate is written it is redone over the polynomials of its
 literals (`tc_check`), apart from the rows the decision computed with:

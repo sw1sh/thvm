@@ -73,7 +73,7 @@ static const EraseCase k_erase[] = {
    "tff(id_decl,type,id:!>[A:$tType]:A>A)."
    "tff(p_decl,type,p:$int>$o). tff(q_decl,type,q:$int>$o)."
    "tff(ax,axiom,![X:$int]:$let(y:$int,y:=id($int,X),$ite(p(X),p(y),q(y)))).",
-   {"p(tx_let0(X))", "q(tx_let0(X))", "tx_let0(X) = id(ty_int,X)"},
+   {"(p(X) => p(id(ty_int,X)))", "(~ (p(X)) => q(id(ty_int,X)))"},
    {"tx_value", "tx_true", "tx_bool_exhaustive"}},
   {"polymorphic formula if shares its nested condition",
    "tff(id_decl,type,id:!>[A:$tType]:A>A)."
@@ -182,7 +182,7 @@ static const EraseCase k_erase[] = {
    "tff(g, conjecture, $less($product(3,4),$sum(10,3)) & $sum(5.55,-3.05) = 2.5"
    " & $quotient_e(7,-2) = -3 & $remainder_e(-7,-2) = 1 & $to_int(-2.5) = -3).",
    {"fof(g, conjecture, $true).\n"},
-   {"int_less", "real_"}},
+   {"int_less", "_sum(", "_quotient_e(", "_to_int("}},
   {"comparisons take their normal forms, and identities stay as written",
    "tff(a_decl, type, a: $int). tff(r_decl, type, r: $rat)."
    "tff(c1, axiom, $lesseq(a,3)). tff(c2, axiom, $greater(a,$difference(a,2)))."
@@ -242,9 +242,21 @@ static const EraseCase k_erase[] = {
    {"fof(c1, axiom, real_quotient(real_1,real_0) = real_round(real_5_2)).\n"},
    {NULL}},
   {"numerals alone keep an arithmetic sort ordinary",
-   "tff(p_decl, type, p: $int > $o). tff(c1, axiom, p(3)). tff(g, conjecture, ? [X: $int] : X != 1).",
-   {"fof(c1, axiom, p(int_3)).\n", "fof(g, conjecture, (? [X] : X != int_1)).\n"},
+   "tff(p_decl, type, p: $int > $o). tff(c1, axiom, p(3)). tff(g, conjecture, ? [X: $int] : (p(X) & X != 3)).",
+   {"fof(c1, axiom, p(int_3)).\n", "fof(g, conjecture, (? [X] : (p(X) & X != int_3))).\n"},
    {"int_less", "tag_int"}},
+  {"a numeral past 64 bits is read",
+   "tff(p_decl, type, p: $int > $o). tff(c1, axiom, p(123456789012345678901234567890)).",
+   {"fof(c1, axiom, p(int_123456789012345678901234567890)).\n"},
+   {NULL}},
+  {"a numeral past 64 bits is evaluated",
+   "tff(c1, axiom, 123456789012345678901234567890 = 1).",
+   {"fof(c1, axiom, $false).\n"},
+   {NULL}},
+  {"a TF1 numeral past 64 bits is evaluated",
+   LIST "tff(ax, axiom, 9223372036854775808 = 0).",
+   {"fof(ax, axiom, $false).\n"},
+   {NULL}},
   {"a quoted name spelled with a $ is an ordinary symbol",
    "tff(w_type, type, '$ki_world': $tType)."
    "tff(acc_decl, type, '$ki_acc': ('$ki_world' * '$ki_world') > $o)."
@@ -416,8 +428,8 @@ static const RefuseCase k_refuse[] = {
   {"tff(ax, axiom, $quotient(4, 2) = 2).", "$quotient is not defined on $int"},
   {"tff(ax, axiom, $sum(1) = 1).", "$sum takes 2 arguments, not 1"},
   {"tff(ax, axiom, ![X: $int]: $sum(X, 1)).", "$sum is used as a formula"},
-  {"tff(ax, axiom, 123456789012345678901234567890 = 1).",
-   "numeral 123456789012345678901234567890 does not fit in 64 bits"},
+  {"tff(ax, axiom, 12345678901234567890123456789012345678901 = 1).",
+   "numeral 12345678901234567890123456789012345678901 does not fit in 110 bits"},
   {"tff(c_decl, type, c: $real_t).", "type $real_t is outside TF0 and TFA"},
   {"tff(nil_decl, type, nil: !>[A: $tType]: list(A)).", "nil: undeclared type list"},
   {"tff(c_decl, type, c: list(a)).", "c: undeclared type list"},
@@ -438,7 +450,7 @@ static const RefuseCase k_refuse[] = {
   {LIST NIL "tff(ax, axiom, ![A: $tType]: $ite($true, nil(A), $false) = nil(A)).",
    "$ite branches have types list(A) and $o"},
   {LIST "tff(ax, axiom, $sum(1, 1.0) = 2).", "$sum on sorts $int and $real"},
-  {LIST "tff(ax, axiom, 9223372036854775808 = 0).", "does not fit in 64 bits"},
+  {LIST "tff(ax, axiom, 12345678901234567890123456789012345678901 = 0).", "does not fit in 110 bits"},
   {LIST "tff(ax, axiom, $quotient(2, 1) = 2).", "$quotient is not defined on $int"},
   {"tff(p_decl, type, p: $i > $o). tff(ax, axiom, ![X]: f(p(X)) = X).",
    "argument 1 of f has sort bool, declared $i"},
@@ -621,7 +633,17 @@ static const RunCase k_runs[] = {
   {"tfa/decreasing.p", NULL, NULL},
   {"tfa/goal_only.p", "Theorem", "--equals-goal=1"},
   {"tfa/not_theorem.p", "CounterSatisfiable", NULL},
-  {"tfa/no_model_claim.p", NULL, NULL},
+  {"tfa/no_model_claim.p", "Theorem", NULL},
+  {"tfa/two_atom_equation.p", "Theorem", NULL},
+  {"tfa/two_atom_equation_sat.p", "~Theorem", NULL},
+  {"tfa/degree_eleven.p", "Theorem", NULL},
+  {"tfa/degree_eleven_sat.p", "~Theorem", NULL},
+  {"tfa/degree_three.p", "Theorem", NULL},
+  {"tfa/degree_three_sat.p", "~Theorem", NULL},
+  {"tfa/degree_four.p", "Theorem", NULL},
+  {"tfa/degree_four_sat.p", "~Theorem", NULL},
+  {"tfa/quotient_signs.p", "Theorem", NULL},
+  {"tfa/quotient_signs_sat.p", "~Theorem", NULL},
   {"tfa/evaluated.p", "Theorem", NULL},
   {"tfa/finite_sort.p", "~Theorem", NULL},
   {"txf/bool_vars.p", "Theorem", NULL},
@@ -1360,7 +1382,10 @@ static void test_native_sort_encoding(void) {
   setenv("THVM_TFF_GUARDS", "2", 1);
   setenv("THVM_ATP_TYPED_PROOF", "1", 1);
   g_cli_want_proof = 1;
-  // 1. Multi-sorted retraction equation keeps unit shape with zero tags/guards.
+  // 1. Multi-sorted retraction equation keeps unit shape. j(i(X)) = X has a
+  // naked variable of s1, so s1 is not monotonic and keeps its sort tag even
+  // under sort-indexed equality (a naked variable of a finite sort would
+  // otherwise paramodulate into other sorts); s2 needs none.
   const char *retract_prob =
       "tff(s1_t,type,s1:$tType). tff(s2_t,type,s2:$tType)."
       "tff(i_t,type,i:s1 > s2). tff(j_t,type,j:s2 > s1)."
@@ -1369,10 +1394,11 @@ static void test_native_sort_encoding(void) {
       "tff(ax2,axiom,i(a) = i(b))."
       "tff(goal,conjecture,a = b).";
   char *erased = erase(retract_prob, why, sizeof why);
-  check(erased != NULL && strstr(erased, "tag_") == NULL &&
+  check(erased != NULL && strstr(erased, "thvm_eq_1(tag_s1(a),a)") != NULL &&
+        strstr(erased, "tag_s2") == NULL &&
         strstr(erased, "thvm_eq_1(") != NULL &&
         strstr(erased, "thvm_eq_2(") != NULL,
-        "native sort erase", "emits distinct sort-indexed equalities with zero tags");
+        "native sort erase", "emits distinct sort-indexed equalities and tags only the nonmonotonic sort");
   free(erased);
   i10_arena_free();
   tff_native_reset();
@@ -1611,6 +1637,48 @@ static void test_real_numeral_text(void) {
   check(tff_proof_real_text(&wide) == NULL, "real numeral text", "scaling past 128 bits");
 }
 
+// The translation's passes give a record they leave as it is back as the
+// same formula, not a copy: HWV088_2's 29 MB of mostly propositional
+// records, copied once per pass, ran past the embedded allocator's 1 GB.
+static void test_passes_share(void) {
+  const char *text =
+    "tff(s_type,type,s:$tType). tff(c_decl,type,c:s). tff(n_decl,type,n:$int)."
+    "tff(p_decl,type,p:s>$o). tff(q_decl,type,q:(s*s)>$o). tff(f_decl,type,f:s>s)."
+    "tff(r_decl,type,r:$int>$o)."
+    "tff(plain,axiom,![X:s]:(p(X) <=> (~q(X,f(c)) | f(X) = c)))."
+    "tff(arith,axiom,r($sum(n,1))).";
+  char why[256];
+  char *out = erase(text, why, sizeof why);
+  check(out != NULL, "passes share", why);
+  // The arena stays for the search's numerals and the proof lift, but the
+  // records' nodes are freed once written out.
+  check(out == NULL || (g_i10_arena != NULL && g_i10_nodes == NULL), "passes share",
+        "the erasure keeps the records' nodes");
+  free(out);
+  g_te_keep_nodes = 1;
+  out = erase(text, why, sizeof why);
+  g_te_keep_nodes = 0;
+  if (out == NULL) {
+    return;
+  }
+  const I10Input *plain = NULL;
+  for (int i = 0; i < g_i10_inputs.n; i++) {
+    const I10Input *in = (const I10Input *)g_i10_inputs.v[i];
+    if (strcmp(in->tag, "plain") == 0) {
+      plain = in;
+    }
+  }
+  check(g_cli_tfa && plain != NULL, "passes share", "the problem reads as TFA with its record");
+  if (g_cli_tfa && plain != NULL) {
+    check(tf_form(plain->f) == plain->f, "passes share", "the FOOL translation copies the record");
+    check(ta_rw(plain->f) == plain->f, "passes share", "the arithmetic rewriting copies the record");
+    g_tn_changed = 0;
+    check(tn_form(plain->f) == plain->f && !g_tn_changed, "passes share",
+          "the normalization copies the record");
+  }
+  free(out);
+}
+
 int main(int argc, char **argv) {
   if (argc == 3 && strcmp(argv[1], "--erase") == 0) {
     return print_erased(argv[2]);
@@ -1640,6 +1708,7 @@ int main(int argc, char **argv) {
   test_real_numeral_text();
   test_tfa_recursive_lpo();
   test_tfa_stage_picks();
+  test_passes_share();
   printf("test_atp_tff: %d checks, %d failed\n", g_checks, g_fails);
   return g_fails != 0;
 }
