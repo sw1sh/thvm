@@ -367,9 +367,9 @@ static void cnf_vgen_on_add(CnfState *s, u32 id) {
 
 // --- applying a unifier -----------------------------------------------
 
-// The argument array of a rebuilt node: buf, which holds 64; NULL past.
+// The argument array of a rebuilt node: buf up to 64, else the heap.
 static Term *cnf_vg_args(Term *buf, u32 n) {
-  return (n <= 64u) ? buf : NULL;
+  return (n <= 64u) ? buf : (Term *)malloc((size_t)n * sizeof(Term));
 }
 
 static void cnf_vg_args_free(Term *a, const Term *buf) {

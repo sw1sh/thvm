@@ -264,18 +264,27 @@ static u32 vt_from_term(FolVt *x, Term t, u8 vkind, u32 depth) {
     return VT_NONE;
   }
   u32 n = term_ctr_n(t);
-  u32 a[64];
-  if (n > 64u) {
+  u32 buf[64];
+  u32 *a = (n <= 64u) ? buf : (n <= 0xFFFFu) ? (u32 *)malloc((size_t)n * sizeof(u32)) : NULL;
+  if (a == NULL) {
     x->oom = 1u;
     return VT_NONE;
   }
-  for (u32 i = 0; i < n; i++) {
+  u32 r = VT_NONE;
+  u32 i = 0u;
+  for (; i < n; i++) {
     a[i] = vt_from_term(x, term_ctr_at(t, i), vkind, depth + 1u);
     if (a[i] == VT_NONE) {
-      return VT_NONE;
+      break;
     }
   }
-  return vt_intern(x, VT_FUN, term_ext(t), (u16)n, a);
+  if (i == n) {
+    r = vt_intern(x, VT_FUN, term_ext(t), (u16)n, a);
+  }
+  if (a != buf) {
+    free(a);
+  }
+  return r;
 }
 
 static u8 vt_is_var(const FolVt *x, u32 c) {
@@ -1131,8 +1140,9 @@ static void vt_query(FolVt *x, VtTree *t, const u32 *args, u32 n, VtHit hit, voi
 
 static void fol_vt_unify_lit(FolVt *x, VtTree *t, Term atom, VtHit hit, void *ctx) {
   u32 n = (term_tag(atom) == TAG_CTR) ? term_ctr_n(atom) : 0u;
-  u32 a[64];
-  if (n > 64u) {
+  u32 buf[64];
+  u32 *a = (n <= 64u) ? buf : (u32 *)malloc((size_t)n * sizeof(u32));
+  if (a == NULL) {
     x->oom = 1u;
     vt_done(x);
     return;
@@ -1147,6 +1157,9 @@ static void fol_vt_unify_lit(FolVt *x, VtTree *t, Term atom, VtHit hit, void *ct
   }
   if (i == n) {
     vt_query(x, t, a, n, hit, ctx);
+  }
+  if (a != buf) {
+    free(a);
   }
   vt_done(x);
 }

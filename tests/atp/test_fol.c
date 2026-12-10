@@ -4374,6 +4374,53 @@ int main(void) {
   }
   g_fol_lost = 0u;
 
+  TEST_BEGIN("fol/vgen-wide-terms");
+  {
+    // p(sk(X0..X69)) | ~q(X5), q(a), ~p(sk(X0..X4,b,X6..X69)): satisfiable.
+    // Vampire's generation order resolves q(a) into the first clause; its
+    // walkers held 64 arguments, and sk's 70 came out without the binding
+    // X5 = a: p(sk(X0..X69)), which refutes the third clause (HWV082+1 of
+    // TPTP, Skolem functions of 102 arguments).  The resolvent carries the
+    // binding, the trees take the wide keys, and the set saturates.
+    enum { NW = 70u };
+    g_fol_lost = 0u;
+    CnfState *s = cnf_init(256);
+    cnf_set_kbo(s, &skbo);
+    cnf_set_select(s, CNF_SELECT_NEG_EQ_LARGEST);
+    cnf_set_vgen(s, 1u);
+    Term xs[NW];
+    for (u32 i = 0; i < NW; i++) {
+      xs[i] = v(i);
+    }
+    FolClause *c1 = fol_clause_new(2);
+    c1->lits[0] = (FolLit){ .atom = pred1(P_P, term_new_ctr(L_d, xs, NW)), .sign = 0 };
+    c1->lits[1] = (FolLit){ .atom = pred1(P_Q, v(5)), .sign = 1 };
+    FolClause *c2 = fol_clause_new(1);
+    c2->lits[0] = (FolLit){ .atom = pred1(P_Q, k(L_a)), .sign = 0 };
+    xs[5] = k(L_b);
+    FolClause *c3 = fol_clause_new(1);
+    c3->lits[0] = (FolLit){ .atom = pred1(P_P, term_new_ctr(L_d, xs, NW)), .sign = 1 };
+    CHECK(cnf_add_clause(s, c1) >= 0);
+    CHECK(cnf_add_clause(s, c2) >= 0);
+    CHECK(cnf_add_clause(s, c3) >= 0);
+    CHECK_EQ(cnf_run(s), ATP_QUEUE_EMPTY);
+    CHECK_EQ(g_fol_lost, 0u);
+    CHECK_EQ(cnf_saturation_complete(s), 1u);
+    u32 found = 0u;
+    for (u32 i = 0; i < s->n; i++) {
+      const FolClause *c = s->clauses[i];
+      if (c == NULL || c->n_lits != 1u || term_ext(c->lits[0].atom) != P_P ||
+          c->lits[0].sign != 0u) {
+        continue;
+      }
+      CHECK(kbo_eq(term_ctr_at(term_ctr_at(c->lits[0].atom, 0), 5), k(L_a)));
+      found++;
+    }
+    CHECK_EQ(found, 1u);
+    cnf_free(s);
+  }
+  g_fol_lost = 0u;
+
   TEST_BEGIN("fol/avatar-saturation-parked-redundant");
   {
     // A clause parked by another's conditional simplification is redundant
