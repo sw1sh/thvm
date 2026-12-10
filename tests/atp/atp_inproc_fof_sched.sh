@@ -3,9 +3,9 @@
 # wl/THVMLink/CSource/thvmlink_tptp.c) runs the age-depth lanes
 # FOF_SUP_VAMP_SINE (vamp-s-*) after FOF_SUP_VAMP.  COL043-2 of TPTP (a
 # combinator fixed point, 4 clauses) is proved by vamp-s-urr in a fraction
-# of a second and by none of the portfolio's other lanes within 15 s, so
-# the portfolio proves it only when it reaches those lanes.  The lane
-# alone (THVM_TPTP_LANE) proves it too.
+# of a second, and within 15 s by no earlier lane of the portfolio but
+# vamp-urr, which proves it under Vampire's order (TPTP_VORDER_LANES).  The
+# lane vamp-s-urr alone (THVM_TPTP_LANE) proves it too.
 #
 # Usage: tests/atp/atp_inproc_fof_sched.sh [bin/tptp_inproc]
 #   WALL (default 30) is the portfolio's --wall; the lanes' slices are
