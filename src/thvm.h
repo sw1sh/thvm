@@ -1595,6 +1595,7 @@ typedef Term (*PrimFn)(Term *args);
 // further down (forward-decl + `typedef struct KernelEntry { ... }`),
 // used in the struct-tag form so the signatures compile before the
 // full body is seen.
+u32          kvar_pack_extent(u32 var_id);
 int          kvar_extent_is_var(u32 packed_extent);
 u32          kvar_extent_var_id(u32 packed_extent);
 u32          kvar_extent_static(u32 packed_extent);
