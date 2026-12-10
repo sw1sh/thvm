@@ -950,9 +950,9 @@ static const FofPpCfg *tptp_lane_by_name(const char *name) {
     {&TPTP_CFG_SINE_REV_SOS, 1u},
     {&TPTP_CFG_NATIVE_SOS, 1u},
     {&TPTP_CFG_NATIVE_S2A, 1u},
-    {&TPTP_CFG_NOAX, 1u},
     {TPTP_VCASC_LANES, sizeof TPTP_VCASC_LANES / sizeof TPTP_VCASC_LANES[0]},
     {TPTP_VCASC2_LANES, sizeof TPTP_VCASC2_LANES / sizeof TPTP_VCASC2_LANES[0]},
+    {&TPTP_CFG_NOAX, 1u},
   };
   for (size_t l = 0; l < sizeof LISTS / sizeof LISTS[0]; l++) {
     for (size_t i = 0; i < LISTS[l].n; i++) {
