@@ -122,7 +122,15 @@ HWV state-machine problems declare their states `constB0` to `constB200`
 along `nextState` and list their clock facts from `constB200` down:
 numbered as the text names them, HWV044_10 had no model at 15 s; numbered
 as declared, the multi-sorted search refutes sizes 1 to 11 and finds the
-model at 12 in 0.05 s (Vampire 0.2 s).
+model at 12 in 0.05 s (Vampire 0.2 s). Each sort the inference below
+finds numbers its constants on its own, in the single-sorted climb as in
+the multi-sorted search (`fmb_const_chain`): a model permuted within each
+sort stays a model of the flat clauses. Numbered as one sequence, the
+three bit indices of HWV042-2 cut into its chain of states, and the climb
+took 2.5 s to refute sizes 1 to 15 and claim 16; numbered apart, 0.03 s.
+The extension of the order to unary function cells (with at most 32
+constants) assumes one permutation of the whole domain, so it is left out
+when the constants span two sorts.
 
 **The budget.** Before a size is built, its new ground literals and cells are
 counted from the flat clauses (`n^v - (n-1)^v` instances each) and the

@@ -16,8 +16,9 @@
 // claimed; past the label range, a problem true when every atom is true is
 // Satisfiable and one with a negation or a conjecture is not; the
 // symmetry breaking numbers typed input's constants as declared and
-// untyped input's as the text first names them; the multi-sorted search
-// grows a monotonic sort by a quarter after a cheap refutation;
+// untyped input's as the text first names them, each inferred sort's
+// apart; the multi-sorted search grows a monotonic sort by a quarter after
+// a cheap refutation;
 // a model the check rejects (the test hook g_fmb_corrupt negates the found
 // predicate tables) is not printed; arithmetic (TFA), polymorphic (TF1)
 // and higher-order (TH0) input is never claimed; THVM_ATP_FMB=0 makes the
@@ -405,6 +406,37 @@ int main(void) {
     g_fmb_typed = 0;
     fmb_reset();
     pc_sym_reset();
+  }
+
+  // The climb numbers each inferred sort's constants on their own: p(a),
+  // p(b) and q(c) put a and b in one sort and c in another.
+  {
+    memset(&g_fmb, 0, sizeof g_fmb);
+    FmbSym sym[5];
+    memset(sym, 0, sizeof sym);
+    sym[0].pred = sym[1].pred = 1u;
+    sym[0].arity = sym[1].arity = 1u;
+    static u32 cl[24] = {
+      1u, 2u, FMB_K_PRED, 0u, 0u, FMB_K_FUN, 2u, 0u,   // p(x) | a != x
+      1u, 2u, FMB_K_PRED, 0u, 0u, FMB_K_FUN, 3u, 0u,   // p(x) | b != x
+      1u, 2u, FMB_K_PRED, 1u, 0u, FMB_K_FUN, 4u, 0u,   // q(x) | c != x
+    };
+    u64 cl_off[3] = { 0u, 8u, 16u };
+    g_fmb.sym = sym;
+    g_fmb.nsym = 5u;
+    g_fmb.cl = cl;
+    g_fmb.cl_off = cl_off;
+    g_fmb.ncl = 3u;
+    u32 cord[3] = { 2u, 3u, 4u };
+    int ok = fmb_const_chain(cord, 3u);
+    check(ok && g_fmb.csort[0] == g_fmb.csort[1] && g_fmb.csort[0] != g_fmb.csort[2] &&
+          g_fmb.cprev[0] == 0xFFFFFFFFu && g_fmb.cprev[1] == 0u && g_fmb.cprev[2] == 0xFFFFFFFFu &&
+          g_fmb.csorts, "const_chain", "a and b chained, c on its own");
+    printf("  const_chain: sorts %u %u %u, previous %d %d %d\n", g_fmb.csort[0], g_fmb.csort[1],
+           g_fmb.csort[2], (int)g_fmb.cprev[0], (int)g_fmb.cprev[1], (int)g_fmb.cprev[2]);
+    free(g_fmb.csort);
+    free(g_fmb.cprev);
+    memset(&g_fmb, 0, sizeof g_fmb);
   }
 
   // Multi-sorted growth: each monotonic sort of the core one larger, a

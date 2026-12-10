@@ -48,6 +48,7 @@
 #define FMB_SIZE_CONFLICTS 30000u
 #define FMB_OPEN_MAX 64u
 #define FMB_DEEP_N 9u
+#define FMB_MS_MAX_SORTS 255u
 
 enum { FMB_K_PRED = 1, FMB_K_FUN = 2, FMB_K_EQ = 3, FMB_K_TRUE = 4 };
 
@@ -97,6 +98,9 @@ typedef struct {
   u32     refuted_n;           // every size up to this one refuted
   u32    *cord;                // the constants in input order: fmb_const_order
   u32     ncord, cord_nsym;
+  u16    *csort;               // the inferred sort of cord[k]
+  u32    *cprev;               // the cord position of the previous constant of that sort
+  u8      csorts;              // the constants span two sorts or more
 } Fmb;
 
 static Fmb g_fmb;
@@ -137,6 +141,8 @@ static void fmb_reset(void) {
   free(g_fmb.sym); free(g_fmb.hkey); free(g_fmb.hval);
   free(g_fmb.cl); free(g_fmb.cl_off);
   free(g_fmb.cord);
+  free(g_fmb.csort);
+  free(g_fmb.cprev);
   cdcl_free(g_fmb.sat);
   memset(&g_fmb, 0, sizeof g_fmb);
 }
@@ -309,6 +315,10 @@ static const u32 *fmb_const_order(u32 *n) {
     if (cord != NULL) {
       g_fmb.cord = cord;
     }
+    free(g_fmb.csort);
+    free(g_fmb.cprev);
+    g_fmb.csort = NULL;
+    g_fmb.cprev = NULL;
     u32 m = 0u;
     if (key == NULL || cord == NULL || !fmb_const_rank(key, &m)) {
       free(key);
@@ -1091,6 +1101,152 @@ static void fmb_uf_union(u32 *uf, u32 a, u32 b) {
   }
 }
 
+// The first slot (argument or value position) of each symbol, nsym + 1
+// entries, and the first variable of each flat clause, ncl + 1; 0 when
+// there are no slots or too many to number.
+static int fmb_slot_offsets(u32 *sym_off, u64 *cl_voff) {
+  u64 nslots = 0u;
+  for (u32 i = 0; i < g_fmb.nsym; i++) {
+    sym_off[i] = (u32)nslots;
+    nslots += g_fmb.sym[i].arity + (g_fmb.sym[i].pred ? 0u : 1u);
+  }
+  sym_off[g_fmb.nsym] = (u32)nslots;
+  u64 nvt = 0u;
+  for (u32 ci = 0; ci < g_fmb.ncl; ci++) {
+    cl_voff[ci] = nvt;
+    nvt += g_fmb.cl[g_fmb.cl_off[ci]];
+  }
+  cl_voff[g_fmb.ncl] = nvt;
+  return nslots > 0u && nslots + nvt < 0x7FFFFFFFu;
+}
+
+// Sort inference over the flat clauses: the slots that one variable of a
+// clause occupies, or that an equation x = y joins, fall into one sort
+// (union-find over slots and variables).  Fills slot_sort (one per slot)
+// and var_sort (one per clause variable); *free_sort is the sort of the
+// variables in no slot, 0xFFFFFFFF when there are none.  0 past
+// FMB_MS_MAX_SORTS sorts or when memory runs out.
+static int fmb_infer_sorts(const u32 *sym_off, const u64 *cl_voff, u16 *slot_sort, u16 *var_sort,
+                           u32 *nsorts, u32 *free_sort) {
+  u64 nslots = sym_off[g_fmb.nsym], nvt = cl_voff[g_fmb.ncl];
+  u32 nn = (u32)(nslots + nvt);
+  u32 *uf = (u32 *)malloc((size_t)nn * sizeof(u32));
+  u16 *root_sort = (u16 *)malloc((size_t)nn * sizeof(u16));
+  if (uf == NULL || root_sort == NULL) {
+    free(uf);
+    free(root_sort);
+    return 0;
+  }
+  for (u32 i = 0; i < nn; i++) {
+    uf[i] = i;
+    root_sort[i] = 0xFFFFu;
+  }
+  for (u32 ci = 0; ci < g_fmb.ncl; ci++) {
+    const u32 *w = g_fmb.cl + g_fmb.cl_off[ci];
+    u32 base = (u32)(nslots + cl_voff[ci]);
+    u32 p = 2u;
+    for (u32 i = 0; i < w[1]; i++) {
+      u32 kind = w[p] & 0xFFu, si = w[p + 1u];
+      const u32 *a = w + p + 2u;
+      switch (kind) {
+        case FMB_K_PRED:
+        case FMB_K_FUN: {
+          u32 na = g_fmb.sym[si].arity + (kind == FMB_K_FUN ? 1u : 0u);
+          for (u32 k = 0; k < na; k++) {
+            fmb_uf_union(uf, base + a[k], sym_off[si] + k);
+          }
+          p += 2u + na;
+          break;
+        }
+        case FMB_K_EQ:
+          fmb_uf_union(uf, base + a[0], base + a[1]);
+          p += 4u;
+          break;
+        default:
+          p += 2u;
+          break;
+      }
+    }
+  }
+  u32 ns = 0u, fs = 0xFFFFFFFFu;
+  int ok = 1;
+  for (u32 i = 0; i < nn && ok; i++) {
+    u32 r = fmb_uf_find(uf, i);
+    if (root_sort[r] == 0xFFFFu) {
+      if (i >= nslots && fs != 0xFFFFFFFFu) {
+        root_sort[r] = (u16)fs;
+      } else if (ns >= FMB_MS_MAX_SORTS) {
+        ok = 0;
+        break;
+      } else {
+        if (i >= nslots) {
+          fs = ns;
+        }
+        root_sort[r] = (u16)ns++;
+      }
+    }
+    if (i < nslots) {
+      slot_sort[i] = root_sort[r];
+    } else {
+      var_sort[i - nslots] = root_sort[r];
+    }
+  }
+  free(uf);
+  free(root_sort);
+  *nsorts = ns;
+  *free_sort = fs;
+  return ok;
+}
+
+// The inferred sort of each constant of the symmetry order cord[0..m-1]
+// and the position of the previous constant of that sort, for
+// fmb_axioms; one sort for all when the inference fails.  0 when memory
+// runs out.
+static int fmb_const_chain(const u32 *cord, u32 m) {
+  if (g_fmb.csort != NULL) {
+    return 1;
+  }
+  u16 *cs = (u16 *)calloc((size_t)m + 1u, sizeof(u16));
+  u32 *cp = (u32 *)malloc(((size_t)m + 1u) * sizeof(u32));
+  u32 *sym_off = (u32 *)malloc(((size_t)g_fmb.nsym + 1u) * sizeof(u32));
+  u64 *cl_voff = (u64 *)malloc(((size_t)g_fmb.ncl + 1u) * sizeof(u64));
+  u16 *slot_sort = NULL, *var_sort = NULL;
+  if (cs == NULL || cp == NULL || sym_off == NULL || cl_voff == NULL) {
+    free(cs);
+    free(cp);
+    free(sym_off);
+    free(cl_voff);
+    return 0;
+  }
+  u32 ns = 0u, fs = 0u;
+  int ok = fmb_slot_offsets(sym_off, cl_voff);
+  if (ok) {
+    slot_sort = (u16 *)malloc((size_t)sym_off[g_fmb.nsym] * sizeof(u16));
+    var_sort = (u16 *)malloc(((size_t)cl_voff[g_fmb.ncl] + 1u) * sizeof(u16));
+    ok = slot_sort != NULL && var_sort != NULL &&
+         fmb_infer_sorts(sym_off, cl_voff, slot_sort, var_sort, &ns, &fs);
+  }
+  u32 last[FMB_MS_MAX_SORTS];
+  for (u32 t = 0; t < FMB_MS_MAX_SORTS; t++) {
+    last[t] = 0xFFFFFFFFu;
+  }
+  g_fmb.csorts = 0u;
+  for (u32 k = 0; k < m; k++) {
+    u16 srt = ok ? slot_sort[sym_off[cord[k]]] : 0u;
+    cs[k] = srt;
+    cp[k] = last[srt];
+    last[srt] = k;
+    g_fmb.csorts |= (u8)(srt != cs[0]);
+  }
+  free(sym_off);
+  free(cl_voff);
+  free(slot_sort);
+  free(var_sort);
+  g_fmb.csort = cs;
+  g_fmb.cprev = cp;
+  return 1;
+}
+
 // Positive equations of a flat clause before it is split: the slot of
 // each, and whether a variable of it is naked.  Records go to g_fmb.peq as
 // (symbol, position | naked << 31) pairs.
@@ -1365,7 +1521,7 @@ static int fmb_axioms(u32 n, CdclLit act) {
   }
   u32 nconst = 0u;
   const u32 *cord = fmb_const_order(&nconst);
-  if (cord == NULL) {
+  if (cord == NULL || !fmb_const_chain(cord, nconst)) {
     return 0;
   }
   for (u32 i = 0; i < g_fmb.nsym; i++) {
@@ -1407,26 +1563,38 @@ static int fmb_axioms(u32 n, CdclLit act) {
       }
     }
   }
-  // Constant number ci of the input order: c_i = n-1 is out when i < n-1,
-  // and needs an earlier constant at n-2 otherwise (the first 4n only).
-  for (u32 ci = 0; n >= 2u && ci < nconst && ci <= 4u * n + 8u; ci++) {
+  // Constant number k of its inferred sort, in the symmetry order: c_k =
+  // n-1 is out when k < n-1, and needs an earlier constant of the sort at
+  // n-2 otherwise (the first 4n + 8 of each sort).  Each sort's constants
+  // are numbered on their own, as the multi-sorted search does: a model
+  // permuted within each sort stays a model of the flat clauses.  Numbered
+  // as one sequence, the bit indices of HWV042-2 cut into its chain of
+  // states, and the climb took 2.5 s to refute sizes 1 to 15.
+  u32 kth[FMB_MS_MAX_SORTS];
+  memset(kth, 0, sizeof kth);
+  for (u32 ci = 0; n >= 2u && ci < nconst; ci++) {
+    u32 k = kth[g_fmb.csort[ci]]++;
+    if (k > 4u * n + 8u) {
+      continue;
+    }
     const FmbSym *s = &g_fmb.sym[cord[ci]];
-    if (ci < n - 1u) {
+    if (k < n - 1u) {
       CdclLit u = cdcl_lit(s->tab[n - 1u], 1);
       if (!fmb_add(&u, 1u)) {
         return 0;
       }
       continue;
     }
-    if (!cdcl_grow((void **)&g_fmb_buf, &g_fmb_buf_cap, (u64)ci + 2u, sizeof(CdclLit))) {
+    if (!cdcl_grow((void **)&g_fmb_buf, &g_fmb_buf_cap, (u64)k + 2u, sizeof(CdclLit))) {
       return 0;
     }
-    u32 m = 0;
-    g_fmb_buf[m++] = cdcl_lit(s->tab[n - 1u], 1);
-    for (u32 j = 0; j < ci; j++) {
-      g_fmb_buf[m++] = cdcl_lit(g_fmb.sym[cord[j]].tab[n - 2u], 0);
+    // The k earlier constants of the sort, earliest first.
+    g_fmb_buf[0] = cdcl_lit(s->tab[n - 1u], 1);
+    u32 m = k;
+    for (u32 j = g_fmb.cprev[ci]; j != 0xFFFFFFFFu; j = g_fmb.cprev[j]) {
+      g_fmb_buf[m--] = cdcl_lit(g_fmb.sym[cord[j]].tab[n - 2u], 0);
     }
-    if (!fmb_add(g_fmb_buf, m)) {
+    if (!fmb_add(g_fmb_buf, k + 1u)) {
       return 0;
     }
   }
@@ -1434,8 +1602,9 @@ static int fmb_axioms(u32 n, CdclLit act) {
   // function cells when few constants exist: for a fixed prefix ordering
   // c_0..c_{C-1}, f_0(0)..f_{U-1}(0), g_0(0,0).., f_0(1).., every cell t_k
   // with max argument A satisfies: t_k = d (for d >= A + 2) => some earlier
-  // cell t_j (j < k) equals d - 1.
-  if (n >= 3u && nconst <= 32u) {
+  // cell t_j (j < k) equals d - 1.  One permutation of the domain orders
+  // them all, so not with the constants of two sorts numbered apart.
+  if (n >= 3u && nconst <= 32u && !g_fmb.csorts) {
     const u32 *cells[128];
     u32 ncells = 0u;
     for (u32 j = 0; j < nconst && ncells < 128u; j++) {
@@ -3326,7 +3495,6 @@ static void fmb_free_all(void) {
 //   smaller monotonic sort copying its last element, and checked by
 //   fmb_claim_tables like any other.
 
-#define FMB_MS_MAX_SORTS   255u
 #define FMB_MS_MAX_SIZE    255u
 #define FMB_MS_QCAP        65536u
 #define FMB_MS_NOGOODS     65536u
@@ -3591,91 +3759,15 @@ static int fmb_ms_init(void) {
   g_fmb_ms = ms;
   ms->sym_off = (u32 *)malloc((size_t)(g_fmb.nsym + 1u) * sizeof(u32));
   ms->cl_voff = (u64 *)malloc((size_t)(g_fmb.ncl + 1u) * sizeof(u64));
-  if (ms->sym_off == NULL || ms->cl_voff == NULL) {
+  if (ms->sym_off == NULL || ms->cl_voff == NULL || !fmb_slot_offsets(ms->sym_off, ms->cl_voff)) {
     return 0;
   }
-  u64 nslots = 0u;
-  for (u32 i = 0; i < g_fmb.nsym; i++) {
-    ms->sym_off[i] = (u32)nslots;
-    nslots += g_fmb.sym[i].arity + (g_fmb.sym[i].pred ? 0u : 1u);
-  }
-  ms->sym_off[g_fmb.nsym] = (u32)nslots;
-  u64 nvt = 0u;
-  for (u32 ci = 0; ci < g_fmb.ncl; ci++) {
-    ms->cl_voff[ci] = nvt;
-    nvt += g_fmb.cl[g_fmb.cl_off[ci]];
-  }
-  ms->cl_voff[g_fmb.ncl] = nvt;
-  if (nslots == 0u || nslots + nvt >= 0x7FFFFFFFu) {
-    return 0;
-  }
-  u32 nn = (u32)(nslots + nvt);
-  u32 *uf = (u32 *)malloc((size_t)nn * sizeof(u32));
-  u16 *root_sort = (u16 *)malloc((size_t)nn * sizeof(u16));
+  u64 nslots = ms->sym_off[g_fmb.nsym], nvt = ms->cl_voff[g_fmb.ncl];
   ms->slot_sort = (u16 *)malloc((size_t)nslots * sizeof(u16));
   ms->var_sort = (u16 *)malloc((size_t)(nvt + 1u) * sizeof(u16));
-  if (uf == NULL || root_sort == NULL || ms->slot_sort == NULL || ms->var_sort == NULL) {
-    free(uf);
-    free(root_sort);
-    return 0;
-  }
-  for (u32 i = 0; i < nn; i++) {
-    uf[i] = i;
-    root_sort[i] = 0xFFFFu;
-  }
-  for (u32 ci = 0; ci < g_fmb.ncl; ci++) {
-    const u32 *w = g_fmb.cl + g_fmb.cl_off[ci];
-    u32 base = (u32)(nslots + ms->cl_voff[ci]);
-    u32 p = 2u;
-    for (u32 i = 0; i < w[1]; i++) {
-      u32 kind = w[p] & 0xFFu, si = w[p + 1u];
-      const u32 *a = w + p + 2u;
-      switch (kind) {
-        case FMB_K_PRED:
-        case FMB_K_FUN: {
-          u32 na = g_fmb.sym[si].arity + (kind == FMB_K_FUN ? 1u : 0u);
-          for (u32 k = 0; k < na; k++) {
-            fmb_uf_union(uf, base + a[k], ms->sym_off[si] + k);
-          }
-          p += 2u + na;
-          break;
-        }
-        case FMB_K_EQ:
-          fmb_uf_union(uf, base + a[0], base + a[1]);
-          p += 4u;
-          break;
-        default:
-          p += 2u;
-          break;
-      }
-    }
-  }
   u32 ns = 0u, free_sort = 0xFFFFFFFFu;
-  int ok = 1;
-  for (u32 i = 0; i < nn && ok; i++) {
-    u32 r = fmb_uf_find(uf, i);
-    if (root_sort[r] == 0xFFFFu) {
-      if (i >= nslots && free_sort != 0xFFFFFFFFu) {
-        root_sort[r] = (u16)free_sort;
-      } else if (ns >= FMB_MS_MAX_SORTS) {
-        ok = 0;
-        break;
-      } else {
-        if (i >= nslots) {
-          free_sort = ns;
-        }
-        root_sort[r] = (u16)ns++;
-      }
-    }
-    if (i < nslots) {
-      ms->slot_sort[i] = root_sort[r];
-    } else {
-      ms->var_sort[i - nslots] = root_sort[r];
-    }
-  }
-  free(uf);
-  free(root_sort);
-  if (!ok) {
+  if (ms->slot_sort == NULL || ms->var_sort == NULL ||
+      !fmb_infer_sorts(ms->sym_off, ms->cl_voff, ms->slot_sort, ms->var_sort, &ns, &free_sort)) {
     return 0;
   }
   ms->nsorts = ns;
