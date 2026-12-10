@@ -744,7 +744,11 @@ record applies (2026-09-29):
   definition over problem symbols) followed by single-rewrite fold steps,
   each citing the definition it folds by.  Definition identity comes from the
   engine feed (`PrProblem.sym_def_trace`), never from shape: a folded unit can
-  read `sF89(X1,X2) = b`.
+  read `sF89(X1,X2) = b`.  The clausal lanes' goal transformation
+  (`--fol-tgt`, `FofPpCfg.tgt`) prints each constant's definition over the
+  earlier ones (`sdtasdt0(sk0,xa) = sk1`); CheckProof reads that use of
+  `sk0` in another definition as a use, not a second introduction
+  (`pc_check_definition`), where it left the NUM422+1 proof Unknown.
 - **The problem's own signature**: quoted atoms (`qtd<N>`), hashed long names
   (the 64-char cap) and curried wide functors (`ap2` chains) are internal
   encodings; `cli_proof_write` maps every emitted record back, so leaves are

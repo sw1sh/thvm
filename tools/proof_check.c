@@ -3135,12 +3135,16 @@ static int pc_check_definition(int idx, const char **why) {
   }
   if (pc_label_in_prob(L)) return PC_UNKNOWN;
   // Unique: no other record declares L or introduces it independently.
+  // A definition of another symbol whose body uses L (the Twee goal
+  // transformation's f(sk0) = sk1 over sk0) only uses it: that record
+  // is confirmed on its own, and its body must be well founded there.
   for (int j = 0; j < pc_nstep; j++) {
     if (j == idx) continue;
     const PcStep *o = &pc_steps[j];
     for (int s = 0; s < o->n_new_syms; s++)
       if (pc_lookup(o->new_syms[s]) == L) return PC_UNKNOWN;   // defined twice
     if (!pc_step_has(j, L)) continue;
+    if (o->introduced && o->n_new_syms == 1) continue;
     int from_parent = 0;
     for (int k = 0; k < o->n_parents && !from_parent; k++) {
       int p = o->par[k];

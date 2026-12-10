@@ -629,6 +629,35 @@ static void test_iff_naming(void) {
   unlink(tmp);
 }
 
+// The Twee goal transformation (THVM_FOL_TGT=1, Vampire's tgt=ground and
+// its sF symbols): the goal's subterms f(a), f(f(a)), g(f(f(a))) and
+// g(a) get constants, the second defined over the first.  CheckProof
+// confirms each definition; before, the use of sk0 in f(sk0) = sk1 read
+// as a second introduction of sk0.
+static void test_tgt_nested_definitions(void) {
+  const char *name = "goal transformation definitions";
+  char tmp[] = "/tmp/test_atp_tgt_XXXXXX";
+  if (!write_problem(tmp, "fof(a1, axiom, ![X]: (p(X) => f(f(X)) = X)).\n"
+                          "fof(a2, axiom, p(a)).\n"
+                          "fof(goal, conjecture, g(f(f(a))) = g(a)).\n")) {
+    check(0, name, "mkstemp failed");
+    return;
+  }
+  static const char *const flags[] = {"--fof-sup=1", "--fof-sup-only=env", "--fol-sup=1",
+                                      "--fmb=0"};
+  setenv("THVM_FOL_TGT", "1", 1);
+  run_proof(tmp, 10, flags, 4, NULL);
+  unsetenv("THVM_FOL_TGT");
+  char what[66000];
+  snprintf(what, sizeof what, "want a Theorem through nested goal definitions:\n%s", g_out);
+  const char *first = strstr(g_out, "introduced(definition");
+  check(strstr(g_out, "SZS status Theorem") != NULL && first != NULL &&
+            strstr(first + 1, "introduced(definition") != NULL,
+        name, what);
+  check_proof_verified(name);
+  unlink(tmp);
+}
+
 // Pure predicates (fof_updr, Vampire's updr at the clause level): s is
 // pure, then p, then r, so only a != b is left, and the lane's saturation
 // of it claims CounterSatisfiable.  Without the cascade the clause
@@ -892,6 +921,7 @@ int main(void) {
   test_sine_goal_guessing();
   test_equality_proxy();
   test_updr_saturation();
+  test_tgt_nested_definitions();
   test_iff_naming();
   test_quantified_nnf();
   test_structural_skolemization();
