@@ -94,11 +94,14 @@ IndexRuleTerms[rule_, sys_] := Catch[Module[{raw, names, cs},
     collapse[#, cs] & /@ raw
 ], "order"]
 
-(* s is homeomorphically embedded in t: then no simplification order puts s
-   above t, and t -> s ... is oriented only by the constants' values *)
+(* s is homeomorphically embedded in t, the operands of add and mul in either
+   order: then no simplification order compatible with their commutativity,
+   as the interpretations are, puts s above t, and t -> s ... is oriented only
+   by the constants' values *)
 embedsQ[s_, t_] := s === t || (Length[t] > 1 && First[t] =!= "v" && (
     AnyTrue[Rest[t], embedsQ[s, #] &] ||
-    (Length[s] === Length[t] && First[s] === First[t] && And @@ MapThread[embedsQ, {Rest[s], Rest[t]}])))
+    (Length[s] === Length[t] && First[s] === First[t] && (And @@ MapThread[embedsQ, {Rest[s], Rest[t]}] ||
+        MemberQ[{"add", "mul"}, First[t]] && Length[t] === 3 && And @@ MapThread[embedsQ, {Rest[s], Reverse[Rest[t]]}]))))
 
 duplicatingQ[{l_, r_}] := With[{cl = Counts[Cases[l, {"v", x_} :> x, {0, Infinity}]],
     cr = Counts[Cases[r, {"v", x_} :> x, {0, Infinity}]]},

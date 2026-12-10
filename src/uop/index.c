@@ -54,16 +54,10 @@ fn Term uop_index_e(Term buffer, Term addr) {
   return t;
 }
 
-// opcode is IADD, ISUB, IMUL, IDIV, IMOD, ILT, IAND, IOR, IXOR or ISHR.
-fn Term uop_int_binary(u32 opcode, Term a, Term b) {
-  char const *outer = uop_rule_fired;
-  uop_rule_fired = NULL;
-  Term folded = uop_simplify_int_binary(opcode, a, b);
-  if (folded != 0 && uop_cert_on) {
-    uop_cert_step(opcode, a, b, 0, folded, uop_rule_fired);
-  }
-  uop_rule_fired = outer;
-  if (folded != 0) return folded;
+// The node `a opcode b` as built, without the simplifier: for a late lowering
+// whose form the index rules must not undo (tinygrad runs its late
+// decompositions with symbolic_simple only, codegen/__init__.py:355-361).
+fn Term uop_int_node(u32 opcode, Term a, Term b) {
   u32 args[4] = { (u32)a, (u32)(a >> 32), (u32)b, (u32)(b >> 32) };
   u64 key = uop_mov_hash(opcode, 0, args, 4);
   Term hit = uop_mov_lookup(key);
@@ -74,6 +68,19 @@ fn Term uop_int_binary(u32 opcode, Term a, Term b) {
   Term t = term_new(0, TAG_UOP, opcode, loc);
   uop_mov_insert(key, t);
   return t;
+}
+
+// opcode is IADD, ISUB, IMUL, IDIV, IMOD, ILT, IAND, IOR, IXOR or ISHR.
+fn Term uop_int_binary(u32 opcode, Term a, Term b) {
+  char const *outer = uop_rule_fired;
+  uop_rule_fired = NULL;
+  Term folded = uop_simplify_int_binary(opcode, a, b);
+  if (folded != 0 && uop_cert_on) {
+    uop_cert_step(opcode, a, b, 0, folded, uop_rule_fired);
+  }
+  uop_rule_fired = outer;
+  if (folded != 0) return folded;
+  return uop_int_node(opcode, a, b);
 }
 
 // Heap layout: [cond, then_v, else_v].

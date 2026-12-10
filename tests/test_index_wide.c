@@ -92,8 +92,12 @@ int main(void) {
 
   // (a0 + 2147481600) % 4096: the sum reaches 2**31 + 2047, so it and the
   // remainder over it compute in int64, though the remainder fits int32.
+  // Built as a node: the simplifier reduces the constant first
+  // (th.splitconst.mod), which keeps the index in int32.
   Term sum  = uop_int_binary(UOP_IADD, a0, uop_const(DT_INT32, 2147481600u));
-  Term wrap = uop_int_binary(UOP_IMOD, sum, uop_const(DT_INT32, COLS));
+  Term wrap = uop_int_node(UOP_IMOD, sum, uop_const(DT_INT32, COLS));
+  check_render("render/c-simplified", uop_int_binary(UOP_IMOD, sum, uop_const(DT_INT32, COLS)), CG_TARGET_C,
+               "(((int)(a0) + (int)(2048)) % (int)(4096))");
   check_render("render/c-wide", wrap, CG_TARGET_C,
                "(((long long)(a0) + (long long)(2147481600)) % (long long)(4096))");
   check_render("render/cuda-wide", wrap, CG_TARGET_CUDA,

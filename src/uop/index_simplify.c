@@ -613,31 +613,60 @@ fn Term uop_simplify_int_binary(u32 opcode, Term a, Term b) {
         if (a == b) return uop_rule("th.xx", uop_int_binary(UOP_IMUL, a, uop_iconst(2)));
       }
       // (y + x*c0) + x*c1 -> y + x*(c0+c1), c0 or c1 possibly an implicit 1
-      // (tinygrad uop/symbolic.py:241,243,244,246).
-      if (term_tag(a) == TAG_UOP && term_ext(a) == UOP_IADD) {
-        Term y = heap_read(term_val(a) + 0);
-        Term t1 = heap_read(term_val(a) + 1);
-        i64 c0 = 1, c1b = 1;
-        Term x0 = 0, x1b = 0;
-        int m0 = uop_match_const_mul(t1, &c0, &x0);
-        int m1 = uop_match_const_mul(b, &c1b, &x1b);
-        if (!m0) { x0 = t1; c0 = 1; }
-        if (!m1) { x1b = b; c1b = 1; }
-        // A CONST x is the constant fold's, which keeps its int32 check.
-        i64 xc;
-        if (x0 == x1b && uop_fits_i32(c0 + c1b) && !uop_iconst_value(x0, &xc)) {
-          Term combined = uop_int_binary(UOP_IMUL, x0, uop_iconst(c0 + c1b));
-          return uop_rule(!m0 ? (!m1 ? "th.comb3.0" : "th.comb3.1") : (!m1 ? "th.comb3.2" : "th.comb3"), uop_int_binary(UOP_IADD, y, combined));
+      // (tinygrad uop/symbolic.py:241,243,244,246). tinygrad matches + in either
+      // order, so x*c0 may be either operand of the inner sum and the inner sum
+      // either operand of the outer. A CONST y goes last, as th.constend leaves it.
+      {
+        static char const *const names[4][4] = {
+          {"th.comb3", "th.comb3.1", "th.comb3.2", "th.comb3.0"},
+          {"th.comb3.l", "th.comb3.l.1", "th.comb3.l.2", "th.comb3.l.0"},
+          {"th.comb3.r", "th.comb3.r.1", "th.comb3.r.2", "th.comb3.r.0"},
+          {"th.comb3.rl", "th.comb3.rl.1", "th.comb3.rl.2", "th.comb3.rl.0"},
+        };
+        for (u32 side = 0; side < 2; side++) {
+          Term s = side == 0 ? a : b;
+          Term t = side == 0 ? b : a;
+          if (term_tag(s) != TAG_UOP || term_ext(s) != UOP_IADD) continue;
+          for (u32 left = 0; left < 2; left++) {
+            Term y  = heap_read(term_val(s) + left);
+            Term t1 = heap_read(term_val(s) + (1 - left));
+            i64 c0 = 1, c1b = 1;
+            Term x0 = 0, x1b = 0;
+            int m0 = uop_match_const_mul(t1, &c0, &x0);
+            int m1 = uop_match_const_mul(t, &c1b, &x1b);
+            if (!m0) { x0 = t1; c0 = 1; }
+            if (!m1) { x1b = t; c1b = 1; }
+            // A CONST x is the constant fold's, which keeps its int32 check.
+            i64 xc, yc;
+            if (x0 == x1b && uop_fits_i32(c0 + c1b) && !uop_iconst_value(x0, &xc)) {
+              Term combined = uop_int_binary(UOP_IMUL, x0, uop_iconst(c0 + c1b));
+              Term sum = uop_iconst_value(y, &yc) ? uop_int_binary(UOP_IADD, combined, y)
+                                                  : uop_int_binary(UOP_IADD, y, combined);
+              return uop_rule(names[side * 2 + left][(m0 ? 0 : 1) + (m1 ? 0 : 2)], sum);
+            }
+          }
         }
       }
       // (x + c1) + y -> (x + y) + c1 for a non-CONST y; with the CONST
-      // outermost this does not re-fire (tinygrad uop/symbolic.py:293).
-      if (!b_const && term_tag(a) == TAG_UOP && term_ext(a) == UOP_IADD) {
-        Term lhs = heap_read(term_val(a) + 0);
-        Term rhs = heap_read(term_val(a) + 1);
-        i64 ic;
-        if (uop_iconst_value(rhs, &ic) && !uop_iconst_value(lhs, &ic)) {
-          return uop_rule("th.constend", uop_int_binary(UOP_IADD, uop_int_binary(UOP_IADD, lhs, b), rhs));
+      // outermost this does not re-fire (tinygrad uop/symbolic.py:293). As
+      // tinygrad matches + in either order, the constant may be either operand
+      // of the inner sum and the inner sum either operand of the outer:
+      // y + (x + c1) -> (y + x) + c1.
+      if (!a_const && !b_const) {
+        static char const *const names[4] = {"th.constend", "th.constend.l", "th.constend.r", "th.constend.rl"};
+        for (u32 side = 0; side < 2; side++) {
+          Term s = side == 0 ? a : b;
+          Term y = side == 0 ? b : a;
+          if (term_tag(s) != TAG_UOP || term_ext(s) != UOP_IADD) continue;
+          for (u32 left = 0; left < 2; left++) {
+            Term cst = heap_read(term_val(s) + (1 - left));
+            Term x   = heap_read(term_val(s) + left);
+            i64 ic;
+            if (uop_iconst_value(cst, &ic) && !uop_iconst_value(x, &ic)) {
+              Term sum = side == 0 ? uop_int_binary(UOP_IADD, x, y) : uop_int_binary(UOP_IADD, y, x);
+              return uop_rule(names[side * 2 + left], uop_int_binary(UOP_IADD, sum, cst));
+            }
+          }
         }
       }
       // Divmod recombination over the whole IADD tree, (r//M)*M + r%M -> r too.
@@ -694,6 +723,32 @@ fn Term uop_simplify_int_binary(u32 opcode, Term a, Term b) {
       if (b_const && bv == 0) return uop_rule("th.mul0", uop_iconst(0));
       if (a_const && av == 1) return uop_rule("th.mul1.l", b);
       if (b_const && bv == 1) return uop_rule("th.mul1", a);
+      // y*(x + c) -> x*y + c*y for a CONST y (tinygrad uop/symbolic.py:249),
+      // either operand order, when c*y and every value of x*y fit in int32: the
+      // product the rewrite forms cannot overflow where the original did not.
+      if (a_const != b_const) {
+        i64 y = a_const ? av : bv;
+        Term s = a_const ? b : a;
+        if (term_tag(s) == TAG_UOP && term_ext(s) == UOP_IADD) {
+          Term lhs = heap_read(term_val(s) + 0);
+          Term rhs = heap_read(term_val(s) + 1);
+          static char const *const names[4] = {"th.distribute", "th.distribute.l", "th.distribute.r", "th.distribute.rl"};
+          Term x = 0;
+          u32 left = 0;
+          i64 c, k, xlo, xhi, plo, phi;
+          if (uop_iconst_value(rhs, &c) && !uop_iconst_value(lhs, &k)) {
+            x = lhs;
+          } else if (uop_iconst_value(lhs, &c) && !uop_iconst_value(rhs, &k)) {
+            x = rhs;
+            left = 1;
+          }
+          if (x != 0 && uop_fits_i32(c * y) && uop_int_bounds(x, &xlo, &xhi)
+              && uop_mul_corner_bounds(xlo, xhi, y, y, &plo, &phi) && uop_fits_i32(plo) && uop_fits_i32(phi)) {
+            return uop_rule(names[(a_const ? 2 : 0) + left],
+                            uop_int_binary(UOP_IADD, uop_int_binary(UOP_IMUL, x, uop_iconst(y)), uop_iconst(c * y)));
+          }
+        }
+      }
       // (x * c1) * c2 -> x * (c1 * c2).
       if (b_const && term_tag(a) == TAG_UOP && term_ext(a) == UOP_IMUL) {
         i64 inner_c; Term xnum;
@@ -757,6 +812,56 @@ fn Term uop_simplify_int_binary(u32 opcode, Term a, Term b) {
         Term xnum;
         if (uop_match_const_mul(a, &c1, &xnum) && c1 > 0 && bv % c1 == 0) {
           return uop_rule("th.mulcdiv", uop_int_binary(UOP_IDIV, xnum, uop_iconst(bv / c1)));
+        }
+      }
+      // Divide a sum, or one multiple c*x, and the divisor by their greatest
+      // common divisor g > 1 (tinygrad uop/divandmod.py:50-55, 77-81): (x*4)/6
+      // -> (x*2)/3. When g divides every term and
+      // the constant k, (g*X + g*q) / (g*d) -> (X + q) / d for every sign, as an
+      // exact division commutes with truncation. When g does not divide k,
+      // (g*X + k) / (g*d) -> (X + (k/g) % d) / d + k/(g*d), floor division's
+      // identity, which truncation equals for X >= 0 and k >= 0.
+      if (b_const && bv > 1 && term_tag(a) == TAG_UOP && (term_ext(a) == UOP_IADD || term_ext(a) == UOP_IMUL)) {
+        Term terms[16];
+        u32  nt = 0;
+        if (uop_iadd_tree_collect_const_mul(a, terms, &nt, 16, 0)) {
+          i64 g = bv, k = 0;
+          int nonneg = 1, nvar = 0;
+          for (u32 i = 0; i < nt && g > 1; i++) {
+            i64 c; Term x;
+            if (uop_iconst_value(terms[i], &c)) {
+              k += c;
+            } else if (uop_match_const_mul(terms[i], &c, &x)) {
+              g = uop_gcd_i64(g, c);
+              nonneg = nonneg && uop_term_nonneg(terms[i]);
+              nvar++;
+            } else {
+              g = 1;
+            }
+          }
+          i64 ge = uop_gcd_i64(g, k);
+          if (g > 1 && nvar > 0 && uop_fits_i32(k) && (ge > 1 || (nonneg && k > 0))) {
+            i64 dg = ge > 1 ? ge : g;
+            Term num = 0;
+            for (u32 i = 0; i < nt; i++) {
+              i64 c; Term x;
+              if (uop_iconst_value(terms[i], &c)) continue;
+              uop_match_const_mul(terms[i], &c, &x);
+              Term ti = uop_int_binary(UOP_IMUL, x, uop_iconst(c / dg));
+              num = num == 0 ? ti : uop_int_binary(UOP_IADD, num, ti);
+            }
+            // The constant now comes last, so the variable part must fit alone.
+            i64 nlo, nhi;
+            if (uop_int_bounds(num, &nlo, &nhi) && uop_fits_i32(nlo) && uop_fits_i32(nhi)) {
+              if (ge > 1) {
+                num = uop_int_binary(UOP_IADD, num, uop_iconst(k / dg));
+                return uop_rule("th.gcddiv", uop_int_binary(UOP_IDIV, num, uop_iconst(bv / dg)));
+              }
+              num = uop_int_binary(UOP_IADD, num, uop_iconst((k / dg) % (bv / dg)));
+              Term q = uop_int_binary(UOP_IDIV, num, uop_iconst(bv / dg));
+              return uop_rule("th.gcddiv.rem", uop_int_binary(UOP_IADD, q, uop_iconst(k / bv)));
+            }
+          }
         }
       }
       // (x // c1) // c2 -> x // (c1*c2) (tinygrad uop/symbolic.py:282) for
@@ -877,6 +982,23 @@ fn Term uop_simplify_int_binary(u32 opcode, Term a, Term b) {
             Term cm = uop_int_binary(UOP_IMUL, xm, uop_iconst(c));
             return uop_rule("th.deepmod.frac", uop_int_binary(UOP_IADD, cm, rest));
           }
+        }
+      }
+      // (x + c) % d -> (x + c%d) % d for c >= d, x >= 0 (tinygrad
+      // uop/divandmod.py:102-105), the remainder form of th.splitconst.
+      if (b_const && bv > 0
+          && term_tag(a) == TAG_UOP && term_ext(a) == UOP_IADD) {
+        Term lhs = heap_read(term_val(a) + 0);
+        Term rhs = heap_read(term_val(a) + 1);
+        Term var_t = 0; i64 c = 0;
+        if (uop_iconst_value(rhs, &c) && c >= bv && uop_term_nonneg(lhs)) {
+          var_t = lhs;
+        } else if (uop_iconst_value(lhs, &c) && c >= bv && uop_term_nonneg(rhs)) {
+          var_t = rhs;
+        }
+        if (var_t != 0) {
+          Term inner = uop_int_binary(UOP_IADD, var_t, uop_iconst(c % bv));
+          return uop_rule("th.splitconst.mod", uop_int_binary(UOP_IMOD, inner, b));
         }
       }
       // (... + c*x + ...) % m -> (... + (c%m)*x + ...) % m for c >= m (exact
@@ -1193,7 +1315,9 @@ static Term uop_fast_idiv_div(Term x, i64 hi, i64 d) {
   i64 m, s;
   if (thvm_magicgu(hi, d, &m, &s) && m >= 1 && m <= 0x7fffffff
       && hi <= 0x7fffffff / m) {
-    Term mul = uop_int_binary(UOP_IMUL, x, uop_iconst(m));
+    // One multiply of the whole numerator: the simplifier would distribute m
+    // over a sum with a constant (th.distribute), one multiply per addend.
+    Term mul = uop_int_node(UOP_IMUL, x, uop_iconst(m));
     return uop_int_binary(UOP_ISHR, mul, uop_iconst(s));
   }
   i32 k = __builtin_ctzll((unsigned long long)d);

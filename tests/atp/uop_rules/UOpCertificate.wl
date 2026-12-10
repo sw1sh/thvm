@@ -259,7 +259,10 @@ $UOpRingRules = {"th.add0", "th.add0.r", "th.addcc", "th.addcc.l", "th.subcadd",
 	"th.comb.l", "th.xx", "th.comb3", "th.comb3.0", "th.comb3.1", "th.comb3.2", "th.constend", "th.recomb1", "th.sub0",
 	"th.subself", "th.addcsub", "th.addcsub.l", "th.subcsub", "th.csubcsub", "th.csubaddc", "th.mul0", "th.mul0.l",
 	"th.mul1", "th.mul1.l", "th.mulcc", "th.mulconstend", "th.and0", "th.and0.l", "th.and1", "th.and1.l", "th.andself",
-	"th.fold.add", "th.fold.sub", "th.fold.mul"};
+	"th.fold.add", "th.fold.sub", "th.fold.mul", "th.comb3.l", "th.comb3.l.0", "th.comb3.l.1", "th.comb3.l.2", "th.comb3.r",
+	"th.comb3.r.0", "th.comb3.r.1", "th.comb3.r.2", "th.comb3.rl", "th.comb3.rl.0", "th.comb3.rl.1", "th.comb3.rl.2",
+	"th.constend.l", "th.constend.r", "th.constend.rl", "th.distribute", "th.distribute.l", "th.distribute.r",
+	"th.distribute.rl"};
 $UOpComputationRules = {"th.wherec.t", "th.wherec.f", "th.wheresame", "th.fold.lt"};
 
 (* a rule's lemma, a function of (asked, given) to the proof term under ForAll[g, ...] *)

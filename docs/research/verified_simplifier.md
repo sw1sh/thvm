@@ -8,14 +8,15 @@ rules are tinygrad's `uop/symbolic.py`, `uop/divandmod.py` and the bounds of
 tinygrad, and in thvm 13 rules that compute a wrong value and 17 that can
 introduce a signed overflow the program did not have. The thvm rules are
 fixed, except three reassociations kept on purpose, and the fixed rules are
-proved. Both rule sets terminate once five value-dependent rules (four in
-tinygrad, one in thvm) are set aside, and a test of normal forms on small
-terms finds five tinygrad rules thvm lacks and no wrong rewrite in either.
+proved. Both rule sets terminate once six value-dependent rules (four in
+tinygrad, two in thvm) are set aside, and a test of normal forms on small
+terms found five tinygrad rules thvm lacked, now ported, and no wrong
+rewrite in either.
 
 ## Method
 
-**The corpus.** `tests/atp/uop_rules/IndexRules.wl` holds 212 rules, 89 from
-tinygrad and 123 from thvm, one Association each: hypotheses (what the code
+**The corpus.** `tests/atp/uop_rules/IndexRules.wl` holds 234 rules, 89 from
+tinygrad and 145 from thvm, one Association each: hypotheses (what the code
 checks before it rewrites: a constant's value, a bound from `vmin`/`vmax` or
 `uop_int_bounds`, `uop_term_nonneg`, divisibility) imply that the left side
 equals the right side, or for a bound rule, that a value lies in the range
@@ -69,18 +70,18 @@ verdict counts when one decider proves the rule and none refutes it.
 
 | Status | tinygrad | thvm |
 | --- | --- | --- |
-| proved | 70 | 107 |
-| proved on its grid instances | 13 | 16 |
+| proved | 70 | 122 |
+| proved on its grid instances | 13 | 23 |
 | refuted | 2 | 0 (7 before the fixes) |
 | unknown | 4 | 0 |
 
 `tests/atp/uop_rules/verdicts.tsv` gives each rule's status, the deciders
 behind it and, for a refuted rule, the model. A rule proved only on its grid
 instances has symbolic constants that make its general form nonlinear, and
-no decider closed that form in 60 seconds. In the int32 readings, 78 thvm
-rules hold, and 6 hold only on wrapping hardware (the reassociations of
-item 4 below); before the fixes, 12 computed a wrong value there and 17 more
-could overflow.
+no decider closed that form in 60 seconds. In the int32 readings, 85 thvm
+rules hold, and 21 hold only on wrapping hardware (the reassociations of
+item 4 below, in each operand order); before the fixes, 12 computed a wrong
+value there and 17 more could overflow.
 
 No prover answer contradicts a Wolfram Language decision. Before the
 fixes, FindProof refuted the six floor-division rules of thvm on its own
@@ -138,10 +139,11 @@ it is not fixed here, as tinygrad is upstream.
    six are three reassociations, as in tinygrad: `(x + c) + y ->
    (x + y) + c`, `(x*c)*y -> (x*y)*c`, and `(y + c0*x) + c1*x ->
    y + (c0+c1)*x` (four variants), whose `(c0+c1)*x` can overflow where
-   `y + c0*x` and the sum did not. They stay, as tinygrad (the
-   specification of the NN track) performs them too: the value is right on
-   wrapping hardware, and the remaining risk is a compiler that exploits
-   the overflow.
+   `y + c0*x` and the sum did not. The ported operand orders (below) add
+   fifteen more of the same kind, each the mirror image of one of these.
+   They stay, as tinygrad (the specification of the NN track) performs them
+   too: the value is right on wrapping hardware, and the remaining risk is
+   a compiler that exploits the overflow.
 
 5. **A host fold with undefined behavior.** Found while tagging the rules
    for the certificate ([certificate_replay.md](certificate_replay.md)):
@@ -181,7 +183,7 @@ divisor or modulus that is a variable, not a constant.
 ## Termination
 
 `IndexRulesOrder.wl` reads each rewrite rule as a term rewrite over
-UOp-shaped trees: 68 in tinygrad and 87 in thvm, leaving out the bound rules
+UOp-shaped trees: 68 in tinygrad and 132 in thvm, leaving out the bound rules
 (which rewrite nothing) and the exact companions of the two float rules. A
 variable-free subterm is one constant `C`, since the simplifier folds it,
 and so is every symbol a guard fixes or the right side computes. The host
@@ -193,10 +195,10 @@ weakly and some strictly; those are removed.
 
 | | tinygrad | thvm |
 | --- | --- | --- |
-| rewrite rules | 68 | 110 |
-| removed by linear interpretations | 59, in 3 rounds | 93, in 2 rounds |
-| left, weakly decreasing in every round | 5 | 4 |
-| value-dependent, set aside | 4 | 1 |
+| rewrite rules | 68 | 132 |
+| removed by linear interpretations | 59, in 3 rounds | 105, in 2 rounds |
+| left, weakly decreasing in every round | 5 | 13 |
+| value-dependent, set aside | 4 | 2 |
 | instance of a host fold | 0 | 12 |
 
 Only division or remainder gets a coefficient above 1 (2 or 3); addition
@@ -204,11 +206,13 @@ and multiplication keep coefficient 1 in every round. The rules left after
 the rounds terminate by hand:
 
 - `-1*(x + c) -> -x + -c` and `y*(x + c) -> y*x + y*c` for a constant `y`
-  (tinygrad `uop/symbolic.py:250-251`) decrease under `[mul](a, b) = a*b`,
+  (tinygrad `uop/symbolic.py:250-251`, and thvm's `th.distribute` in each
+  operand order) decrease under `[mul](a, b) = a*b`,
   `[add](a, b) = a + b + 1`, `[C] = 2` over the integers from 2
   (`2x + 6 > 2x + 3`), where the other rules left are equalities.
-- `(x + c) + y -> (x + y) + c` and `(x*c)*y -> (x*y)*c`, in both systems,
-  move a constant past a non-constant `y`. They decrease the number of
+- `(x + c) + y -> (x + y) + c` and `(x*c)*y -> (x*y)*c`, in both systems
+  and in thvm for each operand order of the sum, move a constant past a
+  non-constant `y`. They decrease the number of
   pairs (constant, non-constant leaf) within one chain of additions or
   multiplications in which the constant comes first. `y` is never a
   constant when they fire: thvm checks it, and in tinygrad the fold
@@ -217,18 +221,29 @@ the rounds terminate by hand:
   `(x + c1) + c2 -> (x + c2) + c1` would loop: here termination depends on
   the order the rules are tried in.
 - `c0*x < c1 -> -x < ...` for negative `c0` (tinygrad and thvm) and thvm's
-  `(c*x + y) % m -> (x*(c % m) + y) % m` change a constant into the range
-  their own guard excludes (`c0` becomes -1, `c` becomes `c % m < m`). They
-  do not add a pair of the previous measure, so the pair count followed by
-  the number of such redexes decreases lexicographically.
+  `(c*x + y) % m -> (x*(c % m) + y) % m` and `(x + c) % d -> (x + c%d) % d`
+  change a constant into the range their own guard excludes (`c0` becomes
+  -1, `c` becomes `c % m < m` or `c % d < d`). They do not add a pair of
+  the previous measure, so the pair count followed by the number of such
+  redexes decreases lexicographically.
+- thvm's `th.gcddiv`, `(e*X + e*q)//(e*p) -> (X + q)//p`, keeps its term's
+  shape and divides a positive divisor by `e > 1`; the other rules left
+  change no divisor, so the multiset of divisors, a last component of the
+  measure, decreases.
 
 So each rule set without its value-dependent rules terminates. Those rules
-have a left side that embeds in their right side, or they copy a variable,
-so they grow in every simplification order:
+have a left side that embeds in their right side (the operands of `+` and
+`*` in either order), or they copy a variable, so they grow in every
+simplification order that, like the interpretations, treats `+` and `*` as
+commutative:
 
 - `(x + c)//d -> (x + c%d)//d + c//d` (tinygrad `uop/divandmod.py:101-102`,
   guard `c%d != c`; thvm, guard `c >= d`): the new constant `c%d` lies in
   [0, d), where the guard fails.
+- thvm's `th.gcddiv.rem`, `(g*X + k)//(g*d) -> (X + (k//g) % d)//d +
+  k//(g*d)`, the same split after dividing out `g`: the divisor `d` and the
+  coefficients of `X` have no common factor left, so it does not fire on
+  its own result.
 - tinygrad's `factor_remainder` for the quotient
   (`uop/divandmod.py:81-94`) copies a term `t1` and replaces its coefficient
   `c1` by `c1 % d`, which fails the guard `c1 % d != c1`.
@@ -256,45 +271,66 @@ term's is a wrong rewrite.
 | Terms up to 7 nodes (16,454) | tinygrad | thvm |
 | --- | --- | --- |
 | value classes | 2,411 | 2,411 |
-| classes with more than one normal form | 180 | 1,403 |
+| classes with more than one normal form | 180 | 1,193 |
 | wrong normal forms | 0 | 0 |
 
 Up to 9 nodes (382,214 terms, 20,651 value classes) neither system rewrites
 wrongly either; tinygrad leaves 3,118 classes with more than one normal
-form, thvm 16,596. Equal values on the domain mean equal under the bounds
+form, thvm 15,266. Equal values on the domain mean equal under the bounds
 both simplifiers know for `x` and `y`, so each class with more than one
 normal form is a rewrite a complete simplifier would make. Many hold only
 for these small bounds, such as `(x*9)//8 -> x` for `x < 8`. The sharper
 measure is the comparison of the two systems, as each rule tinygrad applies
 is a general one.
 
-The normal forms agree on 11,972 terms, and on 2,434 more up to the order
-of `+` and `*` operands. On 659 terms thvm's normal form is larger. Those
-come from five tinygrad rules that thvm does not have:
+The comparison found five tinygrad rules that thvm lacked, now ported to
+`src/uop/index_simplify.c`, each with the int32 guards of the fixes above
+and its own entries in the corpus:
 
 1. distributing a constant over a sum, `(x*2 + 1)*2 -> x*4 + 2`
-   (`uop/symbolic.py:251`), the largest group;
+   (`uop/symbolic.py:251`, `th.distribute`), when every value of the new
+   product fits in int32;
 2. the remainder of a sum with a constant, `(x + 2) % 2 -> x % 2`
-   (`uop/divandmod.py`, `fold_divmod_general`); thvm has the quotient form
-   (`th.splitconst`) only;
-3. like terms that are not the inner sum's right operand,
-   `(x*2 + y) + x -> y + x*3` and `x + (x + 1) -> x*2 + 1`: tinygrad
-   matches the operands of `+` and `*` in either order, thvm's rules look
-   at one;
-4. dividing the numerator and the divisor by their greatest common divisor,
-   `(x*2 + 2)//4 -> (x + 1)//2` (`uop/divandmod.py:49-53`);
-5. moving a constant out of a nested sum, `x + (y + 1) -> (x + y) + 1`, so
-   that `(x + (y + 1)) + 1` folds to `(x + y) + 2`.
+   (`th.splitconst.mod`, for `x >= 0`): tinygrad reaches it through
+   `fold_divmod_general`, and the NN track's commit `365f87a8a` states it
+   as a rule (`uop/divandmod.py:102-105` there);
+3. like terms in either operand order, `(x*2 + y) + x -> y + x*3` and
+   `x + (x + 1) -> x*2 + 1` (`uop/symbolic.py:242-248`, `th.comb3.l`,
+   `.r` and `.rl`);
+4. dividing the numerator and the divisor by their greatest common
+   divisor, `(x*2 + 2)//4 -> (x + 1)//2` and `(x*4)//6 -> (x*2)//3`
+   (`uop/divandmod.py:48-53, 75-79`, `th.gcddiv`), for every sign when
+   that divisor also divides the constant, and otherwise, for non-negative
+   terms, with the constant reduced as floor division allows,
+   `(x*2 + 7)//4 -> (x + 1)//2 + 1` (`th.gcddiv.rem`);
+5. moving a constant out of a nested sum in either operand order,
+   `x + (y + 1) -> (x + y) + 1` (`uop/symbolic.py:286`, `th.constend.l`,
+   `.r` and `.rl`), so that `(x + (y + 1)) + 1` folds to `(x + y) + 2`.
 
-On 1,228 more terms the two differ at equal size, from the same rules
-(distribution alone accounts for most) and tinygrad's
-`(x*3)//2 -> x + x//2` (`uop/divandmod.py:81-94`). On 161 terms tinygrad's
-normal form is larger, almost all its factored
-remainder `(x*4) % 6 -> ((x*2) % 3)*2` (`uop/divandmod.py:49-53`), a form
-tinygrad chooses. Porting the five rules, each with the int32 guards of the
-fixes above, would bring thvm's index normal forms to tinygrad's on these
-terms; it changes the index expressions of most generated kernels, so it is
-left to its own change.
+Up to 7 nodes they take thvm from 1,403 classes with more than one normal
+form to 1,193, and up to 9 nodes from 16,596 to 15,266. The two systems'
+normal forms now agree on 13,532 terms (11,972 before), and on 2,465 more up
+to the order of `+` and `*` operands. On 32 terms thvm's normal form is
+still larger (659 before), all from one more tinygrad rule: it splits the
+multiple of the divisor out of a coefficient (`uop/divandmod.py:39-46`,
+81-94), `(x*3)//2 -> x + x//2`, after which bounds fold the rest, as in
+`((x*3)*3)//8 -> x` for `x < 8`. On 282 terms the two differ at equal size,
+mostly that same split; on 143 tinygrad's normal form is larger, almost all
+its factored remainder `(x*4) % 6 -> ((x*2) % 3)*2`
+(`uop/divandmod.py:48-53`), a form tinygrad chooses. Up to 9 nodes thvm's
+normal form is larger on 2,904 terms (27,924 before): mostly the same
+split, then the factored remainder where an outer multiply folds into it,
+`((x*3 + 3) % 6)*4 -> ((x + 1) % 2)*12`, and the congruence fold choosing
+a negative remainder when the bounds allow,
+`((x*2) % 6 + 2) % 3 -> 2 - x % 3`.
+
+Distribution needed a phase boundary. The late fast division
+(`uop_fast_idiv_div`) lowers `x//c` to `(x*m) >> s` just before rendering;
+built through the simplifier, its one multiply of a numerator `x + 7`
+became `x*m + 7*m`, one multiply per addend. tinygrad runs its late
+decompositions with `symbolic_simple` only (`codegen/__init__.py:116-119`),
+which does not distribute, so the lowering builds its multiply with
+`uop_int_node`, the node without the simplifier.
 
 ## Reproducing
 
@@ -317,7 +353,7 @@ python3 canon.py report canon
 ## Next
 
 The rest of stage 1: a termination order that covers the value-dependent
-rules, the five missing rules above, and symbolic completion over the set
+rules, tinygrad's coefficient split above, and symbolic completion over the set
 with AC for addition and multiplication (confluence), which would also find
 missing rules outside the enumerated terms. The rounds' interpretations are
 AC-compatible (coefficient 1 on addition and multiplication), so they carry

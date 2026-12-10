@@ -135,6 +135,23 @@ static i64 ref_div_add_div(i64 r)     { return ((r + 2147483640) / 2 + 4) / 3; }
 static i64 ref_nested_mod(i64 r)      { return (r % 8 + (r + 3) % 16) % 4; }
 static i64 ref_where_and(i64 r)       { return (r & 1) ? ((r & 2) ? r + 10 : 0) : 0; }
 static i64 ref_add_const_fold(i64 r)  { return (r * -268435456 + 1073741824) + 1073741824; }
+static i64 ref_distribute(i64 r)      { return 3 * (r + 5); }
+static i64 ref_distribute_int32(i64 r) { return (r - 1073741820) * 2; }
+static i64 ref_splitmod(i64 r)        { return (r + 13) % 4; }
+static i64 ref_splitmod_negative(i64 r) { return (-r + 13) % 4; }
+static i64 ref_gcddiv_negative(i64 r) { return (-6 * r + 4) / 10; }
+static i64 ref_gcddiv_rem(i64 r)      { return (6 * r + 25) / 10; }
+static i64 ref_gcddiv_rem_negative(i64 r) { return (-6 * r + 25) / 10; }
+static i64 ref_comb3_any(i64 r)       { return r + (r + r * 2); }
+static i64 ref_constend_any(i64 r)    { return (r + (r + 1)) + 1; }
+
+// 1 iff the certificate recorded a step by `rule`.
+static int cert_has(char const *rule) {
+  for (u32 i = 0; i < uop_cert_len; i++) {
+    if (strcmp(uop_cert_steps[i].rule, rule) == 0) return 1;
+  }
+  return 0;
+}
 
 int main(void) {
   // THVM_NO_FAST_IDIV=0 keeps the rewrite on, as tinygrad's DISABLE_FAST_IDIV=0
@@ -705,6 +722,15 @@ int main(void) {
     TEST_BEGIN("fastidiv/knob-zero-keeps-the-rule");
     CHECK(uop_fast_idiv_rule(div11, NULL) != 0);
 
+    // The magic multiply takes the whole numerator, a sum with a constant
+    // included, as tinygrad's late decompositions run without distribution.
+    TEST_BEGIN("fastidiv/magic-multiply-not-distributed");
+    Term fnum7 = uop_int_binary(UOP_IADD, fnum, uop_const(DT_INT32, 7));
+    Term low7  = uop_fast_idiv_node(uop_int_binary(UOP_IDIV, fnum7, uop_const(DT_INT32, 11)));
+    CHECK(low7 != 0 && term_ext(low7) == UOP_ISHR);
+    Term mul7 = heap_read(term_val(low7) + 0);
+    CHECK(term_ext(mul7) == UOP_IMUL && heap_read(term_val(mul7) + 0) == fnum7);
+
     // fast_idiv-node: `num % 11` lowers to ISUB(num, IMUL(div, 11)) with NO
     // residual IDIV/IMOD.
     TEST_BEGIN("fastidiv/imod-node-lowers-to-sub-mul-shr");
@@ -866,12 +892,16 @@ int main(void) {
     Term r5s = uop_int_binary(UOP_IMOD, rb, ra);
     CHECK_EQ(term_ext(r5s), UOP_IMOD);
 
-    // Rules 10/11 (distribute const over IADD) REVERTED: they explode the
-    // affine numerator that uop_fast_idiv_node lowers via a single magic
-    // multiply.  See report.  2*(rb+3) therefore stays IMUL(2, IADD).
-    TEST_BEGIN("ported/distribute-const-over-add-reverted");
+    // y*(x + c) -> x*y + c*y (tinygrad uop/symbolic.py:249): 2*(rb+3) is
+    // rb*2 + 6.  The late fast_idiv keeps its magic multiply whole
+    // (fastidiv/magic-multiply-not-distributed).
+    TEST_BEGIN("ported/distribute-const-over-add");
     Term r10 = uop_int_binary(UOP_IMUL, c2, uop_int_binary(UOP_IADD, rb, c3));
-    CHECK_EQ(term_ext(r10), UOP_IMUL);
+    CHECK_EQ(term_ext(r10), UOP_IADD);
+    {
+      i64 cc;
+      CHECK(uop_iconst_value(heap_read(term_val(r10) + 1), &cc) && cc == 6);
+    }
 
     // Rule 12: (x*c1)*y -> (x*y)*c1.  (rb*3)*ra -> (rb*ra)*3.
     TEST_BEGIN("ported/hoist-const-factor");
@@ -1429,6 +1459,130 @@ int main(void) {
     i64 shv;
     CHECK(uop_iconst_value(uop_int_binary(UOP_ISHR, uop_iconst(-8), one), &shv) && shv == -4);
     CHECK(uop_iconst_value(uop_int_binary(UOP_ISHL, uop_iconst(3), uop_iconst(31)), &shv) && shv == INT32_MIN);
+  }
+
+  // === tinygrad's rules thvm lacked (docs/research/verified_simplifier.md, "Missing rules") ===
+  // Each fires by name, keeps C's value at every point, and stays off where
+  // truncation or int32 would make it wrong.
+  {
+    Term mr   = uop_range(900, KAX_LOOP, 65);
+    Term my   = uop_range(901, KAX_LOOP, 6);
+    Term mneg = uop_int_binary(UOP_IMUL, mr, uop_iconst(-1));   // [-64, 0]
+    Term mbig = uop_range(902, KAX_LOOP, 2147483647);
+    Term t, lhs, rhs;
+    i64 cv;
+
+    TEST_BEGIN("missing/distribute");
+    uop_cert_begin();
+    t = uop_int_binary(UOP_IMUL, uop_iconst(3), uop_int_binary(UOP_IADD, mr, uop_iconst(5)));
+    uop_cert_end();
+    CHECK(cert_has("th.distribute.r"));
+    CHECK_EQ(term_ext(t), UOP_IADD);
+    CHECK(uop_iconst_value(heap_read(term_val(t) + 1), &cv) && cv == 15);
+    ieval_bad = 0;
+    CHECK_EQ(ieval_mismatches(t, ref_distribute, 0, 64), 0);
+    CHECK_EQ(ieval_bad, 0);
+    // (x*2 + 1)*2 -> x*4 + 2, the canonical-forms example.
+    t = uop_int_binary(UOP_IMUL, uop_int_binary(UOP_IADD, uop_int_binary(UOP_IMUL, mr, two), one), two);
+    CHECK_EQ(term_ext(t), UOP_IADD);
+    lhs = heap_read(term_val(t) + 0);
+    CHECK(term_ext(lhs) == UOP_IMUL && uop_iconst_value(heap_read(term_val(lhs) + 1), &cv) && cv == 4);
+    CHECK(uop_iconst_value(heap_read(term_val(t) + 1), &cv) && cv == 2);
+
+    // c*y = -2147483640 fits, but x*2 leaves int32 for x near 2^31 while
+    // (x - 1073741820)*2 does not.
+    TEST_BEGIN("missing/distribute-int32");
+    t = uop_int_binary(UOP_IMUL, uop_int_binary(UOP_IADD, mbig, uop_iconst(-1073741820)), two);
+    CHECK_EQ(term_ext(t), UOP_IMUL);
+    ieval_bad = 0;
+    CHECK_EQ(ieval_mismatches(t, ref_distribute_int32, 2147483000, 2147483006), 0);
+    CHECK_EQ(ieval_bad, 0);
+
+    TEST_BEGIN("missing/splitconst-mod");
+    uop_cert_begin();
+    t = uop_int_binary(UOP_IMOD, uop_int_binary(UOP_IADD, mr, uop_iconst(13)), uop_iconst(4));
+    uop_cert_end();
+    CHECK(cert_has("th.splitconst.mod"));
+    CHECK_EQ(term_ext(t), UOP_IMOD);
+    lhs = heap_read(term_val(t) + 0);
+    CHECK(term_ext(lhs) == UOP_IADD && uop_iconst_value(heap_read(term_val(lhs) + 1), &cv) && cv == 1);
+    ieval_bad = 0;
+    CHECK_EQ(ieval_mismatches(t, ref_splitmod, 0, 64), 0);
+    // C truncates: (-10 + 13) % 4 is 3, (-10 + 1) % 4 is -1.
+    CHECK_EQ(ieval_mismatches(uop_int_binary(UOP_IMOD, uop_int_binary(UOP_IADD, mneg, uop_iconst(13)), uop_iconst(4)),
+                              ref_splitmod_negative, 0, 64), 0);
+    CHECK_EQ(ieval_bad, 0);
+
+    TEST_BEGIN("missing/gcd-div");
+    uop_cert_begin();
+    t = uop_int_binary(UOP_IDIV, uop_int_binary(UOP_IADD, uop_int_binary(UOP_IMUL, mr, uop_iconst(6)), uop_iconst(4)),
+                       uop_iconst(10));
+    uop_cert_end();
+    CHECK(cert_has("th.gcddiv"));
+    CHECK(term_ext(t) == UOP_IDIV && uop_iconst_value(heap_read(term_val(t) + 1), &cv) && cv == 5);
+    // An exact division commutes with truncation, so the sign of x is free.
+    ieval_bad = 0;
+    t = uop_int_binary(UOP_IDIV, uop_int_binary(UOP_IADD, uop_int_binary(UOP_IMUL, mneg, uop_iconst(6)), uop_iconst(4)),
+                       uop_iconst(10));
+    CHECK(term_ext(t) == UOP_IDIV && uop_iconst_value(heap_read(term_val(t) + 1), &cv) && cv == 5);
+    CHECK_EQ(ieval_mismatches(t, ref_gcddiv_negative, 0, 64), 0);
+    CHECK_EQ(ieval_bad, 0);
+    // One multiple: (x*4)/6 -> (x*2)/3.
+    t = uop_int_binary(UOP_IDIV, uop_int_binary(UOP_IMUL, mr, uop_iconst(4)), uop_iconst(6));
+    CHECK(term_ext(t) == UOP_IDIV && uop_iconst_value(heap_read(term_val(t) + 1), &cv) && cv == 3);
+    lhs = heap_read(term_val(t) + 0);
+    CHECK(term_ext(lhs) == UOP_IMUL && uop_iconst_value(heap_read(term_val(lhs) + 1), &cv) && cv == 2);
+
+    TEST_BEGIN("missing/gcd-div-remainder");
+    uop_cert_begin();
+    t = uop_int_binary(UOP_IDIV, uop_int_binary(UOP_IADD, uop_int_binary(UOP_IMUL, mr, uop_iconst(6)), uop_iconst(25)),
+                       uop_iconst(10));
+    uop_cert_end();
+    CHECK(cert_has("th.gcddiv.rem"));
+    ieval_bad = 0;
+    CHECK_EQ(ieval_mismatches(t, ref_gcddiv_rem, 0, 64), 0);
+    // Floor's identity: for x < 0 truncation differs, so the rule stays off.
+    uop_cert_begin();
+    t = uop_int_binary(UOP_IDIV, uop_int_binary(UOP_IADD, uop_int_binary(UOP_IMUL, mneg, uop_iconst(6)), uop_iconst(25)),
+                       uop_iconst(10));
+    uop_cert_end();
+    CHECK(!cert_has("th.gcddiv.rem"));
+    CHECK_EQ(ieval_mismatches(t, ref_gcddiv_rem_negative, 0, 64), 0);
+    CHECK_EQ(ieval_bad, 0);
+
+    // x + (y + x*2) -> y + x*3 and x + (x + 1) -> x*2 + 1.
+    TEST_BEGIN("missing/like-terms-any-order");
+    uop_cert_begin();
+    t = uop_int_binary(UOP_IADD, mr, uop_int_binary(UOP_IADD, my, uop_int_binary(UOP_IMUL, mr, two)));
+    uop_cert_end();
+    CHECK(cert_has("th.comb3.r.2"));
+    CHECK_EQ(term_ext(t), UOP_IADD);
+    rhs = heap_read(term_val(t) + 1);
+    CHECK(heap_read(term_val(t) + 0) == my && term_ext(rhs) == UOP_IMUL);
+    CHECK(uop_iconst_value(heap_read(term_val(rhs) + 1), &cv) && cv == 3);
+    t = uop_int_binary(UOP_IADD, mr, uop_int_binary(UOP_IADD, mr, uop_int_binary(UOP_IMUL, mr, two)));
+    ieval_bad = 0;
+    CHECK_EQ(ieval_mismatches(t, ref_comb3_any, 0, 64), 0);
+    CHECK_EQ(ieval_bad, 0);
+    t = uop_int_binary(UOP_IADD, my, uop_int_binary(UOP_IADD, my, one));
+    CHECK_EQ(term_ext(t), UOP_IADD);
+    lhs = heap_read(term_val(t) + 0);
+    CHECK(term_ext(lhs) == UOP_IMUL && uop_iconst_value(heap_read(term_val(t) + 1), &cv) && cv == 1);
+
+    // (x + (y + 1)) + 1 -> (x + y) + 2.
+    TEST_BEGIN("missing/constant-out-of-nested-sum");
+    uop_cert_begin();
+    t = uop_int_binary(UOP_IADD, uop_int_binary(UOP_IADD, mr, uop_int_binary(UOP_IADD, my, one)), one);
+    uop_cert_end();
+    CHECK(cert_has("th.constend.r"));
+    CHECK_EQ(term_ext(t), UOP_IADD);
+    lhs = heap_read(term_val(t) + 0);
+    CHECK(term_ext(lhs) == UOP_IADD && heap_read(term_val(lhs) + 0) == mr && heap_read(term_val(lhs) + 1) == my);
+    CHECK(uop_iconst_value(heap_read(term_val(t) + 1), &cv) && cv == 2);
+    t = uop_int_binary(UOP_IADD, uop_int_binary(UOP_IADD, mr, uop_int_binary(UOP_IADD, mr, one)), one);
+    ieval_bad = 0;
+    CHECK_EQ(ieval_mismatches(t, ref_constend_any, 0, 64), 0);
+    CHECK_EQ(ieval_bad, 0);
   }
 
   // A split axis is outer*k + OPT(inner) (src/uop/apply_opt_dag.c); the OPT is
