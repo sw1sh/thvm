@@ -1558,20 +1558,28 @@ class Tensor(OpMixin, metaclass=_TensorMeta):
         return self._getitem([i.tolist() if isinstance(i, np.ndarray) else i for i in indices])
 
     def __setitem__(self, indices, v) -> None:
-        """tinygrad's setitem (tensor.py:474-498): self takes v at the indices through _getitem's
-        masks; a buffer, or a view of one, keeps its storage by an assign."""
+        """tinygrad's setitem (tensor.py:502-528): a buffer, a pending write into one or a view of
+        one stores v through the view a basic index takes, self[indices].assign(v), and takes an
+        advanced index's merged value by an assign; any other tensor takes the merged value."""
         if isinstance(v, Tensor) and v.dtype != self.dtype:
             raise RuntimeError(f"setitem dtype mismatch: {self.dtype=} != {v.dtype=}")
         v = v if isinstance(v, Tensor) else Tensor(v, dtype=self._dtype)
         if isinstance(indices, list) and all(isinstance(i, int) for i in indices) or \
                 not isinstance(indices, (tuple, list)):
             indices = [indices]
+        basic = not any(isinstance(i, (Tensor, list, tuple, np.ndarray)) for i in indices)
+        storage = int(_TH.term_tag(self.term)) == _TAG_TEN or self._view is not None or _holds_buffer(self.term)
+        if storage and basic:
+            view = self._getitem(list(indices))
+            if view._view is not None:
+                # `t[i] += x` stored through the view already, and v reads past it.
+                if int(v.term) != int(view.term):
+                    view.assign(v)
+                return
         merged = self._getitem([i.tolist() if isinstance(i, np.ndarray) else i for i in indices], v)
-        if int(_TH.term_tag(self.term)) == _TAG_TEN or self._view is not None:
+        if storage:
             self.assign(merged)
-            # A basic setitem is tinygrad's view assign, self[indices].assign(v), which every view of
-            # the storage reads past; an advanced one assigns the merged value, as here.
-            if self._view is None and not any(isinstance(i, (Tensor, list, tuple, np.ndarray)) for i in indices):
+            if self._view is None and basic:
                 _refresh_views(self)
         else:
             self.replace(merged)

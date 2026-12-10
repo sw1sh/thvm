@@ -1,6 +1,7 @@
-"""Tensor.__setitem__ is tinygrad's (tensor.py:474-498, mixin/op.py:97-186): v goes where the
-index's view ops took self's values from, by a where over per-axis masks (advanced indices by a
-masked merge, the last repeated index winning); a buffer or a view of one keeps its storage.
+"""Tensor.__setitem__ is tinygrad's (tensor.py:502-528, mixin/op.py:97-186): a basic index into a
+buffer or a view of one stores v through the view it takes; an advanced index, or any index into a
+lazy value, merges v where the index's view ops took self's values from (advanced indices by a
+masked merge, the last repeated index winning), and a buffer keeps its storage by an assign.
 
     make py && DEV=cpu PYTHONPATH=py python -m pytest py/tests/test_setitem_merge.py -q
 """
@@ -9,7 +10,7 @@ import unittest
 import numpy as np
 
 import helpers  # noqa: F401
-from thvm import Tensor, dtypes
+from thvm import GlobalCounters, Tensor, dtypes
 
 
 def _both(shape, index, value):
@@ -42,6 +43,26 @@ class TestSetitemMerge(unittest.TestCase):
         want = np.zeros((3, 4), np.float32)
         want[1:3, 1] = 9.0
         np.testing.assert_array_equal(base.numpy(), want)
+
+    def test_basic_setitem_stores_through_the_view(self):
+        # tinygrad's basic setitem is self[indices].assign(v): each write moves its slice, and the
+        # buffer stays the tensor's storage across writes.
+        n = 1 << 20
+        t = Tensor.zeros(n).contiguous().realize()
+        src = Tensor([2.0, 3.0]).realize()
+        GlobalCounters.reset()
+        t[3] = 1.0
+        t[5:7] = src
+        t.realize()
+        self.assertLess(GlobalCounters.global_mem, n)
+        got = t.numpy()
+        np.testing.assert_array_equal(got[3:7], [1, 0, 2, 3])
+        self.assertEqual(float(got.sum()), 6.0)
+
+    def test_inplace_op_on_a_slice(self):
+        t = Tensor(np.arange(6, dtype=np.float32)).realize()
+        t[1:3] += 10
+        np.testing.assert_array_equal(t.numpy(), [0, 11, 12, 3, 4, 5])
 
     def test_lazy_setitem_keeps_gradient(self):
         x = Tensor([2.0, 3.0])
