@@ -12,7 +12,9 @@
 # And a lane stops at its wall: twee-raw on LAT086-1 spends seconds of one
 # step treating the critical pairs of large overlaps, and ran 4 s past a
 # 2 s wall when only the step polled the deadline; the clausal ueq-lpo-arity
-# on LAT080-1 ran 25 s on a 1 s wall inside LPO comparisons of large terms.
+# on LAT080-1 ran 25 s on a 1 s wall inside LPO comparisons of large terms;
+# lpo-cap on GRP656-10 kept narrowing its existential goal greedily, and the
+# occurs checks on the grown goal ran 3 s past an 8 s wall.
 #
 # Usage: tests/atp/atp_inproc_lanes.sh [bin/tptp_inproc [bin/FindProof]]
 #   WALL (default 30) is each proof case's --wall.  Run from a built tree
@@ -72,6 +74,16 @@ if [ "$secs" -le 3 ]; then
   echo "  ok: ueq-lpo-arity LAT080-1 stops at its 1 s wall (${secs} s)"
 else
   echo "  FAIL: ueq-lpo-arity LAT080-1 ran ${secs} s on a 1 s wall"
+  fail=1
+fi
+
+start=$SECONDS
+"$INPROC" --ueq-lane=lpo-cap --wall=8 "$DATA/GRP656-10.p" > /dev/null 2>&1
+secs=$((SECONDS - start))
+if [ "$secs" -le 9 ]; then
+  echo "  ok: lpo-cap GRP656-10 stops at its 8 s wall (${secs} s)"
+else
+  echo "  FAIL: lpo-cap GRP656-10 ran ${secs} s on an 8 s wall"
   fail=1
 fi
 exit $fail
