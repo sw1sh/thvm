@@ -5046,12 +5046,28 @@ static void materialize_inner_assigns_rec(Term term, u8 *visited, u64 cap) {
   }
 }
 
+// A walk entered from inside another one (thvm_materialize of a write's src or
+// dst) shares its marks.  Materialize fires nothing, so a node the outer walk
+// handled is handled the same way again; a fresh set per entry re-walks the
+// pending writes below once per path to them, exponential in a chain of view
+// writes into one buffer (py's x[0] += 1 repeated).
+static u8  *INNER_ASSIGNS_VISITED     = NULL;
+static u64  INNER_ASSIGNS_VISITED_CAP = 0;
+
 static void materialize_inner_assigns(Term term) {
   if (term_tag(term) != TAG_UOP) return;
+  if (INNER_ASSIGNS_VISITED != NULL) {
+    materialize_inner_assigns_rec(term, INNER_ASSIGNS_VISITED, INNER_ASSIGNS_VISITED_CAP);
+    return;
+  }
   u64 cap = HEAP_NEXT > 0 ? HEAP_NEXT : 1;
   u8 *visited = (u8 *)calloc(cap, 1);
   if (visited == NULL) return;  // OOM: skip (re-entries stay idempotent)
+  INNER_ASSIGNS_VISITED     = visited;
+  INNER_ASSIGNS_VISITED_CAP = cap;
   materialize_inner_assigns_rec(term, visited, cap);
+  INNER_ASSIGNS_VISITED     = NULL;
+  INNER_ASSIGNS_VISITED_CAP = 0;
   free(visited);
 }
 

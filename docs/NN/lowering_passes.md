@@ -94,7 +94,9 @@ the lift reads.
 A pending write, `ASSIGN(dst, src)`, is no boundary: wnf fires it
 (`interact_assign`) once its src is a tensor.  Before the classifier
 runs, `materialize_inner_assigns` compiles each nested write's src in
-place, and a value read of that write then reads the src kernel's
+place (the walks that compiling a src starts share the outer walk's
+marks, so a chain of view writes into one buffer is walked once, not
+once per path to each write), and a value read of that write then reads the src kernel's
 output instead (`materialize_write_forward`), as tinygrad schedules a
 read of `AFTER(buf, STORE)` with its store.  The write itself fires
 right after that kernel's first dispatch (`KernelEntry.post_write`),

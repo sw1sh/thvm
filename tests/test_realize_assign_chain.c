@@ -157,5 +157,23 @@ int main(void) {
     CHECK(first(b0) == 6.0f);
   }
 
+  TEST_BEGIN("realize-assign-chain/slice-updates-of-one-buffer-are-linear");
+  {
+    // py's chained x[0:1] += 1: AFTER(x, ASSIGN(x[0:1], x[0:1] + 1)), each step reading the
+    // one before twice.  Thirty steps realize in one pass, not 2^30 walks.
+    Term x0 = ten4(0.0f), x = x0;
+    u32  be[2] = {0, 1};
+    Term one = uop_shrink(ten4(1.0f), 1, be);
+    for (u32 i = 0; i < 30; i++) {
+      Term v = uop_shrink(x, 1, be);
+      x = uop_after(x, mk_assign(v, uop_binary(UOP_ADD, v, one)));
+    }
+    (void)thvm_realize(x);
+    CHECK(thvm_realize_error()[0] == '\0');
+    float got[4] = {0};
+    CPU_BACKEND.buf_read(TENS[(u32)term_val(x0)].buf_id, got, sizeof got);
+    CHECK(got[0] == 30.0f && got[1] == 0.0f && got[2] == 0.0f && got[3] == 0.0f);
+  }
+
   TEST_REPORT();
 }
