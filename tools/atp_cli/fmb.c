@@ -3574,6 +3574,9 @@ static int fmb_eval_mini(Term f, u32 n, double *work) {
 static void fmb_free_all(void) {
   fmb_reset();
   fmb_mcls_free();
+  free(g_fmb_decl);
+  g_fmb_decl = NULL;
+  g_fmb_ndecl = g_fmb_decl_len = g_fmb_decl_cap = 0u;
   free(g_fmb_mcls);
   g_fmb_mcls = NULL;
   g_fmb_mcls_cap = 0u;
