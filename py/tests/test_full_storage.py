@@ -20,6 +20,17 @@ class TestFullStorage(unittest.TestCase):
         self.assertEqual(a.tolist(), [1.0, 1.0, 1.0])
         self.assertEqual(Tensor.full((3,), 2, dtype=dtypes.int32).realize().tolist(), [2, 2, 2])
 
+    def test_equal_fulls_realized_together_own_their_buffers(self):
+        # tinygrad's fulls are stores into ALLOCs of their own, one kernel each; py's equal fulls are one
+        # constant node, which one realize computed once into one buffer the two then shared.
+        a, b = Tensor.full((3,), 7.0), Tensor.full((3,), 7.0)
+        GlobalCounters.reset()
+        a.realize(b)
+        self.assertEqual(GlobalCounters.kernel_count, 2)
+        a.assign(Tensor([1.0, 2.0, 3.0])).realize()
+        self.assertEqual(b.tolist(), [7.0, 7.0, 7.0])
+        self.assertEqual(a.tolist(), [1.0, 2.0, 3.0])
+
     def test_view_of_a_full_realized_then_written(self):
         v = Tensor.zeros(4).reshape(2, 2).realize()
         v[0].assign(Tensor([1.0, 2.0]))

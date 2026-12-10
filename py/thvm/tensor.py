@@ -411,6 +411,7 @@ class Tensor(OpMixin, metaclass=_TensorMeta):
         for t in ts:
             _PENDING_ASSIGNS.pop(id(t), None)
         old = [t.term for t in ts]
+        full = [_lazy_full(t) for t in ts]
         lazy = [o for o in old if _TH.term_tag(o) == _TAG_UOP]
         assigns = _TH.assign_dsts(lazy) if lazy else []
         # Assigns follow the data: a tensor reading a buffer's prior state realizes before another
@@ -420,6 +421,15 @@ class Tensor(OpMixin, metaclass=_TensorMeta):
         for t, r in zip(ts, out):
             t.term = r
             t._pin()
+        # A full owns its buffer, tinygrad's store into an ALLOC (mixin/creation.py:83-86), but equal
+        # fulls are one constant node, which one realize computes once: a root repeating a full's
+        # node realizes on its own, one kernel each, as tinygrad's.
+        first: dict[int, int] = {}
+        for i, (t, o) in enumerate(zip(ts, old)):
+            j = first.setdefault(int(o), i)
+            if j != i and (full[i] or full[j]):
+                t.term = _TH.realize(o)
+                t._pin()
         _becomes(ts, old, assigns, share)
         _TH.reclaim_if_due()
         return self
