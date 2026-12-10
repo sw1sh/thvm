@@ -12,8 +12,14 @@
 // demodulation is emitted and checks.  And the clausal lanes read an
 // input clause's $false literal as false, with a proof CheckProof
 // verifies, and the front end counts a large problem's symbols past a
-// quantifier's variable list.  Each run is a FindProof run in a forked
-// child, on tests/atp/data/fof/ and tests/atp/data/ueq/.
+// quantifier's variable list, and a problem past the label range proves
+// from the records the text-level SInE selects.  And a definition of a
+// predicate nothing else uses goes when the rest is unit equations (the
+// proof cites only the equations), and stays when the goal uses it.  And
+// SInE over included formulas only keeps a no-include problem whole.  And
+// an input clause X != c | p(X) enters as p(c).  And SInE goal guessing
+// seeds a formula with a symbol no other formula uses.  Each run is a FindProof
+// run in a forked child, on tests/atp/data/fof/ and tests/atp/data/ueq/.
 //
 // It links the whole FindProof translation unit; FINDPROOF_LIB renames
 // its main.
@@ -204,20 +210,171 @@ static void test_symbol_bound_brackets(void) {
   check(bound >= (int)n + 1, "symbol bound", what);
 }
 
-// A clause's $false literal is false: the clausal lane alone (sup-vamp's
-// vamp-n10 attempt) proves truth_iff_false.p, whose axiom clausifies to
-// ~ok(triple(U,V,bad)) | $false, and CheckProof verifies the proof.
-static void test_truth_constant_literal(void) {
-  const char *name = "truth_iff_false.p --fof-sup-only=vamp-n10";
-  char path[1024];
-  data_path("fof/truth_iff_false.p", path, sizeof path);
-  static const char *const flags[] = {"--fof-sup=1", "--fof-sup-only=vamp-n10"};
-  run_proof(path, 10, flags, 2, NULL);
+// tp_sine_text: a text past the label range is cut down to what SInE
+// selects from its conjecture, before a formula is parsed.  The chain
+// p(a) -> q -> r from the conjecture's symbols stays, the unrelated units
+// go, and the selection marks the solve pruned.  A deferred include body
+// (the chunk tp_preprocess never copied) lands at its include's offset,
+// as an include range of the new text.
+static void test_sine_text_select(void) {
+  const char *name = "text SInE";
+  const u32 n = 2000u;
+  size_t cap = (size_t)n * 40u + 4096u;
+  char *body = (char *)malloc(cap);
+  if (body == NULL) {
+    check(0, name, "malloc failed");
+    return;
+  }
+  size_t len = 0;
+  for (u32 i = 0; i < n; i++) {
+    len += (size_t)snprintf(body + len, cap - len, "fof(u%u, axiom, junk(c%u)).\n", i, i);
+  }
+  len += (size_t)snprintf(body + len, cap - len,
+                          "fof(r1, axiom, ![X]: (p(X) => q(X))).\n"
+                          "fof(r2, axiom, ![X]: (q(X) => r(X))).\n");
+  const char *main_text = "fof(f1, axiom, p(a)).\nfof(goal, conjecture, r(a)).\n";
+  TsChunk chunks[2] = {{main_text, SIZE_MAX}, {body, 0}};
+  char *out = NULL;
+  TsRange *rng = NULL;
+  u32 nrng = 0;
+  g_tp_text_pruned = 0;
+  int rc = tp_sine_text(chunks, 2u, NULL, 0u, 100u, 100u, &out, &rng, &nrng);
+  check(rc == 1, name, "want a selection");
+  if (rc == 1) {
+    char what[512];
+    snprintf(what, sizeof what, "want r1, r2, f1 and the goal, no junk, got:\n%.400s", out);
+    check(strstr(out, "fof(r1,") != NULL && strstr(out, "fof(r2,") != NULL &&
+              strstr(out, "fof(f1,") != NULL && strstr(out, "fof(goal,") != NULL &&
+              strstr(out, "junk(") == NULL,
+          name, what);
+    check(g_tp_text_pruned, name, "want the solve marked pruned");
+    const char *r1 = strstr(out, "fof(r1,");
+    check(nrng == 1u && r1 != NULL && rng[0].lo == 0u && (size_t)(r1 - out) < rng[0].hi &&
+              strstr(out, "fof(f1,") >= out + rng[0].hi,
+          name, "want the include's records first, as one include range");
+    free(out);
+    free(rng);
+  }
+  g_tp_text_pruned = 0;
+  rc = tp_sine_text(chunks, 1u, NULL, 0u, 100u, 100u, &out, &rng, &nrng);
+  check(rc == 0 && !g_tp_text_pruned, name, "want a text within the symbol range left as it is");
+  // A record the text ends inside (an open quote) is the parser's to report,
+  // not a failed selection, which the caller reads as out of memory; with a
+  // deferred include body the selection reports it itself.
+  memcpy(body + len - 6, "('x).\n", 6);
+  TsChunk bad[2] = {{body, SIZE_MAX}, {main_text, 0}};
+  rc = tp_sine_text(bad, 1u, NULL, 0u, 100u, 100u, &out, &rng, &nrng);
+  check(rc == 0, name, "want malformed problem text left to the parser");
+  rc = tp_sine_text(chunks, 2u, NULL, 0u, 100u, 100u, &out, &rng, &nrng);
+  check(rc == -3, name, "want a malformed deferred include body reported as such");
+  free(body);
+}
+
+// A problem past the label range proves from the records SInE selects
+// (before the selection: "problem exceeds symbol bound"), and a saturated
+// selection claims no CounterSatisfiable.
+static void test_sine_text_problem(void) {
+  const u32 n = 160000u;
+  static const char *const goals[2] = {"r(a)", "r(b)"};
+  for (int k = 0; k < 2; k++) {
+    char tmp[] = "/tmp/test_atp_sine_text_XXXXXX";
+    int fd = mkstemp(tmp);
+    if (fd < 0) {
+      check(0, "text SInE problem", "mkstemp failed");
+      return;
+    }
+    FILE *f = fdopen(fd, "w");
+    for (u32 i = 0; i < n; i++) {
+      fprintf(f, "fof(u%u, axiom, junk(c%u)).\n", i, i);
+    }
+    fprintf(f, "fof(r1, axiom, ![X]: (p(X) => q(X))).\n"
+               "fof(r2, axiom, ![X]: (q(X) => r(X))).\n"
+               "fof(f1, axiom, p(a)).\n"
+               "fof(goal, conjecture, %s).\n", goals[k]);
+    fclose(f);
+    run_proof(tmp, 10, NULL, 0, NULL);
+    unlink(tmp);
+    char what[66000];
+    if (k == 0) {
+      snprintf(what, sizeof what, "want a Theorem with a proof:\n%s", g_out);
+      check(strstr(g_out, "SZS status Theorem") != NULL &&
+                strstr(g_out, "SZS output end Proof") != NULL,
+            "text SInE problem r(a)", what);
+    } else {
+      snprintf(what, sizeof what, "want no CounterSatisfiable claim:\n%s", g_out);
+      check(strstr(g_out, "SZS status CounterSatisfiable") == NULL &&
+                strstr(g_out, "SZS status") != NULL,
+            "text SInE problem r(b)", what);
+    }
+  }
+}
+
+// Vampire's unused predicate definition removal (fof_drop_unused_defs_ueq):
+// leq's definition goes when nothing else uses leq and the rest is unit
+// equations, so no proof cites it; with leq in the goal it stays.
+static void test_unused_definition(void) {
+  static const char *const goals[2] = {"![X]: addition(zero,X) = X", "![X]: leq(zero,X)"};
+  for (int k = 0; k < 2; k++) {
+    char tmp[] = "/tmp/test_atp_unused_def_XXXXXX";
+    int fd = mkstemp(tmp);
+    if (fd < 0) {
+      check(0, "unused definition", "mkstemp failed");
+      return;
+    }
+    FILE *f = fdopen(fd, "w");
+    fprintf(f, "fof(comm, axiom, ![X,Y]: addition(X,Y) = addition(Y,X)).\n"
+               "fof(unit, axiom, ![X]: addition(X,zero) = X).\n"
+               "fof(order, axiom, ![X,Y]: (leq(X,Y) <=> addition(X,Y) = Y)).\n"
+               "fof(goal, conjecture, %s).\n", goals[k]);
+    fclose(f);
+    run_proof(tmp, 10, NULL, 0, NULL);
+    unlink(tmp);
+    char what[66000];
+    snprintf(what, sizeof what, "want a Theorem with a proof%s:\n%s",
+             k == 0 ? " that does not cite order" : " that cites order", g_out);
+    int cites = strstr(g_out, ", order)") != NULL;
+    check(strstr(g_out, "SZS status Theorem") != NULL &&
+              strstr(g_out, "SZS output end Proof") != NULL && cites == (k == 1),
+          k == 0 ? "unused definition removed" : "used definition kept", what);
+  }
+}
+
+// SInE over the included formulas only (--formula-sine-included, Vampire's
+// ss=included) keeps every formula of a problem that includes nothing.
+// Before, no record counted as the problem's own and the selection ran
+// from the conjecture alone, losing p(X) | t and ~t, which no trigger
+// reaches.
+static void test_sine_included_no_include(void) {
+  char tmp[] = "/tmp/test_atp_sine_inc_XXXXXX";
+  int fd = mkstemp(tmp);
+  if (fd < 0) {
+    check(0, "SInE included, no include", "mkstemp failed");
+    return;
+  }
+  FILE *f = fdopen(fd, "w");
+  fprintf(f, "fof(a1, axiom, ![X]: (p(X) => q(X))).\n"
+             "fof(a2, axiom, ![X]: (p(X) | t)).\n"
+             "fof(a3, axiom, p(c1)).\n"
+             "fof(a4, axiom, p(c2)).\n"
+             "fof(a5, axiom, p(c3)).\n"
+             "fof(a6, axiom, ~t).\n"
+             "fof(goal, conjecture, q(a)).\n");
+  fclose(f);
+  static const char *const flags[] = {"--fof-sup=1", "--fof-sup-only=sup-sine",
+                                      "--formula-sine-included=1", "--formula-sine-tolerance=1",
+                                      "--formula-sine-depth=0", "--formula-sine-generality=0"};
+  run_proof(tmp, 10, flags, 6, NULL);
+  unlink(tmp);
   char what[66000];
   snprintf(what, sizeof what, "want a Theorem with a proof:\n%s", g_out);
   check(strstr(g_out, "SZS status Theorem") != NULL &&
             strstr(g_out, "SZS output end Proof") != NULL,
-        name, what);
+        "SInE included, no include", what);
+}
+
+// CheckProof on the proof in g_out says VerifiedGood.
+static void check_proof_verified(const char *name) {
+  char what[66000];
   const char *a = strstr(g_out, "% SZS output start");
   const char *b = strstr(g_out, "% SZS output end");
   if (a == NULL || b == NULL) {
@@ -261,6 +418,90 @@ static void test_truth_constant_literal(void) {
   unlink(tmp);
   snprintf(what, sizeof what, "want VerifiedGood from CheckProof, got:\n%.300s", g_out);
   check(strstr(g_out, "SZS status VerifiedGood") != NULL, name, what);
+}
+
+// Goal guessing for SInE (--formula-sine-gtg=4, Vampire's gtg=exists_sym):
+// a3 holds k, a function symbol no other formula uses, so it is a seed, and
+// the one wave of depth 1 reaches a2 from it.  Without goal guessing the
+// goal reaches a1 alone, and the selection is no proof.
+static void run_sine_gtg(const char *path, const char *gtg) {
+  const char *flags[] = {"--fof-sup=1", "--fof-sup-only=sup-sine", "--formula-sine-tolerance=1",
+                         "--formula-sine-depth=1", "--formula-sine-generality=0", gtg};
+  run_proof(path, 10, flags, 6, NULL);
+}
+
+static void test_sine_goal_guessing(void) {
+  char tmp[] = "/tmp/test_atp_sine_gtg_XXXXXX";
+  int fd = mkstemp(tmp);
+  if (fd < 0) {
+    check(0, "SInE goal guessing", "mkstemp failed");
+    return;
+  }
+  FILE *f = fdopen(fd, "w");
+  fprintf(f, "fof(a1, axiom, ![X]: (p(X) => q(X))).\n"
+             "fof(a2, axiom, ![X]: (r(X) => p(X))).\n"
+             "fof(a3, axiom, r(a) & t(k)).\n"
+             "fof(goal, conjecture, q(a)).\n");
+  fclose(f);
+  run_sine_gtg(tmp, "--formula-sine-gtg=0");
+  char what[66000];
+  snprintf(what, sizeof what, "want no verdict without goal guessing:\n%s", g_out);
+  check(strstr(g_out, "SZS status Theorem") == NULL &&
+            strstr(g_out, "SZS status CounterSatisfiable") == NULL,
+        "SInE without goal guessing", what);
+  run_sine_gtg(tmp, "--formula-sine-gtg=4");
+  snprintf(what, sizeof what, "want a Theorem with a proof:\n%s", g_out);
+  check(strstr(g_out, "SZS status Theorem") != NULL &&
+            strstr(g_out, "SZS output end Proof") != NULL,
+        "SInE goal guessing exists_sym", what);
+  check_proof_verified("SInE goal guessing exists_sym");
+  unlink(tmp);
+}
+
+// Equality resolution with deletion on the input (fof_erd_inputs, Vampire's
+// erd): ![X]: (X = c => p(X)) clausifies to X != c | p(X), which enters as
+// p(c), also in a lane without destructive equality resolution of its own
+// (vamp-lrg).  The proof derives p(c) from the cnf record in a step of its
+// own, and CheckProof verifies it.
+static void test_erd_input(void) {
+  const char *name = "erd on input clauses";
+  char tmp[] = "/tmp/test_atp_erd_XXXXXX";
+  int fd = mkstemp(tmp);
+  if (fd < 0) {
+    check(0, name, "mkstemp failed");
+    return;
+  }
+  FILE *f = fdopen(fd, "w");
+  fprintf(f, "fof(ax, axiom, ![X]: (X = c => p(X))).\n"
+             "fof(goal, conjecture, p(c)).\n");
+  fclose(f);
+  static const char *const flags[] = {"--fof-sup=1", "--fof-sup-only=vamp-lrg"};
+  run_proof(tmp, 10, flags, 2, NULL);
+  char what[66000];
+  snprintf(what, sizeof what, "want a Theorem whose proof derives p(c) by erd:\n%s", g_out);
+  check(strstr(g_out, "SZS status Theorem") != NULL &&
+            strstr(g_out, ", plain, X0 != c | p(X0), inference(cnf_transformation") != NULL &&
+            strstr(g_out, ", plain, p(c), inference(equality_resolution_with_deletion") != NULL,
+        name, what);
+  check_proof_verified(name);
+  unlink(tmp);
+}
+
+// A clause's $false literal is false: the clausal lane alone (sup-vamp's
+// vamp-n10 attempt) proves truth_iff_false.p, whose axiom clausifies to
+// ~ok(triple(U,V,bad)) | $false, and CheckProof verifies the proof.
+static void test_truth_constant_literal(void) {
+  const char *name = "truth_iff_false.p --fof-sup-only=vamp-n10";
+  char path[1024];
+  data_path("fof/truth_iff_false.p", path, sizeof path);
+  static const char *const flags[] = {"--fof-sup=1", "--fof-sup-only=vamp-n10"};
+  run_proof(path, 10, flags, 2, NULL);
+  char what[66000];
+  snprintf(what, sizeof what, "want a Theorem with a proof:\n%s", g_out);
+  check(strstr(g_out, "SZS status Theorem") != NULL &&
+            strstr(g_out, "SZS output end Proof") != NULL,
+        name, what);
+  check_proof_verified(name);
 }
 
 static void test_quantified_nnf(void) {
@@ -477,6 +718,12 @@ int main(void) {
   test_slice_rebuild();
   test_truth_constant_literal();
   test_symbol_bound_brackets();
+  test_sine_text_select();
+  test_sine_text_problem();
+  test_unused_definition();
+  test_sine_included_no_include();
+  test_erd_input();
+  test_sine_goal_guessing();
   test_quantified_nnf();
   test_structural_skolemization();
   test_structural_cnf();

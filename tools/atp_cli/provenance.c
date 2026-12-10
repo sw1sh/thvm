@@ -95,6 +95,7 @@ typedef struct {
 typedef struct {
   int   rec;                  // ProvRec index
   char *text;                 // TPTP literal-disjunction text
+  char *pre;                  // the text before equality resolution with deletion, or NULL
   int   emitted;
 } ProvCnf;
 

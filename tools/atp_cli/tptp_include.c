@@ -505,6 +505,9 @@ static char *tp_include_expand(const char *problem_path, const char *rec,
 // it has none, freed otherwise) with its expansion one level deeper.
 static char *tp_include_splice(const char *problem_path, char *text,
                                int depth, char *why, size_t wcap) {
+  if (strstr(text, "include") == NULL) {
+    return text;
+  }
   TpBuf out = {0};
   const char *done = text;
   const char *p = text;

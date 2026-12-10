@@ -11,6 +11,7 @@ typedef struct {
   u32   depth;
   u32   generality;
   u8    included_only;
+  u8    goal_guess;   // Vampire's gtg: 0 off, 1 all, 2 exists_top, 3 exists_all, 4 exists_sym, 5 position
 } AtpSineOptions;
 
 typedef struct {

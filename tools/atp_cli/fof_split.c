@@ -217,13 +217,22 @@ static void prov_rec_stage(int rec, int is_conj, Term orig_f, Term nnf, Term sk,
 // Pass-B serialization: fresh symbol names are final, stage terms
 // still live.  Fills the per-record formula texts and the per-clause
 // CNF texts (g_prov_cnf parallels the load-time cls[] array).
-static void prov_serialize_all(FolClause **cls, const int *cls_rec, int ncl) {
+// erd_pre[c], when not NULL, is clause c before equality resolution with
+// deletion (fof_erd_inputs).
+static void prov_serialize_all(FolClause **cls, const int *cls_rec, int ncl,
+                               FolClause *const *erd_pre) {
   g_prov_cnf = (ProvCnf *)calloc((size_t)(ncl + 1), sizeof(ProvCnf));
   if (g_prov_cnf == NULL) { g_prov_on = 0; return; }
   g_prov_ncnf = ncl;
   for (int c = 0; c < ncl; c++) {
     g_prov_cnf[c].rec = (cls_rec != NULL) ? cls_rec[c] : -1;
     g_prov_cnf[c].text = prov_clause_text(cls[c]);
+    if (erd_pre != NULL && erd_pre[c] != NULL) {
+      g_prov_cnf[c].pre = prov_clause_text(erd_pre[c]);
+      if (g_prov_cnf[c].pre == NULL) {
+        g_prov_cnf[c].text = NULL;
+      }
+    }
   }
   for (int r = 0; r < g_prov_nrec; r++) {
     ProvRec *pr = &g_prov_rec[r];
@@ -417,14 +426,17 @@ static int prov_emit_cnf(FILE *fp, int k) {
   ProvRec *r = &g_prov_rec[c->rec];
   char last[32];
   prov_rec_last(r, c->rec, last, sizeof last);
-  fprintf(fp, "cnf(c%d, plain, %s, inference(cnf_transformation, "
-              "[status(esa)", k, c->text);
+  // A clause equality resolution with deletion changed is the cnf
+  // record c<k>_pre and the resolution step c<k> after it.
+  const char *ctext = (c->pre != NULL) ? c->pre : c->text;
+  fprintf(fp, "cnf(c%d%s, plain, %s, inference(cnf_transformation, "
+              "[status(esa)", k, (c->pre != NULL) ? "_pre" : "", ctext);
   if (r->tseitin && r->tsn > r->ts0) {
     // Declare only the definitions THIS clause introduces: mentioned here,
     // and not already declared by an earlier-emitted clause.
     u32 first = 1u;
     for (u32 s = r->ts0; s < r->tsn; s++) {
-      if (!prov_def_mentions(c->text, s)) continue;
+      if (!prov_def_mentions(ctext, s)) continue;
       if (!prov_def_claim(s)) continue;
       fprintf(fp, "%s%s%u", first ? ", new_symbols(definition, [" : ",",
               g_fof_def_prefix, s);
@@ -433,6 +445,10 @@ static int prov_emit_cnf(FILE *fp, int k) {
     if (!first) fprintf(fp, "])");
   }
   fprintf(fp, "], [%s])).\n", last);
+  if (c->pre != NULL) {
+    fprintf(fp, "cnf(c%d, plain, %s, inference(equality_resolution_with_deletion, "
+                "[status(thm)], [c%d_pre])).\n", k, c->text, k);
+  }
   return 1;
 }
 
@@ -1914,7 +1930,7 @@ typedef struct {
   const AtpSineOptions *sine;
 } FofRelevance;
 
-static const AtpSineOptions FOF_SINE_DEFAULT = {3.0f, 2u, 8u, 0u};
+static const AtpSineOptions FOF_SINE_DEFAULT = {3.0f, 2u, 8u, 0u, 0u};
 
 static long fof_env_long(const char *name, long dflt) {
   const char *e = getenv(name);
@@ -3332,6 +3348,7 @@ typedef struct {
   u8   seed;
   u8   in_main;
   u8   vampire_axiom;   // Vampire reads the role as an axiom (Parse/TPTP.cpp:1298-1307), a SInE candidate
+  u8   hypothesis;      // a seed that goal guessing makes a candidate, as Vampire's assumptions
 } FofInputRecord;
 
 static FofInputRecord *g_oe_form = NULL;
@@ -3563,10 +3580,12 @@ static int fof_oe_quote_alias(const char *sp) {
 
 // Text the record scanner reads as the problem: a comment, quote or
 // record kind it does not handle means the parsed formulas may not be
-// the problem's.  A distinct object anywhere in the input refuses: the
-// unquoting pass renames each to a fresh constant, and the rename table
-// (main.c keeps it on every TPTP run) names it.
+// the problem's, and a premise selection (tp_sine_text, tff_erase's
+// relevance filter) left records out.  A distinct object anywhere in the
+// input refuses: the unquoting pass renames each to a fresh constant, and
+// the rename table (main.c keeps it on every TPTP run) names it.
 static const char *fof_oe_text_refusal(const char *text) {
+  if (g_tp_text_pruned || g_cli_relevance_pruned) return "premise selection removed input records";
   if (!g_tp_ren_on) return "input renames not recorded";
   if (strchr(text, '\'') != NULL) return "quoted text left after unquoting";
   if (strchr(text, '"') != NULL) return "distinct object";
@@ -3599,9 +3618,6 @@ static const char *fof_claim_refusal(const char *text, u8 *skind,
   const char *why = fof_oe_text_refusal(text);
   if (why == NULL && g_oe_role_bad) {
     why = "role outside the axiom/conjecture family";
-  }
-  if (why == NULL && g_cli_relevance_pruned) {
-    why = "premise selection removed input records";
   }
   if (why == NULL && g_cli_tfa) {
     why = "arithmetic input (its theory axioms are incomplete)";
@@ -3920,6 +3936,111 @@ static u8 *fof_unused_prop_def_mask(int ncl, const u8 *sine_keep) {
   return skip;
 }
 
+// --- goal guessing (Vampire gtg, Shell/GoalGuessing.cpp) -------------------
+// A formula that looks like a goal is a SInE seed: with exists_top one
+// whose top is an existential or a negated universal, with exists_sym one
+// holding a function symbol no other formula uses (gtgl 1; Vampire counts
+// a symbol once per unit, Shell/Property.cpp:240-249); all is exists_sym.
+// position marks the last unit read, but Vampire records it only after
+// reading SMT-LIB (Unit::onParsingEnd, Shell/UIHelper.cpp:212), so on TPTP
+// it marks nothing.  Whatever the mode, a hypothesis is a candidate
+// (Shell/SineUtils.cpp:392-393).
+enum {
+  FOF_GTG_OFF, FOF_GTG_ALL, FOF_GTG_EXISTS_TOP, FOF_GTG_EXISTS_ALL, FOF_GTG_EXISTS_SYM,
+  FOF_GTG_POSITION
+};
+
+typedef struct {
+  u32 *seen, *uses;
+  u32  stamp;
+  u8   count;   // 1: count each symbol's formulas; 0: look for a symbol of one formula
+  u8   found;
+} FofGtgScan;
+
+// The function symbols of t, an atom's argument (Vampire's TermFunIterator
+// past the predicate).
+static int fof_gtg_term(Term t, FofGtgScan *g, u32 depth) {
+  if (term_tag(t) != TAG_CTR) {
+    return 1;
+  }
+  if (depth > 512) {
+    return 0;
+  }
+  int ix = pc_ix_of(term_ext(t));
+  if (ix >= 0 && g->seen[ix] != g->stamp) {
+    g->seen[ix] = g->stamp;
+    if (g->count) {
+      g->uses[ix]++;
+    } else if (g->uses[ix] <= 1u) {
+      g->found = 1u;
+    }
+  }
+  for (u32 i = 0; i < term_ctr_n(t); i++) {
+    if (!fof_gtg_term(term_ctr_at(t, i), g, depth + 1u)) {
+      return 0;
+    }
+  }
+  return 1;
+}
+
+static int fof_gtg_formula(Term f, FofGtgScan *g, u32 depth) {
+  if (term_tag(f) != TAG_CTR) {
+    return 1;
+  }
+  if (depth > 512) {
+    return 0;
+  }
+  u32 lab = term_ext(f);
+  u32 first = 0u;
+  if (fol_is_connective(lab)) {
+    first = (lab == FOL_LAB_ALL || lab == FOL_LAB_EX) ? 1u : 0u;
+  }
+  for (u32 i = first; i < term_ctr_n(f); i++) {
+    Term a = term_ctr_at(f, i);
+    if (!(fol_is_connective(lab) ? fof_gtg_formula(a, g, depth + 1u) : fof_gtg_term(a, g, depth + 1u))) {
+      return 0;
+    }
+  }
+  return 1;
+}
+
+static int fof_guess_goals(u8 *seeds, u32 count, u8 mode) {
+  u8 top = mode == FOF_GTG_EXISTS_TOP || mode == FOF_GTG_EXISTS_ALL;
+  u8 sym = mode == FOF_GTG_EXISTS_SYM || mode == FOF_GTG_EXISTS_ALL || mode == FOF_GTG_ALL;
+  for (u32 i = 0; i < count; i++) {
+    if (g_oe_form[i].hypothesis) {
+      seeds[i] = 0u;
+    }
+    Term f = g_oe_form[i].formula;
+    u32  lab = term_tag(f) == TAG_CTR ? term_ext(f) : 0u;
+    if (top && (lab == FOL_LAB_EX ||
+                (lab == FOL_LAB_NOT && term_tag(term_ctr_at(f, 0u)) == TAG_CTR &&
+                 term_ext(term_ctr_at(f, 0u)) == FOL_LAB_ALL))) {
+      seeds[i] = 1u;
+    }
+  }
+  if (!sym) {
+    return 1;
+  }
+  u32 ns = (u32)pc_nsyms + 1u;
+  FofGtgScan g = {calloc(ns, sizeof(u32)), calloc(ns, sizeof(u32)), 0u, 1u, 0u};
+  int ok = g.seen != NULL && g.uses != NULL;
+  for (u8 pass = 0u; ok && pass < 2u; pass++) {
+    g.count = (u8)(pass == 0u);
+    for (u32 i = 0; ok && i < count; i++) {
+      g.stamp++;
+      g.found = 0u;
+      ok = fof_gtg_formula(g_oe_form[i].formula, &g, 0u);
+      if (g.found) {
+        seeds[i] = 1u;
+      }
+    }
+  }
+  free(g.seen);
+  free(g.uses);
+  return ok;
+}
+
 static u8 *fof_formula_relevance(int ncl, u32 mepo_limit,
                                  const AtpSineOptions *sine) {
   u32 count = (u32)g_oe_nform;
@@ -3945,6 +4066,10 @@ static u8 *fof_formula_relevance(int ncl, u32 mepo_limit,
   for (u32 i = 0; i < count; i++) {
     seeds[i] = (u8)(g_oe_form[i].seed ||
                     (sine != NULL && sine->included_only && g_oe_form[i].in_main));
+  }
+  if (mepo_limit == 0 && sine != NULL && sine->goal_guess != FOF_GTG_OFF &&
+      !fof_guess_goals(seeds, count, sine->goal_guess)) {
+    goto done;
   }
   if (cached_scan) {
     offsets = g_fof_frel_cache.offsets;
@@ -4208,7 +4333,7 @@ static const FofPpCfg FOF_SUP_VAMP[] = {
    .discount = 0, .kws = FOF_KWS_PRECEDENCE, .fsr = 1, .der = 1, .awr_age = 1, .awr_wt = 4,
    .goal_tier = -1, .sine = -1, .share = 0.08},
 };
-static const AtpSineOptions FOF_SINE_X_SD20 = {1.0f, 20u, 8u, 0u};
+static const AtpSineOptions FOF_SINE_X_SD20 = {1.0f, 20u, 8u, 0u, 0u};
 // Additional orthogonal Vampire 5.0.1 CASC slices (Vampire -s 10, LPO+arity, LPO+nwc+FGJ, BCE, URR, slsq, tgt).
 static const FofPpCfg FOF_SUP_VAMP_XTRA[] = {
   {.name = "vamp-x-s10", .select = CNF_SELECT_VAMP_10, .avatar = 1, .sup = 1,
@@ -4259,11 +4384,11 @@ static const FofPpCfg FOF_SUP_VAMP_XTRA[] = {
    .discount = 0, .bce = 1, .bd_mode = 1, .fsr = 1, .der = 1,
    .awr_age = 1, .awr_wt = 1, .goal_tier = -1, .sine = -1, .share = 0.07},
 };
-static const AtpSineOptions FOF_SINE_X_SD1  = {1.0f, 1u,  0u, 0u};
-static const AtpSineOptions FOF_SINE_X_SD2  = {1.0f, 2u,  0u, 0u};
-static const AtpSineOptions FOF_SINE_X_SGT4 = {1.0f, 0u,  4u, 0u};
-static const AtpSineOptions FOF_SINE_X_ST3  = {3.0f, 1u,  0u, 0u};
-static const AtpSineOptions FOF_SINE_X_ST5  = {5.0f, 3u,  0u, 0u};
+static const AtpSineOptions FOF_SINE_X_SD1  = {1.0f, 1u,  0u, 0u, 0u};
+static const AtpSineOptions FOF_SINE_X_SD2  = {1.0f, 2u,  0u, 0u, 0u};
+static const AtpSineOptions FOF_SINE_X_SGT4 = {1.0f, 0u,  4u, 0u, 0u};
+static const AtpSineOptions FOF_SINE_X_ST3  = {3.0f, 1u,  0u, 0u, 0u};
+static const AtpSineOptions FOF_SINE_X_ST5  = {5.0f, 3u,  0u, 0u, 0u};
 // Formula-SInE Vampire 5.0.1 CASC super-winners for FOF, THF, TF0, TF1.
 static const FofPpCfg FOF_SUP_SINE_XTRA[] = {
   {.name = "vamp-sx-s10", .select = CNF_SELECT_VAMP_10, .avatar = 1, .sup = 1,
@@ -4396,8 +4521,8 @@ static const FofPpCfg FOF_SUP_VAMP_SINE[] = {
    .discount = 1, .fsr = 1, .age_depth = 1, .awr_age = 1, .awr_wt = 50, .nwc10 = 20u,
    .goal_tier = -1, .sine = -1, .share = 0.10},
 };
-static const AtpSineOptions FOF_SINE_URR1 = {1.5f, 1u, 0u, 0u};
-static const AtpSineOptions FOF_SINE_URR2 = {2.2f, 1u, 8u, 0u};
+static const AtpSineOptions FOF_SINE_URR1 = {1.5f, 1u, 0u, 0u, 0u};
+static const AtpSineOptions FOF_SINE_URR2 = {2.2f, 1u, 8u, 0u, 0u};
 static const FofPpCfg FOF_SUP_SINE_URR[] = {
   {.name = "vamp-urr1", .select = CNF_SELECT_NEG_EQ_LARGEST, .avatar = 1, .sup = 1,
    .discount = 1, .fsr = 1, .der = 1, .urr = 2, .no_br = 1, .sos = FOF_SOS_ACTIVE_AXIOMS,
@@ -4490,6 +4615,11 @@ static FofRelevance fof_requested_relevance(AtpSineOptions *sine) {
     sine->generality = fof_uint_option("THVM_ATP_FORMULA_SINE_GENERALITY", "formula-sine-generality",
                                        sine->generality, 0u);
     sine->included_only = (u8)(fof_env_long("THVM_ATP_FORMULA_SINE_INCLUDED", 0) != 0);
+    long gtg = fof_env_long("THVM_ATP_FORMULA_SINE_GTG", 0);
+    if (gtg < FOF_GTG_OFF || gtg > FOF_GTG_POSITION) {
+      tp_giveup("formula-sine-gtg must be 0 (off) to 5 (position)");
+    }
+    sine->goal_guess = (u8)gtg;
     result.sine = sine;
   }
   return result;
@@ -4754,6 +4884,374 @@ static void fof_cls_reserve(FolClause ***cls, u8 **ccnj, int **cls_rec,
     *cls_rec = nr;
   }
   *cap = ncap;
+}
+
+// --- equality resolution with deletion (Vampire erd) ----------------------
+// Vampire's default preprocessing (Shell/EqResWithDeletion.cpp) on every
+// input clause: X != t | C with X not in t becomes C{X->t}, until no such
+// literal is left.  The two are equivalent, so a saturation still answers
+// for the problem.  A clause is never emptied: X != t alone stays for the
+// saturation to refute.  pre[c], when pre is not NULL, keeps clause c as
+// it was, for the proof's cnf record ahead of the erd step.  Returns how
+// many clauses changed.
+static int fof_erd_inputs(FolClause **cls, int ncl, FolClause **pre) {
+  int changed = 0;
+  for (int c = 0; c < ncl; c++) {
+    int did = 0;
+    for (;;) {
+      FolClause *cl = cls[c];
+      u32        var = 0u, hit = cl->n_lits;
+      Term       val = 0;
+      for (u32 j = 0; cl->n_lits > 1u && j < cl->n_lits && hit == cl->n_lits; j++) {
+        FolLit l = cl->lits[j];
+        if (!l.sign || !fol_atom_is_eq(l.atom)) {
+          continue;
+        }
+        Term t0 = term_ctr_at(l.atom, 0u);
+        Term t1 = term_ctr_at(l.atom, 1u);
+        if (vpp_is_var(t0) && !vpp_has_var(t1, term_ext(t0))) {
+          var = term_ext(t0);
+          val = t1;
+          hit = j;
+        } else if (vpp_is_var(t1) && !vpp_has_var(t0, term_ext(t1))) {
+          var = term_ext(t1);
+          val = t0;
+          hit = j;
+        }
+      }
+      if (hit == cl->n_lits) {
+        break;
+      }
+      FolClause *r = fol_clause_new(cl->n_lits - 1u);
+      if (r == NULL) {
+        break;
+      }
+      for (u32 j = 0, k = 0u; j < cl->n_lits; j++) {
+        if (j != hit) {
+          r->lits[k].atom = vpp_subst(cl->lits[j].atom, &var, &val, 1u);
+          r->lits[k++].sign = cl->lits[j].sign;
+        }
+      }
+      if (pre != NULL && pre[c] == NULL) {
+        pre[c] = cl;
+      } else {
+        fol_clause_free(cl);
+      }
+      cls[c] = r;
+      did = 1;
+    }
+    changed += did;
+  }
+  return changed;
+}
+
+// --- unused predicate definitions (Vampire updr) ---------------------------
+// Vampire removes a definition ![X..]: (p(X..) <=> F) of a predicate that no
+// other unit uses (Shell/PredicateDefinition.cpp: p's arguments are distinct
+// variables, F does not use p and has no other free variable), and repeats
+// while a removal leaves another definition unused.  Here the removal
+// decides whether a problem is unit-equational: the records go only when
+// every clause left is a unit equation, and the in-process portfolio then
+// runs its unit-equality schedule (KLE100+1's leq).  A definition of an
+// otherwise unused predicate is a conservative extension, so a refutation
+// or a saturation of the rest answers for the problem.
+typedef struct { Term t; u8 exit; } FofUdTask;
+static FofUdTask *g_ud_task = NULL;
+static u32        g_ud_task_cap = 0u;
+static int        g_fof_udefs_dropped = 0;
+
+// The distinct predicates of formula f (symbol indices, stamped `mark` in
+// seen[]) appended to *list; -1 on OOM.
+static int fof_ud_preds(Term f, u32 *seen, u32 mark, u32 **list, u32 *n, u32 *cap) {
+  u32 nt = 0u;
+  FOL_RESERVE(g_ud_task, g_ud_task_cap, nt);
+  g_ud_task[nt++] = (FofUdTask){f, 0u};
+  while (nt > 0u) {
+    Term x = g_ud_task[--nt].t;
+    if (term_tag(x) != TAG_CTR) {
+      continue;
+    }
+    u32 lab = term_ext(x);
+    if (fol_is_connective(lab)) {
+      u32 first = (lab == FOL_LAB_ALL || lab == FOL_LAB_EX) ? 1u : 0u;
+      u32 k = term_ctr_n(x);
+      FOL_RESERVE(g_ud_task, g_ud_task_cap, nt + k);
+      for (u32 i = first; i < k; i++) {
+        g_ud_task[nt++] = (FofUdTask){term_ctr_at(x, i), 0u};
+      }
+      continue;
+    }
+    int ix = fol_label_is_eq(lab) ? -1 : pc_ix_of(lab);
+    if (ix < 0 || seen[ix] == mark) {
+      continue;
+    }
+    seen[ix] = mark;
+    if (*n >= *cap) {
+      u32 ncap = (*cap == 0u) ? 16u : 2u * *cap;
+      u32 *nl = (u32 *)realloc(*list, (size_t)ncap * sizeof(u32));
+      if (nl == NULL) {
+        return -1;
+      }
+      *list = nl;
+      *cap = ncap;
+    }
+    (*list)[(*n)++] = (u32)ix;
+  }
+  return 0;
+}
+
+// Per variable id: the mark of the head arguments, and how many binders
+// of the walk in progress bind it.  Kept, like the clausifier's tables,
+// in fol_scratch_realloc memory: an in-process reload resets the solve's
+// allocator under tp_fof_load.
+static u32 *g_ud_argv = NULL;
+static u32 *g_ud_bound = NULL;
+static u32  g_ud_vcap = 0u;
+
+static int fof_ud_fit(u32 id) {
+  if (id < g_ud_vcap) {
+    return 1;
+  }
+  u32 ncap = (g_ud_vcap == 0u) ? 256u : g_ud_vcap;
+  while (ncap <= id) {
+    ncap *= 2u;
+  }
+  u32 *na = (u32 *)fol_scratch_realloc(g_ud_argv, (size_t)ncap * sizeof(u32));
+  if (na == NULL) {
+    return 0;
+  }
+  g_ud_argv = na;
+  u32 *nb = (u32 *)fol_scratch_realloc(g_ud_bound, (size_t)ncap * sizeof(u32));
+  if (nb == NULL) {
+    return 0;
+  }
+  g_ud_bound = nb;
+  memset(g_ud_argv + g_ud_vcap, 0, (size_t)(ncap - g_ud_vcap) * sizeof(u32));
+  memset(g_ud_bound + g_ud_vcap, 0, (size_t)(ncap - g_ud_vcap) * sizeof(u32));
+  g_ud_vcap = ncap;
+  return 1;
+}
+
+// Does F (the side of the equivalence that is not the head) have a free
+// variable that is no head argument (g_ud_argv[id] != mark)?  1 also on OOM.
+static int fof_ud_extra_free(Term rhs, u32 mark) {
+  u32 nt = 0u;
+  FOL_RESERVE(g_ud_task, g_ud_task_cap, nt);
+  g_ud_task[nt++] = (FofUdTask){rhs, 0u};
+  int extra = 0;
+  while (nt > 0u) {
+    FofUdTask k = g_ud_task[--nt];
+    Term x = k.t;
+    if (k.exit) {
+      g_ud_bound[term_ext(term_ctr_at(x, 0u))]--;
+      continue;
+    }
+    if (term_tag(x) == TAG_FVR) {
+      u32 id = term_ext(x);
+      if (!fof_ud_fit(id) || (g_ud_bound[id] == 0u && g_ud_argv[id] != mark)) {
+        extra = 1;
+      }
+      continue;
+    }
+    if (term_tag(x) != TAG_CTR) {
+      continue;
+    }
+    u32 lab = term_ext(x);
+    u32 n = term_ctr_n(x);
+    u32 first = 0u;
+    if (lab == FOL_LAB_ALL || lab == FOL_LAB_EX) {
+      Term v = term_ctr_at(x, 0u);
+      if (term_tag(v) != TAG_FVR || !fof_ud_fit(term_ext(v))) {
+        extra = 1;
+        continue;
+      }
+      g_ud_bound[term_ext(v)]++;
+      FOL_RESERVE(g_ud_task, g_ud_task_cap, nt + 1u);
+      g_ud_task[nt++] = (FofUdTask){x, 1u};
+      first = 1u;
+    }
+    FOL_RESERVE(g_ud_task, g_ud_task_cap, nt + n);
+    for (u32 i = n; i-- > first;) {
+      g_ud_task[nt++] = (FofUdTask){term_ctr_at(x, i), 0u};
+    }
+  }
+  return extra;
+}
+
+// The head predicate (symbol index) when f is a definition in Vampire's
+// sense (PredicateDefinition::scan, tryGetDef), else -1.
+static int fof_ud_head(Term f, u32 *mark, u32 *seen, u32 *seen_mark) {
+  while (term_tag(f) == TAG_CTR && term_ext(f) == FOL_LAB_ALL) {
+    f = term_ctr_at(f, 1u);
+  }
+  if (term_tag(f) != TAG_CTR || term_ext(f) != FOL_LAB_IFF) {
+    return -1;
+  }
+  for (u32 side = 0u; side < 2u; side++) {
+    Term head = term_ctr_at(f, side);
+    Term rhs = term_ctr_at(f, 1u - side);
+    if (term_tag(head) != TAG_CTR || fol_is_connective(term_ext(head)) ||
+        fol_label_is_eq(term_ext(head))) {
+      continue;
+    }
+    int p = pc_ix_of(term_ext(head));
+    if (p < 0) {
+      continue;
+    }
+    (*mark)++;
+    int args_ok = 1;
+    for (u32 i = 0u; i < term_ctr_n(head) && args_ok; i++) {
+      Term a = term_ctr_at(head, i);
+      if (term_tag(a) != TAG_FVR || !fof_ud_fit(term_ext(a)) ||
+          g_ud_argv[term_ext(a)] == *mark) {
+        args_ok = 0;
+      } else {
+        g_ud_argv[term_ext(a)] = *mark;
+      }
+    }
+    if (!args_ok) {
+      continue;
+    }
+    (*seen_mark)++;
+    u32 *list = NULL, n = 0u, cap = 0u;
+    int bad = fof_ud_preds(rhs, seen, *seen_mark, &list, &n, &cap) < 0;
+    free(list);
+    if (!bad && seen[p] != *seen_mark && !fof_ud_extra_free(rhs, *mark)) {
+      return p;
+    }
+  }
+  return -1;
+}
+
+// Remove the unused predicate definitions when that leaves only unit
+// equations; the clause arrays are compacted in place.  Returns the new
+// clause count.
+static int fof_drop_unused_defs_ueq(FolClause **cls, u8 *ccnj, int *cls_rec, int ncl) {
+  g_fof_udefs_dropped = 0;
+  int nform = g_oe_nform;
+  if (nform <= 0 || g_oe_form[nform - 1].clause_end != ncl || pc_nsyms <= 0) {
+    return ncl;
+  }
+  int nonueq = 0;
+  for (int c = 0; c < ncl; c++) {
+    nonueq += !(cls[c]->n_lits == 1u && fol_atom_is_eq(cls[c]->lits[0].atom));
+  }
+  if (nonueq == 0) {
+    return ncl;
+  }
+  u32 ns = (u32)pc_nsyms;
+  u32 *seen = (u32 *)calloc(ns, sizeof(u32));
+  u32 *rec_cnt = (u32 *)calloc(ns, sizeof(u32));
+  int *def_of = (int *)malloc((size_t)ns * sizeof(int));
+  int *head_of = (int *)malloc((size_t)nform * sizeof(int));
+  u8 *drop = (u8 *)calloc((size_t)nform, 1u);
+  int *work = (int *)malloc((size_t)nform * sizeof(int));
+  u32 *list = NULL, nl = 0u, lcap = 0u;
+  int out = ncl;
+  if (seen == NULL || rec_cnt == NULL || def_of == NULL || head_of == NULL || drop == NULL ||
+      work == NULL) {
+    goto done;
+  }
+  for (u32 i = 0u; i < ns; i++) {
+    def_of[i] = -1;
+  }
+  u32 seen_mark = 0u, mark = 0u;
+  // Every record that leaves a clause other than a unit equation has to
+  // go, so it has to be the one definition of its head; a definition
+  // always leaves a clause with its head predicate.
+  for (int r = 0, start = 0; r < nform; r++) {
+    int end = g_oe_form[r].clause_end;
+    head_of[r] = -1;
+    for (int c = start; c < end; c++) {
+      if (!(cls[c]->n_lits == 1u && fol_atom_is_eq(cls[c]->lits[0].atom))) {
+        int p = fof_ud_head(g_oe_form[r].formula, &mark, seen, &seen_mark);
+        if (p < 0 || def_of[p] >= 0) {
+          goto done;
+        }
+        def_of[p] = r;
+        head_of[r] = p;
+        break;
+      }
+    }
+    start = end;
+  }
+  for (int r = 0; r < nform; r++) {
+    seen_mark++;
+    nl = 0u;
+    if (fof_ud_preds(g_oe_form[r].formula, seen, seen_mark, &list, &nl, &lcap) < 0) {
+      goto done;
+    }
+    for (u32 i = 0u; i < nl; i++) {
+      rec_cnt[list[i]]++;
+    }
+  }
+  int nw = 0;
+  for (int r = 0; r < nform; r++) {
+    if (head_of[r] >= 0 && rec_cnt[head_of[r]] == 1u) {
+      work[nw++] = r;
+      drop[r] = 1u;
+    }
+  }
+  int ndrop = 0;
+  while (nw > 0) {
+    int r = work[--nw];
+    ndrop++;
+    seen_mark++;
+    nl = 0u;
+    if (fof_ud_preds(g_oe_form[r].formula, seen, seen_mark, &list, &nl, &lcap) < 0) {
+      goto done;
+    }
+    for (u32 i = 0u; i < nl; i++) {
+      u32 q = list[i];
+      rec_cnt[q]--;
+      int d = def_of[q];
+      if (rec_cnt[q] == 1u && d >= 0 && !drop[d]) {
+        drop[d] = 1u;
+        work[nw++] = d;
+      }
+    }
+  }
+  if (ndrop == 0) {
+    goto done;
+  }
+  for (int r = 0, start = 0; r < nform; r++) {
+    int end = g_oe_form[r].clause_end;
+    for (int c = start; c < end && !drop[r]; c++) {
+      if (!(cls[c]->n_lits == 1u && fol_atom_is_eq(cls[c]->lits[0].atom))) {
+        goto done;
+      }
+    }
+    start = end;
+  }
+  int k = 0;
+  for (int r = 0, start = 0; r < nform; r++) {
+    int end = g_oe_form[r].clause_end;
+    for (int c = start; c < end; c++) {
+      if (drop[r]) {
+        fol_clause_free(cls[c]);
+        continue;
+      }
+      cls[k] = cls[c];
+      ccnj[k] = ccnj[c];
+      if (cls_rec != NULL) {
+        cls_rec[k] = cls_rec[c];
+      }
+      k++;
+    }
+    start = end;
+    g_oe_form[r].clause_end = k;
+  }
+  g_fof_udefs_dropped = ndrop;
+  out = k;
+done:
+  free(seen);
+  free(rec_cnt);
+  free(def_of);
+  free(head_of);
+  free(drop);
+  free(work);
+  free(list);
+  return out;
 }
 
 static jmp_buf g_fof_oom_jb;
@@ -5114,11 +5612,23 @@ static void tp_fof_load(TpProblem *tp, const char *text) {
     u8 vampire_axiom = strcmp(rolebuf, "axiom") == 0 || strcmp(rolebuf, "plain") == 0 ||
                        strcmp(rolebuf, "definition") == 0;
     g_oe_form[g_oe_nform++] = (FofInputRecord){f, ncl, rec_ix, sine_seed, tp_rec_in_main(n_rec),
-                                               vampire_axiom};
+                                               vampire_axiom, (u8)(strcmp(rolebuf, "hypothesis") == 0)};
     free(recc);
   }
   fol_set_poll(NULL);
   if (ncl == 0) tp_giveup("no TPTP records parsed");
+  ncl = fof_drop_unused_defs_ueq(cls, ccnj, cls_rec, ncl);
+  if (g_fof_udefs_dropped > 0 && (g_cli_verbose || getenv("THVM_TPTP_TRACE") != NULL)) {
+    fprintf(stderr, "TPTP: %d unused predicate definition(s) removed: unit equalities left\n",
+            g_fof_udefs_dropped);
+  }
+  FolClause **erd_pre = g_prov_on ? (FolClause **)calloc((size_t)ncl + 1u, sizeof(FolClause *))
+                                  : NULL;
+  if (g_prov_on && erd_pre == NULL) tp_giveup("OOM in FOF front-end");
+  int n_erd = fof_erd_inputs(cls, ncl, erd_pre);
+  if (n_erd > 0 && (g_cli_verbose || getenv("THVM_TPTP_TRACE") != NULL)) {
+    fprintf(stderr, "TPTP: equality resolution with deletion on %d clause(s)\n", n_erd);
+  }
   {
     u8 *skind = (u8 *)calloc((size_t)pc_nsyms + 1u, 1u);
     u32 *sarity = (u32 *)calloc((size_t)pc_nsyms + 1u, sizeof(u32));
@@ -5195,7 +5705,13 @@ static void tp_fof_load(TpProblem *tp, const char *text) {
 
   // Conversion-lineage serialization: fresh symbol-family prefixes are
   // final and the stage terms are still live.
-  if (g_prov_on) prov_serialize_all(cls, cls_rec, ncl);
+  if (g_prov_on) prov_serialize_all(cls, cls_rec, ncl, erd_pre);
+  if (erd_pre != NULL) {
+    for (int c = 0; c < ncl; c++) {
+      if (erd_pre[c] != NULL) fol_clause_free(erd_pre[c]);
+    }
+    free(erd_pre);
+  }
   free(cls_rec);
 #ifdef THVM_TPTP_EMBEDDED
   for (int c = 0; c < ncl; c++) {

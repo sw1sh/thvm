@@ -188,6 +188,7 @@ static const AtpKnob KNOBS[] = {
   {"formula-sine-depth",      "THVM_ATP_FORMULA_SINE_DEPTH", 1, "(sup-sine propagation waves; default 2, 0 until closure)"},
   {"formula-sine-generality", "THVM_ATP_FORMULA_SINE_GENERALITY", 1, "(sup-sine unconditional frequency threshold; default 8)"},
   {"formula-sine-included",   "THVM_ATP_FORMULA_SINE_INCLUDED",   1, "(sup-sine keep top-level non-included formulas as seeds; Vampire ss=included)"},
+  {"formula-sine-gtg",        "THVM_ATP_FORMULA_SINE_GTG",        1, "(sup-sine goal guessing, Vampire gtg: 0 off, 1 all, 2 exists_top, 3 exists_all, 4 exists_sym, 5 position)"},
   {"fol-sup",                "THVM_FOL_SUP",             1, "(clausal pre-pass superposition calculus: equality literals below predicate literals, eligible-literal factoring and equality inferences, superposition into the non-smaller side; 0 off)"},
   {"fol-discount",           "THVM_FOL_DISCOUNT",        1, "(clausal pre-pass Discount loop: only active clauses simplify; the given is re-checked and backward-simplifies the active set as it activates; 0 off = the Otter loop)"},
   {"fol-fsr",                "THVM_FOL_FSR",             1, "(forward subsumption resolution: 0 off, 1 all clausal attempts, 2 Discount attempts only)"},

@@ -85,6 +85,20 @@ has the encoding and its soundness argument.
 These run on the parsed clause set, each gated so it is a no-op when
 inapplicable:
 
+- **Premise selection on the text** (`tp_sine_text`,
+  `tools/atp_cli/tptp_sine_text.c`): a knowledge base past what the
+  clausifier can label (each symbol takes an 18-bit term label, about 150k
+  symbols) or past what a solve may allocate (1 GB) is cut down before any
+  formula is parsed. OpenCyc's `CSR002+4.ax` (74 MB, 540k formulas, 358k
+  symbols) and `CSR002+5.ax` (477 MB, 3.3M formulas) are the cases. Each
+  record's symbols are read off its text in one pass, the records whose
+  role is not one of Vampire's axiom roles (axiom, plain, definition) seed
+  SInE (`Shell/SineUtils.cpp`), and of the tolerances 1, 1.5, 2, 3 and 5
+  and the depths the selection keeps the largest that holds at most 30,000
+  records. An include file of 64 MB or more is never copied into the
+  problem text; the selection reads it where it was loaded. The lanes then
+  run on the selected records as on any problem. Without a non-axiom
+  record there is nothing to select from, and the problem is ResourceOut.
 - **SInE axiom selection** (`tp_sine_select`): for oversized knowledge bases
   (CSR family, 8k+ clauses) goal-directed relevance pruning cuts the problem
   to the reachable slice before the capacity checks. The trigger discipline
@@ -95,6 +109,24 @@ inapplicable:
   disables).
 - **FOF / non-unit CNF front end** (`--fof`, default on): clausify and
   encode into unit equations -- section 3.1.
+- **Unused predicate definitions** (`fof_drop_unused_defs_ueq`,
+  `tools/atp_cli/fof_split.c`): a definition `![X..]: (p(X..) <=> F)` of a
+  predicate no other formula uses goes (Vampire's `updr`,
+  `Shell/PredicateDefinition.cpp`; removing one can leave another unused)
+  when what is left clausifies to unit equations only. The definition is a
+  conservative extension, so a proof or a saturation of the rest answers for
+  the problem. A clause set of unit equations, from a FOF or CNF problem as
+  from a THF one, runs the in-process unit-equality portfolio
+  (`wl/THVMLink/CSource/thvmlink_tptp.c`), which proves KLE100+1 from the
+  Kleene algebra axioms once `leq`'s definition is gone, and REL024+2.
+- **Equality resolution with deletion** (`fof_erd_inputs`,
+  `tools/atp_cli/fof_split.c`): every input clause `X != t | C` with `X`
+  not in `t` becomes `C{X->t}`, repeated until no such literal is left
+  (Vampire's default `erd`, `Shell/EqResWithDeletion.cpp`), so every lane
+  sees the reduced clause set, not only the lanes with destructive equality
+  resolution of their own. The two clauses are equivalent. A proof prints
+  the clausified record and then an `equality_resolution_with_deletion`
+  step from it.
 - **Wide-functor currying** (`tp_curry_wide`, `--curry`): an n-ary
   functor with arity > 8 (e.g. TOP052's `tuple/16`) is decomposed into nested
   binary `ap2` applications so the arity-8 flatterm reader can load it. Sound
@@ -442,7 +474,8 @@ The one-element gate:
   pass strips those quotes; the check stays as a guard), typed records,
   unexpanded nested `include()`, a comment left in the text
   (preprocessing blanks `%` and `/* */` comments; the check stays as a
-  guard), roles outside axiom / hypothesis / definition / assumption /
+  guard), records a premise selection left out (`tp_sine_text`, the typed
+  relevance filter), roles outside axiom / hypothesis / definition / assumption /
   lemma / theorem / corollary / conjecture / negated_conjecture / plain.
 - **Output.** `% SZS status Satisfiable` (no conjecture) or
   `CounterSatisfiable`, then `% SZS output start FiniteModel` in Vampire
@@ -635,7 +668,9 @@ rewrite. Provenance is explicit end-to-end:
 - **Horn releases**: released units carry `inference(hyper_resolution, ...)`
   records citing their premise cone.
 - **FOF**: the conversion chain is emitted per record --
-  `nnf_transformation -> skolemisation -> cnf_transformation` -- followed by
+  `nnf_transformation -> skolemisation -> cnf_transformation`, then
+  `equality_resolution_with_deletion` where that changed the clause --
+  followed by
   `resolution` / `superposition` / `equality_resolution` steps from the
   clausal pre-pass, closing at `$false` (verified on SEU140+2, 1.4 s,
   2026-07-16).
