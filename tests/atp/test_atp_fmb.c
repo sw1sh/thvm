@@ -13,7 +13,9 @@
 // input passes none; a nest of 36 quantifiers is checked at size 2, a
 // block of 70 existentials along its Skolem witnesses; a theorem is never
 // claimed; past the label range, a problem true when every atom is true is
-// Satisfiable and one with a negation or a conjecture is not;
+// Satisfiable and one with a negation or a conjecture is not; the
+// symmetry breaking numbers typed input's constants as declared and
+// untyped input's as the text first names them;
 // a model the check rejects (the test hook g_fmb_corrupt negates the found
 // predicate tables) is not printed; arithmetic (TFA), polymorphic (TF1)
 // and higher-order (TH0) input is never claimed; THVM_ATP_FMB=0 makes the
@@ -352,6 +354,49 @@ int main(void) {
           v == 0 ? "Satisfiable past the label range" : "not claimed");
     printf("  %s: %s\n", name[v], st);
     unlink(tp);
+  }
+
+  // The symmetry order: typed input's constants as declared (s0 .. s3),
+  // untyped input's as the text first names them (s3 first).
+  {
+    char *text = strdup("tff(st, type, state: $tType).\n"
+                        "tff(d0, type, s0: state).\ntff(d1, type, s1: state).\n"
+                        "tff(d2, type, s2: state).\ntff(d3, type, s3: state).\n"
+                        "tff(dp, type, p: state > $o).\n"
+                        "tff(p3, axiom, p(s3)).\ntff(p2, axiom, ~ p(s2)).\n"
+                        "tff(p1, axiom, p(s1)).\ntff(p0, axiom, ~ p(s0)).\n");
+    free(tff_erase(text));
+    pc_sym_reset();
+    static const char *text_order[] = { "s3", "s2", "s1", "s0" };
+    u32 lab[4];
+    for (int i = 0; i < 4; i++) {
+      lab[i] = pc_intern(text_order[i]);
+    }
+    static const int at[4] = { 2, 0, 3, 1 };   // sym[] holds s1, s3, s0, s2
+    memset(&g_fmb, 0, sizeof g_fmb);
+    g_fmb.nsym = 4u;
+    g_fmb.sym = (FmbSym *)calloc(4, sizeof(FmbSym));
+    for (int i = 0; i < 4; i++) {
+      g_fmb.sym[at[i]].lab = lab[i];
+    }
+    for (int typed = 1; typed >= 0; typed--) {
+      g_fmb_typed = typed;
+      free(g_fmb.cord);
+      g_fmb.cord = NULL;
+      u32 n = 0u;
+      const u32 *o = fmb_const_order(&n);
+      char got[64] = "";
+      for (u32 k = 0; o != NULL && k < n; k++) {
+        snprintf(got + strlen(got), sizeof got - strlen(got), "%s ",
+                 pc_sym[pc_ix_of(g_fmb.sym[o[k]].lab)]);
+      }
+      check(strcmp(got, typed ? "s0 s1 s2 s3 " : "s3 s2 s1 s0 ") == 0, "sym_order",
+            typed ? "declaration order" : "first occurrence order");
+      printf("  sym_order %s: %s\n", typed ? "typed" : "untyped", got);
+    }
+    g_fmb_typed = 0;
+    fmb_reset();
+    pc_sym_reset();
   }
 
   if (g_fails == 0) {

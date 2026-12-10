@@ -95,10 +95,14 @@ typedef struct {
   u64     open_budget[FMB_OPEN_MAX];
   u8      mono;                // fmb_monotone(), read at size 1
   u32     refuted_n;           // every size up to this one refuted
+  u32    *cord;                // the constants in input order: fmb_const_order
+  u32     ncord, cord_nsym;
 } Fmb;
 
 static Fmb g_fmb;
 static int g_fmb_typed = 0;    // main.c: the input was typed (tff), erased to fof
+static char *g_fmb_decl = NULL;  // tff_erase.c: the typed input's symbols as declared, NUL-separated
+static u32   g_fmb_ndecl = 0u, g_fmb_decl_len = 0u, g_fmb_decl_cap = 0u;
 static int g_fmb_corrupt = 0;  // test hook: negate the found predicate tables before the check
 static int g_fmb_pass = 0;     // test hook: pass every new size by unsolved
 static int g_fmb_claimed = 0;  // embedded mode: verified finite model found
@@ -132,6 +136,7 @@ static void fmb_reset(void) {
   }
   free(g_fmb.sym); free(g_fmb.hkey); free(g_fmb.hval);
   free(g_fmb.cl); free(g_fmb.cl_off);
+  free(g_fmb.cord);
   cdcl_free(g_fmb.sat);
   memset(&g_fmb, 0, sizeof g_fmb);
 }
@@ -204,6 +209,123 @@ static u32 fmb_sym(u32 lab, u32 arity, int pred) {
   g_fmb.hkey[sl] = key;
   g_fmb.hval[sl] = ix + 1u;
   return ix;
+}
+
+static int fmb_u64_cmp(const void *a, const void *b) {
+  u64 x = *(const u64 *)a, y = *(const u64 *)b;
+  return (x > y) - (x < y);
+}
+
+static void fmb_decl_reset(void) {
+  g_fmb_ndecl = 0u;
+  g_fmb_decl_len = 0u;
+}
+
+static void fmb_decl_add(const char *name) {
+  u32 len = (u32)strlen(name) + 1u;
+  if (g_fmb_decl_len + len > g_fmb_decl_cap) {
+    u32 cap = 2u * (g_fmb_decl_len + len) + 4096u;
+    char *b = (char *)realloc(g_fmb_decl, cap);
+    if (b == NULL) {
+      return;
+    }
+    g_fmb_decl = b;
+    g_fmb_decl_cap = cap;
+  }
+  memcpy(g_fmb_decl + g_fmb_decl_len, name, len);
+  g_fmb_decl_len += len;
+  g_fmb_ndecl++;
+}
+
+fn u32 fmb_name_hash(const char *s) {
+  u32 h = 2166136261u;
+  for (; *s != '\0'; s++) {
+    h = (h ^ (u8)*s) * 16777619u;
+  }
+  return h;
+}
+
+// The rank of each constant in the symmetry order, into key[]: on typed
+// input its declaration, else its first occurrence in the text (the
+// parser's symbol table order); Vampire's fmbsso=occurrence numbers the
+// symbols the same way.  Constants the input lacks (Skolem constants)
+// come last.  0 when memory runs out.
+static int fmb_const_rank(u64 *key, u32 *m) {
+  u32 cap = 0u, *tab = NULL;
+  if (g_fmb_typed && g_fmb_ndecl > 0u) {
+    for (cap = 16u; cap < 2u * g_fmb_ndecl; cap *= 2u) {
+    }
+    tab = (u32 *)calloc(cap, sizeof(u32));
+    if (tab == NULL) {
+      return 0;
+    }
+    for (u32 off = 0, r = 0; r < g_fmb_ndecl; r++) {
+      const char *nm = g_fmb_decl + off;
+      u32 sl = fmb_name_hash(nm) & (cap - 1u);
+      while (tab[sl] != 0u && strcmp(g_fmb_decl + tab[sl] - 1u, nm) != 0) {
+        sl = (sl + 1u) & (cap - 1u);
+      }
+      if (tab[sl] == 0u) {
+        tab[sl] = off + 1u;
+      }
+      off += (u32)strlen(nm) + 1u;
+    }
+  }
+  *m = 0u;
+  for (u32 i = 0; i < g_fmb.nsym; i++) {
+    const FmbSym *sy = &g_fmb.sym[i];
+    if (sy->pred || sy->arity != 0u) {
+      continue;
+    }
+    int ix = sy->split ? -1 : pc_ix_of(sy->lab);
+    u32 rank = (ix >= 0) ? 0x80000000u + (u32)ix : 0xFFFFFFFFu;
+    if (tab != NULL && ix >= 0) {
+      u32 sl = fmb_name_hash(pc_sym[ix]) & (cap - 1u);
+      while (tab[sl] != 0u) {
+        if (strcmp(g_fmb_decl + tab[sl] - 1u, pc_sym[ix]) == 0) {
+          rank = tab[sl] - 1u;
+          break;
+        }
+        sl = (sl + 1u) & (cap - 1u);
+      }
+    }
+    key[(*m)++] = ((u64)rank << 32) | i;
+  }
+  free(tab);
+  return 1;
+}
+
+// The constants in the symmetry order (fmb_const_rank), the sequence of
+// the least-number symmetry breaking.  The order decides how fast a model
+// is found: the states of a bounded model checking problem (constB0 ..
+// constB200 along nextState) in the order the clauses list them ran
+// backwards, and a model at 13 elements took 6 s instead of 1 ms; on
+// typed input the text lists them from constB200 down (HWV044_10) while
+// declaring constB0 first.  NULL when memory runs out.
+static const u32 *fmb_const_order(u32 *n) {
+  if (g_fmb.cord == NULL || g_fmb.cord_nsym != g_fmb.nsym) {
+    u64 *key = (u64 *)malloc(((size_t)g_fmb.nsym + 1u) * sizeof(u64));
+    u32 *cord = (u32 *)realloc(g_fmb.cord, ((size_t)g_fmb.nsym + 1u) * sizeof(u32));
+    if (cord != NULL) {
+      g_fmb.cord = cord;
+    }
+    u32 m = 0u;
+    if (key == NULL || cord == NULL || !fmb_const_rank(key, &m)) {
+      free(key);
+      g_fmb.cord_nsym = 0xFFFFFFFFu;
+      return NULL;
+    }
+    qsort(key, m, sizeof(u64), fmb_u64_cmp);
+    for (u32 k = 0; k < m; k++) {
+      cord[k] = (u32)key[k];
+    }
+    free(key);
+    g_fmb.cord = cord;
+    g_fmb.ncord = m;
+    g_fmb.cord_nsym = g_fmb.nsym;
+  }
+  *n = g_fmb.ncord;
+  return g_fmb.cord;
 }
 
 // The symbol of an input label, or NULL when the clause set lacks it.
@@ -1241,7 +1363,11 @@ static int fmb_axioms(u32 n, CdclLit act) {
   if (!cdcl_grow((void **)&g_fmb_buf, &g_fmb_buf_cap, (u64)n + FMB_MAX_CLAUSE_LITS + 2u, sizeof(CdclLit))) {
     return 0;
   }
-  u32 nconst = 0;
+  u32 nconst = 0u;
+  const u32 *cord = fmb_const_order(&nconst);
+  if (cord == NULL) {
+    return 0;
+  }
   for (u32 i = 0; i < g_fmb.nsym; i++) {
     FmbSym *s = &g_fmb.sym[i];
     if (s->pred) {
@@ -1280,15 +1406,11 @@ static int fmb_axioms(u32 n, CdclLit act) {
         e[k] = 0;
       }
     }
-    if (s->arity != 0u) {
-      continue;
-    }
-    // Constant number nconst: c_i = n-1 is out when i < n-1, and needs an
-    // earlier constant at n-2 otherwise (the first 4n constants only).
-    u32 ci = nconst++;
-    if (n < 2u || ci > 4u * n + 8u) {
-      continue;
-    }
+  }
+  // Constant number ci of the input order: c_i = n-1 is out when i < n-1,
+  // and needs an earlier constant at n-2 otherwise (the first 4n only).
+  for (u32 ci = 0; n >= 2u && ci < nconst && ci <= 4u * n + 8u; ci++) {
+    const FmbSym *s = &g_fmb.sym[cord[ci]];
     if (ci < n - 1u) {
       CdclLit u = cdcl_lit(s->tab[n - 1u], 1);
       if (!fmb_add(&u, 1u)) {
@@ -1301,11 +1423,8 @@ static int fmb_axioms(u32 n, CdclLit act) {
     }
     u32 m = 0;
     g_fmb_buf[m++] = cdcl_lit(s->tab[n - 1u], 1);
-    for (u32 j = 0; j < i; j++) {
-      const FmbSym *r = &g_fmb.sym[j];
-      if (!r->pred && r->arity == 0u) {
-        g_fmb_buf[m++] = cdcl_lit(r->tab[n - 2u], 0);
-      }
+    for (u32 j = 0; j < ci; j++) {
+      g_fmb_buf[m++] = cdcl_lit(g_fmb.sym[cord[j]].tab[n - 2u], 0);
     }
     if (!fmb_add(g_fmb_buf, m)) {
       return 0;
@@ -1319,11 +1438,8 @@ static int fmb_axioms(u32 n, CdclLit act) {
   if (n >= 3u && nconst <= 32u) {
     const u32 *cells[128];
     u32 ncells = 0u;
-    for (u32 j = 0; j < g_fmb.nsym && ncells < 128u; j++) {
-      const FmbSym *r = &g_fmb.sym[j];
-      if (!r->pred && r->arity == 0u) {
-        cells[ncells++] = r->tab;
-      }
+    for (u32 j = 0; j < nconst && ncells < 128u; j++) {
+      cells[ncells++] = g_fmb.sym[cord[j]].tab;
     }
     u32 nunary = 0u;
     for (u32 j = 0; j < g_fmb.nsym; j++) {
@@ -3721,12 +3837,18 @@ static Cdcl *fmb_ms_ground(const FmbMs *ms, const u8 *sz, u32 *base, CdclLit *ma
       }
       cdcl_add_clause(s, g_fmb_buf, m);
     }
-    if (sy->arity != 0u) {
-      continue;
-    }
-    // The k-th constant of a sort takes an element no larger than k, and
-    // (for the first FMB_MS_CANON_MAX) element d > 0 only when an earlier
-    // constant takes d - 1; a fixed sort's k-th constant is element k.
+  }
+  // The k-th constant of a sort in the input order takes an element no
+  // larger than k, and (for the first FMB_MS_CANON_MAX) element d > 0 only
+  // when an earlier constant takes d - 1; a fixed sort's k-th constant is
+  // element k.
+  u32 ncord = 0u;
+  const u32 *cord = fmb_const_order(&ncord);
+  ok = ok && (cord != NULL);
+  for (u32 ci = 0; ci < ncord && ok && s->ok && !s->oom; ci++) {
+    u32 i = cord[ci];
+    const FmbSym *sy = &g_fmb.sym[i];
+    u32 rs = ms->slot_sort[ms->sym_off[i] + sy->arity], rv = sz[rs];
     u32 k = nconst[rs]++;
     if (k < FMB_MS_CANON_MAX) {
       cst[rs * FMB_MS_CANON_MAX + k] = i;

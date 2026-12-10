@@ -2409,10 +2409,14 @@ static void tff_arith_attach(void) {
   fol_arith_set_hooks(&hooks);
 }
 
-// The problem text with its tff records erased to fof (text is freed), or
-// a give-up naming what is outside TF0.  The result is malloc'd.
 #include "tff_proof.c"
 
+// fmb.c: the declarations, in order, for the finite model builder's symmetry.
+static void fmb_decl_reset(void);
+static void fmb_decl_add(const char *name);
+
+// The problem text with its tff records erased to fof (text is freed), or
+// a give-up naming what is outside TF0.  The result is malloc'd.
 static char *tff_erase_relevance(char *text, FofRelevance relevance) {
   g_prov_lift = NULL;
   g_fof_arith_attach = NULL;
@@ -2463,6 +2467,10 @@ static char *tff_erase_relevance(char *text, FofRelevance relevance) {
   }
   te_run(text, relevance);
   g_i10_tff = 0;
+  fmb_decl_reset();
+  for (int k = 0; k < g_te_syms.n; k++) {
+    fmb_decl_add(((const TeSym *)g_te_syms.v[k])->name);
+  }
   int typed_proof = !g_cli_tf1 && !g_cli_thf;
 #ifndef THVM_TPTP_EMBEDDED
   const char *option = getenv("THVM_ATP_TYPED_PROOF");

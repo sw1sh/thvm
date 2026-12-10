@@ -85,8 +85,10 @@ every larger size, so passing a size loses no model, and a refuted size
 closes every open size below it. Climbing one refuted size at
 a time stalls where the refutations are hard: the HWV state-machine
 problems (HWV039_10 to HWV051_20) name 201 state constants that must
-collapse into a few elements, and every size below the model's (14 to 25)
-is a pigeonhole-like refutation; the search stopped at size 8 after 30 s.
+collapse into a few elements, and with the symmetry breaking numbering
+them against their state chain (see **Symmetry breaking**) every size
+below the model's was a hard refutation; the search stopped at size 8
+after 30 s.
 When the ground budget stops the climb, the sizes passed by are revisited,
 smallest first, each with a budget doubling from 60000 conflicts
 (`fmb_revisit`; half the time left while the multi-sorted search still has
@@ -109,10 +111,18 @@ with the climb, at equal or a quarter of its conflicts, was measured too:
 the revisits spent themselves on the hard refutations and solved fewer.
 
 **Symmetry breaking** is Paradox's least-number heuristic over the constants
-(Skolem constants included), in order of first occurrence: constant `c_i`
-takes a value at most `i`, and `c_i = d > 1` only if some earlier constant is
-`d - 1` (the second constraint for the first `4n + 8` constants). Any model
-can be renumbered to satisfy both, so no size loses a model.
+(Skolem constants included): constant `c_i` takes a value at most `i`, and
+`c_i = d > 1` only if some earlier constant is `d - 1` (the second
+constraint for the first `4n + 8` constants). Any model can be renumbered
+to satisfy both, so no size loses a model. The constants are numbered as
+Vampire numbers its signature (`fmbsso=occurrence`): typed input's as
+declared, untyped input's as the text first names them, Skolem constants
+last (`fmb_const_order`). The order decides how fast a model is found. The
+HWV state-machine problems declare their states `constB0` to `constB200`
+along `nextState` and list their clock facts from `constB200` down:
+numbered as the text names them, HWV044_10 had no model at 15 s; numbered
+as declared, the multi-sorted search refutes sizes 1 to 11 and finds the
+model at 12 in 0.05 s (Vampire 0.2 s).
 
 **The budget.** Before a size is built, its new ground literals and cells are
 counted from the flat clauses (`n^v - (n-1)^v` instances each) and the
@@ -202,8 +212,10 @@ the 49 KRS problems at size 19 (median 1.1 s), HWV049_3 at 62 (Vampire tried
 77 first), ITP385_1, LAT109-1, SWW863+1, SWW901+1 and SWW921+1. The
 in-process portfolio at 15 s goes from 41 to 100 of them. Passing
 undecided sizes takes the builder alone to 135: 16 HWV models at sizes 14
-to 25, which take it 10 to 28 s and so stay out of the in-process reach
-at 15 s.
+to 25, which took it 10 to 28 s. Numbering the constants as declared
+brings them to 0.1 to 0.8 s: of the 32 TFN problems Vampire solves and
+the portfolio did not at 15 s, the builder alone at 15 s solves 26
+(7 before).
 
 In-process, typed input without a conjecture (TF0, Satisfiable or
 Unsatisfiable) gives the builder `min(14, 0.45 * wall)` after the first
@@ -345,7 +357,8 @@ concurrent order and makes the lane give up at once
 
 * Sort-aware single-sorted climbing: past the multi-sorted search's
   budget, the single-sorted search still refutes every size on its way up
-  (the HWV TFN problems need 14 to 25 elements and stall at 8).
+  (HWV049_2 and HWV049_4, which Vampire solves in 4 to 7 s, stop at size
+  18 at 15 s).
 * Function cells in the symmetry breaking beyond the constants.
 * A Tseitin name or Skolem function past arity 16 (wide conjectures the
   miniscoping does not narrow) stops the builder.
