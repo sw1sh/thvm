@@ -15,7 +15,8 @@
 // quantifier's variable list, and a problem past the label range proves
 // from the records the text-level SInE selects.  And a definition of a
 // predicate nothing else uses goes when the rest is unit equations (the
-// proof cites only the equations), and stays when the goal uses it.  Each
+// proof cites only the equations), and stays when the goal uses it.  And
+// SInE over included formulas only keeps a no-include problem whole.  Each
 // run is a FindProof
 // run in a forked child, on tests/atp/data/fof/ and tests/atp/data/ueq/.
 //
@@ -328,6 +329,39 @@ static void test_unused_definition(void) {
   }
 }
 
+// SInE over the included formulas only (--formula-sine-included, Vampire's
+// ss=included) keeps every formula of a problem that includes nothing.
+// Before, no record counted as the problem's own and the selection ran
+// from the conjecture alone, losing p(X) | t and ~t, which no trigger
+// reaches.
+static void test_sine_included_no_include(void) {
+  char tmp[] = "/tmp/test_atp_sine_inc_XXXXXX";
+  int fd = mkstemp(tmp);
+  if (fd < 0) {
+    check(0, "SInE included, no include", "mkstemp failed");
+    return;
+  }
+  FILE *f = fdopen(fd, "w");
+  fprintf(f, "fof(a1, axiom, ![X]: (p(X) => q(X))).\n"
+             "fof(a2, axiom, ![X]: (p(X) | t)).\n"
+             "fof(a3, axiom, p(c1)).\n"
+             "fof(a4, axiom, p(c2)).\n"
+             "fof(a5, axiom, p(c3)).\n"
+             "fof(a6, axiom, ~t).\n"
+             "fof(goal, conjecture, q(a)).\n");
+  fclose(f);
+  static const char *const flags[] = {"--fof-sup=1", "--fof-sup-only=sup-sine",
+                                      "--formula-sine-included=1", "--formula-sine-tolerance=1",
+                                      "--formula-sine-depth=0", "--formula-sine-generality=0"};
+  run_proof(tmp, 10, flags, 6, NULL);
+  unlink(tmp);
+  char what[66000];
+  snprintf(what, sizeof what, "want a Theorem with a proof:\n%s", g_out);
+  check(strstr(g_out, "SZS status Theorem") != NULL &&
+            strstr(g_out, "SZS output end Proof") != NULL,
+        "SInE included, no include", what);
+}
+
 // A clause's $false literal is false: the clausal lane alone (sup-vamp's
 // vamp-n10 attempt) proves truth_iff_false.p, whose axiom clausifies to
 // ~ok(triple(U,V,bad)) | $false, and CheckProof verifies the proof.
@@ -604,6 +638,7 @@ int main(void) {
   test_sine_text_select();
   test_sine_text_problem();
   test_unused_definition();
+  test_sine_included_no_include();
   test_quantified_nnf();
   test_structural_skolemization();
   test_structural_cnf();

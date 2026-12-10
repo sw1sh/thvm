@@ -235,9 +235,13 @@ static u8  *g_tp_rec_in_main = NULL;
 static u32  g_tp_nrec_main   = 0u;
 static int  g_tp_has_inc     = 0;
 
+// Every record of a problem that includes nothing is its own, so SInE
+// over the included formulas only (Vampire's ss=included) selects nothing.
 static u8 tp_rec_in_main(u32 rec_ix) {
-  return (g_tp_has_inc && g_tp_rec_in_main != NULL && rec_ix < g_tp_nrec_main)
-           ? g_tp_rec_in_main[rec_ix] : 0u;
+  if (!g_tp_has_inc) {
+    return 1u;
+  }
+  return (g_tp_rec_in_main != NULL && rec_ix < g_tp_nrec_main) ? g_tp_rec_in_main[rec_ix] : 0u;
 }
 
 #include "tptp_sine_text.c"
