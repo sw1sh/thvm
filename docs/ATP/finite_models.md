@@ -289,6 +289,11 @@ seven-variable conjunction of nineteen parts under fourteen universal
 variables, past the first budget at 2 elements, and miniscoped each part
 binds only its own. A record past both budgets is not read, which refuses
 the claim (PUZ015-3: unit clauses of 14 variables, `3^14` bindings each).
+Negation normal form copies both sides of an equivalence, so nested
+equivalences double at each level (SYN007+1.014 nests 27, 402 million
+atoms in normal form): a record whose normal form would pass a million
+nodes (`FMB_NNF_MAX`) is neither clausified again, the builder keeping
+the input's clauses, nor read miniscoped.
 
 The claim keeps every refusal of the one-element claim (`fof_one_elt_claim`,
 [casc_strategy.md](casc_strategy.md) section 3.2): numbers and distinct

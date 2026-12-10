@@ -3120,6 +3120,7 @@ static void fmb_claim(const char *text, u32 n, u32 tn) {
 
 #define FMB_MINI_DEPTH  2000u
 #define FMB_MINI_CLAUSES 20000u
+#define FMB_NNF_MAX     1048576.0
 
 static jmp_buf g_fmb_jb;
 static FolClause **g_fmb_mcls = NULL;
@@ -3282,6 +3283,33 @@ static u32   g_fmb_fresh = 0u;
 static Term *g_fmb_wnode = NULL;
 static u32  *g_fmb_worig = NULL;
 static u32   g_fmb_wnode_cap = 0u, g_fmb_worig_cap = 0u;
+
+// The size of f in negation normal form, an equivalence counting its
+// sides twice, at most cap.  Nested equivalences double at each level:
+// SYN007+1.014 nests 27, 402 million atoms in normal form.  A chain of
+// one connective (fmb_join nests it right-deep) is walked along its spine.
+static double fmb_nnf_size(Term f, double cap) {
+  double sum = 0.0;
+  while (sum < cap) {
+    if (term_tag(f) != TAG_CTR || !fol_is_connective(term_ext(f))) {
+      sum += 1.0;
+      break;
+    }
+    u32 lab = term_ext(f), nk = term_ctr_n(f);
+    if ((lab == FOL_LAB_AND || lab == FOL_LAB_OR) && nk == 2u) {
+      sum += 1.0 + fmb_nnf_size(term_ctr_at(f, 0u), cap);
+      f = term_ctr_at(f, 1u);
+      continue;
+    }
+    double part = 1.0;
+    for (u32 i = (lab == FOL_LAB_ALL || lab == FOL_LAB_EX) ? 1u : 0u; i < nk && part < cap; i++) {
+      part += fmb_nnf_size(term_ctr_at(f, i), cap);
+    }
+    sum += (lab == FOL_LAB_IFF) ? 2.0 * part : part;
+    break;
+  }
+  return (sum < cap) ? sum : cap;
+}
 
 static Term fmb_rename(Term t, u32 depth) {
   if (depth > FMB_MINI_DEPTH) {
@@ -3456,7 +3484,7 @@ static int fmb_clausify(void) {
       u32 base = pc_max_var(g_oe_form[r].formula) + 1u;
       g_fmb_fresh = base;
       Term apart = fmb_rename(g_oe_form[r].formula, 0u);
-      if (apart == 0) {
+      if (apart == 0 || fmb_nnf_size(apart, FMB_NNF_MAX) >= FMB_NNF_MAX) {
         ok = 0;
         break;
       }
@@ -3526,7 +3554,7 @@ static int fmb_eval_mini(Term f, u32 n, double *work) {
     }
     g_fmb_fresh = pc_max_var(f) + 1u;
     Term apart = fmb_rename(f, 0u);
-    if (apart != 0) {
+    if (apart != 0 && fmb_nnf_size(apart, FMB_NNF_MAX) < FMB_NNF_MAX) {
       Term nnf = fol_nnf(apart);
       Term mini = fmb_mini(nnf, 0u);
       for (u32 i = 0; i < g_fmb_env_cap; i++) {

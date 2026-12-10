@@ -19,7 +19,8 @@
 // untyped input's as the text first names them, those on a chain of
 // ground binary facts first and along it, each inferred sort's apart; the
 // multi-sorted search grows a monotonic sort by a quarter after a cheap
-// refutation;
+// refutation; a record whose negation normal form passes FMB_NNF_MAX is
+// not clausified again;
 // a model the check rejects (the test hook g_fmb_corrupt negates the found
 // predicate tables) is not printed; arithmetic (TFA), polymorphic (TF1)
 // and higher-order (TH0) input is never claimed; THVM_ATP_FMB=0 makes the
@@ -507,6 +508,28 @@ int main(void) {
       free(ms);
     }
     memset(&g_fmb, 0, sizeof g_fmb);
+  }
+
+  // The size bound before fmb puts a record in negation normal form:
+  // nested equivalences double at each level.
+  {
+    thvm_init();
+    Term p = term_new_ctr(PC_LAB_BASE, NULL, 0), q = term_new_ctr(PC_LAB_BASE + 1, NULL, 0);
+    Term f = fol_mk_iff(p, q);
+    double small = fmb_nnf_size(f, FMB_NNF_MAX);
+    for (int i = 0; i < 30; i++) {
+      f = fol_mk_iff(p, f);
+    }
+    double deep = fmb_nnf_size(f, FMB_NNF_MAX);
+    Term c = q;
+    for (int i = 0; i < 200000; i++) {
+      c = fol_mk_and(p, c);
+    }
+    double chain = fmb_nnf_size(c, FMB_NNF_MAX);
+    check(small == 6.0 && deep == FMB_NNF_MAX && chain == 400001.0, "nnf_size",
+          "31 nested equivalences past the bound, a long conjunction along its spine");
+    printf("  nnf_size: one equivalence %.0f, 31 nested %.0f, 200000 conjunctions %.0f\n", small,
+           deep, chain);
   }
 
   if (g_fails == 0) {
