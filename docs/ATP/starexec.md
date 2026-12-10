@@ -345,6 +345,11 @@ wall limit.)
   nothing on inapplicable problems). Proof checking bounds its own term store and abstains
   (`Unknown`) rather than exhausting memory. Still set a sane
   `STAREXEC_MAX_MEM` on the job.
+- Wall. A single configuration polls its wall inside a search step
+  (critical-pair generation, normalization, the Otter replay), not only
+  between steps, and ends with `Timeout` at the wall; SIGINT and SIGTERM end
+  it even when the parent started it with them ignored
+  (`tests/atp/atp_cli_wall.sh`).
 - Regenerate the tarball after any source change. `mk_tarball.sh` copies the
   live sources; the Makefile depends on `tools/thvm_atp_cli.c` and the
   `#include`d `tools/proof_check.c` and `tools/atp_cli/*.c`, so a checker-only

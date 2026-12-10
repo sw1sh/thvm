@@ -1850,6 +1850,10 @@ int main(int argc, char **argv) {
       snprintf(line, sizeof line, "%% SZS status Timeout for %s\n", file);
     cli_arm_wall_alarm(g_cli_wall_sec, 1, 1, line[0] ? line : NULL);
   }
+  // A run started with SIGINT or SIGTERM ignored (a background job of a
+  // non-interactive shell inherits an ignored SIGINT) still stops on them.
+  signal(SIGINT, SIG_DFL);
+  signal(SIGTERM, SIG_DFL);
 
   // Presets replicate the WL $AtpPresetDefaults stacks; setenv(...,0)
   // never overwrites an explicit knob flag, so flags override the

@@ -396,10 +396,10 @@ static void atp_otter(AtpState *s) {
     s->otter_rec = 1u;
     for (u32 k = hi; k-- > lo; ) {
       atp_otter_heap_gate(s);
-      if (s->heap_full) break;
+      if (s->heap_full || atp_wall_out(s)) break;
       atp_otter_one(s, s->otter_rows[k], s->otter_seqs[k]);
     }
-    if (s->heap_full) {
+    if (s->heap_full || s->wall_out) {
       s->otter_rec = 0u;
       s->otter_n = 0u;
       return;
