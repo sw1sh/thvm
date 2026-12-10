@@ -19,9 +19,9 @@ RelatedGuides: [THVMLink]
 - <code>[TFindProof]()["TPTP" -> *text*]</code> gives a general [TProofObject]() directly for first-order, typed first-order, typed arithmetic, higher-order, finite-model and saturation results.
 - <code>[TFindStringProof]()[*thm*, *axioms*, "ProofForm" -> "TProofObject"]</code> gives an equational [TProofObject]() for string-rewriting proofs.
 - [TProofObject]() displays as a summary box with the type, the status and the number of derived steps of the proof.
-- The supported `"ProofType"` values and their corresponding `"Logic"` values are:
+- The supported `"ProofType"` values, each with its `"Logic"` value and the proofs it covers, are:
 
-| `"ProofType"` | `"Logic"` | Description |
+| | | |
 | --- | --- | --- |
 | `"Equational"` | `"EquationalLogic"` or `"Predicate/EquationalLogic"` | Equational completion and equationalized predicate proofs; preserves built-in [ProofObject]() structure |
 | `"FirstOrder"` | `"FirstOrderLogic"` | Unsorted first-order (`fof`) and clausal (`cnf`) refutation proofs |

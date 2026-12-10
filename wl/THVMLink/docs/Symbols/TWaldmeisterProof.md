@@ -168,10 +168,17 @@ TWaldmeisterProofObject["AbelianGroupAxioms", "InverseOfInverse"]
 
 ---
 
-[TATP]() reads the same `.pr` format and runs the completion of THVMLink on it:
+[TATP]() reads the same `.pr` format. Write the problem:
 
 ```wl
 file = Export[FileNameJoin[{$TemporaryDirectory, "involution.pr"}], "NAME involution\nMODE PROOF\nSORTS ANY\nSIGNATURE a: -> ANY\n          f: ANY -> ANY\nORDERING LPO\n         f > a\nVARIABLES x : ANY\nEQUATIONS f(f(x)) = x\nCONCLUSION f(f(f(a))) = f(a)\n", "Text"];
+```
+
+<!-- => the path of involution.pr in $TemporaryDirectory -->
+
+Run the completion of THVMLink on it:
+
+```wl
 TATP[Evaluate[File[file]]]
 ```
 
