@@ -47,6 +47,9 @@ static char g_out[65536];
 // FindProof --szs --proof --wall=WALL [FLAG...] PATH in a forked child,
 // when SLICE is not NULL as that schedule slice, a one-core slot with the
 // schedule's wall at WALL; its stdout lands in g_out.
+// run_proof also reads the child's stderr (the give-up reasons) when set.
+static int g_run_stderr = 0;
+
 static void run_proof(const char *path, int wall, const char *const *flags, int n_flags,
                       const char *slice) {
   g_out[0] = '\0';
@@ -60,7 +63,7 @@ static void run_proof(const char *path, int wall, const char *const *flags, int 
   if (pid == 0) {
     close(fd[0]);
     dup2(fd[1], 1);
-    int dn = open("/dev/null", O_WRONLY);
+    int dn = g_run_stderr ? fd[1] : open("/dev/null", O_WRONLY);
     if (dn >= 0) {
       dup2(dn, 2);
     }
@@ -310,6 +313,63 @@ static void test_sine_text_problem(void) {
             "text SInE problem r(b)", what);
     }
   }
+}
+
+// A text past the bound without a record to select from goes on whole:
+// tp_splice_huge puts each deferred include body back at its include, as
+// an include range, and shifts the later ranges; then the clausifier, not
+// the selection, gives up on a signature past the label range.
+static void test_sine_text_no_seed(void) {
+  const char *name = "text SInE without a seed";
+  static const char body1[] = "% a comment\nfof(h1,axiom,r).\n";
+  static const char body2[] = "fof(h2,axiom,s).\n";
+  TpBuf out = {0};
+  tp_buf_put(&out, "fof(a,axiom,p).\nfof(b,axiom,q).\n", 32);
+  size_t *lo = (size_t *)malloc(sizeof(size_t));
+  size_t *hi = (size_t *)malloc(sizeof(size_t));
+  if (lo == NULL || hi == NULL) {
+    check(0, name, "malloc failed");
+    return;
+  }
+  lo[0] = 0u;
+  hi[0] = 16u;
+  u32 nr = 1u, cap = 1u;
+  TsChunk huge[2] = {{body1, 16u}, {body2, 32u}};
+  tp_splice_huge(&out, huge, 2u, &lo, &hi, &nr, &cap);
+  char what[512];
+  snprintf(what, sizeof what, "want both bodies in place without the comment, got:\n%s",
+           out.s);
+  check(strcmp(out.s, "fof(a,axiom,p).\nfof(h1,axiom,r).\nfof(b,axiom,q).\n"
+                      "fof(h2,axiom,s).\n") == 0,
+        name, what);
+  check(nr == 3u && lo[0] == 0u && hi[0] == 16u && lo[1] == 16u && hi[1] == 33u &&
+            lo[2] == 49u && hi[2] == 66u,
+        name, "want the old range and one range per body");
+  free(out.s);
+  free(lo);
+  free(hi);
+
+  char tmp[] = "/tmp/test_atp_sine_noseed_XXXXXX";
+  int fd = mkstemp(tmp);
+  if (fd < 0) {
+    check(0, name, "mkstemp failed");
+    return;
+  }
+  FILE *f = fdopen(fd, "w");
+  fprintf(f, "fof(rule, axiom, ![X,Y]: (r(X,Y) => s(X))).\n");
+  for (u32 i = 0; i < 100000u; i++) {
+    fprintf(f, "fof(f%u, axiom, r(c%u, 'd %u')).\n", i, i, i);
+  }
+  fclose(f);
+  g_run_stderr = 1;
+  run_proof(tmp, 10, NULL, 0, NULL);
+  g_run_stderr = 0;
+  unlink(tmp);
+  char why[66000];
+  snprintf(why, sizeof why, "want the clausifier's give-up, not the selection's:\n%.2000s", g_out);
+  check(strstr(g_out, "problem exceeds symbol bound") != NULL &&
+            strstr(g_out, "no conjecture selects") == NULL,
+        name, why);
 }
 
 // Vampire's unused predicate definition removal (fof_drop_unused_defs_ueq):
@@ -825,6 +885,7 @@ int main(void) {
   test_symbol_bound_brackets();
   test_sine_text_select();
   test_sine_text_problem();
+  test_sine_text_no_seed();
   test_unused_definition();
   test_sine_included_no_include();
   test_erd_input();
