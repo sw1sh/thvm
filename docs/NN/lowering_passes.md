@@ -108,16 +108,22 @@ an earlier kernel (the kernel would re-fire on the written state).
 A realized write's src kernel stores straight into dst's buffer, as
 tinygrad's STORE into the target (`schedule/prepare.py:243-244`), and
 `interact_assign` copies nothing (`materialize_store_target`).  The
-kernel must be the root ASSIGN's own src kernel, whose output no other
-root or later read takes, of dst's dtype, shape and device, with one
-STORE that writes every element (`uop_dag_store_full_bytes`), into a
-plain dst (contiguous, offset 0).  It may read dst only where it
-stores and outside any REDUCE (`store_target_reads_in_place`), a pad's
-gated read included, whose address is the store's wherever the gate
-holds (`addr_same_ungated`): a src
-that reads dst permuted, flipped, shrunk or reduced keeps its own
-output and the copy, as tinygrad gives such a value a buffer of its
-own (`fix_store_hazard`, `schedule/prepare.py:89-101`).  Two writes of
+kernel must be the ASSIGN's own src kernel (a root ASSIGN, or one under
+an AFTER), whose output no other root or later read takes, of dst's
+dtype, shape and device, with one STORE that writes every element
+(`uop_dag_store_full_bytes`).  A dst that is a view of its buffer, a
+slice's alias, takes the store through the view: the view composes
+into the STORE's address as a load's does (`ru_compose_one_view`),
+when it is one view with no negative or broadcast stride and the
+kernel has no REDUCE (BLAS and the tile kernels lay out their own
+output); not on Metal, whose per-op fallback writes its output
+contiguously.  The kernel may read dst only where it stores and
+outside any REDUCE (`store_target_reads_in_place`), through dst's own
+view, a pad's gated read included, whose address is the store's
+wherever the gate holds (`addr_same_ungated`): a src that reads dst
+permuted, flipped, shifted or reduced keeps its own output and the
+copy, as tinygrad gives such a value a buffer of its own
+(`fix_store_hazard`, `schedule/prepare.py:89-101`).  Two writes of
 one value in a row, `ASSIGN(ASSIGN(dst, v), v)`, are the first, as
 tinygrad drops the second store (`schedule/prepare.py:246-247`): the
 second would compile `v` again, its first kernel now storing into

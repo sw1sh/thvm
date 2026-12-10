@@ -1,7 +1,8 @@
 // test_assign_store_target.c - tinygrad stores an assign's value into its
 // target (schedule/prepare.py:243-244): the kernel ASSIGN(dst, src)'s src
 // compiles to writes dst's buffer, and interact_assign copies nothing
-// (materialize_store_target).  A src reading dst anywhere but at the address it
+// (materialize_store_target).  A dst that is a slice of its buffer takes the
+// store through its view.  A src reading dst anywhere but at the address it
 // stores, or under a REDUCE, or read by another root, keeps its own output and
 // the copy.
 #include "../src/thvm.c"
@@ -47,6 +48,35 @@ static int eq4(Term t, float a, float b, float c, float d) {
 static int last_kernel_stores(u32 tid) {
   KernelEntry const *ke = &KERNELS[KERNELS_NEXT - 1];
   return ke->stores_target && ke->output_tid == tid;
+}
+
+// Whether it stores into tid's buffer through a view of it (an alias TEN).
+static int last_kernel_stores_into(u32 tid) {
+  KernelEntry const *ke = &KERNELS[KERNELS_NEXT - 1];
+  return ke->stores_target && ke->output_tid != tid && TENS[ke->output_tid].buf_id == TENS[tid].buf_id;
+}
+
+static Term arange(u32 ndim, u32 const *dims) {
+  float v[64];
+  u32   n = 1;
+  for (u32 d = 0; d < ndim; d++) {
+    n *= dims[d];
+  }
+  for (u32 i = 0; i < n; i++) {
+    v[i] = (float)i;
+  }
+  return ten(ndim, dims, v);
+}
+
+static int buf_is(u32 tid, float const *want, u32 n) {
+  float got[64];
+  CPU_BACKEND.buf_read(TENS[tid].buf_id, got, n * sizeof(float));
+  for (u32 i = 0; i < n; i++) {
+    if (got[i] != want[i]) {
+      return 0;
+    }
+  }
+  return 1;
 }
 
 int main(void) {
@@ -198,6 +228,107 @@ int main(void) {
     CHECK(thvm_realize_error()[0] == '\0');
     CHECK(eq4(x, 2, 3, 4, 5));
     CHECK(last_kernel_stores(xt));
+    CHECK(GC_COUNTS[0] - k0 == 1);
+  }
+
+  TEST_BEGIN("assign-store-target/a-slice-write-stores-through-its-view");
+  {
+    // x[2:6].assign(a + b): the kernel stores into x at x[2:6]'s offset.
+    u32   dims[1] = {8};
+    Term  x       = arange(1, dims);
+    u32   xt      = (u32)term_val(x);
+    u32   se[2]   = {2, 6};
+    u64   k0      = GC_COUNTS[0];
+    Term  v       = uop_binary(UOP_ADD, ten4(1, 2, 3, 4), ten4(10, 10, 10, 10));
+    (void)thvm_realize(mk_assign(uop_shrink(x, 1, se), v));
+    CHECK(thvm_realize_error()[0] == '\0');
+    float want[8] = {0, 1, 11, 12, 13, 14, 6, 7};
+    CHECK(buf_is(xt, want, 8));
+    CHECK(last_kernel_stores_into(xt));
+    CHECK(GC_COUNTS[0] - k0 == 1);
+  }
+
+  TEST_BEGIN("assign-store-target/a-slice-update-stays-in-place");
+  {
+    // xs = x[2:6]; xs.assign(xs + 1) (tinygrad's test_assign_slice): xs reads x
+    // where it stores.
+    u32  dims[1] = {8};
+    Term x       = arange(1, dims);
+    u32  xt      = (u32)term_val(x);
+    u32  se[2]   = {2, 6};
+    Term xs      = uop_shrink(x, 1, se);
+    u64  k0      = GC_COUNTS[0];
+    (void)thvm_realize(mk_assign(xs, uop_binary(UOP_ADD, xs, ten4(1, 1, 1, 1))));
+    CHECK(thvm_realize_error()[0] == '\0');
+    float want[8] = {0, 1, 3, 4, 5, 6, 6, 7};
+    CHECK(buf_is(xt, want, 8));
+    CHECK(last_kernel_stores_into(xt));
+    CHECK(GC_COUNTS[0] - k0 == 1);
+  }
+
+  TEST_BEGIN("assign-store-target/a-2d-slice-update-stays-in-place");
+  {
+    // x[1:3, 1:3] += 1 over a 4x4 x: a view with row stride 4 and offset 5.
+    u32  dims[2] = {4, 4};
+    Term x       = arange(2, dims);
+    u32  xt      = (u32)term_val(x);
+    u32  se[4]   = {1, 3, 1, 3};
+    u32  od[2]   = {2, 2};
+    float ones[4] = {1, 1, 1, 1};
+    Term xs      = uop_shrink(x, 2, se);
+    (void)thvm_realize(mk_assign(xs, uop_binary(UOP_ADD, xs, ten(2, od, ones))));
+    CHECK(thvm_realize_error()[0] == '\0');
+    float want[16];
+    for (int i = 0; i < 16; i++) {
+      int r = i / 4, c = i % 4;
+      want[i] = (float)i + ((r >= 1 && r < 3 && c >= 1 && c < 3) ? 1.0f : 0.0f);
+    }
+    CHECK(buf_is(xt, want, 16));
+    CHECK(last_kernel_stores_into(xt));
+  }
+
+  TEST_BEGIN("assign-store-target/a-shifted-slice-read-keeps-the-copy");
+  {
+    // x[1:5].assign(x[2:6] + 1) (tinygrad's test_assign_slice_alt): element j
+    // reads x[j + 1], which the store writes at element j + 1 later, but the
+    // read is not at the store's own address.
+    u32  dims[1] = {8};
+    Term x       = arange(1, dims);
+    u32  xt      = (u32)term_val(x);
+    u32  dst[2]  = {1, 5}, src[2] = {2, 6};
+    (void)thvm_realize(mk_assign(uop_shrink(x, 1, dst),
+                                 uop_binary(UOP_ADD, uop_shrink(x, 1, src), ten4(1, 1, 1, 1))));
+    CHECK(thvm_realize_error()[0] == '\0');
+    float want[8] = {0, 3, 4, 5, 6, 5, 6, 7};
+    CHECK(buf_is(xt, want, 8));
+    CHECK(!last_kernel_stores_into(xt));
+  }
+
+  TEST_BEGIN("assign-store-target/a-flipped-target-keeps-the-copy");
+  {
+    // A negative stride: no store composes through it.
+    Term x  = ten4(0, 0, 0, 0);
+    u32  xt = (u32)term_val(x);
+    (void)thvm_realize(mk_assign(uop_flip(x, 1u), uop_binary(UOP_ADD, ten4(1, 2, 3, 4), ten4(1, 1, 1, 1))));
+    CHECK(thvm_realize_error()[0] == '\0');
+    CHECK(eq4(x, 5, 4, 3, 2));
+    CHECK(!last_kernel_stores_into(xt));
+  }
+
+  TEST_BEGIN("assign-store-target/a-pending-slice-write-stores-through-its-view");
+  {
+    // AFTER(x, ASSIGN(x[0:4], v)), py's lazy view assign realized.
+    u32  dims[1] = {8};
+    Term x       = arange(1, dims);
+    u32  xt      = (u32)term_val(x);
+    u32  se[2]   = {0, 4};
+    u64  k0      = GC_COUNTS[0];
+    Term v       = uop_binary(UOP_MUL, ten4(1, 2, 3, 4), ten4(7, 7, 7, 7));
+    (void)thvm_realize(uop_after(x, mk_assign(uop_shrink(x, 1, se), v)));
+    CHECK(thvm_realize_error()[0] == '\0');
+    float want[8] = {7, 14, 21, 28, 4, 5, 6, 7};
+    CHECK(buf_is(xt, want, 8));
+    CHECK(last_kernel_stores_into(xt));
     CHECK(GC_COUNTS[0] - k0 == 1);
   }
 

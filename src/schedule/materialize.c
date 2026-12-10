@@ -4940,6 +4940,8 @@ static Term materialize_write_forward(u64 cloc) {
 // src in place (heap_set on cell + 1), so the surrounding emission sees a
 // kernel chain producing a TEN, not a raw UOp graph.  Stops at non-UOp tags and
 // at UOP_KERNEL.
+static void materialize_store_target(u64 loc, u32 kids0);
+
 static void materialize_inner_assigns_rec(Term term, u8 *visited, u64 cap) {
   if (term_tag(term) != TAG_UOP) return;
   u32 op = term_ext(term);
@@ -4967,12 +4969,17 @@ static void materialize_inner_assigns_rec(Term term, u8 *visited, u64 cap) {
           materialize_inner_assigns_rec(heap_read(cloc + 0), visited, cap);
         }
         Term csrc     = heap_read(cloc + 1);
+        u32  kids0    = KERNELS_NEXT;
         Term csrc_mat = materialize_after_producer(thvm_materialize(csrc));
         if (csrc_mat != csrc) {
           heap_set(cloc + 1, csrc_mat);
           MATERIALIZE_WRITES_RESOLVED++;
         }
-        if (op != UOP_AFTER) materialize_dst_chain(cloc);
+        if (op != UOP_AFTER) {
+          materialize_dst_chain(cloc);
+        } else {
+          materialize_store_target(cloc, kids0);
+        }
       }
       // A value read of a compiled write reads its src kernel's output
       // (materialize_write_forward).  An AFTER's dependency is no read, and a
@@ -5246,43 +5253,82 @@ static int ten_is_plain(TenDesc const *d) {
   return d->view.contiguous && d->view.offset == 0 && d->nviews == 0;
 }
 
+// 1 if a store can compose d's view into its address, as a load composes an
+// alias's (ru_compose_one_view): one view of the buffer, a fixed layout with no
+// negative or broadcast stride, and not a KV-cache append, whose row the JIT
+// re-resolves at each replay (TenDesc.assign_kvar_id).
+static int ten_stores_through(TenDesc const *d) {
+  if (d->nviews != 0 || d->assign_kvar_id != 0 || d->view.offset < 0
+      || dtype_is_packed(d->dtype)) {
+    return 0;
+  }
+  for (u32 i = 0; i < d->view.shape.ndim; i++) {
+    if ((d->view.strides[i] <= 0 && d->view.shape.dims[i] != 1)
+        || kvar_extent_is_var(d->view.shape.dims[i])) {
+      return 0;
+    }
+  }
+  return 1;
+}
+
+static int view_same(View const *a, View const *b) {
+  if (a->offset != b->offset || a->shape.ndim != b->shape.ndim) {
+    return 0;
+  }
+  for (u32 i = 0; i < a->shape.ndim; i++) {
+    if (a->shape.dims[i] != b->shape.dims[i] || a->strides[i] != b->strides[i]) {
+      return 0;
+    }
+  }
+  return 1;
+}
+
 // 1 iff address a is b once each IWHERE(c, x, INVALID) in it reads as x: a pad
 // gates its read's address, which is b where the gate holds and reads nothing
-// elsewhere.
-static int addr_same_ungated(Term a, Term b, u32 depth) {
+// elsewhere.  An IADD or IMUL may hold its operands in either order (a store
+// address composed after the lift's passes, a load's built before them).
+// `budget` bounds the steps; running out answers 0.
+static int addr_same_ungated(Term a, Term b, u32 *budget) {
   if (a == b) {
     return 1;
   }
-  if (depth > 64 || term_tag(a) != TAG_UOP || term_tag(b) != TAG_UOP) {
+  if (*budget == 0 || term_tag(a) != TAG_UOP || term_tag(b) != TAG_UOP) {
     return 0;
   }
+  (*budget)--;
   u64 al = term_val(a), bl = term_val(b);
   u32 op = term_ext(a);
   if (op == UOP_IWHERE) {
     Term e = heap_read(al + 2);
     if (term_tag(e) == TAG_UOP && term_ext(e) == UOP_INVALID) {
-      return addr_same_ungated(heap_read(al + 1), b, depth + 1);
+      return addr_same_ungated(heap_read(al + 1), b, budget);
     }
   }
   if (op != term_ext(b)) {
     return 0;
   }
-  u8 ar = uop_arity((u8)op);
-  for (u8 i = 0; i < ar; i++) {
-    if (!addr_same_ungated(heap_read(al + i), heap_read(bl + i), depth + 1)) {
-      return 0;
-    }
+  u8  ar   = uop_arity((u8)op);
+  int same = ar > 0;
+  for (u8 i = 0; i < ar && same; i++) {
+    same = addr_same_ungated(heap_read(al + i), heap_read(bl + i), budget);
   }
-  return ar > 0;
+  if (!same && (op == UOP_IADD || op == UOP_IMUL)) {
+    same = addr_same_ungated(heap_read(al + 0), heap_read(bl + 1), budget)
+        && addr_same_ungated(heap_read(al + 1), heap_read(bl + 0), budget);
+  }
+  return same;
 }
 
-// 1 when kernel `ke`, storing into dd's buffer, reads that buffer only where it
-// stores: through a plain view of it at the store's own address and outside any
+// 1 when kernel `ke`, storing into dd's buffer at `addr`, reads that buffer only
+// where it stores: through dd's own view of it at that address and outside any
 // REDUCE, so each element is read once, before its own write.  tinygrad keeps
 // such a value unbuffered (schedule/indexing.py:34-36 realizes a store's src that
 // reads its target, rangeify drops that buffer when nothing reduces) and buffers
-// one that reads it permuted, flipped or shrunk (schedule/prepare.py:94-101).
-static int store_target_reads_in_place(KernelEntry const *ke, TenDesc const *dd) {
+// one that reads it permuted, flipped or shrunk (schedule/prepare.py:94-101).  A
+// store `through` a view of the buffer takes no REDUCE at all: BLAS and the tile
+// kernels lay out a matmul's output themselves.
+static int store_target_reads_in_place(KernelEntry const *ke, TenDesc const *dd, Term addr,
+                                       int through) {
   u32 n   = ke->n_inputs;
   u8 *hit = (u8 *)calloc(n ? n : 1, 1);
   if (hit == NULL) {
@@ -5299,15 +5345,19 @@ static int store_target_reads_in_place(KernelEntry const *ke, TenDesc const *dd)
     if (sd->backend == dd->backend && sd->buf_id == dd->buf_id) {
       hit[i] = 1;
       any    = 1;
-      ok     = ten_is_plain(sd) && sd->view.numel == dd->view.numel;
+      // Through a view, the load must address the buffer as the store will:
+      // its view composed into the address (input_chain_composed), not added
+      // to the pointer at dispatch.
+      ok     = through ? sd->nviews == 0 && view_same(&sd->view, &dd->view)
+                         && ke->input_chain_composed != NULL && ke->input_chain_composed[i]
+                       : ten_is_plain(sd) && sd->view.numel == dd->view.numel;
     }
   }
-  if (!ok || !any || ke->no_opts) {
+  if (!ok || (!any && !through) || (any && ke->no_opts)) {
     free(hit);
     return ok && !any;
   }
   Term    root = ke->cached_lift.store_root;
-  Term    addr = heap_read(term_val(root) + 1);
   UOpWalk w    = {0};
   uop_walk_push(&w, heap_read(term_val(root) + 2));
   for (Term t = uop_walk_pop(&w); t != 0 && ok; t = uop_walk_pop(&w)) {
@@ -5327,7 +5377,8 @@ static int store_target_reads_in_place(KernelEntry const *ke, TenDesc const *dd)
       case UOP_INDEX_E: {
         u32 inst = uop_buffer_inst_get(heap_read(loc + 0));
         if (inst >= 1 && inst - 1 < n && hit[inst - 1]) {
-          ok = addr_same_ungated(heap_read(loc + 1), addr, 0);
+          u32 budget = 4096;
+          ok = addr_same_ungated(heap_read(loc + 1), addr, &budget);
           uop_walk_push(&w, heap_read(loc + 1));
           continue;
         }
@@ -5356,9 +5407,13 @@ static int autotune_env_enabled(void);
 // kernel (emitted at or after kids0), whose output no other reader takes, of
 // dst's dtype, shape and device, whose single STORE writes every element
 // (uop_dag_store_full_bytes) and which reads dst in place
-// (store_target_reads_in_place), into a plain dst whose producer has run.  Not
-// under a capture, whose replay copies a recorded assign instead, nor under
-// BEAM, which benches a kernel on its live buffers.
+// (store_target_reads_in_place), into a dst whose producer has run.  A dst that
+// is a view of its buffer (a slice's alias, materialize_after_dst) takes the
+// store through it: its view composes into the STORE's address, as a load's
+// does (ru_compose_one_view), where the backend's every path writes at that
+// address; Metal's per-op fallback writes its output contiguously.  Not under
+// a capture, whose replay copies a recorded assign instead, nor under BEAM,
+// which benches a kernel on its live buffers.
 static void materialize_store_target(u64 loc, u32 kids0) {
   if (materialized_loc_scope_depth() == 0 || jit_is_capturing() || autotune_env_enabled()) {
     return;
@@ -5381,11 +5436,19 @@ static void materialize_store_target(u64 loc, u32 kids0) {
       || kernel_is_custom(ke)) {
     return;
   }
-  TenDesc *dd  = &TENS[dt];
-  TenDesc *od  = &TENS[ot];
-  u32      dpk = dd->producer_kid;
+  TenDesc *dd      = &TENS[dt];
+  TenDesc *od      = &TENS[ot];
+  u32      dpk     = dd->producer_kid;
+  Term     root    = ke->cached_lift.store_root;
+  int      through = !ten_is_plain(dd);
+  if (through
+      && (!ten_stores_through(dd) || dd->backend == &METAL_BACKEND || ke->no_opts
+          || term_tag(root) != TAG_UOP || term_ext(root) != UOP_STORE
+          || ke->cached_lift_init_root != root)) {
+    return;
+  }
   if (dd->backend == NULL || dd->backend != od->backend || dd->buf_id == 0
-      || !ten_is_plain(dd) || !ten_is_plain(od) || dd->dtype != od->dtype
+      || !ten_is_plain(od) || dd->dtype != od->dtype
       || od->refcount != 1 || od->view.shape.ndim != dd->view.shape.ndim
       || (dpk != 0 && dpk < KERNELS_NEXT && !KERNELS[dpk].dispatched)) {
     return;
@@ -5395,8 +5458,7 @@ static void materialize_store_target(u64 loc, u32 kids0) {
       return;
     }
   }
-  if (uop_dag_store_full_bytes(ke->cached_lift.store_root)
-      != dtype_storage_bytes(dd->dtype, (u64)dd->view.numel)) {
+  if (uop_dag_store_full_bytes(root) != dtype_storage_bytes(dd->dtype, (u64)dd->view.numel)) {
     return;
   }
   // A root a sibling sub-pass reads, or a contiguous() py reads as its buffer.
@@ -5409,8 +5471,17 @@ static void materialize_store_target(u64 loc, u32 kids0) {
       return;
     }
   }
-  if (!store_target_reads_in_place(ke, dd)) {
+  Term addr = heap_read(term_val(root) + 1);
+  if (through) {
+    addr = ru_compose_one_view(addr, &dd->view);
+  }
+  if (!store_target_reads_in_place(ke, dd, addr, through)) {
     return;
+  }
+  if (through) {
+    root = uop_store(heap_read(term_val(root) + 0), addr, heap_read(term_val(root) + 2));
+    ke->cached_lift.store_root = root;
+    ke->cached_lift_init_root  = root;
   }
   ke->output_tid    = dt;
   ke->stores_target = 1;
