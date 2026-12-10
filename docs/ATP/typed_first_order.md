@@ -40,14 +40,19 @@ If the front end leaves an open problem, the clausal pre-pass and
 superposition configurations run in sequence over one clausification.
 Each attempt gets a deadline within the call's wall time.
 
-A TFA problem is clausified three times in turn, once per encoding of its
+A TFA problem is clausified four times in turn, by three encodings of its
 arithmetic (item 5 of [Arithmetic (TFA)](#arithmetic-tfa)):
 
 | Encoding | Attempts, in order (share of the wall) |
 | --- | --- |
 | all theory axioms (`--tfa-axioms=0`) | `FOF_SUP_VAMP` (30%), `sup-unfold` (3%), the pre-pass (3%) |
+| order and successor axioms, native sort guards (`--tfa-axioms=1 --tff-guards=2`) | `vamp-pre`, `vamp-lpo`, `vamp-sos`, `vamp-lpo-sac` (10%) |
 | no axioms (`--tfa-axioms=2`, Vampire's `tha=off`) | `FOF_SUP_TFA_NOAX` (18%), `sup-noax` (8%), `FOF_SUP_TFA_AX2` (10%) |
 | order and successor axioms, native sort guards (`--tfa-axioms=1 --tff-guards=2`) | `FOF_SUP_TFA_NAT` (10%), `FOF_SUP_VAMP` (the rest) |
+
+The second row is the early slot of the ground arithmetic check (item 6):
+the attempts in which it closes its proofs within a few thousand steps,
+which the last row reaches only past 10 s.
 
 `FOF_SUP_TFA_AX2` and `FOF_SUP_TFA_NAT` (`tools/atp_cli/fof_split.c`) name
 the attempts of the longer lists that a per-attempt sweep of the TFA
