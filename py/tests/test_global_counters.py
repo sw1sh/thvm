@@ -1,8 +1,10 @@
 """GlobalCounters counts as tinygrad's (helpers.py:296-304, engine/realize.py:65-67): kernel_count, and
 global_ops and global_mem by tinygrad's Estimates (renderer/__init__.py:26-61), grow at every dispatch,
 a TinyJit replay's included, until reset(); mem_used is the bytes of every live buffer.  thvm's never
-counted.  TinyJit's captured.free_intermediates() releases the capture's buffers, and the next call
-captures again.
+counted.  An assign that copies a buffer counts as tinygrad's BufferCopy, one kernel moving its source's
+bytes (engine/realize.py:59-70); one whose kernel stores into its target counts that kernel alone.
+TinyJit's captured.free_intermediates() releases the capture's buffers, and the next call captures
+again.
 
     make py && DEV=cpu PYTHONPATH=py python -m pytest py/tests/test_global_counters.py -q
 """
@@ -54,6 +56,20 @@ class TestGlobalCounters(unittest.TestCase):
             GlobalCounters.reset()
             np.testing.assert_allclose(src[idx].numpy(), want)
             self.assertLess(GlobalCounters.global_ops, 20 * want.size)
+
+    def test_a_buffer_copy_counts_as_a_kernel(self):
+        a, b = Tensor.empty(2, 2).realize(), Tensor([[1., 2.], [3., 4.]]).realize()
+        GlobalCounters.reset()
+        a.assign(b).realize()
+        self.assertEqual((GlobalCounters.kernel_count, GlobalCounters.global_mem), (1, 16))
+        self.assertEqual(a.tolist(), [[1., 2.], [3., 4.]])
+
+    def test_an_update_stores_into_its_target(self):
+        a = Tensor([1., 2., 3., 4.]).contiguous().realize()
+        GlobalCounters.reset()
+        a.assign(a + 1).realize()
+        self.assertEqual((GlobalCounters.kernel_count, GlobalCounters.global_mem), (1, 32))
+        self.assertEqual(a.tolist(), [2., 3., 4., 5.])
 
     def test_jit_replay_counts(self):
         @TinyJit

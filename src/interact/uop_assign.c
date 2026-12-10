@@ -41,6 +41,7 @@ fn Term interact_assign_with(Term dst, Term src) {
   if (tensor_assign(dst_tid, src_tid, (u64)dd->view.offset) != 0) {
     return dst;
   }
+  cg_count_copy(dtype_storage_bytes(sd->dtype, sd->view.numel));
   kernel_assign_write_record(dd->backend, dd->buf_id);
   kernel_fire_gen_bump();
   ITRS++;

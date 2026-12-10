@@ -2983,6 +2983,7 @@ fn u32 jit_replay(u32 slot) {
         sd->buf_id = sbuf;
         dd->buf_id = dbuf;
         if (rc == 0) {
+          cg_count_copy(dtype_storage_bytes(sd->dtype, sd->view.numel));
           ITRS++;
         }
         break;

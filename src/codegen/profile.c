@@ -825,6 +825,13 @@ fn void cg_count_dispatch(u32 kid) {
   GC_COUNTS[2] += mem;
 }
 
+// A buffer copy counts as tinygrad's BufferCopy: one kernel moving its
+// source's bytes (engine/realize.py:59-70).
+fn void cg_count_copy(u64 nbytes) {
+  GC_COUNTS[0] += 1;
+  GC_COUNTS[2] += nbytes;
+}
+
 // THVM_KERNEL_PROFILE=N: arm an atexit handler the first time any
 // kernel dispatch records itself.  Independent of thvm_free (which py
 // only calls on explicit Thvm.close()) so a Ctrl-C / sys.exit path
