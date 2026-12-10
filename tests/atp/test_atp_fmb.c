@@ -12,6 +12,8 @@
 // largest size is built, those below the model refuted; a non-monotone
 // input passes none; a nest of 36 quantifiers is checked at size 2; a
 // theorem is never claimed;
+// the predicates the clause-level pure predicate cascade removes are
+// constants of the printed model;
 // a model the check rejects (the test hook g_fmb_corrupt negates the found
 // predicate tables) is not printed; arithmetic (TFA), polymorphic (TF1)
 // and higher-order (TH0) input is never claimed; THVM_ATP_FMB=0 makes the
@@ -128,6 +130,17 @@ int main(void) {
   check(has("tff(function_f,axiom,") && has("tff(predicate_r,axiom,") &&
         has("tff('distinct_domain_$i',axiom,"), "size3_eq", "the function and predicate tables");
   printf("  size3_eq.p: %s\n", st);
+
+  // The clause-level pure predicate cascade (fof_updr) makes p and q,
+  // which occur with both polarities in the formulas, constants: p true,
+  // q false; the model the builder checks and prints says so.
+  snprintf(path, sizeof path, "%supdr_cascade.p", d);
+  run(path, 1, NULL, 0, st, sizeof st);
+  check(strcmp(st, "CounterSatisfiable") == 0, "updr_cascade", "CounterSatisfiable");
+  check(has("tff(predicate_p,axiom,! [X1: $i] : p(X1)).") &&
+            has("tff(predicate_q,axiom,! [X1: $i] : ~q(X1))."),
+        "updr_cascade", "p and q as the cascade's constants");
+  printf("  updr_cascade.p: %s\n", st);
 
   snprintf(path, sizeof path, "%sueq_sat.p", d);
   run(path, 1, NULL, 0, st, sizeof st);

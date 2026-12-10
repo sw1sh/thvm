@@ -2291,6 +2291,7 @@ static void fmb_scan_pure(const u8 *skind) {
       mask[i] = 3u;
     }
   }
+  fof_updr_constants(mask, pc_nsyms, skind);   // the clause-level cascade's predicates (fof_split.c)
   g_fmb_pure = mask;
   g_fmb_pure_n = pc_nsyms;
 }

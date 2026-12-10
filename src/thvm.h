@@ -3599,6 +3599,11 @@ fn Term fol_mk_ex (Term var, Term body);
 fn Term fol_nnf(Term f);
 // The same conversion, or zero when it exhausts its task budget.
 fn Term fol_nnf_bounded(Term f, u64 visits);
+// Name the operands of nested equivalences by fresh Tseitin atoms when
+// f's NNF would hold more than `cap` atoms; the definitions
+// ![X..] : (d(X..) <-> G), innermost first, come back in *defs (valid until
+// the next call).  Returns f itself when no naming is needed.
+fn Term fol_name_iff(Term f, u32 cap, Term **defs, u32 *ndefs);
 
 // Skolemization: replaces every `∃y` with sk_n(x1..xk), where x1..xk
 // are the enclosing ∀-bound vars (past REWRITE_MAX_ARITY of them, only

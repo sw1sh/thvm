@@ -127,6 +127,48 @@ inapplicable:
   resolution of their own. The two clauses are equivalent. A proof prints
   the clausified record and then an `equality_resolution_with_deletion`
   step from it.
+- **Equality proxy** (`FofPpCfg.ep`, `fof_ep_replace`,
+  `tools/atp_cli/fof_split.c`): a lane with `ep` set writes each equality
+  literal `s = t` of its input as `sQ(s,t)` for a fresh predicate, with
+  reflexivity (`ep=1`, R), symmetry (`2`, RS) and transitivity (`3`, RST)
+  axioms but no congruence (Vampire's `ep`, `Shell/EqualityProxy.cpp`;
+  `THVM_FOL_EP` in the CLI). The replaced clauses follow from the inputs
+  and the definition `sQ(X,Y) <=> X = Y`, so a refutation answers for the
+  problem; without congruence a saturation does not, and the lane claims
+  no model. A proof prints the definition, an `equality_proxy_replacement`
+  step per replaced input and an `equality_proxy_axiom` step per axiom;
+  CheckProof confirms a replacement by mapping `sQ` back to `=`
+  (`pc_ep_replacement_matches`, `tools/proof_check.c`).
+- **Pure predicate cascade** (`fof_updr`, `tools/atp_cli/fof_split.c`):
+  every clausal lane drops, from the clauses it keeps, each clause with a
+  predicate that occurs there with one polarity only, until no such
+  predicate is left (Vampire's default `updr`,
+  `Shell/PredicateDefinition.cpp`, here over clauses). Each dropped clause
+  holds a literal of a predicate that was pure when it went, so the rest is
+  satisfiable exactly when the whole set is, and a saturation of the rest
+  still answers. The finite model builder reads the cascade over the whole
+  clause set (`g_fof_updr`) and fixes each removed predicate to the
+  constant of its polarity (`fof_updr_constants`, called from
+  `fmb_scan_pure` in `tools/atp_cli/fmb.c`), then checks the model as for
+  any other pure predicate.
+- **Function definition unfolding in one lane** (`FofPpCfg.fde`,
+  `tools/atp_cli/fof_split.c`): the `vamp-sx-thf` lane rewrites each
+  non-recursive function definition `f(X..) = t` into the other input
+  clauses before saturation (`cnf_unfold_definitions`, `src/fol/sat.c`;
+  Vampire's default `fde=all`), without the rest of `unfold_defs`. Run in
+  every lane it loses more than it gains, so only this lane has it.
+- **Naming nested equivalences** (`fol_name_iff`, `src/fol/cnf.c`): when
+  the negation normal form of a record would hold more than 2^16 atoms
+  (each `p <=> q` holds `p` and `q` twice), every operand of an
+  equivalence that is no literal and would hold more than 4 atoms becomes a
+  fresh atom `def<n>(X..)` over its free variables, innermost first,
+  defined by `![X..] : (def<n>(X..) <=> G)`, which is clausified as a
+  formula of its own. SYN007+1.014 nests 27 equivalences, whose normal form
+  ran out of term heap; named, it is 160 clauses. A proof prints each
+  definition as `introduced(definition, [new_symbols(naming, [def<n>])])`
+  and the record with its operands named as a `definition_folding` step
+  that cites them; CheckProof confirms that step by unfolding the names
+  (`pc_fold_matches`, `tools/proof_check.c`).
 - **Wide-functor currying** (`tp_curry_wide`, `--curry`): an n-ary
   functor with arity > 8 (e.g. TOP052's `tuple/16`) is decomposed into nested
   binary `ap2` applications so the arity-8 flatterm reader can load it. Sound
@@ -669,8 +711,8 @@ rewrite. Provenance is explicit end-to-end:
   records citing their premise cone.
 - **FOF**: the conversion chain is emitted per record --
   `nnf_transformation -> skolemisation -> cnf_transformation`, then
-  `equality_resolution_with_deletion` where that changed the clause --
-  followed by
+  `equality_resolution_with_deletion` where that changed the clause and
+  `equality_proxy_replacement` in an equality proxy lane -- followed by
   `resolution` / `superposition` / `equality_resolution` steps from the
   clausal pre-pass, closing at `$false` (verified on SEU140+2, 1.4 s,
   2026-07-16).

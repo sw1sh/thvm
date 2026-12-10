@@ -243,10 +243,17 @@ static void prov_serialize_all(FolClause **cls, const int *cls_rec, int ncl,
         pr->text = orig_txt;
       }
     }
+    if (pr->nm_sym != 0u && pr->t_orig != 0) {
+      free(pr->text);
+      pr->text = prov_formula_text(pr->t_orig, pr);
+    }
+    if (pr->t_named != 0) {
+      pr->named = prov_formula_text(pr->t_named, pr);
+    }
     if (pr->t_nnf != 0) pr->nnf = prov_formula_text(pr->t_nnf, pr);
     if (pr->t_sk != 0 && pr->t_sk != pr->t_nnf)
       pr->sk = prov_formula_text(pr->t_sk, pr);
-    pr->t_orig = pr->t_nnf = pr->t_sk = 0;   // heap handles die with the load pass
+    pr->t_orig = pr->t_nnf = pr->t_sk = pr->t_named = 0;   // heap handles die with the load pass
   }
 }
 
@@ -330,7 +337,15 @@ static int prov_emit_rec(FILE *fp, int rec) {
   r->emitted = 1;
   const char *form = r->src_cnf ? "cnf" : "fof";
   const char *intro = prov_intro_src(r->name);
-  if (intro != NULL) {
+  if (r->nm_sym != 0u) {
+    // A definition's body names the group's earlier definitions.
+    for (int q = r->nm_first; q < rec; q++) {
+      if (!prov_emit_rec(fp, q)) return 0;
+    }
+    fprintf(fp, "fof(f%d, plain, %s, introduced(definition, "
+                "[new_symbols(naming, [%s%u])])).\n",
+            rec, r->text, g_fof_def_prefix, r->nm_sym - 1u);
+  } else if (intro != NULL) {
     fprintf(fp, "%s(f%d, %s, %s, %s).\n", form, rec, r->role, r->text, intro);
   } else {
     fprintf(fp, "%s(f%d, %s, %s, file('%s', %s)).\n",
@@ -344,6 +359,19 @@ static int prov_emit_rec(FILE *fp, int rec) {
                 "inference(negated_conjecture, [status(cth)], [%s])).\n",
             rec, r->text, prev);
     snprintf(prev, sizeof prev, "f%d_neg", rec);
+  }
+  if (r->nm_ndef > 0) {
+    if (r->named == NULL) return 0;
+    for (int q = r->nm_def0; q < r->nm_def0 + r->nm_ndef; q++) {
+      if (!prov_emit_rec(fp, q)) return 0;
+    }
+    fprintf(fp, "fof(f%d_nm, plain, %s, inference(definition_folding, [status(thm)], [%s",
+            rec, r->named, prev);
+    for (int q = r->nm_def0; q < r->nm_def0 + r->nm_ndef; q++) {
+      fprintf(fp, ", f%d", q);
+    }
+    fprintf(fp, "])).\n");
+    snprintf(prev, sizeof prev, "f%d_nm", rec);
   }
   if (r->nnf != NULL) {
     fprintf(fp, "fof(f%d_nnf, plain, %s, "
@@ -802,10 +830,24 @@ static void prov_reset_emitted(void) {
 // main prints it with the SZS status and skips the engine.
 static char *g_cli_prepass_proof = NULL;
 
+// The lane's equality proxy (Vampire ep): the proxy predicate's label (0
+// when off) and, per engine id, whether the input is a clause whose
+// equalities it replaced or one of its axioms.
+enum { FOF_EP_NONE, FOF_EP_REPLACED, FOF_EP_AXIOM };
+static u32 g_ep_lab = 0u;
+static u8 *g_ep_kind = NULL;
+static u32 g_ep_cap = 0u;
+static u8  g_ep_lost = 0u;      // a mark could not be stored: no proof
+static u8  g_ep_def_done = 0u;
+
+static u8 fof_ep_kind(u32 id) {
+  return id < g_ep_cap ? g_ep_kind[id] : FOF_EP_NONE;
+}
+
 static const char *prepass_name(const CnfState *s, u32 id, const int *id2cnf,
                                 int map_cap, char *buf, size_t cap) {
   if (s->trace[id].rule == FOL_INF_INPUT && id2cnf != NULL &&
-      id < (u32)map_cap && id2cnf[id] >= 0)
+      id < (u32)map_cap && id2cnf[id] >= 0 && fof_ep_kind(id) == FOF_EP_NONE)
     snprintf(buf, cap, "c%d", id2cnf[id]);
   else
     snprintf(buf, cap, "p%u", id);
@@ -888,6 +930,71 @@ static int prepass_emit_def(FILE *out, CnfState *s, u32 g, u8 *def_done) {
   return 1;
 }
 
+// The clause with its proxy literals turned back into equalities: the
+// input as the lane read it.
+static char *prepass_ep_original(const FolClause *c) {
+  FolClause *o = fol_clause_new(c->n_lits);
+  if (o == NULL) {
+    return NULL;
+  }
+  for (u32 j = 0; j < c->n_lits; j++) {
+    o->lits[j] = c->lits[j];
+    Term a = c->lits[j].atom;
+    if (term_tag(a) == TAG_CTR && term_ext(a) == g_ep_lab && term_ctr_n(a) == 2u) {
+      Term kids[2] = { term_ctr_at(a, 0), term_ctr_at(a, 1) };
+      o->lits[j].atom = term_new_ctr(FOL_LAB_EQ, kids, 2u);
+    }
+  }
+  char *txt = prov_clause_text(o);
+  fol_clause_free(o);
+  return txt;
+}
+
+// An input of the equality proxy: the proxy's definition (once), then an
+// axiom it implies, or a replaced input derived from the clause read and
+// the definition.
+static int prepass_emit_ep(FILE *out, CnfState *s, u32 id, u8 kind,
+                           const int *id2cnf, int map_cap) {
+  char nm[TP_NAME_LEN + 16];
+  if (!prov_sym_name(g_ep_lab, nm, sizeof nm)) {
+    return 0;
+  }
+  if (!g_ep_def_done) {
+    fprintf(out, "fof(eqproxy_def, definition, (! [X0,X1] : (%s(X0,X1) <=> X0 = X1)), "
+                 "introduced(definition, [new_symbols(naming, [%s])])).\n", nm, nm);
+    g_ep_def_done = 1u;
+  }
+  const FolClause *c = cnf_clause_at(s, id);
+  char *txt = prov_clause_text(c);
+  if (txt == NULL) {
+    return 0;
+  }
+  if (kind == FOF_EP_AXIOM) {
+    fprintf(out, "cnf(p%u, plain, %s, inference(equality_proxy_axiom, [status(thm)], "
+                 "[eqproxy_def])).\n", id, txt);
+    free(txt);
+    return 1;
+  }
+  int k = (id2cnf != NULL && id < (u32)map_cap) ? id2cnf[id] : -1;
+  char src[32];
+  if (k >= 0 && prov_emit_cnf(out, k)) {
+    snprintf(src, sizeof src, "c%d", k);
+  } else {
+    char *orig = prepass_ep_original(c);
+    if (orig == NULL) {
+      free(txt);
+      return 0;
+    }
+    fprintf(out, "cnf(p%u_pre, axiom, %s, file('%s')).\n", id, orig, g_cli_probpath);
+    free(orig);
+    snprintf(src, sizeof src, "p%u_pre", id);
+  }
+  fprintf(out, "cnf(p%u, plain, %s, inference(equality_proxy_replacement, [status(thm)], "
+               "[%s, eqproxy_def])).\n", id, txt, src);
+  free(txt);
+  return 1;
+}
+
 static int prepass_emit_c(FILE *out, CnfState *s, u32 id, u8 *done,
                           const int *id2cnf, int map_cap, u8 *def_done, u32 depth) {
 #ifdef THVM_TPTP_EMBEDDED
@@ -900,6 +1007,9 @@ static int prepass_emit_c(FILE *out, CnfState *s, u32 id, u8 *done,
   const FolTrace *t = &s->trace[id];
   const FolClause *c = cnf_clause_at(s, id);
   if (t->rule == FOL_INF_INPUT) {
+    if (fof_ep_kind(id) != FOF_EP_NONE) {
+      return prepass_emit_ep(out, s, id, fof_ep_kind(id), id2cnf, map_cap);
+    }
     int k = (id2cnf != NULL && id < (u32)map_cap) ? id2cnf[id] : -1;
     if (k <= -2) {
       for (u32 j = 0u; j < id; j++) {
@@ -1249,7 +1359,7 @@ static void prepass_emit_proof(CnfState *s, const int *id2cnf, int map_cap) {
   // only the engine's own solver closure (ATP_PROVED) justifies that.
   u8 avatar = (root == ~0u && s->n_refut > 0u &&
                s->status == ATP_PROVED) ? 1u : 0u;
-  if (root == ~0u && !avatar) return;
+  if ((root == ~0u && !avatar) || g_ep_lost) return;
   char *bufp = NULL;
   size_t plen = 0;
   FILE *ms = open_memstream(&bufp, &plen);
@@ -1257,6 +1367,7 @@ static void prepass_emit_proof(CnfState *s, const int *id2cnf, int map_cap) {
   u8 *done = (u8 *)calloc(s->n, 1u);
   u8 *def_done = (u8 *)calloc((size_t)s->n_guards + 1u, 1u);
   int ok = (done != NULL && def_done != NULL);
+  g_ep_def_done = 0u;
   if (ok) {
     fprintf(ms, "%% SZS output start Proof for %s\n", g_cli_probpath);
     ok = avatar
@@ -1348,6 +1459,38 @@ static int fof_route_tseitin(Term sk, u32 bound) {
   return fof_cnf_estimate(sk, cap) > cap;
 }
 static int g_fof_tseitin_recs = 0;   // records clausified definitionally
+
+// A record's NNF above this many atoms has its nested equivalences
+// named (fol_name_iff); SYN007+1.014's would hold 402,653,182.
+#define FOF_IFF_NAME_ATOMS (1u << 16)
+
+// One formula's clauses: NNF, Skolemization, then definitional or
+// distributive CNF.  NULL when the clausifier fails.
+static FolClause **fof_clausify_one(Term f, Term *nnf, Term *sk, u32 *nc, int *ts) {
+  *nnf = fol_nnf(f);
+  *sk = fol_skolemize_min(*nnf);
+  u32 ts0 = g_fol_tseitin_next;
+  u32 nm = fof_naming_threshold();
+  FolClause **recc;
+  *ts = 0;
+  if (nm > 0u) {
+    recc = fol_pg_extract_clauses(*sk, nm, nc);
+    if (g_fol_tseitin_next > ts0) {
+      g_fof_tseitin_recs++;
+      *ts = 1;
+    }
+  } else if (fof_route_tseitin(*sk, fof_distrib_bound())) {
+    recc = fol_tseitin_extract_clauses(*sk, nc);
+    g_fof_tseitin_recs++;
+    *ts = 1;
+  } else {
+    recc = fol_extract_clauses(fol_distribute(*sk), nc);
+    if (g_fol_tseitin_next > ts0) {
+      *ts = 1;
+    }
+  }
+  return recc;
+}
 
 // --- clausal pre-pass SInE cone -------------------------------------------
 // Large non-Horn knowledge bases (the AGT/CSR/MED FOF families run to
@@ -1947,12 +2090,14 @@ typedef struct {
   u8     input_eq_resolution;
   int    sos;         // 0 engine default, or an explicit FOF_SOS mode
   u8     unfold_defs; // 1 unfold non-recursive function definitions before saturation
+  u8     fde;         // 1 only the function definition unfolding (Vampire fde=all)
   u8     tgt;         // 1 Twee goal transformation: ground goal subterm definitions
   u8     lcm;         // Vampire's literal comparison mode under vq (cnf_set_lcm)
   u8     drc;         // 1 demodulation at a positive unit's side by encompassment
   u8     doe;         // 1 demodulate equational literals only
   u8     bs_off;      // 1 no backward subsumption (Vampire's default bs=off)
   u8     vq;          // 1 Vampire's passive container and literal ordering (cnf_set_vq mode 1)
+  u8     ep;          // Vampire's equality proxy: 0 off, 1 R, 2 RS, 3 RST (FOF_EP_*)
   VppCfg vpp;         // Vampire's preprocessing steps (vampire_pp.c)
 } FofPpCfg;
 
@@ -2076,6 +2221,10 @@ static void fof_apply_cli_overrides(FofPpCfg *c) {
   if (getenv("THVM_FOL_TGT") != NULL) {
     long tv = fof_env_long("THVM_FOL_TGT", c->tgt);
     c->tgt = (tv == 2) ? 2u : (tv != 0 ? 1u : 0u);
+  }
+  if (getenv("THVM_FOL_EP") != NULL) {
+    long ev = fof_env_long("THVM_FOL_EP", c->ep);
+    c->ep = (ev >= 0 && ev <= 3) ? (u8)ev : 0u;
   }
   if (getenv("THVM_FOL_SLSQ") != NULL) {
     long sv = fof_env_long("THVM_FOL_SLSQ", (long)c->slsq);
@@ -2218,6 +2367,8 @@ static void fof_pp_cfg_env(FofPpCfg *c) {
   c->discount = fof_env_long("THVM_FOL_DISCOUNT", 0) != 0;
   c->unfold_defs = fof_env_long("THVM_FOL_UNFOLD_DEFS", 0) != 0;
   c->tgt = fof_env_long("THVM_FOL_TGT", 0) != 0;
+  long ep = fof_env_long("THVM_FOL_EP", 0);
+  c->ep = (ep >= 0 && ep <= 3) ? (u8)ep : 0u;
   c->bsr = fof_env_long("THVM_FOL_BSR", 0) != 0;
   long urr = fof_env_long("THVM_FOL_URR", 0);
   c->urr = (urr == 1 || urr == 2) ? (u8)urr : 0u;
@@ -2478,6 +2629,245 @@ static u32 fof_tgt_collect(FolClause **cls, const u8 *ccnj, const u8 *sine_keep,
 // inference descendants, tracked inside the engine) get the pick-best
 // goal bonus.
 static u8 *fof_unused_prop_def_mask(int ncl, const u8 *sine_keep);
+
+// --- the equality proxy (Vampire ep) ------------------------------------
+// Shell/EqualityProxy.cpp: every equality literal s = t of the input
+// becomes sQ(s,t) for a fresh predicate sQ, defined by sQ(X,Y) <=> X = Y,
+// with its reflexivity (R), symmetry (S, under RS and RST) and
+// transitivity (T, under RST) axioms but no congruence.  A refutation of
+// the result refutes the input; a saturation shows nothing.
+
+// Whether the lane's clauses hold an untyped equality literal and no
+// sort-indexed one (which would need one proxy per sort).
+static u8 fof_ep_wanted(FolClause **cls, int ncl, const u8 *sine_keep) {
+  u8 any = 0u;
+  for (int i = 0; i < ncl; i++) {
+    if (sine_keep != NULL && !sine_keep[i]) {
+      continue;
+    }
+    for (u32 j = 0; j < cls[i]->n_lits; j++) {
+      Term a = cls[i]->lits[j].atom;
+      if (!fol_atom_is_eq(a)) {
+        continue;
+      }
+      if (term_ext(a) != FOL_LAB_EQ) {
+        return 0u;
+      }
+      any = 1u;
+    }
+  }
+  return any;
+}
+
+static void fof_ep_mark(i32 cid, u8 kind) {
+  if (cid < 0) {
+    return;
+  }
+  if ((u32)cid >= g_ep_cap) {
+    u32 nc = 2u * (u32)cid + 64u;
+    u8 *nk = (u8 *)realloc(g_ep_kind, nc);
+    if (nk == NULL) {
+      g_ep_lost = 1u;
+      return;
+    }
+    memset(nk + g_ep_cap, 0, nc - g_ep_cap);
+    g_ep_kind = nk;
+    g_ep_cap = nc;
+  }
+  g_ep_kind[cid] = kind;
+}
+
+// Replace the equality literals of c by proxy literals; whether any was.
+static u8 fof_ep_replace(FolClause *c) {
+  u8 hit = 0u;
+  for (u32 j = 0; j < c->n_lits; j++) {
+    Term a = c->lits[j].atom;
+    if (term_tag(a) == TAG_CTR && term_ext(a) == FOL_LAB_EQ && term_ctr_n(a) == 2u) {
+      Term kids[2] = { term_ctr_at(a, 0), term_ctr_at(a, 1) };
+      c->lits[j].atom = term_new_ctr(g_ep_lab, kids, 2u);
+      hit = 1u;
+    }
+  }
+  return hit;
+}
+
+// Axiom 0 (R) sQ(X,X), 1 (S) ~sQ(X,Y) | sQ(Y,X), 2 (T)
+// ~sQ(X,Y) | ~sQ(Y,Z) | sQ(X,Z).
+static FolClause *fof_ep_axiom(u32 which) {
+  Term v[3] = { term_new_fvr(0u), term_new_fvr(1u), term_new_fvr(2u) };
+  static const u8 shape[3][3][3] = {
+    { { 0, 0, 0 } },
+    { { 1, 0, 1 }, { 0, 1, 0 } },
+    { { 1, 0, 1 }, { 1, 1, 2 }, { 0, 0, 2 } },
+  };
+  FolClause *c = fol_clause_new(which + 1u);
+  if (c == NULL) {
+    return NULL;
+  }
+  for (u32 j = 0; j <= which; j++) {
+    Term kids[2] = { v[shape[which][j][1]], v[shape[which][j][2]] };
+    c->lits[j].atom = term_new_ctr(g_ep_lab, kids, 2u);
+    c->lits[j].sign = shape[which][j][0];
+  }
+  return c;
+}
+
+// Drop the lane's proxy: its marks, and the Tseitin label it took.
+static void fof_ep_end(u32 ts_mark) {
+  if (g_ep_lab != 0u && g_fol_tseitin_next == ts_mark + 1u) {
+    g_fol_tseitin_next = ts_mark;
+  }
+  free(g_ep_kind);
+  g_ep_kind = NULL;
+  g_ep_cap = 0u;
+  g_ep_lab = 0u;
+}
+
+// --- pure predicates (Vampire updr, clause level) --------------------------
+// A predicate that occurs with one polarity only among the live clauses is
+// pure: its clauses go, and that can leave more predicates pure.  The
+// clauses left mention no removed predicate, and each removed clause has a
+// literal of a predicate pure when it went, so a model of the rest that
+// gives every removed predicate the constant value of its polarity models
+// all clauses: the rest is satisfiable exactly when they are, and a
+// saturation of it still answers.  Equality, the truth constants and the
+// arithmetic predicates stay.
+typedef struct {
+  u8  *drop;    // per clause: removed by the cascade
+  u8  *val;     // per label: 1 (true) or 2 (false) for a removed predicate
+  u32  nlab;
+  u32  ndrop;
+} FofUpdr;
+
+static void fof_updr_free(FofUpdr *u) {
+  free(u->drop);
+  free(u->val);
+  *u = (FofUpdr){0};
+}
+
+static u8 fof_updr_protected(u32 lab) {
+  return lab < PC_LAB_BASE || fol_label_is_eq(lab) || fol_arith_symbol(lab);
+}
+
+// The cascade over the clauses without skip[c]; the number removed.
+static u32 fof_updr(FolClause **cls, int ncl, const u8 *skip, FofUpdr *u) {
+  *u = (FofUpdr){0};
+  u32 nlab = 0u;
+  u64 nocc = 0u;
+  for (int c = 0; c < ncl; c++) {
+    if (skip != NULL && skip[c]) {
+      continue;
+    }
+    for (u32 j = 0; j < cls[c]->n_lits; j++) {
+      Term a = cls[c]->lits[j].atom;
+      if (term_tag(a) == TAG_CTR && !fof_updr_protected(term_ext(a))) {
+        nlab = term_ext(a) >= nlab ? term_ext(a) + 1u : nlab;
+        nocc++;
+      }
+    }
+  }
+  if (nocc == 0u || nlab > (1u << 22) || nocc >= 0xFFFFFFFFull) {
+    return 0u;
+  }
+  u32 *cnt = (u32 *)calloc(2u * (size_t)nlab, sizeof(u32));
+  u32 *start = (u32 *)calloc((size_t)nlab + 1u, sizeof(u32));
+  u32 *fill = (u32 *)malloc(((size_t)nlab + 1u) * sizeof(u32));
+  u32 *occ = (u32 *)malloc((size_t)nocc * sizeof(u32));
+  u32 *queue = (u32 *)malloc((size_t)nlab * sizeof(u32));
+  u8 *drop = (u8 *)calloc((size_t)ncl + 1u, 1u);
+  u8 *val = (u8 *)calloc((size_t)nlab, 1u);
+  u32 ndrop = 0u;
+  if (cnt == NULL || start == NULL || fill == NULL || occ == NULL || queue == NULL ||
+      drop == NULL || val == NULL) {
+    goto done;
+  }
+  for (int c = 0; c < ncl; c++) {
+    if (skip != NULL && skip[c]) {
+      continue;
+    }
+    for (u32 j = 0; j < cls[c]->n_lits; j++) {
+      Term a = cls[c]->lits[j].atom;
+      if (term_tag(a) == TAG_CTR && !fof_updr_protected(term_ext(a))) {
+        cnt[2u * term_ext(a) + (cls[c]->lits[j].sign ? 1u : 0u)]++;
+        start[term_ext(a) + 1u]++;
+      }
+    }
+  }
+  for (u32 l = 0; l < nlab; l++) {
+    start[l + 1u] += start[l];
+  }
+  memcpy(fill, start, ((size_t)nlab + 1u) * sizeof(u32));
+  for (int c = 0; c < ncl; c++) {
+    if (skip != NULL && skip[c]) {
+      continue;
+    }
+    for (u32 j = 0; j < cls[c]->n_lits; j++) {
+      Term a = cls[c]->lits[j].atom;
+      if (term_tag(a) == TAG_CTR && !fof_updr_protected(term_ext(a))) {
+        occ[fill[term_ext(a)]++] = (u32)c;
+      }
+    }
+  }
+  u32 nq = 0u;
+  for (u32 l = 0; l < nlab; l++) {
+    if ((cnt[2u * l] == 0u) != (cnt[2u * l + 1u] == 0u)) {
+      val[l] = cnt[2u * l] != 0u ? 1u : 2u;
+      queue[nq++] = l;
+    }
+  }
+  while (nq > 0u) {
+    u32 l = queue[--nq];
+    for (u32 k = start[l]; k < start[l + 1u]; k++) {
+      u32 c = occ[k];
+      if (drop[c]) {
+        continue;
+      }
+      drop[c] = 1u;
+      ndrop++;
+      for (u32 j = 0; j < cls[c]->n_lits; j++) {
+        Term a = cls[c]->lits[j].atom;
+        if (term_tag(a) != TAG_CTR || fof_updr_protected(term_ext(a))) {
+          continue;
+        }
+        u32 m = term_ext(a);
+        cnt[2u * m + (cls[c]->lits[j].sign ? 1u : 0u)]--;
+        if (val[m] == 0u && (cnt[2u * m] == 0u) != (cnt[2u * m + 1u] == 0u)) {
+          val[m] = cnt[2u * m] != 0u ? 1u : 2u;
+          queue[nq++] = m;
+        }
+      }
+    }
+  }
+done:
+  free(cnt);
+  free(start);
+  free(fill);
+  free(occ);
+  free(queue);
+  if (ndrop == 0u) {
+    free(drop);
+    free(val);
+    return 0u;
+  }
+  *u = (FofUpdr){drop, val, nlab, ndrop};
+  return ndrop;
+}
+
+// The removed predicates of the whole clause set (tp_fof_load), for the
+// finite model builder: it reads each as the constant of its polarity
+// (fof_updr_constants).
+static FofUpdr g_fof_updr = {0};
+
+// Mark in mask (per symbol index, fmb_scan_pure's encoding: 1 true, 2
+// false) the predicates of skind 1 the cascade removed.
+static void fof_updr_constants(u8 *mask, int n, const u8 *skind) {
+  for (int i = 0; i < n && g_fof_updr.val != NULL; i++) {
+    u32 lab = pc_lab_of(i);
+    if (skind[i] == 1u && lab < g_fof_updr.nlab && g_fof_updr.val[lab] != 0u) {
+      mask[i] = g_fof_updr.val[lab];
+    }
+  }
+}
 
 // What Vampire's preprocessing (vampire_pp.c) made of the input clauses:
 // per clause the input clause it is (-1 when it was rewritten or
@@ -2743,6 +3133,29 @@ static int fof_clausal_prepass_body(FolClause **cls, const u8 *ccnj, int ncl,
       id2cnf[cid] = -2 - (int)tgt_sk[k];
     }
   }
+  // A lane left by a long jump keeps its marks; they are not this lane's.
+  u32 ts_mark = g_fol_tseitin_next;
+  g_ep_lab = 0u;
+  g_ep_kind = NULL;
+  g_ep_cap = 0u;
+  g_ep_lost = 0u;
+  if (cfg->ep != 0u && g_prov_lift == NULL && s->status == ATP_RUNNING &&
+      FOL_LAB_TSEITIN_BASE + g_fol_tseitin_next < FOL_LAB_SKOLEM_BASE &&
+      fof_ep_wanted(cls, ncl, sine_keep)) {
+    g_ep_lab = FOL_LAB_TSEITIN_BASE + g_fol_tseitin_next++;
+    whole = 0u;
+    // Vampire pushes the axioms to the front of the unit list: T, S, R.
+    for (u32 k = cfg->ep; k-- > 0u && s->status == ATP_RUNNING;) {
+      FolClause *ax = fof_ep_axiom(k);
+      if (ax == NULL) {
+        break;
+      }
+      i32 cid = active_axioms ? cnf_add_active_axiom(s, ax) : cnf_add_clause_goal(s, ax, 0u);
+      if (id2cnf != NULL) {
+        fof_ep_mark(cid, FOF_EP_AXIOM);
+      }
+    }
+  }
   int unfold_on = cfg->unfold_defs != 0;
 #ifndef THVM_TPTP_EMBEDDED
   if (!unfold_on && fof_env_long("THVM_FOL_UNFOLD_DEFS", 0) != 0) {
@@ -2753,6 +3166,20 @@ static int fof_clausal_prepass_body(FolClause **cls, const u8 *ccnj, int ncl,
   if (vm != NULL && vm->dropped > 0u) {
     whole = 0u;
   }
+  FofUpdr updr = {0};
+  {
+    u8 *out = NULL;
+    if (sine_keep != NULL || skip_cl != NULL) {
+      out = (u8 *)calloc((size_t)ncl + 1u, 1u);
+      for (int i = 0; out != NULL && i < ncl; i++) {
+        out[i] = (u8)((sine_keep != NULL && !sine_keep[i]) || (skip_cl != NULL && skip_cl[i]));
+      }
+    }
+    if (out != NULL || (sine_keep == NULL && skip_cl == NULL)) {
+      fof_updr(cls, ncl, out, &updr);
+    }
+    free(out);
+  }
   for (int i = 0; i < ncl; i++) {
     if (poll_input && cli_fe_late()) {
       s->status = ATP_ABORTED;
@@ -2761,6 +3188,9 @@ static int fof_clausal_prepass_body(FolClause **cls, const u8 *ccnj, int ncl,
     if ((sine_keep != NULL && !sine_keep[i]) ||
         (skip_cl != NULL && skip_cl[i])) {   // outside the cone / unused def
       whole = 0u;
+      continue;
+    }
+    if (updr.drop != NULL && updr.drop[i]) {
       continue;
     }
     // A truth constant keeps a saturation from claiming a model: a clause
@@ -2776,6 +3206,8 @@ static int fof_clausal_prepass_body(FolClause **cls, const u8 *ccnj, int ncl,
     if (c == NULL) {
       free(skip_cl);
       free(s2a_age);
+      fof_updr_free(&updr);
+      fof_ep_end(ts_mark);
       thvm_kbo_set_persist(0u);   // restore the safe per-call default
       thvm_lpo_set_persist(0u);
       cnf_set_wall_deadline(0.0);
@@ -2813,6 +3245,7 @@ static int fof_clausal_prepass_body(FolClause **cls, const u8 *ccnj, int ncl,
       fol_clause_free(c);
       continue;
     }
+    u8 ep_hit = g_ep_lab != 0u && fof_ep_replace(c);
     vpp_trace_final(c, vm != NULL ? vm->num[i] : (u32)i + 1u, ccnj[i]);
     cnf_set_input_age(s, s2a_age != NULL ? s2a_age[i] : 0u);
     i32 cid = (active_axioms && !ccnj[i]) ? cnf_add_active_axiom(s, c)
@@ -2820,6 +3253,9 @@ static int fof_clausal_prepass_body(FolClause **cls, const u8 *ccnj, int ncl,
     cnf_set_input_age(s, 0u);
     if (cid < 0) {
       whole = 0u;
+    }
+    if (ep_hit && id2cnf != NULL) {
+      fof_ep_mark(cid, FOF_EP_REPLACED);
     }
     if (id2cnf != NULL && cid >= id2cap) {
       int nc = 2 * cid + 1;
@@ -2841,6 +3277,7 @@ static int fof_clausal_prepass_body(FolClause **cls, const u8 *ccnj, int ncl,
   }
   free(skip_cl);
   free(s2a_age);
+  fof_updr_free(&updr);
   if (s->status == ATP_RUNNING && n_tgt_added > 0u && HEAP_NEXT < heap_lim) {
     cnf_fold_tgt_defs(s, tgt_cids, n_tgt_added);
   }
@@ -2863,6 +3300,8 @@ static int fof_clausal_prepass_body(FolClause **cls, const u8 *ccnj, int ncl,
     if (s->status == ATP_RUNNING && HEAP_NEXT < heap_lim) {
       cnf_unfold_definitions(s);
     }
+  } else if (s->status == ATP_RUNNING && cfg->fde && HEAP_NEXT < heap_lim) {
+    cnf_unfold_definitions(s);
   }
   if (s->status == ATP_RUNNING && cfg->slsq > 0u) {
     cnf_arm_slsq(s, cfg->slsq);
@@ -2949,6 +3388,7 @@ static int fof_clausal_prepass_body(FolClause **cls, const u8 *ccnj, int ncl,
   if ((st == ATP_PROVED || st == ATP_REFUTED) && g_cli_want_proof)
     prepass_emit_proof(s, id2cnf, id2cap);
   free(id2cnf);
+  fof_ep_end(ts_mark);
   // THVM_ATP_FOF_SAT_DEBUG=1: dump the live clause set (diagnosis of
   // spurious saturation -- a theorem must never reach QUEUE_EMPTY).
   {
@@ -4459,7 +4899,7 @@ static const FofPpCfg FOF_SUP_SINE_XTRA[] = {
   {.name = "vamp-sx-thf", .select = CNF_SELECT_NEG_EQ_LARGEST_ANY, .avatar = 1, .sac = 1, .sup = 1,
    .discount = 1, .lrs = 1, .sos = FOF_SOS_ACTIVE_AXIOMS, .urr = 1, .fsr = 1, .der = 1,
    .awr_age = 1, .awr_wt = 1, .goal_tier = -1, .sine = -1, .input_eq_resolution = 1u,
-   .formula_sine = &FOF_SINE_X_SD2, .share = 0.16},
+   .fde = 1u, .formula_sine = &FOF_SINE_X_SD2, .share = 0.16},
   {.name = "vamp-sx-lrsrev", .select = CNF_SELECT_MAXIMAL_NEG, .avatar = 1, .sup = 1,
    .discount = 1, .lrs = 1, .rev_pol = 1, .fsr = 1,
    .awr_age = 1, .awr_wt = 1, .goal_tier = -1, .sine = -1, .input_eq_resolution = 1u,
@@ -5616,61 +6056,73 @@ static void tp_fof_load(TpProblem *tp, const char *text) {
                    strcmp(rolebuf, "lemma") != 0 && strcmp(rolebuf, "theorem") != 0 &&
                    strcmp(rolebuf, "corollary") != 0 && strcmp(rolebuf, "plain") != 0;
     // Clausify WITHOUT resetting the Skolem counter (fresh across records).
-    u32 sk0 = g_fol_skolem_next;
-    Term nnf = fol_nnf(f);
-    Term sk  = fol_skolemize_min(nnf);
-    u32 ts0 = g_fol_tseitin_next;
-    u32 nc = 0;
-    FolClause **recc;
-    u32 nm = fof_naming_threshold();
-    int rec_tseitin = 0;
-    if (nm > 0u) {
-      recc = fol_pg_extract_clauses(sk, nm, &nc);
-      if (g_fol_tseitin_next > ts0) {
-        g_fof_tseitin_recs++;
-        rec_tseitin = 1;
+    // Nested equivalences whose NNF would explode are named first; each
+    // definition is clausified as a formula of its own.
+    Term *nm_def = NULL;
+    u32 n_nm = 0u;
+    u32 nm_ts0 = g_fol_tseitin_next;
+    Term named = fol_name_iff(f, FOF_IFF_NAME_ATOMS, &nm_def, &n_nm);
+    if (n_nm > 0u && (g_cli_verbose || getenv("THVM_TPTP_TRACE") != NULL)) {
+      fprintf(stderr, "TPTP: record %.*s: %u equivalence operand(s) named\n",
+              (int)(nm_len < 96 ? nm_len : 96), body, n_nm);
+    }
+    int nm_def0 = g_prov_nrec;
+    for (u32 k = 0; k <= n_nm; k++) {
+      Term g = (k == 0u) ? named : nm_def[k - 1u];
+      u32 sk0 = g_fol_skolem_next;
+      u32 ts0 = g_fol_tseitin_next;
+      Term nnf = 0, sk = 0;
+      u32 nc = 0;
+      int rec_tseitin = 0;
+      FolClause **recc = fof_clausify_one(g, &nnf, &sk, &nc, &rec_tseitin);
+      if (fol_labels_exhausted()) {
+        char why[160];
+        snprintf(why, sizeof why, "clausification exhausted the Skolem/definition "
+                 "label space (%u Skolem, %u definition labels)",
+                 g_fol_skolem_next, g_fol_tseitin_next);
+        tp_giveup(why);
       }
-    } else {
-      u32 bound = fof_distrib_bound();
-      if (fof_route_tseitin(sk, bound)) {
-        recc = fol_tseitin_extract_clauses(sk, &nc);
-        g_fof_tseitin_recs++;
-        rec_tseitin = 1;
-      } else {
-        Term cnf_ = fol_distribute(sk);
-        recc = fol_extract_clauses(cnf_, &nc);
-        if (g_fol_tseitin_next > ts0) rec_tseitin = 1;
+      if (recc == NULL) {
+        char why[256];
+        snprintf(why, sizeof why, "clausification failed (record %.*s%s)",
+                 (int)(nm_len < 96 ? nm_len : 96), body,
+                 rec_tseitin ? ", Tseitin" : "");
+        tp_giveup(why);
       }
-    }
-    if (fol_labels_exhausted()) {
-      char why[160];
-      snprintf(why, sizeof why, "clausification exhausted the Skolem/definition "
-               "label space (%u Skolem, %u definition labels)",
-               g_fol_skolem_next, g_fol_tseitin_next);
-      tp_giveup(why);
-    }
-    if (recc == NULL) {
-      char why[256];
-      snprintf(why, sizeof why, "clausification failed (record %.*s%s)",
-               (int)(nm_len < 96 ? nm_len : 96), body,
-               rec_tseitin ? ", Tseitin" : "");
-      tp_giveup(why);
-    }
-    if (rec_ix >= 0)
-      prov_rec_stage(rec_ix, is_conj, orig_f, nnf, sk, sk0, g_fol_skolem_next,
-                     ts0, g_fol_tseitin_next, rec_tseitin, &scope);
-    for (u32 i = 0; i < nc; i++) {
-      fof_cls_reserve(&cls, &ccnj, &cls_rec, &cls_cap, ncl);
-      cls[ncl] = recc[i];
-      ccnj[ncl] = (u8)conj_mark;
-      if (cls_rec != NULL) cls_rec[ncl] = rec_ix;
-      ncl++;
+      int crec = rec_ix;
+      if (rec_ix >= 0 && k == 0u) {
+        prov_rec_stage(rec_ix, is_conj, orig_f, nnf, sk, sk0, g_fol_skolem_next,
+                       ts0, g_fol_tseitin_next, rec_tseitin, &scope);
+        if (n_nm > 0u) {
+          g_prov_rec[rec_ix].t_named = named;
+          g_prov_rec[rec_ix].nm_def0 = rec_ix + 1;
+          g_prov_rec[rec_ix].nm_ndef = (int)n_nm;
+          nm_def0 = rec_ix + 1;
+        }
+      } else if (rec_ix >= 0 && g_prov_on) {
+        char dname[32];
+        int dn = snprintf(dname, sizeof dname, "nm%u", nm_ts0 + k - 1u);
+        crec = prov_rec_new(dname, (size_t)dn, "plain", "", 0);
+        if (crec >= 0) {
+          prov_rec_stage(crec, 0, g, nnf, sk, sk0, g_fol_skolem_next,
+                         ts0, g_fol_tseitin_next, rec_tseitin, &scope);
+          g_prov_rec[crec].nm_sym = nm_ts0 + k;
+          g_prov_rec[crec].nm_first = nm_def0;
+        }
+      }
+      for (u32 i = 0; i < nc; i++) {
+        fof_cls_reserve(&cls, &ccnj, &cls_rec, &cls_cap, ncl);
+        cls[ncl] = recc[i];
+        ccnj[ncl] = (u8)conj_mark;
+        if (cls_rec != NULL) cls_rec[ncl] = crec;
+        ncl++;
+      }
+      free(recc);
     }
     u8 vampire_axiom = strcmp(rolebuf, "axiom") == 0 || strcmp(rolebuf, "plain") == 0 ||
                        strcmp(rolebuf, "definition") == 0;
     g_oe_form[g_oe_nform++] = (FofInputRecord){f, ncl, rec_ix, sine_seed, tp_rec_in_main(n_rec),
                                                vampire_axiom, (u8)(strcmp(rolebuf, "hypothesis") == 0)};
-    free(recc);
   }
   fol_set_poll(NULL);
   if (ncl == 0) tp_giveup("no TPTP records parsed");
@@ -5685,6 +6137,11 @@ static void tp_fof_load(TpProblem *tp, const char *text) {
   int n_erd = fof_erd_inputs(cls, ncl, erd_pre);
   if (n_erd > 0 && (g_cli_verbose || getenv("THVM_TPTP_TRACE") != NULL)) {
     fprintf(stderr, "TPTP: equality resolution with deletion on %d clause(s)\n", n_erd);
+  }
+  fof_updr_free(&g_fof_updr);
+  if (fof_updr(cls, ncl, NULL, &g_fof_updr) > 0u &&
+      (g_cli_verbose || getenv("THVM_TPTP_TRACE") != NULL)) {
+    fprintf(stderr, "TPTP: pure predicates remove %u clause(s)\n", g_fof_updr.ndrop);
   }
   {
     u8 *skind = (u8 *)calloc((size_t)pc_nsyms + 1u, 1u);

@@ -1372,6 +1372,231 @@ static Term fol_fresh_aux(const Term *vars, u32 n_vars) {
   return term_new_ctr(label, n_vars ? vars : NULL, n_vars);
 }
 
+// === naming nested equivalences ======================================
+//
+// The NNF of p <-> q holds p and q twice, once per polarity, so n nested
+// equivalences grow as 2^n (SYN007+1.014 nests 27).  When the NNF of f
+// would hold more than `cap` atoms, fol_name_iff replaces each operand of
+// an equivalence that is no literal and would hold more than 4 atoms by a
+// fresh Tseitin atom d(X..) over the operand's free variables, inner
+// operands first, and hands back the definitions ![X..] : (d(X..) <-> G)
+// apart (innermost first).  f with the names, and the definitions, is
+// satisfiable exactly when f is, and its NNF is linear in f.
+typedef struct { Term t; u32 pos, neg; } FolNmVal;
+typedef struct { Term t; u8 exit; } FolNmTask;
+static FolNmTask *g_nm_task = NULL;
+static u32        g_nm_task_cap = 0u;
+static FolNmTask *g_nm_fv = NULL;       // fol_nm_free_vars' own stack
+static u32        g_nm_fv_cap = 0u;
+static FolNmVal  *g_nm_val = NULL;
+static u32        g_nm_val_cap = 0u;
+static Term      *g_nm_defs = NULL;
+static u32        g_nm_defs_cap = 0u;
+static u32       *g_nm_bound = NULL;    // per variable id: enclosing binders
+static u32       *g_nm_seen = NULL;     // per variable id: epoch of the last collection
+static u32        g_nm_var_cap = 0u;
+static u32        g_nm_epoch = 0u;
+static Term      *g_nm_vars = NULL;
+static u32        g_nm_vars_cap = 0u;
+
+static u32 fol_nm_add(u32 a, u32 b) {
+  return (a > 0xFFFFFFFFu - b) ? 0xFFFFFFFFu : a + b;
+}
+
+static u8 fol_nm_connective(Term t) {
+  if (term_tag(t) != TAG_CTR) {
+    return 0u;
+  }
+  switch (term_ext(t)) {
+    case FOL_LAB_NOT:
+    case FOL_LAB_AND:
+    case FOL_LAB_OR:
+    case FOL_LAB_IMP:
+    case FOL_LAB_IFF:
+    case FOL_LAB_ALL:
+    case FOL_LAB_EX:
+      return 1u;
+    default:
+      return 0u;
+  }
+}
+
+static u8 fol_nm_literal(Term t) {
+  if (term_tag(t) == TAG_CTR && term_ext(t) == FOL_LAB_NOT) {
+    t = term_ctr_at(t, 0u);
+  }
+  return !fol_nm_connective(t);
+}
+
+static void fol_nm_var_fit(u32 id) {
+  if (id < g_nm_var_cap) {
+    return;
+  }
+  u32 old = g_nm_var_cap;
+  u32 cap = old;
+  g_nm_bound = fol_grow(g_nm_bound, &cap, id, sizeof *g_nm_bound);
+  cap = old;
+  g_nm_seen = fol_grow(g_nm_seen, &cap, id, sizeof *g_nm_seen);
+  memset(g_nm_bound + old, 0, (size_t)(cap - old) * sizeof *g_nm_bound);
+  memset(g_nm_seen + old, 0, (size_t)(cap - old) * sizeof *g_nm_seen);
+  g_nm_var_cap = cap;
+}
+
+// The free variables of g, first-occurrence order, into g_nm_vars.
+static u32 fol_nm_free_vars(Term g) {
+  u32 nt = 0u, nv = 0u;
+  g_nm_epoch++;
+  FOL_RESERVE(g_nm_fv, g_nm_fv_cap, nt);
+  g_nm_fv[nt++] = (FolNmTask){ g, 0u };
+  while (nt > 0u) {
+    fol_poll();
+    FolNmTask k = g_nm_fv[--nt];
+    if (k.exit) {
+      g_nm_bound[term_ext(k.t)]--;
+      continue;
+    }
+    Term x = k.t;
+    if (term_tag(x) == TAG_FVR) {
+      u32 id = term_ext(x);
+      fol_nm_var_fit(id);
+      if (g_nm_bound[id] == 0u && g_nm_seen[id] != g_nm_epoch) {
+        g_nm_seen[id] = g_nm_epoch;
+        FOL_RESERVE(g_nm_vars, g_nm_vars_cap, nv);
+        g_nm_vars[nv++] = x;
+      }
+      continue;
+    }
+    if (term_tag(x) != TAG_CTR) {
+      continue;
+    }
+    u32 nk = term_ctr_n(x);
+    u32 first = 0u;
+    if ((term_ext(x) == FOL_LAB_ALL || term_ext(x) == FOL_LAB_EX) && nk == 2u &&
+        term_tag(term_ctr_at(x, 0u)) == TAG_FVR) {
+      Term v = term_ctr_at(x, 0u);
+      fol_nm_var_fit(term_ext(v));
+      g_nm_bound[term_ext(v)]++;
+      FOL_RESERVE(g_nm_fv, g_nm_fv_cap, nt + 1u);
+      g_nm_fv[nt++] = (FolNmTask){ v, 1u };
+      first = 1u;
+    }
+    FOL_RESERVE(g_nm_fv, g_nm_fv_cap, nt + nk);
+    for (u32 i = nk; i-- > first;) {
+      g_nm_fv[nt++] = (FolNmTask){ term_ctr_at(x, i), 0u };
+    }
+  }
+  return nv;
+}
+
+// The definition atom for g; its definition goes to g_nm_defs.
+static Term fol_nm_name(Term g, u32 *ndefs) {
+  u32 n = fol_nm_free_vars(g);
+  Term atom = fol_fresh_aux(g_nm_vars, n);
+  Term def = fol_mk_iff(atom, g);
+  for (u32 i = n; i-- > 0u;) {
+    def = fol_mk_all(g_nm_vars[i], def);
+  }
+  FOL_RESERVE(g_nm_defs, g_nm_defs_cap, *ndefs);
+  g_nm_defs[(*ndefs)++] = def;
+  return atom;
+}
+
+// Post-order over f: the NNF atom counts (positive, negative) of every
+// node, and with `name` set the rebuilt formula with its operands named.
+static FolNmVal fol_nm_walk(Term f, u8 name, u32 *ndefs) {
+  u32 nt = 0u, nv = 0u;
+  FOL_RESERVE(g_nm_task, g_nm_task_cap, nt);
+  g_nm_task[nt++] = (FolNmTask){ f, 0u };
+  while (nt > 0u) {
+    fol_poll();
+    FolNmTask k = g_nm_task[--nt];
+    Term x = k.t;
+    if (!k.exit) {
+      if (!fol_nm_connective(x)) {
+        FOL_RESERVE(g_nm_val, g_nm_val_cap, nv);
+        g_nm_val[nv++] = (FolNmVal){ x, 1u, 1u };
+        continue;
+      }
+      u32 nk = term_ctr_n(x);
+      u32 first = (term_ext(x) == FOL_LAB_ALL || term_ext(x) == FOL_LAB_EX) ? 1u : 0u;
+      FOL_RESERVE(g_nm_task, g_nm_task_cap, nt + nk + 1u);
+      g_nm_task[nt++] = (FolNmTask){ x, 1u };
+      for (u32 i = nk; i-- > first;) {
+        g_nm_task[nt++] = (FolNmTask){ term_ctr_at(x, i), 0u };
+      }
+      continue;
+    }
+    u32 lab = term_ext(x);
+    u32 nk = term_ctr_n(x);
+    u32 first = (lab == FOL_LAB_ALL || lab == FOL_LAB_EX) ? 1u : 0u;
+    FolNmVal *kv = &g_nm_val[nv - (nk - first)];
+    FolNmVal out = { x, 0u, 0u };
+    switch (lab) {
+      case FOL_LAB_NOT:
+        out.pos = kv[0].neg;
+        out.neg = kv[0].pos;
+        break;
+      case FOL_LAB_IMP:
+        out.pos = fol_nm_add(kv[0].neg, kv[1].pos);
+        out.neg = fol_nm_add(kv[0].pos, kv[1].neg);
+        break;
+      case FOL_LAB_IFF:
+        for (u32 i = 0; name && i < 2u; i++) {
+          if (!fol_nm_literal(kv[i].t) && fol_nm_add(kv[i].pos, kv[i].neg) > 4u) {
+            kv[i] = (FolNmVal){ fol_nm_name(kv[i].t, ndefs), 1u, 1u };
+          }
+        }
+        out.pos = fol_nm_add(fol_nm_add(kv[0].pos, kv[0].neg), fol_nm_add(kv[1].pos, kv[1].neg));
+        out.neg = out.pos;
+        break;
+      case FOL_LAB_ALL:
+      case FOL_LAB_EX:
+        out.pos = kv[0].pos;
+        out.neg = kv[0].neg;
+        break;
+      default:
+        for (u32 i = 0; i < nk; i++) {
+          out.pos = fol_nm_add(out.pos, kv[i].pos);
+          out.neg = fol_nm_add(out.neg, kv[i].neg);
+        }
+        break;
+    }
+    if (name) {
+      Term kids[2];
+      u32 nkids = 0u;
+      if (first) {
+        kids[nkids++] = term_ctr_at(x, 0u);
+      }
+      for (u32 i = 0; i < nk - first && nkids < 2u; i++) {
+        kids[nkids++] = kv[i].t;
+      }
+      u8 same = nk <= 2u;
+      for (u32 i = 0; same && i < nk; i++) {
+        same = kids[i] == term_ctr_at(x, i);
+      }
+      if (nk <= 2u && !same) {
+        out.t = term_new_ctr(lab, kids, nk);
+      }
+    }
+    nv -= nk - first;
+    FOL_RESERVE(g_nm_val, g_nm_val_cap, nv);
+    g_nm_val[nv++] = out;
+  }
+  return g_nm_val[0];
+}
+
+fn Term fol_name_iff(Term f, u32 cap, Term **defs, u32 *ndefs) {
+  *ndefs = 0u;
+  *defs = NULL;
+  FolNmVal v = fol_nm_walk(f, 0u, ndefs);
+  if (v.pos <= cap) {
+    return f;
+  }
+  v = fol_nm_walk(f, 1u, ndefs);
+  *defs = g_nm_defs;
+  return v.t;
+}
+
 // Append a clause from a literal list (literals are copied).
 static void fol_tseitin_emit(FolClause ***out, u32 *n, u32 *cap,
                              const FolLit *lits, u32 nl) {

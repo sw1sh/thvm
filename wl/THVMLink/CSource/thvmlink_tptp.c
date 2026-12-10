@@ -144,6 +144,7 @@ static void tptp_reset(void) {
   g_prov_newsym_cap = 0;
   g_oe_form = NULL;
   g_oe_nform = g_oe_cap = 0;
+  g_fof_updr = (FofUpdr){0};
   g_oe_key = NULL;
   g_oe_val = NULL;
   g_oe_nvar = 0;
@@ -576,6 +577,15 @@ static const FofPpCfg TPTP_CFG_NATIVE_S2A = {
   .awr_age = 1, .awr_wt = 1, .goal_tier = 0, .s2a = 1, .sine = -1,
   .input_eq_resolution = 1u, .formula_sine = &TPTP_SINE_S2A, .share = 1.0,
 };
+// FOF_SUP_VAMP_XTRA's vamp-x-ott-lpo over the equality proxy under RST
+// (Vampire's ep, fof_split.c): alone it proves SEU058+1 and SEU136+2,
+// which the lane without the proxy does not.  Never claims a model.
+static const FofPpCfg TPTP_CFG_EP = {
+  .name = "vamp-x-ott-lpo-ep", .select = CNF_SELECT_VAMP_10, .avatar = 1, .sup = 1,
+  .discount = 0, .lpo = 1, .sp = FOF_SP_ARITY, .spb = FOF_SPB_GOAL_THEN_UNITS,
+  .fsr = 1, .der = 1, .awr_age = 1, .awr_wt = 1, .goal_tier = -1, .sine = 512,
+  .ep = 3u, .share = 1.0,
+};
 static const FofPpCfg TPTP_CFG_NOAX = {
   .name = "sup-noax", .select = CNF_SELECT_LARGEST, .avatar = 0, .sup = 1,
   .discount = 1, .fsr = 1, .awr_age = 1, .awr_wt = 1,
@@ -959,6 +969,7 @@ static const FofPpCfg *tptp_lane_by_name(const char *name) {
     {TPTP_VCASC_LANES, sizeof TPTP_VCASC_LANES / sizeof TPTP_VCASC_LANES[0]},
     {TPTP_VCASC2_LANES, sizeof TPTP_VCASC2_LANES / sizeof TPTP_VCASC2_LANES[0]},
     {&TPTP_CFG_NOAX, 1u},
+    {&TPTP_CFG_EP, 1u},
   };
   for (size_t l = 0; l < sizeof LISTS / sizeof LISTS[0]; l++) {
     for (size_t i = 0; i < LISTS[l].n; i++) {

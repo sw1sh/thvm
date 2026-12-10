@@ -197,6 +197,7 @@ static const AtpKnob KNOBS[] = {
   {"fol-cond",               "THVM_FOL_COND",            1, "(clausal condensation: iteratively replace clauses by strictly shorter subsuming factors; 0 off, 1 on)"},
   {"fol-slsq",               "THVM_FOL_SLSQ",            1, "(clausal SInE-level split queue: 0 off, N splits passive picks at csine <= N vs > N, Vampire slsq)"},
   {"fol-tgt",                "THVM_FOL_TGT",             1, "(clausal Twee goal transformation: 1 minimal-precedence definitions + bottom-up fold, 2 standard-precedence definitions)"},
+  {"fol-ep",                 "THVM_FOL_EP",              1, "(Vampire equality proxy: 0 off, 1 R, 2 RS, 3 RST; equality literals become a fresh predicate with its reflexivity, symmetry and transitivity axioms; no saturation answer)"},
   {"fol-vpp",                "THVM_FOL_VPP",             1, "(Vampire's preprocessing with its defaults: 1 runs unused predicate definition removal, function definition elimination (all) and equality resolution with deletion before saturation; the --fol-updr ... --fol-sgt knobs override)"},
   {"fol-updr",               "THVM_FOL_UPDR",            1, "(Vampire updr: 1 removes the pure predicates and the clauses they occur in)"},
   {"fol-fde",                "THVM_FOL_FDE",             1, "(Vampire fde: 0 none, 1 all (unfold the function definitions), 2 unused (remove the unused definitions))"},
