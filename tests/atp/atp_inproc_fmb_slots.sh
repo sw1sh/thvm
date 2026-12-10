@@ -13,8 +13,13 @@
 # size up to 9 and past its constants, on input that is not monotone and
 # with no multi-sorted vector left (fmb_deep).  LAT194-1's lattice
 # identities refute sizes 1 to 11 in the first slot: the first slot is its
-# only fmb lane, and the unit-equality lanes that follow prove it.  The
-# problems are TPTP's, their axioms inlined (tests/atp/data/inproc_fmb/).
+# only fmb lane, and the unit-equality lanes that follow prove it.
+#
+# On a pure unit-equality problem the completion steps leave the finder's
+# resume its slot: LAT101-1 is satisfiable, no completion lane gives up on
+# it, and its model takes the resume 0.04 s.  Steps that filled 0.96 of a
+# 15 s wall left the resume nothing, and it timed out.  The problems are
+# TPTP's, their axioms inlined (tests/atp/data/inproc_fmb/).
 #
 # Usage: tests/atp/atp_inproc_fmb_slots.sh [bin/tptp_inproc]
 #   WALL (default 30) is the portfolio's --wall; the slots are fractions of
@@ -54,6 +59,15 @@ if [ "$status" != "Unsatisfiable" ] || [ "$nfmb" -ne 1 ]; then
   fail=1
 else
   echo "  ok: LAT194-1 is refuted with no late fmb slot"
+fi
+
+out=$("$BIN" --wall=15 "$DATA/LAT101-1.p" 2>&1)
+status=$(printf '%s\n' "$out" | sed -n 's/^% SZS status \([A-Za-z]*\).*/\1/p' | head -1)
+if [ "$status" != "Satisfiable" ]; then
+  echo "  FAIL: LAT101-1 gives ${status:-no status} at --wall=15, not Satisfiable by the resume"
+  fail=1
+else
+  echo "  ok: LAT101-1 is Satisfiable at --wall=15"
 fi
 
 if [ $fail -ne 0 ]; then

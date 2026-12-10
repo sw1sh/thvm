@@ -1037,18 +1037,18 @@ static const char *tptp_solve(const char *text, double deadline, TptpSolveOption
       int                is_fmb;
     } UeqStep;
     static const UeqStep UEQ_STEPS[] = {
-      {&TPTP_UEQ_TWEE_RAW,      NULL,                 0.173, 0},
+      {&TPTP_UEQ_TWEE_RAW,      NULL,                 0.170, 0},
       {NULL,                    NULL,                 0.04,  1},
       {&TPTP_UEQ_EQUALS,        NULL,                 0.007, 0},
-      {&TPTP_UEQ_NARROWQ,       NULL,                 0.067, 0},
-      {&TPTP_UEQ_OTTER_LPO,     NULL,                 0.009, 0},
+      {&TPTP_UEQ_NARROWQ,       NULL,                 0.020, 0},
+      {&TPTP_UEQ_OTTER_LPO,     NULL,                 0.013, 0},
       {&TPTP_UEQ_UNFOLD_TGT_BD, NULL,                 0.020, 0},
-      {&TPTP_UEQ_LPO_CAP,       NULL,                 0.007, 0},
-      {&TPTP_UEQ_ENCOMPASS,     NULL,                 0.300, 0},
-      {&TPTP_UEQ_WM,            NULL,                 0.020, 0},
-      {&TPTP_UEQ_KWS_PREC,      NULL,                 0.360, 0},
-      {&TPTP_UEQ_LPO_GROUND,    NULL,                 0.047, 0},
-      {&TPTP_UEQ_LPO_GOAL,      NULL,                 0.033, 0},
+      {&TPTP_UEQ_LPO_CAP,       NULL,                 0.100, 0},
+      {&TPTP_UEQ_ENCOMPASS,     NULL,                 0.120, 0},
+      {&TPTP_UEQ_WM,            NULL,                 0.030, 0},
+      {&TPTP_UEQ_KWS_PREC,      NULL,                 0.220, 0},
+      {&TPTP_UEQ_LPO_GROUND,    NULL,                 0.007, 0},
+      {&TPTP_UEQ_LPO_GOAL,      NULL,                 0.013, 0},
     };
     size_t n_ueq = sizeof UEQ_STEPS / sizeof UEQ_STEPS[0];
     for (size_t i = 0; i < n_ueq; i++) {
