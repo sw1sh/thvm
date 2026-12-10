@@ -565,6 +565,15 @@ and the conjecture to false in exact 3-valued Kleene arithmetic (rejecting any
 division by zero, rounding tie, or overflow), the witness holds in the standard
 model `(Z, Q, R)` and both `FindProof` and Wolfram Language `TFindProof` report
 `CounterSatisfiable` (or `Satisfiable` when there is no conjecture).
+`ta_prove_existentials` proves an existential conjecture of the same kind
+by a witness that makes it true. Both try the variables' values from a pool
+(small integers and fractions, the problem's numerals and their neighbors)
+on a grid, and for the last variable also the roots of its literals' sides
+with the other values fixed, the points between and beyond them, and for
+an integer the integers next to each root (`ta_cm_solve_last`): a literal
+linear in the variable keeps its truth between two roots, so these values
+meet every way of satisfying such literals, as `0.4 X + 5.2 <= Y <= 0.25 +
+1.5 X` at `X = 5` gives `Y` between `7.2` and `7.75` (ARI733_1).
 
 ## Booleans as terms (TX0)
 
