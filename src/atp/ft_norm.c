@@ -2937,12 +2937,14 @@ static int ft_cell_try_rules(AtpState   *s,
       if (s->r_orient[r]) continue;
       // Simpler-join gate (Twee Join.hs step2/step3): see pass 1.
       if (g_ftsj_active && !ftsj_rule_ok(s, r)) continue;
+      // Under LPO the instance is ordered by the run's LPO, as everywhere else in the run.
+      // A KBO gate here rewrote LPO runs with instances their order does not decrease: on
+      // RNG131-1 each goal check's normalization ran to its step budget (22 steps/s).
       u8 ld_dirs = 3u;
-      u8 ld_lpo  = 0u;
+      u8 ld_lpo  = (u8)(s->lpo != NULL);
       if (s->lex_dep_lim != 0u) {
         ld_dirs = ftn_lex_dep_dirs(s, lhs, rhs);
         if (ld_dirs == 0u) continue;
-        ld_lpo = (u8)(s->lpo != NULL);
       }
       // Unorientable equation: try forward (l -> r) then backward (r -> l).
       // Forward: lhs matches p; rhs vars NOT bound by the lhs match

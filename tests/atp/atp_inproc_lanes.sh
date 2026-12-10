@@ -15,6 +15,11 @@
 # on LAT080-1 ran 25 s on a 1 s wall inside LPO comparisons of large terms;
 # lpo-cap on GRP656-10 kept narrowing its existential goal greedily, and the
 # occurs checks on the grown goal ran 3 s past an 8 s wall.
+# FindProof runs the same engine on one configuration (LPO_GOAL, Vampire's
+# lrs+10_32 lpo sp=arity strategy for RNG130-1):
+#   RNG131-1: the flatterm normalizer ordered an instance of an unorientable
+#     rule by KBO in an LPO run, and each goal check's normalization ran to
+#     its step budget instead of joining.
 #
 # Usage: tests/atp/atp_inproc_lanes.sh [bin/tptp_inproc [bin/FindProof]]
 #   WALL (default 30) is each proof case's --wall.  Run from a built tree
@@ -52,6 +57,21 @@ done <<'EOF'
 encompass GRP752-1 trace past the default cap
 unfold-tgt-bd GRP727-1 definition trace ids
 unfold-tgt-bd GRP729-1 lane heap collection
+EOF
+
+LPO_GOAL="--preset=none --horn=0 --fof-sat=0 --ord=lpo --sym-prec=arity --spb-goal
+          --cp-weight=0 --awr=1:32 --backward-demod --forward-subsume --lrs --def-unfold=1"
+while read -r prob why; do
+  "$FP" $LPO_GOAL --wall="$WALL" --szs "$DATA/$prob.p" > "$TMP/$prob.out" 2>&1
+  status=$(szs "$TMP/$prob.out")
+  if [ "$status" = Unsatisfiable ]; then
+    echo "  ok: FindProof LPO_GOAL $prob ($why)"
+  else
+    echo "  FAIL: FindProof LPO_GOAL $prob ($why): status ${status:-none}"
+    fail=1
+  fi
+done <<'EOF'
+RNG131-1 unorientable instances ordered by LPO
 EOF
 
 # The lane's own time (THVM_ATP_VERBOSE), so the process start-up is not
