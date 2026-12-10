@@ -11,7 +11,7 @@ import zipfile
 import numpy as np
 
 from .dtypes import dtypes
-from .tensor import Tensor, _TH
+from .tensor import Tensor, _TH, _realize_now
 from .nn import _get_state_dict
 
 # PyTorch storage dtype tag -> (numpy dtype, itemsize, is_bf16).
@@ -73,7 +73,7 @@ def safe_save(tensors: dict[str, "Tensor"], fn, metadata: dict | None = None):
         headers["__metadata__"] = metadata
     for k, v in tensors.items():
         nbytes = v.numel() * v.dtype.itemsize
-        raw = _TH.ten_read(v.contiguous().term, nbytes) if nbytes else b""
+        raw = _TH.ten_read(_realize_now(v).term, nbytes) if nbytes else b""
         headers[k] = {"dtype": _SAFE_TAGS[v.dtype], "shape": list(v.shape),
                       "data_offsets": [offset, offset + nbytes]}
         offset += nbytes

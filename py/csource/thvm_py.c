@@ -451,6 +451,39 @@ EXPORT uint32_t py_ten_view_words(uint64_t t, int64_t *out, uint32_t cap) {
   return n;
 }
 
+// Whether t is a TEN that reads its whole buffer in row-major order, bound or
+// not: tinygrad's has_buffer_identity, a BUFFER or a RESHAPE of one
+// (uop/ops.py:957-962).
+EXPORT int py_ten_is_base(uint64_t t) {
+  if (term_tag(t) != TAG_TEN) return 0;
+  u32 id = (u32)term_val(t);
+  if (id == 0 || id >= TENS_NEXT) return 0;
+  TenDesc const *td = &TENS[id];
+  if (td->nviews != 0 || !td->view.contiguous || td->view.offset != 0) return 0;
+  if (td->buf_id == 0 || td->backend == NULL || td->backend->buf_nbytes == NULL) return 1;
+  u64 nbytes = td->backend->buf_nbytes(td->buf_id);
+  u64 numel  = dtype_is_packed(td->dtype) ? nbytes * 2 : nbytes / dtype_itemsize(td->dtype);
+  return numel == td->view.numel;
+}
+
+// tinygrad's contiguous() node, a bare STAGE (mixin/elementwise.py:59-66): a
+// BUFFERIZE with no ranges, which materialize lowers to t in a buffer of its
+// own (materialize_stage).
+EXPORT uint64_t py_stage(uint64_t t) {
+  return uop_bufferize_new((Term)t, UOP_SCOPE_GLOBAL, 0, 0, NULL);
+}
+
+// What a bare STAGE stores, its src.
+EXPORT uint64_t py_stage_src(uint64_t t) {
+  return heap_read(term_val((Term)t) + 0);
+}
+
+// The STAGEs the last realize lowered, each in from[] with the buffer it reads
+// as from then on in to[] (thvm_stage_lowered).  Returns the count, at most cap.
+EXPORT uint32_t py_stage_lowered(uint64_t *from, uint64_t *to, uint32_t cap) {
+  return thvm_stage_lowered((Term *)from, (Term *)to, cap);
+}
+
 // A view of a realized buffer, which tinygrad's JIT takes as an input without
 // realizing it (engine/jit.py:234-243): *base is the buffer's TEN, out holds
 // {op, payload...} per movement op from the root down, then the base's view
@@ -713,6 +746,7 @@ EXPORT uint32_t py_const_UOP_MUL(void)   { return UOP_MUL; }
 EXPORT uint32_t py_const_UOP_NEG(void)   { return UOP_NEG; }
 EXPORT uint32_t py_const_UOP_ASSIGN(void){ return UOP_ASSIGN; }
 EXPORT uint32_t py_const_UOP_AFTER(void) { return UOP_AFTER; }
+EXPORT uint32_t py_const_UOP_BUFFERIZE(void) { return UOP_BUFFERIZE; }
 EXPORT uint32_t py_const_UOP_CONST(void) { return UOP_CONST; }
 EXPORT uint32_t py_const_UOP_CMPLT(void) { return UOP_CMPLT; }
 EXPORT uint32_t py_const_UOP_CMPEQ(void) { return UOP_CMPEQ; }

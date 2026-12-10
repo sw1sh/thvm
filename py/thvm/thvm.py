@@ -119,6 +119,10 @@ _jit_resume = _bind("py_jit_resume", None)
 _jit_op_count = _bind("py_jit_op_count", c_uint32, c_uint32)
 _jit_export_ops = _bind("py_jit_export_ops", c_uint32, c_uint32, ctypes.POINTER(c_uint64), c_uint32)
 _ten_view_words = _bind("py_ten_view_words", c_uint32, c_uint64, ctypes.POINTER(ctypes.c_int64), c_uint32)
+_ten_is_base = _bind("py_ten_is_base", ctypes.c_int, c_uint64)
+_stage = _bind("py_stage", c_uint64, c_uint64)
+_stage_src = _bind("py_stage_src", c_uint64, c_uint64)
+_stage_lowered = _bind("py_stage_lowered", c_uint32, ctypes.POINTER(c_uint64), ctypes.POINTER(c_uint64), c_uint32)
 _view_chain = _bind("py_view_chain", c_uint32, c_uint64, ctypes.POINTER(c_uint64), ctypes.POINTER(ctypes.c_int64), c_uint32)
 _tens_count = _bind("py_tens_count", c_uint32)
 _kernel_count = _bind("py_kernel_count", c_uint32)
@@ -181,6 +185,7 @@ class _Constants:
     NEG = _read_uint32_const("py_const_UOP_NEG")
     ASSIGN = _read_uint32_const("py_const_UOP_ASSIGN")
     AFTER = _read_uint32_const("py_const_UOP_AFTER")
+    BUFFERIZE = _read_uint32_const("py_const_UOP_BUFFERIZE")
     CONST = _read_uint32_const("py_const_UOP_CONST")
     CMPLT = _read_uint32_const("py_const_UOP_CMPLT")
     CMPEQ = _read_uint32_const("py_const_UOP_CMPEQ")
@@ -606,6 +611,28 @@ class Thvm:
         """The views t reads its buffer through, outermost first: equal words, equal reads."""
         out = (ctypes.c_int64 * 512)()
         return tuple(out[:int(_ten_view_words(c_uint64(int(t)), out, c_uint32(512)))])
+
+    def ten_is_base(self, t: Term) -> bool:
+        """Whether t is a TEN reading its whole buffer in row-major order (tinygrad's buffer identity)."""
+        return bool(_ten_is_base(c_uint64(int(t))))
+
+    def stage(self, t: Term) -> Term:
+        """tinygrad's contiguous() node (a bare STAGE): t in a buffer of its own once realized."""
+        return Term(_stage(c_uint64(int(t))))
+
+    def stage_src(self, t: Term) -> Term:
+        """What a bare STAGE stores."""
+        return Term(_stage_src(c_uint64(int(t))))
+
+    def stage_lowered(self) -> "list[tuple[Term, Term]]":
+        """Each STAGE the last realize lowered with the buffer it reads as from then on."""
+        cap = 64
+        while True:
+            a, b = (c_uint64 * cap)(), (c_uint64 * cap)()
+            n = int(_stage_lowered(a, b, c_uint32(cap)))
+            if n < cap:
+                return [(Term(int(a[i])), Term(int(b[i]))) for i in range(n)]
+            cap *= 16
 
     def view_chain(self, t: Term) -> "tuple[Term, tuple[int, ...]] | None":
         """For a view of a realized buffer, its TEN and the words of every movement op above it

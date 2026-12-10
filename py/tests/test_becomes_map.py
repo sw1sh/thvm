@@ -23,13 +23,16 @@ class TestBecomesMap(unittest.TestCase):
         self.assertEqual(w.tolist(), [4.0, 6.0])
 
     def test_contiguous_leaves_the_node(self):
+        # contiguous() is a new tensor (tinygrad's STAGE): realizing it moves neither z nor w onto
+        # its buffer.
         a = Tensor([1.0, 2.0]).realize()
         z = a + 1
         w = z * 2
-        z.contiguous()
+        c = z.contiguous().realize()
         a.assign(Tensor([10.0, 10.0])).realize()
         self.assertEqual(w.tolist(), [22.0, 22.0])
-        self.assertEqual(z.tolist(), [2.0, 3.0])
+        self.assertEqual(c.tolist(), [2.0, 3.0])
+        self.assertEqual(z.tolist(), [11.0, 11.0])
 
     def test_fired_clone_does_not_fire_again(self):
         x = Tensor([1.0, 2.0]).realize()

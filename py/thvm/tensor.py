@@ -62,12 +62,12 @@ def _realize_now(t: "Tensor", *lst: "Tensor", share: bool = False) -> "Tensor":
 def _becomes(ts, old, assigns, share: bool) -> None:
     """tinygrad's _apply_map_to_tensors after a realize (tensor.py:22-36): every other live tensor
     reading an assign the realize ran (`assigns`, taken before it, as a realize rewrites the nodes
-    it fires in place) reads what it wrote, so the assign never fires again.  A
-    realized root's other node maps to its buffer only under `share`, tinygrad's realize of the
-    tensor's own node: numpy() and contiguous() realize a CONTIGUOUS of it there, which no other
-    tensor reads.  Neither a node that reads no buffer (a full, an arange) nor a view of a buffer
-    maps, as tinygrad gives neither a buffer of its own, and every equal construction shares the
-    node."""
+    it fires in place) reads what it wrote, so the assign never fires again, and one reading a
+    contiguous() it lowered (a STAGE) reads its buffer, so it never computes again.  A realized
+    root's other node maps to its buffer only under `share`, tinygrad's realize of the tensor's own
+    node: numpy() realizes a contiguous() of it there, which no other tensor reads.  Neither a node
+    that reads no buffer (a full, an arange) nor a view of a buffer maps, as tinygrad gives neither
+    a buffer of its own, and every equal construction shares the node."""
     roots = [(o, t.term) for t, o in zip(ts, old)
              if int(o) != int(t.term) and _TH.term_tag(o) == _TAG_UOP
              and (_holds_buffer(o)
@@ -88,6 +88,11 @@ def _becomes(ts, old, assigns, share: bool) -> None:
 def _holds_buffer(t) -> bool:
     """Whether t is a pending write into a buffer: an ASSIGN, or an AFTER (a write through a view)."""
     return _TH.term_tag(t) == _TAG_UOP and _TH.term_ext(t) in (K.ASSIGN, K.AFTER)
+
+
+def _is_stage(t) -> bool:
+    """Whether t is a pending contiguous(), tinygrad's STAGE (a bare BUFFERIZE)."""
+    return _TH.term_tag(t) == _TAG_UOP and _TH.term_ext(t) == K.BUFFERIZE
 
 
 def _lazy_full(t) -> bool:
@@ -393,7 +398,8 @@ class Tensor(OpMixin, metaclass=_TensorMeta):
         assign realizes with it, ordered against the reads as below.  A tensor whose graph reads no
         buffer (an arange, a constant) stays lazy, as tinygrad realizes only what needs storage
         (tensor.py:219-225, uop/ops.py:785), but a full has storage; contiguous() gives anything a
-        buffer.  thvm's full is a constant inside a graph, so a computation over one folds as one."""
+        buffer, when realized.  thvm's full is a constant inside a graph, so a computation over one
+        folds as one."""
         ts = [t for t in (self, *lst) if not _TH.term_reads_no_buffer(t.term) or _lazy_full(t)]
         if ts:
             _realize_now(*ts, share=True)
@@ -418,6 +424,7 @@ class Tensor(OpMixin, metaclass=_TensorMeta):
         # tensor's assign overwrites it (tinygrad's WAR edges, schedule/__init__.py:57-65); within
         # one tensor the graph order holds, and a cycle raises RuntimeError.
         out = _TH.realize_many(old) if lst else [_TH.realize(old[0])]
+        stages = _TH.stage_lowered()
         for t, r in zip(ts, out):
             t.term = r
             t._pin()
@@ -430,12 +437,33 @@ class Tensor(OpMixin, metaclass=_TensorMeta):
             if j != i and (full[i] or full[j]):
                 t.term = _TH.realize(o)
                 t._pin()
-        _becomes(ts, old, assigns, share)
+        _becomes(ts, old, [*assigns, *stages], share)
         _TH.reclaim_if_due()
         return self
 
     def contiguous(self) -> "Tensor":
-        return _realize_now(self)
+        """tinygrad mixin/elementwise.py:59-66: self when it reads its whole buffer in order
+        (tinygrad's buffer identity, a BUFFER or a RESHAPE of one) or already is a contiguous(),
+        else tinygrad's STAGE node: a realize gives self a buffer of its own there, one kernel, and
+        backward() passes through it.  A full's is a buffer of its own now, one kernel: tinygrad's
+        full has one from the start (mixin/creation.py:83-86), which its STAGE stands for
+        (schedule/prepare.py:226-228), where py's full is a constant node every equal full and
+        constant shares, so no lazy node would tell it from them (backward() would take their
+        gradients for it).  A full reads nothing, so realizing it early changes no value."""
+        if _lazy_full(self):
+            t = Tensor._from_term(self.term, self._dtype, self._shape)
+            _FULLS[id(t)] = t
+            return _realize_now(t)
+        t = self.term
+        if _TH.ten_is_base(t) or _is_stage(t):
+            return self
+        return Tensor._from_term(_TH.stage(t), self._dtype, self._shape)
+
+    def contiguous_backward(self) -> "Tensor":
+        """tinygrad mixin/elementwise.py:68-72: the identity forward; tinygrad's gradient through it
+        is made contiguous, a layout choice with the same values, which thvm's scheduler makes on its
+        own."""
+        return self
 
     def clone(self, device=None) -> "Tensor":
         """Fresh storage holding self's value, a lazy assign into a new buffer, so backward() reaches
@@ -481,6 +509,12 @@ class Tensor(OpMixin, metaclass=_TensorMeta):
         t._pin(lazy=True)
         return self._as_view(t, lambda b: b.detach(), lambda x: (x, None))
 
+    def _take_storage(self, src) -> None:
+        """self becomes a pending write of src into a new buffer of its own."""
+        self.term = _TH.binary(K.ASSIGN, _TH.ten_create(self._dtype.thvm_id, list(self._shape)), src)
+        _PENDING_ASSIGNS[id(self)] = self
+        _refresh_views(self)
+
     def assign(self, x: "Tensor") -> "Tensor":
         """Lazy in-place update (tinygrad tensor.py:236-274): UOP_ASSIGN(self, x) writes x into
         self's buffer when realized, keeping the buffer, so a JIT capture can replay it."""
@@ -499,12 +533,13 @@ class Tensor(OpMixin, metaclass=_TensorMeta):
             while root._view is not None:
                 root = root._view[0]
             if _lazy_full(root):
-                # A write through a view of a full gives the full a buffer holding its value, as
-                # tinygrad's lands in the full's ALLOC (tensor.py:259-270).
-                root.term = _TH.binary(K.ASSIGN, _TH.ten_create(root._dtype.thvm_id, list(root._shape)),
-                                       root.term)
-                _PENDING_ASSIGNS[id(root)] = root
-                _refresh_views(root)
+                # A write through a view of a full lands in the full's own buffer, as tinygrad's in
+                # its ALLOC (tensor.py:259-270).
+                root._take_storage(root.term)
+            elif _is_stage(root.term):
+                # A pending contiguous() gets explicit storage holding its src, tinygrad's clone for
+                # a partial write (tensor.py:261-262).
+                root._take_storage(_TH.stage_src(root.term))
             after = _TH.view_store(self.term, root.term, xv.term)
             if after is not None:
                 root.term = after
@@ -521,11 +556,13 @@ class Tensor(OpMixin, metaclass=_TensorMeta):
         if tag != _TAG_TEN and not _holds_buffer(self.term):
             # A pending value has no buffer to write, so it takes x's value, as tinygrad initializes
             # one that views no live tensor (tensor.py:253-257): a copy of x's storage, if x has
-            # any, so a later write into self leaves x alone.
+            # any or is a pending contiguous() (whose src it stores), so a later write into self
+            # leaves x alone.
+            stage = _is_stage(x.term)
             if int(_TH.term_tag(x.term)) == _TAG_TEN or _holds_buffer(x.term) or x._view is not None \
-                    or _TH.view_chain(x.term) is not None:
+                    or stage or _TH.view_chain(x.term) is not None:
                 self.term = _TH.binary(K.ASSIGN, _TH.ten_create(self._dtype.thvm_id, list(self._shape)),
-                                       x.term)
+                                       _TH.stage_src(x.term) if stage else x.term)
                 _PENDING_ASSIGNS[id(self)] = self
             else:
                 self.term = x.term
@@ -1328,11 +1365,12 @@ class Tensor(OpMixin, metaclass=_TensorMeta):
                              Tensor.ones(*new_shape, dtype=dtypes.bool)._pad_zero(pX)))
 
     def _as_view(self, out: "Tensor", fwd, inv) -> "Tensor":
-        """out as a view of self when self is a buffer, a pending assign into one, a full, or a view of
-        one, so an assign into out writes self (see assign()): fwd remakes out from self, inv takes a
-        value of out's shape to self's shape and the mask of the elements out reads (None: all)."""
+        """out as a view of self when self is a buffer, a pending assign into one, a full, a pending
+        contiguous(), or a view of one, so an assign into out writes self (see assign()): fwd remakes
+        out from self, inv takes a value of out's shape to self's shape and the mask of the elements
+        out reads (None: all)."""
         if self._view is not None or int(_TH.term_tag(self.term)) == _TAG_TEN or _holds_buffer(self.term) \
-                or _lazy_full(self):
+                or _lazy_full(self) or _is_stage(self.term):
             out._view = (self, fwd, inv)
         return out
 
