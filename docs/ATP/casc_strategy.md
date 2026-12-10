@@ -85,6 +85,20 @@ has the encoding and its soundness argument.
 These run on the parsed clause set, each gated so it is a no-op when
 inapplicable:
 
+- **Premise selection on the text** (`tp_sine_text`,
+  `tools/atp_cli/tptp_sine_text.c`): a knowledge base past what the
+  clausifier can label (each symbol takes an 18-bit term label, about 150k
+  symbols) or past what a solve may allocate (1 GB) is cut down before any
+  formula is parsed. OpenCyc's `CSR002+4.ax` (74 MB, 540k formulas, 358k
+  symbols) and `CSR002+5.ax` (477 MB, 3.3M formulas) are the cases. Each
+  record's symbols are read off its text in one pass, the records whose
+  role is not one of Vampire's axiom roles (axiom, plain, definition) seed
+  SInE (`Shell/SineUtils.cpp`), and of the tolerances 1, 1.5, 2, 3 and 5
+  and the depths the selection keeps the largest that holds at most 30,000
+  records. An include file of 64 MB or more is never copied into the
+  problem text; the selection reads it where it was loaded. The lanes then
+  run on the selected records as on any problem. Without a non-axiom
+  record there is nothing to select from, and the problem is ResourceOut.
 - **SInE axiom selection** (`tp_sine_select`): for oversized knowledge bases
   (CSR family, 8k+ clauses) goal-directed relevance pruning cuts the problem
   to the reachable slice before the capacity checks. The trigger discipline
@@ -442,7 +456,8 @@ The one-element gate:
   pass strips those quotes; the check stays as a guard), typed records,
   unexpanded nested `include()`, a comment left in the text
   (preprocessing blanks `%` and `/* */` comments; the check stays as a
-  guard), roles outside axiom / hypothesis / definition / assumption /
+  guard), records a premise selection left out (`tp_sine_text`, the typed
+  relevance filter), roles outside axiom / hypothesis / definition / assumption /
   lemma / theorem / corollary / conjecture / negated_conjecture / plain.
 - **Output.** `% SZS status Satisfiable` (no conjecture) or
   `CounterSatisfiable`, then `% SZS output start FiniteModel` in Vampire

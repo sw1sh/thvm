@@ -1856,7 +1856,8 @@ static int tptp_library_solve(WolframLibraryData libData, MArgument *args,
     } else {
       status = cli_fe_late() ? "Timeout" :
                (thvm_heap_exhausted || g_tptp_completion.exhausted || g_embedded_oom ||
-                strstr(g_tp_giveup_trap_why, "out of memory") != NULL) ? "ResourceOut" : "Error";
+                strstr(g_tp_giveup_trap_why, "out of memory") != NULL ||
+                strstr(g_tp_giveup_trap_why, "exceeds symbol bound") != NULL) ? "ResourceOut" : "Error";
       g_cli_prepass_proof = NULL;
       if (getenv("THVM_ATP_VERBOSE") != NULL && g_tp_giveup_trap_why[0] != '\0') {
         fprintf(stderr, "TPTP: %s\n", g_tp_giveup_trap_why);

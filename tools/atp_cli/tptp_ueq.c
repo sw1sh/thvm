@@ -240,18 +240,24 @@ static u8 tp_rec_in_main(u32 rec_ix) {
            ? g_tp_rec_in_main[rec_ix] : 0u;
 }
 
+#include "tptp_sine_text.c"
+
 // Drop %-comment lines and splice include directives through
 // tp_include_expand (selections honoured, nested includes followed).  A
 // directive that does not expand is an input error.  A % comment that
 // starts mid-line and a /* */ block are blanked last: the record scanner
-// would read them as formula text.
+// would read them as formula text.  A text too large to read whole is cut
+// down by tp_sine_text.
 static char *tp_preprocess(const char *problem_path, const char *raw) {
   free(g_tp_rec_in_main);
   g_tp_rec_in_main = NULL;
   g_tp_nrec_main = 0u;
   g_tp_has_inc = 0;
+  g_tp_text_pruned = 0;
   size_t *inc_lo = NULL, *inc_hi = NULL;
   u32 n_inc = 0u, cap_inc = 0u;
+  TsChunk huge[8];
+  u32 n_huge = 0u;
   TpBuf out = {0};
   tp_buf_put(&out, "", 0);
   const char *p = raw;
@@ -278,6 +284,13 @@ static char *tp_preprocess(const char *problem_path, const char *raw) {
         fprintf(stderr, "FindProof: %s\n", why);
         exit(2);
 #endif
+      }
+      if (n_huge < sizeof huge / sizeof huge[0] && strlen(body) >= TP_HUGE_INCLUDE) {
+        huge[n_huge++] = (TsChunk){body, out.n};
+        eol = strchr(end, '\n');
+        if (eol == NULL) break;
+        p = eol + 1;
+        continue;
       }
       size_t lo = out.n;
       // drop the comment lines of the expansion too
@@ -324,6 +337,54 @@ static char *tp_preprocess(const char *problem_path, const char *raw) {
     p = eol + 1;
   }
   tp_blank_comments(out.s);
+  if (n_huge > 0u || out.n >= 2u * (size_t)TP_SINE_TEXT_SYMS) {
+    TsChunk chunks[1 + sizeof huge / sizeof huge[0]];
+    chunks[0] = (TsChunk){out.s, SIZE_MAX};
+    memcpy(chunks + 1, huge, (size_t)n_huge * sizeof(TsChunk));
+    TsRange *rin = (TsRange *)malloc(((size_t)n_inc + 1u) * sizeof(TsRange));
+    if (rin == NULL) {
+      tp_giveup("TPTP premise selection: out of memory");
+    }
+    for (u32 i = 0; i < n_inc; i++) {
+      rin[i] = (TsRange){inc_lo[i], inc_hi[i]};
+    }
+    char *sel = NULL;
+    TsRange *rout = NULL;
+    u32 nout = 0u;
+    int rc = tp_sine_text(chunks, 1u + n_huge, rin, n_inc, TP_SINE_TEXT_SYMS, TP_SINE_TEXT_CAP,
+                          &sel, &rout, &nout);
+    free(rin);
+    for (u32 i = 0; i < n_huge; i++) {
+      free((char *)huge[i].s);
+    }
+    if (rc == -2) {
+      tp_giveup("problem exceeds symbol bound, and no conjecture selects from it");
+    }
+    if (rc < 0) {
+#ifdef THVM_TPTP_EMBEDDED
+      cli_fe_check("TPTP premise selection");
+#endif
+      tp_giveup("TPTP premise selection: out of memory");
+    }
+    if (rc > 0) {
+      free(out.s);
+      out.s = sel;
+      out.n = strlen(sel);
+      size_t *nl = (size_t *)realloc(inc_lo, ((size_t)nout + 1u) * sizeof(size_t));
+      size_t *nh = (size_t *)realloc(inc_hi, ((size_t)nout + 1u) * sizeof(size_t));
+      if (nl == NULL || nh == NULL) {
+        tp_giveup("TPTP premise selection: out of memory");
+      }
+      inc_lo = nl;
+      inc_hi = nh;
+      for (u32 i = 0; i < nout; i++) {
+        inc_lo[i] = rout[i].lo;
+        inc_hi[i] = rout[i].hi;
+      }
+      n_inc = cap_inc = nout;
+      free(rout);
+    }
+  }
   if (n_inc > 0u && out.s != NULL) {
     u32 cap = 1024u, nrec = 0u;
     u8 *flags = (u8 *)malloc(cap);

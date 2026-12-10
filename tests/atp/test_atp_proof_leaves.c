@@ -12,8 +12,9 @@
 // demodulation is emitted and checks.  And the clausal lanes read an
 // input clause's $false literal as false, with a proof CheckProof
 // verifies, and the front end counts a large problem's symbols past a
-// quantifier's variable list.  Each run is a FindProof run in a forked
-// child, on tests/atp/data/fof/ and tests/atp/data/ueq/.
+// quantifier's variable list, and a problem past the label range proves
+// from the records the text-level SInE selects.  Each run is a FindProof
+// run in a forked child, on tests/atp/data/fof/ and tests/atp/data/ueq/.
 //
 // It links the whole FindProof translation unit; FINDPROOF_LIB renames
 // its main.
@@ -202,6 +203,96 @@ static void test_symbol_bound_brackets(void) {
   char what[128];
   snprintf(what, sizeof what, "want at least %u symbols counted, got %d", n + 1u, bound);
   check(bound >= (int)n + 1, "symbol bound", what);
+}
+
+// tp_sine_text: a text past the label range is cut down to what SInE
+// selects from its conjecture, before a formula is parsed.  The chain
+// p(a) -> q -> r from the conjecture's symbols stays, the unrelated units
+// go, and the selection marks the solve pruned.  A deferred include body
+// (the chunk tp_preprocess never copied) lands at its include's offset,
+// as an include range of the new text.
+static void test_sine_text_select(void) {
+  const char *name = "text SInE";
+  const u32 n = 2000u;
+  size_t cap = (size_t)n * 40u + 4096u;
+  char *body = (char *)malloc(cap);
+  if (body == NULL) {
+    check(0, name, "malloc failed");
+    return;
+  }
+  size_t len = 0;
+  for (u32 i = 0; i < n; i++) {
+    len += (size_t)snprintf(body + len, cap - len, "fof(u%u, axiom, junk(c%u)).\n", i, i);
+  }
+  len += (size_t)snprintf(body + len, cap - len,
+                          "fof(r1, axiom, ![X]: (p(X) => q(X))).\n"
+                          "fof(r2, axiom, ![X]: (q(X) => r(X))).\n");
+  const char *main_text = "fof(f1, axiom, p(a)).\nfof(goal, conjecture, r(a)).\n";
+  TsChunk chunks[2] = {{main_text, SIZE_MAX}, {body, 0}};
+  char *out = NULL;
+  TsRange *rng = NULL;
+  u32 nrng = 0;
+  g_tp_text_pruned = 0;
+  int rc = tp_sine_text(chunks, 2u, NULL, 0u, 100u, 100u, &out, &rng, &nrng);
+  check(rc == 1, name, "want a selection");
+  if (rc == 1) {
+    char what[512];
+    snprintf(what, sizeof what, "want r1, r2, f1 and the goal, no junk, got:\n%.400s", out);
+    check(strstr(out, "fof(r1,") != NULL && strstr(out, "fof(r2,") != NULL &&
+              strstr(out, "fof(f1,") != NULL && strstr(out, "fof(goal,") != NULL &&
+              strstr(out, "junk(") == NULL,
+          name, what);
+    check(g_tp_text_pruned, name, "want the solve marked pruned");
+    const char *r1 = strstr(out, "fof(r1,");
+    check(nrng == 1u && r1 != NULL && rng[0].lo == 0u && (size_t)(r1 - out) < rng[0].hi &&
+              strstr(out, "fof(f1,") >= out + rng[0].hi,
+          name, "want the include's records first, as one include range");
+    free(out);
+    free(rng);
+  }
+  g_tp_text_pruned = 0;
+  rc = tp_sine_text(chunks, 1u, NULL, 0u, 100u, 100u, &out, &rng, &nrng);
+  check(rc == 0 && !g_tp_text_pruned, name, "want a text within the symbol range left as it is");
+  free(body);
+}
+
+// A problem past the label range proves from the records SInE selects
+// (before the selection: "problem exceeds symbol bound"), and a saturated
+// selection claims no CounterSatisfiable.
+static void test_sine_text_problem(void) {
+  const u32 n = 160000u;
+  static const char *const goals[2] = {"r(a)", "r(b)"};
+  for (int k = 0; k < 2; k++) {
+    char tmp[] = "/tmp/test_atp_sine_text_XXXXXX";
+    int fd = mkstemp(tmp);
+    if (fd < 0) {
+      check(0, "text SInE problem", "mkstemp failed");
+      return;
+    }
+    FILE *f = fdopen(fd, "w");
+    for (u32 i = 0; i < n; i++) {
+      fprintf(f, "fof(u%u, axiom, junk(c%u)).\n", i, i);
+    }
+    fprintf(f, "fof(r1, axiom, ![X]: (p(X) => q(X))).\n"
+               "fof(r2, axiom, ![X]: (q(X) => r(X))).\n"
+               "fof(f1, axiom, p(a)).\n"
+               "fof(goal, conjecture, %s).\n", goals[k]);
+    fclose(f);
+    run_proof(tmp, 10, NULL, 0, NULL);
+    unlink(tmp);
+    char what[66000];
+    if (k == 0) {
+      snprintf(what, sizeof what, "want a Theorem with a proof:\n%s", g_out);
+      check(strstr(g_out, "SZS status Theorem") != NULL &&
+                strstr(g_out, "SZS output end Proof") != NULL,
+            "text SInE problem r(a)", what);
+    } else {
+      snprintf(what, sizeof what, "want no CounterSatisfiable claim:\n%s", g_out);
+      check(strstr(g_out, "SZS status CounterSatisfiable") == NULL &&
+                strstr(g_out, "SZS status") != NULL,
+            "text SInE problem r(b)", what);
+    }
+  }
 }
 
 // A clause's $false literal is false: the clausal lane alone (sup-vamp's
@@ -477,6 +568,8 @@ int main(void) {
   test_slice_rebuild();
   test_truth_constant_literal();
   test_symbol_bound_brackets();
+  test_sine_text_select();
+  test_sine_text_problem();
   test_quantified_nnf();
   test_structural_skolemization();
   test_structural_cnf();

@@ -3561,10 +3561,12 @@ static int fof_oe_quote_alias(const char *sp) {
 
 // Text the record scanner reads as the problem: a comment, quote or
 // record kind it does not handle means the parsed formulas may not be
-// the problem's.  A distinct object anywhere in the input refuses: the
-// unquoting pass renames each to a fresh constant, and the rename table
-// (main.c keeps it on every TPTP run) names it.
+// the problem's, and a premise selection (tp_sine_text, tff_erase's
+// relevance filter) left records out.  A distinct object anywhere in the
+// input refuses: the unquoting pass renames each to a fresh constant, and
+// the rename table (main.c keeps it on every TPTP run) names it.
 static const char *fof_oe_text_refusal(const char *text) {
+  if (g_tp_text_pruned || g_cli_relevance_pruned) return "premise selection removed input records";
   if (!g_tp_ren_on) return "input renames not recorded";
   if (strchr(text, '\'') != NULL) return "quoted text left after unquoting";
   if (strchr(text, '"') != NULL) return "distinct object";
@@ -3597,9 +3599,6 @@ static const char *fof_claim_refusal(const char *text, u8 *skind,
   const char *why = fof_oe_text_refusal(text);
   if (why == NULL && g_oe_role_bad) {
     why = "role outside the axiom/conjecture family";
-  }
-  if (why == NULL && g_cli_relevance_pruned) {
-    why = "premise selection removed input records";
   }
   if (why == NULL && g_cli_tfa) {
     why = "arithmetic input (its theory axioms are incomplete)";

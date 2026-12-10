@@ -265,6 +265,7 @@ argument or a refusal.
 | TF0 erasure (`tff_erase.c`) | satisfiability-equivalent by monotonicity ([typed_first_order.md](typed_first_order.md)): kept |
 | wide-functor currying (`tp_curry_wide`) | complete on unit equations (`curry.c` has the argument); a dropped oversized unit refuses (`g_curry_dropped`) |
 | SInE axiom selection | removes axioms: refuses (`g_cli_sine_applied`) |
+| premise selection on the text (`tp_sine_text`) | removes records before parsing: refuses (`g_tp_text_pruned`) |
 | the equals encoding of existential goals | refuses (`g_cli_equals_applied`) |
 | definition unfolding | rewrites and removes definitions: refuses (`g_cli_defunfold_n`) |
 
