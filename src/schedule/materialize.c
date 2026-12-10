@@ -614,6 +614,54 @@ fn void materialized_loc_insert(u64 loc, u32 tid) {
   }
 }
 
+// A failed all-or-nothing emit rewinds TENS_NEXT to tens0, and the next pass
+// re-issues those tids to other tensors: an entry the failed attempt cached
+// would then bind its loc to another kernel's output (a pass that emits a mask
+// before the boundary waiting on a pending write fails, and a later pass reads
+// the mask as that write's src).  Drop every entry naming a rewound tid.
+static void materialized_loc_purge_from(u32 tens0) {
+  u32 keep = 0;
+  for (u32 i = 0; i < XPASS_SHARED_TID_LEN; i++) {
+    if (XPASS_SHARED_TIDS[i].tid < tens0) {
+      XPASS_SHARED_TIDS[keep++] = XPASS_SHARED_TIDS[i];
+    }
+  }
+  XPASS_SHARED_TID_LEN = keep;
+  // Open addressing without tombstones: rebuild from the entries that stay.
+  u32 n_keep = 0, n_drop = 0;
+  for (u32 i = 0; i < MATERIALIZED_LOC_CAP; i++) {
+    MaterializedLocEntry e = MATERIALIZED_LOC_TABLE[i];
+    if (e.loc != MATERIALIZED_LOC_EMPTY) {
+      if (e.tid >= tens0) {
+        n_drop++;
+      } else {
+        n_keep++;
+      }
+    }
+  }
+  if (n_drop == 0) {
+    return;
+  }
+  MaterializedLocEntry *kept = (MaterializedLocEntry *)malloc((size_t)(n_keep ? n_keep : 1) * sizeof *kept);
+  if (kept == NULL) {
+    thvm_fatal("materialized_loc_purge_from: out of memory");
+  }
+  u32 n_kept = 0;
+  for (u32 i = 0; i < MATERIALIZED_LOC_CAP; i++) {
+    MaterializedLocEntry e = MATERIALIZED_LOC_TABLE[i];
+    if (e.loc != MATERIALIZED_LOC_EMPTY && e.tid < tens0) {
+      kept[n_kept++] = e;
+    }
+    MATERIALIZED_LOC_TABLE[i].loc = MATERIALIZED_LOC_EMPTY;
+    MATERIALIZED_LOC_TABLE[i].tid = 0;
+  }
+  MATERIALIZED_LOC_LEN = 0;
+  for (u32 i = 0; i < n_kept; i++) {
+    materialized_loc_insert(kept[i].loc, kept[i].tid);
+  }
+  free(kept);
+}
+
 // A heap collection (gc_collect) moves every live cell.  This half runs before
 // the evacuation, undoing this realize's TAG_TEN substitutions while their
 // cells sit at the journaled locs, so the collector copies the original graph;
@@ -5058,9 +5106,10 @@ fn Term thvm_materialize(Term term) {
         kernel_free_arrays(&KERNELS[r]);
       KERNELS_NEXT = kernels_at_start;
       TENS_NEXT    = tens_at_start;
-      // The rewind invalidates the weight-move entries this attempt minted: the
-      // retry re-issues their tids to other tensors.
+      // The rewind invalidates the weight-move and loc -> tid entries this
+      // attempt minted: the retry re-issues their tids to other tensors.
       weight_move_purge_from(tens_at_start);
+      materialized_loc_purge_from(tens_at_start);
       mem_plan_drain_freelist();
       // Drop the arena allocation's +1 here too (see the end of the pass).  The
       // rewound view TenDescs never decref their arena parent, so the arena

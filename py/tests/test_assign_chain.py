@@ -68,6 +68,17 @@ class TestAssignChain(unittest.TestCase):
             x = (x * half + x * half + x * zero + one).clone()
         self.assertEqual(x.tolist(), [34.0] * 4)
 
+    def test_clone_chain_then_mask(self):
+        # A pass that fails after caching a node's kernel output rewinds the output's tid, and the
+        # next pass reissues it: the stale cache entry bound the mask to a clone's output.
+        b = np.random.default_rng(0).uniform(-3, 3, (3, 4)).astype(np.float32)
+        x = Tensor(b)
+        for _ in range(5):
+            x = (x * 1).clone()
+        mask = Tensor._tri(4, 4, 1).logical_not()
+        got = (mask & x.unsqueeze(1).eq(x.unsqueeze(2))).sum(2)
+        self.assertEqual(got.tolist(), [[1] * 4] * 3)
+
 
 if __name__ == "__main__":
     unittest.main()
