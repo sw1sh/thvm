@@ -75,7 +75,12 @@ fn u32 kernel_gc_sweep(Term result) {
       if (ke->dispatched) {
         TENS[ke->output_tid].producer_kid = 0;
       }
-      continue;
+      // An in-place store's output is its assign's target, which outlives it:
+      // the kernel is dead once no root reaches its term, when the output it
+      // replaced would have died (materialize_store_target).
+      if (!ke->stores_target || !ke->dispatched || gc_mark_kernel_reached(kid)) {
+        continue;
+      }
     }
     // Buffer is dead.  Only the CPU sweep strips input arrays here; other
     // backends keep their kernels inspectable for their own teardown.

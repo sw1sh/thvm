@@ -11,7 +11,19 @@ typedef struct {
   u64         n_dyn, n_book;
   GcMarkItem *stack;
   u64         len, cap;
+  u8          kernels;             // stamp each UOP_KERNEL reached (a full mark)
 } GcMark;
+
+// The full marks (mark_gc_preserve_all_roots_plus) number themselves, and each
+// stamps the kernels whose UOP_KERNEL term it reaches with its number.
+static u32 GC_MARK_KERNEL_EPOCH = 0;
+static u8  GC_MARK_KERNEL_OK    = 0;
+
+// Whether the last full mark reached a term naming kernel `kid`: 1 too when that
+// mark could not run, so a caller frees nothing on its account.
+fn int gc_mark_kernel_reached(u32 kid) {
+  return !GC_MARK_KERNEL_OK || KERNELS[kid].mark_epoch == GC_MARK_KERNEL_EPOCH;
+}
 
 // Set only by mark_gc_preserve_host_roots: a reached tensor also keeps the
 // lazy gradient in its TenDesc.grad, which a later backward() accumulates
@@ -56,6 +68,10 @@ static void gc_mark_drain(GcMark *m) {
     u32         n    = term_cells(t, mem);
     if (n == 0 || loc + n > lim || seen[loc]) continue;
     seen[loc] = 1;
+    if (m->kernels && tag == TAG_UOP && term_ext(t) == UOP_KERNEL) {
+      u32 kid = (u32)term_val(mem[loc + 1]);
+      if (kid < KERNELS_NEXT) KERNELS[kid].mark_epoch = GC_MARK_KERNEL_EPOCH;
+    }
     // An unforced ALO's cell 0 is a book term, its NUM state in cell 1.
     u8 alo_book = !it.book && tag == TAG_ALO && term_tag(mem[loc + 1]) == TAG_NUM;
     for (u32 i = 0; i < n; i++) {
@@ -102,13 +118,17 @@ fn int gc_mark_terms(Term const *roots, u32 n) {
 // caller must then skip its sweep, as the marks would be incomplete.
 fn int mark_gc_preserve_all_roots_plus(Term result, Term const *extra, u32 n_extra) {
   GcMark m;
+  GC_MARK_KERNEL_OK = 0;
   if (!gc_mark_begin(&m)) return 0;
+  m.kernels = 1;
+  GC_MARK_KERNEL_EPOCH++;
   gc_mark_push(&m, result, 0);
   for (u32 i = 0; i < n_extra; i++) gc_mark_push(&m, extra[i], 0);
   for (u32 i = 0; i < WNF_LAST_STACK_LEN; i++) gc_mark_push(&m, WNF_LAST_STACK[i], 0);
   for (u32 i = 0; i < DEFS_CAP; i++) gc_mark_push(&m, DEFS[i], 1);
   for (u32 i = 0; i < EXTERN_PINNED_TERMS_LEN; i++) gc_mark_push(&m, EXTERN_PINNED_TERMS[i], 0);
   gc_mark_end(&m);
+  GC_MARK_KERNEL_OK = 1;
   return 1;
 }
 

@@ -23,6 +23,15 @@ fn Term interact_assign_with(Term dst, Term src) {
 
   if (sd->view.numel != dd->view.numel) return dst;
 
+  // The src kernel stored into dst (materialize_store_target) and logged the
+  // write: nothing to copy or record.
+  if (src_tid == dst_tid) {
+    kernel_fire_gen_bump();
+    ITRS++;
+    multi_emit(RULE_UOP_ASSIGN, MULTI_TERM, (u64)dst, (u64)src, 0);
+    return dst;
+  }
+
   if (jit_is_capturing()) {
     jit_capture_record_assign(dst_tid, src_tid);
   }

@@ -1058,6 +1058,12 @@ typedef struct KernelEntry {
                                    // stale reference (kernel_fire_by_id).
   u8        dispatched;            // a dispatch has written the output, so
                                    // kernel_gc_sweep may take it as committed.
+  u8        stores_target;         // the output is an ASSIGN's target, which
+                                   // the kernel writes in place
+                                   // (materialize_store_target).
+  u32       mark_epoch;            // the last full preserve mark that reached
+                                   // a UOP_KERNEL term naming this kernel
+                                   // (gc_mark_kernel_reached).
   u32       fire_gen;              // last KERNEL_FIRE_GEN this kernel
                                    // dispatched at.  kernel_fire_by_id skips
                                    // when fire_gen == current gen so a

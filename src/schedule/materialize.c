@@ -614,6 +614,40 @@ fn void materialized_loc_insert(u64 loc, u32 tid) {
   }
 }
 
+// Drop loc's entry if it names tid, shifting the probe run after it back so no
+// lookup stops early (no tombstones).
+static void materialized_loc_forget(u64 loc, u32 tid) {
+  u32 mask = MATERIALIZED_LOC_CAP - 1;
+  u32 i    = materialized_loc_hash(loc);
+  for (;; i = (i + 1) & mask) {
+    u64 l = MATERIALIZED_LOC_TABLE[i].loc;
+    if (l == MATERIALIZED_LOC_EMPTY) {
+      return;
+    }
+    if (l == loc) {
+      break;
+    }
+  }
+  if (MATERIALIZED_LOC_TABLE[i].tid != tid) {
+    return;
+  }
+  for (u32 j = (i + 1) & mask;; j = (j + 1) & mask) {
+    MaterializedLocEntry e = MATERIALIZED_LOC_TABLE[j];
+    if (e.loc == MATERIALIZED_LOC_EMPTY) {
+      break;
+    }
+    // e may fill the hole at i unless its home lies cyclically in (i, j].
+    u32 home = materialized_loc_hash(e.loc);
+    if (((j - home) & mask) >= ((j - i) & mask)) {
+      MATERIALIZED_LOC_TABLE[i] = e;
+      i = j;
+    }
+  }
+  MATERIALIZED_LOC_TABLE[i].loc = MATERIALIZED_LOC_EMPTY;
+  MATERIALIZED_LOC_TABLE[i].tid = 0;
+  MATERIALIZED_LOC_LEN--;
+}
+
 // A failed all-or-nothing emit rewinds TENS_NEXT to tens0, and the next pass
 // re-issues those tids to other tensors: an entry the failed attempt cached
 // would then bind its loc to another kernel's output (a pass that emits a mask
@@ -4877,7 +4911,7 @@ static Term materialize_write_forward(u64 cloc) {
     return out;
   }
   u32 dt = (u32)term_val(dst), ot = (u32)term_val(out);
-  if (ke->post_write != 0 || ke->dispatched || ke->stripped
+  if (ke->post_write != 0 || ke->dispatched || ke->stripped || ke->stores_target
       || dt == 0 || dt >= TENS_NEXT || ot == 0 || ot >= TENS_NEXT) {
     return 0;
   }
@@ -5208,6 +5242,154 @@ static Term materialize_strip_detach(Term term) {
   return r;
 }
 
+static int ten_is_plain(TenDesc const *d) {
+  return d->view.contiguous && d->view.offset == 0 && d->nviews == 0;
+}
+
+// 1 when kernel `ke`, storing into dd's buffer, reads that buffer only where it
+// stores: through a plain view of it at the store's own address and outside any
+// REDUCE, so each element is read once, before its own write.  tinygrad keeps
+// such a value unbuffered (schedule/indexing.py:34-36 realizes a store's src that
+// reads its target, rangeify drops that buffer when nothing reduces) and buffers
+// one that reads it permuted, flipped or shrunk (schedule/prepare.py:94-101).
+static int store_target_reads_in_place(KernelEntry const *ke, TenDesc const *dd) {
+  u32 n   = ke->n_inputs;
+  u8 *hit = (u8 *)calloc(n ? n : 1, 1);
+  if (hit == NULL) {
+    return 0;
+  }
+  int any = 0, ok = 1;
+  for (u32 i = 0; i < n && ok; i++) {
+    u32 tid = ke->input_tids[i];
+    if (tid == 0 || tid >= TENS_NEXT) {
+      ok = 0;
+      break;
+    }
+    TenDesc const *sd = &TENS[tid];
+    if (sd->backend == dd->backend && sd->buf_id == dd->buf_id) {
+      hit[i] = 1;
+      any    = 1;
+      ok     = ten_is_plain(sd) && sd->view.numel == dd->view.numel;
+    }
+  }
+  if (!ok || !any || ke->no_opts) {
+    free(hit);
+    return ok && !any;
+  }
+  Term    root = ke->cached_lift.store_root;
+  Term    addr = heap_read(term_val(root) + 1);
+  UOpWalk w    = {0};
+  uop_walk_push(&w, heap_read(term_val(root) + 2));
+  for (Term t = uop_walk_pop(&w); t != 0 && ok; t = uop_walk_pop(&w)) {
+    u32 op  = term_ext(t);
+    u64 loc = term_val(t);
+    switch (op) {
+      case UOP_REDUCE: {
+        ok = 0;
+        continue;
+      }
+      case UOP_BUFFER: {
+        // dst's storage reached other than as a load's buffer.
+        u32 inst = uop_buffer_inst_get(t);
+        ok = !(inst >= 1 && inst - 1 < n && hit[inst - 1]);
+        continue;
+      }
+      case UOP_INDEX_E: {
+        u32 inst = uop_buffer_inst_get(heap_read(loc + 0));
+        if (inst >= 1 && inst - 1 < n && hit[inst - 1]) {
+          ok = heap_read(loc + 1) == addr;
+          uop_walk_push(&w, heap_read(loc + 1));
+          continue;
+        }
+        break;
+      }
+      default: {
+        break;
+      }
+    }
+    u8 ar = op == UOP_AFTER ? 2 : uop_arity((u8)op);
+    for (u8 i = 0; i < ar; i++) {
+      uop_walk_push(&w, heap_read(loc + i));
+    }
+  }
+  uop_walk_free(&w);
+  free(hit);
+  return ok;
+}
+
+static int autotune_env_enabled(void);
+
+// tinygrad stores an assign's value into its target, a STORE into the target's
+// buffer (schedule/prepare.py:243-244 gives the value a buffer of its own only on
+// a store hazard).  Here the kernel ASSIGN(dst, src)'s src just compiled to
+// writes dst's buffer, so interact_assign copies nothing: the src's own root
+// kernel (emitted at or after kids0), whose output no other reader takes, of
+// dst's dtype, shape and device, whose single STORE writes every element
+// (uop_dag_store_full_bytes) and which reads dst in place
+// (store_target_reads_in_place), into a plain dst whose producer has run.  Not
+// under a capture, whose replay copies a recorded assign instead, nor under
+// BEAM, which benches a kernel on its live buffers.
+static void materialize_store_target(u64 loc, u32 kids0) {
+  if (materialized_loc_scope_depth() == 0 || jit_is_capturing() || autotune_env_enabled()) {
+    return;
+  }
+  Term dst = term_resolve(heap_read(loc + 0));
+  Term src = term_resolve(heap_read(loc + 1));
+  if (term_tag(dst) != TAG_TEN || term_tag(src) != TAG_UOP || term_ext(src) != UOP_KERNEL) {
+    return;
+  }
+  u64  kloc = term_val(src);
+  Term out  = heap_read(kloc + 0);
+  u32  kid  = (u32)term_val(heap_read(kloc + 1));
+  u32  dt   = (u32)term_val(dst);
+  if (term_tag(out) != TAG_TEN || kid < kids0 || kid >= KERNELS_NEXT || dt == 0 || dt >= TENS_NEXT) {
+    return;
+  }
+  u32          ot = (u32)term_val(out);
+  KernelEntry *ke = &KERNELS[kid];
+  if (ot == dt || ot != ke->output_tid || ke->dispatched || ke->stripped || ke->post_write != 0
+      || kernel_is_custom(ke)) {
+    return;
+  }
+  TenDesc *dd  = &TENS[dt];
+  TenDesc *od  = &TENS[ot];
+  u32      dpk = dd->producer_kid;
+  if (dd->backend == NULL || dd->backend != od->backend || dd->buf_id == 0
+      || !ten_is_plain(dd) || !ten_is_plain(od) || dd->dtype != od->dtype
+      || od->refcount != 1 || od->view.shape.ndim != dd->view.shape.ndim
+      || (dpk != 0 && dpk < KERNELS_NEXT && !KERNELS[dpk].dispatched)) {
+    return;
+  }
+  for (u32 d = 0; d < dd->view.shape.ndim; d++) {
+    if (od->view.shape.dims[d] != dd->view.shape.dims[d]) {
+      return;
+    }
+  }
+  if (uop_dag_store_full_bytes(ke->cached_lift.store_root)
+      != dtype_storage_bytes(dd->dtype, (u64)dd->view.numel)) {
+    return;
+  }
+  // A root a sibling sub-pass reads, or a contiguous() py reads as its buffer.
+  u64 bloc = term_val(ke->source_uop);
+  if (xpass_is_shared(bloc) || xpass_is_held(bloc)) {
+    return;
+  }
+  for (u32 i = 0; i < STAGE_DONE_LEN; i++) {
+    if ((u32)term_val(STAGE_DONE_TO[i]) == ot) {
+      return;
+    }
+  }
+  if (!store_target_reads_in_place(ke, dd)) {
+    return;
+  }
+  ke->output_tid    = dt;
+  ke->stores_target = 1;
+  od->producer_kid  = 0;
+  heap_set(kloc + 0, term_new(0, TAG_TEN, dd->dtype, dt));
+  // The memo would hand a later root the output the kernel no longer writes.
+  materialized_loc_forget(bloc, ot);
+}
+
 fn Term thvm_materialize(Term term) {
   term = materialize_strip_detach(term);
   HOT_MATERIALIZE_CALLS++;
@@ -5324,11 +5506,13 @@ fn Term thvm_materialize(Term term) {
     }
     materialize_dst_chain(loc);
     Term src_cell   = heap_read(loc + 1);
+    u32  kids0      = KERNELS_NEXT;
     Term src_mat    = materialize_after_producer(thvm_materialize(src_cell));
     if (src_mat != src_cell) {
       heap_set(loc + 1, src_mat);
       MATERIALIZE_WRITES_RESOLVED++;
     }
+    materialize_store_target(loc, kids0);
     return term;
   }
   // AFTER is reduced by wnf too: its write fires, then it reads as its buffer.

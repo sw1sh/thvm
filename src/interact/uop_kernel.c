@@ -291,6 +291,11 @@ fn void kernel_fire_by_id(u32 kid) {
     }
     return;
   }
+  // A kernel storing into its assign's target (materialize_store_target) is the
+  // write itself, which lands once a pass, as assign_fire_claim allows.
+  if (ke->stores_target && ASSIGN_PASS_EPOCH != 0 && ke->fire_pass == ASSIGN_PASS_EPOCH) {
+    return;
+  }
   u32 prev_fire_gen = ke->fire_gen;                // 0 = never actually fired
   ke->fire_gen = KERNEL_FIRE_GEN;
 

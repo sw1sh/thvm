@@ -105,6 +105,24 @@ another write's target (forwarding would retarget that write), and
 any reader of a write whose kernel reads its own dst, even through
 an earlier kernel (the kernel would re-fire on the written state).
 
+A realized write's src kernel stores straight into dst's buffer, as
+tinygrad's STORE into the target (`schedule/prepare.py:243-244`), and
+`interact_assign` copies nothing (`materialize_store_target`).  The
+kernel must be the root ASSIGN's own src kernel, whose output no other
+root or later read takes, of dst's dtype, shape and device, with one
+STORE that writes every element (`uop_dag_store_full_bytes`), into a
+plain dst (contiguous, offset 0).  It may read dst only where it
+stores and outside any REDUCE (`store_target_reads_in_place`): a src
+that reads dst permuted, flipped, shrunk or reduced keeps its own
+output and the copy, as tinygrad gives such a value a buffer of its
+own (`fix_store_hazard`, `schedule/prepare.py:89-101`).  Such a kernel
+is the write, so it dispatches at most once a realize, and the kernel
+GC strips it once no root reaches its `UOP_KERNEL` term
+(`gc_mark_kernel_reached`), as it would have stripped it once the
+output the kernel no longer writes had died.  A JIT capture and BEAM
+keep the copy: the capture replays a recorded assign, and BEAM times
+a kernel on its live buffers.
+
 py's `contiguous()` is tinygrad's STAGE: a `UOP_BUFFERIZE` with no
 ranges, which materialize lowers before anything else
 (`materialize_stage`, as tinygrad's `stage_to_anon_store`,
