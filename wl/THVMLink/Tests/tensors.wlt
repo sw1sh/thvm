@@ -109,6 +109,14 @@ VerificationTest[
     TestID -> "TUOpReduce/kind-and-axis-as-NUM"
 ]
 
+VerificationTest[
+    TInit[];
+    a = TTensor[{2, 3}, "f32"];
+    Take[List @@ TTermExpr[TUOpReduce[a, 1, "SUM"]], -3],
+    {"NUM"[0], "NUM"[1], "NUM"[1]},
+    TestID -> "TTermExpr/reduce-shows-its-axes"
+]
+
 (* === TMaterialize: run the rewrite, inspect the scheduled DAG === *)
 
 VerificationTest[

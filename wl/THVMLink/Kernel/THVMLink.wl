@@ -1172,6 +1172,9 @@ uopCellCount[op_] := Switch[op,
     _, 0
 ]
 
+(* REDUCE is [src, NUM(kind), NUM(n_axes), NUM(axis_0), ...]: its cell count is read from the heap. *)
+uopCellCountAt[reader_, op_, loc_] := If[op === $UopReduce, 3 + $termValFn[reader[loc + 2]], uopCellCount[op]]
+
 (* tTreeWalkWith[reader, t, seen] is the structural decoder; the
    `reader` function (Integer loc -> raw Term) chooses which cell
    space to read from: $heapReadFn for dyn (TTermTree default) or
@@ -1262,7 +1265,7 @@ tTreeWalkWith[reader_, t_, seen_] := Block[{raw = ttermRaw[t], tag, val, ext, se
         $TagUOP,
             If[ KeyExistsQ[seen, val], "Cycle"[val],
                 seen2 = Append[seen, val -> True];
-                n = uopCellCount[ext];
+                n = uopCellCountAt[reader, ext, val];
                 If[ ext === $UopKernel,
                     (* Surface the C-side KernelEntry.input_tids[] as
                        additional "TEN"[tid] args so KERNEL renders as

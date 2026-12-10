@@ -165,16 +165,16 @@ splitRule[innerKax_, optKind_, axis_, k_] := With[{
     }
 ]
 
-(* REDUCE's own axis arg is a bare NUM (not a RANGE leaf), so the RANGE
-   rules in splitRule[] don't reach it.  Mirror C-side apply_opt_dag.c
-   reduce_shift_above: any red_axis > the target axis shifts by +1.
-   Applied as a SEPARATE second pass because if it lived inside
-   splitRule[]'s rule list, ReplaceAll would match the REDUCE
-   first and stop descending into the body, leaving the body's RANGE
-   leaves un-rewritten. *)
+(* REDUCE's axes, after its kind and their count, are bare NUMs (not
+   RANGE leaves), so the RANGE rules in splitRule[] don't reach them.
+   Mirror C-side apply_opt_dag.c reduce_shift_above: any red_axis > the
+   target axis shifts by +1.  Applied as a SEPARATE second pass because
+   if it lived inside splitRule[]'s rule list, ReplaceAll would match
+   the REDUCE first and stop descending into the body, leaving the
+   body's RANGE leaves un-rewritten. *)
 reduceAxisShift[axis_] := {
-    "UOP"["REDUCE", body_, kindN_, "NUM"[redAxis_Integer /; redAxis > axis]] :>
-        "UOP"["REDUCE", body, kindN, "NUM"[redAxis + 1]]
+    "UOP"["REDUCE", body_, kindN_, countN_, axes__] :>
+        "UOP"["REDUCE", body, kindN, countN, Sequence @@ Replace[{axes}, "NUM"[a_Integer /; a > axis] :> "NUM"[a + 1], {1}]]
 }
 
 doSplit[innerKax_, optKind_, axis_, k_][expr_] := (expr /. splitRule[innerKax, optKind, axis, k]) /. reduceAxisShift[axis]

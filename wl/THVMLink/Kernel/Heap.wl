@@ -35,7 +35,7 @@
    Loaded from THVMLink.wl inside Begin["`Private`"]; sees the
    private bridge symbols (ttermRaw, $heapPosFn, $heapReadFn,
    $heapAllocFn, $heapSetFn, $termNewFn, $term*Fn, $tensor*Fn,
-   uopCellCount, $tagNames, $op2Names, $uopNames, dtypeCode,
+   uopCellCount, uopCellCountAt, $tagNames, $op2Names, $uopNames, dtypeCode,
    $labelCounter, $defNames, $defNext) without qualification. *)
 
 BeginPackage["WolframInstitute`THVMLink`", {"GeneralUtilities`"}];
@@ -193,7 +193,7 @@ termFromTTermDepth[t_TTerm, d_Integer] := Block[{tag, val, ext, cell},
         $TagALO,
             Term["ALO", TTermVal[THeapRead[val + 1]], termFromTTermDepth[THeapRead[val + 0], d - 1]],
         $TagUOP,
-            Block[{opName = Lookup[$uopNames, ext, ext], arity = uopCellCount[ext]},
+            Block[{opName = Lookup[$uopNames, ext, ext], arity = uopCellCountAt[$heapReadFn, ext, val]},
                 Term @@ Join[{"UOP", opName}, Table[termFromTTermDepth[THeapRead[val + i], d - 1], {i, 0, arity - 1}]]],
         _, Term[TTagName[tag], val, ext]]
 ]
