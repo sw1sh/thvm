@@ -25,7 +25,8 @@ class TestFillProducer(unittest.TestCase):
         p.realize(b)
         np.testing.assert_allclose(b.numpy(), [0.1, 0.2, 0.3], rtol=1e-6)
         np.testing.assert_allclose(p.numpy(), [0.99, -1.02, 1.97], rtol=1e-6)
-        self.assertLessEqual(GlobalCounters.kernel_count, 3)
+        # tinygrad: each assign's kernel stores into its target, the second reading b after the first.
+        self.assertEqual(GlobalCounters.kernel_count, 2)
 
     def test_sgd_momentum_moves(self):
         p = Tensor([1.0, -1.0, 2.0]).realize()

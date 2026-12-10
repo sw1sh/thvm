@@ -261,10 +261,14 @@ static void subst_journal_restore(void) {
 //              held_bufs: schedule/memory.py:12-13, schedule/__init__.py:303).
 //              A root another root reads has an in-pass consumer, which the
 //              last_use == 0 sink test misses.
-typedef struct { u64 loc; u32 count; u32 last_root; u8 held; } XPassCCEntry;
+//   parent     the first UOp seen reading loc, over every root (XPASS_ROOT for
+//              a top-level root); nparent counts distinct ones up to 2
+typedef struct { u64 loc; u64 parent; u32 count; u32 last_root; u8 held; u8 nparent; } XPassCCEntry;
 static XPassCCEntry XPASS_CC[XPASS_CC_CAP];
 static u32          XPASS_CC_LEN    = 0;
 static u8           XPASS_CC_ACTIVE = 0;  // 1 once a realize populated it
+static u8           XPASS_CC_FULL   = 0;  // 1 once a loc went uncounted
+#define XPASS_ROOT  (~(u64)0)
 
 static inline u32 xpass_cc_hash(u64 loc) {
   loc ^= loc >> 33; loc *= 0xff51afd7ed558ccdULL;
@@ -276,7 +280,10 @@ static inline u32 xpass_cc_hash(u64 loc) {
 // Count one more root reaching loc (the caller's per-root bitmap dedups within
 // a root) and raise its last_root to root_idx + 1.
 static void xpass_cc_bump(u64 loc, u32 root_idx) {
-  if (XPASS_CC_LEN * 2 > XPASS_CC_CAP) return;   // past half full: stop counting
+  if (XPASS_CC_LEN * 2 > XPASS_CC_CAP) {   // past half full: stop counting
+    XPASS_CC_FULL = 1;
+    return;
+  }
   u32 h = xpass_cc_hash(loc);
   u32 rr = root_idx + 1;
   for (u32 probe = 0; probe < XPASS_CC_CAP; probe++) {
@@ -293,8 +300,7 @@ static void xpass_cc_bump(u64 loc, u32 root_idx) {
   }
 }
 
-static XPassCCEntry *xpass_cc_find(u64 loc) {
-  if (!XPASS_CC_ACTIVE) return NULL;
+static XPassCCEntry *xpass_cc_slot(u64 loc) {
   u32 h = xpass_cc_hash(loc);
   for (u32 probe = 0; probe < XPASS_CC_CAP; probe++) {
     u32 i = (h + probe) & (XPASS_CC_CAP - 1);
@@ -302,6 +308,23 @@ static XPassCCEntry *xpass_cc_find(u64 loc) {
     if (XPASS_CC[i].loc == loc) return &XPASS_CC[i];
   }
   return NULL;
+}
+
+static XPassCCEntry *xpass_cc_find(u64 loc) {
+  return XPASS_CC_ACTIVE ? xpass_cc_slot(loc) : NULL;
+}
+
+// Note that parent reads loc, once xpass_cc_bump made loc's entry.
+static void xpass_cc_note_parent(u64 loc, u64 parent) {
+  XPassCCEntry *e = xpass_cc_slot(loc);
+  if (e == NULL) {
+    XPASS_CC_FULL = 1;
+  } else if (e->nparent == 0) {
+    e->parent  = parent;
+    e->nparent = 1;
+  } else if (e->parent != parent) {
+    e->nparent = 2;
+  }
 }
 
 static u32 xpass_root_reach(u64 loc) {
@@ -322,6 +345,13 @@ static int xpass_is_shared(u64 loc) { return xpass_root_reach(loc) >= 2; }
 static int xpass_is_held(u64 loc) {
   XPassCCEntry *e = xpass_cc_find(loc);
   return e ? e->held : 0;
+}
+
+// Whether parent is the one UOp that reads loc in any root: every root that
+// reaches loc reaches it through parent.
+static int xpass_only_parent(u64 loc, u64 parent) {
+  XPassCCEntry *e = xpass_cc_find(loc);
+  return e != NULL && !XPASS_CC_FULL && e->nparent == 1 && e->parent == parent;
 }
 
 // Follow SUB-bit VAR and DP indirections, and a grad DP0 to its DUP's cell,
@@ -372,9 +402,10 @@ static Term xpass_resolve_uop(Term t, int depth) {
   return 0;
 }
 
-// Walk one root's UOp DAG, counting each loc it reaches once.  visited is
-// HEAP_NEXT long; the caller resets it per root.
-static void xpass_cc_walk_rec(Term t, u8 *visited, u64 cap, u32 root_idx) {
+// Walk one root's UOp DAG, counting each loc it reaches once and noting every
+// parent that reads it.  visited is HEAP_NEXT long; the caller resets it per
+// root.
+static void xpass_cc_walk_rec(Term t, u8 *visited, u64 cap, u32 root_idx, u64 parent) {
   if (term_tag(t) != TAG_UOP) {
     Term u = xpass_resolve_uop(t, 0);
     if (u == 0) return;
@@ -384,9 +415,13 @@ static void xpass_cc_walk_rec(Term t, u8 *visited, u64 cap, u32 root_idx) {
   if (op == UOP_KERNEL) return;
   u64 loc = term_val(t);
   if (loc >= cap) return;
-  if (visited[loc]) return;
+  if (visited[loc]) {
+    xpass_cc_note_parent(loc, parent);
+    return;
+  }
   visited[loc] = 1;
   xpass_cc_bump(loc, root_idx);
+  xpass_cc_note_parent(loc, parent);
   u8 ar = uop_arity((u8)op);
   u64 seen[MAX_UOP_SRC] = {0};
   u8  n_seen = 0;
@@ -398,17 +433,18 @@ static void xpass_cc_walk_rec(Term t, u8 *visited, u64 cap, u32 root_idx) {
     for (u8 j = 0; j < n_seen; j++) if (seen[j] == cloc) { dup = 1; break; }
     if (dup) continue;
     seen[n_seen++] = cloc;
-    xpass_cc_walk_rec(child, visited, cap, root_idx);
+    xpass_cc_walk_rec(child, visited, cap, root_idx, loc);
   }
 }
 
 fn void xpass_cc_reset(void) {
   for (u32 i = 0; i < XPASS_CC_CAP; i++) {
     XPASS_CC[i].loc = 0; XPASS_CC[i].count = 0; XPASS_CC[i].last_root = 0;
-    XPASS_CC[i].held = 0;
+    XPASS_CC[i].held = 0; XPASS_CC[i].parent = 0; XPASS_CC[i].nparent = 0;
   }
   XPASS_CC_LEN = 0;
   XPASS_CC_ACTIVE = 0;
+  XPASS_CC_FULL = 0;
 }
 
 static u8 op_is_view_movement(u8 op);
@@ -444,10 +480,10 @@ fn void xpass_cc_populate(Term root) {
     u32 n = term_ctr_n(root);
     for (u32 i = 0; i < n; i++) {
       memset(visited, 0, cap);
-      xpass_cc_walk_rec(term_ctr_at(root, i), visited, cap, i);
+      xpass_cc_walk_rec(term_ctr_at(root, i), visited, cap, i, XPASS_ROOT);
     }
   } else {
-    xpass_cc_walk_rec(root, visited, cap, 0);
+    xpass_cc_walk_rec(root, visited, cap, 0, XPASS_ROOT);
   }
   free(visited);
   XPASS_CC_ACTIVE = 1;
@@ -4892,8 +4928,11 @@ static Term materialize_after_producer(Term ten) {
 // producer_kid fires K before the reader, and the write fires right after K
 // first runs (KernelEntry.post_write).  Not when K reads dst's buffer, even
 // through an earlier kernel: K re-fires after the write, reading the written
-// state, so its readers must read the copy.  Returns K's output TEN, or 0 to
-// keep the read.
+// state, so its readers must read the copy.  A K that stores into dst
+// (materialize_store_target) is the write: the reader reads dst through an
+// alias whose producer is K, as tinygrad's reader of AFTER(buffer, STORE) reads
+// the buffer once the store ran, and nothing is copied.  Returns the TEN to
+// read, or 0 to keep the read.
 static Term materialize_write_forward(u64 cloc) {
   Term dst = term_resolve(heap_read(cloc + 0));
   Term src = term_resolve(heap_read(cloc + 1));
@@ -4911,6 +4950,14 @@ static Term materialize_write_forward(u64 cloc) {
     return out;
   }
   u32 dt = (u32)term_val(dst), ot = (u32)term_val(out);
+  if (ke->stores_target && ke->output_tid == dt && ot == dt && !ke->dispatched && !ke->stripped) {
+    u32 alias = tensor_view_of(dt, TENS[dt].view);
+    if (alias == 0) {
+      return 0;
+    }
+    TENS[alias].producer_kid = kid;
+    return term_new(0, TAG_TEN, TENS[dt].dtype, alias);
+  }
   if (ke->post_write != 0 || ke->dispatched || ke->stripped || ke->stores_target
       || dt == 0 || dt >= TENS_NEXT || ot == 0 || ot >= TENS_NEXT) {
     return 0;
@@ -4977,9 +5024,8 @@ static void materialize_inner_assigns_rec(Term term, u8 *visited, u64 cap) {
         }
         if (op != UOP_AFTER) {
           materialize_dst_chain(cloc);
-        } else {
-          materialize_store_target(cloc, kids0);
         }
+        materialize_store_target(cloc, kids0);
       }
       // A value read of a compiled write reads its src kernel's output
       // (materialize_write_forward).  An AFTER's dependency is no read, and a
@@ -5461,9 +5507,11 @@ static void materialize_store_target(u64 loc, u32 kids0) {
   if (uop_dag_store_full_bytes(root) != dtype_storage_bytes(dd->dtype, (u64)dd->view.numel)) {
     return;
   }
-  // A root a sibling sub-pass reads, or a contiguous() py reads as its buffer.
+  // A value a sibling sub-pass reads, or a contiguous() py reads as its
+  // buffer; not one the sibling reaches only through this write, whose reads
+  // read dst once the kernel ran (materialize_write_forward).
   u64 bloc = term_val(ke->source_uop);
-  if (xpass_is_shared(bloc) || xpass_is_held(bloc)) {
+  if ((xpass_is_shared(bloc) && !xpass_only_parent(bloc, loc)) || xpass_is_held(bloc)) {
     return;
   }
   for (u32 i = 0; i < STAGE_DONE_LEN; i++) {

@@ -98,19 +98,24 @@ place, and a value read of that write then reads the src kernel's
 output instead (`materialize_write_forward`), as tinygrad schedules a
 read of `AFTER(buf, STORE)` with its store.  The write itself fires
 right after that kernel's first dispatch (`KernelEntry.post_write`),
-so a chain of writes, each read by the next, compiles in one pass.
-Two kinds of reader keep the write and wait one realize iteration
-for it to land: a movement, BITCAST or DETACH, which may lead to
-another write's target (forwarding would retarget that write), and
-any reader of a write whose kernel reads its own dst, even through
-an earlier kernel (the kernel would re-fire on the written state).
+so a chain of writes, each read by the next, compiles in one pass.  A
+kernel that stores into its write's dst (below) is the write: the
+reader reads dst through an alias whose `producer_kid` is that
+kernel, so the kernel runs first and nothing is copied.  Two kinds
+of reader keep the write and wait one realize iteration for it to
+land: a movement, BITCAST or DETACH, which may lead to another
+write's target (forwarding would retarget that write), and any
+reader of a write whose kernel keeps its own output and reads its
+own dst, even through an earlier kernel (the kernel would re-fire on
+the written state).
 
-A realized write's src kernel stores straight into dst's buffer, as
+A write's src kernel stores straight into dst's buffer, as
 tinygrad's STORE into the target (`schedule/prepare.py:243-244`), and
 `interact_assign` copies nothing (`materialize_store_target`).  The
-kernel must be the ASSIGN's own src kernel (a root ASSIGN, or one under
-an AFTER), whose output no other root or later read takes, of dst's
-dtype, shape and device, with one STORE that writes every element
+kernel must be the ASSIGN's own src kernel, whose output no other
+root or later read takes (a root that reaches src only through this
+ASSIGN reads dst once the kernel ran), of dst's dtype, shape and
+device, with one STORE that writes every element
 (`uop_dag_store_full_bytes`).  A dst that is a view of its buffer, a
 slice's alias, takes the store through the view: the view composes
 into the STORE's address as a load's does (`ru_compose_one_view`),

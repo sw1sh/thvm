@@ -56,6 +56,16 @@ static int last_kernel_stores_into(u32 tid) {
   return ke->stores_target && ke->output_tid != tid && TENS[ke->output_tid].buf_id == TENS[tid].buf_id;
 }
 
+// Whether a kernel emitted at or after k0 stores into tid.
+static int a_kernel_since_stores(u32 k0, u32 tid) {
+  for (u32 k = k0; k < KERNELS_NEXT; k++) {
+    if (KERNELS[k].stores_target && KERNELS[k].output_tid == tid) {
+      return 1;
+    }
+  }
+  return 0;
+}
+
 static Term arange(u32 ndim, u32 const *dims) {
   float v[64];
   u32   n = 1;
@@ -330,6 +340,43 @@ int main(void) {
     CHECK(buf_is(xt, want, 8));
     CHECK(last_kernel_stores_into(xt));
     CHECK(GC_COUNTS[0] - k0 == 1);
+  }
+
+  TEST_BEGIN("assign-store-target/a-read-of-a-write-reads-its-target");
+  {
+    // (d.assign(a + b)) * 2: the write's kernel stores into d, and the read
+    // reads d once it ran.
+    Term d  = ten4(0, 0, 0, 0);
+    u32  dt = (u32)term_val(d);
+    u32  k0 = KERNELS_NEXT;
+    Term a  = mk_assign(d, uop_binary(UOP_ADD, ten4(1, 2, 3, 4), ten4(1, 1, 1, 1)));
+    Term r  = thvm_realize(uop_binary(UOP_MUL, a, ten4(2, 2, 2, 2)));
+    CHECK(thvm_realize_error()[0] == '\0');
+    CHECK(eq4(r, 4, 6, 8, 10));
+    CHECK(eq4(d, 2, 3, 4, 5));
+    CHECK(a_kernel_since_stores(k0, dt));
+  }
+
+  TEST_BEGIN("assign-store-target/a-write-read-by-another-root-is-two-kernels");
+  {
+    // b.assign(b * 0.9 + g); p.assign(p - b * 0.5); p.realize(b)
+    // (py/tests/test_fill_producer.py): each kernel stores into its target.
+    Term b  = ten4(0, 0, 0, 0);
+    Term g  = ten4(1, 2, 3, 4);
+    Term p  = ten4(10, 10, 10, 10);
+    u32  bt = (u32)term_val(b), pt = (u32)term_val(p);
+    Term ab = mk_assign(b, uop_binary(UOP_ADD, uop_binary(UOP_MUL, b, ten4(0.9f, 0.9f, 0.9f, 0.9f)), g));
+    Term ap = mk_assign(p, uop_binary(UOP_ADD, p, uop_binary(UOP_MUL, ab, ten4(-0.5f, -0.5f, -0.5f, -0.5f))));
+    u32  k0   = KERNELS_NEXT;
+    u64  d0   = GC_COUNTS[0];
+    Term k[2] = {ap, ab};
+    (void)thvm_realize_many(term_new_ctr(0, k, 2));
+    CHECK(thvm_realize_error()[0] == '\0');
+    CHECK(eq4(b, 1, 2, 3, 4));
+    CHECK(eq4(p, 9.5f, 9, 8.5f, 8));
+    CHECK(a_kernel_since_stores(k0, bt));
+    CHECK(a_kernel_since_stores(k0, pt));
+    CHECK(GC_COUNTS[0] - d0 == 2);
   }
 
   TEST_REPORT();
