@@ -224,9 +224,14 @@ symbols by their precedence with the precedence-maximal unary symbol at weight 0
 `narrowq` closes an existential goal by best-first narrowing (the critical-goal queue) and gives up
 at once on a ground one. A step that gives up early hands its time on. Then the finite-model finder
 resumes (0.22 of the wall, at most 14 s), and the clausal configurations of `TPTP_UEQ_CLAUSAL` and
-the superposition lists share the rest. `--ueq-lane=NAME` runs one of those steps alone with the
-whole wall (a completion lane, `fmb`, or a configuration of `TPTP_UEQ_CLAUSAL`), to time the lanes
-one by one, and `tools/casc/fit_inproc_ueq.py` simulates schedules on such runs.
+the superposition lists share the rest. The steps fill at most 0.72 of the wall: on a satisfiable
+unit-equality problem (SAT and FNT have some) no completion lane gives up, so the steps run to their
+ends, and the resume, which finds most of those models within a second or two, needs the time left.
+`--ueq-lane=NAME` runs one of those steps alone with the whole wall (a completion lane, `fmb`, or a
+configuration of `TPTP_UEQ_CLAUSAL`), to time the lanes one by one, and
+`tools/casc/fit_inproc_ueq.py` simulates schedules on such runs, on runs of the lanes under the
+limited resource strategy at their slot walls (which plan their pruning against the wall), and on
+runs of the finder alone (`THVM_TPTP_LANE=fmb`).
 
 On other untyped input (FOF, and CNF beyond unit equality) the portfolio runs the finite-model
 finder's first slot, then the EPR branch or the clausal lists in order, each for a fraction of the
