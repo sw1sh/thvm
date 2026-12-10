@@ -16,9 +16,10 @@
 // claimed; past the label range, a problem true when every atom is true is
 // Satisfiable and one with a negation or a conjecture is not; the
 // symmetry breaking numbers typed input's constants as declared and
-// untyped input's as the text first names them, each inferred sort's
-// apart; the multi-sorted search grows a monotonic sort by a quarter after
-// a cheap refutation;
+// untyped input's as the text first names them, those on a chain of
+// ground binary facts first and along it, each inferred sort's apart; the
+// multi-sorted search grows a monotonic sort by a quarter after a cheap
+// refutation;
 // a model the check rejects (the test hook g_fmb_corrupt negates the found
 // predicate tables) is not printed; arithmetic (TFA), polymorphic (TF1)
 // and higher-order (TH0) input is never claimed; THVM_ATP_FMB=0 makes the
@@ -381,7 +382,7 @@ int main(void) {
     for (int i = 0; i < 4; i++) {
       lab[i] = pc_intern(text_order[i]);
     }
-    static const int at[4] = { 2, 0, 3, 1 };   // sym[] holds s1, s3, s0, s2
+    static const int at[4] = { 2, 0, 3, 1 };   // sym[] holds s2, s0, s3, s1
     memset(&g_fmb, 0, sizeof g_fmb);
     g_fmb.nsym = 4u;
     g_fmb.sym = (FmbSym *)calloc(4, sizeof(FmbSym));
@@ -403,6 +404,42 @@ int main(void) {
             typed ? "declaration order" : "first occurrence order");
       printf("  sym_order %s: %s\n", typed ? "typed" : "untyped", got);
     }
+    g_fmb_typed = 0;
+    // Untyped, with the facts next(s2, s3), next(s1, s2), next(s0, s1) in
+    // that order: along them from s0, the constant no fact enters.
+    g_fmb.sym = (FmbSym *)realloc(g_fmb.sym, 5u * sizeof(FmbSym));
+    memset(&g_fmb.sym[4], 0, sizeof(FmbSym));
+    g_fmb.sym[4].pred = 1u;
+    g_fmb.sym[4].arity = 2u;
+    g_fmb.nsym = 5u;
+    // A fourth fact next(s0, s2) branches: the text order again.
+    static u32 facts[48] = {
+      2u, 3u, FMB_K_PRED, 4u, 0u, 1u, FMB_K_FUN | 256u, 0u, 0u, FMB_K_FUN | 256u, 2u, 1u,
+      2u, 3u, FMB_K_PRED, 4u, 0u, 1u, FMB_K_FUN | 256u, 3u, 0u, FMB_K_FUN | 256u, 0u, 1u,
+      2u, 3u, FMB_K_FUN | 256u, 1u, 0u, FMB_K_PRED, 4u, 0u, 1u, FMB_K_FUN | 256u, 3u, 1u,
+      2u, 3u, FMB_K_PRED, 4u, 0u, 1u, FMB_K_FUN | 256u, 1u, 0u, FMB_K_FUN | 256u, 0u, 1u,
+    };
+    u64 facts_off[4] = { 0u, 12u, 24u, 36u };
+    g_fmb.cl = facts;
+    g_fmb.cl_off = facts_off;
+    for (u32 nf = 3u; nf <= 4u; nf++) {
+      g_fmb.ncl = nf;
+      free(g_fmb.cord);
+      g_fmb.cord = NULL;
+      u32 n = 0u;
+      const u32 *o = fmb_const_order(&n);
+      char got[64] = "";
+      for (u32 k = 0; o != NULL && k < n; k++) {
+        snprintf(got + strlen(got), sizeof got - strlen(got), "%s ",
+                 pc_sym[pc_ix_of(g_fmb.sym[o[k]].lab)]);
+      }
+      check(strcmp(got, nf == 3u ? "s0 s1 s2 s3 " : "s3 s2 s1 s0 ") == 0, "sym_order",
+            nf == 3u ? "along a chain of ground binary facts" : "not along facts that branch");
+      printf("  sym_order untyped with %u facts: %s\n", nf, got);
+    }
+    g_fmb.cl = NULL;
+    g_fmb.cl_off = NULL;
+    g_fmb.ncl = 0u;
     g_fmb_typed = 0;
     fmb_reset();
     pc_sym_reset();

@@ -122,12 +122,22 @@ HWV state-machine problems declare their states `constB0` to `constB200`
 along `nextState` and list their clock facts from `constB200` down:
 numbered as the text names them, HWV044_10 had no model at 15 s; numbered
 as declared, the multi-sorted search refutes sizes 1 to 11 and finds the
-model at 12 in 0.05 s (Vampire 0.2 s). Each sort the inference below
-finds numbers its constants on its own, in the single-sorted climb as in
-the multi-sorted search (`fmb_const_chain`): a model permuted within each
-sort stays a model of the flat clauses. Numbered as one sequence, the
-three bit indices of HWV042-2 cut into its chain of states, and the climb
-took 2.5 s to refute sizes 1 to 15 and claim 16; numbered apart, 0.03 s.
+model at 12 in 0.05 s (Vampire 0.2 s). Untyped input has no
+declarations, so its constants on chains of ground binary facts `p(c, d)`
+(no constant with two successors or two predecessors under `p`) come
+first, breadth first along the facts from each constant no fact enters
+(`fmb_fact_order`): HWV042+2 lists its clock and `nextState` facts from
+`constB200` down, and numbered as named the climb stopped at 11 elements;
+from `constB0` on it claims the model at 16 after 21 conflicts. Facts that
+branch keep the text order: ordered along them, the KRS status constants
+slowed KRS198+1's model from 1.6 s to 3.0 s, and 16 KRS problems the
+portfolio decides in 2 to 11 s timed out. Each
+sort the inference below finds numbers its constants on its own, in the
+single-sorted climb as in the multi-sorted search (`fmb_const_chain`): a
+model permuted within each sort stays a model of the flat clauses.
+Numbered as one sequence, the three bit indices of HWV042-2 cut into its
+chain of states, and the climb took 2.5 s to refute sizes 1 to 15 and
+claim 16; numbered apart, 0.03 s.
 The extension of the order to unary function cells (with at most 32
 constants) assumes one permutation of the whole domain, so it is left out
 when the constants span two sorts.

@@ -251,11 +251,178 @@ fn u32 fmb_name_hash(const char *s) {
   return h;
 }
 
+// A binary predicate whose ground facts form chains: no constant has two
+// successors or two predecessors under it.  edge[3e..3e+2] is (predicate,
+// from, to); the facts of other predicates are dropped, the rest keep
+// their order as pairs (from, to).  The number kept, or 0xFFFFFFFF when
+// memory runs out.
+static u32 fmb_chain_facts(u32 *edge, u32 ne) {
+  u32 ns = g_fmb.nsym;
+  u32 *outc = (u32 *)calloc((size_t)ns + 1u, sizeof(u32));
+  u32 *inc = (u32 *)calloc((size_t)ns + 1u, sizeof(u32));
+  u8 *bad = (u8 *)calloc((size_t)ns + 1u, 1u);
+  u64 *byp = (u64 *)malloc((size_t)ne * sizeof(u64));
+  if (outc == NULL || inc == NULL || bad == NULL || byp == NULL) {
+    free(outc);
+    free(inc);
+    free(bad);
+    free(byp);
+    return 0xFFFFFFFFu;
+  }
+  for (u32 e = 0; e < ne; e++) {
+    byp[e] = ((u64)edge[3u * e] << 32) | e;
+  }
+  qsort(byp, ne, sizeof(u64), fmb_u64_cmp);
+  for (u32 lo = 0, hi = 0; lo < ne; lo = hi) {
+    u32 p = (u32)(byp[lo] >> 32);
+    for (hi = lo; hi < ne && (u32)(byp[hi] >> 32) == p; hi++) {
+      u32 e = (u32)byp[hi];
+      if (++outc[edge[3u * e + 1u]] > 1u || ++inc[edge[3u * e + 2u]] > 1u) {
+        bad[p] = 1u;
+      }
+    }
+    for (u32 k = lo; k < hi; k++) {
+      u32 e = (u32)byp[k];
+      outc[edge[3u * e + 1u]] = 0u;
+      inc[edge[3u * e + 2u]] = 0u;
+    }
+  }
+  u32 k = 0u;
+  for (u32 e = 0; e < ne; e++) {
+    if (!bad[edge[3u * e]]) {
+      u32 from = edge[3u * e + 1u], to = edge[3u * e + 2u];
+      edge[2u * k] = from;
+      edge[2u * k + 1u] = to;
+      k++;
+    }
+  }
+  free(outc);
+  free(inc);
+  free(bad);
+  free(byp);
+  return k;
+}
+
+// The constants of untyped input on ground binary facts p(c, d), c != d,
+// of a predicate whose facts form chains (fmb_chain_facts), ranked breadth
+// first along them: from each constant no fact enters, in the order of
+// the text, then from those left (cycles).  The text of a bounded model
+// checking problem may list its facts from the last state down: numbered
+// as named, HWV042+2's climb ran against its chain of states and stopped
+// at 11 elements; from constB0 on, the model at 16 takes 21 conflicts.
+// Facts that branch are left alone: ordered along them, the KRS status
+// constants slowed KRS198+1's model from 1.6 s to 3.0 s.  key[0..m) as
+// fmb_const_rank makes it (rank << 32 | symbol); 0 when memory runs out.
+static int fmb_fact_order(u64 *key, u32 m) {
+  u32 ns = g_fmb.nsym, ne = 0u;
+  u32 *edge = (u32 *)malloc(((size_t)g_fmb.ncl + 1u) * 3u * sizeof(u32));
+  if (edge == NULL) {
+    return 0;
+  }
+  for (u32 ci = 0; ci < g_fmb.ncl; ci++) {
+    const u32 *w = g_fmb.cl + g_fmb.cl_off[ci];
+    if (w[0] != 2u || w[1] != 3u) {
+      continue;
+    }
+    u32 c[2] = { 0xFFFFFFFFu, 0xFFFFFFFFu }, pv[2] = { 0u, 0u }, ps = 0u;
+    int npred = 0, ok = 1;
+    u32 p = 2u;
+    for (u32 i = 0; i < 3u && ok; i++) {
+      u32 kind = w[p] & 0xFFu, neg = (w[p] >> 8) & 1u;
+      const FmbSym *s = &g_fmb.sym[w[p + 1u]];
+      if (kind == FMB_K_PRED && !neg && s->arity == 2u && npred == 0) {
+        ps = w[p + 1u];
+        pv[0] = w[p + 2u];
+        pv[1] = w[p + 3u];
+        npred = 1;
+        p += 4u;
+      } else if (kind == FMB_K_FUN && neg && s->arity == 0u && w[p + 2u] < 2u &&
+                 c[w[p + 2u]] == 0xFFFFFFFFu) {
+        c[w[p + 2u]] = w[p + 1u];
+        p += 3u;
+      } else {
+        ok = 0;
+      }
+    }
+    if (ok && npred && pv[0] != pv[1] && c[0] != 0xFFFFFFFFu && c[1] != 0xFFFFFFFFu) {
+      edge[3u * ne] = ps;
+      edge[3u * ne + 1u] = c[pv[0]];
+      edge[3u * ne + 2u] = c[pv[1]];
+      ne++;
+    }
+  }
+  ne = (ne > 0u) ? fmb_chain_facts(edge, ne) : 0u;
+  if (ne == 0u || ne == 0xFFFFFFFFu) {
+    free(edge);
+    return ne == 0u;
+  }
+  u32 *start = (u32 *)calloc((size_t)ns + 1u, sizeof(u32));
+  u32 *fill = (u32 *)malloc(((size_t)ns + 1u) * sizeof(u32));
+  u32 *indeg = (u32 *)calloc((size_t)ns + 1u, sizeof(u32));
+  u32 *order = (u32 *)malloc(((size_t)ns + 1u) * sizeof(u32));
+  u32 *adj = (u32 *)malloc((size_t)ne * sizeof(u32));
+  u8 *seen = (u8 *)calloc((size_t)ns + 1u, 1u);
+  int ok = start != NULL && fill != NULL && indeg != NULL && order != NULL && adj != NULL && seen != NULL;
+  if (ok) {
+    for (u32 e = 0; e < ne; e++) {
+      start[edge[2u * e] + 1u]++;
+      indeg[edge[2u * e + 1u]]++;
+    }
+    for (u32 i = 0; i < ns; i++) {
+      start[i + 1u] += start[i];
+      fill[i] = start[i];
+    }
+    for (u32 e = 0; e < ne; e++) {
+      adj[fill[edge[2u * e]]++] = edge[2u * e + 1u];
+    }
+    qsort(key, m, sizeof(u64), fmb_u64_cmp);
+    u32 nord = 0u;
+    for (int pass = 0; pass < 2; pass++) {
+      for (u32 k = 0; k < m; k++) {
+        u32 i = (u32)key[k];
+        if (seen[i] || (start[i + 1u] == start[i] && indeg[i] == 0u) || (pass == 0 && indeg[i] != 0u)) {
+          continue;
+        }
+        u32 head = nord;
+        order[nord++] = i;
+        seen[i] = 1u;
+        while (head < nord) {
+          u32 x = order[head++];
+          for (u32 j = start[x]; j < start[x + 1u]; j++) {
+            if (!seen[adj[j]]) {
+              seen[adj[j]] = 1u;
+              order[nord++] = adj[j];
+            }
+          }
+        }
+      }
+    }
+    for (u32 r = 0; r < nord; r++) {
+      fill[order[r]] = r;
+    }
+    for (u32 k = 0; k < m; k++) {
+      u32 i = (u32)key[k];
+      if (seen[i]) {
+        key[k] = ((u64)(0x40000000u + fill[i]) << 32) | i;
+      }
+    }
+  }
+  free(edge);
+  free(start);
+  free(fill);
+  free(indeg);
+  free(order);
+  free(adj);
+  free(seen);
+  return ok;
+}
+
 // The rank of each constant in the symmetry order, into key[]: on typed
 // input its declaration, else its first occurrence in the text (the
 // parser's symbol table order); Vampire's fmbsso=occurrence numbers the
-// symbols the same way.  Constants the input lacks (Skolem constants)
-// come last.  0 when memory runs out.
+// symbols the same way.  Untyped input's constants on ground binary facts
+// come first, along them (fmb_fact_order).  Constants the input lacks
+// (Skolem constants) come last.  0 when memory runs out.
 static int fmb_const_rank(u64 *key, u32 *m) {
   u32 cap = 0u, *tab = NULL;
   if (g_fmb_typed && g_fmb_ndecl > 0u) {
@@ -297,8 +464,9 @@ static int fmb_const_rank(u64 *key, u32 *m) {
     }
     key[(*m)++] = ((u64)rank << 32) | i;
   }
+  int ok = (tab != NULL) || fmb_fact_order(key, *m);
   free(tab);
-  return 1;
+  return ok;
 }
 
 // The constants in the symmetry order (fmb_const_rank), the sequence of
