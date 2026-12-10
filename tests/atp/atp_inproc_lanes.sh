@@ -20,6 +20,9 @@
 #   RNG131-1: the flatterm normalizer ordered an instance of an unorientable
 #     rule by KBO in an LPO run, and each goal check's normalization ran to
 #     its step budget instead of joining.
+#   RNG130-1: the proof's goal steps, recorded by the Term-side rewriter,
+#     reached two normal forms that do not join where the search's flatterm
+#     goal check joined, and the proof was withheld.
 #
 # Usage: tests/atp/atp_inproc_lanes.sh [bin/tptp_inproc [bin/FindProof]]
 #   WALL (default 30) is each proof case's --wall.  Run from a built tree
@@ -38,21 +41,29 @@ szs() {
   sed -n 's/^% SZS status \([A-Za-z]*\).*/\1/p' "$1" | head -1
 }
 
-while read -r lane prob why; do
-  "$INPROC" --ueq-lane="$lane" --wall="$WALL" --proof "$DATA/$prob.p" > "$TMP/$prob.out" 2>/dev/null
+# prove LABEL PROB WHY CMD...: CMD --proof on PROB is Unsatisfiable with a
+# proof FindProof --check verifies.
+prove() {
+  local label=$1 prob=$2 why=$3
+  shift 3
+  "$@" --proof "$DATA/$prob.p" > "$TMP/$prob.out" 2>/dev/null
+  local status verdict=
   status=$(szs "$TMP/$prob.out")
   sed -n '/^% SZS output start/,/^% SZS output end/p' "$TMP/$prob.out" > "$TMP/$prob.proof"
-  verdict=
   if [ -s "$TMP/$prob.proof" ]; then
     THVM_PROOFCHECK_WALL=60 "$FP" --szs --check "$TMP/$prob.proof" > "$TMP/$prob.check" 2>/dev/null
     verdict=$(szs "$TMP/$prob.check")
   fi
   if [ "$status" = Unsatisfiable ] && [ "$verdict" = VerifiedGood ]; then
-    echo "  ok: $lane $prob ($why)"
+    echo "  ok: $label $prob ($why)"
   else
-    echo "  FAIL: $lane $prob ($why): status ${status:-none}, proof check ${verdict:-none}"
+    echo "  FAIL: $label $prob ($why): status ${status:-none}, proof check ${verdict:-none}"
     fail=1
   fi
+}
+
+while read -r lane prob why; do
+  prove "$lane" "$prob" "$why" "$INPROC" --ueq-lane="$lane" --wall="$WALL"
 done <<'EOF'
 encompass GRP752-1 trace past the default cap
 unfold-tgt-bd GRP727-1 definition trace ids
@@ -62,16 +73,10 @@ EOF
 LPO_GOAL="--preset=none --horn=0 --fof-sat=0 --ord=lpo --sym-prec=arity --spb-goal
           --cp-weight=0 --awr=1:32 --backward-demod --forward-subsume --lrs --def-unfold=1"
 while read -r prob why; do
-  "$FP" $LPO_GOAL --wall="$WALL" --szs "$DATA/$prob.p" > "$TMP/$prob.out" 2>&1
-  status=$(szs "$TMP/$prob.out")
-  if [ "$status" = Unsatisfiable ]; then
-    echo "  ok: FindProof LPO_GOAL $prob ($why)"
-  else
-    echo "  FAIL: FindProof LPO_GOAL $prob ($why): status ${status:-none}"
-    fail=1
-  fi
+  prove "FindProof LPO_GOAL" "$prob" "$why" "$FP" $LPO_GOAL --wall="$WALL" --szs
 done <<'EOF'
 RNG131-1 unorientable instances ordered by LPO
+RNG130-1 goal steps replayed in the search's order
 EOF
 
 # The lane's own time (THVM_ATP_VERBOSE), so the process start-up is not
