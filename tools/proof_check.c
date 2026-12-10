@@ -4525,6 +4525,239 @@ static int pc_cnf_step_matches(Term parent, Term conclusion) {
   return matches;
 }
 
+// The FOF clausifier's definitional CNF names subformulas with fresh
+// predicates numbered across the problem (`def<n>`): fol_pg_extract_clauses
+// at the naming threshold, or fol_tseitin_extract_clauses.  A step's group
+// is every cnf_transformation step of its parent that uses such a name.
+// The CNF is replayed on the parent's matrix, and one shift n = k + o must
+// map the replay's k-th name to the proof's so that every clause of the
+// group is a clause of the replay, up to literal order and variable
+// renaming.  The replay is a conservative extension of the parent, and so
+// is any part of it under an injective renaming of its names, once each
+// name is fresh (pc_sk_fresh).
+
+// The number that ends L's name, its prefix in pre[cap]; -1 when the name
+// does not end in digits.
+static long pc_name_number(u32 L, char *pre, size_t cap) {
+  const char *nm = pc_sym[L - PC_LAB_BASE];
+  size_t len = strlen(nm), d = len;
+  while (d > 0 && nm[d - 1] >= '0' && nm[d - 1] <= '9') {
+    d--;
+  }
+  if (d == len || d == 0 || d >= cap || len - d > 9) {
+    return -1;
+  }
+  memcpy(pre, nm, d);
+  pre[d] = '\0';
+  return atol(nm + d);
+}
+
+// The names step j introduces under prefix pre (or any, setting pre when
+// it is empty): predicate symbols outside the problem and the parent
+// whose name ends in a number.  Appends their labels to out (at most
+// cap); the count found.
+static int pc_defcnf_names(int j, char *pre, size_t pre_cap, u32 *out, int *n, int cap) {
+  static int *stamp = NULL, *buf = NULL;
+  static int scap = 0;
+  if (scap < pc_nsyms + 1) {
+    free(stamp);
+    free(buf);
+    scap = pc_nsyms + 1;
+    stamp = (int *)malloc((size_t)scap * sizeof(int));
+    buf = (int *)malloc((size_t)scap * sizeof(int));
+    if (stamp == NULL || buf == NULL) {
+      scap = 0;
+      return 0;
+    }
+  }
+  for (int q = 0; q < pc_nsyms; q++) {
+    stamp[q] = -1;
+  }
+  const PcStep *st = &pc_steps[j];
+  int nb = 0, found = 0;
+  pc_collect_labels(st->formula, stamp, 1, buf, &nb, pc_nsyms);
+  for (int k = 0; k < nb; k++) {
+    u32 L = PC_LAB_BASE + (u32)buf[k];
+    char p[32];
+    if (pc_label_in_prob(L) || !(pc_label_modes(st->formula, L) & 1) ||
+        pc_step_has(st->par[0], L) || pc_name_number(L, p, sizeof p) < 0) {
+      continue;
+    }
+    if (pre[0] == '\0') {
+      snprintf(pre, pre_cap, "%s", p);
+    } else if (strcmp(pre, p) != 0) {
+      continue;
+    }
+    found++;
+    int dup = 0;
+    for (int q = 0; q < *n && !dup; q++) {
+      dup = (out[q] == L);
+    }
+    if (!dup && *n < cap) {
+      out[(*n)++] = L;
+    }
+  }
+  return found;
+}
+
+// Atom labels of the replay's names, k < nn, replaced by map[k].
+static Term pc_defcnf_relabel(Term t, const u32 *map, u32 nn) {
+  if (term_tag(t) != TAG_CTR) {
+    return t;
+  }
+  u32 L = term_ext(t);
+  u32 n = term_ctr_n(t);
+  int name = L >= FOL_LAB_TSEITIN_BASE && L - FOL_LAB_TSEITIN_BASE < nn;
+  if (!name && L != PC_LAB_OR && L != PC_LAB_NOT) {
+    return t;
+  }
+  if (n == 0u) {
+    return name ? term_new_ctr(map[L - FOL_LAB_TSEITIN_BASE], NULL, 0u) : t;
+  }
+  Term stk[REWRITE_MAX_ARITY];
+  Term *kids = term_kids_buf(stk, n);
+  for (u32 i = 0; i < n; i++) {
+    kids[i] = name ? term_ctr_at(t, i) : pc_defcnf_relabel(term_ctr_at(t, i), map, nn);
+  }
+  Term r = term_new_ctr(name ? map[L - FOL_LAB_TSEITIN_BASE] : L, kids, n);
+  term_kids_release(kids, stk);
+  return r;
+}
+
+#define PC_DEFCNF_GROUP 4096
+#define PC_DEFCNF_NAMES 4096
+static int  g_dc_grp[PC_DEFCNF_GROUP];
+static int  g_dc_ng = 0;
+static u32  g_dc_names[PC_DEFCNF_NAMES], g_dc_map[PC_DEFCNF_NAMES];
+
+// Whether the replay of the parent's definitional CNF holds the group's
+// clauses (g_dc_grp[0..g_dc_ng), names g_dc_names[0..nn) under prefix
+// pre, the smallest numbered nmin).
+static int pc_defcnf_replay_matches(int p, const char *pre, int nn, long nmin) {
+  Term matrix = pc_strip_forall(pc_steps[p].formula);
+  if (pc_has_quant(matrix) || nn <= 0) {
+    return 0;
+  }
+  u64 mark = HEAP_NEXT;
+  u32 saved_ts = g_fol_tseitin_next;
+  u8 saved_out = g_fol_ts_out;
+  const char *env_nm = getenv("THVM_ATP_FOF_NM");
+  u32 nms[3] = {8u, 2u, env_nm != NULL ? (u32)atoi(env_nm) : 8u};
+  int verdict = 0;
+  for (int m = 0; m < 4 && !verdict; m++) {
+    if (m == 2 && (nms[2] == 8u || nms[2] == 2u || nms[2] == 0u)) {
+      continue;
+    }
+    fol_reset_tseitin();
+    u32 nc = 0u;
+    FolClause **cl = m < 3 ? fol_pg_extract_clauses(matrix, nms[m], &nc)
+                           : fol_tseitin_extract_clauses(matrix, &nc);
+    u32 nrep = g_fol_tseitin_next;
+    Term *rt = NULL;
+    if (cl != NULL && !g_fol_ts_out && nrep > 0u && nrep <= PC_DEFCNF_NAMES) {
+      rt = (Term *)calloc((size_t)nc + 1u, sizeof(Term));
+    }
+    for (u32 i = 0; rt != NULL && i < nc; i++) {
+      for (u32 l = 0; l < cl[i]->n_lits; l++) {
+        Term lit = cl[i]->lits[l].sign ? fol_mk_not(cl[i]->lits[l].atom) : cl[i]->lits[l].atom;
+        rt[i] = (rt[i] == 0) ? lit : fol_mk_or(rt[i], lit);
+      }
+    }
+    for (u32 k0 = 0; rt != NULL && k0 < nrep && !verdict && nmin >= (long)k0; k0++) {
+      long o = nmin - (long)k0;
+      for (u32 k = 0; k < nrep; k++) {
+        char nm[64];
+        snprintf(nm, sizeof nm, "%s%ld", pre, o + (long)k);
+        // Only the group's own fresh names: a replay name never stands
+        // for a symbol of the problem or of another record.
+        u32 L = pc_lookup(nm);
+        int fresh = 0;
+        for (int q = 0; q < nn && !fresh && L != PC_NOT_FOUND; q++) {
+          fresh = (g_dc_names[q] == L);
+        }
+        g_dc_map[k] = fresh ? L : FOL_LAB_TSEITIN_BASE + k;
+      }
+      u64 omark = HEAP_NEXT;
+      int all = 1;
+      for (int g = 0; g < g_dc_ng && all; g++) {
+        Term shape = pc_cnf_clause_shape(pc_strip_forall(pc_steps[g_dc_grp[g]].formula));
+        int hit = 0;
+        for (u32 i = 0; shape != 0 && i < nc && !hit; i++) {
+          hit = rt[i] != 0 && pc_clause_variant(pc_defcnf_relabel(rt[i], g_dc_map, nrep), shape);
+        }
+        all = hit;
+      }
+      HEAP_NEXT = omark;
+      verdict = all;
+    }
+    free(rt);
+    if (cl != NULL) {
+      for (u32 i = 0; i < nc; i++) {
+        fol_clause_free(cl[i]);
+      }
+      free(cl);
+    }
+  }
+  g_fol_tseitin_next = saved_ts;
+  g_fol_ts_out = saved_out;
+  HEAP_NEXT = mark;
+  return verdict;
+}
+
+static int pc_defcnf_group_matches(int idx) {
+  const PcStep *st = &pc_steps[idx];
+  if (st->n_parents != 1 || st->par_compound || st->par[0] < 0 || pc_dangling) {
+    return 0;
+  }
+  int p = st->par[0];
+  char pre[32] = "";
+  int nn = 0;
+  if (pc_defcnf_names(idx, pre, sizeof pre, g_dc_names, &nn, PC_DEFCNF_NAMES) == 0) {
+    return 0;
+  }
+  // One verdict per group, for the group's members only.
+  static const PcStep *c_steps = NULL;
+  static int c_nstep = -1, c_par = -1, c_verdict = 0;
+  if (!(c_steps == pc_steps && c_nstep == pc_nstep && c_par == p)) {
+    c_steps = pc_steps;
+    c_nstep = pc_nstep;
+    c_par = p;
+    c_verdict = 0;
+    g_dc_ng = 0;
+    nn = 0;
+    int ok = 1;
+    for (int j = 0; j < pc_nstep && ok; j++) {
+      const PcStep *o = &pc_steps[j];
+      if (o->n_parents != 1 || o->par[0] != p || o->par_compound ||
+          strcmp(o->rule_name, "cnf_transformation") != 0 ||
+          pc_defcnf_names(j, pre, sizeof pre, g_dc_names, &nn, PC_DEFCNF_NAMES) == 0) {
+        continue;
+      }
+      ok = g_dc_ng < PC_DEFCNF_GROUP && nn < PC_DEFCNF_NAMES;
+      if (ok) {
+        g_dc_grp[g_dc_ng++] = j;
+      }
+    }
+    long nmin = -1;
+    for (int q = 0; q < nn && ok; q++) {
+      const char *why = NULL;
+      char pq[32];
+      long v = pc_name_number(g_dc_names[q], pq, sizeof pq);
+      ok = pc_sk_fresh(g_dc_grp[0], g_dc_names[q], 0, &why) == PC_VALID;
+      if (nmin < 0 || v < nmin) {
+        nmin = v;
+      }
+    }
+    c_verdict = ok && pc_defcnf_replay_matches(p, pre, nn, nmin);
+  }
+  for (int g = 0; g < g_dc_ng; g++) {
+    if (g_dc_grp[g] == idx) {
+      return c_verdict;
+    }
+  }
+  return 0;
+}
+
 // The clause `t` with every atom L(s,t) turned into s = t, or 0 past
 // the depth bound.  Only connectives are entered: L is a predicate.
 static Term pc_ep_unproxy(Term t, u32 L, u32 depth) {
@@ -4854,6 +5087,12 @@ static int pc_check_entail(const PcStep *st, const char **why) {
       strcmp(st->rule_name, "cnf_transformation") == 0 &&
       pc_cnf_step_matches(par[0], st->formula)) {
     *why = "clause of the distributed universal matrix";
+    return PC_VALID;
+  }
+  if (st->n_parents == 1 && !st->par_compound &&
+      strcmp(st->rule_name, "cnf_transformation") == 0 &&
+      pc_defcnf_group_matches((int)(st - pc_steps))) {
+    *why = "a clause of the parent's definitional CNF";
     return PC_VALID;
   }
   if (st->n_parents == 1 && !st->par_compound && st->new_sym[0] == '\0' &&

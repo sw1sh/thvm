@@ -738,6 +738,32 @@ static void test_tight_skolem_proof(void) {
   unlink(tmp);
 }
 
+// a1's disjunction of three conjunctions would distribute to 27 clauses,
+// past the naming threshold 8: the clausifier names two of them
+// (fol_pg_extract_clauses), and CheckProof replays that CNF.
+static void test_definitional_cnf_proof(void) {
+  const char *name = "definitional CNF";
+  char tmp[] = "/tmp/test_atp_dcnf_XXXXXX";
+  if (!write_problem(tmp, "fof(a1, axiom, ![X]: ((p1(X) & p2(X) & p3(X)) | "
+                          "(q1(X) & q2(X) & q3(X)) | (r1(X) & r2(X) & r3(X)))).\n"
+                          "fof(a2, axiom, ~p1(a)).\n"
+                          "fof(a3, axiom, ~q2(a)).\n"
+                          "fof(goal, conjecture, r3(a)).\n")) {
+    check(0, name, "mkstemp failed");
+    return;
+  }
+  static const char *const flags[] = {"--fof-sup=1", "--fof-sup-only=env", "--fol-sup=1",
+                                      "--fmb=0"};
+  run_proof(tmp, 10, flags, 4, NULL);
+  char what[66000];
+  snprintf(what, sizeof what, "want a Theorem through named subformulas:\n%s", g_out);
+  check(strstr(g_out, "SZS status Theorem") != NULL &&
+            strstr(g_out, "new_symbols(definition, [def") != NULL,
+        name, what);
+  check_proof_verified(name);
+  unlink(tmp);
+}
+
 // Vampire's naming (fol_name_vampire, THVM_ATP_FOF_VNM=1) at threshold 2:
 // a1's disjunction names both conjunctions (one-way definitions), a2's
 // equivalence both of its sides (equivalences).  The proof folds the
@@ -1062,6 +1088,7 @@ int main(void) {
   test_vampire_naming();
   test_tgt_nested_definitions();
   test_tight_skolem_proof();
+  test_definitional_cnf_proof();
   test_iff_naming();
   test_quantified_nnf();
   test_structural_skolemization();
