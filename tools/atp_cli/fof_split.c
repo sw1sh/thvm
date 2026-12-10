@@ -2056,6 +2056,7 @@ typedef struct {
   u8     input_eq_resolution;
   int    sos;         // 0 engine default, or an explicit FOF_SOS mode
   u8     unfold_defs; // 1 unfold non-recursive function definitions before saturation
+  u8     fde;         // 1 only the function definition unfolding (Vampire fde=all)
   u8     tgt;         // 1 Twee goal transformation: ground goal subterm definitions
   u8     vq;          // 1 Vampire's passive container (cnf_set_vq)
   u8     ep;          // Vampire's equality proxy: 0 off, 1 R, 2 RS, 3 RST (FOF_EP_*)
@@ -3240,6 +3241,8 @@ static int fof_clausal_prepass_body(FolClause **cls, const u8 *ccnj, int ncl,
     if (s->status == ATP_RUNNING && HEAP_NEXT < heap_lim) {
       cnf_unfold_definitions(s);
     }
+  } else if (s->status == ATP_RUNNING && cfg->fde && HEAP_NEXT < heap_lim) {
+    cnf_unfold_definitions(s);
   }
   if (s->status == ATP_RUNNING && cfg->slsq > 0u) {
     cnf_arm_slsq(s, cfg->slsq);
@@ -4837,7 +4840,7 @@ static const FofPpCfg FOF_SUP_SINE_XTRA[] = {
   {.name = "vamp-sx-thf", .select = CNF_SELECT_NEG_EQ_LARGEST_ANY, .avatar = 1, .sac = 1, .sup = 1,
    .discount = 1, .lrs = 1, .sos = FOF_SOS_ACTIVE_AXIOMS, .urr = 1, .fsr = 1, .der = 1,
    .awr_age = 1, .awr_wt = 1, .goal_tier = -1, .sine = -1, .input_eq_resolution = 1u,
-   .formula_sine = &FOF_SINE_X_SD2, .share = 0.16},
+   .fde = 1u, .formula_sine = &FOF_SINE_X_SD2, .share = 0.16},
   {.name = "vamp-sx-lrsrev", .select = CNF_SELECT_MAXIMAL_NEG, .avatar = 1, .sup = 1,
    .discount = 1, .lrs = 1, .rev_pol = 1, .fsr = 1,
    .awr_age = 1, .awr_wt = 1, .goal_tier = -1, .sine = -1, .input_eq_resolution = 1u,

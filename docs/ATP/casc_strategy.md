@@ -151,6 +151,12 @@ inapplicable:
   constant of its polarity (`fof_updr_constants`, called from
   `fmb_scan_pure` in `tools/atp_cli/fmb.c`), then checks the model as for
   any other pure predicate.
+- **Function definition unfolding in one lane** (`FofPpCfg.fde`,
+  `tools/atp_cli/fof_split.c`): the `vamp-sx-thf` lane rewrites each
+  non-recursive function definition `f(X..) = t` into the other input
+  clauses before saturation (`cnf_unfold_definitions`, `src/fol/sat.c`;
+  Vampire's default `fde=all`), without the rest of `unfold_defs`. Run in
+  every lane it loses more than it gains, so only this lane has it.
 - **Naming nested equivalences** (`fol_name_iff`, `src/fol/cnf.c`): when
   the negation normal form of a record would hold more than 2^16 atoms
   (each `p <=> q` holds `p` and `q` twice), every operand of an
