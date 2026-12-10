@@ -243,10 +243,17 @@ static void prov_serialize_all(FolClause **cls, const int *cls_rec, int ncl,
         pr->text = orig_txt;
       }
     }
+    if (pr->nm_sym != 0u && pr->t_orig != 0) {
+      free(pr->text);
+      pr->text = prov_formula_text(pr->t_orig, pr);
+    }
+    if (pr->t_named != 0) {
+      pr->named = prov_formula_text(pr->t_named, pr);
+    }
     if (pr->t_nnf != 0) pr->nnf = prov_formula_text(pr->t_nnf, pr);
     if (pr->t_sk != 0 && pr->t_sk != pr->t_nnf)
       pr->sk = prov_formula_text(pr->t_sk, pr);
-    pr->t_orig = pr->t_nnf = pr->t_sk = 0;   // heap handles die with the load pass
+    pr->t_orig = pr->t_nnf = pr->t_sk = pr->t_named = 0;   // heap handles die with the load pass
   }
 }
 
@@ -330,7 +337,15 @@ static int prov_emit_rec(FILE *fp, int rec) {
   r->emitted = 1;
   const char *form = r->src_cnf ? "cnf" : "fof";
   const char *intro = prov_intro_src(r->name);
-  if (intro != NULL) {
+  if (r->nm_sym != 0u) {
+    // A definition's body names the group's earlier definitions.
+    for (int q = r->nm_first; q < rec; q++) {
+      if (!prov_emit_rec(fp, q)) return 0;
+    }
+    fprintf(fp, "fof(f%d, plain, %s, introduced(definition, "
+                "[new_symbols(naming, [%s%u])])).\n",
+            rec, r->text, g_fof_def_prefix, r->nm_sym - 1u);
+  } else if (intro != NULL) {
     fprintf(fp, "%s(f%d, %s, %s, %s).\n", form, rec, r->role, r->text, intro);
   } else {
     fprintf(fp, "%s(f%d, %s, %s, file('%s', %s)).\n",
@@ -344,6 +359,19 @@ static int prov_emit_rec(FILE *fp, int rec) {
                 "inference(negated_conjecture, [status(cth)], [%s])).\n",
             rec, r->text, prev);
     snprintf(prev, sizeof prev, "f%d_neg", rec);
+  }
+  if (r->nm_ndef > 0) {
+    if (r->named == NULL) return 0;
+    for (int q = r->nm_def0; q < r->nm_def0 + r->nm_ndef; q++) {
+      if (!prov_emit_rec(fp, q)) return 0;
+    }
+    fprintf(fp, "fof(f%d_nm, plain, %s, inference(definition_folding, [status(thm)], [%s",
+            rec, r->named, prev);
+    for (int q = r->nm_def0; q < r->nm_def0 + r->nm_ndef; q++) {
+      fprintf(fp, ", f%d", q);
+    }
+    fprintf(fp, "])).\n");
+    snprintf(prev, sizeof prev, "f%d_nm", rec);
   }
   if (r->nnf != NULL) {
     fprintf(fp, "fof(f%d_nnf, plain, %s, "
@@ -1429,6 +1457,38 @@ static int fof_route_tseitin(Term sk, u32 bound) {
   return fof_cnf_estimate(sk, cap) > cap;
 }
 static int g_fof_tseitin_recs = 0;   // records clausified definitionally
+
+// A record's NNF above this many atoms has its nested equivalences
+// named (fol_name_iff); SYN007+1.014's would hold 402,653,182.
+#define FOF_IFF_NAME_ATOMS (1u << 16)
+
+// One formula's clauses: NNF, Skolemization, then definitional or
+// distributive CNF.  NULL when the clausifier fails.
+static FolClause **fof_clausify_one(Term f, Term *nnf, Term *sk, u32 *nc, int *ts) {
+  *nnf = fol_nnf(f);
+  *sk = fol_skolemize_min(*nnf);
+  u32 ts0 = g_fol_tseitin_next;
+  u32 nm = fof_naming_threshold();
+  FolClause **recc;
+  *ts = 0;
+  if (nm > 0u) {
+    recc = fol_pg_extract_clauses(*sk, nm, nc);
+    if (g_fol_tseitin_next > ts0) {
+      g_fof_tseitin_recs++;
+      *ts = 1;
+    }
+  } else if (fof_route_tseitin(*sk, fof_distrib_bound())) {
+    recc = fol_tseitin_extract_clauses(*sk, nc);
+    g_fof_tseitin_recs++;
+    *ts = 1;
+  } else {
+    recc = fol_extract_clauses(fol_distribute(*sk), nc);
+    if (g_fol_tseitin_next > ts0) {
+      *ts = 1;
+    }
+  }
+  return recc;
+}
 
 // --- clausal pre-pass SInE cone -------------------------------------------
 // Large non-Horn knowledge bases (the AGT/CSR/MED FOF families run to
@@ -5934,61 +5994,73 @@ static void tp_fof_load(TpProblem *tp, const char *text) {
                    strcmp(rolebuf, "lemma") != 0 && strcmp(rolebuf, "theorem") != 0 &&
                    strcmp(rolebuf, "corollary") != 0 && strcmp(rolebuf, "plain") != 0;
     // Clausify WITHOUT resetting the Skolem counter (fresh across records).
-    u32 sk0 = g_fol_skolem_next;
-    Term nnf = fol_nnf(f);
-    Term sk  = fol_skolemize_min(nnf);
-    u32 ts0 = g_fol_tseitin_next;
-    u32 nc = 0;
-    FolClause **recc;
-    u32 nm = fof_naming_threshold();
-    int rec_tseitin = 0;
-    if (nm > 0u) {
-      recc = fol_pg_extract_clauses(sk, nm, &nc);
-      if (g_fol_tseitin_next > ts0) {
-        g_fof_tseitin_recs++;
-        rec_tseitin = 1;
+    // Nested equivalences whose NNF would explode are named first; each
+    // definition is clausified as a formula of its own.
+    Term *nm_def = NULL;
+    u32 n_nm = 0u;
+    u32 nm_ts0 = g_fol_tseitin_next;
+    Term named = fol_name_iff(f, FOF_IFF_NAME_ATOMS, &nm_def, &n_nm);
+    if (n_nm > 0u && (g_cli_verbose || getenv("THVM_TPTP_TRACE") != NULL)) {
+      fprintf(stderr, "TPTP: record %.*s: %u equivalence operand(s) named\n",
+              (int)(nm_len < 96 ? nm_len : 96), body, n_nm);
+    }
+    int nm_def0 = g_prov_nrec;
+    for (u32 k = 0; k <= n_nm; k++) {
+      Term g = (k == 0u) ? named : nm_def[k - 1u];
+      u32 sk0 = g_fol_skolem_next;
+      u32 ts0 = g_fol_tseitin_next;
+      Term nnf = 0, sk = 0;
+      u32 nc = 0;
+      int rec_tseitin = 0;
+      FolClause **recc = fof_clausify_one(g, &nnf, &sk, &nc, &rec_tseitin);
+      if (fol_labels_exhausted()) {
+        char why[160];
+        snprintf(why, sizeof why, "clausification exhausted the Skolem/definition "
+                 "label space (%u Skolem, %u definition labels)",
+                 g_fol_skolem_next, g_fol_tseitin_next);
+        tp_giveup(why);
       }
-    } else {
-      u32 bound = fof_distrib_bound();
-      if (fof_route_tseitin(sk, bound)) {
-        recc = fol_tseitin_extract_clauses(sk, &nc);
-        g_fof_tseitin_recs++;
-        rec_tseitin = 1;
-      } else {
-        Term cnf_ = fol_distribute(sk);
-        recc = fol_extract_clauses(cnf_, &nc);
-        if (g_fol_tseitin_next > ts0) rec_tseitin = 1;
+      if (recc == NULL) {
+        char why[256];
+        snprintf(why, sizeof why, "clausification failed (record %.*s%s)",
+                 (int)(nm_len < 96 ? nm_len : 96), body,
+                 rec_tseitin ? ", Tseitin" : "");
+        tp_giveup(why);
       }
-    }
-    if (fol_labels_exhausted()) {
-      char why[160];
-      snprintf(why, sizeof why, "clausification exhausted the Skolem/definition "
-               "label space (%u Skolem, %u definition labels)",
-               g_fol_skolem_next, g_fol_tseitin_next);
-      tp_giveup(why);
-    }
-    if (recc == NULL) {
-      char why[256];
-      snprintf(why, sizeof why, "clausification failed (record %.*s%s)",
-               (int)(nm_len < 96 ? nm_len : 96), body,
-               rec_tseitin ? ", Tseitin" : "");
-      tp_giveup(why);
-    }
-    if (rec_ix >= 0)
-      prov_rec_stage(rec_ix, is_conj, orig_f, nnf, sk, sk0, g_fol_skolem_next,
-                     ts0, g_fol_tseitin_next, rec_tseitin, &scope);
-    for (u32 i = 0; i < nc; i++) {
-      fof_cls_reserve(&cls, &ccnj, &cls_rec, &cls_cap, ncl);
-      cls[ncl] = recc[i];
-      ccnj[ncl] = (u8)conj_mark;
-      if (cls_rec != NULL) cls_rec[ncl] = rec_ix;
-      ncl++;
+      int crec = rec_ix;
+      if (rec_ix >= 0 && k == 0u) {
+        prov_rec_stage(rec_ix, is_conj, orig_f, nnf, sk, sk0, g_fol_skolem_next,
+                       ts0, g_fol_tseitin_next, rec_tseitin, &scope);
+        if (n_nm > 0u) {
+          g_prov_rec[rec_ix].t_named = named;
+          g_prov_rec[rec_ix].nm_def0 = rec_ix + 1;
+          g_prov_rec[rec_ix].nm_ndef = (int)n_nm;
+          nm_def0 = rec_ix + 1;
+        }
+      } else if (rec_ix >= 0 && g_prov_on) {
+        char dname[32];
+        int dn = snprintf(dname, sizeof dname, "nm%u", nm_ts0 + k - 1u);
+        crec = prov_rec_new(dname, (size_t)dn, "plain", "", 0);
+        if (crec >= 0) {
+          prov_rec_stage(crec, 0, g, nnf, sk, sk0, g_fol_skolem_next,
+                         ts0, g_fol_tseitin_next, rec_tseitin, &scope);
+          g_prov_rec[crec].nm_sym = nm_ts0 + k;
+          g_prov_rec[crec].nm_first = nm_def0;
+        }
+      }
+      for (u32 i = 0; i < nc; i++) {
+        fof_cls_reserve(&cls, &ccnj, &cls_rec, &cls_cap, ncl);
+        cls[ncl] = recc[i];
+        ccnj[ncl] = (u8)conj_mark;
+        if (cls_rec != NULL) cls_rec[ncl] = crec;
+        ncl++;
+      }
+      free(recc);
     }
     u8 vampire_axiom = strcmp(rolebuf, "axiom") == 0 || strcmp(rolebuf, "plain") == 0 ||
                        strcmp(rolebuf, "definition") == 0;
     g_oe_form[g_oe_nform++] = (FofInputRecord){f, ncl, rec_ix, sine_seed, tp_rec_in_main(n_rec),
                                                vampire_axiom, (u8)(strcmp(rolebuf, "hypothesis") == 0)};
-    free(recc);
   }
   fol_set_poll(NULL);
   if (ncl == 0) tp_giveup("no TPTP records parsed");

@@ -20,7 +20,8 @@
 // an input clause X != c | p(X) enters as p(c).  And SInE goal guessing
 // seeds a formula with a symbol no other formula uses.  And the equality
 // proxy proves with a checked proof and claims no model.  And a saturation
-// after the pure predicate cascade claims a model.  Each run is a FindProof
+// after the pure predicate cascade claims a model.  And nested equivalences
+// are named with checked definitions.  Each run is a FindProof
 // run in a forked child, on tests/atp/data/fof/ and tests/atp/data/ueq/.
 //
 // It links the whole FindProof translation unit; FINDPROOF_LIB renames
@@ -545,6 +546,29 @@ static void test_equality_proxy(void) {
   unlink(tmp2);
 }
 
+// Nested equivalences (fol_name_iff): 17 nested <=> over p1..p9, each
+// twice, whose NNF would hold 393,214 atoms, are named, and the proof prints
+// the definitions and the definition_folding step, which CheckProof
+// confirms by unfolding.
+static void test_iff_naming(void) {
+  const char *name = "nested equivalence naming";
+  char tmp[] = "/tmp/test_atp_nm_XXXXXX";
+  if (!write_problem(tmp, "fof(goal, conjecture, (p1 <=> (p2 <=> (p3 <=> (p4 <=> (p5 <=> (p6 <=> (p7 <=> (p8 <=> (p9 <=> (p1 <=> (p2 <=> (p3 <=> (p4 <=> (p5 <=> (p6 <=> (p7 <=> (p8 <=> p9)))))))))))))))))).\n")) {
+    check(0, name, "mkstemp failed");
+    return;
+  }
+  static const char *const flags[] = {"--fof-sup=1", "--fof-sup-only=env", "--fol-sup=1"};
+  run_proof(tmp, 20, flags, 3, NULL);
+  char what[66000];
+  snprintf(what, sizeof what, "want a Theorem through named equivalences:\n%s", g_out);
+  check(strstr(g_out, "SZS status Theorem") != NULL &&
+            strstr(g_out, "introduced(definition, [new_symbols(naming, [") != NULL &&
+            strstr(g_out, "inference(definition_folding, [status(thm)]") != NULL,
+        name, what);
+  check_proof_verified(name);
+  unlink(tmp);
+}
+
 // Pure predicates (fof_updr, Vampire's updr at the clause level): s is
 // pure, then p, then r, so only a != b is left, and the lane's saturation
 // of it claims CounterSatisfiable.  Without the cascade the clause
@@ -807,6 +831,7 @@ int main(void) {
   test_sine_goal_guessing();
   test_equality_proxy();
   test_updr_saturation();
+  test_iff_naming();
   test_quantified_nnf();
   test_structural_skolemization();
   test_structural_cnf();

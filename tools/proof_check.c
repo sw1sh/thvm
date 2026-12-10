@@ -3832,6 +3832,10 @@ static int pc_check_instantiate(const PcStep *st, const char **why) {
 // conclusion == not(parent) by the NNF fast path or mutual entailment.
 // PC_INVALID only on a countermodel of one direction.
 static int pc_negation_equiv(Term parent, Term concl) {
+  if (term_tag(concl) == TAG_CTR && term_ext(concl) == PC_LAB_NOT && term_ctr_n(concl) == 1u &&
+      pc_alpha_eq(term_ctr_at(concl, 0), parent)) {
+    return PC_VALID;
+  }
   Term negp = fol_mk_not(parent);
   if (pc_alpha_eq(fol_nnf(negp), fol_nnf(concl))) return PC_VALID;
   Term f1[2] = { negp, fol_mk_not(concl) };     // (~parent) & (~concl)
@@ -4425,6 +4429,207 @@ static int pc_ep_replacement_matches(Term clause, Term def, Term conclusion) {
   return matches;
 }
 
+// Vampire's definition_folding: the conclusion is the source parent with
+// subformulas replaced by atoms L(t..) that the other parents define,
+// ![X..] : (L(X..) <=> G).  Unfolding every defined atom of the
+// conclusion, G with t.. for X.. and its bound variables renamed apart,
+// must give back the source up to bound variable names; then the parents
+// entail the conclusion.  A body variable that is neither one of X.. nor
+// bound inside G fails the unfolding.
+typedef struct { u32 L, n; Term atom, body; } PcFoldDef;
+typedef struct { Term t; u32 frame; } PcFoldVar;
+static PcFoldDef *g_pc_fold = NULL;
+static u32        g_pc_fold_cap = 0u;
+static u32        g_pc_fold_n = 0u;
+static PcFoldVar *g_pc_fold_var = NULL;
+static u32        g_pc_fold_var_cap = 0u;
+static u32        g_pc_fold_frame = 0u;
+static u32        g_pc_fold_fresh = 0u;
+static u32        g_pc_fold_budget = 0u;
+
+static int pc_fold_def(Term f, PcFoldDef *d) {
+  Term m = pc_strip_forall(f);
+  if (term_tag(m) != TAG_CTR || term_ext(m) != PC_LAB_IFF || term_ctr_n(m) != 2u) {
+    return 0;
+  }
+  for (u32 side = 0; side < 2u; side++) {
+    Term a = term_ctr_at(m, side), g = term_ctr_at(m, 1u - side);
+    if (term_tag(a) != TAG_CTR || term_ext(a) < PC_LAB_BASE ||
+        (term_ext(a) >= PC_LAB_NOT && term_ext(a) < PC_LAB_EXT)) {
+      continue;
+    }
+    u32 n = term_ctr_n(a), ok = n <= 8u && !pc_has_label(g, term_ext(a));
+    for (u32 i = 0; ok && i < n; i++) {
+      Term x = term_ctr_at(a, i);
+      ok = term_tag(x) == TAG_FVR;
+      for (u32 j = 0; ok && j < i; j++) {
+        ok = term_ext(term_ctr_at(a, j)) != term_ext(x);
+      }
+    }
+    if (ok) {
+      *d = (PcFoldDef){ term_ext(a), n, a, g };
+      return 1;
+    }
+  }
+  return 0;
+}
+
+static int pc_fold_cmp(const void *a, const void *b) {
+  u32 x = ((const PcFoldDef *)a)->L, y = ((const PcFoldDef *)b)->L;
+  return (x > y) - (x < y);
+}
+
+static const PcFoldDef *pc_fold_find(u32 L) {
+  u32 lo = 0u, hi = g_pc_fold_n;
+  while (lo < hi) {
+    u32 mid = lo + (hi - lo) / 2u;
+    if (g_pc_fold[mid].L < L) {
+      lo = mid + 1u;
+    } else {
+      hi = mid;
+    }
+  }
+  return (lo < g_pc_fold_n && g_pc_fold[lo].L == L) ? &g_pc_fold[lo] : NULL;
+}
+
+static int pc_fold_var_fit(u32 id) {
+  if (id >= (1u << 20)) {
+    return 0;
+  }
+  if (id >= g_pc_fold_var_cap) {
+    u32 cap = g_pc_fold_var_cap == 0u ? 256u : g_pc_fold_var_cap;
+    while (cap <= id) {
+      cap *= 2u;
+    }
+    PcFoldVar *nv = (PcFoldVar *)realloc(g_pc_fold_var, (size_t)cap * sizeof *nv);
+    if (nv == NULL) {
+      return 0;
+    }
+    memset(nv + g_pc_fold_var_cap, 0, (size_t)(cap - g_pc_fold_var_cap) * sizeof *nv);
+    g_pc_fold_var = nv;
+    g_pc_fold_var_cap = cap;
+  }
+  return 1;
+}
+
+// t with its defined atoms unfolded.  Frame 0 is the conclusion, whose
+// variables stay; frame f > 0 is one definition body, whose variables
+// read their frame-f bindings.  Zero on failure.
+static Term pc_fold_unfold(Term t, u32 frame, u32 depth) {
+  if (depth > 4096u || g_pc_fold_budget == 0u) {
+    return 0;
+  }
+  g_pc_fold_budget--;
+  if (term_tag(t) == TAG_FVR) {
+    if (frame == 0u) {
+      return t;
+    }
+    u32 id = term_ext(t);
+    return (id < g_pc_fold_var_cap && g_pc_fold_var[id].frame == frame) ? g_pc_fold_var[id].t : 0;
+  }
+  if (term_tag(t) != TAG_CTR) {
+    return t;
+  }
+  u32 lab = term_ext(t), n = term_ctr_n(t);
+  if ((lab == PC_LAB_ALL || lab == PC_LAB_EX) && n == 2u) {
+    Term v = term_ctr_at(t, 0);
+    if (term_tag(v) != TAG_FVR) {
+      return 0;
+    }
+    if (frame == 0u) {
+      Term b = pc_fold_unfold(term_ctr_at(t, 1), 0u, depth + 1u);
+      Term k[2] = { v, b };
+      return b == 0 ? 0 : term_new_ctr(lab, k, 2u);
+    }
+    u32 id = term_ext(v);
+    if (!pc_fold_var_fit(id)) {
+      return 0;
+    }
+    PcFoldVar save = g_pc_fold_var[id];
+    Term fresh = term_new_fvr(g_pc_fold_fresh++);
+    g_pc_fold_var[id] = (PcFoldVar){ fresh, frame };
+    Term b = pc_fold_unfold(term_ctr_at(t, 1), frame, depth + 1u);
+    g_pc_fold_var[id] = save;
+    Term k[2] = { fresh, b };
+    return b == 0 ? 0 : term_new_ctr(lab, k, 2u);
+  }
+  if (n == 0u) {
+    const PcFoldDef *d = pc_fold_find(lab);
+    return (d != NULL && d->n == 0u) ? pc_fold_unfold(d->body, ++g_pc_fold_frame, depth + 1u) : t;
+  }
+  Term stack_kids[8];
+  Term *kids = n <= 8u ? stack_kids : (Term *)malloc((size_t)n * sizeof(Term));
+  if (kids == NULL) {
+    return 0;
+  }
+  Term out = t;
+  for (u32 i = 0; i < n && out != 0; i++) {
+    kids[i] = pc_fold_unfold(term_ctr_at(t, i), frame, depth + 1u);
+    if (kids[i] == 0) {
+      out = 0;
+    }
+  }
+  const PcFoldDef *d = out == 0 ? NULL : pc_fold_find(lab);
+  if (out != 0 && d != NULL && d->n == n) {
+    // n <= 8 (pc_fold_def)
+    u32 inner = ++g_pc_fold_frame;
+    PcFoldVar save[8];
+    u32 ok = 1u, set = 0u;
+    for (; ok && set < n; set++) {
+      u32 id = term_ext(term_ctr_at(d->atom, set));
+      ok = pc_fold_var_fit(id);
+      if (ok) {
+        save[set] = g_pc_fold_var[id];
+        g_pc_fold_var[id] = (PcFoldVar){ kids[set], inner };
+      }
+    }
+    out = ok ? pc_fold_unfold(d->body, inner, depth + 1u) : 0;
+    for (u32 i = ok ? set : set - 1u; i-- > 0u;) {
+      g_pc_fold_var[term_ext(term_ctr_at(d->atom, i))] = save[i];
+    }
+  } else if (out != 0) {
+    out = term_new_ctr(lab, kids, n);
+  }
+  if (kids != stack_kids) {
+    free(kids);
+  }
+  return out;
+}
+
+static int pc_fold_matches(Term source, const Term *defs, u32 ndefs, Term conclusion) {
+  if (ndefs == 0u) {
+    return 0;
+  }
+  if (ndefs > g_pc_fold_cap) {
+    PcFoldDef *nd = (PcFoldDef *)realloc(g_pc_fold, (size_t)ndefs * sizeof *nd);
+    if (nd == NULL) {
+      return 0;
+    }
+    g_pc_fold = nd;
+    g_pc_fold_cap = ndefs;
+  }
+  g_pc_fold_n = 0u;
+  for (u32 i = 0; i < ndefs; i++) {
+    if (!pc_fold_def(defs[i], &g_pc_fold[g_pc_fold_n++])) {
+      return 0;
+    }
+  }
+  qsort(g_pc_fold, g_pc_fold_n, sizeof *g_pc_fold, pc_fold_cmp);
+  for (u32 i = 1; i < g_pc_fold_n; i++) {
+    if (g_pc_fold[i].L == g_pc_fold[i - 1u].L) {
+      return 0;
+    }
+  }
+  u32 m = pc_max_var(conclusion), ms = pc_max_var(source);
+  g_pc_fold_fresh = (m > ms ? m : ms) + 1u;
+  g_pc_fold_budget = 1u << 22;
+  u64 mark = HEAP_NEXT;
+  Term back = pc_fold_unfold(conclusion, 0u, 0u);
+  int matches = back != 0 && pc_alpha_eq(back, source);
+  HEAP_NEXT = mark;
+  return matches;
+}
+
 // Semantic check by the step's status claim(s):
 //   thm (alone or among others) : parents |= conclusion; a countermodel
 //                                 refutes the claim.
@@ -4500,6 +4705,29 @@ static int pc_check_entail(const PcStep *st, const char **why) {
        pc_ep_replacement_matches(par[1], par[0], st->formula))) {
     *why = "equality literals written with their defined proxy";
     return PC_VALID;
+  }
+  if (np >= 2 && !st->par_compound && strcmp(st->rule_name, "definition_folding") == 0) {
+    // The source is the one parent that is not definition-shaped, or
+    // the first when every parent is.
+    u32 src = 0u;
+    for (u32 i = 0; i < (u32)np; i++) {
+      PcFoldDef d;
+      if (!pc_fold_def(par[i], &d)) {
+        src = i;
+        break;
+      }
+    }
+    Term defs[PC_MAX_PARENTS];
+    u32 nd = 0u;
+    for (u32 i = 0; i < (u32)np; i++) {
+      if (i != src) {
+        defs[nd++] = par[i];
+      }
+    }
+    if (pc_fold_matches(par[src], defs, nd, st->formula)) {
+      *why = "defined subformulas folded into their names";
+      return PC_VALID;
+    }
   }
   Term concl = pc_is_false(st->formula) ? 0 : st->formula;
   int v = pc_entails(par, np, concl);

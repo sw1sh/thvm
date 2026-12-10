@@ -151,6 +151,18 @@ inapplicable:
   constant of its polarity (`fof_updr_constants`, called from
   `fmb_scan_pure` in `tools/atp_cli/fmb.c`), then checks the model as for
   any other pure predicate.
+- **Naming nested equivalences** (`fol_name_iff`, `src/fol/cnf.c`): when
+  the negation normal form of a record would hold more than 2^16 atoms
+  (each `p <=> q` holds `p` and `q` twice), every operand of an
+  equivalence that is no literal and would hold more than 4 atoms becomes a
+  fresh atom `def<n>(X..)` over its free variables, innermost first,
+  defined by `![X..] : (def<n>(X..) <=> G)`, which is clausified as a
+  formula of its own. SYN007+1.014 nests 27 equivalences, whose normal form
+  ran out of term heap; named, it is 160 clauses. A proof prints each
+  definition as `introduced(definition, [new_symbols(naming, [def<n>])])`
+  and the record with its operands named as a `definition_folding` step
+  that cites them; CheckProof confirms that step by unfolding the names
+  (`pc_fold_matches`, `tools/proof_check.c`).
 - **Wide-functor currying** (`tp_curry_wide`, `--curry`): an n-ary
   functor with arity > 8 (e.g. TOP052's `tuple/16`) is decomposed into nested
   binary `ap2` applications so the arity-8 flatterm reader can load it. Sound

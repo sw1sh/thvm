@@ -90,6 +90,14 @@ typedef struct {
   int   nv;
   char *nnf, *sk;             // serialized stage formulas (pass B)
   int   emitted;
+  // Naming of nested equivalences (fol_name_iff): the record's formula
+  // with its operands named, and its definitions, records nm_def0 ..
+  // nm_def0 + nm_ndef - 1.  A definition record has nm_sym = its
+  // symbol's index + 1 and nm_first = the first definition of its group.
+  Term  t_named;
+  char *named;
+  int   nm_def0, nm_ndef, nm_first;
+  u32   nm_sym;
 } ProvRec;
 
 typedef struct {
