@@ -115,7 +115,11 @@ plain dst (contiguous, offset 0).  It may read dst only where it
 stores and outside any REDUCE (`store_target_reads_in_place`): a src
 that reads dst permuted, flipped, shrunk or reduced keeps its own
 output and the copy, as tinygrad gives such a value a buffer of its
-own (`fix_store_hazard`, `schedule/prepare.py:89-101`).  Such a kernel
+own (`fix_store_hazard`, `schedule/prepare.py:89-101`).  Two writes of
+one value in a row, `ASSIGN(ASSIGN(dst, v), v)`, are the first, as
+tinygrad drops the second store (`schedule/prepare.py:246-247`): the
+second would compile `v` again, its first kernel now storing into
+dst.  Such a kernel
 is the write, so it dispatches at most once a realize, and the kernel
 GC strips it once no root reaches its `UOP_KERNEL` term
 (`gc_mark_kernel_reached`), as it would have stripped it once the

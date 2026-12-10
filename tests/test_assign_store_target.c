@@ -137,5 +137,19 @@ int main(void) {
     CHECK(eq4(r, 8, 12, 16, 20));
   }
 
+  TEST_BEGIN("assign-store-target/a-repeated-write-is-one");
+  {
+    // x.assign(v); x.assign(v): one kernel, storing into x.
+    Term x  = ten4(0, 0, 0, 0);
+    u32  xt = (u32)term_val(x);
+    Term v  = uop_binary(UOP_ADD, ten4(1, 2, 3, 4), ten4(1, 1, 1, 1));
+    u64  k0 = GC_COUNTS[0];
+    (void)thvm_realize(mk_assign(mk_assign(x, v), v));
+    CHECK(thvm_realize_error()[0] == '\0');
+    CHECK(eq4(x, 2, 3, 4, 5));
+    CHECK(last_kernel_stores(xt));
+    CHECK(GC_COUNTS[0] - k0 == 1);
+  }
+
   TEST_REPORT();
 }

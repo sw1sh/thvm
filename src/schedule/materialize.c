@@ -5492,6 +5492,14 @@ fn Term thvm_materialize(Term term) {
   // and interact_assign copies it into the dst buffer.
   if (term_ext(term) == UOP_ASSIGN) {
     u64  loc        = term_val(term);
+    // Two writes of one value in a row are the first (tinygrad's
+    // schedule/prepare.py:246-247): the second would compile the value again,
+    // its first kernel now storing into the target (materialize_store_target).
+    Term prior = heap_read(loc + 0);
+    if (term_tag(prior) == TAG_UOP && term_ext(prior) == UOP_ASSIGN
+        && heap_read(term_val(prior) + 1) == heap_read(loc + 1)) {
+      return thvm_materialize(prior);
+    }
     // A KV-cache append's dst is a shrunk view of a persistent cache, which
     // interact_assign never reduces: resolve it to a TAG_TEN alias sharing the
     // cache buffer at the SHRINK's offset, where interact_assign then writes.
