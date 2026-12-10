@@ -248,6 +248,26 @@ enum {
 static int    g_tptp_trace = 0;
 static double g_tptp_t0    = 0.0;
 
+// The clausal lanes that run Vampire's passive container and generation
+// order (FofPpCfg.vorder, fof_lane_vampire_order): each answers more of the
+// core lists' problems with them than without at 15 s, in paired reruns.
+static const char *const TPTP_VORDER_LANES[] = {
+  "epr-lpo", "sup-lpo-sos", "sup-sine-rev", "sup-sine-rev-sos", "sup-sine-tgt", "vamp-lpo",
+  "vamp-lpo-av", "vamp-lpo-n10", "vamp-lrg", "vamp-n10", "vamp-pre0", "vamp-rev", "vamp-s-n10",
+  "vamp-s-n10w", "vamp-sos", "vamp-sos-sac", "vamp-sx-s10", "vamp-sx-sos", "vamp-sx-sossac",
+  "vamp-sx-thf", "vamp-urr", "vamp-urr1", "vamp-urr2", "vamp-x-tgt", "vamp-x-urrs2a",
+};
+
+static u8 tptp_lane_vorder(const char *name) {
+  size_t n = sizeof TPTP_VORDER_LANES / sizeof TPTP_VORDER_LANES[0];
+  for (size_t i = 0; name != NULL && i < n; i++) {
+    if (strcmp(TPTP_VORDER_LANES[i], name) == 0) {
+      return 1u;
+    }
+  }
+  return 0u;
+}
+
 static int tptp_run_cfg(FolClause **clauses, const u8 *goals, int count,
                         const FofPpCfg *base, double lane_end, double deadline,
                         TptpSolveOptions options, u64 heap_base) {
@@ -262,6 +282,7 @@ static int tptp_run_cfg(FolClause **clauses, const u8 *goals, int count,
   g_fof_pp_steps     = 0u;
   FofPpCfg cfg = *base;
   cfg.share = 1.0;
+  cfg.vorder = tptp_lane_vorder(cfg.name);
   if (options.fsr != 0) {
     cfg.fsr = options.fsr;
   }

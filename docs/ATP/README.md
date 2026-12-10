@@ -247,6 +247,11 @@ against those it delays past the wall, with the lists after it optionally scaled
 resource strategy), which plan their pruning against their own wall, so a fitted list counts only
 after a paired run of the portfolio with and without it.
 
+The clausal lanes named in `TPTP_VORDER_LANES` run Vampire's passive container and generation
+order (`FofPpCfg.vorder`, [vampire_trace.md](vampire_trace.md)): each of them answered more of the
+core lists' problems with it than without at 15 s, in paired reruns of the problems that changed.
+`tests/atp/atp_inproc_vorder.sh` checks one such lane alone (`THVM_TPTP_LANE`).
+
 The solver runs on its own heap of 2^26 cells. A completion lane
 (`tools/atp_cli/embedded_completion.c`) collects the cells past what the solver built before it as
 FindProof's engine collects its heap: they become two semi-spaces for `thvm_atp_gc_collect`, with

@@ -128,7 +128,9 @@ Vampire's `AWPassiveClauseContainer`
 (`Saturation/AWPassiveClauseContainers.cpp`); `--fol-vq=1` adds Vampire's
 literal ordering (below). A clausal lane whose configuration sets `.vorder`
 runs mode 2 with `THVM_FOL_VGEN=1` unless the variables are set
-(`fof_lane_vampire_order`); a lane's `.vq` asks for mode 1. The container:
+(`fof_lane_vampire_order`); the in-process portfolio sets it for the lanes
+of `TPTP_VORDER_LANES` (`wl/THVMLink/CSource/thvmlink_tptp.c`). A lane's
+`.vq` asks for mode 1. The container:
 
 - The age/weight choice is Vampire's balance: a weight pick subtracts the
   age ratio, an age pick adds the weight ratio, and the first pick is by
