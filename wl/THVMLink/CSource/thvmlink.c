@@ -2797,21 +2797,16 @@ EXTERN_C DLLEXPORT int thvm_wl_kernel_total_us(WolframLibraryData l, mint a,
   return LIBRARY_NO_ERROR;
 }
 
-// Path of the JIT'd .dylib for kid's program (deterministic from
-// the program hash; the file may not exist if the JIT bailed at
-// codegen time).
+// The dylib the JIT loaded kid's program from; "" when it has not compiled it.
 EXTERN_C DLLEXPORT int thvm_wl_kernel_jit_dylib_path(WolframLibraryData l, mint a,
                                                      MArgument *args, MArgument res) {
   (void)l;(void)a;
   u32 kid = (u32)MArgument_getInteger(args[0]);
-  if (kid == 0 || kid >= KERNELS_NEXT) {
-    MArgument_setUTF8String(res, (char *)"");
-    return LIBRARY_NO_ERROR;
-  }
   static char path[256];
-  u64 key = cpu_jit_hash(&KERNELS[kid]);
-  snprintf(path, sizeof path, "/tmp/thvm_jit_%016llx.dylib",
-           (unsigned long long)key);
+  path[0] = '\0';
+  if (kid != 0 && kid < KERNELS_NEXT) {
+    cpu_jit_kernel_dylib_path(&KERNELS[kid], path, sizeof path);
+  }
   MArgument_setUTF8String(res, path);
   return LIBRARY_NO_ERROR;
 }

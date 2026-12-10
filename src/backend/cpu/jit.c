@@ -93,64 +93,12 @@ typedef struct {
   CpuJitFn  func;         // NULL until compile completes
   void     *dl_handle;
   u32       n_inputs;
+  char      dl_path[96];  // the dylib func came from; a cold-start batch shares one
 } CpuJitSlot;
 #define CPU_JIT_CACHE_INIT_CAP 256u
 static CpuJitSlot *CPU_JIT_CACHE     = NULL;
 static u32         CPU_JIT_CACHE_CAP = 0;    // slots, a power of two
 static u32         CPU_JIT_CACHE_LEN = 0;    // claimed slots
-
-// A structural kernel key; the JIT cache and dylib names use cpu_src_hash.
-fn u64 cpu_jit_hash(KernelEntry const *ke) {
-  u64 h = 0xcbf29ce484222325ULL;
-  h ^= (u64)ke->n_inputs; h *= 0x100000001b3ULL;
-  for (u32 i = 0; i < ke->n_inputs; i++) {
-    h ^= (u64)ke->input_numels[i]; h *= 0x100000001b3ULL;
-    // Input strides and chains render into the source, so they key it too.
-    u32 tid = ke->input_tids[i];
-    int chained = (tid != 0 && tid < TENS_NEXT && TENS[tid].nviews > 0);
-    if (ke->input_views != NULL
-        && (!ke->input_views[i].contiguous || chained)) {
-      View const *v = &ke->input_views[i];
-      h ^= (u64)v->shape.ndim;  h *= 0x100000001b3ULL;
-      h ^= (u64)v->offset;      h *= 0x100000001b3ULL;
-      for (u32 a = 0; a < v->shape.ndim; a++) {
-        h ^= (u64)v->shape.dims[a];     h *= 0x100000001b3ULL;
-        h ^= (u64)v->strides[a];        h *= 0x100000001b3ULL;
-      }
-      if (chained) {
-        h ^= 0xC4u;                     h *= 0x100000001b3ULL;
-        h ^= (u64)TENS[tid].nviews;     h *= 0x100000001b3ULL;
-        for (u8 k = 0; k < TENS[tid].nviews; k++) {
-          View const *pv = &TENS[tid].prior_views[k];
-          h ^= (u64)pv->shape.ndim;     h *= 0x100000001b3ULL;
-          h ^= (u64)pv->offset;         h *= 0x100000001b3ULL;
-          for (u32 a = 0; a < pv->shape.ndim; a++) {
-            h ^= (u64)pv->shape.dims[a];   h *= 0x100000001b3ULL;
-            h ^= (u64)pv->strides[a];      h *= 0x100000001b3ULL;
-          }
-        }
-      }
-    } else {
-      // Mark "contig" explicitly so a numel-equal contig input
-      // doesn't collide with a non-contig one of the same shape.
-      h ^= 0xC0u; h *= 0x100000001b3ULL;
-    }
-  }
-  h ^= (u64)ke->cached_lift.store_root; h *= 0x100000001b3ULL;
-  // applied_opts alone fixes axis_types and full_shape, so it keys both.
-  {
-    u32 n_app = tile_anno_applied_opts_count(ke);
-    KOpt const *opts = tile_anno_applied_opts(ke);
-    h ^= (u64)n_app; h *= 0x100000001b3ULL;
-    for (u32 i = 0; opts != NULL && i < n_app; i++) {
-      KOpt o = opts[i];
-      h ^= (u64)o.op;   h *= 0x100000001b3ULL;
-      h ^= (u64)o.axis; h *= 0x100000001b3ULL;
-      h ^= (u64)o.arg;  h *= 0x100000001b3ULL;
-    }
-  }
-  return h | (1ULL << 63);
-}
 
 // KID_JIT_FN, each kid's resolved fn, lives on TContext because it indexes that
 // context's kernel table: a global one would mix contexts' kernels.
@@ -239,12 +187,13 @@ static CpuJitSlot *cpu_jit_claim_slot(u64 key) {
 }
 
 static void cpu_jit_cache_store(u64 key, CpuJitFn jfn, void *dl_handle,
-                                u32 n_inputs) {
+                                u32 n_inputs, char const *dl_path) {
   CpuJitSlot *s = cpu_jit_claim_slot(key);
   if (s != NULL) {
     s->func      = jfn;
     s->dl_handle = dl_handle;
     s->n_inputs  = n_inputs;
+    snprintf(s->dl_path, sizeof s->dl_path, "%s", dl_path);
   }
 }
 
@@ -431,7 +380,7 @@ static CpuJitFn cpu_jit_build(KernelEntry const *ke, u64 key, const char *src) {
   void    *h   = NULL;
   CpuJitFn jfn = (CpuJitFn)cpu_jit_load(dl_path, "k", &h);
   if (jfn != NULL) {
-    cpu_jit_cache_store(key, jfn, h, ke->n_inputs);
+    cpu_jit_cache_store(key, jfn, h, ke->n_inputs, dl_path);
   }
   return jfn;
 }
@@ -455,6 +404,23 @@ static u64 cpu_src_hash(const char *src) {
   u64 h = 0xcbf29ce484222325ULL;
   for (const char *p = src; *p; p++) { h ^= (u64)(unsigned char)*p; h *= 0x100000001b3ULL; }
   return h | (1ULL << 63);
+}
+
+// The dylib the JIT loaded ke's current source from, its own or a cold-start
+// batch's; 0 and an empty path when the JIT has not compiled it.
+fn int cpu_jit_kernel_dylib_path(KernelEntry const *ke, char *out, size_t cap) {
+  out[0] = '\0';
+  char *src = cpu_jit_render_canon(ke);
+  if (src == NULL) {
+    return 0;
+  }
+  CpuJitSlot const *s = cpu_jit_find_slot(cpu_src_hash(src));
+  free(src);
+  if (s == NULL || s->func == NULL) {
+    return 0;
+  }
+  snprintf(out, cap, "%s", s->dl_path);
+  return 1;
 }
 
 // The C render types a float under 4 bytes as float without converting at load
@@ -649,6 +615,7 @@ fn void cpu_jit_precompile_range(u32 kid_lo, u32 kid_hi) {
       if (s != NULL && s->func == NULL) {
         s->func = jfn;
         s->dl_handle = handle_owned ? NULL : h;
+        snprintf(s->dl_path, sizeof s->dl_path, "%s", comb_dl);
         handle_owned = 1;
       }
     }

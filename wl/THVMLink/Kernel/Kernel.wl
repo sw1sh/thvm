@@ -76,7 +76,7 @@ Possible routes: \"none\", \"blas-dot\", \"blas-gemv\", \"blas-gemm\", \"jit\", 
 SetUsage[TKernelDispatchCount, "TKernelDispatchCount[kid$] gives the cumulative number of times kid$ has fired since thvm_init, equal to TKernel[kid$][\"DispatchCount\"]."];
 SetUsage[TKernelTotalUs, "TKernelTotalUs[kid$] gives the cumulative wallclock microseconds across every fire of kid$, equal to TKernel[kid$][\"TotalUs\"]."];
 SetUsage[TKernelJitDylibPath, "TKernelJitDylibPath[kid$] gives the on-disk path the JIT cache uses for kid$'s compiled .dylib, equal to TKernel[kid$][\"JitDylibPath\"].
-The path is deterministic from the program hash; the file may not exist if the JIT bailed at codegen."];
+It is the dylib the JIT loaded the kernel's current code from, its own or one a cold-start batch shares, and \"\" when the JIT has not compiled it."];
 SetUsage[TKernelProfile, "TKernelProfile[kid$] returns Information[TKernel[kid$]], an Association of every property listed by Information[k$, \"Properties\"] including the profiling fields."];
 SetUsage[TProfileAll, "TProfileAll[] returns TKernelProfile for every live kernel, keyed by kid."];
 SetUsage[TProfileDelta, "TProfileDelta[before$, after$] subtracts two TProfileAll[] snapshots and returns only the kernels that fired in the window.

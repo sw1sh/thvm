@@ -205,6 +205,15 @@ VerificationTest[
     TestID -> "kernel-opts/jit-key-folds-in-opts"
 ]
 
+VerificationTest[
+    TInit[];
+    xT = TTensorCreate @ N @ Range[16];
+    TRealize @ TUOpReduce[xT, 0, "SUM"];
+    FileExistsQ[TKernelJitDylibPath[TKernelCount[] - 1]],
+    True,
+    TestID -> "kernel-opts/jit-dylib-path-names-the-compiled-dylib"
+]
+
 (* === Correctness: realize result identical pre/post UNROLL === *)
 
 VerificationTest[
