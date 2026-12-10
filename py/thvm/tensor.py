@@ -1775,15 +1775,30 @@ class Tensor(OpMixin, metaclass=_TensorMeta):
         return Tensor._from_term(t, dtype, self._shape)
 
     def bitcast(self, dtype: DType) -> "Tensor":
-        """self's bits read as `dtype` of the same itemsize (tinygrad mixin/dtype.py:38-53)."""
+        """self's bits read as `dtype` (tinygrad mixin/dtype.py:38-53); another itemsize rescales the
+        last axis (uop/ops.py:392-397), built from bitcasts of one itemsize, shifts and casts as
+        tinygrad's expand_bitcast (schedule/prepare.py:153-162)."""
         dtype = to_dtype(dtype)
         if dtype == self._dtype:
             return self
-        if dtype.itemsize != self._dtype.itemsize:
-            raise RuntimeError(f"bitcast from {self._dtype} to {dtype} needs equal itemsizes")
         src = self._dtype
-        return self._as_view(Tensor._from_term(_TH.bitcast(self.term, dtype.thvm_id), dtype, self._shape),
-                             lambda b: b.bitcast(dtype), lambda x: (x.bitcast(src), None))
+        ns, os_ = dtype.itemsize, src.itemsize
+        if ns == os_:
+            out = Tensor._from_term(_TH.bitcast(self.term, dtype.thvm_id), dtype, self._shape)
+        else:
+            if not self._shape or (self._shape[-1] * os_) % ns:
+                raise RuntimeError("unsupported size in bitcast")
+            uint = {1: dtypes.uint8, 2: dtypes.uint16, 4: dtypes.uint32, 8: dtypes.uint64}
+            tmp = self.bitcast(uint[os_])
+            if ns > os_:
+                rate = ns // os_
+                tmp = tmp.reshape(*self._shape[:-1], self._shape[-1] // rate, rate)
+                parts = [tmp[..., i:i + 1].cast(uint[ns]) << (8 * i * os_) for i in range(rate)]
+                out = functools.reduce(lambda a, b: a + b, parts).squeeze(-1).bitcast(dtype)
+            else:
+                parts = [tmp >> (8 * i * ns) for i in range(os_ // ns)]
+                out = parts[0].stack(*parts[1:], dim=-1).flatten(-2).cast(uint[ns]).bitcast(dtype)
+        return self._as_view(out, lambda b: b.bitcast(dtype), lambda x: (x.bitcast(src), None))
 
     # tinygrad mixin/dtype.py:55-142.
     def float(self) -> "Tensor":    return self.cast(dtypes.float32)
