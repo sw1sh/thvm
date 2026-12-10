@@ -3,6 +3,8 @@
   vstrat.py decode STRATEGY...      each field and option with Vampire's long name and our mapping
   vstrat.py spec STRATEGY           the THVM_TPTP_LANE='cfg:...' spec that runs it in process
   vstrat.py cinit NAME STRATEGY     the FofPpCfg initializer of a lane that runs it
+  vstrat.py cfgc NAME SPEC [K=V..]  the initializer of a cfg:... spec, with THVM_FOL_BS, _DRC,
+                                    _DOE, _LCM and _VQ settings folded into their fields
   vstrat.py table WINNERS.tsv       options we lack, ranked by the problems whose winning
                                     strategy sets them (tools/casc/vampire_unsupported.tsv)
   vstrat.py options DUMP            vampire_options.tsv from `vampire --show_options on`
@@ -36,13 +38,14 @@ KWS = {"const": 0, "arity": 1, "inv_arity": 2, "arity_squared": 3, "precedence":
 FDBD = {"all": 0, "preordered": 1, "off": 2}
 
 # Vampire's defaults in the engine's FofPpCfg fields (tools/atp_cli/fof_split.c), plus the knobs
-# the engine reads from the environment only (vgen, drc, doe, bs, lcm, prc, vavatar).
+# the engine reads from the environment only (vgen, prc, vavatar).
 # Vampire's age is a clause's derivation depth (age_depth=1); s2a adds its SInE level to it.
 BASE = dict(sup=1, select=9, avatar=1, discount=0, lrs=1, awr=(1, 1), sp=1, spb=0, lpo=0, kws=0,
             fsr=1, bsr=0, urr=0, no_br=0, cond=0, bce=0, fd_mode=0, bd_mode=2, der=1,
             unfold_defs=1, sos=0, sac=0, s2a=0, slsq=0, tgt=0, fgj=0, nwc10=0, rev_pol=0,
-            age_depth=1, goal_tier=-1, sine=-1, input_eq_resolution=0, fsine=None, bs=0, drc=1)
-ENV_ONLY = ("drc", "doe", "bs", "lcm", "prc", "vgen", "vq", "vavatar")
+            age_depth=1, goal_tier=-1, sine=-1, input_eq_resolution=0, fsine=None, bs_off=1, drc=1,
+            doe=0, lcm=0)
+ENV_ONLY = ("prc", "vgen", "vavatar")
 
 # Options of the clausifier and the preprocessing (tools/atp_cli/vampire_pp.c, fof_prepass.c).
 PREP_OPTIONS = {"ss", "st", "sd", "sgt", "nm", "newcnf", "fde", "updr", "ins", "erd", "ep", "gtg",
@@ -179,9 +182,9 @@ def h_fdbd(field):
 
 def h_bs(v, c):
     if v == "off":
-        c["bs"] = 0
+        c["bs_off"] = 1
         return "ok", ""
-    c["bs"] = 1
+    c["bs_off"] = 0
     return ("approx", "bs=unit_only as on") if v == "unit_only" else ("ok", "")
 
 
@@ -396,7 +399,7 @@ def spec(c):
     keys = ["select", "avatar", "sac", "lrs", "sp", "spb", "s2a", "slsq", "sup", "discount",
             "goal_tier", "sine", "lpo", "fsr", "bsr", "urr", "der", "cond", "bce", "no_br",
             "rev_pol", "kws", "age_depth", "fd_mode", "bd_mode", "fgj", "nwc10",
-            "input_eq_resolution", "sos", "unfold_defs", "tgt", "vq"]
+            "input_eq_resolution", "sos", "unfold_defs", "tgt", "vq", "lcm", "drc", "doe", "bs_off"]
     parts = []
     for k in keys:
         if k in c and c[k] is not None:
@@ -417,7 +420,30 @@ def env(c):
     return e
 
 
-C_NAMES = {"select": "select", "sp": "sp", "spb": "spb", "fd_mode": "fd_mode", "bd_mode": "bd_mode"}
+ENV_FIELDS = {"THVM_FOL_BS": ("bs_off", lambda v: 1 - int(v)), "THVM_FOL_DRC": ("drc", int),
+              "THVM_FOL_DOE": ("doe", int), "THVM_FOL_LCM": ("lcm", int), "THVM_FOL_VQ": ("vq", int)}
+
+
+def from_spec(text, envs=()):
+    """The fields of a cfg:... spec, with the THVM_FOL_* settings that have a field folded in."""
+    c = dict(sp=0, spb=0, kws=0, sos=0, sine=-1, fsine=None)
+    for item in text[4:].split(","):
+        k, v = item.split("=", 1)
+        if k == "awr":
+            c["awr"] = tuple(int(x) for x in v.split(":"))
+        elif k == "fsine":
+            t, d, g, inc = v.split("/")
+            c["fsine"] = (float(t), int(d), int(g), int(inc))
+        else:
+            c[k] = int(v)
+    for kv in envs:
+        k, v = kv.split("=", 1)
+        if k not in ENV_FIELDS:
+            raise SystemExit("no lane field for %s" % kv)
+        field, conv = ENV_FIELDS[k]
+        c[field] = conv(v)
+    return c
+
 
 
 def cinit(name, c):
@@ -433,7 +459,8 @@ def cinit(name, c):
            "FREQUENCY", "INV_FREQUENCY", "INV_ARITY_SQUARED"]
     sos = {2: "FOF_SOS_ACTIVE_AXIOMS", 3: "FOF_SOS_ACTIVE_ALL"}
     f = ['.name = "%s"' % name, ".select = CNF_SELECT_%s" % sel[c["select"]],
-         ".avatar = %d" % c["avatar"], ".sup = 1", ".discount = %d" % c["discount"]]
+         ".avatar = %d" % c["avatar"], ".sup = %d" % c.get("sup", 1),
+         ".discount = %d" % c["discount"]]
     for k in ("sac", "lrs", "lpo"):
         if c.get(k):
             f.append(".%s = %d" % (k, c[k]))
@@ -445,15 +472,17 @@ def cinit(name, c):
         f.append(".kws = FOF_KWS_%s" % kws[c["kws"]])
     if c["sos"]:
         f.append(".sos = %s" % sos[c["sos"]])
-    for k in ("s2a", "slsq", "bsr", "urr", "der", "cond", "bce", "no_br", "rev_pol", "fd_mode",
-              "bd_mode", "fgj", "nwc10", "unfold_defs", "tgt", "input_eq_resolution", "vq"):
+    for k in ("s2a", "slsq", "bsr", "urr", "der", "cond", "bce", "no_br", "rev_pol", "age_depth",
+              "fd_mode", "bd_mode", "fgj", "nwc10", "unfold_defs", "tgt", "input_eq_resolution", "vq",
+              "lcm", "drc", "doe", "bs_off"):
         if c.get(k):
             f.append(".%s = %d" % (k, c[k]))
     f.append(".fsr = %d" % c["fsr"])
     f.append(".awr_age = %d, .awr_wt = %d" % c["awr"])
     f.append(".goal_tier = -1, .sine = %d" % c["sine"])
     if c.get("fsine") is not None:
-        f.append(".formula_sine = &/* {%gf, %du, %du, %du} */" % c["fsine"])
+        t, d, g, inc = c["fsine"]
+        f.append(".formula_sine = &/* {%sf, %du, %du, %du} */" % (repr(float(t)), d, g, inc))
     f.append(".share = 1.0")
     return "{" + ", ".join(f) + "},"
 
@@ -558,6 +587,8 @@ if __name__ == "__main__":
         print(spec(to_cfg(parse(sys.argv[2]), load_options())[0]))
     elif cmd == "cinit":
         print(cinit(sys.argv[2], to_cfg(parse(sys.argv[3]), load_options())[0]))
+    elif cmd == "cfgc":
+        print(cinit(sys.argv[2], from_spec(sys.argv[3], sys.argv[4:])))
     elif cmd == "table":
         cmd_table(sys.argv[2])
     elif cmd == "options":

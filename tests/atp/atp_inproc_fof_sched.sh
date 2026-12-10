@@ -50,6 +50,16 @@ else
   echo "  ok: vamp-s-urr spelled out by its fields proves COL043-2"
 fi
 
+# The knobs Vampire's strategies set that the engine also reads from THVM_FOL_*.
+status=$(THVM_TPTP_LANE="$SPEC,vq=1,lcm=1,drc=1,doe=1,bs_off=1" "$BIN" --wall=10 "$PROB" 2>/dev/null |
+         sed -n 's/^% SZS status \([A-Za-z]*\).*/\1/p' | head -1)
+if [ "$status" != "Unsatisfiable" ]; then
+  echo "  FAIL: the spec with vq, lcm, drc, doe and bs_off gives ${status:-no status} on COL043-2"
+  fail=1
+else
+  echo "  ok: the spec with vq, lcm, drc, doe and bs_off proves COL043-2"
+fi
+
 status=$(THVM_TPTP_LANE='cfg:select=4,nosuchfield=1' "$BIN" --wall=10 "$PROB" 2>/dev/null |
          sed -n 's/^% SZS status \([A-Za-z]*\).*/\1/p' | head -1)
 if [ "$status" != "Error" ]; then

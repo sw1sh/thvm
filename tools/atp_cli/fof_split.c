@@ -1929,6 +1929,10 @@ typedef struct {
   u8     unfold_defs; // 1 unfold non-recursive function definitions before saturation
   u8     tgt;         // 1 Twee goal transformation: ground goal subterm definitions
   u8     vq;          // 1 Vampire's passive container (cnf_set_vq)
+  u8     lcm;         // Vampire's literal comparison mode under vq (cnf_set_lcm)
+  u8     drc;         // 1 demodulation at a positive unit's side by encompassment
+  u8     doe;         // 1 demodulate equational literals only
+  u8     bs_off;      // 1 no backward subsumption (Vampire's default bs=off)
   VppCfg vpp;         // Vampire's preprocessing steps (vampire_pp.c)
 } FofPpCfg;
 
@@ -2561,6 +2565,10 @@ static int fof_clausal_prepass_body(FolClause **cls, const u8 *ccnj, int ncl,
 #endif
   cnf_set_awr(s, cfg->awr_age, cfg->awr_wt);
   if (cfg->vq) cnf_set_vq(s, 1u);
+  if (cfg->lcm) cnf_set_lcm(s, cfg->lcm);
+  if (cfg->drc) s->drc = 1u;
+  if (cfg->doe) s->doe = 1u;
+  if (cfg->bs_off) s->bs_off = 1u;
   if (cfg->goal_tier >= 0) s->goal_tier = (u32)cfg->goal_tier;
   // --proof: keep backward-subsumed clauses printable and remember
   // which CNF record each input clause id maps to, so a refutation

@@ -751,7 +751,9 @@ static const TptpCfgField TPTP_CFG_FIELDS[] = {
   TPTP_CFG_FIELD(bd_mode),  TPTP_CFG_FIELD(fgj),         TPTP_CFG_FIELD(nwc10),
   TPTP_CFG_FIELD(input_eq_resolution),                   TPTP_CFG_FIELD(sos),
   TPTP_CFG_FIELD(unfold_defs),                           TPTP_CFG_FIELD(tgt),
-  TPTP_CFG_FIELD(vq),       TPTP_CFG_FIELD(vpp.ss),      TPTP_CFG_FIELD(vpp.sd),
+  TPTP_CFG_FIELD(vq),       TPTP_CFG_FIELD(lcm),         TPTP_CFG_FIELD(drc),
+  TPTP_CFG_FIELD(doe),      TPTP_CFG_FIELD(bs_off),
+  TPTP_CFG_FIELD(vpp.ss),   TPTP_CFG_FIELD(vpp.sd),
   TPTP_CFG_FIELD(vpp.sgt),  TPTP_CFG_FIELD(vpp.updr),    TPTP_CFG_FIELD(vpp.fde),
   TPTP_CFG_FIELD(vpp.ins),  TPTP_CFG_FIELD(vpp.erd),     TPTP_CFG_FIELD(vpp.tgt),
 };
