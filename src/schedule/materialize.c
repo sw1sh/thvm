@@ -4829,7 +4829,8 @@ static Term emit_kernel_for_boundary(u32 bi) {
 
 // An AFTER's write through a view of its buffer: the view becomes a TAG_TEN
 // alias of the buffer, where interact_assign writes.  A view over a write still
-// pending (another AFTER) stays until that one fires and reduces to the buffer.
+// pending (another AFTER) stays until that one fires and reduces to the buffer,
+// or until the write's src kernel stores through it (store_target_view_dst).
 static void materialize_after_dst(u64 aloc) {
   Term dst = heap_read(aloc + 0);
   if (term_tag(dst) == TAG_UOP && op_is_view_movement(term_ext(dst))) {
@@ -4942,33 +4943,40 @@ static int kernel_feeds(u32 kp, u32 kid) {
   return hit;
 }
 
-// The tensor a write into dst stores to: dst itself, or, when dst is an earlier
-// write into one buffer (py's second x += 1, tinygrad's store into the first
+// The tensor a write into dst stores to: dst itself, or, when dst is earlier
+// writes into one buffer (py's second x += 1, tinygrad's store into the first
 // write's AFTER, which its assign walks down to the buffer, tensor.py:259-262),
-// that write's target once it fired this pass or once its src kernel stores
-// there (materialize_store_target).  *after is the nearest such kernel still to
-// run, which a store into the result must follow.  0 for a write still to land
-// some other way.
+// the buffer, once each of those writes fired this pass or its src kernel
+// stores there (materialize_store_target): into its dst for an ASSIGN, through
+// a view of the buffer for an AFTER's write.  *after is the nearest such kernel
+// still to run, which a store into the result must follow.  0 for a write
+// still to land some other way.
 static Term store_target_dst(Term dst, u32 *after) {
-  u32 want = 0;
+  u32      want = 0, wbuf = 0;
+  Backend *wb   = NULL;
   *after = 0;
   for (;;) {
     dst = term_resolve(dst);
     if (term_tag(dst) == TAG_TEN) {
-      return want == 0 || (u32)term_val(dst) == want ? dst : 0;
+      u32 t      = (u32)term_val(dst);
+      int buf_ok = wb == NULL
+                   || (t != 0 && t < TENS_NEXT && TENS[t].backend == wb && TENS[t].buf_id == wbuf);
+      return (want == 0 || t == want) && buf_ok ? dst : 0;
     }
-    if (term_tag(dst) != TAG_UOP) {
+    if (term_tag(dst) != TAG_UOP || (term_ext(dst) != UOP_ASSIGN && term_ext(dst) != UOP_AFTER)) {
       return 0;
     }
-    u64  l   = term_val(dst);
-    Term dep = term_ext(dst) == UOP_AFTER ? term_resolve(heap_read(l + 1)) : 0;
-    if ((term_ext(dst) == UOP_ASSIGN && assign_fire_claimed(l))
-        || (term_tag(dep) == TAG_UOP && term_ext(dep) == UOP_ASSIGN
-            && assign_fire_claimed(term_val(dep)))) {
+    u64  l    = term_val(dst);
+    int  view = term_ext(dst) == UOP_AFTER;
+    Term w    = view ? term_resolve(heap_read(l + 1)) : dst;
+    if (term_tag(w) != TAG_UOP || term_ext(w) != UOP_ASSIGN) {
+      return 0;
+    }
+    if (assign_fire_claimed(term_val(w))) {
       dst = heap_read(l + 0);
       continue;
     }
-    Term src = term_ext(dst) == UOP_ASSIGN ? term_resolve(heap_read(l + 1)) : 0;
+    Term src = term_resolve(heap_read(term_val(w) + 1));
     if (term_tag(src) != TAG_UOP || term_ext(src) != UOP_KERNEL) {
       return 0;
     }
@@ -4979,10 +4987,23 @@ static Term store_target_dst(Term dst, u32 *after) {
     }
     KernelEntry const *ke = &KERNELS[kid];
     u32                ot = (u32)term_val(out);
-    if (!ke->stores_target || ke->stripped || ke->output_tid != ot || (want != 0 && ot != want)) {
+    if (!ke->stores_target || ke->stripped || ke->output_tid != ot || ot == 0 || ot >= TENS_NEXT) {
       return 0;
     }
-    want = ot;
+    if (view) {
+      Term wd = term_resolve(heap_read(term_val(w) + 0));
+      if (term_tag(wd) != TAG_TEN || (u32)term_val(wd) != ot
+          || (wb != NULL && (TENS[ot].backend != wb || TENS[ot].buf_id != wbuf))) {
+        return 0;
+      }
+      wb   = TENS[ot].backend;
+      wbuf = TENS[ot].buf_id;
+    } else {
+      if (want != 0 && ot != want) {
+        return 0;
+      }
+      want = ot;
+    }
     if (*after == 0 && !ke->dispatched) {
       *after = kid;
     }
@@ -5077,6 +5098,120 @@ static Term materialize_write_forward(u64 cloc) {
   return out;
 }
 
+// A read of AFTER(node, ASSIGN(view, src)) whose src kernel K stores through
+// the view into node's buffer (materialize_store_target) reads the buffer once
+// K ran: an alias whose producer is K, as tinygrad's reader of AFTER(buffer,
+// STORE) reads the buffer after the store (schedule/__init__.py:57-65).  K
+// follows every earlier write into the buffer still to land
+// (store_target_dst), so its fire lands them all.  0 keeps the read, which
+// waits for the write to fire.
+static Term after_forward(Term a) {
+  u64  l = term_val(a);
+  Term w = term_resolve(heap_read(l + 1));
+  if (term_tag(w) != TAG_UOP || term_ext(w) != UOP_ASSIGN) {
+    return 0;
+  }
+  Term wd  = term_resolve(heap_read(term_val(w) + 0));
+  Term src = term_resolve(heap_read(term_val(w) + 1));
+  if (term_tag(wd) != TAG_TEN || term_tag(src) != TAG_UOP || term_ext(src) != UOP_KERNEL) {
+    return 0;
+  }
+  u32 kid = (u32)term_val(heap_read(term_val(src) + 1));
+  u32 dt  = (u32)term_val(wd);
+  if (kid == 0 || kid >= KERNELS_NEXT || dt == 0 || dt >= TENS_NEXT) {
+    return 0;
+  }
+  KernelEntry const *ke = &KERNELS[kid];
+  if (!ke->stores_target || ke->stripped || ke->dispatched || ke->output_tid != dt) {
+    return 0;
+  }
+  Term b = term_resolve(heap_read(l + 0));
+  while (term_tag(b) == TAG_UOP && (term_ext(b) == UOP_ASSIGN || term_ext(b) == UOP_AFTER)) {
+    b = term_resolve(heap_read(term_val(b) + 0));
+  }
+  u32 bt = term_tag(b) == TAG_TEN ? (u32)term_val(b) : 0;
+  if (bt == 0 || bt >= TENS_NEXT || TENS[bt].backend != TENS[dt].backend
+      || TENS[bt].buf_id != TENS[dt].buf_id) {
+    return 0;
+  }
+  u32 alias = tensor_view_of(bt, TENS[bt].view);
+  if (alias == 0) {
+    return 0;
+  }
+  TENS[alias].producer_kid = kid;
+  return term_new(0, TAG_TEN, TENS[bt].dtype, alias);
+}
+
+// The plain UOps materialize_forward_afters walks through and rebuilds.
+static int forward_afters_through(u8 op) {
+  switch (op) {
+    case UOP_NEG: case UOP_RECIP: case UOP_EXP2: case UOP_LOG2: case UOP_SQRT: case UOP_SIN:
+    case UOP_ADD: case UOP_MUL: case UOP_CMPLT: case UOP_CMPEQ: case UOP_POW:
+    case UOP_THREEFRY: case UOP_REDUCE: case UOP_CAST: case UOP_BITCAST:
+    case UOP_RESHAPE: case UOP_PERMUTE: case UOP_EXPAND: case UOP_PAD: case UOP_SHRINK:
+    case UOP_FLIP:
+      return 1;
+    default:
+      return 0;
+  }
+}
+
+static Term materialize_forward_afters_rec(Term t, UOpMap *memo, u32 depth) {
+  t = term_resolve(t);
+  if (term_tag(t) != TAG_UOP || depth > MAT_MAX_WALK_DEPTH) {
+    return t;
+  }
+  Term out;
+  if (uop_map_get(memo, t, &out)) {
+    return out;
+  }
+  out   = t;
+  u8 op = term_ext(t);
+  if (op == UOP_AFTER) {
+    Term fwd = after_forward(t);
+    out      = fwd != 0 ? fwd : t;
+  } else if (forward_afters_through(op)) {
+    u8   ar      = uop_arity(op);
+    Term srcs[MAX_UOP_SRC] = {0};
+    int  changed = 0;
+    for (u8 i = 0; i < ar && i < MAX_UOP_SRC; i++) {
+      Term old = term_resolve(heap_read(term_val(t) + i));
+      srcs[i]  = materialize_forward_afters_rec(old, memo, depth + 1);
+      changed |= srcs[i] != old;
+    }
+    if (changed) {
+      out = uop_graph_rebuild_with_srcs(t, srcs);
+    }
+  }
+  (void)uop_map_put(memo, t, out);
+  return out;
+}
+
+// src with every AFTER it reads through plain UOps forwarded (after_forward),
+// so a chain of view writes into one buffer, each reading the one before,
+// compiles in one pass as tinygrad's does.  The nodes above a forwarded AFTER
+// are rebuilt, not rewritten: one may be a write's dst too (py's x[0] += 1
+// reads and writes one SHRINK), and that write stays behind the AFTER under it.
+static Term materialize_forward_afters(Term src) {
+  UOpMap memo = {0};
+  Term   out  = materialize_forward_afters_rec(src, &memo, 0);
+  uop_map_free(&memo);
+  return out;
+}
+
+// Compile the src of the write at loc in place, its AFTER reads forwarded
+// (materialize_forward_afters).  A src that compiles no further stays as it
+// was.
+static void materialize_write_src(u64 loc) {
+  Term src = heap_read(loc + 1);
+  Term fwd = materialize_forward_afters(src);
+  Term mat = materialize_after_producer(thvm_materialize(fwd));
+  if (mat != src && mat != fwd) {
+    heap_set(loc + 1, mat);
+    MATERIALIZE_WRITES_RESOLVED++;
+  }
+}
+
 // Walk a UOp DAG for UOP_ASSIGN nodes at any depth and materialize each one's
 // src in place (heap_set on cell + 1), so the surrounding emission sees a
 // kernel chain producing a TEN, not a raw UOp graph.  Stops at non-UOp tags and
@@ -5114,13 +5249,8 @@ static void materialize_inner_assigns_rec(Term term, u8 *visited, u64 cap) {
           materialize_after_dst(cloc);
           materialize_inner_assigns_rec(heap_read(cloc + 0), visited, cap);
         }
-        Term csrc     = heap_read(cloc + 1);
-        u32  kids0    = KERNELS_NEXT;
-        Term csrc_mat = materialize_after_producer(thvm_materialize(csrc));
-        if (csrc_mat != csrc) {
-          heap_set(cloc + 1, csrc_mat);
-          MATERIALIZE_WRITES_RESOLVED++;
-        }
+        u32 kids0 = KERNELS_NEXT;
+        materialize_write_src(cloc);
         if (op != UOP_AFTER) {
           materialize_dst_chain(cloc);
         }
@@ -5576,28 +5706,73 @@ static int autotune_env_enabled(void);
 // address; Metal's per-op fallback writes its output contiguously.  Not under
 // a capture, whose replay copies a recorded assign instead, nor under BEAM,
 // which benches a kernel on its live buffers.
+// The tensor a write into dst stores to (store_target_dst), where dst may also
+// be a view of writes into one buffer still to land (py's x[0] += 1 on a
+// pending x, AFTER(x, ASSIGN(x[0], x[0] + 1))): an alias of the buffer through
+// the view, made here (*made).
+static Term store_target_view_dst(Term dst, u32 *after, u32 *made) {
+  *made = 0;
+  dst   = term_resolve(dst);
+  if (term_tag(dst) != TAG_UOP || !op_is_view_movement(term_ext(dst))) {
+    return store_target_dst(dst, after);
+  }
+  Term b = dst;
+  while (term_tag(b) == TAG_UOP && op_is_view_movement(term_ext(b))) {
+    b = term_resolve(heap_read(term_val(b) + 0));
+  }
+  if (term_tag(b) != TAG_UOP || (term_ext(b) != UOP_ASSIGN && term_ext(b) != UOP_AFTER)) {
+    return 0;
+  }
+  View v;
+  Term base = store_target_dst(b, after);
+  if (base == 0 || !view_store_fits(dst, b, &v)) {
+    return 0;
+  }
+  *made = tensor_view_of((u32)term_val(base), v);
+  return *made != 0 ? term_new(0, TAG_TEN, TENS[*made].dtype, *made) : 0;
+}
+
+static int store_target_take(u64 loc, u32 kids0, Term dst, u32 after);
+
 static void materialize_store_target(u64 loc, u32 kids0) {
   if (materialized_loc_scope_depth() == 0 || jit_is_capturing() || autotune_env_enabled()) {
     return;
   }
-  u32  after = 0;
-  Term dst   = store_target_dst(heap_read(loc + 0), &after);
-  Term src   = term_resolve(heap_read(loc + 1));
-  if (dst == 0 || term_tag(src) != TAG_UOP || term_ext(src) != UOP_KERNEL) {
+  Term src = term_resolve(heap_read(loc + 1));
+  if (term_tag(src) != TAG_UOP || term_ext(src) != UOP_KERNEL
+      || (u32)term_val(heap_read(term_val(src) + 1)) < kids0) {
     return;
   }
+  u32  after = 0, made = 0;
+  Term dst   = store_target_view_dst(heap_read(loc + 0), &after, &made);
+  if (dst == 0 || !store_target_take(loc, kids0, dst, after)) {
+    if (made != 0) {
+      tensor_release(made);
+    }
+    return;
+  }
+  if (made != 0) {
+    heap_set(loc + 0, dst);
+    MATERIALIZE_WRITES_RESOLVED++;
+  }
+}
+
+// The checks and the rewrite of materialize_store_target, dst resolved: 1 when
+// the src kernel now stores into dst.
+static int store_target_take(u64 loc, u32 kids0, Term dst, u32 after) {
+  Term src  = term_resolve(heap_read(loc + 1));
   u64  kloc = term_val(src);
   Term out  = heap_read(kloc + 0);
   u32  kid  = (u32)term_val(heap_read(kloc + 1));
   u32  dt   = (u32)term_val(dst);
   if (term_tag(out) != TAG_TEN || kid < kids0 || kid >= KERNELS_NEXT || dt == 0 || dt >= TENS_NEXT) {
-    return;
+    return 0;
   }
   u32          ot = (u32)term_val(out);
   KernelEntry *ke = &KERNELS[kid];
   if (ot == dt || ot != ke->output_tid || ke->dispatched || ke->stripped || ke->post_write != 0
       || kernel_is_custom(ke) || (after != 0 && !kernel_feeds(after, kid))) {
-    return;
+    return 0;
   }
   TenDesc *dd      = &TENS[dt];
   TenDesc *od      = &TENS[ot];
@@ -5608,32 +5783,32 @@ static void materialize_store_target(u64 loc, u32 kids0) {
       && (!ten_stores_through(dd) || dd->backend == &METAL_BACKEND || ke->no_opts
           || term_tag(root) != TAG_UOP || term_ext(root) != UOP_STORE
           || ke->cached_lift_init_root != root)) {
-    return;
+    return 0;
   }
   if (dd->backend == NULL || dd->backend != od->backend || dd->buf_id == 0
       || !ten_is_plain(od) || dd->dtype != od->dtype
       || od->refcount != 1 || od->view.shape.ndim != dd->view.shape.ndim
       || (dpk != 0 && dpk < KERNELS_NEXT && !KERNELS[dpk].dispatched)) {
-    return;
+    return 0;
   }
   for (u32 d = 0; d < dd->view.shape.ndim; d++) {
     if (od->view.shape.dims[d] != dd->view.shape.dims[d]) {
-      return;
+      return 0;
     }
   }
   if (uop_dag_store_full_bytes(root) != dtype_storage_bytes(dd->dtype, (u64)dd->view.numel)) {
-    return;
+    return 0;
   }
   // A value a sibling sub-pass reads, or a contiguous() py reads as its
   // buffer; not one the sibling reaches only through this write, whose reads
   // read dst once the kernel ran (materialize_write_forward).
   u64 bloc = term_val(ke->source_uop);
   if ((xpass_is_shared(bloc) && !xpass_only_parent(bloc, loc)) || xpass_is_held(bloc)) {
-    return;
+    return 0;
   }
   for (u32 i = 0; i < STAGE_DONE_LEN; i++) {
     if ((u32)term_val(STAGE_DONE_TO[i]) == ot) {
-      return;
+      return 0;
     }
   }
   Term addr = heap_read(term_val(root) + 1);
@@ -5641,7 +5816,7 @@ static void materialize_store_target(u64 loc, u32 kids0) {
     addr = ru_compose_one_view(addr, &dd->view);
   }
   if (!store_target_reads_in_place(ke, dd, addr, through)) {
-    return;
+    return 0;
   }
   if (through) {
     root = uop_store(heap_read(term_val(root) + 0), addr, heap_read(term_val(root) + 2));
@@ -5654,6 +5829,7 @@ static void materialize_store_target(u64 loc, u32 kids0) {
   heap_set(kloc + 0, term_new(0, TAG_TEN, dd->dtype, dt));
   // The memo would hand a later root the output the kernel no longer writes.
   materialized_loc_forget(bloc, ot);
+  return 1;
 }
 
 fn Term thvm_materialize(Term term) {
@@ -5779,13 +5955,8 @@ fn Term thvm_materialize(Term term) {
       }
     }
     materialize_dst_chain(loc);
-    Term src_cell   = heap_read(loc + 1);
-    u32  kids0      = KERNELS_NEXT;
-    Term src_mat    = materialize_after_producer(thvm_materialize(src_cell));
-    if (src_mat != src_cell) {
-      heap_set(loc + 1, src_mat);
-      MATERIALIZE_WRITES_RESOLVED++;
-    }
+    u32 kids0 = KERNELS_NEXT;
+    materialize_write_src(loc);
     materialize_store_target(loc, kids0);
     return term;
   }

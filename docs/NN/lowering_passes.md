@@ -140,7 +140,16 @@ only when that kernel feeds the new one (`kernel_feeds`), so the two
 stores land in order.  A read of such a write forwards through the
 chain, so n updates compile in one pass and run n kernels, as
 tinygrad's do; wnf reads a write that fired earlier in the pass as
-its dst without reducing its src again (`assign_fire_claimed`).  Two
+its dst without reducing its src again (`assign_fire_claimed`).  A
+write through a view of such writes, `AFTER(x, ASSIGN(x[0], x[0] + 1))`
+on a pending x (py's repeated `x[0] += 1`), stores through the view
+the same way (`store_target_view_dst`), and a write's src reads an
+`AFTER` whose kernel stores into its buffer as that buffer, through an
+alias whose `producer_kid` is the kernel (`after_forward`).  The nodes
+between the src and the `AFTER` are rebuilt for the src, not
+rewritten, as a view among them may be the write's dst, which must
+stay behind the `AFTER`.  A chain of view updates then compiles in one
+pass, not one pass per update.  Two
 writes of one value in a row, `ASSIGN(ASSIGN(dst, v), v)`, are the first, as
 tinygrad drops the second store (`schedule/prepare.py:246-247`): the
 second would compile `v` again, its first kernel now storing into

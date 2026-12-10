@@ -233,5 +233,51 @@ int main(void) {
     CHECK(got[0] == 100.0f && got[1] == 0.0f && got[2] == 0.0f && got[3] == 0.0f);
   }
 
+  TEST_BEGIN("realize-assign-chain/slice-updates-compile-in-one-pass");
+  {
+    // Each step reads the buffer its predecessor's kernel stores into (after_forward) and
+    // stores through its view of it (store_target_view_dst), so the chain compiles in one
+    // realize pass, as tinygrad schedules it in one: materialize's work grows linearly in
+    // the chain's length, one kernel per step.
+    u64 calls[2];
+    for (u32 r = 0; r < 2; r++) {
+      u32  n     = 100 * (r + 1);
+      Term x0    = ten4(0.0f), x = x0;
+      u32  be[2] = {0, 1};
+      Term one   = uop_shrink(ten4(1.0f), 1, be);
+      for (u32 i = 0; i < n; i++) {
+        Term v = uop_shrink(x, 1, be);
+        x = uop_after(x, mk_assign(v, uop_binary(UOP_ADD, v, one)));
+      }
+      u64 c0 = HOT_MATERIALIZE_CALLS, k0 = GC_COUNTS[0];
+      (void)thvm_realize(x);
+      calls[r] = HOT_MATERIALIZE_CALLS - c0;
+      CHECK(thvm_realize_error()[0] == '\0');
+      CHECK(first(x0) == (float)n);
+      CHECK(GC_COUNTS[0] - k0 == n);
+    }
+    CHECK(calls[1] < 3 * calls[0]);
+  }
+
+  TEST_BEGIN("realize-assign-chain/a-slice-write-reading-none-of-a-pending-one-lands-after-it");
+  {
+    // x[0:1] = 5, x[1:2] += 1, x[0:1] = 3 + 4: the last write reads none of the ones
+    // before, so it stores into x[0:1] only once the first one has.
+    Term x0    = ten4(0.0f), x = x0;
+    u32  b0[2] = {0, 1}, b1[2] = {1, 2};
+    Term v     = uop_shrink(x, 1, b0);
+    x = uop_after(x, mk_assign(v, uop_shrink(ten4(5.0f), 1, b0)));
+    Term w = uop_shrink(x, 1, b1);
+    x = uop_after(x, mk_assign(w, uop_binary(UOP_ADD, w, uop_shrink(ten4(1.0f), 1, b1))));
+    v = uop_shrink(x, 1, b0);
+    Term seven = uop_binary(UOP_ADD, uop_shrink(ten4(3.0f), 1, b0), uop_shrink(ten4(4.0f), 1, b0));
+    x = uop_after(x, mk_assign(v, seven));
+    (void)thvm_realize(x);
+    CHECK(thvm_realize_error()[0] == '\0');
+    float got[4] = {0};
+    CPU_BACKEND.buf_read(TENS[(u32)term_val(x0)].buf_id, got, sizeof got);
+    CHECK(got[0] == 7.0f && got[1] == 1.0f && got[2] == 0.0f && got[3] == 0.0f);
+  }
+
   TEST_REPORT();
 }
