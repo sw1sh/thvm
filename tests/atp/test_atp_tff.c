@@ -630,6 +630,8 @@ static const RunCase k_runs[] = {
   {"tfa/witness.p", "Theorem", NULL},
   {"tfa/witness_between.p", "Theorem", NULL},
   {"tfa/witness_between_sat.p", "~Theorem", NULL},
+  {"tfa/univ_conj.p", "Theorem", NULL},
+  {"tfa/univ_conj_sat.p", "~Theorem", NULL},
   {"tfa/PUZ133_2.p", "Theorem", NULL},
   {"tfa/mod_idempotent.p", "Theorem", NULL},
   {"tfa/power_monotone.p", "Theorem", NULL},
@@ -758,6 +760,9 @@ static void test_proof_leaves(void) {
      {"exists_sum.p', exists_sum)",
       "~ ($sum(7, 3) = 10), inference(instantiation, [status(thm), bind(X, 7)], [",
       "inference(evaluation, [status(thm)], [tv2]))."}},
+    {"tfa/univ_conj.p",
+     {"univ_conj.p', bound)).", "inference(instantiation, [status(thm)], [tv",
+      "inference(skolemize, [status(thm)], [tv1])"}},
     {"tfa/solved_congruence.p",
      {"solved_congruence.p', p_f_sum)).", "solved_congruence.p', p_f_value)).",
       "certificate([equation(e1, [h1:1], 1, $fot(sk_X), $fot($sum($uminus(b), 3))), congruence(g1, e1, h2), "

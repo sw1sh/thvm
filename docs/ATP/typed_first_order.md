@@ -220,8 +220,12 @@ AVATAR hands to an SMT solver, a decision procedure):
    a coefficient past 64 bits, leaves its literal as it was.
 4. **Decision.** A conjecture that holds in arithmetic, given some of the
    axioms, is proved before the search, as an SMT solver would prove it.
-   Its negation is Skolemized (a universal quantifier in it is dropped, a
-   weakening), predicates with a definition `! [Xs] : (p(Xs) <=> F)` among
+   Its negation is Skolemized, a universal quantifier in it instantiated
+   on the terms free of bound variables (those in its own body first, then
+   the smallest, up to six a variable and 16 instances), one nesting level
+   at a time with the levels sharing 64 instances, and dropped past them (an
+   existential inside a universal is dropped too; each is a weakening);
+   predicates with a definition `! [Xs] : (p(Xs) <=> F)` among
    the axioms are unfolded, and the other axioms that are universal clauses
    (up to eight per axiom) are instantiated on its terms: a ground clause
    joins when it shares a subterm with the formulas, for two rounds of its

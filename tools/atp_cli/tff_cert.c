@@ -38,7 +38,7 @@
 // a clause writes it the way round of its first occurrence.  Past a cap
 // (TC_*) the proof is left to the engine.
 
-#define TC_CNF    64       // clauses of a formula
+#define TC_CNF    4096     // clauses of a formula
 #define TC_CONFL  100000   // conflicts of the second solve
 
 typedef struct TcCl {
@@ -1203,7 +1203,7 @@ static const char *tc_formula(int i, const I10Input *in, const char *src) {
       const char *nc = tc_name_as("neg_conj", tc_rec("negated_conjecture", i10_fmt("~ (%s)", tc_form(in->f)),
                               i10_fmt("inference(negated_conjecture, [status(cth)], [%s])", c)));
       int sk0 = g_tc_skv.n;
-      const char *body = tc_form(f);
+      const char *body = tc_form((pv->pre != NULL) ? pv->pre : f);
       const char *sks = "", *binds = "";
       for (int j = sk0; j < g_tc_skv.n; j++) {
         const char *sk = (const char *)g_tc_skn.v[j];
@@ -1213,6 +1213,9 @@ static const char *tc_formula(int i, const I10Input *in, const char *src) {
       const char *info = (g_tc_skv.n > sk0) ? i10_fmt("status(esa), new_symbols(skolem, [%s])%s", sks, binds)
                                            : "status(thm)";
       name = tc_rec("plain", body, i10_fmt("inference(skolemize, [%s], [%s%s])", info, nc, tc_defs(&pv->defs)));
+      if (pv->pre != NULL) {
+        name = tc_rec("plain", tc_form(f), i10_fmt("inference(instantiation, [status(thm)], [%s])", name));
+      }
       break;
     }
     case TV_P_INST: {
