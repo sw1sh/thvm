@@ -111,6 +111,7 @@ class TestBridgePhase1(unittest.TestCase):
     # --- introspection (Phase-4 cross-check surface) ---
 
     def test_introspection(self):
+        self.th.ten_create(K.FP32, [2])
         self.assertGreater(self.th.tens_count(), 0)
 
 
