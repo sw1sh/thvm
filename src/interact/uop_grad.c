@@ -1558,7 +1558,8 @@ static void uop_act_memo_reserve(void) {
 }
 
 // Whether wnf must descend into UOP child t: a DP0/DP1, KERNEL, ASSIGN or
-// AFTER has a rule to fire, and a passive UOP may hide one below.
+// AFTER has a rule to fire, and a passive UOP may hide one below.  A write wnf
+// left stuck in this realize step (wnf_stuck) has none until it compiles.
 fn u8 uop_child_is_active(Term t) {
   // Checked before term_resolve, which unwraps a grad DP0 to cell[0]: wnf must
   // still descend into it, or the DP0 survives and materialize bails on it.
@@ -1569,7 +1570,8 @@ fn u8 uop_child_is_active(Term t) {
   if (tag == TAG_DP0 || tag == TAG_DP1) return 1;
   if (tag == TAG_UOP) {
     u32 op = term_ext(r);
-    if (op == UOP_KERNEL || op == UOP_ASSIGN || op == UOP_AFTER) return 1;
+    if (op == UOP_KERNEL) return 1;
+    if (op == UOP_ASSIGN || op == UOP_AFTER) return !wnf_stuck(term_val(r));
     return uop_has_active_descendant_memo(r);
   }
   return 0;

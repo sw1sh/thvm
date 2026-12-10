@@ -4745,26 +4745,33 @@ static void materialize_inner_assigns_rec(Term term, u8 *visited, u64 cap) {
   u8 ar = op == UOP_AFTER ? 2 : uop_arity((u8)op);
   if (ar == 0) return;
   u64 loc = term_val(term);
-  // Each node once: walking a shared node once per incoming edge is exponential
-  // in depth, and materializing an ASSIGN src twice only repeats work.
-  if (loc < cap && visited[loc]) return;
-  if (loc < cap) visited[loc] = 1;
+  // Each node once (bit 0): walking a shared node once per incoming edge is
+  // exponential in depth.
+  if (loc < cap && (visited[loc] & 1)) return;
+  if (loc < cap) visited[loc] |= 1;
   for (u8 i = 0; i < ar; i++) {
     Term child = heap_read(loc + i);
     if (term_tag(child) != TAG_UOP) continue;
     if (term_ext(child) == UOP_ASSIGN) {
       u64  cloc     = term_val(child);
-      if (op == UOP_AFTER) {
-        materialize_after_dst(cloc);
-        materialize_inner_assigns_rec(heap_read(cloc + 0), visited, cap);
+      // Each ASSIGN once per kind of parent (bit 1, bit 2 under an AFTER): one
+      // read through several views would compile its src once per view, again
+      // exponential in a chain of pending writes.
+      u8 bit = op == UOP_AFTER ? 4 : 2;
+      if (!(cloc < cap && (visited[cloc] & bit))) {
+        if (cloc < cap) visited[cloc] |= bit;
+        if (op == UOP_AFTER) {
+          materialize_after_dst(cloc);
+          materialize_inner_assigns_rec(heap_read(cloc + 0), visited, cap);
+        }
+        Term csrc     = heap_read(cloc + 1);
+        Term csrc_mat = thvm_materialize(csrc);
+        if (csrc_mat != csrc) {
+          heap_set(cloc + 1, csrc_mat);
+          MATERIALIZE_WRITES_RESOLVED++;
+        }
+        if (op != UOP_AFTER) materialize_dst_chain(cloc);
       }
-      Term csrc     = heap_read(cloc + 1);
-      Term csrc_mat = thvm_materialize(csrc);
-      if (csrc_mat != csrc) {
-        heap_set(cloc + 1, csrc_mat);
-        MATERIALIZE_WRITES_RESOLVED++;
-      }
-      if (op != UOP_AFTER) materialize_dst_chain(cloc);
     } else {
       materialize_inner_assigns_rec(child, visited, cap);
     }
@@ -4859,6 +4866,7 @@ static Term materialize_strip_detach(Term term) {
 fn Term thvm_materialize(Term term) {
   term = materialize_strip_detach(term);
   HOT_MATERIALIZE_CALLS++;
+  wnf_stuck_drop();
   // A REF to an atom def (a TEN, a NUM, another REF) stands for it.  Any other
   // def is a book node, compiled when wnf unfolds it: its cells index
   // BOOK_HEAP, and a book template is never rewritten in place.  The cap stops

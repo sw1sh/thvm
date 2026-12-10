@@ -152,8 +152,14 @@ enter:
           next = heap_read(aloc + 0);
           goto enter;
         }
+        if (wnf_stuck(aloc)) {
+          whnf = next;
+          goto apply;
+        }
+        Term s0 = heap_read(aloc + 0);
+        Term s1 = heap_read(aloc + 1);
         WNF_S_POS = s_pos;
-        Term src_w  = wnf(heap_read(aloc + 1));
+        Term src_w  = wnf(s1);
         s_pos = WNF_S_POS;
         WNF_S_POS = s_pos;
         Term dst_w  = wnf(heap_read(aloc + 0));
@@ -167,6 +173,7 @@ enter:
             whnf = dst_w;
           goto apply;
         }
+        wnf_stuck_add(aloc, s0, s1);
         whnf = next;
         goto apply;
       }
@@ -176,13 +183,20 @@ enter:
         // whole buffer reads past it.
         u64 aloc = term_val(next);
         if (BUDGET_HIT) BAIL_AT(next);
+        if (wnf_stuck(aloc)) {
+          whnf = next;
+          goto apply;
+        }
+        Term s0 = heap_read(aloc + 0);
+        Term s1 = heap_read(aloc + 1);
         WNF_S_POS = s_pos;
-        Term dep_w = wnf(heap_read(aloc + 1));
+        Term dep_w = wnf(s1);
         s_pos = WNF_S_POS;
         if (term_tag(dep_w) == TAG_TEN) {
           next = heap_read(aloc + 0);
           goto enter;
         }
+        wnf_stuck_add(aloc, s0, s1);
         whnf = next;
         goto apply;
       }

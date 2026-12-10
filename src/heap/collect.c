@@ -482,6 +482,7 @@ fn void gc_collect(Term *roots, u32 n_roots) {
 
   GC_COUNT++;
   GC_ALO_WORK_LEN = 0;
+  wnf_stuck_drop();
   u64 alloc = gc_space_base(GC_TO_START);
 #ifdef THVM_TPTP_EMBEDDED
   if (g_embedded_lane_gc) {

@@ -369,6 +369,9 @@ static void thvm_set_current_ctx(TContext *ctx) {
 // tlsf_alloc / tlsf_free at the start of every emit pass.  Port of
 // tinygrad/runtime/support/memory.py TLSFAllocator.
 #include "schedule/tlsf.c"
+// The writes wnf left stuck in a realize step: materialize drops them, the
+// reducer and uop_child_is_active read them.
+#include "wnf/stuck.c"
 #include "schedule/materialize.c"
 
 // === jit/ ===

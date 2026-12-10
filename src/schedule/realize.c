@@ -639,7 +639,9 @@ fn Term thvm_realize(Term expr) {
     // (each lazy compile is ~1.5s of newLibraryWithSource: on cold start).
     // No-op stub off Metal; THVM_METAL_JIT_PARALLEL=0 disables.
     thvm_metal_precompile_range(kn_at_call_start, KERNELS_NEXT);
+    u32 stuck0 = wnf_stuck_open();
     res = wnf(res);
+    wnf_stuck_close(stuck0);
     // Count cross-subgraph consumers over the whole live graph before
     // materialize so the arena planner won't recycle a buf read by a
     // sibling subgraph.  Re-populated each iteration (the graph can grow
@@ -656,7 +658,9 @@ fn Term thvm_realize(Term expr) {
   }
   cpu_jit_precompile_range(kn_at_call_start, KERNELS_NEXT);
   thvm_metal_precompile_range(kn_at_call_start, KERNELS_NEXT);
+  u32 stuck0 = wnf_stuck_open();
   res = wnf(res);
+  wnf_stuck_close(stuck0);
   if (getenv("THVM_KCNT")) {
     fprintf(stderr, "DBG realize emit: %u kernels in %d iters\n",
             KERNELS_NEXT - kn_at_call_start, iters_used);
@@ -783,7 +787,9 @@ static Term realize_roots(Term const *roots, u32 n, u32 label) {
       // wnf is a no-op on a CTR (passive), so drive each child to
       // fire its kernels / ASSIGNs.  Materialize then walks the
       // released bundle, sharing forward-kernel dedup across roots.
+      u32 stuck0 = wnf_stuck_open();
       for (u32 p = lo; p < hi; p++) all[p] = wnf(all[p]);
+      wnf_stuck_close(stuck0);
       Term wnf_ctr = term_new_ctr(label, all, nt);
       // Count cross-subgraph consumers over the whole bundle (after every
       // child's wnf has driven its backward) so the arena planner sees a

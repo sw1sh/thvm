@@ -8,6 +8,8 @@ fire the first write last and leave a == 11.
 """
 import unittest
 
+import numpy as np
+
 import helpers  # noqa: F401
 from thvm import Tensor
 
@@ -56,6 +58,15 @@ class TestAssignChain(unittest.TestCase):
         a *= 3
         a -= 2
         self.assertEqual(a.tolist(), [4.0] * 4)
+
+    def test_clone_chain_read_three_times(self):
+        # Each clone reads the one before three times.  Every pending write took its own realize
+        # iteration, and each walked all paths through the writes below it: exponential.
+        half, zero, one = (Tensor(np.full(4, v, np.float32)) for v in (0.5, 0.0, 1.0))
+        x = Tensor(np.full(4, 2.0, np.float32))
+        for _ in range(32):
+            x = (x * half + x * half + x * zero + one).clone()
+        self.assertEqual(x.tolist(), [34.0] * 4)
 
 
 if __name__ == "__main__":

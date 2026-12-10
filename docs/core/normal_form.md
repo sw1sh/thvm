@@ -70,7 +70,7 @@ reduction.
 | `TAG_DUP` | walk past (DUP is a carrier, not an eliminator) |
 | `TAG_REF` | `alo_realize` the named definition; no ITRS bump (structural) |
 | `TAG_ALO` | `alo_force` one layer; no ITRS bump (structural) |
-| `TAG_UOP` | UOP_KERNEL -> `interact_kernel`; UOP_ASSIGN -> resolve src+dst then `interact_assign_with`; otherwise scan for active children, push F_UOP_CHILD frame for the first one |
+| `TAG_UOP` | UOP_KERNEL -> `interact_kernel`; UOP_ASSIGN -> resolve src+dst then `interact_assign_with`, or stuck while src is no kernel; otherwise scan for active children, push F_UOP_CHILD frame for the first one. Within one realize step a write wnf left stuck is not walked again and counts as passive in the scan (`src/wnf/stuck.c`), so a chain of pending writes each read along several paths costs its size, not its paths |
 | `TAG_OP2` | push OP2 frame, descend into x |
 | `TAG_EQL` | push EQL frame, descend into a |
 | `TAG_AND` / `TAG_OR` / `TAG_WHEN` | push frame, descend into the strict slot (a / a / cond) |
