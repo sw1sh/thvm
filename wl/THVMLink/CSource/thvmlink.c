@@ -51,6 +51,7 @@ static void extern_pin_manager(WolframLibraryData libData, mbool mode, mint id) 
 // Single-threaded inside a LibraryLink call, so the shared global hook is safe.
 #define THVM_WL_RECOVER(tag)                                                   \
   static jmp_buf _thvm_jb_##tag;                                               \
+  u32 const _thvm_s_pos_##tag = CURRENT_WNF_STATE != NULL ? WNF_S_POS : 0;     \
   thvm_heap_exhaust_jmp = &_thvm_jb_##tag;                                      \
   thvm_heap_exhausted = 0;                                                     \
   if (setjmp(_thvm_jb_##tag) != 0) {                                           \
@@ -59,6 +60,11 @@ static void extern_pin_manager(WolframLibraryData libData, mbool mode, mint id) 
        run doesn't leak across retries (28->45 GB / 20-min wedge).  No-ops    \
        when no realize was in flight. */                                      \
     thvm_realize_ceiling_cleanup();                                           \
+    /* The wnf frames above the entry's position died with the fatal, but a   \
+       nested wnf left its caller's position in WNF_S_POS. */                 \
+    if (CURRENT_WNF_STATE != NULL) {                                          \
+      WNF_S_POS = _thvm_s_pos_##tag;                                           \
+    }                                                                          \
     fprintf(stderr, "thvm_wl_" #tag ": thvm fatal caught -- returning "        \
                     "LIBRARY_FUNCTION_ERROR (kernel preserved)\n");            \
     return LIBRARY_FUNCTION_ERROR;                                             \
@@ -729,7 +735,9 @@ EXTERN_C DLLEXPORT int thvm_wl_cnf(WolframLibraryData libData, mint argc,
                                    MArgument *args, MArgument res) {
   (void)libData; (void)argc;
   Term t = (Term)MArgument_getInteger(args[0]);
+  THVM_WL_RECOVER(cnf);
   Term r = cnf(t);
+  THVM_WL_DONE();
   MArgument_setInteger(res, (mint)r);
   return LIBRARY_NO_ERROR;
 }
@@ -747,21 +755,28 @@ EXTERN_C DLLEXPORT int thvm_wl_collapse(WolframLibraryData libData,
   Term t   = (Term)MArgument_getInteger(args[0]);
   u64  cap = (u64) MArgument_getInteger(args[1]);
   if (cap == 0 || cap > (1u << 20)) cap = (1u << 16);
-  Term *buf = (Term *)malloc(cap * sizeof(Term));
-  if (buf == NULL) {
-    return LIBRARY_FUNCTION_ERROR;
+  // Kept across calls, so a fatal caught mid-collapse leaks nothing.
+  static Term *buf     = NULL;
+  static u64   buf_cap = 0;
+  if (cap > buf_cap) {
+    Term *grown = (Term *)realloc(buf, cap * sizeof(Term));
+    if (grown == NULL) {
+      return LIBRARY_FUNCTION_ERROR;
+    }
+    buf     = grown;
+    buf_cap = cap;
   }
+  THVM_WL_RECOVER(collapse);
   u64 n = thvm_collapse(t, buf, cap);
+  THVM_WL_DONE();
   MTensor out;
   mint dims[1] = { (mint)n };
   int err = libData->MTensor_new(MType_Integer, 1, dims, &out);
   if (err != LIBRARY_NO_ERROR) {
-    free(buf);
     return err;
   }
   mint *dst = libData->MTensor_getIntegerData(out);
   for (u64 i = 0; i < n; i++) dst[i] = (mint)buf[i];
-  free(buf);
   MArgument_setMTensor(res, out);
   return LIBRARY_NO_ERROR;
 }
@@ -4302,7 +4317,10 @@ EXTERN_C DLLEXPORT int thvm_wl_term_eq(WolframLibraryData libData,
   (void)libData; (void)argc;
   Term a = (Term)MArgument_getInteger(args[0]);
   Term b = (Term)MArgument_getInteger(args[1]);
-  MArgument_setInteger(res, (mint)term_eq_cnf(a, b));
+  THVM_WL_RECOVER(term_eq);
+  mint eq = (mint)term_eq_cnf(a, b);
+  THVM_WL_DONE();
+  MArgument_setInteger(res, eq);
   return LIBRARY_NO_ERROR;
 }
 

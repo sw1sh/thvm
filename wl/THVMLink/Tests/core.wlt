@@ -528,3 +528,21 @@ VerificationTest[
     {TInitialize::orphanvar},
     TestID -> "core/initialize-orphan-var-failure"
 ]
+
+(* An APP whose function is itself (as is the APP at loc 0, the word of an unwritten cell)
+   has a spine without end: the reduction stops with an error where it crashed the kernel,
+   and the next one runs. *)
+VerificationTest[
+    TInit[];
+    Module[{loc = THeapAlloc[2]},
+        THeapSet[loc, TTerm[loc]];
+        THeapSet[loc + 1, TNum[7]];
+        Quiet[TWnf[TTerm[loc]]];
+        Quiet[TCnf[TTerm[loc]]];
+        Quiet[TCollapse[TTerm[loc]]];
+        Quiet[TTermEq[TTerm[loc], TNum[7]]];
+        {TTermVal[TWnf[TApp[TLam[x, x], TNum[5]]]], TTermVal /@ TCollapse[TSup[1, TNum[1], TNum[2]]]}
+    ],
+    {5, {1, 2}},
+    TestID -> "core/cyclic-spine-stops-and-the-kernel-runs-on"
+]

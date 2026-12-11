@@ -11,6 +11,40 @@
 #include "test.h"
 #include <setjmp.h>
 
+static Term app(Term f, Term x) {
+  u64 loc = heap_alloc(2);
+  heap_set(loc, f);
+  heap_set(loc + 1, x);
+  return term_new(0, TAG_APP, 0, loc);
+}
+
+static Term identity(void) {
+  u64 loc = heap_alloc(1);
+  heap_set(loc, term_new(0, TAG_VAR, 0, loc));
+  return term_new(0, TAG_LAM, 0, loc);
+}
+
+static Term num(u32 v) {
+  return term_new(0, TAG_NUM, DT_INT32, v);
+}
+
+// wnf `t` with the fatal hook armed, putting WNF_S_POS back after a fatal as
+// a WL entry's THVM_WL_RECOVER does; 1 when it stopped with one.
+static int wnf_stops(Term t) {
+  jmp_buf jb;
+  u32 s_pos = WNF_S_POS;
+  thvm_heap_exhaust_jmp = &jb;
+  thvm_heap_exhausted   = 0;
+  if (setjmp(jb) != 0) {
+    thvm_heap_exhaust_jmp = NULL;
+    WNF_S_POS = s_pos;
+    return 1;
+  }
+  (void)wnf(t);
+  thvm_heap_exhaust_jmp = NULL;
+  return 0;
+}
+
 int main(void) {
   thvm_init();
 
@@ -67,6 +101,35 @@ int main(void) {
   CHECK_EQ(landed_from_fatal, 1);
   CHECK_EQ(thvm_heap_exhausted, 1);
   thvm_heap_exhaust_jmp = NULL;
+
+  // A cyclic spine, as an APP whose function cell was never written (word 0
+  // is APP at loc 0), and a spine deeper than the WNF stack stop through
+  // thvm_fatal, where they wrote past the stack and crashed the WL kernel.
+  TEST_BEGIN("heap/recovery/cyclic-spine-stops");
+  {
+    u64  loc = heap_alloc(2);
+    Term cyc = term_new(0, TAG_APP, 0, loc);
+    heap_set(loc, cyc);
+    heap_set(loc + 1, num(7));
+    CHECK_EQ(wnf_stops(cyc), 1);
+  }
+
+  TEST_BEGIN("heap/recovery/spine-deeper-than-the-stack-stops");
+  {
+    Term t = identity();
+    for (u32 i = 0; i < WNF_CAP + 8; i++) {
+      t = app(t, num(i));
+    }
+    CHECK_EQ(wnf_stops(t), 1);
+  }
+
+  TEST_BEGIN("heap/recovery/wnf-runs-after-a-stopped-spine");
+  {
+    Term r = wnf(app(identity(), num(5)));
+    CHECK(term_tag(r) == TAG_NUM);
+    CHECK_EQ(term_val(r), 5);
+    CHECK_EQ(WNF_S_POS, 0);
+  }
 
   thvm_free();
   TEST_REPORT();

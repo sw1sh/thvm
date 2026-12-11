@@ -4,6 +4,15 @@
 // slot); apply pops them and fires.  Nested wnf / cnf calls share the stack: a
 // caller stores s_pos in WNF_S_POS and reloads it; each stops at its own base.
 
+// The descent's pushes are the only ones that grow the stack (apply re-pushes a
+// frame it popped).  A spine deeper than WNF_CAP frames, or a cyclic one such
+// as an APP whose function cell was never written (word 0 is APP at loc 0),
+// stops with thvm_fatal instead of writing past the stack.
+__attribute__((noreturn, cold))
+static void wnf_stack_overflow(void) {
+  thvm_fatal("wnf: the spine is deeper than the WNF stack (WNF_CAP frames)");
+}
+
 // wnf_n stops once max_steps interactions have fired (0: no bound), before the
 // next fire, unfold or strict push: pending frames go to WNF_LAST_STACK
 // (innermost first) and unwind as stuck terms, so wnf on the result resumes.
@@ -18,6 +27,12 @@ fn Term wnf_n(Term term, u64 max_steps) {
 
 #define BUDGET_HIT (max_steps && (ITRS - itrs0) >= max_steps)
 #define BAIL_AT(t) do { whnf = (t); goto bail; } while (0)
+#define PUSH(t) do {                                       \
+    if (__builtin_expect(s_pos >= WNF_CAP, 0)) {           \
+      wnf_stack_overflow();                                \
+    }                                                      \
+    stack[s_pos++] = (t);                                  \
+  } while (0)
 
 enter:
   switch (term_tag(next)) {
@@ -65,7 +80,7 @@ enter:
         }
         // BWD: reduce y (cell[0]) on this stack, not in a nested wnf, so deep
         // DP chains from earlier chain-rule fires need no recursion.
-        stack[s_pos++] = next;
+        PUSH(next);
         next = heap_read(loc + 0);
         goto enter;
       }
@@ -77,7 +92,7 @@ enter:
         next = term_sub_set(cell, 0);
         goto enter;
       }
-      stack[s_pos++] = next;
+      PUSH(next);
       next = cell;
       goto enter;
     }
@@ -97,7 +112,7 @@ enter:
     case TAG_APP: {
       u64  loc = term_val(next);
       Term fun = heap_read(loc);
-      stack[s_pos++] = next;
+      PUSH(next);
       next = fun;
       goto enter;
     }
@@ -218,7 +233,7 @@ enter:
         if (BUDGET_HIT) BAIL_AT(next);
         // Frame ext: the child's index in bits 0-7, the UOP's opcode in 8-15.
         u32 packed = (u32)next_idx | ((u32)op << 8);
-        stack[s_pos++] = term_new(0, TAG_F_UOP_CHILD, packed, uloc);
+        PUSH(term_new(0, TAG_F_UOP_CHILD, packed, uloc));
         next = heap_read(uloc + next_idx);
         goto enter;
       }
@@ -229,7 +244,7 @@ enter:
       // A strict eliminator is its own frame; enter reduces its strict slot.
       if (BUDGET_HIT) BAIL_AT(next);
       u64 loc = term_val(next);
-      stack[s_pos++] = next;
+      PUSH(next);
       next = heap_read(loc + 0);
       goto enter;
     }
@@ -239,28 +254,28 @@ enter:
       // -> NUM(1) or NUM(0); anything else is stuck.
       if (BUDGET_HIT) BAIL_AT(next);
       u64 loc = term_val(next);
-      stack[s_pos++] = next;
+      PUSH(next);
       next = heap_read(loc + 0);
       goto enter;
     }
     case TAG_AND: {
       if (BUDGET_HIT) BAIL_AT(next);
       u64 loc = term_val(next);
-      stack[s_pos++] = next;
+      PUSH(next);
       next = heap_read(loc + 0);
       goto enter;
     }
     case TAG_OR: {
       if (BUDGET_HIT) BAIL_AT(next);
       u64 loc = term_val(next);
-      stack[s_pos++] = next;
+      PUSH(next);
       next = heap_read(loc + 0);
       goto enter;
     }
     case TAG_WHEN: {
       if (BUDGET_HIT) BAIL_AT(next);
       u64 loc = term_val(next);
-      stack[s_pos++] = next;
+      PUSH(next);
       next = heap_read(loc + 0);
       goto enter;
     }
@@ -268,21 +283,21 @@ enter:
       // ANN's strict slot is typ, slot 1.
       if (BUDGET_HIT) BAIL_AT(next);
       u64 loc = term_val(next);
-      stack[s_pos++] = next;
+      PUSH(next);
       next = heap_read(loc + 1);
       goto enter;
     }
     case TAG_DSU: {
       if (BUDGET_HIT) BAIL_AT(next);
       u64 loc = term_val(next);
-      stack[s_pos++] = next;
+      PUSH(next);
       next = heap_read(loc + 0);
       goto enter;
     }
     case TAG_DDU: {
       if (BUDGET_HIT) BAIL_AT(next);
       u64 loc = term_val(next);
-      stack[s_pos++] = next;
+      PUSH(next);
       next = heap_read(loc + 0);
       goto enter;
     }
@@ -882,6 +897,7 @@ bail:
 
 #undef BUDGET_HIT
 #undef BAIL_AT
+#undef PUSH
 }
 
 fn Term wnf(Term term) { return wnf_n(term, 0); }

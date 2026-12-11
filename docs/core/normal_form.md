@@ -48,6 +48,13 @@ call (e.g. from a frame that needs to drive an argument to WHNF first
 -- `TAG_UOP / UOP_ASSIGN`, `TAG_APP` over `TAG_MAT`, `TAG_F_UOP_CHILD`)
 still terminates at its own base.
 
+The stack holds `WNF_CAP` (64K) frames, and only the walk left pushes
+past the frame it popped.  A spine deeper than that stops with
+`thvm_fatal` ("the spine is deeper than the WNF stack"), as does a
+cyclic one, such as an `APP` whose function cell was never written:
+word 0 is `APP` at loc 0, its own function.  A LibraryLink entry that
+catches the fatal puts `WNF_S_POS` back where it entered.
+
 The step-bounded form `wnf_n(t, max_steps)` checks the budget just
 *before* each interaction-firing site (every place the reducer would
 bump `ITRS`).  Free reductions -- `VAR`-SUB / `DUP` follows, frame
