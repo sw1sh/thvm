@@ -259,7 +259,7 @@ eqzDeForAll[expr_] := Module[{bv = {}, body = expr, rules},
         HoldPattern[ForAll[v_, b_]] :> (AppendTo[bv, v]; b)
     };
     bv = DeleteDuplicates[Select[Flatten[{bv}], eqzVariableQ]];
-    rules = Function[{v, s}, v -> Pattern[s, Blank[]]] @@@ Transpose[{bv, Table[Unique["eqzv$"], {Length[bv]}]}];
+    rules = Function[{v, s}, v -> Pattern[s, Blank[]]] @@@ Transpose[{bv, Table[Unique["WolframInstitute`THVMLink`ATP`Private`eqzv$", {Temporary}], {Length[bv]}]}];
     body /. rules
 ];
 
@@ -364,7 +364,7 @@ atpReconstructPredicateProof[P_, propositions_, axioms_] /; atpReconstructableQ[
    (the pattern's own name may have a value). *)
 eqzCloseFree[f_] := With[{ps = DeleteDuplicates @ Cases[f, Verbatim[Pattern][_Symbol, _], {0, Infinity}, Heads -> True]},
     If[ ps === {}, f,
-        With[{fresh = Table[Unique["eqzf$"], Length[ps]]},
+        With[{fresh = Table[Unique["WolframInstitute`THVMLink`ATP`Private`eqzf$", {Temporary}], Length[ps]]},
             ForAll[fresh, f /. Thread[ps -> fresh]]]]
 ]
 
@@ -511,7 +511,7 @@ atpWaldmeisterPredicateProof[propositions_, axioms_, opts___] := Module[{
                    (ProofObject's property dispatch rejects Global-context
                    universal variables). *)
                 unmangled = eqzWmUnmangle[<|"Proof" -> lifted["Proof"], "Variables" -> lifted["Variables"], "Constants" -> lifted["Constants"]|>, propositions, axioms];
-                unmangled = With[{vmap = # -> Unique["eqzWmVar"] & /@ Cases[unmangled["Variables"], _Symbol]}, unmangled /. vmap];
+                unmangled = With[{vmap = # -> Unique["WolframInstitute`THVMLink`ATP`Private`eqzWmVar", {Temporary}] & /@ Cases[unmangled["Variables"], _Symbol]}, unmangled /. vmap];
                 atpReconstructPredicateProof[unmangled, propositions, axioms]
             ]
         ],

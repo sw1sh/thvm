@@ -1081,7 +1081,7 @@ cplOrient[entryEq_, ruleEq_, varSyms_] := With[{ce = cplCanonVars[entryEq, varSy
    not share variable names.  Returns {renamedExpr, freshVars}. *)
 cplFreshen[expr_, varSyms_] := Block[{occ, ren},
     occ = cplVarsIn[expr, varSyms];
-    ren = AssociationThread[occ, Table[Unique["cplU"], {Length[occ]}]];
+    ren = AssociationThread[occ, Table[Unique["WolframInstitute`THVMLink`ATP`Private`cplU", {Temporary}], {Length[occ]}]];
     {expr /. ren, Values[ren]}
 ]
 

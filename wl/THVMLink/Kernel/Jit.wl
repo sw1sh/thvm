@@ -91,7 +91,7 @@ $tJitState = <||>
 SetAttributes[TJit, HoldFirst]
 Options[TJit] = {"Prune" -> False};
 TJit[fn_, opts : OptionsPattern[]] := TJitClosure[<|
-    "id" -> Unique["jit$"],
+    "id" -> Unique["WolframInstitute`THVMLink`Private`jit$", {Temporary}],
     "fn" -> Function[args, fn[Sequence @@ args]],
     "prune" -> TrueQ[OptionValue["Prune"]]
 |>]

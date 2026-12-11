@@ -447,7 +447,7 @@ TInitialize[s_TTerm] := s
 
 TInitialize[Term["LAM", binderId_, body_]] :=
     Block[{xSym},
-        xSym = Unique["x$"];
+        xSym = Unique["WolframInstitute`THVMLink`Private`x$", {Temporary}];
         (* Substitute Term["VAR", binderId] with a Term["@VAR", xSym]
            placeholder before handing the body to TLam.  TLam's
            HoldAll + Function[xSym, body] then alpha-substitutes xSym

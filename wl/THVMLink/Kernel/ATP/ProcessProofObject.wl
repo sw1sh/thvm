@@ -487,7 +487,7 @@ reconstructSuperposition[constructEq_, matchingEq_, stepEq_, varSet_List] := Blo
     sSides = unpatternize /@ sSides;
     (* Freshen MatchingConstruct's variables so they don't collide
        with Construct's identical-name vars during unification. *)
-    freshen = AssociationThread[varSet, Table[Unique["cplR"], {Length[varSet]}]];
+    freshen = AssociationThread[varSet, Table[Unique["WolframInstitute`THVMLink`ATP`Private`cplR", {Temporary}], {Length[varSet]}]];
     mSides = mSides /. freshen;
     freshVars = Values[freshen];
     allVars = Join[varSet, freshVars];

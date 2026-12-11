@@ -296,7 +296,7 @@ TSmtDecide[formula_] := Block[{atoms, propVars, abstraction, blocking = True, in
     normFormula = smtEncodePredicates[normFormula];
     atoms = collectAtoms[normFormula];
     If[atoms === {}, Return @ <|"Status" -> If[TrueQ[normFormula], "SAT", "UNSAT"], "Model" -> <||>|>];
-    propVars = Table[Unique["smt$p"], {Length[atoms]}];
+    propVars = Table[Unique["WolframInstitute`THVMLink`ATP`Private`smt$p", {Temporary}], {Length[atoms]}];
     abstraction = normFormula /. Thread[atoms -> propVars];
     While[ True,
         instance = Quiet @ SatisfiabilityInstances[And[abstraction, blocking], propVars, 1];
