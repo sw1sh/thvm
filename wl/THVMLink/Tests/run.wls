@@ -29,14 +29,17 @@ regularFiles = Complement[allFiles, pendingFiles];
    uses the same names as bare symbols, which it does not meet when run alone.  After each
    file, every Global` symbol without a definition before it is cleared: the runner's own
    symbols and the package's keep theirs (the ATP code names Global`a .. Global`z, so
-   those exist before any test).  The locals are With constants, which nothing clears.
-   The library's state carries over, as in one session. *)
+   those exist before any test).  The symbols the file made are removed, since a name alone
+   can matter: Wolfram 15's ProofFunction makes Global`CriticalPairLemma, and while it
+   exists FindEquationalProof's proofs lose their critical pairs.  The locals are With
+   constants, which nothing clears.  The library's state carries over, as in one session. *)
 definedQ[name_String] := ToExpression[name, InputForm,
     Function[s, {OwnValues[s], DownValues[s], UpValues[s], SubValues[s]} =!= {{}, {}, {}, {}}, HoldAll]]
 
-runFile[file_String] := With[{keep = Select[Names["Global`*"], definedQ]},
+runFile[file_String] := With[{before = Names["Global`*"], keep = Select[Names["Global`*"], definedQ]},
     With[{results = Values[TestReport[file]["TestResults"]]},
-        Quiet[ClearAll @@ Complement[Names["Global`*"], keep]];
+        Quiet[ClearAll @@ Complement[before, keep]];
+        Quiet[Remove @@ Complement[Names["Global`*"], before]];
         results
     ]
 ]
