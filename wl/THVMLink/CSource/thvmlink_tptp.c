@@ -702,6 +702,23 @@ static const FofPpCfg TPTP_VCASC2_LANES[] = {
    .formula_sine = &TPTP_SINE_VC8, .share = 0.083},
 };
 
+// Two of Vampire's casc strategies for TFA problems, run after FOF_SUP_VAMP
+// on the first load.  Vampire's runs add z3 (sas=z3), which the engine
+// lacks; without it, alone, the first proves ITP359_1 in 0.08 s and the
+// second SWW577_2 in 0.45 s, which no lane of the TFA portfolio proves at 15 s.
+static const FofPpCfg TPTP_TFA_VCASC_LANES[] = {
+  // dis+1002_1_to=kbo:tgt=ground:sas=z3:si=on:spb=units:tha=off:kws=precedence:nm=0:rtra=on
+  {.name = "vc-tfa-dis+1002_1", .select = CNF_SELECT_VAMP_1002, .avatar = 1, .sup = 1,
+   .discount = 1, .sp = FOF_SP_FREQUENCY, .spb = FOF_SPB_UNITS, .kws = FOF_KWS_PRECEDENCE,
+   .der = 1, .age_depth = 1, .bd_mode = 2, .unfold_defs = 1, .tgt = 1, .drc = 1, .bs_off = 1,
+   .fsr = 1, .awr_age = 1, .awr_wt = 1, .goal_tier = -1, .sine = -1, .share = 0.25},
+  // dis+1010_16_to=lpo:thi=strong:sas=z3:si=on:nwc=5:gtgl=2:rtra=on:gtg=exists_sym
+  {.name = "vc-tfa-dis+1010_16", .select = CNF_SELECT_VAMP_1010, .avatar = 1, .sup = 1,
+   .discount = 1, .lpo = 1, .sp = FOF_SP_FREQUENCY, .der = 1, .age_depth = 1, .bd_mode = 2,
+   .nwc10 = 50, .unfold_defs = 1, .drc = 1, .bs_off = 1, .fsr = 1, .awr_age = 1, .awr_wt = 16,
+   .goal_tier = -1, .sine = -1, .share = 0.75},
+};
+
 static const TptpUeqLane TPTP_UEQ_TWEE_RAW = {
   .name = "twee-raw", .steps = 500000u, .cp_weight_mode = 8u, .cp_set_ir_budget = 5u,
   .canon = 0u, .flatten_goal = 1u, .simpler_join = 1u, .lazy_ground_join = 1u,
@@ -1011,6 +1028,7 @@ static const FofPpCfg *tptp_lane_by_name(const char *name) {
     {&TPTP_CFG_NATIVE_S2A, 1u},
     {TPTP_VCASC_LANES, sizeof TPTP_VCASC_LANES / sizeof TPTP_VCASC_LANES[0]},
     {TPTP_VCASC2_LANES, sizeof TPTP_VCASC2_LANES / sizeof TPTP_VCASC2_LANES[0]},
+    {TPTP_TFA_VCASC_LANES, sizeof TPTP_TFA_VCASC_LANES / sizeof TPTP_TFA_VCASC_LANES[0]},
     {&TPTP_CFG_NOAX, 1u},
     {&TPTP_CFG_EP, 1u},
   };
@@ -1495,6 +1513,12 @@ static const char *tptp_solve(const char *text, double deadline, TptpSolveOption
     r = tptp_run_cfg_list(clauses, goals, count, FOF_SUP_VAMP,
                           sizeof FOF_SUP_VAMP / sizeof FOF_SUP_VAMP[0],
                           0.30 * wall, deadline, options, heap_base);
+    if (r != 0) {
+      return tptp_status_from_r(r);
+    }
+    r = tptp_run_cfg_list(clauses, goals, count, TPTP_TFA_VCASC_LANES,
+                          sizeof TPTP_TFA_VCASC_LANES / sizeof TPTP_TFA_VCASC_LANES[0],
+                          0.06 * wall, deadline, options, heap_base);
     if (r != 0) {
       return tptp_status_from_r(r);
     }

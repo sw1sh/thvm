@@ -45,10 +45,15 @@ arithmetic (item 5 of [Arithmetic (TFA)](#arithmetic-tfa)):
 
 | Encoding | Attempts, in order (share of the wall) |
 | --- | --- |
-| all theory axioms (`--tfa-axioms=0`) | `FOF_SUP_VAMP` (30%), `sup-unfold` (3%), the pre-pass (3%) |
+| all theory axioms (`--tfa-axioms=0`) | `FOF_SUP_VAMP` (30%), `TPTP_TFA_VCASC_LANES` (6%), `sup-unfold` (3%), the pre-pass (3%) |
 | order and successor axioms, native sort guards (`--tfa-axioms=1 --tff-guards=2`) | `vamp-pre`, `vamp-lpo`, `vamp-sos`, `vamp-lpo-sac` (10%) |
 | no axioms (`--tfa-axioms=2`, Vampire's `tha=off`) | `FOF_SUP_TFA_NOAX` (18%), `sup-noax` (8%), `FOF_SUP_TFA_AX2` (10%) |
 | order and successor axioms, native sort guards (`--tfa-axioms=1 --tff-guards=2`) | `FOF_SUP_TFA_NAT` (10%), `FOF_SUP_VAMP` (the rest) |
+
+`TPTP_TFA_VCASC_LANES` (`wl/THVMLink/CSource/thvmlink_tptp.c`) holds two of
+Vampire's casc strategies for TFA, without the z3 calls (`sas=z3`) the engine
+lacks: alone they prove ITP359_1 and SWW577_2, which no other attempt proves
+within 15 s.
 
 The second row is the early slot of the ground arithmetic check (item 6):
 the attempts in which it closes its proofs within a few thousand steps,
