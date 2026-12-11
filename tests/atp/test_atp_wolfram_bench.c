@@ -1075,77 +1075,12 @@ static int atp_bench_run(int argc, char **argv, const char *pr_text) {
     use_kbo0 = 0;
     pr_sym_prec(&prp, getenv("THVM_ATP_SYM_PREC"),
                 getenv("THVM_ATP_SPB_PREC"));
-    // KBO per-symbol WEIGHT generation scheme (Vampire kbo_weight_scheme
-    // / -kws), opt-in and orthogonal to --sym-prec above: sym-prec fills
-    // prp.precedence, kws fills prp.weights.  Both feed the SAME KboConfig
-    // the completion comparator reads (src/atp/ft_order.c:196,305), so the
-    // two compose -- kws=precedence even reads the precedence sym-prec just
-    // set.  Unset OR `const` = every symbol weight 1 = byte-identical to
-    // the .pr default (the emitted UEQ .pr carries uniform weight 1).
-    // Vampire Kernel/KBO.cpp weightsFromOpts; every scheme yields weights
-    // >= 1 so KBO stays admissible against var_weight 1.  Gated off under
-    // the -auto matrix path (ATP_BENCH_AUTO_WEIGHTS), like sym-prec, so the
-    // wm/twee competition lanes never move.
-    //   const | precedence | inv-precedence | arity | inv-arity |
-    //   arity-sq | inv-arity-sq | frequency | inv-frequency
-    {
-      const char *kws = getenv("THVM_ATP_KWS");
-      if (kws != NULL && kws[0] != '\0'
-          && getenv("ATP_BENCH_AUTO_WEIGHTS") == NULL) {
-        u32 cap = prp.n_syms + PR_LABEL_BASE;
-        if (strcmp(kws, "const") == 0) {
-          for (u32 l = PR_LABEL_BASE; l < cap; l++) prp.weights[l] = 1u;
-        } else if (strcmp(kws, "precedence") == 0) {
-          atp_precedence_weights_g(prp.eq_l, prp.eq_r, prp.n_eqns,
-              prp.goal_l, prp.goal_r, cap, prp.precedence, prp.weights, 0);
-        } else if (strcmp(kws, "inv-precedence") == 0) {
-          atp_precedence_weights_g(prp.eq_l, prp.eq_r, prp.n_eqns,
-              prp.goal_l, prp.goal_r, cap, prp.precedence, prp.weights, 1);
-        } else if (strcmp(kws, "arity") == 0) {
-          atp_arity_weights_g(prp.eq_l, prp.eq_r, prp.n_eqns,
-              prp.goal_l, prp.goal_r, cap, prp.weights, 0);
-        } else if (strcmp(kws, "inv-arity") == 0) {
-          atp_arity_weights_g(prp.eq_l, prp.eq_r, prp.n_eqns,
-              prp.goal_l, prp.goal_r, cap, prp.weights, 1);
-        } else if (strcmp(kws, "arity-sq") == 0) {
-          atp_arity_weights_g(prp.eq_l, prp.eq_r, prp.n_eqns,
-              prp.goal_l, prp.goal_r, cap, prp.weights, 2);
-        } else if (strcmp(kws, "inv-arity-sq") == 0) {
-          atp_arity_weights_g(prp.eq_l, prp.eq_r, prp.n_eqns,
-              prp.goal_l, prp.goal_r, cap, prp.weights, 3);
-        } else if (strcmp(kws, "frequency") == 0) {
-          atp_frequency_weights_g(prp.eq_l, prp.eq_r, prp.n_eqns,
-              prp.goal_l, prp.goal_r, cap, prp.weights);
-        } else if (strcmp(kws, "inv-frequency") == 0) {
-          atp_inv_frequency_weights_g(prp.eq_l, prp.eq_r, prp.n_eqns,
-              prp.goal_l, prp.goal_r, cap, prp.weights);
-        }
-        // kbo_max_zero (-kmz): zero the single maximal-by-precedence
-        // symbol's weight.  KBO admits a weight-0 symbol ONLY when it is
-        // UNARY and precedence-maximal -- the classic Schulz/Twee unary-
-        // zero trick.  A weight-0 CONSTANT would be lighter than $var
-        // (var_weight 1), breaking substitution stability (x > c but
-        // x{x:=c} = c collapses the strict order); a weight-0 arity>=2
-        // symbol is likewise inadmissible.  Both are SKIPPED (arity == 1
-        // guard) so the ordering stays a sound reduction order.  This is
-        // strictly tighter than Vampire's `arity != 0` guard, which
-        // relies on Vampire's own admissibility handling for arity>=2.
-        if (atp_env_on("THVM_ATP_KMZ") && cap > PR_LABEL_BASE) {
-          u32 max_l = PR_LABEL_BASE;
-          for (u32 l = PR_LABEL_BASE + 1u; l < cap; l++)
-            if (prp.precedence[l] > prp.precedence[max_l]) max_l = l;
-          if (prp.syms[max_l - PR_LABEL_BASE].arity == 1u)
-            prp.weights[max_l] = 0u;
-        }
-        if (getenv("THVM_ATP_DEBUG_SYMPREC") != NULL) {
-          fprintf(stderr, "KWS[%s%s] label: prec / weight\n", kws,
-                  atp_env_on("THVM_ATP_KMZ") ? "+kmz" : "");
-          for (u32 l = PR_LABEL_BASE; l < cap; l++)
-            fprintf(stderr, "  %-22s %u / %u\n",
-                    prp.syms[l - PR_LABEL_BASE].name,
-                    prp.precedence[l], prp.weights[l]);
-        }
-      }
+    // KBO symbol weights (Vampire kbo_weight_scheme / -kws, kbo_max_zero / -kmz): sym-prec
+    // fills the precedence, kws the weights, and both feed the KboConfig the completion
+    // comparator reads.  Unset keeps the .pr's uniform weight 1.  Off under the -auto matrix
+    // path (ATP_BENCH_AUTO_WEIGHTS), like sym-prec.
+    if (getenv("ATP_BENCH_AUTO_WEIGHTS") == NULL) {
+      pr_kws(&prp, getenv("THVM_ATP_KWS"), atp_env_on("THVM_ATP_KMZ"));
     }
     // -auto weight heuristic (ATP_BENCH_AUTO_WEIGHTS=1): mirror WM's Automodus,
     // which self-selects the reduction order (PhilMarlow) and IGNORES the .pr's
@@ -2290,29 +2225,24 @@ static int atp_bench_run(int argc, char **argv, const char *pr_text) {
     thvm_atp_set_record_cp_graphs(s, 1u);
   }
 
-  // Arm the wall deadline under --ord=lpo for BOTH the engine (its per-step
-  // and per-normalize deadline polls) and the LPO comparator (its mid-
-  // comparison self-abort).  Both are required: within a single saturation
-  // step a huge-term LPO comparison OR a huge-term normalize (CP overlaps
-  // blow up to ~90k nodes) can each run tens of seconds, and the completion
-  // loop below polls the wall only BETWEEN steps -- so without these a slow
-  // LPO run overruns --wall (RC=124).  Gated on use_lpo: the KBO path's
-  // steps finish in ms and already self-terminate via the between-steps
-  // check, so it is left byte-unchanged (no engine deadline, no norm poll).
-  if (wall_cap > 0.0 && use_lpo) {
+  // Arm the wall deadline for the engine (its per-step, per-CP and
+  // per-normalize polls) and, under --ord=lpo, for the LPO comparator (its
+  // mid-comparison self-abort).  The loop below checks the wall only
+  // between steps, and one step can run for seconds under either order: on
+  // LAT392-1 (KBO) generating one rule's critical pairs, each normalized at
+  // push, ran past --wall=5 to the 30 s alarm grace.  The LRS horizon plans
+  // against the same deadline.
+  if (wall_cap > 0.0) {
     thvm_atp_set_wall_deadline(s, wall_cap);
-    thvm_atp_arm_lpo_wall(wall_cap);
+    if (use_lpo) {
+      thvm_atp_arm_lpo_wall(wall_cap);
+    }
   }
-  // THVM_ATP_LRS=1 turns on the Vampire Limited Resource Strategy.  Also
-  // wires the user-loop `wall_cap` into thvm_atp_set_wall_deadline so the
-  // LRS horizon has a budget to plan against (covers the KBO+LRS case not
-  // armed above); the engine's saturation stays bounded by the same
-  // wall_cap, so the timing is comparable to LRS=0.
+  // THVM_ATP_LRS=1 turns on the Vampire Limited Resource Strategy.
   {
     const char *lrs = getenv("THVM_ATP_LRS");
     if (lrs != NULL && lrs[0] != '\0' && lrs[0] != '0') {
       thvm_atp_set_use_lrs(s, 1u);
-      if (wall_cap > 0.0) thvm_atp_set_wall_deadline(s, wall_cap);
     }
   }
   // THVM_ATP_OTTER=1 (--otter): Vampire Otter/LRS simplification set --
@@ -2779,6 +2709,11 @@ static int atp_bench_run(int argc, char **argv, const char *pr_text) {
       break;
     }
   }
+  // The engine reports its wall deadline as ATP_TIMEOUT, as it does the
+  // step cap; a run stopped by the wall is reported as one (SZS Timeout).
+  if (st == ATP_TIMEOUT && s->wall_deadline_us != 0u && atp_now_us() >= s->wall_deadline_us) {
+    st = ATP_RUNNING;
+  }
   double el = (double)(clock() - t0) / CLOCKS_PER_SEC;
 
   g_atp_bench_status = (int)st;
@@ -3020,14 +2955,23 @@ static int atp_bench_run(int argc, char **argv, const char *pr_text) {
   printf("   gc: passes=%llu  live-after-last=%llu cells\n",
          (unsigned long long)gc_count(),
          (unsigned long long)(HEAP_NEXT - gc_from_start()));
-  { u32 mn = 0, mx = 0, bins[12];
+  // The size census unpacks every queued pair, which takes seconds on a
+  // large queue (LAT392-1: 248k pairs of 2,700 symbols each ran a --wall=6
+  // run to 10 s), so a run its wall stopped skips it.
+  if (s->wall_deadline_us != 0u && atp_now_us() >= s->wall_deadline_us) {
+    printf("   cp-size: skipped past the wall\n");
+  } else {
+    u32 mn = 0, mx = 0, bins[12];
     double mean = 0.0;
     u32 qlen = thvm_atp_cp_size_stats(s, &mn, &mx, &mean, bins, 12u, 10u);
     printf("   cp-size: live=%u  min=%u  mean=%.1f  max=%u\n",
            qlen, mn, mean, mx);
     printf("   cp-size histogram (bucket=10 symbols):\n     ");
-    for (u32 b = 0; b < 12u; b++) printf("[%u-%u)=%u ", b*10u, (b+1u)*10u, bins[b]);
-    printf("\n"); }
+    for (u32 b = 0; b < 12u; b++) {
+      printf("[%u-%u)=%u ", b * 10u, (b + 1u) * 10u, bins[b]);
+    }
+    printf("\n");
+  }
   atp_mem_census(s);
 
 #ifdef ATP_FV_INDEX

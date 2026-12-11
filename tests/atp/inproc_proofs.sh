@@ -4,7 +4,8 @@
 # tests/atp/data/inproc/ and prints a proof CheckProof does not reject.
 # thf_right_inverse.p: a goal-flattening definition (sFlat0 = inv(sk0))
 # must declare the symbol it introduces and follow the skolemisation that
-# introduces sk0, or CheckProof reads sk0 as reused.
+# introduces sk0, or CheckProof reads sk0 as reused.  definition_used.p: the
+# unused definition pass reads a definition the goal uses and keeps it.
 #
 # Usage: tests/atp/inproc_proofs.sh [bin/tptp_inproc [bin/FindProof]]
 #   (make bin/tptp_inproc WL_INCLUDE=<dir holding WolframLibrary.h>)
@@ -16,7 +17,7 @@ TMP=$(mktemp -d)
 trap 'rm -rf "$TMP"' EXIT
 fail=0
 
-for case in thf_right_inverse.p:Theorem; do
+for case in thf_right_inverse.p:Theorem definition_used.p:Theorem; do
   f=${case%%:*}
   want=${case#*:}
   "$INPROC" --wall=15 --proof "$DATA/$f" > "$TMP/out" 2> /dev/null

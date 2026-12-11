@@ -1,5 +1,6 @@
 #include <ctype.h>
 #include <fcntl.h>
+#include <stddef.h>
 #include <sys/stat.h>
 #include <sys/time.h>
 
@@ -143,6 +144,8 @@ static void tptp_reset(void) {
   g_prov_newsym_cap = 0;
   g_oe_form = NULL;
   g_oe_nform = g_oe_cap = 0;
+  g_fof_updr = (FofUpdr){0};
+  g_fof_pd = (FofPd){0};
   g_oe_key = NULL;
   g_oe_val = NULL;
   g_oe_nvar = 0;
@@ -246,6 +249,26 @@ enum {
 static int    g_tptp_trace = 0;
 static double g_tptp_t0    = 0.0;
 
+// The clausal lanes that run Vampire's passive container and generation
+// order (FofPpCfg.vorder, fof_lane_vampire_order): each answers more of the
+// core lists' problems with them than without at 15 s, in paired reruns.
+static const char *const TPTP_VORDER_LANES[] = {
+  "epr-lpo", "sup-lpo-sos", "sup-sine-rev", "sup-sine-rev-sos", "sup-sine-tgt", "vamp-lpo",
+  "vamp-lpo-av", "vamp-lpo-n10", "vamp-lrg", "vamp-n10", "vamp-pre0", "vamp-rev", "vamp-s-n10",
+  "vamp-s-n10w", "vamp-sos", "vamp-sos-sac", "vamp-sx-s10", "vamp-sx-sos", "vamp-sx-sossac",
+  "vamp-sx-thf", "vamp-urr", "vamp-urr1", "vamp-urr2", "vamp-x-tgt", "vamp-x-urrs2a",
+};
+
+static u8 tptp_lane_vorder(const char *name) {
+  size_t n = sizeof TPTP_VORDER_LANES / sizeof TPTP_VORDER_LANES[0];
+  for (size_t i = 0; name != NULL && i < n; i++) {
+    if (strcmp(TPTP_VORDER_LANES[i], name) == 0) {
+      return 1u;
+    }
+  }
+  return 0u;
+}
+
 static int tptp_run_cfg(FolClause **clauses, const u8 *goals, int count,
                         const FofPpCfg *base, double lane_end, double deadline,
                         TptpSolveOptions options, u64 heap_base) {
@@ -260,6 +283,7 @@ static int tptp_run_cfg(FolClause **clauses, const u8 *goals, int count,
   g_fof_pp_steps     = 0u;
   FofPpCfg cfg = *base;
   cfg.share = 1.0;
+  cfg.vorder = tptp_lane_vorder(cfg.name);
   if (options.fsr != 0) {
     cfg.fsr = options.fsr;
   }
@@ -478,6 +502,11 @@ static int tptp_load_phase_nm(const char *raw_pre, int is_thf, int is_tff,
   pre = tp_unquote_names(pre);
   tp_shorten_names(pre);
   tp_fof_load(pre, clauses_out, goals_out, count_out);
+  if (g_fmb_positive_sat) {
+    embedded_free(pre);
+    *early_out = "Satisfiable";
+    return 0;
+  }
   if (g_cli_fof_trivial) {
     embedded_free(pre);
     *early_out = g_cli_prepass_proof != NULL
@@ -498,12 +527,12 @@ static int tptp_load_phase(const char *raw_pre, int is_thf, int is_tff,
                             -1, relevance, deadline, pre_out, clauses_out, goals_out, count_out, early_out);
 }
 
-static const AtpSineOptions TPTP_SINE_INC  = {1.2f, 3u, 20u, 1u};
-static const AtpSineOptions TPTP_SINE_TGT  = {1.0f, 1u, 0u,  0u};
-static const AtpSineOptions TPTP_SINE_REV  = {1.0f, 2u, 10u, 0u};
-static const AtpSineOptions TPTP_SINE_NSOS = {1.5f, 2u, 0u,  0u};
-static const AtpSineOptions TPTP_SINE_S2A  = {1.0f, 0u, 8u,  0u};
-static const AtpSineOptions TPTP_SINE_VS   = {1.0f, 20u, 8u, 0u};
+static const AtpSineOptions TPTP_SINE_INC  = {1.2f, 3u, 20u, 1u, 0u};
+static const AtpSineOptions TPTP_SINE_TGT  = {1.0f, 1u, 0u,  0u, 0u};
+static const AtpSineOptions TPTP_SINE_REV  = {1.0f, 2u, 10u, 0u, 0u};
+static const AtpSineOptions TPTP_SINE_NSOS = {1.5f, 2u, 0u,  0u, 0u};
+static const AtpSineOptions TPTP_SINE_S2A  = {1.0f, 0u, 8u,  0u, 0u};
+static const AtpSineOptions TPTP_SINE_VS   = {1.0f, 20u, 8u, 0u, 0u};
 
 static const FofPpCfg TPTP_CFG_SINE_INC = {
   .name = "sup-sine-inc", .select = CNF_SELECT_NEG_EQ_LARGEST, .avatar = 1, .sup = 1,
@@ -575,10 +604,102 @@ static const FofPpCfg TPTP_CFG_NATIVE_S2A = {
   .awr_age = 1, .awr_wt = 1, .goal_tier = 0, .s2a = 1, .sine = -1,
   .input_eq_resolution = 1u, .formula_sine = &TPTP_SINE_S2A, .share = 1.0,
 };
+// FOF_SUP_VAMP_XTRA's vamp-x-ott-lpo over the equality proxy under RST
+// (Vampire's ep, fof_split.c): alone it proves SEU058+1 and SEU136+2,
+// which the lane without the proxy does not.  Never claims a model.
+static const FofPpCfg TPTP_CFG_EP = {
+  .name = "vamp-x-ott-lpo-ep", .select = CNF_SELECT_VAMP_10, .avatar = 1, .sup = 1,
+  .discount = 0, .lpo = 1, .sp = FOF_SP_ARITY, .spb = FOF_SPB_GOAL_THEN_UNITS,
+  .fsr = 1, .der = 1, .awr_age = 1, .awr_wt = 1, .goal_tier = -1, .sine = 512,
+  .ep = 3u, .share = 1.0,
+};
 static const FofPpCfg TPTP_CFG_NOAX = {
   .name = "sup-noax", .select = CNF_SELECT_LARGEST, .avatar = 0, .sup = 1,
   .discount = 1, .fsr = 1, .awr_age = 1, .awr_wt = 1,
   .goal_tier = -1, .sine = 512, .share = 1.0,
+};
+// Vampire 5.0.1's casc strategies, each run as tools/casc/vstrat.py maps it
+// onto the clausal engine (its string above it; options the engine lacks are
+// left out).  They won 960 of the 1,000 problems Vampire proves at 15 s and
+// this portfolio did not (tools/casc/vampire_winners_gap15.tsv); alone, 26
+// of the 40 most frequent winners proved 318 of the 733 such problems that
+// take the clausal path within 3 s, 164 within 0.3 s.  tools/casc/fit_inproc.py
+// picked these seven and their shares from those runs, after FOF_SUP_VAMP,
+// against the problems the phase delays past the wall.
+static const AtpSineOptions TPTP_SINE_VC1 = {3.0f, 10u, 0u, 0u};
+static const AtpSineOptions TPTP_SINE_VC2 = {1.0f, 0u, 8u, 0u};
+static const AtpSineOptions TPTP_SINE_VC3 = {1.0f, 1u, 50u, 0u};
+static const AtpSineOptions TPTP_SINE_VC4 = {1.0f, 0u, 0u, 0u};
+static const AtpSineOptions TPTP_SINE_VC5 = {1.0f, 2u, 10u, 0u};
+static const AtpSineOptions TPTP_SINE_VC6 = {1.0f, 20u, 8u, 0u};
+static const FofPpCfg TPTP_VCASC_LANES[] = {
+  // dis+1010_3_tgt=full:plsq=on:drc=off:fde=unused:sp=arity:acc=on:nwc=20:flr=on:sac=on:avsqc=2:s2pl=on:st=3:avsq=on:s2at=5:avsqr=52993,1048576:sd=10:gtg=exists_sym:ss=axioms
+  {.name = "vc-dis+1010_3", .select = CNF_SELECT_VAMP_1010, .avatar = 1, .sup = 1, .discount = 1,
+   .sac = 1, .sp = FOF_SP_ARITY, .der = 1, .age_depth = 1, .bd_mode = 2, .nwc10 = 200,
+   .unfold_defs = 1, .tgt = 1, .input_eq_resolution = 1, .vq = 1, .drc = 1, .bs_off = 1, .fsr = 1,
+   .awr_age = 1, .awr_wt = 3, .goal_tier = -1, .sine = -1, .formula_sine = &TPTP_SINE_VC1,
+   .share = 0.323},
+  // ott+10_1_drc=ordering:urr=on:br=off:s2a=on:cond=on:gtg=position:ss=axioms:sgt=8
+  {.name = "vc-ott+10_1", .select = CNF_SELECT_VAMP_10, .avatar = 1, .sup = 1, .discount = 0,
+   .sp = FOF_SP_FREQUENCY, .s2a = 1, .urr = 2, .der = 1, .cond = 1, .no_br = 1, .age_depth = 1,
+   .bd_mode = 2, .unfold_defs = 1, .input_eq_resolution = 1, .bs_off = 1, .fsr = 1, .awr_age = 1,
+   .awr_wt = 1, .goal_tier = -1, .sine = -1, .formula_sine = &TPTP_SINE_VC2, .share = 0.065},
+  // lrs+10_3_tgt=ground:fde=none:sp=reverse_arity:lcm=predicate:sd=1:av=off:ss=axioms:sgt=50
+  {.name = "vc-lrs+10_3", .select = CNF_SELECT_VAMP_10, .avatar = 0, .sup = 1, .discount = 0,
+   .lrs = 1, .sp = FOF_SP_REVERSE_ARITY, .der = 1, .age_depth = 1, .bd_mode = 2, .tgt = 1,
+   .input_eq_resolution = 1, .lcm = 1, .drc = 1, .bs_off = 1, .fsr = 1, .awr_age = 1, .awr_wt = 3,
+   .goal_tier = -1, .sine = -1, .formula_sine = &TPTP_SINE_VC3, .share = 0.290},
+  // lrs+34_16:1_anc=all_dependent:to=lpo:sp=unary_first:sos=on:urr=full:fd=off:sac=on:aac=none:bd=preordered:ss=axioms
+  {.name = "vc-lrs+34_16:1", .select = CNF_SELECT_E_34, .avatar = 1, .sup = 1, .discount = 0,
+   .sac = 1, .lrs = 1, .lpo = 1, .sp = FOF_SP_UNARY_FIRST, .sos = FOF_SOS_ACTIVE_AXIOMS, .urr = 2,
+   .der = 1, .age_depth = 1, .fd_mode = 2, .bd_mode = 1, .unfold_defs = 1, .input_eq_resolution = 1,
+   .vq = 1, .drc = 1, .bs_off = 1, .fsr = 1, .awr_age = 16, .awr_wt = 1, .goal_tier = -1,
+   .sine = -1, .formula_sine = &TPTP_SINE_VC4, .share = 0.065},
+  // dis-1010_1_anc=none:sims=off:etr=on:sos=on:spb=units:nwc=2:sd=2:kws=arity:aac=none:ss=axioms:sgt=10
+  {.name = "vc-dis-1010_1", .select = CNF_SELECT_VAMP_1010, .avatar = 1, .sup = 1, .discount = 1,
+   .sp = FOF_SP_FREQUENCY, .spb = FOF_SPB_UNITS, .kws = FOF_KWS_ARITY, .sos = FOF_SOS_ACTIVE_AXIOMS,
+   .der = 1, .rev_pol = 1, .age_depth = 1, .bd_mode = 2, .nwc10 = 20, .unfold_defs = 1,
+   .input_eq_resolution = 1, .vq = 1, .drc = 1, .bs_off = 1, .fsr = 1, .awr_age = 1, .awr_wt = 1,
+   .goal_tier = -1, .sine = -1, .formula_sine = &TPTP_SINE_VC5, .share = 0.097},
+  // lrs+1010_4_to=lpo:drc=off:sp=weighted_frequency:spb=goal_then_units:nwc=5:lftc=50:s2a=on:fgj=on:bd=all
+  {.name = "vc-lrs+1010_4", .select = CNF_SELECT_VAMP_1010, .avatar = 1, .sup = 1, .discount = 0,
+   .lrs = 1, .lpo = 1, .sp = FOF_SP_WEIGHTED_FREQUENCY, .spb = FOF_SPB_GOAL_THEN_UNITS, .s2a = 1,
+   .der = 1, .age_depth = 1, .fgj = 1, .nwc10 = 50, .unfold_defs = 1, .drc = 1, .bs_off = 1,
+   .fsr = 1, .awr_age = 1, .awr_wt = 4, .goal_tier = -1, .sine = -1, .share = 0.065},
+  // lrs-1002_1_sd=20:ss=axioms:sgt=8
+  {.name = "vc-lrs-1002_1", .select = CNF_SELECT_VAMP_1002, .avatar = 1, .sup = 1, .discount = 0,
+   .lrs = 1, .sp = FOF_SP_FREQUENCY, .der = 1, .rev_pol = 1, .age_depth = 1, .bd_mode = 2,
+   .unfold_defs = 1, .input_eq_resolution = 1, .vq = 1, .drc = 1, .bs_off = 1, .fsr = 1,
+   .awr_age = 1, .awr_wt = 1, .goal_tier = -1, .sine = -1, .formula_sine = &TPTP_SINE_VC6,
+   .share = 0.097},
+};
+
+// Three more of the casc winners, run after TPTP_VCASC_LANES.  None uses
+// lrs (the limited resource strategy, which plans against its own wall), so
+// their 3 s runs alone predict what a shorter slot decides.
+// tools/casc/fit_inproc.py picked the first two from 66 such candidates
+// against the traces of the portfolio with TPTP_VCASC_LANES.
+static const AtpSineOptions TPTP_SINE_VC7 = {9.0f, 0u, 0u, 0u};
+static const AtpSineOptions TPTP_SINE_VC8 = {1.0f, 0u, 20u, 0u};
+static const FofPpCfg TPTP_VCASC2_LANES[] = {
+  // dis+1011_93_tgt=ground:spb=goal_then_units:lsd=100:nwc=1.2:lftc=20:kws=inv_precedence:bs=on:av=off
+  {.name = "vc-dis+1011_93", .select = CNF_SELECT_LOOKAHEAD_1011, .avatar = 0, .sup = 1,
+   .discount = 1, .sp = FOF_SP_FREQUENCY, .spb = FOF_SPB_GOAL_THEN_UNITS,
+   .kws = FOF_KWS_INV_PRECEDENCE, .der = 1, .age_depth = 1, .bd_mode = 2, .nwc10 = 12,
+   .unfold_defs = 1, .tgt = 1, .vq = 1, .drc = 1, .fsr = 1, .awr_age = 1, .awr_wt = 93,
+   .goal_tier = -1, .sine = -1, .share = 0.667},
+  // dis-1010_2:3_sfv=off:fde=unused:sp=reverse_frequency:flr=on:st=9:av=off:ss=axioms
+  {.name = "vc-dis-1010_2:3", .select = CNF_SELECT_VAMP_1010, .avatar = 0, .sup = 1, .discount = 1,
+   .sp = FOF_SP_REVERSE_FREQUENCY, .der = 1, .rev_pol = 1, .age_depth = 1, .bd_mode = 2,
+   .unfold_defs = 1, .input_eq_resolution = 1, .vq = 1, .drc = 1, .bs_off = 1, .fsr = 1,
+   .awr_age = 2, .awr_wt = 3, .goal_tier = -1, .sine = -1, .formula_sine = &TPTP_SINE_VC7,
+   .share = 0.250},
+  // dis-1011_10_tgt=ground:plsq=on:lsd=10:nwc=5:s2agt=64:s2a=on:av=off:ss=axioms:sgt=20
+  {.name = "vc-dis-1011_10", .select = CNF_SELECT_LOOKAHEAD_1011, .avatar = 0, .sup = 1,
+   .discount = 1, .sp = FOF_SP_FREQUENCY, .s2a = 1, .der = 1, .rev_pol = 1, .age_depth = 1,
+   .bd_mode = 2, .nwc10 = 50, .unfold_defs = 1, .tgt = 1, .input_eq_resolution = 1, .vq = 1,
+   .drc = 1, .bs_off = 1, .fsr = 1, .awr_age = 1, .awr_wt = 10, .goal_tier = -1, .sine = -1,
+   .formula_sine = &TPTP_SINE_VC8, .share = 0.083},
 };
 
 static const TptpUeqLane TPTP_UEQ_TWEE_RAW = {
@@ -591,10 +712,6 @@ static const TptpUeqLane TPTP_UEQ_EQUALS = {
   .name = "equals", .steps = 500000u, .cp_weight_mode = 0xffu,
   .canon = 1u, .equals_goal = 2u, .preset_wm = 1u,
 };
-static const TptpUeqLane TPTP_UEQ_FLATTEN_BARE = {
-  .name = "flatten-bare", .steps = 500000u, .cp_weight_mode = 0xffu,
-  .canon = 1u, .flatten_goal = 1u,
-};
 static const TptpUeqLane TPTP_UEQ_UNFOLD_TGT_BD = {
   .name = "unfold-tgt-bd", .steps = 500000u, .cp_weight_mode = 0u,
   .awr_age = 1u, .awr_wt = 4u, .canon = 1u, .def_unfold = 2u,
@@ -604,20 +721,13 @@ static const TptpUeqLane TPTP_UEQ_ENCOMPASS = {
   .name = "encompass", .steps = 5000000u, .cp_weight_mode = 0xffu,
   .canon = 1u, .preset_wm = 1u, .encompass_demod = 1u,
 };
-static const TptpUeqLane TPTP_UEQ_TWEE_FREQ = {
-  .name = "twee-freq", .sym_prec = "frequency", .steps = 500000u,
-  .cp_weight_mode = 8u, .cp_set_ir_budget = 5u, .twee_lhs_w = 1,
-  .canon = 1u, .flatten_goal = 1u, .simpler_join = 1u, .lazy_ground_join = 1u,
-  .backward_subsume = 1u, .backward_demod = 1u, .cp_set_interreduce = 1u,
-  .orphan_murder = 1u, .use_w2_off = 1u,
-};
 static const TptpUeqLane TPTP_UEQ_WM = {
   .name = "wm", .steps = 500000u, .cp_weight_mode = 0xffu,
   .canon = 1u, .preset_wm = 1u,
 };
-static const TptpUeqLane TPTP_UEQ_UNFOLD_TGT = {
-  .name = "unfold-tgt", .steps = 500000u, .cp_weight_mode = 0xffu,
-  .canon = 1u, .def_unfold = 2u, .tgt_mode = 1u,
+static const TptpUeqLane TPTP_UEQ_NARROWQ = {
+  .name = "narrowq", .steps = 500000u, .cp_weight_mode = 0xffu,
+  .canon = 1u, .preset_wm = 1u, .narrow_queue = 1u,
 };
 static const TptpUeqLane TPTP_UEQ_OTTER_LPO = {
   .name = "otter-lpo", .sym_prec = "const-frequency", .steps = 500000u,
@@ -630,6 +740,23 @@ static const TptpUeqLane TPTP_UEQ_LPO_CAP = {
   .name = "lpo-cap", .sym_prec = "reverse-frequency", .steps = 500000u,
   .cp_weight_mode = 0u, .awr_age = 1u, .awr_wt = 32u, .max_cp_side = 150u,
   .canon = 1u, .use_lpo = 1u, .backward_demod = 1u, .forward_subsume = 1u,
+};
+static const TptpUeqLane TPTP_UEQ_KWS_PREC = {
+  .name = "kws-prec", .steps = 500000u, .def_unfold = 1u, .sym_prec = "unary-frequency",
+  .kws = "precedence", .kmz = 1u, .cp_weight_mode = 0u, .awr_age = 1u, .awr_wt = 4u,
+  .canon = 1u, .tgt_mode = 1u, .tgt_fold = 1u, .backward_demod = 1u, .forward_subsume = 1u,
+  .lrs = 1u,
+};
+static const TptpUeqLane TPTP_UEQ_LPO_GROUND = {
+  .name = "lpo-ground", .steps = 500000u, .def_unfold = 1u, .sym_prec = "unary-frequency",
+  .cp_weight_mode = 0u, .awr_age = 1u, .awr_wt = 12u, .canon = 1u, .use_lpo = 1u,
+  .tgt_mode = 2u, .tgt_fold = 1u, .backward_demod = 1u, .bd_preordered = 1u,
+  .forward_subsume = 1u, .lrs = 1u,
+};
+static const TptpUeqLane TPTP_UEQ_LPO_GOAL = {
+  .name = "lpo-goal", .steps = 500000u, .def_unfold = 1u, .sym_prec = "arity", .spb_goal = 1u,
+  .cp_weight_mode = 0u, .awr_age = 1u, .awr_wt = 32u, .canon = 1u, .use_lpo = 1u,
+  .backward_demod = 1u, .forward_subsume = 1u, .lrs = 1u,
 };
 static const TptpUeqLane TPTP_UEQ_TGT_FOLD = {
   .name = "tgt-fold", .steps = 500000u, .cp_weight_mode = 0xffu,
@@ -726,8 +853,123 @@ static int tptp_status_decided(const char *st) {
                         strcmp(st, "Satisfiable") == 0 || strcmp(st, "CounterSatisfiable") == 0);
 }
 
+// THVM_TPTP_LANE=cfg:KEY=VALUE,...: a clausal lane spelled out by its FofPpCfg fields, so a
+// configuration runs in process without a build (tools/casc/vstrat.py spec writes one from a
+// Vampire strategy string).  awr=A:W, fsine=TOLERANCE/DEPTH/GENERALITY/INCLUDED (formula SInE),
+// vpp.st a float; every other key an integer field.  Unnamed fields are zero, apart from
+// sup=1, goal_tier=-1 and sine=-1.
+typedef struct {
+  const char *key;
+  size_t      off;
+  size_t      size;
+} TptpCfgField;
+
+#define TPTP_CFG_FIELD(f) {#f, offsetof(FofPpCfg, f), sizeof(((FofPpCfg *)0)->f)}
+static const TptpCfgField TPTP_CFG_FIELDS[] = {
+  TPTP_CFG_FIELD(select),   TPTP_CFG_FIELD(avatar),      TPTP_CFG_FIELD(sac),
+  TPTP_CFG_FIELD(lrs),      TPTP_CFG_FIELD(sp),          TPTP_CFG_FIELD(spb),
+  TPTP_CFG_FIELD(s2a),      TPTP_CFG_FIELD(slsq),        TPTP_CFG_FIELD(sup),
+  TPTP_CFG_FIELD(discount), TPTP_CFG_FIELD(goal_tier),   TPTP_CFG_FIELD(sine),
+  TPTP_CFG_FIELD(lpo),      TPTP_CFG_FIELD(fsr),         TPTP_CFG_FIELD(bsr),
+  TPTP_CFG_FIELD(urr),      TPTP_CFG_FIELD(der),         TPTP_CFG_FIELD(cond),
+  TPTP_CFG_FIELD(bce),      TPTP_CFG_FIELD(no_br),       TPTP_CFG_FIELD(rev_pol),
+  TPTP_CFG_FIELD(kws),      TPTP_CFG_FIELD(age_depth),   TPTP_CFG_FIELD(fd_mode),
+  TPTP_CFG_FIELD(bd_mode),  TPTP_CFG_FIELD(fgj),         TPTP_CFG_FIELD(nwc10),
+  TPTP_CFG_FIELD(input_eq_resolution),                   TPTP_CFG_FIELD(sos),
+  TPTP_CFG_FIELD(unfold_defs),                           TPTP_CFG_FIELD(tgt),
+  TPTP_CFG_FIELD(vq),       TPTP_CFG_FIELD(lcm),         TPTP_CFG_FIELD(drc),
+  TPTP_CFG_FIELD(doe),      TPTP_CFG_FIELD(bs_off),
+  TPTP_CFG_FIELD(vpp.ss),   TPTP_CFG_FIELD(vpp.sd),
+  TPTP_CFG_FIELD(vpp.sgt),  TPTP_CFG_FIELD(vpp.updr),    TPTP_CFG_FIELD(vpp.fde),
+  TPTP_CFG_FIELD(vpp.ins),  TPTP_CFG_FIELD(vpp.erd),     TPTP_CFG_FIELD(vpp.tgt),
+};
+#undef TPTP_CFG_FIELD
+
+static int tptp_cfg_set(FofPpCfg *c, AtpSineOptions *sine, const char *key, const char *val) {
+  if (strcmp(key, "awr") == 0) {
+    return sscanf(val, "%u:%u", &c->awr_age, &c->awr_wt) == 2;
+  }
+  if (strcmp(key, "fsine") == 0) {
+    unsigned depth = 0u, gen = 0u, incl = 0u;
+    if (sscanf(val, "%f/%u/%u/%u", &sine->tolerance, &depth, &gen, &incl) != 4) {
+      return 0;
+    }
+    sine->depth = depth;
+    sine->generality = gen;
+    sine->included_only = (u8)(incl != 0u);
+    c->formula_sine = sine;
+    return 1;
+  }
+  if (strcmp(key, "vpp.st") == 0) {
+    c->vpp.st = (float)atof(val);
+    return 1;
+  }
+  char *end;
+  long v = strtol(val, &end, 10);
+  if (end == val || *end != '\0') {
+    return 0;
+  }
+  for (size_t i = 0; i < sizeof TPTP_CFG_FIELDS / sizeof TPTP_CFG_FIELDS[0]; i++) {
+    const TptpCfgField *f = &TPTP_CFG_FIELDS[i];
+    if (strcmp(f->key, key) != 0) {
+      continue;
+    }
+    char *at = (char *)c + f->off;
+    switch (f->size) {
+      case 1: {
+        u8 x = (u8)v;
+        memcpy(at, &x, 1);
+        return 1;
+      }
+      case 4: {
+        int32_t x = (int32_t)v;
+        memcpy(at, &x, 4);
+        return 1;
+      }
+      case 8: {
+        int64_t x = (int64_t)v;
+        memcpy(at, &x, 8);
+        return 1;
+      }
+      default:
+        return 0;
+    }
+  }
+  return 0;
+}
+
+static int tptp_cfg_parse(const char *spec, FofPpCfg *c, AtpSineOptions *sine) {
+  *c = (FofPpCfg){.name = "cfg", .sup = 1, .goal_tier = -1, .sine = -1, .share = 1.0};
+  *sine = (AtpSineOptions){0};
+  const char *p = spec;
+  while (*p != '\0') {
+    char   item[96];
+    size_t n = strcspn(p, ",");
+    if (n == 0u || n >= sizeof item) {
+      return 0;
+    }
+    memcpy(item, p, n);
+    item[n] = '\0';
+    p += n + (p[n] == ',' ? 1u : 0u);
+    char *eq = strchr(item, '=');
+    if (eq == NULL) {
+      return 0;
+    }
+    *eq = '\0';
+    if (!tptp_cfg_set(c, sine, item, eq + 1)) {
+      return 0;
+    }
+  }
+  return 1;
+}
+
 // THVM_TPTP_LANE: an in-process clausal lane by name, run alone over the whole wall.
 static const FofPpCfg *tptp_lane_by_name(const char *name) {
+  static FofPpCfg       spec_cfg;
+  static AtpSineOptions spec_sine;
+  if (strncmp(name, "cfg:", 4) == 0) {
+    return tptp_cfg_parse(name + 4, &spec_cfg, &spec_sine) ? &spec_cfg : NULL;
+  }
   static const struct {
     const FofPpCfg *list;
     size_t          n;
@@ -751,7 +993,10 @@ static const FofPpCfg *tptp_lane_by_name(const char *name) {
     {&TPTP_CFG_SINE_REV_SOS, 1u},
     {&TPTP_CFG_NATIVE_SOS, 1u},
     {&TPTP_CFG_NATIVE_S2A, 1u},
+    {TPTP_VCASC_LANES, sizeof TPTP_VCASC_LANES / sizeof TPTP_VCASC_LANES[0]},
+    {TPTP_VCASC2_LANES, sizeof TPTP_VCASC2_LANES / sizeof TPTP_VCASC2_LANES[0]},
     {&TPTP_CFG_NOAX, 1u},
+    {&TPTP_CFG_EP, 1u},
   };
   for (size_t l = 0; l < sizeof LISTS / sizeof LISTS[0]; l++) {
     for (size_t i = 0; i < LISTS[l].n; i++) {
@@ -829,7 +1074,11 @@ static const char *tptp_solve(const char *text, double deadline, TptpSolveOption
   u8 *goals;
   int count;
   tp_fof_load(pre, &clauses, &goals, &count);
-  if (!is_ueq && is_thf && count > 0) {
+  if (g_fmb_positive_sat) {
+    embedded_free(pre);
+    return "Satisfiable";
+  }
+  if (!is_ueq && !is_tff && count > 0) {
     int all_ueq = 1;
     for (int i = 0; i < count; i++) {
       if (clauses[i] == NULL || clauses[i]->n_lits != 1u ||
@@ -840,6 +1089,9 @@ static const char *tptp_solve(const char *text, double deadline, TptpSolveOption
     }
     if (all_ueq) {
       is_ueq = 1;
+      if (g_tptp_trace) {
+        fprintf(stderr, "tptp: %d clause(s), all unit equations: the UEQ portfolio\n", count);
+      }
     }
   }
   const char *proved = g_cli_fof_conjecture ? "Theorem" : "Unsatisfiable";
@@ -1031,18 +1283,18 @@ static const char *tptp_solve(const char *text, double deadline, TptpSolveOption
       int                is_fmb;
     } UeqStep;
     static const UeqStep UEQ_STEPS[] = {
-      {&TPTP_UEQ_TWEE_RAW,      NULL,                 0.168, 0},
+      {&TPTP_UEQ_TWEE_RAW,      NULL,                 0.170, 0},
       {NULL,                    NULL,                 0.04,  1},
-      {&TPTP_UEQ_EQUALS,        NULL,                 0.028, 0},
-      {&TPTP_UEQ_OTTER_LPO,     NULL,                 0.042, 0},
-      {&TPTP_UEQ_UNFOLD_TGT_BD, NULL,                 0.112, 0},
-      {&TPTP_UEQ_UNFOLD_TGT,    NULL,                 0.056, 0},
-      {&TPTP_UEQ_LPO_CAP,       NULL,                 0.112, 0},
-      {&TPTP_UEQ_ENCOMPASS,     NULL,                 0.168, 0},
-      {&TPTP_UEQ_WM,            NULL,                 0.056, 0},
-      {&TPTP_UEQ_FLATTEN_BARE,  NULL,                 0.028, 0},
-      {&TPTP_UEQ_TWEE_FREQ,     NULL,                 0.042, 0},
-      {NULL,                    &TPTP_UEQ_CLAUSAL[1], 0.08,  0},
+      {&TPTP_UEQ_EQUALS,        NULL,                 0.007, 0},
+      {&TPTP_UEQ_NARROWQ,       NULL,                 0.020, 0},
+      {&TPTP_UEQ_OTTER_LPO,     NULL,                 0.013, 0},
+      {&TPTP_UEQ_UNFOLD_TGT_BD, NULL,                 0.020, 0},
+      {&TPTP_UEQ_LPO_CAP,       NULL,                 0.100, 0},
+      {&TPTP_UEQ_ENCOMPASS,     NULL,                 0.120, 0},
+      {&TPTP_UEQ_WM,            NULL,                 0.030, 0},
+      {&TPTP_UEQ_KWS_PREC,      NULL,                 0.220, 0},
+      {&TPTP_UEQ_LPO_GROUND,    NULL,                 0.007, 0},
+      {&TPTP_UEQ_LPO_GOAL,      NULL,                 0.013, 0},
     };
     size_t n_ueq = sizeof UEQ_STEPS / sizeof UEQ_STEPS[0];
     for (size_t i = 0; i < n_ueq; i++) {
@@ -1238,6 +1490,30 @@ static const char *tptp_solve(const char *text, double deadline, TptpSolveOption
                      cli_wall_now() + 0.03 * wall, deadline, options, heap_base);
     if (r != 0) {
       return tptp_status_from_r(r);
+    }
+    // The tfa workstream's slot: order-only axioms and native arithmetic,
+    // early, for the proofs the ground arithmetic check (fol_arith_refute)
+    // closes within a few thousand steps.
+    static const FofPick FOF_SUP_TFA_TH[] = {
+      {"vamp-pre", 0.3}, {"vamp-lpo", 0.25}, {"vamp-sos", 0.25}, {"vamp-lpo-sac", 0.2},
+    };
+    if (g_tptp_raw_pre != NULL && cli_wall_now() < deadline && !embedded_abort_requested()) {
+      const char *early = NULL;
+      FofRelevance no_rel = {0};
+      if (tptp_load_phase(g_tptp_raw_pre, 0, 1, 1, 2, 0, no_rel, deadline,
+                          &pre, &clauses, &goals, &count, &early)) {
+        heap_base = HEAP_NEXT;
+        embedded_free(pre);
+        n_picks = fof_sup_picks(FOF_SUP_TFA_TH, sizeof FOF_SUP_TFA_TH / sizeof FOF_SUP_TFA_TH[0],
+                                picks);
+        r = tptp_run_cfg_list(clauses, goals, count, picks, n_picks,
+                              0.10 * wall, deadline, options, heap_base);
+        if (r != 0) {
+          return tptp_status_from_r(r);
+        }
+      } else if (tptp_status_decided(early)) {
+        return early;
+      }
     }
     if (g_tptp_raw_pre != NULL && cli_wall_now() < deadline && !embedded_abort_requested()) {
       const char *early = NULL;
@@ -1653,6 +1929,19 @@ static const char *tptp_solve(const char *text, double deadline, TptpSolveOption
     if (r != 0) {
       return tptp_status_from_r(r);
     }
+    // 1.55 s and 0.7 s at a 15 s wall, paid by FOF_SUP_VAMP_XTRA below.
+    r = tptp_run_cfg_list(clauses, goals, count, TPTP_VCASC_LANES,
+                          sizeof TPTP_VCASC_LANES / sizeof TPTP_VCASC_LANES[0],
+                          0.11 * rem, deadline, options, heap_base);
+    if (r != 0) {
+      return tptp_status_from_r(r);
+    }
+    r = tptp_run_cfg_list(clauses, goals, count, TPTP_VCASC2_LANES,
+                          sizeof TPTP_VCASC2_LANES / sizeof TPTP_VCASC2_LANES[0],
+                          0.05 * rem, deadline, options, heap_base);
+    if (r != 0) {
+      return tptp_status_from_r(r);
+    }
     r = tptp_run_cfg_list(clauses, goals, count, FOF_SUP_VAMP_SINE,
                           sizeof FOF_SUP_VAMP_SINE / sizeof FOF_SUP_VAMP_SINE[0],
                           0.08 * rem, deadline, options, heap_base);
@@ -1728,7 +2017,7 @@ static const char *tptp_solve(const char *text, double deadline, TptpSolveOption
     }
     r = tptp_run_cfg_list(clauses, goals, count, FOF_SUP_VAMP_XTRA,
                           sizeof FOF_SUP_VAMP_XTRA / sizeof FOF_SUP_VAMP_XTRA[0],
-                          (large_in ? 0.08 : 0.14) * rem, deadline, options, heap_base);
+                          (large_in ? 0.02 : 0.035) * rem, deadline, options, heap_base);
     if (r != 0) {
       return tptp_status_from_r(r);
     }
@@ -1856,7 +2145,8 @@ static int tptp_library_solve(WolframLibraryData libData, MArgument *args,
     } else {
       status = cli_fe_late() ? "Timeout" :
                (thvm_heap_exhausted || g_tptp_completion.exhausted || g_embedded_oom ||
-                strstr(g_tp_giveup_trap_why, "out of memory") != NULL) ? "ResourceOut" : "Error";
+                strstr(g_tp_giveup_trap_why, "out of memory") != NULL ||
+                strstr(g_tp_giveup_trap_why, "exceeds symbol bound") != NULL) ? "ResourceOut" : "Error";
       g_cli_prepass_proof = NULL;
       if (getenv("THVM_ATP_VERBOSE") != NULL && g_tp_giveup_trap_why[0] != '\0') {
         fprintf(stderr, "TPTP: %s\n", g_tp_giveup_trap_why);
@@ -2007,7 +2297,7 @@ static int tptp_library_solve_config(WolframLibraryData libData, mint argc,
   u32 nm_bits = (u32)((uflags >> 56) & 63ull);
   int nm_val = (nm_bits == 0u) ? -1 : (nm_bits == 63u) ? 0 : (int)nm_bits;
   AtpSineOptions sine = {(float)tol, (u32)depth, (u32)generality,
-                         (u8)((uflags & (1ull << 37)) != 0ull)};
+                         (u8)((uflags & (1ull << 37)) != 0ull), 0u};
   FofOrder order = {(int)lpo, (int)precedence, (int)boost};
   const int sos_modes[] = {0, FOF_SOS_DISABLED, FOF_SOS_ACTIVE_AXIOMS, FOF_SOS_ACTIVE_ALL, FOF_SOS_PASSIVE_AXIOMS};
   TptpSolveOptions options = {

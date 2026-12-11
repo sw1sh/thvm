@@ -77,6 +77,13 @@ typedef struct I10Vec {
 } I10Vec;
 
 static I10Chunk *g_i10_arena = NULL;
+// The term and formula nodes while g_i10_nodes_apart is set: the typed
+// translation reads and rewrites its records there, and frees them
+// (i10_nodes_free) once it has written the erased text, keeping the
+// symbols, names and tables of g_i10_arena that the search and the proof
+// lift still read.
+static I10Chunk *g_i10_nodes = NULL;
+static int g_i10_nodes_apart;
 static jmp_buf g_i10_jb;
 static int g_i10_rc;
 static char g_i10_msg[1024];
@@ -90,19 +97,28 @@ static _Noreturn void i10_fail(int rc, const char *fmt, ...) {
   longjmp(g_i10_jb, 1);
 }
 
-static void i10_arena_free(void) {
-  while (g_i10_arena != NULL) {
-    I10Chunk *next = g_i10_arena->next;
-    free(g_i10_arena);
-    g_i10_arena = next;
+static void i10_chunks_free(I10Chunk **head) {
+  while (*head != NULL) {
+    I10Chunk *next = (*head)->next;
+    free(*head);
+    *head = next;
   }
+}
+
+static void i10_nodes_free(void) {
+  i10_chunks_free(&g_i10_nodes);
+}
+
+static void i10_arena_free(void) {
+  i10_chunks_free(&g_i10_arena);
+  i10_nodes_free();
 }
 
 #ifdef THVM_TPTP_EMBEDDED
 static u32 g_i10_alloc_tick;
 #endif
 
-static void *i10_alloc(size_t n) {
+static void *i10_alloc_in(I10Chunk **head, size_t n) {
 #ifdef THVM_TPTP_EMBEDDED
   if ((++g_i10_alloc_tick & 0x3ffu) == 0u && cli_fe_late()) {
     i10_fail(I10_RC_INPUT, "typed translation reached the wall");
@@ -112,7 +128,7 @@ static void *i10_alloc(size_t n) {
   if (n == 0) {
     n = 16;
   }
-  I10Chunk *c = g_i10_arena;
+  I10Chunk *c = *head;
   if (c == NULL || c->cap - c->used < n) {
     size_t cap = (size_t)1 << 20;
     if (n > cap) {
@@ -122,16 +138,25 @@ static void *i10_alloc(size_t n) {
     if (c == NULL) {
       i10_fail(I10_RC_INPUT, "out of memory");
     }
-    c->next = g_i10_arena;
+    c->next = *head;
     c->used = 0;
     c->cap = cap;
     c->data = (unsigned char *)(((uintptr_t)(c + 1) + 15u) & ~(uintptr_t)15u);
-    g_i10_arena = c;
+    *head = c;
   }
   void *p = c->data + c->used;
   c->used += n;
   memset(p, 0, n);
   return p;
+}
+
+static void *i10_alloc(size_t n) {
+  return i10_alloc_in(&g_i10_arena, n);
+}
+
+// A term or formula node, or its argument array.
+static void *i10_node_alloc(size_t n) {
+  return i10_alloc_in(g_i10_nodes_apart ? &g_i10_nodes : &g_i10_arena, n);
 }
 
 static void i10_push(I10Vec *a, void *x) {
@@ -507,16 +532,16 @@ static const I10Fun *i10_symbol_find(const char *s) {
 }
 
 static I10Term *i10_var_term(I10Name *v) {
-  I10Term *t = (I10Term *)i10_alloc(sizeof(I10Term));
+  I10Term *t = (I10Term *)i10_node_alloc(sizeof(I10Term));
   t->var = v;
   return t;
 }
 
 static I10Term *i10_app(I10Fun *f, I10Term **args, int n) {
-  I10Term *t = (I10Term *)i10_alloc(sizeof(I10Term));
+  I10Term *t = (I10Term *)i10_node_alloc(sizeof(I10Term));
   t->fun = f;
   t->nargs = n;
-  t->args = (I10Term **)i10_alloc(sizeof(I10Term *) * (size_t)(n > 0 ? n : 1));
+  t->args = (I10Term **)i10_node_alloc(sizeof(I10Term *) * (size_t)(n > 0 ? n : 1));
   for (int i = 0; i < n; i++) {
     t->args[i] = args[i];
   }
@@ -524,7 +549,7 @@ static I10Term *i10_app(I10Fun *f, I10Term **args, int n) {
 }
 
 static I10Atom *i10_atom(int eq, I10Term *l, I10Term *r) {
-  I10Atom *a = (I10Atom *)i10_alloc(sizeof(I10Atom));
+  I10Atom *a = (I10Atom *)i10_node_alloc(sizeof(I10Atom));
   a->eq = eq;
   a->l = l;
   a->r = r;
@@ -532,7 +557,7 @@ static I10Atom *i10_atom(int eq, I10Term *l, I10Term *r) {
 }
 
 static I10Lit *i10_lit(int neg, I10Atom *a) {
-  I10Lit *l = (I10Lit *)i10_alloc(sizeof(I10Lit));
+  I10Lit *l = (I10Lit *)i10_node_alloc(sizeof(I10Lit));
   l->neg = neg;
   l->a = a;
   return l;
@@ -694,7 +719,7 @@ static I10VSet i10_free(I10Form *f) {
 // --- formula constructors and Form.hs simplification --------------------
 
 static I10Form *i10_fnew(int kind) {
-  I10Form *f = (I10Form *)i10_alloc(sizeof(I10Form));
+  I10Form *f = (I10Form *)i10_node_alloc(sizeof(I10Form));
   f->kind = kind;
   return f;
 }
@@ -708,7 +733,7 @@ static I10Form *i10_flit(I10Lit *l) {
 static I10Form *i10_cat(int kind, I10Form **a, int na, I10Form **b, int nb) {
   I10Form *f = i10_fnew(kind);
   f->n = na + nb;
-  f->k = (I10Form **)i10_alloc(sizeof(I10Form *) * (size_t)(na + nb + 1));
+  f->k = (I10Form **)i10_node_alloc(sizeof(I10Form *) * (size_t)(na + nb + 1));
   for (int i = 0; i < na; i++) {
     f->k[i] = a[i];
   }
@@ -4157,6 +4182,7 @@ static FILE *g_i10_out;
 
 static void i10_reset(void) {
   i10_arena_free();
+  g_i10_nodes_apart = 0;
   g_i10_interned = 0;
   g_i10_counter = 0;
   g_i10_kind = 0;

@@ -217,13 +217,41 @@ TPTP=<TPTP root> bin/tptp_inproc --wall=15 --proof Problems/PUZ/PUZ001+1.p
 ```
 
 On a pure UEQ problem the portfolio runs `UEQ_STEPS` in order, each step for its fraction of the
-wall: the completion lanes, the finite-model finder second (at most 3 s), and last the clausal
-configuration `ueq-lpo-tgt`, which proves in under a second some problems the completion lanes
-miss. A step that gives up early hands its time on. Then the finite-model finder resumes (0.22 of
-the wall, at most 14 s), and the clausal configurations of `TPTP_UEQ_CLAUSAL` and the
-superposition lists share the rest. `--ueq-lane=NAME` runs one of those steps alone with the whole
-wall (a completion lane, `fmb`, or a configuration of `TPTP_UEQ_CLAUSAL`), to time the lanes one
-by one, and `tools/casc/fit_inproc_ueq.py` simulates schedules on such runs.
+wall: the completion lanes, with the finite-model finder second (at most 3 s). Besides the
+Waldmeister and Twee lanes, some lanes follow Vampire's winning UEQ strategies: `kws-prec` weighs
+symbols by their precedence with the precedence-maximal unary symbol at weight 0 (`kws=precedence`,
+`kmz=on`) under goal transformation and the LRS loop, `lpo-goal` and `lpo-ground` order by LPO, and
+`narrowq` closes an existential goal by best-first narrowing (the critical-goal queue) and gives up
+at once on a ground one. A step that gives up early hands its time on. Then the finite-model finder
+resumes (0.22 of the wall, at most 14 s), and the clausal configurations of `TPTP_UEQ_CLAUSAL` and
+the superposition lists share the rest. The steps fill at most 0.72 of the wall: on a satisfiable
+unit-equality problem (SAT and FNT have some) no completion lane gives up, so the steps run to their
+ends, and the resume, which finds most of those models within a second or two, needs the time left.
+`--ueq-lane=NAME` runs one of those steps alone with the whole wall (a completion lane, `fmb`, or a
+configuration of `TPTP_UEQ_CLAUSAL`), to time the lanes one by one, and
+`tools/casc/fit_inproc_ueq.py` simulates schedules on such runs, on runs of the lanes under the
+limited resource strategy at their slot walls (which plan their pruning against the wall), and on
+runs of the finder alone (`THVM_TPTP_LANE=fmb`).
+
+On other untyped input (FOF, and CNF beyond unit equality) the portfolio runs the finite-model
+finder's first slot, then the EPR branch or the clausal lists in order, each for a fraction of the
+time left: `FOF_SUP_VAMP`, `TPTP_VCASC_LANES`, `TPTP_VCASC2_LANES`, the SInE, unfolding and
+reverse-polarity lanes, `FOF_SUP_VAMP_XTRA` and `sup-av`; then the finite-model finder resumes, the
+UEQ lanes run, and FOF input is clausified again with naming for a last pass. The two `TPTP_VCASC`
+lists hold Vampire 5.0.1 casc strategies as the clausal engine runs them
+([vampire_port.md](vampire_port.md), `tools/casc/vstrat.py`). `tools/casc/fit_inproc.py` fits such a
+list: it reads runs of each candidate lane alone (`THVM_TPTP_LANE`) and a traced run of the
+portfolio (`THVM_TPTP_TRACE`), and counts the problems a phase inserted after a given list decides
+against those it delays past the wall, with the lists after it optionally scaled down to pay for it
+(`--scale`). The runs alone predict a shorter slot only for lanes without lrs (Vampire's limited
+resource strategy), which plan their pruning against their own wall, so a fitted list counts only
+after a paired run of the portfolio with and without it.
+
+The clausal lanes named in `TPTP_VORDER_LANES` run Vampire's passive container and generation
+order (`FofPpCfg.vorder`, [vampire_trace.md](vampire_trace.md)): each of them answered more of the
+core lists' problems with it than without at 15 s, in paired reruns of the problems that changed.
+`tests/atp/atp_inproc_vorder.sh` checks one such lane alone (`THVM_TPTP_LANE`), and with `TPTP`
+set, nine problems where the order once answered against the TPTP status.
 
 The solver runs on its own heap of 2^26 cells. A completion lane
 (`tools/atp_cli/embedded_completion.c`) collects the cells past what the solver built before it as

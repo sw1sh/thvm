@@ -62,11 +62,11 @@ static inline void un_log_bind(u32 id) {
 
 // Recursively follow subst chains: while `t` is FVR with a binding,
 // step to the binding.  Returns the final non-bound term.
-static Term unify_walk(Term t, const RewriteSubst *subst) {
+static Term unify_walk(Term t, const Term *bind, u32 cap) {
   while (term_tag(t) == TAG_FVR) {
     u32 id = term_ext(t);
-    if (id >= REWRITE_MAX_VAR) return t;
-    Term b = subst->bindings[id];
+    if (id >= cap) return t;
+    Term b = bind[id];
     if (b == 0) return t;
     t = b;
   }
@@ -75,14 +75,14 @@ static Term unify_walk(Term t, const RewriteSubst *subst) {
 
 // Occurs check: does the free variable `var_id` appear (after walking)
 // anywhere in `t`?  Pending subterms sit on an explicit stack.
-static u8 unify_occurs(u32 var_id, Term t, const RewriteSubst *subst) {
+static u8 unify_occurs(u32 var_id, Term t, const Term *bind, u32 cap) {
   Term  st_inl[REWRITE_WALK_INL];
   Term *st  = st_inl;
   u32   nst = 0u;
   u32   cst = REWRITE_WALK_INL;
   u8    hit = 0u;
   for (;;) {
-    t = unify_walk(t, subst);
+    t = unify_walk(t, bind, cap);
     switch (term_tag(t)) {
       case TAG_FVR:
         if (term_ext(t) == var_id) {
@@ -117,15 +117,17 @@ static u8 unify_occurs(u32 var_id, Term t, const RewriteSubst *subst) {
   return hit;
 }
 
-fn u8 thvm_unify(Term s, Term t, RewriteSubst *subst) {
+// thvm_unify over a binding table of `cap` variables: an id past it never
+// binds.  The clausal engine's FolSubst holds FOL_MAX_VAR.
+fn u8 thvm_unify_n(Term s, Term t, Term *bind, u32 cap) {
   RewritePairFrame  fr_inl[REWRITE_WALK_INL];
   RewritePairFrame *fr  = fr_inl;
   u32               nfr = 0u;
   u32               cfr = REWRITE_WALK_INL;
   u8                ok  = 1u;
   for (;;) {
-    s = unify_walk(s, subst);
-    t = unify_walk(t, subst);
+    s = unify_walk(s, bind, cap);
+    t = unify_walk(t, bind, cap);
     // Equal pair: nothing to bind.  Two constructors are compared by the
     // descent itself (equal ones bind nothing there either): a full
     // kbo_eq at every pair walked an equal-sized pair to its bottom at
@@ -133,19 +135,19 @@ fn u8 thvm_unify(Term s, Term t, RewriteSubst *subst) {
     if (s == t || (term_tag(s) != TAG_CTR && kbo_eq(s, t))) {
     } else if (term_tag(s) == TAG_FVR) {
       u32 id = term_ext(s);
-      if (id >= REWRITE_MAX_VAR || unify_occurs(id, t, subst)) {
+      if (id >= cap || unify_occurs(id, t, bind, cap)) {
         ok = 0u;
         break;
       }
-      subst->bindings[id] = t;
+      bind[id] = t;
       un_log_bind(id);
     } else if (term_tag(t) == TAG_FVR) {
       u32 id = term_ext(t);
-      if (id >= REWRITE_MAX_VAR || unify_occurs(id, s, subst)) {
+      if (id >= cap || unify_occurs(id, s, bind, cap)) {
         ok = 0u;
         break;
       }
-      subst->bindings[id] = s;
+      bind[id] = s;
       un_log_bind(id);
     } else if (term_tag(s) == TAG_CTR && term_tag(t) == TAG_CTR) {
       if (term_ext(s) != term_ext(t)) {
@@ -194,6 +196,10 @@ fn u8 thvm_unify(Term s, Term t, RewriteSubst *subst) {
   }
   term_stack_release(fr, fr_inl);
   return ok;
+}
+
+fn u8 thvm_unify(Term s, Term t, RewriteSubst *subst) {
+  return thvm_unify_n(s, t, subst->bindings, REWRITE_MAX_VAR);
 }
 
 // Rebuild `t` with every FVR id shifted by `offset` so two rules can
@@ -283,7 +289,7 @@ u64 g_unify_apply_taint = 0;
 // Apply a unifier (which may contain chained FVR -> FVR -> term
 // links) recursively, returning a fully-resolved term.  Differs from
 // thvm_subst_apply in that it follows chains via unify_walk.
-fn Term thvm_unify_apply(Term t, const RewriteSubst *subst) {
+fn Term thvm_unify_apply_n(Term t, const Term *bind, u32 cap) {
   RewriteNodeFrame  fr_inl[REWRITE_WALK_INL];
   Term              val_inl[REWRITE_WALK_INL];
   RewriteNodeFrame *fr   = fr_inl;
@@ -293,7 +299,7 @@ fn Term thvm_unify_apply(Term t, const RewriteSubst *subst) {
   u32               nval = 0u;
   u32               cval = REWRITE_WALK_INL;
   for (;;) {
-    t = unify_walk(t, subst);
+    t = unify_walk(t, bind, cap);
     g_unify_apply_cells++;
     u8 leaf = 1u;
     if (term_tag(t) == TAG_CTR) {
@@ -343,6 +349,10 @@ fn Term thvm_unify_apply(Term t, const RewriteSubst *subst) {
   return out;
 }
 
+fn Term thvm_unify_apply(Term t, const RewriteSubst *subst) {
+  return thvm_unify_apply_n(t, subst->bindings, REWRITE_MAX_VAR);
+}
+
 // === 7c: canonical variable normalization ==========================
 //
 // `thvm_normalize_vars` alpha-renames the variables of a stored
@@ -370,10 +380,10 @@ fn Term thvm_unify_apply(Term t, const RewriteSubst *subst) {
 
 // nv_map: old-id -> dense-id, as a first-occurrence-ordered list of
 // pairs.  Linear search is fine -- stored rules carry few distinct
-// variables.  REWRITE_MAX_VAR slots is ample headroom (canonical
-// output is always [0, k) with k far below REWRITE_MAX_VAR).
+// variables.  FOL_MAX_VAR slots hold a clause of the clausal engine
+// (fol_clause_canon_vars) as well as a rule.
 typedef struct {
-  u32 old_id[REWRITE_MAX_VAR];
+  u32 old_id[FOL_MAX_VAR];
   u32 n;
 } NvMap;
 
@@ -388,7 +398,7 @@ typedef struct {
 // A variable past a FULL map keeps its id -- the two-pass version's
 // collect folded it without registering and its rewrite lookup then
 // missed, leaving the term untouched (pathological: more distinct vars
-// than REWRITE_MAX_VAR).
+// than FOL_MAX_VAR).
 static Term nv_rewrite(Term t, NvMap *m) {
   RewriteNodeFrame  fr_inl[REWRITE_WALK_INL];
   Term              val_inl[REWRITE_WALK_INL];
@@ -409,7 +419,7 @@ static Term nv_rewrite(Term t, NvMap *m) {
           i++;
         }
         if (i == m->n) {
-          if (m->n >= REWRITE_MAX_VAR) break;   // full map: keep id
+          if (m->n >= FOL_MAX_VAR) break;   // full map: keep id
           m->old_id[m->n++] = old;
         }
         if (i != old) {
@@ -468,7 +478,7 @@ static Term nv_rewrite(Term t, NvMap *m) {
 // `(*lhs, *rhs)` in place.  The two sides SHARE the numbering: a
 // variable occurring in both is one variable with one dense id.
 // After the call, every FVR id is in `[0, k)` for some k <=
-// REWRITE_MAX_VAR.  Alpha-renaming -- preserves meaning.
+// FOL_MAX_VAR.  Alpha-renaming -- preserves meaning.
 fn void thvm_normalize_vars(Term *lhs, Term *rhs) {
   if (lhs == NULL || rhs == NULL) return;
   NvMap m;

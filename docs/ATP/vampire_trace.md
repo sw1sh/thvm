@@ -81,11 +81,12 @@ file named below and has the knob of the strategy option it mirrors;
 | Step | Vampire option | Knob | Vampire source |
 | --- | --- | --- | --- |
 | SInE selection | `ss`, `sd`, `st`, `sgt` | `--fol-ss`, `--fol-sd`, `--fol-st`, `--fol-sgt` | `Shell/SineUtils.cpp` |
-| unused predicate definition removal (pure predicates) | `updr` | `--fol-updr` | `Shell/PredicateDefinition.cpp` |
+| unused predicate definition removal (definition halves on the formulas, `fof_pd_records`; pure predicates on the clauses) | `updr` | `--fol-updr` | `Shell/PredicateDefinition.cpp` |
 | function definition elimination | `fde=all`, `fde=unused` | `--fol-fde=1`, `--fol-fde=2` | `Shell/FunctionDefinition.cpp` |
 | inequality splitting | `ins=N` | `--fol-ins=N` | `Shell/InequalitySplitting.cpp` |
 | equality resolution with deletion | `erd` | `--fol-erd` | `Shell/EqResWithDeletion.cpp` |
 | Twee goal transformation | `tgt=ground`, `tgt=full` | `--fol-vtgt=1`, `--fol-vtgt=2` | `Shell/TweeGoalTransformation.cpp` |
+| equality proxy | `ep=R`, `ep=RS`, `ep=RST` | `--fol-ep=1`, `--fol-ep=2`, `--fol-ep=3` | `Shell/EqualityProxy.cpp` |
 
 A Vampire strategy string maps over directly: `ins=1` is `--fol-ins=1`,
 `fde=unused:erd=off` is `--fol-fde=2 --fol-erd=0`, `sd=1:ss=axioms` is
@@ -122,9 +123,14 @@ trace parity, and the portfolio's defaults leave it off.
 
 ## Vampire's passive container: `THVM_FOL_VQ`
 
-`--fol-vq=1` (`THVM_FOL_VQ=1`) replaces the engine's age/weight queue with
+`--fol-vq=2` (`THVM_FOL_VQ=2`) replaces the engine's age/weight queue with
 Vampire's `AWPassiveClauseContainer`
-(`Saturation/AWPassiveClauseContainers.cpp`):
+(`Saturation/AWPassiveClauseContainers.cpp`); `--fol-vq=1` adds Vampire's
+literal ordering (below). A clausal lane whose configuration sets `.vorder`
+runs mode 2 with `THVM_FOL_VGEN=1` unless the variables are set
+(`fof_lane_vampire_order`); the in-process portfolio sets it for the lanes
+of `TPTP_VORDER_LANES` (`wl/THVMLink/CSource/thvmlink_tptp.c`). A lane's
+`.vq` asks for mode 1. The container:
 
 - The age/weight choice is Vampire's balance: a weight pick subtracts the
   age ratio, an age pick adds the weight ratio, and the first pick is by
@@ -305,6 +311,21 @@ in another order than Vampire's, and the activations part at 40.
 `--fol-vgen=1` (`THVM_FOL_VGEN=1`) runs the given clause's generating
 inferences as Vampire 5.0.1 does (`src/fol/vgen.c`):
 
+- Calculus. Vampire's generating inferences are its superposition
+  calculus, so the given clauses generate in Vampire's order only under
+  `cnf_set_sup` with an ordering, or when no input clause has an
+  equation; otherwise they generate as without the mode, since
+  Vampire's rules would skip every paramodulation and a saturation would
+  claim a model (`cnf_vgen_entry`, `tests/atp/data/saturation/self_overlap.p`).
+
+- Entry. Vampire forward-simplifies its input clauses off a stack, the
+  last one first (`SaturationAlgorithm::init`, `newClausesToUnprocessed`),
+  so before the first given an input goes when an input after it subsumes
+  it, and of two variants the earlier one goes; under Otter a retained
+  input also subsumes stored ones backward when backward subsumption is on
+  (`Otter::onClauseRetained`). Under Discount and `sos` nothing goes
+  (`cnf_vgen_entry`).
+
 - Numbers. A clause gets Vampire's number when it is built
   (`Kernel/Clause.cpp`), and the passive queues break their last tie by
   it, so equal keys activate in Vampire's order. Vampire simplifies a
@@ -320,6 +341,10 @@ inferences as Vampire 5.0.1 does (`src/fol/vgen.c`):
 - Partners. Binary resolution, the superposition subterm index and its
   left-side index are Vampire's substitution trees (`src/fol/vtree.c`,
   `Indexing/SubstitutionTree*`), so partners come back in Vampire's order.
+  Keys and conclusions take any number of arguments; a key deeper than
+  the trees take, and a conclusion deeper than the substitution walker
+  follows, leave inferences out, and each one counts in `g_fol_lost`, so
+  the run claims no saturation.
 - Rules and conclusions. The rules run in `CompositeGIE`'s order (binary
   resolution, factoring, forward then backward superposition, equality
   resolution, equality factoring); positions follow

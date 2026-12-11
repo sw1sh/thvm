@@ -329,7 +329,7 @@ static Term ref_thvm_rewrite_step(Term t, const Term *lhs, const Term *rhs, u32 
 
 // src/unify/_.c:78
 static u8 ref_unify_occurs(u32 var_id, Term t, const RewriteSubst *subst) {
-  t = unify_walk(t, subst);
+  t = unify_walk(t, subst->bindings, REWRITE_MAX_VAR);
   switch (term_tag(t)) {
     case TAG_FVR: return term_ext(t) == var_id;
     case TAG_CTR: {
@@ -350,8 +350,8 @@ static u8 ref_unify_occurs(u32 var_id, Term t, const RewriteSubst *subst) {
 
 // src/unify/_.c:98
 static u8 ref_thvm_unify(Term s, Term t, RewriteSubst *subst) {
-  s = unify_walk(s, subst);
-  t = unify_walk(t, subst);
+  s = unify_walk(s, subst->bindings, REWRITE_MAX_VAR);
+  t = unify_walk(t, subst->bindings, REWRITE_MAX_VAR);
   if (ref_kbo_eq(s, t)) return 1;
 
   if (term_tag(s) == TAG_FVR) {
@@ -423,7 +423,7 @@ static Term ref_thvm_rename_vars(Term t, u32 offset) {
 
 // src/unify/_.c:189
 static Term ref_thvm_unify_apply(Term t, const RewriteSubst *subst) {
-  t = unify_walk(t, subst);
+  t = unify_walk(t, subst->bindings, REWRITE_MAX_VAR);
   g_unify_apply_cells++;
   switch (term_tag(t)) {
     case TAG_FVR: return t;  // unbound -- leave as-is
@@ -2449,7 +2449,7 @@ static void pin_term_libs(u32 *seed) {
         u32 id = rng32(seed) % 12u;
         if (heap_regions_same(h0, h1, h1, h2) && reloc(ra, h0, h1, h1) == na &&
             c1 - c0 == c2 - c1 && x1 - x0 == x2 - x1 &&
-            ref_unify_occurs(id, t, &rs) == unify_occurs(id, t, &ns)) {
+            ref_unify_occurs(id, t, &rs) == unify_occurs(id, t, ns.bindings, REWRITE_MAX_VAR)) {
           ok++;
         }
       }
@@ -2552,8 +2552,8 @@ static void deep_term_libs(void) {
     RewriteSubst occ;
     memset(&occ, 0, sizeof occ);
     CHECK(!thvm_unify(term_new_fvr(4u), pat, &occ));   // x4 sits at the bottom
-    CHECK(unify_occurs(4u, pat, &occ));
-    CHECK(!unify_occurs(9u, pat, &occ));
+    CHECK(unify_occurs(4u, pat, occ.bindings, REWRITE_MAX_VAR));
+    CHECK(!unify_occurs(9u, pat, occ.bindings, REWRITE_MAX_VAR));
   }
 
   TEST_BEGIN("atp_deep/deep-rename-normalize");
@@ -5902,7 +5902,7 @@ static KboWMemoEnt *ref_kbo_memo_combine(const KboConfig *cfg, Term t) {
     if (term_tag(c) == TAG_FVR) {
       w += (long long)cfg->var_weight;
       u32 id = term_ext(c);
-      if (id < KBO_MAX_VAR && !ovf) {
+      if (id < KBO_BAL_VAR && !ovf) {
         if (!kbo_vprof_add(vid, vcnt, &vc, id, +1)) ovf = 1;
       }
     } else if (term_tag(c) == TAG_CTR) {

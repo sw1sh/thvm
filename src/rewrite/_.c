@@ -62,7 +62,9 @@ static inline Term rewrite_node_rebuild(const RewriteNodeFrame *f,
 // One-way pattern matching.  pattern may contain TAG_FVR; term is the
 // concrete input.  A variable seen twice must match the same sub-term
 // (linear matching with consistency check via kbo_eq).
-fn u8 thvm_match(Term pattern, Term term, RewriteSubst *subst) {
+// thvm_match over a binding table of `cap` variables: a pattern variable
+// past it matches nothing.
+fn u8 thvm_match_n(Term pattern, Term term, Term *bind, u32 cap) {
   RewritePairFrame  fr_inl[REWRITE_WALK_INL];
   RewritePairFrame *fr  = fr_inl;
   u32               nfr = 0u;
@@ -72,13 +74,13 @@ fn u8 thvm_match(Term pattern, Term term, RewriteSubst *subst) {
     switch (term_tag(pattern)) {
       case TAG_FVR: {
         u32 id = term_ext(pattern);
-        if (id >= REWRITE_MAX_VAR) {
+        if (id >= cap) {
           ok = 0u;
           goto done;
         }
-        if (subst->bindings[id] == 0) {
-          subst->bindings[id] = term;
-        } else if (!kbo_eq(subst->bindings[id], term)) {
+        if (bind[id] == 0) {
+          bind[id] = term;
+        } else if (!kbo_eq(bind[id], term)) {
           ok = 0u;
           goto done;
         }
@@ -160,9 +162,13 @@ done:
   return ok;
 }
 
+fn u8 thvm_match(Term pattern, Term term, RewriteSubst *subst) {
+  return thvm_match_n(pattern, term, subst->bindings, REWRITE_MAX_VAR);
+}
+
 // Apply substitution.  TAG_FVR -> bound sub-term; TAG_CTR rebuilt with
 // substituted children; everything else passes through unchanged.
-fn Term thvm_subst_apply(Term t, const RewriteSubst *subst) {
+fn Term thvm_subst_apply_n(Term t, const Term *bind, u32 cap) {
   RewriteNodeFrame  fr_inl[REWRITE_WALK_INL];
   Term              val_inl[REWRITE_WALK_INL];
   RewriteNodeFrame *fr   = fr_inl;
@@ -177,8 +183,8 @@ fn Term thvm_subst_apply(Term t, const RewriteSubst *subst) {
     switch (term_tag(t)) {
       case TAG_FVR: {
         u32 id = term_ext(t);
-        if (id < REWRITE_MAX_VAR && subst->bindings[id] != 0) {
-          v = subst->bindings[id];
+        if (id < cap && bind[id] != 0) {
+          v = bind[id];
         }
         break;
       }
@@ -226,6 +232,10 @@ fn Term thvm_subst_apply(Term t, const RewriteSubst *subst) {
   term_stack_release(fr, fr_inl);
   term_stack_release(val, val_inl);
   return out;
+}
+
+fn Term thvm_subst_apply(Term t, const RewriteSubst *subst) {
+  return thvm_subst_apply_n(t, subst->bindings, REWRITE_MAX_VAR);
 }
 
 #ifdef THVM_ATP_AC

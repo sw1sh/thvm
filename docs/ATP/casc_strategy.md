@@ -85,6 +85,23 @@ has the encoding and its soundness argument.
 These run on the parsed clause set, each gated so it is a no-op when
 inapplicable:
 
+- **Premise selection on the text** (`tp_sine_text`,
+  `tools/atp_cli/tptp_sine_text.c`): a knowledge base past what the
+  clausifier can label (each symbol takes an 18-bit term label, about 150k
+  symbols) or past what a solve may allocate (1 GB) is cut down before any
+  formula is parsed. OpenCyc's `CSR002+4.ax` (74 MB, 540k formulas, 358k
+  symbols) and `CSR002+5.ax` (477 MB, 3.3M formulas) are the cases. Each
+  record's symbols are read off its text in one pass, the records whose
+  role is not one of Vampire's axiom roles (axiom, plain, definition) seed
+  SInE (`Shell/SineUtils.cpp`), and of the tolerances 1, 1.5, 2, 3 and 5
+  and the depths the selection keeps the largest that holds at most 30,000
+  records. An include file of 64 MB or more is never copied into the
+  problem text; the selection reads it where it was loaded. The lanes then
+  run on the selected records as on any problem. Without a non-axiom
+  record there is nothing to select from: the text goes on whole, each
+  deferred include body back where its include stood (`tp_splice_huge`),
+  and a signature past the label range then gives up in the clausifier
+  (ResourceOut).
 - **SInE axiom selection** (`tp_sine_select`): for oversized knowledge bases
   (CSR family, 8k+ clauses) goal-directed relevance pruning cuts the problem
   to the reachable slice before the capacity checks. The trigger discipline
@@ -95,6 +112,111 @@ inapplicable:
   disables).
 - **FOF / non-unit CNF front end** (`--fof`, default on): clausify and
   encode into unit equations -- section 3.1.
+- **Unused predicate definitions** (`fof_drop_unused_defs_ueq`,
+  `tools/atp_cli/fof_split.c`): a definition `![X..]: (p(X..) <=> F)` of a
+  predicate no other formula uses goes (Vampire's `updr`,
+  `Shell/PredicateDefinition.cpp`; removing one can leave another unused)
+  when what is left clausifies to unit equations only. The definition is a
+  conservative extension, so a proof or a saturation of the rest answers for
+  the problem. A clause set of unit equations, from a FOF or CNF problem as
+  from a THF one, runs the in-process unit-equality portfolio
+  (`wl/THVMLink/CSource/thvmlink_tptp.c`), which proves KLE100+1 from the
+  Kleene algebra axioms once `leq`'s definition is gone, and REL024+2.
+- **Equality resolution with deletion** (`fof_erd_inputs`,
+  `tools/atp_cli/fof_split.c`): every input clause `X != t | C` with `X`
+  not in `t` becomes `C{X->t}`, repeated until no such literal is left
+  (Vampire's default `erd`, `Shell/EqResWithDeletion.cpp`), so every lane
+  sees the reduced clause set, not only the lanes with destructive equality
+  resolution of their own. The two clauses are equivalent. A proof prints
+  the clausified record and then an `equality_resolution_with_deletion`
+  step from it.
+- **Equality proxy** (`FofPpCfg.ep`, `fof_ep_replace`,
+  `tools/atp_cli/fof_split.c`): a lane with `ep` set writes each equality
+  literal `s = t` of its input as `sQ(s,t)` for a fresh predicate, with
+  reflexivity (`ep=1`, R), symmetry (`2`, RS) and transitivity (`3`, RST)
+  axioms but no congruence (Vampire's `ep`, `Shell/EqualityProxy.cpp`;
+  `THVM_FOL_EP` in the CLI). The replaced clauses follow from the inputs
+  and the definition `sQ(X,Y) <=> X = Y`, so a refutation answers for the
+  problem; without congruence a saturation does not, and the lane claims
+  no model. A proof prints the definition, an `equality_proxy_replacement`
+  step per replaced input and an `equality_proxy_axiom` step per axiom;
+  CheckProof confirms a replacement by mapping `sQ` back to `=`
+  (`pc_ep_replacement_matches`, `tools/proof_check.c`).
+- **Pure predicate cascade** (`fof_updr`, `tools/atp_cli/fof_split.c`):
+  every clausal lane drops, from the clauses it keeps, each clause with a
+  predicate that occurs there with one polarity only, until no such
+  predicate is left (Vampire's default `updr`,
+  `Shell/PredicateDefinition.cpp`, here over clauses). Each dropped clause
+  holds a literal of a predicate that was pure when it went, so the rest is
+  satisfiable exactly when the whole set is, and a saturation of the rest
+  still answers. The finite model builder reads the cascade over the whole
+  clause set (`g_fof_updr`) and fixes each removed predicate to the
+  constant of its polarity (`fof_updr_constants`, called from
+  `fmb_scan_pure` in `tools/atp_cli/fmb.c`), then checks the model as for
+  any other pure predicate.
+- **Predicate definitions by polarity** (`fof_pd_records`,
+  `tools/atp_cli/fof_split.c`): before clausification, a definition
+  `![X..]: (p(X..) <=> F)` (the literal may be `~p(X..)`, on either side)
+  whose predicate occurs under no other equivalence and elsewhere with one
+  polarity only keeps the half that polarity uses, `F => p` when `p` occurs
+  only negatively and `p => F` when only positively, and goes when `p`
+  occurs nowhere else. The body then counts with the half's polarity, which
+  can free its own predicates in turn (Vampire's default `updr`,
+  `Shell/PredicateDefinition.cpp`, `eliminatePredicateDefinition`). The
+  given-clause lanes clausify the kept half alone: PUZ077+1 gives 203
+  clauses and no Skolem function, as Vampire does, where both halves gave
+  884 clauses and 73 Skolem functions of up to 2 arguments. The kept half
+  follows from the definition, and a model of the rest extends to `p` by
+  `p := F`, so a saturation still answers. Every other consumer (the finite
+  model builder, the SAT and EPR lanes, the equational encoding) reads the
+  other half too, so its clause set says what the input says. A proof
+  prints the kept half as an `unused_predicate_definition_removal` step
+  from the definition (the other half, when a proof uses it, as a record of
+  its own with the same step); CheckProof confirms that the conclusion is
+  one half of the parent's equivalence (`pc_definition_half`,
+  `tools/proof_check.c`). The halves' proofs also brought two CheckProof
+  paths: a `skolemisation` that declares no symbol is replayed and its
+  matrix compared whatever the order of its binders
+  (`pc_prenex_step_matches`), and a clause of a record's CNF matches up to
+  literal order and variable renaming (`pc_clause_variant`).
+- **Function definition unfolding in one lane** (`FofPpCfg.fde`,
+  `tools/atp_cli/fof_split.c`): the `vamp-sx-thf` lane rewrites each
+  non-recursive function definition `f(X..) = t` into the other input
+  clauses before saturation (`cnf_unfold_definitions`, `src/fol/sat.c`;
+  Vampire's default `fde=all`), without the rest of `unfold_defs`. Run in
+  every lane it loses more than it gains, so only this lane has it.
+- **Naming nested equivalences** (`fol_name_iff`, `src/fol/cnf.c`): when
+  the negation normal form of a record would hold more than 2^16 atoms
+  (each `p <=> q` holds `p` and `q` twice), every operand of an
+  equivalence that is no literal and would hold more than 4 atoms becomes a
+  fresh atom `def<n>(X..)` over its free variables, innermost first,
+  defined by `![X..] : (def<n>(X..) <=> G)`, which is clausified as a
+  formula of its own. SYN007+1.014 nests 27 equivalences, whose normal form
+  ran out of term heap; named, it is 160 clauses. A proof prints each
+  definition as `introduced(definition, [new_symbols(naming, [def<n>])])`
+  and the record with its operands named as a `definition_folding` step
+  that cites them; CheckProof confirms that step by unfolding the names
+  (`pc_fold_matches`, `tools/proof_check.c`).
+- **Vampire's naming** (`fol_name_vampire`, `src/fol/cnf.c`;
+  `THVM_ATP_FOF_VNM=1`): names subformulas as Vampire's `Shell/Naming.cpp`
+  does, on the extended NNF (`fol_ennf`: negations on atoms, equivalences
+  kept, a negated one an exclusive or) and before Skolemization, at the
+  naming threshold `nm` (`THVM_ATP_FOF_NM`, 8). Bottom-up, each subformula
+  counts the clauses its CNF would have, as it stands and, under an
+  equivalence, negated; a conjunction that is not on top, a disjunction or
+  an equivalence whose count reaches `nm + 1` has its largest argument
+  replaced by a fresh atom `def<n>(X..)` over the argument's free
+  variables. Outside equivalences every ENNF position is positive, so the
+  clause set takes only `def<n>(X..) => G` there, and a definition's
+  existentials Skolemize over its own variables. ITP021+4 names 1086
+  subformulas this way, against Vampire's 1104 `sP` names. A proof prints
+  the record's ENNF (`ennf_transformation`), each definition as the
+  equivalence it is (`introduced(definition, [new_symbols(naming,
+  [def<n>])])`), the record folded into the names (`definition_folding`),
+  and the half a one-way definition keeps (`definition_half`). CheckProof recomputes the ENNF
+  (`pc_ennf_step_matches`) and confirms the half (`pc_definition_half`).
+  It is off by default: across the in-process lanes, which were tuned
+  with the equivalence naming, it loses more problems than it gains.
 - **Wide-functor currying** (`tp_curry_wide`, `--curry`): an n-ary
   functor with arity > 8 (e.g. TOP052's `tuple/16`) is decomposed into nested
   binary `ap2` applications so the arity-8 flatterm reader can load it. Sound
@@ -442,7 +564,8 @@ The one-element gate:
   pass strips those quotes; the check stays as a guard), typed records,
   unexpanded nested `include()`, a comment left in the text
   (preprocessing blanks `%` and `/* */` comments; the check stays as a
-  guard), roles outside axiom / hypothesis / definition / assumption /
+  guard), records a premise selection left out (`tp_sine_text`, the typed
+  relevance filter), roles outside axiom / hypothesis / definition / assumption /
   lemma / theorem / corollary / conjecture / negated_conjecture / plain.
 - **Output.** `% SZS status Satisfiable` (no conjecture) or
   `CounterSatisfiable`, then `% SZS output start FiniteModel` in Vampire
@@ -635,7 +758,9 @@ rewrite. Provenance is explicit end-to-end:
 - **Horn releases**: released units carry `inference(hyper_resolution, ...)`
   records citing their premise cone.
 - **FOF**: the conversion chain is emitted per record --
-  `nnf_transformation -> skolemisation -> cnf_transformation` -- followed by
+  `nnf_transformation -> skolemisation -> cnf_transformation`, then
+  `equality_resolution_with_deletion` where that changed the clause and
+  `equality_proxy_replacement` in an equality proxy lane -- followed by
   `resolution` / `superposition` / `equality_resolution` steps from the
   clausal pre-pass, closing at `$false` (verified on SEU140+2, 1.4 s,
   2026-07-16).
@@ -664,7 +789,11 @@ record applies (2026-09-29):
   definition over problem symbols) followed by single-rewrite fold steps,
   each citing the definition it folds by.  Definition identity comes from the
   engine feed (`PrProblem.sym_def_trace`), never from shape: a folded unit can
-  read `sF89(X1,X2) = b`.
+  read `sF89(X1,X2) = b`.  The clausal lanes' goal transformation
+  (`--fol-tgt`, `FofPpCfg.tgt`) prints each constant's definition over the
+  earlier ones (`sdtasdt0(sk0,xa) = sk1`); CheckProof reads that use of
+  `sk0` in another definition as a use, not a second introduction
+  (`pc_check_definition`), where it left the NUM422+1 proof Unknown.
 - **The problem's own signature**: quoted atoms (`qtd<N>`), hashed long names
   (the 64-char cap) and curried wide functors (`ap2` chains) are internal
   encodings; `cli_proof_write` maps every emitted record back, so leaves are
@@ -676,11 +805,24 @@ formula in an expanded equivalence can use independent variable names.
 The usual entailment check handles steps that differ from this normal
 form.
 
+CheckProof also replays FindProof's own clausification. A `skolemisation`
+step is compared with both Skolemizations of its parent, over the
+universals the existential's scope uses (`fol_skolemize_min`, the
+clausifier's) and over every enclosing universal, with the conclusion's
+universal prefix in any order (`pc_skolem_step_matches`). A
+`cnf_transformation` step that uses the clausifier's names `def<n>` is
+checked with every other named clause of the same parent: the parent's
+definitional CNF is replayed (`fol_pg_extract_clauses` at the naming
+threshold, or `fol_tseitin_extract_clauses`), and one shift of the name
+numbers must make each of those clauses a clause of the replay
+(`pc_defcnf_group_matches`). Each name must be fresh, and maps only to the
+group's own names.
+
 What strict CheckProof still cannot confirm is esa conversion (the FOF
-equality encoding and its `ifeq`/`true`/`false` helper axioms, Tseitin
-definitional CNF), large NNF/prenex equivalences beyond its bounded
-saturation, and terms wider than its arity cap (TOP052-1's tuple/140): those
-proofs stay `Unknown`, never `VerifiedBad`.
+equality encoding and its `ifeq`/`true`/`false` helper axioms, other
+provers' definitional CNF), large NNF/prenex equivalences beyond its
+bounded saturation, and terms wider than its arity cap (TOP052-1's
+tuple/140): those proofs stay `Unknown`, never `VerifiedBad`.
 
 Verification is two-layer, both verified 2026-07-16 on a fresh LAT171-1
 portfolio proof (0.3 s to prove):

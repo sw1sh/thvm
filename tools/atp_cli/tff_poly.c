@@ -369,18 +369,26 @@ static int tn_flat(const I10Term *t) {
 
 static I10Term *tn_out(const I10Term *t);
 
-// t as written, its atoms' arguments as tn_out writes them.
+// t as written, its atoms' arguments as tn_out writes them: t itself when
+// that changes none of them.
 static I10Term *tn_keep(const I10Term *t) {
   if (t->var != NULL || t->nargs == 0) {
     return (I10Term *)t;
   }
-  I10Term **args = (I10Term **)i10_alloc(sizeof(I10Term *) * (size_t)(t->nargs + 1));
+  I10Term **args = NULL;
   int op = tn_op(t);
   int shape = op == TA_SUM || op == TA_PROD || op == TA_NEG || op == TA_TORAT || op == TA_TOREAL;
   for (int i = 0; i < t->nargs; i++) {
-    args[i] = shape ? tn_keep(t->args[i]) : tn_out(t->args[i]);
+    I10Term *a = shape ? tn_keep(t->args[i]) : tn_out(t->args[i]);
+    if (a != t->args[i] && args == NULL) {
+      args = (I10Term **)i10_alloc(sizeof(I10Term *) * (size_t)(t->nargs + 1));
+      memcpy(args, t->args, sizeof(I10Term *) * (size_t)i);
+    }
+    if (args != NULL) {
+      args[i] = a;
+    }
   }
-  return i10_app(t->fun, args, t->nargs);
+  return (args == NULL) ? (I10Term *)t : i10_app(t->fun, args, t->nargs);
 }
 
 // t as a formula shows it: an arithmetic term in canonical form unless it
@@ -555,7 +563,9 @@ static const char *tn_form_key(const I10Form *f) {
   return NULL;
 }
 
-static I10Form *tn_lit(I10Lit *lit) {
+// The literal lf normalized: lf itself when that changes none of its terms.
+static I10Form *tn_lit(const I10Form *lf) {
+  const I10Lit *lit = lf->lit;
   const I10Atom *a = lit->a;
   I10Form *f;
   g_tn_fail = 0;
@@ -564,16 +574,24 @@ static I10Form *tn_lit(I10Lit *lit) {
     if (s >= 0) {
       f = tn_eq(lit->neg, a->l, a->r, s);
     } else {
-      f = i10_flit(i10_lit(lit->neg, i10_atom(1, tn_out(a->l), tn_out(a->r))));
+      I10Term *l = tn_out(a->l), *r = tn_out(a->r);
+      if (l == a->l && r == a->r) {
+        return (I10Form *)lf;
+      }
+      f = i10_flit(i10_lit(lit->neg, i10_atom(1, l, r)));
     }
   } else if (tn_op(a->l) == TA_LESS) {
     f = tn_less(a->l->args[0], a->l->args[1], tn_sort(a->l->args[0]));
     f = lit->neg ? ta_not(f) : f;
   } else {
-    f = i10_flit(i10_lit(lit->neg, i10_atom(0, tn_out(a->l), NULL)));
+    I10Term *p = tn_out(a->l);
+    if (p == a->l) {
+      return (I10Form *)lf;
+    }
+    f = i10_flit(i10_lit(lit->neg, i10_atom(0, p, NULL)));
   }
   if (g_tn_fail) {
-    return i10_flit(lit);
+    return (I10Form *)lf;
   }
   const char *k = tn_form_key(f);
   if (k == NULL || strcmp(k, tn_lit_key(lit->neg, lit->a)) != 0) {
@@ -667,26 +685,37 @@ static I10Form *tn_one_point(I10Form *f) {
   return f;
 }
 
+// f normalized, sharing the subformulas that do not change.
 static I10Form *tn_form(const I10Form *f) {
   if (f->kind == I10F_LIT) {
-    return tn_lit(f->lit);
+    return tn_lit(f);
   }
-  I10Form **ks = (I10Form **)i10_alloc(sizeof(I10Form *) * (size_t)(f->n + 1));
+  I10Form **ks = NULL;
   for (int i = 0; i < f->n; i++) {
-    ks[i] = tn_form(f->k[i]);
+    I10Form *k = tn_form(f->k[i]);
+    if (k != f->k[i] && ks == NULL) {
+      ks = (I10Form **)i10_alloc(sizeof(I10Form *) * (size_t)(f->n + 1));
+      memcpy(ks, f->k, sizeof(I10Form *) * (size_t)i);
+    }
+    if (ks != NULL) {
+      ks[i] = k;
+    }
   }
-  I10Form *g = i10_flist(f->kind, ks, f->n);
-  g->conn = f->conn;
-  g->vs = f->vs;
+  I10Form *g = (I10Form *)f;
+  if (ks != NULL) {
+    g = i10_flist(f->kind, ks, f->n);
+    g->conn = f->conn;
+    g->vs = f->vs;
+  }
   return (g->kind == I10F_EX) ? tn_one_point(g) : g;
 }
 
 // The record in normalized: 1 when that changes it.
 static int tn_normalize(I10Input *in) {
   g_tn_changed = 0;
-  I10Form *f = tf_fold(tn_form(in->f));
+  I10Form *f = tn_form(in->f);
   if (g_tn_changed) {
-    in->f = f;
+    in->f = tf_fold(f);
   }
   return g_tn_changed;
 }

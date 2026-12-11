@@ -12,8 +12,17 @@
 // demodulation is emitted and checks.  And the clausal lanes read an
 // input clause's $false literal as false, with a proof CheckProof
 // verifies, and the front end counts a large problem's symbols past a
-// quantifier's variable list.  Each run is a FindProof run in a forked
-// child, on tests/atp/data/fof/ and tests/atp/data/ueq/.
+// quantifier's variable list, and a problem past the label range proves
+// from the records the text-level SInE selects.  And a definition of a
+// predicate nothing else uses goes when the rest is unit equations (the
+// proof cites only the equations), and stays when the goal uses it.  And
+// SInE over included formulas only keeps a no-include problem whole.  And
+// an input clause X != c | p(X) enters as p(c).  And SInE goal guessing
+// seeds a formula with a symbol no other formula uses.  And the equality
+// proxy proves with a checked proof and claims no model.  And a saturation
+// after the pure predicate cascade claims a model.  And nested equivalences
+// are named with checked definitions.  Each run is a FindProof
+// run in a forked child, on tests/atp/data/fof/ and tests/atp/data/ueq/.
 //
 // It links the whole FindProof translation unit; FINDPROOF_LIB renames
 // its main.
@@ -38,6 +47,9 @@ static char g_out[65536];
 // FindProof --szs --proof --wall=WALL [FLAG...] PATH in a forked child,
 // when SLICE is not NULL as that schedule slice, a one-core slot with the
 // schedule's wall at WALL; its stdout lands in g_out.
+// run_proof also reads the child's stderr (the give-up reasons) when set.
+static int g_run_stderr = 0;
+
 static void run_proof(const char *path, int wall, const char *const *flags, int n_flags,
                       const char *slice) {
   g_out[0] = '\0';
@@ -51,7 +63,7 @@ static void run_proof(const char *path, int wall, const char *const *flags, int 
   if (pid == 0) {
     close(fd[0]);
     dup2(fd[1], 1);
-    int dn = open("/dev/null", O_WRONLY);
+    int dn = g_run_stderr ? fd[1] : open("/dev/null", O_WRONLY);
     if (dn >= 0) {
       dup2(dn, 2);
     }
@@ -204,20 +216,237 @@ static void test_symbol_bound_brackets(void) {
   check(bound >= (int)n + 1, "symbol bound", what);
 }
 
-// A clause's $false literal is false: the clausal lane alone (sup-vamp's
-// vamp-n10 attempt) proves truth_iff_false.p, whose axiom clausifies to
-// ~ok(triple(U,V,bad)) | $false, and CheckProof verifies the proof.
-static void test_truth_constant_literal(void) {
-  const char *name = "truth_iff_false.p --fof-sup-only=vamp-n10";
-  char path[1024];
-  data_path("fof/truth_iff_false.p", path, sizeof path);
-  static const char *const flags[] = {"--fof-sup=1", "--fof-sup-only=vamp-n10"};
-  run_proof(path, 10, flags, 2, NULL);
+// tp_sine_text: a text past the label range is cut down to what SInE
+// selects from its conjecture, before a formula is parsed.  The chain
+// p(a) -> q -> r from the conjecture's symbols stays, the unrelated units
+// go, and the selection marks the solve pruned.  A deferred include body
+// (the chunk tp_preprocess never copied) lands at its include's offset,
+// as an include range of the new text.
+static void test_sine_text_select(void) {
+  const char *name = "text SInE";
+  const u32 n = 2000u;
+  size_t cap = (size_t)n * 40u + 4096u;
+  char *body = (char *)malloc(cap);
+  if (body == NULL) {
+    check(0, name, "malloc failed");
+    return;
+  }
+  size_t len = 0;
+  for (u32 i = 0; i < n; i++) {
+    len += (size_t)snprintf(body + len, cap - len, "fof(u%u, axiom, junk(c%u)).\n", i, i);
+  }
+  len += (size_t)snprintf(body + len, cap - len,
+                          "fof(r1, axiom, ![X]: (p(X) => q(X))).\n"
+                          "fof(r2, axiom, ![X]: (q(X) => r(X))).\n");
+  const char *main_text = "fof(f1, axiom, p(a)).\nfof(goal, conjecture, r(a)).\n";
+  TsChunk chunks[2] = {{main_text, SIZE_MAX}, {body, 0}};
+  char *out = NULL;
+  TsRange *rng = NULL;
+  u32 nrng = 0;
+  g_tp_text_pruned = 0;
+  int rc = tp_sine_text(chunks, 2u, NULL, 0u, 100u, 100u, &out, &rng, &nrng);
+  check(rc == 1, name, "want a selection");
+  if (rc == 1) {
+    char what[512];
+    snprintf(what, sizeof what, "want r1, r2, f1 and the goal, no junk, got:\n%.400s", out);
+    check(strstr(out, "fof(r1,") != NULL && strstr(out, "fof(r2,") != NULL &&
+              strstr(out, "fof(f1,") != NULL && strstr(out, "fof(goal,") != NULL &&
+              strstr(out, "junk(") == NULL,
+          name, what);
+    check(g_tp_text_pruned, name, "want the solve marked pruned");
+    const char *r1 = strstr(out, "fof(r1,");
+    check(nrng == 1u && r1 != NULL && rng[0].lo == 0u && (size_t)(r1 - out) < rng[0].hi &&
+              strstr(out, "fof(f1,") >= out + rng[0].hi,
+          name, "want the include's records first, as one include range");
+    free(out);
+    free(rng);
+  }
+  g_tp_text_pruned = 0;
+  rc = tp_sine_text(chunks, 1u, NULL, 0u, 100u, 100u, &out, &rng, &nrng);
+  check(rc == 0 && !g_tp_text_pruned, name, "want a text within the symbol range left as it is");
+  // A record the text ends inside (an open quote) is the parser's to report,
+  // not a failed selection, which the caller reads as out of memory; with a
+  // deferred include body the selection reports it itself.
+  memcpy(body + len - 6, "('x).\n", 6);
+  TsChunk bad[2] = {{body, SIZE_MAX}, {main_text, 0}};
+  rc = tp_sine_text(bad, 1u, NULL, 0u, 100u, 100u, &out, &rng, &nrng);
+  check(rc == 0, name, "want malformed problem text left to the parser");
+  rc = tp_sine_text(chunks, 2u, NULL, 0u, 100u, 100u, &out, &rng, &nrng);
+  check(rc == -3, name, "want a malformed deferred include body reported as such");
+  free(body);
+}
+
+// A problem past the label range proves from the records SInE selects
+// (before the selection: "problem exceeds symbol bound"), and a saturated
+// selection claims no CounterSatisfiable.
+static void test_sine_text_problem(void) {
+  const u32 n = 160000u;
+  static const char *const goals[2] = {"r(a)", "r(b)"};
+  for (int k = 0; k < 2; k++) {
+    char tmp[] = "/tmp/test_atp_sine_text_XXXXXX";
+    int fd = mkstemp(tmp);
+    if (fd < 0) {
+      check(0, "text SInE problem", "mkstemp failed");
+      return;
+    }
+    FILE *f = fdopen(fd, "w");
+    for (u32 i = 0; i < n; i++) {
+      fprintf(f, "fof(u%u, axiom, junk(c%u)).\n", i, i);
+    }
+    fprintf(f, "fof(r1, axiom, ![X]: (p(X) => q(X))).\n"
+               "fof(r2, axiom, ![X]: (q(X) => r(X))).\n"
+               "fof(f1, axiom, p(a)).\n"
+               "fof(goal, conjecture, %s).\n", goals[k]);
+    fclose(f);
+    run_proof(tmp, 10, NULL, 0, NULL);
+    unlink(tmp);
+    char what[66000];
+    if (k == 0) {
+      snprintf(what, sizeof what, "want a Theorem with a proof:\n%s", g_out);
+      check(strstr(g_out, "SZS status Theorem") != NULL &&
+                strstr(g_out, "SZS output end Proof") != NULL,
+            "text SInE problem r(a)", what);
+    } else {
+      snprintf(what, sizeof what, "want no CounterSatisfiable claim:\n%s", g_out);
+      check(strstr(g_out, "SZS status CounterSatisfiable") == NULL &&
+                strstr(g_out, "SZS status") != NULL,
+            "text SInE problem r(b)", what);
+    }
+  }
+}
+
+// A text past the bound without a record to select from goes on whole:
+// tp_splice_huge puts each deferred include body back at its include, as
+// an include range, and shifts the later ranges; then the clausifier, not
+// the selection, gives up on a signature past the label range.
+static void test_sine_text_no_seed(void) {
+  const char *name = "text SInE without a seed";
+  static const char body1[] = "% a comment\nfof(h1,axiom,r).\n";
+  static const char body2[] = "fof(h2,axiom,s).\n";
+  TpBuf out = {0};
+  tp_buf_put(&out, "fof(a,axiom,p).\nfof(b,axiom,q).\n", 32);
+  size_t *lo = (size_t *)malloc(sizeof(size_t));
+  size_t *hi = (size_t *)malloc(sizeof(size_t));
+  if (lo == NULL || hi == NULL) {
+    check(0, name, "malloc failed");
+    return;
+  }
+  lo[0] = 0u;
+  hi[0] = 16u;
+  u32 nr = 1u, cap = 1u;
+  TsChunk huge[2] = {{body1, 16u}, {body2, 32u}};
+  tp_splice_huge(&out, huge, 2u, &lo, &hi, &nr, &cap);
+  char what[512];
+  snprintf(what, sizeof what, "want both bodies in place without the comment, got:\n%s",
+           out.s);
+  check(strcmp(out.s, "fof(a,axiom,p).\nfof(h1,axiom,r).\nfof(b,axiom,q).\n"
+                      "fof(h2,axiom,s).\n") == 0,
+        name, what);
+  check(nr == 3u && lo[0] == 0u && hi[0] == 16u && lo[1] == 16u && hi[1] == 33u &&
+            lo[2] == 49u && hi[2] == 66u,
+        name, "want the old range and one range per body");
+  free(out.s);
+  free(lo);
+  free(hi);
+
+  char tmp[] = "/tmp/test_atp_sine_noseed_XXXXXX";
+  int fd = mkstemp(tmp);
+  if (fd < 0) {
+    check(0, name, "mkstemp failed");
+    return;
+  }
+  FILE *f = fdopen(fd, "w");
+  fprintf(f, "fof(rule, axiom, ![X,Y]: (r(X,Y) => s(X))).\n");
+  for (u32 i = 0; i < 100000u; i++) {
+    fprintf(f, "fof(f%u, axiom, r(c%u, 'd %u')).\n", i, i, i);
+  }
+  fclose(f);
+  g_run_stderr = 1;
+  run_proof(tmp, 10, NULL, 0, NULL);
+  g_run_stderr = 0;
+  unlink(tmp);
+  char why[66000];
+  snprintf(why, sizeof why, "want the clausifier's give-up, not the selection's:\n%.2000s", g_out);
+  check(strstr(g_out, "problem exceeds symbol bound") != NULL &&
+            strstr(g_out, "no conjecture selects") == NULL,
+        name, why);
+}
+
+// Vampire's unused predicate definition removal (fof_drop_unused_defs_ueq):
+// leq's definition goes when nothing else uses leq and the rest is unit
+// equations, so no proof cites it; with leq in the goal it stays.  The
+// polarity pass (fof_pd_records) reads the same definition first, and the
+// head-argument stamps it leaves must not hide the definition here.
+static void test_unused_definition(void) {
+  static const char *const goals[2] = {"![X]: addition(zero,X) = X", "![X]: leq(zero,X)"};
+  for (int k = 0; k < 2; k++) {
+    char tmp[] = "/tmp/test_atp_unused_def_XXXXXX";
+    int fd = mkstemp(tmp);
+    if (fd < 0) {
+      check(0, "unused definition", "mkstemp failed");
+      return;
+    }
+    FILE *f = fdopen(fd, "w");
+    fprintf(f, "fof(comm, axiom, ![X,Y]: addition(X,Y) = addition(Y,X)).\n"
+               "fof(unit, axiom, ![X]: addition(X,zero) = X).\n"
+               "fof(order, axiom, ![X,Y]: (leq(X,Y) <=> addition(X,Y) = Y)).\n"
+               "fof(goal, conjecture, %s).\n", goals[k]);
+    fclose(f);
+    setenv("THVM_TPTP_TRACE", "1", 1);
+    g_run_stderr = 1;
+    run_proof(tmp, 10, NULL, 0, NULL);
+    g_run_stderr = 0;
+    unsetenv("THVM_TPTP_TRACE");
+    unlink(tmp);
+    char what[66000];
+    snprintf(what, sizeof what, "want a Theorem with a proof%s:\n%s",
+             k == 0 ? " that does not cite order, the rest unit equations"
+                    : " that cites order", g_out);
+    int cites = strstr(g_out, ", order)") != NULL;
+    int ueq = strstr(g_out, "unused predicate definition(s) removed: unit equalities left") != NULL;
+    check(strstr(g_out, "SZS status Theorem") != NULL &&
+              strstr(g_out, "SZS output end Proof") != NULL && cites == (k == 1) &&
+              ueq == (k == 0),
+          k == 0 ? "unused definition removed" : "used definition kept", what);
+  }
+}
+
+// SInE over the included formulas only (--formula-sine-included, Vampire's
+// ss=included) keeps every formula of a problem that includes nothing.
+// Before, no record counted as the problem's own and the selection ran
+// from the conjecture alone, losing p(X) | t and ~t, which no trigger
+// reaches.
+static void test_sine_included_no_include(void) {
+  char tmp[] = "/tmp/test_atp_sine_inc_XXXXXX";
+  int fd = mkstemp(tmp);
+  if (fd < 0) {
+    check(0, "SInE included, no include", "mkstemp failed");
+    return;
+  }
+  FILE *f = fdopen(fd, "w");
+  fprintf(f, "fof(a1, axiom, ![X]: (p(X) => q(X))).\n"
+             "fof(a2, axiom, ![X]: (p(X) | t)).\n"
+             "fof(a3, axiom, p(c1)).\n"
+             "fof(a4, axiom, p(c2)).\n"
+             "fof(a5, axiom, p(c3)).\n"
+             "fof(a6, axiom, ~t).\n"
+             "fof(goal, conjecture, q(a)).\n");
+  fclose(f);
+  static const char *const flags[] = {"--fof-sup=1", "--fof-sup-only=sup-sine",
+                                      "--formula-sine-included=1", "--formula-sine-tolerance=1",
+                                      "--formula-sine-depth=0", "--formula-sine-generality=0"};
+  run_proof(tmp, 10, flags, 6, NULL);
+  unlink(tmp);
   char what[66000];
   snprintf(what, sizeof what, "want a Theorem with a proof:\n%s", g_out);
   check(strstr(g_out, "SZS status Theorem") != NULL &&
             strstr(g_out, "SZS output end Proof") != NULL,
-        name, what);
+        "SInE included, no include", what);
+}
+
+// CheckProof on the proof in g_out says VerifiedGood.
+static void check_proof_verified(const char *name) {
+  char what[66000];
   const char *a = strstr(g_out, "% SZS output start");
   const char *b = strstr(g_out, "% SZS output end");
   if (a == NULL || b == NULL) {
@@ -261,6 +490,354 @@ static void test_truth_constant_literal(void) {
   unlink(tmp);
   snprintf(what, sizeof what, "want VerifiedGood from CheckProof, got:\n%.300s", g_out);
   check(strstr(g_out, "SZS status VerifiedGood") != NULL, name, what);
+}
+
+// Goal guessing for SInE (--formula-sine-gtg=4, Vampire's gtg=exists_sym):
+// a3 holds k, a function symbol no other formula uses, so it is a seed, and
+// the one wave of depth 1 reaches a2 from it.  Without goal guessing the
+// goal reaches a1 alone, and the selection is no proof.
+static void run_sine_gtg(const char *path, const char *gtg) {
+  const char *flags[] = {"--fof-sup=1", "--fof-sup-only=sup-sine", "--formula-sine-tolerance=1",
+                         "--formula-sine-depth=1", "--formula-sine-generality=0", gtg};
+  run_proof(path, 10, flags, 6, NULL);
+}
+
+static void test_sine_goal_guessing(void) {
+  char tmp[] = "/tmp/test_atp_sine_gtg_XXXXXX";
+  int fd = mkstemp(tmp);
+  if (fd < 0) {
+    check(0, "SInE goal guessing", "mkstemp failed");
+    return;
+  }
+  FILE *f = fdopen(fd, "w");
+  fprintf(f, "fof(a1, axiom, ![X]: (p(X) => q(X))).\n"
+             "fof(a2, axiom, ![X]: (r(X) => p(X))).\n"
+             "fof(a3, axiom, r(a) & t(k)).\n"
+             "fof(goal, conjecture, q(a)).\n");
+  fclose(f);
+  run_sine_gtg(tmp, "--formula-sine-gtg=0");
+  char what[66000];
+  snprintf(what, sizeof what, "want no verdict without goal guessing:\n%s", g_out);
+  check(strstr(g_out, "SZS status Theorem") == NULL &&
+            strstr(g_out, "SZS status CounterSatisfiable") == NULL,
+        "SInE without goal guessing", what);
+  run_sine_gtg(tmp, "--formula-sine-gtg=4");
+  snprintf(what, sizeof what, "want a Theorem with a proof:\n%s", g_out);
+  check(strstr(g_out, "SZS status Theorem") != NULL &&
+            strstr(g_out, "SZS output end Proof") != NULL,
+        "SInE goal guessing exists_sym", what);
+  check_proof_verified("SInE goal guessing exists_sym");
+  unlink(tmp);
+}
+
+// Equality resolution with deletion on the input (fof_erd_inputs, Vampire's
+// erd): ![X]: (X = c => p(X)) clausifies to X != c | p(X), which enters as
+// p(c), also in a lane without destructive equality resolution of its own
+// (vamp-lrg).  The proof derives p(c) from the cnf record in a step of its
+// own, and CheckProof verifies it.
+static void test_erd_input(void) {
+  const char *name = "erd on input clauses";
+  char tmp[] = "/tmp/test_atp_erd_XXXXXX";
+  int fd = mkstemp(tmp);
+  if (fd < 0) {
+    check(0, name, "mkstemp failed");
+    return;
+  }
+  FILE *f = fdopen(fd, "w");
+  fprintf(f, "fof(ax, axiom, ![X]: (X = c => p(X))).\n"
+             "fof(goal, conjecture, p(c)).\n");
+  fclose(f);
+  static const char *const flags[] = {"--fof-sup=1", "--fof-sup-only=vamp-lrg"};
+  run_proof(tmp, 10, flags, 2, NULL);
+  char what[66000];
+  snprintf(what, sizeof what, "want a Theorem whose proof derives p(c) by erd:\n%s", g_out);
+  check(strstr(g_out, "SZS status Theorem") != NULL &&
+            strstr(g_out, ", plain, X0 != c | p(X0), inference(cnf_transformation") != NULL &&
+            strstr(g_out, ", plain, p(c), inference(equality_resolution_with_deletion") != NULL,
+        name, what);
+  check_proof_verified(name);
+  unlink(tmp);
+}
+
+// The equality proxy (--fol-ep, Vampire's ep): under RST the literals of
+// ~p(X) | X = b, b = c and the goal's a != c become proxy literals, and
+// with p(a) the transitivity axiom refutes them.  The proof prints the proxy's
+// definition, a replacement step per input and the axiom's step, and
+// CheckProof verifies it.  Under R alone a = b, p(a) and ~p(b) saturate
+// (no congruence), and the lane must not claim CounterSatisfiable for
+// what is a theorem.
+static int write_problem(char *tmp, const char *text) {
+  int fd = mkstemp(tmp);
+  if (fd < 0) {
+    return 0;
+  }
+  FILE *f = fdopen(fd, "w");
+  fputs(text, f);
+  fclose(f);
+  return 1;
+}
+
+static void test_equality_proxy(void) {
+  const char *name = "equality proxy RST";
+  char tmp[] = "/tmp/test_atp_ep_XXXXXX";
+  if (!write_problem(tmp, "fof(a1, axiom, ![X]: (p(X) => X = b)).\n"
+                          "fof(a2, axiom, p(a)).\n"
+                          "fof(a3, axiom, b = c).\n"
+                          "fof(goal, conjecture, a = c).\n")) {
+    check(0, name, "mkstemp failed");
+    return;
+  }
+  static const char *const rst[] = {"--fof-sup=1", "--fof-sup-only=env", "--fol-sup=1",
+                                    "--fol-ep=3"};
+  run_proof(tmp, 10, rst, 4, NULL);
+  char what[66000];
+  snprintf(what, sizeof what, "want a Theorem through the proxy:\n%s", g_out);
+  check(strstr(g_out, "SZS status Theorem") != NULL &&
+            strstr(g_out, "fof(eqproxy_def, definition") != NULL &&
+            strstr(g_out, "inference(equality_proxy_replacement") != NULL &&
+            strstr(g_out, "inference(equality_proxy_axiom") != NULL,
+        name, what);
+  check_proof_verified(name);
+  unlink(tmp);
+  name = "equality proxy R claims no model";
+  char tmp2[] = "/tmp/test_atp_ep_XXXXXX";
+  if (!write_problem(tmp2, "fof(a1, axiom, a = b).\n"
+                           "fof(a2, axiom, p(a)).\n"
+                           "fof(goal, conjecture, p(b)).\n")) {
+    check(0, name, "mkstemp failed");
+    return;
+  }
+  static const char *const r[] = {"--fof-sup=1", "--fof-sup-only=env", "--fol-sup=1",
+                                  "--fol-ep=1"};
+  run_proof(tmp2, 10, r, 4, NULL);
+  snprintf(what, sizeof what, "want no CounterSatisfiable:\n%s", g_out);
+  check(strstr(g_out, "CounterSatisfiable") == NULL, name, what);
+  unlink(tmp2);
+}
+
+// Nested equivalences (fol_name_iff): 17 nested <=> over p1..p9, each
+// twice, whose NNF would hold 393,214 atoms, are named, and the proof prints
+// the definitions and the definition_folding step, which CheckProof
+// confirms by unfolding.
+static void test_iff_naming(void) {
+  const char *name = "nested equivalence naming";
+  char tmp[] = "/tmp/test_atp_nm_XXXXXX";
+  if (!write_problem(tmp, "fof(goal, conjecture, (p1 <=> (p2 <=> (p3 <=> (p4 <=> (p5 <=> (p6 <=> (p7 <=> (p8 <=> (p9 <=> (p1 <=> (p2 <=> (p3 <=> (p4 <=> (p5 <=> (p6 <=> (p7 <=> (p8 <=> p9)))))))))))))))))).\n")) {
+    check(0, name, "mkstemp failed");
+    return;
+  }
+  static const char *const flags[] = {"--fof-sup=1", "--fof-sup-only=env", "--fol-sup=1"};
+  run_proof(tmp, 20, flags, 3, NULL);
+  char what[66000];
+  snprintf(what, sizeof what, "want a Theorem through named equivalences:\n%s", g_out);
+  check(strstr(g_out, "SZS status Theorem") != NULL &&
+            strstr(g_out, "introduced(definition, [new_symbols(naming, [") != NULL &&
+            strstr(g_out, "inference(definition_folding, [status(thm)]") != NULL,
+        name, what);
+  check_proof_verified(name);
+  unlink(tmp);
+}
+
+// Predicate definitions by polarity (fof_pd_records, Vampire's updr on
+// the formulas): p occurs only negatively, so its definition keeps
+// (q(X) | t(X)) => p(X); then q does, so the definition with the negative
+// head ~q(X) on the right keeps the half without the existential, and no
+// Skolem function is made.  The proof prints both halves as
+// unused_predicate_definition_removal steps, which CheckProof confirms.
+static void test_definition_halves(void) {
+  const char *name = "predicate definitions by polarity";
+  char tmp[] = "/tmp/test_atp_pd_XXXXXX";
+  if (!write_problem(tmp, "fof(d1, axiom, ![X]: (~(?[Y]: (r(X,Y) & s(Y))) <=> ~q(X))).\n"
+                          "fof(d2, axiom, ![X]: (p(X) <=> (q(X) | t(X)))).\n"
+                          "fof(a1, axiom, r(a,b)).\n"
+                          "fof(a2, axiom, s(b)).\n"
+                          "fof(goal, conjecture, p(a)).\n")) {
+    check(0, name, "mkstemp failed");
+    return;
+  }
+  static const char *const flags[] = {"--fof-sup=1", "--fof-sup-only=env", "--fol-sup=1",
+                                      "--fmb=0"};
+  run_proof(tmp, 10, flags, 4, NULL);
+  char what[66000];
+  snprintf(what, sizeof what, "want a Theorem through both definitions' halves:\n%s", g_out);
+  const char *first = strstr(g_out, "inference(unused_predicate_definition_removal");
+  check(strstr(g_out, "SZS status Theorem") != NULL && first != NULL &&
+            strstr(first + 1, "inference(unused_predicate_definition_removal") != NULL &&
+            strstr(g_out, "new_symbols(skolem") == NULL,
+        name, what);
+  check_proof_verified(name);
+  unlink(tmp);
+
+  // The lane leaves out q(X) => ?[Y]: r(X,Y), and its saturation of the
+  // rest still answers: q(a) does not follow.
+  const char *sat = "predicate definition half saturation";
+  char tmp2[] = "/tmp/test_atp_pd_XXXXXX";
+  if (!write_problem(tmp2, "fof(d1, axiom, ![X]: (q(X) <=> ?[Y]: r(X,Y))).\n"
+                           "fof(goal, conjecture, q(a)).\n")) {
+    check(0, sat, "mkstemp failed");
+    return;
+  }
+  run_proof(tmp2, 10, flags, 4, NULL);
+  snprintf(what, sizeof what, "want CounterSatisfiable from the saturation:\n%s", g_out);
+  check(strstr(g_out, "SZS status CounterSatisfiable") != NULL, sat, what);
+  unlink(tmp2);
+}
+
+// The Twee goal transformation (THVM_FOL_TGT=1, Vampire's tgt=ground and
+// its sF symbols): the goal's subterms f(a), f(f(a)), g(f(f(a))) and
+// g(a) get constants, the second defined over the first.  CheckProof
+// confirms each definition; before, the use of sk0 in f(sk0) = sk1 read
+// as a second introduction of sk0.
+static void test_tgt_nested_definitions(void) {
+  const char *name = "goal transformation definitions";
+  char tmp[] = "/tmp/test_atp_tgt_XXXXXX";
+  if (!write_problem(tmp, "fof(a1, axiom, ![X]: (p(X) => f(f(X)) = X)).\n"
+                          "fof(a2, axiom, p(a)).\n"
+                          "fof(goal, conjecture, g(f(f(a))) = g(a)).\n")) {
+    check(0, name, "mkstemp failed");
+    return;
+  }
+  static const char *const flags[] = {"--fof-sup=1", "--fof-sup-only=env", "--fol-sup=1",
+                                      "--fmb=0"};
+  setenv("THVM_FOL_TGT", "1", 1);
+  run_proof(tmp, 10, flags, 4, NULL);
+  unsetenv("THVM_FOL_TGT");
+  char what[66000];
+  snprintf(what, sizeof what, "want a Theorem through nested goal definitions:\n%s", g_out);
+  const char *first = strstr(g_out, "introduced(definition");
+  check(strstr(g_out, "SZS status Theorem") != NULL && first != NULL &&
+            strstr(first + 1, "introduced(definition") != NULL,
+        name, what);
+  check_proof_verified(name);
+  unlink(tmp);
+}
+
+// The witness for Y depends on A and X but not on E: its Skolem function
+// takes two arguments, and CheckProof replays that Skolemization.
+static void test_tight_skolem_proof(void) {
+  const char *name = "Skolem function over the scope's variables";
+  char tmp[] = "/tmp/test_atp_tsk_XXXXXX";
+  if (!write_problem(tmp, "fof(a, axiom, ![A,E]: (p(A,E) => ![X]: (m(X,E) => "
+                          "?[Y]: (m(Y,A) & m(X,Y))))).\n"
+                          "fof(b, axiom, p(a,e)).\n"
+                          "fof(c, axiom, m(x,e)).\n"
+                          "fof(goal, conjecture, ?[Y]: (m(Y,a) & m(x,Y))).\n")) {
+    check(0, name, "mkstemp failed");
+    return;
+  }
+  static const char *const flags[] = {"--fof-sup=1", "--fof-sup-only=env", "--fol-sup=1",
+                                      "--fmb=0"};
+  run_proof(tmp, 10, flags, 4, NULL);
+  char what[66000];
+  snprintf(what, sizeof what, "want a Theorem through a two-argument Skolem function:\n%s",
+           g_out);
+  check(strstr(g_out, "SZS status Theorem") != NULL &&
+            strstr(g_out, "new_symbols(skolem, [sk") != NULL,
+        name, what);
+  check_proof_verified(name);
+  unlink(tmp);
+}
+
+// a1's disjunction of three conjunctions would distribute to 27 clauses,
+// past the naming threshold 8: the clausifier names two of them
+// (fol_pg_extract_clauses), and CheckProof replays that CNF.
+static void test_definitional_cnf_proof(void) {
+  const char *name = "definitional CNF";
+  char tmp[] = "/tmp/test_atp_dcnf_XXXXXX";
+  if (!write_problem(tmp, "fof(a1, axiom, ![X]: ((p1(X) & p2(X) & p3(X)) | "
+                          "(q1(X) & q2(X) & q3(X)) | (r1(X) & r2(X) & r3(X)))).\n"
+                          "fof(a2, axiom, ~p1(a)).\n"
+                          "fof(a3, axiom, ~q2(a)).\n"
+                          "fof(goal, conjecture, r3(a)).\n")) {
+    check(0, name, "mkstemp failed");
+    return;
+  }
+  static const char *const flags[] = {"--fof-sup=1", "--fof-sup-only=env", "--fol-sup=1",
+                                      "--fmb=0"};
+  run_proof(tmp, 10, flags, 4, NULL);
+  char what[66000];
+  snprintf(what, sizeof what, "want a Theorem through named subformulas:\n%s", g_out);
+  check(strstr(g_out, "SZS status Theorem") != NULL &&
+            strstr(g_out, "new_symbols(definition, [def") != NULL,
+        name, what);
+  check_proof_verified(name);
+  unlink(tmp);
+}
+
+// Vampire's naming (fol_name_vampire, THVM_ATP_FOF_VNM=1) at threshold 2:
+// a1's disjunction names both conjunctions (one-way definitions), a2's
+// equivalence both of its sides (equivalences).  The proof folds the
+// record's ENNF into the names, keeps the needed half of each one-way
+// definition, and CheckProof confirms every step.
+static void test_vampire_naming(void) {
+  const char *name = "Vampire naming";
+  char tmp[] = "/tmp/test_atp_vnm_XXXXXX";
+  if (!write_problem(tmp, "fof(a1, axiom, ![X]: (p(X) | (q1(X) & q2(X) & q3(X)) | "
+                          "(r1(X) & r2(X) & r3(X)))).\n"
+                          "fof(a2, axiom, ![X]: ((a(X) | b(X)) <=> (c(X) & (d(X) | e(X))))).\n"
+                          "fof(a3, axiom, ~p(k)).\n"
+                          "fof(a4, axiom, ~r2(k)).\n"
+                          "fof(a5, axiom, a(k)).\n"
+                          "fof(goal, conjecture, q3(k) & c(k)).\n")) {
+    check(0, name, "mkstemp failed");
+    return;
+  }
+  static const char *const flags[] = {"--fof-sup=1", "--fof-sup-only=env", "--fol-sup=1",
+                                      "--fmb=0"};
+  setenv("THVM_ATP_FOF_VNM", "1", 1);
+  setenv("THVM_ATP_FOF_NM", "2", 1);
+  run_proof(tmp, 10, flags, 4, NULL);
+  unsetenv("THVM_ATP_FOF_VNM");
+  unsetenv("THVM_ATP_FOF_NM");
+  char what[66000];
+  snprintf(what, sizeof what, "want a Theorem through named subformulas:\n%s", g_out);
+  check(strstr(g_out, "SZS status Theorem") != NULL &&
+            strstr(g_out, "inference(ennf_transformation") != NULL &&
+            strstr(g_out, "inference(definition_folding") != NULL &&
+            strstr(g_out, "inference(definition_half") != NULL,
+        name, what);
+  check_proof_verified(name);
+  unlink(tmp);
+}
+
+// Pure predicates (fof_updr, Vampire's updr at the clause level): s is
+// pure, then p, then r, so only a != b is left, and the lane's saturation
+// of it claims CounterSatisfiable.  Without the cascade the clause
+// s(X) | ~p(X) | p(f(X)) and p(a) saturate without end.
+static void test_updr_saturation(void) {
+  const char *name = "pure predicate cascade";
+  char tmp[] = "/tmp/test_atp_updr_XXXXXX";
+  if (!write_problem(tmp, "fof(a1, axiom, ![X]: (s(X) | ~p(X) | p(f(X)))).\n"
+                          "fof(a2, axiom, p(a)).\n"
+                          "fof(a3, axiom, a != b).\n"
+                          "fof(goal, conjecture, r(b)).\n")) {
+    check(0, name, "mkstemp failed");
+    return;
+  }
+  static const char *const flags[] = {"--fof-sup=1", "--fof-sup-only=env", "--fol-sup=1",
+                                      "--fol-select=1", "--fmb=0"};
+  run_proof(tmp, 10, flags, 5, NULL);
+  char what[66000];
+  snprintf(what, sizeof what, "want CounterSatisfiable from the saturation:\n%s", g_out);
+  check(strstr(g_out, "SZS status CounterSatisfiable") != NULL, name, what);
+  unlink(tmp);
+}
+
+// A clause's $false literal is false: the clausal lane alone (sup-vamp's
+// vamp-n10 attempt) proves truth_iff_false.p, whose axiom clausifies to
+// ~ok(triple(U,V,bad)) | $false, and CheckProof verifies the proof.
+static void test_truth_constant_literal(void) {
+  const char *name = "truth_iff_false.p --fof-sup-only=vamp-n10";
+  char path[1024];
+  data_path("fof/truth_iff_false.p", path, sizeof path);
+  static const char *const flags[] = {"--fof-sup=1", "--fof-sup-only=vamp-n10"};
+  run_proof(path, 10, flags, 2, NULL);
+  char what[66000];
+  snprintf(what, sizeof what, "want a Theorem with a proof:\n%s", g_out);
+  check(strstr(g_out, "SZS status Theorem") != NULL &&
+            strstr(g_out, "SZS output end Proof") != NULL,
+        name, what);
+  check_proof_verified(name);
 }
 
 static void test_quantified_nnf(void) {
@@ -311,6 +888,27 @@ static void test_structural_skolemization(void) {
   Term existing = pc_parse_read("p(w) & (?[Y]:r(Y))", &scope);
   check(!pc_skolem_step_matches(existing, joined, names, 1u), "Skolemization",
         "a witness cannot reuse a symbol in its parent");
+
+  // FindProof's clausifier (fol_skolemize_min) passes a witness only the
+  // universals its scope uses: g(A,X) and not g(A,E,X).
+  Term scoped = pc_parse_read("![A,E,X]:(~p(A,E) | (~m(X,E) | ?[Y]:(m(Y,A) & m(X,Y))))", &scope);
+  Term tight = pc_parse_read("![A,E,X]:(~p(A,E) | (~m(X,E) | (m(g(A,X),A) & m(X,g(A,X)))))",
+                             &scope);
+  Term loose = pc_parse_read(
+      "![A,E,X]:(~p(A,E) | (~m(X,E) | (m(g(A,E,X),A) & m(X,g(A,E,X)))))", &scope);
+  Term short_by_one = pc_parse_read("![A,E,X]:(~p(A,E) | (~m(X,E) | (m(g(X),A) & m(X,g(X)))))",
+                                    &scope);
+  u32 g_name[] = {pc_lookup("g")};
+  check(pc_skolem_step_matches(scoped, tight, g_name, 1u), "Skolemization",
+        "a witness over the universals its scope uses");
+  check(pc_skolem_step_matches(scoped, loose, g_name, 1u), "Skolemization",
+        "a witness over every enclosing universal");
+  check(!pc_skolem_step_matches(scoped, short_by_one, g_name, 1u), "Skolemization",
+        "a witness cannot drop a universal its scope uses");
+  Term reordered = pc_parse_read(
+      "![X,A,E]:(~p(A,E) | (~m(X,E) | (m(g(A,X),A) & m(X,g(A,X)))))", &scope);
+  check(pc_skolem_step_matches(scoped, reordered, g_name, 1u), "Skolemization",
+        "the conclusion's universal prefix may come in any order");
 }
 
 static void test_structural_cnf(void) {
@@ -329,6 +927,19 @@ static void test_structural_cnf(void) {
         "all literals must use the same variable renaming");
   check(!pc_cnf_step_matches(quantified, invented), "CNF distribution",
         "an existential under a connective cannot be distributed as a universal");
+
+  // One implication into 200 conjuncts (BIO004+1's records): 200 clauses.
+  static char wide[8192];
+  size_t o = (size_t)snprintf(wide, sizeof wide, "![X]:(~a(X) | (c0(X)");
+  for (int i = 1; i < 200; i++) {
+    o += (size_t)snprintf(wide + o, sizeof wide - o, " & c%d(X)", i);
+  }
+  snprintf(wide + o, sizeof wide - o, "))");
+  Term wide_parent = pc_parse_read(wide, &scope);
+  check(pc_cnf_step_matches(wide_parent, pc_parse_read("~a(U) | c157(U)", &scope)),
+        "CNF distribution", "a record of 200 clauses supplies each of them");
+  check(!pc_cnf_step_matches(wide_parent, pc_parse_read("~a(U) | c200(U)", &scope)),
+        "CNF distribution", "a clause outside the record's 200 is not one of them");
 }
 
 static int proof_abort(void) {
@@ -477,6 +1088,21 @@ int main(void) {
   test_slice_rebuild();
   test_truth_constant_literal();
   test_symbol_bound_brackets();
+  test_sine_text_select();
+  test_sine_text_problem();
+  test_sine_text_no_seed();
+  test_unused_definition();
+  test_sine_included_no_include();
+  test_erd_input();
+  test_sine_goal_guessing();
+  test_equality_proxy();
+  test_updr_saturation();
+  test_definition_halves();
+  test_vampire_naming();
+  test_tgt_nested_definitions();
+  test_tight_skolem_proof();
+  test_definitional_cnf_proof();
+  test_iff_naming();
   test_quantified_nnf();
   test_structural_skolemization();
   test_structural_cnf();

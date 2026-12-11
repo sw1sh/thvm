@@ -90,11 +90,32 @@ typedef struct {
   int   nv;
   char *nnf, *sk;             // serialized stage formulas (pass B)
   int   emitted;
+  // Naming of nested equivalences (fol_name_iff): the record's formula
+  // with its operands named, and its definitions, records nm_def0 ..
+  // nm_def0 + nm_ndef - 1.  A definition record has nm_sym = its
+  // symbol's index + 1 and nm_first = the first definition of its group.
+  Term  t_named;
+  char *named;
+  int   nm_def0, nm_ndef, nm_first;
+  u32   nm_sym;
+  // Predicate definitions by polarity (fof_pd_records): the half of the
+  // record's definition the given-clause lanes keep (pd_on), and on the
+  // record of the other half its source record + 1 (pd_parent).
+  Term  t_pd;
+  char *pd;
+  int   pd_on, pd_parent;
+  // Vampire's naming (fol_name_vampire): the ENNF the named formula
+  // folds, and on a definition record pd_naming when pd is the half of
+  // the definition the clause set keeps.
+  Term  t_ennf;
+  char *ennf;
+  int   pd_naming;
 } ProvRec;
 
 typedef struct {
   int   rec;                  // ProvRec index
   char *text;                 // TPTP literal-disjunction text
+  char *pre;                  // the text before equality resolution with deletion, or NULL
   int   emitted;
 } ProvCnf;
 

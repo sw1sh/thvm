@@ -433,18 +433,27 @@ static I10Form *ta_pred(int s, int op, I10Term *a, I10Term *b) {
 
 static const char *ta_rw_term(const I10Term *t, I10Term **out);
 
-// t's arguments rewritten into *args; the first one's sort, and in *ground
-// whether every one is a numeral.
+// t's arguments rewritten into *args, which is t->args itself when that
+// changes none of them; the first one's sort, and in *ground whether every
+// one is a numeral.
 static const char *ta_rw_args(const I10Term *t, I10Term ***args, int *ground) {
-  *args = (I10Term **)i10_alloc(sizeof(I10Term *) * (size_t)(t->nargs > 0 ? t->nargs : 1));
+  *args = t->args;
   const char *a0 = NULL;
   *ground = 1;
   for (int i = 0; i < t->nargs; i++) {
-    const char *a = ta_rw_term(t->args[i], &(*args)[i]);
+    I10Term *x;
+    const char *a = ta_rw_term(t->args[i], &x);
+    if (x != t->args[i] && *args == t->args) {
+      *args = (I10Term **)i10_alloc(sizeof(I10Term *) * (size_t)(t->nargs + 1));
+      memcpy(*args, t->args, sizeof(I10Term *) * (size_t)i);
+    }
+    if (*args != t->args) {
+      (*args)[i] = x;
+    }
     if (i == 0) {
       a0 = a;
     }
-    if (ta_num_of((*args)[i]) == NULL) {
+    if (ta_num_of(x) == NULL) {
       *ground = 0;
     }
   }
@@ -501,7 +510,7 @@ static const char *ta_rw_term(const I10Term *t, I10Term **out) {
   int ground;
   const char *a0 = ta_rw_args(t, &args, &ground);
   if (name[0] != '\x03') {
-    *out = i10_app(t->fun, args, t->nargs);
+    *out = (args == t->args) ? (I10Term *)t : i10_app(t->fun, args, t->nargs);
     return te_sym_find(name)->res;
   }
   int op = ta_op_ix(name + 1), s = ta_sort_ix(a0);
@@ -551,12 +560,17 @@ static I10Form *ta_apply_predicate(int op, int s, I10Term **args, int n, int gro
   }
 }
 
-static I10Form *ta_rw_lit(const I10Lit *lit) {
+// The literal lf rewritten: lf itself when that changes none of its terms.
+static I10Form *ta_rw_lit(const I10Form *lf) {
+  const I10Lit *lit = lf->lit;
   const I10Atom *a = lit->a;
   if (a->eq) {
     I10Term *l, *r;
     ta_rw_term(a->l, &l);
     ta_rw_term(a->r, &r);
+    if (l == a->l && r == a->r && (ta_num_of(l) == NULL || ta_num_of(r) == NULL)) {
+      return (I10Form *)lf;
+    }
     return ta_lit(l, lit->neg, r);
   }
   const I10Term *p = a->l;
@@ -564,43 +578,69 @@ static I10Form *ta_rw_lit(const I10Lit *lit) {
   I10Term **args;
   int ground;
   const char *a0 = ta_rw_args(p, &args, &ground);
+  if (name[0] != '\x03' && args == p->args && !lit->neg) {
+    return (I10Form *)lf;
+  }
   I10Form *f = name[0] == '\x03'
     ? ta_apply_predicate(ta_op_ix(name + 1), ta_sort_ix(a0), args, p->nargs, ground)
-    : i10_flit(i10_lit(0, i10_atom(0, i10_app(p->fun, args, p->nargs), NULL)));
+    : i10_flit(i10_lit(0, (args == p->args) ? (I10Atom *)a
+                                            : i10_atom(0, i10_app(p->fun, args, p->nargs), NULL)));
   return lit->neg ? ta_not(f) : f;
 }
 
+// f rewritten, sharing the subformulas that do not change.
 static I10Form *ta_rw(const I10Form *f) {
   switch (f->kind) {
     case I10F_LIT:
-      return ta_rw_lit(f->lit);
-    case I10F_NOT:
-      return ta_not(ta_rw(f->k[0]));
+      return ta_rw_lit(f);
+    case I10F_NOT: {
+      I10Form *k = ta_rw(f->k[0]);
+      return (k == f->k[0] && !ta_const(k)) ? (I10Form *)f : ta_not(k);
+    }
     case I10F_AND:
     case I10F_OR: {
-      int conj = (f->kind == I10F_AND);
+      int conj = (f->kind == I10F_AND), copied = 0;
       I10Vec ks = {NULL, 0, 0};
       for (int i = 0; i < f->n; i++) {
         I10Form *k = ta_rw(f->k[i]);
         if (conj ? i10_is_false(k) : i10_is_true(k)) {
           return k;
         }
-        if (!ta_const(k)) {
+        if (!copied && (k != f->k[i] || ta_const(k))) {
+          copied = 1;
+          for (int j = 0; j < i; j++) {
+            i10_push(&ks, f->k[j]);
+          }
+        }
+        if (copied && !ta_const(k)) {
           i10_push(&ks, k);
         }
+      }
+      if (!copied && f->n > 1) {
+        return (I10Form *)f;
+      }
+      if (!copied && f->n == 1) {
+        return f->k[0];
       }
       if (ks.n == 0) {
         return ta_truth(conj);
       }
       return (ks.n == 1) ? (I10Form *)ks.v[0] : i10_flist(f->kind, (I10Form **)ks.v, ks.n);
     }
-    case I10F_EQUIV:
-      return ta_iff(ta_rw(f->k[0]), ta_rw(f->k[1]));
-    case I10F_CONN:
-      return ta_conn(f->conn, ta_rw(f->k[0]), ta_rw(f->k[1]));
+    case I10F_EQUIV: {
+      I10Form *a = ta_rw(f->k[0]), *b = ta_rw(f->k[1]);
+      return (a == f->k[0] && b == f->k[1] && !ta_const(a) && !ta_const(b)) ? (I10Form *)f
+                                                                           : ta_iff(a, b);
+    }
+    case I10F_CONN: {
+      I10Form *a = ta_rw(f->k[0]), *b = ta_rw(f->k[1]);
+      return (a == f->k[0] && b == f->k[1] && !ta_const(a) && !ta_const(b))
+        ? (I10Form *)f
+        : ta_conn(f->conn, a, b);
+    }
     default: {
       I10Form *b = ta_rw(f->k[0]);
-      return ta_const(b) ? b : i10_fq(f->kind, f->vs, b);
+      return ta_const(b) ? b : (b == f->k[0]) ? (I10Form *)f : i10_fq(f->kind, f->vs, b);
     }
   }
 }
@@ -1429,6 +1469,10 @@ static void te_put_const(TpBuf *b, const I10Input *in, const char *role) {
 }
 
 static void tf_run(int *record_end);
+static I10Form *tf_sub_form(I10Form *f, const I10Name *p, I10Term *r);
+static I10Form *ta_rw(const I10Form *f);
+static const char *tc_num(const TaNum *x);                  // tff_cert.c
+static char *tc_witness_proof(const I10Form *conj, const I10Form *inst, const char *binds, const char *src);
 static void tf1_run(FofRelevance relevance, TeArithmeticDomains *domains);
 static u8 *tff_select_relevance(FofRelevance relevance);
 static void tn_record(I10Input *in);
@@ -1465,12 +1509,13 @@ static void te_keep_records(const u8 *keep, const int *ends, int count) {
 // evaluation over (Z, Q, R) that makes every axiom true and the conjecture
 // false with zero undefined operations is a sound model.
 
-enum { TA_CM_MAX_VARS = 16, TA_CM_MAX_FORMS = 256, TA_CM_MAX_POOL = 64 };
+enum { TA_CM_MAX_VARS = 16, TA_CM_MAX_FORMS = 256, TA_CM_MAX_POOL = 64, TA_CM_ROOTS = 64, TA_CM_SOLVES = 256 };
 
 typedef struct TaCm {
   int         nvars;
   int         var_is_const[TA_CM_MAX_VARS];
   long long   var_id[TA_CM_MAX_VARS];
+  I10Name    *var_nm[TA_CM_MAX_VARS];
   const char *var_name[TA_CM_MAX_VARS];
   int         var_sort[TA_CM_MAX_VARS];
   TaNum       val[TA_CM_MAX_VARS];
@@ -1479,6 +1524,7 @@ typedef struct TaCm {
   int         want[TA_CM_MAX_FORMS];
   int         nnums[TA_NSORTS];
   TaNum       nums[TA_NSORTS][TA_CM_MAX_POOL];
+  int         nsolves;
 } TaCm;
 
 static int ta_cm_add_pool(TaCm *cm, int s, TaNum x) {
@@ -1663,6 +1709,7 @@ static int ta_cm_strip(TaCm *cm, const I10Form *f, int want) {
         int k = cm->nvars++;
         cm->var_is_const[k] = 0;
         cm->var_id[k] = f->vs.v[i]->id;
+        cm->var_nm[k] = f->vs.v[i];
         cm->var_sort[k] = s;
       }
       return ta_cm_strip(cm, f->k[0], 0);
@@ -1678,6 +1725,7 @@ static int ta_cm_strip(TaCm *cm, const I10Form *f, int want) {
         int k = cm->nvars++;
         cm->var_is_const[k] = 0;
         cm->var_id[k] = f->vs.v[i]->id;
+        cm->var_nm[k] = f->vs.v[i];
         cm->var_sort[k] = s;
       }
       return ta_cm_strip(cm, f->k[0], 1);
@@ -1893,6 +1941,130 @@ static int ta_cm_role_ok(const char *role, int conj) {
          strcmp(role, "plain") == 0;
 }
 
+static void ta_cm_atoms(const I10Form *f, const I10Atom **as, int *na) {
+  switch (f->kind) {
+    case I10F_LIT:
+      if (*na < TA_CM_ROOTS) {
+        as[(*na)++] = f->lit->a;
+      }
+      return;
+    case I10F_NOT:
+      ta_cm_atoms(f->k[0], as, na);
+      return;
+    case I10F_AND:
+    case I10F_OR:
+      for (int i = 0; i < f->n; i++) {
+        ta_cm_atoms(f->k[i], as, na);
+      }
+      return;
+    case I10F_EQUIV:
+    case I10F_CONN:
+      ta_cm_atoms(f->k[0], as, na);
+      ta_cm_atoms(f->k[1], as, na);
+      return;
+    default:
+      return;
+  }
+}
+
+// The root of l - r in the last variable, when the other variables' values
+// make it linear there (checked at 0, 1 and 2) with a nonzero slope.
+static int ta_cm_root(TaCm *cm, const I10Term *l, const I10Term *r, TaNum *root) {
+  int   k = cm->nvars - 1;
+  TaNum g[3];
+  for (int x = 0; x < 3; x++) {
+    TaNum lr[2];
+    if (!ta_make(cm->var_sort[k], x, 1, &cm->val[k]) || !ta_cm_eval_term(cm, l, &lr[0]) ||
+        !ta_cm_eval_term(cm, r, &lr[1]) || !ta_eval(TA_DIFF, TA_RAT, lr, &g[x])) {
+      return 0;
+    }
+  }
+  TaNum d[2], q[2];
+  if (!ta_eval(TA_DIFF, TA_RAT, (TaNum[]){g[1], g[0]}, &d[0]) ||
+      !ta_eval(TA_DIFF, TA_RAT, (TaNum[]){g[2], g[1]}, &d[1]) || ta_cmp(&d[0], &d[1]) != 0 || d[0].n == 0) {
+    return 0;
+  }
+  q[1] = d[0];
+  return ta_eval(TA_NEG, TA_RAT, &g[0], &q[0]) && ta_eval(TA_QUOT, TA_RAT, q, root);
+}
+
+// A value of the last variable that makes every form as wanted, among the
+// roots of its literals' sides with the other variables fixed: a literal
+// linear in it keeps its truth between two roots, so the roots, the points
+// between and beyond them (for an integer, the integers next to each root)
+// meet every way of satisfying such literals. Each value is checked whole,
+// so a literal that is not linear only costs candidates.
+static int ta_cm_solve_last(TaCm *cm) {
+  if (cm->nvars == 0 || cm->nsolves++ >= TA_CM_SOLVES) {
+    return 0;
+  }
+  const I10Atom *as[TA_CM_ROOTS];
+  TaNum          roots[TA_CM_ROOTS];
+  int            na = 0, nr = 0, k = cm->nvars - 1, s = cm->var_sort[k];
+  for (int i = 0; i < cm->nforms; i++) {
+    ta_cm_atoms(cm->forms[i], as, &na);
+  }
+  for (int i = 0; i < na; i++) {
+    const I10Term *l = as[i]->l, *r = as[i]->r;
+    if (!as[i]->eq) {
+      int op = ta_op_ix(l->fun->name->base + 1);
+      if (op < TA_LESS || op > TA_GREATEREQ || l->nargs != 2) {
+        continue;
+      }
+      r = l->args[1];
+      l = l->args[0];
+    }
+    TaNum x;
+    if (!ta_cm_root(cm, l, r, &x)) {
+      continue;
+    }
+    int j = nr;
+    while (j > 0 && ta_cmp(&roots[j - 1], &x) > 0) {
+      j--;
+    }
+    if (j > 0 && ta_cmp(&roots[j - 1], &x) == 0) {
+      continue;
+    }
+    memmove(&roots[j + 1], &roots[j], sizeof(TaNum) * (size_t)(nr - j));
+    roots[j] = x;
+    nr++;
+  }
+  TaNum one = {TA_RAT, 1, 1}, two = {TA_RAT, 2, 1};
+  for (int i = 0; i < nr; i++) {
+    if (s == TA_INT) {
+      ta_i128 f = roots[i].n / roots[i].d - ((roots[i].n % roots[i].d) < 0);
+      for (ta_i128 v = f - 1; v <= f + 2; v++) {
+        if (ta_make(TA_INT, v, 1, &cm->val[k]) && ta_cm_holds(cm)) {
+          return 1;
+        }
+      }
+      continue;
+    }
+    TaNum c[4];
+    int   nc = 0;
+    c[nc++] = roots[i];
+    if (i + 1 < nr) {
+      TaNum sum;
+      nc += ta_eval(TA_SUM, TA_RAT, (TaNum[]){roots[i], roots[i + 1]}, &sum) &&
+            ta_eval(TA_QUOT, TA_RAT, (TaNum[]){sum, two}, &c[nc]);
+    }
+    if (i == 0) {
+      nc += ta_eval(TA_DIFF, TA_RAT, (TaNum[]){roots[i], one}, &c[nc]);
+    }
+    if (i + 1 == nr) {
+      nc += ta_eval(TA_SUM, TA_RAT, (TaNum[]){roots[i], one}, &c[nc]);
+    }
+    for (int j = 0; j < nc; j++) {
+      cm->val[k]   = c[j];
+      cm->val[k].s = s;
+      if (ta_cm_holds(cm)) {
+        return 1;
+      }
+    }
+  }
+  return 0;
+}
+
 static int ta_cm_grid(TaCm *cm, int depth, int limit) {
   if (depth == cm->nvars) {
     return ta_cm_holds(cm);
@@ -1905,7 +2077,7 @@ static int ta_cm_grid(TaCm *cm, int depth, int limit) {
       return 1;
     }
   }
-  return 0;
+  return depth == cm->nvars - 1 && ta_cm_solve_last(cm);
 }
 
 static int ta_find_countermodel(void) {
@@ -2057,6 +2229,29 @@ static void ta_prove_existentials(void) {
       }
     }
     if (found) {
+      if (g_cli_want_proof && g_cli_prepass_proof == NULL) {
+        // The proof: the negated conjecture's instance at the witness,
+        // evaluated (the forms rewritten first, so that the witness's
+        // numerals stay unevaluated in it).
+        I10Form   **ks    = (I10Form **)i10_alloc(sizeof(I10Form *) * (size_t)(cm.nforms + 1));
+        const char *binds = "";
+        for (int f = 0; f < cm.nforms; f++) {
+          I10Form *g = ta_rw(cm.forms[f]);
+          for (int k = 0; k < cm.nvars; k++) {
+            g = tf_sub_form(g, cm.var_nm[k], ta_num_term(&cm.val[k]));
+          }
+          ks[f] = cm.want[f] ? g : i10_f1(I10F_NOT, g);
+        }
+        for (int k = 0; k < cm.nvars; k++) {
+          binds = i10_fmt("%s, bind(%s, %s)", binds, cm.var_nm[k]->base, tc_num(&cm.val[k]));
+        }
+        I10Form    *inst = (cm.nforms == 1) ? ks[0] : i10_flist(I10F_AND, ks, cm.nforms);
+        I10Form    *conj = ta_rw(in->f);
+        const char *file = i10_fmt("file('%s', %s)", g_cli_probpath, in->tag);
+        g_cli_prepass_proof = tc_witness_proof(
+            conj, inst, binds,
+            (conj == in->f) ? file : i10_fmt("inference(theory_normalization, [status(thm)], [%s])", file));
+      }
       const char *src = i10_fmt("inference(arithmetic_decision, [status(thm)], [file('%s', %s)])",
                                 g_cli_probpath, in->tag);
       prov_intro_note(in->tag, src);
@@ -2409,10 +2604,17 @@ static void tff_arith_attach(void) {
   fol_arith_set_hooks(&hooks);
 }
 
-// The problem text with its tff records erased to fof (text is freed), or
-// a give-up naming what is outside TF0.  The result is malloc'd.
 #include "tff_proof.c"
 
+// Set by tests that read the translated records after the erasure.
+static int g_te_keep_nodes;
+
+// fmb.c: the declarations, in order, for the finite model builder's symmetry.
+static void fmb_decl_reset(void);
+static void fmb_decl_add(const char *name);
+
+// The problem text with its tff records erased to fof (text is freed), or
+// a give-up naming what is outside TF0.  The result is malloc'd.
 static char *tff_erase_relevance(char *text, FofRelevance relevance) {
   g_prov_lift = NULL;
   g_fof_arith_attach = NULL;
@@ -2454,6 +2656,7 @@ static char *tff_erase_relevance(char *text, FofRelevance relevance) {
   if (setjmp(g_i10_jb) != 0) {
     char why[sizeof g_i10_msg + 32];
     snprintf(why, sizeof why, "typed input: %s", g_i10_msg);
+    g_i10_nodes_apart = 0;
     g_i10_tff = 0;
     tff_native_reset();
     i10_arena_free();
@@ -2461,8 +2664,14 @@ static char *tff_erase_relevance(char *text, FofRelevance relevance) {
     free(text);
     tp_giveup(why);
   }
+  g_i10_nodes_apart = 1;
   te_run(text, relevance);
+  g_i10_nodes_apart = 0;
   g_i10_tff = 0;
+  fmb_decl_reset();
+  for (int k = 0; k < g_te_syms.n; k++) {
+    fmb_decl_add(((const TeSym *)g_te_syms.v[k])->name);
+  }
   int typed_proof = !g_cli_tf1 && !g_cli_thf;
 #ifndef THVM_TPTP_EMBEDDED
   const char *option = getenv("THVM_ATP_TYPED_PROOF");
@@ -2477,6 +2686,10 @@ static char *tff_erase_relevance(char *text, FofRelevance relevance) {
   }
   if (g_prov_lift == NULL && g_fof_arith_attach == NULL) {
     i10_arena_free();
+  } else if (!g_cli_tf1 && !g_te_keep_nodes) {
+    // The records are written out; the search and the proof lift read
+    // only the symbols and tables (TF1's names hold their types as terms).
+    i10_nodes_free();
   }
   free(text);
   return g_te_out.s;

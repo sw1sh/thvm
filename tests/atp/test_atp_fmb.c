@@ -10,8 +10,19 @@
 // refuted past FMB_DEEP_N and its constants; a monotone input's sizes
 // passed by unsolved (the test hook g_fmb_pass) are revisited after the
 // largest size is built, those below the model refuted; a non-monotone
-// input passes none; a nest of 36 quantifiers is checked at size 2; a
-// theorem is never claimed;
+// input passes none; a nest of 36 quantifiers is checked at size 2, a
+// block of 70 existentials along its Skolem witnesses, and a record past
+// the evaluation budget again miniscoped; a theorem is never
+// claimed; past the label range, a problem true when every atom is true is
+// Satisfiable and one with a negation or a conjecture is not; the
+// symmetry breaking numbers typed input's constants as declared and
+// untyped input's as the text first names them, those on a chain of
+// ground binary facts first and along it, each inferred sort's apart; the
+// multi-sorted search grows a monotonic sort by a quarter after a cheap
+// refutation; a record whose negation normal form passes FMB_NNF_MAX is
+// not clausified again;
+// the predicates the clause-level pure predicate cascade removes are
+// constants of the printed model;
 // a model the check rejects (the test hook g_fmb_corrupt negates the found
 // predicate tables) is not printed; arithmetic (TFA), polymorphic (TF1)
 // and higher-order (TH0) input is never claimed; THVM_ATP_FMB=0 makes the
@@ -129,6 +140,17 @@ int main(void) {
         has("tff('distinct_domain_$i',axiom,"), "size3_eq", "the function and predicate tables");
   printf("  size3_eq.p: %s\n", st);
 
+  // The clause-level pure predicate cascade (fof_updr) makes p and q,
+  // which occur with both polarities in the formulas, constants: p true,
+  // q false; the model the builder checks and prints says so.
+  snprintf(path, sizeof path, "%supdr_cascade.p", d);
+  run(path, 1, NULL, 0, st, sizeof st);
+  check(strcmp(st, "CounterSatisfiable") == 0, "updr_cascade", "CounterSatisfiable");
+  check(has("tff(predicate_p,axiom,! [X1: $i] : p(X1)).") &&
+            has("tff(predicate_q,axiom,! [X1: $i] : ~q(X1))."),
+        "updr_cascade", "p and q as the cascade's constants");
+  printf("  updr_cascade.p: %s\n", st);
+
   snprintf(path, sizeof path, "%sueq_sat.p", d);
   run(path, 1, NULL, 0, st, sizeof st);
   check(strcmp(st, "Satisfiable") == 0 && has("tff(function_f,axiom,"), "ueq_sat",
@@ -238,6 +260,18 @@ int main(void) {
         "a nest of 36 quantifiers checked once per binding of its free variables");
   printf("  deep_nest.p: %s\n", st);
 
+  snprintf(path, sizeof path, "%swide_witness.p", d);
+  run(path, 1, NULL, 0, st, sizeof st);
+  check(strcmp(st, "Satisfiable") == 0 && has("'fmb_$i_2'"), "wide_witness",
+        "70 existentials checked along their Skolem witnesses");
+  printf("  wide_witness.p: %s\n", st);
+
+  snprintf(path, sizeof path, "%swide_scope.p", d);
+  run(path, 1, NULL, 0, st, sizeof st);
+  check(strcmp(st, "Satisfiable") == 0 && has("'fmb_$i_2'"), "wide_scope",
+        "a record past the evaluation budget checked miniscoped");
+  printf("  wide_scope.p: %s\n", st);
+
   snprintf(path, sizeof path, "%sexact_five.p", d);
   run(path, 1, NULL, 0, st, sizeof st);
   check(strcmp(st, "Satisfiable") == 0 && has("'fmb_$i_5'") && !has("'fmb_$i_6'"), "exact_five",
@@ -315,6 +349,200 @@ int main(void) {
       printf("  tf0_fmb: %s\n", st);
       unlink(tp);
     }
+  }
+
+  // Past the label range (200 thousand names): a problem whose records are
+  // all true when every atom is (no negation, equality or conjecture) is
+  // Satisfiable without a parse; one negated fact or a conjecture is not.
+  for (int v = 0; v < 3; v++) {
+    static const char *name[] = { "positive_wide", "negated_wide", "conjecture_wide" };
+    char tp[128] = "/tmp/thvm_fmb_wide_XXXXXX";
+    int fd = mkstemp(tp);
+    FILE *f = (fd >= 0) ? fdopen(fd, "w") : NULL;
+    if (f == NULL) {
+      check(0, name[v], "temporary file");
+      continue;
+    }
+    fprintf(f, "fof(rule, axiom, ! [X] : (r(X, c0) | ? [Y] : (r(Y, X) & q(Y)))).\n");
+    for (int i = 0; i < 100000; i++) {
+      fprintf(f, "fof(k%d, axiom, r(c%d, 'd %d')).\n", i, i, i);
+    }
+    if (v == 1) {
+      fprintf(f, "fof(neg, axiom, ~ r(c0, c1)).\n");
+    } else if (v == 2) {
+      fprintf(f, "fof(goal, conjecture, q(c0)).\n");
+    }
+    fclose(f);
+    run(tp, 0, NULL, 0, st, sizeof st);
+    check((strcmp(st, "Satisfiable") == 0) == (v == 0), name[v],
+          v == 0 ? "Satisfiable past the label range" : "not claimed");
+    printf("  %s: %s\n", name[v], st);
+    unlink(tp);
+  }
+
+  // The symmetry order: typed input's constants as declared (s0 .. s3),
+  // untyped input's as the text first names them (s3 first).
+  {
+    char *text = strdup("tff(st, type, state: $tType).\n"
+                        "tff(d0, type, s0: state).\ntff(d1, type, s1: state).\n"
+                        "tff(d2, type, s2: state).\ntff(d3, type, s3: state).\n"
+                        "tff(dp, type, p: state > $o).\n"
+                        "tff(p3, axiom, p(s3)).\ntff(p2, axiom, ~ p(s2)).\n"
+                        "tff(p1, axiom, p(s1)).\ntff(p0, axiom, ~ p(s0)).\n");
+    free(tff_erase(text));
+    pc_sym_reset();
+    static const char *text_order[] = { "s3", "s2", "s1", "s0" };
+    u32 lab[4];
+    for (int i = 0; i < 4; i++) {
+      lab[i] = pc_intern(text_order[i]);
+    }
+    static const int at[4] = { 2, 0, 3, 1 };   // sym[] holds s2, s0, s3, s1
+    memset(&g_fmb, 0, sizeof g_fmb);
+    g_fmb.nsym = 4u;
+    g_fmb.sym = (FmbSym *)calloc(4, sizeof(FmbSym));
+    for (int i = 0; i < 4; i++) {
+      g_fmb.sym[at[i]].lab = lab[i];
+    }
+    for (int typed = 1; typed >= 0; typed--) {
+      g_fmb_typed = typed;
+      free(g_fmb.cord);
+      g_fmb.cord = NULL;
+      u32 n = 0u;
+      const u32 *o = fmb_const_order(&n);
+      char got[64] = "";
+      for (u32 k = 0; o != NULL && k < n; k++) {
+        snprintf(got + strlen(got), sizeof got - strlen(got), "%s ",
+                 pc_sym[pc_ix_of(g_fmb.sym[o[k]].lab)]);
+      }
+      check(strcmp(got, typed ? "s0 s1 s2 s3 " : "s3 s2 s1 s0 ") == 0, "sym_order",
+            typed ? "declaration order" : "first occurrence order");
+      printf("  sym_order %s: %s\n", typed ? "typed" : "untyped", got);
+    }
+    g_fmb_typed = 0;
+    // Untyped, with the facts next(s2, s3), next(s1, s2), next(s0, s1) in
+    // that order: along them from s0, the constant no fact enters.
+    g_fmb.sym = (FmbSym *)realloc(g_fmb.sym, 5u * sizeof(FmbSym));
+    memset(&g_fmb.sym[4], 0, sizeof(FmbSym));
+    g_fmb.sym[4].pred = 1u;
+    g_fmb.sym[4].arity = 2u;
+    g_fmb.nsym = 5u;
+    // A fourth fact next(s0, s2) branches: the text order again.
+    static u32 facts[48] = {
+      2u, 3u, FMB_K_PRED, 4u, 0u, 1u, FMB_K_FUN | 256u, 0u, 0u, FMB_K_FUN | 256u, 2u, 1u,
+      2u, 3u, FMB_K_PRED, 4u, 0u, 1u, FMB_K_FUN | 256u, 3u, 0u, FMB_K_FUN | 256u, 0u, 1u,
+      2u, 3u, FMB_K_FUN | 256u, 1u, 0u, FMB_K_PRED, 4u, 0u, 1u, FMB_K_FUN | 256u, 3u, 1u,
+      2u, 3u, FMB_K_PRED, 4u, 0u, 1u, FMB_K_FUN | 256u, 1u, 0u, FMB_K_FUN | 256u, 0u, 1u,
+    };
+    u64 facts_off[4] = { 0u, 12u, 24u, 36u };
+    g_fmb.cl = facts;
+    g_fmb.cl_off = facts_off;
+    for (u32 nf = 3u; nf <= 4u; nf++) {
+      g_fmb.ncl = nf;
+      free(g_fmb.cord);
+      g_fmb.cord = NULL;
+      u32 n = 0u;
+      const u32 *o = fmb_const_order(&n);
+      char got[64] = "";
+      for (u32 k = 0; o != NULL && k < n; k++) {
+        snprintf(got + strlen(got), sizeof got - strlen(got), "%s ",
+                 pc_sym[pc_ix_of(g_fmb.sym[o[k]].lab)]);
+      }
+      check(strcmp(got, nf == 3u ? "s0 s1 s2 s3 " : "s3 s2 s1 s0 ") == 0, "sym_order",
+            nf == 3u ? "along a chain of ground binary facts" : "not along facts that branch");
+      printf("  sym_order untyped with %u facts: %s\n", nf, got);
+    }
+    g_fmb.cl = NULL;
+    g_fmb.cl_off = NULL;
+    g_fmb.ncl = 0u;
+    g_fmb_typed = 0;
+    fmb_reset();
+    pc_sym_reset();
+  }
+
+  // The climb numbers each inferred sort's constants on their own: p(a),
+  // p(b) and q(c) put a and b in one sort and c in another.
+  {
+    memset(&g_fmb, 0, sizeof g_fmb);
+    FmbSym sym[5];
+    memset(sym, 0, sizeof sym);
+    sym[0].pred = sym[1].pred = 1u;
+    sym[0].arity = sym[1].arity = 1u;
+    static u32 cl[24] = {
+      1u, 2u, FMB_K_PRED, 0u, 0u, FMB_K_FUN, 2u, 0u,   // p(x) | a != x
+      1u, 2u, FMB_K_PRED, 0u, 0u, FMB_K_FUN, 3u, 0u,   // p(x) | b != x
+      1u, 2u, FMB_K_PRED, 1u, 0u, FMB_K_FUN, 4u, 0u,   // q(x) | c != x
+    };
+    u64 cl_off[3] = { 0u, 8u, 16u };
+    g_fmb.sym = sym;
+    g_fmb.nsym = 5u;
+    g_fmb.cl = cl;
+    g_fmb.cl_off = cl_off;
+    g_fmb.ncl = 3u;
+    u32 cord[3] = { 2u, 3u, 4u };
+    int ok = fmb_const_chain(cord, 3u);
+    check(ok && g_fmb.csort[0] == g_fmb.csort[1] && g_fmb.csort[0] != g_fmb.csort[2] &&
+          g_fmb.cprev[0] == 0xFFFFFFFFu && g_fmb.cprev[1] == 0u && g_fmb.cprev[2] == 0xFFFFFFFFu &&
+          g_fmb.csorts, "const_chain", "a and b chained, c on its own");
+    printf("  const_chain: sorts %u %u %u, previous %d %d %d\n", g_fmb.csort[0], g_fmb.csort[1],
+           g_fmb.csort[2], (int)g_fmb.cprev[0], (int)g_fmb.cprev[1], (int)g_fmb.cprev[2]);
+    free(g_fmb.csort);
+    free(g_fmb.cprev);
+    memset(&g_fmb, 0, sizeof g_fmb);
+  }
+
+  // Multi-sorted growth: each monotonic sort of the core one larger, a
+  // quarter larger after a cheap refutation, never past its bound.
+  {
+    static const struct { u32 jump, cap0; const char *want; } gc[] = {
+      { 0u, FMB_MS_MAX_SIZE, "9,4 8,5 " },
+      { 1u, FMB_MS_MAX_SIZE, "10,4 8,5 " },
+      { 1u, 9u, "9,4 8,5 " },
+    };
+    for (u32 c = 0; c < 3u; c++) {
+      memset(&g_fmb, 0, sizeof g_fmb);
+      FmbMs *ms = (FmbMs *)calloc(1u, sizeof(FmbMs));
+      ms->nsorts = 2u;
+      ms->mono[0] = ms->mono[1] = 1u;
+      ms->cap[0] = gc[c].cap0;
+      ms->cap[1] = FMB_MS_MAX_SIZE;
+      u8 sz[2] = { 8u, 4u };
+      u64 core[4] = { 3u, 0u, 0u, 0u };
+      int ok = fmb_ms_grow(ms, sz, core, (int)gc[c].jump);
+      char got[64] = "";
+      for (u32 k = 0; k < ms->nseen; k++) {
+        snprintf(got + strlen(got), sizeof got - strlen(got), "%u,%u ",
+                 ms->seen[2u * k], ms->seen[2u * k + 1u]);
+      }
+      check(ok && strcmp(got, gc[c].want) == 0, "ms_grow", gc[c].want);
+      printf("  ms_grow from 8,4%s, bound %u: %s\n", gc[c].jump ? " cheap" : "", gc[c].cap0, got);
+      free(ms->q);
+      free(ms->seen);
+      free(ms->seen_h);
+      free(ms);
+    }
+    memset(&g_fmb, 0, sizeof g_fmb);
+  }
+
+  // The size bound before fmb puts a record in negation normal form:
+  // nested equivalences double at each level.
+  {
+    thvm_init();
+    Term p = term_new_ctr(PC_LAB_BASE, NULL, 0), q = term_new_ctr(PC_LAB_BASE + 1, NULL, 0);
+    Term f = fol_mk_iff(p, q);
+    double small = fmb_nnf_size(f, FMB_NNF_MAX);
+    for (int i = 0; i < 30; i++) {
+      f = fol_mk_iff(p, f);
+    }
+    double deep = fmb_nnf_size(f, FMB_NNF_MAX);
+    Term c = q;
+    for (int i = 0; i < 200000; i++) {
+      c = fol_mk_and(p, c);
+    }
+    double chain = fmb_nnf_size(c, FMB_NNF_MAX);
+    check(small == 6.0 && deep == FMB_NNF_MAX && chain == 400001.0, "nnf_size",
+          "31 nested equivalences past the bound, a long conjunction along its spine");
+    printf("  nnf_size: one equivalence %.0f, 31 nested %.0f, 200000 conjunctions %.0f\n", small,
+           deep, chain);
   }
 
   if (g_fails == 0) {

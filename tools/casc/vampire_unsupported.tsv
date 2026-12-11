@@ -1,0 +1,134 @@
+# options of the winning Vampire strategies that the engine lacks (unsup) or maps to a
+# near knob (approx), by the number of the 960 problems whose winner sets them
+count	option	long_name	value	status	owner	categories	note
+171	s2a	sine_to_age	on	approx	core	FOF:94 MIX:34 TFA:19 UEQ:11 EPR:8 THF:4 FNT:1	s2a: the engine's age offset per SInE level
+151	tgt	twee_goal_transformation	full	approx	prep	FOF:55 UEQ:54 MIX:29 EPR:4 FNT:4 TFA:4 THF:1	tgt=full as ground
+148	drc	demodulation_redundancy_check	off	unsup	core	UEQ:68 FOF:50 MIX:28 TFA:1 THF:1	demodulation redundancy check off
+127	slsq	sine_level_split_queue	on	approx	core	FOF:73 MIX:27 UEQ:21 EPR:3 TFA:2 THF:1	slsq: two buckets split at SInE level 1, 1:1
+119	nm	naming	*	approx	prep	FOF:39 TFA:31 FNT:27 SAT:10 EPR:4 MIX:3 THF:2 UEQ:2 TFN:1	naming threshold applies per load phase, not per lane
+105	plsq	positive_literal_split_queue	on	unsup	core	FOF:57 MIX:31 UEQ:7 EPR:6 FNT:3 THF:1	positive literal split queue
+99	aac	avatar_add_complementary	none	unsup	core	FOF:57 EPR:16 TFA:10 MIX:8 TFN:4 FNT:2 THF:2	AVATAR add complementary (vavatar has it)
+88	s2at	sine_to_age_tolerance	*	unsup	core	FOF:48 UEQ:15 MIX:14 TFA:11	sine_to_age tolerance
+87	fde	function_definition_elimination	none	approx	prep	FOF:44 MIX:29 UEQ:11 FNT:1 TFA:1 THF:1	fde=none: no definition unfolding, no pure-predicate removal
+80	fde	function_definition_elimination	unused	unsup	prep	FOF:58 UEQ:10 THF:6 TFA:5 MIX:1	fde=unused (vampire_pp.c has it; its proofs cite rewritten clauses)
+79	slsqc	sine_level_split_queue_cutoffs	*	unsup	core	FOF:51 MIX:14 UEQ:11 TFA:2 THF:1	slsq cutoffs
+72	gtg	guess_the_goal	exists_sym	unsup	prep	FOF:53 MIX:14 UEQ:3 TFA:1 THF:1	guess the goal
+67	gtg	guess_the_goal	exists_all	unsup	prep	FOF:42 UEQ:16 THF:6 MIX:2 TFA:1	guess the goal
+65	gsp	general_splitting	on	unsup	prep	FOF:28 FNT:21 SAT:10 MIX:3 TFN:1 THF:1 UEQ:1	general splitting
+65	plsqr	positive_literal_split_queue_ratios	*	unsup	core	FOF:26 MIX:26 UEQ:5 EPR:4 FNT:3 THF:1	plsq ratios
+64	erd	equality_resolution_with_deletion	off	approx	prep	FOF:45 MIX:15 FNT:4	erd as destructive equality resolution
+63	acc	avatar_congruence_closure	on	unsup	core	FOF:55 MIX:5 THF:3	AVATAR congruence closure
+62	s2agt	sine_to_age_generality_threshold	*	unsup	core	FOF:28 MIX:11 TFA:8 UEQ:7 EPR:6 FNT:1 THF:1	sine_to_age generality threshold
+60	kmz	kbo_max_zero	on	unsup	ueq	UEQ:59 MIX:1	KBO max zero
+59	lwlo	lrs_weight_limit_only	on	unsup	ueq	UEQ:53 FOF:6	LRS weight limit only
+59	sas	sat_solver	cadical	unsup	models	TFN:26 FNT:17 EPR:5 FOF:5 MIX:3 SAT:3	SAT solver choice
+58	lrd	lrs_retroactive_deletes	on	unsup	ueq	UEQ:51 FOF:7	lrs_retroactive_deletes
+58	newcnf	newcnf	on	unsup	prep	FOF:47 FNT:8 THF:2 MIX:1	new CNF clausifier
+58	tha	theory_axioms	off	unsup	tfa	TFA:58	theory axioms
+53	ins	inequality_splitting	*	unsup	prep	FOF:27 UEQ:11 FNT:7 MIX:5 EPR:1 TFA:1 THF:1	inequality splitting (vampire_pp.c; proofs cite rewritten clauses)
+51	flr	forward_literal_rewriting	on	unsup	core	FOF:36 MIX:7 EPR:5 UEQ:2 TFA:1	forward literal rewriting
+51	sas	sat_solver	z3	unsup	tfa	TFA:51	SAT solver choice
+48	gtg	guess_the_goal	position	unsup	prep	FOF:40 TFA:5 THF:3	guess the goal
+45	gtgl	guess_the_goal_limit	3	unsup	prep	FOF:36 THF:6 MIX:2 UEQ:1	guess_the_goal_limit
+38	avsq	avatar_split_queue	on	unsup	core	FOF:25 MIX:7 UEQ:3 EPR:2 TFA:1	AVATAR split queue
+31	slsqr	sine_level_split_queue_ratios	*	unsup	core	FOF:16 UEQ:8 EPR:3 MIX:3 TFA:1	slsq ratios
+30	urr	unit_resulting_resolution	full	approx	core	FOF:28 THF:2	urr=full as on
+27	fmbas	fmb_adjust_sorts	function	unsup	tfa	TFN:24 EPR:2 FNT:1	fmb adjust sorts
+27	fmbss	fmb_start_size	17	unsup	tfa	TFN:24 EPR:2 FNT:1	fmb_start_size
+27	gtgl	guess_the_goal_limit	4	unsup	prep	UEQ:18 FOF:9	guess_the_goal_limit
+27	plsqc	positive_literal_split_queue_cutoffs	*	unsup	core	FOF:25 EPR:1 THF:1	plsq cutoff
+25	avsqc	avatar_split_queue_cutoffs	*	unsup	core	FOF:21 UEQ:2 EPR:1 MIX:1	avsq cutoff
+23	avsqr	avatar_split_queue_ratios	*	unsup	core	FOF:12 MIX:7 UEQ:2 EPR:1 TFA:1	avsq ratios
+23	fs	forward_subsumption	off	unsup	core	FOF:13 EPR:3 FNT:3 MIX:2 UEQ:2	forward subsumption off
+23	nicw	nonliterals_in_clause_weight	on	unsup	core	FOF:20 EPR:1 THF:1 UEQ:1	nonliterals in clause weight
+22	sims	simultaneous_superposition	off	unsup	core	FOF:12 UEQ:8 TFA:1 THF:1	simulated time
+18	amm	avatar_minimize_model	off	unsup	core	TFA:9 FNT:4 MIX:3 EPR:1 FOF:1	AVATAR minimize model (vavatar has it)
+18	fsd	forward_subsumption_demodulation	on	unsup	core	FOF:14 EPR:3 FNT:1	forward subsumption demodulation
+17	bsr	backward_subsumption_resolution	unit_only	approx	core	FOF:10 EPR:2 MIX:2 UEQ:2 TFA:1	bsr=unit_only as on
+17	s2pl	sine_to_pred_levels	no	unsup	core	FOF:13 EPR:3 THF:1	sine to predicate levels
+16	anc	avatar_nonsplittable_components	none	unsup	core	FOF:11 FNT:3 TFA:1 THF:1	AVATAR nonsplittable components (vavatar has it)
+16	gtg	guess_the_goal	exists_top	unsup	prep	FOF:10 TFA:6	guess the goal
+16	s2pl	sine_to_pred_levels	on	unsup	core	FOF:13 UEQ:2 MIX:1	sine to predicate levels
+15	anc	avatar_nonsplittable_components	all	unsup	core	FOF:11 UEQ:3 EPR:1	AVATAR nonsplittable components (vavatar has it)
+15	etr	equational_tautology_removal	on	unsup	core	FOF:13 MIX:1 THF:1	equational_tautology_removal
+15	sfv	superposition_from_variables	off	unsup	core	FOF:10 MIX:5	superposition_from_variables
+13	ep	equality_proxy	RS	unsup	prep	FOF:8 MIX:4 TFA:1	equality proxy
+13	norm_ineq	normalize_inequalities	on	unsup	tfa	TFA:13	normalize_inequalities
+12	alpa	avatar_literal_polarity_advice	true	unsup	core	FOF:7 FNT:3 MIX:2	AVATAR literal polarity advice
+12	anc	avatar_nonsplittable_components	all_dependent	unsup	core	FOF:11 MIX:1	AVATAR nonsplittable components (vavatar has it)
+12	gs	global_subsumption	on	unsup	core	FOF:7 EPR:3 MIX:2	global subsumption
+11	spb	symbol_precedence_boost	intro	unsup	ueq	UEQ:8 FOF:1 MIX:1 TFA:1	precedence boost intro
+10	bs	backward_subsumption	unit_only	approx	core	FOF:4 FNT:3 UEQ:2 MIX:1	bs=unit_only as on
+10	ep	equality_proxy	R	unsup	prep	FOF:10	equality proxy
+10	irw	inner_rewriting	on	unsup	core	FOF:8 UEQ:2	inner rewriting
+10	plsql	positive_literal_split_queue_layered_arrangement	on	unsup	core	FOF:9 MIX:1	plsq layered
+9	ep	equality_proxy	RST	unsup	prep	FOF:6 MIX:3	equality proxy
+9	foolp	fool_paramodulation	on	unsup	core	MIX:6 EPR:3	FOOL paramodulation
+9	lftc	lrs_first_time_check	20	unsup	core	FOF:8 MIX:1	lrs_first_time_check
+9	lsd	lookahaed_delay	100	unsup	core	FOF:8 MIX:1	?
+9	s	selection	3	unsup	core	MIX:8 FOF:1	selection 3
+8	er	extensionality_resolution	filter	unsup	core	FOF:8	extensionality resolution
+8	gtg	guess_the_goal	all	unsup	prep	UEQ:4 FOF:1 MIX:1 TFA:1 THF:1	guess the goal
+8	thi	theory_instantiation	overlap	unsup	tfa	TFA:8	theory instantiation
+8	updr	unused_predicate_definition_removal	off	unsup	prep	FOF:6 FNT:2	updr=off apart from fde (unfold_defs bundles both)
+7	alpa	avatar_literal_polarity_advice	false	unsup	core	FOF:5 EPR:2	AVATAR literal polarity advice
+7	canc	cancellation	cautious	unsup	tfa	TFA:7	cancellation
+7	lftc	lrs_first_time_check	50	unsup	core	MIX:6 FOF:1	lrs_first_time_check
+7	s	selection	4	unsup	models	EPR:3 FNT:2 FOF:2	selection 4
+7	slsql	sine_level_split_queue_layered_arrangement	off	unsup	core	FOF:4 MIX:1 TFA:1 UEQ:1	slsq layered
+6	bsd	backward_subsumption_demodulation	on	unsup	core	FOF:4 FNT:1 TFA:1	backward subsumption demodulation
+6	cond	condensation	fast	approx	core	FOF:5 MIX:1	cond=fast as on
+6	lftc	lrs_first_time_check	40	unsup	ueq	UEQ:5 FOF:1	lrs_first_time_check
+5	fmbss	fmb_start_size	20	unsup	models	FNT:5	fmb_start_size
+5	thi	theory_instantiation	strong	unsup	tfa	TFA:5	theory instantiation
+4	cn	cleave_nonsplittables	on	unsup	models	FNT:3 TFN:1	cleave_nonsplittables
+4	ev	evaluation	force	unsup	tfa	TFA:4	evaluation
+4	fdi	function_definition_introduction	4	unsup	core	MIX:2 EPR:1 FOF:1	function_definition_introduction
+4	gve	gaussian_variable_elimination	force	unsup	tfa	TFA:4	Gaussian variable elimination
+4	spb	symbol_precedence_boost	non_intro	unsup	core	MIX:3 FOF:1	precedence boost non_intro
+4	thi	theory_instantiation	all	unsup	tfa	TFA:4	theory instantiation
+3	add	avatar_delete_deactivated	on	unsup	core	EPR:1 FOF:1 UEQ:1	AVATAR delete deactivated
+3	gtgl	guess_the_goal_limit	2	unsup	prep	FOF:2 TFA:1	guess_the_goal_limit
+3	gtgl	guess_the_goal_limit	5	unsup	prep	FOF:3	guess_the_goal_limit
+3	rnwc	restrict_nwc_to_goal_constants	on	unsup	core	EPR:1 FOF:1 UEQ:1	restrict nwc to goal constants
+3	tha	theory_axioms	some	unsup	tfa	TFA:3	theory axioms
+3	uwa	unification_with_abstraction	alasca_main	unsup	tfa	TFA:3	unification with abstraction
+3	uwa	unification_with_abstraction	off	unsup	tfa	TFA:3	unification with abstraction
+2	add	avatar_delete_deactivated	off	unsup	core	EPR:1 FOF:1	AVATAR delete deactivated
+2	fdi	function_definition_introduction	128	unsup	ueq	UEQ:2	function_definition_introduction
+2	fdi	function_definition_introduction	8	unsup	core	FOF:2	function_definition_introduction
+2	fmbsr	fmb_symmetry_ratio	1.3	unsup	models	FNT:2	fmb size weight ratio
+2	lma	literal_maximality_aftercheck	off	unsup	core	FOF:2	literal maximality aftercheck
+2	lsd	lookahaed_delay	10	unsup	core	MIX:2	?
+2	s	selection	0	unsup	core	MIX:2	selection 0
+2	s	selection	1666	unsup	ueq	UEQ:2	selection 1666
+2	thf	theory_flattening	on	unsup	tfa	TFA:2	theory_flattening
+2	thsq	theory_split_queue	on	unsup	tfa	TFA:2	theory_split_queue
+2	thsqd	theory_split_queue_expected_ratio_denom	64	unsup	tfa	TFA:2	theory_split_queue_expected_ratio_denom
+1	alasca	abstracting_linear_arithmetic_superposition_calculus	on	unsup	tfa	TFA:1	abstracting_linear_arithmetic_superposition_calculus
+1	asg	arithmetic_subterm_generalizations	cautious	unsup	tfa	TFA:1	AVATAR split generality
+1	asg	arithmetic_subterm_generalizations	force	unsup	tfa	TFA:1	AVATAR split generality
+1	avsql	avatar_split_queue_layered_arrangement	on	unsup	core	FOF:1	avsq layered
+1	canc	cancellation	force	unsup	tfa	TFA:1	cancellation
+1	ep	equality_proxy	RSTC	unsup	ueq	UEQ:1	equality proxy
+1	er	extensionality_resolution	known	unsup	core	MIX:1	extensionality resolution
+1	ev	evaluation	cautious	unsup	tfa	TFA:1	evaluation
+1	fdi	function_definition_introduction	32	unsup	core	FOF:1	function_definition_introduction
+1	fdtod	forward_demodulation_term_ordering_diagrams	off	unsup	models	EPR:1	forward_demodulation_term_ordering_diagrams
+1	fmbas	fmb_adjust_sorts	predicate	unsup	models	FNT:1	fmb adjust sorts
+1	fmbsr	fmb_symmetry_ratio	1.7	unsup	models	SAT:1	fmb size weight ratio
+1	fmbss	fmb_start_size	14	unsup	models	FNT:1	fmb_start_size
+1	fmbss	fmb_start_size	16	unsup	models	FNT:1	fmb_start_size
+1	fmbss	fmb_start_size	8	unsup	models	SAT:1	fmb_start_size
+1	isp	introduced_symbol_precedence	bottom	unsup	tfa	TFA:1	introduced_symbol_precedence
+1	lftc	lrs_first_time_check	100	unsup	ueq	UEQ:1	lrs_first_time_check
+1	lftc	lrs_first_time_check	14	unsup	ueq	UEQ:1	lrs_first_time_check
+1	lftc	lrs_first_time_check	80	unsup	ueq	UEQ:1	lrs_first_time_check
+1	prlc	partial_redundancy_literal_constraints	on	unsup	tfa	TFA:1	partial_redundancy_literal_constraints
+1	thsqc	theory_split_queue_cutoffs	16	unsup	tfa	TFA:1	theory_split_queue_cutoffs
+1	thsqc	theory_split_queue_cutoffs	64	unsup	tfa	TFA:1	theory_split_queue_cutoffs
+1	thsqr	theory_split_queue_ratios	8,1	unsup	tfa	TFA:1	theory_split_queue_ratios
+1	to	term_ordering	lakbo	unsup	tfa	TFA:1	term ordering lakbo
+1	uwa	unification_with_abstraction	func_ext	unsup	tfa	TFA:1	unification with abstraction
+1	uwa	unification_with_abstraction	one_side_constant	unsup	tfa	TFA:1	unification with abstraction
+1	uwa	unification_with_abstraction	one_side_interpreted	unsup	tfa	TFA:1	unification with abstraction

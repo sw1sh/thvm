@@ -43,7 +43,8 @@ Conventions:
 | (random pick) | `"RandomRatio" -> n`, `"RandomSeed" -> u64` | `src/atp/gc.c::thvm_atp_set_random_modulo` / `_random_seed` | Every nth CP selection is a uniform-random queue pick, Vampire's `random_seed=...` cracking ingredient. |
 | `nwc=N` (non-unit weighting) | GAP | none | Multiplies non-unit clause weight by N.  Bias toward unit-clause picks.  HIGH-VALUE PORT TARGET. |
 | `kws=inv_precedence` | `"KboWeightScheme" -> "InvPrecedence"` | `wl/THVMLink/CSource/thvmlink_atp.c` args[29] | PORTED.  Derives per-symbol KBO weight from AutoPrecedence (weight = `max_prec - prec(sym) + 1`) when SymbolWeights is not provided.  Probe @ TC=60s combining `ReverseFrequency` + `InvPrecedence` + `GroundJoin` + `BackwardDemod` + `RHSInterreduce` + `UnfailingCP` cracked 0/6 of the residual NotableTheorems; needs `nwc=N` + `spb=*` companions for the full Vampire shape. |
-| `kmz=on` | GAP | none | KBO "modular zero": variant weight handling for zero-coefficient slots. |
+| `kws=<scheme>` | `--kws=<scheme>` (CLI), the in-process lane field `kws` | `tools/atp_cli/pr_transforms.c::pr_kws` | PORTED from Kernel/KBO.cpp weightsFromOpts for the completion engine: `const`, `precedence`, `inv-precedence`, `arity`, `inv-arity`, `arity-sq`, `inv-arity-sq`, `frequency`, `inv-frequency`.  `kws=precedence` weighs a symbol by its precedence rank plus one, after `--sym-prec` sets the precedence. |
+| `kmz=on` | `--kmz` (CLI), the in-process lane field `kmz` | `tools/atp_cli/pr_transforms.c::pr_kws` | PORTED: kbo_max_zero gives the precedence-maximal symbol weight 0 when it is unary (KBO admits weight 0 only there; Vampire's guard is arity != 0).  It comes with `kws=precedence` and `sp=unary_frequency` or `unary_first` in Vampire's lrs+10 UEQ strategies, which the in-process lane `kws-prec` follows. |
 | `spb=goal_then_units` | GAP | none | LITERAL selection priority: goal literals first, then units, then others.  Appeared 38× in wins, second-most common spb after `intro`/`goal`. |
 | `spb=goal` | `--spb-prec` (CLI) | `src/atp/precedence.c::atp_vampire_precedence_g` | PORTED as the precedence boost Vampire implements (Kernel/Ordering.cpp BoostWrapper: goal symbols outrank the rest, the `sp=` scheme ranking inside each band).  Load-bearing for the `otter-lpo` lane. |
 | `sp=arity` / `const_min` / `const_max` / `const_frequency` / `unary_first` / `unary_frequency` / `occurrence` | `--sym-prec=<scheme>` (CLI) | `src/atp/precedence.c::atp_vampire_precedence_g` | PORTED from sortAuxBySymbolPrecedence; tie-break is the label id (the .pr signature is alphabetized, Vampire uses first occurrence). |
@@ -131,6 +132,42 @@ the winning strategy verbatim.  Three patterns dominate:
    | `sd=2` | `sine_depth` | `"SineDepth" -> 2` (the default) |
    | `ss=axioms` | SInE selects among axioms only | thvm's SInE always filters axioms only |
    | `sgt=8` | `sine_generality_threshold` | `"SineGenerality" -> 8` (the default) |
+
+## Decoding casc strategy strings: `tools/casc/vstrat.py`
+
+`vampire --mode casc` prints each attempt's strategy before it runs it
+(`% lrs+1010_1_sos=on:sac=on:sd=2:ss=axioms_49 on PROBLEM for
+(49ds/...)`); the last such line before the SZS status names the winner.
+`tools/casc/vstrat.py` decodes one into its fields: the saturation
+algorithm (`dis`, `lrs`, `ott`, `fmb`, `z3`), the selection with its sign
+(negative reverses the polarity of non-equality literals), the age:weight
+ratio (a single `N` is `1:N`, as `vampire --encode` shows), the options as
+`short=value` pairs and the time limit in deciseconds. Option names and
+defaults come from `tools/casc/vampire_options.tsv`, written by
+`vstrat.py options` from `vampire --show_options on
+--show_experimental_options on`.
+
+`vstrat.py decode STRATEGY` prints each option with its long name and how
+it maps onto the clausal engine (`ok`, `approx`, `same`, `noop`,
+`random`, `unsup`); `vstrat.py spec STRATEGY` prints the
+`THVM_TPTP_LANE='cfg:...'` spec that runs the mapped configuration in
+process ([env_knobs.md](env_knobs.md)), and `vstrat.py cinit NAME
+STRATEGY` a `FofPpCfg` initializer. The mapping starts from Vampire's
+defaults where they differ from the engine's: `bd=off`, `bs=off`,
+`drc=encompass`, `sp=frequency`, a derivation-depth age, and `updr` with
+`fde=all` (the engine's `unfold_defs`).
+
+`vstrat.py table WINNERS.tsv` counts, for each option value the engine
+lacks or only approximates, the problems whose winning strategy sets it,
+by category, with the workstream that owns the technique.
+`tools/casc/vampire_winners_gap15.tsv` holds the winners on the 1,000
+problems Vampire 5.0.1 solves at 15 s and the in-process portfolio does
+not (casc mode, `--intent sat` for satisfiable ones; 960 solved in that
+run), and `tools/casc/vampire_unsupported.tsv` the table over them.
+`vstrat.py cfgc NAME SPEC [THVM_FOL_*=V...]` turns a spec, with the
+engine settings a lane carries as fields, into an initializer: the
+in-process portfolio's `TPTP_VCASC_LANES` were written that way from the
+specs whose runs `tools/casc/fit_inproc.py` picked ([README.md](README.md)).
 
 ## Proof steps: Vampire SZS to thvm ProofObject
 

@@ -85,8 +85,10 @@ every larger size, so passing a size loses no model, and a refuted size
 closes every open size below it. Climbing one refuted size at
 a time stalls where the refutations are hard: the HWV state-machine
 problems (HWV039_10 to HWV051_20) name 201 state constants that must
-collapse into a few elements, and every size below the model's (14 to 25)
-is a pigeonhole-like refutation; the search stopped at size 8 after 30 s.
+collapse into a few elements, and with the symmetry breaking numbering
+them against their state chain (see **Symmetry breaking**) every size
+below the model's was a hard refutation; the search stopped at size 8
+after 30 s.
 When the ground budget stops the climb, the sizes passed by are revisited,
 smallest first, each with a budget doubling from 60000 conflicts
 (`fmb_revisit`; half the time left while the multi-sorted search still has
@@ -109,10 +111,36 @@ with the climb, at equal or a quarter of its conflicts, was measured too:
 the revisits spent themselves on the hard refutations and solved fewer.
 
 **Symmetry breaking** is Paradox's least-number heuristic over the constants
-(Skolem constants included), in order of first occurrence: constant `c_i`
-takes a value at most `i`, and `c_i = d > 1` only if some earlier constant is
-`d - 1` (the second constraint for the first `4n + 8` constants). Any model
-can be renumbered to satisfy both, so no size loses a model.
+(Skolem constants included): constant `c_i` takes a value at most `i`, and
+`c_i = d > 1` only if some earlier constant is `d - 1` (the second
+constraint for the first `4n + 8` constants). Any model can be renumbered
+to satisfy both, so no size loses a model. The constants are numbered as
+Vampire numbers its signature (`fmbsso=occurrence`): typed input's as
+declared, untyped input's as the text first names them, Skolem constants
+last (`fmb_const_order`). The order decides how fast a model is found. The
+HWV state-machine problems declare their states `constB0` to `constB200`
+along `nextState` and list their clock facts from `constB200` down:
+numbered as the text names them, HWV044_10 had no model at 15 s; numbered
+as declared, the multi-sorted search refutes sizes 1 to 11 and finds the
+model at 12 in 0.05 s (Vampire 0.2 s). Untyped input has no
+declarations, so its constants on chains of ground binary facts `p(c, d)`
+(no constant with two successors or two predecessors under `p`) come
+first, breadth first along the facts from each constant no fact enters
+(`fmb_fact_order`): HWV042+2 lists its clock and `nextState` facts from
+`constB200` down, and numbered as named the climb stopped at 11 elements;
+from `constB0` on it claims the model at 16 after 21 conflicts. Facts that
+branch keep the text order: ordered along them, the KRS status constants
+slowed KRS198+1's model from 1.6 s to 3.0 s, and 16 KRS problems the
+portfolio decides in 2 to 11 s timed out. Each
+sort the inference below finds numbers its constants on its own, in the
+single-sorted climb as in the multi-sorted search (`fmb_const_chain`): a
+model permuted within each sort stays a model of the flat clauses.
+Numbered as one sequence, the three bit indices of HWV042-2 cut into its
+chain of states, and the climb took 2.5 s to refute sizes 1 to 15 and
+claim 16; numbered apart, 0.03 s.
+The extension of the order to unary function cells (with at most 32
+constants) assumes one permutation of the whole domain, so it is left out
+when the constants span two sorts.
 
 **The budget.** Before a size is built, its new ground literals and cells are
 counted from the flat clauses (`n^v - (n-1)^v` instances each) and the
@@ -159,6 +187,17 @@ is refuted:
   (20 million at most); a solve past its conflict budget (20000, doubling)
   grows every sort. Ordered by ground literals alone, KRS206+1 grew a cheap
   sort to 90 elements before its model at sizes 19, 6 and 3.
+* **Growth** (`fmb_ms_grow`). After a refutation within 100 conflicts
+  (`FMB_MS_JUMP_CONFLICTS`) a monotonic sort of the core grows by a quarter
+  instead of one (from 4 elements up): a model at a size passed over
+  extends to the larger one. HWV049_1 and HWV049_3 refute every size
+  below their models at 62 in a few conflicts each. Grounding the sizes one
+  apart took the builder 2.1 to 2.3 s where one sort grows (HWV049_1,
+  HWV049_3) and found no model in 15 s where two do (HWV049_2, HWV049_4);
+  they now take 0.5 and 3.4 to 3.7 s (Vampire's portfolio starts them at
+  77 elements, `fmbss=77`, and takes 3.8 to 7.5 s). Growing every sort of
+  the core at once found HWV049_4 in 0.7 s but overshot on ITP310_10, whose
+  cores name many of its 31 sorts, into a vector that took 5.8 s to solve.
 * **Claim.** The model is spread over one domain of the largest size, a
   smaller sort reading its last element for the elements past its size,
   and checked like any other.
@@ -202,8 +241,10 @@ the 49 KRS problems at size 19 (median 1.1 s), HWV049_3 at 62 (Vampire tried
 77 first), ITP385_1, LAT109-1, SWW863+1, SWW901+1 and SWW921+1. The
 in-process portfolio at 15 s goes from 41 to 100 of them. Passing
 undecided sizes takes the builder alone to 135: 16 HWV models at sizes 14
-to 25, which take it 10 to 28 s and so stay out of the in-process reach
-at 15 s.
+to 25, which took it 10 to 28 s. Numbering the constants as declared
+brings them to 0.1 to 0.8 s: of the 32 TFN problems Vampire solves and
+the portfolio did not at 15 s, the builder alone at 15 s solves 26
+(7 before).
 
 In-process, typed input without a conjecture (TF0, Satisfiable or
 Unsatisfiable) gives the builder `min(14, 0.45 * wall)` after the first
@@ -228,10 +269,31 @@ bindings instead of `6^12`. A block's truth depends only on the values of
 its free variables, so the evaluator keeps it per binding of them (up to
 ten free variables, a million entries per model): a nest of quantifiers
 each over the last one's variable, the shape of a modal translation, costs
-work linear in its depth instead of the domain size to the depth. Formulas
-past 4000 levels take an explicit-stack evaluator, and a record that needs
-more than 400 million evaluation steps is not read, which refuses the
-claim.
+work linear in its depth instead of the domain size to the depth. A chain
+of one connective (the parser nests a conjunction of k parts k deep) is
+read left to right on an explicit stack, and the builder's own
+miniscoping takes it apart the same way. Each quantifier variable of a
+record tries first the value its Skolem term takes in the found tables:
+the builder's clausification (`fmb_clausify`) is told, through the hooks
+`g_fol_sk_note` and `g_fol_rect_note` of `src/fol/cnf.c`, which variable
+each Skolem term replaced and which binders the rectification renamed,
+and keeps the term's arguments as the record's variable ids.
+That changes the order of the search, never its verdict: a QBF in FOF
+(HWV071+1, 17 alternating blocks over 450 variables) is then read along
+one binding per value of its universals instead of searched. Formulas
+past 4000 levels take an explicit-stack evaluator. Past 400 million
+evaluation steps, the records left are read again with their binders
+renamed apart, in negation normal form and miniscoped (`fmb_eval_mini`),
+under a second budget of the same size: SWW912+1's `SEP_CLAUSES` nests a
+seven-variable conjunction of nineteen parts under fourteen universal
+variables, past the first budget at 2 elements, and miniscoped each part
+binds only its own. A record past both budgets is not read, which refuses
+the claim (PUZ015-3: unit clauses of 14 variables, `3^14` bindings each).
+Negation normal form copies both sides of an equivalence, so nested
+equivalences double at each level (SYN007+1.014 nests 27, 402 million
+atoms in normal form): a record whose normal form would pass a million
+nodes (`FMB_NNF_MAX`) is neither clausified again, the builder keeping
+the input's clauses, nor read miniscoped.
 
 The claim keeps every refusal of the one-element claim (`fof_one_elt_claim`,
 [casc_strategy.md](casc_strategy.md) section 3.2): numbers and distinct
@@ -247,7 +309,7 @@ Arithmetic (TFA, `g_cli_tfa`), polymorphic (TF1, `g_cli_tf1`), higher-order
 inputs are refused. Pure-polarity predicates (occurring only positively or only
 negatively in the input formulas) are fixed to constant true or constant false
 with zero SAT cells regardless of arity, and non-pure symbols are supported up
-to arity `FMB_MAX_ARITY = 32`.
+to arity `FMB_MAX_ARITY = 64`.
 `g_cli_tfa`), polymorphic (TF1, `g_cli_tf1`) and higher-order input (TH0,
 encoded in TF0, `g_cli_thf`) are refused on their own count as well: number
 sorts are infinite in every model, a model of the TF1 translation need not be
@@ -312,15 +374,28 @@ solved took under half a second. So it gets a short slot of its own, early:
   30 s), placed by hand.
 
 A direct run (no `--schedule`) runs no builder; `--lane=fmb` or
-`--fmb-slice=2` runs it alone. `THVM_ATP_FMB=0` drops the slot from the
+`--fmb-slice=2` runs it alone.
+
+A problem with more names than the labels a symbol may take (about 0.15
+million) cannot be read at all. The front end (`tp_fof_load`) still
+answers one kind of it (`fmb_positive_claim`): when every record is a
+`fof` or `cnf` record without negation, equality or `$`-symbol and none is
+a conjecture, its formulas build atoms with conjunction, disjunction and
+quantifiers alone, so every predicate true over any domain is a model, and
+the status is `Satisfiable` with no model printed. Input that is typed,
+arithmetic, higher-order, pruned by premise selection or a `fof-split`
+branch is not claimed. The MeSH and SUMO fact bases of MED011+1 and
+NLP263+1 (0.6 and 1 million ground facts over 0.3 and 0.4 million names)
+are decided this way in 3 to 4.5 s, where Vampire takes 7. The theorems
+over the SUMO base (NLP260+1 to NLP262+1) and HWV132-1 (unsatisfiable)
+still stop at the label bound. `THVM_ATP_FMB=0` drops the slot from the
 concurrent order and makes the lane give up at once
 ([env_knobs.md](env_knobs.md)).
 
 ## What it does not do yet
 
 * Sort-aware single-sorted climbing: past the multi-sorted search's
-  budget, the single-sorted search still refutes every size on its way up
-  (the HWV TFN problems need 14 to 25 elements and stall at 8).
+  budget, the single-sorted search still refutes every size on its way up.
 * Function cells in the symmetry breaking beyond the constants.
 * A Tseitin name or Skolem function past arity 16 (wide conjectures the
   miniscoping does not narrow) stops the builder.

@@ -530,7 +530,9 @@ u64             dtype_storage_bytes(u32 dt, u64 numel);
 // === Capacities ===
 #define HEAP_CAP     (1ULL << 28)   // 256M cells * 8B = 2 GiB.  Cheney splits in half (1 GiB per semi-space).  Bumped from 1<<26 so the HVM bench fib_nat (~1.2B cells over its tree) fits without GC.
 #define WNF_CAP      (1ULL << 16)   // 64K stack slots.
-#define TENS_CAP     (1ULL << 24)   // 16M tensor descriptor slots (mmap-backed, virtual-only; the Krea 12B DiT forward generates >4M views, and the JIT capture of one forward must fit before replays reuse its buffers).
+#define TENS_CAP_MAX (1ULL << 24)   // 16M tensor descriptor slots (mmap-backed, virtual-only; the Krea 12B DiT forward generates >4M views, and the JIT capture of one forward must fit before replays reuse its buffers).
+fn u64 thvm_tens_cap(void);        // TENS_CAP_MAX, less under an address-space limit (heap/collect.c)
+#define TENS_CAP     thvm_tens_cap()
 #define KERNELS_CAP  (1ULL << 18)   // 256K compiled kernels.
 #define BOOK_CAP     (1ULL << 28)   // 256M cells of static def template heap (2 GiB) -- iter Z+? per-thread arena needs at V>=8 SAT collapse.
 #define DEFS_CAP     256            // max named definitions for TAG_REF.
@@ -2729,6 +2731,9 @@ typedef enum {
   // variable elimination, each from parent_a and the arithmetic theory.
   FOL_INF_EVAL       = 9,
   FOL_INF_GVE        = 10,
+  // A ground clause valid in arithmetic, no parents: the negation of
+  // literals that linear arithmetic refutes together (fol_arith_refute).
+  FOL_INF_ARITH      = 11,
 } FolInference;
 
 #define FOL_NO_PARENT 0xFFFFFFFFu
@@ -2879,6 +2884,14 @@ fn FolClause *fol_arith_simplify(const FolClause *c, u8 *taut);
 // X != t | C as C[X := s] when the disequation solves to X = s with X
 // nowhere in s; NULL when no literal does.
 fn FolClause *fol_arith_gve(const FolClause *c);
+// Whether fol_arith_refute reads ground literal l: 2 for a comparison or
+// an equation of arithmetic, 1 for an equation of two other terms (read
+// only with arithmetic that holds them), 0 otherwise.
+fn u8         fol_arith_theory_lit(FolLit l);
+// Ground literals lits[0..n) refuted by linear arithmetic: the indices of
+// a refuted subset (at most 64, connected to lits[0]) into core, and their
+// number; 0 when none is found.
+fn u32        fol_arith_refute(const FolLit *lits, u32 n, u32 *core);
 
 // CnfState declarations follow AtpStatus -- see search for
 // "FOL saturation loop" below.
@@ -2918,11 +2931,21 @@ typedef struct {
   Term bindings[REWRITE_MAX_VAR];   // 0 = unbound (0 isn't a valid Term)
 } RewriteSubst;
 
+// The clausal engine's variable range (src/fol/): a clause keeps up to
+// FOL_MAX_VAR / 2 variables, the other premise of an inference renamed
+// above them.  Its substitutions are FolSubst, through the _n entries.
+#define FOL_MAX_VAR        256u
+typedef struct {
+  Term bindings[FOL_MAX_VAR];
+} FolSubst;
+
 // Returns 1 on successful match, populating subst's bindings with the
 // matched sub-terms.  Variables seen multiple times must match the
 // same sub-term (linear matching).
 fn u8   thvm_match            (Term pattern, Term term, RewriteSubst *subst);
 fn Term thvm_subst_apply      (Term term, const RewriteSubst *subst);
+fn u8   thvm_match_n          (Term pattern, Term term, Term *bind, u32 cap);
+fn Term thvm_subst_apply_n    (Term term, const Term *bind, u32 cap);
 extern const char *g_thvm_phase;
 fn Term thvm_rewrite_step     (Term t, const Term *lhs, const Term *rhs,
                                u32 n_rules);
@@ -2935,6 +2958,7 @@ fn Term thvm_rewrite_normalize(Term t, const Term *lhs, const Term *rhs,
 // Reuses RewriteSubst for the result; caller zero-inits before the
 // first call.  Returns 1 on success, 0 if the mgu doesn't exist.
 fn u8   thvm_unify        (Term s, Term t, RewriteSubst *subst);
+fn u8   thvm_unify_n      (Term s, Term t, Term *bind, u32 cap);
 // Bound-id undo log: a hot caller keeps one persistent all-zero
 // RewriteSubst and brackets each unify attempt with undo_begin/undo
 // instead of re-zeroing the 512-byte struct per attempt.  While armed,
@@ -2945,6 +2969,7 @@ fn void thvm_unify_undo_begin(void);
 fn void thvm_unify_undo   (RewriteSubst *subst);
 fn Term thvm_rename_vars  (Term t, u32 offset);
 fn Term thvm_unify_apply  (Term t, const RewriteSubst *subst);
+fn Term thvm_unify_apply_n(Term t, const Term *bind, u32 cap);
 // 7c: canonically renumber a stored equation/rule's variables to a
 // dense [0, k) set shared across both sides (alpha-renaming).
 fn void thvm_normalize_vars(Term *lhs, Term *rhs);
@@ -3239,6 +3264,7 @@ typedef struct {
   // per-literal 1) times the non-goal coefficient, and a demodulated
   // clause keeping its premise's age.
   u8          vq_on;
+  u8          vq_lit;        // and Vampire's literal ordering (cnf_set_vq mode 1)
   struct CnfVgenS *vgen;     // Vampire's generation order (src/fol/vgen.c), NULL off
   u8          drc;           // demodulation at a positive unit's side: 0 ordering, 1 encompassment
   u8          doe;           // demodulate equational literals only (Vampire doe=on)
@@ -3250,6 +3276,7 @@ typedef struct {
   // literals below positive ones).
   u8          lcm;
   u8          goal_next;     // the next traced add is conjecture-related (cnf_store_new)
+  u32         age_next;      // the next input clause's age (Vampire sine_to_age), else 0
   // Active unit positive equalities (the demod rule list): ids append
   // when such a clause moves to active; slots NULLed by backward
   // subsumption are skipped lazily.
@@ -3472,10 +3499,15 @@ typedef struct {
   u32         n_parked, cap_parked;
   u8         *cstale;
   u32        *cpark_by;      // ~0u: parked for own guards; else the clause that simplified id
+  u32        *cret_by;       // 2 per clause: the clauses a retired clause is redundant by, ~0u none
   u8         *cindexed;      // bit 0: in sub/bdem idx; bit 1: in active/res/sup/ueq idx
   u32         n_models;      // model moves (diagnostic)
   u32         n_sat_unknown; // guard-theory solves that gave up (memory
                              //   or the deadline; diagnostic)
+  // Activated ground arithmetic units, read together by the theory check
+  // (cnf_arith_theory, fol_arith_refute).
+  u32        *ar_units;
+  u32         n_ar_units, cap_ar_units;
 } CnfState;
 
 fn CnfState *cnf_init        (u32 step_cap);
@@ -3525,6 +3557,7 @@ fn void      cnf_set_fsr(CnfState *s, u8 on);
 fn void      cnf_set_bsr(CnfState *s, u8 on);
 fn void      cnf_set_urr(CnfState *s, u8 mode);
 fn void      cnf_set_der(CnfState *s, u8 on);
+fn void      cnf_set_input_age(CnfState *s, u32 age);
 fn void      cnf_set_no_br(CnfState *s, u8 on);
 fn void      cnf_set_rev_pol(CnfState *s, u8 on);
 fn void      cnf_set_age_depth(CnfState *s, u8 on);
@@ -3599,6 +3632,21 @@ fn Term fol_mk_ex (Term var, Term body);
 fn Term fol_nnf(Term f);
 // The same conversion, or zero when it exhausts its task budget.
 fn Term fol_nnf_bounded(Term f, u64 visits);
+// The extended NNF: negations on atoms, -> gone, <-> kept; the negation
+// of p <-> q is the exclusive or ¬(ennf(p) <-> ennf(q)).
+fn Term fol_ennf(Term f);
+// Name the operands of nested equivalences by fresh Tseitin atoms when
+// f's NNF would hold more than `cap` atoms; the definitions
+// ![X..] : (d(X..) <-> G), innermost first, come back in *defs (valid until
+// the next call).  Returns f itself when no naming is needed.
+fn Term fol_name_iff(Term f, u32 cap, Term **defs, u32 *ndefs);
+// Vampire's naming (Shell/Naming.cpp) at threshold nm on fol_ennf(f),
+// which comes back in *ennf: the named formula, the definitions
+// ![X..] : (d(X..) <-> G) innermost first in *defs, and in *kept what the
+// clause set takes of each (the definition under an equivalence, else
+// ![X..] : (d(X..) -> G)); all valid until the next call.  f itself, and
+// *ennf zero, when nothing is named.
+fn Term fol_name_vampire(Term f, u32 nm, Term *ennf, Term **defs, Term **kept, u32 *ndefs);
 
 // Skolemization: replaces every `∃y` with sk_n(x1..xk), where x1..xk
 // are the enclosing ∀-bound vars (past REWRITE_MAX_ARITY of them, only

@@ -24,11 +24,13 @@ static KboCmp paramod_kbo(const void *cfg, Term a, Term b) {
 }
 
 // --- interpreted arithmetic (src/fol/arith.c) ---------------------------
-// $int numerals -50..50 at labels 150 + n; the operations at 40..43.
-#define AR_SUM  40u
-#define AR_PROD 41u
-#define AR_NEG  42u
-#define AR_LESS 43u
+// $int numerals -50..50 at labels 150 + n; the operations at 40..43, and
+// the $rat comparison at 44 for the tests that register it.
+#define AR_SUM   40u
+#define AR_PROD  41u
+#define AR_NEG   42u
+#define AR_LESS  43u
+#define AR_RLESS 44u
 
 static u32 ar_lab(int n) { return (u32)(150 + n); }
 static Term ar_num(int n) { return k(ar_lab(n)); }
@@ -3713,6 +3715,80 @@ int main(void) {
     fol_vt_free(vt);
   }
 
+  TEST_BEGIN("fol/vgen-entry-subsumption");
+  {
+    // Vampire simplifies the input clauses last first: of the variants
+    // P(X) | Q(X) and P(Y) | Q(Y) the first goes, R(a) goes to the later
+    // R(X); S(b) goes to the earlier S(X) only by backward subsumption,
+    // so it stays when that is off.  Discount simplifies none of them.
+    enum { P_R1 = 80u, P_S1 = 81u };
+    for (u32 mode = 0; mode < 3u; mode++) {
+      CnfState *s = cnf_init(32);
+      cnf_set_vgen(s, 1u);
+      cnf_set_select(s, CNF_SELECT_NEGATIVE);
+      s->bs_off = (mode == 1u) ? 1u : 0u;
+      cnf_set_discount(s, (mode == 2u) ? 1u : 0u);
+      FolClause *c[6];
+      for (u32 i = 0; i < 2u; i++) {
+        c[i] = fol_clause_new(2);
+        c[i]->lits[0] = (FolLit){ .atom = pred1(P_P, v(i)), .sign = 0 };
+        c[i]->lits[1] = (FolLit){ .atom = pred1(P_Q, v(i)), .sign = 0 };
+      }
+      c[2] = fol_clause_new(1);
+      c[2]->lits[0] = (FolLit){ .atom = pred1(P_R1, k(L_a)), .sign = 0 };
+      c[3] = fol_clause_new(1);
+      c[3]->lits[0] = (FolLit){ .atom = pred1(P_R1, v(0)), .sign = 0 };
+      c[4] = fol_clause_new(1);
+      c[4]->lits[0] = (FolLit){ .atom = pred1(P_S1, v(0)), .sign = 0 };
+      c[5] = fol_clause_new(1);
+      c[5]->lits[0] = (FolLit){ .atom = pred1(P_S1, k(L_b)), .sign = 0 };
+      for (u32 i = 0; i < 6u; i++) {
+        CHECK_EQ(cnf_add_clause(s, c[i]), (i32)i);
+      }
+      CHECK_EQ(cnf_step(s), ATP_RUNNING);
+      u8 want[6] = { 0u, 1u, 0u, 1u, 1u, (mode == 1u) ? 1u : 0u };
+      for (u32 i = 0; i < 6u; i++) {
+        CHECK_EQ(s->clauses[i] != NULL, (mode == 2u) ? 1u : want[i]);
+      }
+      cnf_free(s);
+    }
+  }
+
+  TEST_BEGIN("fol/vgen-paramodulates-without-superposition");
+  {
+    // tests/atp/data/saturation/self_overlap.p: f(f(X)) = g(X) superposed
+    // into itself gives f(g(X)) = g(f(X)), which refutes
+    // f(g(a)) != g(f(a)). Vampire's generating inferences are its
+    // superposition calculus: without superposition and an ordering they
+    // would skip every paramodulation and saturate, so the engine
+    // generates there as without VGEN; with them VGEN superposes.
+    enum { F_G = 15u };
+    for (u32 sup = 0; sup < 2u; sup++) {
+      CnfState *s = cnf_init(256);
+      cnf_set_vgen(s, 1u);
+      if (sup) {
+        cnf_set_kbo(s, &skbo);
+        cnf_set_sup(s, 1u);
+      }
+      FolClause *c[3];
+      c[0] = fol_clause_new(1);
+      c[0]->lits[0] = (FolLit){ .atom = pred2(FOL_LAB_EQ, pred1(L_f, pred1(L_f, v(0))),
+                                              pred1(F_G, v(0))), .sign = 0 };
+      c[1] = fol_clause_new(2);
+      c[1]->lits[0] = (FolLit){ .atom = pred1(P_P, k(L_b)), .sign = 0 };
+      c[1]->lits[1] = (FolLit){ .atom = pred1(P_Q, k(L_b)), .sign = 0 };
+      c[2] = fol_clause_new(1);
+      c[2]->lits[0] = (FolLit){ .atom = pred2(FOL_LAB_EQ, pred1(L_f, pred1(F_G, k(L_a))),
+                                              pred1(F_G, pred1(L_f, k(L_a)))), .sign = 1 };
+      for (u32 i = 0; i < 3u; i++) {
+        CHECK(cnf_add_clause_goal(s, c[i], (u8)(i == 2u)) >= 0);
+      }
+      CHECK_EQ(cnf_run(s), ATP_PROVED);
+      CHECK_EQ(s->vgen->gen, sup);
+      cnf_free(s);
+    }
+  }
+
   TEST_BEGIN("fol/vgen-resolution-order-and-numbers");
   {
     // Vampire's generation order (src/fol/vgen.c): the BOO017-1 sum literals
@@ -4030,6 +4106,36 @@ int main(void) {
     cnf_free(s);
   }
 
+  TEST_BEGIN("fol/input-age");
+  {
+    // Vampire's sine_to_age gives an input clause its SInE level as its
+    // age (cnf_set_input_age).  P(a), Q(b), P(c) weigh the same, so under
+    // Vampire's passive container both queues order them by age: P(c)
+    // (age 0, the default restored) first, then Q(b) (1), then P(a) (3).
+    CnfState *s = cnf_init(16);
+    cnf_set_vq(s, 1u);
+    FolClause *pa = fol_clause_new(1);
+    pa->lits[0] = (FolLit){ .atom = pred1(P_P, k(L_a)), .sign = 0 };
+    FolClause *qb = fol_clause_new(1);
+    qb->lits[0] = (FolLit){ .atom = pred1(P_Q, k(L_b)), .sign = 0 };
+    FolClause *rc = fol_clause_new(1);
+    rc->lits[0] = (FolLit){ .atom = pred1(P_P, k(L_c)), .sign = 0 };
+    cnf_set_input_age(s, 3u);
+    i32 pid = cnf_add_clause(s, pa);
+    cnf_set_input_age(s, 1u);
+    i32 qid = cnf_add_clause(s, qb);
+    cnf_set_input_age(s, 0u);
+    i32 rid = cnf_add_clause(s, rc);
+    CHECK_EQ(s->cage[pid], 3u);
+    CHECK_EQ(s->cage[qid], 1u);
+    CHECK_EQ(s->cage[rid], 0u);
+    cnf_step(s);
+    CHECK(s->cpicked[rid] && !s->cpicked[qid] && !s->cpicked[pid]);
+    cnf_step(s);
+    CHECK(s->cpicked[qid] && !s->cpicked[pid]);
+    cnf_free(s);
+  }
+
   TEST_BEGIN("fol/reverse-polarity-selection");
   {
     // On (P(a) | ~Q(a) | a != b):
@@ -4146,6 +4252,176 @@ int main(void) {
     CHECK_EQ(cnf_saturation_complete(s), 1u);
     cnf_free(s);
   }
+
+  TEST_BEGIN("fol/vq-container-keeps-saturation-claims");
+  {
+    // (P(a) | Q(b)) & (~P(a) | R(c)) saturates under Vampire's passive
+    // container and generation order either way; only mode 1, which adds
+    // Vampire's literal ordering, keeps the saturation from answering.
+    for (u32 mode = 1; mode <= 2u; mode++) {
+      CnfState *s = cnf_init(256);
+      cnf_set_kbo(s, &skbo);
+      cnf_set_select(s, CNF_SELECT_NEG_EQ_LARGEST);
+      cnf_set_vq(s, (u8)mode);
+      cnf_set_vgen(s, 1u);
+      CHECK(s->vq_on == 1u && s->vq_lit == (mode == 1u));
+      FolClause *c1 = fol_clause_new(2);
+      c1->lits[0] = (FolLit){ .atom = pred1(P_P, k(L_a)), .sign = 0 };
+      c1->lits[1] = (FolLit){ .atom = pred1(P_Q, k(L_b)), .sign = 0 };
+      FolClause *c2 = fol_clause_new(2);
+      c2->lits[0] = (FolLit){ .atom = pred1(P_P, k(L_a)), .sign = 1 };
+      c2->lits[1] = (FolLit){ .atom = pred1(P_R, k(L_c)), .sign = 0 };
+      CHECK(cnf_add_clause(s, c1) >= 0);
+      CHECK(cnf_add_clause(s, c2) >= 0);
+      CHECK_EQ(cnf_run(s), ATP_QUEUE_EMPTY);
+      CHECK_EQ(cnf_saturation_complete(s), (mode == 2u) ? 1u : 0u);
+      cnf_free(s);
+    }
+  }
+
+  TEST_BEGIN("fol/wide-clauses");
+  for (u32 sat = 0u; sat <= 1u; sat++) {
+    // W(X0..X49) | Q(X1), ~W(Y0..Y49) | Q(Y0), then ~Q(a) (unsatisfiable)
+    // or ~Q(a) | R(b,b) (satisfiable).  Every refutation resolves two
+    // premises of 49 or 50 variables on W, renamed apart: past 64 binding
+    // slots a variable never bound, the resolvent was never made, and the
+    // set saturated with every wide clause lost (the SYN8xx and HWV057-1
+    // modal and QBF translations, predicates of arity 40 to 114).
+    enum { P_W = 4u, NW = 50u };
+    g_fol_lost = 0u;
+    CnfState *s = cnf_init(256);
+    cnf_set_kbo(s, &skbo);
+    cnf_set_select(s, CNF_SELECT_NEG_EQ_LARGEST);
+    Term xs[NW];
+    for (u32 i = 0; i < NW; i++) {
+      xs[i] = v(i);
+    }
+    FolClause *w = fol_clause_new(2);
+    w->lits[0] = (FolLit){ .atom = term_new_ctr(P_W, xs, NW), .sign = 0 };
+    w->lits[1] = (FolLit){ .atom = pred1(P_Q, v(1)), .sign = 0 };
+    FolClause *r = fol_clause_new(2);
+    r->lits[0] = (FolLit){ .atom = term_new_ctr(P_W, xs, NW), .sign = 1 };
+    r->lits[1] = (FolLit){ .atom = pred1(P_Q, v(0)), .sign = 0 };
+    FolClause *g = fol_clause_new(sat ? 2u : 1u);
+    g->lits[0] = (FolLit){ .atom = pred1(P_Q, k(L_a)), .sign = 1 };
+    if (sat) {
+      g->lits[1] = (FolLit){ .atom = pred2(P_R, k(L_b), k(L_b)), .sign = 0 };
+    }
+    CHECK(cnf_add_clause(s, w) >= 0);
+    CHECK(cnf_add_clause(s, r) >= 0);
+    CHECK(cnf_add_clause(s, g) >= 0);
+    CHECK_EQ(cnf_run(s), sat ? ATP_QUEUE_EMPTY : ATP_PROVED);
+    CHECK_EQ(g_fol_lost, 0u);
+    if (sat) {
+      CHECK_EQ(cnf_saturation_complete(s), 1u);
+    }
+    cnf_free(s);
+  }
+
+  TEST_BEGIN("fol/vgen-deep-terms-no-claim");
+  for (u32 tc = 0; tc < 2u; tc++) {
+    // tc 0: p(f^300(X)) | q(X), ~p(f^300(a)), ~q(a): unsatisfiable, and
+    // f^300(a) is deeper than the generating indices take a key, so
+    // Vampire's generation order never resolves the p literals.  tc 1:
+    // ~q(X) | p(f^520(X)), q(a): in the resolvent X sits below the depth
+    // at which the substitution walker follows a binding.  A walker that
+    // stops leaves an inference out, or (tc 1) a variable in place of a,
+    // so neither run may claim a saturation, nor keep p(f^520(Y))
+    // (SYN986+1.004 of TPTP, terms 513 deep).
+    g_fol_lost = 0u;
+    CnfState *s = cnf_init(256);
+    cnf_set_kbo(s, &skbo);
+    cnf_set_select(s, CNF_SELECT_NEG_EQ_LARGEST);
+    cnf_set_vgen(s, 1u);
+    u32 depth = tc ? 520u : 300u;
+    Term fx = v(0), fa = k(L_a);
+    for (u32 i = 0; i < depth; i++) {
+      fx = pred1(L_f, fx);
+      fa = pred1(L_f, fa);
+    }
+    if (tc == 0u) {
+      FolClause *c1 = fol_clause_new(2);
+      c1->lits[0] = (FolLit){ .atom = pred1(P_P, fx), .sign = 0 };
+      c1->lits[1] = (FolLit){ .atom = pred1(P_Q, v(0)), .sign = 0 };
+      FolClause *c2 = fol_clause_new(1);
+      c2->lits[0] = (FolLit){ .atom = pred1(P_P, fa), .sign = 1 };
+      FolClause *c3 = fol_clause_new(1);
+      c3->lits[0] = (FolLit){ .atom = pred1(P_Q, k(L_a)), .sign = 1 };
+      CHECK(cnf_add_clause(s, c1) >= 0);
+      CHECK(cnf_add_clause(s, c2) >= 0);
+      CHECK(cnf_add_clause(s, c3) >= 0);
+    } else {
+      FolClause *c1 = fol_clause_new(2);
+      c1->lits[0] = (FolLit){ .atom = pred1(P_Q, v(0)), .sign = 1 };
+      c1->lits[1] = (FolLit){ .atom = pred1(P_P, fx), .sign = 0 };
+      FolClause *c2 = fol_clause_new(1);
+      c2->lits[0] = (FolLit){ .atom = pred1(P_Q, k(L_a)), .sign = 0 };
+      CHECK(cnf_add_clause(s, c1) >= 0);
+      CHECK(cnf_add_clause(s, c2) >= 0);
+    }
+    AtpStatus st = cnf_run(s);
+    CHECK(st == ATP_PROVED || cnf_saturation_complete(s) == 0u);
+    for (u32 i = 0; tc == 1u && i < s->n; i++) {
+      const FolClause *c = s->clauses[i];
+      if (c == NULL || c->n_lits != 1u || term_ext(c->lits[0].atom) != P_P) {
+        continue;
+      }
+      Term t = term_ctr_at(c->lits[0].atom, 0);
+      while (term_tag(t) == TAG_CTR && term_ctr_n(t) == 1u) {
+        t = term_ctr_at(t, 0);
+      }
+      CHECK(term_tag(t) != TAG_FVR);
+    }
+    cnf_free(s);
+  }
+  g_fol_lost = 0u;
+
+  TEST_BEGIN("fol/vgen-wide-terms");
+  {
+    // p(sk(X0..X69)) | ~q(X5), q(a), ~p(sk(X0..X4,b,X6..X69)): satisfiable.
+    // Vampire's generation order resolves q(a) into the first clause; its
+    // walkers held 64 arguments, and sk's 70 came out without the binding
+    // X5 = a: p(sk(X0..X69)), which refutes the third clause (HWV082+1 of
+    // TPTP, Skolem functions of 102 arguments).  The resolvent carries the
+    // binding, the trees take the wide keys, and the set saturates.
+    enum { NW = 70u };
+    g_fol_lost = 0u;
+    CnfState *s = cnf_init(256);
+    cnf_set_kbo(s, &skbo);
+    cnf_set_select(s, CNF_SELECT_NEG_EQ_LARGEST);
+    cnf_set_vgen(s, 1u);
+    Term xs[NW];
+    for (u32 i = 0; i < NW; i++) {
+      xs[i] = v(i);
+    }
+    FolClause *c1 = fol_clause_new(2);
+    c1->lits[0] = (FolLit){ .atom = pred1(P_P, term_new_ctr(L_d, xs, NW)), .sign = 0 };
+    c1->lits[1] = (FolLit){ .atom = pred1(P_Q, v(5)), .sign = 1 };
+    FolClause *c2 = fol_clause_new(1);
+    c2->lits[0] = (FolLit){ .atom = pred1(P_Q, k(L_a)), .sign = 0 };
+    xs[5] = k(L_b);
+    FolClause *c3 = fol_clause_new(1);
+    c3->lits[0] = (FolLit){ .atom = pred1(P_P, term_new_ctr(L_d, xs, NW)), .sign = 1 };
+    CHECK(cnf_add_clause(s, c1) >= 0);
+    CHECK(cnf_add_clause(s, c2) >= 0);
+    CHECK(cnf_add_clause(s, c3) >= 0);
+    CHECK_EQ(cnf_run(s), ATP_QUEUE_EMPTY);
+    CHECK_EQ(g_fol_lost, 0u);
+    CHECK_EQ(cnf_saturation_complete(s), 1u);
+    u32 found = 0u;
+    for (u32 i = 0; i < s->n; i++) {
+      const FolClause *c = s->clauses[i];
+      if (c == NULL || c->n_lits != 1u || term_ext(c->lits[0].atom) != P_P ||
+          c->lits[0].sign != 0u) {
+        continue;
+      }
+      CHECK(kbo_eq(term_ctr_at(term_ctr_at(c->lits[0].atom, 0), 5), k(L_a)));
+      found++;
+    }
+    CHECK_EQ(found, 1u);
+    cnf_free(s);
+  }
+  g_fol_lost = 0u;
 
   TEST_BEGIN("fol/avatar-saturation-parked-redundant");
   {
@@ -5018,6 +5294,109 @@ int main(void) {
                                pred1(P_Q, v(0))}, (u8[]){1u, 0u});
     CHECK(fol_arith_gve(c) == NULL);
     fol_clause_free(c);
+  }
+
+  TEST_BEGIN("fol/arith-ground-refute");
+  {
+    // Ground literals refuted by linear arithmetic, with the core that the
+    // refutation uses; a, b, c, d are $int constants by their comparisons.
+    ar_setup();
+    Term a = k(L_a), b = k(L_b), c = k(L_c), d = k(L_d);
+    u32 core[64];
+    // a < b, b < c, ~(a < c), and d < a, which the refutation does not need.
+    FolLit l1[4] = {{pred2(AR_LESS, a, b), 0}, {pred2(AR_LESS, b, c), 0},
+                    {pred2(AR_LESS, a, c), 1}, {pred2(AR_LESS, d, a), 0}};
+    u32 n = fol_arith_refute(l1, 4u, core);
+    CHECK_EQ(n, 3u);
+    CHECK(n == 3u && core[0] == 0u && core[1] == 1u && core[2] == 2u);
+    CHECK_EQ(fol_arith_refute(l1, 2u, core), 0u);
+    CHECK_EQ(fol_arith_refute(l1 + 3, 1u, core), 0u);
+    // No integer lies strictly between a and a + 1.
+    FolLit l2[2] = {{pred2(AR_LESS, a, b), 0}, {pred2(AR_LESS, b, ar_sum(a, ar_num(1))), 0}};
+    CHECK_EQ(fol_arith_refute(l2, 2u, core), 2u);
+    // 2 * a = 2 * b + 1 has no integer solution.
+    FolLit l3[1] = {{pred2(FOL_LAB_EQ, ar_prod(ar_num(2), a),
+                           ar_sum(ar_prod(ar_num(2), b), ar_num(1))), 0}};
+    CHECK_EQ(fol_arith_refute(l3, 1u, core), 1u);
+    // a <= b, b <= a and a != b.
+    FolLit l4[3] = {{pred2(FOL_LAB_EQ, a, b), 1}, {pred2(AR_LESS, b, a), 1},
+                    {pred2(AR_LESS, a, b), 1}};
+    CHECK_EQ(fol_arith_refute(l4, 3u, core), 3u);
+    CHECK_EQ(fol_arith_refute(l4, 2u, core), 0u);
+    // f(a) + f(a) = 7 equates an unknown to 7/2; f(a) is one unknown.
+    Term fa = pred1(L_f, a);
+    FolLit l5[2] = {{pred2(FOL_LAB_EQ, ar_sum(fa, fa), ar_num(7)), 0}, {pred2(AR_LESS, a, fa), 0}};
+    CHECK_EQ(fol_arith_refute(l5, 2u, core), 1u);
+    CHECK(core[0] == 0u);
+    // A literal that is no arithmetic comparison is not read.
+    FolLit l6[1] = {{pred1(P_Q, a), 0}};
+    CHECK(!fol_arith_theory_lit(l6[0]));
+    CHECK_EQ(fol_arith_refute(l6, 1u, core), 0u);
+    // a = c joins two unknowns: a < b, b < c, c = a.
+    FolLit l7[3] = {{pred2(AR_LESS, a, b), 0}, {pred2(AR_LESS, b, c), 0},
+                    {pred2(FOL_LAB_EQ, c, a), 0}};
+    CHECK_EQ(fol_arith_theory_lit(l7[2]), 1u);
+    CHECK_EQ(fol_arith_refute(l7, 3u, core), 3u);
+    // a < b over $int and b < a over $rat: an element's value in one sort
+    // says nothing of its value in another, so a is two unknowns.
+    fol_arith_op(AR_RLESS, FOL_AR_RAT, FOL_AR_LESS);
+    FolLit l8[2] = {{pred2(AR_LESS, a, b), 0}, {pred2(AR_RLESS, b, a), 0}};
+    CHECK_EQ(fol_arith_refute(l8, 2u, core), 0u);
+    FolLit l9[2] = {{pred2(AR_RLESS, a, b), 0}, {pred2(AR_RLESS, b, a), 0}};
+    CHECK_EQ(fol_arith_refute(l9, 2u, core), 2u);
+    // a * c != b * c with a = b: the row (a - b) * c = 0 refutes them, which
+    // no linear reading of the unknowns a * c and b * c does.
+    FolLit l10[2] = {{pred2(FOL_LAB_EQ, ar_prod(a, c), ar_prod(b, c)), 1}, {pred2(FOL_LAB_EQ, a, b), 0}};
+    CHECK_EQ(fol_arith_refute(l10, 2u, core), 2u);
+    // f(b) = d * f(c), f(c) = c * f(a), e = d * c and f(b) != e * f(a), the
+    // shape of an unfolded factorial: d * f(c) = d * c * f(a) = e * f(a).
+    Term fb = pred1(L_f, b), fc = pred1(L_f, c), e = k(2002u);
+    FolLit l11[4] = {{pred2(FOL_LAB_EQ, fb, ar_prod(e, fa)), 1},
+                     {pred2(FOL_LAB_EQ, fb, ar_prod(d, fc)), 0},
+                     {pred2(FOL_LAB_EQ, fc, ar_prod(c, fa)), 0},
+                     {pred2(FOL_LAB_EQ, e, ar_prod(d, c)), 0}};
+    CHECK_EQ(fol_arith_refute(l11, 4u, core), 4u);
+    CHECK_EQ(fol_arith_refute(l11, 3u, core), 0u);
+  }
+
+  TEST_BEGIN("fol/arith-theory-check");
+  {
+    // a < b, b < c, ~(a < c) as input units: no inference applies, the
+    // theory check refutes them through the arithmetic tautology
+    // ~(a < b) | ~(b < c) | a < c.
+    ar_setup();
+    Term a = k(L_a), b = k(L_b), c = k(L_c);
+    CnfState *s = cnf_init(4096);
+    CHECK(cnf_add_clause(s, ar_clause(1u, (Term[]){pred2(AR_LESS, a, b)}, (u8[]){0u})) >= 0);
+    CHECK(cnf_add_clause(s, ar_clause(1u, (Term[]){pred2(AR_LESS, b, c)}, (u8[]){0u})) >= 0);
+    CHECK(cnf_add_clause(s, ar_clause(1u, (Term[]){pred2(AR_LESS, a, c)}, (u8[]){1u})) >= 0);
+    CHECK_EQ(cnf_run(s), ATP_PROVED);
+    u32 lemmas = 0u;
+    for (u32 i = 0; i < s->n; i++) {
+      lemmas += (s->trace[i].rule == FOL_INF_ARITH);
+    }
+    CHECK_EQ(lemmas, 1u);
+    cnf_free(s);
+    // Under AVATAR, b < a | c < a splits; a + 1 < b refutes the first
+    // branch and a < c the second, each by arithmetic alone.
+    s = cnf_init(4096);
+    cnf_set_avatar(s, 1u);
+    CHECK(cnf_add_clause(s, ar_clause(2u, (Term[]){pred2(AR_LESS, b, a), pred2(AR_LESS, c, a)},
+                                      (u8[]){0u, 0u})) >= 0);
+    CHECK(cnf_add_clause(s, ar_clause(1u, (Term[]){pred2(AR_LESS, ar_sum(a, ar_num(1)), b)},
+                                      (u8[]){0u})) >= 0);
+    CHECK(cnf_add_clause(s, ar_clause(1u, (Term[]){pred2(AR_LESS, a, c)}, (u8[]){0u})) >= 0);
+    CHECK_EQ(cnf_run(s), ATP_PROVED);
+    CHECK_EQ(s->n_refut, 2u);
+    cnf_free(s);
+    // Without arithmetic the same units saturate.
+    fol_arith_reset();
+    s = cnf_init(4096);
+    CHECK(cnf_add_clause(s, ar_clause(1u, (Term[]){pred2(AR_LESS, a, b)}, (u8[]){0u})) >= 0);
+    CHECK(cnf_add_clause(s, ar_clause(1u, (Term[]){pred2(AR_LESS, b, c)}, (u8[]){0u})) >= 0);
+    CHECK(cnf_add_clause(s, ar_clause(1u, (Term[]){pred2(AR_LESS, a, c)}, (u8[]){1u})) >= 0);
+    CHECK_EQ(cnf_run(s), ATP_QUEUE_EMPTY);
+    cnf_free(s);
   }
 
   TEST_BEGIN("fol/arith-saturation");

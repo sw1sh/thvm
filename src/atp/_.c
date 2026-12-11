@@ -232,6 +232,8 @@ fn AtpStatus thvm_atp_run(AtpState *s) {
 // outer saturation loop calls goal_check again next iteration
 // with the (potentially larger) rule set.
 #define ATP_NARROW_BUDGET 8
+// Symbols of both goal sides past which the greedy walk narrows no further.
+#define ATP_NARROW_MAX_GOAL 512u
 
 #include "goal_incr.c"
 #include "mnf.c"

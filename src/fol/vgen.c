@@ -74,7 +74,7 @@ typedef struct CnfVgenS {
   VtEnt      *hit;   u32 n_hit, cap_hit;
   Term       *tbuf;  u32 n_tbuf, cap_tbuf;
   u32        *post;  u32 n_post, cap_post;
-  u32         ren[REWRITE_MAX_VAR];
+  u32         ren[FOL_MAX_VAR];
   u32         n_out;
   CnfVgPr   **pr;    u32 cap_pr;
   u32        *flat;  u32 n_flat, cap_flat;
@@ -82,6 +82,9 @@ typedef struct CnfVgenS {
   u8          raw;
   u8          generating;
   u8          quiet;   // cnf_trace_new skips a selected clause's replacement
+  u8          entered; // cnf_vgen_entry ran
+  u8          gen;     // the given clauses generate in Vampire's order (cnf_vgen_entry)
+  u8          lost;    // a walker stopped at its bound in this inference (cnf_vg_emit)
 } CnfVgen;
 
 static void cnf_vg_remove(CnfState *s, CnfVgen *vg, u32 id);
@@ -364,23 +367,41 @@ static void cnf_vgen_on_add(CnfState *s, u32 id) {
 
 // --- applying a unifier -----------------------------------------------
 
+// The argument array of a rebuilt node: buf up to 64, else the heap.
+static Term *cnf_vg_args(Term *buf, u32 n) {
+  return (n <= 64u) ? buf : (Term *)malloc((size_t)n * sizeof(Term));
+}
+
+static void cnf_vg_args_free(Term *a, const Term *buf) {
+  if (a != buf) {
+    free(a);
+  }
+}
+
 static void cnf_vg_ren_reset(CnfVgen *vg) {
-  for (u32 i = 0; i < REWRITE_MAX_VAR; i++) {
+  for (u32 i = 0; i < FOL_MAX_VAR; i++) {
     vg->ren[i] = ~0u;
   }
   vg->n_out = 0u;
 }
 
 // RobSubstitution::apply: t with its variables offset by off, under sb;
-// unbound variables are numbered in order of first application.
-static Term cnf_vg_ap(CnfVgen *vg, Term t, u32 off, const RewriteSubst *sb, u32 depth) {
+// unbound variables are numbered in order of first application.  Past
+// the depth bound, or at a variable past the binding table, the result
+// is not the instance: vg->lost drops the conclusion.
+static Term cnf_vg_ap(CnfVgen *vg, Term t, u32 off, const FolSubst *sb, u32 depth) {
+  if (depth >= 512u) {
+    vg->lost = 1u;
+    return t;
+  }
   if (term_tag(t) == TAG_FVR) {
     u32 v = term_ext(t) + off;
-    if (v < REWRITE_MAX_VAR && sb != NULL && sb->bindings[v] != 0 && depth < 512u) {
-      return cnf_vg_ap(vg, sb->bindings[v], 0u, sb, depth + 1u);
-    }
-    if (v >= REWRITE_MAX_VAR) {
+    if (v >= FOL_MAX_VAR) {
+      vg->lost = 1u;
       return t;
+    }
+    if (sb != NULL && sb->bindings[v] != 0) {
+      return cnf_vg_ap(vg, sb->bindings[v], 0u, sb, depth + 1u);
     }
     if (vg->ren[v] == ~0u) {
       vg->ren[v] = vg->n_out++;
@@ -391,35 +412,41 @@ static Term cnf_vg_ap(CnfVgen *vg, Term t, u32 off, const RewriteSubst *sb, u32 
     return t;
   }
   u32 n = term_ctr_n(t);
-  Term a[64];
-  if (n > 64u) {
+  Term buf[64];
+  Term *a = cnf_vg_args(buf, n);
+  if (a == NULL) {
+    vg->lost = 1u;
     return t;
   }
   for (u32 i = 0; i < n; i++) {
     a[i] = cnf_vg_ap(vg, term_ctr_at(t, i), off, sb, depth + 1u);
   }
   Term r = term_new_ctr(term_ext(t), a, n);
+  cnf_vg_args_free(a, buf);
   cnf_vg_tid(vg, r);
   return r;
 }
 
-static FolLit cnf_vg_lit(CnfVgen *vg, FolLit l, u32 off, const RewriteSubst *sb) {
+static FolLit cnf_vg_lit(CnfVgen *vg, FolLit l, u32 off, const FolSubst *sb) {
   Term at = l.atom;
   if (term_tag(at) != TAG_CTR) {
     return l;
   }
   u32 n = term_ctr_n(at);
-  Term a[64];
-  if (n > 64u) {
+  Term buf[64];
+  Term *a = cnf_vg_args(buf, n);
+  if (a == NULL) {
+    vg->lost = 1u;
     return l;
   }
   for (u32 i = 0; i < n; i++) {
     a[i] = cnf_vg_ap(vg, term_ctr_at(at, i), off, sb, 1u);
   }
-  if (fol_atom_is_eq(at)) {
-    return (FolLit){ .atom = cnf_vg_eq_atom(vg, a[0], a[1]), .sign = l.sign };
-  }
-  return (FolLit){ .atom = term_new_ctr(term_ext(at), a, n), .sign = l.sign };
+  FolLit r = { .atom = fol_atom_is_eq(at) ? cnf_vg_eq_atom(vg, a[0], a[1])
+                                          : term_new_ctr(term_ext(at), a, n),
+               .sign = l.sign };
+  cnf_vg_args_free(a, buf);
+  return r;
 }
 
 // EqHelper::replace: every occurrence of what in t by by, outermost
@@ -429,56 +456,67 @@ static Term cnf_vg_replace(CnfVgen *vg, Term t, Term what, Term by, u8 *mod, u32
     *mod = 1u;
     return by;
   }
-  if (term_tag(t) != TAG_CTR || term_ctr_n(t) == 0u || depth > 512u) {
+  if (term_tag(t) != TAG_CTR || term_ctr_n(t) == 0u) {
     return t;
   }
   u32 n = term_ctr_n(t);
-  Term a[64];
-  if (n > 64u) {
+  Term buf[64];
+  Term *a = (depth > 512u) ? NULL : cnf_vg_args(buf, n);
+  if (a == NULL) {
+    vg->lost = 1u;
     return t;
   }
   u8 any = 0u;
   for (u32 i = 0; i < n; i++) {
     a[i] = cnf_vg_replace(vg, term_ctr_at(t, i), what, by, &any, depth + 1u);
   }
-  if (!any) {
-    return t;
+  Term r = t;
+  if (any) {
+    *mod = 1u;
+    r = term_new_ctr(term_ext(t), a, n);
+    cnf_vg_tid(vg, r);
   }
-  *mod = 1u;
-  Term r = term_new_ctr(term_ext(t), a, n);
-  cnf_vg_tid(vg, r);
+  cnf_vg_args_free(a, buf);
   return r;
 }
 
 static FolLit cnf_vg_replace_lit(CnfVgen *vg, FolLit l, Term what, Term by) {
   Term at = l.atom;
+  if (term_tag(at) != TAG_CTR) {
+    return l;
+  }
   u32 n = term_ctr_n(at);
-  Term a[64];
-  if (term_tag(at) != TAG_CTR || n > 64u) {
+  Term buf[64];
+  Term *a = cnf_vg_args(buf, n);
+  if (a == NULL) {
+    vg->lost = 1u;
     return l;
   }
   u8 any = 0u;
   for (u32 i = 0; i < n; i++) {
     a[i] = cnf_vg_replace(vg, term_ctr_at(at, i), what, by, &any, 1u);
   }
-  if (!any) {
-    return l;
+  FolLit r = l;
+  if (any) {
+    r.atom = fol_atom_is_eq(at) ? cnf_vg_eq_atom(vg, a[0], a[1]) : term_new_ctr(term_ext(at), a, n);
   }
-  if (fol_atom_is_eq(at)) {
-    return (FolLit){ .atom = cnf_vg_eq_atom(vg, a[0], a[1]), .sign = l.sign };
-  }
-  return (FolLit){ .atom = term_new_ctr(term_ext(at), a, n), .sign = l.sign };
+  cnf_vg_args_free(a, buf);
+  return r;
 }
 
-static u8 cnf_vg_contains(Term t, Term sub, u32 depth) {
+static u8 cnf_vg_contains(CnfVgen *vg, Term t, Term sub, u32 depth) {
   if (kbo_eq(t, sub)) {
     return 1u;
   }
-  if (term_tag(t) != TAG_CTR || depth > 512u) {
+  if (term_tag(t) != TAG_CTR) {
+    return 0u;
+  }
+  if (depth > 512u) {
+    vg->lost = 1u;
     return 0u;
   }
   for (u32 i = 0; i < term_ctr_n(t); i++) {
-    if (cnf_vg_contains(term_ctr_at(t, i), sub, depth + 1u)) {
+    if (cnf_vg_contains(vg, term_ctr_at(t, i), sub, depth + 1u)) {
       return 1u;
     }
   }
@@ -511,6 +549,9 @@ static void cnf_vg_flat_push(CnfVgen *vg, u32 x) {
 }
 
 static void cnf_vg_flatten(CnfVgen *vg, Term t, u32 depth) {
+  if (term_tag(t) == TAG_CTR && depth > 512u) {
+    vg->lost = 1u;
+  }
   if (term_tag(t) != TAG_CTR || depth > 512u) {
     cnf_vg_flat_push(vg, term_tag(t) == TAG_FVR ? term_ext(t) : 0x7FFFFFFFu);
     return;
@@ -529,7 +570,7 @@ static u32 cnf_vg_nvars(const FolClause *c) {
 
 // The tuple of c's variable values under sb (bank off) into vg->flat;
 // numbers new output variables like Vampire's getInstances does.
-static void cnf_vg_tuple(CnfVgen *vg, const FolClause *c, u32 off, const RewriteSubst *sb) {
+static void cnf_vg_tuple(CnfVgen *vg, const FolClause *c, u32 off, const FolSubst *sb) {
   vg->n_flat = 0u;
   u32 nv = cnf_vg_nvars(c);
   for (u32 v = 0; v < nv; v++) {
@@ -553,8 +594,8 @@ static u32 cnf_vg_flat_len(const u32 *x, u32 n, u32 j) {
 
 // Is the instance x[0..xn) an instance of the recorded tuple p[0..pn)?
 static u8 cnf_vg_pr_match(const u32 *p, u32 pn, const u32 *x, u32 xn) {
-  u32 bs[REWRITE_MAX_VAR], bl[REWRITE_MAX_VAR];
-  for (u32 v = 0; v < REWRITE_MAX_VAR; v++) {
+  u32 bs[FOL_MAX_VAR], bl[FOL_MAX_VAR];
+  for (u32 v = 0; v < FOL_MAX_VAR; v++) {
     bs[v] = ~0u;
   }
   u32 i = 0u, j = 0u;
@@ -572,7 +613,7 @@ static u8 cnf_vg_pr_match(const u32 *p, u32 pn, const u32 *x, u32 xn) {
     }
     u32 v = p[i];
     u32 len = cnf_vg_flat_len(x, xn, j);
-    if (v >= REWRITE_MAX_VAR) {
+    if (v >= FOL_MAX_VAR) {
       return 0u;
     }
     if (bs[v] == ~0u) {
@@ -588,7 +629,7 @@ static u8 cnf_vg_pr_match(const u32 *p, u32 pn, const u32 *x, u32 xn) {
 }
 
 static u8 cnf_vg_pr_blocked(CnfVgen *vg, u32 id, const FolClause *c, u32 off,
-                            const RewriteSubst *sb) {
+                            const FolSubst *sb) {
   if (!vg->prc || id >= vg->cap_pr || vg->pr[id] == NULL || cnf_vg_nvars(c) == 0u) {
     return 0u;
   }
@@ -606,7 +647,7 @@ static u8 cnf_vg_pr_blocked(CnfVgen *vg, u32 id, const FolClause *c, u32 off,
 // tryInsert: record c's instance (bank off) as redundant, when the
 // premise that made it so is a unit.
 static void cnf_vg_pr_insert(CnfVgen *vg, u32 into, const FolClause *c, u32 off,
-                             const RewriteSubst *sb, const FolClause *from) {
+                             const FolSubst *sb, const FolClause *from) {
   if (!vg->prc || from->n_lits != 1u || cnf_vg_nvars(c) == 0u) {
     return;
   }
@@ -663,7 +704,7 @@ static u8 cnf_vg_matches(Term pattern, Term inst, CnfVgen *vg) {
 static void cnf_vg_pr_superposition(CnfState *s, CnfVgen *vg, u32 rw, const FolClause *rc,
                                     Term rw_term, Term rw_term_s, Term tgt_s, FolLit rw_lit_s,
                                     const FolClause *ec, Term lhs, KboCmp comp,
-                                    u32 rw_off, const RewriteSubst *sb) {
+                                    u32 rw_off, const FolSubst *sb) {
   if (!vg->prc || ec->n_lits != 1u || comp != KBO_LT) {
     return;
   }
@@ -1020,7 +1061,7 @@ static void cnf_vg_hit(void *ctx, const VtEnt *e) {
 }
 
 static const FolClause *cnf_vg_partner(const CnfState *s, const CnfVgen *vg, u32 id) {
-  if (id >= vg->cap || vg->cl[id] == NULL) {
+  if (id >= vg->cap || vg->cl[id] == NULL || !vg->in[id]) {
     return NULL;
   }
   if (s->clauses[id] == NULL && !vg->generating) {
@@ -1043,6 +1084,14 @@ static CnfVgMark cnf_vg_mark(const CnfState *s) {
 static void cnf_vg_emit(CnfState *s, FolClause *r, FolInference rule, u32 pa, u32 pb,
                         CnfVgMark m) {
   CnfVgen *vg = s->vgen;
+  if (vg->lost) {
+    vg->lost = 0u;
+    g_fol_lost++;
+    if (r != NULL) {
+      fol_clause_free(r);
+      r = NULL;
+    }
+  }
   if (r != NULL) {
     vg->raw = 1u;
     vg->snap_n = r->n_lits;
@@ -1110,9 +1159,9 @@ static void cnf_vg_resolution(CnfState *s, CnfVgen *vg, u32 g, const FolClause *
         continue;
       }
       CnfVgMark m = cnf_vg_mark(s);
-      RewriteSubst sb = {{0}};
+      FolSubst sb = {{0}};
       FolClause *r = NULL;
-      if (thvm_unify(L.atom, thvm_rename_vars(pc->lits[pj].atom, CNF_VG_OFF), &sb)) {
+      if (fol_unify(L.atom, thvm_rename_vars(pc->lits[pj].atom, CNF_VG_OFF), &sb)) {
         FolLit out[FOL_MAX_LITS];
         u32 no = 0u;
         cnf_vg_ren_reset(vg);
@@ -1163,9 +1212,9 @@ static void cnf_vg_factoring(CnfState *s, CnfVgen *vg, u32 g, const FolClause *g
         continue;
       }
       CnfVgMark m = cnf_vg_mark(s);
-      RewriteSubst sb = {{0}};
+      FolSubst sb = {{0}};
       FolClause *r = NULL;
-      if (thvm_unify(l1.atom, l2.atom, &sb)) {
+      if (fol_unify(l1.atom, l2.atom, &sb)) {
         FolLit out[FOL_MAX_LITS];
         u32 no = 0u;
         cnf_vg_ren_reset(vg);
@@ -1183,7 +1232,7 @@ static void cnf_vg_factoring(CnfState *s, CnfVgen *vg, u32 g, const FolClause *g
 
 // Superposition::checkSuperpositionFromVariable
 // (Inferences/Superposition.cpp:178-213).
-static u8 cnf_vg_sfv_ok(const FolClause *ec, u32 eli, Term x) {
+static u8 cnf_vg_sfv_ok(CnfVgen *vg, const FolClause *ec, u32 eli, Term x) {
   for (u32 i = 0; i < ec->n_lits; i++) {
     if (i == eli) {
       continue;
@@ -1192,11 +1241,11 @@ static u8 cnf_vg_sfv_ok(const FolClause *ec, u32 eli, Term x) {
     if (fol_atom_is_eq(at)) {
       for (u32 k = 0; k < 2u; k++) {
         Term a = term_ctr_at(at, k);
-        if (term_tag(a) == TAG_CTR && cnf_vg_contains(a, x, 0u)) {
+        if (term_tag(a) == TAG_CTR && cnf_vg_contains(vg, a, x, 0u)) {
           return 0u;
         }
       }
-    } else if (cnf_vg_contains(at, x, 0u)) {
+    } else if (cnf_vg_contains(vg, at, x, 0u)) {
       return 0u;
     }
   }
@@ -1219,15 +1268,15 @@ static void cnf_vg_perform(CnfState *s, CnfVgen *vg,
   }
   Term eq_atom = ec->lits[eli].atom;
   Term lhs = term_ctr_at(eq_atom, es), tgt = term_ctr_at(eq_atom, 1u - es);
-  if (term_tag(lhs) == TAG_FVR && !cnf_vg_sfv_ok(ec, eli, lhs)) {
+  if (term_tag(lhs) == TAG_FVR && !cnf_vg_sfv_ok(vg, ec, eli, lhs)) {
     return;
   }
   CnfVgMark m = cnf_vg_mark(s);
-  RewriteSubst sb = {{0}};
+  FolSubst sb = {{0}};
   Term a = rw_off ? thvm_rename_vars(rw_term, rw_off) : rw_term;
   Term b = eq_off ? thvm_rename_vars(lhs, eq_off) : lhs;
   FolClause *r = NULL;
-  if (thvm_unify(a, b, &sb)) {
+  if (fol_unify(a, b, &sb)) {
     cnf_vg_ren_reset(vg);
     // PartialRedundancyHandler::checkSuperposition (:365-394).
     if (cnf_vg_pr_blocked(vg, eq, ec, eq_off, &sb) || cnf_vg_pr_blocked(vg, rw, rc, rw_off, &sb)) {
@@ -1241,9 +1290,9 @@ static void cnf_vg_perform(CnfState *s, CnfVgen *vg,
     u8 ok = !cnf_vg_ge(comp);
     if (ok && fol_atom_is_eq(rw_lit_s.atom)) {
       Term a0 = term_ctr_at(rw_lit_s.atom, 0), a1 = term_ctr_at(rw_lit_s.atom, 1);
-      if (!cnf_vg_contains(a0, rw_term_s, 0u)) {
+      if (!cnf_vg_contains(vg, a0, rw_term_s, 0u)) {
         ok = !cnf_vg_ge(cnf_compare(s, a0, a1));
-      } else if (!cnf_vg_contains(a1, rw_term_s, 0u)) {
+      } else if (!cnf_vg_contains(vg, a1, rw_term_s, 0u)) {
         ok = !cnf_vg_ge(cnf_compare(s, a1, a0));
       }
     }
@@ -1380,9 +1429,9 @@ static void cnf_vg_eq_resolution(CnfState *s, CnfVgen *vg, u32 g, const FolClaus
       continue;
     }
     CnfVgMark m = cnf_vg_mark(s);
-    RewriteSubst sb = {{0}};
+    FolSubst sb = {{0}};
     FolClause *r = NULL;
-    if (thvm_unify(term_ctr_at(L.atom, 0), term_ctr_at(L.atom, 1), &sb)) {
+    if (fol_unify(term_ctr_at(L.atom, 0), term_ctr_at(L.atom, 1), &sb)) {
       FolLit out[FOL_MAX_LITS];
       u32 no = 0u;
       cnf_vg_ren_reset(vg);
@@ -1422,9 +1471,9 @@ static void cnf_vg_eq_factoring(CnfState *s, CnfVgen *vg, u32 g, const FolClause
         for (u32 b = 0; b < 2u && s->status == ATP_RUNNING; b++) {
           Term f_lhs = term_ctr_at(fl.atom, b), f_rhs = term_ctr_at(fl.atom, 1u - b);
           CnfVgMark m = cnf_vg_mark(s);
-          RewriteSubst sb = {{0}};
+          FolSubst sb = {{0}};
           FolClause *r = NULL;
-          if (thvm_unify(s_lhs, f_lhs, &sb)) {
+          if (fol_unify(s_lhs, f_lhs, &sb)) {
             cnf_vg_ren_reset(vg);
             Term s_lhs_s = cnf_vg_ap(vg, s_lhs, 0u, &sb, 0u);
             Term s_rhs_s = cnf_vg_ap(vg, s_rhs, 0u, &sb, 0u);
@@ -1466,6 +1515,76 @@ static u8 cnf_vgen_subsumed(CnfState *s, const FolClause *c, u32 asum) {
     return 1u;
   }
   return sub;
+}
+
+// Vampire's entry (SaturationAlgorithm::init, newClausesToUnprocessed):
+// the input clauses reach forward simplification off the _newClauses
+// stack, the last one first, so an input goes when an input after it
+// subsumes it, and of two variants the earlier one goes.  Under Otter a
+// retained clause also simplifies the stored ones backward
+// (Otter::onClauseRetained), subsumption only when backward subsumption
+// is on.  Under Discount only active clauses simplify, and under sos the
+// axioms enter active unsimplified, so nothing goes then (nor when a
+// caller made clauses active itself).  The inputs not
+// reached yet, and provenance-only records (cpicked, standing for their
+// components), are parked (cstale) while the pass runs: no subsumer.
+// Whether an input clause holds an equation.
+static u8 cnf_vg_input_eq(const CnfState *s) {
+  for (u32 i = 0; i < s->n; i++) {
+    const FolClause *c = s->clauses[i];
+    for (u32 k = 0; c != NULL && k < c->n_lits; k++) {
+      if (fol_atom_is_eq(c->lits[k].atom)) {
+        return 1u;
+      }
+    }
+  }
+  return 0u;
+}
+
+static void cnf_vgen_entry(CnfState *s) {
+  s->vgen->entered = 1u;
+  // Vampire's generating inferences are its superposition calculus. Under
+  // the engine's other calculi (no superposition, or no ordering) the
+  // given clauses of a problem with equations generate as without VGEN:
+  // Vampire's would skip every paramodulation, and a saturation would
+  // claim a model of an unsatisfiable problem.
+  s->vgen->gen = (s->sup_on && cnf_has_ordering(s)) || !cnf_vg_input_eq(s);
+  if (s->discount || s->sos_on || s->n_active != 0u || s->n == 0u) {
+    return;
+  }
+  u32 n = s->n;
+  u8 *hid = (u8 *)calloc(n, 1u);
+  if (hid == NULL) {
+    return;
+  }
+  for (u32 i = 0; i < n; i++) {
+    if (s->clauses[i] != NULL && !s->cstale[i] &&
+        (s->cpicked[i] || (s->cassume[i] == 0u && s->trace[i].rule == FOL_INF_INPUT))) {
+      s->cstale[i] = 1u;
+      hid[i] = s->cpicked[i] ? 1u : 2u;
+    }
+  }
+  for (u32 i = n; i-- > 0u && s->status == ATP_RUNNING;) {
+    if (hid[i] != 2u || s->clauses[i] == NULL) {
+      continue;
+    }
+    hid[i] = 0u;
+    if (cnf_is_subsumed_ex(s, s->clauses[i], 0u, 0u, NULL, NULL)) {
+      cnf_retire(s, i);
+    }
+    s->cstale[i] = 0u;
+    if (g_cnf_late) {
+      s->status = ATP_ABORTED;
+    } else if (s->clauses[i] != NULL && !s->bs_off) {
+      cnf_backward_subsume(s, i);
+    }
+  }
+  for (u32 i = 0; i < n; i++) {
+    if (hid[i]) {
+      s->cstale[i] = 0u;
+    }
+  }
+  free(hid);
 }
 
 // Vampire's Discount selection (Saturation/Discount.cpp:41-50,
@@ -1569,6 +1688,10 @@ static void cnf_vgen_generate(CnfState *s, u32 g) {
     cnf_vg_eq_factoring(s, vg, g, gc);
   }
   vg->generating = 0u;
+  if (vg->lost) {
+    vg->lost = 0u;
+    g_fol_lost++;
+  }
   for (u32 i = 0; i < vg->n_post; i++) {
     cnf_vg_remove(s, vg, vg->post[i]);
   }

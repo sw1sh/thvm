@@ -87,8 +87,17 @@ model, and every live active clause has been processed. A clause parked
 by another clause's conditional simplification (subsumed, rewritten or cut
 by a clause whose assumptions it lacks; `cnf_park_by` records that clause)
 is exempt from the last two when that clause is in the final saturated
-set (live, activated, not parked, its assumptions true) or is itself
-exempt so (`cnf_parked_redundant`): it is redundant in the final branch.
+set (live, activated, not parked, its assumptions true), is itself exempt
+so, or was retired as redundant by clauses that are (`cnf_parked_redundant`,
+`cnf_final_covered`): it is redundant in the final branch. A retirement
+records the clauses it is redundant by (`cnf_retired_by`: the subsumer, or
+the simplifier and the simplified clause, under a subset of its
+assumptions) at backward subsumption, demodulation and subsumption
+resolution and at the given clause's forward demodulation and
+subsumption resolution; a clause retired elsewhere is not followed. Under
+`THVM_FOL_VGEN` the clause that parks the hypothesis of
+`tests/atp/data/saturation/avatar_parked.p` is rewritten away later, and
+the claim holds through the rewriting unit and the rewritten clause.
 The activation matters: a derived unit that matches an existing component
 is handed to that component by the AVATAR link and never activated, and
 when the unit subsumed the component in the same step, neither does
@@ -243,6 +252,26 @@ runs beside an earlier build of the layer gave 173 and 173, 173 and 175,
 102 and 105, 117 and 118 on the four TypeTheory sets, the spread of the
 measurement.
 
+## Arithmetic of ground units
+
+With arithmetic registered (TFA problems, [typed_first_order.md](typed_first_order.md)
+item 6), every activated ground unit that is an arithmetic comparison or
+equation, or an equation between two terms, is checked against the other
+active ones (`cnf_arith_theory` in `src/fol/sat.c`, `fol_arith_refute` in
+`src/fol/arith.c`). The literals are read as linear rows over their
+non-arithmetic subterms, products of them included, and refuted by
+Gaussian elimination of the equations and Fourier-Motzkin elimination of
+the inequalities, with the integer tightening of `$int` rows. When that
+leaves them consistent, each equation `P = 0` is also multiplied by the
+monomials `m` that turn one of its monomials into a product the rows
+already hold, as the row `P * m = 0`: `x = t` meets `x * y` as `t * y`,
+which is how a definition reaches a nonlinear term (at most 32 such rows).
+A refuted core `L1, ..., Lk` gives the clause `~L1 | ... | ~Lk`, an
+`arithmetic_tautology` step citing `theory(arithmetic)`, which resolves
+with the units down to the empty clause under the union of their
+assumptions: a refutation of the branch, like any other. Under the plain
+calculus the same empty clause ends the proof.
+
 ## Tests
 
 - `tests/atp/test_fol.c`: `fol/avatar-sat-guard-both-sides` (a split whose
@@ -256,8 +285,10 @@ measurement.
   `fol/avatar-incremental-solver` (24 irrelevant splits around a core with
   no initial unit, which the node-budgeted DPLL gave up on after 2^24
   chronological backtracks), `fol/avatar-split-under-assumptions` (a
-  clause derived under `{a}` splits into `~a | d | e`), and the earlier
-  AVATAR tests of the file.
+  clause derived under `{a}` splits into `~a | d | e`),
+  `fol/arith-ground-refute` and `fol/arith-theory-check` (the arithmetic
+  of ground units, plain and under AVATAR), and the earlier AVATAR tests of
+  the file.
 - `tests/atp/test_atp_avatar.c`: the `sup-av` attempt with `--proof` on the
   problems of `tests/atp/data/avatar/` (many components, the incremental
   theory, a split over a Skolem constant), each proof fed to CheckProof's
@@ -268,12 +299,16 @@ measurement.
 
 ## Not covered
 
-- **AVATAR modulo theories.** Vampire closes most of its TFA proofs on the
-  TypeTheory gap with `avatar_smt_refutation`: the guard theory together
-  with the arithmetic of the ground components, decided by Z3. A
-  propositional guard layer cannot see that the components `c < 3` and
-  `c > 5` exclude each other; the arithmetic would have to enter the solver (Reger, Suda
-  and Voronkov, "AVATAR Modulo Theories", GCAI 2016).
+- **AVATAR modulo theories, in full.** Vampire closes most of its TFA
+  proofs with `avatar_smt_refutation`: the guard theory together with the
+  arithmetic of the ground components, decided by Z3 (Reger, Suda and
+  Voronkov, "AVATAR Modulo Theories", GCAI 2016). The engine's theory check
+  (Arithmetic of ground units, above) refutes the active ground arithmetic
+  units by linear arithmetic, so the components `c < 3` and `5 < c` exclude
+  each other once both are active; the SAT solver itself still sees only
+  guards, so it may pick a model that arithmetic rejects and learn the
+  conflict one refutation at a time, and nonlinear arithmetic is opaque
+  beyond the products of equations.
 - **The schedule.** The AVATAR lanes keep their slots and walls from the
   fit made with the old layer; a refit over every lane is the remedy for
   attempts that now finish sooner or later than their slot assumes.

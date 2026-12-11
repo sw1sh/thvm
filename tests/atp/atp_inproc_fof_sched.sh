@@ -3,9 +3,21 @@
 # wl/THVMLink/CSource/thvmlink_tptp.c) runs the age-depth lanes
 # FOF_SUP_VAMP_SINE (vamp-s-*) after FOF_SUP_VAMP.  COL043-2 of TPTP (a
 # combinator fixed point, 4 clauses) is proved by vamp-s-urr in a fraction
-# of a second and by none of the portfolio's other lanes within 15 s, so
-# the portfolio proves it only when it reaches those lanes.  The lane
-# alone (THVM_TPTP_LANE) proves it too.
+# of a second, and within 15 s by no earlier lane of the portfolio but
+# vamp-urr, which proves it under Vampire's order (TPTP_VORDER_LANES).  The
+# lane vamp-s-urr alone (THVM_TPTP_LANE) proves it too, and so does the same
+# configuration spelled out by its fields (THVM_TPTP_LANE=cfg:..., which
+# tools/casc/vstrat.py spec writes from a Vampire strategy string); a spec
+# with an unknown field is an Error.
+#
+# After FOF_SUP_VAMP the portfolio runs TPTP_VCASC_LANES, Vampire 5.0.1's
+# casc strategies as the engine runs them.  SEU058+1 of TPTP (Mizar's
+# funct_1 theorem 137, 38 formulas) is proved by vc-lrs+10_3 alone in 184
+# given-clause steps, about 0.02 s, and by no other lane of the portfolio
+# within 15 s: the portfolio proves it only when it reaches that list.
+# TPTP_VCASC2_LANES follows: LCL895+1 (an equational hoop theorem, 9
+# formulas) is proved by vc-dis+1011_93 alone in about 0.05 s, and the
+# portfolio without that list times out on it at a 30 s wall.
 #
 # Usage: tests/atp/atp_inproc_fof_sched.sh [bin/tptp_inproc]
 #   WALL (default 30) is the portfolio's --wall; the lanes' slices are
@@ -35,6 +47,75 @@ if [ "$status" != "Unsatisfiable" ]; then
   fail=1
 else
   echo "  ok: the lane vamp-s-urr alone proves COL043-2"
+fi
+
+SPEC='cfg:select=4,avatar=1,discount=1,fsr=1,urr=2,no_br=1,age_depth=1,awr=1:1'
+status=$(THVM_TPTP_LANE="$SPEC" "$BIN" --wall=10 "$PROB" 2>/dev/null |
+         sed -n 's/^% SZS status \([A-Za-z]*\).*/\1/p' | head -1)
+if [ "$status" != "Unsatisfiable" ]; then
+  echo "  FAIL: vamp-s-urr spelled out as $SPEC gives ${status:-no status} on COL043-2"
+  fail=1
+else
+  echo "  ok: vamp-s-urr spelled out by its fields proves COL043-2"
+fi
+
+# The knobs Vampire's strategies set that the engine also reads from THVM_FOL_*.
+status=$(THVM_TPTP_LANE="$SPEC,vq=1,lcm=1,drc=1,doe=1,bs_off=1" "$BIN" --wall=10 "$PROB" 2>/dev/null |
+         sed -n 's/^% SZS status \([A-Za-z]*\).*/\1/p' | head -1)
+if [ "$status" != "Unsatisfiable" ]; then
+  echo "  FAIL: the spec with vq, lcm, drc, doe and bs_off gives ${status:-no status} on COL043-2"
+  fail=1
+else
+  echo "  ok: the spec with vq, lcm, drc, doe and bs_off proves COL043-2"
+fi
+
+status=$(THVM_TPTP_LANE='cfg:select=4,nosuchfield=1' "$BIN" --wall=10 "$PROB" 2>/dev/null |
+         sed -n 's/^% SZS status \([A-Za-z]*\).*/\1/p' | head -1)
+if [ "$status" != "Error" ]; then
+  echo "  FAIL: a spec with an unknown field gives ${status:-no status}, not Error"
+  fail=1
+else
+  echo "  ok: a spec with an unknown field is an Error"
+fi
+
+VPROB=$ROOT/tests/atp/data/fof/SEU058+1.p
+out=$(THVM_TPTP_TRACE=1 "$BIN" --wall="$WALL" "$VPROB" 2>&1)
+status=$(printf '%s\n' "$out" | sed -n 's/^% SZS status \([A-Za-z]*\).*/\1/p' | head -1)
+winner=$(printf '%s\n' "$out" | sed -n 's/^tptp lane \([^ ]*\) .* r=[1-9].*/\1/p' | head -1)
+if [ "$status" != "Theorem" ] || [ "${winner#vc-}" = "$winner" ]; then
+  echo "  FAIL: the portfolio gives ${status:-no status} on SEU058+1 (lane ${winner:-none}), not a proof by a vc- lane"
+  fail=1
+else
+  echo "  ok: the portfolio proves SEU058+1 (lane $winner)"
+fi
+
+status=$(THVM_TPTP_LANE=vc-lrs+10_3 "$BIN" --wall=10 "$VPROB" 2>/dev/null |
+         sed -n 's/^% SZS status \([A-Za-z]*\).*/\1/p' | head -1)
+if [ "$status" != "Theorem" ]; then
+  echo "  FAIL: the lane vc-lrs+10_3 alone gives ${status:-no status} on SEU058+1"
+  fail=1
+else
+  echo "  ok: the lane vc-lrs+10_3 alone proves SEU058+1"
+fi
+
+LPROB=$ROOT/tests/atp/data/fof/LCL895+1.p
+out=$(THVM_TPTP_TRACE=1 "$BIN" --wall="$WALL" "$LPROB" 2>&1)
+status=$(printf '%s\n' "$out" | sed -n 's/^% SZS status \([A-Za-z]*\).*/\1/p' | head -1)
+winner=$(printf '%s\n' "$out" | sed -n 's/^tptp lane \([^ ]*\) .* r=[1-9].*/\1/p' | head -1)
+if [ "$status" != "Theorem" ] || [ "$winner" != "vc-dis+1011_93" ]; then
+  echo "  FAIL: the portfolio gives ${status:-no status} on LCL895+1 (lane ${winner:-none}), not a proof by vc-dis+1011_93"
+  fail=1
+else
+  echo "  ok: the portfolio proves LCL895+1 (lane $winner)"
+fi
+
+status=$(THVM_TPTP_LANE=vc-dis+1011_93 "$BIN" --wall=10 "$LPROB" 2>/dev/null |
+         sed -n 's/^% SZS status \([A-Za-z]*\).*/\1/p' | head -1)
+if [ "$status" != "Theorem" ]; then
+  echo "  FAIL: the lane vc-dis+1011_93 alone gives ${status:-no status} on LCL895+1"
+  fail=1
+else
+  echo "  ok: the lane vc-dis+1011_93 alone proves LCL895+1"
 fi
 
 if [ $fail -ne 0 ]; then

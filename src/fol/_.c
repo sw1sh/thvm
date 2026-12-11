@@ -13,12 +13,27 @@
 // structural helpers.  Saturation (subsumption, paramodulation,
 // selection function, redundancy) layers on in subsequent ticks.
 
-#define FOL_RENAME_OFFSET (REWRITE_MAX_VAR / 2u)
+#define FOL_RENAME_OFFSET (FOL_MAX_VAR / 2u)
+
+// Unification and matching over the clausal engine's variable range.
+fn u8 fol_unify(Term s, Term t, FolSubst *b) {
+  return thvm_unify_n(s, t, b->bindings, FOL_MAX_VAR);
+}
+fn Term fol_unify_apply(Term t, const FolSubst *b) {
+  return thvm_unify_apply_n(t, b->bindings, FOL_MAX_VAR);
+}
+fn u8 fol_match(Term pattern, Term t, FolSubst *b) {
+  return thvm_match_n(pattern, t, b->bindings, FOL_MAX_VAR);
+}
+fn Term fol_subst_apply(Term t, const FolSubst *b) {
+  return thvm_subst_apply_n(t, b->bindings, FOL_MAX_VAR);
+}
 #define FOL_MAX_LITS 64u
 
 // Clauses the layer could not represent: a clause or conclusion past
 // FOL_MAX_LITS, a failed allocation, a position or variable past the
-// walkers' bounds (sat.c).  Each is a clause some caller silently goes
+// walkers' bounds (sat.c, vgen.c), a key past the substitution trees'
+// (vtree.c).  Each is a clause some caller silently goes
 // without, so a saturation certifies nothing once this moved
 // (cnf_saturation_complete).  Never reset: a process reads it whole.
 static u64 g_fol_lost = 0u;
@@ -95,7 +110,7 @@ static Term fol_rename_term(Term t, u32 offset) {
 // by FOL_RENAME_OFFSET; unbound renamed variables SURVIVE into the
 // conclusion.  Without canonization a stored clause carries ids in
 // [OFFSET, 2*OFFSET), the NEXT inference renames those past
-// REWRITE_MAX_VAR where the matcher treats them as unmatchable
+// FOL_MAX_VAR where the matcher treats them as unmatchable
 // constants -- and unification against an id that happens to equal a
 // freshly-renamed premise variable CAPTURES it.  Both silently lose
 // inferences the calculus needs (PUZ001+1 spuriously saturated).
@@ -133,8 +148,8 @@ fn FolClause *fol_resolve(const FolClause *c1, u32 i,
   if (c1->lits[i].sign == c2->lits[j].sign) return NULL;
   // Both atoms must unify (after renaming c2's variables apart).
   Term atom2_renamed = fol_rename_term(c2->lits[j].atom, FOL_RENAME_OFFSET);
-  RewriteSubst subst = {{0}};
-  if (!thvm_unify(c1->lits[i].atom, atom2_renamed, &subst)) return NULL;
+  FolSubst subst = {{0}};
+  if (!fol_unify(c1->lits[i].atom, atom2_renamed, &subst)) return NULL;
 
   u32 out_n = (c1->n_lits - 1u) + (c2->n_lits - 1u);
   if (out_n > FOL_MAX_LITS) {
@@ -147,14 +162,14 @@ fn FolClause *fol_resolve(const FolClause *c1, u32 i,
   u32 idx = 0u;
   for (u32 k = 0; k < c1->n_lits; k++) {
     if (k == i) continue;
-    r->lits[idx].atom = thvm_unify_apply(c1->lits[k].atom, &subst);
+    r->lits[idx].atom = fol_unify_apply(c1->lits[k].atom, &subst);
     r->lits[idx].sign = c1->lits[k].sign;
     idx++;
   }
   for (u32 k = 0; k < c2->n_lits; k++) {
     if (k == j) continue;
     Term renamed = fol_rename_term(c2->lits[k].atom, FOL_RENAME_OFFSET);
-    r->lits[idx].atom = thvm_unify_apply(renamed, &subst);
+    r->lits[idx].atom = fol_unify_apply(renamed, &subst);
     r->lits[idx].sign = c2->lits[k].sign;
     idx++;
   }
@@ -169,15 +184,15 @@ fn FolClause *fol_factor(const FolClause *c, u32 i, u32 j) {
   if (c == NULL) return NULL;
   if (i >= c->n_lits || j >= c->n_lits || i == j) return NULL;
   if (c->lits[i].sign != c->lits[j].sign) return NULL;
-  RewriteSubst subst = {{0}};
-  if (!thvm_unify(c->lits[i].atom, c->lits[j].atom, &subst)) return NULL;
+  FolSubst subst = {{0}};
+  if (!fol_unify(c->lits[i].atom, c->lits[j].atom, &subst)) return NULL;
 
   FolClause *r = fol_clause_new(c->n_lits - 1u);
   if (r == NULL) return NULL;
   u32 idx = 0u;
   for (u32 k = 0; k < c->n_lits; k++) {
     if (k == j) continue;
-    r->lits[idx].atom = thvm_unify_apply(c->lits[k].atom, &subst);
+    r->lits[idx].atom = fol_unify_apply(c->lits[k].atom, &subst);
     r->lits[idx].sign = c->lits[k].sign;
     idx++;
   }
@@ -270,20 +285,20 @@ fn FolClause *fol_paramodulate_ordered(const FolClause *eq_clause, u32 eq_idx,
   if (u == 0) return NULL;
   if (term_tag(u) == TAG_FVR) return NULL;   // no paramod into vars
 
-  RewriteSubst subst = {{0}};
-  if (!thvm_unify(s, u, &subst)) return NULL;
+  FolSubst subst = {{0}};
+  if (!fol_unify(s, u, &subst)) return NULL;
 
   if (ord != NULL) {
-    Term ss = thvm_unify_apply(s, &subst);
-    KboCmp c = ord->cmp(ord->ctx, ss, thvm_unify_apply(t, &subst));
+    Term ss = fol_unify_apply(s, &subst);
+    KboCmp c = ord->cmp(ord->ctx, ss, fol_unify_apply(t, &subst));
     if (c == KBO_LT || c == KBO_EQ) {
       return NULL;
     }
     if (ord->into_eq && fol_atom_is_eq(target_atom_renamed)) {
       Term side  = term_ctr_at(target_atom_renamed, path[0]);
       Term other = term_ctr_at(target_atom_renamed, 1u - path[0]);
-      c = ord->cmp(ord->ctx, thvm_unify_apply(side, &subst),
-                   thvm_unify_apply(other, &subst));
+      c = ord->cmp(ord->ctx, fol_unify_apply(side, &subst),
+                   fol_unify_apply(other, &subst));
       if (c == KBO_LT) {
         return NULL;
       }
@@ -291,7 +306,7 @@ fn FolClause *fol_paramodulate_ordered(const FolClause *eq_clause, u32 eq_idx,
   }
 
   Term replaced_atom = cp_replace_at(target_atom_renamed, path, path_len, t);
-  Term new_atom     = thvm_unify_apply(replaced_atom, &subst);
+  Term new_atom     = fol_unify_apply(replaced_atom, &subst);
 
   u32 out_n = (eq_clause->n_lits - 1u) + target->n_lits;
   if (out_n > FOL_MAX_LITS) {
@@ -305,7 +320,7 @@ fn FolClause *fol_paramodulate_ordered(const FolClause *eq_clause, u32 eq_idx,
   // R1: lits of eq_clause minus the equality.
   for (u32 k = 0; k < eq_clause->n_lits; k++) {
     if (k == eq_idx) continue;
-    r->lits[idx].atom = thvm_unify_apply(eq_clause->lits[k].atom, &subst);
+    r->lits[idx].atom = fol_unify_apply(eq_clause->lits[k].atom, &subst);
     r->lits[idx].sign = eq_clause->lits[k].sign;
     idx++;
   }
@@ -316,7 +331,7 @@ fn FolClause *fol_paramodulate_ordered(const FolClause *eq_clause, u32 eq_idx,
       ak = new_atom;
     } else {
       Term raw = thvm_rename_vars(target->lits[k].atom, FOL_RENAME_OFFSET);
-      ak = thvm_unify_apply(raw, &subst);
+      ak = fol_unify_apply(raw, &subst);
     }
     r->lits[idx].atom = ak;
     r->lits[idx].sign = target->lits[k].sign;
@@ -365,7 +380,7 @@ static inline int cnf_late_tick(void);
 
 // `nvars` = number of binding slots the PATTERN can touch (its max
 // variable id + 1; canon clauses have dense ids).  Snapshot/restore
-// only that prefix -- a full RewriteSubst copy per literal trial is
+// only that prefix -- a full FolSubst copy per literal trial is
 // 512 bytes, and ground patterns (fact-heavy problems) need no copy
 // at all.
 // Subsumption matches an equation either way round while it is nonzero,
@@ -380,18 +395,18 @@ static u8 fol_eq_swappable(Term a, Term b) {
 }
 
 // Match pattern atom a onto b, b's arguments swapped when swap is set.
-static u8 fol_match_atom(Term a, Term b, RewriteSubst *subst, u8 swap) {
+static u8 fol_match_atom(Term a, Term b, FolSubst *subst, u8 swap) {
   if (!swap) {
-    return thvm_match(a, b, subst);
+    return fol_match(a, b, subst);
   }
-  return thvm_match(term_ctr_at(a, 0u), term_ctr_at(b, 1u), subst) &&
-         thvm_match(term_ctr_at(a, 1u), term_ctr_at(b, 0u), subst);
+  return fol_match(term_ctr_at(a, 0u), term_ctr_at(b, 1u), subst) &&
+         fol_match(term_ctr_at(a, 1u), term_ctr_at(b, 0u), subst);
 }
 
 // Does a match b in some orientation, from empty bindings?
-static u8 fol_match_atom_any(Term a, Term b, RewriteSubst *subst, u32 nvars) {
+static u8 fol_match_atom_any(Term a, Term b, FolSubst *subst, u32 nvars) {
   if (nvars > 0u) memset(subst->bindings, 0, nvars * sizeof(Term));
-  if (thvm_match(a, b, subst)) {
+  if (fol_match(a, b, subst)) {
     return 1u;
   }
   if (!fol_eq_swappable(a, b)) {
@@ -403,7 +418,7 @@ static u8 fol_match_atom_any(Term a, Term b, RewriteSubst *subst, u32 nvars) {
 
 static u8 fol_subsume_rec(const FolClause *c1, const u8 *order,
                           const u64 *cand, u32 k, const FolLit *c2_lits,
-                          u64 used, RewriteSubst *subst, u32 nvars) {
+                          u64 used, FolSubst *subst, u32 nvars) {
   if (k >= c1->n_lits) return 1u;
   const FolLit *l1 = &c1->lits[order[k]];
   u64 m = cand[order[k]] & ~used;
@@ -411,7 +426,7 @@ static u8 fol_subsume_rec(const FolClause *c1, const u8 *order,
     u32 j = (u32)__builtin_ctzll(m);
     m &= m - 1ull;
     if (cnf_late_tick()) return 0u;
-    Term snap[REWRITE_MAX_VAR];
+    Term snap[FOL_MAX_VAR];
     if (nvars > 0u) memcpy(snap, subst->bindings, nvars * sizeof(Term));
     u8 nsw = fol_eq_swappable(l1->atom, c2_lits[j].atom) ? 2u : 1u;
     for (u8 sw = 0u; sw < nsw; sw++) {
@@ -426,13 +441,13 @@ static u8 fol_subsume_rec(const FolClause *c1, const u8 *order,
   return 0u;
 }
 
-// Max variable id + 1 across the clause (clamped to REWRITE_MAX_VAR).
+// Max variable id + 1 across the clause (clamped to FOL_MAX_VAR).
 // Canon clauses have dense ids, so this equals the distinct-variable
 // count.
 static u32 fol_term_nvars(Term t) {
   if (term_tag(t) == TAG_FVR) {
     u32 id = term_ext(t);
-    return (id >= REWRITE_MAX_VAR) ? REWRITE_MAX_VAR : id + 1u;
+    return (id >= FOL_MAX_VAR) ? FOL_MAX_VAR : id + 1u;
   }
   if (term_tag(t) != TAG_CTR) return 0u;
   u32 m = 0u;
@@ -466,8 +481,8 @@ fn u8 fol_subsumes_frozen_nv(const FolClause *c1, const FolLit *frozen,
   if (c1->n_lits > n2) return 0u;
   if (c1->n_lits == 0u) return 1u;   // empty subsumes everything
   if (n2 > FOL_MAX_LITS) return 0u;
-  RewriteSubst subst;
-  if (nvars > REWRITE_MAX_VAR) nvars = REWRITE_MAX_VAR;
+  FolSubst subst;
+  if (nvars > FOL_MAX_VAR) nvars = FOL_MAX_VAR;
   u64 cand[FOL_MAX_LITS];
   u8  order[FOL_MAX_LITS];
   u32 cnt[FOL_MAX_LITS];
@@ -533,7 +548,7 @@ static u32 fol_subresolve_pivot(const FolClause *side, const FolLit *target,
   }
   u64 same[FOL_MAX_LITS], opposite[FOL_MAX_LITS];
   u32 forced = FOL_MAX_LITS;
-  RewriteSubst subst;
+  FolSubst subst;
   for (u32 i = 0; i < side->n_lits; i++) {
     FolLit lit = side->lits[i];
     Term a = lit.atom;
@@ -722,12 +737,12 @@ fn FolClause *fol_eq_factor_sides(const FolClause *c, u32 i, u8 fi,
   Term s2 = term_ctr_at(lj->atom, fj ? 1u : 0u);
   Term t2 = term_ctr_at(lj->atom, fj ? 0u : 1u);
 
-  RewriteSubst subst = {{0}};
-  if (!thvm_unify(s1, s2, &subst)) return NULL;
+  FolSubst subst = {{0}};
+  if (!fol_unify(s1, s2, &subst)) return NULL;
 
-  Term t1_sub = thvm_unify_apply(t1, &subst);
-  Term t2_sub = thvm_unify_apply(t2, &subst);
-  Term s1_sub = thvm_unify_apply(s1, &subst);
+  Term t1_sub = fol_unify_apply(t1, &subst);
+  Term t2_sub = fol_unify_apply(t2, &subst);
+  Term s1_sub = fol_unify_apply(s1, &subst);
 
   // The new clause has same size as c: keeps `i`, drops `j`, and
   // adds the witness ¬(t1 = t2).  Net: -1 + 1 = 0.
@@ -743,7 +758,7 @@ fn FolClause *fol_eq_factor_sides(const FolClause *c, u32 i, u8 fi,
       r->lits[idx].atom = term_new_ctr(eq_lab, kids, 2u);
       r->lits[idx].sign = 0u;
     } else {
-      r->lits[idx].atom = thvm_unify_apply(c->lits[k].atom, &subst);
+      r->lits[idx].atom = fol_unify_apply(c->lits[k].atom, &subst);
       r->lits[idx].sign = c->lits[k].sign;
     }
     idx++;
@@ -772,8 +787,8 @@ fn FolClause *fol_reflex_resolve(const FolClause *c, u32 idx) {
   Term atom = c->lits[idx].atom;
   if (!fol_atom_is_eq(atom)) return NULL;
 
-  RewriteSubst subst = {{0}};
-  if (!thvm_unify(term_ctr_at(atom, 0u), term_ctr_at(atom, 1u), &subst)) {
+  FolSubst subst = {{0}};
+  if (!fol_unify(term_ctr_at(atom, 0u), term_ctr_at(atom, 1u), &subst)) {
     return NULL;
   }
   FolClause *r = fol_clause_new(c->n_lits - 1u);
@@ -781,7 +796,7 @@ fn FolClause *fol_reflex_resolve(const FolClause *c, u32 idx) {
   u32 j = 0u;
   for (u32 k = 0; k < c->n_lits; k++) {
     if (k == idx) continue;
-    r->lits[j].atom = thvm_unify_apply(c->lits[k].atom, &subst);
+    r->lits[j].atom = fol_unify_apply(c->lits[k].atom, &subst);
     r->lits[j].sign = c->lits[k].sign;
     j++;
   }
@@ -809,9 +824,9 @@ fn FolClause *fol_reflex_resolve(const FolClause *c, u32 idx) {
 static Term fol_rewrite_once(Term term, Term s, Term t);
 
 static Term fol_rewrite_at_root(Term term, Term s, Term t) {
-  RewriteSubst subst = {{0}};
-  if (thvm_match(s, term, &subst)) {
-    return thvm_subst_apply(t, &subst);
+  FolSubst subst = {{0}};
+  if (fol_match(s, term, &subst)) {
+    return fol_subst_apply(t, &subst);
   }
   return term;
 }
