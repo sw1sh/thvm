@@ -220,10 +220,11 @@ or unsatisfiable, and the slot claimed only KRS models. On a second run
 over them the size test keeps every KRS problem and drops 365 of the 465
 theorems and unsatisfiable problems the old test held on.
 
-The portfolio's late slot after the clausal lanes (`min(24, 0.28 * wall)`
-for input without a conjecture) is skipped when the climb refuted every
-size up to 9 (`FMB_DEEP_N`) and past the input's constant count, on input
-that is not monotone, with no multi-sorted vector left (`fmb_deep`).
+The portfolio's late slot after the clausal lanes (`min(24, 0.20 * wall)`
+for input without a conjecture, at most 0.75 of the time left) is skipped
+when the climb refuted every size up to 9 (`FMB_DEEP_N`) and past the
+input's constant count, on input that is not monotone, with no
+multi-sorted vector left (`fmb_deep`).
 Splitting cuts the ground set of the LAT lattice identities about 9 times
 (4.1 million literals at size 9 against 35.8 million), so the first slot
 refutes sizes 1 to 11 where it used to stop on the ground budget at 9, and

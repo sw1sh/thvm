@@ -23,6 +23,10 @@
 # resume's slot is 0.22 of it, 3.3 s: LAT122-1 has no model within 15 s, so
 # its resume runs to the end of its slot.  The slot was 1.2 s while the
 # portfolio took the wall the load left (under 15 s) for a shorter one.
+# Without a conjecture the late slot in section 6 takes 0.20 of the wall:
+# GRP049-1 (a single group axiom, 2 clauses) has no model, and the
+# completion lanes after the slot prove it, ueq-wm at about 13.5 s of a
+# 15 s wall; with 0.28 of the wall (4.2 s) the slot left them until 14.1 s.
 # The problems are TPTP's, their axioms inlined (tests/atp/data/inproc_fmb/).
 #
 # Usage: tests/atp/atp_inproc_fmb_slots.sh [bin/tptp_inproc]
@@ -83,6 +87,18 @@ if [ "$status" != "Satisfiable" ] && ! awk -v s="${slot:-0}" 'BEGIN { exit !(s >
   fail=1
 else
   echo "  ok: LAT122-1's fmb resume runs ${slot:-?} s at --wall=15 (${status:-no status})"
+fi
+
+out=$(THVM_TPTP_TRACE=1 "$BIN" --wall=15 "$DATA/GRP049-1.p" 2>&1)
+status=$(printf '%s\n' "$out" | sed -n 's/^% SZS status \([A-Za-z]*\).*/\1/p' | head -1)
+winner=$(printf '%s\n' "$out" | sed -n 's/^tptp lane \([^ ]*\) .* r=[1-9].*/\1/p' | head -1)
+slot=$(printf '%s\n' "$out" | awk '$1 == "tptp" && $3 == "fmb-resume" { sub(/\.\.$/, "", $4); printf "%.2f", $5 - $4 }')
+if [ "$status" != "Unsatisfiable" ] || [ "${winner#ueq-}" = "$winner" ] ||
+   ! awk -v s="${slot:-9}" 'BEGIN { exit !(s <= 3.2) }'; then
+  echo "  FAIL: GRP049-1 gives ${status:-no status} (lane ${winner:-none}) after a ${slot:-no} s late slot at --wall=15"
+  fail=1
+else
+  echo "  ok: GRP049-1 is proved by lane $winner after a $slot s late slot at --wall=15"
 fi
 
 if [ $fail -ne 0 ]; then

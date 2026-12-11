@@ -2071,7 +2071,7 @@ static const char *tptp_solve(const char *text, double deadline, TptpSolveOption
     if (pre != NULL && (g_fmb.resumable || g_fmb_wall_stopped) && !g_fmb_deep && cli_wall_now() < deadline &&
         !embedded_abort_requested()) {
       double fmb_cap = !g_cli_fof_conjecture ? 24.0 : 18.0;
-      double fmb_frac = !g_cli_fof_conjecture ? 0.28 : 0.20;
+      double fmb_frac = 0.20;
       double fmb_rem_frac = !g_cli_fof_conjecture ? 0.75 : 0.55;
       double fmb_more = fmin(fmb_cap, fmin(fmb_frac * wall, fmb_rem_frac * (deadline - cli_wall_now())));
       double fmb_end = cli_wall_now() + fmb_more;
