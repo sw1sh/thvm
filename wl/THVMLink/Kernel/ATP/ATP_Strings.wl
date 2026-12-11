@@ -35,8 +35,10 @@ Returns a Failure when the goal is not proved.  Intermediate CenterDot re-bracke
    here creates them in WolframInstitute`THVMLink`ATP` (the current context), and
    ATP.wl later attaches its definitions to the SAME symbols.
    Without this, the Private bodies below would mint shadow
-   WolframInstitute`THVMLink`ATP`Private` copies and call an undefined function. *)
+   WolframInstitute`THVMLink`ATP`Private` copies and call an undefined function.
+   TProofObject.wl, which also loads later, owns TProofObject. *)
 TFindProof;
+TProofObject;
 
 Begin["`Private`"];
 
