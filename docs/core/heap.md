@@ -51,7 +51,9 @@ Heap walks outside the scheduler (`nf`'s step session, `heap_replace`,
 `redex_enumerate`, `mark_heap_rooted_preserve`) start at `gc_live_start()`, the
 active semi-space's first node cell, so they cost the live cells in either half.
 `TReclaim` collects the same way before it frees the buffers nothing reaches. A permanent tail past the semi-spaces (`THVM_HEAP_PERM_CELLS`, `heap_perm_alloc`)
-holds atom-only nodes that are never collected.
+holds atom-only nodes that are never collected. `heap_perm_reset` hands it out from its start
+again: THVMLink's ATP recycle hook calls it when a run reclaims the previous run's heap, whose
+proof-only trace was the tail's content, so a session holds one run's trace, not every run's.
 
 ## Read / write
 

@@ -374,6 +374,9 @@ EXTERN_C DLLEXPORT int thvm_wl_atp_heap_recycle(WolframLibraryData libData,
     // this local so the invariant holds even if init's set changes.)
     thvm_kbo_invalidate();
     g_atp_heap_base = (uint64_t)HEAP_NEXT;
+    // The previous run's proof-only trace in the permanent tail died with
+    // its heap terms; reusing the tail keeps a session at one run's memory.
+    heap_perm_reset();
     branch = "collect";
   } else {
     // GC disabled (single-region heap, no semi-space swaps): the absolute
@@ -381,6 +384,7 @@ EXTERN_C DLLEXPORT int thvm_wl_atp_heap_recycle(WolframLibraryData libData,
     // the KBO memo epoch on a real pop.
     if (g_atp_heap_base <= hn) thvm_atp_heap_reset(g_atp_heap_base);
     else { thvm_kbo_invalidate(); g_atp_heap_base = hn; }
+    heap_perm_reset();
     branch = "pop";
   }
   if (getenv("THVM_ATP_RECYCLE_DEBUG"))

@@ -4,6 +4,7 @@
 #include "test.h"
 
 int main(void) {
+  thvm_heap_request_perm_cells(1u << 20);
   thvm_init();
 
   TEST_BEGIN("heap/alloc-bumps-and-returns-distinct-locs");
@@ -29,6 +30,15 @@ int main(void) {
   Term cell = heap_read(b);
   CHECK_EQ(term_sub_get(cell), 1);
   CHECK_EQ(term_tag(cell),     TAG_ERA);
+
+  // The permanent tail holds a proof run's trace; the next run starts it over.
+  TEST_BEGIN("heap/perm-reset-hands-out-the-tail-from-its-start");
+  u64 p1 = heap_perm_alloc(4);
+  u64 p2 = heap_perm_alloc(4);
+  CHECK(p1 != 0);
+  CHECK_EQ(p2, p1 + 4);
+  heap_perm_reset();
+  CHECK_EQ(heap_perm_alloc(4), p1);
 
   thvm_free();
   TEST_REPORT();

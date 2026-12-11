@@ -1556,6 +1556,7 @@ fn u64  thvm_heap_cells(void);
 // THVM_HEAP_PERM_CELLS, default 0.  thvm_heap_map_cells is the mapping
 // size; heap_perm_alloc bump-allocates atom-only nodes there (0 = none).
 fn u64  heap_perm_alloc(u64 n);
+fn void heap_perm_reset(void);
 fn int  gc_enabled(void);
 fn u64  gc_from_start(void);
 fn u64  gc_from_end(void);

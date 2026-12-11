@@ -207,6 +207,10 @@ fn u64 heap_perm_alloc(u64 n) {
   return loc;
 }
 
+// Hands the tail out from its start again, once nothing reads what it holds:
+// a run's proof-only trace is dead when the next run reclaims its heap.
+fn void heap_perm_reset(void) { HEAP_PERM_USED = 0; }
+
 
 fn void gc_reset(void) {
   GC_ENABLED    = 0;
