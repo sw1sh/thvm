@@ -103,5 +103,21 @@ VerificationTest[
     TestID -> "extern-pin/unpinned-wrapper-drop-keeps-other-pins"
 ]
 
+(* === reloading the package drops every LibraryFunction, so the engine unloads the library and
+       loads it again, perhaps at another address: a wrapper made after that pins through the
+       managers of the library now loaded, and its release reaches them === *)
+
+VerificationTest[
+    TInit[];
+    Get["WolframInstitute`THVMLink`"];
+    TInit[];
+    Module[{before = TExternPinCount[], held},
+        Module[{t = TEra[]}, held = TExternPinCount[] - before];
+        {held, TExternPinCount[] - before}
+    ],
+    {1, 0},
+    TestID -> "extern-pin/library-reload-registers-managers-again"
+]
+
 End[];
 EndPackage[];

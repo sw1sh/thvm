@@ -61,6 +61,14 @@ stays: the kernel's entry keeps its source graph until `TReset[]`. A dropped
 wrapper releases its pin at once (the `ExternPin` manager), so the pin table
 is exactly the wrappers still held.
 
+The engine unloads the library once no `LibraryFunction` loaded from it is
+left (reloading the package drops them all), freeing the heap through
+`WolframLibrary_uninitialize`, and the next call loads it again, possibly at
+another address. Each load therefore registers its own `ExternPin`,
+`AtpSystem` and `thvm_pri_cb` managers and takes them away when it is
+unloaded; a load that finds one of the names still registered fails, since
+the engine would keep calling the old address.
+
 ## Metal Accounting
 
 Metal has a different lifetime problem: command buffers can still be

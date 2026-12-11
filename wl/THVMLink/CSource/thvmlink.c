@@ -84,19 +84,37 @@ static mbool pri_cb_manager(WolframLibraryData libData, mint id, MTensor data) {
 // system when its "AtpSystem" managed expression is collected.
 static void atp_sys_manager(WolframLibraryData libData, mbool mode, mint id);
 
+// The engine unloads the library once no LibraryFunction loaded from it is left
+// (a package reload drops them all) and may map it again at another address, so
+// each load registers its own managers and takes them away when it is unloaded.
+// A name still registered at load would keep the engine calling the old address:
+// the load fails instead.
 EXTERN_C DLLEXPORT int WolframLibrary_initialize(WolframLibraryData libData) {
   CACHED_LIB_DATA = libData;
-  libData->registerLibraryExpressionManager("ExternPin", extern_pin_manager);
+  if (libData->registerLibraryExpressionManager("ExternPin", extern_pin_manager) != 0) {
+    return LIBRARY_FUNCTION_ERROR;
+  }
+  if (libData->registerLibraryExpressionManager("AtpSystem", atp_sys_manager) != 0) {
+    libData->unregisterLibraryExpressionManager("ExternPin");
+    return LIBRARY_FUNCTION_ERROR;
+  }
+  if (libData->registerLibraryCallbackManager("thvm_pri_cb", pri_cb_manager) != 0) {
+    libData->unregisterLibraryExpressionManager("AtpSystem");
+    libData->unregisterLibraryExpressionManager("ExternPin");
+    return LIBRARY_FUNCTION_ERROR;
+  }
   // Every Term the Wolfram Language holds is pinned through its wrapper, so a
   // realize may collect to keep the live cells in the low semi-space.
   thvm_gc_low_space(1);
-  libData->registerLibraryExpressionManager("AtpSystem", atp_sys_manager);
-  libData->registerLibraryCallbackManager("thvm_pri_cb", pri_cb_manager);
   return LIBRARY_NO_ERROR;
 }
 
+// The managers go before the heap: releasing their handles reaches the pin table
+// and the kept ATP systems.
 EXTERN_C DLLEXPORT void WolframLibrary_uninitialize(WolframLibraryData libData) {
-  (void)libData;
+  libData->unregisterLibraryCallbackManager("thvm_pri_cb");
+  libData->unregisterLibraryExpressionManager("AtpSystem");
+  libData->unregisterLibraryExpressionManager("ExternPin");
   if (HEAP != NULL) {
     thvm_free();
   }
