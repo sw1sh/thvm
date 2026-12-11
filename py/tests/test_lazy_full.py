@@ -10,7 +10,7 @@ import unittest
 import numpy as np
 
 import helpers  # noqa: F401
-from thvm import Tensor, dtypes
+from thvm import GlobalCounters, Tensor, dtypes
 
 X = np.array([[1.0, -2.0, 3.0], [0.5, 4.0, -1.0]], np.float32)
 
@@ -25,6 +25,35 @@ class TestLazyFull(unittest.TestCase):
         b = Tensor.zeros(3)
         ((Tensor(X) + b) ** 2).sum().backward()
         np.testing.assert_allclose(b.grad.numpy(), (2 * X).sum(0), rtol=1e-6)
+
+    def test_backward_realizes_no_full_off_the_loss_graph(self):
+        # tinygrad's backward differentiates the in-scope tensors of the loss graph (tensor.py:537-540)
+        # and realizes nothing: a full the loss never reads stays lazy, and one assigned to since
+        # (BatchNorm's running statistics) keeps its write pending.
+        x = Tensor(X)
+        unused = Tensor.ones(4)
+        state = Tensor.zeros(3)
+        state.assign(state * 0.5 + x.sum(0))
+        loss = (x * x).sum()
+        k = GlobalCounters.kernel_count
+        loss.backward()
+        self.assertEqual(GlobalCounters.kernel_count, k)
+        np.testing.assert_allclose(x.grad.numpy(), 2 * X, rtol=1e-6)
+        np.testing.assert_allclose(state.numpy(), X.sum(0), rtol=1e-6)
+        np.testing.assert_array_equal(unused.numpy(), np.ones(4, np.float32))
+
+    def test_backward_leaves_an_assigned_full_pending(self):
+        # An assigned full is a pending write, no longer a full: backward realizes none of it even
+        # when the loss reads it.  A realized one written again is the optimizer's BatchNorm buffer.
+        x = Tensor(X)
+        state = Tensor.zeros(2, 3).realize()
+        state.assign(x * 2)
+        state.assign(state + 1)
+        loss = (x * state).sum()
+        k = GlobalCounters.kernel_count
+        loss.backward()
+        self.assertEqual(GlobalCounters.kernel_count, k)
+        np.testing.assert_allclose(state.numpy(), X * 2 + 1, rtol=1e-6)
 
     def test_assign_initializes(self):
         m = Tensor.zeros(2, 3)

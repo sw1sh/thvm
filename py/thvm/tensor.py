@@ -542,6 +542,7 @@ class Tensor(OpMixin, metaclass=_TensorMeta):
         """self becomes a pending write of src into a new buffer of its own."""
         self.term = _TH.binary(K.ASSIGN, _TH.ten_create(self._dtype.thvm_id, list(self._shape)), src)
         _PENDING_ASSIGNS[id(self)] = self
+        _LAZY_FULLS.pop(id(self), None)
         _refresh_views(self)
 
     def assign(self, x: "Tensor") -> "Tensor":
@@ -601,6 +602,7 @@ class Tensor(OpMixin, metaclass=_TensorMeta):
         # into the first's AFTER (tensor.py:259-270), so the first fires before it.
         self.term = _TH.binary(K.ASSIGN, self.term, x.term)
         _PENDING_ASSIGNS[id(self)] = self
+        _LAZY_FULLS.pop(id(self), None)
         return self
 
     def replace(self, x: "Tensor") -> "Tensor":
@@ -630,10 +632,14 @@ class Tensor(OpMixin, metaclass=_TensorMeta):
                 raise RuntimeError(
                     "backward(): implicit gradient only for scalar outputs")
             gradient = self.const_like(1.0)
-        # A float full still lazy is a constant node with no inputs: its buffer takes its place,
-        # cutting no other path, so it is a leaf as tinygrad's backward sees it (tensor.py:457-460).
+        # A float full the loss reads, still lazy, is a constant node with no inputs: its buffer
+        # takes its place, cutting no other path, so it is a leaf as tinygrad's backward sees it (an
+        # expanded CONST is no bare CONST, tensor.py:539-540).  One the loss never reads stays lazy:
+        # tinygrad's backward takes only tensors of the loss graph and realizes nothing.
         root = self.term
         lazy = [t for t in list(_LAZY_FULLS.values()) if int(_TH.term_tag(t.term)) != _TAG_TEN]
+        if lazy:
+            lazy = [t for t, h in zip(lazy, _TH.uop_reaches([root], [t.term for t in lazy])) if h]
         # The other float tensors in scope but a bare CONST get .grad too, interior ones as the
         # cotangent their node gathers (tensor.py:537-540).
         ids = {id(t) for t in lazy}
