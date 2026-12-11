@@ -1,14 +1,15 @@
 #!/bin/bash
 # The in-process FOF/CNF portfolio (tptp_solve section 6 in
 # wl/THVMLink/CSource/thvmlink_tptp.c) runs the age-depth lanes
-# FOF_SUP_VAMP_SINE (vamp-s-*) after FOF_SUP_VAMP.  COL043-2 of TPTP (a
-# combinator fixed point, 4 clauses) is proved by vamp-s-urr in a fraction
-# of a second, and within 15 s by no earlier lane of the portfolio but
-# vamp-urr, which proves it under Vampire's order (TPTP_VORDER_LANES).  The
-# lane vamp-s-urr alone (THVM_TPTP_LANE) proves it too, and so does the same
-# configuration spelled out by its fields (THVM_TPTP_LANE=cfg:..., which
-# tools/casc/vstrat.py spec writes from a Vampire strategy string); a spec
-# with an unknown field is an Error.
+# FOF_SUP_VAMP_SINE (vamp-s-*) after FOF_SUP_VAMP.  LAT030-1 of TPTP (a
+# single axiom for weakly associative lattices, 2 clauses) is proved by
+# vamp-s-n10w alone in 228 given-clause steps, under 0.1 s, and by no earlier
+# lane of the portfolio at a 30 s wall: the trace shows the portfolio's
+# proof comes from that list.  COL043-2 (a combinator fixed point, 4
+# clauses) is proved by the lane vamp-s-urr alone (THVM_TPTP_LANE), and so
+# does the same configuration spelled out by its fields
+# (THVM_TPTP_LANE=cfg:..., which tools/casc/vstrat.py spec writes from a
+# Vampire strategy string); a spec with an unknown field is an Error.
 #
 # After FOF_SUP_VAMP the portfolio runs TPTP_VCASC_LANES, Vampire 5.0.1's
 # casc strategies as the engine runs them.  SEU058+1 of TPTP (Mizar's
@@ -18,6 +19,12 @@
 # TPTP_VCASC2_LANES follows: LCL895+1 (an equational hoop theorem, 9
 # formulas) is proved by vc-dis+1011_93 alone in about 0.05 s, and the
 # portfolio without that list times out on it at a 30 s wall.
+# TPTP_VORDER_DUAL_LANES follows, a lane of FOF_SUP_VAMP and one of
+# FOF_SUP_VAMP_XTRA in the other mode of Vampire's passive container and
+# generation order: at a 15 s wall
+# vamp-lpo-sac-vo (with them) proves NUM860+1 (14 formulas) and
+# vamp-x-urrs2a-nv (without them) proves PRO002+3 (69 formulas), each alone
+# too; no earlier lane of the portfolio proves either.
 #
 # Usage: tests/atp/atp_inproc_fof_sched.sh [bin/tptp_inproc]
 #   WALL (default 30) is the portfolio's --wall; the lanes' slices are
@@ -30,14 +37,25 @@ WALL=${WALL:-30}
 PROB=$ROOT/tests/atp/data/fof/COL043-2.p
 fail=0
 
-out=$(THVM_TPTP_TRACE=1 "$BIN" --wall="$WALL" "$PROB" 2>&1)
+LAT=$ROOT/tests/atp/data/fof/LAT030-1.p
+out=$(THVM_TPTP_TRACE=1 "$BIN" --wall="$WALL" "$LAT" 2>&1)
 status=$(printf '%s\n' "$out" | sed -n 's/^% SZS status \([A-Za-z]*\).*/\1/p' | head -1)
 winner=$(printf '%s\n' "$out" | sed -n 's/^tptp lane \([^ ]*\) .* r=[1-9].*/\1/p' | head -1)
+case "$status:$winner" in
+  Unsatisfiable:vamp-s-*)
+    echo "  ok: the portfolio proves LAT030-1 in FOF_SUP_VAMP_SINE (lane $winner)" ;;
+  *)
+    echo "  FAIL: the portfolio gives ${status:-no status} on LAT030-1 at --wall=$WALL (lane ${winner:-none}, not vamp-s-*)"
+    fail=1 ;;
+esac
+
+status=$(THVM_TPTP_LANE=vamp-s-n10w "$BIN" --wall=10 "$LAT" 2>/dev/null |
+         sed -n 's/^% SZS status \([A-Za-z]*\).*/\1/p' | head -1)
 if [ "$status" != "Unsatisfiable" ]; then
-  echo "  FAIL: the portfolio gives ${status:-no status} on COL043-2 at --wall=$WALL"
+  echo "  FAIL: the lane vamp-s-n10w alone gives ${status:-no status} on LAT030-1"
   fail=1
 else
-  echo "  ok: the portfolio proves COL043-2 (lane ${winner:-?})"
+  echo "  ok: the lane vamp-s-n10w alone proves LAT030-1"
 fi
 
 status=$(THVM_TPTP_LANE=vamp-s-urr "$BIN" --wall=10 "$PROB" 2>/dev/null |
@@ -117,6 +135,28 @@ if [ "$status" != "Theorem" ]; then
 else
   echo "  ok: the lane vc-dis+1011_93 alone proves LCL895+1"
 fi
+
+for pl in NUM860+1:vamp-lpo-sac-vo PRO002+3:vamp-x-urrs2a-nv; do
+  p=${pl%%:*}
+  lane=${pl#*:}
+  out=$(THVM_TPTP_TRACE=1 "$BIN" --wall=15 "$ROOT/tests/atp/data/fof/$p.p" 2>&1)
+  status=$(printf '%s\n' "$out" | sed -n 's/^% SZS status \([A-Za-z]*\).*/\1/p' | head -1)
+  winner=$(printf '%s\n' "$out" | sed -n 's/^tptp lane \([^ ]*\) .* r=[1-9].*/\1/p' | head -1)
+  if [ "$status" != "Theorem" ] || [ "$winner" != "$lane" ]; then
+    echo "  FAIL: the portfolio gives ${status:-no status} on $p at --wall=15 (lane ${winner:-none}), not a proof by $lane"
+    fail=1
+  else
+    echo "  ok: the portfolio proves $p (lane $winner)"
+  fi
+  status=$(THVM_TPTP_LANE=$lane "$BIN" --wall=10 "$ROOT/tests/atp/data/fof/$p.p" 2>/dev/null |
+           sed -n 's/^% SZS status \([A-Za-z]*\).*/\1/p' | head -1)
+  if [ "$status" != "Theorem" ]; then
+    echo "  FAIL: the lane $lane alone gives ${status:-no status} on $p"
+    fail=1
+  else
+    echo "  ok: the lane $lane alone proves $p"
+  fi
+done
 
 if [ $fail -ne 0 ]; then
   exit 1
