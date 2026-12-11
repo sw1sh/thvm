@@ -223,7 +223,8 @@ symbols by their precedence with the precedence-maximal unary symbol at weight 0
 `kmz=on`) under goal transformation and the LRS loop, `lpo-goal` and `lpo-ground` order by LPO, and
 `narrowq` closes an existential goal by best-first narrowing (the critical-goal queue) and gives up
 at once on a ground one. A step that gives up early hands its time on. Then the finite-model finder
-resumes (0.22 of the wall, at most 14 s), and the clausal configurations of `TPTP_UEQ_CLAUSAL` and
+resumes (0.22 of the wall the load left when it is 12 s or more, at most 14 s; 0.08 and at most
+1.5 s on a shorter one), and the clausal configurations of `TPTP_UEQ_CLAUSAL` and
 the superposition lists share the rest. The steps fill at most 0.72 of the wall: on a satisfiable
 unit-equality problem (SAT and FNT have some) no completion lane gives up, so the steps run to their
 ends, and the resume, which finds most of those models within a second or two, needs the time left.

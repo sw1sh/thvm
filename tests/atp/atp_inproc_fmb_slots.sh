@@ -19,8 +19,11 @@
 # On a pure unit-equality problem the completion steps leave the finder's
 # resume its slot: LAT101-1 is satisfiable, no completion lane gives up on
 # it, and its model takes the resume 0.04 s.  Steps that filled 0.96 of a
-# 15 s wall left the resume nothing, and it timed out.  The problems are
-# TPTP's, their axioms inlined (tests/atp/data/inproc_fmb/).
+# 15 s wall left the resume nothing, and it timed out.  At a 15 s wall the
+# resume's slot is 0.22 of it, 3.3 s: LAT122-1 has no model within 15 s, so
+# its resume runs to the end of its slot.  The slot was 1.2 s while the
+# portfolio took the wall the load left (under 15 s) for a shorter one.
+# The problems are TPTP's, their axioms inlined (tests/atp/data/inproc_fmb/).
 #
 # Usage: tests/atp/atp_inproc_fmb_slots.sh [bin/tptp_inproc]
 #   WALL (default 30) is the portfolio's --wall; the slots are fractions of
@@ -70,6 +73,16 @@ if [ "$status" != "Satisfiable" ]; then
   fail=1
 else
   echo "  ok: LAT101-1 is Satisfiable at --wall=15"
+fi
+
+out=$(THVM_TPTP_TRACE=1 "$BIN" --wall=15 "$DATA/LAT122-1.p" 2>&1)
+status=$(printf '%s\n' "$out" | sed -n 's/^% SZS status \([A-Za-z]*\).*/\1/p' | head -1)
+slot=$(printf '%s\n' "$out" | awk '$1 == "tptp" && $3 == "fmb-resume" { sub(/\.\.$/, "", $4); printf "%.2f", $5 - $4 }')
+if [ "$status" != "Satisfiable" ] && ! awk -v s="${slot:-0}" 'BEGIN { exit !(s >= 2.5) }'; then
+  echo "  FAIL: LAT122-1's fmb resume runs ${slot:-no} s at --wall=15, not its 3.3 s slot"
+  fail=1
+else
+  echo "  ok: LAT122-1's fmb resume runs ${slot:-?} s at --wall=15 (${status:-no status})"
 fi
 
 if [ $fail -ne 0 ]; then

@@ -1358,7 +1358,8 @@ static const char *tptp_solve(const char *text, double deadline, TptpSolveOption
       g_fmb_wall_stopped = 0;
     }
     if ((g_fmb.resumable || g_fmb_wall_stopped) && count <= 600 && cli_wall_now() < deadline && !embedded_abort_requested()) {
-      double fmb_more = wall >= 15.0 ? fmin(14.0, 0.22 * wall) : fmin(1.5, 0.08 * wall);
+      // wall is what the load left of --wall: under 15 s at a 15 s wall.
+      double fmb_more = wall >= 12.0 ? fmin(14.0, 0.22 * wall) : fmin(1.5, 0.08 * wall);
       int ok = g_fmb.resumable
                  ? tptp_resume_fmb_slice(pre, 0, cli_wall_now() + fmb_more, deadline, heap_base)
                  : tptp_run_fmb_slice(clauses, count, pre, 0, cli_wall_now() + fmb_more, deadline, heap_base);
