@@ -25,7 +25,23 @@ allFiles     = Join[
 pendingFiles = Select[allFiles, StringStartsQ[FileBaseName[#], "pending_"] &];
 regularFiles = Complement[allFiles, pendingFiles];
 
-runReport[files_List] := If[ files === {}, Null, TestReport[files]]
+(* A file's top-level assignments (a = TTensorCreate[...]) would reach a later file that
+   uses the same names as bare symbols, which it does not meet when run alone.  After each
+   file, every Global` symbol without a definition before it is cleared: the runner's own
+   symbols and the package's keep theirs (the ATP code names Global`a .. Global`z, so
+   those exist before any test).  The locals are With constants, which nothing clears.
+   The library's state carries over, as in one session. *)
+definedQ[name_String] := ToExpression[name, InputForm,
+    Function[s, {OwnValues[s], DownValues[s], UpValues[s], SubValues[s]} =!= {{}, {}, {}, {}}, HoldAll]]
+
+runFile[file_String] := With[{keep = Select[Names["Global`*"], definedQ]},
+    With[{results = Values[TestReport[file]["TestResults"]]},
+        Quiet[ClearAll @@ Complement[Names["Global`*"], keep]];
+        results
+    ]
+]
+
+runReport[files_List] := If[ files === {}, Null, TestReport[Join @@ (runFile /@ files)]]
 
 reg = runReport[regularFiles];
 pen = runReport[pendingFiles];
