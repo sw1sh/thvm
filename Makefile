@@ -278,6 +278,13 @@ all: $(TESTS)
 
 UNAME_S := $(shell uname -s)
 UNAME_M := $(shell uname -m)
+# Shared objects reach their thread-locals through TLS descriptors on x86-64
+# ELF.  With the default __tls_get_addr, glibc takes its slow path on every
+# access once a later dlopen adds another module with thread-locals (glibc
+# bug 19924): in a Wolfram kernel the first CreateDataStructure made every
+# later proof search about 30% slower.  aarch64 uses descriptors already;
+# compilers without the flag (Darwin, older clang) get nothing.
+SO_TLS_FLAGS := $(shell $(CC) -mtls-dialect=gnu2 -x c -c -o /dev/null /dev/null 2>/dev/null && echo -mtls-dialect=gnu2)
 ifeq ($(UNAME_S),Darwin)
   ifeq ($(UNAME_M),arm64)
     WL_PLATFORM ?= MacOSX-ARM64
@@ -334,7 +341,7 @@ $(WL_LIB): $(WL_SRC) $(WL_SRC_ATP) $(WL_TPTP_SRC) $(SRC) $(METAL_OBJ) $(METAL_LI
 	  echo "ERROR: LibraryLink headers not found at $(WL_INCLUDE).  Set WOLFRAM_APP to a Wolfram install, or WL_INCLUDE to the directory holding WolframLibrary.h"; \
 	  exit 1; \
 	fi
-	$(CC) $(CFLAGS) -fPIC $(WL_DYLIB_FLAGS) \
+	$(CC) $(CFLAGS) -fPIC $(WL_DYLIB_FLAGS) $(SO_TLS_FLAGS) \
 	  -DACCELERATE_NEW_LAPACK $(if $(filter Darwin,$(UNAME_S)),,-D_GNU_SOURCE) \
 	  $(WL_TRACE_DEF) \
 	  $(ATP_DEFINES) \
@@ -463,7 +470,7 @@ wl-mac: $(WL_SRC) $(WL_TPTP_SRC) $(SRC) $(METAL_LIBPATH) build/thvm_runtime_blob
 
 wl-linux-x64: build/thvm_runtime_blob_elf.c $(WL_SRC) $(WL_TPTP_SRC) $(SRC)
 	@mkdir -p $(WL_RES)/Linux-x86-64
-	$(ZIG) cc -target x86_64-linux-gnu $(WL_XCC_FLAGS) -fPIC -shared \
+	$(ZIG) cc -target x86_64-linux-gnu $(WL_XCC_FLAGS) -fPIC -shared -mtls-dialect=gnu2 \
 	  -o $(WL_RES)/Linux-x86-64/THVMLink.so \
 	  $(WL_SRC) build/thvm_runtime_blob_elf.c -lm
 
@@ -493,7 +500,7 @@ wl-linux-cuda: build/thvm_runtime_blob_elf.c $(WL_SRC) $(WL_TPTP_SRC)
 	@if [ -z "$(HAVE_CUDA)" ]; then echo "ERROR: CUDA toolkit not found under $(CUDA_HOME) (set CUDA_HOME)"; exit 1; fi
 	@if [ ! -d "$(WL_INCLUDE)" ]; then echo "ERROR: Wolfram LibraryLink headers not found at $(WL_INCLUDE) (set WOLFRAM_APP)"; exit 1; fi
 	@mkdir -p $(WL_RES)/Linux-x86-64
-	$(CC) -std=c11 -O2 -w -fPIC -shared -D_GNU_SOURCE $(CUDA_DEFINES) \
+	$(CC) -std=c11 -O2 -w -fPIC -shared $(SO_TLS_FLAGS) -D_GNU_SOURCE $(CUDA_DEFINES) \
 	  $(ATP_DEFINES) $(WL_ATP_DEFINES) \
 	  -I"$(WL_INCLUDE)" \
 	  -o $(WL_RES)/Linux-x86-64/THVMLink-cuda.so \
@@ -685,7 +692,7 @@ ifeq ($(shell uname -s),Linux)
 PY_SO           := py/thvm/libthvm_py.so
 PY_THVM_OBJ     := $(BUILD)/py_thvm.o
 $(PY_THVM_OBJ): py/csource/thvm_py.c $(SRC) | $(BUILD)
-	$(CC) -fPIC -O2 $(CUDA_DEFINES) $(ATP_DEFINES) $(CBLAS_CFLAGS) \
+	$(CC) -fPIC -O2 $(SO_TLS_FLAGS) $(CUDA_DEFINES) $(ATP_DEFINES) $(CBLAS_CFLAGS) \
 	    -Wno-unused-function -Wno-unused-variable -Wno-int-conversion \
 	    -c -o $@ $<
 $(PY_SO): $(PY_THVM_OBJ)

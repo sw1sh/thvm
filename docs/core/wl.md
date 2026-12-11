@@ -164,6 +164,14 @@ The Makefile picks the newest `/Applications/Wolfram*.app` that ships the
 LibraryLink headers; override with
 `make WOLFRAM_APP="/Applications/Wolfram X.Y.app" wl`.
 
+On x86-64 Linux the library reads its thread-locals (the prover's
+normalization scratch, `CURRENT_WNF_STATE`) through TLS descriptors
+(`-mtls-dialect=gnu2`, `SO_TLS_FLAGS` in the Makefile). Through the default
+`__tls_get_addr`, glibc took its slow path on every access once the kernel
+loaded any later library with thread-locals (glibc bug 19924), which the
+first `CreateDataStructure` does: every later proof search in the session
+ran about 30% slower.
+
 ## Tests
 
 [wl/THVMLink/Tests/run.wls](../../wl/THVMLink/Tests/run.wls) loads the paclet,
