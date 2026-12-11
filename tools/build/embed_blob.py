@@ -12,15 +12,18 @@
 #   - extern symbols + length declarations
 #   - an inline asm block that references the binary via .incbin,
 #     wrapped in __asm__ at file scope so the assembler emits the
-#     bytes into __DATA section.  Trailing NUL byte makes the data
-#     usable as a C string.
+#     bytes into a read-only data section.  Trailing NUL byte makes
+#     the data usable as a C string.  The block pushes that section
+#     and pops it again: code the compiler emits after it (a
+#     sanitizer's module constructor) must land in the text section
+#     the compiler believes is current, not in the data section.
 #
 # Usage:
 #   python3 tools/build/embed_blob.py <input> <symbol_name> [format] > out.c
 #
 # `format` is the target object format: `macho` (default, Apple),
 # `elf` (Linux), or `coff` (Windows).  It selects the section
-# directive and whether the assembler symbol carries a leading `_`.
+# and whether the assembler symbol carries a leading `_`.
 # This matters for the cross-compiled paclet libraries: the blob is
 # linked into every per-platform THVMLink library, and the .incbin
 # host object must match the linker's expected format.
@@ -32,13 +35,13 @@
 import sys
 import os
 
-# Per-format (section-directive, leading-underscore?).  Mach-O and
+# Per-format (section, leading-underscore?).  Mach-O and
 # 32-bit COFF prefix C symbols with `_`; ELF and 64-bit COFF do not
 # (all our COFF targets are x86-64, so no prefix there).
 FORMATS = {
-    'macho': ('.section __DATA,__const', True),
-    'elf':   ('.section .rodata', False),
-    'coff':  ('.section .rdata,"dr"', False),
+    'macho': ('__DATA,__const', True),
+    'elf':   ('.rodata', False),
+    'coff':  ('.rdata,"dr"', False),
 }
 
 
@@ -53,7 +56,7 @@ def main():
         sys.stderr.write('embed_blob.py: unknown format {!r}\n'.format(fmt))
         sys.exit(1)
     section, underscore = FORMATS[fmt]
-    # The section directive is embedded inside a C string literal, so any
+    # The section is embedded inside a C string literal, so any
     # quotes it carries (COFF's `"dr"` flags) must be backslash-escaped.
     section = section.replace('"', '\\"')
     n = os.path.getsize(blob_path)
@@ -69,7 +72,7 @@ def main():
         'extern const char {}[];\n'
         'extern const uint64_t {}_len;\n\n'
         '__asm__(\n'
-        '    "{}\\n"\n'
+        '    ".pushsection {}\\n"\n'
         '    ".globl {}\\n"\n'
         '    "{}:\\n"\n'
         '    ".incbin \\"{}\\"\\n"\n'
@@ -78,6 +81,7 @@ def main():
         '    ".p2align 3\\n"\n'
         '    "{}:\\n"\n'
         '    ".quad {}\\n"\n'
+        '    ".popsection\\n"\n'
         ');\n'
         .format(blob_path, fmt, n, sym, sym,
                 section, asm_sym, asm_sym, blob_path,
