@@ -2818,6 +2818,19 @@ VerificationTest[
     TestID -> "ATP/context/no-private-stub-of-public-name"
 ]
 
+(* Building a proof leaves none of its Module locals behind: a memo that
+   reached another local function kept them all, the raw trace with them,
+   so every proof in a session added its trace to the kernel's memory. *)
+VerificationTest[
+    With[{locals = Function[Select[
+            Join @@ Names /@ {"WolframInstitute`THVMLink`ATP`Private`*", "WolframInstitute`THVMLink`Private`*"},
+            StringMatchQ[#, __ ~~ "$" ~~ DigitCharacter ..] &]]},
+        With[{before = locals[]},
+            {Head @ TFindProof["InverseOfInverse", "AbelianGroupAxioms"], Complement[locals[], before]}]],
+    {ProofObject, {}},
+    TestID -> "ATP/context/proof-build-leaves-no-locals"
+]
+
 (* A goal that reuses the axioms' variable names skolemizes them to the
    same symbols: the proof lift decodes those goal constants to formal
    letters of their own, so no lemma row reads a constant as a variable.

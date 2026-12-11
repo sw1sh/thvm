@@ -405,7 +405,7 @@ atpHeadFor[label_, name_] := If[ KeyExistsQ[$atpSymObj, label],
    conclusion rest on itself, directly or through another conjunct.  The
    ProofObject verifier replays every step but does not check this, so
    TFindProof does before it returns a proof. *)
-atpProofWellFoundedQ[ds_] := Module[{rows, deps, onGoal, busy = <||>},
+atpProofWellFoundedQ[ds_] := Module[{rows, deps, onGoal, busy = <||>}, WithCleanup[
     rows = Association[ds];
     deps[k_] := With[{p = Lookup[Lookup[rows, Key[k], <||>], "Proof", <||>]},
         DeleteMissing[{Lookup[p, "Input", Missing[]], Lookup[p, "Construct", Missing[]],
@@ -423,8 +423,11 @@ atpProofWellFoundedQ[ds_] := Module[{rows, deps, onGoal, busy = <||>},
     NoneTrue[Values[rows],
         Function[r, With[{p = Lookup[r, "Proof", <||>]},
             AnyTrue[DeleteMissing[{Lookup[p, "Construct", Missing[]],
-                Lookup[p, "MatchingConstruct", Missing[]]}], onGoal]]]]
-]
+                Lookup[p, "MatchingConstruct", Missing[]]}], onGoal]]]],
+    (* the memo onGoal reaches deps, which would keep both and the dataset
+       alive after the Module returns (see buildCplDataset) *)
+    Clear[onGoal, deps]
+]]
 
 (* The encoder skolemizes a universal goal by stripping its Pattern
    wrappers, so the goal's constants are the user's own symbols.  A goal
@@ -655,7 +658,7 @@ cEngineProof[enc_, maxSteps_, wallSeconds_,
     useFullInterreduce_] := Block[{
     raw, status, nRules, nTrace, nSteps, nCps, extNRules, extNSteps,
     mnfNSteps, cur, labelToName, idToName, mainSteps, extSteps,
-    mnfSteps, mainRules, goalNfs, ruleKinds, rTrace, traceEntries, precArray, symbolWeightsArr,
+    mnfSteps, mainRules, goalNfs, ruleKinds, rTrace, traceEntries, traceOffsets, precArray, symbolWeightsArr,
     flattenLabels,
     (* restore the caller's held originals during this build's decoding *)
     $atpSymObj = Lookup[enc["State"], "symObj", <||>],
@@ -996,12 +999,20 @@ cplVarQ[v_, varSyms_] := MatchQ[v, _Symbol] && (MemberQ[varSyms, v] || atpXVarQ[
    are alpha-variants that must be compared up to renaming.
    Memoized: a large completion trace (Meredith ~28k) calls cplEqSetQ
    thousands of times on the same equation shapes; the unmemoized
-   Cases scan plus ReplaceAll per call was the dominant cost. *)
-cplCanonVars[expr_, varSyms_] := cplCanonVars[expr, varSyms] =
-    Block[{occ},
-        occ = DeleteDuplicates @ Cases[expr, v_Symbol /; cplVarQ[v, varSyms], {0, Infinity}, Heads -> True];
-        expr /. MapThread[Rule, {occ, Table[Symbol["WolframInstitute`THVMLink`ATP`Private`cplV" <> ToString[i]], {i, Length[occ]}]}]
+   Cases scan plus ReplaceAll per call was the dominant cost.  The memo
+   lives for one buildCplDataset, which blocks $cplCanonMemo: its keys
+   are that run's terms, and a memo kept for the session grew with every
+   proof. *)
+$cplCanonMemo = <||>;
+cplCanonVars[expr_, varSyms_] := With[{key = {expr, varSyms}},
+    If[ KeyExistsQ[$cplCanonMemo, key],
+        $cplCanonMemo[key],
+        $cplCanonMemo[key] = Block[{occ},
+            occ = DeleteDuplicates @ Cases[expr, v_Symbol /; cplVarQ[v, varSyms], {0, Infinity}, Heads -> True];
+            expr /. MapThread[Rule, {occ, Table[Symbol["WolframInstitute`THVMLink`ATP`Private`cplV" <> ToString[i]], {i, Length[occ]}]}]
+        ]
     ]
+]
 
 (* True iff the two equation lists are equal up to a side swap and
    variable renaming. *)
@@ -1153,7 +1164,8 @@ buildCplDataset[enc_, conjPair_, cRes_] := Catch[
            dynamically, so a Module variable would not reach it; a goal
            constant named like a variable decodes to its own symbol *)
         $atpSymObj = Join[Lookup[enc["State"], "symObj", <||>], Hold /@ atpSkolemSymbols[enc]],
-        $atpVarObj = Lookup[enc["State"], "varObj", <||>]},
+        $atpVarObj = Lookup[enc["State"], "varObj", <||>],
+        $cplCanonMemo = <||>},
     Module[{
         goalRules, goalTerm, goalSteps,
         trace, traceRaw, traceOffsets, decodeTraceEntry, traceReasons,
@@ -1189,8 +1201,8 @@ buildCplDataset[enc_, conjPair_, cRes_] := Catch[
            attributing the buildCplDataset tile the same way the C
            bridge's [atp-phase] marks attribute the post-run tail. *)
         cplSplitQ = Environment["THVM_ATP_TIME_SPLIT"] =!= $Failed,
-        cplT0, cplMark
-    },
+        cplT0, cplMark, runBfsMeet, chooseCpGeometry
+    }, WithCleanup[
         cplT0 = AbsoluteTime[];
         cplMark[label_] := If[ cplSplitQ,
             Print["[recon] cpl-", label, " = ", AbsoluteTime[] - cplT0, " s"];
@@ -2328,8 +2340,21 @@ buildCplDataset[enc_, conjPair_, cRes_] := Catch[
         cplMark["order"];
         allEntries = pruneUnusedAxioms[allEntries];
         cplMark["prune"];
-        allEntries
-    ]]
+        allEntries,
+        (* The kernel frees a Module's locals when it returns only if no
+           definition among them reaches another: a memo that calls another
+           local function (decodeTraceEntry), an UpValue over a memo (trace)
+           or two functions that call each other (resolveTrace, resolveCp)
+           keep every local alive, the raw trace with them (130 MB for
+           WolframAxioms OrAssociativity), run after run.  Clear (not
+           ClearAll, which drops the Temporary attribute Module relies on)
+           every local that holds definitions; a new local function belongs
+           in this list. *)
+        Clear[cplMark, goalTerm, goalSteps, dterm, tL, tR, decodeTraceEntry, trace,
+            entryTag, stmt, canonKeyOf, aliveRulesAt, axiomKeyFor, prepareRules,
+            rewriteOnce, runBfs, runBfsMeet, reverseBfsPath, emitNorm, chooseCpGeometry,
+            resolveCp, resolveTrace, resolveRule, inProgress, traceInfo]
+    ]]]
 ]
 
 End[];
