@@ -2869,6 +2869,17 @@ VerificationTest[
     TestID -> "ATP/wellfounded/accepts-axiom-lemmas"
 ]
 
+(* A goal whose two sides are one term holds by reflexivity: its proof
+   rewrites with its own hypothesis as the identity, resting on nothing. *)
+VerificationTest[
+    WolframInstitute`THVMLink`ATP`Private`atpProofWellFoundedQ[{
+        {"Hypothesis", 1} -> <|"Statement" -> HoldForm[a == a], "Proof" -> <||>|>,
+        {"Conclusion", 1} -> <|"Statement" -> HoldForm[a == a],
+            "Proof" -> <|"Input" -> {"Hypothesis", 1}, "Construct" -> {"Hypothesis", 1}, "Rule" -> a -> a|>|>}],
+    True,
+    TestID -> "ATP/wellfounded/accepts-a-reflexive-goal"
+]
+
 (* A run the engine stops on a full heap (the bridge returns a
    LibraryFunctionError and keeps the kernel) gives $Aborted with a
    message rather than a silent $Failed. *)

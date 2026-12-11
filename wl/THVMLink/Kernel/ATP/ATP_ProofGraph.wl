@@ -411,9 +411,13 @@ atpProofWellFoundedQ[ds_] := Module[{rows, deps, onGoal, busy = <||>},
         DeleteMissing[{Lookup[p, "Input", Missing[]], Lookup[p, "Construct", Missing[]],
             Lookup[p, "MatchingConstruct", Missing[]]}]];
     (* a citation cycle counts as resting on a goal: such a dataset is
-       not a derivation at all *)
+       not a derivation at all.  A hypothesis whose two sides are one
+       term holds by reflexivity, so citing it rests on no goal: the
+       proof of a goal a == a rewrites with it as the identity a -> a
+       (trivialConclusionEntry). *)
     onGoal[k_] := onGoal[k] = Which[
-        MatchQ[k, {"Hypothesis", _}], True,
+        MatchQ[k, {"Hypothesis", _}],
+            ! MatchQ[Lookup[Lookup[rows, Key[k], <||>], "Statement"], HoldForm[Equal[l_, l_]]],
         KeyExistsQ[busy, k], True,
         True, busy[k] = True; AnyTrue[deps[k], onGoal]];
     NoneTrue[Values[rows],
