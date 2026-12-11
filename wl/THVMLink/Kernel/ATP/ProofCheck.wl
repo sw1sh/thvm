@@ -305,11 +305,23 @@ atpProofCheck[other_] := atpOutcome[TFindProof::pfform, Short[other]]
    use atpProofCheck always, which the tests Block to check that path on Wolfram 15. *)
 $atpProofCheckNative = False
 
+(* Wolfram 15's ProofFunction makes symbols from names (the step kinds, the proof's variables)
+   through $Context and $ContextPath.  In the user's context it reads the values given there (x = 5
+   fails a proof with a variable named x), and FindEquationalProof looks CriticalPairLemma up by
+   name on each call: while Global`CriticalPairLemma exists, its proofs lose their critical pairs.
+   So the ProofFunction runs in this context, emptied after each call. *)
+$atpProofFunctionContext = "WolframInstitute`THVMLink`ATP`ProofFunction`";
+
 atpProofVerify::usage = "atpProofVerify[proof] checks the ProofObject proof as TFindProof accepts it: by its own ProofFunction applied to its \
 theorems where the kernel gives one, otherwise by atpProofCheck."
 atpProofVerify[proof_] := If[ TrueQ[$atpProofCheckNative],
     atpProofCheck[proof],
-    Replace[proof["ProofFunction"], {function_Function :> function[proof["Theorems"]], _ :> atpProofCheck[proof]}]
+    WithCleanup[
+        Block[{$Context = $atpProofFunctionContext, $ContextPath = {"System`"}},
+            Replace[proof["ProofFunction"], {function_Function :> function[proof["Theorems"]], _ :> atpProofCheck[proof]}]
+        ],
+        Quiet[Remove[Evaluate[$atpProofFunctionContext <> "*"]]]
+    ]
 ]
 
 End[];

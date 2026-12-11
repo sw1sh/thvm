@@ -59,10 +59,8 @@ VerificationTest[
 (* ===== THVMLink's proofs, accepted on the replay ===== *)
 
 VerificationTest[
-    Block[{WolframInstitute`THVMLink`ATP`Private`$atpProofCheckNative = True},
-        Module[{proofs = TFindProof[##, TimeConstraint -> 60] & @@@ problems},
-            {Head /@ proofs, Union[proofCheck /@ proofs], Union[#["ProofFunction"][#["Theorems"]] & /@ proofs]}
-        ]
+    Module[{proofs = Block[{WolframInstitute`THVMLink`ATP`Private`$atpProofCheckNative = True}, TFindProof[##, TimeConstraint -> 60] & @@@ problems]},
+        {Head /@ proofs, Union[proofCheck /@ proofs], Union[proofVerify /@ proofs]}
     ],
     {ConstantArray[ProofObject, Length[problems]], {success}, {success}},
     TestID -> "ATP/proofcheck/thvmlink-proofs-hold-on-the-replay"
@@ -74,6 +72,20 @@ VerificationTest[
     ],
     {success, success},
     TestID -> "ATP/proofcheck/verify-uses-the-proof-function-or-the-replay"
+]
+
+VerificationTest[
+    (* Wolfram 15's ProofFunction makes symbols from names in $Context: a value given such a name
+       reached the proof's variables, and while a CriticalPairLemma is there FindEquationalProof's
+       proofs lose their critical pairs.  TFindProof runs it in a context of its own. *)
+    With[{before = Names[$Context <> "*"]},
+        With[{p = TFindProof[pcvar`op[pcvar`a, pcvar`e] == pcvar`a, {ForAll[{pcvar`x, pcvar`y, pcvar`z}, pcvar`op[pcvar`op[pcvar`x, pcvar`y], pcvar`z] == pcvar`op[pcvar`x, pcvar`op[pcvar`y, pcvar`z]]],
+                ForAll[pcvar`x, pcvar`op[pcvar`e, pcvar`x] == pcvar`x], ForAll[pcvar`x, pcvar`op[pcvar`inv[pcvar`x], pcvar`x] == pcvar`e]}]},
+            {Head[p], Block[{x = 5, y = 7}, proofVerify[p]], Complement[Names[$Context <> "*"], before], proofCheck[FindEquationalProof[op[a, op[inv[a], b]] == b, groupAxioms]]}
+        ]
+    ],
+    {ProofObject, success, {}, success},
+    TestID -> "ATP/proofcheck/proof-function-runs-apart-from-the-user-context"
 ]
 
 (* ===== changed proofs fail at the step changed ===== *)

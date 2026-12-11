@@ -316,12 +316,34 @@ And over the whole proof:
 The `Rule`, `MatchingRule`, `Subpattern` and `OutputExpression` fields are not
 read (section 2.1's second quirk). Equationalization is not replayed.
 
+Wolfram 15's ProofFunction makes symbols from names (the step kinds and the
+proof's variables) through `$Context` and `$ContextPath`. Called in a session, it
+leaves ``Global`Axiom``, ``Global`CriticalPairLemma``, ``Global`x`` and others
+behind, and it reads the values given those names: with `x = 5` it rejects a
+correct proof whose variable is a ``pcvar`x`` of another context.
+FindEquationalProof in turn looks `CriticalPairLemma` up by name on each call.
+While a ``Global`CriticalPairLemma`` exists,
+`FindEquationalProof[op[a, e] == a, groupAxioms]` gives 7 rows instead of 10: the
+critical pair lemmas are gone, and the substitution lemmas cite them
+(`"Input" -> Missing["KeyAbsent", 8]`). Its own ProofFunction rejects that proof
+(`Failure["ConfirmationFailed", ...]`), and so does the check.
+``Remove[Global`CriticalPairLemma]`` restores the 10 rows. FindEquationalProof
+keeps each problem's proof, so a problem it proved before the symbol appeared
+keeps its proof. A kernel without THVMLink shows all of this, and the ELProver
+link plays no part. So `atpProofVerify` runs the ProofFunction with `$Context` a
+context of its own and `$ContextPath` ``{"System`"}``, and removes what it made
+there; THVMLink's own fresh variables live in its private context. `TFindProof`
+leaves the user's context as it was.
+
 Tests (`wl/THVMLink/Tests/atp_proofcheck.wlt`, run on Wolfram 15.0 on the w15
-pod): 12 of 12 pass. The check gives Success on Wolfram 15's ten proofs of the
-cases in that file, on the twelve recorded proofs read back from
-`data/fep_w15_records.wl`, and on THVMLink's ten proofs of the same goals, which
-`TFindProof` accepted on the check itself; Wolfram 15's own ProofFunction agrees
-on all of them. Changed proofs fail at the step changed: a critical pair's
+pod): 13 of 13 pass, alone and after the other test files in one kernel. The
+check gives Success on Wolfram 15's ten proofs of the cases in that file, on the
+twelve recorded proofs read back from `data/fep_w15_records.wl`, and on
+THVMLink's ten proofs of the same goals, which `TFindProof` accepted on the check
+itself; Wolfram 15's own ProofFunction agrees on all of them. After a
+`TFindProof`, the user's context has no new name, a value given `x` there does
+not reach the check, and FindEquationalProof's next proof holds. Changed proofs
+fail at the step changed: a critical pair's
 statement or position; a substitution's orientation, side or position; an
 axiom, the hypothesis or the conclusion stated otherwise; the conclusion
 dropped (`pfgoal`); a critical pair citing the hypothesis as its rule; rows out
