@@ -1081,19 +1081,28 @@ static u32 bufferize_rmsnorm_feeds_matmul(UOpInfo const *info) {
   return marked;
 }
 
-// No backend computes a packed int4 / uint4 buffer (docs/NN/dtypes.md): the C
-// renderer would type it as float and write past its nibbles.
+static void bufferize_packed_fatal(char const *what, u32 dt) {
+  char msg[96];
+  snprintf(msg, sizeof msg, "bufferize: no kernel %s of dtype %s", what, dtype_name(dt));
+  thvm_fatal(msg);
+}
+
+// No backend computes or reads packed int4 / uint4 (docs/NN/dtypes.md): the C
+// renderer would type a nibble as float and write past its buffer, and the UOp
+// walker has no nibble load, store or value type.
 static void bufferize_reject_packed(void) {
   for (u32 i = 0; i < BUFFERIZE_NODES_LEN; i++) {
     UOpInfo const *info = &BUFFERIZE_NODES[i];
     u32 dt = 0;
-    if (info->realized
-        && term_dtype_in(term_new(0, TAG_UOP, info->op, info->loc), 0, &dt)
-        && dtype_is_packed(dt)) {
-      char msg[96];
-      snprintf(msg, sizeof msg, "bufferize: no kernel computes a buffer of dtype %s",
-               dtype_name(dt));
-      thvm_fatal(msg);
+    if (term_dtype_in(term_new(0, TAG_UOP, info->op, info->loc), 0, &dt) && dtype_is_packed(dt)) {
+      bufferize_packed_fatal(info->realized ? "computes a buffer" : "computes a value", dt);
+    }
+    u32 n = uop_arity(info->op);
+    for (u32 j = 0; j < n; j++) {
+      Term src = term_resolve(heap_read(info->loc + j));
+      if (term_tag(src) == TAG_TEN && term_dtype_in(src, 0, &dt) && dtype_is_packed(dt)) {
+        bufferize_packed_fatal("reads a buffer", dt);
+      }
     }
   }
 }

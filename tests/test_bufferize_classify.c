@@ -239,8 +239,9 @@ int main(void) {
   CHECK(bufferize_reasons(ep2_r) & BUFFERIZE_REASON_INLINE);
 
   TEST_BEGIN("realize-classify/packed-dtype-realize-stops");
-  // No kernel computes an i4 / u4 buffer, so classify stops a realize of
-  // one (a 0-d SUM too) with thvm_fatal, which an armed caller catches.
+  // No kernel computes or reads i4 / u4, so classify stops a realize of
+  // one (a 0-d SUM too), of a CAST from one and of an i4 value inside a
+  // kernel with thvm_fatal, which an armed caller catches.
   {
     Shape s4 = {0};
     s4.ndim    = 1;
@@ -248,8 +249,13 @@ int main(void) {
     Term p = term_new(0, TAG_TEN, DT_INT4, tensor_alloc(CURRENT_BACKEND, s4, DT_INT4));
     Term q = term_new(0, TAG_TEN, DT_INT4, tensor_alloc(CURRENT_BACKEND, s4, DT_INT4));
     Term u = term_new(0, TAG_TEN, DT_UINT4, tensor_alloc(CURRENT_BACKEND, s4, DT_UINT4));
-    Term packed[3] = { uop_binary(UOP_ADD, p, q), uop_reduce(REDUCE_SUM, 0, p), uop_unary(UOP_NEG, u) };
-    for (u32 i = 0; i < 3; i++) {
+    Term f = term_new(0, TAG_TEN, DT_FP32, alloc_f32_tensor(6));
+    Term packed[6] = {
+      uop_binary(UOP_ADD, p, q), uop_reduce(REDUCE_SUM, 0, p), uop_unary(UOP_NEG, u),
+      uop_cast(p, DT_FP32), uop_cast(uop_flip(u, 1u), DT_FP32),
+      uop_cast(uop_cast(f, DT_INT4), DT_FP32),
+    };
+    for (u32 i = 0; i < 6; i++) {
       jmp_buf jb;
       int stopped = 0;
       thvm_heap_exhaust_jmp = &jb;

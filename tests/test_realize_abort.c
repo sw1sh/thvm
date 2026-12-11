@@ -87,6 +87,25 @@ int main(void) {
     CHECK(thvm_realize_error()[0] == '\0');
   }
 
+  // No kernel reads an i4 buffer or holds an i4 value either: a CAST from
+  // one to f32, and an f32 -> i4 -> f32 round trip, stop the realize where
+  // they used to abort the process sizing the i4.
+  TEST_BEGIN("realize-abort/cast-from-packed-stops");
+  {
+    Shape s = {0};
+    s.ndim    = 1;
+    s.dims[0] = 4;
+    Term p    = term_new(0, TAG_TEN, DT_INT4, tensor_alloc(CURRENT_BACKEND, s, DT_INT4));
+    Term f    = ten4(1.0f);
+    u32  bufs = (u32)CPU_BUFS_NEXT;
+    CHECK_EQ(realize_stops(uop_cast(p, DT_FP32)), 1);
+    CHECK_EQ(realize_stops(uop_cast(uop_cast(f, DT_INT4), DT_FP32)), 1);
+    CHECK_EQ((u32)CPU_BUFS_NEXT, bufs);
+    CHECK_EQ(materialized_loc_scope_depth(), 0);
+    Term r = thvm_realize(uop_binary(UOP_ADD, ten4(1.0f), ten4(2.0f)));
+    CHECK(first(r) == 3.0f);
+  }
+
   // A kernel the kernel GC stripped, fired outside any realize (a bare wnf,
   // as TWnf and TGrad run it), stops through thvm_fatal: an armed host gets
   // the longjmp and keeps running, where an abort() killed the WL kernel.

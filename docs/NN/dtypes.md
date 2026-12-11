@@ -174,9 +174,11 @@ kernel handles them: the UOp walker has no nibble load or store, and
 the C renderer would type an i4 / u4 buffer as float.  A realize that
 would compute one (an elementwise, movement or reduce op over an i4 /
 u4 tensor) stops in `bufferize_classify` with `thvm fatal: bufferize:
-no kernel computes a buffer of dtype i4` (or u4), and a CAST to f32
-returns wrong values.  Only storage works: pack / unpack, tensor
-creation and readback.
+no kernel computes a buffer of dtype i4` (or u4); one that would read
+one (a CAST to f32) stops with `no kernel reads a buffer of dtype i4`,
+and one that would hold an i4 value inside a kernel (an f32 -> i4 ->
+f32 CAST round trip) with `no kernel computes a value of dtype i4`.
+Only storage works: pack / unpack, tensor creation and readback.
 
 ## CAST and BITCAST
 
