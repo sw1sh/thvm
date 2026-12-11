@@ -28,6 +28,7 @@ int main(void) {
   // than the entire heap.  heap_alloc should detect at+size > cap
   // and longjmp back here.
   jmp_buf jb;
+  u64 next_before = HEAP_NEXT;
   thvm_heap_exhaust_jmp = &jb;
   thvm_heap_exhausted   = 0;
   int landed_from_longjmp = 0;
@@ -44,6 +45,12 @@ int main(void) {
   CHECK_EQ(landed_from_longjmp, 1);
   CHECK_EQ(thvm_heap_exhausted, 1);
   thvm_heap_exhaust_jmp = NULL;
+
+  TEST_BEGIN("heap/recovery/refused-request-takes-nothing");
+  // A caught exhaust leaves the heap usable: HEAP_NEXT past the cap refused
+  // every later allocation, however small.
+  CHECK_EQ(HEAP_NEXT, next_before);
+  CHECK_EQ(heap_alloc(2), next_before);
 
   TEST_BEGIN("heap/recovery/thvm_fatal-respects-hook");
   // thvm_fatal is the unified OOM recovery helper used by acp_pack,

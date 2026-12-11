@@ -40,6 +40,11 @@ fn u64 heap_alloc(u64 size) {
   u64 at  = (u64)__atomic_fetch_add(&CURRENT_CTX->heap_next, size,
                                     __ATOMIC_RELAXED);
   if (at + size > cap) {
+    // A refused request takes nothing, so a caught fatal leaves the heap usable.
+    // Only while no allocation followed it: one that did is refused as well.
+    u64 end = at + size;
+    __atomic_compare_exchange_n(&CURRENT_CTX->heap_next, &end, at, 0,
+                                __ATOMIC_RELAXED, __ATOMIC_RELAXED);
     char buf[256];
     snprintf(buf, sizeof buf,
              "heap_alloc: from-space exhausted (need %llu cells, "

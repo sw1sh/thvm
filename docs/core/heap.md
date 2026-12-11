@@ -25,7 +25,9 @@ buffer.
 ([src/wnf/pool.c](../../src/wnf/pool.c)) allocates without losing cells. The
 limit is the end of the GC from-space when the GC is on, else the heap
 allowance. Exhaustion calls `thvm_fatal`, which returns an error to Wolfram
-when a LibraryLink entry installed a recovery point and exits otherwise.
+when a LibraryLink entry installed a recovery point and exits otherwise. A
+refused request takes back its cells unless another allocation followed it, so
+one oversized request leaves the heap usable after the error.
 
 ## Garbage collection
 
