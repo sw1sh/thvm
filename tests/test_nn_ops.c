@@ -3,7 +3,8 @@
 //
 //   1. nn_elementwise: exp, log, sigmoid, tanh, relu, gelu (both), erf, rsqrt,
 //      square, sign, abs, within f32 rounding of libm;
-//   2. nn_reduce / nn_mean with keepdim, nn_softmax and its log form;
+//   2. nn_reduce / nn_mean with keepdim, nn_softmax and its log form; exp of a
+//      float16 input in float32, as tinygrad's;
 //   3. nn_layernorm and nn_batchnorm with weight and bias;
 //   4. nn_maximum / nn_minimum on a broadcast pair with ties, nn_where;
 //   5. nn_dot at 2-D, N-D and a vector, nn_linear with a 1-D weight (a multiply);
@@ -114,6 +115,46 @@ int main(void) {
     }
     check(nn_softmax(leaf(2, d23, xs), -1, 0), sm, 6, 1e-6, "softmax");
     check(nn_softmax(leaf(2, d23, xs), 1, 1), lsm, 6, 1e-6, "log_softmax");
+  }
+
+  TEST_BEGIN("nn/half-exp-runs-in-float32");
+  {
+    // exp of a float16 input casts to float32, multiplies by 1/ln 2, takes exp2 and rounds
+    // once (tinygrad mixin/elementwise.py:500-501), so each value is exp(x) rounded to half;
+    // sigmoid, (1 + (x * (-1/ln 2)).exp2()).reciprocal() (:676), keeps the input's dtype.
+    f32 xh[16];
+    u16 want16[16];
+    for (u32 i = 0; i < 16; i++) {
+      xh[i]     = fp16_to_f32(f32_to_fp16(-4.0f + 0.53f * (f32)i));
+      want16[i] = f32_to_fp16((f32)exp((double)xh[i]));
+    }
+    u32 const d16[1] = {16};
+    Tensor x = nn_cast(leaf(1, d16, xh), DT_FP16);
+    Tensor e = nn_elementwise(NN_EXP, x);
+    CHECK_EQ(e.dtype, DT_FP16);
+    CHECK_EQ(term_ext(e.t), UOP_CAST);
+    CHECK_EQ(term_ext(nn_elementwise(NN_EXP, leaf(1, d16, xh)).t), UOP_EXP2);
+    Tensor s = nn_elementwise(NN_SIGMOID, x);
+    CHECK_EQ(s.dtype, DT_FP16);
+    CHECK_EQ(term_ext(s.t), UOP_RECIP);
+    Term done = term_resolve(thvm_realize(e.t));
+    CHECK_EQ(term_tag(done), TAG_TEN);
+    u16 got16[16] = {0};
+    if (term_tag(done) == TAG_TEN) {
+      CPU_BACKEND.buf_read(TENS[term_val(done)].buf_id, got16, sizeof got16);
+    }
+    u32 bad = 0;
+    for (u32 i = 0; i < 16; i++) {
+      if (got16[i] != want16[i] && bad++ < 4) {
+        fprintf(stderr, "  half exp: [%u] x=%g got=%g want=%g\n", i, xh[i], fp16_to_f32(got16[i]),
+                fp16_to_f32(want16[i]));
+      }
+    }
+    CHECK_EQ(bad, 0);
+    for (u32 i = 0; i < 6; i++) {
+      want[i] = (f32)(1.0 / (1.0 + exp(-(double)xs[i])));
+    }
+    check(nn_elementwise(NN_SIGMOID, leaf(1, d6, xs)), want, 6, 1e-6, "sigmoid");
   }
 
   TEST_BEGIN("nn/norms");

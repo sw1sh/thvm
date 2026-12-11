@@ -4,13 +4,19 @@
 fn Tensor nn_elementwise(u32 op, Tensor x) {
   switch (op) {
     case NN_EXP: {
+      // A float runs in at least float32 and rounds once (mixin/elementwise.py:500-502).
+      if (dtype_is_float(x.dtype)) {
+        Tensor up = nn_cast(x, x.dtype == DT_FP64 ? DT_FP64 : DT_FP32);
+        return nn_cast(nn_unary(UOP_EXP2, nn_binop_f(UOP_MUL, up, 1.4426950408889634)), x.dtype);
+      }
       return nn_unary(UOP_EXP2, nn_binop_f(UOP_MUL, x, 1.4426950408889634));
     }
     case NN_LOG: {
       return nn_binop_f(UOP_MUL, nn_unary(UOP_LOG2, x), 0.6931471805599453);
     }
     case NN_SIGMOID: {
-      Tensor e = nn_elementwise(NN_EXP, nn_unary(UOP_NEG, x));
+      // (1 + (x * (-1/ln 2)).exp2()).reciprocal() (mixin/elementwise.py:666-676), in x's dtype.
+      Tensor e = nn_unary(UOP_EXP2, nn_binop_f(UOP_MUL, x, -1.4426950408889634));
       return nn_unary(UOP_RECIP, nn_binop_f(UOP_ADD, e, 1.0));
     }
     case NN_TANH: {
