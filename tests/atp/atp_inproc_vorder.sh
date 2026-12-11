@@ -6,7 +6,16 @@
 # few hundredths of a second with them, and not within 2 s without them;
 # the proof must pass FindProof --check.
 #
-# Usage: tests/atp/atp_inproc_vorder.sh [bin/tptp_inproc [bin/FindProof]]
+# With TPTP set to a TPTP root, nine problems on which the order once
+# answered against the TPTP status run with the lane that answered, alone,
+# at --wall=15: the answer must agree with the status or be none, and a
+# proof must pass FindProof --check.  SYN986+1.004 and the HWV problems
+# hit the order's bounds (a conclusion deeper than its walker follows, a
+# Skolem term or predicate past 64 arguments left without its binding);
+# KRS278-1, KRS280-1, SYO602-1 and TOP052-1 a predicate or term past 64
+# arguments the substitution trees did not take, so partners went missing.
+#
+# Usage: [TPTP=<TPTP root>] tests/atp/atp_inproc_vorder.sh [bin/tptp_inproc [bin/FindProof]]
 #   Build the binaries with make bin/FindProof and
 #   make bin/tptp_inproc WL_INCLUDE=<directory holding WolframLibrary.h>.
 set -u
@@ -34,4 +43,43 @@ if [ "$status" != Theorem ] || [ "$verdict" != VerifiedGood ]; then
   exit 1
 fi
 echo "  ok: vamp-lrg proves SWV404+1 under Vampire's order (proof VerifiedGood)"
+
+# side STATUS: u for a refutation, s for a model, nothing otherwise.
+side() {
+  case "$1" in
+    Theorem|Unsatisfiable|ContradictoryAxioms) echo u ;;
+    Satisfiable|CounterSatisfiable) echo s ;;
+  esac
+}
+
+if [ -n "${TPTP:-}" ]; then
+  fail=0
+  for pl in SYN/SYN986+1.004:vamp-lpo HWV/HWV082+1:vamp-lpo HWV/HWV082-1:vamp-lpo \
+            HWV/HWV085-1:vamp-lpo HWV/HWV086+1:vamp-lpo KRS/KRS278-1:vamp-lpo \
+            KRS/KRS280-1:vamp-lpo SYO/SYO602-1:vamp-lpo TOP/TOP052-1:vamp-sx-s10; do
+    p=${pl%%:*}
+    lane=${pl##*:}
+    f=$TPTP/Problems/$p.p
+    want=$(sed -n 's/^% Status *: *\([A-Za-z]*\).*/\1/p' "$f" | head -1)
+    THVM_TPTP_LANE=$lane "$BIN" --wall=15 --proof "$f" > "$TMP/out" 2>/dev/null
+    got=$(szs "$TMP/out")
+    verdict=
+    if [ "$(side "$got")" = u ]; then
+      sed -n '/^% SZS output start/,/^% SZS output end/p' "$TMP/out" > "$TMP/proof"
+      THVM_PROOFCHECK_WALL=60 "$FP" --szs --check "$TMP/proof" > "$TMP/check" 2>/dev/null
+      verdict=$(szs "$TMP/check")
+    fi
+    ws=$(side "$want")
+    gs=$(side "$got")
+    if { [ -n "$gs" ] && [ "$gs" != "$ws" ]; } || { [ "$gs" = u ] && [ "$verdict" != VerifiedGood ]; }; then
+      echo "  FAIL: $lane on ${p#*/}: ${got:-none} (TPTP $want)${verdict:+, proof check $verdict}"
+      fail=1
+    else
+      echo "  ok: $lane on ${p#*/}: ${got:-none} (TPTP $want)"
+    fi
+  done
+  if [ "$fail" != 0 ]; then
+    exit 1
+  fi
+fi
 echo "atp_inproc_vorder: ok"
