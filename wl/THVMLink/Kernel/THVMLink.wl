@@ -963,6 +963,7 @@ TCnf[t_] := (ensureInit[]; withTermCtx[t, TTerm[$cnfFn[ttermRaw[t]]]])
    Returns a List of TTerms (the surviving pure leaves).  Default
    cap is 65536 leaves. *)
 TCollapse[t_] := TCollapse[t, 65536]
+TCollapse[f_Failure, _Integer] := f
 TCollapse[t_, cap_Integer] := (
     ensureInit[];
     TTerm /@ $collapseFn[ttermRaw[t], cap]
@@ -1327,14 +1328,24 @@ heapWith[fields__] := With[{loc = THeapAlloc[Length[{fields}]]},
 
 heapTerm[tag_Integer, ext_Integer, fields__] := packTerm[0, tag, ext, heapWith[fields]]
 
+(* What a heap cell can hold.  THeapSet refuses anything else and leaves the cell 0, the
+   word of an APP at loc 0, which the reducer cannot read: a constructor passes a Failure
+   argument through and stays unevaluated on any other non-term. *)
+termFieldQ[_TTerm | _Integer] := True
+termFieldQ[_] := False
+
 TEra[] := packTerm[0, $TagERA, 0, 0]
 TAny[] := packTerm[0, $TagANY, 0, 0]
 TVarFor[lamLoc_Integer] := packTerm[0, $TagVAR, 0, lamLoc]
 
-TApp[fun_, arg_] := heapTerm[$TagAPP, 0, fun, arg] (* heapWith coerces bare-Integer args *)
+TApp[fun_?termFieldQ, arg_?termFieldQ] := heapTerm[$TagAPP, 0, fun, arg] (* heapWith coerces bare-Integer args *)
+TApp[f_Failure, _] := f
+TApp[_, f_Failure] := f
 
 TSup[a_, b_] := TSup[TFreshLabel[], a, b]
-TSup[label_Integer, a_, b_] := heapTerm[$TagSUP, label, a, b] (* heapWith coerces bare-Integer children *)
+TSup[label_Integer, a_?termFieldQ, b_?termFieldQ] := heapTerm[$TagSUP, label, a, b] (* heapWith coerces bare-Integer children *)
+TSup[_Integer, f_Failure, _] := f
+TSup[_Integer, _, f_Failure] := f
 TSup[{x_}] := numCoerce[x]
 TSup[xs : {_, __}] := Fold[TSup, xs]
 TSup[{}] := Null /; (Message[TSup::empty]; False)
@@ -1410,7 +1421,10 @@ TTerm[c_Integer, id_Integer, _][y_TTerm] := TApp[TTerm[c, id], y]
 TTerm[c_Integer, id_Integer, _][y_Integer] := TApp[TTerm[c, id], y]
 
 TDup[body_] := TDup[TFreshLabel[], body]
-TDup[label_Integer, body_] := With[{loc = heapWith[body]}, (* heapWith coerces a bare-Integer body *)
+TDup[f_Failure] := f
+TDup[_Integer, f_Failure] := f
+TDup[_Integer, f_Failure, _] := f
+TDup[label_Integer, body_?termFieldQ] := With[{loc = heapWith[body]}, (* heapWith coerces a bare-Integer body *)
     {packTerm[0, $TagDP0, label, loc],
      packTerm[0, $TagDP1, label, loc]}
 ]

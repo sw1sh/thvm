@@ -529,6 +529,25 @@ VerificationTest[
     TestID -> "core/initialize-orphan-var-failure"
 ]
 
+(* A constructor argument that is not a term would leave its heap cell 0, the word of an
+   APP at loc 0: a Failure from an earlier step passes through (as through TCollapse), and
+   the constructor stays unevaluated on any other non-term. *)
+VerificationTest[
+    TInit[];
+    With[{f = Failure["x", <||>]},
+        {TApp[f, TNum[7]], TApp[TNum[7], f], TSup[1, TNum[1], f], TDup[f], TDup[f, List], TCollapse[f]}
+    ],
+    ConstantArray[Failure["x", <||>], 6],
+    TestID -> "core/constructors-pass-a-failure-through"
+]
+
+VerificationTest[
+    TInit[];
+    Block[{x}, Head /@ {TApp[x, TNum[7]], TSup[1, TNum[1], x]}],
+    {TApp, TSup},
+    TestID -> "core/constructors-stay-unevaluated-on-a-non-term"
+]
+
 (* An APP whose function is itself (as is the APP at loc 0, the word of an unwritten cell)
    has a spine without end: the reduction stops with an error where it crashed the kernel,
    and the next one runs. *)
