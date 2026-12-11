@@ -73,7 +73,7 @@ SetUsage[TLazyFold, "TLazyFold[f$, x$, s$] is Fold[f$, x$, TLazyToList[s$]], for
    instead of phantom WolframInstitute`THVMLink`Private`X.  Lazy.wl is parsed before
    Ref.wl and Switch.wl in alphabetical order, so the public names
    don't yet exist when this file's body runs. *)
-{TDef, TRef, TIfZero, TOp2, TNum, TMatCtr, TPatternMatch, TMatchBindings, TMatch, TMatchSum, TMatchProduct, TMatchPart, TMatchValues, ToTTerm, FromTTerm, TFreshLabel, TSup, TEra};
+{TDef, TDefGet, TRef, TIfZero, TOp2, TNum, TMatCtr, TPatternMatch, TMatchBindings, TMatch, TMatchSum, TMatchProduct, TMatchPart, TMatchValues, ToTTerm, FromTTerm, TFreshLabel, TSup, TEra};
 
 Begin["`Private`"];
 
@@ -319,8 +319,6 @@ TLazyTake[t_TTerm, n_Integer ? NonNegative] := (
                           -- prepend `a` to every element of the
                           -- outer list. *)
 
-$LazyHelpersRegistered = False
-
 defConcat[] := Module[{xs, ys, h, t, ig},
     TDef["$THVMLink__lazyConcat",
         TLam[xs, TLam[ys,
@@ -556,7 +554,9 @@ defLazyMap[] := Module[{f, s, h, t, ig},
     ]
 ]
 
-registerLazyHelpers[] := If[ ! TrueQ[$LazyHelpersRegistered],
+(* The book, not a session flag, says whether the helpers are registered: TInit empties it,
+   and each context has its own.  lazyMap is registered last. *)
+registerLazyHelpers[] := If[ MissingQ[TDefGet["$THVMLink__lazyMap"]],
     defConcat[];
     defPrependEach[];
     defPermsLex[];
@@ -567,8 +567,7 @@ registerLazyHelpers[] := If[ ! TrueQ[$LazyHelpersRegistered],
     defSplits[];
     defPrependHToFirst[];
     defPrependHToFirstEach[];
-    defLazyMap[];
-    $LazyHelpersRegistered = True
+    defLazyMap[]
 ]
 
 (* Encode a WL List as a Cons-list of encoded element TTerms. *)

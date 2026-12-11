@@ -189,6 +189,14 @@ VerificationTest[
     TestID -> "Lazy/permutations/singleton"
 ]
 
+(* TInit empties the book, helpers and all, so a stream after it registers them again (a
+   session flag kept them unregistered, and every stream came out empty). *)
+VerificationTest[
+    {TLazyToList @ TLazyPermutations[{1, 2}], TInit[]; TLazyToList @ TLazyPermutations[{1, 2}]},
+    {{{1, 2}, {2, 1}}, {{1, 2}, {2, 1}}},
+    TestID -> "Lazy/permutations/after-init"
+]
+
 (* Permutations is now IC-native via TDef + TRef (APP-REF chain),
    not an eager SUP stream.  Construction returns an APP-rooted
    redex; forcing peels Cons cells one at a time. *)
