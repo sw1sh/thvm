@@ -236,10 +236,10 @@ runs of the finder alone (`THVM_TPTP_LANE=fmb`).
 
 On other untyped input (FOF, and CNF beyond unit equality) the portfolio runs the finite-model
 finder's first slot, then the EPR branch or the clausal lists in order, each for a fraction of the
-time left: `FOF_SUP_VAMP`, `TPTP_VCASC_LANES`, `TPTP_VCASC2_LANES`, the SInE, unfolding and
-reverse-polarity lanes, `FOF_SUP_VAMP_XTRA` and `sup-av`; then the finite-model finder resumes, the
-UEQ lanes run, and FOF input is clausified again with naming for a last pass. The two `TPTP_VCASC`
-lists hold Vampire 5.0.1 casc strategies as the clausal engine runs them
+time left: `FOF_SUP_VAMP`, `TPTP_VCASC_LANES`, `TPTP_VCASC2_LANES`, `TPTP_VORDER_DUAL_LANES`, the
+SInE, unfolding and reverse-polarity lanes, `FOF_SUP_VAMP_XTRA` and `sup-av`; then the finite-model
+finder resumes, the UEQ lanes run, and FOF input is clausified again with naming for a last pass.
+The two `TPTP_VCASC` lists hold Vampire 5.0.1 casc strategies as the clausal engine runs them
 ([vampire_port.md](vampire_port.md), `tools/casc/vstrat.py`). `tools/casc/fit_inproc.py` fits such a
 list: it reads runs of each candidate lane alone (`THVM_TPTP_LANE`) and a traced run of the
 portfolio (`THVM_TPTP_TRACE`), and counts the problems a phase inserted after a given list decides
@@ -252,7 +252,10 @@ The clausal lanes named in `TPTP_VORDER_LANES` run Vampire's passive container a
 order (`FofPpCfg.vorder`, [vampire_trace.md](vampire_trace.md)): each of them answered more of the
 core lists' problems with it than without at 15 s, in paired reruns of the problems that changed.
 `tests/atp/atp_inproc_vorder.sh` checks one such lane alone (`THVM_TPTP_LANE`), and with `TPTP`
-set, nine problems where the order once answered against the TPTP status.
+set, nine problems where the order once answered against the TPTP status. After
+`TPTP_VCASC2_LANES`, `TPTP_VORDER_DUAL_LANES` runs a lane of `FOF_SUP_VAMP` and one of
+`FOF_SUP_VAMP_XTRA` in the other mode, for 0.1 s and 0.2 s of a 15 s wall: `vamp-lpo-sac-vo` with
+the order (it proves NUM860+1) and `vamp-x-urrs2a-nv` without it (PRO002+3).
 
 The solver runs on its own heap of 2^26 cells. A completion lane
 (`tools/atp_cli/embedded_completion.c`) collects the cells past what the solver built before it as

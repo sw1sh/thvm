@@ -254,9 +254,10 @@ static double g_tptp_t0    = 0.0;
 // core lists' problems with them than without at 15 s, in paired reruns.
 static const char *const TPTP_VORDER_LANES[] = {
   "epr-lpo", "sup-lpo-sos", "sup-sine-rev", "sup-sine-rev-sos", "sup-sine-tgt", "vamp-lpo",
-  "vamp-lpo-av", "vamp-lpo-n10", "vamp-lrg", "vamp-n10", "vamp-pre0", "vamp-rev", "vamp-s-n10",
-  "vamp-s-n10w", "vamp-sos", "vamp-sos-sac", "vamp-sx-s10", "vamp-sx-sos", "vamp-sx-sossac",
-  "vamp-sx-thf", "vamp-urr", "vamp-urr1", "vamp-urr2", "vamp-x-tgt", "vamp-x-urrs2a",
+  "vamp-lpo-av", "vamp-lpo-n10", "vamp-lpo-sac-vo", "vamp-lrg", "vamp-n10", "vamp-pre0", "vamp-rev",
+  "vamp-s-n10", "vamp-s-n10w", "vamp-sos", "vamp-sos-sac", "vamp-sx-s10", "vamp-sx-sos",
+  "vamp-sx-sossac", "vamp-sx-thf", "vamp-urr", "vamp-urr1", "vamp-urr2", "vamp-x-tgt",
+  "vamp-x-urrs2a",
 };
 
 static u8 tptp_lane_vorder(const char *name) {
@@ -702,6 +703,18 @@ static const FofPpCfg TPTP_VCASC2_LANES[] = {
    .formula_sine = &TPTP_SINE_VC8, .share = 0.083},
 };
 
+// A lane of FOF_SUP_VAMP and one of FOF_SUP_VAMP_XTRA in the other mode of
+// Vampire's passive container and generation order (TPTP_VORDER_LANES), run
+// after TPTP_VCASC2_LANES: vamp-lpo-sac with them, vamp-x-urrs2a without them.
+static const FofPpCfg TPTP_VORDER_DUAL_LANES[] = {
+  {.name = "vamp-lpo-sac-vo", .select = CNF_SELECT_NEG_EQ_LARGEST, .avatar = 1, .sac = 1, .sup = 1,
+   .discount = 1, .lpo = 1, .sp = FOF_SP_FREQUENCY, .sos = FOF_SOS_ACTIVE_ALL, .fsr = 1,
+   .age_depth = 1, .awr_age = 1, .awr_wt = 1, .goal_tier = -1, .sine = -1, .share = 1.0},
+  {.name = "vamp-x-urrs2a-nv", .select = CNF_SELECT_VAMP_10, .avatar = 1, .sup = 1,
+   .discount = 1, .lrs = 1, .sp = FOF_SP_OCCURRENCE, .fsr = 1, .der = 1, .urr = 2, .no_br = 1,
+   .s2a = 10000, .awr_age = 1, .awr_wt = 1, .goal_tier = -1, .sine = 512, .share = 2.0},
+};
+
 // Two of Vampire's casc strategies for TFA problems, run after FOF_SUP_VAMP
 // on the first load.  Vampire's runs add z3 (sas=z3), which the engine
 // lacks; without it, alone, the first proves ITP359_1 in 0.08 s and the
@@ -1028,6 +1041,7 @@ static const FofPpCfg *tptp_lane_by_name(const char *name) {
     {&TPTP_CFG_NATIVE_S2A, 1u},
     {TPTP_VCASC_LANES, sizeof TPTP_VCASC_LANES / sizeof TPTP_VCASC_LANES[0]},
     {TPTP_VCASC2_LANES, sizeof TPTP_VCASC2_LANES / sizeof TPTP_VCASC2_LANES[0]},
+    {TPTP_VORDER_DUAL_LANES, sizeof TPTP_VORDER_DUAL_LANES / sizeof TPTP_VORDER_DUAL_LANES[0]},
     {TPTP_TFA_VCASC_LANES, sizeof TPTP_TFA_VCASC_LANES / sizeof TPTP_TFA_VCASC_LANES[0]},
     {&TPTP_CFG_NOAX, 1u},
     {&TPTP_CFG_EP, 1u},
@@ -1980,6 +1994,12 @@ static const char *tptp_solve(const char *text, double deadline, TptpSolveOption
     r = tptp_run_cfg_list(clauses, goals, count, TPTP_VCASC2_LANES,
                           sizeof TPTP_VCASC2_LANES / sizeof TPTP_VCASC2_LANES[0],
                           0.05 * rem, deadline, options, heap_base);
+    if (r != 0) {
+      return tptp_status_from_r(r);
+    }
+    r = tptp_run_cfg_list(clauses, goals, count, TPTP_VORDER_DUAL_LANES,
+                          sizeof TPTP_VORDER_DUAL_LANES / sizeof TPTP_VORDER_DUAL_LANES[0],
+                          0.022 * rem, deadline, options, heap_base);
     if (r != 0) {
       return tptp_status_from_r(r);
     }
