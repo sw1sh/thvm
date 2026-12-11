@@ -210,6 +210,14 @@ The "re-drive parent through wnf" step in `cnf_node2` is what lets a
 DP-headed child resolve to something the parent can dispatch (e.g.
 APP(LAM, arg) after a DP-LAM fires inside the readback).
 
+`TNf` is `nf` followed by `cnf_inert`
+([src/cnf/inert.c](../../src/cnf/inert.c)): `cnf` with every application of
+the effect primitive PRI (`THVM_PRIM_PRI`, which forces a value and hands it to
+a WL callback) left stuck.  `nf` never fires an APP-PRI, and the readback keeps
+it that way, so `TMaterialize[TNf[step]]` keeps the step's PRI, like its
+unfired ASSIGN, for each `wnf` that runs the step: a recursive training loop
+over the step calls its callback once per round.
+
 ## Collapse layers
 
 `thvm_collapse` and `thvm_collapse_ordered` walk the SUP-tree of a

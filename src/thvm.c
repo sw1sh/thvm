@@ -458,6 +458,7 @@ static void thvm_set_current_ctx(TContext *ctx) {
 // are visible.  Plain DPs are Levy-opaque under wnf; cnf is the
 // readback layer where their duplication actually fires.
 #include "cnf/_.c"
+#include "cnf/inert.c"
 
 // === eval/ ===
 // Single-threaded collapse: enumerate every pure leaf reachable

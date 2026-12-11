@@ -65,6 +65,7 @@ static void extern_pin_manager(WolframLibraryData libData, mbool mode, mint id) 
     if (CURRENT_WNF_STATE != NULL) {                                          \
       WNF_S_POS = _thvm_s_pos_##tag;                                           \
     }                                                                          \
+    WNF_HOLD_PRI = 0;                                                          \
     fprintf(stderr, "thvm_wl_" #tag ": thvm fatal caught -- returning "        \
                     "LIBRARY_FUNCTION_ERROR (kernel preserved)\n");            \
     return LIBRARY_FUNCTION_ERROR;                                             \
@@ -715,13 +716,12 @@ EXTERN_C DLLEXPORT int thvm_wl_nf(WolframLibraryData libData, mint argc,
                                   MArgument *args, MArgument res) {
   (void)libData; (void)argc;
   Term t = (Term)MArgument_getInteger(args[0]);
-  // Drive nf first so heap-resident UOps / GRADs / kernels fire, then
-  // run cnf at the surviving root so any DP wrappers left at the head
-  // (Levy-opaque under wnf since the Phase 1+2 readback split) get
-  // resolved before the user observes the term.
+  // nf fires the redexes, then cnf_inert resolves the DP wrappers wnf leaves
+  // (Levy-opaque) without firing a PRI: TNf builds a step, the wnf that runs
+  // it fires the step's callbacks.
   THVM_WL_RECOVER(nf);
   Term r = nf(t);
-  r = cnf(r);
+  r = cnf_inert(r);
   THVM_WL_DONE();
   MArgument_setInteger(res, (mint)r);
   return LIBRARY_NO_ERROR;

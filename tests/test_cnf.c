@@ -187,6 +187,19 @@ int main(void) {
     free(out);
   }
 
+  // TNf's readback leaves an application of the effect primitive PRI unfired;
+  // cnf fires it (slot 0 forces the value and returns the continuation).
+  TEST_BEGIN("cnf/inert-leaves-pri-unfired");
+  {
+    Term pri = term_new_pri(THVM_PRIM_PRI);
+    Term t   = mk_app(mk_app(mk_app(pri, build_num(0)), build_num(1)), build_num(2));
+    Term r   = cnf_inert(t);
+    CHECK_EQ(term_tag(r), TAG_APP);
+    Term fired = cnf(t);
+    CHECK_EQ(term_tag(fired), TAG_NUM);
+    CHECK_EQ(term_val(fired), 2);
+  }
+
   thvm_free();
   TEST_REPORT();
 }

@@ -2549,6 +2549,9 @@ fn Term nf(Term root);
 // duplication actually fires.  See src/cnf/_.c.
 fn Term cnf(Term term);
 fn Term cnf_at(Term term, u32 depth);
+// cnf that leaves every application of PRI (THVM_PRIM_PRI) unfired: TNf's
+// readback.  See src/cnf/inert.c.
+fn Term cnf_inert(Term term);
 
 // === kbo/ ===
 // Knuth-Bendix ordering on first-order terms (TAG_CTR + TAG_FVR).

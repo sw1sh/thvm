@@ -13,6 +13,10 @@ static void wnf_stack_overflow(void) {
   thvm_fatal("wnf: the spine is deeper than the WNF stack (WNF_CAP frames)");
 }
 
+// Set by cnf_inert, TNf's readback: an application of the effect primitive PRI
+// stays stuck, so a step TNf builds keeps its PRI for the wnf that runs it.
+static u8 WNF_HOLD_PRI = 0;
+
 // wnf_n stops once max_steps interactions have fired (0: no bound), before the
 // next fire, unfold or strict push: pending frames go to WNF_LAST_STACK
 // (innermost first) and unwind as stuck terms, so wnf on the result resumes.
@@ -331,6 +335,11 @@ apply:
             goto enter;
           }
           case TAG_PRI: {
+            if (WNF_HOLD_PRI && term_ext(whnf) == THVM_PRIM_PRI) {
+              heap_set(app_loc + 0, whnf);
+              whnf = frame;
+              continue;
+            }
             if (BUDGET_HIT) { stack[s_pos++] = frame; BAIL_AT(whnf); }
             next = interact_app_pri(whnf, arg);
             goto enter;

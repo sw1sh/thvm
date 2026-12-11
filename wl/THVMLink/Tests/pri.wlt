@@ -127,7 +127,9 @@ VerificationTest[
     TestID -> "pri/slot-zero-skips-callback"
 ]
 
-(* === TPri inside a recursive optimizer loop logs once per iter === *)
+(* === TPri inside a recursive optimizer loop logs once per iter ===
+   TNf builds the step without firing its PRI (TNf reads back through
+   cnf_inert), so each round of the loop fires the callback. *)
 
 VerificationTest[
     TInit[];
@@ -182,8 +184,8 @@ VerificationTest[
                 TApp[TRef["pri_mon_loop"], TOp2["-", k, TNum[1]]]]]]
     ];
     TWnf @ TApp[TRef["pri_mon_loop"], TNum[5]];
-    (* Loss must strictly decrease per iter. *)
-    OrderedQ[Reverse[$monotonic]],
-    True,
+    (* One loss per round, each below the last. *)
+    {Length[$monotonic], Less @@ Reverse[$monotonic]},
+    {5, True},
     TestID -> "pri/recursive-loop-loss-decreases"
 ]
