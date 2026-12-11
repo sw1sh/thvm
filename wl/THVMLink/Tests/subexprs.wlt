@@ -40,28 +40,33 @@ VerificationTest[
     TestID -> "Subexprs/op2-paths-pre-order"
 ]
 
+(* The leaves below are the bare symbols a, b, c: the outer Block clears whatever values earlier
+   test files in the same kernel left on them, and a symbol's CTR label is compared with the label
+   it encodes to, which depends on the symbols encoded before. *)
+
 VerificationTest[
-    Block[{a = ToTTerm[a], b = ToTTerm[b], c = ToTTerm[c],
-           t, pairs},
-        t     = TOp2["*", TOp2["+", a, b], c];
-        pairs = TTermSubexprs[t];
-        First /@ pairs],
+    Block[{a, b, c},
+        Block[{t = TOp2["*", TOp2["+", ToTTerm[a], ToTTerm[b]], ToTTerm[c]], pairs},
+            pairs = TTermSubexprs[t];
+            First /@ pairs]],
     {{}, {0}, {0, 0}, {0, 1}, {1}},
     TestID -> "Subexprs/nested-op2-paths"
 ]
 
 VerificationTest[
-    Block[{t = ToTTerm[{a, b, c}], pairs},
-        pairs = TTermSubexprs[t];
-        Length[pairs]],
+    Block[{a, b, c},
+        Block[{t = ToTTerm[{a, b, c}], pairs},
+            pairs = TTermSubexprs[t];
+            Length[pairs]]],
     4,                          (* Tuple-CTR + 3 leaves *)
     TestID -> "Subexprs/tuple-ctr-yields-1+arity"
 ]
 
 VerificationTest[
-    Block[{t = ToTTerm[{a, b, c}], pairs},
-        pairs = TTermSubexprs[t];
-        First /@ pairs],
+    Block[{a, b, c},
+        Block[{t = ToTTerm[{a, b, c}], pairs},
+            pairs = TTermSubexprs[t];
+            First /@ pairs]],
     {{}, {1}, {2}, {3}},
     TestID -> "Subexprs/ctr-paths-skip-arity-slot-0"
 ]
@@ -116,19 +121,22 @@ VerificationTest[
 ]
 
 VerificationTest[
-    Block[{a = ToTTerm[a], b = ToTTerm[b], c = ToTTerm[c],
-           t, sub},
-        t   = TOp2["*", TOp2["+", a, b], c];
-        sub = TSubexprAt[t, {0, 0}];
-        TTermExpr[sub]],
-    "CTR"[10001],
+    Block[{a, b, c},
+        Block[{ta = ToTTerm[a], t, sub},
+            t   = TOp2["*", TOp2["+", ta, ToTTerm[b]], ToTTerm[c]];
+            sub = TSubexprAt[t, {0, 0}];
+            {TTermExpr[sub], TTermExpr[sub] === TTermExpr[ta]}]],
+    {"CTR"[_Integer], True},
+    SameTest -> MatchQ,
     TestID -> "SubexprAt/nested-symbol-leaf"
 ]
 
 VerificationTest[
-    Block[{t = ToTTerm[{a, b, c}]},
-        Sort @ Table[TTermExpr @ TSubexprAt[t, {i}], {i, 1, 3}]],
-    Sort @ {"CTR"[10001], "CTR"[10002], "CTR"[10003]},
+    Block[{a, b, c},
+        Block[{t = ToTTerm[{a, b, c}]},
+            Sort @ Table[TTermExpr @ TSubexprAt[t, {i}], {i, 1, 3}] ===
+                Sort[TTermExpr /@ {ToTTerm[a], ToTTerm[b], ToTTerm[c]}]]],
+    True,
     TestID -> "SubexprAt/ctr-children-via-offset"
 ]
 
