@@ -495,3 +495,15 @@ VerificationTest[
     True,
     TestID -> "Metal Z+1: SUP^1{T,F} AND SUP^2{T,F} parallel sat-check"
 ]
+
+(* A run that returns no term (word 0: here the emit refuses the recursive def on macOS, and
+   off macOS the Metal entry points are stubs) is a Failure, not a term built on the APP at
+   loc 0, which would reduce through itself without end. *)
+VerificationTest[
+    TInit[];
+    TDef["spin", TLam[n, TApp[TRef["spin"], n]]];
+    MatchQ[TAOTRun["spin", {TNum[3]}, Method -> "Metal"], Failure["TAOTRun", KeyValuePattern["Tag" -> "noterm"]]],
+    True,
+    {TAOTRun::noterm},
+    TestID -> "Metal: a run that returns no term is a Failure"
+]

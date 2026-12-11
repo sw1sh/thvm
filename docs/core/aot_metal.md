@@ -148,6 +148,12 @@ thvm aot-metal: emit failed for def_id 4 ("recur"): recursive REF
   (def_id 4 calls itself) -- Metal emit doesn't support recursion
 ```
 
+A run that fails returns word 0, as do the Metal entry points in a build
+without Metal (they are stubs off macOS). `TAOTRun` returns
+`Failure["TAOTRun", ...]` (`TAOTRun::noterm`) for it on every path, CPU and
+Metal: word 0 is an `APP` at loc 0, its own function, so a term built on it
+would reduce without end.
+
 ## Performance
 
 Hot-path benchmark (M3 Max, after caches warm):

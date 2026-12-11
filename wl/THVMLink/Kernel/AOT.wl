@@ -112,13 +112,19 @@ TAOTCompile[name_Integer] := (
 
 TAOTPath[name_String] := Lookup[$aotPaths, name, Missing["NotCompiled"]]
 
+(* A run that fails, or whose backend this build lacks (the Metal stubs off macOS), returns
+   word 0, the APP at loc 0, which no run produces: a term built on it reduces through
+   itself without end. *)
+aotResult[name_String, 0] := thvmFailure[TAOTRun::noterm, name]
+aotResult[_String, raw_Integer] := TTerm[raw]
+
 TAOTRun[name_String, input_TTerm] := (
     ensureInit[];
     Module[{path = TAOTPath[name], in, raw},
         If[MissingQ[path], Return[thvmFailure[TAOTRun::notcompiled, name]]];
         in = ttermRaw[input];
         raw = $aotRunFn[path, name, in];
-        TTerm[raw]
+        aotResult[name, raw]
     ]
 )
 
@@ -142,13 +148,14 @@ TAOTRun[name_String, inputs_List] := (
             Return[thvmFailure[TAOTRun::nargs, Length[inputs]]]];
         raws = PadRight[toRawArg /@ inputs, 4, 0];
         raw = $aotRun4Fn[path, name, raws[[1]], raws[[2]], raws[[3]], raws[[4]]];
-        TTerm[raw]
+        aotResult[name, raw]
     ]
 )
 TAOTRun::nargs = "TAOTRun supports up to 4 args (got `1`).";
 TAOTRun::notcompiled = "`1` is not compiled; compile it with TAOTCompile first.";
 TAOTCompile::fail = "The C compiler did not build `1`.";
 TAOTRun::method = "Method `1` not supported in this build.";
+TAOTRun::noterm = "The run of `1` returned no term: it failed, or its backend is not in this build.";
 
 (* === Method dispatcher ==============================================
    When the call carries an explicit `Method -> spec` rule, route to
@@ -256,7 +263,7 @@ TAOTBatchOp2Fold[rootLocs_List] := Module[{raws},
 
 aotMetalRunImpl[name_String, args_List] := Module[{raws},
     raws = toRawArg /@ args;
-    TTerm[$aotMetalRunNFn[TDefName[name], name, raws]]
+    aotResult[name, $aotMetalRunNFn[TDefName[name], name, raws]]
 ]
 aotMetalRunImpl[name_String, input_TTerm] := aotMetalRunImpl[name, {input}]
 aotMetalRunImpl[name_String, input_Integer] := aotMetalRunImpl[name, {TNum[input]}]
@@ -270,7 +277,7 @@ $aotMetalIcDefRunFn := $aotMetalIcDefRunFn = load["thvm_wl_aot_metal_ic_def_run"
 
 aotMetalIcDefRunImpl[name_String, args_List] := Module[{raws},
     raws = toRawArg /@ args;
-    TTerm[$aotMetalIcDefRunFn[TDefName[name], Developer`ToPackedArray[raws, Integer]]]
+    aotResult[name, $aotMetalIcDefRunFn[TDefName[name], Developer`ToPackedArray[raws, Integer]]]
 ]
 aotMetalIcDefRunImpl[name_String, input_TTerm] := aotMetalIcDefRunImpl[name, {input}]
 aotMetalIcDefRunImpl[name_String, input_Integer] := aotMetalIcDefRunImpl[name, {TNum[input]}]
@@ -314,7 +321,7 @@ aotCpuRunImpl[name_String, args_, spec_] := Module[{path, raws, slots, threads},
         TAOTRun[name, args],
         raws = toRawArg /@ args;
         slots = PadRight[raws, 4, 0];
-        TTerm[$aotRun4PooledFn[path, name, threads, slots[[1]], slots[[2]], slots[[3]], slots[[4]]]]
+        aotResult[name, $aotRun4PooledFn[path, name, threads, slots[[1]], slots[[2]], slots[[3]], slots[[4]]]]
     ]
 ]
 
