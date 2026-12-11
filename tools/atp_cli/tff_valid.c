@@ -4365,9 +4365,11 @@ static void tv_lift_conj_facts(const I10Form *f, int pos) {
   }
 }
 
-// The definitions, and the other clauses, of the input's axioms; a ground
-// clause is read when a conjecture has one of its uninterpreted subterms.
-static void tv_setup(void) {
+// Forget the passes' state.  It lives in the i10 arena, so whoever frees the
+// arena (i10_reset) calls this too: the witness proof (tc_witness_proof)
+// reads g_tv_sk before tv_setup runs, and must not follow an earlier
+// problem's freed Skolem names.
+static void tv_reset(void) {
   g_tv_sk = (I10Vec){0};
   g_tv_skolem = 0;
   g_tv_nsk = 0;
@@ -4384,6 +4386,18 @@ static void tv_setup(void) {
   memset(&g_tv_defs, 0, sizeof g_tv_defs);
   memset(&g_tv_defv, 0, sizeof g_tv_defv);
   memset(&g_tv_facts, 0, sizeof g_tv_facts);
+  memset(&g_tv_ground, 0, sizeof g_tv_ground);
+  memset(&g_tv_hyp, 0, sizeof g_tv_hyp);
+  memset(&g_tv_fs, 0, sizeof g_tv_fs);
+  memset(&g_tv_fprov, 0, sizeof g_tv_fprov);
+  memset(&g_tv_lemma, 0, sizeof g_tv_lemma);
+  memset(&g_tv_upool, 0, sizeof g_tv_upool);
+}
+
+// The definitions, and the other clauses, of the input's axioms; a ground
+// clause is read when a conjecture has one of its uninterpreted subterms.
+static void tv_setup(void) {
+  tv_reset();
   for (int i = 0; i < g_i10_inputs.n; i++) {
     const I10Input *in = (const I10Input *)g_i10_inputs.v[i];
     if (in->conj || ta_const(in->f) || tv_def(in)) {

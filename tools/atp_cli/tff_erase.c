@@ -1477,6 +1477,7 @@ static void tf1_run(FofRelevance relevance, TeArithmeticDomains *domains);
 static u8 *tff_select_relevance(FofRelevance relevance);
 static void tn_record(I10Input *in);
 static int tn_normalize(I10Input *in);
+static void tv_reset(void);
 static void tv_setup(void);
 static void tv_record(I10Input *in, int norm);
 static int  tv_refute_axioms(void);
@@ -2619,6 +2620,7 @@ static char *tff_erase_relevance(char *text, FofRelevance relevance) {
   g_prov_lift = NULL;
   g_fof_arith_attach = NULL;
   i10_reset();
+  tv_reset();
   prov_intro_reset();
   memset(&g_te_sym, 0, sizeof g_te_sym);
   memset(&g_te_syms, 0, sizeof g_te_syms);

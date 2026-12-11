@@ -147,7 +147,10 @@ The translation keeps its term and formula nodes in an arena of their own
 and frees it once the erased text is written: the clausal search (which
 names new numerals) and the proof lift read only the symbol, numeral and
 name tables, so the nodes no longer count against the in-process load's
-memory cap while the clauses are built.
+memory cap while the clauses are built. Each erasure frees the previous
+problem's arena and with it forgets the arithmetic pass's state that lives
+there (its Skolem names, facts and lemmas), so a kernel that solves one
+problem after another never reads an earlier problem's freed nodes.
 
 The `GoalWeightedCompletion` strategy takes the same clausified input and
 encodes it as unit equations for the completion engine. It first rules out

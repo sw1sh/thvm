@@ -91,7 +91,7 @@ static void tptp_reset(void) {
   g_thf_abstractions = 0;
   g_thf_has_ho_var = 0;
   tff_native_reset();
-  g_tv_cert = NULL;
+  tv_reset();
   g_te_out = (TpBuf){0};
   g_tff_proof_out = (TpBuf){0};
   g_th_out = (TpBuf){0};

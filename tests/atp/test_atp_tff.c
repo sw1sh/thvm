@@ -1738,6 +1738,29 @@ static void test_passes_share(void) {
   free(out);
 }
 
+// The arithmetic pass's Skolem names (g_tv_sk) live in the arena the next
+// erasure frees.  The witness proof of an existential conjecture reads them
+// before that problem's pass runs (tv_setup), so the erasure forgets them:
+// a kernel that solved a problem whose axiom tv_setup Skolemizes, then a
+// typed problem, read the first one's freed names.
+static void test_skolem_names_reset(void) {
+  const char *skolemized =
+    "tff(ax,axiom,![X:$int]:?[Y:$int]:$less(X,Y))."
+    "tff(goal,conjecture,$less(1,2)).";
+  const char *typed =
+    "tff(s_type,type,s:$tType). tff(c_decl,type,c:s). tff(p_decl,type,p:s>$o)."
+    "tff(ax,axiom,![X:s]:p(X)). tff(goal,conjecture,p(c)).";
+  char why[256];
+  char *out = erase(skolemized, why, sizeof why);
+  check(out != NULL, "skolem names reset", why);
+  check(g_tv_sk.n > 0, "skolem names reset", "the arithmetic pass Skolemizes the axiom");
+  free(out);
+  out = erase(typed, why, sizeof why);
+  check(out != NULL, "skolem names reset", why);
+  check(g_tv_sk.n == 0, "skolem names reset", "the next erasure keeps the earlier problem's Skolem names");
+  free(out);
+}
+
 int main(int argc, char **argv) {
   if (argc == 3 && strcmp(argv[1], "--erase") == 0) {
     return print_erased(argv[2]);
@@ -1768,6 +1791,7 @@ int main(int argc, char **argv) {
   test_tfa_recursive_lpo();
   test_tfa_stage_picks();
   test_passes_share();
+  test_skolem_names_reset();
   printf("test_atp_tff: %d checks, %d failed\n", g_checks, g_fails);
   return g_fails != 0;
 }
