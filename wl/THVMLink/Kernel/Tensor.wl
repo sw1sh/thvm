@@ -100,66 +100,23 @@ tensorTermQ[_] := False
 liftNumeric[n_ ? NumericQ, dtype_String] := TUOpConst[n, dtype]
 liftNumeric[t_TTerm, _] := t
 
-(* Pick a dtype to broadcast into.  Mirrors C-side term_dtype_in
-   (src/schedule/uop_meta.c): TEN reads the TenDesc dtype; UOP
-   walks the graph (CONST holds dtype on its NUM cell, CAST/BITCAST
-   on the NUM at loc+1, every other elementwise/movement/reduce op
-   inherits from src[0]).  TAG_DP0/DP1 with DUP_GRAD_FLAG (a
-   TUOpGradWithTarget chain-rule projection) inherits from y at
-   heap[loc].  Used by gradOnesSeed and the Plus/Times/Less
-   UpValues so a right-hand-side scalar lifts to the surrounding
-   tensor's dtype instead of defaulting to f32 (which silently
-   bit-misinterprets under f64 / f16 / bf16 kernels). *)
-(* Iterative single-path descent (NOT recursion): the dtype always comes from
-   src[0] (or the kernel output / DUP body), so we follow that one edge in a
-   loop to a TEN / CONST / CAST leaf.  A recursive walk would blow
-   $RecursionLimit on a deep residual chain (e.g. GPT-2's 12 blocks), the
-   same depth issue tUopShape (Shape.wl) avoids the same way.  `result` stays
-   Null while descending; any terminal case sets it and ends the loop. *)
-inheritDType[t_TTerm] := Module[{raw, tag, val, ext, result = Null},
-    raw = ttermRaw[t];
-    While[ result === Null,
-        tag = $termTagFn[raw];
-        Which[
-            tag === $TagTEN,
-                result = dtypeName[$termExtFn[raw]],
-            tag === $TagUOP,
-                val = $termValFn[raw];
-                ext = $termExtFn[raw];
-                Switch[ext,
-                    $UopKernel,
-                        raw = $heapReadFn[val],
-                    $UopConst,
-                        result = dtypeName[$termExtFn[$heapReadFn[val]]],
-                    $UopCast | $UopBitcast,
-                        result = dtypeName[$termValFn[$heapReadFn[val + 1]]],
-                    $UopAdd | $UopMul | $UopCmplt | $UopCmpeq | $UopNeg | $UopRecip | $UopExp2 | $UopLog2 | $UopSqrt | $UopReshape | $UopPermute | $UopExpand | $UopPad | $UopShrink | $UopFlip | $UopReduce | $UopLoad | $UopAssign | $UopCopy,
-                        raw = $heapReadFn[val],
-                    _, result = "f32"
-                ],
-            (tag === $TagDP0 || tag === $TagDP1) && BitAnd[$termExtFn[raw], $DupGradFlag] =!= 0,
-                raw = $heapReadFn[$termValFn[raw]],
-            True, result = "f32"
-        ]
-    ];
-    result
-]
-inheritDType[_] := "f32"
-
-broadcastDType[a_, b_] := First[Select[{inheritDType[a], inheritDType[b]}, StringQ], "f32"]
+(* A tensor term's dtype is the runtime's (tUopDType, Shape.wl: term_dtype_in), so the ones
+   seed of a gradient and a scalar lifted beside a tensor take that tensor's dtype, where an f32
+   default would bit-misread an f64 / f16 / bf16 kernel buffer. *)
+broadcastDType[a_, b_] := First[Select[{tUopDType[a], tUopDType[b]}, StringQ], "f32"]
 
 (* tinygrad dtype promotion (dtype.py least_upper_dtype): a Python float scalar against an integer
    tensor is default_float, and an elementwise op mixing integer and float operands computes in
    float, the integer operands cast by value first. *)
 intDTypeQ[d_] := MemberQ[{"bool", "i4", "u4", "i8", "u8", "i16", "u16", "i32", "u32", "i64", "u64"}, d]
-scalarDType[t_, r : (_Real | _Rational)] /; intDTypeQ[inheritDType[t]] := "f32"
+scalarDType[t_, r : (_Real | _Rational)] /; intDTypeQ[tUopDType[t]] := "f32"
 (* tinygrad's reciprocal and sqrt cast an integer tensor to the default float first
    (mixin/elementwise.py, reciprocal: self._ensure_float()), so integer division is true division. *)
-ensureFloat[t_] := If[intDTypeQ[inheritDType[t]], TUOpCast[t, "f32"], t]
+ensureFloat[t_] := If[intDTypeQ[tUopDType[t]], TUOpCast[t, "f32"], t]
 scalarDType[t_, r_] := broadcastDType[t, r]
 promoteMixed[terms_List] := If[
-    AnyTrue[terms, intDTypeQ[inheritDType[#]] &] && AnyTrue[terms, ! intDTypeQ[inheritDType[#]] &],
-    If[intDTypeQ[inheritDType[#]], TUOpCast[#, "f32"], #] & /@ terms,
+    AnyTrue[terms, intDTypeQ[tUopDType[#]] &] && AnyTrue[terms, ! intDTypeQ[tUopDType[#]] &],
+    If[intDTypeQ[tUopDType[#]], TUOpCast[#, "f32"], #] & /@ terms,
     terms]
 
 (* === TTensor constructors === *)
@@ -487,7 +444,7 @@ uopLeafTids[_] := {}
    would bit-misinterpret under f64 (giving e-314 garbage from the
    chain rule's gy * src multiply). *)
 gradOnesSeed[y_TTerm] := Module[{shape = tUopShape[y], one},
-    one = TUOpConst[1.0, inheritDType[y]];
+    one = TUOpConst[1.0, tUopDType[y]];
     If[ListQ[shape] && Length[shape] > 0 && shape =!= {1}, TUOpExpand[one, shape], one]
 ]
 
@@ -855,7 +812,7 @@ dtypePrecRank[dt_String] := Replace[dt, {"f64" -> 4, "f32" -> 3, "f16" -> 2, "bf
    precision first promotes the result to that dtype (numpy / tinygrad type
    promotion): f32 * bf16 -> f32, with the bf16 operand read and up-promoted in
    the kernel.  Reordering is safe because the op is commutative. *)
-precOrder[terms_List] := SortBy[terms, -dtypePrecRank[inheritDType[#]] &]
+precOrder[terms_List] := SortBy[terms, -dtypePrecRank[tUopDType[#]] &]
 
 TTerm /: Plus[t_TTerm ? tensorTermQ, rest__] := Module[{lifted, allTerms, targetShape},
     lifted = (r |-> liftNumeric[r, scalarDType[t, r]]) /@ {rest};
@@ -889,8 +846,8 @@ TTerm /: Tanh[t_TTerm ? tensorTermQ] := TTanh[t]
    constant log2(e) / ln(2) factors.  Mirror the tExp / TLog helpers
    in NN.wl but exposed on the standard WL function names so callers
    write `Exp[x]` / `Log[x]` against a TTerm naturally. *)
-TTerm /: Exp[t_TTerm ? tensorTermQ] := TUOpExp2[TUOpMul[t, TUOpConst[N[Log2[E]], inheritDType[t]]]]
-TTerm /: Log[t_TTerm ? tensorTermQ] := TUOpMul[TUOpLog2[t], TUOpConst[N[Log[2]], inheritDType[t]]]
+TTerm /: Exp[t_TTerm ? tensorTermQ] := TUOpExp2[TUOpMul[t, TUOpConst[N[Log2[E]], tUopDType[t]]]]
+TTerm /: Log[t_TTerm ? tensorTermQ] := TUOpMul[TUOpLog2[t], TUOpConst[N[Log[2]], tUopDType[t]]]
 
 (* Total's levels as the Wolfram Language's: Total[t] sums the outermost
    level, Total[t, n] the levels 1 through n, Total[t, {n}] level n
@@ -906,8 +863,8 @@ TTerm /: Total[t_TTerm ? tensorTermQ, {m_Integer ? Positive, n_Integer ? Positiv
    so it carries the sum_acc_dtype f32 accumulation (tSumAxes). *)
 TTerm /: Total[t_TTerm ? tensorTermQ, All] := tSumAxes[t, Range[0, Length[tUopShape[t]] - 1]]
 
-TTerm /: Less[a_TTerm ? tensorTermQ, b_] := TUOpCmplt[a, broadcastTo[liftNumeric[b, inheritDType[a]], tUopShape[a]]]
-TTerm /: Less[a_, b_TTerm ? tensorTermQ] := TUOpCmplt[broadcastTo[liftNumeric[a, inheritDType[b]], tUopShape[b]], b]
+TTerm /: Less[a_TTerm ? tensorTermQ, b_] := TUOpCmplt[a, broadcastTo[liftNumeric[b, tUopDType[a]], tUopShape[a]]]
+TTerm /: Less[a_, b_TTerm ? tensorTermQ] := TUOpCmplt[broadcastTo[liftNumeric[a, tUopDType[b]], tUopShape[b]], b]
 
 (* === Movement / linalg UpValues =============================
    Idiomatic WL forms route to existing TUOp* / T* primitives so

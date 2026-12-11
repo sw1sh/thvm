@@ -12,10 +12,11 @@
    at f64 and as wrong-dtype zero leaks at the independent-leaf,
    ReLU-mask, and higher-order paths.
 
-   The fix: WL gradOnesSeed + inheritDType walk the UOP / DP1 grad
-   graph for the right dtype, term_dtype_in handles DP0/DP1 +
-   DUP_GRAD_FLAG, and interact_grad threads grad_target_dtype()
-   through every uop_const call. *)
+   The fix: WL gradOnesSeed takes y's dtype from the runtime
+   (tUopDType over term_dtype_in, which knows every UOp),
+   term_dtype_in handles DP0/DP1 + DUP_GRAD_FLAG, and
+   interact_grad threads grad_target_dtype() through every
+   uop_const call. *)
 
 (* === leaf identity (d(a)/d(a) = 1) === *)
 

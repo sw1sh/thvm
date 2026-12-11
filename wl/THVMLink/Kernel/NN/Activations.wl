@@ -27,7 +27,7 @@ TReLU[x_TTerm] := nnCall[TReLU, "relu", {x}]
 
 (* A scalar operand as a constant in the dtype of the tensor beside it. *)
 nnLift[v_TTerm, _] := v
-nnLift[v_, ref_TTerm] := liftNumeric[v, inheritDType[ref]]
+nnLift[v_, ref_TTerm] := liftNumeric[v, tUopDType[ref]]
 
 (* Tensor.where picks the scalars' dtype from x, else y, else cond. *)
 TWhere[cond_TTerm, a_, b_] := With[{ref = Which[Head[a] === TTerm, a, Head[b] === TTerm, b, True, cond]},
