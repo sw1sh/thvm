@@ -356,6 +356,11 @@ emits no fresh kernel.
 The step session is a side index that turns `heap_replace` from
 O(HEAP_NEXT) into O(uses-of-old).  See `redex_step_attach` /
 `redex_step_fire` / `redex_step_drain_fresh` / `redex_step_detach`.
+Its tables cover the live heap, from `gc_live_start()` to `HEAP_NEXT`: the
+prover's collections can leave the live cells in the high semi-space, where
+tables indexed from cell 0 would span the dead low half too.  `heap_replace`'s
+fallback scan and `redex_enumerate`'s heap scan start there as well, so neither
+reads a dead redex.
 
 ## Tracing
 

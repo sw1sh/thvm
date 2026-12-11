@@ -88,10 +88,12 @@ fn Term nf(Term root) {
   }
 
   // The seed is clamped to the bag, so no push spins on a full one.
-  u32 seed_cap = HEAP_NEXT > 4096 ? (u32)HEAP_NEXT : 4096;
-  if (seed_cap > (u32)pool->workers[0].bag.cap) {
-    seed_cap = (u32)pool->workers[0].bag.cap;
+  u64 live     = HEAP_NEXT - gc_live_start();
+  u64 seed_big = live > 4096 ? live : 4096;
+  if (seed_big > (u64)pool->workers[0].bag.cap) {
+    seed_big = (u64)pool->workers[0].bag.cap;
   }
+  u32 seed_cap = (u32)seed_big;
   Term *seed = (Term *)malloc((size_t)seed_cap * sizeof(Term));
   u32  seed_n = redex_enumerate(&root, 1, seed, seed_cap);
   _Bool clamped = seed_n > seed_cap;

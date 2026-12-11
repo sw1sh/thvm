@@ -307,6 +307,7 @@ fn void gc_embedded_lane_end(const GcLane *saved) {
 #endif
 fn u64 gc_from_start(void)   { return GC_FROM_START; }
 fn u64 gc_from_end(void)     { return GC_FROM_END; }
+fn u64 gc_live_start(void)   { return gc_enabled() ? gc_space_base(GC_FROM_START) : 0; }
 
 // States of the unforced ALOs this collection moves: their chain entries name
 // dyn LAM cells (ALO_STATES) and dup cells (DUP_SHARE) that must move too.

@@ -11,7 +11,11 @@
      2. Tensor data still reads correctly after compaction --
         kernel side-tables / TenDesc producer chains survived.
      3. Re-realizing on top of a post-GC term still works (the
-        UOP graph is intact; new realizes resolve correctly). *)
+        UOP graph is intact; new realizes resolve correctly).
+     4. A collection outside a realize (the prover's, or a manual
+        one) leaves the live cells in the high semi-space; TNf and
+        TMaterialize still work there, and TMaterialize collects
+        them back low first, as TRealize does. *)
 
 VerificationTest[
     TInit[];
@@ -63,4 +67,21 @@ VerificationTest[
     {pre, post, pre === post},
     {{2.0, 4.0, 6.0}, {2.0, 4.0, 6.0}, True},
     TestID -> "heap_compact/grad-survives-gc"
+]
+
+VerificationTest[
+    TInit[];
+    w    = TTensorCreate @ NumericArray[{0., 0., 0.}, "Real32"];
+    tgt  = TTensorCreate @ NumericArray[{1., 2., 3.}, "Real32"];
+    step = TAssign[w, TUOpAdd[w, TUOpNeg[TUOpMul[TUOpConst[0.5, "f32"], TUOpAdd[w, TUOpNeg[tgt]]]]]];
+    (* The prover's heap recycle collects once per call after its first, leaving the live cells
+       high (TGCCollect keeps them low). *)
+    Do[If[THeapBase[] <= 1, WolframInstitute`THVMLink`Private`$atpHeapRecycleFn[]], 2];
+    high = THeapBase[] > 1;
+    matStep = TMaterialize[TNf[step]];
+    low = THeapBase[] == 1;
+    TWnf[matStep];
+    {high, low, Normal @ TTensorData[w]},
+    {True, True, {0.5, 1., 1.5}},
+    TestID -> "heap_compact/materialize-from-the-high-space"
 ]

@@ -2,7 +2,7 @@
 // preserve arc.
 //
 // `mark_heap_rooted_preserve()` walks the live dyn heap range
-// [0, HEAP_NEXT) and marks every TenDesc reachable from a
+// [gc_live_start(), HEAP_NEXT) and marks every TenDesc reachable from a
 // TAG_TEN cell as preserved on its owning backend.
 // This is a strict superset of the bufs reachable from the
 // result tensor's producer chain, in two important ways:
@@ -29,7 +29,7 @@
 // at heap[loc] holds the new term with SUB=1; we want the
 // resolved tag, not the SUB pointer's own tag).
 fn void mark_heap_rooted_preserve(void) {
-  for (u64 i = 0; i < HEAP_NEXT; i++) {
+  for (u64 i = gc_live_start(); i < HEAP_NEXT; i++) {
     Term t = HEAP[i];
     if (t == 0) continue;
     Term r = term_resolve(t);

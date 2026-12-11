@@ -1208,10 +1208,10 @@ typedef struct {
 // decodes the {Integer, 1} payload by position.
 typedef struct {
     u64 heap_replace_calls;
-    u64 heap_replace_cells;     // sum of HEAP_NEXT at each call -- the cascade-cost integral
+    u64 heap_replace_cells;     // sum of the live cells scanned at each call: the cascade-cost integral
     u64 is_redex_calls;
     u64 redex_enum_calls;
-    u64 redex_enum_cells;       // sum of HEAP_NEXT at each call
+    u64 redex_enum_cells;       // sum of the live cells scanned at each call
     u64 wnf_calls;
     u64 realize_calls;
     u64 materialize_calls;
@@ -1559,6 +1559,10 @@ fn u64  heap_perm_alloc(u64 n);
 fn int  gc_enabled(void);
 fn u64  gc_from_start(void);
 fn u64  gc_from_end(void);
+// First cell of the live heap: the active semi-space's first node cell, 0
+// without the collector.  After an odd number of collections the live cells
+// sit in the high half and the low half is dead, so a heap walk starts here.
+fn u64  gc_live_start(void);
 fn u64  gc_count(void);
 fn void gc_collect(Term *roots, u32 n_roots);
 fn void gc_collect_low(Term *roots, u32 n_roots);

@@ -47,6 +47,8 @@ static u32 fresh_diff(Term *pre,  u32 pre_n,
 }
 
 int main(void) {
+  // A small heap keeps the dead-semi-space cases cheap (each half 2^19 cells).
+  setenv("THVM_HEAP_CELLS", "1048576", 1);
   thvm_init();
 
   TEST_BEGIN("redex/is-redex-classifies-correctly");
@@ -133,6 +135,28 @@ int main(void) {
   u8 found_outer = 0;
   for (u32 i = 0; i < fresh_n; i++) if (fresh[i] == ao) found_outer = 1;
   CHECK(found_outer);
+
+  // A collection with no roots leaves the live heap in the high semi-space; the
+  // redex the low half still holds is dead, and no heap scan reports it.
+  TEST_BEGIN("redex/enumerate-skips-the-dead-semi-space");
+  thvm_free(); thvm_init();
+  Term dead_lam = build_id_lam();
+  Term dead_app = build_app(dead_lam, term_new(0, TAG_ERA, 0, 0));
+  u64  dead_loc = heap_alloc(1);
+  heap_set(dead_loc, dead_app);
+  gc_collect(NULL, 0);
+  CHECK(gc_live_start() > dead_loc);
+  CHECK_EQ(redex_enumerate(NULL, 0, buf, 64), 0);
+
+  // nf's step session indexes the live cells alone: sized by HEAP_NEXT, its
+  // tables would span the dead half too (6 GB after the prover's collections).
+  TEST_BEGIN("redex/step-session-indexes-the-live-heap");
+  Term live_lam = build_id_lam();
+  Term live_app = build_app(live_lam, term_new(0, TAG_ERA, 0, 0));
+  CHECK_EQ(redex_step_attach(&live_app, 1), 1);
+  CHECK(STEP_SIDE_CAP < gc_live_start());
+  redex_step_detach();
+  CHECK_EQ(term_tag(term_resolve(nf(live_app))), TAG_ERA);
 
   thvm_free();
   TEST_REPORT();

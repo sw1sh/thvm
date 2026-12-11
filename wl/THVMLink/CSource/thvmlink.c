@@ -400,7 +400,7 @@ EXTERN_C DLLEXPORT int thvm_wl_heap_base(WolframLibraryData libData,
                                          mint argc, MArgument *args,
                                          MArgument res) {
   (void)libData; (void)argc; (void)args;
-  MArgument_setInteger(res, gc_enabled() ? (mint)gc_space_base(gc_from_start()) : 0);
+  MArgument_setInteger(res, (mint)gc_live_start());
   return LIBRARY_NO_ERROR;
 }
 
@@ -2497,6 +2497,9 @@ EXTERN_C DLLEXPORT int thvm_wl_materialize(WolframLibraryData libData, mint argc
   (void)libData; (void)argc;
   THVM_WL_RECOVER(materialize);
   Term t = (Term)MArgument_getInteger(args[0]);
+  // As a realize does (thvm_gc_low_space): the scheduler's scratch arrays span
+  // HEAP_NEXT, so live cells a prover collection left high come back low first.
+  t = thvm_realize_low_space(t);
   Term r = thvm_materialize(t);
   MArgument_setInteger(res, (mint)r);
   THVM_WL_DONE();

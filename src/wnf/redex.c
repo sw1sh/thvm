@@ -103,14 +103,17 @@ static struct WnfPool *NF_POOL     = 0;
 static u32             NF_POOL_TID = 0;
 
 // Step session tables.  A Term's use chain starts at STEP_USE_HEAD (keyed by
-// STEP_USE_KEY) and runs through STEP_USE_NEXT[loc]; STEP_PARENT[loc] is the
-// Term owning slot loc (0: none); STEP_PRE holds the redexes the caller saw.
+// STEP_USE_KEY) and runs through STEP_USE_NEXT[loc - STEP_SIDE_LO];
+// STEP_PARENT[loc - STEP_SIDE_LO] is the Term owning slot loc (0: none);
+// STEP_PRE holds the redexes the caller saw.  The side tables cover
+// [STEP_SIDE_LO, STEP_SIDE_LO + STEP_SIDE_CAP), from the live heap's start.
 static u8     STEP_ACTIVE        = 0;
 static Term  *STEP_USE_HEAD      = 0;   // chain heads, STEP_NIL = empty
 static Term  *STEP_USE_KEY       = 0;   // bucket keys (Term values)
 static u32    STEP_USE_HEAD_CAP  = 0;   // power of two
 static u64   *STEP_USE_NEXT      = 0;
 static Term  *STEP_PARENT        = 0;
+static u64    STEP_SIDE_LO       = 0;
 static u64    STEP_SIDE_CAP      = 0;
 static Term  *STEP_PRE           = 0;
 static u32    STEP_PRE_CAP       = 0;
@@ -155,12 +158,13 @@ static u32 step_use_head_slot(Term t) {
   return STEP_USE_HEAD_FULL;
 }
 
-// Treiber-stack push of loc onto the chain at STEP_USE_HEAD[slot].
+// Treiber-stack push of loc, a cell the side tables cover, onto the chain at
+// STEP_USE_HEAD[slot].
 static inline void step_use_head_push_atomic(u32 slot, u64 loc) {
   u64 prev;
   do {
     prev = __atomic_load_n((u64 *)&STEP_USE_HEAD[slot], __ATOMIC_ACQUIRE);
-    STEP_USE_NEXT[loc] = prev;
+    STEP_USE_NEXT[loc - STEP_SIDE_LO] = prev;
   } while (!__atomic_compare_exchange_n(
       (u64 *)&STEP_USE_HEAD[slot], &prev, (u64)loc,
       0, __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE));
@@ -214,7 +218,12 @@ static void step_fresh_push(Term t) {
   }
 }
 
-// Make STEP_PARENT / STEP_USE_NEXT valid below new_cap.
+// Whether the side tables cover cell loc.
+static inline int step_side_has(u64 loc) {
+  return loc >= STEP_SIDE_LO && loc - STEP_SIDE_LO < STEP_SIDE_CAP;
+}
+
+// Make STEP_PARENT / STEP_USE_NEXT valid for the cells below STEP_SIDE_LO + new_cap.
 static void step_side_grow(u64 new_cap) {
   if (new_cap <= STEP_SIDE_CAP) return;
   u64 cap = STEP_SIDE_CAP ? STEP_SIDE_CAP * 2 : 4096;
@@ -228,28 +237,32 @@ static void step_side_grow(u64 new_cap) {
   STEP_SIDE_CAP = cap;
 }
 
-// Put loc on Term t's use chain.  A loc has one chain node
-// (STEP_USE_NEXT[loc]), so it can be on one chain at a time.
+// Put loc on Term t's use chain.  A loc has one chain node, so it can be on one
+// chain at a time.  A cell below the live heap holds nothing to index.
 static void step_use_insert(u64 loc, Term t) {
-  if (!STEP_ACTIVE || t == 0) return;
-  if (loc >= STEP_SIDE_CAP) step_side_grow(loc + 1);
+  if (!STEP_ACTIVE || t == 0 || loc < STEP_SIDE_LO) return;
+  if (!step_side_has(loc)) step_side_grow(loc - STEP_SIDE_LO + 1);
   u32 i = step_use_head_slot(t);
   if (i == STEP_USE_HEAD_FULL) return;   // full: heap_replace scans for t
   step_use_head_push_atomic(i, loc);
 }
 
 static inline void step_parent_set(u64 loc, Term parent) {
-  if (!STEP_ACTIVE) return;
-  if (loc >= STEP_SIDE_CAP) step_side_grow(loc + 1);
-  STEP_PARENT[loc] = parent;
+  if (!STEP_ACTIVE || loc < STEP_SIDE_LO) return;
+  if (!step_side_has(loc)) step_side_grow(loc - STEP_SIDE_LO + 1);
+  STEP_PARENT[loc - STEP_SIDE_LO] = parent;
+}
+
+// The Term owning slot loc in the session (0: none or not covered).
+static inline Term step_parent_of(u64 loc) {
+  return step_side_has(loc) ? STEP_PARENT[loc - STEP_SIDE_LO] : 0;
 }
 
 // Whether cell `cur` is a UOP_ASSIGN's src slot (loc+1).  heap_replace keeps a
 // kernel there: a training loop re-fires it each pass, and a baked TEN would
 // stop training after one step.  Only a session checks it (STEP_PARENT).
 static int cell_is_assign_src(u64 cur) {
-  if (cur >= STEP_SIDE_CAP) return 0;
-  Term parent = STEP_PARENT[cur];
+  Term parent = step_parent_of(cur);
   return parent != 0 && term_tag(parent) == TAG_UOP
       && term_ext(parent) == UOP_ASSIGN && term_val(parent) + 1 == cur;
 }
@@ -278,17 +291,15 @@ static void heap_replace(Term old, Term new_) {
           __ATOMIC_ACQ_REL);
       u32 new_slot = step_use_head_slot(new_);
       while (cur != STEP_NIL) {
-        u64 next = STEP_USE_NEXT[cur];
+        u64 next = STEP_USE_NEXT[cur - STEP_SIDE_LO];
         if (heap_read(cur) == old && !(old_is_kernel && cell_is_assign_src(cur))) {
           // Release: pairs with is_redex's acquire load.
           heap_set_rel(cur, new_);
           if (new_slot != STEP_USE_HEAD_FULL) {
             step_use_head_push_atomic(new_slot, cur);
           }
-          if (cur < STEP_SIDE_CAP) {
-            Term parent = STEP_PARENT[cur];
-            if (parent != 0) step_fresh_push(parent);
-          }
+          Term parent = step_parent_of(cur);
+          if (parent != 0) step_fresh_push(parent);
         }
         // else: stale chain entry from a prior swap; skip.
         HOT_HEAP_REPLACE_CELLS++;
@@ -297,21 +308,21 @@ static void heap_replace(Term old, Term new_) {
       return;
     }
     // old is not indexed (no cell holds it, or the table was full at insert):
-    // scan the heap, still pushing the patched cells' parents.
-    HOT_HEAP_REPLACE_CELLS += HEAP_NEXT;
-    for (u64 i = 0; i < HEAP_NEXT; i++) {
+    // scan the live heap, still pushing the patched cells' parents.
+    u64 lo = gc_live_start();
+    HOT_HEAP_REPLACE_CELLS += HEAP_NEXT - lo;
+    for (u64 i = lo; i < HEAP_NEXT; i++) {
       if (heap_read(i) == old && !(old_is_kernel && cell_is_assign_src(i))) {
         heap_set(i, new_);
-        if (i < STEP_SIDE_CAP) {
-          Term parent = STEP_PARENT[i];
-          if (parent != 0) step_fresh_push(parent);
-        }
+        Term parent = step_parent_of(i);
+        if (parent != 0) step_fresh_push(parent);
       }
     }
     return;
   }
-  HOT_HEAP_REPLACE_CELLS += HEAP_NEXT;
-  for (u64 i = 0; i < HEAP_NEXT; i++) {
+  u64 lo = gc_live_start();
+  HOT_HEAP_REPLACE_CELLS += HEAP_NEXT - lo;
+  for (u64 i = lo; i < HEAP_NEXT; i++) {
     if (heap_read(i) == old) heap_set(i, new_);
   }
 }
@@ -589,8 +600,9 @@ static void redex_collect_one(Term t, Term *out, u32 cap, u32 *count) {
 // out[0..cap); returns the full count, which may exceed cap.
 fn u32 redex_enumerate(Term *roots, u32 n_roots, Term *out, u32 cap) {
   HOT_REDEX_ENUM_CALLS++;
-  HOT_REDEX_ENUM_CELLS += HEAP_NEXT;
-  redex_dedup_resize((u64)HEAP_NEXT + (u64)n_roots);
+  u64 lo = gc_live_start();
+  HOT_REDEX_ENUM_CELLS += HEAP_NEXT - lo;
+  redex_dedup_resize((u64)(HEAP_NEXT - lo) + (u64)n_roots);
 
   u32 count = 0;
 
@@ -658,7 +670,7 @@ fn u32 redex_enumerate(Term *roots, u32 n_roots, Term *out, u32 cap) {
   // Nothing else off the tree is the roots' to fire: a KERNEL an earlier realize
   // left there names a kernel the kernel GC may have stripped, and an ASSIGN
   // there is another term's write.
-  for (u64 i = 0; i < HEAP_NEXT; i++) {
+  for (u64 i = lo; i < HEAP_NEXT; i++) {
     Term t = heap_read(i);
     u8 tag = term_tag(t);
     if (n_roots == 0 || ((tag == TAG_DP0 || tag == TAG_DP1) && (term_ext(t) & DUP_GRAD_FLAG))) {
@@ -680,15 +692,20 @@ fn u32 redex_enumerate(Term *roots, u32 n_roots, Term *out, u32 cap) {
 fn u32 redex_step_attach(Term *roots, u32 n_roots) {
   if (STEP_ACTIVE) return 0;
   STEP_ACTIVE = 1;
-  u64 base_cap = HEAP_NEXT > 4096 ? HEAP_NEXT : 4096;
+  // The live heap: after an odd number of collections it starts in the high
+  // semi-space, and sizing by HEAP_NEXT would index the dead half too.
+  u64 lo   = gc_live_start();
+  u64 live = HEAP_NEXT - lo;
+  u64 base_cap = live > 4096 ? live : 4096;
+  STEP_SIDE_LO  = lo;
   STEP_SIDE_CAP = base_cap;
   STEP_USE_NEXT = (u64 *) malloc(base_cap * sizeof(u64));
   STEP_PARENT   = (Term *)calloc(base_cap, sizeof(Term));
   for (u64 i = 0; i < base_cap; i++) STEP_USE_NEXT[i] = STEP_NIL;
 
-  // Up to HEAP_NEXT distinct Terms: size the head table 4x (load <= 0.25).
+  // Up to `live` distinct Terms: size the head table 4x (load <= 0.25).
   u32 desired = STEP_HEAD_CAP_DEFAULT;
-  while ((u64)desired < (u64)HEAP_NEXT * 4 && desired < (1u << 28)) {
+  while ((u64)desired < live * 4 && desired < (1u << 28)) {
     desired <<= 1;
   }
   STEP_USE_HEAD_CAP = desired;
@@ -704,7 +721,7 @@ fn u32 redex_step_attach(Term *roots, u32 n_roots) {
   STEP_FRESH_SEEN  = (Term *)calloc(STEP_FRESH_CAP, sizeof(Term));
   STEP_FRESH_N     = 0;
 
-  for (u64 i = 0; i < HEAP_NEXT; i++) {
+  for (u64 i = lo; i < HEAP_NEXT; i++) {
     Term t = heap_read(i);
     if (t == 0) continue;
     step_use_insert(i, t);
@@ -722,9 +739,7 @@ fn u32 redex_step_attach(Term *roots, u32 n_roots) {
     u64 base = term_val(t);
     for (u32 k = 0; k < ar; k++) {
       // A parent the heap walk recorded is kept.
-      if (base + k < STEP_SIDE_CAP && STEP_PARENT[base + k] == 0) {
-        step_parent_set(base + k, t);
-      } else if (base + k >= STEP_SIDE_CAP) {
+      if (step_parent_of(base + k) == 0) {
         step_parent_set(base + k, t);
       }
     }
@@ -771,6 +786,7 @@ fn void redex_step_detach(void) {
   free(STEP_FRESH_BUF);  STEP_FRESH_BUF = 0;
   free(STEP_FRESH_SEEN); STEP_FRESH_SEEN = 0;
   STEP_USE_HEAD_CAP = 0;
+  STEP_SIDE_LO      = 0;
   STEP_SIDE_CAP     = 0;
   STEP_PRE_CAP      = 0;
   STEP_FRESH_CAP    = 0;

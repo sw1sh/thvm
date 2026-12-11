@@ -121,7 +121,7 @@ fn void thvm_realize_fwd_reclaim(void) {
   // reclaims that still-live buffer; the next realize's view_resolve_inner then
   // shares its dead buf_id (tensor_view_of re-increfs the freed slot) and binds
   // a nil MTLBuffer at a kernel input -- the FLUX Stage-3 VAE flat-image bug.
-  // The scan walks [0, HEAP_NEXT) and preserves every TAG_TEN-reachable buffer,
+  // The scan walks the live heap and preserves every TAG_TEN-reachable buffer,
   // a strict superset of the producer chain (see heap_rooted_preserve.c).  Runs
   // only on the (off-by-default) fwd-reclaim path, after the GPU flush the free
   // already pays, so it adds no cost to the hot training/replay loop.
