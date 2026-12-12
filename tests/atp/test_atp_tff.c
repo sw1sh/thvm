@@ -490,6 +490,31 @@ static const RefuseCase k_refuse[] = {
   {"tff(ax, logic, p).", "unsupported role 'logic'"},
 };
 
+static void test_fmb_function(void) {
+  const char *input = SORTS_AB
+    "tff(d0,type,tag_a:a). tff(d1,type,u:b)."
+    "tff(d2,type,f:a>a). tff(d3,type,p:(a*b)>$o)."
+    "tff(one,axiom,![X:a]:X=tag_a)."
+    "tff(some,axiom,?[Y:a]:p(f(f(Y)),u))."
+    "tff(goal,conjecture,![Z:a]:p(Z,u)).";
+  char why[512];
+  char *before = erase(input, why, sizeof why);
+  int projections = 0;
+  char *out = tff_erase_mode(strdup(input), (FofRelevance){0}, &projections);
+  check(projections == 1 && strstr(out, "tag_a_(X) = tag_a_(tag_a)") &&
+        strstr(out, "p(tag_a_(f(tag_a_(f(tag_a_(Y))))),u)") &&
+        strstr(out, "p(tag_a_(Z),u)") && !strstr(out, "tag_b"),
+        "fmb/function", "fresh projection on each occurrence, including nested results");
+  check(!strstr(out, "tag_a_(Y) = Y") && !strstr(out, "tag_a_(Z) = Z") &&
+        !strstr(out, "tag_a__1"), "fmb/function", "no fixed-point constraints");
+  char *after = erase(input, why, sizeof why);
+  check(before && after && !strcmp(before, after) && strstr(after, "tag_a__1") &&
+        strstr(after, "tag_a_(Y) = Y"), "fmb/function", "ordinary erasure restored");
+  free(before);
+  free(out);
+  free(after);
+}
+
 static void test_erase(void) {
   char why[512];
   for (size_t i = 0; i < sizeof k_erase / sizeof k_erase[0]; i++) {
@@ -2142,6 +2167,12 @@ int main(int argc, char **argv) {
     printf("test_atp_tff --sine: %d checks, %d failed\n", g_checks, g_fails);
     return g_fails != 0;
   }
+  if (argc == 2 && strcmp(argv[1], "--fmb-function") == 0) {
+    test_fmb_function();
+    printf("test_atp_tff --fmb-function: %d checks, %d failed\n", g_checks, g_fails);
+    return g_fails != 0;
+  }
+  test_fmb_function();
   test_erase();
   test_runs();
   test_proof_leaves();

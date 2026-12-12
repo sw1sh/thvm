@@ -95,7 +95,8 @@ static int pc_thf_split_clause(const PcThfSplitNames *splits, Term formula) {
 static int pc_erased_symmetric_split(Term *parents, int count, int source, Term conclusion) {
   Term lits[PC_SUP_LITS];
   int n = 0;
-  if (!pc_thf_avatar_scope.erased_tff || source < 0 || source >= count ||
+  if ((!pc_thf_avatar_scope.erased_tff && !pc_thf_avatar_scope.lifted) ||
+      source < 0 || source >= count ||
       pc_max_var(parents[source]) || !pc_clause_lits(parents[source], lits, &n)) {
     return 0;
   }
@@ -285,11 +286,11 @@ static int pc_thf_final_conflict(const PcThfSplitNames *splits, const PcStep *st
   }
   if (n > EXHAUSTIVE_NAMES) {
     int remaining = 4096;
-    if (!pc_thf_avatar_scope.erased_tff ||
+    if ((!pc_thf_avatar_scope.erased_tff && !pc_thf_avatar_scope.lifted) ||
         !pc_erased_conflict(positive, negative, step->n_parents, 0u, 0u, &remaining)) {
       return 0;
     }
-    pc_thf_trace("PCDBG erased TFF Boolean search nodes=%d\n", 4096 - remaining);
+    pc_thf_trace("PCDBG %s Boolean search nodes=%d\n", pc_avatar_profile(), 4096 - remaining);
   } else {
     for (u64 assignment = 0u; assignment < (1ull << n); assignment++) {
       int i = 0;
@@ -375,6 +376,8 @@ static int pc_thf_predicate_factor(Term parent, Term conclusion) {
   return 0;
 }
 
+#include "pc_thf_clause.c"
+
 static int pc_native_avatar_step(int i, const PcThfSplitNames *splits, const char **why) {
   const PcStep *step = &pc_steps[i];
   const char *rule = step->rule_name;
@@ -413,7 +416,9 @@ static int pc_native_avatar_step(int i, const PcThfSplitNames *splits, const cha
   if (negates_goal) {
     return count == 1 && step->n_new_syms == 0 && step->st_mask == (1u << PC_ST_CTH) &&
            step->role == PC_ROLE_NEGCONJ && scope->originals[step->par[0]] &&
-           pc_steps[step->par[0]].role == PC_ROLE_CONJ && pc_check_negconj(step, why) == PC_VALID;
+           pc_steps[step->par[0]].role == PC_ROLE_CONJ &&
+           (scope->erased_tff ? pc_check_negconj(step, why) == PC_VALID
+                              : pc_alpha_eq(fol_mk_not(first), step->formula));
   }
   if (strcmp(rule, "skolemisation") == 0) {
     if (count != 1 || step->st_mask != (1u << PC_ST_ESA)) {
@@ -520,6 +525,10 @@ static int pc_native_avatar_step(int i, const PcThfSplitNames *splits, const cha
     return pc_thf_final_conflict(splits, step);
   }
   if (strcmp(rule, "avatar_contradiction_clause") == 0) {
+    if (!scope->erased_tff) {
+      *why = "expected the exact conflict guards or the negation of the cited component";
+      return pc_thf_contradiction(splits, step);
+    }
     if (count == 1) {
       return pc_thf_split_clause(splits, step->formula) && pc_check_entail(step, why) == PC_VALID;
     }
@@ -527,7 +536,8 @@ static int pc_native_avatar_step(int i, const PcThfSplitNames *splits, const cha
     return count == 2 && (scope->avatar[step->par[0]] != scope->avatar[step->par[1]]) &&
            pc_check_entail(step, why) == PC_VALID;
   }
-  if (scope->erased_tff && i == pc_nstep - 1 && strcmp(rule, "resolution") == 0) {
+  if ((scope->erased_tff || scope->first_order) &&
+      i == pc_nstep - 1 && strcmp(rule, "resolution") == 0) {
     *why = "closing resolution requires two complementary unifiable units";
     if (count != 2 || step->role != PC_ROLE_PLAIN) {
       return 0;
@@ -544,6 +554,10 @@ static int pc_native_avatar_step(int i, const PcThfSplitNames *splits, const cha
       units[j] = lits[0];
     }
     return pc_clause_res(units, 1, units + 1, 1, NULL, 0) == PC_VALID;
+  }
+  if (!scope->erased_tff) {
+    *why = "clausal inference or inherited split assumptions do not match";
+    return pc_thf_infer_clause(splits, step);
   }
   // Superposition into a projected fixed-point guard leaves the
   // equality unchanged and adds exactly the component's assumption.
@@ -586,6 +600,7 @@ static int pc_thf_replay_indexed(PcThfSplitNames *splits) {
   for (int i = 0; i < pc_nstep; i++) {
     const PcStep *step = &pc_steps[i];
     if (pc_find(step->name) != i || step->open_fof ||
+        ((pc_thf_avatar_scope.lifted || pc_thf_avatar_scope.first_order) && !step->erased_record) ||
         !pc_thf_signature_tree(splits, step->formula, 1, 0, &remaining)) {
       pc_thf_trace("PCDBG %s native replay refused record: %s\n", pc_avatar_profile(), step->name);
       return 0;
@@ -605,7 +620,8 @@ static int pc_thf_replay_indexed(PcThfSplitNames *splits) {
       return 0;
     }
   }
-  int units = pc_thf_avatar_scope.erased_tff && splits->count == 0 &&
+  int units = (pc_thf_avatar_scope.erased_tff || pc_thf_avatar_scope.first_order) &&
+              splits->count == 0 &&
               strcmp(root->rule_name, "resolution") == 0;
   if (!pc_is_false(root->formula) ||
       (!direct && !units && strcmp(root->rule_name, "avatar_sat_refutation") != 0)) {

@@ -9,10 +9,12 @@
 
 static u64 g_rng = 0x9E3779B97F4A7C15ull;
 static u8 g_chrono;
+static u8 g_reuse;
 
 static Cdcl *new_solver(void) {
   Cdcl *s = cdcl_new();
   s->chrono = g_chrono;
+  s->reuse = g_reuse;
   return s;
 }
 
@@ -445,11 +447,114 @@ static void test_chrono_planted(void) {
   }
 }
 
-int main(void) {
+// Under G and decision D each pair forces X by resolution on Y. Branch
+// first on D, then each X=false. The first Luby restart is reached
+// immediately after the 100th learnt X, before it propagates.
+static void test_restart_reuse(void) {
+  TEST_BEGIN("bounded trail reuse preserves assumptions, learnt clauses and models");
+  enum { G = 1, D = 2, N = 100, NV = 2 + 2 * N, K = 4 };
+  int cl[2 * N * K];
+  for (int i = 0; i < N; i++) {
+    int x = 3 + i, y = x + N;
+    int pair[] = {-G, -D, x, y, -G, -D, x, -y};
+    memcpy(cl + 2 * K * i, pair, sizeof pair);
+  }
+  for (u8 arm = 0; arm < 3u; arm++) {
+    u8 reuse = arm != 0u;
+    Cdcl *s = load(cl, 2 * N, K, NV);
+    s->reuse = reuse;
+    s->phase[D - 1] = 1u;
+    s->var_inc = 1e6;
+    cdcl_bump_var(s, D - 1);
+    s->var_inc = 1e4;
+    for (u32 v = 2u; v < 2u + N; v++) {
+      cdcl_bump_var(s, v);
+    }
+    s->var_inc = 1.0;
+    CdclLit repeated[] = {dimacs(G), dimacs(G)};
+    if (arm == 2u) {
+      CHECK_EQ(cdcl_solve(s, repeated, 2u, N), -1);
+      CHECK(s->ok && !s->oom && !s->nlevels && !s->trail_n);
+      CHECK_EQ(s->conflicts, N);
+      CHECK_EQ(s->restarts, 0u);
+      CHECK_EQ(cdcl_solve(s, repeated, 2u, 32u), 1);
+      CHECK(s->model && s->model[G - 1] && model_satisfies(s, cl, 2 * N, K));
+      cdcl_free(s);
+      continue;
+    }
+    int result = cdcl_solve(s, repeated, 2u, N + 1u);
+    CHECK_EQ(result, 1);
+    CHECK_EQ(s->conflicts, N);
+    CHECK_EQ(s->restarts, 1u);
+    CHECK_EQ(s->reuse_hits, reuse);
+    CHECK_EQ(s->reuse_levels, reuse);
+    CHECK_EQ(s->reuse_capped, 0u);
+    CHECK_EQ(s->decisions, 2u * N + 2u - reuse);
+    CHECK(s->ok && !s->oom && !s->nlevels && !s->trail_n);
+    if (result == 1) {
+      CHECK_EQ(s->model[G - 1], 1);
+      CHECK_EQ(s->model[D - 1], 1);
+      CHECK(model_satisfies(s, cl, 2 * N, K));
+    }
+    CdclLit as[] = {dimacs(G), dimacs(D), dimacs(-3)};
+    CHECK_EQ(cdcl_solve(s, as, 3u, 32u), 0);
+    CHECK(s->ok && !s->oom && !s->nlevels && s->final_n == 3u);
+    for (u32 i = 0u; i < s->final_n; i++) {
+      CHECK(s->final[i] == as[0] || s->final[i] == as[1] || s->final[i] == as[2]);
+    }
+    Cdcl *fresh = load(cl, 2 * N, K, NV);
+    CHECK_EQ(cdcl_solve(fresh, s->final, s->final_n, 32u), 0);
+    cdcl_free(fresh);
+    as[0] ^= 1u;
+    result = cdcl_solve(s, as, 3u, 32u);
+    CHECK_EQ(result, 1);
+    CHECK(!s->final_n && !s->nlevels);
+    if (result == 1) {
+      CHECK(!s->model[G - 1] && s->model[D - 1] && !s->model[2]);
+      CHECK(model_satisfies(s, cl, 2 * N, K));
+    }
+    cdcl_free(s);
+  }
+
+  TEST_BEGIN("restart prefix stops at a tied decision and has a finite heap scan");
+  Cdcl *s = new_solver();
+  for (u32 i = 0; i < 4u; i++) {
+    CHECK_EQ(cdcl_new_var(s), i);
+  }
+  cdcl_bump_var(s, 1u);
+  // One assumption and two decisions. Only the first outranks variable 3.
+  for (u32 i = 0; i < 3u; i++) {
+    s->trail_lim[s->nlevels++] = s->trail_n;
+    cdcl_enqueue(s, cdcl_lit(i, 0), CDCL_NONE);
+    CHECK_EQ(cdcl_propagate(s), CDCL_NONE);
+  }
+  CHECK_EQ(cdcl_restart_level(s, 1u), 2u);
+  cdcl_cancel(s, 2u);
+  CHECK(s->assign[0] == 1 && s->assign[1] == 1 && s->assign[2] == -1);
+  cdcl_cancel(s, 0u);
+  CHECK_EQ(s->heap_n, 4u);
+  cdcl_free(s);
+
+  s = new_solver();
+  for (u32 i = 0; i < CDCL_REUSE_LIMIT + 1u; i++) {
+    CHECK_EQ(cdcl_new_var(s), i);
+    s->trail_lim[s->nlevels++] = s->trail_n;
+    cdcl_enqueue(s, cdcl_lit(i, 0), CDCL_NONE);
+  }
+  CHECK_EQ(cdcl_restart_level(s, 1u), 1u);
+  CHECK_EQ(s->reuse_capped, 1u);
+  cdcl_cancel(s, 0u);
+  CHECK_EQ(s->heap_n, s->nvars);
+  cdcl_free(s);
+}
+
+int main(int argc, char **argv) {
+  g_reuse = argc == 2 && !strcmp(argv[1], "--reuse");
   for (u8 chrono = 0u; chrono < 2u; chrono++) {
     g_chrono = chrono;
     g_rng = 0x9E3779B97F4A7C15ull;
     printf("chronological backtracking %s\n", chrono ? "on" : "off");
+    test_restart_reuse();
     test_chrono_path();
     test_random_3sat();
     test_pigeonhole();

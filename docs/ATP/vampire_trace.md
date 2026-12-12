@@ -982,6 +982,24 @@ BOO009-1, BOO011-1, BOO013-1 among them), and the matched activation
 prefixes add up to 14,513, from 779 under the earlier mapping of the
 strategy (`--fol-sp=3`, none of these knobs).
 
+### Following new guarded units
+
+`THVM_FOL_VGEN_UNIT=1` adds a bounded resolution pass to the generation
+order above. When classic AVATAR changes its Boolean assignment, a
+fresh predicate unit can lose its chance to meet an active partner.
+After the generation iterators release their snapshots, the pass tries
+new guarded resolution units against older, unguarded partners from the
+resolution index. A complementary unit can close the branch. A ground
+positive unit can yield a ground equality from a binary clause. Both
+cases retain the original split assumptions and enter ordinary clause
+processing. The pass is limited to 1,024 visits and eight conclusions
+per activation and excludes its own output.
+
+The pass requires Discount, indexed binary resolution and classic AVATAR.
+It is an optional search extension. `tests/atp/atp_inproc_thf_order.sh`
+compares disabled and absent settings and checks both conflict paths
+with combined passive and generation ordering on `NUM636^1`.
+
 ## What still separates the traces
 
 The first divergence of each traced problem, and the Vampire mechanism

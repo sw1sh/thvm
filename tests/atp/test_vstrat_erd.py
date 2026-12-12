@@ -42,14 +42,13 @@ class EqualityResolution(unittest.TestCase):
             self.assertEqual(rows, ["unsup"])
             self.assertEqual(cfg, base)
 
-    def test_nonclausal(self):
-        for options in ("erd=off", "erd=on", "erd=off:fmbss=14"):
+    def test_model_lane(self):
+        for options, expected in [("erd=off", "fmb:erd=off"), ("erd=on", "fmb"),
+                                  ("erd=off:fmbss=14", "fmb:ss=14,erd=off")]:
             cfg, rows = self.decode(options, "fmb")
-            self.assertEqual(rows, ["unsup"])
-            self.assertNotIn("erd_off", cfg)
-            self.assertEqual(cfg["der"], int(options == "erd=on"))
-            if "fmbss" in options:
-                self.assertEqual(vstrat.spec(cfg), "fmb:ss=14")
+            self.assertEqual(rows, ["ok"] if "off" in options else ["same"])
+            self.assertEqual(vstrat.spec(cfg), expected)
+        self.assertEqual(self.decode("erd=off", "z3")[1], ["unsup"])
 
     def test_manual_preprocessing(self):
         for fields in ("erd_off=1,vpp.erd=1", "vpp.erd=1,erd_off=1", "erd_off=2", "vpp.erd=-1"):

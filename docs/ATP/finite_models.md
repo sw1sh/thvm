@@ -34,6 +34,15 @@ above the assumptions undoes one level and keeps the lower-level
 assignments. With `THVM_FMB_TRACE=1`, the solver reports its cumulative
 decision count and chronological jumps.
 
+`THVM_FMB_CDCL_REUSE=1` preserves live assumptions on scheduled restarts
+and reuses the initial decisions whose activity exceeds the best unassigned
+variable's activity. A tie ends the prefix. The solver examines at most
+4096 heap entries and decision levels combined before resuming search.
+All assignments above the root are still released on exit. With tracing
+and an explicit value of 0 or 1, each solve reports cumulative restarts,
+prefix hits, levels retained, scan limits, decisions and propagations.
+This switch affects only the native model builder.
+
 ## The encoding
 
 The builder reads the problem's records as parsed (`g_oe_form`: universally
@@ -147,6 +156,25 @@ claim 16; numbered apart, 0.03 s.
 The extension of the order to unary function cells (with at most 32
 constants) assumes one permutation of the whole domain, so it is left out
 when the constants span two sorts.
+
+On an isolated `fmb:cells=all` lane the uniform search also orders
+off-diagonal binary cells. After each diagonal entry `f(a,a)` it visits
+`f(b,a)` and `f(a,b)` for each `b < a`. The order is independent of
+the current size and stops after 128 cells including the constants.
+For a result `d` at least two above the largest argument, some earlier
+cell must have value `d-1`. To see why a model can be renumbered this
+way, assign numbers to new values in order of first use. When an argument
+needs a number, take the next free number. Any new number above the
+largest argument must already have been used as a result or be the next
+free one. The restriction therefore keeps a representative under domain
+permutations at every size.
+
+The distinction matters for lattices. Idempotence fixes the diagonal,
+while off-diagonal entries can introduce elements. The regression
+`tests/atp/atp_inproc_fmb_lattice.sh` enumerates the original assignments
+on both returned tables for LAT101-1 and LAT122-1 and corrupts a meet
+value as a negative control. The ordinary setting keeps the original
+diagonal order.
 
 **The budget.** Before a size is built, its new ground literals and cells are
 counted from the flat clauses (`n^v - (n-1)^v` instances each) and the
@@ -389,9 +417,41 @@ solved took under half a second. So it gets a short slot of its own, early:
 A direct run (no `--schedule`) runs no builder; `--lane=fmb` or
 `--fmb-slice=2` runs it alone.
 
-The strategy decoder `tools/casc/vstrat.py spec` emits `fmb` for a
-finite-model strategy with no start size and `fmb:ss=N` for an explicit
-`fmbss=N`. The clausal initializer command rejects both forms.
+The strategy decoder `tools/casc/vstrat.py spec` emits `fmb` for the
+ordinary finite-model lane. Explicit options follow the colon in
+`fmb:ss=3,as=function,cnf=3,nm=2`. Each field is optional. The clausal
+initializer command rejects model lanes.
+
+An explicit `nm` or `newcnf` in the strategy selects the same input pass
+as in clausal search. The builder flattens those clauses directly, skipping
+its own miniscoping and fixed-threshold clausification. The `cnf` field
+selects Plaisted-Greenbaum (1), naming (2) or NewCNF (3). A threshold alone
+selects naming. The `nm` field accepts zero or 2 through 32767, with 8 for
+an explicit clausifier alone. The model still has to satisfy the original
+records. Trace output reports the number of front-end clauses flattened.
+
+The model options `erd=off` and `updr=off` preserve input equality guards
+and unused predicate definitions, respectively. Both flatten the front-end
+clauses directly. The original model checks still apply.
+
+An explicit `sr` maps Vampire's symmetry ratio to tenths from 0.1 to 4.0.
+For each inferred sort, at most the first `floor(sr * size)` constants
+receive the earlier-value constraint, subject to the existing bounds.
+When that prefix grows, the uniform solver adds constraints for all prior
+values of newly admitted constants. The multi-sorted search computes
+the prefix for each sort at its own size. Fixed sorts retain their fixed
+values. The ordinary setting keeps the original bounds.
+
+The isolated `as=function` setting uses one carrier size. On monomorphic
+first-order input (TF0), the builder maps every variable, constant and
+function result of a potentially nonmonotone sort through a fresh unary
+function. The image of each function gives that sort's nonempty domain.
+This works even when the image functions are not idempotent. The builder
+evaluates the projected records and suppresses untyped model output for
+typed problems. This implements part of Vampire's `fmbas=function`, with
+the local conservative sort analysis. On untyped input only the common
+size policy applies. The option excludes arithmetic, polymorphism,
+higher-order input and explicit sort guards.
 
 For an isolated in-process run, `THVM_TPTP_LANE=fmb:ss=N` starts solving
 at uniform size `N` (1 through 64). Smaller sizes still add their ground

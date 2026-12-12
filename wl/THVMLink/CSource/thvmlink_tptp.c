@@ -479,7 +479,7 @@ static int tptp_run_cfg_list(FolClause **clauses, const u8 *goals, int count,
 
 static int tptp_run_fmb_slice_ex(FolClause **clauses, int count, const char *pre,
                                  int is_typed, double slice_end, double deadline,
-                                 u64 heap_base, int keep_on_wall, u32 start_n) {
+                                 u64 heap_base, int keep_on_wall, FmbOptions opts) {
   if (fmb_input_refused()) {
     return 0;
   }
@@ -493,7 +493,7 @@ static int tptp_run_fmb_slice_ex(FolClause **clauses, int count, const char *pre
   g_cli_fe_deadline = slice_end;
   g_fmb_typed = is_typed;
   double now = cli_wall_now();
-  int claimed = fmb_run_ex(clauses, count, pre, keep_on_wall, start_n);
+  int claimed = fmb_run_ex(clauses, count, pre, keep_on_wall, opts);
   g_cli_fe_deadline = saved_fe;
   HEAP_NEXT = heap_base;
   if (g_tptp_trace) {
@@ -506,26 +506,93 @@ static int tptp_run_fmb_slice_ex(FolClause **clauses, int count, const char *pre
 static int tptp_run_fmb_slice(FolClause **clauses, int count, const char *pre,
                               int is_typed, double slice_end, double deadline,
                               u64 heap_base) {
-  return tptp_run_fmb_slice_ex(clauses, count, pre, is_typed, slice_end, deadline, heap_base, 0, 1u);
+  return tptp_run_fmb_slice_ex(clauses, count, pre, is_typed, slice_end, deadline, heap_base,
+                                  0, (FmbOptions){.start_n = 1u});
 }
 
-static int tptp_fmb_start_size(const char *lane) {
-  if (lane == NULL) {
+typedef struct {
+  u32 start_n;
+  u32 cnf;
+  int nm;
+  u8  function;
+  u8  binary_cells;
+  u8  ratio10;
+  u8  erd_off;
+  u8  updr_off;
+} TptpFmbLane;
+
+static int tptp_fmb_number(const char *p, const char *end, u32 max, u32 *out) {
+  if (p == end) {
     return 0;
   }
-  if (strcmp(lane, "fmb") == 0) {
-    return 1;
+  u32 n = 0u;
+  for (; p < end; p++) {
+    if (*p < '0' || *p > '9') {
+      return 0;
+    }
+    u32 digit = (u32)(*p - '0');
+    if (digit > max || n > (max - digit) / 10u) {
+      return 0;
+    }
+    n = 10u * n + digit;
   }
-  if (strncmp(lane, "fmb:ss=", 7) != 0) {
+  *out = n;
+  return 1;
+}
+
+// Return 1 for an isolated model lane, 0 for other lanes, -1 on malformed options.
+static int tptp_fmb_parse(const char *lane, TptpFmbLane *cfg) {
+  *cfg = (TptpFmbLane){.nm = -1};
+  if (lane == NULL || strncmp(lane, "fmb", 3) != 0 || (lane[3] && lane[3] != ':')) {
     return 0;
   }
-  const char *value = lane + 7;
-  char *end;
-  long size = strtol(value, &end, 10);
-  if (*value < '0' || *value > '9' || *end != '\0' || size < 1 || size > (long)FMB_MAX_N) {
-    return -1;
+  const char *p = lane + 3;
+  while (*p) {
+    p++;
+    const char *end = p + strcspn(p, ",");
+    if (strncmp(p, "ss=", 3) == 0) {
+      if (cfg->start_n || !tptp_fmb_number(p + 3, end, FMB_MAX_N, &cfg->start_n) || !cfg->start_n) {
+        return -1;
+      }
+    } else if (strncmp(p, "sr=", 3) == 0 && !cfg->ratio10) {
+      size_t len = (size_t)(end - p);
+      if ((len != 4u && len != 6u) || p[3] < '0' || p[3] > '4' ||
+          (len == 6u && (p[4] != '.' || p[5] < '0' || p[5] > '9'))) {
+        return -1;
+      }
+      cfg->ratio10 = (u8)(10 * (p[3] - '0') + (len == 6u ? p[5] - '0' : 0));
+      if (!cfg->ratio10 || cfg->ratio10 > 40u) {
+        return -1;
+      }
+    } else if (strncmp(p, "cnf=", 4) == 0) {
+      if (cfg->cnf || !tptp_fmb_number(p + 4, end, 1 + FOF_CNF_NEWCNF, &cfg->cnf) || !cfg->cnf) {
+        return -1;
+      }
+    } else if (strncmp(p, "nm=", 3) == 0) {
+      u32 n;
+      if (cfg->nm >= 0 || !tptp_fmb_number(p + 3, end, 32767u, &n) || n == 1u) {
+        return -1;
+      }
+      cfg->nm = (int)n;
+    } else if ((size_t)(end - p) == sizeof("as=function") - 1u &&
+               !memcmp(p, "as=function", sizeof("as=function") - 1u) && !cfg->function) {
+      cfg->function = 1u;
+    } else if ((size_t)(end - p) == sizeof("cells=all") - 1u &&
+               !memcmp(p, "cells=all", sizeof("cells=all") - 1u) && !cfg->binary_cells) {
+      cfg->binary_cells = 1u;
+    } else if (end - p == 7 && !memcmp(p, "erd=off", 7) && !cfg->erd_off) {
+      cfg->erd_off = 1u;
+    } else if (end - p == 8 && !memcmp(p, "updr=off", 8) && !cfg->updr_off) {
+      cfg->updr_off = 1u;
+    } else {
+      return -1;
+    }
+    p = end;
   }
-  return (int)size;
+  if (!cfg->start_n) {
+    cfg->start_n = 1u;
+  }
+  return 1;
 }
 
 // ms_only: the multi-sorted search alone (fmb_resume_ms), the builder kept
@@ -1219,6 +1286,7 @@ static const TptpCfgField TPTP_CFG_FIELDS[] = {
   TPTP_CFG_FIELD(smt_fun),
   TPTP_CFG_FIELD(smt_fixed), TPTP_CFG_FIELD(smt_product),
   TPTP_CFG_FIELD(bound_res),
+  TPTP_CFG_FIELD(ac_cancel),
   TPTP_CFG_FIELD(tha),
   TPTP_CFG_FIELD(ev),
   TPTP_CFG_FIELD(gve),
@@ -1343,6 +1411,7 @@ static int tptp_cfg_set(FofPpCfg *c, AtpSineOptions *sine, const char *key, cons
       (strcmp(key, "smt_fixed") == 0 && (v < 0 || v > 1)) ||
       (strcmp(key, "smt_product") == 0 && (v < 0 || v > 1)) ||
       (strcmp(key, "bound_res") == 0 && (v < 0 || v > 3)) ||
+      (strcmp(key, "ac_cancel") == 0 && (v < 0 || v > 1)) ||
       (strcmp(key, "tha") == 0 && (v < 0 || v > 2)) ||
       (strcmp(key, "ev") == 0 && (v < 0 || v > 3)) ||
       (strcmp(key, "int_bijection") == 0 && (v < 0 || v > 3)) ||
@@ -1534,12 +1603,14 @@ static const char *tptp_solve(const char *text, double deadline, TptpSolveOption
   g_thf_abstractions = 0;
   // THVM_TPTP_LANE: a lane with its own clausifier loads the problem its way.
   const char *only = getenv("THVM_TPTP_LANE");
-  int fmb_start = tptp_fmb_start_size(only);
-  if (fmb_start < 0) {
+  TptpFmbLane fmb;
+  int projections = 0;
+  int is_fmb = tptp_fmb_parse(only, &fmb);
+  if (is_fmb < 0 || (fmb.function && (!use_portfolio || is_tfa || is_tf1 || is_thf))) {
     embedded_free(pre);
     return "Error";
   }
-  const FofPpCfg *only_lane = only != NULL && *only != '\0' && fmb_start == 0
+  const FofPpCfg *only_lane = only != NULL && *only != '\0' && !is_fmb
                                 ? tptp_lane_by_name(only) : NULL;
   // Reject malformed settings before a decision pass can bypass the lane.
   if (only != NULL && !strncmp(only, "cfg:", 4) && only_lane == NULL) {
@@ -1568,10 +1639,14 @@ static const char *tptp_solve(const char *text, double deadline, TptpSolveOption
   g_tfa_axiom_mode = tptp_lane_tfa_axioms(only_lane, only_tfa, (int)options.tfa_axioms);
   int load_nm = options.naming_threshold, load_cnf = -1;
   tptp_lane_want(only_lane, &load_nm, &load_cnf);
+  if (is_fmb && (fmb.cnf || fmb.nm >= 0)) {
+    load_cnf = fmb.cnf ? (int)fmb.cnf - 1 : FOF_CNF_NAMING;
+    load_nm = fmb.nm >= 0 ? fmb.nm : 8;
+  }
   g_fof_nm_override = load_nm;
   g_fof_cnf_override = load_cnf;
-  g_fof_erd_off = only_lane != NULL && only_lane->erd_off;
-  g_fof_updr_off = only_lane != NULL && only_lane->updr_off;
+  g_fof_erd_off = fmb.erd_off || (only_lane != NULL && only_lane->erd_off);
+  g_fof_updr_off = fmb.updr_off || (only_lane != NULL && only_lane->updr_off);
   tv_emb_memo_reset(fmin(2.0, fmax(0.2, 0.16 * (deadline - cli_wall_now()))));
   if (is_thf) {
     g_tp_has_inc = 0;
@@ -1582,7 +1657,7 @@ static const char *tptp_solve(const char *text, double deadline, TptpSolveOption
     }
   } else if (is_tff) {
     g_tp_has_inc = 0;
-    pre = tff_erase_relevance(pre, relevance);
+    pre = tff_erase_mode(pre, relevance, fmb.function ? &projections : NULL);
     if (g_cli_tfa_trivial_sat) {
       embedded_free(pre);
       return g_cli_tfa_trivial_sat == 2 ? "CounterSatisfiable" : "Satisfiable";
@@ -1632,6 +1707,11 @@ static const char *tptp_solve(const char *text, double deadline, TptpSolveOption
   const char *proved = g_cli_fof_conjecture ? "Theorem" : "Unsatisfiable";
   if (g_cli_fof_trivial) {
     embedded_free(pre);
+    if (projections) {
+      // The projection is for model search only. There is no proof lift.
+      g_cli_prepass_proof = NULL;
+      return "GaveUp";
+    }
     return g_cli_prepass_proof != NULL ? proved : "GaveUp";
   }
   if (options.completion != NULL) {
@@ -1783,9 +1863,15 @@ static const char *tptp_solve(const char *text, double deadline, TptpSolveOption
                  (int)options.tff_guards, load_nm, load_cnf, relevance);
 
   if (only != NULL && *only != '\0') {
-    if (fmb_start > 0) {
+    if (is_fmb) {
+      if (fmb.function && fmb_trace()) {
+        fprintf(stderr, "fmb adjust function projections %d uniform 1\n", projections);
+      }
+      FmbOptions opts = {.start_n = fmb.start_n, .uniform_only = fmb.function,
+                         .frontend = fmb.cnf || fmb.nm >= 0 || fmb.erd_off || fmb.updr_off,
+                         .binary_cells = fmb.binary_cells, .ratio10 = fmb.ratio10};
       int claimed = tptp_run_fmb_slice_ex(clauses, count, pre, is_tf0, deadline, deadline,
-                                         heap_base, 0, (u32)fmb_start);
+                                          heap_base, 0, opts);
       embedded_free(pre);
       return claimed ? (g_cli_fof_conjecture ? "CounterSatisfiable" : "Satisfiable") : "Timeout";
     }
@@ -1876,7 +1962,8 @@ static const char *tptp_solve(const char *text, double deadline, TptpSolveOption
       double cap = g_tptp_ueq_lane != NULL ? wall : step->frac * wall;
       if (step->is_fmb) {
         cap = fmin(cap, 3.0);
-        if (tptp_run_fmb_slice_ex(clauses, count, pre, 0, now + cap, deadline, heap_base, 1, 1u)) {
+        if (tptp_run_fmb_slice_ex(clauses, count, pre, 0, now + cap, deadline, heap_base,
+                                   1, (FmbOptions){.start_n = 1u})) {
           embedded_free(pre);
           return g_cli_fof_conjecture ? "CounterSatisfiable" : "Satisfiable";
         }
@@ -2385,7 +2472,8 @@ static const char *tptp_solve(const char *text, double deadline, TptpSolveOption
     }
     fmb_keep = (count <= 2000) ? 1 : 0;
     if (tptp_run_fmb_slice_ex(clauses, count, pre, 0,
-                              cli_wall_now() + fmin(3.5, 0.06 * wall), deadline, heap_base, fmb_keep, 1u)) {
+                              cli_wall_now() + fmin(3.5, 0.06 * wall), deadline, heap_base,
+                              fmb_keep, (FmbOptions){.start_n = 1u})) {
       embedded_free(pre);
       return g_cli_fof_conjecture ? "CounterSatisfiable" : "Satisfiable";
     }

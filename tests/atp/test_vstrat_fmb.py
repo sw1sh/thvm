@@ -22,9 +22,42 @@ class LaneFamily(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "finite-model"):
                 vstrat.cinit("test", cfg)
 
+    def test_symmetry_and_input_passes(self):
+        for options, expected in [
+            ("erd=off:updr=off:fmbsr=1.3", "fmb:sr=1.3,erd=off,updr=off"),
+            ("fmbss=8:fmbsr=1.7", "fmb:ss=8,sr=1.7"),
+            ("fmbsr=4:erd=false:updr=false", "fmb:sr=4.0,erd=off,updr=off"),
+            ("fmbsr=0.1:updr=off:updr=true", "fmb:sr=0.1"),
+            ("erd=off:erd=on", "fmb"),
+        ]:
+            cfg, rows = decode("fmb+10_1_" + options)
+            self.assertEqual(vstrat.spec(cfg), expected)
+            self.assertNotIn("unsup", [r[2] for r in rows])
+        for option in ("fmbsr=0", "fmbsr=4.1", "fmbsr=1.33", "fmbsr=-1", "erd=2", "updr=no"):
+            cfg, rows = decode("fmb+10_1_" + option)
+            self.assertEqual(vstrat.spec(cfg), "fmb")
+            self.assertIn("unsup", [r[2] for r in rows])
+
+    def test_function_adjustment(self):
+        for suffix, expected in [("fmbas=function", "fmb:as=function"),
+                                 ("fmbas=function:fmbss=17", "fmb:ss=17,as=function"),
+                                 ("fmbss=17:fmbas=function", "fmb:ss=17,as=function")]:
+            cfg, rows = decode("fmb+10_1_" + suffix)
+            self.assertEqual(vstrat.spec(cfg), expected)
+            self.assertIn(("fmbas", "function", "approx"), [r[:3] for r in rows])
+        for option in ("fmbas=predicate", "fmbas=function:fmbdsb=on"):
+            cfg, rows = decode("fmb+10_1_" + option)
+            self.assertEqual(vstrat.spec(cfg), "fmb")
+            self.assertTrue(any(r[0] == "fmbas" and r[2] == "unsup" for r in rows))
+        cfg, _ = decode("fmb+10_1_fmbas=function:fmbas=group")
+        self.assertEqual(vstrat.spec(cfg), "fmb")
+        cfg, rows = decode("ott+10_1_fmbas=function")
+        self.assertTrue(vstrat.spec(cfg).startswith("cfg:"))
+        self.assertIn(("fmbas", "function", "unsup"), [r[:3] for r in rows])
+
     def test_no_start_size_in_saved_winner(self):
         cfg, _ = decode("fmb+10_1_sil=64000:random_seed=3878815347:i=22061:nm=2:gsp=on_137")
-        self.assertEqual(vstrat.spec(cfg), "fmb")
+        self.assertEqual(vstrat.spec(cfg), "fmb:cnf=2,nm=2")
 
     def test_unsupported_start_does_not_change_family(self):
         for size in ("0", "65", "-1", "02x", "99999999999999999999"):

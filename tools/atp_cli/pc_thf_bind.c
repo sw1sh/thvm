@@ -5,6 +5,8 @@ typedef struct {
   const char *suffix;
   u32         tag_lab;
   u32         app_lab;
+  int         lifted;
+  int         first_order;
 } PcThfBindingProfile;
 
 typedef struct {
@@ -59,6 +61,8 @@ static int pc_thf_binding_profile(const ThOriginalIndex *index, PcThfBindingProf
   profile->suffix = name;
   profile->tag_lab = pc_lookup(tag);
   profile->app_lab = pc_lookup(app);
+  profile->first_order = !profile->lifted && profile->tag_lab == PC_NOT_FOUND &&
+                         profile->app_lab == PC_NOT_FOUND;
   return 1;
 }
 
@@ -73,6 +77,10 @@ static const PcThfBinder *pc_thf_binder(const PcThfBinder *scope, int count, con
 
 static int pc_thf_bound_var(Term term, const PcThfBinder *binder) {
   return binder != NULL && term_tag(term) == TAG_FVR && term_ext(term) == binder->erased;
+}
+
+static int pc_thf_predicate_object(const PcThfBindingProfile *profile, const ThTy *type) {
+  return type->fun && type->dom == profile->tagged && type->cod == g_th_o;
 }
 
 static int pc_thf_match_term(const PcThfBindingProfile *profile, const ThTm *typed, Term erased,
@@ -100,8 +108,27 @@ static int pc_thf_match_term(const PcThfBindingProfile *profile, const ThTm *typ
            pc_thf_bound_var(term_ctr_at(erased, 0u), binder) &&
            pc_thf_match_term(profile, args[0], term_ctr_at(erased, 1u), scope, count, depth + 1);
   }
-  if (head->k != THK_CONST || head->c->type_arity != 0 || typed->ty->fun ||
-      !pc_thf_shape(erased, pc_lookup(head->c->name), n)) {
+  if (head->k != THK_CONST || head->c->type_arity != 0) {
+    return 0;
+  }
+  if (profile->lifted) {
+    int arity = head->c->minar;
+    if (arity < 0) {
+      return 0;
+    }
+    if (n == (u32)arity + 1u) {
+      return pc_thf_predicate_object(profile, typed->a->ty) &&
+             pc_thf_shape(erased, profile->app_lab, 2u) &&
+             pc_thf_match_term(profile, typed->a, term_ctr_at(erased, 0u), scope, count, depth + 1) &&
+             pc_thf_match_term(profile, typed->b, term_ctr_at(erased, 1u), scope, count, depth + 1);
+    }
+    if (n != (u32)arity || (typed->ty->fun && !pc_thf_predicate_object(profile, typed->ty))) {
+      return 0;
+    }
+  } else if (typed->ty->fun) {
+    return 0;
+  }
+  if (!pc_thf_shape(erased, pc_lookup(head->c->name), n)) {
     return 0;
   }
   for (u32 j = 0u; j < n; j++) {
@@ -113,12 +140,21 @@ static int pc_thf_match_term(const PcThfBindingProfile *profile, const ThTm *typ
   return 1;
 }
 
+enum { PC_THF_BOTH = 2 };
+
+static int pc_thf_flip_polarity(int negative) {
+  return negative == PC_THF_BOTH ? PC_THF_BOTH : !negative;
+}
+
 static int pc_thf_match_eq_side(const PcThfBindingProfile *profile, const ThTm *typed, Term erased,
                                 const PcThfBinder *scope, int count, int negative, int depth) {
   if (typed->k != THK_VAR) {
     return pc_thf_match_term(profile, typed, erased, scope, count, depth);
   }
   const PcThfBinder *binder = pc_thf_binder(scope, count, typed->v);
+  if (profile->lifted && binder != NULL && binder->negative == 1 && negative == 1) {
+    return pc_thf_bound_var(erased, binder);
+  }
   return binder != NULL && !binder->negative && !negative &&
          pc_thf_shape(erased, profile->tag_lab, 1u) &&
          pc_thf_bound_var(term_ctr_at(erased, 0u), binder);
@@ -137,14 +173,21 @@ static int pc_thf_match_formula(const PcThfBindingProfile *profile, const ThTm *
     case THK_NOT:
       return pc_thf_shape(erased, PC_LAB_NOT, 1u) &&
              pc_thf_match_formula(profile, typed->a, term_ctr_at(erased, 0u), scope, count,
-                                   !negative, depth + 1);
+                                   pc_thf_flip_polarity(negative), depth + 1);
     case THK_BIN: {
       u32 label;
       int left_negative = negative;
       switch (typed->op) {
         case THC_AND: label = PC_LAB_AND; break;
         case THC_OR: label = PC_LAB_OR; break;
-        case THC_IMP: label = PC_LAB_IMP; left_negative = !negative; break;
+        case THC_IMP: label = PC_LAB_IMP; left_negative = pc_thf_flip_polarity(negative); break;
+        case THC_IFF:
+          if (!profile->lifted) {
+            return 0;
+          }
+          label = PC_LAB_IFF;
+          left_negative = negative = PC_THF_BOTH;
+          break;
         default: return 0;
       }
       return pc_thf_shape(erased, label, 2u) &&
@@ -161,7 +204,8 @@ static int pc_thf_match_formula(const PcThfBindingProfile *profile, const ThTm *
                                    negative, depth + 1);
     case THK_ALL: {
       const ThTy *type = typed->v->ty;
-      if (type == g_th_o || (type->fun && (type->dom != profile->tagged || type->cod != g_th_o)) ||
+      if (type == g_th_o || (type->fun && (profile->first_order || type->dom != profile->tagged ||
+                                            type->cod != g_th_o)) ||
           !pc_thf_shape(erased, PC_LAB_ALL, 2u)) {
         return 0;
       }

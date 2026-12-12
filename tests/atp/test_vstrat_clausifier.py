@@ -47,14 +47,30 @@ class Clausifier(unittest.TestCase):
         raw = vstrat.from_spec(vstrat.spec(cfg) + ",cnf=1,nm=-1")
         self.assertIn(".cnf = 1, .nm = -1", vstrat.cinit("manual", raw))
 
-    def test_nonclausal_strategies(self):
-        for algorithm, options in (("fmb", ""), ("fmb", "fmbss=17:"), ("z3", "")):
-            cfg, statuses = self.decode(options + "nm=2:newcnf=on", algorithm)
-            self.assertEqual(statuses, ["unsup", "unsup"])
-            self.assertNotIn("cnf", cfg)
-            self.assertNotIn("nm", cfg)
-            if options:
-                self.assertEqual(vstrat.spec(cfg), "fmb:ss=17")
+    def test_model_lanes(self):
+        for options, lane in [
+            ("nm=0", "fmb:cnf=2,nm=0"),
+            ("nm=32767", "fmb:cnf=2,nm=32767"),
+            ("newcnf=on", "fmb:cnf=3,nm=8"),
+            ("newcnf=off:nm=2", "fmb:cnf=2,nm=2"),
+            ("newcnf=on:fmbss=17:nm=2", "fmb:ss=17,cnf=3,nm=2"),
+            ("fmbas=function:nm=4:newcnf=on:fmbss=3", "fmb:ss=3,as=function,cnf=3,nm=4"),
+        ]:
+            with self.subTest(options=options):
+                cfg, statuses = self.decode(options, "fmb")
+                self.assertTrue(statuses)
+                self.assertEqual(set(statuses), {"ok"})
+                self.assertEqual(vstrat.spec(cfg), lane)
+        for option in ("nm=-1", "nm=1", "nm=32768", "newcnf=bad"):
+            cfg, statuses = self.decode(option, "fmb")
+            self.assertEqual(statuses, ["unsup"])
+            self.assertEqual(vstrat.spec(cfg), "fmb")
+
+    def test_unsupported_algorithm(self):
+        cfg, statuses = self.decode("nm=2:newcnf=on", "z3")
+        self.assertEqual(statuses, ["unsup", "unsup"])
+        self.assertNotIn("cnf", cfg)
+        self.assertNotIn("nm", cfg)
 
 
 if __name__ == "__main__":

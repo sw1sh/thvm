@@ -137,6 +137,26 @@ of the input simplifications.
   variable renaming. The matcher tries both sides of an equality in either
   order, so `X=Y | ~R(X,Y)` pairs with `U!=V | R(V,U)`.
 
+### Complementary units modulo associativity and commutativity
+
+The in-process option `THVM_TPTP_LANE=cfg:ac_cancel=1,...` can close two
+binary predicate units. One is ground. In the other, both arguments are
+products ending in the same variable. Only explicit, unconditional input
+equations for associativity and commutativity authorize the rewrites.
+The search matches ground factors with multiplicity. The unmatched
+factors on each side must give the same nonempty product.
+
+`src/fol/ac_cancel.c` plans rotations and adjacent transpositions before
+constructing a proof. Every rewrite cites one of the equations, and
+ordinary resolution with the variable-bearing unit closes the proof.
+There is no assumed cancellation law. Both activation orders are allowed.
+The operation is off by default. It requires superposition, excludes
+set-of-support and guarded premises, and inspects at most the first 64
+partner IDs during the first 256 steps. Products have two to eight
+factors per side. The selected units have weight at most 128.
+`tests/atp/test_fol_ac_cancel.c` exercises grouping, repeated factors,
+proof ancestry and refusal cases.
+
 ### What the code checks
 
 `cnf_saturation_complete` (`src/fol/sat.c`) and `fof_sat_claim`

@@ -164,6 +164,31 @@ static void test_fmb_chrono(void) {
   }
 }
 
+static void test_fmb_reuse(void) {
+  const char *opt = getenv("THVM_FMB_CDCL_REUSE");
+  char *saved = opt ? strdup(opt) : NULL;
+  const char *values[] = {NULL, "0", "1", "10"};
+  for (u32 i = 0u; i < 4u; i++) {
+    if (values[i]) {
+      setenv("THVM_FMB_CDCL_REUSE", values[i], 1);
+    } else {
+      unsetenv("THVM_FMB_CDCL_REUSE");
+    }
+    Cdcl *model = fmb_cdcl_new();
+    Cdcl *ordinary = cdcl_new();
+    check(model && model->reuse == (i == 2u) && ordinary && !ordinary->reuse,
+          "fmb_reuse", "only explicit model searches reuse a prefix");
+    cdcl_free(model);
+    cdcl_free(ordinary);
+  }
+  if (saved) {
+    setenv("THVM_FMB_CDCL_REUSE", saved, 1);
+    free(saved);
+  } else {
+    unsetenv("THVM_FMB_CDCL_REUSE");
+  }
+}
+
 static void test_fmb_verify_resume(void) {
   Cdcl *sat = fmb_cdcl_new();
   check(sat != NULL, "verify_resume", "allocate the finite-model solver");
@@ -228,6 +253,7 @@ static void test_fmb_verify_resume(void) {
 
 int main(void) {
   test_fmb_chrono();
+  test_fmb_reuse();
   test_fmb_verify_resume();
   char st[64];
   const char *d = "tests/atp/data/fmb/";

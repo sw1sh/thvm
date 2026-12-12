@@ -26,23 +26,46 @@ with one unary predicate-object type over one tagged equality sort.
 The checker matches the encoded leaves to their original typed formulas
 with binder-aware comparison. It checks equality and negation comprehension,
 the tag constraints, each scoped Skolem tuple and fresh AVATAR definitions.
-Each tuple must arise from a checked axiom or negated conjecture, with
+Each tuple must arise from a checked axiom, definition or negated conjecture, with
 exactly its declared fresh symbols. A predicate extensionality axiom
 compares two predicates on tagged elements of the domain. The checker
 reconstructs that axiom, the constant predicates on both truth values
 and the function tags on those predicates and on negation.
 
-The checker replays every supported inference and tests the final false
-conclusion using only its cited AVATAR clauses. It refuses to use the
-positive conjecture as a proof premise. Unsupported encodings or inferences
-return `Unknown`. The captured `NUM636^1` proof and mutation controls
-are exercised by `tests/atp/native_thf_replay.sh`.
+Clausal replay checks the cited pivots, equality rewrites and the exact
+union of inherited split assumptions. Vampire-order superposition can
+replace the same instance across the target clause
+(`Inferences/Superposition.cpp:378-413`). The checker verifies the final
+Boolean conflict on the cited AVATAR clauses. A negated split name
+can also yield the complement of its checked ground definition. No
+saturation run discharges a missing step. Unsupported encodings and
+inferences return `Unknown`. The checker allows a positive conjecture
+only as the source of its checked negation.
+
+`tests/atp/native_thf_replay.sh` exercises the captured `NUM636^1` proof.
 `tests/atp/atp_inproc_thf_order.sh` varies passive selection and inference
 generation separately on that input. Its factoring step uses a single
 acyclic substitution for two same-sign predicate literals and every
 surviving literal of their parent clause.
 
-The same test checks `NUM816^5` over the built-in sort `$i`. For a
+On `NUM705^1`, two unary predicate abstractions share a body. One
+takes a predicate parameter and the other specializes it to a constant.
+The checker reconstructs both lifted definitions from the original
+binders and checks the exact specialization equation. A `lambda_instance`
+record names the encoder's typed definitions even when their records
+are absent from the printed proof. Both names must match, in order,
+without a proof record shadowing either one. The emitted definition
+and every cited source formula must also match. See
+`tests/atp/atp_inproc_thf_lambda.sh`.
+
+For fully applied first-order symbols, the checker accepts a proof
+without predicate objects or tag helpers when all original bindings
+match the same erasure. The equality sort is unique and no variable can
+appear as an unguarded equality side. A closing resolution step must cite
+two complementary unifiable units. `tests/atp/atp_inproc_ac_cancel.sh`
+checks that path on `NUM741^1` with its two original product laws.
+
+`tests/atp/native_thf_replay.sh` also checks `NUM816^5` over `$i`. For a
 conjecture with unary predicate definitions, the checker reads the
 original typed equations and substitutes each applied definition once,
 renaming binders to avoid capture. The list in `definition_unfolding`

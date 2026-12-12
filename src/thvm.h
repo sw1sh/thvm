@@ -3648,6 +3648,7 @@ typedef struct {
   u8          smt_fixed;
   u8          smt_product;
   u8          bound_res;
+  u8          ac_cancel;
   const CnfSmtInts *smt_ints;
   CnfSmtUnit *smt_units;
   u32         n_smt_units, cap_smt_units, smt_scan;

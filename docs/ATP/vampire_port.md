@@ -163,8 +163,8 @@ defaults come from `tools/casc/vampire_options.tsv`, written by
 it maps onto the clausal engine (`ok`, `approx`, `same`, `noop`,
 `random`, `unsup`); `vstrat.py spec STRATEGY` prints the
 in-process lane selector ([env_knobs.md](env_knobs.md)). Clausal strategies
-use `cfg:...`. Finite-model strategies use `fmb` or `fmb:ss=N` for an
-explicit start size. For clausal strategies `vstrat.py cinit NAME STRATEGY`
+use `cfg:...`. Finite-model strategies use `fmb` with optional start
+size, sort adjustment and naming settings. See [finite models](finite_models.md). For clausal strategies `vstrat.py cinit NAME STRATEGY`
 prints a `FofPpCfg` initializer. The mapping starts from Vampire's
 defaults where they differ from the engine's: `bd=off`, `bs=off`,
 `drc=encompass`, `sp=frequency`, a derivation-depth age, and `updr` with

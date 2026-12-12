@@ -17,6 +17,8 @@ typedef struct {
   u8                components[PC_ERASED_STEPS];
   int               count;
   int               erased_tff;
+  int               lifted;
+  int               first_order;
   CnfSmtInts        erased_ints;
   Term              int_operands[PC_MAX_NEWSYMS];
   int               n_int_operands;
@@ -36,10 +38,12 @@ static void pc_thf_reset_avatar(void) {
   pc_thf_original_seen = 0;
 }
 
-static void pc_thf_avatar_prepare(const ThOriginalIndex *index,
+static int pc_thf_avatar_prepare(const ThOriginalIndex *index,
                                    const PcThfBindingProfile *profile, u32 eq, u32 neg,
                                    const u8 *originals, const u8 *authenticated) {
   PcThfAvatarScope *scope = &pc_thf_avatar_scope;
+  scope->lifted = profile->lifted;
+  scope->first_order = profile->first_order;
   for (int i = 0; i < index->count; i++) {
     const ThConst *symbol = index->records[i].constant;
     if (symbol == NULL) {
@@ -51,9 +55,14 @@ static void pc_thf_avatar_prepare(const ThOriginalIndex *index,
     }
     const ThTy *type = symbol->ty;
     u32 arity = 0u;
-    while (type->fun) {
+    while (type->fun && (!profile->lifted || arity < (u32)symbol->minar)) {
       arity++;
       type = type->cod;
+    }
+    if (profile->lifted && (arity != (u32)symbol->minar ||
+                            (type->fun && !pc_thf_predicate_object(profile, type)))) {
+      scope->count = 0;
+      return 0;
     }
     scope->symbols[scope->count++] = (PcThfAvatarSymbol){label, arity, type == g_th_o};
   }
@@ -67,6 +76,7 @@ static void pc_thf_avatar_prepare(const ThOriginalIndex *index,
   }
   memcpy(scope->originals, originals, (size_t)pc_nstep);
   memcpy(scope->authenticated, authenticated, (size_t)pc_nstep);
+  return 1;
 }
 
 static const PcThfAvatarSymbol *pc_thf_avatar_symbol(u32 label) {
@@ -104,7 +114,7 @@ static int pc_thf_avatar_body(Term term, int formula, int depth) {
       child_formula = 1;
       break;
     case PC_LAB_OR:
-      if (!pc_thf_avatar_scope.erased_tff || !formula || arity != 2u) {
+      if ((!pc_thf_avatar_scope.erased_tff && !pc_thf_avatar_scope.lifted) || !formula || arity != 2u) {
         return 0;
       }
       child_formula = 1;

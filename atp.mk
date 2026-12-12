@@ -242,6 +242,7 @@ ATP_TESTS := \
   $(BIN)/test_wpo \
   $(BIN)/test_atp_wpo \
   $(BIN)/test_fol \
+  $(BIN)/test_fol_ac_cancel \
   $(BIN)/test_vampire_pp \
   $(BIN)/test_cdcl \
   $(BIN)/test_vsat \

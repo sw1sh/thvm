@@ -79,6 +79,7 @@ typedef struct CnfVgenS {
   u32         n_out;
   CnfVgPr   **pr;    u32 cap_pr;
   u32        *flat;  u32 n_flat, cap_flat;
+  u8          follow_units;
   u8          prc;
   u8          raw;
   u8          generating;
@@ -164,7 +165,9 @@ fn void cnf_set_vgen(CnfState *s, u8 on) {
   }
   vg->sub = (VtTree){ VT_NONE, 0u };
   vg->lhs = (VtTree){ VT_NONE, 0u };
-  const char *e = getenv("THVM_FOL_PRC");
+  const char *e = getenv("THVM_FOL_VGEN_UNIT");
+  vg->follow_units = e != NULL && !strcmp(e, "1");
+  e = getenv("THVM_FOL_PRC");
   vg->prc = (e != NULL && e[0] != '\0' && e[0] != '0') ? 1u : 0u;
   for (u32 i = 0; i < s->n; i++) {
     vg->num[i] = ++vg->next;
@@ -1811,6 +1814,70 @@ static u8 cnf_vgen_select(CnfState *s, u32 id) {
   return 1u;
 }
 
+// A branch change during generation can keep a fresh unit from ever
+// reaching selection. Follow only the original batch, after releasing
+// the generating indices. Resolution preserves the unit's assumptions
+// even if another inference has already moved the SAT model.
+static void cnf_vg_follow_units(CnfState *s, u32 first) {
+  if (!s->avatar_on || s->vav_on || !s->discount || s->no_br || !s->idx_on ||
+      !s->idx_res_valid || s->status != ATP_RUNNING) {
+    return;
+  }
+  u32 end = s->n, visits = 1024u, emits = 8u;
+  for (u32 id = first; id < end && visits && emits; id++) {
+    visits--;
+    const FolClause *u = s->clauses[id];
+    if (!u || u->n_lits != 1u || !s->cassume[id] || s->cpicked[id] || s->cstale[id] ||
+        s->trace[id].rule != FOL_INF_RESOLVE || s->cnvars[id] > FOL_RENAME_OFFSET ||
+        term_tag(u->lits[0].atom) != TAG_CTR || fol_atom_is_eq(u->lits[0].atom)) {
+      continue;
+    }
+    FolLit lit = u->lits[0];
+    u64 key = cnf_idx_key(lit.atom, (u8)(1u - lit.sign));
+    const FolIdxBucket *b = cnf_idx_bucket(&s->idx_res, key, 0u);
+    u32 count = b ? b->n : 0u;
+    for (u32 k = 0u; k < count && visits && emits; k++) {
+      visits--;
+      if (cnf_late_tick()) {
+        s->status = ATP_ABORTED;
+        return;
+      }
+      b = cnf_idx_bucket(&s->idx_res, key, 0u);
+      if (!b || k >= b->n || !s->clauses[id] || s->cstale[id]) {
+        break;
+      }
+      u32 p = (u32)(b->ents[k] >> 8), li = (u32)b->ents[k] & 255u;
+      const FolClause *a = s->clauses[p];
+      if (!a || p >= first || !(s->cindexed[p] & 2u) || s->cstale[p] || s->cassume[p] ||
+          li >= a->n_lits || a->n_lits > 2u || s->cnvars[p] > FOL_RENAME_OFFSET ||
+          (s->sos_on && !s->cgoal[id] && !s->cgoal[p]) ||
+          cnf_urr_arg0_clash(lit.atom, a->lits[li].atom)) {
+        continue;
+      }
+      if (a->n_lits == 2u && (lit.sign || s->cnvars[id] || a->lits[1u - li].sign ||
+                             !fol_atom_is_eq(a->lits[1u - li].atom))) {
+        continue;
+      }
+      CnfVgMark mark = cnf_vg_mark(s);
+      FolClause *r = fol_resolve(u, 0u, a, li);
+      if (r && (!r->n_lits || cnf_term_is_ground(r->lits[0].atom, 0u))) {
+        emits--;
+        if (cnf_vav_tracing()) {
+          fprintf(stderr, "[TG] guarded-unit: id:%u side:%u lits:%u step:%u\n",
+                  id, p, r->n_lits, s->step);
+        }
+        cnf_consider(s, r, FOL_INF_RESOLVE, id, p);
+      } else if (r) {
+        fol_clause_free(r);
+      }
+      cnf_reclaim_consider(s, mark.n0, mark.mark, mark.gc, mark.kbo);
+      if (s->status != ATP_RUNNING || !s->idx_on || !s->idx_res_valid) {
+        return;
+      }
+    }
+  }
+}
+
 // The given's conclusions, after cnf_gen_urr, in Vampire's rule order.
 static void cnf_vgen_generate(CnfState *s, u32 g) {
   CnfVgen *vg = s->vgen;
@@ -1818,6 +1885,7 @@ static void cnf_vgen_generate(CnfState *s, u32 g) {
     return;
   }
   const FolClause *gc = vg->cl[g];
+  u32 first = s->n;
   vg->generating = 1u;
   vg->n_post = 0u;
   vg->cur = 0u;
@@ -1846,4 +1914,7 @@ static void cnf_vgen_generate(CnfState *s, u32 g) {
   }
   vg->n_post = 0u;
   vg->cur = 0u;
+  if (vg->follow_units) {
+    cnf_vg_follow_units(s, first);
+  }
 }

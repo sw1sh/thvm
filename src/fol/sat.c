@@ -11822,6 +11822,7 @@ static void cnf_gen_thi(CnfState *s, u32 id) {
 #include "vgen.c"
 #include "uwa.c"
 #include "bound_resolution.c"
+#include "ac_cancel.c"
 
 // Split at activation (sac): the given's components, or under Vampire's
 // AVATAR its name as a non-splittable.  1 when the given is consumed.
@@ -12051,6 +12052,12 @@ fn AtpStatus cnf_step(CnfState *s) {
   if (fol_arith_on()) {
     cnf_arith_theory(s, given_id);
     if (s->status != ATP_RUNNING) return s->status;
+  }
+  if (s->ac_cancel) {
+    cnf_ac_cancel(s, given_id);
+    if (s->status != ATP_RUNNING) {
+      return s->status;
+    }
   }
   if (s->urr_mode > 0u) {
     cnf_gen_urr(s, given_id);

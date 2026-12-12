@@ -14,13 +14,14 @@ run() {
 run default fmb "$fixture"
 run start3 fmb:ss=3 "$fixture"
 decoder=$(cd "$(dirname "$0")/../.." && pwd)/tools/casc/vstrat.py
-bare=$(uv run --offline --no-project python -B "$decoder" spec fmb+10_1_sil=64000:random_seed=3878815347:i=22061:nm=2:gsp=on_137)
+named=$(uv run --offline --no-project python -B "$decoder" spec fmb+10_1_sil=64000:random_seed=3878815347:i=22061:nm=2:gsp=on_137)
 explicit=$(uv run --offline --no-project python -B "$decoder" spec fmb+10_1_fmbss=3)
-run bare "$bare" "$fixture"
+test "$named" = fmb:cnf=2,nm=2
+run named "$named" "$fixture"
 run explicit "$explicit" "$fixture"
-cmp "$tmp/default.out" "$tmp/bare.out"
+cmp "$tmp/default.out" "$tmp/named.out"
 cmp "$tmp/start3.out" "$tmp/explicit.out"
-grep -q '^fmb size 2 ' "$tmp/bare.trace"
+grep -q '^fmb size 2 ' "$tmp/named.trace"
 grep -q '^fmb size 3 ' "$tmp/explicit.trace"
 run max fmb:ss=64 "$fixture"
 for arm in default start3 max; do

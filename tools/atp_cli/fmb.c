@@ -87,6 +87,9 @@ typedef struct {
   Cdcl   *sat;
   u32     n;
   u32     start_n;             // first uniform size to solve
+  u8      ratio10;             // constant symmetry prefix in tenths of the size
+  u8      binary_cells;        // include off-diagonal entries in the symmetry order
+  u8      uniform_only;        // all adjusted sorts share one carrier
   double  lits, cells;
   int     stopped;             // the wall passed
   u32     cur_n;               // suspended size when resumable
@@ -149,10 +152,23 @@ static Cdcl *fmb_cdcl_new(void) {
   if (solver != NULL && opt != NULL && strcmp(opt, "1") == 0) {
     solver->chrono = 1u;
   }
+  const char *reuse = getenv("THVM_FMB_CDCL_REUSE");
+  if (solver != NULL && reuse != NULL && strcmp(reuse, "1") == 0) {
+    solver->reuse = 1u;
+  }
   return solver;
 }
 
-static void fmb_trace_chrono(const Cdcl *solver, const char *phase) {
+static void fmb_trace_cdcl(const Cdcl *solver, const char *phase) {
+  const char *reuse = getenv("THVM_FMB_CDCL_REUSE");
+  if (solver->reuse || (reuse != NULL && strcmp(reuse, "0") == 0)) {
+    fprintf(stderr, "fmb cdcl %s reuse=%u restarts=%llu hits=%llu levels=%llu capped=%llu "
+                    "decisions=%llu propagations=%llu\n",
+            phase, (unsigned)solver->reuse, (unsigned long long)solver->restarts,
+            (unsigned long long)solver->reuse_hits, (unsigned long long)solver->reuse_levels,
+            (unsigned long long)solver->reuse_capped, (unsigned long long)solver->decisions,
+            (unsigned long long)solver->propagations);
+  }
   if (solver->chrono) {
     fprintf(stderr, "fmb cdcl %s chrono=1 decisions=%llu jumps=%llu\n", phase,
             (unsigned long long)solver->decisions, (unsigned long long)solver->chronos);
@@ -1708,6 +1724,26 @@ static int fmb_ground(u32 n) {
   return 1;
 }
 
+#define FMB_ORDER_CELLS 128u
+
+static int fmb_order_cell(u32 n, const u32 **cells, u32 *count, const u32 *tab) {
+  if (*count == FMB_ORDER_CELLS) {
+    return 1;
+  }
+  if (!cdcl_grow((void **)&g_fmb_buf, &g_fmb_buf_cap, (u64)*count + 2u, sizeof(CdclLit))) {
+    return 0;
+  }
+  g_fmb_buf[0] = cdcl_lit(tab[n - 1u], 1);
+  for (u32 k = 0u; k < *count; k++) {
+    g_fmb_buf[k + 1u] = cdcl_lit(cells[k][n - 2u], 0);
+  }
+  if (!fmb_add(g_fmb_buf, *count + 1u)) {
+    return 0;
+  }
+  cells[(*count)++] = tab;
+  return 1;
+}
+
 // Functionality for the cells and values new at size n, totality for
 // every cell under the size's assumption, and the least-number heuristic
 // for the constants against element n - 1.
@@ -1766,6 +1802,11 @@ static int fmb_axioms(u32 n, CdclLit act) {
   // permuted within each sort stays a model of the flat clauses.  Numbered
   // as one sequence, the bit indices of HWV042-2 cut into its chain of
   // states, and the climb took 2.5 s to refute sizes 1 to 15.
+  // Vampire FMB/FiniteModelBuilder.cpp:1261-1301. A longer prefix
+  // admits new constants to the order, including at the older values.
+  u32 prefix = (n * g_fmb.ratio10) / 10u;
+  u32 prior = ((n - 1u) * g_fmb.ratio10) / 10u;
+  u32 canonical = 0u;
   u32 kth[FMB_MS_MAX_SORTS];
   memset(kth, 0, sizeof kth);
   for (u32 ci = 0; n >= 2u && ci < nconst; ci++) {
@@ -1779,67 +1820,75 @@ static int fmb_axioms(u32 n, CdclLit act) {
       if (!fmb_add(&u, 1u)) {
         return 0;
       }
+    }
+    if (g_fmb.ratio10 && k >= prefix) {
       continue;
     }
-    if (!cdcl_grow((void **)&g_fmb_buf, &g_fmb_buf_cap, (u64)k + 2u, sizeof(CdclLit))) {
-      return 0;
-    }
-    // The k earlier constants of the sort, earliest first.
-    g_fmb_buf[0] = cdcl_lit(s->tab[n - 1u], 1);
-    u32 m = k;
-    for (u32 j = g_fmb.cprev[ci]; j != 0xFFFFFFFFu; j = g_fmb.cprev[j]) {
-      g_fmb_buf[m--] = cdcl_lit(g_fmb.sym[cord[j]].tab[n - 2u], 0);
-    }
-    if (!fmb_add(g_fmb_buf, k + 1u)) {
-      return 0;
+    u32 first = g_fmb.ratio10 && k >= prior ? 1u : n - 1u;
+    for (u32 d = first; d < n && d <= k; d++) {
+      if (!cdcl_grow((void **)&g_fmb_buf, &g_fmb_buf_cap, (u64)k + 2u, sizeof(CdclLit))) {
+        return 0;
+      }
+      g_fmb_buf[0] = cdcl_lit(s->tab[d], 1);
+      u32 m = k;
+      for (u32 j = g_fmb.cprev[ci]; j != 0xFFFFFFFFu; j = g_fmb.cprev[j]) {
+        g_fmb_buf[m--] = cdcl_lit(g_fmb.sym[cord[j]].tab[d - 1u], 0);
+      }
+      if (!fmb_add(g_fmb_buf, k + 1u)) {
+        return 0;
+      }
+      canonical++;
     }
   }
-  // Extend least-number symmetry breaking to unary (and diagonal binary)
-  // function cells when few constants exist: for a fixed prefix ordering
-  // c_0..c_{C-1}, f_0(0)..f_{U-1}(0), g_0(0,0).., f_0(1).., every cell t_k
-  // with max argument A satisfies: t_k = d (for d >= A + 2) => some earlier
-  // cell t_j (j < k) equals d - 1.  One permutation of the domain orders
-  // them all, so not with the constants of two sorts numbered apart.
+  if (g_fmb.ratio10 && fmb_trace()) {
+    fprintf(stderr, "fmb constants size %u prefix %u canonical %u\n", n, prefix, canonical);
+  }
+  // Every cell with maximum argument A and value d >= A+2 must have
+  // an earlier cell whose value is d-1. Number constants first, then
+  // visit cells by increasing A, allocating the next unused number for
+  // each unseen argument or result. Retain the same prefix at every size.
   if (n >= 3u && nconst <= 32u && !g_fmb.csorts) {
-    const u32 *cells[128];
+    const u32 *cells[FMB_ORDER_CELLS];
     u32 ncells = 0u;
-    for (u32 j = 0; j < nconst && ncells < 128u; j++) {
+    for (u32 j = 0; j < nconst; j++) {
       cells[ncells++] = g_fmb.sym[cord[j]].tab;
     }
+    u32 offdiag = 0u;
     u32 nunary = 0u;
     for (u32 j = 0; j < g_fmb.nsym; j++) {
       if (!g_fmb.sym[j].pred && g_fmb.sym[j].arity == 1u) {
         nunary++;
       }
     }
-    for (u32 a = 0; a + 2u < n && ncells < 128u; a++) {
-      for (u32 j = 0; j < g_fmb.nsym && ncells < 128u; j++) {
+    for (u32 a = 0; a + 2u < n && ncells < FMB_ORDER_CELLS; a++) {
+      for (u32 j = 0; j < g_fmb.nsym && ncells < FMB_ORDER_CELLS; j++) {
         const FmbSym *r = &g_fmb.sym[j];
         if (r->pred || r->split) {
           continue;
         }
-        const u32 *tab = NULL;
         if (r->arity == 1u) {
-          tab = r->tab + (size_t)a * n;
-        } else if (r->arity == 2u && nunary < 4u) {
-          tab = r->tab + (size_t)(a * n + a) * n;
+          if (!fmb_order_cell(n, cells, &ncells, r->tab + (size_t)a * n)) {
+            return 0;
+          }
+        } else if (r->arity == 2u && (nunary < 4u || g_fmb.binary_cells)) {
+          if (!fmb_order_cell(n, cells, &ncells, r->tab + (size_t)(a * n + a) * n)) {
+            return 0;
+          }
+          if (g_fmb.binary_cells) {
+            u32 before = ncells;
+            for (u32 b = 0; b < a && ncells < FMB_ORDER_CELLS; b++) {
+              if (!fmb_order_cell(n, cells, &ncells, r->tab + (size_t)(b * n + a) * n) ||
+                  !fmb_order_cell(n, cells, &ncells, r->tab + (size_t)(a * n + b) * n)) {
+                return 0;
+              }
+            }
+            offdiag += ncells - before;
+          }
         }
-        if (tab == NULL) {
-          continue;
-        }
-        if (!cdcl_grow((void **)&g_fmb_buf, &g_fmb_buf_cap, (u64)ncells + 2u, sizeof(CdclLit))) {
-          return 0;
-        }
-        u32 m = 0u;
-        g_fmb_buf[m++] = cdcl_lit(tab[n - 1u], 1);
-        for (u32 k = 0u; k < ncells; k++) {
-          g_fmb_buf[m++] = cdcl_lit(cells[k][n - 2u], 0);
-        }
-        if (!fmb_add(g_fmb_buf, m)) {
-          return 0;
-        }
-        cells[ncells++] = tab;
       }
+    }
+    if (g_fmb.binary_cells && fmb_trace()) {
+      fprintf(stderr, "fmb symmetry size %u offdiag %u\n", n, offdiag);
     }
   }
   return 1;
@@ -3078,6 +3127,9 @@ static void fmb_claim_tables(const char *text, u32 n) {
     return;
   }
 #ifdef THVM_TPTP_EMBEDDED
+  if (trace && g_fmb.uniform_only) {
+    fprintf(stderr, "fmb verified function size %u records %d\n", n, g_oe_nform);
+  }
   if (!g_fmb_typed) {
     char *mbuf = NULL;
     size_t mlen = 0;
@@ -4234,7 +4286,7 @@ static Cdcl *fmb_ms_ground(const FmbMs *ms, const u8 *sz, u32 *base, CdclLit *ma
   // larger than k, and (for the first FMB_MS_CANON_MAX) element d > 0 only
   // when an earlier constant takes d - 1; a fixed sort's k-th constant is
   // element k.
-  u32 ncord = 0u;
+  u32 ncord = 0u, canonical = 0u;
   const u32 *cord = fmb_const_order(&ncord);
   ok = ok && (cord != NULL);
   for (u32 ci = 0; ci < ncord && ok && s->ok && !s->oom; ci++) {
@@ -4256,7 +4308,9 @@ static Cdcl *fmb_ms_ground(const FmbMs *ms, const u8 *sz, u32 *base, CdclLit *ma
       g_fmb_buf[m++] = cdcl_lit(base[i] + d, 1);
       if (d > k) {
         cdcl_add_clause(s, g_fmb_buf, m);
-      } else if (d > 0u && k < FMB_MS_CANON_MAX) {
+      } else if (d > 0u && k < FMB_MS_CANON_MAX &&
+                 (!g_fmb.ratio10 || k < rv * g_fmb.ratio10 / 10u)) {
+        canonical++;
         for (u32 j = 0; j < k; j++) {
           g_fmb_buf[m++] = cdcl_lit(base[cst[rs * FMB_MS_CANON_MAX + j]] + d - 1u, 0);
         }
@@ -4265,6 +4319,9 @@ static Cdcl *fmb_ms_ground(const FmbMs *ms, const u8 *sz, u32 *base, CdclLit *ma
     }
   }
   free(cst);
+  if (g_fmb.ratio10 && fmb_trace()) {
+    fprintf(stderr, "fmb ms constants ratio10 %u canonical %u\n", (unsigned)g_fmb.ratio10, canonical);
+  }
   if (!ok || s->oom) {
     cdcl_free(s);
     return NULL;
@@ -4388,6 +4445,9 @@ static int fmb_ms_try_claim(FmbMs *ms, u32 ix, const u8 *sz, const Cdcl *s,
 // share of the remaining wall: half when a sort is fixed, else 15% (45%
 // for typed input), at most 1 s (5 s typed, 8 s with a fixed sort).
 static int fmb_try_multisorted(const char *text, int deep) {
+  if (g_fmb.uniform_only) {
+    return 0;
+  }
   if (!g_fmb.ms_tried) {
     g_fmb.ms_tried = 1u;
     if (!fmb_ms_init()) {
@@ -4447,7 +4507,7 @@ static int fmb_try_multisorted(const char *text, int deep) {
       fprintf(stderr, " ground %.3f solve %.3f conflicts %llu vars %u clauses %u r=%d\n",
               solving - started, cli_wall_now() - solving,
               (unsigned long long)s->conflicts, s->nvars, s->norig, r);
-      fmb_trace_chrono(s, "multisorted");
+      fmb_trace_cdcl(s, "multisorted");
     }
     u64 core[4] = {0u, 0u, 0u, 0u};
     if (r == 1) {
@@ -4548,7 +4608,7 @@ static int fmb_revisit(const char *text, u32 tn) {
     if (trace) {
       fprintf(stderr, "fmb revisit %u solve %.3f conflicts %llu r=%d\n", g_fmb.open_n[0],
               cli_wall_now() - started, (unsigned long long)(g_fmb.sat->conflicts - conflicts), r);
-      fmb_trace_chrono(g_fmb.sat, "revisit");
+      fmb_trace_cdcl(g_fmb.sat, "revisit");
     }
     switch (r) {
       case 1:
@@ -4620,7 +4680,8 @@ static int fmb_loop(const char *text, u32 n, u8 phase, CdclLit act, int keep_on_
           // The sizes passed by take the rest, half of it while the
           // multi-sorted search has vectors left.
           double saved = g_cli_fe_deadline, now = cli_wall_now();
-          int ms_left = !g_fmb.ms_tried || (g_fmb_ms != NULL && !g_fmb_ms->done);
+          int ms_left = !g_fmb.uniform_only &&
+                        (!g_fmb.ms_tried || (g_fmb_ms != NULL && !g_fmb_ms->done));
           if (ms_left && saved > now) {
             g_cli_fe_deadline = now + 0.5 * (saved - now);
           }
@@ -4709,7 +4770,7 @@ static int fmb_loop(const char *text, u32 n, u8 phase, CdclLit act, int keep_on_
         fprintf(stderr, "fmb size %u ground %.3f solve %.3f conflicts %llu vars %u clauses %u r=%d\n", n,
                 solving - started, cli_wall_now() - solving, (unsigned long long)(g_fmb.sat->conflicts - conflicts),
                 g_fmb.sat->nvars, g_fmb.sat->norig, r);
-        fmb_trace_chrono(g_fmb.sat, "uniform");
+        fmb_trace_cdcl(g_fmb.sat, "uniform");
       }
     }
     phase = FMB_RESUME_GROUND;
@@ -4789,10 +4850,19 @@ static int fmb_loop(const char *text, u32 n, u8 phase, CdclLit act, int keep_on_
   return claimed;
 }
 
+typedef struct {
+  u32 start_n;
+  u8  uniform_only;
+  u8  frontend;
+  u8  binary_cells;
+  u8  ratio10;
+} FmbOptions;
+
 // Search sizes 1, 2, ... until a model is claimed, the budget or the wall
 // stops it, or no size can have one.  When keep_on_wall is set and the run
 // pauses cleanly on the wall, g_fmb stays live for fmb_resume().
-static int fmb_run_ex(FolClause **cls, int ncl, const char *text, int keep_on_wall, u32 start_n) {
+static int fmb_run_ex(FolClause **cls, int ncl, const char *text, int keep_on_wall,
+                      FmbOptions opts) {
   fmb_reset();
   g_fmb_claimed = 0;
   g_fmb_wall_stopped = 0;
@@ -4810,7 +4880,9 @@ static int fmb_run_ex(FolClause **cls, int ncl, const char *text, int keep_on_wa
   }
   int trace = fmb_trace();
   double started = trace ? cli_wall_now() : 0.0;
-  int mini = (ncl <= (int)FMB_MINI_CLAUSES) && fmb_clausify();
+  // Miniscoping clausifies the original formulas with a fixed PG threshold.
+  // An explicit clausifier has already supplied the clauses to flatten.
+  int mini = !opts.frontend && ncl <= (int)FMB_MINI_CLAUSES && fmb_clausify();
   double flattening = trace ? cli_wall_now() : 0.0;
   u32 miniscoped_clauses = mini ? g_fmb_nmcls : 0u;
   for (u32 i = 0; mini && i < g_fmb_nmcls && why == NULL; i++) {
@@ -4831,8 +4903,11 @@ static int fmb_run_ex(FolClause **cls, int ncl, const char *text, int keep_on_wa
     }
   }
   if (trace) {
+    if (opts.frontend) {
+      fprintf(stderr, "fmb frontend %d clauses\n", ncl);
+    }
     fprintf(stderr, "fmb setup clausify %.3f (%u clauses) flatten %.3f (%u flat)\n",
-            flattening - started, miniscoped_clauses, cli_wall_now() - flattening, g_fmb.ncl);
+            flattening - started, opts.frontend ? (u32)ncl : miniscoped_clauses, cli_wall_now() - flattening, g_fmb.ncl);
   }
   if (why != NULL) {
     fmb_reset();
@@ -4851,9 +4926,12 @@ static int fmb_run_ex(FolClause **cls, int ncl, const char *text, int keep_on_wa
   }
   g_fmb.sat->poll = fmb_poll;
   g_fmb.sat->mem_limit = (u64)200u << 20;
-  g_fmb.start_n = start_n;
+  g_fmb.start_n = opts.start_n;
+  g_fmb.uniform_only = opts.uniform_only;
+  g_fmb.binary_cells = opts.binary_cells;
+  g_fmb.ratio10 = opts.ratio10;
   if (trace) {
-    fprintf(stderr, "fmb start %u\n", start_n);
+    fprintf(stderr, "fmb start %u\n", opts.start_n);
   }
   return fmb_loop(text, 0u, FMB_RESUME_GROUND, CDCL_NONE, keep_on_wall);
 }
@@ -4877,7 +4955,7 @@ static int fmb_resume_ms(const char *text) {
 }
 
 static int fmb_run(FolClause **cls, int ncl, const char *text) {
-  return fmb_run_ex(cls, ncl, text, 0, 1u);
+  return fmb_run_ex(cls, ncl, text, 0, (FmbOptions){.start_n = 1u});
 }
 
 // Input whose models a claim refuses whatever they are: arithmetic (TFA),

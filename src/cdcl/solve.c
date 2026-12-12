@@ -369,6 +369,52 @@ static int cdcl_analyze_final(Cdcl *s, CdclLit a) {
   return 1;
 }
 
+// Reuse an initial decision prefix on a scheduled restart. Keep only
+// decisions strictly ahead of the best unassigned VSIDS candidate.
+// An assumption that was implied can occupy an empty level.
+#define CDCL_REUSE_LIMIT 4096u
+
+static u32 cdcl_restart_level(Cdcl *s, u32 nassumps) {
+  if (s->nlevels <= nassumps) {
+    return s->nlevels;
+  }
+  u32 work = 0u;
+  while (s->heap_n && s->assign[s->heap[0]] >= 0) {
+    if (work++ == CDCL_REUSE_LIMIT) {
+      s->reuse_capped++;
+      return nassumps;
+    }
+    // Same lazy deletion as decision selection. Cancellation reinserts
+    // every assigned variable it releases.
+    cdcl_heap_pop(s);
+  }
+  if (!s->heap_n) {
+    return nassumps;
+  }
+  double next = s->act[s->heap[0]];
+  u32 keep = nassumps;
+  while (keep < s->nlevels) {
+    if (work++ == CDCL_REUSE_LIMIT) {
+      s->reuse_capped++;
+      break;
+    }
+    u32 pos = s->trail_lim[keep];
+    if (pos >= s->trail_n) {
+      break;
+    }
+    u32 v = cdcl_var(s->trail[pos]);
+    if (s->reason[v] != CDCL_NONE || s->level[v] != keep + 1u || s->act[v] <= next) {
+      break;
+    }
+    keep++;
+  }
+  if (keep > nassumps) {
+    s->reuse_hits++;
+    s->reuse_levels += keep - nassumps;
+  }
+  return keep;
+}
+
 // 1 satisfiable (model[] holds the model), 0 unsatisfiable (final[]
 // holds the failed assumptions, none when the clauses alone are
 // unsatisfiable), -1 unknown: the conflict budget (0 = none) or the
@@ -460,8 +506,10 @@ static int cdcl_solve(Cdcl *s, const CdclLit *assumps, u32 nassumps, u64 conflic
       }
       if (s->conflicts >= restart_at) {
         restarts++;
+        s->restarts++;
         restart_at = s->conflicts + (u64)(100.0 * cdcl_luby(2.0, restarts));
-        cdcl_cancel(s, 0u);
+        u32 keep = s->reuse ? cdcl_restart_level(s, nassumps) : 0u;
+        cdcl_cancel(s, keep);
       }
       if ((double)s->nlrn - (double)s->trail_n >= s->max_learnts) {
         cdcl_reduce(s);

@@ -1755,29 +1755,10 @@ static int pc_clause_res(const Term *la, int na, const Term *lb, int nb,
   return PC_UNKNOWN;
 }
 
-static int pc_clause_sup(Term pa, Term pb, Term concl) {
-  Term la[PC_SUP_LITS], lb[PC_SUP_LITS], lc[PC_SUP_LITS];
-  int  na = 0, nb = 0, nc = 0;
-  int  empty = concl == 0 || pc_is_false(concl);
-  if (!pc_clause_lits(pa, la, &na) || !pc_clause_lits(pb, lb, &nb) ||
-      (!empty && !pc_clause_lits(concl, lc, &nc)) || na + nb - 1 > PC_SUP_LITS ||
-      pc_max_var(pa) > REWRITE_MAX_VAR / 2 ||
-      pc_max_var(pb) > REWRITE_MAX_VAR / 2) {
+static int pc_clause_rewrite(const Term *la, int na, const Term *lb, int nb,
+                              const Term *lc, int nc, int single_site) {
+  if (!na || !nb || !nc || na + nb - 1 > PC_SUP_LITS) {
     return PC_UNKNOWN;
-  }
-  if (empty) {
-    // Wide unit pivots cannot fall back to saturation. Require the two
-    // cited units themselves to unify with opposite signs.
-    int neg;
-    if (na != 1 || nb != 1 ||
-        term_ctr_n(pc_lit_atom(la[0], &neg)) <= REWRITE_MAX_ARITY ||
-        term_ctr_n(pc_lit_atom(lb[0], &neg)) <= REWRITE_MAX_ARITY) {
-      return PC_UNKNOWN;
-    }
-    return pc_clause_res(la, na, lb, nb, NULL, 0);
-  }
-  if (pc_clause_res(la, na, lb, nb, lc, nc) == PC_VALID) {
-    return PC_VALID;
   }
   for (int from = 0; from < 2; from++) {
     const Term *le = from ? lb : la;
@@ -1831,7 +1812,7 @@ static int pc_clause_sup(Term pa, Term pb, Term concl) {
             // the whole clause.
             Term us = thvm_unify_apply(u, &sub);
             Term ts = thvm_unify_apply(t, &sub);
-            for (int mode = 0; mode < 3; mode++) {
+            for (int mode = 0; mode < (single_site ? 1 : 3); mode++) {
               Term r[PC_SUP_LITS];
               int  nr = 0;
               for (int j = 0; j < nt; j++) {
@@ -1863,6 +1844,33 @@ static int pc_clause_sup(Term pa, Term pb, Term concl) {
     }
   }
   return PC_UNKNOWN;
+}
+
+static int pc_clause_sup(Term pa, Term pb, Term concl) {
+  Term la[PC_SUP_LITS], lb[PC_SUP_LITS], lc[PC_SUP_LITS];
+  int  na = 0, nb = 0, nc = 0;
+  int  empty = concl == 0 || pc_is_false(concl);
+  if (!pc_clause_lits(pa, la, &na) || !pc_clause_lits(pb, lb, &nb) ||
+      (!empty && !pc_clause_lits(concl, lc, &nc)) || na + nb - 1 > PC_SUP_LITS ||
+      pc_max_var(pa) > REWRITE_MAX_VAR / 2 ||
+      pc_max_var(pb) > REWRITE_MAX_VAR / 2) {
+    return PC_UNKNOWN;
+  }
+  if (empty) {
+    // Wide unit pivots cannot fall back to saturation. Require the two
+    // cited units themselves to unify with opposite signs.
+    int neg;
+    if (na != 1 || nb != 1 ||
+        term_ctr_n(pc_lit_atom(la[0], &neg)) <= REWRITE_MAX_ARITY ||
+        term_ctr_n(pc_lit_atom(lb[0], &neg)) <= REWRITE_MAX_ARITY) {
+      return PC_UNKNOWN;
+    }
+    return pc_clause_res(la, na, lb, nb, NULL, 0);
+  }
+  if (pc_clause_res(la, na, lb, nb, lc, nc) == PC_VALID) {
+    return PC_VALID;
+  }
+  return pc_clause_rewrite(la, na, lb, nb, lc, nc, 0);
 }
 
 // parents |= concl  (concl==0 means the conclusion is $false).
@@ -3203,6 +3211,7 @@ static int pc_parse_record(const char *rec) {
                            strcmp(st->rule_name, "negated_conjecture") == 0 ||
                            strcmp(st->rule_name, "unused_predicate_definition_removal") == 0 ||
                            strcmp(st->rule_name, "nnf_transformation") == 0 ||
+                           strcmp(st->rule_name, "lambda_instance") == 0 ||
                            strcmp(st->rule_name, "skolemisation") == 0;
         st->erased_record = is_fof == formula_rule;
       }

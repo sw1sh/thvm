@@ -131,7 +131,6 @@ typedef struct ThParser {
   const char *text;
   int nest;
   int indexed;
-  int definition;
 } ThParser;
 
 static I10Vec    g_th_tys;      // ThTy *, by id
@@ -960,7 +959,7 @@ static ThTm *th_p_unitary(ThParser *ps) {
 }
 
 static ThTm *th_p_quant(ThParser *ps) {
-  if (ps->indexed && ps->tok != THT_ALL && !(ps->definition && ps->tok == THT_LAM)) {
+  if (ps->indexed && ps->tok != THT_ALL && ps->tok != THT_LAM) {
     th_syntax(ps, "unsupported binder in the original profile");
   }
   int definite = ps->tok == THT_DESC;
@@ -1285,9 +1284,7 @@ static void thf_read_originals(const char *text, ThOriginalIndex *index) {
         th_syntax(&ps, i10_fmt("unsupported role '%s'", role));
       }
       g_th_scope.n = 0;
-      ps.definition = strcmp(role, "definition") == 0;
       ThTm *f = th_apply(th_p_logic(&ps), NULL, 0);
-      ps.definition = 0;
       th_need_o(f);
       ThRec *r = (ThRec *)i10_alloc(sizeof(ThRec));
       r->tag = tag;

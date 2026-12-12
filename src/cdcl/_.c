@@ -61,7 +61,9 @@ typedef struct CdclS {
   u8           ok;             // 0: unsatisfiable without assumptions
   u8           oom;
   u8           chrono;         // chronological backtracking past CDCL_CHRONO_LEVELS
+  u8           reuse;          // reuse a decision prefix on Luby restarts
   u64          conflicts, decisions, propagations, chronos;
+  u64          restarts, reuse_hits, reuse_levels, reuse_capped;
   double       max_learnts;
   int        (*poll)(void *);  // nonzero stops the search (unknown)
   void        *poll_arg;

@@ -61,11 +61,13 @@ class Definitions(unittest.TestCase):
             self.assertEqual(cfg, base)
 
     def test_nonclausal(self):
-        for algorithm in ("fmb", "z3"):
-            base, _ = self.decode("av=off", algorithm)
-            cfg, statuses = self.decode("av=off:fde=none:updr=off", algorithm)
-            self.assertEqual(statuses, ["unsup", "unsup"])
-            self.assertEqual(cfg, base)
+        base, _ = self.decode("av=off", "z3")
+        cfg, statuses = self.decode("av=off:fde=none:updr=off", "z3")
+        self.assertEqual(statuses, ["unsup", "unsup"])
+        self.assertEqual(cfg, base)
+        cfg, statuses = self.decode("av=off:fde=none:updr=off", "fmb")
+        self.assertEqual(statuses, ["unsup", "ok"])
+        self.assertEqual(vstrat.spec(cfg), "fmb:updr=off")
 
     def test_manual_settings(self):
         for fields in ("updr_off=1,vpp.updr=1", "vpp.updr=1,updr_off=1",

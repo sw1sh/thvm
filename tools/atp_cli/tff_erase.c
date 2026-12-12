@@ -59,6 +59,7 @@ typedef struct TeWalk {
   int both;
   TpBuf *out;
   int typed_output;
+  int sort_functions;
 } TeWalk;
 
 static I10StrMap g_te_sym;      // symbol name -> 1 + index into g_te_syms
@@ -814,23 +815,40 @@ static void te_put_type(TpBuf *out, const char *name) {
   }
 }
 
+static const char *te_tag_of(const char *sort);
+
+// Vampire FMB/Monotonicity.cpp:307-327,376-390. For each projected
+// sort the typed domain is the image of its unary function. Route every
+// variable and every function result through it, including constants.
 static void te_put_term(TeWalk *w, const I10Term *t) {
   if (w->out == NULL) {
     return;
   }
+  const char *tag = NULL;
+  if (w->sort_functions && (t->var != NULL || !t->fun->pred)) {
+    const char *sort = t->var != NULL ? te_var_sort(t->var) : te_sym_of(t->fun)->res;
+    tag = te_tag_of(sort);
+    if (tag != NULL) {
+      te_put(w, tag);
+      te_put(w, "(");
+    }
+  }
   if (t->var != NULL) {
     te_put(w, t->var->base);
-    return;
-  }
-  te_put_name(w->out, t->fun->name->base, 0);
-  if (t->nargs > 0) {
-    te_put(w, "(");
-    for (int i = 0; i < t->nargs; i++) {
-      if (i > 0) {
-        te_put(w, ",");
+  } else {
+    te_put_name(w->out, t->fun->name->base, 0);
+    if (t->nargs > 0) {
+      te_put(w, "(");
+      for (int i = 0; i < t->nargs; i++) {
+        if (i > 0) {
+          te_put(w, ",");
+        }
+        te_put_term(w, t->args[i]);
       }
-      te_put_term(w, t->args[i]);
+      te_put(w, ")");
     }
+  }
+  if (tag != NULL) {
     te_put(w, ")");
   }
 }
@@ -917,7 +935,7 @@ static int te_var_naked_in(const I10Form *f, const I10Name *v,
 }
 
 static void te_side(TeWalk *w, const I10Term *t, int ep) {
-  if (!w->typed_output && t->var != NULL && !te_theory_sort(te_var_sort(t->var)) &&
+  if (!w->sort_functions && !w->typed_output && t->var != NULL && !te_theory_sort(te_var_sort(t->var)) &&
       te_naked(w, t->var, ep)) {
     const char *s = te_var_sort(t->var);
     if (w->out == NULL) {
@@ -1088,7 +1106,7 @@ static void te_quant(TeWalk *w, const I10Form *f) {
   }
   te_put(w, "] : ");
   int guards = 0;
-  for (int i = 0; i < f->vs.n && !w->typed_output && w->out != NULL; i++) {
+  for (int i = 0; !w->sort_functions && i < f->vs.n && !w->typed_output && w->out != NULL; i++) {
     const char *tag = te_tag_of(te_var_sort(f->vs.v[i]));
     if (tag == NULL) {
       continue;
@@ -2575,7 +2593,8 @@ static void te_prepare_monotyped(FofRelevance relevance) {
 
 // Out of line, so that none of its locals lives in tff_erase's frame across
 // the setjmp there.
-__attribute__((noinline)) static void te_run(const char *text, FofRelevance relevance) {
+__attribute__((noinline)) static void te_run(const char *text, FofRelevance relevance,
+                                            int *projection_count) {
   g_te_text = tp_name_hash(text, strlen(text));
   i10_parse_text(text, g_cli_probpath, NULL, 0);
   TeArithmeticDomains domains = {0};
@@ -2594,7 +2613,12 @@ __attribute__((noinline)) static void te_run(const char *text, FofRelevance rele
   }
   TeWalk w;
   memset(&w, 0, sizeof w);
-  if (g_te_used.n > 1) {
+  int gmode = te_guard_mode();
+  if (projection_count != NULL && (gmode || g_cli_tfa || g_cli_tf1 || g_cli_thf ||
+                                   domains.tag != NULL || g_cli_relevance_ranked)) {
+    i10_fail(I10_RC_INPUT, "sort functions require an unpruned TF0 finite-model lane");
+  }
+  if (g_te_used.n > 1 || projection_count != NULL) {
     for (int i = 0; i < g_i10_inputs.n; i++) {
       const I10Input *in = (const I10Input *)g_i10_inputs.v[i];
       if (!ta_const(in->f)) {
@@ -2603,7 +2627,6 @@ __attribute__((noinline)) static void te_run(const char *text, FofRelevance rele
       }
     }
   }
-  int gmode = te_guard_mode();
   g_te_native = (gmode == 2 && domains.tag == NULL && !g_cli_tfa && g_te_used.n > 1) ? 1 : 0;
   if (g_te_native) {
     g_te_guards = 0;
@@ -2648,6 +2671,10 @@ __attribute__((noinline)) static void te_run(const char *text, FofRelevance rele
     te_int_bijections(relevance.int_bijection);
   }
   te_allocate_tags();
+  if (projection_count != NULL) {
+    *projection_count = g_te_bad.n;
+    w.sort_functions = 1;
+  }
   tp_buf_put(&g_te_out, "", 0);
   w.out = &g_te_out;
   int iff = g_cli_tf1 || g_cli_thf ? 0 : relevance.tfa_iff;
@@ -2686,7 +2713,7 @@ __attribute__((noinline)) static void te_run(const char *text, FofRelevance rele
   if (domains.tag != NULL) {
     ta_put_arith_ranges(&g_te_out, &domains);
   }
-  for (int i = 0; i < g_te_bad.n; i++) {
+  for (int i = 0; !w.sort_functions && i < g_te_bad.n; i++) {
     te_put_tag_axioms(&g_te_out, (const char *)g_te_bad.v[i], (const char *)g_te_tagfn.v[i]);
   }
 }
@@ -2923,7 +2950,7 @@ static void fmb_decl_add(const char *name);
 
 // The problem text with its tff records erased to fof (text is freed), or
 // a give-up naming what is outside TF0.  The result is malloc'd.
-static char *tff_erase_relevance(char *text, FofRelevance relevance) {
+static char *tff_erase_mode(char *text, FofRelevance relevance, int *projection_count) {
   g_prov_lift = NULL;
   g_fof_arith_attach = NULL;
   i10_reset();
@@ -2974,7 +3001,7 @@ static char *tff_erase_relevance(char *text, FofRelevance relevance) {
     tp_giveup(why);
   }
   g_i10_nodes_apart = 1;
-  te_run(text, relevance);
+  te_run(text, relevance, projection_count);
   g_i10_nodes_apart = 0;
   g_i10_tff = 0;
   fmb_decl_reset();
@@ -2986,7 +3013,7 @@ static char *tff_erase_relevance(char *text, FofRelevance relevance) {
   const char *option = getenv("THVM_ATP_TYPED_PROOF");
   typed_proof &= option != NULL && strcmp(option, "1") == 0;
 #endif
-  if (typed_proof && g_cli_want_proof && !g_cli_tfa_trivial_sat) {
+  if (projection_count == NULL && typed_proof && g_cli_want_proof && !g_cli_tfa_trivial_sat) {
     g_prov_lift = tff_proof_lift;
   }
   // The engine's arithmetic names its new numerals in the arena.
@@ -3002,6 +3029,10 @@ static char *tff_erase_relevance(char *text, FofRelevance relevance) {
   }
   free(text);
   return g_te_out.s;
+}
+
+static char *tff_erase_relevance(char *text, FofRelevance relevance) {
+  return tff_erase_mode(text, relevance, NULL);
 }
 
 static char *tff_erase(char *text) {

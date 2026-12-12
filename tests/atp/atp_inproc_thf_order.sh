@@ -7,10 +7,15 @@ checker=${2:-$root/bin/FindProof}
 stage=$(mktemp -d)
 trap 'rm -rf "$stage"' EXIT
 cp "$root/tests/atp/data/inproc_lanes/NUM636^1.p" "$stage/input"
-export THVM_FOL_TRACE_GIVEN=1 THVM_TPTP_TRACE=1 THVM_ATP_SCHED_MAX_PAR=1 THVM_ATP_FOF_SAT=1000
+unset THVM_FOL_VGEN_UNIT
+export THVM_FOL_TRACE_GIVEN=1 THVM_FOL_TRACE_NEW=1 THVM_TPTP_TRACE=1 THVM_ATP_SCHED_MAX_PAR=1 THVM_ATP_FOF_SAT=1000
 export THVM_PROOFCHECK_STRICT=1 THVM_PROOFCHECK_ATP=0 THVM_PROOFCHECK_DBG=1 THVM_PROOFCHECK_WALL=15
 check() {
   timeout 20 "$checker" --check --szs "$stage/$1.proof" > "$stage/$1.check" 2>&1
+  if grep -q '^\[TG\] active:' "$stage/$1.check"; then
+    echo "Internal proof search during replay of $1" >&2
+    exit 1
+  fi
   grep -Fx "% SZS status $2 for $1.proof" "$stage/$1.check" || { tail -9 "$stage/$1.check"; exit 1; }
 }
 reject() {
@@ -50,3 +55,37 @@ reject 20 witness '/^fof(f11_sk,/s/sk1(F,G)/sk1(G,F)/g'
 reject 20 duplicate '/^fof(f11_sk,/s/\[sk1\]/[sk0]/'
 reject 20 component '/^cnf(p5558,/s/\[sdef93\]/[sdef91]/'
 reject 20 missing '/^cnf(p5558,/s/ | ~spl93//'
+
+# The combined order misses two short branches until their fresh guarded
+# units are followed immediately. Compare the disabled and absent settings.
+export THVM_TPTP_LANE=vamp-n10 THVM_ATP_THF_COMPREHENSION=1 THVM_FOL_VQ=2 THVM_FOL_VGEN=1
+for mode in default off follow; do
+  case $mode in
+    off) export THVM_FOL_VGEN_UNIT=0 ;;
+    follow) export THVM_FOL_VGEN_UNIT=1 ;;
+  esac
+  timeout 14 "$solver" --proof --wall=9 "$stage/input" > "$stage/$mode.out" 2> "$stage/$mode.trace"
+  grep '^\[TP\] final' "$stage/$mode.trace" > "$stage/$mode.input"
+  cmp "$stage/00.input" "$stage/$mode.input"
+  grep -E '^\[(TP|TN|TG)\]' "$stage/$mode.trace" > "$stage/$mode.search"
+done
+cmp "$stage/default.search" "$stage/off.search"
+grep -q ' steps 1000 r=0' "$stage/default.trace"
+grep -q '^% SZS status Theorem ' "$stage/follow.out"
+grep -q 'guarded-unit: id:3801 side:59 lits:0' "$stage/follow.trace"
+grep -q 'guarded-unit: id:3841 side:37 lits:1' "$stage/follow.trace"
+sed -n '/^% SZS output start Proof for input$/,/^% SZS output end Proof for input$/p' "$stage/follow.out" > "$stage/follow.proof"
+grep -Fq '[p3801, p59]' "$stage/follow.proof"
+grep -Fq '[p3841, p37]' "$stage/follow.proof"
+check follow VerifiedGood
+reject follow missing_guard '/^cnf(p3818,/s/ | ~spl45//'
+reject follow added_guard '/^cnf(p3818,/s/~spl45/~spl45 | ~spl46/'
+reject follow wrong_guard '/^cnf(p3842_f0,/s/~spl46/~spl45/'
+reject follow wrong_unit '/^cnf(p3818,/s/p59/p37/'
+reject follow wrong_side '/^cnf(p3842_f0,/s/p37/p59/'
+reject follow false_kind '/^cnf(p3842_f0,/s/resolution/superposition/'
+reject follow wrong_branch '/^cnf(p3844,/s/sdef46/sdef45/'
+reject follow lost_parent '/^cnf(sat_ref,/s/, sct14//'
+reject follow dropped_literal '/^cnf(p59,/s/(X0),X0/(X0),n_1/'
+reject follow second_guard '/^cnf(p4378,/s/ | ~spl52//'
+reject follow false_pivot '/^cnf(p4082,/s/x != x/n_1 != x/'

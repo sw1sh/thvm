@@ -84,18 +84,24 @@ static int pc_thf_source_signature(const ThOriginalIndex *index,
     if (symbol == NULL) {
       continue;
     }
+    if (pc_curry_reserved(symbol->name)) {
+      return 0;
+    }
     const ThTy *type = symbol->ty;
     u32 arity = 0u;
     for (; type->fun; type = type->cod) {
       const ThTy *argument = type->dom;
       if (++arity > PC_THF_BIND_ARITY || argument == g_th_o ||
-          (argument->fun && (argument->dom != profile->tagged || argument->cod != g_th_o))) {
+          (argument->fun && (profile->first_order || argument->dom != profile->tagged ||
+                             argument->cod != g_th_o))) {
         return 0;
       }
     }
   }
   return 1;
 }
+
+#include "pc_thf_lambda.c"
 
 static void pc_thf_preflight_bindings(const ThOriginalIndex *index) {
   PcThfBindingProfile profile = {0};
@@ -143,13 +149,17 @@ static void pc_thf_preflight_bindings(const ThOriginalIndex *index) {
     }
   }
   pc_thf_trace("PCDBG THF original binding shapes matched=%d cited=%d\n", matched, cited);
+  if (profile.first_order && matched && matched == cited) {
+    pc_thf_avatar_prepare(index, &profile, PC_NOT_FOUND, PC_NOT_FOUND, originals, authenticated);
+    return;
+  }
   if (matched == cited && app_bound && tag_bound) {
     const u32 eq = pc_thf_preflight_comprehension(&profile, 0, authenticated);
     int tags = pc_thf_preflight_tag_helpers(index, &profile, authenticated);
     const u32 neg = pc_thf_preflight_comprehension(&profile, 1, authenticated);
     if (eq != PC_NOT_FOUND && tags && neg != PC_NOT_FOUND) {
-      pc_thf_avatar_prepare(index, &profile, eq, neg, originals, authenticated);
-      if (!pc_thf_predicate_helpers(&profile)) {
+      if (!pc_thf_avatar_prepare(index, &profile, eq, neg, originals, authenticated) ||
+          !pc_thf_predicate_helpers(&profile)) {
         pc_thf_avatar_scope.count = 0;
       }
     }
@@ -187,7 +197,9 @@ static void pc_thf_preflight(const char *text, size_t len) {
   pc_thf_trace("PCDBG THF original index records=%d declarations=%d formulas=%d\n",
           index.count, index.count - g_th_recs.n, g_th_recs.n);
   if (pc_thf_unfold(&index)) {
-    pc_thf_preflight_bindings(&index);
+    if (!pc_thf_lambda_preflight(&index)) {
+      pc_thf_preflight_bindings(&index);
+    }
   } else {
     pc_thf_trace("PCDBG THF definition unfolding refused\n");
   }

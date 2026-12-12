@@ -2597,6 +2597,7 @@ typedef struct {
   u8     smt_fixed;
   u8     smt_product;
   u8     bound_res;
+  u8     ac_cancel;
   u8     tha;         // lane theory axioms: 0 phase, 1 off, 2 order and successor
   u8     ev;          // 0 simple, 1 force, 2 cautious, 3 cautious with reduction
   u8     theory_flattening;
@@ -3881,6 +3882,7 @@ static int fof_clausal_prepass_body(FolClause **cls, const u8 *ccnj, int ncl,
   s->uwa_unit = cfg->uwa_unit;
   s->uwa_sup = cfg->uwa_sup;
   s->bound_res = cfg->bound_res;
+  s->ac_cancel = cfg->ac_cancel;
   if (cfg->vavatar && getenv("THVM_FOL_VAVATAR") == NULL) {
     static const char *anc[] = { "known", "none", "all_dependent", "all" };
     char spec[96];

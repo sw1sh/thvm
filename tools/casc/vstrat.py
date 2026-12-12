@@ -1,7 +1,7 @@
 """vstrat.py: Vampire 5.0.1 strategy strings decoded and mapped onto the clausal engine's knobs.
 
   vstrat.py decode STRATEGY...      each field and option with Vampire's long name and our mapping
-  vstrat.py spec STRATEGY           the in-process THVM_TPTP_LANE (cfg:..., fmb or fmb:ss=N)
+  vstrat.py spec STRATEGY           the in-process THVM_TPTP_LANE (cfg:... or fmb with optional model and preprocessing settings)
   vstrat.py cinit NAME STRATEGY     the FofPpCfg initializer of a clausal strategy
   vstrat.py cfgc NAME SPEC [K=V..]  the initializer of a cfg:... spec, with THVM_FOL_BS, _DRC,
                                     _DOE, _LCM and _VQ settings folded into their fields
@@ -16,7 +16,7 @@ the polarity of non-equality literals), the age:weight ratio (a single N is 1:N)
 short=value pairs separated by colons, and the time limit in deciseconds.  An option left out has
 Vampire's default (vampire_options.tsv); the defaults that differ from the engine's (bd=off,
 bs=off, drc=encompass, sp=frequency, updr and fde=all) are part of the base configuration below.
-Explicit nm and newcnf settings select the clausifier of a first-order clausal lane. Decoding
+Explicit nm and newcnf settings select the clausifier of a first-order clausal or model lane. Decoding
 describes the strategy alone. Vampire does not use NewCNF on higher-order inputs.
 Forward and backward subsumption demodulation use bounded contextual matching on untyped
 KBO/LPO lanes. The native matcher skips sort-indexed equality.
@@ -525,7 +525,7 @@ def h_nm(v, c):
         return "unsup", "naming threshold must be 0 or 2 through 32767"
     c["nm"] = threshold
     c.setdefault("cnf", 2)
-    return "ok", "first-order clausal lane"
+    return "ok", "first-order model lane" if c.get("fmb") else "first-order clausal lane"
 
 
 def h_newcnf(v, c):
@@ -533,7 +533,7 @@ def h_newcnf(v, c):
         return "unsup", "invalid NewCNF switch"
     c["cnf"] = 3 if v in ("on", "true") else 2
     c.setdefault("nm", 8)
-    return "ok", "first-order clausal lane"
+    return "ok", "first-order model lane" if c.get("fmb") else "first-order clausal lane"
 
 
 def h_ep(v, c):
@@ -679,7 +679,7 @@ UNSUP = {
     "uwa": "unification with abstraction", "canc": "cancellation",
     "rtra": "?", "ile": "?", "erml": "?",
     "gsaa": "global subsumption avatar assumptions", "gsem": "global subsumption explicit minimization",
-    "ind": "induction", "fmbas": "fmb adjust sorts", "fmbsr": "fmb size weight ratio",
+    "ind": "induction",
     "fmbsso": "fmb symmetry symbol order", "fmbes": "fmb enumeration strategy",
     "fmbksg": "fmb keep sbeam generators", "fmbdsb": "fmb detect sort bounds",
     "fmbswr": "fmb size weight ratio", "fmbikf": "fmb ignore known facts",
@@ -793,7 +793,33 @@ def to_cfg(st, opts):
         if k in RANDOM:
             rows.append((k, v, "random" if v != dflt else "same", ""))
             continue
-        if k == "lsd":
+        if k in ("erd", "updr") and c.get("fmb"):
+            if v not in ("on", "off", "true", "false"):
+                status, note = "unsup", "invalid input pass switch"
+            elif v != dict(st["options"])[k] or _onoff(v):
+                status, note = "same", ""
+            else:
+                c[k + "_off"] = 1
+                status, note = "ok", "model search on front-end clauses"
+        elif k == "fmbsr":
+            if v != dict(st["options"])[k]:
+                status, note = "same", ""
+            elif c.get("fmb") and re.fullmatch(r"0\.[1-9]|[1-3](?:\.[0-9])?|4(?:\.0)?", v):
+                c["fmb_sr"] = 10 * int(v[0]) + (int(v[2]) if len(v) == 3 else 0)
+                status, note = "approx", "constant symmetry prefix per inferred sort under local caps"
+            else:
+                status, note = "unsup", "requires model search and tenths from 0.1 to 4.0"
+        elif k == "fmbas":
+            final = dict(st["options"])
+            if v != final[k] or v == "group":
+                status, note = "same", ""
+            elif v == "function" and c.get("fmb") and final.get("fmbdsb", "off") in ("off", "false"):
+                # Shell/Options.cpp:888-903. Use conservative TF0 monotonicity.
+                c["fmb_function"] = 1
+                status, note = "approx", "TF0 sort functions and one shared size; untyped uniform only"
+            else:
+                status, note = "unsup", "requires fmbas=function with sa=fmb and fmbdsb=off"
+        elif k == "lsd":
             status, note = lookahead_delay(st, v, c)
         elif k == "lma":
             status, note = literal_maximality(st, v, c)
@@ -825,8 +851,8 @@ def to_cfg(st, opts):
             status, note = "unsup", "theory flattening requires a clausal strategy"
         elif k == "gve" and st["sa"] not in ("dis", "lrs", "ott"):
             status, note = "unsup", "Gaussian elimination requires a clausal strategy"
-        elif k in ("nm", "newcnf") and st["sa"] not in ("dis", "lrs", "ott"):
-            status, note = "unsup", "per-lane clausification requires a clausal strategy"
+        elif k in ("nm", "newcnf") and st["sa"] not in ("dis", "lrs", "ott", "fmb"):
+            status, note = "unsup", "per-lane clausification requires a clausal or model strategy"
         elif k in ("fde", "updr") and st["sa"] not in ("dis", "lrs", "ott"):
             status, note = "unsup", "definition preprocessing requires a clausal strategy"
         elif k == "ep" and v != "off" and st["sa"] not in ("dis", "lrs", "ott"):
@@ -867,7 +893,19 @@ def to_cfg(st, opts):
 def spec(c):
     """The THVM_TPTP_LANE spec used by the in-process solver."""
     if c.get("fmb"):
-        return "fmb:ss=%d" % c["fmb_ss"] if "fmb_ss" in c else "fmb"
+        options = []
+        if "fmb_ss" in c:
+            options.append("ss=%d" % c["fmb_ss"])
+        if c.get("fmb_function"):
+            options.append("as=function")
+        if "fmb_sr" in c:
+            options.append("sr=%d.%d" % divmod(c["fmb_sr"], 10))
+        for key in ("erd", "updr"):
+            if c.get(key + "_off"):
+                options.append(key + "=off")
+        if "cnf" in c:
+            options.extend(("cnf=%d" % c["cnf"], "nm=%d" % c["nm"]))
+        return "fmb:" + ",".join(options) if options else "fmb"
     keys = ["select", "lsd", "lma", "avatar", "sac", "lrs", "lftc", "lrs_joint", "lrs_weight_only", "lrs_admission",
             "lrs_retroactive", "sp", "spb", "s2a", "s2a_formula", "s2pl", "s2agt",
             "slsq", "sup", "discount", "cnf", "nm",
