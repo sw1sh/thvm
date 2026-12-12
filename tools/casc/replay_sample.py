@@ -62,6 +62,14 @@ def replay(row, args, env):
     return status, verdict, rejection
 
 
+def check_environment(tptp, profile):
+    env = {k: v for k, v in os.environ.items() if not k.startswith("THVM_")}
+    env.update(TPTP=str(tptp), THVM_ATP_SCHED_MAX_PAR="1", THVM_ATP_RSS_ABORT_MB=str(MEMORY),
+               THVM_PROOFCHECK_STRICT=profile, THVM_PROOFCHECK_ATP="0", THVM_PROOFCHECK_WALL="13",
+               THVM_PROOFCHECK_DBG="1", OMP_NUM_THREADS="1", OPENBLAS_NUM_THREADS="1", VECLIB_MAXIMUM_THREADS="1")
+    return env
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("tptp", type=Path)
@@ -79,10 +87,7 @@ def main():
     solver = hashlib.sha256(args.thvm.read_bytes()).hexdigest()
     if solver != settings["sha256"][args.thvm.name]:
         raise ValueError("solver binary differs from timed run")
-    env = {k: v for k, v in os.environ.items() if not k.startswith("THVM_")}
-    env.update(TPTP=str(args.tptp), THVM_ATP_SCHED_MAX_PAR="1", THVM_ATP_RSS_ABORT_MB=str(MEMORY),
-               THVM_PROOFCHECK_STRICT="1", THVM_PROOFCHECK_ATP="0", THVM_PROOFCHECK_WALL="13",
-               THVM_PROOFCHECK_DBG="1", OMP_NUM_THREADS="1", OPENBLAS_NUM_THREADS="1", VECLIB_MAXIMUM_THREADS="1")
+    env = check_environment(args.tptp, "1")
     args.out.mkdir(parents=True, exist_ok=False)
     (args.out / "checker.sha256").write_text(hashlib.sha256(args.checker.read_bytes()).hexdigest() + "\n")
     rows = []

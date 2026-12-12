@@ -81,6 +81,59 @@ Inspect any `Review` lines before interpreting the results.
 A dash means no attempt was made.
 Keep the timed and checked directories together when comparing builds.
 
+### Check the same proofs and try the seven individual strategies
+
+Keep `ENGINE` at `5b589c6a` for the preceding measurements. Set `CURRENT` to a
+clean source tree at `8ca50caf` for the following checks. Use the same
+platform, compiler options and `WL_INCLUDE` as above. Put Z3 on `PATH`
+for the model check. Run the scripts from the tree containing this tutorial.
+
+```bash
+make -C "$CURRENT" -j1 bin/tptp_inproc WL_INCLUDE="$WL_INCLUDE" \
+    CFLAGS="-std=c11 -O2 -Wno-unused-function -Wl,-dead_strip"
+make -C "$CURRENT" -j1 bin/FindProof CC=clang CFLAGS="-std=c11 -O1 -Wl,-dead_strip" \
+    ATP_CLI_LDFLAGS="-lm -framework Accelerate"
+uv run --with pyarrow python tools/casc/recheck_sample.py "$TPTP" build/checked15 build/native15 \
+    --checker "$CURRENT/bin/FindProof"
+uv run --with pyarrow python tools/casc/sample_followup.py "$TPTP" build/followup15 \
+    --thvm "$CURRENT/bin/tptp_inproc" --checker "$CURRENT/bin/FindProof"
+```
+
+The first command after the builds checks the original saved certificates.
+It preserves the earlier columns and adds `NativeCheck`, `ChangedInputCheck`,
+`ChangedRuleCheck`, `InputSHA256` and `ProofSHA256` in a new Parquet file.
+The two digests identify the main problem and the exact proof text.
+Keep the same TPTP distribution for included axioms. The checker uses
+`THVM_PROOFCHECK_STRICT=native` with external proof search disabled.
+Each accepted proof gets an unrelated input and an unsupported rule as
+separate controls. In the retained sample 188 of 189 proofs verified.
+The old `DAT033_1` certificate still gives `Unknown`. To generate and
+check its corrected replacement without overwriting the old one, run
+
+```bash
+bash tests/atp/atp_tff_duplicate_sources.sh "$CURRENT/bin/FindProof" "$TPTP" build/new-dat033
+bash tests/atp/native_tff_instances.sh "$CURRENT/bin/FindProof" build/new-dat033 \
+    "$TPTP" build/checked15/DAT033_1
+```
+
+`sample_followup.py` runs seven strategies chosen after seeing the
+timed results. `tools/casc/sample_strategies.tsv` records each explicit
+lane, time limit and step cap. A dash omits the step cap for Horn
+completion. The run writes `results.jsonl`, traces and certificates to
+a separate directory. Six proofs verified. The checker refused both altered
+versions of each proof. Search counts
+can vary with elapsed time, especially on `ALG412-1`. The two builds
+keep the same portfolio defaults. Do not add these results to the score.
+
+To check the independent natural number interpretation of `SWV953-1`
+alone, use the following command. The script verifies every original
+clause and then changes the constructor and the goal in separate checks.
+
+```bash
+uv run python tools/casc/swv953_model.py "$TPTP/Problems/SWV/SWV953-1.p" build/model.smt2
+uv run --with pyarrow python tests/atp/test_benchmark_sample.py
+```
+
 ### Reproduce the SWW603_2 example
 
 The 15-second paired run timed out on this problem with the standard

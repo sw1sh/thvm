@@ -17,6 +17,8 @@ assets = base / "wl/THVMLink/Assets"
 sys.path.insert(0, str(base / "tools/casc"))
 import benchmark_sample as bench
 import replay_sample as replay
+import recheck_sample as recheck
+import sample_followup as followup
 
 
 class BenchmarkTest(unittest.TestCase):
@@ -39,6 +41,41 @@ class BenchmarkTest(unittest.TestCase):
                                             b"\n% SZS output end Proof for file"), proof)
         self.assertIsNone(replay.certificate(b"% SZS output start Proof for input\ncnf(f,axiom,p)."))
         self.assertIsNone(replay.certificate(b"% SZS status Theorem for input\n"))
+
+    def test_check_same_certificate(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            pair = Path(tmp)
+            source = b"cnf(x,axiom,p).\n"
+            proof = b"cnf(c,plain,p,inference(resolution,[status(thm)],[p,q])).\n"
+            (pair / "input").write_bytes(source)
+            (pair / "proof.p").write_bytes(proof)
+            (pair / "solver.log").write_bytes(
+                b"% SZS status Unsatisfiable for input\n% SZS output start Proof for input\n" +
+                proof + b"% SZS output end Proof for input\n")
+            self.assertEqual(recheck.saved_pair(pair, source, "Unsatisfiable"), proof)
+            with self.assertRaises(ValueError):
+                recheck.saved_pair(pair, source.replace(b"p)", b"r)"), "Unsatisfiable")
+            with self.assertRaises(ValueError):
+                recheck.saved_pair(pair, source, "Theorem")
+            (pair / "proof.p").write_bytes(proof.replace(b"resolution", b"unrelated"))
+            with self.assertRaises(ValueError):
+                recheck.saved_pair(pair, source, "Unsatisfiable")
+
+    def test_negative_inference(self):
+        proof = b"fof(a,plain,x,inference(arrow,[status(thm)],[a])).\ninference(arrow)"
+        altered = recheck.unknown_rule(proof)
+        self.assertEqual(altered, proof.replace(b"arrow", b"unsupported_inference", 1))
+        with self.assertRaises(ValueError):
+            recheck.unknown_rule(b"cnf(ax,axiom,p).")
+        with self.assertRaises(ValueError):
+            recheck.unknown_rule(altered)
+
+    def test_recheck_refusals(self):
+        for verdict in ("Unknown", "VerifiedBad"):
+            recheck.require_refusal("fixture", "rule", verdict)
+        for verdict in ("VerifiedGood", "Error", "HardTimeout", "ResourceOut"):
+            with self.assertRaises(ValueError):
+                recheck.require_refusal("fixture", "rule", verdict)
 
     def test_pairing(self):
         data = bench.sample()
@@ -67,6 +104,41 @@ def table(key):
 
 
 class TutorialData(unittest.TestCase):
+    def test_followup_membership(self):
+        rows = table("tptp_sample_15s")
+        settings = followup.read_settings()
+        expected = followup.targets(rows, settings)
+        self.assertEqual(len(expected), 7)
+        self.assertEqual(Counter(expected.values()), {"Satisfiable": 1, "Theorem": 4, "Unsatisfiable": 2})
+        for altered in [settings[1:], [settings[1], *settings[1:]], [*settings, settings[-1]],
+                        [dict(settings[0], Problem="../COM290_1"), *settings[1:]],
+                        [dict(settings[0], Seconds="16"), *settings[1:]]]:
+            with self.assertRaises(ValueError):
+                followup.targets(rows, altered)
+
+    def test_interpretation_input(self):
+        clauses = [f"cnf(ax_{n},axiom,(X = X | X != c_Type_Oty_OClass(X)))." for n in range(45)]
+        text = "\n".join(clauses)
+        names, query = followup.swv953_model.translate(text, 4)
+        self.assertEqual(len(names), 45)
+        for part in ["(check-sat)", "(assert (>= X 0))", "(+ X 4)"]:
+            self.assertEqual(query.count(part), 45)
+        for bad in [text.replace("ax_12,", "ax_13,"), "\n".join(clauses[1:]),
+                    text.replace("Class(X)", "Class(X,X)"), text + " $true",
+                    text.replace("X = X", "X = c_Type_Ois__refT(X)", 1)]:
+            with self.assertRaises(ValueError):
+                followup.swv953_model.translate(bad, 4)
+
+    def test_followup_trace(self):
+        self.assertEqual(followup.effort(
+            "tptp lane cfg   0.000..  0.235 setup 0.001 steps 170 r=1\n"), ("steps", 170))
+        self.assertEqual(followup.effort(
+            "tptp completion wm: 3731 selections, 59324 critical pair enqueues\n"
+            "tptp lane ueq-wm  0.000..  2.000 steps 0 r=1\n"), ("selections", 3731))
+        for bad in ["none", "tptp lane cfg steps 170 r=1\ntptp lane cfg steps 233 r=0"]:
+            with self.assertRaises(ValueError):
+                followup.effort(bad)
+
     def test_outcomes(self):
         for key, n, thvm, vampire, both in [
             ("casc_15s", 9824, 7244, 6487, 5852),
@@ -114,6 +186,31 @@ class TutorialData(unittest.TestCase):
                 self.assertIn(r["ControlCheck"], {"Unknown", "VerifiedBad"})
             else:
                 self.assertEqual(r["ControlCheck"], "-")
+
+    def test_native_replay(self):
+        rows = table("tptp_sample_15s")
+        meta = pq.read_schema(assets / "tptp_sample_15s.parquet").metadata
+        self.assertRegex(meta[b"NativeCheckerSHA256"].decode(), "^[0-9a-f]{64}$")
+        self.assertEqual(Counter((r["ChangedInputCheck"], r["ChangedRuleCheck"]) for r in rows),
+                         {("VerifiedBad", "Unknown"): 135, ("Unknown", "Unknown"): 53, ("-", "-"): 112})
+        self.assertEqual(Counter(r["NativeCheck"] for r in rows), {"VerifiedGood": 188, "Unknown": 1, "-": 111})
+        self.assertEqual([r["Problem"] for r in rows if r["NativeCheck"] == "Unknown"], ["DAT033_1"])
+        for r in rows:
+            if r["StrictCheck"] == "VerifiedGood":
+                self.assertEqual(r["NativeCheck"], "VerifiedGood")
+            self.assertEqual(r["NativeCheck"] == "-", r["StrictCheck"] == "-")
+            for key in ["InputSHA256", "ProofSHA256"]:
+                if r["NativeCheck"] == "-":
+                    self.assertEqual(r[key], "-")
+                else:
+                    self.assertRegex(r[key], "^[0-9a-f]{64}$")
+            for key in ["ChangedInputCheck", "ChangedRuleCheck"]:
+                if r["NativeCheck"] == "VerifiedGood":
+                    self.assertIn(r[key], {"Unknown", "VerifiedBad"})
+                else:
+                    self.assertEqual(r[key], "-")
+        self.assertEqual(next(r["ProofSHA256"] for r in rows if r["Problem"] == "DAT033_1"),
+                         "4221b4a9e425dea8a573cd6c826d56de5df7cd02fec2ecde8e0626b8fac77bc9")
 
     def test_paired_results(self):
         rows = table("tptp_sample_15s")

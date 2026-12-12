@@ -194,7 +194,7 @@ A timed status alone cannot tell us whether the prover supplied a checkable proo
 repeats = Select[runs["TPTPSample15s"], polarity[#THVMStatus] == 1 &];
 ```
 
-All 189 refutations reproduced the timed status. Strict replay returned `VerifiedGood` for **70**, `Unknown` for **119** and `VerifiedBad` for **0**. The 71 satisfiability and countermodel reports were outside this proof check. Each check has a 13-second budget. For every `VerifiedGood` proof, repeat the check with the same certificate and one unrelated first-order axiom in place of the original problem. A dash marks an unperformed check. `Unknown` means that the checker reached no verdict.
+All 189 refutations reproduced the timed status. On build `5b589c6a`, strict replay returned `VerifiedGood` for **70**, `Unknown` for **119** and `VerifiedBad` for **0**. The 71 satisfiability and countermodel reports were outside this proof check. Each check has a 13-second budget. For every `VerifiedGood` proof, repeat the check with the same certificate and one unrelated first-order axiom in place of the original problem. A dash marks an unperformed check. `Unknown` means that the checker reached no verdict.
 
 ```wl
 SortBy[
@@ -227,6 +227,61 @@ Select[repeats, #Problem === "ARI047_1" &][
 ]
 ```
 <!-- => Theorem in both runs and Unknown on strict replay -->
+
+## Check the same proofs with a second build
+
+Hold the problems and proof texts fixed. The checker from `8ca50caf` reads each saved proof again with `THVM_PROOFCHECK_STRICT=native`. It checks more typed proof rules and requires a recognized inference name for each untyped step. Both builds can use bounded internal proof search to establish a consequence.
+
+The second checker also fixes an error in the first one. A proof could copy its conjecture and label the copy as a negation. That can give a false refutation. The new checker examines the cited premise and verifies the negation. All 70 proofs that passed the earlier check still pass.
+
+```wl
+SortBy[
+    AggregateRows[repeats, {"Cases" -> Function[Length[#Problem]]},
+        {"StrictCheck", "NativeCheck"}],
+    -#Cases &
+]
+```
+<!-- => 118 newly verified, 70 verified by both builds and one unresolved -->
+
+The new checker verifies **188 of the 189** saved proofs. Test each accepted proof twice. First replace the input with an unrelated axiom. Then restore the original input and change the name of the first inference to an unsupported rule.
+
+```wl
+AggregateRows[
+    Select[repeats, #NativeCheck === "VerifiedGood" &],
+    {"Cases" -> Function[Length[#Problem]]},
+    {"ChangedInputCheck", "ChangedRuleCheck"}
+]
+```
+<!-- => 135 changed inputs rejected and 53 unresolved, all 188 changed rules unresolved -->
+
+None of the 376 altered cases verified. These controls test the connection to the input and the treatment of unknown rules. They give no evidence about the 71 satisfiability and countermodel reports.
+
+```wl
+Select[repeats, #NativeCheck =!= "VerifiedGood" &][
+    All, {"Problem", "Category", "THVMStatus", "StrictCheck", "NativeCheck"}
+]
+```
+<!-- => DAT033_1 is the only saved proof still unverified -->
+
+In `DAT033_1`, two included axiom files use the same labels. The saved certificate cites a fact about removing an element where it needs a fact about adding one. Tracking the exact input occurrence fixes three source formulas. A fresh 68-record proof then verifies against the original problem and both includes. The table keeps `Unknown` for the saved certificate.
+
+## Try one strategy per problem
+
+Can [TFindProof]() solve each of the seven problems when given a suitable strategy? Choose a strategy for each problem after examining the timed runs. Use build `8ca50caf` and the complete original input. Compare the search effort and the number of records in each verified proof. The search for `LCL093-1` counts critical pair selections. The other searches count iterations of the given-clause loop.
+
+| Problem | Strategy choice | Search effort | Proof records |
+| --- | --- | --- | --- |
+| `SWW603_2` | Rewrite inside predicates | 276 steps | 176 |
+| `SWV953-1` | Select the smallest negative literal | 95 steps | Model |
+| `ITP397_1` | Give priority to units that mention a goal constant | 2,899 steps | 176 |
+| `LCL093-1` | Encode the Horn clauses as equations | 3,731 selections | 261 |
+| `ALG412-1` | Check subsumption again at selection | 3,262 steps | 207 |
+| `ITP267_4` | Filter typed premises and prioritize goal units | 112 steps | 177 |
+| `COM290_1` | Keep projection axioms for constructors in the goal | 170 steps | 79 |
+
+The checker at `8ca50caf` verified all six proofs against their original inputs. Replacing the input or changing an inference name left each proof unverified. For `SWV953-1`, a separate interpretation over the natural numbers satisfies all 45 clauses. For each clause, [Z3](https://github.com/Z3Prover/z3) found no assignment that violates it. Changing the interpretation of one constructor caused 18 clauses to fail.
+
+The seven experiments use the problem name to choose a strategy. A portfolio must choose without knowing which strategy succeeds. The timed result stays at **260 to 239**. Even the order of clause selection can depend on the time limit. For example, the strategy for `ALG412-1` uses the time left to estimate how many clauses the prover can process.
 
 ## Compare with the longer sample run
 
@@ -571,6 +626,10 @@ On macOS Arm64, one solver ran at a time with one search slot. The runner sorted
 On this Mac the Homebrew build of Vampire reported translating instruction limits into time limits and warned that it did not recognize the internal options `sil` and `i`. On 30 problems it also warned that the `z3` choice of SAT solver was unavailable. All 30 `THF` logs reported a general first-order schedule. The results describe this release and configuration.
 
 The follow-up script `tools/casc/replay_sample.py` verifies the solver hash before rerunning refutations. It writes the extended table to a separate directory. The measured solver used `-O2` and the checker used `-O1`.
+
+Run `tools/casc/recheck_sample.py` on that directory with `FindProof` built at `8ca50caf` using `-O1`. The script compares the saved problem with the TPTP input and the certificate with the solver log. It adds the three later verdicts, the SHA-256 digest of the main problem file and the digest of the proof. Only the checker runs in this pass. The original solver timings and answers stay fixed.
+
+Run `tools/casc/sample_followup.py` with both executables built at `8ca50caf` and Z3 on the search path. The file `tools/casc/sample_strategies.tsv` lists the seven strategy settings and their time and step limits. The script saves the search traces, proof checks and model verification separately from the benchmark.
 
 **CASC on Linux.** Three 16-vCPU machines ran the `6a30a395` portfolio, integrated as `c9a5771f`, alongside its predecessor at seven jobs per build per host. Each job ran `bin/tptp_inproc --wall=15 --proof` with one search slot. The Linux runner defaults to a 4 GiB address-space cap and a 25-second external timeout at this limit. A separate `FindProof --check --szs` invocation checked the emitted proof text with the historical profile. The earlier columns in the table come from the previously published run of `268a8213`. The Vampire results and times come from the original 32-vCPU host.
 
