@@ -37,6 +37,7 @@ PacletObject[<|
                 {"CASCOfficial", "casc_official.parquet"},
                 {"CASC15s", "casc_15s.parquet"},
                 {"CASC120s", "casc_120s.parquet"},
+                {"TPTPSample15s", "tptp_sample_15s.parquet"},
                 {"CASCSamples", "casc_samples.parquet"}
             }
         }
