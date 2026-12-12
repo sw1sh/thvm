@@ -378,6 +378,11 @@ $(BIN)/tptp_inproc: wl/THVMLink/CSource/tptp_inproc.c $(WL_SRC) $(WL_SRC_ATP) $(
 	  $(WL_TRACE_DEF) $(ATP_DEFINES) $(WL_ATP_DEFINES) -I. -I"$(WL_INCLUDE)" -o $@ $< $(WL_BLOB) \
 	  $(if $(filter Darwin,$(UNAME_S)),-framework Accelerate,-lm -ldl -lpthread)
 
+$(BIN)/test_atp_clausifier_reload: tests/atp/test_atp_clausifier_reload.c $(WL_SRC) $(WL_SRC_ATP) $(WL_TPTP_SRC) $(SRC) $(WL_BLOB) | $(BIN)
+	$(CC) $(CFLAGS) $(if $(filter Darwin,$(UNAME_S)),-DACCELERATE_NEW_LAPACK,-D_GNU_SOURCE) \
+	  $(WL_TRACE_DEF) $(ATP_DEFINES) $(WL_ATP_DEFINES) -I. -I"$(WL_INCLUDE)" -o $@ $< $(WL_BLOB) \
+	  $(if $(filter Darwin,$(UNAME_S)),-framework Accelerate,-lm -ldl -lpthread)
+
 wl-test: $(WL_LIB)
 	wolframscript -f $(WL_PACLET)/Tests/run.wls
 

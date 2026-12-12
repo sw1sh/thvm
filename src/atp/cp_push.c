@@ -327,6 +327,25 @@ static u32 atp_push_cps_traced(AtpState *s, const CriticalPair *cps,
     g_cp_push_deprio = 0u;   // per-CP: set only by the GJ-keep block below
     Term cp_lhs = cps[i].lhs;
     Term cp_rhs = cps[i].rhs;
+    // Preemptive LRS deletion on the Term route (the FT routes check at
+    // formation, sw_form_push_ft_try, and arrive here with zero Terms).
+    u32 lrs_cap = atp_lrs_preempt_cap(s);
+    if (lrs_cap != 0u && cp_lhs != 0 && cp_rhs != 0 &&
+        term_tag(cp_lhs) != TAG_NUM && term_tag(cp_rhs) != TAG_NUM) {
+      // The formation hint may be capped at the KPBehandelt gate: it
+      // decides only when it is already over the limit.
+      u32 n = rawsz_hint;
+      if (n < lrs_cap) {
+        n = 0u;
+        atp_symbol_count_upto(cp_lhs, lrs_cap, &n);
+        if (n < lrs_cap) {
+          atp_symbol_count_upto(cp_rhs, lrs_cap, &n);
+        }
+      }
+      if (atp_lrs_preempt(s, n, g_cp_formation_depth)) {
+        continue;
+      }
+    }
     // Snapshot the RAW superposition result -- the un-reduced
     // `(σ(l_i[p←r_j]), σ(r_i))` -- var-normalized for clean
     // alpha-canonical ids.  The trace records this (not the reduced

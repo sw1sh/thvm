@@ -77,6 +77,10 @@
 // front-end below read problems through the same code.
 #include "atp_cli/tptp_include.c"
 
+#ifndef THVM_ATP_CLI_NO_MAIN
+#include "atp_cli/ifeq10.c"
+#endif
+
 // --check mode: validate a first-order TSTP proof (the ProoVer task).
 // Reuses the src/fol saturation engine already linked into this binary.
 #include "proof_check.c"
@@ -100,16 +104,20 @@
 // tests/atp/test_atp_cli_deep.c includes this unit without the entry point and
 // without the units that read main.c's SCHEDULE[].
 #ifndef THVM_ATP_CLI_NO_MAIN
-#include "atp_cli/ifeq10.c"
 #include "atp_cli/tff_arith.c"
 #include "atp_cli/tff_erase.c"
 #include "atp_cli/tff_fool.c"
 #include "atp_cli/tff_tf1.c"
 #include "atp_cli/tff_poly.c"
 #include "atp_cli/tff_valid.c"
+#include "atp_cli/pc_tff_check.c"
 #include "atp_cli/tff_cert.c"
 #include "atp_cli/thf_read.c"
 #include "atp_cli/thf_encode.c"
+#include "atp_cli/pc_thf_read.c"
+#include "atp_cli/pc_tff_fof_prepare.c"
+#include "atp_cli/pc_tff_fof_replay.c"
+#include "atp_cli/pc_tff_lift_replay.c"
 // FINDPROOF_LIB: the CLI without its main, for a test that calls the
 // front end directly (tests/atp/test_atp_problem_features.c).
 #ifdef FINDPROOF_LIB

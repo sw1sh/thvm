@@ -613,6 +613,14 @@ static void vsat_ensure_vars(Vsat *s, u32 n) {
   }
 }
 
+// MiniSat Solver::suggestPolarity seeds the saved sign. Phase saving can
+// overwrite it, and unit propagation still takes precedence.
+static void vsat_suggest(Vsat *s, u32 lit) {
+  if (!s->oom && (lit >> 1u) < s->nvars) {
+    s->polarity[lit >> 1u] = (u8)(lit & 1u);
+  }
+}
+
 static int vsat_i32_cmp(const void *a, const void *b) {
   i32 x = *(const i32 *)a, y = *(const i32 *)b;
   return (x > y) - (x < y);

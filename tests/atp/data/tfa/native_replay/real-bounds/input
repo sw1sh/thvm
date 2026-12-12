@@ -1,0 +1,5 @@
+tff(c_type,type,c: $real).
+tff(threshold,axiom,
+  ! [X:$real] : ( ~ $less(0.0,X)
+    | $less($product(47.0,c),$product(93.0,X)) ) ).
+tff(nonpositive,conjecture,~ $less(0.0,c)).

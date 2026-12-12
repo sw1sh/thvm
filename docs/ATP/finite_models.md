@@ -28,6 +28,12 @@ clauses between solves, so one instance grows across the domain sizes. A poll
 callback (the deadline), a conflict budget and an arena limit stop a solve with
 an unknown verdict.
 
+Set `THVM_FMB_CDCL_CHRONO=1` to enable chronological backtracking in the
+uniform and multi-sorted searches. A backjump over more than 100 levels
+above the assumptions undoes one level and keeps the lower-level
+assignments. With `THVM_FMB_TRACE=1`, the solver reports its cumulative
+decision count and chronological jumps.
+
 ## The encoding
 
 The builder reads the problem's records as parsed (`g_oe_form`: universally
@@ -290,6 +296,12 @@ seven-variable conjunction of nineteen parts under fourteen universal
 variables, past the first budget at 2 elements, and miniscoped each part
 binds only its own. A record past both budgets is not read, which refuses
 the claim (PUZ015-3: unit clauses of 14 variables, `3^14` bindings each).
+The verification also stops at the lane deadline. It polls while walking
+formulas and terms, and checks again before accepting the model. When
+a later slice is available, a timed-out uniform check retries from the
+same SAT assignment. A stopped revisit keeps its size open and a
+stopped multi-sorted check requeues its vector. Each retry starts original
+record verification over and still needs time to verify every record.
 Negation normal form copies both sides of an equivalence, so nested
 equivalences double at each level (SYN007+1.014 nests 27, 402 million
 atoms in normal form): a record whose normal form would pass a million
@@ -376,6 +388,17 @@ solved took under half a second. So it gets a short slot of its own, early:
 
 A direct run (no `--schedule`) runs no builder; `--lane=fmb` or
 `--fmb-slice=2` runs it alone.
+
+The strategy decoder `tools/casc/vstrat.py spec` emits `fmb` for a
+finite-model strategy with no start size and `fmb:ss=N` for an explicit
+`fmbss=N`. The clausal initializer command rejects both forms.
+
+For an isolated in-process run, `THVM_TPTP_LANE=fmb:ss=N` starts solving
+at uniform size `N` (1 through 64). Smaller sizes still add their ground
+instances to the incremental solver. The usual size, grounding, and wall
+bounds apply throughout the climb. `THVM_FMB_TRACE=1` prints setup
+timings, skipped and solved sizes, multi-sorted vectors, revisits, and
+slow checks of original input records.
 
 A problem with more names than the labels a symbol may take (about 0.15
 million) cannot be read at all. The front end (`tp_fof_load`) still

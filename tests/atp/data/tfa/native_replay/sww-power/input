@@ -1,0 +1,8 @@
+tff(power_type,type,power1:($int*$int)>$int).
+tff(d_type,type,div1:($int*$int)>$int).
+tff(mark_type,type,is_power_of_21:$int>$o).
+tff(zero,axiom, ! [X0:$int] : power1(X0,0) = 1).
+tff(successor,axiom, ! [X1:$int,X0:$int] : ($lesseq(0,X1) => power1(X0,$sum(X1,1)) = $product(X0,power1(X0,X1)))).
+tff(quotient,axiom, ! [X0:$int] : ($lesseq(0,X0) => ($lesseq($difference(X0,1),$product(2,div1(X0,2))) & $lesseq($product(2,div1(X0,2)),X0)))).
+tff(definition,axiom, ! [X0:$int] : (? [X1:$int] : (X0 = power1(2,X1) & $lesseq(0,X1)) <=> is_power_of_21(X0))).
+tff(goal,conjecture, ! [X0:$int] : (is_power_of_21(X0) => ($less(1,X0) => $product(2,div1(X0,2)) = X0))).

@@ -20,6 +20,7 @@ typedef struct {
   int         rec;
   const char *skolem_parent;
   const char *guard;
+  const char *ins;
   int         tag_axiom;
   int         omit;
 } TffProofRecord;
@@ -49,6 +50,7 @@ typedef struct {
   I10Vec          arith_syms;
   I10StrSet       symbols;
   I10StrSet       guards;
+  I10StrSet       ins;
 } TffProof;
 
 static _Noreturn void tff_proof_fail(void) {
@@ -163,6 +165,14 @@ static TffProofValue tff_proof_term(TffProof *proof, I10Term *term, int depth) {
   const TeSym *sym = te_sym_find(name);
   if (sym == NULL) {
     if (term->fun->pred && term->nargs == 0 && i10_ss_has(&proof->guards, name)) {
+      return (TffProofValue){0, "$o"};
+    }
+    if (i10_ss_has(&proof->ins, name)) {
+      if (!term->fun->pred || term->nargs != 1) {
+        tff_proof_fail();
+      }
+      tff_proof_same(proof, tff_proof_term(proof, term->args[0], depth + 1),
+                     (TffProofValue){0, "$int"});
       return (TffProofValue){0, "$o"};
     }
     if (term->fun->pred) {
@@ -323,6 +333,37 @@ static const char *tff_proof_guard(TffProofRecord *rec) {
   const char *name = term->fun->name->base;
   const char *source = i10_fmt(", introduced(definition, [new_symbols(naming, [%s])], [avatar_definition]))", name);
   if (te_sym_find(name) != NULL || strlen(source) != rec->source_len ||
+      memcmp(source, rec->source, rec->source_len) != 0) {
+    tff_proof_fail();
+  }
+  return name;
+}
+
+// Inequality splitting defines P(X) <=> X != t for one closed integer term.
+static const char *tff_proof_ins(const TffProofRecord *rec) {
+  I10Form *f = rec->form;
+  if (!g_cli_tfa || !i10_ss_has(&g_te_used_set, "$int") || strcmp(rec->role, "plain") != 0 ||
+      f->kind != I10F_ALL || f->vs.n != 1 || f->n != 1) {
+    tff_proof_fail();
+  }
+  I10Form *body = f->k[0];
+  if (body->kind != I10F_EQUIV || body->n != 2 || body->k[0]->kind != I10F_LIT ||
+      body->k[1]->kind != I10F_LIT) {
+    tff_proof_fail();
+  }
+  I10Lit  *head = body->k[0]->lit;
+  I10Lit  *neq  = body->k[1]->lit;
+  I10Term *term = head->a->l;
+  if (head->neg || head->a->eq || term->fun == NULL || !term->fun->pred || term->nargs != 1 ||
+      term->args[0]->var != f->vs.v[0] || !neq->neg || !neq->a->eq || neq->a->l->var != f->vs.v[0]) {
+    tff_proof_fail();
+  }
+  I10Vec vars = {0};
+  i10_term_vars(neq->a->r, &vars);
+  const char *name = term->fun->name->base;
+  const char *source = i10_fmt(", introduced(definition, [new_symbols(definition, [%s])]))", name);
+  if (vars.n || strncmp(name, "sP", 2) != 0 || !name[2] || name[2 + strspn(name + 2, "0123456789")] ||
+      te_sym_find(name) != NULL || strlen(source) != rec->source_len ||
       memcmp(source, rec->source, rec->source_len) != 0) {
     tff_proof_fail();
   }
@@ -541,7 +582,12 @@ static I10Vec tff_proof_read(const char *text, I10StrMap *names) {
     if (introduced) {
       rec->tag_axiom = tff_proof_tag_axiom(rec);
       if (!rec->tag_axiom && !tff_proof_theory_axiom(rec) && !tff_proof_tgt_def(rec)) {
-        rec->guard = tff_proof_guard(rec);
+        if (rec->form->kind == I10F_ALL) {
+          rec->ins = tff_proof_ins(rec);
+          rec->role = "definition";
+        } else {
+          rec->guard = tff_proof_guard(rec);
+        }
       }
     }
     i10_expect(&ps, I10T_RP, "')'");
@@ -1082,6 +1128,99 @@ static void tff_proof_text(TpBuf *out, const char *s) {
   tp_buf_put(out, s, strlen(s));
 }
 
+static int tff_proof_match_lit(const I10Form *a, const I10Form *b, int opposite) {
+  I10Atom *x, *y;
+  int nx, ny;
+  return tff_proof_extract_lit(a, NULL, NULL, &x, &nx) &&
+         tff_proof_extract_lit(b, NULL, NULL, &y, &ny) &&
+         (nx != ny) == opposite && tff_proof_eq_atom(x, y);
+}
+
+static int tff_proof_clause_lits(I10Form *f, I10Form **lits, int *n, int depth) {
+  if (*n >= (int)FOL_MAX_LITS || depth >= (int)FOL_MAX_LITS) {
+    return 0;
+  }
+  if (f->kind == I10F_OR) {
+    for (int i = 0; i < f->n; i++) {
+      if (!tff_proof_clause_lits(f->k[i], lits, n, depth + 1)) {
+        return 0;
+      }
+    }
+    return f->n > 0;
+  }
+  I10Atom *atom;
+  int neg;
+  if (!tff_proof_extract_lit(f, NULL, NULL, &atom, &neg)) {
+    return 0;
+  }
+  lits[(*n)++] = f;
+  return 1;
+}
+
+// cnf_consider removes duplicates before storing the conclusion. Recover
+// the ground resolvent only when that deletion explains the entire change.
+static I10Form *tff_proof_before_factor(const TffProofRecord *r, const I10Vec *records,
+                                        I10StrMap *names, int index) {
+  static const char prefix[] = ", inference(resolution, [status(thm)], ";
+  size_t op, cp;
+  if (r->source_len < sizeof prefix || memcmp(r->source, prefix, sizeof prefix - 1) ||
+      !tff_proof_parent_span(r->source, r->source_len, &op, &cp)) {
+    return NULL;
+  }
+  I10Vec parents = {0};
+  tff_proof_parse_parents(r->source, op, cp, &parents);
+  if (parents.n != 2) {
+    return NULL;
+  }
+  I10Form *sides[2][FOL_MAX_LITS], *result[FOL_MAX_LITS], *raw[FOL_MAX_LITS];
+  int count[2] = {0}, width = 0;
+  for (int p = 0; p < 2; p++) {
+    int id = *i10_sm_slot(names, parents.v[p]);
+    if (id <= 0 || id > index) {
+      return NULL;
+    }
+    const TffProofRecord *parent = records->v[id - 1];
+    if (parent->omit || parent->form->kind != I10F_OR ||
+        !tff_proof_clause_lits(parent->form, sides[p], &count[p], 0)) {
+      return NULL;
+    }
+  }
+  int size = count[0] + count[1] - 2;
+  if (size > (int)FOL_MAX_LITS || !tff_proof_clause_lits(r->form, result, &width, 0) ||
+      width >= size) {
+    return NULL;
+  }
+  for (int i = 0; i < count[0]; i++) {
+    for (int j = 0; j < count[1]; j++) {
+      if (!tff_proof_match_lit(sides[0][i], sides[1][j], 1)) {
+        continue;
+      }
+      int n = 0, seen = 0;
+      for (int p = 0; p < 2; p++) {
+        for (int k = 0; k < count[p]; k++) {
+          if (k == (p ? j : i)) {
+            continue;
+          }
+          I10Form *lit = sides[p][k];
+          raw[n++] = lit;
+          int h = 0;
+          while (h < seen && !tff_proof_match_lit(lit, result[h], 0)) {
+            h++;
+          }
+          if (h == seen) {
+            if (seen == width || !tff_proof_match_lit(lit, result[seen], 0)) {
+              return NULL;
+            }
+            seen++;
+          }
+        }
+      }
+      return seen == width ? i10_flist(I10F_OR, raw, n) : NULL;
+    }
+  }
+  return NULL;
+}
+
 static void tff_proof_signature(TpBuf *out, TffProof *proof) {
 #ifndef THVM_TPTP_EMBEDDED
   for (int i = 0; i < g_te_used.n; i++) {
@@ -1151,7 +1290,150 @@ static void tff_proof_signature(TpBuf *out, TffProof *proof) {
   }
 }
 
+// A component may be visited before the input that introduced its
+// witness. Move the introduction and its ancestors ahead of the guard,
+// preserving the original indices for citations and auxiliary names.
+static int *tff_proof_guard_order(const I10Vec *records, I10StrMap *names) {
+  if (!g_fol_skolem_next) {
+    return NULL;
+  }
+  unsigned char *used = NULL;
+  unsigned char *early = NULL;
+  for (int i = 0; i < records->n; i++) {
+    const TffProofRecord *r = records->v[i];
+    if (r->omit) {
+      continue;
+    }
+    if (r->guard != NULL) {
+      if (used == NULL) {
+        used = i10_alloc(g_fol_skolem_next);
+      }
+      tff_proof_mark_skolems_form(r->form, used);
+    } else if (used != NULL) {
+      int id;
+      const char *parent;
+      if (tff_proof_skolem_rec_id(r, &id, &parent)) {
+        const ProvRec *orig = &g_prov_rec[id];
+        for (u32 k = orig->sk0; k < orig->skn; k++) {
+          if (used[k]) {
+            if (early == NULL) {
+              early = i10_alloc((size_t)records->n);
+            }
+            early[i] = 1u;
+            break;
+          }
+        }
+      }
+    }
+  }
+  if (early == NULL) {
+    return NULL;
+  }
+  int count = 0;
+  for (int i = records->n - 1; i >= 0; i--) {
+    if (!early[i]) {
+      continue;
+    }
+    count++;
+    const TffProofRecord *r = records->v[i];
+    I10Vec parents = {0};
+    size_t op, cp;
+    if (r->rec >= 0) {
+      i10_push(&parents, (void *)r->skolem_parent);
+    } else if (tff_proof_parent_span(r->source, r->source_len, &op, &cp)) {
+      tff_proof_parse_parents(r->source, op, cp, &parents);
+    }
+    for (int j = 0; j < parents.n; j++) {
+      int id = *i10_sm_slot(names, parents.v[j]);
+      if (id > 0 && id <= i) {
+        early[id - 1] = 1u;
+      }
+    }
+  }
+  int *order = i10_alloc((size_t)records->n * sizeof *order);
+  int first = 0;
+  for (int i = 0; i < records->n; i++) {
+    order[early[i] ? first++ : count++] = i;
+  }
+  return order;
+}
+
 static TpBuf g_tff_proof_out;
+
+// Removing a tag can turn a superposition premise into a truth
+// constant. Keep that premise in the clausal certificate.
+static int tff_proof_lost_pivot(TffProof *proof, const I10Vec *records, const I10StrMap *names) {
+  const TffProofRecord *last = records->v[records->n - 1];
+  static const char root[] = ", inference(equality_resolution,";
+  static const char res[] = ", inference(resolution,";
+  static const char sat[] = ", inference(avatar_sat_refutation,";
+  int branch = last->source_len >= sizeof sat - 1 && !memcmp(last->source, sat, sizeof sat - 1);
+  static const char rule[] = ", inference(superposition,";
+  if (!branch && (proof->guards.n ||
+      ((last->source_len < sizeof root - 1 || memcmp(last->source, root, sizeof root - 1)) &&
+       (last->source_len < sizeof res - 1 || memcmp(last->source, res, sizeof res - 1))))) {
+    return 0;
+  }
+  for (int i = 0; i < records->n; i++) {
+    const TffProofRecord *r = records->v[i];
+    size_t op, cp;
+    if (r->source_len < sizeof rule - 1 || memcmp(r->source, rule, sizeof rule - 1) ||
+        !tff_proof_parent_span(r->source, r->source_len, &op, &cp)) {
+      continue;
+    }
+    // In a split proof either parent may supply a tag fixed point.
+    // Require an explicit component guard on the derived equality.
+    if (branch) {
+      int equality = 0, guard = 0;
+      for (int k = 0; r->form->kind == I10F_OR && k < r->form->n; k++) {
+        I10Atom *a = NULL;
+        int neg = 0;
+        if (!tff_proof_extract_lit(r->form->k[k], NULL, NULL, &a, &neg)) {
+          continue;
+        }
+        if (a->eq) {
+          equality = 1;
+        } else if (a->l->fun && a->l->fun->pred && !a->l->nargs &&
+                   i10_ss_has(&proof->guards, a->l->fun->name->base)) {
+          guard = 1;
+        }
+      }
+      if (!equality || !guard) {
+        continue;
+      }
+    }
+    I10Vec parents = {0};
+    tff_proof_parse_parents(r->source, op, cp, &parents);
+    for (int j = 0; j < parents.n; j++) {
+      int id = i10_sm_get(names, parents.v[j]);
+      if (id > 0 && id <= i) {
+        const TffProofRecord *parent = records->v[id - 1];
+        I10Form *pivot = parent->form;
+        // The typed predicate checker accepts a true second parent
+        // when projection copies the entire first ground equation.
+        if (j == 1 && parents.n == 2 && i10_is_true(pivot) && r->form->kind == I10F_LIT &&
+            !r->form->lit->neg && r->form->lit->a->eq) {
+          int first = i10_sm_get(names, parents.v[0]);
+          if (first > 0 && first <= i) {
+            I10Form *from = ((TffProofRecord *)records->v[first - 1])->form;
+            if (from->kind == I10F_LIT && !from->lit->neg && from->lit->a->eq &&
+                i10_eq_term(from->lit->a->l, r->form->lit->a->l) &&
+                i10_eq_term(from->lit->a->r, r->form->lit->a->r)) {
+              continue;
+            }
+          }
+        }
+        while (pivot->kind == I10F_ALL) {
+          pivot = pivot->k[0];
+        }
+        if (i10_is_true(pivot) || i10_is_false(pivot)) {
+          return 1;
+        }
+      }
+    }
+  }
+  return 0;
+}
 
 static char *tff_proof_lift(const char *text) {
   if (g_tp_nren != 0 || cli_fe_late()) {
@@ -1182,14 +1464,16 @@ static char *tff_proof_lift(const char *text) {
   if (g_cli_tfa) {
     tff_proof_load_arith(&proof);
   }
+  // Predicate congruence can precede the definition in the proof traversal.
   for (int i = 0; i < records.n; i++) {
     const TffProofRecord *r = records.v[i];
-    if (r->guard != NULL) {
-      if (i10_ss_has(&proof.guards, r->guard) || *i10_sm_slot(&proof.tags, r->guard) != 0 ||
-          *i10_sm_slot(&proof.arith, r->guard) != 0) {
+    const char *name = r->ins != NULL ? r->ins : r->guard;
+    if (name != NULL) {
+      if (i10_ss_has(&proof.guards, name) || i10_ss_has(&proof.ins, name) ||
+          *i10_sm_slot(&proof.tags, name) != 0 || *i10_sm_slot(&proof.arith, name) != 0) {
         tff_proof_fail();
       }
-      i10_ss_add(&proof.guards, r->guard);
+      i10_ss_add(r->ins != NULL ? &proof.ins : &proof.guards, name);
     }
   }
   for (int i = 0; i < records.n; i++) {
@@ -1202,6 +1486,10 @@ static char *tff_proof_lift(const char *text) {
     TffProofRecord *r = records.v[i];
     tff_proof_binders(&proof, r->form);
     r->form = tff_proof_fold(r->form);
+  }
+  if (g_te_tagfn.n && !g_te_guards && !proof.ins.n &&
+      tff_proof_lost_pivot(&proof, &records, &names)) {
+    tff_proof_fail();
   }
   for (int i = 0; i < records.n; i++) {
     tff_proof_direct_skolem(&proof, records.v[i], &records, &names);
@@ -1222,19 +1510,39 @@ static char *tff_proof_lift(const char *text) {
       tff_proof_text(out, i10_fmt("tff(proof_guard_%d,type,", i));
       te_put_name(out, r->guard, 0);
       tff_proof_text(out, ":$o).\n");
+    } else if (r->ins != NULL) {
+      tff_proof_text(out, i10_fmt("tff(proof_ins_%d,type,", i));
+      te_put_name(out, r->ins, 0);
+      tff_proof_text(out, ":$int>$o).\n");
     }
   }
   TeWalk w = {.out = out, .typed_output = 1};
-  for (int i = 0; i < records.n; i++) {
+  const int *order = tff_proof_guard_order(&records, &names);
+  for (int pos = 0; pos < records.n; pos++) {
+    int i = order != NULL ? order[pos] : pos;
     const TffProofRecord *r = records.v[i];
     if (r->omit) {
       continue;
+    }
+    I10Form *raw = tff_proof_before_factor(r, &records, &names, i);
+    const char *extra = NULL;
+    if (raw != NULL) {
+      extra = i10_fmt("proof_resolvent_%d", i);
+      if (*i10_sm_slot(&names, extra) != 0) {
+        tff_proof_fail();
+      }
+      tff_proof_text(out, i10_fmt("tff(%s, plain, ", extra));
+      te_walk(&w, raw);
+      tp_buf_put(out, r->source, r->source_len);
+      tff_proof_text(out, ".\n");
     }
     tff_proof_text(out, "tff(");
     te_put_name(out, r->name, 1);
     tff_proof_text(out, i10_fmt(", %s, ", r->tag_axiom ? "plain" : r->role));
     te_walk(&w, r->form);
-    if (r->rec >= 0) {
+    if (extra != NULL) {
+      tff_proof_text(out, i10_fmt(", inference(factoring, [status(thm)], [%s]))", extra));
+    } else if (r->rec >= 0) {
       const ProvRec *orig = &g_prov_rec[r->rec];
       tff_proof_text(out, ", inference(skolemisation, [status(esa), new_symbols(skolem, [");
       for (u32 k = orig->sk0; k < orig->skn; k++) {

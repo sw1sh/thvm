@@ -60,6 +60,12 @@ static int pc_sym_extend(int n) {
 // Open-addressing index over pc_sym (slot = symbol index + 1, 0 empty).
 #define PC_SYM_HT (1u << 19)   // load <= 0.5 at the extended symbol cap
 static int pc_sym_ht[PC_SYM_HT];
+// A numeric label can belong to a user symbol after the next load.
+static u64 pc_vpp_symbols[(EXT_MASK + 1u) / 64u];
+
+static u8 pc_vpp_introduced(u32 lab) {
+  return lab <= EXT_MASK && ((pc_vpp_symbols[lab >> 6] >> (lab & 63u)) & 1u);
+}
 // Wide-functor encoding (pc_curry): on in the checker only, and the
 // label of its application symbol once a formula used it.
 static int pc_curry_on = 0;
@@ -79,6 +85,7 @@ static void pc_sym_reset(void) {
   pc_nsyms = 0;
   pc_ap2_lab = PC_NOT_FOUND;
   memset(pc_sym_ht, 0, sizeof pc_sym_ht);
+  memset(pc_vpp_symbols, 0, sizeof pc_vpp_symbols);
 }
 
 // Native sort-indexed equality predicate names emitted by tff_erase.c
@@ -386,7 +393,8 @@ static Term pc_unary(PcParse *p);     // fwd
 // satisfiable, its curried form is not.  A satisfiable Horn clause set
 // has a one-element model or, by direct products, an infinite one, which
 // hosts them all: a refutation through the encoding confirms a Horn set
-// only (pc_curry_horn_ok).  Wide predicates are not read.  FindProof's
+// only (pc_curry_horn_ok). Predicate heads stay native for direct
+// resolution and are excluded from wide-clause saturation. FindProof's
 // FOF front end (pc_curry_on 0) keeps the application as one node: its
 // term walkers rebuild any arity, its clausal pre-pass leaves wide
 // clauses out, and its own currying (curry.c, arity > 8) runs on the
@@ -446,20 +454,20 @@ static void pc_enter(PcParse *p) {
 
 // term := VAR | ident [ '(' term (',' term)* ')' ]
 // Any arity: the argument list grows on the heap past its stack array;
-// past REWRITE_MAX_ARITY the checker curries the application (pc_curry).
+// past REWRITE_MAX_ARITY the checker curries functions only (pc_curry).
 #ifdef THVM_TPTP_EMBEDDED
-static Term pc_term_body(PcParse *p);
+static Term pc_term_body(PcParse *p, int atom_root);
 
-static Term pc_term(PcParse *p) {
+static Term pc_term(PcParse *p, int atom_root) {
   pc_enter(p);
-  Term t = pc_term_body(p);
+  Term t = pc_term_body(p, atom_root);
   p->nest--;
   return t;
 }
 
-static Term pc_term_body(PcParse *p) {
+static Term pc_term_body(PcParse *p, int atom_root) {
 #else
-static Term pc_term(PcParse *p) {
+static Term pc_term(PcParse *p, int atom_root) {
 #endif
   if (pc_peek(p) == K_VAR) {
     PcTok *t = pc_cur(p);
@@ -490,7 +498,7 @@ static Term pc_term(PcParse *p) {
           kids = nk;
           cap *= 2u;
         }
-        kids[n++] = pc_term(p);
+        kids[n++] = pc_term(p, 0);
         if (pc_peek(p) == K_COMMA) { pc_adv(p); continue; }
         break;
       }
@@ -498,7 +506,8 @@ static Term pc_term(PcParse *p) {
       // Interned even after a failed argument: label order is the
       // checker's KBO precedence, and it must not move with this rewrite.
       Term r = 0;
-      if (n > REWRITE_MAX_ARITY && pc_curry_on) {
+      if (n > REWRITE_MAX_ARITY && pc_curry_on &&
+          (!atom_root || pc_peek(p) == K_EQ || pc_peek(p) == K_NEQ)) {
         if (p->ok) r = pc_curry(p, pc_tok_s(p, &name), name.len, kids, n);
       } else {
         u32 lab = pc_intern_n(pc_tok_s(p, &name), name.len);
@@ -531,22 +540,22 @@ static Term pc_atom(PcParse *p) {
       return term_new_ctr(PC_LAB_TRUE, NULL, 0);
     }
   }
-  Term a = pc_term(p);
+  Term a = pc_term(p, 1);
   if (pc_peek(p) == K_EQ) {
     pc_adv(p);
-    Term b = pc_term(p);
+    Term b = pc_term(p, 0);
     Term k[2] = {a, b};
     return term_new_ctr(PC_LAB_EQ, k, 2);
   }
   if (pc_peek(p) == K_NEQ) {
     pc_adv(p);
-    Term b = pc_term(p);
+    Term b = pc_term(p, 0);
     Term k[2] = {a, b};
     return fol_mk_not(term_new_ctr(PC_LAB_EQ, k, 2));
   }
   if (p->ok && pc_ap2_lab != PC_NOT_FOUND && term_tag(a) == TAG_CTR &&
       term_ext(a) == pc_ap2_lab) {
-    p->ok = 0;   // a wide predicate: the encoding covers functions only
+    p->ok = 0;   // the internal application symbol cannot be a predicate
     return 0;
   }
   return a;   // predicate atom
@@ -692,7 +701,7 @@ static Term pc_parse_term_ctx(const char *tstr, const int *scope_ids,
   PcParse sc = { .src = tstr, .t = pc_toks, .ok = 1, .closed = 1 };
   for (int i = 0; i < nscope; i++) pc_scope_id[sc.nscope++] = scope_ids[i];
   for (int i = 0; i < nfree; i++) pc_free_id[sc.nfree++] = free_ids[i];
-  Term t = pc_term(&sc);
+  Term t = pc_term(&sc, 0);
   if (!sc.ok || pc_peek(&sc) != K_EOF) return 0;
   return t;
 }

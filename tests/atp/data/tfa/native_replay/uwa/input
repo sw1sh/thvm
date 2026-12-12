@@ -1,0 +1,9 @@
+tff(c_type, type, c: $int).
+tff(f_type, type, f: $int > $int).
+tff(power_type, type, power: ($int * $int) > $int).
+tff(zero, axiom, ! [X:$int] : (1 = power(X,0))).
+tff(successor, axiom, ! [N:$int,B:$int] : ($product(B,power(B,N)) = power(B,$sum(N,1)) | $less(N,0))).
+tff(value, axiom, power(2,f(c)) = c).
+tff(nonunit, axiom, 1 != c).
+tff(bound, axiom, (0 = f(c) | ~ $less($sum(f(c),$uminus(1)),0))).
+tff(goal, conjecture, $product(2,power(2,$sum(f(c),$uminus(1)))) = c).

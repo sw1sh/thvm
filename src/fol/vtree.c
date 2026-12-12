@@ -96,15 +96,26 @@ typedef struct FolVtS {
   u32    *ren_used; u32 n_ren_used, cap_ren_used;
   u8      oom;     // the operation gave up (vt_done)
   u8      placed;  // the insertion reached its leaf
+  u8      mutation_failed; // an incomplete update may have left unlinked children
 } FolVt;
+
+static u32 vt_grow_cap(u32 nc, u32 need, size_t sz) {
+  while (nc < need) {
+    if (nc > UINT32_MAX / 2u) {
+      return 0u;
+    }
+    nc *= 2u;
+  }
+  return sz != 0u && nc <= SIZE_MAX / sz ? nc : 0u;
+}
 
 static u8 vt_grow(void **p, u32 *cap, u32 need, size_t sz) {
   if (need <= *cap) {
     return 1u;
   }
-  u32 nc = (*cap == 0u) ? 4u : *cap;
-  while (nc < need) {
-    nc *= 2u;
+  u32 nc = vt_grow_cap(*cap == 0u ? 4u : *cap, need, sz);
+  if (nc == 0u) {
+    return 0u;
   }
   void *q = realloc(*p, (size_t)nc * sz);
   if (q == NULL) {
@@ -260,14 +271,14 @@ static u32 vt_from_term(FolVt *x, Term t, u8 vkind, u32 depth) {
     return vt_var(x, vkind, x->ren[id]);
   }
   if (term_tag(t) != TAG_CTR || depth > 256u) {
-    x->oom = 1u;
+    x->oom = 2u;
     return VT_NONE;
   }
   u32 n = term_ctr_n(t);
   u32 buf[64];
   u32 *a = (n <= 64u) ? buf : (n <= 0xFFFFu) ? (u32 *)malloc((size_t)n * sizeof(u32)) : NULL;
   if (a == NULL) {
-    x->oom = 1u;
+    x->oom = (n > 0xFFFFu) ? 2u : 1u;
     return VT_NONE;
   }
   u32 r = VT_NONE;
@@ -775,6 +786,9 @@ static void vt_insert(FolVt *x, VtTree *t, VtEnt e) {
         u32 n = x->cell[sc].n;
         for (u32 i = n; i-- > 1u;) {
           vt_wpush(x, x->cell[sc].args + i, x->cell[tcell].args + i);
+          if (x->oom) {
+            return;
+          }
         }
         ss = x->cell[sc].args;
         tt = x->cell[tcell].args;
@@ -798,6 +812,9 @@ static void vt_insert(FolVt *x, VtTree *t, VtEnt e) {
           v = x->cell[sc].sym;
         }
         vt_sv_set(x, v, tcell);
+        if (x->oom) {
+          return;
+        }
       }
       if (x->n_wst == 0u) {
         break;
@@ -827,7 +844,7 @@ static void vt_remove(FolVt *x, VtTree *t, u32 id, u32 lit, u32 sub) {
   VtRef pn = { VT_NONE, 0u };
   while (!x->node[vt_ref_get(x, t, pn)].leaf) {
     if (nh >= 512u) {
-      x->oom = 1u;
+      x->oom = 2u;
       return;
     }
     hist[nh++] = pn;
@@ -847,7 +864,7 @@ static void vt_remove(FolVt *x, VtTree *t, u32 id, u32 lit, u32 sub) {
     }
     x->n_wst = 0u;
     vt_wpush(x, s, tv);
-    while (x->n_wst > 0u) {
+    while (x->n_wst > 0u && !x->oom) {
       u32 b = x->wst[--x->n_wst];
       u32 a = x->wst[--x->n_wst];
       if (a == b) {
@@ -863,6 +880,9 @@ static void vt_remove(FolVt *x, VtTree *t, u32 id, u32 lit, u32 sub) {
       for (u32 i = x->cell[a].n; i-- > 0u;) {
         vt_wpush(x, x->slot[x->cell[a].args + i], x->slot[x->cell[b].args + i]);
       }
+    }
+    if (x->oom) {
+      return;
     }
   }
   u32 lf = vt_ref_get(x, t, pn);
@@ -932,22 +952,28 @@ static u8 vt_bind_term(FolVt *x, VtTree *t, Term term) {
 // The end of an operation: one that gave up (a key past the walkers'
 // bounds, a failed allocation) left an entry out of the tree, an entry
 // in it, or partners out of a retrieval, so a saturation certifies
-// nothing (g_fol_lost).
+// nothing (g_fol_loss).  x->oom is 1 on allocation failure, 2 on a tree limit.
 static void vt_done(FolVt *x) {
   if (x->oom) {
-    g_fol_lost++;
+    fol_lost(x->oom == 2u ? FOL_LOST_VTREE : FOL_LOST_ALLOC);
     x->oom = 0u;
   }
 }
 
 static void vt_insert_done(FolVt *x) {
-  if (!x->placed) {
-    x->oom = 1u;
+  if (!x->placed && !x->oom) {
+    x->oom = 2u;
+  }
+  if (x->oom == 1u) {
+    x->mutation_failed = 1u;
   }
   vt_done(x);
 }
 
 static void fol_vt_insert_lit(FolVt *x, VtTree *t, Term atom, VtEnt e) {
+  if (x->mutation_failed) {
+    return;
+  }
   x->placed = 0u;
   if (vt_bind_args(x, t, atom)) {
     vt_insert(x, t, e);
@@ -956,6 +982,9 @@ static void fol_vt_insert_lit(FolVt *x, VtTree *t, Term atom, VtEnt e) {
 }
 
 static void fol_vt_remove_lit(FolVt *x, VtTree *t, Term atom, u32 id, u32 lit, u32 sub) {
+  if (x->mutation_failed) {
+    return;
+  }
   if (vt_bind_args(x, t, atom)) {
     vt_remove(x, t, id, lit, sub);
   }
@@ -963,6 +992,9 @@ static void fol_vt_remove_lit(FolVt *x, VtTree *t, Term atom, u32 id, u32 lit, u
 }
 
 static void fol_vt_insert_term(FolVt *x, VtTree *t, Term term, VtEnt e) {
+  if (x->mutation_failed) {
+    return;
+  }
   x->placed = 0u;
   if (vt_bind_term(x, t, term)) {
     vt_insert(x, t, e);
@@ -971,6 +1003,9 @@ static void fol_vt_insert_term(FolVt *x, VtTree *t, Term term, VtEnt e) {
 }
 
 static void fol_vt_remove_term(FolVt *x, VtTree *t, Term term, u32 id, u32 lit, u32 sub) {
+  if (x->mutation_failed) {
+    return;
+  }
   if (vt_bind_term(x, t, term)) {
     vt_remove(x, t, id, lit, sub);
   }
@@ -1050,7 +1085,7 @@ static u8 vt_unify(FolVt *x, u32 a, u32 b, u32 depth) {
     return 1u;
   }
   if (depth > 512u) {
-    x->oom = 1u;
+    x->oom = 2u;
     return 0u;
   }
   if (x->cell[a].kind != VT_FUN) {
@@ -1094,7 +1129,7 @@ static void vt_visit(FolVt *x, u32 node, VtHit hit, void *ctx, u32 depth) {
     return;
   }
   if (depth > 1024u) {
-    x->oom = 1u;
+    x->oom = 2u;
     return;
   }
   u32 sv = vt_var(x, VT_SVAR, x->node[node].child_var);
@@ -1139,6 +1174,9 @@ static void vt_query(FolVt *x, VtTree *t, const u32 *args, u32 n, VtHit hit, voi
 }
 
 static void fol_vt_unify_lit(FolVt *x, VtTree *t, Term atom, VtHit hit, void *ctx) {
+  if (x->mutation_failed) {
+    return;
+  }
   u32 n = (term_tag(atom) == TAG_CTR) ? term_ctr_n(atom) : 0u;
   u32 buf[64];
   u32 *a = (n <= 64u) ? buf : (u32 *)malloc((size_t)n * sizeof(u32));
@@ -1165,6 +1203,9 @@ static void fol_vt_unify_lit(FolVt *x, VtTree *t, Term atom, VtHit hit, void *ct
 }
 
 static void fol_vt_unify_term(FolVt *x, VtTree *t, Term term, VtHit hit, void *ctx) {
+  if (x->mutation_failed) {
+    return;
+  }
   u32 a[2];
   vt_ren_reset(x);
   a[0] = vt_from_term(x, term, VT_QVAR, 0u);

@@ -73,6 +73,8 @@ tutorials are the paclet's pages under `wl/THVMLink/docs/Tutorials/`.
 - [ATP/higher_order.md](ATP/higher_order.md): how `bin/FindProof` reads
   higher-order TPTP (TH0) through an applicative first-order encoding, and
   why a proof of the encoding is a proof of the problem.
+- [ATP/typed_first_order.md](ATP/typed_first_order.md) covers typed input,
+  sort erasure, arithmetic, proof lifting and strict replay.
 - [ATP/vampire_trace.md](ATP/vampire_trace.md): aligning the clausal engine's
   given-clause stream with Vampire's, and the knobs that follow Vampire's
   passive container, literal selection and AVATAR (its MiniSat and model

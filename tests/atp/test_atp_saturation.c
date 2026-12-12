@@ -201,7 +201,107 @@ static void check_lane_vampire_order(void) {
         "a lane's container, literal ordering or generation order");
 }
 
-int main(void) {
+// kbo_max_zero gives the precedence-maximal function symbol weight 0 unless
+// it is a constant (Kernel/KBO.cpp:614-636): a binary maximum is zeroed as
+// well as a unary one, a constant maximum leaves every weight alone, and a
+// clausal lane skips the predicates.  In a forked child, which exits with
+// the number of failed cases.
+static void check_kbo_max_zero(void) {
+  fflush(stdout);
+  pid_t pid = fork();
+  if (pid == 0) {
+    thvm_init();
+    int bad = 0;
+    static PrProblem prp;
+    static const u32 arity[3] = {2u, 1u, 0u};   // f/2, g/1, a/0
+    static const u32 top[3]   = {0u, 1u, 2u};   // the maximal symbol per case
+    for (u32 c = 0; c < 3u; c++) {
+      memset(&prp, 0, sizeof prp);
+      prp.n_syms = 3u;
+      for (u32 k = 0; k < 3u; k++) {
+        prp.syms[k].arity = arity[k];
+        prp.precedence[PR_LABEL_BASE + k] = (k == top[c]) ? 9u : k + 1u;
+      }
+      for (int mode = PR_KMZ_OFF; mode <= PR_KMZ_NONCONSTANT; mode++) {
+        pr_kws(&prp, "const", mode);
+        for (u32 k = 0; k < 3u; k++) {
+          u8 zero = k == top[c] &&
+                    ((mode == PR_KMZ_UNARY && arity[k] == 1u) ||
+                     (mode == PR_KMZ_NONCONSTANT && arity[k] != 0u));
+          u32 want = zero ? 0u : 1u;
+          if (prp.weights[PR_LABEL_BASE + k] != want) {
+            printf("  FAIL kmz pr_kws mode %d case %u: symbol %u weight %u, want %u\n",
+                   mode, c, k, prp.weights[PR_LABEL_BASE + k], want);
+            bad++;
+          }
+        }
+      }
+    }
+    // p(f(a, g(a))) with labels p = 4, f = 5, a = 6, g = 7; p precedes all.
+    enum { P = 4, F = 5, A = 6, G = 7, NL = 8 };
+    Term a = term_new_ctr(A, NULL, 0u);
+    Term ga = term_new_ctr(G, &a, 1u);
+    Term fa[2] = {a, ga};
+    Term f = term_new_ctr(F, fa, 2u);
+    FolLit lit = {.atom = term_new_ctr(P, &f, 1u), .sign = 0u};
+    FolClause cl = {.lits = &lit, .n_lits = 1u};
+    FolClause *cls[1] = {&cl};
+    static const u32 fmax[3] = {F, G, A};
+    for (u32 c = 0; c < 3u; c++) {
+      u32 prec[NL], w[NL];
+      for (u32 k = 0; k < NL; k++) {
+        prec[k] = k;
+        w[k] = 1u;
+      }
+      prec[P] = 20u;
+      prec[fmax[c]] = 10u;
+      fof_kbo_max_zero(cls, 1, prec, w, NL);
+      for (u32 k = 0; k < NL; k++) {
+        u32 want = (k == fmax[c] && k != A) ? 0u : 1u;
+        if (w[k] != want) {
+          printf("  FAIL kmz clausal case %u: label %u weight %u, want %u\n", c, k, w[k], want);
+          bad++;
+        }
+      }
+    }
+    fflush(stdout);
+    _exit(bad);
+  }
+  int wst = 0;
+  waitpid(pid, &wst, 0);
+  check(WIFEXITED(wst) && WEXITSTATUS(wst) == 0, "kbo-max-zero",
+        "the maximal non-constant function symbol at weight 0");
+}
+
+static void check_lrs_estimate(void) {
+  // Two seconds of setup and eight of saturation. At 50 percent,
+  // three seconds of saturation determine the observed throughput.
+  u32 reach = 42u;
+  check(!fof_lrs_estimate(50, 2, 2.999, 8, 768, &reach) && reach == 42u, "lftc", "below");
+  check(fof_lrs_estimate(50, 2, 3, 8, 768, &reach) && reach == 1280u, "lftc", "equal");
+  check(fof_lrs_estimate(50, 2, 3.001, 8, 768, &reach) && reach == 1279u, "lftc", "above");
+  check(fof_lrs_estimate(14, 2, 0.5, 8, 256, &reach) && reach == 3840u, "lftc", "setup");
+  check(!fof_lrs_estimate(0, 0, 0, 8, 256, &reach), "lftc", "no sample");
+  check(fof_lrs_estimate(0, 0, 0.5, 8, 256, &reach) && reach == 3840u, "lftc", "zero");
+  check(fof_lrs_estimate(0, 0, 1e-8, 8, 256, &reach) && reach == ~0u, "lftc", "clamp");
+  check(!fof_lrs_estimate(100, 2, 7.999, 8, 256, &reach), "lftc", "whole budget");
+  check(!fof_lrs_estimate(50, 2, 8, 8, 256, &reach), "lftc", "deadline");
+  check(!fof_lrs_estimate(0, 0, 9, 8, 256, &reach), "lftc", "expired");
+  check(!fof_lrs_estimate(-1, 2, 1, 8, 256, &reach), "lftc", "ordinary warmup");
+  check(fof_lrs_estimate(-1, 2, 1.001, 8, 256, &reach), "lftc", "ordinary ready");
+}
+
+int main(int argc, char **argv) {
+  if (argc == 2 && strcmp(argv[1], "--lftc") == 0) {
+    check_lrs_estimate();
+    printf("test_atp_saturation --lftc: %d checks, %d failed\n", g_checks, g_fails);
+    return g_fails != 0;
+  }
+  check_kbo_max_zero();
+  if (argc == 2 && strcmp(argv[1], "--kmz") == 0) {
+    printf("test_atp_saturation --kmz: %d checks, %d failed\n", g_checks, g_fails);
+    return g_fails != 0;
+  }
   check_lane_vampire_order();
   for (size_t i = 0; i < sizeof k_runs / sizeof k_runs[0]; i++) {
     const RunCase *c = &k_runs[i];
@@ -221,6 +321,7 @@ int main(void) {
       check(strcmp(status, c->avoid) != 0, c->file, what);
     }
   }
+  check_lrs_estimate();
   printf("test_atp_saturation: %d checks, %d failed\n", g_checks, g_fails);
   return g_fails != 0;
 }

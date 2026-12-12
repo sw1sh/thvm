@@ -4,6 +4,8 @@
 // unknown: the poll callback stopped it, the conflict budget ran out, or
 // memory did.
 
+#define CDCL_CHRONO_LEVELS 100u
+
 static int cdcl_push_scratch(CdclLit **a, u32 *n, u32 *cap, CdclLit l) {
   if (!cdcl_grow((void **)a, cap, (u64)*n + 1u, sizeof(CdclLit))) {
     return 0;
@@ -88,7 +90,8 @@ static int cdcl_analyze(Cdcl *s, u32 confl, u32 *bt, u32 *lbd) {
     }
     do {
       index--;
-    } while (!s->seen[cdcl_var(s->trail[index])]);
+    } while (!s->seen[cdcl_var(s->trail[index])] ||
+             (s->chrono && s->level[cdcl_var(s->trail[index])] != s->nlevels));
     p = s->trail[index];
     confl = s->reason[cdcl_var(p)];
     s->seen[cdcl_var(p)] = 0u;
@@ -144,6 +147,63 @@ static int cdcl_analyze(Cdcl *s, u32 confl, u32 *bt, u32 *lbd) {
   }
   *lbd = d;
   return 1;
+}
+
+static int cdcl_unwatch(Cdcl *s, CdclLit l, u32 c) {
+  CdclWatches *ws = &s->watches[l];
+  for (u32 i = 0; i < ws->n; i++) {
+    if (ws->w[i].cref == c) {
+      ws->w[i] = ws->w[--ws->n];
+      return 1;
+    }
+  }
+  return 0;
+}
+
+// The highest level among the literals of the conflicting clause c, with
+// the two highest-level literals moved to the watched positions; *forced
+// is the literal alone at that level, if one is (CaDiCaL's
+// find_conflict_level, analyze.cpp).
+static u32 cdcl_conflict_level(Cdcl *s, u32 c, CdclLit *forced) {
+  u32 n = cdcl_csize(s, c), res = 0u, count = 0u;
+  CdclLit *l = cdcl_clits(s, c);
+  *forced = CDCL_NONE;
+  for (u32 k = 0; k < n; k++) {
+    u32 x = s->level[cdcl_var(l[k])];
+    if (x > res) {
+      res = x;
+      *forced = l[k];
+      count = 1u;
+    } else if (x == res) {
+      count++;
+    }
+  }
+  if (count > 1u) {
+    *forced = CDCL_NONE;
+  }
+  for (u32 i = 0; i < 2u; i++) {
+    u32 hi = i, hl = s->level[cdcl_var(l[i])];
+    for (u32 k = i + 1u; k < n; k++) {
+      u32 x = s->level[cdcl_var(l[k])];
+      if (x > hl) {
+        hi = k;
+        hl = x;
+      }
+    }
+    if (hi == i) {
+      continue;
+    }
+    CdclLit old = l[i];
+    l[i] = l[hi];
+    l[hi] = old;
+    if (hi > 1u) {
+      cdcl_unwatch(s, old ^ 1u, c);
+      if (!cdcl_watch(s, l[i] ^ 1u, c, l[1u - i])) {
+        return res;
+      }
+    }
+  }
+  return res;
 }
 
 fn int cdcl_locked(const Cdcl *s, u32 c) {
@@ -338,36 +398,57 @@ static int cdcl_solve(Cdcl *s, const CdclLit *assumps, u32 nassumps, u64 conflic
     }
     if (confl != CDCL_NONE) {
       s->conflicts++;
-      if (s->nlevels == 0u) {
+      CdclLit forced = CDCL_NONE;
+      u32 clevel = s->chrono ? cdcl_conflict_level(s, confl, &forced) : s->nlevels;
+      if (s->oom) {
+        break;
+      }
+      if (clevel == 0u) {
         s->ok = 0;
         result = 0;
         break;
       }
-      u32 bt = 0, lbd = 0;
-      if (!cdcl_analyze(s, confl, &bt, &lbd)) {
-        s->oom = 1;
-        break;
-      }
-      cdcl_cancel(s, bt);
-      if (s->learn != NULL) {
-        s->learn(s->learn_arg, s->learnt, s->learnt_n);
-      }
-      if (s->learnt_n == 1u) {
-        cdcl_enqueue(s, s->learnt[0], CDCL_NONE);
+      if (forced != CDCL_NONE) {
+        // One literal at the conflict's level: the clause implies it one
+        // level down, with no analysis.
+        cdcl_cancel(s, clevel - 1u);
+        cdcl_assign(s, forced, confl, cdcl_implied_level(s, confl));
       } else {
-        u32 c = cdcl_alloc(s, s->learnt, s->learnt_n, 1);
-        if (c == CDCL_NONE ||
-            !cdcl_grow((void **)&s->lrn, &s->lrn_cap, (u64)s->nlrn + 1u, sizeof(u32))) {
+        u32 bt = 0, lbd = 0;
+        cdcl_cancel(s, clevel);
+        if (!cdcl_analyze(s, confl, &bt, &lbd)) {
           s->oom = 1;
           break;
         }
-        s->mem[c + 1u] = lbd;
-        s->lrn[s->nlrn++] = c;
-        if (!cdcl_attach(s, c)) {
-          break;
+        // Chronological backtracking (Nadel and Ryvchin, SAT 2018): a jump
+        // over more than CDCL_CHRONO_LEVELS levels above the assumptions
+        // undoes one level only, the asserting literal taking level bt.
+        u32 to = bt;
+        if (s->chrono && bt >= nassumps && s->nlevels - bt > CDCL_CHRONO_LEVELS) {
+          to = s->nlevels - 1u;
+          s->chronos++;
         }
-        cdcl_bump_clause(s, c);
-        cdcl_enqueue(s, s->learnt[0], c);
+        cdcl_cancel(s, to);
+        if (s->learn != NULL) {
+          s->learn(s->learn_arg, s->learnt, s->learnt_n);
+        }
+        if (s->learnt_n == 1u) {
+          cdcl_assign(s, s->learnt[0], CDCL_NONE, 0u);
+        } else {
+          u32 c = cdcl_alloc(s, s->learnt, s->learnt_n, 1);
+          if (c == CDCL_NONE ||
+              !cdcl_grow((void **)&s->lrn, &s->lrn_cap, (u64)s->nlrn + 1u, sizeof(u32))) {
+            s->oom = 1;
+            break;
+          }
+          s->mem[c + 1u] = lbd;
+          s->lrn[s->nlrn++] = c;
+          if (!cdcl_attach(s, c)) {
+            break;
+          }
+          cdcl_bump_clause(s, c);
+          cdcl_assign(s, s->learnt[0], c, bt);
+        }
       }
       s->var_inc *= 1.0 / 0.95;
       s->cla_inc *= 1.0 / 0.999;

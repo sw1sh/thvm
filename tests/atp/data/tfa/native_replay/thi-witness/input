@@ -1,0 +1,5 @@
+tff(p_type, type, p: $int > $o).
+tff(r_type, type, r: $o).
+tff(interval, axiom, ! [X:$int] : (~$less(73,X) | ~$less(X,75) | p(X))).
+tff(connect, axiom, ! [X:$int] : (~p(X) | r)).
+tff(goal, conjecture, r).

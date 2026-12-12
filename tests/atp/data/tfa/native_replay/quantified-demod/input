@@ -1,0 +1,13 @@
+tff(g0, type, g0: $int).
+tff(v0, type, v0: ($int * $int * $int) > $int).
+tff(j0, type, j0: $int > $int).
+tff(f0, type, f0: ($int * $int) > $int).
+tff(w0, type, w0: $int > $int).
+tff(formula_2, axiom, g0 = 1).
+tff(formula_7, axiom, ! [X:$int,Y:$int,Z:$int] :
+    (($lesseq(X,0) => v0(X,Y,Z) = Z) & (~ $lesseq(X,0) => v0(X,Y,Z) = g0))).
+tff(formula_5, axiom, ! [X:$int] : j0(X) = X).
+tff(pair, axiom, ! [X:$int,Y:$int] : f0(X,Y) = $sum(X,Y)).
+tff(context, axiom, ! [U:$int] : w0(U) = f0(j0(U),$sum(j0(U),j0(2)))).
+tff(positive, axiom, $less(0,1)).
+tff(goal, conjecture, v0(1,2,3) = 1).

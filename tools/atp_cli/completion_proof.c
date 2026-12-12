@@ -747,50 +747,35 @@ static u8 cli_def_split(AtpState *s, const PrProblem *pr, u32 ti,
   return 0u;
 }
 
-// `t` with every fresh-symbol application replaced by its definition's
-// raw body; 0 when some fresh symbol has no definition record.
-static Term cli_unfold(AtpState *s, const PrProblem *pr, Term t, u32 depth) {
-  if (t == 0 || term_tag(t) != TAG_CTR) return t;
-  u32 n = term_ctr_n(t);
-  if (n > REWRITE_MAX_ARITY || depth > 256u) return 0;
-  Term kids[REWRITE_MAX_ARITY];
-  for (u32 i = 0; i < n; i++) {
-    kids[i] = cli_unfold(s, pr, term_ctr_at(t, i), depth + 1u);
-    if (kids[i] == 0) return 0;
-  }
-  Term u = term_new_ctr(term_ext(t), n ? kids : NULL, n);
-  if (!cli_is_flat_label(pr, term_ext(t))) return u;
-  Term head = 0, body = 0;
-  if (!cli_def_split(s, pr, cli_def_trace_of(s, pr, term_ext(t)), &head, &body))
+static Term cli_unfold_once(AtpState *s, const PrProblem *pr, Term t, u32 *def, u32 depth) {
+  if (t == 0 || term_tag(t) != TAG_CTR || depth > 256u) {
     return 0;
-  RewriteSubst sub = {{0}};
-  if (!thvm_match(head, u, &sub)) return 0;
-  return cli_unfold(s, pr, thvm_subst_apply(body, &sub), depth + 1u);
-}
-
-// One innermost-leftmost fold: a subterm that is an instance of some
-// definition body becomes the definition head.  0 when none applies.
-static Term cli_fold_once(AtpState *s, const PrProblem *pr, Term t, u32 *def) {
-  if (t == 0 || term_tag(t) != TAG_CTR) return 0;
-  u32 n = term_ctr_n(t);
-  if (n == 0u || n > REWRITE_MAX_ARITY) return 0;
-  for (u32 i = 0; i < n; i++) {
-    Term c = cli_fold_once(s, pr, term_ctr_at(t, i), def);
-    if (c == 0) continue;
-    Term kids[REWRITE_MAX_ARITY];
-    for (u32 j = 0; j < n; j++) kids[j] = (j == i) ? c : term_ctr_at(t, j);
-    return term_new_ctr(term_ext(t), kids, n);
   }
-  for (u32 k = 0; k < pr->n_fresh_syms; k++) {
-    u32 lab = PR_LABEL_BASE + pr->fresh_sym_base + k;
+  u32 lab = term_ext(t);
+  if (cli_is_flat_label(pr, lab)) {
     u32 ti = cli_def_trace_of(s, pr, lab);
     Term head = 0, body = 0;
-    if (!cli_def_split(s, pr, ti, &head, &body)) continue;
-    if (term_tag(body) != TAG_CTR || term_ext(body) != term_ext(t)) continue;
     RewriteSubst sub = {{0}};
-    if (!thvm_match(body, t, &sub)) continue;
+    if (!cli_def_split(s, pr, ti, &head, &body) || !thvm_match(head, t, &sub)) {
+      return 0;
+    }
     *def = ti;
-    return thvm_subst_apply(head, &sub);
+    return thvm_subst_apply(body, &sub);
+  }
+  u32 n = term_ctr_n(t);
+  if (n > REWRITE_MAX_ARITY) {
+    return 0;
+  }
+  for (u32 i = 0; i < n; i++) {
+    Term c = cli_unfold_once(s, pr, term_ctr_at(t, i), def, depth + 1u);
+    if (c == 0) {
+      continue;
+    }
+    Term kids[REWRITE_MAX_ARITY];
+    for (u32 j = 0; j < n; j++) {
+      kids[j] = (j == i) ? c : term_ctr_at(t, j);
+    }
+    return term_new_ctr(lab, kids, n);
   }
   return 0;
 }
@@ -798,39 +783,40 @@ static Term cli_fold_once(AtpState *s, const PrProblem *pr, Term t, u32 *def) {
 #define CLI_FOLD_MAX 256u
 typedef struct { Term l, r; u32 def; } CliFoldStep;
 
-// Raw form of (tl, tr) plus the fold steps back to it.  1 when the
-// chain reaches (tl, tr) exactly with at least one step; every cited
-// definition is emitted before returning.  `head` (1 = left, 2 =
-// right, 0 = none) marks a definition's own head, kept as-is.
+// Reverse the exact unfolding steps. Greedy folding can choose a
+// different name when two definitions have overlapping bodies.
+// `head` (1 = left, 2 = right, 0 = none) keeps a definition's own name.
 static int cli_fold_chain(FILE *fp, AtpState *s, const PrProblem *pr,
                           Term tl, Term tr, int head, Term *rl, Term *rr,
                           CliFoldStep *st, u32 *nst, u8 *printed) {
   *nst = 0u;
-  Term ul = (head == 1) ? tl : cli_unfold(s, pr, tl, 0u);
-  Term ur = (head == 2) ? tr : cli_unfold(s, pr, tr, 0u);
-  if (ul == 0 || ur == 0) return 0;
-  if ((head != 1 && cli_term_has_flat_sym(pr, ul)) ||
-      (head != 2 && cli_term_has_flat_sym(pr, ur))) return 0;
-  Term cl = ul, cr = ur;
-  // A definition's own head stays: fold only the side that differs.
-  while (!(kbo_eq(cl, tl) && kbo_eq(cr, tr))) {
-    if (*nst >= CLI_FOLD_MAX) return 0;
+  Term cl = tl, cr = tr;
+  while (*nst < CLI_FOLD_MAX) {
     u32 def = ATP_TRACE_NONE;
-    Term nl = cl, nr = cr;
-    if (!kbo_eq(cl, tl)) nl = cli_fold_once(s, pr, cl, &def);
-    else nr = cli_fold_once(s, pr, cr, &def);
-    if (nl == 0 || nr == 0 || def == ATP_TRACE_NONE) return 0;
-    cl = nl;
-    cr = nr;
-    st[*nst].l = cl;
-    st[*nst].r = cr;
-    st[*nst].def = def;
-    (*nst)++;
+    Term nr = head != 2 ? cli_unfold_once(s, pr, cr, &def, 0u) : 0;
+    Term nl = nr == 0 && head != 1 ? cli_unfold_once(s, pr, cl, &def, 0u) : 0;
+    if (nl == 0 && nr == 0) {
+      break;
+    }
+    st[(*nst)++] = (CliFoldStep){cl, cr, def};
+    cl = nl != 0 ? nl : cl;
+    cr = nr != 0 ? nr : cr;
   }
-  if (*nst == 0u) return 0;
-  for (u32 k = 0; k < *nst; k++) cli_emit_trace(fp, s, pr, st[k].def, printed);
-  *rl = ul;
-  *rr = ur;
+  if (*nst == 0u || (head != 1 && cli_term_has_flat_sym(pr, cl)) ||
+      (head != 2 && cli_term_has_flat_sym(pr, cr))) {
+    return 0;
+  }
+  for (u32 k = 0; k < *nst / 2u; k++) {
+    u32 j = *nst - 1u - k;
+    CliFoldStep swap = st[k];
+    st[k] = st[j];
+    st[j] = swap;
+  }
+  for (u32 k = 0; k < *nst; k++) {
+    cli_emit_trace(fp, s, pr, st[k].def, printed);
+  }
+  *rl = cl;
+  *rr = cr;
   return 1;
 }
 

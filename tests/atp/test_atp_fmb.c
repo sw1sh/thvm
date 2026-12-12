@@ -118,7 +118,117 @@ static int has(const char *needle) {
   return strstr(g_out, needle) != NULL;
 }
 
+static void test_fmb_chrono(void) {
+  const char *env = getenv("THVM_FMB_CDCL_CHRONO");
+  char *saved = env != NULL ? strdup(env) : NULL;
+  enum { FREE = 101 };
+  for (int enabled = 0; enabled <= 1; enabled++) {
+    if (enabled) {
+      setenv("THVM_FMB_CDCL_CHRONO", "1", 1);
+    } else {
+      unsetenv("THVM_FMB_CDCL_CHRONO");
+    }
+    Cdcl *solver = fmb_cdcl_new();
+    check(solver != NULL, "fmb_chrono", "allocate the finite-model solver");
+    if (solver == NULL) {
+      continue;
+    }
+    for (u32 v = 0u; v < FREE; v++) {
+      cdcl_new_var(solver);
+    }
+    u32 x = cdcl_new_var(solver), y = cdcl_new_var(solver);
+    cdcl_bump_var(solver, x);
+    for (u32 v = 0u; v < FREE; v++) {
+      cdcl_bump_var(solver, v);
+      cdcl_bump_var(solver, v);
+    }
+    solver->phase[x] = 1u;
+    for (u32 sx = 0u; sx < 2u; sx++) {
+      for (u32 sy = 0u; sy < 2u; sy++) {
+        CdclLit pair[] = { cdcl_lit(x, sx), cdcl_lit(y, sy) };
+        cdcl_add_clause(solver, pair, 2u);
+      }
+    }
+    int result = cdcl_solve(solver, NULL, 0u, 8u);
+    check(result == 0 && solver->chrono == enabled && solver->chronos == (u64)enabled,
+          "fmb_chrono", "the option changes the jump path while preserving UNSAT");
+    printf("  fmb_chrono=%d: %llu decisions, %llu chronological jumps\n", enabled,
+           (unsigned long long)solver->decisions, (unsigned long long)solver->chronos);
+    cdcl_free(solver);
+  }
+  if (saved != NULL) {
+    setenv("THVM_FMB_CDCL_CHRONO", saved, 1);
+    free(saved);
+  } else {
+    unsetenv("THVM_FMB_CDCL_CHRONO");
+  }
+}
+
+static void test_fmb_verify_resume(void) {
+  Cdcl *sat = fmb_cdcl_new();
+  check(sat != NULL, "verify_resume", "allocate the finite-model solver");
+  if (sat == NULL) {
+    return;
+  }
+  u32 activation = cdcl_new_var(sat);
+  u32 free_var = cdcl_new_var(sat);
+  check(activation != CDCL_NONE && free_var != CDCL_NONE,
+        "verify_resume", "allocate the activation and decision variables");
+  if (activation == CDCL_NONE || free_var == CDCL_NONE) {
+    cdcl_free(sat);
+    return;
+  }
+  CdclLit act = cdcl_lit(activation, 0);
+  g_fmb.sat = sat;
+  g_fmb.start_n = 1u;
+  double saved = g_cli_fe_deadline;
+  // This tiny SAT instance finishes before its first poll. The claim sees
+  // an already-expired deadline, without relying on process timing.
+  g_cli_fe_deadline = 1.0;
+  int claimed = fmb_loop("", 2u, FMB_RESUME_SOLVE, act, 1);
+  check(claimed == 0 && !g_fmb_claimed && g_fmb.resumable && g_fmb.stopped &&
+        g_fmb.cur_n == 2u && g_fmb.cur_act == act && g_fmb.resume_phase == FMB_RESUME_VERIFY,
+        "verify_resume", "the timed-out uniform candidate keeps its suspended size and assignment");
+  if (g_fmb.resumable) {
+    const signed char *model = sat->model;
+    u64 decisions = sat->decisions;
+    claimed = fmb_resume("", 1);
+    check(claimed == 0 && !g_fmb_claimed && g_fmb.resumable && g_fmb.stopped &&
+          sat->model == model && model != NULL && decisions > 0u && sat->decisions == decisions,
+          "verify_resume", "a second expiry keeps the exact model without another SAT solve");
+  }
+
+  if (g_fmb.sat != NULL) {
+    g_fmb.stopped = 0;
+    g_fmb.nopen = 1u;
+    g_fmb.open_n[0] = 2u;
+    g_fmb.open_act[0] = act;
+    g_fmb.open_budget[0] = 8u;
+    int revisit = fmb_revisit("", 2u);
+    check(revisit == 0 && !g_fmb_claimed && g_fmb.stopped && g_fmb.nopen == 1u &&
+          g_fmb.open_n[0] == 2u && g_fmb.open_act[0] == act && g_fmb.open_budget[0] == 8u,
+          "verify_resume", "revisit expiry leaves the open size and its budget intact");
+  }
+
+  g_fmb.stopped = 0;
+  const u8 size[] = {2u, 3u};
+  FmbMsQ queue[] = {{.ix = 0u}};
+  FmbMs ms = {.nsorts = 2u, .q = queue, .nq = 1u, .qcap = 1u};
+  u32 ix = fmb_ms_pop(&ms);
+  claimed = fmb_ms_try_claim(&ms, ix, size, NULL, NULL, "");
+  check(claimed == 0 && !g_fmb_claimed && g_fmb.stopped && !ms.done &&
+        ms.nq == 1u && queue[0].ix == ix && queue[0].cost == -1.0,
+        "verify_resume", "multi-sorted expiry puts the same vector back at the queue head");
+
+  fmb_reset();
+  g_fmb_wall_stopped = 0;
+  g_fmb_deep = 0;
+  g_cli_fe_deadline = saved;
+}
+
 int main(void) {
+  test_fmb_chrono();
+  test_fmb_verify_resume();
   char st[64];
   const char *d = "tests/atp/data/fmb/";
   char path[256];
@@ -543,6 +653,27 @@ int main(void) {
           "31 nested equivalences past the bound, a long conjunction along its spine");
     printf("  nnf_size: one equivalence %.0f, 31 nested %.0f, 200000 conjunctions %.0f\n", small,
            deep, chain);
+  }
+
+  // Start one operation before the evaluator's periodic deadline check.
+  {
+    Term truth = term_new_ctr(PC_LAB_TRUE, NULL, 0u);
+    Term both = fol_mk_and(truth, truth);
+    double saved = g_cli_fe_deadline;
+    g_cli_fe_deadline = 1.0;
+    double work = 65535.0;
+    check(fmb_eval_flat(truth, 1u, &work) < 0 && g_fmb.stopped, "eval_wall",
+          "the flat evaluator stops on the polling tick");
+    g_fmb.stopped = 0;
+    work = 65534.0;
+    check(fmb_eval_rec(both, 1u, &work, 0u) < 0 && work == 65536.0 && g_fmb.stopped,
+          "eval_wall", "connective flattening polls before its first leaf");
+    g_fmb.stopped = 0;
+    work = 65535.0;
+    check(fmb_eval_term(truth, 1u, &work) == 0xFFFFFFFFu && g_fmb.stopped,
+          "eval_wall", "term evaluation polls at the same tick");
+    g_fmb.stopped = 0;
+    g_cli_fe_deadline = saved;
   }
 
   if (g_fails == 0) {

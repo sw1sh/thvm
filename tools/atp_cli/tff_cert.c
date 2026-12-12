@@ -109,6 +109,10 @@ static const char *tc_word(const char *s) {
   return i10_fmt("%s'", t);
 }
 
+static const char *tc_sort(const char *name) {
+  return name[0] == '$' ? name : tc_word(name);
+}
+
 // A numeral as TPTP writes it: 3, 3/4, 0.75 ($quotient of two reals when a
 // $real has no decimal form).
 static const char *tc_num(const TaNum *x) {
@@ -218,7 +222,7 @@ static const char *tc_bind(I10VSet vs) {
     }
     i10_push(&g_tc_bv, (void *)v);
     i10_push(&g_tc_bn, (void *)nm);
-    q = i10_fmt("%s%s%s: %s", q, (i == 0) ? "" : ", ", nm, te_var_sort(v));
+    q = i10_fmt("%s%s%s: %s", q, (i == 0) ? "" : ", ", nm, tc_sort(te_var_sort(v)));
   }
   return q;
 }
@@ -526,7 +530,10 @@ static TnPoly *tc_div(const TnPoly *p, long long d, int floor) {
     if (m->c.d != 1 || (m->c.n % d != 0 && (m->n > 0 || !floor))) {
       return NULL;
     }
-    ms[i] = tn_mono(tn_num(p->s, tv_floor_div(m->c.n, d)), m->atoms, m->keys, m->n);
+    // A linear combination can exceed the width of its multipliers.
+    TaNum coefficient = m->c;
+    coefficient.n = ta_floor_div(coefficient.n, d);
+    ms[i] = tn_mono(coefficient, m->atoms, m->keys, m->n);
   }
   return tn_collect(p->s, ms, p->n);
 }
@@ -1467,7 +1474,8 @@ static char *tc_proof(const I10Input *in, const char *src) {
   const char *types = "";
   for (int i = 0; i < g_tc_skv.n; i++) {
     const char *n = (const char *)g_tc_skn.v[i];
-    types = i10_fmt("%stff(%s_type, type, %s: %s).\n", types, n, n, te_var_sort((const I10Name *)g_tc_skv.v[i]));
+    const char *sort = te_var_sort((const I10Name *)g_tc_skv.v[i]);
+    types = i10_fmt("%stff(%s_type, type, %s: %s).\n", types, n, n, tc_sort(sort));
   }
   for (int i = 0; i < g_tc_skf.n; i++) {
     const TeSym *y = te_sym_find((const char *)g_tc_skf.v[i]);
@@ -1476,10 +1484,11 @@ static char *tc_proof(const I10Input *in, const char *src) {
     }
     const char *a = "";
     for (int j = 0; j < y->nargs; j++) {
-      a = i10_fmt("%s%s%s", a, (j == 0) ? "" : " * ", y->args[j]);
+      a = i10_fmt("%s%s%s", a, (j == 0) ? "" : " * ", tc_sort(y->args[j]));
     }
-    const char *ty = (y->nargs == 0) ? y->res : (y->nargs == 1) ? i10_fmt("%s > %s", a, y->res)
-                                                                : i10_fmt("(%s) > %s", a, y->res);
+    const char *res = tc_sort(y->res);
+    const char *ty = (y->nargs == 0) ? res : (y->nargs == 1) ? i10_fmt("%s > %s", a, res)
+                                                             : i10_fmt("(%s) > %s", a, res);
     types = i10_fmt("%stff(%s_type, type, %s: %s).\n", types, y->name, y->name, ty);
   }
   const char *body = "";

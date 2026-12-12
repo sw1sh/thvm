@@ -15,6 +15,10 @@
 #   lpo-goal RNG130-1: the LPO lane's proof (FindProof's LPO_GOAL below);
 #   kws-prec GRP670-1: KBO weights by precedence, the maximal unary symbol at
 #     weight 0 (Vampire's kws=precedence:kmz=on).
+#   kws-prec-lrs GRP670-1: the same lane with preemptive and weight-only
+#     limited-resource deletion.
+#   ueq-lpo-avatar LAT391-1 (with TPTP set): a clausal AVATAR refutation
+#     whose split and component clauses pass strict CheckProof.
 # And a lane stops at its wall: twee-raw on LAT086-1 spends seconds of one
 # step treating the critical pairs of large overlaps, and ran 4 s past a
 # 2 s wall when only the step polled the deadline; the clausal ueq-lpo-arity
@@ -77,7 +81,31 @@ unfold-tgt-bd GRP729-1 lane heap collection
 narrowq COL037-1 critical-goal queue
 lpo-goal RNG130-1 LPO lane
 kws-prec GRP670-1 precedence weights with kmz
+kws-prec-lrs GRP670-1 preemptive and weight-only LRS deletion
 EOF
+
+if [ -n "${TPTP:-}" ]; then
+  lat=$(cd "$TPTP" && pwd)/Problems/LAT/LAT391-1.p
+  mkdir "$TMP/lat391"
+  ln -s "$lat" "$TMP/lat391/input"
+  out=$TMP/lat391/out
+  proof=$TMP/lat391/proof.p
+  "$INPROC" --ueq-lane=ueq-lpo-avatar --wall=15 --proof "$lat" > "$out" 2>/dev/null
+  status=$(szs "$out")
+  sed -n '/^% SZS output start/,/^% SZS output end/p' "$out" > "$proof"
+  verdict=
+  if [ "$status" = Unsatisfiable ] && grep -q 'inference(avatar_sat_refutation,' "$proof"; then
+    THVM_PROOFCHECK_STRICT=1 THVM_PROOFCHECK_ATP=0 THVM_PROOFCHECK_WALL=20 \
+      "$FP" --szs --check "$proof" > "$TMP/lat391/check" 2>/dev/null
+    verdict=$(szs "$TMP/lat391/check")
+  fi
+  if [ "$verdict" = VerifiedGood ]; then
+    echo "  ok: ueq-lpo-avatar LAT391-1 (strict proof replay)"
+  else
+    echo "  FAIL: ueq-lpo-avatar LAT391-1: status ${status:-none}, proof check ${verdict:-none}"
+    fail=1
+  fi
+fi
 
 LPO_GOAL="--preset=none --horn=0 --fof-sat=0 --ord=lpo --sym-prec=arity --spb-goal
           --cp-weight=0 --awr=1:32 --backward-demod --forward-subsume --lrs --def-unfold=1"

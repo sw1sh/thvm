@@ -4,7 +4,8 @@
 // as Vampire's.  A stream (tools/vampire_align/avatar_replay.py) has lines
 // "n" (amm=off: no minimizer), "v N" (vars 1..N exist), "u L" (literal L's level names a component),
 // "c L1 L2 ..." (a SAT clause) and "m P | M" (Vampire's recomputeModel:
-// the levels it selected and dropped), ';' or newline separated.  Extra
+// the levels it selected and dropped). "p L" suggests literal L as the
+// next phase. Entries are ';' or newline separated. Extra
 // stream files on the command line are replayed too.
 
 #include "../../src/thvm.c"
@@ -98,6 +99,13 @@ static int replay(const char *text, const char *label, int *models) {
       vsat_ensure_vars(s, nvars);
     } else if (row[0] == 'u') {
       used[level_of(atoi(row + 2))] = 1u;
+    } else if (row[0] == 'p') {
+      long lit = strtol(row + 2, NULL, 10);
+      if (lit == 0 || lit < -(long)nvars || lit > (long)nvars) {
+        bad++;
+        break;
+      }
+      vsat_suggest(s, level_of((int)lit));
     } else if (row[0] == 'c') {
       u32 k = 0u;
       for (char *q = row + 1; *q != '\0' && k < 256u;) {
@@ -196,6 +204,10 @@ static void test_replays(int argc, char **argv) {
   CHECK_EQ(models, 6);
   CHECK_EQ(replay(k_syo678, "SYO678-1", &models), 0);
   CHECK_EQ(models, 9);
+  CHECK_EQ(replay("v 3;u 1;p 1;u -2;p -2;u 3;p 3;c 1 -2 3;m 1 |", "alpa=true", &models), 0);
+  CHECK_EQ(models, 1);
+  CHECK_EQ(replay("v 3;u -1;p 1;u -2;p 2;u -3;p 3;c -1 -2 -3;m ~2 |", "alpa=false", &models), 0);
+  CHECK_EQ(models, 1);
   for (int i = 1; i < argc; i++) {
     FILE *f = fopen(argv[i], "rb");
     CHECK(f != NULL);

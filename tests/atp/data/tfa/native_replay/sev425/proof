@@ -1,0 +1,253 @@
+% SZS output start Proof for input
+fof(sdef433, definition, (spl433 <=> (member(sk5,sk2))), introduced(definition, [new_symbols(naming, [spl433])], [avatar_definition])).
+cnf(p2409, plain, (member(sk5,sk2) | ~spl433), inference(avatar_component_clause, [status(thm)], [sdef433])).
+fof(f10, conjecture, (! [C,A0,A1,A2,X1,X2,X3] : ((tag_set(C) = C & tag_set(A0) = A0 & tag_set(A1) = A1 & tag_set(A2) = A2 & tag_element(X1) = X1 & tag_element(X2) = X2 & tag_element(X3) = X3) => ((subset(C,A0) & (~ (member(X1,A0)) & (subset(union(A0,singleton(X1)),A1) & (~ (member(X2,A1)) & (subset(union(A1,singleton(X2)),A2) & ~ (member(X3,A2))))))) => cardinality(union(union(union(C,singleton(X1)),singleton(X2)),singleton(X3))) = int_sum(cardinality(C),int_3)))), file('input', vc5)).
+fof(f10_neg, negated_conjecture, ~((! [C,A0,A1,A2,X1,X2,X3] : ((tag_set(C) = C & tag_set(A0) = A0 & tag_set(A1) = A1 & tag_set(A2) = A2 & tag_element(X1) = X1 & tag_element(X2) = X2 & tag_element(X3) = X3) => ((subset(C,A0) & (~ (member(X1,A0)) & (subset(union(A0,singleton(X1)),A1) & (~ (member(X2,A1)) & (subset(union(A1,singleton(X2)),A2) & ~ (member(X3,A2))))))) => cardinality(union(union(union(C,singleton(X1)),singleton(X2)),singleton(X3))) = int_sum(cardinality(C),int_3))))), inference(negated_conjecture, [status(cth)], [f10])).
+fof(f10_nnf, plain, ? [C,A0,A1,A2,X1,X2,X3] : ((((((((tag_set(C) = C & tag_set(A0) = A0) & tag_set(A1) = A1) & tag_set(A2) = A2) & tag_element(X1) = X1) & tag_element(X2) = X2) & tag_element(X3) = X3) & ((subset(C,A0) & (~(member(X1,A0)) & (subset(union(A0,singleton(X1)),A1) & (~(member(X2,A1)) & (subset(union(A1,singleton(X2)),A2) & ~(member(X3,A2))))))) & cardinality(union(union(union(C,singleton(X1)),singleton(X2)),singleton(X3))) != int_sum(cardinality(C),int_3)))), inference(nnf_transformation, [status(thm)], [f10_neg])).
+fof(f10_sk, plain, (((((((tag_set(sk1) = sk1 & tag_set(sk2) = sk2) & tag_set(sk3) = sk3) & tag_set(sk4) = sk4) & tag_element(sk5) = sk5) & tag_element(sk6) = sk6) & tag_element(sk7) = sk7) & ((subset(sk1,sk2) & (~(member(sk5,sk2)) & (subset(union(sk2,singleton(sk5)),sk3) & (~(member(sk6,sk3)) & (subset(union(sk3,singleton(sk6)),sk4) & ~(member(sk7,sk4))))))) & cardinality(union(union(union(sk1,singleton(sk5)),singleton(sk6)),singleton(sk7))) != int_sum(cardinality(sk1),int_3))), inference(skolemisation, [status(esa), new_symbols(skolem, [sk1,sk2,sk3,sk4,sk5,sk6,sk7])], [f10_nnf])).
+cnf(c30, plain, ~member(sk5,sk2), inference(cnf_transformation, [status(esa)], [f10_sk])).
+cnf(p2421, plain, ($false | ~spl433), inference(resolution, [status(thm)], [p2409, c30])).
+cnf(sct215, plain, (~spl433), inference(avatar_contradiction_clause, [status(thm)], [p2421])).
+fof(sdef88, definition, (spl88 <=> (member(sk6,sk3))), introduced(definition, [new_symbols(naming, [spl88])], [avatar_definition])).
+cnf(p365, plain, (member(sk6,sk3) | ~spl88), inference(avatar_component_clause, [status(thm)], [sdef88])).
+cnf(c32, plain, ~member(sk6,sk3), inference(cnf_transformation, [status(esa)], [f10_sk])).
+cnf(p2484, plain, ($false | ~spl88), inference(resolution, [status(thm)], [p365, c32])).
+cnf(sct226, plain, (~spl88), inference(avatar_contradiction_clause, [status(thm)], [p2484])).
+fof(sdef463, definition, (spl463 <=> (member(sk7,sk4))), introduced(definition, [new_symbols(naming, [spl463])], [avatar_definition])).
+cnf(p2514, plain, (member(sk7,sk4) | ~spl463), inference(avatar_component_clause, [status(thm)], [sdef463])).
+cnf(c34, plain, ~member(sk7,sk4), inference(cnf_transformation, [status(esa)], [f10_sk])).
+cnf(p2625, plain, ($false | ~spl463), inference(resolution, [status(thm)], [p2514, c34])).
+cnf(sct245, plain, (~spl463), inference(avatar_contradiction_clause, [status(thm)], [p2625])).
+cnf(p4021, plain, sF15 != int_sum(int_3,sF16) | sF15 = int_sum(int_3,sF16), inference(arithmetic_tautology, [status(thm)], [theory(arithmetic)])).
+fof(sdef376, definition, (spl376 <=> (intersection(sk1,sF7) = empty_set)), introduced(definition, [new_symbols(naming, [spl376])], [avatar_definition])).
+cnf(p1902, plain, (intersection(sk1,sF7) = empty_set | ~spl376), inference(avatar_component_clause, [status(thm)], [sdef376])).
+fof(f9, axiom, (! [A,B] : ((intersection(A,B) = empty_set => cardinality(union(A,B)) = int_sum(cardinality(A),cardinality(B))) & (cardinality(union(A,B)) = int_sum(cardinality(A),cardinality(B)) => intersection(A,B) = empty_set))), file('input', cardinality_union)).
+fof(f9_nnf, plain, ! [A,B] : (((intersection(A,B) != empty_set | cardinality(union(A,B)) = int_sum(cardinality(A),cardinality(B))) & (cardinality(union(A,B)) != int_sum(cardinality(A),cardinality(B)) | intersection(A,B) = empty_set))), inference(nnf_transformation, [status(thm)], [f9])).
+fof(f9_sk, plain, ! [A,B] : (((intersection(A,B) != empty_set | cardinality(union(A,B)) = int_sum(cardinality(A),cardinality(B))) & (cardinality(union(A,B)) != int_sum(cardinality(A),cardinality(B)) | intersection(A,B) = empty_set))), inference(skolemisation, [status(esa)], [f9_nnf])).
+cnf(c20, plain, intersection(X0,X1) != empty_set | cardinality(union(X0,X1)) = int_sum(cardinality(X0),cardinality(X1)), inference(cnf_transformation, [status(esa)], [f9_sk])).
+cnf(vppi16, plain, cardinality(sk1) = sF16, introduced(definition, [new_symbols(definition, [sF16])])).
+cnf(p59, plain, cardinality(sk1) = sF16, inference(function_definition, [status(thm)], [vppi16])).
+cnf(vppi7, plain, singleton(sk5) = sF7, introduced(definition, [new_symbols(definition, [sF7])])).
+cnf(vppi11, plain, union(sk1,sF7) = sF11, introduced(definition, [new_symbols(definition, [sF11])])).
+cnf(p54, plain, union(sk1,sF7) = sF11, inference(function_definition, [status(thm)], [vppi11])).
+fof(f16, axiom, ! [X1,X2] : tag_set(intersection(X1,X2)) = intersection(X1,X2), introduced(definition, [new_symbols(definition, [tag_set])])).
+fof(f16_nnf, plain, ! [X1,X2] : (tag_set(intersection(X1,X2)) = intersection(X1,X2)), inference(nnf_transformation, [status(thm)], [f16])).
+fof(f16_sk, plain, ! [X1,X2] : (tag_set(intersection(X1,X2)) = intersection(X1,X2)), inference(skolemisation, [status(esa)], [f16_nnf])).
+cnf(c41, plain, tag_set(intersection(X0,X1)) = intersection(X0,X1), inference(cnf_transformation, [status(esa)], [f16_sk])).
+fof(f3, axiom, (! [X,A,B] : ((member(X,intersection(A,B)) => (member(X,A) & member(X,B))) & ((member(X,A) & member(X,B)) => member(X,intersection(A,B))))), file('input', intersection)).
+fof(f3_nnf, plain, ! [X,A,B] : (((~(member(X,intersection(A,B))) | (member(X,A) & member(X,B))) & ((~(member(X,A)) | ~(member(X,B))) | member(X,intersection(A,B))))), inference(nnf_transformation, [status(thm)], [f3])).
+fof(f3_sk, plain, ! [X,A,B] : (((~(member(X,intersection(A,B))) | (member(X,A) & member(X,B))) & ((~(member(X,A)) | ~(member(X,B))) | member(X,intersection(A,B))))), inference(skolemisation, [status(esa)], [f3_nnf])).
+cnf(c7, plain, ~member(X0,intersection(X1,X2)) | member(X0,X2), inference(cnf_transformation, [status(esa)], [f3_sk])).
+fof(f0, axiom, (! [S] : (((! [X] : ((tag_element(X) = X) => ~ (member(X,S)))) => tag_set(S) = empty_set) & (S = empty_set => (! [X] : ~ (member(X,S)))))), file('input', empty_set)).
+fof(f0_nnf, plain, ! [S] : (((? [X] : ((tag_element(X) = X & member(X,S))) | tag_set(S) = empty_set) & (S != empty_set | ! [X] : (~(member(X,S)))))), inference(nnf_transformation, [status(thm)], [f0])).
+fof(f0_sk, plain, ! [S,X2] : ((((tag_element(sk0(S)) = sk0(S) & member(sk0(S),S)) | tag_set(S) = empty_set) & (S != empty_set | ~(member(X2,S))))), inference(skolemisation, [status(esa), new_symbols(skolem, [sk0])], [f0_nnf])).
+cnf(c1, plain, tag_set(X0) = empty_set | member(sk0(X0),X0), inference(cnf_transformation, [status(esa)], [f0_sk])).
+cnf(p77, plain, member(sk0(intersection(X0,X1)),X1) | tag_set(intersection(X0,X1)) = empty_set, inference(resolution, [status(thm)], [c7, c1])).
+cnf(p481, plain, member(sk0(intersection(X0,X1)),X1) | intersection(X0,X1) = empty_set, inference(demodulation, [status(thm)], [c41, p77])).
+cnf(c2_pre, plain, X0 != empty_set | ~member(X2,X0), inference(cnf_transformation, [status(esa)], [f0_sk])).
+cnf(c2, plain, ~member(X2,empty_set), inference(equality_resolution_with_deletion, [status(thm)], [c2_pre])).
+cnf(p482, plain, intersection(X0,empty_set) = empty_set, inference(resolution, [status(thm)], [p481, c2])).
+fof(f5, axiom, (! [S] : ((cardinality(S) = int_0 => tag_set(S) = empty_set) & (S = empty_set => cardinality(S) = int_0))), file('input', cardinality_empty_set)).
+fof(f5_nnf, plain, ! [S] : (((cardinality(S) != int_0 | tag_set(S) = empty_set) & (S != empty_set | cardinality(S) = int_0))), inference(nnf_transformation, [status(thm)], [f5])).
+fof(f5_sk, plain, ! [S] : (((cardinality(S) != int_0 | tag_set(S) = empty_set) & (S != empty_set | cardinality(S) = int_0))), inference(skolemisation, [status(esa)], [f5_nnf])).
+cnf(c13_pre, plain, X0 != empty_set | cardinality(X0) = int_0, inference(cnf_transformation, [status(esa)], [f5_sk])).
+cnf(c13, plain, cardinality(empty_set) = int_0, inference(equality_resolution_with_deletion, [status(thm)], [c13_pre])).
+cnf(p689_f0, plain, cardinality(union(X0,empty_set)) = int_sum(cardinality(X0),cardinality(empty_set)), inference(resolution, [status(thm)], [p482, c20])).
+cnf(p689, plain, cardinality(union(X0,empty_set)) = int_sum(cardinality(X0),int_0), inference(demodulation, [status(thm)], [p689_f0, c13])).
+cnf(p690, plain, cardinality(union(X0,empty_set)) = cardinality(X0), inference(evaluation, [status(thm)], [p689, theory(arithmetic)])).
+cnf(p48, plain, singleton(sk5) = sF7, inference(function_definition, [status(thm)], [vppi7])).
+fof(f7, axiom, (! [X,S] : ((intersection(singleton(X),S) = empty_set => cardinality(union(singleton(X),S)) = int_sum(cardinality(S),int_1)) & (cardinality(union(singleton(X),S)) = int_sum(cardinality(S),int_1) => intersection(singleton(X),S) = empty_set))), file('input', cardinality_intersection_2)).
+fof(f7_nnf, plain, ! [X,S] : (((intersection(singleton(X),S) != empty_set | cardinality(union(singleton(X),S)) = int_sum(cardinality(S),int_1)) & (cardinality(union(singleton(X),S)) != int_sum(cardinality(S),int_1) | intersection(singleton(X),S) = empty_set))), inference(nnf_transformation, [status(thm)], [f7])).
+fof(f7_sk, plain, ! [X,S] : (((intersection(singleton(X),S) != empty_set | cardinality(union(singleton(X),S)) = int_sum(cardinality(S),int_1)) & (cardinality(union(singleton(X),S)) != int_sum(cardinality(S),int_1) | intersection(singleton(X),S) = empty_set))), inference(skolemisation, [status(esa)], [f7_nnf])).
+cnf(c16, plain, intersection(singleton(X0),X1) != empty_set | cardinality(union(singleton(X0),X1)) = int_sum(cardinality(X1),int_1), inference(cnf_transformation, [status(esa)], [f7_sk])).
+cnf(p184, plain, intersection(singleton(X0),X1) != empty_set | cardinality(union(singleton(X0),X1)) = int_sum(int_1,cardinality(X1)), inference(polynomial_evaluation, [status(thm)], [c16, theory(arithmetic)])).
+cnf(p518_f0, plain, intersection(sF7,X0) != empty_set | cardinality(union(singleton(sk5),X0)) = int_sum(int_1,cardinality(X0)), inference(superposition, [status(thm)], [p48, p184])).
+cnf(p518, plain, intersection(sF7,X0) != empty_set | cardinality(union(sF7,X0)) = int_sum(int_1,cardinality(X0)), inference(demodulation, [status(thm)], [p518_f0, p48])).
+cnf(p1003_f0, plain, cardinality(union(sF7,empty_set)) = int_sum(int_1,cardinality(empty_set)), inference(resolution, [status(thm)], [p518, p482])).
+cnf(p1003, plain, cardinality(union(sF7,empty_set)) = int_sum(int_1,int_0), inference(demodulation, [status(thm)], [p1003_f0, c13])).
+cnf(p1004, plain, cardinality(union(sF7,empty_set)) = int_1, inference(evaluation, [status(thm)], [p1003, theory(arithmetic)])).
+cnf(p1736, plain, cardinality(sF7) = int_1, inference(superposition, [status(thm)], [p690, p1004])).
+cnf(p2627_f0, plain, (cardinality(union(sk1,sF7)) = int_sum(cardinality(sk1),cardinality(sF7)) | ~spl376), inference(resolution, [status(thm)], [p1902, c20])).
+cnf(p2627_f1, plain, (cardinality(union(sk1,sF7)) = int_sum(sF16,cardinality(sF7)) | ~spl376), inference(demodulation, [status(thm)], [p2627_f0, p59])).
+cnf(p2627_f2, plain, (cardinality(sF11) = int_sum(sF16,cardinality(sF7)) | ~spl376), inference(demodulation, [status(thm)], [p2627_f1, p54])).
+cnf(p2627, plain, (cardinality(sF11) = int_sum(sF16,int_1) | ~spl376), inference(demodulation, [status(thm)], [p2627_f2, p1736])).
+cnf(p2628, plain, (cardinality(sF11) = int_sum(int_1,sF16) | ~spl376), inference(polynomial_evaluation, [status(thm)], [p2627, theory(arithmetic)])).
+fof(sdef28, definition, (spl28 <=> (intersection(sF11,sF9) = empty_set)), introduced(definition, [new_symbols(naming, [spl28])], [avatar_definition])).
+cnf(p172, plain, (intersection(sF11,sF9) = empty_set | ~spl28), inference(avatar_component_clause, [status(thm)], [sdef28])).
+cnf(vppi9, plain, singleton(sk6) = sF9, introduced(definition, [new_symbols(definition, [sF9])])).
+cnf(vppi12, plain, union(sF11,sF9) = sF12, introduced(definition, [new_symbols(definition, [sF12])])).
+cnf(p55, plain, union(sF11,sF9) = sF12, inference(function_definition, [status(thm)], [vppi12])).
+cnf(p51, plain, singleton(sk6) = sF9, inference(function_definition, [status(thm)], [vppi9])).
+cnf(p519_f0, plain, intersection(sF9,X0) != empty_set | cardinality(union(singleton(sk6),X0)) = int_sum(int_1,cardinality(X0)), inference(superposition, [status(thm)], [p51, p184])).
+cnf(p519, plain, intersection(sF9,X0) != empty_set | cardinality(union(sF9,X0)) = int_sum(int_1,cardinality(X0)), inference(demodulation, [status(thm)], [p519_f0, p51])).
+cnf(p1012_f0, plain, cardinality(union(sF9,empty_set)) = int_sum(int_1,cardinality(empty_set)), inference(resolution, [status(thm)], [p519, p482])).
+cnf(p1012, plain, cardinality(union(sF9,empty_set)) = int_sum(int_1,int_0), inference(demodulation, [status(thm)], [p1012_f0, c13])).
+cnf(p1013, plain, cardinality(union(sF9,empty_set)) = int_1, inference(evaluation, [status(thm)], [p1012, theory(arithmetic)])).
+cnf(p1738, plain, cardinality(sF9) = int_1, inference(superposition, [status(thm)], [p690, p1013])).
+cnf(p3830_f0, plain, (cardinality(union(sF11,sF9)) = int_sum(cardinality(sF11),cardinality(sF9)) | ~spl28), inference(resolution, [status(thm)], [p172, c20])).
+cnf(p3830_f1, plain, (cardinality(sF12) = int_sum(cardinality(sF11),cardinality(sF9)) | ~spl28), inference(demodulation, [status(thm)], [p3830_f0, p55])).
+cnf(p3830, plain, (cardinality(sF12) = int_sum(cardinality(sF11),int_1) | ~spl28), inference(demodulation, [status(thm)], [p3830_f1, p1738])).
+cnf(p3831, plain, (cardinality(sF12) = int_sum(int_sum(int_1,sF16),int_1) | ~spl28 | ~spl376), inference(demodulation, [status(thm)], [p2628, p3830])).
+cnf(p3832, plain, (cardinality(sF12) = int_sum(int_2,sF16) | ~spl28 | ~spl376), inference(polynomial_evaluation, [status(thm)], [p3831, theory(arithmetic)])).
+fof(sdef32, definition, (spl32 <=> (intersection(sF12,sF13) = empty_set)), introduced(definition, [new_symbols(naming, [spl32])], [avatar_definition])).
+cnf(p179, plain, (intersection(sF12,sF13) = empty_set | ~spl32), inference(avatar_component_clause, [status(thm)], [sdef32])).
+cnf(vppi13, plain, singleton(sk7) = sF13, introduced(definition, [new_symbols(definition, [sF13])])).
+cnf(vppi14, plain, union(sF12,sF13) = sF14, introduced(definition, [new_symbols(definition, [sF14])])).
+cnf(p57, plain, union(sF12,sF13) = sF14, inference(function_definition, [status(thm)], [vppi14])).
+cnf(vppi15, plain, cardinality(sF14) = sF15, introduced(definition, [new_symbols(definition, [sF15])])).
+cnf(p58, plain, cardinality(sF14) = sF15, inference(function_definition, [status(thm)], [vppi15])).
+cnf(p56, plain, singleton(sk7) = sF13, inference(function_definition, [status(thm)], [vppi13])).
+cnf(p520_f0, plain, intersection(sF13,X0) != empty_set | cardinality(union(singleton(sk7),X0)) = int_sum(int_1,cardinality(X0)), inference(superposition, [status(thm)], [p56, p184])).
+cnf(p520, plain, intersection(sF13,X0) != empty_set | cardinality(union(sF13,X0)) = int_sum(int_1,cardinality(X0)), inference(demodulation, [status(thm)], [p520_f0, p56])).
+cnf(p1018_f0, plain, cardinality(union(sF13,empty_set)) = int_sum(int_1,cardinality(empty_set)), inference(resolution, [status(thm)], [p520, p482])).
+cnf(p1018, plain, cardinality(union(sF13,empty_set)) = int_sum(int_1,int_0), inference(demodulation, [status(thm)], [p1018_f0, c13])).
+cnf(p1019, plain, cardinality(union(sF13,empty_set)) = int_1, inference(evaluation, [status(thm)], [p1018, theory(arithmetic)])).
+cnf(p1740, plain, cardinality(sF13) = int_1, inference(superposition, [status(thm)], [p690, p1019])).
+cnf(p4012_f0, plain, (cardinality(union(sF12,sF13)) = int_sum(cardinality(sF12),cardinality(sF13)) | ~spl32), inference(resolution, [status(thm)], [p179, c20])).
+cnf(p4012_f1, plain, (cardinality(sF14) = int_sum(cardinality(sF12),cardinality(sF13)) | ~spl32), inference(demodulation, [status(thm)], [p4012_f0, p57])).
+cnf(p4012_f2, plain, (sF15 = int_sum(cardinality(sF12),cardinality(sF13)) | ~spl32), inference(demodulation, [status(thm)], [p4012_f1, p58])).
+cnf(p4012, plain, (sF15 = int_sum(cardinality(sF12),int_1) | ~spl32), inference(demodulation, [status(thm)], [p4012_f2, p1740])).
+cnf(p4013, plain, (sF15 = int_sum(int_sum(int_2,sF16),int_1) | ~spl28 | ~spl32 | ~spl376), inference(demodulation, [status(thm)], [p3832, p4012])).
+cnf(p4014, plain, (sF15 = int_sum(int_3,sF16) | ~spl28 | ~spl32 | ~spl376), inference(polynomial_evaluation, [status(thm)], [p4013, theory(arithmetic)])).
+cnf(p4022, plain, (sF15 = int_sum(int_3,sF16) | ~spl28 | ~spl32 | ~spl376), inference(resolution, [status(thm)], [p4021, p4014])).
+cnf(vppi17, plain, int_sum(sF16,int_3) = sF17, introduced(definition, [new_symbols(definition, [sF17])])).
+cnf(p60, plain, int_sum(sF16,int_3) = sF17, inference(function_definition, [status(thm)], [vppi17])).
+cnf(p72, plain, int_sum(int_3,sF16) = sF17, inference(polynomial_evaluation, [status(thm)], [p60, theory(arithmetic)])).
+cnf(c35, plain, cardinality(union(union(union(sk1,singleton(sk5)),singleton(sk6)),singleton(sk7))) != int_sum(cardinality(sk1),int_3), inference(cnf_transformation, [status(esa)], [f10_sk])).
+cnf(p61, plain, sF15 != sF17, inference(definition_folding, [status(thm)], [c35, vppi7, vppi11, vppi9, vppi12, vppi13, vppi14, vppi15, vppi16, vppi17])).
+cnf(p78, plain, sF15 != int_sum(int_3,sF16), inference(superposition, [status(thm)], [p72, p61])).
+cnf(p4023, plain, ($false | ~spl28 | ~spl32 | ~spl376), inference(resolution, [status(thm)], [p4022, p78])).
+cnf(sct302, plain, (~spl28 | ~spl32 | ~spl376), inference(avatar_contradiction_clause, [status(thm)], [p4023])).
+fof(sdef443, definition, (spl443 <=> (member(sk6,sk2))), introduced(definition, [new_symbols(naming, [spl443])], [avatar_definition])).
+cnf(p2452, plain, (member(sk6,sk2) | ~spl443), inference(avatar_component_clause, [status(thm)], [sdef443])).
+cnf(vppi8, plain, union(sk2,sF7) = sF8, introduced(definition, [new_symbols(definition, [sF8])])).
+cnf(p49, plain, union(sk2,sF7) = sF8, inference(function_definition, [status(thm)], [vppi8])).
+fof(f4, axiom, (! [X,A,B] : ((member(X,union(A,B)) => (member(X,A) | member(X,B))) & ((member(X,A) | member(X,B)) => member(X,union(A,B))))), file('input', union)).
+fof(f4_nnf, plain, ! [X,A,B] : (((~(member(X,union(A,B))) | (member(X,A) | member(X,B))) & ((~(member(X,A)) & ~(member(X,B))) | member(X,union(A,B))))), inference(nnf_transformation, [status(thm)], [f4])).
+fof(f4_sk, plain, ! [X,A,B] : (((~(member(X,union(A,B))) | (member(X,A) | member(X,B))) & ((~(member(X,A)) & ~(member(X,B))) | member(X,union(A,B))))), inference(skolemisation, [status(esa)], [f4_nnf])).
+cnf(c10, plain, member(X0,union(X1,X2)) | ~member(X0,X1), inference(cnf_transformation, [status(esa)], [f4_sk])).
+cnf(p79, plain, member(X0,sF8) | ~member(X0,sk2), inference(superposition, [status(thm)], [p49, c10])).
+cnf(p2485, plain, (member(sk6,sF8) | ~spl443), inference(resolution, [status(thm)], [p2452, p79])).
+fof(sdef439, definition, (spl439 <=> (member(sk6,sF8))), introduced(definition, [new_symbols(naming, [spl439])], [avatar_definition])).
+cnf(ssp482, plain, (~spl443 | spl439), inference(avatar_split_clause, [status(thm)], [p2485, sdef439])).
+cnf(p2442, plain, (member(sk6,sF8) | ~spl439), inference(avatar_component_clause, [status(thm)], [sdef439])).
+fof(f2, axiom, (! [A,B] : (subset(A,B) => (! [X] : (member(X,A) => member(X,B))))), file('input', subset)).
+fof(f2_nnf, plain, ! [A,B] : ((~(subset(A,B)) | ! [X] : ((~(member(X,A)) | member(X,B))))), inference(nnf_transformation, [status(thm)], [f2])).
+fof(f2_sk, plain, ! [A,B,X] : ((~(subset(A,B)) | (~(member(X,A)) | member(X,B)))), inference(skolemisation, [status(esa)], [f2_nnf])).
+cnf(c5, plain, ~subset(X0,X1) | ~member(X2,X0) | member(X2,X1), inference(cnf_transformation, [status(esa)], [f2_sk])).
+cnf(c31, plain, subset(union(sk2,singleton(sk5)),sk3), inference(cnf_transformation, [status(esa)], [f10_sk])).
+cnf(p50, plain, subset(sF8,sk3), inference(definition_folding, [status(thm)], [c31, vppi7, vppi8])).
+cnf(p120, plain, ~member(X0,sF8) | member(X0,sk3), inference(resolution, [status(thm)], [c5, p50])).
+cnf(p2498, plain, (member(sk6,sk3) | ~spl439), inference(resolution, [status(thm)], [p2442, p120])).
+cnf(ssp483, plain, (~spl439 | spl88), inference(avatar_split_clause, [status(thm)], [p2498, sdef88])).
+fof(sdef459, definition, (spl459 <=> (member(sk7,sk3))), introduced(definition, [new_symbols(naming, [spl459])], [avatar_definition])).
+cnf(p2507, plain, (member(sk7,sk3) | ~spl459), inference(avatar_component_clause, [status(thm)], [sdef459])).
+cnf(vppi10, plain, union(sk3,sF9) = sF10, introduced(definition, [new_symbols(definition, [sF10])])).
+cnf(p52, plain, union(sk3,sF9) = sF10, inference(function_definition, [status(thm)], [vppi10])).
+cnf(p80, plain, member(X0,sF10) | ~member(X0,sk3), inference(superposition, [status(thm)], [p52, c10])).
+cnf(p2603, plain, (member(sk7,sF10) | ~spl459), inference(resolution, [status(thm)], [p2507, p80])).
+fof(sdef471, definition, (spl471 <=> (member(sk7,sF10))), introduced(definition, [new_symbols(naming, [spl471])], [avatar_definition])).
+cnf(ssp520, plain, (~spl459 | spl471), inference(avatar_split_clause, [status(thm)], [p2603, sdef471])).
+fof(f1, axiom, (! [X,A] : ((member(X,singleton(A)) => tag_element(X) = tag_element(A)) & (X = A => member(X,singleton(A))))), file('input', singleton)).
+fof(f1_nnf, plain, ! [X,A] : (((~(member(X,singleton(A))) | tag_element(X) = tag_element(A)) & (X != A | member(X,singleton(A))))), inference(nnf_transformation, [status(thm)], [f1])).
+fof(f1_sk, plain, ! [X,A] : (((~(member(X,singleton(A))) | tag_element(X) = tag_element(A)) & (X != A | member(X,singleton(A))))), inference(skolemisation, [status(esa)], [f1_nnf])).
+cnf(c3, plain, ~member(X0,singleton(X1)) | tag_element(X0) = tag_element(X1), inference(cnf_transformation, [status(esa)], [f1_sk])).
+cnf(c26, plain, tag_element(sk5) = sk5, inference(cnf_transformation, [status(esa)], [f10_sk])).
+cnf(vppi4, plain, tag_element(sk5) = sF4, introduced(definition, [new_symbols(definition, [sF4])])).
+cnf(p43, plain, sF4 = sk5, inference(definition_folding, [status(thm)], [c26, vppi4])).
+cnf(p42, plain, tag_element(sk5) = sF4, inference(function_definition, [status(thm)], [vppi4])).
+cnf(p66, plain, tag_element(sk5) = sk5, inference(demodulation, [status(thm)], [p43, p42])).
+cnf(p115_f0, plain, ~member(X0,sF7) | tag_element(X0) = tag_element(sk5), inference(superposition, [status(thm)], [p48, c3])).
+cnf(p115, plain, ~member(X0,sF7) | tag_element(X0) = sk5, inference(demodulation, [status(thm)], [p115_f0, p66])).
+cnf(p499, plain, intersection(X0,sF7) = empty_set | tag_element(sk0(intersection(X0,sF7))) = sk5, inference(resolution, [status(thm)], [p481, p115])).
+cnf(c0, plain, tag_set(X0) = empty_set | tag_element(sk0(X0)) = sk0(X0), inference(cnf_transformation, [status(esa)], [f0_sk])).
+cnf(p940_f0, plain, intersection(X0,sF7) = empty_set | tag_set(intersection(X0,sF7)) = empty_set | sk5 = sk0(intersection(X0,sF7)), inference(superposition, [status(thm)], [p499, c0])).
+cnf(p940, plain, intersection(X0,sF7) = empty_set | sk5 = sk0(intersection(X0,sF7)), inference(demodulation, [status(thm)], [p940_f0, c41])).
+cnf(c6, plain, ~member(X0,intersection(X1,X2)) | member(X0,X1), inference(cnf_transformation, [status(esa)], [f3_sk])).
+cnf(p76, plain, member(sk0(intersection(X0,X1)),X0) | tag_set(intersection(X0,X1)) = empty_set, inference(resolution, [status(thm)], [c6, c1])).
+cnf(p451, plain, member(sk0(intersection(X0,X1)),X0) | intersection(X0,X1) = empty_set, inference(demodulation, [status(thm)], [c41, p76])).
+cnf(c29, plain, subset(sk1,sk2), inference(cnf_transformation, [status(esa)], [f10_sk])).
+cnf(p119, plain, ~member(X0,sk1) | member(X0,sk2), inference(resolution, [status(thm)], [c5, c29])).
+cnf(p458, plain, intersection(sk1,X0) = empty_set | member(sk0(intersection(sk1,X0)),sk2), inference(resolution, [status(thm)], [p451, p119])).
+cnf(p2609, plain, intersection(sk1,sF7) = empty_set | member(sk5,sk2), inference(superposition, [status(thm)], [p940, p458])).
+cnf(ssp521, plain, (spl376 | spl433), inference(avatar_split_clause, [status(thm)], [p2609, sdef376, sdef433])).
+fof(sdef467, definition, (spl467 <=> (member(sk7,sF8))), introduced(definition, [new_symbols(naming, [spl467])], [avatar_definition])).
+cnf(p2521, plain, (member(sk7,sF8) | ~spl467), inference(avatar_component_clause, [status(thm)], [sdef467])).
+cnf(p2659, plain, (member(sk7,sk3) | ~spl467), inference(resolution, [status(thm)], [p2521, p120])).
+cnf(ssp523, plain, (~spl467 | spl459), inference(avatar_split_clause, [status(thm)], [p2659, sdef459])).
+cnf(c27, plain, tag_element(sk6) = sk6, inference(cnf_transformation, [status(esa)], [f10_sk])).
+cnf(vppi5, plain, tag_element(sk6) = sF5, introduced(definition, [new_symbols(definition, [sF5])])).
+cnf(p45, plain, sF5 = sk6, inference(definition_folding, [status(thm)], [c27, vppi5])).
+cnf(p44, plain, tag_element(sk6) = sF5, inference(function_definition, [status(thm)], [vppi5])).
+cnf(p67, plain, tag_element(sk6) = sk6, inference(demodulation, [status(thm)], [p45, p44])).
+cnf(p116_f0, plain, ~member(X0,sF9) | tag_element(X0) = tag_element(sk6), inference(superposition, [status(thm)], [p51, c3])).
+cnf(p116, plain, ~member(X0,sF9) | tag_element(X0) = sk6, inference(demodulation, [status(thm)], [p116_f0, p67])).
+cnf(p505, plain, intersection(X0,sF9) = empty_set | tag_element(sk0(intersection(X0,sF9))) = sk6, inference(resolution, [status(thm)], [p481, p116])).
+cnf(p975_f0, plain, intersection(X0,sF9) = empty_set | tag_set(intersection(X0,sF9)) = empty_set | sk6 = sk0(intersection(X0,sF9)), inference(superposition, [status(thm)], [p505, c0])).
+cnf(p975, plain, intersection(X0,sF9) = empty_set | sk6 = sk0(intersection(X0,sF9)), inference(demodulation, [status(thm)], [p975_f0, c41])).
+cnf(c9, plain, ~member(X0,union(X1,X2)) | member(X0,X1) | member(X0,X2), inference(cnf_transformation, [status(esa)], [f4_sk])).
+cnf(p124, plain, ~member(X0,sF11) | member(X0,sk1) | member(X0,sF7), inference(superposition, [status(thm)], [p54, c9])).
+cnf(p618, plain, member(sk0(intersection(sF11,X0)),sk1) | member(sk0(intersection(sF11,X0)),sF7) | intersection(sF11,X0) = empty_set, inference(resolution, [status(thm)], [p124, p451])).
+cnf(p2690, plain, intersection(sF11,sF9) = empty_set | member(sk6,sk1) | member(sk0(intersection(sF11,sF9)),sF7), inference(superposition, [status(thm)], [p975, p618])).
+fof(sdef451, definition, (spl451 <=> (member(sk6,sk1))), introduced(definition, [new_symbols(naming, [spl451])], [avatar_definition])).
+fof(sdef503, definition, (spl503 <=> (member(sk0(intersection(sF11,sF9)),sF7))), introduced(definition, [new_symbols(naming, [spl503])], [avatar_definition])).
+cnf(ssp535, plain, (spl28 | spl451 | spl503), inference(avatar_split_clause, [status(thm)], [p2690, sdef28, sdef451, sdef503])).
+cnf(p2528, plain, (member(sk7,sF10) | ~spl471), inference(avatar_component_clause, [status(thm)], [sdef471])).
+cnf(c33, plain, subset(union(sk3,singleton(sk6)),sk4), inference(cnf_transformation, [status(esa)], [f10_sk])).
+cnf(p53, plain, subset(sF10,sk4), inference(definition_folding, [status(thm)], [c33, vppi9, vppi10])).
+cnf(p121, plain, ~member(X0,sF10) | member(X0,sk4), inference(resolution, [status(thm)], [c5, p53])).
+cnf(p2707, plain, (member(sk7,sk4) | ~spl471), inference(resolution, [status(thm)], [p2528, p121])).
+cnf(ssp539, plain, (~spl471 | spl463), inference(avatar_split_clause, [status(thm)], [p2707, sdef463])).
+cnf(c28, plain, tag_element(sk7) = sk7, inference(cnf_transformation, [status(esa)], [f10_sk])).
+cnf(vppi6, plain, tag_element(sk7) = sF6, introduced(definition, [new_symbols(definition, [sF6])])).
+cnf(p47, plain, sF6 = sk7, inference(definition_folding, [status(thm)], [c28, vppi6])).
+cnf(p46, plain, tag_element(sk7) = sF6, inference(function_definition, [status(thm)], [vppi6])).
+cnf(p68, plain, tag_element(sk7) = sk7, inference(demodulation, [status(thm)], [p47, p46])).
+cnf(p117_f0, plain, ~member(X0,sF13) | tag_element(X0) = tag_element(sk7), inference(superposition, [status(thm)], [p56, c3])).
+cnf(p117, plain, ~member(X0,sF13) | tag_element(X0) = sk7, inference(demodulation, [status(thm)], [p117_f0, p68])).
+cnf(p506, plain, intersection(X0,sF13) = empty_set | tag_element(sk0(intersection(X0,sF13))) = sk7, inference(resolution, [status(thm)], [p481, p117])).
+cnf(p984_f0, plain, intersection(X0,sF13) = empty_set | tag_set(intersection(X0,sF13)) = empty_set | sk7 = sk0(intersection(X0,sF13)), inference(superposition, [status(thm)], [p506, c0])).
+cnf(p984, plain, intersection(X0,sF13) = empty_set | sk7 = sk0(intersection(X0,sF13)), inference(demodulation, [status(thm)], [p984_f0, c41])).
+cnf(p125, plain, ~member(X0,sF12) | member(X0,sF11) | member(X0,sF9), inference(superposition, [status(thm)], [p55, c9])).
+cnf(p478, plain, intersection(sF12,X0) = empty_set | member(sk0(intersection(sF12,X0)),sF11) | member(sk0(intersection(sF12,X0)),sF9), inference(resolution, [status(thm)], [p451, p125])).
+cnf(p2772, plain, intersection(sF12,sF13) = empty_set | member(sk7,sF11) | member(sk0(intersection(sF12,sF13)),sF9), inference(superposition, [status(thm)], [p984, p478])).
+fof(sdef290, definition, (spl290 <=> (member(sk7,sF11))), introduced(definition, [new_symbols(naming, [spl290])], [avatar_definition])).
+fof(sdef521, definition, (spl521 <=> (member(sk0(intersection(sF12,sF13)),sF9))), introduced(definition, [new_symbols(naming, [spl521])], [avatar_definition])).
+cnf(ssp558, plain, (spl32 | spl290 | spl521), inference(avatar_split_clause, [status(thm)], [p2772, sdef32, sdef290, sdef521])).
+fof(sdef493, definition, (spl493 <=> (member(sk7,sF7))), introduced(definition, [new_symbols(naming, [spl493])], [avatar_definition])).
+cnf(p2662, plain, (member(sk7,sF7) | ~spl493), inference(avatar_component_clause, [status(thm)], [sdef493])).
+cnf(c11, plain, member(X0,union(X1,X2)) | ~member(X0,X2), inference(cnf_transformation, [status(esa)], [f4_sk])).
+cnf(p84, plain, member(X0,sF8) | ~member(X0,sF7), inference(superposition, [status(thm)], [p49, c11])).
+cnf(p2810, plain, (member(sk7,sF8) | ~spl493), inference(resolution, [status(thm)], [p2662, p84])).
+cnf(ssp568, plain, (~spl493 | spl467), inference(avatar_split_clause, [status(thm)], [p2810, sdef467])).
+fof(sdef292, definition, (spl292 <=> (member(sk7,sF9))), introduced(definition, [new_symbols(naming, [spl292])], [avatar_definition])).
+cnf(p1251, plain, (member(sk7,sF9) | ~spl292), inference(avatar_component_clause, [status(thm)], [sdef292])).
+cnf(p85, plain, member(X0,sF10) | ~member(X0,sF9), inference(superposition, [status(thm)], [p52, c11])).
+cnf(p2860, plain, (member(sk7,sF10) | ~spl292), inference(resolution, [status(thm)], [p1251, p85])).
+cnf(ssp570, plain, (~spl292 | spl471), inference(avatar_split_clause, [status(thm)], [p2860, sdef471])).
+cnf(p1253, plain, (member(sk7,sF11) | ~spl290), inference(avatar_component_clause, [status(thm)], [sdef290])).
+cnf(p2888, plain, (member(sk7,sk1) | member(sk7,sF7) | ~spl290), inference(resolution, [status(thm)], [p1253, p124])).
+fof(sdef489, definition, (spl489 <=> (member(sk7,sk1))), introduced(definition, [new_symbols(naming, [spl489])], [avatar_definition])).
+cnf(ssp573, plain, (~spl290 | spl489 | spl493), inference(avatar_split_clause, [status(thm)], [p2888, sdef489, sdef493])).
+cnf(p2473, plain, (member(sk6,sk1) | ~spl451), inference(avatar_component_clause, [status(thm)], [sdef451])).
+cnf(p3526, plain, (member(sk6,sk2) | ~spl451), inference(resolution, [status(thm)], [p2473, p119])).
+cnf(ssp668, plain, (~spl451 | spl443), inference(avatar_split_clause, [status(thm)], [p3526, sdef443])).
+cnf(p2692, plain, (member(sk0(intersection(sF11,sF9)),sF7) | ~spl503), inference(avatar_component_clause, [status(thm)], [sdef503])).
+cnf(p3828, plain, (intersection(sF11,sF9) = empty_set | member(sk6,sF7) | ~spl503), inference(superposition, [status(thm)], [p975, p2692])).
+fof(sdef455, definition, (spl455 <=> (member(sk6,sF7))), introduced(definition, [new_symbols(naming, [spl455])], [avatar_definition])).
+cnf(ssp738, plain, (~spl503 | spl28 | spl455), inference(avatar_split_clause, [status(thm)], [p3828, sdef28, sdef455])).
+cnf(p2774, plain, (member(sk0(intersection(sF12,sF13)),sF9) | ~spl521), inference(avatar_component_clause, [status(thm)], [sdef521])).
+cnf(p4010, plain, (intersection(sF12,sF13) = empty_set | member(sk7,sF9) | ~spl521), inference(superposition, [status(thm)], [p984, p2774])).
+cnf(ssp772, plain, (~spl521 | spl32 | spl292), inference(avatar_split_clause, [status(thm)], [p4010, sdef32, sdef292])).
+cnf(p2575, plain, (member(sk7,sk1) | ~spl489), inference(avatar_component_clause, [status(thm)], [sdef489])).
+cnf(p4026, plain, (member(sk7,sk2) | ~spl489), inference(resolution, [status(thm)], [p2575, p119])).
+fof(sdef479, definition, (spl479 <=> (member(sk7,sk2))), introduced(definition, [new_symbols(naming, [spl479])], [avatar_definition])).
+cnf(ssp774, plain, (~spl489 | spl479), inference(avatar_split_clause, [status(thm)], [p4026, sdef479])).
+cnf(p2546, plain, (member(sk7,sk2) | ~spl479), inference(avatar_component_clause, [status(thm)], [sdef479])).
+cnf(p4059, plain, (member(sk7,sF8) | ~spl479), inference(resolution, [status(thm)], [p2546, p79])).
+cnf(ssp779, plain, (~spl479 | spl467), inference(avatar_split_clause, [status(thm)], [p4059, sdef467])).
+cnf(p2501, plain, (member(sk6,sF7) | ~spl455), inference(avatar_component_clause, [status(thm)], [sdef455])).
+cnf(p4073, plain, (member(sk6,sF8) | ~spl455), inference(resolution, [status(thm)], [p2501, p84])).
+cnf(ssp780, plain, (~spl455 | spl439), inference(avatar_split_clause, [status(thm)], [p4073, sdef439])).
+cnf(sat_ref, plain, $false, inference(avatar_sat_refutation, [status(thm)], [ssp482, ssp483, ssp520, ssp521, ssp523, ssp535, ssp539, ssp558, ssp568, ssp570, ssp573, ssp668, ssp738, ssp772, ssp774, ssp779, ssp780, sct215, sct226, sct245, sct302])).
+% SZS output end Proof for input

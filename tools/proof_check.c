@@ -84,6 +84,7 @@
 // (step names, rule names, file() directives).
 #define PC_MAX_STEPS    262144
 #define PC_MAX_PARENTS  1024    // an AVATAR closing step cites every split record
+#define PC_ERASED_CLOSE_LIMIT 8192
 #define PC_AUG_PAIRS    64      // axiom pairs the augmented completion adds
 #define PC_ENTAIL_CAP   1500    // saturation step cap per entailment (default)
 
@@ -189,6 +190,10 @@ static int pc_nnf_step_matches(Term parent, Term conclusion) {
   u64 mark = HEAP_NEXT;
   Term normal = fol_nnf_bounded(parent, 65536u);
   int matches = normal != 0 && pc_alpha_eq(normal, conclusion);
+  if (!matches) {
+    normal = fol_nnf_vampire_bounded(parent, 65536u);
+    matches = normal != 0 && pc_alpha_eq(normal, conclusion);
+  }
   HEAP_NEXT = mark;
   return matches;
 }
@@ -414,8 +419,8 @@ static double pc_cnf_est(Term f) {
 // unsubstituted -- as the unifier and renamer did -- makes a saturation
 // derive what its clauses do not entail (p(sk(X1..X17)) resolved at
 // X1 := a stays p(sk(X1..X17))), so saturation leaves these clauses out
-// and a missed walker costs completeness only.  The parse curries wide
-// functors (pc_curry), but clausification still builds them: a Skolem
+// and a missed walker costs completeness only. The parser preserves wide
+// predicate heads and curries wide functions. Clausification may build a Skolem
 // term over more than REWRITE_MAX_ARITY universals, a Tseitin name over
 // as many free variables.
 // Clausify one closed formula and saturate it within `cap` seconds;
@@ -451,10 +456,13 @@ static AtpStatus pc_saturate(Term conj, double cap, int ordered) {
   }
   nc = kept;
   CnfState *s = cnf_init(pc_refute_steps ? pc_refute_steps : pc_cap);
-  // Step replay must not depend on the AVATAR splitting env: the
-  // checker's per-step refutations are tiny and want the plain
-  // deterministic calculus.
+  // Replay global subsumption and inner rewriting from the cited premises
+  // with the plain calculus even if the solver's environment is still in effect.
   cnf_set_avatar(s, 0u);
+  if (s != NULL) {
+    s->gs_on = 0u;
+    s->irw = 0u;
+  }
   static u32 *kw = NULL, *kp = NULL;
   static u32 kn = 0u;
   static KboConfig kbo;
@@ -1173,7 +1181,7 @@ static int pc_prop_clause(PcProp *p, Term f, int neg, int *taut) {
 // solver variable v): 1 satisfiable, 0 unsatisfiable, -1 past the
 // conflict budget or out of memory.
 #define PC_PROP_CONFLICTS 20000000u
-static int pc_prop_cdcl(const PcProp *p) {
+static int pc_prop_cdcl(const PcProp *p, u32 conflicts) {
   Cdcl    *c    = cdcl_new();
   CdclLit *lits = NULL;
   int      r    = -1;
@@ -1200,7 +1208,7 @@ static int pc_prop_cdcl(const PcProp *p) {
       goto done;
     }
   }
-  r = c->ok ? cdcl_solve(c, NULL, 0u, PC_PROP_CONFLICTS) : 0;
+  r = c->ok ? cdcl_solve(c, NULL, 0u, conflicts) : 0;
 done:
   free(lits);
   cdcl_free(c);
@@ -1433,7 +1441,7 @@ static int pc_prop_entails(Term *parents, int np, Term concl) {
   int v = PC_UNKNOWN;
   if (ok) {
     p->start[p->nc] = p->nl;
-    int r = pc_prop_cdcl(p);
+    int r = pc_prop_cdcl(p, PC_PROP_CONFLICTS);
     v = (r == 0) ? PC_VALID : (r == 1 && !p->abstracted) ? PC_INVALID
                                                          : PC_UNKNOWN;
   }
@@ -1625,6 +1633,29 @@ static Term pc_lit_atom(Term l, int *neg) {
   return *neg ? term_ctr_at(l, 0) : l;
 }
 
+// A ground clause valid in the theory of equality: congruence closure
+// (src/fol/scc.c) refutes its negated literals.  The premise-free
+// theory(equality) steps of Vampire's acc=on conflicts are such clauses.
+static int pc_cc_valid(Term concl) {
+  Term lits[PC_SUP_LITS];
+  int n = 0;
+  if (concl == 0 || pc_max_var(concl) != 0u || !pc_clause_lits(concl, lits, &n) || n == 0) {
+    return 0;
+  }
+  FolScc *cc = fol_scc_new();
+  if (cc == NULL) {
+    return 0;
+  }
+  for (int i = 0; i < n; i++) {
+    int neg;
+    Term a = pc_lit_atom(lits[i], &neg);
+    fol_scc_add(cc, (FolLit){ .atom = a, .sign = (u8)(neg ? 0u : 1u) }, i);
+  }
+  int ok = !cc->oom && fol_scc_unsat(cc);
+  fol_scc_free(cc);
+  return ok;
+}
+
 // Some instance of the literals r[k..nr) under `sub` lies in c[0..nc).
 static int pc_lits_subsume(const Term *r, int k, int nr, const Term *c, int nc,
                            const RewriteSubst *sub) {
@@ -1727,11 +1758,23 @@ static int pc_clause_res(const Term *la, int na, const Term *lb, int nb,
 static int pc_clause_sup(Term pa, Term pb, Term concl) {
   Term la[PC_SUP_LITS], lb[PC_SUP_LITS], lc[PC_SUP_LITS];
   int  na = 0, nb = 0, nc = 0;
+  int  empty = concl == 0 || pc_is_false(concl);
   if (!pc_clause_lits(pa, la, &na) || !pc_clause_lits(pb, lb, &nb) ||
-      !pc_clause_lits(concl, lc, &nc) || na + nb - 1 > PC_SUP_LITS ||
+      (!empty && !pc_clause_lits(concl, lc, &nc)) || na + nb - 1 > PC_SUP_LITS ||
       pc_max_var(pa) > REWRITE_MAX_VAR / 2 ||
       pc_max_var(pb) > REWRITE_MAX_VAR / 2) {
     return PC_UNKNOWN;
+  }
+  if (empty) {
+    // Wide unit pivots cannot fall back to saturation. Require the two
+    // cited units themselves to unify with opposite signs.
+    int neg;
+    if (na != 1 || nb != 1 ||
+        term_ctr_n(pc_lit_atom(la[0], &neg)) <= REWRITE_MAX_ARITY ||
+        term_ctr_n(pc_lit_atom(lb[0], &neg)) <= REWRITE_MAX_ARITY) {
+      return PC_UNKNOWN;
+    }
+    return pc_clause_res(la, na, lb, nb, NULL, 0);
   }
   if (pc_clause_res(la, na, lb, nb, lc, nc) == PC_VALID) {
     return PC_VALID;
@@ -1839,6 +1882,9 @@ static int pc_entails(Term *parents_in, int np, Term concl_in) {
   {
     int pv = pc_prop_entails(parents, np, concl);
     if (pv != PC_UNKNOWN) return pv;
+  }
+  if (np == 0 && pc_cc_valid(concl)) {
+    return PC_VALID;
   }
   // After a heap relocation the handles are re-fetched from pc_steps --
   // valid only when the caller's conclusion IS the current step's formula.
@@ -1999,8 +2045,7 @@ static int pc_entails(Term *parents_in, int np, Term concl_in) {
       return v;
     }
   }
-  if (np == 2 && concl != 0 && !pc_is_false(concl) &&
-      pc_clause_sup(parents[0], parents[1], concl) == PC_VALID) {
+  if (np == 2 && pc_clause_sup(parents[0], parents[1], concl) == PC_VALID) {
     return PC_VALID;
   }
 fo_route:
@@ -2026,12 +2071,13 @@ fo_route:
 // ===================================================================
 
 enum { R_INPUT, R_INSTANTIATE, R_NEGCONJ, R_SKOLEMIZE,
-       R_CONSEQUENCE, R_DEDUCTION, R_HORN, R_UNKNOWN };
+       R_CONSEQUENCE, R_DEDUCTION, R_HORN, R_EP_AXIOM, R_UNKNOWN };
 enum { PC_ST_NONE, PC_ST_THM, PC_ST_ESA, PC_ST_CTH };
 enum { PC_ROLE_AXIOM, PC_ROLE_CONJ, PC_ROLE_NEGCONJ, PC_ROLE_PLAIN,
        PC_ROLE_OTHER };
 
 #define PC_MAX_NEWSYMS 16
+#define PC_ERASED_NEWSYMS 32
 // new_symbols(kind, [...]) kinds.
 enum { PC_NS_NONE, PC_NS_SKOLEM, PC_NS_DEFINITION, PC_NS_OTHER };
 
@@ -2061,6 +2107,22 @@ typedef struct {
   char *sk_term;              // skolemize(Var, T): T's text, or NULL
   int   n_sk_ann;             // skolemize(...) annotations seen
   u8    open_fof;             // a fof formula with FREE variables
+  u8    exact_fof_file;        // a FOF record with exact file(path, name)
+  char *thf_info;              // optional useful_info on a conjecture file record
+  u8    exact_fof_definition;  // FOF introduced(definition, [new_symbols(definition, [symbol])])
+  u8    avatar_definition;
+  u8    exact_avatar_definition;
+  u8    exact_thf_inference;
+  u8    erased_normalization;
+  u8    erased_theory;
+  u8    erased_theory_axiom;
+  u8    erased_skolems;
+  u8    erased_predicate;      // FOF predicate equivalence before Skolemization
+  u8    erased_fof_fold;       // FOF naming transformation, distinct from ground CNF folds
+  u8    erased_naming;         // Exact CNF inference declaring fresh predicates
+  u8    erased_definition;     // Exact plain CNF introduction, checked by erased TFF replay only
+  u8    erased_ifeq;           // CNF axiom introduced(definition), only for Horn projection
+  u8    erased_record;
 } PcStep;
 
 static PcStep *pc_steps = NULL;
@@ -2074,11 +2136,16 @@ static int pc_is_cur_step_formula(Term f) {
 static int *pc_name_ht = NULL;
 static u32  pc_name_ht_n = 0;
 // Records the record splitter could NOT turn into a PcStep (parse
-// failure, token/step overflow, non-fof/cnf content).  Any skipped
+// failure, token/step overflow, unsupported record kind).  Any skipped
 // record caps the whole-proof verdict at Unknown: a proof this checker
 // cannot fully read must never be VerifiedGood -- the 2026 entry
 // silently dropped such records and verified the remainder.
 static int pc_nskipped = 0;
+enum { PC_TFF_UNREAD, PC_TFF_FORMULA, PC_TFF_DECLARATION, PC_TFF_KIND_COUNT };
+static int  pc_tff_seen;
+static int  pc_tff_proof[PC_TFF_KIND_COUNT];
+static int  pc_tff_problem[PC_TFF_KIND_COUNT];
+static char pc_tff_source[PC_NAME];
 // A cited parent name that resolves to NO step: per-step abstain (the
 // annotation grammar has forms this parser does not model), and it also
 // disables the Skolem outside-the-cone violation (the cone may be
@@ -2100,6 +2167,7 @@ static int    pc_prob_cap = 0;
 static int    pc_nprob = 0;
 static int    pc_prob_unparsed = 0;   // problem records we could not read
 static int    pc_prob_state = 0;      // 0 not tried, 1 loaded, -1 unavailable
+static int    pc_prob_direct_text;    // single original file without embedded NULs
 static char   pc_prob_directive[PC_NAME]; // the directive path loaded
 static char   pc_proof_dir[1024];     // directory of the proof file, or ""
 
@@ -2464,6 +2532,7 @@ static int pc_rule_of(const char *r) {
   if (strcmp(r, "consequence") == 0)        return R_CONSEQUENCE;
   if (strcmp(r, "deduction") == 0)          return R_DEDUCTION;
   if (strcmp(r, "horn") == 0)               return R_HORN;
+  if (strcmp(r, "equality_proxy_axiom") == 0) return R_EP_AXIOM;
   return R_UNKNOWN;
 }
 
@@ -2513,10 +2582,11 @@ static void pc_index_steps(void) {
 //          | "distinct"
 // Each node keeps its source span so annotation sub-terms (the Skolem
 // term of skolemize(Var, T)) can be re-parsed as formulas' terms.
-#define PC_GT_MAXKIDS 4096   // an AVATAR closing record cites every split record
+#define PC_GT_MAXKIDS PC_ERASED_CLOSE_LIMIT
 typedef struct PcGt {
   char functor[PC_NAME];      // "" for a list
   u8   is_list;
+  u8   lossy;
   struct PcGt **kid;
   int  nkid;
   const char *b, *e;          // source span [b, e)
@@ -2571,9 +2641,19 @@ static PcGt *pc_gt_parse(const char **ps, int depth) {
     int k = 0;
     if (*s == '\'' || *s == '"') {
       char q = *s++;
+      g->lossy = q == '"';
       while (*s && *s != q) {
-        if (*s == '\\' && s[1]) s++;
-        if (k < PC_NAME - 1) g->functor[k++] = *s;
+        if (*s == '\\' && s[1]) {
+          s++;
+          if (*s != q && *s != '\\') {
+            g->lossy = 1;
+          }
+        }
+        if (k < PC_NAME - 1) {
+          g->functor[k++] = *s;
+        } else {
+          g->lossy = 1;
+        }
         s++;
       }
       if (*s != q) { pc_gt_free(g); return NULL; }
@@ -2581,7 +2661,11 @@ static PcGt *pc_gt_parse(const char **ps, int depth) {
     } else {
       while (*s && (isalnum((unsigned char)*s) || *s == '_' || *s == '$' ||
                     *s == '.' || *s == '-' || *s == '+')) {
-        if (k < PC_NAME - 1) g->functor[k++] = *s;
+        if (k < PC_NAME - 1) {
+          g->functor[k++] = *s;
+        } else {
+          g->lossy = 1;
+        }
         s++;
       }
       if (k == 0) { pc_gt_free(g); return NULL; }
@@ -2591,10 +2675,14 @@ static PcGt *pc_gt_parse(const char **ps, int depth) {
     if (*s == '(') {
       s++;
       if (!pc_gt_args(g, &s, ')', depth)) { pc_gt_free(g); return NULL; }
+      if (g->nkid == 0) {
+        g->lossy = 1;
+      }
     }
   }
   s = pc_gt_ws(s);
   if (*s == ':' && !(s[1] == '=')) {   // name:details (parent_info)
+    g->lossy = 1;
     s++;
     PcGt *d = pc_gt_parse(&s, depth + 1);
     if (d == NULL) { pc_gt_free(g); return NULL; }
@@ -2613,7 +2701,13 @@ static char *pc_span_dup(const char *b, const char *e) {
   return r;
 }
 static void pc_add_parent(PcStep *st, const char *nm) {
-  if (st->n_parents >= PC_MAX_PARENTS) { st->par_compound = 1; return; }
+  // Only an exact AVATAR close can use the larger citation list. Its
+  // typed checker reads the dynamic parent indices directly.
+  int closing = st->exact_thf_inference && strcmp(st->rule_name, "avatar_sat_refutation") == 0;
+  if (st->n_parents >= (closing ? PC_ERASED_CLOSE_LIMIT : PC_MAX_PARENTS)) {
+    st->par_compound = 1;
+    return;
+  }
   if ((st->n_parents & 7) == 0) {
     char **np = (char **)realloc(st->parents, (size_t)(st->n_parents + 8) * sizeof(char *));
     int *pi = (int *)realloc(st->par, (size_t)(st->n_parents + 8) * sizeof(int));
@@ -2627,6 +2721,10 @@ static void pc_add_parent(PcStep *st, const char *nm) {
     st->par = pi;
   }
   st->parents[st->n_parents] = strdup(nm);
+  if (!st->parents[st->n_parents]) {
+    st->par_compound = 1;
+    return;
+  }
   st->par[st->n_parents] = -1;
   st->n_parents++;
 }
@@ -2641,9 +2739,12 @@ static void pc_gt_new_symbols(const PcGt *g, PcStep *st) {
   if (st->ns_kind == PC_NS_NONE) st->ns_kind = k;
   const PcGt *l = g->kid[1];
   if (!l->is_list) return;
+  int limit = k == PC_NS_SKOLEM ? PC_ERASED_NEWSYMS : PC_MAX_NEWSYMS;
   for (int i = 0; i < l->nkid; i++) {
     if (l->kid[i]->is_list || l->kid[i]->nkid != 0) continue;
-    if (st->n_new_syms >= PC_MAX_NEWSYMS) break;
+    if (st->n_new_syms >= limit) {
+      break;
+    }
     if ((st->n_new_syms & 3) == 0) {
       char **ns = (char **)realloc(st->new_syms, (size_t)(st->n_new_syms + 4) * sizeof(char *));
       if (ns == NULL) break;
@@ -2684,11 +2785,100 @@ static void pc_gt_info(const PcGt *info, PcStep *st) {
   }
 }
 
+static int pc_gt_definition_kind(const PcGt *g, int avatar, const char *kind) {
+  if (g->lossy || g->nkid != 2 + avatar || g->kid[0]->lossy || g->kid[0]->is_list ||
+      g->kid[0]->nkid != 0 || strcmp(g->kid[0]->functor, "definition") != 0) {
+    return 0;
+  }
+  if (avatar) {
+    const PcGt *marker = g->kid[2];
+    if (marker->lossy || !marker->is_list || marker->nkid != 1 || marker->kid[0]->lossy ||
+        marker->kid[0]->is_list || marker->kid[0]->nkid != 0 ||
+        strcmp(marker->kid[0]->functor, "avatar_definition") != 0) {
+      return 0;
+    }
+  }
+  const PcGt *annotations = g->kid[1];
+  if (annotations->lossy || !annotations->is_list || annotations->nkid != 1) {
+    return 0;
+  }
+  const PcGt *symbols = annotations->kid[0];
+  if (symbols->lossy || symbols->is_list || symbols->nkid != 2 ||
+      strcmp(symbols->functor, "new_symbols") != 0 || symbols->kid[0]->lossy ||
+      symbols->kid[0]->is_list || symbols->kid[0]->nkid != 0 ||
+      strcmp(symbols->kid[0]->functor, kind) != 0) {
+    return 0;
+  }
+  const PcGt *names = symbols->kid[1];
+  return !names->lossy && names->is_list && names->nkid == 1 &&
+         !names->kid[0]->lossy && !names->kid[0]->is_list && names->kid[0]->nkid == 0;
+}
+
+static int pc_gt_single_definition(const PcGt *g, int avatar) {
+  return pc_gt_definition_kind(g, avatar, avatar ? "naming" : "definition");
+}
+
+static int pc_gt_thf_atom(const PcGt *g, const char *name) {
+  return !g->lossy && !g->is_list && g->nkid == 0 &&
+         (name == NULL || strcmp(g->functor, name) == 0);
+}
+
+static int pc_gt_thf_inference(const PcGt *g, const char *kind, int max_symbols) {
+  if (g->lossy || g->nkid != 3 || !pc_gt_thf_atom(g->kid[0], NULL)) {
+    return 0;
+  }
+  const PcGt *info = g->kid[1];
+  const PcGt *parents = g->kid[2];
+  int limit = pc_gt_thf_atom(g->kid[0], "avatar_sat_refutation") ? PC_ERASED_CLOSE_LIMIT : 32;
+  if (!info->is_list || info->lossy || info->nkid < 1 || info->nkid > 2 ||
+      !parents->is_list || parents->lossy || parents->nkid < 1 || parents->nkid > limit) {
+    return 0;
+  }
+  const PcGt *status = info->kid[0];
+  if (status->lossy || status->is_list || status->nkid != 1 ||
+      strcmp(status->functor, "status") != 0 || !pc_gt_thf_atom(status->kid[0], NULL)) {
+    return 0;
+  }
+  if (info->nkid == 2) {
+    const PcGt *fresh = info->kid[1];
+    if (fresh->lossy || fresh->is_list || fresh->nkid != 2 ||
+        strcmp(fresh->functor, "new_symbols") != 0 || !pc_gt_thf_atom(fresh->kid[0], kind)) {
+      return 0;
+    }
+    const PcGt *symbols = fresh->kid[1];
+    if (!symbols->is_list || symbols->lossy || symbols->nkid < 1 || symbols->nkid > max_symbols) {
+      return 0;
+    }
+    for (int i = 0; i < symbols->nkid; i++) {
+      if (!pc_gt_thf_atom(symbols->kid[i], NULL)) {
+        return 0;
+      }
+    }
+  }
+  for (int i = 0; i < parents->nkid; i++) {
+    if (!pc_gt_thf_atom(parents->kid[i], NULL)) {
+      return 0;
+    }
+    for (int j = 0; j < i; j++) {
+      if (strcmp(parents->kid[i]->functor, parents->kid[j]->functor) == 0) {
+        return 0;
+      }
+    }
+  }
+  return 1;
+}
+
+#ifndef THVM_ATP_CLI_NO_MAIN
+static const PcGt *pc_tff_source_file(const PcGt *src);
+static int pc_tff_gt(const PcGt *g, const char *name, int arity);
+static int pc_tff_theory_arithmetic(const PcGt *citation);
+#endif
+
 // Fill rule / parents / status / new_symbols / skolemize / file-directive
 // fields from the record's source term (file(...), inference(...),
 // introduced(...)).  An unreadable source leaves rule = R_UNKNOWN with
 // no parents and par_compound set, which can only abstain.
-static void pc_parse_source(const char *src, PcStep *st) {
+static void pc_parse_source(const char *src, PcStep *st, int exact_fof_source) {
   st->rule = R_UNKNOWN;
   st->n_parents = 0;
   st->new_sym[0] = '\0';
@@ -2706,6 +2896,10 @@ static void pc_parse_source(const char *src, PcStep *st) {
     snprintf(st->src_file, PC_NAME, "%s", g->kid[0]->functor);
     if (g->nkid >= 2 && !g->kid[1]->is_list && g->kid[1]->nkid == 0)
       snprintf(st->src_name, PC_NAME, "%s", g->kid[1]->functor);
+    st->exact_fof_file = exact_fof_source && !g->lossy && g->nkid == 2 &&
+                         !g->kid[0]->lossy && !g->kid[0]->is_list && g->kid[0]->nkid == 0 &&
+                         !g->kid[1]->lossy && !g->kid[1]->is_list && g->kid[1]->nkid == 0 &&
+                         st->src_file[0] != '\0' && st->src_name[0] != '\0';
     pc_gt_free(g);
     return;
   }
@@ -2719,12 +2913,26 @@ static void pc_parse_source(const char *src, PcStep *st) {
   if (strcmp(g->functor, "introduced") == 0) {
     st->rule = R_INPUT;
     st->introduced = 1;
+    st->erased_ifeq = !g->lossy && g->nkid == 1 && pc_gt_thf_atom(g->kid[0], "definition");
+    st->erased_theory_axiom = exact_fof_source && !g->lossy && g->nkid == 2 &&
+                               pc_gt_thf_atom(g->kid[0], "theory_axiom") &&
+                               g->kid[1]->is_list && !g->kid[1]->lossy && g->kid[1]->nkid == 0;
+    st->erased_predicate = exact_fof_source && pc_gt_definition_kind(g, 0, "naming");
+    st->erased_definition = pc_gt_single_definition(g, 0);
+    st->exact_fof_definition = exact_fof_source && st->erased_definition;
+    st->exact_avatar_definition = exact_fof_source && pc_gt_single_definition(g, 1);
     for (int i = 1; i < g->nkid; i++) {
       const PcGt *l = g->kid[i];
       if (!l->is_list) continue;
-      for (int j = 0; j < l->nkid; j++)
-        if (!l->kid[j]->is_list && strcmp(l->kid[j]->functor, "new_symbols") == 0)
-          pc_gt_new_symbols(l->kid[j], st);
+      for (int j = 0; j < l->nkid; j++) {
+        const PcGt *item = l->kid[j];
+        if (!item->is_list && strcmp(item->functor, "new_symbols") == 0) {
+          pc_gt_new_symbols(item, st);
+        }
+        if (!item->is_list && strcmp(item->functor, "avatar_definition") == 0) {
+          st->avatar_definition = 1;
+        }
+      }
     }
     pc_gt_free(g);
     return;
@@ -2734,17 +2942,53 @@ static void pc_parse_source(const char *src, PcStep *st) {
     pc_gt_free(g);
     return;
   }
+  st->exact_thf_inference = pc_gt_thf_inference(g, "skolem", 1);
   snprintf(st->rule_name, PC_NAME, "%s", g->kid[0]->functor);
   st->rule = pc_rule_of(st->rule_name);
   // status(thm|esa|cth): the step's semantic claim(s); new_symbols;
   // the skolemize(Var, T) witness annotation.
   pc_gt_info(g->kid[1], st);
+  if (st->ns_kind == PC_NS_DEFINITION && strcmp(st->rule_name, "cnf_transformation") == 0 &&
+      st->n_ns_ann == 1 && st->n_new_syms > 0 && pc_gt_thf_inference(g, "definition", PC_MAX_NEWSYMS)) {
+    st->erased_naming = g->kid[1]->kid[1]->kid[1]->nkid == st->n_new_syms;
+  }
+  if (st->ns_kind == PC_NS_SKOLEM && pc_gt_thf_inference(g, "skolem", PC_ERASED_NEWSYMS)) {
+    st->erased_skolems = g->kid[1]->kid[1]->kid[1]->nkid == st->n_new_syms;
+  }
   // Parents: the THIRD argument.  A compound parent (a nested inference,
   // an unnamed intermediate) cannot be resolved to a record: flag it so
   // countermodels over the partial premise set never become verdicts.
   // theory(equality) cites built-in equality, which every route has; any
-  // other theory (arithmetic) is a premise no route here models.
+  // other theory remains opaque outside the typed checking paths.
   const PcGt *pl = g->kid[2];
+#ifndef THVM_ATP_CLI_NO_MAIN
+  // Keep the compound citation opaque to ordinary FOF replay.
+  const PcGt *file = pc_tff_source_file(g);
+  if (exact_fof_source && file != NULL) {
+    st->erased_normalization = 1;
+    snprintf(st->src_file, PC_NAME, "%s", file->kid[0]->functor);
+    snprintf(st->src_name, PC_NAME, "%s", file->kid[1]->functor);
+  }
+  const PcGt *info = g->kid[1];
+  if (pc_tff_gt(g, "inference", 3) && pc_gt_thf_atom(g->kid[0], NULL) &&
+      !info->lossy && info->is_list && info->nkid == 1 &&
+      pc_tff_gt(info->kid[0], "status", 1) && pc_gt_thf_atom(info->kid[0]->kid[0], "thm") &&
+      pl->is_list && !pl->lossy) {
+    int equality = pc_gt_thf_atom(g->kid[0], "theory_tautology_sat_conflict") &&
+                   pl->nkid == 1 && pc_tff_gt(pl->kid[0], "theory", 1) &&
+                   pc_gt_thf_atom(pl->kid[0]->kid[0], "equality");
+    int lemma = pc_gt_thf_atom(g->kid[0], "arithmetic_tautology") && pl->nkid == 1;
+    int eval = (pc_gt_thf_atom(g->kid[0], "evaluation") ||
+                pc_gt_thf_atom(g->kid[0], "theory_instantiation") ||
+                pc_gt_thf_atom(g->kid[0], "inequality_normalization") ||
+                pc_gt_thf_atom(g->kid[0], "theory_flattening") ||
+                pc_gt_thf_atom(g->kid[0], "gaussian_variable_elimination") ||
+                pc_gt_thf_atom(g->kid[0], "polynomial_evaluation")) &&
+               pl->nkid == 2 && pc_gt_thf_atom(pl->kid[0], NULL);
+    st->erased_theory = equality ||
+        ((lemma || eval) && pc_tff_theory_arithmetic(pl->kid[pl->nkid - 1]));
+  }
+#endif
   if (!pl->is_list) {
     st->par_compound = 1;
   } else {
@@ -2786,7 +3030,7 @@ static void pc_name_copy(char *out, const char *nm) {
 // (), [] and quotes).  Each returned args[i] is heap-allocated (caller
 // frees) and carries the FULL argument -- the old fixed 8K buffers
 // silently truncated large formulas, which corrupted the record instead
-// of failing it.  Returns the argument count (clamped to max).
+// of failing it.  Returns the count (clamped to max), or -1 on allocation failure.
 static int pc_split_args(const char *s, char **args, int max) {
   int depth = 0, na = 0;
   const char *seg = s;
@@ -2806,7 +3050,13 @@ static int pc_split_args(const char *s, char **args, int max) {
     if (na < max) {
       size_t ln = (size_t)(p - seg);
       char *b = (char *)malloc(ln + 1);
-      if (b == NULL) return na;      // short count reads as parse failure
+      if (b == NULL) {
+        for (int i = 0; i < na; i++) {
+          free(args[i]);
+          args[i] = NULL;
+        }
+        return -1;
+      }
       memcpy(b, seg, ln);
       b[ln] = '\0';
       args[na] = b;
@@ -2833,11 +3083,40 @@ static int pc_role_of(const char *r) {
   return PC_ROLE_OTHER;
 }
 
-// Parse one `fof(...)` / `cnf(...)` record.  Returns 1 on success; a 0
+#ifndef THVM_ATP_CLI_NO_MAIN
+#include "atp_cli/pc_tff_read.c"
+#endif
+
+static int pc_is_tff_record(const char *rec) {
+  return strncmp(rec, "tff", 3) == 0 &&
+         (rec[3] == '(' || rec[3] == '\0' || isspace((unsigned char)rec[3]));
+}
+
+static int pc_parse_tff_record(const char *rec, int *counts, char *source_file) {
+  int kind = PC_TFF_UNREAD;
+#ifndef THVM_ATP_CLI_NO_MAIN
+  if (!pc_tff_seen) {
+    pc_tff_begin();
+  }
+  I10Vec *records = source_file != NULL ? &pc_tff_steps : &pc_tff_inputs;
+  kind = pc_tff_read(rec, records, source_file);
+#else
+  (void)rec;
+  (void)source_file;
+#endif
+  pc_tff_seen = 1;
+  counts[kind]++;
+  return kind != PC_TFF_UNREAD;
+}
+
+// Parse one proof record.  Returns 1 on success; a 0
 // return is counted by the caller (pc_nskipped) and caps the verdict at
 // Unknown -- an unread record must never be silently dropped.
 static int pc_parse_record(const char *rec) {
   while (*rec && isspace((unsigned char)*rec)) rec++;
+  if (pc_is_tff_record(rec)) {
+    return pc_parse_tff_record(rec, pc_tff_proof, pc_tff_source);
+  }
   int is_fof = strncmp(rec, "fof", 3) == 0;
   int is_cnf = strncmp(rec, "cnf", 3) == 0;
   if (!is_fof && !is_cnf) return 0;
@@ -2859,7 +3138,10 @@ static int pc_parse_record(const char *rec) {
     char *last = args[na - 1];
     int ll = (int)strlen(last);
     while (ll > 0 && isspace((unsigned char)last[ll - 1])) last[--ll] = '\0';
-    if (ll > 0 && last[ll - 1] == ')') last[--ll] = '\0';
+    int closed = ll > 0 && last[ll - 1] == ')';
+    if (closed) {
+      last[--ll] = '\0';
+    }
     while (ll > 0 && isspace((unsigned char)last[ll - 1])) last[--ll] = '\0';
 
     if (pc_nstep >= PC_MAX_STEPS) goto done;
@@ -2894,7 +3176,36 @@ static int pc_parse_record(const char *rec) {
     if (is_fof && pc_close(f) != f) st->open_fof = 1;
 
     if (na >= 4) {
-      pc_parse_source(args[3], st);
+      int with_info = is_fof && na == 5 && st->role == PC_ROLE_CONJ;
+      pc_parse_source(args[3], st, is_fof && (na == 4 || with_info));
+      if (with_info && st->exact_fof_file) {
+        st->thf_info = args[4];
+        args[4] = NULL;
+      }
+      st->erased_ifeq &= is_cnf && st->role == PC_ROLE_AXIOM && na == 4 && closed &&
+                          pc_gt_ws(rec + 3) == op && strlen(args[0]) < PC_NAME;
+      st->exact_fof_definition &= na == 4;
+      st->erased_definition &= is_cnf && na == 4 && st->role == PC_ROLE_PLAIN;
+      st->exact_avatar_definition &= strcmp(args[1], "definition") == 0;
+      st->exact_thf_inference &= na == 4;
+      st->erased_normalization &= na == 4;
+      st->erased_theory &= na == 4 && !is_fof;
+      st->erased_theory_axiom &= na == 4 && is_fof && strcmp(args[1], "axiom") == 0;
+      st->erased_skolems &= na == 4 && is_fof;
+      st->erased_predicate &= na == 4 && is_fof && st->role == PC_ROLE_PLAIN;
+      st->erased_naming &= na == 4 && is_cnf && st->role == PC_ROLE_PLAIN;
+      st->erased_fof_fold = is_fof && (strcmp(st->rule_name, "ennf_transformation") == 0 ||
+                                       strcmp(st->rule_name, "definition_half") == 0 ||
+                                       strcmp(st->rule_name, "definition_folding") == 0);
+      if (na == 4 && closed && pc_gt_ws(rec + 3) == op && strlen(args[0]) < PC_NAME) {
+        int formula_rule = (st->rule == R_INPUT && !st->erased_definition) ||
+                           st->erased_normalization || st->erased_fof_fold ||
+                           strcmp(st->rule_name, "negated_conjecture") == 0 ||
+                           strcmp(st->rule_name, "unused_predicate_definition_removal") == 0 ||
+                           strcmp(st->rule_name, "nnf_transformation") == 0 ||
+                           strcmp(st->rule_name, "skolemisation") == 0;
+        st->erased_record = is_fof == formula_rule;
+      }
     } else {
       st->rule = R_INPUT;                 // no source annotation = given
       st->sourceless = 1;
@@ -2913,9 +3224,21 @@ done:
 
 static char *pc_read(const char *file, size_t *len);  // fwd (driver section)
 
-// Parse one problem-file record into pc_prob.  Returns 1 on success.
+#ifndef THVM_ATP_CLI_NO_MAIN
+static void pc_thf_preflight(const char *text, size_t len);
+static void pc_thf_reset_avatar(void);
+static int pc_thf_original_seen;
+static int pc_thf_native_replay(void);
+static int pc_tff_fof_replay(void);
+static int pc_tff_lift_replay(void);
+#endif
+
+// Parse one problem-file record. Returns 1 on success.
 static int pc_parse_problem_record(const char *rec) {
   while (*rec && isspace((unsigned char)*rec)) rec++;
+  if (pc_is_tff_record(rec)) {
+    return pc_parse_tff_record(rec, pc_tff_problem, NULL);
+  }
   if (strncmp(rec, "fof", 3) != 0 && strncmp(rec, "cnf", 3) != 0) return 0;
   const char *op = strchr(rec, '(');
   if (op == NULL) return 0;
@@ -2956,6 +3279,7 @@ static void pc_load_problem_text(char *text, const char *path);
 // (tp_include_expand -- FindProof's roots and selection semantics) joins
 // the table, or the directive counts as one unread record.
 static void pc_load_include(const char *rec, const char *path) {
+  pc_prob_direct_text = 0;
   char why[1400];
   char *text = tp_include_expand(path, rec, 1, NULL, why, sizeof why);
   if (text == NULL) {
@@ -3032,14 +3356,21 @@ static int pc_load_problem(const char *dpath) {
   }
   snprintf(cand[nc++], 1200, "%s", dpath);
   char *text = NULL;
+  size_t len = 0;
   int found = -1;
   for (int i = 0; i < nc && text == NULL; i++) {
-    text = pc_read(cand[i], NULL);
+    text = pc_read(cand[i], &len);
     found = i;
   }
   if (text == NULL) {
     return -1;
   }
+  pc_prob_direct_text = memchr(text, '\0', len) == NULL;
+#ifndef THVM_ATP_CLI_NO_MAIN
+  if (pc_strict() && !pc_tff_seen) {
+    pc_thf_preflight(text, len);
+  }
+#endif
   tp_blank_comments(text);
   pc_load_problem_text(text, cand[found]);
   free(text);
@@ -3411,11 +3742,14 @@ static int pc_check_leaf(int idx, const char **why) {
 // full-range resolution here cannot admit a formula derived from its
 // own descendants.
 static int pc_parent_formulas(const PcStep *st, Term *out, int *nout) {
+  if (st->n_parents > PC_MAX_PARENTS) {
+    return 0;
+  }
   int n = 0;
   for (int i = 0; i < st->n_parents; i++) {
     int idx = st->par[i];
     if (idx < 0) return 0;
-    if (n < PC_MAX_PARENTS) out[n++] = pc_steps[idx].formula;
+    out[n++] = pc_steps[idx].formula;
   }
   *nout = n;
   return 1;
@@ -3839,8 +4173,12 @@ static int pc_has_quant(Term t) {
 
 // A countermodel over a PARTIAL premise set (an unresolvable compound
 // parent was dropped) demonstrates nothing about the real step.
-static int pc_demote_partial(const PcStep *st, int v) {
-  return (v == PC_INVALID && st->par_compound) ? PC_UNKNOWN : v;
+static int pc_demote_partial(const PcStep *st, int v, const char **why) {
+  if (v == PC_INVALID && st->par_compound) {
+    *why = "countermodel uses only the resolved premises";
+    return PC_UNKNOWN;
+  }
+  return v;
 }
 
 static int pc_check_instantiate(const PcStep *st, const char **why) {
@@ -3855,16 +4193,24 @@ static int pc_check_instantiate(const PcStep *st, const char **why) {
   if (!pc_has_quant(pat) && !pc_has_quant(st->formula) &&
       pc_max_var(pat) < REWRITE_MAX_VAR) {
     RewriteSubst sub; memset(&sub, 0, sizeof sub);
-    if (thvm_match(pat, st->formula, &sub)) return PC_VALID;
+    if (thvm_match(pat, st->formula, &sub)) {
+      *why = "conclusion is a substitution instance of the parent";
+      return PC_VALID;
+    }
   }
   // otherwise settle by entailment (an instance is a consequence).
   int v = pc_entails(par, np, st->formula);
-  *why = "conclusion is not an instance of the parent";
-  if (v == PC_INVALID && !(st->st_mask & ((1u << PC_ST_THM) | (1u << PC_ST_CTH)))) {
+  if (v == PC_VALID) {
+    *why = "entailment confirmed";
+  } else if (v == PC_UNKNOWN) {
+    *why = "instantiation could not be confirmed";
+  } else if (!(st->st_mask & ((1u << PC_ST_THM) | (1u << PC_ST_CTH)))) {
     *why = "step does not claim entailment; left unconfirmed";
     v = PC_UNKNOWN;
+  } else {
+    *why = "conclusion is not an instance of the parent";
   }
-  return pc_demote_partial(st, v);
+  return pc_demote_partial(st, v, why);
 }
 
 // conclusion == not(parent) by the NNF fast path or mutual entailment.
@@ -4034,7 +4380,18 @@ static int pc_skolem_step_matches(Term parent, Term conclusion, const u32 *names
 // and q) is the conclusion up to bound variable names.
 static int pc_ennf_step_matches(Term parent, Term conclusion) {
   u64 mark = HEAP_NEXT;
-  int matches = pc_alpha_eq(fol_ennf(pc_close(parent)), conclusion);
+  Term closed = pc_close(parent);
+  u64 form_mark = HEAP_NEXT;
+  int matches = pc_alpha_eq(fol_ennf(closed), conclusion);
+  if (!matches) {
+    HEAP_NEXT = form_mark;
+    matches = pc_alpha_eq(fol_ennf(fol_vampire_order(closed)), conclusion);
+  }
+  if (!matches) {
+    HEAP_NEXT = form_mark;
+    Term folded = fol_simplify_true_false(closed, PC_LAB_TRUE, PC_LAB_FALSE);
+    matches = pc_alpha_eq(fol_ennf(fol_vampire_order(folded)), conclusion);
+  }
   HEAP_NEXT = mark;
   return matches;
 }
@@ -4073,6 +4430,10 @@ static int pc_check_skolemize(int idx, int specified, const char **why) {
   // The full declared list: real prover skolemisation records introduce
   // SEVERAL symbols in one step (SEU140+2's f50_sk declares three).
   int nsyms = (st->n_new_syms > 0) ? st->n_new_syms : 1;
+  if (nsyms > PC_MAX_NEWSYMS) {
+    *why = "too many Skolem symbols for semantic replay";
+    return PC_UNKNOWN;
+  }
   u32 Ls[PC_MAX_NEWSYMS];
   for (int s = 0; s < nsyms; s++) {
     const char *nm = (st->n_new_syms > 0) ? st->new_syms[s] : st->new_sym;
@@ -4149,7 +4510,7 @@ static int pc_check_skolemize(int idx, int specified, const char **why) {
   *why = (v == PC_INVALID)
        ? "conclusion is not a Skolemization of the parent"
        : "Skolemization could not be settled";
-  return pc_demote_partial(st, v);
+  return pc_demote_partial(st, v, why);
 }
 
 // --- the specified skolemize rule (strict profile) ----------------------
@@ -4415,24 +4776,31 @@ static Term pc_cnf_clause_shape(Term formula) {
   return result;
 }
 
-// The variables of t (at most cap occurrences) appended to vs; 0 past the
-// cap or the depth bound.
-static int pc_term_vars(Term t, u32 *vs, u32 *n, u32 cap, u32 depth) {
-  if (depth > 4096u) {
+// The distinct variables of t (at most cap) appended to vs, within the
+// clause matcher's budget.
+static int pc_term_vars(Term t, u32 *vs, u32 *n, u32 cap, u32 depth, u32 *budget) {
+  if (depth > 4096u || *budget == 0u) {
     return 0;
   }
+  (*budget)--;
   if (term_tag(t) == TAG_FVR) {
+    u32 id = term_ext(t);
+    for (u32 i = 0; i < *n; i++) {
+      if (vs[i] == id) {
+        return 1;
+      }
+    }
     if (*n >= cap) {
       return 0;
     }
-    vs[(*n)++] = term_ext(t);
+    vs[(*n)++] = id;
     return 1;
   }
   if (term_tag(t) != TAG_CTR) {
     return 1;
   }
   for (u32 i = 0; i < term_ctr_n(t); i++) {
-    if (!pc_term_vars(term_ctr_at(t, i), vs, n, cap, depth + 1u)) {
+    if (!pc_term_vars(term_ctr_at(t, i), vs, n, cap, depth + 1u, budget)) {
       return 0;
     }
   }
@@ -4448,7 +4816,7 @@ static int pc_lits_variant(const Term *a, const Term *b, int n, int i, u32 used,
     return 1;
   }
   u32 vs[64], nvs = 0u;
-  if (!pc_term_vars(a[i], vs, &nvs, 64u, 0u)) {
+  if (!pc_term_vars(a[i], vs, &nvs, 64u, 0u, budget)) {
     return 0;
   }
   for (int j = 0; j < n; j++) {
@@ -4631,9 +4999,9 @@ static int  g_dc_ng = 0;
 static u32  g_dc_names[PC_DEFCNF_NAMES], g_dc_map[PC_DEFCNF_NAMES];
 
 // Whether the replay of the parent's definitional CNF holds the group's
-// clauses (g_dc_grp[0..g_dc_ng), names g_dc_names[0..nn) under prefix
-// pre, the smallest numbered nmin).
-static int pc_defcnf_replay_matches(int p, const char *pre, int nn, long nmin) {
+// clauses under a single shift of the names with prefix pre.
+static int pc_defcnf_replay_matches(int p, const char *pre, const u32 *names, int nn,
+                                    long nmin, const int *group, int ng) {
   Term matrix = pc_strip_forall(pc_steps[p].formula);
   if (pc_has_quant(matrix) || nn <= 0) {
     return 0;
@@ -4673,14 +5041,14 @@ static int pc_defcnf_replay_matches(int p, const char *pre, int nn, long nmin) {
         u32 L = pc_lookup(nm);
         int fresh = 0;
         for (int q = 0; q < nn && !fresh && L != PC_NOT_FOUND; q++) {
-          fresh = (g_dc_names[q] == L);
+          fresh = (names[q] == L);
         }
         g_dc_map[k] = fresh ? L : FOL_LAB_TSEITIN_BASE + k;
       }
       u64 omark = HEAP_NEXT;
       int all = 1;
-      for (int g = 0; g < g_dc_ng && all; g++) {
-        Term shape = pc_cnf_clause_shape(pc_strip_forall(pc_steps[g_dc_grp[g]].formula));
+      for (int g = 0; g < ng && all; g++) {
+        Term shape = pc_cnf_clause_shape(pc_strip_forall(pc_steps[group[g]].formula));
         int hit = 0;
         for (u32 i = 0; shape != 0 && i < nc && !hit; i++) {
           hit = rt[i] != 0 && pc_clause_variant(pc_defcnf_relabel(rt[i], g_dc_map, nrep), shape);
@@ -4748,7 +5116,7 @@ static int pc_defcnf_group_matches(int idx) {
         nmin = v;
       }
     }
-    c_verdict = ok && pc_defcnf_replay_matches(p, pre, nn, nmin);
+    c_verdict = ok && pc_defcnf_replay_matches(p, pre, g_dc_names, nn, nmin, g_dc_grp, g_dc_ng);
   }
   for (int g = 0; g < g_dc_ng; g++) {
     if (g_dc_grp[g] == idx) {
@@ -4782,13 +5150,10 @@ static Term pc_ep_unproxy(Term t, u32 L, u32 depth) {
   return term_new_ctr(lab, kids, n);
 }
 
-// Vampire's equality_proxy_replacement: the conclusion is the clause
-// parent with its equality literals s = t written L(s,t), where the other
-// parent defines L(X,Y) <=> X = Y.  Then the parents entail it.
-static int pc_ep_replacement_matches(Term clause, Term def, Term conclusion) {
+static u32 pc_ep_definition_label(Term def) {
   Term d = pc_strip_forall(def);
   if (term_tag(d) != TAG_CTR || term_ext(d) != PC_LAB_IFF || term_ctr_n(d) != 2u) {
-    return 0;
+    return PC_NOT_FOUND;
   }
   Term p = term_ctr_at(d, 0), e = term_ctr_at(d, 1);
   if (term_tag(p) == TAG_CTR && term_ext(p) == PC_LAB_EQ) {
@@ -4796,10 +5161,10 @@ static int pc_ep_replacement_matches(Term clause, Term def, Term conclusion) {
     p = e;
     e = tmp;
   }
-  if (term_tag(p) != TAG_CTR || term_ctr_n(p) != 2u || term_ext(p) == PC_LAB_EQ ||
-      term_ext(p) >= PC_LAB_NOT || term_tag(e) != TAG_CTR || term_ext(e) != PC_LAB_EQ ||
+  if (term_tag(p) != TAG_CTR || term_ctr_n(p) != 2u || pc_ix_of(term_ext(p)) < 0 ||
+      term_tag(e) != TAG_CTR || term_ext(e) != PC_LAB_EQ ||
       term_ctr_n(e) != 2u) {
-    return 0;
+    return PC_NOT_FOUND;
   }
   Term x = term_ctr_at(p, 0), y = term_ctr_at(p, 1);
   Term l = term_ctr_at(e, 0), r = term_ctr_at(e, 1);
@@ -4807,16 +5172,65 @@ static int pc_ep_replacement_matches(Term clause, Term def, Term conclusion) {
       term_tag(l) != TAG_FVR || term_tag(r) != TAG_FVR ||
       !((term_ext(l) == term_ext(x) && term_ext(r) == term_ext(y)) ||
         (term_ext(l) == term_ext(y) && term_ext(r) == term_ext(x)))) {
-    return 0;
+    return PC_NOT_FOUND;
   }
-  if (pc_has_label(clause, term_ext(p))) {
+  return term_ext(p);
+}
+
+// Vampire's equality_proxy_replacement: the conclusion is the clause
+// parent with its equality literals s = t written L(s,t), where the other
+// parent defines L(X,Y) <=> X = Y.  Then the parents entail it.
+static int pc_ep_replacement_matches(Term clause, Term def, Term conclusion) {
+  u32 lab = pc_ep_definition_label(def);
+  if (lab == PC_NOT_FOUND || pc_has_label(clause, lab)) {
     return 0;
   }
   u64 mark = HEAP_NEXT;
-  Term back = pc_ep_unproxy(pc_strip_forall(conclusion), term_ext(p), 0u);
+  Term back = pc_ep_unproxy(pc_strip_forall(conclusion), lab, 0u);
   int matches = back != 0 && pc_alpha_eq(back, pc_strip_forall(clause));
   HEAP_NEXT = mark;
   return matches;
+}
+
+static int pc_ep_axiom_matches(Term def, Term conclusion) {
+  u32 lab = pc_ep_definition_label(def);
+  if (lab == PC_NOT_FOUND || pc_close(def) != def) {
+    return 0;
+  }
+  Term matrix = pc_strip_forall(conclusion);
+  Term lits[PC_SUP_LITS];
+  int n = 0;
+  if (!pc_clause_lits(matrix, lits, &n) || n < 1 || n > 3) {
+    return 0;
+  }
+  static const u8 ends[3][3][2] = {
+    { {0, 0} },
+    { {0, 1}, {1, 0} },
+    { {0, 1}, {1, 2}, {0, 2} },
+  };
+  u64 mark = HEAP_NEXT;
+  Term expected = 0;
+  for (int i = 0; i < n; i++) {
+    Term args[2] = {term_new_fvr(ends[n - 1][i][0]), term_new_fvr(ends[n - 1][i][1])};
+    Term lit = term_new_ctr(lab, args, 2u);
+    if (i < n - 1) {
+      lit = fol_mk_not(lit);
+    }
+    expected = i == 0 ? lit : fol_mk_or(expected, lit);
+  }
+  int ok = pc_clause_variant(expected, matrix);
+  HEAP_NEXT = mark;
+  return ok;
+}
+
+static int pc_check_ep_axiom(const PcStep *st, const char **why) {
+  if (st->n_parents == 1 && !st->par_compound && st->st_mask == (1u << PC_ST_THM) &&
+      pc_ep_axiom_matches(pc_steps[st->par[0]].formula, st->formula)) {
+    *why = "reflexivity, symmetry or transitivity of the cited equality proxy";
+    return PC_VALID;
+  }
+  *why = "unconfirmed equality proxy axiom or definition citation";
+  return PC_UNKNOWN;
 }
 
 // Vampire's definition_folding: the conclusion is the source parent with
@@ -5020,6 +5434,91 @@ static int pc_fold_matches(Term source, const Term *defs, u32 ndefs, Term conclu
   return matches;
 }
 
+static int pc_avatar_definition(Term formula, PcFoldDef *def) {
+  u8 bound[PC_MAX_RVARS] = {0};
+  return pc_fold_def(formula, def) && def->n == 0u &&
+         pc_fv_within(def->body, NULL, 0u, bound);
+}
+
+static int pc_avatar_component_matches(Term definition, Term conclusion) {
+  PcFoldDef def;
+  if (!pc_avatar_definition(definition, &def)) {
+    return 0;
+  }
+  u64 mark = HEAP_NEXT;
+  Term component = fol_mk_or(pc_strip_forall(def.body), fol_mk_not(def.atom));
+  int matches = pc_clause_variant(component, pc_strip_forall(conclusion));
+  HEAP_NEXT = mark;
+  return matches;
+}
+
+// Disjoint components can move their universal binders into the disjunction.
+// Check the source clause against the separately renamed component matrices
+// and the unchanged ground guards.
+static int pc_avatar_split_matches(const Term *parents, int np, Term conclusion) {
+  Term lits[PC_SUP_LITS];
+  int n = 0;
+  if (np < 2 || np > PC_SUP_LITS + 1 ||
+      !pc_clause_lits(pc_strip_forall(conclusion), lits, &n)) {
+    return 0;
+  }
+  PcFoldDef defs[PC_SUP_LITS];
+  int nd = 0;
+  Term source = 0;
+  for (int i = 0; i < np; i++) {
+    PcFoldDef def;
+    if (pc_avatar_definition(parents[i], &def)) {
+      if (nd == PC_SUP_LITS) {
+        return 0;
+      }
+      defs[nd++] = def;
+    } else {
+      if (source != 0) {
+        return 0;
+      }
+      source = parents[i];
+    }
+  }
+  if (source == 0 || nd == 0) {
+    return 0;
+  }
+  u64 mark = HEAP_NEXT;
+  u32 next_var = 0u, used = 0u;
+  int named = 0, matches = 0;
+  Term original = 0;
+  for (int i = 0; i < n; i++) {
+    int neg;
+    Term atom = pc_lit_atom(lits[i], &neg);
+    if (term_ctr_n(atom) != 0u) {
+      goto done;
+    }
+    Term part = lits[i];
+    if (!neg) {
+      int d = 0;
+      while (d < nd && defs[d].L != term_ext(atom)) {
+        d++;
+      }
+      if (d == nd || ((used >> d) & 1u)) {
+        goto done;
+      }
+      Term matrix = pc_strip_forall(defs[d].body);
+      u32 max_var = pc_max_var(matrix);
+      if (max_var >= PC_MAX_RVARS - next_var) {
+        goto done;
+      }
+      part = thvm_rename_vars(matrix, next_var);
+      next_var += max_var + 1u;
+      used |= 1u << d;
+      named++;
+    }
+    original = original == 0 ? part : fol_mk_or(original, part);
+  }
+  matches = named == nd && pc_clause_variant(original, pc_strip_forall(source));
+done:
+  HEAP_NEXT = mark;
+  return matches;
+}
+
 // Semantic check by the step's status claim(s):
 //   thm (alone or among others) : parents |= conclusion; a countermodel
 //                                 refutes the claim.
@@ -5051,7 +5550,7 @@ static int pc_check_entail(const PcStep *st, const char **why) {
     int v = pc_entails(par, np, nc);
     if (v == PC_INVALID) {
       *why = "cth claim refuted: the premises do not entail the conclusion's negation";
-      return pc_demote_partial(st, v);
+      return pc_demote_partial(st, v, why);
     }
     int conj_par = (np == 1 && st->par[0] >= 0 && pc_steps[st->par[0]].role == PC_ROLE_CONJ);
     if (!conj_par) {
@@ -5073,8 +5572,12 @@ static int pc_check_entail(const PcStep *st, const char **why) {
     // Fresh handles: a rooted session inside pc_entails may have
     // relocated the heap (pc_steps is refreshed; this frame's are not).
     int e = pc_negation_equiv(pc_steps[st->par[0]].formula, st->formula);
-    if (e == PC_VALID) return PC_VALID;
-    *why = "cth step is not the negation of the conjecture";
+    if (e == PC_VALID) {
+      *why = "negation of the conjecture confirmed";
+      return PC_VALID;
+    }
+    *why = e == PC_INVALID ? "cth step differs from the negation of the conjecture"
+                           : "negation of the conjecture could not be confirmed";
     return PC_UNKNOWN;
   }
   if (st->n_parents == 1 && !st->par_compound &&
@@ -5121,6 +5624,18 @@ static int pc_check_entail(const PcStep *st, const char **why) {
     *why = "equality literals written with their defined proxy";
     return PC_VALID;
   }
+  if (!st->par_compound && np == 1 &&
+      strcmp(st->rule_name, "avatar_component_clause") == 0 &&
+      pc_avatar_component_matches(par[0], st->formula)) {
+    *why = "guarded component of its definition";
+    return PC_VALID;
+  }
+  if (!st->par_compound &&
+      strcmp(st->rule_name, "avatar_split_clause") == 0 &&
+      pc_avatar_split_matches(par, np, st->formula)) {
+    *why = "defined names of disjoint components under their guards";
+    return PC_VALID;
+  }
   if (np >= 2 && !st->par_compound && strcmp(st->rule_name, "definition_folding") == 0) {
     // The source is the one parent that is not definition-shaped, or
     // the first when every parent is.
@@ -5146,8 +5661,12 @@ static int pc_check_entail(const PcStep *st, const char **why) {
   }
   Term concl = pc_is_false(st->formula) ? 0 : st->formula;
   int v = pc_entails(par, np, concl);
-  *why = "conclusion is not entailed by the parents";
-  if (v == PC_INVALID) {
+  if (v == PC_VALID) {
+    *why = "entailment confirmed";
+  } else if (v == PC_UNKNOWN) {
+    *why = "entailment could not be established";
+  } else {
+    *why = "conclusion is not entailed by the parents";
     int claims_thm = (st->st_mask & (1u << PC_ST_THM)) != 0;
     int esa_closed = (st->st_mask & (1u << PC_ST_ESA)) && !pc_has_fresh_symbol(st);
     if (!claims_thm && !esa_closed) {
@@ -5161,7 +5680,7 @@ static int pc_check_entail(const PcStep *st, const char **why) {
       *why = "esa step introduces no new symbol yet is not entailed by its parents";
     }
   }
-  return pc_demote_partial(st, v);
+  return pc_demote_partial(st, v, why);
 }
 
 // Every occurrence of L in `t` is a 0-ary term (a constant)?
@@ -5306,6 +5825,8 @@ static int pc_check_step(int idx, const char **why) {
     case R_CONSEQUENCE:
     case R_DEDUCTION:
     case R_HORN:        return pc_check_entail(st, why);
+    case R_EP_AXIOM:
+      return pc_strict() ? pc_check_ep_axiom(st, why) : pc_check_entail(st, why);
     default:
       // Foreign rule names (other provers' vocabularies, the equational
       // engine's own cp / orient / simp records).  An esa step that
@@ -5322,7 +5843,10 @@ static int pc_check_step(int idx, const char **why) {
         int v = pc_check_entail(st, why);
         if (v != PC_VALID && v != PC_INVALID) {
           const char *w2 = *why;
-          if (pc_check_joint_skolem(idx, &w2) == PC_VALID) return PC_VALID;
+          if (pc_check_joint_skolem(idx, &w2) == PC_VALID) {
+            *why = "fresh Skolem constants justified jointly";
+            return PC_VALID;
+          }
         }
         return v;
       }
@@ -5576,7 +6100,10 @@ static void pc_pending_build(void) {
 }
 static int pc_atp_discharge_step(int idx, const char **why) {
   const PcStep *st = &pc_steps[idx];
-  if (st->rule == R_INPUT || st->rule == R_SKOLEMIZE) return PC_UNKNOWN;
+  if (st->rule == R_INPUT || st->rule == R_SKOLEMIZE ||
+      (st->rule == R_EP_AXIOM && pc_strict())) {
+    return PC_UNKNOWN;
+  }
   Term par[PC_MAX_PARENTS];
   int np;
   if (!pc_parent_formulas(st, par, &np)) return PC_UNKNOWN;
@@ -5599,6 +6126,8 @@ static int pc_atp_discharge_step(int idx, const char **why) {
     if (v == PC_INVALID) {
       if (st->rule != R_NEGCONJ) return PC_UNKNOWN;  // foreign cth: abstain
       *why = "external ATP: not the negation of the conjecture";
+    } else if (v == PC_VALID) {
+      *why = "external ATP confirmed the negation of the conjecture";
     }
     return v;
   }
@@ -5608,6 +6137,8 @@ static int pc_atp_discharge_step(int idx, const char **why) {
   if (v == PC_INVALID) {
     if (st->par_compound) return PC_UNKNOWN;
     *why = "external ATP found the step counter-satisfiable";
+  } else if (v == PC_VALID) {
+    *why = "external ATP confirmed entailment";
   }
   return v;
 }
@@ -5637,6 +6168,9 @@ static char *pc_read(const char *file, size_t *len) {
 // pc_nskipped.  Restores the text bytes it NUL-patches, so it can run
 // again on the same buffer.
 static void pc_parse_all(char *text) {
+  for (int i = 0; i < pc_nstep; i++) {
+    free(pc_steps[i].thf_info);
+  }
   pc_nstep = 0;
   int depth = 0;
   char *start = text;
@@ -5673,8 +6207,19 @@ static void pc_parse_all(char *text) {
 // VerifiedBad on ANA034-10's own harvested proof.
 static void pc_preload_problem(void) {
   if (!pc_strict()) return;
+  if (pc_tff_source[0] != '\0') {
+    pc_load_problem(pc_tff_source);
+    return;
+  }
   for (int i = 0; i < pc_nstep; i++) {
     if (pc_steps[i].rule == R_INPUT && pc_steps[i].src_file[0] != '\0') {
+      pc_load_problem(pc_steps[i].src_file);
+      return;
+    }
+  }
+  // An erased proof may normalize every input, leaving no direct file leaf.
+  for (int i = 0; i < pc_nstep; i++) {
+    if (pc_steps[i].erased_normalization && pc_steps[i].src_file[0] != '\0') {
       pc_load_problem(pc_steps[i].src_file);
       return;
     }
@@ -5702,7 +6247,7 @@ static int pc_reparse(char *text) {
   pc_prob_unparsed = 0;
   pc_prob_directive[0] = '\0';
   pc_preload_problem();
-  return ok;
+  return ok && !pc_tff_seen;
 }
 
 // Checking-pass accumulators.  File-scope + volatile so their values
@@ -5756,7 +6301,8 @@ static int proof_check_worker(const char *file, int szs) {
     g_pc_deadline = pc_wall_now() + (double)wsec - 2.5;
   }
 
-  char *text = pc_read(file, NULL);
+  size_t text_len = 0;
+  char *text = pc_read(file, &text_len);
   if (text == NULL) {
     if (szs) printf("%% SZS status Error for %s\n", base);
     fprintf(stderr, "FindProof: cannot open %s\n", file);
@@ -5776,8 +6322,15 @@ static int proof_check_worker(const char *file, int szs) {
     }
   }
 
+#ifndef THVM_ATP_CLI_NO_MAIN
+  pc_thf_reset_avatar();
+#endif
   pc_bad = -1; pc_any_unknown = 0; pc_saw_false = 0; pc_bad_why = "";
   pc_nskipped = 0; pc_dangling = 0; pc_sym_reset();
+  pc_tff_seen = 0;
+  memset(pc_tff_proof, 0, sizeof pc_tff_proof);
+  memset(pc_tff_problem, 0, sizeof pc_tff_problem);
+  pc_tff_source[0] = '\0';
   pc_fresh_binders = 1;
   pc_curry_on = 1;
   pc_nprob = 0; pc_prob_state = 0; pc_prob_unparsed = 0;
@@ -5790,7 +6343,7 @@ static int proof_check_worker(const char *file, int szs) {
     // Heap exhausted mid-check.  A step already confirmed unsound stays
     // a bug; otherwise abstain.
     thvm_heap_exhaust_jmp = NULL;
-    verdict = (pc_bad >= 0) ? "VerifiedBad" : "Unknown";
+    verdict = (pc_bad >= 0 && !pc_tff_seen) ? "VerifiedBad" : "Unknown";
   } else {
     // Split into '.'-terminated records (respecting quotes / brackets)
     // and parse each IN PLACE -- the old fixed 64K copy buffer silently
@@ -5799,8 +6352,50 @@ static int proof_check_worker(const char *file, int szs) {
     // at Unknown (the 2026 entry dropped such records silently and
     // verified the remainder -- a confirmed false-accept hole).
     pc_parse_all(text);
-    pc_index_steps();
     pc_preload_problem();
+    if (pc_tff_seen) {
+      if (getenv("THVM_PROOFCHECK_DBG") != NULL) {
+        fprintf(stderr, "PCDBG typed proof_formulas=%d proof_declarations=%d proof_unread=%d"
+                        " problem_formulas=%d problem_declarations=%d problem_unread=%d\n",
+                pc_tff_proof[PC_TFF_FORMULA], pc_tff_proof[PC_TFF_DECLARATION], pc_nskipped,
+                pc_tff_problem[PC_TFF_FORMULA], pc_tff_problem[PC_TFF_DECLARATION], pc_prob_unparsed);
+      }
+      thvm_heap_exhaust_jmp = NULL;
+      verdict = "Unknown";
+#ifndef THVM_ATP_CLI_NO_MAIN
+      if (pc_strict() && pc_prob_state == 1 && pc_prob_direct_text &&
+          memchr(text, '\0', text_len) == NULL && pc_nskipped == 0 &&
+          pc_prob_unparsed == 0 && pc_nstep == 0 && pc_nprob == 0) {
+        if (pc_tff_check()) {
+          verdict = "VerifiedGood";
+        } else if (!pc_thf_original_seen) {
+          thvm_heap_exhaust_jmp = &pc_oom_jb;
+          if (pc_tff_lift_replay()) {
+            verdict = "VerifiedGood";
+          }
+          thvm_heap_exhaust_jmp = NULL;
+        }
+      }
+      if (pc_strict() && pc_prob_state == 1 && pc_prob_direct_text &&
+          memchr(text, '\0', text_len) == NULL && pc_nskipped == 0 &&
+          pc_prob_unparsed == 0 && pc_nstep > 0 && pc_nprob == 0 &&
+          pc_tff_steps.n == 0 && !pc_thf_original_seen) {
+        thvm_heap_exhaust_jmp = &pc_oom_jb;
+        if (pc_tff_fof_replay()) {
+          verdict = "VerifiedGood";
+        }
+        thvm_heap_exhaust_jmp = NULL;
+      }
+#endif
+      goto report;
+    }
+    for (int i = 0; i < pc_nstep; i++) {
+      if (pc_steps[i].n_parents > PC_MAX_PARENTS) {
+        verdict = "Unknown";
+        goto report;
+      }
+    }
+    pc_index_steps();
     pc_sym_index_build();
     pc_pending_build();
     if (getenv("THVM_PROOFCHECK_DBG") != NULL) {
@@ -5823,6 +6418,15 @@ static int proof_check_worker(const char *file, int szs) {
         pc_bad_why = swhy;
       }
     }
+
+#ifndef THVM_ATP_CLI_NO_MAIN
+    if (pc_thf_original_seen && pc_strict()) {
+      verdict = (pc_bad < 0 && memchr(text, '\0', text_len) == NULL && pc_thf_native_replay())
+              ? "VerifiedGood" : "Unknown";
+      thvm_heap_exhaust_jmp = NULL;
+      goto report;
+    }
+#endif
 
     // Validate every step (inputs included: the strict profile verifies
     // leaves against the problem file); report one verdict.
@@ -5959,17 +6563,26 @@ static int proof_check_worker(const char *file, int szs) {
     thvm_heap_exhaust_jmp = NULL;
     // Abstain-by-default assembly: VerifiedGood requires EVERY record
     // read and EVERY step confirmed, plus a confirmed derived $false.
-    if (pc_bad >= 0)           verdict = "VerifiedBad";
+    if (pc_tff_seen)           verdict = "Unknown";
+    else if (pc_bad >= 0)      verdict = "VerifiedBad";
     else if (pc_nskipped > 0)  verdict = "Unknown";  // unread records
     else if (pc_any_unknown)   verdict = "Unknown";
     else if (!pc_saw_false)    verdict = "Unknown";  // no refutation closure
     else                       verdict = "VerifiedGood";
   }
 
+report:
+#ifndef THVM_ATP_CLI_NO_MAIN
+  if (pc_tff_seen) {
+    pc_tff_end();
+  }
+#endif
   alarm(0);
   if (szs) printf("%% SZS status %s for %s\n", verdict, base);
   else     printf("%s\t%s\n", verdict, base);
-  if (pc_bad >= 0) printf("%% bad step: %s (%s)\n", pc_steps[pc_bad].name, pc_bad_why);
+  if (pc_bad >= 0 && !pc_tff_seen) {
+    printf("%% bad step: %s (%s)\n", pc_steps[pc_bad].name, pc_bad_why);
+  }
   fflush(stdout);
   return 0;
 }

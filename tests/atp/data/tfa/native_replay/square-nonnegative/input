@@ -1,0 +1,3 @@
+tff(x_type, type, sk_X1: $int).
+tff(other_type, type, other: $int).
+tff(goal, conjecture, ~ $less($product(sk_X1, sk_X1), 0)).

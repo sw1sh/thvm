@@ -1,0 +1,8 @@
+tff(f_type, type, f: $int > $int).
+tff(a_type, type, a: $int).
+tff(p_type, type, p: $int > $o).
+tff(q_type, type, q: $int > $o).
+tff(seed, axiom, p($sum(f(a),5))).
+tff(rule, axiom, f(a) = 2 | q(a)).
+tff(block, axiom, ~q(a)).
+tff(goal, conjecture, p(7)).

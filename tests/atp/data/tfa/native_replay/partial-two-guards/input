@@ -1,0 +1,4 @@
+tff(u, type, u: ($int * $int * $int) > $int).
+tff(two, axiom, ! [I:$int,J:$int,K:$int] :
+    (~ $less(0,$sum(-1,I)) | (~ $less(0,I) | u(I,J,K) = $sum(J,K)))).
+tff(goal, conjecture, u(2,3,4) = $sum(3,4)).

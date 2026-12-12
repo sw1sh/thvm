@@ -1079,8 +1079,14 @@ static int atp_bench_run(int argc, char **argv, const char *pr_text) {
     // fills the precedence, kws the weights, and both feed the KboConfig the completion
     // comparator reads.  Unset keeps the .pr's uniform weight 1.  Off under the -auto matrix
     // path (ATP_BENCH_AUTO_WEIGHTS), like sym-prec.
+    const char *pe  = getenv("THVM_ATP_PRECEDENCE");
+    const char *kws = getenv("THVM_ATP_KWS");
+    int kmz = PR_KMZ_OFF;
     if (getenv("ATP_BENCH_AUTO_WEIGHTS") == NULL) {
-      pr_kws(&prp, getenv("THVM_ATP_KWS"), atp_env_on("THVM_ATP_KMZ"));
+      if (kws != NULL && kws[0] != '\0' && atp_env_on("THVM_ATP_KMZ")) {
+        kmz = PR_KMZ_NONCONSTANT;
+      }
+      pr_kws(&prp, kws, pe != NULL && pe[0] != '\0' ? PR_KMZ_OFF : kmz);
     }
     // -auto weight heuristic (ATP_BENCH_AUTO_WEIGHTS=1): mirror WM's Automodus,
     // which self-selects the reduction order (PhilMarlow) and IGNORES the .pr's
@@ -1160,7 +1166,6 @@ static int atp_bench_run(int argc, char **argv, const char *pr_text) {
     // below them by their current order.  The oracle-replay knob (e.g.
     // Prover9's printed function_order for a problem).
     {
-      const char *pe = getenv("THVM_ATP_PRECEDENCE");
       if (pe != NULL && pe[0] != '\0') {
         u32 cap2 = prp.n_syms + PR_LABEL_BASE;
         u32 *rank = (u32 *)calloc((size_t)cap2, sizeof(u32));
@@ -1195,6 +1200,7 @@ static int atp_bench_run(int argc, char **argv, const char *pr_text) {
                                                           : (n_un + rank[l]);
           free(rank);
         }
+        pr_kbo_max_zero(&prp, kmz);
         if (getenv("THVM_ATP_DEBUG_SYMPREC") != NULL) {
           fprintf(stderr, "EXPLICIT-PREC label: prec\n");
           for (u32 l = PR_LABEL_BASE; l < cap2; l++)
@@ -2726,7 +2732,8 @@ static int atp_bench_run(int argc, char **argv, const char *pr_text) {
     u64 capped = 0u, depth_capped = 0u;
     thvm_cp_caps_get(&capped, &depth_capped);
     g_atp_bench_lossy = capped + depth_capped + s->n_cps_dropped_qcap +
-                        s->n_cps_dropped_lrs + s->n_cps_drc_needle_dropped +
+                        s->n_cps_dropped_lrs + s->n_cps_lrs_preempted +
+                        s->n_cps_drc_needle_dropped +
                         s->n_cps_dropped_nusfu + s->n_cps_dropped_einsstern +
                         s->n_cps_dropped_simpler_join +
                         s->n_cps_dropped_pop_gj;
@@ -2809,9 +2816,11 @@ static int atp_bench_run(int argc, char **argv, const char *pr_text) {
          s->n_cps_dropped_connected,
          s->n_cps_dropped_orphan, s->n_cps_dropped_lrs);
   if (s->use_lrs) {
-    printf("   lrs: recomputes=%u  horizon=%u  warmup=%u  period=%u\n",
+    // lost: the pairs lost to any bound, which refuse a saturation claim.
+    printf("   lrs: recomputes=%u  horizon=%u  warmup=%u  period=%u  preempted=%u  lost=%llu\n",
            s->n_lrs_recomputes, s->lrs_horizon,
-           s->lrs_warmup_selections, s->lrs_recompute_period);
+           s->lrs_warmup_selections, s->lrs_recompute_period,
+           s->n_cps_lrs_preempted, g_atp_bench_lossy);
   }
   printf("   dropped: ground-joinable=%u connected-below-peak=%u "
          "facts-gj-sterilized=%u simpler-join=%u\n",

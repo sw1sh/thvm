@@ -78,6 +78,24 @@ static const char *prov_intro_src(const char *rec) {
   return NULL;
 }
 
+// The FOF reader sees trusted introductions from the typed eraser even without --proof.
+static const char *prov_intro_source_n(const char *name, size_t len) {
+  while (len > 0u && isspace((unsigned char)*name)) {
+    name++;
+    len--;
+  }
+  while (len > 0u && isspace((unsigned char)name[len - 1u])) {
+    len--;
+  }
+  for (int i = 0; i < g_prov_nintro; i++) {
+    const char *record = g_prov_intro_rec[i];
+    if (strlen(record) == len && memcmp(record, name, len) == 0) {
+      return g_prov_intro_src[i];
+    }
+  }
+  return NULL;
+}
+
 typedef struct {
   char *name, *role, *text;   // record name / role / formula text
   int   is_conj;              // role conjecture: negated for refutation

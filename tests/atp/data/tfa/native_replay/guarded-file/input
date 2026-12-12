@@ -1,0 +1,7 @@
+tff(p_type, type, p: $int > $o).
+tff(d_type, type, d: ($int * $int) > $o).
+tff(m_type, type, m: ($int * $int) > $int).
+tff(guarded, axiom, ! [X:$int] : ($lesseq(0,X) => p(X))).
+tff(definition, axiom, ! [X:$int] : ($lesseq(0,X) => ! [Y:$int] : ($lesseq(0,Y) => (d(X,Y) <=> m(X,Y) = 0)))).
+tff(zero_guard, axiom, ~ $less(0,0)).
+tff(goal, conjecture, p(0)).

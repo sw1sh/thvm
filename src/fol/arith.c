@@ -887,6 +887,75 @@ static Term fol_ar_app(FolArOp op, int s, Term a, Term b) {
   return term_new_ctr(lab, k, (op == FOL_AR_NEG) ? 1u : 2u);
 }
 
+fn FolClause *fol_arith_norm_ineq(const FolClause *c) {
+  if (c == NULL || !fol_arith_on()) {
+    return NULL;
+  }
+  FolClause *out = NULL;
+  for (u32 i = 0u; i < c->n_lits; i++) {
+    FolLit lit = c->lits[i];
+    const FolArSym *op = fol_ar_sym_of(lit.atom);
+    if (op == NULL || op->kind != FOL_AR_K_OP || op->op != FOL_AR_LESS ||
+        op->s != FOL_AR_INT || term_ctr_n(lit.atom) != 2u) {
+      continue;
+    }
+    Term left  = term_ctr_at(lit.atom, 0u);
+    Term right = term_ctr_at(lit.atom, 1u);
+    const FolArNum *value = fol_ar_num_of(left);
+    if (!lit.sign && value != NULL && value->s == FOL_AR_INT && value->n == 0) {
+      continue;
+    }
+    Term zero = fol_ar_num_term(&(FolArNum){FOL_AR_INT, 0, 1});
+    Term addend = right;
+    Term negated = left;
+    if (lit.sign) {
+      Term one = fol_ar_num_term(&(FolArNum){FOL_AR_INT, 1, 1});
+      addend = fol_ar_app(FOL_AR_SUM, FOL_AR_INT, left, one);
+      negated = right;
+    }
+    Term minus = fol_ar_app(FOL_AR_NEG, FOL_AR_INT, negated, 0);
+    Term difference = fol_ar_app(FOL_AR_SUM, FOL_AR_INT, addend, minus);
+    Term atom = fol_ar_app(FOL_AR_LESS, FOL_AR_INT, zero, difference);
+    if (atom == 0) {
+      continue;
+    }
+    if (out == NULL) {
+      out = fol_clause_new(c->n_lits);
+      if (out == NULL) {
+        return NULL;
+      }
+      memcpy(out->lits, c->lits, (size_t)c->n_lits * sizeof(FolLit));
+    }
+    out->lits[i] = (FolLit){.atom = atom, .sign = 0u};
+  }
+  return out;
+}
+
+// Only fold the comparison terms introduced by normalization. Keep
+// the parent and literal order intact for a separate evaluation step.
+static FolClause *fol_arith_fold_normalized(const FolClause *before, const FolClause *norm) {
+  FolClause *out = NULL;
+  for (u32 i = 0u; i < norm->n_lits; i++) {
+    Term atom = norm->lits[i].atom;
+    if (atom == before->lits[i].atom) {
+      continue;
+    }
+    Term folded = fol_ar_eval(atom, 0u);
+    if (folded == atom) {
+      continue;
+    }
+    if (out == NULL) {
+      out = fol_clause_new(norm->n_lits);
+      if (out == NULL) {
+        return NULL;
+      }
+      memcpy(out->lits, norm->lits, (size_t)norm->n_lits * sizeof(FolLit));
+    }
+    out->lits[i].atom = folded;
+  }
+  return out;
+}
+
 static Term fol_ar_mono_term(const FolArMono *m, int s) {
   Term t = 0;
   for (u32 i = 0; i < m->deg; i++) {
@@ -971,7 +1040,7 @@ static Term fol_ar_solve(const FolArPoly *p, u32 j) {
   return sol;
 }
 
-fn FolClause *fol_arith_gve(const FolClause *c) {
+static FolClause *fol_arith_gve_step(const FolClause *c, u8 *redundant) {
   if (c == NULL || !fol_arith_on()) {
     return NULL;
   }
@@ -1006,10 +1075,457 @@ fn FolClause *fol_arith_gve(const FolClause *c) {
         }
         r->lits[k].atom = fol_subst_apply(c->lits[l].atom, &sub);
         r->lits[k].sign = c->lits[l].sign;
+        // Vampire Inferences/GaussianVariableElimination.cpp:51-81.
+        // Substitution in a surviving literal can increase its weight.
+        if (redundant && !term_eq_struct(r->lits[k].atom, c->lits[l].atom)) {
+          *redundant = 0u;
+        }
         k++;
       }
       return r;
     }
+  }
+  return NULL;
+}
+
+fn FolClause *fol_arith_gve(const FolClause *c) {
+  return fol_arith_gve_step(c, NULL);
+}
+
+// --- polynomial evaluation (Vampire's ev=force and ev=cautious) --------------
+//
+// Vampire's PolynomialEvaluationRule (Inferences/PolynomialEvaluation.cpp:
+// 52-80) puts each argument of a literal in a normal form: the term is read
+// bottom-up as a polynomial (Kernel/PolynomialNormalizer.cpp:83-343), like
+// monomials are collected and numerals folded (PolynomialEvaluation.cpp:
+// 235-380), and the polynomial is written back (Kernel/Polynomial.hpp:
+// 1138-1372). A sum spreads, a numeral times a sum distributes, a product
+// of two monomials is one monomial, and any other product keeps each sum of
+// two or more monomials, itself in normal form, as one factor
+// (normalizeMul). A term whose head is not arithmetic keeps its head, its
+// arguments in normal form, and an operation on numerals is evaluated. The
+// monomials are written as a right-nested sum, the constant first, then by
+// degree and atoms (fol_ar_tcmp); the atoms of a monomial as a right-nested
+// product, a coefficient c as c * m, and -m when c is -1.
+
+static Term fol_ar_ev_term(Term t, u32 depth, u8 *reduced);
+static void fol_ar_ev_acc(FolArPoly *p, Term t, const FolArNum *k, u32 depth, u8 *reduced);
+
+static int fol_ar_ev_mono_cmp(const FolArMono *a, const FolArMono *b) {
+  if (a->deg != b->deg) {
+    return (a->deg < b->deg) ? -1 : 1;
+  }
+  for (u32 i = 0; i < a->deg; i++) {
+    int c = fol_ar_tcmp(a->at[i], b->at[i], 0u);
+    if (c != 0) {
+      return c;
+    }
+  }
+  return 0;
+}
+
+// p written back (its monomials sorted in place); 0 when a label is missing.
+static Term fol_ar_ev_render(FolArPoly *p) {
+  for (u32 i = 1u; i < p->n; i++) {
+    FolArMono m = p->m[i];
+    u32 j = i;
+    while (j > 0u && fol_ar_ev_mono_cmp(&p->m[j - 1u], &m) > 0) {
+      p->m[j] = p->m[j - 1u];
+      j--;
+    }
+    p->m[j] = m;
+  }
+  if (p->n == 0u) {
+    FolArNum zero = {p->s, 0, 1};
+    return fol_ar_num_term(&zero);
+  }
+  Term t = 0;
+  for (u32 i = p->n; i-- > 0u;) {
+    const FolArMono *m = &p->m[i];
+    Term f = 0;
+    for (u32 j = m->deg; j-- > 0u;) {
+      f = (f == 0) ? m->at[j] : fol_ar_app(FOL_AR_PROD, p->s, m->at[j], f);
+      if (f == 0) {
+        return 0;
+      }
+    }
+    FolArNum c = m->c;
+    c.s = p->s;
+    if (f == 0) {
+      f = fol_ar_num_term(&c);
+    } else if (c.n == -1 && c.d == 1) {
+      f = fol_ar_app(FOL_AR_NEG, p->s, f, 0);
+    } else if (c.n != 1 || c.d != 1) {
+      f = fol_ar_app(FOL_AR_PROD, p->s, fol_ar_num_term(&c), f);
+    }
+    if (f == 0) {
+      return 0;
+    }
+    t = (t == 0) ? f : fol_ar_app(FOL_AR_SUM, p->s, f, t);
+    if (t == 0) {
+      return 0;
+    }
+  }
+  return t;
+}
+
+// The polynomial of t over sort s, allocated; NULL on failure.
+static FolArPoly *fol_ar_ev_read(Term t, int s, u32 depth, u8 *reduced) {
+  FolArPoly *q = (FolArPoly *)malloc(sizeof *q);
+  if (q == NULL) {
+    g_fol_ar_fail = 1u;
+    return NULL;
+  }
+  q->s = s;
+  q->n = 0u;
+  FolArNum one = {s, 1, 1};
+  fol_ar_ev_acc(q, t, &one, depth, reduced);
+  return q;
+}
+
+// m times q: q's one monomial, or q written back as one atom.
+static int fol_ar_ev_factor(FolArMono *m, FolArPoly *q) {
+  FolArMono f;
+  if (q->n == 1u) {
+    f = q->m[0];
+  } else {
+    f.at[0] = fol_ar_ev_render(q);
+    if (f.at[0] == 0) {
+      g_fol_ar_fail = 1u;
+      return 0;
+    }
+    f.c = (FolArNum){q->s, 1, 1};
+    f.deg = 1u;
+  }
+  FolArMono r;
+  if (!fol_ar_mono_mul(m, &f, &r)) {
+    return 0;
+  }
+  *m = r;
+  return 1;
+}
+
+// Sorting alone does not count as a simplification (PolynomialEvaluation.cpp:57-78).
+static void fol_ar_ev_add(FolArPoly *p, const FolArMono *m, u8 *reduced) {
+  u32 before = p->n;
+  fol_ar_add_mono(p, m);
+  *reduced |= p->n <= before;
+}
+
+// p += k a b, a and b nonzero: a numeral factor distributes over the other
+// (simplifyPoly, PolynomialEvaluation.cpp:300-320), otherwise one monomial.
+static void fol_ar_ev_prod(FolArPoly *p, FolArPoly *a, FolArPoly *b, const FolArNum *k,
+                           u8 *reduced) {
+  const FolArPoly *num = (a->n == 1u && a->m[0].deg == 0u) ? a
+                       : (b->n == 1u && b->m[0].deg == 0u) ? b : NULL;
+  FolArMono m;
+  if (num != NULL) {
+    const FolArPoly *o = (num == a) ? b : a;
+    *reduced |= o->n != 1u || o->m[0].deg == 0u || o->m[0].c.n != o->m[0].c.d ||
+                num->m[0].c.n == num->m[0].c.d;
+    FolArNum kk;
+    if (!fol_ar_mul(k, &num->m[0].c, &kk)) {
+      return;
+    }
+    for (u32 i = 0; i < o->n; i++) {
+      m = o->m[i];
+      if (!fol_ar_mul(&kk, &o->m[i].c, &m.c)) {
+        return;
+      }
+      fol_ar_ev_add(p, &m, reduced);
+    }
+    return;
+  }
+  if (a->n == 1u && b->n == 1u && a->m[0].c.n != a->m[0].c.d && b->m[0].c.n != b->m[0].c.d) {
+    *reduced = 1u;
+  }
+  m.c = *k;
+  m.deg = 0u;
+  if (fol_ar_ev_factor(&m, a) && fol_ar_ev_factor(&m, b)) {
+    fol_ar_ev_add(p, &m, reduced);
+  }
+}
+
+// Whether t's head is an operation the polynomial reading takes apart:
+// sum, minus, product, and division by a nonzero numeral over $rat and
+// $real (normalizeDiv).
+static int fol_ar_ev_poly_head(const FolArSym *y, Term t) {
+  if (y == NULL || y->kind != FOL_AR_K_OP) {
+    return 0;
+  }
+  switch ((FolArOp)y->op) {
+    case FOL_AR_SUM:
+    case FOL_AR_NEG:
+    case FOL_AR_PROD:
+      return 1;
+    case FOL_AR_QUOT: {
+      const FolArNum *kb = fol_ar_num_of(term_ctr_at(t, 1u));
+      return y->s != FOL_AR_INT && kb != NULL && kb->n != 0;
+    }
+    default:
+      return 0;
+  }
+}
+
+// p += k t.
+static void fol_ar_ev_acc(FolArPoly *p, Term t, const FolArNum *k, u32 depth, u8 *reduced) {
+  if (g_fol_ar_fail) {
+    return;
+  }
+  if (depth > FOL_AR_DEPTH) {
+    g_fol_ar_fail = 1u;
+    return;
+  }
+  const FolArSym *y = fol_ar_sym_of(t);
+  FolArNum kk;
+  FolArMono m;
+  if (fol_ar_ev_poly_head(y, t)) {
+    int sort = y->s;
+    fol_ar_sort(p, sort);
+    Term a = term_ctr_at(t, 0u);
+    switch ((FolArOp)y->op) {
+      case FOL_AR_SUM:
+        fol_ar_ev_acc(p, a, k, depth + 1u, reduced);
+        fol_ar_ev_acc(p, term_ctr_at(t, 1u), k, depth + 1u, reduced);
+        return;
+      case FOL_AR_NEG:
+        *reduced |= k->n != k->d || fol_ar_num_of(a) != NULL;
+        kk = *k;
+        kk.n = -kk.n;
+        fol_ar_ev_acc(p, a, &kk, depth + 1u, reduced);
+        return;
+      case FOL_AR_PROD: {
+        FolArPoly *qa = fol_ar_ev_read(a, sort, depth + 1u, reduced);
+        FolArPoly *qb = (qa != NULL) ? fol_ar_ev_read(term_ctr_at(t, 1u), sort, depth + 1u, reduced) : NULL;
+        if (qb != NULL && !g_fol_ar_fail && qa->n > 0u && qb->n > 0u) {
+          fol_ar_ev_prod(p, qa, qb, k, reduced);
+        } else {
+          *reduced = 1u;
+        }
+        free(qa);
+        free(qb);
+        return;
+      }
+      default: {
+        const FolArNum *kb = fol_ar_num_of(term_ctr_at(t, 1u));
+        *reduced = 1u;
+        FolArNum inv;
+        if (fol_ar_make(kb->s, kb->d, kb->n, &inv) && fol_ar_mul(k, &inv, &kk)) {
+          fol_ar_ev_acc(p, a, &kk, depth + 1u, reduced);
+        }
+        return;
+      }
+    }
+  }
+  Term e = fol_ar_ev_term(t, depth + 1u, reduced);
+  if (g_fol_ar_fail) {
+    return;
+  }
+  const FolArNum *ke = fol_ar_num_of(e);
+  if (ke != NULL) {
+    fol_ar_sort(p, ke->s);
+    m.deg = 0u;
+    if (fol_ar_mul(k, ke, &m.c)) {
+      fol_ar_ev_add(p, &m, reduced);
+    }
+    return;
+  }
+  m.c = *k;
+  m.deg = 1u;
+  m.at[0] = e;
+  fol_ar_ev_add(p, &m, reduced);
+}
+
+// t in normal form, t itself when that is t.
+static Term fol_ar_ev_term(Term t, u32 depth, u8 *reduced) {
+  if (g_fol_ar_fail || term_tag(t) != TAG_CTR) {
+    return t;
+  }
+  if (depth > FOL_AR_DEPTH) {
+    g_fol_ar_fail = 1u;
+    return t;
+  }
+  u32 n = term_ctr_n(t);
+  if (n == 0u) {
+    return t;
+  }
+  const FolArSym *y = fol_ar_sym_of(t);
+  if (fol_ar_ev_poly_head(y, t)) {
+    FolArPoly *p = fol_ar_ev_read(t, y->s, depth, reduced);
+    Term r = (p != NULL && !g_fol_ar_fail) ? fol_ar_ev_render(p) : 0;
+    free(p);
+    if (r == 0) {
+      g_fol_ar_fail = 1u;
+      return t;
+    }
+    return (fol_ar_tcmp(r, t, 0u) == 0) ? t : r;
+  }
+  Term  stk[REWRITE_MAX_ARITY];
+  Term *kids = (n <= REWRITE_MAX_ARITY) ? stk : (Term *)malloc((size_t)n * sizeof(Term));
+  if (kids == NULL) {
+    g_fol_ar_fail = 1u;
+    return t;
+  }
+  u8 changed = 0u;
+  for (u32 i = 0; i < n; i++) {
+    Term k = term_ctr_at(t, i);
+    kids[i] = fol_ar_ev_term(k, depth + 1u, reduced);
+    changed |= (kids[i] != k);
+  }
+  Term r = changed ? term_new_ctr(term_ext(t), kids, n) : t;
+  y = fol_ar_sym_of(t);
+  if (y != NULL && y->kind == FOL_AR_K_OP && fol_ar_is_fun((FolArOp)y->op) && n <= 2u) {
+    FolArNum a[2];
+    u8 ground = 1u;
+    for (u32 i = 0; i < n && ground; i++) {
+      const FolArNum *k = fol_ar_num_of(kids[i]);
+      ground = (k != NULL);
+      if (ground) {
+        a[i] = *k;
+      }
+    }
+    FolArNum v;
+    if (ground && g_fol_ar_hooks.value((FolArOp)y->op, y->s, a, &v)) {
+      Term e = fol_ar_num_term(&v);
+      if (e != 0) {
+        *reduced = 1u;
+        r = e;
+      }
+    }
+  }
+  if (kids != stk) {
+    free(kids);
+  }
+  return r;
+}
+
+static FolClause *fol_ar_polyeval(const FolClause *c, u8 require_reduction) {
+  if (c == NULL || !fol_arith_on()) {
+    return NULL;
+  }
+  FolClause *r = NULL;
+  for (u32 i = 0; i < c->n_lits; i++) {
+    Term atom = c->lits[i].atom;
+    if (term_tag(atom) != TAG_CTR || term_ctr_n(atom) == 0u) {
+      continue;
+    }
+    u32   n = term_ctr_n(atom);
+    Term  stk[REWRITE_MAX_ARITY];
+    Term *kids = (n <= REWRITE_MAX_ARITY) ? stk : (Term *)malloc((size_t)n * sizeof(Term));
+    if (kids == NULL) {
+      continue;
+    }
+    u8 changed = 0u, reduced = 0u;
+    for (u32 j = 0; j < n; j++) {
+      Term k = term_ctr_at(atom, j);
+      g_fol_ar_fail = 0u;
+      u8 folded = 0u;
+      kids[j] = fol_ar_ev_term(k, 0u, &folded);
+      if (g_fol_ar_fail) {
+        kids[j] = k;
+      }
+      changed |= (kids[j] != k);
+      reduced |= folded && kids[j] != k;
+    }
+    changed &= !require_reduction || reduced;
+    if (changed && r == NULL) {
+      r = fol_clause_new(c->n_lits);
+      if (r != NULL) {
+        memcpy(r->lits, c->lits, (size_t)c->n_lits * sizeof(FolLit));
+      }
+    }
+    if (changed && r != NULL) {
+      r->lits[i].atom = term_new_ctr(term_ext(atom), kids, n);
+    }
+    if (kids != stk) {
+      free(kids);
+    }
+  }
+  g_fol_ar_fail = 0u;
+  return r;
+}
+
+fn FolClause *fol_arith_polyeval(const FolClause *c) {
+  return fol_ar_polyeval(c, 0u);
+}
+
+// Orient 1 + x = y as -1 + y = x so a recurrence on the predecessor
+// can superpose directly. The negative offset never triggers this rule.
+static FolClause *fol_ar_predecessor(Term eq) {
+  for (u32 i = 0u; i < 2u; i++) {
+    Term sum = term_ctr_at(eq, i);
+    Term y   = term_ctr_at(eq, 1u - i);
+    const FolArSym *op = fol_ar_sym_of(sum);
+    if (!op || op->kind != FOL_AR_K_OP || op->op != FOL_AR_SUM ||
+        op->s != FOL_AR_INT || term_ctr_n(sum) != 2u) {
+      continue;
+    }
+    Term x = term_ctr_at(sum, 1u);
+    const FolArNum *n = fol_ar_num_of(term_ctr_at(sum, 0u));
+    if (!n || n->s != FOL_AR_INT || n->n != 1 || n->d != 1 ||
+        term_tag(x) != TAG_CTR || term_ctr_n(x) != 0u || fol_ar_sym_of(x) ||
+        term_tag(y) != TAG_CTR || term_ctr_n(y) != 0u || fol_ar_sym_of(y)) {
+      return NULL;
+    }
+    Term minus = fol_ar_num_term(&(FolArNum){FOL_AR_INT, -1, 1});
+    Term pred  = minus ? fol_ar_app(FOL_AR_SUM, FOL_AR_INT, minus, y) : 0;
+    FolClause *out = pred ? fol_clause_new(1u) : NULL;
+    if (out) {
+      out->lits[0] = (FolLit){term_new_ctr(FOL_LAB_EQ, (Term[]){pred, x}, 2u), 0u};
+    }
+    return out;
+  }
+  return NULL;
+}
+
+// Expose the application as a rewrite head in c + f(X) = d + t(X).
+// Only cancel after polynomial evaluation has put both constants first.
+static FolClause *fol_ar_offset(const FolClause *c, u8 mode) {
+  if (c->n_lits != 1u || c->lits[0].sign || !fol_atom_is_eq(c->lits[0].atom) ||
+      !g_fol_ar_hooks.integer_only || g_fol_tyeq_hi > g_fol_tyeq_lo) {
+    return NULL;
+  }
+  if (mode == 2u) {
+    return fol_ar_predecessor(c->lits[0].atom);
+  }
+  Term tail[2];
+  fol_ar_i128 k[2];
+  for (u32 i = 0u; i < 2u; i++) {
+    Term side = term_ctr_at(c->lits[0].atom, i);
+    const FolArSym *op = fol_ar_sym_of(side);
+    if (!op || op->kind != FOL_AR_K_OP || op->op != FOL_AR_SUM ||
+        op->s != FOL_AR_INT || term_ctr_n(side) != 2u) {
+      return NULL;
+    }
+    const FolArNum *num = fol_ar_num_of(term_ctr_at(side, 0u));
+    if (!num || num->s != FOL_AR_INT || num->d != 1) {
+      return NULL;
+    }
+    k[i] = num->n;
+    tail[i] = term_ctr_at(side, 1u);
+  }
+  for (u32 i = 0u; i < 2u; i++) {
+    if (term_tag(tail[i]) != TAG_CTR || !term_ctr_n(tail[i]) || fol_ar_sym_of(tail[i])) {
+      continue;
+    }
+    Term value = tail[1u - i];
+    fol_ar_i128 delta;
+    if (__builtin_sub_overflow(k[1u - i], k[i], &delta) || delta < -FOL_AR_LIM || delta > FOL_AR_LIM) {
+      return NULL;
+    }
+    if (delta) {
+      Term offset = fol_ar_num_term(&(FolArNum){FOL_AR_INT, delta, 1});
+      value = fol_ar_app(FOL_AR_SUM, FOL_AR_INT, offset, value);
+      if (!value) {
+        return NULL;
+      }
+    }
+    FolClause *out = fol_clause_new(1u);
+    if (out) {
+      Term eq = term_new_ctr(FOL_LAB_EQ, (Term[]){tail[i], value}, 2u);
+      out->lits[0] = (FolLit){eq, 0u};
+    }
+    return out;
   }
   return NULL;
 }
@@ -1542,7 +2058,223 @@ static int fol_ar_products(const FolArPoly *P, const u8 *rel, FolArMono *keys, u
   return *nl > nl0;
 }
 
-fn u32 fol_arith_refute(const FolLit *lits, u32 n, u32 *core) {
+// Linear elimination treats x and x*x as independent. When two input rows
+// fix x, evaluate the actual product and retain both rows in the core.
+static u32 fol_ar_fixed(const FolArPoly *p, const FolArMono *keys, u32 nk,
+                        const FolArLin *rows, const u32 *from, u32 n, u32 *core) {
+  struct {
+    fol_ar_i128 lo, hi;
+    u32         lower, upper;
+  } bounds[FOL_AR_RVARS] = {0};
+  for (u32 i = 0u; i < n; i++) {
+    const FolArLin *l = &rows[i];
+    if (p[from[i]].s != FOL_AR_INT || l->n != 1u ||
+        (l->rel != FOL_AR_REL_GE && l->rel != FOL_AR_REL_GT)) {
+      continue;
+    }
+    u32 v = l->v[0];
+    if (keys[v].deg != 1u) {
+      continue;
+    }
+    fol_ar_i128 k = l->k - (l->rel == FOL_AR_REL_GT);
+    if (l->a[0] == 1 && (!bounds[v].lower || -k > bounds[v].lo)) {
+      bounds[v].lo = -k;
+      bounds[v].lower = i + 1u;
+    }
+    if (l->a[0] == -1 && (!bounds[v].upper || k < bounds[v].hi)) {
+      bounds[v].hi = k;
+      bounds[v].upper = i + 1u;
+    }
+  }
+  for (u32 i = 0u; i < n; i++) {
+    const FolArLin *l = &rows[i];
+    if (l->rel != FOL_AR_REL_NE || p[from[i]].s != FOL_AR_INT) {
+      continue;
+    }
+    u64 mask = 0u;
+    u8 nonlinear = 0u, valid = 1u;
+    fol_ar_i128 sum = l->k;
+    for (u32 t = 0u; t < l->n && valid; t++) {
+      const FolArMono *m = &keys[l->v[t]];
+      nonlinear |= m->deg > 1u;
+      fol_ar_i128 value = l->a[t];
+      for (u32 f = 0u; f < m->deg; f++) {
+        u32 v = 0u;
+        while (v < nk && !(bounds[v].lower && bounds[v].upper && bounds[v].lo == bounds[v].hi &&
+                           term_eq_struct(keys[v].at[0], m->at[f]))) {
+          v++;
+        }
+        if (v == nk || !fol_ar_mul_ok(value, bounds[v].lo, &value) || fol_ar_big(value)) {
+          valid = 0u;
+          break;
+        }
+        mask |= (1ull << (bounds[v].lower - 1u)) | (1ull << (bounds[v].upper - 1u));
+      }
+      if (valid) {
+        sum += value;
+        valid = !fol_ar_big(sum);
+      }
+    }
+    if (valid && nonlinear && sum == 0) {
+      u32 out = 0u;
+      core[out++] = from[i];
+      for (u32 j = 0u; j < n; j++) {
+        if ((mask >> j) & 1u) {
+          core[out++] = from[j];
+        }
+      }
+      return out;
+    }
+  }
+  return 0u;
+}
+
+enum { FOL_AR_CHECK_FIXED = 1u, FOL_AR_CHECK_PRODUCT = 2u };
+
+// Each bit denotes an original row. Only zero-constant rows with the
+// indicated number of monomials can match a complete product identity.
+typedef struct {
+  u64 plus[FOL_AR_RVARS], minus[FOL_AR_RVARS], minus_two[FOL_AR_RVARS];
+  u64 width[4], bound, strict, equation;
+} FolArProductRows;
+
+// Look for a (+ b) on the positive side of a bound. A folded term
+// needs the corresponding equality in the core, in either orientation.
+static u64 fol_ar_product_side(const FolArProductRows *rows, const FolArMono *keys, u32 nk,
+                               u64 bounds, u32 a, u32 b, u64 *used, u64 *alias) {
+  u64 pos = rows->plus[a], neg = rows->minus[a];
+  u32 width = 2u;
+  if (b < nk) {
+    pos &= rows->plus[b];
+    neg &= rows->minus[b];
+    width++;
+  }
+  *alias = 0u;
+  u64 direct = bounds & rows->width[width] & pos;
+  if (direct) {
+    return direct;
+  }
+  u64 eq = rows->equation & rows->width[width];
+  bounds &= rows->width[2];
+  for (u32 v = 0u; v < nk && bounds && eq; v++) {
+    if (keys[v].deg == 1u && !((*used >> v) & 1u) && (bounds & rows->plus[v])) {
+      u64 link = eq & ((pos & rows->minus[v]) | (neg & rows->plus[v]));
+      if (link) {
+        *used |= 1ull << v;
+        *alias = link;
+        return bounds & rows->plus[v];
+      }
+    }
+  }
+  return 0u;
+}
+
+static u32 fol_ar_product_core(const FolArPoly *p, const FolArMono *keys, u32 nk,
+                               const FolArLin *rows, const u32 *from, u32 n, u32 *core) {
+  FolArProductRows r = {0};
+  for (u32 i = 0u; i < n; i++) {
+    const FolArLin *l = &rows[i];
+    if (p[from[i]].s != FOL_AR_INT || l->k || l->n > 3u || l->rel == FOL_AR_REL_NE) {
+      continue;
+    }
+    u64 bit = 1ull << i;
+    r.width[l->n] |= bit;
+    if (l->rel == FOL_AR_REL_EQ) {
+      r.equation |= bit;
+    } else {
+      r.bound |= bit;
+      if (l->rel == FOL_AR_REL_GT) {
+        r.strict |= bit;
+      }
+    }
+    for (u32 j = 0u; j < l->n; j++) {
+      if (l->a[j] == 1) {
+        r.plus[l->v[j]] |= bit;
+      } else if (l->a[j] == -1) {
+        r.minus[l->v[j]] |= bit;
+      } else if (l->a[j] == -2) {
+        r.minus_two[l->v[j]] |= bit;
+      }
+    }
+  }
+  u64 signs = r.bound & r.width[1];
+  for (u32 v = 0u; v < nk; v++) {
+    if (keys[v].deg != 2u || !(r.bound & r.minus[v])) {
+      continue;
+    }
+    for (u32 side = 0u; side < 2u; side++) {
+      Term a = keys[v].at[side], b = keys[v].at[1u - side];
+      u32 y = nk, q = nk, yy = nk;
+      for (u32 j = 0u; j < nk; j++) {
+        if (keys[j].deg == 1u) {
+          if (term_eq_struct(keys[j].at[0], a)) {
+            y = j;
+          }
+          if (term_eq_struct(keys[j].at[0], b)) {
+            q = j;
+          }
+        } else if (keys[j].deg == 2u && term_eq_struct(keys[j].at[0], a) &&
+                   term_eq_struct(keys[j].at[1], a)) {
+          yy = j;
+        }
+      }
+      if (y == nk || q == nk || y == q || !(signs & r.plus[y])) {
+        continue;
+      }
+      u64 negative = r.strict & r.width[1] & r.minus[v];
+      if (negative && (signs & r.plus[q])) {
+        core[0] = from[__builtin_ctzll(signs & r.plus[y])];
+        core[1] = from[__builtin_ctzll(signs & r.plus[q])];
+        core[2] = from[__builtin_ctzll(negative)];
+        return 3u;
+      }
+      // y >= 0, m >= y, q+y >= 2m imply y*q >= y*y.
+      // The other two rows assert y*y > x >= y*q.
+      u64 upper = r.bound & r.width[2] & r.minus[v];
+      if (yy == nk || !upper) {
+        continue;
+      }
+      for (u32 m = 0u; m < nk; m++) {
+        u64 order = r.bound & r.width[2] & r.plus[m] & r.minus[y];
+        if (keys[m].deg != 1u || m == q || !order || !(r.bound & r.minus_two[m])) {
+          continue;
+        }
+        u64 used = (1ull << y) | (1ull << q) | (1ull << m);
+        u64 sum_eq;
+        u64 sum = fol_ar_product_side(&r, keys, nk, r.bound & r.minus_two[m], y, q, &used, &sum_eq);
+        if (!sum) {
+          continue;
+        }
+        for (u32 x = 0u; x < nk; x++) {
+          if (keys[x].deg != 1u || ((used >> x) & 1u) || !(upper & r.plus[x])) {
+            continue;
+          }
+          u64 taken = used | (1ull << x), square_eq;
+          u64 square = fol_ar_product_side(&r, keys, nk, r.strict & r.minus[x], yy, nk,
+                                            &taken, &square_eq);
+          if (square) {
+            core[0] = from[__builtin_ctzll(signs & r.plus[y])];
+            core[1] = from[__builtin_ctzll(order)];
+            core[2] = from[__builtin_ctzll(sum)];
+            core[3] = from[__builtin_ctzll(square)];
+            core[4] = from[__builtin_ctzll(upper & r.plus[x])];
+            u32 out = 5u;
+            if (square_eq) {
+              core[out++] = from[__builtin_ctzll(square_eq)];
+            }
+            if (sum_eq) {
+              core[out++] = from[__builtin_ctzll(sum_eq)];
+            }
+            return out;
+          }
+        }
+      }
+    }
+  }
+  return 0u;
+}
+
+static u32 fol_ar_refute(const FolLit *lits, u32 n, u32 *core, u8 modes) {
   if (n == 0u || !fol_arith_on()) {
     return 0u;
   }
@@ -1661,6 +2393,13 @@ build:;
   u64 all = (nl == 64u) ? ~0ull : ((1ull << nl) - 1u);
   u64 cr = 0u;
   int r = fol_ar_refute_mask(&S, L, nl, all, &cr);
+  if (r == 0 && (modes & FOL_AR_CHECK_FIXED)) {
+    out = fol_ar_fixed(P, keys, nk, L, from, nl, core);
+    if (out) {
+      goto done;
+    }
+  }
+  u32 original_nk = nk, original_nl = nl;
   if (r == 0 && fol_ar_products(P, rel, keys, &nk, ksort, L, from, &nl)) {
     S.nv = nk;
     for (u32 v = 0; v < nk; v++) {
@@ -1668,6 +2407,9 @@ build:;
     }
     all = (nl == 64u) ? ~0ull : ((1ull << nl) - 1u);
     r = fol_ar_refute_mask(&S, L, nl, all, &cr);
+  }
+  if (r == 0 && (modes & FOL_AR_CHECK_PRODUCT)) {
+    out = fol_ar_product_core(P, keys, original_nk, L, from, original_nl, core);
   }
   if (r != 1) {
     goto done;
@@ -1703,4 +2445,489 @@ done:
   free(S.rel);
   free(S.src);
   return out;
+}
+
+fn u32 fol_arith_refute(const FolLit *lits, u32 n, u32 *core) {
+  return fol_ar_refute(lits, n, core, 0u);
+}
+
+// --- theory instantiation (Vampire's thi) -------------------------------------
+//
+// Inferences/TheoryInstAndSimp.cpp: T[X] | C[X] gives C[t] when the pure
+// theory literals T, negated, hold at X = t; Vampire asks Z3 for t, here
+// Fourier-Motzkin elimination with back-substitution finds it. The literals
+// read are the linear ones (a pure literal with a product of variables is
+// left in C). Back substitution tries values near zero, and an assignment
+// is kept only when every negated literal evaluates true at it.
+
+#define FOL_THI_VARS 6u
+#define FOL_THI_ROWS 96u
+
+typedef struct {
+  FolArNum a[FOL_THI_VARS];
+  FolArNum k;
+  u8       rel;   // sum a[j] x[j] + k rel 0
+} FolThiRow;
+
+static void fol_thi_zero(FolThiRow *r, int s) {
+  for (u32 j = 0; j < FOL_THI_VARS; j++) {
+    r->a[j] = (FolArNum){s, 0, 1};
+  }
+  r->k = (FolArNum){s, 0, 1};
+}
+
+// d += f * x over the first nv coefficients and the constant.
+static int fol_thi_axpy(FolThiRow *d, const FolThiRow *x, const FolArNum *f, u32 nv) {
+  FolArNum t;
+  for (u32 j = 0; j < nv; j++) {
+    if (!fol_ar_mul(&x->a[j], f, &t) || !fol_ar_add(&d->a[j], &t, &d->a[j])) {
+      return 0;
+    }
+  }
+  return fol_ar_mul(&x->k, f, &t) && fol_ar_add(&d->k, &t, &d->k);
+}
+
+// k + sum_{j < upto} a[j] val[j].
+static int fol_thi_rest(const FolThiRow *r, const FolArNum *val, u32 upto, FolArNum *out) {
+  *out = r->k;
+  FolArNum t;
+  for (u32 j = 0; j < upto; j++) {
+    if (!fol_ar_mul(&r->a[j], &val[j], &t) || !fol_ar_add(out, &t, out)) {
+      return 0;
+    }
+  }
+  return 1;
+}
+
+static int fol_thi_holds(u8 rel, const FolArNum *x) {
+  switch (rel) {
+    case FOL_AR_REL_EQ: return x->n == 0;
+    case FOL_AR_REL_GE: return x->n >= 0;
+    case FOL_AR_REL_GT: return x->n > 0;
+    default:            return x->n != 0;
+  }
+}
+
+// a - b compared with 0: -1, 0, 1, or 2 on overflow.
+static int fol_thi_cmp(const FolArNum *a, const FolArNum *b) {
+  fol_ar_i128 x, y;
+  if (!fol_ar_mul_ok(a->n, b->d, &x) || !fol_ar_mul_ok(b->n, a->d, &y)) {
+    return 2;
+  }
+  return (x < y) ? -1 : (x > y) ? 1 : 0;
+}
+
+// a / b; 0 on overflow or when b is 0.
+static int fol_thi_div(const FolArNum *a, const FolArNum *b, int s, FolArNum *out) {
+  FolArNum inv;
+  if (b->n == 0 || !fol_ar_make(s, b->d, b->n, &inv)) {
+    return 0;
+  }
+  return fol_ar_mul(a, &inv, out);
+}
+
+static fol_ar_i128 fol_thi_floor(const FolArNum *x) {
+  return fol_ar_floor_div(x->n, x->d);
+}
+
+static fol_ar_i128 fol_thi_ceil(const FolArNum *x) {
+  return -fol_ar_floor_div(-x->n, x->d);
+}
+
+// Whether value v of variable j stays within lo and hi and off every
+// excluded value.
+static int fol_thi_ok(const FolArNum *v, const FolArNum *lo, u8 lo_on, u8 lo_strict,
+                      const FolArNum *hi, u8 hi_on, u8 hi_strict, const FolArNum *ex, u32 nex) {
+  if (lo_on) {
+    int c = fol_thi_cmp(v, lo);
+    if (c == 2 || c < 0 || (c == 0 && lo_strict)) {
+      return 0;
+    }
+  }
+  if (hi_on) {
+    int c = fol_thi_cmp(v, hi);
+    if (c == 2 || c > 0 || (c == 0 && hi_strict)) {
+      return 0;
+    }
+  }
+  for (u32 e = 0; e < nex; e++) {
+    if (fol_thi_cmp(v, &ex[e]) == 0) {
+      return 0;
+    }
+  }
+  return 1;
+}
+
+// A solution of rows[0..nr) over nv variables (of sorts vs), in val; 0
+// when none is found, the system included when it has none.
+static int fol_thi_solve(const FolThiRow *rows, u32 nr, u32 nv, const int *vs, FolArNum *val) {
+  FolThiRow *lev = (FolThiRow *)malloc((size_t)(nv + 1u) * FOL_THI_ROWS * sizeof *lev);
+  u32        cnt[FOL_THI_VARS + 1u];
+  if (lev == NULL) {
+    return 0;
+  }
+  int ok = 0;
+  g_fol_ar_fail = 0u;
+  // Level nv holds the comparisons and equations; level j < nv the system
+  // with x_j..x_{nv-1} eliminated.
+  FolThiRow *top = lev + (size_t)nv * FOL_THI_ROWS;
+  cnt[nv] = 0u;
+  for (u32 i = 0; i < nr; i++) {
+    if (rows[i].rel != FOL_AR_REL_NE) {
+      top[cnt[nv]++] = rows[i];
+    }
+  }
+  for (u32 j = nv; j-- > 0u;) {
+    const FolThiRow *cur = lev + (size_t)(j + 1u) * FOL_THI_ROWS;
+    FolThiRow       *nxt = lev + (size_t)j * FOL_THI_ROWS;
+    u32              n = 0u, eq = cnt[j + 1u];
+    for (u32 i = 0; i < cnt[j + 1u]; i++) {
+      if (cur[i].a[j].n == 0) {
+        if (n == FOL_THI_ROWS) {
+          goto done;
+        }
+        nxt[n++] = cur[i];
+      } else if (cur[i].rel == FOL_AR_REL_EQ && eq == cnt[j + 1u]) {
+        eq = i;
+      }
+    }
+    for (u32 i = 0; i < cnt[j + 1u]; i++) {
+      if (cur[i].a[j].n == 0 || i == eq) {
+        continue;
+      }
+      if (eq < cnt[j + 1u]) {
+        FolArNum f;
+        if (n == FOL_THI_ROWS || !fol_thi_div(&cur[i].a[j], &cur[eq].a[j], cur[i].a[j].s, &f)) {
+          goto done;
+        }
+        f.n = -f.n;
+        nxt[n] = cur[i];
+        if (!fol_thi_axpy(&nxt[n], &cur[eq], &f, j + 1u)) {
+          goto done;
+        }
+        nxt[n].a[j] = (FolArNum){cur[i].a[j].s, 0, 1};
+        n++;
+        continue;
+      }
+      if (cur[i].a[j].n < 0) {
+        continue;
+      }
+      for (u32 u = 0; u < cnt[j + 1u]; u++) {
+        if (cur[u].a[j].n >= 0) {
+          continue;
+        }
+        FolArNum fl, fu;
+        if (n == FOL_THI_ROWS || !fol_ar_make(cur[i].a[j].s, cur[i].a[j].d, cur[i].a[j].n, &fl) ||
+            !fol_ar_make(cur[u].a[j].s, cur[u].a[j].d, -cur[u].a[j].n, &fu)) {
+          goto done;
+        }
+        fol_thi_zero(&nxt[n], cur[i].a[j].s);
+        if (!fol_thi_axpy(&nxt[n], &cur[i], &fl, j + 1u) || !fol_thi_axpy(&nxt[n], &cur[u], &fu, j + 1u)) {
+          goto done;
+        }
+        nxt[n].a[j] = (FolArNum){cur[i].a[j].s, 0, 1};
+        nxt[n].rel = (cur[i].rel == FOL_AR_REL_GT || cur[u].rel == FOL_AR_REL_GT) ? FOL_AR_REL_GT
+                                                                                 : FOL_AR_REL_GE;
+        n++;
+      }
+    }
+    cnt[j] = n;
+  }
+  for (u32 i = 0; i < cnt[0]; i++) {
+    if (!fol_thi_holds(lev[i].rel, &lev[i].k)) {
+      goto done;
+    }
+  }
+  for (u32 j = 0; j < nv; j++) {
+    const FolThiRow *cur = lev + (size_t)(j + 1u) * FOL_THI_ROWS;
+    int      s = vs[j];
+    FolArNum lo = {s, 0, 1}, hi = {s, 0, 1}, fix = {s, 0, 1};
+    u8       lo_on = 0u, hi_on = 0u, lo_strict = 0u, hi_strict = 0u, fix_on = 0u;
+    FolArNum ex[FOL_THI_ROWS];
+    u32      nex = 0u;
+    for (u32 i = 0; i < cnt[j + 1u] + nr; i++) {
+      const FolThiRow *r = (i < cnt[j + 1u]) ? &cur[i] : &rows[i - cnt[j + 1u]];
+      if (r->a[j].n == 0 || (i >= cnt[j + 1u] && r->rel != FOL_AR_REL_NE)) {
+        continue;
+      }
+      u8 last = 1u;
+      for (u32 h = j + 1u; h < nv; h++) {
+        last &= (r->a[h].n == 0);
+      }
+      if (!last) {
+        continue;
+      }
+      FolArNum rest, b;
+      if (!fol_thi_rest(r, val, j, &rest) || !fol_thi_div(&rest, &r->a[j], s, &b)) {
+        goto done;
+      }
+      b.n = -b.n;
+      switch (r->rel) {
+        case FOL_AR_REL_EQ:
+          fix = b;
+          fix_on = 1u;
+          break;
+        case FOL_AR_REL_NE:
+          if (nex < FOL_THI_ROWS) {
+            ex[nex++] = b;
+          }
+          break;
+        default: {
+          u8 strict = (r->rel == FOL_AR_REL_GT);
+          if (r->a[j].n > 0) {
+            int c = lo_on ? fol_thi_cmp(&b, &lo) : 1;
+            if (c == 2) {
+              goto done;
+            }
+            if (c > 0 || (c == 0 && strict)) {
+              lo = b;
+              lo_strict = strict;
+            }
+            lo_on = 1u;
+          } else {
+            int c = hi_on ? fol_thi_cmp(&b, &hi) : -1;
+            if (c == 2) {
+              goto done;
+            }
+            if (c < 0 || (c == 0 && strict)) {
+              hi = b;
+              hi_strict = strict;
+            }
+            hi_on = 1u;
+          }
+          break;
+        }
+      }
+    }
+    if (fix_on) {
+      if (s == FOL_AR_INT && fix.d != 1) {
+        goto done;
+      }
+      val[j] = fix;
+      continue;
+    }
+    // The integer nearest 0 in the bounds, then its neighbours; between two
+    // close rational bounds their midpoint.
+    fol_ar_i128 base = 0;
+    if (lo_on && (fol_thi_cmp(&lo, &(FolArNum){s, 0, 1}) > 0 ||
+                  (lo_strict && lo.n == 0))) {
+      base = lo_strict ? fol_thi_floor(&lo) + 1 : fol_thi_ceil(&lo);
+    } else if (hi_on && (fol_thi_cmp(&hi, &(FolArNum){s, 0, 1}) < 0 ||
+                         (hi_strict && hi.n == 0))) {
+      base = hi_strict ? fol_thi_ceil(&hi) - 1 : fol_thi_floor(&hi);
+    }
+    u8 found = 0u;
+    for (u32 t = 0; t <= 2u * nex + 2u && !found; t++) {
+      fol_ar_i128 off = (fol_ar_i128)((t + 1u) / 2u);
+      FolArNum v = {s, (t % 2u == 1u) ? base + off : base - off, 1};
+      found = fol_thi_ok(&v, &lo, lo_on, lo_strict, &hi, hi_on, hi_strict, ex, nex);
+      if (found) {
+        val[j] = v;
+      }
+    }
+    if (!found && s != FOL_AR_INT && lo_on && hi_on) {
+      FolArNum m;
+      if (fol_ar_add(&lo, &hi, &m) && fol_ar_make(s, m.n, m.d * 2, &m) &&
+          fol_thi_ok(&m, &lo, lo_on, lo_strict, &hi, hi_on, hi_strict, ex, nex)) {
+        val[j] = m;
+        found = 1u;
+      }
+    }
+    if (!found) {
+      goto done;
+    }
+  }
+  ok = 1;
+  for (u32 i = 0; i < nr && ok; i++) {
+    FolArNum x;
+    ok = fol_thi_rest(&rows[i], val, nv, &x) && fol_thi_holds(rows[i].rel, &x);
+  }
+done:
+  free(lev);
+  return ok && !g_fol_ar_fail;
+}
+
+// Literal l as a linear row over the variables xs (added as met, at most
+// FOL_THI_VARS), its relation negated when neg; 0 when it is not a linear
+// literal of arithmetic over variables and numerals.
+static int fol_thi_row(FolLit l, u8 neg, Term *xs, u32 *nx, int *vs, FolThiRow *r) {
+  FolArPoly *p = (FolArPoly *)malloc(sizeof *p);
+  u8 rel;
+  if (p == NULL || fol_ar_lit_poly(l, p, &rel) != 2) {
+    free(p);
+    return 0;
+  }
+  int s = p->s;
+  fol_thi_zero(r, s);
+  FolArNum sgn = {s, neg && (rel == FOL_AR_REL_GE || rel == FOL_AR_REL_GT) ? -1 : 1, 1};
+  int ok = 1;
+  for (u32 i = 0; i < p->n && ok; i++) {
+    const FolArMono *m = &p->m[i];
+    FolArNum c;
+    ok = fol_ar_mul(&m->c, &sgn, &c);
+    if (!ok) {
+      break;
+    }
+    if (m->deg == 0u) {
+      r->k = c;
+      continue;
+    }
+    if (m->deg != 1u || term_tag(m->at[0]) != TAG_FVR || term_ext(m->at[0]) >= FOL_MAX_VAR) {
+      ok = 0;
+      break;
+    }
+    u32 j = 0u;
+    while (j < *nx && term_ext(xs[j]) != term_ext(m->at[0])) {
+      j++;
+    }
+    if (j == *nx) {
+      if (*nx == FOL_THI_VARS) {
+        ok = 0;
+        break;
+      }
+      xs[(*nx)++] = m->at[0];
+      vs[j] = s;
+    } else if (vs[j] != s) {
+      ok = 0;
+      break;
+    }
+    r->a[j] = c;
+  }
+  free(p);
+  if (!ok) {
+    return 0;
+  }
+  // not(p >= 0) is -p > 0, not(p > 0) is -p >= 0.
+  static const u8 negrel[] = {FOL_AR_REL_NE, FOL_AR_REL_GT, FOL_AR_REL_GE, FOL_AR_REL_EQ};
+  r->rel = neg ? negrel[rel] : rel;
+  return 1;
+}
+
+// X != t with X a variable outside t: the variable, else 0.
+static Term fol_thi_xeq(FolLit l) {
+  Term a = l.atom;
+  if (l.sign != 1u || term_tag(a) != TAG_CTR || !fol_atom_is_eq(a)) {
+    return 0;
+  }
+  for (u32 side = 0; side < 2u; side++) {
+    Term x = term_ctr_at(a, side), t = term_ctr_at(a, 1u - side);
+    if (term_tag(x) == TAG_FVR && term_tag(t) != TAG_FVR && !fol_ar_occurs(t, x, 0u)) {
+      return x;
+    }
+  }
+  return 0;
+}
+
+fn FolClause *fol_arith_thi(const FolClause *c, u8 mode) {
+  if (c == NULL || mode == 0u || mode > 4u || !fol_arith_on() || c->n_lits > FOL_MAX_LITS) {
+    return NULL;
+  }
+  u32 n = c->n_lits;
+  u8  pure[FOL_MAX_LITS], triv[FOL_MAX_LITS], sel[FOL_MAX_LITS];
+  Term xs[FOL_THI_VARS];
+  int  vs[FOL_THI_VARS];
+  FolThiRow r;
+  for (u32 i = 0; i < n; i++) {
+    u32 nx = 0u;
+    pure[i] = (u8)fol_thi_row(c->lits[i], 0u, xs, &nx, vs, &r);
+    triv[i] = pure[i] && fol_thi_xeq(c->lits[i]) != 0;
+  }
+  // TheoryInstAndSimp::selectTrivialLiterals: X != t stays out unless X
+  // occurs in a non-trivial pure literal, transitively.
+  u8 check[FOL_MAX_LITS];
+  for (u32 i = 0; i < n; i++) {
+    check[i] = pure[i] && !triv[i];
+  }
+  for (u8 more = 1u; more;) {
+    more = 0u;
+    u8 next[FOL_MAX_LITS] = {0};
+    for (u32 i = 0; i < n; i++) {
+      if (!triv[i]) {
+        continue;
+      }
+      Term x = fol_thi_xeq(c->lits[i]);
+      for (u32 j = 0; j < n && triv[i]; j++) {
+        if (check[j] && fol_ar_occurs(c->lits[j].atom, x, 0u)) {
+          triv[i] = 0u;
+          next[i] = 1u;
+          more = 1u;
+        }
+      }
+    }
+    memcpy(check, next, sizeof check);
+  }
+  // Options::TheoryInstSimp: all, strong (no positive equation), neg_eq,
+  // overlap (sharing a variable with a strong literal).
+  for (u32 i = 0; i < n; i++) {
+    u8 eq = fol_atom_is_eq(c->lits[i].atom);
+    u8 strong = !eq || c->lits[i].sign == 1u;
+    sel[i] = pure[i] && !triv[i] && (mode == 1u || mode == 4u || (mode == 2u && strong) ||
+                                     (mode == 3u && eq && c->lits[i].sign == 1u));
+  }
+  if (mode == 4u) {
+    Term sv[FOL_THI_VARS * 4u];
+    u32  nsv = 0u;
+    for (u32 i = 0; i < n; i++) {
+      if (sel[i] && (!fol_atom_is_eq(c->lits[i].atom) || c->lits[i].sign == 1u)) {
+        u32 k = 0u;
+        Term tmp[8];
+        fol_ar_vars(c->lits[i].atom, tmp, &k, 0u);
+        for (u32 q = 0; q < k && nsv < FOL_THI_VARS * 4u; q++) {
+          sv[nsv++] = tmp[q];
+        }
+      }
+    }
+    for (u32 i = 0; i < n; i++) {
+      u8 hit = 0u;
+      for (u32 q = 0; q < nsv && sel[i] && !hit; q++) {
+        hit = (u8)fol_ar_occurs(c->lits[i].atom, sv[q], 0u);
+      }
+      sel[i] = sel[i] && hit;
+    }
+  }
+  u32 ns = 0u;
+  for (u32 i = 0; i < n; i++) {
+    ns += sel[i];
+  }
+  if (ns == 0u || ns > FOL_THI_ROWS) {
+    return NULL;
+  }
+  FolThiRow *rows = (FolThiRow *)malloc((size_t)ns * sizeof *rows);
+  if (rows == NULL) {
+    return NULL;
+  }
+  u32 nx = 0u, nr = 0u;
+  for (u32 i = 0; i < n; i++) {
+    if (sel[i] && !fol_thi_row(c->lits[i], 1u, xs, &nx, vs, &rows[nr++])) {
+      free(rows);
+      return NULL;
+    }
+  }
+  FolArNum val[FOL_THI_VARS];
+  if (nx == 0u || !fol_thi_solve(rows, ns, nx, vs, val)) {
+    free(rows);
+    return NULL;
+  }
+  free(rows);
+  FolSubst sub = {{0}};
+  for (u32 j = 0; j < nx; j++) {
+    Term t = fol_ar_num_term(&val[j]);
+    if (t == 0) {
+      return NULL;
+    }
+    sub.bindings[term_ext(xs[j])] = t;
+  }
+  FolClause *d = fol_clause_new(n - ns);
+  if (d == NULL) {
+    return NULL;
+  }
+  u32 k = 0u;
+  for (u32 i = 0; i < n; i++) {
+    if (!sel[i]) {
+      d->lits[k].atom = fol_subst_apply(c->lits[i].atom, &sub);
+      d->lits[k].sign = c->lits[i].sign;
+      k++;
+    }
+  }
+  return d;
 }

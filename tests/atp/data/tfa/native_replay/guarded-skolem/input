@@ -1,0 +1,1 @@
+tff(goal, conjecture, ! [X:$int] : ($lesseq(0,X) => ~ $less($product(X,X),0))).

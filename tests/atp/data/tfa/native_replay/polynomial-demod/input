@@ -1,0 +1,12 @@
+tff(a_type, type, a: $int).
+tff(b_type, type, b: $int).
+tff(c_type, type, c: $int).
+tff(f_type, type, f: ($int * $int * $int) > $int).
+tff(p_type, type, p: $int > $o).
+tff(q_type, type, q: $int > $o).
+tff(r_type, type, r: $o).
+tff(seed, axiom, p($product(2,f(a,b,c)))).
+tff(choose, axiom, f(a,b,c) = $sum(b,c) | q(a)).
+tff(block, axiom, ~q(a)).
+tff(expanded, axiom, ~p($sum($product(2,b),$product(2,c)))).
+tff(goal, conjecture, r).

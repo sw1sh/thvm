@@ -13,9 +13,9 @@ typedef struct {
 static FofEquationGoals fof_encode_axioms(TpProblem *tp, FolClause **cls,
                                          const u8 *ccnj, int ncl, int or_mode,
                                          FofChoosePositive choose_positive) {
-  Term  cond_l[FOL_MAX_LITS], cond_r[FOL_MAX_LITS];
-  Term  pos_l[FOL_MAX_LITS],  pos_r[FOL_MAX_LITS];
-  int   pos_src[FOL_MAX_LITS];
+  Term  cond_l[FOL_WIDE_LITS], cond_r[FOL_WIDE_LITS];
+  Term  pos_l[FOL_WIDE_LITS],  pos_r[FOL_WIDE_LITS];
+  int   pos_src[FOL_WIDE_LITS];
   int  *neg_ix = (int *)malloc(((size_t)ncl + 1u) * sizeof(int));
   if (neg_ix == NULL) {
     tp_giveup("OOM in FOF front-end");
@@ -42,13 +42,13 @@ static FofEquationGoals fof_encode_axioms(TpProblem *tp, FolClause **cls,
       } else if (v == FOF_LIT_DROP_LIT) {
         continue;
       } else if (cl->lits[i].sign) {
-        if (nneg >= (int)FOL_MAX_LITS) {
+        if (nneg >= (int)FOL_WIDE_LITS) {
           tp_giveup("FOF clause exceeds literal bound");
         }
         cond_l[nneg] = l;
         cond_r[nneg++] = r;
       } else {
-        if (npos >= (int)FOL_MAX_LITS) {
+        if (npos >= (int)FOL_WIDE_LITS) {
           tp_giveup("FOF clause exceeds literal bound");
         }
         pos_l[npos] = l;
@@ -110,7 +110,7 @@ static int fof_negative_pairs(const FolClause *cl, Term *lhs, Term *rhs) {
   for (u32 i = 0; i < cl->n_lits; i++) {
     Term l, r;
     if (fof_lit_classify(&cl->lits[i], &l, &r) == FOF_LIT_PAIR) {
-      if (n >= (int)FOL_MAX_LITS) {
+      if (n >= (int)FOL_WIDE_LITS) {
         tp_giveup("FOF clause exceeds literal bound");
       }
       lhs[n] = l;
@@ -122,7 +122,7 @@ static int fof_negative_pairs(const FolClause *cl, Term *lhs, Term *rhs) {
 
 static int fof_encode_goal(TpProblem *tp, FolClause **cls, const u8 *ccnj,
                            const FofEquationGoals *goals) {
-  Term cond_l[FOL_MAX_LITS], cond_r[FOL_MAX_LITS];
+  Term cond_l[FOL_WIDE_LITS], cond_r[FOL_WIDE_LITS];
   const int *neg_ix = goals->negative;
   int n_neg_cls = goals->count;
   int any_ifeq = goals->uses_ifeq;

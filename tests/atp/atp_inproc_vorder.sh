@@ -5,6 +5,8 @@
 # of TPTP (its axioms inlined) is proved by the lane vamp-lrg alone in a
 # few hundredths of a second with them, and not within 2 s without them;
 # the proof must pass FindProof --check.
+# NUM636^1 exercises the opt-in classic order for the higher-order
+# comprehension phase, retaining the portfolio's regular slots.
 #
 # With TPTP set to a TPTP root, nine problems on which the order once
 # answered against the TPTP status run with the lane that answered, alone,
@@ -43,6 +45,17 @@ if [ "$status" != Theorem ] || [ "$verdict" != VerifiedGood ]; then
   exit 1
 fi
 echo "  ok: vamp-lrg proves SWV404+1 under Vampire's order (proof VerifiedGood)"
+
+THVM_TPTP_THF_CLASSIC=1 THVM_TPTP_TRACE=1 "$BIN" --wall=15 \
+  "$ROOT/tests/atp/data/inproc_lanes/NUM636^1.p" > "$TMP/out" 2>&1
+status=$(szs "$TMP/out")
+winner=$(sed -n 's/^tptp lane \([^ ]*\) .* r=[1-9].*/\1/p' "$TMP/out" | head -1)
+if [ "$status" != Theorem ] || [ "$winner" != vamp-n10 ] ||
+   ! grep -Fxq 'tptp THF comprehension order: classic' "$TMP/out"; then
+  echo "  FAIL: classic-order THF phase on NUM636^1: status ${status:-none}, lane ${winner:-none}"
+  exit 1
+fi
+echo "  ok: the classic-order THF phase proves NUM636^1 by vamp-n10"
 
 # side STATUS: u for a refutation, s for a model, nothing otherwise.
 side() {

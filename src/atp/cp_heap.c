@@ -1401,6 +1401,48 @@ static inline u64 atp_lrs_age_key(const AtpState *s, u32 pos, u32 vv) {
   return (u64)s->cp_heap[pos].seq;
 }
 
+// Vampire's discards of new clauses under the LRS limits: superposition skips
+// a clause over every limit, before building it from a weight bound or after
+// (Inferences/Superposition.cpp:215-278, 323-338, 488-492), whenever the
+// limits are active, and lrs_preemptive_deletes discards any new clause over
+// every limit before simplification (Saturation/SaturationAlgorithm.cpp:910).
+// Every new unit equation is a superposition, so lrs_lpd ports both checks as
+// one, on the raw pair before its treatment.  The raw node count bounds its
+// priority from below under the symbol-count weight (ATP_CP_WEIGHT_ADD),
+// whose scales never shrink it; the modes that discount or reweigh keep every
+// CP.  Returns the count past which a CP is over the weight limit, 0 when the
+// check is off.
+static u32 atp_lrs_preempt_cap(const AtpState *s) {
+  if (!s->use_lrs || !s->lrs_lpd || s->lrs_horizon == 0u ||
+      s->lrs_horizon == UINT32_MAX || s->cp_weight_mode != ATP_CP_WEIGHT_ADD ||
+      s->use_sos || s->use_goal_subterm || s->use_ifeq_decide) {
+    return 0u;
+  }
+  return s->lrs_horizon + 1u;
+}
+
+// 1 (and counted) when a new CP of `nodes` raw nodes and formation depth
+// `depth` exceeds every limit: the weight limit, and under the age limit
+// (use_lrs_age without lrs_lwlo) the age cutoff too -- a new CP is the
+// youngest, its derivation-depth key at least (depth, nodes).
+static u8 atp_lrs_preempt(AtpState *s, u32 nodes, u32 depth) {
+  if (nodes <= s->lrs_horizon) {
+    return 0u;
+  }
+  if (s->use_lrs_age && !s->lrs_lwlo) {
+    if (s->lrs_age_horizon == UINT64_MAX) {
+      return 0u;
+    }
+    u64 key = (s->use_age_depth && s->cp_depth != NULL)
+                ? (((u64)depth << 32) | (u64)nodes) : (u64)s->cp_seq_next;
+    if (key <= s->lrs_age_horizon) {
+      return 0u;
+    }
+  }
+  s->n_cps_lrs_preempted++;
+  return 1u;
+}
+
 // k-th smallest (0-indexed) of a[0..n) by quickselect; permutes a.
 static u64 atp_u64_select(u64 *a, u32 n, u32 k) {
   u32 lo = 0, hi = n - 1u;
@@ -1524,12 +1566,18 @@ static void atp_lrs_recompute_horizon(AtpState *s) {
   // Vampire LRS (--lrs-age): the age picks reach `ka` of the predicted
   // selections, the weight picks the rest; a CP survives when EITHER
   // queue reaches it (AWPassiveClauseContainer::exceedsAllLimits).
-  u8  two = (u8)(s->use_lrs_age && s->fifo_modulo > 1u);
+  // Under lrs_lwlo the age limit is 0, so only the weight picks' reach
+  // keeps a CP (setLimitsFromSimulation).
+  u8  split = (u8)((s->use_lrs_age || s->lrs_lwlo) && s->fifo_modulo > 1u);
+  u8  two = (u8)(split && s->use_lrs_age && !s->lrs_lwlo);
   u64 kw = predicted;
-  s->lrs_age_horizon = UINT64_MAX;
-  if (two) {
+  s->lrs_age_horizon = s->lrs_lwlo ? 0u : UINT64_MAX;
+  if (split) {
     u64 ka = (predicted + s->fifo_modulo - 1u) / s->fifo_modulo;
     kw = (predicted > ka) ? predicted - ka : 1u;
+  }
+  if (two) {
+    u64 ka = (predicted + s->fifo_modulo - 1u) / s->fifo_modulo;
     u64 *ak = (u64 *)malloc((size_t)n * sizeof(u64));
     if (ak == NULL) return;     // out of memory: skip the recompute (sound)
     for (u32 i = 0; i < n; i++) ak[i] = atp_lrs_age_key(s, i, s->cp_heap[i].row);
@@ -1567,7 +1615,9 @@ static void atp_lrs_recompute_horizon(AtpState *s) {
   // prune is O(n_queue) instead of O(n_queue * log n_queue).  After
   // pruning, Floyd-build the remaining slots into a heap in one pass.
   u32 cps0 = s->n_cps;
-  if (horizon == UINT32_MAX) {        // sentinel: never prune everything
+  // sentinel: never prune everything; without lrs_lrd the limits only
+  // gate new CPs (ClauseContainer.cpp:83 lrsRetroactiveDeletes).
+  if (horizon == UINT32_MAX || !s->lrs_lrd) {
     atp_lrs_trace(s, elapsed, remaining, predicted, cps0);
     return;
   }

@@ -15,7 +15,8 @@
 // the old node-budgeted DPLL could not close.  The three run again under
 // THVM_FOL_VAVATAR=1, Vampire's component names, SAT solver and model
 // updates (src/vsat/), which must leave refutations CheckProof verifies;
-// vampire_names.p checks the names and the first models themselves.
+// vampire_names.p checks the names and the first models themselves, and
+// congruence.p the congruence closure conflicts of acc=on.
 //
 // Each run is a FindProof run in a forked child over the FindProof
 // translation unit with its main renamed (FINDPROOF_LIB); the checker runs
@@ -98,6 +99,8 @@ static void data_path(const char *file, char *path, size_t cap) {
   snprintf(path, cap, "%.*s/data/%s", dirlen, (slash != NULL) ? src : ".", file);
 }
 
+static void verify_proof(const char *file);
+
 static void test_problem(const char *file, const char *want) {
   char path[1024];
   data_path(file, path, sizeof path);
@@ -117,6 +120,12 @@ static void test_problem(const char *file, const char *want) {
             strstr(g_out, "avatar_split_clause") != NULL &&
             strstr(g_out, "avatar_component_clause") != NULL,
         file, "the proof is not an AVATAR refutation");
+  verify_proof(file);
+}
+
+// CheckProof on the proof in g_out.
+static void verify_proof(const char *file) {
+  char what[512];
   const char *a = strstr(g_out, "% SZS output start");
   const char *b = strstr(g_out, "% SZS output end");
   if (a == NULL || b == NULL) {
@@ -170,7 +179,209 @@ static void test_vampire_names(void) {
         "vampire_names.p", "refuting ~2 does not move the model to 2, ~3");
 }
 
+static void test_component_replay(void) {
+  thvm_init();
+  PcParse scope;
+  Term def = pc_parse_formula("g <=> ! [X,Y] : (f(X,Y) = X)", &scope);
+  Term component = pc_parse_formula("~g | f(A,B) = A", &scope);
+  Term swapped = pc_parse_formula("~g | f(A,B) = B", &scope);
+  Term source = pc_parse_formula("f(B,A) = B | ~h | ~k", &scope);
+  Term split = pc_parse_formula("~k | g | ~h", &scope);
+  Term missing_guard = pc_parse_formula("g | ~k", &scope);
+  Term open_def = pc_parse_formula("g <=> f(X,Y) = X", &scope);
+  Term open_source = pc_parse_formula("f(A,B) = A", &scope);
+  Term unit_name = pc_parse_formula("g", &scope);
+
+  check(pc_avatar_component_matches(def, component), "component replay",
+        "the definition entails its guarded component");
+  check(!pc_avatar_component_matches(def, swapped), "component replay",
+        "a variable occurrence must agree with the definition");
+  check(pc_avatar_split_matches((Term[]){source, def}, 2, split), "split replay",
+        "the single component and its definition entail the named split");
+  check(!pc_avatar_split_matches((Term[]){source, def}, 2, missing_guard), "split replay",
+        "the split cannot drop an assumption");
+  check(!pc_avatar_split_matches((Term[]){open_source, open_def}, 2, unit_name), "split replay",
+        "a definition with an open body skips direct replay");
+
+  Term first = pc_parse_formula("g <=> ! [X] : p(X)", &scope);
+  Term second = pc_parse_formula("h <=> ! [X] : q(X)", &scope);
+  Term disjoint = pc_parse_formula("p(A) | q(B) | ~k", &scope);
+  Term shared = pc_parse_formula("p(A) | q(A) | ~k", &scope);
+  Term named = pc_parse_formula("~k | h | g", &scope);
+  Term exists = pc_parse_formula("h <=> ? [X] : q(X)", &scope);
+  check(pc_avatar_split_matches((Term[]){second, disjoint, first}, 3, named), "split replay",
+        "distinct components can bind variables with the same spelling");
+  check(!pc_avatar_split_matches((Term[]){shared, first, second}, 3, named), "split replay",
+        "components cannot share a source variable");
+  check(!pc_avatar_split_matches((Term[]){disjoint, first, exists}, 3, named), "split replay",
+        "the component bodies must be universal clauses");
+
+  Term matrix = pc_strip_forall(term_ctr_at(def, 1));
+  Term big = term_ctr_at(matrix, 0);
+  for (int i = 0; i < 7; i++) {
+    Term args[2] = {big, big};
+    big = term_new_ctr(term_ext(big), args, 2u);
+  }
+  Term sides[2] = {big, term_ctr_at(matrix, 1)};
+  Term equation = term_new_ctr(PC_LAB_EQ, sides, 2u);
+  check(pc_clause_variant(equation, equation), "split replay",
+        "the variable limit counts distinct variables of the component");
+}
+
+// Vampire's acc=on: congruence closure on the ground units of the first
+// model refutes the two branches of a = b | c = d before any inference,
+// and the proof's theory_tautology_sat_conflict steps, the split clauses
+// they give and the SAT refutation must check.  Without acc the engine
+// refutes the branches by superposition.
+static void test_congruence_closure(void) {
+  char path[1024];
+  data_path("avatar/congruence.p", path, sizeof path);
+  char *fp[] = {(char *)"FindProof", (char *)"--szs", (char *)"--proof",
+                (char *)"--wall=20", (char *)"--fof-sup=1",
+                (char *)"--fof-sup-only=sup-av", path};
+  for (u32 acc = 0; acc < 2u; acc++) {
+    setenv("THVM_FOL_VAVATAR", acc ? "1:acc=on" : "1", 1);
+    run_findproof(7, fp);
+    char what[512];
+    snprintf(what, sizeof what, "acc=%u: want Unsatisfiable, got:\n%.300s", acc, g_out);
+    check(strstr(g_out, "SZS status Unsatisfiable") != NULL &&
+              strstr(g_out, "SZS output end Proof") != NULL,
+          "congruence.p", what);
+    check((strstr(g_out, "theory_tautology_sat_conflict") != NULL) == (acc == 1u), "congruence.p",
+          "the congruence closure conflicts appear exactly under acc=on");
+    verify_proof("congruence.p");
+  }
+  unsetenv("THVM_FOL_VAVATAR");
+}
+
+// Sparse guard ids. Only g7, (~g7 | g5) and ~g5 are needed.
+// A discarded record also mentions the live guard g5.
+static void test_core_deletion(void) {
+  CnfState s = {0};
+  s.n_guards   = 32u;
+  s.asets.data = (u32[]){7u, 5u, 0u, 31u};
+  s.asets.off  = (u32[]){0u, 0u, 1u, 2u, 3u};
+  s.asets.len  = (u32[]){0u, 1u, 1u, 1u, 1u};
+  s.n_split    = 4u;
+  s.split_pos  = (u32[]){3u, 1u, 4u, 2u};
+  s.split_neg  = (u32[]){0u, 0u, 2u, 1u};
+  s.n_refut    = 1u;
+  s.refut_mask = (u32[]){2u};
+  u8 *on = pp_avatar_core(&s);
+  check(on != NULL && !on[0] && on[1] && !on[2] && on[3] && on[4],
+        "core deletion", "keep exactly the three necessary records");
+  Cdcl *sat = cdcl_new();
+  u32 n = s.n_split + s.n_refut;
+  CdclLit lits[3];
+  int ok = sat != NULL && on != NULL;
+  for (u32 v = 0u; ok && v < s.n_guards + n; v++) {
+    ok = cdcl_new_var(sat) == v;
+  }
+  for (u32 c = 0u; ok && c < n; c++) {
+    u32 k = pp_core_clause(&s, c, lits);
+    lits[k++] = cdcl_lit(s.n_guards + c, 1u);
+    ok = cdcl_add_clause(sat, lits, k);
+  }
+  check(ok, "core deletion", "selector setup");
+  if (ok) {
+    double end = g_pp_core_end;
+    g_pp_core_end = 0.0;
+    check(!pp_core_pin_unused(&s, sat, on, lits) && !sat->trail_n,
+          "core deletion", "respect the expired minimization budget");
+    g_pp_core_end = cli_wall_now() + PP_CORE_WALL;
+    check(pp_core_pin_unused(&s, sat, on, lits), "core deletion", "pin unused variables");
+    g_pp_core_end = end;
+    check(sat->nlevels == 0u && sat->trail_n == 32u &&
+          sat->assign[0] == 0 && sat->assign[31] == 0 &&
+          sat->assign[5] < 0 && sat->assign[7] < 0,
+          "core deletion", "fix only guards outside the retained records");
+    check(sat->assign[32] == 0 && sat->assign[34] == 0 &&
+          sat->assign[33] < 0 && sat->assign[35] < 0 && sat->assign[36] < 0,
+          "core deletion", "keep retained selectors available for deletion");
+  }
+  cdcl_free(sat);
+  free(on);
+  s.n_refut = 0u;
+  on = pp_avatar_core(&s);
+  check(on == NULL, "core deletion", "removing the refutation leaves a model");
+  free(on);
+}
+
+static void test_core_propagation(void) {
+  // A, A => B, A => C, ~(B & C). Both branches use the first guard.
+  CnfState s = {0};
+  s.n_guards   = 3u;
+  s.asets.data = (u32[]){0u, 1u, 2u, 0u, 1u, 0u, 2u, 1u, 2u};
+  s.asets.off  = (u32[]){0u, 0u, 1u, 2u, 3u, 5u, 7u};
+  s.asets.len  = (u32[]){0u, 1u, 1u, 1u, 2u, 2u, 2u};
+  s.n_split    = 3u;
+  s.split_pos  = (u32[]){1u, 2u, 3u};
+  s.split_neg  = (u32[]){0u, 1u, 1u};
+  s.n_refut    = 1u;
+  s.refut_mask = (u32[]){6u};
+  CdclLit failed[6], lits[3], queue[6];
+  for (u32 i = 0u; i < 6u; i++) {
+    failed[i] = cdcl_lit(3u + i, 0);
+  }
+  g_pp_core_end = cli_wall_now() + PP_CORE_WALL;
+  check(pp_core_matching(&s, failed, 4u, lits, queue),
+        "core matching", "both paths reach the unmatched record");
+  g_pp_core_end = 0.0;
+  check(!pp_core_matching(&s, failed, 4u, lits, queue),
+        "core matching", "respect the expired minimization budget");
+  u8 *on = pp_avatar_core(&s);
+  check(on && on[0] && on[1] && on[2] && on[3], "core propagation", "keep both branches");
+  free(on);
+  for (u32 omit = 0u; omit < 4u; omit++) {
+    Cdcl *sat = cdcl_new();
+    int ok = sat != NULL;
+    for (u32 g = 0u; ok && g < s.n_guards; g++) {
+      ok = cdcl_new_var(sat) == g;
+    }
+    for (u32 c = 0u; ok && c < 4u; c++) {
+      if (c != omit) {
+        CdclLit lits[2];
+        u32 n = pp_core_clause(&s, c, lits);
+        ok = cdcl_add_clause(sat, lits, n);
+      }
+    }
+    check(ok && cdcl_solve(sat, NULL, 0u, 0u) == 1, "core propagation",
+          "every single deletion has a model");
+    cdcl_free(sat);
+  }
+
+  // A, ~A, B, B => C. The extra chain has no path into the conflict.
+  s.split_pos  = (u32[]){1u, 2u, 3u};
+  s.split_neg  = (u32[]){0u, 0u, 2u};
+  s.refut_mask = (u32[]){1u};
+  g_pp_core_end = cli_wall_now() + PP_CORE_WALL;
+  check(!pp_core_matching(&s, failed, 4u, lits, queue),
+        "core matching", "a private guard leaves a redundant record");
+  // A, ~A, B, ~B. Each connected part has its own unmatched record.
+  s.n_split    = 2u;
+  s.n_refut    = 2u;
+  s.refut_mask = (u32[]){1u, 2u};
+  check(!pp_core_matching(&s, failed, 4u, lits, queue),
+        "core matching", "two unmatched records require deletion tests");
+
+  // A | B and ~A | B force B. B => C and ~(B & C) contradict it.
+  // The initial learned conflict also cites A | ~B, which can be deleted.
+  s.n_refut    = 1u;
+  s.refut_mask = (u32[]){6u};
+  s.n_split    = 5u;
+  s.split_pos  = (u32[]){4u, 2u, 1u, 5u, 3u};
+  s.split_neg  = (u32[]){0u, 1u, 2u, 0u, 2u};
+  check(!pp_core_matching(&s, failed, 6u, lits, queue),
+        "core matching", "cannot match five clauses with three guards");
+  on = pp_avatar_core(&s);
+  check(on && on[0] && on[1] && !on[2] && !on[3] && on[4] && on[5],
+        "core propagation", "shrink a learned conflict to four necessary records");
+  free(on);
+}
+
 int main(void) {
+  test_core_propagation();
+  test_core_deletion();
   test_problem("avatar/many_components.p", "Unsatisfiable");
   test_problem("avatar/incremental.p", "Unsatisfiable");
   test_problem("avatar/skolem_split.p", "Theorem");
@@ -180,6 +391,8 @@ int main(void) {
   test_problem("avatar/skolem_split.p", "Theorem");
   test_vampire_names();
   unsetenv("THVM_FOL_VAVATAR");
+  test_congruence_closure();
+  test_component_replay();
   printf("test_atp_avatar: %d checks, %d failed\n", g_checks, g_fails);
   return g_fails != 0;
 }

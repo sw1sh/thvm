@@ -976,6 +976,17 @@ fn void thvm_atp_set_use_lrs_age(AtpState *s, u8 on) {
   s->lrs_age_horizon = UINT64_MAX;
 }
 
+// Vampire's LRS deletion options (see AtpState.lrs_lpd): preemptive,
+// retroactive, weight limit only.
+fn void thvm_atp_set_lrs_deletes(AtpState *s, u8 lpd, u8 lrd, u8 lwlo) {
+  if (s == NULL) {
+    return;
+  }
+  s->lrs_lpd  = lpd ? 1u : 0u;
+  s->lrs_lrd  = lrd ? 1u : 0u;
+  s->lrs_lwlo = lwlo ? 1u : 0u;
+}
+
 // Walk a Term collecting its CTR symbol-label bits into mask[].
 // goal_sym_mask is a fixed-size bit-set of 8 * 32 = 256 labels (the
 // most common range); larger labels mod into the same buckets, so the

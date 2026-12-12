@@ -15,7 +15,23 @@ Two surfaces drive it:
 * **`bin/FindProof`** (`tools/thvm_atp_cli.c` over `tools/atp_cli/`,
   `make bin/FindProof`): the CLI over TPTP input and the CASC (CADE ATP
   System Competition) entry. `bin/FindProof --check` is the proof checker
-  (`tools/proof_check.c`), entered in ProoVer as CheckProof.
+  (`tools/proof_check.c`), entered in ProoVer as CheckProof. It reads
+  monomorphic typed first-order (TFF) formulas and type declarations in
+  proofs and cited inputs. In strict mode it binds guarded integer
+  formulas to their originals, checks fresh integer Skolem constants,
+  and replays bounded clausification and explicit ground substitution.
+  It checks binary resolution, duplicate-literal factoring, equality
+  rewriting, integer evaluation, and polynomial identities. It also
+  checks theory instantiation with one universal integer binder, a
+  numeral witness and exact `$less` side conditions. For typed AVATAR
+  certificates with inlined ground components, it checks integer
+  difference constraints and a refutation
+  citing a split clause and the contradiction of each component.
+  For a bounded class of untyped AVATAR proofs over typed originals,
+  it reconstructs the erased inputs, checks the sort tags and witnesses,
+  and verifies the closing conflict. See `tests/atp/native_tff_sww.sh`.
+  Unsupported typed rules and certificates return `Unknown`.
+  The focused replay tests are `tests/atp/native_tff_replay.sh`.
 * **`TFindProof`** in the THVMLink paclet (`wl/THVMLink/Kernel/ATP/`),
   which returns a `ProofObject`. Its methods and options are documented
   in the paclet's pages (`wl/THVMLink/docs/Symbols/TFindProof.md`,
@@ -171,6 +187,14 @@ make bin/FindProof
 TPTP=~/.cache/thvm/casc ./bin/FindProof --schedule --szs --proof --wall=30 problem.p
 ./bin/FindProof --check --szs proof.p
 ```
+
+The checker keeps predicate heads with more than 16 arguments intact.
+Direct binary resolution checks the entire pivot and the substituted
+resolvent, including a final pair of complementary units. Saturation
+still omits wide clauses. Wide functions, including both sides of an
+equality and nested arguments, retain the separate curried encoding and
+its Horn restriction. Run `bash tests/atp/atp_wide_predicate_checker.sh`
+to check strict replay across the arity boundary.
 
 ## Tests
 

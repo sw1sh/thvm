@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Extract Vampire's AVATAR SAT clause stream from a --show_splitting trace.
 
-  avatar_replay.py VAMPIRE_TRACE [aac=ground|none] [anc=..] [amm=off] > STREAM
+  avatar_replay.py VAMPIRE_TRACE [aac=ground|none] [anc=..] [amm=off] [alpa=true|false] > STREAM
   avatar_replay.py --compare VAMPIRE_TRACE THVM_TRACE [aac=..] [anc=..]
 
 VAMPIRE_TRACE: Vampire's stdout under --show_splitting on.  Each SAT clause
@@ -18,6 +18,7 @@ STREAM lines, for tests/atp/test_vsat.c:
   n              no model minimizer (amm=off), first if present
   v N            Vampire vars 1..N exist
   u L            the level of SAT literal L names a component
+  p L            suggest the phase making SAT literal L true
   c L1 L2 ...    the SAT clause, literals +v / -v
   m P | M        recomputeModel: the levels added (P) and removed (M), as
                  Vampire prints them (2, ~3), comma-separated
@@ -117,8 +118,11 @@ def level_name(level):
 
 
 class Splitter:
-    def __init__(self, aac, anc):
+    def __init__(self, aac, anc, alpa="none"):
         self.aac, self.anc = aac, anc
+        if alpa not in ("none", "true", "false"):
+            raise ValueError("polarity replay requires deterministic advice")
+        self.alpa = alpa
         self.nvars = 0
         self.atom_var = {}
         self.comp = {}   # component key -> level
@@ -168,6 +172,8 @@ class Splitter:
             level = 2 * (self.new_var() - 1)
         self.comp[k] = level
         self.out.append("u %d" % level_lit(level))
+        if self.alpa != "none":
+            self.out.append("p %d" % level_lit(level ^ (self.alpa == "false")))
         return level
 
     def components(self, lits):
@@ -212,7 +218,7 @@ class Splitter:
 
 
 def stream(path, opts):
-    sp = Splitter(opts.get("aac", "ground") != "none", opts.get("anc", "known"))
+    sp = Splitter(opts.get("aac", "ground") != "none", opts.get("anc", "known"), opts.get("alpa", "none"))
     if opts.get("amm", "on") == "off":
         sp.out.append("n")
     for line in open(path, errors="replace"):

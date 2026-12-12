@@ -8,6 +8,13 @@
 #include "../test.h"
 
 static u64 g_rng = 0x9E3779B97F4A7C15ull;
+static u8 g_chrono;
+
+static Cdcl *new_solver(void) {
+  Cdcl *s = cdcl_new();
+  s->chrono = g_chrono;
+  return s;
+}
 
 static u32 rnd(u32 n) {
   g_rng ^= g_rng << 13;
@@ -61,7 +68,7 @@ static int model_satisfies(const Cdcl *s, const int *cl, int ncl, int k) {
 }
 
 static Cdcl *load(const int *cl, int ncl, int k, int nv) {
-  Cdcl *s = cdcl_new();
+  Cdcl *s = new_solver();
   for (int v = 0; v < nv; v++) {
     cdcl_new_var(s);
   }
@@ -111,7 +118,7 @@ static void test_random_3sat(void) {
 
 // Pigeonhole: n+1 pigeons in n holes.
 static int pigeonhole(int n, u64 *conflicts) {
-  Cdcl *s = cdcl_new();
+  Cdcl *s = new_solver();
   int np = n + 1;
   for (int v = 0; v < np * n; v++) {
     cdcl_new_var(s);
@@ -188,7 +195,7 @@ static int stop_after_two(void *arg) {
 
 static void test_incremental(void) {
   TEST_BEGIN("assumptions and clauses added between solves");
-  Cdcl *s = cdcl_new();
+  Cdcl *s = new_solver();
   for (int v = 0; v < 4; v++) {
     cdcl_new_var(s);
   }
@@ -221,7 +228,7 @@ static void test_incremental(void) {
 
   TEST_BEGIN("the poll callback stops a long search");
   {
-    Cdcl *h = cdcl_new();
+    Cdcl *h = new_solver();
     int n = 11, np = 12;
     for (int v = 0; v < np * n; v++) {
       cdcl_new_var(h);
@@ -242,6 +249,7 @@ static void test_incremental(void) {
         }
       }
     }
+    g_polls = 0;
     h->poll = stop_after_two;
     CHECK_EQ(cdcl_solve(h, NULL, 0, 0), -1);
     CHECK(h->ok);
@@ -290,11 +298,166 @@ static void test_cleanup(void) {
   CHECK(reduced > 0);
 }
 
+typedef struct {
+  CdclLit lits[2];
+  u32 n, count;
+} ChronoProof;
+
+static void chrono_learn(void *arg, const CdclLit *lits, u32 n) {
+  ChronoProof *proof = arg;
+  CHECK(n <= 2u);
+  if (n <= 2u) {
+    proof->n = n;
+    memcpy(proof->lits, lits, n * sizeof(CdclLit));
+  }
+  proof->count++;
+}
+
+static void test_chrono_path(void) {
+  TEST_BEGIN("long decision gaps choose the configured backtrack path");
+  enum { FREE = 101, X = FREE + 1, Y = FREE + 2, A = FREE + 3 };
+  const int unsat[] = {-X, Y, -X, -Y, X, Y, X, -Y};
+  const int sat[] = {-A, -X, Y, -A, -X, -Y};
+  for (int want = 0; want <= 1; want++) {
+    const int *formula = want ? sat : unsat;
+    int n = want ? 2 : 4, arity = want ? 3 : 2, nv = want ? A : Y;
+    Cdcl *s = load(formula, n, arity, nv);
+    cdcl_bump_var(s, X - 1u);
+    for (u32 v = 0u; v < FREE; v++) {
+      cdcl_bump_var(s, v);
+      cdcl_bump_var(s, v);
+    }
+    s->phase[X - 1u] = 1u;
+    ChronoProof proof = {0};
+    s->learn = chrono_learn;
+    s->learn_arg = &proof;
+    CdclLit assumption = dimacs(A);
+    int result = cdcl_solve(s, want ? &assumption : NULL, (u32)want, 8u);
+    CHECK_EQ(result, want);
+    CHECK_EQ(s->chronos, g_chrono);
+    CHECK_EQ(proof.count, 1u);
+    CHECK_EQ(proof.n, want ? 2u : 1u);
+    CHECK_EQ(proof.lits[0], dimacs(-X));
+    if (result == 1) {
+      CHECK_EQ(proof.lits[1], dimacs(-A));
+      CHECK(model_satisfies(s, formula, n, arity));
+      CHECK_EQ(s->model[A - 1u], 1);
+      CHECK_EQ(s->decisions, g_chrono ? FREE + 2u : 2u * FREE + 2u);
+    }
+    if (proof.n > 0u) {
+      Cdcl *replay = load(formula, n, arity, nv);
+      replay->chrono = 0u;
+      for (u32 i = 0u; i < proof.n; i++) {
+        replay->trail_lim[replay->nlevels++] = replay->trail_n;
+        cdcl_enqueue(replay, proof.lits[i] ^ 1u, CDCL_NONE);
+      }
+      CHECK(cdcl_propagate(replay) != CDCL_NONE && !replay->oom);
+      cdcl_cancel(replay, 0u);
+      if (!want) {
+        CHECK(!cdcl_add_clause(replay, proof.lits, proof.n) && !replay->ok && !replay->oom);
+      }
+      cdcl_free(replay);
+    }
+    printf("  %s fixture: %llu decisions, %llu conflicts, %llu chronological backtracks\n",
+           want ? "SAT" : "UNSAT", (unsigned long long)s->decisions,
+           (unsigned long long)s->conflicts, (unsigned long long)s->chronos);
+    if (want) {
+      assumption ^= 1u;
+      CHECK_EQ(cdcl_solve(s, &assumption, 1u, 8u), 1);
+      CHECK_EQ(s->model[A - 1u], 0);
+    }
+    cdcl_free(s);
+  }
+}
+
+// Spread PHP(7,6) over 1500 additional free variables so backjumps
+// cross many irrelevant decisions.
+static void test_chrono_spread(void) {
+  TEST_BEGIN("spread pigeonhole reaches UNSAT with the configured backtracking");
+  enum { N = 6, NP = N + 1, NV = NP * N + 1500, STRIDE = NV / (NP * N), BUDGET = 50000 };
+  Cdcl    *s = new_solver();
+  CdclLit  lits[N];
+  for (u32 v = 0u; v < NV; v++) {
+    CHECK_EQ(cdcl_new_var(s), v);
+  }
+  for (u32 p = 0u; p < NP; p++) {
+    for (u32 h = 0u; h < N; h++) {
+      lits[h] = cdcl_lit((p * N + h) * STRIDE, 0);
+    }
+    CHECK(cdcl_add_clause(s, lits, N));
+  }
+  for (u32 h = 0u; h < N; h++) {
+    for (u32 p = 0u; p < NP; p++) {
+      for (u32 q = p + 1u; q < NP; q++) {
+        lits[0] = cdcl_lit((p * N + h) * STRIDE, 1);
+        lits[1] = cdcl_lit((q * N + h) * STRIDE, 1);
+        CHECK(cdcl_add_clause(s, lits, 2u));
+      }
+    }
+  }
+  CHECK_EQ(cdcl_solve(s, NULL, 0u, BUDGET), 0);
+  CHECK(!s->oom && !s->ok && s->nlevels == 0u);
+  CHECK(s->conflicts > 0u && s->conflicts <= BUDGET);
+  CHECK_EQ(s->chronos > 0u, g_chrono);
+  printf("  spread PHP(7,6): %llu conflicts, %llu chronological backtracks\n",
+         (unsigned long long)s->conflicts, (unsigned long long)s->chronos);
+  cdcl_free(s);
+}
+
+static void test_chrono_planted(void) {
+  TEST_BEGIN("deep planted 3-SAT checks the witness and every returned model");
+  enum { NV = 3000, NCL = 9600, K = 3, BUDGET = 50000 };
+  static int         cl[NCL * K];
+  static signed char hidden[NV];
+  Cdcl witness = {.model = hidden};
+  for (int r = 0; r < 3; r++) {
+    for (int v = 0; v < NV; v++) {
+      hidden[v] = (signed char)rnd(2);
+    }
+    for (int c = 0; c < NCL; c++) {
+      int ok;
+      do {
+        ok = 0;
+        for (int j = 0; j < K; j++) {
+          int v   = (int)rnd(NV);
+          int neg = (int)rnd(2);
+          cl[c * K + j] = neg ? -(v + 1) : v + 1;
+          ok |= hidden[v] != neg;
+        }
+      } while (!ok);
+    }
+    CHECK(model_satisfies(&witness, cl, NCL, K));
+    Cdcl *s      = load(cl, NCL, K, NV);
+    int   result = cdcl_solve(s, NULL, 0u, BUDGET);
+    CHECK_EQ(result, 1);
+    CHECK(!s->oom && s->ok && s->nlevels == 0u && s->conflicts < BUDGET);
+    CHECK(g_chrono || !s->chronos);
+    CHECK(s->model != NULL);
+    if (s->model != NULL) {
+      int v = 0;
+      while (v < NV && (u8)s->model[v] <= 1u) {
+        v++;
+      }
+      CHECK_EQ(v, NV);
+      CHECK(model_satisfies(s, cl, NCL, K));
+    }
+    cdcl_free(s);
+  }
+}
+
 int main(void) {
-  test_random_3sat();
-  test_pigeonhole();
-  test_planted();
-  test_incremental();
-  test_cleanup();
+  for (u8 chrono = 0u; chrono < 2u; chrono++) {
+    g_chrono = chrono;
+    g_rng = 0x9E3779B97F4A7C15ull;
+    printf("chronological backtracking %s\n", chrono ? "on" : "off");
+    test_chrono_path();
+    test_random_3sat();
+    test_pigeonhole();
+    test_planted();
+    test_incremental();
+    test_cleanup();
+    test_chrono_spread();
+    test_chrono_planted();
+  }
   TEST_REPORT();
 }

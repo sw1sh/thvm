@@ -3,30 +3,46 @@
 static size_t alloc_count;
 static size_t fault_at;
 static int inject_fault;
+static size_t live_allocs;
+static int track_allocs;
 
 static int allocation_fails(void) {
   return inject_fault && alloc_count++ == fault_at;
 }
 
 static void *fault_malloc(size_t size) {
-  return allocation_fails() ? NULL : malloc(size);
+  void *p = allocation_fails() ? NULL : malloc(size);
+  live_allocs += track_allocs && p != NULL;
+  return p;
 }
 
 static void *fault_calloc(size_t count, size_t size) {
-  return allocation_fails() ? NULL : calloc(count, size);
+  void *p = allocation_fails() ? NULL : calloc(count, size);
+  live_allocs += track_allocs && p != NULL;
+  return p;
 }
 
 static void *fault_realloc(void *ptr, size_t size) {
-  return allocation_fails() ? NULL : realloc(ptr, size);
+  int fresh = ptr == NULL;
+  void *p = allocation_fails() ? NULL : realloc(ptr, size);
+  live_allocs += track_allocs && fresh && p != NULL;
+  return p;
+}
+
+static void fault_free(void *ptr) {
+  live_allocs -= track_allocs && ptr != NULL;
+  free(ptr);
 }
 
 #define malloc fault_malloc
 #define calloc fault_calloc
 #define realloc fault_realloc
+#define free fault_free
 #include "../../src/thvm.c"
 #undef malloc
 #undef calloc
 #undef realloc
+#undef free
 
 #include "../test.h"
 
@@ -212,6 +228,193 @@ static void test_packed_trace_and_reset(void) {
   thvm_atp_free(s);
 }
 
+static void test_vgen_capacity(void) {
+  TEST_BEGIN("atp recover/VGen buffer capacity");
+  void *buf = NULL;
+  u32 cap = 0u;
+  CHECK(vt_grow(&buf, &cap, 1u, sizeof(u32)));
+  CHECK_EQ(cap, 4u);
+  CHECK(buf != NULL);
+  if (buf == NULL) {
+    return;
+  }
+  ((u32 *)buf)[0] = 17u;
+  void *old = buf;
+  start_fault(0u);
+  CHECK(!vt_grow(&buf, &cap, 5u, sizeof(u32)));
+  CHECK_EQ(stop_fault(), 1u);
+  start_fault(SIZE_MAX);
+  CHECK(!vt_grow(&buf, &cap, 5u, SIZE_MAX / 4u));
+  CHECK(!vt_grow(&buf, &cap, UINT32_MAX, sizeof(u32)));
+  CHECK_EQ(stop_fault(), 0u);
+  CHECK(buf == old);
+  CHECK_EQ(cap, 4u);
+  CHECK_EQ(((u32 *)buf)[0], 17u);
+  CHECK(vt_grow(&buf, &cap, 5u, sizeof(u32)));
+  CHECK_EQ(cap, 8u);
+  CHECK_EQ(((u32 *)buf)[0], 17u);
+  free(buf);
+}
+
+static void test_vgen_startup(void) {
+  TEST_BEGIN("atp recover/VGen partial startup");
+  CnfState *s = cnf_init(10u);
+  CHECK(s != NULL);
+  if (s == NULL) {
+    return;
+  }
+  FolLoss saved_loss = g_fol_loss;
+  u32 saved_eq = g_fol_eq_sym;
+  track_allocs = 1;
+  start_fault(SIZE_MAX);
+  cnf_set_vgen(s, 1u);
+  size_t total = stop_fault();
+  CHECK(s->vgen != NULL);
+  CHECK_EQ(total, 7u);
+  CHECK_EQ(live_allocs, total);
+  cnf_set_vgen(s, 0u);
+  CHECK_EQ(live_allocs, 0u);
+  for (size_t i = 0u; i < total; i++) {
+    g_fol_loss = saved_loss;
+    start_fault(i);
+    cnf_set_vgen(s, 1u);
+    CHECK_EQ(stop_fault(), i + 1u);
+    CHECK(s->vgen == NULL);
+    CHECK_EQ(g_fol_eq_sym, saved_eq);
+    CHECK_EQ(g_fol_loss.by_reason[FOL_LOST_ALLOC], saved_loss.by_reason[FOL_LOST_ALLOC] + 1u);
+    CHECK_EQ(live_allocs, 0u);
+  }
+  cnf_set_vgen(s, 1u);
+  CHECK(s->vgen != NULL);
+  cnf_set_vgen(s, 0u);
+  CHECK_EQ(live_allocs, 0u);
+  track_allocs = 0;
+  g_fol_loss = saved_loss;
+  cnf_free(s);
+}
+
+static void test_vgen_scratch(void) {
+  TEST_BEGIN("atp recover/VGen scratch refusal and retry");
+  CnfState *s = cnf_init(10u);
+  CHECK(s != NULL);
+  if (s == NULL) {
+    return;
+  }
+  cnf_set_vgen(s, 1u);
+  CnfVgen *vg = s->vgen;
+  CHECK(vg != NULL);
+  if (vg == NULL) {
+    cnf_free(s);
+    return;
+  }
+  FolLoss saved_loss = g_fol_loss;
+  Term a = term_new_ctr(3u, NULL, 0u);
+  Term atom = f(f(f(f(f(f(a))))));
+  CHECK(cnf_vg_tpush(vg, a));
+  for (size_t fault = 0u; fault < 2u; fault++) {
+    g_fol_loss = saved_loss;
+    track_allocs = 1;
+    start_fault(fault);
+    CHECK_EQ(cnf_vg_subterms(s, vg, atom), 0u);
+    CHECK_EQ(stop_fault(), fault + 1u);
+    track_allocs = 0;
+    CHECK_EQ(live_allocs, 0u);
+    CHECK_EQ(vg->n_tbuf, 1u);
+    CHECK_EQ(vg->tbuf[0], a);
+    CHECK_EQ(g_fol_loss.by_reason[FOL_LOST_ALLOC], saved_loss.by_reason[FOL_LOST_ALLOC] + 1u);
+  }
+  CHECK_EQ(cnf_vg_subterms(s, vg, atom), 6u);
+  g_fol_loss = saved_loss;
+  VtEnt entry = {.id = 7u};
+  u32 nh = 0u;
+  start_fault(0u);
+  cnf_vg_hit(vg, &entry);
+  cnf_vg_hit(vg, &entry);
+  VtEnt *hits = cnf_vg_snap(vg, &nh);
+  CHECK_EQ(stop_fault(), 1u);
+  CHECK(hits == NULL && nh == 0u);
+  free(hits);
+  CHECK_EQ(g_fol_loss.by_reason[FOL_LOST_ALLOC], saved_loss.by_reason[FOL_LOST_ALLOC] + 1u);
+  vg->n_hit = 0u;
+  cnf_vg_hit(vg, &entry);
+  start_fault(0u);
+  hits = cnf_vg_snap(vg, &nh);
+  CHECK_EQ(stop_fault(), 1u);
+  CHECK(hits == NULL && nh == 0u);
+  free(hits);
+  CHECK_EQ(g_fol_loss.by_reason[FOL_LOST_ALLOC], saved_loss.by_reason[FOL_LOST_ALLOC] + 2u);
+  hits = cnf_vg_snap(vg, &nh);
+  CHECK(hits != NULL && nh == 1u && hits[0].id == 7u);
+  free(hits);
+  FolLit lit = {.atom = f(term_new_fvr(0u)), .sign = 0u};
+  FolClause clause = {.lits = &lit, .n_lits = 1u};
+  FolSubst sub = {{atom}};
+  cnf_vg_ren_reset(vg);
+  start_fault(1u);
+  CHECK(!cnf_vg_tuple(vg, &clause, 0u, &sub));
+  CHECK_EQ(stop_fault(), 2u);
+  CHECK_EQ(vg->n_flat, 0u);
+  cnf_vg_ren_reset(vg);
+  CHECK(cnf_vg_tuple(vg, &clause, 0u, &sub));
+  CHECK(vg->n_flat > 4u);
+  g_fol_loss = saved_loss;
+  cnf_free(s);
+}
+
+static void count_vgen_hit(void *ctx, const VtEnt *entry) {
+  u32 *count = ctx;
+  CHECK_EQ(entry->id, 7u);
+  (*count)++;
+}
+
+static size_t vgen_tree_attempt(size_t fault) {
+  FolLoss saved_loss = g_fol_loss;
+  Term atom = f(term_new_ctr(3u, NULL, 0u));
+  VtTree tree = {VT_NONE, 0u};
+  track_allocs = 1;
+  FolVt *vt = fault_calloc(1u, sizeof(FolVt));
+  CHECK(vt != NULL);
+  if (vt == NULL) {
+    track_allocs = 0;
+    return 0u;
+  }
+  start_fault(fault);
+  fol_vt_insert_lit(vt, &tree, atom, (VtEnt){.id = 7u});
+  size_t total = stop_fault();
+  u32 hits = 0u;
+  if (fault == SIZE_MAX) {
+    CHECK(!vt->mutation_failed);
+    fol_vt_unify_lit(vt, &tree, atom, count_vgen_hit, &hits);
+    CHECK_EQ(hits, 1u);
+    CHECK_EQ(g_fol_loss.total, saved_loss.total);
+  } else {
+    CHECK(vt->mutation_failed);
+    CHECK_EQ(g_fol_loss.by_reason[FOL_LOST_ALLOC], saved_loss.by_reason[FOL_LOST_ALLOC] + 1u);
+    start_fault(SIZE_MAX);
+    fol_vt_unify_lit(vt, &tree, atom, count_vgen_hit, &hits);
+    fol_vt_insert_lit(vt, &tree, atom, (VtEnt){.id = 7u});
+    fol_vt_remove_lit(vt, &tree, atom, 7u, 0u, 0u);
+    CHECK_EQ(stop_fault(), 0u);
+    CHECK_EQ(hits, 0u);
+  }
+  fol_vt_free(vt);
+  CHECK_EQ(live_allocs, 0u);
+  track_allocs = 0;
+  g_fol_loss = saved_loss;
+  return total;
+}
+
+static void test_vgen_tree_refusal(void) {
+  TEST_BEGIN("atp recover/VGen tree mutation refusal and cleanup");
+  size_t total = vgen_tree_attempt(SIZE_MAX);
+  CHECK(total > 1u);
+  for (size_t i = 0u; i < total; i++) {
+    CHECK_EQ(vgen_tree_attempt(i), i + 1u);
+  }
+  CHECK_EQ(vgen_tree_attempt(SIZE_MAX), total);
+  printf("VGen tree fixture checked %zu insertion refusal points\n", total);
+}
+
 int main(void) {
   thvm_init();
   prove_after_failure();
@@ -227,6 +430,10 @@ int main(void) {
   test_growth("atp recover/queue payload replacement", replace_pair);
   test_goal_storage();
   test_packed_trace_and_reset();
+  test_vgen_capacity();
+  test_vgen_startup();
+  test_vgen_scratch();
+  test_vgen_tree_refusal();
 #ifdef THVM_ATPFT_RULES
   test_growth("atp recover/flatterm scratch growth", grow_scratch);
   test_growth("atp recover/flatterm block growth", grow_blocks);

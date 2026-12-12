@@ -1,0 +1,122 @@
+"""Decode opt-in clausal limited-resource controls for plain passive queues."""
+from pathlib import Path
+import sys
+import unittest
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "tools/casc"))
+import vstrat
+
+OPTIONS = vstrat.load_options()
+
+
+class LimitedResources(unittest.TestCase):
+    def test_first_time_check(self):
+        for value in (0, 5, 14, 40, 50, 80, 99, 100):
+            st = vstrat.parse(f"lrs+10_4_slsq=on:lftc={value}")
+            cfg, rows = vstrat.to_cfg(st, OPTIONS)
+            self.assertEqual(cfg["lftc"], value)
+            self.assertEqual(rows[-1][2], "approx")
+            self.assertNotIn("lrs_joint", cfg)
+            spec = vstrat.spec(cfg)
+            self.assertIn(f"lftc={value}", spec.split(","))
+            init = vstrat.cinit("check", cfg)
+            self.assertIn(f".lftc = {value}", init)
+            self.assertIn(".lftc_explicit = 1", init)
+            self.assertEqual(vstrat.cinit("check", vstrat.from_spec(spec)), init)
+        cfg, _ = self.decode("lftc=80:lftc=0")
+        self.assertEqual(cfg["lftc"], 0)
+        self.assertNotIn("lftc", self.decode("av=off")[0])
+
+    def test_first_time_check_scope(self):
+        for sa in ("dis", "ott", "fmb", "z3"):
+            cfg, rows = vstrat.to_cfg(vstrat.parse(f"{sa}+10_4_lftc=20"), OPTIONS)
+            self.assertNotIn("lftc", cfg)
+            self.assertEqual(rows[-1][2], "noop" if sa in ("dis", "ott") else "unsup")
+        for value in ("-1", "101", "256", "on"):
+            cfg, rows = vstrat.to_cfg(vstrat.parse(f"lrs+10_4_lftc={value}"), OPTIONS)
+            self.assertNotIn("lftc", cfg)
+            self.assertEqual(rows[-1][2], "unsup")
+            with self.assertRaises(ValueError):
+                vstrat.from_spec("cfg:lrs=1,lftc=" + value)
+        for fields in ("lftc=0", "lrs=0,lftc=50"):
+            with self.assertRaises(ValueError):
+                vstrat.from_spec("cfg:" + fields)
+
+    def decode(self, options, algorithm="lrs", ratio="4"):
+        st = vstrat.parse(f"{algorithm}+10_{ratio}_{options}")
+        cfg, rows = vstrat.to_cfg(st, OPTIONS)
+        return cfg, [(status, note) for k, _, status, note in rows if k in ("lwlo", "lrd")]
+
+    def test_explicit_controls(self):
+        for avatar in ("av=on", "av=off"):
+            base, _ = self.decode(avatar)
+            for switches, extra in (("lwlo=on", dict(lrs_weight_only=1)),
+                                    ("lrd=on", dict(lrs_retroactive=1)),
+                                    ("lwlo=on:lrd=on", dict(lrs_weight_only=1, lrs_retroactive=1)),
+                                    ("lrd=true:lwlo=true", dict(lrs_weight_only=1, lrs_retroactive=1))):
+                with self.subTest(avatar=avatar, switches=switches):
+                    cfg, rows = self.decode(f"{switches}:{avatar}")
+                    self.assertEqual(cfg, dict(base, lrs_joint=2, lrs_admission=1, **extra))
+                    self.assertEqual(len(rows), len(extra))
+                    for status, note in rows:
+                        self.assertEqual(status, "approx")
+                        for scope in ("unsplit", "guard-free", "normalized admission", "goal exemption"):
+                            self.assertIn(scope, note)
+                    if "lrs_retroactive" in extra:
+                        self.assertTrue(any("passive-only" in note for _, note in rows))
+                    self.assertEqual(vstrat.env(cfg), {})
+                    spec = vstrat.spec(cfg)
+                    init = vstrat.cinit("check", cfg)
+                    for key, value in dict(lrs_joint=2, lrs_admission=1, **extra).items():
+                        self.assertIn(f"{key}={value}", spec.split(","))
+                        self.assertIn(f".{key} = {value}", init)
+                    self.assertEqual(vstrat.cinit("check", vstrat.from_spec(spec)), init)
+
+    def test_default_and_overrides(self):
+        base, _ = self.decode("av=on")
+        self.assertNotIn("lrs_", vstrat.spec(base))
+        self.assertNotIn("lrs_", vstrat.cinit("base", base))
+        for switches in ("lwlo=off:lrd=false", "lwlo=on:lwlo=off", "lrd=on:lrd=off"):
+            cfg, rows = self.decode(switches)
+            self.assertEqual(cfg, base)
+            self.assertTrue(all(status == "same" for status, _ in rows))
+        for key in ("lwlo", "lrd"):
+            cfg, rows = self.decode(f"{key}=invalid")
+            self.assertEqual(cfg, base)
+            self.assertEqual(rows[0][0], "unsup")
+        cfg, rows = self.decode("lrd=on:s2a=off:plsq=off:lpd=on:s2pl=on")
+        self.assertEqual(rows[0][0], "approx")
+        self.assertEqual(cfg["lrs_joint"], 2)
+
+    def test_unsupported_combinations(self):
+        flags = "lwlo=on:lrd=on"
+        for other in ("s2a=on", "lpd=off", "lpd=false", "plsq=on", "slsq=true", "avsq=1", "thsq=on",
+                      "anc=known", "acc=on", "aac=none", "amm=off"):
+            base, _ = self.decode(other)
+            for options in (flags + ":" + other, other + ":" + flags):
+                with self.subTest(options=options):
+                    cfg, rows = self.decode(options)
+                    self.assertEqual(cfg, base)
+                    self.assertEqual([status for status, _ in rows], ["unsup", "unsup"])
+        for algorithm, ratio in (("dis", "1"), ("ott", "1"), ("fmb", "1"), ("z3", "1"),
+                                 ("lrs", "0:1"), ("lrs", "1:0"), ("lrs", "2147483648")):
+            cfg, rows = self.decode(flags, algorithm, ratio)
+            self.assertEqual(cfg, self.decode("av=on", algorithm, ratio)[0])
+            self.assertEqual([status for status, _ in rows], ["unsup", "unsup"])
+
+    def test_manual_modes(self):
+        for fields in ("lrs=1,lrs_joint=1,lrs_weight_only=1", "lrs_joint=2,lrs=1",
+                       "lrs_joint=1", "lrs_retroactive=1", "lrs_admission=1"):
+            vstrat.from_spec("cfg:" + fields)
+        for fields in ("lrs_joint=-1", "lrs=1,lrs_joint=3", "lrs_joint=2", "lrs=0,lrs_joint=2",
+                       "lrs_weight_only=1,lrs_joint=1", "lrs=1,lrs_weight_only=1",
+                       "lrs=1,lrs_joint=0,lrs_weight_only=1", "lrs=1,lrs_joint=2,lrs_weight_only=2",
+                       "lrs_admission=-1", "lrs_retroactive=2"):
+            with self.subTest(fields=fields), self.assertRaises(ValueError):
+                vstrat.from_spec("cfg:" + fields)
+        with self.assertRaises(ValueError):
+            vstrat.cinit("invalid", dict(vstrat.BASE, lrs_weight_only=1))
+
+
+if __name__ == "__main__":
+    unittest.main()

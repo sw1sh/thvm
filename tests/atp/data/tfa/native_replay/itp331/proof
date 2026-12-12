@@ -1,0 +1,215 @@
+% SZS output start Proof for input
+fof(f90, axiom, (! [A__questionmark_v0] : 'member$e'(A__questionmark_v0,'top$d')), file('input', axiom357)).
+fof(f90_nnf, plain, ! [A__questionmark_v0] : ('member$e'(A__questionmark_v0,'top$d')), inference(nnf_transformation, [status(thm)], [f90])).
+fof(f90_sk, plain, ! [A__questionmark_v0] : ('member$e'(A__questionmark_v0,'top$d')), inference(skolemisation, [status(esa)], [f90_nnf])).
+cnf(c184, plain, 'member$e'(X0,'top$d'), inference(cnf_transformation, [status(esa)], [f90_sk])).
+fof(f204, axiom, (! [A__questionmark_v0] : ('member$e'(A__questionmark_v0,'top$d') => 'vec_nth$a'('vec_lambda$'(A__questionmark_v0)) = tag_sort8(A__questionmark_v0))), file('input', axiom601)).
+fof(f204_nnf, plain, ! [A__questionmark_v0] : ((~('member$e'(A__questionmark_v0,'top$d')) | 'vec_nth$a'('vec_lambda$'(A__questionmark_v0)) = tag_sort8(A__questionmark_v0))), inference(nnf_transformation, [status(thm)], [f204])).
+fof(f204_sk, plain, ! [A__questionmark_v0] : ((~('member$e'(A__questionmark_v0,'top$d')) | 'vec_nth$a'('vec_lambda$'(A__questionmark_v0)) = tag_sort8(A__questionmark_v0))), inference(skolemisation, [status(esa)], [f204_nnf])).
+cnf(c499, plain, ~'member$e'(X0,'top$d') | 'vec_nth$a'('vec_lambda$'(X0)) = tag_sort8(X0), inference(cnf_transformation, [status(esa)], [f204_sk])).
+cnf(p1351, plain, 'vec_nth$a'('vec_lambda$'(X0)) = tag_sort8(X0), inference(resolution, [status(thm)], [c184, c499])).
+fof(f196, axiom, (! [A__questionmark_v0] : 'vec_lambda$'('vec_nth$a'(A__questionmark_v0)) = tag_sort1(A__questionmark_v0)), file('input', axiom584)).
+fof(f196_nnf, plain, ! [A__questionmark_v0] : ('vec_lambda$'('vec_nth$a'(A__questionmark_v0)) = tag_sort1(A__questionmark_v0)), inference(nnf_transformation, [status(thm)], [f196])).
+fof(f196_sk, plain, ! [A__questionmark_v0] : ('vec_lambda$'('vec_nth$a'(A__questionmark_v0)) = tag_sort1(A__questionmark_v0)), inference(skolemisation, [status(esa)], [f196_nnf])).
+cnf(c487, plain, 'vec_lambda$'('vec_nth$a'(X0)) = tag_sort1(X0), inference(cnf_transformation, [status(esa)], [f196_sk])).
+fof(f408, axiom, ! [X1] : tag_sort1('vec_lambda$'(X1)) = 'vec_lambda$'(X1), introduced(definition, [new_symbols(definition, [tag_sort1])])).
+fof(f408_nnf, plain, ! [X1] : (tag_sort1('vec_lambda$'(X1)) = 'vec_lambda$'(X1)), inference(nnf_transformation, [status(thm)], [f408])).
+fof(f408_sk, plain, ! [X1] : (tag_sort1('vec_lambda$'(X1)) = 'vec_lambda$'(X1)), inference(skolemisation, [status(esa)], [f408_nnf])).
+cnf(c856, plain, tag_sort1('vec_lambda$'(X0)) = 'vec_lambda$'(X0), inference(cnf_transformation, [status(esa)], [f408_sk])).
+fof(f54, axiom, (! [A__questionmark_v0] : ~ (('member$e'(A__questionmark_v0,'top$d') & (! [A__questionmark_v1] : ((tag_sort1(A__questionmark_v1) = A__questionmark_v1) => ~ (tag_sort8(A__questionmark_v0) = 'vec_nth$a'(A__questionmark_v1))))))), file('input', axiom302)).
+fof(f54_nnf, plain, ! [A__questionmark_v0] : ((~('member$e'(A__questionmark_v0,'top$d')) | ? [A__questionmark_v1] : ((tag_sort1(A__questionmark_v1) = A__questionmark_v1 & tag_sort8(A__questionmark_v0) = 'vec_nth$a'(A__questionmark_v1))))), inference(nnf_transformation, [status(thm)], [f54])).
+fof(f54_sk, plain, ! [A__questionmark_v0] : ((~('member$e'(A__questionmark_v0,'top$d')) | (tag_sort1(sk15(A__questionmark_v0)) = sk15(A__questionmark_v0) & tag_sort8(A__questionmark_v0) = 'vec_nth$a'(sk15(A__questionmark_v0))))), inference(skolemisation, [status(esa), new_symbols(skolem, [sk15])], [f54_nnf])).
+cnf(c91, plain, ~'member$e'(X0,'top$d') | tag_sort8(X0) = 'vec_nth$a'(sk15(X0)), inference(cnf_transformation, [status(esa)], [f54_sk])).
+cnf(p1289, plain, tag_sort8(X0) = 'vec_nth$a'(sk15(X0)), inference(resolution, [status(thm)], [c184, c91])).
+cnf(c90, plain, ~'member$e'(X0,'top$d') | tag_sort1(sk15(X0)) = sk15(X0), inference(cnf_transformation, [status(esa)], [f54_sk])).
+cnf(p1287, plain, tag_sort1(sk15(X0)) = sk15(X0), inference(resolution, [status(thm)], [c184, c90])).
+cnf(p1290_f0, plain, 'vec_lambda$'(tag_sort8(X0)) = tag_sort1(sk15(X0)), inference(superposition, [status(thm)], [p1289, c487])).
+cnf(p1290, plain, 'vec_lambda$'(tag_sort8(X0)) = sk15(X0), inference(demodulation, [status(thm)], [p1290_f0, p1287])).
+cnf(p1352_f0, plain, 'vec_lambda$'(tag_sort8(X0)) = tag_sort1('vec_lambda$'(X0)), inference(superposition, [status(thm)], [p1351, c487])).
+cnf(p1352_f1, plain, 'vec_lambda$'(tag_sort8(X0)) = 'vec_lambda$'(X0), inference(demodulation, [status(thm)], [p1352_f0, c856])).
+cnf(p1352, plain, sk15(X0) = 'vec_lambda$'(X0), inference(demodulation, [status(thm)], [p1352_f1, p1290])).
+fof(f216, axiom, (! [A__questionmark_v0,A__questionmark_v1] : 'row$'(A__questionmark_v0,A__questionmark_v1) = 'vec_lambda$'('vec_nth$a'('fun_app$a'('vec_nth$'(A__questionmark_v1),A__questionmark_v0)))), file('input', axiom664)).
+fof(f216_nnf, plain, ! [A__questionmark_v0,A__questionmark_v1] : ('row$'(A__questionmark_v0,A__questionmark_v1) = 'vec_lambda$'('vec_nth$a'('fun_app$a'('vec_nth$'(A__questionmark_v1),A__questionmark_v0)))), inference(nnf_transformation, [status(thm)], [f216])).
+fof(f216_sk, plain, ! [A__questionmark_v0,A__questionmark_v1] : ('row$'(A__questionmark_v0,A__questionmark_v1) = 'vec_lambda$'('vec_nth$a'('fun_app$a'('vec_nth$'(A__questionmark_v1),A__questionmark_v0)))), inference(skolemisation, [status(esa)], [f216_nnf])).
+cnf(c512, plain, 'row$'(X0,X1) = 'vec_lambda$'('vec_nth$a'('fun_app$a'('vec_nth$'(X1),X0))), inference(cnf_transformation, [status(esa)], [f216_sk])).
+fof(f472, axiom, ! [X1] : tag_sort8('vec_nth$a'(X1)) = 'vec_nth$a'(X1), introduced(definition, [new_symbols(definition, [tag_sort8])])).
+fof(f472_nnf, plain, ! [X1] : (tag_sort8('vec_nth$a'(X1)) = 'vec_nth$a'(X1)), inference(nnf_transformation, [status(thm)], [f472])).
+fof(f472_sk, plain, ! [X1] : (tag_sort8('vec_nth$a'(X1)) = 'vec_nth$a'(X1)), inference(skolemisation, [status(esa)], [f472_nnf])).
+cnf(c920, plain, tag_sort8('vec_nth$a'(X0)) = 'vec_nth$a'(X0), inference(cnf_transformation, [status(esa)], [f472_sk])).
+cnf(p1295_f0, plain, 'vec_lambda$'('vec_nth$a'(X0)) = sk15('vec_nth$a'(X0)), inference(superposition, [status(thm)], [c920, p1290])).
+cnf(p1295, plain, tag_sort1(X0) = sk15('vec_nth$a'(X0)), inference(demodulation, [status(thm)], [p1295_f0, c487])).
+fof(f404, axiom, ! [X1,X2] : tag_sort1('fun_app$a'(X1,X2)) = 'fun_app$a'(X1,X2), introduced(definition, [new_symbols(definition, [tag_sort1])])).
+fof(f404_nnf, plain, ! [X1,X2] : (tag_sort1('fun_app$a'(X1,X2)) = 'fun_app$a'(X1,X2)), inference(nnf_transformation, [status(thm)], [f404])).
+fof(f404_sk, plain, ! [X1,X2] : (tag_sort1('fun_app$a'(X1,X2)) = 'fun_app$a'(X1,X2)), inference(skolemisation, [status(esa)], [f404_nnf])).
+cnf(c852, plain, tag_sort1('fun_app$a'(X0,X1)) = 'fun_app$a'(X0,X1), inference(cnf_transformation, [status(esa)], [f404_sk])).
+cnf(p1357_f0, plain, 'row$'(X0,X1) = sk15('vec_nth$a'('fun_app$a'('vec_nth$'(X1),X0))), inference(demodulation, [status(thm)], [p1352, c512])).
+cnf(p1357_f1, plain, 'row$'(X0,X1) = tag_sort1('fun_app$a'('vec_nth$'(X1),X0)), inference(demodulation, [status(thm)], [p1357_f0, p1295])).
+cnf(p1357, plain, 'row$'(X0,X1) = 'fun_app$a'('vec_nth$'(X1),X0), inference(demodulation, [status(thm)], [p1357_f1, c852])).
+fof(f0, axiom, (! [A__questionmark_v0] : ('fun_app$'('uua$',A__questionmark_v0) <=> 'fun_app$a'('vec_nth$'('x$'),'x$a') = 'sum$'('uu$'(A__questionmark_v0),'top$'))), file('input', axiom0)).
+fof(f0_nnf, plain, ! [A__questionmark_v0] : (((~('fun_app$'('uua$',A__questionmark_v0)) | 'fun_app$a'('vec_nth$'('x$'),'x$a') = 'sum$'('uu$'(A__questionmark_v0),'top$')) & ('fun_app$'('uua$',A__questionmark_v0) | 'fun_app$a'('vec_nth$'('x$'),'x$a') != 'sum$'('uu$'(A__questionmark_v0),'top$')))), inference(nnf_transformation, [status(thm)], [f0])).
+fof(f0_sk, plain, ! [A__questionmark_v0] : (((~('fun_app$'('uua$',A__questionmark_v0)) | 'fun_app$a'('vec_nth$'('x$'),'x$a') = 'sum$'('uu$'(A__questionmark_v0),'top$')) & ('fun_app$'('uua$',A__questionmark_v0) | 'fun_app$a'('vec_nth$'('x$'),'x$a') != 'sum$'('uu$'(A__questionmark_v0),'top$')))), inference(skolemisation, [status(esa)], [f0_nnf])).
+cnf(c0, plain, ~'fun_app$'('uua$',X0) | 'fun_app$a'('vec_nth$'('x$'),'x$a') = 'sum$'('uu$'(X0),'top$'), inference(cnf_transformation, [status(esa)], [f0_sk])).
+cnf(p1359, plain, ~'fun_app$'('uua$',X0) | 'row$'('x$a','x$') = 'sum$'('uu$'(X0),'top$'), inference(demodulation, [status(thm)], [p1357, c0])).
+fof(sdef48, definition, (spl48 <=> ('fun_app$'('uua$','the$'('uua$')))), introduced(definition, [new_symbols(naming, [spl48])], [avatar_definition])).
+cnf(p3522, plain, ('fun_app$'('uua$','the$'('uua$')) | ~spl48), inference(avatar_component_clause, [status(thm)], [sdef48])).
+cnf(p4553, plain, ('row$'('x$a','x$') = 'sum$'('uu$'('the$'('uua$')),'top$') | ~spl48), inference(resolution, [status(thm)], [p1359, p3522])).
+fof(f131, axiom, (! [A__questionmark_v0,A__questionmark_v1,A__questionmark_v2] : (('is_basis$'('set_of_vector$'(A__questionmark_v0)) & 'sum$'('uvw$'(A__questionmark_v0,A__questionmark_v1),'top$') = 'sum$'('uvw$'(A__questionmark_v0,A__questionmark_v2),'top$')) => tag_sort8(A__questionmark_v2) = tag_sort8(A__questionmark_v1))), file('input', axiom425)).
+fof(f131_nnf, plain, ! [A__questionmark_v0,A__questionmark_v1,A__questionmark_v2] : (((~('is_basis$'('set_of_vector$'(A__questionmark_v0))) | 'sum$'('uvw$'(A__questionmark_v0,A__questionmark_v1),'top$') != 'sum$'('uvw$'(A__questionmark_v0,A__questionmark_v2),'top$')) | tag_sort8(A__questionmark_v2) = tag_sort8(A__questionmark_v1))), inference(nnf_transformation, [status(thm)], [f131])).
+fof(f131_sk, plain, ! [A__questionmark_v0,A__questionmark_v1,A__questionmark_v2] : (((~('is_basis$'('set_of_vector$'(A__questionmark_v0))) | 'sum$'('uvw$'(A__questionmark_v0,A__questionmark_v1),'top$') != 'sum$'('uvw$'(A__questionmark_v0,A__questionmark_v2),'top$')) | tag_sort8(A__questionmark_v2) = tag_sort8(A__questionmark_v1))), inference(skolemisation, [status(esa)], [f131_nnf])).
+cnf(c253, plain, ~'is_basis$'('set_of_vector$'(X0)) | 'sum$'('uvw$'(X0,X1),'top$') != 'sum$'('uvw$'(X0,X2),'top$') | tag_sort8(X2) = tag_sort8(X1), inference(cnf_transformation, [status(esa)], [f131_sk])).
+fof(f103, axiom, 'is_basis$'('set_of_vector$'('y$')), file('input', axiom372)).
+fof(f103_nnf, plain, 'is_basis$'('set_of_vector$'('y$')), inference(nnf_transformation, [status(thm)], [f103])).
+cnf(c197, plain, 'is_basis$'('set_of_vector$'('y$')), inference(cnf_transformation, [status(esa)], [f103_nnf])).
+cnf(p9729, plain, 'sum$'('uvw$'('y$',X0),'top$') != 'sum$'('uvw$'('y$',X1),'top$') | tag_sort8(X1) = tag_sort8(X0), inference(resolution, [status(thm)], [c253, c197])).
+fof(f470, axiom, tag_sort8('h$') = 'h$', introduced(definition, [new_symbols(definition, [tag_sort8])])).
+fof(f470_nnf, plain, tag_sort8('h$') = 'h$', inference(nnf_transformation, [status(thm)], [f470])).
+cnf(c918, plain, tag_sort8('h$') = 'h$', inference(cnf_transformation, [status(esa)], [f470_nnf])).
+fof(f475, axiom, ! [X1] : tag_sort8('the$'(X1)) = 'the$'(X1), introduced(definition, [new_symbols(definition, [tag_sort8])])).
+fof(f475_nnf, plain, ! [X1] : (tag_sort8('the$'(X1)) = 'the$'(X1)), inference(nnf_transformation, [status(thm)], [f475])).
+fof(f475_sk, plain, ! [X1] : (tag_sort8('the$'(X1)) = 'the$'(X1)), inference(skolemisation, [status(esa)], [f475_nnf])).
+cnf(c923, plain, tag_sort8('the$'(X0)) = 'the$'(X0), inference(cnf_transformation, [status(esa)], [f475_sk])).
+fof(f44, conjecture, 'the$'('uua$') = 'h$', file('input', conjecture272)).
+fof(f44_neg, negated_conjecture, ~('the$'('uua$') = 'h$'), inference(negated_conjecture, [status(cth)], [f44])).
+fof(f44_nnf, plain, 'the$'('uua$') != 'h$', inference(nnf_transformation, [status(thm)], [f44_neg])).
+fof(f44_sk, plain, 'the$'('uua$') != 'h$', inference(skolemisation, [status(esa)], [f44_nnf])).
+cnf(c74, plain, 'the$'('uua$') != 'h$', inference(cnf_transformation, [status(esa)], [f44_sk])).
+cnf(p9730, plain, tag_sort8('the$'('uua$')) != 'h$', inference(superposition, [status(thm)], [c923, c74])).
+cnf(p9731, plain, tag_sort8('the$'('uua$')) != tag_sort8('h$'), inference(superposition, [status(thm)], [c918, p9730])).
+fof(f89, axiom, (! [A__questionmark_v0] : 'member$c'(A__questionmark_v0,'top$c')), file('input', axiom356)).
+fof(f89_nnf, plain, ! [A__questionmark_v0] : ('member$c'(A__questionmark_v0,'top$c')), inference(nnf_transformation, [status(thm)], [f89])).
+fof(f89_sk, plain, ! [A__questionmark_v0] : ('member$c'(A__questionmark_v0,'top$c')), inference(skolemisation, [status(esa)], [f89_nnf])).
+cnf(c183, plain, 'member$c'(X0,'top$c'), inference(cnf_transformation, [status(esa)], [f89_sk])).
+fof(f53, axiom, (! [A__questionmark_v0] : ~ (('member$c'(A__questionmark_v0,'top$c') & (! [A__questionmark_v1] : ((tag_sort2(A__questionmark_v1) = A__questionmark_v1) => ~ (tag_sort9(A__questionmark_v0) = 'vec_nth$'(A__questionmark_v1))))))), file('input', axiom301)).
+fof(f53_nnf, plain, ! [A__questionmark_v0] : ((~('member$c'(A__questionmark_v0,'top$c')) | ? [A__questionmark_v1] : ((tag_sort2(A__questionmark_v1) = A__questionmark_v1 & tag_sort9(A__questionmark_v0) = 'vec_nth$'(A__questionmark_v1))))), inference(nnf_transformation, [status(thm)], [f53])).
+fof(f53_sk, plain, ! [A__questionmark_v0] : ((~('member$c'(A__questionmark_v0,'top$c')) | (tag_sort2(sk14(A__questionmark_v0)) = sk14(A__questionmark_v0) & tag_sort9(A__questionmark_v0) = 'vec_nth$'(sk14(A__questionmark_v0))))), inference(skolemisation, [status(esa), new_symbols(skolem, [sk14])], [f53_nnf])).
+cnf(c88, plain, ~'member$c'(X0,'top$c') | tag_sort2(sk14(X0)) = sk14(X0), inference(cnf_transformation, [status(esa)], [f53_sk])).
+cnf(p1256, plain, tag_sort2(sk14(X0)) = sk14(X0), inference(resolution, [status(thm)], [c183, c88])).
+fof(f71, axiom, (! [A__questionmark_v0,A__questionmark_v1] : ('vec_nth$'(A__questionmark_v0) = 'vec_nth$'(A__questionmark_v1) <=> tag_sort2(A__questionmark_v0) = tag_sort2(A__questionmark_v1))), file('input', axiom329)).
+fof(f71_nnf, plain, ! [A__questionmark_v0,A__questionmark_v1] : ((('vec_nth$'(A__questionmark_v0) != 'vec_nth$'(A__questionmark_v1) | tag_sort2(A__questionmark_v0) = tag_sort2(A__questionmark_v1)) & ('vec_nth$'(A__questionmark_v0) = 'vec_nth$'(A__questionmark_v1) | tag_sort2(A__questionmark_v0) != tag_sort2(A__questionmark_v1)))), inference(nnf_transformation, [status(thm)], [f71])).
+fof(f71_sk, plain, ! [A__questionmark_v0,A__questionmark_v1] : ((('vec_nth$'(A__questionmark_v0) != 'vec_nth$'(A__questionmark_v1) | tag_sort2(A__questionmark_v0) = tag_sort2(A__questionmark_v1)) & ('vec_nth$'(A__questionmark_v0) = 'vec_nth$'(A__questionmark_v1) | tag_sort2(A__questionmark_v0) != tag_sort2(A__questionmark_v1)))), inference(skolemisation, [status(esa)], [f71_nnf])).
+cnf(c148, plain, 'vec_nth$'(X0) = 'vec_nth$'(X1) | tag_sort2(X0) != tag_sort2(X1), inference(cnf_transformation, [status(esa)], [f71_sk])).
+cnf(c89, plain, ~'member$c'(X0,'top$c') | tag_sort9(X0) = 'vec_nth$'(sk14(X0)), inference(cnf_transformation, [status(esa)], [f53_sk])).
+cnf(p1257, plain, tag_sort9(X0) = 'vec_nth$'(sk14(X0)), inference(resolution, [status(thm)], [c183, c89])).
+cnf(p1562_f0, plain, 'vec_nth$'(sk14(X0)) = 'vec_nth$'(X1) | sk14(X0) != tag_sort2(X1), inference(superposition, [status(thm)], [p1256, c148])).
+cnf(p1562, plain, tag_sort9(X0) = 'vec_nth$'(X1) | sk14(X0) != tag_sort2(X1), inference(demodulation, [status(thm)], [p1562_f0, p1257])).
+cnf(p2941_f0, plain, tag_sort9(X0) = 'vec_nth$'(sk14(X1)) | sk14(X0) != sk14(X1), inference(superposition, [status(thm)], [p1256, p1562])).
+cnf(p2941, plain, tag_sort9(X0) = tag_sort9(X1) | sk14(X0) != sk14(X1), inference(demodulation, [status(thm)], [p2941_f0, p1257])).
+fof(f64, axiom, (! [A__questionmark_v0,A__questionmark_v1] : (tag_sort2(A__questionmark_v0) = tag_sort2(A__questionmark_v1) <=> (! [A__questionmark_v2] : ((tag_sort6(A__questionmark_v2) = A__questionmark_v2) => 'fun_app$a'('vec_nth$'(A__questionmark_v0),A__questionmark_v2) = 'fun_app$a'('vec_nth$'(A__questionmark_v1),A__questionmark_v2))))), file('input', axiom321)).
+fof(f64_nnf, plain, ! [A__questionmark_v0,A__questionmark_v1] : (((tag_sort2(A__questionmark_v0) != tag_sort2(A__questionmark_v1) | ! [A__questionmark_v2] : ((tag_sort6(A__questionmark_v2) != A__questionmark_v2 | 'fun_app$a'('vec_nth$'(A__questionmark_v0),A__questionmark_v2) = 'fun_app$a'('vec_nth$'(A__questionmark_v1),A__questionmark_v2)))) & (tag_sort2(A__questionmark_v0) = tag_sort2(A__questionmark_v1) | ? [A__questionmark_v2] : ((tag_sort6(A__questionmark_v2) = A__questionmark_v2 & 'fun_app$a'('vec_nth$'(A__questionmark_v0),A__questionmark_v2) != 'fun_app$a'('vec_nth$'(A__questionmark_v1),A__questionmark_v2)))))), inference(nnf_transformation, [status(thm)], [f64])).
+fof(f64_sk, plain, ! [A__questionmark_v0,A__questionmark_v1,A__questionmark_v2] : (((tag_sort2(A__questionmark_v0) != tag_sort2(A__questionmark_v1) | (tag_sort6(A__questionmark_v2) != A__questionmark_v2 | 'fun_app$a'('vec_nth$'(A__questionmark_v0),A__questionmark_v2) = 'fun_app$a'('vec_nth$'(A__questionmark_v1),A__questionmark_v2))) & (tag_sort2(A__questionmark_v0) = tag_sort2(A__questionmark_v1) | (tag_sort6(sk22(A__questionmark_v0,A__questionmark_v1)) = sk22(A__questionmark_v0,A__questionmark_v1) & 'fun_app$a'('vec_nth$'(A__questionmark_v0),sk22(A__questionmark_v0,A__questionmark_v1)) != 'fun_app$a'('vec_nth$'(A__questionmark_v1),sk22(A__questionmark_v0,A__questionmark_v1)))))), inference(skolemisation, [status(esa), new_symbols(skolem, [sk22])], [f64_nnf])).
+cnf(c115, plain, tag_sort2(X0) = tag_sort2(X1) | 'fun_app$a'('vec_nth$'(X0),sk22(X0,X1)) != 'fun_app$a'('vec_nth$'(X1),sk22(X0,X1)), inference(cnf_transformation, [status(esa)], [f64_sk])).
+cnf(p1372, plain, tag_sort2(X0) = tag_sort2(X1) | 'row$'(sk22(X0,X1),X0) != 'row$'(sk22(X0,X1),X1), inference(demodulation, [status(thm)], [p1357, c115])).
+cnf(p1425, plain, 'row$'(X0,sk14(X1)) = 'fun_app$a'(tag_sort9(X1),X0), inference(superposition, [status(thm)], [p1257, p1357])).
+fof(f203, axiom, (! [A__questionmark_v0] : ('member$c'(A__questionmark_v0,'top$c') => 'vec_nth$'('vec_lambda$a'(A__questionmark_v0)) = tag_sort9(A__questionmark_v0))), file('input', axiom600)).
+fof(f203_nnf, plain, ! [A__questionmark_v0] : ((~('member$c'(A__questionmark_v0,'top$c')) | 'vec_nth$'('vec_lambda$a'(A__questionmark_v0)) = tag_sort9(A__questionmark_v0))), inference(nnf_transformation, [status(thm)], [f203])).
+fof(f203_sk, plain, ! [A__questionmark_v0] : ((~('member$c'(A__questionmark_v0,'top$c')) | 'vec_nth$'('vec_lambda$a'(A__questionmark_v0)) = tag_sort9(A__questionmark_v0))), inference(skolemisation, [status(esa)], [f203_nnf])).
+cnf(c498, plain, ~'member$c'(X0,'top$c') | 'vec_nth$'('vec_lambda$a'(X0)) = tag_sort9(X0), inference(cnf_transformation, [status(esa)], [f203_sk])).
+cnf(p1339, plain, 'vec_nth$'('vec_lambda$a'(X0)) = tag_sort9(X0), inference(resolution, [status(thm)], [c183, c498])).
+fof(f195, axiom, (! [A__questionmark_v0] : 'vec_lambda$a'('vec_nth$'(A__questionmark_v0)) = tag_sort2(A__questionmark_v0)), file('input', axiom583)).
+fof(f195_nnf, plain, ! [A__questionmark_v0] : ('vec_lambda$a'('vec_nth$'(A__questionmark_v0)) = tag_sort2(A__questionmark_v0)), inference(nnf_transformation, [status(thm)], [f195])).
+fof(f195_sk, plain, ! [A__questionmark_v0] : ('vec_lambda$a'('vec_nth$'(A__questionmark_v0)) = tag_sort2(A__questionmark_v0)), inference(skolemisation, [status(esa)], [f195_nnf])).
+cnf(c486, plain, 'vec_lambda$a'('vec_nth$'(X0)) = tag_sort2(X0), inference(cnf_transformation, [status(esa)], [f195_sk])).
+fof(f434, axiom, ! [X1] : tag_sort2('vec_lambda$a'(X1)) = 'vec_lambda$a'(X1), introduced(definition, [new_symbols(definition, [tag_sort2])])).
+fof(f434_nnf, plain, ! [X1] : (tag_sort2('vec_lambda$a'(X1)) = 'vec_lambda$a'(X1)), inference(nnf_transformation, [status(thm)], [f434])).
+fof(f434_sk, plain, ! [X1] : (tag_sort2('vec_lambda$a'(X1)) = 'vec_lambda$a'(X1)), inference(skolemisation, [status(esa)], [f434_nnf])).
+cnf(c882, plain, tag_sort2('vec_lambda$a'(X0)) = 'vec_lambda$a'(X0), inference(cnf_transformation, [status(esa)], [f434_sk])).
+cnf(p1258_f0, plain, 'vec_lambda$a'(tag_sort9(X0)) = tag_sort2(sk14(X0)), inference(superposition, [status(thm)], [p1257, c486])).
+cnf(p1258, plain, 'vec_lambda$a'(tag_sort9(X0)) = sk14(X0), inference(demodulation, [status(thm)], [p1258_f0, p1256])).
+cnf(p1340_f0, plain, 'vec_lambda$a'(tag_sort9(X0)) = tag_sort2('vec_lambda$a'(X0)), inference(superposition, [status(thm)], [p1339, c486])).
+cnf(p1340_f1, plain, 'vec_lambda$a'(tag_sort9(X0)) = 'vec_lambda$a'(X0), inference(demodulation, [status(thm)], [p1340_f0, c882])).
+cnf(p1340, plain, sk14(X0) = 'vec_lambda$a'(X0), inference(demodulation, [status(thm)], [p1340_f1, p1258])).
+fof(f192, axiom, (! [A__questionmark_v0,A__questionmark_v1] : 'fun_app$a'('vec_nth$'('vec_lambda$a'(A__questionmark_v0)),A__questionmark_v1) = 'fun_app$a'(A__questionmark_v0,A__questionmark_v1)), file('input', axiom579)).
+fof(f192_nnf, plain, ! [A__questionmark_v0,A__questionmark_v1] : ('fun_app$a'('vec_nth$'('vec_lambda$a'(A__questionmark_v0)),A__questionmark_v1) = 'fun_app$a'(A__questionmark_v0,A__questionmark_v1)), inference(nnf_transformation, [status(thm)], [f192])).
+fof(f192_sk, plain, ! [A__questionmark_v0,A__questionmark_v1] : ('fun_app$a'('vec_nth$'('vec_lambda$a'(A__questionmark_v0)),A__questionmark_v1) = 'fun_app$a'(A__questionmark_v0,A__questionmark_v1)), inference(skolemisation, [status(esa)], [f192_nnf])).
+cnf(c483, plain, 'fun_app$a'('vec_nth$'('vec_lambda$a'(X0)),X1) = 'fun_app$a'(X0,X1), inference(cnf_transformation, [status(esa)], [f192_sk])).
+cnf(p1341_f0, plain, 'fun_app$a'('vec_nth$'(sk14(X0)),X1) = 'fun_app$a'(X0,X1), inference(demodulation, [status(thm)], [p1340, c483])).
+cnf(p1341, plain, 'fun_app$a'(tag_sort9(X0),X1) = 'fun_app$a'(X0,X1), inference(demodulation, [status(thm)], [p1341_f0, p1257])).
+cnf(p1426, plain, 'row$'(X0,sk14(X1)) = 'fun_app$a'(X1,X0), inference(demodulation, [status(thm)], [p1425, p1341])).
+fof(f23, axiom, (! [A__questionmark_v0,A__questionmark_v1,A__questionmark_v2] : 'fun_app$a'('uvw$'(A__questionmark_v0,A__questionmark_v1),A__questionmark_v2) = 'fun_app$b'('fun_app$c'('vector_scalar_mult$','fun_app$d'(A__questionmark_v1,A__questionmark_v2)),'fun_app$a'('vec_nth$'(A__questionmark_v0),A__questionmark_v2))), file('input', axiom105)).
+fof(f23_nnf, plain, ! [A__questionmark_v0,A__questionmark_v1,A__questionmark_v2] : ('fun_app$a'('uvw$'(A__questionmark_v0,A__questionmark_v1),A__questionmark_v2) = 'fun_app$b'('fun_app$c'('vector_scalar_mult$','fun_app$d'(A__questionmark_v1,A__questionmark_v2)),'fun_app$a'('vec_nth$'(A__questionmark_v0),A__questionmark_v2))), inference(nnf_transformation, [status(thm)], [f23])).
+fof(f23_sk, plain, ! [A__questionmark_v0,A__questionmark_v1,A__questionmark_v2] : ('fun_app$a'('uvw$'(A__questionmark_v0,A__questionmark_v1),A__questionmark_v2) = 'fun_app$b'('fun_app$c'('vector_scalar_mult$','fun_app$d'(A__questionmark_v1,A__questionmark_v2)),'fun_app$a'('vec_nth$'(A__questionmark_v0),A__questionmark_v2))), inference(skolemisation, [status(esa)], [f23_nnf])).
+cnf(c44, plain, 'fun_app$a'('uvw$'(X0,X1),X2) = 'fun_app$b'('fun_app$c'('vector_scalar_mult$','fun_app$d'(X1,X2)),'fun_app$a'('vec_nth$'(X0),X2)), inference(cnf_transformation, [status(esa)], [f23_sk])).
+cnf(p1365, plain, 'fun_app$a'('uvw$'(X0,X1),X2) = 'fun_app$b'('fun_app$c'('vector_scalar_mult$','fun_app$d'(X1,X2)),'row$'(X2,X0)), inference(demodulation, [status(thm)], [p1357, c44])).
+fof(f7, axiom, (! [A__questionmark_v0,A__questionmark_v1] : 'fun_app$a'('uu$'(A__questionmark_v0),A__questionmark_v1) = 'fun_app$b'('fun_app$c'('vector_scalar_mult$','fun_app$d'(A__questionmark_v0,A__questionmark_v1)),'fun_app$a'('vec_nth$'('y$'),A__questionmark_v1))), file('input', axiom14)).
+fof(f7_nnf, plain, ! [A__questionmark_v0,A__questionmark_v1] : ('fun_app$a'('uu$'(A__questionmark_v0),A__questionmark_v1) = 'fun_app$b'('fun_app$c'('vector_scalar_mult$','fun_app$d'(A__questionmark_v0,A__questionmark_v1)),'fun_app$a'('vec_nth$'('y$'),A__questionmark_v1))), inference(nnf_transformation, [status(thm)], [f7])).
+fof(f7_sk, plain, ! [A__questionmark_v0,A__questionmark_v1] : ('fun_app$a'('uu$'(A__questionmark_v0),A__questionmark_v1) = 'fun_app$b'('fun_app$c'('vector_scalar_mult$','fun_app$d'(A__questionmark_v0,A__questionmark_v1)),'fun_app$a'('vec_nth$'('y$'),A__questionmark_v1))), inference(skolemisation, [status(esa)], [f7_nnf])).
+cnf(c8, plain, 'fun_app$a'('uu$'(X0),X1) = 'fun_app$b'('fun_app$c'('vector_scalar_mult$','fun_app$d'(X0,X1)),'fun_app$a'('vec_nth$'('y$'),X1)), inference(cnf_transformation, [status(esa)], [f7_sk])).
+cnf(p1364, plain, 'fun_app$a'('uu$'(X0),X1) = 'fun_app$b'('fun_app$c'('vector_scalar_mult$','fun_app$d'(X0,X1)),'row$'(X1,'y$')), inference(demodulation, [status(thm)], [p1357, c8])).
+cnf(p1402, plain, 'fun_app$a'('uu$'(X0),X1) = 'fun_app$a'('uvw$'('y$',X0),X1), inference(demodulation, [status(thm)], [p1365, p1364])).
+cnf(p1448, plain, 'row$'(X0,sk14('uu$'(X1))) = 'row$'(X0,sk14('uvw$'('y$',X1))), inference(demodulation, [status(thm)], [p1426, p1402])).
+cnf(p7242_f0, plain, tag_sort2(sk14('uu$'(X0))) = tag_sort2(sk14('uvw$'('y$',X0))), inference(resolution, [status(thm)], [p1372, p1448])).
+cnf(p7242, plain, sk14('uu$'(X0)) = sk14('uvw$'('y$',X0)), inference(demodulation, [status(thm)], [p7242_f0, p1256])).
+fof(f477, axiom, ! [X1] : tag_sort9('uu$'(X1)) = 'uu$'(X1), introduced(definition, [new_symbols(definition, [tag_sort9])])).
+fof(f477_nnf, plain, ! [X1] : (tag_sort9('uu$'(X1)) = 'uu$'(X1)), inference(nnf_transformation, [status(thm)], [f477])).
+fof(f477_sk, plain, ! [X1] : (tag_sort9('uu$'(X1)) = 'uu$'(X1)), inference(skolemisation, [status(esa)], [f477_nnf])).
+cnf(c925, plain, tag_sort9('uu$'(X0)) = 'uu$'(X0), inference(cnf_transformation, [status(esa)], [f477_sk])).
+fof(f480, axiom, ! [X1,X2] : tag_sort9('uvw$'(X1,X2)) = 'uvw$'(X1,X2), introduced(definition, [new_symbols(definition, [tag_sort9])])).
+fof(f480_nnf, plain, ! [X1,X2] : (tag_sort9('uvw$'(X1,X2)) = 'uvw$'(X1,X2)), inference(nnf_transformation, [status(thm)], [f480])).
+fof(f480_sk, plain, ! [X1,X2] : (tag_sort9('uvw$'(X1,X2)) = 'uvw$'(X1,X2)), inference(skolemisation, [status(esa)], [f480_nnf])).
+cnf(c928, plain, tag_sort9('uvw$'(X0,X1)) = 'uvw$'(X0,X1), inference(cnf_transformation, [status(esa)], [f480_sk])).
+cnf(p7326_f0, plain, tag_sort9('uu$'(X0)) = tag_sort9('uvw$'('y$',X0)), inference(resolution, [status(thm)], [p2941, p7242])).
+cnf(p7326_f1, plain, 'uu$'(X0) = tag_sort9('uvw$'('y$',X0)), inference(demodulation, [status(thm)], [p7326_f0, c925])).
+cnf(p7326, plain, 'uu$'(X0) = 'uvw$'('y$',X0), inference(demodulation, [status(thm)], [p7326_f1, c928])).
+fof(f1, axiom, (! [A__questionmark_v0] : 'fun_app$a'('uub$',A__questionmark_v0) = 'fun_app$b'('fun_app$c'('vector_scalar_mult$','fun_app$d'('h$',A__questionmark_v0)),'fun_app$a'('vec_nth$'('y$'),A__questionmark_v0))), file('input', axiom1)).
+fof(f1_nnf, plain, ! [A__questionmark_v0] : ('fun_app$a'('uub$',A__questionmark_v0) = 'fun_app$b'('fun_app$c'('vector_scalar_mult$','fun_app$d'('h$',A__questionmark_v0)),'fun_app$a'('vec_nth$'('y$'),A__questionmark_v0))), inference(nnf_transformation, [status(thm)], [f1])).
+fof(f1_sk, plain, ! [A__questionmark_v0] : ('fun_app$a'('uub$',A__questionmark_v0) = 'fun_app$b'('fun_app$c'('vector_scalar_mult$','fun_app$d'('h$',A__questionmark_v0)),'fun_app$a'('vec_nth$'('y$'),A__questionmark_v0))), inference(skolemisation, [status(esa)], [f1_nnf])).
+cnf(c2, plain, 'fun_app$a'('uub$',X0) = 'fun_app$b'('fun_app$c'('vector_scalar_mult$','fun_app$d'('h$',X0)),'fun_app$a'('vec_nth$'('y$'),X0)), inference(cnf_transformation, [status(esa)], [f1_sk])).
+cnf(p1361, plain, 'fun_app$a'('uub$',X0) = 'fun_app$b'('fun_app$c'('vector_scalar_mult$','fun_app$d'('h$',X0)),'row$'(X0,'y$')), inference(demodulation, [status(thm)], [p1357, c2])).
+cnf(p1401, plain, 'fun_app$a'('uub$',X0) = 'fun_app$a'('uu$'('h$'),X0), inference(demodulation, [status(thm)], [p1364, p1361])).
+cnf(p1447, plain, 'row$'(X0,sk14('uub$')) = 'row$'(X0,sk14('uu$'('h$'))), inference(demodulation, [status(thm)], [p1426, p1401])).
+cnf(p7241_f0, plain, tag_sort2(sk14('uub$')) = tag_sort2(sk14('uu$'('h$'))), inference(resolution, [status(thm)], [p1372, p1447])).
+cnf(p7241, plain, sk14('uub$') = sk14('uu$'('h$')), inference(demodulation, [status(thm)], [p7241_f0, p1256])).
+fof(f478, axiom, tag_sort9('uub$') = 'uub$', introduced(definition, [new_symbols(definition, [tag_sort9])])).
+fof(f478_nnf, plain, tag_sort9('uub$') = 'uub$', inference(nnf_transformation, [status(thm)], [f478])).
+cnf(c926, plain, tag_sort9('uub$') = 'uub$', inference(cnf_transformation, [status(esa)], [f478_nnf])).
+cnf(p7274_f0, plain, tag_sort9('uub$') = tag_sort9('uu$'('h$')), inference(resolution, [status(thm)], [p2941, p7241])).
+cnf(p7274_f1, plain, tag_sort9('uub$') = 'uu$'('h$'), inference(demodulation, [status(thm)], [p7274_f0, c925])).
+cnf(p7274, plain, 'uub$' = 'uu$'('h$'), inference(demodulation, [status(thm)], [p7274_f1, c926])).
+fof(f45, axiom, 'sum$'('uub$','top$') = 'fun_app$a'('vec_nth$'('x$'),'x$a'), file('input', axiom273)).
+fof(f45_nnf, plain, 'sum$'('uub$','top$') = 'fun_app$a'('vec_nth$'('x$'),'x$a'), inference(nnf_transformation, [status(thm)], [f45])).
+cnf(c75, plain, 'sum$'('uub$','top$') = 'fun_app$a'('vec_nth$'('x$'),'x$a'), inference(cnf_transformation, [status(esa)], [f45_nnf])).
+cnf(p1369, plain, 'sum$'('uub$','top$') = 'row$'('x$a','x$'), inference(demodulation, [status(thm)], [p1357, c75])).
+cnf(p9732_f0, plain, 'sum$'('uvw$'('y$','h$'),'top$') != 'sum$'('uvw$'('y$','the$'('uua$')),'top$'), inference(resolution, [status(thm)], [p9729, p9731])).
+cnf(p9732_f1, plain, 'sum$'('uu$'('h$'),'top$') != 'sum$'('uu$'('the$'('uua$')),'top$'), inference(demodulation, [status(thm)], [p9732_f0, p7326])).
+cnf(p9732_f2, plain, 'sum$'('uub$','top$') != 'sum$'('uu$'('the$'('uua$')),'top$'), inference(demodulation, [status(thm)], [p9732_f1, p7274])).
+cnf(p9732, plain, 'row$'('x$a','x$') != 'sum$'('uu$'('the$'('uua$')),'top$'), inference(demodulation, [status(thm)], [p9732_f2, p1369])).
+cnf(p9733, plain, ('row$'('x$a','x$') != 'row$'('x$a','x$') | ~spl48), inference(demodulation, [status(thm)], [p4553, p9732])).
+cnf(p9734, plain, ($false | ~spl48), inference(equality_resolution, [status(thm)], [p9733])).
+cnf(sct45, plain, (~spl48), inference(avatar_contradiction_clause, [status(thm)], [p9734])).
+fof(f46, axiom, ~ ((! [A__questionmark_v0] : ((tag_sort8(A__questionmark_v0) = A__questionmark_v0) => ~ ('sum$'('uu$'(A__questionmark_v0),'top$') = 'fun_app$a'('vec_nth$'('x$'),'x$a'))))), file('input', axiom275)).
+fof(f46_nnf, plain, ? [A__questionmark_v0] : ((tag_sort8(A__questionmark_v0) = A__questionmark_v0 & 'sum$'('uu$'(A__questionmark_v0),'top$') = 'fun_app$a'('vec_nth$'('x$'),'x$a'))), inference(nnf_transformation, [status(thm)], [f46])).
+fof(f46_sk, plain, (tag_sort8(sk10) = sk10 & 'sum$'('uu$'(sk10),'top$') = 'fun_app$a'('vec_nth$'('x$'),'x$a')), inference(skolemisation, [status(esa), new_symbols(skolem, [sk10])], [f46_nnf])).
+cnf(c76, plain, tag_sort8(sk10) = sk10, inference(cnf_transformation, [status(esa)], [f46_sk])).
+fof(f76, axiom, (! [A__questionmark_v0] : ((? [A__questionmark_v1] : ('fun_app$'(A__questionmark_v0,A__questionmark_v1) & (! [A__questionmark_v2] : ((tag_sort8(A__questionmark_v2) = A__questionmark_v2) => ('fun_app$'(A__questionmark_v0,A__questionmark_v2) => A__questionmark_v2 = A__questionmark_v1))))) => 'fun_app$'(A__questionmark_v0,'the$'(A__questionmark_v0)))), file('input', axiom335)).
+fof(f76_nnf, plain, ! [A__questionmark_v0] : ((! [A__questionmark_v1] : ((~('fun_app$'(A__questionmark_v0,A__questionmark_v1)) | ? [A__questionmark_v2] : ((tag_sort8(A__questionmark_v2) = A__questionmark_v2 & ('fun_app$'(A__questionmark_v0,A__questionmark_v2) & A__questionmark_v2 != A__questionmark_v1))))) | 'fun_app$'(A__questionmark_v0,'the$'(A__questionmark_v0)))), inference(nnf_transformation, [status(thm)], [f76])).
+fof(f76_sk, plain, ! [A__questionmark_v0,A__questionmark_v1] : (((~('fun_app$'(A__questionmark_v0,A__questionmark_v1)) | (tag_sort8(sk41(A__questionmark_v0,A__questionmark_v1)) = sk41(A__questionmark_v0,A__questionmark_v1) & ('fun_app$'(A__questionmark_v0,sk41(A__questionmark_v0,A__questionmark_v1)) & sk41(A__questionmark_v0,A__questionmark_v1) != A__questionmark_v1))) | 'fun_app$'(A__questionmark_v0,'the$'(A__questionmark_v0)))), inference(skolemisation, [status(esa), new_symbols(skolem, [sk41])], [f76_nnf])).
+cnf(c166, plain, ~'fun_app$'(X0,X1) | 'fun_app$'(X0,'the$'(X0)) | tag_sort8(sk41(X0,X1)) = sk41(X0,X1), inference(cnf_transformation, [status(esa)], [f76_sk])).
+fof(sdef49, definition, (spl49 <=> (~'fun_app$'('uua$','the$'('uua$')))), introduced(definition, [new_symbols(naming, [spl49])], [avatar_definition])).
+cnf(p3521, plain, (~'fun_app$'('uua$','the$'('uua$')) | ~spl49), inference(avatar_component_clause, [status(thm)], [sdef49])).
+cnf(p11921, plain, (~'fun_app$'('uua$',X0) | tag_sort8(sk41('uua$',X0)) = sk41('uua$',X0) | ~spl49), inference(resolution, [status(thm)], [c166, p3521])).
+cnf(c77, plain, 'sum$'('uu$'(sk10),'top$') = 'fun_app$a'('vec_nth$'('x$'),'x$a'), inference(cnf_transformation, [status(esa)], [f46_sk])).
+cnf(p1370, plain, 'sum$'('uu$'(sk10),'top$') = 'row$'('x$a','x$'), inference(demodulation, [status(thm)], [p1357, c77])).
+cnf(c1, plain, 'fun_app$'('uua$',X0) | 'fun_app$a'('vec_nth$'('x$'),'x$a') != 'sum$'('uu$'(X0),'top$'), inference(cnf_transformation, [status(esa)], [f0_sk])).
+cnf(p1360, plain, 'fun_app$'('uua$',X0) | 'row$'('x$a','x$') != 'sum$'('uu$'(X0),'top$'), inference(demodulation, [status(thm)], [p1357, c1])).
+cnf(p6102, plain, 'fun_app$'('uua$',sk10) | 'row$'('x$a','x$') != 'row$'('x$a','x$'), inference(superposition, [status(thm)], [p1370, p1360])).
+cnf(p6103, plain, 'fun_app$'('uua$',sk10), inference(equality_resolution, [status(thm)], [p6102])).
+cnf(p11922, plain, (tag_sort8(sk41('uua$',sk10)) = sk41('uua$',sk10) | ~spl49), inference(resolution, [status(thm)], [p11921, p6103])).
+cnf(c168, plain, ~'fun_app$'(X0,X1) | 'fun_app$'(X0,'the$'(X0)) | sk41(X0,X1) != X1, inference(cnf_transformation, [status(esa)], [f76_sk])).
+cnf(p11929, plain, (~'fun_app$'('uua$',X0) | sk41('uua$',X0) != X0 | ~spl49), inference(resolution, [status(thm)], [c168, p3521])).
+cnf(p11930, plain, (sk41('uua$',sk10) != sk10 | ~spl49), inference(resolution, [status(thm)], [p11929, p6103])).
+cnf(p11952, plain, (tag_sort8(sk41('uua$',sk10)) != sk10 | ~spl49), inference(superposition, [status(thm)], [p11922, p11930])).
+cnf(p11953, plain, (tag_sort8(sk41('uua$',sk10)) != tag_sort8(sk10) | ~spl49), inference(superposition, [status(thm)], [c76, p11952])).
+cnf(p11954, plain, (~'is_basis$'('set_of_vector$'(X0)) | 'sum$'('uvw$'(X0,sk10),'top$') != 'sum$'('uvw$'(X0,sk41('uua$',sk10)),'top$') | ~spl49), inference(resolution, [status(thm)], [c253, p11953])).
+cnf(c167, plain, ~'fun_app$'(X0,X1) | 'fun_app$'(X0,'the$'(X0)) | 'fun_app$'(X0,sk41(X0,X1)), inference(cnf_transformation, [status(esa)], [f76_sk])).
+cnf(p11925, plain, (~'fun_app$'('uua$',X0) | 'fun_app$'('uua$',sk41('uua$',X0)) | ~spl49), inference(resolution, [status(thm)], [c167, p3521])).
+cnf(p11926, plain, ('fun_app$'('uua$',sk41('uua$',sk10)) | ~spl49), inference(resolution, [status(thm)], [p11925, p6103])).
+cnf(p11950, plain, ('row$'('x$a','x$') = 'sum$'('uu$'(sk41('uua$',sk10)),'top$') | ~spl49), inference(resolution, [status(thm)], [p1359, p11926])).
+cnf(p11955_f0, plain, ('sum$'('uvw$'('y$',sk10),'top$') != 'sum$'('uvw$'('y$',sk41('uua$',sk10)),'top$') | ~spl49), inference(resolution, [status(thm)], [p11954, c197])).
+cnf(p11955_f1, plain, ('sum$'('uu$'(sk10),'top$') != 'sum$'('uu$'(sk41('uua$',sk10)),'top$') | ~spl49), inference(demodulation, [status(thm)], [p11955_f0, p7326])).
+cnf(p11955_f2, plain, ('row$'('x$a','x$') != 'sum$'('uu$'(sk41('uua$',sk10)),'top$') | ~spl49), inference(demodulation, [status(thm)], [p11955_f1, p1370])).
+cnf(p11955, plain, ('row$'('x$a','x$') != 'row$'('x$a','x$') | ~spl49), inference(demodulation, [status(thm)], [p11955_f2, p11950])).
+cnf(p11956, plain, ($false | ~spl49), inference(equality_resolution, [status(thm)], [p11955])).
+cnf(sct51, plain, (~spl49), inference(avatar_contradiction_clause, [status(thm)], [p11956])).
+cnf(ssp69, plain, (spl48 | spl49), inference(avatar_split_clause, [status(thm)], [p3522, sdef48, sdef49])).
+cnf(sat_ref, plain, $false, inference(avatar_sat_refutation, [status(thm)], [ssp69, sct45, sct51])).
+% SZS output end Proof for input

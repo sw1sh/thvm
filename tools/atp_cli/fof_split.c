@@ -107,15 +107,15 @@ static void fof_split_read_branch(void) {
 // Branch-clause text: the or-clause's (classified) negative literals
 // plus the picked positive -- prov_clause_text on a synthetic clause.
 static char *fof_split_branch_text(FolClause *cl, int pos_lit) {
-  FolLit lits[FOL_MAX_LITS];
+  FolLit lits[FOL_WIDE_LITS];
   u32 n = 0;
   for (u32 i = 0; i < cl->n_lits; i++) {
     if (cl->lits[i].sign != 1u) continue;
     Term l, r;
     if (fof_lit_classify(&cl->lits[i], &l, &r) != FOF_LIT_PAIR) continue;
-    if (n < FOL_MAX_LITS) lits[n++] = cl->lits[i];
+    if (n < FOL_WIDE_LITS) lits[n++] = cl->lits[i];
   }
-  if (n < FOL_MAX_LITS) lits[n++] = cl->lits[pos_lit];
+  if (n < FOL_WIDE_LITS) lits[n++] = cl->lits[pos_lit];
   FolClause tmp = { lits, n };
   return prov_clause_text(&tmp);
 }
@@ -957,25 +957,7 @@ static int prepass_emit_def(FILE *out, CnfState *s, u32 g, u8 *def_done) {
   return 1;
 }
 
-// The clause with its proxy literals turned back into equalities: the
-// input as the lane read it.
-static char *prepass_ep_original(const FolClause *c) {
-  FolClause *o = fol_clause_new(c->n_lits);
-  if (o == NULL) {
-    return NULL;
-  }
-  for (u32 j = 0; j < c->n_lits; j++) {
-    o->lits[j] = c->lits[j];
-    Term a = c->lits[j].atom;
-    if (term_tag(a) == TAG_CTR && term_ext(a) == g_ep_lab && term_ctr_n(a) == 2u) {
-      Term kids[2] = { term_ctr_at(a, 0), term_ctr_at(a, 1) };
-      o->lits[j].atom = term_new_ctr(FOL_LAB_EQ, kids, 2u);
-    }
-  }
-  char *txt = prov_clause_text(o);
-  fol_clause_free(o);
-  return txt;
-}
+static int prepass_emit_vpp(FILE *out, CnfState *s, u32 id, u8 before_proxy);
 
 // An input of the equality proxy: the proxy's definition (once), then an
 // axiom it implies, or a replaced input derived from the clause read and
@@ -1006,19 +988,153 @@ static int prepass_emit_ep(FILE *out, CnfState *s, u32 id, u8 kind,
   char src[32];
   if (k >= 0 && prov_emit_cnf(out, k)) {
     snprintf(src, sizeof src, "c%d", k);
-  } else {
-    char *orig = prepass_ep_original(c);
-    if (orig == NULL) {
-      free(txt);
-      return 0;
-    }
-    fprintf(out, "cnf(p%u_pre, axiom, %s, file('%s')).\n", id, orig, g_cli_probpath);
-    free(orig);
+  } else if (k == -1 && prepass_emit_vpp(out, s, id, 1u)) {
     snprintf(src, sizeof src, "p%u_pre", id);
+  } else {
+    free(txt);
+    return 0;
   }
   fprintf(out, "cnf(p%u, plain, %s, inference(equality_proxy_replacement, [status(thm)], "
                "[%s, eqproxy_def])).\n", id, txt, src);
   free(txt);
+  return 1;
+}
+
+// The clauses Vampire's preprocessing (vampire_pp.c) rewrote or
+// introduced, while a lane's refutation prints: per engine input clause id
+// its unit in v (-1 for an input clause as read).
+static struct {
+  const Vpp  *v;
+  FolClause **cls;          // the lane's input clauses, the units' sources
+  const int  *id2unit;
+  int         cap;
+  u8         *intro_done;
+  u8         *src_done;     // per input clause: c<k> printed
+} g_fof_vpp_prf;
+
+// An input clause a vpp unit cites, as c<k>: its conversion lineage, or a
+// file() leaf when that is not captured.
+static int prepass_emit_vpp_src(FILE *out, int k) {
+  if (g_fof_vpp_prf.src_done[k]) {
+    return 1;
+  }
+  g_fof_vpp_prf.src_done[k] = 1u;
+  if (prov_emit_cnf(out, k)) {
+    return 1;
+  }
+  if (g_ep_lab != 0u) {
+    return 0;
+  }
+  char *txt = prov_clause_text(g_fof_vpp_prf.cls[k]);
+  if (txt == NULL) {
+    return 0;
+  }
+  fprintf(out, "cnf(c%d, axiom, %s, file('%s')).\n", k, txt, g_cli_probpath);
+  free(txt);
+  return 1;
+}
+
+// Introduced definition k as the leaf vppi<k>: inequality splitting's
+// ![X0] : (sP(X0) <=> X0 != t), the Twee transformation's t = sF(X..),
+// or a general splitting definition.
+static int prepass_emit_vpp_intro(FILE *out, u32 k) {
+  if (g_fof_vpp_prf.intro_done[k]) {
+    return 1;
+  }
+  g_fof_vpp_prf.intro_done[k] = 1u;
+  const VppIntro *in = &g_fof_vpp_prf.v->intro[k];
+  // The definitions of the symbols its term holds come first.
+  for (u32 j = 0; in->kind != VPP_INTRO_INS && j < k; j++) {
+    const VppIntro *o = &g_fof_vpp_prf.v->intro[j];
+    if ((in->kind == VPP_INTRO_GSP || o->kind == VPP_INTRO_TGT) &&
+        vpp_has_label(in->t, o->sym) && !prepass_emit_vpp_intro(out, j)) {
+      return 0;
+    }
+  }
+  char nm[PC_NAME + 16];
+  if (!prov_sym_name(in->sym, nm, sizeof nm)) {
+    return 0;
+  }
+  if (in->kind == VPP_INTRO_GSP) {
+    char *txt = prov_formula_text(in->t, NULL);
+    if (txt == NULL) {
+      return 0;
+    }
+    fprintf(out, "fof(vppi%u, plain, %s, introduced(definition, [new_symbols(naming, [%s])])).\n",
+            k, txt, nm);
+    free(txt);
+    return 1;
+  }
+  if (in->kind == VPP_INTRO_INS) {
+    FolLit     l = { term_new_ctr(FOL_LAB_EQ, (Term[]){ term_new_fvr(0u), in->t }, 2u), 1u };
+    FolClause  one = { &l, 1u };
+    char      *txt = prov_clause_text(&one);
+    if (txt == NULL) {
+      return 0;
+    }
+    fprintf(out, "fof(vppi%u, plain, ![X0] : (%s(X0) <=> %s), introduced(definition, "
+                 "[new_symbols(definition, [%s])])).\n", k, nm, txt, nm);
+    free(txt);
+    return 1;
+  }
+  FolLit     l = { term_new_ctr(FOL_LAB_EQ, (Term[]){ in->t, in->def }, 2u), 0u };
+  FolClause  one = { &l, 1u };
+  char      *txt = prov_clause_text(&one);
+  if (txt == NULL) {
+    return 0;
+  }
+  fprintf(out, "cnf(vppi%u, plain, %s, introduced(definition, [new_symbols(definition, [%s])])).\n",
+          k, txt, nm);
+  free(txt);
+  return 1;
+}
+
+// A clause vpp rewrote or introduced: its premises (the input clause it
+// descends from, the definitions and introduced symbols its steps used),
+// then the clause itself, entailed by them.
+static int prepass_emit_vpp(FILE *out, CnfState *s, u32 id, u8 before_proxy) {
+  const Vpp *v = g_fof_vpp_prf.v;
+  if (v == NULL || v->ref_lost || id >= (u32)g_fof_vpp_prf.cap) {
+    return 0;
+  }
+  int ui = g_fof_vpp_prf.id2unit[id];
+  if (ui < 0 || (u32)ui >= v->n) {
+    return 0;
+  }
+  const VppUnit *u = &v->u[ui];
+  if (u->src >= 0 && !prepass_emit_vpp_src(out, u->src)) {
+    return 0;
+  }
+  for (u32 i = 0; i < u->ref_n; i++) {
+    i32 r = v->ref[u->ref_off + i];
+    if (!(r >= 0 ? prepass_emit_vpp_src(out, r) : prepass_emit_vpp_intro(out, (u32)(-1 - r)))) {
+      return 0;
+    }
+  }
+  // A proxy replacement needs the actual preprocessing conclusion as
+  // its parent, with both its original literals and its derivation.
+  char *txt = prov_clause_text(before_proxy ? u->c : cnf_clause_at(s, id));
+  if (txt == NULL) {
+    return 0;
+  }
+  fprintf(out, "cnf(p%u%s, plain, %s, inference(%s, [status(thm)], [", id,
+          before_proxy ? "_pre" : "", txt, VPP_RULE_NAME[u->rule]);
+  free(txt);
+  const char *sep = "";
+  if (u->src >= 0) {
+    fprintf(out, "c%d", u->src);
+    sep = ", ";
+  }
+  for (u32 i = 0; i < u->ref_n; i++) {
+    i32 r = v->ref[u->ref_off + i];
+    if (r >= 0) {
+      fprintf(out, "%sc%d", sep, r);
+    } else {
+      fprintf(out, "%svppi%d", sep, -1 - r);
+    }
+    sep = ", ";
+  }
+  fputs("])).\n", out);
   return 1;
 }
 
@@ -1060,6 +1176,13 @@ static int prepass_emit_c(FILE *out, CnfState *s, u32 id, u8 *done,
       return 1;
     }
     if (k >= 0 && prov_emit_cnf(out, k)) return 1;
+    if (k == -1 && g_fof_vpp_prf.v != NULL && (int)id < g_fof_vpp_prf.cap &&
+        g_fof_vpp_prf.id2unit[id] >= 0) {
+      return prepass_emit_vpp(out, s, id, 0u);
+    }
+    if (g_ep_lab != 0u) {
+      return 0;
+    }
     // Capture incomplete for this record: cite the file directly so
     // the DAG stays closed (validator-visible degradation, never an
     // aborted proof).
@@ -1100,11 +1223,22 @@ static int prepass_emit_c(FILE *out, CnfState *s, u32 id, u8 *done,
   }
   if (!prepass_emit_c(out, s, t->parent_a, done, id2cnf, map_cap, def_done, depth + 1)) return 0;
   if (!prepass_emit_c(out, s, t->parent_b, done, id2cnf, map_cap, def_done, depth + 1)) return 0;
+  const CnfGsRow *gs = cnf_gs_proof(s, id);
+  if (t->rule == FOL_INF_GS && gs == NULL) {
+    return 0;
+  }
+  for (u32 j = 0u; gs != NULL && j < gs->nparents; j++) {
+    if (!prepass_emit_c(out, s, gs->parents[j], done, id2cnf, map_cap, def_done, depth + 1)) {
+      return 0;
+    }
+  }
   static const char *rn[] = {
     "input", "resolution", "factoring", "superposition",
     "equality_resolution", "equality_factoring", "demodulation",
     "split", "tautology", "evaluation", "gaussian_variable_elimination",
-    "arithmetic_tautology" };
+    "arithmetic_tautology", "theory_tautology_sat_conflict", "theory_instantiation",
+    "polynomial_evaluation", "inequality_normalization", "subsumption_demodulation", "global_subsumption",
+    "inner_rewriting", "constrained_resolution", "constrained_superposition", "theory_flattening" };
   const char *rule = ((u32)t->rule < sizeof rn / sizeof rn[0])
                        ? rn[t->rule] : "unknown";
   u32 asum = (s->cassume != NULL) ? s->cassume[id] : 0u;
@@ -1149,8 +1283,16 @@ static int prepass_emit_c(FILE *out, CnfState *s, u32 id, u8 *done,
       fputs(prepass_name(s, t->parent_b, id2cnf, map_cap, na, sizeof na), out);
       first = 0;
     }
-    if (t->rule == FOL_INF_EVAL || t->rule == FOL_INF_GVE || t->rule == FOL_INF_ARITH) {
+    for (u32 j = 0u; gs != NULL && j < gs->nparents; j++) {
+      fputs(", ", out);
+      fputs(prepass_name(s, gs->parents[j], id2cnf, map_cap, na, sizeof na), out);
+    }
+    if (t->rule == FOL_INF_EVAL || t->rule == FOL_INF_GVE || t->rule == FOL_INF_ARITH ||
+        t->rule == FOL_INF_THI || t->rule == FOL_INF_POLYEVAL ||
+        t->rule == FOL_INF_NORM_INEQ || t->rule == FOL_INF_THEORY_FLATTENING) {
       fputs(first ? "theory(arithmetic)" : ", theory(arithmetic)", out);
+    } else if (t->rule == FOL_INF_CC) {
+      fputs(first ? "theory(equality)" : ", theory(equality)", out);
     }
     fputs("])).\n", out);
   }
@@ -1199,6 +1341,147 @@ static int pp_core_late(void *arg) {
   (void)arg;
   return cli_fe_late() || cli_wall_now() >= g_pp_core_end;
 }
+
+// Match each record with only one remaining guard to that guard and
+// remove the guard everywhere. Every matched guard must occur again in
+// a later record. If one record remains unmatched, these paths all lead
+// to it, so shifting along a path matches any single deletion.
+static int pp_core_matching(const CnfState *s, const CdclLit *failed, u32 count,
+                            CdclLit *lits, CdclLit *queue) {
+  if (!count || count - 1u > s->n_guards || pp_core_late(NULL)) {
+    return 0;
+  }
+  typedef struct {
+    u32 left, guard_xor;
+  } Row;
+  Row *rows = (Row *)calloc(count, sizeof(Row));
+  u32 *off  = (u32 *)calloc((size_t)s->n_guards + 1u, sizeof(u32));
+  u32 *uses = NULL;
+  int ok = 0;
+  if (!rows || !off) {
+    goto done;
+  }
+  u32 tail = 0u, total = 0u;
+  for (u32 i = 0u; i < count; i++) {
+    if ((i & 1023u) == 0u && pp_core_late(NULL)) {
+      goto done;
+    }
+    u32 c = cdcl_var(failed[i]) - s->n_guards;
+    u32 n = pp_core_clause(s, c, lits);
+    if (n > UINT32_MAX - total) {
+      goto done;
+    }
+    total += n;
+    rows[i].left = n;
+    for (u32 j = 0u; j < n; j++) {
+      u32 g = cdcl_var(lits[j]);
+      rows[i].guard_xor ^= g;
+      off[g]++;
+    }
+    if (n == 1u) {
+      queue[tail++] = i;
+    }
+  }
+  u32 guards = 0u, end = 0u;
+  for (u32 g = 0u; g < s->n_guards; g++) {
+    if ((g & 1023u) == 0u && pp_core_late(NULL)) {
+      goto done;
+    }
+    if (off[g] == 1u) {
+      goto done;
+    }
+    guards += off[g] != 0u;
+    end += off[g];
+    off[g] = end;
+  }
+  if (guards != count - 1u) {
+    goto done;
+  }
+  off[s->n_guards] = end;
+  uses = (u32 *)calloc((size_t)total + 1u, sizeof(u32));
+  if (!uses) {
+    goto done;
+  }
+  for (u32 i = 0u; i < count; i++) {
+    if ((i & 1023u) == 0u && pp_core_late(NULL)) {
+      goto done;
+    }
+    u32 c = cdcl_var(failed[i]) - s->n_guards;
+    u32 n = pp_core_clause(s, c, lits);
+    for (u32 j = 0u; j < n; j++) {
+      uses[--off[cdcl_var(lits[j])]] = i;
+    }
+  }
+  u32 matched = 0u;
+  for (u32 head = 0u; head < tail; head++) {
+    if ((head & 1023u) == 0u && pp_core_late(NULL)) {
+      goto done;
+    }
+    Row *row = &rows[queue[head]];
+    if (!row->left) {
+      continue;
+    }
+    // XOR cancels each removed index, leaving the last guard.
+    u32 g = row->guard_xor;
+    matched++;
+    for (u32 j = off[g]; j < off[g + 1u]; j++) {
+      u32 i = uses[j];
+      rows[i].guard_xor ^= g;
+      if (--rows[i].left == 1u) {
+        queue[tail++] = i;
+      }
+    }
+  }
+  ok = matched == count - 1u;
+done:
+  free(uses);
+  free(off);
+  free(rows);
+  return ok;
+}
+
+// Every subsequent deletion test uses a subset of the failed selectors.
+// Set the other selectors false at level zero, satisfying their clauses.
+// Guards absent from the retained clauses can then take either value.
+static int pp_core_pin_unused(const CnfState *s, Cdcl *sat, const u8 *on, CdclLit *lits) {
+  u8 *used = (u8 *)calloc((size_t)s->n_guards + 1u, 1u);
+  if (used == NULL) {
+    return 0;
+  }
+  int ok = 0;
+  for (u32 c = 0u; c < s->n_split + s->n_refut; c++) {
+    if ((c & 1023u) == 0u && pp_core_late(NULL)) {
+      goto done;
+    }
+    if (on[c]) {
+      u32 n = pp_core_clause(s, c, lits);
+      for (u32 j = 0u; j < n; j++) {
+        used[cdcl_var(lits[j])] = 1u;
+      }
+    } else {
+      CdclLit off = cdcl_lit(s->n_guards + c, 1u);
+      if (!cdcl_add_clause(sat, &off, 1u)) {
+        goto done;
+      }
+    }
+  }
+  for (u32 g = 0u; g < s->n_guards; g++) {
+    if ((g & 1023u) == 0u && pp_core_late(NULL)) {
+      goto done;
+    }
+    if (!used[g]) {
+      CdclLit off = cdcl_lit(g, 1u);
+      if (!cdcl_add_clause(sat, &off, 1u)) {
+        goto done;
+      }
+    }
+  }
+  ok = 1;
+done:
+  free(used);
+  return ok;
+}
+
 static u8 *pp_avatar_core(const CnfState *s) {
   u32 n = s->n_split + s->n_refut;
   if (n == 0u) {
@@ -1251,6 +1534,18 @@ static u8 *pp_avatar_core(const CnfState *s) {
   for (u32 i = 0; i < sat->final_n; i++) {
     on[cdcl_var(sat->final[i]) - s->n_guards] = 1u;
   }
+  // On this fresh solver, propagation alone gives a minimal core.
+  // Each record before the failed selector in this core forced a distinct guard.
+  // Deleting that last record leaves a matching to those guards. For
+  // any other deletion, shift the matching along its implication path
+  // to the last record. Each survivor can satisfy its own matched literal.
+  if ((sat->conflicts == 0u && sat->decisions == 0u) ||
+      pp_core_matching(s, sat->final, sat->final_n, lits, as)) {
+    goto retain;
+  }
+  if (sat->final_n < n && !pp_core_pin_unused(s, sat, on, lits)) {
+    goto retain;
+  }
   for (u32 c = 0; c < n; c++) {
     u64 used = sat->conflicts - c0;
     if (used >= budget || pp_core_late(NULL)) {
@@ -1273,6 +1568,7 @@ static u8 *pp_avatar_core(const CnfState *s) {
       }
     }
   }
+retain:
   core = on;
   on = NULL;
 done:
@@ -1309,11 +1605,15 @@ static int prepass_emit_avatar(FILE *out, CnfState *s, u8 *done,
     if (core != NULL && !core[e]) continue;
     if (!prepass_emit_c(out, s, s->split_orig[e], done, id2cnf, map_cap, def_done, 0))
       goto finish;
-    u32 np;
+    u32 np, nn = 0u;
     const u32 *gp = cnf_aset_list(s, s->split_pos[e], &np);
-    for (u32 i = 0; i < np; i++) {
-      if (s->guard_comp[gp[i]] < s->n &&
-          !prepass_emit_def(out, s, gp[i], def_done)) goto finish;
+    // A congruence closure conflict names its literals by both signs:
+    // the definitions of the negated names are premises too.
+    const u32 *gn = (s->trace[s->split_orig[e]].rule == FOL_INF_CC)
+                      ? cnf_aset_list(s, s->split_neg[e], &nn) : NULL;
+    for (u32 i = 0; i < np + nn; i++) {
+      u32 g = (i < np) ? gp[i] : gn[i - np];
+      if (s->guard_comp[g] < s->n && !prepass_emit_def(out, s, g, def_done)) goto finish;
     }
     fprintf(out, "cnf(ssp%u, plain, (", e);
     int first = 1;
@@ -1321,8 +1621,9 @@ static int prepass_emit_avatar(FILE *out, CnfState *s, u8 *done,
     prepass_emit_guards(out, s, s->split_pos[e], 0, &first);
     fprintf(out, "), inference(avatar_split_clause, [status(thm)], [%s",
             prepass_name(s, s->split_orig[e], id2cnf, map_cap, na, sizeof na));
-    for (u32 i = 0; i < np; i++) {
-      if (def_done[gp[i]]) fprintf(out, ", sdef%u", gp[i]);
+    for (u32 i = 0; i < np + nn; i++) {
+      u32 g = (i < np) ? gp[i] : gn[i - np];
+      if (def_done[g]) fprintf(out, ", sdef%u", g);
     }
     fputs("])).\n", out);
   }
@@ -1348,7 +1649,7 @@ finish:
   return ok;
 }
 
-static void prepass_save_proof(char *text, int ok) {
+static void prepass_save_proof(char *text, int ok, int lift) {
   if (!ok || text == NULL) {
 #ifdef THVM_TPTP_EMBEDDED
     embedded_free_stream_buffer(text);
@@ -1363,7 +1664,7 @@ static void prepass_save_proof(char *text, int ok) {
 #else
   g_cli_prepass_proof = text;
 #endif
-  if (g_prov_lift != NULL && g_cli_prepass_proof != NULL) {
+  if (lift && g_prov_lift != NULL && g_cli_prepass_proof != NULL) {
     char *typed = g_prov_lift(g_cli_prepass_proof);
     if (typed != NULL) {
       free(g_cli_prepass_proof);
@@ -1384,7 +1685,9 @@ static void prepass_emit_proof(CnfState *s, const int *id2cnf, int map_cap) {
   }
   // The avatar block claims the recorded guard theory is UNSAT --
   // only the engine's own solver closure (ATP_PROVED) justifies that.
-  u8 avatar = (root == ~0u && s->n_refut > 0u &&
+  // Congruence closure conflicts (acc=on) can close it without a
+  // branch refutation.
+  u8 avatar = (root == ~0u && (s->n_refut > 0u || s->n_split > 0u) &&
                s->status == ATP_PROVED) ? 1u : 0u;
   if ((root == ~0u && !avatar) || g_ep_lost) return;
   char *bufp = NULL;
@@ -1405,7 +1708,8 @@ static void prepass_emit_proof(CnfState *s, const int *id2cnf, int map_cap) {
   fclose(ms);
   free(done);
   free(def_done);
-  prepass_save_proof(bufp, ok);
+  // Keep the explicit component premises of nested congruence resolutions.
+  prepass_save_proof(bufp, ok, !s->smt_nested_used);
 }
 
 // --- distribution blow-up guard ------------------------------------------
@@ -1459,9 +1763,9 @@ static u32 fof_distrib_bound(void) {
   return 512u;
 }
 static int g_fof_nm_override = -1;
-static u32 fof_naming_threshold(void) {
-  if (g_fof_nm_override >= 0) {
-    return (u32)g_fof_nm_override;
+static u32 fof_naming_threshold_of(int override) {
+  if (override >= 0) {
+    return (u32)override;
   }
   const char *e = getenv("THVM_ATP_FOF_NM");
   if (e != NULL) {
@@ -1469,6 +1773,9 @@ static u32 fof_naming_threshold(void) {
     return (v >= 0) ? (u32)v : 8u;
   }
   return 8u;
+}
+static u32 fof_naming_threshold(void) {
+  return fof_naming_threshold_of(g_fof_nm_override);
 }
 // Literal occurrences of an NNF+Skolemized formula (saturating at cap).
 static u32 fof_atom_count(Term f, u32 cap) {
@@ -1491,23 +1798,38 @@ static int g_fof_tseitin_recs = 0;   // records clausified definitionally
 // named (fol_name_iff); SYN007+1.014's would hold 402,653,182.
 #define FOF_IFF_NAME_ATOMS (1u << 16)
 
-// Vampire's naming before Skolemization (fol_name_vampire, at the naming
-// threshold) in place of the equivalence naming alone: THVM_ATP_FOF_VNM=1.
-static int fof_vampire_naming(void) {
+// The clausifier.  FOF_CNF_PG: definitional CNF at the naming threshold
+// (fol_pg_extract_clauses).  FOF_CNF_NAMING: Vampire's naming before
+// Skolemization (fol_name_vampire, Shell/Naming.cpp), then the same.
+// FOF_CNF_NEWCNF: Vampire's NewCNF (fol_name_newcnf, Shell/NewCNF.cpp),
+// the named pieces distributed. THVM_ATP_FOF_VNM=1 or 2 selects the
+// corresponding mode for the input load.
+enum { FOF_CNF_PG, FOF_CNF_NAMING, FOF_CNF_NEWCNF };
+static int g_fof_cnf_override = -1;
+static u8 g_fof_erd_off = 0u;
+static u8 g_fof_updr_off = 0u;
+static int fof_cnf_mode_of(int override) {
+  if (override >= 0) {
+    return override;
+  }
   const char *e = getenv("THVM_ATP_FOF_VNM");
-  return e != NULL && atoi(e) != 0;
+  int v = e != NULL ? atoi(e) : 0;
+  return v == 1 ? FOF_CNF_NAMING : v == 2 ? FOF_CNF_NEWCNF : FOF_CNF_PG;
+}
+static int fof_cnf_mode(void) {
+  return fof_cnf_mode_of(g_fof_cnf_override);
 }
 
 // One formula's clauses: NNF, Skolemization, then definitional or
 // distributive CNF.  NULL when the clausifier fails.
 static FolClause **fof_clausify_one(Term f, Term *nnf, Term *sk, u32 *nc, int *ts) {
-  *nnf = fol_nnf(f);
+  *nnf = fof_cnf_mode() == FOF_CNF_PG ? fol_nnf(f) : fol_nnf_vampire(f);
   *sk = fol_skolemize_min(*nnf);
   u32 ts0 = g_fol_tseitin_next;
   u32 nm = fof_naming_threshold();
   FolClause **recc;
   *ts = 0;
-  if (nm > 0u) {
+  if (nm > 0u && fof_cnf_mode() != FOF_CNF_NEWCNF) {
     recc = fol_pg_extract_clauses(*sk, nm, nc);
     if (g_fol_tseitin_next > ts0) {
       g_fof_tseitin_recs++;
@@ -1592,12 +1914,21 @@ static struct {
   u32   count;
   u32   ns;
   u8    ignore_eq;
+  u8    source_only;
   u32  *offsets;
   u32  *symbols;
   u8    valid;
 } g_fof_frel_cache;
 
 static u64 g_fof_sine_gen = 1u;
+
+static struct {
+  const u8 *base;
+  u8       *formulas;
+  u8       *clauses;
+  u8        mode;
+  u8        limit;
+} g_fof_gtg_cache;
 
 static void fof_sine_cache_invalidate(void) {
   g_fof_sine_gen++;
@@ -1608,6 +1939,9 @@ static void fof_sine_cache_invalidate(void) {
   free(g_fof_frel_cache.offsets);
   free(g_fof_frel_cache.symbols);
   memset(&g_fof_frel_cache, 0, sizeof g_fof_frel_cache);
+  free(g_fof_gtg_cache.formulas);
+  free(g_fof_gtg_cache.clauses);
+  memset(&g_fof_gtg_cache, 0, sizeof g_fof_gtg_cache);
 }
 
 static u8 *fof_sine_cone(FolClause **cls, const u8 *ccnj, int ncl, int thr) {
@@ -1887,7 +2221,22 @@ enum {
   FOF_SP_REVERSE_WEIGHTED_FREQUENCY
 };
 
-enum { FOF_SPB_NONE, FOF_SPB_GOAL, FOF_SPB_UNITS, FOF_SPB_GOAL_THEN_UNITS };
+enum {
+  FOF_SPB_NONE, FOF_SPB_GOAL, FOF_SPB_UNITS, FOF_SPB_GOAL_THEN_UNITS,
+  FOF_SPB_NON_INTRO, FOF_SPB_INTRO
+};
+
+static u8 fof_intro_boost(long sp, long boost) {
+  // Kernel/Ordering.cpp bypasses BoostWrapper for occurrence order.
+  return sp != FOF_SP_OCCURRENCE && (boost == FOF_SPB_INTRO || boost == FOF_SPB_NON_INTRO);
+}
+
+static u8 fof_symbol_introduced(u32 lab) {
+  // The reserved naming range includes the equality proxy, installed
+  // after ranking. Ground goal definitions use fresh Skolem labels.
+  return fol_is_tseitin_aux(lab) || pc_vpp_introduced(lab) ||
+         (lab >= FOL_LAB_SKOLEM_BASE && lab - FOL_LAB_SKOLEM_BASE < g_fol_skolem_next);
+}
 
 typedef struct {
   int lpo;
@@ -1931,7 +2280,8 @@ static int fof_u64_cmp(const void *a, const void *b) {
 static void fof_symbol_precedence(FolClause **clauses, const u8 *goals, int count,
                                   long precedence, long boost, u32 *ranks, u32 n_labels) {
   const u32 label_mask = (1u << 24) - 1u;
-  if ((precedence == FOF_SP_OCCURRENCE && boost == FOF_SPB_NONE) ||
+  if ((precedence == FOF_SP_OCCURRENCE &&
+       (boost == FOF_SPB_NONE || boost == FOF_SPB_INTRO || boost == FOF_SPB_NON_INTRO)) ||
       n_labels == 0u || n_labels > label_mask) {
     return;
   }
@@ -1983,6 +2333,9 @@ static void fof_symbol_precedence(FolClause **clauses, const u8 *goals, int coun
       default: break;
     }
     u64 tier = stats[i].groups & mask;
+    if (fof_intro_boost(precedence, boost)) {
+      tier = fof_symbol_introduced(i) == (boost == FOF_SPB_INTRO);
+    }
     keys[i] = (tier << 56) | ((u64)primary << 24) | i;
   }
   qsort(keys, n_labels, sizeof(*keys), fof_u64_cmp);
@@ -2003,6 +2356,7 @@ enum {
   FOF_KWS_FREQUENCY = 6,
   FOF_KWS_INV_FREQUENCY = 7,
   FOF_KWS_INV_ARITY_SQUARED = 8,
+  FOF_KWS_FREQUENCY_UNIT_TAGS = 9,
 };
 
 // Assign admissible KBO symbol weights (all >= var_weight == 1) according to
@@ -2061,6 +2415,7 @@ static void fof_kbo_weights(FolClause **clauses, int count, u8 kws,
       case FOF_KWS_INV_ARITY:         weights[i] = (max_arity - a) + 1u; break;
       case FOF_KWS_ARITY_SQUARED:     weights[i] = a * a + 1u; break;
       case FOF_KWS_INV_ARITY_SQUARED: weights[i] = (max_arity * max_arity - a * a) + 1u; break;
+      case FOF_KWS_FREQUENCY_UNIT_TAGS:
       case FOF_KWS_FREQUENCY:         weights[i] = stats[i].frequency; break;
       case FOF_KWS_INV_FREQUENCY:     weights[i] = (max_freq - stats[i].frequency) + 1u; break;
       default: break;
@@ -2069,10 +2424,58 @@ static void fof_kbo_weights(FolClause **clauses, int count, u8 kws,
   free(stats);
 }
 
+static void fof_mark_functions(Term term, u8 *is_fn, u32 n_labels) {
+  if (term_tag(term) != TAG_CTR) {
+    return;
+  }
+  u32 label = term_ext(term);
+  u32 arity = term_ctr_n(term);
+  if (label < n_labels) {
+    is_fn[label] = arity != 0u ? 2u : 1u;
+  }
+  for (u32 i = 0; i < arity; i++) {
+    fof_mark_functions(term_ctr_at(term, i), is_fn, n_labels);
+  }
+}
+
+// Vampire's kbo_max_zero (Kernel/KBO.cpp:614-636 zeroWeightForMaximalFunc): the
+// precedence-maximal function symbol gets weight 0 unless it is a constant.  Predicates
+// keep their weights; the function symbols are the ones under an atom.
+static void fof_kbo_max_zero(FolClause **clauses, int count, const u32 *prec,
+                             u32 *weights, u32 n_labels) {
+  u8 *is_fn = (u8 *)calloc(n_labels, 1u);
+  if (is_fn == NULL) {
+    return;
+  }
+  for (int i = 0; i < count; i++) {
+    FolClause *clause = clauses[i];
+    for (u32 j = 0; j < clause->n_lits; j++) {
+      Term atom = clause->lits[j].atom;
+      if (term_tag(atom) != TAG_CTR) {
+        continue;
+      }
+      for (u32 a = 0; a < term_ctr_n(atom); a++) {
+        fof_mark_functions(term_ctr_at(atom, a), is_fn, n_labels);
+      }
+    }
+  }
+  u32 max_l = n_labels;
+  for (u32 i = 0; i < n_labels; i++) {
+    if (is_fn[i] != 0u && (max_l == n_labels || prec[i] > prec[max_l])) {
+      max_l = i;
+    }
+  }
+  if (max_l < n_labels && is_fn[max_l] == 2u) {
+    weights[max_l] = 0u;
+  }
+  free(is_fn);
+}
+
 // Floor on the pre-pass share of the remaining wall (fof_prepass_run).
 static double g_fof_pp_min_frac = 0.0;
 // The last pre-pass's setup time (entry to the first given clause) and step count.
 static double g_fof_pp_enter     = 0.0;
+static double g_fof_pp_work_enter = 0.0;
 static double g_fof_pp_setup_sec = 0.0;
 static u32    g_fof_pp_steps     = 0u;
 
@@ -2081,20 +2484,43 @@ enum {
   FOF_SOS_ACTIVE_AXIOMS = 2, FOF_SOS_ACTIVE_ALL = 3
 };
 
+enum {
+  FOF_GTG_OFF, FOF_GTG_ALL, FOF_GTG_EXISTS_TOP, FOF_GTG_EXISTS_ALL, FOF_GTG_EXISTS_SYM,
+  FOF_GTG_POSITION
+};
+
 // One clausal saturation's configuration.  The pre-pass reads it from
 // the THVM_FOL_* knobs (fof_pp_cfg_env); the superposition lane sets one
 // per attempt (FOF_SUP_SCHEDULE).
 typedef struct {
   const char *name;
   int    select;      // CnfSelection
+  u32    lsd;         // lookahead startup selections
+  u8     lma, lma_explicit;
   int    avatar;      // cnf_set_avatar: 0 off, 1 every clause, 2 scoped
+  u8     cdcl_chrono; // chronological backtracking for the guard solver
   u8     sac;         // cnf_set_sac: 1 AVATAR split at activation (Vampire -sac on)
   int    lrs;         // limited-resource strategy
+  u8     lftc;
+  u8     lftc_explicit;
+  u8     lrs_retroactive; // retire eligible passive clauses when the cap tightens
+  u8     lrs_joint;   // forecast the union of age and weight coverage
+  u8     lrs_weight_only;
+  u8     lrs_admission; // drop out-of-reach normalized conclusions before storing them
   long   sp, spb;     // FOF_SP and FOF_SPB precedence modes
   long   s2a;         // sine_to_age coefficient, 0 off
+  u8     s2a_formula; // formula SInE levels as input ages
+  u8     s2pl;        // predicate levels: 1 prefers near triggers, 2 distant
+  u8     s2a_source; // omit typed erasure artifacts from formula levels
+  u8     s2a_naming;  // start naming definitions at the unreached SInE level
+  u8     max_lits;    // generated-clause width, 0 uses the default
+  u8     max_vars;    // reject oversize clauses when nonzero
   float  s2at;        // sine_to_age_tolerance (0 = Vampire's 1)
   u32    s2agt;       // sine_to_age_generality_threshold
   u32    slsq;        // sine_level_split_queue cutoff, 0 off
+  CnfSqCfg sq_pos, sq_sine, sq_avatar, sq_theory, sq_ground_unit;
+  u32    theory_d;
+  u8     nicw;        // add AVATAR assumptions to clause selection weight
   int    sup;         // cnf_set_sup: the superposition calculus
   int    discount;    // cnf_set_discount: only active clauses simplify
   u32    awr_age;     // age:weight ratio, 0:0 = the engine's age_ratio
@@ -2108,15 +2534,21 @@ typedef struct {
   const AtpSineOptions *formula_sine;
   u32    formula_mepo;
   int    fsr;         // 0 off, 1 all attempts, 2 Discount attempts only
-  u8     bsr;         // 1 backward subsumption resolution
-  u8     urr;         // 0 off, 1 empty-clause URR, 2 full URR
+  u8     bsr;         // backward subsumption resolution (CNF_BSR_*)
+  u8     urr;         // URR: 0 off, 1 ec_only, 2 full, 3 on
   u8     der;         // 1 destructive equality resolution (X != t | C => C{X->t})
+  u8     erd_off;     // skip equality resolution with deletion when loading inputs
+  u8     updr_off;    // keep both predicate definition halves and pure predicates
   u8     cond;        // 1 clause condensation (factor to subsuming subclause)
+  u8     etr;         // equational tautology removal
   u8     bce;         // 1 blocked clause elimination before saturation
   u8     no_br;       // 1 disable binary resolution (use with URR, Vampire -br off)
   u8     rev_pol;     // 1 reverse polarity of non-equality literals in selection
   u8     kws;         // KBO weight scheme (FOF_KWS_*)
+  u8     kmz;         // give weight 0 to a maximal nonconstant function
   u8     age_depth;   // 1 derivation-depth age queue ((age, pri, id) min-heap)
+  u8     otter_fsr;   // forward subsumption resolution with passive side clauses
+  u8     otter_fd;    // 1 retained passive units, 2 also normalize backward replacements
   u8     fd_mode;     // forward demodulation: 0 all, 1 preordered, 2 off
   u8     bd_mode;     // backward demodulation: 0 all, 1 preordered, 2 off
   u8     fgj;         // 1 forward ground joinability redundancy check
@@ -2127,14 +2559,177 @@ typedef struct {
   u8     fde;         // 1 only the function definition unfolding (Vampire fde=all)
   u8     tgt;         // 1 Twee goal transformation: ground goal subterm definitions
   u8     lcm;         // Vampire's literal comparison mode under vq (cnf_set_lcm)
-  u8     drc;         // 1 demodulation at a positive unit's side by encompassment
+  u8     drc;         // demodulation redundancy check (CnfDrc): 1 encompass, 2 off, 3 Vampire's ordering
   u8     doe;         // 1 demodulate equational literals only
   u8     bs_off;      // 1 no backward subsumption (Vampire's default bs=off)
+  u8     bs_unit;     // 1 only units subsume backward
+  u8     fs_off;      // 1 no forward subsumption (Vampire fs=off, which needs fsr=0)
+  u8     sims_off;    // 1 superposition leaves the side literals (Vampire sims=off; under vgen)
+  u8     sfv_off;     // 1 exclude variable superposition sources
+  u8     flr;         // 1 forward literal rewriting (Vampire flr=on)
+  u8     fsd;
+  u8     bsd;
+  u8     gs;
+  u8     irw;
+  u8     vavatar;     // 1 Vampire's AVATAR (cnf_set_vavatar) with the options below
+  u8     vav_thaw_fs; // forward subsumption on AVATAR restoration
+  u8     vav_fsr;     // conditional forward subsumption resolution at generation
+  u8     alpa;        // 0 none, 1 true, 2 false
+  u8     aac_none;    // 1 Vampire aac=none: no complementary ground components
+  u8     amm_off;     // 1 Vampire amm=off: no model minimizer
+  u8     anc;         // Vampire anc: 0 known, 1 none, 2 all_dependent, 3 all
+  u8     acc;         // 1 Vampire acc=on: congruence closure on the model's ground units
+  u8     add;         // 1 Vampire add=on: delete deactivated component children
   u8     vq;          // 1 Vampire's passive container and literal ordering (cnf_set_vq mode 1)
   u8     ep;          // Vampire's equality proxy: 0 off, 1 R, 2 RS, 3 RST (FOF_EP_*)
   u8     vorder;      // 1 Vampire's passive container and generation order (fof_lane_vampire_order)
+  u8     cnf;         // the lane's clausifier: 0 the load's, else 1 + FOF_CNF_* at naming
+                      // threshold nm (the problem is loaded again, thvmlink_tptp.c)
+  int    nm;
   VppCfg vpp;         // Vampire's preprocessing steps (vampire_pp.c)
+  u8     gtg;         // goal guessing mode (FOF_GTG_*)
+  u8     gtgl;        // symbol limit in formulas
+  u8     gtgl_explicit; // an explicit zero disables symbol-based guesses
+  u8     thi;         // 0 off, 1 all, 2 strong, 3 neg_eq, 4 overlap
+  u8     smt;         // model-level arithmetic in AVATAR
+  u8     smt_pred;
+  u8     smt_fun;
+  u8     smt_fixed;
+  u8     smt_product;
+  u8     bound_res;
+  u8     tha;         // lane theory axioms: 0 phase, 1 off, 2 order and successor
+  u8     ev;          // 0 simple, 1 force, 2 cautious, 3 cautious with reduction
+  u8     theory_flattening;
+  u8     gve;
+  u8     ev_offset;
+  u8     ev_keep;
+  u8     norm_ineq;
+  u8     uwa_unit;
+  u8     uwa_sup;
+  u8     sel_untag;
+  u8     urr_tags;
+  u8     int_bijection;
+  u8     tfa_simple;
+  u8     tfa_iff;
+  AtpSineOptions tfa_fsine; // isolated TFA lane, before sort erasure, zero tolerance disables
 } FofPpCfg;
+
+static int fof_sq_bool(const char *v, u8 *out) {
+  if (strcmp(v, "on") == 0 || strcmp(v, "true") == 0 || strcmp(v, "1") == 0) {
+    *out = 1u;
+    return 1;
+  }
+  if (strcmp(v, "off") == 0 || strcmp(v, "false") == 0 || strcmp(v, "0") == 0) {
+    *out = 0u;
+    return 1;
+  }
+  return 0;
+}
+
+static int fof_sq_set(FofPpCfg *c, const char *key, const char *val) {
+  if (strcmp(key, "nicw") == 0) {
+    return fof_sq_bool(val, &c->nicw);
+  }
+  if (strcmp(key, "thsqd") == 0) {
+    char *end;
+    unsigned long d = strtoul(val, &end, 10);
+    if (*val < '0' || *val > '9' || *end != '\0' || d == 0u || d > INT32_MAX) {
+      return 0;
+    }
+    c->theory_d = (u32)d;
+    return 1;
+  }
+  CnfSqCfg *q = strncmp(key, "plsq", 4) == 0 ? &c->sq_pos
+                : strncmp(key, "slsq", 4) == 0 ? &c->sq_sine
+                : strncmp(key, "avsq", 4) == 0 ? &c->sq_avatar
+                : strncmp(key, "thsq", 4) == 0 ? &c->sq_theory
+                : strncmp(key, "gusq", 4) == 0 ? &c->sq_ground_unit
+                : NULL;
+  if (q == NULL) {
+    return 0;
+  }
+  const char *suffix = key + 4;
+  if (*suffix == '\0') {
+    return fof_sq_bool(val, &q->on);
+  }
+  if (strcmp(suffix, "l") == 0) {
+    u8 layered;
+    if (!fof_sq_bool(val, &layered)) {
+      return 0;
+    }
+    q->layered = layered ? 1u : 2u;
+    return 1;
+  }
+  if (strcmp(suffix, "c") != 0 && strcmp(suffix, "r") != 0) {
+    return 0;
+  }
+  CnfSqCfg next = *q;
+  const char *p = val;
+  u8 n = 0u;
+  for (;;) {
+    char *end;
+    if (n == CNF_SQ_MAX || *p == '\0') {
+      return 0;
+    }
+    if (*suffix == 'c') {
+      float x = strtof(p, &end);
+      if (!isfinite(x)) {
+        return 0;
+      }
+      next.cut[n] = x;
+    } else {
+      unsigned long x = strtoul(p, &end, 10);
+      if (*p < '0' || *p > '9' || x == 0u || x > INT32_MAX) {
+        return 0;
+      }
+      next.ratio[n] = (u32)x;
+    }
+    if (end == p || (*end != '\0' && *end != ',' && *end != '/')) {
+      return 0;
+    }
+    n++;
+    if (*end == '\0') {
+      break;
+    }
+    p = end + 1;
+  }
+  if (*suffix == 'c') {
+    next.ncut = n;
+  } else {
+    next.nratio = n;
+  }
+  *q = next;
+  return 1;
+}
+
+static void fof_sq_env(FofPpCfg *c) {
+  const char *env = getenv("THVM_FOL_SQ");
+  if (env == NULL || *env == '\0') {
+    return;
+  }
+  char buf[1024];
+  if (strlen(env) >= sizeof buf) {
+    tp_giveup("fol-sq options exceed the lane bound");
+    return;
+  }
+  memcpy(buf, env, strlen(env) + 1u);
+  for (char *kv = buf, *next = NULL; kv != NULL; kv = next) {
+    next = strchr(kv, ':');
+    if (next != NULL) {
+      *next++ = '\0';
+    }
+    char *eq = strchr(kv, '=');
+    if (eq == NULL) {
+      tp_giveup("fol-sq expects key=value options");
+      return;
+    }
+    *eq = '\0';
+    if (!fof_sq_set(c, kv, eq + 1)) {
+      tp_giveup("invalid fol-sq option");
+      return;
+    }
+  }
+}
 
 static const FofPpCfg FOF_PREPASS = {
   .name = "pre-pass", .select = CNF_SELECT_NEGATIVE,
@@ -2144,6 +2739,11 @@ static const FofPpCfg FOF_PREPASS = {
 typedef struct {
   u32 mepo_limit;
   const AtpSineOptions *sine;
+  u8 int_bijection;
+  u8 tfa_simple;
+  u8 tfa_iff;
+  u8 gtg;
+  u8 gtgl;
 } FofRelevance;
 
 static const AtpSineOptions FOF_SINE_DEFAULT = {3.0f, 2u, 8u, 0u, 0u};
@@ -2151,6 +2751,11 @@ static const AtpSineOptions FOF_SINE_DEFAULT = {3.0f, 2u, 8u, 0u, 0u};
 static long fof_env_long(const char *name, long dflt) {
   const char *e = getenv(name);
   return (e != NULL && e[0] != '\0') ? atol(e) : dflt;
+}
+
+static u8 fof_bsr_env(u8 fallback) {
+  long mode = fof_env_long("THVM_FOL_BSR", fallback);
+  return mode == CNF_BSR_UNIT_ONLY ? CNF_BSR_UNIT_ONLY : (u8)(mode != CNF_BSR_OFF);
 }
 
 // Vampire's preprocessing (vampire_pp.c): THVM_FOL_VPP=1 takes Vampire's
@@ -2174,6 +2779,9 @@ static void fof_vpp_env(VppCfg *p) {
   }
   if (getenv("THVM_FOL_ERD") != NULL) {
     p->erd = fof_env_long("THVM_FOL_ERD", 0) != 0;
+  }
+  if (getenv("THVM_FOL_GSP") != NULL) {
+    p->gsp = fof_env_long("THVM_FOL_GSP", 0) != 0;
   }
   if (getenv("THVM_FOL_VTGT") != NULL) {
     long tgt = fof_env_long("THVM_FOL_VTGT", 0);
@@ -2207,11 +2815,36 @@ static long fof_order_option(const char *env, const char *flag, long maximum) {
   return parsed;
 }
 
+static void fof_selection_env(FofPpCfg *c) {
+  c->select = (int)fof_env_long("THVM_FOL_SELECT", c->select);
+  long delay = fof_order_option("THVM_FOL_LSD", "fol-lsd", INT_MAX);
+  if (delay >= 0) {
+    c->lsd = (u32)delay;
+  }
+  long lma = fof_order_option("THVM_FOL_LMA", "fol-lma", 1);
+  if (lma >= 0) {
+    c->lma = (u8)lma;
+    c->lma_explicit = 1u;
+  }
+}
+
+static void fof_gtg_env(FofPpCfg *c) {
+  long mode  = fof_order_option("THVM_FOL_GTG", "fol-gtg", FOF_GTG_POSITION);
+  long limit = fof_order_option("THVM_FOL_GTGL", "fol-gtgl", UINT8_MAX);
+  if (mode >= 0) {
+    c->gtg = (u8)mode;
+  }
+  if (limit >= 0) {
+    c->gtgl = (u8)limit;
+    c->gtgl_explicit = 1u;
+  }
+}
+
 static FofOrder fof_order_env(void) {
   return (FofOrder){
     .lpo = (int)fof_order_option("THVM_FOL_LPO", "fol-lpo", 1),
     .precedence = (int)fof_order_option("THVM_FOL_SP", "fol-sp", FOF_SP_REVERSE_WEIGHTED_FREQUENCY),
-    .boost = (int)fof_order_option("THVM_FOL_SPB", "fol-spb", FOF_SPB_GOAL_THEN_UNITS),
+    .boost = (int)fof_order_option("THVM_FOL_SPB", "fol-spb", FOF_SPB_INTRO),
   };
 }
 
@@ -2232,9 +2865,7 @@ static void fof_apply_order(FofPpCfg *cfg, const FofOrder *order) {
 
 #ifndef THVM_TPTP_EMBEDDED
 static void fof_apply_cli_overrides(FofPpCfg *c) {
-  if (getenv("THVM_FOL_SELECT") != NULL) {
-    c->select = (int)fof_env_long("THVM_FOL_SELECT", c->select);
-  }
+  fof_selection_env(c);
   if (getenv("THVM_FOL_AVATAR") != NULL) {
     c->avatar = (int)fof_env_long("THVM_FOL_AVATAR", c->avatar);
   }
@@ -2265,12 +2896,10 @@ static void fof_apply_cli_overrides(FofPpCfg *c) {
     long sv = fof_env_long("THVM_FOL_SLSQ", (long)c->slsq);
     c->slsq = sv > 0 ? (u32)sv : 0u;
   }
-  if (getenv("THVM_FOL_BSR") != NULL) {
-    c->bsr = fof_env_long("THVM_FOL_BSR", c->bsr) != 0;
-  }
+  c->bsr = fof_bsr_env(c->bsr);
   if (getenv("THVM_FOL_URR") != NULL) {
     long urr = fof_env_long("THVM_FOL_URR", c->urr);
-    c->urr = (urr == 1 || urr == 2) ? (u8)urr : 0u;
+    c->urr = (urr >= 1 && urr <= 3) ? (u8)urr : 0u;
   }
   if (getenv("THVM_FOL_DER") != NULL) {
     c->der = fof_env_long("THVM_FOL_DER", c->der) != 0;
@@ -2322,6 +2951,8 @@ static void fof_apply_cli_overrides(FofPpCfg *c) {
     c->sine = (v == 0) ? -1 : (v > 1) ? v : c->sine;
   }
   fof_vpp_env(&c->vpp);
+  fof_gtg_env(c);
+  fof_sq_env(c);
 }
 #endif
 
@@ -2343,7 +2974,7 @@ static int fof_trace_sym_name(u32 lab, char *nm, size_t cap) {
 // THVM_FOL_TRACE_GIVEN also prints the precedence the clausal ordering
 // uses, smallest first, predicates and functions apart, as `name/arity`
 // with the KBO weight after a colon: Vampire's --show_ordering lists.
-static void fof_trace_precedence(FolClause **clauses, int count, const u32 *prec,
+static void fof_trace_precedence(const CnfState *s, FolClause **clauses, int count, const u32 *prec,
                                  const u32 *weights, u32 n_labels) {
   const char *e = getenv("THVM_FOL_TRACE_GIVEN");
   if (e == NULL || e[0] == '\0' || e[0] == '0') {
@@ -2380,6 +3011,18 @@ static void fof_trace_precedence(FolClause **clauses, int count, const u32 *prec
         fprintf(stderr, " %s/%u:%u", nm, stats[lab].arity, weights[lab]);
       }
       fputc('\n', stderr);
+      if (kind == 0u && s->s2pl_mode) {
+        fprintf(stderr, "[TG] predicate SInE bound=%u mode=%u", s->s2pl_bound, s->s2pl_mode);
+        for (u32 r = 0; r < k; r++) {
+          u32 lab = (u32)keys[r];
+          char nm[256];
+          if (!fof_trace_sym_name(lab, nm, sizeof nm)) {
+            snprintf(nm, sizeof nm, "s%u", lab);
+          }
+          fprintf(stderr, " %s:%u", nm, cnf_s2pl_level(s, lab));
+        }
+        fputc('\n', stderr);
+      }
     }
   }
   free(stats);
@@ -2389,7 +3032,7 @@ static void fof_trace_precedence(FolClause **clauses, int count, const u32 *prec
 
 static void fof_pp_cfg_env(FofPpCfg *c) {
   *c = FOF_PREPASS;
-  c->select = (int)fof_env_long("THVM_FOL_SELECT", c->select);
+  fof_selection_env(c);
   c->avatar = (int)fof_env_long("THVM_FOL_AVATAR", 0);
   c->sac = fof_env_long("THVM_FOL_SAC", 0) != 0;
   c->lrs = fof_env_long("THVM_FOL_LRS", 0) != 0;
@@ -2404,9 +3047,9 @@ static void fof_pp_cfg_env(FofPpCfg *c) {
   c->tgt = fof_env_long("THVM_FOL_TGT", 0) != 0;
   long ep = fof_env_long("THVM_FOL_EP", 0);
   c->ep = (ep >= 0 && ep <= 3) ? (u8)ep : 0u;
-  c->bsr = fof_env_long("THVM_FOL_BSR", 0) != 0;
+  c->bsr = fof_bsr_env(CNF_BSR_OFF);
   long urr = fof_env_long("THVM_FOL_URR", 0);
-  c->urr = (urr == 1 || urr == 2) ? (u8)urr : 0u;
+  c->urr = (urr >= 1 && urr <= 3) ? (u8)urr : 0u;
   c->der = fof_env_long("THVM_FOL_DER", 0) != 0;
   c->no_br = fof_env_long("THVM_FOL_BR", 1) == 0;
   c->rev_pol = fof_env_long("THVM_FOL_REV_POL", 0) != 0;
@@ -2430,6 +3073,8 @@ static void fof_pp_cfg_env(FofPpCfg *c) {
   long v = fof_env_long("THVM_ATP_FOF_SINE", 1);
   c->sine = (v == 0) ? -1 : (v > 1) ? v : c->sine;
   fof_vpp_env(&c->vpp);
+  fof_gtg_env(c);
+  fof_sq_env(c);
   // THVM_ATP_FOF_SAT_WALL: the pre-pass share of the REMAINING wall,
   // percent (default 60 -- the historical guard).  95+ hands the whole
   // slice wall to the clausal saturation: the pure-saturation lanes,
@@ -2493,8 +3138,8 @@ static int fof_sat_claim(const CnfState *s, u8 whole, u32 steps,
 // --- clausal Twee goal transformation (--fol-tgt=1) -----------------------
 // Collect distinct ground compound subterms occurring in goal clauses (as
 // arguments of equality or predicate atoms, never predicate atoms themselves)
-// in bottom-up order.  Each subterm t gets a fresh minimal-precedence constant
-// sk_k and unit positive definition t = sk_k, emitted as introduced(definition).
+// in bottom-up order. Each subterm t gets a fresh constant sk_k and
+// unit definition t = sk_k. Its precedence is minimal by default.
 
 enum { FOF_TGT_MAX = 256 };
 
@@ -2923,10 +3568,23 @@ static void fof_updr_constants(u8 *mask, int n, const u8 *skind) {
 // per clause the input clause it is (-1 when it was rewritten or
 // introduced) and Vampire's clause number, and how many SInE left out.
 typedef struct {
-  const i32 *src;
-  const u32 *num;
-  u32        dropped;
+  const i32  *src;
+  const u32  *num;
+  u32         dropped;
+  const Vpp  *v;      // the units, whose derivations a proof prints
+  FolClause **cls;    // the input clauses their sources index
+  int         ncl;
 } FofVppMap;
+
+typedef struct {
+  u8 *ages;
+  u8 *predicates;
+  u32 n_labels;
+  u8 bound;
+} FofSineLevels;
+
+static FofSineLevels fof_formula_sine_levels(int ncl, const FofPpCfg *cfg, const u8 *guessed);
+static u8 *fof_formula_theory_sources(int ncl);
 
 // A lane's .vorder runs Vampire's passive container (mode 2: without its
 // literal ordering, so a saturation still answers) and generation order
@@ -2943,12 +3601,108 @@ static void fof_lane_vampire_order(CnfState *s, const FofPpCfg *cfg) {
   }
 }
 
+// Vampire Saturation/LRS.cpp counts setup toward the threshold but
+// estimates throughput from saturation alone. Omission keeps the native
+// one-second warmup. A skipped estimate must leave the current caps alone.
+static u8 fof_lrs_estimate(int pct, double setup, double elapsed, double guard,
+                           u32 step, u32 *reach) {
+  if (elapsed <= 0.0 || elapsed >= guard) {
+    return 0u;
+  }
+  if (pct < 0 ? elapsed <= 1.0 : (setup + elapsed) * 100.0 < (setup + guard) * pct) {
+    return 0u;
+  }
+  double remaining = ((double)step / elapsed) * (guard - elapsed);
+  *reach = remaining >= 4294967295.0 ? ~0u : (u32)remaining;
+  return 1u;
+}
+
+static int fof_smt_int_successor(Term t) {
+  const FolArSym *op = fol_ar_sym_of(t);
+  if (!op || op->kind != FOL_AR_K_OP || op->s != FOL_AR_INT ||
+      op->op != FOL_AR_SUM || term_ctr_n(t) != 2u || !cnf_term_is_ground(t, 0u)) {
+    return 0;
+  }
+  const FolArNum *one = fol_ar_num_of(term_ctr_at(t, 1u));
+  return one && one->s == FOL_AR_INT && one->n == 1 && one->d == 1;
+}
+
+// Only the original clausification supplies sort evidence. The upper
+// endpoint may occur in a successor equation before any comparison.
+static void fof_smt_int_witnesses(CnfSmtInts *names, FolClause **cls, int ncl, int applications) {
+  for (int i = 0; i < ncl; i++) {
+    for (u32 j = 0; j < cls[i]->n_lits; j++) {
+      Term atom = cls[i]->lits[j].atom;
+      const FolArSym *op = fol_ar_sym_of(atom);
+      int comparison = op && op->kind == FOL_AR_K_OP && op->s == FOL_AR_INT && op->op == FOL_AR_LESS;
+      if ((!comparison && !(applications && fol_atom_is_eq(atom))) || term_ctr_n(atom) != 2u) {
+        continue;
+      }
+      for (u32 k = 0; k < 2u; k++) {
+        Term t = term_ctr_at(atom, k);
+        if (!comparison && (term_tag(t) != TAG_CTR || term_ctr_n(t) ||
+                            !fof_smt_int_successor(term_ctr_at(atom, 1u - k)))) {
+          continue;
+        }
+        if (term_tag(t) == TAG_CTR && (applications || !term_ctr_n(t)) && term_ext(t) >= FOL_LAB_SKOLEM_BASE &&
+            term_ext(t) - FOL_LAB_SKOLEM_BASE < g_fol_skolem_next) {
+          cnf_smt_int_add(names, term_ext(t), term_ctr_n(t));
+        }
+      }
+    }
+  }
+}
+
+// Ground definitions arrive inside out. Labels may be reused by the
+// next lane, so only this lane's actual introductions can extend names.
+static void fof_smt_int_definitions(CnfSmtInts *names, const Vpp *v, int results) {
+  for (u32 j = 0; j < v->nintro; j++) {
+    const VppIntro *intro = &v->intro[j];
+    if (intro->kind != VPP_INTRO_TGT || term_tag(intro->def) != TAG_CTR ||
+        term_ctr_n(intro->def) || term_ext(intro->def) != intro->sym ||
+        term_tag(intro->t) != TAG_CTR) {
+      continue;
+    }
+    Term body = intro->t;
+    if (cnf_smt_int_term(names, body, 0) ||
+        (results && term_ctr_n(body) == 1u && g_fol_ar_hooks.int_result &&
+         g_fol_ar_hooks.int_result(term_ext(body)) && cnf_term_is_ground(body, 0u)) ||
+        (term_ctr_n(body) == 1u && g_fol_ar_hooks.int_unary &&
+         g_fol_ar_hooks.int_unary(term_ext(body)) &&
+         cnf_smt_int_term(names, term_ctr_at(body, 0), 0))) {
+      cnf_smt_int_add(names, intro->sym, 0u);
+    }
+  }
+}
+
+static void tff_selection_tags(CnfState *s);
+static void tff_unit_tag_weights(u32 *weights, u32 count);
+
 static int fof_clausal_prepass_body(FolClause **cls, const u8 *ccnj, int ncl,
                                     const u8 *sine_keep, u32 budget,
                                     const FofPpCfg *cfg, AtpStatus *st_out,
-                                    const FofVppMap *vm) {
+                                    const FofVppMap *vm, const u8 *guessed) {
   CnfState *s = cnf_init(budget);
   if (s == NULL) return 0;
+  if (!cnf_set_passive_queues_theory(s, &cfg->sq_pos, &cfg->sq_sine, &cfg->sq_avatar,
+                                     &cfg->sq_theory, &cfg->sq_ground_unit, cfg->theory_d, cfg->nicw)) {
+    cnf_free(s);
+    return 0;
+  }
+  FofSineLevels sine = {0};
+  if (cfg->s2pl || cfg->s2a_formula || cfg->sq_sine.on) {
+    sine = fof_formula_sine_levels(vm != NULL ? vm->ncl : ncl, cfg, guessed);
+  }
+  if (cfg->s2pl) {
+    if (sine.predicates == NULL || cfg->lcm || s->lcm) {
+      free(sine.ages);
+      free(sine.predicates);
+      cnf_free(s);
+      return 0;
+    }
+    cnf_set_s2pl(s, sine.predicates, sine.n_labels, sine.bound, cfg->s2pl);
+  }
+  cnf_set_queue_sine(s, UINT8_MAX);
   cnf_set_trace_namer(fof_trace_sym_name);
   u64 heap_mark = HEAP_NEXT;
   u64 heap_cap = gc_enabled() ? gc_from_end() : thvm_heap_cells();
@@ -2965,6 +3719,19 @@ static int fof_clausal_prepass_body(FolClause **cls, const u8 *ccnj, int ncl,
   // 2 = first-positive, 3 = largest-negative -- the selection-
   // diversity lever the fof-sel* slices race.
   cnf_set_select(s, (CnfSelection)cfg->select);
+  if (g_cli_tfa && !g_cli_tf1 && !g_cli_thf) {
+    s->sel_untag = cfg->sel_untag && cfg->select == CNF_SELECT_VAMP_1010;
+    s->urr_tags = cfg->urr_tags;
+    if (s->sel_untag || s->urr_tags) {
+      tff_selection_tags(s);
+    }
+  }
+  s->la_delay = cfg->lsd;
+  if (cfg->lma_explicit) {
+    s->lma = cfg->lma;
+  }
+  s->etr = cfg->etr;
+  s->var_limit = cfg->max_vars;
   // AVATAR component splitting: OFF by default -- the 240s pod
   // A/B showed default-ON costs net solves (-8/+3 vs the unsplit
   // prepass; splitting reshapes search on problems the plain prepass
@@ -2974,6 +3741,7 @@ static int fof_clausal_prepass_body(FolClause **cls, const u8 *ccnj, int ncl,
   // THVM_FOL_AVATAR=1 splits every stored clause, =2 scopes the guard
   // spend to input + conjecture-descended clauses (see sat.c).
   cnf_set_avatar(s, (u8)cfg->avatar);
+  s->sat_chrono = cfg->cdcl_chrono;
 #ifdef THVM_TPTP_EMBEDDED
   cnf_set_sac(s, cfg->sac);
 #else
@@ -2985,9 +3753,17 @@ static int fof_clausal_prepass_body(FolClause **cls, const u8 *ccnj, int ncl,
   // guard (Vampire's lrs saturation shape).  Off by default; the
   // fof-lrs slice turns it on.  The run loop below feeds the estimate
   // via cnf_lrs_tick.
-  if (cfg->lrs) cnf_set_lrs(s, 1u);
+  if (cfg->lrs) {
+    cnf_set_lrs(s, 1u);
+    s->lrs_retroactive = cfg->lrs_retroactive;
+    s->lrs_joint = cfg->lrs_joint;
+    s->lrs_weight_only = cfg->lrs_weight_only;
+    s->lrs_admission = cfg->lrs_admission;
+  }
   cnf_set_sup(s, (u8)cfg->sup);
   cnf_set_discount(s, (u8)cfg->discount);
+  s->otter_fd = s->discount ? 0u : cfg->otter_fd;
+  s->otter_fsr = cfg->otter_fsr && !s->discount;
   long sos_mode = fof_env_long("THVM_FOL_SOS", 0);
   if (cfg->sos != 0 && getenv("THVM_FOL_SOS") == NULL) {
     sos_mode = cfg->sos;
@@ -3019,7 +3795,6 @@ static int fof_clausal_prepass_body(FolClause **cls, const u8 *ccnj, int ncl,
   if (cfg->nwc10 != 0u) cnf_set_nwc10(s, cfg->nwc10);
   u8 kws_mode = cfg->kws;
 #else
-  long bsr = (getenv("THVM_FOL_BSR") != NULL) ? fof_env_long("THVM_FOL_BSR", 0) : cfg->bsr;
   long urr = (getenv("THVM_FOL_URR") != NULL) ? fof_env_long("THVM_FOL_URR", 0) : cfg->urr;
   long der = (getenv("THVM_FOL_DER") != NULL) ? fof_env_long("THVM_FOL_DER", 0) : cfg->der;
   long cond = (getenv("THVM_FOL_COND") != NULL) ? fof_env_long("THVM_FOL_COND", 0) : cfg->cond;
@@ -3031,8 +3806,8 @@ static int fof_clausal_prepass_body(FolClause **cls, const u8 *ccnj, int ncl,
   long fd_env = (getenv("THVM_FOL_FD") != NULL) ? fof_env_long("THVM_FOL_FD", 0) : cfg->fd_mode;
   long bd_env = (getenv("THVM_FOL_BD") != NULL) ? fof_env_long("THVM_FOL_BD", 0) : cfg->bd_mode;
   u8 kws_mode = (kws_env >= 0 && kws_env <= FOF_KWS_INV_ARITY_SQUARED) ? (u8)kws_env : 0u;
-  cnf_set_bsr(s, (u8)(bsr != 0));
-  cnf_set_urr(s, (urr == 1 || urr == 2) ? (u8)urr : 0u);
+  cnf_set_bsr(s, fof_bsr_env(cfg->bsr));
+  cnf_set_urr(s, (urr >= 1 && urr <= 3) ? (u8)urr : 0u);
   cnf_set_der(s, (u8)(der != 0));
   cnf_set_cond(s, (u8)(cond != 0));
   cnf_set_bce(s, (u8)(bce != 0));
@@ -3048,10 +3823,75 @@ static int fof_clausal_prepass_body(FolClause **cls, const u8 *ccnj, int ncl,
 #endif
   cnf_set_awr(s, cfg->awr_age, cfg->awr_wt);
   fof_lane_vampire_order(s, cfg);
+  if (s->lrs_joint == 2u && !s->vq_on && getenv("THVM_FOL_VQ") == NULL) {
+    cnf_set_vq(s, 2u);
+  }
   if (cfg->lcm) cnf_set_lcm(s, cfg->lcm);
-  if (cfg->drc) s->drc = 1u;
+  if (cfg->drc) s->drc = cfg->drc;
   if (cfg->doe) s->doe = 1u;
   if (cfg->bs_off) s->bs_off = 1u;
+  if (cfg->bs_unit) {
+    s->bs_unit = 1u;
+  }
+  if (cfg->fs_off) s->fs_off = 1u;
+  if (cfg->sims_off) s->sims_off = 1u;
+  if (cfg->sfv_off) {
+    s->sfv_off = 1u;
+  }
+  if (cfg->flr) s->flr = 1u;
+  if (cfg->fsd) {
+    s->fsd = 1u;
+  }
+  if (cfg->bsd) {
+    s->bsd = 1u;
+  }
+  if (cfg->gs) {
+    s->gs_on = 1u;
+  }
+  if (cfg->irw) {
+    s->irw = 1u;
+  }
+  if (cfg->thi) {
+    cnf_set_thi(s, cfg->thi);
+  }
+  CnfSmtInts smt_ints;
+  if (cfg->smt) {
+    cnf_set_smt(s, 1u);
+    s->smt_pred = cfg->smt_pred;
+    s->smt_fun = cfg->smt_fun;
+    if (s->smt_fun >= 4u && !g_fol_ar_hooks.integer_only && g_fol_ar_hooks.int_constant) {
+      smt_ints.n = 0u;
+      fof_smt_int_witnesses(&smt_ints, vm ? vm->cls : cls, vm ? vm->ncl : ncl, s->smt_fun >= 5u);
+      if (vm) {
+        fof_smt_int_definitions(&smt_ints, vm->v, s->smt_fun == 8u);
+      }
+      s->smt_ints = &smt_ints;
+    }
+    s->smt_fixed = cfg->smt_fixed;
+    s->smt_product = cfg->smt_product;
+  }
+  if (cfg->ev) {
+    cnf_set_ev(s, cfg->ev);
+    s->ev_offset = cfg->ev_offset;
+  }
+  s->theory_flattening = cfg->theory_flattening && g_cli_tfa && !g_cli_tf1 && !g_cli_thf;
+  s->gve = cfg->gve;
+  s->norm_ineq = cfg->norm_ineq;
+  s->ev_keep = cfg->ev_keep;
+  s->uwa_unit = cfg->uwa_unit;
+  s->uwa_sup = cfg->uwa_sup;
+  s->bound_res = cfg->bound_res;
+  if (cfg->vavatar && getenv("THVM_FOL_VAVATAR") == NULL) {
+    static const char *anc[] = { "known", "none", "all_dependent", "all" };
+    char spec[96];
+    snprintf(spec, sizeof spec, "1:aac=%s:amm=%s:anc=%s:acc=%s:add=%s", cfg->aac_none ? "none" : "ground",
+             cfg->amm_off ? "off" : "on", anc[cfg->anc & 3u], cfg->acc ? "on" : "off",
+             cfg->add ? "on" : "off");
+    cnf_set_vavatar(s, spec);
+    s->vav_alpa = cfg->alpa;
+    s->vav_fsr = cfg->vav_fsr;
+    s->vav_thaw_fs = cfg->vav_thaw_fs;
+  }
   if (cfg->goal_tier >= 0) s->goal_tier = (u32)cfg->goal_tier;
   // --proof: keep backward-subsumed clauses printable and remember
   // which CNF record each input clause id maps to, so a refutation
@@ -3061,11 +3901,18 @@ static int fof_clausal_prepass_body(FolClause **cls, const u8 *ccnj, int ncl,
   // land.
   int id2cap = 2 * ncl + 1;
   int *id2cnf = NULL;
+  int *id2unit = NULL;
+  int  id2ucap = id2cap;
   if (g_cli_want_proof) {
     cnf_set_retain_dead(s);
     id2cnf = (int *)malloc(sizeof(int) * (size_t)id2cap);
     if (id2cnf != NULL)
       for (int i = 0; i < id2cap; i++) id2cnf[i] = -1;
+    if (vm != NULL && vm->v != NULL) {
+      id2unit = (int *)malloc(sizeof(int) * (size_t)id2cap);
+      if (id2unit != NULL)
+        for (int i = 0; i < id2cap; i++) id2unit[i] = -1;
+    }
   }
   // Attach a KBO (all weights 1, precedence = label) so demodulation
   // is ordering-gated; without one the engine demodulates naively and
@@ -3104,7 +3951,7 @@ static int fof_clausal_prepass_body(FolClause **cls, const u8 *ccnj, int ncl,
   if (kbo_w != NULL && kbo_p != NULL) {
     for (u32 i = 0; i < n_labels; i++) { kbo_w[i] = 1u; kbo_p[i] = i; }
     fof_symbol_precedence(cls, ccnj, ncl, cfg->sp, cfg->spb, kbo_p, n_labels);
-    if (n_tgt > 0u && cfg->tgt == 1u) {
+    if (n_tgt > 0u && cfg->tgt == 1u && !fof_intro_boost(cfg->sp, cfg->spb)) {
       for (u32 i = 0; i < n_labels; i++) {
         kbo_p[i] += n_tgt;
       }
@@ -3114,6 +3961,12 @@ static int fof_clausal_prepass_body(FolClause **cls, const u8 *ccnj, int ncl,
     }
     fol_arith_order(kbo_p, n_labels);
     fof_kbo_weights(cls, ncl, kws_mode, kbo_p, kbo_w, n_labels);
+    if (kws_mode == FOF_KWS_FREQUENCY_UNIT_TAGS && g_cli_tfa && !g_cli_tf1 && !g_cli_thf) {
+      tff_unit_tag_weights(kbo_w, n_labels);
+    }
+    if (cfg->kmz) {
+      fof_kbo_max_zero(cls, ncl, kbo_p, kbo_w, n_labels);
+    }
     if (n_tgt > 0u && cfg->tgt == 1u) {
       for (u32 k = 0; k < n_tgt; k++) {
         kbo_w[tgt_lab[k]] = 1u;
@@ -3123,7 +3976,7 @@ static int fof_clausal_prepass_body(FolClause **cls, const u8 *ccnj, int ncl,
     if (cfg->lpo) {
       cnf_set_lpo(s, &lpo);
     }
-    fof_trace_precedence(cls, ncl, kbo_p, kbo_w, n_labels);
+    fof_trace_precedence(s, cls, ncl, kbo_p, kbo_w, n_labels);
   }
   // Persist the KBO per-term weight/hash memo across the whole pre-pass
   // instead of the "safe default" of invalidating it on every single
@@ -3154,7 +4007,17 @@ static int fof_clausal_prepass_body(FolClause **cls, const u8 *ccnj, int ncl,
   // Under Vampire's passive container the levels are Vampire's: each
   // input clause takes its SInE level as its age (vpp_sine_levels).
   u8 *s2a_age = NULL;
-  if (cfg->s2a > 0 && s->vq_on) {
+  u8 s2a_original = 0u;
+  if (cfg->s2a_formula) {
+    s2a_age = sine.ages;
+    s2a_original = (u8)(s2a_age != NULL && vm != NULL);
+    if (s2a_age == NULL) {
+      s2a_age = vpp_sine_levels(cls, ccnj, NULL, ncl, cfg->s2at, cfg->s2agt);
+    }
+    if (s2a_age != NULL) {
+      cnf_set_age_depth(s, 1u);
+    }
+  } else if (cfg->s2a > 0 && s->vq_on) {
     s2a_age = vpp_sine_levels(cls, ccnj, sine_keep, ncl, cfg->s2at, cfg->s2agt);
   } else if (cfg->s2a > 0) {
     u32 nlab = 0;
@@ -3162,6 +4025,15 @@ static int fof_clausal_prepass_body(FolClause **cls, const u8 *ccnj, int ncl,
     if (lvl != NULL) {
       cnf_set_sine_levels(s, lvl, nlab, (u32)cfg->s2a);
       free(lvl);
+    }
+  }
+  u8 *queue_levels = NULL;
+  u8 queue_original = 0u;
+  if (cfg->sq_sine.on) {
+    queue_levels = sine.ages;
+    queue_original = (u8)(queue_levels != NULL && vm != NULL);
+    if (queue_levels == NULL) {
+      queue_levels = vpp_sine_levels(cls, ccnj, sine_keep, ncl, cfg->s2at, cfg->s2agt);
     }
   }
   // Whether the state holds the whole clause set, every atom read as
@@ -3204,10 +4076,11 @@ static int fof_clausal_prepass_body(FolClause **cls, const u8 *ccnj, int ncl,
   g_ep_kind = NULL;
   g_ep_cap = 0u;
   g_ep_lost = 0u;
-  if (cfg->ep != 0u && g_prov_lift == NULL && s->status == ATP_RUNNING &&
+  if (cfg->ep != 0u && cfg->ep <= 3u && g_prov_lift == NULL && s->status == ATP_RUNNING &&
       FOL_LAB_TSEITIN_BASE + g_fol_tseitin_next < FOL_LAB_SKOLEM_BASE &&
       fof_ep_wanted(cls, ncl, sine_keep)) {
     g_ep_lab = FOL_LAB_TSEITIN_BASE + g_fol_tseitin_next++;
+    g_ep_lost = g_cli_want_proof && id2cnf == NULL;
     whole = 0u;
     // Vampire pushes the axioms to the front of the unit list: T, S, R.
     for (u32 k = cfg->ep; k-- > 0u && s->status == ATP_RUNNING;) {
@@ -3227,15 +4100,16 @@ static int fof_clausal_prepass_body(FolClause **cls, const u8 *ccnj, int ncl,
     unfold_on = 1;
   }
 #endif
-  u8 *skip_cl = unfold_on && vm == NULL ? fof_unused_prop_def_mask(ncl, sine_keep) : NULL;
+  u8 *skip_cl = !cfg->updr_off && unfold_on && vm == NULL
+                   ? fof_unused_prop_def_mask(ncl, sine_keep) : NULL;
   if (vm != NULL && vm->dropped > 0u) {
     whole = 0u;
   }
   // The halves fof_pd_records cut away: as with the pure predicates, the
   // rest is satisfiable exactly when the whole set is.
-  const u8 *pd_drop = (vm == NULL) ? fof_pd_mask(cls, ncl) : NULL;
+  const u8 *pd_drop = !cfg->updr_off && vm == NULL ? fof_pd_mask(cls, ncl) : NULL;
   FofUpdr updr = {0};
-  {
+  if (!cfg->updr_off) {
     u8 *out = NULL;
     if (sine_keep != NULL || skip_cl != NULL || pd_drop != NULL) {
       out = (u8 *)calloc((size_t)ncl + 1u, 1u);
@@ -3249,6 +4123,8 @@ static int fof_clausal_prepass_body(FolClause **cls, const u8 *ccnj, int ncl,
     }
     free(out);
   }
+  int theory_ncl = vm != NULL ? vm->ncl : ncl;
+  u8 *theory_sources = cfg->sq_theory.on ? fof_formula_theory_sources(theory_ncl) : NULL;
   for (int i = 0; i < ncl; i++) {
     if (poll_input && cli_fe_late()) {
       s->status = ATP_ABORTED;
@@ -3274,7 +4150,11 @@ static int fof_clausal_prepass_body(FolClause **cls, const u8 *ccnj, int ncl,
     FolClause *c = fol_clause_new(cls[i]->n_lits);
     if (c == NULL) {
       free(skip_cl);
+      if (queue_levels != s2a_age) {
+        free(queue_levels);
+      }
       free(s2a_age);
+      free(theory_sources);
       fof_updr_free(&updr);
       fof_ep_end(ts_mark);
       thvm_kbo_set_persist(0u);   // restore the safe per-call default
@@ -3284,7 +4164,9 @@ static int fof_clausal_prepass_body(FolClause **cls, const u8 *ccnj, int ncl,
       free(kbo_w);
       free(kbo_p);
       cnf_free(s);
+      free(sine.predicates);
       free(id2cnf);
+      free(id2unit);
       HEAP_NEXT = heap_mark;
       g_fol_skolem_next = sk_mark;
       return 0;
@@ -3310,24 +4192,70 @@ static int fof_clausal_prepass_body(FolClause **cls, const u8 *ccnj, int ncl,
     c->n_lits = kept;
     // A tautology (the A | ~A the clausifier leaves from an equivalence)
     // is valid, so leaving it out keeps the set whole.
-    if (valid || fol_is_tautology(c)) {
+    if (valid || cnf_tautology(s, c)) {
       fol_clause_free(c);
       continue;
     }
+    if (s->var_limit != 0u) {
+      fol_clause_canon_vars(c);
+      if (cnf_reject_vars(s, c)) {
+        fol_clause_free(c);
+        whole = 0u;
+        continue;
+      }
+    }
     u8 ep_hit = g_ep_lab != 0u && fof_ep_replace(c);
-    vpp_trace_final(c, vm != NULL ? vm->num[i] : (u32)i + 1u, ccnj[i]);
-    cnf_set_input_age(s, s2a_age != NULL ? s2a_age[i] : 0u);
-    i32 cid = (active_axioms && !ccnj[i]) ? cnf_add_active_axiom(s, c)
-                                         : cnf_add_clause_goal(s, c, ccnj[i]);
+    i32 age_src = s2a_original ? vm->v->u[i].src : i;
+    u32 age = s2a_age == NULL ? 0u : (age_src < 0 ? 255u : s2a_age[age_src]);
+    i32 queue_src = queue_original ? vm->v->u[i].src : i;
+    u8 level = queue_levels == NULL || queue_src < 0 ? UINT8_MAX : queue_levels[queue_src];
+    vpp_trace_final(c, vm != NULL ? vm->num[i] : (u32)i + 1u, ccnj[i],
+                    cfg->s2a_formula && s2a_age != NULL ? (int)age : -1,
+                    queue_levels != NULL ? (int)level : -1);
+    int theory_src = -1;
+    u8 theory_axiom = 0u;
+    if (cfg->sq_theory.on) {
+      // The proof map omits rewritten records, but Vpp retains their main source.
+      theory_src = vm == NULL ? i : vm->v->u[i].src;
+      if (theory_sources != NULL && theory_src >= 0 && theory_src < theory_ncl) {
+        theory_axiom = theory_sources[theory_src];
+      }
+      cnf_set_queue_theory_source(s, theory_axiom);
+    }
+    cnf_set_queue_sine(s, level);
+    cnf_set_input_age(s, age);
+    u8 active = active_axioms && !ccnj[i];
+    i32 cid, original;
+    u32 before = s->n;
+    if ((s->theory_flattening || (s->norm_ineq && s->ev_mode == 0u)) && fol_arith_on()) {
+      cid = cnf_add_normalized_input(s, c, ccnj[i], active, &original);
+    } else {
+      cid = active ? cnf_add_active_axiom(s, c) : cnf_add_clause_goal(s, c, ccnj[i]);
+      original = cid;
+    }
     cnf_set_input_age(s, 0u);
+    cnf_set_queue_sine(s, UINT8_MAX);
+    if (cfg->sq_theory.on) {
+      cnf_set_queue_theory_source(s, 0u);
+      if (original >= 0 && s->sq != NULL && s->sq->trace) {
+        fprintf(stderr, "[TSQ] input id=%d source=%d theory=%u rewritten=%u\n",
+                original, theory_src, (unsigned)theory_axiom,
+                vm != NULL ? (unsigned)vm->v->u[i].changed : 0u);
+      }
+    }
     if (cid < 0) {
       whole = 0u;
     }
-    if (ep_hit && id2cnf != NULL) {
-      fof_ep_mark(cid, FOF_EP_REPLACED);
+    // AVATAR can reuse a previous split. Keep that record's own source
+    // and literal order when the proxy proof cites the stored clause.
+    if (g_ep_lab != 0u && original >= 0 && (u32)original < before) {
+      original = -1;
     }
-    if (id2cnf != NULL && cid >= id2cap) {
-      int nc = 2 * cid + 1;
+    if (ep_hit && id2cnf != NULL) {
+      fof_ep_mark(original, FOF_EP_REPLACED);
+    }
+    if (id2cnf != NULL && original >= id2cap) {
+      int nc = 2 * original + 1;
       int *nm = (int *)realloc(id2cnf, sizeof(int) * (size_t)nc);
       if (nm != NULL) {
         for (int k = id2cap; k < nc; k++) nm[k] = -1;
@@ -3335,7 +4263,17 @@ static int fof_clausal_prepass_body(FolClause **cls, const u8 *ccnj, int ncl,
         id2cap = nc;
       }
     }
-    if (id2cnf != NULL && cid >= 0 && cid < id2cap) id2cnf[cid] = vm != NULL ? vm->src[i] : i;
+    if (id2cnf != NULL && original >= 0 && original < id2cap) id2cnf[original] = vm != NULL ? vm->src[i] : i;
+    if (id2unit != NULL && original >= id2ucap) {
+      int  nc = 2 * original + 1;
+      int *nu = (int *)realloc(id2unit, sizeof(int) * (size_t)nc);
+      if (nu != NULL) {
+        for (int k = id2ucap; k < nc; k++) nu[k] = -1;
+        id2unit = nu;
+        id2ucap = nc;
+      }
+    }
+    if (id2unit != NULL && original >= 0 && original < id2ucap && vm->src[i] < 0) id2unit[original] = i;
     if (s->status != ATP_RUNNING) {
       break;
     }
@@ -3345,7 +4283,11 @@ static int fof_clausal_prepass_body(FolClause **cls, const u8 *ccnj, int ncl,
     }
   }
   free(skip_cl);
+  if (queue_levels != s2a_age) {
+    free(queue_levels);
+  }
   free(s2a_age);
+  free(theory_sources);
   fof_updr_free(&updr);
   if (s->status == ATP_RUNNING && n_tgt_added > 0u && HEAP_NEXT < heap_lim) {
     cnf_fold_tgt_defs(s, tgt_cids, n_tgt_added);
@@ -3359,20 +4301,25 @@ static int fof_clausal_prepass_body(FolClause **cls, const u8 *ccnj, int ncl,
   if (s->status == ATP_RUNNING && s->bce_on && HEAP_NEXT < heap_lim) {
     cnf_bce_inputs(s);
   }
+  // Under Vampire's preprocessing the definitions were unfolded there,
+  // before inequality splitting and the Twee goal transformation, whose
+  // definitions stay.
   if (s->status == ATP_RUNNING && unfold_on && HEAP_NEXT < heap_lim) {
     cnf_unit_prop_inputs(s);
-    if (s->status == ATP_RUNNING && HEAP_NEXT < heap_lim) {
+    if (!cfg->updr_off && s->status == ATP_RUNNING && HEAP_NEXT < heap_lim) {
       if (cnf_pure_elim_inputs(s) > 0u) {
         whole = 0u;
       }
     }
-    if (s->status == ATP_RUNNING && HEAP_NEXT < heap_lim) {
+    if (s->status == ATP_RUNNING && vm == NULL && HEAP_NEXT < heap_lim) {
       cnf_unfold_definitions(s);
     }
-  } else if (s->status == ATP_RUNNING && cfg->fde && HEAP_NEXT < heap_lim) {
+  } else if (s->status == ATP_RUNNING && cfg->fde && vm == NULL && HEAP_NEXT < heap_lim) {
     cnf_unfold_definitions(s);
   }
-  if (s->status == ATP_RUNNING && cfg->slsq > 0u) {
+  if (s->status == ATP_RUNNING && cfg->slsq > 0u &&
+      (s->sq == NULL || !(cfg->sq_pos.on || cfg->sq_sine.on ||
+                          cfg->sq_avatar.on || cfg->sq_theory.on || cfg->sq_ground_unit.on))) {
     cnf_arm_slsq(s, cfg->slsq);
   }
   // cnf_run with a wall guard and a heap guard: paramodulation storms
@@ -3414,20 +4361,23 @@ static int fof_clausal_prepass_body(FolClause **cls, const u8 *ccnj, int ncl,
   cnf_set_work_deadline(wall_guard);
   cnf_set_wall_deadline(wall_left);
   u32 lrs_next = 256u;
+  int lftc = cfg->lftc_explicit ? cfg->lftc : -1;
+  double lrs_setup = lftc >= 0 ? w0 - g_fof_pp_work_enter : 0.0;
+  u32 first_update = 0u;
   while (s->status == ATP_RUNNING) {
     if (cnf_step(s) != ATP_RUNNING) break;
     if (cli_work_now() - w0 > wall_guard) { tripped = "work"; break; }
     if (cli_wall_now() - t0 > wall_left) { tripped = "wall"; break; }
     if (HEAP_NEXT > heap_lim) { tripped = "heap"; break; }
-    // LRS estimate: picks left = observed pick rate x remaining guard.
-    // Re-tick every 256 steps once a second of signal exists; the
-    // watermark walk is O(passive), so the cadence keeps it noise.
+    // The watermark walk is O(passive), so sample every 256 steps.
     if (s->lrs_on && s->step >= lrs_next) {
       lrs_next = s->step + 256u;
-      double el = cli_work_now() - w0;
-      if (el > 1.0 && el < wall_guard) {
-        double rem = ((double)s->step / el) * (wall_guard - el);
-        cnf_lrs_tick(s, (rem >= 4294967295.0) ? ~0u : (u32)rem);
+      u32 reach;
+      if (fof_lrs_estimate(lftc, lrs_setup, cli_work_now() - w0, wall_guard, s->step, &reach)) {
+        cnf_lrs_tick(s, reach);
+        if (first_update == 0u) {
+          first_update = s->step;
+        }
       }
     }
   }
@@ -3452,11 +4402,48 @@ static int fof_clausal_prepass_body(FolClause **cls, const u8 *ccnj, int ncl,
   u32 nsplit = s->n_split;
   u32 nunk = s->n_sat_unknown;
   u32 ndropped = s->lrs_dropped;
+  if (lftc >= 0 && getenv("THVM_TPTP_TRACE") != NULL) {
+    fprintf(stderr, "[LRS] %s lftc=%d first_update=%u steps=%u\n", cfg->name, lftc, first_update, s->step);
+  }
+  if (s->lrs_joint == 2u && getenv("THVM_TPTP_TRACE") != NULL) {
+    fprintf(stderr, "tptp clausal LRS %s: weight_only=%u retroactive=%u admission=%u vq=%u guards=%u\n",
+            cfg->name, s->lrs_weight_only, s->lrs_retroactive, s->lrs_admission,
+            s->vq_on, nguard);
+  }
+  if (s->lrs_retroactive && getenv("THVM_TPTP_TRACE") != NULL) {
+    fprintf(stderr, "tptp clausal LRS %s: retired=%u dropped=%u\n",
+            cfg->name, s->lrs_retroactive_dropped, ndropped);
+  }
+  if ((s->lrs_joint || s->lrs_admission) && getenv("THVM_TPTP_TRACE") != NULL) {
+    fprintf(stderr, "tptp clausal LRS %s: admission=%u dropped=%u stored=%u\n",
+            cfg->name, s->lrs_admission_dropped, ndropped, nstore);
+  }
+  if (cfg->cdcl_chrono && s->sat != NULL && getenv("THVM_TPTP_TRACE") != NULL) {
+    fprintf(stderr, "tptp cdcl %s chrono=%u conflicts=%llu chronological=%llu\n",
+            cfg->name, (unsigned)s->sat->chrono, (unsigned long long)s->sat->conflicts,
+            (unsigned long long)s->sat->chronos);
+  }
   // Refutation under --proof: stash the full conversion-lineage +
   // resolution proof BEFORE the state (and its term-heap slice) dies.
-  if ((st == ATP_PROVED || st == ATP_REFUTED) && g_cli_want_proof)
+  if ((st == ATP_PROVED || st == ATP_REFUTED) && g_cli_want_proof) {
+    if (id2unit != NULL) {
+      g_fof_vpp_prf.v = vm->v;
+      g_fof_vpp_prf.cls = vm->cls;
+      g_fof_vpp_prf.id2unit = id2unit;
+      g_fof_vpp_prf.cap = id2ucap;
+      g_fof_vpp_prf.intro_done = (u8 *)calloc((size_t)vm->v->nintro + 1u, 1u);
+      g_fof_vpp_prf.src_done = (u8 *)calloc((size_t)vm->ncl + 1u, 1u);
+      if (g_fof_vpp_prf.intro_done == NULL || g_fof_vpp_prf.src_done == NULL) {
+        g_fof_vpp_prf.v = NULL;
+      }
+    }
     prepass_emit_proof(s, id2cnf, id2cap);
+    free(g_fof_vpp_prf.intro_done);
+    free(g_fof_vpp_prf.src_done);
+    memset(&g_fof_vpp_prf, 0, sizeof g_fof_vpp_prf);
+  }
   free(id2cnf);
+  free(id2unit);
   fof_ep_end(ts_mark);
   // THVM_ATP_FOF_SAT_DEBUG=1: dump the live clause set (diagnosis of
   // spurious saturation -- a theorem must never reach QUEUE_EMPTY).
@@ -3474,6 +4461,7 @@ static int fof_clausal_prepass_body(FolClause **cls, const u8 *ccnj, int ncl,
   }
   int sat = st == ATP_QUEUE_EMPTY && fof_sat_claim(s, whole, steps, cli_wall_now() - t0);
   cnf_free(s);
+  free(sine.predicates);
   fol_arith_order(NULL, 0u);
   free(kbo_w); free(kbo_p);
   HEAP_NEXT = heap_mark;
@@ -3511,7 +4499,6 @@ static int fof_clausal_prepass_body(FolClause **cls, const u8 *ccnj, int ncl,
     fprintf(stderr, "; lrs %u discarded", ndropped);
   fprintf(stderr, ")\n");
 #else
-  (void)nstore;
   (void)nguard;
   (void)nrefut;
   (void)nmodel;
@@ -3519,44 +4506,33 @@ static int fof_clausal_prepass_body(FolClause **cls, const u8 *ccnj, int ncl,
   (void)nsplit;
   (void)nunk;
   (void)ndropped;
+  if (getenv("THVM_TPTP_TRACE") != NULL) {
+    if (tripped == NULL) {
+      tripped = (st == ATP_ABORTED) ? "steps" : (st == ATP_QUEUE_EMPTY) ? "saturated" : "engine";
+    }
+    fprintf(stderr, "tptp lane %s: undecided, %u clause(s), %s-bounded\n",
+            cfg->name, nstore, tripped);
+  }
 #endif
   return 0;
 }
 
 // --- Vampire's preprocessing (vampire_pp.c) --------------------------------
 // The symbols it introduces (sP<n>, sF<n>) enter the reader's table; a
-// later attempt that introduces the same name reuses the symbol.
-static u32 *g_fof_vpp_labs = NULL;
-static u32  g_fof_vpp_nlabs = 0u;
-static u32  g_fof_vpp_cap = 0u;
-
+// later attempt in the same signature reuses the symbol.
 static u32 fof_vpp_fresh(void *ctx, const char *name, u32 arity, u8 pred) {
   (void)ctx;
   (void)arity;
   (void)pred;
   u32 lab = pc_lookup(name);
   if (lab != PC_NOT_FOUND) {
-    for (u32 i = 0; i < g_fof_vpp_nlabs; i++) {
-      if (g_fof_vpp_labs[i] == lab) {
-        return lab;
-      }
-    }
-    return 0u;
-  }
-  if (g_fof_vpp_nlabs == g_fof_vpp_cap) {
-    u32  ncap = g_fof_vpp_cap ? g_fof_vpp_cap * 2u : 64u;
-    u32 *nl = (u32 *)realloc(g_fof_vpp_labs, sizeof(u32) * ncap);
-    if (nl == NULL) {
-      return ~0u;
-    }
-    g_fof_vpp_labs = nl;
-    g_fof_vpp_cap = ncap;
+    return pc_vpp_introduced(lab) ? lab : 0u;
   }
   lab = pc_intern(name);
   if (lab == PC_NOT_FOUND) {
     return ~0u;
   }
-  g_fof_vpp_labs[g_fof_vpp_nlabs++] = lab;
+  pc_vpp_symbols[lab >> 6] |= 1ull << (lab & 63u);
   return lab;
 }
 
@@ -3572,7 +4548,7 @@ static u32 fof_vpp_eq_lab(void *ctx, u32 fun) {
   return eq == PC_NOT_FOUND ? FOL_LAB_EQ : eq;
 }
 
-static u8 *fof_vpp_candidates(const u8 *ccnj, int ncl, u8 ss);
+static u8 *fof_vpp_candidates(const u8 *ccnj, int ncl, u8 ss, const u8 *guessed);
 
 // Whether the pre-pass puts the axioms into the active set at once (the
 // sos_mode of fof_clausal_prepass_body).
@@ -3588,11 +4564,11 @@ static u8 fof_vpp_sos_axioms(const FofPpCfg *cfg) {
 
 static int fof_clausal_prepass_once(FolClause **cls, const u8 *ccnj, int ncl,
                                     const u8 *sine_keep, u32 budget,
-                                    const FofPpCfg *cfg, AtpStatus *st_out) {
+                                    const FofPpCfg *cfg, AtpStatus *st_out, const u8 *guessed) {
   if (!vpp_active(&cfg->vpp)) {
-    return fof_clausal_prepass_body(cls, ccnj, ncl, sine_keep, budget, cfg, st_out, NULL);
+    return fof_clausal_prepass_body(cls, ccnj, ncl, sine_keep, budget, cfg, st_out, NULL, guessed);
   }
-  u8 *cand = fof_vpp_candidates(ccnj, ncl, cfg->vpp.ss);
+  u8 *cand = fof_vpp_candidates(ccnj, ncl, cfg->vpp.ss, guessed);
   if (cand == NULL) {
     return 0;
   }
@@ -3611,11 +4587,16 @@ static int fof_clausal_prepass_once(FolClause **cls, const u8 *ccnj, int ncl,
       keep[i] = (u8)((sine_keep == NULL || sine_keep[i]) && !pd_drop[i]);
     }
   }
+  // Vampire's fde=all, the lane's definition unfolding, runs there.
+  VppCfg vc = cfg->vpp;
+  if (vc.fde == 0u && (cfg->unfold_defs || cfg->fde)) {
+    vc.fde = 1u;
+  }
   u64      heap_mark = HEAP_NEXT;
   VppHooks hooks = { fof_vpp_fresh, fof_vpp_protect, fof_vpp_eq_lab, NULL };
   Vpp      v;
   u8       ok = vpp_build(&v, cls, ccnj, cand, keep != NULL ? keep : sine_keep, ncl, &hooks) &&
-                vpp_run(&v, &cfg->vpp);
+                vpp_run(&v, &vc);
   free(cand);
   free(keep);
   FolClause **vcls = ok ? (FolClause **)malloc(sizeof(FolClause *) * (v.n + 1u)) : NULL;
@@ -3633,11 +4614,19 @@ static int fof_clausal_prepass_once(FolClause **cls, const u8 *ccnj, int ncl,
     }
 #ifndef THVM_TPTP_EMBEDDED
     fprintf(stderr, "FindProof: Vampire preprocessing: %d -> %u clause(s) (sine -%u, "
-            "pure -%u, fde %u, ins %u, erd %u, tgt %u, entry %u)\n", ncl, v.n, v.n_sine_out,
-            v.n_pure, v.n_fde, v.n_ins, v.n_erd, v.n_tgt, v.n_entry);
+            "pure -%u, fde %u, ins %u, erd %u, gsp %u, tgt %u, entry %u)\n", ncl, v.n, v.n_sine_out,
+            v.n_pure, v.n_fde, v.n_ins, v.n_erd, v.n_gsp, v.n_tgt, v.n_entry);
+#else
+    if (cfg->vpp.gsp && getenv("THVM_TPTP_TRACE") != NULL) {
+      fprintf(stderr, "tptp general splitting: %u split(s)\n", v.n_gsp);
+    }
 #endif
-    FofVppMap vm = { vsrc, vnum, v.n_sine_out };
-    r = fof_clausal_prepass_body(vcls, vccnj, (int)v.n, NULL, budget, cfg, st_out, &vm);
+    u32 dropped = v.n_sine_out;
+    for (int i = 0; sine_keep != NULL && i < ncl; i++) {
+      dropped += sine_keep[i] == 0u;
+    }
+    FofVppMap vm = { vsrc, vnum, dropped, &v, cls, ncl };
+    r = fof_clausal_prepass_body(vcls, vccnj, (int)v.n, NULL, budget, cfg, st_out, &vm, guessed);
   }
   free(vcls);
   free(vccnj);
@@ -3900,7 +4889,7 @@ static int fof_one_elt_sat(FolClause **cls, int ncl) {
 // atom p(t..) reads one truth bit per predicate symbol, s = t is true,
 // and a quantifier is its body.  The gate's clause set comes from NNF
 // (equivalence), Skolemization, Tseitin definitions aux <-> G and the
-// chunking of a clause wider than FOL_MAX_LITS (named pieces and
+// chunking of a clause wider than FOL_WIDE_LITS (named pieces and
 // components: resolving on the names gives the clause back) -- a model
 // of the result, restricted to the input signature, is a model of the
 // input; in {e} every Skolem function maps to e -- and naive
@@ -3908,7 +4897,7 @@ static int fof_one_elt_sat(FolClause **cls, int ncl) {
 // problem's predicates, is a model of the problem.  The claim does not
 // rest on that argument alone: an allocation failure in the clausifier
 // drops a clause while the record's others survive (so did a clause wider
-// than FOL_MAX_LITS before the extractor chunked it: the gate then read
+// than FOL_WIDE_LITS before the extractor chunked it: the gate then read
 // the Theorems LCL662+1.010 and LCL668+1.015 as satisfiable), so every
 // ORIGINAL record formula -- as parsed, universally closed, the
 // conjecture negated -- is re-evaluated under the assignment (predicates
@@ -3931,26 +4920,61 @@ typedef struct {
   u8   seed;
   u8   in_main;
   u8   vampire_axiom;   // Vampire reads the role as an axiom (Parse/TPTP.cpp:1298-1307), a SInE candidate
-  u8   hypothesis;      // a seed that goal guessing makes a candidate, as Vampire's assumptions
+  u8   hypothesis;
+  u8   assumption;       // hypothesis, theorem or lemma (Vampire Parse/TPTP.cpp)
+  u8   theory_axiom;     // record generated by the typed theory translation
+  u32  tag_label;        // fresh unary tag defined by this record, or zero
 } FofInputRecord;
 
+// Read the tag from trusted erasure definitions while the parsed formula
+// is available. The typed reader may have freed its arena without --proof.
+static u32 fof_tag_definition(Term f, const char *intro) {
+  static const char prefix[] = "introduced(definition, [new_symbols(definition, [";
+  if (intro == NULL || strncmp(intro, prefix, sizeof prefix - 1u) != 0) {
+    return 0u;
+  }
+  while (term_tag(f) == TAG_CTR && (term_ext(f) == FOL_LAB_ALL || term_ext(f) == FOL_LAB_EX)) {
+    f = term_ctr_at(f, 1u);
+  }
+  if (term_tag(f) != TAG_CTR || term_ext(f) != FOL_LAB_EQ) {
+    return 0u;
+  }
+  Term lhs = term_ctr_at(f, 0u);
+  if (term_tag(lhs) != TAG_CTR || term_ctr_n(lhs) != 1u) {
+    return 0u;
+  }
+  return term_ext(lhs);
+}
+
 static FofInputRecord *g_oe_form = NULL;
+
+static int fof_sine_generated(u32 i) {
+  return g_oe_form[i].tag_label || g_oe_form[i].theory_axiom;
+}
+
+static u8   *g_oe_nmdef = NULL;   // clause-indexed naming definition flags
 static int   g_oe_nform = 0;
 static int   g_oe_cap = 0;
 static int   g_oe_role_bad = 0;    // a role outside the axiom/conjecture family
 
 // The SInE candidates of Vampire's preprocessing: Vampire's axioms
 // (ss=axioms) or the included records (ss=included), read off the
-// records when they index the clauses.
-static u8 *fof_vpp_candidates(const u8 *ccnj, int ncl, u8 ss) {
+// records when they index the clauses.  Under goal guessing (gtg) the
+// assumptions are candidates too and the guessed goals are not
+// (Shell/SineUtils.cpp:392-393).
+static u8 *fof_vpp_candidates(const u8 *ccnj, int ncl, u8 ss, const u8 *guessed) {
   u8 *cand = (u8 *)calloc((size_t)ncl + 1u, 1u);
   if (cand == NULL) {
     return NULL;
   }
   if (g_oe_nform > 0 && g_oe_form[g_oe_nform - 1].clause_end == ncl) {
     for (int r = 0, start = 0; r < g_oe_nform; r++) {
+      u8 axiom = g_oe_form[r].vampire_axiom;
+      if (guessed != NULL) {
+        axiom = (u8)((axiom || g_oe_form[r].assumption) && !guessed[r]);
+      }
       for (int c = start; c < g_oe_form[r].clause_end; c++) {
-        cand[c] = ss == 2u ? (u8)!g_oe_form[r].in_main : g_oe_form[r].vampire_axiom;
+        cand[c] = ss == 2u ? (u8)!g_oe_form[r].in_main : axiom;
       }
       start = g_oe_form[r].clause_end;
     }
@@ -4405,6 +5429,7 @@ typedef struct {
   u32  stamp;
   u32  visits;
   int  ignore_eq;
+  const u8 *tags;
 } FofRelevanceScan;
 
 static int fof_relevance_scan(Term t, FofRelevanceScan *scan, u32 depth) {
@@ -4416,6 +5441,18 @@ static int fof_relevance_scan(Term t, FofRelevanceScan *scan, u32 depth) {
   }
   u32 lab = term_ext(t);
   int ix = lab == FOL_LAB_EQ ? (scan->ignore_eq ? -1 : pc_nsyms) : pc_ix_of(lab);
+  if (scan->tags != NULL) {
+    if (lab == FOL_LAB_EQ) {
+      Term lhs = term_ctr_at(t, 0u);
+      int  tag = term_tag(lhs) == TAG_CTR ? pc_ix_of(term_ext(lhs)) : -1;
+      if (tag >= 0 && scan->tags[tag] && term_ctr_n(lhs) == 1u &&
+          term_ctr_at(lhs, 0u) == term_ctr_at(t, 1u)) {
+        return 1;
+      }
+    } else if (ix >= 0 && scan->tags[ix]) {
+      ix = -1;
+    }
+  }
   if (ix >= 0 && scan->seen[ix] != scan->stamp) {
     if (scan->length == UINT32_MAX) {
       return 0;
@@ -4520,23 +5557,27 @@ static u8 *fof_unused_prop_def_mask(int ncl, const u8 *sine_keep) {
 }
 
 // --- goal guessing (Vampire gtg, Shell/GoalGuessing.cpp) -------------------
-// A formula that looks like a goal is a SInE seed: with exists_top one
-// whose top is an existential or a negated universal, with exists_sym one
-// holding a function symbol no other formula uses (gtgl 1; Vampire counts
-// a symbol once per unit, Shell/Property.cpp:240-249); all is exists_sym.
-// position marks the last unit read, but Vampire records it only after
-// reading SMT-LIB (Unit::onParsingEnd, Shell/UIHelper.cpp:212), so on TPTP
-// it marks nothing.  Whatever the mode, a hypothesis is a candidate
+fn u8 fof_gtg_limit(const FofPpCfg *cfg) {
+  return cfg->gtgl_explicit || cfg->gtgl != 0u ? cfg->gtgl : 1u;
+}
+
+// Vampire marks a unit that looks like a goal as a negated conjecture
+// (GoalGuessing.cpp:54-117): with exists_top one whose top is an
+// existential or a negated universal, with exists_sym one holding a
+// function symbol that at most gtgl units use (Vampire counts a symbol
+// once per unit, Shell/Property.cpp:240-249); exists_all checks both and
+// all is exists_sym.  position marks the last unit read, but Vampire
+// records it only after reading SMT-LIB (Unit::onParsingEnd,
+// Shell/UIHelper.cpp:212), so on TPTP it marks nothing.  Whatever the
+// mode, SInE takes an assumption (a hypothesis, theorem or lemma,
+// Parse/TPTP.cpp:1320) as a candidate instead of a seed
 // (Shell/SineUtils.cpp:392-393).
-enum {
-  FOF_GTG_OFF, FOF_GTG_ALL, FOF_GTG_EXISTS_TOP, FOF_GTG_EXISTS_ALL, FOF_GTG_EXISTS_SYM,
-  FOF_GTG_POSITION
-};
 
 typedef struct {
   u32 *seen, *uses;
   u32  stamp;
-  u8   count;   // 1: count each symbol's formulas; 0: look for a symbol of one formula
+  u32  limit;   // guess_the_goal_limit
+  u8   count;   // 1: count each symbol's formulas; 0: look for a symbol of at most limit formulas
   u8   found;
 } FofGtgScan;
 
@@ -4554,7 +5595,7 @@ static int fof_gtg_term(Term t, FofGtgScan *g, u32 depth) {
     g->seen[ix] = g->stamp;
     if (g->count) {
       g->uses[ix]++;
-    } else if (g->uses[ix] <= 1u) {
+    } else if (g->uses[ix] <= g->limit) {
       g->found = 1u;
     }
   }
@@ -4587,26 +5628,30 @@ static int fof_gtg_formula(Term f, FofGtgScan *g, u32 depth) {
   return 1;
 }
 
-static int fof_guess_goals(u8 *seeds, u32 count, u8 mode) {
+// Per formula record, 1 when goal guessing in mode with the given symbol
+// limit marks it a goal; NULL when a record cannot be read.
+static u8 *fof_gtg_marks(u8 mode, u32 gtgl) {
+  u32 count = (u32)g_oe_nform;
+  u8 *mark = (u8 *)calloc((size_t)count + 1u, 1u);
+  if (mark == NULL) {
+    return NULL;
+  }
   u8 top = mode == FOF_GTG_EXISTS_TOP || mode == FOF_GTG_EXISTS_ALL;
   u8 sym = mode == FOF_GTG_EXISTS_SYM || mode == FOF_GTG_EXISTS_ALL || mode == FOF_GTG_ALL;
-  for (u32 i = 0; i < count; i++) {
-    if (g_oe_form[i].hypothesis) {
-      seeds[i] = 0u;
-    }
+  for (u32 i = 0; top && i < count; i++) {
     Term f = g_oe_form[i].formula;
     u32  lab = term_tag(f) == TAG_CTR ? term_ext(f) : 0u;
-    if (top && (lab == FOL_LAB_EX ||
-                (lab == FOL_LAB_NOT && term_tag(term_ctr_at(f, 0u)) == TAG_CTR &&
-                 term_ext(term_ctr_at(f, 0u)) == FOL_LAB_ALL))) {
-      seeds[i] = 1u;
+    if (lab == FOL_LAB_EX ||
+        (lab == FOL_LAB_NOT && term_tag(term_ctr_at(f, 0u)) == TAG_CTR &&
+         term_ext(term_ctr_at(f, 0u)) == FOL_LAB_ALL)) {
+      mark[i] = 1u;
     }
   }
-  if (!sym) {
-    return 1;
+  if (!sym || gtgl == 0u) {
+    return mark;
   }
   u32 ns = (u32)pc_nsyms + 1u;
-  FofGtgScan g = {calloc(ns, sizeof(u32)), calloc(ns, sizeof(u32)), 0u, 1u, 0u};
+  FofGtgScan g = {calloc(ns, sizeof(u32)), calloc(ns, sizeof(u32)), 0u, gtgl, 1u, 0u};
   int ok = g.seen != NULL && g.uses != NULL;
   for (u8 pass = 0u; ok && pass < 2u; pass++) {
     g.count = (u8)(pass == 0u);
@@ -4615,31 +5660,153 @@ static int fof_guess_goals(u8 *seeds, u32 count, u8 mode) {
       g.found = 0u;
       ok = fof_gtg_formula(g_oe_form[i].formula, &g, 0u);
       if (g.found) {
-        seeds[i] = 1u;
+        mark[i] = 1u;
       }
     }
   }
   free(g.seen);
   free(g.uses);
+  if (!ok) {
+    free(mark);
+    return NULL;
+  }
+  return mark;
+}
+
+static int fof_guess_goals(u8 *seeds, u32 count, const u8 *guessed, u8 legacy_mode) {
+  u8 *legacy = NULL;
+  if (guessed == NULL) {
+    if (legacy_mode == FOF_GTG_OFF) {
+      return 1;
+    }
+    legacy = fof_gtg_marks(legacy_mode, 1u);
+    if (legacy == NULL) {
+      return 0;
+    }
+  }
+  for (u32 i = 0; i < count; i++) {
+    const FofInputRecord *record = &g_oe_form[i];
+    seeds[i] = guessed != NULL ? (u8)(guessed[i] || (seeds[i] && !record->assumption))
+                               : (u8)(legacy[i] || (seeds[i] && !record->hypothesis));
+  }
+  free(legacy);
+  return 1;
+}
+
+// Keep the goal mask alive for the SInE caches keyed by its address.
+static int fof_gtg_prepare(const u8 *ccnj, int ncl, u8 mode, u8 limit) {
+  if (g_fof_gtg_cache.base == ccnj &&
+      g_fof_gtg_cache.mode == mode && g_fof_gtg_cache.limit == limit) {
+    return 1;
+  }
+  if (g_fof_gtg_cache.clauses != NULL) {
+    fof_sine_cache_invalidate();
+  }
+  u8 *guessed = fof_gtg_marks(mode, limit);
+  u8 *goals = malloc((size_t)ncl);
+  if (guessed == NULL || goals == NULL) {
+    free(guessed);
+    free(goals);
+    return 0;
+  }
+  for (int r = 0, start = 0; r < g_oe_nform; r++) {
+    int end = g_oe_form[r].clause_end;
+    for (int c = start; c < end; c++) {
+      goals[c] = guessed[r] ? 1u : ccnj[c];
+    }
+    start = end;
+  }
+  g_fof_gtg_cache.base = ccnj;
+  g_fof_gtg_cache.formulas = guessed;
+  g_fof_gtg_cache.clauses = goals;
+  g_fof_gtg_cache.mode = mode;
+  g_fof_gtg_cache.limit = limit;
+  return 1;
+}
+
+// The symbols of each formula record, each listed once (equality too
+// unless ignore_eq), the input of SInE and MePo.  Kept in
+// g_fof_frel_cache for the load; 0 when the scan stops or memory runs out.
+static int fof_formula_symbols(u32 count, u8 ignore_eq, u8 source_only,
+                               const u32 **offsets_out, const u32 **symbols_out) {
+  u32 ns = (u32)pc_nsyms + 1u;
+  if (g_fof_frel_cache.valid && g_fof_frel_cache.gen == g_fof_sine_gen &&
+      g_fof_frel_cache.count == count && g_fof_frel_cache.ns == ns &&
+      g_fof_frel_cache.ignore_eq == ignore_eq && g_fof_frel_cache.source_only == source_only) {
+    *offsets_out = g_fof_frel_cache.offsets;
+    *symbols_out = g_fof_frel_cache.symbols;
+    return 1;
+  }
+  u32 *offsets = calloc((size_t)count + 1u, sizeof(u32));
+  u32 *seen = calloc(ns, sizeof(u32));
+  u32 *symbols = NULL;
+  int ok = 0;
+  u8 *tags = source_only ? calloc(ns, 1u) : NULL;
+  if (offsets == NULL || seen == NULL || (source_only && tags == NULL)) {
+    goto done;
+  }
+  if (source_only) {
+    for (u32 i = 0; i < count; i++) {
+      int ix = pc_ix_of(g_oe_form[i].tag_label);
+      if (ix >= 0) {
+        tags[ix] = 1u;
+      }
+    }
+  }
+  FofRelevanceScan scan = {.seen = seen, .ignore_eq = ignore_eq, .tags = tags};
+  for (u32 i = 0; i < count; i++) {
+    scan.stamp = i + 1u;
+    if (!(source_only && fof_sine_generated(i)) &&
+        !fof_relevance_scan(g_oe_form[i].formula, &scan, 0u)) {
+      goto done;
+    }
+    offsets[i + 1u] = scan.length;
+  }
+  symbols = malloc(((size_t)scan.length + 1u) * sizeof(u32));
+  if (symbols == NULL) {
+    goto done;
+  }
+  memset(seen, 0, (size_t)ns * sizeof(u32));
+  scan = (FofRelevanceScan){.seen = seen, .symbols = symbols, .ignore_eq = ignore_eq, .tags = tags};
+  for (u32 i = 0; i < count; i++) {
+    scan.stamp = i + 1u;
+    if (!(source_only && fof_sine_generated(i)) &&
+        !fof_relevance_scan(g_oe_form[i].formula, &scan, 0u)) {
+      goto done;
+    }
+  }
+  free(g_fof_frel_cache.offsets);
+  free(g_fof_frel_cache.symbols);
+  g_fof_frel_cache.gen = g_fof_sine_gen;
+  g_fof_frel_cache.count = count;
+  g_fof_frel_cache.ns = ns;
+  g_fof_frel_cache.ignore_eq = ignore_eq;
+  g_fof_frel_cache.source_only = source_only;
+  g_fof_frel_cache.offsets = offsets;
+  g_fof_frel_cache.symbols = symbols;
+  g_fof_frel_cache.valid = 1u;
+  *offsets_out = offsets;
+  *symbols_out = symbols;
+  offsets = NULL;
+  symbols = NULL;
+  ok = 1;
+done:
+  free(tags);
+  free(offsets);
+  free(symbols);
+  free(seen);
   return ok;
 }
 
 static u8 *fof_formula_relevance(int ncl, u32 mepo_limit,
-                                 const AtpSineOptions *sine) {
+                                 const AtpSineOptions *sine, const u8 *guessed) {
   u32 count = (u32)g_oe_nform;
   if (count == 0 || g_oe_form[count - 1u].clause_end != ncl) {
     return NULL;
   }
   u32 ns = (u32)pc_nsyms + 1u;
-  u8 ignore_eq = (u8)(mepo_limit != 0);
-  u32 *offsets = NULL;
-  u32 *symbols = NULL;
-  u8 cached_scan = (u8)(g_fof_frel_cache.valid &&
-                        g_fof_frel_cache.gen == g_fof_sine_gen &&
-                        g_fof_frel_cache.count == count &&
-                        g_fof_frel_cache.ns == ns &&
-                        g_fof_frel_cache.ignore_eq == ignore_eq);
-  u32 *seen = NULL;
+  const u32 *offsets = NULL;
+  const u32 *symbols = NULL;
   u8 *seeds = malloc(count);
   u8 *selected = malloc(count);
   u8 *clauses = NULL;
@@ -4650,49 +5817,14 @@ static u8 *fof_formula_relevance(int ncl, u32 mepo_limit,
     seeds[i] = (u8)(g_oe_form[i].seed ||
                     (sine != NULL && sine->included_only && g_oe_form[i].in_main));
   }
-  if (mepo_limit == 0 && sine != NULL && sine->goal_guess != FOF_GTG_OFF &&
-      !fof_guess_goals(seeds, count, sine->goal_guess)) {
-    goto done;
+  if (mepo_limit == 0 && sine != NULL) {
+    const u8 *marks = sine->included_only ? NULL : guessed;
+    if (!fof_guess_goals(seeds, count, marks, sine->goal_guess)) {
+      goto done;
+    }
   }
-  if (cached_scan) {
-    offsets = g_fof_frel_cache.offsets;
-    symbols = g_fof_frel_cache.symbols;
-  } else {
-    offsets = calloc((size_t)count + 1u, sizeof(u32));
-    seen = calloc(ns, sizeof(u32));
-    if (offsets == NULL || seen == NULL) {
-      goto done;
-    }
-    FofRelevanceScan scan = {.seen = seen, .ignore_eq = ignore_eq};
-    for (u32 i = 0; i < count; i++) {
-      scan.stamp = i + 1u;
-      if (!fof_relevance_scan(g_oe_form[i].formula, &scan, 0u)) {
-        goto done;
-      }
-      offsets[i + 1u] = scan.length;
-    }
-    symbols = malloc(((size_t)scan.length + 1u) * sizeof(u32));
-    if (symbols == NULL) {
-      goto done;
-    }
-    memset(seen, 0, (size_t)ns * sizeof(u32));
-    scan = (FofRelevanceScan){.seen = seen, .symbols = symbols, .ignore_eq = ignore_eq};
-    for (u32 i = 0; i < count; i++) {
-      scan.stamp = i + 1u;
-      if (!fof_relevance_scan(g_oe_form[i].formula, &scan, 0u)) {
-        goto done;
-      }
-    }
-    free(g_fof_frel_cache.offsets);
-    free(g_fof_frel_cache.symbols);
-    g_fof_frel_cache.gen = g_fof_sine_gen;
-    g_fof_frel_cache.count = count;
-    g_fof_frel_cache.ns = ns;
-    g_fof_frel_cache.ignore_eq = ignore_eq;
-    g_fof_frel_cache.offsets = offsets;
-    g_fof_frel_cache.symbols = symbols;
-    g_fof_frel_cache.valid = 1u;
-    cached_scan = 1u;
+  if (!fof_formula_symbols(count, (u8)(mepo_limit != 0), 0u, &offsets, &symbols)) {
+    goto done;
   }
   AtpSineInput input = {offsets, symbols, seeds, count, ns};
   int ok = mepo_limit != 0
@@ -4726,12 +5858,108 @@ static u8 *fof_formula_relevance(int ncl, u32 mepo_limit,
 done:
   free(selected);
   free(seeds);
-  if (!cached_scan) {
-    free(symbols);
-    free(offsets);
-  }
-  free(seen);
   return clauses;
+}
+
+static u8 *fof_formula_theory_sources(int ncl) {
+  int count = g_oe_nform;
+  if (count == 0 || g_oe_form[count - 1].clause_end != ncl) {
+    return NULL;
+  }
+  u8 *source = malloc((size_t)ncl);
+  if (source != NULL) {
+    for (int i = 0, start = 0; i < count; i++) {
+      int end = g_oe_form[i].clause_end;
+      memset(source + start, g_oe_form[i].theory_axiom, (size_t)(end - start));
+      start = end;
+    }
+  }
+  return source;
+}
+
+// The parser interns by spelling. Predicate levels need one role and
+// arity per label, so do not feed a conflicting signature to the ordering.
+static int fof_sine_signature(u32 count) {
+  u8 *kind = calloc((size_t)pc_nsyms + 1u, 1u);
+  u32 *arity = calloc((size_t)pc_nsyms + 1u, sizeof(u32));
+  int ok = kind != NULL && arity != NULL;
+  for (u32 i = 0; ok && i < count; i++) {
+    ok = !cli_fe_late() && fof_oe_sig_form(g_oe_form[i].formula, kind, arity);
+  }
+  free(arity);
+  free(kind);
+  return ok;
+}
+
+// A clause inherits the SInE level of its input formula, computed over
+// every formula before relevance filtering (Vampire Shell/Preprocess.cpp).
+static FofSineLevels fof_formula_sine_levels(int ncl, const FofPpCfg *cfg, const u8 *guessed) {
+  FofSineLevels out = {0};
+  u32 count = (u32)g_oe_nform;
+  if (count == 0u || g_oe_form[count - 1u].clause_end != ncl) {
+    return out;
+  }
+  if (cfg->s2pl && !fof_sine_signature(count)) {
+    const char *trace = getenv("THVM_FOL_TRACE_GIVEN");
+    if (trace != NULL && trace[0] != '\0' && trace[0] != '0') {
+      fputs("[TG] predicate SInE skipped: unsupported signature or resource limit\n", stderr);
+    }
+    return out;
+  }
+  const u32 *offsets = NULL;
+  const u32 *symbols = NULL;
+  int need_ages = cfg->s2a_formula || cfg->sq_sine.on;
+  u8 *seeds  = malloc(count);
+  u8 *levels = need_ages ? malloc(count) : NULL;
+  u8 *ages   = need_ages ? malloc((size_t)ncl + 1u) : NULL;
+  u8 *raw    = cfg->s2pl ? malloc((size_t)pc_nsyms + 1u) : NULL;
+  int ok = seeds != NULL && (!need_ages || (levels != NULL && ages != NULL)) &&
+           (!cfg->s2pl || raw != NULL) &&
+           fof_formula_symbols(count, 0u, cfg->s2a_source, &offsets, &symbols);
+  if (ok) {
+    for (u32 i = 0; i < count; i++) {
+      seeds[i] = (u8)!g_oe_form[i].vampire_axiom;
+    }
+    u8 mode = cfg->formula_sine != NULL ? cfg->formula_sine->goal_guess : FOF_GTG_OFF;
+    ok = fof_guess_goals(seeds, count, guessed, mode);
+  }
+  if (ok) {
+    float tolerance = cfg->s2at == 0.0f ? 1.0f : cfg->s2at;
+    AtpSineInput input = {offsets, symbols, seeds, count, (u32)pc_nsyms + 1u};
+    ok = atp_sine_levels_with_symbols(&input, tolerance, cfg->s2agt, levels, raw,
+                                      &out.bound, fof_relevance_stop, NULL);
+  }
+  if (ok && raw != NULL) {
+    // User labels skip the reserved range. Equality has its own fixed rank.
+    out.n_labels = pc_nsyms ? pc_lab_of(pc_nsyms - 1) + 1u : 1u;
+    out.predicates = calloc(out.n_labels, 1u);
+    ok = out.predicates != NULL;
+    for (int i = 0; ok && i < pc_nsyms; i++) {
+      out.predicates[pc_lab_of(i)] = raw[i];
+    }
+  }
+  free(raw);
+  for (u32 i = 0, start = 0; ok && need_ages && i < count; i++) {
+    u32 end = (u32)g_oe_form[i].clause_end;
+    u8 level = cfg->s2a_source && fof_sine_generated(i) ? UINT8_MAX : levels[i];
+    memset(ages + start, level, end - start);
+    start = end;
+  }
+  free(levels);
+  free(seeds);
+  if (!ok) {
+    free(ages);
+    return (FofSineLevels){0};
+  }
+  if (ages != NULL && cfg->s2a_naming && g_oe_nmdef != NULL) {
+    for (int i = 0; i < ncl; i++) {
+      if (g_oe_nmdef[i]) {
+        ages[i] = UINT8_MAX;
+      }
+    }
+  }
+  out.ages = ages;
+  return out;
 }
 
 // A short search on the conjecture clauses and the premises that share
@@ -4790,6 +6018,9 @@ static u8 *fof_goal_predicate_cone(FolClause **cls, const u8 *ccnj, int ncl) {
 static int fof_clausal_prepass(FolClause **cls, const u8 *ccnj, int ncl,
                                const FofPpCfg *cfg) {
   g_fof_pp_enter = cli_wall_now();
+  if (cfg->lftc_explicit) {
+    g_fof_pp_work_enter = cli_work_now();
+  }
   // Step budget: wall-governed by default (cnf_init(0) = 1<<30 steps;
   // the 60%-of-remaining-wall guard + the heap guard in _once are the
   // real bounds -- a fixed step cap predates the indexing speedups and
@@ -4804,6 +6035,16 @@ static int fof_clausal_prepass(FolClause **cls, const u8 *ccnj, int ncl,
       budget = (u32)v;
     }
   }
+  const u8 *guessed = NULL;
+  if (cfg->gtg != FOF_GTG_OFF && ncl > 0 &&
+      g_oe_nform > 0 && g_oe_form[g_oe_nform - 1].clause_end == ncl) {
+    u8 limit = fof_gtg_limit(cfg);
+    if (!fof_gtg_prepare(ccnj, ncl, cfg->gtg, limit)) {
+      return 0;
+    }
+    ccnj = g_fof_gtg_cache.clauses;
+    guessed = g_fof_gtg_cache.formulas;
+  }
   // SInE cone over the clausified set.  Only the pre-pass input
   // shrinks; the equational lanes downstream still see the full clause
   // set.
@@ -4814,7 +6055,7 @@ static int fof_clausal_prepass(FolClause **cls, const u8 *ccnj, int ncl,
       return 0;
     }
   } else if (cfg->formula_sine || cfg->formula_mepo) {
-    sine_keep = fof_formula_relevance(ncl, cfg->formula_mepo, cfg->formula_sine);
+    sine_keep = fof_formula_relevance(ncl, cfg->formula_mepo, cfg->formula_sine, guessed);
     if (sine_keep == NULL) {
       return 0;
     }
@@ -4822,7 +6063,7 @@ static int fof_clausal_prepass(FolClause **cls, const u8 *ccnj, int ncl,
     sine_keep = fof_sine_cone(cls, ccnj, ncl, (int)cfg->sine);
   }
   AtpStatus st = ATP_RUNNING;
-  int r = fof_clausal_prepass_once(cls, ccnj, ncl, sine_keep, budget, cfg, &st);
+  int r = fof_clausal_prepass_once(cls, ccnj, ncl, sine_keep, budget, cfg, &st, guessed);
   // A SATURATED cone is a PROVEN miss for that subset (no refutation
   // exists from it) with wall to spare -- the one outcome where more
   // axioms are known to be the fix.  Retry once on the full set under
@@ -4836,7 +6077,7 @@ static int fof_clausal_prepass(FolClause **cls, const u8 *ccnj, int ncl,
     }
     fprintf(stderr, "FindProof: FOF pre-pass SInE cone saturated; "
             "retrying on the full clause set\n");
-    r = fof_clausal_prepass_once(cls, ccnj, ncl, NULL, budget, cfg, &st);
+    r = fof_clausal_prepass_once(cls, ccnj, ncl, NULL, budget, cfg, &st, guessed);
   }
   free(sine_keep);
   return r;
@@ -5421,7 +6662,7 @@ static void fof_trivial_proof(void) {
               g_prov_trivial_cnf);
     fprintf(ms, "%% SZS output end Proof for %s\n", g_cli_probpath);
     fclose(ms);
-    prepass_save_proof(bufp, ok);
+    prepass_save_proof(bufp, ok, 1);
   }
 }
 
@@ -5505,15 +6746,9 @@ static int fof_erd_inputs(FolClause **cls, int ncl, FolClause **pre) {
       if (hit == cl->n_lits) {
         break;
       }
-      FolClause *r = fol_clause_new(cl->n_lits - 1u);
+      FolClause *r = vpp_erd_result(cl, hit, var, val);
       if (r == NULL) {
         break;
-      }
-      for (u32 j = 0, k = 0u; j < cl->n_lits; j++) {
-        if (j != hit) {
-          r->lits[k].atom = vpp_subst(cl->lits[j].atom, &var, &val, 1u);
-          r->lits[k++].sign = cl->lits[j].sign;
-        }
       }
       if (pre != NULL && pre[c] == NULL) {
         pre[c] = cl;
@@ -5729,6 +6964,9 @@ static int fof_ud_head(Term f, u32 *seen, u32 *seen_mark, u32 *side_out, u8 *neg
 static int fof_drop_unused_defs_ueq(FolClause **cls, u8 *ccnj, int *cls_rec, u8 *lane_drop,
                                     int ncl) {
   g_fof_udefs_dropped = 0;
+  if (g_fof_updr_off) {
+    return ncl;
+  }
   int nform = g_oe_nform;
   if (nform <= 0 || g_oe_form[nform - 1].clause_end != ncl || pc_nsyms <= 0) {
     return ncl;
@@ -5839,6 +7077,9 @@ static int fof_drop_unused_defs_ueq(FolClause **cls, u8 *ccnj, int *cls_rec, u8 
       }
       if (lane_drop != NULL) {
         lane_drop[k] = lane_drop[c];
+      }
+      if (g_oe_nmdef != NULL) {
+        g_oe_nmdef[k] = g_oe_nmdef[c];
       }
       k++;
     }
@@ -6090,7 +7331,22 @@ typedef struct {
   int         cap, ncl;
   u8         *drop;        // per clause: left out of the given-clause lanes (fof_pd_records)
   int         drop_cap;
+  u8         *nmdef;
+  int         nmdef_cap;
 } FofSink;
+
+static u8 fof_pg_naming_definition(const FolClause *c, u32 start, u32 end) {
+  for (u32 i = 0; i < c->n_lits; i++) {
+    FolLit lit = c->lits[i];
+    if (lit.sign && term_tag(lit.atom) == TAG_CTR) {
+      u32 aux = term_ext(lit.atom) - FOL_LAB_TSEITIN_BASE;
+      if (aux >= start && aux < end) {
+        return 1u;
+      }
+    }
+  }
+  return 0u;
+}
 
 // Clausify g0, a formula of record q, into the sink.  Nested equivalences
 // whose NNF would explode are named first (fol_name_iff); each definition
@@ -6103,9 +7359,23 @@ static void fof_sink_formula(FofSink *s, const FofRead *q, Term g0, int rec, int
   Term *nm_def = NULL, *nm_kept = NULL, ennf = 0;
   u32 n_nm = 0u;
   u32 nm_ts0 = g_fol_tseitin_next;
-  u32 vnm = fof_vampire_naming() ? fof_naming_threshold() : 0u;
-  Term named = vnm > 0u ? fol_name_vampire(g0, vnm, &ennf, &nm_def, &nm_kept, &n_nm)
-                        : fol_name_iff(g0, FOF_IFF_NAME_ATOMS, &nm_def, &n_nm);
+  int mode = fof_cnf_mode();
+  u32 nm = fof_naming_threshold();
+  Term named = g0;
+  if (mode == FOF_CNF_NEWCNF) {
+    u8 replay = fof_env_long("THVM_ATP_FOF_NAMING_REPLAY", 0) != 0;
+    named = fol_name_newcnf_opts(g0, nm, &ennf, &nm_def, &nm_kept, &n_nm,
+                                replay, PC_LAB_TRUE, PC_LAB_FALSE);
+  } else if (mode == FOF_CNF_NAMING && nm > 0u) {
+    u8 replay = fof_env_long("THVM_ATP_FOF_NAMING_REPLAY", 0) != 0;
+    Term gv = replay ? fol_simplify_true_false(g0, PC_LAB_TRUE, PC_LAB_FALSE) : g0;
+    named = fol_name_vampire_opts(gv, nm, &ennf, &nm_def, &nm_kept, &n_nm, replay);
+  }
+  if (n_nm == 0u) {
+    named = fol_name_iff(g0, FOF_IFF_NAME_ATOMS, &nm_def, &n_nm);
+    ennf = 0;
+    nm_kept = NULL;
+  }
   if (n_nm > 0u && (g_cli_verbose || getenv("THVM_TPTP_TRACE") != NULL)) {
     fprintf(stderr, "TPTP: record %.*s: %u subformula(s) named\n",
             (int)(q->nm_len < 96 ? q->nm_len : 96), q->body, n_nm);
@@ -6164,6 +7434,7 @@ static void fof_sink_formula(FofSink *s, const FofRead *q, Term g0, int rec, int
         }
       }
     }
+    int pg_named = rec_tseitin && nm > 0u && mode != FOF_CNF_NEWCNF;
     for (u32 i = 0; i < nc; i++) {
       fof_cls_reserve(&s->cls, &s->ccnj, &s->cls_rec, &s->cap, s->ncl);
       if ((drop || s->drop != NULL) && s->drop_cap < s->cap) {
@@ -6177,6 +7448,20 @@ static void fof_sink_formula(FofSink *s, const FofRead *q, Term g0, int rec, int
       s->ccnj[s->ncl] = (u8)q->conj_mark;
       if (s->cls_rec != NULL) s->cls_rec[s->ncl] = crec;
       if (s->drop != NULL) s->drop[s->ncl] = drop;
+      // A PG definition contains the negation of its fresh auxiliary predicate.
+      u8 nmdef = k > 0u || (pg_named && fof_pg_naming_definition(recc[i], ts0, g_fol_tseitin_next));
+      if ((nmdef || s->nmdef != NULL) && s->nmdef_cap < s->cap) {
+        u8 *defs = realloc(s->nmdef, (size_t)s->cap);
+        if (defs == NULL) {
+          tp_giveup("OOM in FOF front-end");
+        }
+        memset(defs + s->nmdef_cap, 0, (size_t)(s->cap - s->nmdef_cap));
+        s->nmdef = defs;
+        s->nmdef_cap = s->cap;
+      }
+      if (nmdef) {
+        s->nmdef[s->ncl] = 1u;
+      }
       s->ncl++;
     }
     free(recc);
@@ -6394,7 +7679,12 @@ static void tp_fof_load(TpProblem *tp, const char *text) {
   FolClause **cls = NULL;
   u8 *ccnj = NULL;
   int cls_cap = 0;
+  if (g_fof_gtg_cache.clauses != NULL) {
+    fof_sine_cache_invalidate();
+  }
   g_oe_nform = 0;
+  free(g_oe_nmdef);
+  g_oe_nmdef = NULL;
   g_oe_role_bad = 0;
   // --proof: conversion-lineage capture (record chain + per-clause
   // source-record map for the emitted cnf(c<k>, ...) layer).
@@ -6512,17 +7802,24 @@ static void tp_fof_load(TpProblem *tp, const char *text) {
   // Pass A2: the definitions by polarity over every formula, then the
   // clauses.  Clausify WITHOUT resetting the Skolem counter (fresh across
   // records).
-  Term *rd_f = (Term *)malloc(sizeof(Term) * ((size_t)nrd + 1u));
-  if (rd_f == NULL) tp_giveup("OOM in FOF front-end");
-  for (int i = 0; i < nrd; i++) rd_f[i] = rd[i].f;
   int pd_half = 0, pd_gone = 0;
-  FofPdRec *pd = fof_pd_records(rd_f, nrd, &pd_half, &pd_gone);
-  free(rd_f);
+  FofPdRec *pd = NULL;
+  if (!g_fof_updr_off) {
+    Term *rd_f = malloc(sizeof(Term) * ((size_t)nrd + 1u));
+    if (rd_f == NULL) {
+      tp_giveup("OOM in FOF front-end");
+    }
+    for (int i = 0; i < nrd; i++) {
+      rd_f[i] = rd[i].f;
+    }
+    pd = fof_pd_records(rd_f, nrd, &pd_half, &pd_gone);
+    free(rd_f);
+  }
   if (pd != NULL && (g_cli_verbose || getenv("THVM_TPTP_TRACE") != NULL)) {
     fprintf(stderr, "TPTP: predicate definitions by polarity: %d cut to a half, %d left "
             "out of the given-clause lanes\n", pd_half, pd_gone);
   }
-  FofSink sink = {cls, ccnj, cls_rec, cls_cap, 0, NULL, 0};
+  FofSink sink = {.cls = cls, .ccnj = ccnj, .cls_rec = cls_rec, .cap = cls_cap};
   for (int i = 0; i < nrd; i++) {
     if ((i & 63) == 0) cli_fe_check("FOF clausification");
     const FofRead *q = &rd[i];
@@ -6554,9 +7851,14 @@ static void tp_fof_load(TpProblem *tp, const char *text) {
     }
     u8 vampire_axiom = strcmp(q->role, "axiom") == 0 || strcmp(q->role, "plain") == 0 ||
                        strcmp(q->role, "definition") == 0;
+    u8 hypothesis = strcmp(q->role, "hypothesis") == 0;
+    u8 assumption = hypothesis || strcmp(q->role, "theorem") == 0 || strcmp(q->role, "lemma") == 0;
+    const char *intro = g_prov_nintro > 0 ? prov_intro_source_n(q->body, q->nm_len) : NULL;
+    u8 theory_axiom = intro != NULL && strcmp(intro, "introduced(theory_axiom, [])") == 0;
     g_oe_form[g_oe_nform++] = (FofInputRecord){q->f, sink.ncl, q->rec_ix, sine_seed,
                                                tp_rec_in_main(q->n_rec), vampire_axiom,
-                                               (u8)(strcmp(q->role, "hypothesis") == 0)};
+                                               hypothesis, assumption, theory_axiom,
+                                               fof_tag_definition(q->f, intro)};
   }
   free(pd);
   free(rd);
@@ -6566,6 +7868,7 @@ static void tp_fof_load(TpProblem *tp, const char *text) {
   cls_cap = sink.cap;
   ncl = sink.ncl;
   u8 *pd_drop = sink.drop;
+  g_oe_nmdef = sink.nmdef;
   fol_set_poll(NULL);
   if (ncl == 0) tp_giveup("no TPTP records parsed");
   ncl = fof_drop_unused_defs_ueq(cls, ccnj, cls_rec, pd_drop, ncl);
@@ -6573,15 +7876,19 @@ static void tp_fof_load(TpProblem *tp, const char *text) {
     fprintf(stderr, "TPTP: %d unused predicate definition(s) removed: unit equalities left\n",
             g_fof_udefs_dropped);
   }
-  FolClause **erd_pre = g_prov_on ? (FolClause **)calloc((size_t)ncl + 1u, sizeof(FolClause *))
-                                  : NULL;
-  if (g_prov_on && erd_pre == NULL) tp_giveup("OOM in FOF front-end");
-  int n_erd = fof_erd_inputs(cls, ncl, erd_pre);
+  FolClause **erd_pre = NULL;
+  if (!g_fof_erd_off && g_prov_on) {
+    erd_pre = calloc((size_t)ncl + 1u, sizeof(FolClause *));
+    if (erd_pre == NULL) {
+      tp_giveup("OOM in FOF front-end");
+    }
+  }
+  int n_erd = g_fof_erd_off ? 0 : fof_erd_inputs(cls, ncl, erd_pre);
   if (n_erd > 0 && (g_cli_verbose || getenv("THVM_TPTP_TRACE") != NULL)) {
     fprintf(stderr, "TPTP: equality resolution with deletion on %d clause(s)\n", n_erd);
   }
   fof_updr_free(&g_fof_updr);
-  if (fof_updr(cls, ncl, NULL, &g_fof_updr) > 0u &&
+  if (fof_updr(cls, ncl, NULL, &g_fof_updr) > 0u && !g_fof_updr_off &&
       (g_cli_verbose || getenv("THVM_TPTP_TRACE") != NULL)) {
     fprintf(stderr, "TPTP: pure predicates remove %u clause(s)\n", g_fof_updr.ndrop);
   }

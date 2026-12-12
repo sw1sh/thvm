@@ -1,0 +1,4 @@
+tff(small, type, small: $int > $int).
+tff(fast, type, fast: $int > $int).
+tff(agreement, axiom, ! [X:$int] : small(X) = fast(X)).
+tff(conjecture_1, conjecture, ~ ? [Y:$int] : ($greatereq(Y,0) & small(Y) != fast(Y))).

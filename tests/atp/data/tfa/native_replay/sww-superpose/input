@@ -1,0 +1,31 @@
+tff(div,type,
+    div1: ( $int * $int ) > $int ).
+tff(power,type,
+    power1: ( $int * $int ) > $int ).
+tff(power_0,axiom,
+    ! [X: $int] : ( power1(X,0) = 1 ) ).
+tff(power_1,axiom,
+    ! [X: $int] : ( power1(X,1) = X ) ).
+tff(power_sum,axiom,
+    ! [X: $int,N: $int,M: $int] :
+      ( $lesseq(0,N)
+     => ( $lesseq(0,M)
+       => ( power1(X,$sum(N,M)) = $product(power1(X,N),power1(X,M)) ) ) ) ).
+tff(div_mod_2,axiom,
+    ! [X: $int] :
+      ( $lesseq(0,X)
+     => ( $lesseq($product(2,div1(X,2)),X)
+        & $lesseq($difference(X,1),$product(2,div1(X,2))) ) ) ).
+tff(is_power_of_2,type,
+    is_power_of_21: $int > $o ).
+tff(is_power_of_2_def,axiom,
+    ! [X: $int] :
+      ( is_power_of_21(X)
+    <=> ? [K: $int] :
+          ( $lesseq(0,K)
+          & ( X = power1(2,K) ) ) ) ).
+tff(is_power_of_2_1,conjecture,
+    ! [X: $int] :
+      ( is_power_of_21(X)
+     => ( $less(1,X)
+       => ( $product(2,div1(X,2)) = X ) ) ) ).

@@ -947,6 +947,106 @@ static void te_side(TeWalk *w, const I10Term *t, int ep) {
 
 static void te_walk(TeWalk *w, const I10Form *f);
 
+// Separate the two polarities only at the root of a universally closed
+// axiom. Nested equivalences stay intact so output growth is linear.
+static I10Form *te_axiom_iff(const I10Input *in) {
+  if (in->conj || strcmp(in->role, "axiom")) {
+    return NULL;
+  }
+  I10Form *f = in->f;
+  while (f->kind == I10F_ALL) {
+    f = f->k[0];
+  }
+  return f->kind == I10F_EQUIV ? f : NULL;
+}
+
+enum { TE_POS = 1, TE_NEG = 2, TE_MIXED = 3, TE_DEFINED = 4 };
+
+static const char *te_iff_head(const I10Input *in, const I10Form *eq) {
+  if (!eq || in->f->kind != I10F_ALL || in->f->k[0] != eq ||
+      eq->k[0]->kind != I10F_LIT || eq->k[0]->lit->neg || eq->k[0]->lit->a->eq) {
+    return NULL;
+  }
+  const I10Term *p = eq->k[0]->lit->a->l;
+  if (p->nargs != in->f->vs.n || !p->fun->pred || p->fun->name->base[0] == '$' ||
+      i10_sm_get(&g_ta_code, p->fun->name->base)) {
+    return NULL;
+  }
+  for (int j = 0; j < p->nargs; j++) {
+    if (p->args[j]->var != in->f->vs.v[j]) {
+      return NULL;
+    }
+  }
+  return p->fun->name->base;
+}
+
+static int te_flip_use(int use) {
+  return use == TE_POS ? TE_NEG : use == TE_NEG ? TE_POS : TE_MIXED;
+}
+
+static void te_iff_scan(I10StrMap *uses, const I10Form *f, int use) {
+  if (f->kind == I10F_LIT) {
+    if (!f->lit->a->eq) {
+      *i10_sm_slot(uses, f->lit->a->l->fun->name->base) |= f->lit->neg ? te_flip_use(use) : use;
+    }
+    return;
+  }
+  for (int i = 0; i < f->n; i++) {
+    int child = use;
+    if (f->kind == I10F_EQUIV || (f->kind == I10F_CONN && f->conn == I10C_XOR)) {
+      child = TE_MIXED;
+    } else if (f->kind == I10F_NOT) {
+      child = te_flip_use(use);
+    } else if (f->kind == I10F_CONN) {
+      int consequent = (f->conn == I10C_IMPLIES && i == 1) || (f->conn == I10C_FOLLOWS && i == 0);
+      child = consequent ? use : te_flip_use(use);
+    }
+    te_iff_scan(uses, f->k[i], child);
+  }
+}
+
+// Treat every definition body as mixed, including recursive occurrences.
+// Only a unique head with one polarity elsewhere can lose a direction.
+static I10StrMap te_iff_uses(void) {
+  I10StrMap uses = {0};
+  for (int i = 0; i < g_i10_inputs.n; i++) {
+    const I10Input *in = g_i10_inputs.v[i];
+    const I10Form *eq = te_axiom_iff(in);
+    const char *name = te_iff_head(in, eq);
+    if (name) {
+      int *flags = i10_sm_slot(&uses, name);
+      *flags |= (*flags & TE_DEFINED) ? TE_MIXED : TE_DEFINED;
+      te_iff_scan(&uses, eq->k[1], TE_MIXED);
+    } else {
+      te_iff_scan(&uses, in->f, in->conj ? TE_NEG : TE_POS);
+    }
+  }
+  return uses;
+}
+
+static I10Form *te_iff_expand(I10Form *f, int use) {
+  if (f->kind == I10F_ALL) {
+    return i10_fq(I10F_ALL, f->vs, te_iff_expand(f->k[0], use));
+  }
+  I10Form *a = f->k[0];
+  I10Form *b = f->k[1];
+  if (use == (TE_DEFINED | TE_NEG)) {
+    return i10_f2(I10F_CONN, I10C_IMPLIES, b, a);
+  }
+  I10Form *forward = i10_f2(I10F_CONN, I10C_IMPLIES, a, b);
+  return use == (TE_DEFINED | TE_POS) ? forward :
+         i10_f2(I10F_AND, 0, forward, i10_f2(I10F_CONN, I10C_IMPLIES, b, a));
+}
+
+static I10Form *te_iff_form(const I10Input *in, int mode, const I10StrMap *uses) {
+  const I10Form *eq = mode ? te_axiom_iff(in) : NULL;
+  if (!eq) {
+    return in->f;
+  }
+  const char *name = mode == 2 ? te_iff_head(in, eq) : NULL;
+  return te_iff_expand(in->f, name ? i10_sm_get(uses, name) : 0);
+}
+
 static void te_sub(TeWalk *w, const I10Form *f, int neg, int both) {
   w->neg += neg;
   w->both += both;
@@ -1114,6 +1214,153 @@ static const char *te_fresh(const char *base) {
   }
   i10_ss_add(&g_te_names, n);
   return n;
+}
+
+// With the parameters fixed, m(P, f(..., X)) = m(P, X) + k for a
+// nonzero integer k gives infinitely many distinct values by iteration.
+static const char *te_growth_sort(const I10Term *lhs, const I10Term *rhs) {
+  if (!lhs->nargs || rhs->nargs != 2 ||
+      i10_sm_get(&g_ta_code, rhs->fun->name->base) != 1 + TA_INT * TA_NOPS + TA_SUM) {
+    return NULL;
+  }
+  int number = ta_num_of(rhs->args[0]) ? 0 : 1;
+  const TaNum   *k = ta_num_of(rhs->args[number]);
+  const I10Term *m = rhs->args[1 - number];
+  if (!k || k->s != TA_INT || !k->n || m->nargs != lhs->nargs || m->fun != lhs->fun) {
+    return NULL;
+  }
+  int last = m->nargs - 1;
+  const I10Name *x = m->args[last]->var;
+  const I10Term *step = lhs->args[last];
+  if (!x || !step->nargs || step->args[step->nargs - 1]->var != x) {
+    return NULL;
+  }
+  for (int i = 0; i < last; i++) {
+    if (!m->args[i]->var || m->args[i]->var == x || lhs->args[i]->var != m->args[i]->var) {
+      return NULL;
+    }
+  }
+  const char *sort = te_var_sort(x);
+  const TeSym *constructor = te_sym_find(step->fun->name->base);
+  if (!constructor || strcmp(constructor->res, sort) || !i10_ss_has(&g_te_sorts, sort)) {
+    return NULL;
+  }
+  return sort;
+}
+
+static void te_growth_seeds(const I10Form *f, I10Vec *queue, I10StrSet *matched) {
+  if (f->kind == I10F_ALL || f->kind == I10F_AND) {
+    for (int i = 0; i < f->n; i++) {
+      te_growth_seeds(f->k[i], queue, matched);
+    }
+  } else if (f->kind == I10F_LIT && !f->lit->neg && f->lit->a->eq) {
+    const I10Atom *eq = f->lit->a;
+    const char *sort = te_growth_sort(eq->l, eq->r);
+    if (!sort) {
+      sort = te_growth_sort(eq->r, eq->l);
+    }
+    if (sort) {
+      te_note(queue, matched, sort);
+    }
+  }
+}
+
+// Require both inverse identities on the same pair of unary symbols.
+// Mode 1 keeps only direct integer edges. Mode 2 follows the entire
+// connected component after selection, independent of axiom order.
+static int te_int_bijections(int mode) {
+  if (!g_te_bad.n || !g_ta_theory[TA_INT] || i10_ss_has(&g_te_used_set, "$real") ||
+      i10_ss_has(&g_te_used_set, "$rat")) {
+    return 0;
+  }
+  I10StrMap pairs = {0}, heads = {0};
+  typedef struct {
+    const char *to;
+    int         next;
+  } Edge;
+  Edge *edges = i10_alloc(((size_t)g_i10_inputs.n + 1) * sizeof *edges);
+  int count = 0;
+  for (int i = 0; i < g_i10_inputs.n; i++) {
+    const I10Input *in = g_i10_inputs.v[i];
+    const I10Form  *f  = in->f;
+    if (in->conj || strcmp(in->role, "axiom") != 0 || f->kind != I10F_ALL || f->vs.n != 1 ||
+        f->k[0]->kind != I10F_LIT || f->k[0]->lit->neg || !f->k[0]->lit->a->eq) {
+      continue;
+    }
+    const I10Atom *eq = f->k[0]->lit->a;
+    const I10Name *v = f->vs.v[0];
+    const I10Term *a = eq->l->var == v ? eq->r : eq->r->var == v ? eq->l : NULL;
+    if (!a || a->nargs != 1 || a->args[0]->nargs != 1 || a->args[0]->args[0]->var != v) {
+      continue;
+    }
+    const TeSym *outer = te_sym_find(a->fun->name->base);
+    const TeSym *inner = te_sym_find(a->args[0]->fun->name->base);
+    if (!outer || !inner || outer->nargs != 1 || inner->nargs != 1) {
+      continue;
+    }
+    const char *from = te_var_sort(v), *to = inner->res;
+    int from_int = strcmp(from, "$int") == 0;
+    int to_int   = strcmp(to, "$int") == 0;
+    if (strcmp(from, to) == 0 || strcmp(inner->args[0], from) || strcmp(outer->args[0], to) ||
+        strcmp(outer->res, from) || (!from_int && !i10_ss_has(&g_te_sorts, from)) ||
+        (!to_int && !i10_ss_has(&g_te_sorts, to)) || (mode == 1 && !from_int && !to_int)) {
+      continue;
+    }
+    int forward = strcmp(inner->name, outer->name) < 0;
+    const char *a_name = forward ? inner->name : outer->name;
+    const char *b_name = forward ? outer->name : inner->name;
+    const char *key = i10_fmt("%zu:%s%s", strlen(a_name), a_name, b_name);
+    int *mask = i10_sm_slot(&pairs, key);
+    if (*mask == 3) {
+      continue;
+    }
+    *mask |= forward ? 1 : 2;
+    if (*mask == 3) {
+      // Two distinct input equations pay for these two directed edges.
+      int *head = i10_sm_slot(&heads, from);
+      edges[++count] = (Edge){to, *head};
+      *head = count;
+      head = i10_sm_slot(&heads, to);
+      edges[++count] = (Edge){from, *head};
+      *head = count;
+    }
+  }
+  I10Vec queue = {0};
+  I10StrSet matched = {0};
+  te_note(&queue, &matched, "$int");
+  if (mode == 3) {
+    for (int i = 0; i < g_i10_inputs.n; i++) {
+      const I10Input *in = g_i10_inputs.v[i];
+      if (!in->conj && !strcmp(in->role, "axiom")) {
+        te_growth_seeds(in->f, &queue, &matched);
+      }
+    }
+  }
+  for (int i = 0; i < queue.n; i++) {
+    for (int j = i10_sm_get(&heads, queue.v[i]); j; j = edges[j].next) {
+      te_note(&queue, &matched, edges[j].to);
+    }
+  }
+  I10Vec original = g_te_bad;
+  g_te_bad = (I10Vec){0};
+  g_te_bad_set = (I10StrSet){0};
+  for (int i = 0; i < original.n; i++) {
+    if (!i10_ss_has(&matched, original.v[i])) {
+      te_note(&g_te_bad, &g_te_bad_set, original.v[i]);
+    }
+  }
+  return original.n - g_te_bad.n;
+}
+
+static void te_allocate_tags(void) {
+  for (int i = 0; i < g_te_bad.n; i++) {
+    const char *s = (const char *)g_te_bad.v[i];
+    const char *base = (strcmp(s, "$i") == 0) ? "tag_i"
+                       : te_word(s, 0) ? i10_fmt("tag_%s", s)
+                                       : i10_fmt("tag_sort%d", i + 1);
+    i10_push(&g_te_tagfn, (void *)te_fresh(base));
+    *i10_sm_slot(&g_te_tag, s) = g_te_tagfn.n;
+  }
 }
 
 // The axioms making every function of a nonmonotonic sort s a fixed point
@@ -2294,6 +2541,9 @@ static void te_prepare_monotyped(FofRelevance relevance) {
       g_cli_tfa = 1;
     }
   }
+  // Keep abstract subterms available to demodulation with simple evaluation
+  // (Vampire Shell/Options.cpp:1417-1425). Ground folding still runs.
+  int simple = relevance.tfa_simple && !g_cli_tf1 && !g_cli_thf;
   if (g_cli_tfa && !g_cli_tf1 && !g_cli_thf && !g_cli_relevance_pruned && keep == NULL) {
     g_cli_tfa_trivial_sat = ta_find_countermodel();
   }
@@ -2303,11 +2553,11 @@ static void te_prepare_monotyped(FofRelevance relevance) {
   for (int i = 0; i < g_i10_inputs.n; i++) {
     I10Input *in = (I10Input *)g_i10_inputs.v[i];
     in->f = ta_rw(in->f);
-    if (g_cli_tfa && !in->conj) {
+    if (g_cli_tfa && !simple && !in->conj) {
       tn_record(in);
     }
   }
-  if (g_cli_tfa && !g_cli_tfa_trivial_sat) {
+  if (g_cli_tfa && !simple && !g_cli_tfa_trivial_sat) {
     tv_setup();
     int has_conj = 0;
     for (int i = 0; i < g_i10_inputs.n; i++) {
@@ -2394,16 +2644,14 @@ __attribute__((noinline)) static void te_run(const char *text, FofRelevance rele
   } else {
     g_te_guards = (gmode == 1 && !g_te_free_naked && domains.tag == NULL) ? 1 : 0;
   }
-  for (int i = 0; i < g_te_bad.n; i++) {
-    const char *s = (const char *)g_te_bad.v[i];
-    const char *base = (strcmp(s, "$i") == 0) ? "tag_i"
-                       : te_word(s, 0) ? i10_fmt("tag_%s", s)
-                                       : i10_fmt("tag_sort%d", i + 1);
-    i10_push(&g_te_tagfn, (void *)te_fresh(base));
-    *i10_sm_slot(&g_te_tag, s) = g_te_tagfn.n;
+  if (relevance.int_bijection && domains.tag == NULL && !g_cli_tf1 && !g_cli_thf) {
+    te_int_bijections(relevance.int_bijection);
   }
+  te_allocate_tags();
   tp_buf_put(&g_te_out, "", 0);
   w.out = &g_te_out;
+  int iff = g_cli_tf1 || g_cli_thf ? 0 : relevance.tfa_iff;
+  I10StrMap uses = iff == 2 ? te_iff_uses() : (I10StrMap){0};
   for (int i = 0; i < g_i10_inputs.n; i++) {
     const I10Input *in = (const I10Input *)g_i10_inputs.v[i];
     // A question is proved as a conjecture: the polarity read above.
@@ -2420,7 +2668,7 @@ __attribute__((noinline)) static void te_run(const char *text, FofRelevance rele
     w.neg = in->conj;
     w.both = 0;
     w.bind.n = 0;
-    te_walk(&w, in->f);
+    te_walk(&w, te_iff_form(in, iff, &uses));
     tp_buf_put(&g_te_out, ").\n", 3);
   }
   for (int s = 0; s < TA_NSORTS; s++) {
@@ -2568,6 +2816,58 @@ static u32 tff_arith_operation(FolArOp op, int s) {
   return lab;
 }
 
+static const TeSym *tff_arith_decl(u32 lab) {
+  int ix = pc_ix_of(lab);
+  int id = ix < 0 ? 0 : i10_sm_get(&g_te_sym, pc_sym[ix]);
+  return id ? g_te_syms.v[id - 1] : NULL;
+}
+
+static int tff_arith_int_constant(u32 lab) {
+  const TeSym *sym = tff_arith_decl(lab);
+  return sym && !sym->nargs && strcmp(sym->res, "$int") == 0;
+}
+
+static int tff_arith_int_unary(u32 lab) {
+  const TeSym *sym = tff_arith_decl(lab);
+  return sym && sym->nargs == 1 && strcmp(sym->args[0], "$int") == 0 &&
+         strcmp(sym->res, "$int") == 0;
+}
+
+static int tff_arith_int_result(u32 lab) {
+  const TeSym *sym = tff_arith_decl(lab);
+  return sym && sym->nargs == 1 && strcmp(sym->res, "$int") == 0;
+}
+
+// A frequent sort tag can orient tag(X) = t(X) toward a larger term.
+// Only the fresh labels from this erasure receive unit weight.
+static void tff_unit_tag_weights(u32 *weights, u32 count) {
+  if (g_te_guards) {
+    return;
+  }
+  for (int i = 0; i < g_te_tagfn.n; i++) {
+    u32 label = pc_lookup(g_te_tagfn.v[i]);
+    if (label != PC_NOT_FOUND && label < count) {
+      weights[label] = 1u;
+    }
+  }
+}
+
+static void tff_selection_tags(CnfState *s) {
+  if (g_te_guards || !g_te_tagfn.n) {
+    return;
+  }
+  s->sel_tags = malloc((size_t)g_te_tagfn.n * sizeof *s->sel_tags);
+  if (s->sel_tags == NULL) {
+    return;
+  }
+  for (int i = 0; i < g_te_tagfn.n; i++) {
+    u32 label = pc_lookup(g_te_tagfn.v[i]);
+    if (label != PC_NOT_FOUND) {
+      s->sel_tags[s->n_sel_tags++] = label;
+    }
+  }
+}
+
 // Registers the erased numerals and theory symbols the clause set holds
 // (run by tp_fof_load once it interned them).
 static void tff_arith_attach(void) {
@@ -2601,6 +2901,13 @@ static void tff_arith_attach(void) {
     .truth     = tff_arith_truth,
     .numeral   = tff_arith_numeral,
     .operation = tff_arith_operation,
+    .int_constant = !g_cli_tf1 && !g_cli_thf ? tff_arith_int_constant : NULL,
+    .int_unary = !g_cli_tf1 && !g_cli_thf ? tff_arith_int_unary : NULL,
+    .int_result = !g_cli_tf1 && !g_cli_thf ? tff_arith_int_result : NULL,
+    .integer_only = !g_cli_tf1 && !g_cli_thf && g_te_used.n == 1 &&
+                    strcmp(g_te_used.v[0], "$int") == 0,
+    .real_only = !g_cli_tf1 && !g_cli_thf && g_te_used.n == 1 &&
+                 strcmp(g_te_used.v[0], "$real") == 0,
   };
   fol_arith_set_hooks(&hooks);
 }

@@ -60,7 +60,8 @@ typedef struct CdclS {
   u32          lbd_epoch;
   u8           ok;             // 0: unsatisfiable without assumptions
   u8           oom;
-  u64          conflicts, decisions, propagations;
+  u8           chrono;         // chronological backtracking past CDCL_CHRONO_LEVELS
+  u64          conflicts, decisions, propagations, chronos;
   double       max_learnts;
   int        (*poll)(void *);  // nonzero stops the search (unknown)
   void        *poll_arg;
@@ -351,27 +352,65 @@ static u32 cdcl_alloc(Cdcl *s, const CdclLit *lits, u32 n, int learnt) {
   return c;
 }
 
-static void cdcl_enqueue(Cdcl *s, CdclLit l, u32 from) {
+static void cdcl_assign(Cdcl *s, CdclLit l, u32 from, u32 lvl) {
   u32 v = cdcl_var(l);
   s->assign[v] = (signed char)((l & 1u) ^ 1u);
-  s->level[v] = s->nlevels;
+  s->level[v] = lvl;
   s->reason[v] = from;
   s->trail[s->trail_n++] = l;
 }
 
+static void cdcl_enqueue(Cdcl *s, CdclLit l, u32 from) {
+  cdcl_assign(s, l, from, s->nlevels);
+}
+
+// The level an implication by clause c (implied literal first) takes: its
+// other literals' highest, which under chronological backtracking may be
+// below the current level (Nadel and Ryvchin, SAT 2018).
+static u32 cdcl_implied_level(const Cdcl *s, u32 c) {
+  if (!s->chrono) {
+    return s->nlevels;
+  }
+  u32 n = cdcl_csize(s, c), lvl = 0u;
+  const CdclLit *l = cdcl_clits(s, c);
+  for (u32 k = 1; k < n; k++) {
+    u32 x = s->level[cdcl_var(l[k])];
+    lvl = (x > lvl) ? x : lvl;
+  }
+  return lvl;
+}
+
+// Undo the levels above lvl, latest assignment first (the order the
+// decision heap's ties follow).  Under chronological backtracking a
+// literal assigned at or below lvl may sit above the level's start on the
+// trail: it stays assigned and moves down, and propagation resumes from
+// there (CaDiCaL's backtrack.cpp).
 static void cdcl_cancel(Cdcl *s, u32 lvl) {
   if (s->nlevels <= lvl) {
     return;
   }
+  u32 kept = 0u;
   for (u32 i = s->trail_n; i-- > s->trail_lim[lvl];) {
     u32 v = cdcl_var(s->trail[i]);
+    if (s->chrono && s->level[v] <= lvl) {
+      kept++;
+      continue;
+    }
     s->phase[v] = (u8)s->assign[v];
     s->assign[v] = -1;
     s->reason[v] = CDCL_NONE;
     cdcl_heap_insert(s, v);
   }
-  s->trail_n = s->trail_lim[lvl];
-  s->qhead = s->trail_n;
+  u32 j = s->trail_lim[lvl];
+  for (u32 i = j; kept > 0u && i < s->trail_n; i++) {
+    CdclLit l = s->trail[i];
+    if (s->assign[cdcl_var(l)] >= 0) {
+      s->trail[j++] = l;
+      kept--;
+    }
+  }
+  s->trail_n = j;
+  s->qhead = s->trail_lim[lvl];
   s->nlevels = lvl;
 }
 
@@ -438,7 +477,7 @@ static u32 cdcl_propagate(Cdcl *s) {
           *j++ = *i++;
         }
       } else {
-        cdcl_enqueue(s, first, c);
+        cdcl_assign(s, first, c, cdcl_implied_level(s, c));
       }
     }
     ws->n = (u32)(j - ws->w);

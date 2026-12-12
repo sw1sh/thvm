@@ -213,6 +213,11 @@ static const EraseCase k_erase[] = {
    {"fof(c1, axiom, (! [X] : int_sum(X,int_2) = int_product(int_3,f(X)))).\n",
     "fof(c2, axiom, (! [X] : int_product(int_2,X) != int_1)).\n"},
    {NULL}},
+  {"an equation keeps each monomial on its side, so a definition stays one",
+   "tff(f_decl, type, f: $int > $int)."
+   "tff(c1, axiom, ! [X: $int] : f(X) = $difference($product(X,X),$product(2,X))).",
+   {"fof(c1, axiom, (! [X] : f(X) = "},
+   {"int_sum(f(X)"}},
   {"a theory sort gets its axioms and numeral facts",
    "tff(a_decl, type, a: $int). tff(c1, axiom, $less(3,a))."
    "tff(g, conjecture, $less(a,4)).",
@@ -953,6 +958,89 @@ static void test_sine_selection(void) {
   }
 }
 
+// Vampire's SInE levels (justForSineLevels): the seeds and the units
+// without symbols 0, a unit reached in round k k + 1, an unreached one 255.
+static void test_sine_levels(void) {
+  const u32 offsets[] = {0, 2, 4, 6, 8, 8};
+  const u32 symbols[] = {0, 1, 0, 2, 2, 3, 0, 4};
+  const u8 seeds[] = {0, 0, 0, 1, 0};
+  const AtpSineInput input = {offsets, symbols, seeds, 5, 5};
+  const struct {
+    float tolerance;
+    u32 generality;
+    u8 want[5];
+  } cases[] = {
+    {1.0f, 0, {255, 255, 255, 0, 0}},
+    {-1.0f, 0, {1, 1, 2, 0, 0}},
+    {1.0f, 3, {1, 1, 2, 0, 0}},
+    {2.0f, 0, {255, 1, 2, 0, 0}},
+  };
+  for (size_t i = 0; i < sizeof cases / sizeof cases[0]; i++) {
+    u8 level[5];
+    check(atp_sine_levels(&input, cases[i].tolerance, cases[i].generality, level, NULL, NULL) &&
+          memcmp(level, cases[i].want, sizeof level) == 0,
+          "SInE", "levels by round, tolerance and generality threshold");
+  }
+}
+
+static void test_sine_symbol_levels(void) {
+  const u32 offsets[] = {0, 2, 4, 6, 8, 8};
+  const u32 symbols[] = {0, 1, 0, 2, 2, 3, 0, 4};
+  const u8 seeds[] = {0, 0, 0, 1, 0};
+  const AtpSineInput input = {offsets, symbols, seeds, 5, 6};
+  const struct {
+    float tolerance;
+    u32 generality;
+    u8 bound;
+    u8 symbol_levels[6];
+  } cases[] = {
+    { 1.0f, 0, 2, {1, 0, 0, 0, 1, 0}},
+    {-1.0f, 0, 4, {1, 2, 2, 3, 1, 0}},
+    { 1.0f, 3, 4, {1, 2, 2, 3, 1, 0}},
+    { 2.0f, 0, 4, {1, 0, 2, 3, 1, 0}},
+  };
+  for (size_t i = 0; i < sizeof cases / sizeof cases[0]; i++) {
+    u8 level[6];
+    u8 bound = 0;
+    memset(level, 99, sizeof level);
+    check(atp_sine_levels_with_symbols(&input, cases[i].tolerance, cases[i].generality,
+                                      NULL, level, &bound, NULL, NULL) &&
+          bound == cases[i].bound && memcmp(level, cases[i].symbol_levels, sizeof level) == 0,
+          "SInE", "first symbol frontier, unreached symbols and final bound");
+  }
+
+  const AtpSineInput empty = {offsets, NULL, NULL, 0, 0};
+  u8 bound = 0;
+  check(atp_sine_levels_with_symbols(&empty, 1.0f, 0, NULL, NULL, &bound, NULL, NULL) &&
+        bound == 2u,
+        "SInE", "empty queue still advances the bound at the round marker");
+}
+
+static void test_sine_level_saturation(void) {
+  enum { units = 258 };
+  u32 offsets[units + 1];
+  u32 symbols[2 * units - 1];
+  u8 seeds[units] = {1};
+  u8 unit_levels[units];
+  u8 symbol_levels[units + 1];
+  u8 bound = 0;
+  offsets[0] = 0u;
+  offsets[1] = 1u;
+  symbols[0] = 0u;
+  for (u32 i = 1; i < units; i++) {
+    symbols[2u * i - 1u] = i - 1u;
+    symbols[2u * i] = i;
+    offsets[i + 1u] = 2u * i + 1u;
+  }
+  const AtpSineInput input = {offsets, symbols, seeds, units, units + 1};
+  check(atp_sine_levels_with_symbols(&input, -1.0f, 0, unit_levels, symbol_levels, &bound,
+                                    NULL, NULL) &&
+        unit_levels[254] == 254u && unit_levels[255] == 255u && unit_levels[257] == 255u &&
+        symbol_levels[253] == 254u && symbol_levels[254] == 255u && symbol_levels[257] == 255u &&
+        symbol_levels[units] == 0u && bound == 255u,
+        "SInE", "raw symbol and unit levels saturate independently of an unseen symbol");
+}
+
 static int cancel_mepo(void *context) {
   (void)context;
   return 1;
@@ -1307,9 +1395,78 @@ static void test_typed_ground_avatar_inline(void) {
   i10_arena_free();
 }
 
+static void test_typed_resolution_factor(void) {
+  char why[512];
+  setenv("THVM_ATP_TYPED_PROOF", "1", 1);
+  g_cli_want_proof = 1;
+  char *input = erase(
+      "tff(s_type,type,s:$tType). tff(a_type,type,a:s)."
+      "tff(p_type,type,p:s>$o). tff(q_type,type,q:s>$o). tff(r_type,type,r:s>$o)."
+      "tff(ax1,axiom,p(a) | q(a)). tff(ax2,axiom,~p(a) | q(a) | ~r(a)).",
+      why, sizeof why);
+  check(input != NULL && g_prov_lift != NULL, "resolution factor", "keep signature");
+  if (input == NULL || g_prov_lift == NULL) {
+    free(input);
+    return;
+  }
+  free(input);
+  const char *trace = "% SZS output start Proof for input\n"
+      "cnf(c0, axiom, p(a) | q(a), file('input', ax1)).\n"
+      "cnf(c1, axiom, ~p(a) | q(a) | ~r(a), file('input', ax2)).\n"
+      "cnf(good, plain, q(a) | ~r(a), inference(resolution, [status(thm)], [c0, c1])).\n"
+      "cnf(lost, plain, q(a), inference(resolution, [status(thm)], [c0, c1])).\n"
+      "cnf(sign, plain, q(a) | r(a), inference(resolution, [status(thm)], [c0, c1])).\n"
+      "cnf(full, plain, q(a) | q(a) | ~r(a), inference(resolution, [status(thm)], [c0, c1])).\n"
+      "% SZS output end Proof for input\n";
+  char *lifted = tff_proof_lift(trace);
+  check(lifted && strstr(lifted, "tff(proof_resolvent_2, plain, (q(a) | q(a) | ~ (r(a))), inference(resolution,") &&
+        strstr(lifted, "tff(good, plain, (q(a) | ~ (r(a))), inference(factoring, [status(thm)], [proof_resolvent_2])"),
+        "resolution factor", "restore signed residuals before removing a duplicate");
+  check(lifted && strstr(lifted, "tff(lost, plain, q(a), inference(resolution,") &&
+        strstr(lifted, "tff(sign, plain, (q(a) | r(a)), inference(resolution,") &&
+        strstr(lifted, "tff(full, plain, (q(a) | (q(a) | ~ (r(a)))), inference(resolution,"),
+        "resolution factor", "leave a missing literal, a changed sign and a full resolvent untouched");
+  free(lifted);
+  i10_arena_free();
+}
+
+static void test_intro_precedence(void) {
+  pc_sym_reset();
+  u32 user = pc_intern("sF0");
+  u32 fresh = fof_vpp_fresh(NULL, "sF1", 0u, 0u);
+  u32 old_ts = FOL_LAB_TSEITIN_BASE, old_sk = FOL_LAB_SKOLEM_BASE;
+  u32 old_count = g_fol_skolem_next;
+  check(fol_set_label_floor(0x11000u), "introduced symbols", "move reserved ranges");
+  g_fol_skolem_next = 2u;
+  u32 naming = FOL_LAB_TSEITIN_BASE, sk = FOL_LAB_SKOLEM_BASE, tgt = sk + 1u;
+  u32 size = tgt + 1u;
+  u32 *ranks = malloc(size * sizeof(u32));
+  check(ranks != NULL, "introduced symbols", "allocate ranks");
+  if (ranks != NULL) {
+    fof_symbol_precedence(NULL, NULL, 0, FOF_SP_ARITY, FOF_SPB_INTRO, ranks, size);
+    check(ranks[old_ts] < ranks[fresh] && ranks[user] < ranks[fresh] &&
+          ranks[fresh] < ranks[naming] && ranks[naming] < ranks[sk] && ranks[sk] < ranks[tgt],
+          "intro boost", "only fresh labels cross the extended user range, retaining tie order");
+    fof_symbol_precedence(NULL, NULL, 0, FOF_SP_ARITY, FOF_SPB_NON_INTRO, ranks, size);
+    check(ranks[tgt] < ranks[user] && ranks[naming] < ranks[old_ts] && ranks[fresh] < ranks[user],
+          "non-intro boost", "input labels outrank generated functions and predicates");
+    for (u32 i = 0u; i < size; i++) {
+      ranks[i] = i;
+    }
+    fof_symbol_precedence(NULL, NULL, 0, FOF_SP_OCCURRENCE, FOF_SPB_NON_INTRO, ranks, size);
+    check(ranks[sk] == sk && ranks[user] == user, "occurrence", "bypass the boost");
+    free(ranks);
+  }
+  g_fol_lab_tseitin = old_ts;
+  g_fol_lab_skolem = old_sk;
+  g_fol_skolem_next = old_count;
+  pc_sym_reset();
+}
+
 static void test_clausal_precedence(void) {
   thvm_init();
   enum { COMMON = 1u, RARE = 2u, UNIT = 3u, GOAL = 4u, LABELS = 5u };
+  test_intro_precedence();
   Term common = term_new_ctr(COMMON, NULL, 0u);
   Term rare = term_new_ctr(RARE, (Term[]){common, common}, 2u);
   Term unit = term_new_ctr(UNIT, (Term[]){common}, 1u);
@@ -1434,6 +1591,179 @@ static void test_guard_predicate_encoding(void) {
   free(erased2);
   i10_arena_free();
   unsetenv("THVM_TFF_GUARDS");
+}
+
+static void test_int_bijection(void) {
+  const char *prefix =
+      "tff(b,type,box:$tType). tff(l,type,label:$tType)."
+      "tff(d,type,d:label). tff(p,type,p:$int>box). tff(q,type,q:$int>box)."
+      "tff(u,type,u:box>$int). tff(a,type,a:box). tff(k,type,k:$int)."
+      "tff(one,axiom,! [X:label] : X=d). tff(neg,axiom,$less(k,0))."
+      "tff(r,axiom,! [B:box] : p(u(B))=B).";
+  const char *pairs[] = {
+    "tff(i,axiom,! [I:$int] : u(p(I))=I).",
+    "tff(i,axiom,! [I:$int] : I=u(p(I))).",
+    "tff(i,axiom,! [I:$int] : u(q(I))=I).",
+    "tff(i,axiom,! [I:$int] : u(p(I))=k).",
+    "tff(i,axiom,! [I:$int] : u(p(I))!=I).",
+    "tff(i,axiom,? [I:$int] : u(p(I))=I).",
+    "tff(i,axiom,! [I:$int] : ($less(I,0) => u(p(I))=I)).",
+    "tff(i,conjecture,! [I:$int] : u(p(I))=I).",
+    "tff(i,axiom,! [I:$int] : u(p(I))=I). tff(f,type,f:$real). tff(v,axiom,$less(f,0.0)).",
+    ""
+  };
+  for (int i = 0; i < (int)(sizeof pairs / sizeof pairs[0]); i++) {
+    char text[1024], why[512];
+    snprintf(text, sizeof text, "%s%s", prefix, pairs[i]);
+    char *result = erase_with_relevance(text, why, sizeof why, (FofRelevance){.int_bijection = 1u});
+    check(result && strstr(result, "tag_label") && !!strstr(result, "tag_box") == (i >= 2),
+          "integer bijection", pairs[i]);
+    free(result);
+    i10_arena_free();
+  }
+}
+
+static void test_chain_bijection(void) {
+  const char *prefix =
+      "tff(b,type,box:$tType). tff(c,type,crate:$tType). tff(t,type,top:$tType)."
+      "tff(l,type,label:$tType). tff(d,type,d:label). tff(one,axiom,! [X:label] : X=d)."
+      "tff(p,type,p:$int>box). tff(u,type,u:box>$int)."
+      "tff(w,type,w:box>crate). tff(v,type,v:crate>box). tff(q,type,q:box>crate)."
+      "tff(h,type,h:crate>top). tff(g,type,g:top>crate)."
+      "tff(k,type,k:$int). tff(neg,axiom,$less(k,0))."
+      "tff(a,axiom,! [X:top] : X=h(g(X))). tff(z,axiom,! [X:crate] : g(h(X))=X)."
+      "tff(r,axiom,! [X:crate] : w(v(X))=X)."
+      "tff(s,axiom,! [B:box] : p(u(B))=B).";
+  const char *cases[] = {
+    "tff(i,axiom,! [I:$int] : I=u(p(I))). tff(j,axiom,! [B:box] : v(w(B))=B).",
+    "tff(i,axiom,! [I:$int] : I=u(p(I))). tff(j,axiom,! [B:box] : v(q(B))=B).",
+    "tff(i,axiom,! [I:$int] : I=u(p(I))). tff(j,axiom,? [B:box] : v(w(B))=B).",
+    "tff(i,axiom,! [I:$int] : I=u(p(I))). tff(j,conjecture,! [B:box] : v(w(B))=B).",
+    "tff(j,axiom,! [B:box] : v(w(B))=B)."
+  };
+  for (int i = 0; i < (int)(sizeof cases / sizeof cases[0]); i++) {
+    for (int mode = 0; mode <= 2; mode++) {
+      char text[2048], why[512];
+      snprintf(text, sizeof text, "%s%s", prefix, cases[i]);
+      char *result = erase_with_relevance(text, why, sizeof why, (FofRelevance){.int_bijection = mode});
+      int tagged = mode != 2 || i != 0;
+      check(result && strstr(result, "tag_label") &&
+            !!strstr(result, "tag_box") == (mode == 0 || i == 4) &&
+            !!strstr(result, "tag_crate") == tagged && !!strstr(result, "tag_top") == tagged,
+            "chained integer bijection", cases[i]);
+      free(result);
+      i10_arena_free();
+    }
+  }
+}
+
+static void test_equivalence_polarity(void) {
+  const char *input =
+      "tff(set_t,type,set:$tType)."
+      "tff(elt_t,type,elt:$tType)."
+      "tff(m_t,type,m:(elt*set)>$o)."
+      "tff(c_t,type,c:set>$int)."
+      "tff(e_t,type,e:set)."
+      "tff(single_t,type,s:elt>set)."
+      "tff(single,axiom,![X:elt,Y:elt]:(m(X,s(Y)) <=> X=Y))."
+      "tff(empty,axiom,![A:set]:((![Z:elt]: ~m(Z,A)) <=> A=e))."
+      "tff(goal,conjecture,![A:set]:(c(A)=0 <=> A=e)).";
+  for (int i = 0; i < 3; i++) {
+    int split = i == 1;
+    char why[512];
+    char *result = erase_with_relevance(input, why, sizeof why, (FofRelevance){.tfa_iff = split});
+    check(result && strstr(result, "tag_elt(X) = tag_elt(Y)"), "typed equivalence", "positive equation");
+    check(result && strstr(result, "tag_elt(Z) = Z"), "typed equivalence", "witness guard");
+    check(result && strstr(result, "tag_set(A) = e"), "typed equivalence", "positive set equation");
+    check(result && !!strstr(result, "X = Y => m(X,s(Y))") == split, "typed equivalence", "negative equation");
+    check(result && !!strstr(result, "e => (! [Z] : ~") == split, "typed equivalence", "universal copy");
+    check(result && strstr(result, "c(A) = int_0 <=>"), "typed equivalence", "goal keeps the original connective");
+    free(result);
+    i10_arena_free();
+  }
+}
+
+static void test_definition_polarity(void) {
+  const char *uses[] = {
+    "tff(g,conjecture,![A:$int]:(p(A) => r(A))).",
+    "tff(g,conjecture,![A:$int]:p(A)).",
+    "tff(g,conjecture,![A:$int]:(q(A) <=> p(A))).",
+    "tff(g,axiom,![A:$int]:~p(A)).",
+    "tff(g,axiom,![A:$int]:(p(A) <=> r(A))).tff(a,axiom,p(2)).",
+    "tff(g,axiom,![A:$int]:(p(A) <= q(A))).",
+    "tff(g,axiom,![A:$int]:(p(A) | ~p(1))).",
+    "tff(g,axiom,![A:$int]:(r(A) <=> p(A))).tff(a,axiom,p(2))."
+  };
+  const int expected[] = {1, 2, 3, 2, 3, 1, 3, 3};
+  for (size_t i = 0; i < sizeof uses / sizeof uses[0]; i++) {
+    for (int mode = 2; mode >= 1; mode--) {
+      char input[512], why[512];
+      snprintf(input, sizeof input,
+               "tff(p_t,type,p:$int>$o).tff(q_t,type,q:$int>$o).tff(r_t,type,r:$int>$o)."
+               "tff(d,axiom,![X:$int]:(p(X) <=> q(X))).%s", uses[i]);
+      char *result = erase_with_relevance(input, why, sizeof why, (FofRelevance){.tfa_iff = mode});
+      int forward = result && strstr(result, "p(X) => q(X)");
+      int reverse = result && strstr(result, "q(X) => p(X)");
+      check((forward + 2 * reverse) == (mode == 2 ? expected[i] : 3),
+            "typed definition", uses[i]);
+      free(result);
+      i10_arena_free();
+    }
+  }
+}
+
+static void test_simple_input(void) {
+  const char *input =
+      "tff(p_t,type,p:$int>$o)."
+      "tff(source,axiom,! [X:$int,Y:$int] : p($sum($difference(X,$difference(Y,X)),$sum(2,3)))).";
+  for (int i = 0; i < 3; i++) {
+    char why[512];
+    int simple = i == 1;
+    char *result = erase_with_relevance(input, why, sizeof why, (FofRelevance){.tfa_simple = simple});
+    check(result && strstr(result, "int_5"), "simple input", "fold the ground sum in both modes");
+    check(result && !!strstr(result, "int_sum(X,int_neg(int_sum(Y,int_neg(X))))") == simple,
+          "simple input", "preserve the nested difference only on the explicit lane");
+    check(result && !!strstr(result, "int_product(int_2,X)") == !simple,
+          "simple input", "ordinary polynomial normalization survives a lane change");
+    free(result);
+    i10_arena_free();
+  }
+}
+
+static void test_integer_growth(void) {
+  const char *prefix =
+      "tff(b,type,box:$tType). tff(c,type,crate:$tType). tff(l,type,label:$tType)."
+      "tff(d,type,d:label). tff(one,axiom,! [X:label] : X=d)."
+      "tff(w,type,w:box>crate). tff(v,type,v:crate>box)."
+      "tff(r,axiom,! [X:crate] : w(v(X))=X). tff(s,axiom,! [X:box] : v(w(X))=X)."
+      "tff(g,type,g:(label*box)>$int). tff(h,type,h:(label*box)>$int)."
+      "tff(f,type,f:(label*box)>box). tff(u,type,u:box>box). tff(z,type,z:box>$int).";
+  const char *cases[] = {
+    "tff(i,axiom,! [A:label] : ((A=d) & ! [X:box] : g(A,f(A,X))=$sum(1,g(A,X)))).",
+    "tff(i,axiom,! [A:label,X:box] : $sum(g(A,X),2)=g(A,f(A,X))).",
+    "tff(i,axiom,! [X:box] : z(u(X))=$sum(z(X),1)).",
+    "tff(i,axiom,! [A:label,X:box] : g(A,f(A,X))=$sum(0,g(A,X))).",
+    "tff(i,axiom,! [A:label,X:box] : h(A,f(A,X))=$sum(1,g(A,X))).",
+    "tff(i,axiom,! [A:label,B:label,X:box] : g(B,f(A,X))=$sum(1,g(A,X))).",
+    "tff(i,axiom,! [A:label,X:box] : g(A,f(A,X))!=$sum(1,g(A,X))).",
+    "tff(i,axiom,? [A:label,X:box] : g(A,f(A,X))=$sum(1,g(A,X))).",
+    "tff(i,axiom,! [A:label,X:box] : (A!=d => g(A,f(A,X))=$sum(1,g(A,X)))).",
+    "tff(i,conjecture,! [A:label,X:box] : g(A,f(A,X))=$sum(1,g(A,X))).",
+    "tff(i,axiom,! [A:label,X:box] : g(A,f(A,X))=$product(1,g(A,X))).",
+    "tff(i,axiom,! [X:box] : z(u(X))=$sum(z(X),1)). tff(y,type,y:$real). tff(a,axiom,$less(y,0.0))."
+  };
+  for (int i = 0; i < (int)(sizeof cases / sizeof cases[0]); i++) {
+    for (int mode = 2; mode <= 3; mode++) {
+      char text[2048], why[512];
+      snprintf(text, sizeof text, "%s%s", prefix, cases[i]);
+      char *result = erase_with_relevance(text, why, sizeof why, (FofRelevance){.int_bijection = mode});
+      int tagged = mode != 3 || i >= 3;
+      check(result && strstr(result, "tag_label") && !!strstr(result, "tag_box") == tagged &&
+            !!strstr(result, "tag_crate") == tagged, "integer growth", cases[i]);
+      free(result);
+      i10_arena_free();
+    }
+  }
 }
 
 static void test_native_sort_encoding(void) {
@@ -1761,9 +2091,56 @@ static void test_skolem_names_reset(void) {
   free(out);
 }
 
+static void test_certificate_division(void) {
+  const ta_i128 wide = (ta_i128)1 << 80;
+  for (int sign = -1; sign <= 1; sign += 2) {
+    TaNum value = {TA_INT, sign * (wide + 1), 1};
+    TnPoly *row = tn_const(TA_INT, value);
+    const TnPoly *rounded = tc_div(row, 2, 1);
+    check(rounded && rounded->n == 1 && rounded->m[0]->c.n == sign * (wide / 2) - (sign < 0),
+          "certificate rounding", "floor uses the full accumulated coefficient");
+    check(tc_div(row, 2, 0) == NULL, "certificate cut", "the constant must divide exactly");
+    value.n = sign * wide;
+    const TnPoly *exact = tc_div(tn_const(TA_INT, value), 2, 0);
+    check(exact && exact->n == 1 && exact->m[0]->c.n == sign * (wide / 2),
+          "certificate cut", "exact division preserves high bits");
+  }
+}
+
 int main(int argc, char **argv) {
+  if (argc == 2 && strcmp(argv[1], "--proof-lift") == 0) {
+    test_int_bijection();
+    test_chain_bijection();
+    test_equivalence_polarity();
+    test_definition_polarity();
+    test_simple_input();
+    test_integer_growth();
+    test_certificate_division();
+    test_typed_avatar();
+    test_typed_skolem_function();
+    test_typed_equality_resolution();
+    test_typed_tfa_clausal();
+    test_typed_dead_skolem_prune();
+    test_typed_ground_avatar_inline();
+    test_typed_resolution_factor();
+    printf("test_atp_tff --proof-lift: %d checks, %d failed\n", g_checks, g_fails);
+    return g_fails != 0;
+  }
+  if (argc == 2 && strcmp(argv[1], "--precedence") == 0) {
+    test_clausal_precedence();
+    printf("test_atp_tff --precedence: %d checks, %d failed\n", g_checks, g_fails);
+    return g_fails != 0;
+  }
   if (argc == 3 && strcmp(argv[1], "--erase") == 0) {
     return print_erased(argv[2]);
+  }
+  if (argc == 2 && strcmp(argv[1], "--sine") == 0) {
+    test_sine_selection();
+    test_sine_levels();
+    test_sine_symbol_levels();
+    test_sine_level_saturation();
+    printf("test_atp_tff --sine: %d checks, %d failed\n", g_checks, g_fails);
+    return g_fails != 0;
   }
   test_erase();
   test_runs();
@@ -1771,6 +2148,9 @@ int main(int argc, char **argv) {
   test_decision_memo();
   test_typed_schedule();
   test_sine_selection();
+  test_sine_levels();
+  test_sine_symbol_levels();
+  test_sine_level_saturation();
   test_mepo_selection();
   test_polymorphic_mepo();
   test_monotyped_mepo();
@@ -1781,8 +2161,15 @@ int main(int argc, char **argv) {
   test_typed_tfa_clausal();
   test_typed_dead_skolem_prune();
   test_typed_ground_avatar_inline();
+  test_typed_resolution_factor();
   test_clausal_precedence();
   test_guard_predicate_encoding();
+  test_int_bijection();
+  test_chain_bijection();
+  test_equivalence_polarity();
+  test_definition_polarity();
+  test_simple_input();
+  test_integer_growth();
   test_native_sort_encoding();
   test_thf_trivial_tautology_sat();
   test_tfa_arith_countermodel();

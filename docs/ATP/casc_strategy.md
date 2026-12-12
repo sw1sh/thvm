@@ -122,14 +122,26 @@ inapplicable:
   from a THF one, runs the in-process unit-equality portfolio
   (`wl/THVMLink/CSource/thvmlink_tptp.c`), which proves KLE100+1 from the
   Kleene algebra axioms once `leq`'s definition is gone, and REL024+2.
+  An explicit clausal lane can set `updr_off=1` to keep both halves of
+  predicate definitions, unused definitions and pure predicates through
+  loading and clausal preprocessing. This setting conflicts with
+  `vpp.updr=1`. The finite-model builder keeps its own predicate cache.
+  Function elimination remains independent. With `unfold_defs=0`, use
+  `vpp.fde=0` to keep definitions, `1` to unfold eligible definitions
+  and `2` to remove only unused ones. The decoder maps `fde=none` with
+  default predicate processing to `vpp.updr=1` and keeps functions.
 - **Equality resolution with deletion** (`fof_erd_inputs`,
-  `tools/atp_cli/fof_split.c`): every input clause `X != t | C` with `X`
-  not in `t` becomes `C{X->t}`, repeated until no such literal is left
-  (Vampire's default `erd`, `Shell/EqResWithDeletion.cpp`), so every lane
-  sees the reduced clause set, not only the lanes with destructive equality
-  resolution of their own. The two clauses are equivalent. A proof prints
-  the clausified record and then an `equality_resolution_with_deletion`
-  step from it.
+  `tools/atp_cli/fof_split.c`) replaces an input clause `X != t | C` with
+  the equivalent `C{X->t}` when `X` does not occur in `t`. It repeats
+  while the clause has at least two literals. The proof cites the
+  clausified record in an `equality_resolution_with_deletion` step.
+  This load-time pass is on by default. An explicit `cfg:erd_off=1`
+  skips it and conflicts with a second pass via `vpp.erd=1`. A lane
+  that gives up restores its phase input and proof records. The clausal
+  strategy decoder maps Vampire `erd=off` to this setting and keeps
+  `der=0`. Raw configurations can select destructive equality resolution
+  during search independently. The default input pass runs earlier
+  than Vampire's `Shell/EqResWithDeletion.cpp` and leaves units to search.
 - **Equality proxy** (`FofPpCfg.ep`, `fof_ep_replace`,
   `tools/atp_cli/fof_split.c`): a lane with `ep` set writes each equality
   literal `s = t` of its input as `sQ(s,t)` for a fresh predicate, with
@@ -138,10 +150,20 @@ inapplicable:
   `THVM_FOL_EP` in the CLI). The replaced clauses follow from the inputs
   and the definition `sQ(X,Y) <=> X = Y`, so a refutation answers for the
   problem; without congruence a saturation does not, and the lane claims
-  no model. A proof prints the definition, an `equality_proxy_replacement`
-  step per replaced input and an `equality_proxy_axiom` step per axiom;
+  no model. The in-process decoder maps `ep=R`, `ep=RS` and `ep=RST`
+  to `cfg:ep=1`, `2` and `3` for clausal lanes. Zero keeps the default
+  off. Sort-indexed equalities and proof lifting from typed inputs bypass
+  this transformation. The decoder leaves `RSTC` unsupported.
+  A proof prints the definition, an `equality_proxy_replacement` step per
+  replaced input and an `equality_proxy_axiom` step per axiom. When
+  preprocessing rewrites an input, the proof first derives the rewritten
+  clause from its sources. Missing provenance prevents proxy proof output.
   CheckProof confirms a replacement by mapping `sQ` back to `=`
   (`pc_ep_replacement_matches`, `tools/proof_check.c`).
+  Strict replay checks each proxy axiom against one cited closed binary
+  equality definition. It accepts reflexivity, symmetry and transitivity
+  up to variable renaming and literal order. A different schema or an
+  absent definition stays unverified even with external ATP enabled.
 - **Pure predicate cascade** (`fof_updr`, `tools/atp_cli/fof_split.c`):
   every clausal lane drops, from the clauses it keeps, each clause with a
   predicate that occurs there with one polarity only, until no such
@@ -217,6 +239,52 @@ inapplicable:
   (`pc_ennf_step_matches`) and confirms the half (`pc_definition_half`).
   It is off by default: across the in-process lanes, which were tuned
   with the equivalence naming, it loses more problems than it gains.
+- **Vampire's NewCNF** (`fol_name_newcnf`, `src/fol/cnf.c`;
+  `THVM_ATP_FOF_VNM=2`, Vampire's `newcnf=on`): replays `Shell/NewCNF.cpp`
+  on the ENNF to find the names. Its generalized clauses hold formulas and
+  literals; a queue takes the formulas first come, first served, and
+  expands each into the clauses it occurs in (a disjunction where it occurs
+  positively extends its clause, else splits it into one clause per
+  argument; an equivalence or exclusive or makes two per occurrence), with
+  duplicate literals dropped and tautologies deleted. A formula that occurs
+  in more than `nm` live clauses (`nm > 1`) is named instead: one way when
+  every occurrence has one sign, both when the signs mix. The names found
+  this way are folded into the ENNF and clausified through the same proof
+  chain as Vampire's naming; a name's half follows the polarities its
+  formula takes in the replay and under the names that contain it, both
+  under an equivalence, so the clause set keeps every direction a model
+  needs. Skolemization shares one Skolem function across copies of a named
+  formula. The replay treats `$true` and `$false` as atoms and simplifies
+  them during clause extraction. Both Vampire modes take exclusive or to
+  `(p | q) & (~p | ~q)` in NNF (`fol_nnf_vampire`, `Shell/NNF.cpp`).
+  This avoids the Skolem variants that distributing `(p & ~q) | (~p & q)`
+  can generate when its arguments contain quantifiers. SYN076+1 goes
+  from 178 clauses to 22 in the saved replay.
+  CheckProof accepts either form of the step (`pc_nnf_step_matches`).
+- **Naming replay refinements** (`THVM_ATP_FOF_NAMING_REPLAY=1`) reverse
+  the parsed conjunction and disjunction order before extended NNF, as
+  in Vampire. Naming folds truth constants before counting clauses and
+  uses the iterative counts for an equivalence with one side named.
+  NewCNF drops generalized clauses made true by a constant and removes
+  false literals as it expands. CheckProof replays the reordered and
+  constant-folded extended normal forms against the source formula.
+  `tests/atp/atp_inproc_vstrat_clausifier.sh` checks both orderings
+  and the stage at which each clausifier handles a truth constant.
+  `tests/atp/atp_inproc_naming_ages.sh` also checks the ages of
+  definitions when the named axiom comes first or last.
+- **A lane's clausifier** (`FofPpCfg.cnf`, `.nm`; `cnf=2` Vampire's
+  naming, `cnf=3` NewCNF, `cnf=1` definitional CNF): the in-process
+  solver ordinarily loads the problem once per phase. A lane with its own
+  settings reloads the problem before search and restores the phase input
+  if it gives up. An isolated lane applies its own settings on the initial
+  load. `THVM_TPTP_LANE=sup-newcnf` runs the NewCNF strategy with `nm=6`.
+  For a first-order clausal strategy, `tools/casc/vstrat.py` emits both
+  settings when either is explicit. `nm` alone selects classic Vampire
+  naming. `newcnf=on` selects NewCNF and `newcnf=off` selects classic
+  naming. The threshold defaults to 8 in these modes. Zero disables
+  optional naming and thresholds 2 through 32767 are supported. With
+  both settings omitted, the lane retains the phase clausifier. The
+  dedicated finite-model lane does not apply these overrides.
 - **Wide-functor currying** (`tp_curry_wide`, `--curry`): an n-ary
   functor with arity > 8 (e.g. TOP052's `tuple/16`) is decomposed into nested
   binary `ap2` applications so the arity-8 flatterm reader can load it. Sound
@@ -399,6 +467,13 @@ all clausal attempts or `--fol-fsr=2` for Discount attempts.
 The simplification rule is described in
 [SAT-Based Subsumption Resolution](https://arxiv.org/abs/2401.17832).
 
+Backward subsumption resolution shortens stored clauses using a new
+clause. The ordinary pass (`--fol-bsr=1`) considers simplifying clauses
+with up to four literals. Vampire's `bsr=unit_only` decodes to `bsr=2`
+in an explicit lane, or `--fol-bsr=2` on the command line. Only the
+simplifying clause must be a unit. The target may have several literals.
+This filter leaves ordinary backward subsumption independent.
+
 Run the opt-in formula-level SInE attempt with `FindProof --fof-sup=1 --fof-sup-only=sup-sine
 --wall=20 problem.p`. The selector counts symbol occurrences per formula
 before clausification. For TF1 and TX1 it counts symbols before type
@@ -536,13 +611,13 @@ The one-element gate:
 - **Why the clausal model is a model of the problem.** NNF and naive
   distribution are equivalences. Skolemization, Tseitin (`aux <-> G`,
   both directions emitted) and the chunking of a clause wider than
-  `FOL_MAX_LITS` (pieces linked by named atoms, variable-disjoint
+  `FOL_WIDE_LITS` (64, pieces linked by named atoms, variable-disjoint
   components named first; resolving on the names gives the clause back)
   preserve models in the needed direction: a model of the result,
   restricted to the input signature, is a model of the input -- and in
   one element every Skolem function maps to that element.
 - **Why the claim does not rest on that argument.** Naive distribution
-  used to emit clauses wider than `FOL_MAX_LITS` (64), which
+  used to emit clauses wider than `FOL_MAX_LITS` (then 64), which
   `fol_clause_new` refuses and the extractor SKIPPED while the record's
   other clauses survived: a silently weaker set. The first library sweep
   found the gate "satisfiable" on the Theorems LCL662+1.010 and
@@ -755,6 +830,9 @@ rewrite. Provenance is explicit end-to-end:
 
 - **UEQ**: `cnf(..., inference(orient|step|cp, ...))` chains from file-cited
   axioms to `$false` in an `SZS output start CNFRefutation` block.
+  For folded goal clauses, the proof writer reverses each named term's
+  unfolding steps. This preserves the cited definition when two
+  definitions can fold the same subterm.
 - **Horn releases**: released units carry `inference(hyper_resolution, ...)`
   records citing their premise cone.
 - **FOF**: the conversion chain is emitted per record --
@@ -835,6 +913,10 @@ portfolio proof (0.3 s to prove):
   routes, superposition replay for critical-pair records,
   unfailing-completion sessions for the residue, per-step OOM containment
   (`% SZS status VerifiedGood` in 0.01 s on the sample).
+  With `THVM_PROOFCHECK_DBG=1`, each checked step reports a verdict and
+  an optional reason. Entailment checks distinguish a confirmed consequence,
+  a countermodel and an undecided search. A countermodel using only a
+  partial set of premises leaves the step undecided.
 
 ## 7. The open gap (as of 2026-07-16)
 

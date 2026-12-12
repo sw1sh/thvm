@@ -343,6 +343,9 @@ static void atp_init_state(AtpState *s, const KboConfig *cfg, u32 step_cap) {
   //             default deadline).
   s->lrs_warmup_selections = 256u;
   s->lrs_recompute_period  = 128u;
+  s->lrs_lpd  = (u8)atp_env_on("THVM_ATP_LRS_LPD");
+  s->lrs_lrd  = (u8)atp_env_off("THVM_ATP_LRS_LRD");
+  s->lrs_lwlo = (u8)atp_env_on("THVM_ATP_LRS_LWLO");
   // ENIGMA Tier 2 GNN re-rank period.  OFF (0) unless THVM_ATP_GNN_RERANK_PERIOD
   // names a positive count, or thvm_atp_set_gnn_rerank_period sets it later
   // (the WL "RerankPeriod" surface does the latter).  Only fires while a GNN

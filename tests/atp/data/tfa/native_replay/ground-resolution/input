@@ -1,0 +1,9 @@
+tff(a_type, type, a: $o).
+tff(p_type, type, p: $o).
+tff(r_type, type, r: $o).
+tff(q_type, type, q: $o).
+tff(left, axiom, a | p | r).
+tff(right, axiom, ~p | r | ~q).
+tff(no_a, axiom, ~a).
+tff(no_r, axiom, ~r).
+tff(yes_q, axiom, q).

@@ -108,12 +108,30 @@ typedef struct ThRec {
   ThTm *f;
 } ThRec;
 
+enum { TH_ORIGINAL_MAX_BYTES = 16384, TH_ORIGINAL_MAX_RECORDS = 64 };
+
+typedef struct {
+  const char *tag;
+  const char *role;
+  const char *symbol;
+  ThTy       *sort;
+  ThConst    *constant;
+  ThTm       *formula;
+} ThOriginal;
+
+typedef struct {
+  ThOriginal records[TH_ORIGINAL_MAX_RECORDS];
+  int        count;
+} ThOriginalIndex;
+
 typedef struct ThParser {
   const char *p;
   int line;
   int tok;
   const char *text;
   int nest;
+  int indexed;
+  int definition;
 } ThParser;
 
 static I10Vec    g_th_tys;      // ThTy *, by id
@@ -243,6 +261,8 @@ static void th_lex(ThParser *ps) {
       }
       if (*p != '\0') {
         p += 2;
+      } else if (ps->indexed) {
+        th_syntax(ps, "unterminated original comment");
       }
       continue;
     }
@@ -349,7 +369,7 @@ static void th_expect(ThParser *ps, int tok, const char *what) {
 }
 
 static void th_nest_in(ThParser *ps) {
-  if (++ps->nest > I10_NEST_MAX) {
+  if (++ps->nest > (ps->indexed ? 64 : I10_NEST_MAX)) {
     th_syntax(ps, "nesting too deep");
   }
 }
@@ -510,7 +530,7 @@ static int th_p_scheme(ThParser *ps) {
 }
 
 // thf(name, type, c: t) or thf(name, type, t: $tType).
-static void th_p_typing(ThParser *ps) {
+static void th_p_typing(ThParser *ps, ThOriginal *original) {
   int paren = 0;
   while (ps->tok == THT_LP) {
     th_lex(ps);
@@ -534,8 +554,14 @@ static void th_p_typing(ThParser *ps) {
       paren += extra;
     }
   }
+  if (original != NULL) {
+    original->symbol = name;
+  }
   if (th_is_kind(ps)) {
     th_declare_type(ps, name);
+    if (original != NULL && !g_th_polymorphic) {
+      original->sort = th_ty_base(name);
+    }
   } else {
     g_th_scope.n = 0;
     int type_arity = th_p_scheme(ps);
@@ -557,6 +583,9 @@ static void th_p_typing(ThParser *ps) {
       i10_push(&g_th_consts, c);
       *i10_sm_slot(&g_th_constmap, name) = g_th_consts.n;
       i10_ss_add(&g_th_names, name);
+    }
+    if (original != NULL) {
+      original->constant = g_th_consts.v[*i10_sm_slot(&g_th_constmap, name) - 1];
     }
   }
   while (paren-- > 0) {
@@ -839,6 +868,9 @@ static ThTm *th_p_unitary(ThParser *ps) {
         ThParser look = *ps;
         th_lex(&look);
         if (look.tok == THT_RP) {
+          if (ps->indexed) {
+            th_syntax(ps, "connective as a term in the original profile");
+          }
           *ps = look;
           th_lex(ps);
           return th_conn_tm(op);
@@ -887,17 +919,29 @@ static ThTm *th_p_unitary(ThParser *ps) {
       th_syntax(ps, i10_fmt("%s is outside TH0", n));
     }
     case THT_PI:
+      if (ps->indexed) {
+        th_syntax(ps, "quantifier as a term in the original profile");
+      }
       th_lex(ps);
       return th_conn_tm(THC_PI);
     case THT_SIGMA:
+      if (ps->indexed) {
+        th_syntax(ps, "quantifier as a term in the original profile");
+      }
       th_lex(ps);
       return th_conn_tm(THC_SIGMA);
     case THT_POLY_EQ:
+      if (ps->indexed) {
+        th_syntax(ps, "equality as a term in the original profile");
+      }
       th_lex(ps);
       th_expect(ps, THT_APPLY, "'@' before an equality type");
       return th_typed_conn(THC_EQ, th_p_type_unit(ps));
     case THT_CHOICE:
     case THT_DESC: {
+      if (ps->indexed) {
+        th_syntax(ps, "choice or description in the original profile");
+      }
       int definite = ps->tok == THT_DESC;
       if (ps->text[1] == '@') {
         th_lex(ps);
@@ -916,6 +960,9 @@ static ThTm *th_p_unitary(ThParser *ps) {
 }
 
 static ThTm *th_p_quant(ThParser *ps) {
+  if (ps->indexed && ps->tok != THT_ALL && !(ps->definition && ps->tok == THT_LAM)) {
+    th_syntax(ps, "unsupported binder in the original profile");
+  }
   int definite = ps->tok == THT_DESC;
   int description = ps->tok == THT_CHOICE || definite;
   int types_only = ps->tok == THT_TH1;
@@ -930,6 +977,9 @@ static ThTm *th_p_quant(ThParser *ps) {
     const char *name = ps->text;
     th_lex(ps);
     ThTy *ty = g_th_i;
+    if (ps->indexed && ps->tok != THT_COLON) {
+      th_syntax(ps, "expected an explicit binder type");
+    }
     if (ps->tok == THT_COLON) {
       th_lex(ps);
       if (th_is_kind(ps)) {
@@ -1071,7 +1121,13 @@ static ThTm *th_p_apply(ThParser *ps) {
   if (ps->tok == THT_EQ || ps->tok == THT_NEQ) {
     int neq = (ps->tok == THT_NEQ);
     th_lex(ps);
+    if (ps->indexed) {
+      th_nest_in(ps);
+    }
     t = th_eq(t, th_p_apply(ps));
+    if (ps->indexed) {
+      ps->nest--;
+    }
     if (neq) {
       t = th_not(t);
     }
@@ -1137,13 +1193,25 @@ static void th_skip_balanced(ThParser *ps) {
 
 // The records of text into g_th_recs; type declarations into the type and
 // constant tables.
-static void thf_read(const char *text) {
+static void thf_read_originals(const char *text, ThOriginalIndex *index) {
   g_th_i = th_ty_base("$i");
   g_th_o = th_ty_base("$o");
   ThParser ps;
   memset(&ps, 0, sizeof ps);
   ps.p = text;
   ps.line = 1;
+  ps.indexed = index != NULL;
+  if (index != NULL) {
+    size_t size = 0u;
+    while (size <= TH_ORIGINAL_MAX_BYTES && text[size] != '\0') {
+      size++;
+    }
+    if (size > TH_ORIGINAL_MAX_BYTES) {
+      th_syntax(&ps, "original document too large");
+    }
+    *index = (ThOriginalIndex){0};
+  }
+  int conjectures = 0;
   th_lex(&ps);
   while (ps.tok != THT_EOF) {
     if (ps.tok != THT_ATOM) {
@@ -1158,6 +1226,22 @@ static void thf_read(const char *text) {
       th_syntax(&ps, "expected a record name");
     }
     const char *tag = ps.text;
+    ThOriginal *original = NULL;
+    if (index != NULL) {
+      if (index->count == TH_ORIGINAL_MAX_RECORDS) {
+        th_syntax(&ps, "too many original records");
+      }
+      if (strlen(tag) >= 96u || (ps.tok == THT_NUM && tag[strspn(tag, "0123456789")] != '\0')) {
+        th_syntax(&ps, "unsupported original record name");
+      }
+      for (int i = 0; i < index->count; i++) {
+        if (strcmp(index->records[i].tag, tag) == 0) {
+          th_syntax(&ps, "duplicate original record name");
+        }
+      }
+      original = &index->records[index->count];
+      original->tag = tag;
+    }
     i10_ss_add(&g_th_names, tag);
     th_lex(&ps);
     th_expect(&ps, THT_COMMA, "','");
@@ -1167,8 +1251,26 @@ static void thf_read(const char *text) {
     const char *role = ps.text;
     th_lex(&ps);
     th_expect(&ps, THT_COMMA, "','");
+    if (original != NULL) {
+      original->role = role;
+      if (strcmp(role, "type") != 0 && strcmp(role, "axiom") != 0 && strcmp(role, "definition") != 0 &&
+          strcmp(role, "conjecture") != 0) {
+        th_syntax(&ps, "unsupported original record role");
+      }
+      if (strcmp(role, "conjecture") == 0 && ++conjectures > 1) {
+        th_syntax(&ps, "multiple original conjectures");
+      }
+    }
     if (strcmp(role, "type") == 0) {
-      th_p_typing(&ps);
+      th_p_typing(&ps, original);
+      if (original != NULL) {
+        for (int i = 0; i < index->count; i++) {
+          const char *prior = index->records[i].symbol;
+          if (prior != NULL && strcmp(prior, original->symbol) == 0) {
+            th_syntax(&ps, "duplicate original type declaration");
+          }
+        }
+      }
     } else {
       int conj = 0;
       if (strcmp(role, "conjecture") == 0 || strcmp(role, "question") == 0) {
@@ -1183,7 +1285,9 @@ static void thf_read(const char *text) {
         th_syntax(&ps, i10_fmt("unsupported role '%s'", role));
       }
       g_th_scope.n = 0;
+      ps.definition = strcmp(role, "definition") == 0;
       ThTm *f = th_apply(th_p_logic(&ps), NULL, 0);
+      ps.definition = 0;
       th_need_o(f);
       ThRec *r = (ThRec *)i10_alloc(sizeof(ThRec));
       r->tag = tag;
@@ -1191,8 +1295,17 @@ static void thf_read(const char *text) {
       r->conj = conj;
       r->f = f;
       i10_push(&g_th_recs, r);
+      if (original != NULL) {
+        original->formula = f;
+      }
+    }
+    if (original != NULL && g_th_polymorphic) {
+      th_syntax(&ps, "polymorphism in the original profile");
     }
     if (ps.tok == THT_COMMA) {
+      if (original != NULL) {
+        th_syntax(&ps, "annotation in the original profile");
+      }
       th_lex(&ps);
       th_skip_balanced(&ps);
       if (ps.tok == THT_COMMA) {
@@ -1202,5 +1315,15 @@ static void thf_read(const char *text) {
     }
     th_expect(&ps, THT_RP, "')'");
     th_expect(&ps, THT_DOT, "'.'");
+    if (index != NULL) {
+      index->count++;
+    }
   }
+  if (index != NULL && g_th_recs.n == 0) {
+    th_syntax(&ps, "no original formulas");
+  }
+}
+
+static void thf_read(const char *text) {
+  thf_read_originals(text, NULL);
 }

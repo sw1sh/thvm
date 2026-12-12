@@ -1,0 +1,178 @@
+% SZS output start Proof for input
+fof(sdef0, definition, (spl0 <=> (t2tb1(sk13) = nil(tree))), introduced(definition, [new_symbols(naming, [spl0])], [avatar_definition])).
+cnf(p124, plain, (t2tb1(sk13) = nil(tree) | ~spl0), inference(avatar_component_clause, [status(thm)], [sdef0])).
+fof(sdef1, definition, (spl1 <=> (t2tb1(sk13) != nil(tree))), introduced(definition, [new_symbols(naming, [spl1])], [avatar_definition])).
+cnf(p123, plain, (t2tb1(sk13) != nil(tree) | ~spl1), inference(avatar_component_clause, [status(thm)], [sdef1])).
+cnf(p125, plain, ($false | ~spl0 | ~spl1), inference(resolution, [status(thm)], [p124, p123])).
+cnf(sct0, plain, (~spl0 | ~spl1), inference(avatar_contradiction_clause, [status(thm)], [p125])).
+fof(sdef2, definition, (spl2 <=> (def0(tree,t2tb1(sk13)))), introduced(definition, [new_symbols(naming, [spl2])], [avatar_definition])).
+cnf(p122, plain, (def0(tree,t2tb1(sk13)) | ~spl2), inference(avatar_component_clause, [status(thm)], [sdef2])).
+fof(sdef68, definition, (spl68 <=> (~sort1(tree,sk3(tree,t2tb1(sk13))))), introduced(definition, [new_symbols(naming, [spl68])], [avatar_definition])).
+cnf(p462, plain, (~sort1(tree,sk3(tree,t2tb1(sk13))) | ~spl68), inference(avatar_component_clause, [status(thm)], [sdef68])).
+fof(f33, axiom, (! [A,Z] : (distinct(A,Z) => (Z = nil(A) | ((? [X] : (sort1(A,X) & Z = cons(A,X,nil(A)))) | (? [X,L] : (sort1(A,X) & (sort1(list(A),L) & (~ (mem(A,X,L)) & (distinct(A,L) & Z = cons(A,X,L)))))))))), file('input', distinct_inversion)).
+fof(f33_nnf, plain, ! [A,Z] : ((~(distinct(A,Z)) | (Z = nil(A) | (? [X] : ((sort1(A,X) & Z = cons(A,X,nil(A)))) | ? [X,L] : ((sort1(A,X) & (sort1(list(A),L) & (~(mem(A,X,L)) & (distinct(A,L) & Z = cons(A,X,L)))))))))), inference(nnf_transformation, [status(thm)], [f33])).
+fof(f33_sk, plain, ! [A,Z] : ((~(distinct(A,Z)) | (Z = nil(A) | ((sort1(A,sk2(A,Z)) & Z = cons(A,sk2(A,Z),nil(A))) | (sort1(A,sk3(A,Z)) & (sort1(list(A),sk4(A,Z)) & (~(mem(A,sk3(A,Z),sk4(A,Z))) & (distinct(A,sk4(A,Z)) & Z = cons(A,sk3(A,Z),sk4(A,Z)))))))))), inference(skolemisation, [status(esa), new_symbols(skolem, [sk2,sk3,sk4])], [f33_nnf])).
+cnf(c45, plain, ~def0(X0,X1) | sort1(X0,sk3(X0,X1)), inference(cnf_transformation, [status(esa), new_symbols(definition, [def0])], [f33_sk])).
+cnf(p591, plain, (~def0(tree,t2tb1(sk13)) | ~spl68), inference(resolution, [status(thm)], [p462, c45])).
+cnf(p592, plain, ($false | ~spl2 | ~spl68), inference(resolution, [status(thm)], [p122, p591])).
+cnf(sct34, plain, (~spl2 | ~spl68), inference(avatar_contradiction_clause, [status(thm)], [p592])).
+fof(sdef19, definition, (spl19 <=> (def0(tree,t2tb1(sk16)))), introduced(definition, [new_symbols(naming, [spl19])], [avatar_definition])).
+cnf(p157, plain, (def0(tree,t2tb1(sk16)) | ~spl19), inference(avatar_component_clause, [status(thm)], [sdef19])).
+fof(sdef73, definition, (spl73 <=> (~sort1(tree,sk3(tree,t2tb1(sk16))))), introduced(definition, [new_symbols(naming, [spl73])], [avatar_definition])).
+cnf(p489, plain, (~sort1(tree,sk3(tree,t2tb1(sk16))) | ~spl73), inference(avatar_component_clause, [status(thm)], [sdef73])).
+cnf(p642, plain, (~def0(tree,t2tb1(sk16)) | ~spl73), inference(resolution, [status(thm)], [p489, c45])).
+cnf(p643, plain, ($false | ~spl19 | ~spl73), inference(resolution, [status(thm)], [p157, p642])).
+cnf(sct40, plain, (~spl19 | ~spl73), inference(avatar_contradiction_clause, [status(thm)], [p643])).
+fof(f74, conjecture, (! [I1,L1,I2,L2] : ((~ (int_less(I1,int_0)) & (all_trees1(I1,L1) & (~ (int_less(I2,int_0)) & all_trees1(I2,L2)))) => (! [L11] : (distinct(tree,t2tb1(L11)) => (! [X,X1] : (L11 = tb2t1(cons(tree,t2tb2(X),t2tb1(X1))) => (distinct(tree,t2tb1(X1)) => (! [O] : ((distinct(tree,t2tb1(O)) & (! [T] : (mem(tree,t2tb2(T),t2tb1(O)) <=> (? [L,R] : (T = node1(L,R) & (mem(tree,t2tb2(L),t2tb1(X1)) & mem(tree,t2tb2(R),t2tb1(L2)))))))) => (distinct(tree,t2tb1(L2)) => (! [O1] : ((distinct(tree,t2tb1(O1)) & (! [T] : (mem(tree,t2tb2(T),t2tb1(O1)) <=> (? [R] : (T = node1(X,R) & mem(tree,t2tb2(R),t2tb1(L2))))))) => distinct(tree,infix_plpl(tree,t2tb1(O1),t2tb1(O))))))))))))))), file('input', wP_parameter_combine)).
+fof(f74_neg, negated_conjecture, ~((! [I1,L1,I2,L2] : ((~ (int_less(I1,int_0)) & (all_trees1(I1,L1) & (~ (int_less(I2,int_0)) & all_trees1(I2,L2)))) => (! [L11] : (distinct(tree,t2tb1(L11)) => (! [X,X1] : (L11 = tb2t1(cons(tree,t2tb2(X),t2tb1(X1))) => (distinct(tree,t2tb1(X1)) => (! [O] : ((distinct(tree,t2tb1(O)) & (! [T] : (mem(tree,t2tb2(T),t2tb1(O)) <=> (? [L,R] : (T = node1(L,R) & (mem(tree,t2tb2(L),t2tb1(X1)) & mem(tree,t2tb2(R),t2tb1(L2)))))))) => (distinct(tree,t2tb1(L2)) => (! [O1] : ((distinct(tree,t2tb1(O1)) & (! [T] : (mem(tree,t2tb2(T),t2tb1(O1)) <=> (? [R] : (T = node1(X,R) & mem(tree,t2tb2(R),t2tb1(L2))))))) => distinct(tree,infix_plpl(tree,t2tb1(O1),t2tb1(O)))))))))))))))), inference(negated_conjecture, [status(cth)], [f74])).
+fof(f74_nnf, plain, ? [I1,L1,I2,L2] : (((~(int_less(I1,int_0)) & (all_trees1(I1,L1) & (~(int_less(I2,int_0)) & all_trees1(I2,L2)))) & ? [L11] : ((distinct(tree,t2tb1(L11)) & ? [X,X1] : ((L11 = tb2t1(cons(tree,t2tb2(X),t2tb1(X1))) & (distinct(tree,t2tb1(X1)) & ? [O] : (((distinct(tree,t2tb1(O)) & ! [T] : (((~(mem(tree,t2tb2(T),t2tb1(O))) | ? [L,R] : ((T = node1(L,R) & (mem(tree,t2tb2(L),t2tb1(X1)) & mem(tree,t2tb2(R),t2tb1(L2)))))) & (mem(tree,t2tb2(T),t2tb1(O)) | ! [L,R] : ((T != node1(L,R) | (~(mem(tree,t2tb2(L),t2tb1(X1))) | ~(mem(tree,t2tb2(R),t2tb1(L2)))))))))) & (distinct(tree,t2tb1(L2)) & ? [O1] : (((distinct(tree,t2tb1(O1)) & ! [T] : (((~(mem(tree,t2tb2(T),t2tb1(O1))) | ? [R] : ((T = node1(X,R) & mem(tree,t2tb2(R),t2tb1(L2))))) & (mem(tree,t2tb2(T),t2tb1(O1)) | ! [R] : ((T != node1(X,R) | ~(mem(tree,t2tb2(R),t2tb1(L2))))))))) & ~(distinct(tree,infix_plpl(tree,t2tb1(O1),t2tb1(O)))))))))))))))), inference(nnf_transformation, [status(thm)], [f74_neg])).
+fof(f74_sk, plain, ! [T,X12,X13,X14,X16] : (((~(int_less(sk9,int_0)) & (all_trees1(sk9,sk10) & (~(int_less(sk11,int_0)) & all_trees1(sk11,sk12)))) & (distinct(tree,t2tb1(sk13)) & (sk13 = tb2t1(cons(tree,t2tb2(sk14),t2tb1(sk15))) & (distinct(tree,t2tb1(sk15)) & ((distinct(tree,t2tb1(sk16)) & ((~(mem(tree,t2tb2(T),t2tb1(sk16))) | (T = node1(sk17(T),sk18(T)) & (mem(tree,t2tb2(sk17(T)),t2tb1(sk15)) & mem(tree,t2tb2(sk18(T)),t2tb1(sk12))))) & (mem(tree,t2tb2(T),t2tb1(sk16)) | (T != node1(X12,X13) | (~(mem(tree,t2tb2(X12),t2tb1(sk15))) | ~(mem(tree,t2tb2(X13),t2tb1(sk12)))))))) & (distinct(tree,t2tb1(sk12)) & ((distinct(tree,t2tb1(sk19)) & ((~(mem(tree,t2tb2(X14),t2tb1(sk19))) | (X14 = node1(sk14,sk20(X14)) & mem(tree,t2tb2(sk20(X14)),t2tb1(sk12)))) & (mem(tree,t2tb2(X14),t2tb1(sk19)) | (X14 != node1(sk14,X16) | ~(mem(tree,t2tb2(X16),t2tb1(sk12))))))) & ~(distinct(tree,infix_plpl(tree,t2tb1(sk19),t2tb1(sk16)))))))))))), inference(skolemisation, [status(esa), new_symbols(skolem, [sk9,sk10,sk11,sk12,sk13,sk14,sk15,sk16,sk17,sk18,sk19,sk20])], [f74_nnf])).
+cnf(c113, plain, distinct(tree,t2tb1(sk19)), inference(cnf_transformation, [status(esa)], [f74_sk])).
+fof(sdef17, definition, (spl17 <=> (t2tb1(sk16) = nil(tree))), introduced(definition, [new_symbols(naming, [spl17])], [avatar_definition])).
+cnf(p159, plain, (t2tb1(sk16) = nil(tree) | ~spl17), inference(avatar_component_clause, [status(thm)], [sdef17])).
+cnf(c117, plain, ~distinct(tree,infix_plpl(tree,t2tb1(sk19),t2tb1(sk16))), inference(cnf_transformation, [status(esa)], [f74_sk])).
+fof(f23, axiom, (! [A,L] : infix_plpl(A,L,nil(A)) = L), file('input', append_l_nil)).
+fof(f23_nnf, plain, ! [A,L] : (infix_plpl(A,L,nil(A)) = L), inference(nnf_transformation, [status(thm)], [f23])).
+fof(f23_sk, plain, ! [A,L] : (infix_plpl(A,L,nil(A)) = L), inference(skolemisation, [status(esa)], [f23_nnf])).
+cnf(c27, plain, infix_plpl(X0,X1,nil(X0)) = X1, inference(cnf_transformation, [status(esa)], [f23_sk])).
+cnf(p697_f0, plain, (~distinct(tree,infix_plpl(tree,t2tb1(sk19),nil(tree))) | ~spl17), inference(superposition, [status(thm)], [p159, c117])).
+cnf(p697, plain, (~distinct(tree,t2tb1(sk19)) | ~spl17), inference(demodulation, [status(thm)], [p697_f0, c27])).
+cnf(p698, plain, ($false | ~spl17), inference(resolution, [status(thm)], [c113, p697])).
+cnf(sct45, plain, (~spl17), inference(avatar_contradiction_clause, [status(thm)], [p698])).
+fof(f70, axiom, (! [J] : t2tb2(tb2t2(J)) = J), file('input', bridgeR2)).
+fof(f70_nnf, plain, ! [J] : (t2tb2(tb2t2(J)) = J), inference(nnf_transformation, [status(thm)], [f70])).
+fof(f70_sk, plain, ! [J] : (t2tb2(tb2t2(J)) = J), inference(skolemisation, [status(esa)], [f70_nnf])).
+cnf(c90, plain, t2tb2(tb2t2(X0)) = X0, inference(cnf_transformation, [status(esa)], [f70_sk])).
+fof(f68, axiom, (! [X] : sort1(tree,t2tb2(X))), file('input', t2tb_sort2)).
+fof(f68_nnf, plain, ! [X] : (sort1(tree,t2tb2(X))), inference(nnf_transformation, [status(thm)], [f68])).
+fof(f68_sk, plain, ! [X] : (sort1(tree,t2tb2(X))), inference(skolemisation, [status(esa)], [f68_nnf])).
+cnf(c88, plain, sort1(tree,t2tb2(X0)), inference(cnf_transformation, [status(esa)], [f68_sk])).
+fof(sdef6, definition, (spl6 <=> (t2tb1(sk15) = nil(tree))), introduced(definition, [new_symbols(naming, [spl6])], [avatar_definition])).
+cnf(p135, plain, (t2tb1(sk15) = nil(tree) | ~spl6), inference(avatar_component_clause, [status(thm)], [sdef6])).
+cnf(c109, plain, ~mem(tree,t2tb2(X8),t2tb1(sk16)) | mem(tree,t2tb2(sk17(X8)),t2tb1(sk15)), inference(cnf_transformation, [status(esa)], [f74_sk])).
+cnf(p250, plain, (~mem(tree,t2tb2(X0),t2tb1(sk16)) | mem(tree,t2tb2(sk17(X0)),nil(tree)) | ~spl6), inference(superposition, [status(thm)], [p135, c109])).
+fof(f19, axiom, (! [A,X] : (sort1(A,X) => (~ (mem(A,X,nil(A))) & (! [X1,X2] : (sort1(A,X1) => (mem(A,X,cons(A,X1,X2)) <=> (X = X1 | mem(A,X,X2)))))))), file('input', mem_def)).
+fof(f19_nnf, plain, ! [A,X] : ((~(sort1(A,X)) | (~(mem(A,X,nil(A))) & ! [X1,X2] : ((~(sort1(A,X1)) | ((~(mem(A,X,cons(A,X1,X2))) | (X = X1 | mem(A,X,X2))) & (mem(A,X,cons(A,X1,X2)) | (X != X1 & ~(mem(A,X,X2)))))))))), inference(nnf_transformation, [status(thm)], [f19])).
+fof(f19_sk, plain, ! [A,X,X1,X2] : ((~(sort1(A,X)) | (~(mem(A,X,nil(A))) & (~(sort1(A,X1)) | ((~(mem(A,X,cons(A,X1,X2))) | (X = X1 | mem(A,X,X2))) & (mem(A,X,cons(A,X1,X2)) | (X != X1 & ~(mem(A,X,X2))))))))), inference(skolemisation, [status(esa)], [f19_nnf])).
+cnf(c19, plain, ~sort1(X0,X1) | ~mem(X0,X1,nil(X0)), inference(cnf_transformation, [status(esa)], [f19_sk])).
+cnf(p328, plain, (~mem(tree,t2tb2(X0),t2tb1(sk16)) | ~sort1(tree,t2tb2(sk17(X0))) | ~spl6), inference(resolution, [status(thm)], [p250, c19])).
+cnf(p329, plain, (~mem(tree,t2tb2(X0),t2tb1(sk16)) | ~spl6), inference(resolution, [status(thm)], [c88, p328])).
+cnf(p355, plain, (~mem(tree,X0,t2tb1(sk16)) | ~spl6), inference(superposition, [status(thm)], [c90, p329])).
+fof(sdef26, definition, (spl26 <=> (mem(tree,sk2(tree,t2tb1(sk16)),t2tb1(sk16)))), introduced(definition, [new_symbols(naming, [spl26])], [avatar_definition])).
+cnf(p175, plain, (mem(tree,sk2(tree,t2tb1(sk16)),t2tb1(sk16)) | ~spl26), inference(avatar_component_clause, [status(thm)], [sdef26])).
+cnf(p801, plain, ($false | ~spl6 | ~spl26), inference(resolution, [status(thm)], [p355, p175])).
+cnf(sct62, plain, (~spl6 | ~spl26), inference(avatar_contradiction_clause, [status(thm)], [p801])).
+fof(sdef174, definition, (spl174 <=> (mem(tree,sk3(tree,t2tb1(sk13)),t2tb1(sk15)))), introduced(definition, [new_symbols(naming, [spl174])], [avatar_definition])).
+cnf(p1022, plain, (mem(tree,sk3(tree,t2tb1(sk13)),t2tb1(sk15)) | ~spl174), inference(avatar_component_clause, [status(thm)], [sdef174])).
+cnf(c49, plain, ~def0(X0,X1) | X1 = cons(X0,sk3(X0,X1),sk4(X0,X1)), inference(cnf_transformation, [status(esa)], [f33_sk])).
+cnf(p128, plain, (t2tb1(sk13) = cons(tree,sk3(tree,t2tb1(sk13)),sk4(tree,t2tb1(sk13))) | ~spl2), inference(resolution, [status(thm)], [p122, c49])).
+fof(f17, axiom, (! [A,U,U1] : cons_proj_21(A,cons(A,U,U1)) = U1), file('input', cons_proj_2_def1)).
+fof(f17_nnf, plain, ! [A,U,U1] : (cons_proj_21(A,cons(A,U,U1)) = U1), inference(nnf_transformation, [status(thm)], [f17])).
+fof(f17_sk, plain, ! [A,U,U1] : (cons_proj_21(A,cons(A,U,U1)) = U1), inference(skolemisation, [status(esa)], [f17_nnf])).
+cnf(c17, plain, cons_proj_21(X0,cons(X0,X1,X2)) = X2, inference(cnf_transformation, [status(esa)], [f17_sk])).
+cnf(p456, plain, (cons_proj_21(tree,t2tb1(sk13)) = sk4(tree,t2tb1(sk13)) | ~spl2), inference(superposition, [status(thm)], [p128, c17])).
+cnf(c47, plain, ~def0(X0,X1) | ~mem(X0,sk3(X0,X1),sk4(X0,X1)), inference(cnf_transformation, [status(esa)], [f33_sk])).
+cnf(c105, plain, sk13 = tb2t1(cons(tree,t2tb2(sk14),t2tb1(sk15))), inference(cnf_transformation, [status(esa)], [f74_sk])).
+fof(f67, axiom, (! [J] : t2tb1(tb2t1(J)) = J), file('input', bridgeR1)).
+fof(f67_nnf, plain, ! [J] : (t2tb1(tb2t1(J)) = J), inference(nnf_transformation, [status(thm)], [f67])).
+fof(f67_sk, plain, ! [J] : (t2tb1(tb2t1(J)) = J), inference(skolemisation, [status(esa)], [f67_nnf])).
+cnf(c87, plain, t2tb1(tb2t1(X0)) = X0, inference(cnf_transformation, [status(esa)], [f67_sk])).
+cnf(p241, plain, t2tb1(sk13) = cons(tree,t2tb2(sk14),t2tb1(sk15)), inference(superposition, [status(thm)], [c105, c87])).
+cnf(p254, plain, cons_proj_21(tree,t2tb1(sk13)) = t2tb1(sk15), inference(superposition, [status(thm)], [p241, c17])).
+cnf(p1099_f0, plain, (~def0(tree,t2tb1(sk13)) | ~mem(tree,sk3(tree,t2tb1(sk13)),cons_proj_21(tree,t2tb1(sk13))) | ~spl2), inference(superposition, [status(thm)], [p456, c47])).
+cnf(p1099, plain, (~def0(tree,t2tb1(sk13)) | ~mem(tree,sk3(tree,t2tb1(sk13)),t2tb1(sk15)) | ~spl2), inference(demodulation, [status(thm)], [p1099_f0, p254])).
+cnf(p1100, plain, (~mem(tree,sk3(tree,t2tb1(sk13)),t2tb1(sk15)) | ~spl2), inference(resolution, [status(thm)], [p122, p1099])).
+cnf(p1101, plain, ($false | ~spl2 | ~spl174), inference(resolution, [status(thm)], [p1022, p1100])).
+cnf(sct80, plain, (~spl2 | ~spl174), inference(avatar_contradiction_clause, [status(thm)], [p1101])).
+cnf(c107, plain, distinct(tree,t2tb1(sk16)), inference(cnf_transformation, [status(esa)], [f74_sk])).
+cnf(c108, plain, ~mem(tree,t2tb2(X8),t2tb1(sk16)) | X8 = node1(sk17(X8),sk18(X8)), inference(cnf_transformation, [status(esa)], [f74_sk])).
+cnf(p116, plain, ~mem(tree,X0,t2tb1(sk16)) | tb2t2(X0) = node1(sk17(tb2t2(X0)),sk18(tb2t2(X0))), inference(superposition, [status(thm)], [c90, c108])).
+fof(f34, axiom, (! [A,L1,L2] : (distinct(A,L1) => (distinct(A,L2) => ((! [X] : (sort1(A,X) => (mem(A,X,L1) => ~ (mem(A,X,L2))))) => distinct(A,infix_plpl(A,L1,L2)))))), file('input', distinct_append)).
+fof(f34_nnf, plain, ! [A,L1,L2] : ((~(distinct(A,L1)) | (~(distinct(A,L2)) | (? [X] : ((sort1(A,X) & (mem(A,X,L1) & mem(A,X,L2)))) | distinct(A,infix_plpl(A,L1,L2)))))), inference(nnf_transformation, [status(thm)], [f34])).
+fof(f34_sk, plain, ! [A,L1,L2] : ((~(distinct(A,L1)) | (~(distinct(A,L2)) | ((sort1(A,sk5(A,L1,L2)) & (mem(A,sk5(A,L1,L2),L1) & mem(A,sk5(A,L1,L2),L2))) | distinct(A,infix_plpl(A,L1,L2)))))), inference(skolemisation, [status(esa), new_symbols(skolem, [sk5])], [f34_nnf])).
+cnf(c52, plain, ~distinct(X0,X1) | ~distinct(X0,X2) | distinct(X0,infix_plpl(X0,X1,X2)) | mem(X0,sk5(X0,X1,X2),X2), inference(cnf_transformation, [status(esa)], [f34_sk])).
+cnf(p319, plain, tb2t2(sk5(tree,X0,t2tb1(sk16))) = node1(sk17(tb2t2(sk5(tree,X0,t2tb1(sk16)))),sk18(tb2t2(sk5(tree,X0,t2tb1(sk16))))) | ~distinct(tree,X0) | ~distinct(tree,t2tb1(sk16)) | distinct(tree,infix_plpl(tree,X0,t2tb1(sk16))), inference(resolution, [status(thm)], [p116, c52])).
+cnf(p320, plain, tb2t2(sk5(tree,X0,t2tb1(sk16))) = node1(sk17(tb2t2(sk5(tree,X0,t2tb1(sk16)))),sk18(tb2t2(sk5(tree,X0,t2tb1(sk16))))) | ~distinct(tree,X0) | distinct(tree,infix_plpl(tree,X0,t2tb1(sk16))), inference(resolution, [status(thm)], [c107, p319])).
+cnf(p701, plain, tb2t2(sk5(tree,t2tb1(sk19),t2tb1(sk16))) = node1(sk17(tb2t2(sk5(tree,t2tb1(sk19),t2tb1(sk16)))),sk18(tb2t2(sk5(tree,t2tb1(sk19),t2tb1(sk16))))) | ~distinct(tree,t2tb1(sk19)), inference(resolution, [status(thm)], [p320, c117])).
+cnf(p702, plain, tb2t2(sk5(tree,t2tb1(sk19),t2tb1(sk16))) = node1(sk17(tb2t2(sk5(tree,t2tb1(sk19),t2tb1(sk16)))),sk18(tb2t2(sk5(tree,t2tb1(sk19),t2tb1(sk16))))), inference(resolution, [status(thm)], [c113, p701])).
+fof(f59, axiom, (! [U,U1] : node_proj_11(node1(U,U1)) = U), file('input', node_proj_1_def1)).
+fof(f59_nnf, plain, ! [U,U1] : (node_proj_11(node1(U,U1)) = U), inference(nnf_transformation, [status(thm)], [f59])).
+fof(f59_sk, plain, ! [U,U1] : (node_proj_11(node1(U,U1)) = U), inference(skolemisation, [status(esa)], [f59_nnf])).
+cnf(c77, plain, node_proj_11(node1(X0,X1)) = X0, inference(cnf_transformation, [status(esa)], [f59_sk])).
+cnf(c114, plain, ~mem(tree,t2tb2(X14),t2tb1(sk19)) | X14 = node1(sk14,sk20(X14)), inference(cnf_transformation, [status(esa)], [f74_sk])).
+cnf(p113, plain, ~mem(tree,X0,t2tb1(sk19)) | tb2t2(X0) = node1(sk14,sk20(tb2t2(X0))), inference(superposition, [status(thm)], [c90, c114])).
+cnf(c51, plain, ~distinct(X0,X1) | ~distinct(X0,X2) | distinct(X0,infix_plpl(X0,X1,X2)) | mem(X0,sk5(X0,X1,X2),X1), inference(cnf_transformation, [status(esa)], [f34_sk])).
+cnf(p287, plain, tb2t2(sk5(tree,t2tb1(sk19),X0)) = node1(sk14,sk20(tb2t2(sk5(tree,t2tb1(sk19),X0)))) | ~distinct(tree,t2tb1(sk19)) | ~distinct(tree,X0) | distinct(tree,infix_plpl(tree,t2tb1(sk19),X0)), inference(resolution, [status(thm)], [p113, c51])).
+cnf(p288, plain, tb2t2(sk5(tree,t2tb1(sk19),X0)) = node1(sk14,sk20(tb2t2(sk5(tree,t2tb1(sk19),X0)))) | ~distinct(tree,X0) | distinct(tree,infix_plpl(tree,t2tb1(sk19),X0)), inference(resolution, [status(thm)], [c113, p287])).
+cnf(p579, plain, tb2t2(sk5(tree,t2tb1(sk19),t2tb1(sk16))) = node1(sk14,sk20(tb2t2(sk5(tree,t2tb1(sk19),t2tb1(sk16))))) | ~distinct(tree,t2tb1(sk16)), inference(resolution, [status(thm)], [p288, c117])).
+cnf(p580, plain, tb2t2(sk5(tree,t2tb1(sk19),t2tb1(sk16))) = node1(sk14,sk20(tb2t2(sk5(tree,t2tb1(sk19),t2tb1(sk16))))), inference(resolution, [status(thm)], [c107, p579])).
+cnf(p583, plain, node_proj_11(tb2t2(sk5(tree,t2tb1(sk19),t2tb1(sk16)))) = sk14, inference(superposition, [status(thm)], [p580, c77])).
+cnf(p708_f0, plain, node_proj_11(tb2t2(sk5(tree,t2tb1(sk19),t2tb1(sk16)))) = sk17(tb2t2(sk5(tree,t2tb1(sk19),t2tb1(sk16)))), inference(superposition, [status(thm)], [p702, c77])).
+cnf(p708, plain, sk14 = sk17(tb2t2(sk5(tree,t2tb1(sk19),t2tb1(sk16)))), inference(demodulation, [status(thm)], [p708_f0, p583])).
+cnf(p761_f0, plain, ~mem(tree,t2tb2(tb2t2(sk5(tree,t2tb1(sk19),t2tb1(sk16)))),t2tb1(sk16)) | mem(tree,t2tb2(sk14),t2tb1(sk15)), inference(superposition, [status(thm)], [p708, c109])).
+cnf(p761, plain, ~mem(tree,sk5(tree,t2tb1(sk19),t2tb1(sk16)),t2tb1(sk16)) | mem(tree,t2tb2(sk14),t2tb1(sk15)), inference(demodulation, [status(thm)], [p761_f0, c90])).
+cnf(p1132, plain, mem(tree,t2tb2(sk14),t2tb1(sk15)) | ~distinct(tree,t2tb1(sk19)) | ~distinct(tree,t2tb1(sk16)) | distinct(tree,infix_plpl(tree,t2tb1(sk19),t2tb1(sk16))), inference(resolution, [status(thm)], [p761, c52])).
+cnf(p1133, plain, mem(tree,t2tb2(sk14),t2tb1(sk15)) | ~distinct(tree,t2tb1(sk19)) | distinct(tree,infix_plpl(tree,t2tb1(sk19),t2tb1(sk16))), inference(resolution, [status(thm)], [c107, p1132])).
+cnf(p1134, plain, mem(tree,t2tb2(sk14),t2tb1(sk15)) | distinct(tree,infix_plpl(tree,t2tb1(sk19),t2tb1(sk16))), inference(resolution, [status(thm)], [c113, p1133])).
+cnf(p1135, plain, mem(tree,t2tb2(sk14),t2tb1(sk15)), inference(resolution, [status(thm)], [c117, p1134])).
+fof(sdef172, definition, (spl172 <=> (sk3(tree,t2tb1(sk13)) = t2tb2(sk14))), introduced(definition, [new_symbols(naming, [spl172])], [avatar_definition])).
+cnf(p1024, plain, (sk3(tree,t2tb1(sk13)) = t2tb2(sk14) | ~spl172), inference(avatar_component_clause, [status(thm)], [sdef172])).
+cnf(p1151, plain, (~def0(tree,t2tb1(sk13)) | ~mem(tree,t2tb2(sk14),sk4(tree,t2tb1(sk13))) | ~spl172), inference(superposition, [status(thm)], [p1024, c47])).
+cnf(p1152_f0, plain, (~def0(tree,t2tb1(sk13)) | ~mem(tree,t2tb2(sk14),cons_proj_21(tree,t2tb1(sk13))) | ~spl2 | ~spl172), inference(demodulation, [status(thm)], [p456, p1151])).
+cnf(p1152, plain, (~def0(tree,t2tb1(sk13)) | ~mem(tree,t2tb2(sk14),t2tb1(sk15)) | ~spl2 | ~spl172), inference(demodulation, [status(thm)], [p1152_f0, p254])).
+cnf(p1153, plain, (~mem(tree,t2tb2(sk14),t2tb1(sk15)) | ~spl2 | ~spl172), inference(resolution, [status(thm)], [p122, p1152])).
+cnf(p1154, plain, ($false | ~spl2 | ~spl172), inference(resolution, [status(thm)], [p1135, p1153])).
+cnf(sct86, plain, (~spl2 | ~spl172), inference(avatar_contradiction_clause, [status(thm)], [p1154])).
+cnf(c104, plain, distinct(tree,t2tb1(sk13)), inference(cnf_transformation, [status(esa)], [f74_sk])).
+cnf(c44, plain, ~distinct(X0,X1) | X1 = nil(X0) | def0(X0,X1) | X1 = cons(X0,sk2(X0,X1),nil(X0)), inference(cnf_transformation, [status(esa)], [f33_sk])).
+cnf(p118, plain, t2tb1(sk13) = nil(tree) | def0(tree,t2tb1(sk13)) | t2tb1(sk13) = cons(tree,sk2(tree,t2tb1(sk13)),nil(tree)), inference(resolution, [status(thm)], [c104, c44])).
+fof(sdef4, definition, (spl4 <=> (t2tb1(sk13) = cons(tree,sk2(tree,t2tb1(sk13)),nil(tree)))), introduced(definition, [new_symbols(naming, [spl4])], [avatar_definition])).
+cnf(ssp0, plain, (spl0 | spl2 | spl4), inference(avatar_split_clause, [status(thm)], [p118, sdef0, sdef2, sdef4])).
+cnf(p153, plain, t2tb1(sk16) = nil(tree) | def0(tree,t2tb1(sk16)) | t2tb1(sk16) = cons(tree,sk2(tree,t2tb1(sk16)),nil(tree)), inference(resolution, [status(thm)], [c107, c44])).
+fof(sdef21, definition, (spl21 <=> (t2tb1(sk16) = cons(tree,sk2(tree,t2tb1(sk16)),nil(tree)))), introduced(definition, [new_symbols(naming, [spl21])], [avatar_definition])).
+cnf(ssp13, plain, (spl17 | spl19 | spl21), inference(avatar_split_clause, [status(thm)], [p153, sdef17, sdef19, sdef21])).
+fof(sdef18, definition, (spl18 <=> (t2tb1(sk16) != nil(tree))), introduced(definition, [new_symbols(naming, [spl18])], [avatar_definition])).
+cnf(ssp14, plain, (spl17 | spl18), inference(avatar_split_clause, [status(thm)], [p159, sdef17, sdef18])).
+cnf(p155, plain, (t2tb1(sk16) = cons(tree,sk2(tree,t2tb1(sk16)),nil(tree)) | ~spl21), inference(avatar_component_clause, [status(thm)], [sdef21])).
+cnf(c21_pre, plain, ~sort1(X0,X1) | ~sort1(X0,X2) | mem(X0,X1,cons(X0,X2,X3)) | X1 != X2, inference(cnf_transformation, [status(esa)], [f19_sk])).
+cnf(c21, plain, ~sort1(X0,X2) | ~sort1(X0,X2) | mem(X0,X2,cons(X0,X2,X3)), inference(equality_resolution_with_deletion, [status(thm)], [c21_pre])).
+cnf(p20, plain, ~sort1(X0,X1) | mem(X0,X1,cons(X0,X1,X2)), inference(duplicate_literal_removal, [status(thm)], [c21])).
+cnf(p173, plain, (~sort1(tree,sk2(tree,t2tb1(sk16))) | mem(tree,sk2(tree,t2tb1(sk16)),t2tb1(sk16)) | ~spl21), inference(superposition, [status(thm)], [p155, p20])).
+fof(sdef24, definition, (spl24 <=> (~sort1(tree,sk2(tree,t2tb1(sk16))))), introduced(definition, [new_symbols(naming, [spl24])], [avatar_definition])).
+cnf(ssp20, plain, (~spl21 | spl24 | spl26), inference(avatar_split_clause, [status(thm)], [p173, sdef24, sdef26])).
+fof(f13, axiom, (! [A,V,V1] : nil(A) != cons(A,V,V1)), file('input', nil_Cons1)).
+fof(f13_nnf, plain, ! [A,V,V1] : (nil(A) != cons(A,V,V1)), inference(nnf_transformation, [status(thm)], [f13])).
+fof(f13_sk, plain, ! [A,V,V1] : (nil(A) != cons(A,V,V1)), inference(skolemisation, [status(esa)], [f13_nnf])).
+cnf(c13, plain, nil(X0) != cons(X0,X1,X2), inference(cnf_transformation, [status(esa)], [f13_sk])).
+cnf(p253, plain, nil(tree) != t2tb1(sk13), inference(superposition, [status(thm)], [p241, c13])).
+cnf(ssp45, plain, (spl1), inference(avatar_split_clause, [status(thm)], [p253, sdef1])).
+cnf(p158, plain, (t2tb1(sk16) != nil(tree) | ~spl18), inference(avatar_component_clause, [status(thm)], [sdef18])).
+cnf(p170, plain, (~sort1(tree,sk2(tree,t2tb1(sk16))) | ~spl24), inference(avatar_component_clause, [status(thm)], [sdef24])).
+cnf(c43, plain, ~distinct(X0,X1) | X1 = nil(X0) | def0(X0,X1) | sort1(X0,sk2(X0,X1)), inference(cnf_transformation, [status(esa)], [f33_sk])).
+cnf(p284, plain, (~distinct(tree,t2tb1(sk16)) | t2tb1(sk16) = nil(tree) | def0(tree,t2tb1(sk16)) | ~spl24), inference(resolution, [status(thm)], [p170, c43])).
+cnf(p285, plain, (t2tb1(sk16) = nil(tree) | def0(tree,t2tb1(sk16)) | ~spl24), inference(resolution, [status(thm)], [c107, p284])).
+cnf(p286, plain, (def0(tree,t2tb1(sk16)) | ~spl18 | ~spl24), inference(resolution, [status(thm)], [p158, p285])).
+cnf(ssp46, plain, (~spl18 | ~spl24 | spl19), inference(avatar_split_clause, [status(thm)], [p286, sdef19])).
+fof(sdef69, definition, (spl69 <=> (sort1(tree,sk3(tree,t2tb1(sk13))))), introduced(definition, [new_symbols(naming, [spl69])], [avatar_definition])).
+cnf(ssp59, plain, (spl68 | spl69), inference(avatar_split_clause, [status(thm)], [p462, sdef68, sdef69])).
+cnf(p465, plain, (~sort1(tree,sk3(tree,t2tb1(sk13))) | mem(tree,sk3(tree,t2tb1(sk13)),t2tb1(sk13)) | ~spl2), inference(superposition, [status(thm)], [p128, p20])).
+fof(sdef70, definition, (spl70 <=> (mem(tree,sk3(tree,t2tb1(sk13)),t2tb1(sk13)))), introduced(definition, [new_symbols(naming, [spl70])], [avatar_definition])).
+cnf(ssp60, plain, (~spl2 | spl68 | spl70), inference(avatar_split_clause, [status(thm)], [p465, sdef68, sdef70])).
+cnf(p291, plain, (t2tb1(sk16) = cons(tree,sk3(tree,t2tb1(sk16)),sk4(tree,t2tb1(sk16))) | ~spl19), inference(resolution, [status(thm)], [p157, c49])).
+cnf(p492, plain, (~sort1(tree,sk3(tree,t2tb1(sk16))) | mem(tree,sk3(tree,t2tb1(sk16)),t2tb1(sk16)) | ~spl19), inference(superposition, [status(thm)], [p291, p20])).
+cnf(p493, plain, (~sort1(tree,sk3(tree,t2tb1(sk16))) | ~spl6 | ~spl19), inference(resolution, [status(thm)], [p355, p492])).
+cnf(ssp65, plain, (~spl6 | ~spl19 | spl73), inference(avatar_split_clause, [status(thm)], [p493, sdef73])).
+cnf(p461, plain, (sort1(tree,sk3(tree,t2tb1(sk13))) | ~spl69), inference(avatar_component_clause, [status(thm)], [sdef69])).
+cnf(c20, plain, ~sort1(X0,X1) | ~sort1(X0,X2) | ~mem(X0,X1,cons(X0,X2,X3)) | X1 = X2 | mem(X0,X1,X3), inference(cnf_transformation, [status(esa)], [f19_sk])).
+cnf(p256, plain, ~sort1(tree,X0) | ~sort1(tree,t2tb2(sk14)) | ~mem(tree,X0,t2tb1(sk13)) | X0 = t2tb2(sk14) | mem(tree,X0,t2tb1(sk15)), inference(superposition, [status(thm)], [p241, c20])).
+cnf(p1012, plain, ~sort1(tree,X0) | ~mem(tree,X0,t2tb1(sk13)) | X0 = t2tb2(sk14) | mem(tree,X0,t2tb1(sk15)), inference(resolution, [status(thm)], [c88, p256])).
+cnf(p467, plain, (mem(tree,sk3(tree,t2tb1(sk13)),t2tb1(sk13)) | ~spl70), inference(avatar_component_clause, [status(thm)], [sdef70])).
+cnf(p1019, plain, (~sort1(tree,sk3(tree,t2tb1(sk13))) | sk3(tree,t2tb1(sk13)) = t2tb2(sk14) | mem(tree,sk3(tree,t2tb1(sk13)),t2tb1(sk15)) | ~spl70), inference(resolution, [status(thm)], [p1012, p467])).
+cnf(p1020, plain, (sk3(tree,t2tb1(sk13)) = t2tb2(sk14) | mem(tree,sk3(tree,t2tb1(sk13)),t2tb1(sk15)) | ~spl69 | ~spl70), inference(resolution, [status(thm)], [p461, p1019])).
+cnf(ssp155, plain, (~spl69 | ~spl70 | spl172 | spl174), inference(avatar_split_clause, [status(thm)], [p1020, sdef172, sdef174])).
+cnf(p120, plain, (t2tb1(sk13) = cons(tree,sk2(tree,t2tb1(sk13)),nil(tree)) | ~spl4), inference(avatar_component_clause, [status(thm)], [sdef4])).
+cnf(p1114, plain, (cons_proj_21(tree,t2tb1(sk13)) = nil(tree) | ~spl4), inference(superposition, [status(thm)], [p120, c17])).
+cnf(p1249, plain, (nil(tree) = t2tb1(sk15) | ~spl4), inference(superposition, [status(thm)], [p1114, p254])).
+cnf(ssp178, plain, (~spl4 | spl6), inference(avatar_split_clause, [status(thm)], [p1249, sdef6])).
+cnf(sat_ref, plain, $false, inference(avatar_sat_refutation, [status(thm)], [ssp0, ssp13, ssp14, ssp20, ssp45, ssp46, ssp59, ssp60, ssp65, ssp155, ssp178, sct0, sct34, sct40, sct45, sct62, sct80, sct86])).
+% SZS output end Proof for input

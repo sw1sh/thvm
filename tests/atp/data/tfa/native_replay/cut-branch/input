@@ -1,0 +1,9 @@
+tff(k_type,type,k:$int).
+tff(f_type,type,f:$int>$int).
+tff(power_type,type,power:($int*$int)>$int).
+tff(r_type,type,r:$o).
+tff(recurrence,axiom, ![X:$int,Y:$int] : ($product(Y,power(Y,X)) = power(Y,$sum(X,1)) | $less(X,0))).
+tff(instance,axiom,(power(2,f(k)) = k | r)).
+tff(bound,axiom,~ $less($sum(f(k),-1),0)).
+tff(negative,axiom,$product(2,power(2,$sum(f(k),-1))) != k).
+tff(goal,conjecture,r).

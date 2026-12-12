@@ -1,0 +1,46 @@
+tff(type_primeQ, type,
+    primeQ: $int > $o).
+tff(type_divisible, type,
+    divisible: ($int * $int) > $o).
+tff(type_mod, type,
+    mod: ($int * $int) > $int).
+tff(type_gCD, type,
+    gCD: ($int * $int) > $int).
+tff(range_mod, axiom,
+    ! [X0: $int, X1: $int] : $lesseq(0, mod(X0, X1))).
+tff(range_gCD, axiom,
+    ! [X0: $int, X1: $int] : $lesseq(0, gCD(X0, X1))).
+tff(definition_primeQ, axiom,
+    ! [X0: $int] : ($lesseq(0, X0) => (primeQ(X0) <=> ($lesseq(2, X0) & ! [X1: $int] : ($lesseq(0, X1) => (divisible(X0, X1) => ((X1 = 1) | (X1 = X0)))))))).
+tff(euclidLemma, axiom,
+    ! [X0: $int] : ($lesseq(0, X0) => ! [X1: $int] : ($lesseq(0, X1) => ! [X2: $int] : ($lesseq(0, X2) => (primeQ(X0) => ((mod($product(X1, X2), X0) = 0) => ((mod(X1, X0) = 0) | (mod(X2, X0) = 0)))))))).
+tff(primeCancellation, axiom,
+    ! [X0: $int] : ($lesseq(0, X0) => ! [X1: $int] : ($lesseq(0, X1) => ! [X2: $int] : ($lesseq(0, X2) => (primeQ(X0) => ($lesseq(1, X1) => ($less(X1, X0) => ((mod($product(X1, X2), X0) = 0) => (mod(X2, X0) = 0))))))))).
+tff(divisibleSelf, axiom,
+    ! [X0: $int] : ($lesseq(0, X0) => divisible(X0, X0))).
+tff(definition_divisible, axiom,
+    ! [X0: $int] : ($lesseq(0, X0) => ! [X1: $int] : ($lesseq(0, X1) => (divisible(X0, X1) <=> (mod(X0, X1) = 0))))).
+tff(divisibleMultiple, axiom,
+    ! [X0: $int] : ($lesseq(0, X0) => ! [X1: $int] : ($lesseq(0, X1) => ! [X2: $int] : ($lesseq(0, X2) => (divisible(X0, X1) => divisible($product(X0, X2), X1)))))).
+tff(divisibleAddition, axiom,
+    ! [X0: $int] : ($lesseq(0, X0) => ! [X1: $int] : ($lesseq(0, X1) => ! [X2: $int] : ($lesseq(0, X2) => (divisible(X0, X2) => (divisible(X1, X2) => divisible($sum(X0, X1), X2))))))).
+tff(divisibleCancellation, axiom,
+    ! [X0: $int] : ($lesseq(0, X0) => ! [X1: $int] : ($lesseq(0, X1) => ! [X2: $int] : ($lesseq(0, X2) => (divisible($sum(X0, X1), X2) => (divisible(X0, X2) => divisible(X1, X2))))))).
+tff(gcdDividesFirst, axiom,
+    ! [X0: $int] : ($lesseq(0, X0) => ! [X1: $int] : ($lesseq(0, X1) => divisible(X0, gCD(X0, X1))))).
+tff(gcdDividesSecond, axiom,
+    ! [X0: $int] : ($lesseq(0, X0) => ! [X1: $int] : ($lesseq(0, X1) => divisible(X1, gCD(X0, X1))))).
+tff(gcdGreatest, axiom,
+    ! [X0: $int] : ($lesseq(0, X0) => ! [X1: $int] : ($lesseq(0, X1) => ! [X2: $int] : ($lesseq(0, X2) => (divisible(X0, X2) => (divisible(X1, X2) => divisible(gCD(X0, X1), X2))))))).
+tff(divisorsBelowSquareRoot, axiom,
+    ! [X0: $int] : ($lesseq(0, X0) => ! [X1: $int] : ($lesseq(0, X1) => ($lesseq(2, X0) => ($less(X0, $product(X1, X1)) => (! [X2: $int] : ($lesseq(0, X2) => ($less(X2, X1) => (divisible(X0, X2) => ((X2 = 1) | (X2 = X0))))) => ! [X2: $int] : ($lesseq(0, X2) => (divisible(X0, X2) => ((X2 = 1) | (X2 = X0)))))))))).
+tff(multiplicationZeroRight, axiom,
+    ! [X0: $int] : ($lesseq(0, X0) => ($product(X0, 0) = 0))).
+tff(multiplicationZeroLeft, axiom,
+    ! [X0: $int] : ($lesseq(0, X0) => ($product(0, X0) = 0))).
+tff(multiplicationOneRight, axiom,
+    ! [X0: $int] : ($lesseq(0, X0) => ($product(X0, 1) = X0))).
+tff(multiplicationOneLeft, axiom,
+    ! [X0: $int] : ($lesseq(0, X0) => ($product(1, X0) = X0))).
+tff(conjecture, conjecture,
+    ! [X0: $int] : ($lesseq(0, X0) => ! [X1: $int] : ($lesseq(0, X1) => (primeQ(X0) => (divisible($product(X1, X1), X0) => divisible(X1, X0)))))).

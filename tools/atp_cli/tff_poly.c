@@ -8,14 +8,16 @@
 // times a product of atoms (variables and terms whose head is not $sum,
 // $uminus or $product), atoms and monomials in a fixed order, like terms
 // collected.  $to_rat and $to_real of an integer polynomial distribute,
-// since they are ring homomorphisms.  An equation s = t becomes P = N and
-// a comparison s < t becomes N < P, where t - s = P - N with P and N the
-// monomials of positive and of negative coefficient (with monomials of one
-// sign, each stays on the side it came from), the difference divided by
-// the gcd of its coefficients; one whose difference is a numeral is
-// decided, and so is an integer equation whose constant the gcd does not
-// divide.  A side whose polynomial that leaves as it was, written as a sum
-// of distinct monomials, keeps its order, so that an axiom and a
+// since they are ring homomorphisms.  An equation s = t keeps each
+// nonconstant monomial of s - t with the side that contributes its
+// surviving coefficient, so a definition f(X) = t stays a rewrite rule
+// for f(X). A comparison s < t becomes N < P, where t - s = P - N with P
+// and N the monomials of positive and of negative coefficient (with
+// monomials of one sign, each stays on the side it came from); the
+// difference is divided by the gcd of its coefficients, one whose
+// difference is a numeral is decided, and so is an integer equation whose
+// constant the gcd does not divide.  A side left as it was, written as a
+// sum of distinct monomials, keeps its order, so that an axiom and a
 // conjecture written alike still match; every other one is rendered in the
 // canonical order.  An existential with a solved form ? [X] : (X = t & F)
 // becomes F[X := t].  So a conjecture that is a polynomial identity folds
@@ -135,14 +137,18 @@ static TnPoly *tn_const(int s, TaNum c) {
   return p;
 }
 
-static TnPoly *tn_atom(int s, I10Term *a) {
+static TnPoly *tn_atom_key(int s, I10Term *a, const char *key) {
   TnPoly *p = tn_new(s, 1);
   I10Term **as = (I10Term **)i10_alloc(sizeof(I10Term *));
   const char **ks = (const char **)i10_alloc(sizeof(char *));
   as[0] = a;
-  ks[0] = tn_key(a);
+  ks[0] = key;
   p->m[p->n++] = tn_mono(tn_num(s, 1), as, ks, 1);
   return p;
+}
+
+static TnPoly *tn_atom(int s, I10Term *a) {
+  return tn_atom_key(s, a, tn_key(a));
 }
 
 static TaNum tn_arith(int op, int s, TaNum a, TaNum b) {
@@ -439,12 +445,13 @@ static int tn_coef_sign(const TnPoly *p, const TnMono *m) {
   return 0;
 }
 
-// d = L - R as the two sides L and R.  With monomials of both signs, L
-// holds the positive ones and R the negative ones, negated: the canonical
-// form.  Otherwise each monomial stays on the side it came from, l (whose
-// polynomial is pl) or the other, so f(X) = -X keeps its shape.  The numeral
-// goes to a side without other monomials, else to the side its sign gives.
-static void tn_sides(const TnPoly *d, const TnPoly *pl, TnPoly **lp, TnPoly **rp) {
+// d = L - R as the two sides L and R.  With monomials of both signs, and
+// unless keep, L holds the positive ones and R the negative ones, negated:
+// the canonical form.  Otherwise each monomial stays on the side it came
+// from, l (whose polynomial is pl) or the other, so f(X) = -X keeps its
+// shape.  The numeral goes to a side without other monomials, else to the
+// side its sign gives.
+static void tn_sides(const TnPoly *d, const TnPoly *pl, int keep, TnPoly **lp, TnPoly **rp) {
   int np = 0, nn = 0;
   for (int i = 0; i < d->n; i++) {
     if (d->m[i]->n > 0) {
@@ -452,7 +459,7 @@ static void tn_sides(const TnPoly *d, const TnPoly *pl, TnPoly **lp, TnPoly **rp
       nn += d->m[i]->c.n < 0;
     }
   }
-  int canon = np > 0 && nn > 0;
+  int canon = !keep && np > 0 && nn > 0;
   TnPoly *l = tn_new(d->s, d->n), *r = tn_new(d->s, d->n);
   const TnMono *k = NULL;
   for (int i = 0; i < d->n; i++) {
@@ -525,7 +532,7 @@ static I10Form *tn_eq(int neg, const I10Term *l, const I10Term *r, int s) {
     }
   }
   TnPoly *lp, *rp;
-  tn_sides(d, pl, &lp, &rp);
+  tn_sides(d, pl, 1, &lp, &rp);
   if (!tn_same(pl, lp) || !tn_same(tn_poly(r, s), rp)) {
     return i10_flit(i10_lit(neg, i10_atom(1, tn_render(lp, 0, NULL), tn_render(rp, 0, NULL))));
   }
@@ -541,7 +548,7 @@ static I10Form *tn_less(const I10Term *a, const I10Term *b, int s) {
   }
   d = tn_primitive(d);
   TnPoly *pp, *np, *pa = tn_poly(a, s);
-  tn_sides(d, pb, &pp, &np);
+  tn_sides(d, pb, 0, &pp, &np);
   if (!tn_same(pa, np) || !tn_same(pb, pp)) {
     return ta_pred(s, TA_LESS, tn_render(np, 0, NULL), tn_render(pp, 0, NULL));
   }

@@ -44,7 +44,7 @@ Conventions:
 | `nwc=N` (non-unit weighting) | GAP | none | Multiplies non-unit clause weight by N.  Bias toward unit-clause picks.  HIGH-VALUE PORT TARGET. |
 | `kws=inv_precedence` | `"KboWeightScheme" -> "InvPrecedence"` | `wl/THVMLink/CSource/thvmlink_atp.c` args[29] | PORTED.  Derives per-symbol KBO weight from AutoPrecedence (weight = `max_prec - prec(sym) + 1`) when SymbolWeights is not provided.  Probe @ TC=60s combining `ReverseFrequency` + `InvPrecedence` + `GroundJoin` + `BackwardDemod` + `RHSInterreduce` + `UnfailingCP` cracked 0/6 of the residual NotableTheorems; needs `nwc=N` + `spb=*` companions for the full Vampire shape. |
 | `kws=<scheme>` | `--kws=<scheme>` (CLI), the in-process lane field `kws` | `tools/atp_cli/pr_transforms.c::pr_kws` | PORTED from Kernel/KBO.cpp weightsFromOpts for the completion engine: `const`, `precedence`, `inv-precedence`, `arity`, `inv-arity`, `arity-sq`, `inv-arity-sq`, `frequency`, `inv-frequency`.  `kws=precedence` weighs a symbol by its precedence rank plus one, after `--sym-prec` sets the precedence. |
-| `kmz=on` | `--kmz` (CLI), the in-process lane field `kmz` | `tools/atp_cli/pr_transforms.c::pr_kws` | PORTED: kbo_max_zero gives the precedence-maximal symbol weight 0 when it is unary (KBO admits weight 0 only there; Vampire's guard is arity != 0).  It comes with `kws=precedence` and `sp=unary_frequency` or `unary_first` in Vampire's lrs+10 UEQ strategies, which the in-process lane `kws-prec` follows. |
+| `kmz=on` | CLI `--kmz`, standalone `kws-prec-kmz` lane, or clausal `cfg:...,kmz=1` | `tools/atp_cli/pr_transforms.c::pr_kws`, `tools/atp_cli/fof_split.c::fof_kbo_max_zero` | Vampire's rule gives the precedence-maximal function weight 0 when it has positive arity. The scheduled `kws-prec` lane uses the unary restriction. |
 | `spb=goal_then_units` | GAP | none | LITERAL selection priority: goal literals first, then units, then others.  Appeared 38× in wins, second-most common spb after `intro`/`goal`. |
 | `spb=goal` | `--spb-prec` (CLI) | `src/atp/precedence.c::atp_vampire_precedence_g` | PORTED as the precedence boost Vampire implements (Kernel/Ordering.cpp BoostWrapper: goal symbols outrank the rest, the `sp=` scheme ranking inside each band).  Load-bearing for the `otter-lpo` lane. |
 | `sp=arity` / `const_min` / `const_max` / `const_frequency` / `unary_first` / `unary_frequency` / `occurrence` | `--sym-prec=<scheme>` (CLI) | `src/atp/precedence.c::atp_vampire_precedence_g` | PORTED from sortAuxBySymbolPrecedence; tie-break is the label id (the .pr signature is alphabetized, Vampire uses first occurrence). |
@@ -63,14 +63,26 @@ Conventions:
 | forward demodulation of the generated clause (`SaturationAlgorithm::forwardSimplify` in `doUnprocessedLoop`, SaturationAlgorithm.cpp:1186-1212 at v5.0.1) | `--otter-raw` (CLI) | `src/atp/otter.c`, `src/atp/cp_heap.c` (`AtpState.cp_raw`) | Vampire demodulates the generating inference's conclusion itself, once, against the simplification set as it grows during the batch, and activates the retained clause as it stands.  The Otter replay and the selection normalize start from each CP's raw overlap instead of its push-time treated pair (which hid the raw overlap from the batch's own passive demodulators).  Armed in `otter-lpo` / `otter-lpo-cmin`. |
 | backward demodulation under the run's ordering (`BackwardDemodulation.cpp:138` at v5.0.1: every instance checked with `compareUnidirectional`; subterms visited pre-order, `Kernel/TermIterators.cpp:236`) | `--ir-run-order` (CLI) | `src/atp/wm_drain.c::thvm_atp_interreduce` | Interreduction rewrites an older rule's sides by the new rules leftmost-outermost from the root and checks each unorientable-equation instance with the run's ordering.  The FT slice walk it replaces checks those instances with KBO even under `--ord=lpo`. |
 | age queue (derivation depth) | `--age-depth` (CLI) | `src/atp/cp_heap.c` FIFO dimension | AgeQueue::lessThan: depth, then weight; age pick first. |
-| LRS age+weight limits | `--lrs-age` (CLI) | `src/atp/cp_heap.c::atp_lrs_recompute_horizon` | exceedsAllLimits: prune only CPs beyond both reaches. |
+| LRS age+weight limits | `--lrs-age` (CLI) | `src/atp/cp_heap.c::atp_lrs_recompute_horizon` | exceedsAllLimits: prune only CPs beyond both reaches.  The age picks reach `ceil(k / (a + w))` of the `k` predicted selections and the weight picks the rest, each as the k-th smallest key over the whole queue; Vampire simulates the selections over both queues at once (PassiveClauseContainer::updateLimits), so a clause one queue takes is not counted again by the other. |
+| `lwlo=on` (lrs_weight_limit_only) | `--lrs-lwlo` (CLI), the in-process lane field `lrs_lwlo` | `src/atp/cp_heap.c::atp_lrs_recompute_horizon` | AWPassiveClauseContainer::setLimitsFromSimulation: the age limit is 0, so a CP is kept only within the weight picks' reach. |
+| `lpd=on` (lrs_preemptive_deletes, Vampire's default) | `--lrs-lpd` (CLI), the in-process lane field `lrs_lpd` | `src/atp/cp_heap.c::atp_lrs_preempt`, `src/atp/step.c::sw_form_push_ft_try`, `src/atp/cp_push.c` | Once the limits are active, superposition skips a clause over every limit, from a weight bound before building it or after (Superposition.cpp:215-278, 323-338, 488-492), whatever `lpd`; `lpd` adds the same check on every new clause before forward simplification (SaturationAlgorithm.cpp:910).  Every new unit equation is a superposition, so `--lrs-lpd` ports both, and a Vampire LRS strategy maps to it with either `lpd` value.  A CP whose raw node count exceeds the weight limit is discarded before its treatment: at formation on the flatterm route (the substitution's count, before the pair is built), at push on the Term route.  Only under the symbol-count weight (`CriticalPairWeight` Add), where the raw count bounds the priority from below.  A discarded pair is lost, like a pruned one, so a saturation then claims no model.  `tests/atp/atp_lrs_deletes.sh` checks the three options under the deterministic work clock. |
+| `lrd=on` (lrs_retroactive_deletes) | on by default; `--lrs-lrd=0` (CLI), the in-process lane field `lrs_no_lrd` turn it off | `src/atp/cp_heap.c::atp_lrs_recompute_horizon` | ClauseContainer.cpp:83: a tightened limit prunes passive.  Our port always pruned at each recompute; Vampire's default (lrd=off) only gates new clauses, which `--lrs-lpd --lrs-lrd=0` reproduces.  For unit equations Vampire's active-set deletion (allChildrenNecessarilyExceedLimits) never fires: the lower bound of a child's weight is 0. |
 | (forward subsumption) | `"ForwardSubsume" -> True` | `src/atp/rerank.c::thvm_atp_set_use_fwd_subsume` | Vampire `--forward_subsumption` analog. |
 | `bs=on` / `bs=unit_only` | `"BackwardSubsume" -> True` | `src/atp/rerank.c::thvm_atp_set_use_bwd_subsume` | Vampire `bs=unit_only` analog: drop existing rules subsumed by a new one. |
 | `fsr=off` | (default OFF) | none | Forward subsumption RESOLUTION disabled.  thvm doesn't have a separate `fsr` knob; `fwd_subsume` already covers the conservative case.  GAP for the resolution-on variant. |
-| `fde=none` / `fde=unused` | (always ON for proved clauses) | the normalize paths (`src/atp/norm_paths.c`, `src/atp/ordered_rewrite.c`) | Vampire's forward demod-equation variants.  thvm doesn't expose `fde` enable/disable separately. |
+| `fde=none` / `fde=unused` | `unfold_defs=0` / `vpp.fde=2` | `tools/atp_cli/vampire_pp.c`, `tools/casc/vstrat.py` | An explicit `fde=unused` selects Vampire-style removal of unused function definitions for that lane. `fde=none` disables the bundled unfolding and pure-predicate pass. |
 | `s2a=on` | GAP | none | "Split to arguments": clause splitting heuristic.  AVATAR-class, low priority for UEQ. |
-| `bsr=on` (backward subsume resolution) | GAP | none | Beyond plain backward-subsume.  Appears in some Vampire portfolio slots. |
+| `bsr=on` / `bsr=unit_only` | `--fol-bsr=1` / `--fol-bsr=2` | `src/fol/sat.c::cnf_backward_subresolve` | The clausal pass accepts simplifying clauses of up to four literals or only units, respectively. |
 | (CP-set interreduce) | `"CPSetInterreduce" -> True` | `src/atp/cp_interreduce.c::atp_cp_set_interreduce` (Waldmeister periodic pass) | Waldmeister-style, NOT a Vampire flag: opt-in everywhere, mirroring the WM CLI `-ki` default (off). |
+
+The standalone in-process lane `kws-prec-lrs` enables preemptive and
+weight-only deletion on `kws-prec`, with retroactive deletion on.
+Use `bin/tptp_inproc --ueq-lane=kws-prec-lrs --proof PROBLEM.p`.
+
+The standalone `kws-prec-kmz` lane uses the same search settings as
+`kws-prec` and applies Vampire's nonconstant rule for zero weight.
+Use `bin/tptp_inproc --ueq-lane=kws-prec-kmz --proof PROBLEM.p`.
+The clausal strategy decoder maps `kmz=on` to `kmz=1`.
 
 ## Axiom-relevance filtering
 
@@ -150,12 +162,21 @@ defaults come from `tools/casc/vampire_options.tsv`, written by
 `vstrat.py decode STRATEGY` prints each option with its long name and how
 it maps onto the clausal engine (`ok`, `approx`, `same`, `noop`,
 `random`, `unsup`); `vstrat.py spec STRATEGY` prints the
-`THVM_TPTP_LANE='cfg:...'` spec that runs the mapped configuration in
-process ([env_knobs.md](env_knobs.md)), and `vstrat.py cinit NAME
-STRATEGY` a `FofPpCfg` initializer. The mapping starts from Vampire's
+in-process lane selector ([env_knobs.md](env_knobs.md)). Clausal strategies
+use `cfg:...`. Finite-model strategies use `fmb` or `fmb:ss=N` for an
+explicit start size. For clausal strategies `vstrat.py cinit NAME STRATEGY`
+prints a `FofPpCfg` initializer. The mapping starts from Vampire's
 defaults where they differ from the engine's: `bd=off`, `bs=off`,
 `drc=encompass`, `sp=frequency`, a derivation-depth age, and `updr` with
 `fde=all` (the engine's `unfold_defs`).
+
+[The optional preset variants](../../tools/casc/vampire_preset_variants.tsv)
+keep the six simplification and six goal preprocessing experiments
+separate. To run one, set `THVM_TPTP_LANE` to its `lane` field. Three
+preset names have both variants. Each variant keeps its own full set
+of options and leaves the scheduled preset unchanged.
+`tests/atp/atp_inproc_preset_variants.sh` checks all twelve settings
+on a problem with an unrelated hypothesis and replays each proof.
 
 `vstrat.py table WINNERS.tsv` counts, for each option value the engine
 lacks or only approximates, the problems whose winning strategy sets it,

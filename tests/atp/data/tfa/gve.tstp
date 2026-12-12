@@ -1,0 +1,16 @@
+% SZS output start Proof for input
+tff(schema_leaf, axiom, ! [T:$int] :
+  ($less(T,0) | c = $product(2,power(2,T)) | f(c) != $sum(T,1)),
+  file('input', schema)).
+tff(bound_leaf, axiom, ~ $less($sum(f(c),$uminus(1)),0), file('input', bound)).
+tff(goal_leaf, conjecture, $product(2,power(2,$sum(f(c),$uminus(1)))) = c,
+  file('input', goal)).
+tff(negative, negated_conjecture, $product(2,power(2,$sum(f(c),$uminus(1)))) != c,
+  inference(negated_conjecture, [status(cth)], [goal_leaf])).
+tff(eliminate, plain, ($less($sum(f(c),$uminus(1)),0) |
+  $product(2,power(2,$sum(f(c),$uminus(1)))) = c),
+  inference(gaussian_variable_elimination, [status(thm)], [schema_leaf,theory(arithmetic)])).
+tff(unit, plain, $product(2,power(2,$sum(f(c),$uminus(1)))) = c,
+  inference(resolution, [status(thm)], [eliminate,bound_leaf])).
+tff(close, plain, $false, inference(resolution, [status(thm)], [unit,negative])).
+% SZS output end Proof for input

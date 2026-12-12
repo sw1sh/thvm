@@ -247,7 +247,7 @@ static int epr_proof(FolIg *g) {
   int ok = epr_emit(g, ms);
   fprintf(ms, "%% SZS output end Proof for %s\n", g_cli_probpath);
   fclose(ms);
-  prepass_save_proof(bufp, ok);
+  prepass_save_proof(bufp, ok, 1);
   return ok && g_cli_prepass_proof != NULL;
 }
 

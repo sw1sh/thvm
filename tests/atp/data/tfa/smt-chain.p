@@ -1,0 +1,25 @@
+% Ground form of the SWW631_2 zero-index branch with named reads.
+tff(array_type,type,array:$tType).
+tff(box_type,type,box:$tType).
+tff(a_type,type,a:array).
+tff(pack_type,type,pack:$int>box).
+tff(get_type,type,get:(array*box)>box).
+tff(unpack_type,type,unpack:box>$int).
+tff(i_type,type,i:$int).
+tff(u_type,type,u:box).
+tff(v_type,type,v:box).
+tff(p_type,type,p:box).
+tff(q_type,type,q:box).
+tff(x_type,type,x:$int).
+tff(y_type,type,y:$int).
+tff(lower,axiom,~$less(i,0)).
+tff(upper,axiom,~$less(0,i)).
+tff(left_key,axiom,pack(i)=u).
+tff(right_key,axiom,pack(0)=v).
+tff(left_read,axiom,get(a,u)=p).
+tff(right_read,axiom,get(a,v)=q).
+tff(left_value,axiom,unpack(p)=x).
+tff(right_value,axiom,unpack(q)=y).
+tff(alias,axiom,y=0).
+tff(distinct,axiom,x!=0).
+tff(impossible,conjecture,$false).

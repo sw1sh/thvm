@@ -68,6 +68,12 @@ typedef struct {
   u32 a[FMB_MAX_ARITY + 1u];   // variables: arguments, then a function's value
 } FmbLit;
 
+enum {
+  FMB_RESUME_GROUND,
+  FMB_RESUME_SOLVE,
+  FMB_RESUME_VERIFY,
+};
+
 typedef struct {
   FmbSym *sym;
   u32     nsym, sym_cap;
@@ -80,11 +86,12 @@ typedef struct {
   u32     ncl, cl_off_cap;
   Cdcl   *sat;
   u32     n;
+  u32     start_n;             // first uniform size to solve
   double  lits, cells;
   int     stopped;             // the wall passed
   u32     cur_n;               // suspended size when resumable
-  CdclLit cur_act;             // active assumption literal when in_solve
-  u8      in_solve;            // 1 if paused inside cdcl_solve at cur_n
+  CdclLit cur_act;             // suspended size's totality assumption
+  u8      resume_phase;        // next operation on the suspended size
   u8      resumable;           // 1 if suspended on wall and ready to resume
   u8      ms_tried;            // 1 if multi-sorted pass already ran
   u8      peq_free;            // a positive equation of variables in no slot
@@ -130,6 +137,27 @@ static int fmb_slice_mode(void) {
 #endif
 
 static void fmb_ms_free(void);
+
+static int fmb_trace(void) {
+  const char *e = getenv("THVM_FMB_TRACE");
+  return e != NULL && e[0] != '\0' && e[0] != '0';
+}
+
+static Cdcl *fmb_cdcl_new(void) {
+  Cdcl *solver = cdcl_new();
+  const char *opt = getenv("THVM_FMB_CDCL_CHRONO");
+  if (solver != NULL && opt != NULL && strcmp(opt, "1") == 0) {
+    solver->chrono = 1u;
+  }
+  return solver;
+}
+
+static void fmb_trace_chrono(const Cdcl *solver, const char *phase) {
+  if (solver->chrono) {
+    fprintf(stderr, "fmb cdcl %s chrono=1 decisions=%llu jumps=%llu\n", phase,
+            (unsigned long long)solver->decisions, (unsigned long long)solver->chronos);
+  }
+}
 
 static void fmb_reset(void) {
   fmb_ms_free();
@@ -1855,6 +1883,11 @@ static u32 fmb_table(const FmbSym *s, const u32 *args, u32 k, u32 n) {
   return s->val[ix];
 }
 
+static int fmb_eval_tick(double *work) {
+  *work += 1.0;
+  return ((u64)*work & 0xFFFFu) == 0u && fmb_poll(NULL);
+}
+
 // The element term t denotes, or 0xFFFFFFFF on a shape the check does not
 // read.  Explicit stacks: any depth.
 static u32 fmb_eval_term(Term t, u32 n, double *work) {
@@ -1865,7 +1898,9 @@ static u32 fmb_eval_term(Term t, u32 n, double *work) {
   g_fmb_tm[nt++] = (FmbTmFrame){ t, 0u };
   while (nt > 0u) {
     FmbTmFrame *fr = &g_fmb_tm[nt - 1u];
-    *work += 1.0;
+    if (fmb_eval_tick(work)) {
+      return 0xFFFFFFFFu;
+    }
     if (term_tag(fr->t) == TAG_FVR) {
       u32 id = term_ext(fr->t);
       if (id >= g_fmb_env_cap || g_fmb_env[id] < 0) {
@@ -1963,8 +1998,7 @@ static int fmb_eval_flat(Term f, u32 n, double *work) {
       return -1;
     }
     FmbEvFrame *fr = &g_fmb_ev[nf - 1u];
-    *work += 1.0;
-    if (term_tag(fr->f) != TAG_CTR) {
+    if (fmb_eval_tick(work) || term_tag(fr->f) != TAG_CTR) {
       return -1;
     }
     u32 lab = term_ext(fr->f);
@@ -2647,8 +2681,7 @@ static int fmb_eval_rec(Term f, u32 n, double *work, u32 depth) {
   if (depth > FMB_EVAL_DEPTH) {
     return -2;
   }
-  *work += 1.0;
-  if (*work > FMB_EVAL_BUDGET || term_tag(f) != TAG_CTR) {
+  if (fmb_eval_tick(work) || *work > FMB_EVAL_BUDGET || term_tag(f) != TAG_CTR) {
     return -1;
   }
   u32 lab = term_ext(f);
@@ -2667,8 +2700,8 @@ static int fmb_eval_rec(Term f, u32 n, double *work, u32 depth) {
       while (g_fmb_ncstk > base) {
         Term x = g_fmb_cstk[--g_fmb_ncstk];
         if (term_tag(x) == TAG_CTR && term_ext(x) == lab && term_ctr_n(x) == 2u) {
-          *work += 1.0;
-          if (!fmb_cpush(term_ctr_at(x, 1u)) || !fmb_cpush(term_ctr_at(x, 0u))) {
+          if (fmb_eval_tick(work) || !fmb_cpush(term_ctr_at(x, 1u)) ||
+              !fmb_cpush(term_ctr_at(x, 0u))) {
             g_fmb_ncstk = base;
             return -1;
           }
@@ -2999,25 +3032,42 @@ static int fmb_eval_mini(Term f, u32 n, double *work);
 static void fmb_claim_tables(const char *text, u32 n) {
   u8 *skind = NULL;
   u32 *sarity = NULL;
-  const char *why = fmb_refusal(text, &skind, &sarity);
+  const char *why = fmb_poll(NULL) ? "the wall during original-model evaluation"
+                                  : fmb_refusal(text, &skind, &sarity);
   for (int i = 0; why == NULL && i < pc_nsyms; i++) {
     if (skind[i] != 0u) {
       g_fmb_pc[i] = fmb_find(pc_lab_of(i), sarity[i], skind[i] == 1u);
     }
   }
   double work = 0.0, mwork = 0.0;
+  int trace = fmb_trace();
   fmb_blocks_reset();
   for (int r = 0; why == NULL && r < g_oe_nform; r++) {
+    if (fmb_poll(NULL)) {
+      break;
+    }
     for (u32 i = 0; i < g_fmb_env_cap; i++) {
       g_fmb_env[i] = -1;
     }
+    double before = work;
+    double started = trace ? cli_wall_now() : 0.0;
     int t = fmb_eval(g_oe_form[r].formula, n, &work);
-    if (t < 0 && work > FMB_EVAL_BUDGET) {
+    if (t < 0 && work > FMB_EVAL_BUDGET && !fmb_poll(NULL)) {
       t = fmb_eval_mini(g_oe_form[r].formula, n, &mwork);
+    }
+    if (trace) {
+      double elapsed = cli_wall_now() - started;
+      if (elapsed > 0.05) {
+        fprintf(stderr, "fmb eval record %d t=%d work %.0f mwork %.0f %.3f s\n",
+                r, t, work - before, mwork, elapsed);
+      }
     }
     if (t != 1) {
       why = (t == 0) ? "a record is false in the model" : "a record could not be evaluated";
     }
+  }
+  if (g_fmb.stopped || (why == NULL && fmb_poll(NULL))) {
+    why = "the wall during original-model evaluation";
   }
   if (why != NULL) {
 #ifndef THVM_TPTP_EMBEDDED
@@ -4058,7 +4108,7 @@ static int fmb_ms_init(void) {
 // the sort's assumption mark[s] (CDCL_NONE for a fixed sort).  NULL when
 // memory or the wall stops it; base[i] is the first cell of symbol i.
 static Cdcl *fmb_ms_ground(const FmbMs *ms, const u8 *sz, u32 *base, CdclLit *mark) {
-  Cdcl *s = cdcl_new();
+  Cdcl *s = fmb_cdcl_new();
   if (s == NULL) {
     return NULL;
   }
@@ -4306,7 +4356,7 @@ static void fmb_ms_core(const FmbMs *ms, const Cdcl *s, const CdclLit *mark, u64
   }
 }
 
-// Put vector ix back at the head of the queue, its solve cut by the wall.
+// Put a vector interrupted by the wall back at the head of the queue.
 static void fmb_ms_requeue(FmbMs *ms, u32 ix) {
   u32 i = ms->nq++;
   ms->q[i].ix = ix;
@@ -4317,6 +4367,19 @@ static void fmb_ms_requeue(FmbMs *ms, u32 ix) {
     ms->q[(i - 1u) / 2u] = t;
     i = (i - 1u) / 2u;
   }
+}
+
+static int fmb_ms_try_claim(FmbMs *ms, u32 ix, const u8 *sz, const Cdcl *s,
+                            const u32 *base, const char *text) {
+  if (fmb_ms_claim(ms, sz, s, base, text)) {
+    return 1;
+  }
+  if (g_fmb.stopped) {
+    fmb_ms_requeue(ms, ix);
+  } else {
+    ms->done = 1u;
+  }
+  return 0;
 }
 
 // Search the size vectors, cheapest first, until a model is claimed, the
@@ -4352,12 +4415,14 @@ static int fmb_try_multisorted(const char *text, int deep) {
   CdclLit mark[FMB_MS_MAX_SORTS];
   u8 sz[FMB_MS_MAX_SORTS];
   int claimed = 0;
+  int trace = fmb_trace();
   while (base != NULL && !claimed && ms->nq > 0u && !fmb_poll(NULL)) {
     u32 ix = fmb_ms_pop(ms);
     memcpy(sz, ms->seen + (size_t)ix * ms->nsorts, ms->nsorts);
     if (fmb_ms_excluded(ms, sz)) {
       continue;
     }
+    double started = trace ? cli_wall_now() : 0.0;
     Cdcl *s = fmb_ms_ground(ms, sz, base, mark);
     if (s == NULL) {
       if (g_fmb.stopped) {
@@ -4372,13 +4437,21 @@ static int fmb_try_multisorted(const char *text, int deep) {
         as[na++] = mark[t];
       }
     }
+    double solving = trace ? cli_wall_now() : 0.0;
     int r = s->ok ? cdcl_solve(s, as, na, ms->budget) : 0;
+    if (trace) {
+      fprintf(stderr, "fmb ms");
+      for (u32 t = 0; t < ms->nsorts && t < 8u; t++) {
+        fprintf(stderr, " %u", (u32)sz[t]);
+      }
+      fprintf(stderr, " ground %.3f solve %.3f conflicts %llu vars %u clauses %u r=%d\n",
+              solving - started, cli_wall_now() - solving,
+              (unsigned long long)s->conflicts, s->nvars, s->norig, r);
+      fmb_trace_chrono(s, "multisorted");
+    }
     u64 core[4] = {0u, 0u, 0u, 0u};
     if (r == 1) {
-      claimed = fmb_ms_claim(ms, sz, s, base, text);
-      if (!claimed) {
-        ms->done = 1u;
-      }
+      claimed = fmb_ms_try_claim(ms, ix, sz, s, base, text);
     } else if (r == 0) {
       fmb_ms_core(ms, s, mark, core);
       if (ms->nng < FMB_MS_NOGOODS &&
@@ -4467,11 +4540,22 @@ static void fmb_close(u32 i) {
 // runs out; tn is the tables' size.  1 when a model was claimed, -1 when
 // one was refused, 0 when none is left or the wall passed.
 static int fmb_revisit(const char *text, u32 tn) {
+  int trace = fmb_trace();
   while (g_fmb.nopen > 0u && g_fmb.sat->ok) {
+    double started = trace ? cli_wall_now() : 0.0;
+    u64 conflicts = g_fmb.sat->conflicts;
     int r = cdcl_solve(g_fmb.sat, &g_fmb.open_act[0], 1u, g_fmb.open_budget[0]);
+    if (trace) {
+      fprintf(stderr, "fmb revisit %u solve %.3f conflicts %llu r=%d\n", g_fmb.open_n[0],
+              cli_wall_now() - started, (unsigned long long)(g_fmb.sat->conflicts - conflicts), r);
+      fmb_trace_chrono(g_fmb.sat, "revisit");
+    }
     switch (r) {
       case 1:
         fmb_claim(text, g_fmb.open_n[0], tn);
+        if (!g_fmb_claimed && g_fmb.stopped) {
+          return 0;
+        }
         return g_fmb_claimed ? 1 : -1;
       case 0:
         fmb_close(0u);
@@ -4502,8 +4586,9 @@ static int fmb_deep(void) {
   return g_fmb.refuted_n >= FMB_DEEP_N && g_fmb.refuted_n >= nconst;
 }
 
-static int fmb_loop(const char *text, u32 n, int resuming_solve, CdclLit act, int keep_on_wall) {
+static int fmb_loop(const char *text, u32 n, u8 phase, CdclLit act, int keep_on_wall) {
   const char *why = NULL;
+  int trace = fmb_trace();
   int can_resume = 0;
   // A resumed slice shares with a multi-sorted search that fixed a sort
   // first; one of fmb_resume_ms gives it the whole slice and leaves the
@@ -4514,11 +4599,23 @@ static int fmb_loop(const char *text, u32 n, int resuming_solve, CdclLit act, in
     can_resume = 1;
   }
   while (why == NULL && !ms_claimed) {
-    if (!resuming_solve) {
+    double started = trace ? cli_wall_now() : 0.0;
+    if (phase == FMB_RESUME_GROUND) {
       n++;
       double el = 0.0, ec = 0.0;
       fmb_estimate(n, &el, &ec);
-      if (n > FMB_MAX_N || g_fmb.lits + el > FMB_LIT_BUDGET || g_fmb.cells + ec > FMB_CELL_BUDGET) {
+      const char *bound = n > FMB_MAX_N ? "size" :
+                          g_fmb.lits + el > FMB_LIT_BUDGET ? "ground-literals" :
+                          g_fmb.cells + ec > FMB_CELL_BUDGET ? "table-cells" : NULL;
+      if (bound != NULL) {
+        if (trace) {
+          fprintf(stderr, "fmb bound %u %s literals %.0f cells %.0f\n", n, bound,
+                  g_fmb.lits + el, g_fmb.cells + ec);
+        }
+        if (g_fmb.start_n > 1u && n <= g_fmb.start_n) {
+          why = "start size exceeds grounding budget";
+          break;
+        }
         if (g_fmb.nopen > 0u && !fmb_poll(NULL)) {
           // The sizes passed by take the rest, half of it while the
           // multi-sorted search has vectors left.
@@ -4559,7 +4656,7 @@ static int fmb_loop(const char *text, u32 n, int resuming_solve, CdclLit act, in
           why = "the wall";
           can_resume = 1;
           g_fmb.cur_n = n - 1u;
-          g_fmb.in_solve = 0u;
+          g_fmb.resume_phase = FMB_RESUME_GROUND;
         } else {
           why = "ground clause budget";
         }
@@ -4569,7 +4666,7 @@ static int fmb_loop(const char *text, u32 n, int resuming_solve, CdclLit act, in
         why = "the wall";
         can_resume = 1;
         g_fmb.cur_n = n - 1u;
-        g_fmb.in_solve = 0u;
+        g_fmb.resume_phase = FMB_RESUME_GROUND;
         break;
       }
       g_fmb.cells += ec;
@@ -4586,27 +4683,53 @@ static int fmb_loop(const char *text, u32 n, int resuming_solve, CdclLit act, in
         why = g_fmb.stopped ? "the wall" : "OOM";
         break;
       }
+      if (n < g_fmb.start_n) {
+        // The larger tables extend these instances. Close only this size's totality.
+        CdclLit off = act ^ 1u;
+        if (!cdcl_add_clause(g_fmb.sat, &off, 1u)) {
+          why = g_fmb.sat->oom ? "OOM" : "no model of any size from here on";
+          break;
+        }
+        if (trace) {
+          fprintf(stderr, "fmb skip %u ground %.3f vars %u clauses %u\n",
+                  n, cli_wall_now() - started, g_fmb.sat->nvars, g_fmb.sat->norig);
+        }
+        continue;
+      }
     }
-    resuming_solve = 0;
-    // A monotone input loses nothing by passing a size: a model of it
-    // extends to every larger one (and fmb_revisit still tries it).
-    u64 budget = (g_fmb.mono && g_fmb.nopen < FMB_OPEN_MAX) ? FMB_SIZE_CONFLICTS : 0u;
-    int r = !g_fmb.sat->ok ? 0 : (g_fmb_pass && budget != 0u) ? -1 : cdcl_solve(g_fmb.sat, &act, 1u, budget);
+    int r = 1;
+    if (phase != FMB_RESUME_VERIFY) {
+      // A monotone input loses nothing by passing a size: a model of it
+      // extends to every larger one (and fmb_revisit still tries it).
+      u64 budget = (g_fmb.mono && g_fmb.nopen < FMB_OPEN_MAX) ? FMB_SIZE_CONFLICTS : 0u;
+      double solving = trace ? cli_wall_now() : 0.0;
+      u64 conflicts = g_fmb.sat->conflicts;
+      r = !g_fmb.sat->ok ? 0 : (g_fmb_pass && budget != 0u) ? -1 : cdcl_solve(g_fmb.sat, &act, 1u, budget);
+      if (trace) {
+        fprintf(stderr, "fmb size %u ground %.3f solve %.3f conflicts %llu vars %u clauses %u r=%d\n", n,
+                solving - started, cli_wall_now() - solving, (unsigned long long)(g_fmb.sat->conflicts - conflicts),
+                g_fmb.sat->nvars, g_fmb.sat->norig, r);
+        fmb_trace_chrono(g_fmb.sat, "uniform");
+      }
+    }
+    phase = FMB_RESUME_GROUND;
     if (r == 1) {
       fmb_claim(text, n, n);
       if (g_fmb_claimed) {
         break;
       }
-      why = "model refused";
-      break;
+      if (!g_fmb.stopped) {
+        why = "model refused";
+        break;
+      }
     }
-    if (r < 0 && (g_fmb.stopped || g_fmb.sat->oom)) {
+    if (r == 1 || (r < 0 && (g_fmb.stopped || g_fmb.sat->oom))) {
       if (g_fmb.stopped && !g_fmb.sat->oom) {
         why = "the wall";
         can_resume = 1;
         g_fmb.cur_n = n;
         g_fmb.cur_act = act;
-        g_fmb.in_solve = 1u;
+        g_fmb.resume_phase = r == 1 ? FMB_RESUME_VERIFY : FMB_RESUME_SOLVE;
       } else {
         why = g_fmb.stopped ? "the wall" : "OOM";
       }
@@ -4623,7 +4746,9 @@ static int fmb_loop(const char *text, u32 n, int resuming_solve, CdclLit act, in
         why = "no model of any size from here on";
         break;
       }
-      g_fmb.refuted_n = n;
+      if (g_fmb.start_n == 1u) {
+        g_fmb.refuted_n = n;
+      }
       CdclLit off = act ^ 1u;
       cdcl_add_clause(g_fmb.sat, &off, 1u);
       while (g_fmb.nopen > 0u && g_fmb.mono) {
@@ -4667,7 +4792,7 @@ static int fmb_loop(const char *text, u32 n, int resuming_solve, CdclLit act, in
 // Search sizes 1, 2, ... until a model is claimed, the budget or the wall
 // stops it, or no size can have one.  When keep_on_wall is set and the run
 // pauses cleanly on the wall, g_fmb stays live for fmb_resume().
-static int fmb_run_ex(FolClause **cls, int ncl, const char *text, int keep_on_wall) {
+static int fmb_run_ex(FolClause **cls, int ncl, const char *text, int keep_on_wall, u32 start_n) {
   fmb_reset();
   g_fmb_claimed = 0;
   g_fmb_wall_stopped = 0;
@@ -4683,7 +4808,11 @@ static int fmb_run_ex(FolClause **cls, int ncl, const char *text, int keep_on_wa
 #endif
     return 0;
   }
+  int trace = fmb_trace();
+  double started = trace ? cli_wall_now() : 0.0;
   int mini = (ncl <= (int)FMB_MINI_CLAUSES) && fmb_clausify();
+  double flattening = trace ? cli_wall_now() : 0.0;
+  u32 miniscoped_clauses = mini ? g_fmb_nmcls : 0u;
   for (u32 i = 0; mini && i < g_fmb_nmcls && why == NULL; i++) {
     why = fmb_flatten(g_fmb_mcls[i]);
   }
@@ -4701,6 +4830,10 @@ static int fmb_run_ex(FolClause **cls, int ncl, const char *text, int keep_on_wa
       }
     }
   }
+  if (trace) {
+    fprintf(stderr, "fmb setup clausify %.3f (%u clauses) flatten %.3f (%u flat)\n",
+            flattening - started, miniscoped_clauses, cli_wall_now() - flattening, g_fmb.ncl);
+  }
   if (why != NULL) {
     fmb_reset();
     free(g_fmb_pure);
@@ -4708,7 +4841,7 @@ static int fmb_run_ex(FolClause **cls, int ncl, const char *text, int keep_on_wa
     g_fmb_pure_n = 0;
     return 0;
   }
-  g_fmb.sat = cdcl_new();
+  g_fmb.sat = fmb_cdcl_new();
   if (g_fmb.sat == NULL) {
     fmb_reset();
     free(g_fmb_pure);
@@ -4718,7 +4851,11 @@ static int fmb_run_ex(FolClause **cls, int ncl, const char *text, int keep_on_wa
   }
   g_fmb.sat->poll = fmb_poll;
   g_fmb.sat->mem_limit = (u64)200u << 20;
-  return fmb_loop(text, 0u, 0, CDCL_NONE, keep_on_wall);
+  g_fmb.start_n = start_n;
+  if (trace) {
+    fprintf(stderr, "fmb start %u\n", start_n);
+  }
+  return fmb_loop(text, 0u, FMB_RESUME_GROUND, CDCL_NONE, keep_on_wall);
 }
 
 static int fmb_resume(const char *text, int keep_on_wall) {
@@ -4727,7 +4864,7 @@ static int fmb_resume(const char *text, int keep_on_wall) {
   }
   g_fmb.resumable = 0u;
   g_fmb.stopped = 0;
-  return fmb_loop(text, g_fmb.cur_n, (int)g_fmb.in_solve, g_fmb.cur_act, keep_on_wall);
+  return fmb_loop(text, g_fmb.cur_n, g_fmb.resume_phase, g_fmb.cur_act, keep_on_wall);
 }
 
 // The multi-sorted search alone over the slice; the builder stays
@@ -4740,7 +4877,7 @@ static int fmb_resume_ms(const char *text) {
 }
 
 static int fmb_run(FolClause **cls, int ncl, const char *text) {
-  return fmb_run_ex(cls, ncl, text, 0);
+  return fmb_run_ex(cls, ncl, text, 0, 1u);
 }
 
 // Input whose models a claim refuses whatever they are: arithmetic (TFA),

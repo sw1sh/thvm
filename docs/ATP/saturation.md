@@ -49,6 +49,12 @@ when it went, and redundancy is kept by deleting redundant clauses. Every
 deleted clause also follows from the clauses that stay, so a model of the
 final set is one of the input.
 
+Before selection, the input propagation pass indexes ground unit atoms by
+hash and checks the matching bucket in unit order. Definition unfolding
+records which of the pass's defined symbols occur in each clause, keyed by
+clause ID. New clauses get their own entries. Both scans preserve the order
+of the input simplifications.
+
 ### The calculus the engine runs
 
 * **Ordering.** A Knuth-Bendix ordering (KBO) with every weight 1 and a
@@ -95,15 +101,41 @@ final set is one of the input.
 * **Redundancy deletions.** Tautologies (complementary literals, `s = s`),
   multiset subsumption (`fol_subsumes`: injective literal matching, so a
   subsumer is never longer than the clause it deletes), and demodulation by
-  oriented unit equations. Demodulation replaces C by C' when `l = r`
-  rewrites C with its instance `l' = r'`; C is redundant only when
+  oriented unit equations. Subsumption and subsumption resolution follow
+  Vampire's `MLMatcher` by checking which targets still match under the
+  current bindings. They try the most constrained literal first and
+  abandon a branch when a remaining literal has no candidate. Candidate
+  masks cover the first 64 target literals. Forward subsumption indexes
+  each conditional empty clause by its first AVATAR guard. A target probes
+  its own guards and must contain the entire refuted set. These entries
+  have no pivot, so subsumption resolution skips them.
+  Backward subsumption resolution also filters on the first argument's
+  constructor unless the pattern starts with a variable argument or a
+  possibly symmetric equation. If a target contains both signs of one predicate,
+  both signs index all its first arguments to preserve the order of the
+  two resolution passes.
+  Demodulation replaces C by C'
+  when `l = r` rewrites C with its instance `l' = r'`; C is redundant only when
   `l' = r'` is smaller than C. That holds at a strict subterm of a side,
   in a negative literal and in a predicate's arguments, but at the top of
   a side of a positive equation `l' = t` it needs `t > r'` or another
   literal of C above {l', r'} (`cnf_demod_top_ok`, used by forward,
   backward and input demodulation alike). Without the check the engine
   rewrote `f(a) = c` with `f(a) = b`, where `b > c`, to `b = c`, deleting
-  a clause that is not redundant.
+  a clause that is not redundant. Vampire's `drc` (`--fol-drc`) varies the
+  check: `1` encompassment (a clause of more than one literal always, a
+  unit when `l'` is a proper instance of `l`), `3` the ordering check on
+  negative equations too, `2` none.
+* **Rewrites the claim does not cover.** Under `--fol-drc=2` a top rewrite
+  that neither the ordering nor encompassment admits, and every forward
+  literal rewrite (`--fol-flr`, Vampire's `flr=on`: the literal becomes the
+  smaller side of an equivalence two active clauses state; the conclusion
+  and one clause of the pair imply the original, but that clause need not
+  be smaller), count in `g_fol_loss.total`. Vampire calls a run with either option
+  incomplete (`Options::complete`, `Shell/Options.cpp:3500-3540`). When
+  pairing clauses for literal rewriting, both literals must share a single
+  variable renaming. The matcher tries both sides of an equality in either
+  order, so `X=Y | ~R(X,Y)` pairs with `U!=V | R(V,U)`.
 
 ### What the code checks
 
@@ -114,16 +146,22 @@ final set is one of the input.
 | --- | --- |
 | the run ended `ATP_QUEUE_EMPTY` | a step cap or wall ends with work left |
 | a KBO is attached, no LPO/RPO/WPO | only the KBO configuration is argued and tested |
-| selection 0, 1, 3, 4, 6, or 7 | positive selection (2, 5, 8) is not admissible |
+| selection 0, 1, 3, 4, 6, 7, 9, 10, 25 or 26 | each selects a negative literal or falls back to maximal literals |
 | no reversed polarity (`--fol-rev-pol`) or disabled binary resolution (`--fol-br=0`) | both drop required generating inferences |
 | no set of support (`--fol-sos`) | it skips inferences between axioms |
 | no LRS discard (`--fol-lrs`) | the limited-resource strategy throws clauses away |
-| not Vampire's literal ordering (`--fol-vq=1`; `--fol-vq=2` is only the passive container) | Vampire's literal ordering puts a negative literal below its complement and compares equations blind to their signs, not the ordering the theorem is proved for |
+| Vampire literal ordering disabled | Either `--fol-vq=1` or an enabled `s2pl` selects an ordering outside the completeness theorem. It puts a negative literal below its complement and ignores equation signs. The guard applies even when `s2pl` is used with `vq=0` or passive-only `vq=2`. |
 | without AVATAR: no parked clause; with AVATAR: no unknown CDCL solve, every TRUE guard has its component, every split/refutation event holds in the final model, no active clause is parked and every live active clause was given, unless the clause that simplified it under its own assumptions is in the final saturated set, directly or through the clauses that retired it as redundant (`cnf_parked_redundant`) | ensures the active saturated set covers the whole input under the final model |
-| `g_fol_lost == 0` | a clause or conclusion past `FOL_MAX_LITS` (64 literals), a failed allocation, a clause with more variables than the rename-apart offset (128, half of `FOL_MAX_VAR`), a position below `CP_MAX_DEPTH` (64) never superposed into; under Vampire's generation order (`--fol-vgen`), a key the substitution trees do not take (deeper than 256) and a conclusion its walkers stop on (deeper than 512): the trees leave the partners out, and the conclusion is dropped |
+| `g_fol_loss.total == 0` | a clause or conclusion past the lane's literal or variable bound, a failed allocation, a position below `CP_MAX_DEPTH` (64) never superposed into, a rewrite above; under Vampire's generation order (`--fol-vgen`), a key the substitution trees do not take (deeper than 256) and a conclusion its walkers stop on (deeper than 512): the trees leave the partners out, and the conclusion is dropped |
 | the state held the whole clause set | a SInE cone, a node wider than `REWRITE_MAX_ARITY`, or an atom left as `$true` / `$false` leaves part of the problem out |
 | not a fof-split branch | a branch is one case of a case split |
 | `g_fof_claim_why == NULL` | the input read as the problem means it (below) |
+
+Vampire-order generation records allocation failures that prevent indexing
+or retrieval. An incomplete substitution-tree insertion disables that index
+for the rest of the lane. Scratch enumeration and partner collection discard
+partial results on allocation failure, and startup frees partially allocated
+tables before returning to the caller.
 
 The pre-pass works the SInE (Sine Qua Non axiom selection) cone first on
 large inputs; a cone that saturates is retried on the full set, which can
@@ -134,6 +172,10 @@ conjecture-descended parent. `--fol-sos=2` also inserts background
 clauses directly into the active indexes during loading.
 `--fol-sos=3` also makes every literal in those initially active
 input clauses eligible, as in Vampire's `sos=all` mode.
+When integer inequality normalization replaces a background input,
+the initially active replacement retains that eligibility even with
+zero lookahead delay. Later inferences use the lane's selector.
+See `tests/atp/atp_inproc_sos_normalized.sh`.
 The modes retain provenance and can report a refutation. Queue
 exhaustion gives up.
 
@@ -146,7 +188,7 @@ symbol precedence to either ordering.
 | Flag | Values |
 | --- | --- |
 | `--fol-sp` | `0` symbol label order, `1` frequency (rare symbols rank higher), `2` reverse frequency, `3` arity, `4` reverse arity |
-| `--fol-spb` | `0` none, `1` goal symbols first, `2` symbols in unit clauses first, `3` goal symbols first, then unit-clause symbols within each group |
+| `--fol-spb` | `0` none, `1` goal symbols first, `2` symbols in unit clauses first, `3` goal symbols first, then unit-clause symbols within each group, `4` input symbols first, `5` introduced symbols first. Modes 4 and 5 require a precedence other than occurrence order. |
 
 Frequency and arity are counted over the input of the clausal attempt.
 The boost has priority over the symbol precedence. The encoded symbol
@@ -154,6 +196,15 @@ label breaks ties. The goal and unit tiers follow Vampire's
 [ordering implementation](https://raw.githubusercontent.com/vprover/vampire/1b13eaf/Kernel/Ordering.cpp).
 
 ### From the clauses to the problem
+
+An in-process `cfg:` lane can set `max_lits` from 64 to 255 for
+generated clauses. The default is 64, and the clausifier still chunks
+input disjunctions past 64. Subsumption masks cover the first 64 target
+literals, so a match that needs a later literal leaves the target in
+the search. `max_vars=1..128` discards clauses exceeding the selected
+variable count. With the setting omitted, the engine retains clauses
+past the 128-variable rename-apart range and records a loss. Each
+discard contributes to the lane's loss count.
 
 The clausification is equisatisfiable: negation normal form and naive
 distribution are equivalences; Skolemization, Tseitin definitions (both

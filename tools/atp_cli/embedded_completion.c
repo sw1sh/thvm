@@ -71,9 +71,12 @@ typedef struct {
   u8  require_cone;
   u8  sine;
   u8  use_w2_off;
-  u8  kmz;
+  u8  kmz;            // PR_KMZ_*
   u8  bd_preordered;
   u8  narrow_queue;
+  u8  lrs_lpd;        // Vampire lpd: discard a new CP over the LRS limits
+  u8  lrs_lwlo;       // Vampire lwlo: the LRS limits weight alone
+  u8  lrs_no_lrd;     // Vampire lrd=off: the limits never prune the queue
 } TptpUeqLane;
 
 static int tptp_pr_bin_label(Term t, u32 *lab) {
@@ -516,6 +519,9 @@ static const char *tptp_ueq_run_lane_inner(int pure_ueq, FolClause **clauses,
   }
   if (lane->lrs) {
     thvm_atp_set_use_lrs(state, 1u);
+    if ((lane->lrs_lpd | lane->lrs_lwlo | lane->lrs_no_lrd) != 0u) {
+      thvm_atp_set_lrs_deletes(state, lane->lrs_lpd, !lane->lrs_no_lrd, lane->lrs_lwlo);
+    }
   }
   thvm_atp_set_max_cp_queue(state, TP_COMPLETION_QUEUE_CAP);
   // Without a collector the lane's allocations fill the embedded heap: a
@@ -586,6 +592,10 @@ static const char *tptp_ueq_run_lane_inner(int pure_ueq, FolClause **clauses,
   }
   free(cone);
   AtpStatus status = thvm_atp_run(state);
+  if (getenv("THVM_TPTP_TRACE") != NULL) {
+    fprintf(stderr, "tptp completion %s: %u selections, %u critical pair enqueues\n",
+            lane->name, state->cp_select_count, state->cp_seq_next);
+  }
   if (status != ATP_PROVED) {
     const char *ret;
     if (cli_fe_late() || (status == ATP_TIMEOUT && state->wall_deadline_us > 0u &&

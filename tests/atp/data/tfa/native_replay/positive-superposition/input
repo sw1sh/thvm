@@ -1,0 +1,9 @@
+tff(k_type,type,k:$int).
+tff(f_type,type,f:$int>$int).
+tff(power_type,type,power:($int*$int)>$int).
+tff(r_type,type,r:$o).
+tff(zero,axiom, ![X:$int] : (1 = power(X,0))).
+tff(instance,axiom,power(2,f(k)) = k).
+tff(nonunit,axiom,1 != k).
+tff(exponent,axiom,f(k) = 0).
+tff(goal,conjecture,r).

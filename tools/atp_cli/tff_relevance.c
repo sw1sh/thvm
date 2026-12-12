@@ -8,6 +8,7 @@ typedef struct {
   u32 visits;
   int record;  // Zero when collecting functions from the selected formulas.
   int equality;
+  int functions_only;
 } TffRelevance;
 
 static void tff_relevance_form(const I10Form *f, TffRelevance *scan);
@@ -74,6 +75,12 @@ static void tff_relevance_term(const I10Term *t, TffRelevance *scan) {
 static void tff_relevance_form(const I10Form *f, TffRelevance *scan) {
   if (f->kind == I10F_LIT) {
     const I10Atom *a = f->lit->a;
+    if (scan->functions_only && !a->eq) {
+      for (int i = 0; i < a->l->nargs; i++) {
+        tff_relevance_term(a->l->args[i], scan);
+      }
+      return;
+    }
     tff_relevance_term(a->l, scan);
     if (a->eq) {
       if (scan->equality) {
@@ -85,6 +92,49 @@ static void tff_relevance_form(const I10Form *f, TffRelevance *scan) {
   }
   for (int i = 0; i < f->n; i++) {
     tff_relevance_form(f->k[i], scan);
+  }
+}
+
+// Vampire Shell/Preprocess.cpp runs GoalGuessing before SInE. Use
+// original units so generated sort tags and Skolems cannot seed selection.
+static void tff_guess_goals(u8 *seeds, u32 count, u8 mode, u8 limit) {
+  int top = mode == FOF_GTG_EXISTS_TOP || mode == FOF_GTG_EXISTS_ALL;
+  int sym = limit && (mode == FOF_GTG_EXISTS_SYM || mode == FOF_GTG_EXISTS_ALL ||
+                      mode == FOF_GTG_ALL);
+  TffRelevance scan = {.functions_only = 1};
+  u32 *ends = sym ? i10_alloc((size_t)count * sizeof(u32)) : NULL;
+  for (u32 i = 0; i < count; i++) {
+    const I10Input *in = g_i10_inputs.v[i];
+    const I10Form *f = in->f;
+    if (strcmp(in->role, "hypothesis") == 0) {
+      seeds[i] = 0;
+    }
+    if (top && (f->kind == I10F_EX ||
+                (f->kind == I10F_NOT && f->k[0]->kind == I10F_ALL))) {
+      seeds[i] = 1;
+    }
+    if (sym) {
+      scan.record = (int)i + 1;
+      tff_relevance_form(f, &scan);
+      ends[i] = scan.length;
+    }
+  }
+  if (!sym || !scan.length) {
+    return;
+  }
+  u32 *uses = i10_alloc((size_t)scan.symbol_count * sizeof(u32));
+  for (u32 p = 0; p < scan.length; p++) {
+    if ((p & 1023u) == 0u) {
+      cli_fe_check("typed goal guessing");
+    }
+    uses[scan.symbols[p]]++;
+  }
+  for (u32 i = 0, p = 0; i < count; i++) {
+    for (; p < ends[i]; p++) {
+      if (uses[scan.symbols[p]] <= limit) {
+        seeds[i] = 1;
+      }
+    }
   }
 }
 
@@ -101,6 +151,9 @@ static u8 *tff_select_relevance(FofRelevance relevance) {
     scan.record = (int)i + 1;
     tff_relevance_form(in->f, &scan);
     offsets[i + 1u] = scan.length;
+  }
+  if (relevance.gtg != FOF_GTG_OFF && relevance.sine != NULL) {
+    tff_guess_goals(seeds, count, relevance.gtg, relevance.gtgl);
   }
   AtpSineInput input = {offsets, scan.symbols, seeds, count, scan.symbol_count};
   u8 *keep = i10_alloc(count);

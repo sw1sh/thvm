@@ -28,26 +28,49 @@ fn u8 fol_match(Term pattern, Term t, FolSubst *b) {
 fn Term fol_subst_apply(Term t, const FolSubst *b) {
   return thvm_subst_apply_n(t, b->bindings, FOL_MAX_VAR);
 }
-#define FOL_MAX_LITS 64u
+// Literal indices in the saturation engine fit in one byte.
+#define FOL_MAX_LITS 255u
+#define FOL_WIDE_LITS 64u
+static u32 g_fol_lit_limit = FOL_WIDE_LITS;
 
 // Clauses the layer could not represent: a clause or conclusion past
 // FOL_MAX_LITS, a failed allocation, a position or variable past the
 // walkers' bounds (sat.c, vgen.c), a key past the substitution trees'
 // (vtree.c).  Each is a clause some caller silently goes
 // without, so a saturation certifies nothing once this moved
-// (cnf_saturation_complete).  Never reset: a process reads it whole.
-static u64 g_fol_lost = 0u;
+// (cnf_saturation_complete). Speculative work and isolated solves restore it.
+
+// Reasons for loss in the lane trace (THVM_TPTP_TRACE): a clause past
+// FOL_MAX_LITS, one past the variable
+// range, a failed allocation, a position past a walker's depth bound, a
+// key past the substitution trees' bounds (vtree.c), a conclusion past
+// the generation walkers' bounds (vgen.c), or a nonredundant simplification.
+typedef enum {
+  FOL_LOST_LITS, FOL_LOST_VARS, FOL_LOST_ALLOC, FOL_LOST_DEPTH,
+  FOL_LOST_VTREE, FOL_LOST_VGEN, FOL_LOST_REDUNDANCY, FOL_LOST_NWHY
+} FolLostWhy;
+
+typedef struct {
+  u64 total;
+  u64 by_reason[FOL_LOST_NWHY];
+} FolLoss;
+static FolLoss g_fol_loss;
+
+fn void fol_lost(FolLostWhy why) {
+  g_fol_loss.total++;
+  g_fol_loss.by_reason[why]++;
+}
 
 // Allocate a fresh clause with `n_lits` literals (caller fills them).
 // Returns a heap-owned Clause*; release with fol_clause_free.
 fn FolClause *fol_clause_new(u32 n_lits) {
-  if (n_lits > FOL_MAX_LITS) {
-    g_fol_lost++;
+  if (n_lits > g_fol_lit_limit) {
+    fol_lost(FOL_LOST_LITS);
     return NULL;
   }
   FolClause *c = (FolClause *)calloc(1, sizeof(FolClause));
   if (c == NULL) {
-    g_fol_lost++;
+    fol_lost(FOL_LOST_ALLOC);
     return NULL;
   }
   if (n_lits == 0u) {
@@ -58,7 +81,7 @@ fn FolClause *fol_clause_new(u32 n_lits) {
   c->lits = (FolLit *)calloc(n_lits, sizeof(FolLit));
   if (c->lits == NULL) {
     free(c);
-    g_fol_lost++;
+    fol_lost(FOL_LOST_ALLOC);
     return NULL;
   }
   c->n_lits = n_lits;
@@ -73,7 +96,7 @@ fn void fol_clause_free(FolClause *c) {
 
 // Structural-equal modulo literal order: clauses are multisets of
 // signed atoms.  O(n^2) marker-based match -- callers don't store
-// astronomic numbers of literals per clause (FOL_MAX_LITS = 64).
+// astronomic numbers of literals per clause.
 fn u8 fol_clause_eq(const FolClause *a, const FolClause *b) {
   if (a == NULL || b == NULL) return (a == b) ? 1u : 0u;
   if (a->n_lits != b->n_lits) return 0u;
@@ -136,7 +159,7 @@ fn void fol_clause_canon_vars(FolClause *c) {
 // freshly-allocated FolClause* on success, NULL when:
 //   * sign mismatch fails (same sign -- not a complementary pair),
 //   * atoms don't unify,
-//   * the combined literal count exceeds FOL_MAX_LITS,
+//   * the combined literal count exceeds the lane's limit,
 //   * allocation fails.
 //
 // The caller owns the returned clause and must fol_clause_free it.
@@ -152,8 +175,8 @@ fn FolClause *fol_resolve(const FolClause *c1, u32 i,
   if (!fol_unify(c1->lits[i].atom, atom2_renamed, &subst)) return NULL;
 
   u32 out_n = (c1->n_lits - 1u) + (c2->n_lits - 1u);
-  if (out_n > FOL_MAX_LITS) {
-    g_fol_lost++;
+  if (out_n > g_fol_lit_limit) {
+    fol_lost(FOL_LOST_LITS);
     return NULL;
   }
 
@@ -309,8 +332,8 @@ fn FolClause *fol_paramodulate_ordered(const FolClause *eq_clause, u32 eq_idx,
   Term new_atom     = fol_unify_apply(replaced_atom, &subst);
 
   u32 out_n = (eq_clause->n_lits - 1u) + target->n_lits;
-  if (out_n > FOL_MAX_LITS) {
-    g_fol_lost++;
+  if (out_n > g_fol_lit_limit) {
+    fol_lost(FOL_LOST_LITS);
     return NULL;
   }
 
@@ -355,19 +378,16 @@ fn FolClause *fol_paramodulate(const FolClause *eq_clause, u32 eq_idx,
 // SUBSET of C2 -- i.e. every literal of σ(C1) appears (with matching
 // sign + structure) in C2 and each C2 literal is used at most once.
 //
-// Recursive backtracking match.  First each C1 literal collects the C2
-// literals of its sign it matches on its own (a bitmask); a literal
-// with none ends the test, and the search takes the literals in order
-// of fewest candidates.  At each step it tries every unused candidate
-// of the next C1 literal that one-way-matches under the current σ.
-// The substitution is snapshotted before each attempt and restored on
-// backtrack.
+// First each C1 literal collects the C2 literals of its sign that it
+// matches independently. Following Vampire's MLMatcher
+// (Kernel/MLMatcher.cpp:226-250, 562-645), recheck candidates under the
+// current bindings and match the most constrained remaining literal
+// first. Restore the bindings after every unsuccessful trial.
 //
 // Variables of C2 are renamed apart by FOL_RENAME_OFFSET so they
 // can't be bound by the matcher -- they act as ground atoms.
 //
-// Complexity is |C1|! worst case; bounded by FOL_MAX_LITS = 64 but
-// in practice clauses subsumed in saturation are small.
+// Complexity is |C1|! worst case. In practice the clauses are small.
 
 // A saturation's armed deadline (sat.c: the pre-pass guard, the wall)
 // reaches inside one subsumption test: past it the matcher answers "not
@@ -416,26 +436,70 @@ static u8 fol_match_atom_any(Term a, Term b, FolSubst *subst, u32 nvars) {
   return fol_match_atom(a, b, subst, 1u);
 }
 
-static u8 fol_subsume_rec(const FolClause *c1, const u8 *order,
-                          const u64 *cand, u32 k, const FolLit *c2_lits,
-                          u64 used, FolSubst *subst, u32 nvars) {
-  if (k >= c1->n_lits) return 1u;
-  const FolLit *l1 = &c1->lits[order[k]];
-  u64 m = cand[order[k]] & ~used;
-  while (m != 0ull) {
-    u32 j = (u32)__builtin_ctzll(m);
-    m &= m - 1ull;
-    if (cnf_late_tick()) return 0u;
-    Term snap[FOL_MAX_VAR];
-    if (nvars > 0u) memcpy(snap, subst->bindings, nvars * sizeof(Term));
-    u8 nsw = fol_eq_swappable(l1->atom, c2_lits[j].atom) ? 2u : 1u;
+static u8 fol_subsume_rec(const FolClause *c1, const u64 *cand, u64 left,
+                          const FolLit *c2_lits, u64 used, FolSubst *subst,
+                          u32 nvars, u8 fresh) {
+  if (left == 0ull) {
+    return 1u;
+  }
+  Term saved[FOL_MAX_VAR];
+  size_t bytes = nvars * sizeof(Term);
+  if (bytes != 0u) {
+    memcpy(saved, subst->bindings, bytes);
+  }
+  u32 pick = (u32)__builtin_ctzll(left);
+  u64 targets = cand[pick] & ~used;
+  u32 best = FOL_MAX_LITS + 1u;
+  for (u64 rest = left; rest != 0ull && best > 1u; rest &= rest - 1ull) {
+    u32 i = (u32)__builtin_ctzll(rest);
+    u64 possible = cand[i] & ~used;
+    if (!fresh && (left & (left - 1ull)) != 0ull) {
+      possible = 0ull;
+      for (u64 m = cand[i] & ~used; m != 0ull; m &= m - 1ull) {
+        if (cnf_late_tick()) {
+          return 0u;
+        }
+        u32 j = (u32)__builtin_ctzll(m);
+        u8 nsw = fol_eq_swappable(c1->lits[i].atom, c2_lits[j].atom) ? 2u : 1u;
+        for (u8 sw = 0u; sw < nsw; sw++) {
+          u8 ok = fol_match_atom(c1->lits[i].atom, c2_lits[j].atom, subst, sw);
+          if (bytes != 0u) {
+            memcpy(subst->bindings, saved, bytes);
+          }
+          if (ok) {
+            possible |= 1ull << j;
+            break;
+          }
+        }
+      }
+    }
+    u32 count = (u32)__builtin_popcountll(possible);
+    if (count == 0u) {
+      return 0u;
+    }
+    if (count < best) {
+      pick = i;
+      targets = possible;
+      best = count;
+    }
+  }
+  Term atom = c1->lits[pick].atom;
+  left &= ~(1ull << pick);
+  for (; targets != 0ull; targets &= targets - 1ull) {
+    if (cnf_late_tick()) {
+      return 0u;
+    }
+    u32 j = (u32)__builtin_ctzll(targets);
+    u8 nsw = fol_eq_swappable(atom, c2_lits[j].atom) ? 2u : 1u;
     for (u8 sw = 0u; sw < nsw; sw++) {
-      if (fol_match_atom(l1->atom, c2_lits[j].atom, subst, sw) &&
-          fol_subsume_rec(c1, order, cand, k + 1u, c2_lits, used | (1ull << j),
-                          subst, nvars)) {
+      if (fol_match_atom(atom, c2_lits[j].atom, subst, sw) &&
+          fol_subsume_rec(c1, cand, left, c2_lits, used | (1ull << j),
+                          subst, nvars, nvars == 0u)) {
         return 1u;
       }
-      if (nvars > 0u) memcpy(subst->bindings, snap, nvars * sizeof(Term));
+      if (bytes != 0u) {
+        memcpy(subst->bindings, saved, bytes);
+      }
     }
   }
   return 0u;
@@ -480,16 +544,17 @@ fn u8 fol_subsumes_frozen_nv(const FolClause *c1, const FolLit *frozen,
   if (c1 == NULL || frozen == NULL) return 0u;
   if (c1->n_lits > n2) return 0u;
   if (c1->n_lits == 0u) return 1u;   // empty subsumes everything
-  if (n2 > FOL_MAX_LITS) return 0u;
+  if (n2 > g_fol_lit_limit || c1->n_lits > 64u) {
+    return 0u;
+  }
   FolSubst subst;
   if (nvars > FOL_MAX_VAR) nvars = FOL_MAX_VAR;
   u64 cand[FOL_MAX_LITS];
-  u8  order[FOL_MAX_LITS];
-  u32 cnt[FOL_MAX_LITS];
+  u32 nt = n2 < 64u ? n2 : 64u;
   for (u32 i = 0; i < c1->n_lits; i++) {
     Term a = c1->lits[i].atom;
     u64  m = 0ull;
-    for (u32 j = 0; j < n2; j++) {
+    for (u32 j = 0; j < nt; j++) {
       Term b = frozen[j].atom;
       if (frozen[j].sign != c1->lits[i].sign) continue;
       if (term_tag(a) == TAG_CTR && term_tag(b) == TAG_CTR && !fol_eq_swappable(a, b)) {
@@ -522,16 +587,10 @@ fn u8 fol_subsumes_frozen_nv(const FolClause *c1, const FolLit *frozen,
     }
     if (m == 0ull) return 0u;
     cand[i] = m;
-    cnt[i] = (u32)__builtin_popcountll(m);
-    u32 p = i;
-    while (p > 0u && cnt[order[p - 1u]] > cnt[i]) {
-      order[p] = order[p - 1u];
-      p--;
-    }
-    order[p] = (u8)i;
   }
   if (nvars > 0u) memset(subst.bindings, 0, nvars * sizeof(Term));
-  return fol_subsume_rec(c1, order, cand, 0u, frozen, 0ull, &subst, nvars);
+  u64 all = c1->n_lits == 64u ? ~0ull : (1ull << c1->n_lits) - 1ull;
+  return fol_subsume_rec(c1, cand, all, frozen, 0ull, &subst, nvars, 1u);
 }
 
 fn u8 fol_subsumes_frozen(const FolClause *c1, const FolLit *frozen, u32 n2) {
@@ -541,9 +600,10 @@ fn u8 fol_subsumes_frozen(const FolClause *c1, const FolLit *frozen, u32 n2) {
 
 // Find a multiset match with exactly one opposite-polarity pair. Resolving
 // that pair leaves only literals already in the target's remainder.
+// Candidate masks cover the target's first 64 literals.
 static u32 fol_subresolve_pivot(const FolClause *side, const FolLit *target,
                                 u32 n, u32 nvars) {
-  if (side->n_lits > n || n > FOL_MAX_LITS) {
+  if (side->n_lits > n || n > g_fol_lit_limit || side->n_lits > 64u) {
     return FOL_MAX_LITS;
   }
   u64 same[FOL_MAX_LITS], opposite[FOL_MAX_LITS];
@@ -560,7 +620,7 @@ static u32 fol_subresolve_pivot(const FolClause *side, const FolLit *target,
     Term a1 = (a_ctr && a_n > 1u) ? term_ctr_at(a, 1u) : 0;
     u8 a1_ctr = (a1 != 0 && term_tag(a1) == TAG_CTR) ? 1u : 0u;
     same[i] = opposite[i] = 0ull;
-    for (u32 j = 0; j < n; j++) {
+    for (u32 j = 0; j < n && j < 64u; j++) {
       Term b = target[j].atom;
       if (a_ctr && term_tag(b) == TAG_CTR && !fol_eq_swappable(a, b)) {
         if (a_ext != term_ext(b) || a_n != term_ctr_n(b)) {
@@ -596,17 +656,12 @@ static u32 fol_subresolve_pivot(const FolClause *side, const FolLit *target,
       forced = i;
     }
   }
+  u64 all = side->n_lits == 64u ? ~0ull : (1ull << side->n_lits) - 1ull;
   for (u32 i = 0; i < side->n_lits; i++) {
     if ((forced != FOL_MAX_LITS && forced != i) || opposite[i] == 0ull) {
       continue;
     }
-    u8 order[FOL_MAX_LITS];
-    order[0] = (u8)i;
-    for (u32 k = 0, out = 1u; k < side->n_lits; k++) {
-      if (k != i) {
-        order[out++] = (u8)k;
-      }
-    }
+    u64 left = all & ~(1ull << i);
     for (u64 m = opposite[i]; m != 0ull; m &= m - 1ull) {
       u32 pivot = (u32)__builtin_ctzll(m);
       if (cnf_late_tick()) {
@@ -618,7 +673,7 @@ static u32 fol_subresolve_pivot(const FolClause *side, const FolLit *target,
           memset(subst.bindings, 0, (size_t)nvars * sizeof(Term));
         }
         if (fol_match_atom(side->lits[i].atom, target[pivot].atom, &subst, sw) &&
-            fol_subsume_rec(side, order, same, 1u, target, 1ull << pivot, &subst, nvars)) {
+            fol_subsume_rec(side, same, left, target, 1ull << pivot, &subst, nvars, nvars == 0u)) {
           return pivot;
         }
       }
@@ -641,7 +696,7 @@ fn u8 fol_subsumes(const FolClause *c1, const FolClause *c2) {
   if (c1 == NULL || c2 == NULL) return 0u;
   if (c1->n_lits > c2->n_lits) return 0u;
   if (c1->n_lits == 0u) return 1u;   // empty subsumes everything
-  if (c2->n_lits > FOL_MAX_LITS) return 0u;
+  if (c2->n_lits > g_fol_lit_limit) return 0u;
 
   // Rename C2's variables apart so the matcher can't bind them.
   FolLit renamed[FOL_MAX_LITS];
@@ -746,7 +801,7 @@ fn FolClause *fol_eq_factor_sides(const FolClause *c, u32 i, u8 fi,
 
   // The new clause has same size as c: keeps `i`, drops `j`, and
   // adds the witness ¬(t1 = t2).  Net: -1 + 1 = 0.
-  if (c->n_lits > FOL_MAX_LITS) return NULL;
+  if (c->n_lits > g_fol_lit_limit) return NULL;
   FolClause *r = fol_clause_new(c->n_lits);
   if (r == NULL) return NULL;
   u32 idx = 0u;
@@ -906,6 +961,7 @@ fn FolClause *fol_demodulate(const FolClause *eq_clause, const FolClause *target
 // Evaluation and Gaussian variable elimination for TPTP TFA problems,
 // called from forward simplification in sat.c.
 #include "arith.c"
+#include "theory_flatten.c"
 
 // === Vampire's substitution tree ====================================
 // The partner order of Vampire's generating indices, for the clausal

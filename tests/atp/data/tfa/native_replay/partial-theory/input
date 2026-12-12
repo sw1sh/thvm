@@ -1,0 +1,37 @@
+tff(v0,type,
+    v0: ( $int * $int * $int ) > $int ).
+tff(u0,type,
+    u0: ( $int * $int * $int ) > $int ).
+tff(u1,type,
+    u1: ( $int * $int ) > $int ).
+tff(f0,type,
+    f0: ( $int * $int ) > $int ).
+tff(f1,type,
+    f1: $int > $int ).
+tff(g0,type,
+    g0: $int ).
+tff(formula_1,axiom,
+    ! [X: $int,Y: $int] : ( f0(X,Y) = $product($sum(2,X),$product($sum(X,Y),X)) ) ).
+tff(formula_2,axiom,
+    g0 = 1 ).
+tff(formula_6,axiom,
+    ! [X: $int,Y: $int,Z: $int] :
+      ( ( $lesseq(X,0)
+       => ( u0(X,Y,Z) = Y ) )
+      & ( ~ $lesseq(X,0)
+       => ( u0(X,Y,Z) = f0(u0($difference(X,1),Y,Z),v0($difference(X,1),Y,Z)) ) ) ) ).
+tff(formula_7,axiom,
+    ! [X: $int,Y: $int,Z: $int] :
+      ( ( $lesseq(X,0)
+       => ( v0(X,Y,Z) = Z ) )
+      & ( ~ $lesseq(X,0)
+       => ( v0(X,Y,Z) = g0 ) ) ) ).
+tff(formula_10,axiom,
+    ! [X: $int] : ( f1(X) = $difference($product($product(X,X),X),X) ) ).
+tff(formula_13,axiom,
+    ! [X: $int,Y: $int] :
+      ( ( $lesseq(X,0)
+       => ( u1(X,Y) = Y ) )
+      & ( ~ $lesseq(X,0)
+       => ( u1(X,Y) = f1(u1($difference(X,1),Y)) ) ) ) ).
+tff(goal, conjecture, v0(1,2,3) = 1).

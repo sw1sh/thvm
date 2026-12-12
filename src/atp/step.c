@@ -389,6 +389,19 @@ static u8 sw_form_push_ft_try(AtpState *s, Term lo, Term ro, Term sub_pre,
     return 1u;
   }
   if (g_atp_phase_detail) g_atp_cpg_overlap_calls++;
+  u32 lrs_cap = atp_lrs_preempt_cap(s);
+  if (lrs_cap != 0u) {
+    u32 n = vcp_ft_count_pair(lo_ft, sub_ft, rin_ft, ro_ft, &fsubst, lrs_cap);
+    if (n == VCP_COUNT_ANOMALY) {
+      return 0u;   // classic build decides
+    }
+    u32 da = (s->r_depth != NULL && i_out < s->n_rules) ? s->r_depth[i_out] : 0u;
+    u32 db = (s->r_depth != NULL && i_in < s->n_rules) ? s->r_depth[i_in] : 0u;
+    if (atp_lrs_preempt(s, n, ((da > db) ? da : db) + 1u)) {
+      *rv = 0u;
+      return 1u;
+    }
+  }
   u32 vtot = s->use_lazy_normalize
                  ? vcp_ft_count_pair(lo_ft, sub_ft, rin_ft, ro_ft, &fsubst,
                                      (u32)ATP_WM_BEHANDELN_GATE)

@@ -255,6 +255,20 @@ typedef struct I10StrMap {
   int n;
 } I10StrMap;
 
+// A probe must not insert the searcher's transient symbol names.
+static int i10_sm_get(const I10StrMap *m, const char *k) {
+  if (!m->cap) {
+    return 0;
+  }
+  unsigned long mask = (unsigned long)m->cap - 1u;
+  for (unsigned long j = i10_hash(k) & mask; m->key[j]; j = (j + 1u) & mask) {
+    if (strcmp(m->key[j], k) == 0) {
+      return m->val[j];
+    }
+  }
+  return 0;
+}
+
 // The value slot of k (0 when k is new).
 static int *i10_sm_slot(I10StrMap *m, const char *k) {
   if (2 * (m->n + 1) > m->cap) {
@@ -2754,6 +2768,7 @@ typedef struct I10Parser {
   int tok;
   const char *text;
   int nest;
+  int strict_types;
 } I10Parser;
 
 // lets: the $let symbols in scope (I10LetSym *), innermost last.
@@ -3003,6 +3018,9 @@ static const char *i10_p_sort(I10Parser *ps, I10Scope *sc, I10Term **tt) {
   const char *s = ps->text;
   switch (ps->tok) {
     case I10T_ATOM: {
+      if (ps->strict_types && s[0] == '$') {
+        i10_syntax(ps, "a quoted sort cannot denote a built-in type");
+      }
       i10_lex(ps);
       if (ps->tok != I10T_LP) {
         *tt = i10_tycon(s, NULL, 0);
@@ -4069,12 +4087,7 @@ static int i10_tcf_clause(const I10Form *f) {
 }
 
 static void i10_parse_text(const char *text, const char *file, const I10Sel *sel, int depth) {
-  I10Parser ps;
-  ps.p = text;
-  ps.file = file;
-  ps.line = 1;
-  ps.text = NULL;
-  ps.nest = 0;
+  I10Parser ps = {.p = text, .file = file, .line = 1};
   i10_lex(&ps);
   while (ps.tok != I10T_EOF) {
     if (ps.tok != I10T_ATOM) {

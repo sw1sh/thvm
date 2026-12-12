@@ -1,0 +1,11 @@
+% Integer-only fixture for the additive consequence in SWW602_2.
+tff(size_type, type, size1: $int > $int).
+tff(left_type, type, sk19: $int > $int).
+tff(right_type, type, sk20: $int > $int).
+tff(tree_id, type, sk22: $int).
+tff(total, type, sk12: $int).
+tff(left_size, type, sk15: $int).
+tff(size_rule, axiom, size1(sk22) = $sum($sum(1,size1(sk19(sk22))),size1(sk20(sk22)))).
+tff(balance, axiom, $sum(size1(sk20(sk22)),1) = $sum(sk12,$uminus(sk15))).
+tff(left, axiom, size1(sk19(sk22)) = sk15).
+tff(goal, conjecture, size1(sk22) = sk12).

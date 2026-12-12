@@ -2742,6 +2742,20 @@ typedef enum {
   // A ground clause valid in arithmetic, no parents: the negation of
   // literals that linear arithmetic refutes together (fol_arith_refute).
   FOL_INF_ARITH      = 11,
+  // A ground clause valid in the theory of equality, no parents: the
+  // negation of model literals congruence closure refutes together
+  // (Vampire's theory tautology sat conflict, acc=on).
+  FOL_INF_CC         = 12,
+  // An instance of parent_a with false linear arithmetic literals removed.
+  FOL_INF_THI        = 13,
+  FOL_INF_POLYEVAL   = 14,
+  FOL_INF_NORM_INEQ  = 15,
+  FOL_INF_FSD        = 16,
+  FOL_INF_GS         = 17,
+  FOL_INF_IRW        = 18,
+  FOL_INF_CONSTRAINED_RESOLUTION = 19,
+  FOL_INF_CONSTRAINED_SUPERPOSITION = 20,
+  FOL_INF_THEORY_FLATTENING = 21,
 } FolInference;
 
 #define FOL_NO_PARENT 0xFFFFFFFFu
@@ -2829,7 +2843,7 @@ fn u8         fol_atom_is_eq(Term atom);
 // Clause subsumption: does c1 subsume c2 (i.e. exists σ with
 // σ(c1) ⊆ c2 as multisets)?  Variables of c2 are renamed apart so
 // they can't be bound by the matcher.  Worst-case |c1|! backtracking
-// match; bounded by FOL_MAX_LITS = 64.
+// match over a 64-literal target prefix.
 fn u8         fol_subsumes(const FolClause *c1, const FolClause *c2);
 // Subsumption against pre-frozen target literals (vars already
 // renamed apart); freeze once via fol_freeze_lits and test many
@@ -2877,7 +2891,16 @@ typedef struct {
   int (*truth)(FolArOp op, int s, const FolArNum *args);
   u32 (*numeral)(const FolArNum *x);
   u32 (*operation)(FolArOp op, int s);
+  u8 integer_only;
+  u8 real_only;
+  int (*int_constant)(u32 lab);
+  int (*int_unary)(u32 lab);
+  int (*int_result)(u32 lab);
 } FolArHooks;
+typedef struct {
+  u32 labels[64], arities[64];
+  u32 n;
+} CnfSmtInts;
 fn void       fol_arith_reset(void);
 fn void       fol_arith_num(u32 lab, const FolArNum *x);
 fn void       fol_arith_op(u32 lab, int s, FolArOp op);
@@ -2892,6 +2915,8 @@ fn FolClause *fol_arith_simplify(const FolClause *c, u8 *taut);
 // X != t | C as C[X := s] when the disequation solves to X = s with X
 // nowhere in s; NULL when no literal does.
 fn FolClause *fol_arith_gve(const FolClause *c);
+fn FolClause *fol_arith_polyeval(const FolClause *c);
+fn FolClause *fol_arith_norm_ineq(const FolClause *c);
 // Whether fol_arith_refute reads ground literal l: 2 for a comparison or
 // an equation of arithmetic, 1 for an equation of two other terms (read
 // only with arithmetic that holds them), 0 otherwise.
@@ -2900,6 +2925,7 @@ fn u8         fol_arith_theory_lit(FolLit l);
 // a refuted subset (at most 64, connected to lits[0]) into core, and their
 // number; 0 when none is found.
 fn u32        fol_arith_refute(const FolLit *lits, u32 n, u32 *core);
+fn FolClause *fol_arith_thi(const FolClause *c, u8 mode);
 
 // CnfState declarations follow AtpStatus -- see search for
 // "FOL saturation loop" below.
@@ -3113,7 +3139,24 @@ typedef enum {
   // the literal with the fewest generating inferences against the active set.
   CNF_SELECT_LOOKAHEAD_11       = 23, // complete: among negative literals
   CNF_SELECT_LOOKAHEAD_1011     = 24, // incomplete: among all literals
+  CNF_SELECT_VAMP_3             = 25, // complete selection with the 1003 comparator
+  CNF_SELECT_VAMP_4             = 26, // complete selection with the 1004 comparator
+  CNF_SELECT_VAMP_0             = 27, // select every literal, keep term ordering
+  CNF_SELECT_VAMP_10_BEST       = 28, // complete selection with the 1010 comparator
 } CnfSelection;
+
+// The demodulation redundancy check at the top of an equation's side
+// (Vampire's drc, Inferences/DemodulationHelper.cpp:27-108): the engine's
+// ordering check on positive equations, encompassment, none (incomplete),
+// or Vampire's ordering check, which holds negative equations to it too.
+typedef enum {
+  CNF_DRC_ORDERING  = 0,
+  CNF_DRC_ENCOMPASS = 1,
+  CNF_DRC_OFF       = 2,
+  CNF_DRC_VORDERING = 3,
+} CnfDrc;
+
+enum { CNF_BSR_OFF = 0, CNF_BSR_ON = 1, CNF_BSR_UNIT_ONLY = 2 };
 
 // Literal-index bucket: the (atom root label, sign) key's entry list.
 // Entries are packed u64s -- the resolution index stores
@@ -3148,8 +3191,25 @@ typedef struct {
   u32 *memo;                 // union memo: (a, b, a u b) triples
 } CnfAsets;
 
+enum { CNF_SQ_MAX = 8 };
+typedef struct {
+  u8    on;
+  u8    layered;  // 0 default, 1 layered, 2 disjoint
+  u8    ncut;
+  u8    nratio;
+  float cut[CNF_SQ_MAX];
+  u32   ratio[CNF_SQ_MAX];
+} CnfSqCfg;
+
+struct CnfSq;
 struct CdclS;
 struct VsatS;
+
+typedef struct {
+  u32 id;
+  u8  checked;
+  u8  predicate;
+} CnfSmtUnit;
 
 typedef struct {
   FolClause **clauses;
@@ -3221,6 +3281,7 @@ typedef struct {
   // (bucket 1), alternating 1:1.  0 = off (byte-identical default).
   u32         slsq_cutoff;
   u8          slsq_turn;
+  struct CnfSq *sq;         // explicit nested split queues
   // Frozen (rename-apart) literal copies, built once at store time --
   // the reusable TARGET side of subsumption.  malloc'd FolLit arrays,
   // freed by cnf_free.
@@ -3253,14 +3314,24 @@ typedef struct {
   // loop, where every stored clause simplifies and is simplified.
   u8          discount;
   u8          fsr;           // forward subsumption resolution
-  u8          bsr;           // backward subsumption resolution
-  u8          urr_mode;      // unit-resulting resolution: 0 off, 1 ec_only, 2 full
+  u8          otter_fsr;     // include retained passive side clauses
+  u8          fsd;           // forward subsumption demodulation
+  u8          bsd;           // backward subsumption demodulation
+  u8          gs_on, gs_entered;
+  u8          irw;           // ordered inner rewriting by a disequality
+  struct CnfGsS *gs;         // global subsumption abstraction and conflict premises
+  u8          bsr;           // backward subsumption resolution (CNF_BSR_*)
+  u8          urr_tags;      // 1 active fixed points, 2 branch disequalities, 3 also branch predicates
+  u8          sel_untag;     // discount these labels in selector 1010
+  u8          urr_mode;      // unit-resulting resolution: 0 off, 1 ec_only, 2 full, 3 on
   u8          der;           // destructive equality resolution (X != t | C => C{X->t})
   u8          cond_on;       // clause condensation (factoring to a subsuming subclause)
+  u8          etr;           // equational tautology removal by clause-local congruence
   u8          bce_on;        // blocked clause elimination before saturation
   u8          no_br;         // disable non-URR binary resolution (Vampire -br off)
   u8          rev_pol;       // reverse polarity on non-equality literals in selection (Vampire -s)
   u8          age_depth;     // derivation-depth age queue: (age, pri, id) min-heap instead of FIFO
+  u8          otter_fd;      // 1 passive unit equations, 2 also normalize backward replacements
   u8          fd_mode;       // forward demodulation: 0 all (default), 1 preordered, 2 off
   u8          bd_mode;       // backward demodulation: 0 all (default), 1 preordered, 2 off
   u8          fgj_on;        // forward ground joinability redundancy check (Vampire fgj=on)
@@ -3272,11 +3343,36 @@ typedef struct {
   // per-literal 1) times the non-goal coefficient, and a demodulated
   // clause keeping its premise's age.
   u8          vq_on;
-  u8          vq_lit;        // and Vampire's literal ordering (cnf_set_vq mode 1)
+  u8          vq_lit;        // Vampire literal ordering (vq mode 1 or s2pl)
+  u8          vq_lit_requested;
+  u8          s2pl_mode;     // 1 low trigger levels greater, 2 high levels greater
+  u8          s2pl_bound;
+  u32         s2pl_n_labels;
+  const u8   *s2pl_levels;   // borrowed predicate trigger levels indexed by CTR label
   struct CnfVgenS *vgen;     // Vampire's generation order (src/fol/vgen.c), NULL off
-  u8          drc;           // demodulation at a positive unit's side: 0 ordering, 1 encompassment
+  u8          drc;           // demodulation redundancy check at a side's top (CNF_DRC_*)
   u8          doe;           // demodulate equational literals only (Vampire doe=on)
   u8          bs_off;        // no backward subsumption (Vampire's default bs=off)
+  u8          bs_unit;       // only unit clauses subsume backward
+  u8          fs_off;        // no forward subsumption (Vampire fs=off)
+  u8          sims_off;      // superposition leaves the side literals unrewritten (Vampire sims=off)
+  u8          lma;           // literal maximality after substitution in Vampire generation
+  u8          sfv_off;       // exclude variable source sides from superposition
+  u8          sfv_incomplete; // equality encountered under this restriction, even if later retired
+  u8          var_limit;     // discard clauses over this count when nonzero
+  // Forward literal rewriting (Vampire flr=on, cnf_flr_*): rule r rewrites
+  // an instance of the positive literal flr_key of clause flr_cl into the
+  // other side of the equivalence flr_cl and its complementary variant
+  // flr_cp state.  The active two-literal clauses wait in flr_part for
+  // their counterpart.  Both lists chain from 256 hash buckets.
+  u8          flr;
+  u32        *flr_cl, *flr_key, *flr_cp, *flr_next;
+  Term       *flr_lhs, *flr_rhs;  // the key's atom and the other literal's (renamed apart)
+  u8         *flr_osign;          // the other literal's sign
+  u32         n_flr, cap_flr;
+  u32        *flr_part, *flr_part_h, *flr_part_next;
+  u32         n_flr_part, cap_flr_part;
+  u32         flr_head[256], flr_part_head[256];   // first entry + 1
   i32         vq_balance;
   // Vampire's literal comparison mode under vq_on (cnf_set_lcm /
   // THVM_FOL_LCM, Vampire's lcm): 0 standard (every predicate on one
@@ -3285,9 +3381,9 @@ typedef struct {
   u8          lcm;
   u8          goal_next;     // the next traced add is conjecture-related (cnf_store_new)
   u32         age_next;      // the next input clause's age (Vampire sine_to_age), else 0
-  // Active unit positive equalities (the demod rule list): ids append
-  // when such a clause moves to active; slots NULLed by backward
-  // subsumption are skipped lazily.
+  // Unit positive equalities. By default ids append at activation.
+  // Retired and parked clauses are skipped lazily.
+  u32         otter_next;    // first stored clause not scanned for passive rules
   u32        *ueq;
   u32         n_ueq;
   u32         cap_ueq;
@@ -3351,6 +3447,9 @@ typedef struct {
   // Selection function: opt-in literal-pick policy.  Default
   // CNF_SELECT_NONE = current "try every literal" behavior.
   CnfSelection cnf_select;
+  u32         *sel_tags;     // generated unary sort labels for selection and URR
+  u32          n_sel_tags;
+  u32          la_delay;    // remaining non-trivial lookahead selections at startup
   // Limited-resource strategy (cnf_set_lrs / THVM_FOL_LRS): passive
   // clauses heavier than lrs_wcap are discarded lazily at pop -- they
   // are unreachable before the wall at the observed pick rate
@@ -3360,6 +3459,14 @@ typedef struct {
   // after any drop is a resource artifact, not a saturation --
   // cnf_step reports ATP_ABORTED instead of ATP_QUEUE_EMPTY then.
   u8  lrs_on;
+  u8  lrs_retroactive;
+  u8  lrs_joint;       // 1 lazy joint limits, 2 admission and optional passive retirement
+  u8  lrs_weight_only;
+  u8  lrs_admission;
+  u32 lrs_admission_dropped;
+  u32 lrs_age_cap;
+  u32 lrs_age_weight_cap;
+  u32 lrs_retroactive_dropped;
   u32 lrs_wcap;        // ~0u = no cap yet
   u32 lrs_dropped;
   // Set of support (THVM_FOL_SOS): generating inferences require at
@@ -3408,6 +3515,7 @@ typedef struct {
   u8          idx_res_valid; // active-side index tracks the ordering/
                              // selection config; cnf_set_* clears it
                              // and cnf_step rebuilds lazily
+  FolIdx      idx_fsd;       // active non-unit equations by signed context symbol
   FolIdx      idx_res;       // ACTIVE eligible literals: (label, sign)
                              //   -> (clause_id << 8 | lit_idx)
   FolIdx      idx_sub;       // ACTIVE paramod targets: CTR subterm root
@@ -3416,9 +3524,8 @@ typedef struct {
                              //   CTR root label (1 + label) -> clause id
   FolIdx      idx_unit;      // ACTIVE unit clauses (when urr_mode > 0):
                              //   (label, sign) -> clause id
-  FolIdx      idx_fsub;      // ALL stored: first-literal FINE key
-                             //   (label, sign, arg0 fingerprint) -> id
-                             //   (forward-subsumption candidates)
+  FolIdx      idx_fsub;      // Forward subsumption: anchor literal key
+                             //   or first guard of a conditional empty -> id
   FolIdx      idx_bsub;      // ALL stored: every distinct coarse
                              //   (label, sign) key -> id (backward-
                              //   subsumption, VAR-arg0 patterns)
@@ -3431,8 +3538,8 @@ typedef struct {
   u32        *idx_fb;        // ACTIVE unindexable clauses (an eligible
   u32         n_fb, cap_fb;  //  non-CTR atom / lit_idx > 255): always
                              //  visited, like the full scan would
-  u32        *idx_fsub_wc;   // ALL stored with non-CTR/absent first
-  u32         n_fsw, cap_fsw;//  literal (forward wildcard patterns)
+  u32        *idx_fsub_wc;   // No constructor literal or guard anchor
+  u32         n_fsw, cap_fsw;//   (forward wildcard patterns)
   u32        *cact;          // activation ordinal (position in active[])
   u8         *cpeq;          // per-clause paramod-source flag (active)
   u8         *cfbl;          // per-clause fallback flag (active)
@@ -3471,15 +3578,22 @@ typedef struct {
   u32        *refut_id;      //   one per conditional empty clause (its id)
   u32         n_refut, cap_refut;
   struct CdclS *sat;         // the guard theory, one var per guard
+  u8            sat_chrono;  // chronological backtracking in the guard CDCL solver
   // Vampire AVATAR mode (cnf_set_vavatar / THVM_FOL_VAVATAR): the guard
   // theory also runs in Vampire's SAT stack (src/vsat/) under Vampire's
   // component names, and the model is Vampire's, recomputed after the
   // conclusions of a given clause are stored (docs/ATP/vampire_trace.md).
   u8            vav_on;
+  u8            vav_thaw_fs; // recheck subsumption before requeueing parked clauses
+  u8            vav_fsr;     // simplify generated clauses under additional active guards
   u8            vav_aac;     // 1: complementary ground components (aac=ground)
   u8            vav_anc;     // nonsplittable components: 0 none, 1 known,
                              //   2 all_dependent, 3 all
   u8            vav_amm;     // 1: Vampire's model minimizer (amm=on)
+  u8            vav_alpa;    // 0 none, 1 prefer the named component, 2 prefer its negation
+  u8            vav_acc;     // 1: congruence closure on the model's ground units (acc=on)
+  u8            vav_delete;  // 1: delete deactivated component children (add=on)
+  u32           vav_deleted, vav_restored;
   u8            vav_dirty;   // a SAT clause or name since the last model
   struct VsatS *vsat;
   u32          *vav_name;    // by guard: Vampire split level,
@@ -3487,7 +3601,9 @@ typedef struct {
   FolClause   **vav_comp;    // by guard: its component clause (owned copy)
   u32          *vav_lvl;     // by level: its guard, ~0u when unused
   u8           *vav_sel;     // by level: selected in Vampire's model
+  Term         *vav_atom;    // by var - 1: the atom of its ground units, ~0 none
   u32           vav_nvars, vav_lvl_cap;
+  struct FolSccS *vav_cc;    // acc=on: Vampire's congruence closure (src/fol/scc.c)
   u32           vav_mismatch; // Vampire's theory unsatisfiable, the
                               //   engine's not (diagnostic)
   // SAT-model-guided activation (full AVATAR's focusing discipline):
@@ -3508,7 +3624,7 @@ typedef struct {
   u8         *cstale;
   u32        *cpark_by;      // ~0u: parked for own guards; else the clause that simplified id
   u32        *cret_by;       // 2 per clause: the clauses a retired clause is redundant by, ~0u none
-  u8         *cindexed;      // bit 0: in sub/bdem idx; bit 1: in active/res/sup/ueq idx
+  u8         *cindexed;      // sub/bdem, active, lookahead, total SOS, demodulation, AVATAR non-split (bits 0-5)
   u32         n_models;      // model moves (diagnostic)
   u32         n_sat_unknown; // guard-theory solves that gave up (memory
                              //   or the deadline; diagnostic)
@@ -3516,6 +3632,26 @@ typedef struct {
   // (cnf_arith_theory, fol_arith_refute).
   u32        *ar_units;
   u32         n_ar_units, cap_ar_units;
+  u8          thi_mode;
+  u8          ev_mode;      // 0 simple, 1 force, 2 cautious, 3 cautious with reduction
+  u8          theory_flattening;
+  u8          gve;          // 0 native, 1 force, 2 cautious, 3 off
+  u8          ev_offset;
+  u8          ev_keep;
+  u8          norm_ineq;    // 1 normalize, 2 also fold normalized input comparisons
+  u8          uwa_unit;
+  u8          uwa_sup;
+  u8          smt_on;
+  u8          smt_pred;
+  u8          smt_fun;
+  u8          smt_nested_used;
+  u8          smt_fixed;
+  u8          smt_product;
+  u8          bound_res;
+  const CnfSmtInts *smt_ints;
+  CnfSmtUnit *smt_units;
+  u32         n_smt_units, cap_smt_units, smt_scan;
+  u32         smt_conflicts;
 } CnfState;
 
 fn CnfState *cnf_init        (u32 step_cap);
@@ -3562,10 +3698,15 @@ fn void      cnf_set_sup     (CnfState *s, u8 on);
 // clause is added.
 fn void      cnf_set_discount(CnfState *s, u8 on);
 fn void      cnf_set_fsr(CnfState *s, u8 on);
-fn void      cnf_set_bsr(CnfState *s, u8 on);
+fn void      cnf_set_bsr(CnfState *s, u8 mode);
 fn void      cnf_set_urr(CnfState *s, u8 mode);
 fn void      cnf_set_der(CnfState *s, u8 on);
 fn void      cnf_set_input_age(CnfState *s, u32 age);
+fn u8        cnf_set_split_queues(CnfState *s, const CnfSqCfg *plsq, const CnfSqCfg *slsq,
+                                 const CnfSqCfg *avsq);
+fn u8        cnf_set_passive_queues(CnfState *s, const CnfSqCfg *plsq, const CnfSqCfg *slsq,
+                                   const CnfSqCfg *avsq, u8 nicw);
+fn void      cnf_set_queue_sine(CnfState *s, u8 level);
 fn void      cnf_set_no_br(CnfState *s, u8 on);
 fn void      cnf_set_rev_pol(CnfState *s, u8 on);
 fn void      cnf_set_age_depth(CnfState *s, u8 on);
@@ -3573,7 +3714,11 @@ fn void      cnf_set_nwc10(CnfState *s, u32 nwc10);
 fn void      cnf_set_fd(CnfState *s, u8 mode);
 fn void      cnf_set_bd(CnfState *s, u8 mode);
 fn void      cnf_set_fgj(CnfState *s, u8 on);
+fn void      cnf_set_thi(CnfState *s, u8 mode);
+fn void      cnf_set_ev(CnfState *s, u8 mode);
+fn void      cnf_set_smt(CnfState *s, u8 on);
 fn void      cnf_set_vq(CnfState *s, u8 on);
+fn void      cnf_set_s2pl(CnfState *s, const u8 *levels, u32 n_labels, u8 bound, u8 mode);
 fn void      cnf_set_lcm(CnfState *s, u8 mode);
 fn void      cnf_set_vgen(CnfState *s, u8 on);
 fn u32       cnf_der_inputs(CnfState *s);
@@ -3640,9 +3785,19 @@ fn Term fol_mk_ex (Term var, Term body);
 fn Term fol_nnf(Term f);
 // The same conversion, or zero when it exhausts its task budget.
 fn Term fol_nnf_bounded(Term f, u64 visits);
+// Vampire's NNF (Shell/NNF.cpp): the same but for ¬(p <-> q), which becomes
+// (p ∨ q) ∧ (¬p ∨ ¬q).
+fn Term fol_nnf_vampire(Term f);
+fn Term fol_nnf_vampire_bounded(Term f, u64 visits);
 // The extended NNF: negations on atoms, -> gone, <-> kept; the negation
 // of p <-> q is the exclusive or ¬(ennf(p) <-> ennf(q)).
 fn Term fol_ennf(Term f);
+// f with the arguments of every conjunction and disjunction reversed, the
+// order Vampire's FOF parser gives a run of one junction.
+fn Term fol_vampire_order(Term f);
+// Vampire's SimplifyFalseTrue: f with the constants lt ($true) and lf
+// ($false) folded away, or exactly one of them.
+fn Term fol_simplify_true_false(Term f, u32 lt, u32 lf);
 // Name the operands of nested equivalences by fresh Tseitin atoms when
 // f's NNF would hold more than `cap` atoms; the definitions
 // ![X..] : (d(X..) <-> G), innermost first, come back in *defs (valid until
@@ -3655,6 +3810,16 @@ fn Term fol_name_iff(Term f, u32 cap, Term **defs, u32 *ndefs);
 // ![X..] : (d(X..) -> G)); all valid until the next call.  f itself, and
 // *ennf zero, when nothing is named.
 fn Term fol_name_vampire(Term f, u32 nm, Term *ennf, Term **defs, Term **kept, u32 *ndefs);
+fn Term fol_name_vampire_opts(Term f, u32 nm, Term *ennf, Term **defs, Term **kept,
+                              u32 *ndefs, u8 replay);
+// Vampire's NewCNF naming (Shell/NewCNF.cpp) at threshold nm on
+// fol_ennf(f), with fol_name_vampire's outputs: a subformula NewCNF's
+// expansion finds in more than nm clauses is named, and *kept holds
+// ![X..] : (d(X..) -> G), ![X..] : (G -> d(X..)) or the definition, by the
+// polarities G occurs in.
+fn Term fol_name_newcnf(Term f, u32 nm, Term *ennf, Term **defs, Term **kept, u32 *ndefs);
+fn Term fol_name_newcnf_opts(Term f, u32 nm, Term *ennf, Term **defs, Term **kept,
+                             u32 *ndefs, u8 replay, u32 lt, u32 lf);
 
 // Skolemization: replaces every `∃y` with sk_n(x1..xk), where x1..xk
 // are the enclosing ∀-bound vars (past REWRITE_MAX_ARITY of them, only
@@ -4697,6 +4862,17 @@ typedef struct {
   // interleave can still reach (AWPassiveClauseContainer::
   // exceedsAllLimits); lrs_age_horizon is the age-key cutoff.
   u8   use_lrs_age;
+  // Vampire's LRS deletion options (Saturation/LRS.cpp,
+  // AWPassiveClauseContainers.cpp, ClauseContainer.cpp:60-90).  lrs_lpd
+  // (superposition's limit checks and lrs_preemptive_deletes;
+  // THVM_ATP_LRS_LPD) discards a new CP over the limits before its
+  // treatment; lrs_lrd (lrs_retroactive_deletes;
+  // THVM_ATP_LRS_LRD, default 1, the historical behavior) prunes the queue at
+  // each recompute; lrs_lwlo (lrs_weight_limit_only; THVM_ATP_LRS_LWLO) limits
+  // by weight alone, reached by the weight picks' share of the predicted
+  // selections.
+  u8   lrs_lpd, lrs_lrd, lrs_lwlo;
+  u32  n_cps_lrs_preempted;       // diagnostics: CPs discarded by lrs_lpd
   // Prover9/LADR clause-weight penalties (ladr/weight.c clause_weight;
   // THVM_ATP_NEST_PEN / THVM_ATP_DEPTH_PEN): each same-symbol
   // parent/child pair under an arity <= 2 parent adds nest_pen, and
@@ -6756,6 +6932,7 @@ fn void      thvm_atp_set_use_bd_preordered(AtpState *s, u8 on);
 fn void      thvm_atp_set_use_age_depth(AtpState *s, u8 on);
 // Vampire LRS two-limit discard (age OR weight reach keeps a CP).
 fn void      thvm_atp_set_use_lrs_age(AtpState *s, u8 on);
+fn void      thvm_atp_set_lrs_deletes(AtpState *s, u8 lpd, u8 lrd, u8 lwlo);
 // Selections between GNN re-ranks (0 = off, the default).  Only takes
 // effect while a GNN model is loaded (thvm_atp_set_gnn_scorer).
 fn void      thvm_atp_set_gnn_rerank_period(AtpState *s, u32 period);

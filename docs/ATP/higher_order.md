@@ -19,6 +19,37 @@ The code is `tools/atp_cli/thf_read.c` (the reader) and
 when the problem holds a `thf(` record, in place of `tff_erase`, which
 `thf_encode` calls on its own output.
 
+## Strict certificate replay
+
+`FindProof --check` can verify certificates from the classic encoding
+with one unary predicate-object type over one tagged equality sort.
+The checker matches the encoded leaves to their original typed formulas
+with binder-aware comparison. It checks equality and negation comprehension,
+the tag constraints, each scoped Skolem tuple and fresh AVATAR definitions.
+Each tuple must arise from a checked axiom or negated conjecture, with
+exactly its declared fresh symbols. A predicate extensionality axiom
+compares two predicates on tagged elements of the domain. The checker
+reconstructs that axiom, the constant predicates on both truth values
+and the function tags on those predicates and on negation.
+
+The checker replays every supported inference and tests the final false
+conclusion using only its cited AVATAR clauses. It refuses to use the
+positive conjecture as a proof premise. Unsupported encodings or inferences
+return `Unknown`. The captured `NUM636^1` proof and mutation controls
+are exercised by `tests/atp/native_thf_replay.sh`.
+`tests/atp/atp_inproc_thf_order.sh` varies passive selection and inference
+generation separately on that input. Its factoring step uses a single
+acyclic substitution for two same-sign predicate literals and every
+surviving literal of their parent clause.
+
+The same test checks `NUM816^5` over the built-in sort `$i`. For a
+conjecture with unary predicate definitions, the checker reads the
+original typed equations and substitutes each applied definition once,
+renaming binders to avoid capture. The list in `definition_unfolding`
+must match the order of use. Cycles, missing citations and unmatched
+equations leave the proof unverified. A witness from the conjecture
+requires its checked negation before normalization and Skolemization.
+
 ## Rank-one polymorphism
 
 The TH1 reader accepts `!>` signatures, outer universal type binders,

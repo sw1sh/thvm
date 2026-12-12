@@ -527,6 +527,13 @@ static void test_sine_goal_guessing(void) {
             strstr(g_out, "SZS output end Proof") != NULL,
         "SInE goal guessing exists_sym", what);
   check_proof_verified("SInE goal guessing exists_sym");
+  setenv("THVM_FOL_VTGT", "2", 1);
+  run_sine_gtg(tmp, "--formula-sine-gtg=0");
+  unsetenv("THVM_FOL_VTGT");
+  snprintf(what, sizeof what, "want no verdict from the SInE subset under tgt:\n%s", g_out);
+  check(strstr(g_out, "SZS status Theorem") == NULL &&
+            strstr(g_out, "SZS status CounterSatisfiable") == NULL,
+        "SInE subset under Vampire's preprocessing", what);
   unlink(tmp);
 }
 
@@ -683,6 +690,36 @@ static void test_definition_halves(void) {
   unlink(tmp2);
 }
 
+// General splitting (vpp_gsp, THVM_FOL_GSP=1): p(X,Y) | q(Y,Z) | r(Z,W)
+// splits p(X,Y) | sP0(Y) off, then q(Y,Z) | ~sP0(Y) | sP1(Z), leaving
+// r(Z,W) | ~sP1(Z).  The proof defines each sP, derives the components
+// from their definitions and the remainder from both definitions and the input.
+static void test_general_splitting(void) {
+  const char *name = "general splitting";
+  char tmp[] = "/tmp/test_atp_gsp_XXXXXX";
+  if (!write_problem(tmp, "fof(a1, axiom, ![X,Y,Z,W]: (p(X,Y) | q(Y,Z) | r(Z,W))).\n"
+                          "fof(a2, axiom, ![Y]: ~p(a,Y)).\n"
+                          "fof(a3, axiom, ![Z]: ~q(b,Z)).\n"
+                          "fof(goal, conjecture, r(c,d)).\n")) {
+    check(0, name, "mkstemp failed");
+    return;
+  }
+  static const char *const flags[] = {"--fof-sup=1", "--fof-sup-only=env", "--fol-sup=1",
+                                      "--fmb=0"};
+  setenv("THVM_FOL_GSP", "1", 1);
+  run_proof(tmp, 10, flags, 4, NULL);
+  unsetenv("THVM_FOL_GSP");
+  char what[66000];
+  snprintf(what, sizeof what, "want a Theorem through split clauses:\n%s", g_out);
+  check(strstr(g_out, "SZS status Theorem") != NULL &&
+            strstr(g_out, "inference(general_splitting_component") != NULL &&
+            strstr(g_out, "inference(general_splitting,") != NULL &&
+            strstr(g_out, "new_symbols(naming, [sP") != NULL,
+        name, what);
+  check_proof_verified(name);
+  unlink(tmp);
+}
+
 // The Twee goal transformation (THVM_FOL_TGT=1, Vampire's tgt=ground and
 // its sF symbols): the goal's subterms f(a), f(f(a)), g(f(f(a))) and
 // g(a) get constants, the second defined over the first.  CheckProof
@@ -709,6 +746,104 @@ static void test_tgt_nested_definitions(void) {
             strstr(first + 1, "introduced(definition") != NULL,
         name, what);
   check_proof_verified(name);
+  unlink(tmp);
+}
+
+// Whether one line of g_out holds both a and b.
+static int out_line_has(const char *a, const char *b) {
+  for (const char *l = g_out; *l != '\0';) {
+    const char *e = strchr(l, '\n');
+    size_t      n = e != NULL ? (size_t)(e - l) : strlen(l);
+    const char *x = strstr(l, a), *y = strstr(l, b);
+    if (x != NULL && y != NULL && x < l + n && y < l + n) {
+      return 1;
+    }
+    l += n + (e != NULL ? 1u : 0u);
+  }
+  return 0;
+}
+
+// Vampire's preprocessing (tools/atp_cli/vampire_pp.c) in a lane: each
+// step that rewrites a clause or introduces a symbol prints a proof step
+// over the clause it came from and the definitions it used, and
+// CheckProof confirms them (before, the rewritten clauses were cited as
+// read from the problem file).  The Twee goal transformation (tgt=ground)
+// folds the goal through nested sF definitions; inequality splitting
+// (ins=1) names a side of the negated goal by sP; function definition
+// elimination (fde=all, also what a lane unfolding definitions runs
+// there) unfolds f in the goal.
+static void test_vpp_step_proofs(void) {
+  static const struct {
+    const char *name, *env, *val, *rule, *text;
+  } cases[] = {
+    {"vpp tgt proof", "THVM_FOL_VTGT", "1", "definition_folding",
+     "fof(a1, axiom, ![X]: (p(X) => f(f(X)) = X)).\n"
+     "fof(a2, axiom, p(a)).\n"
+     "fof(goal, conjecture, g(f(f(a))) = g(a)).\n"},
+    {"vpp full tgt proof", "THVM_FOL_VTGT", "2", "definition_folding",
+     "fof(a1, axiom, f(a,a) = a).\n"
+     "fof(goal, conjecture, ?[X]: (f(X,X) = X)).\n"},
+    {"vpp ins proof", "THVM_FOL_INS", "1", "inference(inequality_splitting,",
+     "fof(a1, axiom, f(a) = g(b)).\n"
+     "fof(a2, axiom, ![X]: g(X) = X).\n"
+     "fof(goal, conjecture, f(a) = b).\n"},
+    {"vpp fde proof", "THVM_FOL_FDE", "1", "function_definition_unfolding",
+     "fof(a1, axiom, ![X]: f(X) = h(X,X)).\n"
+     "fof(a2, axiom, ![X]: p(h(X,X))).\n"
+     "fof(goal, conjecture, p(f(a))).\n"},
+  };
+  static const char *const flags[] = {"--fof-sup=1", "--fof-sup-only=env", "--fol-sup=1",
+                                      "--fmb=0"};
+  for (size_t i = 0; i < sizeof cases / sizeof cases[0]; i++) {
+    char tmp[] = "/tmp/test_atp_vpp_XXXXXX";
+    if (!write_problem(tmp, cases[i].text)) {
+      check(0, cases[i].name, "mkstemp failed");
+      continue;
+    }
+    setenv(cases[i].env, cases[i].val, 1);
+    run_proof(tmp, 10, flags, 4, NULL);
+    unsetenv(cases[i].env);
+    char what[66000];
+    snprintf(what, sizeof what, "want a Theorem with a %s step:\n%s", cases[i].rule, g_out);
+    check(strstr(g_out, "SZS status Theorem") != NULL &&
+              out_line_has(cases[i].rule, "[status(thm)]"),
+          cases[i].name, what);
+    check_proof_verified(cases[i].name);
+    unlink(tmp);
+  }
+}
+
+// k occurs twice in a1 and twice in a2. Goal guessing counts formulas,
+// so the Twee transformation folds a1 only when the limit reaches two.
+static void test_lane_goal_guessing(void) {
+  const char *name = "lane goal guessing";
+  char tmp[] = "/tmp/test_atp_gtg_XXXXXX";
+  if (!write_problem(tmp, "fof(a1, axiom, r(k, k, f(f(a)))).\n"
+                          "fof(a2, axiom, ![Y]: (r(k,k,Y) => q(Y))).\n"
+                          "fof(goal, conjecture, q(f(f(a)))).\n")) {
+    check(0, name, "mkstemp failed");
+    return;
+  }
+  static const char *const flags[] = {"--fof-sup=1", "--fof-sup-only=env", "--fol-sup=1",
+                                      "--fmb=0"};
+  char what[66000];
+  setenv("THVM_FOL_VTGT", "1", 1);
+  const char *const modes[] = {"0", "4", "4", "5"};
+  const char *const limits[] = {"2", "1", "2", "2"};
+  for (u32 i = 0; i < sizeof modes / sizeof modes[0]; i++) {
+    setenv("THVM_FOL_GTG", modes[i], 1);
+    setenv("THVM_FOL_GTGL", limits[i], 1);
+    run_proof(tmp, 10, flags, 4, NULL);
+    int folded = out_line_has("r(k,", "definition_folding");
+    snprintf(what, sizeof what, "gtg=%s gtgl=%s should prove the goal with a1 %sfolded\n%s",
+             modes[i], limits[i], i == 2 ? "" : "not ", g_out);
+    check(strstr(g_out, "SZS status Theorem") != NULL &&
+          strstr(g_out, "% SZS output end") != NULL && folded == (i == 2), name, what);
+    check_proof_verified(name);
+  }
+  unsetenv("THVM_FOL_GTG");
+  unsetenv("THVM_FOL_GTGL");
+  unsetenv("THVM_FOL_VTGT");
   unlink(tmp);
 }
 
@@ -800,6 +935,41 @@ static void test_vampire_naming(void) {
   unlink(tmp);
 }
 
+// Vampire's NewCNF (fol_name_newcnf, THVM_ATP_FOF_VNM=2) at threshold 2:
+// a1's last conjunction sits in three clauses of the expansion and is
+// named one way, a2's right side in three clauses of both polarities and
+// is named by an equivalence.  The named pieces are distributed, and
+// CheckProof confirms the folding, the kept half and every CNF step.
+static void test_newcnf_naming(void) {
+  const char *name = "NewCNF naming";
+  char tmp[] = "/tmp/test_atp_ncnf_XXXXXX";
+  if (!write_problem(tmp, "fof(a1, axiom, ![X]: (p(X) | (q1(X) & q2(X) & q3(X)) | "
+                          "(r1(X) & r2(X) & r3(X)))).\n"
+                          "fof(a2, axiom, ![X]: ((a(X) | b(X)) <=> (c(X) & (d(X) | e(X))))).\n"
+                          "fof(a3, axiom, ~p(k)).\n"
+                          "fof(a4, axiom, ~r2(k)).\n"
+                          "fof(a5, axiom, a(k)).\n"
+                          "fof(goal, conjecture, q3(k) & c(k)).\n")) {
+    check(0, name, "mkstemp failed");
+    return;
+  }
+  static const char *const flags[] = {"--fof-sup=1", "--fof-sup-only=env", "--fol-sup=1",
+                                      "--fmb=0"};
+  setenv("THVM_ATP_FOF_VNM", "2", 1);
+  setenv("THVM_ATP_FOF_NM", "2", 1);
+  run_proof(tmp, 10, flags, 4, NULL);
+  unsetenv("THVM_ATP_FOF_VNM");
+  unsetenv("THVM_ATP_FOF_NM");
+  char what[66000];
+  snprintf(what, sizeof what, "want a Theorem through NewCNF's names:\n%s", g_out);
+  check(strstr(g_out, "SZS status Theorem") != NULL &&
+            strstr(g_out, "inference(ennf_transformation") != NULL &&
+            strstr(g_out, "inference(definition_folding") != NULL,
+        name, what);
+  check_proof_verified(name);
+  unlink(tmp);
+}
+
 // Pure predicates (fof_updr, Vampire's updr at the clause level): s is
 // pure, then p, then r, so only a != b is left, and the lane's saturation
 // of it claims CounterSatisfiable.  Without the cascade the clause
@@ -864,6 +1034,36 @@ static void test_quantified_nnf(void) {
         "alpha equivalence", "a shadowed variable cannot refer to an outer binder");
   check(!pc_alpha_eq(fol_mk_all(x, py), fol_mk_all(z, pz)),
         "alpha equivalence", "a free variable cannot match a bound one");
+}
+
+// A premise-free theory(equality) step, Vampire's acc=on conflict: a
+// ground clause CheckProof confirms by congruence closure on its negated
+// literals (pc_cc_valid), and an invalid one it does not.
+static void test_congruence_closure_step(void) {
+  thvm_init();
+  Term a = term_new_ctr(PC_LAB_BASE, NULL, 0);
+  Term b = term_new_ctr(PC_LAB_BASE + 1, NULL, 0);
+  Term c = term_new_ctr(PC_LAB_BASE + 2, NULL, 0);
+  Term d = term_new_ctr(PC_LAB_BASE + 3, NULL, 0);
+  Term fa = term_new_ctr(PC_LAB_BASE + 4, &a, 1);
+  Term fb = term_new_ctr(PC_LAB_BASE + 4, &b, 1);
+  Term fc = term_new_ctr(PC_LAB_BASE + 4, &c, 1);
+  Term pa = term_new_ctr(PC_LAB_BASE + 5, &a, 1);
+  Term pb = term_new_ctr(PC_LAB_BASE + 5, &b, 1);
+  Term ab[2] = { a, b }, cfa[2] = { c, fa }, dfb[2] = { d, fb }, cd[2] = { c, d };
+  Term fafc[2] = { fa, fc };
+  Term eab = term_new_ctr(PC_LAB_EQ, ab, 2);
+  Term ecfa = term_new_ctr(PC_LAB_EQ, cfa, 2);
+  Term edfb = term_new_ctr(PC_LAB_EQ, dfb, 2);
+  Term ecd = term_new_ctr(PC_LAB_EQ, cd, 2);
+  Term efafc = term_new_ctr(PC_LAB_EQ, fafc, 2);
+  Term chain = fol_mk_or(fol_mk_not(eab),
+                         fol_mk_or(fol_mk_not(ecfa), fol_mk_or(fol_mk_not(edfb), ecd)));
+  check(pc_cc_valid(chain), "congruence closure step", "a != b | c != f(a) | d != f(b) | c = d");
+  Term pred = fol_mk_or(fol_mk_not(eab), fol_mk_or(fol_mk_not(pa), pb));
+  check(pc_cc_valid(pred), "congruence closure step", "a != b | ~p(a) | p(b)");
+  Term wrong = fol_mk_or(fol_mk_not(eab), efafc);
+  check(!pc_cc_valid(wrong), "congruence closure step", "a != b | f(a) = f(c) is no theorem");
 }
 
 static void test_structural_skolemization(void) {
@@ -1000,6 +1200,50 @@ static void test_completion_writer(void) {
   thvm_atp_free(state);
 }
 
+static void test_completion_fold_choice(void) {
+  const char *name = "completion proof fold choice";
+  const char *text = "SIGNATURE     a: -> ANY\n"
+                     "              f: ANY ANY -> ANY\n"
+                     "              sF0: ANY -> ANY\n"
+                     "              sF1: -> ANY\n"
+                     "ORDERING      KBO\n"
+                     "              f > a > sF0 > sF1\n"
+                     "VARIABLES     X: ANY\n"
+                     "EQUATIONS     sF0(X) = f(X,X)\n"
+                     "              sF1 = f(a,a)\n"
+                     "CONCLUSION    sF1 = a\n";
+  PrProblem pr;
+  pr_load_header("input", text, &pr);
+  pr_load_terms(&pr, text);
+  pr.fresh_sym_base = pr_sym_find(&pr, "sF0", 3u) - PR_LABEL_BASE;
+  pr.n_fresh_syms = 2u;
+  KboConfig ordering = {pr.weights, pr.precedence, pr.n_syms + PR_LABEL_BASE, 1u};
+  AtpState *state = thvm_atp_init(&ordering, 100u);
+  FILE *out = tmpfile();
+  check(state != NULL && out != NULL, name, "create a completion trace");
+  if (state != NULL && out != NULL) {
+    for (u32 i = 0u; i < 2u; i++) {
+      pr.sym_def_trace[pr.fresh_sym_base + i] = state->n_trace;
+      thvm_atp_add_equation(state, pr.eq_l[i], pr.eq_r[i]);
+    }
+    Term l = 0, r = 0;
+    CliFoldStep steps[CLI_FOLD_MAX];
+    u8 printed[8] = {0};
+    u32 n = 0u;
+    check(cli_fold_chain(out, state, &pr, pr.goal_l, pr.goal_r, 0,
+                         &l, &r, steps, &n, printed) &&
+          n == 1u && steps[0].def == pr.sym_def_trace[pr.fresh_sym_base + 1u] &&
+          kbo_eq(l, pr.eq_r[1]) && kbo_eq(r, pr.goal_r),
+          name, "an overlapping body cannot take the folded symbol's place");
+  }
+  if (out != NULL) {
+    fclose(out);
+  }
+  if (state != NULL) {
+    thvm_atp_free(state);
+  }
+}
+
 // FindProof --check --szs on a proof text, in a forked child; the
 // verdict line lands in out.
 static void run_check(const char *proof, char *out, size_t cap) {
@@ -1082,7 +1326,78 @@ static void test_encompass_proof(void) {
   check(strstr(verdict, "SZS status VerifiedGood") != NULL, name, what);
 }
 
+static void test_tff_checker_parser(void) {
+  const char *name = "typed checker parser";
+  char source[PC_NAME] = "";
+  pc_tff_begin();
+  check(pc_tff_read("tff(pred,type,(p: ($int * $rat) > $o))", &pc_tff_inputs, NULL) ==
+        PC_TFF_DECLARATION, name, "read a type declaration");
+  check(pc_tff_read("tff('seed 1',axiom,![X:$int]:p(X,-1/2),file('original.p',seed))",
+                    &pc_tff_steps, source) == PC_TFF_FORMULA && strcmp(source, "original.p") == 0,
+        name, "read a typed quantifier, signed numeral and file citation");
+  check(pc_tff_read("tff(bad,axiom,![X:]:p(X))", &pc_tff_steps, NULL) == PC_TFF_UNREAD,
+        name, "reject an invalid binder type");
+  check(pc_tff_read("tff(bad,type,(p: $int >))", &pc_tff_steps, NULL) == PC_TFF_UNREAD,
+        name, "reject an incomplete type declaration");
+  check(pc_tff_read("tff(bad,plain,$false,inference(unknown_rule,[,],[]))", &pc_tff_steps, NULL) ==
+        PC_TFF_UNREAD, name, "reject a malformed source annotation");
+  pc_tff_end();
+
+  char verdict[1024];
+  run_check("tff(typed,plain,$true,inference(unchecked_rule,[status(thm)],[])).\n"
+            "fof(a,axiom,p).\n"
+            "fof(b,axiom,~p).\n"
+            "cnf(c,plain,$false,inference(resolution,[status(thm)],[a,b])).\n",
+            verdict, sizeof verdict);
+  check(strstr(verdict, "SZS status Unknown") != NULL, name,
+        "an otherwise replayable untyped refutation cannot confirm a typed record");
+}
+
+static void test_wide_predicates(void) {
+  thvm_init();
+  pc_sym_reset();
+  int saved = pc_curry_on;
+  pc_curry_on = 1;
+  PcParse scope;
+  const char *name = "wide predicates";
+#define MID15 ",c,c,c,c,c,c,c,c,c,c,c,c,c,c,c,"
+#define FUN17 "f(a" MID15 "b)"
+  Term fn17 = pc_parse_term_ctx(FUN17, NULL, 0, NULL, 0);
+  check(fn17 && pc_ap2_lab != PC_NOT_FOUND && term_ext(fn17) == pc_ap2_lab,
+        name, "witness terms stay curried");
+  Term eq = pc_parse_read(FUN17 " = " FUN17, &scope);
+  Term ne = pc_parse_read(FUN17 " != " FUN17, &scope);
+  check(eq && term_ext(eq) == PC_LAB_EQ && term_eq_struct(term_ctr_at(eq, 0), fn17) &&
+        term_eq_struct(term_ctr_at(eq, 1), fn17), name, "both equality operands stay curried");
+  check(ne && term_ext(ne) == PC_LAB_NOT && term_eq_struct(term_ctr_at(ne, 0), eq),
+        name, "both disequality operands stay curried");
+  Term w = pc_parse_read("w(" FUN17 MID15 FUN17 ")", &scope);
+  check(w && term_ext(w) == pc_lookup("w") && term_ctr_n(w) == 17 &&
+        term_eq_struct(term_ctr_at(w, 0), fn17) && term_eq_struct(term_ctr_at(w, 16), fn17),
+        name, "native predicate with curried arguments");
+  check(!pc_parse_read("'ap2:'(a,b)", &scope) && !pc_parse_read("'wide:f/17'", &scope),
+        name, "reserved symbols cannot be supplied by a proof");
+  Term left  = pc_parse_read("w(X" MID15 "b)", &scope);
+  Term right = pc_parse_read("~w(a" MID15 "X)", &scope);
+  Term same  = pc_parse_read("w(a" MID15 "X)", &scope);
+  Term extra = pc_parse_read("~w(a" MID15 "X,b)", &scope);
+  check(pc_clause_sup(left, right, 0) == PC_VALID, name, "unit variables are renamed apart");
+  check(pc_clause_sup(left, same, 0) == PC_UNKNOWN, name, "same sign cannot cancel");
+  check(pc_clause_sup(left, extra, 0) == PC_UNKNOWN, name, "every argument is required");
+  Term rule  = pc_parse_read("~q(X) | w(X" MID15 "X)", &scope);
+  Term fact  = pc_parse_read("q(a)", &scope);
+  Term valid = pc_parse_read("w(a" MID15 "a)", &scope);
+  Term wrong = pc_parse_read("w(a" MID15 "b)", &scope);
+  check(pc_clause_sup(fact, rule, valid) == PC_VALID, name, "substitute in the entire resolvent");
+  check(pc_clause_sup(fact, rule, wrong) == PC_UNKNOWN, name, "reject a changed last argument");
+#undef FUN17
+#undef MID15
+  pc_curry_on = saved;
+  pc_sym_reset();
+}
+
 int main(void) {
+  test_tff_checker_parser();
   test_encompass_proof();
   test_horn_release_leaf();
   test_slice_rebuild();
@@ -1099,14 +1414,21 @@ int main(void) {
   test_updr_saturation();
   test_definition_halves();
   test_vampire_naming();
+  test_general_splitting();
+  test_newcnf_naming();
   test_tgt_nested_definitions();
+  test_vpp_step_proofs();
+  test_lane_goal_guessing();
   test_tight_skolem_proof();
   test_definitional_cnf_proof();
   test_iff_naming();
   test_quantified_nnf();
+  test_congruence_closure_step();
   test_structural_skolemization();
   test_structural_cnf();
   test_completion_writer();
+  test_completion_fold_choice();
+  test_wide_predicates();
   printf("test_atp_proof_leaves: %d checks, %d failed\n", g_checks, g_fails);
   return g_fails != 0;
 }

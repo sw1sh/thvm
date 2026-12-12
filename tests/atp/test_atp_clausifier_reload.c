@@ -1,0 +1,394 @@
+#include "wl/THVMLink/CSource/thvmlink.c"
+
+static int check(int ok, const char *what) {
+  if (!ok) {
+    fprintf(stderr, "clausifier reload: %s\n", what);
+  }
+  return ok;
+}
+
+static int test_fresh_reload(void) {
+  g_embedded_active = 1;
+  pc_sym_reset();
+  u32 f = fof_vpp_fresh(NULL, "sF0", 0u, 0u);
+  u32 p = fof_vpp_fresh(NULL, "sP0", 1u, 1u);
+  int ok = check(f == PC_LAB_BASE && p == f + 1u &&
+                 fof_vpp_fresh(NULL, "sF0", 0u, 0u) == f &&
+                 fof_vpp_fresh(NULL, "sP0", 1u, 1u) == p,
+                 "a retry in one signature must reuse its generated symbols");
+  tptp_reset();
+  embedded_alloc_reset();
+  g_embedded_active = 1;
+  ok &= check(pc_intern("sF0") == f && pc_intern("sP0") == p,
+              "the next input must reuse both numeric labels");
+  ok &= check(fof_vpp_fresh(NULL, "sF0", 0u, 0u) == 0u &&
+              fof_vpp_fresh(NULL, "sP0", 1u, 1u) == 0u,
+              "a new signature must protect user symbols at reused labels");
+  tptp_reset();
+  embedded_alloc_reset();
+  return ok ? 0 : 1;
+}
+
+static int test_clausifier(void) {
+  static const char input[] =
+    "fof(a1, axiom, ![X]: (p(X) | (q1(X) & q2(X) & q3(X)) |"
+    " (r1(X) & r2(X) & r3(X)))).\n"
+    "fof(a2, axiom, ![X]: ((a(X) | b(X)) <=> (c(X) & (d(X) | e(X))))).\n"
+    "fof(a3, axiom, ~p(k)).\n"
+    "fof(a4, axiom, ~r2(k)).\n"
+    "fof(a5, axiom, a(k)).\n"
+    "fof(goal, conjecture, q3(k) & c(k)).\n";
+
+  unsetenv("THVM_ATP_FOF_VNM");
+  unsetenv("THVM_ATP_FOF_NM");
+  unsetenv("THVM_ATP_FOF_SAT");
+  g_tptp_t0 = cli_wall_now();
+  g_tptp_trace = 1;
+  double deadline = g_tptp_t0 + 8.0;
+  g_tptp_raw_pre = tptp_sys_strdup(input);
+
+  FolClause **clauses = NULL;
+  u8 *goals = NULL;
+  int count = 0;
+  char *pre = NULL;
+  const char *early = NULL;
+  u64 heap_base = 0u;
+  g_tptp_load.heap_base = &heap_base;
+  if (!check(g_tptp_raw_pre != NULL &&
+             tptp_load_phase(g_tptp_raw_pre, 0, 0, 0, 0, 0, (FofRelevance){0}, deadline,
+                             &pre, &clauses, &goals, &count, &early),
+             "initial phase load failed")) {
+    return 1;
+  }
+  heap_base = HEAP_NEXT;
+  int initial_count = count;
+  const FofPpCfg ordinary = {
+    .name = "ordinary", .sup = 1, .fsr = 1, .goal_tier = -1, .sine = -1,
+    .awr_age = 1, .awr_wt = 1,
+  };
+  TptpSolveOptions options = {0};
+  int r = tptp_run_cfg(clauses, goals, count, &ordinary, deadline, deadline, options, heap_base);
+  if (!check(r == 1 && g_cli_prepass_proof != NULL, "ordinary reference proof missing")) {
+    return 1;
+  }
+  char *reference = tptp_sys_strdup(g_cli_prepass_proof);
+  u32 steps = g_fof_pp_steps;
+  const FofPpCfg *custom = tptp_lane_by_name("sup-newcnf");
+  if (!check(reference != NULL && custom != NULL, "reference or named lane missing")) {
+    return 1;
+  }
+  setenv("THVM_ATP_FOF_SAT", "0", 1);
+  r = tptp_run_cfg(clauses, goals, count, custom, deadline, deadline, options, heap_base);
+  unsetenv("THVM_ATP_FOF_SAT");
+  int ok = check(r == 0 && fof_cnf_mode() == FOF_CNF_PG &&
+                 fof_naming_threshold() == 8u && count == initial_count,
+                 "an undecided custom lane must restore the phase input");
+  const char *specs[] = {
+    "cfg:select=0,sup=1,cnf=2,nm=2",
+    "cfg:select=0,sup=1,cnf=3,nm=0",
+  };
+  for (size_t i = 0; i < sizeof specs / sizeof specs[0]; i++) {
+    const FofPpCfg *lane = tptp_lane_by_name(specs[i]);
+    if (!check(lane != NULL, "explicit clausifier lane missing")) {
+      return 1;
+    }
+    setenv("THVM_ATP_FOF_SAT", "1", 1);
+    r = tptp_run_cfg(clauses, goals, count, lane, deadline, deadline, options, heap_base);
+    unsetenv("THVM_ATP_FOF_SAT");
+    ok &= check(r == 0 && g_fof_pp_steps == 1u && fof_cnf_mode() == FOF_CNF_PG &&
+                fof_naming_threshold() == 8u && count == initial_count,
+                "one-step explicit lane must restore the phase clausifier and threshold");
+  }
+  FofPpCfg bounded = ordinary;
+  bounded.name = "clause-bounds";
+  bounded.max_lits = FOL_MAX_LITS;
+  bounded.max_vars = FOL_RENAME_OFFSET;
+  setenv("THVM_ATP_FOF_SAT", "1", 1);
+  r = tptp_run_cfg(clauses, goals, count, &bounded, deadline, deadline, options, heap_base);
+  unsetenv("THVM_ATP_FOF_SAT");
+  ok &= check(r == 0 && g_fof_pp_steps == 1u && g_fol_lit_limit == FOL_WIDE_LITS,
+              "an undecided wide lane must restore the literal limit");
+  r = tptp_run_cfg(clauses, goals, count, &ordinary, deadline, deadline, options, heap_base);
+  ok &= check(r == 1 && g_fof_pp_steps == steps && g_cli_prepass_proof != NULL &&
+              strcmp(g_cli_prepass_proof, reference) == 0,
+              "the later ordinary lane must reproduce its original proof");
+  if (ok) {
+    printf("ordinary lane restored %d clauses and its %u-step proof\n", count, steps);
+  }
+  tptp_sys_free(reference);
+  tptp_sys_free(g_tptp_raw_pre);
+  g_tptp_raw_pre = NULL;
+  tptp_reset();
+  embedded_alloc_reset();
+  return ok ? 0 : 1;
+}
+
+static int test_erd_reload(void) {
+  static const char input[] =
+    "fof(ax, axiom, ![X]: (X = c => p(X))).\n"
+    "fof(goal, conjecture, p(c)).\n";
+  const FofPpCfg ordinary = {
+    .name = "ordinary-erd", .select = CNF_SELECT_NEGATIVE, .sup = 1,
+    .sine = -1, .goal_tier = -1, .awr_age = 1, .awr_wt = 1,
+  };
+  TptpSolveOptions options = {0};
+  FolClause **clauses = NULL;
+  u8 *goals = NULL;
+  int count = 0;
+  char *pre = NULL;
+  const char *early = NULL;
+  u64 heap_base = 0u;
+  char *reference = NULL, *before_erd = NULL, *after_erd = NULL;
+  int ok = 0;
+
+  g_tptp_t0 = cli_wall_now();
+  g_tptp_trace = 1;
+  double deadline = g_tptp_t0 + 8.0;
+  g_tptp_raw_pre = tptp_sys_strdup(input);
+  g_tptp_load = (TptpLoad){.heap_base = &heap_base};
+  if (!check(g_tptp_raw_pre != NULL &&
+             tptp_load_phase(g_tptp_raw_pre, 0, 0, 0, 0, 0, (FofRelevance){0}, deadline,
+                             &pre, &clauses, &goals, &count, &early),
+             "initial ERD phase load failed")) {
+    goto done;
+  }
+  heap_base = HEAP_NEXT;
+  int initial_count = count;
+  if (!check(g_fof_erd_off == 0 && count == 2 && clauses[0]->n_lits == 1u &&
+             g_prov_cnf != NULL && g_prov_ncnf == count &&
+             g_prov_cnf[0].pre != NULL && strstr(g_prov_cnf[0].pre, "!=") != NULL &&
+             g_prov_cnf[0].text != NULL && strcmp(g_prov_cnf[0].text, "p(c)") == 0,
+             "ordinary ERD must replace the input disequality and keep its lineage")) {
+    goto done;
+  }
+  before_erd = tptp_sys_strdup(g_prov_cnf[0].pre);
+  after_erd = tptp_sys_strdup(g_prov_cnf[0].text);
+
+  int r = tptp_run_cfg(clauses, goals, count, &ordinary, deadline, deadline, options, heap_base);
+  if (!check(r == 1 && g_cli_prepass_proof != NULL &&
+             strstr(g_cli_prepass_proof, "inference(equality_resolution_with_deletion") != NULL,
+             "ordinary reference proof must cite input ERD")) {
+    goto done;
+  }
+  reference = tptp_sys_strdup(g_cli_prepass_proof);
+  u32 steps = g_fof_pp_steps;
+  const FofPpCfg *lane = tptp_lane_by_name(
+    "cfg:select=1,sup=1,avatar=0,erd_off=1,der=0,input_eq_resolution=0");
+  if (!check(reference != NULL && before_erd != NULL && after_erd != NULL &&
+             lane != NULL && lane->erd_off == 1u && lane->der == 0u &&
+             lane->input_eq_resolution == 0u,
+             "ERD reload reference or explicit lane missing")) {
+    goto done;
+  }
+
+  setenv("THVM_ATP_FOF_SAT", "0", 1);
+  r = tptp_run_cfg(clauses, goals, count, lane, deadline, deadline, options, heap_base);
+  unsetenv("THVM_ATP_FOF_SAT");
+  ok = check(r == 0 && g_fof_pp_steps == 0u && g_fof_erd_off == 0 &&
+             count == initial_count && clauses[0]->n_lits == 1u &&
+             g_prov_cnf != NULL && g_prov_ncnf == count &&
+             g_prov_cnf[0].pre != NULL && strcmp(g_prov_cnf[0].pre, before_erd) == 0 &&
+             g_prov_cnf[0].text != NULL && strcmp(g_prov_cnf[0].text, after_erd) == 0,
+             "an undecided ERD-off lane must restore the exact ordinary input lineage");
+  if (ok) {
+    r = tptp_run_cfg(clauses, goals, count, &ordinary, deadline, deadline, options, heap_base);
+    ok = check(r == 1 && g_fof_pp_steps == steps && g_cli_prepass_proof != NULL &&
+               strcmp(g_cli_prepass_proof, reference) == 0,
+               "the later ordinary ERD lane must reproduce its original proof");
+  }
+  if (ok) {
+    printf("ordinary ERD lane restored %d clauses and its %u-step proof\n", count, steps);
+  }
+
+done:
+  tptp_sys_free(reference);
+  tptp_sys_free(before_erd);
+  tptp_sys_free(after_erd);
+  tptp_sys_free(g_tptp_raw_pre);
+  g_tptp_raw_pre = NULL;
+  tptp_reset();
+  embedded_alloc_reset();
+  return ok ? 0 : 1;
+}
+
+static const ProvRec *updr_lineage(void) {
+  if (g_oe_nform < 2) {
+    return NULL;
+  }
+  int rec = g_oe_form[1].provenance;
+  if (rec < 0 || rec >= g_prov_nrec) {
+    return NULL;
+  }
+  const ProvRec *pd = &g_prov_rec[rec];
+  return pd->pd_on && pd->pd != NULL && strcmp(pd->name, "pd") == 0 ? pd : NULL;
+}
+
+static int test_updr_reload(void) {
+  static const char input[] =
+    "fof(fd, axiom, ![X]: f(X)=h(X,X)).\n"
+    "fof(pd, axiom, ![X]: (p(X) <=> q(X))).\n"
+    "fof(extra, axiom, spare(a)).\n"
+    "fof(src, axiom, ![X]: q(h(X,X))).\n"
+    "fof(goal, conjecture, p(f(a))).\n";
+  const FofPpCfg ordinary = {
+    .name = "ordinary-updr", .sup = 1,
+    .sine = -1, .goal_tier = -1, .awr_age = 1, .awr_wt = 1,
+  };
+  const TptpSolveOptions options = {0};
+  FolClause **clauses = NULL;
+  u8 *goals = NULL;
+  int count = 0;
+  char *pre = NULL;
+  const char *early = NULL;
+  u64 heap_base = 0u;
+  char *reference = NULL, *half = NULL;
+  int ok = 0;
+
+  g_tptp_t0 = cli_wall_now();
+  g_tptp_trace = 1;
+  double deadline = g_tptp_t0 + 8.0;
+  g_tptp_raw_pre = tptp_sys_strdup(input);
+  g_tptp_load = (TptpLoad){.heap_base = &heap_base};
+  if (!check(g_tptp_raw_pre != NULL &&
+             tptp_load_phase(g_tptp_raw_pre, 0, 0, 0, 0, 0, (FofRelevance){0}, deadline,
+                             &pre, &clauses, &goals, &count, &early),
+             "initial UPDR phase load failed")) {
+    goto done;
+  }
+  heap_base = HEAP_NEXT;
+  int initial_count = count;
+  const ProvRec *pd = updr_lineage();
+  if (!check(g_fof_updr_off == 0 && g_fof_erd_off == 0 && pd != NULL,
+             "ordinary UPDR must retain the used half and its source")) {
+    goto done;
+  }
+  half = tptp_sys_strdup(pd->pd);
+  int r = tptp_run_cfg(clauses, goals, count, &ordinary, deadline, deadline, options, heap_base);
+  if (!check(r == 1 && g_cli_prepass_proof != NULL &&
+             strstr(g_cli_prepass_proof, "inference(unused_predicate_definition_removal") != NULL,
+             "ordinary reference proof must cite the predicate-definition half")) {
+    goto done;
+  }
+  reference = tptp_sys_strdup(g_cli_prepass_proof);
+  u32 steps = g_fof_pp_steps;
+  const FofPpCfg *lane = tptp_lane_by_name(
+    "cfg:select=0,sup=1,avatar=0,updr_off=1,erd_off=1");
+  if (!check(reference != NULL && half != NULL && lane != NULL &&
+             lane->updr_off == 1u && lane->erd_off == 1u,
+             "UPDR reload reference or explicit lane missing")) {
+    goto done;
+  }
+
+  setenv("THVM_ATP_FOF_SAT", "1", 1);
+  r = tptp_run_cfg(clauses, goals, count, lane, deadline, deadline, options, heap_base);
+  unsetenv("THVM_ATP_FOF_SAT");
+  pd = updr_lineage();
+  ok = check(r == 0 && g_fof_pp_steps == 1u && g_fof_updr_off == 0 && g_fof_erd_off == 0 &&
+             count == initial_count && pd != NULL && strcmp(pd->pd, half) == 0,
+             "an undecided UPDR-off and ERD-off lane must restore the ordinary input lineage");
+  if (ok) {
+    r = tptp_run_cfg(clauses, goals, count, &ordinary, deadline, deadline, options, heap_base);
+    ok = check(r == 1 && g_fof_pp_steps == steps && g_cli_prepass_proof != NULL &&
+               strcmp(g_cli_prepass_proof, reference) == 0,
+               "the later ordinary UPDR lane must reproduce its original proof");
+  }
+  if (ok) {
+    printf("ordinary UPDR lane restored %d clauses and its %u-step proof\n", count, steps);
+  }
+
+done:
+  tptp_sys_free(reference);
+  tptp_sys_free(half);
+  tptp_sys_free(g_tptp_raw_pre);
+  g_tptp_raw_pre = NULL;
+  tptp_reset();
+  embedded_alloc_reset();
+  return ok ? 0 : 1;
+}
+
+static int test_theory_axioms(const char *input, int mode, int print_proof) {
+  const FofPpCfg ordinary = {
+    .name = "ordinary-tfa", .select = CNF_SELECT_MAXIMAL_NEG, .avatar = 1, .sup = 1,
+    .smt = 1, .goal_tier = -1, .sine = -1, .awr_age = 1, .awr_wt = 1,
+  };
+  FofPpCfg custom = ordinary;
+  custom.name = "no-theory-axioms";
+  custom.tha = 1u;
+  custom.smt = 0u;
+  g_tptp_t0 = cli_wall_now();
+  double deadline = g_tptp_t0 + 8.0;
+  g_tptp_raw_pre = tptp_sys_strdup(input);
+  FolClause **clauses = NULL;
+  u8 *goals = NULL;
+  int count = 0;
+  char *pre = NULL;
+  const char *early = NULL;
+  u64 heap_base = 0u;
+  g_tptp_load = (TptpLoad){.heap_base = &heap_base};
+  if (!check(g_tptp_raw_pre != NULL &&
+             tptp_load_phase(g_tptp_raw_pre, 0, 1, mode, 0, 0, (FofRelevance){0}, deadline,
+                             &pre, &clauses, &goals, &count, &early),
+             "initial theory axiom load failed")) {
+    return 1;
+  }
+  heap_base = HEAP_NEXT;
+  int initial_count = count;
+  int ok = check(strstr(pre, "fof(int_less_successor,") != NULL &&
+                 (strstr(pre, "fof(int_sum_commutative,") != NULL) == (mode == 0),
+                 "the phase must load its order and arithmetic axiom families");
+  char *reference_pre = tptp_sys_strdup(pre);
+  TptpSolveOptions options = {0};
+  int r = tptp_run_cfg(clauses, goals, count, &ordinary, deadline, deadline, options, heap_base);
+  ok &= check(r == 1 && g_cli_prepass_proof != NULL, "ordinary TFA reference proof missing");
+  char *reference = g_cli_prepass_proof != NULL ? tptp_sys_strdup(g_cli_prepass_proof) : NULL;
+  u32 steps = g_fof_pp_steps;
+  setenv("THVM_ATP_FOF_SAT", "1", 1);
+  r = tptp_run_cfg(clauses, goals, count, &custom, deadline, deadline, options, heap_base);
+  unsetenv("THVM_ATP_FOF_SAT");
+  ok &= check(r == 0 && g_fof_pp_steps == 1u && g_tfa_axiom_mode == mode &&
+              g_tptp_load.cur_tfa_axioms == mode && count == initial_count &&
+              reference_pre != NULL && strcmp(pre, reference_pre) == 0,
+              "an undecided custom theory lane must restore the phase input and mode");
+  fprintf(stderr, "test restored TFA lane mode=%d\n", mode);
+  r = tptp_run_cfg(clauses, goals, count, &ordinary, deadline, deadline, options, heap_base);
+  ok &= check(r == 1 && g_fof_pp_steps == steps && g_cli_prepass_proof != NULL &&
+              reference != NULL && strcmp(g_cli_prepass_proof, reference) == 0,
+              "the later ordinary TFA lane must reproduce its original proof");
+  if (ok) {
+    printf("ordinary TFA lane restored mode=%d clauses=%d steps=%u\n", mode, count, steps);
+    if (print_proof) {
+      fputs(g_cli_prepass_proof, stdout);
+    }
+  }
+  tptp_sys_free(reference);
+  tptp_sys_free(reference_pre);
+  tptp_sys_free(g_tptp_raw_pre);
+  g_tptp_raw_pre = NULL;
+  tptp_reset();
+  embedded_alloc_reset();
+  return ok ? 0 : 1;
+}
+
+int main(int argc, char **argv) {
+  thvm_init();
+  if (test_fresh_reload() != 0) {
+    return 1;
+  }
+  if (test_clausifier() != 0 || test_erd_reload() != 0 || test_updr_reload() != 0) {
+    return 1;
+  }
+  FILE *in = fopen("tests/atp/data/tfa/lane_axioms.p", "rb");
+  if (!check(in != NULL, "could not open the typed reload fixture")) {
+    return 1;
+  }
+  char input[2048];
+  size_t n = fread(input, 1u, sizeof input - 1u, in);
+  int read_ok = feof(in) && !ferror(in);
+  fclose(in);
+  if (!check(read_ok, "could not read the typed reload fixture")) {
+    return 1;
+  }
+  input[n] = '\0';
+  int print_proof = argc == 2 && strcmp(argv[1], "--proof") == 0;
+  return test_theory_axioms(input, 0, print_proof) || test_theory_axioms(input, 1, print_proof);
+}
