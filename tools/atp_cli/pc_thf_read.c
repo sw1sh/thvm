@@ -102,6 +102,62 @@ static int pc_thf_source_signature(const ThOriginalIndex *index,
 }
 
 #include "pc_thf_lambda.c"
+#include "pc_thf_relation.c"
+
+static int pc_thf_reflexive_value(const ThOriginalIndex *index) {
+  const ThOriginal *source = NULL;
+  for (int i = 0; i < index->count; i++) {
+    const ThOriginal *record = &index->records[i];
+    if (strcmp(record->role, "definition") == 0) {
+      return 0;
+    }
+    if (record->formula != NULL) {
+      if (source != NULL || strcmp(record->role, "conjecture") != 0) {
+        return 0;
+      }
+      source = record;
+    }
+  }
+  if (source == NULL || pc_nstep > PC_THF_HELPER_STEPS || pc_nskipped != 0) {
+    return 0;
+  }
+  const ThTm *goal = source->formula;
+  if (goal->k != THK_EQ || goal->a->k != THK_CONST || goal->b->k != THK_CONST ||
+      goal->a->c != goal->b->c || goal->a->ty != goal->b->ty || !goal->a->ty->fun ||
+      goal->a->c->type_arity || pc_curry_reserved(goal->a->c->name)) {
+    return 0;
+  }
+  const u32 label = pc_lookup(goal->a->c->name);
+  if (label == PC_NOT_FOUND) {
+    return 0;
+  }
+  int owner = -1;
+  for (int i = 0; i < pc_nstep; i++) {
+    const PcStep *step = &pc_steps[i];
+    if (step->rule != R_INPUT) {
+      continue;
+    }
+    if (owner >= 0 || step->role != PC_ROLE_CONJ || !step->erased_record ||
+        !step->exact_fof_file || step->thf_info || step->open_fof ||
+        strcmp(step->src_file, pc_prob_directive) != 0 || strcmp(step->src_name, source->tag) != 0 ||
+        !pc_thf_shape(step->formula, PC_LAB_EQ, 2u) ||
+        !pc_thf_shape(term_ctr_at(step->formula, 0u), label, 0u) ||
+        !pc_thf_shape(term_ctr_at(step->formula, 1u), label, 0u)) {
+      return 0;
+    }
+    owner = i;
+  }
+  if (owner < 0) {
+    return 0;
+  }
+  PcThfAvatarScope *scope = &pc_thf_avatar_scope;
+  scope->symbols[scope->count++] = (PcThfAvatarSymbol){label, 0u, 0};
+  scope->first_order = 1;
+  scope->reflexive_value = 1;
+  scope->originals[owner] = 1u;
+  scope->authenticated[owner] = 1u;
+  return 1;
+}
 
 static void pc_thf_preflight_bindings(const ThOriginalIndex *index) {
   PcThfBindingProfile profile = {0};
@@ -166,15 +222,41 @@ static void pc_thf_preflight_bindings(const ThOriginalIndex *index) {
   }
 }
 
-static void pc_thf_preflight(const char *text, size_t len) {
+#include "pc_thf_include.c"
+#include "pc_thf_bool_value.c"
+#include "pc_thf_rankone.c"
+#include "pc_thf_rankone_erasure.c"
+
+// Yield the included THF source to the typed index alone. The regular
+// loader must not re-read its includes as an unbounded FOF problem.
+static int pc_thf_preflight(const char *text, size_t len, const char *path) {
   pc_thf_reset_avatar();
+  char expanded[TH_ORIGINAL_MAX_BYTES + 1u];
+  int included = 0;
   const char *first = tp_skip_blank(text);
+  if (tp_is_include(first) && len <= TH_ORIGINAL_MAX_BYTES && memchr(text, '\0', len) == NULL) {
+    if (!pc_thf_include_text(text, path, expanded, &included)) {
+      if (included) {
+        pc_thf_original_seen = 1;
+        pc_thf_trace("PCDBG THF included source refused\n");
+      }
+      return included;
+    }
+    text = expanded;
+    len = strlen(text);
+    first = tp_skip_blank(text);
+  }
   if (strncmp(first, "thf", 3u) != 0 || *tp_skip_blank(first + 3) != '(') {
-    return;
+    if (included) {
+      pc_thf_original_seen = 1;
+      pc_thf_trace("PCDBG THF included source has no leading THF record\n");
+    }
+    return included;
   }
   pc_thf_original_seen = 1;
   const char *refusal = NULL;
-  if (len > TH_ORIGINAL_MAX_BYTES) {
+  const size_t byte_limit = included ? TH_ORIGINAL_MAX_BYTES : TH_ORIGINAL_DIRECT_BYTES;
+  if (len > byte_limit) {
     refusal = "original document too large";
   } else if (memchr(text, '\0', len) != NULL) {
     refusal = "embedded NUL in original document";
@@ -183,27 +265,65 @@ static void pc_thf_preflight(const char *text, size_t len) {
   }
   if (refusal != NULL) {
     pc_thf_trace("PCDBG THF original index refused: %s\n", refusal);
-    return;
+    return included;
   }
 
   th_reset();
   if (setjmp(g_i10_jb) != 0) {
     pc_thf_trace("PCDBG THF original index refused: %s\n", g_i10_msg);
     th_reset();
-    return;
+    return included;
   }
   ThOriginalIndex index;
+  if (included) {
+    thf_read_originals_bounded(text, &index, TH_ORIGINAL_MAX_BYTES, TH_ORIGINAL_INCLUDED_RECORDS, 0);
+    pc_thf_trace("PCDBG THF included original records=%d\n", index.count);
+    if (!pc_thf_include_bindings(&index)) {
+      pc_thf_trace("PCDBG THF included source authentication refused\n");
+    }
+    th_reset();
+    return 1;
+  }
+  if (pc_thf_rankone_proof()) {
+    thf_read_originals_bounded(text, &index, TH_ORIGINAL_DIRECT_BYTES, TH_ORIGINAL_DIRECT_RECORDS, 1);
+    pc_thf_trace("PCDBG TH1 original index records=%d\n", index.count);
+    if (!g_th_polymorphic || !pc_thf_rankone_citations(&index)) {
+      pc_thf_trace("PCDBG TH1 original citations refused\n");
+    } else if (!pc_thf_rankone_erasure()) {
+      pc_thf_trace("PCDBG TH1 erased source authentication refused\n");
+    }
+    th_reset();
+    return 0;
+  }
   thf_read_originals(text, &index);
   pc_thf_trace("PCDBG THF original index records=%d declarations=%d formulas=%d\n",
           index.count, index.count - g_th_recs.n, g_th_recs.n);
-  if (pc_thf_unfold(&index)) {
-    if (!pc_thf_lambda_preflight(&index)) {
-      pc_thf_preflight_bindings(&index);
+  if (pc_thf_bool_value_preflight(&index)) {
+    th_reset();
+    return 0;
+  }
+  if (pc_thf_large_set_input(&index)) {
+    if (!pc_thf_include_bindings(&index)) {
+      pc_thf_trace("PCDBG THF large tagged set source refused\n");
     }
+  } else if (index.count > TH_ORIGINAL_INCLUDED_RECORDS) {
+    pc_thf_trace("PCDBG THF original exceeds the replay profile record bound\n");
+  } else if (index.count <= TH_ORIGINAL_MAX_RECORDS && pc_thf_unfold(&index)) {
+    if (!pc_thf_reflexive_value(&index) && !pc_thf_relation_preflight(&index) &&
+        !pc_thf_lambda_preflight(&index)) {
+      pc_thf_preflight_bindings(&index);
+      if (pc_thf_avatar_scope.count == 0 && pc_lookup("tt") != PC_NOT_FOUND &&
+          pc_lookup("ff") != PC_NOT_FOUND) {
+        pc_thf_include_bindings(&index);
+      }
+    }
+  } else if (pc_thf_include_bindings(&index)) {
+    pc_thf_trace("PCDBG THF standalone expanded source authenticated\n");
   } else {
     pc_thf_trace("PCDBG THF definition unfolding refused\n");
   }
   th_reset();
+  return 0;
 }
 
 #include "pc_thf_replay.c"

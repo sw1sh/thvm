@@ -8,7 +8,7 @@ count	option	long_name	value	status	owner	categories	note
 27	fmbas	fmb_adjust_sorts	function	approx	tfa	TFN:24 EPR:2 FNT:1	TF0 sort functions and one shared size; untyped uniform only
 22	sims	simultaneous_superposition	off	approx	core	FOF:12 UEQ:8 TFA:1 THF:1	sims under vgen; the engine's superposition rewrites one position
 18	fsd	forward_subsumption_demodulation	on	approx	core	FOF:14 EPR:3 FNT:1	bounded untyped KBO/LPO rewriting with fully matched contexts, active non-unit sides
-13	norm_ineq	normalize_inequalities	on	approx	tfa	TFA:13	integer comparisons in simple evaluation
+13	norm_ineq	normalize_inequalities	on	approx	tfa	TFA:13	integer, rational and real comparisons in simple evaluation with separate input folding
 12	gs	global_subsumption	on	approx	core	FOF:7 EPR:3 MIX:2	bounded proof-producing unit propagation on selected or retained untyped clauses, variables normalized in sorted literal order, no assumptions beyond the target clause
 11	spb	symbol_precedence_boost	intro	approx	ueq	UEQ:8 FOF:1 MIX:1 TFA:1	limited to preprocessing symbols with tracked provenance
 10	irw	inner_rewriting	on	approx	core	FOF:8 UEQ:2	untyped KBO/LPO inner rewriting, forward simplification scheduling differs
@@ -16,7 +16,7 @@ count	option	long_name	value	status	owner	categories	note
 8	er	extensionality_resolution	filter	unsup	core	FOF:8	extensionality resolution
 8	lwlo	lrs_weight_limit_only	on	unsup	core	FOF:6 UEQ:2	joint LRS requires unsplit queues
 8	thi	theory_instantiation	overlap	approx	tfa	TFA:8	theory instantiation over linear literals
-7	canc	cancellation	cautious	unsup	tfa	TFA:7	cancellation
+7	canc	cancellation	cautious	approx	tfa	TFA:7	bounded arithmetic summands, native factor order and simplification scheduling
 7	lftc	lrs_first_time_check	50	approx	core	MIX:6 FOF:1	lane work budget and 256-step cadence, no separate instruction threshold
 7	lrd	lrs_retroactive_deletes	on	unsup	core	FOF:7	joint LRS cannot forecast Vampire AVATAR components; joint LRS requires unsplit queues
 6	cond	condensation	fast	approx	core	FOF:5 MIX:1	cond=fast as on
@@ -41,7 +41,7 @@ count	option	long_name	value	status	owner	categories	note
 1	asg	arithmetic_subterm_generalizations	cautious	unsup	tfa	TFA:1	AVATAR split generality
 1	asg	arithmetic_subterm_generalizations	force	unsup	tfa	TFA:1	AVATAR split generality
 1	bsd	backward_subsumption_demodulation	on	unsup	tfa	TFA:1	requires untyped KBO/LPO without ALASCA
-1	canc	cancellation	force	unsup	tfa	TFA:1	cancellation
+1	canc	cancellation	force	approx	tfa	TFA:1	bounded arithmetic summands, native factor order and simplification scheduling
 1	ep	equality_proxy	RSTC	unsup	ueq	UEQ:1	equality proxy with congruence
 1	er	extensionality_resolution	known	unsup	core	MIX:1	extensionality resolution
 1	fdi	function_definition_introduction	32	unsup	core	FOF:1	function_definition_introduction

@@ -108,7 +108,9 @@ typedef struct ThRec {
   ThTm *f;
 } ThRec;
 
-enum { TH_ORIGINAL_MAX_BYTES = 16384, TH_ORIGINAL_MAX_RECORDS = 64 };
+enum { TH_ORIGINAL_MAX_BYTES = 16384, TH_ORIGINAL_MAX_RECORDS = 64,
+       TH_ORIGINAL_INCLUDED_RECORDS = 96, TH_ORIGINAL_DIRECT_BYTES = 98304,
+       TH_ORIGINAL_DIRECT_RECORDS = 384 };
 
 typedef struct {
   const char *tag;
@@ -120,7 +122,7 @@ typedef struct {
 } ThOriginal;
 
 typedef struct {
-  ThOriginal records[TH_ORIGINAL_MAX_RECORDS];
+  ThOriginal records[TH_ORIGINAL_DIRECT_RECORDS];
   int        count;
 } ThOriginalIndex;
 
@@ -131,6 +133,8 @@ typedef struct ThParser {
   const char *text;
   int nest;
   int indexed;
+  int rank_one;
+  int indexed_nesting_limit;
 } ThParser;
 
 static I10Vec    g_th_tys;      // ThTy *, by id
@@ -368,7 +372,7 @@ static void th_expect(ThParser *ps, int tok, const char *what) {
 }
 
 static void th_nest_in(ThParser *ps) {
-  if (++ps->nest > (ps->indexed ? 64 : I10_NEST_MAX)) {
+  if (++ps->nest > (ps->indexed ? ps->indexed_nesting_limit : I10_NEST_MAX)) {
     th_syntax(ps, "nesting too deep");
   }
 }
@@ -959,7 +963,8 @@ static ThTm *th_p_unitary(ThParser *ps) {
 }
 
 static ThTm *th_p_quant(ThParser *ps) {
-  if (ps->indexed && ps->tok != THT_ALL && ps->tok != THT_LAM) {
+  if (ps->indexed && ps->tok != THT_ALL && ps->tok != THT_EX && ps->tok != THT_LAM &&
+      !(ps->rank_one && ps->tok == THT_TH1)) {
     th_syntax(ps, "unsupported binder in the original profile");
   }
   int definite = ps->tok == THT_DESC;
@@ -1098,10 +1103,28 @@ static ThTm *th_typed_conn(int op, ThTy *ty) {
   return th_bind(THK_LAM, x, th_bind(THK_LAM, y, op == THC_NEQ ? th_not(eq) : eq));
 }
 
+static ThTm *th_p_apply_head(ThParser *ps) {
+  if (ps->indexed && ps->tok == THT_LP) {
+    ThParser look = *ps;
+    th_lex(&look);
+    if (look.tok == THT_NOT) {
+      th_lex(&look);
+      if (look.tok == THT_RP) {
+        th_lex(&look);
+        if (look.tok == THT_APPLY) {
+          *ps = look;
+          return th_conn_tm(THC_NOT);
+        }
+      }
+    }
+  }
+  return th_p_unit(ps);
+}
+
 // A unit and the arguments it is applied to; an equation after an
 // application takes another application as its right side.
 static ThTm *th_p_apply(ThParser *ps) {
-  ThTm *h = th_p_unit(ps);
+  ThTm *h = th_p_apply_head(ps);
   if (ps->tok != THT_APPLY) {
     return th_apply(h, NULL, 0);
   }
@@ -1192,7 +1215,8 @@ static void th_skip_balanced(ThParser *ps) {
 
 // The records of text into g_th_recs; type declarations into the type and
 // constant tables.
-static void thf_read_originals(const char *text, ThOriginalIndex *index) {
+static void thf_read_originals_bounded(const char *text, ThOriginalIndex *index,
+                                       size_t byte_limit, int record_limit, int rank_one) {
   g_th_i = th_ty_base("$i");
   g_th_o = th_ty_base("$o");
   ThParser ps;
@@ -1200,14 +1224,16 @@ static void thf_read_originals(const char *text, ThOriginalIndex *index) {
   ps.p = text;
   ps.line = 1;
   ps.indexed = index != NULL;
+  ps.rank_one = rank_one;
   if (index != NULL) {
     size_t size = 0u;
-    while (size <= TH_ORIGINAL_MAX_BYTES && text[size] != '\0') {
+    while (size <= byte_limit && text[size] != '\0') {
       size++;
     }
-    if (size > TH_ORIGINAL_MAX_BYTES) {
+    if (size > byte_limit) {
       th_syntax(&ps, "original document too large");
     }
+    ps.indexed_nesting_limit = size > TH_ORIGINAL_MAX_BYTES ? 160 : 64;
     *index = (ThOriginalIndex){0};
   }
   int conjectures = 0;
@@ -1227,10 +1253,14 @@ static void thf_read_originals(const char *text, ThOriginalIndex *index) {
     const char *tag = ps.text;
     ThOriginal *original = NULL;
     if (index != NULL) {
-      if (index->count == TH_ORIGINAL_MAX_RECORDS) {
+      if (index->count == record_limit || index->count == TH_ORIGINAL_DIRECT_RECORDS) {
         th_syntax(&ps, "too many original records");
       }
-      if (strlen(tag) >= 96u || (ps.tok == THT_NUM && tag[strspn(tag, "0123456789")] != '\0')) {
+      size_t tag_size = strlen(tag);
+      int full_name = ps.rank_one && tag_size <= 4096u && islower((unsigned char)tag[0]) &&
+                      tag[strspn(tag, "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_")] == '\0';
+      if ((tag_size >= 96u && !full_name) ||
+          (ps.tok == THT_NUM && tag[strspn(tag, "0123456789")] != '\0')) {
         th_syntax(&ps, "unsupported original record name");
       }
       for (int i = 0; i < index->count; i++) {
@@ -1253,7 +1283,7 @@ static void thf_read_originals(const char *text, ThOriginalIndex *index) {
     if (original != NULL) {
       original->role = role;
       if (strcmp(role, "type") != 0 && strcmp(role, "axiom") != 0 && strcmp(role, "definition") != 0 &&
-          strcmp(role, "conjecture") != 0) {
+          strcmp(role, "conjecture") != 0 && !(ps.rank_one && !strcmp(role, "hypothesis"))) {
         th_syntax(&ps, "unsupported original record role");
       }
       if (strcmp(role, "conjecture") == 0 && ++conjectures > 1) {
@@ -1296,7 +1326,7 @@ static void thf_read_originals(const char *text, ThOriginalIndex *index) {
         original->formula = f;
       }
     }
-    if (original != NULL && g_th_polymorphic) {
+    if (original != NULL && g_th_polymorphic && !ps.rank_one) {
       th_syntax(&ps, "polymorphism in the original profile");
     }
     if (ps.tok == THT_COMMA) {
@@ -1319,6 +1349,10 @@ static void thf_read_originals(const char *text, ThOriginalIndex *index) {
   if (index != NULL && g_th_recs.n == 0) {
     th_syntax(&ps, "no original formulas");
   }
+}
+
+static void thf_read_originals(const char *text, ThOriginalIndex *index) {
+  thf_read_originals_bounded(text, index, TH_ORIGINAL_DIRECT_BYTES, TH_ORIGINAL_DIRECT_RECORDS, 0);
 }
 
 static void thf_read(const char *text) {

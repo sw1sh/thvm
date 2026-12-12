@@ -5,14 +5,17 @@ enum {
   // Original declarations and axioms have a separate budget from proof steps.
   PC_TFF_FOF_MAX_INPUTS = 2048,
   PC_TFF_FOF_INPUT_NODES = 32768,
+  PC_ERASED_ORIGINALS = 49152,
+  PC_ERASED_NODES = 2097152,
   PC_TFF_FOF_MAX_ARITY = 16,
 };
 
-static u8 pc_tff_fof_normalized[PC_TFF_FOF_MAX_INPUTS];
+static u8 pc_tff_fof_normalized[PC_ERASED_ORIGINALS];
 
 typedef struct {
   I10Name *bound[PC_TFF_MAX_BINDERS];
   int      nodes;
+  int      erased;
 } PcTffFofInput;
 
 static int pc_tff_fof_real(void) {
@@ -31,13 +34,16 @@ static int pc_tff_original_name(const char *name, int record) {
   if (pc_tff_fof_name(name, record)) {
     return 1;
   }
-  if (!isalpha((unsigned char)name[0]) || strlen(name) >= PC_NAME ||
+  int dollar = name[0] == '$' && islower((unsigned char)name[1]) &&
+               !i10_builtin_sort(name) && strcmp(name, "$true") && strcmp(name, "$false") &&
+               !i10_tff_pred(name) && ta_op_ix(name) < 0;
+  if ((!dollar && !isalpha((unsigned char)name[0])) || strlen(name) > 4096 ||
       strncmp(name, "int_", 4u) == 0 || strncmp(name, "tag_", 4u) == 0 ||
       strncmp(name, "ap2:", 4u) == 0 || pc_curry_reserved(name)) {
     return 0;
   }
   for (const char *p = name; *p; p++) {
-    if (!i10_word_char(*p) && !strchr("[],:()*>$", *p)) {
+    if (!i10_word_char(*p) && !strchr("[],:()*>$", *p) && !(record && *p == '-')) {
       return 0;
     }
   }
@@ -50,7 +56,7 @@ static int pc_tff_fof_sort(const char *name, int real) {
 }
 
 static int pc_tff_fof_term(PcTffFofInput *input, const I10Term *term, int n, int depth, int predicate) {
-  if (depth >= PC_TFF_FOF_INPUT_DEPTH || input->nodes-- <= 0 ||
+  if (depth >= (input->erased ? 640 : PC_TFF_FOF_INPUT_DEPTH) || input->nodes-- <= 0 ||
       term->fool != I10X_PLAIN || term->nargs > PC_TFF_FOF_MAX_ARITY) {
     return 0;
   }
@@ -112,7 +118,7 @@ static int pc_tff_fof_term(PcTffFofInput *input, const I10Term *term, int n, int
 }
 
 static int pc_tff_fof_form(PcTffFofInput *input, const I10Form *form, int n, int depth) {
-  if (depth >= PC_TFF_FOF_INPUT_DEPTH || input->nodes-- <= 0) {
+  if (depth >= (input->erased ? 640 : PC_TFF_FOF_INPUT_DEPTH) || input->nodes-- <= 0) {
     return 0;
   }
   switch (form->kind) {
@@ -190,23 +196,93 @@ static void pc_tff_fof_reset_erasure(void) {
   memset(pc_tff_fof_normalized, 0, sizeof pc_tff_fof_normalized);
 }
 
-static int pc_tff_fof_collect(void) {
-  I10StrSet names = {0};
+// A library may repeat a common declaration or axiom in several
+// whole includes. Accept it once only when the complete text agrees.
+// Within one include or the local file the identifier must stay unique.
+typedef struct {
+  I10StrMap first;
+  int      *last;
+  u8       *local;
+} PcErasedRecords;
+
+static int pc_erased_record(PcErasedRecords *seen, int i) {
+  const PcTffRecord *r = pc_tff_inputs.v[i];
+  int *slot = i10_sm_slot(&seen->first, r->name);
+  if (!*slot) {
+    *slot = i + 1;
+    return 1;
+  }
+  int j = *slot - 1;
+  const PcTffRecord *first = pc_tff_inputs.v[j];
+  if (pc_tff_steps.n || !pc_prob_full_tff || (!r->decl && r->role != PC_ROLE_AXIOM) ||
+      (!r->include_group && !first->include_group) || r->include_group == first->include_group ||
+      !first->text || !r->text || strcmp(first->text, r->text)) {
+    return -1;
+  }
+  if (!seen->last) {
+    seen->last = i10_alloc((size_t)pc_tff_inputs.n * sizeof *seen->last);
+    seen->local = i10_alloc((size_t)pc_tff_inputs.n * sizeof *seen->local);
+  }
+  if (r->include_group) {
+    if (r->include_group == seen->last[j]) {
+      return -1;
+    }
+    seen->last[j] = r->include_group;
+  } else {
+    if (seen->local[j]) {
+      return -1;
+    }
+    seen->local[j] = 1u;
+  }
+  return 0;
+}
+
+// A plain TF0 symbol can have an int_ prefix without denoting an
+// arithmetic operation. Keep every interpreted spelling reserved.
+static int pc_erased_int_spelling(const char *s) {
+  return !strncmp(s, "int_", 4) && te_word(s, 0) && islower((unsigned char)s[4]) &&
+         !(s[4] == 'm' && isdigit((unsigned char)s[5])) &&
+         strcmp(s, "int_sum") && strcmp(s, "int_neg") &&
+         strcmp(s, "int_product") && strcmp(s, "int_less");
+}
+
+static int pc_tff_fof_collect(int *int_prefix, PcTffCheck *sorted) {
+  PcErasedRecords names = {0};
   I10StrSet symbols = {0};
   int conjectures = 0;
   for (int i = 0; i < pc_tff_inputs.n; i++) {
     const PcTffRecord *record = pc_tff_inputs.v[i];
-    if (record->source != NULL || !pc_tff_original_name(record->name, 1) ||
-        i10_ss_has(&names, record->name)) {
+    int fresh = pc_erased_record(&names, i);
+    // A sorted proof uses the original symbols directly. An int_ or tag_
+    // prefix cannot alias a generated name because there is no erasure.
+    int direct_name = sorted && te_word(record->name, 0) && strlen(record->name) < PC_NAME;
+    if (record->source || (!direct_name && !pc_tff_original_name(record->name, 1)) || fresh < 0) {
+      pc_thf_trace("PCDBG erased TFF record refused: %d %.144s\n", i, record->name);
       return 0;
     }
-    i10_ss_add(&names, record->name);
+    if (!fresh) {
+      continue;
+    }
+    if (sorted) {
+      if (record->definition || (!record->decl && (record->role != PC_ROLE_AXIOM || record->hypothesis))) {
+        return 0;
+      }
+      *i10_sm_slot(&sorted->originals, record->name) = i + 1;
+    }
     i10_ss_add(&g_te_names, record->name);
     if (record->decl != NULL) {
       I10Decl *decl = record->decl;
-      if (!pc_tff_original_name(decl->name, 0) || i10_ss_has(&symbols, decl->name) ||
+      int opaque = !pc_tff_steps.n && pc_erased_int_spelling(decl->name);
+      *int_prefix |= opaque;
+      int direct_symbol = sorted && te_word(decl->name, 0) && strlen(decl->name) < PC_NAME;
+      if ((!opaque && !direct_symbol && !pc_tff_original_name(decl->name, 0)) ||
+          i10_ss_has(&symbols, decl->name) ||
           decl->ntv != 0 || decl->tarity != 0 || decl->nargs > PC_TFF_FOF_MAX_ARITY) {
+        pc_thf_trace("PCDBG erased TFF declaration refused: %d %.144s\n", i, decl->name);
         return 0;
+      }
+      if (sorted) {
+        *i10_sm_slot(&sorted->types, decl->name) = i + 1;
       }
       i10_ss_add(&symbols, decl->name);
       i10_push(&g_i10_decls, decl);
@@ -214,23 +290,50 @@ static int pc_tff_fof_collect(void) {
     }
     int conjecture = record->role == PC_ROLE_CONJ;
     if (record->formula == NULL ||
-        (conjecture ? ++conjectures > 1 : record->role != PC_ROLE_AXIOM)) {
+        (conjecture ? ++conjectures > 1 : record->role != PC_ROLE_AXIOM && !record->hypothesis)) {
+      pc_thf_trace("PCDBG erased TFF role refused: %d %.144s\n", i, record->name);
       return 0;
     }
     I10Input *in = i10_alloc(sizeof *in);
-    *in = (I10Input){record->name, conjecture ? "conjecture" : "axiom", conjecture, record->formula};
+    const char *role = conjecture ? "conjecture" : record->hypothesis ? "hypothesis" : "axiom";
+    *in = (I10Input){.tag = record->name, .role = role, .conj = conjecture, .f = record->formula};
     i10_push(&g_i10_inputs, in);
   }
   return g_i10_inputs.n != 0;
 }
 
-static int pc_tff_typecheck_fof(int real) {
-  if (pc_tff_inputs.n == 0 || pc_tff_inputs.n > PC_TFF_FOF_MAX_INPUTS) {
+// Multiple arithmetic sorts can occur in an erased refutation without
+// a single theory step. Treat their printed operations as uninterpreted
+// functions, with separate names from the original declarations.
+static int pc_tff_mixed_real(void) {
+  return g_te_used.n > 1 && i10_ss_has(&g_te_used_set, "$real");
+}
+
+static int pc_tff_first_order_only(void) {
+  for (int i = 0; i < pc_nstep; i++) {
+    const PcStep *s = &pc_steps[i];
+    if (s->erased_theory || s->erased_theory_axiom || s->erased_normalization ||
+        !(s->exact_fof_file || !strcmp(s->rule_name, "negated_conjecture") ||
+          !strcmp(s->rule_name, "nnf_transformation") || !strcmp(s->rule_name, "skolemisation") ||
+          !strcmp(s->rule_name, "cnf_transformation") || !strcmp(s->rule_name, "demodulation") ||
+          !strcmp(s->rule_name, "resolution"))) {
+      return 0;
+    }
+  }
+  return 1;
+}
+
+static int pc_tff_check_signature(int real, PcTffCheck *sorted) {
+  int erased = !pc_tff_steps.n && pc_prob_full_tff && pc_nstep;
+  int records = erased ? PC_ERASED_ORIGINALS : PC_TFF_FOF_MAX_INPUTS;
+  int nodes = erased ? PC_ERASED_NODES : PC_TFF_FOF_INPUT_NODES;
+  if (pc_tff_inputs.n == 0 || pc_tff_inputs.n > records) {
     pc_thf_trace("PCDBG erased TFF input record limit: %d\n", pc_tff_inputs.n);
     return 0;
   }
   pc_tff_fof_reset_erasure();
-  if (!pc_tff_fof_collect()) {
+  int int_prefix = 0;
+  if (!pc_tff_fof_collect(&int_prefix, sorted)) {
     return 0;
   }
   te_declare();
@@ -248,18 +351,36 @@ static int pc_tff_typecheck_fof(int real) {
       }
     }
   }
-  PcTffFofInput input = {.nodes = PC_TFF_FOF_INPUT_NODES};
+  PcTffFofInput input = {.nodes = nodes, .erased = erased};
   for (int i = 0; i < g_i10_inputs.n; i++) {
     const I10Input *in = g_i10_inputs.v[i];
     if (!pc_tff_fof_form(&input, in->f, 0, 0)) {
       if (input.nodes < 0) {
         pc_thf_trace("PCDBG erased TFF input node limit: %s\n", in->tag);
+      } else {
+        pc_thf_trace("PCDBG erased TFF syntax refused: %d %.144s\n", i, in->tag);
       }
       return 0;
     }
     te_check_form(in->f);
   }
-  if (i10_ss_has(&g_te_used_set, "$real")) {
+  if (sorted) {
+    return i10_ss_has(&g_te_used_set, "$int");
+  }
+  if (int_prefix && (i10_ss_has(&g_te_used_set, "$int") || i10_ss_has(&g_te_used_set, "$real"))) {
+    return 0;
+  }
+  if (erased && pc_tff_mixed_real()) {
+    if (!real || !pc_tff_first_order_only()) {
+      return 0;
+    }
+    for (int i = 0; i < pc_tff_inputs.n; i++) {
+      const PcTffRecord *r = pc_tff_inputs.v[i];
+      if (!strncmp(r->name, "real_", 5) || (r->decl && !strncmp(r->decl->name, "real_", 5))) {
+        return 0;
+      }
+    }
+  } else if (i10_ss_has(&g_te_used_set, "$real")) {
     if (!real || !pc_tff_fof_real()) {
       return 0;
     }
@@ -286,8 +407,12 @@ static int pc_tff_typecheck_fof(int real) {
     }
   }
   pc_thf_trace("PCDBG erased TFF checked inputs=%d nodes=%d\n", pc_tff_inputs.n,
-               PC_TFF_FOF_INPUT_NODES - input.nodes);
+               nodes - input.nodes);
   return 1;
+}
+
+static int pc_tff_typecheck_fof(int real) {
+  return pc_tff_check_signature(real, NULL);
 }
 
 static int pc_tff_typecheck_originals(void) {
@@ -297,21 +422,23 @@ static int pc_tff_typecheck_originals(void) {
 // Premise selection before erasure can remove the only formula that
 // requires a sort tag. Keep all declarations and reserved names, and
 // compute one tag assignment for the complete set of cited inputs.
-enum { PC_TFF_EXISTS_ALL = -2, PC_TFF_CITED = -1, PC_TFF_ALL = 0 }; // Positive values are SInE depths.
+enum { PC_TFF_ALL_GOALS = -3, PC_TFF_EXISTS_ALL = -2, PC_TFF_CITED = -1, PC_TFF_ALL = 0 }; // Positive values are SInE depths.
 
 static int pc_tff_fof_select(int mode) {
   I10StrSet cited = {0};
   for (int i = 0; i < pc_nstep; i++) {
     const PcStep *step = &pc_steps[i];
-    if (step->exact_fof_file || step->erased_normalization) {
-      i10_ss_add(&cited, step->src_name);
+    if (step->exact_fof_file || step->erased_normalization || step->erased_long_name) {
+      i10_ss_add(&cited, step->erased_long_name ? step->erased_long_name : step->src_name);
     }
   }
   int guess = mode == PC_TFF_EXISTS_ALL;
-  const AtpSineOptions sine = {.tolerance = 1.0f, .depth = mode > 0 ? (u32)mode : 0u,
+  int all = mode == PC_TFF_ALL_GOALS;
+  const AtpSineOptions sine = {.tolerance = all ? 2.2f : 1.0f,
+                               .depth = all ? 1u : mode > 0 ? (u32)mode : 0u,
                                .generality = guess ? 4u : 0u};
-  FofRelevance relevance = {.sine = &sine, .gtg = guess ? FOF_GTG_EXISTS_ALL : FOF_GTG_OFF,
-                             .gtgl = 1u};
+  FofRelevance relevance = {.sine = &sine, .gtgl = 1u,
+                            .gtg = all ? FOF_GTG_ALL : guess ? FOF_GTG_EXISTS_ALL : FOF_GTG_OFF};
   const u8 *selected = mode == PC_TFF_CITED ? NULL : tff_select_relevance(relevance);
   int kept = 0;
   for (int i = 0; i < g_i10_inputs.n; i++) {
@@ -327,7 +454,7 @@ static int pc_tff_fof_select(int mode) {
   if (!kept || kept == g_i10_inputs.n) {
     return 0;
   }
-  const char *method = guess ? "SInE exists_all" : selected ? "SInE" : "cited";
+  const char *method = all ? "all goals" : guess ? "SInE exists_all" : selected ? "SInE" : "cited";
   pc_thf_trace("PCDBG erased TFF %s inputs=%d of %d\n", method, kept, g_i10_inputs.n);
   g_i10_inputs.n = kept;
   g_te_used = (I10Vec){0};

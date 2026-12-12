@@ -1,7 +1,10 @@
 typedef struct {
   const char *name;
+  const char *text;
   int         role;
   int         definition;
+  int         hypothesis;
+  int         include_group;
   I10Decl    *decl;
   I10Form    *formula;
   PcGt       *source;
@@ -10,10 +13,13 @@ typedef struct {
 static I10Vec pc_tff_steps;
 static I10Vec pc_tff_inputs;
 static int    pc_tff_saved_tff;
+static int    pc_tf1_original;
 
-static int pc_tff_check(void);  // after the exact arithmetic helpers
+static int pc_tff_descent_proof(void);
+static int pc_tff_check(int descent);  // after the exact arithmetic helpers
 
 static void pc_tff_begin(void) {
+  pc_tf1_original = 0;
   pc_tff_saved_tff = g_i10_tff;
   i10_reset();
   g_i10_tff = 1;
@@ -28,6 +34,7 @@ static void pc_tff_end(void) {
   }
   pc_tff_steps = (I10Vec){0};
   pc_tff_inputs = (I10Vec){0};
+  pc_tf1_original = 0;
   i10_reset();
   g_i10_tff = pc_tff_saved_tff;
 }
@@ -74,7 +81,10 @@ static int pc_tff_read(const char *rec, I10Vec *records, char *source_file) {
   }
 
   const char *text = i10_strn(rec, strlen(rec));
-  I10Parser ps = {.p = text, .file = "typed proof record", .line = 1, .strict_types = 1};
+  int erased_input = !source_file && records == &pc_tff_inputs && !pc_tff_steps.n &&
+                     pc_nstep && pc_prob_full_tff && pc_strict();
+  I10Parser ps = {.p = text, .file = "typed proof record", .line = 1, .strict_types = 1,
+                  .erased_sorts = erased_input};
   i10_lex(&ps);
   if (ps.tok != I10T_ATOM || strcmp(ps.text, "tff") != 0) {
     i10_syntax(&ps, "expected tff");
@@ -89,6 +99,7 @@ static int pc_tff_read(const char *rec, I10Vec *records, char *source_file) {
   }
   PcTffRecord *record = i10_alloc(sizeof *record);
   record->name = ps.text;
+  record->text = text;
   i10_lex(&ps);
   i10_expect(&ps, I10T_COMMA, "',' after the record name");
   if (ps.tok != I10T_ATOM) {
@@ -97,6 +108,7 @@ static int pc_tff_read(const char *rec, I10Vec *records, char *source_file) {
   int declaration = strcmp(ps.text, "type") == 0;
   record->role = pc_role_of(ps.text);
   record->definition = strcmp(ps.text, "definition") == 0;
+  record->hypothesis = strcmp(ps.text, "hypothesis") == 0;
   i10_lex(&ps);
   i10_expect(&ps, I10T_COMMA, "',' after the record role");
 
@@ -106,15 +118,16 @@ static int pc_tff_read(const char *rec, I10Vec *records, char *source_file) {
     I10Scope scope = {.typed = 1};
     record->formula = i10_p_formula(&ps, &scope);
   }
-  if (g_i10_tf1 || (ps.tok != I10T_COMMA && ps.tok != I10T_RP)) {
-    i10_syntax(&ps, "expected a complete monomorphic type or formula");
+  if ((g_i10_tf1 && !erased_input) || (ps.tok != I10T_COMMA && ps.tok != I10T_RP)) {
+    i10_syntax(&ps, "unsupported type or incomplete formula");
   }
 
   i10_push(records, record);
   const char *end = ps.p;
   int valid = 1;
   if (ps.tok == I10T_COMMA) {
-    record->source = pc_gt_parse(&end, 0);
+    int typed_binds = source_file != NULL && !declaration && record->role == PC_ROLE_PLAIN;
+    record->source = pc_gt_read(&end, 0, typed_binds);
     if (*end == ',') {
       end++;
       PcGt *info = pc_gt_parse(&end, 0);
@@ -137,6 +150,9 @@ static int pc_tff_read(const char *rec, I10Vec *records, char *source_file) {
   const PcGt *file = pc_tff_source_file(record->source);
   if (!declaration && source_file != NULL && source_file[0] == '\0' && file != NULL) {
     snprintf(source_file, PC_NAME, "%s", file->kid[0]->functor);
+  }
+  if (g_i10_tf1) {
+    pc_tf1_original = 1;
   }
   return declaration ? PC_TFF_DECLARATION : PC_TFF_FORMULA;
 }

@@ -1,0 +1,11 @@
+% TPTP DAT043_1.p, [PW06] collection problem and axioms.
+include('Axioms/DAT002_0.ax').
+include('Axioms/DAT002=1.ax').
+tff(co1,conjecture,
+    ! [U: collection,V: $int,W: $int,X: $int] :
+      ( ( $greater(V,W)
+        & $greater(W,X)
+        & in(V,U)
+        & in(W,U)
+        & in(X,U) )
+     => $greater(count(U),2) ) ).

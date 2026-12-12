@@ -2756,6 +2756,7 @@ typedef enum {
   FOL_INF_CONSTRAINED_RESOLUTION = 19,
   FOL_INF_CONSTRAINED_SUPERPOSITION = 20,
   FOL_INF_THEORY_FLATTENING = 21,
+  FOL_INF_CANCEL = 22,
 } FolInference;
 
 #define FOL_NO_PARENT 0xFFFFFFFFu
@@ -3321,6 +3322,7 @@ typedef struct {
   u8          irw;           // ordered inner rewriting by a disequality
   struct CnfGsS *gs;         // global subsumption abstraction and conflict premises
   u8          bsr;           // backward subsumption resolution (CNF_BSR_*)
+  u8          urr_sym;       // retry a failed URR pivot with the equality reversed
   u8          urr_tags;      // 1 active fixed points, 2 branch disequalities, 3 also branch predicates
   u8          sel_untag;     // discount these labels in selector 1010
   u8          urr_mode;      // unit-resulting resolution: 0 off, 1 ec_only, 2 full, 3 on
@@ -3585,6 +3587,7 @@ typedef struct {
   // conclusions of a given clause are stored (docs/ATP/vampire_trace.md).
   u8            vav_on;
   u8            vav_thaw_fs; // recheck subsumption before requeueing parked clauses
+  u8            vav_pick_fs; // 1 recheck selected guarded clauses, 2 also park conditionally
   u8            vav_fsr;     // simplify generated clauses under additional active guards
   u8            vav_aac;     // 1: complementary ground components (aac=ground)
   u8            vav_anc;     // nonsplittable components: 0 none, 1 known,
@@ -3635,6 +3638,7 @@ typedef struct {
   u8          thi_mode;
   u8          ev_mode;      // 0 simple, 1 force, 2 cautious, 3 cautious with reduction
   u8          theory_flattening;
+  u8          canc;         // 0 off, 1 force, 2 cautious
   u8          gve;          // 0 native, 1 force, 2 cautious, 3 off
   u8          ev_offset;
   u8          ev_keep;

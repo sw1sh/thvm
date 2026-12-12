@@ -120,6 +120,9 @@ static const RunCase k_runs[] = {
   // are in the final set, so the hypothesis is still redundant.
   {"avatar_parked.p",  "--fof-sup=1 --fof-sup-only=sup-av --fol-select=4 --fol-sp=3 --fol-discount=1 --fol-avatar=1 --fol-vgen=1",
                                         "Satisfiable",        NULL},
+  {"nonhorn_sat.p",    "--fol-select=19", "Satisfiable",         NULL},
+  {"nonhorn_sat.p",    "--fol-select=19 --fol-rev-pol=1", NULL,  "Satisfiable"},
+  {"nonhorn_sat.p",    "--fol-select=19 --fol-br=0", NULL,       "Satisfiable"},
   // Incomplete clausal restrictions must refuse saturation claims.
   {"nonhorn_sat.p",    "--fol-br=0",    NULL,                 "Satisfiable"},
   {"nonhorn_sat.p",    "--fol-rev-pol=1", NULL,               "Satisfiable"},

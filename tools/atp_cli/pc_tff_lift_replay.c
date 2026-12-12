@@ -64,8 +64,8 @@ static int pc_tff_lift_binders(const I10Form *f, PcTffLift *lift, const PcGt *in
   if (negated_prefix && (f->kind == I10F_EX || (f->kind == I10F_ALL && *next))) {
     return 0;
   }
-  // Real witnesses may depend on one enclosing universal in the NNF.
-  if (lift->real && !negated_prefix && f->kind == I10F_ALL) {
+  // A unary witness must depend on exactly one enclosing universal.
+  if (!negated_prefix && f->kind == I10F_ALL) {
     if (!f->vs.n) {
       return 0;
     }
@@ -85,8 +85,7 @@ static int pc_tff_lift_binders(const I10Form *f, PcTffLift *lift, const PcGt *in
           !pc_tff_gt(bind->kid[1], decl->name, decl->nargs) || strcmp(var->sort, decl->res)) {
         return 0;
       }
-      if (lift->real && (*bind->kid[0]->b == '\'' || *bind->kid[1]->b == '\'' ||
-                         decl->nargs != arity)) {
+      if (*bind->kid[0]->b == '\'' || *bind->kid[1]->b == '\'' || decl->nargs != arity) {
         return 0;
       }
       if (scope) {
@@ -221,8 +220,8 @@ static int pc_tff_lift_step(PcTffLift *lift, const PcTffRecord *record) {
     }
     const char *rule = src->kid[0]->functor;
     if (!strcmp(rule, "skolemisation")) {
-      if (lift->avatar && !lift->count) {
-        if (!pc_gt_thf_inference(src, "skolem", 0) || src->kid[1]->nkid != 1) {
+      if (src->kid[1]->nkid == 1) {
+        if (!pc_gt_thf_inference(src, "skolem", 0)) {
           return 0;
         }
       } else {
@@ -275,6 +274,8 @@ static int pc_tff_lift_step(PcTffLift *lift, const PcTffRecord *record) {
   return 1;
 }
 
+#include "pc_txf_quantified.c"
+
 static int pc_tff_lift_replay(void) {
   if (pc_tff_steps.n < 2 || pc_tff_steps.n > PC_THF_HELPER_STEPS || pc_nstep) {
     return 0;
@@ -294,9 +295,13 @@ static int pc_tff_lift_replay(void) {
   }
   const I10Decl *first = ((PcTffRecord *)pc_tff_steps.v[0])->decl;
   int real = !first || (first->res && !strcmp(first->res, "$real"));
-  if (!pc_tff_typecheck_fof(real) || (real && !pc_tff_fof_real())) {
+  int selectors = avatar && pc_txf_quantified_profile();
+  PcTxfCaseFile files[2];
+  if (selectors ? !pc_txf_quantified_prepare(files) :
+      (!pc_tff_typecheck_fof(real) || (real && !pc_tff_fof_real()))) {
     return 0;
   }
+  int original_count = g_te_syms.n;
   PcTffLift lift = {.avatar = avatar, .real = pc_tff_fof_real()};
   u64 before_gc = gc_count();
   for (int i = 0; i < pc_tff_steps.n; i++) {
@@ -306,11 +311,15 @@ static int pc_tff_lift_replay(void) {
     }
     const I10Decl *d = record->decl;
     if (d) {
+      if (selectors && (d->nargs || !d->res || strcmp(d->res, "$o"))) {
+        return 0;
+      }
       if (pc_nstep || record->source || d->is_sort || d->ntv || d->tarity ||
           !d->res || !pc_tff_fof_name(d->name, 0) || i10_ss_has(&g_te_names, d->name)) {
         return 0;
       }
-      if (d->nargs && (!lift.real || d->nargs != 1 || strcmp(d->args[0], "$real"))) {
+      if (d->nargs && (d->nargs != 1 ||
+          !(lift.real ? !strcmp(d->args[0], "$real") : i10_ss_has(&g_te_sorts, d->args[0])))) {
         return 0;
       }
       if (avatar && !d->nargs && strcmp(d->res, "$o") == 0) {
@@ -326,14 +335,20 @@ static int pc_tff_lift_replay(void) {
       TeSym *s = i10_alloc(sizeof *s);
       *s = (TeSym){.name = d->name, .res = d->res, .nargs = d->nargs, .args = d->args};
       te_sym_put(s);
-    } else if (!pc_tff_lift_step(&lift, record)) {
+    } else if ((selectors && !pc_txf_quantified_proof(record->formula, 0)) ||
+               !pc_tff_lift_step(&lift, record)) {
       pc_thf_trace("PCDBG lifted TFF refused record: %s\n", record->name);
       return 0;
     }
     *i10_sm_slot(&lift.records, record->name) = i + 1;
   }
-  if (lift.count != lift.introduced || lift.pending_guards ||
-      before_gc != gc_count() || !pc_tff_fof_replay()) {
+  if (lift.count != lift.introduced || lift.pending_guards || before_gc != gc_count()) {
+    return 0;
+  }
+  if (selectors) {
+    return pc_txf_quantified_finish(files, original_count, before_gc);
+  }
+  if (!pc_tff_fof_replay()) {
     return 0;
   }
   pc_thf_trace("PCDBG lifted TFF verified: %d formulas, %d witness%s\n",

@@ -1,0 +1,8 @@
+tff(tc,type,c:$int).
+tff(tx,type,x:$int).
+tff(ty,type,y:$int).
+tff(tp,type,p:$o).
+tff(guarded,axiom,(p | $less($sum(c,x),$sum(y,c)) | $product(5,x) != $product(7,x))).
+tff(no_p,axiom,~p).
+tff(no_bound,axiom,~$less(x,y)).
+tff(eq,axiom,0 = $product(2,x)).

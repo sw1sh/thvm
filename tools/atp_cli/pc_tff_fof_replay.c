@@ -1,3 +1,5 @@
+#include "pc_tf1_erased.c"
+
 // The erased certificate has one signature over the untyped domain.
 // Keep its original symbols, generated sort tags and witnesses disjoint.
 static int pc_erased_symbol(const char *name, u32 arity, int predicate) {
@@ -19,8 +21,8 @@ static const char *const pc_erased_numerals[] = {
   "int_7", "int_8", "int_9", "int_10", "int_11", "int_12", "int_13", "int_14", "int_15", "int_16"
 };
 
-// Only normalized real constants and the exact reciprocals of positive
-// factors can introduce numeric labels. Never decode a proof spelling.
+// Use the checked arithmetic signature, including zero for normalized
+// inequalities and exact reciprocals. Never decode a proof spelling.
 static I10StrMap pc_erased_reals;
 
 static int pc_erased_real_signature(void) {
@@ -43,11 +45,31 @@ static int pc_erased_real_signature(void) {
   return g_te_tagfn.n == 0;
 }
 
+static int pc_erased_real_normalization(void) {
+  if (pc_tff_fof_real()) {
+    for (int i = 0; i < pc_nstep; i++) {
+      if (pc_steps[i].erased_theory && !strcmp(pc_steps[i].rule_name, "inequality_normalization")) {
+        return 1;
+      }
+    }
+  }
+  return 0;
+}
+
 static int pc_erased_signature(void) {
+  if (pc_erased_real_normalization()) {
+    // Register the three symbols a comparison may introduce using
+    // the same typed signature builder as the authenticated leaves.
+    I10Term *zero = ta_num_term(&(TaNum){TA_REAL, 0, 1});
+    I10Term *neg  = ta_op_term(TA_REAL, TA_NEG, &zero, 1);
+    ta_scan_term(ta_op_term(TA_REAL, TA_SUM, (I10Term *[]){zero, neg}, 2));
+  }
   for (int i = 0; i < g_te_syms.n; i++) {
     const TeSym *sym = g_te_syms.v[i];
     const char *name = sym->name;
-    if (pc_tff_fof_real() && name[0] == '\x01') {
+    if (pc_tff_mixed_real() && (name[0] == '\x01' || name[0] == '\x02')) {
+      name = te_fofname(name);
+    } else if (pc_tff_fof_real() && name[0] == '\x01') {
       continue;
     }
     if (pc_tff_fof_real() && name[0] == '\x02') {
@@ -57,6 +79,17 @@ static int pc_erased_signature(void) {
       return 0;
     }
   }
+  if (pc_tf1_original) {
+    // A type can appear only in the result of a fixed-point axiom.
+    for (int i = 0; i < g_t1_ctors.n; i++) {
+      const T1Ctor *ctor = g_t1_ctors.v[i];
+      const char *name = ctor->fun->name->base;
+      if (!te_sym_find(name) && !pc_erased_symbol(name, ctor->arity, 0)) {
+        return 0;
+      }
+    }
+    return 1;
+  }
   if (pc_tff_fof_real()) {
     return pc_erased_real_signature();
   }
@@ -64,6 +97,9 @@ static int pc_erased_signature(void) {
     if (!pc_erased_symbol(g_te_tagfn.v[i], 1u, 0)) {
       return 0;
     }
+  }
+  if (pc_tff_mixed_real()) {
+    return 1;
   }
   for (size_t i = 0; i < sizeof pc_erased_numerals / sizeof pc_erased_numerals[0]; i++) {
     if (!pc_erased_symbol(pc_erased_numerals[i], 0u, 0)) {
@@ -74,12 +110,17 @@ static int pc_erased_signature(void) {
          pc_erased_symbol("int_product", 2u, 0) && pc_erased_symbol("int_less", 2u, 1);
 }
 
+static int pc_erased_ground_equation(Term formula);
+
 // Only use universal arithmetic laws over the corresponding untagged domain.
 static int pc_erased_theory_axiom(const PcStep *step) {
   static const char *const laws[] = {
     "! [X,Y] : int_sum(X,Y) = int_sum(Y,X)",
     "! [X,Y,Z] : int_sum(int_sum(X,Y),Z) = int_sum(X,int_sum(Y,Z))",
     "! [X] : int_sum(X,int_neg(X)) = int_0",
+    "! [X] : int_sum(X,int_0) = X",
+    "! [X,Y] : (int_less(X,Y) | int_less(Y,X) | X = Y)",
+    "! [X,Y] : ~ (int_less(X,Y) & int_less(Y,X))",
     "! [X] : int_neg(int_neg(X)) = X",
     "! [X,Y] : int_neg(int_sum(X,Y)) = int_sum(int_neg(X),int_neg(Y))"
   };
@@ -93,6 +134,9 @@ static int pc_erased_theory_axiom(const PcStep *step) {
   }
   if (!i10_ss_has(&g_te_used_set, "$int") || te_tag_of("$int") != NULL) {
     return 0;
+  }
+  if (pc_erased_ground_equation(step->formula)) {
+    return 1;
   }
   for (size_t i = 0; i < sizeof laws / sizeof laws[0]; i++) {
     PcParse parse;
@@ -111,10 +155,13 @@ static int pc_erased_source(const PcStep *step, int iff, const I10StrMap *uses) 
   }
   for (int i = 0; i < g_i10_inputs.n; i++) {
     const I10Input *in = g_i10_inputs.v[i];
-    if (strcmp(in->tag, step->src_name) != 0) {
+    const char *name = step->erased_long_name ? step->erased_long_name : step->src_name;
+    if (strcmp(in->tag, name) != 0) {
       continue;
     }
-    if (step->role != (in->conj ? PC_ROLE_CONJ : PC_ROLE_AXIOM) ||
+    int hypothesis = !strcmp(in->role, "hypothesis");
+    if (hypothesis != step->erased_hypothesis ||
+        step->role != (in->conj ? PC_ROLE_CONJ : hypothesis ? PC_ROLE_OTHER : PC_ROLE_AXIOM) ||
         step->erased_normalization != pc_tff_fof_normalized[i] || ta_const(in->f)) {
       return 0;
     }
@@ -147,15 +194,20 @@ static int pc_erased_tag(const PcStep *step) {
     eq = term_ctr_at(eq, 1);
   }
   Term left, right;
-  if (!pc_plain_eq(eq, &left, &right) || term_tag(left) != TAG_CTR || term_ctr_n(left) != 1u ||
-      term_tag(right) != TAG_CTR || term_ctr_n(right) != (u32)n ||
-      !kbo_eq(term_ctr_at(left, 0), right)) {
+  if (!pc_plain_eq(eq, &left, &right) || term_tag(left) != TAG_CTR ||
+      term_tag(right) != TAG_CTR || term_ctr_n(right) != (u32)n) {
     return 0;
   }
   for (int i = 0; i < n; i++) {
     if (term_ctr_at(right, i) != vars[i]) {
       return 0;
     }
+  }
+  if (pc_tf1_original) {
+    return pc_tf1_tag(step, left, right, vars, n);
+  }
+  if (term_ctr_n(left) != 1u || !kbo_eq(term_ctr_at(left, 0), right)) {
+    return 0;
   }
   for (int i = 0; i < g_te_funs.n; i++) {
     const TeSym *fun = g_te_funs.v[i];
@@ -366,6 +418,9 @@ typedef struct {
 static int pc_erased_numeral(Term t, int *value) {
   if (term_tag(t) != TAG_CTR || term_ctr_n(t)) {
     return 0;
+  }
+  if (pc_tff_mixed_real()) {
+    return 1;
   }
   for (size_t i = 0; i < sizeof pc_erased_numerals / sizeof pc_erased_numerals[0]; i++) {
     if (term_ext(t) == pc_lookup(pc_erased_numerals[i])) {
@@ -1057,7 +1112,7 @@ static int pc_erased_polynomial(const PcStep *parent, const PcStep *step) {
 
 typedef struct {
   u32 sum, product, negative, less;
-  int work, overflow;
+  int work, overflow, ground_only;
 } PcErasedEval;
 
 static int pc_erased_eval_integer(Term term, PcErasedEval *eval, int depth, TaNum *out) {
@@ -1089,6 +1144,16 @@ static int pc_erased_eval_integer(Term term, PcErasedEval *eval, int depth, TaNu
   return 1;
 }
 
+static int pc_erased_ground_equation(Term formula) {
+  Term left, right;
+  TaNum a, b;
+  PcErasedEval eval = {.sum = pc_lookup("int_sum"), .product = pc_lookup("int_product"),
+                       .negative = pc_lookup("int_neg"), .work = 512};
+  return pc_plain_eq(formula, &left, &right) &&
+         pc_erased_eval_integer(left, &eval, 0, &a) &&
+         pc_erased_eval_integer(right, &eval, 0, &b) && a.n == b.n;
+}
+
 static int pc_erased_eval_term(Term before, Term after, PcErasedEval *eval, int depth) {
   if (depth >= 48 || --eval->work < 0 || eval->overflow) {
     return 0;
@@ -1106,7 +1171,7 @@ static int pc_erased_eval_term(Term before, Term after, PcErasedEval *eval, int 
     return 1;
   }
   u32 label = term_ext(before), n = term_ctr_n(before);
-  if (n == 2u && (label == eval->sum || label == eval->product)) {
+  if (!eval->ground_only && n == 2u && (label == eval->sum || label == eval->product)) {
     for (u32 i = 0u; i < 2u; i++) {
       if (pc_erased_numeral(term_ctr_at(before, i), &numeral) &&
           numeral == (label == eval->product ? 1 : 0) &&
@@ -1126,24 +1191,44 @@ static int pc_erased_eval_term(Term before, Term after, PcErasedEval *eval, int 
   return 1;
 }
 
-// Only interpreted literals may change. The sign and atom remain the
-// same, so the exact local folds can also run under a negated comparison.
+// Under an ordinary predicate only closed integer terms may fold.
+// Keep the sign, predicate, argument positions and surrounding terms.
 static int pc_erased_eval_literal(Term before, Term after, PcErasedEval *eval) {
   int before_neg, after_neg;
   Term a = pc_lit_atom(before, &before_neg);
   Term b = pc_lit_atom(after, &after_neg);
   u32 label = term_ext(a);
-  return before_neg == after_neg && label == term_ext(b) &&
-         (label == PC_LAB_EQ || label == eval->less) &&
-         term_ctr_n(a) == 2u && term_ctr_n(b) == 2u &&
-         pc_erased_eval_term(term_ctr_at(a, 0), term_ctr_at(b, 0), eval, 0) &&
-         pc_erased_eval_term(term_ctr_at(a, 1), term_ctr_at(b, 1), eval, 0);
+  if (before_neg != after_neg || term_tag(a) != TAG_CTR || term_tag(b) != TAG_CTR ||
+      label != term_ext(b) || term_ctr_n(a) != term_ctr_n(b)) {
+    return 0;
+  }
+  u32 n = term_ctr_n(a);
+  eval->ground_only = label != PC_LAB_EQ && label != eval->less;
+  if (eval->ground_only) {
+    const PcThfAvatarSymbol *sym = pc_thf_avatar_symbol(label);
+    if (!sym || !sym->predicate || sym->arity != n ||
+        !i10_ss_has(&g_te_used_set, "$int") || te_tag_of("$int") != NULL) {
+      return 0;
+    }
+  } else if (n != 2u) {
+    return 0;
+  }
+  for (u32 j = 0; j < n; j++) {
+    if (!pc_erased_eval_term(term_ctr_at(a, j), term_ctr_at(b, j), eval, 0)) {
+      return 0;
+    }
+  }
+  return 1;
 }
 
 static int pc_erased_eval_false(Term lit, PcErasedEval *eval) {
   int neg;
   Term atom = pc_lit_atom(lit, &neg);
   u32 label = term_ext(atom);
+  if (neg && label == PC_LAB_EQ && term_ctr_n(atom) == 2u &&
+      term_eq_struct(term_ctr_at(atom, 0), term_ctr_at(atom, 1))) {
+    return 1;
+  }
   if (!neg && label == eval->less && term_ctr_n(atom) == 2u) {
     Term left = term_ctr_at(atom, 0);
     if (!pc_max_var(left) && term_eq_struct(left, term_ctr_at(atom, 1)) && pc_erased_int_body(left, 0)) {
@@ -1234,6 +1319,7 @@ static int pc_erased_app(Term t, u32 lab, u32 arity) {
 }
 
 #include "pc_erased_flatten.c"
+#include "pc_erased_decrement.c"
 
 // Contract before renaming. Unifiable literals need not be duplicates.
 static int pc_erased_deduplicate(Term parent, Term conclusion) {
@@ -1273,34 +1359,43 @@ static int pc_erased_norm_ineq(const PcStep *parent, Term conclusion) {
     ab[j] = ba[j] = -1;
   }
   PcAlphaMatch match = {ab, ba, NULL, 0u};
-  u32 less = pc_lookup("int_less"), sum = pc_lookup("int_sum"), minus = pc_lookup("int_neg");
-  u32 zero = pc_lookup("int_0"), one = pc_lookup("int_1");
+  int real  = pc_tff_fof_real();
+  u32 less  = pc_lookup(real ? "real_less" : "int_less");
+  u32 sum   = pc_lookup(real ? "real_sum" : "int_sum");
+  u32 minus = pc_lookup(real ? "real_neg" : "int_neg");
+  u32 zero  = pc_lookup(real ? "real_0" : "int_0");
+  u32 one   = pc_lookup("int_1");
   int changed = 0;
   for (int j = 0; j < nb; j++) {
     int neg;
-    Term atom = pc_lit_atom(before[j], &neg);
-    if (!pc_erased_app(atom, less, 2u) || (!neg && pc_erased_app(term_ctr_at(atom, 0), zero, 0u))) {
+    Term atom  = pc_lit_atom(before[j], &neg);
+    int  shift = neg && !real;
+    if (!pc_erased_app(atom, less, 2u) ||
+        (!shift && pc_erased_app(term_ctr_at(atom, 0), zero, 0u))) {
       if (!pc_alpha_rec(before[j], after[j], &match, NULL)) {
         return 0;
       }
       continue;
     }
-    if (!pc_erased_app(after[j], less, 2u) || !pc_erased_app(term_ctr_at(after[j], 0), zero, 0u)) {
+    int sign;
+    Term result = pc_lit_atom(after[j], &sign);
+    if (sign != (real && neg) || !pc_erased_app(result, less, 2u) ||
+        !pc_erased_app(term_ctr_at(result, 0), zero, 0u)) {
       return 0;
     }
-    Term diff = term_ctr_at(after[j], 1);
+    Term diff = term_ctr_at(result, 1);
     if (!pc_erased_app(diff, sum, 2u) || !pc_erased_app(term_ctr_at(diff, 1), minus, 1u)) {
       return 0;
     }
     Term addend = term_ctr_at(diff, 0);
-    if (neg) {
+    if (shift) {
       if (!pc_erased_app(addend, sum, 2u) || !pc_erased_app(term_ctr_at(addend, 1), one, 0u)) {
         return 0;
       }
       addend = term_ctr_at(addend, 0);
     }
-    if (!pc_alpha_rec(term_ctr_at(atom, 1 - neg), addend, &match, NULL) ||
-        !pc_alpha_rec(term_ctr_at(atom, neg), term_ctr_at(term_ctr_at(diff, 1), 0), &match, NULL)) {
+    if (!pc_alpha_rec(term_ctr_at(atom, 1 - shift), addend, &match, NULL) ||
+        !pc_alpha_rec(term_ctr_at(atom, shift), term_ctr_at(term_ctr_at(diff, 1), 0), &match, NULL)) {
       return 0;
     }
     changed = 1;
@@ -1367,6 +1462,9 @@ static int pc_erased_theory(const PcStep *step) {
   if (step->role != PC_ROLE_PLAIN) {
     return 0;
   }
+  if (strcmp(step->rule_name, "inequality_normalization") == 0) {
+    return step->n_parents == 1 && pc_erased_norm_ineq(&pc_steps[step->par[0]], step->formula);
+  }
   if (pc_tff_fof_real()) {
     int eval = !strcmp(step->rule_name, "evaluation");
     if (eval || !strcmp(step->rule_name, "theory_instantiation")) {
@@ -1376,6 +1474,9 @@ static int pc_erased_theory(const PcStep *step) {
     return !strcmp(step->rule_name, "arithmetic_tautology") &&
            step->n_parents == 0 && pc_erased_real_linear(step->formula);
   }
+  if (!strcmp(step->rule_name, "cancellation")) {
+    return step->n_parents == 1 && pc_erased_decrement(&pc_steps[step->par[0]], step->formula);
+  }
   int flatten = strcmp(step->rule_name, "theory_flattening") == 0;
   if (flatten || strcmp(step->rule_name, "gaussian_variable_elimination") == 0) {
     return step->n_parents == 1 && pc_erased_flatten(&pc_steps[step->par[0]], step->formula, flatten);
@@ -1384,13 +1485,13 @@ static int pc_erased_theory(const PcStep *step) {
     return step->n_parents == 0 && pc_erased_tautology(step->formula);
   }
   if (strcmp(step->rule_name, "theory_tautology_sat_conflict") == 0) {
+    if (pc_tf1_original && g_t1_extended) {
+      return step->n_parents == 0 && pc_tx1_conflict(step->formula);
+    }
     return step->n_parents == 0 && pc_erased_congruence(step->formula);
   }
   if (strcmp(step->rule_name, "polynomial_evaluation") == 0) {
     return step->n_parents == 1 && pc_erased_polynomial(&pc_steps[step->par[0]], step);
-  }
-  if (strcmp(step->rule_name, "inequality_normalization") == 0) {
-    return step->n_parents == 1 && pc_erased_norm_ineq(&pc_steps[step->par[0]], step->formula);
   }
   if (strcmp(step->rule_name, "evaluation") != 0 || step->n_parents != 1) {
     return 0;
@@ -1664,7 +1765,7 @@ static int pc_erased_named_cnf(int owner) {
     for (int q = 0; q < c->n_new_syms; q++) {
       const char *name = c->new_syms[q];
       if (!name || nn == MAX_NAMES || !pc_tff_fof_name(name, 0) || pc_curry_name(name) ||
-          i10_ss_has(&g_te_names, name)) {
+          (scope->erased_tff && i10_ss_has(&g_te_names, name))) {
         return 0;
       }
       u32 label = pc_lookup(name), arity = 0u;
@@ -1728,8 +1829,8 @@ static int pc_erased_named_cnf(int owner) {
     if (!pc_erased_symbol(names[k], arities[k], 1)) {
       return 0;
     }
-    pc_thf_trace("PCDBG erased TFF named CNF parent=%s name=%s arity=%u clauses=%d\n",
-                 source->name, names[k], arities[k], n);
+    pc_thf_trace("PCDBG %s named CNF parent=%s name=%s arity=%u clauses=%d\n",
+                 pc_avatar_profile(), source->name, names[k], arities[k], n);
   }
   for (int j = 0; j < n; j++) {
     scope->named_cnf[group[j]] = 1u;
@@ -1741,7 +1842,8 @@ static const PcStep *pc_erased_source_mismatch(int iff) {
   I10StrMap uses = iff == 2 ? te_iff_uses() : (I10StrMap){0};
   for (int i = 0; i < pc_nstep; i++) {
     const PcStep *step = &pc_steps[i];
-    if ((step->exact_fof_file || step->erased_normalization) && !pc_erased_source(step, iff, &uses)) {
+    if ((step->exact_fof_file || step->erased_normalization || step->erased_long_name) &&
+        !pc_erased_source(step, iff, &uses)) {
       return step;
     }
   }
@@ -1749,6 +1851,33 @@ static const PcStep *pc_erased_source_mismatch(int iff) {
 }
 
 #include "pc_erased_horn.c"
+
+// A quoted user symbol that starts with '$' must remain quoted in
+// the erased proof. Only the two truth constants are interpreted here.
+static int pc_erased_spellings(const char *p) {
+  while (*p) {
+    if (*p == '\'' || *p == '"') {
+      p = tp_quote_end(p);
+      if (!p) {
+        return 0;
+      }
+    } else if (*p == '$') {
+      size_t n = !strncmp(p, "$true", 5) ? 5 : !strncmp(p, "$false", 6) ? 6 : 0;
+      if (!n || i10_word_char(p[n]) || p[n] == '$') {
+        return 0;
+      }
+      p += n - 1;
+    }
+    p++;
+  }
+  return 1;
+}
+
+static int pc_erased_finish(u64 before_gc);
+
+#include "pc_txf_composition.c"
+#include "pc_txf_projection.c"
+#include "pc_txf_split.c"
 
 static int pc_tff_fof_replay(void) {
   if (pc_nstep > PC_ERASED_STEPS) {
@@ -1760,18 +1889,40 @@ static int pc_tff_fof_replay(void) {
     return 0;
   }
   u64 before_gc = gc_count();
-  if (!pc_tff_fof_prepare(PC_TFF_ALL, 0, 0)) {
+  if (pc_txf_split_input()) {
+    return pc_txf_split(before_gc);
+  }
+  PcTxfSignature sig;
+  if (!pc_tf1_original && !pc_tff_steps.n && pc_txf_signature(&sig, PC_TXF_COMPOSE_SYMBOLS)) {
+    for (int i = 0; i < sig.n; i++) {
+      if (sig.decl[i]->nargs == 1) {
+        return pc_txf_composition(&sig, before_gc);
+      }
+    }
+  }
+  int projected = pc_txf_projection_input();
+  if (!(projected ? pc_txf_projection_prepare() :
+        pc_tf1_original ? pc_tf1_prepare() : pc_tff_fof_prepare(PC_TFF_ALL, 0, 0))) {
     pc_thf_trace("PCDBG erased TFF original signature refused\n");
     return 0;
   }
   // Authenticate every file leaf before registering any proof symbol.
   // Never combine leaves from different erasures of the problem.
   const PcStep *full_mismatch = pc_erased_source_mismatch(0);
+  if (projected && full_mismatch) {
+    pc_thf_trace("PCDBG TXF projection source refused: %s\n", full_mismatch->name);
+    return 0;
+  }
+  if (pc_tf1_original && full_mismatch) {
+    pc_thf_trace("PCDBG erased TF1 source refused: %s\n", full_mismatch->name);
+    return 0;
+  }
   const PcStep *mismatch = full_mismatch;
   int tagged = g_te_bad.n != 0;
   // Simple evaluation prints direct file leaves even for terms that
   // would normally be collected into polynomials. Retry the whole input.
-  int simple = mismatch && mismatch->exact_fof_file && i10_ss_has(&g_te_used_set, "$int");
+  int simple = mismatch && mismatch->exact_fof_file &&
+               (i10_ss_has(&g_te_used_set, "$int") || pc_erased_real_normalization());
   if (simple) {
     for (int mode = 0; mode <= (tagged ? 3 : 0); mode++) {
       if ((pc_tff_fof_prepare(PC_TFF_ALL, mode, 1) && !pc_erased_source_mismatch(0)) ||
@@ -1800,6 +1951,11 @@ static int pc_tff_fof_replay(void) {
     }
   }
   if (mismatch && tagged && pc_tff_fof_prepare(PC_TFF_CITED, 0, 0)) {
+    mismatch = pc_erased_source_mismatch(0);
+  }
+  // A depth-one selection with guessed goals can keep uncited axioms
+  // that affect sort tags. Recheck all citations under one assignment.
+  if (mismatch && tagged && pc_tff_fof_prepare(PC_TFF_ALL_GOALS, 0, 0)) {
     mismatch = pc_erased_source_mismatch(0);
   }
   // Inverse or growth axioms can justify erasure without being resolution
@@ -1835,7 +1991,7 @@ static int pc_tff_fof_replay(void) {
     pc_thf_trace("PCDBG erased TFF source refused: %s\n", mismatch->name);
     return 0;
   }
-  if (!pc_erased_signature()) {
+  if (!(projected ? pc_txf_projection_signature() : pc_erased_signature())) {
     pc_thf_trace("PCDBG erased TFF original signature refused\n");
     return 0;
   }
@@ -1847,12 +2003,16 @@ static int pc_tff_fof_replay(void) {
   }
   for (int i = 0; i < pc_nstep; i++) {
     PcStep *step = &pc_steps[i];
-    if (!step->erased_record || !pc_tff_fof_name(step->name, 1) ||
+    if (!step->erased_record || !step->ftext || !pc_erased_spellings(step->ftext) ||
+        !pc_tff_fof_name(step->name, 1) ||
         (step->rule != R_INPUT && !step->erased_normalization && step->role != PC_ROLE_PLAIN &&
          step->role != PC_ROLE_NEGCONJ)) {
       return 0;
     }
-    if (step->exact_fof_file || step->erased_normalization) {
+    if (step->exact_fof_file || step->erased_normalization || step->erased_long_name) {
+      if (step->erased_hypothesis) {
+        step->role = PC_ROLE_AXIOM;
+      }
       step->rule = R_INPUT;
       step->par_compound = 0;
       scope->authenticated[i] = 1u;
@@ -1864,7 +2024,7 @@ static int pc_tff_fof_replay(void) {
       }
       scope->authenticated[i] = 1u;
     } else if (step->exact_fof_definition) {
-      if (!pc_erased_tag(step)) {
+      if (!pc_erased_tag(step) && !pc_tx1_definition(step)) {
         pc_thf_trace("PCDBG erased TFF tag refused: %s\n", step->name);
         return 0;
       }
@@ -1873,6 +2033,11 @@ static int pc_tff_fof_replay(void) {
       step->par_compound = 0;
     }
   }
+  return pc_erased_finish(before_gc);
+}
+
+static int pc_erased_finish(u64 before_gc) {
+  PcThfAvatarScope *scope = &pc_thf_avatar_scope;
   pc_index_steps();
   pc_sym_index_build();
   pc_pending_build();

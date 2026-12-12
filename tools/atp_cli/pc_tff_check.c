@@ -35,6 +35,7 @@ typedef struct {
   int          allow_pending_ins;
   int          mixed_euf;
   int          mixed_predicates;
+  int          ring_predicates;
   I10Atom     *truth;
   PcTffClause **inputs;
   PcTffClause *proof;
@@ -42,6 +43,8 @@ typedef struct {
 
 static int pc_tff_int_decl(const I10Decl *decl);
 static int pc_tff_typecheck_originals(void);
+static int pc_tff_check_signature(int real, PcTffCheck *sorted);
+static int pc_tff_scalar_file(const PcGt *src, const char *name, int normalized);
 
 static I10Decl *pc_tff_type(PcTffCheck *check, const char *name) {
   int id = *i10_sm_slot(&check->types, name);
@@ -110,12 +113,15 @@ static int pc_tff_sorted(PcTffCheck *check, const I10Term *term, const char *sor
     int op = pc_tff_ring_op(term);
     if (strcmp(name, "\x03$less") == 0) {
       op = TA_LESS;
+    } else if (allow_nonstrict && strcmp(name, "\x03$greater") == 0) {
+      op = TA_GREATER;
     } else if (allow_nonstrict && strcmp(name, "\x03$lesseq") == 0) {
       op = TA_LESSEQ;
     } else if (allow_nonstrict && strcmp(name, "\x03$greatereq") == 0) {
       op = TA_GREATEREQ;
     }
-    const char *result = op == TA_LESS || op == TA_LESSEQ || op == TA_GREATEREQ ? "$o" : "$int";
+    const char *result = op == TA_LESS || op == TA_GREATER || op == TA_LESSEQ || op == TA_GREATEREQ
+                       ? "$o" : "$int";
     if (op < 0 || term->nargs != k_ta_op[op].arity || strcmp(sort, result) != 0) {
       return 0;
     }
@@ -134,7 +140,7 @@ static int pc_tff_sorted(PcTffCheck *check, const I10Term *term, const char *sor
       }
     }
     if (decl == NULL || decl->is_sort ||
-        (!check->mixed_euf && !check->mixed_predicates && !pc_tff_int_decl(decl)) ||
+        (!check->mixed_euf && !check->mixed_predicates && !check->ring_predicates && !pc_tff_int_decl(decl)) ||
         decl->nargs != term->nargs || strcmp(decl->res, sort) != 0) {
       return 0;
     }
@@ -707,6 +713,7 @@ static int pc_tff_integer_less(const I10Term *term) {
          term->nargs == 2;
 }
 
+#include "pc_tff_cancel.c"
 #include "pc_tff_certificate.c"
 #include "pc_tff_euf.c"
 #include "pc_tff_predicate.c"
@@ -854,6 +861,19 @@ static int pc_tff_normalized_application(const I10Form *a, const I10Form *b) {
   return 0;
 }
 
+// A normalized conjecture is allowed only for a positive ground
+// polynomial equality to zero. Preserve every signed coefficient.
+static int pc_tff_zero_polynomial(const PcTffClause *a, const PcTffClause *b) {
+  if (a->formula || b->formula || a->binder || b->binder || a->n != 1 || b->n != 1 ||
+      a->lits[0].neg || b->lits[0].neg) {
+    return 0;
+  }
+  I10Atom *x = a->lits[0].atom, *y = b->lits[0].atom;
+  return x->eq && y->eq && pc_tff_exact_zero_or_one(x->r, 0) &&
+         pc_tff_exact_zero_or_one(y->r, 0) && pc_tff_ring_op(x->l) >= 0 &&
+         pc_tff_ring_op(y->l) >= 0 && pc_tff_same_polynomial(x->l, y->l, PC_TFF_POLY_GROUND);
+}
+
 static int pc_tff_step(PcTffCheck *check, const PcTffRecord *record, PcTffClause *out) {
   const PcGt *src = record->source;
   if (pc_tff_theory_axiom(src)) {
@@ -863,7 +883,7 @@ static int pc_tff_step(PcTffCheck *check, const PcTffRecord *record, PcTffClause
   if (file != NULL) {
     int normalized = file != src;
     if (strcmp(file->kid[0]->functor, pc_prob_directive) != 0 ||
-        (normalized && record->role != PC_ROLE_AXIOM)) {
+        (normalized && record->role != PC_ROLE_AXIOM && record->role != PC_ROLE_CONJ)) {
       return 0;
     }
     int id = *i10_sm_slot(&check->originals, file->kid[1]->functor);
@@ -873,6 +893,18 @@ static int pc_tff_step(PcTffCheck *check, const PcTffRecord *record, PcTffClause
     const PcTffRecord *original = pc_tff_inputs.v[id - 1];
     const PcTffClause *binding = check->inputs[id - 1];
     if (binding == NULL || original->formula == NULL || original->role != record->role) {
+      return 0;
+    }
+    if (normalized && pc_tff_zero_polynomial(binding, out)) {
+      if (*src->e != ')' || !pc_tff_scalar_file(src, original->name, 1)) {
+        return 0;
+      }
+      if (record->role == PC_ROLE_AXIOM) {
+        out->axiom = original->name;
+      }
+      return 1;
+    }
+    if (normalized && record->role != PC_ROLE_AXIOM) {
       return 0;
     }
     if (normalized || binding->formula != NULL || out->formula != NULL ||
@@ -987,6 +1019,9 @@ static int pc_tff_step(PcTffCheck *check, const PcTffRecord *record, PcTffClause
     return 0;
   }
   const PcGt *other = parents->kid[1];
+  if (strcmp(rule, "cancellation") == 0) {
+    return pc_tff_theory_arithmetic(other) && pc_tff_cancel(check, a, out);
+  }
   if (strcmp(rule, "inequality_normalization") == 0) {
     return pc_tff_theory_arithmetic(other) && pc_tff_normalize_inequalities(a, out);
   }
@@ -1160,16 +1195,127 @@ static int pc_tff_mixed_step(PcTffCheck *check, const PcTffRecord *record, int i
   return valid;
 }
 
-static int pc_tff_check(void) {
+#include "pc_tff_mixed_input.c"
+#include "pc_tff_mixed_arithmetic.c"
+#include "pc_tff_mixed_clausal.c"
+#include "pc_tf0_sorted.c"
+#include "pc_tff_shift_order.c"
+#include "pc_tff_mixed_unit.c"
+#include "pc_tff_early_fold.c"
+#include "pc_tff_literal_witness.c"
+#include "pc_txf_arguments.c"
+#include "pc_txf_sorted.c"
+#include "pc_txf_definition.c"
+#include "pc_tff_instances.c"
+
+static int pc_tff_descent_proof(void) {
+  int mixed = 0;
+  for (int i = 0; i < pc_tff_inputs.n; i++) {
+    const PcTffRecord *record = pc_tff_inputs.v[i];
+    if (record->decl && record->decl->is_sort) {
+      mixed = 1;
+      break;
+    }
+  }
+  for (int i = 0; mixed && i < pc_tff_steps.n; i++) {
+    const PcGt *src = ((PcTffRecord *)pc_tff_steps.v[i])->source;
+    if (pc_tff_gt(src, "inference", 3) && pc_tff_gt(src->kid[0], "cancellation", 0)) {
+      return 1;
+    }
+  }
+  return mixed && pc_tff_instances_profile();
+}
+
+static int pc_tff_descent_check(int debug) {
+  PcTffCheck check = {0};
+  if (!pc_tff_mixed_input_init(&check)) {
+    if (debug) {
+      fprintf(stderr, "PCDBG typed descent refused original input\n");
+    }
+    return 0;
+  }
+  int closed = 0, witness = 0;
+  for (int i = 0; i < pc_tff_steps.n; i++) {
+    const PcTffRecord *record = pc_tff_steps.v[i];
+    const PcGt *src = record->source;
+    if (closed || !pc_tff_mixed_spelling(record) || i10_sm_get(&check.checked, record->name)) {
+      return 0;
+    }
+    int inference = pc_tff_gt(src, "inference", 3) && pc_tff_gt(src->kid[0], NULL, 0);
+    const char *rule = inference ? src->kid[0]->functor : src ? src->functor : "type";
+    PcTffClause *out = &check.proof[i];
+    int ok = pc_tff_mixed_input_step(&check, record, i);
+    if (ok < 0) {
+      if (inference && (!strcmp(rule, "arithmetic_tautology") || !strcmp(rule, "cancellation"))) {
+        ok = pc_tff_mixed_arithmetic(&check, record);
+        if (ok) {
+          out->formula = record->formula;
+        }
+      } else if (inference && (!strcmp(rule, "resolution") || !strcmp(rule, "superposition"))) {
+        ok = pc_tff_mixed_clausal(&check, record, out);
+      } else {
+        ok = pc_tff_mixed_avatar(&check, record, i, out);
+        closed = ok && inference && !strcmp(rule, "avatar_sat_refutation");
+      }
+    } else if (ok && inference && !strcmp(rule, "skolemisation")) {
+      ok = ++witness == 1;
+    }
+    if (debug) {
+      fprintf(stderr, "PCDBG typed step=%s rule=%s verdict=%s\n", record->name, rule,
+              ok ? "VALID" : "UNKNOWN");
+    }
+    if (!ok) {
+      return 0;
+    }
+    *i10_sm_slot(&check.checked, record->name) = i + 1;
+  }
+  return closed && witness == 1 && check.pending_count == check.introduced_count;
+}
+
+#include "pc_tff_ring_predicates.c"
+
+static int pc_tff_check(int descent) {
   if (setjmp(g_i10_jb) != 0) {
     return 0;
+  }
+  if (descent) {
+    if (pc_tff_instances_profile()) {
+      return pc_tff_instances_check(getenv("THVM_PROOFCHECK_DBG") != NULL);
+    }
+    return pc_tff_descent_check(getenv("THVM_PROOFCHECK_DBG") != NULL);
+  }
+  if (!pc_prob_direct_text) {
+    return pc_tff_ring_predicates(getenv("THVM_PROOFCHECK_DBG") != NULL);
+  }
+  if (pc_tff_mixed_unit_profile()) {
+    return pc_tff_mixed_unit_check(getenv("THVM_PROOFCHECK_DBG") != NULL);
+  }
+  if (pc_tff_inputs.n == 1 && pc_tff_steps.n == 6) {
+    const PcTffRecord *first = pc_tff_steps.v[0];
+    if (first->formula && i10_is_true(first->formula)) {
+      return pc_tff_early_fold(getenv("THVM_PROOFCHECK_DBG") != NULL);
+    }
   }
   PcTffCheck check = {0};
   check.inputs = i10_alloc((size_t)pc_tff_inputs.n * sizeof *check.inputs);
   check.proof = i10_alloc((size_t)pc_tff_steps.n * sizeof *check.proof);
   int debug = getenv("THVM_PROOFCHECK_DBG") != NULL;
+  if (pc_txf_arguments(debug) || pc_txf_sorted_replay(debug) || pc_txf_definition_replay(debug)) {
+    return 1;
+  }
+  if (pc_tf0_sorted(debug) || pc_tff_shift_order(debug)) {
+    return 1;
+  }
+  int scalar = pc_tff_scalar_implication(debug);
+  if (scalar >= 0) {
+    return scalar;
+  }
   if (pc_tff_inputs.n == 1 && pc_tff_steps.n == 4) {
     I10Form *f = ((PcTffRecord *)pc_tff_inputs.v[0])->formula;
+    const I10Term *sides[2];
+    if (f && f->kind == I10F_EX && pc_tff_witness_sides(f->k[0], sides)) {
+      return pc_tff_literal_witness(debug);
+    }
     if (f && f->kind == I10F_EX && f->vs.n && f->vs.v[0]->sort &&
         strcmp(f->vs.v[0]->sort, "$real") == 0) {
       return pc_tff_real_witness(debug);

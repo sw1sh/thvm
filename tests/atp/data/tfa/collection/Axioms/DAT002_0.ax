@@ -1,0 +1,36 @@
+% TPTP Axioms/DAT002_0.ax, [PW06] collection problem and axioms.
+tff(collection_type,type,
+    collection: $tType ).
+
+tff(empty_type,type,
+    empty: collection ).
+
+tff(add_type,type,
+    add: ( $int * collection ) > collection ).
+
+tff(remove_type,type,
+    remove: ( $int * collection ) > collection ).
+
+tff(in_type,type,
+    in: ( $int * collection ) > $o ).
+
+tff(ax1,axiom,
+    ! [U: $int] : ~ in(U,empty) ).
+
+tff(ax2,axiom,
+    ! [V: $int,W: collection] : in(V,add(V,W)) ).
+
+tff(ax3,axiom,
+    ! [X: $int,Y: collection] : ~ in(X,remove(X,Y)) ).
+
+tff(ax4,axiom,
+    ! [Z: $int,X1: collection,X2: $int] :
+      ( ( in(Z,X1)
+        | ( Z = X2 ) )
+    <=> in(Z,add(X2,X1)) ) ).
+
+tff(ax5,axiom,
+    ! [X3: $int,X4: collection,X5: $int] :
+      ( ( in(X3,X4)
+        & ( X3 != X5 ) )
+    <=> in(X3,remove(X5,X4)) ) ).

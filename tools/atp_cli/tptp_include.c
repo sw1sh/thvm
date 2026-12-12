@@ -27,16 +27,13 @@
 static int cli_fe_late(void);
 #endif
 
-static char *tp_read_file(const char *path, size_t *len_out) {
-#ifdef THVM_TPTP_EMBEDDED
-  if (cli_fe_late()) {
-    return NULL;
-  }
+static FILE *tp_open_regular(const char *path, int *opened) {
   int fd = open(path, O_RDONLY | O_NONBLOCK);
   struct stat st;
   if (fd < 0) {
     return NULL;
   }
+  *opened = 1;
   if (fstat(fd, &st) != 0 || !S_ISREG(st.st_mode)) {
     close(fd);
     return NULL;
@@ -44,23 +41,56 @@ static char *tp_read_file(const char *path, size_t *len_out) {
   FILE *fp = fdopen(fd, "rb");
   if (fp == NULL) {
     close(fd);
+  }
+  return fp;
+}
+
+static char *tp_read_file_limited(const char *path, size_t *len_out, size_t limit) {
+  int opened = 0;
+  if (len_out != NULL) {
+    *len_out = 0u;
+  }
+#ifdef THVM_TPTP_EMBEDDED
+  if (cli_fe_late()) {
     return NULL;
   }
+  FILE *fp = tp_open_regular(path, &opened);
 #else
-  FILE *fp = fopen(path, "rb");
+  FILE *fp = limit == SIZE_MAX ? fopen(path, "rb") : tp_open_regular(path, &opened);
 #endif
-  if (fp == NULL) return NULL;
+  if (fp == NULL) {
+    if (opened && limit != SIZE_MAX && len_out != NULL) {
+      *len_out = SIZE_MAX;
+    }
+    return NULL;
+  }
   if (fseek(fp, 0, SEEK_END) != 0) {
+    if (limit != SIZE_MAX && len_out != NULL) {
+      *len_out = SIZE_MAX;
+    }
     fclose(fp);
     return NULL;
   }
   long n = ftell(fp);
   if (n < 0 || fseek(fp, 0, SEEK_SET) != 0) {
+    if (limit != SIZE_MAX && len_out != NULL) {
+      *len_out = SIZE_MAX;
+    }
+    fclose(fp);
+    return NULL;
+  }
+  if ((size_t)n > limit) {
+    if (len_out != NULL) {
+      *len_out = SIZE_MAX;
+    }
     fclose(fp);
     return NULL;
   }
   char *buf = (char *)malloc((size_t)n + 1u);
   if (buf == NULL) {
+    if (limit != SIZE_MAX && len_out != NULL) {
+      *len_out = SIZE_MAX;
+    }
     fclose(fp);
     return NULL;
   }
@@ -83,28 +113,53 @@ static char *tp_read_file(const char *path, size_t *len_out) {
   size_t rd = fread(buf, 1, (size_t)n, fp);
 #endif
   fclose(fp);
+  if (limit != SIZE_MAX && rd != (size_t)n) {
+    free(buf);
+    if (len_out != NULL) {
+      *len_out = SIZE_MAX;
+    }
+    return NULL;
+  }
   buf[rd] = '\0';
   if (len_out != NULL) *len_out = rd;
   return buf;
 }
 
+static char *tp_read_file(const char *path, size_t *len_out) {
+  return tp_read_file_limited(path, len_out, SIZE_MAX);
+}
+
 // Resolve an include('NAME') against dirname(problem), $TPTP, CWD.
-static char *tp_resolve_include(const char *problem_path, const char *inc) {
+static char *tp_resolve_include_limited(const char *problem_path, const char *inc,
+                                       size_t *len, size_t limit) {
   static char cand[4096];
   const char *slash = strrchr(problem_path, '/');
   if (slash != NULL) {
-    snprintf(cand, sizeof cand, "%.*s/%s",
-             (int)(slash - problem_path), problem_path, inc);
-    char *b = tp_read_file(cand, NULL);
-    if (b != NULL) return b;
+    int n = snprintf(cand, sizeof cand, "%.*s/%s", (int)(slash - problem_path), problem_path, inc);
+    if (limit != SIZE_MAX && (n < 0 || (size_t)n >= sizeof cand)) {
+      return NULL;
+    }
+    char *b = tp_read_file_limited(cand, len, limit);
+    if (b != NULL || (len != NULL && *len == SIZE_MAX)) {
+      return b;
+    }
   }
   const char *tptp = getenv("TPTP");
   if (tptp != NULL) {
-    snprintf(cand, sizeof cand, "%s/%s", tptp, inc);
-    char *b = tp_read_file(cand, NULL);
-    if (b != NULL) return b;
+    int n = snprintf(cand, sizeof cand, "%s/%s", tptp, inc);
+    if (limit != SIZE_MAX && (n < 0 || (size_t)n >= sizeof cand)) {
+      return NULL;
+    }
+    char *b = tp_read_file_limited(cand, len, limit);
+    if (b != NULL || (len != NULL && *len == SIZE_MAX)) {
+      return b;
+    }
   }
-  return tp_read_file(inc, NULL);
+  return tp_read_file_limited(inc, len, limit);
+}
+
+static char *tp_resolve_include(const char *problem_path, const char *inc, size_t *len) {
+  return tp_resolve_include_limited(problem_path, inc, len, SIZE_MAX);
 }
 
 // Blank TSTP comments (% to end of line, /* ... */) outside quoted
@@ -497,14 +552,46 @@ static char *tp_include_select(const char *all, const TpInclude *inc,
   return out.s;
 }
 
-static char *tp_include_expand(const char *problem_path, const char *rec,
-                               int depth, const char **end,
-                               char *why, size_t wcap);
+// Only strict original replay supplies this budget. Each source read
+// is charged before comment stripping, record selection or de-duplication.
+typedef struct {
+  size_t bytes;
+  int    reads;
+  int    refused;
+} TpIncludeBudget;
+
+static char *tp_include_read(const char *path, const char *name, TpIncludeBudget *budget) {
+  if (!budget) {
+    return tp_resolve_include(path, name, NULL);
+  }
+  if (budget->refused || !budget->reads) {
+    budget->refused = 1;
+    return NULL;
+  }
+  budget->reads--;
+  size_t length = 0;
+  char *text = tp_resolve_include_limited(path, name, &length, budget->bytes);
+  if (!text) {
+    budget->refused = length == SIZE_MAX;
+    return NULL;
+  }
+  if (memchr(text, '\0', length)) {
+    budget->refused = 1;
+    free(text);
+    return NULL;
+  }
+  budget->bytes -= length;
+  return text;
+}
+
+static char *tp_include_expand_bounded(const char *problem_path, const char *rec,
+                                       int depth, const char **end, char *why, size_t wcap,
+                                       TpIncludeBudget *budget);
 
 // Splice every include directive of `text` (owned: returned as is when
 // it has none, freed otherwise) with its expansion one level deeper.
 static char *tp_include_splice(const char *problem_path, char *text,
-                               int depth, char *why, size_t wcap) {
+                               int depth, char *why, size_t wcap, TpIncludeBudget *budget) {
   if (strstr(text, "include") == NULL) {
     return text;
   }
@@ -519,7 +606,7 @@ static char *tp_include_splice(const char *problem_path, char *text,
     const char *dot = tp_record_end(r);
     if (tp_is_include(r)) {
       const char *end = NULL;
-      char *sub = tp_include_expand(problem_path, r, depth + 1, &end, why, wcap);
+      char *sub = tp_include_expand_bounded(problem_path, r, depth + 1, &end, why, wcap, budget);
       if (sub == NULL) {
         free(out.s);
         free(text);
@@ -550,9 +637,9 @@ static char *tp_include_splice(const char *problem_path, char *text,
 // applied.  depth is the directive's nesting level (1 in the problem
 // file); *end (when asked) receives the position of its terminating '.'
 // (or the end of the text).  NULL on failure, with the reason in why.
-static char *tp_include_expand(const char *problem_path, const char *rec,
-                               int depth, const char **end,
-                               char *why, size_t wcap) {
+static char *tp_include_expand_bounded(const char *problem_path, const char *rec,
+                                       int depth, const char **end, char *why, size_t wcap,
+                                       TpIncludeBudget *budget) {
   TpInclude inc;
   const char *e = tp_include_parse(rec, &inc);
   if (e == NULL) {
@@ -570,11 +657,11 @@ static char *tp_include_expand(const char *problem_path, const char *rec,
     snprintf(why, wcap, "include('%s') nests deeper than %d levels",
              inc.file, TP_INC_DEPTH);
   } else {
-    char *body = tp_resolve_include(problem_path, inc.file);
+    char *body = tp_include_read(problem_path, inc.file, budget);
     if (body == NULL) {
       snprintf(why, wcap, "cannot resolve include('%s')", inc.file);
     } else {
-      out = tp_include_splice(problem_path, body, depth, why, wcap);
+      out = tp_include_splice(problem_path, body, depth, why, wcap, budget);
       if (out != NULL && inc.sel != NULL) {
         char *all = out;
         out = tp_include_select(all, &inc, why, wcap);
@@ -584,4 +671,10 @@ static char *tp_include_expand(const char *problem_path, const char *rec,
   }
   tp_include_free(&inc);
   return out;
+}
+
+static char *tp_include_expand(const char *problem_path, const char *rec,
+                               int depth, const char **end,
+                               char *why, size_t wcap) {
+  return tp_include_expand_bounded(problem_path, rec, depth, end, why, wcap, NULL);
 }

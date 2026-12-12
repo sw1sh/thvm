@@ -1,0 +1,7 @@
+tff(collection_type,type,collection: $tType).
+tff(c_type,type,c: collection).
+tff(count_type,type,count: collection > $int).
+tff(mem_type,type,mem: ($int * collection) > $o).
+tff(bound,axiom, ! [X:$int,U:collection] : (~$less($sum(count(U),-1),0) | ~mem(X,U))).
+tff(here,axiom,mem(1,c)).
+tff(goal,conjecture,~$less(count(c),1)).

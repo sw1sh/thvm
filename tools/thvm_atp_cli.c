@@ -69,6 +69,7 @@
 #include <sys/time.h>
 #include <signal.h>
 #include <fcntl.h>
+#include <sys/stat.h>
 #if defined(__linux__)
 #include <sys/prctl.h>
 #endif
@@ -97,6 +98,7 @@
 #include "atp_cli/provenance.c"
 #include "atp_cli/vampire_pp.c"
 #include "atp_cli/fof_split.c"
+#include "atp_cli/pc_native_rules.c"
 #include "atp_cli/tptp_pr.c"
 #include "atp_cli/fmb.c"
 #include "atp_cli/epr.c"

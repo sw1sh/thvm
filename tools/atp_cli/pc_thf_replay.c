@@ -13,7 +13,25 @@ static int pc_thf_is_split(const PcThfSplitNames *splits, u32 label) {
 // have already been checked independently.
 static int pc_thf_signature_tree(const PcThfSplitNames *splits, Term term, int formula,
                                   int depth, int *remaining) {
-  int limit = pc_thf_avatar_scope.erased_tff ? 256 : PC_THF_BIND_DEPTH;
+  int limit = PC_THF_BIND_DEPTH;
+  if (pc_thf_avatar_scope.erased_tff) {
+    limit = 640;
+  } else if (pc_thf_avatar_scope.large_set) {
+    limit = PC_THF_LARGE_SET_DEPTH;
+  }
+  // A prenex record may list the variables from hundreds of clauses.
+  // Charge the prefix to the node budget without growing the C stack.
+  if (!depth && formula && (pc_thf_avatar_scope.erased_tff || pc_thf_avatar_scope.tagged_set)) {
+    u32 count = 0;
+    while (term_tag(term) == TAG_CTR && term_ext(term) == PC_LAB_ALL) {
+      if (*remaining == 0 || count++ == PC_MAX_RVARS ||
+          term_ctr_n(term) != 2u || term_tag(term_ctr_at(term, 0u)) != TAG_FVR) {
+        return 0;
+      }
+      (*remaining)--;
+      term = term_ctr_at(term, 1u);
+    }
+  }
   if (depth == limit || *remaining == 0) {
     return 0;
   }
@@ -90,43 +108,6 @@ static int pc_thf_split_clause(const PcThfSplitNames *splits, Term formula) {
   return 1;
 }
 
-// A ground component may name its equality in the opposite direction.
-// Retry the full split check with just that literal reversed.
-static int pc_erased_symmetric_split(Term *parents, int count, int source, Term conclusion) {
-  Term lits[PC_SUP_LITS];
-  int n = 0;
-  if ((!pc_thf_avatar_scope.erased_tff && !pc_thf_avatar_scope.lifted) ||
-      source < 0 || source >= count ||
-      pc_max_var(parents[source]) || !pc_clause_lits(parents[source], lits, &n)) {
-    return 0;
-  }
-  int reversed = 0;
-  Term clause = 0;
-  for (int i = 0; i < n; i++) {
-    int neg;
-    Term atom = pc_lit_atom(lits[i], &neg);
-    Term part = lits[i], left, right;
-    if (pc_plain_eq(atom, &left, &right)) {
-      if (reversed) {
-        return 0;
-      }
-      Term sides[] = {right, left};
-      Term swap = term_new_ctr(PC_LAB_EQ, sides, 2u);
-      part = neg ? fol_mk_not(swap) : swap;
-      reversed = 1;
-    }
-    clause = i == 0 ? part : fol_mk_or(clause, part);
-  }
-  if (!reversed) {
-    return 0;
-  }
-  Term original = parents[source];
-  parents[source] = clause;
-  int ok = pc_avatar_split_matches(parents, count, conclusion);
-  parents[source] = original;
-  return ok;
-}
-
 // The component can be one of two separately named opposite units.
 // In that case the positive names cover both truth values of the atom.
 static int pc_erased_complementary_split(const PcStep *step) {
@@ -201,7 +182,7 @@ static int pc_erased_conflict(const PcSplitMask *positive, const PcSplitMask *ne
 
 // Rebuild the Boolean problem solely from cited, authenticated clauses.
 // A satisfiable or incomplete CDCL result never establishes a conflict.
-static int pc_erased_large_conflict(const PcThfSplitNames *splits, const PcStep *step) {
+static int pc_avatar_cdcl_conflict(const PcThfSplitNames *splits, const PcStep *step) {
   PcProp *p = calloc(1u, sizeof *p);
   if (!p) {
     return 0;
@@ -223,12 +204,12 @@ static int pc_erased_large_conflict(const PcThfSplitNames *splits, const PcStep 
     goto done;
   }
   int result = pc_prop_cdcl(p, 4096u);
-  pc_thf_trace("PCDBG erased TFF Boolean CDCL clauses=%d names=%d result=%d\n",
-               p->nc, p->nv, result);
+  pc_thf_trace("PCDBG %s Boolean CDCL clauses=%d names=%d result=%d\n",
+               pc_avatar_profile(), p->nc, p->nv, result);
   valid = result == 0;
   if (valid) {
-    pc_thf_trace("PCDBG erased TFF AVATAR final conflict checked: %d clauses over %d names (CDCL)\n",
-                 p->nc, p->nv);
+    pc_thf_trace("PCDBG %s AVATAR final conflict checked: %d clauses over %d names (CDCL)\n",
+                 pc_avatar_profile(), p->nc, p->nv);
   }
 done:
   free(p);
@@ -243,13 +224,15 @@ static int pc_thf_final_conflict(const PcThfSplitNames *splits, const PcStep *st
   PcSplitMask positive[MAX_CLOSING_CLAUSES] = {0};
   PcSplitMask negative[MAX_CLOSING_CLAUSES] = {0};
   u32 n = 0u;
-  int limit = pc_thf_avatar_scope.erased_tff ? PC_ERASED_CLOSE_LIMIT : 32;
+  const PcThfAvatarScope *scope = &pc_thf_avatar_scope;
+  int limit = scope->erased_tff ? PC_ERASED_CLOSE_LIMIT :
+              scope->tagged_bool ? MAX_CLOSING_CLAUSES : 32;
   if (step->n_parents < 1 || step->n_parents > limit) {
     return 0;
   }
   if (pc_thf_avatar_scope.erased_tff &&
       (step->n_parents > MAX_CLOSING_CLAUSES || splits->count > (int)MAX_CLOSING_NAMES)) {
-    return pc_erased_large_conflict(splits, step);
+    return pc_avatar_cdcl_conflict(splits, step);
   }
   for (int i = 0; i < step->n_parents; i++) {
     const PcStep *parent = &pc_steps[step->par[i]];
@@ -285,8 +268,11 @@ static int pc_thf_final_conflict(const PcThfSplitNames *splits, const PcStep *st
     }
   }
   if (n > EXHAUSTIVE_NAMES) {
+    if (scope->tagged_bool || pc_thf_guarded_leading(scope)) {
+      return pc_avatar_cdcl_conflict(splits, step);
+    }
     int remaining = 4096;
-    if ((!pc_thf_avatar_scope.erased_tff && !pc_thf_avatar_scope.lifted) ||
+    if ((!scope->erased_tff && !scope->lifted) ||
         !pc_erased_conflict(positive, negative, step->n_parents, 0u, 0u, &remaining)) {
       return 0;
     }
@@ -319,7 +305,29 @@ static int pc_erased_axiom_clause(Term parent, Term clause) {
     return pc_erased_axiom_clause(term_ctr_at(body, 0), clause) ||
            pc_erased_axiom_clause(term_ctr_at(body, 1), clause);
   }
-  return pc_cnf_step_matches(body, clause);
+  if (pc_cnf_step_matches(body, clause)) {
+    return 1;
+  }
+  if (!pc_has_quant(body)) {
+    return 0;
+  }
+  // An existential under a negative antecedent becomes universal.
+  // Rectify the nested scopes before clause comparison, without witnesses.
+  u64 mark = HEAP_NEXT;
+  u32 saved_next = g_fol_skolem_next;
+  u8 saved_out = g_fol_sk_out;
+  int matches = 0;
+  Term normal = fol_nnf_bounded(pc_close(parent), 65536u);
+  if (normal) {
+    fol_reset_skolem();
+    Term matrix = fol_skolemize(normal);
+    matches = !g_fol_sk_out && !g_fol_skolem_next &&
+              pc_clause_variant(pc_strip_forall(matrix), pc_strip_forall(clause));
+  }
+  g_fol_skolem_next = saved_next;
+  g_fol_sk_out = saved_out;
+  HEAP_NEXT = mark;
+  return matches;
 }
 
 // One predicate factor inside a single clause. The first unequal arguments
@@ -387,10 +395,11 @@ static int pc_native_avatar_step(int i, const PcThfSplitNames *splits, const cha
     *why = "theory consequence or evaluation failed";
     return pc_erased_theory(step);
   }
-  if (scope->erased_tff && scope->named_cnf[i]) {
+  if (scope->named_cnf[i]) {
     return 1;
   }
-  if (step->erased_skolems || (scope->erased_tff && step->erased_fof_fold)) {
+  if (step->erased_skolems || (scope->large_set && step->large_thf_skolems) ||
+      (scope->erased_tff && step->erased_fof_fold)) {
     return scope->authenticated[i];
   }
   if (step->rule == R_INPUT) {
@@ -452,7 +461,7 @@ static int pc_native_avatar_step(int i, const PcThfSplitNames *splits, const cha
     const PcStep *parent = &pc_steps[step->par[0]];
     return count == 1 && parent->role == PC_ROLE_PLAIN && step->role == PC_ROLE_PLAIN &&
            parent->erased_record && step->erased_record &&
-           !strcmp(parent->rule_name, "cnf_transformation") &&
+           (!strcmp(parent->rule_name, "cnf_transformation") || pc_thf_guarded_leading(scope)) &&
            pc_thf_predicate_factor(first, step->formula);
   }
   if (scope->erased_tff && pc_tff_steps.n && strcmp(rule, "factoring") == 0) {
@@ -514,7 +523,6 @@ static int pc_native_avatar_step(int i, const PcThfSplitNames *splits, const cha
     }
     return source_count == 1 && pc_thf_split_clause(splits, step->formula) &&
            (pc_avatar_split_matches(parents, count, step->formula) ||
-            pc_erased_symmetric_split(parents, count, source, step->formula) ||
             pc_erased_complementary_split(step));
   }
   if (strcmp(rule, "avatar_sat_refutation") == 0) {
@@ -608,8 +616,12 @@ static int pc_thf_replay_indexed(PcThfSplitNames *splits) {
   }
 
   const PcStep *root = &pc_steps[pc_nstep - 1];
-  int direct = pc_thf_avatar_scope.erased_tff && splits->count == 0 &&
+  const int reflexive = pc_thf_avatar_scope.reflexive_value;
+  int direct = (pc_thf_avatar_scope.erased_tff || reflexive) && splits->count == 0 &&
                strcmp(root->rule_name, "equality_resolution") == 0;
+  if (reflexive && !direct) {
+    return 0;
+  }
   if (direct) {
     Term left, right;
     int neg;
@@ -617,6 +629,9 @@ static int pc_thf_replay_indexed(PcThfSplitNames *splits) {
         pc_steps[root->par[0]].role != PC_ROLE_PLAIN ||
         !pc_plain_eq(pc_lit_atom(pc_steps[root->par[0]].formula, &neg), &left, &right) ||
         !neg || !kbo_eq(left, right)) {
+      return 0;
+    }
+    if (reflexive && !pc_thf_shape(left, pc_thf_avatar_scope.symbols[0].label, 0u)) {
       return 0;
     }
   }
@@ -666,8 +681,9 @@ static int pc_native_avatar_replay(void) {
   int limit = pc_thf_avatar_scope.erased_tff ? PC_ERASED_STEPS : PC_THF_HELPER_STEPS;
   if (pc_nstep == 0 || pc_nstep > limit || pc_nskipped != 0 || pc_dangling ||
       !pc_topo || pc_tff_seen != pc_thf_avatar_scope.erased_tff ||
-      pc_prob_state != 1 || !pc_prob_direct_text ||
-      pc_thf_avatar_scope.count == 0) {
+      pc_prob_state != 1 || pc_thf_avatar_scope.count == 0 ||
+      (!pc_prob_direct_text && !(pc_thf_avatar_scope.erased_tff && pc_prob_full_tff &&
+                                 !pc_prob_unparsed && !pc_tff_steps.n))) {
     return 0;
   }
   PcThfSplitNames splits = {.size = pc_nsyms};

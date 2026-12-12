@@ -1721,12 +1721,8 @@ static void ta_put_distinct_facts(TpBuf *b, int s) {
   }
 }
 
-// A record that folded to a constant: an axiom that holds is dropped, the
-// rest print as $true or $false, which the FOF front end folds.
+// The caller drops true axioms before numbering the emitted records.
 static void te_put_const(TpBuf *b, const I10Input *in, const char *role) {
-  if (i10_is_true(in->f) && !in->conj) {
-    return;
-  }
   tp_buf_put(b, "fof(", 4);
   te_put_name(b, in->tag, 1);
   const char *t = i10_fmt(", %s, %s).\n", role, i10_is_true(in->f) ? "$true" : "$false");
@@ -2520,7 +2516,7 @@ static void ta_prove_existentials(void) {
       }
       const char *src = i10_fmt("inference(arithmetic_decision, [status(thm)], [file('%s', %s)])",
                                 g_cli_probpath, in->tag);
-      prov_intro_note(in->tag, src);
+      in->arithmetic_source = src;
       in->f = i10_ftrue();
     }
   }
@@ -2530,10 +2526,13 @@ static void te_prepare_monotyped(FofRelevance relevance) {
   int count = g_i10_inputs.n;
   int *ends = NULL;
   const u8 *keep = NULL;
-  if (!g_cli_tf1 && (relevance.mepo_limit > 0 || relevance.sine != NULL)) {
+  if (!g_cli_tf1 && (relevance.mepo_limit > 0 || relevance.sine != NULL ||
+                     relevance.tfa_descent || relevance.tf0_projection)) {
     keep = tff_select_relevance(relevance);
-    ends = i10_alloc((size_t)count * sizeof(int));
-    g_cli_relevance_ranked = 1;
+    if (keep != NULL) {
+      ends = i10_alloc((size_t)count * sizeof(int));
+      g_cli_relevance_ranked = 1;
+    }
   }
   te_declare();
   tf_run(ends);
@@ -2544,7 +2543,7 @@ static void te_prepare_monotyped(FofRelevance relevance) {
   if (keep != NULL) {
     te_keep_records(keep, ends, count);
   }
-  if (g_cli_relevance_pruned) {
+  if (keep != NULL && g_cli_relevance_pruned) {
     g_te_used = (I10Vec){0};
     g_te_used_set = (I10StrSet){0};
     g_te_funs = (I10Vec){0};
@@ -2679,8 +2678,16 @@ __attribute__((noinline)) static void te_run(const char *text, FofRelevance rele
   w.out = &g_te_out;
   int iff = g_cli_tf1 || g_cli_thf ? 0 : relevance.tfa_iff;
   I10StrMap uses = iff == 2 ? te_iff_uses() : (I10StrMap){0};
+  u32 emitted = 0;
   for (int i = 0; i < g_i10_inputs.n; i++) {
     const I10Input *in = (const I10Input *)g_i10_inputs.v[i];
+    if (!in->conj && i10_is_true(in->f)) {
+      continue;
+    }
+    emitted++;
+    if (in->arithmetic_source != NULL) {
+      prov_intro_note_at(in->tag, in->arithmetic_source, emitted);
+    }
     // A question is proved as a conjecture: the polarity read above.
     const char *role = (strcmp(in->role, "question") == 0) ? "conjecture" : in->role;
     if (ta_const(in->f)) {

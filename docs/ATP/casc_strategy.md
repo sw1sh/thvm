@@ -808,9 +808,17 @@ Key faithfulness details that took the most work:
   slices, each paired with a `--sym-prec` symbol precedence
   (`const-frequency`, `const-min`, `ladr`) and the Otter simplification set
   (`--otter`); see [vampire_port.md](vampire_port.md).
-- **Encoded-Horn condensed detachment**: the LCL family is not equational
-  completion at all; it is Horn-clause CD, run with forward/backward chaining
-  and Otter-style max-weight + generalization-subsumption discipline.
+- **Encoded-Horn condensed detachment** uses forward and backward chaining,
+  weight limits and generalization subsumption. An independent route for
+  Horn clauses is Waldmeister completion over the `ifeq` encoding.
+  `THVM_TPTP_LANE=horn-wm bin/tptp_inproc --wall=15 --proof FILE` runs the
+  existing completion stage with the full wall, canonical input and no
+  clausal search or Horn release. This route can derive intermediate clauses
+  beyond the variable bound of the condensed-detachment pass. A proof cites
+  the original clauses via `equality_encoding` and uses critical pairs.
+  The lane accepts untyped clausal input and requires the loaded clauses to
+  be Horn. For pure unit equations use `--ueq-lane=wm`. The lane retains the
+  embedded queue, memory, wall and source checks. It makes no model claim.
 - **Ground-CC endgame** (`--goal-narrow`, opt-in): ground congruence closure
   over R's ground slice + goal-cone e-matching (`src/atp/goal_narrow.c`),
   budgeted by the `--gn-*` caps.

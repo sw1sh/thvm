@@ -216,6 +216,21 @@ static void test_component_replay(void) {
   check(!pc_avatar_split_matches((Term[]){disjoint, first, exists}, 3, named), "split replay",
         "the component bodies must be universal clauses");
 
+  Term left  = pc_parse_formula("g <=> (a = b)", &scope);
+  Term right = pc_parse_formula("h <=> (a != c)", &scope);
+  Term mixed = pc_parse_formula("b = a | a != c | ~k", &scope);
+  Term both  = pc_parse_formula("b = a | c != a | ~k", &scope);
+  Term sign  = pc_parse_formula("b = a | c = a | ~k", &scope);
+  Term dup   = pc_parse_formula("b = a | b = a | ~k", &scope);
+  check(pc_avatar_split_matches((Term[]){left, right, mixed}, 3, named), "split replay",
+        "ground equations orient independently");
+  check(pc_avatar_split_matches((Term[]){left, right, both}, 3, named), "split replay",
+        "both ground pivots can be reversed");
+  check(!pc_avatar_split_matches((Term[]){left, right, sign}, 3, named), "split replay",
+        "reversing a disequality must preserve its sign");
+  check(!pc_avatar_split_matches((Term[]){left, right, dup}, 3, named), "split replay",
+        "the same signed literal cannot discharge two different components");
+
   Term matrix = pc_strip_forall(term_ctr_at(def, 1));
   Term big = term_ctr_at(matrix, 0);
   for (int i = 0; i < 7; i++) {

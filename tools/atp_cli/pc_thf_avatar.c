@@ -19,11 +19,24 @@ typedef struct {
   int               erased_tff;
   int               lifted;
   int               first_order;
+  int               included_source;
+  int               tagged_bool;
+  int               tagged_set;
+  int               large_set;
+  int               reflexive_value;
+  int               leading_owner;
+  int               nleading;
+  int               has_application;
+  int               abstraction_owner;
+  u32               application_label;
+  u32               predicate_tag;
+  u32               abstraction_value;
+  u32               leading_labels[PC_THF_BIND_ARITY];
   CnfSmtInts        erased_ints;
   Term              int_operands[PC_MAX_NEWSYMS];
   int               n_int_operands;
-  int               witness[PC_ERASED_NEWSYMS];
-  u32               witness_label[PC_ERASED_NEWSYMS];
+  int               witness[PC_THF_LARGE_NEWSYMS];
+  u32               witness_label[PC_THF_LARGE_NEWSYMS];
   int               nwitness;
 } PcThfAvatarScope;
 
@@ -114,7 +127,8 @@ static int pc_thf_avatar_body(Term term, int formula, int depth) {
       child_formula = 1;
       break;
     case PC_LAB_OR:
-      if ((!pc_thf_avatar_scope.erased_tff && !pc_thf_avatar_scope.lifted) || !formula || arity != 2u) {
+      if ((!pc_thf_avatar_scope.erased_tff && !pc_thf_avatar_scope.lifted &&
+           !pc_thf_avatar_scope.included_source) || !formula || arity != 2u) {
         return 0;
       }
       child_formula = 1;
@@ -145,9 +159,11 @@ static int pc_thf_avatar_body(Term term, int formula, int depth) {
 static int pc_thf_avatar_witness(int owner) {
   PcThfAvatarScope *scope = &pc_thf_avatar_scope;
   const PcStep *step = &pc_steps[owner];
-  if (!step->erased_skolems || step->par_compound || step->n_parents != 1 ||
+  const int limit = scope->large_set ? PC_THF_LARGE_NEWSYMS : PC_ERASED_NEWSYMS;
+  if (!(step->erased_skolems || (scope->large_set && step->large_thf_skolems)) ||
+      step->par_compound || step->n_parents != 1 ||
       step->n_ns_ann != 1 || step->n_new_syms < 1 || step->role != PC_ROLE_PLAIN ||
-      step->n_new_syms > PC_ERASED_NEWSYMS - scope->nwitness ||
+      step->n_new_syms > limit - scope->nwitness ||
       step->st_mask != (1u << PC_ST_ESA) || strcmp(step->rule_name, "skolemisation")) {
     return 0;
   }
@@ -175,7 +191,7 @@ static int pc_thf_avatar_witness(int owner) {
       return 0;
     }
   }
-  u32 labels[PC_ERASED_NEWSYMS], arities[PC_ERASED_NEWSYMS];
+  u32 labels[PC_THF_LARGE_NEWSYMS], arities[PC_THF_LARGE_NEWSYMS];
   for (int j = 0; j < step->n_new_syms; j++) {
     const char *why = "";
     u32 vars[PC_MAX_RVARS];
@@ -242,6 +258,97 @@ static int pc_thf_index_claims(PcThfSplitNames *splits) {
   return 1;
 }
 
+static int pc_thf_application_claims(const PcThfSplitNames *splits) {
+  PcThfAvatarScope *scope = &pc_thf_avatar_scope;
+  u32 reserved[] = {scope->application_label, scope->predicate_tag};
+  for (int j = 0; j < 1 + (scope->predicate_tag != 0u); j++) {
+    int label = pc_ix_of(reserved[j]);
+    if (label < 0 || label >= splits->size || splits->owner[label] != 0) {
+      return 0;
+    }
+  }
+  if (scope->abstraction_owner != 0) {
+    int value = pc_ix_of(scope->abstraction_value);
+    if (value < 0 || value >= splits->size || splits->owner[value] != scope->abstraction_owner) {
+      return 0;
+    }
+    int owner = scope->abstraction_owner - 1;
+    scope->authenticated[owner] = 1u;
+    pc_thf_trace("PCDBG THF abstraction checked: %s\n", pc_steps[owner].name);
+  }
+  return 1;
+}
+
+// Fresh leading predicates are available in the checked negation and in
+// an authenticated conservative definition built from the same typed goal.
+static int pc_thf_guarded_leading(const PcThfAvatarScope *scope) {
+  return scope->nleading != 0 && scope->predicate_tag != 0u;
+}
+
+static int pc_thf_leading_scope(const PcThfSplitNames *splits) {
+  const PcThfAvatarScope *scope = &pc_thf_avatar_scope;
+  const int owner = scope->leading_owner;
+  for (int j = 0; j < scope->nleading; j++) {
+    int label = pc_ix_of(scope->leading_labels[j]);
+    if (label < 0 || label >= splits->size || splits->owner[label] != 0) {
+      return 0;
+    }
+  }
+  u8 scoped[PC_THF_HELPER_STEPS] = {0};
+  int negations = 0;
+  for (int i = 0; i < pc_nstep; i++) {
+    const PcStep *step = &pc_steps[i];
+    scoped[i] = scope->abstraction_owner == i + 1 ||
+                (pc_thf_guarded_leading(scope) && scope->avatar[i]);
+    if (step->rule == R_NEGCONJ && step->role == PC_ROLE_NEGCONJ &&
+        step->exact_thf_inference && !step->par_compound && step->n_parents == 1 &&
+        step->par[0] == owner && step->n_new_syms == 0 && step->st_mask == (1u << PC_ST_CTH)) {
+      scoped[i] = 1u;
+      negations++;
+    }
+    for (int j = 0; !scoped[i] && j < step->n_parents; j++) {
+      scoped[i] = scoped[step->par[j]];
+    }
+    if (i == owner || scoped[i]) {
+      continue;
+    }
+    for (int j = 0; j < scope->nleading; j++) {
+      if (pc_step_has(i, scope->leading_labels[j])) {
+        pc_thf_trace("PCDBG THF leading predicate scope refused: %s\n", step->name);
+        return 0;
+      }
+    }
+  }
+  if (negations != 1) {
+    return 0;
+  }
+  pc_thf_trace("PCDBG THF leading predicate claims checked: %s (%d symbols)\n",
+               pc_steps[owner].name, scope->nleading);
+  return 1;
+}
+
+static int pc_erased_named_cnf(int owner);
+
+static int pc_thf_check_named_cnf(const PcThfSplitNames *splits) {
+  for (int i = 0; i < pc_nstep; i++) {
+    const PcStep *step = &pc_steps[i];
+    if (!step->erased_naming) {
+      continue;
+    }
+    for (int j = 0; j < step->n_new_syms; j++) {
+      int label = pc_ix_of(pc_lookup(step->new_syms[j]));
+      if (label < 0 || label >= splits->size || splits->owner[label] != i + 1) {
+        return 0;
+      }
+    }
+    if (!pc_erased_named_cnf(i)) {
+      pc_thf_trace("PCDBG THF named CNF refused: %s\n", step->name);
+      return 0;
+    }
+  }
+  return 1;
+}
+
 static int pc_thf_avatar_owned(const PcThfSplitNames *splits, int owner, u32 label) {
   int sym = pc_ix_of(label);
   if (sym < 0 || sym >= splits->size || splits->owner[sym] != owner + 1 ||
@@ -280,6 +387,10 @@ static int pc_thf_preflight_avatar(PcThfSplitNames *splits) {
       !pc_thf_index_claims(splits)) {
     return 0;
   }
+  if ((scope->has_application && !pc_thf_application_claims(splits)) ||
+      (scope->nleading != 0 && !pc_thf_guarded_leading(scope) && !pc_thf_leading_scope(splits))) {
+    return 0;
+  }
   const u64 before_gc = gc_count();
   if (!scope->erased_tff) {
     for (int i = 0; i < pc_nstep; i++) {
@@ -290,6 +401,9 @@ static int pc_thf_preflight_avatar(PcThfSplitNames *splits) {
     }
   }
   if (gc_count() != before_gc) {
+    return 0;
+  }
+  if (scope->included_source && (!pc_thf_check_named_cnf(splits) || gc_count() != before_gc)) {
     return 0;
   }
   int definitions = 0;
@@ -318,6 +432,9 @@ static int pc_thf_preflight_avatar(PcThfSplitNames *splits) {
   pc_thf_trace("PCDBG %s AVATAR definition shapes matched=%d claims=%d\n",
                pc_avatar_profile(), confirmed, definitions);
 
+  if (pc_thf_guarded_leading(scope) && (confirmed != definitions || !pc_thf_leading_scope(splits))) {
+    return 0;
+  }
   int components = 0;
   int checked = 0;
   for (int i = 0; i < pc_nstep; i++) {

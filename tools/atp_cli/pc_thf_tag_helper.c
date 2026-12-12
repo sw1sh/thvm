@@ -1,5 +1,6 @@
 // Look up the original signature for tag(f(Xs)) = f(Xs). Every
-// argument must be a different universal binder of the tagged sort.
+// argument must be a different universal binder. Direct Boolean
+// erasure can project other declared first-order input sorts.
 static int pc_thf_tag_target(const ThOriginalIndex *index, const PcThfBindingProfile *profile,
                              Term term) {
   Term bound[PC_THF_BIND_ARITY];
@@ -47,7 +48,8 @@ static int pc_thf_tag_target(const ThOriginalIndex *index, const PcThfBindingPro
     }
     const ThTy *type = symbol->ty;
     u32 arity = 0u;
-    while (type->fun && type->dom == profile->tagged) {
+    while (type->fun && (type->dom == profile->tagged ||
+           (profile->bool_work != NULL && !type->dom->fun && type->dom != g_th_o))) {
       arity++;
       type = type->cod;
     }

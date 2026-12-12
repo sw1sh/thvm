@@ -794,6 +794,7 @@ static I10Form *tn_ac_form(const I10Form *f) {
 // those, and a guarded copy only slows the search.
 static void tn_record(I10Input *in) {
   I10Form *was = in->f;
+  in->arithmetic_source = NULL;
   if (!tn_normalize(in)) {
     return;
   }
@@ -801,8 +802,8 @@ static void tn_record(I10Input *in) {
     in->f = i10_is_true(tf_fold(tn_ac_form(was))) ? in->f : was;
     return;
   }
-  if (prov_intro_src(in->tag) == NULL) {
-    prov_intro_note(in->tag, i10_fmt("inference(theory_normalization, [status(thm)], "
-                                     "[file('%s', %s)])", g_cli_probpath, in->tag));
+  if (prov_intro_at(in->tag, 0) == NULL) {
+    in->arithmetic_source = i10_fmt("inference(theory_normalization, [status(thm)], "
+                                    "[file('%s', %s)])", g_cli_probpath, in->tag);
   }
 }

@@ -32,11 +32,12 @@ static I10Form *pc_tff_normalized_form(PcTffCheck *check, const I10Form *formula
         return NULL;
       }
       I10Term *term = atom->l;
-      int reverse = !atom->eq && strcmp(term->fun->name->base, "\x03$lesseq") == 0;
-      if (reverse || (!atom->eq && strcmp(term->fun->name->base, "\x03$greatereq") == 0)) {
+      int greater = !atom->eq && !strcmp(term->fun->name->base, "\x03$greater");
+      int reverse = greater || (!atom->eq && !strcmp(term->fun->name->base, "\x03$lesseq"));
+      if (reverse || (!atom->eq && !strcmp(term->fun->name->base, "\x03$greatereq"))) {
         I10Term *args[] = {term->args[reverse], term->args[!reverse]};
         I10Term *strict = i10_app(i10_symbol("\x03$less", 2, 1), args, 2);
-        return i10_flit(i10_lit(!lit->neg, i10_atom(0, strict, NULL)));
+        return i10_flit(i10_lit(greater ? lit->neg : !lit->neg, i10_atom(0, strict, NULL)));
       }
       return i10_flit(lit);
     }
@@ -103,7 +104,7 @@ static I10Form *pc_tff_normalized(PcTffCheck *check, const I10Form *formula) {
   return pc_tff_normalized_form(check, formula, bound, 0);
 }
 
-enum { PC_TFF_EXACT, PC_TFF_INPUT, PC_TFF_NORMALIZED_INPUT, PC_TFF_BOUND_CLAUSE };
+enum { PC_TFF_EXACT, PC_TFF_INPUT, PC_TFF_NORMALIZED_INPUT, PC_TFF_BOUND_CLAUSE, PC_TFF_RING_BOUND };
 
 // Direct file records may print x-y as x+(-y) and unary minus on
 // a numeral as a signed numeral, even inside an application.
@@ -198,6 +199,17 @@ static int pc_tff_quant_bound(const I10Form *a, const I10Form *b, I10Subst renam
   return 0;
 }
 
+static int pc_tff_ring_difference(I10Term *a, I10Term *b, int unit) {
+  I10Fun *diff = i10_symbol("\x03$difference", 2, 0);
+  I10Term *lhs = i10_app(diff, a->args, 2);
+  I10Term *rhs = i10_app(diff, b->args, 2);
+  if (unit) {
+    I10Term *one = i10_app(i10_symbol("\x01" "1", 0, 0), NULL, 0);
+    rhs = i10_app(i10_symbol("\x03$sum", 2, 0), (I10Term *[]){rhs, one}, 2);
+  }
+  return pc_tff_input_polynomial(lhs, rhs);
+}
+
 static int pc_tff_same_form_scoped(const I10Form *a, const I10Form *b, I10Subst renaming,
                                     int mode) {
   if (a->kind != b->kind || a->n != b->n || a->kind == I10F_CONN || a->kind == I10F_EX) {
@@ -208,6 +220,12 @@ static int pc_tff_same_form_scoped(const I10Form *a, const I10Form *b, I10Subst 
     I10Atom *left = am->a, *right = b->lit->a;
     if (am->neg != b->lit->neg || left->eq != right->eq) {
       return 0;
+    }
+    if (mode == PC_TFF_RING_BOUND) {
+      return tff_proof_eq_atom(left, right) ||
+             (!left->eq && left->l->fun == right->l->fun &&
+              !strcmp(left->l->fun->name->base, "\x03$less") &&
+              pc_tff_ring_difference(left->l, right->l, 0));
     }
     if (mode == PC_TFF_BOUND_CLAUSE) {
       return tff_proof_eq_atom(left, right) || (!left->eq && pc_tff_same_bound(left->l, right->l));

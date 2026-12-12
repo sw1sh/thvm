@@ -76,7 +76,12 @@ of the input simplifications.
   inside terms).
 * **Selection.** `--fol-select` 1 (first negative literal, the default) or
   3 (largest negative literal), else the maximal literals. Selecting a
-  positive literal (`--fol-select=2`) is not admissible.
+  positive literal (`--fol-select=2`) is not admissible. Vampire's
+  SelectSmallestNegLit (`--fol-select=19`, Vampire 32) is admissible.
+  With normal polarity `cnf_esel` compares weights only among negative
+  literals, breaking ties in reverse input order. A unit or a clause with
+  no negative literal takes the ordinary maximal-literal path. The same
+  checks on ordering, deleted clauses and completeness still apply.
 * **Inferences.** Resolution, superposition into positive and negative
   literals (from the larger side of a maximal positive equation, into an
   eligible literal), equality resolution, factoring and equality
@@ -166,7 +171,7 @@ proof ancestry and refusal cases.
 | --- | --- |
 | the run ended `ATP_QUEUE_EMPTY` | a step cap or wall ends with work left |
 | a KBO is attached, no LPO/RPO/WPO | only the KBO configuration is argued and tested |
-| selection 0, 1, 3, 4, 6, 7, 9, 10, 25 or 26 | each selects a negative literal or falls back to maximal literals |
+| selection 0, 1, 3, 4, 6, 7, 9, 10, 19, 25, 26 or 28 | each selects a negative literal or falls back to maximal literals |
 | no reversed polarity (`--fol-rev-pol`) or disabled binary resolution (`--fol-br=0`) | both drop required generating inferences |
 | no set of support (`--fol-sos`) | it skips inferences between axioms |
 | no LRS discard (`--fol-lrs`) | the limited-resource strategy throws clauses away |

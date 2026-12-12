@@ -1,0 +1,102 @@
+#include "../../src/thvm.c"
+#include "../test.h"
+
+static Term ur_app(u32 lab, Term x) {
+  return term_new_ctr(lab, &x, 1u);
+}
+
+static Term ur_pair(u32 lab, Term x, Term y) {
+  Term args[] = {x, y};
+  return term_new_ctr(lab, args, 2u);
+}
+
+// CSR311_1 f185/f186. Keep the two parents' X variables apart.
+// f(sk(X,E)) = X | ~r(E,X), a != f(Y) gives ~r(E,a).
+static void ur_direction(u8 backward, u8 mode, u32 label, u8 reversed, u8 valid) {
+  CnfState *s = cnf_init(16);
+  cnf_set_urr(s, mode);
+  s->urr_sym = 1u;
+  cnf_set_no_br(s, 1u);
+  cnf_set_retain_dead(s);
+  Term a = term_new_ctr(10u, NULL, 0u);
+  Term x = mk_v(0u), e = mk_v(1u);
+  Term f = ur_app(11u, ur_pair(12u, x, e));
+  Term g = ur_app(11u, valid ? x : a);
+  FolClause *side = fol_clause_new(1u);
+  FolClause *base = fol_clause_new(2u);
+  side->lits[0] = (FolLit){reversed ? ur_pair(label, a, g) : ur_pair(label, g, a), 1u};
+  base->lits[0] = (FolLit){ur_pair(label, f, x), 0u};
+  base->lits[1] = (FolLit){ur_pair(13u, e, x), 1u};
+  CHECK_EQ(cnf_add_active_axiom(s, backward ? base : side), 0);
+  CHECK_EQ(cnf_add_clause(s, backward ? side : base), 1);
+  cnf_gen_urr(s, 1u);
+  u8 expect = mode >= 2u && valid && (!reversed || (mode == 3u && fol_label_is_eq(label)));
+  CHECK_EQ(s->status, ATP_RUNNING);
+  CHECK_EQ(s->n, 2u + expect);
+  if (s->n == 3u) {
+    const FolClause *res = cnf_clause_at(s, 2u);
+    CHECK(res && res->n_lits == 1u && res->lits[0].sign &&
+          kbo_eq(res->lits[0].atom, ur_pair(13u, mk_v(0u), a)));
+    CHECK_EQ(s->trace[2].rule, FOL_INF_RESOLVE);
+    CHECK_EQ(s->trace[2].parent_a, backward ? 0u : 1u);
+    CHECK_EQ(s->trace[2].parent_b, backward ? 1u : 0u);
+  }
+  cnf_free(s);
+}
+
+int main(void) {
+  thvm_init();
+  fol_set_tyeq_range(20u, 22u);
+  TEST_BEGIN("fol/urr-opposite-equation");
+  for (u8 backward = 0u; backward <= 1u; backward++) {
+    for (u8 mode = 0u; mode <= 3u; mode++) {
+      ur_direction(backward, mode, FOL_LAB_EQ, 1u, 1u);
+    }
+    ur_direction(backward, 3u, FOL_LAB_EQ, 0u, 1u);
+    ur_direction(backward, 3u, FOL_LAB_EQ, 1u, 0u);
+    ur_direction(backward, 3u, 20u, 1u, 1u);
+    ur_direction(backward, 3u, 22u, 1u, 1u);
+  }
+
+  TEST_BEGIN("fol/urr-opposite-budget");
+  CnfState *s = cnf_init(16);
+  cnf_set_urr(s, 3u);
+  Term a = term_new_ctr(10u, NULL, 0u);
+  Term b = term_new_ctr(11u, NULL, 0u);
+  Term x = mk_v(0u);
+  // Same outer symbol on both sides. Only a full unification discovers
+  // that the first orientation fails. A partial substitution must not leak.
+  FolLit from[] = {{ur_pair(20u, ur_pair(12u, x, a), ur_pair(12u, b, b)), 0u},
+                   {ur_app(13u, x), 0u}};
+  FolLit unit[] = {{ur_pair(20u, ur_pair(12u, b, b), ur_pair(12u, a, a)), 1u}};
+  FolClause base = {from, 2u}, side = {unit, 1u};
+  CnfUrrUnit ordinary;
+  u32 remaining = 2u;
+  CHECK(!cnf_urr_resolve(s, &base, 0u, &side, 0u, &ordinary, &remaining));
+  CHECK_EQ(remaining, 1u);
+  cnf_urr_release(&ordinary);
+  s->urr_sym = 1u;
+  for (u32 budget = 1u; budget <= 2u; budget++) {
+    u32 tries = budget;
+    CnfUrrUnit u;
+    FolClause *out = cnf_urr_resolve(s, &base, 0u, &side, 0u, &u, &tries);
+    CHECK_EQ(tries, 0u);
+    CHECK_EQ(out != NULL, budget == 2u);
+    if (out) {
+      CHECK(out->n_lits == 1u && !out->lits[0].sign && kbo_eq(out->lits[0].atom, ur_app(13u, a)));
+    }
+    fol_clause_free(out);
+    cnf_urr_release(&u);
+  }
+  unit[0].atom = ur_pair(21u, ur_pair(12u, b, b), ur_pair(12u, a, a));
+  CnfUrrUnit u;
+  u32 tries = 2u;
+  FolClause *out = cnf_urr_resolve(s, &base, 0u, &side, 0u, &u, &tries);
+  CHECK(!out);
+  fol_clause_free(out);
+  cnf_urr_release(&u);
+  cnf_free(s);
+  fol_set_tyeq_range(0u, 0u);
+  thvm_free();
+  TEST_REPORT();
+}

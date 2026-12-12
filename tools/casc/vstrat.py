@@ -608,6 +608,18 @@ def h_ev(v, c):
     return "unsup", "evaluation " + v
 
 
+def cancellation(st, v, c):
+    c.pop("canc", None)
+    if v == "off":
+        return "same", ""
+    if v not in ("force", "cautious"):
+        return "unsup", "arithmetic cancellation " + v
+    if st["sa"] not in ("dis", "ott", "lrs") or not ordinary_ordering(dict(st["options"])):
+        return "unsup", "arithmetic cancellation requires a clausal KBO or LPO lane without ALASCA"
+    c["canc"] = 1 if v == "force" else 2
+    return "approx", "bounded arithmetic summands, native factor order and simplification scheduling"
+
+
 def h_gve(v, c):
     modes = {"force": 1, "cautious": 2, "off": 3}
     c.pop("gve", None)
@@ -632,7 +644,7 @@ def h_theory_flattening(v, c):
 def h_norm_ineq(v, c):
     if v == "on":
         c["norm_ineq"] = 1
-        return "approx", "integer comparisons in simple evaluation"
+        return "approx", "integer, rational and real comparisons in simple evaluation with separate input folding"
     if v == "off":
         c.pop("norm_ineq", None)
         return "same", ""
@@ -676,7 +688,7 @@ UNSUP = {
     "abs": "AVATAR buffered solver", "afr": "AVATAR fast restart",
     "cts": "complex term splitting?", "uhcvi": "use hashing variant index",
     "rp": "random polarities", "si": "shuffle input",
-    "uwa": "unification with abstraction", "canc": "cancellation",
+    "uwa": "unification with abstraction",
     "rtra": "?", "ile": "?", "erml": "?",
     "gsaa": "global subsumption avatar assumptions", "gsem": "global subsumption explicit minimization",
     "ind": "induction",
@@ -849,6 +861,8 @@ def to_cfg(st, opts):
             status, note = "unsup", "load-time ERD control requires a clausal strategy"
         elif k == "thf" and st["sa"] not in ("dis", "lrs", "ott"):
             status, note = "unsup", "theory flattening requires a clausal strategy"
+        elif k == "canc":
+            status, note = cancellation(st, v, c)
         elif k == "gve" and st["sa"] not in ("dis", "lrs", "ott"):
             status, note = "unsup", "Gaussian elimination requires a clausal strategy"
         elif k in ("nm", "newcnf") and st["sa"] not in ("dis", "lrs", "ott", "fmb"):
@@ -914,7 +928,7 @@ def spec(c):
             "input_eq_resolution", "sos", "unfold_defs", "updr_off", "tgt", "vq", "vorder", "lcm", "drc", "doe", "bs_off",
             "bs_unit", "fs_off", "sims_off", "sfv_off", "flr", "vavatar", "alpa", "aac_none", "amm_off", "anc", "acc", "add",
             "vpp.tgt", "vpp.gsp", "vpp.ins", "vpp.fde", "vpp.updr", "vpp.erd",
-            "gtg", "gtgl", "nicw", "thi", "smt", "tha", "ev", "gve", "theory_flattening", "norm_ineq"]
+            "gtg", "gtgl", "nicw", "thi", "smt", "tha", "ev", "canc", "gve", "theory_flattening", "norm_ineq"]
     sq = c.get("sq", {})
     parts = []
     for k in keys:
@@ -1035,6 +1049,8 @@ def from_spec(text, envs=()):
     check_lrs(c)
     if c.get("theory_flattening", 0) not in (0, 1):
         raise ValueError("theory_flattening must be 0 or 1")
+    if c.get("canc", 0) not in (0, 1, 2):
+        raise ValueError("canc must be 0, 1 or 2")
     if c.get("gve", 0) not in (0, 1, 2, 3):
         raise ValueError("gve must be 0, 1, 2 or 3")
     if c.get("s2pl", 0) not in (0, 1, 2):
@@ -1121,7 +1137,7 @@ def cinit(name, c):
               "rev_pol", "age_depth",
               "fd_mode", "bd_mode", "fgj", "ep", "etr", "nwc10", "unfold_defs", "updr_off", "tgt", "input_eq_resolution", "vq", "vorder",
               "lcm", "drc", "doe", "bs_off", "bs_unit", "fs_off", "sims_off", "sfv_off", "flr", "vavatar", "alpa", "aac_none",
-              "amm_off", "anc", "acc", "add", "kmz", "gtg", "gtgl", "nicw", "thi", "smt", "tha", "ev", "gve", "theory_flattening", "norm_ineq"):
+              "amm_off", "anc", "acc", "add", "kmz", "gtg", "gtgl", "nicw", "thi", "smt", "tha", "ev", "canc", "gve", "theory_flattening", "norm_ineq"):
         if c.get(k):
             f.append(".%s = %d" % (k, c[k]))
     if c.get("gtgl") == 0:

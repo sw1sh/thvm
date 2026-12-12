@@ -869,7 +869,7 @@ static int t1_has_tvar_quant(const I10Form *f) {
 
 #include "tff_relevance.c"
 
-static void tf1_run(FofRelevance relevance, TeArithmeticDomains *domains) {
+static void t1_begin_input(void) {
   memset(&g_t1_ctor, 0, sizeof g_t1_ctor);
   memset(&g_t1_ctors, 0, sizeof g_t1_ctors);
   memset(&g_t1_sym, 0, sizeof g_t1_sym);
@@ -894,6 +894,41 @@ static void tf1_run(FofRelevance relevance, TeArithmeticDomains *domains) {
       i10_ss_add(&g_t1_names, g_i10_funs.slot[i]->name->base);
     }
   }
+}
+
+static void t1_name_types(void) {
+  // The type constructors take their names once every symbol is known.
+  for (int i = 0; i < g_t1_ctors.n; i++) {
+    T1Ctor *c = (T1Ctor *)g_t1_ctors.v[i];
+    const char *name = strcmp(c->name, "$i") == 0 ? "ty_i" : strcmp(c->name, "$o") == 0 ? "ty_o" : c->name;
+    int arith = ta_sort_ix(c->name);
+    if (arith >= 0) {
+      name = i10_fmt("ty_%s", k_ta_word[arith]);
+    }
+    c->fun->name = i10_name_fixed(t1_fresh(name));
+  }
+  g_t1_tag = i10_fun_new(i10_name_fixed(t1_fresh("tag")), 2, 0, &g_i10_ty_i);
+}
+
+static void t1_tag_inputs(I10Vec out) {
+  TeWalk w;
+  memset(&w, 0, sizeof w);
+  for (int pass = 0; pass < 2; pass++) {
+    for (int i = 0; i < out.n; i++) {
+      I10Input *in = (I10Input *)out.v[i];
+      w.neg = in->conj;
+      w.both = 0;
+      w.bind.n = 0;
+      I10Form *f = t1_walk(&w, in->f, pass);
+      if (pass == 1) {
+        in->f = f;
+      }
+    }
+  }
+}
+
+static void tf1_run(FofRelevance relevance, TeArithmeticDomains *domains) {
+  t1_begin_input();
   const u8 *keep = (relevance.sine != NULL || relevance.mepo_limit > 0)
     ? tff_select_relevance(relevance) : NULL;
   g_cli_relevance_ranked = keep != NULL;
@@ -905,6 +940,7 @@ static void tf1_run(FofRelevance relevance, TeArithmeticDomains *domains) {
     int start = g_t1_defs.n;
     in->f = t1_form(in->f);
     if (keep != NULL && !keep[i]) {
+      g_cli_relevance_pruned = 1;
       continue;
     }
     i10_push(&out, in);
@@ -929,17 +965,7 @@ static void tf1_run(FofRelevance relevance, TeArithmeticDomains *domains) {
   if (keep != NULL) {
     t1_filter_functions(&out);
   }
-  // The type constructors take their names once every symbol is known.
-  for (int i = 0; i < g_t1_ctors.n; i++) {
-    T1Ctor *c = (T1Ctor *)g_t1_ctors.v[i];
-    const char *name = strcmp(c->name, "$i") == 0 ? "ty_i" : strcmp(c->name, "$o") == 0 ? "ty_o" : c->name;
-    int arith = ta_sort_ix(c->name);
-    if (arith >= 0) {
-      name = i10_fmt("ty_%s", k_ta_word[arith]);
-    }
-    c->fun->name = i10_name_fixed(t1_fresh(name));
-  }
-  g_t1_tag = i10_fun_new(i10_name_fixed(t1_fresh("tag")), 2, 0, &g_i10_ty_i);
+  t1_name_types();
   if (g_cli_tfa) {
     domains->tag = g_t1_tag->name->base;
     for (int s = 0; s < TA_NSORTS; s++) {
@@ -957,6 +983,7 @@ static void tf1_run(FofRelevance relevance, TeArithmeticDomains *domains) {
         *copy = *orig;
         if (!copy->conj) {
           tn_record(copy);
+          orig->arithmetic_source = copy->arithmetic_source;
         }
         i10_push(&mono, copy);
         i10_push(&mono_orig, orig);
@@ -972,6 +999,7 @@ static void tf1_run(FofRelevance relevance, TeArithmeticDomains *domains) {
         if (in->conj) {
           has_conj = 1;
           tv_record(in, tn_normalize(in));
+          ((I10Input *)mono_orig.v[i])->arithmetic_source = in->arithmetic_source;
           if (i10_is_true(in->f)) {
             ((I10Input *)mono_orig.v[i])->f = in->f;
           }
@@ -986,20 +1014,7 @@ static void tf1_run(FofRelevance relevance, TeArithmeticDomains *domains) {
       g_i10_inputs = saved_inputs;
     }
   }
-  TeWalk w;
-  memset(&w, 0, sizeof w);
-  for (int pass = 0; pass < 2; pass++) {
-    for (int i = 0; i < out.n; i++) {
-      I10Input *in = (I10Input *)out.v[i];
-      w.neg = in->conj;
-      w.both = 0;
-      w.bind.n = 0;
-      I10Form *f = t1_walk(&w, in->f, pass);
-      if (pass == 1) {
-        in->f = f;
-      }
-    }
-  }
+  t1_tag_inputs(out);
   t1_put_axioms(&out);
   if (g_t1_extended) {
     tf_unique_names(&out);

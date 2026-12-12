@@ -280,6 +280,7 @@ static I10Form *pc_tff_instance(PcTffCheck *check, const PcGt *info, I10Form *be
 }
 
 #include "pc_tff_demod.c"
+#include "pc_tff_groups.c"
 
 // Clausification may list the universal variables in first-use order.
 // Match the complete clause once, then require a bijection of its binders.
@@ -345,6 +346,22 @@ static int pc_tff_oriented_ground(I10Form **lits, int n, const I10Form *after) {
 }
 
 static int pc_tff_clausify(I10Form *before, const I10Form *after) {
+  // A ground instance block can have more conjuncts than the search
+  // CNF bound. A projected clause needs no distribution over siblings.
+  if (!g_tv_skolem && before->kind == I10F_AND && before->n <= PC_TFF_MAX_LITS &&
+      i10_free(before).n == 0 && (after->kind == I10F_LIT || after->kind == I10F_OR)) {
+    int clause = 1;
+    for (int j = 0; j < after->n; j++) {
+      if (after->k[j]->kind != I10F_LIT) {
+        clause = 0;
+      }
+    }
+    for (int i = 0; clause && i < before->n; i++) {
+      if (pc_tff_same_formula(before->k[i], after)) {
+        return 1;
+      }
+    }
+  }
   I10VSet binders = i10_vs_empty();
   I10Vec clauses = {0};
   if (g_tv_skolem || !tv_cnf(before, 1, &binders, &clauses) || binders.n > PC_TFF_BINDINGS) {
@@ -504,7 +521,13 @@ static int pc_tff_structural_step(PcTffCheck *check, const PcTffRecord *record,
       return parent->role == PC_ROLE_NEGCONJ &&
              pc_tff_mixed_skolem_step(check, info, before, record->formula, out);
     }
-    if (strcmp(rule, "skolemize") == 0 && pc_tff_status(info, "thm")) {
+    if (!check->mixed_predicates && !strcmp(rule, "skolemize") &&
+        parent->role == PC_ROLE_NEGCONJ && pc_tff_group_candidate(before)) {
+      if (!pc_tff_group_source(src)) {
+        return 0;
+      }
+      expected = pc_tff_group_skolem(check, info, before);
+    } else if (strcmp(rule, "skolemize") == 0 && pc_tff_status(info, "thm")) {
       if (parent->role != PC_ROLE_NEGCONJ || info->nkid != 1 ||
           before->kind != I10F_LIT || i10_free(before).n != 0) {
         return 0;
@@ -521,6 +544,13 @@ static int pc_tff_structural_step(PcTffCheck *check, const PcTffRecord *record,
       if ((!pc_tff_status(info, "thm") && !(cnf && pc_tff_status(info, "esa"))) || info->nkid != 1) {
         return 0;
       }
+    } else if (!check->mixed_euf && !check->mixed_predicates && !strcmp(rule, "instantiation") &&
+               pc_tff_status(info, "thm") && info->nkid == 1) {
+      return pc_tff_group_source(src) && parent->role == PC_ROLE_PLAIN &&
+             pc_tff_gt(parent->source, "inference", 3) &&
+             pc_tff_gt(parent->source->kid[0], "skolemize", 0) &&
+             pc_tff_prepare(check, record->formula, out, 1) &&
+             pc_tff_group_instances(check, before, out->formula);
     } else {
       expected = pc_tff_instance(check, info, before);
     }

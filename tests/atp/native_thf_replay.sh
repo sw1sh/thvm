@@ -31,7 +31,7 @@ check closure Unknown 'cited AVATAR clauses do not establish a bounded Boolean c
 sed '/^fof(f5_neg,/c\
 fof(f5_neg, negated_conjecture, ~ (suc(x) = x), inference(nnf_transformation, [status(thm)], [f5])).
 ' "$fixture/proof.p" >"$stage/goal_role.p"
-check goal_role Unknown 'derived conjecture role requires the checked negation rule'
+check goal_role Unknown 'bad step: f5_neg (the refutation uses the conjecture as a premise'
 
 cp "$fixture/proof.p" "$stage/binding.p"
 sed '/^thf(ax3,/,/^$/s/!= n_1/= n_1/' "$fixture/input" >"$stage/input"

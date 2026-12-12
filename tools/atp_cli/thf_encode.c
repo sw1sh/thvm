@@ -68,6 +68,7 @@ typedef struct ThDef {
 } ThDef;
 
 static long      g_th_nodes;
+static long      g_th_node_limit = TH_NODE_MAX;
 static int       g_thf_comprehension = 0;
 static int       g_thf_partial = 0;  // th_hosk and th_put_partials (THVM_ATP_THF_PARTIAL)
 static int       g_thf_npartial;     // Skolem functions and partial applications made
@@ -91,7 +92,7 @@ static int       g_th_nnote;
 static int       g_th_note_cap;
 
 static void th_count(void) {
-  if (++g_th_nodes > TH_NODE_MAX) {
+  if (++g_th_nodes > g_th_node_limit) {
     g_th_too_large = 1;
     i10_fail(I10_RC_INPUT, "the beta normal form is too large");
   }
@@ -193,34 +194,32 @@ static ThTm *th_norm(ThTm *t) {
 
 // Equations of type $o become equivalences, and equations of a function
 // type with a lambda side are taken pointwise; t is in normal form.
-static ThTm *th_ext(ThTm *t) {
+static ThTm *th_ext(ThTm *t, int comp) {
   switch (t->k) {
     case THK_EQ: {
       ThTm *a = t->a;
       ThTm *b = t->b;
       if (a->ty == g_th_o) {
-        return th_bool(THK_BIN, th_ext(a), th_ext(b), THC_IFF);
+        return th_bool(THK_BIN, th_ext(a, comp), th_ext(b, comp), THC_IFF);
       }
       if (a->ty->fun && (a->k == THK_LAM || b->k == THK_LAM)) {
-        const char *ce = getenv("THVM_ATP_THF_COMP");
-        int comp = g_thf_comprehension || (ce != NULL && ce[0] != '\0' && ce[0] != '0');
         if (!comp || a->k == THK_CONST || b->k == THK_CONST) {
           ThVar *v = th_var_new("X", a->ty->dom);
           ThTm *x = th_var_tm(v);
-          return th_bind(THK_ALL, v, th_ext(th_bool(THK_EQ, th_beta(a, x), th_beta(b, x), 0)));
+          return th_bind(THK_ALL, v, th_ext(th_bool(THK_EQ, th_beta(a, x), th_beta(b, x), 0), comp));
         }
-        return th_copy(t, th_ext(a), th_ext(b));
+        return th_copy(t, th_ext(a, comp), th_ext(b, comp));
       }
-      return th_copy(t, th_ext(a), th_ext(b));
+      return th_copy(t, th_ext(a, comp), th_ext(b, comp));
     }
     case THK_APP:
     case THK_BIN:
-      return th_copy(t, th_ext(t->a), th_ext(t->b));
+      return th_copy(t, th_ext(t->a, comp), th_ext(t->b, comp));
     case THK_NOT:
     case THK_LAM:
     case THK_ALL:
     case THK_EX:
-      return th_copy(t, th_ext(t->a), NULL);
+      return th_copy(t, th_ext(t->a, comp), NULL);
     default:
       return t;
   }
@@ -872,8 +871,8 @@ static const char *th_name_str(const char *s, int record) {
 // Definitions c = t (role definition, c a constant not in t, defined once)
 // unfolded into every other record and dropped; a record that changed cites
 // the definitions it took in its leaf's useful information.
-static void th_unfold(void) {
-  if (!g_th_unfold_on) {
+static void th_unfold(int enabled) {
+  if (!enabled) {
     return;
   }
   for (int i = 0; i < g_th_recs.n; i++) {
@@ -1633,7 +1632,7 @@ __attribute__((noinline)) static void th_run(const char *text) {
     g_cli_thf_trivial_sat = 1;
   }
   th_description_axioms();
-  th_unfold();
+  th_unfold(g_th_unfold_on);
   g_th_nskolem = 0;
   int partial = g_thf_partial;
   {
@@ -1642,10 +1641,12 @@ __attribute__((noinline)) static void th_run(const char *text) {
       partial = e[0] != '0';
     }
   }
+  const char *ce = getenv("THVM_ATP_THF_COMP");
+  int comp = g_thf_comprehension || (ce != NULL && ce[0] != '\0' && ce[0] != '0');
   for (int i = 0; i < g_th_recs.n; i++) {
     ThRec *r = (ThRec *)g_th_recs.v[i];
     if (!r->drop) {
-      r->f = th_lift(th_ext(th_norm(r->f)));
+      r->f = th_lift(th_ext(th_norm(r->f), comp));
       if (strcmp(r->role, "conjecture") == 0) {
         r->f = th_conj_skolem(r, r->f);
       }
@@ -1773,6 +1774,7 @@ static int thf_has_record(const char *text) {
 static void th_reset(void) {
   i10_reset();
   g_th_nodes     = 0;
+  g_th_node_limit = TH_NODE_MAX;
   g_th_too_large = 0;
   g_th_nunfold   = 0;
   g_thf_npartial = 0;

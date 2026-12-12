@@ -1,0 +1,12 @@
+% Diagnostic only, formed directly from CSR311_1 f185/f186.
+tff(ft,type,fluent:$tType).
+tff(et,type,event:$tType).
+tff(tt,type,time:$tType).
+tff(f,type,filling:fluent).
+tff(t,type,at_time:$int>time).
+tff(w,type,waterLevel:$int>fluent).
+tff(s,type,witness:(fluent*event)>$int).
+tff(r,type,releases:(event*fluent*time)>$o).
+tff(no_water,axiom,![Y:$int]: filling != waterLevel(Y)).
+tff(release,axiom,![E:event,T:$int,F:fluent]: (waterLevel(witness(F,E))=F | ~releases(E,F,at_time(T)))).
+tff(goal,conjecture,![E:event,T:$int]: ~releases(E,filling,at_time(T))).

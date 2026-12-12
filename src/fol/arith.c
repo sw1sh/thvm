@@ -887,6 +887,8 @@ static Term fol_ar_app(FolArOp op, int s, Term a, Term b) {
   return term_new_ctr(lab, k, (op == FOL_AR_NEG) ? 1u : 2u);
 }
 
+// Vampire Kernel/InterpretedLiteralEvaluator.cpp:200-249. Only a
+// negated integer comparison can use the successor to turn positive.
 fn FolClause *fol_arith_norm_ineq(const FolClause *c) {
   if (c == NULL || !fol_arith_on()) {
     return NULL;
@@ -896,26 +898,28 @@ fn FolClause *fol_arith_norm_ineq(const FolClause *c) {
     FolLit lit = c->lits[i];
     const FolArSym *op = fol_ar_sym_of(lit.atom);
     if (op == NULL || op->kind != FOL_AR_K_OP || op->op != FOL_AR_LESS ||
-        op->s != FOL_AR_INT || term_ctr_n(lit.atom) != 2u) {
+        op->s >= FOL_AR_NSORTS || term_ctr_n(lit.atom) != 2u) {
       continue;
     }
+    int  sort  = op->s;
+    int  shift = lit.sign && sort == FOL_AR_INT;
     Term left  = term_ctr_at(lit.atom, 0u);
     Term right = term_ctr_at(lit.atom, 1u);
     const FolArNum *value = fol_ar_num_of(left);
-    if (!lit.sign && value != NULL && value->s == FOL_AR_INT && value->n == 0) {
+    if (!shift && value != NULL && value->s == sort && value->n == 0) {
       continue;
     }
-    Term zero = fol_ar_num_term(&(FolArNum){FOL_AR_INT, 0, 1});
-    Term addend = right;
+    Term zero    = fol_ar_num_term(&(FolArNum){sort, 0, 1});
+    Term addend  = right;
     Term negated = left;
-    if (lit.sign) {
+    if (shift) {
       Term one = fol_ar_num_term(&(FolArNum){FOL_AR_INT, 1, 1});
       addend = fol_ar_app(FOL_AR_SUM, FOL_AR_INT, left, one);
       negated = right;
     }
-    Term minus = fol_ar_app(FOL_AR_NEG, FOL_AR_INT, negated, 0);
-    Term difference = fol_ar_app(FOL_AR_SUM, FOL_AR_INT, addend, minus);
-    Term atom = fol_ar_app(FOL_AR_LESS, FOL_AR_INT, zero, difference);
+    Term minus      = fol_ar_app(FOL_AR_NEG, sort, negated, 0);
+    Term difference = fol_ar_app(FOL_AR_SUM, sort, addend, minus);
+    Term atom       = fol_ar_app(FOL_AR_LESS, sort, zero, difference);
     if (atom == 0) {
       continue;
     }
@@ -926,7 +930,7 @@ fn FolClause *fol_arith_norm_ineq(const FolClause *c) {
       }
       memcpy(out->lits, c->lits, (size_t)c->n_lits * sizeof(FolLit));
     }
-    out->lits[i] = (FolLit){.atom = atom, .sign = 0u};
+    out->lits[i] = (FolLit){.atom = atom, .sign = shift ? 0u : lit.sign};
   }
   return out;
 }
@@ -1448,6 +1452,8 @@ static FolClause *fol_ar_polyeval(const FolClause *c, u8 require_reduction) {
 fn FolClause *fol_arith_polyeval(const FolClause *c) {
   return fol_ar_polyeval(c, 0u);
 }
+
+#include "cancel.c"
 
 // Orient 1 + x = y as -1 + y = x so a recurrence on the predecessor
 // can superpose directly. The negative offset never triggers this rule.

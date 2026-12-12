@@ -65,6 +65,22 @@ appear as an unguarded equality side. A closing resolution step must cite
 two complementary unifiable units. `tests/atp/atp_inproc_ac_cancel.sh`
 checks that path on `NUM741^1` with its two original product laws.
 
+When a monomorphic THF input uses only fully applied first-order symbols
+and no built-in equality, the checker accepts its direct untagged erasure.
+It validates universal and existential binders over individual sorts and
+matches each original citation before checking its derived clauses. A
+product of the inhabited source sorts supplies a domain for the erasure.
+Each symbol reads arguments from the projections specified by its type.
+`tests/atp/native_thf_eqfree.sh` exercises the retained `NUM728^1` and
+`SYO081^5` certificates and changes source types, binders and cited parents.
+
+A conjecture can also compare one monomorphic function constant to itself.
+The checker binds that exact typed value to an opaque constant and verifies
+the cited negation, clause formation and closing reflexive disequality.
+This profile requires a sole original conjecture and admits no application
+of the function value. `tests/atp/native_thf_reflexive_value.sh` checks the
+retained `SYO389^5` certificate and changes the source and closing citation.
+
 `tests/atp/native_thf_replay.sh` also checks `NUM816^5` over `$i`. For a
 conjecture with unary predicate definitions, the checker reads the
 original typed equations and substitutes each applied definition once,
@@ -73,7 +89,135 @@ must match the order of use. Cycles, missing citations and unmatched
 equations leave the proof unverified. A witness from the conjecture
 requires its checked negation before normalization and Skolemization.
 
+Standalone THF originals are indexed up to 96 KiB and 384 records. The
+existing standalone replay profiles retain their smaller bounds. Checked
+source reconstruction admits up to 96 records, or up to 288 records
+for standalone tagged set inputs with a typed Boolean-to-individual
+constructor. In that profile the constructor accepts only the two
+literal Boolean values after bounded normalization. Unsupported
+formulas continue to receive `Unknown` after indexing. An explicitly applied negation
+`(~) @ P` is indexed as the same typed formula as `~ P`.
+
+The checker can also read a leading list of up to four whole THF includes.
+It caps the expanded original at 16 KiB and 96 records. It reconstructs
+each cited axiom and conjecture by expanding its typed definitions in their
+recorded first-use order, then applying capture-free beta and eta reduction.
+The resulting formulas must fit the equality-free direct erasure profile.
+`tests/atp/native_thf_modal.sh` checks the retained `SYO455^2` proof against
+its two included axiom files, including its dependent seriality witness.
+The same source reconstruction checks standalone THF files with modal
+definitions cited by several proof leaves. `tests/atp/native_thf_modal_standalone.sh`
+checks the retained `PRO029^16` proof and its cited axiom and definition
+bindings.
+
+For the same included-source profile, definitional CNF is reconstructed
+as a group from the cited Skolemized formula. The checker verifies each
+fresh predicate's owner and arity before checking AVATAR definitions
+that mention it. Nullary predicates in that signature participate in
+ordinary resolution. Split assumptions still require their own checked
+definitions and the exact cited final conflict. The retained `SYO462^2`
+certificate and mutations are in `tests/atp/native_thf_modal_split.sh`.
+
+An included conjecture may introduce fresh predicates for its leading
+universally bound predicate variables. Each claimed name matches one
+original binder in order, at the predicate's original arity. The checker
+binds the resulting conjecture and checks that uses of these predicates
+descend from its cited negation or an authenticated abstraction. `tests/atp/native_thf_modal_leading.sh`
+checks the retained `LCL592^1` certificate and rejects changed claims,
+name collisions and uses outside the negation's descendants.
+
+Included axioms can quantify over unary predicates on `$i`. The checker
+matches applications to their original typed binders using a reserved
+`app_i_o` projection. A proof may introduce one fresh predicate value
+whose application has a body copied from the normalized typed
+conjecture. The checker requires exactly one free individual in that
+body, preserves its binding during the match, and checks sole ownership
+of the new symbol before replaying its consequences.
+`tests/atp/native_thf_modal_app.sh` checks the retained `SYO886^9` proof,
+including mutations to the abstraction, original, and final resolution.
+
+In the direct erasure profile, a predicate can take up to three Boolean
+arguments. The checker reconstructs each true and false case in source
+argument order, checking both guards and the corresponding truth values
+of the lowered application. The two truth values are reserved names in
+the erased signature. `tests/atp/native_thf_bool_arguments.sh` checks
+`SYO368^5` and changes to its arguments, source, and AVATAR conflict.
+The tagged variant checks equality over one scalar sort. It matches
+negative raw equality through the typed projection and checks each
+function's declared result sort before authenticating a tag identity.
+`tests/atp/native_thf_bool_tagged.sh` exercises the retained `NUM730^1`
+proof, including equality resolution and a larger cited AVATAR conflict.
+Its demodulation records use the same cited projection identity at two
+independently matched ground equality endpoints. The larger tagged Boolean
+conflict uses bounded conflict-driven clause learning on its checked split
+clauses. The test removes one essential cite and checks that the rest are
+satisfiable.
+
+A direct erasure profile supports scalar constructors with unary predicate
+arguments on `$i`. The checker reconstructs application and constructor
+arguments from the typed source and checks that negative universal
+predicate binders use the matching predicate carrier guard. The two
+projection symbols are reserved. Bounded macro normalization evaluates
+Boolean quantifiers by substituting the two truth values with separate
+binder scopes, then folds the resulting constants.
+`tests/atp/native_thf_set_predicate.sh` checks the retained `SEU510^2` proof
+against the original set definitions and equivalent Boolean formulations.
+
+For a standalone conjecture with fresh leading predicates, the checker
+can bind unary predicate quantifiers over one named carrier. It checks
+the application projection and fixed-point guards against that carrier
+and requires fresh predicate names distinct from all generated symbols.
+Verified AVATAR definitions may use the predicates as conservative
+extensions. Downstream factoring and the final conflict are checked from
+cited parents. `tests/atp/native_thf_leading_carrier.sh` exercises the
+retained `SEV148^5` certificate.
+
+The checker also supports a standalone conjecture with an existential
+binary relation over unary predicate values on `$i` and two closed
+predicate lambdas. It reconstructs the lambdas from the typed source and
+checks their defining formulas, carrier tag identities, and the curried
+helper for typed predicate equality. `tests/atp/native_thf_relation_carrier.sh`
+checks the retained `SEV084^5` proof and changes to those bindings.
+
+A separate Boolean-value profile checks the two cited originals of an
+application with type `$i > $o > $o`. It checks the scalar argument and
+each curried application endpoint in both truth branches. A named
+Boolean guard is accepted only when its unique defining record matches
+the entire ground Boolean argument of the cited axiom. The standalone
+original is still indexed and type-checked within the input bound.
+`tests/atp/native_thf_bool_value.sh` checks the retained `CSR119^2`
+certificate against its 279-record original, with the ordinary proof
+step cap and closing-clause checks.
+
+The tagged set proofs check each scalar variable against the guard
+required by its quantifier and polarity. A curried binary predicate
+must match both applications. In `SEU515^1`, the constructor `lam1(ff)`
+represents the constant false predicate. In `SEU615^1`, the nullary
+`lam1` represents the constant true predicate. The latter input also
+uses both Boolean arguments of `prop2set`. Every generated symbol must
+be fresh. A definition list must match first use, including order.
+
+The larger profile permits up to 144 definitions, 65536 expansion
+steps, matrix depth below 192 and 64 named Skolem witnesses. The
+ordinary limits remain in force for other inputs. Signature checking
+walks the universal prefix iteratively and charges each binder to the
+node budget. Binary resolution checks equality in both orientations,
+including the remaining clause under the same substitution. The
+`SEU615^1` proof needs 62 witnesses. Its final refutation cites three
+clauses over two split names. See `tests/atp/native_thf_tagged_set.sh`
+and `tests/atp/native_thf_large_set.sh`.
+
 ## Rank-one polymorphism
+
+For a standalone proof with an explicit `type_instantiation` annotation,
+the strict checker matches each citation to the complete name and role
+of a typed schema. It reconstructs concrete instances and definitions,
+binds lifted lambda values at their original binders, and checks each
+curried application and Boolean branch. Only matched premises enter
+first-order replay. The profile admits up to 32768 input nodes, one
+million generated nodes and 512 proof records. See
+`tests/atp/native_thf_rankone_index.sh` for `SEV507^1` and
+`tests/atp/native_thf_rankone_lifts.sh` for `DAT133^1` and `ITP052^2`.
 
 The TH1 reader accepts `!>` signatures, outer universal type binders,
 type constructors such as `list: $tType > $tType`, and explicit type

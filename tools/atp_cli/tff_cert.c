@@ -58,6 +58,7 @@ typedef struct TcCl {
 } TcCl;
 
 static I10Vec    g_tc_out;      // the records (char *)
+static int       g_tc_missing_source;
 static int       g_tc_n;        // records named
 static I10Vec    g_tc_bv;       // the bound variables (I10Name *), innermost last
 static I10Vec    g_tc_bn;       // their names
@@ -1093,22 +1094,19 @@ static void tc_learn(void *arg, const CdclLit *l, u32 n) {
 
 // --- the records --------------------------------------------------------------
 
-// The record of the input record tag (an axiom or definition), in the
-// problem's words, cited as the decision cites it.
 static const char *tc_input(const char *tag) {
-  const char *key = i10_fmt("in %s", tag);
+  int index = tv_source_index(tag);
+  if (index < 0) {
+    g_tc_missing_source = 1;
+    return "missing";
+  }
+  const char *key = i10_fmt("in %d", index);
   const char *name = tc_named(key);
   if (name != NULL) {
     return name;
   }
-  const I10Input *in = NULL;
-  for (int i = 0; i < g_i10_inputs.n && in == NULL; i++) {
-    const I10Input *x = (const I10Input *)g_i10_inputs.v[i];
-    in = (strcmp(x->tag, tag) == 0) ? x : NULL;
-  }
-  const char *by = prov_intro_src(tag);
-  by = (by != NULL) ? by : i10_fmt("file('%s', %s)", g_cli_probpath, tag);
-  return tc_name_as(key, tc_rec("axiom", (in != NULL) ? tc_form(in->f) : "$true", by));
+  const I10Input *in = g_i10_inputs.v[index];
+  return tc_name_as(key, tc_rec("axiom", tc_form(in->f), tv_input_source(in)));
 }
 
 static const char *tc_defs(const I10Vec *defs) {
@@ -1116,10 +1114,10 @@ static const char *tc_defs(const I10Vec *defs) {
   I10StrSet seen;
   memset(&seen, 0, sizeof seen);
   for (int i = 0; i < defs->n; i++) {
-    const char *tag = (const char *)defs->v[i];
-    if (!i10_ss_has(&seen, tag)) {
-      i10_ss_add(&seen, tag);
-      s = i10_fmt("%s, %s", s, tc_input(tag));
+    const char *name = tc_input(defs->v[i]);
+    if (!i10_ss_has(&seen, name)) {
+      i10_ss_add(&seen, name);
+      s = i10_fmt("%s, %s", s, name);
     }
   }
   return s;
@@ -1146,7 +1144,7 @@ static const char *tc_skolemized(const TvFact *f, int *n) {
   I10Vec gs = {NULL, 0, 0};
   for (int k = 0; k < g_tv_facts.n; k++) {
     const TvFact *g = (const TvFact *)g_tv_facts.v[k];
-    if (g->tag != NULL && f->tag != NULL && strcmp(g->tag, f->tag) == 0 && g->sk0 == f->sk0) {
+    if (g->tag == f->tag && g->sk0 == f->sk0) {
       i10_push(&gs, (void *)g);
     }
   }
@@ -1344,6 +1342,7 @@ static int tc_deadline_poll(void *arg) {
 #endif
 
 static void tc_reset(void) {
+  g_tc_missing_source = 0;
   memset(&g_tc_out, 0, sizeof g_tc_out);
   memset(&g_tc_bv, 0, sizeof g_tc_bv);
   memset(&g_tc_bn, 0, sizeof g_tc_bn);
@@ -1471,6 +1470,9 @@ static char *tc_proof(const I10Input *in, const char *src) {
     last = tc_write(g_tc_cl.n - 1, in, src, 0);
   }
   (void)last;
+  if (g_tc_missing_source) {
+    return NULL;
+  }
   const char *types = "";
   for (int i = 0; i < g_tc_skv.n; i++) {
     const char *n = (const char *)g_tc_skn.v[i];

@@ -118,7 +118,7 @@ static void tptp_reset(void) {
   pc_mv_stk = NULL;
   pc_mv_cap = 0;
 
-  g_prov_intro_rec = g_prov_intro_src = NULL;
+  g_prov_intro = NULL;
   g_prov_nintro = 0;
   g_prov_lift = NULL;
   g_prov_rec = NULL;
@@ -1249,6 +1249,7 @@ static const TptpCfgField TPTP_CFG_FIELDS[] = {
   TPTP_CFG_FIELD(slsq),     TPTP_CFG_FIELD(sup),
   TPTP_CFG_FIELD(discount), TPTP_CFG_FIELD(goal_tier),   TPTP_CFG_FIELD(sine),
   TPTP_CFG_FIELD(lpo),      TPTP_CFG_FIELD(fsr),         TPTP_CFG_FIELD(bsr),
+  TPTP_CFG_FIELD(urr_sym),
   TPTP_CFG_FIELD(urr),      TPTP_CFG_FIELD(der),         TPTP_CFG_FIELD(cond),
   TPTP_CFG_FIELD(ep),
   TPTP_CFG_FIELD(etr),
@@ -1257,10 +1258,12 @@ static const TptpCfgField TPTP_CFG_FIELDS[] = {
   TPTP_CFG_FIELD(bce),      TPTP_CFG_FIELD(no_br),       TPTP_CFG_FIELD(rev_pol),
   TPTP_CFG_FIELD(kws),      TPTP_CFG_FIELD(kmz),         TPTP_CFG_FIELD(age_depth),
   TPTP_CFG_FIELD(vav_fsr),  TPTP_CFG_FIELD(vav_thaw_fs),
+  TPTP_CFG_FIELD(vav_pick_fs),
   TPTP_CFG_FIELD(otter_fsr), TPTP_CFG_FIELD(otter_fd),
   TPTP_CFG_FIELD(fd_mode),
   TPTP_CFG_FIELD(bd_mode),  TPTP_CFG_FIELD(fgj),         TPTP_CFG_FIELD(nwc10),
   TPTP_CFG_FIELD(input_eq_resolution),                   TPTP_CFG_FIELD(sos),
+  TPTP_CFG_FIELD(sos_units),
   TPTP_CFG_FIELD(unfold_defs),                           TPTP_CFG_FIELD(tgt),
   TPTP_CFG_FIELD(vq),       TPTP_CFG_FIELD(vorder),      TPTP_CFG_FIELD(lcm),
   TPTP_CFG_FIELD(drc),
@@ -1289,11 +1292,14 @@ static const TptpCfgField TPTP_CFG_FIELDS[] = {
   TPTP_CFG_FIELD(ac_cancel),
   TPTP_CFG_FIELD(tha),
   TPTP_CFG_FIELD(ev),
+  TPTP_CFG_FIELD(canc),
   TPTP_CFG_FIELD(gve),
   TPTP_CFG_FIELD(int_bijection),
   TPTP_CFG_FIELD(sel_untag), TPTP_CFG_FIELD(urr_tags),
   TPTP_CFG_FIELD(tfa_iff),
   TPTP_CFG_FIELD(tfa_simple),
+  TPTP_CFG_FIELD(tfa_descent),
+  TPTP_CFG_FIELD(tf0_projection),
   TPTP_CFG_FIELD(theory_flattening),
   TPTP_CFG_FIELD(ev_offset),
   TPTP_CFG_FIELD(norm_ineq),
@@ -1381,6 +1387,7 @@ static int tptp_cfg_set(FofPpCfg *c, AtpSineOptions *sine, const char *key, cons
       (strcmp(key, "s2a_source") == 0 && (v < 0 || v > 1)) ||
       (strcmp(key, "s2a_naming") == 0 && (v < 0 || v > 1)) ||
       (strcmp(key, "s2pl") == 0 && (v < 0 || v > 2)) ||
+      (strcmp(key, "sos_units") == 0 && (v < 0 || v > 1)) ||
       (strcmp(key, "ep") == 0 && (v < 0 || v > 3)) ||
       (strcmp(key, "fsd") == 0 && (v < 0 || v > 1)) ||
       (strcmp(key, "bsd") == 0 && (v < 0 || v > 1)) ||
@@ -1388,6 +1395,7 @@ static int tptp_cfg_set(FofPpCfg *c, AtpSineOptions *sine, const char *key, cons
       (strcmp(key, "irw") == 0 && (v < 0 || v > 1)) ||
       (strcmp(key, "sfv_off") == 0 && (v < 0 || v > 1)) ||
       (strcmp(key, "alpa") == 0 && (v < 0 || v > 2)) ||
+      (strcmp(key, "vav_pick_fs") == 0 && (v < 0 || v > 2)) ||
       ((strcmp(key, "add") == 0 || strcmp(key, "vav_fsr") == 0 ||
         strcmp(key, "vav_thaw_fs") == 0) && (v < 0 || v > 1)) ||
       ((strcmp(key, "bs_unit") == 0 || strcmp(key, "bs_off") == 0) && (v < 0 || v > 1)) ||
@@ -1416,10 +1424,13 @@ static int tptp_cfg_set(FofPpCfg *c, AtpSineOptions *sine, const char *key, cons
       (strcmp(key, "ev") == 0 && (v < 0 || v > 3)) ||
       (strcmp(key, "int_bijection") == 0 && (v < 0 || v > 3)) ||
       (strcmp(key, "sel_untag") == 0 && (v < 0 || v > 1)) ||
+      (strcmp(key, "urr_sym") == 0 && (v < 0 || v > 1)) ||
       (strcmp(key, "urr_tags") == 0 && (v < 0 || v > 3)) ||
       (strcmp(key, "tfa_iff") == 0 && (v < 0 || v > 2)) ||
+      ((!strcmp(key, "tfa_descent") || !strcmp(key, "tf0_projection")) && (v < 0 || v > 1)) ||
       (strcmp(key, "tfa_simple") == 0 && (v < 0 || v > 1)) ||
       (strcmp(key, "theory_flattening") == 0 && (v < 0 || v > 1)) ||
+      (strcmp(key, "canc") == 0 && (v < 0 || v > 2)) ||
       (strcmp(key, "gve") == 0 && (v < 0 || v > 3)) ||
       (strcmp(key, "ev_offset") == 0 && (v < 0 || v > 2)) ||
       (strcmp(key, "norm_ineq") == 0 && (v < 0 || v > 2)) ||
@@ -1507,10 +1518,15 @@ static int tptp_cfg_parse(const char *spec, FofPpCfg *c, AtpSineOptions *sine) {
     }
   }
   return !(c->s2pl && c->lcm) && !(c->erd_off && c->vpp.erd) &&
-         !(c->ev_keep && c->ev) &&
-         !(c->tfa_fsine.tolerance && (c->formula_sine || c->sine >= 0 || c->vpp.ss)) &&
+         !(c->ev_keep && c->ev) && !(c->urr_sym && c->urr != 3u) &&
+         !(c->tfa_descent && c->tfa_fsine.tolerance) &&
+         !(c->tf0_projection && (c->tfa_descent || c->tfa_fsine.tolerance)) &&
+         !((c->tfa_descent || c->tf0_projection || c->tfa_fsine.tolerance) &&
+           (c->formula_sine || c->sine >= 0 || c->vpp.ss)) &&
          !(c->lsd && c->select != CNF_SELECT_LOOKAHEAD_11 && c->select != CNF_SELECT_LOOKAHEAD_1011) &&
          !(c->bs_unit && (c->bs_off || c->fs_off)) &&
+         !(c->sos_units && (!fof_vpp_sos_axioms(c) || vpp_active(&c->vpp))) &&
+         !(c->vav_pick_fs && (c->avatar != 1u || c->vavatar != 1u || c->discount)) &&
          !((c->alpa || c->add || c->vav_fsr || c->vav_thaw_fs) &&
            (c->avatar != 1u || c->vavatar != 1u)) &&
          !(c->updr_off && c->vpp.updr) && !(c->lrs_joint == 2u && c->lrs != 1u) &&
@@ -1603,6 +1619,12 @@ static const char *tptp_solve(const char *text, double deadline, TptpSolveOption
   g_thf_abstractions = 0;
   // THVM_TPTP_LANE: a lane with its own clausifier loads the problem its way.
   const char *only = getenv("THVM_TPTP_LANE");
+  int horn_wm = only != NULL && strcmp(only, "horn-wm") == 0;
+  if (horn_wm && (!use_portfolio || is_thf || is_tff || is_fof || is_ueq ||
+                  g_tptp_ueq_lane != NULL)) {
+    embedded_free(pre);
+    return "Error";
+  }
   TptpFmbLane fmb;
   int projections = 0;
   int is_fmb = tptp_fmb_parse(only, &fmb);
@@ -1610,25 +1632,36 @@ static const char *tptp_solve(const char *text, double deadline, TptpSolveOption
     embedded_free(pre);
     return "Error";
   }
-  const FofPpCfg *only_lane = only != NULL && *only != '\0' && !is_fmb
+  const FofPpCfg *only_lane = only != NULL && *only != '\0' && !is_fmb && !horn_wm
                                 ? tptp_lane_by_name(only) : NULL;
   // Reject malformed settings before a decision pass can bypass the lane.
   if (only != NULL && !strncmp(only, "cfg:", 4) && only_lane == NULL) {
     embedded_free(pre);
     return "Error";
   }
-  int only_tfa = is_tfa && options.strategy == TPTP_STRATEGY_DEFAULT && !ranked &&
-                 options.completion == NULL;
+  int isolated_default = options.strategy == TPTP_STRATEGY_DEFAULT && !ranked &&
+                         options.completion == NULL;
+  int only_tfa = is_tfa && isolated_default;
+  int arithmetic_lane = only_lane != NULL && (only_lane->int_bijection || only_lane->tfa_simple ||
+                                             only_lane->tfa_iff || only_lane->tfa_descent);
+  if (only_lane != NULL && only_lane->tf0_projection) {
+    if (!is_tf0 || !isolated_default || arithmetic_lane) {
+      embedded_free(pre);
+      return "Error";
+    }
+    relevance.tf0_projection = 1;
+  }
   // Select before erasing sorts, but keep the caller's isolated search
   // configuration instead of routing this through the ranked strategy.
-  if (only_lane != NULL && (only_lane->int_bijection || only_lane->tfa_simple || only_lane->tfa_iff ||
-                            only_lane->tfa_fsine.tolerance != 0.0f)) {
-    if (!only_tfa || tp_raw_marker(raw_pre, "!>")) {
+  if (only_lane != NULL && (arithmetic_lane || only_lane->tfa_fsine.tolerance != 0.0f)) {
+    int typed_sine = (is_tf0 || is_tf1) && isolated_default && !arithmetic_lane;
+    if ((!only_tfa && !typed_sine) || (is_tfa && tp_raw_marker(raw_pre, "!>"))) {
       embedded_free(pre);
       return "Error";
     }
     relevance.int_bijection = only_lane->int_bijection;
     relevance.tfa_simple = only_lane->tfa_simple;
+    relevance.tfa_descent = only_lane->tfa_descent;
     relevance.tfa_iff = only_lane->tfa_iff;
     if (only_lane->tfa_fsine.tolerance != 0.0f) {
       relevance.sine = &only_lane->tfa_fsine;
@@ -1658,6 +1691,10 @@ static const char *tptp_solve(const char *text, double deadline, TptpSolveOption
   } else if (is_tff) {
     g_tp_has_inc = 0;
     pre = tff_erase_mode(pre, relevance, fmb.function ? &projections : NULL);
+    if (only_lane && only_lane->tfa_fsine.tolerance && g_cli_tf1 && g_cli_tfa) {
+      embedded_free(pre);
+      return "Error";
+    }
     if (g_cli_tfa_trivial_sat) {
       embedded_free(pre);
       return g_cli_tfa_trivial_sat == 2 ? "CounterSatisfiable" : "Satisfiable";
@@ -1679,6 +1716,14 @@ static const char *tptp_solve(const char *text, double deadline, TptpSolveOption
   u8 *goals;
   int count;
   tp_fof_load(pre, &clauses, &goals, &count);
+  if (horn_wm && (count <= 0 || !tptp_is_horn(clauses, count))) {
+    g_cli_prepass_proof = NULL;
+    embedded_free(pre);
+    return "GaveUp";
+  }
+  if (g_tptp_trace && relevance.tf0_projection) {
+    fprintf(stderr, "tptp load tf0_projection=1 pruned=%d\n", g_cli_relevance_pruned);
+  }
   if (g_tptp_trace && only_lane != NULL && only_lane->tfa_fsine.tolerance != 0.0f) {
     fprintf(stderr, "tptp load tfa_fsine=%.9g/%u/%u/0 pruned=%d integer_only=%u\n",
             relevance.sine->tolerance, relevance.sine->depth, relevance.sine->generality,
@@ -1713,6 +1758,11 @@ static const char *tptp_solve(const char *text, double deadline, TptpSolveOption
       return "GaveUp";
     }
     return g_cli_prepass_proof != NULL ? proved : "GaveUp";
+  }
+  if (horn_wm) {
+    // The usual clausal tail's ifeq encoding and completion, with the full wall.
+    embedded_free(pre);
+    return tptp_ueq_tail_lane(clauses, goals, count, deadline, &TPTP_UEQ_WM);
   }
   if (options.completion != NULL) {
     embedded_free(pre);

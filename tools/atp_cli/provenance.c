@@ -39,40 +39,45 @@ static int g_prov_on = 0;              // capture enabled (--proof)
 // name, with the source a proof cites for each (a tag function's
 // introduced(definition, ...), a theory axiom's introduced(theory_axiom,
 // [])) in place of a file() citation of a record the input does not have.
-static char **g_prov_intro_rec = NULL;
-static char **g_prov_intro_src = NULL;
-static int    g_prov_nintro = 0;
+typedef struct {
+  char *rec, *src;
+  u32   input;  // 1-based erased input ordinal, zero for fresh generated names
+} ProvIntro;
+static ProvIntro *g_prov_intro = NULL;
+static int        g_prov_nintro = 0;
+
+static void prov_intro_note_at(const char *rec, const char *src, u32 input) {
+  ProvIntro *p = realloc(g_prov_intro, sizeof *p * (size_t)(g_prov_nintro + 1));
+  if (p == NULL) {
+    return;
+  }
+  g_prov_intro = p;
+  ProvIntro note = {strdup(rec), strdup(src), input};
+  if (!note.rec || !note.src) {
+    free(note.rec);
+    free(note.src);
+    return;
+  }
+  g_prov_intro[g_prov_nintro++] = note;
+}
 
 static void prov_intro_note(const char *rec, const char *src) {
-  char **nr = (char **)realloc(g_prov_intro_rec, sizeof(char *) * (size_t)(g_prov_nintro + 1));
-  if (nr == NULL) {
-    return;
-  }
-  g_prov_intro_rec = nr;
-  char **ns = (char **)realloc(g_prov_intro_src, sizeof(char *) * (size_t)(g_prov_nintro + 1));
-  if (ns == NULL) {
-    return;
-  }
-  g_prov_intro_src = ns;
-  g_prov_intro_rec[g_prov_nintro] = strdup(rec);
-  g_prov_intro_src[g_prov_nintro] = strdup(src);
-  if (g_prov_intro_rec[g_prov_nintro] != NULL && g_prov_intro_src[g_prov_nintro] != NULL) {
-    g_prov_nintro++;
-  }
+  prov_intro_note_at(rec, src, 0);
 }
 
 static void prov_intro_reset(void) {
   for (int i = 0; i < g_prov_nintro; i++) {
-    free(g_prov_intro_rec[i]);
-    free(g_prov_intro_src[i]);
+    free(g_prov_intro[i].rec);
+    free(g_prov_intro[i].src);
   }
   g_prov_nintro = 0;
 }
 
-static const char *prov_intro_src(const char *rec) {
+static const char *prov_intro_at(const char *rec, u32 input) {
   for (int i = 0; i < g_prov_nintro; i++) {
-    if (strcmp(g_prov_intro_rec[i], rec) == 0) {
-      return g_prov_intro_src[i];
+    const ProvIntro *note = &g_prov_intro[i];
+    if ((!note->input || note->input == input) && strcmp(note->rec, rec) == 0) {
+      return note->src;
     }
   }
   return NULL;
@@ -88,9 +93,9 @@ static const char *prov_intro_source_n(const char *name, size_t len) {
     len--;
   }
   for (int i = 0; i < g_prov_nintro; i++) {
-    const char *record = g_prov_intro_rec[i];
-    if (strlen(record) == len && memcmp(record, name, len) == 0) {
-      return g_prov_intro_src[i];
+    const ProvIntro *note = &g_prov_intro[i];
+    if (!note->input && strlen(note->rec) == len && memcmp(note->rec, name, len) == 0) {
+      return note->src;
     }
   }
   return NULL;
@@ -98,6 +103,7 @@ static const char *prov_intro_source_n(const char *name, size_t len) {
 
 typedef struct {
   char *name, *role, *text;   // record name / role / formula text
+  u32   input;                // ordinal in the text, before generated records
   int   is_conj;              // role conjecture: negated for refutation
   int   src_cnf;              // source record was cnf(...) (clause text)
   int   tseitin;              // clausified definitionally

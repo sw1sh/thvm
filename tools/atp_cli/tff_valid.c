@@ -127,7 +127,7 @@ typedef struct TvFact {
 static I10StrMap g_tv_defs;     // predicate name -> index + 1 in g_tv_defv
 static I10Vec    g_tv_defv;
 static I10Vec    g_tv_facts;
-static I10StrSet g_tv_used;     // the tags of the definitions and facts read
+static I10StrMap g_tv_used;     // label -> first used occurrence, plus one
 static I10Vec    g_tv_usedv;
 
 static I10StrMap g_tv_akey;     // an atom's key -> id + 1
@@ -294,10 +294,17 @@ static void tv_use(const char *tag) {
   if (tag == NULL) {
     return;
   }
-  if (!i10_ss_has(&g_tv_used, tag)) {
-    i10_ss_add(&g_tv_used, tag);
-    i10_push(&g_tv_usedv, (void *)tag);
+  int *first = i10_sm_slot(&g_tv_used, tag);
+  if (!*first) {
+    *first = g_tv_usedv.n + 1;
+  } else {
+    for (int i = *first - 1; i < g_tv_usedv.n; i++) {
+      if (g_tv_usedv.v[i] == tag) {
+        return;
+      }
+    }
   }
+  i10_push(&g_tv_usedv, (void *)tag);
 }
 
 // --- atoms, monomials, polynomials ------------------------------------------
@@ -4377,7 +4384,7 @@ static void tv_reset(void) {
   g_tv_unfold = (I10Vec){0};
   g_tv_false = NULL;
   g_tv_cert = NULL;
-  g_tv_used = (I10StrSet){0};
+  g_tv_used = (I10StrMap){0};
   g_tv_usedv = (I10Vec){0};
   g_tv_akey = (I10StrMap){0};
   g_tv_natoms = 0;
@@ -4849,6 +4856,38 @@ static int tv_decide(I10Input *in) {
 
 static char *tc_proof(const I10Input *in, const char *src);   // tff_cert.c
 
+// Facts retain the lexer's own tag pointer. Included files may share a label.
+static int tv_source_index(const char *tag) {
+  int index = -1;
+  for (int i = 0; i < g_i10_inputs.n; i++) {
+    const I10Input *in = g_i10_inputs.v[i];
+    if (in->tag == tag) {
+      if (index >= 0) {
+        return -1;
+      }
+      index = i;
+    }
+  }
+  return index;
+}
+
+static const char *tv_input_source(const I10Input *in) {
+  const char *by = in->arithmetic_source;
+  if (!by) {
+    by = prov_intro_at(in->tag, 0);
+  }
+  return by ? by : i10_fmt("file('%s', %s)", g_cli_probpath, in->tag);
+}
+
+static const char *tv_decision_source(const char *deps) {
+  for (int i = 0; i < g_tv_usedv.n; i++) {
+    int index = tv_source_index(g_tv_usedv.v[i]);
+    const char *by = index < 0 ? "unknown" : tv_input_source(g_i10_inputs.v[index]);
+    deps = *deps ? i10_fmt("%s, %s", deps, by) : by;
+  }
+  return i10_fmt("inference(arithmetic_decision, [status(thm)], [%s])", deps);
+}
+
 // The conjecture in, normalized when norm: $true when it is valid, and its
 // citation; under --proof the decision's refutation is the proof.
 static void tv_record(I10Input *in, int norm) {
@@ -4860,17 +4899,12 @@ static void tv_record(I10Input *in, int norm) {
     if (g_cli_want_proof && g_cli_prepass_proof == NULL) {
       g_cli_prepass_proof = tc_proof(in, src);
     }
-    for (int i = 0; i < g_tv_usedv.n; i++) {
-      const char *tag = (const char *)g_tv_usedv.v[i], *by = prov_intro_src(tag);
-      by = (by != NULL) ? by : i10_fmt("file('%s', %s)", g_cli_probpath, tag);
-      src = i10_fmt("%s, %s", src, by);
-    }
-    src = i10_fmt("inference(arithmetic_decision, [status(thm)], [%s])", src);
+    src = tv_decision_source(src);
     in->f = i10_ftrue();
     norm = 1;
   }
-  if (norm && prov_intro_src(in->tag) == NULL) {
-    prov_intro_note(in->tag, src);
+  if (norm && !in->arithmetic_source && !prov_intro_at(in->tag, 0)) {
+    in->arithmetic_source = src;
   }
 }
 
@@ -4889,17 +4923,10 @@ static int tv_refute_axioms(void) {
     return 0;
   }
   const char *tag = te_fresh("arith_unsat");
-  const char *deps = "";
-  for (int i = 0; i < g_tv_usedv.n; i++) {
-    const char *t = (const char *)g_tv_usedv.v[i], *by = prov_intro_src(t);
-    by = (by != NULL) ? by : i10_fmt("file('%s', %s)", g_cli_probpath, t);
-    deps = (i == 0) ? by : i10_fmt("%s, %s", deps, by);
-  }
-  const char *src = i10_fmt("inference(arithmetic_decision, [status(thm)], [%s])", deps);
-  prov_intro_note(tag, src);
   I10Input *syn = (I10Input *)i10_alloc(sizeof(I10Input));
   memset(syn, 0, sizeof *syn);
   syn->tag = tag;
+  syn->arithmetic_source = tv_decision_source("");
   syn->role = "axiom";
   syn->conj = 0;
   syn->f = i10_ffalse();

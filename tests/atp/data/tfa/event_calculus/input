@@ -1,0 +1,33 @@
+% TPTP CSR311_1.p, [Mue04] event calculus.
+include('Axioms/CSR001_0.ax').
+include('Axioms/CSR001_1.ax').
+tff(happens_all_defn,axiom,
+    ! [Event: event,Time: $int] :
+      ( happens(Event,at_time(Time))
+    <=> ( ( ( Event = tapOn )
+          & ( Time = 0 ) )
+        | ( holdsAt(waterLevel(3),at_time(Time))
+          & holdsAt(filling,at_time(Time))
+          & ( Event = overflow ) ) ) ) ).
+
+tff(waterLevel_0,axiom,
+    holdsAt(waterLevel(0),at_time(0)) ).
+
+tff(not_filling_0,axiom,
+    ~ holdsAt(filling,at_time(0)) ).
+
+tff(not_spilling_0,axiom,
+    ~ holdsAt(spilling,at_time(0)) ).
+
+tff(not_released_waterLevel_0,axiom,
+    ! [Height:$int] : ~ releasedAt(waterLevel(Height),at_time(0)) ).
+
+tff(not_released_filling_0,axiom,
+    ~ releasedAt(filling,at_time(0)) ).
+
+tff(not_released_spilling_0,axiom,
+    ~ releasedAt(spilling,at_time(0)) ).
+
+tff(filling_or_spilling,conjecture,
+    ( holdsAt(filling,at_time(3))
+    | holdsAt(spilling,at_time(3)) ) ).

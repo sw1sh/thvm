@@ -15,7 +15,38 @@ Two surfaces drive it:
 * **`bin/FindProof`** (`tools/thvm_atp_cli.c` over `tools/atp_cli/`,
   `make bin/FindProof`): the CLI over TPTP input and the CASC (CADE ATP
   System Competition) entry. `bin/FindProof --check` is the proof checker
-  (`tools/proof_check.c`), entered in ProoVer as CheckProof. It reads
+  (`tools/proof_check.c`), entered in ProoVer as CheckProof. For
+  untyped proofs `THVM_PROOFCHECK_STRICT=1` checks the claimed consequence
+  even if a different prover supplied its own inference name.
+  `THVM_PROOFCHECK_STRICT=native` additionally requires a recognized
+  inference name, unambiguous step names, and a final plain theorem step
+  deriving false. Only a single-premise `negated_conjecture` inference
+  with status `cth` may cite the original conjecture. Both profiles can
+  prove a step by internal entailment. A recognized name alone cannot
+  establish how the original prover derived the result. A refutation
+  may depend on the conjecture only through a checked negation. A
+  role change or a mixed status cannot justify that edge. When the
+  checker cannot allocate a citation graph, the result is `Unknown`.
+  See `tests/atp/native_rule_names.sh` and
+  `tests/atp/test_atp_proof_structure.c`.
+  For untyped completion proofs, the strict checker validates a fresh
+  `eq` test jointly with `eq(X,X) = etrue`, `etrue != efalse` and the
+  encoding of a cited negative unit. The original disequality forces
+  every model to contain two distinct elements. The checker still
+  verifies each orientation, critical pair and rewrite separately.
+  A separate case checks a fresh `ifeq` encoding of a Horn equality.
+  Each antecedent must appear in order under one variable renaming.
+  Every failed test must yield the right-hand side of the equation.
+  See `tests/atp/native_completion_encoding.sh`. For equality-free Horn
+  predicate input, the checker binds every predicate to its original
+  arity and checks freshness of the truth constant and `ifeq`. Each
+  condition must match an occurrence in the original premise under
+  one variable renaming. The final disequality must encode a cited
+  negative goal. Each two-parent rewrite of that ground goal must
+  change a single site using one instance of the cited equation,
+  even when the parents already conflict.
+  See `tests/atp/native_completion_predicates.sh`.
+  The checker reads
   monomorphic typed first-order (TFF) formulas and type declarations in
   proofs and cited inputs. In strict mode it binds guarded integer
   formulas to their originals, checks fresh integer Skolem constants,
@@ -27,6 +58,11 @@ Two surfaces drive it:
   certificates with inlined ground components, it checks integer
   difference constraints and a refutation
   citing a split clause and the contradiction of each component.
+  For a ground fact in two first-order include expansions with
+  the same axiom name and different bodies, strict replay can bind
+  the second axiom by exact predicate and constant arguments. An
+  unread record with the cited name blocks this route. See
+  `tests/atp/native_include_axiom.sh`.
   For a bounded class of untyped AVATAR proofs over typed originals,
   it reconstructs the erased inputs, checks the sort tags and witnesses,
   and verifies the closing conflict. See `tests/atp/native_tff_sww.sh`.

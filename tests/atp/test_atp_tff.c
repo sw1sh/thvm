@@ -2116,6 +2116,101 @@ static void test_skolem_names_reset(void) {
   free(out);
 }
 
+static void test_arithmetic_sources(void) {
+  const char *path = g_cli_probpath;
+  char *proof = g_cli_prepass_proof;
+  int want = g_cli_want_proof;
+  g_cli_probpath = "input";
+  g_cli_want_proof = 1;
+  const char *declarations =
+    "tff(f_type,type,f:$int>$int). tff(g_type,type,g:$int>$int)."
+    "tff(p_type,type,p:$int>$o). tff(shared,axiom,![X:$int]:p(X)).";
+  const char *goal = "tff(goal,conjecture,f(7)=g(7)).";
+  const char *plain = "tff(shared,axiom,![X:$int]:f(X)=g(X)).";
+  const char *shift = "tff(shared,axiom,![X:$int]:$sum(f(X),1)=$sum(g(X),1)).";
+  for (int pass = 0; pass < 3; pass++) {
+    char text[1024], why[512];
+    snprintf(text, sizeof text, "%s%s%s%s", pass == 1 ? LIST : "",
+             declarations, pass == 1 ? shift : plain, goal);
+    g_cli_prepass_proof = NULL;
+    char *out = erase(text, why, sizeof why);
+    check(out && g_cli_tf1 == (pass == 1), "arithmetic source profile", why);
+    const char *source = pass == 1
+      ? "inference(theory_normalization, [status(thm)], [file('input', shared)])"
+      : ", file('input', shared)).";
+    check(g_cli_prepass_proof && strstr(g_cli_prepass_proof, source) &&
+          !strstr(g_cli_prepass_proof, "p(X)") && strstr(g_cli_prepass_proof, "inference(instantiation,"),
+          "arithmetic source identity", "each solve uses its own second axiom and normalization");
+    free(out);
+    free(g_cli_prepass_proof);
+  }
+  g_cli_prepass_proof = proof;
+  g_cli_probpath = path;
+  g_cli_want_proof = want;
+}
+
+static void test_fallback_sources(void) {
+  const char *path = g_cli_probpath;
+  char *proof = g_cli_prepass_proof;
+  int want = g_cli_want_proof;
+  g_cli_probpath = "input";
+  for (int pass = 0; pass < 3; pass++) {
+    const char *second = pass == 2 ? "other" : "shared";
+    const char *goal = pass == 1 ? "" : "tff(goal,conjecture,f(7)=h(7)).";
+    const char *tail = pass == 1 ? "$sum(f(7),1)!=$sum(g(7),1)" : "$sum(g(7),1)=$sum(h(7),1)";
+    char text[1024], why[512];
+    snprintf(text, sizeof text,
+             "tff(ft,type,f:$int>$int). tff(gt,type,g:$int>$int). tff(ht,type,h:$int>$int)."
+             "tff(drop,axiom,1=1). tff(shared,axiom,f(7)=g(7)). tff(%s,axiom,%s). %s",
+             second, tail, goal);
+    g_cli_prepass_proof = NULL;
+    g_cli_want_proof = 0;
+    char *ordinary = erase(text, why, sizeof why);
+    g_cli_want_proof = 1;
+    char *out = erase(text, why, sizeof why);
+    check(ordinary && out && !strcmp(ordinary, out) && !strstr(out, "fof(drop,"),
+          "fallback source records", "proof metadata preserves the erased input and skips a true axiom");
+    const char *decision = pass == 1 ? "arith_unsat" : "goal";
+    const char *citation = prov_intro_at(decision, 3);
+    char normalized[240], expected[512];
+    snprintf(normalized, sizeof normalized,
+             "inference(theory_normalization, [status(thm)], [file('input', %s)])", second);
+    snprintf(expected, sizeof expected,
+             "inference(arithmetic_decision, [status(thm)], [%sfile('input', shared), %s])",
+             pass == 1 ? "" : "file('input', goal), ", normalized);
+    check(citation && !strcmp(citation, expected), "fallback decision sources",
+          "each used input occurs once, with its own normalization and in first-use order");
+    ProvRec *saved = g_prov_rec;
+    int saved_n = g_prov_nrec;
+    ProvRec records[] = {
+      {.name = "shared", .role = "axiom", .text = "a", .nnf = "a", .input = 1},
+      {.name = (char *)second, .role = "axiom", .text = "b", .nnf = "b", .input = 2}
+    };
+    g_prov_rec = records;
+    g_prov_nrec = 2;
+    char *buf = NULL;
+    size_t n = 0;
+    FILE *stream = open_memstream(&buf, &n);
+    int emitted = stream && prov_emit_rec(stream, 1) && prov_emit_rec(stream, 0);
+    if (stream) {
+      fclose(stream);
+    }
+    snprintf(expected, sizeof expected, "fof(f1, axiom, b, %s).", normalized);
+    check(emitted && buf && strstr(buf, expected) &&
+          strstr(buf, "fof(f0, axiom, a, file('input', shared))."),
+          "fallback FOF sources", "emission order cannot transfer normalization to a namesake");
+    g_prov_rec = saved;
+    g_prov_nrec = saved_n;
+    free(buf);
+    free(ordinary);
+    free(out);
+    free(g_cli_prepass_proof);
+  }
+  g_cli_prepass_proof = proof;
+  g_cli_probpath = path;
+  g_cli_want_proof = want;
+}
+
 static void test_certificate_division(void) {
   const ta_i128 wide = (ta_i128)1 << 80;
   for (int sign = -1; sign <= 1; sign += 2) {
@@ -2133,6 +2228,16 @@ static void test_certificate_division(void) {
 }
 
 int main(int argc, char **argv) {
+  if (argc == 2 && strcmp(argv[1], "--fallback-sources") == 0) {
+    test_fallback_sources();
+    printf("test_atp_tff --fallback-sources: %d checks, %d failed\n", g_checks, g_fails);
+    return g_fails != 0;
+  }
+  if (argc == 2 && strcmp(argv[1], "--arithmetic-sources") == 0) {
+    test_arithmetic_sources();
+    printf("test_atp_tff --arithmetic-sources: %d checks, %d failed\n", g_checks, g_fails);
+    return g_fails != 0;
+  }
   if (argc == 2 && strcmp(argv[1], "--proof-lift") == 0) {
     test_int_bijection();
     test_chain_bijection();
@@ -2210,6 +2315,8 @@ int main(int argc, char **argv) {
   test_tfa_stage_picks();
   test_passes_share();
   test_skolem_names_reset();
+  test_arithmetic_sources();
+  test_fallback_sources();
   printf("test_atp_tff: %d checks, %d failed\n", g_checks, g_fails);
   return g_fails != 0;
 }

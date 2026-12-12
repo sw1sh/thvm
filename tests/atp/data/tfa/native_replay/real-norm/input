@@ -1,0 +1,6 @@
+tff(c_type,type,c: $real).
+tff(d_type,type,d: $real).
+tff(p_type,type,p: ($real * $real) > $o).
+tff(bound,axiom, ! [X:$real,Y:$real] : ( $less(X,Y) | p(X,Y) )).
+tff(side,axiom, ~ p(c,d)).
+tff(goal,conjecture, $less(c,d)).

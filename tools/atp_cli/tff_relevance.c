@@ -138,6 +138,144 @@ static void tff_guess_goals(u8 *seeds, u32 count, u8 mode, u8 limit) {
   }
 }
 
+// If a goal measure m satisfies m(f(...,X,...)) = m(X) - k, k > 0,
+// admit f as well as the goal signature. This is a premise filter only.
+// Every original is still type-checked and a pruned search cannot certify SAT.
+static int tff_descent_edge(const I10Term *lhs, const I10Term *rhs, TffRelevance *scan,
+                            const u8 *goal, u8 *allowed) {
+  if (!lhs->fun || lhs->nargs != 1 || !rhs->fun || rhs->nargs != 2) {
+    return 0;
+  }
+  const char *op = rhs->fun->name->base;
+  int diff = strcmp(op, "\x03$difference") == 0;
+  if (!diff && strcmp(op, "\x03$sum") != 0) {
+    return 0;
+  }
+  const I10Term *base = rhs->args[0], *step = rhs->args[1], *app = lhs->args[0];
+  if (!app->fun || !app->nargs || !base->fun || base->nargs != 1 ||
+      strcmp(base->fun->name->base, lhs->fun->name->base) || !base->args[0]->var ||
+      !step->fun || step->nargs || step->fun->name->base[0] != '\x01') {
+    return 0;
+  }
+  TaNum k;
+  if (!ta_parse(step->fun->name->base + 1, &k) || k.s != TA_INT ||
+      (diff ? k.n <= 0 : k.n >= 0)) {
+    return 0;
+  }
+  int measure = i10_sm_get(&scan->ids, lhs->fun->name->base);
+  int symbol = i10_sm_get(&scan->ids, app->fun->name->base);
+  if (!measure || !symbol || !goal[measure - 1]) {
+    return 0;
+  }
+  for (int i = 0; i < app->nargs; i++) {
+    if (app->args[i]->var == base->args[0]->var) {
+      allowed[symbol - 1] = 1;
+      return 1;
+    }
+  }
+  return 0;
+}
+
+static int tff_descent_symbols(const I10Form *f, TffRelevance *scan, const u8 *goal, u8 *allowed) {
+  if (f->kind == I10F_LIT) {
+    const I10Atom *a = f->lit->a;
+    return a->eq && !f->lit->neg &&
+           (tff_descent_edge(a->l, a->r, scan, goal, allowed) ||
+            tff_descent_edge(a->r, a->l, scan, goal, allowed));
+  }
+  int found = 0;
+  for (int i = 0; i < f->n; i++) {
+    found |= tff_descent_symbols(f->k[i], scan, goal, allowed);
+  }
+  return found;
+}
+
+// Include a projection p of a goal constructor c if p(c(...,X,...)) = X.
+static int tff_projection_edge(const I10Term *lhs, const I10Term *rhs, TffRelevance *scan,
+                               const u8 *goal, u8 *allowed) {
+  if (lhs->fun == NULL || lhs->nargs != 1 || rhs->var == NULL) {
+    return 0;
+  }
+  const I10Term *app = lhs->args[0];
+  if (app->fun == NULL || !app->nargs) {
+    return 0;
+  }
+  int constructor = i10_sm_get(&scan->ids, app->fun->name->base);
+  int projection  = i10_sm_get(&scan->ids, lhs->fun->name->base);
+  if (!constructor || !projection || !goal[constructor - 1]) {
+    return 0;
+  }
+  int match = 0;
+  for (int i = 0; i < app->nargs; i++) {
+    if (app->args[i]->var == NULL) {
+      return 0;
+    }
+    match |= app->args[i]->var == rhs->var;
+  }
+  if (match) {
+    allowed[projection - 1] = 1;
+  }
+  return match;
+}
+
+static int tff_projection_symbols(const I10Form *f, TffRelevance *scan, const u8 *goal, u8 *allowed) {
+  while (f->kind == I10F_ALL) {
+    f = f->k[0];
+  }
+  if (f->kind != I10F_LIT || f->lit->neg || !f->lit->a->eq) {
+    return 0;
+  }
+  const I10Atom *a = f->lit->a;
+  return tff_projection_edge(a->l, a->r, scan, goal, allowed) ||
+         tff_projection_edge(a->r, a->l, scan, goal, allowed);
+}
+
+static u8 *tff_signature_select(TffRelevance *scan, const u32 *offsets, const u8 *seeds,
+                                u32 count, int projection) {
+  if (!scan->symbol_count) {
+    return NULL;
+  }
+  u8 *goal = i10_alloc(scan->symbol_count);
+  for (u32 i = 0; i < count; i++) {
+    if (seeds[i]) {
+      for (u32 p = offsets[i]; p < offsets[i + 1]; p++) {
+        goal[scan->symbols[p]] = 1;
+      }
+    }
+  }
+  u8 *allowed = i10_alloc(scan->symbol_count);
+  memcpy(allowed, goal, scan->symbol_count);
+  int found = 0;
+  for (u32 i = 0; i < count; i++) {
+    if (!seeds[i]) {
+      cli_fe_check("typed signature selection");
+      const I10Input *in = g_i10_inputs.v[i];
+      found |= projection ? tff_projection_symbols(in->f, scan, goal, allowed)
+                          : tff_descent_symbols(in->f, scan, goal, allowed);
+    }
+  }
+  if (!found) {
+    return NULL;
+  }
+  u8 *keep = i10_alloc(count);
+  u32 kept = 0;
+  for (u32 i = 0; i < count; i++) {
+    keep[i] = 1;
+    for (u32 p = offsets[i]; p < offsets[i + 1]; p++) {
+      if (!allowed[scan->symbols[p]]) {
+        keep[i] = 0;
+        break;
+      }
+    }
+    kept += keep[i];
+  }
+  if (g_cli_verbose) {
+    fprintf(stderr, "FindProof: typed %s: %u/%u input record(s)\n",
+            projection ? "projection" : "descent", kept, count);
+  }
+  return kept < count ? keep : NULL;
+}
+
 static u8 *tff_select_relevance(FofRelevance relevance) {
   u32 count = (u32)g_i10_inputs.n;
   u32 *offsets = i10_alloc(((size_t)count + 1u) * sizeof(u32));
@@ -151,6 +289,9 @@ static u8 *tff_select_relevance(FofRelevance relevance) {
     scan.record = (int)i + 1;
     tff_relevance_form(in->f, &scan);
     offsets[i + 1u] = scan.length;
+  }
+  if (relevance.tfa_descent || relevance.tf0_projection) {
+    return tff_signature_select(&scan, offsets, seeds, count, relevance.tf0_projection);
   }
   if (relevance.gtg != FOF_GTG_OFF && relevance.sine != NULL) {
     tff_guess_goals(seeds, count, relevance.gtg, relevance.gtgl);

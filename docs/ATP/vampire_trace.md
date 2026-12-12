@@ -330,6 +330,27 @@ premises. The given-clause trace records the stored original and the
 side clause in `[TG] fsr-park`. See `tests/atp/atp_inproc_vav_fsr.sh`.
 The setting defaults to off and works independently of `otter_fsr`.
 
+### Forward subsumption when AVATAR selects a guarded clause
+
+Use `avatar=1,vavatar=1,discount=0,vav_pick_fs=1` for one additional
+forward subsumption check before a guarded clause's first activation.
+The Otter loop processes each generated inference immediately. A later
+sibling can have fewer assumptions and subsume an earlier passive
+clause. Vampire drains a stack into the unprocessed queue before forward
+simplification (`Saturation/SaturationAlgorithm.cpp:813-834,1189-1207`).
+This native option addresses redundant selections without changing
+generation order. A skipped selection still costs a queue turn and step.
+
+A live subsumer under a subset of the selected clause's assumptions
+retires the selected clause. The trace records both identifiers in
+`[TG] pick-subsumed`. Mode `vav_pick_fs=2` also allows a subsumer
+with additional currently true assumptions to park the selected
+clause temporarily (`[TG] pick-park`). It can return when the
+subsumer's assumptions no longer hold. The final model still needs
+coverage for active parked clauses. Both modes exclude component
+targets, reactivations and proof-only witnesses. The option defaults
+to zero and respects `fs_off=1`.
+
 ### Forward subsumption when AVATAR restores clauses
 
 With `avatar=1,vavatar=1,discount=0,vav_thaw_fs=1`, a parked clause

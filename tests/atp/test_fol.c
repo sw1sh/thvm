@@ -782,6 +782,59 @@ int main(void) {
   }
   fol_arith_reset();
 
+  TEST_BEGIN("fol/normalize-rational-and-real-inequalities");
+  for (int sort = FOL_AR_RAT; sort <= FOL_AR_REAL; sort++) {
+    ar_setup();
+    const u32 less = 50u, sum = 51u, neg = 52u;
+    fol_arith_op(less, sort, FOL_AR_LESS);
+    fol_arith_op(sum, sort, FOL_AR_SUM);
+    fol_arith_num(53u, &(FolArNum){sort, 0, 1});
+    fol_arith_num(54u, &(FolArNum){sort, 1, 2});
+    Term zero = k(53u), half = k(54u);
+    Term atoms[] = {pred2(less, v(0), half), pred1(P_P, v(0)), pred2(less, half, v(1)),
+                    pred2(less, zero, v(0)), pred2(less, zero, v(1))};
+    const u8 signs[] = {0u, 1u, 1u, 1u, 0u};
+    FolClause *c = ar_clause(5u, atoms, signs);
+    CHECK(fol_arith_norm_ineq(c) == NULL);
+    fol_arith_op(neg, sort, FOL_AR_NEG);
+    FolClause *d = fol_arith_norm_ineq(c);
+    CHECK(d && d->n_lits == 5u);
+    if (d && d->n_lits == 5u) {
+      Term expected[] = {pred2(less, zero, pred2(sum, half, pred1(neg, v(0)))), atoms[1],
+                         pred2(less, zero, pred2(sum, v(1), pred1(neg, half))), atoms[3], atoms[4]};
+      for (u32 j = 0u; j < 5u; j++) {
+        CHECK(d->lits[j].sign == signs[j] && term_eq_struct(d->lits[j].atom, expected[j]));
+        CHECK(c->lits[j].atom == atoms[j] && c->lits[j].sign == signs[j]);
+      }
+      CHECK(fol_arith_norm_ineq(d) == NULL);
+    }
+    fol_clause_free(d);
+    fol_clause_free(c);
+    for (u8 mode = 0u; mode < 4u; mode++) {
+      CnfState *s = cnf_init(16);
+      s->ev_mode = mode == 3u;
+      s->norm_ineq = mode == 3u ? 1u : mode;
+      Term atom = pred2(less, v(0), zero);
+      c = ar_clause(1u, &atom, (u8[]){1u});
+      i32 original = -1;
+      i32 id = cnf_add_normalized_input(s, c, 1u, 0u, &original);
+      CHECK_EQ(original, 0);
+      CHECK_EQ(id, mode == 3u ? 0u : mode);
+      if (id > 0) {
+        CHECK_EQ(s->trace[1].rule, FOL_INF_NORM_INEQ);
+        CHECK_EQ(s->trace[1].parent_a, 0u);
+        CHECK(s->clauses[id]->lits[0].sign);
+      }
+      if (id == 2) {
+        CHECK_EQ(s->trace[2].rule, FOL_INF_EVAL);
+        CHECK_EQ(s->trace[2].parent_a, 1u);
+        CHECK(term_eq_struct(s->clauses[2]->lits[0].atom, pred2(less, zero, pred1(neg, v(0)))));
+      }
+      cnf_free(s);
+    }
+    fol_arith_reset();
+  }
+
   TEST_BEGIN("fol/evaluate-normalized-input");
   ar_setup();
   for (u8 active = 0u; active < 2u; active++) {
@@ -5874,6 +5927,46 @@ int main(void) {
     cnf_free(s);
   }
 
+  TEST_BEGIN("fol/saturation-lightest-negative");
+  {
+    CnfState *s = cnf_init(64);
+    cnf_set_kbo(s, &skbo);
+    cnf_set_select(s, CNF_SELECT_E_32);
+    // A selected negative literal and an all-positive clause using maximality.
+    FolClause *mixed = fol_clause_new(2);
+    mixed->lits[0] = (FolLit){.atom = pred1(P_P, v(0)), .sign = 1};
+    mixed->lits[1] = (FolLit){.atom = pred1(P_Q, v(0)), .sign = 0};
+    FolClause *both = fol_clause_new(2);
+    both->lits[0] = (FolLit){.atom = pred1(P_P, k(L_a)), .sign = 0};
+    both->lits[1] = (FolLit){.atom = pred1(P_R, k(L_a)), .sign = 0};
+    i32 a = cnf_add_clause(s, mixed);
+    i32 b = cnf_add_clause(s, both);
+    CHECK(a >= 0 && b >= 0);
+    CHECK_EQ(cnf_saturation_complete(s), 0u);
+    cnf_elig_ensure(s, (u32)a);
+    cnf_elig_ensure(s, (u32)b);
+    CHECK_EQ(s->csel[a], 0u);
+    CHECK_EQ(s->csel[b], ~0u);
+    CHECK_EQ(cnf_run(s), ATP_QUEUE_EMPTY);
+    CHECK_EQ(cnf_saturation_complete(s), 1u);
+    cnf_set_rev_pol(s, 1u);
+    CHECK_EQ(cnf_saturation_complete(s), 0u);
+    cnf_set_rev_pol(s, 0u);
+    cnf_set_vq(s, 1u);
+    CHECK_EQ(cnf_saturation_complete(s), 0u);
+    cnf_set_vq(s, 2u);
+    CHECK_EQ(cnf_saturation_complete(s), 1u);
+    s->lrs_dropped = 1u;
+    CHECK_EQ(cnf_saturation_complete(s), 0u);
+    s->lrs_dropped = 0u;
+    s->no_br = 1u;
+    CHECK_EQ(cnf_saturation_complete(s), 0u);
+    s->no_br = 0u;
+    cnf_set_select(s, CNF_SELECT_POSITIVE);
+    CHECK_EQ(cnf_saturation_complete(s), 0u);
+    cnf_free(s);
+  }
+
   TEST_BEGIN("fol/selection-vampire-lookahead");
   {
     // Vampire's lookahead selection counts each literal's generating
@@ -7971,6 +8064,68 @@ int main(void) {
     CHECK_EQ(plain, 1u);
     CHECK_EQ(named, 0u);
     CHECK(s->n_split >= 1u);
+    cnf_free(s);
+  }
+
+  TEST_BEGIN("fol/vavatar-selection-forward-subsumption");
+  for (u8 arm = 0u; arm < 12u; arm++) {
+    CnfState *s = cnf_init(64);
+    if (!(arm & 1u)) {
+      cnf_idx_disable(s);
+    }
+    cnf_set_retain_dead(s);
+    cnf_set_avatar(s, 1u);
+    cnf_set_vavatar(s, "1:anc=none");
+    s->bs_off = 1u;
+    s->vav_pick_fs = arm < 6u ? arm / 2u : 2u;
+    s->fs_off = arm / 2u == 3u;
+    s->discount = arm / 2u == 4u;
+    u32 g[2];
+    for (u32 i = 0u; i < 2u; i++) {
+      g[i] = cnf_guard_alloc(s, 1u);
+    }
+    u32 first  = cnf_aset_intern(s, g, 1u);
+    u32 second = cnf_aset_intern(s, g + 1u, 1u);
+    u32 both   = cnf_aset_intern(s, g, 2u);
+    Term p = pred1(P_P, k(L_a)), q = pred1(P_Q, k(L_a));
+    for (u32 i = 0u; i < 5u; i++) {
+      CHECK_EQ(cnf_add_clause(s, ar_clause(1u, i < 3u ? &p : &q, (u8[]){0u})), i);
+    }
+    // A proof-only record, the selected unit and a later passive sibling.
+    s->cpicked[0] = 1u;
+    s->cpicked[1] = 1u;
+    s->cassume[1] = both;
+    s->cassume[2] = second;
+    s->cguard[1] = arm / 2u == 5u;
+    u8 permanent = arm / 2u == 1u || arm / 2u == 2u;
+    CHECK_EQ(cnf_vav_pick_subsumed(s, 1u), permanent);
+    if (permanent) {
+      CHECK(!s->clauses[1] && s->corpse[1]);
+      CHECK_EQ(s->cret_by[2], 2u);
+      CHECK_EQ(s->cret_by[3], FOL_NO_PARENT);
+    } else {
+      CHECK(s->clauses[1] && !s->cstale[1]);
+    }
+    CHECK(s->clauses[2] && !s->cpicked[2]);
+    // A different live assumption can only justify a temporary reduction.
+    s->cpicked[3] = 1u;
+    s->cassume[3] = first;
+    s->cassume[4] = second;
+    s->cguard[3] = s->cguard[1];
+    u8 temporary = arm / 2u == 2u;
+    CHECK_EQ(cnf_vav_pick_subsumed(s, 3u), temporary);
+    CHECK(s->clauses[3] && s->cstale[3] == temporary);
+    CHECK_EQ(s->n_parked, temporary);
+    if (temporary) {
+      CHECK_EQ(s->cpark_by[3], 4u);
+      CHECK(!cnf_parked_redundant(s, 3u));
+      cnf_model_adopt(s, (signed char[]){1, 0});
+      CHECK(!s->cpicked[3] && !s->cstale[3]);
+      CHECK_EQ(s->n_parked, 0u);
+      // A stale model must not let an inactive witness suppress the return.
+      s->cpicked[3] = 1u;
+      CHECK(!cnf_vav_pick_subsumed(s, 3u));
+    }
     cnf_free(s);
   }
 
@@ -10333,6 +10488,99 @@ int main(void) {
       CHECK_EQ(s->trace[s->n - 2u].rule, FOL_INF_RESOLVE);
     }
     cnf_free(s);
+    fol_arith_reset();
+  }
+
+  TEST_BEGIN("fol/arith-cancel");
+  {
+    ar_setup();
+    Term a = k(L_a), b = k(L_b), c = k(L_c), x = v(0u);
+    Term ax = ar_prod(a, x), xa = ar_prod(x, a);
+    Term seven = ar_num(7), five = ar_num(5), two = ar_num(2);
+    Term pair = pred2(AR_LESS, ar_sum(c, a), ar_sum(b, c));
+    Term less = pred2(AR_LESS, a, b);
+    Term lit[] = {
+      pair, pred2(FOL_LAB_EQ, ar_sum(c, ax), ar_sum(xa, b)), pred1(P_P, x),
+      pred2(AR_LESS, ar_prod(seven, x), ar_prod(five, x)),
+      pred2(FOL_LAB_EQ, ar_prod(five, x), ar_prod(seven, x)),
+      pred2(AR_LESS, ar_prod(pred1(AR_NEG, five), x), ar_prod(seven, x)),
+      pred2(FOL_LAB_EQ, ar_sum(x, x), ar_sum(a, x)),
+      pred2(AR_LESS, ar_sum(ar_prod(two, x), x), ar_prod(two, x)),
+    };
+    u8 signs[] = {1u, 1u, 0u, 0u, 1u, 1u, 1u, 0u};
+    FolClause *cl = ar_clause(8u, lit, signs);
+    FolClause *out = fol_arith_cancel(cl);
+    Term expected[] = {
+      less, pred2(FOL_LAB_EQ, c, b), lit[2],
+      pred2(AR_LESS, ar_prod(two, x), ar_num(0)),
+      pred2(FOL_LAB_EQ, ar_num(0), ar_prod(two, x)),
+      pred2(AR_LESS, ar_num(0), ar_prod(ar_num(12), x)),
+      pred2(FOL_LAB_EQ, x, a),
+      pred2(AR_LESS, ar_prod(two, x), x),
+    };
+    CHECK(out && out->n_lits == 8u);
+    if (out && out->n_lits == 8u) {
+      for (u32 j = 0u; j < 8u; j++) {
+        CHECK(teq(out->lits[j].atom, expected[j]));
+        CHECK_EQ(out->lits[j].sign, signs[j]);
+        CHECK(teq(cl->lits[j].atom, lit[j]));
+      }
+    }
+    fol_clause_free(out);
+    fol_clause_free(cl);
+    fol_arith_op(AR_RLESS, FOL_AR_RAT, FOL_AR_LESS);
+    Term large = x;
+    for (u32 i = 0u; i < FOL_AR_DEG; i++) {
+      large = ar_prod(large, a);
+    }
+    Term huge = k(302u);
+    fol_arith_num(302u, &(FolArNum){FOL_AR_INT, FOL_AR_LIM, 1});
+    Term declined[] = {
+      pred2(P_R, ar_sum(c, a), ar_sum(c, b)),
+      pred2(AR_RLESS, ar_sum(c, a), ar_sum(c, b)),
+      pred2(FOL_LAB_EQ, a, b),
+      pred2(AR_LESS, ar_sum(c, a), ar_sum(b, k(L_d))),
+      pred2(AR_LESS, ar_sum(large, a), ar_sum(large, b)),
+      pred2(AR_LESS, ar_prod(huge, x), ar_prod(pred1(AR_NEG, huge), x)),
+    };
+    cl = ar_clause(6u, declined, (u8[6]){0});
+    CHECK(fol_arith_cancel(cl) == NULL);
+    fol_clause_free(cl);
+
+    u32 w[256], p[256];
+    for (u32 i = 0u; i < 256u; i++) {
+      w[i] = 1u;
+      p[i] = i;
+    }
+    KboConfig kc = {.weights = w, .precedence = p, .n_labels = 256u, .var_weight = 1u};
+    for (u32 i = 0u; i < 4u; i++) {
+      CnfState *s = cnf_init(64);
+      s->canc = i == 3u ? 2u : (u8)i;
+      if (i != 3u) {
+        cnf_set_kbo(s, &kc);
+      }
+      cl = ar_clause(1u, &pair, (u8[]){0u});
+      u8 taut;
+      FolInference rule;
+      out = cnf_arith_eval(s, cl, &taut, &rule);
+      CHECK(!taut && (out != NULL) == (i == 1u));
+      if (out) {
+        CHECK_EQ(rule, FOL_INF_CANCEL);
+        CHECK(teq(out->lits[0].atom, less));
+      }
+      fol_clause_free(out);
+      CHECK_EQ(cnf_add_active_axiom(s, cl), 0);
+      CHECK_EQ(cnf_cancel_cautious(s, 0u), i == 2u);
+      CHECK_EQ(s->n, i >= 2u ? 2u : 1u);
+      if (s->n == 2u) {
+        CHECK_EQ(s->trace[1].rule, FOL_INF_CANCEL);
+        CHECK_EQ(s->trace[1].parent_a, 0u);
+        CHECK_EQ(s->trace[1].parent_b, FOL_NO_PARENT);
+        CHECK(s->clauses[1] && teq(s->clauses[1]->lits[0].atom, less));
+        CHECK_EQ(s->clauses[0] == NULL, i == 2u);
+      }
+      cnf_free(s);
+    }
     fol_arith_reset();
   }
 

@@ -213,22 +213,32 @@ static int pc_tff_predicate_step(PcTffCheck *check, const PcTffRecord *record, i
     }
     return pc_tff_predicate_superpose(check, a, b, out);
   }
-  if (strcmp(rule, "resolution") != 0 || out->binder || b->binder) {
+  if (strcmp(rule, "resolution") != 0 || out->binder) {
+    return 0;
+  }
+  if (b->binder && !a->binder && !a->avatar_rule && a->n == 1) {
+    const PcTffClause *unit = a;
+    a = b;
+    b = unit;
+  }
+  if (b->binder) {
     return 0;
   }
   if (!a->binder) {
     return pc_tff_resolve_ground(a, b, out);
   }
-  if (b->avatar_rule != PC_TFF_GUARD_COMPONENT || b->n != 2) {
+  int guarded = b->avatar_rule == PC_TFF_GUARD_COMPONENT && b->n == 2;
+  if (!guarded && (b->avatar_rule || b->n != 1)) {
     return 0;
   }
-  PcTffLit pivot = b->lits[pc_tff_guard_id(check, b->lits[0]) ? 1 : 0];
+  PcTffLit pivot = b->lits[guarded && pc_tff_guard_id(check, b->lits[0]) ? 1 : 0];
   for (int i = 0; i < a->n; i++) {
     I10Term *value = pc_tff_witness(a->lits[i], pivot, a->binder, 1, 0);
     if (value && pc_tff_sorted(check, value, a->binder->sort, NULL, 0, 0)) {
       PcTffClause instance;
       pc_tff_substitute(a, value, &instance);
-      if (pc_tff_guard_resolution(check, b, &instance, out)) {
+      if (guarded ? pc_tff_guard_resolution(check, b, &instance, out)
+                  : pc_tff_resolve_ground(&instance, b, out)) {
         return 1;
       }
     }

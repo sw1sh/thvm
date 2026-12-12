@@ -347,7 +347,7 @@ static int prov_emit_rec(FILE *fp, int rec) {
   if (r->emitted) return 1;
   r->emitted = 1;
   const char *form = r->src_cnf ? "cnf" : "fof";
-  const char *intro = prov_intro_src(r->name);
+  const char *intro = prov_intro_at(r->name, r->input);
   if (r->nm_sym != 0u) {
     // A definition's body names the group's earlier definitions.
     for (int q = r->nm_first; q < rec; q++) {
@@ -1138,6 +1138,15 @@ static int prepass_emit_vpp(FILE *out, CnfState *s, u32 id, u8 before_proxy) {
   return 1;
 }
 
+static const char *const fof_inference_names[] = {
+  "input", "resolution", "factoring", "superposition",
+  "equality_resolution", "equality_factoring", "demodulation",
+  "split", "tautology", "evaluation", "gaussian_variable_elimination",
+  "arithmetic_tautology", "theory_tautology_sat_conflict", "theory_instantiation",
+  "polynomial_evaluation", "inequality_normalization", "subsumption_demodulation", "global_subsumption",
+  "inner_rewriting", "constrained_resolution", "constrained_superposition", "theory_flattening",
+  "cancellation" };
+
 static int prepass_emit_c(FILE *out, CnfState *s, u32 id, u8 *done,
                           const int *id2cnf, int map_cap, u8 *def_done, u32 depth) {
 #ifdef THVM_TPTP_EMBEDDED
@@ -1232,15 +1241,8 @@ static int prepass_emit_c(FILE *out, CnfState *s, u32 id, u8 *done,
       return 0;
     }
   }
-  static const char *rn[] = {
-    "input", "resolution", "factoring", "superposition",
-    "equality_resolution", "equality_factoring", "demodulation",
-    "split", "tautology", "evaluation", "gaussian_variable_elimination",
-    "arithmetic_tautology", "theory_tautology_sat_conflict", "theory_instantiation",
-    "polynomial_evaluation", "inequality_normalization", "subsumption_demodulation", "global_subsumption",
-    "inner_rewriting", "constrained_resolution", "constrained_superposition", "theory_flattening" };
-  const char *rule = ((u32)t->rule < sizeof rn / sizeof rn[0])
-                       ? rn[t->rule] : "unknown";
+  const char *rule = (u32)t->rule < sizeof fof_inference_names / sizeof fof_inference_names[0]
+                         ? fof_inference_names[t->rule] : "unknown";
   u32 asum = (s->cassume != NULL) ? s->cassume[id] : 0u;
   char na[32];
   // Forward demodulation normalized the inference's conclusion before
@@ -1288,7 +1290,7 @@ static int prepass_emit_c(FILE *out, CnfState *s, u32 id, u8 *done,
       fputs(prepass_name(s, gs->parents[j], id2cnf, map_cap, na, sizeof na), out);
     }
     if (t->rule == FOL_INF_EVAL || t->rule == FOL_INF_GVE || t->rule == FOL_INF_ARITH ||
-        t->rule == FOL_INF_THI || t->rule == FOL_INF_POLYEVAL ||
+        t->rule == FOL_INF_THI || t->rule == FOL_INF_POLYEVAL || t->rule == FOL_INF_CANCEL ||
         t->rule == FOL_INF_NORM_INEQ || t->rule == FOL_INF_THEORY_FLATTENING) {
       fputs(first ? "theory(arithmetic)" : ", theory(arithmetic)", out);
     } else if (t->rule == FOL_INF_CC) {
@@ -2555,6 +2557,7 @@ typedef struct {
   u32    nwc10;       // non-goal weight coefficient x10 (0 = engine default)
   u8     input_eq_resolution;
   int    sos;         // 0 engine default, or an explicit FOF_SOS mode
+  u8     sos_units;   // add positive units sharing a goal constant to support
   u8     unfold_defs; // 1 unfold non-recursive function definitions before saturation
   u8     fde;         // 1 only the function definition unfolding (Vampire fde=all)
   u8     tgt;         // 1 Twee goal transformation: ground goal subterm definitions
@@ -2573,6 +2576,7 @@ typedef struct {
   u8     irw;
   u8     vavatar;     // 1 Vampire's AVATAR (cnf_set_vavatar) with the options below
   u8     vav_thaw_fs; // forward subsumption on AVATAR restoration
+  u8     vav_pick_fs; // forward subsumption on guarded Otter selection
   u8     vav_fsr;     // conditional forward subsumption resolution at generation
   u8     alpa;        // 0 none, 1 true, 2 false
   u8     aac_none;    // 1 Vampire aac=none: no complementary ground components
@@ -2601,6 +2605,7 @@ typedef struct {
   u8     tha;         // lane theory axioms: 0 phase, 1 off, 2 order and successor
   u8     ev;          // 0 simple, 1 force, 2 cautious, 3 cautious with reduction
   u8     theory_flattening;
+  u8     canc;
   u8     gve;
   u8     ev_offset;
   u8     ev_keep;
@@ -2608,9 +2613,12 @@ typedef struct {
   u8     uwa_unit;
   u8     uwa_sup;
   u8     sel_untag;
+  u8     urr_sym;
   u8     urr_tags;
   u8     int_bijection;
   u8     tfa_simple;
+  u8     tfa_descent;
+  u8     tf0_projection;
   u8     tfa_iff;
   AtpSineOptions tfa_fsine; // isolated TFA lane, before sort erasure, zero tolerance disables
 } FofPpCfg;
@@ -2742,6 +2750,8 @@ typedef struct {
   const AtpSineOptions *sine;
   u8 int_bijection;
   u8 tfa_simple;
+  u8 tfa_descent;
+  u8 tf0_projection;
   u8 tfa_iff;
   u8 gtg;
   u8 gtgl;
@@ -3682,7 +3692,8 @@ static void tff_unit_tag_weights(u32 *weights, u32 count);
 static int fof_clausal_prepass_body(FolClause **cls, const u8 *ccnj, int ncl,
                                     const u8 *sine_keep, u32 budget,
                                     const FofPpCfg *cfg, AtpStatus *st_out,
-                                    const FofVppMap *vm, const u8 *guessed) {
+                                    const FofVppMap *vm, const u8 *guessed,
+                                    const u8 *support) {
   CnfState *s = cnf_init(budget);
   if (s == NULL) return 0;
   if (!cnf_set_passive_queues_theory(s, &cfg->sq_pos, &cfg->sq_sine, &cfg->sq_avatar,
@@ -3784,6 +3795,7 @@ static int fof_clausal_prepass_body(FolClause **cls, const u8 *ccnj, int ncl,
 #ifdef THVM_TPTP_EMBEDDED
   cnf_set_bsr(s, cfg->bsr);
   cnf_set_urr(s, cfg->urr);
+  s->urr_sym = cfg->urr_sym;
   cnf_set_der(s, cfg->der);
   cnf_set_cond(s, cfg->cond);
   cnf_set_bce(s, cfg->bce);
@@ -3876,6 +3888,9 @@ static int fof_clausal_prepass_body(FolClause **cls, const u8 *ccnj, int ncl,
     s->ev_offset = cfg->ev_offset;
   }
   s->theory_flattening = cfg->theory_flattening && g_cli_tfa && !g_cli_tf1 && !g_cli_thf;
+  if (g_cli_tfa && !g_cli_tf1 && !g_cli_thf) {
+    s->canc = cfg->canc;
+  }
   s->gve = cfg->gve;
   s->norm_ineq = cfg->norm_ineq;
   s->ev_keep = cfg->ev_keep;
@@ -3893,6 +3908,7 @@ static int fof_clausal_prepass_body(FolClause **cls, const u8 *ccnj, int ncl,
     s->vav_alpa = cfg->alpa;
     s->vav_fsr = cfg->vav_fsr;
     s->vav_thaw_fs = cfg->vav_thaw_fs;
+    s->vav_pick_fs = cfg->vav_pick_fs;
   }
   if (cfg->goal_tier >= 0) s->goal_tier = (u32)cfg->goal_tier;
   // --proof: keep backward-subsumed clauses printable and remember
@@ -4211,7 +4227,11 @@ static int fof_clausal_prepass_body(FolClause **cls, const u8 *ccnj, int ncl,
     u32 age = s2a_age == NULL ? 0u : (age_src < 0 ? 255u : s2a_age[age_src]);
     i32 queue_src = queue_original ? vm->v->u[i].src : i;
     u8 level = queue_levels == NULL || queue_src < 0 ? UINT8_MAX : queue_levels[queue_src];
-    vpp_trace_final(c, vm != NULL ? vm->num[i] : (u32)i + 1u, ccnj[i],
+    u8 goal = ccnj[i];
+    if (!goal && support != NULL && support[i]) {
+      goal = 1u;
+    }
+    vpp_trace_final(c, vm != NULL ? vm->num[i] : (u32)i + 1u, goal,
                     cfg->s2a_formula && s2a_age != NULL ? (int)age : -1,
                     queue_levels != NULL ? (int)level : -1);
     int theory_src = -1;
@@ -4226,13 +4246,13 @@ static int fof_clausal_prepass_body(FolClause **cls, const u8 *ccnj, int ncl,
     }
     cnf_set_queue_sine(s, level);
     cnf_set_input_age(s, age);
-    u8 active = active_axioms && !ccnj[i];
+    u8 active = active_axioms && !goal;
     i32 cid, original;
     u32 before = s->n;
     if ((s->theory_flattening || (s->norm_ineq && s->ev_mode == 0u)) && fol_arith_on()) {
-      cid = cnf_add_normalized_input(s, c, ccnj[i], active, &original);
+      cid = cnf_add_normalized_input(s, c, goal, active, &original);
     } else {
-      cid = active ? cnf_add_active_axiom(s, c) : cnf_add_clause_goal(s, c, ccnj[i]);
+      cid = active ? cnf_add_active_axiom(s, c) : cnf_add_clause_goal(s, c, goal);
       original = cid;
     }
     cnf_set_input_age(s, 0u);
@@ -4564,11 +4584,20 @@ static u8 fof_vpp_sos_axioms(const FofPpCfg *cfg) {
   return sos == FOF_SOS_ACTIVE_AXIOMS || sos == FOF_SOS_ACTIVE_ALL;
 }
 
+static u8 *fof_sos_units(FolClause **cls, int ncl);
+
 static int fof_clausal_prepass_once(FolClause **cls, const u8 *ccnj, int ncl,
                                     const u8 *sine_keep, u32 budget,
                                     const FofPpCfg *cfg, AtpStatus *st_out, const u8 *guessed) {
   if (!vpp_active(&cfg->vpp)) {
-    return fof_clausal_prepass_body(cls, ccnj, ncl, sine_keep, budget, cfg, st_out, NULL, guessed);
+    u8 *support = cfg->sos_units ? fof_sos_units(cls, ncl) : NULL;
+    if (cfg->sos_units && support == NULL) {
+      return 0;
+    }
+    int result = fof_clausal_prepass_body(cls, ccnj, ncl, sine_keep, budget, cfg,
+                                           st_out, NULL, guessed, support);
+    free(support);
+    return result;
   }
   u8 *cand = fof_vpp_candidates(ccnj, ncl, cfg->vpp.ss, guessed);
   if (cand == NULL) {
@@ -4628,7 +4657,7 @@ static int fof_clausal_prepass_once(FolClause **cls, const u8 *ccnj, int ncl,
       dropped += sine_keep[i] == 0u;
     }
     FofVppMap vm = { vsrc, vnum, dropped, &v, cls, ncl };
-    r = fof_clausal_prepass_body(vcls, vccnj, (int)v.n, NULL, budget, cfg, st_out, &vm, guessed);
+    r = fof_clausal_prepass_body(vcls, vccnj, (int)v.n, NULL, budget, cfg, st_out, &vm, guessed, NULL);
   }
   free(vcls);
   free(vccnj);
@@ -6015,6 +6044,70 @@ static u8 *fof_goal_predicate_cone(FolClause **cls, const u8 *ccnj, int ncl) {
   }
   fprintf(stderr, "FindProof: goal predicate cone: %d/%d clause(s)\n", selected, ncl);
   return keep;
+}
+
+// Look below the atom, since a propositional letter is not an individual.
+// Count only input symbols. Skolem constants are local to the clausifier.
+static u8 fof_sos_constant(Term t, u8 *seen, u8 collect, u32 depth) {
+  if (term_tag(t) != TAG_CTR || depth > 128u) {
+    return 0u;
+  }
+  u32 n = term_ctr_n(t);
+  if (!n && depth) {
+    int k = pc_ix_of(term_ext(t));
+    if (k >= 0) {
+      if (collect) {
+        seen[k] = 1u;
+      }
+      return seen[k];
+    }
+  }
+  for (u32 j = 0u; j < n; j++) {
+    if (fof_sos_constant(term_ctr_at(t, j), seen, collect, depth + 1u) && !collect) {
+      return 1u;
+    }
+  }
+  return 0u;
+}
+
+// Extra support controls admission only. Keep the original goal mask for
+// relevance, ordering, ages and proof provenance. No transitive expansion.
+static u8 *fof_sos_units(FolClause **cls, int ncl) {
+  if (g_oe_nform <= 0 || g_oe_form[g_oe_nform - 1].clause_end != ncl) {
+    return NULL;
+  }
+  u8 *seen = calloc((size_t)pc_nsyms + 1u, 1u);
+  u8 *add = calloc((size_t)ncl + 1u, 1u);
+  if (seen == NULL || add == NULL) {
+    free(seen);
+    free(add);
+    return NULL;
+  }
+  for (int pass = 0; pass < 2; pass++) {
+    for (int i = 0, c = 0; i < g_oe_nform; i++) {
+      const FofInputRecord *r = &g_oe_form[i];
+      if ((i & 255) == 0) {
+        cli_fe_check("set of support");
+      }
+      if (fof_sine_generated(i) ||
+          (pass ? !r->vampire_axiom : !r->seed || r->assumption)) {
+        c = r->clause_end;
+        continue;
+      }
+      for (; c < r->clause_end; c++) {
+        const FolClause *cl = cls[c];
+        if (!pass) {
+          for (u32 j = 0u; j < cl->n_lits; j++) {
+            fof_sos_constant(cl->lits[j].atom, seen, 1u, 0u);
+          }
+        } else if (cl->n_lits == 1u && !cl->lits[0].sign && !(g_oe_nmdef && g_oe_nmdef[c])) {
+          add[c] = fof_sos_constant(cl->lits[0].atom, seen, 0u, 0u);
+        }
+      }
+    }
+  }
+  free(seen);
+  return add;
 }
 
 static int fof_clausal_prepass(FolClause **cls, const u8 *ccnj, int ncl,
@@ -7762,6 +7855,9 @@ static void tp_fof_load(TpProblem *tp, const char *text) {
     int rec_ix = -1;
     if (g_prov_on) {
       rec_ix = prov_rec_new(body, nm_len, rolebuf, fbuf, rec_is_cnf);
+      if (rec_ix >= 0) {
+        g_prov_rec[rec_ix].input = n_rec + 1u;
+      }
     }
     PcParse scope;
     Term f = pc_parse_formula(fbuf, &scope);

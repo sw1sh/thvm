@@ -197,7 +197,7 @@ static void cnf_otter_sync(CnfState *s);
 static u32 cnf_ueq_dirs_mode(const CnfState *s, Term atom, u8 mode);
 static void cnf_idx_sub_insert(CnfState *s, u32 id);
 static void cnf_retire(CnfState *s, u32 i);
-static u8 cnf_thaw_subsumed(CnfState *s, u32 id);
+static u8 cnf_recheck_subsumed(CnfState *s, u32 id, u8 pick);
 static void cnf_flush_deferred(CnfState *s);
 static void cnf_empty_derived(CnfState *s, FolClause *c, FolInference rule,
                               u32 parent_a, u32 parent_b);
@@ -2018,11 +2018,11 @@ static u8 cnf_aset_subset(const CnfState *s, u32 x, u32 y) {
 }
 
 // Every guard of set x TRUE in the current model (cached per model).
-static u8 cnf_aset_active(CnfState *s, u32 x) {
+static u8 cnf_aset_active(const CnfState *s, u32 x) {
   if (x == 0u) {
     return 1u;
   }
-  CnfAsets *a = &s->asets;
+  const CnfAsets *a = &s->asets;
   if (a->act_epoch[x] == s->model_epoch + 1u) {
     return a->act[x];
   }
@@ -2542,7 +2542,7 @@ static void cnf_model_changed(CnfState *s, u8 have_model) {
     }
     if (!cnf_is_active(s, id)) { s->parked[keep++] = id; continue; }
     if (s->vav_thaw_fs && s->vav_on && s->avatar_on && have_model && !s->discount &&
-        !s->cguard[id] && !(s->cindexed[id] & 2u) && cnf_thaw_subsumed(s, id)) {
+        !s->cguard[id] && !(s->cindexed[id] & 2u) && cnf_recheck_subsumed(s, id, 0u)) {
       s->cstale[id] = 0u;
       continue;
     }
@@ -6054,19 +6054,25 @@ static u8 cnf_is_subsumed_ex(const CnfState *s, const FolClause *c,
 }
 
 // Splitter.cpp:1625-1645 returns unfrozen clauses to unprocessed.
-// Keep the stale bit until after the check to exclude self and peers
-// still waiting to return. Discount already checks on selection.
-static u8 cnf_thaw_subsumed(CnfState *s, u32 id) {
+// Returning clauses are still stale. Selected clauses are picked but
+// not yet active. Requesting a witness excludes both from the match.
+static u8 cnf_recheck_subsumed(CnfState *s, u32 id, u8 pick) {
   CnfClauseSig sig;
   cnf_stored_sig(s, id, &sig);
-  u32 side = FOL_NO_PARENT;
-  cnf_fsub_find(s, s->clauses[id], s->cassume[id], 0u, NULL, &sig, &side);
+  u32 side = FOL_NO_PARENT, extra = FOL_NO_PARENT;
+  cnf_fsub_find(s, s->clauses[id], s->cassume[id], pick == 2u, &extra, &sig, &side);
   if (g_cnf_late) {
     s->status = ATP_ABORTED;
-    return 0u;
+    return pick != 0u;
   }
   if (side == FOL_NO_PARENT) {
-    return 0u;
+    if (extra == FOL_NO_PARENT || !cnf_park_by(s, id, extra)) {
+      return 0u;
+    }
+    if (cnf_vav_tracing()) {
+      fprintf(stderr, "[TG] pick-park: id:%u side:%u step:%u\n", id, extra, s->step);
+    }
+    return 1u;
   }
   cnf_retire(s, id);
   if (s->clauses[id] != NULL) {
@@ -6074,9 +6080,21 @@ static u8 cnf_thaw_subsumed(CnfState *s, u32 id) {
   }
   cnf_retired_by(s, id, side, FOL_NO_PARENT);
   if (cnf_vav_tracing()) {
-    fprintf(stderr, "[TG] thaw-subsumed: id:%u side:%u step:%u\n", id, side, s->step);
+    fprintf(stderr, "[TG] %s-subsumed: id:%u side:%u step:%u\n",
+            pick ? "pick" : "thaw", id, side, s->step);
   }
   return 1u;
+}
+
+// Otter adds each generated child immediately. By selection time a later
+// sibling with fewer assumptions can now subsume an earlier child.
+static u8 cnf_vav_pick_subsumed(CnfState *s, u32 id) {
+  if (!s->vav_pick_fs || !s->vav_on || s->avatar_on != 1u || s->discount ||
+      s->fs_off || !s->cassume[id] || s->cguard[id] || !s->cpicked[id] ||
+      (s->cindexed[id] & 2u) || s->cstale[id] || !cnf_is_active(s, id)) {
+    return 0u;
+  }
+  return cnf_recheck_subsumed(s, id, s->vav_pick_fs);
 }
 
 static u8 cnf_is_subsumed(const CnfState *s, const FolClause *c,
@@ -6336,6 +6354,11 @@ static FolClause *cnf_arith_eval(const CnfState *s, const FolClause *c, u8 *taut
       d = fol_ar_offset(c, s->ev_offset);
     }
     *rule = FOL_INF_POLYEVAL;
+  }
+  // Saturation/SaturationAlgorithm.cpp:1753-1779 runs force after evaluation.
+  if (!*taut && !d && s->canc == 1u) {
+    d = fol_arith_cancel(c);
+    *rule = FOL_INF_CANCEL;
   }
   return d;
 }
@@ -7539,7 +7562,8 @@ static u8 cnf_flattened(const CnfState *s, FolInference rule, u32 parent) {
     return 0u;
   }
   while (parent != FOL_NO_PARENT &&
-         (rule == FOL_INF_GVE || rule == FOL_INF_NORM_INEQ || cnf_folded_input(s, rule, parent))) {
+         (rule == FOL_INF_GVE || rule == FOL_INF_CANCEL || rule == FOL_INF_NORM_INEQ ||
+          cnf_folded_input(s, rule, parent))) {
     rule = s->trace[parent].rule;
     parent = s->trace[parent].parent_a;
   }
@@ -11290,14 +11314,40 @@ static u8 cnf_urr_lift(CnfState *s, FolLit lit, CnfUrrUnit *side, u32 *tries, u3
 static FolClause *cnf_urr_resolve(CnfState *s, const FolClause *base, u32 li,
                                   const FolClause *unit, u32 uid, CnfUrrUnit *side, u32 *tries) {
   *side = (CnfUrrUnit){.id = uid};
-  if (cnf_urr_arg0_clash(base->lits[li].atom, unit->lits[0].atom)) {
-    if (!s->urr_tags || !cnf_urr_lift(s, base->lits[li], side, tries, uid) || !*tries) {
-      return NULL;
+  Term a = base->lits[li].atom, b = unit->lits[0].atom;
+  u8 clash = cnf_urr_arg0_clash(a, b);
+  if (!clash && *tries) {
+    (*tries)--;
+    FolClause *out = fol_resolve(base, li, unit, 0u);
+    if (out) {
+      return out;
     }
-    unit = side->lift[1];
   }
-  (*tries)--;
-  return fol_resolve(base, li, unit, 0u);
+  // Vampire 5.0.1 Indexing/LiteralSubstitutionTree.hpp:90-103 queries
+  // equalities both ways. In explicit urr=on retry failed pivots only.
+  if (s->urr_sym && s->urr_mode == 3u && *tries && fol_atom_is_eq(a) && fol_atom_is_eq(b) &&
+      term_ext(a) == term_ext(b)) {
+    Term args[] = {term_ctr_at(b, 1u), term_ctr_at(b, 0u)};
+    u8 compatible = 1u;
+    for (u32 j = 0u; j < 2u; j++) {
+      Term x = term_ctr_at(a, j);
+      if (term_tag(x) == TAG_CTR && term_tag(args[j]) == TAG_CTR && term_ext(x) != term_ext(args[j])) {
+        compatible = 0u;
+        break;
+      }
+    }
+    if (compatible) {
+      (*tries)--;
+      FolLit reversed = {term_new_ctr(term_ext(b), args, 2u), unit->lits[0].sign};
+      FolClause tmp = {&reversed, 1u};
+      return fol_resolve(base, li, &tmp, 0u);
+    }
+  }
+  if (clash && s->urr_tags && *tries && cnf_urr_lift(s, base->lits[li], side, tries, uid) && *tries) {
+    (*tries)--;
+    return fol_resolve(base, li, side->lift[1], 0u);
+  }
+  return NULL;
 }
 
 static void cnf_urr_release(CnfUrrUnit *side) {
@@ -11770,6 +11820,41 @@ static u8 cnf_gve_cautious(CnfState *s, u32 id) {
   return redundant ? cnf_cautious_retire(s, id, first, FOL_INF_GVE) : s->clauses[id] == NULL;
 }
 
+// Vampire 5.0.1 Inferences/InferenceEngine.cpp:520-590. Each changed
+// literal must strictly decrease. Otherwise generate and keep the given.
+static u8 cnf_cautious_smaller(const CnfState *s, const FolClause *c, const FolClause *d) {
+  u8 smaller = 1u;
+  for (u32 i = 0u; i < c->n_lits; i++) {
+    if (d->lits[i].atom == c->lits[i].atom) {
+      continue;
+    }
+    KboCmp cmp = s->vq_lit ? cnf_vlit_cmp(s, &d->lits[i], &c->lits[i])
+                           : cnf_lit_cmp(s, &d->lits[i], &c->lits[i]);
+    if (cmp != KBO_LT) {
+      smaller = 0u;
+      break;
+    }
+  }
+  return smaller;
+}
+
+// Saturation/SaturationAlgorithm.cpp:1527-1537 puts cautious
+// cancellation between polynomial evaluation and Gaussian elimination.
+static u8 cnf_cancel_cautious(CnfState *s, u32 id) {
+  if (s->canc != 2u || !fol_arith_on() || !s->clauses[id]) {
+    return 0u;
+  }
+  u32 first = s->n;
+  u64 mark = HEAP_NEXT, gc_snap = gc_count(), kbo_snap = cnf_kbo_call_count();
+  FolClause *d = fol_arith_cancel(s->clauses[id]);
+  u8 smaller = d && cnf_cautious_smaller(s, s->clauses[id], d);
+  if (d) {
+    cnf_consider(s, d, FOL_INF_CANCEL, id, FOL_NO_PARENT);
+  }
+  cnf_reclaim_consider(s, first, mark, gc_snap, kbo_snap);
+  return smaller ? cnf_cautious_retire(s, id, first, FOL_INF_CANCEL) : s->clauses[id] == NULL;
+}
+
 static u8 cnf_ev_cautious(CnfState *s, u32 id) {
   if ((s->ev_mode != 2u && s->ev_mode != 3u) || !fol_arith_on() || s->clauses[id] == NULL) {
     return 0u;
@@ -11789,18 +11874,7 @@ static u8 cnf_ev_cautious(CnfState *s, u32 id) {
     cnf_reclaim_consider(s, first, mark, gc_snap, kbo_snap);
     return 0u;
   }
-  u8 smaller = 1u;
-  for (u32 i = 0u; i < c->n_lits; i++) {
-    if (d->lits[i].atom == c->lits[i].atom) {
-      continue;
-    }
-    KboCmp cmp = s->vq_lit ? cnf_vlit_cmp(s, &d->lits[i], &c->lits[i])
-                           : cnf_lit_cmp(s, &d->lits[i], &c->lits[i]);
-    if (cmp != KBO_LT) {
-      smaller = 0u;
-      break;
-    }
-  }
+  u8 smaller = cnf_cautious_smaller(s, c, d);
   cnf_consider(s, d, FOL_INF_POLYEVAL, id, FOL_NO_PARENT);
   cnf_reclaim_consider(s, first, mark, gc_snap, kbo_snap);
   return smaller ? cnf_cautious_retire(s, id, first, FOL_INF_POLYEVAL) : s->clauses[id] == NULL;
@@ -11909,6 +11983,11 @@ fn AtpStatus cnf_step(CnfState *s) {
     fprintf(stderr, "[TW] pick id=%u weight=%u guards=%u base=%u priority=%u\n",
             given_id, s->cweight[given_id], guards, s->cpri[given_id], cnf_selection_key(s, given_id));
   }
+  if (s->vav_pick_fs && cnf_vav_pick_subsumed(s, given_id)) {
+    s->step++;
+    cnf_flush_deferred(s);
+    return s->status;
+  }
   if (cnf_arith_given(s, given_id)) {
     s->step++;
     cnf_flush_deferred(s);
@@ -11928,7 +12007,8 @@ fn AtpStatus cnf_step(CnfState *s) {
     }
     // Discount can expose new arithmetic after the input simplification.
     // In force mode trace the evaluation against the final rewrite.
-    if (s->ev_mode == 1u && given_id != selected && cnf_demod_arith(s, given_id)) {
+    if ((s->ev_mode == 1u || s->canc == 1u) && given_id != selected &&
+        cnf_demod_arith(s, given_id)) {
       s->step++;
       cnf_flush_deferred(s);
       return s->status;
@@ -12038,6 +12118,9 @@ fn AtpStatus cnf_step(CnfState *s) {
     return s->status;
   }
   u8 evaluated_away = cnf_ev_cautious(s, given_id);
+  if (!evaluated_away && s->status == ATP_RUNNING && s->canc == 2u) {
+    evaluated_away = cnf_cancel_cautious(s, given_id);
+  }
   if (!evaluated_away && s->status == ATP_RUNNING && s->gve == 2u) {
     evaluated_away = cnf_gve_cautious(s, given_id);
   }
@@ -12244,6 +12327,7 @@ fn u8 cnf_saturation_complete(const CnfState *s) {
       s->cnf_select != CNF_SELECT_MAXIMAL_NEG &&
       s->cnf_select != CNF_SELECT_ALL_NEG_LARGEST &&
       s->cnf_select != CNF_SELECT_VAMP_10 &&
+      s->cnf_select != CNF_SELECT_E_32 &&
       !cnf_vsel_complete(s) &&
       s->cnf_select != CNF_SELECT_VAMP_2) {
     return 0u;
@@ -12474,6 +12558,7 @@ static const char *cnf_rule_name(FolInference r) {
     case FOL_INF_CC:        return "theory tautology sat conflict";
     case FOL_INF_THI:       return "theory_instantiation";
     case FOL_INF_POLYEVAL:  return "polynomial_evaluation";
+    case FOL_INF_CANCEL:    return "cancellation";
     case FOL_INF_THEORY_FLATTENING: return "theory_flattening";
     case FOL_INF_NORM_INEQ: return "inequality_normalization";
     case FOL_INF_CONSTRAINED_RESOLUTION: return "constrained_resolution";

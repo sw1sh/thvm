@@ -8,8 +8,7 @@ typedef struct {
   int     n;
 } PcTffClausal;
 
-static int pc_tff_cl_read(PcTffCheck *check, const PcTffRecord *record, PcTffClausal *cl) {
-  I10Form *body = pc_tff_normalized(check, record->formula);
+static int pc_tff_cl_body(I10Form *body, PcTffClausal *cl) {
   if (!body) {
     return 0;
   }
@@ -26,6 +25,10 @@ static int pc_tff_cl_read(PcTffCheck *check, const PcTffRecord *record, PcTffCla
     cl->lit[i] = part->lit;
   }
   return i10_free(body).n == cl->vars.n;
+}
+
+static int pc_tff_cl_read(PcTffCheck *check, const PcTffRecord *record, PcTffClausal *cl) {
+  return pc_tff_cl_body(pc_tff_normalized(check, record->formula), cl);
 }
 
 static int pc_tff_cl_atom(I10Atom *a, I10Atom *b, I10Subst *subst) {
@@ -230,6 +233,9 @@ static int pc_tff_cl_superpose(const PcTffClausal *a, const PcTffClausal *b,
   return 0;
 }
 
+static int pc_tff_cl_unit_pivot(PcTffCheck *check, const PcTffClausal *from,
+                                const PcTffClausal *after, int resolve);
+
 static int pc_tff_clausal(PcTffCheck *check, const PcTffRecord *record, PcTffClause *out) {
   const PcGt *src = record->source;
   if (record->role != PC_ROLE_PLAIN || record->definition || !record->formula ||
@@ -245,7 +251,7 @@ static int pc_tff_clausal(PcTffCheck *check, const PcTffRecord *record, PcTffCla
       (evaluate && !pc_tff_theory_arithmetic(parents->kid[1]))) {
     return 0;
   }
-  PcTffClausal from[2], after;
+  PcTffClausal from[2], after = {0};
   for (int i = 0; i < (evaluate ? 1 : 2); i++) {
     int id = pc_tff_checked_parent(check, parents->kid[i]);
     if (id < 0) {
@@ -258,13 +264,16 @@ static int pc_tff_clausal(PcTffCheck *check, const PcTffRecord *record, PcTffCla
   }
   PcTffClause candidate = {0};
   if (!pc_tff_prepare(check, record->formula, &candidate, 1) ||
-      !pc_tff_cl_read(check, record, &after)) {
+      (!(resolve && i10_is_false(record->formula)) && !pc_tff_cl_read(check, record, &after))) {
     return 0;
   }
   int valid = evaluate ? pc_tff_cl_evaluate(&from[0], &after) :
-              resolve ? (pc_tff_cl_resolve(&from[0], &from[1], &after) ||
-                         pc_tff_cl_resolve(&from[1], &from[0], &after)) :
+              resolve ? (after.n && (pc_tff_cl_resolve(&from[0], &from[1], &after) ||
+                                     pc_tff_cl_resolve(&from[1], &from[0], &after))) :
                         pc_tff_cl_superpose(&from[0], &from[1], &after);
+  if (!valid && !evaluate) {
+    valid = pc_tff_cl_unit_pivot(check, from, &after, resolve);
+  }
   if (valid) {
     *out = candidate;
   }

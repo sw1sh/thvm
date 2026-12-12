@@ -227,6 +227,7 @@ ATP_TESTS := \
   $(BIN)/test_atp_tff \
   $(BIN)/test_atp_thf \
   $(BIN)/test_atp_proof_leaves \
+  $(BIN)/test_atp_proof_structure \
   $(BIN)/test_atp_fmb \
   $(BIN)/test_atp_epr \
   $(BIN)/test_atp_saturation \
@@ -242,6 +243,7 @@ ATP_TESTS := \
   $(BIN)/test_wpo \
   $(BIN)/test_atp_wpo \
   $(BIN)/test_fol \
+  $(BIN)/test_fol_urr_equality \
   $(BIN)/test_fol_ac_cancel \
   $(BIN)/test_vampire_pp \
   $(BIN)/test_cdcl \
@@ -616,7 +618,7 @@ $(BIN)/test_atp_thf: tests/atp/test_atp_thf.c tools/thvm_atp_cli.c tools/proof_c
 # FindProof --proof's leaves: a unit the front end derived cites its
 # derivation, never the problem file (tests/atp/data/fof/), over the
 # FindProof TU with its main renamed (FINDPROOF_LIB).
-$(BIN)/test_atp_proof_leaves: tests/atp/test_atp_proof_leaves.c tools/thvm_atp_cli.c tools/proof_check.c $(wildcard tools/atp_cli/*.c tools/atp_cli/*.h) tests/atp/test_atp_wolfram_bench.c $(SRC) | $(BIN)
+$(BIN)/test_atp_proof_leaves $(BIN)/test_atp_proof_structure: $(BIN)/test_%: tests/atp/test_%.c tools/thvm_atp_cli.c tools/proof_check.c $(wildcard tools/atp_cli/*.c tools/atp_cli/*.h) tests/atp/test_atp_wolfram_bench.c $(SRC) | $(BIN)
 	$(CC) $(CFLAGS) $(TEST_DEFINES) $(ATP_DEFINES) \
 	  -DTHVM_ATP_AC -DATP_MNF \
 	  -o $@ $< $(TEST_LDFLAGS)

@@ -1,0 +1,36 @@
+% TPTP Axioms/DAT002=1.ax, [PW06] collection problem and axioms.
+tff(count_type,type,
+    count: collection > $int ).
+
+tff(ax1,axiom,
+    ! [X6: collection] : $greatereq(count(X6),0) ).
+
+tff(ax2,axiom,
+    ! [X7: collection] :
+      ( ( X7 = empty )
+    <=> ( count(X7) = 0 ) ) ).
+
+tff(ax3,axiom,
+    ! [X8: $int,X9: collection] :
+      ( ~ in(X8,X9)
+    <=> ( count(add(X8,X9)) = $sum(count(X9),1) ) ) ).
+
+tff(ax4,axiom,
+    ! [X10: $int,X11: collection] :
+      ( in(X10,X11)
+    <=> ( count(add(X10,X11)) = count(X11) ) ) ).
+
+tff(ax5,axiom,
+    ! [X12: $int,X13: collection] :
+      ( in(X12,X13)
+    <=> ( count(remove(X12,X13)) = $difference(count(X13),1) ) ) ).
+
+tff(ax6,axiom,
+    ! [X14: $int,X15: collection] :
+      ( ~ in(X14,X15)
+    <=> ( count(remove(X14,X15)) = count(X15) ) ) ).
+
+tff(ax7,axiom,
+    ! [X16: $int,X17: collection] :
+      ( in(X16,X17)
+     => ( X17 = add(X16,remove(X16,X17)) ) ) ).

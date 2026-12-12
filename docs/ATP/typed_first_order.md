@@ -170,19 +170,47 @@ the tag base is `tag_sortN`. The index counts all nonmonotonic sorts
 in discovery order, starting at one. Erasure and strict replay share
 the allocation of fresh tags. Original names can contain the brackets
 and function signature punctuation used by the array problems, and
-embedded dollar signs such as those in `'fun_app$e'`. Leading dollar
-signs remain reserved. Generated proof names still require plain words.
-Names with escapes remain outside this replay path.
+embedded dollar signs such as those in `'fun_app$e'`. A quoted
+uninterpreted symbol beginning with a dollar sign must remain quoted.
+Built-in sorts, predicates and arithmetic operations stay reserved.
+Names beginning with `int_` may be uninterpreted only in the absence
+of arithmetic. The checker compares full original names of up to
+4096 bytes. Generated proof names still require plain words. Names with
+escapes remain outside this replay path. See
+`tests/atp/native_tf0_quoted_sort.sh`.
 
 The original problem can be larger than the proof. The checker allows
-2048 original records (declarations included) and 32768 formula and
-term nodes for the original type check, with depth below 256.
+49152 original records including declarations and 2097152 formula and
+term nodes for erased replay. Direct typed lifting retains limits of
+2048 original records and 32768 nodes. Depth must stay below 256
+for direct input and 640 for erased input and its proof signature.
+The signature traversal processes up to 4096 leading universal binders
+iteratively. Each binder consumes one node.
 The checker reads the entire input before any premise selection,
 including formulas absent from the certificate. This includes checking
 both operands of exclusive disjunction. An erased certificate may use
 up to 40960 steps, 1024 signature symbols in addition to AVATAR names
 and 524288 nodes in the signature traversal. The higher-order helper
 and direct typed lifting retain the 512-step limit.
+
+An erased proof involving both real and integer sorts may use a
+restricted set of purely first-order transformations and resolution.
+No interpreted arithmetic rule is available on that path. The checker
+keeps the encodings of the two sorts separate. ITP314_1 uses this
+case. SWW068_1 exercises a prefix with 2110 binders. See
+`tests/atp/native_tff_large_order.sh`.
+
+For a direct axiom refutation such as ARI749_1, a separate path keeps
+the entire original signature sorted. It accepts up to 512 originals
+and 64 proof records. Each cited formula must use integer or declared
+user sorts. Other formulas, including those over the reals, must still
+typecheck. A normalization may eliminate a nonrecursive existential
+definition by capture-free substitution. Integer order steps check
+asymmetry, translation by the same addend, the discrete successor law
+and exact ground sums. To close a proof from `![X:$int]: $less(K,X)`,
+the checker instantiates the variable at the cited integer K.
+`tests/atp/native_tff_shift_order.sh` exercises the proof and changes
+to its original declarations, witnesses and order laws.
 
 HWV051_5 and HWV051_6 split a wide disjunction into 34 clauses linked by 33 names.
 The checker groups naming clauses by their Skolemized parent and
@@ -246,6 +274,25 @@ from making `tag(X)` heavier than a much larger application. The
 erasure table identifies those symbols. A user function named
 `tag_user` keeps its ordinary weight. The separate maximum-zero
 option still runs last. See `tests/atp/atp_inproc_tag_weight.sh`.
+
+With `urr=3`, `urr_sym=1` retries a failed unit-resulting resolution
+pivot on an equality with the unit's arguments reversed. Both
+equations must have the same equality symbol. Each orientation
+uses the same budget and its own variable renaming. A successful
+inference still cites the unmodified premises. Without the option,
+the resolver keeps its ordinary matching order. The CSR311_1 shape
+in `tests/atp/atp_inproc_urr_sym.sh` switches from superposition to
+two resolutions. `tests/atp/test_fol_urr_equality.c` checks both
+directions of lookup and exhaustion of the budget.
+
+A direct mixed-sort proof can introduce witnesses for a negated
+universal goal and close against an instantiated axiom. Replay
+checks the fresh witness types and the entire ground substitution,
+allows symmetry in disequality clausification and requires a
+complementary pair of units at the last resolution. The final
+inference must cite the witness unit. Mixed-sort replay requires
+lower-case word labels and valid quoted escapes to keep references
+unambiguous. See `tests/atp/native_tff_mixed_unit.sh`.
 
 On these lanes, `urr_tags=1` lets unit-resulting resolution (URR)
 resolve a positive `tag(X) = tag(Y)` against a ground `a != b` when
@@ -349,10 +396,29 @@ contains a symbol it cannot recover. At the command line,
 input signature in the proof text. The in-process proof uses the
 signature of the given problem and declares the new witnesses.
 
+A typed certificate with a one-level mixed signature can use declared
+predicate arguments of other sorts while all proof binders and equations
+remain integer-valued. This profile checks at most 128 original and 128
+proof records. Normalized inequalities must preserve the exact difference
+of their two sides under the same binder renaming. A ground weakening may
+remove one positive unit. Skolemisation introduces two fresh constants
+and lifts one independent universal literal. Parallel demodulation checks
+each changed predicate argument in the same equality direction. See
+`tests/atp/native_tff_ring_predicates.sh` for SWX100_1 and its controls.
+
 For an untyped AVATAR certificate over a monomorphic typed original,
 strict replay can instead reconstruct the erased leaves. The supported
-profile requires a single input file with explicit declarations, ordinary
-sorts and integer arithmetic. The checker validates the original signature,
+profile requires explicit declarations, ordinary sorts and integer arithmetic.
+It accepts a direct input or a typed problem with whole, one-level includes.
+Strict original loading requires complete reads of regular files. The root
+problem and all included files share 64 MiB with at most 512 includes.
+Repeated includes consume this allowance before any duplicate records
+are combined. The same budget applies when an erased proof requires the
+ordinary recursive include reader. Individual replay profiles may impose
+smaller limits. See `tests/atp/native_tff_include_limits.sh`.
+An unread or selected include, a nested directive, conflicting records
+with the same name, a duplicate within one file or an embedded NUL
+rejects the latter path. The checker validates the original signature,
 binders and operand sorts before repeating arithmetic normalization and
 tag analysis. It compares each file citation with its erased source up to
 bound-variable renaming. A generated fixed-point equation must use the tag
@@ -371,6 +437,14 @@ matches up to variable renaming and literal order. The final Boolean
 conflict uses only the cited split and contradiction clauses. The checker
 abstains on unsupported inputs or steps. The saved SWW602_2 certificate
 and mutation controls run with `tests/atp/native_tff_sww.sh`.
+
+For an untagged integer domain, a ground equation introduced as a theory
+axiom must evaluate to equal integers on both sides. A cited evaluation
+inside an ordinary predicate can replace a closed arithmetic expression
+with its exact numeral. It must preserve the predicate, polarity, argument
+positions, surrounding symbols and the other literals. The two-inclusion
+event calculus case in `tests/atp/atp_inproc_csr311.sh` exercises both
+rules, checks the final AVATAR conflict and mutates both the input and proof.
 
 The translation keeps its term and formula nodes in an arena of their own
 and frees it once the erased text is written: the clausal search (which
@@ -718,6 +792,20 @@ AVATAR hands to an SMT solver, a decision procedure):
    later resolution produces `marked($sum(a,1))`. Mode 0 (`simple`) is
    the default.
 
+   The isolated lane setting `canc=1` cancels equal factors across both
+   sides of a comparison after evaluation. It keeps separate summands,
+   pairs like monomials by coefficient, and chooses the residual side
+   using exact numeric precedence. In `canc=2` the prover generates the
+   simplified clause at activation. It retires the original only if every
+   changed literal decreases and the child survives under the same branch
+   assumptions. The default `canc=0` disables both paths. The implementation
+   follows Vampire 5.0.1 `Inferences/Cancellation.cpp` and uses the native
+   term order. It declines unsupported factors, arithmetic overflow and
+   input exceeding the polynomial size bounds. Ground integer replay checks
+   that the same nonzero polynomial disappeared on each side and that
+   the signs and other literals survive. See
+   `tests/atp/atp_inproc_cancellation.sh`.
+
    For an integer-only lane with `ev=1`, the opt-in setting
    `ev_offset=1` cancels numeric offsets in positive unit equations
    after both sides have reached polynomial normal form. It rewrites
@@ -754,9 +842,65 @@ AVATAR hands to an SMT solver, a decision procedure):
    it can also remove the positive comparison and must account for each
    remaining literal in order. See `tests/atp/atp_inproc_irreflexive.sh`.
 
-   In an isolated monomorphic arithmetic lane,
+   With `tfa_descent=1`, a monomorphic arithmetic lane can select premises
+   before sort erasure. For a measure `m` in the goal, an equation
+   `m(f(...,X,...)) = m(X) - k` with a positive integer `k` adds `f`
+   to the goal vocabulary. The equivalent sum with a negative constant
+   also qualifies. The filter keeps hypotheses and formulas with no
+   other user symbols. All original formulas undergo type checking.
+   Without a match, or with the default `tfa_descent=0`, this filter
+   leaves the input intact. A pruned search may prove a refutation but
+   cannot report satisfiability. This selector runs separately from SInE.
+
+   The DAT043_1 test in `tests/atp/atp_inproc_descent.sh` derives three
+   successive lower bounds from a membership law and a decrement equation.
+   Mixed integer replay binds the conjecture and cited axioms by source,
+   name, role and complete typed formula. Two included axiom files use
+   the same names. A matching formula must be unique. This path accepts
+   only whole, one-level includes and validates the fresh witnesses,
+   conjunctive normal form steps, sorted unifiers, equality replacements
+   and guarded integer offsets. Component variables must be disjoint when
+   expanding an AVATAR split. The final conflict is checked from the
+   cited split and contradiction clauses. The separate erased integer
+   decrement controls are in `tests/atp/native_tff_decrement.sh`.
+
+   Erased typed proofs can cite quoted original record names containing
+   hyphens. The checker compares the full record name and the reconstructed
+   formula. The regression `tests/atp/native_tff_quoted_source.sh` checks
+   that a citation with a hyphen remains distinct from an underscore name.
+
+   For an isolated non-arithmetic TF0 lane, `tf0_projection=1` extends
+   the goal vocabulary with projections of its constructors. A positive
+   unit `p(c(X,Y)) = X` in either orientation adds `p` if `c` occurs in
+   the goal or a hypothesis. The arguments of `c` must be variables.
+   The filter keeps formulas whose user symbols all belong to this set.
+   It leaves the input intact if no such projection exists. All formulas
+   still undergo type checking, and a pruned lane cannot certify a model.
+   This option is separate from SInE and off by default. See
+   `tests/atp/atp_inproc_tf0_projection.sh`.
+
    `THVM_TPTP_LANE=cfg:tfa_fsine=1/2/0/0,...` applies SInE premise
-   selection before sort erasure. The fields give tolerance, depth,
+   selection before sort erasure on an isolated typed lane.
+   This covers TF0, monomorphic arithmetic and non-arithmetic TF1,
+   including TX1. For polymorphic input the reader checks every
+   formula and retains each selected formula with its generated
+   definitions. A nested `$ite` or `$let` does not consume extra
+   selection levels. Polymorphic arithmetic and arithmetic-only
+   transforms on TF1 remain unsupported by this option.
+   See `tests/atp/atp_inproc_tf1_fsine.sh`.
+
+   Strict erased replay for non-arithmetic TX1 with single nullary
+   `$let` bindings reconstructs the complete source in its original
+   order, including filtered premises. Each cited ground helper must
+   match a regenerated definition with the same fresh symbol and both
+   branches of any conditional. Only original formulas can appear in
+   `file` citations. Ground equality conflicts are checked by closing
+   the complements of their literals under congruence. Replay still
+   requires checked component assumptions and a final contradiction.
+   `tests/atp/native_tx1_erased.sh` takes the checker and a directory
+   with the ITP267_4 support proof and its full input.
+
+   The fields give tolerance, depth,
    generality and a required zero for include filtering because the
    reader has flattened includes. The default `tfa_fsine=0` leaves
    all records in place. Use only one premise selector per lane.
@@ -776,6 +920,9 @@ AVATAR hands to an SMT solver, a decision procedure):
    The regression `tests/atp/atp_inproc_tfa_fsine.sh` takes the
    in-process solver, checker and optionally the path to SWW662_2.p
    from the TPTP v10.0.0 problem library.
+   The regression `tests/atp/atp_inproc_tf0_fsine.sh` checks pruning,
+   strict replay against the original TF0 input, and refusal to report
+   a model of only the selected premises as a model of that input.
 
    In simple evaluation (`ev=0`), the opt-in `ev_keep=1` retains
    non-ground positive unit equations that arithmetic proves true
@@ -1072,6 +1219,193 @@ AVATAR hands to an SMT solver, a decision procedure):
    another in the merged model below, so a literal that would read a term
    in a second sort is left out of the rows.
 
+   For a single ground arithmetic conjecture, the printer can replace
+   the original literal with `$true` in the file record. Strict replay
+   checks the cited original's role and name, then evaluates that literal
+   independently with exact fractions. It accepts equality, disequality
+   and the four order comparisons, with optional negation. Terms may
+   use `$sum`, `$difference`, `$product` and `$uminus` on integers, rational
+   numerals or finite real decimals of a single sort. Mixed sorts,
+   exponent notation, more than 64 term nodes, term paths longer than
+   12 nodes and arithmetic overflow give `Unknown`.
+
+   This profile requires exactly six records. After the file record,
+   `negated_conjecture`, `nnf_transformation`, `skolemisation`,
+   `cnf_transformation` and `evaluation` must each cite the preceding
+   record and conclude `$false` with the expected role and status. No
+   witness or auxiliary premise is allowed. The proof identifies the
+   conjecture by its file and name, so a replacement literal that is
+   itself true under that name also has a valid fold. See
+   `tests/atp/native_tff_early_fold.sh`.
+
+   A four-record certificate can establish one existential equation or
+   strict `$less` comparison. The input must bind one or two distinct
+   variables of one arithmetic sort, all used. The `theory_normalization`
+   record cites the original file and conjecture. It must preserve the
+   relation, argument order, binders and expression tree, except that
+   one closed side may become a numeral of exactly the same sort and
+   value. The `negated_conjecture` record negates that result unchanged.
+   The `instantiation` record supplies one numeral per binder in order.
+   Each occurrence must have exactly the stated replacement. Only a
+   ground instance whose positive literal evaluates to true justifies
+   `evaluation` to `$false` from its negation. The same arithmetic and
+   size limits apply as for the six-record check.
+
+   The typed source reader recognizes a signed rational numeral with
+   a positive denominator in the value position of an instantiation
+   binding. This leaves names, citations and untyped annotations
+   unchanged. See `tests/atp/native_tff_fold_witness.sh`.
+
+   A universal equation over one arithmetic variable may normalize to
+   `$true` when its difference has zero slope and zero constant term.
+   The checker requires an explicit `theory_normalization` citation and
+   checks the same five subsequent records as for a ground fold. It
+   uses exact fractions for both coefficients and refuses products of
+   two variable-containing terms.
+
+   For an implication that normalizes to `~ A | A`, the checker verifies
+   each original atom independently. A declared unary predicate must
+   have two ground applications whose arguments evaluate to the same
+   displayed numeral of its domain. For a universally quantified
+   implication between equations, each equation must have nonzero
+   slope and the displayed numeral must be its exact root. This proves
+   both equations equivalent to the printed equality without any
+   rounding or division. The negation introduces a single declared
+   Skolem constant only in the quantified case. The binding, signed
+   conjunction, two separate unit projections and resolution to
+   `$false` must match their cited records. See
+   `tests/atp/native_tff_scalar.sh`.
+
+   A closed Boolean quantifier prefix can also produce a direct file
+   record containing `$true`. For this monomorphic fragment of first-order
+   logic with Boolean terms (FOOL), strict replay evaluates the original
+   over both values of every `$o` binder. It checks every branch, including
+   branches that do not affect the truth value. Boolean variables can
+   appear as formulas and nested formulas as operands of Boolean equality
+   or disequality. Conjunction, disjunction, negation, implication and
+   equivalence are supported. The same six records and direct file
+   citation are required as for a ground fold.
+
+   This profile allows up to eight simultaneous variables, 32 levels
+   of formulas and 16384 formula visits. It rejects free or shadowed
+   variables, other sorts, user symbols and declarations. It does not
+   handle polymorphic input. See `tests/atp/native_txf_boolean.sh`.
+
+   A separate ground profile accepts Boolean propositions and unary
+   predicates on propositions. For a declared proposition `A` and a
+   predicate `P`, the file record must expand `P(A)` into
+   `(A & P(tt)) | (~A & P(ff))`. The two fresh constants stand for
+   the true and false arguments. They may occur only there and in
+   derived literals. The original must have a single conjecture and
+   two to eight distinct declarations of type `$o` or `$o > $o`.
+
+   The checker verifies the exact case split, negation, negation
+   normal form and unchanged ground Skolemization. A cited conjunct
+   or distribution over a disjunction can justify a unit or binary
+   clause. Resolution must consume a complementary pair and preserve
+   the remaining literal, ending with two complementary units. All
+   records must contribute to that contradiction. The limit is 32
+   records. See `tests/atp/native_txf_expand.sh`.
+
+   A ground equation between two compositions of unary Boolean
+   functions can have an erased first-order certificate. The checker
+   traverses both sides from the inner applications outward, starting
+   on the left. Each internal application gets its own fresh Boolean
+   predicate, defined by the exact case split above. The outermost
+   case splits must form the equivalence in the conjecture's file
+   record. This reconstructs the whole acyclic set of definitions
+   even when the proof prints a predicate before its definition.
+
+   Every definition must appear exactly once. The existing first-order
+   checker then verifies the negated conjecture, normal forms, named
+   clauses and resolution or AVATAR refutation. This path requires
+   one conjecture after 2 to 16 Boolean declarations. It allows up to
+   32 named applications and 1024 ground proof records, with a depth
+   limit of 64 and 8192 bytes per proof formula. See
+   `tests/atp/native_txf_composition.sh`.
+
+   For a predicate with one final Boolean argument the checker can
+   also expand each use into its true and false branches. A binary
+   conjunction or implication in this position gets a fresh definition
+   over exactly the surrounding individual binder, if any. This
+   equality-free fragment uses only `$i` and `$o`, at most four source
+   formulas and at most one universal individual variable per source.
+   The checker verifies the complete signature and every source formula,
+   reconstructs the definitions and file leaves, then checks the
+   clausification, resolution and AVATAR records. The regression driver
+   `tests/atp/native_txf_split.sh` covers both ground and quantified
+   definitions, changed types, attribution, branches and citations.
+
+   For a typed proof of a predicate universal over its final Boolean
+   argument, a nested input `![X:$o] : (P(a,X) => ~X)` evaluates to
+   `~P(a,tt)`. The checker reconstructs both branches of the enclosing
+   predicate and the two conjuncts of the goal. The proof uses a
+   private sort for the selectors and declares every split symbol.
+   The ground clauses and the final conflict go through the ordinary
+   AVATAR checks. See `tests/atp/native_txf_puz.sh`.
+
+   A typed clause proof can also use one declared individual sort
+   alongside uncited Boolean tautologies. Strict replay checks all
+   original declarations, arities, argument and result sorts, and
+   variable scopes. Each universally quantified Boolean axiom must
+   evaluate to true in the finite Boolean checker. Such axioms and
+   axioms with nested quantifiers cannot serve as proof premises.
+
+   For ordinary axioms and a single ground conjecture, the checker
+   requires direct file citations, the exact typed formulas up to
+   binder renaming and a refutation using the negated conjecture.
+   It checks negation normal form, unchanged ground Skolemization,
+   clause projection from a conjunction, resolution, unit equality
+   superposition into one predicate argument, ground unit demodulation
+   and closure by negative reflexivity. Each record must contribute
+   to the final empty clause.
+
+   This path supports up to 32 original records and 32 proof records,
+   arity three, four simultaneous variables, and three literals per
+   clause. An ordinary formula has a 256-node and 24-level budget.
+   See `tests/atp/native_txf_sorted.sh`.
+
+   For a ground equation whose left side applies an individual-valued
+   function to an equation over Boolean arguments, the checker derives
+   both truth cases directly from the original declarations and terms.
+   The proof may use the selectors `tt` and `ff` only as arguments of
+   the declared `$o > $i` functions. This profile also checks removal
+   of one duplicate literal by factoring or one reflexive disequality
+   by equality resolution. See `tests/atp/native_txf_eq.sh`.
+
+   Quantified propositional definitions may encode false as
+   `![B:$o] : B` or disjunction as
+   `![B:$o] : ((C => B) => ((D => B) => B))`. The latter always holds
+   at true and reduces to `~C => ~~D` at false. The checker verifies
+   the original definitions, their full equivalences and the forward
+   implications used for clausification. It checks each guarded clause
+   with one variable map, then the negated goal and its fresh ordered
+   tuple of one or two individual witnesses. Resolution, demodulation
+   and equality resolution reuse the sorted clause checker. The driver
+   `tests/atp/native_txf_seu.sh` covers both encodings and malformed
+   definitions, witnesses and dependent inferences.
+
+   For an erased proof over a first-order subset of a monomorphic
+   problem with Boolean arguments, the checker first type checks
+   every original declaration, quantifier and formula. This includes
+   Boolean variables, formulas as terms, both branches of a conditional
+   and scoped local constants. A local definition is checked outside
+   its own scope. Only its body can refer to the new constant.
+
+   Every cited formula must be ordinary first-order syntax. The
+   checker computes one conservative sort-tag assignment over all
+   ordinary formulas, then authenticates the exact cited projection,
+   including the original conjecture. Formulas that require Boolean
+   expansion cannot be cited through this route. The existing erased
+   checker validates the remaining derivation and the final conflict.
+
+   This path requires complete declarations and plain names. It
+   excludes arithmetic, polymorphism, tuple terms and parameterized
+   or simultaneous local definitions. The limits are 16384 input
+   records, 524288 syntax nodes, 64 active variables, 256 local
+   constants and 16 nested local bindings. See
+   `tests/atp/native_txf_projection.sh`.
+
    A ground integer `evaluation` can close a single signed `$less` unit
    with `$false` when both sides reduce to exact integers and the signed
    comparison is false. The record must cite the unit and the arithmetic
@@ -1079,7 +1413,24 @@ AVATAR hands to an SMT solver, a decision procedure):
 
    For a `theory_normalization` file citation, a ground comparison can
    move terms between sides if its sign and exact polynomial difference
-   are unchanged. Strict replay also recognizes an equality and its
+   are unchanged. A positive polynomial equation with zero on the
+   right can be normalized in a ground integer axiom or conjecture.
+   The checker compares the full signed polynomial on the left using
+   the original integer constants as atoms.
+
+   For an integer implication with universal premises, the checker
+   can retain those premises when negating the goal. The other
+   conjuncts must be ground literals or the negation of one universal
+   literal that uses a fresh declared Skolem constant. A subsequent
+   `instantiation` without explicit bindings must provide complete
+   instances of each premise in order. The checker recovers one list
+   of distinct ground integers or integer terms shared across the
+   premises, verifies every occurrence and preserves the remaining
+   ground conjuncts exactly. This covers up to four unary universal
+   premises, eight clauses per premise, 16 values and 64 resulting
+   conjuncts. See `tests/atp/native_tff_integer_groups.sh`.
+
+   Strict replay also recognizes an equality and its
    reversed complement as a ground arithmetic tautology. An ordinary
    superposition can rewrite one site of a ground positive equality
    using either orientation of a unit equation. The checker matches
@@ -1292,6 +1643,13 @@ AVATAR hands to an SMT solver, a decision procedure):
    the replacement as `inequality_normalization` with its parent and
    `theory(arithmetic)`. Strict typed replay checks that exact replacement.
 
+   For rationals and reals, both signs use `0 < R + (-L)` with the
+   original polarity. Either sign stays unchanged when the left operand
+   is already zero. The same opt-in gate applies. The erased checker
+   replays these steps for pure real inputs, including the zero, sum
+   and negation introduced by the rule. Rational and mixed real proofs
+   remain outside this check. See `tests/atp/native_tff_real_norm.sh`.
+
    The opt-in mode `norm_ineq=2` also evaluates the terms of each
    newly normalized input comparison before splitting, queueing or
    activating the clause. For example, the bounds `X < 0` and
@@ -1367,11 +1725,16 @@ AVATAR hands to an SMT solver, a decision procedure):
    checker reconstructs simple evaluation and the inverse laws together
    on all 76 original formulas. It requires the same sort assignment
    for every cited leaf. With an untagged integer domain, an erased
-   `introduced(theory_axiom, [])` record may supply five closed laws.
-   These are commutativity and associativity of addition, the additive
-   inverse law, double negation and distribution of negation over
-   addition. Each formula must match its schema up to bound variable
-   renaming. Superposition of the last two laws derives a rewrite
+   `introduced(theory_axiom, [])` record may supply eight closed laws.
+   The checker recognizes commutativity and associativity of addition,
+   the additive inverse law, the right identity `X + 0 = X`, trichotomy
+   in the form `X < Y | Y < X | X = Y`, asymmetry of strict order,
+   double negation and distribution of negation over addition. Each
+   formula must match its schema up to bound variable renaming.
+   See `tests/atp/native_tff_integer_laws.sh`. Ground AVATAR components
+   match as multisets with signs and multiplicity preserved. Each ground
+   equality may reverse independently. Superposition of double negation
+   and distribution derives a rewrite
    of a negated difference used in the proof. Two branch conflicts
    close the refutation over six Boolean names. See
    `tests/atp/atp_inproc_sww664.sh` for the live search and
@@ -1492,6 +1855,17 @@ AVATAR hands to an SMT solver, a decision procedure):
    for strict replay of both input age settings, a ground goal, an
    unsplit unit conflict and altered certificates.
 
+   In the sorted TF0 path, a projected tag identity permits one
+   substitution in the other superposition premise. Its binders must
+   retain the sorts of the variables in the substituted term. A ground
+   demodulator may carry negative AVATAR guards. It must leave the
+   target variables untouched and preserve every guard. If removing
+   a ground tag projects the demodulator to true, a rewrite may only
+   reproduce the entire original ground clause. Equality
+   resolution with deletion requires a variable side. The mutation
+   controls in `tests/atp/native_tf0_lifted.sh` distinguish these
+   simplifications from superposition on PUZ135_1.
+
    In SWW603_2 two AVATAR definitions use a generated predicate
    before its introducing clause appears. The checker reads the exact
    `new_symbols(definition, [def0])` annotation from that clause. It
@@ -1564,6 +1938,28 @@ A decided conjecture's proof is the decision's own refutation
   empty clause, follows from the clauses before it by unit propagation, a
   chain of resolutions. Only the steps the empty clause needs are written.
 
+The arithmetic certificate writer identifies a source axiom by its
+input occurrence. An included file can reuse a label from another file,
+even for a different formula. The writer emits the selected formula,
+including its own normalization annotation, and keeps separate records
+for distinct definitions with the same label. The regression driver
+`tests/atp/atp_tff_duplicate_sources.sh` exercises both include files of
+DAT033_1. The `--arithmetic-sources` test of `bin/test_atp_tff` runs a
+monomorphic input, a polymorphic copy and another monomorphic input
+in the same process, checking source identity after each reset.
+
+The strict checker can replay a bounded decision certificate over
+user sorts and integers. It checks every input and selects a unique
+source by label, role and complete formula. Different includes may
+reuse a label. A moved integer offset must match under the same binder
+map. For each instantiated clause, a cited universal equivalence can
+replace one signed predicate while preserving the other literal.
+The ground proof uses integer trichotomy, a checked cut and sum,
+factoring and resolution. A witness is available only after the
+complete Skolem substitution checks. The regression driver
+`tests/atp/native_tff_instances.sh` rejects the earlier misattributed
+proof and each mismatched file leaf independently.
+
 The proof refutes each learned clause's literals again with the steps of
 the refutation recorded (`tv_certify`): through Fourier-Motzkin
 elimination each row keeps the combination of the case's items it is, and
@@ -1635,7 +2031,13 @@ certificate fails that keeps no certificate.
 Past the replay's caps (64 clauses a formula, 100000 conflicts) the proof
 cites the decided conjecture as `inference(arithmetic_decision,
 [status(thm)], [...])` with the conjecture and the axioms the decision read
-as parents. The checker (`--check`) abstains on typed records.
+as parents. The dependency list keeps each distinct input occurrence
+once, in first-use order, including its own normalization. The erased
+first-order writer binds these annotations by label and emitted record
+ordinal, skipping dropped true axioms. Fresh generated symbols keep
+their name-based introductions. A fallback citation can still print
+the same file and label twice after include expansion. Without a full
+refutation the checker leaves `arithmetic_decision` unverified.
 
 **Soundness.** Every axiom and fact holds in the standard model of its sort
 (the integers, the rationals, the reals), and evaluation only replaces a
@@ -1878,6 +2280,43 @@ TF1 problem: the one-element model claim of the FOF front end and a
 saturated completion both give up (`g_cli_tf1`). The tag axioms and the
 guards keep typed theorems provable (`tests/atp/data/tf1/card_theorem.p`
 needs both); soundness does not rest on them.
+
+### Strict replay of erased polymorphic input
+
+For a single original TF1 file and an erased FOF/CNF proof the native
+checker can reconstruct an explicitly declared, uninterpreted signature.
+It checks all original declarations, type applications, binder scopes
+and equality sorts before matching any file leaf. The complete signature
+determines fresh constructor names and the two tag passes use every
+original formula in its original polarity. File leaves must match by
+original name, role and formula up to bound variable renaming.
+An uncited hypothesis participates in type checking but cannot be cited
+as an axiom. The checker supplies no synthetic file leaves.
+
+The same strict clausal and AVATAR checks used for erased monomorphic
+proofs must then validate the refutation. A generated fixed-point
+equation must name the fresh binary tag and apply it to an original
+function at its declared result type. Every argument is a distinct
+universally bound variable in order, and the leading type arguments
+are substituted in that result type. This path does not admit
+interpreted arithmetic, Boolean terms, existential tag axioms, selected
+includes or typed polymorphic proof records. It retains the erased input
+limits of 49152 records, 2097152 syntax nodes and arity 16. The pure
+TF1 original admits up to 512 active binders and a syntax depth below
+512. Binders count towards the node budget. Constructor annotations
+extend the depth of the enclosing formula. A nested quantifier may
+shadow a term variable. Occurrences must
+resolve to the nearest binder with the same spelling. A repeated name
+in one list or a shadowed type variable is rejected. Proof terms and
+TX1 retain their previous bounds. See `tests/atp/native_tf1_shadow.sh`.
+
+A declaration or axiom repeated across whole-file includes or in
+the local file counts once only if its record text agrees after
+comment removal. It rejects conflicting records and duplicate names within
+one file. See `tests/atp/native_erased_originals.sh`. Unsupported
+cases return `Unknown`. Run
+`bash tests/atp/native_tf1_erased.sh /absolute/path/to/FindProof`
+to check the type, file binding, freshness and inference controls.
 
 ## Polymorphism with Booleans (TX1)
 
