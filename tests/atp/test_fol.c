@@ -656,6 +656,35 @@ static Term mask_pair(Term x, Term y) {
   return pred2(15u, pred1(L_f, x), pred1(L_f, y));
 }
 
+static void test_rewrite_root(void) {
+  TEST_BEGIN("fol/rewrite-root");
+  Term x = v(FOL_RENAME_OFFSET), y = v(FOL_RENAME_OFFSET + 1u);
+  Term a = k(L_a), b = k(L_b), z = v(0);
+  Term lhs[] = {x, a, pred1(L_f, x), pred2(L_f, x, x), pred2(FOL_LAB_EQ, x, y),
+                pred2(5u, x, x), pred2(6u, y, x), pred2(P_R, pred1(L_f, x), x)};
+  Term terms[] = {a, b, z, k(L_f), pred1(L_f, a), pred2(L_f, a, b), pred2(L_f, z, z),
+                  pred2(FOL_LAB_EQ, a, b), pred2(FOL_LAB_EQ, b, a), pred2(5u, a, a),
+                  pred2(5u, a, b), pred2(6u, b, a), pred2(P_R, pred1(L_f, z), z)};
+  u32 lo = g_fol_tyeq_lo, hi = g_fol_tyeq_hi;
+  fol_set_tyeq_range(5u, 7u);
+  for (u32 i = 0u; i < sizeof(lhs) / sizeof(*lhs); i++) {
+    Term rhs = i == 1u ? b : pred1(L_d, x);
+    for (u32 j = 0u; j < sizeof(terms) / sizeof(*terms); j++) {
+      FolSubst sub = {{0}};
+      Term hit = cnf_rewrite_try_at(NULL, terms[j], lhs[i], rhs);
+      if (fol_match(lhs[i], terms[j], &sub)) {
+        CHECK(kbo_eq(hit, fol_subst_apply(rhs, &sub)));
+      } else {
+        CHECK_EQ(hit, terms[j]);
+      }
+    }
+  }
+  fol_set_tyeq_range(lo, hi);
+  // A root miss must still allow the same rule to rewrite both children.
+  Term tree = pred2(P_R, pred1(L_f, a), pred1(L_f, z));
+  CHECK(kbo_eq(cnf_rewrite_once(NULL, tree, pred1(L_f, x), x), pred2(P_R, a, z)));
+}
+
 static void test_bdem_shared_key(const KboConfig *order) {
   TEST_BEGIN("fol/bdem-shared-key");
   // Both sides index as h(f(_),f(_)). The nested g and j distinguish
@@ -3754,6 +3783,7 @@ int main(void) {
   static const u32 SP[32] = {0,0,0,0,0,0,0,0,0,0, 9,3,2,1,0};
   KboConfig skbo = { .weights = SW, .precedence = SP, .n_labels = 16, .var_weight = 1u };
 
+  test_rewrite_root();
   test_bdem_shared_key(&skbo);
 
   TEST_BEGIN("fol/sat-ueq-dirs-oriented");

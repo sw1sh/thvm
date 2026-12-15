@@ -5240,6 +5240,11 @@ static u32 cnf_la_select(CnfState *s, const FolClause *c, u64 max_mask) {
 static u8 g_cnf_rw_ori = 0u;
 
 static Term cnf_rewrite_try_at(const CnfState *s, Term term, Term lhs, Term rhs) {
+  // Reject a rigid root mismatch before clearing the substitution table.
+  if (term_tag(lhs) == TAG_CTR &&
+      (term_tag(term) != TAG_CTR || term_ext(lhs) != term_ext(term))) {
+    return term;
+  }
   FolSubst subst = {{0}};
   if (fol_match(lhs, term, &subst)) {
     Term sub_rhs = fol_subst_apply(rhs, &subst);

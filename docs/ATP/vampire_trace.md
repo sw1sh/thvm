@@ -450,6 +450,12 @@ The same rule applies while loading active axioms. The scan path
 for backward demodulation serves as a reference in
 `tests/atp/test_fol.c`.
 
+At each rewrite position, a constructor pattern requires the same
+constructor label on the target. A mismatch skips the substitution
+table and matcher at this position. The traversal still checks the
+children. Variable patterns go directly to the matcher, which also
+checks arity and repeated variables when the labels agree.
+
 ### Subsumption demodulation
 
 The opt-in `fsd=1` pass in `src/fol/fsd.c` uses an active non-unit
