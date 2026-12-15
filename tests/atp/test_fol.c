@@ -579,6 +579,136 @@ static void lma_add(CnfState *s, const FolLit *lits, u32 n) {
   cnf_vgen_activate(s, id);
 }
 
+static void test_term_feature_mask(void) {
+  TEST_BEGIN("fol/term-feature-mask");
+  const u32 pair = 15u;
+  Term x = v(0), y = v(1), a = k(L_a), b = k(L_b);
+  Term left  = pred2(pair, pred1(L_f, x), y);
+  Term right = pred2(pair, x, pred1(L_f, y));
+  u64 ml = 0ull, mr = 0ull;
+  cnf_term_sig_d(left, 1u, &ml);
+  cnf_term_sig_d(right, 1u, &mr);
+  CHECK((ml & ~mr) != 0ull);
+  CHECK((mr & ~ml) != 0ull);
+
+  CnfState *s = cnf_init(8u);
+  Term choices[] = {v(2), a, pred1(L_f, b), pred2(pair, b, x)};
+  for (u32 i = 0u; i < 4u; i++) {
+    for (u32 j = 0u; j < 4u; j++) {
+      Term t = pred2(pair, pred1(L_f, choices[i]), choices[j]);
+      Term u = pred1(L_f, t);
+      FolLit lit = {pred2(FOL_LAB_EQ, a, u), 1u};
+      FolClause c = {&lit, 1u};
+      CnfClauseSig sig;
+      cnf_clause_sig(s, &c, &sig);
+      CHECK_EQ(sig.weight, cnf_clause_weight(&c));
+      CHECK_EQ(ml & ~sig.funmask, 0ull);
+      lit.atom = pred2(FOL_LAB_EQ, u, a);
+      CnfClauseSig flipped;
+      cnf_clause_sig(s, &c, &flipped);
+      CHECK_EQ(flipped.funmask, sig.funmask);
+    }
+  }
+  // Compare to the full matcher even when a pattern variable is repeated.
+  u32 lo = g_fol_tyeq_lo, hi = g_fol_tyeq_hi, sym = g_fol_eq_sym;
+  fol_set_tyeq_range(5u, 7u);
+  g_fol_eq_sym = 1u;
+  Term rep = pred2(pair, pred1(L_f, x), x);
+  Term z = v(2);
+  Term terms[] = {pred2(pair, pred1(L_f, z), z), pred2(pair, pred1(L_f, a), b),
+                  pred2(pair, z, pred1(L_f, z)), z};
+  u32 labels[] = {FOL_LAB_EQ, 5u, 6u};
+  for (u32 p = 0u; p < 3u; p++) {
+    FolLit rule = {pred2(labels[p], rep, a), 1u};
+    FolClause pat = {&rule, 1u};
+    CnfClauseSig need;
+    cnf_clause_sig(s, &pat, &need);
+    for (u32 q = 0u; q < 3u; q++) {
+      for (u32 i = 0u; i < 4u; i++) {
+        FolLit subj = {pred2(labels[q], a, terms[i]), 1u};
+        FolClause target = {&subj, 1u};
+        CnfClauseSig have;
+        cnf_clause_sig(s, &target, &have);
+        u8 match = fol_subsumes(&pat, &target);
+        CHECK_EQ(match, p == q && i == 0u);
+        CHECK(!match || !(need.funmask & ~have.funmask));
+        if (i == 3u || p != q) {
+          CHECK((need.funmask & ~have.funmask) != 0ull);
+        }
+      }
+    }
+  }
+  g_fol_eq_sym = sym;
+  fol_set_tyeq_range(lo, hi);
+  cnf_free(s);
+
+  // An unvisited suffix may contain any rewrite pattern.
+  Term deep = left;
+  for (u32 i = 0u; i < CNF_TERM_MAX_DEPTH; i++) {
+    deep = pred1(L_f, deep);
+  }
+  u64 md = 0ull;
+  cnf_term_sig_d(deep, 1u, &md);
+  CHECK_EQ(md, ~0ull);
+}
+
+static Term mask_pair(Term x, Term y) {
+  return pred2(15u, pred1(L_f, x), pred1(L_f, y));
+}
+
+static void test_bdem_shared_key(const KboConfig *order) {
+  TEST_BEGIN("fol/bdem-shared-key");
+  // Both sides index as h(f(_),f(_)). The nested g and j distinguish
+  // the two matches, whose ground instances orient in opposite ways.
+  Term x = v(0), y = v(1), a = k(L_a), b = k(L_b);
+  Term ga = pred1(8u, a), ja = pred1(9u, a), ffb = pred1(L_f, pred1(L_f, b));
+  Term left = mask_pair(pred1(8u, x), y), right = mask_pair(y, pred1(9u, x));
+  Term eq = pred2(FOL_LAB_EQ, left, right);
+  Term targets[] = {mask_pair(ga, b), mask_pair(ffb, ja), mask_pair(a, b)};
+  Term expect[] = {mask_pair(b, ja), mask_pair(ga, ffb)};
+  for (u32 active = 0u; active < 2u; active++) {
+    for (u32 index = 0u; index < 2u; index++) {
+      CnfState *s = cnf_init(16u);
+      s->idx_on = index;
+      cnf_set_kbo(s, order);
+      cnf_set_discount(s, active);
+      cnf_set_fd(s, 2u);
+      cnf_set_bd(s, 0u);
+      CHECK_EQ(cnf_ueq_dirs_mode(s, eq, s->bd_mode), 3u);
+      for (u32 i = 0u; i < 3u; i++) {
+        Term p = pred1(P_P, targets[i]);
+        FolClause *c = ar_clause(1u, &p, (u8[]){0u});
+        CHECK_EQ(active ? cnf_add_active_axiom(s, c) : cnf_add_clause(s, c), i);
+      }
+      if (index) {
+        u64 need[2] = {0ull, 0ull};
+        u64 key = cnf_bdem_best_key(s, left, &need[0]);
+        CHECK(key != 0ull);
+        CHECK_EQ(key, cnf_bdem_best_key(s, right, &need[1]));
+        CHECK_EQ(cnf_bdem_possible(3u, need, s->cfunmask[0]), 1u);
+        CHECK_EQ(cnf_bdem_possible(3u, need, s->cfunmask[1]), 2u);
+        CHECK_EQ(cnf_bdem_possible(3u, need, s->cfunmask[2]), 0u);
+      }
+      FolClause *rule = ar_clause(1u, &eq, (u8[]){0u});
+      if (active) {
+        CHECK_EQ(cnf_add_active_axiom(s, rule), 3u);
+      } else {
+        CHECK_EQ(cnf_add_clause(s, rule), 3u);
+        cnf_backward_demod_once(s, 3u);
+      }
+      CHECK_EQ(s->n, 6u);
+      CHECK(!s->clauses[0] && !s->clauses[1] && s->clauses[2]);
+      for (u32 i = 0u; i < 2u; i++) {
+        FolClause *c = s->clauses[4u + i];
+        CHECK(c && c->n_lits == 1u && kbo_eq(c->lits[0].atom, pred1(P_P, expect[i])));
+        CHECK_EQ(s->trace[4u + i].rule, FOL_INF_DEMOD);
+        CHECK_EQ(s->trace[4u + i].parent_b, i);
+      }
+      cnf_free(s);
+    }
+  }
+}
+
 static void test_lma(void) {
   TEST_BEGIN("fol/vgen-lma-resolution");
   for (u8 on = 0u; on < 2u; on++) {
@@ -3624,6 +3754,8 @@ int main(void) {
   static const u32 SP[32] = {0,0,0,0,0,0,0,0,0,0, 9,3,2,1,0};
   KboConfig skbo = { .weights = SW, .precedence = SP, .n_labels = 16, .var_weight = 1u };
 
+  test_bdem_shared_key(&skbo);
+
   TEST_BEGIN("fol/sat-ueq-dirs-oriented");
   {
     // A unit equation demodulates in the directions the ordering allows:
@@ -6333,6 +6465,7 @@ int main(void) {
     fol_vt_free(vt);
   }
 
+  test_term_feature_mask();
   test_lma();
 
   TEST_BEGIN("fol/vgen-entry-subsumption");

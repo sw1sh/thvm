@@ -625,25 +625,6 @@ static u64 cnf_mask_for(const CnfState *s, const FolClause *c) {
   return s->mask_fine ? cnf_clause_mask_fine(c) : cnf_clause_mask(c);
 }
 
-static u64 cnf_term_funmask_d(Term t, u32 depth) {
-  if (term_tag(t) != TAG_CTR || depth >= CNF_TERM_MAX_DEPTH) return 0ull;
-  u32 lab = term_ext(t);
-  u64 m = 1ull << ((lab * 2654435761u) & 63u);
-  u32 n = term_ctr_n(t);
-  for (u32 i = 0; i < n; i++) {
-    m |= cnf_term_funmask_d(term_ctr_at(t, i), depth + 1u);
-  }
-  return m;
-}
-
-static u64 cnf_clause_funmask(const FolClause *c) {
-  u64 m = 0ull;
-  for (u32 i = 0; i < c->n_lits; i++) {
-    m |= cnf_term_funmask_d(c->lits[i].atom, 0u);
-  }
-  return m;
-}
-
 static u16 cnf_clause_litcnt(const FolClause *c) {
   u32 pos = 0u, neg = 0u;
   for (u32 i = 0; i < c->n_lits; i++) {
@@ -665,9 +646,15 @@ typedef struct {
   u16 litcnt;
 } CnfClauseSig;
 
-// cnf_term_symcount_d and cnf_term_funmask_d in one walk.
+// One-way matching preserves every fixed symbol and every edge between
+// two fixed symbols inside a term. Skip atom edges (depth zero) so that
+// swapping an equation's sides never changes the required bits.
 static u32 cnf_term_sig_d(Term t, u32 depth, u64 *funmask) {
-  if (term_tag(t) != TAG_CTR || depth >= CNF_TERM_MAX_DEPTH) {
+  if (term_tag(t) != TAG_CTR) {
+    return 1u;
+  }
+  if (depth >= CNF_TERM_MAX_DEPTH) {
+    *funmask = ~0ull;
     return 1u;
   }
   u32 lab = term_ext(t);
@@ -675,7 +662,12 @@ static u32 cnf_term_sig_d(Term t, u32 depth, u64 *funmask) {
   u32 w = 1u;
   u32 n = term_ctr_n(t);
   for (u32 i = 0; i < n; i++) {
-    w += cnf_term_sig_d(term_ctr_at(t, i), depth + 1u, funmask);
+    Term child = term_ctr_at(t, i);
+    if (depth != 0u && term_tag(child) == TAG_CTR) {
+      u32 h = (lab * 0x9e3779b1u + i * 0x85ebca6bu) ^ (term_ext(child) * 0xc2b2ae35u);
+      *funmask |= 1ull << (h >> 26u);
+    }
+    w += cnf_term_sig_d(child, depth + 1u, funmask);
   }
   return w;
 }
@@ -1499,14 +1491,15 @@ static i32 cnf_add_clause_traced(CnfState *s, FolClause *c,
   s->cage[id]    = cnf_inference_age(s, rule, parent_a, parent_b, age_of);
   s->cassume[id] = asum;
   s->cguard[id]  = 0u;
-  u32 w = cnf_clause_weight(c);
+  CnfClauseSig sig;
+  cnf_clause_sig(s, c, &sig);
   s->cgoal[id]   = goal;
   s->csine[id]   = cnf_clause_sine_level(s, c);   // s2a: 0 when off
-  s->cweight[id] = w;
-  s->cpri[id]    = cnf_pri_key(s, c, w, goal);
-  s->cmask[id]    = cnf_mask_for(s, c);
-  s->cfunmask[id] = cnf_clause_funmask(c);
-  s->clitcnt[id]  = cnf_clause_litcnt(c);
+  s->cweight[id] = sig.weight;
+  s->cpri[id]    = cnf_pri_key(s, c, sig.weight, goal);
+  s->cmask[id]    = sig.mask;
+  s->cfunmask[id] = sig.funmask;
+  s->clitcnt[id]  = sig.litcnt;
   s->cpicked[id]  = 0u;
   s->cstale[id]   = 0u;
   s->cpark_by[id] = ~0u;
@@ -6494,7 +6487,7 @@ discard:
 
 // Pick the smallest idx_bdem bucket that is a necessary condition for lhs to
 // match a target subterm; returns 0 when a required bucket is empty (no hit).
-static u64 cnf_bdem_best_key(CnfState *s, Term lhs) {
+static u64 cnf_bdem_best_key(CnfState *s, Term lhs, u64 *required) {
   u32 label = term_ext(lhs);
   u64 best_key = cnf_demod_key(label);
   const FolIdxBucket *b0 = cnf_idx_bucket(&s->idx_bdem, best_key, 0u);
@@ -6513,7 +6506,19 @@ static u64 cnf_bdem_best_key(CnfState *s, Term lhs) {
       }
     }
   }
+  cnf_term_sig_d(lhs, 1u, required);
   return best_key;
+}
+
+// Two directions can share a bucket but require different subterms.
+static u32 cnf_bdem_possible(u32 dirs, const u64 required[2], u64 have) {
+  if (required[0] & ~have) {
+    dirs &= ~1u;
+  }
+  if (required[1] & ~have) {
+    dirs &= ~2u;
+  }
+  return dirs;
 }
 
 static void cnf_backward_demod_once(CnfState *s, u32 new_id) {
@@ -6540,8 +6545,12 @@ static void cnf_backward_demod_once(CnfState *s, u32 new_id) {
   if (use_idx && (dirs & 2u) && term_tag(lhs[1]) != TAG_CTR) use_idx = 0u;
   if (use_idx) {
     u64 keys[2] = { 0ull, 0ull };
-    if (dirs & 1u) keys[0] = cnf_bdem_best_key(s, lhs[0]);
-    if (dirs & 2u) keys[1] = cnf_bdem_best_key(s, lhs[1]);
+    u64 required[2] = { 0ull, 0ull };
+    for (u32 k = 0u; k < 2u; k++) {
+      if (dirs & (1u << k)) {
+        keys[k] = cnf_bdem_best_key(s, lhs[k], &required[k]);
+      }
+    }
     u8 same_key = (dirs == 3u && keys[0] != 0ull && keys[0] == keys[1]);
     for (u32 pass = 0u; pass < 2u && s->status == ATP_RUNNING; pass++) {
       u32 pdir = same_key ? 3u : (1u << pass);
@@ -6558,8 +6567,12 @@ static void cnf_backward_demod_once(CnfState *s, u32 new_id) {
         }
         u32 i = (u32)b->ents[bi];
         if (i >= n_snap) continue;
+        u32 possible = cnf_bdem_possible(pdir, required, s->cfunmask[i]);
+        if (!possible) {
+          continue;
+        }
         u32 n0 = s->n;
-        cnf_bdem_try(s, new_id, pdir, lhs, rhs, i);
+        cnf_bdem_try(s, new_id, possible, lhs, rhs, i);
         if (s->n != n0) {
           if (!s->idx_on) {
             break;
@@ -10378,8 +10391,12 @@ static void cnf_backward_demod_active_axioms(CnfState *s, u32 rule_id) {
   if (use_idx && (dirs & 2u) && term_tag(lhs[1]) != TAG_CTR) use_idx = 0u;
   if (use_idx) {
     u64 keys[2] = { 0ull, 0ull };
-    if (dirs & 1u) keys[0] = cnf_bdem_best_key(s, lhs[0]);
-    if (dirs & 2u) keys[1] = cnf_bdem_best_key(s, lhs[1]);
+    u64 required[2] = { 0ull, 0ull };
+    for (u32 k = 0u; k < 2u; k++) {
+      if (dirs & (1u << k)) {
+        keys[k] = cnf_bdem_best_key(s, lhs[k], &required[k]);
+      }
+    }
     u8 same_key = (dirs == 3u && keys[0] != 0ull && keys[0] == keys[1]);
     for (u32 pass = 0u; pass < 2u && s->status == ATP_RUNNING; pass++) {
       u32 pdir = same_key ? 3u : (1u << pass);
@@ -10393,8 +10410,12 @@ static void cnf_backward_demod_active_axioms(CnfState *s, u32 rule_id) {
       for (u32 bi = 0u; bi < bn && s->status == ATP_RUNNING; bi++) {
         u32 i = (u32)b->ents[bi];
         if (i >= n_snap) continue;
+        u32 possible = cnf_bdem_possible(pdir, required, s->cfunmask[i]);
+        if (!possible) {
+          continue;
+        }
         u32 n0 = s->n;
-        cnf_bdem_active_try(s, rule_id, pdir, lhs, rhs, i);
+        cnf_bdem_active_try(s, rule_id, possible, lhs, rhs, i);
         if (s->n != n0) {
           if (!s->idx_on) {
             break;

@@ -430,6 +430,26 @@ A third fixture replaces `g(g(a)) = f(b)` with `g(g(a)) = b`. That
 equation then rewrites `h(g(g(a))) != h(b)` before selection. Strict
 replay rejects a proof that skips the intermediate equation.
 
+### Filtering one-way matches
+
+The clausal engine in `src/fol/sat.c` records each clause's symbols
+and fixed function edges in one 64-bit mask. An edge records the
+parent function, argument position and child symbol. For instance,
+`h(f(X),Y)` requires an `h` with `f` in the first position. Replacing
+variables preserves that edge. Positions directly under an atom are
+omitted so that exchanging the sides of an equality preserves the mask.
+A term beyond the traversal depth limit sets every bit.
+
+Forward and backward subsumption and forward subsumption resolution
+can skip candidates missing a required bit. Indexed backward
+demodulation checks each direction of a unit equation separately,
+even when both sides use the same index bucket. The full matcher
+still checks variable bindings and equality sorts on surviving
+candidates. Hash collisions can only retain extra candidates.
+The same rule applies while loading active axioms. The scan path
+for backward demodulation serves as a reference in
+`tests/atp/test_fol.c`.
+
 ### Subsumption demodulation
 
 The opt-in `fsd=1` pass in `src/fol/fsd.c` uses an active non-unit
