@@ -495,6 +495,14 @@ sequences of six unit equality problems are unchanged over 200 to
 4200 given clauses with the time-based limit off.
 `THVM_FOL_FSUB_TREE=0` restores the bucket scan.
 
+A generalization query walks the whole query term, so only the stored
+side is cut. Forward demodulation uses the same query on a tree of
+the rules' left sides, one entry per rule slot, in place of the label
+and argument buckets (Vampire's `DemodulationLHSIndex`,
+`Indexing/TermIndex.cpp:215-250`). The lowest matching slot still
+wins, so the answer does not depend on the order in which the tree
+returns candidates. `THVM_FOL_DEMOD_TREE=0` restores the buckets.
+
 ### Subsumption demodulation
 
 The opt-in `fsd=1` pass in `src/fol/fsd.c` uses an active non-unit

@@ -330,6 +330,11 @@ fn CnfState *cnf_init(u32 step_cap) {
     const char *e = getenv("THVM_FOL_FSUB_TREE");
     if (e != NULL && e[0] == '0') s->fsub_dt_on = 0u;
   }
+  s->demod_dt_on = 1u;
+  {
+    const char *e = getenv("THVM_FOL_DEMOD_TREE");
+    if (e != NULL && e[0] == '0') s->demod_dt_on = 0u;
+  }
   // AVATAR: engine default OFF; THVM_FOL_AVATAR=1 turns it on for
   // every CnfState (the both-modes test lever; =2 scopes guard spend
   // to input + conjecture-descended clauses), and the FOF clausal
@@ -464,6 +469,10 @@ fn void cnf_free(CnfState *s) {
       fol_dt_free(s->fsub_dt[k]);
       free(s->fsub_dt[k]);
     }
+  }
+  if (s->demod_dt != NULL) {
+    fol_dt_free(s->demod_dt);
+    free(s->demod_dt);
   }
   free(s->clauses);
   free(s->cage);
@@ -5529,6 +5538,16 @@ static void cnf_demod_index_insert(CnfState *s, u32 slot) {
   // under an ordering: no reduction ordering orients "X = t").  It
   // matches every subject, so it lives on the always-scanned wildcard
   // list.
+  // The tree lists every rule or none: a failed insert turns it off and the
+  // buckets, which hold the same rules, answer alone.
+  if (!is_var && s->demod_dt_on) {
+    if (s->demod_dt == NULL) {
+      s->demod_dt = (FolDt *)calloc(1u, sizeof(FolDt));
+    }
+    if (s->demod_dt == NULL || !fol_dt_insert(s->demod_dt, lhs, slot)) {
+      s->demod_dt_on = 0u;
+    }
+  }
   if (!is_var && cnf_idx_push(&s->idx_demod, cnf_demod_pattern_key(s, lhs), (u64)slot)) {
     return;
   }
@@ -5657,6 +5676,19 @@ static u32 cnf_demod_find_at_d(const CnfState *s, Term term,
       mask |= child_mask;
     }
     u8 rooted = cnf_demod_root_maybe(s, label);
+    // The lowest slot wins, so the order of the tree's answers does not matter.
+    if (rooted && s->demod_dt_on && s->demod_dt != NULL && fol_dt_begin(s->demod_dt, s->n_ueq)) {
+      FolDt *d = s->demod_dt;
+      fol_dt_generals(d, term, 0u);
+      for (u32 h = 0u; h < d->n_hits; h++) {
+        u32 slot = d->hits[h];
+        if (slot < best && cnf_demod_candidate_ok(s, slot, c, asum, term, top, allow_nonsub)) {
+          best = slot;
+        }
+      }
+      fol_dt_end(d);
+      rooted = 0u;
+    }
     if (rooted) {
       best = cnf_demod_find_in_bucket(s, cnf_demod_key(label), mask, term, c, asum,
                                       best, top, allow_nonsub);
