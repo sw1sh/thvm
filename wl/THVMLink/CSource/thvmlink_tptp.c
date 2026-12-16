@@ -1266,6 +1266,7 @@ static const TptpCfgField TPTP_CFG_FIELDS[] = {
   TPTP_CFG_FIELD(sos_units),
   TPTP_CFG_FIELD(unfold_defs),                           TPTP_CFG_FIELD(tgt),
   TPTP_CFG_FIELD(vq),       TPTP_CFG_FIELD(vorder),      TPTP_CFG_FIELD(lcm),
+  TPTP_CFG_FIELD(hyp_assume),
   TPTP_CFG_FIELD(drc),
   TPTP_CFG_FIELD(doe),      TPTP_CFG_FIELD(bs_off),      TPTP_CFG_FIELD(fs_off),
   TPTP_CFG_FIELD(sims_off), TPTP_CFG_FIELD(vavatar),     TPTP_CFG_FIELD(aac_none),
@@ -1407,6 +1408,7 @@ static int tptp_cfg_set(FofPpCfg *c, AtpSineOptions *sine, const char *key, cons
       (strcmp(key, "vpp.fde") == 0 && (v < 0 || v > 2)) ||
       (strcmp(key, "otter_fd") == 0 && (v < 0 || v > 2)) ||
       (strcmp(key, "otter_fsr") == 0 && (v < 0 || v > 1)) ||
+      (strcmp(key, "hyp_assume") == 0 && (v < 0 || v > 1)) ||
       (strcmp(key, "cdcl_chrono") == 0 && (v < 0 || v > 1)) ||
       (strcmp(key, "lrs_retroactive") == 0 && (v < 0 || v > 1)) ||
       (strcmp(key, "lrs_joint") == 0 && (v < 0 || v > 2)) ||

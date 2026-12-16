@@ -772,7 +772,9 @@ checks both orientations of a Skolem equation and goal definition folding.
 
 `--fol-hyp-goal=0` (`THVM_FOL_HYP_GOAL=0`) reads TPTP `hypothesis` clauses
 as Vampire does, as assumptions: they stay in the set of support but their
-descendants are no goal clauses (`Kernel/Inference.hpp`, `isGoal`).
+descendants are no goal clauses (`Kernel/Inference.hpp`, `isGoal`). A lane
+asks for the same reading with `hyp_assume=1`, whatever the load was read
+with.
 
 `--fol-select` 11 to 14 are Vampire's incomplete `BestLiteralSelector`
 numbers 1002, 1003, 1004 and 1010 with their exact comparator chains

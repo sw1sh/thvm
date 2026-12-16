@@ -2643,6 +2643,7 @@ typedef struct {
   u8     vq;          // 1 Vampire's passive container and literal ordering (cnf_set_vq mode 1)
   u8     ep;          // Vampire's equality proxy: 0 off, 1 R, 2 RS, 3 RST (FOF_EP_*)
   u8     vorder;      // 1 Vampire's passive container and generation order (fof_lane_vampire_order)
+  u8     hyp_assume;  // 1 hypothesis records are assumptions, no goal clauses (as THVM_FOL_HYP_GOAL=0)
   u8     cnf;         // the lane's clausifier: 0 the load's, else 1 + FOF_CNF_* at naming
                       // threshold nm (the problem is loaded again, thvmlink_tptp.c)
   int    nm;
@@ -4664,9 +4665,11 @@ static u8 fof_vpp_sos_axioms(const FofPpCfg *cfg) {
 
 static u8 *fof_sos_units(FolClause **cls, int ncl);
 
-static int fof_clausal_prepass_once(FolClause **cls, const u8 *ccnj, int ncl,
-                                    const u8 *sine_keep, u32 budget,
-                                    const FofPpCfg *cfg, AtpStatus *st_out, const u8 *guessed) {
+static u8 *fof_hyp_marks(const u8 *ccnj, int ncl);
+
+static int fof_clausal_prepass_marked(FolClause **cls, const u8 *ccnj, int ncl,
+                                      const u8 *sine_keep, u32 budget,
+                                      const FofPpCfg *cfg, AtpStatus *st_out, const u8 *guessed) {
   if (!vpp_active(&cfg->vpp)) {
     u8 *support = cfg->sos_units ? fof_sos_units(cls, ncl) : NULL;
     if (cfg->sos_units && support == NULL) {
@@ -4743,6 +4746,16 @@ static int fof_clausal_prepass_once(FolClause **cls, const u8 *ccnj, int ncl,
   free(vnum);
   vpp_free(&v);
   HEAP_NEXT = heap_mark;
+  return r;
+}
+
+static int fof_clausal_prepass_once(FolClause **cls, const u8 *ccnj, int ncl,
+                                    const u8 *sine_keep, u32 budget,
+                                    const FofPpCfg *cfg, AtpStatus *st_out, const u8 *guessed) {
+  u8 *marks = cfg->hyp_assume ? fof_hyp_marks(ccnj, ncl) : NULL;
+  int r = fof_clausal_prepass_marked(cls, marks != NULL ? marks : ccnj, ncl, sine_keep, budget,
+                                     cfg, st_out, guessed);
+  free(marks);
   return r;
 }
 
@@ -5071,6 +5084,28 @@ static int   g_oe_role_bad = 0;    // a role outside the axiom/conjecture family
 // records when they index the clauses.  Under goal guessing (gtg) the
 // assumptions are candidates too and the guessed goals are not
 // (Shell/SineUtils.cpp:392-393).
+// The goal marks with the clauses of hypothesis records marked 2, as the
+// reader marks them under THVM_FOL_HYP_GOAL=0. NULL without the records.
+static u8 *fof_hyp_marks(const u8 *ccnj, int ncl) {
+  if (g_oe_nform <= 0 || g_oe_form[g_oe_nform - 1].clause_end != ncl) {
+    return NULL;
+  }
+  u8 *marks = (u8 *)malloc((size_t)ncl + 1u);
+  if (marks == NULL) {
+    return NULL;
+  }
+  memcpy(marks, ccnj, (size_t)ncl);
+  for (int r = 0, start = 0; r < g_oe_nform; r++) {
+    for (int c = start; g_oe_form[r].hypothesis && c < g_oe_form[r].clause_end; c++) {
+      if (marks[c] == 1u) {
+        marks[c] = 2u;
+      }
+    }
+    start = g_oe_form[r].clause_end;
+  }
+  return marks;
+}
+
 static u8 *fof_vpp_candidates(const u8 *ccnj, int ncl, u8 ss, const u8 *guessed) {
   u8 *cand = (u8 *)calloc((size_t)ncl + 1u, 1u);
   if (cand == NULL) {
