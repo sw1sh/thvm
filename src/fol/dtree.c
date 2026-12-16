@@ -5,11 +5,13 @@
 // instances).  This tree stores each subterm as its symbols in preorder,
 // every variable as one wildcard symbol, cut after FOL_DT_DEPTH symbols.
 //
-// A query walks a pattern over the tree: a function symbol follows the
-// child with that symbol and arity, a pattern variable skips one whole
-// stored term.  Repeated pattern variables are not compared and a cut
-// term is accepted, so the answer is a superset of the clauses with an
-// instance and the caller still matches each one.  Entries are never
+// An instance query walks a pattern over the tree: a function symbol
+// follows the child with that symbol and arity, a pattern variable skips
+// one whole stored term.  A generalization query (forward subsumption,
+// Vampire's code trees, Indexing/CodeTreeInterfaces.cpp) goes the other
+// way: a stored wildcard takes one whole subterm of the query.  Repeated
+// variables are not compared and a cut term is accepted, so an answer is
+// a superset and the caller still matches each clause.  Entries are never
 // removed: a retired clause stays listed and the caller skips it.
 
 #define FOL_DT_DEPTH 24u
@@ -39,6 +41,8 @@ typedef struct FolDt {
   u32        n_ents, cap_ents;
   u32       *stamp;    // per clause: the query that marked it
   u8        *dirs;     // per clause: the directions that query found
+  u32       *hits;     // the clauses a generalization query found, each once
+  u32        n_hits;
   u32        cap_marks;
   u32        gen;
   u8         busy;     // a query's marks are in use
@@ -55,16 +59,17 @@ fn void fol_dt_free(FolDt *d) {
   free(d->ents);
   free(d->stamp);
   free(d->dirs);
+  free(d->hits);
   memset(d, 0, sizeof *d);
 }
 
-// Preorder symbols of `t`, at most FOL_DT_DEPTH of them. Returns the count.
-fn u32 fol_dt_flatten(Term t, FolDtSym *out) {
-  // Each symbol pushes fewer arguments than symbols remain before the cut.
-  Term stack[FOL_DT_DEPTH * FOL_DT_DEPTH];
-  u32  top = 0u;
-  u32  n   = 0u;
-  stack[top++] = t;
+// Each symbol pushes fewer arguments than symbols remain before the cut.
+#define FOL_DT_STACK (FOL_DT_DEPTH * FOL_DT_DEPTH)
+
+// Append the preorder symbols of the terms on `stack`, topmost first, to
+// out[0..n), at most FOL_DT_DEPTH in all. Returns the count and sets *cut
+// when symbols were left out.
+fn u32 fol_dt_flatten_from(Term *stack, u32 top, FolDtSym *out, u32 n, u8 *cut) {
   while (top > 0u && n < FOL_DT_DEPTH) {
     Term x = stack[--top];
     if (term_tag(x) != TAG_CTR) {
@@ -80,11 +85,33 @@ fn u32 fol_dt_flatten(Term t, FolDtSym *out) {
     // Arguments past the cut are never read.
     u32 room = FOL_DT_DEPTH - n;
     u32 keep = ar < room ? ar : room;
+    if (keep < ar) {
+      *cut = 1u;
+    }
     for (u32 i = keep; i > 0u; i--) {
       stack[top++] = term_ctr_at(x, i - 1u);
     }
   }
+  if (top > 0u) {
+    *cut = 1u;
+  }
   return n;
+}
+
+fn u32 fol_dt_flatten(Term t, FolDtSym *out, u8 *cut) {
+  Term stack[FOL_DT_STACK];
+  stack[0] = t;
+  return fol_dt_flatten_from(stack, 1u, out, 0u, cut);
+}
+
+// The symbols of a binary term with its two arguments exchanged.
+fn u32 fol_dt_flatten_swapped(Term t, FolDtSym *out, u8 *cut) {
+  Term stack[FOL_DT_STACK];
+  out[0].sym   = term_ext(t);
+  out[0].arity = 2u;
+  stack[0]     = term_ctr_at(t, 0u);
+  stack[1]     = term_ctr_at(t, 1u);
+  return fol_dt_flatten_from(stack, 2u, out, 1u, cut);
 }
 
 fn u32 fol_dt_slot(const FolDt *d, u32 parent, u32 sym, u32 arity) {
@@ -163,7 +190,8 @@ fn u32 fol_dt_node(FolDt *d, u32 parent, u32 sym, u32 arity) {
 // List clause `id` under the non-variable term `t`. Returns 0 when out of memory.
 fn u8 fol_dt_insert(FolDt *d, Term t, u32 id) {
   FolDtSym key[FOL_DT_DEPTH];
-  u32      n = fol_dt_flatten(t, key);
+  u8       cut = 0u;
+  u32      n   = fol_dt_flatten(t, key, &cut);
   if (d->n_nodes == 0u && fol_dt_node(d, FOL_DT_NONE, FOL_DT_VAR, 0u) == FOL_DT_NONE) {
     return 0u;
   }
@@ -271,6 +299,11 @@ fn u8 fol_dt_begin(FolDt *d, u32 n_clauses) {
       return 0u;
     }
     d->dirs = dr;
+    u32 *ht = (u32 *)realloc(d->hits, (size_t)nc * sizeof(u32));
+    if (ht == NULL) {
+      return 0u;
+    }
+    d->hits = ht;
     memset(d->stamp + d->cap_marks, 0, (size_t)(nc - d->cap_marks) * sizeof(u32));
     d->cap_marks = nc;
   }
@@ -278,15 +311,84 @@ fn u8 fol_dt_begin(FolDt *d, u32 n_clauses) {
     memset(d->stamp, 0, (size_t)d->cap_marks * sizeof(u32));
     d->gen = 1u;
   }
-  d->busy = 1u;
+  d->busy   = 1u;
+  d->n_hits = 0u;
   return 1u;
 }
 
 // Mark with `dir` every clause that may hold an instance of `pattern`.
 fn void fol_dt_instances(FolDt *d, Term pattern, u8 dir) {
   FolDtSym pat[FOL_DT_DEPTH];
-  u32      n = fol_dt_flatten(pattern, pat);
+  u8       cut = 0u;
+  u32      n   = fol_dt_flatten(pattern, pat, &cut);
   fol_dt_walk(d, 0u, 0u, pat, n, 0u, dir);
+}
+
+fn void fol_dt_hit(FolDt *d, u32 node) {
+  for (u32 e = d->nodes[node].ents; e != FOL_DT_NONE; e = d->ents[e].next) {
+    u32 id = d->ents[e].id;
+    if (id < d->cap_marks && d->stamp[id] != d->gen) {
+      d->stamp[id]          = d->gen;
+      d->dirs[id]           = 0u;
+      d->hits[d->n_hits++]  = id;
+    }
+  }
+}
+
+static void fol_dt_hit_all(FolDt *d, u32 node) {
+  fol_dt_hit(d, node);
+  for (u32 c = d->nodes[node].child; c != FOL_DT_NONE; c = d->nodes[c].next) {
+    fol_dt_hit_all(d, c);
+  }
+}
+
+typedef struct {
+  FolDtSym sym[FOL_DT_DEPTH];
+  u32      end[FOL_DT_DEPTH];   // the index past the subterm that starts here
+  u32      n;
+  u8       cut;
+} FolDtQuery;
+
+static void fol_dt_general(FolDt *d, u32 node, u32 depth, const FolDtQuery *q, u32 at) {
+  if (depth == FOL_DT_DEPTH) {
+    fol_dt_hit(d, node);
+    return;
+  }
+  if (at == q->n) {
+    // What a cut query holds past its last symbol is unknown.
+    if (q->cut) {
+      fol_dt_hit_all(d, node);
+    } else {
+      fol_dt_hit(d, node);
+    }
+    return;
+  }
+  u32 wild = fol_dt_child(d, node, FOL_DT_VAR, 0u);
+  if (wild != FOL_DT_NONE) {
+    fol_dt_general(d, wild, depth + 1u, q, q->end[at]);
+  }
+  if (q->sym[at].sym != FOL_DT_VAR) {
+    u32 c = fol_dt_child(d, node, q->sym[at].sym, q->sym[at].arity);
+    if (c != FOL_DT_NONE) {
+      fol_dt_general(d, c, depth + 1u, q, at + 1u);
+    }
+  }
+}
+
+// Add to the hits every clause listed under a term that may generalize `t`,
+// or `t` with its two arguments exchanged.
+fn void fol_dt_generals(FolDt *d, Term t, u8 swapped) {
+  FolDtQuery q;
+  q.cut = 0u;
+  q.n   = swapped ? fol_dt_flatten_swapped(t, q.sym, &q.cut) : fol_dt_flatten(t, q.sym, &q.cut);
+  for (u32 i = q.n; i > 0u; i--) {
+    u32 j = i;
+    for (u32 k = 0u; k < q.sym[i - 1u].arity && j < q.n; k++) {
+      j = q.end[j];
+    }
+    q.end[i - 1u] = j;
+  }
+  fol_dt_general(d, 0u, 0u, &q, 0u);
 }
 
 fn u8 fol_dt_marked(const FolDt *d, u32 id) {

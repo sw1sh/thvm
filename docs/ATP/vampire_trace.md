@@ -476,6 +476,25 @@ equality problems confirm with the time-based limit off. A lane whose
 limits depend on elapsed time (`lrs=1`) can still take another route,
 because it runs faster. `THVM_FOL_BDEM_TREE=0` turns the tree off.
 
+### Retrieving generalizations for forward subsumption
+
+Forward subsumption and forward subsumption resolution list every
+stored clause under one anchor literal. The bucket key holds the
+predicate, the sign and the root symbols of the first two arguments,
+so with few function symbols most unit equations share a bucket and
+each new clause walks it. Two more trees of the same kind, one per
+sign, hold the anchor atoms. A query asks for the stored atoms that
+may generalize a literal of the new clause: a stored wildcard takes
+one whole subterm of the query, and an equation is also asked with
+its sides exchanged. Each returned clause still goes through the
+unchanged subsumption test.
+
+The candidates now come in tree order, not bucket order, so which of
+several subsuming clauses is reported can differ. The given-clause
+sequences of six unit equality problems are unchanged over 200 to
+4200 given clauses with the time-based limit off.
+`THVM_FOL_FSUB_TREE=0` restores the bucket scan.
+
 ### Subsumption demodulation
 
 The opt-in `fsd=1` pass in `src/fol/fsd.c` uses an active non-unit

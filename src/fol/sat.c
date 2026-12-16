@@ -325,6 +325,11 @@ fn CnfState *cnf_init(u32 step_cap) {
     const char *e = getenv("THVM_FOL_BDEM_TREE");
     if (e != NULL && e[0] == '0') s->bdem_dt_on = 0u;
   }
+  s->fsub_dt_on = 1u;
+  {
+    const char *e = getenv("THVM_FOL_FSUB_TREE");
+    if (e != NULL && e[0] == '0') s->fsub_dt_on = 0u;
+  }
   // AVATAR: engine default OFF; THVM_FOL_AVATAR=1 turns it on for
   // every CnfState (the both-modes test lever; =2 scopes guard spend
   // to input + conjecture-descended clauses), and the FOF clausal
@@ -453,6 +458,12 @@ fn void cnf_free(CnfState *s) {
   if (s->bdem_dt != NULL) {
     fol_dt_free(s->bdem_dt);
     free(s->bdem_dt);
+  }
+  for (u32 k = 0u; k < 2u; k++) {
+    if (s->fsub_dt[k] != NULL) {
+      fol_dt_free(s->fsub_dt[k]);
+      free(s->fsub_dt[k]);
+    }
   }
   free(s->clauses);
   free(s->cage);
@@ -1653,6 +1664,15 @@ static void cnf_idx_sub_insert(CnfState *s, u32 id) {
                         cnf_idx_fsub_key(aa, c->lits[anchor].sign, a0, a1),
                         (u64)id)) {
         cnf_idx_disable(s);
+      }
+      if (s->fsub_dt_on) {
+        u32 k = c->lits[anchor].sign & 1u;
+        if (s->fsub_dt[k] == NULL) {
+          s->fsub_dt[k] = (FolDt *)calloc(1u, sizeof(FolDt));
+        }
+        if (s->fsub_dt[k] == NULL || !fol_dt_insert(s->fsub_dt[k], aa, id)) {
+          cnf_idx_disable(s);
+        }
       }
     }
     // Backward-subsumption index, target side: every distinct coarse
@@ -5954,6 +5974,25 @@ static u8 cnf_fsub_try(const CnfState *s, u32 i, const FolClause *c,
   return is_sub ? 2u : 1u;
 }
 
+// Collect the stored clauses whose anchor literal has the given sign and may
+// generalize `atom`, an equation in either orientation. NULL when none is
+// stored; *ok is cleared when the tree cannot answer.
+static FolDt *cnf_fsub_tree_hits(const CnfState *s, Term atom, u8 sign, u8 *ok) {
+  FolDt *d = s->fsub_dt[sign & 1u];
+  if (d == NULL) {
+    return NULL;
+  }
+  if (!fol_dt_begin(d, s->n)) {
+    *ok = 0u;
+    return NULL;
+  }
+  fol_dt_generals(d, atom, 0u);
+  if (g_fol_eq_sym && fol_atom_is_eq(atom) && term_ctr_n(atom) == 2u) {
+    fol_dt_generals(d, atom, 1u);
+  }
+  return d;
+}
+
 static u8 cnf_fsub_find(const CnfState *s, const FolClause *c,
                         u32 ca, u8 allow_nonsub, u32 *sub_id_out,
                         const CnfClauseSig *sig, u32 *witness) {
@@ -5975,10 +6014,32 @@ static u8 cnf_fsub_find(const CnfState *s, const FolClause *c,
   u8 hit = 0u;
   u8 want_ns = allow_nonsub;
   u32 ns_id = FOL_NO_PARENT;
+  u8 tree_ok = s->idx_on && s->fsub_dt_on;
+  for (u32 i = 0u; tree_ok && i < c->n_lits && !hit; i++) {
+    Term atom = c->lits[i].atom;
+    if (term_tag(atom) != TAG_CTR) {
+      continue;
+    }
+    FolDt *d = cnf_fsub_tree_hits(s, atom, c->lits[i].sign, &tree_ok);
+    if (d == NULL) {
+      continue;
+    }
+    for (u32 h = 0u; h < d->n_hits && !hit; h++) {
+      u32 cid = d->hits[h];
+      u8  r   = cnf_fsub_try(s, cid, c, cm, cfun, cpos, cneg, cw, frozen, ca, want_ns, witness);
+      if (r == 2u) {
+        hit = 1u;
+      } else if (r == 1u) {
+        ns_id   = cid;
+        want_ns = 0u;
+      }
+    }
+    fol_dt_end(d);
+  }
   if (s->idx_on) {
     u64 keys[5u * FOL_MAX_LITS];
     u32 nkeys = 0u;
-    for (u32 i = 0; i < c->n_lits && !hit; i++) {
+    for (u32 i = 0; !tree_ok && i < c->n_lits && !hit; i++) {
       Term atom = c->lits[i].atom;
       if (term_tag(atom) != TAG_CTR) continue;
       u8 sign = c->lits[i].sign;
@@ -6191,9 +6252,39 @@ static u32 cnf_fsr_find(CnfState *s, CnfFsrTarget *target, u32 *pivot) {
     *pivot = ns_pivot;
     return ns_side;
   }
+  u8 tree_ok = s->fsub_dt_on;
+  for (u32 i = 0u; tree_ok && i < 2u * c->n_lits && !g_cnf_late; i++) {
+    Term atom = c->lits[i / 2u].atom;
+    if (term_tag(atom) != TAG_CTR) {
+      continue;
+    }
+    FolDt *d = cnf_fsub_tree_hits(s, atom, (u8)(i & 1u), &tree_ok);
+    if (d == NULL) {
+      continue;
+    }
+    for (u32 h = 0u; h < d->n_hits; h++) {
+      if (cnf_late_tick()) {
+        fol_dt_end(d);
+        return FOL_NO_PARENT;
+      }
+      u32 side = d->hits[h];
+      u32 pv   = cnf_fsr_try(s, side, target);
+      if (pv != FOL_MAX_LITS) {
+        if (cnf_aset_subset(s, s->cassume[side], target->assumptions)) {
+          fol_dt_end(d);
+          *pivot = pv;
+          return side;
+        }
+        ns_side              = side;
+        ns_pivot             = pv;
+        target->allow_nonsub = 0u;
+      }
+    }
+    fol_dt_end(d);
+  }
   u64 keys[10u * FOL_MAX_LITS];
   u32 nkeys = 0u;
-  for (u32 i = 0; i < c->n_lits && !g_cnf_late; i++) {
+  for (u32 i = 0; !tree_ok && i < c->n_lits && !g_cnf_late; i++) {
     Term atom = c->lits[i].atom;
     if (term_tag(atom) != TAG_CTR) {
       continue;

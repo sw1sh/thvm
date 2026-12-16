@@ -3537,6 +3537,8 @@ typedef struct {
   struct FolDt *bdem_dt;     // the same subterms as a discrimination tree
                              //   (src/fol/dtree.c); NULL when off
   u8          bdem_dt_on;
+  struct FolDt *fsub_dt[2];  // idx_fsub's anchor atoms by sign, as trees
+  u8          fsub_dt_on;
   u32        *idx_peq_var;   // ACTIVE paramod sources with an allowed
   u32         n_peq_var, cap_peq_var; // bare-variable rewriting side
   u32        *idx_fb;        // ACTIVE unindexable clauses (an eligible
