@@ -4,6 +4,7 @@
   vstrat.py spec STRATEGY           the in-process THVM_TPTP_LANE (cfg:... or fmb with optional model and preprocessing settings)
   vstrat.py follow STRATEGY         that lane with the keys under which the search also takes Vampire's order
   vstrat.py cinit NAME STRATEGY     the FofPpCfg initializer of a clausal strategy
+  vstrat.py cfollow NAME STRATEGY   that initializer with the keys of follow
   vstrat.py cfgc NAME SPEC [K=V..]  the initializer of a cfg:... spec, with THVM_FOL_BS, _DRC,
                                     _DOE, _LCM and _VQ settings folded into their fields
   vstrat.py table WINNERS.tsv       options we lack, ranked by the problems whose winning
@@ -1161,6 +1162,7 @@ def cinit(name, c):
     for k in ("s2a", "s2a_formula", "s2pl", "s2agt", "slsq", "bsr", "fsd", "bsd", "gs", "irw", "urr", "der", "erd_off", "cond", "bce", "no_br",
               "rev_pol", "age_depth",
               "fd_mode", "bd_mode", "fgj", "ep", "etr", "nwc10", "unfold_defs", "updr_off", "tgt", "input_eq_resolution", "vq", "vorder",
+              "hyp_assume", "otter_fd", "otter_fsr",
               "lcm", "drc", "doe", "bs_off", "bs_unit", "fs_off", "sims_off", "sfv_off", "flr", "vavatar", "alpa", "aac_none",
               "amm_off", "anc", "acc", "add", "kmz", "gtg", "gtgl", "nicw", "thi", "smt", "tha", "ev", "canc", "gve", "theory_flattening", "norm_ineq"):
         if c.get(k):
@@ -1170,8 +1172,10 @@ def cinit(name, c):
     for k in ("cnf", "nm"):
         if k in c:
             f.append(".%s = %d" % (k, c[k]))
-    vpp = [".%s = %d" % (k, c["vpp." + k]) for k in ("tgt", "gsp", "ins", "fde", "updr", "erd")
+    vpp = [".%s = %d" % (k, c["vpp." + k]) for k in ("tgt", "gsp", "ins", "fde", "updr", "erd", "ss", "sd", "sgt")
            if c.get("vpp." + k)]
+    if c.get("vpp.st") is not None:
+        vpp.append(".st = %rf" % float(c["vpp.st"]))
     if vpp:
         f.append(".vpp = {%s}" % ", ".join(vpp))
     if c.get("s2at") is not None:
@@ -1287,6 +1291,8 @@ if __name__ == "__main__":
         print(spec(to_cfg(parse(sys.argv[2]), load_options())[0]))
     elif cmd == "follow":
         print(spec(follow(to_cfg(parse(sys.argv[2]), load_options())[0])))
+    elif cmd == "cfollow":
+        print(cinit(sys.argv[2], follow(to_cfg(parse(sys.argv[3]), load_options())[0])))
     elif cmd == "cinit":
         try:
             print(cinit(sys.argv[2], to_cfg(parse(sys.argv[3]), load_options())[0]))

@@ -1,0 +1,56 @@
+"""Decode a strategy into a lane that also takes Vampire's order of search."""
+from pathlib import Path
+import sys
+import unittest
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "tools/casc"))
+import vstrat
+
+OPTIONS = vstrat.load_options()
+
+
+def decode(strategy):
+    return vstrat.to_cfg(vstrat.parse(strategy), OPTIONS)[0]
+
+
+class Follow(unittest.TestCase):
+    def test_discount_lane(self):
+        cfg = decode("dis+10_1024_plsq=on:drc=off:fgj=on:bd=preordered:fsr=off_10")
+        keys = vstrat.spec(vstrat.follow(cfg)).split(",")
+        self.assertIn("vorder=1", keys)
+        self.assertIn("hyp_assume=1", keys)
+        self.assertFalse([k for k in keys if k.startswith("otter_")])
+        self.assertNotIn("vorder=1", vstrat.spec(cfg).split(","))
+
+    def test_otter_simplification_on_otter_and_lrs(self):
+        for algorithm in ("ott", "lrs"):
+            with self.subTest(algorithm=algorithm):
+                keys = vstrat.spec(vstrat.follow(decode(f"{algorithm}+10_1_bd=all_10"))).split(",")
+                self.assertIn("otter_fd=2", keys)
+                self.assertIn("otter_fsr=1", keys)
+        keys = vstrat.spec(vstrat.follow(decode("lrs+10_1_fsr=off_10"))).split(",")
+        self.assertIn("otter_fd=2", keys)
+        self.assertFalse([k for k in keys if k.startswith("otter_fsr")])
+
+    def test_sine_moves_into_the_preprocessing_port(self):
+        cfg = decode("lrs+10_4_tgt=full:ss=included:sgt=8:st=3:sd=2_10")
+        self.assertTrue([k for k in vstrat.spec(cfg).split(",") if k.startswith("fsine=")])
+        keys = vstrat.spec(vstrat.follow(cfg)).split(",")
+        self.assertFalse([k for k in keys if k.startswith("fsine=")])
+        for key in ("vpp.ss=2", "vpp.sd=2", "vpp.sgt=8", "vpp.st=3"):
+            self.assertIn(key, keys)
+        self.assertIn("vpp.ss=1", vstrat.spec(vstrat.follow(decode("dis+10_1_ss=axioms_10"))).split(","))
+
+    def test_initializer(self):
+        init = vstrat.cinit("check", vstrat.follow(decode("lrs+10_4_tgt=full:ss=included:sgt=8_10")))
+        for field in (".vorder = 1", ".hyp_assume = 1", ".otter_fd = 2", ".ss = 2", ".sgt = 8", ".st = 1.0f"):
+            self.assertIn(field, init)
+        self.assertNotIn("formula_sine", init)
+
+    def test_model_finder_unchanged(self):
+        cfg = decode("fmb+10_1_fmbas=function_10")
+        self.assertEqual(vstrat.follow(cfg), cfg)
+
+
+if __name__ == "__main__":
+    unittest.main()
