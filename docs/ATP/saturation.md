@@ -220,6 +220,16 @@ The boost has priority over the symbol precedence. The encoded symbol
 label breaks ties. The goal and unit tiers follow Vampire's
 [ordering implementation](https://raw.githubusercontent.com/vprover/vampire/1b13eaf/Kernel/Ordering.cpp).
 
+After Vampire's preprocessing (`tools/atp_cli/vampire_pp.c`) the tiers
+also read the clauses it started from, as Vampire's signature does
+(`Shell/Property.cpp:684-686`): a symbol of an input goal clause stays a
+goal symbol when the goal transformation rewrites the goal, a symbol of
+an input unit clause stays a unit symbol, and a symbol that definition
+unfolding removed keeps its place in the precedence. Frequencies count
+the final clauses only. The precedence weights (`kws=precedence` and its
+inverse) rank those symbols too, functions and predicates apart
+(`Kernel/KBO.cpp:428-433,699-701`).
+
 ### From the clauses to the problem
 
 An in-process `cfg:` lane can set `max_lits` from 64 to 255 for

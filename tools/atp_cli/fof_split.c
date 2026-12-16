@@ -2254,7 +2254,14 @@ typedef struct {
   u8  groups;
 } FofSymbolStats;
 
-enum { FOF_SYMBOL_IN_UNIT = 1u, FOF_SYMBOL_IN_GOAL = 2u };
+enum { FOF_SYMBOL_IN_UNIT = 1u, FOF_SYMBOL_IN_GOAL = 2u, FOF_SYMBOL_IN_INPUT = 4u };
+
+// The input clauses a preprocessed clause set came from, with their goal flags.
+typedef struct {
+  FolClause **clauses;
+  const u8   *goals;
+  int         count;
+} FofInput;
 
 static void fof_census_term(Term term, FofSymbolStats *stats, u8 groups, u32 n_labels, u32 w) {
   if (term_tag(term) != TAG_CTR) {
@@ -2273,6 +2280,41 @@ static void fof_census_term(Term term, FofSymbolStats *stats, u8 groups, u32 n_l
   }
 }
 
+// Vampire's signature keeps what its first scan of the input saw: a symbol of
+// an input goal clause stays a goal symbol, one of an input unit clause a unit
+// symbol, and a symbol preprocessing removed keeps its place in the precedence
+// (Shell/Property.cpp:684-686 marks, nothing clears). The usage counts are
+// those of the final clauses alone (Shell/Property.cpp:106-116).
+static void fof_census_input_term(Term term, FofSymbolStats *stats, u8 groups, u32 n_labels) {
+  if (term_tag(term) != TAG_CTR) {
+    return;
+  }
+  u32 label = term_ext(term);
+  u32 arity = term_ctr_n(term);
+  if (label < n_labels && !(g_te_native_neq > 0 && fol_label_is_eq(label))) {
+    if (stats[label].frequency == 0u) {
+      stats[label].arity = arity;
+    }
+    stats[label].groups |= groups | FOF_SYMBOL_IN_INPUT;
+  }
+  for (u32 i = 0; i < arity; i++) {
+    fof_census_input_term(term_ctr_at(term, i), stats, groups, n_labels);
+  }
+}
+
+static void fof_census_input(const FofInput *in, FofSymbolStats *stats, u32 n_labels) {
+  for (int i = 0; in != NULL && i < in->count; i++) {
+    const FolClause *clause = in->clauses[i];
+    u8 groups = in->goals[i] ? FOF_SYMBOL_IN_GOAL : 0u;
+    if (clause->n_lits == 1) {
+      groups |= FOF_SYMBOL_IN_UNIT;
+    }
+    for (u32 j = 0; j < clause->n_lits; j++) {
+      fof_census_input_term(clause->lits[j].atom, stats, groups, n_labels);
+    }
+  }
+}
+
 static int fof_u64_cmp(const void *a, const void *b) {
   u64 x = *(const u64 *)a;
   u64 y = *(const u64 *)b;
@@ -2281,7 +2323,8 @@ static int fof_u64_cmp(const void *a, const void *b) {
 
 // Sort by membership tier, primary precedence, then symbol label.
 static void fof_symbol_precedence(FolClause **clauses, const u8 *goals, int count,
-                                  long precedence, long boost, u32 *ranks, u32 n_labels) {
+                                  const FofInput *input, long precedence, long boost,
+                                  u32 *ranks, u32 n_labels) {
   const u32 label_mask = (1u << 24) - 1u;
   if ((precedence == FOF_SP_OCCURRENCE &&
        (boost == FOF_SPB_NONE || boost == FOF_SPB_INTRO || boost == FOF_SPB_NON_INTRO)) ||
@@ -2305,6 +2348,7 @@ static void fof_symbol_precedence(FolClause **clauses, const u8 *goals, int coun
       fof_census_term(clause->lits[j].atom, stats, groups, n_labels, clause->n_lits);
     }
   }
+  fof_census_input(input, stats, n_labels);
   u8 mask = 0u;
   switch (boost) {
     case FOF_SPB_GOAL: mask = FOF_SYMBOL_IN_GOAL; break;
@@ -2364,7 +2408,7 @@ enum {
 
 // Assign admissible KBO symbol weights (all >= var_weight == 1) according to
 // Vampire's kbo_weight_generation_scheme (kws).
-static void fof_kbo_weights(FolClause **clauses, int count, u8 kws,
+static void fof_kbo_weights(FolClause **clauses, int count, const FofInput *input, u8 kws,
                             const u32 *prec, u32 *weights, u32 n_labels) {
   if (kws == FOF_KWS_CONSTANT || n_labels == 0u) return;
   FofSymbolStats *stats = (FofSymbolStats *)calloc(n_labels, sizeof(*stats));
@@ -2376,17 +2420,27 @@ static void fof_kbo_weights(FolClause **clauses, int count, u8 kws,
     }
   }
   if (kws == FOF_KWS_PRECEDENCE || kws == FOF_KWS_INV_PRECEDENCE) {
-    // Compact rank over occurring symbols only so weights stay bounded and
-    // strictly monotonic with precedence (inv: antitonic).
-    u32 n_occ = 0u;
-    for (u32 i = 0; i < n_labels; i++) {
-      if (stats[i].frequency > 0u) n_occ++;
+    // Compact rank over the symbols of the final and the input clauses, so
+    // weights stay bounded and strictly monotonic with precedence (inv:
+    // antitonic). Vampire ranks its whole signature (Kernel/KBO.cpp:428-433),
+    // which still holds the symbols preprocessing removed.
+    fof_census_input(input, stats, n_labels);
+    // Functions and predicates are ranked apart (Kernel/KBO.cpp:699-701).
+    u8  *pred = (u8 *)calloc(n_labels, 1u);
+    u64 *keys = (u64 *)malloc((size_t)(n_labels + 1u) * sizeof(*keys));
+    for (int i = 0; pred != NULL && i < count + (input != NULL ? input->count : 0); i++) {
+      const FolClause *clause = i < count ? clauses[i] : input->clauses[i - count];
+      for (u32 j = 0; j < clause->n_lits; j++) {
+        Term atom = clause->lits[j].atom;
+        if (term_tag(atom) == TAG_CTR && term_ext(atom) < n_labels) {
+          pred[term_ext(atom)] = 1u;
+        }
+      }
     }
-    u64 *keys = (u64 *)malloc((size_t)(n_occ + 1u) * sizeof(*keys));
-    if (keys != NULL) {
+    for (u32 kind = 0u; pred != NULL && keys != NULL && kind < 2u; kind++) {
       u32 k = 0u;
       for (u32 i = 0; i < n_labels; i++) {
-        if (stats[i].frequency > 0u) {
+        if ((stats[i].frequency > 0u || stats[i].groups != 0u) && pred[i] == (u8)kind) {
           keys[k++] = ((u64)prec[i] << 32) | (u64)i;
         }
       }
@@ -2395,8 +2449,9 @@ static void fof_kbo_weights(FolClause **clauses, int count, u8 kws,
         u32 sym = (u32)(keys[r] & 0xFFFFFFFFu);
         weights[sym] = kws == FOF_KWS_PRECEDENCE ? r + 1u : k - r;
       }
-      free(keys);
     }
+    free(pred);
+    free(keys);
     free(stats);
     return;
   }
@@ -3586,6 +3641,7 @@ typedef struct {
   const Vpp  *v;      // the units, whose derivations a proof prints
   FolClause **cls;    // the input clauses their sources index
   int         ncl;
+  const u8   *cnj;    // which input clauses are goals
 } FofVppMap;
 
 typedef struct {
@@ -3969,7 +4025,10 @@ static int fof_clausal_prepass_body(FolClause **cls, const u8 *ccnj, int ncl,
   LpoConfig lpo = { .precedence = kbo_p, .n_labels = n_labels, .total = 1u };
   if (kbo_w != NULL && kbo_p != NULL) {
     for (u32 i = 0; i < n_labels; i++) { kbo_w[i] = 1u; kbo_p[i] = i; }
-    fof_symbol_precedence(cls, ccnj, ncl, cfg->sp, cfg->spb, kbo_p, n_labels);
+    FofInput        input_set = { vm != NULL ? vm->cls : NULL, vm != NULL ? vm->cnj : NULL,
+                                  vm != NULL ? vm->ncl : 0 };
+    const FofInput *input = (vm != NULL && vm->cnj != NULL) ? &input_set : NULL;
+    fof_symbol_precedence(cls, ccnj, ncl, input, cfg->sp, cfg->spb, kbo_p, n_labels);
     if (n_tgt > 0u && cfg->tgt == 1u && !fof_intro_boost(cfg->sp, cfg->spb)) {
       for (u32 i = 0; i < n_labels; i++) {
         kbo_p[i] += n_tgt;
@@ -3979,7 +4038,7 @@ static int fof_clausal_prepass_body(FolClause **cls, const u8 *ccnj, int ncl,
       }
     }
     fol_arith_order(kbo_p, n_labels);
-    fof_kbo_weights(cls, ncl, kws_mode, kbo_p, kbo_w, n_labels);
+    fof_kbo_weights(cls, ncl, input, kws_mode, kbo_p, kbo_w, n_labels);
     if (kws_mode == FOF_KWS_FREQUENCY_UNIT_TAGS && g_cli_tfa && !g_cli_tf1 && !g_cli_thf) {
       tff_unit_tag_weights(kbo_w, n_labels);
     }
@@ -4657,7 +4716,7 @@ static int fof_clausal_prepass_once(FolClause **cls, const u8 *ccnj, int ncl,
     for (int i = 0; sine_keep != NULL && i < ncl; i++) {
       dropped += sine_keep[i] == 0u;
     }
-    FofVppMap vm = { vsrc, vnum, dropped, &v, cls, ncl };
+    FofVppMap vm = { vsrc, vnum, dropped, &v, cls, ncl, ccnj };
     r = fof_clausal_prepass_body(vcls, vccnj, (int)v.n, NULL, budget, cfg, st_out, &vm, guessed, NULL);
   }
   free(vcls);
