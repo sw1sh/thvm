@@ -320,6 +320,11 @@ fn CnfState *cnf_init(u32 step_cap) {
     const char *e = getenv("THVM_FOL_INDEX");
     if (e != NULL && e[0] == '0') s->idx_on = 0u;
   }
+  s->bdem_dt_on = 1u;
+  {
+    const char *e = getenv("THVM_FOL_BDEM_TREE");
+    if (e != NULL && e[0] == '0') s->bdem_dt_on = 0u;
+  }
   // AVATAR: engine default OFF; THVM_FOL_AVATAR=1 turns it on for
   // every CnfState (the both-modes test lever; =2 scopes guard spend
   // to input + conjecture-descended clauses), and the FOF clausal
@@ -444,6 +449,10 @@ fn void cnf_free(CnfState *s) {
   // Drain any deferred frees still pending.
   for (u32 i = 0; i < s->n_deferred; i++) {
     if (s->deferred_free[i] != NULL) fol_clause_free(s->deferred_free[i]);
+  }
+  if (s->bdem_dt != NULL) {
+    fol_dt_free(s->bdem_dt);
+    free(s->bdem_dt);
   }
   free(s->clauses);
   free(s->cage);
@@ -1556,6 +1565,15 @@ static void cnf_idx_bdem_insert_term(CnfState *s, Term t, u32 depth, u32 id) {
   if (!cnf_idx_push_unique(&s->idx_bdem, 1ull + (u64)label, (u64)id)) {
     cnf_idx_disable(s);
     return;
+  }
+  if (s->bdem_dt_on) {
+    if (s->bdem_dt == NULL) {
+      s->bdem_dt = (FolDt *)calloc(1u, sizeof(FolDt));
+    }
+    if (s->bdem_dt == NULL || !fol_dt_insert(s->bdem_dt, t, id)) {
+      cnf_idx_disable(s);
+      return;
+    }
   }
   u32 n = term_ctr_n(t);
   for (u32 i = 0u; i < n && i < 4u && s->idx_on; i++) {
@@ -6526,6 +6544,20 @@ static u32 cnf_bdem_possible(u32 dirs, const u64 required[2], u64 have) {
   return dirs;
 }
 
+// Mark the clauses below `n_snap` that may hold an instance of a left side.
+// Returns 0 when the tree is off or busy, and then nothing is filtered.
+static u8 cnf_bdem_tree_begin(CnfState *s, u32 dirs, const Term lhs[2], u32 n_snap) {
+  if (!s->bdem_dt_on || s->bdem_dt == NULL || !fol_dt_begin(s->bdem_dt, n_snap)) {
+    return 0u;
+  }
+  for (u32 k = 0u; k < 2u; k++) {
+    if (dirs & (1u << k)) {
+      fol_dt_instances(s->bdem_dt, lhs[k], (u8)(1u << k));
+    }
+  }
+  return 1u;
+}
+
 static void cnf_backward_demod_once(CnfState *s, u32 new_id) {
   FolClause *rule = s->clauses[new_id];
   if (rule == NULL) return;
@@ -6557,6 +6589,7 @@ static void cnf_backward_demod_once(CnfState *s, u32 new_id) {
       }
     }
     u8 same_key = (dirs == 3u && keys[0] != 0ull && keys[0] == keys[1]);
+    u8 tree = cnf_bdem_tree_begin(s, dirs, lhs, n_snap);
     for (u32 pass = 0u; pass < 2u && s->status == ATP_RUNNING; pass++) {
       u32 pdir = same_key ? 3u : (1u << pass);
       if ((dirs & pdir) == 0u) continue;
@@ -6573,6 +6606,9 @@ static void cnf_backward_demod_once(CnfState *s, u32 new_id) {
         u32 i = (u32)b->ents[bi];
         if (i >= n_snap) continue;
         u32 possible = cnf_bdem_possible(pdir, required, s->cfunmask[i]);
+        if (tree) {
+          possible &= fol_dt_marked(s->bdem_dt, i);
+        }
         if (!possible) {
           continue;
         }
@@ -6588,6 +6624,9 @@ static void cnf_backward_demod_once(CnfState *s, u32 new_id) {
           }
         }
       }
+    }
+    if (tree) {
+      fol_dt_end(s->bdem_dt);
     }
     return;
   }
@@ -10403,6 +10442,7 @@ static void cnf_backward_demod_active_axioms(CnfState *s, u32 rule_id) {
       }
     }
     u8 same_key = (dirs == 3u && keys[0] != 0ull && keys[0] == keys[1]);
+    u8 tree = cnf_bdem_tree_begin(s, dirs, lhs, n_snap);
     for (u32 pass = 0u; pass < 2u && s->status == ATP_RUNNING; pass++) {
       u32 pdir = same_key ? 3u : (1u << pass);
       if ((dirs & pdir) == 0u) continue;
@@ -10416,6 +10456,9 @@ static void cnf_backward_demod_active_axioms(CnfState *s, u32 rule_id) {
         u32 i = (u32)b->ents[bi];
         if (i >= n_snap) continue;
         u32 possible = cnf_bdem_possible(pdir, required, s->cfunmask[i]);
+        if (tree) {
+          possible &= fol_dt_marked(s->bdem_dt, i);
+        }
         if (!possible) {
           continue;
         }
@@ -10431,6 +10474,9 @@ static void cnf_backward_demod_active_axioms(CnfState *s, u32 rule_id) {
           }
         }
       }
+    }
+    if (tree) {
+      fol_dt_end(s->bdem_dt);
     }
     return;
   }

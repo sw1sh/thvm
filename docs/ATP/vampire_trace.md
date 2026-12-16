@@ -456,6 +456,26 @@ table and matcher at this position. The traversal still checks the
 children. Variable patterns go directly to the matcher, which also
 checks arity and repeated variables when the labels agree.
 
+### Retrieving instances for backward demodulation
+
+Vampire finds the clauses a new unit equation can rewrite by asking
+its `DemodulationSubtermIndex` for instances of the left side
+(`Indexing/TermIndex.cpp:171-213`). The engine keeps the same
+subterms in a discrimination tree, `src/fol/dtree.c`. Every
+non-variable subterm of a stored clause is entered as its symbols in
+preorder, each variable as one wildcard, cut after 24 symbols. A
+query follows the symbols of the left side and lets each of its
+variables skip one whole stored term. Repeated variables are not
+compared and a cut term is accepted, so the tree returns a superset
+of the clauses with an instance.
+
+The label bucket of the left side still fixes the order in which
+candidates are tried. The tree only removes candidates from it, so
+the given-clause sequence is unchanged, which the traces of four unit
+equality problems confirm with the time-based limit off. A lane whose
+limits depend on elapsed time (`lrs=1`) can still take another route,
+because it runs faster. `THVM_FOL_BDEM_TREE=0` turns the tree off.
+
 ### Subsumption demodulation
 
 The opt-in `fsd=1` pass in `src/fol/fsd.c` uses an active non-unit

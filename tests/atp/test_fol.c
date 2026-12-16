@@ -579,6 +579,108 @@ static void lma_add(CnfState *s, const FolLit *lits, u32 n) {
   cnf_vgen_activate(s, id);
 }
 
+// The tree answers "which clauses hold an instance of this pattern" with a
+// superset, and exactly for a linear pattern shorter than the cut.
+static u8 dt_has_instance(Term pattern, Term t) {
+  FolSubst b = {{0}};
+  if (term_tag(t) == TAG_CTR && fol_match(pattern, t, &b)) {
+    return 1u;
+  }
+  if (term_tag(t) != TAG_CTR) {
+    return 0u;
+  }
+  for (u32 i = 0u; i < term_ctr_n(t); i++) {
+    if (dt_has_instance(pattern, term_ctr_at(t, i))) {
+      return 1u;
+    }
+  }
+  return 0u;
+}
+
+static void dt_insert_all(FolDt *d, Term t, u32 id) {
+  if (term_tag(t) != TAG_CTR) {
+    return;
+  }
+  CHECK(fol_dt_insert(d, t, id));
+  for (u32 i = 0u; i < term_ctr_n(t); i++) {
+    dt_insert_all(d, term_ctr_at(t, i), id);
+  }
+}
+
+static void test_discrimination_tree(void) {
+  TEST_BEGIN("fol/discrimination-tree");
+  const u32 pair = 15u;
+  Term x = v(0), y = v(1), a = k(L_a), b = k(L_b);
+  Term leaves[] = {x, y, a, b, pred1(L_f, a), pred1(L_f, x), pred2(pair, a, b), pred2(pair, x, x)};
+  Term stored[64];
+  u32  n = 0u;
+  for (u32 i = 0u; i < 8u; i++) {
+    for (u32 j = 0u; j < 8u; j++) {
+      stored[n++] = pred2(pair, pred1(L_f, leaves[i]), leaves[j]);
+    }
+  }
+  Term deep = a;
+  for (u32 i = 0u; i < 40u; i++) {
+    deep = pred2(pair, deep, pred1(L_f, b));
+  }
+  FolDt d = {0};
+  CHECK(!fol_dt_begin(&d, 64u));
+  for (u32 id = 0u; id < n; id++) {
+    dt_insert_all(&d, stored[id], id);
+  }
+  dt_insert_all(&d, deep, n);
+  Term p0 = v(128), p1 = v(129);
+  Term patterns[] = {
+    pred1(L_f, p0), pred1(L_f, a), pred1(L_f, pred1(L_f, p0)), pred2(pair, p0, p1),
+    pred2(pair, pred1(L_f, p0), b), pred2(pair, pred1(L_f, pred2(pair, p0, p1)), p1),
+    pred2(pair, p0, p0), pred2(pair, pred1(L_f, p0), p0), pred2(pair, a, pred1(L_f, b)),
+    pred2(pair, pred2(pair, p0, pred1(L_f, b)), pred1(L_f, b)), pred1(L_c, p0), k(L_c),
+  };
+  u8 linear[] = {1u, 1u, 1u, 1u, 1u, 0u, 0u, 0u, 1u, 1u, 1u, 1u};
+  for (u32 q = 0u; q < sizeof patterns / sizeof patterns[0]; q++) {
+    CHECK(fol_dt_begin(&d, n + 1u));
+    CHECK(!fol_dt_begin(&d, n + 1u));
+    fol_dt_instances(&d, patterns[q], 1u);
+    for (u32 id = 0u; id <= n; id++) {
+      u8 want = dt_has_instance(patterns[q], id < n ? stored[id] : deep);
+      u8 got  = fol_dt_marked(&d, id) & 1u;
+      CHECK(got >= want);
+      if (linear[q] && id < n) {
+        CHECK_EQ(got, want);
+      }
+    }
+    fol_dt_end(&d);
+  }
+  // Two directions are kept apart, and an old query's marks do not survive.
+  CHECK(fol_dt_begin(&d, n + 1u));
+  fol_dt_instances(&d, pred1(L_f, a), 1u);
+  fol_dt_instances(&d, pred2(pair, a, b), 2u);
+  u32 both = 0u;
+  for (u32 id = 0u; id < n; id++) {
+    u8 m = fol_dt_marked(&d, id);
+    CHECK_EQ(m & 1u, dt_has_instance(pred1(L_f, a), stored[id]));
+    CHECK_EQ((m >> 1) & 1u, dt_has_instance(pred2(pair, a, b), stored[id]));
+    both += m == 3u;
+  }
+  CHECK(both > 0u);
+  fol_dt_end(&d);
+  CHECK(fol_dt_begin(&d, n + 1u));
+  for (u32 id = 0u; id <= n; id++) {
+    CHECK_EQ(fol_dt_marked(&d, id), 0u);
+  }
+  fol_dt_end(&d);
+  // The deep term passes the cut: it stays a candidate for a pattern that agrees up to there.
+  Term deep_pattern = p0;
+  for (u32 i = 0u; i < 40u; i++) {
+    deep_pattern = pred2(pair, deep_pattern, pred1(L_f, b));
+  }
+  CHECK(fol_dt_begin(&d, n + 1u));
+  fol_dt_instances(&d, deep_pattern, 1u);
+  CHECK_EQ(fol_dt_marked(&d, n), 1u);
+  fol_dt_end(&d);
+  fol_dt_free(&d);
+}
+
 static void test_term_feature_mask(void) {
   TEST_BEGIN("fol/term-feature-mask");
   const u32 pair = 15u;
@@ -6496,6 +6598,7 @@ int main(void) {
   }
 
   test_term_feature_mask();
+  test_discrimination_tree();
   test_lma();
 
   TEST_BEGIN("fol/vgen-entry-subsumption");

@@ -1,0 +1,298 @@
+// Discrimination tree over the subterms of stored clauses, for backward
+// demodulation: which clauses hold an instance of a rule's left side.
+// Vampire answers this with its DemodulationSubtermIndex
+// (Indexing/TermIndex.cpp:171-213, a TermSubstitutionTree queried for
+// instances).  This tree stores each subterm as its symbols in preorder,
+// every variable as one wildcard symbol, cut after FOL_DT_DEPTH symbols.
+//
+// A query walks a pattern over the tree: a function symbol follows the
+// child with that symbol and arity, a pattern variable skips one whole
+// stored term.  Repeated pattern variables are not compared and a cut
+// term is accepted, so the answer is a superset of the clauses with an
+// instance and the caller still matches each one.  Entries are never
+// removed: a retired clause stays listed and the caller skips it.
+
+#define FOL_DT_DEPTH 24u
+#define FOL_DT_NONE  0xFFFFFFFFu
+#define FOL_DT_VAR   0xFFFFFFFFu
+
+typedef struct {
+  u32 sym;     // constructor label, or FOL_DT_VAR
+  u32 arity;
+  u32 parent;
+  u32 child;   // first child
+  u32 next;    // next sibling
+  u32 ents;    // newest entry of the terms that end or are cut here
+} FolDtNode;
+
+typedef struct {
+  u32 id;
+  u32 next;
+} FolDtEnt;
+
+typedef struct FolDt {
+  FolDtNode *nodes;
+  u32        n_nodes, cap_nodes;
+  u32       *hash;     // (parent, sym, arity) -> node, open addressing
+  u32        cap_hash;
+  FolDtEnt  *ents;
+  u32        n_ents, cap_ents;
+  u32       *stamp;    // per clause: the query that marked it
+  u8        *dirs;     // per clause: the directions that query found
+  u32        cap_marks;
+  u32        gen;
+  u8         busy;     // a query's marks are in use
+} FolDt;
+
+typedef struct {
+  u32 sym;
+  u32 arity;
+} FolDtSym;
+
+fn void fol_dt_free(FolDt *d) {
+  free(d->nodes);
+  free(d->hash);
+  free(d->ents);
+  free(d->stamp);
+  free(d->dirs);
+  memset(d, 0, sizeof *d);
+}
+
+// Preorder symbols of `t`, at most FOL_DT_DEPTH of them. Returns the count.
+fn u32 fol_dt_flatten(Term t, FolDtSym *out) {
+  // Each symbol pushes fewer arguments than symbols remain before the cut.
+  Term stack[FOL_DT_DEPTH * FOL_DT_DEPTH];
+  u32  top = 0u;
+  u32  n   = 0u;
+  stack[top++] = t;
+  while (top > 0u && n < FOL_DT_DEPTH) {
+    Term x = stack[--top];
+    if (term_tag(x) != TAG_CTR) {
+      out[n].sym   = FOL_DT_VAR;
+      out[n].arity = 0u;
+      n++;
+      continue;
+    }
+    u32 ar = term_ctr_n(x);
+    out[n].sym   = term_ext(x);
+    out[n].arity = ar;
+    n++;
+    // Arguments past the cut are never read.
+    u32 room = FOL_DT_DEPTH - n;
+    u32 keep = ar < room ? ar : room;
+    for (u32 i = keep; i > 0u; i--) {
+      stack[top++] = term_ctr_at(x, i - 1u);
+    }
+  }
+  return n;
+}
+
+fn u32 fol_dt_slot(const FolDt *d, u32 parent, u32 sym, u32 arity) {
+  u64 h = ((u64)parent * 0x9E3779B97F4A7C15ull) ^ ((u64)sym * 0xC2B2AE3D27D4EB4Full) ^ (u64)arity;
+  u32 mask = d->cap_hash - 1u;
+  u32 i    = (u32)(h >> 29) & mask;
+  for (;;) {
+    u32 c = d->hash[i];
+    if (c == FOL_DT_NONE) {
+      return i;
+    }
+    const FolDtNode *nd = &d->nodes[c];
+    if (nd->parent == parent && nd->sym == sym && nd->arity == arity) {
+      return i;
+    }
+    i = (i + 1u) & mask;
+  }
+}
+
+fn u8 fol_dt_rehash(FolDt *d, u32 cap) {
+  u32 *h = (u32 *)malloc((size_t)cap * sizeof(u32));
+  if (h == NULL) {
+    return 0u;
+  }
+  free(d->hash);
+  d->hash     = h;
+  d->cap_hash = cap;
+  memset(h, 0xFF, (size_t)cap * sizeof(u32));
+  for (u32 c = 1u; c < d->n_nodes; c++) {
+    const FolDtNode *nd = &d->nodes[c];
+    h[fol_dt_slot(d, nd->parent, nd->sym, nd->arity)] = c;
+  }
+  return 1u;
+}
+
+fn u32 fol_dt_child(const FolDt *d, u32 node, u32 sym, u32 arity) {
+  return d->cap_hash ? d->hash[fol_dt_slot(d, node, sym, arity)] : FOL_DT_NONE;
+}
+
+// The child of `parent` under (sym, arity), made when absent. FOL_DT_NONE when out of memory.
+fn u32 fol_dt_node(FolDt *d, u32 parent, u32 sym, u32 arity) {
+  if (parent != FOL_DT_NONE) {
+    u32 c = fol_dt_child(d, parent, sym, arity);
+    if (c != FOL_DT_NONE) {
+      return c;
+    }
+  }
+  if (d->n_nodes == d->cap_nodes) {
+    u32   nc = d->cap_nodes ? d->cap_nodes * 2u : 1024u;
+    void *p  = realloc(d->nodes, (size_t)nc * sizeof(FolDtNode));
+    if (p == NULL) {
+      return FOL_DT_NONE;
+    }
+    d->nodes     = (FolDtNode *)p;
+    d->cap_nodes = nc;
+  }
+  if ((d->n_nodes + 1u) * 2u > d->cap_hash && !fol_dt_rehash(d, d->cap_hash ? d->cap_hash * 2u : 2048u)) {
+    return FOL_DT_NONE;
+  }
+  u32        c  = d->n_nodes++;
+  FolDtNode *nd = &d->nodes[c];
+  nd->sym    = sym;
+  nd->arity  = arity;
+  nd->parent = parent;
+  nd->child  = FOL_DT_NONE;
+  nd->next   = FOL_DT_NONE;
+  nd->ents   = FOL_DT_NONE;
+  if (parent != FOL_DT_NONE) {
+    nd->next                = d->nodes[parent].child;
+    d->nodes[parent].child  = c;
+    d->hash[fol_dt_slot(d, parent, sym, arity)] = c;
+  }
+  return c;
+}
+
+// List clause `id` under the non-variable term `t`. Returns 0 when out of memory.
+fn u8 fol_dt_insert(FolDt *d, Term t, u32 id) {
+  FolDtSym key[FOL_DT_DEPTH];
+  u32      n = fol_dt_flatten(t, key);
+  if (d->n_nodes == 0u && fol_dt_node(d, FOL_DT_NONE, FOL_DT_VAR, 0u) == FOL_DT_NONE) {
+    return 0u;
+  }
+  u32 node = 0u;
+  for (u32 i = 0u; i < n; i++) {
+    node = fol_dt_node(d, node, key[i].sym, key[i].arity);
+    if (node == FOL_DT_NONE) {
+      return 0u;
+    }
+  }
+  u32 head = d->nodes[node].ents;
+  if (head != FOL_DT_NONE && d->ents[head].id == id) {
+    return 1u;
+  }
+  if (d->n_ents == d->cap_ents) {
+    u32   nc = d->cap_ents ? d->cap_ents * 2u : 4096u;
+    void *p  = realloc(d->ents, (size_t)nc * sizeof(FolDtEnt));
+    if (p == NULL) {
+      return 0u;
+    }
+    d->ents     = (FolDtEnt *)p;
+    d->cap_ents = nc;
+  }
+  d->ents[d->n_ents].id   = id;
+  d->ents[d->n_ents].next = head;
+  d->nodes[node].ents     = d->n_ents++;
+  return 1u;
+}
+
+fn void fol_dt_mark(FolDt *d, u32 node, u8 dir) {
+  for (u32 e = d->nodes[node].ents; e != FOL_DT_NONE; e = d->ents[e].next) {
+    u32 id = d->ents[e].id;
+    if (id >= d->cap_marks) {
+      continue;
+    }
+    if (d->stamp[id] != d->gen) {
+      d->stamp[id] = d->gen;
+      d->dirs[id]  = 0u;
+    }
+    d->dirs[id] |= dir;
+  }
+}
+
+static void fol_dt_walk(FolDt *d, u32 node, u32 depth, const FolDtSym *pat, u32 n, u32 at, u8 dir);
+
+// Skip `need` whole stored terms below `node`, then go on with the pattern.
+static void fol_dt_skip(FolDt *d, u32 node, u32 depth, u32 need, const FolDtSym *pat, u32 n,
+                        u32 at, u8 dir) {
+  if (need == 0u) {
+    fol_dt_walk(d, node, depth, pat, n, at, dir);
+    return;
+  }
+  if (depth == FOL_DT_DEPTH) {
+    fol_dt_mark(d, node, dir);
+    return;
+  }
+  for (u32 c = d->nodes[node].child; c != FOL_DT_NONE; c = d->nodes[c].next) {
+    fol_dt_skip(d, c, depth + 1u, need - 1u + d->nodes[c].arity, pat, n, at, dir);
+  }
+}
+
+static void fol_dt_walk(FolDt *d, u32 node, u32 depth, const FolDtSym *pat, u32 n, u32 at, u8 dir) {
+  for (;;) {
+    if (depth == FOL_DT_DEPTH) {
+      fol_dt_mark(d, node, dir);
+      return;
+    }
+    // Each pattern symbol consumes a stored one, so a cut pattern ends at the cut above.
+    if (at == n) {
+      fol_dt_mark(d, node, dir);
+      return;
+    }
+    if (pat[at].sym == FOL_DT_VAR) {
+      fol_dt_skip(d, node, depth, 1u, pat, n, at + 1u, dir);
+      return;
+    }
+    u32 c = fol_dt_child(d, node, pat[at].sym, pat[at].arity);
+    if (c == FOL_DT_NONE) {
+      return;
+    }
+    node = c;
+    depth++;
+    at++;
+  }
+}
+
+// Start a query over clauses below `n_clauses`. Returns 0 when the marks
+// are in use by an enclosing query or cannot be allocated.
+fn u8 fol_dt_begin(FolDt *d, u32 n_clauses) {
+  if (d->busy || d->n_nodes == 0u) {
+    return 0u;
+  }
+  if (n_clauses > d->cap_marks) {
+    u32 nc = d->cap_marks ? d->cap_marks : 4096u;
+    while (nc < n_clauses) {
+      nc *= 2u;
+    }
+    u32 *st = (u32 *)realloc(d->stamp, (size_t)nc * sizeof(u32));
+    if (st == NULL) {
+      return 0u;
+    }
+    d->stamp = st;
+    u8 *dr = (u8 *)realloc(d->dirs, (size_t)nc);
+    if (dr == NULL) {
+      return 0u;
+    }
+    d->dirs = dr;
+    memset(d->stamp + d->cap_marks, 0, (size_t)(nc - d->cap_marks) * sizeof(u32));
+    d->cap_marks = nc;
+  }
+  if (++d->gen == 0u) {
+    memset(d->stamp, 0, (size_t)d->cap_marks * sizeof(u32));
+    d->gen = 1u;
+  }
+  d->busy = 1u;
+  return 1u;
+}
+
+// Mark with `dir` every clause that may hold an instance of `pattern`.
+fn void fol_dt_instances(FolDt *d, Term pattern, u8 dir) {
+  FolDtSym pat[FOL_DT_DEPTH];
+  u32      n = fol_dt_flatten(pattern, pat);
+  fol_dt_walk(d, 0u, 0u, pat, n, 0u, dir);
+}
+
+fn u8 fol_dt_marked(const FolDt *d, u32 id) {
+  return (id < d->cap_marks && d->stamp[id] == d->gen) ? d->dirs[id] : 0u;
+}
+
+fn void fol_dt_end(FolDt *d) {
+  d->busy = 0u;
+}

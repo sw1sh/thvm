@@ -3534,6 +3534,9 @@ typedef struct {
                              //   -> id (backward, CTR-arg0 patterns)
   FolIdx      idx_bdem;      // backward-demod targets: every CTR subterm
                              //   label (1 + label) in literal args -> id
+  struct FolDt *bdem_dt;     // the same subterms as a discrimination tree
+                             //   (src/fol/dtree.c); NULL when off
+  u8          bdem_dt_on;
   u32        *idx_peq_var;   // ACTIVE paramod sources with an allowed
   u32         n_peq_var, cap_peq_var; // bare-variable rewriting side
   u32        *idx_fb;        // ACTIVE unindexable clauses (an eligible
