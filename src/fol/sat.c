@@ -335,6 +335,11 @@ fn CnfState *cnf_init(u32 step_cap) {
     const char *e = getenv("THVM_FOL_DEMOD_TREE");
     if (e != NULL && e[0] == '0') s->demod_dt_on = 0u;
   }
+  s->tod_on = 1u;
+  {
+    const char *e = getenv("THVM_FOL_DEMOD_DIAGRAM");
+    if (e != NULL && e[0] == '0') s->tod_on = 0u;
+  }
   // AVATAR: engine default OFF; THVM_FOL_AVATAR=1 turns it on for
   // every CnfState (the both-modes test lever; =2 scopes guard spend
   // to input + conjecture-descended clauses), and the FOF clausal
@@ -474,6 +479,7 @@ fn void cnf_free(CnfState *s) {
     fol_dt_free(s->demod_dt);
     free(s->demod_dt);
   }
+  free(s->ueq_tod);
   free(s->clauses);
   free(s->cage);
   free(s->cweight);
@@ -5285,6 +5291,35 @@ static u32 cnf_la_select(CnfState *s, const FolClause *c, u64 max_mask) {
 // A rule registered strictly oriented (ueq_ori) is set here around its
 // rewrites: every instance is then oriented, so the check is skipped.
 static u8 g_cnf_rw_ori = 0u;
+// The ordering record of the rule being tried (src/fol/tod.c), when it has one.
+static FolTod *g_cnf_rw_tod = NULL;
+
+static void cnf_rw_rule(const CnfState *s, u32 slot) {
+  g_cnf_rw_ori = s->ueq_ori[slot];
+  g_cnf_rw_tod = (s->tod_on && slot < s->cap_tod) ? &s->ueq_tod[slot] : NULL;
+}
+
+static void cnf_rw_rule_end(void) {
+  g_cnf_rw_ori = 0u;
+  g_cnf_rw_tod = NULL;
+}
+
+// Whether lhs under b is greater than rhs under b, from the rule's record:
+// 1 yes, 0 no, 2 compare the built terms. Only the Knuth-Bendix ordering has
+// records, and only when cnf_compare would dispatch to it.
+static u8 cnf_tod_gt(const CnfState *s, Term lhs, Term rhs, const FolSubst *b) {
+  FolTod *d = g_cnf_rw_tod;
+  if (d == NULL || s->cnf_kbo == NULL || s->cnf_wpo != NULL || s->cnf_rpo != NULL ||
+      s->cnf_lpo != NULL) {
+    return 2u;
+  }
+  if (d->kind == FOL_TOD_UNBUILT || d->cfg != s->cnf_kbo) {
+    fol_tod(d, s->cnf_kbo, lhs, rhs);
+  }
+  g_cnf_kbo_calls++;
+  return fol_tod_gt(d, lhs, rhs, b);
+}
+
 
 static Term cnf_rewrite_try_at(const CnfState *s, Term term, Term lhs, Term rhs) {
   // Reject a rigid root mismatch before clearing the substitution table.
@@ -5293,16 +5328,31 @@ static Term cnf_rewrite_try_at(const CnfState *s, Term term, Term lhs, Term rhs)
     return term;
   }
   FolSubst subst = {{0}};
-  if (fol_match(lhs, term, &subst)) {
-    Term sub_rhs = fol_subst_apply(rhs, &subst);
-    u8 ok = 1u;
-    if (!g_cnf_rw_ori && cnf_has_ordering(s)) {
-      // σ(lhs) == term under a successful one-way match.
-      ok = (cnf_compare(s, term, sub_rhs) == KBO_GT) ? 1u : 0u;
-    }
-    if (ok) return sub_rhs;
+  if (!fol_match(lhs, term, &subst)) {
+    return term;
   }
-  return term;
+  // lhs under the match is `term` itself.
+  u8 gt = 1u;
+  if (!g_cnf_rw_ori && cnf_has_ordering(s)) {
+    gt = cnf_tod_gt(s, lhs, rhs, &subst);
+#ifdef FOL_TOD_SELFCHECK
+    if (gt != 2u) {
+      u8 ref = cnf_compare(s, term, fol_subst_apply(rhs, &subst)) == KBO_GT ? 1u : 0u;
+      if (ref != gt) {
+        fprintf(stderr, "TOD SELFCHECK MISMATCH record=%u compare=%u\n", gt, ref);
+        abort();
+      }
+    }
+#endif
+    if (gt == 0u) {
+      return term;
+    }
+  }
+  Term sub_rhs = fol_subst_apply(rhs, &subst);
+  if (gt == 2u && cnf_compare(s, term, sub_rhs) != KBO_GT) {
+    return term;
+  }
+  return sub_rhs;
 }
 
 // Rewrite-once with optional ordering gate: root match first (see
@@ -5578,9 +5628,9 @@ static u8 cnf_demod_candidate_ok(const CnfState *s, u32 slot,
       return 0u;
     }
   }
-  g_cnf_rw_ori = s->ueq_ori[slot];
+  cnf_rw_rule(s, slot);
   Term hit = cnf_rewrite_try_at(s, term, s->ueq_lhs[slot], s->ueq_rhs[slot]);
-  g_cnf_rw_ori = 0u;
+  cnf_rw_rule_end();
   if (hit == term) {
     return 0u;
   }
@@ -5784,9 +5834,9 @@ static void cnf_forward_demod(CnfState *s, FolClause **pc,
     // was before this round's search began.
     cnf_reclaim(mark, gc_snap, kbo_snap);
     if (best == ~0u) break;
-    g_cnf_rw_ori = s->ueq_ori[best];
+    cnf_rw_rule(s, best);
     FolClause *d = cnf_demodulate_pre(s, s->ueq_lhs[best], s->ueq_rhs[best], c);
-    g_cnf_rw_ori = 0u;
+    cnf_rw_rule_end();
     if (d == NULL) break;   // unreachable: Phase A already confirmed a hit
     if (s->retain_dead) cnf_fd_pend_push(s, c, s->ueq[best]);
     else fol_clause_free(c);
@@ -7820,9 +7870,9 @@ static void cnf_consider(CnfState *s, FolClause *c,
     if (du == ~0u) {
       break;
     }
-    g_cnf_rw_ori = s->ueq_ori[best];
+    cnf_rw_rule(s, best);
     FolClause *d = cnf_demodulate_pre(s, s->ueq_lhs[best], s->ueq_rhs[best], c);
-    g_cnf_rw_ori = 0u;
+    cnf_rw_rule_end();
     if (d == NULL) {
       break;
     }
@@ -9624,6 +9674,16 @@ static void cnf_ueq_push(CnfState *s, u32 id, u32 from, u8 ori) {
       s->cap_ueq = new_cap;
   }
   if (s->n_ueq >= s->cap_ueq) return;
+  if (s->tod_on && s->cap_tod < s->cap_ueq) {
+    FolTod *nt = (FolTod *)realloc(s->ueq_tod, (size_t)s->cap_ueq * sizeof(FolTod));
+    if (nt == NULL) {
+      s->tod_on = 0u;
+    } else {
+      memset(nt + s->cap_tod, 0, (size_t)(s->cap_ueq - s->cap_tod) * sizeof(FolTod));
+      s->ueq_tod = nt;
+      s->cap_tod = s->cap_ueq;
+    }
+  }
   u32 slot = s->n_ueq;
   Term eq_atom = s->clauses[id]->lits[0].atom;
   s->ueq[slot]     = id;
@@ -10113,9 +10173,9 @@ static u8 cnf_discount_pop_demod(CnfState *s, u32 *pid) {
     if (!is_sub && cnf_aset_union(s, s->cassume[rule_id], asum) == ~0u) {
       break;
     }
-    g_cnf_rw_ori = s->ueq_ori[best];
+    cnf_rw_rule(s, best);
     FolClause *d = cnf_demodulate_pre(s, s->ueq_lhs[best], s->ueq_rhs[best], c);
-    g_cnf_rw_ori = 0u;
+    cnf_rw_rule_end();
     if (d == NULL) break;
     fol_clause_canon_vars(d);
     fol_clause_dedup(d);

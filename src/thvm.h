@@ -3541,6 +3541,9 @@ typedef struct {
   u8          fsub_dt_on;
   struct FolDt *demod_dt;    // idx_demod's rule left sides -> ueq slot
   u8          demod_dt_on;
+  struct FolTod *ueq_tod;    // per ueq slot: its ordering check, built on first use
+  u32         cap_tod;
+  u8          tod_on;
   u32        *idx_peq_var;   // ACTIVE paramod sources with an allowed
   u32         n_peq_var, cap_peq_var; // bare-variable rewriting side
   u32        *idx_fb;        // ACTIVE unindexable clauses (an eligible

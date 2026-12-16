@@ -554,6 +554,86 @@ static void vt_got_hit(void *ctx, const VtEnt *e) {
   }
 }
 
+// The ordering record of a rule answers as thvm_kbo does on the built instances.
+static void test_ordering_record(void) {
+  TEST_BEGIN("fol/ordering-record");
+  const u32 pair = 15u;
+  static const u32 w1[16] = {1,1,1,1,1,1,1,1,1,1,1,1,1,1,2,2};
+  static const u32 w0[16] = {1,1,1,1,1,1,1,1,1,1,1,1,0,1,3,3};
+  static const u32 pr[16] = {0,1,2,3,4,5,6,7,8,9,10,11,15,12,13,14};
+  const KboConfig orders[2] = {
+    { .weights = w1, .precedence = pr, .n_labels = 16, .var_weight = 1u },
+    { .weights = w0, .precedence = pr, .n_labels = 16, .var_weight = 1u },
+  };
+  Term x = v(0), y = v(1), a = k(L_a), b = k(L_b);
+  Term p0 = v(128), p1 = v(129), p2 = v(130);
+  Term rules[][2] = {
+    {pred2(pair, p0, p1), pred2(pair, p1, p0)},
+    {pred2(pair, p0, pred2(pair, p1, p2)), pred2(pair, p1, pred2(pair, p0, p2))},
+    {pred2(pair, pred1(L_f, p0), p1), pred2(pair, p0, pred1(L_f, p1))},
+    {pred2(pair, p0, p0), pred1(L_f, p1)},
+    {pred2(pair, p0, p1), pred1(L_f, p0)},
+    {pred1(L_f, p0), pred2(pair, p0, p0)},
+    {pred2(pair, p0, p1), pred2(L_d, p1, p0)},
+    {pred2(L_d, p0, p1), pred2(pair, p1, p0)},
+    {pred1(L_f, p0), p0},
+    {pred2(pair, p0, pred1(L_f, p1)), pred2(pair, pred1(L_f, p1), p0)},
+    {pred2(pair, pred2(pair, p0, p1), p2), pred2(pair, p0, pred2(pair, p1, p2))},
+    {pred2(pair, p0, pred2(pair, p0, p1)), pred2(pair, p1, pred1(L_f, p0))},
+  };
+  Term subjects[] = {
+    x, y, a, b, pred1(L_f, a), pred1(L_f, x), pred2(pair, a, b), pred2(pair, x, y),
+    pred2(pair, y, x), pred1(L_f, pred1(L_f, b)), pred2(L_d, x, x),
+  };
+  const u8  lhs_vars[] = {3u, 7u, 3u, 1u, 3u, 1u, 3u, 3u, 1u, 3u, 7u, 3u};
+  const u32 n_rules    = sizeof rules / sizeof rules[0];
+  const u32 n_subj     = sizeof subjects / sizeof subjects[0];
+  u32 decided = 0u, wrong = 0u, fired = 0u;
+  for (u32 o = 0u; o < 2u; o++) {
+    for (u32 r = 0u; r < n_rules; r++) {
+      FolTod d;
+      fol_tod(&d, &orders[o], rules[r][0], rules[r][1]);
+      CHECK(d.kind != FOL_TOD_UNBUILT);
+      for (u32 i = 0u; i < n_subj * n_subj * n_subj; i++) {
+        FolSubst sub = {{0}};
+        // A match binds the variables of the left side only.
+        sub.bindings[128] = subjects[i % n_subj];
+        if (lhs_vars[r] & 2u) {
+          sub.bindings[129] = subjects[(i / n_subj) % n_subj];
+        }
+        if (lhs_vars[r] & 4u) {
+          sub.bindings[130] = subjects[i / (n_subj * n_subj)];
+        }
+        u8 got = fol_tod_gt(&d, rules[r][0], rules[r][1], &sub);
+        Term l = fol_subst_apply(rules[r][0], &sub);
+        Term t = fol_subst_apply(rules[r][1], &sub);
+        u8 ref = thvm_kbo(l, t, &orders[o]) == KBO_GT ? 1u : 0u;
+        if (got != 2u) {
+          decided++;
+          wrong += (got != ref) ? 1u : 0u;
+          fired += got;
+        }
+      }
+    }
+  }
+  CHECK_EQ(wrong, 0u);
+  CHECK(fired > 1000u);
+  CHECK(decided > 2u * (n_rules - 1u) * n_subj * n_subj * n_subj);
+  // Commutativity never needs the built terms; a right side with its own variable never fires.
+  FolTod d;
+  fol_tod(&d, &orders[0], rules[0][0], rules[0][1]);
+  CHECK_EQ(d.kind, FOL_TOD_POLY);
+  CHECK_EQ(d.n, 0u);
+  CHECK_EQ(d.tie, FOL_TOD_TIE_ARGS);
+  fol_tod(&d, &orders[0], rules[3][0], rules[3][1]);
+  CHECK_EQ(d.kind, FOL_TOD_NEVER);
+  fol_tod(&d, &orders[0], rules[5][0], rules[5][1]);
+  CHECK_EQ(d.n, 1u);
+  CHECK_EQ(d.coef[0], -1);
+  fol_tod(&d, &orders[0], p0, pred1(L_f, p0));
+  CHECK_EQ(d.kind, FOL_TOD_FULL);
+}
+
 static CnfState *lma_state(u8 on) {
   static const u32 w[16] = {1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1};
   static const u32 p[16] = {0,1,2,3,4,5,6,7,8,9,13,10,14,11,12,15};
@@ -6639,6 +6719,7 @@ int main(void) {
 
   test_term_feature_mask();
   test_discrimination_tree();
+  test_ordering_record();
   test_lma();
 
   TEST_BEGIN("fol/vgen-entry-subsumption");

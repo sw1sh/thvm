@@ -968,6 +968,7 @@ fn FolClause *fol_demodulate(const FolClause *eq_clause, const FolClause *target
 // engine's Vampire mode (src/fol/vgen.c).
 #include "vtree.c"
 #include "dtree.c"
+#include "tod.c"
 
 // === saturation loop ================================================
 // CnfState + given-clause driver.  See `sat.c` for the

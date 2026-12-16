@@ -503,6 +503,34 @@ and argument buckets (Vampire's `DemodulationLHSIndex`,
 wins, so the answer does not depend on the order in which the tree
 returns candidates. `THVM_FOL_DEMOD_TREE=0` restores the buckets.
 
+## Ordering checks of unorientable rules
+
+An unorientable equation rewrites an instance only when the instance
+of its left side is greater than that of its right side. Vampire
+answers that from a term ordering diagram per demodulator
+(`Kernel/TermOrderingDiagram.cpp:75-142`, on by default as `fdtod`):
+the comparison of the two sides is expanded once into nodes that read
+only the substitution. `src/fol/tod.c` keeps the part of the
+Knuth-Bendix diagram (`Kernel/TermOrderingDiagramKBO.cpp:22-106`)
+that decides most instances:
+
+- the weight difference of the two sides as a constant plus one
+  coefficient per variable, evaluated on the weights of the bound
+  terms, with the variable condition read from the same pass
+  (`Kernel/TermOrderingDiagram.cpp:103-136`);
+- on a weight tie, the precedence of the two top symbols, or, for
+  equal top symbols, a comparison of the first argument pair whose
+  instances differ.
+
+The record is built the first time its rule matches. A rule whose
+right side has a variable of its own never fires. The answer is the
+one `thvm_kbo` gives on the built terms; a rule the record cannot
+describe (more than six variables, a variable right side on a tie)
+falls back to that comparison. The path-dependent pruning of
+Vampire's diagrams (`Kernel/TermPartialOrdering.cpp`) and the
+diagrams of the lexicographic path ordering are not ported.
+`THVM_FOL_DEMOD_DIAGRAM=0` turns the records off.
+
 ### Subsumption demodulation
 
 The opt-in `fsd=1` pass in `src/fol/fsd.c` uses an active non-unit
