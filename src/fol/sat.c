@@ -6110,7 +6110,9 @@ static u8 cnf_fsub_find(const CnfState *s, const FolClause *c,
   u8 hit = 0u;
   u8 want_ns = allow_nonsub;
   u32 ns_id = FOL_NO_PARENT;
-  u8 tree_ok = s->idx_on && s->fsub_dt_on;
+  // A conditional subsumer is the first one found, and the scan's order
+  // decides which clause the target is parked by.
+  u8 tree_ok = s->idx_on && s->fsub_dt_on && !allow_nonsub;
   for (u32 i = 0u; tree_ok && i < c->n_lits && !hit; i++) {
     Term atom = c->lits[i].atom;
     if (term_tag(atom) != TAG_CTR) {
@@ -6348,7 +6350,9 @@ static u32 cnf_fsr_find(CnfState *s, CnfFsrTarget *target, u32 *pivot) {
     *pivot = ns_pivot;
     return ns_side;
   }
-  u8 tree_ok = s->fsub_dt_on;
+  // The first side found cuts its literal: only a unit target, which any
+  // side closes, is free of the scan's order.
+  u8 tree_ok = s->fsub_dt_on && c->n_lits == 1u && !target->allow_nonsub;
   for (u32 i = 0u; tree_ok && i < 2u * c->n_lits && !g_cnf_late; i++) {
     Term atom = c->lits[i / 2u].atom;
     if (term_tag(atom) != TAG_CTR) {
