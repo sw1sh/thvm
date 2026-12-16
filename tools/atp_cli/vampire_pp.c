@@ -63,6 +63,7 @@ typedef struct {
   u8         changed;   // not the input clause as read
   u8         rule;      // VPP_RULE_* of the last step that changed it
   u32        ref_off, ref_n;
+  u32        ent;       // its place in the order of entry into saturation
 } VppUnit;
 
 // A symbol a step introduces, with its definition: inequality splitting's
@@ -2314,14 +2315,17 @@ static void vpp_entry_one(Vpp *v, u32 i) {
 }
 
 static u8 vpp_entry(Vpp *v, u8 sos) {
+  u32 ent = 0u;
   for (u32 i = 0; i < v->n; i++) {
     if (sos && v->u[i].role == VPP_AXIOM) {
       vpp_entry_one(v, i);
+      v->u[i].ent = ent++;
     }
   }
   for (u32 i = v->n; i > 0u; i--) {
     if (!(sos && v->u[i - 1u].role == VPP_AXIOM)) {
       vpp_entry_one(v, i - 1u);
+      v->u[i - 1u].ent = ent++;
     }
   }
   return 1u;

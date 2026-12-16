@@ -92,3 +92,24 @@ grep -Fq 'g(g(a)) = b, inference(demodulation, [status(thm)], [p4, c3])' "$stage
 grep -Fq 'h(b) != h(b), inference(demodulation, [status(thm)], [p5, c2])' "$stage/cascade.proof"
 sed 's/\[p5, c2\]/[p4, c2]/' "$stage/cascade.proof" > "$stage/skipped.proof"
 check skipped VerifiedBad
+
+# Under Vampire's order the inputs rewrite each other on their way into the
+# queue: the hypothesis is never selected as read, whichever of the two
+# enters first.
+cfg=${cfg/bd_mode=0/bd_mode=1}
+for order in forward backward; do
+  if [ "$order" = forward ]; then
+    printf '%s\n' 'cnf(hyp,axiom,g(f(a))=c).' 'cnf(def,axiom,f(a)=b).' > "$stage/input"
+  else
+    printf '%s\n' 'cnf(def,axiom,f(a)=b).' 'cnf(hyp,axiom,g(f(a))=c).' > "$stage/input"
+  fi
+  echo 'cnf(goal,negated_conjecture,g(b)!=c).' >> "$stage/input"
+  run "entry_$order" ,otter_fd=2,vorder=1
+  if grep -F 'active:' "$stage/entry_$order.search" | grep -Fq 'g(f(a))'; then
+    exit 1
+  fi
+  grep -Eq 'c = g\(b\), inference\(demodulation, \[status\(thm\)\], \[c[01], c[01]\]\)' "$stage/entry_$order.proof"
+  run "late_$order" ,otter_fd=1,vorder=1
+  grep -F 'active:' "$stage/late_$order.search" | grep -Fq 'g(f(a))'
+done
+echo 'Otter input demodulation in both entry orders passed'

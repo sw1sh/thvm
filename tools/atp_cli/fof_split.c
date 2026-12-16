@@ -4178,6 +4178,10 @@ static int fof_clausal_prepass_body(FolClause **cls, const u8 *ccnj, int ncl,
     unfold_on = 1;
   }
 #endif
+  u32 *entry_ids = (vm != NULL && vm->v != NULL && ncl > 0) ? (u32 *)malloc(sizeof(u32) * (size_t)ncl) : NULL;
+  for (int i = 0; entry_ids != NULL && i < ncl; i++) {
+    entry_ids[i] = ~0u;
+  }
   u8 *skip_cl = !cfg->updr_off && unfold_on && vm == NULL
                    ? fof_unused_prop_def_mask(ncl, sine_keep) : NULL;
   if (vm != NULL && vm->dropped > 0u) {
@@ -4228,6 +4232,7 @@ static int fof_clausal_prepass_body(FolClause **cls, const u8 *ccnj, int ncl,
     FolClause *c = fol_clause_new(cls[i]->n_lits);
     if (c == NULL) {
       free(skip_cl);
+      free(entry_ids);
       if (queue_levels != s2a_age) {
         free(queue_levels);
       }
@@ -4315,6 +4320,9 @@ static int fof_clausal_prepass_body(FolClause **cls, const u8 *ccnj, int ncl,
       cid = active ? cnf_add_active_axiom(s, c) : cnf_add_clause_goal(s, c, goal);
       original = cid;
     }
+    if (entry_ids != NULL && cid >= 0 && vm->v->u[i].ent < (u32)ncl) {
+      entry_ids[vm->v->u[i].ent] = (u32)cid;
+    }
     cnf_set_input_age(s, 0u);
     cnf_set_queue_sine(s, UINT8_MAX);
     if (cfg->sq_theory.on) {
@@ -4363,6 +4371,16 @@ static int fof_clausal_prepass_body(FolClause **cls, const u8 *ccnj, int ncl,
       cnf_seed_equality_resolution(s, (u32)cid);
       if (s->status != ATP_RUNNING) break;
     }
+  }
+  if (entry_ids != NULL) {
+    u32 n_entry = 0u;
+    for (int i = 0; i < ncl; i++) {
+      if (entry_ids[i] != ~0u) {
+        entry_ids[n_entry++] = entry_ids[i];
+      }
+    }
+    cnf_set_entry_order(s, entry_ids, n_entry);
+    free(entry_ids);
   }
   free(skip_cl);
   if (queue_levels != s2a_age) {

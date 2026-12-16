@@ -483,6 +483,7 @@ fn void cnf_free(CnfState *s) {
     free(s->ueq_tod[k].nodes);
   }
   free(s->ueq_tod);
+  free(s->entry_order);
   free(s->clauses);
   free(s->cage);
   free(s->cweight);
@@ -3663,6 +3664,18 @@ fn void cnf_set_nwc10(CnfState *s, u32 nwc10) {
 fn void cnf_set_fd(CnfState *s, u8 mode) {
   if (s != NULL) {
     s->fd_mode = (mode <= 2u) ? mode : 0u;
+  }
+}
+// The order Vampire's unprocessed queue hands the input clauses over in.
+fn void cnf_set_entry_order(CnfState *s, const u32 *ids, u32 n) {
+  if (s == NULL) {
+    return;
+  }
+  free(s->entry_order);
+  s->entry_order = (n > 0u) ? (u32 *)malloc(sizeof(u32) * n) : NULL;
+  s->n_entry_order = (s->entry_order != NULL) ? n : 0u;
+  if (s->entry_order != NULL) {
+    memcpy(s->entry_order, ids, sizeof(u32) * n);
   }
 }
 fn void cnf_set_bd(CnfState *s, u8 mode) {

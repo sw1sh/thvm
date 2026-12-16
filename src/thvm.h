@@ -3385,6 +3385,8 @@ typedef struct {
   // Unit positive equalities. By default ids append at activation.
   // Retired and parked clauses are skipped lazily.
   u32         otter_next;    // first stored clause not scanned for passive rules
+  u32        *entry_order;   // input clause ids in Vampire's order of entry, or NULL
+  u32         n_entry_order;
   u32        *ueq;
   u32         n_ueq;
   u32         cap_ueq;

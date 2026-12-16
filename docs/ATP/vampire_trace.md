@@ -418,6 +418,25 @@ replacements in store order, one generation at a time. After 16
 generations any further replacements stay queued for selection.
 Disabling forward demodulation disables this extra pass too.
 
+Under Vampire's generation order (`THVM_FOL_VGEN`, a lane's `.vorder`)
+mode 2 also covers the input clauses. Vampire passes each of them
+through forward simplification on its way into the passive container
+and lets a retained one simplify those already there
+(`Saturation/SaturationAlgorithm.cpp:1186-1213`), so the input is
+rewritten by its own unit equations before the first selection: a
+hypothesis `g(f(a)) = c` beside a definition `f(a) = b` is never
+selected as read. The entry pass of `src/fol/vgen.c`
+(`cnf_vgen_entry`) does the same after its subsumption check. It takes
+the clauses in the order Vampire's unprocessed queue hands them over,
+which Vampire's preprocessing port records (`vpp_entry` in
+`tools/atp_cli/vampire_pp.c`, passed by `cnf_set_entry_order`): the
+input list last to first, and that list starts with the goal
+transformation's definitions. The order decides which simplification
+applies: a clause that enters after a commutativity axiom meets it
+under forward demodulation, one that entered before only under
+backward demodulation, which `bd=preordered` restricts. Without a
+recorded order the pass takes the clauses last stored first.
+
 The default and Discount lanes keep activation-time registration.
 In `tests/atp/atp_inproc_otter_fd.sh`, resolution generates
 `g(f(a)) != g(a)`. The pending equation `f(a) = a` rewrites it,

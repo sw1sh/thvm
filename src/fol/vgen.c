@@ -1697,6 +1697,34 @@ static u8 cnf_vg_input_eq(const CnfState *s) {
   return 0u;
 }
 
+// An input clause also meets demodulation on its way to the passive
+// container (Saturation/SaturationAlgorithm.cpp:1186-1213): the clauses
+// that entered before it rewrite it, and when it stays, Otter's
+// onClauseRetained lets it rewrite them (Saturation/Otter.cpp:64-69).
+// Clauses still to enter are parked, so no rule of theirs applies.
+static void cnf_vgen_entry_demod(CnfState *s, u32 id) {
+  cnf_otter_sync(s);
+  u32 cur = id;
+  if (cnf_discount_pop_demod(s, &cur)) {
+    return;
+  }
+  if (cur != id) {
+    s->cstale[cur] = 1u;
+    u8 sub = cnf_is_subsumed_ex(s, s->clauses[cur], 0u, 0u, NULL, NULL);
+    s->cstale[cur] = 0u;
+    s->cpicked[cur] = 0u;
+    if (g_cnf_late) {
+      s->status = ATP_ABORTED;
+      return;
+    }
+    if (sub) {
+      cnf_retire(s, cur);
+      return;
+    }
+  }
+  cnf_backward_demod(s, cur);
+}
+
 static void cnf_vgen_entry(CnfState *s) {
   s->vgen->entered = 1u;
   // Vampire's generating inferences are its superposition calculus. Under
@@ -1720,8 +1748,11 @@ static void cnf_vgen_entry(CnfState *s) {
       hid[i] = s->cpicked[i] ? 1u : 2u;
     }
   }
-  for (u32 i = n; i-- > 0u && s->status == ATP_RUNNING;) {
-    if (hid[i] != 2u || s->clauses[i] == NULL) {
+  // The given order first, then what it leaves out, last stored first.
+  u32 n_order = s->n_entry_order;
+  for (u32 k = 0u; k < n_order + n && s->status == ATP_RUNNING; k++) {
+    u32 i = k < n_order ? s->entry_order[k] : n_order + n - 1u - k;
+    if (i >= n || hid[i] != 2u || s->clauses[i] == NULL) {
       continue;
     }
     hid[i] = 0u;
@@ -1733,6 +1764,9 @@ static void cnf_vgen_entry(CnfState *s) {
       s->status = ATP_ABORTED;
     } else if (s->clauses[i] != NULL && !s->bs_off) {
       cnf_backward_subsume(s, i);
+    }
+    if (s->otter_fd == 2u && s->status == ATP_RUNNING && s->clauses[i] != NULL) {
+      cnf_vgen_entry_demod(s, i);
     }
   }
   for (u32 i = 0; i < n; i++) {
