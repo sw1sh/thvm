@@ -1035,6 +1035,34 @@ static const FofPpCfg TPTP_TFA_VCASC_LANES[] = {
    .goal_tier = -1, .sine = -1, .share = 0.75},
 };
 
+// Three of Vampire's CASC strategies for unit equality under the Discount
+// loop, as `tools/casc/vstrat.py cfollow` decodes them, so each takes
+// Vampire's order of search as well (docs/ATP/vampire_trace.md). A problem one
+// of them proves it proves in a fraction of a second, so they share
+// TPTP_UEQ_FOLLOW_FRAC of the wall after the model finder's resume.
+//   dis+1002_2_to=kbo:tgt=ground:fde=unused:sp=reverse_frequency:spb=goal:nwc=3:kmz=on:kws=inv_precedence:bd=preordered
+//   dis+10_1024_slsqr=13,1:to=kbo:tgt=ground:sims=off:s2agt=8:slsqc=1:slsq=on:cts=off:s2at=1.5:sd=20:doe=on:bd=preordered:ins=1:av=off:ss=included:rawr=on
+//   dis+10_1024_plsq=on:drc=off:plsqr=3,10:slsq=on:fgj=on:bd=preordered:fsr=off:rawr=on
+#define TPTP_UEQ_FOLLOW_FRAC 0.067
+static const FofPpCfg TPTP_UEQ_FOLLOW[] = {
+  {.name = "ueq-vamp-ikws", .select = CNF_SELECT_VAMP_1002, .avatar = 1, .sup = 1, .discount = 1,
+   .sp = FOF_SP_REVERSE_FREQUENCY, .spb = FOF_SPB_GOAL, .kws = FOF_KWS_INV_PRECEDENCE, .der = 1,
+   .age_depth = 1, .bd_mode = 1, .nwc10 = 30, .vorder = 1, .hyp_assume = 1, .drc = 1, .bs_off = 1,
+   .kmz = 1, .vpp = {.tgt = 1, .fde = 2}, .fsr = 1, .awr_age = 1, .awr_wt = 2, .goal_tier = -1,
+   .sine = -1, .share = 0.4},
+  {.name = "ueq-vamp-slsq", .select = CNF_SELECT_VAMP_10, .avatar = 0, .sup = 1, .discount = 1,
+   .sp = FOF_SP_FREQUENCY, .s2agt = 8, .der = 1, .age_depth = 1, .bd_mode = 1, .unfold_defs = 1,
+   .input_eq_resolution = 1, .vorder = 1, .hyp_assume = 1, .drc = 1, .doe = 1, .bs_off = 1,
+   .sims_off = 1, .vpp = {.tgt = 1, .ins = 1, .ss = 2, .sd = 20, .st = 1.0f}, .s2at = 1.5f,
+   .sq_sine = {.on = 1, .ncut = 1, .cut = {1.0f}, .nratio = 2, .ratio = {13u, 1u}}, .fsr = 1,
+   .awr_age = 1, .awr_wt = 1024, .goal_tier = -1, .sine = -1, .share = 0.3},
+  {.name = "ueq-vamp-plsq", .select = CNF_SELECT_VAMP_10, .avatar = 1, .sup = 1, .discount = 1,
+   .sp = FOF_SP_FREQUENCY, .der = 1, .age_depth = 1, .bd_mode = 1, .fgj = 1, .unfold_defs = 1,
+   .vorder = 1, .hyp_assume = 1, .drc = 2, .bs_off = 1,
+   .sq_pos = {.on = 1, .nratio = 2, .ratio = {3u, 10u}}, .sq_sine = {.on = 1}, .fsr = 0,
+   .awr_age = 1, .awr_wt = 1024, .goal_tier = -1, .sine = -1, .share = 0.3},
+};
+
 // LAT391-1's Vampire dis+1011_32 strategy: LPO, reverse-frequency
 // precedence, preordered demodulation, and anc=all with split at activation.
 static const FofPpCfg TPTP_UEQ_AVATAR = {
@@ -2065,11 +2093,23 @@ static const char *tptp_solve(const char *text, double deadline, TptpSolveOption
             break;
           }
         }
+        for (size_t i = 0; i < sizeof TPTP_UEQ_FOLLOW / sizeof TPTP_UEQ_FOLLOW[0]; i++) {
+          if (strcmp(g_tptp_ueq_lane, TPTP_UEQ_FOLLOW[i].name) == 0) {
+            lane = &TPTP_UEQ_FOLLOW[i];
+            break;
+          }
+        }
       }
       if (lane != NULL) {
         r = tptp_run_cfg(clauses, goals, count, lane, deadline, deadline, options, heap_base);
       }
       return r != 0 ? tptp_status_from_r(r) : cli_wall_now() >= deadline ? "Timeout" : "GaveUp";
+    }
+    r = tptp_run_cfg_list(clauses, goals, count, TPTP_UEQ_FOLLOW,
+                          sizeof TPTP_UEQ_FOLLOW / sizeof TPTP_UEQ_FOLLOW[0],
+                          TPTP_UEQ_FOLLOW_FRAC * wall, deadline, options, heap_base);
+    if (r != 0) {
+      return tptp_status_from_r(r);
     }
     r = tptp_run_cfg_list(clauses, goals, count, TPTP_UEQ_CLAUSAL,
                           sizeof TPTP_UEQ_CLAUSAL / sizeof TPTP_UEQ_CLAUSAL[0],
