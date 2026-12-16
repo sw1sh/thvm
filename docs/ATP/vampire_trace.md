@@ -203,6 +203,22 @@ unsupported terms and failed conversions, including traversals above
 65,536 visits across conversion and propagation. Compare `[TP] final` input numbers with the ordinary
 lane under `THVM_FOL_TRACE_GIVEN=1`.
 
+## A lane that follows Vampire's search
+
+`tools/casc/vstrat.py spec STRATEGY` maps a strategy's options onto a
+lane. `vstrat.py follow STRATEGY` adds the keys under which the lane also
+takes Vampire's order of search, each described in its section below:
+
+| Key | What it switches on |
+| --- | --- |
+| `vorder=1` | Vampire's passive container and its generation order |
+| `hyp_assume=1` | a TPTP `hypothesis` read as an assumption, no goal clause |
+| `otter_fd=2`, `otter_fsr=1` | on Otter and limited resource lanes, simplification by the passive clauses and of the input clauses |
+| `vpp.ss`, `vpp.st`, `vpp.sd`, `vpp.sgt` | SInE in the preprocessing port in place of the formula-level one, which leaves the units in Vampire's order |
+
+`THVM_FOL_TRACE_GIVEN=1` against Vampire's `--show_active on` shows how
+far the two given-clause sequences agree.
+
 ## Vampire's passive container: `THVM_FOL_VQ`
 
 `--fol-vq=2` (`THVM_FOL_VQ=2`) replaces the engine's age/weight queue with

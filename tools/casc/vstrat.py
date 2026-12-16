@@ -2,6 +2,7 @@
 
   vstrat.py decode STRATEGY...      each field and option with Vampire's long name and our mapping
   vstrat.py spec STRATEGY           the in-process THVM_TPTP_LANE (cfg:... or fmb with optional model and preprocessing settings)
+  vstrat.py follow STRATEGY         that lane with the keys under which the search also takes Vampire's order
   vstrat.py cinit NAME STRATEGY     the FofPpCfg initializer of a clausal strategy
   vstrat.py cfgc NAME SPEC [K=V..]  the initializer of a cfg:... spec, with THVM_FOL_BS, _DRC,
                                     _DOE, _LCM and _VQ settings folded into their fields
@@ -925,9 +926,10 @@ def spec(c):
             "slsq", "sup", "discount", "cnf", "nm",
             "goal_tier", "sine", "lpo", "fsr", "bsr", "fsd", "bsd", "gs", "irw", "urr", "der", "erd_off", "cond", "bce", "no_br",
             "rev_pol", "kws", "kmz", "age_depth", "fd_mode", "bd_mode", "fgj", "ep", "etr", "nwc10",
-            "input_eq_resolution", "sos", "unfold_defs", "updr_off", "tgt", "vq", "vorder", "lcm", "drc", "doe", "bs_off",
+            "input_eq_resolution", "sos", "unfold_defs", "updr_off", "tgt", "vq", "vorder", "hyp_assume", "otter_fd",
+            "otter_fsr", "lcm", "drc", "doe", "bs_off",
             "bs_unit", "fs_off", "sims_off", "sfv_off", "flr", "vavatar", "alpa", "aac_none", "amm_off", "anc", "acc", "add",
-            "vpp.tgt", "vpp.gsp", "vpp.ins", "vpp.fde", "vpp.updr", "vpp.erd",
+            "vpp.tgt", "vpp.gsp", "vpp.ins", "vpp.fde", "vpp.updr", "vpp.erd", "vpp.ss", "vpp.sd", "vpp.sgt",
             "gtg", "gtgl", "nicw", "thi", "smt", "tha", "ev", "canc", "gve", "theory_flattening", "norm_ineq"]
     sq = c.get("sq", {})
     parts = []
@@ -935,6 +937,8 @@ def spec(c):
         if k in c and c[k] is not None and k not in sq:
             parts.append("%s=%d" % (k, c[k]))
     parts.append("awr=%d:%d" % c["awr"])
+    if c.get("vpp.st") is not None:
+        parts.append("vpp.st=%g" % c["vpp.st"])
     if c.get("fsine") is not None:
         t, d, g, inc = c["fsine"]
         parts.append("fsine=%g/%d/%d/%d" % (t, d, g, inc))
@@ -942,6 +946,27 @@ def spec(c):
         parts.append("s2at=%r" % c["s2at"])
     parts.extend("%s=%s" % (key, val) for key, val in sorted(sq.items()))
     return "cfg:" + ",".join(parts)
+
+
+def follow(c):
+    """c with the keys under which the lane takes Vampire's search order as well as its options
+    (docs/ATP/vampire_trace.md): Vampire's passive container and generation order, a hypothesis
+    read as an assumption, Otter's simplification by the passive clauses and of the input, and
+    SInE in the preprocessing port, which leaves the units in Vampire's order."""
+    c = dict(c)
+    if c.get("fmb"):
+        return c
+    c["vorder"] = 1
+    c["hyp_assume"] = 1
+    if not c["discount"]:
+        c["otter_fd"] = 2
+        if c["fsr"]:
+            c["otter_fsr"] = 1
+    if c.get("fsine") is not None:
+        tolerance, depth, generality, included = c["fsine"]
+        c["vpp.ss"], c["vpp.st"], c["vpp.sd"], c["vpp.sgt"] = 2 if included else 1, tolerance, depth, generality
+        c["fsine"] = None
+    return c
 
 
 def env(c):
@@ -1260,6 +1285,8 @@ if __name__ == "__main__":
         cmd_decode(sys.argv[2:])
     elif cmd == "spec":
         print(spec(to_cfg(parse(sys.argv[2]), load_options())[0]))
+    elif cmd == "follow":
+        print(spec(follow(to_cfg(parse(sys.argv[2]), load_options())[0])))
     elif cmd == "cinit":
         try:
             print(cinit(sys.argv[2], to_cfg(parse(sys.argv[3]), load_options())[0]))
