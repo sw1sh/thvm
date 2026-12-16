@@ -230,6 +230,14 @@ the final clauses only. The precedence weights (`kws=precedence` and its
 inverse) rank those symbols too, functions and predicates apart
 (`Kernel/KBO.cpp:428-433,699-701`).
 
+A typed lane that selects axioms before sort erasure (`tfa_fsine`) hands
+the clausal attempt a part of the problem. That part is no census of the
+signature, so such a lane reads the final clauses alone and gives
+functions and predicates one joint rank: ranked apart over the few
+symbols seen, a definition's constant would weigh as much as the term it
+names (`tests/atp/atp_inproc_sww642.sh` holds a proof that depends on
+it).
+
 ### From the clauses to the problem
 
 An in-process `cfg:` lane can set `max_lits` from 64 to 255 for

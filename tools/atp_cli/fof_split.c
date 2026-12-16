@@ -2408,8 +2408,8 @@ enum {
 
 // Assign admissible KBO symbol weights (all >= var_weight == 1) according to
 // Vampire's kbo_weight_generation_scheme (kws).
-static void fof_kbo_weights(FolClause **clauses, int count, const FofInput *input, u8 kws,
-                            const u32 *prec, u32 *weights, u32 n_labels) {
+static void fof_kbo_weights(FolClause **clauses, int count, const FofInput *input, u8 apart,
+                            u8 kws, const u32 *prec, u32 *weights, u32 n_labels) {
   if (kws == FOF_KWS_CONSTANT || n_labels == 0u) return;
   FofSymbolStats *stats = (FofSymbolStats *)calloc(n_labels, sizeof(*stats));
   if (stats == NULL) return;
@@ -2426,9 +2426,12 @@ static void fof_kbo_weights(FolClause **clauses, int count, const FofInput *inpu
     // which still holds the symbols preprocessing removed.
     fof_census_input(input, stats, n_labels);
     // Functions and predicates are ranked apart (Kernel/KBO.cpp:699-701).
+    // Over a part of the problem they keep one joint rank: apart, the ranks
+    // of the few symbols seen come out so low that a definition's constant
+    // outweighs the term it names.
     u8  *pred = (u8 *)calloc(n_labels, 1u);
     u64 *keys = (u64 *)malloc((size_t)(n_labels + 1u) * sizeof(*keys));
-    for (int i = 0; pred != NULL && i < count + (input != NULL ? input->count : 0); i++) {
+    for (int i = 0; pred != NULL && apart && i < count + (input != NULL ? input->count : 0); i++) {
       const FolClause *clause = i < count ? clauses[i] : input->clauses[i - count];
       for (u32 j = 0; j < clause->n_lits; j++) {
         Term atom = clause->lits[j].atom;
@@ -4028,7 +4031,10 @@ static int fof_clausal_prepass_body(FolClause **cls, const u8 *ccnj, int ncl,
     for (u32 i = 0; i < n_labels; i++) { kbo_w[i] = 1u; kbo_p[i] = i; }
     FofInput        input_set = { vm != NULL ? vm->cls : NULL, vm != NULL ? vm->cnj : NULL,
                                   vm != NULL ? vm->ncl : 0 };
-    const FofInput *input = (vm != NULL && vm->cnj != NULL) ? &input_set : NULL;
+    // A typed lane that selects axioms before sort erasure hands over a part
+    // of the problem, which is no census of the signature.
+    u8              whole = cfg->tfa_fsine.tolerance == 0.0f;
+    const FofInput *input = (whole && vm != NULL && vm->cnj != NULL) ? &input_set : NULL;
     fof_symbol_precedence(cls, ccnj, ncl, input, cfg->sp, cfg->spb, kbo_p, n_labels);
     if (n_tgt > 0u && cfg->tgt == 1u && !fof_intro_boost(cfg->sp, cfg->spb)) {
       for (u32 i = 0; i < n_labels; i++) {
@@ -4039,7 +4045,7 @@ static int fof_clausal_prepass_body(FolClause **cls, const u8 *ccnj, int ncl,
       }
     }
     fol_arith_order(kbo_p, n_labels);
-    fof_kbo_weights(cls, ncl, input, kws_mode, kbo_p, kbo_w, n_labels);
+    fof_kbo_weights(cls, ncl, input, whole, kws_mode, kbo_p, kbo_w, n_labels);
     if (kws_mode == FOF_KWS_FREQUENCY_UNIT_TAGS && g_cli_tfa && !g_cli_tf1 && !g_cli_thf) {
       tff_unit_tag_weights(kbo_w, n_labels);
     }

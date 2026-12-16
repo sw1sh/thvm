@@ -1527,10 +1527,20 @@ static void test_input_precedence(void) {
         ranks[S3] < ranks[MUL] && ranks[MUL] < ranks[INV],
         "precedence with input", "input goal symbols stay above the definitions' own");
   memset(weights, 0, sizeof weights);
-  fof_kbo_weights(all + 2, 5, &input, FOF_KWS_PRECEDENCE, ranks, weights, LABELS);
+  fof_kbo_weights(all + 2, 5, &input, 1u, FOF_KWS_PRECEDENCE, ranks, weights, LABELS);
   check(weights[GONE] == weights[S2] + 1u && weights[A1] == weights[GONE] + 1u &&
         weights[INV] == weights[S0] + 8u,
         "kws precedence with input", "a removed symbol keeps its rank");
+  memset(weights, 0, sizeof weights);
+  fof_kbo_weights(all + 2, 5, NULL, 0u, FOF_KWS_PRECEDENCE, ranks, weights, LABELS);
+  u32 top = 0u;
+  for (u32 i = 0; i < LABELS; i++) {
+    if (weights[i] > top) {
+      top = weights[i];
+    }
+  }
+  check(top == 9u && weights[EQ] != 0u && weights[GONE] == 0u, "kws precedence over a part",
+        "functions and the predicate share one rank");
   for (u32 i = 0; i < 7u; i++) {
     fol_clause_free(all[i]);
   }
@@ -1598,17 +1608,17 @@ static void test_clausal_precedence(void) {
   u32 weights[LABELS];
   fof_symbol_precedence(clauses, goals, 3, NULL, FOF_SP_FREQUENCY, FOF_SPB_NONE, ranks, LABELS);
   memset(weights, 0, sizeof weights);
-  fof_kbo_weights(clauses, 3, NULL, FOF_KWS_INV_PRECEDENCE, ranks, weights, LABELS);
+  fof_kbo_weights(clauses, 3, NULL, 1u, FOF_KWS_INV_PRECEDENCE, ranks, weights, LABELS);
   check(weights[COMMON] == 4u && weights[GOAL] == 1u && weights[RARE] > weights[GOAL],
         "kws inverse precedence", "the greatest symbol weighs 1");
   memset(weights, 0, sizeof weights);
-  fof_kbo_weights(clauses, 3, NULL, FOF_KWS_FREQUENCY, ranks, weights, LABELS);
+  fof_kbo_weights(clauses, 3, NULL, 1u, FOF_KWS_FREQUENCY, ranks, weights, LABELS);
   check(weights[COMMON] == 5u && weights[RARE] == 1u, "kws frequency", "weight is the count");
   memset(weights, 0, sizeof weights);
-  fof_kbo_weights(clauses, 3, NULL, FOF_KWS_INV_FREQUENCY, ranks, weights, LABELS);
+  fof_kbo_weights(clauses, 3, NULL, 1u, FOF_KWS_INV_FREQUENCY, ranks, weights, LABELS);
   check(weights[COMMON] == 1u && weights[RARE] == 5u, "kws inverse frequency", "rare symbols heavy");
   memset(weights, 0, sizeof weights);
-  fof_kbo_weights(clauses, 3, NULL, FOF_KWS_INV_ARITY_SQUARED, ranks, weights, LABELS);
+  fof_kbo_weights(clauses, 3, NULL, 1u, FOF_KWS_INV_ARITY_SQUARED, ranks, weights, LABELS);
   check(weights[RARE] == 1u && weights[UNIT] == 4u && weights[COMMON] == 5u,
         "kws inverse arity squared", "max arity squared less arity squared, plus one");
   fol_clause_free(background);
