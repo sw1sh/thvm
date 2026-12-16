@@ -52,6 +52,7 @@
 #define FOF_SPLIT_MAX_BR   64   // branch-product cap
 
 #include <float.h>
+#include <limits.h>
 
 typedef struct {
   int   cnf_ix;                      // clausified-clause index (c<k>)
