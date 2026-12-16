@@ -479,6 +479,9 @@ fn void cnf_free(CnfState *s) {
     fol_dt_free(s->demod_dt);
     free(s->demod_dt);
   }
+  for (u32 k = 0u; k < s->cap_tod; k++) {
+    free(s->ueq_tod[k].nodes);
+  }
   free(s->ueq_tod);
   free(s->clauses);
   free(s->cage);
@@ -5305,12 +5308,23 @@ static void cnf_rw_rule_end(void) {
 }
 
 // Whether lhs under b is greater than rhs under b, from the rule's record:
-// 1 yes, 0 no, 2 compare the built terms. Only the Knuth-Bendix ordering has
-// records, and only when cnf_compare would dispatch to it.
+// 1 yes, 0 no, 2 compare the built terms. The ordering is the one cnf_compare
+// dispatches to; the weighted and recursive path orderings have no records.
 static u8 cnf_tod_gt(const CnfState *s, Term lhs, Term rhs, const FolSubst *b) {
   FolTod *d = g_cnf_rw_tod;
-  if (d == NULL || s->cnf_kbo == NULL || s->cnf_wpo != NULL || s->cnf_rpo != NULL ||
-      s->cnf_lpo != NULL) {
+  if (d == NULL || s->cnf_wpo != NULL || s->cnf_rpo != NULL) {
+    return 2u;
+  }
+  if (s->cnf_lpo != NULL) {
+    // The nodes hold subterms of the rule, which a collection may move.
+    if (d->kind == FOL_TOD_UNBUILT || d->lpo != s->cnf_lpo || d->lhs != lhs ||
+        d->gc != gc_count()) {
+      fol_tod_lpo(d, s->cnf_lpo, lhs, rhs);
+    }
+    g_cnf_kbo_calls++;
+    return fol_tod_lpo_gt(d, b);
+  }
+  if (s->cnf_kbo == NULL) {
     return 2u;
   }
   if (d->kind == FOL_TOD_UNBUILT || d->cfg != s->cnf_kbo) {

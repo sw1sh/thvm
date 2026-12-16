@@ -526,9 +526,24 @@ The record is built the first time its rule matches. A rule whose
 right side has a variable of its own never fires. The answer is the
 one `thvm_kbo` gives on the built terms; a rule the record cannot
 describe (more than six variables, a variable right side on a tie)
-falls back to that comparison. The path-dependent pruning of
-Vampire's diagrams (`Kernel/TermPartialOrdering.cpp`) and the
-diagrams of the lexicographic path ordering are not ported.
+falls back to that comparison.
+
+Under the lexicographic path ordering the diagram is a set of nodes
+(`Kernel/TermOrderingDiagramLPO.cpp:21-120`), each comparing a
+subterm of the left side with a subterm of the right side and leaving
+by one of three exits: greater, equal, neither. A node is expanded
+the first time an evaluation reaches it. If the two subterms compare
+the same way under every substitution it goes straight to that exit;
+if one of them is a variable it is a leaf that compares the two
+instances with `thvm_lpo`; otherwise it becomes the chain of argument
+comparisons the ordering's definition prescribes for the two top
+symbols. A rule keeps at most 48 nodes; past that a node stays a
+leaf, which is always correct. The answer is the one `thvm_lpo` gives
+on the built terms.
+
+The path-dependent pruning of Vampire's diagrams
+(`Kernel/TermPartialOrdering.cpp`) is not ported, so a leaf whose
+result follows from earlier leaves on the path is still evaluated.
 `THVM_FOL_DEMOD_DIAGRAM=0` turns the records off.
 
 ### Subsumption demodulation

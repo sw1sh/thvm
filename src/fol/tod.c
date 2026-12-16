@@ -1,10 +1,11 @@
-// Term ordering diagram of one demodulator under the Knuth-Bendix ordering,
-// after Vampire's Kernel/TermOrderingDiagramKBO.cpp:22-106 and the evaluation
-// in Kernel/TermOrderingDiagram.cpp:103-136.
+// Term ordering diagram of one demodulator, after Vampire's
+// Kernel/TermOrderingDiagram.cpp: an unorientable equation l = r rewrites an
+// instance only when l sigma is greater than r sigma, and the diagram decides
+// that from sigma without building r sigma.
 //
-// An unorientable equation l = r rewrites an instance only when l sigma is
-// greater than r sigma. Weights and variable counts are additive over a
-// substitution, so both follow from sigma alone:
+// Knuth-Bendix ordering (Kernel/TermOrderingDiagramKBO.cpp:22-106, evaluated
+// as in Kernel/TermOrderingDiagram.cpp:103-136). Weights and variable counts
+// are additive over a substitution, so both follow from sigma alone:
 //
 //   weight(l sigma) - weight(r sigma) = base + sum coef_v * weight(sigma v)
 //   count(u, l sigma) - count(u, r sigma) = sum coef_v * count(u, sigma v)
@@ -13,16 +14,51 @@
 // nonzero coef_v, and what a weight tie means for the two top symbols. The
 // answer is the one thvm_kbo gives on the built terms (kbo_lin_rek's table),
 // and the right side is built only when the rule fires.
+//
+// Lexicographic path ordering (Kernel/TermOrderingDiagramLPO.cpp:21-120). A
+// node compares a subterm s of l with a subterm t of r and leaves by one of
+// three exits: greater, equal, or neither. A node is expanded the first time
+// an evaluation reaches it:
+//
+//   s and t compare the same way under every substitution: straight to that exit;
+//   s or t is a variable: a leaf, which compares the two instances;
+//   s = f(..), t = f(..): the argument pairs in turn while they are equal; at
+//     the first greater pair s must exceed the later arguments of t, at the
+//     first other pair a later argument of s must reach t;
+//   f above g: s must exceed every argument of t;
+//   otherwise: an argument of s must reach t.
+//
+// A full node pool turns further nodes into leaves, which is always correct.
+// Vampire's pruning by the comparisons already made on the path
+// (Kernel/TermPartialOrdering.cpp) is not ported.
 
 #define FOL_TOD_VARS  6u
 #define FOL_TOD_DEPTH 64u
+#define FOL_TOD_NODES 48u
+#define FOL_TOD_ARITY 4u
+#define FOL_TOD_NO    0u
+#define FOL_TOD_YES   1u
+#define FOL_TOD_ROOT  2u
 
 typedef enum {
   FOL_TOD_UNBUILT = 0,
   FOL_TOD_FULL,
   FOL_TOD_NEVER,
   FOL_TOD_POLY,
+  FOL_TOD_LPO,
 } FolTodKind;
+
+typedef enum {
+  FOL_TOD_TERM = 0,
+  FOL_TOD_LEAF,
+  FOL_TOD_GOTO,
+} FolTodNodeKind;
+
+typedef struct {
+  Term s, t;
+  u16  gt, eq, nge;
+  u8   kind;
+} FolTodNode;
 
 typedef enum {
   FOL_TOD_TIE_NO = 0,
@@ -33,9 +69,14 @@ typedef enum {
 
 typedef struct FolTod {
   const KboConfig *cfg;
+  const LpoConfig *lpo;
+  FolTodNode      *nodes;
+  Term             lhs;
+  u64              gc;
   i64              base;
   u16              var[FOL_TOD_VARS];
   i16              coef[FOL_TOD_VARS];
+  u16              n_nodes;
   u8               n;
   u8               kind;
   u8               tie;
@@ -88,9 +129,11 @@ static u8 fol_tod_tie(const KboConfig *cfg, Term lhs, Term rhs) {
 }
 
 fn void fol_tod(FolTod *d, const KboConfig *cfg, Term lhs, Term rhs) {
+  FolTodNode *nodes = d->nodes;
   memset(d, 0, sizeof *d);
-  d->cfg  = cfg;
-  d->kind = FOL_TOD_FULL;
+  d->nodes = nodes;
+  d->cfg   = cfg;
+  d->kind  = FOL_TOD_FULL;
   if (term_tag(lhs) != TAG_CTR || !fol_tod_side(d, lhs, 1, 0u)) {
     return;
   }
@@ -176,4 +219,110 @@ fn u8 fol_tod_gt(const FolTod *d, Term lhs, Term rhs, const FolSubst *b) {
     }
   }
   return 0u;
+}
+
+fn void fol_tod_lpo(FolTod *d, const LpoConfig *cfg, Term lhs, Term rhs) {
+  FolTodNode *nodes = d->nodes;
+  memset(d, 0, sizeof *d);
+  d->kind = FOL_TOD_FULL;
+  if (nodes == NULL) {
+    nodes = (FolTodNode *)malloc(FOL_TOD_NODES * sizeof(FolTodNode));
+  }
+  if (nodes == NULL) {
+    return;
+  }
+  d->nodes   = nodes;
+  d->lpo     = cfg;
+  d->lhs     = lhs;
+  d->gc      = gc_count();
+  d->n_nodes = FOL_TOD_ROOT + 1u;
+  nodes[FOL_TOD_ROOT] =
+      (FolTodNode){lhs, rhs, FOL_TOD_YES, FOL_TOD_NO, FOL_TOD_NO, FOL_TOD_TERM};
+  d->kind = FOL_TOD_LPO;
+}
+
+static u16 fol_tod_node(FolTod *d, Term s, Term t, u16 gt, u16 eq, u16 nge) {
+  d->nodes[d->n_nodes] = (FolTodNode){s, t, gt, eq, nge, FOL_TOD_TERM};
+  return d->n_nodes++;
+}
+
+// s must exceed the arguments of t from `from` on: the entry of that chain.
+static u16 fol_tod_exceeds(FolTod *d, Term s, Term t, u32 from, u16 gt, u16 nge) {
+  u16 next = gt;
+  for (u32 j = term_ctr_n(t); j > from; j--) {
+    next = fol_tod_node(d, s, term_ctr_at(t, j - 1u), next, nge, nge);
+  }
+  return next;
+}
+
+// An argument of s from `from` on must reach t.
+static u16 fol_tod_reaches(FolTod *d, Term s, Term t, u32 from, u16 gt, u16 nge) {
+  u16 next = nge;
+  for (u32 k = term_ctr_n(s); k > from; k--) {
+    next = fol_tod_node(d, term_ctr_at(s, k - 1u), t, gt, gt, next);
+  }
+  return next;
+}
+
+static void fol_tod_expand(FolTod *d, u32 at) {
+  FolTodNode n = d->nodes[at];
+  u16        to;
+  switch (thvm_lpo(n.s, n.t, d->lpo)) {
+    case LPO_GT: to = n.gt; break;
+    case LPO_EQ: to = n.eq; break;
+    case LPO_LT: to = n.nge; break;
+    default: {
+      u32 ns = term_tag(n.s) == TAG_CTR ? term_ctr_n(n.s) : 0u;
+      u32 nt = term_tag(n.t) == TAG_CTR ? term_ctr_n(n.t) : 0u;
+      if (term_tag(n.s) != TAG_CTR || term_tag(n.t) != TAG_CTR || ns > FOL_TOD_ARITY ||
+          nt > FOL_TOD_ARITY || d->n_nodes + FOL_TOD_ARITY * FOL_TOD_ARITY > FOL_TOD_NODES) {
+        d->nodes[at].kind = FOL_TOD_LEAF;
+        return;
+      }
+      u32 ls = term_ext(n.s), lt = term_ext(n.t);
+      u32 ps = ls < d->lpo->n_labels ? d->lpo->precedence[ls] : 0u;
+      u32 pt = lt < d->lpo->n_labels ? d->lpo->precedence[lt] : 0u;
+      if (ls == lt && ns == nt) {
+        to = n.eq;
+        for (u32 i = ns; i > 0u; i--) {
+          u16 more = fol_tod_exceeds(d, n.s, n.t, i, n.gt, n.nge);
+          u16 some = fol_tod_reaches(d, n.s, n.t, i, n.gt, n.nge);
+          to = fol_tod_node(d, term_ctr_at(n.s, i - 1u), term_ctr_at(n.t, i - 1u), more, to, some);
+        }
+      } else if (ps > pt) {
+        to = fol_tod_exceeds(d, n.s, n.t, 0u, n.gt, n.nge);
+      } else {
+        to = fol_tod_reaches(d, n.s, n.t, 0u, n.gt, n.nge);
+      }
+      break;
+    }
+  }
+  d->nodes[at].kind = FOL_TOD_GOTO;
+  d->nodes[at].gt   = to;
+}
+
+fn u8 fol_tod_lpo_gt(FolTod *d, const FolSubst *b) {
+  if (d->kind != FOL_TOD_LPO) {
+    return 2u;
+  }
+  u32 at = FOL_TOD_ROOT;
+  while (at > FOL_TOD_YES) {
+    FolTodNode *n = &d->nodes[at];
+    switch (n->kind) {
+      case FOL_TOD_TERM:
+        fol_tod_expand(d, at);
+        break;
+      case FOL_TOD_GOTO:
+        at = n->gt;
+        break;
+      default:
+        switch (thvm_lpo(fol_subst_apply(n->s, b), fol_subst_apply(n->t, b), d->lpo)) {
+          case LPO_GT: at = n->gt; break;
+          case LPO_EQ: at = n->eq; break;
+          default:     at = n->nge; break;
+        }
+        break;
+    }
+  }
+  return (u8)at;
 }

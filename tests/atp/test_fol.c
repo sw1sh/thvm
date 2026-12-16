@@ -632,6 +632,54 @@ static void test_ordering_record(void) {
   CHECK_EQ(d.coef[0], -1);
   fol_tod(&d, &orders[0], p0, pred1(L_f, p0));
   CHECK_EQ(d.kind, FOL_TOD_FULL);
+  // Lexicographic path ordering: the diagram answers as thvm_lpo does, for every rule.
+  static const u32 pa[16] = {0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15};
+  static const u32 pb[16] = {0,1,2,3,4,5,6,7,8,9,13,12,15,11,14,10};
+  static const u32 pc[16] = {0,1,2,3,4,5,6,7,8,9,10,10,12,13,14,14};
+  const LpoConfig paths[3] = {
+    { .precedence = pa, .n_labels = 16, .total = 1u },
+    { .precedence = pb, .n_labels = 16, .total = 1u },
+    { .precedence = pc, .n_labels = 16, .total = 0u },
+  };
+  Term more[][2] = {
+    {pred2(pair, pred2(pair, p1, p0), p2),
+     pred2(pair, p0, pred2(pair, pred2(pair, p0, pred2(pair, p1, pred2(pair, p1, p1))), pred2(pair, p0, p2)))},
+    {pred2(L_d, p0, p1), pred2(pair, pred2(L_d, p1, p0), pred2(pair, pred2(L_d, p1, p0), pred2(L_d, p1, p0)))},
+    {pred2(pair, pred2(L_d, p0, p1), pred2(L_d, p0, p1)), pred2(pair, pred2(L_d, p1, p0), pred2(L_d, p1, p0))},
+  };
+  const u32 n_more = sizeof more / sizeof more[0];
+  u32 lpo_wrong = 0u, lpo_fired = 0u, lpo_open = 0u;
+  for (u32 o = 0u; o < 3u; o++) {
+    for (u32 r = 0u; r < n_rules + n_more; r++) {
+      Term lhs  = r < n_rules ? rules[r][0] : more[r - n_rules][0];
+      Term rhs  = r < n_rules ? rules[r][1] : more[r - n_rules][1];
+      u8   vars = r < n_rules ? lhs_vars[r] : (r == n_rules ? 7u : 3u);
+      FolTod g  = {0};
+      fol_tod_lpo(&g, &paths[o], lhs, rhs);
+      CHECK_EQ(g.kind, FOL_TOD_LPO);
+      for (u32 i = 0u; i < n_subj * n_subj * n_subj; i++) {
+        FolSubst sub = {{0}};
+        sub.bindings[128] = subjects[i % n_subj];
+        if (vars & 2u) {
+          sub.bindings[129] = subjects[(i / n_subj) % n_subj];
+        }
+        if (vars & 4u) {
+          sub.bindings[130] = subjects[i / (n_subj * n_subj)];
+        }
+        u8 got = fol_tod_lpo_gt(&g, &sub);
+        u8 ref = thvm_lpo(fol_subst_apply(lhs, &sub), fol_subst_apply(rhs, &sub), &paths[o]) == LPO_GT
+                     ? 1u : 0u;
+        lpo_open  += (got == 2u) ? 1u : 0u;
+        lpo_wrong += (got != ref) ? 1u : 0u;
+        lpo_fired += ref;
+      }
+      CHECK(g.n_nodes <= FOL_TOD_NODES);
+      free(g.nodes);
+    }
+  }
+  CHECK_EQ(lpo_wrong, 0u);
+  CHECK_EQ(lpo_open, 0u);
+  CHECK(lpo_fired > 1000u);
 }
 
 static CnfState *lma_state(u8 on) {
