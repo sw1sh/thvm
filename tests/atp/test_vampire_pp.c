@@ -545,6 +545,28 @@ int main(void) {
     vpp_free(&vp);
   }
 
+  TEST_BEGIN("vpp/tgt-walks-equation-sides-in-vampire-order");
+  {
+    // f(g(b), g(a)) != g(a): the parser builds g(a) before the left side,
+    // so term sharing puts it first and its definition takes the first
+    // symbol: g(a) = sF0, g(b) = sF1, f(sF1, sF0) = sF2.
+    FolClause *cls[1] = {
+      cl1(neg(f2(L_EQ, f2(L_F, f1(L_G, k(L_B)), f1(L_G, k(L_A))), f1(L_G, k(L_A))))),
+    };
+    u8  role[1] = { VPP_GOAL };
+    Vpp vp;
+    build(&vp, cls, role, NULL, 1);
+    CHECK(vpp_tgt(&vp, 1u));
+    CHECK_EQ(vp.n, 4u);
+    CHECK_EQ(vp.nintro, 3u);
+    CHECK(same(vp.intro[0].t, f1(L_G, k(L_A))));
+    CHECK(same(vp.intro[1].t, f1(L_G, k(L_B))));
+    CHECK(same(vp.intro[2].t, f2(L_F, k(vp.intro[1].sym), k(vp.intro[0].sym))));
+    CHECK(same(vp.u[3].c->lits[0].atom,
+               f2(L_EQ, k(vp.intro[2].sym), k(vp.intro[0].sym))));
+    vpp_free(&vp);
+  }
+
   TEST_BEGIN("vpp/tgt-reuse-cites-definitions");
   {
     // A second goal clause with f(g(a)) folds to sF1 through both

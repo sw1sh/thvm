@@ -2084,6 +2084,21 @@ static Term vpp_tgt_args(Vpp *v, VppTgt *g, Term t) {
   return r;
 }
 
+// An equation's sides in the order Vampire's literal holds them, which is
+// the order the transformation reaches them in. The atom keeps its own.
+static Term vpp_tgt_equation(Vpp *v, VppTgt *g, Term t) {
+  Term a0, a1;
+  vpp_eq_sides(v, t, &a0, &a1);
+  u8   swap = a0 != term_ctr_at(t, 0);
+  Term r0 = vpp_tgt_term(v, g, a0);
+  Term r1 = vpp_tgt_term(v, g, a1);
+  if (r0 == a0 && r1 == a1) {
+    return t;
+  }
+  Term kids[2] = { swap ? r1 : r0, swap ? r0 : r1 };
+  return term_new_ctr(term_ext(t), kids, 2u);
+}
+
 // Definizator::transformSubterm on the term with its arguments transformed.
 static Term vpp_tgt_term(Vpp *v, VppTgt *g, Term t) {
   if (term_tag(t) != TAG_CTR) {
@@ -2189,7 +2204,8 @@ static u8 vpp_tgt(Vpp *v, u8 ground_only) {
     for (u32 j = 0; j < r->n_lits; j++) {
       Term a = r->lits[j].atom;
       if (term_tag(a) == TAG_CTR) {
-        r->lits[j].atom = vpp_tgt_args(v, &g, a);
+        u8 equation = fol_atom_is_eq(a) && term_ctr_n(a) == 2u;
+        r->lits[j].atom = equation ? vpp_tgt_equation(v, &g, a) : vpp_tgt_args(v, &g, a);
       }
     }
     if (!g.used) {
