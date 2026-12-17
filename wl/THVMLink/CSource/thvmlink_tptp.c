@@ -1035,15 +1035,19 @@ static const FofPpCfg TPTP_TFA_VCASC_LANES[] = {
    .goal_tier = -1, .sine = -1, .share = 0.75},
 };
 
-// Three of Vampire's CASC strategies for unit equality under the Discount
-// loop, as `tools/casc/vstrat.py cfollow` decodes them, so each takes
-// Vampire's order of search as well (docs/ATP/vampire_trace.md). A problem one
-// of them proves it proves in a fraction of a second, so they share
-// TPTP_UEQ_FOLLOW_FRAC of the wall after the model finder's resume.
+// Seven of Vampire's CASC strategies for unit equality, as
+// `tools/casc/vstrat.py cfollow` decodes them, so each takes Vampire's order of
+// search as well (docs/ATP/vampire_trace.md). They share TPTP_UEQ_FOLLOW_FRAC
+// of the wall after the model finder's resume; the last one takes what the
+// others leave.
 //   dis+1002_2_to=kbo:tgt=ground:fde=unused:sp=reverse_frequency:spb=goal:nwc=3:kmz=on:kws=inv_precedence:bd=preordered
 //   dis+10_1024_slsqr=13,1:to=kbo:tgt=ground:sims=off:s2agt=8:slsqc=1:slsq=on:cts=off:s2at=1.5:sd=20:doe=on:bd=preordered:ins=1:av=off:ss=included:rawr=on
 //   dis+10_1024_plsq=on:drc=off:plsqr=3,10:slsq=on:fgj=on:bd=preordered:fsr=off:rawr=on
-#define TPTP_UEQ_FOLLOW_FRAC 0.067
+//   lrs+11_12_to=lpo:tgt=ground:drc=off:sp=unary_frequency:nwc=3:doe=on:bd=preordered
+//   lrs+10_2_to=lpo:drc=off:fde=none:sp=const_frequency:spb=goal:fd=preordered:nwc=1:bd=preordered
+//   lrs+10_5_tgt=ground:sp=unary_first:kmz=on:lwlo=on:lrd=on:gtgl=4:kws=precedence:bd=all:gtg=exists_all
+//   lrs+10_7_tgt=ground:prc=on:bd=all (without the partial redundancy check)
+#define TPTP_UEQ_FOLLOW_FRAC 0.25
 static const FofPpCfg TPTP_UEQ_FOLLOW[] = {
   {.name = "ueq-vamp-ikws", .select = CNF_SELECT_VAMP_1002, .avatar = 1, .sup = 1, .discount = 1,
    .sp = FOF_SP_REVERSE_FREQUENCY, .spb = FOF_SPB_GOAL, .kws = FOF_KWS_INV_PRECEDENCE, .der = 1,
@@ -1055,12 +1059,32 @@ static const FofPpCfg TPTP_UEQ_FOLLOW[] = {
    .input_eq_resolution = 1, .vorder = 1, .hyp_assume = 1, .drc = 1, .doe = 1, .bs_off = 1,
    .sims_off = 1, .vpp = {.tgt = 1, .ins = 1, .ss = 2, .sd = 20, .st = 1.0f}, .s2at = 1.5f,
    .sq_sine = {.on = 1, .ncut = 1, .cut = {1.0f}, .nratio = 2, .ratio = {13u, 1u}}, .fsr = 1,
-   .awr_age = 1, .awr_wt = 1024, .goal_tier = -1, .sine = -1, .share = 0.3},
+   .awr_age = 1, .awr_wt = 1024, .goal_tier = -1, .sine = -1, .share = 0.25},
   {.name = "ueq-vamp-plsq", .select = CNF_SELECT_VAMP_10, .avatar = 1, .sup = 1, .discount = 1,
    .sp = FOF_SP_FREQUENCY, .der = 1, .age_depth = 1, .bd_mode = 1, .fgj = 1, .unfold_defs = 1,
    .vorder = 1, .hyp_assume = 1, .drc = 2, .bs_off = 1,
    .sq_pos = {.on = 1, .nratio = 2, .ratio = {3u, 10u}}, .sq_sine = {.on = 1}, .fsr = 0,
-   .awr_age = 1, .awr_wt = 1024, .goal_tier = -1, .sine = -1, .share = 0.3},
+   .awr_age = 1, .awr_wt = 1024, .goal_tier = -1, .sine = -1, .share = 0.25},
+  {.name = "ueq-vamp-ufreq", .select = CNF_SELECT_LOOKAHEAD_11, .avatar = 1, .sup = 1,
+   .discount = 0, .lrs = 1, .lpo = 1, .sp = FOF_SP_UNARY_FREQUENCY, .der = 1, .age_depth = 1,
+   .bd_mode = 1, .nwc10 = 30, .unfold_defs = 1, .vorder = 1, .hyp_assume = 1, .otter_fd = 2,
+   .otter_fsr = 1, .drc = 2, .doe = 1, .bs_off = 1, .vpp = {.tgt = 1}, .fsr = 1, .awr_age = 1,
+   .awr_wt = 12, .goal_tier = -1, .sine = -1, .share = 0.55},
+  {.name = "ueq-vamp-cfreq", .select = CNF_SELECT_VAMP_10, .avatar = 1, .sup = 1, .discount = 0,
+   .lrs = 1, .lpo = 1, .sp = FOF_SP_CONST_FREQUENCY, .spb = FOF_SPB_GOAL, .der = 1,
+   .age_depth = 1, .fd_mode = 1, .bd_mode = 1, .nwc10 = 10, .vorder = 1, .hyp_assume = 1,
+   .otter_fd = 2, .otter_fsr = 1, .drc = 2, .bs_off = 1, .vpp = {.updr = 1}, .fsr = 1,
+   .awr_age = 1, .awr_wt = 2, .goal_tier = -1, .sine = -1, .share = 0.15},
+  {.name = "ueq-vamp-ufirst", .select = CNF_SELECT_VAMP_10, .avatar = 1, .sup = 1, .discount = 0,
+   .lrs = 1, .lrs_joint = 2, .lrs_weight_only = 1, .lrs_admission = 1, .lrs_retroactive = 1,
+   .sp = FOF_SP_UNARY_FIRST, .kws = FOF_KWS_PRECEDENCE, .der = 1, .age_depth = 1,
+   .unfold_defs = 1, .vorder = 1, .hyp_assume = 1, .otter_fd = 2, .otter_fsr = 1, .drc = 1,
+   .bs_off = 1, .kmz = 1, .gtg = 3, .gtgl = 4, .vpp = {.tgt = 1}, .fsr = 1, .awr_age = 1,
+   .awr_wt = 5, .goal_tier = -1, .sine = -1, .share = 0.15},
+  {.name = "ueq-vamp-bdall", .select = CNF_SELECT_VAMP_10, .avatar = 1, .sup = 1, .discount = 0,
+   .lrs = 1, .sp = FOF_SP_FREQUENCY, .der = 1, .age_depth = 1, .unfold_defs = 1, .vorder = 1,
+   .hyp_assume = 1, .otter_fd = 2, .otter_fsr = 1, .drc = 1, .bs_off = 1, .vpp = {.tgt = 1},
+   .fsr = 1, .awr_age = 1, .awr_wt = 7, .goal_tier = -1, .sine = -1, .share = 2.0},
 };
 
 // LAT391-1's Vampire dis+1011_32 strategy: LPO, reverse-frequency
@@ -2072,7 +2096,7 @@ static const char *tptp_solve(const char *text, double deadline, TptpSolveOption
     }
     if ((g_fmb.resumable || g_fmb_wall_stopped) && count <= 600 && cli_wall_now() < deadline && !embedded_abort_requested()) {
       // wall is what the load left of --wall: under 15 s at a 15 s wall.
-      double fmb_more = wall >= 12.0 ? fmin(14.0, 0.22 * wall) : fmin(1.5, 0.08 * wall);
+      double fmb_more = fmin(14.0, 0.04 * wall);
       int ok = g_fmb.resumable
                  ? tptp_resume_fmb_slice(pre, 0, cli_wall_now() + fmb_more, deadline, heap_base)
                  : tptp_run_fmb_slice(clauses, count, pre, 0, cli_wall_now() + fmb_more, deadline, heap_base);

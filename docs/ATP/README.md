@@ -283,16 +283,28 @@ symbols by their precedence with the precedence-maximal unary symbol at weight 0
 `kmz=on`) under goal transformation and the LRS loop, `lpo-goal` and `lpo-ground` order by LPO, and
 `narrowq` closes an existential goal by best-first narrowing (the critical-goal queue) and gives up
 at once on a ground one. A step that gives up early hands its time on. Then the finite-model finder
-resumes (0.22 of the wall the load left when it is 12 s or more, at most 14 s; 0.08 and at most
-1.5 s on a shorter one). After it the three lanes of `TPTP_UEQ_FOLLOW` share 0.067 of the wall:
-Vampire's Discount strategies `dis+1002_2` with `kws=inv_precedence`, `dis+10_1024` with `slsq`
-and `ss=included`, and `dis+10_1024` with `plsq`, decoded by `tools/casc/vstrat.py cfollow` so
-that each also takes Vampire's order of search
-([vampire_trace.md](vampire_trace.md#a-lane-that-follows-vampires-search)). What one of them
-proves it proves in a fraction of a second, and the completion steps prove none of it. The clausal
-configurations of `TPTP_UEQ_CLAUSAL` and the superposition lists share the rest. The steps fill at most 0.72 of the wall: on a satisfiable
-unit-equality problem (SAT and FNT have some) no completion lane gives up, so the steps run to their
-ends, and the resume, which finds most of those models within a second or two, needs the time left.
+resumes for 0.04 of the wall the load left (at most 14 s). After it the seven lanes of
+`TPTP_UEQ_FOLLOW` share 0.25 of the wall. Each is one of Vampire's strategies for unit equality,
+decoded by `tools/casc/vstrat.py cfollow` so that it also takes Vampire's order of search
+([vampire_trace.md](vampire_trace.md#a-lane-that-follows-vampires-search)):
+
+| Lane | Vampire strategy | Share |
+| --- | --- | --- |
+| `ueq-vamp-ikws` | `dis+1002_2` with `kws=inv_precedence` | 0.4 |
+| `ueq-vamp-slsq` | `dis+10_1024` with `slsq` and `ss=included` | 0.25 |
+| `ueq-vamp-plsq` | `dis+10_1024` with `plsq` and `fgj=on` | 0.25 |
+| `ueq-vamp-ufreq` | `lrs+11_12` with `to=lpo` and `sp=unary_frequency` | 0.55 |
+| `ueq-vamp-cfreq` | `lrs+10_2` with `to=lpo`, `sp=const_frequency` and `fd=preordered` | 0.15 |
+| `ueq-vamp-ufirst` | `lrs+10_5` with `sp=unary_first`, `kws=precedence` and `gtg=exists_all` | 0.15 |
+| `ueq-vamp-bdall` | `lrs+10_7` with `tgt=ground` and `bd=all` | 2.0 |
+
+The shares are seconds at a 15 s wall, and the last lane takes what the others leave. What the
+first six prove they prove in a fraction of a second; the last keeps proving through its slice. The
+completion steps prove none of it. The resume and these lanes draw on the same few seconds: at a
+15 s wall a resume of 3.3 s in place of 0.6 s finds 6 more models among the 261 satisfiable
+unit-equality problems of TPTP, and costs 23 of 457 unsatisfiable ones that the lanes prove with
+the time. The clausal configurations of `TPTP_UEQ_CLAUSAL` and the superposition lists share the rest,
+which is what the steps that gave up early left.
 `--ueq-lane=NAME` runs one of those steps alone with the whole wall (a completion lane, `fmb`, or a
 configuration of `TPTP_UEQ_FOLLOW` or `TPTP_UEQ_CLAUSAL`), to time the lanes one by one, and
 `tools/casc/fit_inproc_ueq.py` simulates schedules on such runs, on runs of the lanes under the

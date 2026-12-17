@@ -16,11 +16,11 @@ once every problem some lane solves is covered it goes on until each is covered 
 (default 2) or the budget is spent, a hedge for the problems the sample lacks.
 
 The finite-model finder keeps its place in both schedules: a step of 0.04 W (at most 3 s) after the
-first, and a resume of 0.22 W (at most 14 s) after the last, which an unsatisfiable problem the
+first, and a resume of 0.04 W (at most 14 s) after the last, which an unsatisfiable problem the
 steps leave pays in full.  B leaves room for those two and for the superposition lanes after them.
 Rows of the lane `fmb` (THVM_TPTP_LANE=fmb runs, the finder alone) time the finder: a problem
 whose model it finds within its step is solved there, and one it finds later is solved by the
-resume if the steps leave the resume the time.  The lanes of TPTP_UEQ_FOLLOW, which run for 0.067 W after the
+resume if the steps leave the resume the time.  The lanes of TPTP_UEQ_FOLLOW, which run for 0.25 W after the
 resume, are not simulated.  Satisfiable unit-equality problems (the SAT and
 FNT ones the in-process portfolio sends down this path) belong in the runs: steps that do not
 give up on them run to their slots' ends, and a schedule whose steps fill more than B of the wall
@@ -163,7 +163,7 @@ def run_step(p, lane, cap):
 
 
 FMB_STEP = min(0.04 * W, 3.0)
-FMB_RESUME = min(14.0, 0.22 * W) if W >= 15.0 else min(1.5, 0.08 * W)
+FMB_RESUME = min(14.0, 0.04 * W)
 
 
 def simulate(p, steps, clausal_group=None):

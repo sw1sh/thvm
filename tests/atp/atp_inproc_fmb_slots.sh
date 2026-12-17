@@ -20,9 +20,9 @@
 # resume its slot: LAT101-1 is satisfiable, no completion lane gives up on
 # it, and its model takes the resume 0.04 s.  Steps that filled 0.96 of a
 # 15 s wall left the resume nothing, and it timed out.  At a 15 s wall the
-# resume's slot is 0.22 of it, 3.3 s: LAT122-1 has no model within 15 s, so
-# its resume runs to the end of its slot.  The slot was 1.2 s while the
-# portfolio took the wall the load left (under 15 s) for a shorter one.
+# resume's slot is 0.04 of it, 0.6 s: LAT122-1 has no model within 15 s, so
+# its resume runs to the end of its slot and no further, and the lanes of
+# TPTP_UEQ_FOLLOW take the wall from there.
 # Without a conjecture the late slot in section 6 takes 0.20 of the wall:
 # GRP049-1 (a single group axiom, 2 clauses) has no model, and the
 # completion lanes after the slot prove it, ueq-wm at about 13.5 s of a
@@ -82,8 +82,8 @@ fi
 out=$(THVM_TPTP_TRACE=1 "$BIN" --wall=15 "$DATA/LAT122-1.p" 2>&1)
 status=$(printf '%s\n' "$out" | sed -n 's/^% SZS status \([A-Za-z]*\).*/\1/p' | head -1)
 slot=$(printf '%s\n' "$out" | awk '$1 == "tptp" && $3 == "fmb-resume" { sub(/\.\.$/, "", $4); printf "%.2f", $5 - $4 }')
-if [ "$status" != "Satisfiable" ] && ! awk -v s="${slot:-0}" 'BEGIN { exit !(s >= 2.5) }'; then
-  echo "  FAIL: LAT122-1's fmb resume runs ${slot:-no} s at --wall=15, not its 3.3 s slot"
+if [ "$status" != "Satisfiable" ] && ! awk -v s="${slot:-0}" 'BEGIN { exit !(s >= 0.5 && s <= 0.9) }'; then
+  echo "  FAIL: LAT122-1's fmb resume runs ${slot:-no} s at --wall=15, not its 0.6 s slot"
   fail=1
 else
   echo "  ok: LAT122-1's fmb resume runs ${slot:-?} s at --wall=15 (${status:-no status})"
