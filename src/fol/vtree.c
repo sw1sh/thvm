@@ -94,7 +94,7 @@ typedef struct FolVtS {
   u32    *svu;    u32 cap_svu, n_svu;  // indices ever set in svb since vt_sv_init
   VtSplit *spl;   u32 n_spl, cap_spl;  // insertion: postponed splits
   u32    *wst;    u32 n_wst, cap_wst;  // insertion and removal: walk stack
-  u32    *bnd[4]; u32 cap_bnd[4];      // retrieval: bindings by variable kind
+  u32    *cbnd;   u32 cap_cbnd;        // retrieval: each cell's binding (variables are interned: one cell each)
   u32    *varc[4]; u32 cap_varc[4];    // the shared cell of each variable, VT_NONE before its first use
   u32    *trail;  u32 n_trail, cap_trail;
   u32    *ren;    u32 cap_ren;         // key normalization: var -> number
@@ -142,9 +142,8 @@ static void fol_vt_free(FolVt *x) {
   }
   free(x->cell); free(x->slot); free(x->htab); free(x->node); free(x->freen);
   free(x->svb); free(x->svu); free(x->spl); free(x->wst); free(x->trail); free(x->ren);
-  free(x->ren_used);
+  free(x->ren_used); free(x->cbnd);
   for (u32 k = 0; k < 4u; k++) {
-    free(x->bnd[k]);
     free(x->varc[k]);
   }
   free(x);
@@ -163,9 +162,14 @@ static u32 vt_slots(FolVt *x, u32 n) {
 }
 
 static u32 vt_cell_raw(FolVt *x, u8 kind, u32 sym, u16 n, u8 shared) {
-  if (!vt_grow((void **)&x->cell, &x->cap_cell, x->n_cell + 1u, sizeof(VtCell))) {
+  u32 old = x->cap_cbnd;
+  if (!vt_grow((void **)&x->cell, &x->cap_cell, x->n_cell + 1u, sizeof(VtCell)) ||
+      !vt_grow((void **)&x->cbnd, &x->cap_cbnd, x->n_cell + 1u, sizeof(u32))) {
     x->oom = 1u;
     return VT_NONE;
+  }
+  for (u32 i = old; i < x->cap_cbnd; i++) {
+    x->cbnd[i] = VT_NONE;
   }
   u32 args = (n > 0u) ? vt_slots(x, n) : 0u;
   if (args == VT_NONE) {
@@ -1069,51 +1073,30 @@ static void fol_vt_remove_term(FolVt *x, VtTree *t, Term term, u32 id, u32 lit, 
 
 // --- retrieval ------------------------------------------------------
 
-static u32 *vt_bslot(FolVt *x, u32 c) {
-  const VtCell *e = &x->cell[c];
-  u8 k = e->kind;
-  if (e->sym >= x->cap_bnd[k]) {
-    u32 old = x->cap_bnd[k];
-    if (!vt_grow((void **)&x->bnd[k], &x->cap_bnd[k], e->sym + 1u, sizeof(u32))) {
-      x->oom = 1u;
-      return NULL;
-    }
-    for (u32 i = old; i < x->cap_bnd[k]; i++) {
-      x->bnd[k][i] = VT_NONE;
-    }
-  }
-  return &x->bnd[k][e->sym];
-}
-
+// A function cell is never bound, so the walk needs no cell.
 static u32 vt_deref(FolVt *x, u32 c) {
-  while (x->cell[c].kind != VT_FUN) {
-    u32 *b = vt_bslot(x, c);
-    if (b == NULL || *b == VT_NONE) {
+  for (;;) {
+    u32 b = x->cbnd[c];
+    if (b == VT_NONE) {
       return c;
     }
-    c = *b;
+    c = b;
   }
-  return c;
 }
 
 static u8 vt_bind(FolVt *x, u32 var, u32 val) {
-  u32 *b = vt_bslot(x, var);
-  if (b == NULL || !vt_grow((void **)&x->trail, &x->cap_trail, x->n_trail + 1u, sizeof(u32))) {
+  if (!vt_grow((void **)&x->trail, &x->cap_trail, x->n_trail + 1u, sizeof(u32))) {
     x->oom = 1u;
     return 0u;
   }
-  *b = val;
+  x->cbnd[var] = val;
   x->trail[x->n_trail++] = var;
   return 1u;
 }
 
 static void vt_undo(FolVt *x, u32 mark) {
   while (x->n_trail > mark) {
-    u32 v = x->trail[--x->n_trail];
-    u32 *b = vt_bslot(x, v);
-    if (b != NULL) {
-      *b = VT_NONE;
-    }
+    x->cbnd[x->trail[--x->n_trail]] = VT_NONE;
   }
 }
 
