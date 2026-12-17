@@ -523,10 +523,20 @@ predicate, the sign and the root symbols of the first two arguments,
 so with few function symbols most unit equations share a bucket and
 each new clause walks it. Two more trees of the same kind, one per
 sign, hold the anchor atoms. A query asks for the stored atoms that
-may generalize a literal of the new clause: a stored wildcard takes
-one whole subterm of the query, and an equation is also asked with
-its sides exchanged. Each returned clause still goes through the
-unchanged subsumption test.
+may generalize a literal of the new clause, and an equation is also
+asked with its sides exchanged. These two trees number the variables
+of a stored atom by first occurrence (a perfect discrimination tree):
+a variable takes one whole subterm of the query where it first
+occurs and must meet the same subterm at each later place, so up to
+the cut the answer holds only true generalizations, as Vampire's
+substitution trees do. Under one wildcard for every variable, a
+stored `f(X,f(X,Y))` came back for every `f(a,f(b,c))`; on LAT072-1
+that was 22 failed matches per query. Each returned clause still
+goes through the unchanged subsumption test, as the walk meets it,
+and the first subsumer ends the walk (Vampire stops there too,
+`Inferences/ForwardSubsumptionAndResolution.cpp:90-140`). A node
+reaches its variable children through their own list and scans up to
+eight children for a symbol before it probes the shared hash table.
 
 The candidates now come in tree order, not bucket order, so which of
 several subsuming clauses is reported can differ. The given-clause
@@ -1183,7 +1193,8 @@ inferences as Vampire 5.0.1 does (`src/fol/vgen.c`):
   its left side (`Indexing/TermIndex.cpp:78-116`,
   `Inferences/BackwardDemodulation.cpp:60-200`), from a substitution
   tree (`src/fol/vtree.c`) whose variables are rigid for the query.
-  The index holds the passive clauses too under Otter and LRS, and a
+  The query only matches, so it binds without an occurs check, as
+  Vampire's `FastInstancesIterator` does. The index holds the passive clauses too under Otter and LRS, and a
   retained clause enters it only after its own backward rewrites.
 - Goal inheritance. A clause a simplification builds is derived from
   the goal when either premise is (`Inference::init2`,

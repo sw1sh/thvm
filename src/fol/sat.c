@@ -1712,6 +1712,9 @@ static void cnf_idx_sub_insert(CnfState *s, u32 id) {
         u32 k = c->lits[anchor].sign & 1u;
         if (s->fsub_dt[k] == NULL) {
           s->fsub_dt[k] = (FolDt *)calloc(1u, sizeof(FolDt));
+          if (s->fsub_dt[k] != NULL) {
+            s->fsub_dt[k]->numbered = 1u;
+          }
         }
         if (s->fsub_dt[k] == NULL || !fol_dt_insert(s->fsub_dt[k], aa, id)) {
           cnf_idx_disable(s);
@@ -6268,8 +6271,10 @@ static u8 cnf_fsub_try(const CnfState *s, u32 i, const FolClause *c,
 
 // Collect the stored clauses whose anchor literal has the given sign and may
 // generalize `atom`, an equation in either orientation. NULL when none is
-// stored; *ok is cleared when the tree cannot answer.
-static FolDt *cnf_fsub_tree_hits(const CnfState *s, Term atom, u8 sign, u8 *ok) {
+// stored; *ok is cleared when the tree cannot answer. A given visit sees
+// each clause as the walk meets it and may end the walk, as Vampire stops
+// at the first subsumer (Inferences/ForwardSubsumptionAndResolution.cpp:90-140).
+static FolDt *cnf_fsub_tree_hits(const CnfState *s, Term atom, u8 sign, u8 *ok, FolDtVisit visit, void *ctx) {
   FolDt *d = s->fsub_dt[sign & 1u];
   if (d == NULL) {
     return NULL;
@@ -6278,11 +6283,36 @@ static FolDt *cnf_fsub_tree_hits(const CnfState *s, Term atom, u8 sign, u8 *ok) 
     *ok = 0u;
     return NULL;
   }
+  d->visit = visit;
+  d->vctx  = ctx;
   fol_dt_generals(d, atom, 0u);
-  if (g_fol_eq_sym && fol_atom_is_eq(atom) && term_ctr_n(atom) == 2u) {
+  if (!d->stop && g_fol_eq_sym && fol_atom_is_eq(atom) && term_ctr_n(atom) == 2u) {
     fol_dt_generals(d, atom, 1u);
   }
+  d->visit = NULL;
   return d;
+}
+
+typedef struct {
+  const CnfState  *s;
+  const FolClause *c;
+  u64              cm, cfun;
+  u32              cpos, cneg, cw, ca;
+  const FolLit    *frozen;
+  u32             *witness;
+  u8               want_ns;
+  u32              ns_id;
+} CnfFsubVisit;
+
+static u8 cnf_fsub_visit(void *ctx, u32 cid) {
+  CnfFsubVisit *v = (CnfFsubVisit *)ctx;
+  u8 r = cnf_fsub_try(v->s, cid, v->c, v->cm, v->cfun, v->cpos, v->cneg, v->cw, v->frozen, v->ca, v->want_ns,
+                      v->witness);
+  if (r == 1u) {
+    v->ns_id   = cid;
+    v->want_ns = 0u;
+  }
+  return r == 2u;
 }
 
 static u8 cnf_fsub_find(const CnfState *s, const FolClause *c,
@@ -6314,20 +6344,14 @@ static u8 cnf_fsub_find(const CnfState *s, const FolClause *c,
     if (term_tag(atom) != TAG_CTR) {
       continue;
     }
-    FolDt *d = cnf_fsub_tree_hits(s, atom, c->lits[i].sign, &tree_ok);
+    CnfFsubVisit v = { s, c, cm, cfun, cpos, cneg, cw, ca, frozen, witness, want_ns, ns_id };
+    FolDt *d = cnf_fsub_tree_hits(s, atom, c->lits[i].sign, &tree_ok, cnf_fsub_visit, &v);
     if (d == NULL) {
       continue;
     }
-    for (u32 h = 0u; h < d->n_hits && !hit; h++) {
-      u32 cid = d->hits[h];
-      u8  r   = cnf_fsub_try(s, cid, c, cm, cfun, cpos, cneg, cw, frozen, ca, want_ns, witness);
-      if (r == 2u) {
-        hit = 1u;
-      } else if (r == 1u) {
-        ns_id   = cid;
-        want_ns = 0u;
-      }
-    }
+    hit     = d->stop;
+    want_ns = v.want_ns;
+    ns_id   = v.ns_id;
     fol_dt_end(d);
   }
   if (s->idx_on) {
@@ -6554,7 +6578,7 @@ static u32 cnf_fsr_find(CnfState *s, CnfFsrTarget *target, u32 *pivot) {
     if (term_tag(atom) != TAG_CTR) {
       continue;
     }
-    FolDt *d = cnf_fsub_tree_hits(s, atom, (u8)(i & 1u), &tree_ok);
+    FolDt *d = cnf_fsub_tree_hits(s, atom, (u8)(i & 1u), &tree_ok, NULL, NULL);
     if (d == NULL) {
       continue;
     }

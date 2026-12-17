@@ -92,6 +92,7 @@ typedef struct FolVtS {
   VtSplit *spl;   u32 n_spl, cap_spl;  // insertion: postponed splits
   u32    *wst;    u32 n_wst, cap_wst;  // insertion and removal: walk stack
   u32    *bnd[4]; u32 cap_bnd[4];      // retrieval: bindings by variable kind
+  u32    *varc[4]; u32 cap_varc[4];    // the shared cell of each variable, VT_NONE before its first use
   u32    *trail;  u32 n_trail, cap_trail;
   u32    *ren;    u32 cap_ren;         // key normalization: var -> number
   u32    *ren_used; u32 n_ren_used, cap_ren_used;
@@ -141,6 +142,7 @@ static void fol_vt_free(FolVt *x) {
   free(x->ren_used);
   for (u32 k = 0; k < 4u; k++) {
     free(x->bnd[k]);
+    free(x->varc[k]);
   }
   free(x);
 }
@@ -245,7 +247,22 @@ static u32 vt_intern(FolVt *x, u8 kind, u32 sym, u16 n, const u32 *a) {
 }
 
 static u32 vt_var(FolVt *x, u8 kind, u32 v) {
-  return vt_intern(x, kind, v, 0u, NULL);
+  if (v >= x->cap_varc[kind]) {
+    u32 old = x->cap_varc[kind];
+    if (!vt_grow((void **)&x->varc[kind], &x->cap_varc[kind], v + 1u, sizeof(u32))) {
+      x->oom = 1u;
+      return VT_NONE;
+    }
+    for (u32 i = old; i < x->cap_varc[kind]; i++) {
+      x->varc[kind][i] = VT_NONE;
+    }
+  }
+  u32 c = x->varc[kind][v];
+  if (c == VT_NONE) {
+    c = vt_intern(x, kind, v, 0u, NULL);
+    x->varc[kind][v] = c;
+  }
+  return c;
 }
 
 static void vt_ren_reset(FolVt *x) {
@@ -1109,12 +1126,15 @@ static u8 vt_unify(FolVt *x, u32 a, u32 b, u32 depth) {
     x->oom = 2u;
     return 0u;
   }
+  // Instance retrieval only matches: a query variable takes a piece of a
+  // stored term, and a special variable a node's term, whose own special
+  // variables are fresh, so no binding can reach back to its variable.
   u8 ka = x->cell[a].kind, kb = x->cell[b].kind;
   if (ka != VT_FUN && !(x->inst && ka == VT_VAR)) {
-    return !vt_occurs(x, a, b, 0u) && vt_bind(x, a, b);
+    return (x->inst || !vt_occurs(x, a, b, 0u)) && vt_bind(x, a, b);
   }
   if (kb != VT_FUN && !(x->inst && kb == VT_VAR)) {
-    return !vt_occurs(x, b, a, 0u) && vt_bind(x, b, a);
+    return (x->inst || !vt_occurs(x, b, a, 0u)) && vt_bind(x, b, a);
   }
   if (ka != VT_FUN || kb != VT_FUN || x->cell[a].sym != x->cell[b].sym || x->cell[a].n != x->cell[b].n) {
     return 0u;

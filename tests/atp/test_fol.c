@@ -938,45 +938,49 @@ static void test_discrimination_tree(void) {
   }
   fol_dt_end(&d);
   // Generalizations: the stored terms a query is an instance of, each clause once.
-  FolDt g = {0};
-  Term general[] = {
-    pred2(pair, x, y), pred2(pair, x, x), pred2(pair, pred1(L_f, x), y), pred2(pair, a, x),
-    pred2(pair, pred1(L_f, a), b), pred1(L_f, x), pred2(pair, pred2(pair, x, y), pred1(L_f, b)), deep,
-  };
-  u32 ng = sizeof general / sizeof general[0];
-  for (u32 id = 0u; id < ng; id++) {
-    CHECK(fol_dt_insert(&g, general[id], id));
-    CHECK(fol_dt_insert(&g, general[id], id));
-  }
-  for (u32 pass = 0u; pass < 2u; pass++) {
-    for (u32 q = 0u; q <= n; q++) {
-      Term query = q < n ? stored[q] : deep;
-      Term other = query;
-      if (pass) {
-        Term sides[2] = {term_ctr_at(query, 1u), term_ctr_at(query, 0u)};
-        other = term_new_ctr(pair, sides, 2u);
-      }
-      CHECK(fol_dt_begin(&g, ng));
-      fol_dt_generals(&g, query, (u8)pass);
-      u8 seen[8] = {0};
-      for (u32 h = 0u; h < g.n_hits; h++) {
-        CHECK(g.hits[h] < ng);
-        CHECK_EQ(seen[g.hits[h]], 0u);
-        seen[g.hits[h]] = 1u;
-      }
-      for (u32 id = 0u; id < ng; id++) {
-        FolSubst sb = {{0}};
-        u8 want = fol_match(thvm_rename_vars(general[id], FOL_RENAME_OFFSET), other, &sb);
-        CHECK(seen[id] >= want);
-        // Only a repeated variable or the cut may add a candidate.
-        if (id != 1u && id != 7u && q < n) {
-          CHECK_EQ(seen[id], want);
-        }
-      }
-      fol_dt_end(&g);
+  // A numbered tree also compares repeated variables.
+  for (u8 numbered = 0u; numbered < 2u; numbered++) {
+    FolDt g = {0};
+    g.numbered = numbered;
+    Term general[] = {
+      pred2(pair, x, y), pred2(pair, x, x), pred2(pair, pred1(L_f, x), y), pred2(pair, a, x),
+      pred2(pair, pred1(L_f, a), b), pred1(L_f, x), pred2(pair, pred2(pair, x, y), pred1(L_f, b)), deep,
+    };
+    u32 ng = sizeof general / sizeof general[0];
+    for (u32 id = 0u; id < ng; id++) {
+      CHECK(fol_dt_insert(&g, general[id], id));
+      CHECK(fol_dt_insert(&g, general[id], id));
     }
+    for (u32 pass = 0u; pass < 2u; pass++) {
+      for (u32 q = 0u; q <= n; q++) {
+        Term query = q < n ? stored[q] : deep;
+        Term other = query;
+        if (pass) {
+          Term sides[2] = {term_ctr_at(query, 1u), term_ctr_at(query, 0u)};
+          other = term_new_ctr(pair, sides, 2u);
+        }
+        CHECK(fol_dt_begin(&g, ng));
+        fol_dt_generals(&g, query, (u8)pass);
+        u8 seen[8] = {0};
+        for (u32 h = 0u; h < g.n_hits; h++) {
+          CHECK(g.hits[h] < ng);
+          CHECK_EQ(seen[g.hits[h]], 0u);
+          seen[g.hits[h]] = 1u;
+        }
+        for (u32 id = 0u; id < ng; id++) {
+          FolSubst sb = {{0}};
+          u8 want = fol_match(thvm_rename_vars(general[id], FOL_RENAME_OFFSET), other, &sb);
+          CHECK(seen[id] >= want);
+          // Only a repeated variable or the cut may add a candidate.
+          if ((numbered || id != 1u) && id != 7u && q < n) {
+            CHECK_EQ(seen[id], want);
+          }
+        }
+        fol_dt_end(&g);
+      }
+    }
+    fol_dt_free(&g);
   }
-  fol_dt_free(&g);
   // The deep term passes the cut: it stays a candidate for a pattern that agrees up to there.
   Term deep_pattern = p0;
   for (u32 i = 0u; i < 40u; i++) {
