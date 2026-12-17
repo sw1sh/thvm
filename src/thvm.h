@@ -3472,6 +3472,12 @@ typedef struct {
   u32 lrs_retroactive_dropped;
   u32 lrs_wcap;        // ~0u = no cap yet
   u32 lrs_dropped;
+  // Under the Vampire order the limits are updated as clauses leave the
+  // unprocessed queue: the caller's estimate of the activations still
+  // reachable (0: no estimate yet), and the pops since the last update.
+  u8  (*lrs_est)(void *ctx, u32 activations, u32 *reach);
+  void *lrs_est_ctx;
+  u32 lrs_pops;
   // Set of support (THVM_FOL_SOS): generating inferences require at
   // least one conjecture-descended (cgoal) parent; self-inferences a
   // cgoal clause.  The Vampire sos=on restriction -- axiom-axiom

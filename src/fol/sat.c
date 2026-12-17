@@ -369,6 +369,7 @@ fn CnfState *cnf_init(u32 step_cap) {
   // Limited-resource strategy: engine default OFF; the FOF clausal
   // pre-pass turns it on via cnf_set_lrs (THVM_FOL_LRS).
   s->lrs_on = 0u; s->lrs_wcap = ~0u; s->lrs_dropped = 0u;
+  s->lrs_est = NULL; s->lrs_est_ctx = NULL; s->lrs_pops = 0u;
   // Set of support (THVM_FOL_SOS=1): inferences need a conjecture-
   // descended parent.  OFF by default (unrestricted saturation).
   {
@@ -1338,12 +1339,16 @@ static void cnf_fd_clear_pending(CnfState *s) {
 // literal weights alone (w less one per literal) times the coefficient's
 // numerator for a non-goal clause, its denominator for a goal descendant;
 // nwc10/10 is that fraction.
+// Clause::computeWeightForClauseSelection from the literal weights vw:
+// Vampire's nwc defaults to 10 (Shell/Options.cpp, NonGoalWeightOptionValue).
+// Unsigned and wrapping, as Vampire's is.
+static u32 cnf_vq_wcs(const CnfState *s, u32 vw, u8 goal) {
+  return vw * ((goal & 1u) ? 10u : (s->nwc10 != 0u) ? s->nwc10 : 100u);
+}
+
 static u32 cnf_pri_key(const CnfState *s, const FolClause *c, u32 w, u8 goal) {
   if (s->vq_on) {
-    // Clause::computeWeightForClauseSelection: Vampire's nwc defaults to 10
-    // (Shell/Options.cpp, NonGoalWeightOptionValue).
-    u32 vw = w - c->n_lits;
-    return vw * ((goal & 1u) ? 10u : (s->nwc10 != 0u) ? s->nwc10 : 100u);
+    return cnf_vq_wcs(s, w - c->n_lits, goal);
   }
   return (goal || s->goal_tier == 0u) ? w
          : (s->nwc10 != 0u) ? (w * s->nwc10) / 10u
@@ -4042,7 +4047,7 @@ static u8 cnf_lrs_outside_limits(const CnfState *s, u32 age, u32 weight) {
 }
 
 static u8 cnf_lrs_mark_loss(CnfState *s, u32 id) {
-  if (!s->lrs_on || s->cgoal[id] ||
+  if (!s->lrs_on || (s->cgoal[id] && s->vgen == NULL) ||
       !cnf_lrs_outside_limits(s, s->cage[id], s->lrs_joint ? s->cpri[id] : s->cweight[id])) {
     return 0u;
   }
@@ -4055,6 +4060,25 @@ static u8 cnf_lrs_mark_loss(CnfState *s, u32 id) {
 // retire old passive clauses. A normal pop always honors the queue.
 static u8 cnf_lrs_discard(CnfState *s, u32 id) {
   return s->lrs_joint != 2u && cnf_lrs_mark_loss(s, id);
+}
+
+// Vampire's passive container has a limit (limitsActive,
+// Saturation/AWPassiveClauseContainers.hpp:241).
+static u8 cnf_lrs_limited(const CnfState *s) {
+  return (s->lrs_age_cap != ~0u && s->lrs_age_weight_cap != ~0u) || s->lrs_wcap != ~0u;
+}
+
+// Vampire's limits act on clauses before they are stored: LRS under the
+// Vampire order with its limit simulation (lrs_joint 2) and admission.
+static u8 cnf_lrs_vampire(const CnfState *s) {
+  return s->vgen != NULL && s->lrs_on && s->lrs_joint == 2u && s->lrs_admission &&
+         cnf_lrs_unbranched(s) && s->sq == NULL && s->slsq_cutoff == 0u;
+}
+
+// AWPassiveClauseContainer::exceedsWeightLimit (:487-501) for literal
+// weight vw.
+static u8 cnf_lrs_over_weight(const CnfState *s, u32 vw, u8 goal) {
+  return s->lrs_wcap != ~0u && cnf_vq_wcs(s, vw, goal) > s->lrs_wcap;
 }
 
 // --- term-arena junk reclamation ------------------------------------
@@ -8280,6 +8304,17 @@ static void cnf_consider(CnfState *s, FolClause *c,
   if (!vgen_raw) {
     cnf_trace_new(s, c, rule, parent_a, parent_b, FOL_NO_PARENT);
   }
+  // SaturationAlgorithm::forwardSimplify (Saturation/SaturationAlgorithm.cpp:
+  // 906-914): with lrs_preemptive_deletes, on by default, a new clause past
+  // every limit goes before any simplification sees it.
+  if (vgen_raw && cnf_lrs_vampire(s) && (!s->avatar_on || c->n_lits == 1u) &&
+      cnf_lrs_outside_limits(s, cnf_inference_age(s, rule, parent_a, parent_b, age_of),
+                             cnf_vq_wcs(s, cnf_clause_weight(c) - c->n_lits,
+                                        cnf_inference_goal(s, s->goal_next, parent_a, parent_b)))) {
+    s->lrs_dropped++;
+    s->lrs_admission_dropped++;
+    goto discard;
+  }
   if (s->vgen != NULL && cnf_vgen_subsumed(s, c, asum)) {
     goto discard;
   }
@@ -8590,11 +8625,14 @@ static void cnf_consider(CnfState *s, FolClause *c,
       (!s->lrs_joint || s->lrs_age_cap != ~0u) &&
       cnf_lrs_unbranched(s) && (!s->avatar_on || c->n_lits == 1u) &&
       s->sq == NULL && s->slsq_cutoff == 0u &&
-      !fol_clause_is_empty(c) && !cnf_inference_goal(s, 0u, parent_a, parent_b)) {
+      !fol_clause_is_empty(c) &&
+      (s->vgen != NULL || !cnf_inference_goal(s, 0u, parent_a, parent_b))) {
+    // Vampire's limits spare no goal descendant: its weight coefficient
+    // is all the preference it gets (AWPassiveClauseContainer::exceedsAllLimits).
     u32 age = cnf_inference_age(s, rule, parent_a, parent_b, age_of);
     u32 weight = cnf_clause_weight(c);
     if (s->lrs_joint) {
-      weight = cnf_pri_key(s, c, weight, 0u);
+      weight = cnf_pri_key(s, c, weight, s->vgen != NULL ? cnf_inference_goal(s, s->goal_next, parent_a, parent_b) : 0u);
     }
     if (cnf_lrs_outside_limits(s, age, weight)) {
       s->lrs_dropped++;

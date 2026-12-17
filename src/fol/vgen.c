@@ -1794,9 +1794,29 @@ static void cnf_vgen_fd_restore(CnfState *s, FolClause *c) {
   }
 }
 
+// LRS::poppedFromUnprocessed and shouldUpdateLimits (Saturation/LRS.cpp:
+// 40-73): every clause off the unprocessed queue counts toward the next
+// limit update, each 500th, each 51st while a limit holds, none before the
+// eleventh activation.
+static void cnf_vg_lrs_popped(CnfState *s) {
+  if (s->lrs_est == NULL || s->step <= 10u) {
+    return;
+  }
+  u32 cnt = ++s->lrs_pops;
+  if (cnt != 500u && !(cnf_lrs_limited(s) && cnt > 50u)) {
+    return;
+  }
+  s->lrs_pops = 0u;
+  u32 reach;
+  if (s->lrs_est(s->lrs_est_ctx, s->step, &reach)) {
+    cnf_lrs_tick(s, reach);
+  }
+}
+
 // One queued clause's turn.  With `turn` (clauses wait behind it) a
 // forward rewrite sends it back to the queue (cnf_vgen_step).
 static void cnf_vg_turn(CnfState *s, CnfVgen *vg, const CnfVgNew *e, u8 turn) {
+  cnf_vg_lrs_popped(s);
   FolClause *c = e->c;
   CnfVgMark  m = cnf_vg_mark(s);
   u32        at = e->at;
@@ -2086,6 +2106,76 @@ static u8 cnf_vg_sfv_ok(CnfVgen *vg, const FolClause *ec, u32 eli, Term x) {
   return 1u;
 }
 
+// The weight of t under sb, the instance unbuilt
+// (ResultSubstitution::getApplicationWeight).
+static u32 cnf_vg_ap_weight(Term t, u32 off, const FolSubst *sb, u32 depth) {
+  if (term_tag(t) == TAG_FVR) {
+    u32 v = term_ext(t) + off;
+    if (v < FOL_MAX_VAR && sb->bindings[v] != 0 && depth < 512u) {
+      return cnf_vg_ap_weight(sb->bindings[v], 0u, sb, depth + 1u);
+    }
+    return 1u;
+  }
+  if (term_tag(t) != TAG_CTR || depth >= 512u) {
+    return 1u;
+  }
+  u32 w = 1u, n = term_ctr_n(t);
+  for (u32 i = 0; i < n; i++) {
+    w += cnf_vg_ap_weight(term_ctr_at(t, i), off, sb, depth + 1u);
+  }
+  return w;
+}
+
+// Occurrences of sub in t (Term::countSubtermOccurrences).
+static u32 cnf_vg_occurrences(Term t, Term sub, u32 depth) {
+  if (kbo_eq(t, sub)) {
+    return 1u;
+  }
+  if (term_tag(t) != TAG_CTR || depth >= 512u) {
+    return 0u;
+  }
+  u32 c = 0u, n = term_ctr_n(t);
+  for (u32 i = 0; i < n; i++) {
+    c += cnf_vg_occurrences(term_ctr_at(t, i), sub, depth + 1u);
+  }
+  return c;
+}
+
+// Superposition::earlyWeightLimitCheck (Inferences/Superposition.cpp:
+// 206-276): 1 when the conclusion is sure to be heavier than the weight
+// limit, told from the premises and the weights of instances, unbuilt.
+// Unsigned and wrapping, as Vampire's is.
+static u8 cnf_vg_lrs_early(const CnfState *s, u8 goal, const FolClause *rc, u32 rli,
+                           Term rw_term, u32 rw_off, const FolClause *ec, u32 eli,
+                           Term lhs, Term tgt, u32 eq_off, const FolSubst *sb) {
+  u32 rest = 0u;
+  for (u32 i = 0; i < rc->n_lits; i++) {
+    if (i != rli) {
+      rest += cnf_term_symcount(rc->lits[i].atom);
+    }
+  }
+  for (u32 i = 0; i < ec->n_lits; i++) {
+    if (i != eli) {
+      rest += cnf_term_symcount(ec->lits[i].atom);
+    }
+  }
+  if (cnf_lrs_over_weight(s, rest + cnf_term_symcount(tgt), goal)) {
+    return 1u;
+  }
+  i64 bal = (i64)cnf_vg_ap_weight(tgt, eq_off, sb, 0u) - (i64)cnf_vg_ap_weight(lhs, eq_off, sb, 0u);
+  Term rl = rc->lits[rli].atom;
+  u32 rlw = cnf_term_symcount(rl);
+  if (bal >= 0 && cnf_lrs_over_weight(s, rest + (u32)((i64)rlw + bal), goal)) {
+    return 1u;
+  }
+  u32 cnt = (bal == 0) ? 0u : cnf_vg_occurrences(rl, rw_term, 0u);
+  if (cnt > 1u && cnf_lrs_over_weight(s, rest + (u32)((i64)rlw + bal * (i64)cnt), goal)) {
+    return 1u;
+  }
+  u32 fin = (u32)((i64)cnf_vg_ap_weight(rl, rw_off, sb, 0u) + bal * (i64)cnt);
+  return cnf_lrs_over_weight(s, rest + fin, goal);
+}
+
 // Superposition::performSuperposition (Inferences/Superposition.cpp:
 // 284-520): eqClause's literal eli, side es, rewrites rwTerm in rwClause's
 // literal rli.  eq_res: the equation is the retrieved side, bank CNF_VG_OFF.
@@ -2112,6 +2202,16 @@ static void cnf_vg_perform(CnfState *s, CnfVgen *vg,
   FolClause *r = NULL;
   if (fol_unify(a, b, &sb)) {
     cnf_vg_ren_reset(vg);
+    // Under LRS, a conclusion past the age limit whose weight must pass the
+    // weight limit is not built (Superposition.cpp:314-340).
+    u8 goal = (u8)((s->cgoal[rw] | s->cgoal[eq]) & 1u);
+    u8 strike = cnf_lrs_vampire(s) && (!s->avatar_on || rc->n_lits + ec->n_lits == 2u) &&
+                cnf_inference_age(s, FOL_INF_PARAMOD, rw, eq, CNF_AGE_GENERATED) > s->lrs_age_cap;
+    if (strike && cnf_vg_lrs_early(s, goal, rc, rli, rw_term, rw_off, ec, eli, lhs, tgt, eq_off, &sb)) {
+      s->lrs_dropped++;
+      cnf_vg_emit(s, NULL, FOL_INF_PARAMOD, rw, eq, m);
+      return;
+    }
     // PartialRedundancyHandler::checkSuperposition (:365-394).
     if (cnf_vg_pr_blocked(vg, eq, ec, eq_off, &sb) || cnf_vg_pr_blocked(vg, rw, rc, rw_off, &sb)) {
       cnf_vg_emit(s, NULL, FOL_INF_PARAMOD, rw, eq, m);
@@ -2141,6 +2241,7 @@ static void cnf_vg_perform(CnfState *s, CnfVgen *vg,
       }
     }
     Term lhs_s = ok ? cnf_vg_ap(vg, lhs, eq_off, &sb, 0u) : 0;
+    u32 cw = (ok && strike) ? cnf_term_symcount(out[0].atom) : 0u;
     u32 rw_check = cnf_vg_aftercheck(s, rw) ? vg->nsel[rw] : 0u;
     for (u32 k = 0; ok && k < rc->n_lits; k++) {
       u32 x = vg->ord[rw][k];
@@ -2151,8 +2252,19 @@ static void cnf_vg_perform(CnfState *s, CnfVgen *vg,
       if (!s->sims_off) {
         cur = cnf_vg_replace_lit(vg, cur, rw_term_s, tgt_s);
       }
-      if (cnf_vg_eq_taut(cur) || no >= FOL_MAX_LITS ||
-          (k < rw_check && cnf_vlit_cmp(s, &cur, &rw_lit_s) == KBO_GT)) {
+      if (cnf_vg_eq_taut(cur)) {
+        ok = 0u;
+        break;
+      }
+      if (strike) {
+        cw += cnf_term_symcount(cur.atom);
+        if (cnf_lrs_over_weight(s, cw, goal)) {
+          s->lrs_dropped++;
+          ok = 0u;
+          break;
+        }
+      }
+      if (no >= FOL_MAX_LITS || (k < rw_check && cnf_vlit_cmp(s, &cur, &rw_lit_s) == KBO_GT)) {
         ok = 0u;
         break;
       }
@@ -2169,8 +2281,19 @@ static void cnf_vg_perform(CnfState *s, CnfVgen *vg,
         continue;
       }
       FolLit cur = cnf_vg_lit(vg, ec->lits[x], eq_off, &sb);
-      if (cnf_vg_eq_taut(cur) || no >= FOL_MAX_LITS ||
-          (k < eq_check && cnf_vg_ge(cnf_vlit_cmp(s, &cur, &eq_lit_s)))) {
+      if (cnf_vg_eq_taut(cur)) {
+        ok = 0u;
+        break;
+      }
+      if (strike) {
+        cw += cnf_term_symcount(cur.atom);
+        if (cnf_lrs_over_weight(s, cw, goal)) {
+          s->lrs_dropped++;
+          ok = 0u;
+          break;
+        }
+      }
+      if (no >= FOL_MAX_LITS || (k < eq_check && cnf_vg_ge(cnf_vlit_cmp(s, &cur, &eq_lit_s)))) {
         ok = 0u;
         break;
       }

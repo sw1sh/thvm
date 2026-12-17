@@ -3689,6 +3689,25 @@ static u8 fof_lrs_estimate(int pct, double setup, double elapsed, double guard,
   return 1u;
 }
 
+// The estimate as the engine asks for it when a clause leaves the
+// unprocessed queue (Vampire order, cnf_vg_lrs_popped).
+typedef struct {
+  int    lftc;
+  double setup, w0, guard;
+  u32   *first_update;
+} FofLrsCtx;
+
+static u8 fof_lrs_pop_estimate(void *ctx, u32 step, u32 *reach) {
+  FofLrsCtx *x = (FofLrsCtx *)ctx;
+  if (!fof_lrs_estimate(x->lftc, x->setup, cli_work_now() - x->w0, x->guard, step, reach)) {
+    return 0u;
+  }
+  if (*x->first_update == 0u) {
+    *x->first_update = step;
+  }
+  return 1u;
+}
+
 static int fof_smt_int_successor(Term t) {
   const FolArSym *op = fol_ar_sym_of(t);
   if (!op || op->kind != FOL_AR_K_OP || op->s != FOL_AR_INT ||
@@ -4471,13 +4490,18 @@ static int fof_clausal_prepass_body(FolClause **cls, const u8 *ccnj, int ncl,
   int lftc = cfg->lftc_explicit ? cfg->lftc : -1;
   double lrs_setup = lftc >= 0 ? w0 - g_fof_pp_work_enter : 0.0;
   u32 first_update = 0u;
+  FofLrsCtx lrs_ctx = { lftc, lrs_setup, w0, wall_guard, &first_update };
+  if (s->lrs_on && s->lrs_joint == 2u && s->vgen != NULL) {
+    s->lrs_est     = fof_lrs_pop_estimate;
+    s->lrs_est_ctx = &lrs_ctx;
+  }
   while (s->status == ATP_RUNNING) {
     if (cnf_step(s) != ATP_RUNNING) break;
     if (cli_work_now() - w0 > wall_guard) { tripped = "work"; break; }
     if (cli_wall_now() - t0 > wall_left) { tripped = "wall"; break; }
     if (HEAP_NEXT > heap_lim) { tripped = "heap"; break; }
     // The watermark walk is O(passive), so sample every 256 steps.
-    if (s->lrs_on && s->step >= lrs_next) {
+    if (s->lrs_on && s->lrs_est == NULL && s->step >= lrs_next) {
       lrs_next = s->step + 256u;
       u32 reach;
       if (fof_lrs_estimate(lftc, lrs_setup, cli_work_now() - w0, wall_guard, s->step, &reach)) {
@@ -4490,6 +4514,8 @@ static int fof_clausal_prepass_body(FolClause **cls, const u8 *ccnj, int ncl,
   }
   cnf_set_work_deadline(0.0);   // disarm: no other cnf caller inherits them
   cnf_set_wall_deadline(0.0);
+  s->lrs_est     = NULL;
+  s->lrs_est_ctx = NULL;
   // A single-step self-abort breaks the loop with ATP_ABORTED and no
   // tripped tag; label it by the bound that fired (already passed).
   if (tripped == NULL && s->status == ATP_ABORTED) {

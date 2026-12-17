@@ -312,9 +312,35 @@ clauses. Ordinary selection never discards an old clause in this mode.
 The existing histogram and joint mode 1 retain their lazy pop behavior.
 Any loss blocks a model claim from queue exhaustion.
 
-The decoder reports these mappings as approximate. Active clauses and
-goal descendants are protected, and the time estimate uses the native
-loop cadence. With ordinary AVATAR enabled, admission filters only units.
+Under Vampire's generation order (`vgen`) mode 2 follows Vampire's
+limit checks more closely:
+
+- The limits are updated as clauses leave the unprocessed queue, at each
+  500th pop and at each 51st while a limit holds, from the eleventh
+  activation on (`LRS::poppedFromUnprocessed`, `Saturation/LRS.cpp:40-73`;
+  `cnf_vg_lrs_popped`).
+- A new conclusion past every limit is dropped before forward
+  simplification (`lrs_preemptive_deletes`,
+  `Saturation/SaturationAlgorithm.cpp:906-914`), so its unsimplified
+  weight decides, as in Vampire.
+- A superposition past the age limit is not built when lower bounds on
+  its weight, from the premises and the weights of instances, pass the
+  weight limit, and is dropped while its literals are built once they do
+  (`Superposition::earlyWeightLimitCheck` and
+  `performSuperposition`, `Inferences/Superposition.cpp:206-470`;
+  `cnf_vg_lrs_early`).
+- Goal descendants are not spared: their smaller weight coefficient is
+  their only preference.
+
+On LAT072-1 under Vampire's L01 strategy (`lrs+10_5 ... lwlo=on:lrd=on`)
+the old cadence made 3 limit updates in 7 s and dropped no clause: the
+admission test spared every clause with a goal or hypothesis bit, and
+every clause had one. Vampire drops about 175,000.
+
+The decoder reports these mappings as approximate. Outside `vgen`,
+active clauses and goal descendants are protected, and the time estimate
+uses the native loop cadence. With ordinary AVATAR enabled, admission
+filters only units.
 The first guard clears both limits. Split queues, Vampire AVATAR and
 SInE age adjustments require different forecasts. See
 `tests/atp/test_fol.c` for fixed budgets and `tests/atp/atp_inproc_lrs.sh`
