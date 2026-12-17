@@ -1366,8 +1366,18 @@ static u8 cnf_folded_input(const CnfState *s, FolInference rule, u32 parent) {
                                      s->trace[source].rule == FOL_INF_THEORY_FLATTENING);
 }
 
+// The age source of a generating rule's conclusion: its premises' ages plus
+// one, whatever became of them since. A conclusion stored earlier in the
+// same activation can simplify a premise away, and Vampire builds the
+// inference from the premises it held (Kernel/Inference.cpp:397-407).
+#define CNF_AGE_GENERATED 0xFFFFFFFEu
+
 static u32 cnf_inference_age(const CnfState *s, FolInference rule,
                              u32 parent_a, u32 parent_b, u32 age_of) {
+  u8 generated = age_of == CNF_AGE_GENERATED;
+  if (generated) {
+    age_of = FOL_NO_PARENT;
+  }
   u32 age = (rule == FOL_INF_INPUT) ? s->age_next : 0u;
   if ((rule == FOL_INF_SPLIT || rule == FOL_INF_NORM_INEQ || rule == FOL_INF_THEORY_FLATTENING ||
        rule == FOL_INF_GS || rule == FOL_INF_IRW || cnf_folded_input(s, rule, parent_a)) &&
@@ -1379,7 +1389,7 @@ static u32 cnf_inference_age(const CnfState *s, FolInference rule,
     // Vampire: a simplifying inference keeps its main premise's age
     // (Kernel/Inference.cpp:434-442); a demodulation's is the rewritten clause.
     age = s->cage[parent_b];
-  } else if (s->vgen != NULL && rule != FOL_INF_INPUT &&
+  } else if (s->vgen != NULL && rule != FOL_INF_INPUT && !generated &&
              ((parent_b != FOL_NO_PARENT) ? s->clauses[parent_b] == NULL
                                           : (parent_a != FOL_NO_PARENT && s->clauses[parent_a] == NULL))) {
     // Every other simplifying inference keeps its main premise's age too
@@ -1528,6 +1538,9 @@ static i32 cnf_add_clause_traced(CnfState *s, FolClause *c,
   // conjecture-related.
   u8 goal = cnf_inference_goal(s, s->goal_next, parent_a, parent_b);
   s->cage[id]    = cnf_inference_age(s, rule, parent_a, parent_b, age_of);
+  if (age_of == CNF_AGE_GENERATED) {
+    age_of = FOL_NO_PARENT;
+  }
   s->cassume[id] = asum;
   s->cguard[id]  = 0u;
   CnfClauseSig sig;
@@ -7874,7 +7887,11 @@ static void cnf_consider(CnfState *s, FolClause *c,
   // Canonize FIRST: binary inferences leave second-premise variables
   // in the renamed range; every downstream consumer (demod, the
   // filters, later inferences on the stored clause) needs dense ids.
-  if (!cnf_vgen_consider_raw(s)) fol_clause_canon_vars(c);
+  if (cnf_vgen_consider_raw(s)) {
+    age_of = CNF_AGE_GENERATED;
+  } else {
+    fol_clause_canon_vars(c);
+  }
   if (cnf_reject_vars(s, c)) goto discard;
   cnf_trace_new(s, c, rule, parent_a, parent_b, FOL_NO_PARENT);
   if (s->vgen != NULL && cnf_vgen_subsumed(s, c, asum)) {

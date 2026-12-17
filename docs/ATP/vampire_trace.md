@@ -247,8 +247,12 @@ of `TPTP_VORDER_LANES` (`wl/THVMLink/CSource/thvmlink_tptp.c`). A lane's
   the age of the clause that loses the literal, under trivial inequality
   removal, destructive equality resolution and condensation the
   simplified clause's, through a chain of them the generating
-  conclusion's. Reusing an existing AVATAR split discards the pending
-  age transfer so the next clause enters the queue with its own age.
+  conclusion's. A generating conclusion takes its premises' ages as they
+  were: a conclusion stored earlier in the same activation can simplify
+  a premise away, which does not make the later one a simplification
+  (`tests/atp/atp_inproc_gen_age.sh`). Reusing an existing AVATAR split
+  discards the pending age transfer so the next clause enters the queue
+  with its own age.
 
 ### Lookahead delay
 
