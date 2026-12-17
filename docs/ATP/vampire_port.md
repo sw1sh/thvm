@@ -55,7 +55,7 @@ Conventions:
 
 | Vampire flag | thvm option | thvm C source | Notes |
 |---|---|---|---|
-| `fgj=on` (forward ground joinability) | `"GroundJoin" -> True` | `src/atp/ground_join.c::gj_less_in` | Martin-Nipkow/Twee ground-joinability test.  KBO-only currently. |
+| `fgj=on` (forward ground joinability) | `"GroundJoin" -> True` | `src/atp/ground_join.c::gj_less_in` | Martin-Nipkow/Twee ground-joinability test.  KBO-only currently.  The clausal engine has Vampire's own test, `src/fol/fgj.c` ([vampire_trace.md](vampire_trace.md), "Forward ground joinability"). |
 | `fd=preordered` | `--pop-rules-only` (CLI) | `src/atp/rerank.c` pop normalize | Oriented rules only at selection; the generation-time treatment is already oriented-only (WM `-kg r`). |
 | `bd=preordered` / `bd=all_1` / `bd=all` | `"BackwardDemod" -> True` | `src/atp/rerank.c::thvm_atp_set_use_bwd_demod` | Backward demodulation = rewrite OLD rules' LHS using a NEW rule.  Vampire `bd=all` = exhaustive; thvm matches the all-variant. |
 | `bd=preordered` (strict) | `--bd-preordered` (CLI) | `src/atp/wm_drain.c::thvm_atp_interreduce` | An unorientable new equation interreduces nothing. |

@@ -8118,7 +8118,7 @@ static void cnf_consider(CnfState *s, FolClause *c,
     if (g_cnf_late) s->status = ATP_ABORTED;
     goto discard;
   }
-  if (s->fgj_on && cnf_fgj_tautology(s, c, asum)) {
+  if (s->fgj_on && s->vgen == NULL && cnf_fgj_tautology(s, c, asum)) {
     goto discard;
   }
   while (s->fsr || s->fsd || s->flr) {
@@ -12197,6 +12197,7 @@ static void cnf_gen_thi(CnfState *s, u32 id) {
 // One Otter-style given-clause step.
 // Vampire's generating inferences in Vampire's order (THVM_FOL_VGEN).
 #include "vgen.c"
+#include "fgj.c"
 #include "uwa.c"
 #include "bound_resolution.c"
 #include "ac_cancel.c"
@@ -12316,7 +12317,9 @@ fn AtpStatus cnf_step(CnfState *s) {
       cnf_flush_deferred(s);
       return s->status;
     }
-    if (s->fgj_on && cnf_fgj_tautology(s, s->clauses[given_id], s->cassume[given_id])) {
+    if (s->fgj_on && (s->vgen != NULL
+                        ? fol_fgj(s, s->clauses[given_id], given_id, s->cassume[given_id])
+                        : cnf_fgj_tautology(s, s->clauses[given_id], s->cassume[given_id]))) {
       cnf_retire(s, given_id);
       s->step++;
       cnf_flush_deferred(s);
@@ -12354,6 +12357,14 @@ fn AtpStatus cnf_step(CnfState *s) {
         return s->status;
       }
     }
+  } else if (s->vgen != NULL && s->fgj_on &&
+             fol_fgj(s, s->clauses[given_id], given_id, s->cassume[given_id])) {
+    // Vampire tests ground joinability on the clause it selected, in every
+    // saturation algorithm (Saturation/SaturationAlgorithm.cpp:1300-1313).
+    cnf_retire(s, given_id);
+    s->step++;
+    cnf_flush_deferred(s);
+    return s->status;
   }
   if (((s->fsr || s->fsd || (s->flr && s->discount)) && cnf_forward_subresolve(s, &given_id)) ||
       (s->gs_on && cnf_gs_selected(s, &given_id)) ||

@@ -585,6 +585,55 @@ The path-dependent pruning of Vampire's diagrams
 result follows from earlier leaves on the path is still evaluated.
 `THVM_FOL_DEMOD_DIAGRAM=0` turns the records off.
 
+### Forward ground joinability
+
+A positive unit equation is redundant when, under every total order of
+its variables, its two sides rewrite to one term by older unit
+equations. With `fgj=1`, a lane in Vampire's generation order runs
+Vampire's test (`Inferences/ForwardGroundJoinability.cpp:65-192`) on
+the clause the queue selects, where Vampire runs it in every
+saturation algorithm (`Saturation/SaturationAlgorithm.cpp:1300-1313`).
+A joinable clause is retired and the selection still counts as a
+step. `src/fol/fgj.c` is the port:
+
+- The orders are not listed up front. The test keeps a partial
+  ordering of the clause's variables (`Kernel/TermPartialOrdering.cpp`,
+  `Kernel/PartialOrdering.cpp`), empty at first, and one equation to
+  join under it.
+- When the two sides have one shape, the variable pairs that would
+  make them the same term are split on: the case where all of them
+  are equal is done, and every other case goes on with the same
+  equation under a longer ordering.
+- Otherwise the first subterm, in the order of Vampire's
+  `NonVariableNonTypeIterator`, that an older unit equation rewrites
+  is rewritten. An oriented equation always may. An unorientable one
+  may when the ordering of the variables can be extended so that the
+  instance of its left side is the greater
+  (`TermOrderingDiagram::extendVarsGreater`): the rule's diagram is
+  walked on its sides as they stand, each open node is answered by the
+  comparison of that node's two terms under the match, and a
+  comparison of a variable with a term branches on the variable pairs
+  that settle it, in Vampire's order. The constraints the first
+  successful walk added become a split: where they hold the rewritten
+  equation goes on, anywhere else the equation as it was does.
+- The clause is joinable when every case ends in an equation with two
+  identical sides, within 500 steps (`ITERATION_LIMIT`).
+
+A clause that was split stays stored as the record its components came
+from; it is not a rule here, as it is not in Vampire's index. Two
+things are not Vampire's: of several rules that rewrite a subterm the
+port takes the one registered first, where Vampire takes the first its
+substitution tree returns, and it closes a partial ordering to a
+fixpoint of the composition rules instead of incrementally. A test
+that would need more than 16 terms in one ordering, 768 diagram nodes
+or 16 constraints for one rewrite answers "not joinable".
+
+Lanes outside Vampire's generation order keep the earlier test on new
+clauses (`cnf_fgj_tautology` in `src/fol/sat.c`): up to three
+variables, the strict orders only, decided on ground instances.
+`tests/atp/atp_inproc_fgj_select.sh` holds the selection-time test to
+Vampire's given clauses on RNG130-1.
+
 ### Subsumption demodulation
 
 The opt-in `fsd=1` pass in `src/fol/fsd.c` uses an active non-unit

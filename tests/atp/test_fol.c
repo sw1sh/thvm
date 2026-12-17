@@ -707,6 +707,52 @@ static void lma_add(CnfState *s, const FolLit *lits, u32 n) {
   cnf_vgen_activate(s, id);
 }
 
+// One more unit equation: 1 when it is ground joinable by the ones before it,
+// otherwise it joins them as a rewrite rule.
+static u8 fgj_eq(CnfState *s, Term l, Term r, u32 *id) {
+  FolLit lit = { pred2(FOL_LAB_EQ, l, r), 0u };
+  *id = s->n;
+  lma_add(s, &lit, 1u);
+  u8 hit = fol_fgj(s, s->clauses[*id], *id, 0u);
+  if (!hit) {
+    cnf_ueq_register(s, *id);
+  }
+  return hit;
+}
+
+// Vampire's ground joinability test (Inferences/ForwardGroundJoinability.cpp):
+// every order of the variables, the equal ones included, and only older rules.
+static void test_fgj(void) {
+  TEST_BEGIN("fol/fgj-case-split");
+  u32  id, old;
+  Term x = v(0), y = v(1), z = v(2), w = v(3);
+  CnfState *s = lma_state(0u);
+  cnf_set_fd(s, 0u);
+  CHECK(!fgj_eq(s, pred2(L_f, x, y), pred2(L_f, y, x), &id));
+  // Four variables, where z = w is a case of its own.
+  CHECK(fgj_eq(s, pred2(15u, pred2(15u, x, y), pred2(L_f, z, w)),
+               pred2(15u, pred2(15u, x, y), pred2(L_f, w, z)), &id));
+  CHECK(!fgj_eq(s, pred2(L_f, pred2(L_f, x, y), z), pred2(L_f, x, pred2(L_f, y, z)), &id));
+  cnf_free(s);
+
+  // With f(x,f(y,z)) = f(y,f(x,z)) beside commutativity three arguments sort.
+  s = lma_state(0u);
+  cnf_set_fd(s, 0u);
+  CHECK(!fgj_eq(s, pred2(L_f, x, y), pred2(L_f, y, x), &id));
+  CHECK(!fgj_eq(s, pred2(L_f, x, pred2(L_f, y, z)), pred2(L_f, y, pred2(L_f, x, z)), &id));
+  CHECK(fgj_eq(s, pred2(L_f, x, pred2(L_f, y, z)), pred2(L_f, z, pred2(L_f, y, x)), &id));
+  cnf_free(s);
+
+  // A rule is no help to an equation older than itself.
+  s = lma_state(0u);
+  cnf_set_fd(s, 0u);
+  CHECK(!fgj_eq(s, pred1(L_d, pred2(L_f, x, y)), pred1(L_d, pred2(L_f, y, x)), &old));
+  CHECK(!fgj_eq(s, pred2(L_f, x, y), pred2(L_f, y, x), &id));
+  CHECK(!fol_fgj(s, s->clauses[old], old, 0u));
+  CHECK(fgj_eq(s, pred1(L_d, pred2(L_f, x, y)), pred1(L_d, pred2(L_f, y, x)), &id));
+  cnf_free(s);
+}
+
 // The tree answers "which clauses hold an instance of this pattern" with a
 // superset, and exactly for a linear pattern shorter than the cut.
 static u8 dt_has_instance(Term pattern, Term t) {
@@ -6789,6 +6835,7 @@ int main(void) {
   test_discrimination_tree();
   test_ordering_record();
   test_lma();
+  test_fgj();
 
   TEST_BEGIN("fol/vgen-entry-subsumption");
   {
