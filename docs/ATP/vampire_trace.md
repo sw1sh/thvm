@@ -212,6 +212,7 @@ takes Vampire's order of search, each described in its section below:
 | Key | What it switches on |
 | --- | --- |
 | `vorder=1` | Vampire's passive container and its generation order |
+| `vavatar=1` | on Discount lanes with AVATAR on, Vampire's AVATAR in place of the engine's |
 | `hyp_assume=1` | a TPTP `hypothesis` read as an assumption, no goal clause |
 | `otter_fd=2`, `otter_fsr=1` | on Otter and limited resource lanes, simplification by the passive clauses and of the input clauses |
 | `vpp.ss`, `vpp.st`, `vpp.sd`, `vpp.sgt` | SInE in the preprocessing port in place of the formula-level one, which leaves the units in Vampire's order |
@@ -1283,7 +1284,13 @@ inferences as Vampire 5.0.1 does (`src/fol/vgen.c`):
   subsumption and subsumption resolution first, then one demodulation
   step. A clause replaced there goes back to passive through the
   unprocessed clauses, and that selection activates nothing; the engine
-  otherwise activates the replacement at once. A new conclusion, too,
+  follows this without AVATAR and under Vampire's AVATAR, and otherwise
+  activates the replacement at once. A following Discount lane with AVATAR
+  on therefore runs Vampire's AVATAR (`vavatar`); limited resource lanes
+  keep the engine's, whose limits the joint simulation forecasts. Under the engine's own, on
+  LAT076-1 a rewritten Twee definition came first at the 11th activation
+  and the lane timed out; under Vampire's, the lane proves it in 507
+  activations (Vampire 381). A new conclusion, too,
   meets subsumption before demodulation, so one an active clause subsumes
   is deleted unrewritten. Every simplifying inference, not demodulation
   alone, keeps its main premise's age (`Kernel/Inference.cpp`).

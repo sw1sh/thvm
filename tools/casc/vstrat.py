@@ -949,14 +949,19 @@ def spec(c):
 
 def follow(c):
     """c with the keys under which the lane takes Vampire's search order as well as its options
-    (docs/ATP/vampire_trace.md): Vampire's passive container and generation order, a hypothesis
-    read as an assumption, Otter's simplification by the passive clauses and of the input, and
+    (docs/ATP/vampire_trace.md): Vampire's passive container and generation order, Vampire's
+    AVATAR on Discount lanes with AVATAR on, a hypothesis read as an assumption, Otter's simplification by the passive clauses and of the input, and
     SInE in the preprocessing port, which leaves the units in Vampire's order."""
     c = dict(c)
     if c.get("fmb"):
         return c
     c["vorder"] = 1
     c["hyp_assume"] = 1
+    if c.get("avatar") and c["discount"]:
+        # Vampire's AVATAR: its Discount selection sends a rewritten clause back to passive
+        # (cnf_vgen_select), which the engine's own AVATAR does not follow.  The limited
+        # resource lanes keep the engine's, which their joint limits forecast.
+        c["vavatar"] = 1
     if not c["discount"]:
         c["otter_fd"] = 2
         if c["fsr"]:

@@ -22,6 +22,14 @@ class Follow(unittest.TestCase):
         self.assertFalse([k for k in keys if k.startswith("otter_")])
         self.assertNotIn("vorder=1", vstrat.spec(cfg).split(","))
 
+    def test_vampire_avatar(self):
+        keys = vstrat.spec(vstrat.follow(decode("dis+10_1024_bd=preordered_10"))).split(",")
+        self.assertIn("avatar=1", keys)
+        self.assertIn("vavatar=1", keys)
+        for strategy in ("dis+10_1024_av=off_10", "lrs+10_1_bd=all_10"):
+            keys = vstrat.spec(vstrat.follow(decode(strategy))).split(",")
+            self.assertFalse([k for k in keys if k.startswith("vavatar")])
+
     def test_otter_simplification_on_otter_and_lrs(self):
         for algorithm in ("ott", "lrs"):
             with self.subTest(algorithm=algorithm):

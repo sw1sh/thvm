@@ -1052,7 +1052,7 @@ static const FofPpCfg TPTP_TFA_VCASC_LANES[] = {
 //   lrs+10_7_tgt=ground:prc=on:bd=all (without the partial redundancy check)
 #define TPTP_UEQ_FOLLOW_FRAC 0.318
 static const FofPpCfg TPTP_UEQ_FOLLOW[] = {
-  {.name = "ueq-vamp-ikws", .select = CNF_SELECT_VAMP_1002, .avatar = 1, .sup = 1, .discount = 1,
+  {.name = "ueq-vamp-ikws", .select = CNF_SELECT_VAMP_1002, .avatar = 1, .vavatar = 1, .sup = 1, .discount = 1,
    .sp = FOF_SP_REVERSE_FREQUENCY, .spb = FOF_SPB_GOAL, .kws = FOF_KWS_INV_PRECEDENCE, .der = 1,
    .age_depth = 1, .bd_mode = 1, .nwc10 = 30, .vorder = 1, .hyp_assume = 1, .drc = 1, .bs_off = 1,
    .kmz = 1, .vpp = {.tgt = 1, .fde = 2}, .fsr = 1, .awr_age = 1, .awr_wt = 2, .goal_tier = -1,
@@ -1063,7 +1063,7 @@ static const FofPpCfg TPTP_UEQ_FOLLOW[] = {
    .sims_off = 1, .vpp = {.tgt = 1, .ins = 1, .ss = 2, .sd = 20, .st = 1.0f}, .s2at = 1.5f,
    .sq_sine = {.on = 1, .ncut = 1, .cut = {1.0f}, .nratio = 2, .ratio = {13u, 1u}}, .fsr = 1,
    .awr_age = 1, .awr_wt = 1024, .goal_tier = -1, .sine = -1, .share = 0.3},
-  {.name = "ueq-vamp-plsq", .select = CNF_SELECT_VAMP_10, .avatar = 1, .sup = 1, .discount = 1,
+  {.name = "ueq-vamp-plsq", .select = CNF_SELECT_VAMP_10, .avatar = 1, .vavatar = 1, .sup = 1, .discount = 1,
    .sp = FOF_SP_FREQUENCY, .der = 1, .age_depth = 1, .bd_mode = 1, .fgj = 1, .unfold_defs = 1,
    .vorder = 1, .hyp_assume = 1, .drc = 2, .bs_off = 1,
    .sq_pos = {.on = 1, .nratio = 2, .ratio = {3u, 10u}}, .sq_sine = {.on = 1}, .fsr = 0,
