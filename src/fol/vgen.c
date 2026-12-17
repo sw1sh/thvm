@@ -63,7 +63,7 @@ typedef struct CnfVgenS {
   CnfVgSlot  *br;    u32 br_cap, br_n;
   VtTree      sub, lhs;
   u64        *num;   u32 cap;
-  u8        **ord;               // active clause: literal order after selection
+  u8        **ord;               // active clause: literal order after selection, then how each one's sides compared
   u8         *nsel;
   u8         *in;                // in the generating indices
   FolClause **cl;                // the clause it was indexed as
@@ -783,7 +783,7 @@ static u32 cnf_vg_tpush(CnfVgen *vg, Term t) {
   return 1u;
 }
 
-static u32 cnf_vg_subterms(const CnfState *s, CnfVgen *vg, Term atom) {
+static u32 cnf_vg_subterms_of(CnfVgen *vg, Term atom, KboCmp o) {
   u32 base = vg->n_tbuf;
   Term roots[2];
   u32 nr = 0u;
@@ -792,7 +792,6 @@ static u32 cnf_vg_subterms(const CnfState *s, CnfVgen *vg, Term atom) {
   u32 n = (term_tag(atom) == TAG_CTR) ? term_ctr_n(atom) : 0u;
   if (fol_atom_is_eq(atom)) {
     Term a0 = term_ctr_at(atom, 0), a1 = term_ctr_at(atom, 1);
-    KboCmp o = cnf_compare(s, a0, a1);
     if (o == KBO_UN) {
       for (u32 i = 0; i < 2u; i++) {
         Term x = term_ctr_at(atom, i);
@@ -866,13 +865,21 @@ refused:
   return 0u;
 }
 
+static KboCmp cnf_vg_sides(const CnfState *s, Term atom) {
+  return fol_atom_is_eq(atom) ? cnf_compare(s, term_ctr_at(atom, 0), term_ctr_at(atom, 1)) : KBO_UN;
+}
+
+static u32 cnf_vg_subterms(const CnfState *s, CnfVgen *vg, Term atom) {
+  return cnf_vg_subterms_of(vg, atom, cnf_vg_sides(s, atom));
+}
+
 // EqHelper::getSuperpositionLHSIterator with sfv=on (Kernel/EqHelper.cpp:
 // 234-283): the sides of a positive equation not smaller than the other.
-static u32 cnf_vg_lhs(const CnfState *s, FolLit l, u32 side[2]) {
+static u32 cnf_vg_lhs_of(FolLit l, u32 side[2], KboCmp o) {
   if (l.sign != 0u || !fol_atom_is_eq(l.atom)) {
     return 0u;
   }
-  switch (cnf_compare(s, term_ctr_at(l.atom, 0), term_ctr_at(l.atom, 1))) {
+  switch (o) {
     case KBO_UN: {
       side[0] = 0u;
       side[1] = 1u;
@@ -892,9 +899,13 @@ static u32 cnf_vg_lhs(const CnfState *s, FolLit l, u32 side[2]) {
   }
 }
 
+static u32 cnf_vg_lhs(const CnfState *s, FolLit l, u32 side[2]) {
+  return cnf_vg_lhs_of(l, side, cnf_vg_sides(s, l.atom));
+}
+
 // Equality factoring still uses the unfiltered iterator (EqualityFactoring.cpp:183).
-static u32 cnf_vg_sup_lhs(const CnfState *s, FolLit l, u32 side[2]) {
-  u32 n = cnf_vg_lhs(s, l, side);
+static u32 cnf_vg_sup_lhs_of(const CnfState *s, FolLit l, u32 side[2], KboCmp o) {
+  u32 n = cnf_vg_lhs_of(l, side, o);
   if (!s->sfv_off) {
     return n;
   }
@@ -905,6 +916,10 @@ static u32 cnf_vg_sup_lhs(const CnfState *s, FolLit l, u32 side[2]) {
     }
   }
   return keep;
+}
+
+static u32 cnf_vg_sup_lhs(const CnfState *s, FolLit l, u32 side[2]) {
+  return cnf_vg_sup_lhs_of(s, l, side, cnf_vg_sides(s, l.atom));
 }
 
 static VtTree *cnf_vg_br_tree(CnfVgen *vg, Term atom, u8 neg, u8 create) {
@@ -1043,14 +1058,22 @@ static void cnf_vg_order(CnfState *s, u32 id, u8 *ord, u8 *nsel) {
 
 // Insert (add) or remove the clause's selected literals in the three
 // generating indices, in Vampire's handleClause order.
+// A clause leaves with the comparisons it entered with: the ordering can
+// answer differently later (thvm_lpo calls every pair incomparable past its
+// wall deadline), and the entries to take out are the ones put in.
 static void cnf_vg_index(CnfState *s, CnfVgen *vg, u32 id, const FolClause *c, u8 add) {
   FolVt *vt = vg->vt;
+  i8 *sides = (i8 *)vg->ord[id] + c->n_lits;
   for (u32 q = 0; q < vg->nsel[id]; q++) {
     u32 li = vg->ord[id][q];
     FolLit l = c->lits[li];
     if (term_tag(l.atom) != TAG_CTR) {
       continue;
     }
+    if (add) {
+      sides[q] = (i8)cnf_vg_sides(s, l.atom);
+    }
+    KboCmp o = (KboCmp)sides[q];
     if (!fol_atom_is_eq(l.atom)) {
       VtTree *t = cnf_vg_br_tree(vg, l.atom, l.sign, add);
       if (t != NULL) {
@@ -1062,7 +1085,7 @@ static void cnf_vg_index(CnfState *s, CnfVgen *vg, u32 id, const FolClause *c, u
       }
     }
     u32 base = vg->n_tbuf;
-    u32 m = cnf_vg_subterms(s, vg, l.atom);
+    u32 m = cnf_vg_subterms_of(vg, l.atom, o);
     for (u32 k = 0; k < m; k++) {
       Term t = vg->tbuf[base + k];
       if (add) {
@@ -1074,7 +1097,7 @@ static void cnf_vg_index(CnfState *s, CnfVgen *vg, u32 id, const FolClause *c, u
     }
     vg->n_tbuf = base;
     u32 side[2];
-    u32 ns = cnf_vg_sup_lhs(s, l, side);
+    u32 ns = cnf_vg_sup_lhs_of(s, l, side, o);
     for (u32 k = 0; k < ns; k++) {
       Term t = term_ctr_at(l.atom, side[k]);
       if (add) {
@@ -1094,7 +1117,7 @@ static void cnf_vgen_activate(CnfState *s, u32 id) {
   if (vg == NULL || c == NULL || !cnf_vg_grow(vg, id + 1u) || vg->in[id]) {
     return;
   }
-  u8 *ord = (u8 *)malloc(c->n_lits ? c->n_lits : 1u);
+  u8 *ord = (u8 *)malloc(c->n_lits ? 2u * (size_t)c->n_lits : 1u);
   if (ord == NULL) {
     fol_lost(FOL_LOST_ALLOC);
     return;

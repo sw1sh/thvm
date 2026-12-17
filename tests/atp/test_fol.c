@@ -1084,6 +1084,26 @@ static void test_lma(void) {
     CHECK_EQ(s->n, on ? 1u : 3u);
     cnf_free(s);
   }
+  TEST_BEGIN("fol/vgen-index-remove-unordered");
+  {
+    // Past the wall the path ordering calls every pair incomparable
+    // (lpo_deadline_fired). A clause leaving the generating indices takes out
+    // what it put in while the ordering still answered: the subterms of the
+    // larger side only.
+    CnfState *s = lma_state(0u);
+    lma_add(s, (FolLit[]){{pred2(0u, pred1(L_f, pred1(L_f, k(L_a))), k(L_a)), 0u}}, 1u);
+    lma_add(s, (FolLit[]){{pred2(0u, k(L_a), pred1(L_f, k(L_b))), 1u}}, 1u);
+    CHECK(s->vgen->sub.root != VT_NONE);
+    CHECK(s->vgen->lhs.root != VT_NONE);
+    s->cnf_kbo = NULL;
+    CHECK_EQ(cnf_compare(s, pred1(L_f, k(L_a)), k(L_a)), KBO_UN);
+    cnf_retire(s, 0u);
+    cnf_retire(s, 1u);
+    CHECK_EQ(s->vgen->sub.root, VT_NONE);
+    CHECK_EQ(s->vgen->lhs.root, VT_NONE);
+    cnf_free(s);
+  }
+
   TEST_BEGIN("fol/vgen-lma-superposition");
   for (u8 selected = 0u; selected < 2u; selected++) {
     CnfState *s = lma_state(1u);

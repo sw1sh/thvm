@@ -1081,7 +1081,10 @@ inferences as Vampire 5.0.1 does (`src/fol/vgen.c`):
 - Literal order. Activation reorders the given's literals as Vampire's
   selector leaves them, selected first; the given then enters the indices
   before its inferences run (`Saturation/SaturationAlgorithm.cpp`,
-  `activate`), and a clause deleted meanwhile leaves them after.
+  `activate`), and a clause deleted meanwhile leaves them after. A clause
+  leaves with the side comparisons it entered with: the path ordering
+  calls every pair incomparable once its wall deadline has passed, and
+  the entries to take out are the ones put in.
 - Partners. Binary resolution, the superposition subterm index and its
   left-side index are Vampire's substitution trees (`src/fol/vtree.c`,
   `Indexing/SubstitutionTree*`), so partners come back in Vampire's order.
