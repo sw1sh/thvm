@@ -1540,12 +1540,14 @@ static const Term *cnf_vg_subs_get(CnfVgen *vg, CnfVgSubs *c, const FolClause *c
 // BackwardDemodulation::perform (Inferences/BackwardDemodulation.cpp:
 // 162-190): the targets of the equation new_id in the order the index
 // returns the instances of each left side, every clause rewritten once.
-static u8 cnf_vgen_bdem(CnfState *s, u32 new_id, u32 dirs, const Term lhs[2], const Term rhs[2]) {
+static u8 cnf_vgen_bdem(CnfState *s, u32 new_id, u32 dirs) {
   CnfVgen *vg = s->vgen;
   if (vg == NULL || !cnf_vg_bd_on(s)) {
     return 0u;
   }
   Term eq = s->clauses[new_id]->lits[0].atom;
+  // The rule renamed apart from its targets, made at its first target.
+  Term lhs[2] = { 0, 0 }, rhs[2] = { 0, 0 };
   for (u32 k = 0; k < 2u && s->status == ATP_RUNNING; k++) {
     if (!(dirs & (1u << k))) {
       continue;
@@ -1580,6 +1582,10 @@ static u8 cnf_vgen_bdem(CnfState *s, u32 new_id, u32 dirs, const Term lhs[2], co
         break;
       }
       if (hits[h].sub < m) {
+        if (lhs[k] == 0) {
+          lhs[k] = thvm_rename_vars(term_ctr_at(eq, k), FOL_RENAME_OFFSET);
+          rhs[k] = thvm_rename_vars(term_ctr_at(eq, 1u - k), FOL_RENAME_OFFSET);
+        }
         cnf_bdem_at(s, new_id, lhs[k], rhs[k], i, hits[h].lit, terms[hits[h].sub]);
       }
       if (s->clauses[i] != old) {

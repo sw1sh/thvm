@@ -217,7 +217,8 @@ static u8   cnf_vgen_step(CnfState *s, FolClause *c, FolClause *d, u32 unit);
 static void cnf_vgen_fd_restore(CnfState *s, FolClause *c);
 static u8   cnf_vgen_bdem_queue(CnfState *s, FolClause *d, u32 rule_id, u32 target, u32 asum,
                                 u8 is_sub, u64 mark, u64 gc_snap, u64 kbo_snap);
-static u8   cnf_vgen_bdem(CnfState *s, u32 new_id, u32 dirs, const Term lhs[2], const Term rhs[2]);
+static u8   cnf_vgen_bdem(CnfState *s, u32 new_id, u32 dirs);
+static u8   cnf_vg_bd_on(const CnfState *s);
 static u8   cnf_vgen_subsumed(CnfState *s, const FolClause *c, u32 asum);
 static void cnf_vgen_on_add(CnfState *s, u32 id);
 static void cnf_vgen_on_retire(CnfState *s, u32 id);
@@ -1732,8 +1733,9 @@ static void cnf_idx_sub_insert(CnfState *s, u32 id) {
         cnf_idx_disable(s);
         return;
       }
-      // Backward-demodulation index: every CTR term label in literal arguments.
-      u32 ar = term_ctr_n(c->lits[i].atom);
+      // Backward-demodulation index: every CTR term label in literal
+      // arguments.  Vampire's order keeps its own (cnf_vg_bd_index).
+      u32 ar = (s->vgen != NULL && cnf_vg_bd_on(s)) ? 0u : term_ctr_n(c->lits[i].atom);
       for (u32 a = 0u; a < ar && s->idx_on; a++) {
         cnf_idx_bdem_insert_term(s, term_ctr_at(c->lits[i].atom, a), 0u, id);
       }
@@ -7117,13 +7119,13 @@ static void cnf_backward_demod_once(CnfState *s, u32 new_id) {
   if (s->otter_fd == 2u && !s->discount) {
     cnf_otter_sync(s);
   }
+  if (cnf_vgen_bdem(s, new_id, dirs)) {
+    return;
+  }
   Term lhs[2], rhs[2];
   for (u32 k = 0; k < 2u; k++) {
     lhs[k] = thvm_rename_vars(term_ctr_at(eq_atom, k), FOL_RENAME_OFFSET);
     rhs[k] = thvm_rename_vars(term_ctr_at(eq_atom, 1u - k), FOL_RENAME_OFFSET);
-  }
-  if (cnf_vgen_bdem(s, new_id, dirs, lhs, rhs)) {
-    return;
   }
   u32 n_snap = s->n;
   u8 use_idx = s->idx_on;
