@@ -3639,6 +3639,7 @@ typedef struct {
   u32        *cpark_by;      // ~0u: parked for own guards; else the clause that simplified id
   u32        *cret_by;       // 2 per clause: the clauses a retired clause is redundant by, ~0u none
   u8         *cindexed;      // sub/bdem, active, lookahead, total SOS, demodulation, AVATAR non-split (bits 0-5)
+  u8         *ceqo;          // a unit equation's side order, KboCmp + 2 (0: not yet compared)
   u32         n_models;      // model moves (diagnostic)
   u32         n_sat_unknown; // guard-theory solves that gave up (memory
                              //   or the deadline; diagnostic)

@@ -195,6 +195,7 @@ static void cnf_idx_disable(CnfState *s);
 static void cnf_backward_subsume(CnfState *s, u32 new_id);
 static void cnf_otter_sync(CnfState *s);
 static u32 cnf_ueq_dirs_mode(const CnfState *s, Term atom, u8 mode);
+static u32 cnf_ueq_dirs_id(CnfState *s, u32 id, u8 mode, KboCmp *cmp);
 static void cnf_idx_sub_insert(CnfState *s, u32 id);
 static void cnf_retire(CnfState *s, u32 i);
 static u8 cnf_recheck_subsumed(CnfState *s, u32 id, u8 pick);
@@ -275,6 +276,7 @@ fn CnfState *cnf_init(u32 step_cap) {
     }
   }
   s->cindexed    = (u8 *)calloc(s->cap, 1);
+  s->ceqo        = (u8 *)calloc(s->cap, 1);
   s->cap_active = CNF_DEFAULT_CAP;
   s->active = (u32 *)calloc(s->cap_active, sizeof(u32));
   s->cap_passive = CNF_DEFAULT_CAP;
@@ -299,7 +301,7 @@ fn CnfState *cnf_init(u32 step_cap) {
       s->celig_valid == NULL || s->cgoal == NULL || s->cfrozen == NULL ||
       s->cnvars == NULL || s->cassume == NULL || s->cguard == NULL ||
       s->parked == NULL || s->cstale == NULL || s->cpark_by == NULL ||
-      s->cret_by == NULL || s->cindexed == NULL ||
+      s->cret_by == NULL || s->cindexed == NULL || s->ceqo == NULL ||
       s->active == NULL || s->passive == NULL ||
       s->pheap == NULL || s->apq == NULL || s->ueq == NULL ||
       s->ueq_lhs == NULL || s->ueq_rhs == NULL || s->ueq_lhs_mask == NULL ||
@@ -310,7 +312,7 @@ fn CnfState *cnf_init(u32 step_cap) {
     free(s->csel); free(s->cmaxlits); free(s->celig_valid); free(s->cgoal);
     free(s->csine); free(s->s2a_sym_slvl);
     free(s->cfrozen); free(s->cnvars); free(s->cassume); free(s->cguard);
-    free(s->parked); free(s->cstale); free(s->cpark_by); free(s->cret_by); free(s->cindexed);
+    free(s->parked); free(s->cstale); free(s->cpark_by); free(s->cret_by); free(s->cindexed); free(s->ceqo);
     free(s->active); free(s->passive); free(s->pheap); free(s->apq); free(s->ueq);
     free(s->ueq_lhs); free(s->ueq_rhs); free(s->ueq_lhs_mask); free(s->ueq_ori);
     free(s->trace);
@@ -545,6 +547,7 @@ fn void cnf_free(CnfState *s) {
   free(s->cpark_by);
   free(s->cret_by);
   free(s->cindexed);
+  free(s->ceqo);
   free(s->active);
   free(s->passive);
   free(s->pheap);
@@ -1484,6 +1487,8 @@ static i32 cnf_add_clause_traced(CnfState *s, FolClause *c,
     if (nrb != NULL) s->cret_by = (u32 *)nrb;
     void *nxi = realloc(s->cindexed, (size_t)nc);
     if (nxi != NULL) s->cindexed = (u8 *)nxi;
+    void *neo = realloc(s->ceqo, (size_t)nc);
+    if (neo != NULL) s->ceqo = (u8 *)neo;
     void *nd = NULL;
     if (s->corpse != NULL) {
       nd = realloc(s->corpse, (size_t)nc * sizeof(FolClause *));
@@ -1513,7 +1518,7 @@ static i32 cnf_add_clause_traced(CnfState *s, FolClause *c,
         nfm == NULL || nlc == NULL || np == NULL ||
         ns == NULL || nx == NULL || nv == NULL || ng == NULL ||
         nf == NULL || nn == NULL || nu == NULL || nb == NULL || nl == NULL ||
-        npb == NULL || nrb == NULL || nxi == NULL || (s->corpse != NULL && nd == NULL)) {
+        npb == NULL || nrb == NULL || nxi == NULL || neo == NULL || (s->corpse != NULL && nd == NULL)) {
       fol_lost(FOL_LOST_ALLOC);
       return -1;
     }
@@ -1531,6 +1536,7 @@ static i32 cnf_add_clause_traced(CnfState *s, FolClause *c,
   }
   u32 id = s->n;
   s->clauses[id] = c;
+  s->ceqo[id] = 0u;
   if (s->sup_on && s->sfv_off && !s->sfv_incomplete) {
     for (u32 j = 0u; j < c->n_lits; j++) {
       if (fol_atom_is_eq(c->lits[j].atom)) {
@@ -3618,10 +3624,16 @@ fn const CnfFdRec *cnf_fdrec_at(const CnfState *s, u32 id) {
   return s->fdrec[id];
 }
 
-fn void cnf_set_kbo(CnfState *s, const KboConfig *kbo) { if (s) { s->cnf_kbo = kbo; cnf_elig_invalidate(s); } }
-fn void cnf_set_lpo(CnfState *s, const LpoConfig *lpo) { if (s) { s->cnf_lpo = lpo; cnf_elig_invalidate(s); } }
-fn void cnf_set_rpo(CnfState *s, const RpoConfig *rpo) { if (s) { s->cnf_rpo = rpo; cnf_elig_invalidate(s); } }
-fn void cnf_set_wpo(CnfState *s, const WpoConfig *wpo) { if (s) { s->cnf_wpo = wpo; cnf_elig_invalidate(s); } }
+// A new ordering voids every cached comparison of a stored clause.
+static void cnf_order_invalidate(CnfState *s) {
+  cnf_elig_invalidate(s);
+  if (s->ceqo != NULL && s->n > 0u) memset(s->ceqo, 0, s->n);
+}
+
+fn void cnf_set_kbo(CnfState *s, const KboConfig *kbo) { if (s) { s->cnf_kbo = kbo; cnf_order_invalidate(s); } }
+fn void cnf_set_lpo(CnfState *s, const LpoConfig *lpo) { if (s) { s->cnf_lpo = lpo; cnf_order_invalidate(s); } }
+fn void cnf_set_rpo(CnfState *s, const RpoConfig *rpo) { if (s) { s->cnf_rpo = rpo; cnf_order_invalidate(s); } }
+fn void cnf_set_wpo(CnfState *s, const WpoConfig *wpo) { if (s) { s->cnf_wpo = wpo; cnf_order_invalidate(s); } }
 fn void cnf_set_select(CnfState *s, CnfSelection sel) { if (s) { s->cnf_select = sel; cnf_elig_invalidate(s); } }
 fn void cnf_set_sup(CnfState *s, u8 on) { if (s) { s->sup_on = on; cnf_elig_invalidate(s); } }
 fn void cnf_set_discount(CnfState *s, u8 on) { if (s) { s->discount = on; } }
@@ -6240,7 +6252,7 @@ static u8 cnf_fgj_tautology(const CnfState *s, const FolClause *c, u32 asum) {
 // conditional EMPTY clause thus sweeps exactly its refuted branch.
 static u8 cnf_fsub_try(const CnfState *s, u32 i, const FolClause *c,
                        u64 cm, u64 cfun, u32 cpos, u32 cneg,
-                       u32 cw, const FolLit *frozen, u32 ca,
+                       u32 cw, FolLit *frozen, u8 *fz, u32 ca,
                        u8 allow_nonsub, u32 *witness) {
   if (cnf_late_tick()) return 0u;   // past the deadline: the step aborts
   const FolClause *a = s->clauses[i];
@@ -6261,6 +6273,11 @@ static u8 cnf_fsub_try(const CnfState *s, u32 i, const FolClause *c,
         !cnf_aset_active(s, s->cassume[i])) {
       return 0u;
     }
+  }
+  // The query clause is frozen at its first candidate past the filters.
+  if (!*fz) {
+    fol_freeze_lits(c, frozen);
+    *fz = 1u;
   }
   if (!fol_subsumes_frozen_nv(a, frozen, c->n_lits, s->cnvars[i])) {
     return 0u;
@@ -6300,7 +6317,8 @@ typedef struct {
   const FolClause *c;
   u64              cm, cfun;
   u32              cpos, cneg, cw, ca;
-  const FolLit    *frozen;
+  FolLit          *frozen;
+  u8              *fz;
   u32             *witness;
   u8               want_ns;
   u32              ns_id;
@@ -6308,7 +6326,7 @@ typedef struct {
 
 static u8 cnf_fsub_visit(void *ctx, u32 cid) {
   CnfFsubVisit *v = (CnfFsubVisit *)ctx;
-  u8 r = cnf_fsub_try(v->s, cid, v->c, v->cm, v->cfun, v->cpos, v->cneg, v->cw, v->frozen, v->ca, v->want_ns,
+  u8 r = cnf_fsub_try(v->s, cid, v->c, v->cm, v->cfun, v->cpos, v->cneg, v->cw, v->frozen, v->fz, v->ca, v->want_ns,
                       v->witness);
   if (r == 1u) {
     v->ns_id   = cid;
@@ -6332,9 +6350,9 @@ static u8 cnf_fsub_find(const CnfState *s, const FolClause *c,
   u32 cpos = (u32)(clc >> 8), cneg = (u32)(clc & 0xffu);
   u32 cw = sig->weight;
   u64 mark = HEAP_NEXT, gc_snap = gc_count(), kbo_snap = cnf_kbo_call_count();
-  // Freeze the candidate ONCE; every surviving pattern reuses it.
+  // Frozen once, at the first candidate; every later one reuses it.
   FolLit frozen[FOL_MAX_LITS];
-  fol_freeze_lits(c, frozen);
+  u8 fz = 0u;
   u8 hit = 0u;
   u8 want_ns = allow_nonsub;
   u32 ns_id = FOL_NO_PARENT;
@@ -6346,7 +6364,7 @@ static u8 cnf_fsub_find(const CnfState *s, const FolClause *c,
     if (term_tag(atom) != TAG_CTR) {
       continue;
     }
-    CnfFsubVisit v = { s, c, cm, cfun, cpos, cneg, cw, ca, frozen, witness, want_ns, ns_id };
+    CnfFsubVisit v = { s, c, cm, cfun, cpos, cneg, cw, ca, frozen, &fz, witness, want_ns, ns_id };
     FolDt *d = cnf_fsub_tree_hits(s, atom, c->lits[i].sign, &tree_ok, cnf_fsub_visit, &v);
     if (d == NULL) {
       continue;
@@ -6392,7 +6410,7 @@ static u8 cnf_fsub_find(const CnfState *s, const FolClause *c,
             b->ents[e] = b->ents[--b->n];
             continue;
           }
-          u8 r = cnf_fsub_try(s, cid, c, cm, cfun, cpos, cneg, cw, frozen, ca, want_ns, witness);
+          u8 r = cnf_fsub_try(s, cid, c, cm, cfun, cpos, cneg, cw, frozen, &fz, ca, want_ns, witness);
           if (r == 2u) {
             hit = 1u;
           } else if (r == 1u) {
@@ -6411,13 +6429,13 @@ static u8 cnf_fsub_find(const CnfState *s, const FolClause *c,
         const FolIdxBucket *b = cnf_idx_bucket((FolIdx *)&s->idx_fsub, key, 0u);
         for (u32 e = 0u; b != NULL && e < b->n && !hit; e++) {
           u32 id = (u32)b->ents[e];
-          hit = cnf_fsub_try(s, id, c, cm, cfun, cpos, cneg, cw, frozen, ca, 0u, witness) == 2u;
+          hit = cnf_fsub_try(s, id, c, cm, cfun, cpos, cneg, cw, frozen, &fz, ca, 0u, witness) == 2u;
         }
       }
     }
     for (u32 e = 0; e < s->n_fsw && !hit; e++) {
       u32 cid = s->idx_fsub_wc[e];
-      u8 r = cnf_fsub_try(s, cid, c, cm, cfun, cpos, cneg, cw, frozen, ca, want_ns, witness);
+      u8 r = cnf_fsub_try(s, cid, c, cm, cfun, cpos, cneg, cw, frozen, &fz, ca, want_ns, witness);
       if (r == 2u) {
         hit = 1u;
       } else if (r == 1u) {
@@ -6427,7 +6445,7 @@ static u8 cnf_fsub_find(const CnfState *s, const FolClause *c,
     }
   } else {
     for (u32 i = 0; i < s->n && !hit; i++) {
-      u8 r = cnf_fsub_try(s, i, c, cm, cfun, cpos, cneg, cw, frozen, ca, want_ns, witness);
+      u8 r = cnf_fsub_try(s, i, c, cm, cfun, cpos, cneg, cw, frozen, &fz, ca, want_ns, witness);
       if (r == 2u) {
         hit = 1u;
       } else if (r == 1u) {
@@ -7114,7 +7132,8 @@ static void cnf_backward_demod_once(CnfState *s, u32 new_id) {
   // Backward and forward modes can admit different directions. Prepare
   // the backward rule once for all targets, independently of the index.
   Term eq_atom = rule->lits[0].atom;
-  u32 dirs = cnf_ueq_dirs_mode(s, eq_atom, s->bd_mode);
+  KboCmp eqo;
+  u32 dirs = cnf_ueq_dirs_id(s, new_id, s->bd_mode, &eqo);
   if (dirs == 0u) return;
   if (s->otter_fd == 2u && !s->discount) {
     cnf_otter_sync(s);
@@ -10149,6 +10168,30 @@ static u32 cnf_ueq_dirs_mode(const CnfState *s, Term atom, u8 mode) {
   return cnf_ueq_dirs_cmp(s, atom, mode, &c);
 }
 
+// cnf_ueq_dirs_cmp for stored unit equation id, its sides compared once
+// (Vampire keeps the order on the literal: Ordering::getEqualityArgumentOrder).
+static u32 cnf_ueq_dirs_id(CnfState *s, u32 id, u8 mode, KboCmp *cmp) {
+  Term atom = s->clauses[id]->lits[0].atom;
+  *cmp = KBO_UN;
+  if (mode >= 2u) return 0u;
+  if (!cnf_has_ordering(s)) return 1u;
+  if (s->ceqo[id] == 0u) {
+    s->ceqo[id] = (u8)(cnf_compare(s, term_ctr_at(atom, 0u), term_ctr_at(atom, 1u)) + 2);
+  }
+  KboCmp c = (KboCmp)((int)s->ceqo[id] - 2);
+  Term l = term_ctr_at(atom, 0u), r = term_ctr_at(atom, 1u);
+  *cmp = c;
+  if (mode == 1u) {
+    if (c == KBO_GT && term_tag(l) != TAG_FVR) return 1u;
+    if (c == KBO_LT && term_tag(r) != TAG_FVR) return 2u;
+    return 0u;
+  }
+  u32 d = 0u;
+  if (c != KBO_LT && term_tag(l) != TAG_FVR) d |= 1u;
+  if (c != KBO_GT && term_tag(r) != TAG_FVR) d |= 2u;
+  return d;
+}
+
 static u32 cnf_ueq_dirs(const CnfState *s, Term atom) {
   return cnf_ueq_dirs_mode(s, atom, s->fd_mode);
 }
@@ -10160,7 +10203,7 @@ static void cnf_ueq_register(CnfState *s, u32 id) {
     return;
   }
   KboCmp c;
-  u32 d = cnf_ueq_dirs_cmp(s, g->lits[0].atom, s->fd_mode, &c);
+  u32 d = cnf_ueq_dirs_id(s, id, s->fd_mode, &c);
   u32 before = s->n_ueq;
   if (d & 1u) {
     cnf_ueq_push(s, id, 0u, c == KBO_GT);
