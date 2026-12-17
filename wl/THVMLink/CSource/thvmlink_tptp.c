@@ -1035,7 +1035,7 @@ static const FofPpCfg TPTP_TFA_VCASC_LANES[] = {
    .goal_tier = -1, .sine = -1, .share = 0.75},
 };
 
-// Ten of Vampire's CASC strategies for unit equality, as
+// Thirteen of Vampire's CASC strategies for unit equality, as
 // `tools/casc/vstrat.py cfollow` decodes them, so each takes Vampire's order of
 // search as well (docs/ATP/vampire_trace.md). They share TPTP_UEQ_FOLLOW_FRAC
 // of the wall after the model finder's resume; the last one takes what the
@@ -1049,41 +1049,45 @@ static const FofPpCfg TPTP_TFA_VCASC_LANES[] = {
 //   lrs+10_1_to=lpo:plsq=on:drc=off:sp=const_min:bsr=unit_only:fd=preordered:slsqc=1:slsq=on:fsr=off:ss=axioms
 //   lrs+10_7_to=lpo:tgt=ground:prc=on:sp=unary_frequency:s2agt=8:slsq=on:s2a=on:fgj=on:slsql=off:bd=preordered
 //   dis+1011_32_anc=all:to=lpo:drc=off:sp=reverse_frequency:fs=off:fd=preordered:sac=on:avsq=on:add=on:nicw=on:bd=preordered:fsr=off
+//   dis+10_4_slsqr=64,1:sp=occurrence:slsqc=1:slsq=on:st=2:s2a=on:s2at=1.2:ss=axioms
+//   ott+10_20_tgt=full:drc=off:spb=intro:fd=preordered:rp=on:br=off:lftc=40:kws=inv_arity_squared:ss=axioms:sgt=80
+//   ott+1666_2:3_to=lpo:drc=off:fde=unused:sp=reverse_frequency:bce=on:flr=on:slsq=on:avsqc=1:s2pl=on:avsq=on:avsqr=1,16:bs=on:bd=all:nm=70:ins=25
 //   lrs+10_7_tgt=ground:prc=on:bd=all (without the partial redundancy check)
-#define TPTP_UEQ_FOLLOW_FRAC 0.318
+// Shares are seconds at a 15 s wall, fitted by tools/casc/fit_inproc_ueq_slots.py.
+#define TPTP_UEQ_FOLLOW_FRAC 0.345
 static const FofPpCfg TPTP_UEQ_FOLLOW[] = {
-  {.name = "ueq-vamp-ikws", .select = CNF_SELECT_VAMP_1002, .avatar = 1, .vavatar = 1, .sup = 1, .discount = 1,
-   .sp = FOF_SP_REVERSE_FREQUENCY, .spb = FOF_SPB_GOAL, .kws = FOF_KWS_INV_PRECEDENCE, .der = 1,
+  {.name = "ueq-vamp-ikws", .select = CNF_SELECT_VAMP_1002, .avatar = 1, .vavatar = 1, .sup = 1,
+   .discount = 1, .sp = FOF_SP_REVERSE_FREQUENCY, .spb = FOF_SPB_GOAL, .kws = FOF_KWS_INV_PRECEDENCE, .der = 1,
    .age_depth = 1, .bd_mode = 1, .nwc10 = 30, .vorder = 1, .hyp_assume = 1, .drc = 1, .bs_off = 1,
    .kmz = 1, .vpp = {.tgt = 1, .fde = 2}, .fsr = 1, .awr_age = 1, .awr_wt = 2, .goal_tier = -1,
-   .sine = -1, .share = 0.45},
+   .sine = -1, .share = 0.38},
   {.name = "ueq-vamp-slsq", .select = CNF_SELECT_VAMP_10, .avatar = 0, .sup = 1, .discount = 1,
    .sp = FOF_SP_FREQUENCY, .s2agt = 8, .der = 1, .age_depth = 1, .bd_mode = 1, .unfold_defs = 1,
    .input_eq_resolution = 1, .vorder = 1, .hyp_assume = 1, .drc = 1, .doe = 1, .bs_off = 1,
    .sims_off = 1, .vpp = {.tgt = 1, .ins = 1, .ss = 2, .sd = 20, .st = 1.0f}, .s2at = 1.5f,
    .sq_sine = {.on = 1, .ncut = 1, .cut = {1.0f}, .nratio = 2, .ratio = {13u, 1u}}, .fsr = 1,
-   .awr_age = 1, .awr_wt = 1024, .goal_tier = -1, .sine = -1, .share = 0.3},
-  {.name = "ueq-vamp-plsq", .select = CNF_SELECT_VAMP_10, .avatar = 1, .vavatar = 1, .sup = 1, .discount = 1,
-   .sp = FOF_SP_FREQUENCY, .der = 1, .age_depth = 1, .bd_mode = 1, .fgj = 1, .unfold_defs = 1,
+   .awr_age = 1, .awr_wt = 1024, .goal_tier = -1, .sine = -1, .share = 0.37},
+  {.name = "ueq-vamp-plsq", .select = CNF_SELECT_VAMP_10, .avatar = 1, .vavatar = 1, .sup = 1,
+   .discount = 1, .sp = FOF_SP_FREQUENCY, .der = 1, .age_depth = 1, .bd_mode = 1, .fgj = 1, .unfold_defs = 1,
    .vorder = 1, .hyp_assume = 1, .drc = 2, .bs_off = 1,
    .sq_pos = {.on = 1, .nratio = 2, .ratio = {3u, 10u}}, .sq_sine = {.on = 1}, .fsr = 0,
-   .awr_age = 1, .awr_wt = 1024, .goal_tier = -1, .sine = -1, .share = 0.32},
+   .awr_age = 1, .awr_wt = 1024, .goal_tier = -1, .sine = -1, .share = 0.31},
   {.name = "ueq-vamp-ufreq", .select = CNF_SELECT_LOOKAHEAD_11, .avatar = 1, .sup = 1,
    .discount = 0, .lrs = 1, .lpo = 1, .sp = FOF_SP_UNARY_FREQUENCY, .der = 1, .age_depth = 1,
    .bd_mode = 1, .nwc10 = 30, .unfold_defs = 1, .vorder = 1, .hyp_assume = 1, .otter_fd = 2,
    .otter_fsr = 1, .drc = 2, .doe = 1, .bs_off = 1, .vpp = {.tgt = 1}, .fsr = 1, .awr_age = 1,
-   .awr_wt = 12, .goal_tier = -1, .sine = -1, .share = 0.57},
+   .awr_wt = 12, .goal_tier = -1, .sine = -1, .share = 0.42},
   {.name = "ueq-vamp-cfreq", .select = CNF_SELECT_VAMP_10, .avatar = 1, .sup = 1, .discount = 0,
    .lrs = 1, .lpo = 1, .sp = FOF_SP_CONST_FREQUENCY, .spb = FOF_SPB_GOAL, .der = 1,
    .age_depth = 1, .fd_mode = 1, .bd_mode = 1, .nwc10 = 10, .vorder = 1, .hyp_assume = 1,
    .otter_fd = 2, .otter_fsr = 1, .drc = 2, .bs_off = 1, .vpp = {.updr = 1}, .fsr = 1,
-   .awr_age = 1, .awr_wt = 2, .goal_tier = -1, .sine = -1, .share = 0.15},
+   .awr_age = 1, .awr_wt = 2, .goal_tier = -1, .sine = -1, .share = 0.23},
   {.name = "ueq-vamp-ufirst", .select = CNF_SELECT_VAMP_10, .avatar = 1, .sup = 1, .discount = 0,
    .lrs = 1, .lrs_joint = 2, .lrs_weight_only = 1, .lrs_admission = 1, .lrs_retroactive = 1,
    .sp = FOF_SP_UNARY_FIRST, .kws = FOF_KWS_PRECEDENCE, .der = 1, .age_depth = 1,
    .unfold_defs = 1, .vorder = 1, .hyp_assume = 1, .otter_fd = 2, .otter_fsr = 1, .drc = 1,
    .bs_off = 1, .kmz = 1, .gtg = 3, .gtgl = 4, .vpp = {.tgt = 1}, .fsr = 1, .awr_age = 1,
-   .awr_wt = 5, .goal_tier = -1, .sine = -1, .share = 0.15},
+   .awr_wt = 5, .goal_tier = -1, .sine = -1, .share = 0.23},
   {.name = "ueq-vamp-cmin", .select = CNF_SELECT_VAMP_10, .avatar = 1, .sup = 1, .discount = 0,
    .lrs = 1, .lpo = 1, .sp = FOF_SP_CONST_MIN, .bsr = 2, .der = 1, .age_depth = 1, .fd_mode = 1,
    .bd_mode = 2, .unfold_defs = 1, .input_eq_resolution = 1, .vorder = 1, .hyp_assume = 1,
@@ -1100,7 +1104,25 @@ static const FofPpCfg TPTP_UEQ_FOLLOW[] = {
    .discount = 1, .sac = 1, .lpo = 1, .sp = FOF_SP_REVERSE_FREQUENCY, .der = 1, .age_depth = 1,
    .fd_mode = 1, .bd_mode = 1, .unfold_defs = 1, .vorder = 1, .hyp_assume = 1, .drc = 2,
    .bs_off = 1, .fs_off = 1, .vavatar = 1, .anc = 3, .add = 1, .nicw = 1, .sq_avatar = {.on = 1},
-   .fsr = 0, .awr_age = 1, .awr_wt = 32, .goal_tier = -1, .sine = -1, .share = 0.38},
+   .fsr = 0, .awr_age = 1, .awr_wt = 32, .goal_tier = -1, .sine = -1, .share = 0.29},
+  {.name = "ueq-vamp-slsq64", .select = CNF_SELECT_VAMP_10, .avatar = 1, .vavatar = 1, .sup = 1,
+   .discount = 1, .sp = FOF_SP_OCCURRENCE, .s2a_formula = 1, .s2at = 1.2f, .der = 1,
+   .age_depth = 1, .bd_mode = 2, .input_eq_resolution = 1, .unfold_defs = 1, .vorder = 1,
+   .hyp_assume = 1, .drc = 1, .bs_off = 1, .vpp = {.ss = 1, .st = 2.0f},
+   .sq_sine = {.on = 1, .ncut = 1, .cut = {1.0f}, .nratio = 2, .ratio = {64u, 1u}}, .fsr = 1,
+   .awr_age = 1, .awr_wt = 4, .goal_tier = -1, .sine = -1, .share = 0.28},
+  {.name = "ueq-vamp-ott-arity", .select = CNF_SELECT_VAMP_10, .avatar = 1, .sup = 1,
+   .sp = FOF_SP_FREQUENCY, .spb = FOF_SPB_INTRO, .kws = FOF_KWS_INV_ARITY_SQUARED, .der = 1,
+   .no_br = 1, .age_depth = 1, .fd_mode = 1, .bd_mode = 2, .input_eq_resolution = 1,
+   .unfold_defs = 1, .vorder = 1, .hyp_assume = 1, .otter_fd = 2, .otter_fsr = 1, .drc = 2,
+   .bs_off = 1, .vpp = {.tgt = 2, .ss = 1, .sgt = 80, .st = 1.0f}, .fsr = 1, .awr_age = 1,
+   .awr_wt = 20, .goal_tier = -1, .sine = -1, .share = 0.12},
+  {.name = "ueq-vamp-ott-avsq", .select = CNF_SELECT_VAMP_1010, .avatar = 1, .sup = 1, .lpo = 1,
+   .sp = FOF_SP_REVERSE_FREQUENCY, .s2pl = 1, .der = 1, .bce = 1,
+   .age_depth = 1, .vorder = 1, .hyp_assume = 1, .otter_fd = 2, .otter_fsr = 1, .drc = 2,
+   .flr = 1, .vpp = {.ins = 25, .fde = 2}, .sq_sine = {.on = 1},
+   .sq_avatar = {.on = 1, .ncut = 1, .cut = {1.0f}, .nratio = 2, .ratio = {1u, 16u}}, .fsr = 1,
+   .awr_age = 2, .awr_wt = 3, .goal_tier = -1, .sine = -1, .share = 0.09},
   {.name = "ueq-vamp-bdall", .select = CNF_SELECT_VAMP_10, .avatar = 1, .sup = 1, .discount = 0,
    .lrs = 1, .sp = FOF_SP_FREQUENCY, .der = 1, .age_depth = 1, .unfold_defs = 1, .vorder = 1,
    .hyp_assume = 1, .otter_fd = 2, .otter_fsr = 1, .drc = 1, .bs_off = 1, .vpp = {.tgt = 1},

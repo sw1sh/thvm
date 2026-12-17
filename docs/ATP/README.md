@@ -283,26 +283,29 @@ symbols by their precedence with the precedence-maximal unary symbol at weight 0
 `kmz=on`) under goal transformation and the LRS loop, `lpo-goal` and `lpo-ground` order by LPO, and
 `narrowq` closes an existential goal by best-first narrowing (the critical-goal queue) and gives up
 at once on a ground one. A step that gives up early hands its time on. Then the finite-model finder
-resumes for 0.04 of the wall the load left (at most 14 s). After it the ten lanes of
-`TPTP_UEQ_FOLLOW` share 0.318 of the wall. Each is one of Vampire's strategies for unit equality,
+resumes for 0.04 of the wall the load left (at most 14 s). After it the thirteen lanes of
+`TPTP_UEQ_FOLLOW` share 0.345 of the wall. Each is one of Vampire's strategies for unit equality,
 decoded by `tools/casc/vstrat.py cfollow` so that it also takes Vampire's order of search
 ([vampire_trace.md](vampire_trace.md#a-lane-that-follows-vampires-search)):
 
 | Lane | Vampire strategy | Share |
 | --- | --- | --- |
-| `ueq-vamp-ikws` | `dis+1002_2` with `kws=inv_precedence` | 0.45 |
-| `ueq-vamp-slsq` | `dis+10_1024` with `slsq` and `ss=included` | 0.3 |
-| `ueq-vamp-plsq` | `dis+10_1024` with `plsq` and `fgj=on` | 0.32 |
-| `ueq-vamp-ufreq` | `lrs+11_12` with `to=lpo` and `sp=unary_frequency` | 0.57 |
-| `ueq-vamp-cfreq` | `lrs+10_2` with `to=lpo`, `sp=const_frequency` and `fd=preordered` | 0.15 |
-| `ueq-vamp-ufirst` | `lrs+10_5` with `sp=unary_first`, `kws=precedence` and `gtg=exists_all` | 0.15 |
+| `ueq-vamp-ikws` | `dis+1002_2` with `kws=inv_precedence` | 0.38 |
+| `ueq-vamp-slsq` | `dis+10_1024` with `slsq` and `ss=included` | 0.37 |
+| `ueq-vamp-plsq` | `dis+10_1024` with `plsq` and `fgj=on` | 0.31 |
+| `ueq-vamp-ufreq` | `lrs+11_12` with `to=lpo` and `sp=unary_frequency` | 0.42 |
+| `ueq-vamp-cfreq` | `lrs+10_2` with `to=lpo`, `sp=const_frequency` and `fd=preordered` | 0.23 |
+| `ueq-vamp-ufirst` | `lrs+10_5` with `sp=unary_first`, `kws=precedence` and `gtg=exists_all` | 0.23 |
 | `ueq-vamp-cmin` | `lrs+10_1` with `to=lpo`, `sp=const_min`, `plsq` and `ss=axioms` | 0.21 |
 | `ueq-vamp-s2a` | `lrs+10_7` with `to=lpo`, `s2a=on` and `fgj=on` | 0.24 |
-| `ueq-vamp-anc` | `dis+1011_32` with `to=lpo`, `anc=all` and `sac=on` | 0.38 |
+| `ueq-vamp-anc` | `dis+1011_32` with `to=lpo`, `anc=all` and `sac=on` | 0.29 |
+| `ueq-vamp-slsq64` | `dis+10_4` with `slsqr=64,1`, `s2a=on` and `ss=axioms` | 0.28 |
+| `ueq-vamp-ott-arity` | `ott+10_20` with `tgt=full`, `spb=intro` and `kws=inv_arity_squared` | 0.12 |
+| `ueq-vamp-ott-avsq` | `ott+1666_2:3` with `to=lpo`, `avsq=on` and `bce=on` | 0.09 |
 | `ueq-vamp-bdall` | `lrs+10_7` with `tgt=ground` and `bd=all` | 2.0 |
 
 The shares are seconds at a 15 s wall, and the last lane takes what the others leave. What the
-first nine prove they prove in a fraction of a second; the last keeps proving through its slice. The
+first twelve prove they prove in a fraction of a second; the last keeps proving through its slice. The
 completion steps prove none of it. The resume and these lanes draw on the same few seconds: at a
 15 s wall a resume of 3.3 s in place of 0.6 s finds 6 more models among the 261 satisfiable
 unit-equality problems of TPTP, and costs 23 of 457 unsatisfiable ones that the lanes prove with

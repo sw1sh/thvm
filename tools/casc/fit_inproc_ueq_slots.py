@@ -37,9 +37,10 @@ MARGINS = (0.85, 1.0)
 CURRENT = {"twee-raw": 2.55, "equals": 0.06, "narrowq": 0.23, "otter-lpo": 0.04,
            "unfold-tgt-bd": 0.03, "lpo-cap": 0.06, "encompass": 2.48, "wm": 0.05,
            "kws-prec": 3.30, "lpo-ground": 0.03, "lpo-goal": 0.17,
-           "ueq-vamp-ikws": 0.45, "ueq-vamp-slsq": 0.3, "ueq-vamp-plsq": 0.32,
-           "ueq-vamp-ufreq": 0.57, "ueq-vamp-cfreq": 0.15, "ueq-vamp-ufirst": 0.15,
-           "ueq-vamp-cmin": 0.21, "ueq-vamp-s2a": 0.24, "ueq-vamp-anc": 0.38,
+           "ueq-vamp-ikws": 0.38, "ueq-vamp-slsq": 0.37, "ueq-vamp-plsq": 0.31,
+           "ueq-vamp-ufreq": 0.42, "ueq-vamp-cfreq": 0.23, "ueq-vamp-ufirst": 0.23,
+           "ueq-vamp-cmin": 0.21, "ueq-vamp-s2a": 0.24, "ueq-vamp-anc": 0.29,
+           "ueq-vamp-slsq64": 0.28, "ueq-vamp-ott-arity": 0.12, "ueq-vamp-ott-avsq": 0.09,
            "ueq-vamp-bdall": 2.0}
 
 ap = argparse.ArgumentParser()

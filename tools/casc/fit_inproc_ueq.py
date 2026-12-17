@@ -20,7 +20,7 @@ first, and a resume of 0.04 W (at most 14 s) after the last, which an unsatisfia
 steps leave pays in full.  B leaves room for those two and for the superposition lanes after them.
 Rows of the lane `fmb` (THVM_TPTP_LANE=fmb runs, the finder alone) time the finder: a problem
 whose model it finds within its step is solved there, and one it finds later is solved by the
-resume if the steps leave the resume the time.  The lanes of TPTP_UEQ_FOLLOW, which run for 0.318 W after the
+resume if the steps leave the resume the time.  The lanes of TPTP_UEQ_FOLLOW, which run for 0.345 W after the
 resume, are not simulated (tools/casc/fit_inproc_ueq_slots.py fits them together with the steps).  Satisfiable unit-equality problems (the SAT and
 FNT ones the in-process portfolio sends down this path) belong in the runs: steps that do not
 give up on them run to their slots' ends, and a schedule whose steps fill more than B of the wall
