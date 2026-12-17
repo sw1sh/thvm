@@ -1194,7 +1194,9 @@ inferences as Vampire 5.0.1 does (`src/fol/vgen.c`):
   `Inferences/BackwardDemodulation.cpp:60-200`), from a substitution
   tree (`src/fol/vtree.c`) whose variables are rigid for the query.
   The query only matches, so it binds without an occurs check, as
-  Vampire's `FastInstancesIterator` does. The index names an instance
+  Vampire's `FastInstancesIterator` does, and visits the same nodes: a
+  query binding a function term enters only the child with that top,
+  which each node keeps beside its term. The index names an instance
   by its place among the subterms of its literal; one query lists each
   literal's subterms once, though the instances of one literal come
   back apart. The index holds the passive clauses too under Otter and LRS, and a

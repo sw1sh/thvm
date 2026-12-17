@@ -64,6 +64,8 @@ typedef struct {
   u32    n, cap_kid, cap_ent;
   u8     leaf;
   u8     sorted;
+  u8     tkind;      // the top of the node's term, which its parent's child
+  u32    tsym;       // lookup reads: a node's term keeps its top in place
 } VtNode;
 
 typedef struct {
@@ -374,6 +376,15 @@ static u32 vt_clone(FolVt *x, u32 c) {
 
 // --- nodes ----------------------------------------------------------
 
+// A node's term with its cached top.
+static void vt_node_set_term(FolVt *x, u32 node, u32 term) {
+  VtNode *nd = &x->node[node];
+  x->slot[nd->slot] = term;
+  // A root, or the leaf of a tree without special variables, has no term.
+  nd->tkind = (term == VT_NONE) ? 0xFFu : x->cell[term].kind;
+  nd->tsym  = (term == VT_NONE) ? VT_NONE : x->cell[term].sym;
+}
+
 static u32 vt_node_new(FolVt *x, u32 term, u8 leaf, u32 child_var) {
   u32 i;
   if (x->n_free > 0u) {
@@ -390,9 +401,9 @@ static u32 vt_node_new(FolVt *x, u32 term, u8 leaf, u32 child_var) {
   if (s == VT_NONE) {
     return VT_NONE;
   }
-  x->slot[s] = term;
   VtNode *nd = &x->node[i];
   nd->slot = s;
+  vt_node_set_term(x, i, term);
   nd->child_var = child_var;
   nd->n = 0u;
   nd->leaf = leaf;
@@ -424,8 +435,8 @@ static void vt_ref_set(FolVt *x, VtTree *t, VtRef r, u32 v) {
 }
 
 static int vt_kid_cmp(const FolVt *x, u32 a, u32 b) {
-  const VtCell *ca = &x->cell[vt_term(x, a)], *cb = &x->cell[vt_term(x, b)];
-  return vt_top_cmp(ca->kind, ca->sym, cb->kind, cb->sym);
+  const VtNode *na = &x->node[a], *nb = &x->node[b];
+  return vt_top_cmp(na->tkind, na->tsym, nb->tkind, nb->tsym);
 }
 
 // IntermediateNode::childByTop: the position of the child with top
@@ -435,8 +446,8 @@ static u32 vt_child_by_top(FolVt *x, u32 node, u8 kind, u32 sym, u8 create) {
   VtNode *nd = &x->node[node];
   if (!nd->sorted) {
     for (u32 i = 0; i < nd->n; i++) {
-      const VtCell *c = &x->cell[vt_term(x, nd->kid[i])];
-      if (c->kind == kind && c->sym == sym) {
+      const VtNode *c = &x->node[nd->kid[i]];
+      if (c->tkind == kind && c->tsym == sym) {
         return i;
       }
     }
@@ -453,8 +464,8 @@ static u32 vt_child_by_top(FolVt *x, u32 node, u8 kind, u32 sym, u8 create) {
   u32 lo = 0u, hi = nd->n;
   while (lo < hi) {
     u32 mid = (lo + hi) / 2u;
-    const VtCell *c = &x->cell[vt_term(x, nd->kid[mid])];
-    int r = vt_top_cmp(c->kind, c->sym, kind, sym);
+    const VtNode *c = &x->node[nd->kid[mid]];
+    int r = vt_top_cmp(c->tkind, c->tsym, kind, sym);
     if (r == 0) {
       return mid;
     }
@@ -482,8 +493,8 @@ static u32 vt_child_by_top(FolVt *x, u32 node, u8 kind, u32 sym, u8 create) {
 static void vt_child_remove(FolVt *x, u32 node, u8 kind, u32 sym) {
   VtNode *nd = &x->node[node];
   for (u32 i = 0; i < nd->n; i++) {
-    const VtCell *c = &x->cell[vt_term(x, nd->kid[i])];
-    if (c->kind != kind || c->sym != sym) {
+    const VtNode *c = &x->node[nd->kid[i]];
+    if (c->tkind != kind || c->tsym != sym) {
       continue;
     }
     if (nd->sorted) {
@@ -721,7 +732,7 @@ static void vt_insert(FolVt *x, VtTree *t, VtEnt e) {
               return;
             }
             x->spl[x->n_spl++] = (VtSplit){ nd->child_var, ct };
-            x->slot[x->node[child].slot] = vt_term(x, cur);
+            vt_node_set_term(x, child, vt_term(x, cur));
             vt_ref_set(x, t, pn, child);
             vt_node_free(x, cur);
             continue;
@@ -741,7 +752,7 @@ static void vt_insert(FolVt *x, VtTree *t, VtEnt e) {
           if (nn == VT_NONE) {
             return;
           }
-          x->slot[x->node[node].slot] = r.orig;
+          vt_node_set_term(x, node, r.orig);
           vt_ref_set(x, t, pn, nn);
           const VtCell *c = &x->cell[r.orig];
           u32 p = vt_child_by_top(x, nn, c->kind, c->sym, 1u);
