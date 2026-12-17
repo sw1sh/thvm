@@ -1194,7 +1194,10 @@ inferences as Vampire 5.0.1 does (`src/fol/vgen.c`):
   `Inferences/BackwardDemodulation.cpp:60-200`), from a substitution
   tree (`src/fol/vtree.c`) whose variables are rigid for the query.
   The query only matches, so it binds without an occurs check, as
-  Vampire's `FastInstancesIterator` does. The index holds the passive clauses too under Otter and LRS, and a
+  Vampire's `FastInstancesIterator` does. The index names an instance
+  by its place among the subterms of its literal; one query lists each
+  literal's subterms once, though the instances of one literal come
+  back apart. The index holds the passive clauses too under Otter and LRS, and a
   retained clause enters it only after its own backward rewrites.
 - Goal inheritance. A clause a simplification builds is derived from
   the goal when either premise is (`Inference::init2`,

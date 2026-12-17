@@ -1372,6 +1372,56 @@ static VtEnt *cnf_vg_snap(CnfVgen *vg, u32 *nh) {
   return hits;
 }
 
+// The subterms of the literals one backward demodulation query meets,
+// each listed once per query: the index returns a literal's instances
+// apart, under each instance's own path.  A collection moves the terms
+// and a rewrite replaces a clause, so either empties the cache.
+typedef struct {
+  const FolClause *cl;   // NULL: empty
+  u32              id, lit, off, n;
+} CnfVgSubSlot;
+
+typedef struct {
+  CnfVgSubSlot *slot;
+  u32           cap;
+  Term         *pool;
+  u32           n_pool, cap_pool;
+  u64           gc;
+} CnfVgSubs;
+
+static void cnf_vg_subs_clear(CnfVgSubs *c) {
+  memset(c->slot, 0, (size_t)c->cap * sizeof(CnfVgSubSlot));
+  c->n_pool = 0u;
+  c->gc = gc_count();
+}
+
+static const Term *cnf_vg_subs_get(CnfVgen *vg, CnfVgSubs *c, const FolClause *cl, u32 id, u32 lit, u32 *m) {
+  if (c->gc != gc_count()) {
+    cnf_vg_subs_clear(c);
+  }
+  u32 h = (u32)(((u64)id * 0x9E3779B97F4A7C15ull + lit) >> 32) & (c->cap - 1u);
+  for (; c->slot[h].cl != NULL; h = (h + 1u) & (c->cap - 1u)) {
+    if (c->slot[h].cl == cl && c->slot[h].id == id && c->slot[h].lit == lit) {
+      *m = c->slot[h].n;
+      return &c->pool[c->slot[h].off];
+    }
+  }
+  u32 base = vg->n_tbuf;
+  u32 n = cnf_vg_subterms_of(vg, cl->lits[lit].atom, KBO_UN);
+  if (!vt_grow((void **)&c->pool, &c->cap_pool, c->n_pool + n + 1u, sizeof(Term))) {
+    vg->n_tbuf = base;
+    return NULL;
+  }
+  for (u32 j = 0; j < n; j++) {
+    c->pool[c->n_pool + j] = vg->tbuf[base + n - 1u - j];
+  }
+  vg->n_tbuf = base;
+  c->slot[h] = (CnfVgSubSlot){ cl, id, lit, c->n_pool, n };
+  c->n_pool += n;
+  *m = n;
+  return &c->pool[c->slot[h].off];
+}
+
 // BackwardDemodulation::perform (Inferences/BackwardDemodulation.cpp:
 // 162-190): the targets of the equation new_id in the order the index
 // returns the instances of each left side, every clause rewritten once.
@@ -1389,37 +1439,40 @@ static u8 cnf_vgen_bdem(CnfState *s, u32 new_id, u32 dirs, const Term lhs[2], co
     fol_vt_instances_term(vg->vt, &vg->bd, term_ctr_at(eq, k), cnf_vg_hit, vg);
     u32    nh;
     VtEnt *hits = cnf_vg_snap(vg, &nh);
-    Term  *terms = NULL;
-    u32    m = 0u, cap = 0u, last_id = ~0u, last_lit = ~0u;
+    CnfVgSubs sc = { NULL, 0u, NULL, 0u, 0u, gc_count() };
+    if (hits != NULL && nh > 0u) {
+      sc.cap = 16u;
+      while (sc.cap < 2u * nh) {
+        sc.cap *= 2u;
+      }
+      sc.slot = (CnfVgSubSlot *)calloc(sc.cap, sizeof(CnfVgSubSlot));
+      if (sc.slot == NULL) {
+        fol_lost(FOL_LOST_ALLOC);
+        free(hits);
+        break;
+      }
+    }
     for (u32 h = 0; hits != NULL && h < nh && s->status == ATP_RUNNING; h++) {
       u32              i = hits[h].id;
       const FolClause *old = s->clauses[i];
       if (i == new_id || old == NULL || hits[h].lit >= old->n_lits) {
         continue;
       }
-      if (i != last_id || hits[h].lit != last_lit) {
-        u32 base = vg->n_tbuf;
-        m = cnf_vg_subterms_of(vg, old->lits[hits[h].lit].atom, KBO_UN);
-        if (!vt_grow((void **)&terms, &cap, m, sizeof(Term))) {
-          vg->n_tbuf = base;
-          fol_lost(FOL_LOST_ALLOC);
-          break;
-        }
-        for (u32 j = 0; j < m; j++) {
-          terms[j] = vg->tbuf[base + m - 1u - j];
-        }
-        vg->n_tbuf = base;
-        last_id = i;
-        last_lit = hits[h].lit;
+      u32 m = 0u;
+      const Term *terms = cnf_vg_subs_get(vg, &sc, old, i, hits[h].lit, &m);
+      if (terms == NULL) {
+        fol_lost(FOL_LOST_ALLOC);
+        break;
       }
       if (hits[h].sub < m) {
         cnf_bdem_at(s, new_id, lhs[k], rhs[k], i, hits[h].lit, terms[hits[h].sub]);
       }
       if (s->clauses[i] != old) {
-        last_id = ~0u;
+        cnf_vg_subs_clear(&sc);
       }
     }
-    free(terms);
+    free(sc.slot);
+    free(sc.pool);
     free(hits);
   }
   return 1u;
