@@ -107,6 +107,7 @@ typedef struct CnfVgenS {
   CnfVgTid   *tid;   u32 tid_cap, tid_n, tid_next;
   VtEnt      *hit;   u32 n_hit, cap_hit;  // UINT32_MAX marks a failed collection
   Term       *tbuf;  u32 n_tbuf, cap_tbuf;
+  u64        *tfp;   u32 cap_tfp;        // cnf_vg_subterms_of: fingerprints of the kept subterms
   u32        *post;  u32 n_post, cap_post;
   CnfVgNew   *pend;  u32 n_pend, cap_pend;
   u64        *pk;    u32 n_pk, cap_pk;
@@ -275,7 +276,7 @@ static void cnf_vg_free(CnfVgen *vg) {
   fol_ct_free(vg->ct);
   free(vg->uslot);
   free(vg->br); free(vg->num); free(vg->ord); free(vg->nsel); free(vg->in);
-  free(vg->cl); free(vg->tid); free(vg->hit); free(vg->tbuf); free(vg->post);
+  free(vg->cl); free(vg->tid); free(vg->hit); free(vg->tbuf); free(vg->tfp); free(vg->post);
   free(vg->pend); free(vg->pk); free(vg->in_bd); free(vg->fdl); free(vg->waiting);
   free(vg);
 }
@@ -656,6 +657,9 @@ static Term cnf_vg_ap_h(CnfVgen *vg, Term t, u32 off, const FolSubst *sb, u32 de
     if (a != NULL) {
       cnf_vg_args_free(a, buf);
     }
+    if (ha != NULL && ha != hbuf) {
+      free(ha);
+    }
     return t;
   }
   for (u32 i = 0; i < n; i++) {
@@ -722,6 +726,9 @@ static Term cnf_vg_replace_h(CnfVgen *vg, Term t, Term what, Term by, u8 *mod, u
     vg->lost = 1u + (depth > 512u ? FOL_LOST_VGEN : FOL_LOST_ALLOC);
     if (a != NULL) {
       cnf_vg_args_free(a, buf);
+    }
+    if (ha != NULL && ha != hbuf) {
+      free(ha);
     }
     return t;
   }
@@ -1029,6 +1036,17 @@ static u32 cnf_vg_tpush(CnfVgen *vg, Term t) {
   return 1u;
 }
 
+// Equal terms have equal fingerprints: the head and its arguments' heads.
+static u64 cnf_vg_fp(Term t) {
+  u32 n = term_ctr_n(t);
+  u64 h = cnf_vg_mix(term_ext(t), n);
+  for (u32 i = 0; i < n; i++) {
+    Term x = term_ctr_at(t, i);
+    h = cnf_vg_mix(h, ((u64)term_ext(x) << 8) ^ term_tag(x) ^ ((term_tag(x) == TAG_CTR) ? (u64)term_ctr_n(x) << 40 : 0u));
+  }
+  return h;
+}
+
 static u32 cnf_vg_subterms_of(CnfVgen *vg, Term atom, KboCmp o) {
   u32 base = vg->n_tbuf;
   Term roots[2];
@@ -1077,13 +1095,21 @@ static u32 cnf_vg_subterms_of(CnfVgen *vg, Term atom, KboCmp o) {
   vg->n_tbuf = base;
   while (sp > 0u) {
     Term t = stk[--sp];
+    u64 fp = cnf_vg_fp(t);
     u8 seen = 0u;
     for (u32 k = base; k < vg->n_tbuf && !seen; k++) {
-      seen = kbo_eq(vg->tbuf[k], t);
+      seen = (vg->tfp[k - base] == fp) && kbo_eq(vg->tbuf[k], t);
     }
-    if (!seen && !cnf_vg_tpush(vg, t)) {
+    // A repeated subterm's own subterms all came before it (the stack
+    // finishes a term's subtree first): DemodulationSubtermIndex's right().
+    if (seen) {
+      continue;
+    }
+    if (!vt_grow((void **)&vg->tfp, &vg->cap_tfp, vg->n_tbuf - base + 1u, sizeof(u64)) ||
+        !cnf_vg_tpush(vg, t)) {
       goto refused;
     }
+    vg->tfp[vg->n_tbuf - 1u - base] = fp;
     u32 m = term_ctr_n(t);
     if (!vt_grow((void **)&stk, &cap_stk, sp + m + 1u, sizeof(Term))) {
       goto refused;
