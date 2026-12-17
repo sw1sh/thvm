@@ -4860,7 +4860,7 @@ static u8 fof_vpp_sos_axioms(const FofPpCfg *cfg) {
 
 static u8 *fof_sos_units(FolClause **cls, int ncl);
 
-static u8 *fof_hyp_marks(const u8 *ccnj, int ncl);
+static u8 *fof_hyp_marks(const u8 *ccnj, int ncl, const u8 *guessed);
 
 static int fof_clausal_prepass_marked(FolClause **cls, const u8 *ccnj, int ncl,
                                       const u8 *sine_keep, u32 budget,
@@ -4947,7 +4947,7 @@ static int fof_clausal_prepass_marked(FolClause **cls, const u8 *ccnj, int ncl,
 static int fof_clausal_prepass_once(FolClause **cls, const u8 *ccnj, int ncl,
                                     const u8 *sine_keep, u32 budget,
                                     const FofPpCfg *cfg, AtpStatus *st_out, const u8 *guessed) {
-  u8 *marks = cfg->hyp_assume ? fof_hyp_marks(ccnj, ncl) : NULL;
+  u8 *marks = cfg->hyp_assume ? fof_hyp_marks(ccnj, ncl, guessed) : NULL;
   int r = fof_clausal_prepass_marked(cls, marks != NULL ? marks : ccnj, ncl, sine_keep, budget,
                                      cfg, st_out, guessed);
   free(marks);
@@ -5280,8 +5280,10 @@ static int   g_oe_role_bad = 0;    // a role outside the axiom/conjecture family
 // assumptions are candidates too and the guessed goals are not
 // (Shell/SineUtils.cpp:392-393).
 // The goal marks with the clauses of hypothesis records marked 2, as the
-// reader marks them under THVM_FOL_HYP_GOAL=0. NULL without the records.
-static u8 *fof_hyp_marks(const u8 *ccnj, int ncl) {
+// reader marks them under THVM_FOL_HYP_GOAL=0, but those goal guessing
+// took for goals (Vampire guesses after reading, Shell/Preprocess.cpp:128,
+// over every unit, GoalGuessing.cpp:62-87). NULL without the records.
+static u8 *fof_hyp_marks(const u8 *ccnj, int ncl, const u8 *guessed) {
   if (g_oe_nform <= 0 || g_oe_form[g_oe_nform - 1].clause_end != ncl) {
     return NULL;
   }
@@ -5291,7 +5293,8 @@ static u8 *fof_hyp_marks(const u8 *ccnj, int ncl) {
   }
   memcpy(marks, ccnj, (size_t)ncl);
   for (int r = 0, start = 0; r < g_oe_nform; r++) {
-    for (int c = start; g_oe_form[r].hypothesis && c < g_oe_form[r].clause_end; c++) {
+    u8 demote = g_oe_form[r].hypothesis && (guessed == NULL || !guessed[r]);
+    for (int c = start; demote && c < g_oe_form[r].clause_end; c++) {
       if (marks[c] == 1u) {
         marks[c] = 2u;
       }

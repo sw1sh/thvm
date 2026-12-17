@@ -881,7 +881,11 @@ checks both orientations of a Skolem equation and goal definition folding.
 as Vampire does, as assumptions: they stay in the set of support but their
 descendants are no goal clauses (`Kernel/Inference.hpp`, `isGoal`). A lane
 asks for the same reading with `hyp_assume=1`, whatever the load was read
-with.
+with. Goal guessing (`gtg`) runs after the reading in Vampire
+(`Shell/Preprocess.cpp:128`) and over every unit, so a hypothesis it takes
+for a goal stays a goal: on GRP177-1 the Twee transformation then names
+the hypotheses' subterms as Vampire does, and the lane proves it in 180
+activations (Vampire 187).
 
 `--fol-select` 11 to 14 are Vampire's incomplete `BestLiteralSelector`
 numbers 1002, 1003, 1004 and 1010 with their exact comparator chains
