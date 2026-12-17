@@ -29,13 +29,20 @@ the tag constraints, each scoped Skolem tuple and fresh AVATAR definitions.
 Each tuple must arise from a checked axiom, definition or negated conjecture, with
 exactly its declared fresh symbols. A predicate extensionality axiom
 compares two predicates on tagged elements of the domain. The checker
-reconstructs that axiom, the constant predicates on both truth values
-and the function tags on those predicates and on negation.
+reconstructs that axiom and the constant predicates on both truth
+values. It also accepts the function tag's fixed points on the constant
+predicates, on negation and on equality; each holds when every tag is
+the identity, and the sort erasure states one for every function of the
+sort, so a proof may cite any of them. A split definition may name a
+disjunction of checked literals, since it only abbreviates a closed
+formula over checked symbols.
 
 Clausal replay checks the cited pivots, equality rewrites and the exact
 union of inherited split assumptions. Vampire-order superposition can
 replace the same instance across the target clause
-(`Inferences/Superposition.cpp:378-413`). The checker verifies the final
+(`Inferences/Superposition.cpp:378-413`), and a binary inference may
+cite one clause twice: superposition of a clause into itself renames the
+two copies apart. The checker verifies the final
 Boolean conflict on the cited AVATAR clauses. A negated split name
 can also yield the complement of its checked ground definition. No
 saturation run discharges a missing step. Unsupported encodings and

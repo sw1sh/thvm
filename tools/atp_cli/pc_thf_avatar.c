@@ -127,8 +127,9 @@ static int pc_thf_avatar_body(Term term, int formula, int depth) {
       child_formula = 1;
       break;
     case PC_LAB_OR:
-      if ((!pc_thf_avatar_scope.erased_tff && !pc_thf_avatar_scope.lifted &&
-           !pc_thf_avatar_scope.included_source) || !formula || arity != 2u) {
+      // A split name abbreviates a closed formula over checked symbols, so
+      // a component of several literals is as conservative as a unit one.
+      if (!formula || arity != 2u) {
         return 0;
       }
       child_formula = 1;

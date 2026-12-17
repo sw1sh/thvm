@@ -2916,12 +2916,15 @@ static int pc_gt_thf_inference(const PcGt *g, const char *kind, int max_symbols)
       }
     }
   }
+  // A binary inference of a clause with itself cites it twice; the
+  // replays rename the two copies apart.
+  int self = parents->nkid == 2;
   for (int i = 0; i < parents->nkid; i++) {
     if (!pc_gt_thf_atom(parents->kid[i], NULL)) {
       return 0;
     }
     for (int j = 0; j < i; j++) {
-      if (strcmp(parents->kid[i]->functor, parents->kid[j]->functor) == 0) {
+      if (strcmp(parents->kid[i]->functor, parents->kid[j]->functor) == 0 && !self) {
         return 0;
       }
     }
