@@ -7,8 +7,10 @@
 #     GRP656-10, ueq-vamp-ufirst PUZ164-1, ueq-vamp-cmin COL006-5,
 #     ueq-vamp-s2a GRP772-1, ueq-vamp-anc LAT391-1, ueq-vamp-bdall ANA133-1;
 #   in the portfolio, after the completion steps: COL037-1 (past the model
-#     finder's resume), COL042-10, PUZ164-1, COL006-5, GRP772-1, LAT391-1
-#     and ANA133-1, which no step before them proves.
+#     finder's resume), COL042-10, PUZ164-1, COL006-5, LAT391-1 and
+#     ANA133-1, which no step before them proves. GRP772-1 is not among
+#     them: on a machine that gives the job a whole core kws-prec proves it
+#     at 2.3 s of its 3.3 s slot.
 #
 # Usage: tests/atp/atp_inproc_ueq_follow.sh [bin/tptp_inproc]
 set -euo pipefail
@@ -37,7 +39,7 @@ ueq-vamp-anc LAT391-1
 ueq-vamp-bdall ANA133-1
 EOF
 
-for prob in COL037-1 COL042-10 PUZ164-1 COL006-5 GRP772-1 LAT391-1 ANA133-1; do
+for prob in COL037-1 COL042-10 PUZ164-1 COL006-5 LAT391-1 ANA133-1; do
   timeout 30 "$solver" --wall=15 "$data/$prob.p" > "$stage/$prob.out" 2> "$stage/$prob.trace"
   grep -q '^% SZS status Unsatisfiable ' "$stage/$prob.out"
   grep -Eq '^tptp lane ueq-vamp-[a-z0-9]+ .* r=1$' "$stage/$prob.trace"
