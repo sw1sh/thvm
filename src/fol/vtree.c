@@ -66,6 +66,7 @@ typedef struct {
   u8     sorted;
   u8     tkind;      // the top of the node's term, which its parent's child
   u32    tsym;       // lookup reads: a node's term keeps its top in place
+  u32    term;       // slot[slot], which retrieval reads without the slot
 } VtNode;
 
 typedef struct {
@@ -380,6 +381,7 @@ static u32 vt_clone(FolVt *x, u32 c) {
 static void vt_node_set_term(FolVt *x, u32 node, u32 term) {
   VtNode *nd = &x->node[node];
   x->slot[nd->slot] = term;
+  nd->term = term;
   // A root, or the leaf of a tree without special variables, has no term.
   nd->tkind = (term == VT_NONE) ? 0xFFu : x->cell[term].kind;
   nd->tsym  = (term == VT_NONE) ? VT_NONE : x->cell[term].sym;
@@ -419,7 +421,7 @@ static void vt_node_free(FolVt *x, u32 i) {
 }
 
 static u32 vt_term(const FolVt *x, u32 node) {
-  return x->slot[x->node[node].slot];
+  return x->node[node].term;
 }
 
 static u32 vt_ref_get(const FolVt *x, const VtTree *t, VtRef r) {
@@ -819,7 +821,8 @@ static void vt_insert(FolVt *x, VtTree *t, VtEnt e) {
       return;
     }
     x->slot[tslot] = term;
-    u32 ss = x->node[x->node[inode].kid[pos]].slot, tt = tslot;
+    u32 kidn = x->node[inode].kid[pos];
+    u32 ss = x->node[kidn].slot, tt = tslot;
     x->n_wst = 0u;
     for (;;) {
       u32 sc = x->slot[ss], tcell = x->slot[tt];
@@ -830,6 +833,9 @@ static void vt_insert(FolVt *x, VtTree *t, VtEnt e) {
             return;
           }
           x->slot[ss] = cl;
+          if (ss == x->node[kidn].slot) {
+            x->node[kidn].term = cl;
+          }
           sc = cl;
         }
         u32 n = x->cell[sc].n;
