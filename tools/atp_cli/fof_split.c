@@ -2644,7 +2644,7 @@ typedef struct {
   u8     acc;         // 1 Vampire acc=on: congruence closure on the model's ground units
   u8     add;         // 1 Vampire add=on: delete deactivated component children
   u8     vq;          // 1 Vampire's passive container and literal ordering (cnf_set_vq mode 1)
-  u8     ep;          // Vampire's equality proxy: 0 off, 1 R, 2 RS, 3 RST (FOF_EP_*)
+  u8     ep;          // Vampire's equality proxy: 0 off, 1 R, 2 RS, 3 RST, 4 RSTC
   u8     vorder;      // 1 Vampire's passive container and generation order (fof_lane_vampire_order)
   u8     hyp_assume;  // 1 hypothesis records are assumptions, no goal clauses (as THVM_FOL_HYP_GOAL=0)
   u8     cnf;         // the lane's clausifier: 0 the load's, else 1 + FOF_CNF_* at naming
@@ -2961,7 +2961,7 @@ static void fof_apply_cli_overrides(FofPpCfg *c) {
   }
   if (getenv("THVM_FOL_EP") != NULL) {
     long ev = fof_env_long("THVM_FOL_EP", c->ep);
-    c->ep = (ev >= 0 && ev <= 3) ? (u8)ev : 0u;
+    c->ep = (ev >= 0 && ev <= 4) ? (u8)ev : 0u;
   }
   if (getenv("THVM_FOL_SLSQ") != NULL) {
     long sv = fof_env_long("THVM_FOL_SLSQ", (long)c->slsq);
@@ -3117,7 +3117,7 @@ static void fof_pp_cfg_env(FofPpCfg *c) {
   c->unfold_defs = fof_env_long("THVM_FOL_UNFOLD_DEFS", 0) != 0;
   c->tgt = fof_env_long("THVM_FOL_TGT", 0) != 0;
   long ep = fof_env_long("THVM_FOL_EP", 0);
-  c->ep = (ep >= 0 && ep <= 3) ? (u8)ep : 0u;
+  c->ep = (ep >= 0 && ep <= 4) ? (u8)ep : 0u;
   c->bsr = fof_bsr_env(CNF_BSR_OFF);
   long urr = fof_env_long("THVM_FOL_URR", 0);
   c->urr = (urr >= 1 && urr <= 3) ? (u8)urr : 0u;
@@ -3384,9 +3384,10 @@ static u8 *fof_unused_prop_def_mask(int ncl, const u8 *sine_keep);
 // --- the equality proxy (Vampire ep) ------------------------------------
 // Shell/EqualityProxy.cpp: every equality literal s = t of the input
 // becomes sQ(s,t) for a fresh predicate sQ, defined by sQ(X,Y) <=> X = Y,
-// with its reflexivity (R), symmetry (S, under RS and RST) and
-// transitivity (T, under RST) axioms but no congruence.  A refutation of
-// the result refutes the input; a saturation shows nothing.
+// with its reflexivity (R), symmetry (S, under RS and later) and
+// transitivity (T, under RST and RSTC) axioms, and under RSTC the
+// congruence axioms of the clauses' symbols.  A refutation of the result
+// refutes the input; a saturation is not reported.
 
 // Whether the lane's clauses hold an untyped equality literal and no
 // sort-indexed one (which would need one proxy per sort).
@@ -3461,6 +3462,150 @@ static FolClause *fof_ep_axiom(u32 which) {
     c->lits[j].sign = shape[which][j][0];
   }
   return c;
+}
+
+// Congruence (RSTC, Shell/EqualityProxyMono.cpp:191-243): for each symbol
+// of arity n > 0 the clauses use, a function f gets
+//   ~sQ(X0,X1) | ... | ~sQ(X2n-2,X2n-1) | sQ(f(X0,X2,..),f(X1,X3,..))
+// and a predicate p gets ~sQ(X0,X1) | ... | ~p(X0,X2,..) | p(X1,X3,..).
+// General splitting's predicates have none (GeneralSplitting.cpp:229).
+typedef struct {
+  u64 key;     // Vampire's symbol number, else past them by label
+  u32 lab;
+  u32 n;
+  u8  pred;
+} FofEpSym;
+
+typedef struct {
+  FofEpSym *v;
+  u32       n, cap;
+  u8        lost;
+} FofEpSyms;
+
+static void fof_ep_sym_add(FofEpSyms *a, const Vpp *v, u32 lab, u32 n, u8 pred) {
+  if (n == 0u || lab < PC_LAB_BASE || fol_label_is_eq(lab) || fol_arith_symbol(lab)) {
+    return;
+  }
+  if (a->n == a->cap) {
+    u32 nc = a->cap ? 2u * a->cap : 64u;
+    FofEpSym *nv = (FofEpSym *)realloc(a->v, nc * sizeof *nv);
+    if (nv == NULL) {
+      a->lost = 1u;
+      return;
+    }
+    a->v = nv;
+    a->cap = nc;
+  }
+  u32 num = (v != NULL && lab < v->nlab) ? v->vnum[lab] : 0u;
+  a->v[a->n++] = (FofEpSym){ num != 0u ? num - 1u : (1ull << 32) + lab, lab, n, pred };
+}
+
+static void fof_ep_term_syms(FofEpSyms *a, const Vpp *v, Term t) {
+  if (term_tag(t) != TAG_CTR) {
+    return;
+  }
+  fof_ep_sym_add(a, v, term_ext(t), term_ctr_n(t), 0u);
+  for (u32 i = 0; i < term_ctr_n(t); i++) {
+    fof_ep_term_syms(a, v, term_ctr_at(t, i));
+  }
+}
+
+// Predicates first, each kind by Vampire's number, highest first: Vampire
+// pushes each axiom to the front of the unit list in ascending order.
+static int fof_ep_sym_cmp(const void *x, const void *y) {
+  const FofEpSym *a = (const FofEpSym *)x, *b = (const FofEpSym *)y;
+  if (a->pred != b->pred) {
+    return a->pred ? -1 : 1;
+  }
+  if (a->key != b->key) {
+    return a->key > b->key ? -1 : 1;
+  }
+  return a->n != b->n ? (a->n > b->n ? -1 : 1) : 0;
+}
+
+static FolClause *fof_ep_congruence(const FofEpSym *e) {
+  FolClause *c = fol_clause_new(e->n + (e->pred ? 2u : 1u));
+  if (c == NULL) {
+    return NULL;
+  }
+  Term *x = (Term *)malloc(2u * e->n * sizeof(Term));
+  if (x == NULL) {
+    fol_clause_free(c);
+    return NULL;
+  }
+  for (u32 i = 0; i < e->n; i++) {
+    Term kids[2] = { term_new_fvr(2u * i), term_new_fvr(2u * i + 1u) };
+    c->lits[i].atom = term_new_ctr(g_ep_lab, kids, 2u);
+    c->lits[i].sign = 1u;
+    x[i] = kids[0];
+    x[e->n + i] = kids[1];
+  }
+  Term t1 = term_new_ctr(e->lab, x, e->n);
+  Term t2 = term_new_ctr(e->lab, x + e->n, e->n);
+  free(x);
+  if (e->pred) {
+    c->lits[e->n] = (FolLit){ .atom = t1, .sign = 1u };
+    c->lits[e->n + 1u] = (FolLit){ .atom = t2, .sign = 0u };
+  } else {
+    Term kids[2] = { t1, t2 };
+    c->lits[e->n] = (FolLit){ .atom = term_new_ctr(g_ep_lab, kids, 2u), .sign = 0u };
+  }
+  return c;
+}
+
+// The congruence axioms of the symbols of the kept clauses, in Vampire's
+// order; 0 when one could not be built.
+static int fof_ep_congruences(FolClause **cls, int ncl, const u8 *sine_keep,
+                              const Vpp *v, FolClause ***out, u32 *nout) {
+  FofEpSyms a = {0};
+  for (int i = 0; i < ncl; i++) {
+    if (sine_keep != NULL && !sine_keep[i]) {
+      continue;
+    }
+    for (u32 j = 0; j < cls[i]->n_lits; j++) {
+      Term at = cls[i]->lits[j].atom;
+      if (term_tag(at) != TAG_CTR) {
+        continue;
+      }
+      fof_ep_sym_add(&a, v, term_ext(at), term_ctr_n(at), 1u);
+      for (u32 k = 0; k < term_ctr_n(at); k++) {
+        fof_ep_term_syms(&a, v, term_ctr_at(at, k));
+      }
+    }
+  }
+  for (u32 k = 0; v != NULL && k < v->nintro; k++) {
+    if (v->intro[k].kind != VPP_INTRO_GSP) {
+      continue;
+    }
+    for (u32 i = 0; i < a.n; i++) {
+      if (a.v[i].lab == v->intro[k].sym) {
+        a.v[i].n = 0u;
+      }
+    }
+  }
+  qsort(a.v, a.n, sizeof *a.v, fof_ep_sym_cmp);
+  FolClause **r = (FolClause **)malloc((a.n + 1u) * sizeof *r);
+  u32 m = 0u;
+  int ok = !a.lost && r != NULL;
+  for (u32 i = 0; ok && i < a.n; i++) {
+    const FofEpSym *e = &a.v[i], *p = &a.v[i > 0u ? i - 1u : 0u];
+    if (e->n == 0u || (i > 0u && e->pred == p->pred && e->lab == p->lab && e->n == p->n)) {
+      continue;
+    }
+    r[m] = fof_ep_congruence(e);
+    ok = r[m++] != NULL;
+  }
+  free(a.v);
+  if (!ok) {
+    for (u32 i = 0; r != NULL && i < m; i++) {
+      fol_clause_free(r[i]);
+    }
+    free(r);
+    return 0;
+  }
+  *out = r;
+  *nout = m;
+  return 1;
 }
 
 // Drop the lane's proxy: its marks, and the Tseitin label it took.
@@ -4180,14 +4325,20 @@ static int fof_clausal_prepass_body(FolClause **cls, const u8 *ccnj, int ncl,
   g_ep_kind = NULL;
   g_ep_cap = 0u;
   g_ep_lost = 0u;
-  if (cfg->ep != 0u && cfg->ep <= 3u && g_prov_lift == NULL && s->status == ATP_RUNNING &&
+  if (cfg->ep != 0u && cfg->ep <= 4u && g_prov_lift == NULL && s->status == ATP_RUNNING &&
       FOL_LAB_TSEITIN_BASE + g_fol_tseitin_next < FOL_LAB_SKOLEM_BASE &&
       fof_ep_wanted(cls, ncl, sine_keep)) {
+    FolClause **cong = NULL;
+    u32 ncong = 0u;
     g_ep_lab = FOL_LAB_TSEITIN_BASE + g_fol_tseitin_next++;
     g_ep_lost = g_cli_want_proof && id2cnf == NULL;
     whole = 0u;
-    // Vampire pushes the axioms to the front of the unit list: T, S, R.
-    for (u32 k = cfg->ep; k-- > 0u && s->status == ATP_RUNNING;) {
+    if (cfg->ep == 4u && !fof_ep_congruences(cls, ncl, sine_keep, vm != NULL ? vm->v : NULL, &cong, &ncong)) {
+      s->status = ATP_ABORTED;
+    }
+    // Vampire pushes the axioms to the front of the unit list: T, S, R,
+    // then the congruences.
+    for (u32 k = cfg->ep < 3u ? cfg->ep : 3u; k-- > 0u && s->status == ATP_RUNNING;) {
       FolClause *ax = fof_ep_axiom(k);
       if (ax == NULL) {
         break;
@@ -4197,6 +4348,18 @@ static int fof_clausal_prepass_body(FolClause **cls, const u8 *ccnj, int ncl,
         fof_ep_mark(cid, FOF_EP_AXIOM);
       }
     }
+    for (u32 k = 0; k < ncong; k++) {
+      if (s->status != ATP_RUNNING) {
+        fol_clause_free(cong[k]);
+        continue;
+      }
+      i32 cid = active_axioms ? cnf_add_active_axiom(s, cong[k])
+                              : cnf_add_clause_goal(s, cong[k], 0u);
+      if (id2cnf != NULL) {
+        fof_ep_mark(cid, FOF_EP_AXIOM);
+      }
+    }
+    free(cong);
   }
   int unfold_on = cfg->unfold_defs != 0;
 #ifndef THVM_TPTP_EMBEDDED

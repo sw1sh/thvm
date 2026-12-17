@@ -1461,7 +1461,7 @@ static int tptp_cfg_set(FofPpCfg *c, AtpSineOptions *sine, const char *key, cons
       (strcmp(key, "s2a_naming") == 0 && (v < 0 || v > 1)) ||
       (strcmp(key, "s2pl") == 0 && (v < 0 || v > 2)) ||
       (strcmp(key, "sos_units") == 0 && (v < 0 || v > 1)) ||
-      (strcmp(key, "ep") == 0 && (v < 0 || v > 3)) ||
+      (strcmp(key, "ep") == 0 && (v < 0 || v > 4)) ||
       (strcmp(key, "fsd") == 0 && (v < 0 || v > 1)) ||
       (strcmp(key, "bsd") == 0 && (v < 0 || v > 1)) ||
       (strcmp(key, "gs") == 0 && (v < 0 || v > 1)) ||

@@ -42,7 +42,6 @@ count	option	long_name	value	status	owner	categories	note
 1	asg	arithmetic_subterm_generalizations	force	unsup	tfa	TFA:1	AVATAR split generality
 1	bsd	backward_subsumption_demodulation	on	unsup	tfa	TFA:1	requires untyped KBO/LPO without ALASCA
 1	canc	cancellation	force	approx	tfa	TFA:1	bounded arithmetic summands, native factor order and simplification scheduling
-1	ep	equality_proxy	RSTC	unsup	ueq	UEQ:1	equality proxy with congruence
 1	er	extensionality_resolution	known	unsup	core	MIX:1	extensionality resolution
 1	fdi	function_definition_introduction	32	unsup	core	FOF:1	function_definition_introduction
 1	fdtod	forward_demodulation_term_ordering_diagrams	off	unsup	models	EPR:1	forward_demodulation_term_ordering_diagrams

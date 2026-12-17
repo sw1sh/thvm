@@ -50,7 +50,7 @@ decoded=$(uv run --offline --no-project python -B "$here/../../tools/casc/vstrat
 [[ $decoded == *,ep=3,* ]]
 run decoded "$decoded"
 grep -q 'inference(equality_proxy_axiom,' "$tmp/decoded.proof"
-for bad in -1 4 256 RST; do
+for bad in -1 5 256 RST; do
   THVM_TPTP_LANE="$cfg,ep=$bad" timeout 10 "$solver" --wall=5 "$tmp/input" > "$tmp/bad.out" 2>&1
   grep -q '^% SZS status Error ' "$tmp/bad.out"
 done
@@ -61,6 +61,32 @@ fof(goal, conjecture, p(b)).
 P
 THVM_TPTP_LANE="$cfg,ep=1" timeout 10 "$solver" --proof --wall=5 "$tmp/input" > "$tmp/model.out" 2>&1
 grep -q '^% SZS status Timeout ' "$tmp/model.out"
+cat > "$tmp/input" <<'P'
+fof(a1, axiom, a = b).
+fof(a2, axiom, p(f(a))).
+fof(goal, conjecture, p(f(b))).
+P
+proxy rstc "$cfg,ep=4" '~def0(X0,X1) | ~p(X0) | p(X1)'
+grep -Fq '~def0(X0,X1) | def0(f(X0),f(X1)), inference(equality_proxy_axiom,' "$tmp/rstc.proof"
+decoded=$(uv run --offline --no-project python -B "$here/../../tools/casc/vstrat.py" spec dis+1_1_ep=RSTC:av=off)
+[[ $decoded == *,ep=4,* ]]
+run rstc-decoded "$decoded"
+sed 's/def0(f(X0),f(X1))/def0(f(X0),f(X0))/' "$tmp/rstc.proof" > "$tmp/rstc-bad.proof"
+timeout 14 "$checker" --check --szs "$tmp/rstc-bad.proof" > "$tmp/rstc-bad.check" 2>&1 || true
+if grep -q '^% SZS status VerifiedGood ' "$tmp/rstc-bad.check"; then exit 1; fi
+# Under Vampire's winning strategy for COL066-1 (sos=on) the goal has no
+# inference without the congruence axioms.
+col=$(uv run --offline --no-project python -B "$here/../../tools/casc/vstrat.py" spec \
+  lrs+10_1_sil=2000:sos=on:urr=on:rnwc=on:nwc=0.5:br=off:i=402:ep=RSTC:gsp=on:ss=included:sgt=16)
+[[ $col == *,ep=4,* ]]
+cp "$here/data/ueq/COL066-1.p" "$tmp/input"
+THVM_TPTP_LANE="$col" timeout 20 "$solver" --proof --wall=10 "$tmp/input" > "$tmp/col.out" 2> /dev/null
+grep -q '^% SZS status Unsatisfiable ' "$tmp/col.out"
+sed -n '/^% SZS output start/,/^% SZS output end/p' "$tmp/col.out" > "$tmp/col.proof"
+timeout 14 "$checker" --check --szs "$tmp/col.proof" > "$tmp/col.check" 2>&1
+grep -q '^% SZS status VerifiedGood ' "$tmp/col.check"
+THVM_TPTP_LANE="${col/,ep=4,/,}" timeout 10 "$solver" --wall=3 "$tmp/input" > "$tmp/col0.out" 2> /dev/null
+grep -q '^% SZS status Timeout ' "$tmp/col0.out"
 cat > "$tmp/input" <<'P'
 fof(fd, axiom, ![X]: f(X)=h(X,X)).
 fof(ax, axiom, f(a) = b).

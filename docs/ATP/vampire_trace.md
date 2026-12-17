@@ -92,7 +92,7 @@ file named below and has the knob of the strategy option it mirrors;
 | equality resolution with deletion | `erd` | `--fol-erd` | `Shell/EqResWithDeletion.cpp` |
 | general splitting | `gsp` | `--fol-gsp` | `Shell/GeneralSplitting.cpp` |
 | Twee goal transformation | `tgt=ground`, `tgt=full` | `--fol-vtgt=1`, `--fol-vtgt=2` | `Shell/TweeGoalTransformation.cpp` |
-| equality proxy | `ep=R`, `ep=RS`, `ep=RST` | `--fol-ep=1`, `2`, `3` or `cfg:ep=1`, `2`, `3` for untyped clausal refutation | `Shell/EqualityProxy.cpp` |
+| equality proxy | `ep=R`, `ep=RS`, `ep=RST`, `ep=RSTC` | `--fol-ep=1` to `4` or `cfg:ep=1` to `4` for untyped clausal refutation | `Shell/EqualityProxyMono.cpp` |
 
 Substitution must finish before either input pass removes a disequality.
 If scratch allocation fails, the pass keeps that clause. Full Twee goal

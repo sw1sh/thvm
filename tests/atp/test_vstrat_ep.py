@@ -18,7 +18,7 @@ class EqualityProxy(unittest.TestCase):
         for algorithm in ("dis", "ott", "lrs"):
             base, _ = self.decode("av=off:erd=off", algorithm)
             self.assertNotIn("ep", base)
-            for value, mode in (("R", 1), ("RS", 2), ("RST", 3)):
+            for value, mode in (("R", 1), ("RS", 2), ("RST", 3), ("RSTC", 4)):
                 with self.subTest(algorithm=algorithm, value=value):
                     cfg, rows = self.decode(f"av=off:ep={value}:erd=off", algorithm)
                     self.assertEqual(rows, ["ok"])
@@ -35,11 +35,11 @@ class EqualityProxy(unittest.TestCase):
         cfg, rows = self.decode("av=off:ep=RST:ep=off")
         self.assertEqual(rows, ["ok", "same"])
         self.assertEqual(cfg, base)
-        for value in ("RSTC", "rs", "S", "on", "3", "invalid"):
+        for value in ("rstc", "rs", "S", "on", "3", "invalid"):
             cfg, rows = self.decode(f"av=off:ep={value}")
             self.assertEqual(rows, ["unsup"])
             self.assertEqual(cfg, base)
-        self.assertNotIn("ep", self.decode("ep=RST:ep=RSTC")[0])
+        self.assertEqual(self.decode("ep=RST:ep=RSTC")[0]["ep"], 4)
 
     def test_nonclausal(self):
         for algorithm in ("fmb", "z3"):
@@ -52,7 +52,7 @@ class EqualityProxy(unittest.TestCase):
 
     def test_manual_modes(self):
         self.assertEqual(vstrat.from_spec("cfg:ep=0")["ep"], 0)
-        for value in ("-1", "4", "256", "RST"):
+        for value in ("-1", "5", "256", "RST"):
             with self.assertRaises(ValueError):
                 vstrat.from_spec("cfg:ep=" + value)
 

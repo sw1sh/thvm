@@ -5465,6 +5465,50 @@ static int pc_ep_replacement_matches(Term clause, Term def, Term conclusion) {
   return matches;
 }
 
+// Congruence under RSTC (Shell/EqualityProxyMono.cpp:191-243): for a
+// function f of arity k, ~L(X0,X1) | ... | L(f(X0,X2,..),f(X1,X3,..));
+// for a predicate p, ~L(X0,X1) | ... | ~p(X0,X2,..) | p(X1,X3,..).
+// Each follows from L(X,Y) <=> X = Y.
+static int pc_ep_congruence_matches(u32 lab, Term matrix, const Term *lits, int n) {
+  Term last = lits[n - 1];
+  if (term_tag(last) != TAG_CTR) {
+    return 0;
+  }
+  u32 sym = term_ext(last);
+  u8 pred = sym != lab;
+  if (!pred) {
+    Term a = term_ctr_at(last, 0);
+    if (term_ctr_n(last) != 2u || term_tag(a) != TAG_CTR) {
+      return 0;
+    }
+    sym = term_ext(a);
+  }
+  int k = n - (pred ? 2 : 1);
+  if (k < 1 || sym == PC_LAB_NOT || sym == PC_LAB_EQ || sym == PC_LAB_OR) {
+    return 0;
+  }
+  u64 mark = HEAP_NEXT;
+  Term x[2 * PC_SUP_LITS];
+  Term expected = 0;
+  for (int i = 0; i < k; i++) {
+    x[i] = term_new_fvr(2u * (u32)i);
+    x[k + i] = term_new_fvr(2u * (u32)i + 1u);
+    Term args[2] = {x[i], x[k + i]};
+    Term lit = fol_mk_not(term_new_ctr(lab, args, 2u));
+    expected = i == 0 ? lit : fol_mk_or(expected, lit);
+  }
+  Term t1 = term_new_ctr(sym, x, (u32)k), t2 = term_new_ctr(sym, x + k, (u32)k);
+  if (pred) {
+    expected = fol_mk_or(fol_mk_or(expected, fol_mk_not(t1)), t2);
+  } else {
+    Term args[2] = {t1, t2};
+    expected = fol_mk_or(expected, term_new_ctr(lab, args, 2u));
+  }
+  int ok = pc_clause_variant(expected, matrix);
+  HEAP_NEXT = mark;
+  return ok;
+}
+
 static int pc_ep_axiom_matches(Term def, Term conclusion) {
   u32 lab = pc_ep_definition_label(def);
   if (lab == PC_NOT_FOUND || pc_close(def) != def) {
@@ -5473,7 +5517,13 @@ static int pc_ep_axiom_matches(Term def, Term conclusion) {
   Term matrix = pc_strip_forall(conclusion);
   Term lits[PC_SUP_LITS];
   int n = 0;
-  if (!pc_clause_lits(matrix, lits, &n) || n < 1 || n > 3) {
+  if (!pc_clause_lits(matrix, lits, &n) || n < 1) {
+    return 0;
+  }
+  if (pc_ep_congruence_matches(lab, matrix, lits, n)) {
+    return 1;
+  }
+  if (n > 3) {
     return 0;
   }
   static const u8 ends[3][3][2] = {
@@ -5499,7 +5549,7 @@ static int pc_ep_axiom_matches(Term def, Term conclusion) {
 static int pc_check_ep_axiom(const PcStep *st, const char **why) {
   if (st->n_parents == 1 && !st->par_compound && st->st_mask == (1u << PC_ST_THM) &&
       pc_ep_axiom_matches(pc_steps[st->par[0]].formula, st->formula)) {
-    *why = "reflexivity, symmetry or transitivity of the cited equality proxy";
+    *why = "reflexivity, symmetry, transitivity or congruence of the cited equality proxy";
     return PC_VALID;
   }
   *why = "unconfirmed equality proxy axiom or definition citation";

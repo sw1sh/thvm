@@ -146,14 +146,16 @@ inapplicable:
   `tools/atp_cli/fof_split.c`): a lane with `ep` set writes each equality
   literal `s = t` of its input as `sQ(s,t)` for a fresh predicate, with
   reflexivity (`ep=1`, R), symmetry (`2`, RS) and transitivity (`3`, RST)
-  axioms but no congruence (Vampire's `ep`, `Shell/EqualityProxy.cpp`;
+  axioms, and under `4` (RSTC) the congruence axioms of every function and
+  predicate of the kept clauses but general splitting's, in Vampire's order
+  (`fof_ep_congruences`; Vampire's `ep`, `Shell/EqualityProxyMono.cpp`;
   `THVM_FOL_EP` in the CLI). The replaced clauses follow from the inputs
   and the definition `sQ(X,Y) <=> X = Y`, so a refutation answers for the
-  problem; without congruence a saturation does not, and the lane claims
-  no model. The in-process decoder maps `ep=R`, `ep=RS` and `ep=RST`
-  to `cfg:ep=1`, `2` and `3` for clausal lanes. Zero keeps the default
-  off. Sort-indexed equalities and proof lifting from typed inputs bypass
-  this transformation. The decoder leaves `RSTC` unsupported.
+  problem; a saturation is not reported, and the lane claims no model.
+  The in-process decoder maps `ep=R`, `ep=RS`, `ep=RST` and `ep=RSTC` to
+  `cfg:ep=1` to `4` for clausal lanes. Zero keeps the default off.
+  Sort-indexed equalities and proof lifting from typed inputs bypass this
+  transformation.
   A proof prints the definition, an `equality_proxy_replacement` step per
   replaced input and an `equality_proxy_axiom` step per axiom. When
   preprocessing rewrites an input, the proof first derives the rewritten

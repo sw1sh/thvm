@@ -539,17 +539,15 @@ def h_newcnf(v, c):
 
 
 def h_ep(v, c):
-    # fof_ep_axiom counts reflexivity, symmetry and transitivity.
-    # Shell/EqualityProxyMono.cpp:106-151 adds congruence separately for RSTC.
-    modes = {"R": 1, "RS": 2, "RST": 3}
+    # Shell/EqualityProxyMono.cpp:106-243: reflexivity, symmetry and
+    # transitivity, and under RSTC the congruence of every symbol.
+    modes = {"R": 1, "RS": 2, "RST": 3, "RSTC": 4}
     if v in modes:
         c["ep"] = modes[v]
         return "ok", "untyped clausal refutation only"
     c.pop("ep", None)
     if v == "off":
         return "same", ""
-    if v == "RSTC":
-        return "unsup", "equality proxy with congruence"
     return "unsup", "unknown equality proxy mode"
 
 
@@ -1083,8 +1081,8 @@ def from_spec(text, envs=()):
         raise ValueError("s2pl must be 0, 1 or 2")
     if c.get("s2pl") and c.get("lcm"):
         raise ValueError("s2pl requires lcm=standard")
-    if c.get("ep", 0) not in (0, 1, 2, 3):
-        raise ValueError("ep must be 0, 1, 2 or 3")
+    if c.get("ep", 0) not in (0, 1, 2, 3, 4):
+        raise ValueError("ep must be 0, 1, 2, 3 or 4")
     if c.get("etr", 0) not in (0, 1):
         raise ValueError("etr must be 0 or 1")
     for k in ("fsd", "bsd", "gs", "irw", "sfv_off", "erd_off", "vpp.erd", "updr_off", "vpp.updr"):
