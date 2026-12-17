@@ -1035,7 +1035,7 @@ static const FofPpCfg TPTP_TFA_VCASC_LANES[] = {
    .goal_tier = -1, .sine = -1, .share = 0.75},
 };
 
-// Seven of Vampire's CASC strategies for unit equality, as
+// Ten of Vampire's CASC strategies for unit equality, as
 // `tools/casc/vstrat.py cfollow` decodes them, so each takes Vampire's order of
 // search as well (docs/ATP/vampire_trace.md). They share TPTP_UEQ_FOLLOW_FRAC
 // of the wall after the model finder's resume; the last one takes what the
@@ -1046,30 +1046,33 @@ static const FofPpCfg TPTP_TFA_VCASC_LANES[] = {
 //   lrs+11_12_to=lpo:tgt=ground:drc=off:sp=unary_frequency:nwc=3:doe=on:bd=preordered
 //   lrs+10_2_to=lpo:drc=off:fde=none:sp=const_frequency:spb=goal:fd=preordered:nwc=1:bd=preordered
 //   lrs+10_5_tgt=ground:sp=unary_first:kmz=on:lwlo=on:lrd=on:gtgl=4:kws=precedence:bd=all:gtg=exists_all
+//   lrs+10_1_to=lpo:plsq=on:drc=off:sp=const_min:bsr=unit_only:fd=preordered:slsqc=1:slsq=on:fsr=off:ss=axioms
+//   lrs+10_7_to=lpo:tgt=ground:prc=on:sp=unary_frequency:s2agt=8:slsq=on:s2a=on:fgj=on:slsql=off:bd=preordered
+//   dis+1011_32_anc=all:to=lpo:drc=off:sp=reverse_frequency:fs=off:fd=preordered:sac=on:avsq=on:add=on:nicw=on:bd=preordered:fsr=off
 //   lrs+10_7_tgt=ground:prc=on:bd=all (without the partial redundancy check)
-#define TPTP_UEQ_FOLLOW_FRAC 0.25
+#define TPTP_UEQ_FOLLOW_FRAC 0.318
 static const FofPpCfg TPTP_UEQ_FOLLOW[] = {
   {.name = "ueq-vamp-ikws", .select = CNF_SELECT_VAMP_1002, .avatar = 1, .sup = 1, .discount = 1,
    .sp = FOF_SP_REVERSE_FREQUENCY, .spb = FOF_SPB_GOAL, .kws = FOF_KWS_INV_PRECEDENCE, .der = 1,
    .age_depth = 1, .bd_mode = 1, .nwc10 = 30, .vorder = 1, .hyp_assume = 1, .drc = 1, .bs_off = 1,
    .kmz = 1, .vpp = {.tgt = 1, .fde = 2}, .fsr = 1, .awr_age = 1, .awr_wt = 2, .goal_tier = -1,
-   .sine = -1, .share = 0.4},
+   .sine = -1, .share = 0.45},
   {.name = "ueq-vamp-slsq", .select = CNF_SELECT_VAMP_10, .avatar = 0, .sup = 1, .discount = 1,
    .sp = FOF_SP_FREQUENCY, .s2agt = 8, .der = 1, .age_depth = 1, .bd_mode = 1, .unfold_defs = 1,
    .input_eq_resolution = 1, .vorder = 1, .hyp_assume = 1, .drc = 1, .doe = 1, .bs_off = 1,
    .sims_off = 1, .vpp = {.tgt = 1, .ins = 1, .ss = 2, .sd = 20, .st = 1.0f}, .s2at = 1.5f,
    .sq_sine = {.on = 1, .ncut = 1, .cut = {1.0f}, .nratio = 2, .ratio = {13u, 1u}}, .fsr = 1,
-   .awr_age = 1, .awr_wt = 1024, .goal_tier = -1, .sine = -1, .share = 0.25},
+   .awr_age = 1, .awr_wt = 1024, .goal_tier = -1, .sine = -1, .share = 0.3},
   {.name = "ueq-vamp-plsq", .select = CNF_SELECT_VAMP_10, .avatar = 1, .sup = 1, .discount = 1,
    .sp = FOF_SP_FREQUENCY, .der = 1, .age_depth = 1, .bd_mode = 1, .fgj = 1, .unfold_defs = 1,
    .vorder = 1, .hyp_assume = 1, .drc = 2, .bs_off = 1,
    .sq_pos = {.on = 1, .nratio = 2, .ratio = {3u, 10u}}, .sq_sine = {.on = 1}, .fsr = 0,
-   .awr_age = 1, .awr_wt = 1024, .goal_tier = -1, .sine = -1, .share = 0.25},
+   .awr_age = 1, .awr_wt = 1024, .goal_tier = -1, .sine = -1, .share = 0.32},
   {.name = "ueq-vamp-ufreq", .select = CNF_SELECT_LOOKAHEAD_11, .avatar = 1, .sup = 1,
    .discount = 0, .lrs = 1, .lpo = 1, .sp = FOF_SP_UNARY_FREQUENCY, .der = 1, .age_depth = 1,
    .bd_mode = 1, .nwc10 = 30, .unfold_defs = 1, .vorder = 1, .hyp_assume = 1, .otter_fd = 2,
    .otter_fsr = 1, .drc = 2, .doe = 1, .bs_off = 1, .vpp = {.tgt = 1}, .fsr = 1, .awr_age = 1,
-   .awr_wt = 12, .goal_tier = -1, .sine = -1, .share = 0.55},
+   .awr_wt = 12, .goal_tier = -1, .sine = -1, .share = 0.57},
   {.name = "ueq-vamp-cfreq", .select = CNF_SELECT_VAMP_10, .avatar = 1, .sup = 1, .discount = 0,
    .lrs = 1, .lpo = 1, .sp = FOF_SP_CONST_FREQUENCY, .spb = FOF_SPB_GOAL, .der = 1,
    .age_depth = 1, .fd_mode = 1, .bd_mode = 1, .nwc10 = 10, .vorder = 1, .hyp_assume = 1,
@@ -1081,6 +1084,23 @@ static const FofPpCfg TPTP_UEQ_FOLLOW[] = {
    .unfold_defs = 1, .vorder = 1, .hyp_assume = 1, .otter_fd = 2, .otter_fsr = 1, .drc = 1,
    .bs_off = 1, .kmz = 1, .gtg = 3, .gtgl = 4, .vpp = {.tgt = 1}, .fsr = 1, .awr_age = 1,
    .awr_wt = 5, .goal_tier = -1, .sine = -1, .share = 0.15},
+  {.name = "ueq-vamp-cmin", .select = CNF_SELECT_VAMP_10, .avatar = 1, .sup = 1, .discount = 0,
+   .lrs = 1, .lpo = 1, .sp = FOF_SP_CONST_MIN, .bsr = 2, .der = 1, .age_depth = 1, .fd_mode = 1,
+   .bd_mode = 2, .unfold_defs = 1, .input_eq_resolution = 1, .vorder = 1, .hyp_assume = 1,
+   .otter_fd = 2, .drc = 2, .bs_off = 1, .vpp = {.ss = 1, .st = 1.0f}, .sq_pos = {.on = 1},
+   .sq_sine = {.on = 1, .ncut = 1, .cut = {1.0f}}, .fsr = 0, .awr_age = 1, .awr_wt = 1,
+   .goal_tier = -1, .sine = -1, .share = 0.21},
+  {.name = "ueq-vamp-s2a", .select = CNF_SELECT_VAMP_10, .avatar = 1, .sup = 1, .discount = 0,
+   .lrs = 1, .lpo = 1, .sp = FOF_SP_UNARY_FREQUENCY, .s2a_formula = 1, .s2agt = 8, .der = 1,
+   .age_depth = 1, .bd_mode = 1, .fgj = 1, .unfold_defs = 1, .vorder = 1, .hyp_assume = 1,
+   .otter_fd = 2, .otter_fsr = 1, .drc = 1, .bs_off = 1, .vpp = {.tgt = 1},
+   .sq_sine = {.on = 1, .layered = 2}, .fsr = 1, .awr_age = 1, .awr_wt = 7, .goal_tier = -1,
+   .sine = -1, .share = 0.24},
+  {.name = "ueq-vamp-anc", .select = CNF_SELECT_LOOKAHEAD_1011, .avatar = 1, .sup = 1,
+   .discount = 1, .sac = 1, .lpo = 1, .sp = FOF_SP_REVERSE_FREQUENCY, .der = 1, .age_depth = 1,
+   .fd_mode = 1, .bd_mode = 1, .unfold_defs = 1, .vorder = 1, .hyp_assume = 1, .drc = 2,
+   .bs_off = 1, .fs_off = 1, .vavatar = 1, .anc = 3, .add = 1, .nicw = 1, .sq_avatar = {.on = 1},
+   .fsr = 0, .awr_age = 1, .awr_wt = 32, .goal_tier = -1, .sine = -1, .share = 0.38},
   {.name = "ueq-vamp-bdall", .select = CNF_SELECT_VAMP_10, .avatar = 1, .sup = 1, .discount = 0,
    .lrs = 1, .sp = FOF_SP_FREQUENCY, .der = 1, .age_depth = 1, .unfold_defs = 1, .vorder = 1,
    .hyp_assume = 1, .otter_fd = 2, .otter_fsr = 1, .drc = 1, .bs_off = 1, .vpp = {.tgt = 1},
@@ -2037,16 +2057,16 @@ static const char *tptp_solve(const char *text, double deadline, TptpSolveOption
     static const UeqStep UEQ_STEPS[] = {
       {&TPTP_UEQ_TWEE_RAW,      NULL,                 0.170, 0},
       {NULL,                    NULL,                 0.04,  1},
-      {&TPTP_UEQ_EQUALS,        NULL,                 0.007, 0},
-      {&TPTP_UEQ_NARROWQ,       NULL,                 0.020, 0},
-      {&TPTP_UEQ_OTTER_LPO,     NULL,                 0.013, 0},
-      {&TPTP_UEQ_UNFOLD_TGT_BD, NULL,                 0.020, 0},
-      {&TPTP_UEQ_LPO_CAP,       NULL,                 0.100, 0},
-      {&TPTP_UEQ_ENCOMPASS,     NULL,                 0.120, 0},
-      {&TPTP_UEQ_WM,            NULL,                 0.030, 0},
+      {&TPTP_UEQ_EQUALS,        NULL,                 0.004, 0},
+      {&TPTP_UEQ_NARROWQ,       NULL,                 0.015, 0},
+      {&TPTP_UEQ_OTTER_LPO,     NULL,                 0.003, 0},
+      {&TPTP_UEQ_UNFOLD_TGT_BD, NULL,                 0.002, 0},
+      {&TPTP_UEQ_LPO_CAP,       NULL,                 0.004, 0},
+      {&TPTP_UEQ_ENCOMPASS,     NULL,                 0.165, 0},
+      {&TPTP_UEQ_WM,            NULL,                 0.003, 0},
       {&TPTP_UEQ_KWS_PREC,      NULL,                 0.220, 0},
-      {&TPTP_UEQ_LPO_GROUND,    NULL,                 0.007, 0},
-      {&TPTP_UEQ_LPO_GOAL,      NULL,                 0.013, 0},
+      {&TPTP_UEQ_LPO_GROUND,    NULL,                 0.002, 0},
+      {&TPTP_UEQ_LPO_GOAL,      NULL,                 0.011, 0},
     };
     size_t n_ueq = sizeof UEQ_STEPS / sizeof UEQ_STEPS[0];
     for (size_t i = 0; i < n_ueq; i++) {

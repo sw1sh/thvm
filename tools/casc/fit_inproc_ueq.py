@@ -20,8 +20,8 @@ first, and a resume of 0.04 W (at most 14 s) after the last, which an unsatisfia
 steps leave pays in full.  B leaves room for those two and for the superposition lanes after them.
 Rows of the lane `fmb` (THVM_TPTP_LANE=fmb runs, the finder alone) time the finder: a problem
 whose model it finds within its step is solved there, and one it finds later is solved by the
-resume if the steps leave the resume the time.  The lanes of TPTP_UEQ_FOLLOW, which run for 0.25 W after the
-resume, are not simulated.  Satisfiable unit-equality problems (the SAT and
+resume if the steps leave the resume the time.  The lanes of TPTP_UEQ_FOLLOW, which run for 0.318 W after the
+resume, are not simulated (tools/casc/fit_inproc_ueq_slots.py fits them together with the steps).  Satisfiable unit-equality problems (the SAT and
 FNT ones the in-process portfolio sends down this path) belong in the runs: steps that do not
 give up on them run to their slots' ends, and a schedule whose steps fill more than B of the wall
 left the resume no time on LAT101-1, whose model the resume finds in 0.04 s.
@@ -40,8 +40,12 @@ benchmark of the schedule then current), the steps lost guard problems in the be
 hand schedule kept; its completion slots scaled up, as --scale simulates, kept them and gained.
 The same held for the 0.72 budget: the fit gave encompass 1.0 s, which its guard solves take
 0.34 to 0.66 s of on a quiet machine, dropped wm and cut twee-raw below the 1.8 to 2.2 s of four
-guard solves, and a benchmark at 14 jobs lost those problems.  CURRENT widens those slots by hand
-(encompass 1.8 s, wm 0.45 s, twee-raw 2.55 s) at the cost of lpo-cap and kws-prec.
+guard solves, and a benchmark at 14 jobs lost those problems.  The machine of those benchmarks
+handed 14 jobs about a third of a core each, though: time a deterministic lane alone and beside
+its copies before trusting a job count.  CURRENT follows the fit of tools/casc/fit_inproc_ueq_slots.py
+to runs at three pinned jobs: lpo-cap and wm, whose solves the other steps repeat, keep a token
+slot, and encompass takes 2.5 s, since two of its solves at 1.6 to 1.8 s alone missed a 1.95 s
+slot beside two other jobs.
 
 A lane under the limited resource strategy (LRS) plans its pruning against its own wall, so a run
 cut at a slot is not the run the slot gets: kws-prec proved 285 problems with a 2.2 s wall against
@@ -60,9 +64,9 @@ CLAUSAL = ["ueq-kbo-tgt", "ueq-lpo-tgt", "ueq-lpo-1024", "ueq-lpo-arity", "ueq-k
 
 # The schedule in thvmlink_tptp.c: the steps at fractions of the wall, then the clausal
 # configurations sharing 0.9 of what the steps and the resume leave.
-CURRENT = [("twee-raw", 0.170), ("equals", 0.007), ("narrowq", 0.020), ("otter-lpo", 0.013),
-           ("unfold-tgt-bd", 0.020), ("lpo-cap", 0.100), ("encompass", 0.120), ("wm", 0.030),
-           ("kws-prec", 0.220), ("lpo-ground", 0.007), ("lpo-goal", 0.013)]
+CURRENT = [("twee-raw", 0.170), ("equals", 0.004), ("narrowq", 0.015), ("otter-lpo", 0.003),
+           ("unfold-tgt-bd", 0.002), ("lpo-cap", 0.004), ("encompass", 0.165), ("wm", 0.003),
+           ("kws-prec", 0.220), ("lpo-ground", 0.002), ("lpo-goal", 0.011)]
 CURRENT_CLAUSAL = [("ueq-kbo-tgt", 0.34), ("ueq-lpo-tgt", 0.22), ("ueq-lpo-1024", 0.24),
                    ("ueq-lpo-arity", 0.12), ("ueq-kbo-fgj", 0.08)]
 
