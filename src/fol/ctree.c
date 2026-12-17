@@ -1,0 +1,672 @@
+// Vampire 5.0.1's term code tree (Indexing/CodeTree.cpp,
+// Indexing/TermCodeTree.cpp), ported for the order in which its forward
+// demodulation index returns the left sides that generalize a term
+// (DemodulationLHSIndex, Indexing/TermIndex.cpp:122-147).  Forward
+// demodulation rewrites with the first returned unit that passes the
+// ordering checks (Inferences/ForwardDemodulation.cpp:110-215), so this
+// order decides which unit rewrites a term that several match.
+//
+// - Code (CodeTree.cpp:684-773): a left side compiles to its preorder,
+//   CHECK_FUN per function symbol, ASSIGN_VAR at a variable's first
+//   occurrence and CHECK_VAR at a later one, then SUCCESS with the entry.
+// - Insertion (incorporate, CodeTree.cpp:804-927): the code follows the
+//   ops of the tree that equal its own; at the first that differs it walks
+//   that op's alternative chain and appends the rest of its code as a new
+//   block at the chain's end.  A chain that shows more than five CHECK_FUN
+//   alternatives is compressed (compressCheckOps, CodeTree.cpp:929-1011):
+//   its CHECK_FUN ops move into a search structure keyed by symbol, which
+//   follows the chain's first op, and the other alternatives come after it
+//   in reverse order.
+// - Removal (TermCodeTree.cpp:68-118, CodeTree.cpp:1013-1147): a variant
+//   walk finds the entry's SUCCESS, which turns into FAIL; the block is
+//   cut back to its last op with an alternative, and a block left with
+//   nothing is unlinked from the op or search structure that points to it.
+// - Retrieval (Matcher::execute, CodeTree.cpp:1368-1447): depth first, an
+//   op before its alternatives, the latest alternative first.
+
+#define CT_NONE      0xFFFFFFFFu
+#define CT_MAX_DEPTH 256u
+
+enum { CT_FAIL = 0u, CT_SUCCESS = 1u, CT_FUN = 2u, CT_AVAR = 3u, CT_CVAR = 4u, CT_SS = 5u };
+
+typedef struct {
+  u64 arg;   // CT_FUN: symbol key; CT_AVAR, CT_CVAR: variable; CT_SUCCESS: entry; CT_SS: structure
+  u32 alt;   // the alternative, CT_NONE when there is none
+  u32 blk;   // the first op of the op's block; CT_NONE for a structure's landing op
+  u32 len;   // at a block's first op: the block's length
+  u8  ins;
+} CtOp;
+
+typedef struct {
+  u64 *val;
+  u32 *tgt;
+  u32  n, cap;
+  u32  land;  // the landing op
+} CtSs;
+
+typedef struct {
+  u64  key;   // symbol key; 0 for a variable
+  Term t;
+  u32  size;  // entries of the subterm
+  u32  var;   // variable id
+} CtFlat;
+
+typedef struct {
+  u32 tp, op, fib;
+} CtBt;
+
+typedef struct FolCtS {
+  CtOp   *op;    u32 n_op, cap_op;
+  CtSs   *ss;    u32 n_ss, cap_ss;
+  u32     entry;
+  u32    *sop;   u32 cap_sop;           // entry -> its SUCCESS op
+  CtOp   *code;  u32 n_code, cap_code;  // insertion: compiled code
+  u32    *vid;   u32 n_vid, cap_vid;    // compilation: variable numbering
+  CtFlat *ft;    u32 n_ft, cap_ft;      // the query or removed term, flattened
+  CtBt   *bt;    u32 n_bt, cap_bt;
+  u32    *bind;  u32 cap_bind;          // ASSIGN_VAR bindings: flat positions or variable ids
+  u32    *fib;   u32 n_fib, cap_fib;    // removal: firstsInBlocks
+  u32    *todo;  u32 n_todo, cap_todo;  // compression
+  u32    *chf;   u32 n_chf, cap_chf;
+  u32    *oth;   u32 n_oth, cap_oth;
+  u32     r_op, r_tp;                   // retrieval state
+  u8      r_fresh;
+  u8      oom;
+} FolCt;
+
+// A function symbol's key: never 0, which marks a variable.
+fn u64 ct_key(Term t) {
+  if (term_tag(t) != TAG_CTR) {
+    return (1ull << 62) | ((u64)t & ((1ull << 62) - 1ull));
+  }
+  return (1ull << 63) | ((u64)term_ext(t) << 16) | (u64)term_ctr_n(t);
+}
+
+fn u8 ct_push_u32(u32 **p, u32 *n, u32 *cap, u32 v) {
+  if (!vt_grow((void **)p, cap, *n + 1u, sizeof(u32))) {
+    return 0u;
+  }
+  (*p)[(*n)++] = v;
+  return 1u;
+}
+
+static u8 ct_term_eq(Term a, Term b) {
+  if (a == b) {
+    return 1u;
+  }
+  if (term_tag(a) != term_tag(b)) {
+    return 0u;
+  }
+  if (term_tag(a) == TAG_FVR) {
+    return term_ext(a) == term_ext(b);
+  }
+  if (term_tag(a) != TAG_CTR || term_ext(a) != term_ext(b) || term_ctr_n(a) != term_ctr_n(b)) {
+    return 0u;
+  }
+  u32 n = term_ctr_n(a);
+  for (u32 i = 0; i < n; i++) {
+    if (!ct_term_eq(term_ctr_at(a, i), term_ctr_at(b, i))) {
+      return 0u;
+    }
+  }
+  return 1u;
+}
+
+// FlatTerm::create: the preorder of t, one entry per subterm.
+static u32 ct_flatten(FolCt *x, Term t, u32 depth) {
+  if (depth >= CT_MAX_DEPTH || !vt_grow((void **)&x->ft, &x->cap_ft, x->n_ft + 1u, sizeof(CtFlat))) {
+    x->oom = 1u;
+    return 0u;
+  }
+  u32 at = x->n_ft++;
+  x->ft[at] = (CtFlat){ 0u, t, 1u, 0u };
+  if (term_tag(t) == TAG_FVR) {
+    x->ft[at].var = term_ext(t);
+    return 1u;
+  }
+  x->ft[at].key = ct_key(t);
+  if (term_tag(t) != TAG_CTR) {
+    return 1u;
+  }
+  u32 size = 1u, n = term_ctr_n(t);
+  for (u32 i = 0; i < n && !x->oom; i++) {
+    size += ct_flatten(x, term_ctr_at(t, i), depth + 1u);
+  }
+  x->ft[at].size = size;
+  return size;
+}
+
+fn u8 ct_code_push(FolCt *x, u8 ins, u64 arg) {
+  if (!vt_grow((void **)&x->code, &x->cap_code, x->n_code + 1u, sizeof(CtOp))) {
+    x->oom = 1u;
+    return 0u;
+  }
+  x->code[x->n_code++] = (CtOp){ arg, CT_NONE, CT_NONE, 0u, ins };
+  return 1u;
+}
+
+// Compiler::handleTerm and handleSubterms over SubtermIterator's preorder.
+static void ct_compile(FolCt *x, Term t, u32 depth) {
+  if (x->oom || depth >= CT_MAX_DEPTH) {
+    x->oom = 1u;
+    return;
+  }
+  if (term_tag(t) == TAG_FVR) {
+    u32 v = term_ext(t);
+    for (u32 i = 0; i < x->n_vid; i++) {
+      if (x->vid[i] == v) {
+        ct_code_push(x, CT_CVAR, i);
+        return;
+      }
+    }
+    if (!ct_push_u32(&x->vid, &x->n_vid, &x->cap_vid, v)) {
+      x->oom = 1u;
+      return;
+    }
+    ct_code_push(x, CT_AVAR, x->n_vid - 1u);
+    return;
+  }
+  ct_code_push(x, CT_FUN, ct_key(t));
+  if (term_tag(t) != TAG_CTR) {
+    return;
+  }
+  u32 n = term_ctr_n(t);
+  for (u32 i = 0; i < n; i++) {
+    ct_compile(x, term_ctr_at(t, i), depth + 1u);
+  }
+}
+
+fn u8 ct_op_eq(const CtOp *a, const CtOp *b) {
+  return a->ins == b->ins && a->ins != CT_SUCCESS && a->arg == b->arg;
+}
+
+static u32 ct_alloc(FolCt *x, u32 n) {
+  if (!vt_grow((void **)&x->op, &x->cap_op, x->n_op + n, sizeof(CtOp))) {
+    x->oom = 1u;
+    return CT_NONE;
+  }
+  u32 at = x->n_op;
+  x->n_op += n;
+  return at;
+}
+
+// buildBlock: the last cnt ops of the code as a new block.
+static u32 ct_block(FolCt *x, u32 from) {
+  u32 cnt = x->n_code - from;
+  u32 at = ct_alloc(x, cnt);
+  if (at == CT_NONE) {
+    return CT_NONE;
+  }
+  for (u32 i = 0; i < cnt; i++) {
+    x->op[at + i] = x->code[from + i];
+    x->op[at + i].alt = CT_NONE;
+    x->op[at + i].blk = at;
+    x->op[at + i].len = (i == 0u) ? cnt : 0u;
+    if (x->op[at + i].ins == CT_SUCCESS) {
+      x->sop[(u32)x->op[at + i].arg] = at + i;
+    }
+  }
+  return at;
+}
+
+// SearchStructImpl::targetOp: the position of val, inserted empty when
+// absent and insert is set; CT_NONE when absent otherwise.
+static u32 ct_ss_pos(FolCt *x, u32 si, u64 val, u8 insert) {
+  CtSs *ss = &x->ss[si];
+  u32 lo = 0u, hi = ss->n;
+  while (lo < hi) {
+    u32 mid = (lo + hi) / 2u;
+    if (ss->val[mid] < val) {
+      lo = mid + 1u;
+    } else {
+      hi = mid;
+    }
+  }
+  if (lo < ss->n && ss->val[lo] == val) {
+    return lo;
+  }
+  if (!insert) {
+    return CT_NONE;
+  }
+  if (ss->n + 1u > ss->cap) {
+    u32  nc = ss->cap ? ss->cap * 2u : 8u;
+    u64 *nv = (u64 *)realloc(ss->val, (size_t)nc * sizeof(u64));
+    if (nv == NULL) {
+      x->oom = 1u;
+      return CT_NONE;
+    }
+    ss->val = nv;
+    u32 *nt = (u32 *)realloc(ss->tgt, (size_t)nc * sizeof(u32));
+    if (nt == NULL) {
+      x->oom = 1u;
+      return CT_NONE;
+    }
+    ss->tgt = nt;
+    ss->cap = nc;
+  }
+  memmove(ss->val + lo + 1u, ss->val + lo, (size_t)(ss->n - lo) * sizeof(u64));
+  memmove(ss->tgt + lo + 1u, ss->tgt + lo, (size_t)(ss->n - lo) * sizeof(u32));
+  ss->val[lo] = val;
+  ss->tgt[lo] = CT_NONE;
+  ss->n++;
+  return lo;
+}
+
+static void ct_destroy_ss(FolCt *x, u32 si) {
+  CtSs *ss = &x->ss[si];
+  free(ss->val);
+  free(ss->tgt);
+  ss->val = NULL;
+  ss->tgt = NULL;
+  ss->n = ss->cap = 0u;
+}
+
+// compressCheckOps<FN_STRUCT>.
+static void ct_compress(FolCt *x, u32 chain) {
+  x->n_todo = x->n_chf = x->n_oth = 0u;
+  if (!ct_push_u32(&x->todo, &x->n_todo, &x->cap_todo, x->op[chain].alt)) {
+    x->oom = 1u;
+    return;
+  }
+  while (x->n_todo > 0u && !x->oom) {
+    u32 o = x->todo[--x->n_todo];
+    if (x->op[o].alt != CT_NONE && !ct_push_u32(&x->todo, &x->n_todo, &x->cap_todo, x->op[o].alt)) {
+      x->oom = 1u;
+    }
+    if (x->op[o].ins == CT_FUN) {
+      if (!ct_push_u32(&x->chf, &x->n_chf, &x->cap_chf, o)) {
+        x->oom = 1u;
+      }
+    } else if (x->op[o].ins == CT_SS) {
+      u32 si = (u32)x->op[o].arg;
+      for (u32 i = 0; i < x->ss[si].n; i++) {
+        if (x->ss[si].tgt[i] != CT_NONE &&
+            !ct_push_u32(&x->todo, &x->n_todo, &x->cap_todo, x->ss[si].tgt[i])) {
+          x->oom = 1u;
+        }
+      }
+      ct_destroy_ss(x, si);
+    } else if (!ct_push_u32(&x->oth, &x->n_oth, &x->cap_oth, o)) {
+      x->oom = 1u;
+    }
+  }
+  if (x->oom || !vt_grow((void **)&x->ss, &x->cap_ss, x->n_ss + 1u, sizeof(CtSs))) {
+    x->oom = 1u;
+    return;
+  }
+  u32 land = ct_alloc(x, 1u);
+  if (land == CT_NONE) {
+    return;
+  }
+  u32 si = x->n_ss++;
+  x->ss[si] = (CtSs){ NULL, NULL, 0u, 0u, land };
+  x->op[land] = (CtOp){ si, CT_NONE, CT_NONE, 0u, CT_SS };
+  for (u32 i = 0; i < x->n_chf; i++) {
+    u32 o = x->chf[i];
+    u32 p = ct_ss_pos(x, si, x->op[o].arg, 1u);
+    if (p == CT_NONE) {
+      return;
+    }
+    x->ss[si].tgt[p] = o;
+    x->op[o].alt = CT_NONE;
+  }
+  x->op[chain].alt = land;
+  u32 prev = land;
+  while (x->n_oth > 0u) {
+    u32 o = x->oth[--x->n_oth];
+    x->op[prev].alt = o;
+    prev = o;
+  }
+  x->op[prev].alt = CT_NONE;
+}
+
+static void ct_incorporate(FolCt *x) {
+  u32 clen = x->n_code;
+  if (x->entry == CT_NONE) {
+    x->entry = ct_block(x, 0u);
+    return;
+  }
+  u32 tail_op = CT_NONE, tail_ss = CT_NONE, tail_pos = 0u, matched = 0u;
+  u32 tree = x->entry;
+  for (u32 i = 0; i < clen; i++) {
+    u32 chain = tree, funs = 0u;
+    for (;;) {
+      if (x->op[tree].ins == CT_SS) {
+        if (x->code[i].ins == CT_FUN) {
+          u32 si = (u32)x->op[tree].arg;
+          u32 p = ct_ss_pos(x, si, x->code[i].arg, 1u);
+          if (p == CT_NONE) {
+            return;
+          }
+          if (x->ss[si].tgt[p] == CT_NONE) {
+            tail_ss = si;
+            tail_pos = p;
+            matched = i;
+            goto matching_done;
+          }
+          tree = x->ss[si].tgt[p];
+          continue;
+        }
+      } else if (ct_op_eq(&x->code[i], &x->op[tree])) {
+        break;
+      }
+      if (x->op[tree].alt == CT_NONE) {
+        tail_op = tree;
+        matched = i;
+        goto matching_done;
+      }
+      tree = x->op[tree].alt;
+      if (x->op[tree].ins == CT_FUN && ++funs > 5u) {
+        ct_compress(x, chain);
+        if (x->oom) {
+          return;
+        }
+        tree = chain;
+        funs = 0u;
+      }
+    }
+    tree++;
+  }
+  matched = clen - 1u;
+  while (x->op[tree].alt != CT_NONE) {
+    tree = x->op[tree].alt;
+  }
+  tail_op = tree;
+matching_done:;
+  u32 b = ct_block(x, matched);
+  if (b == CT_NONE) {
+    return;
+  }
+  if (tail_ss != CT_NONE) {
+    x->ss[tail_ss].tgt[tail_pos] = b;
+  } else {
+    x->op[tail_op].alt = b;
+  }
+}
+
+// TermCodeTree::insert: data is the entry's number.
+static u8 fol_ct_insert(FolCt *x, Term lhs, u32 data) {
+  if (x->oom || !vt_grow((void **)&x->sop, &x->cap_sop, data + 1u, sizeof(u32))) {
+    x->oom = 1u;
+    return 0u;
+  }
+  x->n_code = x->n_vid = 0u;
+  ct_compile(x, lhs, 0u);
+  ct_code_push(x, CT_SUCCESS, data);
+  if (x->oom) {
+    return 0u;
+  }
+  if (x->entry == CT_NONE) {
+    x->entry = ct_block(x, 0u);
+  } else {
+    ct_incorporate(x);
+  }
+  return !x->oom;
+}
+
+fn u8 ct_bt_push(FolCt *x, u32 tp, u32 op, u32 fib) {
+  if (!vt_grow((void **)&x->bt, &x->cap_bt, x->n_bt + 1u, sizeof(CtBt))) {
+    x->oom = 1u;
+    return 0u;
+  }
+  x->bt[x->n_bt++] = (CtBt){ tp, op, fib };
+  return 1u;
+}
+
+// RemovingMatcher::next over a term tree: the next SUCCESS among the
+// variants of the flattened term, its op in *at.
+static u8 ct_rm_next(FolCt *x, u32 *cur, u32 *tp, u8 *fresh) {
+  if (*fresh) {
+    *fresh = 0u;
+  } else {
+    goto backtrack;
+  }
+  for (;;) {
+    {
+      const CtOp *o = &x->op[*cur];
+      if (o->alt != CT_NONE && !ct_bt_push(x, *tp, o->alt, x->n_fib)) {
+        return 0u;
+      }
+      u8 fail = 0u;
+      switch (o->ins) {
+        case CT_FAIL: {
+          fail = 1u;
+          break;
+        }
+        case CT_SUCCESS: {
+          return 1u;
+        }
+        case CT_FUN: {
+          fail = x->ft[*tp].key != o->arg;
+          *tp += fail ? 0u : 1u;
+          break;
+        }
+        case CT_AVAR: {
+          fail = x->ft[*tp].key != 0u;
+          if (!fail) {
+            x->bind[(u32)o->arg] = x->ft[*tp].var;
+            (*tp)++;
+          }
+          break;
+        }
+        case CT_CVAR: {
+          fail = x->ft[*tp].key != 0u || x->bind[(u32)o->arg] != x->ft[*tp].var;
+          *tp += fail ? 0u : 1u;
+          break;
+        }
+        case CT_SS: {
+          u32 p = x->ft[*tp].key == 0u ? CT_NONE : ct_ss_pos(x, (u32)o->arg, x->ft[*tp].key, 0u);
+          u32 t = p == CT_NONE ? CT_NONE : x->ss[(u32)o->arg].tgt[p];
+          if (t == CT_NONE) {
+            fail = 1u;
+            break;
+          }
+          *cur = t;
+          if (!ct_push_u32(&x->fib, &x->n_fib, &x->cap_fib, t)) {
+            x->oom = 1u;
+            return 0u;
+          }
+          continue;
+        }
+      }
+      if (!fail) {
+        (*cur)++;
+        continue;
+      }
+    }
+  backtrack:
+    if (x->n_bt == 0u) {
+      return 0u;
+    }
+    CtBt b = x->bt[--x->n_bt];
+    *tp = b.tp;
+    *cur = b.op;
+    x->n_fib = b.fib;
+    if (!ct_push_u32(&x->fib, &x->n_fib, &x->cap_fib, *cur)) {
+      x->oom = 1u;
+      return 0u;
+    }
+  }
+}
+
+// optimizeMemoryAfterRemoval.  Freed blocks stay in the pool unreferenced.
+static void ct_after_removal(FolCt *x, u32 op) {
+  u32 first = x->fib[--x->n_fib];
+  for (;;) {
+    while (op > first && x->op[op].alt == CT_NONE) {
+      op--;
+    }
+    if (op != first) {
+      x->op[op].ins = CT_FAIL;
+      return;
+    }
+    u32 alt = x->op[first].alt;
+    if (x->n_fib == 0u && alt != CT_NONE && x->op[alt].ins == CT_SS) {
+      x->op[first].ins = CT_FAIL;
+      return;
+    }
+    CtOp first_copy = x->op[first];
+    if (x->n_fib == 0u) {
+      x->entry = alt;
+      return;
+    }
+    u32 prev = x->fib[--x->n_fib];
+    if (x->op[prev].ins == CT_SS) {
+      if (x->op[prev].alt == first) {
+        x->op[prev].alt = alt;
+        return;
+      }
+      u32 si = (u32)x->op[prev].arg;
+      u32 p = ct_ss_pos(x, si, first_copy.arg, 0u);
+      x->ss[si].tgt[p] = alt;
+      if (alt != CT_NONE) {
+        return;
+      }
+      for (u32 i = 0; i < x->ss[si].n; i++) {
+        if (x->ss[si].tgt[i] != CT_NONE) {
+          return;
+        }
+      }
+      first = prev;
+      alt = x->op[prev].alt;
+      ct_destroy_ss(x, si);
+      prev = x->fib[--x->n_fib];
+    }
+    u32 end = prev + x->op[prev].len;
+    u32 p = prev;
+    while (x->op[p].alt != first) {
+      p++;
+    }
+    x->op[p].alt = alt;
+    if (x->op[p].ins == CT_SUCCESS) {
+      return;
+    }
+    for (u32 q = p + 1u; q != end; q++) {
+      if (x->op[q].alt != CT_NONE || x->op[q].ins == CT_SUCCESS) {
+        return;
+      }
+    }
+    first = prev;
+    op = p;
+  }
+}
+
+// TermCodeTree::remove: the entry `data` with left side lhs.
+static void fol_ct_remove(FolCt *x, Term lhs, u32 data) {
+  if (x->oom || x->entry == CT_NONE || data >= x->cap_sop) {
+    return;
+  }
+  x->n_ft = x->n_bt = x->n_fib = 0u;
+  ct_flatten(x, lhs, 0u);
+  if (x->oom || !vt_grow((void **)&x->bind, &x->cap_bind, x->n_ft + 1u, sizeof(u32)) ||
+      !ct_push_u32(&x->fib, &x->n_fib, &x->cap_fib, x->entry)) {
+    x->oom = 1u;
+    return;
+  }
+  u32 cur = x->entry, tp = 0u;
+  u8  fresh = 1u;
+  while (ct_rm_next(x, &cur, &tp, &fresh)) {
+    if ((u32)x->op[cur].arg == data) {
+      x->op[cur].ins = CT_FAIL;
+      x->op[cur].arg = 0u;
+      ct_after_removal(x, cur);
+      return;
+    }
+  }
+  x->oom = 1u;
+}
+
+// TermMatcher::init: the generalizations of t, one per fol_ct_next.
+static u8 fol_ct_begin(FolCt *x, Term t) {
+  if (x->oom || x->entry == CT_NONE) {
+    return 0u;
+  }
+  x->n_ft = x->n_bt = 0u;
+  ct_flatten(x, t, 0u);
+  if (x->oom || !vt_grow((void **)&x->bind, &x->cap_bind, x->n_ft + 1u, sizeof(u32))) {
+    x->oom = 1u;
+    return 0u;
+  }
+  x->r_op = x->entry;
+  x->r_tp = 0u;
+  x->r_fresh = 1u;
+  return 1u;
+}
+
+// Matcher::execute: the next entry, CT_NONE when there is none.
+static u32 fol_ct_next(FolCt *x) {
+  u32 cur = x->r_op, tp = x->r_tp;
+  if (x->r_fresh) {
+    x->r_fresh = 0u;
+  } else {
+    goto backtrack;
+  }
+  for (;;) {
+    {
+      const CtOp *o = &x->op[cur];
+      if (o->alt != CT_NONE && !ct_bt_push(x, tp, o->alt, 0u)) {
+        return CT_NONE;
+      }
+      u8 fail = 0u;
+      switch (o->ins) {
+        case CT_FAIL: {
+          fail = 1u;
+          break;
+        }
+        case CT_SUCCESS: {
+          x->r_op = cur;
+          x->r_tp = tp;
+          return (u32)o->arg;
+        }
+        case CT_FUN: {
+          fail = x->ft[tp].key != o->arg;
+          tp += fail ? 0u : 1u;
+          break;
+        }
+        case CT_AVAR: {
+          x->bind[(u32)o->arg] = tp;
+          tp += x->ft[tp].size;
+          break;
+        }
+        case CT_CVAR: {
+          fail = !ct_term_eq(x->ft[x->bind[(u32)o->arg]].t, x->ft[tp].t);
+          tp += fail ? 0u : x->ft[tp].size;
+          break;
+        }
+        case CT_SS: {
+          u32 p = x->ft[tp].key == 0u ? CT_NONE : ct_ss_pos(x, (u32)o->arg, x->ft[tp].key, 0u);
+          u32 t = p == CT_NONE ? CT_NONE : x->ss[(u32)o->arg].tgt[p];
+          if (t == CT_NONE) {
+            fail = 1u;
+            break;
+          }
+          cur = t;
+          continue;
+        }
+      }
+      if (!fail) {
+        cur++;
+        continue;
+      }
+    }
+  backtrack:
+    if (x->n_bt == 0u) {
+      return CT_NONE;
+    }
+    CtBt b = x->bt[--x->n_bt];
+    tp = b.tp;
+    cur = b.op;
+  }
+}
+
+static void fol_ct_free(FolCt *x) {
+  if (x == NULL) {
+    return;
+  }
+  for (u32 i = 0; i < x->n_ss; i++) {
+    ct_destroy_ss(x, i);
+  }
+  free(x->op); free(x->ss); free(x->sop); free(x->code); free(x->vid); free(x->ft);
+  free(x->bt); free(x->bind); free(x->fib); free(x->todo); free(x->chf); free(x->oth);
+  free(x);
+}

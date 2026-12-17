@@ -88,6 +88,7 @@ typedef struct FolVtS {
   VtNode *node;   u32 n_node, cap_node;
   u32    *freen;  u32 n_free, cap_free;
   u32    *svb;    u32 cap_svb, n_svb;  // insertion: special variable bindings
+  u32    *svu;    u32 cap_svu, n_svu;  // indices ever set in svb since vt_sv_init
   VtSplit *spl;   u32 n_spl, cap_spl;  // insertion: postponed splits
   u32    *wst;    u32 n_wst, cap_wst;  // insertion and removal: walk stack
   u32    *bnd[4]; u32 cap_bnd[4];      // retrieval: bindings by variable kind
@@ -97,6 +98,7 @@ typedef struct FolVtS {
   u8      oom;     // the operation gave up (vt_done)
   u8      placed;  // the insertion reached its leaf
   u8      mutation_failed; // an incomplete update may have left unlinked children
+  u8      inst;    // retrieval: the tree's variables are rigid (instances of the query)
 } FolVt;
 
 static u32 vt_grow_cap(u32 nc, u32 need, size_t sz) {
@@ -135,7 +137,7 @@ static void fol_vt_free(FolVt *x) {
     free(x->node[i].ent);
   }
   free(x->cell); free(x->slot); free(x->htab); free(x->node); free(x->freen);
-  free(x->svb); free(x->spl); free(x->wst); free(x->trail); free(x->ren);
+  free(x->svb); free(x->svu); free(x->spl); free(x->wst); free(x->trail); free(x->ren);
   free(x->ren_used);
   for (u32 k = 0; k < 4u; k++) {
     free(x->bnd[k]);
@@ -169,13 +171,20 @@ static u32 vt_cell_raw(FolVt *x, u8 kind, u32 sym, u16 n, u8 shared) {
   return c;
 }
 
+// Variables and constants differ only in a few low bits: without the
+// final mix they fill one run of the linear-probing table.
 static u32 vt_hash(u8 kind, u32 sym, u16 n, const u32 *a) {
   u64 h = 0x9E3779B97F4A7C15ull ^ ((u64)kind << 40) ^ ((u64)n << 32) ^ sym;
   for (u16 i = 0; i < n; i++) {
     h = (h ^ a[i]) * 0x100000001B3ull;
     h ^= h >> 29;
   }
-  return (u32)(h ^ (h >> 32));
+  h ^= h >> 33;
+  h *= 0xFF51AFD7ED558CCDull;
+  h ^= h >> 33;
+  h *= 0xC4CEB9FE1A85EC53ull;
+  h ^= h >> 33;
+  return (u32)h;
 }
 
 static u8 vt_rehash(FolVt *x, u32 ncap) {
@@ -567,13 +576,18 @@ static void vt_leaf_remove(FolVt *x, u32 node, u32 id, u32 lit, u32 sub) {
 // --- the binding map of an insertion or removal ----------------------
 
 static u8 vt_sv_init(FolVt *x, u32 need) {
+  u32 old = x->cap_svb;
   if (!vt_grow((void **)&x->svb, &x->cap_svb, need, sizeof(u32))) {
     x->oom = 1u;
     return 0u;
   }
-  for (u32 i = 0; i < x->cap_svb; i++) {
+  for (u32 i = old; i < x->cap_svb; i++) {
     x->svb[i] = VT_NONE;
   }
+  for (u32 i = 0; i < x->n_svu; i++) {
+    x->svb[x->svu[i]] = VT_NONE;
+  }
+  x->n_svu = 0u;
   x->n_svb = 0u;
   return 1u;
 }
@@ -590,6 +604,11 @@ static void vt_sv_set(FolVt *x, u32 v, u32 c) {
     }
   }
   if (x->svb[v] == VT_NONE) {
+    if (!vt_grow((void **)&x->svu, &x->cap_svu, x->n_svu + 1u, sizeof(u32))) {
+      x->oom = 1u;
+      return;
+    }
+    x->svu[x->n_svu++] = v;
     x->n_svb++;
   }
   x->svb[v] = c;
@@ -734,11 +753,13 @@ static void vt_insert(FolVt *x, VtTree *t, VtEnt e) {
     if (x->node[inode].kid[pos] == VT_NONE) {
       // The remaining bindings, highest variable first.
       while (x->n_svb > 0u) {
-        u32 hv = x->cap_svb;
-        while (hv > 0u && x->svb[hv - 1u] == VT_NONE) {
-          hv--;
+        u32 b = 0u;
+        for (u32 i = 0; i < x->n_svu; i++) {
+          u32 v = x->svu[i];
+          if (x->svb[v] != VT_NONE && v >= b) {
+            b = v;
+          }
         }
-        u32 b = hv - 1u;
         u32 bt = x->svb[b];
         vt_sv_del(x, b);
         u32 in2 = vt_node_new(x, term, 0u, b);
@@ -1088,13 +1109,14 @@ static u8 vt_unify(FolVt *x, u32 a, u32 b, u32 depth) {
     x->oom = 2u;
     return 0u;
   }
-  if (x->cell[a].kind != VT_FUN) {
+  u8 ka = x->cell[a].kind, kb = x->cell[b].kind;
+  if (ka != VT_FUN && !(x->inst && ka == VT_VAR)) {
     return !vt_occurs(x, a, b, 0u) && vt_bind(x, a, b);
   }
-  if (x->cell[b].kind != VT_FUN) {
+  if (kb != VT_FUN && !(x->inst && kb == VT_VAR)) {
     return !vt_occurs(x, b, a, 0u) && vt_bind(x, b, a);
   }
-  if (x->cell[a].sym != x->cell[b].sym || x->cell[a].n != x->cell[b].n) {
+  if (ka != VT_FUN || kb != VT_FUN || x->cell[a].sym != x->cell[b].sym || x->cell[a].n != x->cell[b].n) {
     return 0u;
   }
   for (u16 i = 0; i < x->cell[a].n; i++) {
@@ -1145,7 +1167,7 @@ static void vt_visit(FolVt *x, u32 node, VtHit hit, void *ctx, u32 depth) {
       vt_try_child(x, sv, x->node[node].kid[first], hit, ctx, depth);
     }
   }
-  for (u32 k = 0; k < n; k++) {
+  for (u32 k = 0; k < n && !(fun && x->inst); k++) {
     u32 child = x->node[node].kid[k];
     if (fun && !vt_is_var(x, vt_term(x, child))) {
       continue;
@@ -1214,4 +1236,14 @@ static void fol_vt_unify_term(FolVt *x, VtTree *t, Term term, VtHit hit, void *c
     vt_query(x, t, a, 2u, hit, ctx);
   }
   vt_done(x);
+}
+
+// FastInstancesIterator (SubstitutionTree_FastInst.hpp:369-560): the
+// entries whose term is an instance of the query, in the order unification
+// meets them; where the query binds a function term only the child with
+// its top is entered.
+static void fol_vt_instances_term(FolVt *x, VtTree *t, Term term, VtHit hit, void *ctx) {
+  x->inst = 1u;
+  fol_vt_unify_term(x, t, term, hit, ctx);
+  x->inst = 0u;
 }

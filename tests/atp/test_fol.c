@@ -722,6 +722,100 @@ static u8 fgj_eq(CnfState *s, Term l, Term r, u32 *id) {
 
 // Vampire's ground joinability test (Inferences/ForwardGroundJoinability.cpp):
 // every order of the variables, the equal ones included, and only older rules.
+static void test_vg_pack(void) {
+  TEST_BEGIN("fol/vgen-pack");
+  Term     x = v(0), y = v(1);
+  Term     t = pred2(L_f, pred2(L_f, x, pred1(L_d, y)), pred2(15u, y, x));
+  CnfVgen *vg = (CnfVgen *)calloc(1, sizeof(CnfVgen));
+  CHECK(vg != NULL);
+  CHECK(cnf_vg_pack(vg, t, 0u));
+  CHECK(cnf_vg_pack(vg, x, 0u));
+  CHECK(vg->n_pk == 9u);
+  u32  at = 0u;
+  Term back = cnf_vg_unpack(vg->pk, &at);
+  CHECK(at == 8u);
+  CHECK(back != t && term_eq_struct(back, t));
+  CHECK(cnf_vg_unpack(vg->pk, &at) == x && at == 9u);
+  // A term too deep to pack stays on the heap.
+  Term deep = x;
+  for (u32 i = 0; i < CNF_VG_PACK_DEPTH + 2u; i++) {
+    deep = pred1(L_d, deep);
+  }
+  CHECK(!cnf_vg_pack(vg, deep, 0u));
+  free(vg->pk);
+  free(vg);
+}
+
+// The entries of a code-tree walk, in order, CT_NONE-terminated.
+static u32 ct_walk(FolCt *x, Term t, u32 *out, u32 cap) {
+  u32 n = 0u;
+  if (fol_ct_begin(x, t)) {
+    for (u32 e = fol_ct_next(x); e != CT_NONE && n + 1u < cap; e = fol_ct_next(x)) {
+      out[n++] = e;
+    }
+  }
+  out[n] = CT_NONE;
+  return n;
+}
+
+// Vampire's term code tree (Indexing/CodeTree.cpp): an op before its
+// alternatives, the latest alternative first, the chain of more than five
+// symbol alternatives compressed, removal unlinking emptied blocks.
+static void test_ctree(void) {
+  TEST_BEGIN("fol/code-tree-order");
+  u32    got[32];
+  FolCt *x = (FolCt *)calloc(1, sizeof(FolCt));
+  x->entry = CT_NONE;
+  Term a = k(L_a), b = k(L_b), c = k(L_c);
+  CHECK(fol_ct_insert(x, pred2(L_f, v(0), v(1)), 0u));
+  CHECK(fol_ct_insert(x, pred2(L_f, a, v(0)), 1u));
+  CHECK(fol_ct_insert(x, pred2(L_f, v(3), v(3)), 2u));
+  // f(X,X) branches off at its second argument, f(a,Y) at its first: the
+  // later branch point is tried first.
+  CHECK_EQ(ct_walk(x, pred2(L_f, a, a), got, 32u), 3u);
+  CHECK(got[0] == 0u && got[1] == 2u && got[2] == 1u);
+  CHECK_EQ(ct_walk(x, pred2(L_f, b, c), got, 32u), 1u);
+  CHECK_EQ(ct_walk(x, pred2(L_f, b, b), got, 32u), 2u);
+  CHECK(got[0] == 0u && got[1] == 2u);
+  CHECK_EQ(ct_walk(x, pred1(L_d, a), got, 32u), 0u);
+  fol_ct_remove(x, pred2(L_f, v(5), v(6)), 0u);
+  CHECK_EQ(ct_walk(x, pred2(L_f, a, a), got, 32u), 2u);
+  CHECK(got[0] == 2u && got[1] == 1u);
+  fol_ct_remove(x, pred2(L_f, a, v(0)), 1u);
+  CHECK_EQ(ct_walk(x, pred2(L_f, a, a), got, 32u), 1u);
+  CHECK(got[0] == 2u);
+  CHECK_EQ(ct_walk(x, pred2(L_f, a, b), got, 32u), 0u);
+  CHECK(!x->oom);
+  fol_ct_free(x);
+
+  TEST_BEGIN("fol/code-tree-compress");
+  x = (FolCt *)calloc(1, sizeof(FolCt));
+  x->entry = CT_NONE;
+  for (u32 i = 0; i < 9u; i++) {
+    CHECK(fol_ct_insert(x, pred1(L_d, k(100u + i)), i));
+  }
+  // The eighth symbol finds six alternatives behind the first: all but the
+  // first move into one search structure.
+  CHECK_EQ(x->n_ss, 1u);
+  CHECK_EQ(x->ss[0].n, 8u);
+  CHECK(fol_ct_insert(x, pred1(L_d, v(0)), 20u));
+  for (u32 i = 0; i < 9u; i++) {
+    CHECK_EQ(ct_walk(x, pred1(L_d, k(100u + i)), got, 32u), 2u);
+    CHECK(got[0] == i && got[1] == 20u);
+  }
+  CHECK_EQ(ct_walk(x, pred1(L_d, a), got, 32u), 1u);
+  CHECK(got[0] == 20u);
+  for (u32 i = 0; i < 9u; i++) {
+    fol_ct_remove(x, pred1(L_d, k(100u + i)), i);
+    CHECK_EQ(ct_walk(x, pred1(L_d, k(100u + i)), got, 32u), 1u);
+    CHECK(got[0] == 20u);
+  }
+  CHECK(fol_ct_insert(x, pred1(L_d, k(104u)), 21u));
+  CHECK_EQ(ct_walk(x, pred1(L_d, k(104u)), got, 32u), 2u);
+  CHECK(!x->oom);
+  fol_ct_free(x);
+}
+
 static void test_fgj(void) {
   TEST_BEGIN("fol/fgj-case-split");
   u32  id, old;
@@ -1065,6 +1159,7 @@ static void test_lma(void) {
       lma_add(s, (FolLit[]){{pred1(P_P, k(L_a)), 0u}}, 1u);
       CHECK_EQ(s->vgen->nsel[0], 2u);
       cnf_vg_resolution(s, s->vgen, g, s->clauses[g]);
+      cnf_vg_flush(s, s->vgen);
       CHECK_EQ(s->n, on ? 2u : 3u);
       CHECK_EQ(s->vgen->pr != NULL && s->vgen->pr[0] != NULL, !on);
       if (!on && s->n == 3u) {
@@ -1090,6 +1185,7 @@ static void test_lma(void) {
     lma_add(s, (FolLit[]){{pred2(P_P, k(L_a), k(L_a)), 1u}}, 1u);
     CHECK_EQ(s->vgen->nsel[0], 2u);
     cnf_vg_resolution(s, s->vgen, 0u, s->clauses[0]);
+    cnf_vg_flush(s, s->vgen);
     CHECK_EQ(s->n, mode == 0u ? 2u : 4u);
     cnf_free(s);
   }
@@ -1100,6 +1196,7 @@ static void test_lma(void) {
     lma_add(s, (FolLit[]){{pred2(P_P, v(0), a), 0u}, {pred2(P_P, a, v(0)), 0u}}, 2u);
     CHECK_EQ(s->vgen->nsel[0], 2u);
     cnf_vg_factoring(s, s->vgen, 0u, s->clauses[0]);
+    cnf_vg_flush(s, s->vgen);
     CHECK_EQ(s->n, 2u);
     cnf_free(s);
   }
@@ -1112,6 +1209,7 @@ static void test_lma(void) {
                            {pred2(P_Q, v(1), b), 0u}}, 3u);
     CHECK_EQ(s->vgen->nsel[0], 3u);
     cnf_vg_factoring(s, s->vgen, 0u, s->clauses[0]);
+    cnf_vg_flush(s, s->vgen);
     CHECK_EQ(s->n, on ? 1u : 2u);
     cnf_free(s);
     s = lma_state(on);
@@ -1119,6 +1217,7 @@ static void test_lma(void) {
     lma_add(s, (FolLit[]){{pred2(0u, fx, fa), 1u}, {pred2(0u, gy, c), 1u}}, 2u);
     CHECK_EQ(s->vgen->nsel[0], 2u);
     cnf_vg_eq_resolution(s, s->vgen, 0u, s->clauses[0]);
+    cnf_vg_flush(s, s->vgen);
     CHECK_EQ(s->n, on ? 1u : 2u);
     cnf_free(s);
     s = lma_state(on);
@@ -1127,6 +1226,7 @@ static void test_lma(void) {
                            {pred2(0u, gy, pred2(15u, a, a)), 0u}}, 3u);
     CHECK_EQ(s->vgen->nsel[0], 3u);
     cnf_vg_eq_factoring(s, s->vgen, 0u, s->clauses[0]);
+    cnf_vg_flush(s, s->vgen);
     CHECK_EQ(s->n, on ? 1u : 3u);
     cnf_free(s);
   }
@@ -1164,6 +1264,7 @@ static void test_lma(void) {
     CHECK_EQ(s->vgen->ord[0][1], 2u);
     u32 es = kbo_eq(term_ctr_at(s->clauses[1]->lits[0].atom, 0), a) ? 0u : 1u;
     cnf_vg_perform(s, s->vgen, 0u, s->clauses[0], 1u, a, 1u, s->clauses[1], 0u, es, 1u);
+    cnf_vg_flush(s, s->vgen);
     CHECK_EQ(s->n, selected ? 2u : 3u);
     cnf_free(s);
   }
@@ -1177,6 +1278,7 @@ static void test_lma(void) {
     lma_add(s, (FolLit[]){{pred2(0u, a, b), 0u}}, 1u);
     u32 es = kbo_eq(term_ctr_at(s->clauses[1]->lits[0].atom, 0), a) ? 0u : 1u;
     cnf_vg_perform(s, s->vgen, 0u, s->clauses[0], 0u, a, 1u, s->clauses[1], 0u, es, mode & 1u);
+    cnf_vg_flush(s, s->vgen);
     CHECK_EQ(s->n, mode == 1u ? 2u : 3u);
     cnf_free(s);
   }
@@ -1188,6 +1290,7 @@ static void test_lma(void) {
     lma_add(s, (FolLit[]){{pred2(0u, fx, b), 0u}, {pred2(0u, fa, b), 0u}}, 2u);
     u32 es = kbo_eq(term_ctr_at(s->clauses[1]->lits[0].atom, 0), fx) ? 0u : 1u;
     cnf_vg_perform(s, s->vgen, 0u, s->clauses[0], 0u, fa, 1u, s->clauses[1], 0u, es, 1u);
+    cnf_vg_flush(s, s->vgen);
     CHECK_EQ(s->n, on ? 2u : 3u);
     cnf_free(s);
   }
@@ -6824,6 +6927,17 @@ int main(void) {
     g.n = 0u;
     fol_vt_unify_term(vt, &tr, v(1), vt_got_hit, &g);
     CHECK_EQ(g.n, 9u);
+    // Instances (backward demodulation): f(X) has the seven f(a) and f(Y),
+    // f(a) only the seven; f(Y) is no instance of f(a).
+    g.n = 0u;
+    fol_vt_instances_term(vt, &tr, pred1(L_f, v(7)), vt_got_hit, &g);
+    CHECK_EQ(g.n, 8u);
+    g.n = 0u;
+    fol_vt_instances_term(vt, &tr, fa, vt_got_hit, &g);
+    CHECK_EQ(g.n, 7u);
+    for (u32 i = 0; i < g.n; i++) {
+      CHECK(g.got[i] != 3u);
+    }
     g.n = 0u;
     fol_vt_unify_term(vt, &tr, pred1(L_f, k(L_b)), vt_got_hit, &g);
     CHECK_EQ(g.n, 1u);
@@ -6836,6 +6950,8 @@ int main(void) {
   test_ordering_record();
   test_lma();
   test_fgj();
+  test_vg_pack();
+  test_ctree();
 
   TEST_BEGIN("fol/vgen-entry-subsumption");
   {
@@ -6992,6 +7108,7 @@ int main(void) {
     g->lits[1] = (FolLit){ .atom = term_new_ctr(P_Q3, s3, 3), .sign = 0 };
     CHECK_EQ(cnf_add_clause(s, g), 7);
     CHECK_EQ(cnf_step(s), ATP_RUNNING);
+    // Built in this order and numbered so, then stored from the last back.
     u32 want[7] = { 2u, 4u, 5u, 6u, 1u, 3u, 0u };
     CHECK_EQ(s->n, 15u);
     for (u32 i = 0; i < 7u && 8u + i < s->n; i++) {
@@ -7000,10 +7117,10 @@ int main(void) {
       u8 has = 0u;
       for (u32 j = 0; r != NULL && j < r->n_lits; j++) {
         Term a = r->lits[j].atom;
-        has |= (term_tag(a) == TAG_CTR && term_ext(a) == P_R0 + want[i]);
+        has |= (term_tag(a) == TAG_CTR && term_ext(a) == P_R0 + want[6u - i]);
       }
       CHECK(has);
-      CHECK_EQ(s->vgen->num[8u + i], ((u64)1u << 40) | (u64)(i + 1u));
+      CHECK_EQ(s->vgen->num[8u + i], ((u64)1u << 40) | (u64)(7u - i));
     }
     cnf_free(s);
   }

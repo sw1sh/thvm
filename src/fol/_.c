@@ -967,6 +967,7 @@ fn FolClause *fol_demodulate(const FolClause *eq_clause, const FolClause *target
 // The partner order of Vampire's generating indices, for the clausal
 // engine's Vampire mode (src/fol/vgen.c).
 #include "vtree.c"
+#include "ctree.c"
 #include "dtree.c"
 #include "tod.c"
 

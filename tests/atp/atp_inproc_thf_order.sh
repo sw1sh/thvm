@@ -38,11 +38,14 @@ done
 grep -q 'inference(factoring,' "$stage/01.proof"
 grep -q 'THF AVATAR witness matched: f11_sk' "$stage/20.check"
 grep -q 'THF AVATAR witness matched: f1_sk' "$stage/20.check"
-reject 01 side '/^cnf(p34,/s/ | ~esti(n_1,X0)//'
-reject 01 wrong_factor '/^cnf(p34,/s/esti(sk0(X0),X0)/esti(n_1,X0)/'
-reject 01 alias '/^cnf(p34,/s/~esti(n_1,X0)/~esti(n_1,Y)/'
-reject 01 wrong_parent '/^cnf(p34,/s/\[c2\]/[c3]/'
-reject 01 unknown '/^cnf(p34,/s/inference(factoring,/inference(unsupported_factoring,/'
+reject 01 side '/^cnf(p33,/s/ | ~esti(n_1,X0)//'
+reject 01 wrong_factor '/^cnf(p33,/s/esti(sk0(X0),X0)/esti(n_1,X0)/'
+reject 01 alias '/^cnf(p33,/s/~esti(n_1,X0)/~esti(n_1,Y)/'
+reject 01 wrong_parent '/^cnf(p33,/s/\[c2\]/[c3]/'
+reject 01 unknown '/^cnf(p33,/s/inference(factoring,/inference(unsupported_factoring,/'
+reject 01 eq_tag '/^fof(f20,/s/= eq_nat_o(X1)/= not_nat_o(X1)/'
+reject 01 self_superposition '/^cnf(p51,/s/tag_nat(X0) = tag_nat(X1)/tag_nat(X0) = tag_nat(X2)/'
+reject 01 split_disjunct '/^fof(sdef36,/s/tag_nat(X0) = x/tag_nat(X0) = n_1/'
 reject 20 constant '/^fof(f6,/s/k_nat_o(ff)/k_nat_o(tt)/'
 reject 20 constant_sign '/^fof(f6,/s/~ (app_nat_o/(app_nat_o/'
 reject 20 constant_name '/^fof(f6,/s/\[k_nat_o\]/[other]/'
@@ -56,8 +59,8 @@ reject 20 duplicate '/^fof(f11_sk,/s/\[sk1\]/[sk0]/'
 reject 20 component '/^cnf(p5558,/s/\[sdef93\]/[sdef91]/'
 reject 20 missing '/^cnf(p5558,/s/ | ~spl93//'
 
-# The combined order misses two short branches until their fresh guarded
-# units are followed immediately. Compare the disabled and absent settings.
+# Following fresh guarded units immediately changes the order of the
+# combined search; the disabled and absent settings search alike.
 export THVM_TPTP_LANE=vamp-n10 THVM_ATP_THF_COMPREHENSION=1 THVM_FOL_VQ=2 THVM_FOL_VGEN=1
 for mode in default off follow; do
   case $mode in
@@ -70,22 +73,22 @@ for mode in default off follow; do
   grep -E '^\[(TP|TN|TG)\]' "$stage/$mode.trace" > "$stage/$mode.search"
 done
 cmp "$stage/default.search" "$stage/off.search"
-grep -q ' steps 1000 r=0' "$stage/default.trace"
+grep -q '^% SZS status Theorem ' "$stage/default.out"
 grep -q '^% SZS status Theorem ' "$stage/follow.out"
-grep -q 'guarded-unit: id:3801 side:59 lits:0' "$stage/follow.trace"
-grep -q 'guarded-unit: id:3841 side:37 lits:1' "$stage/follow.trace"
+grep -q 'guarded-unit: id:3912 side:49 lits:0' "$stage/follow.trace"
+grep -q 'guarded-unit: id:3934 side:44 lits:1' "$stage/follow.trace"
 sed -n '/^% SZS output start Proof for input$/,/^% SZS output end Proof for input$/p' "$stage/follow.out" > "$stage/follow.proof"
-grep -Fq '[p3801, p59]' "$stage/follow.proof"
-grep -Fq '[p3841, p37]' "$stage/follow.proof"
+grep -Fq '[p3912, p49]' "$stage/follow.proof"
+grep -Fq '[p3934, p44]' "$stage/follow.proof"
 check follow VerifiedGood
-reject follow missing_guard '/^cnf(p3818,/s/ | ~spl45//'
-reject follow added_guard '/^cnf(p3818,/s/~spl45/~spl45 | ~spl46/'
-reject follow wrong_guard '/^cnf(p3842_f0,/s/~spl46/~spl45/'
-reject follow wrong_unit '/^cnf(p3818,/s/p59/p37/'
-reject follow wrong_side '/^cnf(p3842_f0,/s/p37/p59/'
-reject follow false_kind '/^cnf(p3842_f0,/s/resolution/superposition/'
-reject follow wrong_branch '/^cnf(p3844,/s/sdef46/sdef45/'
-reject follow lost_parent '/^cnf(sat_ref,/s/, sct14//'
-reject follow dropped_literal '/^cnf(p59,/s/(X0),X0/(X0),n_1/'
-reject follow second_guard '/^cnf(p4378,/s/ | ~spl52//'
-reject follow false_pivot '/^cnf(p4082,/s/x != x/n_1 != x/'
+reject follow missing_guard '/^cnf(p3918,/s/ | ~spl51//'
+reject follow added_guard '/^cnf(p3918,/s/~spl51/~spl51 | ~spl52/'
+reject follow wrong_guard '/^cnf(p3935_f0,/s/~spl52/~spl51/'
+reject follow wrong_unit '/^cnf(p3918,/s/p49/p44/'
+reject follow wrong_side '/^cnf(p3935_f0,/s/p44/p49/'
+reject follow false_kind '/^cnf(p3935_f0,/s/resolution/superposition/'
+reject follow wrong_branch '/^cnf(p3937,/s/sdef52/sdef51/'
+reject follow lost_parent '/^cnf(sat_ref,/s/, sct12//'
+reject follow dropped_literal '/^cnf(p49,/s/(X0),X0/(X0),n_1/'
+reject follow second_guard '/^cnf(p4777,/s/ | ~spl61//'
+reject follow false_pivot '/^cnf(p4245,/s/x != x/n_1 != x/'

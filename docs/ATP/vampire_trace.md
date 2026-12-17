@@ -541,6 +541,8 @@ and argument buckets (Vampire's `DemodulationLHSIndex`,
 `Indexing/TermIndex.cpp:215-250`). The lowest matching slot still
 wins, so the answer does not depend on the order in which the tree
 returns candidates. `THVM_FOL_DEMOD_TREE=0` restores the buckets.
+Under `THVM_FOL_VGEN` the order matters, and forward demodulation asks
+Vampire's code tree instead (see the generation order below).
 
 ## Ordering checks of unorientable rules
 
@@ -1125,12 +1127,72 @@ inferences as Vampire 5.0.1 does (`src/fol/vgen.c`):
 
 - Numbers. A clause gets Vampire's number when it is built
   (`Kernel/Clause.cpp`), and the passive queues break their last tie by
-  it, so equal keys activate in Vampire's order. Vampire simplifies a
-  given's conclusions only after building them all, last first
-  (`SaturationAlgorithm::newClausesToUnprocessed`), so a conclusion that
-  forward simplification replaces is numbered after every conclusion of
-  its activation, in reverse order; the engine keeps the key
-  (activation, replaced, index) that orders clauses the same way.
+  it, so equal keys activate in Vampire's order. A given's conclusions
+  are numbered as its rules build them, and every clause a
+  simplification builds takes the next number at that moment.
+- Conclusion order. Vampire simplifies a given's conclusions only after
+  building them all, the last one first (`SaturationAlgorithm::activate`
+  and `newClausesToUnprocessed`,
+  `Saturation/SaturationAlgorithm.cpp:805-836,1097-1172`). The engine
+  does the same: the conclusions wait until the given's rules are done,
+  packed off the heap so that the ones it then drops free their cells,
+  and are simplified from the last one back. Under Otter and LRS a
+  retained conclusion simplifies at once (`Saturation/Otter.cpp:46-69`),
+  so this order decides which of two conclusions rewrites the other. On
+  GRP718-1 the given `mult(i(X0),mult(X0,X1)) = X1` yields
+  `ld(X1,X0) = mult(i(X1),X0)` and then `mult(i(unit),X0) = X0`. Taken
+  first to last, the first rewrites the second to a tautology; taken
+  last first, the second is retained and is Vampire's 16th given clause
+  (`tests/atp/atp_inproc_conclusion_order.sh`).
+- Replaced conclusions. A conclusion that forward simplification
+  replaces goes back to the end of Vampire's queue as its replacement
+  (`SaturationAlgorithm::forwardSimplify`,
+  `Saturation/SaturationAlgorithm.cpp:906-1036`) and is simplified again
+  when its turn comes, after every conclusion retained meanwhile. The
+  engine does the same, one rewrite a turn: the replacement takes the
+  next number and the end of the queue, and only the last clause in the
+  queue takes all its rewrites at once, since nothing could move before
+  them. The backward replacements a retained clause makes take the same
+  way, the last one built first, and a stored replacement simplifies
+  backward in its own turn (`Saturation/Otter.cpp:64-69`). On COL006-5 under `ueq-vamp-cmin`, which runs
+  without backward demodulation, the 15th given clause yields
+  `apply(apply(apply(apply(s,s),X0),X2),X1) = ...` and, later, an
+  instance of it with `strong_fixed_point` for `X0`, the replacement of
+  a longer conclusion. Simplified at once the instance is stored before
+  the general clause is retained and is the 16th given clause; on its
+  second turn the general clause rewrites it to a tautology, as in
+  Vampire (`tests/atp/atp_inproc_ueq_follow.sh` proves the problem by
+  that lane).
+- Forward demodulation. Vampire rewrites one term a step: the first,
+  taking a term before its arguments and the last argument first, that
+  a unit rewrites, at all its occurrences in that literal
+  (`Inferences/ForwardDemodulation.cpp:90-215`). Of the units that
+  rewrite the term, the first that its `DemodulationLHSIndex` returns
+  and the ordering admits wins. That index is a term code tree
+  (`Indexing/CodeTree.cpp`, `Indexing/TermCodeTree.cpp`), ported as
+  `src/fol/ctree.c`: a left side compiles to its symbols in preorder, a
+  new one hangs its first differing op at the end of an alternative
+  chain, a chain of more than five symbol alternatives moves them into
+  a search structure, and retrieval tries an op before its
+  alternatives, the latest alternative first. So the unit that wins is
+  neither the oldest nor the newest in general; on GRP729-1 the engine
+  took the oldest of two units at given 137, where Vampire's tree
+  returned the newer.
+- Backward demodulation. The clauses a retained unit rewrites come in
+  the order Vampire's `DemodulationSubtermIndex` returns instances of
+  its left side (`Indexing/TermIndex.cpp:78-116`,
+  `Inferences/BackwardDemodulation.cpp:60-200`), from a substitution
+  tree (`src/fol/vtree.c`) whose variables are rigid for the query.
+  The index holds the passive clauses too under Otter and LRS, and a
+  retained clause enters it only after its own backward rewrites.
+- Goal inheritance. A clause a simplification builds is derived from
+  the goal when either premise is (`Inference::init2`,
+  `Kernel/Inference.cpp:314-330`), so a goal unit that rewrites a
+  clause makes the result a goal clause, which `nwc` then weighs
+  without the non-goal factor. A queued clause keeps the goal bits of
+  every unit that rewrote it in its earlier turns. On REL033-3 a
+  rewrite by a goal unit at given 412 otherwise left a clause weighed
+  as non-goal and selected later than in Vampire.
 - Literal order. Activation reorders the given's literals as Vampire's
   selector leaves them, selected first; the given then enters the indices
   before its inferences run (`Saturation/SaturationAlgorithm.cpp`,
@@ -1254,10 +1316,6 @@ behind it, is the list of what trace-level parity still needs:
     the age of their shared terms; the engine keeps a registry of the
     terms it has built, in its own order, so a disequality between two
     fresh terms can come out reversed (BOO020-1).
-  - Replacement chains. A conclusion simplified in several steps takes
-    one number per step in Vampire, interleaved round by round with the
-    other conclusions' steps; the engine numbers it once, in the first
-    round.
   - Variable numbers under `prc=on`. Vampire applies the unifier to a
     recorded clause's variables in hash-map order before building a
     superposition, which shifts the conclusion's variable numbers; the

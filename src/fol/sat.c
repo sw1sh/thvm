@@ -212,11 +212,22 @@ static void cnf_trace_new(const CnfState *s, const FolClause *c, FolInference ru
 static void cnf_vgen_free(CnfState *s);
 static u8   cnf_vgen_older(const CnfState *s, u32 a, u32 b);
 static u8   cnf_vgen_consider_raw(CnfState *s);
+static u8   cnf_vgen_turn(CnfState *s);
+static u8   cnf_vgen_step(CnfState *s, FolClause *c, FolClause *d, u32 unit);
+static void cnf_vgen_fd_restore(CnfState *s, FolClause *c);
+static u8   cnf_vgen_bdem_queue(CnfState *s, FolClause *d, u32 rule_id, u32 target, u32 asum,
+                                u8 is_sub, u64 mark, u64 gc_snap, u64 kbo_snap);
+static u8   cnf_vgen_bdem(CnfState *s, u32 new_id, u32 dirs, const Term lhs[2], const Term rhs[2]);
 static u8   cnf_vgen_subsumed(CnfState *s, const FolClause *c, u32 asum);
 static void cnf_vgen_on_add(CnfState *s, u32 id);
 static void cnf_vgen_on_retire(CnfState *s, u32 id);
+static void cnf_vgen_ct_insert(CnfState *s, u32 slot);
+static FolCt *cnf_vgen_ct(const CnfState *s);
+static void cnf_vgen_goal_add(CnfState *s, u32 unit);
+static u8   cnf_vgen_turning(const CnfState *s);
 static void cnf_vgen_activate(CnfState *s, u32 id);
 static void cnf_vgen_entry(CnfState *s);
+static u8   cnf_vgen_waiting(const CnfState *s, u32 id);
 static const u8 *cnf_vgen_order(const CnfState *s, u32 id, u32 *nsel);
 static u8  cnf_aset_subset(const CnfState *s, u32 x, u32 y);
 static const u32 *cnf_aset_list(const CnfState *s, u32 id, u32 *n);
@@ -3497,6 +3508,9 @@ static u8 cnf_given_split(CnfState *s, u32 given_id);
 // the age hand-off in cnf_add_clause_traced.
 static i32 cnf_store_new(CnfState *s, FolClause *c, FolInference rule,
                          u32 parent_a, u32 parent_b, u8 goal_force) {
+  // goal_next already holds the goal bits a queued turn carries (cnf_vg_turn).
+  u8 goal_carried = (s != NULL && cnf_vgen_turning(s)) ? s->goal_next : 0u;
+  goal_force |= goal_carried;
   if (s == NULL || c == NULL || cnf_reject_vars(s, c)) {
     g_cnf_age_of = FOL_NO_PARENT;
     return -1;
@@ -3525,7 +3539,7 @@ static i32 cnf_store_new(CnfState *s, FolClause *c, FolInference rule,
   // twin cannot rise past its stale self.
   s->goal_next = goal_force;
   i32 id = cnf_add_clause_traced(s, c, rule, parent_a, parent_b);
-  s->goal_next = 0u;
+  s->goal_next = goal_carried;
   return id;
 }
 
@@ -5739,32 +5753,14 @@ static u32 cnf_demod_find_in_bucket(const CnfState *s, u64 key, u64 mask,
 // EXACT old fixpoint trajectory -- only the per-round search for
 // "which rule wins" gets cheaper.  Past an armed deadline
 // (cnf_late_tick) the scan stops where it is.
-static u32 cnf_demod_find_at_d(const CnfState *s, Term term,
-                               const FolClause *c, u32 asum,
-                               u32 bound, u64 *mask_out,
-                               const CnfDemodTop *top, u8 allow_nonsub,
-                               u32 depth) {
-  u32 best = bound;
-  u64 mask = 0ull;
-  if (depth >= CNF_TERM_MAX_DEPTH) {
-    if (mask_out != NULL) *mask_out = ~0ull;
-    return best;
-  }
-  if (cnf_late_tick()) {
-    if (mask_out != NULL) *mask_out = 0ull;
-    return best;
-  }
+// The lowest slot below `best` whose rule rewrites `term` at its root;
+// `mask` covers the labels of the whole term.
+static u32 cnf_demod_find_root(const CnfState *s, Term term, u64 mask,
+                               const FolClause *c, u32 asum, u32 best,
+                               const CnfDemodTop *top, u8 allow_nonsub) {
   if (term_tag(term) == TAG_CTR) {
     u32 label = term_ext(term);
-    mask = cnf_demod_label_bit(label);
     u32 n = term_ctr_n(term);
-    for (u32 i = 0; i < n; i++) {
-      u64 child_mask = 0ull;
-      best = cnf_demod_find_at_d(s, term_ctr_at(term, i), c, asum,
-                                 best, &child_mask, NULL, allow_nonsub,
-                                 depth + 1u);
-      mask |= child_mask;
-    }
     u8 rooted = cnf_demod_root_maybe(s, label);
     // The lowest slot wins, so the order of the tree's answers does not matter.
     if (rooted && s->demod_dt_on && s->demod_dt != NULL && fol_dt_begin(s->demod_dt, s->n_ueq)) {
@@ -5804,6 +5800,36 @@ static u32 cnf_demod_find_at_d(const CnfState *s, Term term,
       break;
     }
   }
+  return best;
+}
+
+static u32 cnf_demod_find_at_d(const CnfState *s, Term term,
+                               const FolClause *c, u32 asum,
+                               u32 bound, u64 *mask_out,
+                               const CnfDemodTop *top, u8 allow_nonsub,
+                               u32 depth) {
+  u32 best = bound;
+  u64 mask = 0ull;
+  if (depth >= CNF_TERM_MAX_DEPTH) {
+    if (mask_out != NULL) *mask_out = ~0ull;
+    return best;
+  }
+  if (cnf_late_tick()) {
+    if (mask_out != NULL) *mask_out = 0ull;
+    return best;
+  }
+  if (term_tag(term) == TAG_CTR) {
+    mask = cnf_demod_label_bit(term_ext(term));
+    u32 n = term_ctr_n(term);
+    for (u32 i = 0; i < n; i++) {
+      u64 child_mask = 0ull;
+      best = cnf_demod_find_at_d(s, term_ctr_at(term, i), c, asum,
+                                 best, &child_mask, NULL, allow_nonsub,
+                                 depth + 1u);
+      mask |= child_mask;
+    }
+  }
+  best = cnf_demod_find_root(s, term, mask, c, asum, best, top, allow_nonsub);
   if (mask_out != NULL) *mask_out = mask;
   return best;
 }
@@ -5847,17 +5873,159 @@ static u32 cnf_demod_pick(const CnfState *s, const FolClause *c, u32 asum, u8 ns
 // check, demodulation can in principle loop on cyclic rule pairs;
 // with one set, well-foundedness makes the budget cap untouched.
 #define CNF_DEMOD_BUDGET 16u
+#define CNF_VSTEP_BUDGET 256u
 
-static void cnf_forward_demod(CnfState *s, FolClause **pc,
-                              u32 asum) {
+static Term cnf_term_replace(Term t, Term from, Term to, u32 depth);
+static void cnf_vgen_norm_lits(CnfState *s, FolClause *c);
+
+// Vampire's forward demodulation rewrites one term a call: the first, in
+// its walk of the literals, that a unit rewrites, at all its occurrences
+// in that literal (ForwardDemodulation::perform,
+// Inferences/ForwardDemodulation.cpp:90-215).  The walk takes a term
+// before its arguments and the last argument first
+// (NonVariableNonTypeIterator::next, Kernel/TermIterators.cpp:236-279);
+// among the units that rewrite a term the first in the code tree's order
+// wins (src/fol/ctree.c), else the oldest.  1: *found, a term
+// of literal li, is rewritten by the unit in slot *slot.
+static u8 cnf_vstep_find(const CnfState *s, const FolClause *c, u32 li, u32 asum, u32 *slot,
+                         Term *found) {
+  Term a = c->lits[li].atom;
+  if (term_tag(a) != TAG_CTR) {
+    return 0u;
+  }
+  u8    tops = cnf_demod_checks_top(s, c->lits[li]);
+  Term  buf[64];
+  Term *stk = buf;
+  u32   cap = 64u, n = 0u;
+  u8    hit = 0u;
+  for (u32 k = 0; k < term_ctr_n(a) && k < 64u; k++) {
+    stk[n++] = term_ctr_at(a, k);
+  }
+  // The sides are the first n_sides pops: nothing is pushed over them
+  // before they are taken.
+  u32 n_sides = tops ? n : 0u;
+  while (n > 0u && !hit && !cnf_late_tick()) {
+    u32  at = --n;
+    Term t = stk[at];
+    u8   side = (at < n_sides);
+    n_sides = side ? at : n_sides;
+    if (term_tag(t) != TAG_CTR) {
+      continue;
+    }
+    CnfDemodTop top = { li, side ? term_ctr_at(a, 1u - at) : t };
+    u32 best = ~0u;
+    FolCt *ct = cnf_vgen_ct(s);
+    if (ct != NULL && fol_ct_begin(ct, t)) {
+      for (u32 k = fol_ct_next(ct); k != CT_NONE; k = fol_ct_next(ct)) {
+        if (cnf_demod_candidate_ok(s, k, c, asum, t, side ? &top : NULL, 0u)) {
+          best = k;
+          break;
+        }
+      }
+    } else if (ct == NULL || ct->oom) {
+      best = cnf_demod_find_root(s, t, cnf_demod_term_mask(t), c, asum, ~0u,
+                                 side ? &top : NULL, 0u);
+    }
+    if (best != ~0u) {
+      *slot = best;
+      *found = t;
+      hit = 1u;
+      break;
+    }
+    u32 m = term_ctr_n(t);
+    if (n + m > cap) {
+      u32   nc = (n + m) * 2u;
+      Term *ns = (Term *)malloc((size_t)nc * sizeof(Term));
+      if (ns == NULL) {
+        fol_lost(FOL_LOST_ALLOC);
+        break;
+      }
+      memcpy(ns, stk, (size_t)n * sizeof(Term));
+      if (stk != buf) {
+        free(stk);
+      }
+      stk = ns;
+      cap = nc;
+    }
+    for (u32 k = 0; k < m; k++) {
+      stk[n++] = term_ctr_at(t, k);
+    }
+  }
+  if (stk != buf) {
+    free(stk);
+  }
+  return hit;
+}
+
+// One step of Vampire's forward demodulation on c: the rewritten clause,
+// its rule's slot in *slot, or NULL.
+static FolClause *cnf_vstep(CnfState *s, const FolClause *c, u32 asum, u32 *slot) {
+  for (u32 li = 0; li < c->n_lits; li++) {
+    Term a = c->lits[li].atom;
+    if (s->doe && !fol_atom_is_eq(a)) {
+      continue;
+    }
+    u64  mark = HEAP_NEXT, gc_snap = gc_count(), kbo_snap = cnf_kbo_call_count();
+    Term t = 0u;
+    u8   any = cnf_vstep_find(s, c, li, asum, slot, &t);
+    cnf_reclaim(mark, gc_snap, kbo_snap);
+    if (g_cnf_late) {
+      return NULL;
+    }
+    if (!any) {
+      continue;
+    }
+    cnf_rw_rule(s, *slot);
+    Term hit = cnf_rewrite_try_at(s, t, s->ueq_lhs[*slot], s->ueq_rhs[*slot]);
+    cnf_rw_rule_end();
+    FolClause *d = (hit != t) ? fol_clause_new(c->n_lits) : NULL;
+    if (d == NULL) {
+      return NULL;
+    }
+    for (u32 k = 0; k < c->n_lits; k++) {
+      d->lits[k] = c->lits[k];
+    }
+    d->lits[li].atom = cnf_term_replace(a, t, hit, 0u);
+    fol_clause_canon_vars(d);
+    cnf_vgen_norm_lits(s, d);
+    return d;
+  }
+  return NULL;
+}
+
+static u32 cnf_forward_demod(CnfState *s, FolClause **pc,
+                             u32 asum) {
   if (s->retain_dead) {
     // A previous conclusion's steps never reached the store (dropped
-    // as redundant): discard them.
+    // as redundant): discard them.  A queued clause's earlier turns
+    // took steps of its own.
     cnf_fd_clear_pending(s);
+    if (pc != NULL) {
+      cnf_vgen_fd_restore(s, *pc);
+    }
   }
-  if (pc == NULL || *pc == NULL) return;
+  if (pc == NULL || *pc == NULL) return 0u;
   FolClause *c = *pc;
-  for (u32 iter = 0; iter < CNF_DEMOD_BUDGET; iter++) {
+  u32 steps = 0u;
+  u32 budget = (s->vgen != NULL) ? CNF_VSTEP_BUDGET : CNF_DEMOD_BUDGET;
+  for (u32 iter = 0; iter < budget; iter++) {
+    if (s->vgen != NULL) {
+      u32        best = ~0u;
+      FolClause *d = cnf_vstep(s, c, asum, &best);
+      if (d == NULL) {
+        break;
+      }
+      cnf_trace_new(s, d, FOL_INF_DEMOD, s->ueq[best], FOL_NO_PARENT, FOL_NO_PARENT);
+      cnf_vgen_goal_add(s, s->ueq[best]);
+      if (s->retain_dead) {
+        cnf_fd_pend_push(s, c, s->ueq[best]);
+      } else {
+        fol_clause_free(c);
+      }
+      c = d;
+      steps++;
+      continue;
+    }
     u64 mark = HEAP_NEXT, gc_snap = gc_count(), kbo_snap = cnf_kbo_call_count();
     u32 best = cnf_demod_pick(s, c, asum, 0u);
     if (g_cnf_late) {
@@ -5881,12 +6049,14 @@ static void cnf_forward_demod(CnfState *s, FolClause **pc,
     if (s->retain_dead) cnf_fd_pend_push(s, c, s->ueq[best]);
     else fol_clause_free(c);
     c = d;
+    steps++;
     // An unorientable rule's RHS can inject renamed-range variable
     // ids; keep the working clause canonical.
     fol_clause_canon_vars(c);
   }
   *pc = c;
   if (s->retain_dead && s->fd_pend.n > 0u) s->fd_pend_final = c;
+  return steps;
 }
 
 // Forward ground joinability (Vampire fgj=on): check if a positive equality
@@ -6621,6 +6791,69 @@ static u8 cnf_demod_arith(CnfState *s, u32 rid) {
   return 1u;
 }
 
+static Term cnf_term_replace(Term t, Term from, Term to, u32 depth) {
+  if (kbo_eq(t, from)) {
+    return to;
+  }
+  if (term_tag(t) != TAG_CTR || term_ctr_n(t) == 0u || depth >= CNF_TERM_MAX_DEPTH) {
+    return t;
+  }
+  u32   n = term_ctr_n(t);
+  Term  stk[REWRITE_MAX_ARITY];
+  Term *kids = term_kids_buf(stk, n);
+  u8    changed = 0u;
+  for (u32 i = 0; i < n; i++) {
+    Term orig = term_ctr_at(t, i);
+    kids[i] = cnf_term_replace(orig, from, to, depth + 1u);
+    changed |= (u8)(kids[i] != orig);
+  }
+  Term r = changed ? term_new_ctr(term_ext(t), kids, n) : t;
+  term_kids_release(kids, stk);
+  return r;
+}
+
+// A queued clause's turn while others wait behind it: one rewrite
+// (cnf_vstep), and the result goes back to the queue (cnf_vgen_step).
+// 1 when c went there; 0 when no rewrite applies and c stays.
+static u8 cnf_turn_step(CnfState *s, FolClause *c, u32 asum) {
+  u32        best = ~0u;
+  FolClause *d = cnf_vstep(s, c, asum, &best);
+  if (d == NULL) {
+    if (s->retain_dead) {
+      cnf_fd_clear_pending(s);
+      cnf_vgen_fd_restore(s, c);
+    }
+    return 0u;
+  }
+  cnf_trace_new(s, d, FOL_INF_DEMOD, s->ueq[best], FOL_NO_PARENT, FOL_NO_PARENT);
+  if (!cnf_vgen_step(s, c, d, s->ueq[best])) {
+    fol_lost(FOL_LOST_ALLOC);
+  }
+  return 1u;
+}
+
+// Under THVM_FOL_VGEN a replacement with a literal t != t loses it, as
+// Vampire's forward simplification of every new clause does
+// (TrivialInequalitiesRemovalISE, Inferences/InferenceEngine.cpp): the
+// shorter clause replaces rid.
+static u32 cnf_find_trivial_ineq(const FolClause *c);
+static FolClause *cnf_drop_lit_copy(const FolClause *c, u32 drop);
+
+static void cnf_demod_reflex(CnfState *s, u32 rid) {
+  FolClause *c = s->clauses[rid];
+  u32        ti = (c != NULL) ? cnf_find_trivial_ineq(c) : FOL_MAX_LITS;
+  if (ti == FOL_MAX_LITS) {
+    return;
+  }
+  FolClause *d = cnf_drop_lit_copy(c, ti);
+  if (d == NULL) {
+    return;
+  }
+  s->cpicked[rid] = 1u;
+  cnf_retire(s, rid);
+  cnf_consider(s, d, FOL_INF_REFLEX, rid, FOL_NO_PARENT);
+}
+
 // Backward demodulation: when a fresh unit positive equality lands,
 // re-normalize every existing clause through it.  Modified clauses
 // take a fresh id (the old slot gets NULLed + deferred-free); the
@@ -6629,24 +6862,111 @@ static u8 cnf_demod_arith(CnfState *s, u32 rid) {
 // The caller snapshots s->n so demodulated derivatives are not revisited.
 // Mode 2 runs forward demodulation on the replacement before storage.
 // Arithmetic evaluation still follows storage to keep its own proof step.
+#define CNF_BDEM_DROPPED (-1)
+#define CNF_BDEM_EMPTY   (-2)
+
+// Store d, the simplified replacement of clause i by the equation new_id.
+// Returns its id, or one of the two codes above with d gone.
+static i32 cnf_bdem_store(CnfState *s, u32 new_id, u32 i, FolClause *d, u32 du, u8 is_sub,
+                          u8 normalized) {
+  fol_clause_dedup(d);
+  if (fol_clause_is_empty(d)) {
+    cnf_empty_derived(s, d, FOL_INF_DEMOD, new_id, i);
+    return CNF_BDEM_EMPTY;
+  }
+  u8 taut = cnf_tautology(s, d);
+  if (taut && is_sub) {
+    cnf_retired_by(s, i, new_id, ~0u);
+  }
+  i32 rid = (taut || cnf_is_subsumed(s, d, du)) ? -1
+                                               : cnf_add_clause_traced(s, d, FOL_INF_DEMOD, new_id, i);
+  if (rid < 0) {
+    if (normalized && s->retain_dead) {
+      cnf_fd_clear_pending(s);
+    }
+    fol_clause_free(d);
+    return CNF_BDEM_DROPPED;
+  }
+  if (is_sub) {
+    cnf_retired_by(s, i, new_id, (u32)rid);
+  }
+  if (!cnf_demod_arith(s, (u32)rid) && s->vgen != NULL) {
+    cnf_demod_reflex(s, (u32)rid);
+  }
+  return rid;
+}
+
+// The clause i that the equation new_id may rewrite, or NULL; *is_sub
+// says whether i holds all of new_id's assumptions.
+static FolClause *cnf_bdem_target(CnfState *s, u32 new_id, u32 i, u8 *is_sub) {
+  if (i == new_id) return NULL;
+  FolClause *old = s->clauses[i];
+  if (old == NULL || s->cstale[i]) return NULL;
+  if (s->discount && !s->cpicked[i]) return NULL;
+  *is_sub = cnf_aset_subset(s, s->cassume[new_id], s->cassume[i]);
+  if (!*is_sub) {
+    if (!s->avatar_on || !cnf_is_active(s, new_id) || !cnf_is_active(s, i)) {
+      return NULL;
+    }
+  }
+  return old;
+}
+
+static void cnf_bdem_replace(CnfState *s, u32 new_id, u32 i, FolClause *old, FolClause *d,
+                             u8 is_sub, u32 n_before, u64 mark, u64 gc_snap, u64 kbo_snap);
+
 static void cnf_bdem_try(CnfState *s, u32 new_id, u32 dirs,
                          const Term lhs[2], const Term rhs[2], u32 i) {
-  if (i == new_id) return;
-  FolClause *old = s->clauses[i];
-  if (old == NULL || s->cstale[i]) return;
-  if (s->discount && !s->cpicked[i]) return;
-  u8 is_sub = cnf_aset_subset(s, s->cassume[new_id], s->cassume[i]);
-  if (!is_sub) {
-    if (!s->avatar_on || !cnf_is_active(s, new_id) || !cnf_is_active(s, i)) {
-      return;
-    }
+  u8         is_sub;
+  FolClause *old = cnf_bdem_target(s, new_id, i, &is_sub);
+  if (old == NULL) {
+    return;
   }
   u32 n_before = s->n;
   u64 mark = HEAP_NEXT, gc_snap = gc_count(), kbo_snap = cnf_kbo_call_count();
   FolClause *d = (dirs & 1u) ? cnf_demodulate_pre(s, lhs[0], rhs[0], old) : NULL;
   if (d == NULL && (dirs & 2u)) d = cnf_demodulate_pre(s, lhs[1], rhs[1], old);
   if (d == NULL) { cnf_reclaim(mark, gc_snap, kbo_snap); return; }
+  cnf_bdem_replace(s, new_id, i, old, d, is_sub, n_before, mark, gc_snap, kbo_snap);
+}
+
+// Vampire's backward demodulation rewrites one term of a target, at its
+// occurrences in one literal (BackwardDemodulation::ResultFn,
+// Inferences/BackwardDemodulation.cpp:86-160): the term t of literal li
+// of clause i, by lhs -> rhs of the equation new_id.
+static void cnf_bdem_at(CnfState *s, u32 new_id, Term lhs, Term rhs, u32 i, u32 li, Term t) {
+  u8         is_sub;
+  FolClause *old = cnf_bdem_target(s, new_id, i, &is_sub);
+  if (old == NULL || li >= old->n_lits) {
+    return;
+  }
+  u32 n_before = s->n;
+  u64 mark = HEAP_NEXT, gc_snap = gc_count(), kbo_snap = cnf_kbo_call_count();
+  Term a = old->lits[li].atom;
+  Term hit = cnf_rewrite_try_at(s, t, lhs, rhs);
+  for (u32 k = 0; k < 2u && hit != t && cnf_demod_checks_top(s, old->lits[li]); k++) {
+    if (kbo_eq(term_ctr_at(a, k), t) &&
+        !cnf_demod_top_ok(s, old, li, term_ctr_at(a, 1u - k), t, hit, lhs)) {
+      hit = t;
+    }
+  }
+  FolClause *d = (hit != t) ? fol_clause_new(old->n_lits) : NULL;
+  if (d == NULL) {
+    cnf_reclaim(mark, gc_snap, kbo_snap);
+    return;
+  }
+  for (u32 k = 0; k < old->n_lits; k++) {
+    d->lits[k] = old->lits[k];
+  }
+  d->lits[li].atom = cnf_term_replace(a, t, hit, 0u);
+  cnf_bdem_replace(s, new_id, i, old, d, is_sub, n_before, mark, gc_snap, kbo_snap);
+}
+
+// The replacement d takes the place of the target `old` (clause i).
+static void cnf_bdem_replace(CnfState *s, u32 new_id, u32 i, FolClause *old, FolClause *d,
+                             u8 is_sub, u32 n_before, u64 mark, u64 gc_snap, u64 kbo_snap) {
   fol_clause_canon_vars(d);
+  cnf_trace_new(s, d, FOL_INF_DEMOD, new_id, i, FOL_NO_PARENT);
   u32 du = cnf_aset_union(s, s->cassume[new_id], s->cassume[i]);
   if (du == ~0u) {
     fol_clause_free(d);
@@ -6685,44 +7005,29 @@ static void cnf_bdem_try(CnfState *s, u32 new_id, u32 dirs,
   // target. Use its combined assumptions and keep each rewrite for replay.
   u8 normalize = s->otter_fd == 2u && !s->discount && s->fd_mode < 2u;
   if (normalize) {
-    cnf_forward_demod(s, &d, du);
+    if (cnf_vgen_bdem_queue(s, d, new_id, i, du, is_sub, mark, gc_snap, kbo_snap)) {
+      return;
+    }
+    (void)cnf_forward_demod(s, &d, du);
     if (g_cnf_late) {
       s->status = ATP_ABORTED;
-      goto discard;
+      if (s->retain_dead) {
+        cnf_fd_clear_pending(s);
+      }
+      fol_clause_free(d);
+      cnf_reclaim(mark, gc_snap, kbo_snap);
+      return;
     }
   }
-  fol_clause_dedup(d);
-  if (fol_clause_is_empty(d)) {
-    cnf_empty_derived(s, d, FOL_INF_DEMOD, new_id, i);
-    if (s->status != ATP_RUNNING) return;
+  i32 rid = cnf_bdem_store(s, new_id, i, d, du, is_sub, normalize);
+  if (rid == CNF_BDEM_EMPTY) {
+    if (s->status != ATP_RUNNING) {
+      return;
+    }
     cnf_reclaim_consider(s, n_before, mark, gc_snap, kbo_snap);
-    return;
+  } else if (rid == CNF_BDEM_DROPPED) {
+    cnf_reclaim(mark, gc_snap, kbo_snap);
   }
-  if (cnf_tautology(s, d)) {
-    if (is_sub) {
-      cnf_retired_by(s, i, new_id, ~0u);
-    }
-    goto discard;
-  }
-  if (cnf_is_subsumed(s, d, du)) {
-    goto discard;
-  }
-  i32 rid = cnf_add_clause_traced(s, d, FOL_INF_DEMOD, new_id, i);
-  if (rid < 0) {
-    goto discard;
-  }
-  if (is_sub) {
-    cnf_retired_by(s, i, new_id, (u32)rid);
-  }
-  cnf_demod_arith(s, (u32)rid);
-  return;
-
-discard:
-  if (normalize && s->retain_dead) {
-    cnf_fd_clear_pending(s);
-  }
-  fol_clause_free(d);
-  cnf_reclaim(mark, gc_snap, kbo_snap);
 }
 
 // Pick the smallest idx_bdem bucket that is a necessary condition for lhs to
@@ -6792,6 +7097,9 @@ static void cnf_backward_demod_once(CnfState *s, u32 new_id) {
   for (u32 k = 0; k < 2u; k++) {
     lhs[k] = thvm_rename_vars(term_ctr_at(eq_atom, k), FOL_RENAME_OFFSET);
     rhs[k] = thvm_rename_vars(term_ctr_at(eq_atom, 1u - k), FOL_RENAME_OFFSET);
+  }
+  if (cnf_vgen_bdem(s, new_id, dirs, lhs, rhs)) {
+    return;
   }
   u32 n_snap = s->n;
   u8 use_idx = s->idx_on;
@@ -6880,6 +7188,36 @@ static void cnf_backward_demod(CnfState *s, u32 new_id) {
       return;
     }
   }
+}
+
+// The turn of a replacement that cnf_bdem_try queued (cnf_vg_flush),
+// with `turn` as in cnf_turn_step.  A stored replacement simplifies
+// backward in its turn (Saturation/Otter.cpp:64-69).
+static void cnf_bdem_turn(CnfState *s, u32 new_id, u32 i, FolClause *d, u32 du, u8 is_sub,
+                          u8 turn) {
+  if (turn) {
+    if (cnf_turn_step(s, d, du)) {
+      return;
+    }
+  } else {
+    (void)cnf_forward_demod(s, &d, du);
+  }
+  if (g_cnf_late) {
+    s->status = ATP_ABORTED;
+    if (s->retain_dead) {
+      cnf_fd_clear_pending(s);
+    }
+    fol_clause_free(d);
+    return;
+  }
+  i32 rid = cnf_bdem_store(s, new_id, i, d, du, is_sub, 1u);
+  if (rid < 0 || s->status != ATP_RUNNING) {
+    return;
+  }
+  if (s->clauses[rid] != NULL && !s->cpicked[rid] && !s->cstale[rid] && cnf_is_active(s, (u32)rid)) {
+    cnf_backward_demod(s, (u32)rid);
+  }
+  cnf_otter_sync(s);
 }
 
 // Backward subsumption: a freshly-added clause may subsume some
@@ -7887,17 +8225,26 @@ static void cnf_consider(CnfState *s, FolClause *c,
   // Canonize FIRST: binary inferences leave second-premise variables
   // in the renamed range; every downstream consumer (demod, the
   // filters, later inferences on the stored clause) needs dense ids.
-  if (cnf_vgen_consider_raw(s)) {
+  u8 vgen_raw = cnf_vgen_consider_raw(s);
+  if (vgen_raw) {
     age_of = CNF_AGE_GENERATED;
   } else {
     fol_clause_canon_vars(c);
   }
   if (cnf_reject_vars(s, c)) goto discard;
-  cnf_trace_new(s, c, rule, parent_a, parent_b, FOL_NO_PARENT);
+  if (!vgen_raw) {
+    cnf_trace_new(s, c, rule, parent_a, parent_b, FOL_NO_PARENT);
+  }
   if (s->vgen != NULL && cnf_vgen_subsumed(s, c, asum)) {
     goto discard;
   }
-  cnf_forward_demod(s, &c, asum);
+  if (vgen_raw && cnf_vgen_turn(s)) {
+    if (cnf_turn_step(s, c, asum)) {
+      return;
+    }
+  } else {
+    (void)cnf_forward_demod(s, &c, asum);
+  }
   if (g_cnf_late) {
     s->status = ATP_ABORTED;
     goto discard;
@@ -9741,6 +10088,9 @@ static void cnf_ueq_push(CnfState *s, u32 id, u32 from, u8 ori) {
   s->ueq_ori[slot] = ori;
   cnf_demod_index_insert(s, slot);
   s->n_ueq++;
+  if (s->vgen != NULL) {
+    cnf_vgen_ct_insert(s, slot);
+  }
 }
 
 // Which directions of unit equation `atom` can demodulate: bit 0 rewrites
@@ -9806,7 +10156,7 @@ static void cnf_otter_sync(CnfState *s) {
   }
   while (s->otter_next < s->n) {
     u32 id = s->otter_next++;
-    if (!s->cpicked[id] || s->cstale[id]) {
+    if ((!s->cpicked[id] || s->cstale[id]) && !cnf_vgen_waiting(s, id)) {
       cnf_ueq_register(s, id);
     }
   }

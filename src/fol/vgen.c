@@ -58,23 +58,58 @@ typedef struct {
   u32 *start;  u32 nt, cap_t;
 } CnfVgPr;
 
+// A clause waiting in the queue of its activation (cnf_vg_flush): a
+// conclusion, or with `bd` the replacement of clause pb by the equation
+// pa under the assumptions asum (bd 2: pb held all of pa's).  Its atoms
+// are packed in CnfVgen.pk from `at`, or still on the heap
+// (CNF_VG_UNPACKED).  It took its number `num` when built; `fd` is its
+// last forward rewrite (CnfVgFd).
+typedef struct {
+  FolClause    *c;
+  FolInference  rule;
+  u64           num;
+  u32           pa, pb, at;
+  u32           asum, fd;
+  u8            bd;
+  u8            goal;   // the goal bits of the units that rewrote it (Inference::init2)
+} CnfVgNew;
+
+// In proof mode, one forward rewrite behind a queued clause: the clause
+// before it (its atoms packed from `at`), the unit equation that
+// rewrote it, and the rewrite before (CNF_VG_NO_FD: none).
+typedef struct {
+  FolClause *c;
+  u32        at, unit, prev;
+} CnfVgFd;
+
+#define CNF_VG_NO_FD 0xFFFFFFFFu
+
+#define CNF_VG_UNPACKED   0xFFFFFFFFu
+#define CNF_VG_PACK_DEPTH 1024u
+#define CNF_VG_PACK_ARGS  32u
+
 typedef struct CnfVgenS {
   FolVt      *vt;
   CnfVgSlot  *br;    u32 br_cap, br_n;
-  VtTree      sub, lhs;
+  VtTree      sub, lhs, bd;
   u64        *num;   u32 cap;
+  u8         *in_bd;             // in the backward demodulation index
+  u32         bd_last;           // stored last: it enters that index when the next clause is stored
   u8        **ord;               // active clause: literal order after selection, then how each one's sides compared
   u8         *nsel;
   u8         *in;                // in the generating indices
   FolClause **cl;                // the clause it was indexed as
   u64         next, cur;
-  u32         act, cidx, cur_cidx, misc;   // see cnf_vgen_consider_raw
+  u32         act, cidx, misc;   // see cnf_vgen_consider_raw
+  u64         cur_num;
   u32         snap_n;  u8 snap_ok;         // the conclusion cnf_consider got
   FolLit      snap[FOL_MAX_LITS];
   CnfVgTid   *tid;   u32 tid_cap, tid_n, tid_next;
   VtEnt      *hit;   u32 n_hit, cap_hit;  // UINT32_MAX marks a failed collection
   Term       *tbuf;  u32 n_tbuf, cap_tbuf;
   u32        *post;  u32 n_post, cap_post;
+  CnfVgNew   *pend;  u32 n_pend, cap_pend;
+  u64        *pk;    u32 n_pk, cap_pk;
   u32         ren[FOL_MAX_VAR];
   u32         n_out;
   CnfVgPr   **pr;    u32 cap_pr;
@@ -82,11 +117,19 @@ typedef struct CnfVgenS {
   u8          follow_units;
   u8          prc;
   u8          raw;
+  u8          flushing, turn;    // see cnf_vg_flush
+  u8          turning;           // inside cnf_vg_turn
+  CnfVgNew    cur_e;             // the queued clause taking its turn
+  FolClause  *fd_for;            // its clause, until its rewrites are restored
+  CnfVgFd    *fdl;   u32 n_fdl, cap_fdl;
   u8          generating;
   u8          quiet;   // cnf_trace_new skips a selected clause's replacement
   u8          entered; // cnf_vgen_entry ran
+  u8         *waiting;  u32 n_waiting;  // an input before its entry turn
   u8          gen;     // the given clauses generate in Vampire's order (cnf_vgen_entry)
   u8          lost;    // 1 + FolLostWhy: a walker stopped in this inference (cnf_vg_emit)
+  FolCt      *ct;      // forward demodulation's left sides (src/fol/ctree.c)
+  u32        *uslot;   // a clause's first ueq slot in ct, CT_NONE when it has none
 } CnfVgen;
 
 static void cnf_vg_remove(CnfState *s, CnfVgen *vg, u32 id);
@@ -120,16 +163,28 @@ static u8 cnf_vg_grow(CnfVgen *vg, u32 need) {
     goto refused;
   }
   vg->in = ni;
+  u8 *nb = (u8 *)realloc(vg->in_bd, nc);
+  if (nb == NULL) {
+    goto refused;
+  }
+  vg->in_bd = nb;
   FolClause **ncl = (FolClause **)realloc(vg->cl, (size_t)nc * sizeof(FolClause *));
   if (ncl == NULL) {
     goto refused;
   }
   vg->cl = ncl;
+  u32 *nu = (u32 *)realloc(vg->uslot, (size_t)nc * sizeof(u32));
+  if (nu == NULL) {
+    goto refused;
+  }
+  vg->uslot = nu;
   for (u32 i = vg->cap; i < nc; i++) {
+    vg->uslot[i] = CT_NONE;
     vg->num[i] = 0u;
     vg->ord[i] = NULL;
     vg->nsel[i] = 0u;
     vg->in[i] = 0u;
+    vg->in_bd[i] = 0u;
     vg->cl[i] = NULL;
   }
   vg->cap = nc;
@@ -138,6 +193,27 @@ static u8 cnf_vg_grow(CnfVgen *vg, u32 need) {
 refused:
   fol_lost(FOL_LOST_ALLOC);
   return 0u;
+}
+
+// DemodulationLHSIndex::handleClause (Indexing/TermIndex.cpp:122-147):
+// a retained unit's left sides enter the code tree, which forward
+// demodulation then asks in its order (cnf_vstep_find).
+static void cnf_vgen_ct_insert(CnfState *s, u32 slot) {
+  CnfVgen *vg = s->vgen;
+  u32      id = s->ueq[slot];
+  if (vg == NULL || vg->ct->oom || !cnf_vg_grow(vg, id + 1u)) {
+    return;
+  }
+  if (vg->uslot[id] == CT_NONE) {
+    vg->uslot[id] = slot;
+  }
+  if (!fol_ct_insert(vg->ct, s->ueq_lhs[slot], slot)) {
+    fol_lost(FOL_LOST_ALLOC);
+  }
+}
+
+static FolCt *cnf_vgen_ct(const CnfState *s) {
+  return s->vgen != NULL ? s->vgen->ct : NULL;
 }
 
 fn void cnf_set_vgen(CnfState *s, u8 on) {
@@ -154,7 +230,8 @@ fn void cnf_set_vgen(CnfState *s, u8 on) {
     return;
   }
   vg->vt = (FolVt *)calloc(1, sizeof(FolVt));
-  if (vg->vt == NULL) {
+  vg->ct = (FolCt *)calloc(1, sizeof(FolCt));
+  if (vg->vt == NULL || vg->ct == NULL) {
     fol_lost(FOL_LOST_ALLOC);
     cnf_vg_free(vg);
     return;
@@ -165,6 +242,9 @@ fn void cnf_set_vgen(CnfState *s, u8 on) {
   }
   vg->sub = (VtTree){ VT_NONE, 0u };
   vg->lhs = (VtTree){ VT_NONE, 0u };
+  vg->bd = (VtTree){ VT_NONE, 0u };
+  vg->bd_last = ~0u;
+  vg->ct->entry = CT_NONE;
   const char *e = getenv("THVM_FOL_VGEN_UNIT");
   vg->follow_units = e != NULL && !strcmp(e, "1");
   e = getenv("THVM_FOL_PRC");
@@ -174,6 +254,9 @@ fn void cnf_set_vgen(CnfState *s, u8 on) {
   }
   s->vgen = vg;
   g_fol_eq_sym++;
+  for (u32 k = 0; k < s->n_ueq; k++) {
+    cnf_vgen_ct_insert(s, k);
+  }
 }
 
 static void cnf_vg_free(CnfVgen *vg) {
@@ -189,8 +272,11 @@ static void cnf_vg_free(CnfVgen *vg) {
   }
   free(vg->pr); free(vg->flat);
   fol_vt_free(vg->vt);
+  fol_ct_free(vg->ct);
+  free(vg->uslot);
   free(vg->br); free(vg->num); free(vg->ord); free(vg->nsel); free(vg->in);
   free(vg->cl); free(vg->tid); free(vg->hit); free(vg->tbuf); free(vg->post);
+  free(vg->pend); free(vg->pk); free(vg->in_bd); free(vg->fdl); free(vg->waiting);
   free(vg);
 }
 
@@ -212,21 +298,34 @@ static u8 cnf_vgen_older(const CnfState *s, u32 a, u32 b) {
 }
 
 // Numbers.  Vampire numbers a clause when it is built: an input in
-// reading order, a given's conclusions in generation order, and a clause
-// that forward simplification replaces after all of them, the replacement
-// taking the next number when the replaced clause is simplified
-// (SaturationAlgorithm::newClausesToUnprocessed pops the new clauses off a
-// stack, so the last conclusion is simplified first).  Only their order
-// matters here, so a number is the key
+// reading order, a given's conclusions in generation order, and every
+// clause a simplification builds after them, in the order they are built
+// (cnf_vg_flush takes the conclusions in Vampire's order).  Only their
+// order matters here, so a number is the key
 //   (activation, kind, index): kind 0 a conclusion, index its place in
-//   the activation; kind 1 a replaced conclusion, index reversed; kind 3
-//   a clause made outside the generating rules;
+//   the activation; kind 1 any other clause, index a running count;
 // an input is numbered before any activation.
 #define CNF_VG_ACT(a)   ((u64)(a) << 40)
 #define CNF_VG_KIND(k)  ((u64)(k) << 32)
 
+// cnf_consider asks whether its conclusion takes one rewrite and goes
+// back to the queue (cnf_turn_step).
+// The number of a clause built now: under an activation after its
+// conclusions (Vampire numbers a clause when it builds it).
+static u64 cnf_vg_built(CnfVgen *vg) {
+  return (vg->act == 0u) ? ++vg->next : (CNF_VG_ACT(vg->act) | CNF_VG_KIND(1u) | ++vg->misc);
+}
+
+static u8 cnf_vgen_turn(CnfState *s) {
+  CnfVgen *vg = s->vgen;
+  u8       turn = vg->turn;
+  vg->turn = 0u;
+  return turn;
+}
+
 // cnf_consider's entry: a new clause takes its number; one this file
 // built keeps its variable numbering.
+
 static u8 cnf_vgen_consider_raw(CnfState *s) {
   CnfVgen *vg = s->vgen;
   if (vg == NULL) {
@@ -235,11 +334,10 @@ static u8 cnf_vgen_consider_raw(CnfState *s) {
   u8 raw = vg->raw;
   vg->raw = 0u;
   if (raw) {
-    vg->cur_cidx = ++vg->cidx;
-    vg->cur = CNF_VG_ACT(vg->act) | vg->cur_cidx;
+    vg->cur = vg->cur_num;
   } else {
     vg->snap_ok = 0u;
-    vg->cur = (vg->act == 0u) ? ++vg->next : (CNF_VG_ACT(vg->act) | CNF_VG_KIND(3u) | ++vg->misc);
+    vg->cur = cnf_vg_built(vg);
   }
   return raw;
 }
@@ -349,8 +447,64 @@ static Term cnf_vg_eq_atom(CnfVgen *vg, Term a, Term b) {
   return term_new_ctr(FOL_LAB_EQ, ab, 2u);
 }
 
+// A literal Vampire builds has its equation sides in TermSharing's order.
+static void cnf_vgen_norm_lits(CnfState *s, FolClause *c) {
+  CnfVgen *vg = s->vgen;
+  for (u32 i = 0; vg != NULL && i < c->n_lits; i++) {
+    Term at = c->lits[i].atom;
+    if (fol_atom_is_eq(at) && cnf_vg_norm_gt(vg, term_ctr_at(at, 0), term_ctr_at(at, 1))) {
+      c->lits[i].atom = cnf_vg_eq_atom(vg, term_ctr_at(at, 0), term_ctr_at(at, 1));
+    }
+  }
+}
+
 // Every clause entering the passive set: its number, and Vampire's side
 // order on its equations.
+static u32 cnf_vg_subterms_of(CnfVgen *vg, Term atom, KboCmp o);
+
+// Vampire's backward demodulation index holds every non-variable subterm
+// of the clauses that simplify, the passive ones too under Otter and LRS
+// (DemodulationSubtermIndex::handleClause, Indexing/TermIndex.cpp:78-116):
+// each literal's terms once, a term before its arguments and the last
+// argument first.  The other loops keep the engine's own index.
+static u8 cnf_vg_bd_on(const CnfState *s) {
+  return s->otter_fd == 2u && !s->discount && s->bd_mode != 2u;
+}
+
+static void cnf_vg_bd_index(CnfState *s, CnfVgen *vg, u32 id, const FolClause *c, u8 add) {
+  for (u32 li = 0; li < c->n_lits; li++) {
+    Term a = c->lits[li].atom;
+    if (term_tag(a) != TAG_CTR || (s->doe && !fol_atom_is_eq(a))) {
+      continue;
+    }
+    u32 base = vg->n_tbuf;
+    u32 m = cnf_vg_subterms_of(vg, a, KBO_UN);
+    for (u32 k = 0; k < m; k++) {
+      Term t = vg->tbuf[base + m - 1u - k];
+      if (add) {
+        fol_vt_insert_term(vg->vt, &vg->bd, t, (VtEnt){ .num = vg->num[id], .id = id, .lit = li, .sub = k,
+                                                         .age = m - k });
+      } else {
+        fol_vt_remove_term(vg->vt, &vg->bd, t, id, li, k);
+      }
+    }
+    vg->n_tbuf = base;
+  }
+}
+
+// A retained clause simplifies backward before it joins the clauses that
+// simplify (SaturationAlgorithm.cpp:1183-1220), so it enters the index
+// after its own targets left it.
+static void cnf_vg_bd_enter(CnfState *s, CnfVgen *vg) {
+  u32 id = vg->bd_last;
+  vg->bd_last = ~0u;
+  if (id == ~0u || s->clauses[id] == NULL) {
+    return;
+  }
+  cnf_vg_bd_index(s, vg, id, s->clauses[id], 1u);
+  vg->in_bd[id] = 1u;
+}
+
 static void cnf_vgen_on_add(CnfState *s, u32 id) {
   CnfVgen *vg = s->vgen;
   if (vg == NULL) {
@@ -363,10 +517,9 @@ static void cnf_vgen_on_add(CnfState *s, u32 id) {
   }
   FolClause *c = s->clauses[id];
   if (vg->cur == 0u) {
-    vg->num[id] = (vg->act == 0u) ? ++vg->next
-                                  : (CNF_VG_ACT(vg->act) | CNF_VG_KIND(3u) | ++vg->misc);
+    vg->num[id] = cnf_vg_built(vg);
   } else if (cnf_vg_replaced(vg, c)) {
-    vg->num[id] = CNF_VG_ACT(vg->act) | CNF_VG_KIND(1u) | (0xFFFFFFFFu - vg->cur_cidx);
+    vg->num[id] = cnf_vg_built(vg);
   } else {
     vg->num[id] = vg->cur;
   }
@@ -384,6 +537,10 @@ static void cnf_vgen_on_add(CnfState *s, u32 id) {
     if (fol_atom_is_eq(at) && cnf_vg_norm_gt(vg, term_ctr_at(at, 0), term_ctr_at(at, 1))) {
       c->lits[i].atom = cnf_vg_eq_atom(vg, term_ctr_at(at, 0), term_ctr_at(at, 1));
     }
+  }
+  if (cnf_vg_bd_on(s) && vg->entered) {
+    cnf_vg_bd_enter(s, vg);
+    vg->bd_last = id;
   }
 }
 
@@ -1153,7 +1310,23 @@ static void cnf_vg_remove(CnfState *s, CnfVgen *vg, u32 id) {
 // generation if it is running (SaturationAlgorithm.cpp:1160-1172).
 static void cnf_vgen_on_retire(CnfState *s, u32 id) {
   CnfVgen *vg = s->vgen;
-  if (vg == NULL || id >= vg->cap || !vg->in[id]) {
+  if (vg == NULL || id >= vg->cap) {
+    return;
+  }
+  for (u32 k = vg->uslot[id]; k != CT_NONE && k < s->n_ueq && s->ueq[k] == id; k++) {
+    fol_ct_remove(vg->ct, s->ueq_lhs[k], k);
+    if (vg->ct->oom) {
+      fol_lost(FOL_LOST_ALLOC);
+    }
+  }
+  vg->uslot[id] = CT_NONE;
+  if (vg->bd_last == id) {
+    vg->bd_last = ~0u;
+  } else if (vg->in_bd[id] && s->clauses[id] != NULL) {
+    cnf_vg_bd_index(s, vg, id, s->clauses[id], 0u);
+    vg->in_bd[id] = 0u;
+  }
+  if (!vg->in[id]) {
     return;
   }
   if (vg->generating) {
@@ -1199,6 +1372,59 @@ static VtEnt *cnf_vg_snap(CnfVgen *vg, u32 *nh) {
   return hits;
 }
 
+// BackwardDemodulation::perform (Inferences/BackwardDemodulation.cpp:
+// 162-190): the targets of the equation new_id in the order the index
+// returns the instances of each left side, every clause rewritten once.
+static u8 cnf_vgen_bdem(CnfState *s, u32 new_id, u32 dirs, const Term lhs[2], const Term rhs[2]) {
+  CnfVgen *vg = s->vgen;
+  if (vg == NULL || !cnf_vg_bd_on(s)) {
+    return 0u;
+  }
+  Term eq = s->clauses[new_id]->lits[0].atom;
+  for (u32 k = 0; k < 2u && s->status == ATP_RUNNING; k++) {
+    if (!(dirs & (1u << k))) {
+      continue;
+    }
+    vg->n_hit = 0u;
+    fol_vt_instances_term(vg->vt, &vg->bd, term_ctr_at(eq, k), cnf_vg_hit, vg);
+    u32    nh;
+    VtEnt *hits = cnf_vg_snap(vg, &nh);
+    Term  *terms = NULL;
+    u32    m = 0u, cap = 0u, last_id = ~0u, last_lit = ~0u;
+    for (u32 h = 0; hits != NULL && h < nh && s->status == ATP_RUNNING; h++) {
+      u32              i = hits[h].id;
+      const FolClause *old = s->clauses[i];
+      if (i == new_id || old == NULL || hits[h].lit >= old->n_lits) {
+        continue;
+      }
+      if (i != last_id || hits[h].lit != last_lit) {
+        u32 base = vg->n_tbuf;
+        m = cnf_vg_subterms_of(vg, old->lits[hits[h].lit].atom, KBO_UN);
+        if (!vt_grow((void **)&terms, &cap, m, sizeof(Term))) {
+          vg->n_tbuf = base;
+          fol_lost(FOL_LOST_ALLOC);
+          break;
+        }
+        for (u32 j = 0; j < m; j++) {
+          terms[j] = vg->tbuf[base + m - 1u - j];
+        }
+        vg->n_tbuf = base;
+        last_id = i;
+        last_lit = hits[h].lit;
+      }
+      if (hits[h].sub < m) {
+        cnf_bdem_at(s, new_id, lhs[k], rhs[k], i, hits[h].lit, terms[hits[h].sub]);
+      }
+      if (s->clauses[i] != old) {
+        last_id = ~0u;
+      }
+    }
+    free(terms);
+    free(hits);
+  }
+  return 1u;
+}
+
 static const FolClause *cnf_vg_partner(const CnfState *s, const CnfVgen *vg, u32 id) {
   if (id >= vg->cap || vg->cl[id] == NULL || !vg->in[id]) {
     return NULL;
@@ -1220,6 +1446,52 @@ static CnfVgMark cnf_vg_mark(const CnfState *s) {
   return (CnfVgMark){ s->n, HEAP_NEXT, gc_count(), cnf_kbo_call_count() };
 }
 
+// A waiting conclusion's atoms leave the heap, so that the ones the
+// engine drops free their cells as before: a constructor as its label
+// and argument count, a variable as its own word.
+static u8 cnf_vg_pack(CnfVgen *vg, Term t, u32 depth) {
+  u8 var = (term_tag(t) == TAG_FVR);
+  if (!var && term_tag(t) != TAG_CTR) {
+    return 0u;
+  }
+  u32 n = var ? 0u : term_ctr_n(t);
+  if (depth > CNF_VG_PACK_DEPTH || n > CNF_VG_PACK_ARGS ||
+      !vt_grow((void **)&vg->pk, &vg->cap_pk, vg->n_pk + 1u, sizeof(u64))) {
+    return 0u;
+  }
+  vg->pk[vg->n_pk++] = var ? t : term_new(0, TAG_CTR, term_ext(t), n);
+  for (u32 i = 0; i < n; i++) {
+    if (!cnf_vg_pack(vg, term_ctr_at(t, i), depth + 1u)) {
+      return 0u;
+    }
+  }
+  return 1u;
+}
+
+static Term cnf_vg_unpack(const u64 *pk, u32 *at) {
+  Term w = pk[(*at)++];
+  if (term_tag(w) == TAG_FVR) {
+    return w;
+  }
+  u32  n = (u32)term_val(w);
+  Term kid[CNF_VG_PACK_ARGS];
+  for (u32 i = 0; i < n; i++) {
+    kid[i] = cnf_vg_unpack(pk, at);
+  }
+  return term_new_ctr(term_ext(w), kid, n);
+}
+
+static u32 cnf_vg_pack_clause(CnfVgen *vg, const FolClause *c) {
+  u32 at = vg->n_pk;
+  for (u32 i = 0; i < c->n_lits; i++) {
+    if (!cnf_vg_pack(vg, c->lits[i].atom, 0u)) {
+      vg->n_pk = at;
+      return CNF_VG_UNPACKED;
+    }
+  }
+  return at;
+}
+
 static void cnf_vg_emit(CnfState *s, FolClause *r, FolInference rule, u32 pa, u32 pb,
                         CnfVgMark m) {
   CnfVgen *vg = s->vgen;
@@ -1231,20 +1503,224 @@ static void cnf_vg_emit(CnfState *s, FolClause *r, FolInference rule, u32 pa, u3
       r = NULL;
     }
   }
-  if (r != NULL) {
-    vg->raw = 1u;
-    vg->snap_n = r->n_lits;
-    for (u32 i = 0; i < r->n_lits; i++) {
-      vg->snap[i] = r->lits[i];
-    }
-    vg->snap_ok = 1u;
-    cnf_consider(s, r, rule, pa, pb);
-    vg->raw = 0u;
-    vg->snap_ok = 0u;
-    cnf_reclaim_consider(s, m.n0, m.mark, m.gc, m.kbo);
-  } else {
+  if (r == NULL) {
+    cnf_reclaim(m.mark, m.gc, m.kbo);
+    return;
+  }
+  if (!vt_grow((void **)&vg->pend, &vg->cap_pend, vg->n_pend + 1u, sizeof(CnfVgNew))) {
+    fol_lost(FOL_LOST_ALLOC);
+    fol_clause_free(r);
+    cnf_reclaim(m.mark, m.gc, m.kbo);
+    return;
+  }
+  if (s->var_limit == 0u || fol_clause_nvars(r) <= s->var_limit) {
+    cnf_trace_new(s, r, rule, pa, pb, FOL_NO_PARENT);
+  }
+  u32 at = cnf_vg_pack_clause(vg, r);
+  if (at != CNF_VG_UNPACKED) {
     cnf_reclaim(m.mark, m.gc, m.kbo);
   }
+  vg->pend[vg->n_pend++] = (CnfVgNew){ .c = r, .rule = rule, .pa = pa, .pb = pb,
+                                       .num = CNF_VG_ACT(vg->act) | ++vg->cidx, .at = at,
+                                       .fd = CNF_VG_NO_FD };
+}
+
+// cnf_bdem_try hands over a replacement while the queue runs: 1 when it
+// waits there for its turn.
+static u8 cnf_vgen_bdem_queue(CnfState *s, FolClause *d, u32 rule_id, u32 target, u32 asum,
+                              u8 is_sub, u64 mark, u64 gc_snap, u64 kbo_snap) {
+  CnfVgen *vg = s->vgen;
+  if (vg == NULL || !vg->flushing ||
+      !vt_grow((void **)&vg->pend, &vg->cap_pend, vg->n_pend + 1u, sizeof(CnfVgNew))) {
+    return 0u;
+  }
+  u32 at = cnf_vg_pack_clause(vg, d);
+  if (at != CNF_VG_UNPACKED) {
+    cnf_reclaim(mark, gc_snap, kbo_snap);
+  }
+  vg->pend[vg->n_pend++] = (CnfVgNew){ .c = d, .rule = FOL_INF_DEMOD, .pa = rule_id, .pb = target,
+                                       .num = cnf_vg_built(vg), .at = at, .asum = asum,
+                                       .fd = CNF_VG_NO_FD, .bd = (u8)(1u + is_sub) };
+  return 1u;
+}
+
+// cnf_turn_step rewrote the queued clause c into d by `unit`: d goes to
+// the end of the queue as a clause of its own, numbered now
+// (SaturationAlgorithm.cpp:906-1036).  In proof mode c is kept, packed,
+// for the chain of rewrites the stored clause cites.  0: d is lost.
+static u8 cnf_vgen_step(CnfState *s, FolClause *c, FolClause *d, u32 unit) {
+  CnfVgen *vg = s->vgen;
+  u32      fd = vg->cur_e.fd;
+  vg->fd_for = NULL;
+  if (s->retain_dead) {
+    u32 at = CNF_VG_UNPACKED;
+    if (vt_grow((void **)&vg->fdl, &vg->cap_fdl, vg->n_fdl + 1u, sizeof(CnfVgFd))) {
+      at = cnf_vg_pack_clause(vg, c);
+    }
+    if (at == CNF_VG_UNPACKED) {
+      fol_clause_free(c);
+      fol_clause_free(d);
+      return 0u;
+    }
+    vg->fdl[vg->n_fdl] = (CnfVgFd){ .c = c, .at = at, .unit = unit, .prev = fd };
+    fd = vg->n_fdl++;
+  } else {
+    fol_clause_free(c);
+  }
+  u32 at = CNF_VG_UNPACKED;
+  if (vt_grow((void **)&vg->pend, &vg->cap_pend, vg->n_pend + 1u, sizeof(CnfVgNew))) {
+    at = cnf_vg_pack_clause(vg, d);
+  }
+  if (at == CNF_VG_UNPACKED) {
+    fol_clause_free(d);
+    return 0u;
+  }
+  CnfVgNew e = vg->cur_e;
+  e.c    = d;
+  e.at   = at;
+  e.num  = cnf_vg_built(vg);
+  e.fd   = fd;
+  e.goal = (u8)(e.goal | s->cgoal[unit]);
+  vg->pend[vg->n_pend++] = e;
+  return 1u;
+}
+
+// The rewrites behind the queued clause c, oldest first, become the
+// pending steps that its store attaches (cnf_fd_attach).
+static void cnf_vgen_fd_restore(CnfState *s, FolClause *c) {
+  CnfVgen *vg = s->vgen;
+  if (vg == NULL || vg->fd_for != c) {
+    return;
+  }
+  vg->fd_for = NULL;
+  u32 n = 0u;
+  for (u32 k = vg->cur_e.fd; k != CNF_VG_NO_FD; k = vg->fdl[k].prev) {
+    n++;
+  }
+  for (u32 i = n; i-- > 0u;) {
+    u32 k = vg->cur_e.fd;
+    for (u32 j = 0u; j < i; j++) {
+      k = vg->fdl[k].prev;
+    }
+    const CnfVgFd *f = &vg->fdl[k];
+    FolClause     *t = fol_clause_new(f->c->n_lits);
+    if (t == NULL) {
+      cnf_fd_clear_pending(s);
+      return;
+    }
+    u32 at = f->at;
+    for (u32 l = 0; l < f->c->n_lits; l++) {
+      t->lits[l]      = f->c->lits[l];
+      t->lits[l].atom = cnf_vg_unpack(vg->pk, &at);
+    }
+    cnf_fd_pend_push(s, t, f->unit);
+  }
+  if (s->fd_pend.n > 0u) {
+    s->fd_pend_final = c;
+  }
+}
+
+// One queued clause's turn.  With `turn` (clauses wait behind it) a
+// forward rewrite sends it back to the queue (cnf_vgen_step).
+static void cnf_vg_turn(CnfState *s, CnfVgen *vg, const CnfVgNew *e, u8 turn) {
+  FolClause *c = e->c;
+  CnfVgMark  m = cnf_vg_mark(s);
+  u32        at = e->at;
+  for (u32 k = 0; k < c->n_lits && at != CNF_VG_UNPACKED; k++) {
+    c->lits[k].atom = cnf_vg_unpack(vg->pk, &at);
+  }
+  vg->snap_n = c->n_lits;
+  for (u32 k = 0; k < c->n_lits; k++) {
+    vg->snap[k] = c->lits[k];
+  }
+  vg->snap_ok = 1u;
+  vg->cur_e   = *e;
+  vg->fd_for  = c;
+  // A simplified clause is derived from the goal when either premise is
+  // (Kernel/Inference.cpp:314-330): the units of its earlier turns count.
+  u8 goal_saved = s->goal_next;
+  s->goal_next |= e->goal;
+  vg->turning = 1u;
+  if (e->bd) {
+    // A backward replacement keeps the number it took when it was built.
+    vg->cur = e->num;
+    cnf_bdem_turn(s, e->pa, e->pb, c, e->asum, (u8)(e->bd - 1u), turn);
+  } else {
+    vg->cur      = 0u;
+    vg->raw      = 1u;
+    vg->turn     = turn;
+    vg->cur_num  = e->num;
+    cnf_consider(s, c, e->rule, e->pa, e->pb);
+    vg->raw      = 0u;
+    vg->turn     = 0u;
+  }
+  vg->turning  = 0u;
+  s->goal_next = goal_saved;
+  vg->fd_for  = NULL;
+  vg->cur     = 0u;
+  vg->snap_ok = 0u;
+  cnf_reclaim_consider(s, m.n0, m.mark, m.gc, m.kbo);
+}
+
+// A forward rewrite inside a turn: its unit's goal bits pass to the result.
+static void cnf_vgen_goal_add(CnfState *s, u32 unit) {
+  if (s->vgen != NULL && s->vgen->turning) {
+    s->goal_next |= s->cgoal[unit];
+  }
+}
+
+static u8 cnf_vgen_turning(const CnfState *s) {
+  return s->vgen != NULL && s->vgen->turning;
+}
+
+static void cnf_vg_reverse(CnfVgNew *e, u32 n) {
+  for (u32 i = 0u; i + 1u < n - i; i++) {
+    CnfVgNew t = e[i];
+    e[i] = e[n - 1u - i];
+    e[n - 1u - i] = t;
+  }
+}
+
+// Vampire's unprocessed queue.  It builds all of a given's conclusions,
+// then moves them off a stack, the last one first, into a queue it
+// simplifies from the front (SaturationAlgorithm::activate and
+// newClausesToUnprocessed, Saturation/SaturationAlgorithm.cpp:1097-1172,
+// 805-836).  Under Otter and LRS a retained clause simplifies at once
+// (Saturation/Otter.cpp:46-69), so the order decides which of two
+// clauses rewrites the other, and whether as a forward or as a backward
+// simplification.  Every clause a simplification builds takes the same
+// way, off the stack to the end of the queue: a forward replacement,
+// one rewrite a turn (SaturationAlgorithm.cpp:906-1036; the last clause
+// in the queue takes all of its rewrites at once, as nothing else would
+// move before them), and the backward replacements a retained clause
+// makes, the last built first.
+static void cnf_vg_run(CnfState *s, CnfVgen *vg) {
+  vg->flushing = 1u;
+  for (u32 head = 0u; head < vg->n_pend; head++) {
+    CnfVgNew e = vg->pend[head];
+    if (s->status != ATP_RUNNING) {
+      fol_clause_free(e.c);
+      continue;
+    }
+    u32 n0 = vg->n_pend;
+    cnf_vg_turn(s, vg, &e, head + 1u < vg->n_pend);
+    cnf_vg_reverse(vg->pend + n0, vg->n_pend - n0);
+  }
+  for (u32 k = 0; k < vg->n_fdl; k++) {
+    fol_clause_free(vg->fdl[k].c);
+  }
+  vg->n_fdl = 0u;
+  vg->n_pend = 0u;
+  vg->n_pk = 0u;
+  vg->flushing = 0u;
+}
+
+static void cnf_vg_flush(CnfState *s, CnfVgen *vg) {
+  if (vg->flushing) {
+    return;
+  }
+  cnf_vg_reverse(vg->pend, vg->n_pend);
+  cnf_vg_run(s, vg);
 }
 
 static FolClause *cnf_vg_clause(const FolLit *lits, u32 n) {
@@ -1721,47 +2197,73 @@ static u8 cnf_vg_input_eq(const CnfState *s) {
 }
 
 // An input clause also meets demodulation on its way to the passive
-// container (Saturation/SaturationAlgorithm.cpp:1186-1213): the clauses
-// that entered before it rewrite it, and when it stays, Otter's
-// onClauseRetained lets it rewrite them (Saturation/Otter.cpp:64-69).
-// Clauses still to enter are parked, so no rule of theirs applies.
+// container (Saturation/SaturationAlgorithm.cpp:1186-1213): one rewrite
+// by a clause that entered before it (ForwardDemodulation::perform,
+// here cnf_vstep) sends the replacement to the queue behind the inputs,
+// and when the input stays, Otter's onClauseRetained lets it rewrite
+// them (Saturation/Otter.cpp:64-69).  Clauses still to enter are parked,
+// so no rule of theirs applies.
 static void cnf_vgen_entry_demod(CnfState *s, u32 id) {
   cnf_otter_sync(s);
-  u32 cur = id;
-  if (cnf_discount_pop_demod(s, &cur)) {
+  FolClause *c = s->clauses[id];
+  u32        best = ~0u;
+  u64        mark = HEAP_NEXT, gc_snap = gc_count(), kbo_snap = cnf_kbo_call_count();
+  FolClause *d = cnf_vstep(s, c, s->cassume[id], &best);
+  if (d != NULL && cnf_aset_subset(s, s->cassume[s->ueq[best]], s->cassume[id])) {
+    cnf_bdem_replace(s, s->ueq[best], id, c, d, 1u, s->n, mark, gc_snap, kbo_snap);
     return;
   }
-  if (cur != id) {
-    s->cstale[cur] = 1u;
-    u8 sub = cnf_is_subsumed_ex(s, s->clauses[cur], 0u, 0u, NULL, NULL);
-    s->cstale[cur] = 0u;
-    s->cpicked[cur] = 0u;
-    if (g_cnf_late) {
-      s->status = ATP_ABORTED;
-      return;
-    }
-    if (sub) {
-      cnf_retire(s, cur);
-      return;
-    }
+  if (d != NULL) {
+    fol_clause_free(d);
   }
-  cnf_backward_demod(s, cur);
+  cnf_reclaim(mark, gc_snap, kbo_snap);
+  if (g_cnf_late) {
+    s->status = ATP_ABORTED;
+    return;
+  }
+  cnf_backward_demod(s, id);
 }
 
+// An input waiting for its entry turn is in no demodulation index yet:
+// a clause joins them when it is retained (addToPassive).
+static u8 cnf_vgen_waiting(const CnfState *s, u32 id) {
+  const CnfVgen *vg = s->vgen;
+  return vg != NULL && id < vg->n_waiting && vg->waiting[id];
+}
+
+// A clause stored before the entry joins the backward demodulation index
+// (cnf_vg_bd_on), unless it waits for its entry turn (hid 2).
+static void cnf_vg_bd_fill(CnfState *s, CnfVgen *vg, const u8 *hid) {
+  if (!cnf_vg_bd_on(s)) {
+    return;
+  }
+  for (u32 i = 0; i < s->n; i++) {
+    if (s->clauses[i] != NULL && !vg->in_bd[i] && (hid == NULL || hid[i] != 2u)) {
+      cnf_vg_bd_index(s, vg, i, s->clauses[i], 1u);
+      vg->in_bd[i] = 1u;
+    }
+  }
+}
+
+static void cnf_vg_entry_turn(CnfState *s, CnfVgen *vg, u32 i);
+
 static void cnf_vgen_entry(CnfState *s) {
-  s->vgen->entered = 1u;
+  CnfVgen *vg = s->vgen;
+  vg->entered = 1u;
   // Vampire's generating inferences are its superposition calculus. Under
   // the engine's other calculi (no superposition, or no ordering) the
   // given clauses of a problem with equations generate as without VGEN:
   // Vampire's would skip every paramodulation, and a saturation would
   // claim a model of an unsatisfiable problem.
-  s->vgen->gen = (s->sup_on && cnf_has_ordering(s)) || !cnf_vg_input_eq(s);
+  vg->gen = (s->sup_on && cnf_has_ordering(s)) || !cnf_vg_input_eq(s);
   if (s->discount || s->sos_on || s->n_active != 0u || s->n == 0u) {
+    cnf_vg_bd_fill(s, vg, NULL);
     return;
   }
   u32 n = s->n;
   u8 *hid = (u8 *)calloc(n, 1u);
   if (hid == NULL) {
+    cnf_vg_bd_fill(s, vg, NULL);
     return;
   }
   for (u32 i = 0; i < n; i++) {
@@ -1771,26 +2273,28 @@ static void cnf_vgen_entry(CnfState *s) {
       hid[i] = s->cpicked[i] ? 1u : 2u;
     }
   }
+  cnf_vg_bd_fill(s, vg, hid);
+  vg->waiting = (u8 *)calloc(n, 1u);
+  vg->n_waiting = (vg->waiting != NULL) ? n : 0u;
+  for (u32 i = 0; i < vg->n_waiting; i++) {
+    vg->waiting[i] = (hid[i] == 2u);
+  }
   // The given order first, then what it leaves out, last stored first.
+  // An input joins the backward demodulation index after its own
+  // backward pass; the replacements that pass builds wait in the queue
+  // behind the inputs, the last built first (doUnprocessedLoop,
+  // SaturationAlgorithm.cpp:1186-1213).
   u32 n_order = s->n_entry_order;
+  vg->flushing = 1u;
   for (u32 k = 0u; k < n_order + n && s->status == ATP_RUNNING; k++) {
     u32 i = k < n_order ? s->entry_order[k] : n_order + n - 1u - k;
     if (i >= n || hid[i] != 2u || s->clauses[i] == NULL) {
       continue;
     }
     hid[i] = 0u;
-    if (cnf_is_subsumed_ex(s, s->clauses[i], 0u, 0u, NULL, NULL)) {
-      cnf_retire(s, i);
-    }
-    s->cstale[i] = 0u;
-    if (g_cnf_late) {
-      s->status = ATP_ABORTED;
-    } else if (s->clauses[i] != NULL && !s->bs_off) {
-      cnf_backward_subsume(s, i);
-    }
-    if (s->otter_fd == 2u && s->status == ATP_RUNNING && s->clauses[i] != NULL) {
-      cnf_vgen_entry_demod(s, i);
-    }
+    u32 n0 = vg->n_pend;
+    cnf_vg_entry_turn(s, vg, i);
+    cnf_vg_reverse(vg->pend + n0, vg->n_pend - n0);
   }
   for (u32 i = 0; i < n; i++) {
     if (hid[i]) {
@@ -1798,6 +2302,39 @@ static void cnf_vgen_entry(CnfState *s) {
     }
   }
   free(hid);
+  free(vg->waiting);
+  vg->waiting = NULL;
+  vg->n_waiting = 0u;
+  cnf_vg_run(s, vg);
+}
+
+// One input clause's turn in the entry (cnf_vgen_entry).
+static void cnf_vg_entry_turn(CnfState *s, CnfVgen *vg, u32 i) {
+  if (cnf_is_subsumed_ex(s, s->clauses[i], 0u, 0u, NULL, NULL)) {
+    cnf_retire(s, i);
+  }
+  s->cstale[i] = 0u;
+  if (g_cnf_late) {
+    s->status = ATP_ABORTED;
+  } else if (s->clauses[i] != NULL && !s->bs_off) {
+    cnf_backward_subsume(s, i);
+  }
+  if (s->otter_fd == 2u && s->status == ATP_RUNNING && s->clauses[i] != NULL) {
+    cnf_vgen_entry_demod(s, i);
+  }
+  if (i < vg->n_waiting) {
+    vg->waiting[i] = 0u;
+  }
+  if (s->clauses[i] == NULL) {
+    return;
+  }
+  if (s->otter_fd == 2u) {
+    cnf_ueq_register(s, i);
+  }
+  if (cnf_vg_bd_on(s) && !vg->in_bd[i]) {
+    cnf_vg_bd_index(s, vg, i, s->clauses[i], 1u);
+    vg->in_bd[i] = 1u;
+  }
 }
 
 // Vampire's Discount selection (Saturation/Discount.cpp:41-50,
@@ -1970,6 +2507,8 @@ static void cnf_vgen_generate(CnfState *s, u32 g) {
     cnf_vg_remove(s, vg, vg->post[i]);
   }
   vg->n_post = 0u;
+  vg->cur = 0u;
+  cnf_vg_flush(s, vg);
   vg->cur = 0u;
   if (vg->follow_units) {
     cnf_vg_follow_units(s, first);

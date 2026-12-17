@@ -37,11 +37,11 @@ reject() {
 THVM_TPTP_TRACE=1 THVM_FOL_TRACE_GIVEN=1 THVM_TPTP_LANE="$cfg" \
   timeout 9 "$solver" --proof --wall=4 "$stage/input" >"$stage/attempt.out" 2>"$stage/attempt.trace"
 grep -q '^% SZS status Theorem ' "$stage/attempt.out"
-grep -Eq 'model arithmetic conflict: .*lemma=167 core 90 87(\(passive\))? 25$' "$stage/attempt.trace"
+grep -Eq 'model arithmetic conflict: .*lemma=167 core 86 89(\(passive\))? 25$' "$stage/attempt.trace"
 sed -n '/^% SZS output start Proof for input$/,/^% SZS output end/p' "$stage/attempt.out" >"$stage/attempt.proof"
 awk '
   /^tff\(f20_sk,/ { skolem = NR }
-  /^tff\(sdef3,/ { definition = NR }
+  /^tff\(sdef4,/ { definition = NR }
   END { exit !(skolem && definition && skolem < definition) }
 ' "$stage/attempt.proof"
 check attempt VerifiedGood 'problem_formulas=21 problem_declarations=20 problem_unread=0'
@@ -53,7 +53,7 @@ grep -Fq 'step=sat_ref rule=avatar_sat_refutation verdict=VALID' "$stage/attempt
 
 reject changed_superposition_variable p57 superposition 's/\$product(3,X0)/$product(3,X2)/'
 reject repeated_head p57 superposition 's/v1(X1,X2,X0)/v1(X1,X2,X2)/'
-reject changed_repeated_site p112 superposition 's/\$product(3,X0)/$product(3,X2)/'
+reject changed_repeated_site p110 superposition 's/\$product(3,X0)/$product(3,X2)/'
 reject changed_fold p157 polynomial_evaluation 's/\$product(9,/$product(8,/'
 reject changed_demod_guard p164 demodulation 's/spl6/spl3/'
 reject changed_demod_coefficient p164 demodulation 's/\$product(9,/$product(8,/'
@@ -64,12 +64,12 @@ reject changed_other_branch f19 theory_normalization 's/\$sum(\$product(2,v2(X))
 reject changed_ground_guard p80 superposition 's/\$less(0,sk0)/$less(1,sk0)/'
 reject changed_demod_sign p47 demodulation 's/\$less(0,X0)/~ ($less(0,X0))/'
 reject lost_guard p104 superposition 's/ | ~ (spl5)//'
-reject changed_superposition_guard p112 superposition 's/~ (\$less(0,\$sum(X1,-1)))/$less(0,$sum(X1,-1))/'
+reject changed_superposition_guard p110 superposition 's/~ (\$less(0,\$sum(X1,-1)))/$less(0,$sum(X1,-1))/'
 reject false_nonlinear_lemma p167 arithmetic_tautology 's/\$sum(1,\$sum(\$product(19,/$sum(2,$sum($product(19,/'
 reject missing_bound_citation p170 resolution 's/, c25\]/]/'
-reject missing_branch_guard sct2 avatar_contradiction_clause 's/~ (spl3) | //;s/ | ~ (spl3)//'
+reject missing_branch_guard sct2 avatar_contradiction_clause 's/~ (spl4) | //;s/ | ~ (spl4)//'
 reject missing_sat_citation sat_ref avatar_sat_refutation 's/, sct2\]/]/'
-reject missing_sat_split_left sat_ref avatar_sat_refutation 's/, ssp2//'
+reject missing_sat_split_left sat_ref avatar_sat_refutation 's/, ssp1//'
 reject missing_sat_split_right sat_ref avatar_sat_refutation 's/, ssp4//'
 
 sed '/^tff(formula_11,axiom,/,/)\./s/h0 = 1/h0 = 2/' "$problem" >"$stage/changed.input"
