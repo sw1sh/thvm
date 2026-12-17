@@ -426,6 +426,41 @@ static u32 cnf_vg_tid(CnfVgen *vg, Term t) {
   return cnf_vg_tid_put(vg, h1, h2);
 }
 
+// The hash of a term this file just built, which its subterms' ids are
+// already in; known = 0: the term comes from elsewhere, and whoever uses
+// it walks it (cnf_vg_see), in the order a full walk of the result would.
+typedef struct {
+  u64 h1, h2;
+  u8  known;
+} CnfVgH;
+
+static u32 cnf_vg_tid_h(CnfVgen *vg, Term t, const CnfVgH *h) {
+  return (h != NULL && h->known) ? cnf_vg_tid_put(vg, h->h1, h->h2) : cnf_vg_tid(vg, t);
+}
+
+// TermSharing::argNormGt with the sides' hashes when known.
+static u8 cnf_vg_norm_gt_h(CnfVgen *vg, Term a, Term b, const CnfVgH *ha, const CnfVgH *hb) {
+  u8 va = (term_tag(a) == TAG_FVR), vb = (term_tag(b) == TAG_FVR);
+  if (va != vb) {
+    return va;
+  }
+  if (va) {
+    return term_ext(a) > term_ext(b);
+  }
+  u32 ta = cnf_vg_tid_h(vg, a, ha);
+  u32 tb = cnf_vg_tid_h(vg, b, hb);
+  return ta > tb;
+}
+
+static Term cnf_vg_eq_atom_h(CnfVgen *vg, Term a, Term b, const CnfVgH *ha, const CnfVgH *hb) {
+  Term ab[2] = { a, b };
+  if (cnf_vg_norm_gt_h(vg, a, b, ha, hb)) {
+    ab[0] = b;
+    ab[1] = a;
+  }
+  return term_new_ctr(FOL_LAB_EQ, ab, 2u);
+}
+
 // TermSharing::argNormGt: does the pair (a, b) need a swap?
 static u8 cnf_vg_norm_gt(CnfVgen *vg, Term a, Term b) {
   u8 va = (term_tag(a) == TAG_FVR), vb = (term_tag(b) == TAG_FVR);
@@ -568,7 +603,25 @@ static void cnf_vg_ren_reset(CnfVgen *vg) {
 // unbound variables are numbered in order of first application.  Past
 // the depth bound, or at a variable past the binding table, the result
 // is not the instance: vg->lost drops the conclusion.
-static Term cnf_vg_ap(CnfVgen *vg, Term t, u32 off, const FolSubst *sb, u32 depth) {
+// The id of a term built from a[0..n) under label lab, its arguments'
+// hashes in ha (cnf_vg_see's mix, one walk per node instead of one per
+// enclosing term).
+static void cnf_vg_built_h(CnfVgen *vg, u32 lab, const Term *a, CnfVgH *ha, u32 n, CnfVgH *h) {
+  u64 x = cnf_vg_mix(0xABCDEFull, ((u64)lab << 8) ^ n);
+  u64 y = cnf_vg_mix(0xFEDCBAull, ((u64)lab << 16) ^ (n * 7u));
+  for (u32 i = 0; i < n; i++) {
+    if (!ha[i].known) {
+      cnf_vg_see(vg, a[i], &ha[i].h1, &ha[i].h2, 1u);
+    }
+    x = cnf_vg_mix(x, ha[i].h1);
+    y = cnf_vg_mix(y ^ (u64)i, ha[i].h2);
+  }
+  cnf_vg_tid_put(vg, x, y);
+  *h = (CnfVgH){ x, y, 1u };
+}
+
+static Term cnf_vg_ap_h(CnfVgen *vg, Term t, u32 off, const FolSubst *sb, u32 depth, CnfVgH *h) {
+  h->known = 0u;
   if (depth >= 512u) {
     vg->lost = 1u + FOL_LOST_VGEN;
     return t;
@@ -580,12 +633,15 @@ static Term cnf_vg_ap(CnfVgen *vg, Term t, u32 off, const FolSubst *sb, u32 dept
       return t;
     }
     if (sb != NULL && sb->bindings[v] != 0) {
-      return cnf_vg_ap(vg, sb->bindings[v], 0u, sb, depth + 1u);
+      return cnf_vg_ap_h(vg, sb->bindings[v], 0u, sb, depth + 1u, h);
     }
     if (vg->ren[v] == ~0u) {
       vg->ren[v] = vg->n_out++;
     }
-    return term_new_fvr(vg->ren[v]);
+    Term r = term_new_fvr(vg->ren[v]);
+    cnf_vg_see(vg, r, &h->h1, &h->h2, 0u);
+    h->known = 1u;
+    return r;
   }
   if (term_tag(t) != TAG_CTR) {
     return t;
@@ -593,17 +649,30 @@ static Term cnf_vg_ap(CnfVgen *vg, Term t, u32 off, const FolSubst *sb, u32 dept
   u32 n = term_ctr_n(t);
   Term buf[64];
   Term *a = cnf_vg_args(buf, n);
-  if (a == NULL) {
+  CnfVgH hbuf[64];
+  CnfVgH *ha = (n <= 64u) ? hbuf : (CnfVgH *)malloc((size_t)n * sizeof(CnfVgH));
+  if (a == NULL || ha == NULL) {
     vg->lost = 1u + FOL_LOST_ALLOC;
+    if (a != NULL) {
+      cnf_vg_args_free(a, buf);
+    }
     return t;
   }
   for (u32 i = 0; i < n; i++) {
-    a[i] = cnf_vg_ap(vg, term_ctr_at(t, i), off, sb, depth + 1u);
+    a[i] = cnf_vg_ap_h(vg, term_ctr_at(t, i), off, sb, depth + 1u, &ha[i]);
   }
   Term r = term_new_ctr(term_ext(t), a, n);
+  cnf_vg_built_h(vg, term_ext(t), a, ha, n, h);
   cnf_vg_args_free(a, buf);
-  cnf_vg_tid(vg, r);
+  if (ha != hbuf) {
+    free(ha);
+  }
   return r;
+}
+
+static Term cnf_vg_ap(CnfVgen *vg, Term t, u32 off, const FolSubst *sb, u32 depth) {
+  CnfVgH h;
+  return cnf_vg_ap_h(vg, t, off, sb, depth, &h);
 }
 
 static FolLit cnf_vg_lit(CnfVgen *vg, FolLit l, u32 off, const FolSubst *sb) {
@@ -618,10 +687,15 @@ static FolLit cnf_vg_lit(CnfVgen *vg, FolLit l, u32 off, const FolSubst *sb) {
     vg->lost = 1u + FOL_LOST_ALLOC;
     return l;
   }
+  CnfVgH h2[2];
   for (u32 i = 0; i < n; i++) {
-    a[i] = cnf_vg_ap(vg, term_ctr_at(at, i), off, sb, 1u);
+    CnfVgH hi;
+    a[i] = cnf_vg_ap_h(vg, term_ctr_at(at, i), off, sb, 1u, &hi);
+    if (i < 2u) {
+      h2[i] = hi;
+    }
   }
-  FolLit r = { .atom = fol_atom_is_eq(at) ? cnf_vg_eq_atom(vg, a[0], a[1])
+  FolLit r = { .atom = fol_atom_is_eq(at) ? cnf_vg_eq_atom_h(vg, a[0], a[1], &h2[0], &h2[1])
                                           : term_new_ctr(term_ext(at), a, n),
                .sign = l.sign };
   cnf_vg_args_free(a, buf);
@@ -630,7 +704,8 @@ static FolLit cnf_vg_lit(CnfVgen *vg, FolLit l, u32 off, const FolSubst *sb) {
 
 // EqHelper::replace: every occurrence of what in t by by, outermost
 // first; *mod reports a change.
-static Term cnf_vg_replace(CnfVgen *vg, Term t, Term what, Term by, u8 *mod, u32 depth) {
+static Term cnf_vg_replace_h(CnfVgen *vg, Term t, Term what, Term by, u8 *mod, u32 depth, CnfVgH *h) {
+  h->known = 0u;
   if (kbo_eq(t, what)) {
     *mod = 1u;
     return by;
@@ -641,21 +716,29 @@ static Term cnf_vg_replace(CnfVgen *vg, Term t, Term what, Term by, u8 *mod, u32
   u32 n = term_ctr_n(t);
   Term buf[64];
   Term *a = (depth > 512u) ? NULL : cnf_vg_args(buf, n);
-  if (a == NULL) {
+  CnfVgH hbuf[64];
+  CnfVgH *ha = (n <= 64u) ? hbuf : (CnfVgH *)malloc((size_t)n * sizeof(CnfVgH));
+  if (a == NULL || ha == NULL) {
     vg->lost = 1u + (depth > 512u ? FOL_LOST_VGEN : FOL_LOST_ALLOC);
+    if (a != NULL) {
+      cnf_vg_args_free(a, buf);
+    }
     return t;
   }
   u8 any = 0u;
   for (u32 i = 0; i < n; i++) {
-    a[i] = cnf_vg_replace(vg, term_ctr_at(t, i), what, by, &any, depth + 1u);
+    a[i] = cnf_vg_replace_h(vg, term_ctr_at(t, i), what, by, &any, depth + 1u, &ha[i]);
   }
   Term r = t;
   if (any) {
     *mod = 1u;
     r = term_new_ctr(term_ext(t), a, n);
-    cnf_vg_tid(vg, r);
+    cnf_vg_built_h(vg, term_ext(t), a, ha, n, h);
   }
   cnf_vg_args_free(a, buf);
+  if (ha != hbuf) {
+    free(ha);
+  }
   return r;
 }
 
@@ -672,12 +755,18 @@ static FolLit cnf_vg_replace_lit(CnfVgen *vg, FolLit l, Term what, Term by) {
     return l;
   }
   u8 any = 0u;
+  CnfVgH h2[2];
   for (u32 i = 0; i < n; i++) {
-    a[i] = cnf_vg_replace(vg, term_ctr_at(at, i), what, by, &any, 1u);
+    CnfVgH hi;
+    a[i] = cnf_vg_replace_h(vg, term_ctr_at(at, i), what, by, &any, 1u, &hi);
+    if (i < 2u) {
+      h2[i] = hi;
+    }
   }
   FolLit r = l;
   if (any) {
-    r.atom = fol_atom_is_eq(at) ? cnf_vg_eq_atom(vg, a[0], a[1]) : term_new_ctr(term_ext(at), a, n);
+    r.atom = fol_atom_is_eq(at) ? cnf_vg_eq_atom_h(vg, a[0], a[1], &h2[0], &h2[1])
+                                : term_new_ctr(term_ext(at), a, n);
   }
   cnf_vg_args_free(a, buf);
   return r;

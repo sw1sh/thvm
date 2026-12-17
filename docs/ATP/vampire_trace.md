@@ -1329,7 +1329,9 @@ behind it, is the list of what trace-level parity still needs:
   - Term ages. `TermSharing::argNormGt` orders two non-variable sides by
     the age of their shared terms; the engine keeps a registry of the
     terms it has built, in its own order, so a disequality between two
-    fresh terms can come out reversed (BOO020-1).
+    fresh terms can come out reversed (BOO020-1). A term built by
+    applying a substitution or a rewrite gets its registry key from its
+    arguments' keys, so each new node is hashed once.
   - Variable numbers under `prc=on`. Vampire applies the unifier to a
     recorded clause's variables in hash-map order before building a
     superposition, which shifts the conclusion's variable numbers; the
