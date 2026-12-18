@@ -325,6 +325,18 @@ runs of the finder alone (`THVM_TPTP_LANE=fmb`). `tools/casc/fit_inproc_ueq_slot
 slots of the steps and of the `TPTP_UEQ_FOLLOW` lanes together, from a table of every step alone
 on every problem.
 
+`bin/tptp_inproc --cores=N` runs a pure UEQ problem on N worker processes, as Vampire's portfolio
+mode runs its schedule (`CASC/PortfolioMode.cpp`, `runSchedule`). With `g_tptp_slices` set, the
+entry lists the portfolio's slices instead of running them, in the order it runs them and with the
+limits it gives them: Vampire's three champions for unit equality (`TPTP_UEQ_CHAMPIONS`,
+`CASC/Schedules.cpp:5223-5225`) with no limit, then the steps of `UEQ_STEPS` at their fractions of
+the wall and the `TPTP_UEQ_FOLLOW` lanes at their shares. Half the workers take champions, as
+Vampire keeps `_numWorkers / 2` of them, and the rest take the slices in order. Each slice is a
+forked process that runs it alone (`--ueq-lane`) with its limit as the wall. Once the list is
+exhausted it starts again with every limit doubled. The first slice to decide the problem wins:
+its output is printed and the others are killed. Other input is solved in one process, as without
+`--cores`. `THVM_TPTP_TRACE=1` prints each slice's start and exit (`cores slice`).
+
 On other untyped input (FOF, and CNF beyond unit equality) the portfolio runs the finite-model
 finder's first slot, then the EPR branch or the clausal lists in order, each for a fraction of the
 time left: `FOF_SUP_VAMP`, `TPTP_VCASC_LANES`, `TPTP_VCASC2_LANES`, `TPTP_VORDER_DUAL_LANES`, the

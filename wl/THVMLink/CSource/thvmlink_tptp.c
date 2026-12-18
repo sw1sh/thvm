@@ -17,6 +17,23 @@ static int  g_tptp_raw_has_inc = 0;
 // tptp_inproc --ueq-lane=NAME: run that one step of the pure UEQ portfolio (a completion
 // lane, fmb, or a clausal config) alone with the whole wall, to time lanes one by one.
 static const char *g_tptp_ueq_lane = NULL;
+// A driver that runs each slice in a process of its own (tptp_inproc --cores=N) sets
+// g_tptp_slices: the pure UEQ portfolio then lists its slices, in the order it runs them and
+// with the limits it gives them, and returns "Slices" without running any.  Vampire's
+// champions come first, with no limit (sec 0).
+typedef struct {
+  const char *name;
+  double      sec;
+} TptpSlice;
+static TptpSlice *g_tptp_slices     = NULL;
+static int        g_tptp_nslices    = 0;
+static int        g_tptp_slices_max = 0;
+
+static void tptp_slice_add(const char *name, double sec) {
+  if (g_tptp_nslices < g_tptp_slices_max) {
+    g_tptp_slices[g_tptp_nslices++] = (TptpSlice){name, sec};
+  }
+}
 
 static int embedded_abort_requested(void) {
   if (!g_tptp_aborted && (g_tptp_abort_tick++ & 0x3fu) == 0u &&
@@ -1308,6 +1325,32 @@ static const FofPpCfg TPTP_UEQ_FOLLOW[] = {
    .sine = -1, .share = 4.0},
 };
 
+// Vampire's champions for unit equality (CASC/Schedules.cpp:5223-5225, getCasc2025Schedule):
+// with several workers, half of them run these first with no limit (PortfolioMode.cpp:256).
+//   lrs+10_1:1_tgt=full:lwlo=on:lrd=on:fgj=on:ins=10:urr=on_0
+//   dis+10_1:10_tgt=ground:drc=off:spb=goal:i=245130:fgj=on:rawr=on:fsr=off_0
+//   ott+10_1:14_tgt=full:drc=off:fde=unused:spb=goal:nwc=2.0:i=275269:gtg=all:bd=preordered:
+//     gtgl=5:slsq=on:slsqc=2:slsqr=4,1:s2at=10.0_0
+static const FofPpCfg TPTP_UEQ_CHAMPIONS[] = {
+  {.name = "ueq-champ-lrs", .select = CNF_SELECT_VAMP_10, .avatar = 1, .sup = 1, .discount = 0,
+   .lrs = 1, .lrs_joint = 2, .lrs_weight_only = 1, .lrs_admission = 1, .lrs_retroactive = 1,
+   .sp = FOF_SP_FREQUENCY, .urr = 3, .der = 1, .age_depth = 1, .bd_mode = 2, .fgj = 1,
+   .unfold_defs = 1, .vorder = 1, .hyp_assume = 1, .otter_fd = 2, .otter_fsr = 1, .drc = 1,
+   .bs_off = 1, .vpp = {.tgt = 2, .ins = 10}, .fsr = 1, .awr_age = 1, .awr_wt = 1,
+   .goal_tier = -1, .sine = -1, .share = 1.0},
+  {.name = "ueq-champ-dis", .select = CNF_SELECT_VAMP_10, .avatar = 1, .sup = 1, .discount = 1,
+   .sp = FOF_SP_FREQUENCY, .spb = FOF_SPB_GOAL, .der = 1, .age_depth = 1, .bd_mode = 2, .fgj = 1,
+   .unfold_defs = 1, .vorder = 1, .hyp_assume = 1, .drc = 2, .bs_off = 1, .vavatar = 1,
+   .vpp = {.tgt = 1}, .fsr = 0, .awr_age = 1, .awr_wt = 10, .goal_tier = -1, .sine = -1,
+   .share = 1.0},
+  {.name = "ueq-champ-ott", .select = CNF_SELECT_VAMP_10, .avatar = 1, .sup = 1, .discount = 0,
+   .sp = FOF_SP_FREQUENCY, .spb = FOF_SPB_GOAL, .der = 1, .age_depth = 1, .bd_mode = 1,
+   .nwc10 = 20, .vorder = 1, .hyp_assume = 1, .otter_fd = 2, .otter_fsr = 1, .drc = 2,
+   .bs_off = 1, .gtg = 1, .gtgl = 5, .vpp = {.tgt = 2, .fde = 2}, .s2at = 10.0f,
+   .sq_sine = {.on = 1, .ncut = 1, .cut = {2.0f}, .nratio = 2, .ratio = {4u, 1u}}, .fsr = 1,
+   .awr_age = 1, .awr_wt = 14, .goal_tier = -1, .sine = -1, .share = 1.0},
+};
+
 // LAT391-1's Vampire dis+1011_32 strategy: LPO, reverse-frequency
 // precedence, preordered demodulation, and anc=all with split at activation.
 static const FofPpCfg TPTP_UEQ_AVATAR = {
@@ -2305,6 +2348,27 @@ static const char *tptp_solve(const char *text, double deadline, TptpSolveOption
       {&TPTP_UEQ_LPO_GOAL,      NULL,                 0.011, 0},
     };
     size_t n_ueq = sizeof UEQ_STEPS / sizeof UEQ_STEPS[0];
+    if (g_tptp_slices != NULL) {
+      for (size_t i = 0; i < sizeof TPTP_UEQ_CHAMPIONS / sizeof TPTP_UEQ_CHAMPIONS[0]; i++) {
+        tptp_slice_add(TPTP_UEQ_CHAMPIONS[i].name, 0.0);
+      }
+      for (size_t i = 0; i < n_ueq; i++) {
+        const UeqStep *step = &UEQ_STEPS[i];
+        tptp_slice_add(step->is_fmb ? "fmb" : step->cfg != NULL ? step->cfg->name : step->lane->name,
+                       step->frac * wall);
+      }
+      size_t n_follow = sizeof TPTP_UEQ_FOLLOW / sizeof TPTP_UEQ_FOLLOW[0];
+      double total = 0.0;
+      for (size_t i = 0; i < n_follow; i++) {
+        total += TPTP_UEQ_FOLLOW[i].share > 0.0 ? TPTP_UEQ_FOLLOW[i].share : 1.0;
+      }
+      for (size_t i = 0; i < n_follow; i++) {
+        double sh = TPTP_UEQ_FOLLOW[i].share > 0.0 ? TPTP_UEQ_FOLLOW[i].share : 1.0;
+        tptp_slice_add(TPTP_UEQ_FOLLOW[i].name, TPTP_UEQ_FOLLOW_FRAC * wall * sh / total);
+      }
+      embedded_free(pre);
+      return "Slices";
+    }
     for (size_t i = 0; i < n_ueq; i++) {
       double now = cli_wall_now();
       if (now >= deadline || embedded_abort_requested()) {
@@ -2376,6 +2440,12 @@ static const char *tptp_solve(const char *text, double deadline, TptpSolveOption
         for (size_t i = 0; i < sizeof TPTP_UEQ_FOLLOW / sizeof TPTP_UEQ_FOLLOW[0]; i++) {
           if (strcmp(g_tptp_ueq_lane, TPTP_UEQ_FOLLOW[i].name) == 0) {
             lane = &TPTP_UEQ_FOLLOW[i];
+            break;
+          }
+        }
+        for (size_t i = 0; i < sizeof TPTP_UEQ_CHAMPIONS / sizeof TPTP_UEQ_CHAMPIONS[0]; i++) {
+          if (strcmp(g_tptp_ueq_lane, TPTP_UEQ_CHAMPIONS[i].name) == 0) {
+            lane = &TPTP_UEQ_CHAMPIONS[i];
             break;
           }
         }
