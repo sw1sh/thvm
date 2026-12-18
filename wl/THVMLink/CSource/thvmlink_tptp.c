@@ -9,6 +9,11 @@ static atomic_flag g_tptp_busy = ATOMIC_FLAG_INIT;
 static int g_tptp_aborted;
 static u32 g_tptp_abort_tick;
 static char *g_tptp_raw_pre = NULL;
+// Which records of g_tptp_raw_pre came from the problem file rather than an include, as
+// tp_preprocess found them: each load from the copy restores them (tptp_load_problem).
+static u8  *g_tptp_raw_in_main = NULL;
+static u32  g_tptp_raw_nrec    = 0u;
+static int  g_tptp_raw_has_inc = 0;
 // tptp_inproc --ueq-lane=NAME: run that one step of the pure UEQ portfolio (a completion
 // lane, fmb, or a clausal config) alone with the whole wall, to time lanes one by one.
 static const char *g_tptp_ueq_lane = NULL;
@@ -42,6 +47,14 @@ static char *tptp_sys_strdup(const char *s) {
 
 static void tptp_sys_free(void *p) {
   free(p);
+}
+
+static u8 *tptp_sys_memdup(const u8 *s, size_t n) {
+  u8 *out = (u8 *)malloc(n);
+  if (out != NULL) {
+    memcpy(out, s, n);
+  }
+  return out;
 }
 
 #include "../../../tools/atp_cli/embedded_alloc_on.h"
@@ -651,6 +664,13 @@ static int tptp_load_problem(const char *raw_pre, int is_thf, int is_tff,
   HEAP_NEXT = 1;
   g_cli_probpath = "input";
   g_cli_want_proof = g_prov_on = g_tp_ren_on = 1;
+  if (raw_pre == g_tptp_raw_pre) {
+    g_tp_has_inc = g_tptp_raw_has_inc;
+    if (g_tptp_raw_nrec > 0u && (g_tp_rec_in_main = malloc(g_tptp_raw_nrec)) != NULL) {
+      memcpy(g_tp_rec_in_main, g_tptp_raw_in_main, g_tptp_raw_nrec);
+      g_tp_nrec_main = g_tptp_raw_nrec;
+    }
+  }
   g_cli_fe_deadline = deadline;
   g_embedded_cnf_abort = embedded_abort_requested;
   g_tfa_axiom_mode = tfa_axioms;
@@ -1801,8 +1821,16 @@ static const char *tptp_solve(const char *text, double deadline, TptpSolveOption
   int use_portfolio = options.strategy == TPTP_STRATEGY_DEFAULT && !ranked &&
                       options.completion == NULL && options.tfa_axioms == 0u &&
                       options.tff_guards == 0u;
-  if (use_portfolio && (is_tf0 || is_tfa || is_thf || (is_fof && rlen < 524288u))) {
+  // A lane whose input passes or clausifier differ from the phase's reloads the problem from
+  // this copy (tptp_run_cfg); without it such a lane does not run.
+  if (use_portfolio && (is_tf0 || is_tfa || is_thf || (!is_tff && rlen < 524288u))) {
     g_tptp_raw_pre = tptp_sys_strdup(raw_pre);
+    g_tptp_raw_has_inc = g_tp_has_inc;
+    g_tptp_raw_nrec = 0u;
+    if (g_tp_rec_in_main != NULL && g_tp_nrec_main > 0u) {
+      g_tptp_raw_in_main = tptp_sys_memdup(g_tp_rec_in_main, g_tp_nrec_main);
+      g_tptp_raw_nrec = g_tptp_raw_in_main != NULL ? g_tp_nrec_main : 0u;
+    }
   }
 
   char *pre = raw_pre;
@@ -3107,7 +3135,11 @@ static int tptp_library_solve(WolframLibraryData libData, MArgument *args,
       fclose(stream);
     }
     tptp_sys_free(g_tptp_raw_pre);
+    tptp_sys_free(g_tptp_raw_in_main);
     g_tptp_raw_pre = NULL;
+    g_tptp_raw_in_main = NULL;
+    g_tptp_raw_nrec = 0u;
+    g_tptp_raw_has_inc = 0;
     tptp_reset();
     embedded_alloc_reset();
     g_tp_giveup_trap = NULL;

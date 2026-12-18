@@ -5662,7 +5662,8 @@ static Term cnf_rewrite_try_at(const CnfState *s, Term term, Term lhs, Term rhs)
 #ifdef FOL_TOD_SELFCHECK
     if (gt != 2u) {
       u8 ref = cnf_compare(s, term, fol_subst_apply(rhs, &subst)) == KBO_GT ? 1u : 0u;
-      if (ref != gt) {
+      // Past the lane's wall the LPO comparator answers UN (thvm_lpo_set_deadline_hook).
+      if (ref != gt && !g_lpo_past_deadline) {
         fprintf(stderr, "TOD SELFCHECK MISMATCH record=%u compare=%u\n", gt, ref);
         abort();
       }

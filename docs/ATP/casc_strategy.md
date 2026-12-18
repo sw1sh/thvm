@@ -278,7 +278,12 @@ inapplicable:
   naming, `cnf=3` NewCNF, `cnf=1` definitional CNF): the in-process
   solver ordinarily loads the problem once per phase. A lane with its own
   settings reloads the problem before search and restores the phase input
-  if it gives up. An isolated lane applies its own settings on the initial
+  if it gives up; so does a lane whose input passes differ (`erd_off`,
+  `updr_off`). The reload reads a copy of the input kept for every
+  untyped first-order problem, clausal ones included, under 512 KiB,
+  together with which of its records came from an include, which Vampire's
+  `sos=included` and SInE over included formulas read.
+  An isolated lane applies its own settings on the initial
   load. `THVM_TPTP_LANE=sup-newcnf` runs the NewCNF strategy with `nm=6`.
   For a first-order clausal strategy, `tools/casc/vstrat.py` emits both
   settings when either is explicit. `nm` alone selects classic Vampire
