@@ -279,7 +279,9 @@ TPTP=<TPTP root> bin/tptp_inproc --wall=15 --proof Problems/PUZ/PUZ001+1.p
 On a pure UEQ problem the portfolio runs `UEQ_STEPS` in order, each step for its fraction of the
 wall. Nine short opening steps are entries of Vampire's 2025 unit equality schedule: 9, 20, 21
 and 23 (0.012 of the wall each), then 31, 19, 1, 45 and 35 (0.007 to 0.02), each of which alone
-proves in well under a second problems that only Vampire proved. Then come the completion lanes,
+proves in well under a second problems that only Vampire proved. A lane that gives up drops the
+symbols its preprocessing introduced, so the next lane numbers its own as it would alone, as
+Vampire's strategies do in their own processes. Then come the completion lanes,
 with the finite-model finder after Twee's (at most 3 s). Besides the Waldmeister and Twee lanes, some steps follow Vampire's winning
 UEQ strategies: `ueq-v25-28` (0.35 of the wall) is entry 28, a limited resource strategy with
 `kws=precedence` and `kmz=on` that proves most of what Vampire proves and the completion lanes

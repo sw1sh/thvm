@@ -166,6 +166,23 @@ static u32 pc_intern_n(const char *name, size_t n) {
   return pc_lab_of(pc_nsyms++);
 }
 static u32 pc_intern(const char *name) { return pc_intern_n(name, strlen(name)); }
+// Drop the symbols interned after the first n, as a fresh process for
+// the next strategy would not have them.
+static void pc_sym_truncate(int n) {
+  if (n >= pc_nsyms) return;
+  for (int i = n; i < pc_nsyms; i++) {
+    u32 lab = pc_lab_of(i);
+    if (lab <= EXT_MASK) pc_vpp_symbols[lab >> 6] &= ~(1ull << (lab & 63u));
+    free(pc_sym[i]);
+  }
+  pc_nsyms = n;
+  memset(pc_sym_ht, 0, sizeof pc_sym_ht);
+  for (int i = 0; i < n; i++) {
+    u32 h = pc_strhash(pc_sym[i]) & (PC_SYM_HT - 1u);
+    while (pc_sym_ht[h] != 0) h = (h + 1u) & (PC_SYM_HT - 1u);
+    pc_sym_ht[h] = i + 1;
+  }
+}
 
 // ===================================================================
 // tokenizer (one record at a time)

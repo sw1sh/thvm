@@ -416,6 +416,7 @@ static int tptp_run_loaded(FolClause **clauses, const u8 *goals, int count,
   // stops at the lane's end too.
   thvm_atp_arm_lpo_wall(lane_end - now);
   int result = 0;
+  int nsyms = pc_nsyms;
   if (setjmp(lane_jb) == 0) {
     result = fof_clausal_prepass(clauses, goals, count, &cfg);
   } else {
@@ -455,6 +456,10 @@ static int tptp_run_loaded(FolClause **clauses, const u8 *goals, int count,
   if (result == 2) {
     return 2;
   }
+  // Vampire runs each strategy in a fresh process: the next lane numbers
+  // its introduced symbols (sF<n>, sP<n>) from scratch, so a precedence
+  // that breaks ties by label orders them as the lane would alone.
+  pc_sym_truncate(nsyms);
   return 0;
 }
 

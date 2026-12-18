@@ -4824,7 +4824,8 @@ static int fof_clausal_prepass_body(FolClause **cls, const u8 *ccnj, int ncl,
 
 // --- Vampire's preprocessing (vampire_pp.c) --------------------------------
 // The symbols it introduces (sP<n>, sF<n>) enter the reader's table; a
-// later attempt in the same signature reuses the symbol.
+// later attempt in the same lane reuses the symbol, and a lane that gives
+// up drops them (pc_sym_truncate).
 static u32 fof_vpp_fresh(void *ctx, const char *name, u32 arity, u8 pred) {
   (void)ctx;
   (void)arity;
