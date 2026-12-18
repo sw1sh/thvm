@@ -1075,14 +1075,14 @@ static const FofPpCfg TPTP_TFA_VCASC_LANES[] = {
 // most of what Vampire proves and the completion steps miss.
 static const FofPpCfg TPTP_UEQ_V25_09 = {
   .name = "ueq-v25-09", .select = CNF_SELECT_VAMP_10, .avatar = 1, .sup = 1, .discount = 0,
-  .lrs = 1, .lpo = 1, .lftc = 80, .lftc_explicit = 1, .sp = FOF_SP_REVERSE_FREQUENCY,
+  .lrs = 1, .lrs_horizon = 216.2162f, .lpo = 1, .lftc = 80, .lftc_explicit = 1, .sp = FOF_SP_REVERSE_FREQUENCY,
   .spb = FOF_SPB_GOAL, .der = 1, .age_depth = 1, .fd_mode = 1, .bd_mode = 2, .unfold_defs = 1,
   .vorder = 1, .hyp_assume = 1, .otter_fd = 2, .otter_fsr = 1, .drc = 1, .bs_off = 1,
   .sims_off = 1, .fsr = 1, .awr_age = 1, .awr_wt = 2, .goal_tier = -1, .sine = -1, .share = 1.0};
 
 static const FofPpCfg TPTP_UEQ_V25_20 = {
   .name = "ueq-v25-20", .select = CNF_SELECT_VAMP_10, .avatar = 1, .sup = 1, .discount = 0,
-  .lrs = 1, .lpo = 1, .sp = FOF_SP_REVERSE_FREQUENCY, .sos = FOF_SOS_ACTIVE_AXIOMS, .der = 1,
+  .lrs = 1, .lrs_horizon = 675.4617f, .lpo = 1, .sp = FOF_SP_REVERSE_FREQUENCY, .sos = FOF_SOS_ACTIVE_AXIOMS, .der = 1,
   .age_depth = 1, .fd_mode = 1, .bd_mode = 1, .unfold_defs = 1, .vorder = 1, .hyp_assume = 1,
   .otter_fd = 2, .otter_fsr = 1, .drc = 1, .bs_off = 1, .gtg = 4, .gtgl = 3, .vpp = {.tgt = 1},
   .fsr = 1, .awr_age = 3, .awr_wt = 4, .goal_tier = -1, .sine = -1, .share = 1.0};
@@ -1097,7 +1097,7 @@ static const FofPpCfg TPTP_UEQ_V25_21 = {
 
 static const FofPpCfg TPTP_UEQ_V25_23 = {
   .name = "ueq-v25-23", .select = CNF_SELECT_VAMP_10, .avatar = 1, .sup = 1, .discount = 0,
-  .lrs = 1, .sp = FOF_SP_FREQUENCY, .sos = FOF_SOS_ACTIVE_AXIOMS, .urr = 3, .der = 1, .no_br = 1,
+  .lrs = 1, .lrs_horizon = 4.9751f, .sp = FOF_SP_FREQUENCY, .sos = FOF_SOS_ACTIVE_AXIOMS, .urr = 3, .der = 1, .no_br = 1,
   .age_depth = 1, .bd_mode = 2, .ep = 4, .nwc10 = 5, .unfold_defs = 1, .input_eq_resolution = 1,
   .vorder = 1, .hyp_assume = 1, .otter_fd = 2, .otter_fsr = 1, .drc = 1, .bs_off = 1,
   .vpp = {.gsp = 1, .ss = 2, .sgt = 16, .st = 1.0f}, .fsr = 1, .awr_age = 1, .awr_wt = 1,
@@ -1105,7 +1105,7 @@ static const FofPpCfg TPTP_UEQ_V25_23 = {
 
 static const FofPpCfg TPTP_UEQ_V25_28 = {
   .name = "ueq-v25-28", .select = CNF_SELECT_VAMP_10, .avatar = 1, .sup = 1, .discount = 0,
-  .lrs = 1, .lrs_joint = 2, .lrs_weight_only = 1, .lrs_admission = 1, .lrs_retroactive = 1,
+  .lrs = 1, .lrs_horizon = 1.1269f, .lrs_joint = 2, .lrs_weight_only = 1, .lrs_admission = 1, .lrs_retroactive = 1,
   .sp = FOF_SP_UNARY_FREQUENCY, .kws = FOF_KWS_PRECEDENCE, .der = 1, .age_depth = 1, .bd_mode = 1,
   .fgj = 1, .unfold_defs = 1, .input_eq_resolution = 1, .vorder = 1, .hyp_assume = 1,
   .otter_fd = 2, .drc = 2, .bs_off = 1, .kmz = 1, .vpp = {.tgt = 2, .ss = 2, .sgt = 8, .st = 1.0f},
@@ -1113,7 +1113,7 @@ static const FofPpCfg TPTP_UEQ_V25_28 = {
 
 static const FofPpCfg TPTP_UEQ_V25_01 = {
   .name = "ueq-v25-01", .select = CNF_SELECT_VAMP_10, .avatar = 1, .sup = 1, .discount = 0,
-  .lrs = 1, .sp = FOF_SP_FREQUENCY, .s2a_formula = 1, .s2agt = 8, .urr = 3, .erd_off = 1,
+  .lrs = 1, .lrs_horizon = 34.4828f, .sp = FOF_SP_FREQUENCY, .s2a_formula = 1, .s2agt = 8, .urr = 3, .erd_off = 1,
   .no_br = 1, .age_depth = 1, .unfold_defs = 1, .vorder = 1, .hyp_assume = 1, .otter_fd = 2,
   .otter_fsr = 1, .drc = 1, .bs_off = 1, .fsr = 1, .awr_age = 4, .awr_wt = 1, .goal_tier = -1,
   .sine = -1, .share = 1.0};
@@ -1143,7 +1143,7 @@ static const FofPpCfg TPTP_UEQ_V25_35 = {
 
 static const FofPpCfg TPTP_UEQ_V25_45 = {
   .name = "ueq-v25-45", .select = CNF_SELECT_VAMP_10, .avatar = 1, .sup = 1, .discount = 0,
-  .lrs = 1, .lpo = 1, .sp = FOF_SP_REVERSE_ARITY, .der = 1, .age_depth = 1, .bd_mode = 1, .fgj = 1,
+  .lrs = 1, .lrs_horizon = 18.0791f, .lpo = 1, .sp = FOF_SP_REVERSE_ARITY, .der = 1, .age_depth = 1, .bd_mode = 1, .fgj = 1,
   .vorder = 1, .hyp_assume = 1, .otter_fd = 2, .drc = 2, .bs_off = 1, .vpp = {.updr = 1}, .fsr = 0,
   .awr_age = 1, .awr_wt = 13, .goal_tier = -1, .sine = -1, .share = 1.0};
 
@@ -1239,7 +1239,7 @@ static const FofPpCfg TPTP_UEQ_FOLLOW[] = {
    .sq_avatar = {.on = 1, .ncut = 1, .cut = {1.0f}, .nratio = 2, .ratio = {1u, 16u}}, .fsr = 1,
    .awr_age = 2, .awr_wt = 3, .goal_tier = -1, .sine = -1, .share = 0.09},
   {.name = "ueq-v25-39", .select = CNF_SELECT_VAMP_10, .avatar = 1, .sup = 1, .discount = 0,
-   .lrs = 1, .lrs_joint = 2, .lrs_weight_only = 1, .lrs_admission = 1, .lrs_retroactive = 1,
+   .lrs = 1, .lrs_horizon = 1.9436f, .lrs_joint = 2, .lrs_weight_only = 1, .lrs_admission = 1, .lrs_retroactive = 1,
    .sp = FOF_SP_UNARY_FIRST, .kws = FOF_KWS_PRECEDENCE, .der = 1, .age_depth = 1, .unfold_defs = 1,
    .vorder = 1, .hyp_assume = 1, .otter_fd = 2, .otter_fsr = 1, .drc = 1, .bs_off = 1, .kmz = 1,
    .gtg = 3, .gtgl = 4, .vpp = {.tgt = 1}, .fsr = 1, .awr_age = 1, .awr_wt = 5, .goal_tier = -1,
@@ -1587,6 +1587,15 @@ static int tptp_cfg_set(FofPpCfg *c, AtpSineOptions *sine, const char *key, cons
     c->vpp.st = (float)atof(val);
     return 1;
   }
+  if (strcmp(key, "lrs_horizon") == 0) {
+    char *end;
+    float horizon = strtof(val, &end);
+    if (end == val || *end != '\0' || !(horizon > 0.0f && isfinite(horizon))) {
+      return 0;
+    }
+    c->lrs_horizon = horizon;
+    return 1;
+  }
   char *end;
   long v = strtol(val, &end, 10);
   if (end == val || *end != '\0') {
@@ -1743,7 +1752,7 @@ static int tptp_cfg_parse(const char *spec, FofPpCfg *c, AtpSineOptions *sine) {
          !((c->alpa || c->add || c->vav_fsr || c->vav_thaw_fs) &&
            (c->avatar != 1u || c->vavatar != 1u)) &&
          !(c->updr_off && c->vpp.updr) && !(c->lrs_joint == 2u && c->lrs != 1u) &&
-         !(c->lftc_explicit && c->lrs != 1u) &&
+         !(c->lftc_explicit && c->lrs != 1u) && !(c->lrs_horizon != 0.0f && c->lrs != 1u) &&
          !(c->lrs_weight_only && (c->lrs != 1u || !c->lrs_joint));
 }
 

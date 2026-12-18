@@ -2564,6 +2564,7 @@ typedef struct {
   int    lrs;         // limited-resource strategy
   u8     lftc;
   u8     lftc_explicit;
+  float  lrs_horizon; // Vampire's sil/i: the LRS estimate runs to this multiple of the wall (0 = 1)
   u8     lrs_retroactive; // retire eligible passive clauses when the cap tightens
   u8     lrs_joint;   // forecast the union of age and weight coverage
   u8     lrs_weight_only;
@@ -3821,15 +3822,21 @@ static void fof_lane_vampire_order(CnfState *s, const FofPpCfg *cfg) {
 // Vampire Saturation/LRS.cpp counts setup toward the threshold but
 // estimates throughput from saturation alone. Omission keeps the native
 // one-second warmup. A skipped estimate must leave the current caps alone.
-static u8 fof_lrs_estimate(int pct, double setup, double elapsed, double guard,
+// The estimate runs to horizon times the guard: a strategy's simulated
+// instruction limit (sil) stands in for its instruction limit (i) there.
+static u8 fof_lrs_estimate(int pct, double setup, double elapsed, double guard, double horizon,
                            u32 step, u32 *reach) {
   if (elapsed <= 0.0 || elapsed >= guard) {
     return 0u;
   }
-  if (pct < 0 ? elapsed <= 1.0 : (setup + elapsed) * 100.0 < (setup + guard) * pct) {
+  double limit = horizon > 0.0 ? guard * horizon : guard;
+  if (pct < 0 ? elapsed <= 1.0 : (setup + elapsed) * 100.0 < (setup + limit) * pct) {
     return 0u;
   }
-  double remaining = ((double)step / elapsed) * (guard - elapsed);
+  if (elapsed >= limit) {
+    return 0u;
+  }
+  double remaining = ((double)step / elapsed) * (limit - elapsed);
   *reach = remaining >= 4294967295.0 ? ~0u : (u32)remaining;
   return 1u;
 }
@@ -3838,13 +3845,14 @@ static u8 fof_lrs_estimate(int pct, double setup, double elapsed, double guard,
 // unprocessed queue (Vampire order, cnf_vg_lrs_popped).
 typedef struct {
   int    lftc;
-  double setup, w0, guard;
+  double setup, w0, guard, horizon;
   u32   *first_update;
 } FofLrsCtx;
 
 static u8 fof_lrs_pop_estimate(void *ctx, u32 step, u32 *reach) {
   FofLrsCtx *x = (FofLrsCtx *)ctx;
-  if (!fof_lrs_estimate(x->lftc, x->setup, cli_work_now() - x->w0, x->guard, step, reach)) {
+  if (!fof_lrs_estimate(x->lftc, x->setup, cli_work_now() - x->w0, x->guard, x->horizon, step,
+                        reach)) {
     return 0u;
   }
   if (*x->first_update == 0u) {
@@ -4653,7 +4661,7 @@ static int fof_clausal_prepass_body(FolClause **cls, const u8 *ccnj, int ncl,
   int lftc = cfg->lftc_explicit ? cfg->lftc : -1;
   double lrs_setup = lftc >= 0 ? w0 - g_fof_pp_work_enter : 0.0;
   u32 first_update = 0u;
-  FofLrsCtx lrs_ctx = { lftc, lrs_setup, w0, wall_guard, &first_update };
+  FofLrsCtx lrs_ctx = { lftc, lrs_setup, w0, wall_guard, cfg->lrs_horizon, &first_update };
   if (s->lrs_on && s->lrs_joint == 2u && s->vgen != NULL) {
     s->lrs_est     = fof_lrs_pop_estimate;
     s->lrs_est_ctx = &lrs_ctx;
@@ -4667,7 +4675,8 @@ static int fof_clausal_prepass_body(FolClause **cls, const u8 *ccnj, int ncl,
     if (s->lrs_on && s->lrs_est == NULL && s->step >= lrs_next) {
       lrs_next = s->step + 256u;
       u32 reach;
-      if (fof_lrs_estimate(lftc, lrs_setup, cli_work_now() - w0, wall_guard, s->step, &reach)) {
+      if (fof_lrs_estimate(lftc, lrs_setup, cli_work_now() - w0, wall_guard, cfg->lrs_horizon,
+                           s->step, &reach)) {
         cnf_lrs_tick(s, reach);
         if (first_update == 0u) {
           first_update = s->step;

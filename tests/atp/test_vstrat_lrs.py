@@ -42,6 +42,31 @@ class LimitedResources(unittest.TestCase):
             with self.assertRaises(ValueError):
                 vstrat.from_spec("cfg:" + fields)
 
+    def test_simulated_instruction_limit(self):
+        # LRS.cpp estimates reach against sil in place of i: the lane's wall times sil/i.
+        for sil, limit in ((16000, 6107), (64000, 3540), (64000, 32929), (2000, 765), (100, 400)):
+            for options in (f"sil={sil}:i={limit}", f"i={limit}:sil={sil}"):
+                with self.subTest(options=options):
+                    st = vstrat.parse(f"lrs+10_1:50_to=lpo:{options}")
+                    cfg, rows = vstrat.to_cfg(st, OPTIONS)
+                    self.assertEqual(cfg["lrs_horizon"], round(sil / limit, 4))
+                    self.assertEqual([r[2] for r in rows if r[0] == "sil"], ["approx"])
+                    spec = vstrat.spec(cfg)
+                    self.assertIn(f"lrs_horizon={cfg['lrs_horizon']!r}", spec.split(","))
+                    init = vstrat.cinit("check", cfg)
+                    self.assertIn(f".lrs_horizon = {cfg['lrs_horizon']!r}f", init)
+                    self.assertEqual(vstrat.cinit("check", vstrat.from_spec(spec)), init)
+        cfg, _ = vstrat.to_cfg(vstrat.parse("lrs+10_4_sil=8000:sil=0:i=100"), OPTIONS)
+        self.assertNotIn("lrs_horizon", cfg)
+        for strategy, status in (("lrs+10_4_sil=8000", "unsup"), ("dis+10_4_sil=8000:i=100", "noop"),
+                                 ("ott+10_4_sil=8000:i=100", "noop"), ("lrs+10_4_sil=x:i=100", "unsup")):
+            cfg, rows = vstrat.to_cfg(vstrat.parse(strategy), OPTIONS)
+            self.assertNotIn("lrs_horizon", cfg)
+            self.assertEqual([r[2] for r in rows if r[0] == "sil"], [status])
+        for fields in ("lrs_horizon=2.5", "lrs=1,lrs_horizon=0", "lrs=1,lrs_horizon=-1"):
+            with self.subTest(fields=fields), self.assertRaises(ValueError):
+                vstrat.from_spec("cfg:" + fields)
+
     def decode(self, options, algorithm="lrs", ratio="4"):
         st = vstrat.parse(f"{algorithm}+10_{ratio}_{options}")
         cfg, rows = vstrat.to_cfg(st, OPTIONS)

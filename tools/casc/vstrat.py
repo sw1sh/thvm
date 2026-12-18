@@ -698,7 +698,7 @@ UNSUP = {
     "foolp": "FOOL paramodulation", "e2e": "equality to equivalence", "nwc_goal": "?",
     "rnwc": "restrict nwc to goal constants",
 }
-NOOP_ALWAYS = {"i", "sil", "random_seed", "t", "m", "p", "proof_extra", "intent", "mode", "cts",
+NOOP_ALWAYS = {"i", "random_seed", "t", "m", "p", "proof_extra", "intent", "mode", "cts",
                "uhcvi"}
 # Random perturbations, which diversify Vampire's reruns of one strategy rather than add a technique.
 RANDOM = {"si", "rp", "rtra", "rawr"}
@@ -733,6 +733,27 @@ def lookahead_delay(st, value, c):
         return "unsup", "delay requires clausal lookahead selection"
     c["lsd"] = int(digits)
     return "ok", ""
+
+
+def lrs_horizon(st, value, c):
+    # LRS.cpp estimates the clauses still reachable from the instructions left before sil, which
+    # stands in for i; the lane's wall stands in for i, so its estimate runs to sil/i of it.
+    options = dict(st["options"])
+    if value != options["sil"]:
+        return "same", ""
+    if not value.isascii() or not value.isdecimal():
+        return "unsup", "invalid simulated instruction limit"
+    if st["sa"] in ("dis", "ott"):
+        return "noop", "no LRS estimates"
+    if st["sa"] != "lrs":
+        return "unsup", "requires clausal LRS"
+    if int(value) == 0:
+        return "same", ""
+    limit = options.get("i", "")
+    if not limit.isascii() or not limit.isdecimal() or int(limit) == 0:
+        return "unsup", "requires an instruction limit"
+    c["lrs_horizon"] = round(int(value) / int(limit), 4)
+    return "approx", "LRS estimates against sil/i times the lane's wall"
 
 
 def lrs_option(st, key, value, c):
@@ -837,6 +858,8 @@ def to_cfg(st, opts):
             status, note = literal_maximality(st, v, c)
         elif k in ("lwlo", "lrd", "lftc"):
             status, note = lrs_option(st, k, v, c)
+        elif k == "sil":
+            status, note = lrs_horizon(st, v, c)
         elif k in ("fsd", "bsd"):
             status, note = subsumption_demodulation(st, k, v, c)
         elif k in ("gs", "irw"):
@@ -943,6 +966,8 @@ def spec(c):
         parts.append("fsine=%g/%d/%d/%d" % (t, d, g, inc))
     if c.get("s2at") is not None:
         parts.append("s2at=%r" % c["s2at"])
+    if c.get("lrs_horizon") is not None:
+        parts.append("lrs_horizon=%r" % c["lrs_horizon"])
     parts.extend("%s=%s" % (key, val) for key, val in sorted(sq.items()))
     return "cfg:" + ",".join(parts)
 
@@ -1021,6 +1046,8 @@ def check_selection(c):
 def check_lrs(c):
     if "lftc" in c and (c.get("lrs") != 1 or not 0 <= c["lftc"] <= 100):
         raise ValueError("lftc requires lrs=1 and a percentage from 0 to 100")
+    if "lrs_horizon" in c and (c.get("lrs") != 1 or not c["lrs_horizon"] > 0):
+        raise ValueError("lrs_horizon requires lrs=1 and a positive multiple")
     joint = c.get("lrs_joint", 0)
     if joint not in (0, 1, 2):
         raise ValueError("lrs_joint must be 0, 1 or 2")
@@ -1043,7 +1070,7 @@ def from_spec(text, envs=()):
         elif k == "fsine":
             t, d, g, inc = v.split("/")
             c["fsine"] = (float(t), int(d), int(g), int(inc))
-        elif k in ("s2at", "vpp.st"):
+        elif k in ("s2at", "vpp.st", "lrs_horizon"):
             c[k] = float(v)
         elif k in SQ_KEYS and (k != "slsq" or v in ("on", "off", "true", "false")):
             status, note = h_sq(k)(v, c)
@@ -1183,6 +1210,8 @@ def cinit(name, c):
         f.append(".vpp = {%s}" % ", ".join(vpp))
     if c.get("s2at") is not None:
         f.append(".s2at = %rf" % c["s2at"])
+    if c.get("lrs_horizon") is not None:
+        f.append(".lrs_horizon = %rf" % c["lrs_horizon"])
     f.extend(sq_cinit(c.get("sq", {})))
     f.append(".fsr = %d" % c["fsr"])
     f.append(".awr_age = %d, .awr_wt = %d" % c["awr"])

@@ -280,18 +280,23 @@ static void check_lrs_estimate(void) {
   // Two seconds of setup and eight of saturation. At 50 percent,
   // three seconds of saturation determine the observed throughput.
   u32 reach = 42u;
-  check(!fof_lrs_estimate(50, 2, 2.999, 8, 768, &reach) && reach == 42u, "lftc", "below");
-  check(fof_lrs_estimate(50, 2, 3, 8, 768, &reach) && reach == 1280u, "lftc", "equal");
-  check(fof_lrs_estimate(50, 2, 3.001, 8, 768, &reach) && reach == 1279u, "lftc", "above");
-  check(fof_lrs_estimate(14, 2, 0.5, 8, 256, &reach) && reach == 3840u, "lftc", "setup");
-  check(!fof_lrs_estimate(0, 0, 0, 8, 256, &reach), "lftc", "no sample");
-  check(fof_lrs_estimate(0, 0, 0.5, 8, 256, &reach) && reach == 3840u, "lftc", "zero");
-  check(fof_lrs_estimate(0, 0, 1e-8, 8, 256, &reach) && reach == ~0u, "lftc", "clamp");
-  check(!fof_lrs_estimate(100, 2, 7.999, 8, 256, &reach), "lftc", "whole budget");
-  check(!fof_lrs_estimate(50, 2, 8, 8, 256, &reach), "lftc", "deadline");
-  check(!fof_lrs_estimate(0, 0, 9, 8, 256, &reach), "lftc", "expired");
-  check(!fof_lrs_estimate(-1, 2, 1, 8, 256, &reach), "lftc", "ordinary warmup");
-  check(fof_lrs_estimate(-1, 2, 1.001, 8, 256, &reach), "lftc", "ordinary ready");
+  check(!fof_lrs_estimate(50, 2, 2.999, 8, 0, 768, &reach) && reach == 42u, "lftc", "below");
+  check(fof_lrs_estimate(50, 2, 3, 8, 0, 768, &reach) && reach == 1280u, "lftc", "equal");
+  check(fof_lrs_estimate(50, 2, 3.001, 8, 0, 768, &reach) && reach == 1279u, "lftc", "above");
+  check(fof_lrs_estimate(14, 2, 0.5, 8, 0, 256, &reach) && reach == 3840u, "lftc", "setup");
+  check(!fof_lrs_estimate(0, 0, 0, 8, 0, 256, &reach), "lftc", "no sample");
+  check(fof_lrs_estimate(0, 0, 0.5, 8, 0, 256, &reach) && reach == 3840u, "lftc", "zero");
+  check(fof_lrs_estimate(0, 0, 1e-8, 8, 0, 256, &reach) && reach == ~0u, "lftc", "clamp");
+  check(!fof_lrs_estimate(100, 2, 7.999, 8, 0, 256, &reach), "lftc", "whole budget");
+  check(!fof_lrs_estimate(50, 2, 8, 8, 0, 256, &reach), "lftc", "deadline");
+  check(!fof_lrs_estimate(0, 0, 9, 8, 0, 256, &reach), "lftc", "expired");
+  check(!fof_lrs_estimate(-1, 2, 1, 8, 0, 256, &reach), "lftc", "ordinary warmup");
+  check(fof_lrs_estimate(-1, 2, 1.001, 8, 0, 256, &reach), "lftc", "ordinary ready");
+  check(fof_lrs_estimate(-1, 0, 2, 8, 2, 256, &reach) && reach == 1792u, "sil", "doubled wall");
+  check(!fof_lrs_estimate(50, 2, 3, 8, 2, 768, &reach), "sil", "first check against sil");
+  check(fof_lrs_estimate(50, 2, 7, 8, 2, 768, &reach) && reach == 987u, "sil", "past half of sil");
+  check(!fof_lrs_estimate(-1, 0, 9, 8, 2, 256, &reach), "sil", "lane over");
+  check(!fof_lrs_estimate(-1, 0, 2, 8, 0.2, 256, &reach), "sil", "short horizon spent");
 }
 
 int main(int argc, char **argv) {

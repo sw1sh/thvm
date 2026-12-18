@@ -297,6 +297,17 @@ samples unprocessed clauses and can require separate time and instruction
 thresholds. See `Saturation/LRS.cpp` and the controlled clock samples in
 `tests/atp/test_atp_saturation.c`.
 
+A strategy's simulated instruction limit (`sil`) replaces its instruction
+limit (`i`) in Vampire's estimate of the clauses still reachable, and a
+schedule slice has no time limit of its own, so the instruction estimate
+decides. The decoder emits `lrs_horizon=sil/i` on LRS lanes, and the lane
+estimates against that multiple of its wall, the first check included;
+the lane still stops at its wall. In the 2025 unit equality schedule the
+multiple ranges from 1.13 (entry 28) to 675 (entry 20), so LRS discards
+little in most entries. Of 16 problems that entries 28, 34, 39, 42 and
+45 prove in Vampire, their copies run alone at once and twice Vampire's
+budget prove 5 more with the horizon and none fewer.
+
 The clausal decoder approximates explicit `lwlo=on` and `lrd=on` in
 LRS lanes with positive age and weight shares.
 Both request `lrs_joint=2,lrs_admission=1`. This selects the Vampire
