@@ -55,6 +55,11 @@ class Follow(unittest.TestCase):
             self.assertIn(field, init)
         self.assertNotIn("formula_sine", init)
 
+    def test_initializer_from_spec(self):
+        spec = vstrat.spec(vstrat.follow(decode("lrs+10_1_ss=axioms:st=1.5:sd=4_10")))
+        self.assertIn("vpp.st=1.5", spec.split(","))
+        self.assertIn(".st = 1.5f", vstrat.cinit("check", vstrat.from_spec(spec)))
+
     def test_model_finder_unchanged(self):
         cfg = decode("fmb+10_1_fmbas=function_10")
         self.assertEqual(vstrat.follow(cfg), cfg)

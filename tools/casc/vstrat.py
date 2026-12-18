@@ -1043,7 +1043,7 @@ def from_spec(text, envs=()):
         elif k == "fsine":
             t, d, g, inc = v.split("/")
             c["fsine"] = (float(t), int(d), int(g), int(inc))
-        elif k == "s2at":
+        elif k in ("s2at", "vpp.st"):
             c[k] = float(v)
         elif k in SQ_KEYS and (k != "slsq" or v in ("on", "off", "true", "false")):
             status, note = h_sq(k)(v, c)
