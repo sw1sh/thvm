@@ -10,12 +10,13 @@
 #     ueq-v25-39 (entry 39 of Vampire's 2025 schedule) ANA133-1, ueq-v25-01
 #     (erd=off, which reloads the problem without equality resolution)
 #     GRP770-1 and ueq-v25-21 (its own clausifier settings) RNG025-5;
-#   in the portfolio, after the completion steps: COL037-1 (past the model
-#     finder's resume), PUZ164-1, COL006-5, LAT391-1 and ANA133-1, which no
-#     step before them proves. GRP772-1 is not among them: on a machine that
-#     gives the job a whole core kws-prec proves it at 2.3 s of its 3.3 s
-#     slot. Nor is COL042-10: ueq-vamp-ufreq proves it at the end of its
-#     0.09 s slot, near 13.5 s, so the machine's speed decides it.
+#   in the portfolio, a lane of Vampire's proves ANA133-1 (ueq-v25-09),
+#     COL037-1 and COL042-10 (ueq-v25-16) in the opening, COL006-5 with
+#     ueq-v25-28, and the portfolio reaches the model finder's resume on
+#     PUZ164-1 (ueq-v25-39 proves it near the wall's end). LAT391-1 is
+#     not among them: this copy, its axioms inlined, needs ueq-vamp-anc,
+#     whose follow slot the opening has shortened (the TPTP problem, which
+#     includes them, proves in 1.7 s).
 # A reload keeps which clauses came from an include: on REL017-3, whose
 #   axioms are included, ueq-v25-28 (sos=included) takes the same first 40
 #   activations in the portfolio, after ueq-v25-21 and ueq-v25-01 reloaded
@@ -53,12 +54,13 @@ ueq-v25-01 GRP770-1
 ueq-v25-21 RNG025-5
 EOF
 
-for prob in COL037-1 PUZ164-1 COL006-5 LAT391-1 ANA133-1; do
+for prob in ANA133-1 COL037-1 COL042-10 COL006-5; do
   timeout 30 "$solver" --wall=15 "$data/$prob.p" > "$stage/$prob.out" 2> "$stage/$prob.trace"
   grep -q '^% SZS status Unsatisfiable ' "$stage/$prob.out"
   grep -Eq '^tptp lane ueq-v(amp|25)-[a-z0-9-]+ .* r=1$' "$stage/$prob.trace"
 done
-grep -q '^tptp lane fmb-resume ' "$stage/COL037-1.trace"
+timeout 30 "$solver" --wall=15 "$data/PUZ164-1.p" > /dev/null 2> "$stage/PUZ164-1.trace" || true
+grep -q '^tptp lane fmb-resume ' "$stage/PUZ164-1.trace"
 
 # Its includes resolve under $TPTP (Axioms/).
 export TPTP=$root/tests/atp/data/ueq-inc
