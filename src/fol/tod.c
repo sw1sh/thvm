@@ -172,12 +172,6 @@ fn u8 fol_tod_gt(const FolTod *d, Term lhs, Term rhs, const FolSubst *b) {
     case FOL_TOD_POLY:  break;
     default:            return 2u;
   }
-  if (!g_kbo_persist) {
-    thvm_kbo_invalidate();
-  } else if (d->cfg != g_kbo_last_cfg) {
-    g_kbo_last_cfg = d->cfg;
-    thvm_kbo_invalidate();
-  }
   KboLin *st = &g_kbo_st;
   st->cfg       = d->cfg;
   st->n_touched = 0u;
@@ -188,10 +182,7 @@ fn u8 fol_tod_gt(const FolTod *d, Term lhs, Term rhs, const FolSubst *b) {
       kbo_lin_clear(st);
       return 2u;
     }
-    int sign = d->coef[k] > 0 ? 1 : -1;
-    for (int r = d->coef[k] * sign; r > 0; r--) {
-      kbo_lin_addto(st, bound, sign, &phi);
-    }
+    kbo_lin_addto_walk(st, bound, d->coef[k], &phi);
   }
   KboCmp vars = kbo_lin_decide_clear(st);
   if (vars == KBO_LT || vars == KBO_UN || phi < 0) {
@@ -213,7 +204,7 @@ fn u8 fol_tod_gt(const FolTod *d, Term lhs, Term rhs, const FolSubst *b) {
     if (l == r) {
       continue;
     }
-    KboCmp c = kbo_compare_core(fol_subst_apply(l, b), fol_subst_apply(r, b), d->cfg);
+    KboCmp c = thvm_kbo_nomemo(fol_subst_apply(l, b), fol_subst_apply(r, b), d->cfg);
     if (c != KBO_EQ) {
       return c == KBO_GT ? 1u : 0u;
     }

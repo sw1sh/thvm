@@ -620,6 +620,15 @@ one `thvm_kbo` gives on the built terms; a rule the record cannot
 describe (more than six variables, a variable right side on a tie)
 falls back to that comparison.
 
+The clausal engine compares under KBO without the per-term memo of
+`src/kbo/_.c` (`thvm_kbo_nomemo`), walking the subterms where the two
+sides differ once, as Vampire's `KBO::State::traverse` does
+(`Kernel/KBO.cpp`). The memo pays off in completion, where the same
+cells recur across compares; the clausal engine compares terms it has
+just built, so the memo seldom hits, and the in-process path clears it
+before every compare anyway. The diagram adds each bound term once,
+times its variable's coefficient.
+
 Under the lexicographic path ordering the diagram is a set of nodes
 (`Kernel/TermOrderingDiagramLPO.cpp:21-120`), each comparing a
 subterm of the left side with a subterm of the right side and leaving

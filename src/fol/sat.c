@@ -3646,11 +3646,14 @@ fn i32 cnf_add_clause_goal(CnfState *s, FolClause *c, u8 goal_related) {
 //
 // Dispatch priority for multiple set orderings: WPO > RPO > LPO > KBO.
 //
-// g_cnf_kbo_calls ticks once per thvm_kbo() dispatch here -- the ONLY
-// call site in this file.  cnf_reclaim snapshots it alongside
-// HEAP_NEXT/gc_count() so a candidate-generation window that never
-// once compared through KBO can skip the memo-wide epoch bump on
-// rollback (see cnf_reclaim below).
+// KBO compares without the per-term memo (thvm_kbo_nomemo): the clauses
+// compared here are mostly built fresh, so a memo keyed by cell rarely
+// hits and every miss pays a fill; one walk over the divergent subterms,
+// as Vampire's KBO::State::traverse does (Kernel/KBO.cpp), is cheaper.
+// g_cnf_kbo_calls ticks once per thvm_lpo() dispatch, the one memo-served
+// ordering here. cnf_reclaim snapshots it alongside HEAP_NEXT/gc_count() so
+// a candidate-generation window that never once compared through the memo
+// can skip the memo-wide epoch bump on rollback (see cnf_reclaim below).
 static u64 g_cnf_kbo_calls = 0;
 static inline u64 cnf_kbo_call_count(void) { return g_cnf_kbo_calls; }
 static KboCmp cnf_compare(const CnfState *s, Term lhs, Term rhs) {
@@ -3658,7 +3661,7 @@ static KboCmp cnf_compare(const CnfState *s, Term lhs, Term rhs) {
   if (s->cnf_wpo != NULL) return (KboCmp)thvm_wpo(lhs, rhs, s->cnf_wpo);
   if (s->cnf_rpo != NULL) return (KboCmp)thvm_rpo(lhs, rhs, s->cnf_rpo);
   if (s->cnf_lpo != NULL) { g_cnf_kbo_calls++; return (KboCmp)thvm_lpo(lhs, rhs, s->cnf_lpo); }
-  if (s->cnf_kbo != NULL) { g_cnf_kbo_calls++; return thvm_kbo(lhs, rhs, s->cnf_kbo); }
+  if (s->cnf_kbo != NULL) { return thvm_kbo_nomemo(lhs, rhs, s->cnf_kbo); }
   return KBO_UN;
 }
 
