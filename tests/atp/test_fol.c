@@ -5222,6 +5222,51 @@ int main(void) {
     cnf_free(s);
   }
 
+  TEST_BEGIN("fol/sat-lrs-order-incremental");
+  {
+    // The heaps' orders kept across limit updates, as clauses join and
+    // leave the passive set, set the limits that orders sorted afresh set.
+    CnfState *s = cnf_init(64);
+    cnf_set_avatar(s, 0u);
+    cnf_set_lrs(s, 1u);
+    cnf_set_vq(s, 2u);
+    cnf_set_awr(s, 1u, 2u);
+    s->lrs_joint = 1u;
+    for (u32 i = 0u; i < 24u; i++) {
+      cnf_set_input_age(s, (5u * i) % 7u);
+      FolClause *c = ar_clause(1u, (Term[]){pred1(P_P, k(60u + i))}, (u8[]){0u});
+      CHECK_EQ(cnf_add_clause(s, c), (i32)i);
+      s->cpri[i] = (7u * i + 3u) % 11u;
+    }
+    s->n_pheap = 0u;
+    s->n_apq = 0u;
+    for (u32 i = 0u; i < 12u; i++) {
+      cnf_pq_push(s, i);
+      cnf_apq_push(s, i);
+    }
+    cnf_lrs_tick(s, 4u);
+    CHECK(s->lrs_order[0].valid && s->lrs_order[1].valid);
+    for (u32 round = 0u; round < 3u; round++) {
+      for (u32 i = 12u + 4u * round; i < 16u + 4u * round; i++) {
+        cnf_pq_push(s, i);
+        cnf_apq_push(s, i);
+      }
+      s->cpicked[cnf_pq_pop(s)] = 1u;
+      s->cpicked[cnf_apq_pop(s)] = 1u;
+      cnf_lrs_tick(s, 5u);
+      CHECK(s->lrs_order[0].valid && s->lrs_order[1].valid);
+      u32 age = s->lrs_age_cap, age_weight = s->lrs_age_weight_cap, weight = s->lrs_wcap;
+      CHECK(weight != ~0u && age != ~0u);
+      s->lrs_order[0].valid = 0u;
+      s->lrs_order[1].valid = 0u;
+      cnf_lrs_tick(s, 5u);
+      CHECK_EQ(s->lrs_age_cap, age);
+      CHECK_EQ(s->lrs_age_weight_cap, age_weight);
+      CHECK_EQ(s->lrs_wcap, weight);
+    }
+    cnf_free(s);
+  }
+
   TEST_BEGIN("fol/sat-lrs-normalized-child-admission");
   {
     static const struct {

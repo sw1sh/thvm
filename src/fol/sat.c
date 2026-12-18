@@ -209,6 +209,7 @@ static void cnf_sq_disable(CnfState *s);
 static void cnf_sq_store(CnfState *s, u32 id, u32 main);
 static void cnf_trace_new(const CnfState *s, const FolClause *c, FolInference rule,
                           u32 parent_a, u32 parent_b, u32 stored_id);
+static void cnf_lrs_order_free(CnfLrsOrder *o);
 // Vampire's generation order (src/fol/vgen.c, THVM_FOL_VGEN).
 static void cnf_vgen_free(CnfState *s);
 static u8   cnf_vgen_older(const CnfState *s, u32 a, u32 b);
@@ -590,6 +591,10 @@ fn void cnf_free(CnfState *s) {
   free(s->cstamp);
   free(s->cflag);
   free(s->ctouched);
+  cnf_lrs_order_free(&s->lrs_order[0]);
+  cnf_lrs_order_free(&s->lrs_order[1]);
+  free(s->lrs_stamp);
+  free(s->lrs_bits);
   free(s);
 }
 
@@ -942,6 +947,49 @@ static u8 cnf_pq_less(const CnfState *s, u32 a, u32 b) {
   return cnf_pq_less_key(s, a, b, s->cpri[a], s->cpri[b]);
 }
 
+static void cnf_lrs_order_push(CnfLrsOrder *o, u32 id) {
+  if (!o->valid) {
+    return;
+  }
+  if (o->npend == o->cap_pend) {
+    u32 cap = o->cap_pend ? 2u * o->cap_pend : 64u;
+    u32 *p = (u32 *)realloc(o->pend, (size_t)cap * sizeof(u32));
+    if (p == NULL) {
+      o->valid = 0u;
+      return;
+    }
+    o->pend = p;
+    o->cap_pend = cap;
+  }
+  o->pend[o->npend++] = id;
+}
+
+// The heap gave up its top `id`: the least of the sorted entries and the
+// pending ones.
+static void cnf_lrs_order_pop(CnfLrsOrder *o, u32 id) {
+  if (!o->valid) {
+    return;
+  }
+  for (u32 i = o->npend; i > 0u; i--) {
+    if (o->pend[i - 1u] == id) {
+      o->pend[i - 1u] = o->pend[--o->npend];
+      return;
+    }
+  }
+  if (o->head < o->n && o->ids[o->head] == id) {
+    o->head++;
+    return;
+  }
+  o->valid = 0u;
+}
+
+static void cnf_lrs_order_free(CnfLrsOrder *o) {
+  free(o->ids);
+  free(o->tmp);
+  free(o->pend);
+  memset(o, 0, sizeof *o);
+}
+
 static void cnf_pq_push(CnfState *s, u32 id) {
   if (s->n_pheap >= s->cap_pheap) {
     cnf_grow(&s->cap_pheap, (u8 **)&s->pheap, sizeof(u32));
@@ -955,11 +1003,13 @@ static void cnf_pq_push(CnfState *s, u32 id) {
     u32 tmp = s->pheap[i]; s->pheap[i] = s->pheap[parent]; s->pheap[parent] = tmp;
     i = parent;
   }
+  cnf_lrs_order_push(&s->lrs_order[0], id);
 }
 
 static u32 cnf_pq_pop(CnfState *s) {
   if (s->n_pheap == 0u) return ~0u;
   u32 top = s->pheap[0];
+  cnf_lrs_order_pop(&s->lrs_order[0], top);
   s->n_pheap--;
   if (s->n_pheap > 0u) {
     s->pheap[0] = s->pheap[s->n_pheap];
@@ -1015,11 +1065,13 @@ static void cnf_apq_push(CnfState *s, u32 id) {
     u32 tmp = s->apq[i]; s->apq[i] = s->apq[parent]; s->apq[parent] = tmp;
     i = parent;
   }
+  cnf_lrs_order_push(&s->lrs_order[1], id);
 }
 
 static u32 cnf_apq_pop(CnfState *s) {
   if (s->n_apq == 0u) return ~0u;
   u32 top = s->apq[0];
+  cnf_lrs_order_pop(&s->lrs_order[1], top);
   s->n_apq--;
   if (s->n_apq > 0u) {
     s->apq[0] = s->apq[s->n_apq];
@@ -1091,6 +1143,7 @@ fn void cnf_set_sine_levels(CnfState *s, const u8 *levels, u32 n_labels,
   s->s2a_n_labels = n_labels;
   s->s2a_coeff    = coeff;
   s->n_apq = 0u;
+  s->lrs_order[1].valid = 0u;
   for (u32 i = 0u; i < s->n; i++) {
     if (s->clauses[i] != NULL) {
       s->csine[i] = cnf_clause_sine_level(s, s->clauses[i]);
@@ -1275,6 +1328,7 @@ fn void cnf_arm_slsq(CnfState *s, u32 cutoff) {
     }
     if (s->s2a_coeff > 0u) {
       s->n_apq = 0u;
+      s->lrs_order[1].valid = 0u;
       for (u32 i = 0u; i < s->n; i++) {
         if (s->clauses[i] != NULL && !s->cpicked[i]) {
           cnf_apq_push(s, i);
@@ -3696,6 +3750,7 @@ fn void cnf_set_age_depth(CnfState *s, u8 on) {
     u8 want = (on || s->vq_on) ? 1u : 0u;
     if (want && !s->age_depth) {
       s->n_apq = 0u;
+      s->lrs_order[1].valid = 0u;
       for (u32 i = 0; i < s->n; i++) {
         if (s->clauses[i] != NULL && !s->cpicked[i]) {
           cnf_apq_push(s, i);
@@ -3803,16 +3858,12 @@ static u8 cnf_vq_age_turn(const CnfState *s, i32 *balance) {
 
 typedef u8 (*CnfLrsLess)(const CnfState *s, u32 a, u32 b);
 
-typedef struct {
-  u32 *ids;
-  u32 n;
-  CnfLrsLess less;
-} CnfLrsHeap;
-
 enum {
   CNF_LRS_WEIGHT_ENTRY = 1u,
   CNF_LRS_AGE_ENTRY = 2u,
   CNF_LRS_PICKED = 4u,
+  CNF_LRS_WEIGHT_SEEN = 8u,
+  CNF_LRS_AGE_SEEN = 16u,
   CNF_LRS_SCRATCH_BYTES = 8u * 1024u * 1024u
 };
 
@@ -3830,67 +3881,204 @@ static u8 cnf_lrs_joint_late(void) {
   return g_cnf_late;
 }
 
-static void cnf_lrs_sift(const CnfState *s, CnfLrsHeap *heap, u32 index) {
-  for (;;) {
-    u32 left = 2u * index + 1u;
-    u32 right = left + 1u;
-    u32 next = index;
-    if (left < heap->n && heap->less(s, heap->ids[left], heap->ids[next])) {
-      next = left;
+static void cnf_lrs_sort(const CnfState *s, u32 *ids, u32 *tmp, u32 n, CnfLrsLess less) {
+  if (n <= 32u) {
+    for (u32 i = 1u; i < n; i++) {
+      u32 id = ids[i], j = i;
+      while (j > 0u && less(s, id, ids[j - 1u])) {
+        ids[j] = ids[j - 1u];
+        j--;
+      }
+      ids[j] = id;
     }
-    if (right < heap->n && heap->less(s, heap->ids[right], heap->ids[next])) {
-      next = right;
+    return;
+  }
+  for (u32 w = 1u; w < n; w *= 2u) {
+    for (u32 lo = 0u; lo < n; lo += 2u * w) {
+      u32 mid = n - lo > w ? lo + w : n;
+      u32 hi = n - mid > w ? mid + w : n;
+      u32 a = lo, b = mid, k = lo;
+      while (a < mid && b < hi) {
+        tmp[k++] = less(s, ids[b], ids[a]) ? ids[b++] : ids[a++];
+      }
+      while (a < mid) {
+        tmp[k++] = ids[a++];
+      }
+      while (b < hi) {
+        tmp[k++] = ids[b++];
+      }
     }
-    if (next == index) {
-      return;
-    }
-    u32 old = heap->ids[index];
-    heap->ids[index] = heap->ids[next];
-    heap->ids[next] = old;
-    index = next;
+    memcpy(ids, tmp, (size_t)n * sizeof(u32));
   }
 }
 
-static u8 cnf_lrs_snapshot(const CnfState *s, CnfLrsHeap *heap, const u32 *ids,
-                            u32 n, u8 *marks, u8 queue_bit) {
-  for (u32 i = 0u; i < n; i++) {
-    if ((i & 0x7Fu) == 0u && cnf_lrs_joint_late()) {
-      return 0u;
-    }
-    u32 id = ids[i];
-    if (id >= s->n || (i > 0u && heap->less(s, id, ids[(i - 1u) / 2u]))) {
-      return 0u;
-    }
-    if (s->clauses[id] != NULL && !s->cpicked[id] && !s->cstale[id] && !(marks[id] & queue_bit)) {
-      marks[id] |= queue_bit;
-      heap->ids[heap->n++] = id;
-    }
+// Brings o up to its heap: the entries pushed since the last update go in
+// by binary search, as Vampire's queues take each clause in order on
+// arrival; when o lost track of the heap, the heap is sorted afresh.
+static u8 cnf_lrs_order_sync(const CnfState *s, CnfLrsOrder *o, const u32 *heap, u32 nheap,
+                             CnfLrsLess less) {
+  if (o->valid && o->n - o->head + o->npend != nheap) {
+    o->valid = 0u;
   }
-  for (u32 i = heap->n / 2u; i > 0u; i--) {
-    if ((i & 0x7Fu) == 0u && cnf_lrs_joint_late()) {
+  u32 need = o->valid ? o->n - o->head + o->npend : nheap;
+  if (need > o->cap) {
+    u32 cap = need + need / 2u + 64u;
+    u32 *ids = (u32 *)realloc(o->ids, (size_t)cap * sizeof(u32));
+    u32 *tmp = ids == NULL ? NULL : (u32 *)realloc(o->tmp, (size_t)cap * sizeof(u32));
+    if (ids != NULL) {
+      o->ids = ids;
+    }
+    if (tmp == NULL) {
+      o->valid = 0u;
       return 0u;
     }
-    cnf_lrs_sift(s, heap, i - 1u);
+    o->tmp = tmp;
+    o->cap = cap;
+  }
+  if (!o->valid) {
+    memcpy(o->ids, heap, (size_t)nheap * sizeof(u32));
+    cnf_lrs_sort(s, o->ids, o->tmp, nheap, less);
+    o->head = 0u;
+    o->n = nheap;
+    o->npend = 0u;
+    o->valid = 1u;
+    return 1u;
+  }
+  if (o->npend == 0u) {
+    return 1u;
+  }
+  cnf_lrs_sort(s, o->pend, o->tmp, o->npend, less);
+  u32 i = o->head, k = 0u;
+  for (u32 p = 0u; p < o->npend; p++) {
+    u32 id = o->pend[p];
+    u32 lo = i, hi = o->n;
+    while (lo < hi) {
+      u32 mid = lo + (hi - lo) / 2u;
+      if (less(s, id, o->ids[mid])) {
+        hi = mid;
+      } else {
+        lo = mid + 1u;
+      }
+    }
+    memcpy(o->tmp + k, o->ids + i, (size_t)(lo - i) * sizeof(u32));
+    k += lo - i;
+    o->tmp[k++] = id;
+    i = lo;
+  }
+  memcpy(o->tmp + k, o->ids + i, (size_t)(o->n - i) * sizeof(u32));
+  k += o->n - i;
+  u32 *ids = o->ids;
+  o->ids = o->tmp;
+  o->tmp = ids;
+  o->head = 0u;
+  o->n = k;
+  o->npend = 0u;
+  return 1u;
+}
+
+// Fresh per-clause marks for one limit update.
+static u8 cnf_lrs_marks_begin(CnfState *s) {
+  if (s->lrs_marks_cap < s->n) {
+    u32 cap = s->n + s->n / 2u + 64u;
+    u32 *stamp = (u32 *)realloc(s->lrs_stamp, (size_t)cap * sizeof(u32));
+    if (stamp == NULL) {
+      return 0u;
+    }
+    s->lrs_stamp = stamp;
+    u8 *bits = (u8 *)realloc(s->lrs_bits, cap);
+    if (bits == NULL) {
+      return 0u;
+    }
+    s->lrs_bits = bits;
+    memset(stamp + s->lrs_marks_cap, 0, (size_t)(cap - s->lrs_marks_cap) * sizeof(u32));
+    s->lrs_marks_cap = cap;
+  }
+  if (++s->lrs_epoch == 0u) {
+    memset(s->lrs_stamp, 0, (size_t)s->lrs_marks_cap * sizeof(u32));
+    s->lrs_epoch = 1u;
   }
   return 1u;
 }
 
-static u8 cnf_lrs_advance(const CnfState *s, CnfLrsHeap *heap, const u8 *marks) {
-  for (u32 i = 0u; heap->n > 0u && (marks[heap->ids[0]] & CNF_LRS_PICKED); i++) {
-    if ((i & 0x7Fu) == 0x7Fu && cnf_lrs_joint_late()) {
+static u8 cnf_lrs_bits(const CnfState *s, u32 id) {
+  return s->lrs_stamp[id] == s->lrs_epoch ? s->lrs_bits[id] : 0u;
+}
+
+static void cnf_lrs_set(CnfState *s, u32 id, u8 bit) {
+  if (s->lrs_stamp[id] != s->lrs_epoch) {
+    s->lrs_stamp[id] = s->lrs_epoch;
+    s->lrs_bits[id] = 0u;
+  }
+  s->lrs_bits[id] |= bit;
+}
+
+static u8 cnf_lrs_live(const CnfState *s, u32 id) {
+  return s->clauses[id] != NULL && !s->cpicked[id] && !s->cstale[id];
+}
+
+// Marks each live clause of o once with `entry` and counts them; ~0u when
+// o holds an id past the clause table or a clause without the `need` mark.
+static u32 cnf_lrs_order_mark(CnfState *s, const CnfLrsOrder *o, u8 entry, u8 need) {
+  u32 live = 0u;
+  for (u32 i = o->head; i < o->n; i++) {
+    if (((i - o->head) & 0x7Fu) == 0u && cnf_lrs_joint_late()) {
+      return ~0u;
+    }
+    u32 id = o->ids[i];
+    if (id >= s->n) {
+      return ~0u;
+    }
+    if (!cnf_lrs_live(s, id) || (cnf_lrs_bits(s, id) & entry)) {
+      continue;
+    }
+    if (need != 0u && !(cnf_lrs_bits(s, id) & need)) {
+      return ~0u;
+    }
+    cnf_lrs_set(s, id, entry);
+    live++;
+  }
+  return live;
+}
+
+// One queue in the simulation: the position of its first entry not yet
+// selected, and how many of its live clauses are not behind that position.
+typedef struct {
+  const CnfLrsOrder *o;
+  u32 i;
+  u32 left;
+  u8  seen;
+} CnfLrsWalk;
+
+// AWPassiveClauseContainer::simulationHasNext (:302-337): steps past the
+// clauses the simulation selected, and the dead and repeated entries the
+// heap still holds.
+static u8 cnf_lrs_walk_head(CnfState *s, CnfLrsWalk *w) {
+  for (u32 k = 0u; w->i < w->o->n; k++) {
+    if ((k & 0x7Fu) == 0x7Fu && cnf_lrs_joint_late()) {
       return 0u;
     }
-    heap->ids[0] = heap->ids[--heap->n];
-    cnf_lrs_sift(s, heap, 0u);
+    u32 id = w->o->ids[w->i];
+    u8 bits = cnf_lrs_bits(s, id);
+    if (!cnf_lrs_live(s, id) || (bits & w->seen)) {
+      w->i++;
+      continue;
+    }
+    if (bits & CNF_LRS_PICKED) {
+      cnf_lrs_set(s, id, w->seen);
+      w->left--;
+      w->i++;
+      continue;
+    }
+    return 1u;
   }
-  return 1u;
+  return 0u;
 }
 
 static u8 cnf_lrs_unbranched(const CnfState *s) {
   return !s->avatar_on || (s->lrs_joint == 2u && !s->vav_on && s->n_guards == 0u);
 }
 
-static CnfLrsLimits cnf_lrs_joint_limits(const CnfState *s, u32 remaining_picks) {
+static CnfLrsLimits cnf_lrs_joint_limits(CnfState *s, u32 remaining_picks) {
   CnfLrsLimits limits = {~0u, ~0u, ~0u, 0u};
   u8 default_ratio = s->awr_age == 0u && s->awr_wt == 0u;
   if (!s->vq_on || !s->age_depth || s->s2a_coeff != 0u || s->sq != NULL ||
@@ -3902,32 +4090,26 @@ static CnfLrsLimits cnf_lrs_joint_limits(const CnfState *s, u32 remaining_picks)
       cnf_lrs_joint_late()) {
     return limits;
   }
-
-  u32 *ids = (u32 *)malloc(((size_t)s->n_pheap + s->n_apq) * sizeof(u32));
-  u8 *marks = (u8 *)calloc(s->n, sizeof(u8));
-  if (ids == NULL || marks == NULL) {
-    goto cleanup;
+  if (!cnf_lrs_marks_begin(s) ||
+      !cnf_lrs_order_sync(s, &s->lrs_order[0], s->pheap, s->n_pheap, cnf_pq_less) ||
+      !cnf_lrs_order_sync(s, &s->lrs_order[1], s->apq, s->n_apq, cnf_apq_less)) {
+    return limits;
   }
-  CnfLrsHeap weight = {ids, 0u, cnf_pq_less};
-  CnfLrsHeap age = {ids + s->n_pheap, 0u, cnf_apq_less};
-  if (!cnf_lrs_snapshot(s, &weight, s->pheap, s->n_pheap, marks, CNF_LRS_WEIGHT_ENTRY) ||
-      !cnf_lrs_snapshot(s, &age, s->apq, s->n_apq, marks, CNF_LRS_AGE_ENTRY) ||
-      weight.n != age.n || remaining_picks >= weight.n) {
-    goto cleanup;
-  }
-  for (u32 i = 0u; i < weight.n; i++) {
-    if (!(marks[weight.ids[i]] & CNF_LRS_AGE_ENTRY) ||
-        ((i & 0x7Fu) == 0u && cnf_lrs_joint_late())) {
-      goto cleanup;
-    }
+  u32 n_age = cnf_lrs_order_mark(s, &s->lrs_order[1], CNF_LRS_AGE_ENTRY, 0u);
+  u32 n_weight = n_age == ~0u ? ~0u
+                              : cnf_lrs_order_mark(s, &s->lrs_order[0], CNF_LRS_WEIGHT_ENTRY,
+                                                   CNF_LRS_AGE_ENTRY);
+  if (n_weight == ~0u || n_weight != n_age || remaining_picks >= n_weight) {
+    return limits;
   }
 
+  CnfLrsWalk age = {&s->lrs_order[1], s->lrs_order[1].head, n_age, CNF_LRS_AGE_SEEN};
+  CnfLrsWalk weight = {&s->lrs_order[0], s->lrs_order[0].head, n_weight, CNF_LRS_WEIGHT_SEEN};
   i32 balance = s->vq_balance;
   for (u32 n = 0u; n <= remaining_picks; n++) {
     if (((n & 0x7Fu) == 0u && cnf_lrs_joint_late()) ||
-        !cnf_lrs_advance(s, &age, marks) || !cnf_lrs_advance(s, &weight, marks) ||
-        age.n == 0u || weight.n == 0u) {
-      goto cleanup;
+        !cnf_lrs_walk_head(s, &age) || !cnf_lrs_walk_head(s, &weight)) {
+      return limits;
     }
     if (n == remaining_picks) {
       // The buffered first unseen record needs a raw successor to set a limit.
@@ -3935,23 +4117,20 @@ static CnfLrsLimits cnf_lrs_joint_limits(const CnfState *s, u32 remaining_picks)
       if (s->lrs_weight_only) {
         limits.age = 0u;
         limits.age_weight = 0u;
-      } else if (age.n > 1u) {
-        limits.age = s->cage[age.ids[0]];
-        limits.age_weight = s->cpri[age.ids[0]];
+      } else if (age.left > 1u) {
+        u32 id = age.o->ids[age.i];
+        limits.age = s->cage[id];
+        limits.age_weight = s->cpri[id];
       }
-      if (weight.n > 1u) {
-        limits.weight = s->cpri[weight.ids[0]];
+      if (weight.left > 1u) {
+        limits.weight = s->cpri[weight.o->ids[weight.i]];
       }
       limits.picked = n;
       break;
     }
-    CnfLrsHeap *chosen = cnf_vq_age_turn(s, &balance) ? &age : &weight;
-    marks[chosen->ids[0]] |= CNF_LRS_PICKED;
+    CnfLrsWalk *chosen = cnf_vq_age_turn(s, &balance) ? &age : &weight;
+    cnf_lrs_set(s, chosen->o->ids[chosen->i], CNF_LRS_PICKED);
   }
-
-cleanup:
-  free(marks);
-  free(ids);
   return limits;
 }
 

@@ -3212,6 +3212,16 @@ typedef struct {
   u8  predicate;
 } CnfSmtUnit;
 
+// A passive heap's entries in its order, for the limit simulation of the
+// limited-resource strategy (cnf_lrs_joint_limits): ids[head..n) sorted at
+// the last limit update, pend the entries pushed since.  `valid` = 0 when
+// it no longer mirrors the heap; the next update sorts the heap afresh.
+typedef struct {
+  u32 *ids, *tmp, *pend;
+  u32  head, n, cap, npend, cap_pend;
+  u8   valid;
+} CnfLrsOrder;
+
 typedef struct {
   FolClause **clauses;
   u32         n;
@@ -3478,6 +3488,14 @@ typedef struct {
   u8  (*lrs_est)(void *ctx, u32 activations, u32 *reach);
   void *lrs_est_ctx;
   u32 lrs_pops;
+  // Vampire simulates the coming selections by walking its sorted queues
+  // (AWPassiveClauseContainer::simulationInit and simulationHasNext,
+  // Saturation/AWPassiveClauseContainers.cpp:280-337); the heaps' orders
+  // kept here walk the same way, without sorting at every update.
+  CnfLrsOrder lrs_order[2];   // 0 the weight heap (pheap), 1 the age heap (apq)
+  u32 *lrs_stamp;             // per clause: the update that last set lrs_bits
+  u8  *lrs_bits;
+  u32  lrs_marks_cap, lrs_epoch;
   // Set of support (THVM_FOL_SOS): generating inferences require at
   // least one conjecture-descended (cgoal) parent; self-inferences a
   // cgoal clause.  The Vampire sos=on restriction -- axiom-axiom
