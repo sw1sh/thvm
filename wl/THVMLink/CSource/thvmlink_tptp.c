@@ -1128,7 +1128,7 @@ static const FofPpCfg TPTP_UEQ_V25_19 = {
 
 static const FofPpCfg TPTP_UEQ_V25_31 = {
   .name = "ueq-v25-31", .select = CNF_SELECT_LOOKAHEAD_1011, .avatar = 0, .sup = 1, .discount = 0,
-  .lrs = 1, .sp = FOF_SP_FREQUENCY, .spb = FOF_SPB_GOAL, .kws = FOF_KWS_INV_PRECEDENCE, .irw = 1,
+  .lrs = 1, .lrs_horizon = 26.6556f, .sp = FOF_SP_FREQUENCY, .spb = FOF_SPB_GOAL, .kws = FOF_KWS_INV_PRECEDENCE, .irw = 1,
   .der = 1, .cond = 1, .rev_pol = 1, .age_depth = 1, .bd_mode = 1, .nwc10 = 10, .vorder = 1,
   .hyp_assume = 1, .otter_fd = 2, .otter_fsr = 1, .drc = 2, .doe = 1, .bs_off = 1,
   .vpp = {.tgt = 2, .updr = 1}, .fsr = 1, .awr_age = 1, .awr_wt = 64, .goal_tier = -1, .sine = -1,
