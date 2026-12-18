@@ -993,7 +993,10 @@ static void cnf_lrs_order_free(CnfLrsOrder *o) {
 static void cnf_pq_push(CnfState *s, u32 id) {
   if (s->n_pheap >= s->cap_pheap) {
     cnf_grow(&s->cap_pheap, (u8 **)&s->pheap, sizeof(u32));
-    if (s->n_pheap >= s->cap_pheap) return;   // OOM: FIFO lane still holds id
+    if (s->n_pheap >= s->cap_pheap) {   // OOM: FIFO lane still holds id
+      s->lrs_order[0].valid = 0u;
+      return;
+    }
   }
   u32 i = s->n_pheap++;
   s->pheap[i] = id;
@@ -1055,7 +1058,10 @@ static u8 cnf_apq_less(const CnfState *s, u32 a, u32 b) {
 static void cnf_apq_push(CnfState *s, u32 id) {
   if (s->n_apq >= s->cap_apq) {
     cnf_grow(&s->cap_apq, (u8 **)&s->apq, sizeof(u32));
-    if (s->n_apq >= s->cap_apq) return;
+    if (s->n_apq >= s->cap_apq) {
+      s->lrs_order[1].valid = 0u;
+      return;
+    }
   }
   u32 i = s->n_apq++;
   s->apq[i] = id;
@@ -3920,6 +3926,7 @@ static void cnf_lrs_sort(const CnfState *s, u32 *ids, u32 *tmp, u32 n, CnfLrsLes
 // Brings o up to its heap: the entries pushed since the last update go in
 // by binary search, as Vampire's queues take each clause in order on
 // arrival; when o lost track of the heap, the heap is sorted afresh.
+// Returns 0 out of memory, 1 when it merged, 2 when it sorted afresh.
 static u8 cnf_lrs_order_sync(const CnfState *s, CnfLrsOrder *o, const u32 *heap, u32 nheap,
                              CnfLrsLess less) {
   if (o->valid && o->n - o->head + o->npend != nheap) {
@@ -3947,7 +3954,7 @@ static u8 cnf_lrs_order_sync(const CnfState *s, CnfLrsOrder *o, const u32 *heap,
     o->n = nheap;
     o->npend = 0u;
     o->valid = 1u;
-    return 1u;
+    return 2u;
   }
   if (o->npend == 0u) {
     return 1u;
@@ -4046,13 +4053,16 @@ static u32 cnf_lrs_order_mark(CnfState *s, const CnfLrsOrder *o, u8 entry, u8 ne
 }
 
 // One queue in the simulation: the position of its first entry not yet
-// selected, and how many of its live clauses are not behind that position.
+// selected, and how many of its live clauses are not behind that position
+// (CNF_LRS_UNCOUNTED when the update did not count them).
 typedef struct {
   const CnfLrsOrder *o;
   u32 i;
   u32 left;
   u8  seen;
 } CnfLrsWalk;
+
+#define CNF_LRS_UNCOUNTED (~0u - 1u)
 
 // AWPassiveClauseContainer::simulationHasNext (:302-337): steps past the
 // clauses the simulation selected, and the dead and repeated entries the
@@ -4070,11 +4080,29 @@ static u8 cnf_lrs_walk_head(CnfState *s, CnfLrsWalk *w) {
     }
     if (bits & CNF_LRS_PICKED) {
       cnf_lrs_set(s, id, w->seen);
-      w->left--;
+      if (w->left != CNF_LRS_UNCOUNTED) {
+        w->left--;
+      }
       w->i++;
       continue;
     }
     return 1u;
+  }
+  return 0u;
+}
+
+// Whether a live clause other than the head is not behind the walk's head:
+// left > 1, or when the update did not count, the next such entry ahead.
+static u8 cnf_lrs_walk_more(CnfState *s, const CnfLrsWalk *w) {
+  if (w->left != CNF_LRS_UNCOUNTED) {
+    return w->left > 1u;
+  }
+  u32 head = w->o->ids[w->i];
+  for (u32 j = w->i + 1u; j < w->o->n; j++) {
+    u32 id = w->o->ids[j];
+    if (id != head && cnf_lrs_live(s, id) && !(cnf_lrs_bits(s, id) & w->seen)) {
+      return 1u;
+    }
   }
   return 0u;
 }
@@ -4095,17 +4123,31 @@ static CnfLrsLimits cnf_lrs_joint_limits(CnfState *s, u32 remaining_picks) {
       cnf_lrs_joint_late()) {
     return limits;
   }
-  if (!cnf_lrs_marks_begin(s) ||
-      !cnf_lrs_order_sync(s, &s->lrs_order[0], s->pheap, s->n_pheap, cnf_pq_less) ||
-      !cnf_lrs_order_sync(s, &s->lrs_order[1], s->apq, s->n_apq, cnf_apq_less)) {
+  u8 r0 = cnf_lrs_marks_begin(s) ?
+             cnf_lrs_order_sync(s, &s->lrs_order[0], s->pheap, s->n_pheap, cnf_pq_less) : 0u;
+  u8 r1 = r0 ? cnf_lrs_order_sync(s, &s->lrs_order[1], s->apq, s->n_apq, cnf_apq_less) : 0u;
+  if (r1 == 0u) {
+    s->lrs_orders_agree = 0u;
     return limits;
   }
-  u32 n_age = cnf_lrs_order_mark(s, &s->lrs_order[1], CNF_LRS_AGE_ENTRY, 0u);
-  u32 n_weight = n_age == ~0u ? ~0u
-                              : cnf_lrs_order_mark(s, &s->lrs_order[0], CNF_LRS_WEIGHT_ENTRY,
-                                                   CNF_LRS_AGE_ENTRY);
-  if (n_weight == ~0u || n_weight != n_age || remaining_picks >= n_weight) {
-    return limits;
+  // Both heaps take every passive clause, so their orders hold the same live
+  // clauses once a count has found them so; only an order sorted afresh
+  // from its heap needs the count again. Vampire walks its queues from the
+  // front without one (AWPassiveClauseContainer::simulationInit, :280-292).
+  u32 n_age = CNF_LRS_UNCOUNTED, n_weight = CNF_LRS_UNCOUNTED;
+  if (r0 == 2u || r1 == 2u || !s->lrs_orders_agree) {
+    s->lrs_orders_agree = 0u;
+    n_age = cnf_lrs_order_mark(s, &s->lrs_order[1], CNF_LRS_AGE_ENTRY, 0u);
+    n_weight = n_age == ~0u ? ~0u
+                            : cnf_lrs_order_mark(s, &s->lrs_order[0], CNF_LRS_WEIGHT_ENTRY,
+                                                 CNF_LRS_AGE_ENTRY);
+    if (n_weight == ~0u || n_weight != n_age) {
+      return limits;
+    }
+    s->lrs_orders_agree = 1u;
+    if (remaining_picks >= n_weight) {
+      return limits;
+    }
   }
 
   CnfLrsWalk age = {&s->lrs_order[1], s->lrs_order[1].head, n_age, CNF_LRS_AGE_SEEN};
@@ -4122,12 +4164,12 @@ static CnfLrsLimits cnf_lrs_joint_limits(CnfState *s, u32 remaining_picks) {
       if (s->lrs_weight_only) {
         limits.age = 0u;
         limits.age_weight = 0u;
-      } else if (age.left > 1u) {
+      } else if (cnf_lrs_walk_more(s, &age)) {
         u32 id = age.o->ids[age.i];
         limits.age = s->cage[id];
         limits.age_weight = s->cpri[id];
       }
-      if (weight.left > 1u) {
+      if (cnf_lrs_walk_more(s, &weight)) {
         limits.weight = s->cpri[weight.o->ids[weight.i]];
       }
       limits.picked = n;

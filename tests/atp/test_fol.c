@@ -5225,7 +5225,8 @@ int main(void) {
   TEST_BEGIN("fol/sat-lrs-order-incremental");
   {
     // The heaps' orders kept across limit updates, as clauses join and
-    // leave the passive set, set the limits that orders sorted afresh set.
+    // leave the passive set, set the limits that orders sorted afresh set:
+    // on kept orders the update walks without counting the live clauses.
     CnfState *s = cnf_init(64);
     cnf_set_avatar(s, 0u);
     cnf_set_lrs(s, 1u);
@@ -5253,8 +5254,10 @@ int main(void) {
       }
       s->cpicked[cnf_pq_pop(s)] = 1u;
       s->cpicked[cnf_apq_pop(s)] = 1u;
+      s->cstale[3u + 4u * round] = 1u;
       cnf_lrs_tick(s, 5u);
       CHECK(s->lrs_order[0].valid && s->lrs_order[1].valid);
+      CHECK(s->lrs_orders_agree);
       u32 age = s->lrs_age_cap, age_weight = s->lrs_age_weight_cap, weight = s->lrs_wcap;
       CHECK(weight != ~0u && age != ~0u);
       s->lrs_order[0].valid = 0u;

@@ -3496,6 +3496,7 @@ typedef struct {
   u32 *lrs_stamp;             // per clause: the update that last set lrs_bits
   u8  *lrs_bits;
   u32  lrs_marks_cap, lrs_epoch;
+  u8   lrs_orders_agree;      // the last full count found the same live clauses in both
   // Set of support (THVM_FOL_SOS): generating inferences require at
   // least one conjecture-descended (cgoal) parent; self-inferences a
   // cgoal clause.  The Vampire sos=on restriction -- axiom-axiom

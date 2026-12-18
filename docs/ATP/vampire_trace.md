@@ -314,8 +314,12 @@ their entries for this walk (`CnfLrsOrder`): a clause pushed since the
 last update goes in by binary search, and a popped one leaves the front.
 Each update then walks the copies in the heaps' order, without sorting
 the passive set again. When a copy no longer mirrors its heap (a rebuilt
-age queue, a top that was not its least entry), the next update sorts
-that heap afresh.
+age queue, a top that was not its least entry, a push that ran out of
+memory), the next update sorts that heap afresh. Only then does it count
+the live clauses of both copies and check that they hold the same ones;
+on copies so checked, the walk asks whether a live clause is left past a
+queue's head by looking ahead from it, as Vampire's does, instead of
+counting the whole passive set at every update.
 
 Mode 2 tests new conclusions after normalization. With
 `lrs_retroactive=1` a tightening limit also retires eligible passive
