@@ -625,9 +625,10 @@ The clausal engine compares under KBO without the per-term memo of
 sides differ once, as Vampire's `KBO::State::traverse` does
 (`Kernel/KBO.cpp`). The memo pays off in completion, where the same
 cells recur across compares; the clausal engine compares terms it has
-just built, so the memo seldom hits, and the in-process path clears it
-before every compare anyway. The diagram adds each bound term once,
-times its variable's coefficient.
+just built, so the memo seldom hits and each miss pays a fill. The
+diagram adds each bound term once, times its variable's coefficient.
+Bound terms are subterms of stored clauses, but serving them from the
+memo measured no faster.
 
 Under the lexicographic path ordering the diagram is a set of nodes
 (`Kernel/TermOrderingDiagramLPO.cpp:21-120`), each comparing a
