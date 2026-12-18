@@ -82,6 +82,7 @@ typedef struct {
 typedef struct {
   u32 var;
   u32 orig;
+  u8  spec;     // orig holds special variables (a private cell)
 } VtSplit;
 
 typedef struct FolVtS {
@@ -97,6 +98,8 @@ typedef struct FolVtS {
   u32    *cbnd;   u32 cap_cbnd;        // retrieval: each cell's binding (variables are interned: one cell each)
   u32    *varc[4]; u32 cap_varc[4];    // the shared cell of each variable, VT_NONE before its first use
   u32    *trail;  u32 n_trail, cap_trail;
+  u32    *occ;    u32 cap_occ, occ_epoch; // occurs check: the cells it has visited
+  u32    *ost;    u32 cap_ost;            // occurs check: cells to visit
   u32    *ren;    u32 cap_ren;         // key normalization: var -> number
   u32    *ren_used; u32 n_ren_used, cap_ren_used;
   u8      oom;     // the operation gave up (vt_done)
@@ -142,7 +145,7 @@ static void fol_vt_free(FolVt *x) {
   }
   free(x->cell); free(x->slot); free(x->htab); free(x->node); free(x->freen);
   free(x->svb); free(x->svu); free(x->spl); free(x->wst); free(x->trail); free(x->ren);
-  free(x->ren_used); free(x->cbnd);
+  free(x->ren_used); free(x->cbnd); free(x->occ); free(x->ost);
   for (u32 k = 0; k < 4u; k++) {
     free(x->varc[k]);
   }
@@ -670,15 +673,19 @@ static void vt_wpush(FolVt *x, u32 a, u32 b) {
 
 // BindingComparator over UnresolvedSplitRecord (SubstitutionTree_impl.hpp:
 // 56-71): the first popped holds no special variable, then the higher var.
-static u32 vt_split_pop(FolVt *x) {
-  u32 best = 0u;
-  for (u32 i = 1; i < x->n_spl; i++) {
-    u8 hb = vt_has_spec(x, x->spl[best].orig), hi = vt_has_spec(x, x->spl[i].orig);
-    if ((hi < hb) || (hi == hb && x->spl[i].var > x->spl[best].var)) {
-      best = i;
-    }
+// Vampire pops a binary heap; a drain adds nothing, so a sort pops alike.
+static int vt_split_cmp(const void *pa, const void *pb) {
+  const VtSplit *a = (const VtSplit *)pa, *b = (const VtSplit *)pb;
+  if (a->spec != b->spec) {
+    return (a->spec < b->spec) ? -1 : 1;
   }
-  return best;
+  return (a->var > b->var) ? -1 : (a->var < b->var);
+}
+
+// BindingComparator over Binding under REORDERING: the higher var first.
+static int vt_binding_cmp(const void *pa, const void *pb) {
+  u32 a = ((const u32 *)pa)[0], b = ((const u32 *)pb)[0];
+  return (a > b) ? -1 : (a < b);
 }
 
 // --- insertion ------------------------------------------------------
@@ -737,7 +744,7 @@ static void vt_insert(FolVt *x, VtTree *t, VtEnt e) {
               x->oom = 1u;
               return;
             }
-            x->spl[x->n_spl++] = (VtSplit){ nd->child_var, ct };
+            x->spl[x->n_spl++] = (VtSplit){ nd->child_var, ct, vt_has_spec(x, ct) };
             vt_node_set_term(x, child, vt_term(x, cur));
             vt_ref_set(x, t, pn, child);
             vt_node_free(x, cur);
@@ -749,10 +756,11 @@ static void vt_insert(FolVt *x, VtTree *t, VtEnt e) {
         can_postpone = 1u;
       }
       if (!can_postpone) {
-        while (x->n_spl > 0u) {
-          u32 bi = vt_split_pop(x);
-          VtSplit r = x->spl[bi];
-          x->spl[bi] = x->spl[--x->n_spl];
+        qsort(x->spl, x->n_spl, sizeof(VtSplit), vt_split_cmp);
+        u32 nspl = x->n_spl;
+        x->n_spl = 0u;
+        for (u32 si = 0; si < nspl; si++) {
+          VtSplit r = x->spl[si];
           u32 node = vt_ref_get(x, t, pn);
           u32 nn = vt_node_new(x, vt_term(x, node), 0u, r.var);
           if (nn == VT_NONE) {
@@ -785,16 +793,27 @@ static void vt_insert(FolVt *x, VtTree *t, VtEnt e) {
     }
     pn = (VtRef){ inode, pos };
     if (x->node[inode].kid[pos] == VT_NONE) {
-      // The remaining bindings, highest variable first.
-      while (x->n_svb > 0u) {
-        u32 b = 0u;
-        for (u32 i = 0; i < x->n_svu; i++) {
-          u32 v = x->svu[i];
-          if (x->svb[v] != VT_NONE && v >= b) {
-            b = v;
-          }
+      // The remaining bindings, highest variable first (a variable set,
+      // deleted and set again is listed twice in svu).
+      if (!vt_grow((void **)&x->wst, &x->cap_wst, 2u * x->n_svu + 2u, sizeof(u32))) {
+        x->oom = 1u;
+        return;
+      }
+      u32 nb = 0u;
+      for (u32 i = 0; i < x->n_svu; i++) {
+        u32 v = x->svu[i];
+        if (x->svb[v] != VT_NONE) {
+          x->wst[2u * nb] = v;
+          x->wst[2u * nb + 1u] = x->svb[v];
+          nb++;
         }
-        u32 bt = x->svb[b];
+      }
+      qsort(x->wst, nb, 2u * sizeof(u32), vt_binding_cmp);
+      for (u32 k = 0; k < nb; k++) {
+        u32 b = x->wst[2u * k], bt = x->wst[2u * k + 1u];
+        if (k > 0u && b == x->wst[2u * k - 2u]) {
+          continue;
+        }
         vt_sv_del(x, b);
         u32 in2 = vt_node_new(x, term, 0u, b);
         if (in2 == VT_NONE) {
@@ -861,7 +880,7 @@ static void vt_insert(FolVt *x, VtTree *t, VtEnt e) {
             x->oom = 1u;
             return;
           }
-          x->spl[x->n_spl++] = (VtSplit){ v, sc };
+          x->spl[x->n_spl++] = (VtSplit){ v, sc, vt_has_spec(x, sc) };
           u32 sv = vt_var(x, VT_SVAR, v);
           if (sv == VT_NONE) {
             return;
@@ -1100,17 +1119,46 @@ static void vt_undo(FolVt *x, u32 mark) {
   }
 }
 
-static u8 vt_occurs(FolVt *x, u32 var, u32 c, u32 depth) {
-  c = vt_deref(x, c);
-  if (c == var) {
+// Whether variable cell `var` occurs in cell `c` under the bindings.  Cells
+// are shared and bindings share them further, so the walk visits each cell
+// once, as RobSubstitution::occurs does (Kernel/RobSubstitution.cpp:234-259);
+// a walk that may revisit them is exponential in the depth of the sharing.
+// Out of memory, it answers that `var` occurs, which only fails the unifier.
+static u8 vt_occurs(FolVt *x, u32 var, u32 c) {
+  u32 old = x->cap_occ;
+  if (!vt_grow((void **)&x->occ, &x->cap_occ, x->n_cell, sizeof(u32))) {
+    x->oom = 1u;
     return 1u;
   }
-  if (x->cell[c].kind != VT_FUN || depth > 512u) {
-    return 0u;
+  if (x->cap_occ != old) {
+    memset(x->occ + old, 0, (size_t)(x->cap_occ - old) * sizeof(u32));
   }
-  for (u16 i = 0; i < x->cell[c].n; i++) {
-    if (vt_occurs(x, var, x->slot[x->cell[c].args + i], depth + 1u)) {
+  if (++x->occ_epoch == 0u) {
+    memset(x->occ, 0, (size_t)x->cap_occ * sizeof(u32));
+    x->occ_epoch = 1u;
+  }
+  u32 ep = x->occ_epoch, n = 0u;
+  if (!vt_grow((void **)&x->ost, &x->cap_ost, 1u, sizeof(u32))) {
+    x->oom = 1u;
+    return 1u;
+  }
+  x->ost[n++] = c;
+  while (n > 0u) {
+    u32 d = vt_deref(x, x->ost[--n]);
+    if (d == var) {
       return 1u;
+    }
+    if (x->occ[d] == ep || x->cell[d].kind != VT_FUN) {
+      continue;
+    }
+    x->occ[d] = ep;
+    u16 k = x->cell[d].n;
+    if (!vt_grow((void **)&x->ost, &x->cap_ost, n + k, sizeof(u32))) {
+      x->oom = 1u;
+      return 1u;
+    }
+    for (u16 i = 0; i < k; i++) {
+      x->ost[n++] = x->slot[x->cell[d].args + i];
     }
   }
   return 0u;
@@ -1131,10 +1179,10 @@ static u8 vt_unify(FolVt *x, u32 a, u32 b, u32 depth) {
   // variables are fresh, so no binding can reach back to its variable.
   u8 ka = x->cell[a].kind, kb = x->cell[b].kind;
   if (ka != VT_FUN && !(x->inst && ka == VT_VAR)) {
-    return (x->inst || !vt_occurs(x, a, b, 0u)) && vt_bind(x, a, b);
+    return (x->inst || !vt_occurs(x, a, b)) && vt_bind(x, a, b);
   }
   if (kb != VT_FUN && !(x->inst && kb == VT_VAR)) {
-    return (x->inst || !vt_occurs(x, b, a, 0u)) && vt_bind(x, b, a);
+    return (x->inst || !vt_occurs(x, b, a)) && vt_bind(x, b, a);
   }
   if (ka != VT_FUN || kb != VT_FUN || x->cell[a].sym != x->cell[b].sym || x->cell[a].n != x->cell[b].n) {
     return 0u;

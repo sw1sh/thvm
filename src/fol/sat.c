@@ -3389,9 +3389,14 @@ static void cnf_vav_conflict(CnfState *s, const FolLit *lits, const u32 *vars, c
 // most one literal longer than the shortest, counting only literals not
 // fixed at level 0, each core becomes a conflict clause, and the solver
 // solves again.  Returns the last solve's result (1 sat, 0 unsat, -1
-// unknown).
+// unknown).  Past the deadline it keeps the last model, which the caller's
+// next poll discards with the search.
+static inline int cnf_wall_fired(void);
 static int cnf_vav_dp(CnfState *s) {
   for (;;) {
+    if (cnf_wall_fired()) {
+      return 1;
+    }
     u32 nv = s->vav_nvars;
     FolLit *lits = (FolLit *)malloc(((size_t)nv + 1u) * sizeof(FolLit));
     u32    *vars = (u32 *)malloc(((size_t)nv + 1u) * sizeof(u32));

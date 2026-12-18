@@ -17,7 +17,14 @@
 #     its own arenas mapped);
 #   the CASC command line (--schedule --proof, --wall=6, by 7.5 s);
 #   FindProof --wall=30 sent SIGINT 2 s in: gone 1 s later;
-#   tptp_inproc --ueq-lane=kws-prec --wall=3 (a limited resource strategy lane): ends by 4.5 s.
+#   tptp_inproc --ueq-lane=kws-prec --wall=3 (a limited resource strategy lane): ends by 4.5 s;
+#   tptp_inproc running decoded Vampire strategies (THVM_TPTP_LANE):
+#     LAT086-1 under entry 23 of the 2025 unit equality schedule (sos=on,
+#     nwc=0.5) at --wall=5, by 6.5 s: its occurs check walked shared
+#     bindings once per path, and past 3 s ran to the 40 s alarm; TOP053-1
+#     under a clausal strategy with congruence closure on AVATAR models
+#     (acc=on) at --wall=3, by 4.5 s: its loop of solves and conflicts
+#     never polled the wall.
 #
 # Usage: tests/atp/atp_cli_wall.sh [bin/FindProof [bin/tptp_inproc]]
 set -u
@@ -58,6 +65,12 @@ wall_case "FindProof ulimit -v 6000000" 4500 \
   bash -c 'ulimit -v 6000000 && exec "$0" "$@"' "$FP" --proof --szs --wall=3 "$PROB"
 wall_case "FindProof --schedule --proof" 7500 "$FP" --schedule --proof --szs --wall=6 "$PROB"
 wall_case "tptp_inproc kws-prec lane" 4500 "$INPROC" --ueq-lane=kws-prec --wall=3 "$PROB"
+V23="cfg:select=9,avatar=1,sac=0,lrs=1,sp=1,spb=0,s2a=0,slsq=0,sup=1,discount=0,goal_tier=-1,sine=-1,lpo=0,fsr=1,bsr=0,urr=3,der=1,cond=0,bce=0,no_br=1,rev_pol=0,kws=0,age_depth=1,fd_mode=0,bd_mode=2,fgj=0,ep=4,nwc10=5,input_eq_resolution=1,sos=2,unfold_defs=1,tgt=0,vorder=1,hyp_assume=1,otter_fd=2,otter_fsr=1,lcm=0,drc=1,doe=0,bs_off=1,vpp.gsp=1,vpp.ss=2,vpp.sd=0,vpp.sgt=16,awr=1:1,vpp.st=1"
+ACC="cfg:select=14,avatar=1,sac=0,lrs=0,sp=1,spb=3,s2a=0,slsq=0,sup=1,discount=1,goal_tier=-1,sine=-1,lpo=1,fsr=1,bsr=0,bsd=1,urr=0,der=1,cond=0,bce=0,no_br=0,rev_pol=0,kws=0,age_depth=1,fd_mode=0,bd_mode=1,fgj=0,nwc10=0,input_eq_resolution=0,sos=0,unfold_defs=1,tgt=0,vorder=1,hyp_assume=1,lcm=0,drc=1,doe=0,bs_off=0,bs_unit=1,vavatar=1,aac_none=1,amm_off=1,acc=1,vpp.tgt=1,awr=1:32,avsq=on"
+wall_case "tptp_inproc Vampire entry 23 on LAT086-1" 6500 \
+  env THVM_TPTP_LANE="$V23" "$INPROC" --wall=5 "$ROOT/tests/atp/data/ueq/LAT086-1.p"
+wall_case "tptp_inproc acc=on on TOP053-1" 4500 \
+  env THVM_TPTP_LANE="$ACC" "$INPROC" --wall=3 "$ROOT/tests/atp/data/ueq/TOP053-1.p"
 
 # Job control on, so that the background run does not inherit an ignored SIGINT.
 set -m
