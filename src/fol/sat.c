@@ -11240,6 +11240,45 @@ static void cnf_smt_check(CnfState *s) {
   }
 }
 
+// Called on each activation; the parallel portfolio's lemma exchange
+// (tools/atp_cli/lemma_share.c) publishes from it.
+static void (*g_cnf_activate_hook)(CnfState *s, u32 id) = NULL;
+
+// 1 when the lane already knows c: its active unit equations rewrite c, in Vampire's order of
+// forward demodulation, to a tautology or to a clause an active one subsumes.  The probe
+// records no step and gives back the heap it used.
+static u8 cnf_known(CnfState *s, const FolClause *c) {
+  if (s->vgen == NULL) {
+    return 0u;
+  }
+  u64              mark = HEAP_NEXT, gc_snap = gc_count(), kbo_snap = cnf_kbo_call_count();
+  FolClause       *cur  = NULL;
+  const FolClause *at   = c;
+  for (u32 iter = 0u; iter < CNF_VSTEP_BUDGET; iter++) {
+    u32        slot = ~0u;
+    FolClause *d    = cnf_vstep(s, at, 0u, &slot);
+    if (d == NULL) {
+      break;
+    }
+    if (cur != NULL) {
+      fol_clause_free(cur);
+    }
+    cur = d;
+    at  = d;
+  }
+  u8 known = cnf_tautology(s, at);
+  if (!known) {
+    CnfClauseSig sig;
+    cnf_clause_sig(s, at, &sig);
+    known = cnf_is_subsumed_ex(s, at, 0u, 0u, NULL, &sig);
+  }
+  if (cur != NULL) {
+    fol_clause_free(cur);
+  }
+  cnf_reclaim(mark, gc_snap, kbo_snap);
+  return known;
+}
+
 static AtpStatus cnf_activate_clause(CnfState *s, u32 id) {
   cnf_ensure_frozen(s, id);
   if (s->cindexed[id] & 2u) {
@@ -11276,6 +11315,9 @@ static AtpStatus cnf_activate_clause(CnfState *s, u32 id) {
   cnf_flr_activate(s, id);
   cnf_fsd_activate(s, id);
   cnf_trace_given(s, id);
+  if (g_cnf_activate_hook != NULL) {
+    g_cnf_activate_hook(s, id);
+  }
   return s->status;
 }
 

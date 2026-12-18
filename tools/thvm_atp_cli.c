@@ -97,6 +97,7 @@
 #include "atp_cli/fof_prepass.c"
 #include "atp_cli/provenance.c"
 #include "atp_cli/vampire_pp.c"
+#include "atp_cli/lemma_share.c"
 #include "atp_cli/fof_split.c"
 #include "atp_cli/pc_native_rules.c"
 #include "atp_cli/tptp_pr.c"

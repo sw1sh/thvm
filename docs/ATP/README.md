@@ -337,6 +337,23 @@ exhausted it starts again with every limit doubled. The first slice to decide th
 its output is printed and the others are killed. Other input is solved in one process, as without
 `--cores`. `THVM_TPTP_TRACE=1` prints each slice's start and exit (`cores slice`).
 
+With `--share` the slices exchange lemmas, as the experts of Denzinger and Fuchs's teamwork
+completion do (`tools/atp_cli/lemma_share.c`). The parent maps a log in shared memory before it
+forks. A clausal lane appends each positive unit equation it activates with no assumptions, over
+the problem's own symbols and of at most `THVM_ATP_SHARE_MAXW` symbols, as text over the reader's
+names, so every lane reads it into its own signature. With proofs on, the entry also carries the
+steps of the lemma's derivation the lane has not logged yet, renamed into its namespace
+`lm<process>x<lane>_` (record names, cited parents, and the symbols Vampire's preprocessing
+introduced). Between steps a lane imports, every `THVM_ATP_SHARE_EVERY` steps, the
+`THVM_ATP_SHARE_K` lightest pending lemmas it does not already know (`cnf_known`: its unit
+equations do not rewrite the lemma to a tautology or a subsumed clause), at its present age. A
+proof that cites an imported lemma is preceded by the logged steps it needs, followed across
+lanes. Every lane's clause set extends the problem conservatively, so an imported lemma keeps
+refutations and saturations sound. On 357 hard UEQ problems at 4 cores and 15 s, sharing is
+neutral (132 against 134 without) and no proof cites an imported lemma: the lane that proves a
+hard problem finds the lemmas it needs itself. `THVM_TPTP_TRACE=1` prints the log's size per lane
+(`cores shared`).
+
 On other untyped input (FOF, and CNF beyond unit equality) the portfolio runs the finite-model
 finder's first slot, then the EPR branch or the clausal lists in order, each for a fraction of the
 time left: `FOF_SUP_VAMP`, `TPTP_VCASC_LANES`, `TPTP_VCASC2_LANES`, `TPTP_VORDER_DUAL_LANES`, the

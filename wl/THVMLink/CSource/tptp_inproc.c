@@ -4,7 +4,7 @@
 // and timed on a machine that has only the LibraryLink C headers.
 //
 //   make bin/tptp_inproc WL_INCLUDE=<dir holding WolframLibrary.h>
-//   TPTP=<TPTP root> bin/tptp_inproc [--wall=SECONDS] [--proof] [--ueq-lane=NAME] [--cores=N] FILE...
+//   TPTP=<TPTP root> bin/tptp_inproc [--wall=SECONDS] [--proof] [--ueq-lane=NAME] [--cores=N] [--share] FILE...
 //
 // Prints "% SZS status <status> for FILE" and, with --proof, the returned proof between SZS
 // output lines.  Several files are solved in turn in one process, as a kernel calls the entry
@@ -14,8 +14,10 @@
 // way Vampire's portfolio mode runs its schedule (CASC/PortfolioMode.cpp, runSchedule): N
 // worker processes take its slices in order, each forked to run one slice alone with the
 // slice's limit as its wall, and once the list is exhausted it starts again with every limit
-// doubled.  Half the workers first take Vampire's champions, which run with no limit.  The first slice to decide the problem wins and the others are killed.  Any other
-// problem is solved in this process, as without --cores.  The LibraryLink table provides the
+// doubled.  Half the workers first take Vampire's champions, which run with no limit.  With
+// --share the slices exchange the unit equations they activate through a log in shared
+// memory (tools/atp_cli/lemma_share.c).  The first slice to decide the problem wins and the
+// others are killed.  Any other problem is solved in this process, as without --cores.  The LibraryLink table provides the
 // functions used by the TPTP entry.
 
 #include "wl/THVMLink/CSource/thvmlink.c"
@@ -120,7 +122,7 @@ typedef struct {
 
 // The portfolio of one file on `cores` worker processes, as the header describes.
 static int solve_file_cores(WolframLibraryData lib, const char *file, char *text, double wall,
-                            int proof, int cores) {
+                            int proof, int cores, int share) {
   double    t0       = mono_now();
   double    deadline = t0 + wall;
   TptpSlice list[256];
@@ -145,6 +147,10 @@ static int solve_file_cores(WolframLibraryData lib, const char *file, char *text
   int keep = champs < cores / 2 ? champs : cores / 2;
   memmove(list + keep, list + champs, sizeof list[0] * (size_t)(g_tptp_nslices - champs));
   int      n    = g_tptp_nslices - (champs - keep);
+  if (share) {
+    lemma_share_open(64ull << 20);
+  }
+  u32 serial = 0u;
   CoreJob *jobs = (CoreJob *)calloc((size_t)cores, sizeof *jobs);
   int      running = 0, next = 0, won = 0;
   double   mult = 1.0;
@@ -164,12 +170,14 @@ static int solve_file_cores(WolframLibraryData lib, const char *file, char *text
       const TptpSlice *sl  = &list[next++];
       double           sec = sl->sec == 0.0 ? deadline - now : fmin(sl->sec * mult, deadline - now);
       FILE            *tf  = tmpfile();
+      serial++;
       fflush(stdout);
       fflush(stderr);
       pid_t pid = fork();
       if (pid == 0) {
         dup2(fileno(tf), 1);
-        g_tptp_ueq_lane = sl->name;
+        g_tptp_ueq_lane  = sl->name;
+        g_lemma_producer = serial;
         MNumericArray o = NULL;
         int bad = call_entry(lib, text, sec, &o);
         int dec = print_result(file, bad ? NULL : o, proof);
@@ -184,7 +192,8 @@ static int solve_file_cores(WolframLibraryData lib, const char *file, char *text
       jobs[k] = (CoreJob){pid, tf, sl->name};
       running++;
       if (g_tptp_trace) {
-        fprintf(stderr, "cores slice %-20s %7.3f limit %.3f\n", sl->name, now - t0, sec);
+        fprintf(stderr, "cores slice %-20s %7.3f limit %.3f lane %u\n", sl->name, now - t0, sec,
+                serial);
       }
     }
     int   st  = 0;
@@ -227,6 +236,25 @@ static int solve_file_cores(WolframLibraryData lib, const char *file, char *text
     }
   }
   free(jobs);
+  if (g_tptp_trace && g_lemma_log != NULL) {
+    u64  cur = 0u, steps = 0u;
+    u32  n   = 0u;
+    u32 *by  = (u32 *)calloc((size_t)serial + 1u, sizeof *by);
+    for (const LemmaEntry *e; (e = lemma_share_next(&cur)) != NULL; n++) {
+      steps += strlen(lemma_entry_steps(e));
+      if (by != NULL && e->producer <= serial) {
+        by[e->producer]++;
+      }
+    }
+    fprintf(stderr, "cores shared %u lemmas, %llu bytes of steps\n", n, (unsigned long long)steps);
+    for (u32 i = 1u; by != NULL && i <= serial; i++) {
+      if (by[i] != 0u) {
+        fprintf(stderr, "cores shared lane %u: %u\n", i, by[i]);
+      }
+    }
+    free(by);
+  }
+  lemma_share_close();
   if (!won) {
     printf("%% SZS status Timeout for %s\n", file);
     fflush(stdout);
@@ -235,7 +263,8 @@ static int solve_file_cores(WolframLibraryData lib, const char *file, char *text
 }
 
 // One file, printed as the header describes.
-static int solve_file(WolframLibraryData lib, const char *file, double wall, int proof, int cores) {
+static int solve_file(WolframLibraryData lib, const char *file, double wall, int proof, int cores,
+                      int share) {
   char *text = read_file(file);
   if (text == NULL) {
     fprintf(stderr, "tptp_inproc: cannot read %s\n", file);
@@ -243,7 +272,7 @@ static int solve_file(WolframLibraryData lib, const char *file, double wall, int
   }
   int rc;
   if (cores > 1) {
-    rc = solve_file_cores(lib, file, text, wall, proof, cores);
+    rc = solve_file_cores(lib, file, text, wall, proof, cores, share);
   } else {
     MNumericArray out = NULL;
     rc = call_entry(lib, text, wall, &out);
@@ -258,11 +287,14 @@ int main(int argc, char **argv) {
   int    proof  = 0;
   int    nfiles = 0;
   int    cores  = 1;
+  int    share  = 0;
   for (int i = 1; i < argc; i++) {
     if (strncmp(argv[i], "--wall=", 7) == 0) {
       wall = atof(argv[i] + 7);
     } else if (strcmp(argv[i], "--proof") == 0) {
       proof = 1;
+    } else if (strcmp(argv[i], "--share") == 0) {
+      share = 1;
     } else if (strncmp(argv[i], "--cores=", 8) == 0) {
       cores = atoi(argv[i] + 8) > 1 ? atoi(argv[i] + 8) : 1;
     } else if (strncmp(argv[i], "--ueq-lane=", 11) == 0) {
@@ -272,7 +304,7 @@ int main(int argc, char **argv) {
     }
   }
   if (nfiles == 0) {
-    fprintf(stderr, "usage: tptp_inproc [--wall=SECONDS] [--proof] [--ueq-lane=NAME] [--cores=N] FILE...\n");
+    fprintf(stderr, "usage: tptp_inproc [--wall=SECONDS] [--proof] [--ueq-lane=NAME] [--cores=N] [--share] FILE...\n");
     return 2;
   }
 
@@ -289,7 +321,7 @@ int main(int argc, char **argv) {
     if (strncmp(argv[i], "--", 2) == 0) {
       continue;
     }
-    int r = solve_file(&lib, argv[i], wall, proof, cores);
+    int r = solve_file(&lib, argv[i], wall, proof, cores, share);
     if (r > rc) {
       rc = r;
     }

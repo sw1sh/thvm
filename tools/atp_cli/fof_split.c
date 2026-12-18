@@ -874,11 +874,15 @@ static u8 fof_ep_kind(u32 id) {
 
 static const char *prepass_name(const CnfState *s, u32 id, const int *id2cnf,
                                 int map_cap, char *buf, size_t cap) {
-  if (s->trace[id].rule == FOL_INF_INPUT && id2cnf != NULL &&
-      id < (u32)map_cap && id2cnf[id] >= 0 && fof_ep_kind(id) == FOF_EP_NONE)
+  const char *lemma = lemma_name_of(s, id);
+  if (lemma != NULL) {
+    snprintf(buf, cap, "%s", lemma);
+  } else if (s->trace[id].rule == FOL_INF_INPUT && id2cnf != NULL &&
+             id < (u32)map_cap && id2cnf[id] >= 0 && fof_ep_kind(id) == FOF_EP_NONE) {
     snprintf(buf, cap, "c%d", id2cnf[id]);
-  else
+  } else {
     snprintf(buf, cap, "p%u", id);
+  }
   return buf;
 }
 
@@ -1004,14 +1008,48 @@ static int prepass_emit_ep(FILE *out, CnfState *s, u32 id, u8 kind,
 // The clauses Vampire's preprocessing (vampire_pp.c) rewrote or
 // introduced, while a lane's refutation prints: per engine input clause id
 // its unit in v (-1 for an input clause as read).
-static struct {
+struct FofVppPrf {
   const Vpp  *v;
   FolClause **cls;          // the lane's input clauses, the units' sources
   const int  *id2unit;
   int         cap;
   u8         *intro_done;
   u8         *src_done;     // per input clause: c<k> printed
-} g_fof_vpp_prf;
+};
+static struct FofVppPrf g_fof_vpp_prf;
+
+// The same for the lane sharing lemmas (tools/atp_cli/lemma_share.c), with flags of its own
+// for the steps already in the lemma log.
+static struct FofVppPrf g_lemma_vpp;
+
+static void prepass_lemma_vpp(const Vpp *v, FolClause **cls, int ncl, const int *id2unit,
+                              int cap) {
+  free(g_lemma_vpp.intro_done);
+  free(g_lemma_vpp.src_done);
+  memset(&g_lemma_vpp, 0, sizeof g_lemma_vpp);
+  if (v == NULL || id2unit == NULL) {
+    return;
+  }
+  g_lemma_vpp.intro_done = (u8 *)calloc((size_t)v->nintro + 1u, 1u);
+  g_lemma_vpp.src_done   = (u8 *)calloc((size_t)ncl + 1u, 1u);
+  if (g_lemma_vpp.intro_done != NULL && g_lemma_vpp.src_done != NULL) {
+    g_lemma_vpp.v       = v;
+    g_lemma_vpp.cls     = cls;
+    g_lemma_vpp.id2unit = id2unit;
+    g_lemma_vpp.cap     = cap;
+  }
+}
+
+static void prepass_lemma_vpp_drop(void) {
+  memset(&g_lemma_vpp, 0, sizeof g_lemma_vpp);
+}
+
+// Input clause id is one preprocessing rewrote or introduced, with a derivation to print.
+static int prepass_lemma_vpp_input(u32 id) {
+  const Vpp *v = g_lemma_vpp.v;
+  return v != NULL && !v->ref_lost && id < (u32)g_lemma_vpp.cap && g_lemma_vpp.id2unit[id] >= 0 &&
+         (u32)g_lemma_vpp.id2unit[id] < v->n;
+}
 
 // An input clause a vpp unit cites, as c<k>: its conversion lineage, or a
 // file() leaf when that is not captured.
@@ -1160,6 +1198,11 @@ static int prepass_emit_c(FILE *out, CnfState *s, u32 id, u8 *done,
   const FolTrace *t = &s->trace[id];
   const FolClause *c = cnf_clause_at(s, id);
   if (t->rule == FOL_INF_INPUT) {
+    // Another lane's lemma: its logged steps precede the proof (lemma_share_closure).
+    if (lemma_name_of(s, id) != NULL) {
+      lemma_share_cite(id);
+      return 1;
+    }
     if (fof_ep_kind(id) != FOF_EP_NONE) {
       return prepass_emit_ep(out, s, id, fof_ep_kind(id), id2cnf, map_cap);
     }
@@ -1245,7 +1288,7 @@ static int prepass_emit_c(FILE *out, CnfState *s, u32 id, u8 *done,
   const char *rule = (u32)t->rule < sizeof fof_inference_names / sizeof fof_inference_names[0]
                          ? fof_inference_names[t->rule] : "unknown";
   u32 asum = (s->cassume != NULL) ? s->cassume[id] : 0u;
-  char na[32];
+  char na[64];
   // Forward demodulation normalized the inference's conclusion before
   // it was stored: the inference record carries the RAW conclusion,
   // then one demodulation record per rewrite cites its unit equation.
@@ -1300,6 +1343,18 @@ static int prepass_emit_c(FILE *out, CnfState *s, u32 id, u8 *done,
     fputs("])).\n", out);
   }
   return 1;
+}
+
+// The steps of id's derivation for the lemma log: prepass_emit_c under the lane's logging
+// preprocessing context.
+static int prepass_emit_logged(FILE *out, CnfState *s, u32 id, u8 *done, const int *id2cnf,
+                               int map_cap, u8 *def_done) {
+  struct FofVppPrf save = g_fof_vpp_prf;
+  g_fof_vpp_prf = g_lemma_vpp;
+  int ok = prepass_emit_c(out, s, id, done, id2cnf, map_cap, def_done, 0u);
+  g_lemma_vpp   = g_fof_vpp_prf;
+  g_fof_vpp_prf = save;
+  return ok;
 }
 
 // --- the AVATAR closing core ---------------------------------------
@@ -1591,7 +1646,7 @@ done:
 // refutation needs (every record when the core cannot be computed).
 static int prepass_emit_avatar(FILE *out, CnfState *s, u8 *done,
                                const int *id2cnf, int map_cap, u8 *def_done) {
-  char na[32];
+  char na[64];
   u8  *core = pp_avatar_core(s);
   int  ok   = 0;
   for (u32 r = 0; r < s->n_refut; r++) {
@@ -1702,10 +1757,23 @@ static void prepass_emit_proof(CnfState *s, const int *id2cnf, int map_cap) {
   int ok = (done != NULL && def_done != NULL);
   g_ep_def_done = 0u;
   if (ok) {
+    // The lane's own steps go after those of the lemmas it imported from other lanes.
+    char  *own  = NULL;
+    size_t olen = 0;
+    FILE  *os   = open_memstream(&own, &olen);
+    g_lemma_ncited = 0u;
+    ok = os != NULL &&
+         (avatar ? prepass_emit_avatar(os, s, done, id2cnf, map_cap, def_done)
+                 : prepass_emit_c(os, s, root, done, id2cnf, map_cap, def_done, 0));
+    if (os != NULL) {
+      fclose(os);
+    }
     fprintf(ms, "%% SZS output start Proof for %s\n", g_cli_probpath);
-    ok = avatar
-           ? prepass_emit_avatar(ms, s, done, id2cnf, map_cap, def_done)
-           : prepass_emit_c(ms, s, root, done, id2cnf, map_cap, def_done, 0);
+    ok = ok && lemma_share_closure(ms);
+    if (own != NULL) {
+      fputs(own, ms);
+    }
+    lemma_stream_free(own);
     fprintf(ms, "%% SZS output end Proof for %s\n", g_cli_probpath);
   }
   fclose(ms);
@@ -3928,6 +3996,7 @@ static int fof_clausal_prepass_body(FolClause **cls, const u8 *ccnj, int ncl,
                                     const FofVppMap *vm, const u8 *guessed,
                                     const u8 *support) {
   CnfState *s = cnf_init(budget);
+  lemma_share_forget();
   if (s == NULL) return 0;
   if (!cnf_set_passive_queues_theory(s, &cfg->sq_pos, &cfg->sq_sine, &cfg->sq_avatar,
                                      &cfg->sq_theory, &cfg->sq_ground_unit, cfg->theory_d, cfg->nicw)) {
@@ -4666,8 +4735,16 @@ static int fof_clausal_prepass_body(FolClause **cls, const u8 *ccnj, int ncl,
     s->lrs_est     = fof_lrs_pop_estimate;
     s->lrs_est_ctx = &lrs_ctx;
   }
+  // The lemma exchange of a parallel portfolio; the equality-proxy encoding reads no plain
+  // equation.
+  if (g_ep_lab == 0u && g_lemma_log != NULL) {
+    prepass_lemma_vpp(vm != NULL ? vm->v : NULL, vm != NULL ? vm->cls : NULL,
+                      vm != NULL ? vm->ncl : 0, id2unit, id2ucap);
+    lemma_share_begin(s, id2cnf, id2cap);
+  }
   while (s->status == ATP_RUNNING) {
     if (cnf_step(s) != ATP_RUNNING) break;
+    lemma_share_poll(s);
     if (cli_work_now() - w0 > wall_guard) { tripped = "work"; break; }
     if (cli_wall_now() - t0 > wall_left) { tripped = "wall"; break; }
     if (HEAP_NEXT > heap_lim) { tripped = "heap"; break; }
@@ -4684,6 +4761,7 @@ static int fof_clausal_prepass_body(FolClause **cls, const u8 *ccnj, int ncl,
       }
     }
   }
+  lemma_share_stop();
   cnf_set_work_deadline(0.0);   // disarm: no other cnf caller inherits them
   cnf_set_wall_deadline(0.0);
   s->lrs_est     = NULL;
@@ -8218,6 +8296,7 @@ static void tp_fof_load(TpProblem *tp, const char *text) {
     memcpy(rd[nrd].role, rolebuf, sizeof rd[nrd].role);
     nrd++;
   }
+  g_lemma_orig_nsyms = pc_nsyms;
   // Pass A2: the definitions by polarity over every formula, then the
   // clauses.  Clausify WITHOUT resetting the Skolem counter (fresh across
   // records).

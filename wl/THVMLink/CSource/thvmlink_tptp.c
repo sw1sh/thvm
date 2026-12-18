@@ -85,6 +85,7 @@ static u8 *tptp_sys_memdup(const u8 *s, size_t n) {
 #include "../../../tools/atp_cli/fof_prepass.c"
 #include "../../../tools/atp_cli/provenance.c"
 #include "../../../tools/atp_cli/vampire_pp.c"
+#include "../../../tools/atp_cli/lemma_share.c"
 #include "../../../tools/atp_cli/fof_split.c"
 #include "../../../tools/atp_cli/proof_rewrite.c"
 #include "../../../tools/atp_cli/completion_proof.c"
@@ -454,6 +455,9 @@ static int tptp_run_loaded(FolClause **clauses, const u8 *goals, int count,
   if (g_tptp_trace) {
     fprintf(stderr, "tptp lane %-20s %7.3f..%7.3f setup %.3f steps %u r=%d\n", cfg.name,
             now - g_tptp_t0, cli_wall_now() - g_tptp_t0, g_fof_pp_setup_sec, g_fof_pp_steps, result);
+    if (g_lemma_log != NULL) {
+      fprintf(stderr, "tptp lane %-20s shared out %u in %u\n", cfg.name, g_lemma_n_out, g_lemma_n_in);
+    }
     static const char *const why[FOL_LOST_NWHY] = {
       "lits", "vars", "alloc", "depth", "vtree", "vgen", "redundancy"
     };
@@ -682,6 +686,7 @@ static int tptp_load_problem(const char *raw_pre, int is_thf, int is_tff,
                              u8 **goals_out, int *count_out, const char **early_out) {
   tptp_reset();
   embedded_alloc_reset();
+  lemma_share_drop();
   g_embedded_active = 1;
   HEAP_NEXT = 1;
   g_cli_probpath = "input";
@@ -3289,6 +3294,7 @@ static int tptp_library_solve(WolframLibraryData libData, MArgument *args,
     g_tptp_raw_has_inc = 0;
     tptp_reset();
     embedded_alloc_reset();
+    lemma_share_drop();
     g_tp_giveup_trap = NULL;
     g_tptp_lib = NULL;
     g_embedded_heap_cells = 0;
