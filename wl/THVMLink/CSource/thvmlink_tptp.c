@@ -1043,8 +1043,16 @@ static const FofPpCfg TPTP_TFA_VCASC_LANES[] = {
 //   21  ott+1666_2:3_to=lpo:sil=16000:fde=unused:sp=reverse_frequency:bce=on:i=388:bs=on:bd=all:fdi=128:drc=off:s2pl=on:ins=25:flr=on:slsq=on:nm=70:avsq=on:avsqc=1:avsqr=1,16
 //   23  lrs+10_1:1_sil=2000:sos=on:rnwc=on:nwc=0.5:br=off:i=402:ep=RSTC:gsp=on:ss=included:sgt=16:urr=on
 //   28  lrs+10_1:4_sil=16000:tgt=full:drc=off:sp=unary_frequency:kmz=on:i=14198:kws=precedence:fgj=on:fsr=off:bd=preordered:lwlo=on:lrd=on:ss=included:sgt=8
-// The first four are Vampire's short opening slices; 28, a limited resource
-// strategy, proves most of what Vampire proves and the completion steps miss.
+//   1   lrs+10_4:1_sil=4000:urr=on:s2agt=8:br=off:i=116:bd=all:erd=off:s2a=on
+//   19  ott+10_1:20_sil=2000:tgt=full:spb=intro:fd=preordered:rp=on:i=765:kws=inv_arity_squared:drc=off:ss=axioms:sgt=80:lftc=40:br=off
+//   31  lrs-1011_1:64_sil=64000:tgt=full:fde=none:spb=goal:nwc=1.0:i=2401:kws=inv_precedence:bd=preordered:doe=on:drc=off:cond=on:irw=on:av=off
+//   35  dis+10_1:3_sil=8000:sos=all:fs=off:i=844:fgj=on:fsr=off:s2a=on:s2at=3.0
+//   45  lrs+10_1:13_to=lpo:sil=64000:drc=off:fde=none:sp=reverse_arity:i=3540:fgj=on:bd=preordered:fsr=off
+// 9, 20, 21 and 23 are Vampire's short opening slices, and 31, 19, 1, 45
+// and 35 follow them, each in a slot of 0.1 to 0.3 s: alone, each proves in
+// well under a second problems that only Vampire proved, which its whole
+// schedule reaches in short slices. 28, a limited resource strategy, proves
+// most of what Vampire proves and the completion steps miss.
 static const FofPpCfg TPTP_UEQ_V25_09 = {
   .name = "ueq-v25-09", .select = CNF_SELECT_VAMP_10, .avatar = 1, .sup = 1, .discount = 0,
   .lrs = 1, .lpo = 1, .lftc = 80, .lftc_explicit = 1, .sp = FOF_SP_REVERSE_FREQUENCY,
@@ -1082,6 +1090,42 @@ static const FofPpCfg TPTP_UEQ_V25_28 = {
   .fgj = 1, .unfold_defs = 1, .input_eq_resolution = 1, .vorder = 1, .hyp_assume = 1,
   .otter_fd = 2, .drc = 2, .bs_off = 1, .kmz = 1, .vpp = {.tgt = 2, .ss = 2, .sgt = 8, .st = 1.0f},
   .fsr = 0, .awr_age = 1, .awr_wt = 4, .goal_tier = -1, .sine = -1, .share = 1.0};
+
+static const FofPpCfg TPTP_UEQ_V25_01 = {
+  .name = "ueq-v25-01", .select = CNF_SELECT_VAMP_10, .avatar = 1, .sup = 1, .discount = 0,
+  .lrs = 1, .sp = FOF_SP_FREQUENCY, .s2a_formula = 1, .s2agt = 8, .urr = 3, .erd_off = 1,
+  .no_br = 1, .age_depth = 1, .unfold_defs = 1, .vorder = 1, .hyp_assume = 1, .otter_fd = 2,
+  .otter_fsr = 1, .drc = 1, .bs_off = 1, .fsr = 1, .awr_age = 4, .awr_wt = 1, .goal_tier = -1,
+  .sine = -1, .share = 1.0};
+
+static const FofPpCfg TPTP_UEQ_V25_19 = {
+  .name = "ueq-v25-19", .select = CNF_SELECT_VAMP_10, .avatar = 1, .sup = 1, .discount = 0,
+  .sp = FOF_SP_FREQUENCY, .spb = FOF_SPB_INTRO, .kws = FOF_KWS_INV_ARITY_SQUARED, .der = 1,
+  .no_br = 1, .age_depth = 1, .fd_mode = 1, .bd_mode = 2, .unfold_defs = 1,
+  .input_eq_resolution = 1, .vorder = 1, .hyp_assume = 1, .otter_fd = 2, .otter_fsr = 1, .drc = 2,
+  .bs_off = 1, .vpp = {.tgt = 2, .ss = 1, .sgt = 80, .st = 1.0f}, .fsr = 1, .awr_age = 1,
+  .awr_wt = 20, .goal_tier = -1, .sine = -1, .share = 1.0};
+
+static const FofPpCfg TPTP_UEQ_V25_31 = {
+  .name = "ueq-v25-31", .select = CNF_SELECT_LOOKAHEAD_1011, .avatar = 0, .sup = 1, .discount = 0,
+  .lrs = 1, .sp = FOF_SP_FREQUENCY, .spb = FOF_SPB_GOAL, .kws = FOF_KWS_INV_PRECEDENCE, .irw = 1,
+  .der = 1, .cond = 1, .rev_pol = 1, .age_depth = 1, .bd_mode = 1, .nwc10 = 10, .vorder = 1,
+  .hyp_assume = 1, .otter_fd = 2, .otter_fsr = 1, .drc = 2, .doe = 1, .bs_off = 1,
+  .vpp = {.tgt = 2, .updr = 1}, .fsr = 1, .awr_age = 1, .awr_wt = 64, .goal_tier = -1, .sine = -1,
+  .share = 1.0};
+
+static const FofPpCfg TPTP_UEQ_V25_35 = {
+  .name = "ueq-v25-35", .select = CNF_SELECT_VAMP_10, .avatar = 1, .sup = 1, .discount = 1,
+  .sp = FOF_SP_FREQUENCY, .sos = FOF_SOS_ACTIVE_ALL, .s2a_formula = 1, .der = 1, .age_depth = 1,
+  .bd_mode = 2, .fgj = 1, .unfold_defs = 1, .vorder = 1, .hyp_assume = 1, .drc = 1, .bs_off = 1,
+  .fs_off = 1, .vavatar = 1, .s2at = 3.0f, .fsr = 0, .awr_age = 1, .awr_wt = 3, .goal_tier = -1,
+  .sine = -1, .share = 1.0};
+
+static const FofPpCfg TPTP_UEQ_V25_45 = {
+  .name = "ueq-v25-45", .select = CNF_SELECT_VAMP_10, .avatar = 1, .sup = 1, .discount = 0,
+  .lrs = 1, .lpo = 1, .sp = FOF_SP_REVERSE_ARITY, .der = 1, .age_depth = 1, .bd_mode = 1, .fgj = 1,
+  .vorder = 1, .hyp_assume = 1, .otter_fd = 2, .drc = 2, .bs_off = 1, .vpp = {.updr = 1}, .fsr = 0,
+  .awr_age = 1, .awr_wt = 13, .goal_tier = -1, .sine = -1, .share = 1.0};
 
 // Thirteen of Vampire's CASC strategies for unit equality, as
 // `tools/casc/vstrat.py cfollow` decodes them, so each takes Vampire's order of
@@ -2137,6 +2181,11 @@ static const char *tptp_solve(const char *text, double deadline, TptpSolveOption
       {NULL,                    &TPTP_UEQ_V25_20,     0.012, 0},
       {NULL,                    &TPTP_UEQ_V25_21,     0.012, 0},
       {NULL,                    &TPTP_UEQ_V25_23,     0.012, 0},
+      {NULL,                    &TPTP_UEQ_V25_31,     0.007, 0},
+      {NULL,                    &TPTP_UEQ_V25_19,     0.020, 0},
+      {NULL,                    &TPTP_UEQ_V25_01,     0.020, 0},
+      {NULL,                    &TPTP_UEQ_V25_45,     0.020, 0},
+      {NULL,                    &TPTP_UEQ_V25_35,     0.007, 0},
       {&TPTP_UEQ_TWEE_RAW,      NULL,                 0.170, 0},
       {NULL,                    NULL,                 0.04,  1},
       {&TPTP_UEQ_EQUALS,        NULL,                 0.004, 0},
