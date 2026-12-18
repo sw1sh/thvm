@@ -1035,6 +1035,54 @@ static const FofPpCfg TPTP_TFA_VCASC_LANES[] = {
    .goal_tier = -1, .sine = -1, .share = 0.75},
 };
 
+// Entries of Vampire's 2025 unit equality schedule (getCasc2025Schedule,
+// CASC/Schedules.cpp:5228+N for entry N), as `tools/casc/vstrat.py cfollow`
+// decodes them, run as steps of UEQ_STEPS:
+//   9   lrs+10_1:2_to=lpo:sil=32000:sp=reverse_frequency:fd=preordered:i=148:spb=goal:sims=off:lftc=80
+//   20  lrs+10_3:4_to=lpo:sil=256000:tgt=ground:sp=reverse_frequency:fd=preordered:i=379:gtgl=3:bd=preordered:gtg=exists_sym:sos=on
+//   21  ott+1666_2:3_to=lpo:sil=16000:fde=unused:sp=reverse_frequency:bce=on:i=388:bs=on:bd=all:fdi=128:drc=off:s2pl=on:ins=25:flr=on:slsq=on:nm=70:avsq=on:avsqc=1:avsqr=1,16
+//   23  lrs+10_1:1_sil=2000:sos=on:rnwc=on:nwc=0.5:br=off:i=402:ep=RSTC:gsp=on:ss=included:sgt=16:urr=on
+//   28  lrs+10_1:4_sil=16000:tgt=full:drc=off:sp=unary_frequency:kmz=on:i=14198:kws=precedence:fgj=on:fsr=off:bd=preordered:lwlo=on:lrd=on:ss=included:sgt=8
+// The first four are Vampire's short opening slices; 28, a limited resource
+// strategy, proves most of what Vampire proves and the completion steps miss.
+static const FofPpCfg TPTP_UEQ_V25_09 = {
+  .name = "ueq-v25-09", .select = CNF_SELECT_VAMP_10, .avatar = 1, .sup = 1, .discount = 0,
+  .lrs = 1, .lpo = 1, .lftc = 80, .lftc_explicit = 1, .sp = FOF_SP_REVERSE_FREQUENCY,
+  .spb = FOF_SPB_GOAL, .der = 1, .age_depth = 1, .fd_mode = 1, .bd_mode = 2, .unfold_defs = 1,
+  .vorder = 1, .hyp_assume = 1, .otter_fd = 2, .otter_fsr = 1, .drc = 1, .bs_off = 1,
+  .sims_off = 1, .fsr = 1, .awr_age = 1, .awr_wt = 2, .goal_tier = -1, .sine = -1, .share = 1.0};
+
+static const FofPpCfg TPTP_UEQ_V25_20 = {
+  .name = "ueq-v25-20", .select = CNF_SELECT_VAMP_10, .avatar = 1, .sup = 1, .discount = 0,
+  .lrs = 1, .lpo = 1, .sp = FOF_SP_REVERSE_FREQUENCY, .sos = FOF_SOS_ACTIVE_AXIOMS, .der = 1,
+  .age_depth = 1, .fd_mode = 1, .bd_mode = 1, .unfold_defs = 1, .vorder = 1, .hyp_assume = 1,
+  .otter_fd = 2, .otter_fsr = 1, .drc = 1, .bs_off = 1, .gtg = 4, .gtgl = 3, .vpp = {.tgt = 1},
+  .fsr = 1, .awr_age = 3, .awr_wt = 4, .goal_tier = -1, .sine = -1, .share = 1.0};
+
+static const FofPpCfg TPTP_UEQ_V25_21 = {
+  .name = "ueq-v25-21", .select = CNF_SELECT_VAMP_1010, .avatar = 1, .sup = 1, .discount = 0,
+  .lpo = 1, .sp = FOF_SP_REVERSE_FREQUENCY, .s2pl = 1, .der = 1, .bce = 1, .age_depth = 1,
+  .vorder = 1, .hyp_assume = 1, .otter_fd = 2, .otter_fsr = 1, .drc = 2, .flr = 1, .cnf = 2,
+  .nm = 70, .vpp = {.ins = 25, .fde = 2}, .sq_sine = {.on = 1},
+  .sq_avatar = {.on = 1, .ncut = 1, .cut = {1.0f}, .nratio = 2, .ratio = {1u, 16u}}, .fsr = 1,
+  .awr_age = 2, .awr_wt = 3, .goal_tier = -1, .sine = -1, .share = 1.0};
+
+static const FofPpCfg TPTP_UEQ_V25_23 = {
+  .name = "ueq-v25-23", .select = CNF_SELECT_VAMP_10, .avatar = 1, .sup = 1, .discount = 0,
+  .lrs = 1, .sp = FOF_SP_FREQUENCY, .sos = FOF_SOS_ACTIVE_AXIOMS, .urr = 3, .der = 1, .no_br = 1,
+  .age_depth = 1, .bd_mode = 2, .ep = 4, .nwc10 = 5, .unfold_defs = 1, .input_eq_resolution = 1,
+  .vorder = 1, .hyp_assume = 1, .otter_fd = 2, .otter_fsr = 1, .drc = 1, .bs_off = 1,
+  .vpp = {.gsp = 1, .ss = 2, .sgt = 16, .st = 1.0f}, .fsr = 1, .awr_age = 1, .awr_wt = 1,
+  .goal_tier = -1, .sine = -1, .share = 1.0};
+
+static const FofPpCfg TPTP_UEQ_V25_28 = {
+  .name = "ueq-v25-28", .select = CNF_SELECT_VAMP_10, .avatar = 1, .sup = 1, .discount = 0,
+  .lrs = 1, .lrs_joint = 2, .lrs_weight_only = 1, .lrs_admission = 1, .lrs_retroactive = 1,
+  .sp = FOF_SP_UNARY_FREQUENCY, .kws = FOF_KWS_PRECEDENCE, .der = 1, .age_depth = 1, .bd_mode = 1,
+  .fgj = 1, .unfold_defs = 1, .input_eq_resolution = 1, .vorder = 1, .hyp_assume = 1,
+  .otter_fd = 2, .drc = 2, .bs_off = 1, .kmz = 1, .vpp = {.tgt = 2, .ss = 2, .sgt = 8, .st = 1.0f},
+  .fsr = 0, .awr_age = 1, .awr_wt = 4, .goal_tier = -1, .sine = -1, .share = 1.0};
+
 // Thirteen of Vampire's CASC strategies for unit equality, as
 // `tools/casc/vstrat.py cfollow` decodes them, so each takes Vampire's order of
 // search as well (docs/ATP/vampire_trace.md). They share TPTP_UEQ_FOLLOW_FRAC
@@ -1052,9 +1100,12 @@ static const FofPpCfg TPTP_TFA_VCASC_LANES[] = {
 //   dis+10_4_slsqr=64,1:sp=occurrence:slsqc=1:slsq=on:st=2:s2a=on:s2at=1.2:ss=axioms
 //   ott+10_20_tgt=full:drc=off:spb=intro:fd=preordered:rp=on:br=off:lftc=40:kws=inv_arity_squared:ss=axioms:sgt=80
 //   ott+1666_2:3_to=lpo:drc=off:fde=unused:sp=reverse_frequency:bce=on:flr=on:slsq=on:avsqc=1:s2pl=on:avsq=on:avsqr=1,16:bs=on:bd=all:nm=70:ins=25
-//   lrs+10_7_tgt=ground:prc=on:bd=all (without the partial redundancy check)
-// Shares are seconds at a 15 s wall, fitted by tools/casc/fit_inproc_ueq_slots.py.
-#define TPTP_UEQ_FOLLOW_FRAC 0.345
+//   lrs+10_1:5_sil=64000:tgt=ground:sp=unary_first:kmz=on:i=32929:gtgl=4:kws=precedence:bd=all:gtg=exists_all:lwlo=on:lrd=on
+//     (entry 39 of the 2025 schedule, CASC/Schedules.cpp:5267)
+// Shares are seconds at a 15 s wall, fitted by tools/casc/fit_inproc_ueq_slots.py;
+// entry 39's share and TPTP_UEQ_FOLLOW_FRAC were measured on all 1,180 unit
+// equality problems of TPTP v10.0.0 (docs/ATP/README.md).
+#define TPTP_UEQ_FOLLOW_FRAC 0.42
 static const FofPpCfg TPTP_UEQ_FOLLOW[] = {
   {.name = "ueq-vamp-ikws", .select = CNF_SELECT_VAMP_1002, .avatar = 1, .vavatar = 1, .sup = 1,
    .discount = 1, .sp = FOF_SP_REVERSE_FREQUENCY, .spb = FOF_SPB_GOAL, .kws = FOF_KWS_INV_PRECEDENCE, .der = 1,
@@ -1123,10 +1174,12 @@ static const FofPpCfg TPTP_UEQ_FOLLOW[] = {
    .flr = 1, .vpp = {.ins = 25, .fde = 2}, .sq_sine = {.on = 1},
    .sq_avatar = {.on = 1, .ncut = 1, .cut = {1.0f}, .nratio = 2, .ratio = {1u, 16u}}, .fsr = 1,
    .awr_age = 2, .awr_wt = 3, .goal_tier = -1, .sine = -1, .share = 0.09},
-  {.name = "ueq-vamp-bdall", .select = CNF_SELECT_VAMP_10, .avatar = 1, .sup = 1, .discount = 0,
-   .lrs = 1, .sp = FOF_SP_FREQUENCY, .der = 1, .age_depth = 1, .unfold_defs = 1, .vorder = 1,
-   .hyp_assume = 1, .otter_fd = 2, .otter_fsr = 1, .drc = 1, .bs_off = 1, .vpp = {.tgt = 1},
-   .fsr = 1, .awr_age = 1, .awr_wt = 7, .goal_tier = -1, .sine = -1, .share = 2.0},
+  {.name = "ueq-v25-39", .select = CNF_SELECT_VAMP_10, .avatar = 1, .sup = 1, .discount = 0,
+   .lrs = 1, .lrs_joint = 2, .lrs_weight_only = 1, .lrs_admission = 1, .lrs_retroactive = 1,
+   .sp = FOF_SP_UNARY_FIRST, .kws = FOF_KWS_PRECEDENCE, .der = 1, .age_depth = 1, .unfold_defs = 1,
+   .vorder = 1, .hyp_assume = 1, .otter_fd = 2, .otter_fsr = 1, .drc = 1, .bs_off = 1, .kmz = 1,
+   .gtg = 3, .gtgl = 4, .vpp = {.tgt = 1}, .fsr = 1, .awr_age = 1, .awr_wt = 5, .goal_tier = -1,
+   .sine = -1, .share = 4.0},
 };
 
 // LAT391-1's Vampire dis+1011_32 strategy: LPO, reverse-frequency
@@ -2035,13 +2088,16 @@ static const char *tptp_solve(const char *text, double deadline, TptpSolveOption
       embedded_free(pre);
       return g_cli_fof_conjecture ? "CounterSatisfiable" : "Satisfiable";
     }
-    if (g_tptp_ueq_lane != NULL && (strcmp(g_tptp_ueq_lane, "kws-prec-lrs") == 0 ||
+    // kws-prec and its two variants run alone by name; entry 28 of
+    // Vampire's schedule took kws-prec's step.
+    if (g_tptp_ueq_lane != NULL && (strcmp(g_tptp_ueq_lane, "kws-prec") == 0 ||
+                                   strcmp(g_tptp_ueq_lane, "kws-prec-lrs") == 0 ||
                                    strcmp(g_tptp_ueq_lane, "kws-prec-kmz") == 0)) {
       TptpUeqLane lane = TPTP_UEQ_KWS_PREC;
       lane.name = g_tptp_ueq_lane;
       if (strcmp(lane.name, "kws-prec-kmz") == 0) {
         lane.kmz = PR_KMZ_NONCONSTANT;
-      } else {
+      } else if (strcmp(lane.name, "kws-prec-lrs") == 0) {
         lane.lrs_lpd = 1u;
         lane.lrs_lwlo = 1u;
       }
@@ -2077,6 +2133,10 @@ static const char *tptp_solve(const char *text, double deadline, TptpSolveOption
       int                is_fmb;
     } UeqStep;
     static const UeqStep UEQ_STEPS[] = {
+      {NULL,                    &TPTP_UEQ_V25_09,     0.012, 0},
+      {NULL,                    &TPTP_UEQ_V25_20,     0.012, 0},
+      {NULL,                    &TPTP_UEQ_V25_21,     0.012, 0},
+      {NULL,                    &TPTP_UEQ_V25_23,     0.012, 0},
       {&TPTP_UEQ_TWEE_RAW,      NULL,                 0.170, 0},
       {NULL,                    NULL,                 0.04,  1},
       {&TPTP_UEQ_EQUALS,        NULL,                 0.004, 0},
@@ -2086,7 +2146,7 @@ static const char *tptp_solve(const char *text, double deadline, TptpSolveOption
       {&TPTP_UEQ_LPO_CAP,       NULL,                 0.004, 0},
       {&TPTP_UEQ_ENCOMPASS,     NULL,                 0.165, 0},
       {&TPTP_UEQ_WM,            NULL,                 0.003, 0},
-      {&TPTP_UEQ_KWS_PREC,      NULL,                 0.220, 0},
+      {NULL,                    &TPTP_UEQ_V25_28,     0.350, 0},
       {&TPTP_UEQ_LPO_GROUND,    NULL,                 0.002, 0},
       {&TPTP_UEQ_LPO_GOAL,      NULL,                 0.011, 0},
     };
@@ -2100,9 +2160,9 @@ static const char *tptp_solve(const char *text, double deadline, TptpSolveOption
       const char *step_name = step->is_fmb       ? "fmb"
                               : step->cfg != NULL ? step->cfg->name
                                                   : step->lane->name;
-      // --ueq-lane runs a clausal configuration from TPTP_UEQ_CLAUSAL below instead.
-      if (g_tptp_ueq_lane != NULL &&
-          (step->cfg != NULL || strcmp(g_tptp_ueq_lane, step_name) != 0)) {
+      // --ueq-lane runs one step alone, or one configuration of TPTP_UEQ_FOLLOW
+      // or TPTP_UEQ_CLAUSAL below.
+      if (g_tptp_ueq_lane != NULL && strcmp(g_tptp_ueq_lane, step_name) != 0) {
         continue;
       }
       double cap = g_tptp_ueq_lane != NULL ? wall : step->frac * wall;

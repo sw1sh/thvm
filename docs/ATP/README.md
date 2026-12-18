@@ -277,14 +277,16 @@ TPTP=<TPTP root> bin/tptp_inproc --wall=15 --proof Problems/PUZ/PUZ001+1.p
 ```
 
 On a pure UEQ problem the portfolio runs `UEQ_STEPS` in order, each step for its fraction of the
-wall: the completion lanes, with the finite-model finder second (at most 3 s). Besides the
-Waldmeister and Twee lanes, some lanes follow Vampire's winning UEQ strategies: `kws-prec` weighs
-symbols by their precedence with the precedence-maximal unary symbol at weight 0 (`kws=precedence`,
-`kmz=on`) under goal transformation and the LRS loop, `lpo-goal` and `lpo-ground` order by LPO, and
-`narrowq` closes an existential goal by best-first narrowing (the critical-goal queue) and gives up
-at once on a ground one. A step that gives up early hands its time on. Then the finite-model finder
-resumes for 0.04 of the wall the load left (at most 14 s). After it the thirteen lanes of
-`TPTP_UEQ_FOLLOW` share 0.345 of the wall. Each is one of Vampire's strategies for unit equality,
+wall. Four short opening steps (0.012 of the wall each) are entries 9, 20, 21 and 23 of Vampire's
+2025 unit equality schedule, then come the completion lanes, with the finite-model finder after
+Twee's (at most 3 s). Besides the Waldmeister and Twee lanes, some steps follow Vampire's winning
+UEQ strategies: `ueq-v25-28` (0.35 of the wall) is entry 28, a limited resource strategy with
+`kws=precedence` and `kmz=on` that proves most of what Vampire proves and the completion lanes
+miss, `lpo-goal` and `lpo-ground` order by LPO, and `narrowq` closes an existential goal by
+best-first narrowing (the critical-goal queue) and gives up at once on a ground one. The schedule
+entries are decoded by `tools/casc/vstrat.py`, as the lanes below are. A step that gives up early
+hands its time on. Then the finite-model finder resumes for 0.04 of the wall the load left (at
+most 14 s). After it the thirteen lanes of `TPTP_UEQ_FOLLOW` share 0.42 of the wall. Each is one of Vampire's strategies for unit equality,
 decoded by `tools/casc/vstrat.py cfollow` so that it also takes Vampire's order of search
 ([vampire_trace.md](vampire_trace.md#a-lane-that-follows-vampires-search)):
 
@@ -302,7 +304,7 @@ decoded by `tools/casc/vstrat.py cfollow` so that it also takes Vampire's order 
 | `ueq-vamp-slsq64` | `dis+10_4` with `slsqr=64,1`, `s2a=on` and `ss=axioms` | 0.28 |
 | `ueq-vamp-ott-arity` | `ott+10_20` with `tgt=full`, `spb=intro` and `kws=inv_arity_squared` | 0.12 |
 | `ueq-vamp-ott-avsq` | `ott+1666_2:3` with `to=lpo`, `avsq=on` and `bce=on` | 0.09 |
-| `ueq-vamp-bdall` | `lrs+10_7` with `tgt=ground` and `bd=all` | 2.0 |
+| `ueq-v25-39` | entry 39: `lrs+10_5` with `kws=precedence`, `bd=all`, `lwlo=on` and `lrd=on` | 4.0 |
 
 The shares are seconds at a 15 s wall, and the last lane takes what the others leave. What the
 first twelve prove they prove in a fraction of a second; the last keeps proving through its slice. The
@@ -311,8 +313,9 @@ completion steps prove none of it. The resume and these lanes draw on the same f
 unit-equality problems of TPTP, and costs 23 of 457 unsatisfiable ones that the lanes prove with
 the time. The clausal configurations of `TPTP_UEQ_CLAUSAL` and the superposition lists share the rest,
 which is what the steps that gave up early left.
-`--ueq-lane=NAME` runs one of those steps alone with the whole wall (a completion lane, `fmb`, or a
-configuration of `TPTP_UEQ_FOLLOW` or `TPTP_UEQ_CLAUSAL`), to time the lanes one by one, and
+`--ueq-lane=NAME` runs one of those steps alone with the whole wall (a step of `UEQ_STEPS`, `fmb`,
+a configuration of `TPTP_UEQ_FOLLOW` or `TPTP_UEQ_CLAUSAL`, or `kws-prec`, the step entry 28
+replaced), to time the lanes one by one, and
 `tools/casc/fit_inproc_ueq.py` simulates schedules on such runs, on runs of the lanes under the
 limited resource strategy at their slot walls (which plan their pruning against the wall), and on
 runs of the finder alone (`THVM_TPTP_LANE=fmb`). `tools/casc/fit_inproc_ueq_slots.py` fits the
