@@ -368,7 +368,10 @@ active clauses and goal descendants are protected, and the time estimate
 uses the native loop cadence. With ordinary AVATAR enabled, admission
 filters only units.
 The first guard clears both limits. Split queues, Vampire AVATAR and
-SInE age adjustments require different forecasts. See
+the engine's SInE age coefficient (`s2a_coeff`) require different
+forecasts; Vampire's `s2a=on` only sets the input clauses' ages to their
+SInE levels (`addInputClause`, `Saturation/SaturationAlgorithm.cpp:
+596-608`), which the forecast reads like any other age. See
 `tests/atp/test_fol.c` for fixed budgets and `tests/atp/atp_inproc_lrs.sh`
 for strategy decoding and strict replay.
 

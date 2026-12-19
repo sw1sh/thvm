@@ -778,8 +778,6 @@ def lrs_option(st, key, value, c):
         return "unsup", "requires LRS with positive age and weight ratios"
     if any(options.get(q, "off") not in ("off", "false", "0") for q in SQ_FIELDS):
         return "unsup", "joint LRS requires unsplit queues"
-    if options.get("s2a", "off") not in ("off", "false"):
-        return "unsup", "joint LRS requires unadjusted ages"
     if _onoff(options.get("av", "on")) and (any(k in options for k in ("aac", "amm", "anc", "acc"))
                                             or options.get("add") in ("on", "off")):
         return "unsup", "joint LRS cannot forecast Vampire AVATAR components"

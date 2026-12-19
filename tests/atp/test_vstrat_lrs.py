@@ -112,10 +112,15 @@ class LimitedResources(unittest.TestCase):
         cfg, rows = self.decode("lrd=on:s2a=off:plsq=off:lpd=on:s2pl=on")
         self.assertEqual(rows[0][0], "approx")
         self.assertEqual(cfg["lrs_joint"], 2)
+        # s2a sets input ages (s2a_formula), which the joint forecast reads.
+        for options in ("lwlo=on:lrd=on:s2a=on", "s2a=on:lwlo=on:lrd=on"):
+            cfg, rows = self.decode(options)
+            self.assertEqual((cfg["lrs_joint"], cfg["s2a_formula"]), (2, 1))
+            self.assertEqual([status for status, _ in rows][:2], ["approx", "approx"])
 
     def test_unsupported_combinations(self):
         flags = "lwlo=on:lrd=on"
-        for other in ("s2a=on", "lpd=off", "lpd=false", "plsq=on", "slsq=true", "avsq=1", "thsq=on",
+        for other in ("lpd=off", "lpd=false", "plsq=on", "slsq=true", "avsq=1", "thsq=on",
                       "anc=known", "acc=on", "aac=none", "amm=off"):
             base, _ = self.decode(other)
             for options in (flags + ":" + other, other + ":" + flags):
