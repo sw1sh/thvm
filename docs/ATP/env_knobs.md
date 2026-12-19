@@ -17,8 +17,9 @@ operational ones.
 | `THVM_ATP_RSS_ABORT_MB` | 8192 (schedule slices: 4500) | Live-RSS GROWTH abort cap (MB, `0` disables): bounds the run's own RSS growth over the baseline sampled at its first step-0 poll, and the run degrades to a clean SZS `ResourceOut` instead of flooding the host. Growth-relative (not absolute) so a large-ambient host process -- WolframKernel after a cold-JIT `TNetTrain` sits at 8-9 GB for a while -- does not insta-abort every following proof (the silent post-train `$Failed` wedge). |
 | `THVM_ATP_SCHED_MAX_PAR` | 5 | `--schedule` concurrency width (clamped to the slice count). The StarExec run script pins it to the core count. At 1 the lanes run in turn, each to its own limit ([casc_strategy.md](casc_strategy.md) section 3.3). |
 | `THVM_ATP_SHARE_MAXW` | 16 | `tptp_inproc --cores=N --share`: the most symbols a shared lemma holds, on export and import ([README.md](README.md)). |
-| `THVM_ATP_SHARE_EVERY` | 256 | The steps between a lane's imports of shared lemmas. |
-| `THVM_ATP_SHARE_K` | 4 | The lemmas a lane imports each time: the lightest pending ones it does not already know. |
+| `THVM_ATP_SHARE_EVERY` | 256 | The steps between a lane's publications of its most used lemmas. |
+| `THVM_ATP_SHARE_K` | 4 | The lemmas a lane publishes each time (and imports each time when `THVM_ATP_SHARE_START=0`). |
+| `THVM_ATP_SHARE_START` | 16 | The most used shared lemmas a lane imports once, after its first step; 0 imports `THVM_ATP_SHARE_K` every `THVM_ATP_SHARE_EVERY` steps. |
 | `THVM_ATP_FMB` | on | The finite model builder ([finite_models.md](finite_models.md)); `0`: a concurrent schedule does not launch the `fmb` lane, and the lane (in the one-core lists, or `--fmb-slice=2`) gives up at once. |
 | `THVM_ATP_FMB_SLICE` | unset | `2` (the `fmb` lane, `--fmb-slice=2`): clausify any input, unit equality included, run the finite model builder alone over the whole wall, then give up. |
 | `THVM_ATP_EPR_SLICE` | unset | `2` (the `epr` lane, `--epr-slice=2`): on effectively propositional input, run Inst-Gen and grounding to SAT ([epr.md](epr.md)) alone over the whole wall, then give up. |

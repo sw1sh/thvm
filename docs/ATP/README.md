@@ -339,20 +339,25 @@ its output is printed and the others are killed. Other input is solved in one pr
 
 With `--share` the slices exchange lemmas, as the experts of Denzinger and Fuchs's teamwork
 completion do (`tools/atp_cli/lemma_share.c`). The parent maps a log in shared memory before it
-forks. A clausal lane appends each positive unit equation it activates with no assumptions, over
-the problem's own symbols and of at most `THVM_ATP_SHARE_MAXW` symbols, as text over the reader's
-names, so every lane reads it into its own signature. With proofs on, the entry also carries the
-steps of the lemma's derivation the lane has not logged yet, renamed into its namespace
-`lm<process>x<lane>_` (record names, cited parents, and the symbols Vampire's preprocessing
-introduced). Between steps a lane imports, every `THVM_ATP_SHARE_EVERY` steps, the
-`THVM_ATP_SHARE_K` lightest pending lemmas it does not already know (`cnf_known`: its unit
-equations do not rewrite the lemma to a tautology or a subsumed clause), at its present age. A
-proof that cites an imported lemma is preceded by the logged steps it needs, followed across
-lanes. Every lane's clause set extends the problem conservatively, so an imported lemma keeps
-refutations and saturations sound. On 357 hard UEQ problems at 4 cores and 15 s, sharing is
-neutral (132 against 134 without) and no proof cites an imported lemma: the lane that proves a
-hard problem finds the lemmas it needs itself. `THVM_TPTP_TRACE=1` prints the log's size per lane
-(`cores shared`).
+forks. A clausal lane keeps the positive unit equations it activates with no assumptions, over
+the problem's own symbols and of at most `THVM_ATP_SHARE_MAXW` symbols, and counts the clauses
+each rewrites (`g_cnf_use_hook`). Every `THVM_ATP_SHARE_EVERY` steps it publishes the
+`THVM_ATP_SHARE_K` live ones that rewrote the most, as teamwork's referees judge a result by its
+use, as text over the reader's names, so every lane reads it into its own signature. With proofs
+on, the entry also carries the steps of the lemma's derivation the lane has not logged yet,
+renamed into its namespace `lm<process>x<lane>_` (record names, cited parents, and the symbols
+Vampire's preprocessing introduced). A lane imports once, after its first step, the
+`THVM_ATP_SHARE_START` most used lemmas of the log it does not already know (`cnf_known`: its
+unit equations do not rewrite the lemma to a tautology or a subsumed clause), at its present
+age; `THVM_ATP_SHARE_START=0` imports `THVM_ATP_SHARE_K` every `THVM_ATP_SHARE_EVERY` steps
+instead. A proof that cites an imported lemma is preceded by the logged steps it needs, followed
+across lanes. Every lane's clause set extends the problem conservatively, so an imported lemma
+keeps refutations and saturations sound. On 357 hard UEQ problems at 15 s sharing is neutral: 135
+against 135 without at 4 cores and 170 against 172 at 16 cores, with 25 and 47 proofs citing an
+imported lemma. Importing all along disturbs the searches in flight, the champions' most (4
+cores: 130 against 135 by use, 124 against 137 by weight). Publishing and importing take under
+0.3% of the lanes' time. `THVM_TPTP_TRACE=1` prints each lane's lemmas out, in and given, and
+its seconds spent sharing (`tptp lane ... shared`), and the log's size per lane (`cores shared`).
 
 On other untyped input (FOF, and CNF beyond unit equality) the portfolio runs the finite-model
 finder's first slot, then the EPR branch or the clausal lists in order, each for a fraction of the

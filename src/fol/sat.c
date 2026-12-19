@@ -209,6 +209,8 @@ static void cnf_sq_disable(CnfState *s);
 static void cnf_sq_store(CnfState *s, u32 id, u32 main);
 static void cnf_trace_new(const CnfState *s, const FolClause *c, FolInference rule,
                           u32 parent_a, u32 parent_b, u32 stored_id);
+// Unit equation id of s rewrote a clause: a portfolio lane counts the uses of its lemmas.
+static void (*g_cnf_use_hook)(const CnfState *s, u32 id) = NULL;
 static void cnf_lrs_order_free(CnfLrsOrder *o);
 // Vampire's generation order (src/fol/vgen.c, THVM_FOL_VGEN).
 static void cnf_vgen_free(CnfState *s);
@@ -5608,6 +5610,9 @@ static u8 g_cnf_rw_ori = 0u;
 static FolTod *g_cnf_rw_tod = NULL;
 
 static void cnf_rw_rule(const CnfState *s, u32 slot) {
+  if (g_cnf_use_hook != NULL) {
+    g_cnf_use_hook(s, s->ueq[slot]);
+  }
   g_cnf_rw_ori = s->ueq_ori[slot];
   g_cnf_rw_tod = (s->tod_on && slot < s->cap_tod) ? &s->ueq_tod[slot] : NULL;
 }
@@ -13542,6 +13547,9 @@ static void cnf_trace_given(CnfState *s, u32 id) {
 static int g_cnf_trace_new = -1;
 static void cnf_trace_new(const CnfState *s, const FolClause *c, FolInference rule,
                           u32 parent_a, u32 parent_b, u32 stored_id) {
+  if (rule == FOL_INF_DEMOD && parent_a != FOL_NO_PARENT && g_cnf_use_hook != NULL) {
+    g_cnf_use_hook(s, parent_a);
+  }
   if (g_cnf_trace_new < 0) {
     const char *e = getenv("THVM_FOL_TRACE_NEW");
     g_cnf_trace_new = (e != NULL && e[0] != '\0' && e[0] != '0') ? 1 : 0;

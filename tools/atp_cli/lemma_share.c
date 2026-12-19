@@ -1,8 +1,9 @@
 // lemma_share.c - the lemma exchange between the worker processes of a parallel portfolio
 // (tptp_inproc --cores): one log in shared memory, mapped by the parent before it forks, to
-// which every lane appends the unit equations it activates and from which it reads the
-// others' (the teamwork of Denzinger and Fuchs's distributed completion).  An entry is text
-// over the problem's own symbol names, so each lane reads it into its own signature.
+// which every lane appends the unit equations that rewrote the most of its clauses and from
+// which a starting lane takes the others' most used (the teamwork of Denzinger and Fuchs's
+// distributed completion).  An entry is text over the problem's own symbol names, so each lane
+// reads it into its own signature.
 //
 // With proofs on, an entry also carries the steps of the lemma's derivation that its producer
 // has not logged before, renamed into the producer's namespace lm<process>x<lane>_.  A lane
@@ -31,7 +32,7 @@ typedef struct {
   u32         weight;
   u32         text_len;
   u32         name_len;
-  u32         pad;
+  u32         score;     // the producer's rewrites with it when published by use, else 0
 } LemmaEntry;
 
 static LemmaLog *g_lemma_log      = NULL;
@@ -93,7 +94,8 @@ static int lemma_share_claim(const char *text) {
 }
 
 // Appends a claimed lemma; 1 if it fit.
-static int lemma_share_publish(const char *text, const char *name, const char *steps, u32 weight) {
+static int lemma_share_publish(const char *text, const char *name, const char *steps, u32 weight,
+                               u32 score) {
   size_t tl  = strlen(text) + 1u;
   size_t nl  = strlen(name) + 1u;
   size_t sl  = strlen(steps) + 1u;
@@ -109,6 +111,7 @@ static int lemma_share_publish(const char *text, const char *name, const char *s
   char       *b = (char *)(e + 1);
   e->producer   = g_lemma_producer;
   e->weight     = weight;
+  e->score      = score;
   e->text_len   = (u32)tl;
   e->name_len   = (u32)nl;
   memcpy(b, text, tl);
@@ -402,6 +405,17 @@ static u32        g_lemma_lane       = 0u;    // lanes begun in this process
 static char       g_lemma_pfx[32];
 static u32        g_lemma_n_in       = 0u;    // lemmas this lane read, and published
 static u32        g_lemma_n_out      = 0u;
+static u32        g_lemma_n_given    = 0u;    // imported lemmas the lane gave
+static double     g_lemma_sec        = 0.0;   // seconds the lane spent publishing and importing
+static u32        g_lemma_start      = 0u;    // > 0: import that many once, as the lane starts
+static u8         g_lemma_started    = 0u;
+static u32       *g_lemma_uses       = NULL;  // per clause: the clauses it rewrote
+static u32       *g_lemma_cand       = NULL;  // activated lemmas not published yet
+static u32        g_lemma_ncand      = 0u;
+static u32        g_lemma_cand_cap   = 0u;
+static u32       *g_lemma_imp        = NULL;  // the imported ids
+static u32        g_lemma_nimp       = 0u;
+static u32        g_lemma_imp_cap    = 0u;
 
 static int lemma_grow(u32 n) {
   if (n <= g_lemma_cap) {
@@ -426,6 +440,12 @@ static int lemma_grow(u32 n) {
     return 0;
   }
   g_lemma_done = dn;
+  u32 *us = (u32 *)realloc(g_lemma_uses, cap * sizeof *us);
+  if (us == NULL) {
+    return 0;
+  }
+  g_lemma_uses = us;
+  memset(us + g_lemma_cap, 0, (cap - g_lemma_cap) * sizeof *us);
   memset(nm + g_lemma_cap, 0, (cap - g_lemma_cap) * sizeof *nm);
   memset(st + g_lemma_cap, 0, cap - g_lemma_cap);
   memset(dn + g_lemma_cap, 0, cap - g_lemma_cap);
@@ -441,6 +461,9 @@ static void lemma_share_forget(void) {
   free(g_lemma_name);
   free(g_lemma_state);
   free(g_lemma_done);
+  free(g_lemma_uses);
+  g_lemma_uses   = NULL;
+  g_lemma_ncand  = 0u;
   g_lemma_name   = NULL;
   g_lemma_state  = NULL;
   g_lemma_done   = NULL;
@@ -464,6 +487,13 @@ static void lemma_share_drop(void) {
   g_lemma_pend      = NULL;
   g_lemma_pend_cap  = 0u;
   g_lemma_npend     = 0u;
+  g_lemma_imp       = NULL;
+  g_lemma_imp_cap   = 0u;
+  g_lemma_uses      = NULL;
+  g_lemma_cand      = NULL;
+  g_lemma_cand_cap  = 0u;
+  g_lemma_ncand     = 0u;
+  g_lemma_nimp      = 0u;
   g_lemma_owner     = NULL;
   g_lemma_s         = NULL;
   prepass_lemma_vpp_drop();
@@ -617,6 +647,44 @@ static char *lemma_steps(CnfState *s, u32 id) {
   return out;
 }
 
+static void lemma_publish_at(CnfState *s, u32 id, u32 w, u32 score);
+
+static double lemma_now(void) {
+  struct timespec t;
+  timespec_get(&t, TIME_UTC);
+  return (double)t.tv_sec + 1e-9 * (double)t.tv_nsec;
+}
+
+// Publishes active lemma id of weight w unless another lane did, with its new steps.
+static void lemma_publish(CnfState *s, u32 id, u32 w, u32 score) {
+  double t0 = lemma_now();
+  lemma_publish_at(s, id, w, score);
+  g_lemma_sec += lemma_now() - t0;
+}
+
+static void lemma_publish_at(CnfState *s, u32 id, u32 w, u32 score) {
+  if (g_cli_want_proof && !lemma_deriv_ok(s, id, 0u)) {
+    return;
+  }
+  char *txt = prov_clause_text(s->clauses[id]);
+  if (txt == NULL) {
+    return;
+  }
+  if (lemma_share_claim(txt)) {
+    char  nm[32], name[64];
+    char *steps = g_cli_want_proof ? lemma_steps(s, id) : NULL;
+    snprintf(name, sizeof name, "%s%s", g_lemma_pfx,
+             prepass_name(s, id, g_lemma_id2cnf, g_lemma_id2cap, nm, sizeof nm));
+    if ((steps != NULL || !g_cli_want_proof) &&
+        lemma_share_publish(txt, name, steps != NULL ? steps : "", w, score)) {
+      g_lemma_n_out++;
+    }
+    lemma_stream_free(steps);
+  }
+  free(txt);
+}
+
+// An activated unit equation over the problem's own symbols waits to be judged by its use.
 static void lemma_on_activate(CnfState *s, u32 id) {
   if (s != g_lemma_s || g_lemma_broken || !lemma_grow(s->n) || g_lemma_name[id] != NULL ||
       s->cassume[id] != 0u) {
@@ -632,25 +700,53 @@ static void lemma_on_activate(CnfState *s, u32 id) {
       !lemma_term_ok(term_ctr_at(a, 0u), &w) || !lemma_term_ok(term_ctr_at(a, 1u), &w)) {
     return;
   }
-  if (g_cli_want_proof && !lemma_deriv_ok(s, id, 0u)) {
-    return;
-  }
-  char *txt = prov_clause_text(c);
-  if (txt == NULL) {
-    return;
-  }
-  if (lemma_share_claim(txt)) {
-    char  nm[32], name[64];
-    char *steps = g_cli_want_proof ? lemma_steps(s, id) : NULL;
-    snprintf(name, sizeof name, "%s%s", g_lemma_pfx,
-             prepass_name(s, id, g_lemma_id2cnf, g_lemma_id2cap, nm, sizeof nm));
-    if ((steps != NULL || !g_cli_want_proof) &&
-        lemma_share_publish(txt, name, steps != NULL ? steps : "", w)) {
-      g_lemma_n_out++;
+  if (g_lemma_ncand >= g_lemma_cand_cap) {
+    u32  cap = g_lemma_cand_cap != 0u ? 2u * g_lemma_cand_cap : 256u;
+    u32 *p   = (u32 *)realloc(g_lemma_cand, cap * sizeof *p);
+    if (p == NULL) {
+      return;
     }
-    lemma_stream_free(steps);
+    g_lemma_cand     = p;
+    g_lemma_cand_cap = cap;
   }
-  free(txt);
+  g_lemma_cand[g_lemma_ncand++] = id;
+}
+
+// Counts a rewrite by unit equation id of the lane.
+static void lemma_on_use(const CnfState *s, u32 id) {
+  if (s == g_lemma_s && id < g_lemma_cap) {
+    g_lemma_uses[id]++;
+  }
+}
+
+// Publishes the lane's K live candidates that rewrote the most clauses, as the referee of
+// Denzinger and Fuchs's teamwork judges a result by its use.
+static void lemma_publish_used(CnfState *s) {
+  for (u32 k = 0u; k < g_lemma_k; k++) {
+    u32 best = ~0u, bu = 0u;
+    for (u32 i = 0u; i < g_lemma_ncand; i++) {
+      u32 id = g_lemma_cand[i];
+      if (s->clauses[id] == NULL) {
+        g_lemma_cand[i--] = g_lemma_cand[--g_lemma_ncand];
+        continue;
+      }
+      if (g_lemma_uses[id] > bu) {
+        best = i;
+        bu   = g_lemma_uses[id];
+      }
+    }
+    if (best == ~0u) {
+      return;
+    }
+    u32 id = g_lemma_cand[best];
+    g_lemma_cand[best] = g_lemma_cand[--g_lemma_ncand];
+    const FolClause *c = s->clauses[id];
+    u32              w = 0u;
+    Term             a = c->lits[0].atom;
+    (void)lemma_term_ok(term_ctr_at(a, 0u), &w);
+    (void)lemma_term_ok(term_ctr_at(a, 1u), &w);
+    lemma_publish(s, id, w, bu);
+  }
 }
 
 // Imports e unless the lane already knows it (cnf_known); 1 if imported.
@@ -697,6 +793,16 @@ static int lemma_take(CnfState *s, const LemmaEntry *e) {
   }
   g_lemma_name[id] = strdup(lemma_entry_name(e));
   g_lemma_n_in++;
+  if (g_lemma_nimp >= g_lemma_imp_cap) {
+    u32  cap = g_lemma_imp_cap != 0u ? 2u * g_lemma_imp_cap : 256u;
+    u32 *p   = (u32 *)realloc(g_lemma_imp, cap * sizeof *p);
+    if (p == NULL) {
+      return 1;
+    }
+    g_lemma_imp     = p;
+    g_lemma_imp_cap = cap;
+  }
+  g_lemma_imp[g_lemma_nimp++] = (u32)id;
   return 1;
 }
 
@@ -712,8 +818,16 @@ static void lemma_share_begin(CnfState *s, const int *id2cnf, int id2cap) {
   g_lemma_every   = e != NULL ? (u32)strtoul(e, NULL, 10) : 256u;
   e               = getenv("THVM_ATP_SHARE_K");
   g_lemma_k       = e != NULL ? (u32)strtoul(e, NULL, 10) : 4u;
+  g_lemma_ncand   = 0u;
+  g_cnf_use_hook  = lemma_on_use;
+  g_lemma_nimp    = 0u;
+  g_lemma_n_given = 0u;
+  g_lemma_sec     = 0.0;
+  e               = getenv("THVM_ATP_SHARE_START");
+  g_lemma_start   = e != NULL ? (u32)strtoul(e, NULL, 10) : 16u;
+  g_lemma_started = 0u;
   g_lemma_npend   = 0u;
-  g_lemma_next_step = g_lemma_every;
+  g_lemma_next_step = g_lemma_start > 0u ? 1u : g_lemma_every;
   g_lemma_s       = s;
   g_lemma_owner   = s;
   g_lemma_id2cnf  = id2cnf;
@@ -729,11 +843,26 @@ static void lemma_share_begin(CnfState *s, const int *id2cnf, int id2cap) {
 
 // Between steps: the lemmas published since the last call.  Not before the first step, which
 // takes the inputs present then as the problem's.
+static void lemma_poll_at(CnfState *s);
+
 static void lemma_share_poll(CnfState *s) {
   if (s != g_lemma_s || s->step == 0u || s->step < g_lemma_next_step) {
     return;
   }
   g_lemma_next_step = s->step + g_lemma_every;
+  double t0 = lemma_now();
+  lemma_poll_at(s);
+  g_lemma_sec += lemma_now() - t0;
+}
+
+static void lemma_poll_at(CnfState *s) {
+  lemma_publish_used(s);
+  // A lane that takes its lemmas as it starts searches on undisturbed.
+  if (g_lemma_start > 0u && g_lemma_started) {
+    return;
+  }
+  g_lemma_started = 1u;
+  u32 want        = g_lemma_start > 0u ? g_lemma_start : g_lemma_k;
   const LemmaEntry *e;
   while ((e = lemma_share_next(&g_lemma_cursor)) != NULL) {
     if (e->producer == g_lemma_producer || e->weight > g_lemma_maxw) {
@@ -750,12 +879,14 @@ static void lemma_share_poll(CnfState *s) {
     }
     g_lemma_pend[g_lemma_npend++] = e;
   }
-  // The lightest pending lemmas the lane does not know yet, K of them, probing at most 8K.
-  for (u32 k = 0u, probes = 0u; k < g_lemma_k && probes < 8u * g_lemma_k && g_lemma_npend > 0u;
+  // The pending lemmas the lane does not know yet, K of them, probing at most 8K: the most used
+  // first, then the lightest.
+  for (u32 k = 0u, probes = 0u; k < want && probes < 8u * want && g_lemma_npend > 0u;
        probes++) {
     u32 best = 0u;
     for (u32 i = 1u; i < g_lemma_npend; i++) {
-      if (g_lemma_pend[i]->weight < g_lemma_pend[best]->weight) {
+      const LemmaEntry *a = g_lemma_pend[i], *b = g_lemma_pend[best];
+      if (a->score > b->score || (a->score == b->score && a->weight < b->weight)) {
         best = i;
       }
     }
@@ -767,6 +898,12 @@ static void lemma_share_poll(CnfState *s) {
 
 // The search ended; the names stay for the proof.
 static void lemma_share_stop(void) {
+  if (g_lemma_s != NULL) {
+    for (u32 i = 0u; i < g_lemma_nimp; i++) {
+      g_lemma_n_given += g_lemma_s->cpicked[g_lemma_imp[i]] != 0u;
+    }
+  }
+  g_cnf_use_hook      = NULL;
   g_lemma_s           = NULL;
   g_cnf_activate_hook = NULL;
 }

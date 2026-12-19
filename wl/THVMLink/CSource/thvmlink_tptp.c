@@ -456,7 +456,8 @@ static int tptp_run_loaded(FolClause **clauses, const u8 *goals, int count,
     fprintf(stderr, "tptp lane %-20s %7.3f..%7.3f setup %.3f steps %u r=%d\n", cfg.name,
             now - g_tptp_t0, cli_wall_now() - g_tptp_t0, g_fof_pp_setup_sec, g_fof_pp_steps, result);
     if (g_lemma_log != NULL) {
-      fprintf(stderr, "tptp lane %-20s shared out %u in %u\n", cfg.name, g_lemma_n_out, g_lemma_n_in);
+      fprintf(stderr, "tptp lane %-20s shared out %u in %u given %u sec %.3f\n", cfg.name,
+              g_lemma_n_out, g_lemma_n_in, g_lemma_n_given, g_lemma_sec);
     }
     static const char *const why[FOL_LOST_NWHY] = {
       "lits", "vars", "alloc", "depth", "vtree", "vgen", "redundancy"
