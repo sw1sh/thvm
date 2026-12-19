@@ -258,7 +258,7 @@ static u16 fol_tod_reaches(FolTod *d, Term s, Term t, u32 from, u16 gt, u16 nge)
 static void fol_tod_expand(FolTod *d, u32 at) {
   FolTodNode n = d->nodes[at];
   u16        to;
-  switch (thvm_lpo(n.s, n.t, d->lpo)) {
+  switch (thvm_lpo_vampire(n.s, n.t, d->lpo)) {
     case LPO_GT: to = n.gt; break;
     case LPO_EQ: to = n.eq; break;
     case LPO_LT: to = n.nge; break;
@@ -307,7 +307,7 @@ fn u8 fol_tod_lpo_gt(FolTod *d, const FolSubst *b) {
         at = n->gt;
         break;
       default:
-        switch (thvm_lpo(fol_subst_apply(n->s, b), fol_subst_apply(n->t, b), d->lpo)) {
+        switch (thvm_lpo_vampire(fol_subst_apply(n->s, b), fol_subst_apply(n->t, b), d->lpo)) {
           case LPO_GT: at = n->gt; break;
           case LPO_EQ: at = n->eq; break;
           default:     at = n->nge; break;

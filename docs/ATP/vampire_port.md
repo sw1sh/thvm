@@ -27,7 +27,7 @@ Conventions:
 | Vampire flag | thvm option | thvm C source | Notes |
 |---|---|---|---|
 | `to=kbo` | `"Ordering" -> "KBO"` | `src/kbo/_.c` | Default in `Waldmeister` preset. |
-| `to=lpo` | `"Ordering" -> "LPO"` | `src/lpo/_.c` | Default in `VampireUEQ` preset. |
+| `to=lpo` | `"Ordering" -> "LPO"` | `src/lpo/_.c`, `src/lpo/vampire.c` | Default in `VampireUEQ` preset.  The clausal lanes compare with Vampire's own algorithm (`Kernel/LPO.cpp`) under a total precedence. |
 | `sp=arity` | `"AutoPrecedence" -> True` | `src/atp/precedence.c::atp_auto_precedence` | Fuchs arity ladder, same direction as Vampire's. |
 | `sp=occurrence` | `"AutoPrecedence" -> "Occurrence"` | `src/atp/precedence.c::atp_occurrence_precedence` | Vampire `sp=occurrence` / E `-G InvFreqRank`. |
 | `sp=reverse_arity` | GAP | none | Inverted arity ladder.  Worth porting: appeared 10× in winning configs. |

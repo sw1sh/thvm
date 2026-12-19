@@ -3662,7 +3662,22 @@ static KboCmp cnf_compare(const CnfState *s, Term lhs, Term rhs) {
   if (s == NULL) return KBO_UN;
   if (s->cnf_wpo != NULL) return (KboCmp)thvm_wpo(lhs, rhs, s->cnf_wpo);
   if (s->cnf_rpo != NULL) return (KboCmp)thvm_rpo(lhs, rhs, s->cnf_rpo);
-  if (s->cnf_lpo != NULL) { g_cnf_kbo_calls++; return (KboCmp)thvm_lpo(lhs, rhs, s->cnf_lpo); }
+  if (s->cnf_lpo != NULL) {
+    g_cnf_kbo_calls++;
+    LpoCmp r = thvm_lpo_vampire(lhs, rhs, s->cnf_lpo);
+#ifdef LPO_VAMPIRE_SELFCHECK
+    LpoCmp ref = thvm_lpo(lhs, rhs, s->cnf_lpo);
+    if (r != ref && !g_lpo_past_deadline) {
+      fprintf(stderr, "lpo_vampire %d thvm_lpo %d\n", (int)r, (int)ref);
+      atp_dbg_print_term(stderr, lhs);
+      fprintf(stderr, "\n");
+      atp_dbg_print_term(stderr, rhs);
+      fprintf(stderr, "\n");
+      abort();
+    }
+#endif
+    return (KboCmp)r;
+  }
   if (s->cnf_kbo != NULL) { return thvm_kbo_nomemo(lhs, rhs, s->cnf_kbo); }
   return KBO_UN;
 }
