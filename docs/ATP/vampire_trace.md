@@ -1012,6 +1012,442 @@ front. Vampire's preprocessing (`--fol-fde=2`, below) does the same
 before the engine loads the clauses; with it the engine loads
 SWV294-1's 708 axioms that Vampire keeps in Vampire's order.
 
+The other inputs (the goal clauses) take the ordinary way, as in
+`addInputClause`: forward simplification, then backward simplification
+against everything kept, the active axioms included, then passive. The
+VGEN entry pass (`cnf_vgen_entry`) gives them that turn under set of
+support too and keeps the active axioms live while it runs; on GRP405-1
+Vampire's entry 78 rewrites definition 11 with goal 12 before its first
+given and proves the problem in 315 givens.
+
+## Ordering checks of unorientable rules
+
+An unorientable equation rewrites an instance only when the instance
+of its left side is greater than that of its right side. Vampire
+answers that from a term ordering diagram per demodulator
+(`Kernel/TermOrderingDiagram.cpp:75-142`, on by default as `fdtod`):
+the comparison of the two sides is expanded once into nodes that read
+only the substitution. `src/fol/tod.c` keeps the part of the
+Knuth-Bendix diagram (`Kernel/TermOrderingDiagramKBO.cpp:22-106`)
+that decides most instances:
+
+- the weight difference of the two sides as a constant plus one
+  coefficient per variable, evaluated on the weights of the bound
+  terms, with the variable condition read from the same pass
+  (`Kernel/TermOrderingDiagram.cpp:103-136`);
+- on a weight tie, the precedence of the two top symbols, or, for
+  equal top symbols, a comparison of the first argument pair whose
+  instances differ.
+
+The record is built the first time its rule matches. A rule whose
+right side has a variable of its own never fires. The answer is the
+one `thvm_kbo` gives on the built terms; a rule the record cannot
+describe (more than 16 variables, a variable right side on a tie)
+falls back to that comparison. Backward demodulation builds one record
+per query and direction of the new rule, renamed apart, and uses it for
+every instance the index returns.
+
+An unorientable equation demodulates only from a side that holds every
+variable of the other, and from side 0 alone when swapping its sides
+gives an instance of itself, as in Vampire's
+`EqHelper::getDemodulationLHSIterator` (`Kernel/EqHelper.cpp`). The
+other directions could never fire; the forward index (and forward ground
+joinability, which reads it) leaves them out, as Vampire's
+`DemodulationLHSIndex` does.
+
+The clausal engine compares under KBO without the per-term memo of
+`src/kbo/_.c` (`thvm_kbo_nomemo`), walking the subterms where the two
+sides differ once, as Vampire's `KBO::State::traverse` does
+(`Kernel/KBO.cpp`). The memo pays off in completion, where the same
+cells recur across compares; the clausal engine compares terms it has
+just built, so the memo seldom hits and each miss pays a fill. The
+diagram adds each bound term once, times its variable's coefficient.
+Bound terms are subterms of stored clauses, but serving them from the
+memo measured no faster.
+
+Under the lexicographic path ordering the diagram is a set of nodes
+(`Kernel/TermOrderingDiagramLPO.cpp:21-120`), each comparing a
+subterm of the left side with a subterm of the right side and leaving
+by one of three exits: greater, equal, neither. A node is expanded
+the first time an evaluation reaches it. If the two subterms compare
+the same way under every substitution it goes straight to that exit;
+if one of them is a variable it is a leaf that compares the two
+instances with `thvm_lpo`; otherwise it becomes the chain of argument
+comparisons the ordering's definition prescribes for the two top
+symbols. A rule keeps at most 48 nodes; past that a node stays a
+leaf, which is always correct. The answer is the one `thvm_lpo` gives
+on the built terms.
+
+The path-dependent pruning of Vampire's diagrams
+(`Kernel/TermPartialOrdering.cpp`) is not ported, so a leaf whose
+result follows from earlier leaves on the path is still evaluated.
+`THVM_FOL_DEMOD_DIAGRAM=0` turns the records off.
+
+### Forward ground joinability
+
+A positive unit equation is redundant when, under every total order of
+its variables, its two sides rewrite to one term by older unit
+equations. With `fgj=1`, a lane in Vampire's generation order runs
+Vampire's test (`Inferences/ForwardGroundJoinability.cpp:65-192`) on
+the clause the queue selects, where Vampire runs it in every
+saturation algorithm (`Saturation/SaturationAlgorithm.cpp:1300-1313`).
+A joinable clause is retired and the selection still counts as a
+step. `src/fol/fgj.c` is the port:
+
+- The orders are not listed up front. The test keeps a partial
+  ordering of the clause's variables (`Kernel/TermPartialOrdering.cpp`,
+  `Kernel/PartialOrdering.cpp`), empty at first, and one equation to
+  join under it.
+- When the two sides have one shape, the variable pairs that would
+  make them the same term are split on: the case where all of them
+  are equal is done, and every other case goes on with the same
+  equation under a longer ordering.
+- Otherwise the first subterm, in the order of Vampire's
+  `NonVariableNonTypeIterator`, that an older unit equation rewrites
+  is rewritten. An oriented equation always may. An unorientable one
+  may when the ordering of the variables can be extended so that the
+  instance of its left side is the greater
+  (`TermOrderingDiagram::extendVarsGreater`): the rule's diagram is
+  walked on its sides as they stand, each open node is answered by the
+  comparison of that node's two terms under the match, and a
+  comparison of a variable with a term branches on the variable pairs
+  that settle it, in Vampire's order. The constraints the first
+  successful walk added become a split: where they hold the rewritten
+  equation goes on, anywhere else the equation as it was does.
+- The clause is joinable when every case ends in an equation with two
+  identical sides, within 500 steps (`ITERATION_LIMIT`).
+
+A clause that was split stays stored as the record its components came
+from; it is not a rule here, as it is not in Vampire's index. Two
+things are not Vampire's: of several rules that rewrite a subterm the
+port takes the one registered first, where Vampire takes the first its
+substitution tree returns, and it closes a partial ordering to a
+fixpoint of the composition rules instead of incrementally. A test
+that would need more than 16 terms in one ordering, 768 diagram nodes
+or 16 constraints for one rewrite answers "not joinable".
+
+Lanes outside Vampire's generation order keep the earlier test on new
+clauses (`cnf_fgj_tautology` in `src/fol/sat.c`): up to three
+variables, the strict orders only, decided on ground instances.
+`tests/atp/atp_inproc_fgj_select.sh` holds the selection-time test to
+Vampire's given clauses on RNG130-1.
+
+### Subsumption demodulation
+
+The opt-in `fsd=1` pass in `src/fol/fsd.c` uses an active non-unit
+equality with a matching context. For example, given `p(X) | f(X)=X`,
+it simplifies `p(a) | q(h(f(a)))` to `p(a) | q(h(a))`. The two
+premises are cited in the `subsumption_demodulation` proof record.
+
+The index retrieves side clauses by the symbol and polarity of a
+context literal. The matcher assigns each context literal a distinct
+target occurrence under the same substitution. It backtracks if the
+remaining literals offer no valid rewrite. Only unmatched literals can
+be rewritten or establish that the instantiated equality is smaller.
+The replaced term must strictly decrease. All identical occurrences
+in the chosen literal change together, following Vampire's
+`Inferences/ForwardSubsumptionDemodulation.cpp` and `Kernel/EqHelper.cpp`.
+
+The forward pass checks generated and selected clauses independently of unit
+demodulation and subsumption resolution. Only live side clauses whose
+assumptions are included in the target can simplify it. Sort-indexed
+equalities are excluded. The decoder marks this approximation explicitly.
+Each premise pair gets up to 65,536 context and term visits. Exhausting
+the bound leaves the current clause intact. The proof and countermodel
+fixtures are in `tests/atp/atp_inproc_fsd.sh`.
+
+The independent `bsd=1` switch reverses the lookup. A selected
+non-unit clause can simplify an already active target. Otter also
+checks newly queued sides and includes passive targets. Discount
+requires the target to be picked and activated, so a clause returned
+to the queue by an AVATAR model change waits until its next selection.
+The backward subsumption index supplies a snapshot of candidate IDs.
+A sweep skips parked clauses, protected split components and targets
+whose assumptions do not include the side's assumptions. The replacement
+is queued before the target retires and inherits its age under Vampire
+queueing. Both directions cite the equality premise first.
+
+The backward pass shares the forward matching bound and term ordering.
+It leaves whole-clause subsumption to the separate subsumption pass.
+The decoder marks both directions approximate and excludes ALASCA
+and unsupported term orders.
+
+### Global subsumption
+
+The opt-in `gs=1` pass in `src/fol/gs.c` processes the input stack in
+reverse order, then checks retained and selected clauses. It assigns
+propositional names to atoms after a single injective variable renaming
+per clause. The renaming follows the sorted traversal in Vampire's
+`Kernel/Grounder.cpp` using native symbol numbers. The solver leaves
+the original literal order intact.
+
+The pass assumes complements of target literals and propagates units.
+On conflict it traces the reasons back to the assumptions. If some
+assumptions were unnecessary, it tries removing the rest one at a time.
+The replacement inherits the target's age, goal and assumptions. Its
+`global_subsumption` record cites the target and the supporting clauses
+used by the final conflict. Proof replay checks entailment from those
+premises. Quantified conclusions can require bounded first-order search.
+
+Only supports whose assumptions are included in the target can contribute.
+Split components and indexed active clauses can supply reasons but cannot
+be replaced. The splitter retains responsibility for guarded empty clauses.
+The pass skips arithmetic and sort-indexed equality. It bounds grounding
+at depth 64 and 4,096 nodes per clause, propagation at 262,144 row visits
+per target and proof attribution at 512 additional parents. An interrupted
+probe cannot justify a reduction. The decoder marks this mode approximate.
+The scheduling and names can differ from Vampire's. See
+`tests/atp/atp_inproc_gs.sh` for ground and quantified replay controls.
+
+### Inner rewriting
+
+With `irw=1`, `src/fol/irw.c` uses the first strictly ordered disequality
+that can simplify another literal. For example, in
+`f(X) != X | p(f(X),f(X),f(Y))`, the predicate matters only when
+`f(X) = X`. The result is `f(X) != X | p(X,X,f(Y))`. The variables
+belong to the same clause. Rewriting an instance such as `f(a)` or a term
+with a different variable would be unsound.
+
+Each pass replaces all exact occurrences and keeps the disequality.
+A newly exposed match requires a separate pass and proof record.
+The solver limits each chain to 16 rewrites. A positive reflexive
+equality discards the tautology. Negative reflexive equalities have
+separate equality resolution records. Each `inner_rewriting` step cites
+one parent and inherits its age, goal mark and assumptions. The checker
+replays the entailment with inner rewriting disabled.
+
+The pass applies at admission and selection. Indexed active clauses and
+guarded components retain their identity. Input equality resolution uses
+the live replacement while proof attribution keeps the original input.
+Global subsumption normally runs first. With eager AVATAR splitting,
+inner rewriting runs before splitting and can precede global subsumption.
+The decoder marks this mode approximate because scheduling can differ
+from Vampire and the pass skips arithmetic and sort-indexed equality.
+See `tests/atp/atp_inproc_irw.sh` for nested and generated rewrites and
+negative replay controls.
+
+## Vampire's split passive queues
+
+Explicit `plsq=on`, `slsq=on`, `avsq=on`, and `thsq=on` nest queues by
+positive literal count, formula SInE level, the number of AVATAR
+assumptions, and theory ancestry, in that order. The cutoff list (`c`)
+places a clause in the first
+eligible queue, and layered membership (`l`) also places it in later
+queues. The ratios (`r`) govern round-robin picks. An empty queue
+passes the pick right, then left. Each leaf uses the existing age and
+weight comparisons. Derived clauses use the minimum SInE level of
+their premises for queue membership.
+
+The local `gusq=on` extension adds a ground unit split inside the
+other queues. A clause with one literal and no variables has score
+zero. All other clauses score one. By default the buckets are disjoint
+and receive equal turns. For example, `avsq=on,avsqc=0,gusq=on` gives
+unconditional ground units a turn independently of heavier quantified
+clauses and conditional AVATAR components. This does not change symbol
+counts, literal eligibility or the age and weight rules within a bucket.
+
+The theory-ancestry score is `thsqd * theory_leaves - all_leaves`.
+The typed translator marks its generated theory axioms independently
+of proof recording. Preprocessing preserves the marker of the main
+input source. A simplification keeps the score of its main premise.
+A generating inference adds its parent scores, counting both paths
+to a shared ancestor. The default theory queue uses denominator 8,
+cutoff 0, equal ratios, and layered membership. Set `thsqd=64,thsqc=16`
+to use denominator 64 and cutoff 16 in an explicit in-process lane.
+
+Use `--fol-sq=plsq=on:slsq=on:slsqc=1:slsqr=13,1` or explicit
+in-process lane settings `cfg:...,plsq=on,slsq=on,slsqc=1,slsqr=13/1`.
+Numeric `slsq=N` still selects the legacy two-bucket queue on its own.
+The given-clause trace includes `[TSQ]` selections with zero-based
+bucket numbers and the clause's feature value.
+
+`nicw=on` adds one to the clause selection weight for each AVATAR
+assumption before applying the non-goal weight factor
+(`Kernel/Clause.cpp`). It can be enabled by itself or with split
+queues. The given-clause trace adds a `[TW]` record showing the literal
+weight, assumption count, original key, and adjusted key for each pick.
+
+## Vampire's literal ordering
+
+Under `--fol-vq=1` the engine also orders literals as Vampire does
+(`PrecedenceOrdering::compare`, `Kernel/Ordering.cpp`), which decides the
+maximal literals and so what the complete selections select:
+
+- Of complementary literals the negative one is the smaller.
+- Predicate levels come first: equality lowest, an interpreted
+  (arithmetic) predicate next, every other predicate above. Vampire's
+  literal comparison mode `lcm` is `--fol-lcm` (`THVM_FOL_LCM`): under
+  `0` (standard, the default) all other predicates share one level,
+  under `1` (predicate) and `2` (reverse) the levels follow the
+  predicate precedence.
+- Two equalities compare by `compareEqualities`
+  (`Kernel/Ordering_Equality.cpp`), blind to their signs.
+- Two predicate literals compare by `comparePredicates`: under LPO by the
+  predicate precedence alone, and argument by argument on one predicate
+  (`Kernel/LPO.cpp`); under KBO by the weight of the arguments, the
+  predicate symbol weighing nothing, then the predicate precedence, then
+  the variable condition (`Kernel/KBO.cpp`). Under `lcm=reverse` a
+  negative literal is below a positive one of the same predicate and the
+  order is reversed among negative ones.
+
+For an in-process clausal lane, `cfg:s2pl=1` gives predicates closer to the
+goal higher priority (Vampire `s2pl=on`). Mode `2` prefers distant predicates
+(`s2pl=no`). Mode `0` is off. Both active modes require standard `lcm` and
+select Vampire literal ordering without changing the passive container,
+generation order or clause ages. The saturation guard applies in both modes.
+
+The first SInE frontier visits seed symbols at level 1. Each round advances
+the bound by one, up to 255. Unseen and fresh predicates use the final bound.
+Equality stays lowest. Within each predicate class, the rank increases with
+`bound - level` in mode 1 and with `level` in mode 2. A tie uses the existing
+literal comparison. The input formulas, tolerance `s2at` and generality
+threshold `s2agt` are shared with formula ages and the SInE split queue.
+`THVM_FOL_TRACE_GIVEN` prints the raw predicate levels and bound.
+The lane requires the original formula records and a single role and
+arity per input symbol name. It skips ambiguous signatures because the
+reader assigns one label per spelling.
+
+This follows the ranking in Vampire's `Kernel/Ordering.cpp:885-899` using
+the predicates' actual identities. The reference checkout `1b13eafd`
+encodes three symbol kinds but decodes two in `Shell/SineUtils.cpp:116-142`.
+Its literal choices can therefore differ for the same problem.
+
+The precedence is the engine's (`--fol-sp`, `--fol-spb`), which numbers
+predicates and functions in one order; only the order within each kind
+matters, and it is Vampire's when the scheme is: `--fol-sp=1` is
+Vampire's default `frequency` (rare symbols greater, ties by first
+occurrence), so a strategy without `sp` runs with `--fol-sp=1`.
+`THVM_FOL_TRACE_GIVEN` prints the precedence first, smallest symbol
+first, predicates and functions apart, as `name/arity:weight`: compare
+it with Vampire's `--show_ordering on`.
+
+With `spb=5` (Vampire `intro`), generated symbols rank above the
+input symbols. With `spb=4` (`non_intro`) the input symbols rank
+higher. Both preserve the selected comparator within each group.
+Occurrence order bypasses both boosts, following `Kernel/Ordering.cpp`.
+
+The reader tracks symbols created by Vampire preprocessing, including
+goal definitions and split predicates. The clausifier also recognizes
+Skolem labels and the reserved naming range, including the equality
+proxy. The ground goal transformation normally assigns its constants
+minimal precedence. An explicit boost orders them with the other
+generated symbols. Interpreted arithmetic keeps its separate ordering.
+Helpers created by typed erasure can lose their origin before the
+clausal reader sees them, so the strategy decoder marks these options
+approximate. The proof fixture in `tests/atp/atp_inproc_spb.sh`
+checks both orientations of a Skolem equation and goal definition folding.
+
+`--fol-hyp-goal=0` (`THVM_FOL_HYP_GOAL=0`) reads TPTP `hypothesis` clauses
+as Vampire does, as assumptions: they stay in the set of support but their
+descendants are no goal clauses (`Kernel/Inference.hpp`, `isGoal`). A lane
+asks for the same reading with `hyp_assume=1`, whatever the load was read
+with. Goal guessing (`gtg`) runs after the reading in Vampire
+(`Shell/Preprocess.cpp:128`) and over every unit, so a hypothesis it takes
+for a goal stays a goal: on GRP177-1 the Twee transformation then names
+the hypotheses' subterms as Vampire does, and the lane proves it in 180
+activations (Vampire 187).
+
+`--fol-select` 11 to 14 are Vampire's incomplete `BestLiteralSelector`
+numbers 1002, 1003, 1004 and 1010 with their exact comparator chains
+(`Kernel/LiteralSelector.cpp`, `Kernel/LiteralComparators.hpp`), down to
+Vampire's `LexComparator`; 15 and 16 are its `SpassLiteralSelector` numbers
+21 and 22 (`Kernel/SpassLiteralSelector.cpp`): the heaviest negative
+literal, under 21 only when several literals are maximal.
+
+17 to 22 are Vampire's `ELiteralSelector` numbers 30 to 35
+(`Kernel/ELiteralSelector.cpp`), each falling back to the maximal
+literals: 30 every negative literal, 31 a negative equality between two
+variables, 32 the lightest negative literal, 33 the negative literal with
+the largest `100 * diff + weight` (`diff` the weight difference of an
+equation's sides, else the weight less one), 34 the same among ground
+negative literals, 35 a ground one first. Each scans the literals last
+to first and keeps the first best, so ties go to the later literal.
+For 30 the selected negatives retain their clause order. Vampire
+generation swaps each into the next selected position. Beyond the
+64-bit mask, membership uses the same polarity test, including the
+equality exception under reversed polarity.
+
+23 and 24 are Vampire's `LookaheadLiteralSelector` numbers 11 and 1011
+(`Kernel/LookaheadLiteralSelector.cpp`): as the clause activates, the
+literal with the fewest generating inferences against the active set
+(binary resolutions with eligible literals, superpositions from it into
+their rewritable subterms and into it from their equations, its own
+equality resolution), ties to the greatest by the 1003 comparator chain;
+11 chooses among the negative literals and a lone positive maximal one,
+and selects the maximal literals in a clause without negative literals,
+1011 among all literals. A Vampire strategy with a negative number
+(`dis-1011`, `lrs-34`) adds `--fol-rev-pol=1`.
+
+25 and 26 implement Vampire's complete selectors 3 and 4
+(`Kernel/BestLiteralSelector.hpp`). They use the comparator chains of
+1003 and 1004. Both avoid positive equalities and prefer fewer top-level
+variables. Selector 3 then prefers fewer distinct variables. Selector 4
+prefers fewer variable occurrences and then larger literals. Lexicographic
+order breaks ties. Equality comparisons put terms before variables and
+order variables by number. Two compound sides retain their native order
+because Vampire's term sharing IDs are unavailable.
+
+The best negative literal wins unless every maximal literal outranks it.
+Otherwise the maximal literals are selected. In Vampire generation order
+a proper subset of several maximals moves to the front in quality order.
+The entire clause keeps its original order when all literals are selected.
+The two selectors check maximality beyond the 64-bit eligibility cache on
+demand. Run `bash tests/atp/atp_inproc_complete_selection.sh` with the
+in-process solver and checker paths to exercise both polarities.
+
+28 applies Vampire's complete selector 10 with the 1010 comparator
+(`Kernel/LiteralSelector.cpp:99-115`, `Kernel/BestLiteralSelector.hpp:129-158`).
+It ranks negative equalities first, then larger literals, negative
+polarity and lexicographic order. A negative literal that beats even
+one maximal literal is selected on its own. Otherwise all maximal
+literals participate. In `r(f(a),f(a)) | ~q(a) | p(X)`, both positives
+are maximal and `~q(a)` outranks `p(X)` on polarity, so 28 selects
+`~q(a)`. The existing mode 9 falls back to the two maximals when the
+highest ranked literal is positive. Decoded strategies and portfolio
+lanes keep their previous selection. Use `select=28` in an explicit
+lane or `--fol-select=28` to opt in.
+
+27 is Vampire's selector 0 (`Kernel/LiteralSelector.cpp`,
+`TotalLiteralSelector`). All ordinary literals stay eligible in input
+order. Superposition still orients the equation's sides with the term
+ordering. The native `--fol-select=0` keeps its maximal-literal fallback.
+Total selection allows a proof by refutation but cannot certify
+satisfiability through the saturation completeness check.
+
+Under `sos=on` Vampire moves each input axiom straight into active, in
+the order of its preprocessed clause list
+(`Saturation/SaturationAlgorithm.cpp`, `addInputSOSClause`), and the
+engine's `--fol-sos=2` loads them in input order: the two orders agree
+except where preprocessing moves a clause. `fde=unused` does
+(`Shell/FunctionDefinition.cpp`, `removeUnusedDefinitions`): it takes
+the first unit definition of each function out of the list, drops the
+ones whose function occurs nowhere else and puts the rest back at the
+front. Vampire's preprocessing (`--fol-fde=2`, below) does the same
+before the engine loads the clauses; with it the engine loads
+SWV294-1's 708 axioms that Vampire keeps in Vampire's order.
+
+The other inputs (the goal clauses) take the ordinary way, as in
+`addInputClause`: forward simplification, then backward simplification
+against everything kept, the active axioms included, then passive. The
+VGEN entry pass (`cnf_vgen_entry`) gives them that turn under set of
+support too and keeps the active axioms live while it runs; on GRP405-1
+Vampire's entry 78 rewrites definition 11 with goal 12 before its first
+given and proves the problem in 315 givens.
+
+## Vampire's LPO
+
+Under `to=lpo` the lanes compare with `thvm_lpo_vampire`
+(`src/lpo/vampire.c`), Vampire's own algorithm (`Kernel/LPO.cpp:42-200`):
+`clpo` with `cMA`, `cLMA`, `cAA` and `alpha`, and the one-way `lpo` with
+`lexMAE` and `majo`, which stop at the first argument that decides and
+keep no memo. `thvm_lpo` memoizes every pair it visits, and on the large
+lattice terms of LAT086-1 the lookups cost ten times the walk: Vampire's
+entry 77 took 5.6 s there for the 42 givens Vampire activates in 0.4 s,
+and takes 0.5 s now. Both give the same answer under a total precedence
+(a `LPO_VAMPIRE_SELFCHECK` build compares every call); equal precedences
+of distinct symbols, recursion past 512 frames and the lane's deadline
+go to `thvm_lpo`.
+
 ## Vampire's AVATAR: `THVM_FOL_VAVATAR`
 
 `--fol-vavatar=1` (`THVM_FOL_VAVATAR=1`, with AVATAR on) makes the engine
