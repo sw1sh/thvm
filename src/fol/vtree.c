@@ -595,10 +595,30 @@ static void vt_leaf_insert(FolVt *x, u32 node, VtEnt e) {
   nd->ent[j] = e;
 }
 
-static void vt_leaf_remove(FolVt *x, u32 node, u32 id, u32 lit, u32 sub) {
+static void vt_leaf_remove(FolVt *x, u32 node, u64 num, u32 id, u32 lit, u32 sub) {
   VtNode *nd = &x->node[node];
-  // The list removes the first match from its head, the newest entry.
   u32 n = nd->n;
+  // A sorted leaf finds the clause by its number (a skip list's find).
+  if (nd->sorted) {
+    u32 lo = 0u, hi = n;
+    while (lo < hi) {
+      u32 mid = lo + (hi - lo) / 2u;
+      if (nd->ent[mid].num < num) {
+        lo = mid + 1u;
+      } else {
+        hi = mid;
+      }
+    }
+    for (u32 i = lo; i < n && nd->ent[i].num == num; i++) {
+      VtEnt *e = &nd->ent[i];
+      if (e->id == id && e->lit == lit && e->sub == sub) {
+        memmove(&nd->ent[i], &nd->ent[i + 1u], (size_t)(n - i - 1u) * sizeof(VtEnt));
+        nd->n--;
+        return;
+      }
+    }
+  }
+  // The list removes the first match from its head, the newest entry.
   for (u32 k = 0; k < n; k++) {
     u32 i = nd->sorted ? k : n - 1u - k;
     VtEnt *e = &nd->ent[i];
@@ -913,7 +933,7 @@ static void vt_insert(FolVt *x, VtTree *t, VtEnt e) {
 
 // SubstitutionTree::remove (SubstitutionTree_impl.hpp:309-389): find the
 // leaf, drop the entry, and unlink the chain of nodes left empty.
-static void vt_remove(FolVt *x, VtTree *t, u32 id, u32 lit, u32 sub) {
+static void vt_remove(FolVt *x, VtTree *t, u64 num, u32 id, u32 lit, u32 sub) {
   if (t->root == VT_NONE) {
     return;
   }
@@ -964,7 +984,7 @@ static void vt_remove(FolVt *x, VtTree *t, u32 id, u32 lit, u32 sub) {
     }
   }
   u32 lf = vt_ref_get(x, t, pn);
-  vt_leaf_remove(x, lf, id, lit, sub);
+  vt_leaf_remove(x, lf, num, id, lit, sub);
   vt_leaf_eff(x, lf);
   for (;;) {
     u32 cur = vt_ref_get(x, t, pn);
@@ -1059,12 +1079,12 @@ static void fol_vt_insert_lit(FolVt *x, VtTree *t, Term atom, VtEnt e) {
   vt_insert_done(x);
 }
 
-static void fol_vt_remove_lit(FolVt *x, VtTree *t, Term atom, u32 id, u32 lit, u32 sub) {
+static void fol_vt_remove_lit(FolVt *x, VtTree *t, Term atom, u64 num, u32 id, u32 lit, u32 sub) {
   if (x->mutation_failed) {
     return;
   }
   if (vt_bind_args(x, t, atom)) {
-    vt_remove(x, t, id, lit, sub);
+    vt_remove(x, t, num, id, lit, sub);
   }
   vt_done(x);
 }
@@ -1080,12 +1100,12 @@ static void fol_vt_insert_term(FolVt *x, VtTree *t, Term term, VtEnt e) {
   vt_insert_done(x);
 }
 
-static void fol_vt_remove_term(FolVt *x, VtTree *t, Term term, u32 id, u32 lit, u32 sub) {
+static void fol_vt_remove_term(FolVt *x, VtTree *t, Term term, u64 num, u32 id, u32 lit, u32 sub) {
   if (x->mutation_failed) {
     return;
   }
   if (vt_bind_term(x, t, term)) {
-    vt_remove(x, t, id, lit, sub);
+    vt_remove(x, t, num, id, lit, sub);
   }
   vt_done(x);
 }

@@ -32,8 +32,8 @@
 // Vampire's pruning by the comparisons already made on the path
 // (Kernel/TermPartialOrdering.cpp) is not ported.
 
-#define FOL_TOD_VARS  6u
-#define FOL_TOD_DEPTH 64u
+#define FOL_TOD_VARS  16u
+#define FOL_TOD_DEPTH 256u
 #define FOL_TOD_NODES 48u
 #define FOL_TOD_ARITY 4u
 #define FOL_TOD_NO    0u

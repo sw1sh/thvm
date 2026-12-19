@@ -628,8 +628,10 @@ that decides most instances:
 The record is built the first time its rule matches. A rule whose
 right side has a variable of its own never fires. The answer is the
 one `thvm_kbo` gives on the built terms; a rule the record cannot
-describe (more than six variables, a variable right side on a tie)
-falls back to that comparison.
+describe (more than 16 variables, a variable right side on a tie)
+falls back to that comparison. Backward demodulation builds one record
+per query and direction of the new rule, renamed apart, and uses it for
+every instance the index returns.
 
 The clausal engine compares under KBO without the per-term memo of
 `src/kbo/_.c` (`thvm_kbo_nomemo`), walking the subterms where the two
@@ -1263,9 +1265,12 @@ inferences as Vampire 5.0.1 does (`src/fol/vgen.c`):
   Vampire's `FastInstancesIterator` does, and visits the same nodes: a
   query binding a function term enters only the child with that top,
   which each node keeps beside its term. The index names an instance
-  by its place among the subterms of its literal; one query lists each
-  literal's subterms once, though the instances of one literal come
-  back apart. The index holds the passive clauses too under Otter and LRS, and a
+  by its place among the subterms of its literal; each literal's
+  subterms are listed once and kept across queries until a collection
+  moves the terms, though the instances of one literal come back
+  apart. A leaf keeps its entries sorted by clause number past six, as
+  Vampire's skip list does, so a removal finds its entry by that
+  number. The index holds the passive clauses too under Otter and LRS, and a
   retained clause enters it only after its own backward rewrites.
 - Goal inheritance. A clause a simplification builds is derived from
   the goal when either premise is (`Inference::init2`,

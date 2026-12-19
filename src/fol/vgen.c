@@ -88,6 +88,28 @@ typedef struct {
 #define CNF_VG_PACK_DEPTH 1024u
 #define CNF_VG_PACK_ARGS  32u
 
+typedef struct {
+  const FolClause *cl;   // NULL: empty
+  Term             atom;
+  u32              id, lit, off, n;
+} CnfVgSubSlot;
+
+typedef struct {
+  CnfVgSubSlot *slot;
+  u32           cap, n_used;
+  Term         *pool;
+  u32           n_pool, cap_pool;
+  u64           gc;
+} CnfVgSubs;
+
+#define CNF_VG_SUBS_POOL (1u << 22)
+
+typedef struct {
+  Term t;
+  u32  sz;   // positions in its subtree, itself included
+  u64  h;    // equal terms hash equal
+} CnfVgPos;
+
 typedef struct CnfVgenS {
   FolVt      *vt;
   CnfVgSlot  *br;    u32 br_cap, br_n;
@@ -107,7 +129,9 @@ typedef struct CnfVgenS {
   CnfVgTid   *tid;   u32 tid_cap, tid_n, tid_next;
   VtEnt      *hit;   u32 n_hit, cap_hit;  // UINT32_MAX marks a failed collection
   Term       *tbuf;  u32 n_tbuf, cap_tbuf;
-  u64        *tfp;   u32 cap_tfp;        // cnf_vg_subterms_of: fingerprints of the kept subterms
+  CnfVgPos   *vpos;  u32 cap_vpos;       // cnf_vg_subterms_of: positions in visit order
+  u32        *vtab;  u32 cap_vtab;       // cnf_vg_subterms_of: the kept positions by hash
+  CnfVgSubs   bsc;                    // backward demodulation's subterm lists
   u32        *post;  u32 n_post, cap_post;
   CnfVgNew   *pend;  u32 n_pend, cap_pend;
   u64        *pk;    u32 n_pk, cap_pk;
@@ -276,7 +300,7 @@ static void cnf_vg_free(CnfVgen *vg) {
   fol_ct_free(vg->ct);
   free(vg->uslot);
   free(vg->br); free(vg->num); free(vg->ord); free(vg->nsel); free(vg->in);
-  free(vg->cl); free(vg->tid); free(vg->hit); free(vg->tbuf); free(vg->tfp); free(vg->post);
+  free(vg->cl); free(vg->tid); free(vg->hit); free(vg->tbuf); free(vg->vpos); free(vg->vtab); free(vg->bsc.slot); free(vg->bsc.pool); free(vg->post);
   free(vg->pend); free(vg->pk); free(vg->in_bd); free(vg->fdl); free(vg->waiting);
   free(vg);
 }
@@ -521,7 +545,7 @@ static void cnf_vg_bd_index(CnfState *s, CnfVgen *vg, u32 id, const FolClause *c
         fol_vt_insert_term(vg->vt, &vg->bd, t, (VtEnt){ .num = vg->num[id], .id = id, .lit = li, .sub = k,
                                                          .age = m - k });
       } else {
-        fol_vt_remove_term(vg->vt, &vg->bd, t, id, li, k);
+        fol_vt_remove_term(vg->vt, &vg->bd, t, vg->num[id], id, li, k);
       }
     }
     vg->n_tbuf = base;
@@ -1036,17 +1060,6 @@ static u32 cnf_vg_tpush(CnfVgen *vg, Term t) {
   return 1u;
 }
 
-// Equal terms have equal fingerprints: the head and its arguments' heads.
-static u64 cnf_vg_fp(Term t) {
-  u32 n = term_ctr_n(t);
-  u64 h = cnf_vg_mix(term_ext(t), n);
-  for (u32 i = 0; i < n; i++) {
-    Term x = term_ctr_at(t, i);
-    h = cnf_vg_mix(h, ((u64)term_ext(x) << 8) ^ term_tag(x) ^ ((term_tag(x) == TAG_CTR) ? (u64)term_ctr_n(x) << 40 : 0u));
-  }
-  return h;
-}
-
 static u32 cnf_vg_subterms_of(CnfVgen *vg, Term atom, KboCmp o) {
   u32 base = vg->n_tbuf;
   Term roots[2];
@@ -1083,7 +1096,9 @@ static u32 cnf_vg_subterms_of(CnfVgen *vg, Term atom, KboCmp o) {
       }
     }
   }
-  // tbuf[base..stack_top) is the stack; the visit order goes after it.
+  // tbuf[base..stack_top) is the stack. Every position is laid out in the
+  // visit order (a subterm's subtree right after it, its arguments right to
+  // left) and hashed bottom-up; the kept subterms then go after the stack.
   u32 sp = vg->n_tbuf - base;
   if (sp == 0u) {
     return 0u;
@@ -1093,23 +1108,13 @@ static u32 cnf_vg_subterms_of(CnfVgen *vg, Term atom, KboCmp o) {
   }
   memcpy(stk, &vg->tbuf[base], (size_t)sp * sizeof(Term));
   vg->n_tbuf = base;
+  u32 np = 0u;
   while (sp > 0u) {
     Term t = stk[--sp];
-    u64 fp = cnf_vg_fp(t);
-    u8 seen = 0u;
-    for (u32 k = base; k < vg->n_tbuf && !seen; k++) {
-      seen = (vg->tfp[k - base] == fp) && kbo_eq(vg->tbuf[k], t);
-    }
-    // A repeated subterm's own subterms all came before it (the stack
-    // finishes a term's subtree first): DemodulationSubtermIndex's right().
-    if (seen) {
-      continue;
-    }
-    if (!vt_grow((void **)&vg->tfp, &vg->cap_tfp, vg->n_tbuf - base + 1u, sizeof(u64)) ||
-        !cnf_vg_tpush(vg, t)) {
+    if (!vt_grow((void **)&vg->vpos, &vg->cap_vpos, np + 1u, sizeof(CnfVgPos))) {
       goto refused;
     }
-    vg->tfp[vg->n_tbuf - 1u - base] = fp;
+    vg->vpos[np++].t = t;
     u32 m = term_ctr_n(t);
     if (!vt_grow((void **)&stk, &cap_stk, sp + m + 1u, sizeof(Term))) {
       goto refused;
@@ -1122,6 +1127,53 @@ static u32 cnf_vg_subterms_of(CnfVgen *vg, Term atom, KboCmp o) {
     }
   }
   free(stk);
+  stk = NULL;
+  CnfVgPos *ps = vg->vpos;
+  for (u32 i = np; i-- > 0u;) {
+    Term t = ps[i].t;
+    u32 m = term_ctr_n(t);
+    u64 h = cnf_vg_mix(term_ext(t), m);
+    u32 c = i + 1u;
+    for (u32 j = m; j-- > 0u;) {
+      Term x = term_ctr_at(t, j);
+      if (term_tag(x) == TAG_CTR) {
+        h = cnf_vg_mix(h, ps[c].h);
+        c += ps[c].sz;
+      } else {
+        h = cnf_vg_mix(h, ((u64)term_ext(x) << 8) ^ term_tag(x));
+      }
+    }
+    ps[i].sz = c - i;
+    ps[i].h = h;
+  }
+  u32 tcap = 16u;
+  while (tcap < 2u * np) {
+    tcap *= 2u;
+  }
+  if (!vt_grow((void **)&vg->vtab, &vg->cap_vtab, tcap, sizeof(u32))) {
+    goto refused;
+  }
+  memset(vg->vtab, 0, (size_t)tcap * sizeof(u32));
+  // A repeated subterm's own subterms all came before it (the visit
+  // finishes a term's subtree first): DemodulationSubtermIndex's right().
+  for (u32 i = 0; i < np;) {
+    u32 k = (u32)ps[i].h & (tcap - 1u);
+    u8 seen = 0u;
+    while (vg->vtab[k] != 0u && !seen) {
+      u32 q = vg->vtab[k] - 1u;
+      seen = ps[q].h == ps[i].h && kbo_eq(ps[q].t, ps[i].t);
+      k = (k + 1u) & (tcap - 1u);
+    }
+    if (seen) {
+      i += ps[i].sz;
+      continue;
+    }
+    if (!cnf_vg_tpush(vg, ps[i].t)) {
+      goto refused;
+    }
+    vg->vtab[k] = i + 1u;
+    i++;
+  }
   u32 cnt = vg->n_tbuf - base;
   for (u32 i = 0; i < cnt / 2u; i++) {
     Term tmp = vg->tbuf[base + i];
@@ -1352,7 +1404,7 @@ static void cnf_vg_index(CnfState *s, CnfVgen *vg, u32 id, const FolClause *c, u
         if (add) {
           fol_vt_insert_lit(vt, t, l.atom, (VtEnt){ .num = vg->num[id], .id = id, .lit = li });
         } else {
-          fol_vt_remove_lit(vt, t, l.atom, id, li, 0u);
+          fol_vt_remove_lit(vt, t, l.atom, vg->num[id], id, li, 0u);
         }
       }
     }
@@ -1364,7 +1416,7 @@ static void cnf_vg_index(CnfState *s, CnfVgen *vg, u32 id, const FolClause *c, u
         fol_vt_insert_term(vt, &vg->sub, t, (VtEnt){ .num = vg->num[id], .id = id, .lit = li, .sub = k,
                                                       .age = cnf_vg_tid(vg, t) });
       } else {
-        fol_vt_remove_term(vt, &vg->sub, t, id, li, k);
+        fol_vt_remove_term(vt, &vg->sub, t, vg->num[id], id, li, k);
       }
     }
     vg->n_tbuf = base;
@@ -1376,7 +1428,7 @@ static void cnf_vg_index(CnfState *s, CnfVgen *vg, u32 id, const FolClause *c, u
         fol_vt_insert_term(vt, &vg->lhs, t, (VtEnt){ .num = vg->num[id], .id = id, .lit = li, .sub = side[k],
                                                       .age = cnf_vg_tid(vg, t) });
       } else {
-        fol_vt_remove_term(vt, &vg->lhs, t, id, li, side[k]);
+        fol_vt_remove_term(vt, &vg->lhs, t, vg->num[id], id, li, side[k]);
       }
     }
   }
@@ -1487,36 +1539,40 @@ static VtEnt *cnf_vg_snap(CnfVgen *vg, u32 *nh) {
   return hits;
 }
 
-// The subterms of the literals one backward demodulation query meets,
-// each listed once per query: the index returns a literal's instances
-// apart, under each instance's own path.  A collection moves the terms
-// and a rewrite replaces a clause, so either empties the cache.
-typedef struct {
-  const FolClause *cl;   // NULL: empty
-  u32              id, lit, off, n;
-} CnfVgSubSlot;
-
-typedef struct {
-  CnfVgSubSlot *slot;
-  u32           cap;
-  Term         *pool;
-  u32           n_pool, cap_pool;
-  u64           gc;
-} CnfVgSubs;
-
+// The subterms of the literals backward demodulation meets, listed once
+// per literal: the index returns an instance by its place in that list.
+// The lists stay across queries, so each literal is walked once.  A
+// collection moves the terms and empties the cache; a slot also holds its
+// literal's atom, so a clause rewritten under the same id and address
+// misses.  A stored clause's terms are never rolled back.
 static void cnf_vg_subs_clear(CnfVgSubs *c) {
   memset(c->slot, 0, (size_t)c->cap * sizeof(CnfVgSubSlot));
   c->n_pool = 0u;
+  c->n_used = 0u;
   c->gc = gc_count();
 }
 
 static const Term *cnf_vg_subs_get(CnfVgen *vg, CnfVgSubs *c, const FolClause *cl, u32 id, u32 lit, u32 *m) {
-  if (c->gc != gc_count()) {
+  if (c->slot == NULL || c->gc != gc_count() || 2u * (c->n_used + 1u) > c->cap ||
+      c->n_pool > CNF_VG_SUBS_POOL) {
+    u32 cap = c->cap == 0u ? 1024u : c->cap;
+    while (2u * (c->n_used + 1u) > cap && c->n_pool <= CNF_VG_SUBS_POOL) {
+      cap *= 2u;
+    }
+    if (cap != c->cap) {
+      CnfVgSubSlot *ns = (CnfVgSubSlot *)realloc(c->slot, (size_t)cap * sizeof(CnfVgSubSlot));
+      if (ns == NULL) {
+        return NULL;
+      }
+      c->slot = ns;
+      c->cap = cap;
+    }
     cnf_vg_subs_clear(c);
   }
+  Term atom = cl->lits[lit].atom;
   u32 h = (u32)(((u64)id * 0x9E3779B97F4A7C15ull + lit) >> 32) & (c->cap - 1u);
   for (; c->slot[h].cl != NULL; h = (h + 1u) & (c->cap - 1u)) {
-    if (c->slot[h].cl == cl && c->slot[h].id == id && c->slot[h].lit == lit) {
+    if (c->slot[h].cl == cl && c->slot[h].id == id && c->slot[h].lit == lit && c->slot[h].atom == atom) {
       *m = c->slot[h].n;
       return &c->pool[c->slot[h].off];
     }
@@ -1531,8 +1587,9 @@ static const Term *cnf_vg_subs_get(CnfVgen *vg, CnfVgSubs *c, const FolClause *c
     c->pool[c->n_pool + j] = vg->tbuf[base + n - 1u - j];
   }
   vg->n_tbuf = base;
-  c->slot[h] = (CnfVgSubSlot){ cl, id, lit, c->n_pool, n };
+  c->slot[h] = (CnfVgSubSlot){ cl, atom, id, lit, c->n_pool, n };
   c->n_pool += n;
+  c->n_used++;
   *m = n;
   return &c->pool[c->slot[h].off];
 }
@@ -1546,29 +1603,21 @@ static u8 cnf_vgen_bdem(CnfState *s, u32 new_id, u32 dirs) {
     return 0u;
   }
   Term eq = s->clauses[new_id]->lits[0].atom;
-  // The rule renamed apart from its targets, made at its first target.
+  // The rule renamed apart from its targets, made at its first target, and
+  // its ordering record (src/fol/tod.c) for one direction, made at the first
+  // instance to compare.
   Term lhs[2] = { 0, 0 }, rhs[2] = { 0, 0 };
+  FolTod tod;
+  memset(&tod, 0, sizeof tod);
   for (u32 k = 0; k < 2u && s->status == ATP_RUNNING; k++) {
     if (!(dirs & (1u << k))) {
       continue;
     }
+    tod.kind = FOL_TOD_UNBUILT;
     vg->n_hit = 0u;
     fol_vt_instances_term(vg->vt, &vg->bd, term_ctr_at(eq, k), cnf_vg_hit, vg);
     u32    nh;
     VtEnt *hits = cnf_vg_snap(vg, &nh);
-    CnfVgSubs sc = { NULL, 0u, NULL, 0u, 0u, gc_count() };
-    if (hits != NULL && nh > 0u) {
-      sc.cap = 16u;
-      while (sc.cap < 2u * nh) {
-        sc.cap *= 2u;
-      }
-      sc.slot = (CnfVgSubSlot *)calloc(sc.cap, sizeof(CnfVgSubSlot));
-      if (sc.slot == NULL) {
-        fol_lost(FOL_LOST_ALLOC);
-        free(hits);
-        break;
-      }
-    }
     for (u32 h = 0; hits != NULL && h < nh && s->status == ATP_RUNNING; h++) {
       u32              i = hits[h].id;
       const FolClause *old = s->clauses[i];
@@ -1576,7 +1625,7 @@ static u8 cnf_vgen_bdem(CnfState *s, u32 new_id, u32 dirs) {
         continue;
       }
       u32 m = 0u;
-      const Term *terms = cnf_vg_subs_get(vg, &sc, old, i, hits[h].lit, &m);
+      const Term *terms = cnf_vg_subs_get(vg, &vg->bsc, old, i, hits[h].lit, &m);
       if (terms == NULL) {
         fol_lost(FOL_LOST_ALLOC);
         break;
@@ -1586,16 +1635,14 @@ static u8 cnf_vgen_bdem(CnfState *s, u32 new_id, u32 dirs) {
           lhs[k] = thvm_rename_vars(term_ctr_at(eq, k), FOL_RENAME_OFFSET);
           rhs[k] = thvm_rename_vars(term_ctr_at(eq, 1u - k), FOL_RENAME_OFFSET);
         }
+        g_cnf_rw_tod = s->tod_on ? &tod : NULL;
         cnf_bdem_at(s, new_id, lhs[k], rhs[k], i, hits[h].lit, terms[hits[h].sub]);
-      }
-      if (s->clauses[i] != old) {
-        cnf_vg_subs_clear(&sc);
+        g_cnf_rw_tod = NULL;
       }
     }
-    free(sc.slot);
-    free(sc.pool);
     free(hits);
   }
+  free(tod.nodes);
   return 1u;
 }
 

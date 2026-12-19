@@ -6940,12 +6940,46 @@ int main(void) {
     CHECK_EQ(seen, 3u);
     // Removing every entry empties the tree.
     for (u32 i = 0; i < 7u; i++) {
-      fol_vt_remove_lit(vt, &tr, sum[i], (u32)num[i] - 1u, 0u, 0u);
+      fol_vt_remove_lit(vt, &tr, sum[i], num[i], (u32)num[i] - 1u, 0u, 0u);
       g.n = 0u;
       fol_vt_unify_lit(vt, &tr, query, vt_got_hit, &g);
       CHECK_EQ(g.n, 6u - i);
     }
     CHECK_EQ(tr.root, VT_NONE);
+    fol_vt_free(vt);
+  }
+
+  TEST_BEGIN("fol/vtree-sorted-leaf-remove");
+  {
+    // Ten entries under one key: past six the leaf is sorted by clause
+    // number, and a removal finds its entry by that number.  Clause 4 holds
+    // two literals there; an entry stored under another number than the one
+    // given is still found by the scan.
+    enum { F_LA = 60u, P_LQ = 70u };
+    Term atom = term_new_ctr(P_LQ, (Term[]){ k(F_LA) }, 1);
+    FolVt *vt = (FolVt *)calloc(1, sizeof(FolVt));
+    VtTree tr = { VT_NONE, 0u };
+    u64 num[10] = { 9u, 2u, 4u, 4u, 7u, 1u, 12u, 5u, 3u, 8u };
+    u32 lit[10] = { 0u, 0u, 0u, 1u, 0u, 0u, 0u, 0u, 0u, 0u };
+    for (u32 i = 0; i < 10u; i++) {
+      fol_vt_insert_lit(vt, &tr, atom, (VtEnt){ .num = num[i], .id = 100u + i, .lit = lit[i] });
+    }
+    VtGot g = {0};
+    fol_vt_unify_lit(vt, &tr, atom, vt_got_hit, &g);
+    CHECK_EQ(g.n, 10u);
+    for (u32 i = 1; i < g.n; i++) {
+      CHECK(g.got[i - 1u] <= g.got[i]);
+    }
+    fol_vt_remove_lit(vt, &tr, atom, 4u, 103u, 1u, 0u);
+    fol_vt_remove_lit(vt, &tr, atom, 12u, 106u, 0u, 0u);
+    fol_vt_remove_lit(vt, &tr, atom, 6u, 104u, 0u, 0u);
+    g.n = 0u;
+    fol_vt_unify_lit(vt, &tr, atom, vt_got_hit, &g);
+    u64 want[7] = { 1u, 2u, 3u, 4u, 5u, 8u, 9u };
+    CHECK_EQ(g.n, 7u);
+    for (u32 i = 0; i < 7u && i < g.n; i++) {
+      CHECK_EQ(g.got[i], want[i]);
+    }
     fol_vt_free(vt);
   }
 

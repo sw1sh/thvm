@@ -393,7 +393,7 @@ static size_t vgen_tree_attempt(size_t fault) {
     start_fault(SIZE_MAX);
     fol_vt_unify_lit(vt, &tree, atom, count_vgen_hit, &hits);
     fol_vt_insert_lit(vt, &tree, atom, (VtEnt){.id = 7u});
-    fol_vt_remove_lit(vt, &tree, atom, 7u, 0u, 0u);
+    fol_vt_remove_lit(vt, &tree, atom, 0u, 7u, 0u, 0u);
     CHECK_EQ(stop_fault(), 0u);
     CHECK_EQ(hits, 0u);
   }
