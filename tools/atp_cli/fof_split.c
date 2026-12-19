@@ -2570,14 +2570,16 @@ static void fof_mark_functions(Term term, u8 *is_fn, u32 n_labels) {
 // Vampire's kbo_max_zero (Kernel/KBO.cpp:614-636 zeroWeightForMaximalFunc): the
 // precedence-maximal function symbol gets weight 0 unless it is a constant.  Predicates
 // keep their weights; the function symbols are the ones under an atom.
-static void fof_kbo_max_zero(FolClause **clauses, int count, const u32 *prec,
-                             u32 *weights, u32 n_labels) {
+// Vampire takes the maximum over its whole signature, which still holds the
+// symbols preprocessing removed (the input's), so a removed maximum takes the zero.
+static void fof_kbo_max_zero(FolClause **clauses, int count, const FofInput *input,
+                             const u32 *prec, u32 *weights, u32 n_labels) {
   u8 *is_fn = (u8 *)calloc(n_labels, 1u);
   if (is_fn == NULL) {
     return;
   }
-  for (int i = 0; i < count; i++) {
-    FolClause *clause = clauses[i];
+  for (int i = 0; i < count + (input != NULL ? input->count : 0); i++) {
+    const FolClause *clause = i < count ? clauses[i] : input->clauses[i - count];
     for (u32 j = 0; j < clause->n_lits; j++) {
       Term atom = clause->lits[j].atom;
       if (term_tag(atom) != TAG_CTR) {
@@ -4291,7 +4293,7 @@ static int fof_clausal_prepass_body(FolClause **cls, const u8 *ccnj, int ncl,
       tff_unit_tag_weights(kbo_w, n_labels);
     }
     if (cfg->kmz) {
-      fof_kbo_max_zero(cls, ncl, kbo_p, kbo_w, n_labels);
+      fof_kbo_max_zero(cls, ncl, input, kbo_p, kbo_w, n_labels);
     }
     if (n_tgt > 0u && cfg->tgt == 1u) {
       for (u32 k = 0; k < n_tgt; k++) {

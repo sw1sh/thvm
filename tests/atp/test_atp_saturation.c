@@ -258,13 +258,39 @@ static void check_kbo_max_zero(void) {
       }
       prec[P] = 20u;
       prec[fmax[c]] = 10u;
-      fof_kbo_max_zero(cls, 1, prec, w, NL);
+      fof_kbo_max_zero(cls, 1, NULL, prec, w, NL);
       for (u32 k = 0; k < NL; k++) {
         u32 want = (k == fmax[c] && k != A) ? 0u : 1u;
         if (w[k] != want) {
           printf("  FAIL kmz clausal case %u: label %u weight %u, want %u\n", c, k, w[k], want);
           bad++;
         }
+      }
+    }
+    // The maximum h/1 = 3 occurs only in the input (preprocessing removed it,
+    // as unfolding removes a definition): Vampire's signature still holds it,
+    // so it takes the zero and f, g keep their weights.
+    enum { H = 3 };
+    Term ha = term_new_ctr(H, &a, 1u);
+    FolLit hlit = {.atom = term_new_ctr(P, &ha, 1u), .sign = 0u};
+    FolClause hcl = {.lits = &hlit, .n_lits = 1u};
+    FolClause *hcls[1] = {&hcl};
+    static const u8 hgoal[1] = {0u};
+    FofInput in = {hcls, hgoal, 1};
+    u32 prec[NL], w[NL];
+    for (u32 k = 0; k < NL; k++) {
+      prec[k] = k;
+      w[k] = 1u;
+    }
+    prec[P] = 20u;
+    prec[G] = 10u;
+    prec[H] = 11u;
+    fof_kbo_max_zero(cls, 1, &in, prec, w, NL);
+    for (u32 k = 0; k < NL; k++) {
+      u32 want = k == H ? 0u : 1u;
+      if (w[k] != want) {
+        printf("  FAIL kmz input case: label %u weight %u, want %u\n", k, w[k], want);
+        bad++;
       }
     }
     fflush(stdout);
