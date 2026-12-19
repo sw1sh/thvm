@@ -10411,13 +10411,31 @@ static void cnf_ueq_push(CnfState *s, u32 id, u32 from, u8 ori) {
   }
 }
 
+// The directions of an unorientable equation l = r, after Vampire's
+// EqHelper::getDemodulationLHSIterator (Kernel/EqHelper.cpp): a side
+// rewrites only if it holds every variable of the other (an instance whose
+// right side keeps a variable of its own is never smaller), and an equation
+// that is its own instance with the sides swapped (matchReversedArgs)
+// rewrites from side 0 alone.
+static u32 cnf_ueq_dirs_un(Term l, Term r) {
+  u8 lr = cnf_flr_vars_within(r, l);
+  u8 rl = cnf_flr_vars_within(l, r);
+  if (lr && rl) {
+    FolSubst b = {{0}};
+    if (fol_match(l, r, &b) && fol_match(r, l, &b)) {
+      return 1u;
+    }
+  }
+  return (lr ? 1u : 0u) | (rl ? 2u : 0u);
+}
+
 // Which directions of unit equation `atom` can demodulate: bit 0 rewrites
 // side 0 to side 1, bit 1 the reverse.  Under an ordering a direction
 // fires only on instances where its left side is the greater, so a side
 // that is a bare variable or strictly smaller never rewrites, and an
-// unorientable equation rewrites both ways (Vampire's demodulation by
-// unorientable equations).  Without an ordering demodulation is
-// unconditional and stays side 0 to side 1.
+// unorientable equation rewrites the ways cnf_ueq_dirs_un allows (Vampire's
+// demodulation by unorientable equations).  Without an ordering
+// demodulation is unconditional and stays side 0 to side 1.
 static u32 cnf_ueq_dirs_cmp(const CnfState *s, Term atom, u8 mode, KboCmp *cmp) {
   *cmp = KBO_UN;
   if (mode >= 2u) return 0u;
@@ -10433,6 +10451,9 @@ static u32 cnf_ueq_dirs_cmp(const CnfState *s, Term atom, u8 mode, KboCmp *cmp) 
   u32 d = 0u;
   if (c != KBO_LT && term_tag(l) != TAG_FVR) d |= 1u;
   if (c != KBO_GT && term_tag(r) != TAG_FVR) d |= 2u;
+  if (c == KBO_UN && d != 0u) {
+    d &= cnf_ueq_dirs_un(l, r);
+  }
   return d;
 }
 
@@ -10462,6 +10483,9 @@ static u32 cnf_ueq_dirs_id(CnfState *s, u32 id, u8 mode, KboCmp *cmp) {
   u32 d = 0u;
   if (c != KBO_LT && term_tag(l) != TAG_FVR) d |= 1u;
   if (c != KBO_GT && term_tag(r) != TAG_FVR) d |= 2u;
+  if (c == KBO_UN && d != 0u) {
+    d &= cnf_ueq_dirs_un(l, r);
+  }
   return d;
 }
 

@@ -633,6 +633,14 @@ falls back to that comparison. Backward demodulation builds one record
 per query and direction of the new rule, renamed apart, and uses it for
 every instance the index returns.
 
+An unorientable equation demodulates only from a side that holds every
+variable of the other, and from side 0 alone when swapping its sides
+gives an instance of itself, as in Vampire's
+`EqHelper::getDemodulationLHSIterator` (`Kernel/EqHelper.cpp`). The
+other directions could never fire; the forward index (and forward ground
+joinability, which reads it) leaves them out, as Vampire's
+`DemodulationLHSIndex` does.
+
 The clausal engine compares under KBO without the per-term memo of
 `src/kbo/_.c` (`thvm_kbo_nomemo`), walking the subterms where the two
 sides differ once, as Vampire's `KBO::State::traverse` does
