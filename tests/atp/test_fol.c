@@ -4233,9 +4233,10 @@ int main(void) {
   {
     // A unit equation demodulates in the directions the ordering allows:
     // a = b and b = a both rewrite a to b, f(X) = X rewrites only f(X),
-    // X = Y never; an unorientable f(X) = f(Y) keeps both directions
-    // (each instance is checked when it fires).  Without an ordering the
-    // rule runs left to right only.
+    // X = Y never; an unorientable side rewrites only if it holds every
+    // variable of the other (EqHelper::getDemodulationLHSIterator), so
+    // f(X) = f(Y) never.  Without an ordering the rule runs left to right
+    // only.
     CnfState *s = cnf_init(16);
     CHECK_EQ(cnf_ueq_dirs(s, pred2(0u, k(L_b), k(L_a))), 1u);
     cnf_set_kbo(s, &skbo);
@@ -4244,7 +4245,7 @@ int main(void) {
     CHECK_EQ(cnf_ueq_dirs(s, pred2(0u, pred1(L_f, v(0)), v(0))), 1u);
     CHECK_EQ(cnf_ueq_dirs(s, pred2(0u, v(0), pred1(L_f, v(0)))), 2u);
     CHECK_EQ(cnf_ueq_dirs(s, pred2(0u, v(0), v(1))), 0u);
-    CHECK_EQ(cnf_ueq_dirs(s, pred2(0u, pred1(L_f, v(0)), pred1(L_f, v(1)))), 3u);
+    CHECK_EQ(cnf_ueq_dirs(s, pred2(0u, pred1(L_f, v(0)), pred1(L_f, v(1)))), 0u);
     cnf_free(s);
   }
 
@@ -4252,9 +4253,9 @@ int main(void) {
   {
     // A rule the ordering orients when it is registered rewrites every
     // instance (the ordering is stable under substitution), so it is
-    // marked and its instances are not compared again; each direction of
-    // an unorientable rule is checked per instance.  The root of a
-    // non-variable left side is recorded for the demodulation lookup.
+    // marked and its instances are not compared again; f(X) = f(Y) has no
+    // side that may rewrite.  The root of a non-variable left side is
+    // recorded for the demodulation lookup.
     CnfState *s = cnf_init(16);
     cnf_set_kbo(s, &skbo);
     Term atoms[] = { pred2(0u, pred1(L_f, v(0)), v(0)),
@@ -4269,9 +4270,8 @@ int main(void) {
         cnf_ueq_register(s, (u32)id);
       }
     }
-    CHECK_EQ(s->n_ueq, 4u);
-    CHECK(s->n_ueq == 4u && s->ueq_ori[0] == 1u && s->ueq_ori[1] == 1u &&
-          s->ueq_ori[2] == 0u && s->ueq_ori[3] == 0u);
+    CHECK_EQ(s->n_ueq, 2u);
+    CHECK(s->n_ueq == 2u && s->ueq_ori[0] == 1u && s->ueq_ori[1] == 1u);
     CHECK(kbo_eq(s->ueq_lhs[1], k(L_a)));
     CHECK(cnf_demod_root_maybe(s, L_f) && cnf_demod_root_maybe(s, L_a));
     cnf_free(s);
@@ -8051,7 +8051,7 @@ int main(void) {
   TEST_BEGIN("fol/demod-preordered-and-off");
   {
     // Unorientable commutativity f(X, Y) = f(Y, X):
-    //   mode 0 (all):        registers both directions (dirs == 3)
+    //   mode 0 (all):        side 0 only, as it is its own variant swapped (dirs == 1)
     //   mode 1 (preordered): registers neither direction (dirs == 0)
     //   mode 2 (off):        registers neither direction (dirs == 0)
     // Oriented equation f(X, a) = X:
@@ -8060,7 +8060,7 @@ int main(void) {
     cnf_set_kbo(s, &skbo);
     Term comm = pred2(0u, pred2(L_f, v(0), v(1)), pred2(L_f, v(1), v(0)));
     Term orient = pred2(0u, pred2(L_f, v(0), k(L_a)), v(0));
-    CHECK_EQ(cnf_ueq_dirs_mode(s, comm, 0u), 3u);
+    CHECK_EQ(cnf_ueq_dirs_mode(s, comm, 0u), 1u);
     CHECK_EQ(cnf_ueq_dirs_mode(s, comm, 1u), 0u);
     CHECK_EQ(cnf_ueq_dirs_mode(s, comm, 2u), 0u);
     CHECK_EQ(cnf_ueq_dirs_mode(s, orient, 1u), 1u);
