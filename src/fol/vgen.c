@@ -2600,7 +2600,10 @@ static void cnf_vgen_entry(CnfState *s) {
   // Vampire's would skip every paramodulation, and a saturation would
   // claim a model of an unsatisfiable problem.
   vg->gen = (s->sup_on && cnf_has_ordering(s)) || !cnf_vg_input_eq(s);
-  if (s->discount || s->sos_on || s->n_active != 0u || s->n == 0u) {
+  // Set-of-support axioms are active before the entry and stay live
+  // through it (addInputSOSClause, SaturationAlgorithm.cpp:643-690); the
+  // other inputs still take their turn.
+  if (s->discount || (s->n_active != 0u && !s->sos_on) || s->n == 0u) {
     cnf_vg_bd_fill(s, vg, NULL);
     return;
   }
@@ -2611,6 +2614,9 @@ static void cnf_vgen_entry(CnfState *s) {
     return;
   }
   for (u32 i = 0; i < n; i++) {
+    if (s->sos_on && s->cpicked[i] && cnf_is_active(s, i)) {
+      continue;
+    }
     if (s->clauses[i] != NULL && !s->cstale[i] &&
         (s->cpicked[i] || (s->cassume[i] == 0u && s->trace[i].rule == FOL_INF_INPUT))) {
       s->cstale[i] = 1u;
