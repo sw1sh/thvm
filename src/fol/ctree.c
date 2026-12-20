@@ -576,20 +576,27 @@ static void fol_ct_remove(FolCt *x, Term lhs, u32 data) {
   x->oom = 1u;
 }
 
+// Restart at a subterm of the same flat query, dropping the previous
+// matcher's unexplored alternatives.
+fn void fol_ct_begin_at(FolCt *x, u32 pos) {
+  x->n_bt = 0u;
+  x->r_op = x->entry;
+  x->r_tp = pos;
+  x->r_fresh = 1u;
+}
+
 // TermMatcher::init: the generalizations of t, one per fol_ct_next.
 static u8 fol_ct_begin(FolCt *x, Term t) {
   if (x->oom || x->entry == CT_NONE) {
     return 0u;
   }
-  x->n_ft = x->n_bt = 0u;
+  x->n_ft = 0u;
   ct_flatten(x, t, 0u);
   if (x->oom || !vt_grow((void **)&x->bind, &x->cap_bind, x->n_ft + 1u, sizeof(u32))) {
     x->oom = 1u;
     return 0u;
   }
-  x->r_op = x->entry;
-  x->r_tp = 0u;
-  x->r_fresh = 1u;
+  fol_ct_begin_at(x, 0u);
   return 1u;
 }
 

@@ -6186,20 +6186,29 @@ static u8 cnf_vstep_find(const CnfState *s, const FolClause *c, u32 li, u32 asum
   if (term_tag(a) != TAG_CTR) {
     return 0u;
   }
-  u8    tops = cnf_demod_checks_top(s, c->lits[li]);
-  Term  buf[64];
-  Term *stk = buf;
-  u32   cap = 64u, n = 0u;
-  u8    hit = 0u;
+  u8     tops = cnf_demod_checks_top(s, c->lits[li]);
+  FolCt *ct   = cnf_vgen_ct(s);
+  if (ct != NULL && !ct->oom && ct->entry == CT_NONE) {
+    return 0u;
+  }
+  typedef struct {
+    Term t;
+    u32  pos;
+  } Position;
+  Position  buf[64];
+  Position *stk = buf;
+  u32       cap = 64u, n = 0u;
+  u8        hit = 0u;
   for (u32 k = 0; k < term_ctr_n(a) && k < 64u; k++) {
-    stk[n++] = term_ctr_at(a, k);
+    stk[n++] = (Position){ term_ctr_at(a, k), CT_NONE };
   }
   // The sides are the first n_sides pops: nothing is pushed over them
   // before they are taken.
   u32 n_sides = tops ? n : 0u;
   while (n > 0u && !hit && !cnf_late_tick()) {
     u32  at = --n;
-    Term t = stk[at];
+    Term t = stk[at].t;
+    u32  pos = stk[at].pos;
     u8   side = (at < n_sides);
     n_sides = side ? at : n_sides;
     if (term_tag(t) != TAG_CTR) {
@@ -6207,8 +6216,14 @@ static u8 cnf_vstep_find(const CnfState *s, const FolClause *c, u32 li, u32 asum
     }
     CnfDemodTop top = { li, side ? term_ctr_at(a, 1u - at) : t };
     u32 best = ~0u;
-    FolCt *ct = cnf_vgen_ct(s);
-    if (ct != NULL && fol_ct_begin(ct, t)) {
+    // Depth first: the flat side stays valid until all its children
+    // have been queried. Each sibling starts past the previous subtree.
+    u32 child = CT_NONE;
+    if (ct != NULL && !ct->oom && (pos != CT_NONE || fol_ct_begin(ct, t))) {
+      if (pos != CT_NONE) {
+        fol_ct_begin_at(ct, pos);
+      }
+      child = ct->r_tp + 1u;
       for (u32 k = fol_ct_next(ct); k != CT_NONE; k = fol_ct_next(ct)) {
         if (cnf_demod_candidate_ok(s, k, c, asum, t, side ? &top : NULL, 0u)) {
           best = k;
@@ -6227,13 +6242,13 @@ static u8 cnf_vstep_find(const CnfState *s, const FolClause *c, u32 li, u32 asum
     }
     u32 m = term_ctr_n(t);
     if (n + m > cap) {
-      u32   nc = (n + m) * 2u;
-      Term *ns = (Term *)malloc((size_t)nc * sizeof(Term));
+      u32       nc = (n + m) * 2u;
+      Position *ns = (Position *)malloc((size_t)nc * sizeof(Position));
       if (ns == NULL) {
         fol_lost(FOL_LOST_ALLOC);
         break;
       }
-      memcpy(ns, stk, (size_t)n * sizeof(Term));
+      memcpy(ns, stk, (size_t)n * sizeof(Position));
       if (stk != buf) {
         free(stk);
       }
@@ -6241,7 +6256,12 @@ static u8 cnf_vstep_find(const CnfState *s, const FolClause *c, u32 li, u32 asum
       cap = nc;
     }
     for (u32 k = 0; k < m; k++) {
-      stk[n++] = term_ctr_at(t, k);
+      if (child == CT_NONE) {
+        stk[n++] = (Position){ term_ctr_at(t, k), CT_NONE };
+      } else {
+        stk[n++] = (Position){ ct->ft[child].t, child };
+        child += ct->ft[child].size;
+      }
     }
   }
   if (stk != buf) {

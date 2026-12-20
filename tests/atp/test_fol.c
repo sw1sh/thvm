@@ -777,6 +777,18 @@ static void test_ctree(void) {
   CHECK_EQ(ct_walk(x, pred2(L_f, b, c), got, 32u), 1u);
   CHECK_EQ(ct_walk(x, pred2(L_f, b, b), got, 32u), 2u);
   CHECK(got[0] == 0u && got[1] == 2u);
+  Term left  = pred2(L_f, b, c);
+  Term right = pred2(L_f, a, a);
+  CHECK(fol_ct_begin(x, pred2(L_f, left, right)));
+  CHECK_EQ(fol_ct_next(x), 0u);
+  fol_ct_begin_at(x, 1u + x->ft[1].size);
+  CHECK_EQ(fol_ct_next(x), 0u);
+  CHECK_EQ(fol_ct_next(x), 2u);
+  CHECK_EQ(fol_ct_next(x), 1u);
+  CHECK_EQ(fol_ct_next(x), CT_NONE);
+  fol_ct_begin_at(x, 1u);
+  CHECK_EQ(fol_ct_next(x), 0u);
+  CHECK_EQ(fol_ct_next(x), CT_NONE);
   CHECK_EQ(ct_walk(x, pred1(L_d, a), got, 32u), 0u);
   fol_ct_remove(x, pred2(L_f, v(5), v(6)), 0u);
   CHECK_EQ(ct_walk(x, pred2(L_f, a, a), got, 32u), 2u);

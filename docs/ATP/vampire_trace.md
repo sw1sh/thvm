@@ -1293,7 +1293,10 @@ inferences as Vampire 5.0.1 does (`src/fol/vgen.c`):
   alternatives, the latest alternative first. So the unit that wins is
   neither the oldest nor the newest in general; on GRP729-1 the engine
   took the oldest of two units at given 137, where Vampire's tree
-  returned the newer.
+  returned the newer. A query flattens each literal argument once in
+  preorder. The depth-first walk restarts the matcher at each subterm's
+  offset in that array, using subtree sizes to find the next sibling.
+  The walk still visits the last argument first.
 - Backward demodulation. The clauses a retained unit rewrites come in
   the order Vampire's `DemodulationSubtermIndex` returns instances of
   its left side (`Indexing/TermIndex.cpp:78-116`,
