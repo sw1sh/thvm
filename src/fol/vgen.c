@@ -88,6 +88,14 @@ typedef struct {
 #define CNF_VG_PACK_DEPTH 1024u
 #define CNF_VG_PACK_ARGS  32u
 
+#define CNF_VG_SHARE_SLOTS (1u << 16)
+typedef struct {
+  Term slot[CNF_VG_SHARE_SLOTS];
+  u64  gc;
+  u32  n;
+  u16  added[256];
+} CnfVgShare;
+
 typedef struct {
   const FolClause *cl;   // NULL: empty
   Term             atom;
@@ -135,6 +143,7 @@ typedef struct CnfVgenS {
   u32        *post;  u32 n_post, cap_post;
   CnfVgNew   *pend;  u32 n_pend, cap_pend;
   u64        *pk;    u32 n_pk, cap_pk;
+  CnfVgShare *share;
   u32         ren[FOL_MAX_VAR];
   u32         n_out;
   CnfVgPr   **pr;    u32 cap_pr;
@@ -305,6 +314,7 @@ static void cnf_vg_free(CnfVgen *vg) {
   free(vg->br); free(vg->num); free(vg->ord); free(vg->nsel); free(vg->in);
   free(vg->cl); free(vg->tid); free(vg->hit); free(vg->tbuf); free(vg->vpos); free(vg->vtab); free(vg->bsc.slot); free(vg->bsc.pool); free(vg->post);
   free(vg->pend); free(vg->pk); free(vg->in_bd); free(vg->fdl); free(vg->waiting);
+  free(vg->share);
   free(vg);
 }
 
@@ -1703,15 +1713,63 @@ static u8 cnf_vg_pack(CnfVgen *vg, Term t, u32 depth) {
   return 1u;
 }
 
-static Term cnf_vg_unpack(const u64 *pk, u32 *at) {
-  Term w = pk[(*at)++];
+// The cache borrows immutable constructors. A discarded turn rolls back
+// its heap allocations, so forget the slots it filled before reusing them.
+static void cnf_vg_share_begin(CnfVgen *vg) {
+  if (vg->share == NULL) {
+    vg->share = calloc(1u, sizeof(CnfVgShare));
+  }
+  if (vg->share && vg->share->gc != gc_count()) {
+    memset(vg->share->slot, 0, sizeof(vg->share->slot));
+    vg->share->gc = gc_count();
+  }
+}
+
+static void cnf_vg_share_end(CnfVgen *vg, u8 kept) {
+  CnfVgShare *sh = vg->share;
+  if (sh == NULL) {
+    return;
+  }
+  if (!kept) {
+    for (u32 i = 0u; i < sh->n; i++) {
+      sh->slot[sh->added[i]] = 0u;
+    }
+  }
+  sh->n = 0u;
+}
+
+static Term cnf_vg_unpack(CnfVgen *vg, u32 *at) {
+  Term w = vg->pk[(*at)++];
   if (term_tag(w) == TAG_FVR) {
     return w;
   }
   u32  n = (u32)term_val(w);
   Term kid[CNF_VG_PACK_ARGS];
   for (u32 i = 0; i < n; i++) {
-    kid[i] = cnf_vg_unpack(pk, at);
+    kid[i] = cnf_vg_unpack(vg, at);
+  }
+  CnfVgShare *sh = vg->share;
+  if (sh != NULL) {
+    u64 h = cnf_vg_mix(term_ext(w), n);
+    for (u32 i = 0u; i < n; i++) {
+      h = cnf_vg_mix(h, kid[i]);
+    }
+    u32  k = (u32)(h >> 48);
+    Term t = sh->slot[k];
+    if (t && term_ext(t) == term_ext(w) && term_ctr_n(t) == n) {
+      u32 i = 0u;
+      while (i < n && heap_read(term_val(t) + 1u + i) == kid[i]) {
+        i++;
+      }
+      if (i == n) {
+        return t;
+      }
+    }
+    if (sh->n < sizeof(sh->added) / sizeof(sh->added[0])) {
+      sh->added[sh->n++] = (u16)k;
+      sh->slot[k] = term_new_ctr(term_ext(w), kid, n);
+      return sh->slot[k];
+    }
   }
   return term_new_ctr(term_ext(w), kid, n);
 }
@@ -1846,7 +1904,7 @@ static void cnf_vgen_fd_restore(CnfState *s, FolClause *c) {
     u32 at = f->at;
     for (u32 l = 0; l < f->c->n_lits; l++) {
       t->lits[l]      = f->c->lits[l];
-      t->lits[l].atom = cnf_vg_unpack(vg->pk, &at);
+      t->lits[l].atom = cnf_vg_unpack(vg, &at);
     }
     cnf_fd_pend_push(s, t, f->unit);
   }
@@ -1881,8 +1939,11 @@ static void cnf_vg_turn(CnfState *s, CnfVgen *vg, const CnfVgNew *e, u8 turn) {
   FolClause *c = e->c;
   CnfVgMark  m = cnf_vg_mark(s);
   u32        at = e->at;
+  if (s->discount) {
+    cnf_vg_share_begin(vg);
+  }
   for (u32 k = 0; k < c->n_lits && at != CNF_VG_UNPACKED; k++) {
-    c->lits[k].atom = cnf_vg_unpack(vg->pk, &at);
+    c->lits[k].atom = cnf_vg_unpack(vg, &at);
   }
   vg->snap_n = c->n_lits;
   for (u32 k = 0; k < c->n_lits; k++) {
@@ -1914,6 +1975,7 @@ static void cnf_vg_turn(CnfState *s, CnfVgen *vg, const CnfVgNew *e, u8 turn) {
   vg->fd_for  = NULL;
   vg->cur     = 0u;
   vg->snap_ok = 0u;
+  cnf_vg_share_end(vg, s->n != m.n0);
   cnf_reclaim_consider(s, m.n0, m.mark, m.gc, m.kbo);
 }
 

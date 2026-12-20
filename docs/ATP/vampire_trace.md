@@ -1266,6 +1266,13 @@ inferences as Vampire 5.0.1 does (`src/fol/vgen.c`):
   first to last, the first rewrites the second to a tautology; taken
   last first, the second is retained and is Vampire's 16th given clause
   (`tests/atp/atp_inproc_conclusion_order.sh`).
+- Term sharing. When Discount unpacks a conclusion or its earlier proof
+  steps, it reuses constructors with the same label, arity and children
+  (`Indexing/TermSharing.cpp`). Each lane caches up to 65,536 handles.
+  The cache records at most 256 insertions per turn and skips further
+  insertions so a discarded turn can clear every borrowed handle before
+  the heap rolls back. A collection invalidates the entire cache. Cache
+  misses allocate the usual constructors and leave term ages unchanged.
 - Replaced conclusions. A conclusion that forward simplification
   replaces goes back to the end of Vampire's queue as its replacement
   (`SaturationAlgorithm::forwardSimplify`,

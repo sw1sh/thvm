@@ -732,18 +732,48 @@ static void test_vg_pack(void) {
   CHECK(cnf_vg_pack(vg, x, 0u));
   CHECK(vg->n_pk == 9u);
   u32  at = 0u;
-  Term back = cnf_vg_unpack(vg->pk, &at);
+  Term back = cnf_vg_unpack(vg, &at);
   CHECK(at == 8u);
   CHECK(back != t && term_eq_struct(back, t));
-  CHECK(cnf_vg_unpack(vg->pk, &at) == x && at == 9u);
+  CHECK(cnf_vg_unpack(vg, &at) == x && at == 9u);
+  TEST_BEGIN("fol/vgen-unpack-sharing");
+  cnf_vg_share_begin(vg);
+  u64 mark = HEAP_NEXT;
+  at = 0u;
+  Term dropped = cnf_vg_unpack(vg, &at);
+  CHECK(term_eq_struct(dropped, t));
+  CHECK(vg->share && vg->share->n > 0u);
+  u32 slot = vg->share->added[0];
+  cnf_vg_share_end(vg, 0u);
+  CHECK_EQ(vg->share->slot[slot], 0u);
+  HEAP_NEXT = mark;
+  Term other = pred1(L_d, x);
+  cnf_vg_share_begin(vg);
+  at = 0u;
+  Term kept = cnf_vg_unpack(vg, &at);
+  CHECK(term_eq_struct(kept, t));
+  CHECK(!term_eq_struct(term_ctr_at(term_ctr_at(kept, 0u), 1u), other));
+  cnf_vg_share_end(vg, 1u);
+  cnf_vg_share_begin(vg);
+  mark = HEAP_NEXT;
+  at = 0u;
+  CHECK_EQ(cnf_vg_unpack(vg, &at), kept);
+  CHECK_EQ(HEAP_NEXT, mark);
+  cnf_vg_share_end(vg, 1u);
+  // A collection invalidates even the retained handles.
+  vg->share->gc++;
+  cnf_vg_share_begin(vg);
+  at = 0u;
+  Term rebuilt = cnf_vg_unpack(vg, &at);
+  CHECK(rebuilt != kept && term_eq_struct(rebuilt, t));
+  cnf_vg_share_end(vg, 1u);
   // A term too deep to pack stays on the heap.
   Term deep = x;
   for (u32 i = 0; i < CNF_VG_PACK_DEPTH + 2u; i++) {
     deep = pred1(L_d, deep);
   }
   CHECK(!cnf_vg_pack(vg, deep, 0u));
-  free(vg->pk);
-  free(vg);
+  cnf_vg_free(vg);
 }
 
 // The entries of a code-tree walk, in order, CT_NONE-terminated.
