@@ -65,6 +65,8 @@ CASC strategy, the ENIGMA plan and the knob table
 ([ATP/env_knobs.md](ATP/env_knobs.md)). The `TFindProof`, TPTP import and SMT
 tutorials are the paclet's pages under `wl/THVMLink/docs/Tutorials/`.
 
+- [ATP/shortening.md](ATP/shortening.md) covers checked completion certificate
+  shortening from THVMLink and the command line.
 - [ATP/avatar.md](ATP/avatar.md): AVATAR in the clausal engine, the guard
   theory in an incremental CDCL solver, and its proofs as CheckProof checks
   them.

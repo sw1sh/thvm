@@ -10,6 +10,9 @@ from Twee, Vampire and Prover9, associative-commutative (AC) completion,
 the condensed-detachment lanes, the first-order (FOF) clausal front end
 and the learned selection layer are flags and schedule entries on top.
 
+[Proof shortening](shortening.md) reuses verified derivations and searches
+from both ends of a goal after completion has produced a certificate.
+
 Two surfaces drive it:
 
 * **`bin/FindProof`** (`tools/thvm_atp_cli.c` over `tools/atp_cli/`,

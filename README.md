@@ -25,7 +25,8 @@ API) and the Wolfram Language (the THVMLink paclet) are the hosts.
   polymorphic ones (TF1), arithmetic (TFA), Booleans as terms (TX0) and,
   through a first-order encoding, monomorphic higher-order problems (TH0).
   `bin/FindProof` is the CASC entry (StarExec packaging in `tools/casc/`);
-  `TFindProof` returns a Wolfram `ProofObject`;
+  `TFindProof` returns a Wolfram `ProofObject`. [`TShortenProof`](docs/ATP/shortening.md)
+  shortens completion certificate files with strict replay.
   `bin/CheckProof` checks TSTP proofs (`tools/proover/`).
 - **IC core.** 31 interaction rules, a weak-head stack machine, SUP-lift
   readback and collapsers, a parallel normal-form pool, a Cheney GC, heap
