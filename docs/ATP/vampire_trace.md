@@ -1075,7 +1075,11 @@ A lane asks for them with `cfg:avatar=1,vavatar=1` and `aac_none`, `anc`, `amm_o
   each time the clause is derived; a branch refutation is the negated
   dependencies; a non-splittable clause that is a known component (or,
   under `anc=all`, any clause) adds the negated dependencies and its name
-  once. `SATClause::removeDuplicateLiterals` sorts, dedupes and drops
+  once. The component index hashes the variable-independent shape
+  before copying a non-splittable clause. Only a populated bucket
+  needs a canonical copy. The lookup returns a guard number, so its
+  temporary terms can be reclaimed even if the clause enters the queue.
+  `SATClause::removeDuplicateLiterals` sorts, dedupes and drops
   tautologies before the solver sees them.
 - The solver (`src/vsat/`) is the MiniSat Vampire bundles
   (`Minisat/core/Solver.cc`, `mtl/Heap.h`, `mtl/Sort.h`) with Vampire's

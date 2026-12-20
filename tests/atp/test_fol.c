@@ -7843,6 +7843,31 @@ int main(void) {
     }
   }
 
+  TEST_BEGIN("fol/vav-nonsplit-scratch");
+  {
+    CnfState *s = cnf_init(16);
+    cnf_set_avatar(s, 1u);
+    cnf_set_vavatar(s, "1:anc=known:acc=off");
+    FolClause *key = fol_clause_new(1u);
+    key->lits[0].atom = pred2(P_R, v(0), v(1));
+    CHECK_EQ(cnf_add_clause(s, key), 0);
+    FolClause *query = fol_clause_new(1u);
+    Term atom = pred2(P_R, v(7), v(7));
+    query->lits[0].atom = atom;
+    for (u32 pass = 0u; pass < 2u; pass++) {
+      if (pass) {
+        cnf_guard_name(s, cnf_guard_alloc(s, 1u), 0u, cnf_comp_hash(key));
+        CHECK_EQ(cnf_comp_hash(query), cnf_comp_hash(key));
+      }
+      u64 mark = HEAP_NEXT;
+      CHECK_EQ(cnf_vav_nonsplit(s, query, FOL_INF_RESOLVE, 0u, 0u, 0u, -1), -2);
+      CHECK_EQ(query->lits[0].atom, atom);
+      CHECK_EQ(HEAP_NEXT, mark);
+    }
+    fol_clause_free(query);
+    cnf_free(s);
+  }
+
   TEST_BEGIN("fol/urr-tagged-branch");
   {
     enum { BR_SAME, BR_SUBSET, BR_EXTRA, BR_PARKED, BR_INACTIVE, BR_DISABLED, BR_PROOF_ONLY, BR_NAMED, BR_COUNT };

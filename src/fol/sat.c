@@ -3233,6 +3233,9 @@ static void cnf_vav_readd(CnfState *s, u32 g) {
   s->guard_comp[g]    = (u32)id;
 }
 
+static inline u64 cnf_kbo_call_count(void);
+static void cnf_reclaim(u64 mark, u64 gc_snap, u64 kbo_snap);
+
 // Vampire AVATAR mode: Splitter::handleNonSplittable under -anc known,
 // all_dependent or all (Saturation/Splitter.cpp:705-868).  A clause of
 // one component that is a variant of a named component g is redundant
@@ -3270,14 +3273,26 @@ static i32 cnf_vav_nonsplit(CnfState *s, FolClause *c, FolInference rule,
       : cnf_aset_union(s,
           (parent_a != FOL_NO_PARENT) ? s->cassume[parent_a] : 0u,
           (parent_b != FOL_NO_PARENT) ? s->cassume[parent_b] : 0u);
-  FolClause *key = cnf_vav_copy(c);
-  if (asum == ~0u || key == NULL) {
-    fol_clause_free(key);
+  if (asum == ~0u) {
     return -2;
   }
-  fol_clause_canon_vars(key);
-  u32 g = cnf_guard_find(s, key, cnf_comp_hash(key));
-  fol_clause_free(key);
+  u32 g = ~0u;
+  if (s->comp_slot_cap) {
+    // The shape hash ignores variable names. Only a populated bucket
+    // needs canonical variables, and no term of the lookup key escapes.
+    u32 h = cnf_comp_hash(c);
+    if (s->comp_slot[h & (s->comp_slot_cap - 1u)]) {
+      FolClause *key = cnf_vav_copy(c);
+      if (key == NULL) {
+        return -2;
+      }
+      u64 mark = HEAP_NEXT, gc = gc_count(), calls = cnf_kbo_call_count();
+      fol_clause_canon_vars(key);
+      g = cnf_guard_find(s, key, h);
+      fol_clause_free(key);
+      cnf_reclaim(mark, gc, calls);
+    }
+  }
   if (g == ~0u) {
     if (gcc || s->vav_anc == 3u || (s->vav_anc == 2u && asum != 0u)) {
       i32 r = cnf_try_split(s, c, rule, parent_a, parent_b, goal_force, existing_id, 1u);
