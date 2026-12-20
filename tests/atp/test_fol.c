@@ -8867,6 +8867,68 @@ int main(void) {
     cnf_free(s);
   }
 
+  TEST_BEGIN("fol/vavatar-discount-new-subsumption");
+  for (u8 mode = 0u; mode < 6u; mode++) {
+    CnfState *s = lma_state(0u);
+    if (!(mode & 1u)) {
+      cnf_idx_disable(s);
+    }
+    cnf_set_retain_dead(s);
+    cnf_set_discount(s, 1u);
+    cnf_set_avatar(s, 1u);
+    cnf_set_vavatar(s, "1:anc=none");
+    cnf_set_sac(s, 1u);
+    s->fs_off = 0u;
+    u32 g = cnf_guard_alloc(s, 1u);
+    Term side = pred1(P_P, v(0));
+    Term atom = pred1(P_P, k(L_a));
+    CHECK_EQ(cnf_add_active_axiom(s, ar_clause(1u, &side, (u8[]){0u})), 0u);
+    s->cassume[0] = cnf_aset_intern(s, &g, 1u);
+    if (mode >= 4u) {
+      cnf_model_adopt(s, (signed char[]){0});
+    }
+    u32 parent = mode / 2u == 1u ? 0u : FOL_NO_PARENT;
+    cnf_consider(s, ar_clause(1u, &atom, (u8[]){0u}), FOL_INF_INPUT, parent, FOL_NO_PARENT);
+    if (parent == 0u) {
+      CHECK_EQ(s->n, 1u);
+    } else {
+      CHECK_EQ(s->n, 2u);
+      CHECK_EQ(s->n_parked, mode < 2u);
+      if (mode < 2u) {
+        CHECK(s->cpicked[1] && s->cstale[1] && s->cpark_by[1] == 0u);
+        CHECK_EQ(s->cassume[1], 0u);
+        cnf_model_adopt(s, (signed char[]){0});
+      }
+      CHECK(!s->cpicked[1] && !s->cstale[1]);
+      CHECK_EQ(cnf_pop_passive(s), 1u);
+    }
+    cnf_free(s);
+  }
+
+  TEST_BEGIN("fol/vavatar-discount-conditional-witness-order");
+  for (u8 tree = 0u; tree < 2u; tree++) {
+    CnfState *s = lma_state(0u);
+    cnf_set_discount(s, 1u);
+    cnf_set_avatar(s, 1u);
+    cnf_set_vavatar(s, "1:anc=none");
+    s->fs_off = 0u;
+    s->fsub_dt_on = tree;
+    Term sides[] = {pred1(P_P, pred1(L_f, v(0))), pred1(P_P, pred1(L_f, k(L_a)))};
+    for (u32 j = 0u; j < 2u; j++) {
+      u32 g = cnf_guard_alloc(s, 1u);
+      CHECK_EQ(cnf_add_active_axiom(s, ar_clause(1u, &sides[j], (u8[]){0u})), j);
+      s->cassume[j] = cnf_aset_intern(s, &g, 1u);
+    }
+    FolClause *q = ar_clause(1u, &sides[1], (u8[]){0u});
+    u32 extra = FOL_NO_PARENT;
+    CHECK(cnf_new_subsumed(s, q, 0u, NULL, &extra));
+    CHECK_EQ(extra, 0u);
+    CHECK(cnf_new_subsumed(s, q, s->cassume[1], NULL, &extra));
+    CHECK_EQ(extra, FOL_NO_PARENT);
+    fol_clause_free(q);
+    cnf_free(s);
+  }
+
   TEST_BEGIN("fol/vavatar-selection-forward-subsumption");
   for (u8 arm = 0u; arm < 12u; arm++) {
     CnfState *s = cnf_init(64);

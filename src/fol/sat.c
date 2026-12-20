@@ -224,7 +224,6 @@ static u8   cnf_vgen_bdem_queue(CnfState *s, FolClause *d, u32 rule_id, u32 targ
 static u8   cnf_vgen_bdem(CnfState *s, u32 new_id, u32 dirs);
 static u8   cnf_vg_bd_on(const CnfState *s);
 static void cnf_vgen_bd_active(CnfState *s, u32 id, u8 add);
-static u8   cnf_vgen_subsumed(CnfState *s, const FolClause *c, u32 asum);
 static void cnf_vgen_on_add(CnfState *s, u32 id);
 static void cnf_vgen_on_retire(CnfState *s, u32 id);
 static void cnf_vgen_ct_insert(CnfState *s, u32 slot);
@@ -6652,9 +6651,7 @@ static u8 cnf_fsub_find(const CnfState *s, const FolClause *c,
   u8 hit = 0u;
   u8 want_ns = allow_nonsub;
   u32 ns_id = FOL_NO_PARENT;
-  // A conditional subsumer is the first one found, and the scan's order
-  // decides which clause the target is parked by.
-  u8 tree_ok = s->idx_on && s->fsub_dt_on && !allow_nonsub;
+  u8 tree_ok = s->idx_on && s->fsub_dt_on && (!allow_nonsub || s->discount);
   for (u32 i = 0u; tree_ok && i < c->n_lits && !hit; i++) {
     Term atom = c->lits[i].atom;
     if (term_tag(atom) != TAG_CTR) {
@@ -6669,6 +6666,13 @@ static u8 cnf_fsub_find(const CnfState *s, const FolClause *c,
     want_ns = v.want_ns;
     ns_id   = v.ns_id;
     fol_dt_end(d);
+  }
+  // Only a conditional hit needs the bucket order to choose the clause
+  // that determines when the target wakes up.
+  if (!hit && ns_id != FOL_NO_PARENT) {
+    tree_ok = 0u;
+    want_ns = 1u;
+    ns_id   = FOL_NO_PARENT;
   }
   if (s->idx_on) {
     u64 keys[5u * FOL_MAX_LITS];
@@ -6811,6 +6815,20 @@ static u8 cnf_vav_pick_subsumed(CnfState *s, u32 id) {
 static u8 cnf_is_subsumed(const CnfState *s, const FolClause *c,
                           u32 ca) {
   return cnf_is_subsumed_ex(s, c, ca, 0u, NULL, NULL);
+}
+
+// A Discount subsumer can depend on extra splits. Only an active clause
+// can keep the conclusion parked (Splitter.cpp:1314-1380).
+static u8 cnf_new_subsumed(CnfState *s, const FolClause *c, u32 asum,
+                            const CnfClauseSig *sig, u32 *extra) {
+  u8  allow = s->vgen && s->discount && s->vav_on && s->avatar_on && s->n_guards;
+  u32 witness = FOL_NO_PARENT;
+  u8  hit = cnf_fsub_find(s, c, asum, allow, extra, sig, allow ? &witness : NULL);
+  if (g_cnf_late) {
+    s->status = ATP_ABORTED;
+    return 1u;
+  }
+  return hit;
 }
 
 typedef struct {
@@ -8596,8 +8614,14 @@ static void cnf_consider(CnfState *s, FolClause *c,
     s->lrs_admission_dropped++;
     goto discard;
   }
-  if (s->vgen != NULL && cnf_vgen_subsumed(s, c, asum)) {
-    goto discard;
+  // Vampire tries subsumption before demodulation (SaturationAlgorithm.cpp:1639-1654).
+  u32 extra = FOL_NO_PARENT;
+  if (s->vgen != NULL && cnf_new_subsumed(s, c, asum, NULL, &extra)) {
+    if (extra != FOL_NO_PARENT && s->retain_dead) {
+      cnf_fd_clear_pending(s);
+      cnf_vgen_fd_restore(s, c);
+    }
+    goto subsumed;
   }
   if (vgen_raw && cnf_vgen_turn(s)) {
     if (cnf_turn_step(s, c, asum)) {
@@ -8822,9 +8846,8 @@ static void cnf_consider(CnfState *s, FolClause *c,
   }
   CnfClauseSig sig;
   cnf_clause_sig(s, c, &sig);
-  if (cnf_is_subsumed_ex(s, c, asum, 0u, NULL, &sig) || g_cnf_late) {
-    if (g_cnf_late) s->status = ATP_ABORTED;
-    goto discard;
+  if (cnf_new_subsumed(s, c, asum, &sig, &extra)) {
+    goto subsumed;
   }
   if (s->fgj_on && s->vgen == NULL && cnf_fgj_tautology(s, c, asum)) {
     goto discard;
@@ -8897,9 +8920,8 @@ static void cnf_consider(CnfState *s, FolClause *c,
       goto discard;
     }
     cnf_clause_sig(s, c, &sig);
-    if (cnf_is_subsumed_ex(s, c, asum, 0u, NULL, &sig) || g_cnf_late) {
-      if (g_cnf_late) s->status = ATP_ABORTED;
-      goto discard;
+    if (cnf_new_subsumed(s, c, asum, &sig, &extra)) {
+      goto subsumed;
     }
   }
   if (s->lrs_admission && s->lrs_on && s->lrs_wcap != ~0u &&
@@ -8961,6 +8983,18 @@ static void cnf_consider(CnfState *s, FolClause *c,
   }
   return;
 
+subsumed:
+  if (extra != FOL_NO_PARENT && s->status == ATP_RUNNING) {
+    i32 id = cnf_add_aged(s, c, rule, parent_a, parent_b, age_of);
+    if (id >= 0) {
+      if (cnf_park_by(s, (u32)id, extra)) {
+        s->cpicked[id] = 1u;
+      }
+      c = NULL;
+    } else {
+      fol_lost(FOL_LOST_ALLOC);
+    }
+  }
 discard:
   if (s->retain_dead) {
     cnf_fd_clear_pending(s);

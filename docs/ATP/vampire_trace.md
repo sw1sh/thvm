@@ -599,6 +599,12 @@ sequences of six unit equality problems are unchanged over 200 to
 4200 given clauses with the time-based limit off.
 `THVM_FOL_FSUB_TREE=0` restores the bucket scan.
 
+Discount also queries the trees when AVATAR permits a subsumer under
+extra assumptions. A miss or an unconditional match ends the tree
+lookup. If only conditional matches remain, the anchor buckets decide
+which subsumer to keep. This preserves the order in which parked
+clauses return when the Boolean model changes.
+
 A generalization query walks the whole query term, so only the stored
 side is cut. Forward demodulation uses the same query on a tree of
 the rules' left sides, one entry per rule slot, in place of the label
@@ -1119,7 +1125,12 @@ A lane asks for them with `cfg:avatar=1,vavatar=1` and `aac_none`, `anc`, `amm_o
   until they leave the model and the result holds both
   (`Splitter::onClauseReduction`, `:1314-1380`). The engine follows both
   under `THVM_FOL_VAVATAR`, at selection (`cnf_vgen_select`) and for new
-  clauses (`cnf_consider`). On SWV540-1.010 under Vampire's `acc=on`
+  clauses (`cnf_consider`). In particular, if an active clause subsumes
+  a new conclusion under extra assumptions, the conclusion keeps its
+  original assumptions and proof and waits before its first selection.
+  When those extra assumptions cease to hold, the conclusion returns
+  to passive. An unconditional subsumer still discards it immediately.
+  On SWV540-1.010 under Vampire's `acc=on`
   strategy the activations match Vampire's for 101 steps, and the run
   proves it in 493 activations (Vampire 366).
 
