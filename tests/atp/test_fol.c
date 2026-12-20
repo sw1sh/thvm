@@ -8837,6 +8837,36 @@ int main(void) {
     cnf_free(s);
   }
 
+  TEST_BEGIN("fol/vavatar-discount-backward-replacement");
+  for (u8 sac = 0u; sac <= 1u; sac++) {
+    CnfState *s = lma_state(0u);
+    cnf_set_bd(s, 1u);
+    cnf_set_discount(s, 1u);
+    cnf_set_avatar(s, 1u);
+    cnf_set_vavatar(s, "1:acc=on:aac=none");
+    cnf_set_sac(s, sac);
+    Term target = pred1(P_P, pred1(L_f, k(L_a)));
+    Term rule   = pred2(FOL_LAB_EQ, pred1(L_f, v(0)), v(0));
+    CHECK_EQ(cnf_add_active_axiom(s, ar_clause(1u, &target, (u8[]){0u})), 0u);
+    CHECK_EQ(cnf_add_clause(s, ar_clause(1u, &rule, (u8[]){0u})), 1u);
+    cnf_vgen_entry(s);
+    s->cpicked[1] = 1u;
+    cnf_backward_demod(s, 1u);
+    cnf_vg_flush(s, s->vgen);
+    CHECK_EQ(s->trace[2].rule, FOL_INF_DEMOD);
+    CHECK_EQ(s->n_split, !sac);
+    CHECK_EQ(s->cpicked[2], !sac);
+    if (!sac && s->n_split == 1u) {
+      CHECK_EQ(s->split_orig[0], 2u);
+      CHECK_EQ(s->n_guards, 1u);
+      cnf_vav_recompute(s);
+      u32 id = cnf_pop_passive(s);
+      CHECK_EQ(id, s->guard_comp[0]);
+      CHECK(id < s->n && s->cguard[id] && kbo_eq(s->clauses[id]->lits[0].atom, pred1(P_P, k(L_a))));
+    }
+    cnf_free(s);
+  }
+
   TEST_BEGIN("fol/vavatar-selection-forward-subsumption");
   for (u8 arm = 0u; arm < 12u; arm++) {
     CnfState *s = cnf_init(64);

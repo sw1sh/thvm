@@ -1269,6 +1269,9 @@ inferences as Vampire 5.0.1 does (`src/fol/vgen.c`):
   Under Discount the selected clause builds backward replacements before
   activation. Its generating conclusions therefore come off the stack
   first. The replacements still get their turns if a split skips generation.
+  With Vampire's AVATAR and `sac=off`, a surviving replacement meets the
+  splitter before entering passive, just like a generating conclusion
+  (`SaturationAlgorithm.cpp:981-985`). With `sac=on` it waits for selection.
   They can simplify backward only when selected (`Saturation/Discount.cpp:25-41`).
   On COL006-5 under `ueq-vamp-cmin`, which runs
   without backward demodulation, the 15th given clause yields

@@ -7553,7 +7553,15 @@ static void cnf_bdem_turn(CnfState *s, u32 new_id, u32 i, FolClause *d, u32 du, 
     return;
   }
   i32 rid = cnf_bdem_store(s, new_id, i, d, du, is_sub, 1u);
-  if (rid < 0 || s->status != ATP_RUNNING || s->discount) {
+  if (rid < 0 || s->status != ATP_RUNNING) {
+    return;
+  }
+  if (s->discount) {
+    // The replacement also meets the splitter at the end of forward
+    // simplification (SaturationAlgorithm.cpp:981-985).
+    if (s->avatar_on && s->vav_on && !s->sac && s->clauses[rid] && cnf_given_split(s, (u32)rid)) {
+      s->cpicked[rid] = 1u;
+    }
     return;
   }
   if (s->clauses[rid] != NULL && !s->cpicked[rid] && !s->cstale[rid] && cnf_is_active(s, (u32)rid)) {
