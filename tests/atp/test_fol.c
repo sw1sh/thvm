@@ -1152,6 +1152,58 @@ static void test_bdem_shared_key(const KboConfig *order) {
   }
 }
 
+static void test_discount_bdem(void) {
+  TEST_BEGIN("fol/vgen-discount-backward-demodulation");
+  Term a = k(L_a), b = k(L_b), x = v(0);
+  Term fa = pred1(L_f, a), fb = pred1(L_f, b);
+  Term rule = pred2(FOL_LAB_EQ, pred1(L_f, x), x);
+  for (u8 cascade = 0u; cascade < 2u; cascade++) {
+    CnfState *s = lma_state(0u);
+    cnf_set_discount(s, 1u);
+    cnf_set_bd(s, 0u);
+    Term target = cascade ? pred2(FOL_LAB_EQ, fb, a) : pred2(P_R, fa, fb);
+    Term other  = pred2(P_R, a, b);
+    Term wait   = pred1(P_Q, fa);
+    CHECK_EQ(cnf_add_active_axiom(s, ar_clause(1u, &target, (u8[]){0u})), 0u);
+    CHECK_EQ(cnf_add_active_axiom(s, ar_clause(1u, &other, (u8[]){0u})), 1u);
+    CHECK_EQ(cnf_add_clause(s, ar_clause(1u, &wait, (u8[]){0u})), 2u);
+    cnf_vgen_entry(s);
+    CHECK_EQ(cnf_add_clause(s, ar_clause(1u, &rule, (u8[]){0u})), 3u);
+    s->cage[0] = 3u;
+    s->cpicked[3] = 1u;
+    CHECK(s->vgen->in_bd[0] && s->vgen->in_bd[1]);
+    CHECK(!s->vgen->in_bd[2] && !s->vgen->in_bd[3]);
+    CHECK(cnf_park(s, 1u));
+    CHECK(!s->vgen->in_bd[1]);
+    cnf_model_changed(s, 1u);
+    CHECK(!s->cpicked[1] && !s->vgen->in_bd[1]);
+    s->cpicked[1] = 1u;
+    CHECK_EQ(cnf_activate_clause(s, 1u), ATP_RUNNING);
+    CHECK(s->vgen->in_bd[1]);
+    cnf_backward_demod(s, 3u);
+    CHECK(!s->clauses[0] && !s->vgen->in_bd[0]);
+    CHECK_EQ(s->vgen->n_pend, 1u);
+    CHECK_EQ(cnf_activate_clause(s, 3u), ATP_RUNNING);
+    CHECK(s->vgen->in_bd[3]);
+    CHECK_EQ(cnf_skip_generation(s), ATP_RUNNING);
+    CHECK_EQ(s->vgen->n_pend, 0u);
+    CHECK_EQ(s->n, 5u);
+    CHECK(s->clauses[1] && s->clauses[2]);
+    if (s->n == 5u && s->clauses[4]) {
+      CHECK(!s->cpicked[4] && !s->vgen->in_bd[4]);
+      CHECK_EQ(s->cage[4], 3u);
+      CHECK_EQ(s->trace[4].parent_b, 0u);
+      Term got = s->clauses[4]->lits[0].atom;
+      if (cascade) {
+        CHECK(kbo_eq(got, pred2(FOL_LAB_EQ, a, b)) || kbo_eq(got, pred2(FOL_LAB_EQ, b, a)));
+      } else {
+        CHECK(kbo_eq(got, pred2(P_R, a, fb)) || kbo_eq(got, pred2(P_R, fa, b)));
+      }
+    }
+    cnf_free(s);
+  }
+}
+
 static void test_lma(void) {
   TEST_BEGIN("fol/vgen-lma-resolution");
   for (u8 on = 0u; on < 2u; on++) {
@@ -4228,6 +4280,7 @@ int main(void) {
 
   test_rewrite_root();
   test_bdem_shared_key(&skbo);
+  test_discount_bdem();
 
   TEST_BEGIN("fol/sat-ueq-dirs-oriented");
   {

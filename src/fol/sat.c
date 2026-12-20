@@ -223,6 +223,7 @@ static u8   cnf_vgen_bdem_queue(CnfState *s, FolClause *d, u32 rule_id, u32 targ
                                 u8 is_sub, u64 mark, u64 gc_snap, u64 kbo_snap);
 static u8   cnf_vgen_bdem(CnfState *s, u32 new_id, u32 dirs);
 static u8   cnf_vg_bd_on(const CnfState *s);
+static void cnf_vgen_bd_active(CnfState *s, u32 id, u8 add);
 static u8   cnf_vgen_subsumed(CnfState *s, const FolClause *c, u32 asum);
 static void cnf_vgen_on_add(CnfState *s, u32 id);
 static void cnf_vgen_on_retire(CnfState *s, u32 id);
@@ -2591,6 +2592,7 @@ static u8 cnf_park_by(CnfState *s, u32 id, u32 by) {
     if (s->n_parked >= s->cap_parked) return 0u;
   }
   s->parked[s->n_parked++] = id;
+  cnf_vgen_bd_active(s, id, 0u);
   s->cstale[id]   = 1u;
   s->cpark_by[id] = by;
   return 1u;
@@ -7322,10 +7324,11 @@ static void cnf_bdem_replace(CnfState *s, u32 new_id, u32 i, FolClause *old, Fol
   // replacement through forward simplification after removing the old
   // target. Use its combined assumptions and keep each rewrite for replay.
   u8 normalize = s->otter_fd == 2u && !s->discount && s->fd_mode < 2u;
+  if ((normalize || s->discount) &&
+      cnf_vgen_bdem_queue(s, d, new_id, i, du, is_sub, mark, gc_snap, kbo_snap)) {
+    return;
+  }
   if (normalize) {
-    if (cnf_vgen_bdem_queue(s, d, new_id, i, du, is_sub, mark, gc_snap, kbo_snap)) {
-      return;
-    }
     (void)cnf_forward_demod(s, &d, du);
     if (g_cnf_late) {
       s->status = ATP_ABORTED;
@@ -7530,7 +7533,7 @@ static void cnf_bdem_turn(CnfState *s, u32 new_id, u32 i, FolClause *d, u32 du, 
     return;
   }
   i32 rid = cnf_bdem_store(s, new_id, i, d, du, is_sub, 1u);
-  if (rid < 0 || s->status != ATP_RUNNING) {
+  if (rid < 0 || s->status != ATP_RUNNING || s->discount) {
     return;
   }
   if (s->clauses[rid] != NULL && !s->cpicked[rid] && !s->cstale[rid] && cnf_is_active(s, (u32)rid)) {
@@ -11325,6 +11328,7 @@ static u8 cnf_known(CnfState *s, const FolClause *c) {
 
 static AtpStatus cnf_activate_clause(CnfState *s, u32 id) {
   cnf_ensure_frozen(s, id);
+  cnf_vgen_bd_active(s, id, 1u);
   if (s->cindexed[id] & 2u) {
     return s->status;
   }
@@ -13003,6 +13007,16 @@ static u8 cnf_given_split(CnfState *s, u32 given_id) {
   return (sp >= 0) ? 1u : 0u;
 }
 
+// A split can skip generation after Discount built backward replacements.
+static AtpStatus cnf_skip_generation(CnfState *s) {
+  if (s->vgen != NULL && s->vgen->n_pend) {
+    cnf_vg_flush(s, s->vgen);
+  }
+  s->step++;
+  cnf_flush_deferred(s);
+  return s->status;
+}
+
 fn AtpStatus cnf_step(CnfState *s) {
   if (s == NULL) return ATP_ABORTED;
   if (s->status != ATP_RUNNING) return s->status;
@@ -13187,16 +13201,12 @@ fn AtpStatus cnf_step(CnfState *s) {
     cnf_backward_demod(s, given_id);
     if (s->status != ATP_RUNNING) return s->status;
     if (s->avatar_on && (s->cstale[given_id] || (!cnf_is_active(s, given_id) && cnf_park(s, given_id)))) {
-      s->step++;
-      cnf_flush_deferred(s);
-      return s->status;
+      return cnf_skip_generation(s);
     }
   }
   if (split_late) {
     if (s->avatar_on && s->sac && cnf_given_split(s, given_id)) {
-      s->step++;
-      cnf_flush_deferred(s);
-      return s->status;
+      return cnf_skip_generation(s);
     }
     cnf_idx_sub_insert(s, given_id);
   }
@@ -13215,9 +13225,7 @@ fn AtpStatus cnf_step(CnfState *s) {
     return s->status;
   }
   if (evaluated_away) {
-    s->step++;
-    cnf_flush_deferred(s);
-    return s->status;
+    return cnf_skip_generation(s);
   }
   if (fol_arith_on()) {
     cnf_arith_theory(s, given_id);

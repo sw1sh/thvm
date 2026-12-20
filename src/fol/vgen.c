@@ -285,6 +285,9 @@ fn void cnf_set_vgen(CnfState *s, u8 on) {
 }
 
 static void cnf_vg_free(CnfVgen *vg) {
+  for (u32 i = 0; i < vg->n_pend; i++) {
+    fol_clause_free(vg->pend[i].c);
+  }
   for (u32 i = 0; i < vg->cap; i++) {
     free(vg->ord[i]);
   }
@@ -526,9 +529,10 @@ static u32 cnf_vg_subterms_of(CnfVgen *vg, Term atom, KboCmp o);
 // of the clauses that simplify, the passive ones too under Otter and LRS
 // (DemodulationSubtermIndex::handleClause, Indexing/TermIndex.cpp:78-116):
 // each literal's terms once, a term before its arguments and the last
-// argument first.  The other loops keep the engine's own index.
+// argument first. Discount uses the active set (Discount.cpp:25-28).
+// Its active-axiom loader still needs the ordinary buckets before entry.
 static u8 cnf_vg_bd_on(const CnfState *s) {
-  return s->otter_fd == 2u && !s->discount && s->bd_mode != 2u;
+  return s->bd_mode != 2u && (s->discount ? s->vgen->entered : s->otter_fd == 2u);
 }
 
 static void cnf_vg_bd_index(CnfState *s, CnfVgen *vg, u32 id, const FolClause *c, u8 add) {
@@ -550,6 +554,16 @@ static void cnf_vg_bd_index(CnfState *s, CnfVgen *vg, u32 id, const FolClause *c
     }
     vg->n_tbuf = base;
   }
+}
+
+static void cnf_vgen_bd_active(CnfState *s, u32 id, u8 add) {
+  CnfVgen *vg = s->vgen;
+  if (vg == NULL || !s->discount || !cnf_vg_bd_on(s) || id >= vg->cap ||
+      vg->in_bd[id] == add || s->clauses[id] == NULL) {
+    return;
+  }
+  cnf_vg_bd_index(s, vg, id, s->clauses[id], add);
+  vg->in_bd[id] = add;
 }
 
 // A retained clause simplifies backward before it joins the clauses that
@@ -598,7 +612,7 @@ static void cnf_vgen_on_add(CnfState *s, u32 id) {
       c->lits[i].atom = cnf_vg_eq_atom(vg, term_ctr_at(at, 0), term_ctr_at(at, 1));
     }
   }
-  if (cnf_vg_bd_on(s) && vg->entered) {
+  if (!s->discount && cnf_vg_bd_on(s) && vg->entered) {
     cnf_vg_bd_enter(s, vg);
     vg->bd_last = id;
   }
@@ -1746,12 +1760,12 @@ static void cnf_vg_emit(CnfState *s, FolClause *r, FolInference rule, u32 pa, u3
                                        .fd = CNF_VG_NO_FD };
 }
 
-// cnf_bdem_try hands over a replacement while the queue runs: 1 when it
-// waits there for its turn.
+// Discount builds replacements before activation. They wait below the
+// given's conclusions on the stack (Discount.cpp:30-41).
 static u8 cnf_vgen_bdem_queue(CnfState *s, FolClause *d, u32 rule_id, u32 target, u32 asum,
                               u8 is_sub, u64 mark, u64 gc_snap, u64 kbo_snap) {
   CnfVgen *vg = s->vgen;
-  if (vg == NULL || !vg->flushing ||
+  if (vg == NULL || (!vg->flushing && !(s->discount && vg->gen)) ||
       !vt_grow((void **)&vg->pend, &vg->cap_pend, vg->n_pend + 1u, sizeof(CnfVgNew))) {
     return 0u;
   }
@@ -2579,6 +2593,15 @@ static u8 cnf_vgen_waiting(const CnfState *s, u32 id) {
 // (cnf_vg_bd_on), unless it waits for its entry turn (hid 2).
 static void cnf_vg_bd_fill(CnfState *s, CnfVgen *vg, const u8 *hid) {
   if (!cnf_vg_bd_on(s)) {
+    return;
+  }
+  if (s->discount) {
+    for (u32 k = 0; k < s->n_active; k++) {
+      u32 id = s->active[k];
+      if (s->cpicked[id] && !s->cstale[id]) {
+        cnf_vgen_bd_active(s, id, 1u);
+      }
+    }
     return;
   }
   for (u32 i = 0; i < s->n; i++) {

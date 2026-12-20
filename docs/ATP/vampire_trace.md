@@ -1264,8 +1264,13 @@ inferences as Vampire 5.0.1 does (`src/fol/vgen.c`):
   next number and the end of the queue, and only the last clause in the
   queue takes all its rewrites at once, since nothing could move before
   them. The backward replacements a retained clause makes take the same
-  way, the last one built first, and a stored replacement simplifies
-  backward in its own turn (`Saturation/Otter.cpp:64-69`). On COL006-5 under `ueq-vamp-cmin`, which runs
+  way, the last one built first. Under Otter and LRS a stored replacement
+  simplifies backward in its own turn (`Saturation/Otter.cpp:64-69`).
+  Under Discount the selected clause builds backward replacements before
+  activation. Its generating conclusions therefore come off the stack
+  first. The replacements still get their turns if a split skips generation.
+  They can simplify backward only when selected (`Saturation/Discount.cpp:25-41`).
+  On COL006-5 under `ueq-vamp-cmin`, which runs
   without backward demodulation, the 15th given clause yields
   `apply(apply(apply(apply(s,s),X0),X2),X1) = ...` and, later, an
   instance of it with `strong_fixed_point` for `X0`, the replacement of
@@ -1303,8 +1308,13 @@ inferences as Vampire 5.0.1 does (`src/fol/vgen.c`):
   moves the terms, though the instances of one literal come back
   apart. A leaf keeps its entries sorted by clause number past six, as
   Vampire's skip list does, so a removal finds its entry by that
-  number. The index holds the passive clauses too under Otter and LRS, and a
-  retained clause enters it only after its own backward rewrites.
+  number. For each target the first admissible instance wins. The step
+  rewrites all occurrences of that term in its literal and leaves other
+  matches for later steps. Under Otter and LRS the index holds passive
+  clauses too, and a retained clause enters after its own backward rewrites.
+  Under Discount only active clauses enter. Parking or retiring a clause
+  removes it, and a parked clause returning to passive waits for activation
+  before it reenters (`tests/atp/test_fol.c`, `fol/vgen-discount-backward-demodulation`).
 - Goal inheritance. A clause a simplification builds is derived from
   the goal when either premise is (`Inference::init2`,
   `Kernel/Inference.cpp:314-330`), so a goal unit that rewrites a
