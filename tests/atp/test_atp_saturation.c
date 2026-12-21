@@ -195,6 +195,43 @@ static void check_lane_vampire_order(void) {
       }
       cnf_free(s);
     }
+    unsetenv("THVM_FOL_VGEN");
+    unsetenv("THVM_FOL_PRC");
+    FofPpCfg cfg;
+    AtpSineOptions sine;
+    if (tptp_cfg_parse("vorder=1,prc=2", &cfg, &sine) ||
+        tptp_cfg_parse("vorder=1,prc=-1", &cfg, &sine)) {
+      bad++;
+    }
+    static const struct {
+      const char *spec;
+      const char *env;
+      u8          expect;
+    } cases[] = {
+      {"vorder=1,prc=1", NULL, 1u},
+      {"vorder=1",       NULL, 0u},
+      {"vorder=1,prc=0", NULL, 0u},
+      {"vorder=1,prc=1", "0",  0u},
+      {"vorder=1",       "1",  1u},
+    };
+    for (size_t i = 0u; i < sizeof cases / sizeof cases[0]; i++) {
+      if (cases[i].env != NULL) {
+        setenv("THVM_FOL_PRC", cases[i].env, 1);
+      } else {
+        unsetenv("THVM_FOL_PRC");
+      }
+      if (!tptp_cfg_parse(cases[i].spec, &cfg, &sine)) {
+        bad++;
+        continue;
+      }
+      CnfState *s = cnf_init(64u);
+      fof_lane_vampire_order(s, &cfg);
+      if (s->vgen == NULL || s->vgen->prc != cases[i].expect) {
+        printf("  FAIL partial redundancy in lane %zu\n", i);
+        bad++;
+      }
+      cnf_free(s);
+    }
     fflush(stdout);
     _exit(bad);
   }

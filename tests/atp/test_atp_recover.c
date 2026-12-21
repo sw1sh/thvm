@@ -270,7 +270,8 @@ static void test_vgen_startup(void) {
   cnf_set_vgen(s, 1u);
   size_t total = stop_fault();
   CHECK(s->vgen != NULL);
-  CHECK_EQ(total, 7u);
+  // State, substitution tree, code tree and seven per-clause arrays.
+  CHECK_EQ(total, 10u);
   CHECK_EQ(live_allocs, total);
   cnf_set_vgen(s, 0u);
   CHECK_EQ(live_allocs, 0u);
@@ -346,16 +347,15 @@ static void test_vgen_scratch(void) {
   hits = cnf_vg_snap(vg, &nh);
   CHECK(hits != NULL && nh == 1u && hits[0].id == 7u);
   free(hits);
-  FolLit lit = {.atom = f(term_new_fvr(0u)), .sign = 0u};
-  FolClause clause = {.lits = &lit, .n_lits = 1u};
+  u32 vars[] = {0u};
   FolSubst sub = {{atom}};
   cnf_vg_ren_reset(vg);
   start_fault(1u);
-  CHECK(!cnf_vg_tuple(vg, &clause, 0u, &sub));
+  CHECK(!cnf_vg_tuple(vg, vars, 1u, 0u, &sub));
   CHECK_EQ(stop_fault(), 2u);
   CHECK_EQ(vg->n_flat, 0u);
   cnf_vg_ren_reset(vg);
-  CHECK(cnf_vg_tuple(vg, &clause, 0u, &sub));
+  CHECK(cnf_vg_tuple(vg, vars, 1u, 0u, &sub));
   CHECK(vg->n_flat > 4u);
   g_fol_loss = saved_loss;
   cnf_free(s);
@@ -367,7 +367,10 @@ static void count_vgen_hit(void *ctx, const VtEnt *entry) {
   (*count)++;
 }
 
-static size_t vgen_tree_attempt(size_t fault) {
+static size_t vgen_tree_attempt(size_t fault, u8 term, u8 siblings) {
+  void (*insert)(FolVt *, VtTree *, Term, VtEnt) = term ? fol_vt_insert_term : fol_vt_insert_lit;
+  void (*unify)(FolVt *, VtTree *, Term, VtHit, void *) = term ? fol_vt_unify_term : fol_vt_unify_lit;
+  void (*erase)(FolVt *, VtTree *, Term, u64, u32, u32, u32) = term ? fol_vt_remove_term : fol_vt_remove_lit;
   FolLoss saved_loss = g_fol_loss;
   Term atom = f(term_new_ctr(3u, NULL, 0u));
   VtTree tree = {VT_NONE, 0u};
@@ -378,22 +381,26 @@ static size_t vgen_tree_attempt(size_t fault) {
     track_allocs = 0;
     return 0u;
   }
+  for (u32 i = 0u; i < siblings; i++) {
+    Term sibling = f(term_new_ctr(4u + i, NULL, 0u));
+    insert(vt, &tree, sibling, (VtEnt){.num = i + 1u, .id = i});
+  }
   start_fault(fault);
-  fol_vt_insert_lit(vt, &tree, atom, (VtEnt){.id = 7u});
+  insert(vt, &tree, atom, (VtEnt){.id = 7u});
   size_t total = stop_fault();
   u32 hits = 0u;
   if (fault == SIZE_MAX) {
     CHECK(!vt->mutation_failed);
-    fol_vt_unify_lit(vt, &tree, atom, count_vgen_hit, &hits);
+    unify(vt, &tree, atom, count_vgen_hit, &hits);
     CHECK_EQ(hits, 1u);
     CHECK_EQ(g_fol_loss.total, saved_loss.total);
   } else {
     CHECK(vt->mutation_failed);
     CHECK_EQ(g_fol_loss.by_reason[FOL_LOST_ALLOC], saved_loss.by_reason[FOL_LOST_ALLOC] + 1u);
     start_fault(SIZE_MAX);
-    fol_vt_unify_lit(vt, &tree, atom, count_vgen_hit, &hits);
-    fol_vt_insert_lit(vt, &tree, atom, (VtEnt){.id = 7u});
-    fol_vt_remove_lit(vt, &tree, atom, 0u, 7u, 0u, 0u);
+    unify(vt, &tree, atom, count_vgen_hit, &hits);
+    insert(vt, &tree, atom, (VtEnt){.id = 7u});
+    erase(vt, &tree, atom, 0u, 7u, 0u, 0u);
     CHECK_EQ(stop_fault(), 0u);
     CHECK_EQ(hits, 0u);
   }
@@ -406,13 +413,71 @@ static size_t vgen_tree_attempt(size_t fault) {
 
 static void test_vgen_tree_refusal(void) {
   TEST_BEGIN("atp recover/VGen tree mutation refusal and cleanup");
-  size_t total = vgen_tree_attempt(SIZE_MAX);
-  CHECK(total > 1u);
-  for (size_t i = 0u; i < total; i++) {
-    CHECK_EQ(vgen_tree_attempt(i), i + 1u);
+  // The fourth distinct top moves the inline children to a sorted array.
+  for (u8 siblings = 0u; siblings <= 3u; siblings += 3u) {
+    for (u8 term = 0u; term < 2u; term++) {
+      size_t total = vgen_tree_attempt(SIZE_MAX, term, siblings);
+      CHECK(total > 1u);
+      for (size_t i = 0u; i < total; i++) {
+        CHECK_EQ(vgen_tree_attempt(i, term, siblings), i + 1u);
+      }
+      CHECK_EQ(vgen_tree_attempt(SIZE_MAX, term, siblings), total);
+      printf("VGen %s tree with %u siblings checked %zu insertion refusal points\n",
+             term ? "term" : "literal", siblings, total);
+    }
   }
-  CHECK_EQ(vgen_tree_attempt(SIZE_MAX), total);
-  printf("VGen tree fixture checked %zu insertion refusal points\n", total);
+}
+
+static size_t split_forecast_attempt(size_t fault) {
+  CnfState *s = cnf_init(16u);
+  CHECK(s != NULL);
+  if (s == NULL) {
+    return 0u;
+  }
+  cnf_set_vq(s, 2u);
+  cnf_set_lrs(s, 1u);
+  s->lrs_joint = 2u;
+  CnfSqCfg sl = {.on = 1u, .layered = 1u};
+  CHECK(cnf_set_split_queues(s, NULL, &sl, NULL));
+  for (u32 i = 0u; i < 6u; i++) {
+    cnf_set_queue_sine(s, (u8)(i & 1u));
+    FolClause *c = fol_clause_new(1u);
+    c->lits[0].atom = f(term_new_ctr(20u + i, NULL, 0u));
+    c->lits[0].sign = 0u;
+    CHECK_EQ(cnf_add_clause(s, c), i);
+  }
+  CHECK(cnf_sq_flush(s));
+  track_allocs = 1;
+  start_fault(fault);
+  cnf_lrs_tick(s, 1u);
+  size_t total = stop_fault();
+  CHECK(cnf_lrs_limited(s) == (fault == SIZE_MAX));
+  if (fault != SIZE_MAX) {
+    CHECK(s->sq->sim.leaf == NULL);
+    CHECK(s->sq->leaf[0].a.order == NULL);
+    CHECK(s->sq->leaf[1].w.order == NULL);
+    cnf_lrs_tick(s, 1u);
+    CHECK(cnf_lrs_limited(s));
+  }
+  CHECK_EQ(s->lrs_dropped, 0u);
+  cnf_set_lrs(s, 0u);
+  fault_free(s->lrs_marks);
+  s->lrs_marks = NULL;
+  s->lrs_marks_cap = 0u;
+  CHECK_EQ(live_allocs, 0u);
+  track_allocs = 0;
+  CHECK_EQ(cnf_pop_passive(s), 0u);
+  cnf_free(s);
+  return total;
+}
+
+static void test_split_forecast_refusal(void) {
+  TEST_BEGIN("atp recover/split forecast leaves the queues usable");
+  size_t total = split_forecast_attempt(SIZE_MAX);
+  CHECK(total > 2u);
+  for (size_t i = 0u; i < total; i++) {
+    CHECK_EQ(split_forecast_attempt(i), i + 1u);
+  }
 }
 
 int main(void) {
@@ -434,6 +499,7 @@ int main(void) {
   test_vgen_startup();
   test_vgen_scratch();
   test_vgen_tree_refusal();
+  test_split_forecast_refusal();
 #ifdef THVM_ATPFT_RULES
   test_growth("atp recover/flatterm scratch growth", grow_scratch);
   test_growth("atp recover/flatterm block growth", grow_blocks);

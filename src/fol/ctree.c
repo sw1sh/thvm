@@ -621,52 +621,60 @@ static u32 fol_ct_next(FolCt *x) {
     goto backtrack;
   }
   for (;;) {
-    {
-      const CtOp *o = &x->op[cur];
-      if (o->alt != CT_NONE && !ct_bt_push(x, tp, o->alt, 0u)) {
-        return CT_NONE;
+    const CtOp *o = &x->op[cur];
+    u32 next = cur + 1u, pos = tp;
+    switch (o->ins) {
+      case CT_FAIL: {
+        goto fail;
       }
-      u8 fail = 0u;
-      switch (o->ins) {
-        case CT_FAIL: {
-          fail = 1u;
-          break;
+      case CT_SUCCESS: {
+        if (o->alt != CT_NONE && !ct_bt_push(x, tp, o->alt, 0u)) {
+          return CT_NONE;
         }
-        case CT_SUCCESS: {
-          x->r_op = cur;
-          x->r_tp = tp;
-          return (u32)o->arg;
-        }
-        case CT_FUN: {
-          fail = x->ft[tp].key != o->arg;
-          tp += fail ? 0u : 1u;
-          break;
-        }
-        case CT_AVAR: {
-          x->bind[(u32)o->arg] = tp;
-          tp += x->ft[tp].size;
-          break;
-        }
-        case CT_CVAR: {
-          fail = !ct_term_eq(x->ft[x->bind[(u32)o->arg]].t, x->ft[tp].t);
-          tp += fail ? 0u : x->ft[tp].size;
-          break;
-        }
-        case CT_SS: {
-          u32 p = x->ft[tp].key == 0u ? CT_NONE : ct_ss_pos(x, (u32)o->arg, x->ft[tp].key, 0u);
-          u32 t = p == CT_NONE ? CT_NONE : x->ss[(u32)o->arg].tgt[p];
-          if (t == CT_NONE) {
-            fail = 1u;
-            break;
-          }
-          cur = t;
-          continue;
-        }
+        x->r_op = cur;
+        x->r_tp = tp;
+        return (u32)o->arg;
       }
-      if (!fail) {
-        cur++;
-        continue;
+      case CT_FUN: {
+        if (x->ft[tp].key != o->arg) {
+          goto fail;
+        }
+        pos++;
+        break;
       }
+      case CT_AVAR: {
+        x->bind[(u32)o->arg] = tp;
+        pos += x->ft[tp].size;
+        break;
+      }
+      case CT_CVAR: {
+        const CtFlat *prior = &x->ft[x->bind[(u32)o->arg]];
+        if (prior->size != x->ft[tp].size || !ct_term_eq(prior->t, x->ft[tp].t)) {
+          goto fail;
+        }
+        pos += x->ft[tp].size;
+        break;
+      }
+      case CT_SS: {
+        u32 p = x->ft[tp].key == 0u ? CT_NONE : ct_ss_pos(x, (u32)o->arg, x->ft[tp].key, 0u);
+        if (p == CT_NONE || (next = x->ss[(u32)o->arg].tgt[p]) == CT_NONE) {
+          goto fail;
+        }
+        break;
+      }
+    }
+    if (o->alt != CT_NONE && !ct_bt_push(x, tp, o->alt, 0u)) {
+      return CT_NONE;
+    }
+    cur = next;
+    tp  = pos;
+    continue;
+  fail:
+    // A failed instruction consumed no input. Try its alternative at
+    // this position without first pushing and popping a choice point.
+    if (o->alt != CT_NONE) {
+      cur = o->alt;
+      continue;
     }
   backtrack:
     if (x->n_bt == 0u) {

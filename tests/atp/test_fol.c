@@ -554,6 +554,77 @@ static void vt_got_hit(void *ctx, const VtEnt *e) {
   }
 }
 
+// Every coordinate takes one of four constants or a shared variable.
+// Queries cross singleton chains, sorted branches and removed leaves.
+static void test_vtree_instance_paths(void) {
+  TEST_BEGIN("fol/vtree-instance-paths");
+  FolVt *vt = (FolVt *)calloc(1, sizeof(FolVt));
+  VtTree tr = {VT_NONE, 0u};
+  u32 pair = 67u;
+  Term a[] = {k(L_a), k(L_b), k(L_c), k(L_d), v(23)};
+  Term keys[25];
+  for (u32 i = 0; i < 25u; i++) {
+    keys[i] = pred2(pair, pred1(L_f, a[i / 5u]), pred1(L_f, a[i % 5u]));
+    fol_vt_insert_term(vt, &tr, keys[i], (VtEnt){.num = i, .id = i});
+  }
+  for (u32 round = 0; round < 2u; round++) {
+    for (u32 q = 0; q < 27u; q++) {
+      Term query = q < 25u ? keys[q] : pred2(pair, v(1), v(q == 25u ? 2 : 1));
+      for (u32 rigid = 0; rigid < 2u; rigid++) {
+        VtGot g = {0};
+        if (rigid) {
+          fol_vt_instances_term(vt, &tr, query, vt_got_hit, &g);
+        } else {
+          fol_vt_unify_term(vt, &tr, query, vt_got_hit, &g);
+        }
+        u32 want = 0u, count = 0u, got = 0u;
+        for (u32 j = 0; j < g.n; j++) {
+          if (g.got[j] < 25u) {
+            got |= 1u << g.got[j];
+          }
+        }
+        for (u32 i = 0; i < 25u; i++) {
+          if (round && i % 3u == 1u) {
+            continue;
+          }
+          u32 x = i / 5u, y = i % 5u;
+          u32 u = q < 25u ? q / 5u : 4u, w = q < 25u ? q % 5u : 4u;
+          int left  = x == u || u == 4u || (!rigid && x == 4u);
+          int right = y == w || w == 4u || (!rigid && y == 4u);
+          int repeat_key = i == 24u && u != w && u != 4u && w != 4u;
+          int repeat_query = (q == 24u || q == 26u) && x != y && (rigid || (x != 4u && y != 4u));
+          if (left && right && !repeat_key && !repeat_query) {
+            want |= 1u << i;
+            count++;
+          }
+        }
+        CHECK_EQ(got, want);
+        CHECK_EQ(g.n, count);
+        CHECK_EQ(vt->n_trail, 0u);
+        CHECK_EQ(vt->inst, 0u);
+      }
+    }
+    if (!round) {
+      for (u32 i = 1u; i < 25u; i += 3u) {
+        fol_vt_remove_term(vt, &tr, keys[i], i, i, 0u, 0u);
+      }
+    }
+  }
+  for (u32 i = 0; i < 25u; i++) {
+    if (i % 3u != 1u) {
+      fol_vt_remove_term(vt, &tr, keys[i], i, i, 0u, 0u);
+    }
+  }
+  CHECK_EQ(tr.root, VT_NONE);
+  for (u32 i = 0; i < 25u; i++) {
+    fol_vt_insert_term(vt, &tr, keys[24u - i], (VtEnt){.num = i, .id = i});
+  }
+  VtGot g = {0};
+  fol_vt_instances_term(vt, &tr, pred2(pair, v(1), v(1)), vt_got_hit, &g);
+  CHECK_EQ(g.n, 5u);
+  fol_vt_free(vt);
+}
+
 // The ordering record of a rule answers as thvm_kbo does on the built instances.
 static void test_ordering_record(void) {
   TEST_BEGIN("fol/ordering-record");
@@ -931,6 +1002,24 @@ static void test_ctree(void) {
   CHECK(!x->oom);
   fol_ct_free(x);
 
+  TEST_BEGIN("fol/code-tree-immediate-alternative");
+  x = (FolCt *)calloc(1u, sizeof(FolCt));
+  x->entry = CT_NONE;
+  // A mismatch on the root can take its alternative without a frame.
+  CHECK(fol_ct_insert(x, pred1(L_d, a), 0u));
+  CHECK(fol_ct_insert(x, pred1(L_f, pred1(L_c, b)), 1u));
+  CHECK_EQ(ct_walk(x, pred1(L_f, pred1(L_c, b)), got, 32u), 1u);
+  CHECK_EQ(got[0], 1u);
+  CHECK_EQ(x->cap_bt, 0u);
+  // A successful root still has to save the variable alternative at
+  // its next instruction. Resume it after both a hit and a later miss.
+  CHECK(fol_ct_insert(x, pred1(L_f, v(1)), 2u));
+  CHECK_EQ(ct_walk(x, pred1(L_f, pred1(L_c, b)), got, 32u), 2u);
+  CHECK(got[0] == 1u && got[1] == 2u);
+  CHECK_EQ(ct_walk(x, pred1(L_f, pred1(L_c, a)), got, 32u), 1u);
+  CHECK_EQ(got[0], 2u);
+  fol_ct_free(x);
+
   TEST_BEGIN("fol/code-tree-bindings");
   x = (FolCt *)calloc(1, sizeof(FolCt));
   x->entry = CT_NONE;
@@ -1090,6 +1179,119 @@ static void dt_insert_all(FolDt *d, Term t, u32 id) {
   for (u32 i = 0u; i < term_ctr_n(t); i++) {
     dt_insert_all(d, term_ctr_at(t, i), id);
   }
+}
+
+static u8 dt_stop_at(void *ctx, u32 id) {
+  return id == *(const u32 *)ctx;
+}
+
+static void test_discrimination_tree_order(void) {
+  TEST_BEGIN("fol/discrimination-tree-order");
+  const u32 pair = 15u;
+  Term x = v(0), y = v(1), z = v(2), a = k(L_a), b = k(L_b);
+  Term aa = pred2(pair, a, a), ab = pred2(pair, a, b), ba = pred2(pair, b, a);
+  Term xy = pred2(pair, x, y), yx = pred2(pair, y, x), xx = pred2(pair, x, x);
+  Term both = pred2(pair, aa, aa), mixed = pred2(pair, ab, ba);
+  Term patterns[] = {xy, xx, pred2(pair, xy, z), pred2(pair, xx, z),
+                     pred2(pair, xy, xy), pred2(pair, xy, yx), both};
+  FolDt d = {.numbered = 1u};
+  for (u32 i = 0u; i < sizeof patterns / sizeof patterns[0]; i++) {
+    CHECK(fol_dt_insert(&d, patterns[i], i));
+  }
+  u32 all[] = {1u, 0u, 3u, 2u, 5u, 4u, 6u};
+  u32 some[] = {0u, 2u, 5u};
+  u32 stop = 3u;
+  for (u32 pass = 0u; pass < 3u; pass++) {
+    CHECK(fol_dt_begin(&d, 7u));
+    if (pass == 0u) {
+      d.visit = dt_stop_at;
+      d.vctx  = &stop;
+    }
+    fol_dt_generals(&d, pass == 1u ? mixed : both, 0u);
+    u32 count = pass == 2u ? 7u : 3u;
+    CHECK_EQ(d.n_hits, count);
+    CHECK_EQ(d.stop, pass == 0u);
+    for (u32 j = 0u; j < count && j < d.n_hits; j++) {
+      CHECK_EQ(d.hits[j], pass == 1u ? some[j] : all[j]);
+    }
+    fol_dt_end(&d);
+  }
+  // An oversized application under a wildcard sibling still visits
+  // every entry of the cut subtree, even with unmatched arguments.
+  Term many[FOL_DT_ARGS + 1u];
+  for (u32 i = 0u; i <= FOL_DT_ARGS; i++) {
+    many[i] = a;
+  }
+  Term wide = term_new_ctr(L_f, many, FOL_DT_ARGS + 1u);
+  CHECK(fol_dt_insert(&d, pred2(pair, wide, a), 7u));
+  CHECK(fol_dt_begin(&d, 8u));
+  fol_dt_generals(&d, pred2(pair, wide, b), 0u);
+  CHECK_EQ(d.n_hits, 2u);
+  if (d.n_hits == 2u) {
+    CHECK_EQ(d.hits[0], 0u);
+    CHECK_EQ(d.hits[1], 7u);
+  }
+  fol_dt_end(&d);
+  fol_dt_free(&d);
+
+  // A wildcard skips the whole left arm while an exact edge consumes
+  // its first child. Both paths must retain the final right sibling.
+  Term args[FOL_DT_ARGS];
+  for (u32 j = 0u; j < FOL_DT_ARGS; j++) {
+    args[j] = j == 0u ? ab : b;
+  }
+  Term full = term_new_ctr(L_f, args, FOL_DT_ARGS);
+  args[FOL_DT_ARGS - 1u] = x;
+  Term pat = term_new_ctr(L_f, args, FOL_DT_ARGS);
+  FolDt tails = {.numbered = 1u};
+  CHECK(fol_dt_insert(&tails, pred2(pair, x, b), 0u));
+  CHECK(fol_dt_insert(&tails, pred2(pair, pat, x), 1u));
+  CHECK(fol_dt_insert(&tails, pred2(pair, full, a), 2u));
+  CHECK(fol_dt_insert(&tails, pred2(pair, full, b), 3u));
+  for (u32 j = 0u; j < 4u; j++) {
+    Term rhs = j < 2u ? b : a;
+    Term query = (j & 1u) ? pred2(pair, rhs, full) : pred2(pair, full, rhs);
+    CHECK(fol_dt_begin(&tails, 4u));
+    fol_dt_generals(&tails, query, j & 1u);
+    CHECK_EQ(tails.n_hits, j < 2u ? 3u : 1u);
+    if (j < 2u && tails.n_hits == 3u) {
+      CHECK_EQ(tails.hits[0], 0u);
+      CHECK_EQ(tails.hits[1], 1u);
+      CHECK_EQ(tails.hits[2], 3u);
+    } else if (tails.n_hits == 1u) {
+      CHECK_EQ(tails.hits[0], 2u);
+    }
+    fol_dt_end(&tails);
+  }
+  fol_dt_free(&tails);
+
+  // Many narrow branches need no hash slots. Promote the children of
+  // a node together when the ninth constructor arrives.
+  FolDt index = {.numbered = 1u};
+  u32 fan = FOL_DT_SCAN + 1u;
+  for (u32 j = 0u; j < fan; j++) {
+    for (u32 i = 0u; i < 6u; i++) {
+      Term p = pred2(pair, k(30u + i), k(40u + j));
+      CHECK(fol_dt_insert(&index, p, fan * i + j));
+    }
+    if (j + 1u == FOL_DT_SCAN) {
+      CHECK_EQ(index.cap_hash, 0u);
+    }
+  }
+  CHECK_EQ(index.n_hash, 6u * fan);
+  for (u32 i = 0u; i < 6u; i++) {
+    for (u32 j = 0u; j <= fan; j++) {
+      Term p = pred2(pair, k(30u + i), k(40u + j));
+      CHECK(fol_dt_begin(&index, 6u * fan));
+      fol_dt_generals(&index, p, 0u);
+      CHECK_EQ(index.n_hits, j < fan);
+      if (index.n_hits == 1u) {
+        CHECK_EQ(index.hits[0], fan * i + j);
+      }
+      fol_dt_end(&index);
+    }
+  }
+  fol_dt_free(&index);
 }
 
 static void test_discrimination_tree(void) {
@@ -1453,6 +1655,77 @@ static void test_discount_bdem(void) {
   }
 }
 
+static void test_vgen_prc_variables(void) {
+  TEST_BEGIN("fol/vgen-partial-redundancy-variables");
+  for (u32 bank = 0u; bank < 2u; bank++) {
+    CnfState *s  = lma_state(0u);
+    CnfVgen  *vg = s->vgen;
+    vg->prc = 1u;
+    lma_add(s, (FolLit[]){{pred2(P_P, v(0u), pred2(L_f, v(1u), v(2u))), 1u}}, 1u);
+    FolLit lit = {pred2(P_P, v(0u), v(2u)), 1u};
+    FolClause sparse = {.lits = &lit, .n_lits = 1u};
+    FolLit other = {pred1(P_Q, k(L_a)), 0u};
+    FolClause from = {.lits = &other, .n_lits = 1u};
+    FolSubst sb = {{0}};
+    u32 off = bank ? CNF_VG_OFF : 0u;
+    cnf_vg_ren_reset(vg);
+    cnf_vg_pr_insert(vg, 0u, s->clauses[0], off, &sb, &from, 0u);
+    // ConstraintIndex visits slots 1 (X2), 2 (X0) and 3 (X1).
+    CHECK_EQ(vg->ren[off + 2u], 0u);
+    CHECK_EQ(vg->ren[off], 1u);
+    CHECK_EQ(vg->ren[off + 1u], 2u);
+    cnf_vg_ren_reset(vg);
+    cnf_vg_pr_insert(vg, 1u, &sparse, off, &sb, &from, 0u);
+    CHECK_EQ(vg->n_out, 2u);
+    CHECK_EQ(vg->ren[off + 2u], 0u);
+    CHECK_EQ(vg->ren[off], 1u);
+    CHECK_EQ(vg->ren[off + 1u], ~0u);
+    cnf_vg_ren_reset(vg);
+    sb.bindings[off + 2u] = pred1(L_f, v(off));
+    CHECK(cnf_vg_pr_blocked(vg, 1u, off, &sb));
+    CHECK_EQ(vg->n_out, 1u);
+    cnf_free(s);
+  }
+}
+
+static void test_vgen_prc_guard(void) {
+  TEST_BEGIN("fol/vgen-partial-redundancy-guards");
+  for (u32 sup = 0u; sup < 2u; sup++) {
+    for (u32 guard = 0u; guard < 3u; guard++) {
+      CnfState *s = lma_state(0u);
+      s->vgen->prc = 1u;
+      Term a = k(L_a), x = v(0u), fx = pred1(L_f, x), fa = pred1(L_f, a);
+      if (sup) {
+        lma_add(s, (FolLit[]){{pred1(P_P, fx), 0u}}, 1u);
+        lma_add(s, (FolLit[]){{pred2(FOL_LAB_EQ, fa, a), 0u}}, 1u);
+      } else {
+        lma_add(s, (FolLit[]){{pred1(P_P, x), 1u}, {pred1(P_Q, v(1u)), 1u}}, 2u);
+        lma_add(s, (FolLit[]){{pred1(P_P, a), 0u}}, 1u);
+      }
+      cnf_set_avatar(s, 1u);
+      if (guard) {
+        u32 g = cnf_guard_alloc(s, 1u);
+        s->cassume[guard - 1u] = cnf_aset_intern(s, &g, 1u);
+      }
+      if (sup) {
+        Term eq = s->clauses[1]->lits[0].atom;
+        u32 es  = kbo_eq(term_ctr_at(eq, 0u), fa) ? 0u : 1u;
+        cnf_vg_perform(s, s->vgen, 0u, s->clauses[0], 0u, fx, 1u, s->clauses[1], 0u, es, 1u);
+      } else {
+        cnf_vg_resolution(s, s->vgen, 0u, s->clauses[0]);
+      }
+      // A conditional side premise cannot make this instance
+      // permanently redundant once its branch closes.
+      u8 recorded = s->vgen->pr != NULL && s->vgen->pr[0] != NULL;
+      if (recorded != (guard != 2u)) {
+        printf("  partial redundancy with superposition %u guard %u\n", sup, guard);
+      }
+      CHECK_EQ(recorded, guard != 2u);
+      cnf_free(s);
+    }
+  }
+}
+
 static void test_lma(void) {
   TEST_BEGIN("fol/vgen-lma-resolution");
   for (u8 on = 0u; on < 2u; on++) {
@@ -1599,6 +1872,31 @@ static void test_lma(void) {
     CHECK_EQ(s->n, on ? 2u : 3u);
     cnf_free(s);
   }
+}
+
+static CnfState *lrs_split_state(u8 layered, u8 nested) {
+  CnfState *s = cnf_init(64);
+  cnf_set_vq(s, 2u);
+  cnf_set_awr(s, 1u, 3u);
+  cnf_set_lrs(s, 1u);
+  s->lrs_joint = 2u;
+  s->lrs_admission = 1u;
+  CnfSqCfg sl = {.on = 1u, .layered = layered ? 1u : 2u, .ncut = 2u,
+                 .cut = {1, 3}, .nratio = 3u, .ratio = {2, 1, 3}};
+  CnfSqCfg pl = {.on = 1u};
+  CHECK(cnf_set_split_queues(s, nested ? &pl : NULL, &sl, NULL));
+  for (u32 i = 0u; i < 19u; i++) {
+    cnf_set_queue_sine(s, (u8)((i * 3u) % 7u));
+    cnf_set_input_age(s, (i * 7u) % 11u);
+    FolClause *c = fol_clause_new(1u);
+    c->lits[0] = (FolLit){.atom = pred1(P_P, k(100u + i)), .sign = i & 1u};
+    CHECK_EQ(cnf_add_clause(s, c), (i32)i);
+    s->cpri[i] = 1u + (i * 13u) % 19u;
+  }
+  CHECK(cnf_sq_flush(s));
+  s->cstale[3] = 1u;
+  s->cstale[11] = 1u;
+  return s;
 }
 
 int main(void) {
@@ -5677,6 +5975,204 @@ int main(void) {
     cnf_free(s);
   }
 
+  TEST_BEGIN("fol/sat-lrs-split-coverage");
+  for (u8 layered = 0u; layered < 2u; layered++) {
+    for (u8 nested = 0u; nested < 2u; nested++) {
+      CnfState *s = lrs_split_state(layered, nested);
+      CnfState *r = lrs_split_state(layered, nested);
+      CHECK_EQ(cnf_pop_passive(s), cnf_pop_passive(r));
+      cnf_lrs_tick(s, 3u);
+      CHECK(cnf_lrs_limited(s));
+      CHECK_EQ(s->lrs_dropped, 0u);
+      // Compare every forecast with real picks in r. A picked clause
+      // still counts as a raw iterator successor in Vampire's simulation.
+      for (u32 n = 0u; n <= 16u; n++) {
+        cnf_lrs_tick(s, n);
+        for (u32 j = 0u; j < s->sq->span[0]; j++) {
+          const CnfSqLeaf *f = &s->sq->leaf[j];
+          const CnfSqLeaf *g = &r->sq->leaf[j];
+          for (u8 age = 0u; age < 2u; age++) {
+            CnfSqLess less = age ? cnf_sq_age_less : cnf_sq_weight_less;
+            const CnfSqHeap *heap = age ? &g->a : &g->w;
+            u32 best = ~0u;
+            for (u32 i = 0; i < heap->n; i++) {
+              u32 id = heap->h[i];
+              if (cnf_lrs_live(r, id) && (best == ~0u || less(r, id, best))) {
+                best = id;
+              }
+            }
+            u8 more = 0u;
+            heap = age ? &f->a : &f->w;
+            for (u32 i = 0; best != ~0u && i < heap->n; i++) {
+              u32 id = heap->h[i];
+              if (cnf_lrs_live(s, id) && less(s, best, id)) {
+                more = 1u;
+              }
+            }
+            if (age) {
+              CHECK_EQ(f->limits.age, more ? s->cage[best] : ~0u);
+              CHECK_EQ(f->limits.age_weight, more ? s->cpri[best] : ~0u);
+            } else {
+              CHECK_EQ(f->limits.weight, more ? s->cpri[best] : ~0u);
+            }
+          }
+        }
+        if (n < 16u) {
+          CHECK(cnf_pop_passive(r) != ~0u);
+        }
+      }
+      cnf_free(r);
+      r = lrs_split_state(layered, nested);
+      CHECK(cnf_pop_passive(r) != ~0u);
+      s->lrs_weight_only = 1u;
+      cnf_lrs_tick(s, 0u);
+      CHECK(cnf_lrs_limited(s));
+      for (u32 j = 0u; j < s->sq->span[0]; j++) {
+        const CnfSqLeaf *f = &s->sq->leaf[j];
+        if (f->limits.weight != ~0u) {
+          CHECK_EQ(f->limits.age, 0u);
+          CHECK_EQ(f->limits.age_weight, 0u);
+        }
+      }
+      cnf_lrs_tick(s, ~0u);
+      CHECK(!cnf_lrs_limited(s));
+      // Compare incremental updates with a fresh forecast after real
+      // picks, lazy removals and new entries in both orders.
+      s->lrs_weight_only = 0u;
+      for (u32 j = 0u; j < 4u; j++) {
+        CHECK_EQ(cnf_pop_passive(s), cnf_pop_passive(r));
+        for (u32 side = 0u; side < 2u; side++) {
+          CnfState *t = side ? r : s;
+          cnf_set_queue_sine(t, (u8)(2u * j));
+          cnf_set_input_age(t, 3u - j);
+          FolClause *c = fol_clause_new(1u);
+          c->lits[0] = (FolLit){.atom = pred1(P_Q, k(130u + j)), .sign = j & 1u};
+          CHECK_EQ(cnf_add_clause(t, c), 19u + j);
+        }
+        cnf_lrs_tick(s, j + 1u);
+      }
+      cnf_lrs_tick(r, 4u);
+      for (u32 j = 0u; j < s->sq->span[0]; j++) {
+        CnfLrsLimits a = s->sq->leaf[j].limits;
+        CnfLrsLimits b = r->sq->leaf[j].limits;
+        CHECK_EQ(a.age, b.age);
+        CHECK_EQ(a.age_weight, b.age_weight);
+        CHECK_EQ(a.weight, b.weight);
+      }
+      // Forecasting must preserve all balances and both real heaps.
+      for (u32 i = 0u; i < 16u; i++) {
+        CHECK_EQ(cnf_pop_passive(s), cnf_pop_passive(r));
+      }
+      cnf_free(r);
+      cnf_free(s);
+    }
+  }
+
+  TEST_BEGIN("fol/sat-lrs-split-admission");
+  {
+    // The ground resolvent P(f(a)) has age 6 and selection weight 30.
+    // A layered queue accepts a clause when any eligible leaf accepts it.
+    static const struct {
+      u8 layered, left, right, drop;
+      u32 near_cap, far_cap;
+    } cases[] = {
+      {1u, 0u, 5u, 0u, 29u, 30u},
+      {1u, 5u, 0u, 0u, 30u, 29u},
+      {1u, 0u, 5u, 1u, 29u, 29u},
+      {1u, 5u, 5u, 1u, 30u, 29u},
+      {0u, 0u, 5u, 1u, 29u, 30u},
+      {0u, 5u, 5u, 0u, 29u, 30u},
+    };
+    for (u32 j = 0u; j < sizeof cases / sizeof cases[0]; j++) {
+      CnfState *s = cnf_init(64);
+      cnf_set_vq(s, 2u);
+      cnf_set_nwc10(s, 10u);
+      cnf_set_lrs(s, 1u);
+      s->lrs_joint = 2u;
+      s->lrs_admission = 1u;
+      CnfSqCfg sl = {.on = 1u, .layered = cases[j].layered ? 1u : 2u};
+      CHECK(cnf_set_split_queues(s, NULL, &sl, NULL));
+      cnf_set_queue_sine(s, cases[j].left);
+      cnf_set_input_age(s, 5u);
+      FolClause *a = ar_clause(2u, (Term[]){pred1(P_Q, v(0)), pred1(P_P, pred1(L_f, v(0)))},
+                               (u8[]){1u, 0u});
+      CHECK_EQ(cnf_add_clause(s, a), 0u);
+      cnf_set_queue_sine(s, cases[j].right);
+      cnf_set_input_age(s, 0u);
+      FolClause *b = ar_clause(1u, (Term[]){pred1(P_Q, k(L_a))}, (u8[]){0u});
+      CHECK_EQ(cnf_add_clause(s, b), 1u);
+      s->sq->leaf[0].limits = (CnfLrsLimits){5u, 100u, cases[j].near_cap, 0u};
+      s->sq->leaf[1].limits = (CnfLrsLimits){5u, 100u, cases[j].far_cap, 0u};
+      s->sq->lrs_active = 1u;
+      cnf_consider(s, fol_resolve(a, 0u, b, 0u), FOL_INF_RESOLVE, 0u, 1u);
+      CHECK_EQ(s->lrs_admission_dropped, cases[j].drop);
+      CHECK_EQ(s->lrs_dropped, cases[j].drop);
+      CHECK_EQ(s->n, 3u - cases[j].drop);
+      if (s->n == 3u) {
+        CHECK_EQ(s->cpri[2], 30u);
+        CHECK_EQ(s->cage[2], 6u);
+        CHECK_EQ(s->sq->sine[2], cases[j].left < cases[j].right ? cases[j].left : cases[j].right);
+      }
+      cnf_set_avatar(s, 1u);
+      CHECK_EQ(cnf_guard_alloc(s, 1u), 0u);
+      CHECK(!cnf_lrs_limited(s));
+      cnf_free(s);
+    }
+  }
+
+  TEST_BEGIN("fol/sat-lrs-split-superposition");
+  for (u8 far = 0u; far < 2u; far++) {
+    CnfState *s = lma_state(0u);
+    cnf_set_lrs(s, 1u);
+    s->lrs_joint = 2u;
+    s->lrs_admission = 1u;
+    CnfSqCfg sl = {.on = 1u, .layered = 1u};
+    CHECK(cnf_set_split_queues(s, NULL, &sl, NULL));
+    Term a = k(L_a), fx = pred1(L_f, v(0u)), fa = pred1(L_f, a);
+    cnf_set_queue_sine(s, far ? 5u : 0u);
+    lma_add(s, (FolLit[]){{pred1(P_P, fx), 0u}}, 1u);
+    cnf_set_queue_sine(s, 5u);
+    lma_add(s, (FolLit[]){{pred2(FOL_LAB_EQ, fa, a), 0u}}, 1u);
+    s->sq->leaf[0].limits = (CnfLrsLimits){~0u, ~0u, ~0u, 0u};
+    s->sq->leaf[1].limits = (CnfLrsLimits){0u, 0u, 0u, 0u};
+    s->sq->lrs_active = 1u;
+    Term eq = s->clauses[1]->lits[0].atom;
+    u32 es = kbo_eq(term_ctr_at(eq, 0u), fa) ? 0u : 1u;
+    cnf_vg_perform(s, s->vgen, 0u, s->clauses[0], 0u, fx, 1u, s->clauses[1], 0u, es, 1u);
+    CHECK_EQ(s->lrs_dropped, far);
+    CHECK_EQ(s->lrs_admission_dropped, 0u);
+    cnf_free(s);
+  }
+
+  TEST_BEGIN("fol/sat-lrs-last-superposition-weight");
+  for (u32 limit = 6u; limit <= 7u; limit++) {
+    // Matching f(X) to f(a) also turns the other argument into a
+    // redex. The lower bound is six symbols, but the result has seven.
+    CnfState *s = lma_state(0u);
+    KboConfig order = *s->cnf_kbo;
+    u32 weights[16];
+    memcpy(weights, order.weights, sizeof weights);
+    weights[L_f] = 4u;
+    order.weights = weights;
+    cnf_set_kbo(s, &order);
+    cnf_set_lrs(s, 1u);
+    s->lrs_joint = 2u;
+    s->lrs_admission = 1u;
+    Term a = k(L_a), fx = pred1(L_f, v(0u)), fa = pred1(L_f, a);
+    Term gaa = pred2(L_d, a, a);
+    lma_add(s, (FolLit[]){{pred2(P_R, fx, fa), 0u}}, 1u);
+    lma_add(s, (FolLit[]){{pred2(FOL_LAB_EQ, fa, gaa), 0u}}, 1u);
+    s->lrs_age_cap = s->lrs_age_weight_cap = 0u;
+    s->lrs_wcap = cnf_vq_wcs(s, limit, 0u);
+    Term eq = s->clauses[1]->lits[0].atom;
+    u32 es = kbo_eq(term_ctr_at(eq, 0u), fa) ? 0u : 1u;
+    cnf_vg_perform(s, s->vgen, 0u, s->clauses[0], 0u, fx, 1u, s->clauses[1], 0u, es, 1u);
+    CHECK_EQ(s->lrs_dropped, limit == 6u);
+    CHECK_EQ(s->lrs_admission_dropped, 0u);
+    CHECK_EQ(s->vgen->n_pend, limit == 7u);
+    cnf_free(s);
+  }
+
   TEST_BEGIN("fol/sat-lrs-normalized-child-admission");
   {
     static const struct {
@@ -7438,9 +7934,13 @@ int main(void) {
     fol_vt_free(vt);
   }
 
+  test_vtree_instance_paths();
   test_term_feature_mask();
   test_discrimination_tree();
+  test_discrimination_tree_order();
   test_ordering_record();
+  test_vgen_prc_variables();
+  test_vgen_prc_guard();
   test_lma();
   test_context_subsumption();
   test_fgj();

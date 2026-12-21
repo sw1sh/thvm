@@ -9,7 +9,9 @@
 #     ueq-vamp-ott-arity LAT164-1, ueq-vamp-ott-avsq ROB005-1,
 #     ueq-v25-39 (entry 39 of Vampire's 2025 schedule) ANA133-1, ueq-v25-01
 #     (erd=off, which reloads the problem without equality resolution)
-#     GRP770-1 and ueq-v25-21 (its own clausifier settings) RNG025-5;
+#     GRP770-1 and ueq-v25-21 (its own clausifier settings) RNG025-5.
+#     Entries 40 and 41 use partial redundancy with separate SInE queues.
+#     Entries 42 and 43 run limited resource search over the joint split;
 #   in the portfolio, a clausal strategy proves ANA133-1, COL037-1,
 #     COL042-10 and COL006-5. A short run of entry 39 proves PUZ164-1
 #     before the long searches. atp_inproc_fmb_slots.sh checks the
@@ -50,7 +52,15 @@ ueq-vamp-ott-avsq ROB005-1
 ueq-v25-39 ANA133-1
 ueq-v25-01 GRP770-1
 ueq-v25-21 RNG025-5
+ueq-v25-40 LAT076-1
+ueq-v25-41 LAT140-1
+ueq-v25-42 RNG027-8
+ueq-v25-43 GRP196-1
 EOF
+
+for lane in ueq-v25-42 ueq-v25-43; do
+  grep -Fq "clausal LRS $lane: weight_only=0 retroactive=0 admission=1 vq=1" "$stage/$lane.trace"
+done
 
 # Entry 21 introduces the two associative patterns before the goal closes.
 THVM_FOL_TRACE_NEW=1 timeout 15 "$solver" --ueq-lane=ueq-v25-21 --wall=5 \

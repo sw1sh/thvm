@@ -29,12 +29,11 @@ typedef struct {
   u32 sym;     // constructor label, or FOL_DT_VAR
   u32 arity;
   u32 parent;
-  u32 child;   // first child
-  u32 next;    // next sibling
+  u32 child;   // first child under a constructor
+  u32 next;    // next sibling of the same kind
   u32 ents;    // newest entry of the terms that end or are cut here
   u32 wild;    // the first child under a variable
-  u32 vnext;   // the next child of the parent under a variable
-  u32 nkid;
+  u32 nkid;    // constructor children
 } FolDtNode;
 
 typedef struct {
@@ -50,7 +49,7 @@ typedef struct FolDt {
   FolDtNode *nodes;
   u32        n_nodes, cap_nodes;
   u32       *hash;     // (parent, sym, arity) -> node, open addressing
-  u32        cap_hash;
+  u32        n_hash, cap_hash;
   FolDtEnt  *ents;
   u32        n_ents, cap_ents;
   u32       *stamp;    // per clause: the query that marked it
@@ -64,7 +63,6 @@ typedef struct FolDt {
   void      *vctx;
   u8         stop;     // the visitor ended the walk
   u8         numbered; // variables are numbered (set before the first insertion)
-  u32        bound;    // generalization walk: the numbered variables bound
   Term       bnd[FOL_DT_DEPTH];
 } FolDt;
 
@@ -145,31 +143,52 @@ fn u32 fol_dt_slot(const FolDt *d, u32 parent, u32 sym, u32 arity) {
   }
 }
 
-fn u8 fol_dt_rehash(FolDt *d, u32 cap) {
-  u32 *h = (u32 *)malloc((size_t)cap * sizeof(u32));
-  if (h == NULL) {
-    return 0u;
+#define FOL_DT_SCAN 8u
+
+// Only high-degree constructor lists need a hash table. Reserve the
+// whole list before linking the first child that takes it over the cut.
+fn u8 fol_dt_hash_reserve(FolDt *d, u32 parent) {
+  u32 n = d->nodes[parent].nkid;
+  if (n < FOL_DT_SCAN) {
+    return 1u;
   }
-  free(d->hash);
-  d->hash     = h;
-  d->cap_hash = cap;
-  memset(h, 0xFF, (size_t)cap * sizeof(u32));
-  for (u32 c = 1u; c < d->n_nodes; c++) {
-    const FolDtNode *nd = &d->nodes[c];
-    h[fol_dt_slot(d, nd->parent, nd->sym, nd->arity)] = c;
+  u32 count = d->n_hash + (n == FOL_DT_SCAN ? n + 1u : 1u);
+  if (count > d->cap_hash / 2u) {
+    u32 cap = d->cap_hash ? d->cap_hash * 2u : 64u;
+    u32 *h  = (u32 *)malloc((size_t)cap * sizeof(u32));
+    if (h == NULL) {
+      return 0u;
+    }
+    u32 *old = d->hash;
+    u32 size = d->cap_hash;
+    d->hash = h;
+    d->cap_hash = cap;
+    memset(h, 0xFF, (size_t)cap * sizeof(u32));
+    for (u32 i = 0u; i < size; i++) {
+      u32 c = old[i];
+      if (c != FOL_DT_NONE) {
+        const FolDtNode *nd = &d->nodes[c];
+        h[fol_dt_slot(d, nd->parent, nd->sym, nd->arity)] = c;
+      }
+    }
+    free(old);
   }
+  if (n == FOL_DT_SCAN) {
+    for (u32 c = d->nodes[parent].child; c != FOL_DT_NONE; c = d->nodes[c].next) {
+      const FolDtNode *nd = &d->nodes[c];
+      d->hash[fol_dt_slot(d, parent, nd->sym, nd->arity)] = c;
+    }
+  }
+  d->n_hash = count;
   return 1u;
 }
-
-// A few children are scanned: a probe of the large table misses the cache.
-#define FOL_DT_SCAN 8u
 
 fn u32 fol_dt_child(const FolDt *d, u32 node, u32 sym, u32 arity) {
   const FolDtNode *nd = &d->nodes[node];
   if (sym >= FOL_DT_NVAR) {
     u32 c = nd->wild;
     while (c != FOL_DT_NONE && d->nodes[c].sym != sym) {
-      c = d->nodes[c].vnext;
+      c = d->nodes[c].next;
     }
     return c;
   }
@@ -201,7 +220,7 @@ fn u32 fol_dt_node(FolDt *d, u32 parent, u32 sym, u32 arity) {
     d->nodes     = (FolDtNode *)p;
     d->cap_nodes = nc;
   }
-  if ((d->n_nodes + 1u) * 2u > d->cap_hash && !fol_dt_rehash(d, d->cap_hash ? d->cap_hash * 2u : 2048u)) {
+  if (parent != FOL_DT_NONE && sym < FOL_DT_NVAR && !fol_dt_hash_reserve(d, parent)) {
     return FOL_DT_NONE;
   }
   u32        c  = d->n_nodes++;
@@ -213,17 +232,18 @@ fn u32 fol_dt_node(FolDt *d, u32 parent, u32 sym, u32 arity) {
   nd->next   = FOL_DT_NONE;
   nd->ents   = FOL_DT_NONE;
   nd->wild   = FOL_DT_NONE;
-  nd->vnext  = FOL_DT_NONE;
   nd->nkid   = 0u;
   if (parent != FOL_DT_NONE) {
-    nd->next                = d->nodes[parent].child;
-    d->nodes[parent].child  = c;
-    d->nodes[parent].nkid++;
     if (sym >= FOL_DT_NVAR) {
-      nd->vnext             = d->nodes[parent].wild;
+      nd->next              = d->nodes[parent].wild;
       d->nodes[parent].wild = c;
+    } else {
+      nd->next               = d->nodes[parent].child;
+      d->nodes[parent].child = c;
+      if (++d->nodes[parent].nkid > FOL_DT_SCAN) {
+        d->hash[fol_dt_slot(d, parent, sym, arity)] = c;
+      }
     }
-    d->hash[fol_dt_slot(d, parent, sym, arity)] = c;
   }
   return c;
 }
@@ -277,6 +297,15 @@ fn void fol_dt_mark(FolDt *d, u32 node, u8 dir) {
 
 static void fol_dt_walk(FolDt *d, u32 node, u32 depth, const FolDtSym *pat, u32 n, u32 at, u8 dir);
 
+// Each sibling list runs newest first. Merge by node number only when
+// skipping a variable or a wide application requires both lists.
+fn u32 fol_dt_take_child(const FolDt *d, u32 *fun, u32 *wild) {
+  u32 *p = *wild == FOL_DT_NONE || (*fun != FOL_DT_NONE && *fun > *wild) ? fun : wild;
+  u32  c = *p;
+  *p = d->nodes[c].next;
+  return c;
+}
+
 // Skip `need` whole stored terms below `node`, then go on with the pattern.
 static void fol_dt_skip(FolDt *d, u32 node, u32 depth, u32 need, const FolDtSym *pat, u32 n,
                         u32 at, u8 dir) {
@@ -288,7 +317,9 @@ static void fol_dt_skip(FolDt *d, u32 node, u32 depth, u32 need, const FolDtSym 
     fol_dt_mark(d, node, dir);
     return;
   }
-  for (u32 c = d->nodes[node].child; c != FOL_DT_NONE; c = d->nodes[c].next) {
+  u32 fun = d->nodes[node].child, wild = d->nodes[node].wild;
+  while (fun != FOL_DT_NONE || wild != FOL_DT_NONE) {
+    u32 c = fol_dt_take_child(d, &fun, &wild);
     fol_dt_skip(d, c, depth + 1u, need - 1u + d->nodes[c].arity, pat, n, at, dir);
   }
 }
@@ -355,7 +386,6 @@ fn u8 fol_dt_begin(FolDt *d, u32 n_clauses) {
   d->n_hits = 0u;
   d->stop   = 0u;
   d->visit  = NULL;
-  d->bound  = 0u;
   return 1u;
 }
 
@@ -383,7 +413,9 @@ fn void fol_dt_hit(FolDt *d, u32 node) {
 
 static void fol_dt_hit_all(FolDt *d, u32 node) {
   fol_dt_hit(d, node);
-  for (u32 c = d->nodes[node].child; c != FOL_DT_NONE && !d->stop; c = d->nodes[c].next) {
+  u32 fun = d->nodes[node].child, wild = d->nodes[node].wild;
+  while (!d->stop && (fun != FOL_DT_NONE || wild != FOL_DT_NONE)) {
+    u32 c = fol_dt_take_child(d, &fun, &wild);
     fol_dt_hit_all(d, c);
   }
 }
@@ -396,68 +428,65 @@ typedef struct FolDtPend {
   const struct FolDtPend *next;
 } FolDtPend;
 
-static void fol_dt_general(FolDt *d, u32 node, u32 depth, const FolDtPend *todo) {
-  if (d->stop) {
-    return;
-  }
-  if (depth == FOL_DT_DEPTH || todo == NULL) {
-    fol_dt_hit(d, node);
-    return;
-  }
-  // A stored variable takes the whole query subterm.
-  Term t = todo->t;
-  for (u32 w = d->nodes[node].wild; w != FOL_DT_NONE && !d->stop; w = d->nodes[w].vnext) {
-    if (!d->numbered) {
-      fol_dt_general(d, w, depth + 1u, todo->next);
-      continue;
-    }
-    u32 bit = 1u << (FOL_DT_VAR - d->nodes[w].sym);
-    if (d->bound & bit) {
-      if (ct_term_eq(d->bnd[FOL_DT_VAR - d->nodes[w].sym], t)) {
-        fol_dt_general(d, w, depth + 1u, todo->next);
+// Variables are numbered by first occurrence, so each path binds a
+// prefix of bnd. A wildcard alternative can only extend that prefix.
+// Constructor edges are the final alternative and need no return frame.
+static void fol_dt_general(FolDt *d, u32 node, u32 depth, const FolDtPend *todo,
+                           FolDtPend *cells, u32 bound) {
+  while (depth < FOL_DT_DEPTH && todo != NULL) {
+    Term t = todo->t;
+    todo = todo->next;
+    depth++;
+    for (u32 w = d->nodes[node].wild; w != FOL_DT_NONE; w = d->nodes[w].next) {
+      u32 n = bound;
+      if (d->numbered) {
+        u32 k = FOL_DT_VAR - d->nodes[w].sym;
+        if (k == n) {
+          d->bnd[n++] = t;
+        } else if (!ct_term_eq(d->bnd[k], t)) {
+          continue;
+        }
       }
-      continue;
+      fol_dt_general(d, w, depth, todo, cells, n);
+      if (d->stop) {
+        return;
+      }
     }
-    d->bnd[FOL_DT_VAR - d->nodes[w].sym] = t;
-    d->bound |= bit;
-    fol_dt_general(d, w, depth + 1u, todo->next);
-    d->bound &= ~bit;
+    if (term_tag(t) != TAG_CTR) {
+      return;
+    }
+    u32 ar = term_ctr_n(t);
+    node = fol_dt_child(d, node, term_ext(t), ar);
+    if (node == FOL_DT_NONE) {
+      return;
+    }
+    if (ar > FOL_DT_ARGS) {
+      fol_dt_hit_all(d, node);
+      return;
+    }
+    for (u32 i = ar; i > 0u; i--) {
+      cells->t    = heap_read(term_val(t) + i);
+      cells->next = todo;
+      todo        = cells++;
+    }
   }
-  if (term_tag(t) != TAG_CTR) {
-    return;
-  }
-  u32 ar = term_ctr_n(t);
-  u32 c  = fol_dt_child(d, node, term_ext(t), ar);
-  if (c == FOL_DT_NONE) {
-    return;
-  }
-  if (ar > FOL_DT_ARGS) {
-    fol_dt_hit_all(d, c);
-    return;
-  }
-  FolDtPend        cells[FOL_DT_ARGS];
-  const FolDtPend *next = todo->next;
-  for (u32 i = ar; i > 0u; i--) {
-    cells[i - 1u].t    = term_ctr_at(t, i - 1u);
-    cells[i - 1u].next = next;
-    next               = &cells[i - 1u];
-  }
-  fol_dt_general(d, c, depth + 1u, next);
+  fol_dt_hit(d, node);
 }
 
 // Add to the hits every clause listed under a term that may generalize the
 // non-variable `t`, or the binary `t` with its two arguments exchanged.
 fn void fol_dt_generals(FolDt *d, Term t, u8 swapped) {
+  FolDtPend cells[FOL_DT_DEPTH * FOL_DT_ARGS];
   if (!swapped) {
     FolDtPend whole = {t, NULL};
-    fol_dt_general(d, 0u, 0u, &whole);
+    fol_dt_general(d, 0u, 0u, &whole, cells, 0u);
     return;
   }
   u32 c = fol_dt_child(d, 0u, term_ext(t), 2u);
   if (c != FOL_DT_NONE) {
     FolDtPend second = {term_ctr_at(t, 0u), NULL};
     FolDtPend first  = {term_ctr_at(t, 1u), &second};
-    fol_dt_general(d, c, 1u, &first);
+    fol_dt_general(d, c, 1u, &first, cells, 0u);
   }
 }
 

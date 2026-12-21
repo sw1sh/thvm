@@ -206,6 +206,11 @@ static u32 cnf_aset_union(CnfState *s, u32 x, u32 y);
 static void cnf_trace_given(CnfState *s, u32 id);
 static u8 cnf_sq_pend(CnfState *s, u32 id);
 static void cnf_sq_disable(CnfState *s);
+static void cnf_sq_lrs_reset(CnfState *s);
+static u8 cnf_sq_lrs_active(const CnfState *s);
+static void cnf_sq_lrs_tick(CnfState *s, u32 reach);
+static u8 cnf_lrs_excludes(const CnfState *s, const FolClause *c, FolInference rule,
+                           u32 a, u32 b, u32 age, u32 weight);
 static void cnf_sq_store(CnfState *s, u32 id, u32 main);
 static void cnf_trace_new(const CnfState *s, const FolClause *c, FolInference rule,
                           u32 parent_a, u32 parent_b, u32 stored_id);
@@ -2396,6 +2401,7 @@ static u32 cnf_guard_alloc(CnfState *s, u8 val) {
   if (g == 0u && s->lrs_joint == 2u) {
     // The forecast predates the first branch and cannot cover re-entry.
     s->lrs_age_cap = s->lrs_age_weight_cap = s->lrs_wcap = ~0u;
+    cnf_sq_lrs_reset(s);
   }
   s->guard_comp[g] = ~0u;
   s->guard_hash[g] = 0u;
@@ -3874,6 +3880,7 @@ fn void cnf_set_lcm(CnfState *s, u8 mode) {
 fn void cnf_set_lrs(CnfState *s, u8 on) {
   if (s != NULL) {
     s->lrs_on = on;
+    cnf_sq_lrs_reset(s);
     s->lrs_wcap = ~0u;
     s->lrs_age_cap = ~0u;
     s->lrs_age_weight_cap = ~0u;
@@ -3971,8 +3978,10 @@ static u8 cnf_lrs_order_sync(const CnfState *s, CnfLrsOrder *o, const u32 *heap,
     o->cap = cap;
   }
   if (!o->valid) {
-    memcpy(o->ids, heap, (size_t)nheap * sizeof(u32));
-    cnf_lrs_sort(s, o->ids, o->tmp, nheap, less);
+    if (nheap != 0u) {
+      memcpy(o->ids, heap, (size_t)nheap * sizeof(u32));
+      cnf_lrs_sort(s, o->ids, o->tmp, nheap, less);
+    }
     o->head = 0u;
     o->n = nheap;
     o->npend = 0u;
@@ -4105,6 +4114,28 @@ static u8 cnf_lrs_unbranched(const CnfState *s) {
   return !s->avatar_on || (s->lrs_joint == 2u && !s->vav_on && s->n_guards == 0u);
 }
 
+static CnfLrsLimits cnf_lrs_walk_limits(const CnfState *s, CnfLrsWalk walk[2], u32 picks) {
+  CnfLrsLimits limits = {~0u, ~0u, ~0u, 0u};
+  u16 picked = s->lrs_epoch | CNF_LRS_PICKED;
+  u32 age = cnf_lrs_walk_head(s, &walk[1], picked);
+  u32 weight = cnf_lrs_walk_head(s, &walk[0], picked);
+  if (age == ~0u || weight == ~0u) {
+    return limits;
+  }
+  if (s->lrs_weight_only) {
+    limits.age = 0u;
+    limits.age_weight = 0u;
+  } else if (cnf_lrs_walk_more(s, &walk[1])) {
+    limits.age = s->cage[age];
+    limits.age_weight = s->cpri[age];
+  }
+  if (cnf_lrs_walk_more(s, &walk[0])) {
+    limits.weight = s->cpri[weight];
+  }
+  limits.picked = picks;
+  return limits;
+}
+
 static CnfLrsLimits cnf_lrs_joint_limits(CnfState *s, u32 remaining_picks) {
   CnfLrsLimits limits = {~0u, ~0u, ~0u, 0u};
   u8 default_ratio = s->awr_age == 0u && s->awr_wt == 0u;
@@ -4161,23 +4192,7 @@ static CnfLrsLimits cnf_lrs_joint_limits(CnfState *s, u32 remaining_picks) {
     s->lrs_marks[id] = picked;
     chosen->i++;
   }
-  u32 age = cnf_lrs_walk_head(s, &walk[1], picked);
-  u32 weight = cnf_lrs_walk_head(s, &walk[0], picked);
-  if (age == ~0u || weight == ~0u) {
-    return limits;
-  }
-  if (s->lrs_weight_only) {
-    limits.age = 0u;
-    limits.age_weight = 0u;
-  } else if (cnf_lrs_walk_more(s, &walk[1])) {
-    limits.age = s->cage[age];
-    limits.age_weight = s->cpri[age];
-  }
-  if (cnf_lrs_walk_more(s, &walk[0])) {
-    limits.weight = s->cpri[weight];
-  }
-  limits.picked = remaining_picks;
-  return limits;
+  return cnf_lrs_walk_limits(s, walk, remaining_picks);
 }
 
 static u8 cnf_lrs_mark_loss(CnfState *s, u32 id);
@@ -4210,6 +4225,14 @@ static void cnf_lrs_retire_passive(CnfState *s) {
 // picks == ~0u (or every live clause fitting) clears the cap.
 fn void cnf_lrs_tick(CnfState *s, u32 remaining_picks) {
   if (s == NULL || !s->lrs_on) return;
+  if (s->lrs_joint == 2u && s->sq != NULL) {
+    s->lrs_age_cap = s->lrs_age_weight_cap = s->lrs_wcap = ~0u;
+    cnf_sq_lrs_tick(s, remaining_picks);
+    if (g_cnf_late) {
+      s->status = ATP_ABORTED;
+    }
+    return;
+  }
   if (s->lrs_joint) {
     CnfLrsLimits limits = cnf_lrs_joint_limits(s, remaining_picks);
     if (g_cnf_late) {
@@ -4290,20 +4313,22 @@ static u8 cnf_lrs_discard(CnfState *s, u32 id) {
 // Vampire's passive container has a limit (limitsActive,
 // Saturation/AWPassiveClauseContainers.hpp:241).
 static u8 cnf_lrs_limited(const CnfState *s) {
-  return (s->lrs_age_cap != ~0u && s->lrs_age_weight_cap != ~0u) || s->lrs_wcap != ~0u;
+  return cnf_sq_lrs_active(s) || (s->lrs_age_cap != ~0u && s->lrs_age_weight_cap != ~0u) ||
+         s->lrs_wcap != ~0u;
 }
 
 // Vampire's limits act on clauses before they are stored: LRS under the
 // Vampire order with its limit simulation (lrs_joint 2) and admission.
 static u8 cnf_lrs_vampire(const CnfState *s) {
   return s->vgen != NULL && s->lrs_on && s->lrs_joint == 2u && s->lrs_admission &&
-         cnf_lrs_unbranched(s) && s->sq == NULL && s->slsq_cutoff == 0u;
+         cnf_lrs_unbranched(s) && s->slsq_cutoff == 0u &&
+         (s->sq == NULL ? s->lrs_wcap != ~0u : cnf_sq_lrs_active(s));
 }
 
 // AWPassiveClauseContainer::exceedsWeightLimit (:487-501) for literal
 // weight vw.
-static u8 cnf_lrs_over_weight(const CnfState *s, u32 vw, u8 goal) {
-  return s->lrs_wcap != ~0u && cnf_vq_wcs(s, vw, goal) > s->lrs_wcap;
+static u8 cnf_lrs_over_weight(const CnfState *s, u32 cap, u32 vw, u8 goal) {
+  return cap != ~0u && cnf_vq_wcs(s, vw, goal) > cap;
 }
 
 // --- term-arena junk reclamation ------------------------------------
@@ -8589,9 +8614,10 @@ static void cnf_consider(CnfState *s, FolClause *c,
   // 906-914): with lrs_preemptive_deletes, on by default, a new clause past
   // every limit goes before any simplification sees it.
   if (vgen_raw && cnf_lrs_vampire(s) && (!s->avatar_on || c->n_lits == 1u) &&
-      cnf_lrs_outside_limits(s, cnf_inference_age(s, rule, parent_a, parent_b, age_of),
-                             cnf_vq_wcs(s, cnf_clause_weight(c) - c->n_lits,
-                                        cnf_inference_goal(s, s->goal_next, parent_a, parent_b)))) {
+      cnf_lrs_excludes(s, c, rule, parent_a, parent_b,
+                       cnf_inference_age(s, rule, parent_a, parent_b, age_of),
+                       cnf_vq_wcs(s, cnf_clause_weight(c) - c->n_lits,
+                                  cnf_inference_goal(s, s->goal_next, parent_a, parent_b)))) {
     s->lrs_dropped++;
     s->lrs_admission_dropped++;
     goto discard;
@@ -8906,10 +8932,11 @@ static void cnf_consider(CnfState *s, FolClause *c,
       goto subsumed;
     }
   }
-  if (s->lrs_admission && s->lrs_on && s->lrs_wcap != ~0u &&
-      (!s->lrs_joint || s->lrs_age_cap != ~0u) &&
+  if (s->lrs_admission && s->lrs_on &&
+      (cnf_sq_lrs_active(s) || (s->sq == NULL && s->lrs_wcap != ~0u &&
+                               (!s->lrs_joint || s->lrs_age_cap != ~0u))) &&
       cnf_lrs_unbranched(s) && (!s->avatar_on || c->n_lits == 1u) &&
-      s->sq == NULL && s->slsq_cutoff == 0u &&
+      s->slsq_cutoff == 0u &&
       !fol_clause_is_empty(c) &&
       (s->vgen != NULL || !cnf_inference_goal(s, 0u, parent_a, parent_b))) {
     // Vampire's limits spare no goal descendant: its weight coefficient
@@ -8919,7 +8946,7 @@ static void cnf_consider(CnfState *s, FolClause *c,
     if (s->lrs_joint) {
       weight = cnf_pri_key(s, c, weight, s->vgen != NULL ? cnf_inference_goal(s, s->goal_next, parent_a, parent_b) : 0u);
     }
-    if (cnf_lrs_outside_limits(s, age, weight)) {
+    if (cnf_lrs_excludes(s, c, rule, parent_a, parent_b, age, weight)) {
       s->lrs_dropped++;
       s->lrs_admission_dropped++;
       goto discard;
@@ -9747,8 +9774,9 @@ static u8 cnf_idx_partners(CnfState *s, u32 given_id, u32 active_snapshot) {
 enum { CNF_SQ_POS, CNF_SQ_SINE, CNF_SQ_AVATAR, CNF_SQ_THEORY, CNF_SQ_GROUND_UNIT, CNF_SQ_LEVELS };
 
 typedef struct {
-  u32 *h;
-  u32  n, cap;
+  u32         *h;
+  u32          n, cap;
+  CnfLrsOrder *order;
 } CnfSqHeap;
 
 typedef struct {
@@ -9756,6 +9784,7 @@ typedef struct {
   CnfSqHeap a;         // its AgeQueue (cnf_apq_less)
   i32       balance;   // Vampire's age/weight balance
   u32       picks;     // the engine's age:weight cycle
+  CnfLrsLimits limits;
 } CnfSqLeaf;
 
 typedef struct {
@@ -9766,6 +9795,17 @@ typedef struct {
   u32   inv[CNF_SQ_MAX];
 } CnfSqLevel;
 
+typedef struct {
+  CnfLrsOrder order[2];
+  CnfLrsWalk  walk[2];
+  i32         balance;
+} CnfSqSimLeaf;
+
+typedef struct {
+  CnfSqSimLeaf *leaf;
+  u32          *bal;
+} CnfSqSim;
+
 struct CnfSq {
   u32        nlev;
   CnfSqLevel lev[CNF_SQ_LEVELS];
@@ -9773,6 +9813,8 @@ struct CnfSq {
   u32        boff[CNF_SQ_LEVELS];      // each level's balances in bal
   u32       *bal;
   CnfSqLeaf *leaf;
+  u8         lrs_active;
+  CnfSqSim   sim;
   u32       *pend;       // clauses that enter at the next pick
   u32        npend, cappend;
   u8        *sine;
@@ -9798,6 +9840,9 @@ static u8 cnf_sq_heap_push(const CnfState *s, CnfSqHeap *q, u32 id, CnfSqLess le
     q->h   = nh;
     q->cap = nc;
   }
+  if (q->order != NULL) {
+    cnf_lrs_order_push(q->order, id);
+  }
   u32 i = q->n++;
   q->h[i] = id;
   while (i > 0u) {
@@ -9814,6 +9859,9 @@ static u8 cnf_sq_heap_push(const CnfState *s, CnfSqHeap *q, u32 id, CnfSqLess le
 }
 
 static void cnf_sq_heap_drop(const CnfState *s, CnfSqHeap *q, CnfSqLess less) {
+  if (q->order != NULL) {
+    cnf_lrs_order_pop(q->order, q->h[0]);
+  }
   q->n--;
   if (q->n == 0u) {
     return;
@@ -9867,10 +9915,23 @@ static u8 cnf_sq_pend(CnfState *s, u32 id) {
   return 1u;
 }
 
+static void cnf_sq_sim_free(struct CnfSq *q) {
+  if (q->sim.leaf != NULL) {
+    for (u32 i = 0u; i < q->span[0]; i++) {
+      cnf_lrs_order_free(&q->sim.leaf[i].order[0]);
+      cnf_lrs_order_free(&q->sim.leaf[i].order[1]);
+      q->leaf[i].a.order = q->leaf[i].w.order = NULL;
+    }
+    free(q->sim.leaf);
+    q->sim = (CnfSqSim){0};
+  }
+}
+
 static void cnf_sq_free(struct CnfSq *q) {
   if (q == NULL) {
     return;
   }
+  cnf_sq_sim_free(q);
   for (u32 i = 0u; q->leaf != NULL && i < q->span[0]; i++) {
     free(q->leaf[i].w.h);
     free(q->leaf[i].a.h);
@@ -9918,6 +9979,12 @@ static u8 cnf_sq_store_theory(CnfState *s, u32 id, u32 main) {
   return 1u;
 }
 
+static u8 cnf_sq_sine(const struct CnfSq *q, u32 a, u32 b) {
+  u8 left  = a == FOL_NO_PARENT ? UINT8_MAX : q->sine[a];
+  u8 right = b == FOL_NO_PARENT ? UINT8_MAX : q->sine[b];
+  return left < right ? left : right;
+}
+
 static void cnf_sq_store(CnfState *s, u32 id, u32 main) {
   struct CnfSq *q = s->sq;
   if (q->use_sine) {
@@ -9932,9 +9999,7 @@ static void cnf_sq_store(CnfState *s, u32 id, u32 main) {
     }
     const FolTrace *trace = &s->trace[id];
     u32 a = trace->parent_a, b = trace->parent_b;
-    u8 la = a == FOL_NO_PARENT ? UINT8_MAX : q->sine[a];
-    u8 lb = b == FOL_NO_PARENT ? UINT8_MAX : q->sine[b];
-    q->sine[id] = trace->rule == FOL_INF_INPUT ? q->input_sine : (la < lb ? la : lb);
+    q->sine[id] = trace->rule == FOL_INF_INPUT ? q->input_sine : cnf_sq_sine(q, a, b);
   }
   if ((q->theory_d != 0u && !cnf_sq_store_theory(s, id, main)) || !cnf_sq_pend(s, id)) {
     cnf_sq_disable(s);
@@ -9982,6 +10047,70 @@ static double cnf_sq_feature(const CnfState *s, u8 feat, u32 id) {
   }
 }
 
+static u32 cnf_sq_bucket(const CnfSqLevel *v, double x) {
+  u32 best = 0u;
+  while (best + 1u < v->n && x > v->cut[best]) {
+    best++;
+  }
+  return best;
+}
+
+// PredicateSplitPassiveClauseContainer::exceeds{Age,Weight,All}Limits
+// (:367-424). A complete clause enters its own bucket or that bucket
+// and all higher ones. During construction we only have lower bounds,
+// so even disjoint queues must consider all higher buckets.
+static u8 cnf_sq_lrs_exceeds(const struct CnfSq *q, u32 level, u32 base, u32 pos, u8 sine,
+                             u32 age, u32 weight, u32 *early_cap) {
+  if (level == q->nlev) {
+    const CnfLrsLimits *lim = &q->leaf[base].limits;
+    if (early_cap != NULL) {
+      if (age <= lim->age || lim->weight == ~0u) {
+        return 0u;
+      }
+      if (*early_cap < lim->weight) {
+        *early_cap = lim->weight;
+      }
+      return 1u;
+    }
+    return weight > lim->weight &&
+           (age > lim->age || (age == lim->age && weight > lim->age_weight));
+  }
+  const CnfSqLevel *v = &q->lev[level];
+  u32 best = cnf_sq_bucket(v, v->feat == CNF_SQ_POS ? pos : sine);
+  u32 end = v->layered || early_cap != NULL ? v->n : best + 1u;
+  for (u32 i = best; i < end; i++) {
+    u32 child = base + i * q->span[level + 1u];
+    if (!cnf_sq_lrs_exceeds(q, level + 1u, child, pos, sine, age, weight, early_cap)) {
+      return 0u;
+    }
+  }
+  return 1u;
+}
+
+static u8 cnf_lrs_excludes(const CnfState *s, const FolClause *c, FolInference rule,
+                           u32 a, u32 b, u32 age, u32 weight) {
+  const struct CnfSq *q = s->sq;
+  if (q == NULL) {
+    return cnf_lrs_outside_limits(s, age, weight);
+  }
+  u8 sine = !q->use_sine ? 0u : rule == FOL_INF_INPUT ? q->input_sine : cnf_sq_sine(q, a, b);
+  return q->lrs_active && cnf_sq_lrs_exceeds(q, 0u, 0u, cnf_clause_litcnt(c) >> 8, sine,
+                                              age, weight, NULL);
+}
+
+static u32 cnf_lrs_paramod_cap(const CnfState *s, u32 rw, u32 eq) {
+  u32 age = cnf_inference_age(s, FOL_INF_PARAMOD, rw, eq, CNF_AGE_GENERATED);
+  const struct CnfSq *q = s->sq;
+  if (q == NULL) {
+    return age > s->lrs_age_cap ? s->lrs_wcap : ~0u;
+  }
+  u32 left = s->clitcnt[rw] >> 8, right = s->clitcnt[eq] >> 8;
+  u32 pos = right > left ? right - 1u : left;
+  u8 sine = q->use_sine ? cnf_sq_sine(q, rw, eq) : 0u;
+  u32 cap = 0u;
+  return cnf_sq_lrs_exceeds(q, 0u, 0u, pos, sine, age, 0u, &cap) ? cap : ~0u;
+}
+
 static u8 cnf_sq_add_at(CnfState *s, u32 l, u32 base, u32 id) {
   struct CnfSq *q = s->sq;
   if (l == q->nlev) {
@@ -9990,11 +10119,7 @@ static u8 cnf_sq_add_at(CnfState *s, u32 l, u32 base, u32 id) {
            cnf_sq_heap_push(s, &f->a, id, cnf_sq_age_less);
   }
   const CnfSqLevel *v = &q->lev[l];
-  double x = cnf_sq_feature(s, v->feat, id);
-  u32 best = 0u;
-  while (best + 1u < v->n && x > v->cut[best]) {
-    best++;
-  }
+  u32 best = cnf_sq_bucket(v, cnf_sq_feature(s, v->feat, id));
   u32 end = v->layered ? v->n : best + 1u;
   for (u32 i = best; i < end; i++) {
     if (!cnf_sq_add_at(s, l + 1u, base + i * q->span[l + 1u], id)) {
@@ -10004,13 +10129,16 @@ static u8 cnf_sq_add_at(CnfState *s, u32 l, u32 base, u32 id) {
   return 1u;
 }
 
-static u8 cnf_sq_empty(CnfState *s, u32 l, u32 base) {
+static u8 cnf_sq_empty(CnfState *s, CnfSqSim *sim, u32 l, u32 base) {
   struct CnfSq *q = s->sq;
   if (l == q->nlev) {
+    if (sim != NULL) {
+      return cnf_lrs_walk_head(s, &sim->leaf[base].walk[0], s->lrs_epoch | CNF_LRS_PICKED) == ~0u;
+    }
     return cnf_sq_heap_top(s, &q->leaf[base].w, cnf_sq_weight_less) == ~0u;
   }
   for (u32 i = 0u; i < q->lev[l].n; i++) {
-    if (!cnf_sq_empty(s, l + 1u, base + i * q->span[l + 1u])) {
+    if (!cnf_sq_empty(s, sim, l + 1u, base + i * q->span[l + 1u])) {
       return 0u;
     }
   }
@@ -10033,14 +10161,7 @@ static u32 cnf_sq_leaf_pop(CnfState *s, u32 leaf) {
   CnfSqLeaf *f = &s->sq->leaf[leaf];
   u8 age_turn;
   if (s->vq_on) {
-    i32 a = (s->awr_age + s->awr_wt > 0u) ? (i32)s->awr_age : 1;
-    i32 w = (s->awr_age + s->awr_wt > 0u) ? (i32)s->awr_wt : 1;
-    u8 by_weight = (f->balance > 0) || (f->balance == 0 && a <= w) || a == 0;
-    if (w == 0) {
-      by_weight = 0u;
-    }
-    f->balance += by_weight ? -a : w;
-    age_turn = (u8)!by_weight;
+    age_turn = cnf_vq_age_turn(s, &f->balance);
   } else if (s->awr_age + s->awr_wt > 0u) {
     f->picks++;
     age_turn = (f->picks % (s->awr_age + s->awr_wt)) < s->awr_age;
@@ -10066,13 +10187,22 @@ static u32 cnf_sq_leaf_pop(CnfState *s, u32 leaf) {
   return id;
 }
 
-static u32 cnf_sq_pop_at(CnfState *s, u32 l, u32 base) {
+static u32 cnf_sq_pop_at(CnfState *s, CnfSqSim *sim, u32 l, u32 base) {
   struct CnfSq *q = s->sq;
   if (l == q->nlev) {
-    return cnf_sq_leaf_pop(s, base);
+    if (sim == NULL) {
+      return cnf_sq_leaf_pop(s, base);
+    }
+    CnfSqSimLeaf *f = &sim->leaf[base];
+    CnfLrsWalk *w = &f->walk[cnf_vq_age_turn(s, &f->balance)];
+    u32 id = cnf_lrs_walk_head(s, w, s->lrs_epoch | CNF_LRS_PICKED);
+    if (id != ~0u) {
+      w->i++;
+    }
+    return id;
   }
   const CnfSqLevel *v = &q->lev[l];
-  u32 *b  = q->bal + q->boff[l] + (base / q->span[l]) * v->n;
+  u32 *b  = (sim ? sim->bal : q->bal) + q->boff[l] + (base / q->span[l]) * v->n;
   u32  qi = 0u;
   for (u32 i = 1u; i < v->n; i++) {
     if (b[i] < b[qi]) {
@@ -10086,7 +10216,7 @@ static u32 cnf_sq_pop_at(CnfState *s, u32 l, u32 base) {
   }
   u32 span = q->span[l + 1u];
   u32 cur  = qi;
-  while (cur < v->n && cnf_sq_empty(s, l + 1u, base + cur * span)) {
+  while (cur < v->n && cnf_sq_empty(s, sim, l + 1u, base + cur * span)) {
     cur++;
   }
   if (cur == v->n) {
@@ -10096,9 +10226,9 @@ static u32 cnf_sq_pop_at(CnfState *s, u32 l, u32 base) {
         return ~0u;
       }
       cur--;
-    } while (cnf_sq_empty(s, l + 1u, base + cur * span));
+    } while (cnf_sq_empty(s, sim, l + 1u, base + cur * span));
   }
-  return cnf_sq_pop_at(s, l + 1u, base + cur * span);
+  return cnf_sq_pop_at(s, sim, l + 1u, base + cur * span);
 }
 
 // Compute selection keys only after AVATAR has finalized the split set.
@@ -10130,11 +10260,103 @@ static u8 cnf_sq_flush(CnfState *s) {
   return 1u;
 }
 
+static void cnf_sq_lrs_reset(CnfState *s) {
+  if (s->sq != NULL) {
+    s->sq->lrs_active = 0u;
+    cnf_sq_sim_free(s->sq);
+  }
+}
+
+static u8 cnf_sq_lrs_active(const CnfState *s) {
+  return s->sq != NULL && s->sq->lrs_active;
+}
+
+// PredicateSplitPassiveClauseContainer::simulationInit through
+// setLimitsFromSimulation (:246-330). Each leaf keeps its two sorted
+// orders. A pick is marked once across all layered copies.
+static void cnf_sq_lrs_tick(CnfState *s, u32 reach) {
+  struct CnfSq *q = s->sq;
+  q->lrs_active = 0u;
+  if (!s->vq_on || !s->age_depth || s->s2a_coeff != 0u || s->slsq_cutoff != 0u ||
+      !cnf_lrs_unbranched(s) || s->lrs_retroactive || q->nicw || q->nlev == 0u ||
+      reach >= s->n || s->awr_age > INT32_MAX || s->awr_wt > INT32_MAX ||
+      cnf_lrs_joint_late()) {
+    return;
+  }
+  for (u32 l = 0; l < q->nlev; l++) {
+    if (q->lev[l].feat != CNF_SQ_POS && q->lev[l].feat != CNF_SQ_SINE) {
+      return;
+    }
+  }
+  if (!cnf_sq_flush(s)) {
+    return;
+  }
+  u32 leaves = q->span[0], nb = q->boff[q->nlev - 1u] + leaves;
+  size_t bytes = leaves * sizeof(CnfSqSimLeaf) + nb * sizeof(u32);
+  size_t entries = 0u;
+  for (u32 i = 0; i < leaves; i++) {
+    entries += (size_t)q->leaf[i].a.n + q->leaf[i].w.n;
+  }
+  if (bytes + s->n * sizeof(u16) + entries * 4u * sizeof(u32) > CNF_LRS_SCRATCH_BYTES ||
+      !cnf_lrs_marks_begin(s)) {
+    cnf_sq_sim_free(q);
+    return;
+  }
+  CnfSqSim *sim = &q->sim;
+  if (sim->leaf == NULL) {
+    sim->leaf = (CnfSqSimLeaf *)calloc(1u, bytes);
+    if (sim->leaf == NULL) {
+      return;
+    }
+    sim->bal = (u32 *)(sim->leaf + leaves);
+    for (u32 i = 0; i < leaves; i++) {
+      q->leaf[i].w.order = &sim->leaf[i].order[0];
+      q->leaf[i].a.order = &sim->leaf[i].order[1];
+    }
+  }
+  memcpy(sim->bal, q->bal, nb * sizeof(u32));
+  for (u32 i = 0; i < leaves; i++) {
+    CnfSqSimLeaf *f = &sim->leaf[i];
+    f->balance = q->leaf[i].balance;
+    for (u32 j = 0; j < 2u; j++) {
+      CnfSqHeap *heap = j ? &q->leaf[i].a : &q->leaf[i].w;
+      CnfLrsLess less = j ? cnf_sq_age_less : cnf_sq_weight_less;
+      if (!cnf_lrs_order_sync(s, heap->order, heap->h, heap->n, less)) {
+        cnf_sq_sim_free(q);
+        return;
+      }
+      f->walk[j] = (CnfLrsWalk){heap->order, heap->order->head};
+    }
+  }
+  u32 picks = 0u;
+  while (picks < reach) {
+    if ((picks & 127u) == 0u && cnf_lrs_joint_late()) {
+      break;
+    }
+    u32 id = cnf_sq_pop_at(s, sim, 0u, 0u);
+    if (id == ~0u) {
+      break;
+    }
+    s->lrs_marks[id] = s->lrs_epoch | CNF_LRS_PICKED;
+    picks++;
+  }
+  u8 active = 0u;
+  for (u32 i = 0; i < leaves && !g_cnf_late; i++) {
+    CnfLrsLimits lim = cnf_lrs_walk_limits(s, sim->leaf[i].walk, picks);
+    q->leaf[i].limits = lim;
+    active |= lim.age != ~0u || lim.weight != ~0u;
+  }
+  q->lrs_active = !g_cnf_late && active;
+  if (getenv("THVM_TPTP_TRACE") != NULL && q->lrs_active) {
+    fprintf(stderr, "tptp clausal LRS split: reach=%u picks=%u leaves=%u\n", reach, picks, leaves);
+  }
+}
+
 static u32 cnf_sq_pop(CnfState *s) {
-  if (!cnf_sq_flush(s) || cnf_sq_empty(s, 0u, 0u)) {
+  if (!cnf_sq_flush(s) || cnf_sq_empty(s, NULL, 0u, 0u)) {
     return ~0u;
   }
-  u32 id = cnf_sq_pop_at(s, 0u, 0u);
+  u32 id = cnf_sq_pop_at(s, NULL, 0u, 0u);
   if (id != ~0u) {
     s->cpicked[id] = 1u;
   }

@@ -299,70 +299,13 @@ static u8 cnf_fdi_define_once(CnfFdi *f, const u32 *x, u32 n) {
   return 1u;
 }
 
-// Lib/Hash.hpp hashes the variable's four bytes with FNV-1a, then
-// uses the variable itself as the second hash.
-static u8 cnf_fdi_insert(u32 *tab, u32 cap, u32 key) {
-  u32 hash = 2166136261u;
-  for (u32 b = 0; b < 4u; b++) {
-    hash = (hash ^ ((key >> (8u * b)) & 255u)) * 16777619u;
-  }
-  u32 pos = hash % cap, step = key % cap;
-  while (tab[pos] != ~0u) {
-    if (tab[pos] == key) {
-      return 0u;
-    }
-    pos = (pos + (step ? step : 1u)) % cap;
-  }
-  tab[pos] = key;
-  return 1u;
-}
-
-// SortHelper::collectVariableSorts sees the leaves in reverse order.
-// Lib/DHMap.hpp grows even on a duplicate insertion into a full table.
-static u32 cnf_fdi_variables(const u32 *x, u32 n, u32 *out) {
-  static const u32 cap[] = { 0u, 7u, 13u, 31u, 61u, 127u, 251u, 509u };
-  static const u32 max[] = { 0u, 4u, 9u, 21u, 42u, 88u, 175u, 356u };
-  u32 tab[509], old[509];
-  u32 ci = 0u, size = 0u;
-  for (u32 i = n; i-- > 1u;) {
-    // Each function is followed by its arity. All other words are variables.
-    if ((x[i] | x[i - 1u]) & CNF_VG_FUN) {
-      continue;
-    }
-    if (size >= max[ci]) {
-      if (ci + 1u >= sizeof cap / sizeof cap[0]) {
-        return ~0u;
-      }
-      u32 before = cap[ci++];
-      memcpy(old, tab, before * sizeof(u32));
-      memset(tab, 0xff, cap[ci] * sizeof(u32));
-      for (u32 k = 0; k < before; k++) {
-        if (old[k] != ~0u) {
-          cnf_fdi_insert(tab, cap[ci], old[k]);
-        }
-      }
-    }
-    size += cnf_fdi_insert(tab, cap[ci], x[i]);
-    if (size > FOL_MAX_VAR) {
-      return ~0u;
-    }
-  }
-  u32 m = 0u;
-  for (u32 k = 0; k < cap[ci]; k++) {
-    if (tab[k] != ~0u) {
-      out[m++] = tab[k];
-    }
-  }
-  return m;
-}
-
 // introduceDefinitionFor (DefinitionIntroduction.cpp:97-143).
 static void cnf_fdi_introduce(CnfState *s, CnfFdi *f, const u32 *x, u32 n) {
   if (!cnf_fdi_define_once(f, x, n)) {
     return;
   }
   u32 vars[FOL_MAX_VAR];
-  u32 nv = cnf_fdi_variables(x, n, vars);
+  u32 nv = cnf_vg_variables(x, n, vars);
   if (nv == ~0u) {
     return;
   }

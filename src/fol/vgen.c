@@ -56,6 +56,8 @@ typedef struct {
 typedef struct {
   u32 *tok;    u32 n, cap;
   u32 *start;  u32 nt, cap_t;
+  u32  nv;
+  u32  vars[];
 } CnfVgPr;
 
 // A clause waiting in the queue of its activation (cnf_vg_flush): a
@@ -265,8 +267,10 @@ fn void cnf_set_vgen(CnfState *s, u8 on) {
     return;
   }
   vg->vt = (FolVt *)calloc(1, sizeof(FolVt));
-  vg->ct = (FolCt *)calloc(1, sizeof(FolCt));
-  if (vg->vt == NULL || vg->ct == NULL) {
+  if (vg->vt != NULL) {
+    vg->ct = (FolCt *)calloc(1, sizeof(FolCt));
+  }
+  if (vg->ct == NULL) {
     fol_lost(FOL_LOST_ALLOC);
     cnf_vg_free(vg);
     return;
@@ -894,17 +898,98 @@ static u8 cnf_vg_flatten(CnfVgen *vg, Term t, u32 depth) {
   return 1u;
 }
 
-static u32 cnf_vg_nvars(const FolClause *c) {
-  return fol_clause_nvars(c);
+// Lib/Hash.hpp hashes the variable's four bytes with FNV-1a, then
+// uses the variable itself as the second hash.
+static u8 cnf_vg_var_insert(u32 *tab, u32 cap, u32 key) {
+  u32 hash = 2166136261u;
+  for (u32 b = 0; b < 4u; b++) {
+    hash = (hash ^ ((key >> (8u * b)) & 255u)) * 16777619u;
+  }
+  u32 pos = hash % cap, step = key % cap;
+  while (tab[pos] != ~0u) {
+    if (tab[pos] == key) {
+      return 0u;
+    }
+    pos = (pos + (step ? step : 1u)) % cap;
+  }
+  tab[pos] = key;
+  return 1u;
 }
 
-// The tuple of c's variable values under sb (bank off) into vg->flat;
-// numbers new output variables like Vampire's getInstances does.
-static u8 cnf_vg_tuple(CnfVgen *vg, const FolClause *c, u32 off, const FolSubst *sb) {
+// SortHelper::collectVariableSorts sees the leaves in reverse order.
+// Lib/DHMap.hpp grows even on a duplicate insertion into a full table.
+static u32 cnf_vg_variables(const u32 *x, u32 n, u32 *out) {
+  static const u32 cap[] = { 0u, 7u, 13u, 31u, 61u, 127u, 251u, 509u };
+  static const u32 max[] = { 0u, 4u, 9u, 21u, 42u, 88u, 175u, 356u };
+  u32 tab[509], old[509];
+  u32 ci = 0u, size = 0u;
+  for (u32 i = n; i-- > 1u;) {
+    // Each function is followed by its arity. All other words are variables.
+    if ((x[i] | x[i - 1u]) & CNF_VG_FUN) {
+      continue;
+    }
+    if (size >= max[ci]) {
+      if (ci + 1u >= sizeof cap / sizeof cap[0]) {
+        return ~0u;
+      }
+      u32 before = cap[ci++];
+      memcpy(old, tab, before * sizeof(u32));
+      memset(tab, 0xff, cap[ci] * sizeof(u32));
+      for (u32 k = 0; k < before; k++) {
+        if (old[k] != ~0u) {
+          cnf_vg_var_insert(tab, cap[ci], old[k]);
+        }
+      }
+    }
+    size += cnf_vg_var_insert(tab, cap[ci], x[i]);
+    if (size > FOL_MAX_VAR) {
+      return ~0u;
+    }
+  }
+  u32 m = 0u;
+  for (u32 k = 0; k < cap[ci]; k++) {
+    if (tab[k] != ~0u) {
+      out[m++] = tab[k];
+    }
+  }
+  return m;
+}
+
+// ConstraintIndex (PartialRedundancyHandler.cpp:53-62,194-204) applies
+// the premise variables in DHMap order. This also fixes the order of
+// the unbound variables numbered while constructing the conclusion.
+static CnfVgPr *cnf_vg_pr_new(CnfVgen *vg, u32 id, const FolClause *c) {
+  const u8 *ord = id < vg->cap ? vg->ord[id] : NULL;
   vg->n_flat = 0u;
-  u32 nv = cnf_vg_nvars(c);
-  for (u32 v = 0; v < nv; v++) {
-    if (!cnf_vg_flatten(vg, cnf_vg_ap(vg, term_new_fvr(v), off, sb, 0u), 0u)) {
+  // cnf_vg_variables walks backwards. Visit literals in selected order
+  // and each literal's arguments right to left.
+  for (u32 i = c->n_lits; i-- > 0u;) {
+    if (!cnf_vg_flatten(vg, c->lits[ord ? ord[i] : i].atom, 0u)) {
+      return NULL;
+    }
+  }
+  u32 vars[FOL_MAX_VAR];
+  u32 nv = cnf_vg_variables(vg->flat, vg->n_flat, vars);
+  if (!nv || nv > FOL_MAX_VAR) {
+    return NULL;
+  }
+  for (u32 i = 0; i < nv; i++) {
+    if (vars[i] >= FOL_MAX_VAR) {
+      return NULL;
+    }
+  }
+  CnfVgPr *pr = (CnfVgPr *)calloc(1, sizeof(CnfVgPr) + nv * sizeof(u32));
+  if (pr != NULL) {
+    pr->nv = nv;
+    memcpy(pr->vars, vars, nv * sizeof(u32));
+  }
+  return pr;
+}
+
+static u8 cnf_vg_tuple(CnfVgen *vg, const u32 *vars, u32 nv, u32 off, const FolSubst *sb) {
+  vg->n_flat = 0u;
+  for (u32 i = 0; i < nv; i++) {
+    if (!cnf_vg_flatten(vg, cnf_vg_ap(vg, term_new_fvr(vars[i]), off, sb, 0u), 0u)) {
       vg->n_flat = 0u;
       return 0u;
     }
@@ -962,15 +1047,14 @@ static u8 cnf_vg_pr_match(const u32 *p, u32 pn, const u32 *x, u32 xn) {
   return j == xn;
 }
 
-static u8 cnf_vg_pr_blocked(CnfVgen *vg, u32 id, const FolClause *c, u32 off,
-                            const FolSubst *sb) {
-  if (!vg->prc || id >= vg->cap_pr || vg->pr[id] == NULL || cnf_vg_nvars(c) == 0u) {
-    return 0u;
-  }
-  if (!cnf_vg_tuple(vg, c, off, sb)) {
+static u8 cnf_vg_pr_blocked(CnfVgen *vg, u32 id, u32 off, const FolSubst *sb) {
+  if (!vg->prc || id >= vg->cap_pr || vg->pr[id] == NULL) {
     return 0u;
   }
   const CnfVgPr *pr = vg->pr[id];
+  if (!cnf_vg_tuple(vg, pr->vars, pr->nv, off, sb)) {
+    return 0u;
+  }
   for (u32 k = 0; k < pr->nt; k++) {
     u32 a = pr->start[k], b = (k + 1u < pr->nt) ? pr->start[k + 1u] : pr->n;
     if (cnf_vg_pr_match(&pr->tok[a], b - a, vg->flat, vg->n_flat)) {
@@ -981,10 +1065,12 @@ static u8 cnf_vg_pr_blocked(CnfVgen *vg, u32 id, const FolClause *c, u32 off,
 }
 
 // tryInsert: record c's instance (bank off) as redundant, when the
-// premise that made it so is a unit.
+// premise that made it so is an unconditional unit. Without split
+// constraints a record would outlive the branch that justified it
+// (PartialRedundancyHandler.cpp:579-586).
 static void cnf_vg_pr_insert(CnfVgen *vg, u32 into, const FolClause *c, u32 off,
-                             const FolSubst *sb, const FolClause *from) {
-  if (!vg->prc || from->n_lits != 1u || cnf_vg_nvars(c) == 0u) {
+                             const FolSubst *sb, const FolClause *from, u32 assume) {
+  if (!vg->prc || assume != 0u || from->n_lits != 1u) {
     return;
   }
   if (into >= vg->cap_pr) {
@@ -1003,13 +1089,13 @@ static void cnf_vg_pr_insert(CnfVgen *vg, u32 into, const FolClause *c, u32 off,
     vg->cap_pr = nc;
   }
   if (vg->pr[into] == NULL) {
-    vg->pr[into] = (CnfVgPr *)calloc(1, sizeof(CnfVgPr));
+    vg->pr[into] = cnf_vg_pr_new(vg, into, c);
     if (vg->pr[into] == NULL) {
       return;
     }
   }
   CnfVgPr *pr = vg->pr[into];
-  if (!cnf_vg_tuple(vg, c, off, sb) ||
+  if (!cnf_vg_tuple(vg, pr->vars, pr->nv, off, sb) ||
       !vt_grow((void **)&pr->start, &pr->cap_t, pr->nt + 1u, sizeof(u32)) ||
       !vt_grow((void **)&pr->tok, &pr->cap, pr->n + vg->n_flat, sizeof(u32))) {
     return;
@@ -1043,7 +1129,7 @@ static u8 cnf_vg_matches(Term pattern, Term inst, CnfVgen *vg) {
 // settings cannot record, blocks the insertion.
 static void cnf_vg_pr_superposition(CnfState *s, CnfVgen *vg, u32 rw, const FolClause *rc,
                                     Term rw_term, Term rw_term_s, Term tgt_s, FolLit rw_lit_s,
-                                    const FolClause *ec, Term lhs, KboCmp comp,
+                                    const FolClause *ec, u32 assume, Term lhs, KboCmp comp,
                                     u32 rw_off, const FolSubst *sb) {
   if (!vg->prc || ec->n_lits != 1u || comp != KBO_LT) {
     return;
@@ -1067,7 +1153,7 @@ static void cnf_vg_pr_superposition(CnfState *s, CnfVgen *vg, u32 rw, const FolC
     }
   }
   if (ok) {
-    cnf_vg_pr_insert(vg, rw, rc, rw_off, sb, ec);
+    cnf_vg_pr_insert(vg, rw, rc, rw_off, sb, ec, assume);
   }
 }
 
@@ -2167,12 +2253,12 @@ static void cnf_vg_resolution(CnfState *s, CnfVgen *vg, u32 g, const FolClause *
         // PartialRedundancyHandler::handleResolution (:446-479).
         u8 skip = !cnf_vg_rest(s, g, gc, li, 0u, &sb, 1u, out, &no) ||
                   !cnf_vg_rest(s, p, pc, pj, CNF_VG_OFF, &sb, 1u, out, &no) ||
-                  cnf_vg_pr_blocked(vg, g, gc, 0u, &sb) ||
-                  cnf_vg_pr_blocked(vg, p, pc, CNF_VG_OFF, &sb);
+                  cnf_vg_pr_blocked(vg, g, 0u, &sb) ||
+                  cnf_vg_pr_blocked(vg, p, CNF_VG_OFF, &sb);
         if (!skip && pc->lits[pj].sign == 0u) {
-          cnf_vg_pr_insert(vg, g, gc, 0u, &sb, pc);
+          cnf_vg_pr_insert(vg, g, gc, 0u, &sb, pc, s->cassume[p]);
         } else if (!skip) {
-          cnf_vg_pr_insert(vg, p, pc, CNF_VG_OFF, &sb, gc);
+          cnf_vg_pr_insert(vg, p, pc, CNF_VG_OFF, &sb, gc, s->cassume[g]);
         }
         r = skip ? NULL : cnf_vg_clause(out, no);
       }
@@ -2277,7 +2363,7 @@ static u32 cnf_vg_occurrences(Term t, Term sub, u32 depth) {
 // 206-276): 1 when the conclusion is sure to be heavier than the weight
 // limit, told from the premises and the weights of instances, unbuilt.
 // Unsigned and wrapping, as Vampire's is.
-static u8 cnf_vg_lrs_early(const CnfState *s, u8 goal, const FolClause *rc, u32 rli,
+static u8 cnf_vg_lrs_early(const CnfState *s, u32 cap, u8 goal, const FolClause *rc, u32 rli,
                            Term rw_term, u32 rw_off, const FolClause *ec, u32 eli,
                            Term lhs, Term tgt, u32 eq_off, const FolSubst *sb) {
   u32 rest = 0u;
@@ -2291,21 +2377,21 @@ static u8 cnf_vg_lrs_early(const CnfState *s, u8 goal, const FolClause *rc, u32 
       rest += cnf_term_symcount(ec->lits[i].atom);
     }
   }
-  if (cnf_lrs_over_weight(s, rest + cnf_term_symcount(tgt), goal)) {
+  if (cnf_lrs_over_weight(s, cap, rest + cnf_term_symcount(tgt), goal)) {
     return 1u;
   }
   i64 bal = (i64)cnf_vg_ap_weight(tgt, eq_off, sb, 0u) - (i64)cnf_vg_ap_weight(lhs, eq_off, sb, 0u);
   Term rl = rc->lits[rli].atom;
   u32 rlw = cnf_term_symcount(rl);
-  if (bal >= 0 && cnf_lrs_over_weight(s, rest + (u32)((i64)rlw + bal), goal)) {
+  if (bal >= 0 && cnf_lrs_over_weight(s, cap, rest + (u32)((i64)rlw + bal), goal)) {
     return 1u;
   }
   u32 cnt = (bal == 0) ? 0u : cnf_vg_occurrences(rl, rw_term, 0u);
-  if (cnt > 1u && cnf_lrs_over_weight(s, rest + (u32)((i64)rlw + bal * (i64)cnt), goal)) {
+  if (cnt > 1u && cnf_lrs_over_weight(s, cap, rest + (u32)((i64)rlw + bal * (i64)cnt), goal)) {
     return 1u;
   }
   u32 fin = (u32)((i64)cnf_vg_ap_weight(rl, rw_off, sb, 0u) + bal * (i64)cnt);
-  return cnf_lrs_over_weight(s, rest + fin, goal);
+  return cnf_lrs_over_weight(s, cap, rest + fin, goal);
 }
 
 // Superposition::performSuperposition (Inferences/Superposition.cpp:
@@ -2337,15 +2423,19 @@ static void cnf_vg_perform(CnfState *s, CnfVgen *vg,
     // Under LRS, a conclusion past the age limit whose weight must pass the
     // weight limit is not built (Superposition.cpp:314-340).
     u8 goal = (u8)((s->cgoal[rw] | s->cgoal[eq]) & 1u);
-    u8 strike = cnf_lrs_vampire(s) && (!s->avatar_on || rc->n_lits + ec->n_lits == 2u) &&
-                cnf_inference_age(s, FOL_INF_PARAMOD, rw, eq, CNF_AGE_GENERATED) > s->lrs_age_cap;
-    if (strike && cnf_vg_lrs_early(s, goal, rc, rli, rw_term, rw_off, ec, eli, lhs, tgt, eq_off, &sb)) {
+    u32 cap = ~0u;
+    if (cnf_lrs_vampire(s) && (!s->avatar_on || rc->n_lits + ec->n_lits == 2u)) {
+      cap = cnf_lrs_paramod_cap(s, rw, eq);
+    }
+    u8 strike = cap != ~0u;
+    if (strike && cnf_vg_lrs_early(s, cap, goal, rc, rli, rw_term, rw_off, ec, eli,
+                                   lhs, tgt, eq_off, &sb)) {
       s->lrs_dropped++;
       cnf_vg_emit(s, NULL, FOL_INF_PARAMOD, rw, eq, m);
       return;
     }
     // PartialRedundancyHandler::checkSuperposition (:365-394).
-    if (cnf_vg_pr_blocked(vg, eq, ec, eq_off, &sb) || cnf_vg_pr_blocked(vg, rw, rc, rw_off, &sb)) {
+    if (cnf_vg_pr_blocked(vg, eq, eq_off, &sb) || cnf_vg_pr_blocked(vg, rw, rw_off, &sb)) {
       cnf_vg_emit(s, NULL, FOL_INF_PARAMOD, rw, eq, m);
       return;
     }
@@ -2367,8 +2457,8 @@ static void cnf_vg_perform(CnfState *s, CnfVgen *vg,
     if (ok) {
       out[no++] = cnf_vg_replace_lit(vg, rw_lit_s, rw_term_s, tgt_s);
       if (cnf_vg_eq_taut(out[0])) {
-        cnf_vg_pr_superposition(s, vg, rw, rc, rw_term, rw_term_s, tgt_s, rw_lit_s, ec, lhs,
-                                comp, rw_off, &sb);
+        cnf_vg_pr_superposition(s, vg, rw, rc, rw_term, rw_term_s, tgt_s, rw_lit_s, ec,
+                                s->cassume[eq], lhs, comp, rw_off, &sb);
         ok = 0u;
       }
     }
@@ -2390,7 +2480,7 @@ static void cnf_vg_perform(CnfState *s, CnfVgen *vg,
       }
       if (strike) {
         cw += cnf_term_symcount(cur.atom);
-        if (cnf_lrs_over_weight(s, cw, goal)) {
+        if (cnf_lrs_over_weight(s, cap, cw, goal)) {
           s->lrs_dropped++;
           ok = 0u;
           break;
@@ -2419,7 +2509,7 @@ static void cnf_vg_perform(CnfState *s, CnfVgen *vg,
       }
       if (strike) {
         cw += cnf_term_symcount(cur.atom);
-        if (cnf_lrs_over_weight(s, cw, goal)) {
+        if (cnf_lrs_over_weight(s, cap, cw, goal)) {
           s->lrs_dropped++;
           ok = 0u;
           break;
@@ -2432,9 +2522,15 @@ static void cnf_vg_perform(CnfState *s, CnfVgen *vg,
       out[no++] = cur;
     }
     if (ok) {
-      cnf_vg_pr_superposition(s, vg, rw, rc, rw_term, rw_term_s, tgt_s, rw_lit_s, ec, lhs,
-                              comp, rw_off, &sb);
-      r = cnf_vg_clause(out, no);
+      cnf_vg_pr_superposition(s, vg, rw, rc, rw_term, rw_term_s, tgt_s, rw_lit_s, ec,
+                              s->cassume[eq], lhs, comp, rw_off, &sb);
+      // Substitution can create extra occurrences in the rewritten
+      // literal (Superposition.cpp:481-492).
+      if (strike && cnf_lrs_over_weight(s, cap, cw, goal)) {
+        s->lrs_dropped++;
+      } else {
+        r = cnf_vg_clause(out, no);
+      }
     }
   }
   cnf_vg_emit(s, r, FOL_INF_PARAMOD, rw, eq, m);

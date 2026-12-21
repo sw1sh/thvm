@@ -328,6 +328,21 @@ then gets 0.075 of the wall. It runs Discount with Knuth-Bendix ordering, arity 
 and [congruence subsumption](saturation.md#congruence-subsumption). This lets the
 prover certify saturation even when no finite model exists.
 
+The next slot spends at most 0.04 of the wall on one split queue strategy.
+The choice uses the original clauses, including the negated goal. It is the
+same for the single-process search and the multi-core slice list.
+
+| Input | Strategy | Share | Search |
+| --- | --- | --- | --- |
+| Two clauses | `ueq-v25-40` | 0.016 | Discount with partial redundancy and disjoint SInE queues |
+| Both absorption laws | `ueq-v25-41` | 0.040 | Otter with partial redundancy and forward ground joinability |
+| Three clauses without the absorption pair | `ueq-v25-43` | 0.040 | Split limited resource search with function definition introduction at 1024 |
+| More clauses without the absorption pair | `ueq-v25-42` | 0.040 | Split limited resource search with preordered forward demodulation |
+
+A named run (`--ueq-lane`) can use any of the four on any UEQ input.
+The longer `encompass` and `twee-raw` searches each give up 0.02 of the wall
+to make room for this slot.
+
 Then come `equals`, best-first
 narrowing for existential goals (`narrowq`), and `ueq-v25-28`. Entry 28 gets 0.35 of the
 wall for a limited resource strategy with `kws=precedence` and `kmz=on`. The longer

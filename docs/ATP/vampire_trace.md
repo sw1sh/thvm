@@ -343,6 +343,41 @@ One 16-bit word per clause stores the update stamp and the queue marks.
 The marks clear on stamp wrap. `tests/atp/test_fol.c` checks each
 horizon against a direct scan and repeats updates through a wrap.
 
+With `lrs_joint=2`, a positive literal or SInE split queue can
+forecast its own age and weight cutoffs. The split levels may be
+nested, layered or disjoint. Each leaf keeps two sorted orders,
+merges new entries and retires real heap pops from the front.
+`cnf_sq_lrs_tick` resets only the cursors and balances for a fresh
+walk. It uses the real selection rule, including the fallback when
+the chosen bucket is empty. One pick marks every copy of a clause.
+Each leaf takes the first unpicked head in both orders, checking for
+a successor among the original live entries. Exhausting an order
+removes its cutoff.
+See `PredicateSplitPassiveClauseContainers.cpp:246-330` and
+`AWPassiveClauseContainers.cpp:280-422` under `Saturation/`.
+
+The named unit equality strategies `ueq-v25-42` and `ueq-v25-43` use
+a SInE split with cutoffs 4 and 5 respectively. Both start estimating
+at five percent of their simulated instruction horizon and use joint
+admission with both age and weight. They leave existing passive clauses
+in place when a limit tightens. The clock affects which inferences
+survive. A trace collected with a longer wall can follow a different
+sequence even before the shorter wall expires.
+
+A complete clause fails only if all its eligible leaves reject it.
+During superposition the number of positive literals is a lower bound,
+so the test considers higher buckets even for disjoint splits. The
+first AVATAR guard clears the entire forecast. Unsupported combinations
+leave all split limits open. These include split queues with retroactive
+deletion, split-set weights, a theory or ground-unit split, and the
+legacy two-tier SInE selector. A missing workspace also leaves the
+limits open. Any actual discard prevents a saturation claim.
+`fol/sat-lrs-split-coverage` compares the forecast for every prefix
+against actual selection in a second state. The adjacent tests cover
+admission, early superposition checks and a substitution that creates
+an additional redex. `tests/atp/test_atp_recover.c` also forces each
+workspace allocation to fail in turn and retries with the same heaps.
+
 Mode 2 tests new conclusions after normalization. With
 `lrs_retroactive=1` a tightening limit also retires eligible passive
 clauses. Ordinary selection never discards an old clause in this mode.
@@ -378,9 +413,9 @@ The decoder reports these mappings as approximate. Outside `vgen`,
 active clauses and goal descendants are protected, and the time estimate
 uses the native loop cadence. With ordinary AVATAR enabled, admission
 filters only units.
-The first guard clears both limits. Split queues, Vampire AVATAR and
-the engine's SInE age coefficient (`s2a_coeff`) require different
-forecasts; Vampire's `s2a=on` only sets the input clauses' ages to their
+The first guard clears both limits. Vampire AVATAR and the engine's
+SInE age coefficient (`s2a_coeff`) require different forecasts.
+Vampire's `s2a=on` only sets the input clauses' ages to their
 SInE levels (`addInputClause`, `Saturation/SaturationAlgorithm.cpp:
 596-608`), which the forecast reads like any other age. See
 `tests/atp/test_fol.c` for fixed budgets and `tests/atp/atp_inproc_lrs.sh`
@@ -600,9 +635,19 @@ stored `f(X,f(X,Y))` came back for every `f(a,f(b,c))`; on LAT072-1
 that was 22 failed matches per query. Each returned clause still
 goes through the unchanged subsumption test, as the walk meets it,
 and the first subsumer ends the walk (Vampire stops there too,
-`Inferences/ForwardSubsumptionAndResolution.cpp:90-140`). A node
-reaches its variable children through their own list and scans up to
-eight children for a symbol before it probes the shared hash table.
+`Inferences/ForwardSubsumptionAndResolution.cpp:90-140`).
+
+A path through the tree binds a prefix of the numbered variables.
+Each wildcard descent extends that prefix or checks a binding. Returning
+to the parent restores the prefix length. Constructor edges follow all
+wildcard alternatives, so the walk takes them in a loop and shares one
+bounded array of pending arguments. A node has separate lists of
+variable and constructor children. The ninth constructor promotes all
+its constructor siblings into the shared hash table. Smaller groups
+remain in their lists. When a skip or a wide application needs both
+lists, it merges them in descending node number to preserve the original
+visit order. `fol/discrimination-tree-order` checks the first visitor
+stop, the remaining alternatives and the switch to hashed lookup.
 
 The candidates now come in tree order, not bucket order, so which of
 several subsuming clauses is reported can differ. The given-clause
@@ -1373,7 +1418,11 @@ inferences as Vampire 5.0.1 does (`src/fol/vgen.c`):
   returned the newer. A query flattens each literal argument once in
   preorder. The depth-first walk restarts the matcher at each subterm's
   offset in that array, using subtree sizes to find the next sibling.
-  The walk still visits the last argument first. Each rule stores its
+  The walk still visits the last argument first. A failed instruction
+  tries its own alternative at the same offset immediately. Only an
+  instruction that succeeds needs to save its alternative for later.
+  A repeated variable first compares subtree sizes, then checks the
+  terms for equality. Each rule stores its
   variable numbers in order of first occurrence. Rules that differ by
   renaming share the same matching instructions, so a successful path
   uses the selected rule's numbers to turn the matched subterms into
@@ -1381,7 +1430,8 @@ inferences as Vampire 5.0.1 does (`src/fol/vgen.c`):
   clearing. The ordering and redundancy checks use this substitution
   directly. A rejected rule releases its temporary terms. The first
   accepted rule keeps its instantiated right side for the rewrite.
-  See `fol/code-tree-bindings` in `tests/atp/test_fol.c`.
+  See `fol/code-tree-immediate-alternative` and `fol/code-tree-bindings`
+  in `tests/atp/test_fol.c`.
 - Backward demodulation. The clauses a retained unit rewrites come in
   the order Vampire's `DemodulationSubtermIndex` returns instances of
   its left side (`Indexing/TermIndex.cpp:78-116`,
@@ -1421,10 +1471,26 @@ inferences as Vampire 5.0.1 does (`src/fol/vgen.c`):
 - Partners. Binary resolution, the superposition subterm index and its
   left-side index are Vampire's substitution trees (`src/fol/vtree.c`,
   `Indexing/SubstitutionTree*`), so partners come back in Vampire's order.
-  Keys and conclusions take any number of arguments; a key deeper than
+  An intermediate node keeps its first three children inline. The fourth
+  moves them to a sorted array. A leaf uses the same space for its
+  entry pointer and capacity. A recycled leaf can reuse its array until
+  its role changes. The recovery tests inject allocation failures both
+  on the first insert and at the transition to sorted children.
+  A single child needs no backtracking point. The visitor follows these
+  edges in a loop and rolls back their bindings together at the enclosing
+  branch or query. For instance retrieval an unbound special variable
+  can take the child term directly. In a sorted node all variable children
+  precede the functions, so after trying the matching function only that
+  prefix remains. `fol/vtree-instance-paths` checks both retrieval modes
+  against a grid of terms, including a repeated variable and removals.
+  Keys and conclusions take any number of arguments. A key deeper than
   the trees take, and a conclusion deeper than the substitution walker
   follows, leave inferences out, and each one counts in `g_fol_loss.total`, so
-  the run claims no saturation.
+  the run claims no saturation. If an allocation fails while building
+  a literal or term key, the index stops before it can insert a partial
+  key. A failed tree insertion disables further use of that tree pool.
+  `tests/atp/test_atp_recover.c` injects a failure at each allocation
+  in both insertion paths and checks cleanup and loss accounting.
 - Rules and conclusions. The rules run in `CompositeGIE`'s order (binary
   resolution, factoring, forward then backward superposition, equality
   resolution, equality factoring); positions follow
@@ -1473,11 +1539,41 @@ inferences as Vampire 5.0.1 does (`src/fol/vgen.c`):
   is deleted unrewritten. Every simplifying inference, not demodulation
   alone, keeps its main premise's age (`Kernel/Inference.cpp`).
 
-`--fol-prc=1` (`THVM_FOL_PRC=1`) adds Vampire's partial redundancy check
-`prc=on` (`Shell/PartialRedundancyHandler.cpp`): when a positive unit
+The `ueq-vamp-s2a` lane requests Vampire's partial redundancy check
+with `prc=1`. An explicit clausal configuration can request it with
+`cfg:vorder=1,prc=1`. The setting belongs to that lane. Setting
+`THVM_FOL_PRC` explicitly overrides the lane, as does `--fol-prc`
+for a direct clausal run. The check corresponds to Vampire's
+`prc=on` (`Shell/PartialRedundancyHandler.cpp`). When a positive unit
 resolves a literal away, or a unit equation rewrites a clause into a
 smaller one, that instance of the clause is recorded, and later
-resolutions and superpositions on an instance of it are skipped.
+resolutions and superpositions on an instance of it are skipped. The
+side unit must have no AVATAR assumptions. A conditional unit can
+justify a step on its branch, but the record contains no split
+constraints and can outlive that branch. A conditional target may
+still use an unconditional unit. The regression for both inferences
+is `fol/vgen-partial-redundancy-guards` in `tests/atp/test_fol.c`.
+
+A clause's first such record caches its distinct variables in Vampire's
+hash table order. Selection orders the literals, then
+`SortHelper::collectVariableSorts` visits each literal's arguments
+right to left. The traversal and double hashing are shared with
+function definition introduction. Applying the unifier in this order
+also numbers unbound variables in the conclusion
+(`ConstraintIndex::getInstances`). Omitting absent variables matters
+on a sparse premise. See `fol/vgen-partial-redundancy-variables`.
+
+The named lanes `ueq-v25-40` and `ueq-v25-41` enable this check in
+Discount and Otter respectively. Both use inverse precedence weights.
+Entry 40 separates its two SInE buckets. Entry 41 also stores clauses
+in the higher bucket and uses preordered backward demodulation.
+
+Comparing active unit equations up to variable renaming and exchanging
+sides, this change extends the matching prefix on LAT076-1 from 236
+to all 381 activations under the 2025 UEQ strategy 40. On strategy
+41 the prefixes on LAT140-1 and LAT169-1 extend from 235 and 418 to
+all 624 and 552 respectively. On COL049-1 strategy 22 matches all 202
+activations, while strategy 17 still diverges at activation 55.
 
 Five Vampire defaults the strategy strings leave implicit also shape the
 trace. Vampire 5's symbol precedence is by frequency, rare symbols greatest
@@ -1549,10 +1645,6 @@ behind it, is the list of what trace-level parity still needs:
     fresh terms can come out reversed (BOO020-1). A term built by
     applying a substitution or a rewrite gets its registry key from its
     arguments' keys, so each new node is hashed once.
-  - Variable numbers under `prc=on`. Vampire applies the unifier to a
-    recorded clause's variables in hash-map order before building a
-    superposition, which shifts the conclusion's variable numbers; the
-    engine applies them in variable order.
   - Leaf order. A sorted leaf of Vampire's term indices orders the
     entries of one clause by literal id, then by the term's address; the
     engine orders them by literal position, then by term age, so two

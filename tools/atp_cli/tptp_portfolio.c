@@ -1044,8 +1044,8 @@ static const FofPpCfg TPTP_TFA_VCASC_LANES[] = {
 };
 
 // Entries of Vampire's 2025 unit equality schedule (getCasc2025Schedule,
-// CASC/Schedules.cpp:5228+N for entry N), as `tools/casc/vstrat.py cfollow`
-// decodes them, with fdi=128 set explicitly for entry 21.
+// CASC/Schedules.cpp:5228+N for entry N). Entries 21 and 43 set fdi
+// explicitly. Entries 40-43 use partial redundancy or split LRS.
 //   9   lrs+10_1:2_to=lpo:sil=32000:sp=reverse_frequency:fd=preordered:i=148:spb=goal:sims=off:lftc=80
 //   20  lrs+10_3:4_to=lpo:sil=256000:tgt=ground:sp=reverse_frequency:fd=preordered:i=379:gtgl=3:bd=preordered:gtg=exists_sym:sos=on
 //   21  ott+1666_2:3_to=lpo:sil=16000:fde=unused:sp=reverse_frequency:bce=on:i=388:bs=on:bd=all:fdi=128:drc=off:s2pl=on:ins=25:flr=on:slsq=on:nm=70:avsq=on:avsqc=1:avsqr=1,16
@@ -1055,6 +1055,10 @@ static const FofPpCfg TPTP_TFA_VCASC_LANES[] = {
 //   19  ott+10_1:20_sil=2000:tgt=full:spb=intro:fd=preordered:rp=on:i=765:kws=inv_arity_squared:drc=off:ss=axioms:sgt=80:lftc=40:br=off
 //   31  lrs-1011_1:64_sil=64000:tgt=full:fde=none:spb=goal:nwc=1.0:i=2401:kws=inv_precedence:bd=preordered:doe=on:drc=off:cond=on:irw=on:av=off
 //   35  dis+10_1:3_sil=8000:sos=all:fs=off:i=844:fgj=on:fsr=off:s2a=on:s2at=3.0
+//   40  dis+10_1:1024_slsqr=8,1:sil=32000:tgt=ground:sp=unary_first:spb=non_intro:slsqc=2:slsq=on:i=1182:bs=on:kws=inv_precedence:slsql=off:prc=on
+//   41  ott+10_1:32_slsqr=17,16:sil=4000:tgt=full:prc=on:sp=reverse_frequency:spb=goal:slsqc=3:slsq=on:i=2384:kws=inv_precedence:fgj=on:bd=preordered:kmz=on
+//   42  lrs+10_1:50_to=lpo:sil=16000:fde=unused:fdtod=off:sp=const_min:spb=goal:fd=preordered:i=6107:bd=all:ins=10:drc=off:slsq=on:slsqc=4:s2at=6.0:gs=on:lma=off
+//   43  lrs+10_1:4_slsqr=587883,524288:to=lpo:sil=256000:tgt=ground:drc=ordering:slsqc=5:slsq=on:i=1550:fdi=1024
 //   45  lrs+10_1:13_to=lpo:sil=64000:drc=off:fde=none:sp=reverse_arity:i=3540:fgj=on:bd=preordered:fsr=off
 //   7   dis+10_1:1024_slsqr=13,1:to=kbo:sil=64000:tgt=ground:sims=off:s2agt=8:slsqc=1:slsq=on:i=609:s2at=1.5:bd=preordered:ins=1:av=off:cts=off:ss=included:sd=20:rawr=on:doe=on
 //   12  dis+10_1:6_to=lpo:sil=64000:tgt=full:fde=none:sp=arity:nwc=1.2:i=643:gtgl=4:ins=7:av=off:gtg=exists_sym:bs=unit_only:bd=all
@@ -1135,6 +1139,40 @@ static const FofPpCfg TPTP_UEQ_V25_35 = {
   .sp = FOF_SP_FREQUENCY, .sos = FOF_SOS_ACTIVE_ALL, .s2a_formula = 1, .der = 1, .age_depth = 1,
   .bd_mode = 2, .fgj = 1, .unfold_defs = 1, .vorder = 1, .hyp_assume = 1, .drc = 1, .bs_off = 1,
   .fs_off = 1, .vavatar = 1, .s2at = 3.0f, .fsr = 0, .awr_age = 1, .awr_wt = 3, .goal_tier = -1,
+  .sine = -1, .share = 1.0};
+
+static const FofPpCfg TPTP_UEQ_V25_40 = {
+  .name = "ueq-v25-40", .select = CNF_SELECT_VAMP_10, .avatar = 1, .sup = 1, .discount = 1,
+  .sp = FOF_SP_UNARY_FIRST, .spb = FOF_SPB_NON_INTRO, .kws = FOF_KWS_INV_PRECEDENCE, .der = 1,
+  .age_depth = 1, .bd_mode = 2, .unfold_defs = 1, .vorder = 1, .hyp_assume = 1, .prc = 1, .drc = 1,
+  .vavatar = 1, .vpp = {.tgt = 1}, .fsr = 1, .awr_age = 1, .awr_wt = 1024, .goal_tier = -1,
+  .sq_sine = {.on = 1, .ncut = 1, .cut = {2.0f}, .layered = 2, .nratio = 2, .ratio = {8u, 1u}},
+  .sine = -1, .share = 1.0};
+
+static const FofPpCfg TPTP_UEQ_V25_41 = {
+  .name = "ueq-v25-41", .select = CNF_SELECT_VAMP_10, .avatar = 1, .sup = 1, .discount = 0,
+  .sp = FOF_SP_REVERSE_FREQUENCY, .spb = FOF_SPB_GOAL, .kws = FOF_KWS_INV_PRECEDENCE, .kmz = 1,
+  .der = 1, .age_depth = 1, .bd_mode = 1, .fgj = 1, .unfold_defs = 1, .vorder = 1, .hyp_assume = 1,
+  .prc = 1, .otter_fd = 2, .otter_fsr = 1, .drc = 1, .bs_off = 1, .vpp = {.tgt = 2}, .fsr = 1,
+  .sq_sine = {.on = 1, .ncut = 1, .cut = {3.0f}, .nratio = 2, .ratio = {17u, 16u}},
+  .awr_age = 1, .awr_wt = 32, .goal_tier = -1, .sine = -1, .share = 1.0};
+
+static const FofPpCfg TPTP_UEQ_V25_42 = {
+  .name = "ueq-v25-42", .select = CNF_SELECT_VAMP_10, .avatar = 1, .sup = 1, .discount = 0,
+  .lrs = 1, .lrs_horizon = 2.6200f, .lrs_joint = 2, .lrs_admission = 1, .lftc = 5, .lftc_explicit = 1,
+  .lpo = 1, .sp = FOF_SP_CONST_MIN, .spb = FOF_SPB_GOAL, .gs = 1, .der = 1, .age_depth = 1,
+  .lma_explicit = 1, .fd_mode = 1, .vorder = 1, .hyp_assume = 1, .otter_fd = 2, .otter_fsr = 1,
+  .drc = 2, .bs_off = 1, .vpp = {.ins = 10, .fde = 2}, .s2at = 6.0f, .fsr = 1,
+  .sq_sine = {.on = 1, .ncut = 1, .cut = {4.0f}},
+  .awr_age = 1, .awr_wt = 50, .goal_tier = -1, .sine = -1, .share = 1.0};
+
+static const FofPpCfg TPTP_UEQ_V25_43 = {
+  .name = "ueq-v25-43", .select = CNF_SELECT_VAMP_10, .avatar = 1, .sup = 1, .discount = 0,
+  .lrs = 1, .lrs_horizon = 165.1613f, .lrs_joint = 2, .lrs_admission = 1, .lftc = 5, .lftc_explicit = 1,
+  .lpo = 1, .sp = FOF_SP_FREQUENCY, .der = 1, .age_depth = 1, .bd_mode = 2, .unfold_defs = 1,
+  .vorder = 1, .hyp_assume = 1, .otter_fd = 2, .otter_fsr = 1, .drc = 3, .bs_off = 1,
+  .fdi = 1024, .vpp = {.tgt = 1}, .fsr = 1, .awr_age = 1, .awr_wt = 4, .goal_tier = -1,
+  .sq_sine = {.on = 1, .ncut = 1, .cut = {5.0f}, .nratio = 2, .ratio = {587883u, 524288u}},
   .sine = -1, .share = 1.0};
 
 static const FofPpCfg TPTP_UEQ_V25_45 = {
@@ -1259,7 +1297,7 @@ static const FofPpCfg TPTP_UEQ_FOLLOW[] = {
   {.name = "ueq-vamp-s2a", .select = CNF_SELECT_VAMP_10, .avatar = 1, .sup = 1, .discount = 0,
    .lrs = 1, .lpo = 1, .sp = FOF_SP_UNARY_FREQUENCY, .s2a_formula = 1, .s2agt = 8, .der = 1,
    .age_depth = 1, .bd_mode = 1, .fgj = 1, .unfold_defs = 1, .vorder = 1, .hyp_assume = 1,
-   .otter_fd = 2, .otter_fsr = 1, .drc = 1, .bs_off = 1, .vpp = {.tgt = 1},
+   .prc = 1, .otter_fd = 2, .otter_fsr = 1, .drc = 1, .bs_off = 1, .vpp = {.tgt = 1},
    .sq_sine = {.on = 1, .layered = 2}, .fsr = 1, .awr_age = 1, .awr_wt = 7, .goal_tier = -1,
    .sine = -1, .share = 0.24},
   {.name = "ueq-vamp-anc", .select = CNF_SELECT_LOOKAHEAD_1011, .avatar = 1, .sup = 1,
@@ -1551,7 +1589,7 @@ static const TptpCfgField TPTP_CFG_FIELDS[] = {
   TPTP_CFG_FIELD(sos_units),
   TPTP_CFG_FIELD(unfold_defs),                           TPTP_CFG_FIELD(tgt),
   TPTP_CFG_FIELD(vq),       TPTP_CFG_FIELD(vorder),      TPTP_CFG_FIELD(lcm),
-  TPTP_CFG_FIELD(hyp_assume),
+  TPTP_CFG_FIELD(hyp_assume), TPTP_CFG_FIELD(prc),
   TPTP_CFG_FIELD(drc),
   TPTP_CFG_FIELD(doe),      TPTP_CFG_FIELD(bs_off),      TPTP_CFG_FIELD(fs_off),
   TPTP_CFG_FIELD(sims_off), TPTP_CFG_FIELD(vavatar),     TPTP_CFG_FIELD(aac_none),
@@ -1704,6 +1742,7 @@ static int tptp_cfg_set(FofPpCfg *c, AtpSineOptions *sine, const char *key, cons
       (strcmp(key, "otter_fd") == 0 && (v < 0 || v > 2)) ||
       (strcmp(key, "otter_fsr") == 0 && (v < 0 || v > 1)) ||
       (strcmp(key, "hyp_assume") == 0 && (v < 0 || v > 1)) ||
+      (strcmp(key, "prc") == 0 && (v < 0 || v > 1)) ||
       (strcmp(key, "cdcl_chrono") == 0 && (v < 0 || v > 1)) ||
       (strcmp(key, "lrs_retroactive") == 0 && (v < 0 || v > 1)) ||
       (strcmp(key, "lrs_joint") == 0 && (v < 0 || v > 2)) ||
@@ -2328,7 +2367,14 @@ static const char *tptp_solve(const char *text, double deadline, TptpSolveOption
       has_guard = c != NULL && c->n_lits == 1u && fol_atom_is_eq(c->lits[0].atom) &&
                   fmb_conditional_axiom(c) != UINT32_MAX;
     }
-    enum { UEQ_MAIN, UEQ_PROBE, UEQ_FMB };
+    enum { UEQ_MAIN, UEQ_PROBE, UEQ_FMB, UEQ_GUARD, UEQ_SINGLE, UEQ_SMALL, UEQ_ABSORB, UEQ_SPLIT };
+    // The four split strategies share one slot. Classify the original input
+    // before any strategy can reload it with different preprocessing.
+    const int enabled[] = {
+      [UEQ_MAIN] = 1, [UEQ_PROBE] = 1, [UEQ_FMB] = 1, [UEQ_GUARD] = has_guard,
+      [UEQ_SINGLE] = count == 2, [UEQ_SMALL] = count == 3 && !lattice,
+      [UEQ_ABSORB] = lattice, [UEQ_SPLIT] = count > 3 && !lattice
+    };
     typedef struct {
       const TptpUeqLane *lane;
       const FofPpCfg    *cfg;
@@ -2357,18 +2403,22 @@ static const char *tptp_solve(const char *text, double deadline, TptpSolveOption
       {NULL,                    &TPTP_UEQ_V25_16,           0.020, UEQ_MAIN},
       {NULL,                    &TPTP_UEQ_V25_30,           0.012, UEQ_MAIN},
       {NULL,                    NULL,                       0.040, UEQ_FMB},
-      {NULL,                    &guarded,                   0.075, UEQ_MAIN},
+      {NULL,                    &guarded,                   0.075, UEQ_GUARD},
+      {NULL,                    &TPTP_UEQ_V25_40,           0.016, UEQ_SINGLE},
+      {NULL,                    &TPTP_UEQ_V25_41,           0.040, UEQ_ABSORB},
+      {NULL,                    &TPTP_UEQ_V25_42,           0.040, UEQ_SPLIT},
+      {NULL,                    &TPTP_UEQ_V25_43,           0.040, UEQ_SMALL},
       {&TPTP_UEQ_EQUALS,        NULL,                       0.004, UEQ_MAIN},
       {&TPTP_UEQ_NARROWQ,       NULL,                       0.015, UEQ_MAIN},
       {NULL,                    &TPTP_UEQ_V25_28,           0.350, UEQ_MAIN},
-      {&TPTP_UEQ_ENCOMPASS,     NULL,                       0.165, UEQ_MAIN},
+      {&TPTP_UEQ_ENCOMPASS,     NULL,                       0.145, UEQ_MAIN},
       {&TPTP_UEQ_OTTER_LPO,     NULL,                       0.003, UEQ_MAIN},
       {&TPTP_UEQ_UNFOLD_TGT_BD, NULL,                       0.002, UEQ_MAIN},
       {&TPTP_UEQ_LPO_CAP,       NULL,                       0.004, UEQ_MAIN},
       {&TPTP_UEQ_WM,            NULL,                       0.003, UEQ_MAIN},
       {&TPTP_UEQ_LPO_GROUND,    NULL,                       0.002, UEQ_MAIN},
       {&TPTP_UEQ_LPO_GOAL,      NULL,                       0.011, UEQ_MAIN},
-      {&TPTP_UEQ_TWEE_RAW,      NULL,                       0.170, UEQ_MAIN},
+      {&TPTP_UEQ_TWEE_RAW,      NULL,                       0.150, UEQ_MAIN},
     };
     size_t n_ueq = sizeof UEQ_STEPS / sizeof UEQ_STEPS[0];
     if (g_tptp_slices != NULL) {
@@ -2380,7 +2430,7 @@ static const char *tptp_solve(const char *text, double deadline, TptpSolveOption
       }
       for (size_t i = 0; i < n_ueq; i++) {
         const UeqStep *step = &UEQ_STEPS[i];
-        if (step->cfg == &guarded && !has_guard) {
+        if (!enabled[step->kind]) {
           continue;
         }
         tptp_slice_add(step->kind == UEQ_FMB ? "fmb" : step->cfg != NULL ? step->cfg->name : step->lane->name,
@@ -2416,7 +2466,7 @@ static const char *tptp_solve(const char *text, double deadline, TptpSolveOption
         break;
       }
       const UeqStep *step = &UEQ_STEPS[i];
-      if (step->cfg == &guarded && !has_guard && g_tptp_ueq_lane == NULL) {
+      if (!enabled[step->kind] && g_tptp_ueq_lane == NULL) {
         continue;
       }
       const char *step_name = step->kind == UEQ_FMB       ? "fmb"
