@@ -79,6 +79,7 @@ enum {
   FMB_RESUME_GROUND,
   FMB_RESUME_SOLVE,
   FMB_RESUME_VERIFY,
+  FMB_RESUME_SORTS,
 };
 
 typedef struct {
@@ -5139,17 +5140,34 @@ static int fmb_deep(void) {
   return g_fmb.refuted_n >= FMB_DEEP_N && g_fmb.refuted_n >= nconst;
 }
 
+// A wall inside grounding leaves a partial uniform table. The other
+// search creates a fresh solver for each vector and can still proceed.
+static int fmb_pause_sorts(u32 n) {
+  if (!g_fmb.stopped || g_fmb.sat->oom || !g_fmb.ms_tried ||
+      !g_fmb_ms || g_fmb_ms->done || !g_fmb_ms->nq) {
+    return 0;
+  }
+  g_fmb.cur_n = n - 1u;
+  g_fmb.resume_phase = FMB_RESUME_SORTS;
+  if (fmb_trace()) {
+    fprintf(stderr, "fmb keep sorts at incomplete size %u\n", n);
+  }
+  return 1;
+}
+
 static int fmb_loop(const char *text, u32 n, u8 phase, CdclLit act, int keep_on_wall) {
   const char *why = NULL;
   int trace = fmb_trace();
   int can_resume = 0;
   // After a probe, try the deferred multi-sorted search if size two
   // was refuted. Later resumptions lead with it only for a fixed sort.
-  int try_ms = g_fmb.ms_tried ? fmb_ms_fixed(0) : g_fmb.refuted_n >= 2u;
-  int ms_claimed = try_ms && !fmb_poll(NULL) && fmb_try_multisorted(text, g_fmb_ms_only);
-  if (!ms_claimed && g_fmb_ms_only) {
-    why = "the wall";
-    can_resume = 1;
+  int partial = phase == FMB_RESUME_SORTS;
+  int only_ms = partial || g_fmb_ms_only;
+  int try_ms = partial || (g_fmb.ms_tried ? fmb_ms_fixed(0) : g_fmb.refuted_n >= 2u);
+  int ms_claimed = try_ms && !fmb_poll(NULL) && fmb_try_multisorted(text, only_ms);
+  if (!ms_claimed && only_ms) {
+    why = g_fmb.stopped ? "the wall" : "multi-sorted search finished";
+    can_resume = !partial || (g_fmb.stopped && !g_fmb_ms->done);
   }
   while (why == NULL && !ms_claimed) {
     double started = trace ? cli_wall_now() : 0.0;
@@ -5246,6 +5264,7 @@ static int fmb_loop(const char *text, u32 n, u8 phase, CdclLit act, int keep_on_
         g_fmb.mono = (u8)fmb_monotone();
       }
       if (!fmb_ground(n) || !fmb_axioms(n, act)) {
+        can_resume = keep_on_wall && fmb_pause_sorts(n);
         why = g_fmb.stopped ? "the wall" : "OOM";
         break;
       }

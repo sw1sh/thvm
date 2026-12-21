@@ -592,13 +592,22 @@ slot of its own at once, for `min(3, 0.1 * wall)` seconds, when the first
 slot ends with vectors left and a sort fixed at a constant count past the
 size the single-sorted search reached (`fmb_ms_promising`: the KRS status
 sort takes 19 elements with the climb at 9). The single-sorted search
-waits for its next slot where it stopped (`fmb_resume_ms`). The test was
-a fixed sort alone, and the slot `min(6, 0.2 * wall)` with half of it for
-the single-sorted search: of the 6,263 FOF, FNT, MIX, SAT and EPR problems
-of the library it held after the first slot on 550, 487 of them theorems
-or unsatisfiable, and the slot claimed only KRS models. On a second run
-over them the size test keeps every KRS problem and drops 365 of the 465
-theorems and unsatisfiable problems the old test held on.
+waits for its next slot where it stopped (`fmb_resume_ms`).
+
+If the wall interrupts construction of a single domain, its table may
+be only partly filled. Each sort vector starts with a fresh solver, so
+a live queue of vectors can still run. The builder records the last
+complete size and enters `FMB_RESUME_SORTS`. It can resume the queue
+across further interruptions. It never uses the partial domain to solve
+or verify a model. Exhausting the queue releases both searches.
+
+An earlier schedule gave any fixed sort a slot of `min(6, 0.2 * wall)`,
+half of it for the single-sorted search. Of 6,263 FOF, FNT, MIX, SAT and
+EPR problems, 550 qualified after the first slot. Of those, 487 were
+theorems or unsatisfiable. Only KRS problems yielded models in this
+slot. On a second run the size test kept every KRS problem and dropped
+365 of the 465 theorems and unsatisfiable problems that qualified
+under the earlier test.
 
 The portfolio's late slot after the clausal lanes (`min(24, 0.20 * wall)`
 for input without a conjecture, at most 0.75 of the time left) is skipped
