@@ -19,7 +19,8 @@ fof(goal,conjecture,q(f(a))).
 PROBLEM
 sed 's/q(f(a))/q(f(b))/' "$stage/input" > "$stage/open"
 for lane in focus-neg focus-near focus-age focus-inc focus-queue focus-wide focus-sos \
-            focus-arity focus-prune focus-order focus-urr focus-lrs focus-new;do
+            focus-arity focus-prune focus-order focus-urr focus-lrs focus-new \
+            focus-support focus-active focus-ground;do
   THVM_TPTP_LANE=$lane timeout -k 2 10 "$solver" --proof --wall=3 "$stage/input" > "$stage/proof" 2> "$stage/log"
   grep -q '^% SZS status Theorem ' "$stage/proof"
   grep -Eq "^tptp lane $lane .* r=1$" "$stage/log"

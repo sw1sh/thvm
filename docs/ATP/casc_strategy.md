@@ -786,12 +786,18 @@ with `THVM_TPTP_LANE`.
 | `focus-age`, `focus-inc` | Favor light clauses with a small age queue. The second search also uses propositional simplification. |
 | `focus-queue`, `focus-order` | Balance age and weight equally and select premises during preprocessing or at the formula level. `focus-queue` also applies [extensionality resolution](vampire_trace.md#extensionality-resolution). |
 | `focus-sos` | Start with the axioms active and expand the set of support under lexicographic path ordering. |
+| `focus-support`, `focus-active` | Select premises up to four rounds away from the goal, put the selected axioms in the active set and combine unit-resulting resolution with simplifying rewrites. The second search selects premises during preprocessing. |
+| `focus-ground` | Name compound ground terms in the goal and combine splitting with partial redundancy checks. |
 | `focus-lrs` | Limit clause weights using an estimate of the selections that fit in the remaining time. |
 | `focus-arity`, `focus-prune` | Order symbols by arity. The second search first filters premises by relevance. |
 | `focus-new` | Repeat the arity search with NewCNF clausification. |
 
 The [opening probes](finite_models.md#where-it-runs) reuse the loaded
-clauses. Later passes give small inputs more selection variants. At
+clauses. The later `focus-support` and `focus-active` searches run
+from 96 clauses up. The goal transformation runs below 192 clauses.
+For inputs of at least 64 KiB or with includes and at least 40 clauses,
+the schedule moves the reversed-polarity set-of-support search ahead
+of the remaining variants when there are fewer than 512 clauses. At
 4,000 clauses and above the schedule moves two short relevance searches
 earlier for large inputs. A failed selection leaves the full problem
 available. Saturating a subset cannot establish satisfiability. The

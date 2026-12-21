@@ -973,7 +973,8 @@ static const AtpSineOptions TPTP_FOCUS_LRS   = {2.0f, 3u, 4u, 0u, 0u};
 
 enum {
   FOCUS_NEG, FOCUS_NEAR, FOCUS_AGE, FOCUS_INC, FOCUS_QUEUE, FOCUS_WIDE, FOCUS_SOS,
-  FOCUS_ARITY, FOCUS_PRUNE, FOCUS_ORDER, FOCUS_URR, FOCUS_LRS, FOCUS_NEW
+  FOCUS_ARITY, FOCUS_PRUNE, FOCUS_ORDER, FOCUS_URR, FOCUS_LRS, FOCUS_NEW,
+  FOCUS_SUPPORT, FOCUS_ACTIVE, FOCUS_GROUND
 };
 static const FofPpCfg TPTP_FOF_FOCUS[] = {
   [FOCUS_NEG] = {.name = "focus-neg", .select = CNF_SELECT_E_30, .sup = 1,
@@ -1016,6 +1017,16 @@ static const FofPpCfg TPTP_FOF_FOCUS[] = {
   [FOCUS_LRS] = {.name = "focus-lrs", .select = CNF_SELECT_NEG_EQ_LARGEST, .sup = 1,
     .fsr = 1, .avatar = 1, .lrs = 1, .discount = 1, .awr_age = 1, .awr_wt = 3,
     .goal_tier = -1, .sine = -1, .formula_sine = &TPTP_FOCUS_LRS},
+  [FOCUS_SUPPORT] = {.name = "focus-support", .select = CNF_SELECT_VAMP_1010, .sup = 1,
+    .sos = FOF_SOS_ACTIVE_AXIOMS, .urr = 2, .lpo = 1, .fsr = 1, .otter_fsr = 1, .otter_fd = 2,
+    .awr_age = 1, .awr_wt = 1, .goal_tier = -1, .sine = -1, .formula_sine = &TPTP_FOCUS_SOS},
+  [FOCUS_ACTIVE] = {.name = "focus-active", .select = CNF_SELECT_VAMP_1010, .sup = 1,
+    .sos = FOF_SOS_ACTIVE_AXIOMS, .urr = 2, .lpo = 1, .fsr = 1, .otter_fsr = 1, .otter_fd = 2,
+    .awr_age = 1, .awr_wt = 1, .goal_tier = -1, .sine = -1, .vorder = 1, .vq = 1,
+    .vpp = {.ss = 1, .st = 2.5f, .sd = 4}},
+  [FOCUS_GROUND] = {.name = "focus-ground", .select = CNF_SELECT_VAMP_10, .sup = 1,
+    .avatar = 1, .vavatar = 1, .prc = 1, .tgt = 1, .vorder = 1, .vq = 1,
+    .awr_age = 1, .awr_wt = 14, .goal_tier = -1, .sine = -1},
   [FOCUS_NEW] = {.name = "focus-new", .select = CNF_SELECT_LOOKAHEAD_1011, .sup = 1,
     .avatar = 1, .vavatar = 1, .lsd = 20, .rev_pol = 1, .sac = 1, .cnf = 1 + FOF_CNF_NEWCNF,
     .kws = FOF_KWS_ARITY, .vq = 1, .vorder = 1, .awr_age = 1, .awr_wt = 2, .fsr = 1,
@@ -3781,6 +3792,9 @@ static const char *tptp_solve(const char *text, double deadline, TptpSolveOption
       } passes[] = {
         {&TPTP_CFG_SINE_TGT, broad && large_in ? 0.035 : 0.0},
         {&TPTP_CFG_SINE_REV, broad && large_in ? 0.035 : 0.0},
+        {&TPTP_FOF_FOCUS[FOCUS_SUPPORT], count >= 96 ? (broad ? 0.030 : 0.014) : 0.0},
+        {&TPTP_FOF_FOCUS[FOCUS_ACTIVE],  count >= 96 ? 0.019 : 0.0},
+        {&TPTP_FOF_FOCUS[FOCUS_GROUND],  count < 192 ? 0.034 : 0.0},
         {&TPTP_FOF_FOCUS[FOCUS_SOS],   count >= 512 ? 0.018 : 0.0},
         {&TPTP_FOF_FOCUS[FOCUS_LRS],   count < 512 || broad ? 0.011 : 0.0},
         {&TPTP_FOF_FOCUS[FOCUS_PRUNE], count < 512 ? 0.013 : 0.0},
@@ -3804,6 +3818,14 @@ static const char *tptp_solve(const char *text, double deadline, TptpSolveOption
       }
       if (!broad) {
         rem = fmax(0.0, rem - (cli_wall_now() - before));
+      }
+    }
+    int early_sos = focus && large_in && count < 512;
+    if (early_sos) {
+      r = tptp_run_cfg(clauses, goals, count, &TPTP_CFG_SINE_REV_SOS,
+                       cli_wall_now() + 0.06 * rem, deadline, options, heap_base);
+      if (r != 0) {
+        return tptp_status_from_r(r);
       }
     }
     // Keep the short alternative-order passes at their original length.
@@ -3889,10 +3911,12 @@ static const char *tptp_solve(const char *text, double deadline, TptpSolveOption
         return tptp_status_from_r(r);
       }
     }
-    r = tptp_run_cfg(clauses, goals, count, &TPTP_CFG_SINE_REV_SOS,
-                     cli_wall_now() + 0.06 * rem, deadline, options, heap_base);
-    if (r != 0) {
-      return tptp_status_from_r(r);
+    if (!early_sos) {
+      r = tptp_run_cfg(clauses, goals, count, &TPTP_CFG_SINE_REV_SOS,
+                       cli_wall_now() + 0.06 * rem, deadline, options, heap_base);
+      if (r != 0) {
+        return tptp_status_from_r(r);
+      }
     }
     r = tptp_run_cfg_list(clauses, goals, count, FOF_SUP_VAMP_XTRA,
                           sizeof FOF_SUP_VAMP_XTRA / sizeof FOF_SUP_VAMP_XTRA[0],
