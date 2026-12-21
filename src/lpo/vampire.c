@@ -12,6 +12,7 @@
 
 typedef struct {
   const LpoConfig *cfg;
+  const FolSubst  *subst;
   u32              depth;
   u8               bail;
 } LvCtx;
@@ -48,11 +49,26 @@ static LpoCmp lv_prec(LvCtx *c, Term s, Term t) {
 static LpoCmp lv_clpo(LvCtx *c, Term s, Term t);
 static LpoCmp lv_lpo(LvCtx *c, Term s, Term t);
 
+static LpoCmp lv_bound(LvCtx *c, Term s, Term t, u8 pending);
+
+// SubstHelper.hpp:57-103. Each side is above the substitution until
+// its first variable. Variables inside the image must stay untouched.
+enum { LV_LEFT = 1u, LV_RIGHT = 2u, LV_BOTH = LV_LEFT | LV_RIGHT };
+
+fn Term lv_binding(const FolSubst *subst, Term t) {
+  u32 id = term_ext(t);
+  return id < FOL_MAX_VAR && subst->bindings[id] ? subst->bindings[id] : t;
+}
+
+fn LpoCmp lv_dir(LvCtx *c, Term s, Term t, u8 pending) {
+  return pending ? lv_bound(c, s, t, pending) : lv_lpo(c, s, t);
+}
+
 // Whether some argument of x from i on is >= t (alpha).
-static LpoCmp lv_alpha(LvCtx *c, Term x, u32 i, Term t) {
+fn LpoCmp lv_alpha(LvCtx *c, Term x, u32 i, Term t, u8 pending) {
   u32 n = term_ctr_n(x);
   for (; i < n && !c->bail; i++) {
-    if (lv_lpo(c, term_ctr_at(x, i), t) != LPO_UN) {
+    if (lv_dir(c, term_ctr_at(x, i), t, pending) != LPO_UN) {
       return LPO_GT;
     }
   }
@@ -68,7 +84,7 @@ static LpoCmp lv_cma(LvCtx *c, Term s, Term t, u32 i) {
       case LPO_LT:
         return LPO_LT;
       case LPO_UN:
-        return lv_rev(lv_alpha(c, t, i + 1u, s));
+        return lv_rev(lv_alpha(c, t, i + 1u, s, 0u));
       default:
         break;
     }
@@ -106,7 +122,7 @@ static LpoCmp lv_clpo(LvCtx *c, Term s, Term t) {
       } else if (r == LPO_LT) {
         r = lv_rev(lv_cma(c, t, s, i));
       } else if (r == LPO_UN) {
-        r = lv_alpha(c, s, i, t) == LPO_GT ? LPO_GT : lv_rev(lv_alpha(c, t, i, s));
+        r = lv_alpha(c, s, i, t, 0u) == LPO_GT ? LPO_GT : lv_rev(lv_alpha(c, t, i, s, 0u));
       }
       break;
     }
@@ -124,15 +140,23 @@ static LpoCmp lv_clpo(LvCtx *c, Term s, Term t) {
 }
 
 // Whether s > t or s = t (lpo): LPO_GT, LPO_EQ or LPO_UN.
-static LpoCmp lv_lpo(LvCtx *c, Term s, Term t) {
-  if (s == t) {
+fn LpoCmp lv_lpo_at(LvCtx *c, Term s, Term t, u8 pending) {
+  if (s == t && (pending == 0u || pending == LV_BOTH)) {
     return LPO_EQ;
   }
   if (term_tag(s) == TAG_FVR) {
     return LPO_UN;
   }
   if (term_tag(t) == TAG_FVR) {
-    return lpo_var_occurs_in(s, term_ext(t)) ? LPO_GT : LPO_UN;
+    if (!(pending & LV_LEFT)) {
+      return lpo_var_occurs_in(s, term_ext(t)) ? LPO_GT : LPO_UN;
+    }
+    if (term_tag(s) != TAG_CTR || !lv_enter(c)) {
+      return LPO_UN;
+    }
+    LpoCmp hit = lv_alpha(c, s, 0u, t, LV_LEFT);
+    c->depth--;
+    return hit;
   }
   if (!lv_enter(c)) {
     return LPO_UN;
@@ -143,17 +167,17 @@ static LpoCmp lv_lpo(LvCtx *c, Term s, Term t) {
       u32 n = term_ctr_n(s), i = 0u;
       r = LPO_EQ;
       for (; i < n && r == LPO_EQ && !c->bail; i++) {
-        r = lv_lpo(c, term_ctr_at(s, i), term_ctr_at(t, i));
+        r = lv_dir(c, term_ctr_at(s, i), term_ctr_at(t, i), pending);
       }
       if (r == LPO_GT) {
         u32 m = term_ctr_n(t);
         for (u32 j = i; j < m && r == LPO_GT && !c->bail; j++) {
-          if (lv_lpo(c, s, term_ctr_at(t, j)) != LPO_GT) {
+          if (lv_dir(c, s, term_ctr_at(t, j), pending) != LPO_GT) {
             r = LPO_UN;
           }
         }
       } else if (r == LPO_UN) {
-        r = lv_alpha(c, s, i, t);
+        r = lv_alpha(c, s, i, t, pending);
       }
       break;
     }
@@ -161,20 +185,36 @@ static LpoCmp lv_lpo(LvCtx *c, Term s, Term t) {
       u32 m = term_ctr_n(t);
       r = LPO_GT;
       for (u32 j = 0u; j < m && r == LPO_GT && !c->bail; j++) {
-        if (lv_lpo(c, s, term_ctr_at(t, j)) != LPO_GT) {
+        if (lv_dir(c, s, term_ctr_at(t, j), pending) != LPO_GT) {
           r = LPO_UN;
         }
       }
       break;
     }
     case LPO_LT:
-      r = lv_alpha(c, s, 0u, t);
+      r = lv_alpha(c, s, 0u, t, pending);
       break;
     default:
       break;
   }
   c->depth--;
   return r;
+}
+
+static LpoCmp lv_lpo(LvCtx *c, Term s, Term t) {
+  return lv_lpo_at(c, s, t, 0u);
+}
+
+static LpoCmp lv_bound(LvCtx *c, Term s, Term t, u8 pending) {
+  if ((pending & LV_LEFT) && term_tag(s) == TAG_FVR) {
+    s = lv_binding(c->subst, s);
+    pending &= ~LV_LEFT;
+  }
+  if ((pending & LV_RIGHT) && term_tag(t) == TAG_FVR) {
+    t = lv_binding(c->subst, t);
+    pending &= ~LV_RIGHT;
+  }
+  return pending ? lv_lpo_at(c, s, t, pending) : lv_lpo(c, s, t);
 }
 
 fn LpoCmp thvm_lpo_vampire(Term s, Term t, const LpoConfig *cfg) {

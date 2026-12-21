@@ -1675,6 +1675,11 @@ static i32 cnf_add_clause_traced(CnfState *s, FolClause *c,
   if (s->sq != NULL) {
     cnf_sq_store(s, id, age_of);
   }
+  // Preprocessing can hand us the empty clause as an input. Record it
+  // before closing so the proof can still name its original premises.
+  if (rule == FOL_INF_INPUT && c->n_lits == 0u && asum == 0u && s->status == ATP_RUNNING) {
+    s->status = ATP_PROVED;
+  }
   cnf_fdi_on_add(s, id, fdi_own);
   return (i32)id;
 }

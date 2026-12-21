@@ -292,6 +292,21 @@ static void fol_tod_expand(FolTod *d, u32 at) {
   d->nodes[at].gt   = to;
 }
 
+// TermOrderingDiagram.cpp:99-101, LPO.cpp:76-79. The less and incomparable
+// cases share one exit, so only the forward comparison is needed here.
+static LpoCmp fol_tod_lpo_leaf(Term s, Term t, const FolSubst *b, const LpoConfig *cfg) {
+  if (cfg->total) {
+    LvCtx c = {.cfg = cfg, .subst = b};
+    LpoCmp r = lv_bound(&c, s, t, LV_BOTH);
+    if (!c.bail) {
+      return r;
+    }
+  }
+  Term l = fol_subst_apply(s, b);
+  Term r = fol_subst_apply(t, b);
+  return thvm_lpo(l, r, cfg);
+}
+
 fn u8 fol_tod_lpo_gt(FolTod *d, const FolSubst *b) {
   if (d->kind != FOL_TOD_LPO) {
     return 2u;
@@ -307,7 +322,7 @@ fn u8 fol_tod_lpo_gt(FolTod *d, const FolSubst *b) {
         at = n->gt;
         break;
       default:
-        switch (thvm_lpo_vampire(fol_subst_apply(n->s, b), fol_subst_apply(n->t, b), d->lpo)) {
+        switch (fol_tod_lpo_leaf(n->s, n->t, b, d->lpo)) {
           case LPO_GT: at = n->gt; break;
           case LPO_EQ: at = n->eq; break;
           default:     at = n->nge; break;

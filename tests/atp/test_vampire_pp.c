@@ -9,6 +9,7 @@
 static u32   fail_wide_at;
 static void *wide_parent;
 static u8    fail_next_growth;
+static u8    fail_next_buffer;
 
 static void *test_vpp_realloc(void *ptr, size_t size) {
   if (fail_next_growth) {
@@ -19,6 +20,10 @@ static void *test_vpp_realloc(void *ptr, size_t size) {
 }
 
 static void *wide_malloc(size_t size) {
+  if (fail_next_buffer) {
+    fail_next_buffer = 0u;
+    return NULL;
+  }
   if (fail_wide_at && size == 18u * sizeof(Term) && --fail_wide_at == 0u) {
     return NULL;
   }
@@ -674,6 +679,112 @@ int main(void) {
         CHECK_EQ(vp.u[2].num, 3u);
       }
       vpp_free(&vp);
+    }
+  }
+
+  TEST_BEGIN("vpp/sine-selection-order");
+  {
+    // p occurs in four clauses and r and w in three. Repeating p in
+    // clause 7 adds one occurrence. Empty clause 8 follows the search.
+    const struct { float st; u32 sgt, sd, n, nums[8]; } cases[] = {
+      {1.0f, 0u, 0u, 3u, {3, 7, 8}},
+      {1.3f, 0u, 0u, 3u, {3, 7, 8}},
+      {1.5f, 0u, 1u, 5u, {3, 7, 2, 1, 8}},
+      {1.5f, 0u, 2u, 8u, {3, 7, 2, 1, 6, 5, 4, 8}},
+      {1.0f, 4u, 0u, 8u, {3, 7, 2, 1, 6, 5, 4, 8}},
+      {-1.0f, 0u, 0u, 8u, {3, 7, 2, 1, 6, 5, 4, 8}},
+    };
+    for (u32 j = 0u; j < sizeof cases / sizeof cases[0]; j++) {
+      Term p = f1(P_P, v(0)), r = f1(P_R, v(0)), w = f1(P_W, v(0));
+      FolClause *cls[] = {
+        cl2(pos(p), neg(r)), cl2(pos(p), neg(w)), cl1(neg(f1(P_P, k(L_A)))),
+        cl1(pos(r)), cl2(neg(w), pos(r)), cl2(neg(w), pos(w)),
+        cl2(pos(p), pos(p)), fol_clause_new(0u), cl1(pos(f1(P_W2, v(0))))
+      };
+      u8 role[] = {0, 0, VPP_GOAL, 0, 0, 0, 0, 0, 0};
+      u8 cand[] = {1, 1, 0, 1, 1, 1, 1, 1, 1};
+      VppCfg cfg = {.ss = 1u, .sd = cases[j].sd, .st = cases[j].st, .sgt = cases[j].sgt};
+      Vpp vp;
+      build(&vp, cls, role, cand, 9);
+      CHECK(vpp_sine(&vp, &cfg));
+      CHECK_EQ(vp.n, cases[j].n);
+      CHECK_EQ(vp.n_sine_out, 9u - cases[j].n);
+      for (u32 i = 0u; i < vp.n && i < cases[j].n; i++) {
+        CHECK_EQ(vp.u[i].num, cases[j].nums[i]);
+        CHECK_EQ(vp.u[i].src, (i32)cases[j].nums[i] - 1);
+      }
+      vpp_free(&vp);
+    }
+  }
+
+  TEST_BEGIN("vpp/sine-symbol-allocation-failure");
+  {
+    FolClause *cls[] = {cl1(pos(f1(P_P, v(0)))), cl1(neg(f1(P_P, k(L_A))))};
+    u8 role[] = {VPP_AXIOM, VPP_GOAL};
+    u8 cand[] = {1u, 0u};
+    VppCfg cfg = {.ss = 1u, .st = 1.0f};
+    Vpp vp;
+    build(&vp, cls, role, cand, 2);
+    fail_next_buffer = 1u;
+    CHECK(!vpp_sine(&vp, &cfg));
+    CHECK_EQ(fail_next_buffer, 0u);
+    CHECK_EQ(vp.n, 2u);
+    CHECK_EQ(vp.u[0].num, 1u);
+    vpp_free(&vp);
+  }
+
+  TEST_BEGIN("vpp/sine-repeated-selection");
+  {
+    FolClause *cls[] = {
+      cl1(neg(f1(P_P, k(L_A)))), cl2(pos(f1(P_P, v(0))), neg(f1(P_R, v(0)))),
+      cl1(pos(f1(P_R, k(L_B)))), cl1(pos(f1(P_W, k(L_B)))),
+      cl1(pos(f1(P_W2, k(L_B)))), cl1(pos(f1(P_Q, k(L_C))))
+    };
+    u8 role[] = {VPP_GOAL, 0, 0, 0, 0, 0}, cand[] = {0, 1, 1, 1, 1, 1};
+    VppSineCache cache = {0};
+    VppSyms *syms = NULL;
+    for (u32 j = 0u; j < 5u; j++) {
+      VppCfg cfg = {.ss = 1u, .sd = j == 0u ? 1u : 0u, .st = j == 1u ? -1.0f : 1.0f};
+      cand[5] = j == 3u ? 0u : 1u;
+      role[5] = j == 3u ? VPP_ASSUMPTION : VPP_AXIOM;
+      Vpp ref, vp;
+      CHECK(vpp_build(&ref, cls, role, cand, NULL, 6, &HOOKS));
+      CHECK(vpp_sine(&ref, &cfg));
+      CHECK(vpp_sine_build(&cache, &vp, cls, role, cand, 6, &HOOKS, &cfg));
+      if (j == 0u) {
+        syms = cache.index.syms;
+      }
+      CHECK(cache.index.syms == syms);
+      CHECK_EQ(vp.n, ref.n);
+      CHECK_EQ(vp.n_sine_out, ref.n_sine_out);
+      CHECK_EQ(vp.num_next, 7u);
+      CHECK_EQ(vp.vnum[P_Q], ref.vnum[P_Q]);
+      CHECK_EQ(vp.tid_n, ref.tid_n);
+      CHECK_EQ(vp.vnum[99], 0u);
+      for (u32 i = 0u; i < ref.n && i < vp.n; i++) {
+        CHECK_EQ(vp.u[i].num, ref.u[i].num);
+        CHECK_EQ(vp.u[i].src, ref.u[i].src);
+        CHECK_EQ(vp.u[i].role, ref.u[i].role);
+        CHECK(vp.u[i].c != cls[vp.u[i].src]);
+        CHECK_EQ(vp.u[i].c->lits[0].atom, ref.u[i].c->lits[0].atom);
+      }
+      vp.u[0].c->lits[0].atom = k(L_C);
+      vpp_tid(&vp, k(99));
+      vpp_free(&vp);
+      vpp_free(&ref);
+    }
+    VppCfg cfg = {.ss = 1u, .st = 1.0f};
+    Vpp vp;
+    fail_next_buffer = 1u;
+    CHECK(!vpp_sine_build(&cache, &vp, cls, role, cand, 6, &HOOKS, &cfg));
+    vpp_free(&vp);
+    CHECK(vpp_sine_build(&cache, &vp, cls, role, cand, 6, &HOOKS, &cfg));
+    CHECK_EQ(vp.n, 3u);
+    vpp_free(&vp);
+    vpp_sine_cache_free(&cache);
+    CHECK(cache.index.syms == NULL);
+    for (u32 i = 0u; i < 6u; i++) {
+      fol_clause_free(cls[i]);
     }
   }
 

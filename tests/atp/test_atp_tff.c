@@ -893,6 +893,97 @@ static int print_erased(const char *path) {
   return 0;
 }
 
+static void test_input_markers(void) {
+  const char *comment = "% thf( AXIOMS\ncnf(a,axiom,f(a)=b). % include( fof(\r\n% cnf(";
+  check(tp_raw_marker(comment, "cnf(") && !tp_raw_marker(comment, "thf(") &&
+        !tp_raw_marker(comment, "AXIOMS") && !tp_raw_marker(comment, "include(") &&
+        !tp_raw_marker(comment, "fof("),
+        "raw markers", "skip headers and trailing comments, including a final comment");
+  check(tp_raw_marker("  % fof( fof(\n%fof(\n  fof(", "fof(") &&
+        tp_raw_marker("include(% include(\n", "include(") &&
+        !tp_raw_marker("fo\nf(\nfo%f(\n", "fof("),
+        "raw markers", "find the first uncommented match without crossing a line");
+  check(!thf_has_record("cnf(a,axiom,'thf(' = b).\ncnf(b,axiom,my_thf(a)=a).") &&
+        thf_has_record("cnf(a,axiom,'thf(' = b).\nthf("),
+        "typed markers", "the higher-order reader still skips quotes and checks word boundaries");
+}
+
+static void test_prepared_ueq(void) {
+  test_input_markers();
+  char main_file[] = "/tmp/findproof-main-XXXXXX";
+  char inc_file[] = "/tmp/findproof-include-XXXXXX";
+  int fd = mkstemp(main_file);
+  int inc = mkstemp(inc_file);
+  check(fd >= 0 && inc >= 0, "prepared UEQ", "create main file and include");
+  if (fd < 0 || inc < 0) {
+    if (fd >= 0) {
+      close(fd);
+      unlink(main_file);
+    }
+    if (inc >= 0) {
+      close(inc);
+      unlink(inc_file);
+    }
+    return;
+  }
+  dprintf(inc, "cnf(used,axiom,f('quoted term') = b).\ncnf(other,axiom,a = c).\n");
+  close(inc);
+  dprintf(fd, "include('%s',[used]).\ncnf(goal,negated_conjecture,f('quoted term') != b).\n",
+          strrchr(inc_file, '/') + 1);
+  close(fd);
+  SchedUeq input = {0};
+  int order[N_SEQ_MAX];
+  double cap[N_SEQ_MAX];
+  int steps = sched_sequence(main_file, 5.0, order, cap, &input);
+  unlink(inc_file);
+  unlink(main_file);
+  check(steps == 0 && input.text != NULL && strstr(input.text, "used") != NULL &&
+        strstr(input.text, "other") == NULL && strstr(input.text, "include(") == NULL,
+        "prepared UEQ", "expand the selected records once");
+  check(input.source.has_inc && input.source.nrec == 2u && input.source.in_main != NULL &&
+        !input.source.in_main[0] && input.source.in_main[1] && !input.source.pruned &&
+        g_tp_rec_in_main == NULL && g_tp_nrec_main == 0u,
+        "prepared UEQ", "retain the origin of each selected record");
+  TptpSolveOptions options = {.naming_threshold = -1, .emit_saturation = 1u,
+                              .expanded_ueq = &input.source};
+  size_t len = 0;
+  if (input.text != NULL) {
+    char *snapshot = strdup(input.text);
+    for (int i = 0; i < 2; i++) {
+      char *out = tptp_solve_text(main_file, input.text, 3.0, options, &len);
+      check(out != NULL && strstr(out, "Unsatisfiable\n") == out &&
+            strstr(out, "output end Proof") != NULL && strstr(out, "quoted term") != NULL,
+            "prepared UEQ", "replay the same expanded problem without reopening the include");
+      free(out);
+      check(snapshot != NULL && strcmp(input.text, snapshot) == 0 && input.source.nrec == 2u &&
+            input.source.in_main != NULL && !input.source.in_main[0] && input.source.in_main[1],
+            "prepared UEQ", "the solver may only rename and free its private copies");
+    }
+    free(snapshot);
+  }
+  free(input.text);
+  free(input.source.in_main);
+
+  const char *sat = "cnf(goal,negated_conjecture,a != b).\n";
+  input = (SchedUeq){0};
+  g_tptp_ueq_lane = "fmb";
+  for (int pruned = 1; pruned >= 0; pruned--) {
+    input.source.pruned = pruned;
+    char *out = tptp_solve_text("prepared", sat, 2.0, options, &len);
+    check(out != NULL && (pruned ? strcmp(out, "GaveUp\n") == 0 :
+                          strstr(out, "Satisfiable\n") == out && strstr(out, "output end FiniteModel") != NULL),
+          "prepared UEQ", "only the complete input admits a model");
+    free(out);
+  }
+  g_tptp_ueq_lane = NULL;
+
+  char path[512];
+  data_path("fof/horn_release_vars.p", path, sizeof path);
+  steps = sched_sequence(path, 5.0, order, cap, &input);
+  check(steps > 0 && input.text == NULL && input.source.in_main == NULL,
+        "prepared UEQ", "ordinary formulas still use the process schedule");
+}
+
 static void test_typed_schedule(void) {
   const struct {
     const char *file;
@@ -1455,6 +1546,33 @@ static void test_typed_resolution_factor(void) {
   i10_arena_free();
 }
 
+static void test_symbol_rollback(void) {
+  // All five names start at the last slot of the reader's probe table.
+  pc_sym_reset();
+  u32 a = pc_intern("s68760");
+  u32 b = fof_vpp_fresh(NULL, "s109274", 0u, 0u);
+  u32 c = fof_vpp_fresh(NULL, "s186433", 0u, 0u);
+  u32 d = pc_intern("s593273");
+  check(a == PC_LAB_BASE && b == a + 1u && c == b + 1u && d == c + 1u &&
+        pc_lookup("s593273") == d && pc_intern("s109274") == b,
+        "symbol rollback", "probe cluster wraps with no duplicate");
+  pc_sym_truncate(2);
+  check(pc_lookup("s68760") == a && pc_lookup("s109274") == b && pc_vpp_introduced(b) &&
+        pc_lookup("s186433") == PC_NOT_FOUND && pc_lookup("s593273") == PC_NOT_FOUND,
+        "symbol rollback", "retain the original prefix and its introduction marks");
+  check(pc_intern("s986301") == c && !pc_vpp_introduced(c) && pc_intern("s186433") == d &&
+        pc_lookup("s109274") == b && pc_lookup("s186433") == d,
+        "symbol rollback", "replacement labels and new probes after truncation");
+  pc_sym_truncate(1);
+  check(pc_intern("s593273") == b && !pc_vpp_introduced(b) && pc_lookup("s109274") == PC_NOT_FOUND,
+        "symbol rollback", "a second rollback releases reused slots");
+  pc_sym_reset();
+  check(pc_lookup("s68760") == PC_NOT_FOUND && pc_lookup("s593273") == PC_NOT_FOUND &&
+        pc_intern("s109274") == a && !pc_vpp_introduced(a),
+        "symbol rollback", "empty probe table after a fresh load");
+  pc_sym_reset();
+}
+
 static void test_intro_precedence(void) {
   pc_sym_reset();
   u32 user = pc_intern("sF0");
@@ -1546,10 +1664,68 @@ static void test_input_precedence(void) {
   }
 }
 
+static void test_precedence_runs(void) {
+  enum { N = 131 };
+  u32 freq[N] = {0}, rank[N];
+  u8 tier[N] = {0};
+  const u32 labels[] = {0, 0, 1, 1, 3, 63, 64, 65, 65, 87, 128, 130, 130};
+  FolClause *a = fol_clause_new(9u);
+  FolClause *g = fol_clause_new(4u);
+  FolClause *cls[] = {a, g};
+  u8 goals[] = {0, 1};
+  for (u32 j = 0u; j < 13u; j++) {
+    u32 lab = labels[j];
+    freq[lab]++;
+    tier[lab] = j >= 9u;
+    cls[j >= 9u]->lits[j >= 9u ? j - 9u : j].atom = term_new_ctr(lab, NULL, 0u);
+  }
+  for (int mode = FOF_SP_OCCURRENCE; mode <= FOF_SP_REVERSE_FREQUENCY; mode++) {
+    for (u32 i = 0u; i < N; i++) {
+      rank[i] = i;
+    }
+    fof_symbol_precedence(cls, goals, 2, NULL, mode, FOF_SPB_GOAL, rank, N);
+    int exact = 1;
+    for (u32 i = 0u; i < N; i++) {
+      u32 before = 0u;
+      for (u32 j = 0u; j < N; j++) {
+        if (tier[i] != tier[j]) {
+          before += tier[j] < tier[i];
+        } else if (mode == FOF_SP_OCCURRENCE || freq[i] == freq[j]) {
+          before += j < i;
+        } else {
+          before += mode == FOF_SP_FREQUENCY ? freq[j] > freq[i] : freq[j] < freq[i];
+        }
+      }
+      exact &= rank[i] == before;
+    }
+    check(exact, "precedence runs", "rank every label across gaps and adjacent ties");
+    u32 weights[N];
+    for (u32 i = 0u; i < N; i++) {
+      weights[i] = 1u;
+    }
+    fof_kbo_weights(cls, 2, NULL, 0u, FOF_KWS_PRECEDENCE, rank, weights, N);
+    exact = 1;
+    for (u32 i = 0u; i < N; i++) {
+      u32 want = 1u;
+      if (freq[i] != 0u) {
+        for (u32 j = 0u; j < N; j++) {
+          want += freq[j] != 0u && rank[j] < rank[i];
+        }
+      }
+      exact &= weights[i] == want;
+    }
+    check(exact, "precedence weights", "compact ranks over occupied labels only");
+  }
+  fol_clause_free(g);
+  fol_clause_free(a);
+}
+
 static void test_clausal_precedence(void) {
   thvm_init();
   enum { COMMON = 1u, RARE = 2u, UNIT = 3u, GOAL = 4u, LABELS = 5u };
+  test_symbol_rollback();
   test_intro_precedence();
+  test_precedence_runs();
   Term common = term_new_ctr(COMMON, NULL, 0u);
   Term rare = term_new_ctr(RARE, (Term[]){common, common}, 2u);
   Term unit = term_new_ctr(UNIT, (Term[]){common}, 1u);
@@ -2315,6 +2491,11 @@ int main(int argc, char **argv) {
     printf("test_atp_tff --proof-lift: %d checks, %d failed\n", g_checks, g_fails);
     return g_fails != 0;
   }
+  if (argc == 2 && strcmp(argv[1], "--prepared-ueq") == 0) {
+    test_prepared_ueq();
+    printf("test_atp_tff --prepared-ueq: %d checks, %d failed\n", g_checks, g_fails);
+    return g_fails != 0;
+  }
   if (argc == 2 && strcmp(argv[1], "--precedence") == 0) {
     test_clausal_precedence();
     printf("test_atp_tff --precedence: %d checks, %d failed\n", g_checks, g_fails);
@@ -2341,6 +2522,7 @@ int main(int argc, char **argv) {
   test_runs();
   test_proof_leaves();
   test_decision_memo();
+  test_prepared_ueq();
   test_typed_schedule();
   test_sine_selection();
   test_sine_levels();

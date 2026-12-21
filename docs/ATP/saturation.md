@@ -71,6 +71,11 @@ of the input simplifications.
 
 ### The calculus the engine runs
 
+An unconditional empty clause closes the search at input, including one
+created by unfolding definitions. The store retains its input record so
+the proof can cite the original premises. Conditional empty clauses still
+close only their own branches.
+
 * **Ordering.** A Knuth-Bendix ordering (KBO) with every weight 1 and a
   total precedence on labels (`fof_clausal_prepass_once`: label order, or
   the frequency and goal orders of `--fol-sp` / `--fol-spb`): a reduction

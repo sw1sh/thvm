@@ -323,9 +323,27 @@ On up to 600 unit equations the single-process portfolio next starts the
 grounding waits for the main model search, which can reuse the same solver.
 Selecting a single lane skips this step.
 
-On a pure UEQ problem the portfolio then runs `UEQ_STEPS` in order. Each step has a fraction of
+Above 600 clauses, if every input record was already a unit equation,
+the portfolio first tries three [SInE premise selections](vampire_trace.md).
+They share the symbol index in a single process. Each has a limit of
+0.02 of the wall left after loading. The limits on depth increase, but
+the selected sets need not be nested because the thresholds also change.
+
+| Vampire 2025 strategy | Depth | Tolerance | Generality threshold |
+| --- | --- | --- | --- |
+| `ueq-v25-00` | 2 | 3 | 8 |
+| `ueq-v25-33` | 4 | 1.5 | 20 |
+| `ueq-v25-18` | unlimited | 2 | 0 |
+
+An exhausted subset cannot give a satisfiable answer. On a refutation,
+the proof cites the original input clause numbers. The three strategies
+also run individually with `--ueq-lane` and appear in the multi-core
+slice list for the same large inputs. The chain regressions in
+`tests/atp/atp_inproc_ueq_sine.sh` replay each proof with the checker.
+
+On a pure UEQ problem the portfolio runs the applicable `UEQ_STEPS` in order. Each step has a fraction of
 the wall time left after loading. A step that gives up early leaves time for later searches.
-The opening uses fifteen entries from Vampire's 2025 unit equality schedule, starting with
+The ordinary opening uses fifteen entries from Vampire's 2025 unit equality schedule, starting with
 entry 9. Entry 21 includes [function definition introduction](vampire_trace.md#function-definition-introduction)
 with `fdi=128`. Five short probes interleave these entries with searches that would otherwise
 start much later. They try `encompass`, `ueq-vamp-plsq`, `ueq-v25-39`, `ueq-vamp-cmin` and

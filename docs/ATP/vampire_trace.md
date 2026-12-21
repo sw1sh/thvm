@@ -75,6 +75,10 @@ The reader records which labels preprocessing introduced in this
 signature. Retries can reuse these symbols. Reloading the input clears
 the marks, so a user function named `sF0` or predicate named `sP0`
 remains protected even when it receives a previously generated label.
+The reader records the probe slot of each new name in insertion order.
+Rolling back a strategy clears only the appended slots and their marks.
+Since an earlier lookup never probed past a slot inserted later, the
+prefix still has exactly the same lookup paths after rollback.
 
 `--fol-vpp=1` (`THVM_FOL_VPP=1`) runs Vampire's preprocessing of a clause
 set (`tools/atp_cli/vampire_pp.c`) before the clausal engine starts, in
@@ -124,6 +128,25 @@ axiom roles (`axiom`, `plain`, `definition`; `Parse/TPTP.cpp`), or the included 
 leaves clauses out, a saturation no longer shows the problem
 satisfiable. The engine's own SInE cone past 512 clauses is off under
 these knobs.
+
+The SInE index counts each symbol once per clause. Each symbol has a
+list of its clauses in reverse input order. For each clause the index
+also stores the count of its least frequent symbol. A breadth-first
+walk from the seeds visits each reached symbol once. At that point it
+tests the generality threshold and tolerance against the stored counts
+(`Shell/SineUtils.cpp:290-501`). The order of selection is the queue for
+the next depth. Clauses without symbols follow in input order. A failed
+allocation leaves the input clause list unchanged.
+
+When several unit-equation strategies select premises from the same
+loaded clauses, they share this index and the parser's numbering of
+terms and symbols. Each selection copies only the clauses it reaches.
+It takes a private copy of the numbering tables so that unfolding and
+fresh definitions cannot change the next selection. A collection
+invalidates the term handles in the cache. An earlier premise filter
+changes symbol counts and therefore bypasses the cache.
+`tests/atp/test_vampire_pp.c` compares repeated selections with fresh
+runs using the same seeds and checks isolation of term numbers.
 
 The steps keep Vampire's unit list and clause numbers: the input clauses
 are numbered in file order, and each clause a step creates takes the next
@@ -728,15 +751,28 @@ memo measured no faster.
 Under the lexicographic path ordering the diagram is a set of nodes
 (`Kernel/TermOrderingDiagramLPO.cpp:21-120`), each comparing a
 subterm of the left side with a subterm of the right side and leaving
-by one of three exits: greater, equal, neither. A node is expanded
-the first time an evaluation reaches it. If the two subterms compare
-the same way under every substitution it goes straight to that exit;
-if one of them is a variable it is a leaf that compares the two
-instances with `thvm_lpo`; otherwise it becomes the chain of argument
-comparisons the ordering's definition prescribes for the two top
-symbols. A rule keeps at most 48 nodes; past that a node stays a
-leaf, which is always correct. The answer is the one `thvm_lpo` gives
-on the built terms.
+by one of three exits for greater, equal and neither. The first visit
+expands a node. If the two subterms compare the same way under every
+substitution it goes straight to that exit. If one is a variable, the
+node stays a leaf. Otherwise the top symbols determine the chain of
+argument comparisons. A rule keeps at most 48 nodes. Any node that
+would exceed the limit also stays a leaf.
+
+A leaf follows Vampire's one-way comparison
+(`Kernel/TermOrderingDiagram.cpp:99-101`, `Kernel/LPO.cpp:76-79`).
+The two sides carry separate flags, as in Vampire's `AppliedTerm`
+(`Kernel/SubstHelper.hpp:57-103`). Each flag is set until the walk
+reaches a variable on that side. The walk reads its image once and
+clears the flag while descending into it. If the same compound occurs
+as an image and as a rule subterm, the two handles alone no longer
+establish equality. Both sides must have the same flag as well.
+
+This comparison builds neither instance. A less-than result and an
+incomparable result take the same exit. Partial precedences, ties
+between distinct symbols and the recursion limit fall back to
+`thvm_lpo` on the two built instances. `tests/atp/test_fol.c` checks
+both the greater and equal exits against that ordering, including
+an image that shares a handle with the other side.
 
 The path-dependent pruning of Vampire's diagrams
 (`Kernel/TermPartialOrdering.cpp`) is not ported, so a leaf whose
@@ -1015,6 +1051,20 @@ occurrence), so a strategy without `sp` runs with `--fol-sp=1`.
 `THVM_FOL_TRACE_GIVEN` prints the precedence first, smallest symbol
 first, predicates and functions apart, as `name/arity:weight`: compare
 it with Vampire's `--show_ordering on`.
+
+The ordering table covers the whole label range through the last
+Skolem symbol. Consecutive labels with equal boost and primary key
+already have the tie order the comparator needs. The engine sorts a
+single key per such run, then fills in its ranks in label order.
+The result includes the exact ranks of unused labels and of symbols
+removed by preprocessing.
+
+A bitmap records which labels occur in the input or in the final
+clauses. Only those rows of the symbol table need initialization.
+Precedence jumps over gaps as one run, except when the boost can
+change inside a reserved range. Knuth-Bendix weights visit the marked
+labels in order. A precedence weight retains removed symbols in the
+compact ranking, while an occurrence count uses the final clauses.
 
 With `spb=5` (Vampire `intro`), generated symbols rank above the
 input symbols. With `spb=4` (`non_intro`) the input symbols rank

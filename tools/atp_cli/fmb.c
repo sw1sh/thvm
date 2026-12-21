@@ -47,6 +47,7 @@
 #define FMB_CELL_BUDGET 4e6
 #define FMB_EVAL_BUDGET 400e6
 #define FMB_SIZE_CONFLICTS 30000u
+#define FMB_PROBE_CONFLICTS 256u
 #define FMB_OPEN_MAX 64u
 #define FMB_DEEP_N 9u
 #define FMB_MS_MAX_SORTS 255u
@@ -103,13 +104,13 @@ typedef struct {
   u8      ratio10;             // constant symmetry prefix in tenths of the size
   u8      binary_cells;        // include off-diagonal entries in the symmetry order
   u8      uniform_only;        // all adjusted sorts share one carrier
-  u8      probe;               // suspend before a large uniform grounding
+  u8      probe;               // limit the initial grounding and uniform SAT work
   double  lits, cells;
   int     stopped;             // the wall passed
   u32     cur_n;               // suspended size when resumable
   CdclLit cur_act;             // suspended size's totality assumption
   u8      resume_phase;        // next operation on the suspended size
-  u8      resumable;           // 1 if suspended on wall and ready to resume
+  u8      resumable;           // suspended on the wall or the probe budget
   u8      ms_tried;            // 1 if multi-sorted pass already ran
   u8      peq_free;            // a positive equation of variables in no slot
   u32    *peq;                 // positive equations before splitting: fmb_note_peq
@@ -5116,7 +5117,8 @@ static int fmb_loop(const char *text, u32 n, u8 phase, CdclLit act, int keep_on_
       n++;
       double el = 0.0, ec = 0.0;
       fmb_estimate(n, &el, &ec);
-      if (g_fmb.probe && g_fmb.lits + el + g_fmb.cells + ec > 65536.0) {
+      if (g_fmb.probe && (g_fmb.sat->conflicts >= FMB_PROBE_CONFLICTS ||
+                          g_fmb.lits + el + g_fmb.cells + ec > 65536.0)) {
         if (trace) {
           fprintf(stderr, "fmb probe pause %u literals %.0f cells %.0f\n", n,
                   g_fmb.lits + el, g_fmb.cells + ec);
@@ -5228,12 +5230,30 @@ static int fmb_loop(const char *text, u32 n, u8 phase, CdclLit act, int keep_on_
       u64 budget = (g_fmb.mono && g_fmb.nopen < FMB_OPEN_MAX) ? FMB_SIZE_CONFLICTS : 0u;
       double solving = trace ? cli_wall_now() : 0.0;
       u64 conflicts = g_fmb.sat->conflicts;
+      if (g_fmb.probe) {
+        budget = FMB_PROBE_CONFLICTS - conflicts;
+      }
       r = !g_fmb.sat->ok ? 0 : (g_fmb_pass && budget != 0u) ? -1 : cdcl_solve(g_fmb.sat, &act, 1u, budget);
       if (trace) {
         fprintf(stderr, "fmb size %u ground %.3f solve %.3f conflicts %llu vars %u clauses %u r=%d\n", n,
                 solving - started, cli_wall_now() - solving, (unsigned long long)(g_fmb.sat->conflicts - conflicts),
                 g_fmb.sat->nvars, g_fmb.sat->norig, r);
         fmb_trace_cdcl(g_fmb.sat, "uniform");
+      }
+      if (r < 0 && g_fmb.probe && !g_fmb.stopped && !g_fmb.sat->oom &&
+          g_fmb.sat->conflicts >= FMB_PROBE_CONFLICTS) {
+        // A probe pause leaves this size current even for nonmonotone
+        // inputs. The main slot continues with the same assumption.
+        if (trace) {
+          fprintf(stderr, "fmb probe pause %u conflicts %llu\n", n,
+                  (unsigned long long)g_fmb.sat->conflicts);
+        }
+        why = "probe budget";
+        can_resume = 1;
+        g_fmb.cur_n = n;
+        g_fmb.cur_act = act;
+        g_fmb.resume_phase = FMB_RESUME_SOLVE;
+        break;
       }
     }
     phase = FMB_RESUME_GROUND;

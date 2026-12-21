@@ -21,6 +21,7 @@
 // has moved the Tseitin/Skolem families up (pc_sym_extend).
 #define PC_LAB_EXT   0x10000u
 #define PC_LOW_SYMS  ((int)(PC_LAB_NOT - PC_LAB_BASE))
+#define PC_EXT_SYMS  (PC_LOW_SYMS + (int)(0x27000u - PC_LAB_EXT))
 
 // ===================================================================
 // symbol interning: predicate/function/constant name -> stable label
@@ -53,13 +54,18 @@ static int pc_ix_of(u32 lab) {
 // pc_lab_of(n - 1)); 0 when n exceeds what the labels can hold.
 static int pc_sym_extend(int n) {
   if (n <= pc_sym_limit) return 1;
-  if (n > PC_LOW_SYMS + (int)(0x27000u - PC_LAB_EXT)) return 0;
+  if (n > PC_EXT_SYMS) {
+    return 0;
+  }
   pc_sym_limit = n;
   return 1;
 }
 // Open-addressing index over pc_sym (slot = symbol index + 1, 0 empty).
 #define PC_SYM_HT (1u << 19)   // load <= 0.5 at the extended symbol cap
+_Static_assert(PC_MAX_SYMS <= PC_EXT_SYMS && PC_EXT_SYMS <= PC_SYM_HT / 2u,
+               "the interning table must accommodate the extended signature");
 static int pc_sym_ht[PC_SYM_HT];
+static u32 pc_sym_slot[PC_EXT_SYMS];
 // A numeric label can belong to a user symbol after the next load.
 static u64 pc_vpp_symbols[(EXT_MASK + 1u) / 64u];
 
@@ -80,11 +86,23 @@ static u32 pc_strhash(const char *s) { return pc_strhash_n(s, strlen(s)); }
 static int pc_sym_is(int ix, const char *name, size_t n) {
   return strncmp(pc_sym[ix], name, n) == 0 && pc_sym[ix][n] == '\0';
 }
+// A lane can only append symbols. An earlier probe can never have
+// depended on a slot filled later, so dropping a suffix needs no rehash.
+static void pc_sym_truncate(int n) {
+  while (pc_nsyms > n) {
+    int i = --pc_nsyms;
+    u32 lab = pc_lab_of(i);
+    if (lab <= EXT_MASK) {
+      pc_vpp_symbols[lab >> 6] &= ~(1ull << (lab & 63u));
+    }
+    pc_sym_ht[pc_sym_slot[i]] = 0;
+    free(pc_sym[i]);
+  }
+}
+
 static void pc_sym_reset(void) {
-  for (int i = 0; i < pc_nsyms; i++) free(pc_sym[i]);
-  pc_nsyms = 0;
+  pc_sym_truncate(0);
   pc_ap2_lab = PC_NOT_FOUND;
-  memset(pc_sym_ht, 0, sizeof pc_sym_ht);
   memset(pc_vpp_symbols, 0, sizeof pc_vpp_symbols);
 }
 
@@ -162,28 +180,11 @@ static u32 pc_intern_n(const char *name, size_t n) {
   char *copy = strndup(name, n);
   if (copy == NULL) return PC_NOT_FOUND;
   pc_sym[pc_nsyms] = copy;
+  pc_sym_slot[pc_nsyms] = h;
   pc_sym_ht[h] = pc_nsyms + 1;
   return pc_lab_of(pc_nsyms++);
 }
 static u32 pc_intern(const char *name) { return pc_intern_n(name, strlen(name)); }
-// Drop the symbols interned after the first n, as a fresh process for
-// the next strategy would not have them.
-static void pc_sym_truncate(int n) {
-  if (n >= pc_nsyms) return;
-  for (int i = n; i < pc_nsyms; i++) {
-    u32 lab = pc_lab_of(i);
-    if (lab <= EXT_MASK) pc_vpp_symbols[lab >> 6] &= ~(1ull << (lab & 63u));
-    free(pc_sym[i]);
-  }
-  pc_nsyms = n;
-  memset(pc_sym_ht, 0, sizeof pc_sym_ht);
-  for (int i = 0; i < n; i++) {
-    u32 h = pc_strhash(pc_sym[i]) & (PC_SYM_HT - 1u);
-    while (pc_sym_ht[h] != 0) h = (h + 1u) & (PC_SYM_HT - 1u);
-    pc_sym_ht[h] = i + 1;
-  }
-}
-
 // ===================================================================
 // tokenizer (one record at a time)
 // ===================================================================

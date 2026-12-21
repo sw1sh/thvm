@@ -670,8 +670,18 @@ The one-element gate:
 With `THVM_ATP_SCHED_MAX_PAR=1`, `FindProof --schedule` shares one wall budget
 between strategies. For unit-equality CNF, including problems with axiom files,
 it calls the same [C portfolio](README.md) as TFindProof. Its short probes use
-fractional seconds. It keeps the original path across clausifier reloads, so
-the proof checker can find the source. The option `--proof` emits one SZS
+fractional seconds. To find an input marker, the scheduler searches the raw
+text and checks the match's line for an earlier `%`. A match inside a
+comment skips the rest of that line. The higher-order check on expanded
+text also checks quotes and word boundaries.
+
+The scheduler expands includes and classifies the problem once. Each solve gets a private copy of that text, the origin of each record
+and the flag indicating whether premise selection removed any records. This
+keeps the input stable for a second model attempt and preserves the restriction
+on satisfiability claims after selection. The original path survives clausifier
+reloads so the proof checker can find the source.
+
+The option `--proof` emits one SZS
 block per certificate. When saturation establishes satisfiability without
 a model, the CLI tries to construct one on the original input. It spends
 at most 4% of the wall, capped at 3 s and the time left. The saturation

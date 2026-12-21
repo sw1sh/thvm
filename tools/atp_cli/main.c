@@ -661,8 +661,13 @@ typedef enum {
   SCHED_TFA,
 } SchedInput;
 
+typedef struct {
+  char *text;
+  TptpUeqSource source;
+} SchedUeq;
+
 static SchedInput sched_input(const char *file, int *large_out, int *fof_out,
-                              int *huge_out, int *inc_out, char **ueq_text) {
+                              int *huge_out, int *inc_out, SchedUeq *ueq) {
   size_t rlen = 0;
   char *raw = tp_read_file(file, &rlen);
   if (large_out != NULL) {
@@ -680,12 +685,13 @@ static SchedInput sched_input(const char *file, int *large_out, int *fof_out,
   if (raw == NULL) {
     return SCHED_REST;
   }
-  int has_inc = tp_raw_marker(raw, "include(") ? 1 : 0;
+  int has_inc = tp_raw_marker(raw, "include(");
+  int has_fof = tp_raw_marker(raw, "fof(");
   if (large_out != NULL) {
     *large_out = (rlen >= 65536u || has_inc) ? 1 : 0;
   }
   if (fof_out != NULL) {
-    *fof_out = tp_raw_marker(raw, "fof(") ? 1 : 0;
+    *fof_out = has_fof;
   }
   if (huge_out != NULL) {
     *huge_out = (rlen >= 262144u) ? 1 : 0;
@@ -702,18 +708,21 @@ static SchedInput sched_input(const char *file, int *large_out, int *fof_out,
     } else {
       kind = SCHED_TFA;
     }
-  } else if (!thf && !tp_raw_marker(raw, "fof(") && tp_raw_marker(raw, "cnf(")) {
+  } else if (!thf && !has_fof && tp_raw_marker(raw, "cnf(")) {
     char *pre = tp_preprocess(file, raw);
     if (pre != NULL && !thf_has_record(pre) && !tff_has_record(pre) && !tp_needs_clausal(pre)) {
       kind = SCHED_UEQ;
-      if (ueq_text != NULL) {
-        *ueq_text = raw;
-        raw = NULL;
+      if (ueq != NULL) {
+        ueq->text = pre;
+        ueq->source = (TptpUeqSource){
+          .in_main = g_tp_rec_in_main, .nrec = g_tp_nrec_main,
+          .has_inc = g_tp_has_inc, .pruned = g_tp_text_pruned,
+        };
+        pre = NULL;
+        g_tp_rec_in_main = NULL;
       }
     }
     free(pre);
-    // The classification pass used libc. A portfolio call owns a fresh
-    // set of include flags in its per-solve allocator.
     free(g_tp_rec_in_main);
     g_tp_rec_in_main = NULL;
     g_tp_nrec_main = 0u;
@@ -725,14 +734,14 @@ static SchedInput sched_input(const char *file, int *large_out, int *fof_out,
 // The one-core sequence for this problem at this wall: lane indices and
 // their limits, then every lane in SCHEDULE[] order with no limit.
 static int sched_sequence(const char *file, double wall, int *order, double *cap,
-                          char **ueq_text) {
+                          SchedUeq *ueq) {
   const SeqSlice *seq = SEQ_REST;
   size_t n_seq = sizeof SEQ_REST / sizeof SEQ_REST[0];
   int large_in = 0, is_fof = 0, huge_in = 0, has_inc = 0;
-  SchedInput kind = sched_input(file, &large_in, &is_fof, &huge_in, &has_inc, ueq_text);
+  SchedInput kind = sched_input(file, &large_in, &is_fof, &huge_in, &has_inc, ueq);
   switch (kind) {
     case SCHED_UEQ:
-      if (ueq_text != NULL) {
+      if (ueq != NULL) {
         return 0;
       }
       seq = SEQ_UEQ;
@@ -946,10 +955,12 @@ static size_t sched_salvage_len(const char *text, size_t len) {
 }
 
 // The C portfolio returns a status line and an already framed SZS block.
-static int sched_ueq_run(const char *file, const char *text, double seconds,
+static int sched_ueq_run(const char *file, const SchedUeq *ueq, double seconds,
                          int szs, int want_proof) {
   double deadline = cli_wall_now() + seconds;
-  TptpSolveOptions options = {.naming_threshold = -1, .emit_saturation = want_proof != 0};
+  const char *text = ueq->text;
+  TptpSolveOptions options = {.naming_threshold = -1, .emit_saturation = want_proof != 0,
+                              .expanded_ueq = &ueq->source};
   size_t len = 0;
   char *out = tptp_solve_text(file, text, seconds, options, &len);
   char *body = out != NULL ? memchr(out, '\n', len) : NULL;
@@ -1095,12 +1106,13 @@ static int run_schedule(const char *self, const char *file, double wall,
     int in_process = fmb_mode() && (fof == NULL || *fof != '0') &&
                      getenv("THVM_ATP_HISTORY_EXPORT") == NULL &&
                      getenv("THVM_ATP_SCHED_ERRDIR") == NULL;
-    char *text = NULL;
-    end = sched_sequence(file, wall, order, cap, in_process ? &text : NULL);
-    if (text != NULL) {
+    SchedUeq ueq = {0};
+    end = sched_sequence(file, wall, order, cap, in_process ? &ueq : NULL);
+    if (ueq.text != NULL) {
       double left = wall - (horn_now() - g_cli_main_t0);
-      int rc = sched_ueq_run(file, text, left, szs, want_proof);
-      free(text);
+      int rc = sched_ueq_run(file, &ueq, left, szs, want_proof);
+      free(ueq.text);
+      free(ueq.source.in_main);
       alarm(0);
       g_sched_active = 0;
       sigaction(SIGTERM, &old_term, NULL);

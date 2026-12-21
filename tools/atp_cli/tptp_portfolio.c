@@ -181,6 +181,13 @@ static void tptp_reset(void) {
 }
 
 typedef struct {
+  u8 *in_main;
+  u32 nrec;
+  int has_inc;
+  int pruned;
+} TptpUeqSource;
+
+typedef struct {
   FofRelevance relevance;
   int fsr;
   int sos;
@@ -218,6 +225,7 @@ typedef struct {
   u32 awr_wt;
   int naming_threshold;   // -1 default (8), 0 off (legacy), 1..62 PG threshold
   const TptpCompletionOptions *completion;
+  const TptpUeqSource *expanded_ueq;  // borrowed record origins of the scheduler's expanded text
 } TptpSolveOptions;
 
 enum {
@@ -634,6 +642,19 @@ static const char *tptp_status_from_r(int r) {
   return NULL;
 }
 
+static void tptp_restore_records(const u8 *in_main, u32 nrec, int has_inc) {
+  g_tp_has_inc = has_inc;
+  g_tp_nrec_main = nrec;
+  g_tp_rec_in_main = NULL;
+  if (nrec > 0u) {
+    g_tp_rec_in_main = embedded_malloc(nrec);
+    if (g_tp_rec_in_main == NULL) {
+      tp_giveup("out of memory reloading include flags");
+    }
+    memcpy(g_tp_rec_in_main, in_main, nrec);
+  }
+}
+
 // thf_comp: bit 0 adds the THF comprehension constants, bit 1 the
 // higher-order Skolem functions and partial applications, bit 2 the
 // abstractions of the conjecture's formulas (thf_encode.c).
@@ -649,15 +670,7 @@ static int tptp_load_problem(const char *raw_pre, int is_thf, int is_tff,
   HEAP_NEXT = 1;
   g_cli_want_proof = g_prov_on = g_tp_ren_on = 1;
   if (raw_pre == g_tptp_raw_pre) {
-    g_tp_has_inc = g_tptp_raw_has_inc;
-    if (g_tptp_raw_nrec > 0u) {
-      g_tp_rec_in_main = embedded_malloc(g_tptp_raw_nrec);
-      if (g_tp_rec_in_main == NULL) {
-        tp_giveup("out of memory reloading include flags");
-      }
-      memcpy(g_tp_rec_in_main, g_tptp_raw_in_main, g_tptp_raw_nrec);
-      g_tp_nrec_main = g_tptp_raw_nrec;
-    }
+    tptp_restore_records(g_tptp_raw_in_main, g_tptp_raw_nrec, g_tptp_raw_has_inc);
   }
   g_cli_fe_deadline = deadline;
   g_embedded_cnf_abort = embedded_abort_requested;
@@ -1046,6 +1059,9 @@ static const FofPpCfg TPTP_TFA_VCASC_LANES[] = {
 // Entries of Vampire's 2025 unit equality schedule (getCasc2025Schedule,
 // CASC/Schedules.cpp:5228+N for entry N). Entries 21 and 43 set fdi
 // explicitly. Entries 40-43 use partial redundancy or split LRS.
+//   0   lrs+10_1:1_sil=4000:st=3.0:i=102:sd=2:ss=axioms:sgt=8
+//   33  lrs+10_1:1_sil=2000:sp=occurrence:st=1.5:i=825:sd=4:ss=axioms:sgt=20
+//   18  lrs+11_1:3_sil=4000:lcm=reverse:urr=on:nwc=1.0:sac=on:st=2.0:s2a=on:i=1417:s2at=3.0:ss=axioms:anc=all:fgj=on
 //   9   lrs+10_1:2_to=lpo:sil=32000:sp=reverse_frequency:fd=preordered:i=148:spb=goal:sims=off:lftc=80
 //   20  lrs+10_3:4_to=lpo:sil=256000:tgt=ground:sp=reverse_frequency:fd=preordered:i=379:gtgl=3:bd=preordered:gtg=exists_sym:sos=on
 //   21  ott+1666_2:3_to=lpo:sil=16000:fde=unused:sp=reverse_frequency:bce=on:i=388:bs=on:bd=all:fdi=128:drc=off:s2pl=on:ins=25:flr=on:slsq=on:nm=70:avsq=on:avsqc=1:avsqr=1,16
@@ -1073,6 +1089,30 @@ static const FofPpCfg TPTP_TFA_VCASC_LANES[] = {
 // most of what Vampire proves and the completion steps miss.
 // 7, 12, 16, 24, 30 and 36 come last in the opening, in Vampire's order: each
 // proves in under 0.3 s problems that only Vampire proved.
+static const FofPpCfg TPTP_UEQ_V25_00 = {
+  .name = "ueq-v25-00", .select = CNF_SELECT_VAMP_10, .avatar = 1, .sup = 1,
+  .lrs = 1, .lrs_horizon = 39.2157f, .sp = FOF_SP_FREQUENCY, .der = 1, .age_depth = 1,
+  .bd_mode = 2, .unfold_defs = 1, .input_eq_resolution = 1, .vorder = 1, .hyp_assume = 1,
+  .otter_fd = 2, .otter_fsr = 1, .drc = 1, .bs_off = 1, .vpp = {.ss = 1, .sd = 2, .sgt = 8, .st = 3.0f},
+  .fsr = 1, .awr_age = 1, .awr_wt = 1, .goal_tier = -1, .sine = -1, .share = 1.0};
+
+static const FofPpCfg TPTP_UEQ_V25_33 = {
+  .name = "ueq-v25-33", .select = CNF_SELECT_VAMP_10, .avatar = 1, .sup = 1,
+  .lrs = 1, .lrs_horizon = 2.4242f, .lrs_joint = 2, .lrs_admission = 1, .lftc = 5, .lftc_explicit = 1,
+  .sp = FOF_SP_OCCURRENCE, .der = 1, .age_depth = 1, .bd_mode = 2, .unfold_defs = 1,
+  .input_eq_resolution = 1, .vorder = 1, .hyp_assume = 1, .otter_fd = 2, .otter_fsr = 1,
+  .drc = 1, .bs_off = 1, .vpp = {.ss = 1, .sd = 4, .sgt = 20, .st = 1.5f},
+  .fsr = 1, .awr_age = 1, .awr_wt = 1, .goal_tier = -1, .sine = -1, .share = 1.0};
+
+static const FofPpCfg TPTP_UEQ_V25_18 = {
+  .name = "ueq-v25-18", .select = CNF_SELECT_LOOKAHEAD_11, .avatar = 1, .sac = 1, .sup = 1,
+  .lrs = 1, .lrs_horizon = 2.8229f, .lrs_joint = 2, .lrs_admission = 1, .lftc = 5, .lftc_explicit = 1,
+  .sp = FOF_SP_FREQUENCY, .s2a_formula = 1, .s2at = 3.0f, .urr = 3, .der = 1, .age_depth = 1,
+  .bd_mode = 2, .fgj = 1, .nwc10 = 10, .unfold_defs = 1, .input_eq_resolution = 1, .vorder = 1,
+  .hyp_assume = 1, .otter_fd = 2, .otter_fsr = 1, .lcm = 2, .drc = 1, .bs_off = 1, .vavatar = 1,
+  .anc = 3, .vpp = {.ss = 1, .st = 2.0f}, .fsr = 1, .awr_age = 1, .awr_wt = 3, .goal_tier = -1,
+  .sine = -1, .share = 1.0};
+
 static const FofPpCfg TPTP_UEQ_V25_09 = {
   .name = "ueq-v25-09", .select = CNF_SELECT_VAMP_10, .avatar = 1, .sup = 1, .discount = 0,
   .lrs = 1, .lrs_horizon = 216.2162f, .lpo = 1, .lftc = 80, .lftc_explicit = 1, .sp = FOF_SP_REVERSE_FREQUENCY,
@@ -1934,20 +1974,33 @@ static const char *tptp_solve(const char *text, double deadline, TptpSolveOption
   g_tptp_load  = (TptpLoad){0};
   g_tptp_t0    = cli_wall_now();
   g_tptp_trace = getenv("THVM_TPTP_TRACE") != NULL;
-  char *raw_pre = tp_preprocess(g_cli_probpath, text);
+  const TptpUeqSource *ueq = options.expanded_ueq;
+  char *raw_pre;
+  if (ueq != NULL) {
+    // The scheduler already expanded and classified this input. Unquoting
+    // and name shortening may change it, so each attempt owns a copy.
+    raw_pre = embedded_strdup(text);
+    if (raw_pre == NULL) {
+      tp_giveup("out of memory copying the prepared UEQ problem");
+    }
+    tptp_restore_records(ueq->in_main, ueq->nrec, ueq->has_inc);
+    g_tp_text_pruned = ueq->pruned;
+  } else {
+    raw_pre = tp_preprocess(g_cli_probpath, text);
+  }
   cli_fe_check("TPTP preprocessing");
   int has_inc  = g_tp_has_inc;
   size_t rlen  = strlen(raw_pre);
   int huge_in  = (rlen >= 262144u) ? 1 : 0;
-  int is_thf   = thf_has_record(raw_pre);
-  int is_tff   = !is_thf && tff_has_record(raw_pre);
+  int is_thf   = ueq == NULL && thf_has_record(raw_pre);
+  int is_tff   = ueq == NULL && !is_thf && tff_has_record(raw_pre);
   int is_tfa   = is_tff && (tp_raw_marker(raw_pre, "$int") ||
                             tp_raw_marker(raw_pre, "$rat") ||
                             tp_raw_marker(raw_pre, "$real"));
   int is_tf1   = is_tff && !is_tfa && tp_raw_marker(raw_pre, "!>");
   int is_tf0   = is_tff && !is_tfa && !is_tf1;
-  int is_fof   = !is_thf && !is_tff && tp_raw_marker(raw_pre, "fof(");
-  int is_ueq   = !is_thf && !is_tff && !tp_needs_clausal(raw_pre);
+  int is_fof   = ueq == NULL && !is_thf && !is_tff && tp_raw_marker(raw_pre, "fof(");
+  int is_ueq   = ueq != NULL || (!is_thf && !is_tff && !tp_needs_clausal(raw_pre));
 
   FofRelevance relevance = options.relevance;
   int ranked = relevance.sine != NULL || relevance.mepo_limit > 0;
@@ -2375,11 +2428,12 @@ static const char *tptp_solve(const char *text, double deadline, TptpSolveOption
       has_guard = c != NULL && c->n_lits == 1u && fol_atom_is_eq(c->lits[0].atom) &&
                   fmb_conditional_axiom(c) != UINT32_MAX;
     }
-    enum { UEQ_MAIN, UEQ_PROBE, UEQ_FMB, UEQ_GUARD, UEQ_SINGLE, UEQ_SMALL, UEQ_ABSORB, UEQ_SPLIT };
+    enum { UEQ_MAIN, UEQ_PROBE, UEQ_FMB, UEQ_GUARD, UEQ_SINGLE, UEQ_SMALL, UEQ_ABSORB, UEQ_SPLIT, UEQ_SINE };
     // The four split strategies share one slot. Classify the original input
     // before any strategy can reload it with different preprocessing.
     const int enabled[] = {
       [UEQ_MAIN] = 1, [UEQ_PROBE] = 1, [UEQ_FMB] = 1, [UEQ_GUARD] = has_guard,
+      [UEQ_SINE] = count > 600 && g_tptp_load.unit_input,
       [UEQ_SINGLE] = count == 2, [UEQ_SMALL] = count == 3 && !lattice,
       [UEQ_ABSORB] = lattice, [UEQ_SPLIT] = count > 3 && !lattice
     };
@@ -2390,6 +2444,9 @@ static const char *tptp_solve(const char *text, double deadline, TptpSolveOption
       int                kind;
     } UeqStep;
     static const UeqStep UEQ_STEPS[] = {
+      {NULL,                    &TPTP_UEQ_V25_00,           0.020, UEQ_SINE},
+      {NULL,                    &TPTP_UEQ_V25_33,           0.020, UEQ_SINE},
+      {NULL,                    &TPTP_UEQ_V25_18,           0.020, UEQ_SINE},
       {NULL,                    &TPTP_UEQ_V25_09,           0.012, UEQ_MAIN},
       {&TPTP_UEQ_ENCOMPASS,     NULL,                       0.006, UEQ_PROBE},
       {NULL,                    &TPTP_UEQ_FOLLOW[UEQ_PLSQ], 0.006, UEQ_PROBE},
@@ -2468,12 +2525,16 @@ static const char *tptp_solve(const char *text, double deadline, TptpSolveOption
         return g_cli_fof_conjecture ? "CounterSatisfiable" : "Satisfiable";
       }
     }
+    VppSineCache premises = {0};
     for (size_t i = 0; i < n_ueq; i++) {
       double now = cli_wall_now();
       if (now >= deadline || embedded_abort_requested()) {
         break;
       }
       const UeqStep *step = &UEQ_STEPS[i];
+      if (step->kind != UEQ_SINE && premises.clauses != NULL) {
+        vpp_sine_cache_free(&premises);
+      }
       if (!enabled[step->kind] && g_tptp_ueq_lane == NULL) {
         continue;
       }
@@ -2529,8 +2590,11 @@ static const char *tptp_solve(const char *text, double deadline, TptpSolveOption
       double slice_end = fmin(deadline, now + cap);
       const char *st;
       if (step->cfg != NULL) {
-        int got = tptp_run_cfg(clauses, goals, count, step->cfg, slice_end, deadline, options,
-                               heap_base);
+        FofPpCfg cfg = *step->cfg;
+        if (step->kind == UEQ_SINE && g_tptp_load.unit_input) {
+          cfg.sine_cache = &premises;
+        }
+        int got = tptp_run_cfg(clauses, goals, count, &cfg, slice_end, deadline, options, heap_base);
         st = got != 0 ? tptp_status_from_r(got) : "GaveUp";
       } else {
         st = tptp_ueq_run_lane(1, clauses, goals, count, slice_end, step->lane);
@@ -2539,12 +2603,14 @@ static const char *tptp_solve(const char *text, double deadline, TptpSolveOption
         fprintf(stderr, "TPTP: ueq lane %s %s %.2fs\n", step_name, st, cli_wall_now() - now);
       }
       if (tptp_status_decided(st)) {
+        vpp_sine_cache_free(&premises);
         fmb_lat_release(&lat);
         snprintf(g_tptp_winner, sizeof g_tptp_winner, "%s", step_name);
         embedded_free(pre);
         return st;
       }
     }
+    vpp_sine_cache_free(&premises);
     fmb_lat_release(&lat);
     if (g_tptp_ueq_lane != NULL) {
       g_fmb.resumable = 0;

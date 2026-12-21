@@ -620,185 +620,173 @@ static VppSyms vpp_unit_syms(Vpp *v, const FolClause *c) {
   return (VppSyms){ buf, n };
 }
 
+// Shell/SineUtils.cpp:290-501. Keep the incidence lists independent of
+// the tolerance, depth, generality threshold and choice of seed units.
 typedef struct {
-  u32 *u;
-  u32  n, cap;
-} VppU32s;
+  VppSyms *syms;
+  u32     *offset, *units, *least;
+  u32      n, bound;
+} VppSineIndex;
 
-static u8 vpp_push_u32(VppU32s *s, u32 x) {
-  if (s->n == s->cap) {
-    u32  ncap = s->cap ? s->cap * 2u : 8u;
-    u32 *nu = (u32 *)realloc(s->u, sizeof(u32) * ncap);
-    if (nu == NULL) {
+static void vpp_sine_release(VppSineIndex *x) {
+  for (u32 i = 0u; i < x->n; i++) {
+    free(x->syms[i].ids);
+  }
+  free(x->syms);
+  free(x->offset);
+  free(x->units);
+  free(x->least);
+  *x = (VppSineIndex){0};
+}
+
+fn u32 vpp_sine_gen(const VppSineIndex *x, u32 sym) {
+  return x->offset[sym + 1u] - x->offset[sym];
+}
+
+static u8 vpp_sine_index(VppSineIndex *x, Vpp *v, FolClause **cls, u32 n) {
+  x->syms = (VppSyms *)calloc(n ? n : 1u, sizeof(VppSyms));
+  if (x->syms == NULL) {
+    return 0u;
+  }
+  x->n = n;
+  x->bound = 1u;
+  u32 total = 0u;
+  for (u32 i = 0u; i < n; i++) {
+    VppSyms *s = &x->syms[i];
+    *s = vpp_unit_syms(v, cls != NULL ? cls[i] : v->u[i].c);
+    if (s->ids == NULL || total > UINT32_MAX - s->n) {
       return 0u;
     }
-    s->u = nu;
-    s->cap = ncap;
+    total += s->n;
+    if (s->n != 0u) {
+      u32 last = s->ids[s->n - 1u];
+      if (last == UINT32_MAX) {
+        return 0u;
+      }
+      if (last >= x->bound) {
+        x->bound = last + 1u;
+      }
+    }
   }
-  s->u[s->n++] = x;
+  x->offset = (u32 *)calloc((size_t)x->bound + 1u, sizeof(u32));
+  x->units = (u32 *)malloc(sizeof(u32) * (total ? total : 1u));
+  x->least = (u32 *)malloc(sizeof(u32) * (n ? n : 1u));
+  if (x->offset == NULL || x->units == NULL || x->least == NULL) {
+    return 0u;
+  }
+  for (u32 i = 0u; i < n; i++) {
+    const VppSyms *s = &x->syms[i];
+    for (u32 k = 0u; k < s->n; k++) {
+      x->offset[s->ids[k]]++;
+    }
+  }
+  for (u32 j = 1u; j <= x->bound; j++) {
+    x->offset[j] += x->offset[j - 1u];
+  }
+  // Fill backwards so the most recent unit comes first in each list.
+  for (u32 i = 0u; i < n; i++) {
+    const VppSyms *s = &x->syms[i];
+    for (u32 k = 0u; k < s->n; k++) {
+      x->units[--x->offset[s->ids[k]]] = i;
+    }
+  }
+  for (u32 i = 0u; i < n; i++) {
+    const VppSyms *s = &x->syms[i];
+    u32 least = UINT32_MAX;
+    for (u32 k = 0u; k < s->n; k++) {
+      u32 g = vpp_sine_gen(x, s->ids[k]);
+      if (g < least) {
+        least = g;
+      }
+    }
+    x->least[i] = least;
+  }
   return 1u;
 }
 
-static u8 vpp_sine(Vpp *v, const VppCfg *cfg) {
-  u32      n = v->n;
-  VppSyms *syms = (VppSyms *)calloc(n ? n : 1u, sizeof(VppSyms));
-  if (syms == NULL) {
-    return 0u;
+fn u8 vpp_sine_trigger(const VppCfg *cfg, u32 gen, u32 least) {
+  if (gen <= cfg->sgt || cfg->st == -1.0f) {
+    return 1u;
   }
-  u32 bound = 3u;
-  for (u32 i = 0; i < n; i++) {
-    syms[i] = vpp_unit_syms(v, v->u[i].c);
-    for (u32 k = 0; k < syms[i].n; k++) {
-      if (syms[i].ids[k] != ~0u && syms[i].ids[k] + 1u > bound) {
-        bound = syms[i].ids[k] + 1u;
-      }
-    }
+  if (cfg->st == 0.0f || cfg->st == 1.0f) {
+    return gen == least;
   }
-  u32     *gen = (u32 *)calloc(bound, sizeof(u32));
-  VppU32s *def = (VppU32s *)calloc(bound, sizeof(VppU32s));
-  u8      *sel = (u8 *)calloc(n ? n : 1u, 1u);
-  u32     *queue = (u32 *)malloc(sizeof(u32) * (2u * n + 2u));
-  u32     *order = (u32 *)malloc(sizeof(u32) * (n + 1u));
-  VppU32s  nosym = { NULL, 0u, 0u };
-  u8       ok = gen != NULL && def != NULL && sel != NULL && queue != NULL && order != NULL;
-  for (u32 i = 0; ok && i < n; i++) {
-    for (u32 k = 0; k < syms[i].n; k++) {
-      if (syms[i].ids[k] != ~0u) {
-        gen[syms[i].ids[k]]++;
-      }
-    }
+  return (float)gen <= (float)least * cfg->st;
+}
+
+// The selection order is also the breadth-first queue. Check a symbol's
+// D-relation only when a selected unit first reaches it.
+static int vpp_sine_select(const VppSineIndex *x, const VppUnit *input, const u8 *cand,
+                           const VppCfg *cfg, u32 *order, u8 *sel) {
+  u8 *seen = (u8 *)calloc(x->bound, 1u);
+  if (seen == NULL) {
+    return -1;
   }
-  u32 qh = 0u, qt = 0u, no = 0u;
-  u8  strict = cfg->st == 1.0f || cfg->st == 0.0f;
-  for (u32 i = 0; ok && i < n; i++) {
-    if (!v->u[i].cand) {
+  u32 no = 0u;
+  for (u32 i = 0u; i < x->n; i++) {
+    if (!(cand != NULL ? cand[i] : input[i].cand)) {
       sel[i] = 1u;
       order[no++] = i;
-      queue[qt++] = i;
-      continue;
     }
-    // SineSelector::updateDefRelation
-    const VppSyms *s = &syms[i];
-    if (s->n == 0u) {
-      ok &= vpp_push_u32(&nosym, i);
-      continue;
-    }
-    u32 least = s->ids[0], lv = gen[least];
-    u32 eqn = 0u;
-    u32 *eqg = (u32 *)malloc(sizeof(u32) * s->n);
-    if (eqg == NULL) {
-      ok = 0u;
-      break;
-    }
-    if (lv <= cfg->sgt) {
-      ok &= vpp_push_u32(&def[least], i);
-    }
-    for (u32 k = 1; k < s->n; k++) {
-      u32 sym = s->ids[k], val = gen[sym];
-      if (val <= cfg->sgt) {
-        ok &= vpp_push_u32(&def[sym], i);
-      }
-      if (val < lv) {
-        least = sym;
-        lv = val;
-        eqn = 0u;
-      } else if (val == lv) {
-        eqg[eqn++] = sym;
-      }
-    }
-    if (strict) {
-      if (lv > cfg->sgt) {
-        ok &= vpp_push_u32(&def[least], i);
-        while (eqn > 0u) {
-          ok &= vpp_push_u32(&def[eqg[--eqn]], i);
+  }
+  u32 head = 0u;
+  for (u32 depth = 0u; head < no && (!cfg->sd || depth < cfg->sd); depth++) {
+    u32 end = no;
+    while (head < end) {
+      const VppSyms *s = &x->syms[order[head++]];
+      for (u32 k = 0u; k < s->n; k++) {
+        u32 sym = s->ids[k];
+        if (seen[sym]) {
+          continue;
         }
-      }
-    } else {
-      u32 limit = cfg->st == -1.0f ? ~0u : (u32)(int)((float)lv * cfg->st);
-      if (limit > cfg->sgt) {
-        for (u32 k = 0; k < s->n; k++) {
-          u32 val = gen[s->ids[k]];
-          if (val > cfg->sgt && val <= limit) {
-            ok &= vpp_push_u32(&def[s->ids[k]], i);
+        seen[sym] = 1u;
+        u32 gen = vpp_sine_gen(x, sym);
+        for (u32 j = x->offset[sym]; j < x->offset[sym + 1u]; j++) {
+          u32 du = x->units[j];
+          if (!sel[du] && vpp_sine_trigger(cfg, gen, x->least[du])) {
+            sel[du] = 1u;
+            order[no++] = du;
           }
         }
       }
     }
-    free(eqg);
   }
-  // Breadth-first over the D-relation; ~0 marks the end of a depth.
-  u32 depth = 0u;
-  if (ok) {
-    queue[qt++] = ~0u;
-  }
-  while (ok && qh < qt) {
-    u32 i = queue[qh++];
-    if (i == ~0u) {
-      depth++;
-      if (cfg->sd != 0u && depth == cfg->sd) {
-        break;
-      }
-      if (qh < qt) {
-        queue[qt++] = ~0u;
-      }
-      continue;
-    }
-    for (u32 k = 0; k < syms[i].n; k++) {
-      u32 sym = syms[i].ids[k];
-      if (sym == ~0u) {
-        continue;
-      }
-      // _def[sym] is a pushed list: the latest unit first.
-      for (u32 j = def[sym].n; j > 0u; j--) {
-        u32 du = def[sym].u[j - 1u];
-        if (!sel[du]) {
-          sel[du] = 1u;
-          order[no++] = du;
-          queue[qt++] = du;
-        }
-      }
-      def[sym].n = 0u;
+  free(seen);
+  for (u32 i = 0u; i < x->n; i++) {
+    if (!sel[i] && x->syms[i].n == 0u) {
+      sel[i] = 1u;
+      order[no++] = i;
     }
   }
-  // The selected units in selection order, then the ones without
-  // symbols in their order (lines 486-491).
-  if (ok) {
-    for (u32 j = 0; j < nosym.n; j++) {
-      order[no++] = nosym.u[j];
-      sel[nosym.u[j]] = 1u;
+  return (int)no;
+}
+
+static u8 vpp_sine(Vpp *v, const VppCfg *cfg) {
+  VppSineIndex x = {0};
+  u8 ok = vpp_sine_index(&x, v, NULL, v->n);
+  u8 *sel = (u8 *)calloc(v->n ? v->n : 1u, 1u);
+  u32 *order = (u32 *)malloc(sizeof(u32) * (v->n + 1u));
+  int no = ok && sel != NULL && order != NULL
+             ? vpp_sine_select(&x, v->u, NULL, cfg, order, sel) : -1;
+  vpp_sine_release(&x);
+  VppUnit *nu = no >= 0 ? (VppUnit *)malloc(sizeof(VppUnit) * (v->cap ? v->cap : 1u)) : NULL;
+  if (nu != NULL) {
+    for (int k = 0; k < no; k++) {
+      nu[k] = v->u[order[k]];
     }
-    VppUnit *nu = (VppUnit *)malloc(sizeof(VppUnit) * (v->cap ? v->cap : 1u));
-    if (nu != NULL) {
-      for (u32 k = 0; k < no; k++) {
-        nu[k] = v->u[order[k]];
+    for (u32 i = 0u; i < v->n; i++) {
+      if (!sel[i]) {
+        fol_clause_free(v->u[i].c);
       }
-      for (u32 i = 0; i < n; i++) {
-        if (!sel[i]) {
-          fol_clause_free(v->u[i].c);
-        }
-      }
-      free(v->u);
-      v->u = nu;
-      v->n_sine_out = n - no;
-      v->n = no;
-    } else {
-      ok = 0u;
     }
+    free(v->u);
+    v->u = nu;
+    v->n_sine_out = v->n - (u32)no;
+    v->n = (u32)no;
   }
-  for (u32 i = 0; i < n; i++) {
-    free(syms[i].ids);
-  }
-  for (u32 s = 0; def != NULL && s < bound; s++) {
-    free(def[s].u);
-  }
-  free(syms);
-  free(gen);
-  free(def);
   free(sel);
-  free(queue);
   free(order);
-  free(nosym.u);
-  return ok;
+  return nu != NULL;
 }
 
 // The largest label in t, counting its symbol occurrences into *nodes.
@@ -2371,6 +2359,88 @@ static void vpp_free(Vpp *v) {
   memset(v, 0, sizeof *v);
 }
 
+static u8 vpp_add_input(Vpp *v, const FolClause *input, u32 i, u8 role, u8 cand) {
+  FolClause *c = vpp_clause_copy(input);
+  if (c == NULL) {
+    return 0u;
+  }
+  v->u[v->n++] = (VppUnit){c, i + 1u, (i32)i, role, cand, 0u, VPP_RULE_NONE, 0u, 0u};
+  return 1u;
+}
+
+// One loaded problem. Only the original clauses contribute term numbers.
+// New definitions, candidate masks and selection order belong to the lane.
+typedef struct {
+  Vpp          numbers;
+  VppSineIndex index;
+  FolClause  **clauses;
+  u64          gc;
+} VppSineCache;
+
+static void vpp_sine_cache_free(VppSineCache *cache) {
+  vpp_sine_release(&cache->index);
+  vpp_free(&cache->numbers);
+  cache->clauses = NULL;
+}
+
+static u8 vpp_copy_numbers(Vpp *v, const Vpp *src) {
+  if (src->nlab != 0u) {
+    v->vnum = (u32 *)malloc(sizeof(u32) * src->nlab);
+    v->vpred = (u8 *)malloc(src->nlab);
+    if (v->vnum == NULL || v->vpred == NULL) {
+      return 0u;
+    }
+    memcpy(v->vnum, src->vnum, sizeof(u32) * src->nlab);
+    memcpy(v->vpred, src->vpred, src->nlab);
+    v->nlab = src->nlab;
+  }
+  if (src->tid_cap != 0u) {
+    v->tid = (VppTid *)malloc(sizeof(VppTid) * src->tid_cap);
+    if (v->tid == NULL) {
+      return 0u;
+    }
+    memcpy(v->tid, src->tid, sizeof(VppTid) * src->tid_cap);
+    v->tid_cap = src->tid_cap;
+    v->tid_n = src->tid_n;
+  }
+  v->npred = src->npred;
+  v->nfun = src->nfun;
+  return 1u;
+}
+
+static u8 vpp_sine_build(VppSineCache *cache, Vpp *v, FolClause **cls, const u8 *role,
+                         const u8 *cand, u32 n, const VppHooks *hooks, const VppCfg *cfg) {
+  *v = (Vpp){.hooks = *hooks, .num_next = n + 1u};
+  if (cache->clauses != cls || cache->index.n != n || cache->gc != gc_count()) {
+    vpp_sine_cache_free(cache);
+    cache->numbers.npred = 1u;
+    for (u32 i = 0u; i < n; i++) {
+      vpp_number_clause(&cache->numbers, cls[i]);
+    }
+    if (!vpp_sine_index(&cache->index, &cache->numbers, cls, n)) {
+      vpp_sine_cache_free(cache);
+      return 0u;
+    }
+    cache->clauses = cls;
+    cache->gc = gc_count();
+  }
+  u8  *sel = (u8 *)calloc(n ? n : 1u, 1u);
+  u32 *order = (u32 *)malloc(sizeof(u32) * (n + 1u));
+  int no = sel != NULL && order != NULL
+             ? vpp_sine_select(&cache->index, NULL, cand, cfg, order, sel) : -1;
+  free(sel);
+  u8 ok = no >= 0 && vpp_reserve(v, (u32)no + 1u) && vpp_copy_numbers(v, &cache->numbers);
+  for (int j = 0; ok && j < no; j++) {
+    u32 i = order[j];
+    ok = vpp_add_input(v, cls[i], i, role[i], cand[i]);
+  }
+  free(order);
+  if (ok) {
+    v->n_sine_out = n - (u32)no;
+  }
+  return ok;
+}
+
 // The units of the input clauses keep[i] selects (all when keep is NULL),
 // numbered in the parser's order.  cand[i] marks the SInE candidates.
 static u8 vpp_build(Vpp *v, FolClause **cls, const u8 *role, const u8 *cand,
@@ -2388,12 +2458,9 @@ static u8 vpp_build(Vpp *v, FolClause **cls, const u8 *role, const u8 *cand,
     if (keep != NULL && !keep[i]) {
       continue;
     }
-    FolClause *c = vpp_clause_copy(cls[i]);
-    if (c == NULL) {
+    if (!vpp_add_input(v, cls[i], (u32)i, role[i], cand != NULL ? cand[i] : 0u)) {
       return 0u;
     }
-    v->u[v->n++] = (VppUnit){ c, (u32)i + 1u, i, role[i], cand != NULL ? cand[i] : 0u, 0u,
-                              VPP_RULE_NONE, 0u, 0u };
   }
   v->num_next = (u32)ncl + 1u;
   return 1u;

@@ -1754,6 +1754,9 @@ __attribute__((noinline)) static void th_run(const char *text) {
 
 // Is there a thf( record in the preprocessed (comment-free) text?
 static int thf_has_record(const char *text) {
+  if (strstr(text, "thf(") == NULL) {
+    return 0;
+  }
   for (const char *p = text; *p != '\0'; p++) {
     if (*p == '\'' || *p == '"') {
       const char *e = tp_quote_end(p);

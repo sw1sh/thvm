@@ -2339,7 +2339,7 @@ typedef struct {
   u8  groups;
 } FofSymbolStats;
 
-enum { FOF_SYMBOL_IN_UNIT = 1u, FOF_SYMBOL_IN_GOAL = 2u, FOF_SYMBOL_IN_INPUT = 4u };
+enum { FOF_SYMBOL_IN_UNIT = 1u, FOF_SYMBOL_IN_GOAL = 2u, FOF_SYMBOL_IN_INPUT = 4u, FOF_SYMBOL_PRED = 8u };
 
 // The input clauses a preprocessed clause set came from, with their goal flags.
 typedef struct {
@@ -2348,56 +2348,88 @@ typedef struct {
   int         count;
 } FofInput;
 
-static void fof_census_term(Term term, FofSymbolStats *stats, u8 groups, u32 n_labels, u32 w) {
-  if (term_tag(term) != TAG_CTR) {
-    return;
-  }
-  u32 label = term_ext(term);
-  u32 arity = term_ctr_n(term);
-  if (label < n_labels && !(g_te_native_neq > 0 && fol_label_is_eq(label))) {
-    stats[label].frequency++;
-    stats[label].wfrequency += w;
-    stats[label].arity = arity;
-    stats[label].groups |= groups;
-  }
-  for (u32 i = 0; i < arity; i++) {
-    fof_census_term(term_ctr_at(term, i), stats, groups, n_labels, w);
-  }
+typedef struct {
+  FofSymbolStats *stats;
+  u64            *used;
+  u32             labels;
+} FofCensus;
+
+static void fof_census_free(FofCensus *c) {
+  free(c->stats);
+  free(c->used);
 }
 
-// Vampire's signature keeps what its first scan of the input saw: a symbol of
-// an input goal clause stays a goal symbol, one of an input unit clause a unit
-// symbol, and a symbol preprocessing removed keeps its place in the precedence
-// (Shell/Property.cpp:684-686 marks, nothing clears). The usage counts are
-// those of the final clauses alone (Shell/Property.cpp:106-116).
-static void fof_census_input_term(Term term, FofSymbolStats *stats, u8 groups, u32 n_labels) {
-  if (term_tag(term) != TAG_CTR) {
-    return;
+fn u32 fof_census_next(const FofCensus *c, u32 start) {
+  if (start >= c->labels) {
+    return c->labels;
   }
-  u32 label = term_ext(term);
-  u32 arity = term_ctr_n(term);
-  if (label < n_labels && !(g_te_native_neq > 0 && fol_label_is_eq(label))) {
-    if (stats[label].frequency == 0u) {
-      stats[label].arity = arity;
+  u32 w = start >> 6;
+  u64 bits = c->used[w] & (~0ull << (start & 63u));
+  while (bits == 0u) {
+    if (++w * 64u >= c->labels) {
+      return c->labels;
     }
-    stats[label].groups |= groups | FOF_SYMBOL_IN_INPUT;
+    bits = c->used[w];
   }
-  for (u32 i = 0; i < arity; i++) {
-    fof_census_input_term(term_ctr_at(term, i), stats, groups, n_labels);
+  return w * 64u + (u32)__builtin_ctzll(bits);
+}
+
+// The input retains its arities and membership flags after preprocessing.
+// Usage counts come only from the final clauses (Shell/Property.cpp:106-116,
+// 684-686). A bit marks every initialized row in the sparse label range.
+static void fof_census_term(FofCensus *c, Term term, u8 groups, u32 w) {
+  if (term_tag(term) != TAG_CTR) {
+    return;
+  }
+  u32 label = term_ext(term);
+  u32 arity = term_ctr_n(term);
+  if (label < c->labels && !(g_te_native_neq > 0 && fol_label_is_eq(label))) {
+    FofSymbolStats *s = &c->stats[label];
+    u64 bit = 1ull << (label & 63u);
+    if (!(c->used[label >> 6] & bit)) {
+      c->used[label >> 6] |= bit;
+      *s = (FofSymbolStats){0};
+    }
+    if (!(groups & FOF_SYMBOL_IN_INPUT)) {
+      s->frequency++;
+      s->wfrequency += w;
+      s->arity = arity;
+    } else if (s->frequency == 0u) {
+      s->arity = arity;
+    }
+    s->groups |= groups;
+  }
+  for (u32 i = 0u; i < arity; i++) {
+    fof_census_term(c, term_ctr_at(term, i), groups & ~FOF_SYMBOL_PRED, w);
   }
 }
 
-static void fof_census_input(const FofInput *in, FofSymbolStats *stats, u32 n_labels) {
-  for (int i = 0; in != NULL && i < in->count; i++) {
-    const FolClause *clause = in->clauses[i];
-    u8 groups = in->goals[i] ? FOF_SYMBOL_IN_GOAL : 0u;
-    if (clause->n_lits == 1) {
+static u8 fof_census(FofCensus *c, FolClause **clauses, const u8 *goals, int count,
+                     const FofInput *input, u32 n_labels) {
+  c->stats = (FofSymbolStats *)malloc(sizeof(*c->stats) * (size_t)n_labels);
+  c->used = (u64 *)calloc(((size_t)n_labels + 63u) / 64u, sizeof(u64));
+  c->labels = n_labels;
+  if (c->stats == NULL || c->used == NULL) {
+    fof_census_free(c);
+    return 0u;
+  }
+  for (int i = 0; i < count + (input != NULL ? input->count : 0); i++) {
+    const FolClause *cl = i < count ? clauses[i] : input->clauses[i - count];
+    u8 groups = FOF_SYMBOL_PRED;
+    if (i >= count) {
+      groups |= FOF_SYMBOL_IN_INPUT;
+    }
+    if (i < count ? goals != NULL && goals[i] : input->goals[i - count]) {
+      groups |= FOF_SYMBOL_IN_GOAL;
+    }
+    if (cl->n_lits == 1u) {
       groups |= FOF_SYMBOL_IN_UNIT;
     }
-    for (u32 j = 0; j < clause->n_lits; j++) {
-      fof_census_input_term(clause->lits[j].atom, stats, groups, n_labels);
+    for (u32 j = 0u; j < cl->n_lits; j++) {
+      fof_census_term(c, cl->lits[j].atom, groups, cl->n_lits);
     }
   }
+  return 1u;
 }
 
 static int fof_u64_cmp(const void *a, const void *b) {
@@ -2416,24 +2448,15 @@ static void fof_symbol_precedence(FolClause **clauses, const u8 *goals, int coun
       n_labels == 0u || n_labels > label_mask) {
     return;
   }
-  FofSymbolStats *stats = (FofSymbolStats *)calloc(n_labels, sizeof(*stats));
-  u64 *keys = (u64 *)malloc((size_t)n_labels * sizeof(*keys));
-  if (stats == NULL || keys == NULL) {
-    free(stats);
-    free(keys);
+  FofCensus c;
+  if (!fof_census(&c, clauses, goals, count, input, n_labels)) {
     return;
   }
-  for (int i = 0; i < count; i++) {
-    FolClause *clause = clauses[i];
-    u8 groups = goals[i] ? FOF_SYMBOL_IN_GOAL : 0u;
-    if (clause->n_lits == 1) {
-      groups |= FOF_SYMBOL_IN_UNIT;
-    }
-    for (u32 j = 0; j < clause->n_lits; j++) {
-      fof_census_term(clause->lits[j].atom, stats, groups, n_labels, clause->n_lits);
-    }
+  u64 *keys = (u64 *)malloc((size_t)n_labels * sizeof(*keys));
+  if (keys == NULL) {
+    fof_census_free(&c);
+    return;
   }
-  fof_census_input(input, stats, n_labels);
   u8 mask = 0u;
   switch (boost) {
     case FOF_SPB_GOAL: mask = FOF_SYMBOL_IN_GOAL; break;
@@ -2441,15 +2464,26 @@ static void fof_symbol_precedence(FolClause **clauses, const u8 *goals, int coun
     case FOF_SPB_GOAL_THEN_UNITS: mask = FOF_SYMBOL_IN_GOAL | FOF_SYMBOL_IN_UNIT; break;
     default: break;
   }
-  for (u32 i = 0; i < n_labels; i++) {
-    u32 primary = i;
-    u32 a = stats[i].arity > 0x7FFFu ? 0x7FFFu : stats[i].arity;
-    u32 rare = 0xFFFFu - (stats[i].frequency > 0xFFFFu ? 0xFFFFu : stats[i].frequency);
+  // Consecutive labels with the same tier and primary key are already
+  // a sorted run. Store the end in the first rank slot until expansion.
+  u64 prev = UINT64_MAX;
+  u32 start = 0u, nruns = 0u;
+  const FofSymbolStats zero = {0};
+  u8 intro = fof_intro_boost(precedence, boost);
+  u32 next = 0u;
+  for (u32 i = 0u; i < n_labels;) {
+    if (i >= next) {
+      next = fof_census_next(&c, i);
+    }
+    const FofSymbolStats *s = i == next ? &c.stats[i] : &zero;
+    u32 primary = 0u;
+    u32 a = s->arity > 0x7FFFu ? 0x7FFFu : s->arity;
+    u32 rare = 0xFFFFu - (s->frequency > 0xFFFFu ? 0xFFFFu : s->frequency);
     switch (precedence) {
-      case FOF_SP_FREQUENCY: primary = UINT32_MAX - stats[i].frequency; break;
-      case FOF_SP_REVERSE_FREQUENCY: primary = stats[i].frequency; break;
-      case FOF_SP_ARITY: primary = stats[i].arity; break;
-      case FOF_SP_REVERSE_ARITY: primary = UINT32_MAX - stats[i].arity; break;
+      case FOF_SP_FREQUENCY: primary = UINT32_MAX - s->frequency; break;
+      case FOF_SP_REVERSE_FREQUENCY: primary = s->frequency; break;
+      case FOF_SP_ARITY: primary = s->arity; break;
+      case FOF_SP_REVERSE_ARITY: primary = UINT32_MAX - s->arity; break;
       // Unary symbols greatest, the rest by arity, ties rare symbols greater.
       case FOF_SP_UNARY_FIRST: primary = ((a == 1u ? 0xFFFFu : a) << 16) | rare; break;
       // Unary symbols greatest, then rare symbols greater.
@@ -2460,21 +2494,35 @@ static void fof_symbol_precedence(FolClause **clauses, const u8 *goals, int coun
       case FOF_SP_CONST_MIN: primary = ((a == 0u ? 0u : 1u) << 16) | (0x7FFFu - a); break;
       // Constants least, the rest rare symbols greater.
       case FOF_SP_CONST_FREQUENCY: primary = ((a == 0u ? 0u : 1u) << 16) | rare; break;
-      case FOF_SP_WEIGHTED_FREQUENCY: primary = UINT32_MAX - stats[i].wfrequency; break;
-      case FOF_SP_REVERSE_WEIGHTED_FREQUENCY: primary = stats[i].wfrequency; break;
+      case FOF_SP_WEIGHTED_FREQUENCY: primary = UINT32_MAX - s->wfrequency; break;
+      case FOF_SP_REVERSE_WEIGHTED_FREQUENCY: primary = s->wfrequency; break;
       default: break;
     }
-    u64 tier = stats[i].groups & mask;
-    if (fof_intro_boost(precedence, boost)) {
+    u64 tier = s->groups & mask;
+    if (intro) {
       tier = fof_symbol_introduced(i) == (boost == FOF_SPB_INTRO);
     }
-    keys[i] = (tier << 56) | ((u64)primary << 24) | i;
+    u64 key = (tier << 56) | ((u64)primary << 24);
+    if (key != prev) {
+      ranks[start] = i;
+      start = i;
+      prev = key;
+      keys[nruns++] = key | i;
+    }
+    // Only the introduction boost can distinguish two absent labels.
+    i = !intro && i < next ? next : i + 1u;
   }
-  qsort(keys, n_labels, sizeof(*keys), fof_u64_cmp);
-  for (u32 i = 0; i < n_labels; i++) {
-    ranks[keys[i] & label_mask] = i;
+  ranks[start] = n_labels;
+  qsort(keys, nruns, sizeof(*keys), fof_u64_cmp);
+  u32 rank = 0u;
+  for (u32 i = 0; i < nruns; i++) {
+    u32 first = keys[i] & label_mask;
+    u32 end = ranks[first];
+    for (u32 j = first; j < end; j++) {
+      ranks[j] = rank++;
+    }
   }
-  free(stats);
+  fof_census_free(&c);
   free(keys);
 }
 
@@ -2496,39 +2544,26 @@ enum {
 static void fof_kbo_weights(FolClause **clauses, int count, const FofInput *input, u8 apart,
                             u8 kws, const u32 *prec, u32 *weights, u32 n_labels) {
   if (kws == FOF_KWS_CONSTANT || n_labels == 0u) return;
-  FofSymbolStats *stats = (FofSymbolStats *)calloc(n_labels, sizeof(*stats));
-  if (stats == NULL) return;
-  for (int i = 0; i < count; i++) {
-    FolClause *clause = clauses[i];
-    for (u32 j = 0; j < clause->n_lits; j++) {
-      fof_census_term(clause->lits[j].atom, stats, 0u, n_labels, 1u);
-    }
+  u8 by_rank = kws == FOF_KWS_PRECEDENCE || kws == FOF_KWS_INV_PRECEDENCE;
+  FofCensus c;
+  if (!fof_census(&c, clauses, NULL, count, by_rank ? input : NULL, n_labels)) {
+    return;
   }
-  if (kws == FOF_KWS_PRECEDENCE || kws == FOF_KWS_INV_PRECEDENCE) {
+  FofSymbolStats *stats = c.stats;
+  if (by_rank) {
     // Compact rank over the symbols of the final and the input clauses, so
     // weights stay bounded and strictly monotonic with precedence (inv:
     // antitonic). Vampire ranks its whole signature (Kernel/KBO.cpp:428-433),
     // which still holds the symbols preprocessing removed.
-    fof_census_input(input, stats, n_labels);
     // Functions and predicates are ranked apart (Kernel/KBO.cpp:699-701).
     // Over a part of the problem they keep one joint rank: apart, the ranks
     // of the few symbols seen come out so low that a definition's constant
     // outweighs the term it names.
-    u8  *pred = (u8 *)calloc(n_labels, 1u);
     u64 *keys = (u64 *)malloc((size_t)(n_labels + 1u) * sizeof(*keys));
-    for (int i = 0; pred != NULL && apart && i < count + (input != NULL ? input->count : 0); i++) {
-      const FolClause *clause = i < count ? clauses[i] : input->clauses[i - count];
-      for (u32 j = 0; j < clause->n_lits; j++) {
-        Term atom = clause->lits[j].atom;
-        if (term_tag(atom) == TAG_CTR && term_ext(atom) < n_labels) {
-          pred[term_ext(atom)] = 1u;
-        }
-      }
-    }
-    for (u32 kind = 0u; pred != NULL && keys != NULL && kind < 2u; kind++) {
+    for (u32 kind = 0u; keys != NULL && kind < (apart ? 2u : 1u); kind++) {
       u32 k = 0u;
-      for (u32 i = 0; i < n_labels; i++) {
-        if ((stats[i].frequency > 0u || stats[i].groups != 0u) && pred[i] == (u8)kind) {
+      for (u32 i = fof_census_next(&c, 0u); i < n_labels; i = fof_census_next(&c, i + 1u)) {
+        if (!apart || !!(stats[i].groups & FOF_SYMBOL_PRED) == kind) {
           keys[k++] = ((u64)prec[i] << 32) | (u64)i;
         }
       }
@@ -2538,14 +2573,13 @@ static void fof_kbo_weights(FolClause **clauses, int count, const FofInput *inpu
         weights[sym] = kws == FOF_KWS_PRECEDENCE ? r + 1u : k - r;
       }
     }
-    free(pred);
     free(keys);
-    free(stats);
+    fof_census_free(&c);
     return;
   }
   u32 max_arity = 0u;
   u32 max_freq = 0u;
-  for (u32 i = 0; i < n_labels; i++) {
+  for (u32 i = fof_census_next(&c, 0u); i < n_labels; i = fof_census_next(&c, i + 1u)) {
     if (stats[i].frequency > 0u && stats[i].arity > max_arity) {
       max_arity = stats[i].arity;
     }
@@ -2553,7 +2587,7 @@ static void fof_kbo_weights(FolClause **clauses, int count, const FofInput *inpu
       max_freq = stats[i].frequency;
     }
   }
-  for (u32 i = 0; i < n_labels; i++) {
+  for (u32 i = fof_census_next(&c, 0u); i < n_labels; i = fof_census_next(&c, i + 1u)) {
     if (stats[i].frequency == 0u) continue;
     u32 a = stats[i].arity;
     switch (kws) {
@@ -2567,7 +2601,7 @@ static void fof_kbo_weights(FolClause **clauses, int count, const FofInput *inpu
       default: break;
     }
   }
-  free(stats);
+  fof_census_free(&c);
 }
 
 static void fof_mark_functions(Term term, u8 *is_fn, u32 n_labels) {
@@ -2744,6 +2778,7 @@ typedef struct {
                       // threshold nm (the problem is loaded again, tptp_portfolio.c)
   int    nm;
   VppCfg vpp;         // Vampire's preprocessing steps (vampire_pp.c)
+  VppSineCache *sine_cache;
   u8     gtg;         // goal guessing mode (FOF_GTG_*)
   u8     gtgl;        // symbol limit in formulas
   u8     gtgl_explicit; // an explicit zero disables symbol-based guesses
@@ -3144,23 +3179,17 @@ static void fof_trace_precedence(const CnfState *s, FolClause **clauses, int cou
   if (e == NULL || e[0] == '\0' || e[0] == '0') {
     return;
   }
-  FofSymbolStats *stats = (FofSymbolStats *)calloc(n_labels, sizeof(*stats));
-  u8 *pred = (u8 *)calloc(n_labels, 1);
+  FofCensus c;
+  if (!fof_census(&c, clauses, NULL, count, NULL, n_labels)) {
+    return;
+  }
+  FofSymbolStats *stats = c.stats;
   u64 *keys = (u64 *)malloc((size_t)n_labels * sizeof(*keys));
-  if (stats != NULL && pred != NULL && keys != NULL) {
-    for (int i = 0; i < count; i++) {
-      for (u32 j = 0; j < clauses[i]->n_lits; j++) {
-        Term atom = clauses[i]->lits[j].atom;
-        fof_census_term(atom, stats, 0u, n_labels, 1u);
-        if (term_tag(atom) == TAG_CTR && term_ext(atom) < n_labels) {
-          pred[term_ext(atom)] = 1u;
-        }
-      }
-    }
+  if (keys != NULL) {
     for (u32 kind = 0; kind < 2u; kind++) {
       u32 k = 0u;
-      for (u32 i = 0; i < n_labels; i++) {
-        if (stats[i].frequency > 0u && pred[i] == (u8)(kind == 0u) && !fol_label_is_eq(i)) {
+      for (u32 i = fof_census_next(&c, 0u); i < n_labels; i = fof_census_next(&c, i + 1u)) {
+        if (!!(stats[i].groups & FOF_SYMBOL_PRED) == (kind == 0u) && !fol_label_is_eq(i)) {
           keys[k++] = ((u64)prec[i] << 32) | i;
         }
       }
@@ -3189,8 +3218,7 @@ static void fof_trace_precedence(const CnfState *s, FolClause **clauses, int cou
       }
     }
   }
-  free(stats);
-  free(pred);
+  fof_census_free(&c);
   free(keys);
 }
 
@@ -5084,8 +5112,14 @@ static int fof_clausal_prepass_marked(FolClause **cls, const u8 *ccnj, int ncl,
   u64      heap_mark = HEAP_NEXT;
   VppHooks hooks = { fof_vpp_fresh, fof_vpp_protect, fof_vpp_eq_lab, NULL };
   Vpp      v;
-  u8       ok = vpp_build(&v, cls, ccnj, cand, keep != NULL ? keep : sine_keep, ncl, &hooks) &&
-                vpp_run(&v, &vc);
+  u8       ok;
+  if (vc.ss && cfg->sine_cache != NULL && keep == NULL && sine_keep == NULL) {
+    ok = vpp_sine_build(cfg->sine_cache, &v, cls, ccnj, cand, (u32)ncl, &hooks, &vc);
+    vc.ss = 0u;
+  } else {
+    ok = vpp_build(&v, cls, ccnj, cand, keep != NULL ? keep : sine_keep, ncl, &hooks);
+  }
+  ok = ok && vpp_run(&v, &vc);
   free(cand);
   free(keep);
   FolClause **vcls = ok ? (FolClause **)malloc(sizeof(FolClause *) * (v.n + 1u)) : NULL;

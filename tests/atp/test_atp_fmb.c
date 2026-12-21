@@ -189,6 +189,56 @@ static void test_fmb_reuse(void) {
   }
 }
 
+static void test_fmb_probe_resume(void) {
+  Cdcl *sat = fmb_cdcl_new();
+  check(sat != NULL, "probe_resume", "allocate the finite-model solver");
+  if (sat == NULL) {
+    return;
+  }
+  u32 a = cdcl_new_var(sat);
+  u32 x = cdcl_new_var(sat);
+  u32 y = cdcl_new_var(sat);
+  check(a != CDCL_NONE && x != CDCL_NONE && y != CDCL_NONE,
+        "probe_resume", "allocate the totality and decision variables");
+  if (a == CDCL_NONE || x == CDCL_NONE || y == CDCL_NONE) {
+    cdcl_free(sat);
+    return;
+  }
+
+  // With the size active, choosing x forces opposite values for y.
+  // Leave one conflict in the probe, so learning !act | !x suspends it.
+  CdclLit act = cdcl_lit(a, 0);
+  for (u32 sign = 0u; sign < 2u; sign++) {
+    CdclLit row[] = {act ^ 1u, cdcl_lit(x, 1u), cdcl_lit(y, sign)};
+    check(cdcl_add_clause(sat, row, 3u), "probe_resume", "add a guarded clause");
+  }
+  cdcl_bump_var(sat, x);
+  sat->phase[x] = 1u;
+  sat->conflicts = FMB_PROBE_CONFLICTS - 1u;
+  g_fmb.sat = sat;
+  g_fmb.start_n = 1u;
+  g_fmb.probe = 1u;
+  double saved = g_cli_fe_deadline;
+  // No wall poll inside the tiny solver. Stop only at model verification.
+  g_cli_fe_deadline = 1.0;
+  int claimed = fmb_loop("", 2u, FMB_RESUME_SOLVE, act, 1);
+  check(!claimed && !g_fmb_claimed && g_fmb.resumable && !g_fmb.stopped &&
+        g_fmb.resume_phase == FMB_RESUME_SOLVE && g_fmb.cur_n == 2u && g_fmb.cur_act == act &&
+        g_fmb.nopen == 0u && sat->conflicts == FMB_PROBE_CONFLICTS && sat->nlrn == 1u,
+        "probe_resume", "retain the same size, assumption and learned clause on a work pause");
+  if (g_fmb.resumable) {
+    claimed = fmb_resume("", 1);
+    check(!claimed && !g_fmb.probe && g_fmb.sat == sat && g_fmb.resumable && g_fmb.stopped &&
+          g_fmb.cur_n == 2u && g_fmb.cur_act == act && g_fmb.resume_phase == FMB_RESUME_VERIFY &&
+          sat->model != NULL && sat->model[x] == 0 && sat->conflicts == FMB_PROBE_CONFLICTS,
+          "probe_resume", "resume search and reach a model without repeating the conflict");
+  }
+  fmb_reset();
+  g_fmb_wall_stopped = 0;
+  g_fmb_deep = 0;
+  g_cli_fe_deadline = saved;
+}
+
 static void test_fmb_verify_resume(void) {
   Cdcl *sat = fmb_cdcl_new();
   check(sat != NULL, "verify_resume", "allocate the finite-model solver");
@@ -254,6 +304,7 @@ static void test_fmb_verify_resume(void) {
 int main(void) {
   test_fmb_chrono();
   test_fmb_reuse();
+  test_fmb_probe_resume();
   test_fmb_verify_resume();
   char st[64];
   const char *d = "tests/atp/data/fmb/";

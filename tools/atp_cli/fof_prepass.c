@@ -181,18 +181,22 @@ static int tp_input_is_fof(const char *text) {
 // resurrected through a comment).  Every input-format decision below
 // must use this, never a bare strstr on raw.
 static int tp_raw_marker(const char *raw, const char *marker) {
-  size_t mlen = strlen(marker);
-  const char *line = raw;
-  while (*line != '\0') {
-    const char *eol = strchr(line, '\n');
-    const char *end = (eol != NULL) ? eol : line + strlen(line);
-    const char *pct = memchr(line, '%', (size_t)(end - line));
-    const char *stop = (pct != NULL) ? pct : end;
-    for (const char *p = line; p + mlen <= stop; p++) {
-      if (memcmp(p, marker, mlen) == 0) return 1;
+  // Markers are fixed strings without '%' or a newline. A match can
+  // only be hidden by a '%' on its own line.
+  const char *p = raw;
+  while ((p = strstr(p, marker)) != NULL) {
+    const char *q = p;
+    while (q != raw && q[-1] != '\n' && q[-1] != '%') {
+      q--;
     }
-    if (eol == NULL) break;
-    line = eol + 1;
+    if (q == raw || q[-1] == '\n') {
+      return 1;
+    }
+    p = strchr(p, '\n');
+    if (p == NULL) {
+      break;
+    }
+    p++;
   }
   return 0;
 }

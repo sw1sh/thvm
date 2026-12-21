@@ -712,6 +712,61 @@ static void test_ordering_record(void) {
     { .precedence = pb, .n_labels = 16, .total = 1u },
     { .precedence = pc, .n_labels = 16, .total = 0u },
   };
+  TEST_BEGIN("fol/ordering-record-lpo-leaf");
+  {
+    FolSubst sub = {{0}};
+    sub.bindings[128] = p1;
+    sub.bindings[129] = pred1(L_f, x);
+    sub.bindings[130] = a;
+    Term rhs = pred2(pair, p0, pred1(L_f, p2));
+    FolTodNode nodes[FOL_TOD_ROOT + 1u] = {0};
+    FolTod d = {.kind = FOL_TOD_LPO, .nodes = nodes, .lpo = &paths[0]};
+    FolTodNode *leaf = &nodes[FOL_TOD_ROOT];
+    *leaf = (FolTodNode){p0, rhs, FOL_TOD_YES, FOL_TOD_NO, FOL_TOD_NO, FOL_TOD_LEAF};
+    // An instantiated left variable cannot equal or exceed a compound.
+    u64 before = HEAP_NEXT;
+    CHECK_EQ(fol_tod_lpo_gt(&d, &sub), 0u);
+    CHECK_EQ(HEAP_NEXT, before);
+
+    // The bound image shares the raw handle on the other side. Only
+    // occurrences in the rule are substituted, never inside the image.
+    Term shared = pred1(L_f, p0);
+    sub.bindings[128] = shared;
+    *leaf = (FolTodNode){shared, p0, FOL_TOD_YES, FOL_TOD_NO, FOL_TOD_NO, FOL_TOD_LEAF};
+    before = HEAP_NEXT;
+    CHECK_EQ(fol_tod_lpo_gt(&d, &sub), 1u);
+    leaf->gt = FOL_TOD_NO;
+    leaf->eq = FOL_TOD_YES;
+    CHECK_EQ(fol_tod_lpo_gt(&d, &sub), 0u);
+    CHECK_EQ(HEAP_NEXT, before);
+    sub.bindings[128] = p1;
+    *leaf = (FolTodNode){rhs, p0, FOL_TOD_YES, FOL_TOD_NO, FOL_TOD_NO, FOL_TOD_LEAF};
+    before = HEAP_NEXT;
+    CHECK_EQ(fol_tod_lpo_gt(&d, &sub), 1u);
+    CHECK_EQ(HEAP_NEXT, before);
+    *leaf = (FolTodNode){rhs, x, FOL_TOD_YES, FOL_TOD_NO, FOL_TOD_NO, FOL_TOD_LEAF};
+    CHECK_EQ(fol_tod_lpo_gt(&d, &sub), 0u);
+
+    Term args[] = {x, y, a, b, p0, p1, p2, rhs, pred1(L_f, a), pred1(L_f, x),
+                   pred1(L_f, p0), pred2(pair, x, p1), v(FOL_MAX_VAR)};
+    const u32 n = sizeof args / sizeof args[0];
+    for (u32 o = 0u; o < 3u; o++) {
+      d.lpo = &paths[o];
+      for (u32 i = 0u; i < n; i++) {
+        for (u32 j = 0u; j < n; j++) {
+          Term l = fol_subst_apply(args[i], &sub), r = fol_subst_apply(args[j], &sub);
+          LpoCmp ref = thvm_lpo(l, r, d.lpo);
+          *leaf = (FolTodNode){args[i], args[j], FOL_TOD_YES, FOL_TOD_NO, FOL_TOD_NO, FOL_TOD_LEAF};
+          CHECK_EQ(fol_tod_lpo_gt(&d, &sub), ref == LPO_GT);
+          leaf->gt = FOL_TOD_NO;
+          leaf->eq = FOL_TOD_YES;
+          CHECK_EQ(fol_tod_lpo_gt(&d, &sub), ref == LPO_EQ);
+        }
+      }
+    }
+  }
+
+  TEST_BEGIN("fol/ordering-record-lpo-expanded");
   Term more[][2] = {
     {pred2(pair, pred2(pair, p1, p0), p2),
      pred2(pair, p0, pred2(pair, pred2(pair, p0, pred2(pair, p1, pred2(pair, p1, p1))), pred2(pair, p0, p2)))},
@@ -3139,6 +3194,29 @@ int main(void) {
   }
 
   // === saturation loop ============================================
+
+  TEST_BEGIN("fol/sat-empty-input");
+  {
+    for (u32 mode = 0u; mode < 3u; mode++) {
+      CnfState *s = cnf_init(16);
+      CHECK(s != NULL);
+      if (mode != 0u) {
+        cnf_set_avatar(s, 1u);
+        cnf_set_vgen(s, 1u);
+      }
+      FolClause *empty = fol_clause_new(0u);
+      i32 id = mode == 2u ? cnf_add_active_axiom(s, empty) :
+               mode == 1u ? cnf_add_clause_goal(s, empty, 1u) : cnf_add_clause(s, empty);
+      CHECK_EQ(id, 0);
+      CHECK_EQ(cnf_run(s), ATP_PROVED);
+      CHECK_EQ(s->step, 0u);
+      CHECK_EQ(s->trace[0].rule, FOL_INF_INPUT);
+      CHECK_EQ(s->cgoal[0], mode == 1u);
+      CHECK_EQ(s->cassume[0], 0u);
+      CHECK_EQ(cnf_clause_at(s, 0u)->n_lits, 0u);
+      cnf_free(s);
+    }
+  }
 
   TEST_BEGIN("fol/sat-trivial-resolution");
   {

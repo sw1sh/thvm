@@ -552,8 +552,15 @@ In the single-process unit-equality portfolio, `fmb-small` starts the
 uniform search before the first refutation lane on inputs with up to 600
 clauses. It gets 0.001 of the wall, capped at 20 milliseconds. Before each
 new size, the builder estimates the cumulative number of ground literals
-plus table cells. Above 65536 it saves the current solver, including learned
-clauses, and waits for the main `fmb` slot. If the probe refuted size two,
+plus table cells. Above 65536 it saves the current solver and waits for
+the main `fmb` slot. The probe also has one budget of 256 conflicts across
+all sizes. If the solver reaches it during a size, the main slot resumes
+with the same totality assumption and learned clauses. The size stays open
+even on nonmonotone inputs. No refutation follows from a budget pause.
+The test in `tests/atp/test_atp_fmb.c` forces the last conflict to learn
+a clause, then resumes to a model without repeating the conflict.
+
+If the probe refuted size two,
 the main slot first tries the deferred multi-sorted search. An interruption
 during grounding or a change of input clauses requires a fresh solver.
 If every original record is already a universally closed unit equality or
