@@ -13,7 +13,7 @@ typedef struct {
   const char *line, *tail, *end;
   u32 a, b, users;
   char name[32];
-  u8 negative, kind, removed, changed, dirty, retry;
+  u8 negative, kind, removed, changed, dirty, retry, left, right;
 } CliSliceStep;
 
 typedef struct {
@@ -28,7 +28,6 @@ typedef struct {
 } CliSlice;
 
 static CliSlice *g_cli_slice;
-static int cli_short_pair(Term l, Term r);
 
 static void cli_slice_discard(void) {
   CliSlice *g = g_cli_slice;
@@ -106,6 +105,17 @@ static int cli_slice_parents(CliSlice *g, CliSliceStep *dst, const LemmaRec *rec
   return 1;
 }
 
+static void cli_slice_measure(CliSliceStep *r) {
+  u32 a = atp_goal_size_capped(r->l, 256u, 1u);
+  u32 b = atp_goal_size_capped(r->r, 256u, a);
+  if (b > 256u) {
+    r->l = 0;
+    return;
+  }
+  r->left = (u8)(a - 1u);
+  r->right = (u8)(b - a);
+}
+
 static int cli_slice_read(CliSlice *g, double end) {
   if (g->n < 2u || g->n >= CLI_SLICE_ROWS || g->epoch != gc_count() ||
       g->len > (2u << 20u) || cli_wall_now() >= end || cli_emit_late()) {
@@ -145,9 +155,7 @@ static int cli_slice_read(CliSlice *g, double end) {
         if (!r->a) {
           r->kind = CLI_SLICE_KEEP;
         }
-        if (!cli_short_pair(r->l, r->r)) {
-          r->l = 0;
-        }
+        cli_slice_measure(r);
       }
     }
     p = nl + 1;
@@ -221,6 +229,35 @@ static void cli_slice_close(CliSliceStep *v, u32 i, double end) {
   }
 }
 
+static int cli_slice_instance(Term x, Term y, u8 before, u8 after) {
+  return before <= after && (term_tag(x) == TAG_FVR ||
+         (term_tag(y) == TAG_CTR && term_ext(x) == term_ext(y)));
+}
+
+// A rewrite site must fit both faces of its rule. A side without
+// a site must be an instance of the source under the same substitution.
+static int cli_slice_pair(Term l, Term r, u8 from, u8 to, const CliSliceStep *src,
+                          Term x, Term y, u8 left, u8 right) {
+  int a = from <= src->left && to <= left && term_tag(src->l) == TAG_CTR;
+  int b = from <= src->right && to <= right && term_tag(src->r) == TAG_CTR;
+  return (a || b) && (a || cli_slice_instance(src->l, x, src->left, left)) &&
+         (b || cli_slice_instance(src->r, y, src->right, right)) &&
+         pc_demod_pair(l, r, src->l, src->r, x, y);
+}
+
+static int cli_slice_direction(Term l, Term r, u8 from, u8 to,
+                               const CliSliceStep *src, const CliSliceStep *dst) {
+  return term_tag(l) == TAG_CTR &&
+         (cli_slice_pair(l, r, from, to, src, dst->l, dst->r, dst->left, dst->right) ||
+          cli_slice_pair(l, r, from, to, src, dst->r, dst->l, dst->right, dst->left));
+}
+
+static int cli_slice_rewrite(const CliSliceStep *rule, const CliSliceStep *src,
+                             const CliSliceStep *dst) {
+  return cli_slice_direction(rule->l, rule->r, rule->left, rule->right, src, dst) ||
+         cli_slice_direction(rule->r, rule->l, rule->right, rule->left, src, dst);
+}
+
 static void cli_slice_shorten(CliSliceStep *v, u32 i, double end) {
   CliSliceStep *r = v + i;
   if (!r->l || !cli_slice_gain(v, r, 0u, 0u)) {
@@ -268,7 +305,7 @@ static void cli_slice_shorten(CliSliceStep *v, u32 i, double end) {
         continue;
       }
       g = cli_slice_gain(v, r, x, y);
-      if (g > gain && pc_demod_eq(b->l, b->r, a->l, a->r, r->l, r->r)) {
+      if (g > gain && cli_slice_rewrite(b, a, r)) {
         gain = g;
         best = x;
         rule = y;

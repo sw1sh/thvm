@@ -1495,6 +1495,31 @@ static char *completion_slice_example(Term a, Term b, Term fa, Term fb, Term fx,
   return proof;
 }
 
+static int completion_slice_filter(Term a, Term b, Term fa, Term fb, Term fx, Term x) {
+  Term y = term_new_fvr(1u);
+  Term xx = term_new_ctr(PC_LAB_BASE + 4u, (Term[]){x, x}, 2u);
+  Term ab = term_new_ctr(PC_LAB_BASE + 4u, (Term[]){a, b}, 2u);
+  Term terms[] = {a, b, x, y, fa, fb, fx, xx, ab};
+  enum { N = sizeof terms / sizeof *terms };
+  CliSliceStep pair[N * N];
+  for (int i = 0; i < N * N; i++) {
+    pair[i] = (CliSliceStep){.l = terms[i / N], .r = terms[i % N]};
+    cli_slice_measure(pair + i);
+  }
+  for (int i = 0; i < N * N; i++) {
+    for (int j = 0; j < N * N; j++) {
+      for (int k = 0; k < N * N; k++) {
+        const CliSliceStep *rule = pair + i, *src = pair + j, *dst = pair + k;
+        if (cli_slice_rewrite(rule, src, dst) !=
+            pc_demod_eq(rule->l, rule->r, src->l, src->r, dst->l, dst->r)) {
+          return 0;
+        }
+      }
+    }
+  }
+  return 1;
+}
+
 static void test_completion_slice(void) {
   const char *name = "completion proof slicing";
   Term a = term_new_ctr(PC_LAB_BASE + 1u, NULL, 0u);
@@ -1550,6 +1575,9 @@ static void test_completion_slice(void) {
     g->step[4] = (CliSliceStep){.l = fb, .r = a, .a = 3u, .users = 1u, .kind = CLI_SLICE_OTHER};
     g->step[5] = (CliSliceStep){.l = b, .r = a, .a = 4u, .b = 1u, .users = 1u, .kind = CLI_SLICE_RW};
     g->step[6] = (CliSliceStep){.l = a, .r = b, .a = 3u, .b = 1u, .users = 1u, .kind = CLI_SLICE_RW};
+    for (u32 i = 1u; i <= g->n; i++) {
+      cli_slice_measure(g->step + i);
+    }
     cli_slice_reduce(g, cli_wall_now() + 2.0);
   }
   check(g && g->step[4].removed && g->step[5].a == 2u && g->step[5].b == 1u,
@@ -1558,6 +1586,8 @@ static void test_completion_slice(void) {
             g->step[2].users == 2u && g->step[1].users == 2u && mark == HEAP_NEXT,
         name, "revisit a citation made unique by an earlier change");
   free(g);
+  check(completion_slice_filter(a, b, fa, fb, fx, x), name,
+        "size filtering agrees with the native matcher in both orientations");
   FILE *outstanding = cli_slice_begin(NULL);
   if (outstanding) {
     fputs("interrupted\n", outstanding);
