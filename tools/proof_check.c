@@ -6375,6 +6375,7 @@ done:
   return matches;
 }
 
+#include "atp_cli/pc_wide_resolution.c"
 #include "atp_cli/pc_unary_clause.c"
 
 // Semantic check by the step's status claim(s):
@@ -6437,6 +6438,17 @@ static int pc_check_entail(const PcStep *st, const char **why) {
     *why = e == PC_INVALID ? "cth step differs from the negation of the conjecture"
                            : "negation of the conjecture could not be confirmed";
     return PC_UNKNOWN;
+  }
+  if (np == 2 && pc_strict() && !pc_tff_seen && st->native_source &&
+      st->st_mask == (1u << PC_ST_THM) && st->role == PC_ROLE_PLAIN &&
+      !strcmp(st->rule_name, "resolution") && !st->par_compound && !st->open_fof &&
+      st->n_parents == 2 && st->par[0] >= 0 && st->par[1] >= 0 && !st->n_ns_ann &&
+      !pc_steps[st->par[0]].open_fof && !pc_steps[st->par[1]].open_fof &&
+      pc_steps[st->par[0]].role != PC_ROLE_CONJ && pc_steps[st->par[1]].role != PC_ROLE_CONJ &&
+      !pc_has_quant(par[0]) && !pc_has_quant(par[1]) && !pc_has_quant(st->formula) &&
+      pc_wide_resolve(par[0], par[1], st->formula)) {
+    *why = "matched clausal resolvent";
+    return PC_VALID;
   }
   if (np == 1 && pc_unary_clause(st, par[0])) {
     *why = "matched unary clause instance";

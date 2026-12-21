@@ -66,13 +66,14 @@ Two surfaces drive it:
   the complete list, variable dependencies and symbol freshness.
   The semantic fallback keeps its 16-symbol limit. See
   `tests/atp/native_fof_witnesses.sh`.
-  Both strict profiles can verify a reduction of one untyped clause by
-  matching its surviving literals in order under one substitution.
-  Child variables stay fixed. Equality resolution can remove a reflexive
-  disequality. When a single step deletes several disequalities, each
-  must be false under the same substitution. A binding from one deleted
-  literal can settle another. The checker tries up to 2,048 alignments
-  and partial alignments. Factoring removes a duplicate. Binary equality
+  Both strict profiles can verify a reduction of one untyped clause.
+  Variables in the conclusion stay fixed. Equality resolution unifies
+  both sides of a negative equality, including variables inside functions.
+  Factoring can merge several occurrences and reorder literals, provided
+  one substitution covers the entire conclusion. When a single step
+  deletes several disequalities, the checker unifies all the deleted
+  sides before matching the remaining literals in order. This search
+  tries up to 2,048 alignments and partial alignments. Binary equality
   factoring retains the disequality between the two remaining sides.
   For example, `u = v | u = w` implies `u = v | v != w`. A failed match
   leaves the step to the ordinary entailment check with its usual limits.
@@ -303,8 +304,19 @@ Direct binary resolution checks the entire pivot and the substituted
 resolvent, including a final pair of complementary units. For untyped
 resolution, the second parent starts at the first free variable index of
 the first parent. A 54-variable clause and a ground unit can share the
-64 available variables without overlapping. Saturation
-still omits wide clauses. Wide functions, including both sides of an
+64 available variables without overlapping.
+
+For a wide resolution step, the [clause checker](../../tools/atp_cli/pc_wide_resolution.c)
+can use 256 parent variables and match up to 256 surviving literals.
+It unifies an opposite-sign pivot, then matches the other literals
+against the conclusion. It starts with structured literals and prefers
+ones sharing variables with previous matches. Every occurrence must
+match, including both copies of a duplicate merged by factoring. The
+search has a budget of 65,536 term visits and candidate checks shared
+across the pivot choices. Exhaustion leaves the step unconfirmed by
+this test. Saturation still omits wide clauses.
+
+Wide functions, including both sides of an
 equality and nested arguments, retain the separate curried encoding and
 its Horn restriction. Run `bash tests/atp/atp_wide_predicate_checker.sh`
 to check strict replay across the arity boundary.

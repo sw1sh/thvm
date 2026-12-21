@@ -1,69 +1,9 @@
-// Check a single parent instance. A child variable is rigid everywhere,
-// including when its printed number is also a parent variable number.
-// Match the surviving literals first. Each deleted literal must then be
-// false under the same substitution. A match can bind a variable used by
-// another deletion, so try pending equations again after a success.
-static int pc_unary_bind(Term lit, RewriteSubst *sub) {
-  Term left, right;
-  int  neg;
-  if (!pc_plain_eq(pc_lit_atom(lit, &neg), &left, &right) || !neg) {
-    return 0;
-  }
-  if (term_eq_struct(left, right)) {
-    return 1;
-  }
-  for (int i = 0; i < 2; i++) {
-    Term v = i ? right : left;
-    Term t = i ? left : right;
-    if (term_tag(v) == TAG_FVR && term_ext(v) < REWRITE_MAX_VAR) {
-      Term value = sub->bindings[term_ext(v)];
-      RewriteSubst trial = *sub;
-      if (value && thvm_match(t, value, &trial)) {
-        *sub = trial;
-        return 1;
-      }
-    }
-  }
-  return 0;
-}
-
-static int pc_unary_deleted(const Term *pending, int n, RewriteSubst *sub) {
-  u8 done[PC_SUP_LITS] = {0};
-  int left = n;
-  while (left) {
-    int before = left;
-    for (int i = 0; i < n; i++) {
-      if (!done[i] && pc_unary_bind(pending[i], sub)) {
-        done[i] = 1u;
-        left--;
-      }
-    }
-    if (before == left) {
-      return 0;
-    }
-  }
-  return 1;
-}
-
 static int pc_unary_equation(Term eq, Term a, Term b, RewriteSubst *sub) {
   Term left, right;
   if (!pc_plain_eq(eq, &left, &right)) {
     return 0;
   }
   return thvm_match(left, a, sub) && thvm_match(right, b, sub);
-}
-
-static int pc_unary_match(Term in, Term out, RewriteSubst *sub) {
-  RewriteSubst trial = *sub;
-  if (thvm_match(in, out, &trial)) {
-    *sub = trial;
-    return 1;
-  }
-  int  ni, no;
-  Term a = pc_lit_atom(in, &ni), b = pc_lit_atom(out, &no);
-  Term left, right;
-  return ni == no && pc_plain_eq(b, &left, &right) &&
-         pc_unary_equation(a, right, left, sub);
 }
 
 // An instance u = v | u = w entails u = v | v != w. Keep the two
@@ -96,28 +36,58 @@ static int pc_unary_pair(const Term *in, const Term *out) {
   return 0;
 }
 
-static int pc_unary_resolve(const Term *in, int n, const Term *out, int m, RewriteSubst *sub,
-                            Term *pending, int removed, int *budget) {
-  if (--*budget < 0 || n < m) {
+// Solve the deleted disequalities first. Only the remaining matches
+// have rigid variables, always on the right of a unification.
+static int pc_unary_residue(const Term *in, const Term *out, int m,
+                            const RewriteSubst *sub, int *budget) {
+  if (--*budget < 0) {
     return 0;
   }
-  if (!n) {
-    return pc_unary_deleted(pending, removed, sub);
-  }
   if (m) {
+    int neg;
+    Term a = pc_lit_atom(*in, &neg), left, right;
     RewriteSubst trial = *sub;
-    if (pc_unary_match(*in, *out, &trial) &&
-        pc_unary_resolve(in + 1, n - 1, out + 1, m - 1, &trial, pending, removed, budget)) {
+    if (thvm_unify(*in, *out, &trial) &&
+        pc_unary_residue(in + 1, out + 1, m - 1, &trial, budget)) {
+      return 1;
+    }
+    int sign;
+    Term b = pc_lit_atom(*out, &sign), x, y;
+    if (neg == sign && pc_plain_eq(a, &left, &right) && pc_plain_eq(b, &x, &y)) {
+      trial = *sub;
+      if (thvm_unify(left, y, &trial) && thvm_unify(right, x, &trial) &&
+          pc_unary_residue(in + 1, out + 1, m - 1, &trial, budget)) {
+        return 1;
+      }
+    }
+    return 0;
+  }
+  return 1;
+}
+
+static int pc_unary_resolve(const Term *in, int n, Term *rest, int kept, const Term *out,
+                            int m, const RewriteSubst *sub, int *budget) {
+  if (--*budget < 0 || kept + n < m) {
+    return 0;
+  }
+  if (kept + n == m) {
+    memcpy(rest + kept, in, (size_t)n * sizeof *rest);
+    return pc_unary_residue(rest, out, m, sub, budget);
+  }
+  int neg;
+  Term a = pc_lit_atom(*in, &neg), left, right;
+  if (neg && pc_plain_eq(a, &left, &right)) {
+    RewriteSubst trial = *sub;
+    if (thvm_unify(left, right, &trial) &&
+        pc_unary_resolve(in + 1, n - 1, rest, kept, out, m, &trial, budget)) {
       return 1;
     }
   }
-  Term a, b;
-  int neg;
-  if (n == m || !pc_plain_eq(pc_lit_atom(*in, &neg), &a, &b) || !neg) {
+  if (kept == m) {
     return 0;
   }
-  pending[removed] = *in;
-  return pc_unary_resolve(in + 1, n - 1, out, m, sub, pending, removed + 1, budget);
+  rest[kept] = *in;
+  return pc_unary_resolve(in + 1, n - 1, rest, kept + 1, out, m, sub, budget);
 }
 
 static int pc_unary_clause(const PcStep *st, Term parent) {
@@ -142,27 +112,23 @@ static int pc_unary_clause(const PcStep *st, Term parent) {
   if (pair) {
     return n == 2 && m == 2 && pc_unary_pair(in, out);
   }
-  if (drop || eqres) {
-    RewriteSubst sub = {0};
-    Term pending[PC_SUP_LITS];
-    int budget = 2048;
-    return n > m && (!eqres || n == m + 1) &&
-           pc_unary_resolve(in, n, out, m, &sub, pending, 0, &budget);
-  }
-  if (n != m + 1) {
+  if (n <= m || pc_max_var(parent) > FOL_MAX_VAR || pc_max_var(st->formula) > FOL_MAX_VAR) {
     return 0;
   }
-  for (int i = 0; i < n; i++) {
-    RewriteSubst sub = {0};
-    int j = 0;
-    for (; j < m; j++) {
-      if (!pc_unary_match(in[j + (j >= i)], out[j], &sub)) {
-        break;
-      }
-    }
-    if (j == m && pc_lits_subsume(in + i, 0, 1, out, m, &sub)) {
-      return 1;
-    }
+  if (factor || eqres) {
+    return pc_factor_instance(in, n, out, m, eqres);
   }
-  return 0;
+  if (pc_max_var(parent) > REWRITE_MAX_VAR) {
+    return 0;
+  }
+  u64 mark = HEAP_NEXT;
+  for (int i = 0; i < m; i++) {
+    out[i] = thvm_rename_vars(out[i], REWRITE_MAX_VAR);
+  }
+  RewriteSubst sub = {0};
+  int budget = 2048;
+  Term rest[PC_SUP_LITS];
+  int ok = pc_unary_resolve(in, n, rest, 0, out, m, &sub, &budget);
+  HEAP_NEXT = mark;
+  return ok;
 }

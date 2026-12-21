@@ -213,6 +213,58 @@ static void test_wide_replay(void) {
         "wide component", "the guard cannot be positive");
 }
 
+static void test_wide_resolution(void) {
+  PcParse scope;
+  Term a = pc_parse_formula("p(X,h(Y))", &scope);
+  Term b = pc_parse_formula("~p(g(X),h(Y))", &scope);
+  Term x = pc_parse_formula("tail(X,Y)", &scope);
+  Term y = pc_parse_formula("tail(X,Y)", &scope);
+  Term out = pc_parse_formula("tail(X,Y)", &scope);
+  Term bad = out;
+  Term weak = out;
+  Term flip = pc_parse_formula("tail(X,Y) | r50(g(Y),X)", &scope);
+  b = fol_mk_or(b, y);
+  for (int i = 0; i < 80; i++) {
+    char text[64];
+    snprintf(text, sizeof text, "r%d(X,Y)", i);
+    Term lit = pc_parse_formula(text, &scope);
+    a = fol_mk_or(a, lit);
+    snprintf(text, sizeof text, "r%d(g(X),Y)", i);
+    Term val = pc_parse_formula(text, &scope);
+    out = fol_mk_or(val, out);
+    bad = fol_mk_or(i == 41 ? pc_parse_formula("r41(g(X),X)", &scope) : val, bad);
+    weak = fol_mk_or(i == 50 ? term_ctr_at(flip, 1u) : val, weak);
+  }
+  check(pc_wide_resolve(a, b, out) && pc_wide_resolve(b, a, out), "wide resolvent",
+        "the two X variables live in different banks");
+  check(!pc_wide_resolve(a, b, bad), "wide resolvent",
+        "the child variables stay rigid across all the matches");
+  check(!pc_wide_resolve(a, b, weak), "wide resolvent",
+        "a permuted pair in one literal needs the same substitution");
+  Term dup = fol_mk_or(b, pc_parse_formula("r41(g(X),Y)", &scope));
+  check(pc_wide_resolve(a, dup, out) && !pc_wide_resolve(a, dup, weak), "wide resolvent",
+        "the same instance may cover repeated literals in both parents");
+  Term more = fol_mk_or(b, pc_parse_formula("r41(g(Y),Y)", &scope));
+  check(!pc_wide_resolve(a, more, out), "wide resolvent",
+        "an incompatible occurrence cannot be identified with the first");
+  Term eq = pc_parse_formula("s(X) = t(X)", &scope);
+  Term neg = pc_parse_formula("t(a) != s(a)", &scope);
+  Term no = pc_parse_formula("t(b) != s(a)", &scope);
+  Term empty = pc_parse_formula("$false", &scope);
+  check(pc_wide_resolve(eq, neg, empty) && !pc_wide_resolve(eq, no, empty),
+        "resolution", "swapping the sides of an equation keeps the same term bindings");
+  Term wrong = fol_mk_or(pc_parse_formula("p(g(X),h(Y))", &scope), x);
+  check(!pc_wide_resolve(a, wrong, out), "wide resolvent", "same sign at the pivot");
+  check(!pc_wide_resolve(a, b, term_ctr_at(out, 1u)), "wide resolvent",
+        "every remaining occurrence must be matched");
+  Term c = pc_parse_formula("~p(g(X),h(Y)) | tail(Y,X)", &scope);
+  check(!pc_wide_resolve(a, c, out), "wide resolvent",
+        "variables of the second premise persist into the child");
+  Term cyc = pc_parse_formula("~p(g(X),h(X)) | tail(X,Y)", &scope);
+  check(!pc_wide_resolve(a, cyc, out), "wide resolvent",
+        "the second premise cannot identify rigid variables");
+}
+
 static void test_guarded_unit(void) {
   PcParse scope;
   Term unit = pc_parse_formula("p(U,V) | ~ga", &scope);
@@ -507,6 +559,7 @@ int main(void) {
   test_congruence_closure();
   test_component_replay();
   test_wide_replay();
+  test_wide_resolution();
   test_guarded_unit();
   printf("test_atp_avatar: %d checks, %d failed\n", g_checks, g_fails);
   return g_fails != 0;
