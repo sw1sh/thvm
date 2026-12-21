@@ -1250,6 +1250,7 @@ enum { FOF_FD_STEPS = 32 };
 
 typedef struct {
   CnfFdRec   trace;
+  FolTrace   direct;
   u32        rule[FOF_FD_STEPS];
   FolClause *mid[FOF_FD_STEPS - 1];
 } FofFdPath;
@@ -1274,11 +1275,45 @@ static int fof_fd_unconditional(const CnfState *s, u32 id) {
   return id < s->n && (!s->cassume || !s->cassume[id]) && (!s->cguard || !s->cguard[id]);
 }
 
+// A simplification can undo part of the generating inference. Test the
+// stored conclusion against its two parents before emitting either one.
+static int fof_fd_direct(const CnfState *s, u32 id, const u32 *rules, u32 nr,
+                         FofFdPath *path, double end) {
+  const FolTrace *t = &s->trace[id];
+  if ((t->rule != FOL_INF_DEMOD && t->rule != FOL_INF_PARAMOD) ||
+      !fof_fd_unconditional(s, t->parent_a) || !fof_fd_unconditional(s, t->parent_b)) {
+    return 0;
+  }
+  const u32 parent[2] = {t->parent_a, t->parent_b};
+  const FolClause *dst = cnf_clause_at(s, id);
+  for (u32 side = 0u; side < 2u; side++) {
+    const FolClause *src = cnf_clause_at(s, parent[side]);
+    if (!fof_fd_unit(src)) {
+      continue;
+    }
+    for (u32 j = 0u; j <= nr; j++) {
+      u32 r = j ? rules[j - 1u] : parent[1u - side];
+      const FolClause *eq = cnf_clause_at(s, r);
+      if (r == parent[side] || (!j && (!fof_fd_unit(eq) || eq->lits[0].sign))) {
+        continue;
+      }
+      if (!(j & 15u) && (cli_wall_now() >= end || embedded_abort_requested())) {
+        return 0;
+      }
+      if (fof_fd_step(eq, src, dst)) {
+        path->direct = (FolTrace){FOL_INF_DEMOD, parent[side], r};
+        return 1;
+      }
+    }
+  }
+  return 0;
+}
+
 // Shortest subsequence of the recorded states. A shortcut may use only a
-// rule in this very chain. Keep the saved states intact for later callers.
+// rule in this very chain. NULL means the initial step alone now suffices.
 static const CnfFdRec *fof_short_fd(const CnfState *s, u32 id, const CnfFdRec *fd,
                                    FofFdPath *path, double end) {
-  if (fd->n < 2u || fd->n > FOF_FD_STEPS || !fof_fd_unconditional(s, id) ||
+  if (!fd->n || fd->n > FOF_FD_STEPS || !fof_fd_unconditional(s, id) ||
       cli_wall_now() >= end || embedded_abort_requested()) {
     return fd;
   }
@@ -1304,6 +1339,12 @@ static const CnfFdRec *fof_short_fd(const CnfState *s, u32 id, const CnfFdRec *f
       }
       rules[nr++] = r;
     }
+  }
+  if (s->trace && fof_fd_direct(s, id, rules, nr, path, end)) {
+    return NULL;
+  }
+  if (n == 1u) {
+    return fd;
   }
   u32 cost[FOF_FD_STEPS + 1], next[FOF_FD_STEPS], via[FOF_FD_STEPS], probes = 0u;
   cost[n] = 0u;
@@ -1449,6 +1490,14 @@ static int prepass_emit_c(FILE *out, CnfState *s, u32 id, u8 *done,
     free(txt);
     return 1;
   }
+  const CnfFdRec *fd = cnf_fdrec_at(s, id);
+  FofFdPath path;
+  if (end > 0.0 && fd != NULL && fd->pre != NULL) {
+    fd = fof_short_fd(s, id, fd, &path, end);
+    if (!fd) {
+      t = &path.direct;
+    }
+  }
   if (!prepass_emit_c(out, s, t->parent_a, done, id2cnf, map_cap, def_done, depth + 1, end)) {
     return 0;
   }
@@ -1471,12 +1520,7 @@ static int prepass_emit_c(FILE *out, CnfState *s, u32 id, u8 *done,
   // Forward demodulation normalized the inference's conclusion before
   // it was stored: the inference record carries the RAW conclusion,
   // then one demodulation record per rewrite cites its unit equation.
-  const CnfFdRec *fd = cnf_fdrec_at(s, id);
-  FofFdPath path;
   if (fd != NULL && fd->n > 0u && fd->pre != NULL) {
-    if (end > 0.0) {
-      fd = fof_short_fd(s, id, fd, &path, end);
-    }
     for (u32 k = 0; k < fd->n; k++) {
       if (!prepass_emit_c(out, s, fd->rule[k], done, id2cnf, map_cap, def_done, depth + 1, end)) {
         return 0;

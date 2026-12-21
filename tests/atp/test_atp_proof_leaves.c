@@ -1297,7 +1297,8 @@ static void test_forward_shortcuts(void) {
   const char *text[] = {
     "X = g(X)", "f(X,Y) = q(X,Y)", "f(g(a),g(b)) = c", "f(a,g(b)) = c",
     "f(a,b) = c", "q(a,b) = c", "f(g(X),X) = b", "f(a,c) = b", "f(a,a) = b",
-    "q(g(a),g(b)) = c", "f(g(g(a)),b) = c"
+    "q(g(a),g(b)) = c", "f(g(g(a)),b) = c",
+    "k(g(a),g(b)) = c", "k(X,Y) = f(X,Y)"
   };
   enum { N = sizeof text / sizeof *text };
   FolLit lit[N];
@@ -1346,7 +1347,7 @@ static void test_forward_shortcuts(void) {
   check(!fof_fd_step(clauses[0], clauses[10], clauses[4]),
         name, "nested occurrences require successive applications");
   CnfFdRec *records[N] = {[5] = &fd};
-  FolTrace trace[N] = {[5] = {FOL_INF_DEMOD, 9u, 1u}};
+  FolTrace trace[N] = {[5] = {FOL_INF_DEMOD, 11u, 12u}};
   s->trace = trace;
   s->fdrec = records;
   s->fdrec_cap = N;
@@ -1354,7 +1355,7 @@ static void test_forward_shortcuts(void) {
     char *proof = NULL;
     size_t size = 0u;
     FILE *out = open_memstream(&proof, &size);
-    u8 done[N] = {[0] = 1u, [1] = 1u, [9] = 1u};
+    u8 done[N] = {[0] = 1u, [1] = 1u, [11] = 1u, [12] = 1u};
     int ok = out && prepass_emit_c(out, s, 5u, done, NULL, 0, NULL, 0u, pass ? end : 0.0);
     if (out) {
       fclose(out);
@@ -1366,6 +1367,31 @@ static void test_forward_shortcuts(void) {
           name, "renumber the surviving links and retain the original result name");
     free(proof);
   }
+  trace[5] = (FolTrace){FOL_INF_PARAMOD, 1u, 9u};
+  for (int pass = 0; pass <= 3; pass++) {
+    char *proof = NULL;
+    size_t size = 0u;
+    FILE *out = open_memstream(&proof, &size);
+    u8 done[N] = {[0] = 1u, [9] = 1u};
+    guard[9] = pass == 2;
+    assume[1] = pass == 3;
+    int ok = out && prepass_emit_c(out, s, 5u, done, NULL, 0, NULL, 0u, pass ? end : 0.0);
+    if (out) {
+      fclose(out);
+    }
+    if (pass == 1) {
+      check(ok && proof && !done[1] && !strstr(proof, "p5_f") &&
+                strstr(proof, "inference(demodulation, [status(thm)], [p9, p0])"),
+            name, "combine a superposition and its simplifications before visiting unused parents");
+    } else {
+      check(ok && proof && done[1] && strstr(proof, "cnf(p5_f0,") &&
+                strstr(proof, "inference(superposition, [status(thm)], [p1, p9])"),
+            name, "preserve a guarded, conditional or untimed initial inference");
+    }
+    free(proof);
+  }
+  check(trace[5].rule == FOL_INF_PARAMOD && trace[5].parent_a == 1u && fd.n == 3u,
+        name, "leave the original parent and rule unchanged");
   free(s);
 }
 
