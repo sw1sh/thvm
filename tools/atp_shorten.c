@@ -951,23 +951,90 @@ static int shortcuts(Route *out, const Chain *r, Neighbors *cache, int id) {
 static int area(void);
 static int lighten(void);
 
+enum { SHAPES = 8192 };
+
+// Equal total sizes leave no room for a context or for a compound
+// substitution. Bucket by the two tree shapes, ignoring orientation.
+static unsigned law_shape(const Term *t) {
+  unsigned shape = 1u;
+  for (int i = 0; i < t->n; i++) {
+    shape = 2u * shape + !!t->s[i];
+  }
+  return shape;
+}
+
+static unsigned law_bucket(const Chain *c) {
+  unsigned x = law_shape(c->t), y = law_shape(c->t + c->n);
+  return (x + y + 31u * x * y) % SHAPES;
+}
+
+static int same_shape_law(const Term *a, const Term *b, const Term *x, const Term *y) {
+  if (a->n != x->n || b->n != y->n) {
+    return 0;
+  }
+  const Byte *env[FRESH] = {0};
+  return match(a->s, x->s, env) && match(b->s, y->s, env);
+}
+
+typedef struct {
+  Term     a, b;
+  int      first, next;
+  unsigned mode;
+} FailedLaw;
+
 typedef struct {
   Chain original[MAX];
   Neighbors cache[MAX][TERMS];
+  FailedLaw failed[SHAPES];
+  int bucket[SHAPES], failures;
   int old, low, size, shrink, screened, hits;
 } Mining;
+
+// A caller can widen the eligible spans without rebuilding the neighborhoods.
+static unsigned shortcut_mode(void) {
+  return (unsigned)term_limit << 4 | !!exact_cap << 3 | !!peak_limit << 2 |
+         !!exchange_rank << 1 | !!exchange_single;
+}
+
+// A later insertion only sees a subset of the rows already tried. Matching
+// in both directions rules out an instance that identifies two variables.
+static int failed_law(const Mining *m, const Chain *c, unsigned key, int id) {
+  const Term *a = c->t, *b = c->t + c->n;
+  unsigned mode = shortcut_mode();
+  for (int i = m->bucket[key]; i; i = m->failed[i - 1].next) {
+    const FailedLaw *r = m->failed + i - 1;
+    if (r->mode == mode && r->first <= id &&
+        ((same_shape_law(&r->a, &r->b, a, b) && same_shape_law(a, b, &r->a, &r->b)) ||
+         (same_shape_law(&r->a, &r->b, b, a) && same_shape_law(b, a, &r->a, &r->b)))) {
+      return 1;
+    }
+  }
+  return 0;
+}
+
+static void remember_failure(Mining *m, const Chain *c, unsigned key, int id) {
+  if (m->failures < SHAPES) {
+    m->failed[m->failures++] = (FailedLaw){c->t[0], c->t[c->n], id, m->bucket[key], shortcut_mode()};
+    m->bucket[key] = m->failures;
+  }
+}
 
 // Charge the candidate once and find disjoint shortcuts in all later chains.
 static int try_candidate(Mining *m, int id) {
   Chain *original = m->original;
   int old = m->old, low = m->low;
   static Route route[MAX][TERMS];
+  unsigned key = law_bucket(proof + id);
+  m->screened++;
+  if (failed_law(m, proof + id, key, id)) {
+    return 0;
+  }
   int gain = 0;
   for (int h = id; h < old; h++) {
     gain += shortcuts(route[h], original + h, m->cache[h], id);
   }
-  m->screened++;
   if (!gain) {
+    remember_failure(m, proof + id, key, id);
     return 0;
   }
   m->hits++;
@@ -1113,6 +1180,8 @@ static int mine_ordered(int score, int shrink, int equal_first) {
   }
   m.shrink = shrink;
   m.screened = m.hits = 0;
+  m.failures = 0;
+  memset(m.bucket, 0, sizeof(m.bucket));
   memset(m.cache, 0, sizeof(m.cache));
   neighbors(m.cache);
   Chain *original = m.original;
