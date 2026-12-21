@@ -323,9 +323,13 @@ error logs and disabling the model or first-order search keep the
 [separate command-line invocations](casc_strategy.md#3-the-portfolio-concurrent-slices).
 
 On unit-equality (UEQ) problems with the two absorption laws, the portfolio first
-tries a [finite lattice model](finite_models.md#finite-lattice-witnesses). It checks
-a candidate against the original input. The limit is 0.008 of the wall, capped at
-0.25 seconds. An unsuccessful attempt leaves the ordinary searches available.
+tries a [finite lattice model](finite_models.md#finite-lattice-witnesses).
+With one idempotent and self-distributive operation it tries a
+[finite action](finite_models.md#self-distributive-actions). It checks each
+candidate against the original input. These probes get 0.008 of the wall, capped
+at 0.25 seconds. Cancellation laws with explicit division enable a
+[quasigroup model search](finite_models.md#quasigroup-witnesses).
+An unsuccessful attempt leaves the ordinary searches available.
 
 On up to 600 unit equations the single-process portfolio next starts the
 [small-domain search](finite_models.md#where-it-runs) (`fmb-small`). A larger
@@ -452,8 +456,8 @@ These shares are relative weights. At a 15 s wall the list gets up to 6.3 s incl
 the repeat searches. The final entry can use all the time left in this list. The clausal
 configurations of `TPTP_UEQ_CLAUSAL` and the superposition lists share any remaining time.
 
-`--ueq-lane=NAME` runs one of those steps alone with the whole wall (a step of `UEQ_STEPS`, `lattice`, `fmb`,
-a configuration of `TPTP_UEQ_FOLLOW` or `TPTP_UEQ_CLAUSAL`, or `kws-prec`, the step entry 28
+`--ueq-lane=NAME` runs one of those steps alone with the whole wall (a step of `UEQ_STEPS`, `lattice`,
+`action`, `quasigroup`, `fmb`, a configuration of `TPTP_UEQ_FOLLOW` or `TPTP_UEQ_CLAUSAL`, or `kws-prec`, the step entry 28
 replaced), to time the lanes one by one, and
 `tools/casc/fit_inproc_ueq.py` simulates schedules on such runs, on runs of the lanes under the
 limited resource strategy at their slot walls (which plan their pruning against the wall), and on
@@ -469,7 +473,7 @@ itself remains a single call in the kernel. For other input, FindProof uses
 the general schedule and the test driver runs a single LibraryLink call.
 
 For more than one worker the parent parses and classifies the problem,
-tries the initial lattice and small-domain probes, and lists the applicable
+tries the initial algebraic and small-domain probes, and lists the applicable
 slices. It forks inside the standalone call, so each worker inherits the
 input clauses with copy-on-write memory. Each gets the same prepared
 problem, including the original include records. A short search can start

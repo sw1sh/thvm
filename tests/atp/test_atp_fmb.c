@@ -301,7 +301,108 @@ static void test_fmb_verify_resume(void) {
   g_cli_fe_deadline = saved;
 }
 
+// Enumerate every three-coordinate assignment independently of the
+// packed elimination. Two laws restrict a factor set and a goal must
+// have a nonzero value on at least one of the remaining assignments.
+static u32 ext_dot(u32 x, u32 y, u32 q) {
+  u32 dot = 0u;
+  for (u32 j = 0; j < 3u; j++) {
+    dot += (x % q) * (y % q);
+    x /= q;
+    y /= q;
+  }
+  return dot % q;
+}
+
+static int ext_pivot(FmbExtensionSpace *p, u32 x, FmbExtRow *r) {
+  for (u32 j = 1u; j <= 3u; j++) {
+    fmb_ext_include(p, r, 1u, j, (u8)(x % p->prime));
+    x /= p->prime;
+  }
+  return fmb_ext_reduce(p, r);
+}
+
+static void test_fmb_extensions(void) {
+  FmbExtensionSpace p = {.b = 4u, .dim = 1u, .cols = 3u, .words = 1u};
+  for (u32 q = 2u; q <= 3u; q++) {
+    p.prime = q;
+    u32 count = q * q * q;
+    for (u32 a = 0; a < count; a++) {
+      for (u32 b = 0; b < count; b++) {
+        memset(p.basis, 0, 3u * sizeof(FmbExtRow));
+        for (u32 i = 0u; i < 2u; i++) {
+          FmbExtRow law = {0};
+          int pivot = ext_pivot(&p, i ? b : a, &law);
+          if (pivot >= 0) {
+            p.basis[pivot] = law;
+          }
+        }
+        for (u32 c = 0; c < count; c++) {
+          int possible = 0;
+          for (u32 x = 0; x < count; x++) {
+            if (!ext_dot(a, x, q) && !ext_dot(b, x, q) && ext_dot(c, x, q)) {
+              possible = 1;
+              break;
+            }
+          }
+          FmbExtRow goal = {0};
+          int pivot = ext_pivot(&p, c, &goal);
+          int ok = (pivot >= 0) == possible;
+          if (pivot >= 0) {
+            p.basis[pivot] = goal;
+            u8 f[3] = {0};
+            fmb_ext_solve(&p, pivot, f);
+            u32 witness = f[0] + q * (f[1] + q * f[2]);
+            ok &= !ext_dot(a, witness, q) && !ext_dot(b, witness, q) && ext_dot(c, witness, q);
+            p.basis[pivot] = (FmbExtRow){0};
+          }
+          check(ok, "factor-set", "span and back substitution agree with enumeration");
+        }
+      }
+    }
+  }
+  p.prime = 2u;
+  p.dim = 3u;
+  p.b = 8u;
+  FmbExtRow r = {0};
+  fmb_ext_include(&p, &r, 4u, 1u, 7u);
+  check(r.pos[0] == (1ull << 63u) && r.pos[1] == 3u, "factor-set", "cell crosses words");
+  fmb_ext_include(&p, &r, 4u, 1u, 7u);
+  check(!r.pos[0] && !r.pos[1], "factor-set", "double occurrence cancels");
+}
+
+static void test_fmb_ortholattice(void) {
+  LatSat p = {0};
+  LatSearch s = {.ortho = 1, .goal = {.vars = 2, .lhs = 0, .rhs = 1}};
+  check(!fmb_lat_prepare_ex(&p, &s.goal, 5u, 1) && p.sat == NULL, "ortholattice",
+        "complement pairs need even size");
+  check(!fmb_lat_prepare_ex(&p, &s.goal, 4u, 1) && p.sat == NULL, "ortholattice",
+        "two fresh pairs and the bounds need six points");
+  int prepared = fmb_lat_prepare_ex(&p, &s.goal, 6u, 1);
+  check(prepared, "ortholattice", "prepare a six-element table");
+  if (!prepared) {
+    return;
+  }
+  int solved = fmb_lat_sat(&p, &s);
+  check(solved && s.witness[0] == 2u && s.witness[1] == 4u, "ortholattice",
+        "goal names the first two independent pairs");
+  int valid = solved;
+  for (u32 a = 0; a < s.n; a++) {
+    valid &= s.table[LAT_COMP][a][a] == (a ^ 1u) &&
+             s.table[0][a][a ^ 1u] == 0u && s.table[1][a][a ^ 1u] == 1u;
+    for (u32 b = 0; b < s.n; b++) {
+      valid &= s.table[0][a][s.table[1][a][b]] == a &&
+               s.table[1][a][s.table[0][a][b]] == a &&
+               s.table[1][a][b] == (s.table[0][a ^ 1u][b ^ 1u] ^ 1u);
+    }
+  }
+  check(valid, "ortholattice", "bounds, absorption and complement reversal");
+  fmb_lat_release(&p);
+}
+
 int main(void) {
+  test_fmb_ortholattice();
+  test_fmb_extensions();
   test_fmb_chrono();
   test_fmb_reuse();
   test_fmb_probe_resume();
@@ -759,8 +860,8 @@ int main(void) {
     check(fmb_lat_sat(&p, &s) && p.sat == original && p.rounds == 1u,
           "lattice_sat", "resume and separate on five elements");
     fmb_lat_release(&p);
-    u8 v[LAT_VARS + LAT_OPS] = {0};
-    memcpy(v, s.witness, LAT_VARS);
+    u8 v[ALG_VARS + ALG_OPS] = {0};
+    memcpy(v, s.witness, ALG_VARS);
     check(fmb_lat_diff(&s, &s.goal, v, 0u, 0u), "lattice_sat", "the named tuple separates");
     int valid = 1;
     for (u32 a = 0u; a < s.n; a++) {

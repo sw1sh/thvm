@@ -1,23 +1,15 @@
 // Search finite lattices for a counterexample to a ground equation.
 // The two absorption laws identify the operations. Either can be meet:
 // the dual of every lattice is also enumerated.
-enum { LAT_N = 11, LAT_SAT_N = 16, LAT_VARS = 4, LAT_OPS = 64, LAT_EQNS = 24 };
+enum { LAT_N = 11, LAT_PLAIN_N = 16, LAT_SAT_N = 24 };
+enum { LAT_COMP = 2, LAT_LOW, LAT_HIGH, LAT_SYMBOLS };
 
 typedef struct {
-  u8 op, a, b;
-} LatNode;
-
-typedef struct {
-  u32     label[LAT_VARS];
-  LatNode node[LAT_OPS];
-  u8      count, vars, lhs, rhs;
-} LatEquation;
-
-typedef struct {
-  LatEquation ax[LAT_EQNS], goal;
-  u32         op[2], nax, down[LAT_N], n;
-  u8          table[2][LAT_SAT_N][LAT_SAT_N], witness[LAT_VARS];
-  u8          reject[LAT_EQNS][LAT_VARS];
+  FmbEquation ax[ALG_EQNS], goal;
+  u32         op[LAT_SYMBOLS], nax, down[LAT_N], n;
+  int         ortho;
+  u8          table[LAT_SYMBOLS][LAT_SAT_N][LAT_SAT_N], witness[ALG_VARS];
+  u8          reject[ALG_EQNS][ALG_VARS];
   u64         tried, visits, branches;
   int         stopped;
 } LatSearch;
@@ -44,7 +36,7 @@ static int fmb_lat_absorb(Term t, Term x, u32 *pair) {
 }
 
 static int fmb_lat_signature(FolClause **cls, int count, u32 *op) {
-  if (count < 3 || count > LAT_EQNS + 1 || fmb_input_refused()) {
+  if (count < 3 || count > ALG_EQNS + 1 || fmb_input_refused()) {
     return 0;
   }
   int absorption = 0, negative = 0;
@@ -72,79 +64,116 @@ static int fmb_lat_signature(FolClause **cls, int count, u32 *op) {
   return absorption == 2 && negative == 1;
 }
 
-static int fmb_lat_term(LatEquation *e, Term t, const u32 *op, int ground, u32 depth) {
-  if (depth > LAT_OPS) {
+// Either choice of the first absorption operation as meet works. Read
+// the matching bound and complement from f(x,c(x)) = d or its reverse.
+static int fmb_lat_ortho(LatSearch *s, FolClause **cls, int count) {
+  u32 bounds = 0u;
+  for (int i = 0; i < count; i++) {
+    FolLit lit = cls[i]->lits[0];
+    if (lit.sign) {
+      continue;
+    }
+    for (u32 j = 0; j < 2u; j++) {
+      Term t = term_ctr_at(lit.atom, j), d = term_ctr_at(lit.atom, 1u - j);
+      if (term_tag(t) != TAG_CTR || term_ctr_n(t) != 2u ||
+          term_tag(d) != TAG_CTR || term_ctr_n(d) != 0u) {
+        continue;
+      }
+      u32 k = term_ext(t) == s->op[0] ? 0u : 1u;
+      if (term_ext(t) != s->op[k]) {
+        continue;
+      }
+      u32 side = term_tag(term_ctr_at(t, 0u)) == TAG_FVR ? 0u : 1u;
+      Term x = term_ctr_at(t, side), u = term_ctr_at(t, 1u - side);
+      if (term_tag(x) != TAG_FVR || term_tag(u) != TAG_CTR ||
+          term_ctr_n(u) != 1u || term_ctr_at(u, 0u) != x) {
+        continue;
+      }
+      if ((bounds && s->op[LAT_COMP] != term_ext(u)) ||
+          ((bounds & (1u << k)) && s->op[LAT_LOW + k] != term_ext(d))) {
+        return 0;
+      }
+      s->op[LAT_COMP] = term_ext(u);
+      s->op[LAT_LOW + k] = term_ext(d);
+      bounds |= 1u << k;
+    }
+  }
+  return bounds == 3u && s->op[LAT_LOW] != s->op[LAT_HIGH];
+}
+
+// Only the lattice searches assume commutativity and idempotence.
+static int fmb_binary_term(FmbEquation *e, Term t, const u32 *op, u32 nops, int ground, u32 depth) {
+  if (depth > ALG_OPS) {
     return -1;
   }
-  if (ground ? term_tag(t) == TAG_CTR && term_ctr_n(t) == 0u : term_tag(t) == TAG_FVR) {
-    for (u8 i = 0; i < e->vars; i++) {
-      if (e->label[i] == term_ext(t)) {
-        return i;
+  if (nops == LAT_SYMBOLS && term_tag(t) == TAG_CTR) {
+    if (term_ctr_n(t) == 1u && term_ext(t) == op[LAT_COMP]) {
+      int a = fmb_binary_term(e, term_ctr_at(t, 0u), op, nops, ground, depth + 1u);
+      return fmb_alg_node(e, LAT_COMP, a, a);
+    }
+    if (term_ctr_n(t) == 0u) {
+      for (u8 k = LAT_LOW; k <= LAT_HIGH; k++) {
+        if (term_ext(t) == op[k]) {
+          return fmb_alg_node(e, k, 0, 0);
+        }
       }
     }
-    if (e->vars >= LAT_VARS) {
-      return -1;
-    }
-    e->label[e->vars] = term_ext(t);
-    return e->vars++;
+  }
+  if (ground ? term_tag(t) == TAG_CTR && term_ctr_n(t) == 0u : term_tag(t) == TAG_FVR) {
+    return fmb_alg_slot(e, t);
   }
   if (term_tag(t) != TAG_CTR || term_ctr_n(t) != 2u ||
-      (term_ext(t) != op[0] && term_ext(t) != op[1])) {
+      (term_ext(t) != op[0] && (nops == 1u || term_ext(t) != op[1]))) {
     return -1;
   }
-  u8 f = term_ext(t) == op[1];
-  int a = fmb_lat_term(e, term_ctr_at(t, 0u), op, ground, depth + 1u);
-  int b = fmb_lat_term(e, term_ctr_at(t, 1u), op, ground, depth + 1u);
+  u8 f = term_ext(t) != op[0];
+  int a = fmb_binary_term(e, term_ctr_at(t, 0u), op, nops, ground, depth + 1u);
+  int b = fmb_binary_term(e, term_ctr_at(t, 1u), op, nops, ground, depth + 1u);
   if (a < 0 || b < 0) {
     return -1;
   }
-  if (a == b) {
+  if (nops >= 2u && a == b) {
     return a;
   }
-  if (a > b) {
+  if (nops >= 2u && a > b) {
     int tmp = a;
     a = b;
     b = tmp;
   }
-  for (u8 i = 0; i < e->count; i++) {
-    LatNode v = e->node[i];
-    if (v.op == f && v.a == a && v.b == b) {
-      return LAT_VARS + i;
-    }
-  }
-  if (e->count == LAT_OPS) {
-    return -1;
-  }
-  e->node[e->count] = (LatNode){f, (u8)a, (u8)b};
-  return LAT_VARS + e->count++;
+  return fmb_alg_node(e, f, a, b);
 }
 
 // A pure meet or join of the same variables on both sides holds in
 // every lattice. Absorption also needs no per-table evaluation.
-static int fmb_lat_law(const LatEquation *e) {
+static int fmb_lat_law(const FmbEquation *e) {
   if (e->lhs == e->rhs) {
     return 1;
   }
-  u32 mask[LAT_VARS + LAT_OPS];
-  for (u32 i = 0; i < LAT_VARS; i++) {
+  u32 mask[ALG_VARS + ALG_OPS];
+  for (u32 i = 0; i < ALG_VARS; i++) {
     mask[i] = 1u << i;
   }
   u32 ops = 0;
   for (u32 i = 0; i < e->count; i++) {
-    LatNode v = e->node[i];
-    mask[LAT_VARS + i] = mask[v.a] | mask[v.b];
+    FmbAlgNode v = e->node[i];
+    if (v.op >= LAT_COMP) {
+      return 0;
+    }
+    mask[ALG_VARS + i] = mask[v.a] | mask[v.b];
     ops |= 1u << v.op;
   }
   return ops != 3u && mask[e->lhs] == mask[e->rhs];
 }
 
 static int fmb_lat_compile(LatSearch *s, FolClause **cls, int count) {
+  s->ortho = fmb_lat_ortho(s, cls, count);
+  u32 nops = s->ortho ? LAT_SYMBOLS : 2u;
   for (int i = 0; i < count; i++) {
     FolLit lit = cls[i]->lits[0];
-    LatEquation e = {0};
+    FmbEquation e = {0};
     Term lhs = term_ctr_at(lit.atom, 0u), rhs = term_ctr_at(lit.atom, 1u);
-    int a = fmb_lat_term(&e, lhs, s->op, lit.sign, 0u);
-    int b = fmb_lat_term(&e, rhs, s->op, lit.sign, 0u);
+    int a = fmb_binary_term(&e, lhs, s->op, nops, lit.sign, 0u);
+    int b = fmb_binary_term(&e, rhs, s->op, nops, lit.sign, 0u);
     if (a < 0 || b < 0) {
       return 0;
     }
@@ -162,30 +191,17 @@ static int fmb_lat_compile(LatSearch *s, FolClause **cls, int count) {
   return !fmb_lat_law(&s->goal);
 }
 
-fn int fmb_lat_eval(const LatSearch *s, const LatEquation *e, u8 *v) {
+fn int fmb_lat_eval(const LatSearch *s, const FmbEquation *e, u8 *v) {
   for (u32 j = 0; j < e->count; j++) {
-    LatNode a = e->node[j];
-    v[LAT_VARS + j] = s->table[a.op][v[a.a]][v[a.b]];
+    FmbAlgNode a = e->node[j];
+    v[ALG_VARS + j] = s->table[a.op][v[a.a]][v[a.b]];
   }
   return v[e->lhs] != v[e->rhs];
 }
 
-fn int fmb_lat_next(u8 *v, u32 slots, u32 n) {
-  u32 bits = slots;
-  while (bits) {
-    u32 k = (u32)__builtin_ctz(bits);
-    if (++v[k] < n) {
-      break;
-    }
-    v[k] = 0u;
-    bits &= bits - 1u;
-  }
-  return bits != 0u;
-}
-
 // Interpret the compiled equations over the two tables. For a negative
 // equation the slots are constants, so keep the first separating tuple.
-static int fmb_lat_diff(LatSearch *s, const LatEquation *e, u8 *v, u32 slots, u32 forced) {
+static int fmb_lat_diff(LatSearch *s, const FmbEquation *e, u8 *v, u32 slots, u32 forced) {
   if (forced) {
     u8 x = (u8)__builtin_ctz(forced);
     for (u32 bits = slots; bits && !s->stopped; bits &= bits - 1u) {
@@ -208,7 +224,7 @@ static int fmb_lat_diff(LatSearch *s, const LatEquation *e, u8 *v, u32 slots, u3
     if (fmb_lat_eval(s, e, v)) {
       return 1;
     }
-    if (!fmb_lat_next(v, slots, s->n)) {
+    if (!fmb_alg_next(v, slots, s->n)) {
       return 0;
     }
   }
@@ -273,23 +289,23 @@ static int fmb_lat_candidate(LatSearch *s, u32 generators) {
     }
   }
   s->tried++;
-  u8 v[LAT_VARS + LAT_OPS] = {0};
+  u8 v[ALG_VARS + ALG_OPS] = {0};
   if (!fmb_lat_diff(s, &s->goal, v, (1u << s->goal.vars) - 1u, generators)) {
     return 0;
   }
   if (s->nax && fmb_lat_quotient(s, v[s->goal.lhs], v[s->goal.rhs])) {
     return 0;
   }
-  memcpy(s->witness, v, LAT_VARS);
+  memcpy(s->witness, v, ALG_VARS);
   for (u32 i = 0; i < s->nax; i++) {
     // Neighboring orders often fail a law on the very same assignment.
     // Domain sizes only grow, so a saved tuple is always in range.
-    memcpy(v, s->reject[i], LAT_VARS);
+    memcpy(v, s->reject[i], ALG_VARS);
     if (fmb_lat_eval(s, &s->ax[i], v)) {
       return 0;
     }
     if (fmb_lat_diff(s, &s->ax[i], v, (1u << s->ax[i].vars) - 1u, 0u) || s->stopped) {
-      memcpy(s->reject[i], v, LAT_VARS);
+      memcpy(s->reject[i], v, ALG_VARS);
       return 0;
     }
   }
@@ -363,30 +379,25 @@ static int fmb_lat_extend(LatSearch *s, u32 v, u32 twins, u32 covered, u32 neede
   return 0;
 }
 
-static void fmb_lat_claim(const LatSearch *s, const char *text) {
-  for (u32 k = 0; k < 2u; k++) {
-    u32 id = fmb_sym(s->op[k], 2u, 0);
-    u32 *val = malloc(s->n * s->n * sizeof(u32));
-    if (val == NULL) {
-      return;
-    }
-    g_fmb.sym[id].val = val;
-    for (u32 i = 0; i < s->n; i++) {
-      for (u32 j = 0; j < s->n; j++) {
-        val[i * s->n + j] = s->table[k][i][j];
-      }
-    }
+static int fmb_binary_claim(const LatSearch *s, const char *text, u32 nops) {
+  fmb_alg_begin();
+  int ok = 1;
+  for (u32 k = 0; k < nops && ok; k++) {
+    ok = fmb_alg_put(s->op[k], 2u, (const u8 *)s->table[k], LAT_SAT_N, s->n);
   }
-  for (u32 k = 0; k < s->goal.vars; k++) {
-    u32 id = fmb_sym(s->goal.label[k], 0u, 0);
-    u32 *val = malloc(sizeof(u32));
-    if (val == NULL) {
-      return;
+  if (s->ortho && ok) {
+    u8 complement[LAT_SAT_N], bounds[2] = {0u, 1u};
+    for (u32 k = 0; k < s->n; k++) {
+      complement[k] = (u8)(k ^ 1u);
     }
-    g_fmb.sym[id].val = val;
-    *val = s->witness[k];
+    ok = fmb_alg_put(s->op[LAT_COMP], 1u, complement, 0u, s->n) &&
+         fmb_alg_put(s->op[LAT_LOW], 0u, bounds, 0u, s->n) &&
+         fmb_alg_put(s->op[LAT_HIGH], 0u, bounds + 1u, 0u, s->n);
   }
-  fmb_claim_tables(text, s->n);
+  for (u32 k = 0; k < s->goal.vars && ok; k++) {
+    ok = fmb_alg_put(s->goal.label[k], 0u, s->witness + k, 0u, s->n);
+  }
+  return fmb_alg_finish(text, s->n, ok);
 }
 
 static int fmb_lattice(FolClause **cls, int count, const char *text, const u32 *op,
@@ -399,7 +410,19 @@ static int fmb_lattice(FolClause **cls, int count, const char *text, const u32 *
   g_cli_fe_deadline = end;
   int claimed = 0;
   int found = 0;
-  if (p->sat == NULL) {
+  if (s.ortho) {
+    u32 start = p->sat ? p->n : LAT_PLAIN_N;
+    for (u32 n = start; n <= LAT_SAT_N && !cli_fe_late(); n += 4u) {
+      if (p->sat == NULL && !fmb_lat_prepare_ex(p, &s.goal, n, 1)) {
+        continue;
+      }
+      found = fmb_lat_sat(p, &s);
+      if (found || s.stopped || cli_fe_late()) {
+        break;
+      }
+      fmb_lat_release(p);
+    }
+  } else if (p->sat == NULL) {
     for (s.n = 2u; s.n <= LAT_N && !s.stopped && !cli_fe_late(); s.n++) {
       if (fmb_lat_extend(&s, 1u, 0u, 0u, 1u, 0u)) {
         found = 1;
@@ -411,30 +434,22 @@ static int fmb_lattice(FolClause **cls, int count, const char *text, const u32 *
         fprintf(stderr, "fmb lattice enum %llu visits at %.3f\n", (unsigned long long)s.visits,
                 cli_wall_now() - started);
       }
-      fmb_lat_prepare(p, &s.goal, LAT_SAT_N);
+      fmb_lat_prepare(p, &s.goal, LAT_PLAIN_N);
     }
   }
-  if (p->sat != NULL) {
+  if (!s.ortho && p->sat != NULL) {
     found = fmb_lat_sat(p, &s);
   }
   if (found) {
-    fmb_reset();
-    g_fmb_typed = 0;
-    g_fmb_claimed = 0;
-    fmb_lat_claim(&s, text);
-    claimed = g_fmb_claimed;
-    fmb_reset();
-    free(g_fmb_pure);
-    g_fmb_pure = NULL;
-    g_fmb_pure_n = 0;
+    claimed = fmb_binary_claim(&s, text, 2u);
   }
   if (claimed || !cli_fe_late()) {
     fmb_lat_release(p);
   }
   g_cli_fe_deadline = saved;
   if (fmb_trace()) {
-    fprintf(stderr, "fmb lattice size %u tried %llu verified=%d\n",
-            s.n, (unsigned long long)s.tried, claimed);
+    fprintf(stderr, "fmb %s size %u tried %llu verified=%d\n",
+            s.ortho ? "ortholattice" : "lattice", s.n, (unsigned long long)s.tried, claimed);
   }
   return claimed;
 }

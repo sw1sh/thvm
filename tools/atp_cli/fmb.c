@@ -5459,7 +5459,10 @@ static int fmb_input_refused(void) {
 }
 
 #ifdef THVM_TPTP_PORTFOLIO
+#include "fmb_algebra.c"
 #include "fmb_lattice.c"
+#include "fmb_action.c"
+#include "fmb_quasigroup.c"
 #endif
 
 // A problem past the label range (tp_fof_load) is still decided when

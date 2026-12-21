@@ -258,6 +258,148 @@ these extra tables. `tests/atp/atp_inproc_fmb_conditionals.sh` exercises
 two nested conditionals, a forced contradiction, unrestricted uses and
 a weaker law with repeated variables.
 
+## Quasigroup witnesses
+
+The `quasigroup` lane recognizes cancellation laws such as
+`x*(x\y) = y` and `(y*x)/x = y` in either orientation, together with
+an optional identity. The shared operation in the two pairs is the
+product. An identity law also identifies the product when just one
+division is present. The lane requires a single ground disequality.
+It reads the operation symbols from the equations.
+
+The search in `tools/atp_cli/fmb_quasigroup.c` constructs a group on
+pairs modulo m and k by trying multipliers r satisfying `r^k = 1 mod m`.
+It multiplies pairs by
+
+```
+(a,i)(b,j) = (a + r^i b, i+j).
+```
+
+For odd group orders it tries the involutive product `x*y = x y^-1 x`.
+With an identity in the input it tries the Chein loop on two copies of
+the group, written x and x'. Products without a prime use the original
+group operation. The other three products are
+
+```
+x*y' = (y x)'     x'*y = (x y^-1)'     x'*y' = y^-1 x.
+```
+
+Each candidate product must be a Latin square. For every cell
+`x*y = z` the solver sets `x\z = y` and `z/y = x`. It evaluates the
+laws, searches for an assignment separating the two ground terms, then
+passes all tables to the original-record checker. An unsuccessful search
+falls through to the rest of the portfolio. It yields no refutation.
+
+The search gets 0.015 of the wall capped at 0.35 seconds. If it finds a
+witness, original-record validation may use up to 0.12 of the wall
+capped at 1.5 seconds from the start of the probe. The standalone
+`bin/tptp_inproc --ueq-lane=quasigroup --proof FILE` gets the whole wall.
+`tests/atp/atp_inproc_quasigroup.sh` checks the resulting tables with
+`tests/atp/check_fmb_ueq.c`, including a damaged interpretation and a
+refutation following an unsuccessful search.
+
+### Solving for a factor set
+
+When a unit is present, `tools/atp_cli/fmb_extension.c` also searches
+extensions of small abelian groups. A point has a quotient coordinate
+x and a vector a over the field of two or three elements. The product is
+
+```
+(x,a) * (y,b) = (x+y, R(y)a + b + f(x,y)).
+```
+
+Here R is a right action by invertible linear maps. The search tries
+the identity action, cyclic unipotent maps and pairs of commuting shears.
+The factor set f is an unknown vector for each pair of nonzero quotient
+coordinates. Setting both axes to zero makes (0,0) the identity.
+Solving the product for its left or right argument gives the two divisions.
+In the odd case R is the identity, and a square root has quotient
+coordinate x/2 and vector coordinate `(a - f(x/2,x/2))/2`.
+
+For each assignment in the quotient, the search evaluates the two sides
+and works backwards through the expression tape one output coordinate at
+a time. Each product adds the coefficient of its factor-set cell and
+passes the transpose of R to the first argument. A quotient mismatch
+or a nonzero coefficient on an independent input coordinate rules out
+a universal law. The remaining conditions are homogeneous linear
+equations in the unknown cells.
+
+The search reduces these rows by Gaussian elimination. A goal with a
+different quotient value or a free input coefficient already separates
+with f zero. Otherwise the solver seeks a goal row outside the span
+of the laws. It sets that reduced row to one, solves for the remaining
+coordinates by back substitution, and constructs the entire product
+table. The ordinary division and input checks run on the result.
+`tests/atp/test_atp_fmb.c` compares the packed rows and extracted
+solutions with exhaustive assignments for all triples of three-coordinate
+rows over both fields.
+
+## Self-distributive actions
+
+The `action` lane in `tools/atp_cli/fmb_action.c` looks for a finite
+counterexample when the positive equations include idempotence and
+left or right self-distributivity. There must be a single binary operation,
+at most 24 positive equations using only variables, and one ground
+disequality. Each equation can name up to four variables or constants.
+The lane preserves the order of the arguments. For right distributivity
+it reverses every product and transposes the successful table back.
+
+Write `x*y` for the left self-distributive operation. The lane enumerates
+bases with at most four elements. Each row is a permutation fixing its
+diagonal entry. The search checks `x*(y*z) = (x*y)*(x*z)` for every
+triple of base elements. It then tries to extend the base by up to six
+more points. Each base element x acts on these points by a map Lx. For
+an outside point z and any element w, set `z*w = z`. The only nontrivial
+mixed instances of the law are
+
+```
+Lx(Ly(z)) = L(x*y)(Lx(z)).
+```
+
+As soon as both inner images are known, one outer image forces the
+other. A conflict rejects that branch. One point generates the extension,
+so naming new images in order of first use avoids permutations of the
+other points. The empty extension also competes. The search increases
+the total domain size within this family, tests assignments to the goal constants and
+checks the other laws for each candidate that separates the two terms.
+
+The search also constructs affine bases on the integers modulo b,
+for b from two through ten and every multiplier q. The product
+`x*y = x + q(y-x)` is idempotent and left self-distributive. One extension
+splits zero into two points. Project each argument to the base, multiply
+there, and retain the extra point when the right argument was the extra
+point and the result projects to zero. A split can invalidate a law, so
+the search checks the whole extension.
+
+When the affine rows and columns are permutations, the search first
+constructs cyclic actions on up to four additional points, with at most
+ten elements in total. Translation by a constant is an automorphism of
+the affine base. It cyclically permutes the rows of an action while
+leaving the extra points in place. The search keeps the lexicographically
+least rotation. It also tries an action on one or two points together
+with a second copy of that action. For outside points p and r, write p' for the corresponding
+copy. Each base element acts on both copies by the same map. For a base
+element x and arbitrary w, the rest of the table is
+
+```
+p*x  = p'       p'*w = w
+p*r  = p        p*r' = h(p)'
+```
+
+The search enumerates maps h commuting with each base action. This
+condition follows by distributing x over `p*r'`. The copied rows let
+an outside point change a base argument while its copy fixes that
+argument. The two extensions are generated from the law and the base.
+Neither needs a stored operation table.
+
+The general model checker evaluates the original records before printing
+a finite model. Exhausting these restricted families says nothing about
+unsatisfiability. The default probe uses at most 0.008 of the wall and
+at most 0.25 seconds, before the general model finder. Run just this search
+with `bin/tptp_inproc --ueq-lane=action --proof FILE`.
+`tests/atp/atp_inproc_action.sh` independently checks both orientations,
+the emitted tables and the fallback to a checked refutation.
+
 ## Finite lattice witnesses
 
 The shared unit-equality portfolio recognizes a pair of binary operations
@@ -333,6 +475,32 @@ table variables, learned clauses and round count. Time spent resuming it
 comes out of the same slot. A different winner, exhaustion or the end of
 the slot releases the state. Every candidate must still pass evaluation
 on the original input. Failure to find a table never proves an identity.
+
+### Ortholattices
+
+When the two operations also have laws of the form `meet(x,c(x)) = low`
+and `join(x,c(x)) = high`, the lattice probe tries ortholattices of
+sizes 16, 20 and 24. It accepts both argument orders and reads the
+bound constants and unary symbol from the laws. It may also use the
+dual interpretation. As with ordinary lattices, this is a search for
+a witness. Failure cannot establish a theorem.
+
+Domain elements come in adjacent pairs, with 0 the bottom and 1 the
+top. Complement toggles the low bit. The solver stores only the meet
+table. A join entry is the complement of the meet of the two complements.
+Equating `meet(a,b) = a` with `join(a,b) = b` enforces reversal of the
+order. Unit clauses force the meet of a complementary pair to be zero.
+The rest of the greatest lower bound constraints are shared with the
+ordinary order encoding.
+
+The goal constants name distinct pairs, and the first occurrence of
+each new pair in the goal names its even side. Additional laws are
+checked over the decoded tables. A failing assignment constrains only
+the meet cells used by that evaluation. Before publication the solver
+restores the join, complement and both constants and checks all original
+input records. The test in `tests/atp/atp_inproc_ortholattice.sh`
+reverses the operations, checks an extra universal identity and refuses
+a model missing the complement.
 
 ## Multi-sorted search
 

@@ -2427,6 +2427,48 @@ static const char *tptp_solve(const char *text, double deadline, TptpSolveOption
     int lattice = (g_tptp_ueq_lane == NULL || lat_only) && fmb_lat_signature(clauses, count, lat_op);
     double lat_cap = lat_only ? wall : fmin(0.25, 0.008 * wall);
     int launch = g_tptp_dispatch.start != NULL;
+    int action_only = g_tptp_ueq_lane != NULL && strcmp(g_tptp_ueq_lane, "action") == 0;
+    if ((g_tptp_ueq_lane == NULL || action_only) && !lattice && (g_tptp_slices == NULL || launch)) {
+      double start = cli_wall_now();
+      double cap = action_only ? wall : fmin(0.25, 0.008 * wall);
+      int ok = fmb_action(clauses, count, pre, fmin(deadline, start + cap));
+      HEAP_NEXT = heap_base;
+      if (g_tptp_trace && ok >= 0) {
+        fprintf(stderr, "tptp lane %-20s %7.3f..%7.3f r=%d\n", "action",
+                start - g_tptp_t0, cli_wall_now() - g_tptp_t0, ok);
+      }
+      if (ok > 0) {
+        strcpy(g_tptp_winner, "action");
+        embedded_free(pre);
+        return g_cli_fof_conjecture ? "CounterSatisfiable" : "Satisfiable";
+      }
+    }
+    if (action_only) {
+      embedded_free(pre);
+      return cli_wall_now() >= deadline ? "Timeout" : "GaveUp";
+    }
+    int q_only = g_tptp_ueq_lane != NULL && strcmp(g_tptp_ueq_lane, "quasigroup") == 0;
+    if ((g_tptp_ueq_lane == NULL || q_only) && !lattice && (g_tptp_slices == NULL || launch)) {
+      double start = cli_wall_now();
+      double cap = q_only ? wall : fmin(0.35, 0.015 * wall);
+      double check = q_only ? wall : fmin(1.5, 0.12 * wall);
+      int ok = fmb_quasigroup(clauses, count, pre, fmin(deadline, start + cap),
+                              fmin(deadline, start + check));
+      HEAP_NEXT = heap_base;
+      if (g_tptp_trace && ok >= 0) {
+        fprintf(stderr, "tptp lane %-20s %7.3f..%7.3f r=%d\n", "quasigroup",
+                start - g_tptp_t0, cli_wall_now() - g_tptp_t0, ok);
+      }
+      if (ok > 0) {
+        strcpy(g_tptp_winner, "quasigroup");
+        embedded_free(pre);
+        return g_cli_fof_conjecture ? "CounterSatisfiable" : "Satisfiable";
+      }
+    }
+    if (q_only) {
+      embedded_free(pre);
+      return cli_wall_now() >= deadline ? "Timeout" : "GaveUp";
+    }
     if (lattice && (g_tptp_slices == NULL || launch)) {
       double start = cli_wall_now();
       int ok = fmb_lattice(clauses, count, pre, lat_op, &lat, fmin(deadline, start + lat_cap));
