@@ -57,15 +57,20 @@ static char *pool_fixture(void *arg, double seconds, size_t *len) {
   if (test->mode == DIRECT || g_tptp_slices == NULL || seconds <= 0.0) {
     return pool_answer("Satisfiable\n", len);
   }
-  tptp_slice_add("champion", 0.0, NULL, NULL);
+  tptp_slice_add("champion", 0.0, &TPTP_UEQ_CHAMPIONS[0], NULL);
   tptp_slice_add("skip", 0.0, NULL, NULL);
-  tptp_slice_add("unit", 0.01, NULL, NULL);
+  tptp_slice_add("unit", 0.01, NULL, &TPTP_UEQ_ENCOMPASS);
   if (g_tptp_dispatch.start(g_tptp_dispatch.arg) <= 0) {
     return pool_answer("Slices\n", len);
   }
   double limit;
   const TptpSlice *sl;
   while ((sl = g_tptp_dispatch.take(g_tptp_dispatch.arg, &limit)) != NULL) {
+    u32 ticket = g_lemma_producer - 1u;
+    if (sl->shuffle != (ticket < 2u ? 0u : (ticket + 1u) * 0x9e3779b9u) ||
+        (sl->cfg ? sl->cfg->shuffle : sl->lane->shuffle) != 0u) {
+      return pool_answer("Theorem\nincorrect retry order\n", len);
+    }
     char *result = pool_attempt(test, sl->name, limit, len);
     if (tptp_pool_decided(result, *len)) {
       return result;
@@ -105,6 +110,28 @@ static int pool_case(PoolMode mode, int cores, int share) {
   return ok;
 }
 
+static int pool_orders(void) {
+  u32 a[PR_MAX_EQNS], b[PR_MAX_EQNS];
+  u8 seen[PR_MAX_EQNS] = {0};
+  tptp_ueq_order(a, PR_MAX_EQNS, 0u);
+  for (u32 i = 0; i < PR_MAX_EQNS; i++) {
+    if (a[i] != i) {
+      return 0;
+    }
+  }
+  tptp_ueq_order(a, PR_MAX_EQNS, 0x9e3779b9u);
+  tptp_ueq_order(b, PR_MAX_EQNS, 0x9e3779b9u);
+  u32 changed = 0u;
+  for (u32 i = 0; i < PR_MAX_EQNS; i++) {
+    if (a[i] >= PR_MAX_EQNS || a[i] != b[i] || seen[a[i]]++) {
+      return 0;
+    }
+    changed += a[i] != i;
+  }
+  tptp_ueq_order(b, PR_MAX_EQNS, 2u * 0x9e3779b9u);
+  return changed && memcmp(a, b, sizeof a) != 0;
+}
+
 int main(void) {
   pid_t unrelated = fork();
   if (unrelated == 0) {
@@ -113,7 +140,7 @@ int main(void) {
   if (unrelated < 0) {
     return 1;
   }
-  int ok = pool_case(DIRECT, 2, 0) && pool_case(MANY, 1, 0) &&
+  int ok = pool_orders() && pool_case(DIRECT, 2, 0) && pool_case(MANY, 1, 0) &&
            pool_case(MANY, 2, 1) && pool_case(STALL, 2, 0) &&
            pool_case(EARLY_EXIT, 2, 0) && pool_case(MANY, 2, 0);
   int st = 0;

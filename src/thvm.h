@@ -2770,7 +2770,7 @@ typedef enum {
 // intermediate clauses mid[0..n-1), to the stored clause.
 typedef struct {
   struct FolClauseS *pre;
-  u32                n;
+  u32                n, cap;
   u32               *rule;
   struct FolClauseS **mid;
 } CnfFdRec;

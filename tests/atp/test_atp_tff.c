@@ -1714,6 +1714,24 @@ static void test_precedence_runs(void) {
       exact &= rank[i] == before;
     }
     check(exact, "precedence runs", "rank every label across gaps and adjacent ties");
+    u32 shuffled[N], again[N];
+    memcpy(shuffled, rank, sizeof rank);
+    memcpy(again, rank, sizeof rank);
+    fof_symbol_precedence_seeded(cls, goals, 2, NULL, mode, FOF_SPB_GOAL, shuffled, N, 71u);
+    fof_symbol_precedence_seeded(cls, goals, 2, NULL, mode, FOF_SPB_GOAL, again, N, 71u);
+    check(memcmp(shuffled, again, sizeof rank) == 0 && memcmp(shuffled, rank, sizeof rank) != 0,
+          "precedence shuffle", "different, repeatable order");
+    int legal = 1;
+    for (u32 i = 0u; i < N; i++) {
+      legal &= shuffled[i] < N && (freq[i] || shuffled[i] == rank[i]);
+      for (u32 j = 0u; j < N; j++) {
+        legal &= i == j || shuffled[i] != shuffled[j];
+        if (tier[i] != tier[j] || (mode != FOF_SP_OCCURRENCE && freq[i] != freq[j])) {
+          legal &= (rank[i] < rank[j]) == (shuffled[i] < shuffled[j]);
+        }
+      }
+    }
+    check(legal, "precedence shuffle", "permute present labels only within a precedence tie");
     u32 weights[N];
     for (u32 i = 0u; i < N; i++) {
       weights[i] = 1u;

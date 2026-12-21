@@ -490,10 +490,26 @@ gets its two time allowances together because a later slice may run on
 another worker. Once the list is exhausted it repeats with doubled limits
 up to the overall deadline.
 
+Vampire enables input shuffling and randomized traversal on these
+repeats (`CASC/PortfolioMode.cpp`, `Shell/Options.cpp:222-225`).
+FindProof leaves the first pass in its usual order. On later passes a
+clausal slice gets a deterministic seed from its ticket, independent of
+the worker. It shuffles the preprocessing units and their entry into
+saturation, breaks ties within each precedence tier and primary key,
+and shuffles each new batch of conclusions before processing it.
+Clause numbers and proof references stay attached to their clauses.
+When the worker reuses a premise index the shuffle starts after selection.
+A repeated completion slice uses the same ticket convention to change
+the order in which the engine receives its equations. Symbol precedence,
+the original equation numbers and their definition references stay
+fixed. The first pass, named lanes and model searches retain their
+ordinary order. The seed determines the permutations, while time
+limits and imported lemmas can still affect the search.
+
 Each worker writes its entire answer to a private temporary file before
 notifying the parent. The parent returns the first complete answer, stops
 the other searches and waits for every worker. `THVM_TPTP_TRACE=1` prints
-the worker count and slice starts and exits. To replay a parallel run use
+the worker count, slice starts, shuffle seeds and exits. To replay a parallel run use
 the problem path recorded in the proof.
 
 ```sh

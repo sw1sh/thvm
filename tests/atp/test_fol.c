@@ -554,6 +554,105 @@ static void vt_got_hit(void *ctx, const VtEnt *e) {
   }
 }
 
+typedef struct {
+  u8  live[512];
+  u32 next;
+} VtLeafOrder;
+
+static void vt_check_live(void *ctx, const VtEnt *e) {
+  VtLeafOrder *g = ctx;
+  while (g->next < 512u && !g->live[g->next]) {
+    g->next++;
+  }
+  CHECK_EQ(e->id, g->next);
+  CHECK(e->num == e->id / 8u && e->lit == (e->id / 4u) % 2u &&
+        e->age == e->id % 4u && e->sub == e->id % 3u);
+  g->next++;
+}
+
+static void test_vtree_slot_reuse(void) {
+  TEST_BEGIN("fol/vtree-only-arguments-need-slots");
+  FolVt *vt = (FolVt *)calloc(1, sizeof(FolVt));
+  VtTree tr = {VT_NONE, 0u};
+  for (u32 i = 0u; i < 1024u; i++) {
+    Term a = k(64u + i);
+    fol_vt_insert_term(vt, &tr, a, (VtEnt){.num = i, .id = i});
+  }
+  CHECK_EQ(vt->n_slot, 0u);
+  for (u32 i = 0u; i < 1024u; i++) {
+    fol_vt_remove_term(vt, &tr, k(64u + i), i, i, 0u, 0u);
+  }
+  CHECK_EQ(tr.root, VT_NONE);
+  Term keys[8];
+  for (u32 i = 0u; i < 8u; i++) {
+    keys[i] = pred2(P_R, pred1(L_f, k(64u + i)), pred1(L_f, k(72u - i)));
+    fol_vt_insert_term(vt, &tr, keys[i], (VtEnt){.num = i, .id = i});
+  }
+  u32 slots = vt->n_slot;
+  for (u32 pass = 0u; pass < 512u; pass++) {
+    u32 i = pass % 8u;
+    fol_vt_insert_term(vt, &tr, keys[i], (VtEnt){.num = 77u, .id = 77u});
+    fol_vt_remove_term(vt, &tr, keys[i], 77u, 77u, 0u, 0u);
+  }
+  CHECK_EQ(vt->n_slot, slots);
+  CHECK(!vt->mutation_failed);
+  for (u32 i = 0u; i < 8u; i++) {
+    VtGot one = {0};
+    fol_vt_unify_term(vt, &tr, keys[i], vt_got_hit, &one);
+    CHECK(one.n == 1u && one.got[0] == i);
+  }
+  u32 args = 0u;
+  for (u32 i = 0u; i < vt->n_cell; i++) {
+    args += vt->cell[i].n;
+  }
+  CHECK_EQ(vt->n_slot, args);
+  fol_vt_free(vt);
+}
+
+static void test_vtree_leaf_retire(void) {
+  TEST_BEGIN("fol/vtree-retire-large-batches");
+  FolVt *vt = (FolVt *)calloc(1, sizeof(FolVt));
+  VtTree tr = {VT_NONE, 0u};
+  VtLeafOrder g = {0};
+  Term fa = pred1(L_f, k(L_a));
+  for (u32 phase = 0u; phase < 8u; phase++) {
+    for (u32 i = 0u; i < 512u; i++) {
+      u32 id = (i * 73u + phase) % 512u;
+      u8 keep = phase == 7u ? 0u : !(phase & 1u) || id % (phase + 2u) == 1u;
+      VtEnt e = {.num = id / 8u, .id = id, .lit = (id / 4u) % 2u,
+                 .age = id % 4u, .sub = id % 3u};
+      if (keep && !g.live[id]) {
+        fol_vt_insert_term(vt, &tr, fa, e);
+      } else if (!keep && g.live[id]) {
+        // Removal falls back to the clause id when numbering changed.
+        fol_vt_remove_term(vt, &tr, fa, i % 23u ? e.num : 901u, id, e.lit, e.sub);
+      }
+      g.live[id] = keep;
+      if (i == 128u && phase) {
+        g.next = 0u;
+        fol_vt_unify_term(vt, &tr, fa, vt_check_live, &g);
+        while (g.next < 512u && !g.live[g.next]) {
+          g.next++;
+        }
+        CHECK_EQ(g.next, 512u);
+      }
+    }
+    g.next = 0u;
+    fol_vt_instances_term(vt, &tr, fa, vt_check_live, &g);
+    while (g.next < 512u && !g.live[g.next]) {
+      g.next++;
+    }
+    CHECK_EQ(g.next, 512u);
+    CHECK(!vt->mutation_failed);
+  }
+  CHECK_EQ(tr.root, VT_NONE);
+  fol_vt_insert_term(vt, &tr, fa, (VtEnt){.id = 4u, .num = 17u});
+  VtGot one = {0};
+  fol_vt_instances_term(vt, &tr, fa, vt_got_hit, &one);
+  CHECK(one.n == 1u && one.got[0] == 17u);
+  fol_vt_free(vt);
+}
+
 // Every coordinate takes one of four constants or a shared variable.
 // Queries cross singleton chains, sorted branches and removed leaves.
 static void test_vtree_instance_paths(void) {
@@ -1068,6 +1167,66 @@ static void test_fdi(void) {
   cnf_free(s);
 }
 
+static void test_vg_term_ages(void) {
+  TEST_BEGIN("fol/vgen-term-ages");
+  CnfState *s  = lma_state(0u);
+  CnfVgen  *vg = s->vgen;
+  // Same bucket and tag, changing only one half of the full key.
+  CHECK_EQ(cnf_vg_tid_put(vg, 0u, 0u), 1u);
+  CHECK_EQ(cnf_vg_tid_put(vg, 0u, 1u), 2u);
+  CHECK_EQ(cnf_vg_tid_put(vg, 1ull << 34, 0u), 3u);
+  for (u32 i = 0; i < 25000u; i++) {
+    CHECK_EQ(cnf_vg_tid_put(vg, cnf_vg_mix(1u, i), i), 4u + i);
+  }
+  for (u32 i = 25000u; i-- > 0u;) {
+    CHECK_EQ(cnf_vg_tid_put(vg, cnf_vg_mix(1u, i), i), 4u + i);
+  }
+  CHECK_EQ(cnf_vg_tid_put(vg, 1ull << 34, 0u), 3u);
+  CHECK_EQ(cnf_vg_tid_put(vg, 0u, 1u), 2u);
+  CHECK_EQ(cnf_vg_tid_put(vg, 0u, 0u), 1u);
+  CHECK_EQ(cnf_vg_tid(vg, pred1(L_d, v(0))), 25004u);
+  CHECK_EQ(cnf_vg_tid(vg, v(0)), 25005u);
+  CHECK_EQ(cnf_vg_tid(vg, pred1(L_d, v(0))), 25004u);
+  CHECK_EQ(vg->tid_n, 25005u);
+  cnf_free(s);
+}
+
+static void test_vg_normal_ages(void) {
+  TEST_BEGIN("fol/vgen-normal-ages");
+  CnfState *s  = lma_state(0u);
+  CnfVgen  *vg = s->vgen;
+  Term a = k(L_a), b = k(L_b);
+  Term da = pred1(L_d, a), db = pred1(L_d, b);
+  FolLit lit[] = {
+    {pred2(FOL_LAB_EQ, v(1u), v(0u)), 1u},
+    {pred2(FOL_LAB_EQ, v(0u), b), 0u}
+  };
+  FolClause c = {.lits = lit, .n_lits = 2u};
+  cnf_vgen_norm_lits(s, &c);
+  CHECK_EQ(vg->tid_n, 0u);
+  CHECK_EQ(term_ctr_at(lit[0].atom, 0u), v(0u));
+  CHECK_EQ(term_ctr_at(lit[1].atom, 0u), b);
+  CHECK_EQ(cnf_vg_tid(vg, da), 2u);
+  FolLit eq = {pred2(FOL_LAB_EQ, db, da), 1u};
+  FolSubst sub = {{0}};
+  cnf_vg_ren_reset(vg);
+  FolLit r = cnf_vg_lit(vg, eq, 0u, &sub);
+  CHECK_EQ(vg->tid_n, 4u);
+  CHECK_EQ(term_ctr_at(r.atom, 0u), da);
+  CHECK_EQ(term_ctr_at(r.atom, 1u), db);
+  CHECK_EQ(r.sign, 1u);
+  r = cnf_vg_replace_lit(vg, r, a, k(L_c));
+  CHECK_EQ(vg->tid_n, 6u);
+  CHECK_EQ(term_ctr_at(r.atom, 0u), db);
+  CHECK_EQ(cnf_vg_tid(vg, term_ctr_at(r.atom, 1u)), 6u);
+  FolClause *input = fol_clause_new(1u);
+  input->lits[0] = eq;
+  CHECK_EQ(cnf_add_clause(s, input), 0);
+  CHECK_EQ(term_ctr_at(input->lits[0].atom, 0u), da);
+  CHECK_EQ(vg->tid_n, 6u);
+  cnf_free(s);
+}
+
 static void test_vg_reuse(void) {
   TEST_BEGIN("fol/vgen-unchanged-substitution");
   CnfState *s  = lma_state(0u);
@@ -1103,7 +1262,7 @@ static void test_vg_reuse(void) {
   CHECK_EQ(term_val(fresh), mark);
   u32 at = vg->n_pk;
   CHECK(cnf_vg_pack(vg, both, 0u));
-  CHECK_EQ(vg->n_pk, at + 3u);
+  CHECK_EQ(vg->n_pk, at + 4u);
   cnf_reclaim(mark, gc_count(), cnf_kbo_call_count());
   Term overwritten = k(L_c);
   CHECK_EQ(term_val(overwritten), term_val(fresh));
@@ -1134,6 +1293,7 @@ static void test_vg_reuse(void) {
     if (mode == 1u) {
       c->lits[0].atom = pred1(P_Q, left);
     }
+    Term original = c->lits[0].atom;
     CHECK(cnf_vgen_step(s, c, d, 0u));
     CHECK_EQ(vg->n_fdl, 1u);
     CHECK_EQ(vg->fdl[0].at == start, mode == 0u);
@@ -1141,12 +1301,53 @@ static void test_vg_reuse(void) {
     vg->fd_for = d;
     cnf_vgen_fd_restore(s, d);
     CHECK_EQ(s->fd_pend.n, 1u);
-    CHECK(term_eq_struct(s->fd_pend.pre->lits[0].atom, c->lits[0].atom));
+    CHECK(term_eq_struct(s->fd_pend.pre->lits[0].atom, original));
     cnf_fd_clear_pending(s);
-    fol_clause_free(vg->fdl[0].c);
     vg->n_fdl = 0u;
     cnf_free(s);
   }
+}
+
+static void test_vg_proof_chain(void) {
+  TEST_BEGIN("fol/vgen-packed-rewrite-chain");
+  CnfState *s = lma_state(0u);
+  cnf_set_retain_dead(s);
+  CnfVgen *vg = s->vgen;
+  vg->cur_e = (CnfVgNew){.at = CNF_VG_UNPACKED, .fd = CNF_VG_NO_FD};
+  for (u32 j = 0u; j < 5u; j++) {
+    Term u = pred2(FOL_LAB_EQ, k(100u + j), k(L_a));
+    CHECK_EQ(cnf_add_clause(s, ar_clause(1u, &u, (u8[]){0u})), j);
+  }
+  FolClause *c = NULL;
+  for (u32 i = 0u; i <= 80u; i++) {
+    FolClause *d = fol_clause_new(i % 3u ? 1u : 37u);
+    for (u32 j = 0; j < d->n_lits; j++) {
+      d->lits[j] = (FolLit){.atom = k(128u + 40u * i + j), .sign = (i + j) & 1u};
+    }
+    if (c) {
+      CHECK(cnf_vgen_step(s, c, d, (i - 1u) % 5u));
+      CHECK_EQ(vg->n_pend, 1u);
+      vg->cur_e = vg->pend[0];
+      vg->n_pend = 0u;
+    }
+    c = d;
+  }
+  vg->fd_for = c;
+  cnf_vgen_fd_restore(s, c);
+  CHECK_EQ(s->fd_pend.n, 80u);
+  CHECK(s->fd_pend_final == c);
+  for (u32 i = 0u; i < s->fd_pend.n; i++) {
+    FolClause *p = i ? s->fd_pend.mid[i - 1u] : s->fd_pend.pre;
+    CHECK_EQ(s->fd_pend.rule[i], i % 5u);
+    CHECK_EQ(p->n_lits, i % 3u ? 1u : 37u);
+    for (u32 j = 0u; j < p->n_lits; j++) {
+      CHECK_EQ(term_ext(p->lits[j].atom), 128u + 40u * i + j);
+      CHECK_EQ(p->lits[j].sign, (i + j) & 1u);
+    }
+  }
+  cnf_fd_clear_pending(s);
+  fol_clause_free(c);
+  cnf_free(s);
 }
 
 static void test_vg_pack(void) {
@@ -1194,6 +1395,41 @@ static void test_vg_pack(void) {
   Term rebuilt = cnf_vg_unpack(vg, &at);
   CHECK(rebuilt != kept && term_eq_struct(rebuilt, t));
   cnf_vg_share_end(vg, 1u);
+  TEST_BEGIN("fol/vgen-packed-block-boundaries");
+  {
+    CnfVgen *queue = (CnfVgen *)calloc(1, sizeof(CnfVgen));
+    Term var = v((u32)EXT_MASK);
+    for (u32 i = 1u; i < CNF_VG_PK_WORDS; i++) {
+      CHECK(cnf_vg_pack(queue, var, 0u));
+    }
+    u32 start = queue->n_pk;
+    CHECK_EQ(start, CNF_VG_PK_WORDS - 1u);
+    // The full reference crosses a block boundary. It is never followed.
+    Term old = term_new(1u, TAG_CTR, (u32)EXT_MASK, VAL_MASK - 1u);
+    queue->keep_below = VAL_MASK;
+    CHECK(cnf_vg_pack(queue, old, 0u));
+    CHECK_EQ(queue->n_pk, start + 2u);
+    queue->keep_below = 0u;
+    Term kids[CNF_VG_PACK_ARGS + 1u];
+    for (u32 i = 0u; i <= CNF_VG_PACK_ARGS; i++) {
+      kids[i] = i % 2u ? var : k(0u);
+    }
+    Term wide = term_new_ctr((u32)EXT_MASK, kids, CNF_VG_PACK_ARGS);
+    CHECK(cnf_vg_pack(queue, wide, 0u));
+    CHECK_EQ(queue->n_pk, start + 3u + CNF_VG_PACK_ARGS);
+    u32 end = queue->n_pk;
+    Term bad = term_new_ctr(0u, kids, CNF_VG_PACK_ARGS + 1u);
+    FolClause *pair = ar_clause(2u, (Term[]){wide, bad}, (u8[]){0u, 1u});
+    CHECK_EQ(cnf_vg_pack_clause(queue, pair), CNF_VG_UNPACKED);
+    CHECK_EQ(queue->n_pk, end);
+    fol_clause_free(pair);
+    u32 pos = start - 1u;
+    CHECK_EQ(cnf_vg_unpack(queue, &pos), var);
+    CHECK_EQ(cnf_vg_unpack(queue, &pos), old);
+    CHECK(term_eq_struct(cnf_vg_unpack(queue, &pos), wide));
+    CHECK_EQ(pos, queue->n_pk);
+    cnf_vg_free(queue);
+  }
   // A term too deep to pack stays on the heap.
   Term deep = x;
   for (u32 i = 0; i < CNF_VG_PACK_DEPTH + 2u; i++) {
@@ -1949,6 +2185,36 @@ static void test_proxy_indexes(void) {
   }
 }
 
+static void test_bdem_deadline(void) {
+  TEST_BEGIN("fol/bdem-deadline-inside-partner-scan");
+  Term target = pred1(P_Q, pred1(L_f, k(L_a)));
+  Term rule = pred2(FOL_LAB_EQ, pred1(L_f, v(0)), v(0));
+  for (u32 mode = 0u; mode < 3u; mode++) {
+    CnfState *s = lma_state(0u);
+    cnf_set_bd(s, 0u);
+    cnf_set_discount(s, 1u);
+    if (mode != 2u) {
+      cnf_set_vgen(s, 0u);
+      s->idx_on = mode != 0u;
+    }
+    CHECK_EQ(cnf_add_active_axiom(s, ar_clause(1u, &target, (u8[]){0u})), 0u);
+    if (mode == 2u) {
+      cnf_vgen_entry(s);
+      CHECK(s->vgen->in_bd[0]);
+    }
+    CHECK_EQ(cnf_add_clause(s, ar_clause(1u, &rule, (u8[]){0u})), 1u);
+    s->cpicked[1] = 1u;
+    g_cnf_wall_deadline_us = 1u;
+    g_cnf_late_tick = 255u;
+    cnf_backward_demod_once(s, 1u);
+    CHECK(s->status == ATP_ABORTED && g_cnf_late);
+    CHECK(s->n == 2u && s->clauses[0]);
+    CHECK(!s->vgen || !s->vgen->n_pend);
+    cnf_set_wall_deadline(0.0);
+    cnf_free(s);
+  }
+}
+
 static void test_discount_bdem(void) {
   TEST_BEGIN("fol/vgen-discount-backward-demodulation");
   Term a = k(L_a), b = k(L_b), x = v(0);
@@ -2340,6 +2606,35 @@ static CnfState *lrs_split_state(u8 layered, u8 nested) {
 
 int main(void) {
   thvm_init();
+
+  TEST_BEGIN("fol/vgen-shuffle-only-this-batch");
+  {
+    u32 order[3][16];
+    for (u32 pass = 0u; pass < 3u; pass++) {
+      CnfVgNew e[18] = {0};
+      u32 state = pass == 0u ? 0u : 37u;
+      for (u32 i = 0u; i < 18u; i++) {
+        e[i] = (CnfVgNew){.num = i, .pa = 2u * i, .at = 5u * i, .fd = 9u * i};
+      }
+      cnf_vg_queue_order(e + 1, 16u, &state);
+      CHECK_EQ(e[0].num, 0u);
+      CHECK_EQ(e[17].num, 17u);
+      u32 seen = 0u;
+      for (u32 i = 0u; i < 16u; i++) {
+        CnfVgNew q = e[i + 1u];
+        order[pass][i] = (u32)q.num;
+        CHECK(q.num > 0u && q.num <= 16u);
+        CHECK(q.pa == 2u * q.num && q.at == 5u * q.num && q.fd == 9u * q.num);
+        seen |= 1u << (q.num & 31u);
+        if (!pass) {
+          CHECK_EQ(q.num, 16u - i);
+        }
+      }
+      CHECK_EQ(seen, 0x1fffeu);
+    }
+    CHECK(memcmp(order[0], order[1], sizeof(order[0])) != 0);
+    CHECK(memcmp(order[1], order[2], sizeof(order[1])) == 0);
+  }
 
   TEST_BEGIN("fol/set-of-support-active-axiom");
   {
@@ -5314,6 +5609,7 @@ int main(void) {
   test_bdem_shared_key(&skbo);
   test_discount_forward();
   test_proxy_indexes();
+  test_bdem_deadline();
   test_discount_bdem();
 
   TEST_BEGIN("fol/sat-ueq-dirs-oriented");
@@ -8451,6 +8747,8 @@ int main(void) {
   }
 
   test_vtree_instance_paths();
+  test_vtree_leaf_retire();
+  test_vtree_slot_reuse();
   test_term_feature_mask();
   test_discrimination_tree();
   test_discrimination_tree_order();
@@ -8462,6 +8760,9 @@ int main(void) {
   test_context_subsumption();
   test_fgj();
   test_vg_pack();
+  test_vg_proof_chain();
+  test_vg_term_ages();
+  test_vg_normal_ages();
   test_vg_reuse();
   test_fdi();
   test_ctree();

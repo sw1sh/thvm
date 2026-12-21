@@ -57,19 +57,18 @@ typedef struct {
 } VtEnt;
 
 typedef struct {
-  u32    slot;       // slot holding the node's term
   u32    child_var;
+  u32    n;
   union {
     u32 small[4];  // the fourth child triggers the move to sorted storage
     struct { u32   *kid; u32 cap_kid; };
-    struct { VtEnt *ent; u32 cap_ent; };
+    struct { VtEnt *ent; u32 cap_ent, dead; };
   };
-  u32    n;
   u8     leaf;
   u8     sorted;
   u8     tkind;      // the top of the node's term, which its parent's child
   u32    tsym;       // lookup reads: a node's term keeps its top in place
-  u32    term;       // slot[slot], which retrieval reads without the slot
+  u32    term;
 } VtNode;
 
 typedef struct {
@@ -227,7 +226,8 @@ static u8 vt_rehash(FolVt *x, u32 ncap) {
       continue;
     }
     const VtCell *e = &x->cell[c];
-    u32 h = vt_hash(e->kind, e->sym, e->n, &x->slot[e->args]) & (ncap - 1u);
+    const u32 *args = e->n ? x->slot + e->args : NULL;
+    u32 h = vt_hash(e->kind, e->sym, e->n, args) & (ncap - 1u);
     while (t[h] != VT_NONE) {
       h = (h + 1u) & (ncap - 1u);
     }
@@ -405,7 +405,6 @@ static u32 vt_clone(FolVt *x, u32 c) {
 // A node's term with its cached top.
 static void vt_node_set_term(FolVt *x, u32 node, u32 term) {
   VtNode *nd = &x->node[node];
-  x->slot[nd->slot] = term;
   nd->term = term;
   // A root, or the leaf of a tree without special variables, has no term.
   nd->tkind = (term == VT_NONE) ? 0xFFu : x->cell[term].kind;
@@ -429,17 +428,15 @@ static u32 vt_node_new(FolVt *x, u32 term, u8 leaf, u32 child_var) {
     i = x->n_node++;
     x->node[i] = (VtNode){0};
   }
-  u32 s = vt_slots(x, 1u);
-  if (s == VT_NONE) {
-    return VT_NONE;
-  }
   VtNode *nd = &x->node[i];
-  nd->slot = s;
   vt_node_set_term(x, i, term);
   nd->child_var = child_var;
   nd->n = 0u;
   nd->leaf = leaf;
   nd->sorted = 0u;
+  if (leaf) {
+    nd->dead = 0u;
+  }
   return i;
 }
 
@@ -604,22 +601,65 @@ static void vt_leaf_eff(FolVt *x, u32 node) {
   }
 }
 
+// A single backward rewrite can retire thousands of clauses with a
+// common subterm. Keep their ordering keys for binary search and batch
+// the moves. At most half a sorted leaf is ever vacant.
+static void vt_leaf_compact(VtNode *nd) {
+  u32 end = nd->n + nd->dead;
+  u32 dst = 0u;
+  for (u32 i = 0u; i < end; i++) {
+    if (nd->ent[i].id != VT_NONE) {
+      nd->ent[dst++] = nd->ent[i];
+    }
+  }
+  nd->dead = 0u;
+}
+
+static void vt_leaf_erase(VtNode *nd, u32 i) {
+  if (!nd->sorted) {
+    memmove(&nd->ent[i], &nd->ent[i + 1u], (size_t)(nd->n - i - 1u) * sizeof(VtEnt));
+    nd->n--;
+    return;
+  }
+  nd->ent[i].id = VT_NONE;
+  nd->n--;
+  nd->dead++;
+  while (nd->dead && nd->ent[nd->n + nd->dead - 1u].id == VT_NONE) {
+    nd->dead--;
+  }
+  if (nd->dead && nd->dead >= nd->n) {
+    vt_leaf_compact(nd);
+  }
+}
+
 static void vt_leaf_insert(FolVt *x, u32 node, VtEnt e) {
   VtNode *nd = &x->node[node];
   if (!nd->leaf) {
     return;
   }
   vt_leaf_eff(x, node);
-  if (!vt_grow((void **)&nd->ent, &nd->cap_ent, nd->n + 1u, sizeof(VtEnt))) {
-    x->oom = 1u;
-    return;
+  u32 used = nd->n + nd->dead;
+  if (used == nd->cap_ent) {
+    // Avoid compacting the entire leaf on alternating erase and append.
+    if (nd->dead && nd->dead >= used / 4u) {
+      vt_leaf_compact(nd);
+      used = nd->n;
+    } else if (!vt_grow((void **)&nd->ent, &nd->cap_ent, used + 1u, sizeof(VtEnt))) {
+      if (!nd->dead) {
+        x->oom = 1u;
+        return;
+      }
+      vt_leaf_compact(nd);
+      used = nd->n;
+    }
   }
   x->placed = 1u;
   if (!nd->sorted) {
     nd->ent[nd->n++] = e;
     return;
   }
-  u32 j = nd->n++;
+  u32 j = used;
+  nd->n++;
   while (j > 0u && vt_ent_cmp(&nd->ent[j - 1u], &e) > 0) {
     nd->ent[j] = nd->ent[j - 1u];
     j--;
@@ -629,7 +669,7 @@ static void vt_leaf_insert(FolVt *x, u32 node, VtEnt e) {
 
 static void vt_leaf_remove(FolVt *x, u32 node, u64 num, u32 id, u32 lit, u32 sub) {
   VtNode *nd = &x->node[node];
-  u32 n = nd->n;
+  u32 n = nd->n + nd->dead;
   // A sorted leaf finds the clause by its number (a skip list's find).
   if (nd->sorted) {
     u32 lo = 0u, hi = n;
@@ -644,8 +684,7 @@ static void vt_leaf_remove(FolVt *x, u32 node, u64 num, u32 id, u32 lit, u32 sub
     for (u32 i = lo; i < n && nd->ent[i].num == num; i++) {
       VtEnt *e = &nd->ent[i];
       if (e->id == id && e->lit == lit && e->sub == sub) {
-        memmove(&nd->ent[i], &nd->ent[i + 1u], (size_t)(n - i - 1u) * sizeof(VtEnt));
-        nd->n--;
+        vt_leaf_erase(nd, i);
         return;
       }
     }
@@ -655,8 +694,7 @@ static void vt_leaf_remove(FolVt *x, u32 node, u64 num, u32 id, u32 lit, u32 sub
     u32 i = nd->sorted ? k : n - 1u - k;
     VtEnt *e = &nd->ent[i];
     if (e->id == id && e->lit == lit && e->sub == sub) {
-      memmove(&nd->ent[i], &nd->ent[i + 1u], (size_t)(n - i - 1u) * sizeof(VtEnt));
-      nd->n--;
+      vt_leaf_erase(nd, i);
       return;
     }
   }
@@ -890,39 +928,36 @@ static void vt_insert(FolVt *x, VtTree *t, VtEnt e) {
       }
       return;
     }
-    // Walk the child's term (ss) against the inserted one (tt): where they
-    // disagree the child's term gets a new special variable.
-    u32 tslot = vt_slots(x, 1u);
-    if (tslot == VT_NONE) {
-      return;
-    }
-    x->slot[tslot] = term;
+    // Only the stored key can change. Keep the incoming cell directly.
+    // VT_NONE identifies the root of the stored key, otherwise ss is
+    // an argument index, stable even when cloning grows the slot array.
     u32 kidn = vt_children(&x->node[inode])[pos];
-    u32 ss = x->node[kidn].slot, tt = tslot;
+    u32 ss = VT_NONE, tcell = term;
     x->n_wst = 0u;
     for (;;) {
-      u32 sc = x->slot[ss], tcell = x->slot[tt];
+      u32 sc = ss == VT_NONE ? x->node[kidn].term : x->slot[ss];
       if (!vt_eq(sc, tcell) && vt_same_top(x, sc, tcell)) {
         if (x->cell[sc].shared) {
           u32 cl = vt_clone(x, sc);
           if (cl == VT_NONE) {
             return;
           }
-          x->slot[ss] = cl;
-          if (ss == x->node[kidn].slot) {
+          if (ss == VT_NONE) {
             x->node[kidn].term = cl;
+          } else {
+            x->slot[ss] = cl;
           }
           sc = cl;
         }
         u32 n = x->cell[sc].n;
         for (u32 i = n; i-- > 1u;) {
-          vt_wpush(x, x->cell[sc].args + i, x->cell[tcell].args + i);
+          vt_wpush(x, x->cell[sc].args + i, x->slot[x->cell[tcell].args + i]);
           if (x->oom) {
             return;
           }
         }
         ss = x->cell[sc].args;
-        tt = x->cell[tcell].args;
+        tcell = x->slot[x->cell[tcell].args];
         continue;
       }
       if (!vt_same_top(x, sc, tcell)) {
@@ -938,6 +973,7 @@ static void vt_insert(FolVt *x, VtTree *t, VtEnt e) {
           if (sv == VT_NONE) {
             return;
           }
+          // The root was selected by its top. A mismatch is below it.
           x->slot[ss] = sv;
         } else {
           v = x->cell[sc].sym;
@@ -950,7 +986,7 @@ static void vt_insert(FolVt *x, VtTree *t, VtEnt e) {
       if (x->n_wst == 0u) {
         break;
       }
-      tt = x->wst[--x->n_wst];
+      tcell = x->wst[--x->n_wst];
       ss = x->wst[--x->n_wst];
     }
     if (x->n_svb == 0u) {
@@ -1322,6 +1358,14 @@ static void vt_visit(FolVt *x, u32 node, VtHit hit, void *ctx, u32 depth) {
     return;
   }
   const VtNode *lf = &x->node[node];
+  if (lf->dead) {
+    for (u32 k = 0; k < lf->n + lf->dead; k++) {
+      if (lf->ent[k].id != VT_NONE) {
+        hit(ctx, &lf->ent[k]);
+      }
+    }
+    return;
+  }
   for (u32 k = 0; k < lf->n; k++) {
     hit(ctx, &lf->ent[lf->sorted ? k : lf->n - 1u - k]);
   }

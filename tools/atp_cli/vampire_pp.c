@@ -2467,6 +2467,16 @@ static u8 vpp_build(Vpp *v, FolClause **cls, const u8 *role, const u8 *cand,
 }
 
 // Preprocess::preprocess's steps on a clause set, in its order.
+// Clause numbers and original source positions travel with the unit.
+static void vpp_shuffle(Vpp *v, u32 *state) {
+  for (u32 n = v->n; n > 1u; n--) {
+    u32 j = cnf_shuffle_pick(state, n);
+    VppUnit t = v->u[j];
+    v->u[j] = v->u[n - 1u];
+    v->u[n - 1u] = t;
+  }
+}
+
 static u8 vpp_run(Vpp *v, const VppCfg *cfg) {
   u8 ok = 1u;
   if (ok && cfg->ss != 0u) {

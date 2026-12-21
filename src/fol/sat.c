@@ -1486,44 +1486,81 @@ fn void cnf_arm_slsq(CnfState *s, u32 cutoff) {
   free(lvl);
 }
 
-// Record one forward-demodulation step: `c` (owned from here on) is the
-// clause before the rewrite by unit-equation clause `rule_id`.
-static void cnf_fd_pend_push(CnfState *s, FolClause *c, u32 rule_id) {
-  CnfFdRec *r = &s->fd_pend;
-  u32 *nr = (u32 *)realloc(r->rule, (size_t)(r->n + 1u) * sizeof(u32));
-  FolClause **nm = (FolClause **)realloc(r->mid, (size_t)(r->n + 1u) * sizeof(FolClause *));
-  if (nr != NULL) r->rule = nr;
-  if (nm != NULL) r->mid = nm;
-  if (nr == NULL || nm == NULL) { fol_clause_free(c); return; }
-  if (r->n == 0u) r->pre = c;
-  else r->mid[r->n - 1u] = c;
-  r->rule[r->n++] = rule_id;
+static void cnf_fd_clear_pending(CnfState *s) {
+  s->fd_pend_final = NULL;
+  cnf_fd_free(&s->fd_pend);
 }
 
-// Hand the pending steps to stored clause `id` when `c` is the clause
-// they normalized into.
-static void cnf_fd_attach(CnfState *s, u32 id, const FolClause *c) {
-  if (s->fd_pend_final == NULL || c != s->fd_pend_final) return;
+static u8 cnf_fd_refused(CnfState *s) {
+  cnf_fd_clear_pending(s);
+  fol_lost(FOL_LOST_ALLOC);
+  s->status = ATP_ABORTED;
+  return 0u;
+}
+
+static u8 cnf_fd_reserve(CnfState *s, u32 cap) {
+  CnfFdRec *r = &s->fd_pend;
+  u32 *rule = (u32 *)realloc(r->rule, (size_t)cap * sizeof(u32));
+  if (rule == NULL) {
+    return cnf_fd_refused(s);
+  }
+  r->rule = rule;
+  if (cap > 1u) {
+    FolClause **mid = (FolClause **)realloc(r->mid, (size_t)(cap - 1u) * sizeof(FolClause *));
+    if (mid == NULL) {
+      return cnf_fd_refused(s);
+    }
+    r->mid = mid;
+  }
+  r->cap = cap;
+  return 1u;
+}
+
+// The pending chain owns the clause before each rewrite.
+static u8 cnf_fd_pend_push(CnfState *s, FolClause *c, u32 rule_id) {
+  CnfFdRec *r = &s->fd_pend;
+  if (r->n == r->cap && !cnf_fd_reserve(s, r->n ? 2u * r->n : 1u)) {
+    fol_clause_free(c);
+    return 0u;
+  }
+  if (r->n == 0u) {
+    r->pre = c;
+  } else {
+    r->mid[r->n - 1u] = c;
+  }
+  r->rule[r->n++] = rule_id;
+  return 1u;
+}
+
+// Attach the rewrite history before publishing its conclusion.
+static u8 cnf_fd_attach(CnfState *s, u32 id, const FolClause *c) {
+  if (s->fd_pend_final == NULL || c != s->fd_pend_final) {
+    return 1u;
+  }
   s->fd_pend_final = NULL;
   if (id >= s->fdrec_cap) {
     u32 nc = (s->fdrec_cap == 0u) ? 1024u : s->fdrec_cap;
-    while (nc <= id) nc *= 2u;
+    while (nc <= id) {
+      nc *= 2u;
+    }
     CnfFdRec **na = (CnfFdRec **)realloc(s->fdrec, (size_t)nc * sizeof(CnfFdRec *));
-    if (na == NULL) { cnf_fd_free(&s->fd_pend); return; }
-    for (u32 i = s->fdrec_cap; i < nc; i++) na[i] = NULL;
+    if (na == NULL) {
+      return cnf_fd_refused(s);
+    }
+    for (u32 i = s->fdrec_cap; i < nc; i++) {
+      na[i] = NULL;
+    }
     s->fdrec = na;
     s->fdrec_cap = nc;
   }
   CnfFdRec *r = (CnfFdRec *)malloc(sizeof(CnfFdRec));
-  if (r == NULL) { cnf_fd_free(&s->fd_pend); return; }
+  if (r == NULL) {
+    return cnf_fd_refused(s);
+  }
   *r = s->fd_pend;
   memset(&s->fd_pend, 0, sizeof s->fd_pend);
   s->fdrec[id] = r;
-}
-
-static void cnf_fd_clear_pending(CnfState *s) {
-  s->fd_pend_final = NULL;
-  cnf_fd_free(&s->fd_pend);
+  return 1u;
 }
 
 // Internal: append clause + record trace metadata.  Used by every
@@ -1814,6 +1851,9 @@ static i32 cnf_add_clause_traced(CnfState *s, FolClause *c,
     return -1;
   }
   u32 id = s->n;
+  if (s->retain_dead && !cnf_fd_attach(s, id, c)) {
+    return -1;
+  }
   s->clauses[id] = c;
   s->ceqo[id] = 0u;
   if (s->sup_on && s->sfv_off && !s->sfv_incomplete) {
@@ -1864,7 +1904,6 @@ static i32 cnf_add_clause_traced(CnfState *s, FolClause *c,
   s->trace[id].rule     = rule;
   s->trace[id].parent_a = parent_a;
   s->trace[id].parent_b = parent_b;
-  if (s->retain_dead) cnf_fd_attach(s, id, c);
   s->n++;
   if (s->idx_on) {
     s->cact[id] = 0u;
@@ -6589,6 +6628,9 @@ static u32 cnf_forward_demod(CnfState *s, FolClause **pc,
     cnf_fd_clear_pending(s);
     if (pc != NULL) {
       cnf_vgen_fd_restore(s, *pc);
+      if (s->status == ATP_ABORTED) {
+        return 0u;
+      }
     }
   }
   if (pc == NULL || *pc == NULL) return 0u;
@@ -6605,7 +6647,10 @@ static u32 cnf_forward_demod(CnfState *s, FolClause **pc,
       cnf_trace_new(s, d, FOL_INF_DEMOD, s->ueq[best], FOL_NO_PARENT, FOL_NO_PARENT);
       cnf_vgen_goal_add(s, s->ueq[best]);
       if (s->retain_dead) {
-        cnf_fd_pend_push(s, c, s->ueq[best]);
+        if (!cnf_fd_pend_push(s, c, s->ueq[best])) {
+          *pc = d;
+          return steps;
+        }
       } else {
         fol_clause_free(c);
       }
@@ -6633,8 +6678,14 @@ static u32 cnf_forward_demod(CnfState *s, FolClause **pc,
     FolClause *d = cnf_demodulate_pre(s, s->ueq_lhs[best], s->ueq_rhs[best], c);
     cnf_rw_rule_end();
     if (d == NULL) break;   // unreachable: Phase A already confirmed a hit
-    if (s->retain_dead) cnf_fd_pend_push(s, c, s->ueq[best]);
-    else fol_clause_free(c);
+    if (s->retain_dead) {
+      if (!cnf_fd_pend_push(s, c, s->ueq[best])) {
+        *pc = d;
+        return steps;
+      }
+    } else {
+      fol_clause_free(c);
+    }
     c = d;
     steps++;
     // An unorientable rule's RHS can inject renamed-range variable
@@ -7624,7 +7675,7 @@ static void cnf_bdem_replace(CnfState *s, u32 new_id, u32 i, FolClause *old, Fol
   }
   if (normalize) {
     (void)cnf_forward_demod(s, &d, du);
-    if (g_cnf_late) {
+    if (g_cnf_late || s->status == ATP_ABORTED) {
       s->status = ATP_ABORTED;
       if (s->retain_dead) {
         cnf_fd_clear_pending(s);
@@ -7695,6 +7746,15 @@ static u8 cnf_bdem_tree_begin(CnfState *s, u32 dirs, const Term lhs[2], u32 n_sn
   return 1u;
 }
 
+// One rule can simplify much of the passive set before the next
+// per-clause poll. Abort the search rather than skipping a suffix.
+fn u8 cnf_scan_running(CnfState *s) {
+  if (s->status == ATP_RUNNING && cnf_late_tick()) {
+    s->status = ATP_ABORTED;
+  }
+  return s->status == ATP_RUNNING;
+}
+
 static void cnf_backward_demod_once(CnfState *s, u32 new_id) {
   FolClause *rule = s->clauses[new_id];
   if (rule == NULL) return;
@@ -7740,7 +7800,7 @@ static void cnf_backward_demod_once(CnfState *s, u32 new_id) {
       const FolIdxBucket *b = cnf_idx_bucket(&s->idx_bdem, key, 0u);
       if (b == NULL) continue;
       u32 bn = b->n;
-      for (u32 bi = 0u; bi < bn && s->status == ATP_RUNNING; bi++) {
+      for (u32 bi = 0u; bi < bn && cnf_scan_running(s); bi++) {
         if (s->avatar_on && !cnf_is_active(s, new_id)) {
           break;
         }
@@ -7771,7 +7831,7 @@ static void cnf_backward_demod_once(CnfState *s, u32 new_id) {
     }
     return;
   }
-  for (u32 i = 0; i < n_snap && s->status == ATP_RUNNING; i++) {
+  for (u32 i = 0; i < n_snap && cnf_scan_running(s); i++) {
     if (s->avatar_on && !cnf_is_active(s, new_id)) {
       break;
     }
@@ -7818,7 +7878,7 @@ static void cnf_bdem_turn(CnfState *s, u32 new_id, u32 i, FolClause *d, u32 du, 
   } else {
     (void)cnf_forward_demod(s, &d, du);
   }
-  if (g_cnf_late) {
+  if (g_cnf_late || s->status == ATP_ABORTED) {
     s->status = ATP_ABORTED;
     if (s->retain_dead) {
       cnf_fd_clear_pending(s);
@@ -8882,6 +8942,9 @@ static void cnf_consider_ready(CnfState *s, FolClause *c, FolInference rule,
     if (extra != FOL_NO_PARENT && s->retain_dead) {
       cnf_fd_clear_pending(s);
       cnf_vgen_fd_restore(s, c);
+      if (s->status == ATP_ABORTED) {
+        goto discard;
+      }
     }
     goto subsumed;
   }
@@ -8892,7 +8955,7 @@ static void cnf_consider_ready(CnfState *s, FolClause *c, FolInference rule,
   } else {
     (void)cnf_forward_demod(s, &c, asum);
   }
-  if (g_cnf_late) {
+  if (g_cnf_late || s->status == ATP_ABORTED) {
     s->status = ATP_ABORTED;
     goto discard;
   }
@@ -8939,7 +9002,7 @@ static void cnf_consider_ready(CnfState *s, FolClause *c, FolInference rule,
     parent_b = (u32)orig;
     asum     = du;
     cnf_forward_demod(s, &c, asum);
-    if (g_cnf_late) {
+    if (g_cnf_late || s->status == ATP_ABORTED) {
       s->status = ATP_ABORTED;
       goto discard;
     }

@@ -134,6 +134,35 @@ static void build(Vpp *vp, FolClause **cls, const u8 *role, const u8 *cand, int 
 int main(void) {
   thvm_init();
 
+  TEST_BEGIN("vpp/shuffled-entry-keeps-input-identities");
+  {
+    Vpp vp;
+    FolClause *input[9];
+    u8 roles[9];
+    for (u32 i = 0u; i < 9u; i++) {
+      input[i] = cl1(pos(k(P_P + i)));
+      roles[i] = i % 3u == 0u ? VPP_GOAL : VPP_AXIOM;
+    }
+    build(&vp, input, roles, NULL, 9);
+    u32 seed = 59u;
+    vpp_shuffle(&vp, &seed);
+    CHECK(vpp_order_for_engine(&vp, 0u));
+    u32 seen = 0u;
+    u8 changed = 0u;
+    for (u32 i = 0u; i < 9u; i++) {
+      VppUnit u = vp.u[i];
+      CHECK_EQ(u.num, i + 1u);
+      CHECK_EQ(u.src, (i32)i);
+      CHECK_EQ(u.role, roles[i]);
+      CHECK_EQ(term_ext(u.c->lits[0].atom), P_P + i);
+      seen |= 1u << (u.ent & 31u);
+      changed |= u.ent != 8u - i;
+    }
+    CHECK_EQ(seen, 511u);
+    CHECK(changed);
+    vpp_free(&vp);
+  }
+
   TEST_BEGIN("vpp/term-numbering-postorder-hashes");
   {
     Vpp vp = {0};

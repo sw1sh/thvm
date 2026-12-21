@@ -294,6 +294,162 @@ static void test_vgen_startup(void) {
   cnf_free(s);
 }
 
+static void test_fd_record_refusal(void) {
+  TEST_BEGIN("atp recover/forward rewrite prefix and attachment refusal");
+  FolLoss saved_loss = g_fol_loss;
+  for (u32 stage = 0u; stage < 3u; stage++) {
+    for (size_t fault = 0u; fault < (stage ? 2u : 1u); fault++) {
+      track_allocs = 1;
+      CnfState *s = cnf_init(10u);
+      cnf_set_retain_dead(s);
+      FolClause *input = fol_clause_new(1u);
+      input->lits[0].atom = f(term_new_fvr(0u));
+      CHECK_EQ(cnf_add_clause_traced(s, input, FOL_INF_INPUT, FOL_NO_PARENT, FOL_NO_PARENT), 0);
+      if (stage) {
+        cnf_fd_pend_push(s, fol_clause_new(1u), 0u);
+      }
+      FolClause *next = fol_clause_new(1u);
+      next->lits[0].atom = f(term_new_fvr(1u));
+      if (stage == 2u) {
+        s->fd_pend_final = next;
+        start_fault(fault);
+        i32 id = cnf_add_clause_traced(s, next, FOL_INF_DEMOD, 0u, 0u);
+        stop_fault();
+        CHECK_EQ(id, -1);
+        CHECK_EQ(s->n, 1u);
+        if (id < 0) {
+          fol_clause_free(next);
+        }
+      } else {
+        start_fault(fault);
+        cnf_fd_pend_push(s, next, 0u);
+        stop_fault();
+      }
+      CHECK_EQ(s->status, ATP_ABORTED);
+      CHECK_EQ(g_fol_loss.by_reason[FOL_LOST_ALLOC], saved_loss.by_reason[FOL_LOST_ALLOC] + 1u);
+      CHECK(s->fd_pend_final == NULL && s->fd_pend.n == 0u && cnf_fdrec_at(s, 1u) == NULL);
+      cnf_free(s);
+      CHECK_EQ(live_allocs, 0u);
+      track_allocs = 0;
+      g_fol_loss = saved_loss;
+    }
+  }
+}
+
+static void test_fd_record_growth(void) {
+  TEST_BEGIN("atp recover/amortized rewrite chain growth");
+  CnfState *s = cnf_init(10u);
+  cnf_set_retain_dead(s);
+  size_t growth = 0u;
+  for (u32 i = 0u; i < 385u; i++) {
+    FolClause *c = fol_clause_new(1u);
+    c->lits[0].atom = term_new_fvr(i % 32u);
+    start_fault(SIZE_MAX);
+    cnf_fd_pend_push(s, c, i);
+    growth += stop_fault();
+  }
+  CHECK(growth <= 24u);
+  CHECK_EQ(s->fd_pend.n, 385u);
+  CHECK_EQ(s->status, ATP_RUNNING);
+  for (u32 i = 0u; i < s->fd_pend.n; i++) {
+    FolClause *c = i ? s->fd_pend.mid[i - 1u] : s->fd_pend.pre;
+    CHECK_EQ(s->fd_pend.rule[i], i);
+    CHECK_EQ(c->lits[0].atom, term_new_fvr(i % 32u));
+  }
+  cnf_free(s);
+}
+
+static void test_vgen_tid_refusal(void) {
+  TEST_BEGIN("atp recover/VGen term ids across failed creation and growth");
+  for (u32 warm = 0u; warm <= 2048u; warm += 2048u) {
+    for (size_t fault = 0u; fault < 3u; fault++) {
+      track_allocs = 1;
+      CnfVgen *vg = fault_calloc(1u, sizeof(CnfVgen));
+      for (u32 i = 0; i < warm; i++) {
+        CHECK_EQ(cnf_vg_tid_put(vg, i, 0u), i + 1u);
+      }
+      start_fault(fault);
+      u32 id = cnf_vg_tid_put(vg, 0u, 1u);
+      stop_fault();
+      CHECK_EQ(id, ~0u);
+      CHECK_EQ(vg->tid_n, warm);
+      start_fault(0u);
+      for (u32 i = 0; i < warm; i++) {
+        CHECK_EQ(cnf_vg_tid_put(vg, i, 0u), i + 1u);
+      }
+      CHECK_EQ(stop_fault(), 0u);
+      CHECK_EQ(cnf_vg_tid_put(vg, 0u, 1u), warm + 1u);
+      CHECK_EQ(cnf_vg_tid_put(vg, 0u, 1u), warm + 1u);
+      cnf_vg_free(vg);
+      CHECK_EQ(live_allocs, 0u);
+      track_allocs = 0;
+    }
+  }
+}
+
+static void test_vgen_rewrite_refusal(void) {
+  TEST_BEGIN("atp recover/VGen complete rewrite ancestry or abort");
+  FolLoss saved_loss = g_fol_loss;
+  for (size_t fault = 0u; fault < 6u; fault++) {
+    CnfState *s = cnf_init(10u);
+    cnf_set_retain_dead(s);
+    cnf_set_vgen(s, 1u);
+    CnfVgen *vg = s->vgen;
+    FolLit lit = {.atom = f(term_new_fvr(0u))};
+    FolClause c = {.lits = &lit, .n_lits = 1u};
+    vg->fdl = malloc(2u * sizeof(CnfVgFd));
+    vg->n_fdl = vg->cap_fdl = 2u;
+    u32 at = cnf_vg_pack_clause(vg, &c);
+    vg->fdl[0] = (CnfVgFd){.at = at, .n_lits = 1u, .prev = CNF_VG_NO_FD};
+    vg->fdl[1] = (CnfVgFd){.at = at, .n_lits = 1u, .prev = 0u};
+    vg->cur_e.fd = 1u;
+    vg->fd_for = &c;
+    track_allocs = 1;
+    start_fault(fault);
+    cnf_vgen_fd_restore(s, &c);
+    stop_fault();
+    track_allocs = 0;
+    CHECK_EQ(s->status, ATP_ABORTED);
+    CHECK(s->fd_pend_final == NULL && s->fd_pend.n == 0u);
+    CHECK_EQ(live_allocs, 0u);
+    cnf_free(s);
+    g_fol_loss = saved_loss;
+  }
+}
+
+static void test_vgen_pack_refusal(void) {
+  TEST_BEGIN("atp recover/VGen packed page refusal and retry");
+  Term atom = f(term_new_fvr(0u));
+  FolLit lit = {.atom = atom};
+  FolClause c = {.lits = &lit, .n_lits = 1u};
+  for (size_t fault = 0u; fault < 2u; fault++) {
+    track_allocs = 1;
+    CnfVgen *vg = fault_calloc(1u, sizeof(CnfVgen));
+    start_fault(fault);
+    CHECK_EQ(cnf_vg_pack_clause(vg, &c), CNF_VG_UNPACKED);
+    CHECK_EQ(stop_fault(), fault + 1u);
+    CHECK_EQ(vg->n_pk_pages, 0u);
+    CHECK_EQ(vg->n_pk, 0u);
+    CHECK_EQ(cnf_vg_pack_clause(vg, &c), 0u);
+    vg->n_pk = CNF_VG_PK_WORDS - 1u;
+    start_fault(0u);
+    CHECK_EQ(cnf_vg_pack_clause(vg, &c), CNF_VG_UNPACKED);
+    CHECK_EQ(stop_fault(), 1u);
+    CHECK_EQ(vg->n_pk, CNF_VG_PK_WORDS - 1u);
+    CHECK_EQ(vg->n_pk_pages, 1u);
+    u32 t = cnf_vg_pack_clause(vg, &c);
+    CHECK_EQ(t, CNF_VG_PK_WORDS - 1u);
+    CHECK_EQ(vg->n_pk_pages, 2u);
+    u32 first = 0u;
+    CHECK(kbo_eq(cnf_vg_unpack(vg, &first), atom));
+    CHECK(kbo_eq(cnf_vg_unpack(vg, &t), atom));
+    CHECK_EQ(t, vg->n_pk);
+    cnf_vg_free(vg);
+    CHECK_EQ(live_allocs, 0u);
+    track_allocs = 0;
+  }
+}
+
 static void test_vgen_scratch(void) {
   TEST_BEGIN("atp recover/VGen scratch refusal and retry");
   CnfState *s = cnf_init(10u);
@@ -349,10 +505,12 @@ static void test_vgen_scratch(void) {
   free(hits);
   u32 vars[] = {0u};
   FolSubst sub = {{atom}};
+  // Isolate failure of the flat buffer from the term age index.
+  CHECK(cnf_vg_tid(vg, atom) != ~0u);
   cnf_vg_ren_reset(vg);
-  start_fault(1u);
+  start_fault(0u);
   CHECK(!cnf_vg_tuple(vg, vars, 1u, 0u, &sub));
-  CHECK_EQ(stop_fault(), 2u);
+  CHECK_EQ(stop_fault(), 1u);
   CHECK_EQ(vg->n_flat, 0u);
   cnf_vg_ren_reset(vg);
   CHECK(cnf_vg_tuple(vg, vars, 1u, 0u, &sub));
@@ -498,6 +656,11 @@ int main(void) {
   test_vgen_capacity();
   test_vgen_startup();
   test_vgen_scratch();
+  test_vgen_pack_refusal();
+  test_fd_record_refusal();
+  test_fd_record_growth();
+  test_vgen_tid_refusal();
+  test_vgen_rewrite_refusal();
   test_vgen_tree_refusal();
   test_split_forecast_refusal();
 #ifdef THVM_ATPFT_RULES

@@ -1521,6 +1521,18 @@ inferences as Vampire 5.0.1 does (`src/fol/vgen.c`):
   Vampire's rules would skip every paramodulation and a saturation would
   claim a model (`cnf_vgen_entry`, `tests/atp/data/saturation/self_overlap.p`).
 
+- Term ages. The registry assigns ids in construction order. Full pairs
+  of 64-bit structural hashes live in pages of 2048 entries in that
+  order. Each 32-bit index slot contains a one-based id and a fragment
+  of the second hash. A match still requires both full hashes. Only a
+  miss can trigger index growth. If allocation fails, existing ages
+  remain available and a new term sorts last until insertion succeeds.
+  A direct cache of 1024 recent keys checks the same full hash pairs.
+  Substitution and rewriting pass the computed ages to equality
+  normalization. Clause insertion registers the two sides left to
+  right once, including variables, before comparing their ages.
+  `fol/vgen-term-ages` checks collisions and stability across resizes.
+
 - Entry. Vampire forward-simplifies its input clauses off a stack, the
   last one first (`SaturationAlgorithm::init`, `newClausesToUnprocessed`),
   so before the first given an input goes when an input after it subsumes
@@ -1551,14 +1563,28 @@ inferences as Vampire 5.0.1 does (`src/fol/vgen.c`):
 - Term sharing. Applying a substitution reuses a constructor when
   all its arguments are unchanged. Each variable still receives its
   first-use number and every constructor registers its term age in
-  the original order. The queue holds a single handle for a subterm
-  allocated before the activation. These immutable cells survive
-  every rollback inside the activation. The queue drains and forgets
-  the boundary before the next collection. Temporary constructors
-  travel as a label and arity followed by packed arguments. A forward
+  the original order. The queue stores packed terms in blocks of
+  4096 32-bit words. Each temporary constructor uses one word for its
+  label and arity followed by its arguments. A variable uses one word.
+  A subterm allocated before the activation keeps its full two-word
+  handle. These immutable cells survive every rollback inside the
+  activation. Block growth keeps earlier offsets valid without copying
+  the whole batch. If a block allocation fails, packing restores the
+  offset of the clause being written. The queue drains and forgets
+  the boundary before the next collection. A forward
   rewrite can cite the original packed clause as a proof step when
   its literal count, signs and atoms still match the saved input.
-  A changed or unavailable input is packed again.
+  A changed or unavailable input is packed again. The proof record
+  keeps a unit's sign inline and a wider clause's signs in the same
+  blocks as its atoms. The original clause can then be released. To
+  recover a retained chain the engine follows the links once to size
+  the arrays and once to fill them from the end. It decodes the steps
+  oldest first, aborting the lane if it cannot restore every step.
+  `fol/vgen-packed-rewrite-chain` checks this on 80 mixed-width steps.
+  A clause normalized in one turn grows its proof arrays geometrically,
+  with no intermediate clause array for a single rewrite. Both paths
+  attach the complete history before making the conclusion available.
+  Failure to allocate or attach the history aborts that search.
 - When Discount unpacks a conclusion or its earlier proof
   steps, it reuses constructors with the same label, arity and children
   (`Indexing/TermSharing.cpp`). Each lane caches up to 65,536 handles.
@@ -1663,10 +1689,24 @@ inferences as Vampire 5.0.1 does (`src/fol/vgen.c`):
 - Partners. Binary resolution, the superposition subterm index and its
   left-side index are Vampire's substitution trees (`src/fol/vtree.c`,
   `Indexing/SubstitutionTree*`), so partners come back in Vampire's order.
+  During insertion only a stored key can change. Each node holds its
+  root cell directly. The walk carries the incoming term by cell id and
+  stores indices into the argument array only for positions below the
+  stored root. Cloning a shared cell can move the array. Repeatedly
+  inserting the same key consumes no more argument slots.
+  `fol/vtree-only-arguments-need-slots` also exercises a table full
+  of constants with no argument array.
   An intermediate node keeps its first three children inline. The fourth
   moves them to a sorted array. A leaf uses the same space for its
-  entry pointer and capacity. A recycled leaf can reuse its array until
-  its role changes. The recovery tests inject allocation failures both
+  entry pointer, capacity and count of removed entries. A large sorted
+  leaf marks a removed clause id vacant while retaining the search key.
+  It compacts in order once half its slots are vacant or it needs space
+  and can recover a quarter of the array. This avoids moving the same
+  tail for every clause retired by one backward demodulation. Both
+  retrieval modes skip vacant ids. `fol/vtree-retire-large-batches`
+  checks the order through removals, reinsertion and leaf reuse.
+  A recycled leaf can reuse its array until its role changes.
+  The recovery tests inject allocation failures both
   on the first insert and at the transition to sorted children.
   A single child needs no backtracking point. The visitor follows these
   edges in a loop and rolls back their bindings together at the enclosing
@@ -1675,6 +1715,13 @@ inferences as Vampire 5.0.1 does (`src/fol/vgen.c`):
   precede the functions, so after trying the matching function only that
   prefix remains. `fol/vtree-instance-paths` checks both retrieval modes
   against a grid of terms, including a repeated variable and removals.
+  Backward demodulation, resolution and superposition poll the deadline
+  while consuming partners. The same check applies when processing
+  their pending conclusions. A single given can rewrite thousands of
+  passive clauses, so the next given can be too late to stop. If the
+  deadline fires the lane aborts and releases its pending conclusions.
+  `fol/bdem-deadline-inside-partner-scan` checks the substitution tree,
+  ordinary index and linear scan paths.
   Keys and conclusions take any number of arguments. A key deeper than
   the trees take, and a conclusion deeper than the substitution walker
   follows, leave inferences out, and each one counts in `g_fol_loss.total`, so

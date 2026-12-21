@@ -2440,11 +2440,11 @@ static int fof_u64_cmp(const void *a, const void *b) {
 }
 
 // Sort by membership tier, primary precedence, then symbol label.
-static void fof_symbol_precedence(FolClause **clauses, const u8 *goals, int count,
-                                  const FofInput *input, long precedence, long boost,
-                                  u32 *ranks, u32 n_labels) {
+static void fof_symbol_precedence_seeded(FolClause **clauses, const u8 *goals, int count,
+                                         const FofInput *input, long precedence, long boost,
+                                         u32 *ranks, u32 n_labels, u32 shuffle) {
   const u32 label_mask = (1u << 24) - 1u;
-  if ((precedence == FOF_SP_OCCURRENCE &&
+  if ((!shuffle && precedence == FOF_SP_OCCURRENCE &&
        (boost == FOF_SPB_NONE || boost == FOF_SPB_INTRO || boost == FOF_SPB_NON_INTRO)) ||
       n_labels == 0u || n_labels > label_mask) {
     return;
@@ -2515,6 +2515,11 @@ static void fof_symbol_precedence(FolClause **clauses, const u8 *goals, int coun
   }
   ranks[start] = n_labels;
   qsort(keys, nruns, sizeof(*keys), fof_u64_cmp);
+  // Vampire randomizes the initial permutation before sorting
+  // (Kernel/Ordering.cpp:740-780). Permute only occupied ranks within
+  // each equal key, even when a gap separates two runs of that key.
+  u32 *ties = shuffle ? (u32 *)malloc((size_t)n_labels * sizeof(*ties)) : NULL;
+  u32 tied = 0u;
   u32 rank = 0u;
   for (u32 i = 0; i < nruns; i++) {
     u32 first = keys[i] & label_mask;
@@ -2522,9 +2527,31 @@ static void fof_symbol_precedence(FolClause **clauses, const u8 *goals, int coun
     for (u32 j = first; j < end; j++) {
       ranks[j] = rank++;
     }
+    if (ties != NULL) {
+      for (u32 j = fof_census_next(&c, first); j < end; j = fof_census_next(&c, j + 1u)) {
+        ties[tied++] = j;
+      }
+      if (i + 1u == nruns || (keys[i + 1u] >> 24) != (keys[i] >> 24)) {
+        for (u32 n = tied; n > 1u; n--) {
+          u32 j = ties[cnf_shuffle_pick(&shuffle, n)];
+          u32 k = ties[n - 1u];
+          u32 t = ranks[k];
+          ranks[k] = ranks[j];
+          ranks[j] = t;
+        }
+        tied = 0u;
+      }
+    }
   }
+  free(ties);
   fof_census_free(&c);
   free(keys);
+}
+
+static void fof_symbol_precedence(FolClause **clauses, const u8 *goals, int count,
+                                  const FofInput *input, long precedence, long boost,
+                                  u32 *ranks, u32 n_labels) {
+  fof_symbol_precedence_seeded(clauses, goals, count, input, precedence, boost, ranks, n_labels, 0u);
 }
 
 enum {
@@ -2773,6 +2800,7 @@ typedef struct {
   u8     add;         // 1 Vampire add=on: delete deactivated component children
   u8     vq;          // 1 Vampire's passive container and literal ordering (cnf_set_vq mode 1)
   u8     ep;          // Vampire's equality proxy: 0 off, 1 R, 2 RS, 3 RST, 4 RSTC
+  u32    shuffle;     // repeat seed, zero for the first pass
   u8     vorder;      // 1 Vampire's passive container and generation order (fof_lane_vampire_order)
   u8     vgen, vgen_explicit;
   u8     hyp_assume;  // 1 hypothesis records are assumptions, no goal clauses (as THVM_FOL_HYP_GOAL=0)
@@ -3979,6 +4007,9 @@ static void fof_lane_vampire_order(CnfState *s, const FofPpCfg *cfg) {
   } else if (cfg->vorder && getenv("THVM_FOL_VGEN") == NULL) {
     cnf_set_vgen(s, 1u);
   }
+  if (s->vgen != NULL) {
+    s->vgen->shuffle = cfg->shuffle;
+  }
   if (cfg->prc && s->vgen != NULL && getenv("THVM_FOL_PRC") == NULL) {
     s->vgen->prc = 1u;
   }
@@ -4408,7 +4439,8 @@ static int fof_clausal_prepass_body(FolClause **cls, const u8 *ccnj, int ncl,
         }
       }
     }
-    fof_symbol_precedence(cls, ccnj, ncl, input, cfg->sp, cfg->spb, kbo_p, n_labels);
+    fof_symbol_precedence_seeded(cls, ccnj, ncl, input, cfg->sp, cfg->spb, kbo_p, n_labels,
+                                 cfg->shuffle);
     if (n_tgt > 0u && cfg->tgt == 1u && !fof_intro_boost(cfg->sp, cfg->spb)) {
       for (u32 i = 0; i < n_labels; i++) {
         kbo_p[i] += n_tgt;
@@ -4588,7 +4620,9 @@ static int fof_clausal_prepass_body(FolClause **cls, const u8 *ccnj, int ncl,
     unfold_on = 1;
   }
 #endif
-  u32 *entry_ids = (vm != NULL && vm->v != NULL && ncl > 0) ? (u32 *)malloc(sizeof(u32) * (size_t)ncl) : NULL;
+  u8 vorder = vm != NULL && vm->v != NULL;
+  u32 *entry_ids = (vorder || cfg->shuffle) && ncl > 0
+                     ? (u32 *)malloc(sizeof(u32) * (size_t)ncl) : NULL;
   for (int i = 0; entry_ids != NULL && i < ncl; i++) {
     entry_ids[i] = ~0u;
   }
@@ -4733,8 +4767,11 @@ static int fof_clausal_prepass_body(FolClause **cls, const u8 *ccnj, int ncl,
     if (vm != NULL && cid >= 0 && vm->v->u[i].rule == VPP_RULE_TGT_DEF) {
       cnf_fdi_definition(s, (u32)cid);
     }
-    if (entry_ids != NULL && cid >= 0 && vm->v->u[i].ent < (u32)ncl) {
-      entry_ids[vm->v->u[i].ent] = (u32)cid;
+    if (entry_ids != NULL && cid >= 0) {
+      u32 pos = vorder ? vm->v->u[i].ent : (u32)i;
+      if (pos < (u32)ncl) {
+        entry_ids[pos] = (u32)cid;
+      }
     }
     cnf_set_input_age(s, 0u);
     cnf_set_queue_sine(s, UINT8_MAX);
@@ -4790,6 +4827,15 @@ static int fof_clausal_prepass_body(FolClause **cls, const u8 *ccnj, int ncl,
     for (int i = 0; i < ncl; i++) {
       if (entry_ids[i] != ~0u) {
         entry_ids[n_entry++] = entry_ids[i];
+      }
+    }
+    if (!vorder && cfg->shuffle) {
+      u32 state = cfg->shuffle;
+      for (u32 n = n_entry; n > 1u; n--) {
+        u32 j = cnf_shuffle_pick(&state, n);
+        u32 t = entry_ids[j];
+        entry_ids[j] = entry_ids[n - 1u];
+        entry_ids[n - 1u] = t;
       }
     }
     cnf_set_entry_order(s, entry_ids, n_entry);
@@ -5138,7 +5184,16 @@ static int fof_clausal_prepass_marked(FolClause **cls, const u8 *ccnj, int ncl,
   } else {
     ok = vpp_build(&v, cls, ccnj, cand, keep != NULL ? keep : sine_keep, ncl, &hooks);
   }
+  // For a cached selection start from the selected units. The cache
+  // itself and the source clauses are shared by all runs of this worker.
+  u32 state = cfg->shuffle;
+  if (ok && state) {
+    vpp_shuffle(&v, &state);
+  }
   ok = ok && vpp_run(&v, &vc);
+  if (ok && state) {
+    vpp_shuffle(&v, &state);
+  }
   free(cand);
   free(keep);
   FolClause **vcls = ok ? (FolClause **)malloc(sizeof(FolClause *) * (v.n + 1u)) : NULL;

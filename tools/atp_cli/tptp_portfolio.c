@@ -16,6 +16,7 @@ typedef struct {
   double             sec;
   const FofPpCfg    *cfg;
   const TptpUeqLane *lane;
+  u32                shuffle;
 } TptpSlice;
 
 typedef struct {
@@ -31,7 +32,7 @@ static int          g_tptp_slices_max = 0;
 
 static void tptp_slice_add(const char *name, double sec, const FofPpCfg *cfg, const TptpUeqLane *lane) {
   if (g_tptp_nslices < g_tptp_slices_max) {
-    g_tptp_slices[g_tptp_nslices++] = (TptpSlice){name, sec, cfg, lane};
+    g_tptp_slices[g_tptp_nslices++] = (TptpSlice){name, sec, cfg, lane, 0u};
   }
 }
 
@@ -2685,6 +2686,7 @@ static const char *tptp_solve(const char *text, double deadline, TptpSolveOption
       if (now >= deadline || embedded_abort_requested()) {
         break;
       }
+      u32 shuffle = 0u;
       UeqStep picked;
       const UeqStep *step;
       double cap;
@@ -2694,6 +2696,7 @@ static const char *tptp_solve(const char *text, double deadline, TptpSolveOption
           break;
         }
         picked = (UeqStep){slice->lane, slice->cfg, 0.0, slice->lane || slice->cfg ? UEQ_MAIN : UEQ_FMB};
+        shuffle = slice->shuffle;
         step = &picked;
       } else {
         step = &UEQ_STEPS[i];
@@ -2760,6 +2763,7 @@ static const char *tptp_solve(const char *text, double deadline, TptpSolveOption
       const char *st;
       if (step->cfg != NULL) {
         FofPpCfg cfg = *step->cfg;
+        cfg.shuffle = shuffle;
         // A unit input cannot reload. Later selections use the same
         // clause list even after another strategy tried all the units.
         if (large_sine || (step->kind == UEQ_SINE && g_tptp_load.unit_input)) {
@@ -2768,7 +2772,9 @@ static const char *tptp_solve(const char *text, double deadline, TptpSolveOption
         int got = tptp_run_cfg(clauses, goals, count, &cfg, slice_end, deadline, options, heap_base);
         st = got != 0 ? tptp_status_from_r(got) : "GaveUp";
       } else {
-        st = tptp_ueq_run_lane(1, clauses, goals, count, slice_end, step->lane);
+        TptpUeqLane lane = *step->lane;
+        lane.shuffle = shuffle;
+        st = tptp_ueq_run_lane(1, clauses, goals, count, slice_end, &lane);
       }
       if (getenv("THVM_ATP_VERBOSE") != NULL) {
         fprintf(stderr, "TPTP: ueq lane %s %s %.2fs\n", step_name, st, cli_wall_now() - now);

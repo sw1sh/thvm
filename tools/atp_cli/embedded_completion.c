@@ -31,6 +31,7 @@ typedef struct {
   const char *sym_prec;
   const char *kws;
   u32 steps;
+  u32 shuffle;
   u32 cp_weight_mode;
   u32 awr_age;
   u32 awr_wt;
@@ -255,6 +256,20 @@ static void tptp_ueq_apply_wm(AtpState *s, const PrProblem *pr) {
   }
   if (mc_lab != 0u) {
     thvm_atp_set_min_const_label(s, mc_lab);
+  }
+}
+
+static void tptp_ueq_order(u32 *order, u32 count, u32 seed) {
+  for (u32 i = 0u; i < count; i++) {
+    order[i] = i;
+  }
+  if (seed) {
+    for (u32 i = count; i > 1u; i--) {
+      u32 j = cnf_shuffle_pick(&seed, i);
+      u32 tmp = order[j];
+      order[j] = order[i - 1u];
+      order[i - 1u] = tmp;
+    }
   }
 }
 
@@ -549,7 +564,10 @@ static const char *tptp_ueq_run_lane_inner(int pure_ueq, FolClause **clauses,
   for (u32 i = 0; i < PR_MAX_SYMS; i++) {
     pr->sym_def_trace[i] = ATP_TRACE_NONE;
   }
-  for (u32 i = 0; i < pr->n_eqns; i++) {
+  u32 order[PR_MAX_EQNS];
+  tptp_ueq_order(order, pr->n_eqns, lane->shuffle);
+  for (u32 k = 0; k < pr->n_eqns; k++) {
+    u32 i = order[k];
     cli_fe_check("completion axiom intake");
     u32 nt0 = state->n_trace;
     thvm_atp_add_equation(state, pr->eq_l[i], pr->eq_r[i]);

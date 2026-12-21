@@ -70,7 +70,10 @@ static const TptpSlice *tptp_pool_take(void *arg, double *limit) {
   }
   u32 ticket = atomic_fetch_add_explicit(pool->next, 1u, memory_order_relaxed);
   u32 cycle = ticket / pool->count;
-  const TptpSlice *slice = &pool->list[ticket % pool->count];
+  TptpSlice *slice = &pool->list[ticket % pool->count];
+  // The list is private after fork. Derive a repeat's seed from its
+  // ticket so the order does not depend on which worker got it.
+  slice->shuffle = cycle && (slice->cfg || slice->lane) ? (ticket + 1u) * 0x9e3779b9u : 0u;
   *limit = pool->end - now;
   if (slice->sec > 0.0 && cycle < 32u) {
     *limit = fmin(*limit, ldexp(slice->sec, (int)cycle));
@@ -78,8 +81,8 @@ static const TptpSlice *tptp_pool_take(void *arg, double *limit) {
   pool->ticket = ticket;
   g_lemma_producer = ticket + 1u;
   if (g_tptp_trace) {
-    fprintf(stderr, "cores slice %-20s %7.3f limit %.3f lane %u\n",
-            slice->name, now - pool->start, *limit, g_lemma_producer);
+    fprintf(stderr, "cores slice %-20s %7.3f limit %.3f lane %u shuffle %u\n",
+            slice->name, now - pool->start, *limit, g_lemma_producer, slice->shuffle);
   }
   return slice;
 }
