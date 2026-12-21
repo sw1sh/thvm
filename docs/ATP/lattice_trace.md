@@ -31,6 +31,21 @@ backward pass marks every referenced row. A forward pass then prints
 the marked rows in dependency order, assigning consecutive names and
 emitting input clauses on demand.
 
+With [proof shortening](shortening.md#during-proof-output) enabled,
+the writer indexes the marked positive equations by both endpoints.
+It can redirect a reversed equation to its earlier copy. For a target
+`f(c) = d` it can also use an earlier `f(a) = d` and `a = c` in a
+single rewrite. It follows the one differing argument until it finds
+a rule for the changed subterm. Two differing arguments prevent descent.
+
+Both citations must already belong to the proof and precede the target.
+The backward traversal prefers cheaper parents and charges zero for a
+parent another retained step already requires. A final traversal drops
+unused rows. The search stops after 65,536 candidate visits or 3 ms,
+whichever comes first, and uses at most a tenth of the time remaining
+after reserving 2 ms for output. When no time is available the writer
+uses the original trace.
+
 The recorder enforces the same step and deadline bounds as direct
 output and has space for 32,768 saved terms. If a limit is reached,
 the lane discards the incomplete certificate. [The regression

@@ -86,8 +86,8 @@ static void det_ref(FILE *fp, int p) {
 static int det_emit(DetState *s, Term eq, int negative, int p, int q) {
   if (!eq || !p || s->stop || s->steps >= DET_STEPS ||
       (!(s->steps & 31u) && (det_late(s) || ftell(s->fp) > (24 << 20))) ||
-      (p < 0 && !prov_emit_cnf(s->fp, -p - 1)) ||
-      (q < 0 && !prov_emit_cnf(s->fp, -q - 1))) {
+      (p < 0 && !prov_emit_input(s->fp, -p - 1)) ||
+      (q < 0 && !prov_emit_input(s->fp, -q - 1))) {
     s->stop = 1;
     return 0;
   }

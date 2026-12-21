@@ -219,6 +219,30 @@ static void prov_rec_names(int rec, char *const *names, int nv) {
   for (int i = 0; i < nv; i++) r->vnames[i] = (names[i] != NULL) ? strdup(names[i]) : NULL;
 }
 
+// Compare the parsed input before its handles expire. A CNF unit has
+// already been universally closed by the reader.
+static u8 prov_original_unit(int rec, const FolClause *clause) {
+  if (rec < 0 || rec >= g_prov_nrec || clause == NULL || clause->n_lits != 1u ||
+      g_prov_lift != NULL || g_te_native_neq != 0) {
+    return 0u;
+  }
+  const ProvRec *r = &g_prov_rec[rec];
+  if (!r->src_cnf || r->is_conj || r->pd_on || r->pd_parent || r->nm_sym || r->nm_ndef ||
+      r->sk0 != r->skn || r->ts0 != r->tsn || r->name == NULL || !r->name[0] ||
+      r->role == NULL || r->text == NULL || prov_intro_at(r->name, r->input) != NULL) {
+    return 0u;
+  }
+  Term f = r->t_orig;
+  while (term_tag(f) == TAG_CTR && term_ext(f) == FOL_LAB_ALL && term_ctr_n(f) == 2u) {
+    f = term_ctr_at(f, 1u);
+  }
+  u8 neg = term_tag(f) == TAG_CTR && term_ext(f) == FOL_LAB_NOT && term_ctr_n(f) == 1u;
+  if (neg) {
+    f = term_ctr_at(f, 0u);
+  }
+  return fol_atom_is_eq(f) && cnf_la_variant((FolLit){f, neg}, clause->lits[0]);
+}
+
 // Pass-B serialization: fresh symbol names are final, stage terms
 // still live.  Fills the per-record formula texts and the per-clause
 // CNF texts (g_prov_cnf parallels the load-time cls[] array).
@@ -229,6 +253,7 @@ static void prov_serialize_all(FolClause **cls, const int *cls_rec, int ncl,
   g_prov_cnf = (ProvCnf *)calloc((size_t)(ncl + 1), sizeof(ProvCnf));
   if (g_prov_cnf == NULL) { g_prov_on = 0; return; }
   g_prov_ncnf = ncl;
+  int shorten = cli_shorten_proof();
   for (int c = 0; c < ncl; c++) {
     g_prov_cnf[c].rec = (cls_rec != NULL) ? cls_rec[c] : -1;
     g_prov_cnf[c].text = prov_clause_text(cls[c]);
@@ -237,6 +262,8 @@ static void prov_serialize_all(FolClause **cls, const int *cls_rec, int ncl,
       if (g_prov_cnf[c].pre == NULL) {
         g_prov_cnf[c].text = NULL;
       }
+    } else if (shorten) {
+      g_prov_cnf[c].original_unit = prov_original_unit(g_prov_cnf[c].rec, cls[c]);
     }
   }
   for (int r = 0; r < g_prov_nrec; r++) {
@@ -504,6 +531,22 @@ static int prov_emit_cnf(FILE *fp, int k) {
   if (c->pre != NULL) {
     fprintf(fp, "cnf(c%d, plain, %s, inference(equality_resolution_with_deletion, "
                 "[status(thm)], [c%d_pre])).\n", k, c->text, k);
+  }
+  return 1;
+}
+
+// Encodings still need their explicit transformation parents. Only direct
+// uses of the clause can refer to an unchanged input under its c<k> name.
+static int prov_emit_input(FILE *fp, int k) {
+  if (g_prov_cnf == NULL || k < 0 || k >= g_prov_ncnf || !g_prov_cnf[k].original_unit) {
+    return prov_emit_cnf(fp, k);
+  }
+  ProvCnf *c = &g_prov_cnf[k];
+  if (!c->emitted) {
+    const ProvRec *r = &g_prov_rec[c->rec];
+    fprintf(fp, "cnf(c%d, %s, %s, file('%s', %s)).\n", k, r->role, r->text,
+            g_cli_probpath, r->name);
+    c->emitted = 1;
   }
   return 1;
 }
@@ -1058,7 +1101,7 @@ static int prepass_emit_vpp_src(FILE *out, int k) {
     return 1;
   }
   g_fof_vpp_prf.src_done[k] = 1u;
-  if (prov_emit_cnf(out, k)) {
+  if (prov_emit_input(out, k)) {
     return 1;
   }
   if (g_ep_lab != 0u) {
@@ -1245,7 +1288,7 @@ static int prepass_emit_c(FILE *out, CnfState *s, u32 id, u8 *done,
       free(txt);
       return 1;
     }
-    if (k >= 0 && prov_emit_cnf(out, k)) return 1;
+    if (k >= 0 && prov_emit_input(out, k)) return 1;
     if (k == -1 && g_fof_vpp_prf.v != NULL && (int)id < g_fof_vpp_prf.cap &&
         g_fof_vpp_prf.id2unit[id] >= 0) {
       return prepass_emit_vpp(out, s, id, 0u);

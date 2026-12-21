@@ -646,8 +646,8 @@ static int lo_emit(LoState *s, LoInference r) {
   int p = r.p, q = r.q;
   if (!p || s->stop || s->steps == LO_STEPS ||
       (!(s->steps & 31u) && (lo_late(s) || ftell(s->fp) > (8 << 20))) ||
-      (p < 0 && !prov_emit_cnf(s->fp, -p - 1)) ||
-      (q < 0 && !prov_emit_cnf(s->fp, -q - 1))) {
+      (p < 0 && !prov_emit_input(s->fp, -p - 1)) ||
+      (q < 0 && !prov_emit_input(s->fp, -q - 1))) {
     s->stop = 1;
     return 0;
   }

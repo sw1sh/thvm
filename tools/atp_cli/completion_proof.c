@@ -6,6 +6,7 @@ typedef struct {
   int fof;
   int resolve_deep;
   int require_sources;
+  int shorten;
   int (*abort_requested)(void);
 } CompletionProofOptions;
 
@@ -655,26 +656,30 @@ static u32 cli_bridge_rescue(AtpState *s, Term tl, Term tr, u32 below,
   return ATP_TRACE_NONE;
 }
 
-static void cli_emit_trace(FILE *fp, AtpState *s, const PrProblem *pr,
-                           u32 ti, u8 *printed);
+static u32 cli_emit_trace(FILE *fp, AtpState *s, const PrProblem *pr,
+                          u32 ti, u8 *printed);
 
 // Treatment chain of record ti (the search recorded none): replay it
 // (thvm_atp_rederive), print the cited equations' derivations, then one
-// rw record per rewrite, t<ti>n<k>.  On success `last` names the final
-// record, which the entry's own record cites.  The chain buffer is per
-// call: the cited derivations recurse through here.
+// rw record per rewrite. In a shortened chain the entry itself performs
+// the last rewrite, except when it may still need a substitution (FVI).
 #define CLI_RD_MAX 512u
 static int cli_emit_rederived(FILE *fp, AtpState *s, const PrProblem *pr,
-                              u32 ti, u8 *printed, char *last, size_t cap) {
+                              u32 ti, u8 *printed, u32 parent, char *last, size_t cap,
+                              u32 *last_rule) {
   AtpRederiveStep *rd =
       (AtpRederiveStep *)malloc(CLI_RD_MAX * sizeof(AtpRederiveStep));
   if (rd == NULL) return 0;
   u32 n = thvm_atp_rederive(s, ti, rd, CLI_RD_MAX);
   if (n == 0u) { free(rd); return 0; }
-  for (u32 k = 0; k < n; k++) cli_emit_trace(fp, s, pr, rd[k].eq, printed);
-  Term e = s->trace[ti];
+  for (u32 k = 0; k < n; k++) {
+    rd[k].eq = cli_emit_trace(fp, s, pr, rd[k].eq, printed);
+  }
+  if (g_completion_proof.shorten && term_ext(s->trace[ti]) != TRACE_FVI) {
+    *last_rule = rd[--n].eq;
+  }
   char prev[32];
-  snprintf(prev, sizeof prev, "t%u", (u32)term_val(term_ctr_at(e, 0)));
+  snprintf(prev, sizeof prev, "t%u", parent);
   for (u32 k = 0; k < n; k++) {
     fprintf(fp, "cnf(t%un%u, plain, ", ti, k);
     cli_print_term(fp, pr, rd[k].l);
@@ -813,7 +818,7 @@ static int cli_fold_chain(FILE *fp, AtpState *s, const PrProblem *pr,
     st[j] = swap;
   }
   for (u32 k = 0; k < *nst; k++) {
-    cli_emit_trace(fp, s, pr, st[k].def, printed);
+    st[k].def = cli_emit_trace(fp, s, pr, st[k].def, printed);
   }
   *rl = cl;
   *rr = cr;
@@ -869,8 +874,9 @@ static void completion_emit_trace_record(FILE *fp, AtpState *s, const PrProblem 
     snprintf(nm, sizeof nm, "t%u", ti);
     cli_unjustified(nm, "(no stored equation)");
   }
-  cli_emit_trace(fp, s, pr, pa, printed);
-  cli_emit_trace(fp, s, pr, pb, printed);
+  u32 cite_a = cli_emit_trace(fp, s, pr, pa, printed);
+  u32 cite_b = cli_emit_trace(fp, s, pr, pb, printed);
+  u32 last_rule = ATP_TRACE_NONE;
   // Treatment-compression bridge (see cli_bridge_one): an orient
   // record whose pair is NOT its parent's (modulo orientation and
   // renaming) was normalized during treatment; interpose the found
@@ -889,40 +895,47 @@ static void completion_emit_trace_record(FILE *fp, AtpState *s, const PrProblem 
     derived = 0u;
     if (pa != ATP_TRACE_NONE && pa < s->n_trace && pb == ATP_TRACE_NONE &&
         cli_tp_cached(s, pa, &ppl, &ppr)) {
-      if (cli_pair_eq_mod(ppl, ppr, lhs, rhs) ||
-          (reason == TRACE_FVI && cli_pair_instance(ppl, ppr, lhs, rhs))) {
+      if (cli_pair_eq_mod(ppl, ppr, lhs, rhs)) {
+        if (g_completion_proof.shorten && pa < ti) {
+          printed[ti] = 2u;
+          return;
+        }
         derived = 1u;
-      } else if (cli_emit_rederived(fp, s, pr, ti, printed, pa_name,
-                                    sizeof pa_name)) {
-        // Treatment chain re-derived by replay: pa_name is its last record.
+      } else if (reason == TRACE_FVI && cli_pair_instance(ppl, ppr, lhs, rhs)) {
+        derived = 1u;
+      } else if (cli_emit_rederived(fp, s, pr, ti, printed, cite_a, pa_name,
+                                    sizeof pa_name, &last_rule)) {
         derived = 1u;
       } else if (reason != TRACE_FVI) {
         CliBridgeStep br[2];
         u32 nbr = cli_bridge_search(s, ppl, ppr, lhs, rhs, ti, br);
-        u32 cite = pa;
+        u32 cite = cite_a;
         if (nbr == 0u) {
           // No path from the recorded parent: parent rescue (mislabel /
           // deeper treatment); an earlier entry reaching the pair in
           // <= 1 verified step replaces the citation.
           u32 rp = cli_bridge_rescue(s, lhs, rhs, ti, br, &nbr);
           if (rp != ATP_TRACE_NONE) {
-            cite = rp;
+            cite = cli_emit_trace(fp, s, pr, rp, printed);
             derived = 1u;
-            cli_emit_trace(fp, s, pr, rp, printed);
-            if (nbr == 0u) snprintf(pa_name, sizeof pa_name, "t%u", rp);
+            if (nbr == 0u) snprintf(pa_name, sizeof pa_name, "t%u", cite);
           }
         }
         if (nbr > 0u) {
           derived = 1u;
           snprintf(pa_name, sizeof pa_name, "t%u", cite);
           for (u32 k = 0; k < nbr; k++) {
-            cli_emit_trace(fp, s, pr, br[k].eq, printed);
+            u32 rule = cli_emit_trace(fp, s, pr, br[k].eq, printed);
+            if (g_completion_proof.shorten && k + 1u == nbr) {
+              last_rule = rule;
+              break;
+            }
             fprintf(fp, "cnf(t%ub%u, plain, ", ti, k);
             cli_print_term(fp, pr, br[k].l);
             fputs(" = ", fp);
             cli_print_term(fp, pr, br[k].r);
             fprintf(fp, ", inference(rw, [status(thm)], [%s, t%u])).\n",
-                    pa_name, br[k].eq);
+                    pa_name, rule);
             snprintf(pa_name, sizeof pa_name, "t%ub%u", ti, k);
           }
         }
@@ -1040,43 +1053,45 @@ static void completion_emit_trace_record(FILE *fp, AtpState *s, const PrProblem 
       fprintf(fp, ", file('%s')).\n", g_completion_proof.path);
   } else {
     const char *rule =
+        (last_rule != ATP_TRACE_NONE) ? "rw" :
         (reason == TRACE_CP)      ? "cp" :
         (reason == TRACE_ORIENT)  ? "orient" :
         (reason == TRACE_SIMPLIFY)? "rw" : "step";
     fprintf(fp, ", inference(%s, [status(thm)], [", rule);
     int firstp = 1;
     if (pa_name[0] != '\0') { fprintf(fp, "%s", pa_name); firstp = 0; }
-    else if (pa != ATP_TRACE_NONE && pa < s->n_trace) { fprintf(fp, "t%u", pa); firstp = 0; }
-    if (pb != ATP_TRACE_NONE && pb < s->n_trace) { fprintf(fp, "%st%u", firstp ? "" : ", ", pb); }
+    else if (cite_a < s->n_trace) { fprintf(fp, "t%u", cite_a); firstp = 0; }
+    if (last_rule != ATP_TRACE_NONE) {
+      cite_b = last_rule;
+    }
+    if (cite_b < s->n_trace) { fprintf(fp, "%st%u", firstp ? "" : ", ", cite_b); }
     fputs("])).\n", fp);
   }
 }
 
-// Resolve a chain step's rule citation by REPLAY: the recorded index is
-// wrong for unorientable-equation steps (the FT normalize hands the
-// proofsteps fill an ESET-internal index, which the emitter would map
-// through RULE slots -- the LAT171-1 mislabeled-citation bug).  Try the
-// recorded slot first, then scan every slot for the equation that
-// actually reproduces before -> after in one application (either
-// direction, any position).  Returns the resolved slot or n_rules.
-// Returns the resolved TRACE id (dead rules live only in the trace --
-// an interreduced-away equation is absent from the final slots but its
-// derivation record remains), or ATP_TRACE_NONE.
-static void cli_emit_trace(FILE *fp, AtpState *s, const PrProblem *pr,
-                           u32 ti, u8 *printed) {
-  if (ti == ATP_TRACE_NONE || ti >= s->n_trace || printed[ti]) {
-    return;
+// Keep the original trace indices for replay. Only output citations follow
+// aliases, marked 2 in the visitation bitmap and always pointing backwards.
+static u32 cli_emit_trace(FILE *fp, AtpState *s, const PrProblem *pr,
+                          u32 ti, u8 *printed) {
+  if (ti >= s->n_trace) {
+    return ti;
   }
-  if (g_completion_proof.abort_requested != NULL &&
-      (g_completion_trace_depth >= 512u || cli_emit_late())) {
-    char name[32];
-    snprintf(name, sizeof name, "t%u", ti);
-    cli_unjustified(name, "(proof traversal limit)");
-    return;
+  if (!printed[ti]) {
+    if (g_completion_proof.abort_requested != NULL &&
+        (g_completion_trace_depth >= 512u || cli_emit_late())) {
+      char name[32];
+      snprintf(name, sizeof name, "t%u", ti);
+      cli_unjustified(name, "(proof traversal limit)");
+      return ti;
+    }
+    g_completion_trace_depth++;
+    completion_emit_trace_record(fp, s, pr, ti, printed);
+    g_completion_trace_depth--;
   }
-  g_completion_trace_depth++;
-  completion_emit_trace_record(fp, s, pr, ti, printed);
-  g_completion_trace_depth--;
+  while (printed[ti] == 2u) {
+    ti = (u32)term_val(term_ctr_at(s->trace[ti], 0));
+  }
+  return ti;
 }
 
 static u8 cli_trace_pair(AtpState *s, u32 ti, Term *l, Term *r) {
@@ -1147,6 +1162,8 @@ static u8 cli_tp_cached(AtpState *s, u32 ti, Term *l, Term *r) {
   return 1;
 }
 
+// Resolve by replay. An unorientable equation's recorded index can name an
+// equation-set slot instead of a rule slot. Dead rules remain in the trace.
 static u32 cli_resolve_step_trace(AtpState *s, const AtpProofStep *st) {
   if (st->before == 0 || st->after == 0) return ATP_TRACE_NONE;
   // Recorded slot first (correct for oriented-rule steps).  A lazy
@@ -1305,10 +1322,8 @@ static void cli_emit_goal_chain(FILE *fp, AtpState *s, const PrProblem *pr,
         if (midpoint[k] == 0 && gc_count() == _gc) thvm_atp_heap_reset(_hp);
       }
     }
-    if (resolved[k] != ATP_TRACE_NONE)
-      cli_emit_trace(fp, s, pr, resolved[k], printed);
-    if (resolved2[k] != ATP_TRACE_NONE)
-      cli_emit_trace(fp, s, pr, resolved2[k], printed);
+    resolved[k] = cli_emit_trace(fp, s, pr, resolved[k], printed);
+    resolved2[k] = cli_emit_trace(fp, s, pr, resolved2[k], printed);
   }
   // FOF-path goal: cite the encoding lineage of the negative unit
   // (direct goals cite their CNF record; the funnel goal cites every
@@ -1530,8 +1545,9 @@ static int cli_emit_narrow_proof(FILE *fp, AtpState *s,
   if (!kbo_eq(cur_l, cur_r)) { free(recs); return 0; }
   // Emit: cited trace derivations first, then the goal chain.
   for (u32 k = 0; k < nrs; k++) {
-    if (recs[k].is_rw && recs[k].trace != ATP_TRACE_NONE)
-      cli_emit_trace(fp, s, pr, recs[k].trace, printed);
+    if (recs[k].is_rw && recs[k].trace != ATP_TRACE_NONE) {
+      recs[k].trace = cli_emit_trace(fp, s, pr, recs[k].trace, printed);
+    }
   }
   cli_emit_goal_leaf(fp, s, pr, gl, gr, goal_id, printed);
   char prev[32];

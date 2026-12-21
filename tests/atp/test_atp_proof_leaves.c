@@ -584,6 +584,39 @@ static int write_problem(char *tmp, const char *text) {
   return 1;
 }
 
+static void test_original_unit(void) {
+  const char *name = "original unit equality";
+  char tmp[] = "/tmp/test_atp_original_unit_XXXXXX";
+  if (!write_problem(tmp, "cnf(identity,axiom,f(X,X) = X).\n"
+                          "cnf(goal,negated_conjecture,f(a,a) != a).\n")) {
+    check(0, name, "mkstemp failed");
+    return;
+  }
+  static const char *const flags[] = {"--schedule", "--cores=1"};
+  const char *key = "THVM_ATP_PROOF_SHORTEN";
+  char *saved = getenv(key) ? strdup(getenv(key)) : NULL;
+  unsetenv(key);
+  run_proof(tmp, 10, flags, 2, NULL);
+  check(strstr(g_out, "inference(cnf_transformation,") != NULL,
+        name, "default output retains the conversion chain");
+  setenv(key, "1", 1);
+  run_proof(tmp, 10, flags, 2, NULL);
+  if (saved != NULL) {
+    setenv(key, saved, 1);
+    free(saved);
+  } else {
+    unsetenv(key);
+  }
+  check(strstr(g_out, "SZS status Unsatisfiable") != NULL &&
+            strstr(g_out, ", identity)).") != NULL && strstr(g_out, ", goal)).") != NULL &&
+            strstr(g_out, "negated_conjecture,") != NULL &&
+            strstr(g_out, "inference(cnf_transformation,") == NULL &&
+            strstr(g_out, "inference(nnf_transformation,") == NULL,
+        name, "cite an unchanged equation and disequation directly by name");
+  check_proof_verified(name);
+  unlink(tmp);
+}
+
 static void test_equality_proxy(void) {
   const char *name = "equality proxy RST";
   char tmp[] = "/tmp/test_atp_ep_XXXXXX";
@@ -1183,6 +1216,14 @@ static void test_completion_writer(void) {
   char *first = NULL, *rejected = NULL, *again = NULL;
   check(write_completion(state, &pr, options, &first) && strstr(first, "$false") != NULL,
         name, "write a refutation to the caller's stream");
+  options.shorten = 1;
+  char *shorter = NULL;
+  check(write_completion(state, &pr, options, &shorter) &&
+            strstr(shorter, "inference(orient,") == NULL &&
+            strstr(shorter, "inference(rw,") != NULL &&
+            strstr(shorter, "contradiction_0, plain, $false") != NULL,
+        name, "shorten the packed trace and retain the closing rewrites");
+  free(shorter);
   options.require_sources = 1;
   check(!write_completion(state, &pr, options, &rejected) && g_cli_n_unjust > 0u,
         name, "reject an encoded proof with missing provenance");
@@ -1193,11 +1234,99 @@ static void test_completion_writer(void) {
   check(!write_completion(state, &pr, options, &rejected), name, "honor cancellation");
   free(rejected);
   options.abort_requested = NULL;
+  options.shorten = 0;
   check(write_completion(state, &pr, options, &again) && first != NULL && strcmp(first, again) == 0,
         name, "repeat the proof after refusal and cancellation");
   free(again);
   free(first);
   thvm_atp_free(state);
+}
+
+static void test_completion_citations(void) {
+  const char *name = "short completion citations";
+  const char *text = "SIGNATURE     a: -> ANY\n"
+                     "              f: ANY -> ANY\n"
+                     "ORDERING      KBO\n"
+                     "              f > a\n"
+                     "VARIABLES     X: ANY\n"
+                     "EQUATIONS     f(X) = X\n"
+                     "CONCLUSION    f(a) = a\n";
+  PrProblem pr;
+  pr_load_header("input", text, &pr);
+  pr_load_terms(&pr, text);
+  KboConfig ordering = {pr.weights, pr.precedence, pr.n_syms + PR_LABEL_BASE, 1u};
+  AtpState *state = thvm_atp_init(&ordering, 100u);
+  check(state != NULL, name, "create completion state");
+  if (state == NULL) {
+    return;
+  }
+  u32 ax = atp_trace_push(state, TRACE_AXIOM, ATP_TRACE_NONE, ATP_TRACE_NONE,
+                          pr.eq_l[0], pr.eq_r[0]);
+  u32 rev = atp_trace_push(state, TRACE_ORIENT, ax, ATP_TRACE_NONE, pr.eq_r[0], pr.eq_l[0]);
+  u32 same = atp_trace_push(state, TRACE_SIMPLIFY, rev, ATP_TRACE_NONE, pr.eq_l[0], pr.eq_r[0]);
+  u32 inst = atp_trace_push(state, TRACE_FVI, same, ATP_TRACE_NONE, pr.goal_l, pr.goal_r);
+  char *proof = NULL;
+  size_t len = 0;
+  FILE *out = open_memstream(&proof, &len);
+  u8 *printed = calloc(state->n_trace, 1u);
+  check(out != NULL && printed != NULL && inst != ATP_TRACE_NONE, name, "prepare a trace");
+  if (out != NULL && printed != NULL && inst != ATP_TRACE_NONE) {
+    g_completion_proof = (CompletionProofOptions){.path = "input", .shorten = 1};
+    cli_tp_cache_reset(state);
+    check(cli_emit_trace(out, state, &pr, inst, printed) == inst &&
+              cli_emit_trace(out, state, &pr, same, printed) == ax,
+          name, "only pure renamings and reversals share their parent's identity");
+    completion_proof_reset(state);
+  }
+  if (out != NULL) {
+    fclose(out);
+  }
+  char cite[80];
+  snprintf(cite, sizeof cite, "inference(step, [status(thm)], [t%u])", ax);
+  check(proof != NULL && strstr(proof, cite) != NULL && strstr(proof, "inference(orient,") == NULL &&
+            strstr(proof, "inference(rw,") == NULL,
+        name, "keep a proper substitution with a direct citation to its source");
+  free(printed);
+  free(proof);
+  thvm_atp_free(state);
+}
+
+static void test_order_shortcuts(void) {
+  const char *name = "order proof shortcuts";
+  LoState *s = calloc(1u, sizeof *s);
+  LoTrace *t = calloc(1u, sizeof *t);
+  check(s != NULL && t != NULL, name, "prepare a lattice certificate");
+  if (s == NULL || t == NULL) {
+    free(s);
+    free(t);
+    return;
+  }
+  s->trace = t;
+  s->end = cli_wall_now() + 2.0;
+  u16 a = lo_term(s, 2u, 0u, 0u), b = lo_term(s, 3u, 0u, 0u);
+  u16 c = lo_term(s, 4u, 0u, 0u), d = lo_term(s, 5u, 0u, 0u);
+  u16 e = lo_term(s, 6u, 0u, 0u);
+  u16 fa = lo_term(s, LO_UNARY + 7u, a, 0u), fb = lo_term(s, LO_UNARY + 7u, b, 0u);
+  u16 fe = lo_term(s, LO_UNARY + 7u, e, 0u), fc = lo_term(s, LO_UNARY + 7u, c, 0u);
+  int ac = lo_rw(s, -1, -2, a, c);
+  int ca = lo_rw(s, -2, -1, c, a);
+  check(ca != ac, name, "do not replace a short certificate by an unused reversed proof");
+  int first = lo_rw(s, -3, ac, fa, d);
+  int detour = lo_rw(s, first, -4, fb, d);
+  int next = lo_rw(s, detour, -5, fe, d);
+  int last = lo_rw(s, next, -6, fc, d);
+  int goal = lo_step(s, d, d, -7, last, 1);
+  lo_mark(t, goal);
+  lo_shorten(s, goal, cli_wall_now() - 1.0);
+  check(t->row[last].p == next && t->live[detour], name, "keep the trace when out of time");
+  lo_shorten(s, goal, s->end);
+  check(t->row[last].p == first && t->row[last].q == ac &&
+            !t->live[detour] && !t->live[next] && t->live[ac] && t->live[first] && t->live[last],
+        name, "use a single rewrite under f and remove both unused links");
+  check(t->row[goal].negative && t->row[goal].p == -7 && t->row[goal].q == last,
+        name, "leave the original negative premise and closing step intact");
+  free(t);
+  free(s);
 }
 
 static void test_completion_fold_choice(void) {
@@ -1409,6 +1538,7 @@ int main(void) {
   test_unused_definition();
   test_sine_included_no_include();
   test_erd_input();
+  test_original_unit();
   test_sine_goal_guessing();
   test_equality_proxy();
   test_updr_saturation();
@@ -1427,6 +1557,8 @@ int main(void) {
   test_structural_skolemization();
   test_structural_cnf();
   test_completion_writer();
+  test_completion_citations();
+  test_order_shortcuts();
   test_completion_fold_choice();
   test_wide_predicates();
   printf("test_atp_proof_leaves: %d checks, %d failed\n", g_checks, g_fails);
