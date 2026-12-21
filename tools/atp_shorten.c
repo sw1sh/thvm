@@ -46,6 +46,7 @@ typedef struct {
 } Chain;
 typedef struct {
   int  rule;
+  uint16_t site, after, pre, post;
   Term t;
   uint64_t fixed, leaf, odd, second;
   uint64_t tail, mask;
@@ -374,7 +375,7 @@ static int edits_at(const Term *t, int upto, int offset, Edit *out, uint64_t hid
         }
         Term *u = &out[n].t;
         memcpy(u->s, t->s, i);
-        int k = i, end = i + width[i];
+        int k = i, end = i + width[i], first = -1, last = 0;
         int j = 0;
         for (; j < q->n && k < term_limit; j++) {
           Byte x = q->s[j];
@@ -387,6 +388,12 @@ static int edits_at(const Term *t, int upto, int offset, Edit *out, uint64_t hid
             memcpy(u->s + k, env[x], m);
             k += m;
           } else {
+            if (x) {
+              if (first < 0) {
+                first = k;
+              }
+              last = k + 1;
+            }
             u->s[k++] = x ? x + offset : 0;
           }
         }
@@ -398,6 +405,10 @@ static int edits_at(const Term *t, int upto, int offset, Edit *out, uint64_t hid
         out[n].fixed = out[n].leaf = out[n].odd = out[n].second = 0;
         signature(out + n, u->s, 1);
         suffix(out + n, u);
+        out[n].pre = first < 0 ? u->n : first;
+        out[n].post = u->n - last;
+        out[n].site = i;
+        out[n].after = t->n - end;
         out[n++].rule = sign * r;
       }
     }
@@ -615,6 +626,8 @@ static int middle(const Term *a, const Term *b, int id, const Term *skip,
   return hits;
 }
 
+#include "atp_shorten_routes.c"
+
 static int move(int id, int start, int len, int expand, uint64_t hidden, int light) {
   Chain *c = &proof[id];
   Term  *a = c->t + start, *b = a + len;
@@ -626,7 +639,15 @@ static int move(int id, int start, int len, int expand, uint64_t hidden, int lig
     c->n -= len;
     return len;
   }
-  if (len >= 2) {
+  if (len == 1 && (!expand || c->n + 1 >= TERMS)) {
+    return 0;
+  }
+  const Term *skip = !hidden && len == 2 ? a + 1 : NULL;
+  int selected = route_cache.active && light ? row_pick(a, b, id, len, hidden, skip, &pick) : -1;
+  if (!selected) {
+    return 0;
+  }
+  if (selected < 0 && len >= 2) {
     for (int r = 1; r < id; r++) {
       if (hidden & (UINT64_C(1) << r)) {
         continue;
@@ -637,14 +658,8 @@ static int move(int id, int start, int len, int expand, uint64_t hidden, int lig
       }
     }
   }
-  if (!pick.x) {
-    if (len == 1 && (!expand || c->n + 1 >= TERMS)) {
-      return 0;
-    }
-    const Term *skip = !hidden && len == 2 ? a + 1 : NULL;
-    if (!middle(a, b, id, skip, hidden, light, &pick)) {
-      return 0;
-    }
+  if (!pick.x && !middle(a, b, id, skip, hidden, light, &pick)) {
+    return 0;
   }
   int m = pick.y ? 2 : 1, tail = c->n - start - len;
   memmove(a + m, b, (tail + 1) * sizeof(Term));
@@ -821,6 +836,7 @@ static int compact(int inline_all) {
 // A reroute may pay off only after the last user gives up the lemma.
 // Reuse the same move search but hide the lemma and its dependents.
 static int reroute(int score, int limit) {
+  begin_rows();
   static Chain saved[MAX];
   for (int id = count - 1; id >= 2; id--) {
     if (*proof[id].name != 'L') {
@@ -860,12 +876,14 @@ static int reroute(int score, int limit) {
     if ((!peak_limit || peak_rank() <= bound) && (cost < score || (count < old && cost <= limit))) {
       fprintf(stderr, "rerouted %s: %d -> %d\n", saved[id].name, score, cost);
       score = cost;
+      row_order();
       id = count;
     } else {
       memcpy(proof, saved, sizeof(proof));
       count = old;
     }
   }
+  end_rows();
   return score;
 }
 
@@ -1498,6 +1516,7 @@ static int peak_rank(void) {
 }
 
 static int lighten(void) {
+  begin_rows();
   int before, score;
   do {
     before = area();
@@ -1512,7 +1531,9 @@ static int lighten(void) {
       }
     }
     score = compact(0);
+    row_order();
   } while (area() < before);
+  end_rows();
   return score;
 }
 
