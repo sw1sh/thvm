@@ -169,7 +169,8 @@ static void thw_type(ThwText *b, const ThTy *ty) {
     thw_put(b, " > ");
     thw_type(b, ty->cod);
     thw_put(b, ")");
-  } else if (ty == g_th_i || ty == g_th_o) {
+  } else if (ty == g_th_i || ty == g_th_o ||
+             (!ty->open && !ty->ctor && thw_word(ty->name, 0))) {
     thw_put(b, ty->name);
   } else {
     i10_fail(I10_RC_INPUT, "unsupported THF witness type");

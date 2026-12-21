@@ -3563,7 +3563,7 @@ static void pc_thf_reset_avatar(void);
 static int pc_thf_original_seen;
 static int pc_thf_projected;
 static int pc_thf_native_replay(void);
-static int pc_thf_witness(const char *proof);
+static int pc_thf_direct(const char *proof, int model);
 static int pc_tff_fof_replay(void);
 static int pc_tff_lift_replay(void);
 #endif
@@ -7240,8 +7240,9 @@ static int proof_check_worker(const char *file, int szs) {
   const char *verdict;
 #ifndef THVM_ATP_CLI_NO_MAIN
   const char *thw = tp_skip_blank(text);
-  if (!strncmp(thw, "thf(thw", 7u)) {
-    verdict = pc_strict() && !memchr(text, '\0', text_len) && pc_thf_witness(thw)
+  int thm = !strncmp(thw, "thf(thfm_", 9u);
+  if (thm || !strncmp(thw, "thf(thw", 7u)) {
+    verdict = !memchr(text, '\0', text_len) && pc_thf_direct(thw, thm)
             ? "VerifiedGood" : "Unknown";
     goto report;
   }

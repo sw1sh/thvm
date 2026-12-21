@@ -1936,4 +1936,6 @@ static char *thf_encode(char *text) {
   return thf_encode_mode(text, 0);
 }
 
+#include "thf_include.c"
 #include "thf_witness.c"
+#include "thf_model.c"

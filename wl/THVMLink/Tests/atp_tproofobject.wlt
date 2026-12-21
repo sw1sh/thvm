@@ -102,6 +102,30 @@ VerificationTest[
     TestID -> "ATP/tproofobject/finite-model-fnt"
 ]
 
+(* Higher-order domain elements are distinct from the named functions
+   that serve as arguments. A source symbol may contain "fmb_". *)
+VerificationTest[
+    Module[{input, p, m},
+        input = StringRiffle[{
+            "thf(t,type,t:$tType).", "thf(c,type,fmb_c:t).",
+            "thf(h,type,h:(t>$o)>$o).", "thf(f,type,f:t>t).",
+            "thf(g,type,g:$o).",
+            "thf(h_ax,axiom,! [P:t>$o] : ((h @ P) <=> (P @ fmb_c))).",
+            "thf(f_ax,axiom,! [X:t] : ((f @ X) != X)).",
+            "thf(goal,conjecture,g)."
+        }, "\n"];
+        p = TFindProof["TPTP" -> input, TimeConstraint -> 5];
+        m = p["Model"];
+        {p["Status"], p["ProofType"], p["Logic"], Keys[m["Domains"]],
+            Length[m["Domains"]["t"]], Keys[m["Constants"]], Keys[m["Functions"]],
+            Sort[Keys[m["Predicates"]]], Length[m["FunctionValues"]],
+            FreeQ[m["Domain"], "fmb_c"], Head[p["VerificationFunction"][]]}
+    ],
+    {"CounterSatisfiable", "FiniteModel", "HigherOrderLogic", {"$i", "t"},
+        2, {"fmb_c"}, {"f"}, {"g", "h"}, 4, True, Success},
+    TestID -> "ATP/tproofobject/thf-full-model"
+]
+
 (* 8. Tamper rejection: missing conclusion, out-of-order parent, bad Farkas multiplier, unsound ground resolution. *)
 VerificationTest[
     Module[{badNoConc, badOrder, badCert, badRes},

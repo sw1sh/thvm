@@ -48,17 +48,76 @@ records, then use the independent macro normalizer and compare the
 result modulo renaming of bound variables. An edited binding with a
 matching but false instance still fails replay.
 
-The pass takes at most 2% of the remaining budget and at most 180 ms.
-It requires the default higher-order settings and at least one second
-remaining. It accepts a monomorphic input of at most 32 KiB and 96
-records with at most four leading existential variables, at least one
-of function type. It tries up to 128 tuples with depth and work bounds.
+The witness and finite interpretation searches together take at most
+2% of the remaining budget and at most 180 ms. Both require the default
+higher-order settings and at least one second remaining. Witness search
+accepts a monomorphic input of at most 32 KiB and 96 records with at most
+four leading existential variables, at least one of function type.
+It tries up to 128 tuples with depth and work bounds.
 An unsupported input, a failed search or an exhausted limit returns
 control to the other strategies. None can certify a model by exhausting
 these choices.
 
 See `tools/atp_cli/thf_witness.c`, `tools/atp_cli/pc_thf_witness.c`
 and `tests/atp/atp_inproc_thf_witness.sh`.
+
+## Direct finite interpretations
+
+The default in-process portfolio can also establish `Satisfiable` or
+`CounterSatisfiable` on monomorphic THF. This search shares the witness
+pass's time allowance and reads the complete original input, including
+up to four leading whole-file includes. The same 32 KiB and 96 record
+bounds apply after expansion. Premise selection cannot justify a model.
+
+For example, the following conjecture is false on two individuals. Take
+`p` to hold of `a` alone. The assignment `Q := p` refutes the universal
+claim that every predicate has the same value on both individuals.
+
+```tptp
+thf(at,type,a:$i).
+thf(bt,type,b:$i).
+thf(pt,type,p:$i>$o).
+thf(pos,axiom,p @ a).
+thf(neg,axiom,~ (p @ b)).
+thf(goal,conjecture,! [Q:$i>$o] : ((Q @ a) <=> (Q @ b))).
+```
+
+Each base sort has one to four elements. The search tries equal
+cardinalities and then varies one sort at a time with the rest singleton.
+Booleans always have two values. In an arrow type `A > B`, all functions
+from `A` to `B` are present. For the example there are four predicates,
+including the empty and universal predicates. Function equality compares
+complete tables. A table is an integer in base `|B|` whose lowest digit
+is the result at argument zero.
+
+The solver in `tools/atp_cli/thf_model.c` uses the in-process conflict-driven
+clause learning solver to propose tables for primitive symbols. It interprets
+applications with closures and tracks which table cells a failing formula
+reads. A blocking clause excludes those values together. The next assignment
+may change any cell. A definition denotes the value of its right-hand side.
+All definitions must be acyclic, even if the conjecture never uses them.
+
+The search caps table codes at 65,536 possible values and tries at most
+2,048 assignments per size tuple. A larger function space still denotes
+all functions. The search may try a constant function there, or establish
+an existential or refute a universal with a particular value. It cannot
+declare an enumeration of that space complete. Resource exhaustion gives
+control back to the other strategies.
+
+A candidate must pass a separate evaluation of every original axiom and
+the falsity of the conjecture, if present. This evaluator unfolds definitions,
+normalizes applications and uses numerical tables without the closure
+evaluator or a search. The `FiniteModel` records give typed domain closures,
+pairwise distinctness and the symbol interpretations. A function used as
+an argument has a name and a complete table of its own. The first domain
+declaration carries the source, sort sizes and table codes. `FindProof --check`
+recovers the assignment from these fields, reruns the numerical evaluation
+on the source and checks the printed interpretation against the assignment.
+
+`tests/atp/test_atp_thf.c` compares both evaluators with direct calculations
+on two and three elements. `tests/atp/atp_inproc_thf_model.sh` exercises
+higher-order arguments, includes, non-Boolean sorts, failed proofs and
+tampered certificates, including a consistent change to a table and its code.
 
 ## First-order refutations with retained definitions
 
@@ -340,7 +399,7 @@ input names with `type_instantiation` in their useful information.
 The pass explores up to four rounds and generates up to 48 instances
 per axiom and 4,096 in total. Universal instantiation preserves soundness
 of refutations. The bounds and the choice of type tuples can leave a
-needed instance out. THF inputs continue to give up on model claims.
+needed instance out. This rank-one pass cannot certify a model.
 
 ## The reader
 
@@ -623,10 +682,11 @@ conjecture) is sound.
 
 The converse fails: a first-order model of the encoding need not come from
 a Henkin model (the elements of `fn_A_B` need not be functions, and no
-lambda term absent from the problem need have a denotation). FindProof
-therefore never reports a THF problem CounterSatisfiable or Satisfiable:
+lambda term absent from the problem need have a denotation).
 `g_cli_thf` (set by `thf_encode`) turns a saturation into GaveUp and stops
-the one-element model claim, as `g_cli_tfa` does for arithmetic.
+the one-element model claim, as `g_cli_tfa` does for arithmetic. Only the
+[direct interpretation](#direct-finite-interpretations) of the original
+typed problem can return a higher-order model.
 
 ## What is refused
 

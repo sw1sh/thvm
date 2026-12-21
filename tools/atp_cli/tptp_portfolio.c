@@ -2401,27 +2401,27 @@ static const char *tptp_solve(const char *text, double deadline, TptpSolveOption
       load_nm < 0 && remaining >= 1.0 && !getenv("THVM_ATP_THF_PARTIAL") &&
       !getenv("THVM_ATP_THF_COMP") && !getenv("THVM_ATP_THF_COMPREHENSION") &&
       !getenv("THVM_ATP_THF_ABSTRACTIONS");
-  if (thf_auto && rlen <= THW_BYTES && !g_tp_text_pruned) {
-    const char *goal = strstr(pre, "conjecture");
-    if (goal && strchr(goal, '?')) {
-      double previous = g_cli_fe_deadline;
-      double end = fmin(deadline, cli_wall_now() + fmin(0.18, 0.02 * remaining));
-      g_cli_fe_deadline = end;
-      char *proof = thf_witness(pre, g_cli_probpath);
-      g_cli_fe_deadline = previous;
-      if (proof && cli_wall_now() < end && !embedded_abort_requested()) {
-        g_cli_prepass_proof = proof;
-        g_cli_fof_conjecture = 1;
-        g_cli_thf = 1;
-        strcpy(g_tptp_winner, "thf-witness");
-        if (g_tptp_trace) {
-          fprintf(stderr, "tptp THF witness checked by normalization\n");
-        }
-        embedded_free(pre);
-        return "Theorem";
+  if (thf_auto && rlen <= THW_BYTES && !g_tp_text_pruned && thw_path(g_cli_probpath) &&
+      strlen(text) <= THW_BYTES) {
+    double previous = g_cli_fe_deadline;
+    double end = fmin(deadline, cli_wall_now() + fmin(0.18, 0.02 * remaining));
+    g_cli_fe_deadline = end;
+    int model = 0, counter = 0;
+    char *result = thf_direct(text, g_cli_probpath, &model, &counter);
+    g_cli_fe_deadline = previous;
+    if (result && cli_wall_now() < end && !embedded_abort_requested()) {
+      g_cli_prepass_proof = result;
+      g_cli_fof_conjecture = !model || counter;
+      g_cli_thf = 1;
+      strcpy(g_tptp_winner, model ? "thf-model" : "thf-witness");
+      if (g_tptp_trace) {
+        fprintf(stderr, "tptp THF %s\n", model ? "finite model checked on original input"
+                                                : "witness checked by normalization");
       }
-      embedded_free(proof);
+      embedded_free(pre);
+      return !model ? "Theorem" : counter ? "CounterSatisfiable" : "Satisfiable";
     }
+    embedded_free(result);
   }
   if (thf_auto && tptp_thf_many_definitions(pre)) {
     double end = fmin(deadline, cli_wall_now() + fmin(0.9, 0.055 * remaining));

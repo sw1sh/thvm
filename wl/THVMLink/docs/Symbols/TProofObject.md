@@ -549,6 +549,24 @@ p["VerificationFunction"][]
 
 ---
 
+A higher-order countermodel uses the full space of predicates on each domain. Here a predicate separates two individuals, refuting the conjecture:
+
+```wl
+p = TFindProof["TPTP" -> "thf(at,type,a:$i).\nthf(bt,type,b:$i).\nthf(pt,type,p:$i>$o).\nthf(pos,axiom,p @ a).\nthf(neg,axiom,~ (p @ b)).\nthf(goal,conjecture,! [Q:$i>$o] : ((Q @ a) <=> (Q @ b))).\n"]
+```
+
+<!-- => a TProofObject with a checked finite countermodel -->
+
+```wl
+{p["Logic"], p["Status"], Length[p["Model"]["Domains"]["$i"]], Keys[p["Model"]["Predicates"]]}
+```
+
+<!-- => {"HigherOrderLogic", "CounterSatisfiable", 2, {"p"}} -->
+
+`"Domains"` groups the elements of `"Domain"` by base sort. `"FunctionValues"` gives the tables of named functions used as arguments. The solver checks the model against the original formulas. The object's verification function checks the presence of the finite domain.
+
+---
+
 Construct a finite model for a consistent axiom set (`"Satisfiable"`):
 
 ```wl

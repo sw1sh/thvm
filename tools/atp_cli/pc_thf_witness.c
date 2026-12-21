@@ -104,23 +104,65 @@ static int pc_thw_replay(const char *text, const char *path, const char *proof) 
   return nf && pc_thw_true(nf);
 }
 
-static int pc_thw_read(const char *text, const char *path, const char *proof) {
+static int pc_thm_values(const char **p, u32 *out, int n) {
+  for (int i = 0; i < n; i++) {
+    if (i && *(*p)++ != ',') {
+      return 0;
+    }
+    u32 x = 0u;
+    if (!isdigit((unsigned char)**p)) {
+      return 0;
+    }
+    do {
+      x = x * 10u + (u32)(*(*p)++ - '0');
+      if (x >= THM_CAP) {
+        return 0;
+      }
+    } while (isdigit((unsigned char)**p));
+    out[i] = x;
+  }
+  return !strncmp(*p, "])", 2u);
+}
+
+static int pc_thm_replay(const char *text, const char *path, const char *proof) {
+  ThModel *m = i10_alloc(sizeof *m);
+  const char *p = strstr(proof, ",sizes([");
+  if (!p || !thm_read(m, text)) {
+    return 0;
+  }
+  p += strlen(",sizes([");
+  u32 sizes[THM_SORTS];
+  if (!pc_thm_values(&p, sizes, m->nsort) || !thm_sizes(m, sizes) ||
+      strncmp(p, "]),values([", strlen("]),values(["))) {
+    return 0;
+  }
+  p += strlen("]),values([");
+  if (!pc_thm_values(&p, m->value, g_th_consts.n) || !thm_verify(m)) {
+    return 0;
+  }
+  const char *expected = thm_records(m, path);
+  size_t n = strlen(expected);
+  return !strncmp(proof, expected, n) && !*tp_skip_blank(proof + n);
+}
+
+static int pc_thw_read(const char *text, const char *path, const char *proof, int model) {
   th_reset();
   if (setjmp(g_i10_jb) != 0) {
     th_reset();
     return 0;
   }
-  int valid = pc_thw_replay(text, path, proof);
+  int valid = model ? pc_thm_replay(text, path, proof) : pc_thw_replay(text, path, proof);
   th_reset();
   return valid;
 }
 
-static int pc_thf_witness(const char *proof) {
-  const char *file = strstr(proof, ",file('");
+static int pc_thf_direct(const char *proof, int model) {
+  const char *key = model ? ",creator(findproof,[source('" : ",file('";
+  const char *file = strstr(proof, key);
   if (!file || strlen(proof) > THW_PROOF || g_i10_arena || g_i10_nodes) {
     return 0;
   }
-  file += strlen(",file('");
+  file += strlen(key);
   const char *end = strchr(file, '\'');
   if (!end || end - file >= THW_PATH) {
     return 0;
@@ -148,18 +190,9 @@ static int pc_thf_witness(const char *proof) {
     free(source);
     return 0;
   }
-  tp_blank_comments(source);
-  const char *text = tp_skip_blank(source);
   char expanded[THW_BYTES + 1];
-  int included = 0;
-  if (tp_is_include(text)) {
-    if (!pc_thf_include_text(text, where, expanded, THW_BYTES, &included)) {
-      free(source);
-      return 0;
-    }
-    text = expanded;
-  }
-  int valid = pc_thw_read(text, path, proof);
+  const char *text = thf_flat_source(source, where, expanded, THW_BYTES);
+  int valid = text && pc_thw_read(text, path, proof, model);
   free(source);
   return valid && (g_pc_deadline <= 0.0 || pc_wall_now() < g_pc_deadline);
 }

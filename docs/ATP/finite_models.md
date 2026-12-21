@@ -703,23 +703,24 @@ The claim keeps every refusal of the one-element claim (`fof_one_elt_claim`,
 [casc_strategy.md](casc_strategy.md) section 3.2): numbers and distinct
 objects, `$`-symbols, a name at two arities or as both predicate and function,
 a quoted atom aliasing a plain name, records the scanner does not read, roles
-outside the axiom and conjecture family. Typed input (TF0, erased to FOF by
-Input from `tff_erase.c` for monotyped non-arithmetic TF0/TX0 under tag
-erasure is equisatisfiable ([typed_first_order.md](typed_first_order.md)), so
-the builder runs on it and reports `Satisfiable` or `CounterSatisfiable` once
-every erased record evaluates true (omitting the untyped `FiniteModel` block).
-Arithmetic (TFA, `g_cli_tfa`), polymorphic (TF1, `g_cli_tf1`), higher-order
-(THF, `g_cli_thf`), and native sort-indexed equality (`g_te_native_neq != 0`)
-inputs are refused. Pure-polarity predicates (occurring only positively or only
-negatively in the input formulas) are fixed to constant true or constant false
-with zero SAT cells regardless of arity, and non-pure symbols are supported up
-to arity `FMB_MAX_ARITY = 64`.
-`g_cli_tfa`), polymorphic (TF1, `g_cli_tf1`) and higher-order input (TH0,
-encoded in TF0, `g_cli_thf`) are refused on their own count as well: number
-sorts are infinite in every model, a model of the TF1 translation need not be
-a TF1 model, and a first-order model of the encoding is no Henkin model.
-These refusals are checked before the builder runs, so a refused problem
-costs nothing (the `fmb` lane gives up at once).
+outside the axiom and conjecture family. For monomorphic non-arithmetic
+TF0/TX0, tag erasure is equisatisfiable
+([typed_first_order.md](typed_first_order.md)). The builder reports
+`Satisfiable` or `CounterSatisfiable` after evaluating all erased records
+and omits the untyped `FiniteModel` block.
+
+The builder declines arithmetic (TFA, `g_cli_tfa`), polymorphic (TF1,
+`g_cli_tf1`), higher-order (THF, `g_cli_thf`) and native sort-indexed
+equality (`g_te_native_neq != 0`) before search. Number sorts are infinite.
+A model of the TF1 translation need not be a TF1 model, and a first-order
+model of the THF encoding need not be a Henkin model. A separate
+[typed model search](higher_order.md#direct-finite-interpretations)
+evaluates monomorphic THF directly before translation.
+
+A predicate occurring with one polarity throughout the input gets a
+constant truth value that satisfies every occurrence. It costs zero SAT
+cells regardless of arity. Other predicates can have up to
+`FMB_MAX_ARITY = 64` arguments.
 
 The library-wide check, on TPTP 10.0.0 with the CASC entry on one core at
 30 s (`THVM_ATP_SCHED_MAX_PAR=1`, the `fmb` lane second in the sequence): on

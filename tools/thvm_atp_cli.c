@@ -56,9 +56,9 @@
 // to TF0 (atp_cli/tff_fool.c); polymorphism (TF1) to one sort, types as
 // terms and a binary tag on the variables that need it (atp_cli/tff_tf1.c),
 // sound, and never reported satisfiable.  TX1 and polymorphic arithmetic
-// give up.  Higher-order input (TH0) is encoded in TF0
-// (atp_cli/thf_encode.c), sound but incomplete: no thf problem is reported
-// satisfiable.  TH1 gives up.
+// give up.  The higher-order encoding in TF0 (atp_cli/thf_encode.c)
+// supports refutations. Only a direct interpretation of the original
+// monomorphic formulas (atp_cli/thf_model.c) can certify a THF model.
 
 #include "../src/thvm.h"
 #include "atp_cli/embedded_alloc.c"

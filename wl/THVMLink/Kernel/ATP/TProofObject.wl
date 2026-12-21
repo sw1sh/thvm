@@ -144,6 +144,28 @@ tproofStepKind[step_Association] := With[{
     ]
 ]
 
+tproofParseTHFModel[steps_List] := Module[{dom, consts = <||>, funcs = <||>, preds = <||>, values = <||>},
+    dom = Cases[steps,
+        KeyValuePattern[{"Role" -> "type", "Name" -> n_String, "Formula" -> f_String}] /;
+            StringMatchQ[n, RegularExpression["thfm_d[0-9]+_[0-9]+"]] :> StringTrim[StringSplit[f, ":"]]];
+    Scan[Function[st,
+        With[{nm = Lookup[st, "Name", ""], fm = Lookup[st, "Formula", None]},
+            Which[
+                StringStartsQ[nm, "thfm_constant_"],
+                    consts[StringDrop[nm, 14]] = fm,
+                StringStartsQ[nm, "thfm_function_"],
+                    funcs[StringDrop[nm, 14]] = fm,
+                StringStartsQ[nm, "thfm_predicate_"],
+                    preds[StringDrop[nm, 15]] = fm,
+                StringStartsQ[nm, "thfm_av"],
+                    values[StringReplace[nm, StartOfString ~~ "thfm_av" -> "thfm_v"]] = fm
+            ]
+        ]
+    ], steps];
+    <|"Domain" -> (First /@ dom), "Domains" -> GroupBy[dom, Last -> First],
+      "Constants" -> consts, "Functions" -> funcs, "Predicates" -> preds, "FunctionValues" -> values|>
+]
+
 tproofParseFiniteModel[steps_List] := Module[{dom, consts = <||>, funcs = <||>, preds = <||>},
     dom = DeleteDuplicates @ Cases[steps,
         KeyValuePattern[{"Role" -> "type", "Formula" -> f_String}] /;
@@ -244,7 +266,12 @@ atpTstpToTProofObject[szs_String, proofText_String, problemText_String : "", ext
     usedAx = Lookup[extra, "UsedAxioms",
         If[ problemText =!= "" && proofText =!= "", atpClausalUsedNames[problemText, proofText], {}]];
     rules = Counts @ Cases[Values[stepsAssoc], KeyValuePattern["Proof" -> KeyValuePattern["Rule" -> r_]] :> r];
-    model = If[ proofType === "FiniteModel", tproofParseFiniteModel[rawSteps], None];
+    model = Which[
+        proofType =!= "FiniteModel", None,
+        baseType === "HigherOrder" && MemberQ[rawSteps, KeyValuePattern["Name" -> "thfm_d0_0"]],
+            tproofParseTHFModel[rawSteps],
+        True, tproofParseFiniteModel[rawSteps]
+    ];
     TProofObject[<|
         "ProofType" -> proofType,
         "Logic" -> logic,

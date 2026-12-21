@@ -182,8 +182,8 @@ analysis.
 * [higher_order.md](higher_order.md): how FindProof reads higher-order
   input (TH0 and TH1): type instantiation and the applicative encoding in
   TF0 (definitions unfolded, application symbols, lambda lifting and
-  extensionality), why it is sound,
-  why it never claims a model, and what it refuses.
+  extensionality), the soundness argument, direct typed witnesses and
+  checked finite interpretations of the original formulas.
 * [finite_models.md](finite_models.md): the SAT-based finite model builder
   behind the Satisfiable and CounterSatisfiable answers: the CDCL solver, the
   encoding (miniscoping, flattening, splitting, grounding), symmetry breaking,
@@ -272,7 +272,8 @@ Horn lanes are `fof_prepass.c`, `fof_split.c`, `horn_back.c`,
 input to FOF, `tff_arith.c` adds its arithmetic (TFA), `tff_fool.c`
 translates Booleans as terms (TX0) to TF0 and `tff_tf1.c` polymorphic input
 (TF1) to one sort; `thf_read.c` reads higher-order (TH0) input and
-`thf_encode.c` encodes it in TF0; `szs.c` and `provenance.c` write the SZS
+`thf_encode.c` encodes it in TF0. The direct typed searches are
+`thf_witness.c` and `thf_model.c`. `szs.c` and `provenance.c` write the SZS
 output and the proof; `problem_features.c` and `lane_gates.c` compute the
 problem features and the static gates of the ENIGMA lanes. The engine
 layer it compiles is `tests/atp/test_atp_wolfram_bench.c`.

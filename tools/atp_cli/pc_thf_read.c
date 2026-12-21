@@ -239,7 +239,7 @@ static int pc_thf_preflight(const char *text, size_t len, const char *path) {
                    len <= TH_PROJECTION_BYTES && pc_thf_projection_claim();
   const size_t include_limit = projection ? TH_PROJECTION_BYTES : TH_ORIGINAL_MAX_BYTES;
   if (tp_is_include(first) && len <= include_limit && memchr(text, '\0', len) == NULL) {
-    if (!pc_thf_include_text(text, path, expanded, include_limit, &included)) {
+    if (!thf_include_text(text, path, expanded, include_limit, &included, 0)) {
       if (included) {
         pc_thf_original_seen = 1;
         pc_thf_trace("PCDBG THF included source refused\n");

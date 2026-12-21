@@ -4,9 +4,9 @@
 // equations, extensionality axioms, the connectives as terms), the
 // refusals outside TH0, and FindProof's SZS status on the problems of
 // tests/atp/data/thf/ (direct runs, each in a forked child).  The soundness
-// cases: bools_differ.p and lift_free_var.p are false, and no THF problem
-// may come out CounterSatisfiable or Satisfiable, since a first-order model
-// of the encoding is no Henkin model.
+// cases: bools_differ.p and lift_free_var.p are false, and the encoding
+// cannot certify models. Direct finite interpretations are checked on
+// the original THF, separately from the encoding.
 //
 // It links the whole FindProof translation unit; FINDPROOF_LIB renames
 // its main.
@@ -646,6 +646,80 @@ static void test_proof_leaves(void) {
   }
 }
 
+// Compare both evaluators with a direct calculation over explicit
+// finite sets. Vary every predicate, endofunction and binary relation
+// on two elements, then exercise the non-binary table representation.
+static void test_thf_models(void) {
+  th_reset();
+  if (setjmp(g_i10_jb) != 0) {
+    check(0, "finite THF", g_i10_msg);
+    th_reset();
+    return;
+  }
+  ThModel *m = i10_alloc(sizeof *m);
+  const char *problem =
+    "thf(f,type,f:$i>$i). thf(p,type,p:$i>$o). thf(r,type,r:$i>$i>$o)."
+    "thf(a,axiom,! [X:$i] : ((p @ X) => (r @ X @ (f @ X))))."
+    "thf(b,axiom,? [X:$i] : ! [Y:$i] : ((r @ Y @ X) <=> (p @ Y)))."
+    "thf(c,axiom,(p = (^ [X:$i] : (p @ (f @ X)))))."
+    "thf(d,axiom,? [F:$i>$i] : ! [X:$i] : ((f @ (F @ X)) = X))."
+    "thf(e,axiom,! [Q:$i>$o] : ! [Y:$i] : (((p @ Y) & (Q @ Y)) => (Q @ (f @ Y)))).";
+  int ok = thm_read(m, problem);
+  check(ok && m->nax == 5 && g_th_consts.n == 3, "finite THF", "input");
+  if (!ok || m->nax != 5 || g_th_consts.n != 3) {
+    th_reset();
+    return;
+  }
+  for (u32 n = 2; n <= 3; n++) {
+    check(thm_sizes(m, &n), "finite THF", "sizes");
+    u32 nr = n == 2 ? 16u : 4u;
+    u32 nf = n == 2 ? 4u : 27u;
+    for (u32 j = 0; j < nr; j++) {
+      u32 r = n == 2 ? j : j * 153u;
+      for (u32 p = 0; p < (1u << n); p++) {
+        for (u32 f = 0; f < nf; f++) {
+          u32 fx[3], image = 0u, u = f;
+          for (u32 x = 0; x < n; x++) {
+            fx[x] = u % n;
+            u /= n;
+            image |= 1u << fx[x];
+          }
+          u32 truth[] = {1u, 0u, 1u, image + 1u == (1u << n), 1u};
+          for (u32 x = 0; x < n; x++) {
+            u32 px = (p >> x) & 1u;
+            truth[0] &= !px || ((r >> (n * x + fx[x])) & 1u);
+            u32 column = 0u;
+            for (u32 y = 0; y < n; y++) {
+              column |= ((r >> (n * y + x)) & 1u) << y;
+            }
+            truth[1] |= column == p;
+            truth[2] &= px == ((p >> fx[x]) & 1u);
+            truth[4] &= !px || fx[x] == x;
+          }
+          m->value[0] = f;
+          m->value[1] = p;
+          m->value[2] = r;
+          m->fuel = THM_WORK;
+          for (int k = 0; k < m->nax; k++) {
+            check(thm_eval(m, m->axiom[k], NULL, NULL, 0) == truth[k], "finite THF", "closure evaluator");
+            check(thm_eval_table(m, m->axiom[k], NULL, 0) == truth[k], "finite THF", "table evaluator");
+          }
+        }
+      }
+      ThwText out = {.data = i10_alloc(THW_PROOF)};
+      thm_map(&out, m, g_th_consts.v[2]);
+      for (u32 x = 0; x < n; x++) {
+        for (u32 y = 0; y < n; y++) {
+          const char *bit = ((r >> (n * x + y)) & 1u) ? "$true" : "$false";
+          const char *pair = i10_fmt("((r @ thfm_fmb_0_%u) @ thfm_fmb_0_%u) = %s", x, y, bit);
+          check(strstr(out.data, pair) != NULL, "finite THF", "relation argument order");
+        }
+      }
+    }
+  }
+  th_reset();
+}
+
 // bin/test_atp_thf --encode problem.p prints the problem's TF0 encoding (its
 // includes spliced) instead of testing.
 static int print_encoded(const char *path) {
@@ -680,6 +754,7 @@ int main(int argc, char **argv) {
   test_unfold_too_large();
   test_runs();
   test_proof_leaves();
+  test_thf_models();
   printf("test_atp_thf: %d checks, %d failed\n", g_checks, g_fails);
   return g_fails != 0;
 }

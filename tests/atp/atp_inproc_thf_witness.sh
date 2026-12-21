@@ -25,7 +25,7 @@ echo "include('base.ax')." > "$stage/input"
 cat "$stage/goals" >> "$stage/input"
 check() {
   local data=$1 expected=$2
-  for mode in native 1; do
+  for mode in native 1 0; do
     THVM_PROOFCHECK_STRICT=$mode timeout -k 2 14 "$checker" --check --szs "$stage/$data" > "$stage/check"
     grep -Eq "^% SZS status $expected " "$stage/check"
   done
