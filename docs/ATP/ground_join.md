@@ -26,6 +26,28 @@ branch's new pairs if an argument fails. There are at most 128 rules,
 64 pairs, and 128 levels of recursion. A missing match or a budget
 limit leaves the remaining portfolio available.
 
+## Conditional equations
+
+A clause `X = Y | s = t` offers a second way to prove a ground
+instance of `s = t`. The match must bind both variables. If they
+differ, the clause gives the equality. If they agree, congruence
+closure must independently prove the same equality from `X = Y`.
+For example, consider
+
+```text
+I = J | w(w(A,I,U),J,V) = w(w(A,J,V),I,U)
+```
+
+With `U = read(A,J)` and `V = read(A,I)`, equal indices imply
+equal payloads. The two sides then agree. With unrelated payloads
+that inference fails, even if the indices have different names.
+Distinct names need not denote distinct objects.
+
+A positive ground equation such as `a1 = w(a0,i,v)` can expose the
+outer application of a named term. Matching opens one application at
+a time and retains the original clause as a premise. The search
+never has to expand the entire input into trees.
+
 ## Replay
 
 The proof cites the original disequality and an `instantiate` step
@@ -34,8 +56,13 @@ large, a fresh constant can name a ground block. Definitions use only
 input symbols and earlier names. The checker verifies each definition
 and each instantiation separately.
 
-The last `consequence` cites the disequality, definitions and
-instances. The checker uses ground congruence closure on those parents
+For a conditional equation, `instantiate` records both alternatives
+in the original order. A separate `consequence` records the chosen
+equation. The checker requires an exact ground disjunct and verifies
+that the other equation contradicts its negation.
+
+The last `consequence` cites the disequality, any original equations
+used to expose terms, the fresh definitions and the ground equations. The checker uses ground congruence closure on those parents
 alone. It requires exactly one negative equality. Applications with
 the same name and different arities remain distinct. If a large input
 exceeds the clause serializer, the proof can cite the original clausal
@@ -43,5 +70,5 @@ unit directly after matching it against the loaded clause.
 
 Run `bash tests/atp/atp_inproc_ground_join.sh` with `bin/tptp_inproc`
 and `bin/FindProof` built. It exercises reversed, repeated and nested
-sites, oversized inputs and altered proofs. `bin/test_fol` checks
+sites, conditional equations in both orders, oversized inputs and altered proofs. `bin/test_fol` checks
 symbol arity in congruence closure.

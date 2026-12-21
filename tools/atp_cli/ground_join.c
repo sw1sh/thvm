@@ -1,4 +1,4 @@
-// Match ground disequations against unit equations. A match with two
+// Match a ground disequation against equations. A match with two
 // different bindings for one variable needs an earlier proof that those
 // bindings are equal. The final proof contains only ground instances.
 enum { GJ_MAX_RULES = 128, GJ_MAX_PAIRS = 64, GJ_NAMES = 128, GJ_CHUNK = 192 };
@@ -6,11 +6,19 @@ enum { GJ_MAX_RULES = 128, GJ_MAX_PAIRS = 64, GJ_NAMES = 128, GJ_CHUNK = 192 };
 typedef struct {
   Term a, b;
   int row;
+  u8 choice;
 } GjEdge;
 
 typedef struct {
+  Term name, body;
+  int row;
+  u8 used;
+} GjAlias;
+
+typedef struct {
   GjEdge rule[GJ_MAX_RULES], eq[GJ_MAX_PAIRS];
-  u32 nrules, count, work;
+  GjAlias alias[GJ_MAX_RULES];
+  u32 nrules, count, work, nalias;
   double end;
   int stop;
 } GjSearch;
@@ -22,11 +30,42 @@ typedef struct {
   u32 names, fresh;
 } GjProof;
 
+// Expose one application at a time. Even mutually recursive ground
+// equations need no global expansion. The final conflict cites them.
+static Term gj_open(GjSearch *s, Term t) {
+  if (term_tag(t) == TAG_CTR && term_ctr_n(t) == 0u) {
+    for (u32 j = 0u; j < s->nalias; j++) {
+      if (term_ext(s->alias[j].name) == term_ext(t)) {
+        s->alias[j].used = 1u;
+        return s->alias[j].body;
+      }
+    }
+  }
+  return t;
+}
+
+static int gj_match(GjSearch *s, Term pattern, Term t, RewriteSubst *sub) {
+  if (!s->nalias || term_tag(pattern) != TAG_CTR || !term_ctr_n(pattern)) {
+    return thvm_match(pattern, t, sub);
+  }
+  t = gj_open(s, t);
+  if (term_tag(t) != TAG_CTR || term_ext(t) != term_ext(pattern) ||
+      term_ctr_n(t) != term_ctr_n(pattern)) {
+    return 0;
+  }
+  for (u32 i = 0u; i < term_ctr_n(pattern); i++) {
+    if (!gj_match(s, term_ctr_at(pattern, i), term_ctr_at(t, i), sub)) {
+      return 0;
+    }
+  }
+  return 1;
+}
+
 static int gj_walk(GjSearch *s, Term a, Term b, u32 depth);
 
 static int gj_bind(GjSearch *s, Term x, Term y, GjEdge r, u32 depth) {
   RewriteSubst l = {{0}}, h = {{0}};
-  if (!thvm_match(r.a, x, &l) || !thvm_match(r.b, y, &h)) {
+  if (!gj_match(s, r.a, x, &l) || !gj_match(s, r.b, y, &h)) {
     return 0;
   }
   u32 mark = s->count;
@@ -42,7 +81,7 @@ static int gj_bind(GjSearch *s, Term x, Term y, GjEdge r, u32 depth) {
     s->count = mark;
     return 0;
   }
-  s->eq[s->count++] = (GjEdge){x, y, r.row};
+  s->eq[s->count++] = (GjEdge){x, y, r.row, r.choice};
   return 1;
 }
 
@@ -55,6 +94,8 @@ static int gj_walk(GjSearch *s, Term a, Term b, u32 depth) {
   if (a == b) {
     return 1;
   }
+  a = gj_open(s, a);
+  b = gj_open(s, b);
   if (term_tag(a) != TAG_CTR || term_tag(b) != TAG_CTR) {
     return 0;
   }
@@ -93,12 +134,12 @@ static int gj_walk(GjSearch *s, Term a, Term b, u32 depth) {
 
 // Introduce a name only for a block still large after naming its
 // children. Every definition is ground and uses only earlier names.
-static Term gj_fold(GjProof *p, Term t, u32 depth) {
+static Term gj_fold(GjProof *p, Term t, u32 depth, int keep_head) {
   u32 left = GJ_CHUNK;
   if (fmb_fde_fits(t, 0u, &left)) {
     return t;
   }
-  for (u32 j = 0u; j < p->names; j++) {
+  for (u32 j = 0u; !keep_head && j < p->names; j++) {
     if (term_eq_struct(p->term[j], t)) {
       return p->name[j];
     }
@@ -109,7 +150,7 @@ static Term gj_fold(GjProof *p, Term t, u32 depth) {
   Term arg[REWRITE_MAX_ARITY];
   u32 n = term_ctr_n(t);
   for (u32 j = 0u; j < n; j++) {
-    arg[j] = gj_fold(p, term_ctr_at(t, j), depth + 1u);
+    arg[j] = gj_fold(p, term_ctr_at(t, j), depth + 1u, 0);
     if (!arg[j]) {
       return 0;
     }
@@ -119,7 +160,7 @@ static Term gj_fold(GjProof *p, Term t, u32 depth) {
   }
   Term body = term_new_ctr(term_ext(t), arg, n);
   left = GJ_CHUNK;
-  if (fmb_fde_fits(body, 0u, &left)) {
+  if (keep_head || fmb_fde_fits(body, 0u, &left)) {
     return body;
   }
   if (p->names == GJ_NAMES) {
@@ -153,16 +194,19 @@ static Term gj_fold(GjProof *p, Term t, u32 depth) {
 
 // Pick the left binding wherever possible. For a variable found only
 // on the right, the right binding is the unconstrained witness.
-static Term gj_instance(GjProof *p, GjEdge e, Term rule) {
+static int gj_instance(GjProof *p, GjSearch *s, GjEdge e, FolClause *input, u32 *steps) {
+  u32 k = e.choice ? e.choice - 1u : 0u;
+  Term rule = input->lits[k].atom;
   RewriteSubst l = {{0}}, h = {{0}};
-  if (!thvm_match(term_ctr_at(rule, 0u), e.a, &l) ||
-      !thvm_match(term_ctr_at(rule, 1u), e.b, &h)) {
+  if (!gj_match(s, term_ctr_at(rule, 0u), e.a, &l) ||
+      !gj_match(s, term_ctr_at(rule, 1u), e.b, &h)) {
     return 0;
   }
   for (u32 j = 0u; j < REWRITE_MAX_VAR; j++) {
     Term u = l.bindings[j] ? l.bindings[j] : h.bindings[j];
     if (u) {
-      l.bindings[j] = gj_fold(p, u, 0u);
+      // Keep the outer application visible to the congruence test.
+      l.bindings[j] = gj_fold(p, e.choice ? gj_open(s, u) : u, 0u, e.choice);
       if (!l.bindings[j]) {
         return 0;
       }
@@ -171,7 +215,22 @@ static Term gj_instance(GjProof *p, GjEdge e, Term rule) {
   if (HEAP_NEXT + 4096u >= p->limit) {
     return 0;
   }
-  return thvm_subst_apply(rule, &l);
+  Term target = thvm_subst_apply(rule, &l);
+  if (!e.choice) {
+    return unit_emit(p->fp, steps, target, 0, -e.row - 1, 0);
+  }
+  // From (G | E) infer E only when congruence proves G implies E.
+  Term guard = thvm_subst_apply(input->lits[1u - k].atom, &l);
+  FolLit pair[2];
+  pair[k] = (FolLit){.atom = target};
+  pair[1u - k] = (FolLit){.atom = guard, .sign = 1u};
+  if (!cnf_term_is_ground(guard, 0u) || !cnf_term_is_ground(target, 0u) ||
+      !fol_scc_tautology(&(FolClause){pair, 2u})) {
+    return 0;
+  }
+  pair[1u - k].sign = 0u;
+  int row = unit_clause(p->fp, steps, &(FolClause){pair, 2u}, "instantiate", -e.row - 1, 0);
+  return row ? unit_clause(p->fp, steps, &(FolClause){pair + k, 1u}, "consequence", row, 0) : 0;
 }
 
 static int gj_proof(GjSearch *s, FolClause **clauses, int goal) {
@@ -188,22 +247,33 @@ static int gj_proof(GjSearch *s, FolClause **clauses, int goal) {
   fprintf(fp, "%% SZS output start Proof for %s\n", g_cli_probpath);
   int ok = prov_emit_input(fp, goal);
   u32 steps = 0u;
+  int parent[GJ_MAX_PAIRS];
   for (u32 i = 0u; i < s->count && ok; i++) {
     GjEdge e = s->eq[i];
     if (HEAP_NEXT + 6u >= limit || cli_wall_now() >= s->end || embedded_abort_requested()) {
       ok = 0;
       break;
     }
-    Term t = gj_instance(&p, e, clauses[e.row]->lits[0].atom);
-    ok = unit_emit(fp, &steps, t, 0, -e.row - 1, 0) != 0;
+    parent[i] = gj_instance(&p, s, e, clauses[e.row], &steps);
+    ok = parent[i] != 0;
+  }
+  for (u32 i = 0u; ok && i < s->nalias; i++) {
+    if (s->alias[i].used) {
+      ok = prov_emit_input(fp, s->alias[i].row);
+    }
   }
   if (ok) {
     fprintf(fp, "cnf(gj_end,plain,$false,inference(consequence,[status(thm)],[c%d", goal);
     for (u32 i = 0u; i < p.names; i++) {
       fprintf(fp, ",ga%u", i);
     }
-    for (u32 i = 1u; i <= steps; i++) {
-      fprintf(fp, ",dt%u", i);
+    for (u32 i = 0u; i < s->nalias; i++) {
+      if (s->alias[i].used) {
+        fprintf(fp, ",c%d", s->alias[i].row);
+      }
+    }
+    for (u32 i = 0u; i < s->count; i++) {
+      fprintf(fp, ",dt%d", parent[i]);
     }
     fprintf(fp, "])).\n%% SZS output end Proof for %s\n", g_cli_probpath);
   }
@@ -228,14 +298,37 @@ static int ground_join(FolClause **clauses, int count, double end) {
   GjSearch s = {.end = end};
   for (int i = 0; i < count && s.nrules < GJ_MAX_RULES; i++) {
     FolClause *c = clauses[i];
-    if (!c || c->n_lits != 1u || c->lits[0].sign || !fol_atom_is_eq(c->lits[0].atom)) {
+    if (!c || (c->n_lits != 1u && c->n_lits != 2u)) {
       continue;
     }
-    Term t = c->lits[0].atom;
-    u32 left = 512u;
-    if (term_ext(t) == FOL_LAB_EQ && fmb_fde_fits(t, 0u, &left) &&
-        (g_prov_cnf[i].original_unit || unit_original(c, i))) {
-      s.rule[s.nrules++] = (GjEdge){term_ctr_at(t, 0u), term_ctr_at(t, 1u), i};
+    u32 left = 512u, k = 0u;
+    if (c->n_lits == 2u) {
+      // The guard is a positive equation between variables. Both
+      // variables must receive ground values from the matched side.
+      while (k < 2u) {
+        FolLit g = c->lits[1u - k];
+        if (!g.sign && term_ext(g.atom) == FOL_LAB_EQ &&
+            term_tag(term_ctr_at(g.atom, 0u)) == TAG_FVR &&
+            term_tag(term_ctr_at(g.atom, 1u)) == TAG_FVR) {
+          break;
+        }
+        k++;
+      }
+      if (k == 2u) {
+        continue;
+      }
+    }
+    Term t = c->lits[k].atom;
+    if (c->lits[k].sign || term_ext(t) != FOL_LAB_EQ || !fmb_fde_fits(t, 0u, &left) ||
+        !(g_prov_cnf[i].original_unit || unit_original(c, i))) {
+      continue;
+    }
+    Term a = term_ctr_at(t, 0u), b = term_ctr_at(t, 1u);
+    u8 choice = c->n_lits == 2u ? (u8)(k + 1u) : 0u;
+    s.rule[s.nrules++] = (GjEdge){a, b, i, choice};
+    if (!choice && term_tag(a) == TAG_CTR && term_tag(b) == TAG_CTR &&
+        (!term_ctr_n(a) != !term_ctr_n(b)) && cnf_term_is_ground(t, 0u)) {
+      s.alias[s.nalias++] = term_ctr_n(a) ? (GjAlias){b, a, i, 0u} : (GjAlias){a, b, i, 0u};
     }
   }
   for (int i = 0; i < count && s.nrules && !s.stop; i++) {
@@ -245,6 +338,9 @@ static int ground_join(FolClause **clauses, int count, double end) {
     }
     Term t = c->lits[0].atom;
     s.count = 0u;
+    for (u32 j = 0u; j < s.nalias; j++) {
+      s.alias[j].used = 0u;
+    }
     if (term_ext(t) == FOL_LAB_EQ && cnf_term_is_ground(t, 0u) &&
         gj_walk(&s, term_ctr_at(t, 0u), term_ctr_at(t, 1u), 0u) && s.count &&
         (g_prov_cnf[i].original_unit || unit_original(c, i))) {

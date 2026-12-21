@@ -6515,6 +6515,22 @@ static int pc_check_entail(const PcStep *st, const char **why) {
     *why = "matched clausal resolvent";
     return PC_VALID;
   }
+  if (np == 1 && pc_is_or(par[0]) && term_ctr_n(par[0]) == 2u &&
+      !pc_tff_seen && !pc_has_quant(par[0]) && pc_max_var(par[0]) == 0u) {
+    Term left = term_ctr_at(par[0], 0u), right = term_ctr_at(par[0], 1u);
+    Term a, b;
+    if (pc_plain_eq(left, &a, &b) && pc_plain_eq(right, &a, &b) &&
+        (term_eq_struct(left, st->formula) || term_eq_struct(right, st->formula))) {
+      Term other = term_eq_struct(left, st->formula) ? right : left;
+      u64 mark = HEAP_NEXT;
+      int ok = pc_ground_conflict((Term[]){other, fol_mk_not(st->formula)}, 2);
+      HEAP_NEXT = mark;
+      if (ok) {
+        *why = "both disjuncts imply the ground equation";
+        return PC_VALID;
+      }
+    }
+  }
   if (np == 1 && pc_unary_clause(st, par[0])) {
     *why = "matched unary clause instance";
     return PC_VALID;
