@@ -425,7 +425,13 @@ static int cdcl_solve(Cdcl *s, const CdclLit *assumps, u32 nassumps, u64 conflic
     return s->oom ? -1 : 0;
   }
   cdcl_cancel(s, 0u);
-  if (cdcl_propagate(s) != CDCL_NONE) {
+  u64 visits = 0u;
+  u64 *work = s->poll != NULL ? &visits : NULL;
+  u32 confl;
+  if (!cdcl_propagate_until(s, work, &confl) || s->oom) {
+    return -1;
+  }
+  if (confl != CDCL_NONE) {
     s->ok = 0;
     return 0;
   }
@@ -435,11 +441,10 @@ static int cdcl_solve(Cdcl *s, const CdclLit *assumps, u32 nassumps, u64 conflic
   u32 restarts = 0;
   u64 conflicts0 = s->conflicts;
   u64 restart_at = s->conflicts + (u64)(100.0 * cdcl_luby(2.0, restarts));
-  u32 tick = 0;
+  u32 conflicts = 0u, decisions = 0u;
   int result = -1;
   for (;;) {
-    u32 confl = cdcl_propagate(s);
-    if (s->oom) {
+    if (!cdcl_propagate_until(s, work, &confl) || s->oom) {
       break;
     }
     if (confl != CDCL_NONE) {
@@ -501,7 +506,7 @@ static int cdcl_solve(Cdcl *s, const CdclLit *assumps, u32 nassumps, u64 conflic
       if (conflict_budget > 0u && s->conflicts - conflicts0 >= conflict_budget) {
         break;
       }
-      if ((++tick & 255u) == 0u && s->poll != NULL && s->poll(s->poll_arg)) {
+      if ((++conflicts & 255u) == 0u && s->poll != NULL && s->poll(s->poll_arg)) {
         break;
       }
       if (s->conflicts >= restart_at) {
@@ -557,7 +562,7 @@ static int cdcl_solve(Cdcl *s, const CdclLit *assumps, u32 nassumps, u64 conflic
         break;
       }
       s->decisions++;
-      if ((++tick & 1023u) == 0u && s->poll != NULL && s->poll(s->poll_arg)) {
+      if ((++decisions & 1023u) == 0u && s->poll != NULL && s->poll(s->poll_arg)) {
         break;
       }
     }

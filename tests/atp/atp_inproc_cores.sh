@@ -1,8 +1,7 @@
 #!/usr/bin/env bash
 # tptp_inproc --cores=N runs a pure unit equality problem's portfolio on N
 # worker processes, as Vampire's portfolio mode runs its schedule:
-#   COL006-5, which one core proves only in ueq-v25-28 near 6 s, is proved on
-#     four cores with its proof, by a forked slice, while half the workers run
+#   a forked slice proves COL006-5 on four cores while half the workers run
 #     Vampire's champions;
 #   with --share the slices exchange lemmas, and the proof, with any logged steps of
 #     the lemmas it cites, passes the proof checker;
@@ -30,7 +29,10 @@ grep -Eq '^cores slice [a-z0-9-]+ +[0-9.]+ exit 0$' "$stage/four.trace"
 timeout 30 "$solver" --cores=4 --share --wall=15 --proof "$data/ueq/COL006-5.p" > "$stage/share.out" 2> "$stage/share.trace"
 grep -q '^% SZS status Unsatisfiable ' "$stage/share.out"
 grep -Eq '^cores shared [1-9][0-9]* lemmas' "$stage/share.trace"
-THVM_PROOFCHECK_WALL=60 timeout 90 "$checker" --check --szs "$stage/share.out" | grep -q 'SZS status VerifiedGood'
+# LibraryLink reads problem text, so its file citations use the name input.
+cp "$data/ueq/COL006-5.p" "$stage/input"
+THVM_PROOFCHECK_STRICT=1 THVM_PROOFCHECK_ATP=0 THVM_PROOFCHECK_WALL=60 \
+  timeout 90 "$checker" --check --szs "$stage/share.out" | grep -q 'SZS status VerifiedGood'
 
 timeout 30 "$solver" --cores=1 --wall=15 "$data/ueq/COL006-5.p" > "$stage/one.out" 2> "$stage/one.trace"
 grep -q '^% SZS status Unsatisfiable ' "$stage/one.out"

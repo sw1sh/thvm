@@ -97,7 +97,7 @@ lane undecided.
 
 ## Where it runs
 
-* **In process** (`wl/THVMLink/CSource/thvmlink_tptp.c`, the FOF and CNF
+* **In process** (`tools/atp_cli/tptp_portfolio.c`, the FOF and CNF
   portfolio): on EPR input, right after the first finite model building
   slice and before superposition. Where the grounding fits its budget, the
   lane grounds for 45% of the remaining wall (at most 40 s); where it does

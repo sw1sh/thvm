@@ -195,6 +195,52 @@ static int stop_after_two(void *arg) {
   return ++g_polls >= 2;
 }
 
+static void test_propagation_poll(void) {
+  TEST_BEGIN("a long implication chain can stop and resume before the first decision");
+  enum { NV = 150000 };
+  Cdcl *s = new_solver();
+  for (u32 v = 0u; v < NV; v++) {
+    if (cdcl_new_var(s) != v) {
+      CHECK(0);
+      cdcl_free(s);
+      return;
+    }
+    if (v > 0u) {
+      CdclLit link[] = {cdcl_lit(v - 1u, 1), cdcl_lit(v, 0)};
+      if (!cdcl_add_clause(s, link, 2u)) {
+        CHECK(0);
+        cdcl_free(s);
+        return;
+      }
+    }
+  }
+
+  CdclLit a[] = {cdcl_lit(0u, 0), cdcl_lit(NV - 1u, 1)};
+  g_polls = 0;
+  s->poll = stop_after_two;
+  CHECK_EQ(cdcl_solve(s, a, 1u, 0u), -1);
+  CHECK_EQ(g_polls, 2);
+  CHECK(s->ok && s->trail_n == 0u && s->propagations < NV);
+  s->poll = NULL;
+  CHECK_EQ(cdcl_solve(s, a, 2u, 0u), 0);
+  CHECK(s->ok);
+  CHECK_EQ(cdcl_solve(s, a, 1u, 0u), 1);
+  CHECK(s->model[0] == 1 && s->model[NV - 1u] == 1);
+
+  // The pending trail of a learned root unit survives cancellation.
+  cdcl_enqueue(s, a[0], CDCL_NONE);
+  g_polls = 0;
+  s->poll = stop_after_two;
+  CHECK_EQ(cdcl_solve(s, NULL, 0u, 0u), -1);
+  CHECK_EQ(g_polls, 2);
+  CHECK(s->ok && s->qhead > 0u && s->qhead < s->trail_n);
+  s->poll = NULL;
+  CHECK_EQ(cdcl_solve(s, NULL, 0u, 0u), 1);
+  CHECK(s->model[NV - 1u] == 1);
+  CHECK_EQ(cdcl_solve(s, a + 1, 1u, 0u), 0);
+  cdcl_free(s);
+}
+
 static void test_incremental(void) {
   TEST_BEGIN("assumptions and clauses added between solves");
   Cdcl *s = new_solver();
@@ -560,6 +606,7 @@ int main(int argc, char **argv) {
     test_pigeonhole();
     test_planted();
     test_incremental();
+    test_propagation_poll();
     test_cleanup();
     test_chrono_spread();
     test_chrono_planted();

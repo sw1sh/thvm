@@ -10,13 +10,10 @@
 #     ueq-v25-39 (entry 39 of Vampire's 2025 schedule) ANA133-1, ueq-v25-01
 #     (erd=off, which reloads the problem without equality resolution)
 #     GRP770-1 and ueq-v25-21 (its own clausifier settings) RNG025-5;
-#   in the portfolio, a lane of Vampire's proves ANA133-1 (ueq-v25-09),
-#     COL037-1 and COL042-10 (ueq-v25-16) in the opening, COL006-5 with
-#     ueq-v25-28, and the portfolio reaches the model finder's resume on
-#     PUZ164-1 (ueq-v25-39 proves it near the wall's end). LAT391-1 is
-#     not among them: this copy, its axioms inlined, needs ueq-vamp-anc,
-#     whose follow slot the opening has shortened (the TPTP problem, which
-#     includes them, proves in 1.7 s).
+#   in the portfolio, a clausal strategy proves ANA133-1, COL037-1,
+#     COL042-10 and COL006-5. A short run of entry 39 proves PUZ164-1
+#     before the long searches. atp_inproc_fmb_slots.sh checks the
+#     model finder's resume on satisfiable inputs.
 # A reload keeps which clauses came from an include: on REL017-3, whose
 #   axioms are included, ueq-v25-28 (sos=included) takes the same first 40
 #   activations in the portfolio, after ueq-v25-21 and ueq-v25-01 reloaded
@@ -36,6 +33,7 @@ while read -r lane prob; do
   timeout 30 "$solver" --ueq-lane="$lane" --wall=15 "$data/$prob.p" > "$stage/$lane.out" 2> "$stage/$lane.trace"
   grep -q '^% SZS status Unsatisfiable ' "$stage/$lane.out"
   grep -Eq "^tptp lane $lane .* r=1\$" "$stage/$lane.trace"
+  test "$(grep -Ec "^tptp lane $lane .* setup " "$stage/$lane.trace")" -eq 1
 done <<'EOF'
 ueq-vamp-ikws COL037-1
 ueq-vamp-plsq LAT392-1
@@ -65,8 +63,12 @@ for prob in ANA133-1 COL037-1 COL042-10 COL006-5; do
   grep -q '^% SZS status Unsatisfiable ' "$stage/$prob.out"
   grep -Eq '^tptp lane ueq-v(amp|25)-[a-z0-9-]+ .* r=1$' "$stage/$prob.trace"
 done
-timeout 30 "$solver" --wall=15 "$data/PUZ164-1.p" > /dev/null 2> "$stage/PUZ164-1.trace" || true
-grep -q '^tptp lane fmb-resume ' "$stage/PUZ164-1.trace"
+timeout 30 "$solver" --wall=15 "$data/PUZ164-1.p" > "$stage/PUZ164-1.out" 2> "$stage/PUZ164-1.trace"
+grep -q '^% SZS status Unsatisfiable ' "$stage/PUZ164-1.out"
+grep -Eq '^tptp lane ueq-v25-39 .* r=1$' "$stage/PUZ164-1.trace"
+if grep -Eq '^tptp lane (ueq-v25-28|fmb) ' "$stage/PUZ164-1.trace"; then
+  exit 1
+fi
 
 # Its includes resolve under $TPTP (Axioms/).
 export TPTP=$root/tests/atp/data/ueq-inc

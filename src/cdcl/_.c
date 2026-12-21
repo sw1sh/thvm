@@ -416,15 +416,19 @@ static void cdcl_cancel(Cdcl *s, u32 lvl) {
   s->nlevels = lvl;
 }
 
-// Propagate the trail; the conflicting clause, or CDCL_NONE.
-static u32 cdcl_propagate(Cdcl *s) {
-  u32 confl = CDCL_NONE;
+// Finish each watch list before polling. An interrupted root trail resumes
+// at qhead, while cdcl_cancel rewinds an interrupted assumption.
+static int cdcl_propagate_until(Cdcl *s, u64 *work, u32 *conflict) {
+  *conflict = CDCL_NONE;
   while (s->qhead < s->trail_n) {
     CdclLit p = s->trail[s->qhead++];
     CdclLit falsel = p ^ 1u;
     CdclWatches *ws = &s->watches[p];
     CdclWatch *i = ws->w, *j = ws->w, *end = ws->w + ws->n;
     s->propagations++;
+    if (work != NULL) {
+      *work += 1ull + ws->n;
+    }
     while (i != end) {
       CdclLit blocker = i->blocker;
       if (cdcl_val(s, blocker) == 1) {
@@ -462,7 +466,7 @@ static u32 cdcl_propagate(Cdcl *s) {
               *j++ = *i++;
             }
             ws->n = (u32)(j - ws->w);
-            return CDCL_NONE;
+            return 0;
           }
           moved = 1;
           break;
@@ -473,7 +477,7 @@ static u32 cdcl_propagate(Cdcl *s) {
       }
       *j++ = w;
       if (cdcl_val(s, first) == 0) {
-        confl = c;
+        *conflict = c;
         s->qhead = s->trail_n;
         while (i != end) {
           *j++ = *i++;
@@ -483,11 +487,24 @@ static u32 cdcl_propagate(Cdcl *s) {
       }
     }
     ws->n = (u32)(j - ws->w);
-    if (confl != CDCL_NONE) {
+    if (*conflict != CDCL_NONE) {
       break;
     }
+    if (work != NULL && *work >= 65536u) {
+      *work = 0u;
+      if (s->poll(s->poll_arg)) {
+        return 0;
+      }
+    }
   }
-  return confl;
+  return 1;
+}
+
+// Installing a clause between solves cannot suspend unit propagation.
+static u32 cdcl_propagate(Cdcl *s) {
+  u32 conflict;
+  cdcl_propagate_until(s, NULL, &conflict);
+  return conflict;
 }
 
 // Add a problem clause (any time no search is running).  0 when the

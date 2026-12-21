@@ -7709,12 +7709,12 @@ fn void cnf_set_work_deadline(double seconds_from_now) {
 // 3.0M reads in 32 s of CPU.  The work deadline is a budget, not the
 // kill, and a poll count keeps its stop point a function of the work
 // under --work-clock=instr.
-#ifdef THVM_TPTP_EMBEDDED
+#ifdef THVM_TPTP_PORTFOLIO
 static int (*g_embedded_cnf_abort)(void);
 #endif
 
 static inline int cnf_wall_fired(void) {
-#ifdef THVM_TPTP_EMBEDDED
+#ifdef THVM_TPTP_PORTFOLIO
   if (g_embedded_cnf_abort != NULL && g_embedded_cnf_abort()) {
     return 1;
   }

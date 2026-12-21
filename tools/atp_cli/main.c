@@ -626,7 +626,7 @@ static const SeqSlice SEQ_TFF[] = {
   {"encompass", 6.0},
 };
 // TFA input: the arithmetic decision in the first lane's front end (wm),
-// then the three encodings of the in-process TFA portfolio (thvmlink_tptp.c)
+// then the three encodings of the in-process TFA portfolio (tptp_portfolio.c)
 // with its lists, and the SEQ_REST lanes that won TFA problems at 15 s.
 static const SeqSlice SEQ_TFA[] = {
   {"wm", 1.0},
@@ -662,7 +662,7 @@ typedef enum {
 } SchedInput;
 
 static SchedInput sched_input(const char *file, int *large_out, int *fof_out,
-                              int *huge_out, int *inc_out) {
+                              int *huge_out, int *inc_out, char **ueq_text) {
   size_t rlen = 0;
   char *raw = tp_read_file(file, &rlen);
   if (large_out != NULL) {
@@ -704,10 +704,19 @@ static SchedInput sched_input(const char *file, int *large_out, int *fof_out,
     }
   } else if (!thf && !tp_raw_marker(raw, "fof(") && tp_raw_marker(raw, "cnf(")) {
     char *pre = tp_preprocess(file, raw);
-    if (pre != NULL && !tp_needs_clausal(pre)) {
+    if (pre != NULL && !thf_has_record(pre) && !tff_has_record(pre) && !tp_needs_clausal(pre)) {
       kind = SCHED_UEQ;
+      if (ueq_text != NULL) {
+        *ueq_text = raw;
+        raw = NULL;
+      }
     }
     free(pre);
+    // The classification pass used libc. A portfolio call owns a fresh
+    // set of include flags in its per-solve allocator.
+    free(g_tp_rec_in_main);
+    g_tp_rec_in_main = NULL;
+    g_tp_nrec_main = 0u;
   }
   free(raw);
   return kind;
@@ -715,13 +724,17 @@ static SchedInput sched_input(const char *file, int *large_out, int *fof_out,
 
 // The one-core sequence for this problem at this wall: lane indices and
 // their limits, then every lane in SCHEDULE[] order with no limit.
-static int sched_sequence(const char *file, double wall, int *order, double *cap) {
+static int sched_sequence(const char *file, double wall, int *order, double *cap,
+                          char **ueq_text) {
   const SeqSlice *seq = SEQ_REST;
   size_t n_seq = sizeof SEQ_REST / sizeof SEQ_REST[0];
   int large_in = 0, is_fof = 0, huge_in = 0, has_inc = 0;
-  SchedInput kind = sched_input(file, &large_in, &is_fof, &huge_in, &has_inc);
+  SchedInput kind = sched_input(file, &large_in, &is_fof, &huge_in, &has_inc, ueq_text);
   switch (kind) {
     case SCHED_UEQ:
+      if (ueq_text != NULL) {
+        return 0;
+      }
       seq = SEQ_UEQ;
       n_seq = sizeof SEQ_UEQ / sizeof SEQ_UEQ[0];
       break;
@@ -932,6 +945,54 @@ static size_t sched_salvage_len(const char *text, size_t len) {
   return (keep > (size_t)(st - text)) ? keep : 0;
 }
 
+// The C portfolio returns a status line and an already framed SZS block.
+static int sched_ueq_run(const char *file, const char *text, double seconds,
+                         int szs, int want_proof) {
+  double deadline = cli_wall_now() + seconds;
+  TptpSolveOptions options = {.naming_threshold = -1};
+  size_t len = 0;
+  char *out = tptp_solve_text(file, text, seconds, options, &len);
+  char *body = out != NULL ? memchr(out, '\n', len) : NULL;
+  const char *status = "ResourceOut";
+  if (body != NULL) {
+    *body++ = '\0';
+    status = out;
+  }
+  int decided = tptp_status_decided(status);
+  if (decided) {
+    fprintf(stderr, "%% FindProof schedule winner: %s\n", g_tptp_winner);
+  }
+  // Saturation can decide satisfiability without constructing a model.
+  // Use one bounded model search on the original input when requested.
+  char *model = NULL;
+  double left = deadline - cli_wall_now();
+  if (want_proof && body != NULL && *body == '\0' && left > 0.0 &&
+      (strcmp(status, "Satisfiable") == 0 || strcmp(status, "CounterSatisfiable") == 0)) {
+    size_t model_len = 0;
+    g_tptp_ueq_lane = "fmb";
+    double budget = fmin(left, fmin(3.0, 0.04 * seconds));
+    model = tptp_solve_text(file, text, budget, options, &model_len);
+    g_tptp_ueq_lane = NULL;
+    char *block = model != NULL ? memchr(model, '\n', model_len) : NULL;
+    if (block != NULL) {
+      *block++ = '\0';
+      if (*block != '\0' && strcmp(model, status) == 0) {
+        body = block;
+      }
+    }
+  }
+  if (szs) {
+    printf("%% SZS status %s for %s\n", status, file);
+  }
+  if (decided && want_proof && body != NULL) {
+    fputs(body, stdout);
+  }
+  int rc = decided ? 0 : strcmp(status, "Error") == 0 ? 2 : 1;
+  free(model);
+  free(out);
+  return rc;
+}
+
 // CONCURRENT portfolio: run the slices in a bounded pool (SCHED_MAX_PAR at
 // a time), EACH with the FULL wall -- not wall/N as the old sequential
 // scheme did.  Sequential slicing starved every strategy (a problem
@@ -997,16 +1058,6 @@ static int run_schedule(const char *self, const char *file, double wall,
     snprintf(capbuf, sizeof capbuf, "%d", SCHED_SLICE_RSS_MB);
     setenv("THVM_ATP_RSS_ABORT_MB", capbuf, 1);
   }
-  {
-    char memo[64];
-    snprintf(memo, sizeof memo, "/tmp/thvm_sched_%d.tv", (int)getpid());
-    int fd = open(memo, O_WRONLY | O_CREAT | O_TRUNC, 0600);
-    if (fd >= 0) {
-      close(fd);
-      memcpy(g_sched_memo, memo, sizeof memo);
-      setenv("FINDPROOF_TV_MEMO", memo, 1);
-    }
-  }
   pid_t pids[N_SCHED];
   int   done[N_SCHED];
   for (int i = 0; i < N_SCHED; i++) {
@@ -1038,7 +1089,22 @@ static int run_schedule(const char *self, const char *file, double wall,
     order[end] = only;
     cap[end++] = 1e9;
   } else if (max_par == 1) {
-    end = sched_sequence(file, wall, order, cap);
+    const char *fof = getenv("THVM_ATP_FOF");
+    int in_process = fmb_mode() && (fof == NULL || *fof != '0') &&
+                     getenv("THVM_ATP_HISTORY_EXPORT") == NULL &&
+                     getenv("THVM_ATP_SCHED_ERRDIR") == NULL;
+    char *text = NULL;
+    end = sched_sequence(file, wall, order, cap, in_process ? &text : NULL);
+    if (text != NULL) {
+      double left = wall - (horn_now() - g_cli_main_t0);
+      int rc = sched_ueq_run(file, text, left, szs, want_proof);
+      free(text);
+      alarm(0);
+      g_sched_active = 0;
+      sigaction(SIGTERM, &old_term, NULL);
+      sigaction(SIGINT, &old_int, NULL);
+      return rc;
+    }
   } else {
     // The finite model builder first, in a slot of its own for a tenth of
     // the wall (most models it finds take well under a second), then
@@ -1061,6 +1127,16 @@ static int run_schedule(const char *self, const char *file, double wall,
         order[end] = i;
         cap[end++] = 1e9;
       }
+    }
+  }
+  {
+    char memo[64];
+    snprintf(memo, sizeof memo, "/tmp/thvm_sched_%d.tv", (int)getpid());
+    int fd = open(memo, O_WRONLY | O_CREAT | O_TRUNC, 0600);
+    if (fd >= 0) {
+      close(fd);
+      memcpy(g_sched_memo, memo, sizeof memo);
+      setenv("FINDPROOF_TV_MEMO", memo, 1);
     }
   }
   // Global wall deadline: the schedule shares ONE wall budget across all
@@ -1565,8 +1641,8 @@ static void usage(FILE *fp) {
     "  --max-steps=N               CP-processing cap        (default 500000)\n"
     "  --wall=SEC                  wall-clock cap           (default 120)\n"
     "  --szs                       print an SZS status line (CNF ontology for TPTP input)\n"
-    "  --schedule                  time-sliced portfolio of configurations (child\n"
-    "                              process per slice; first proof wins)\n"
+    "  --schedule                  portfolio of configurations, in process for\n"
+    "                              single-core unit equality, first answer wins\n"
     "  --lane=NAME                 run one schedule lane alone, exactly as the\n"
     "                              schedule launches it (its stderr kept)\n"
     "  --list-lanes                print the schedule's lane names in order and exit;\n"

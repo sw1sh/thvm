@@ -909,7 +909,7 @@ static void test_typed_schedule(void) {
     int order[N_SEQ_MAX];
     double cap[N_SEQ_MAX];
     data_path(cases[i].file, path, sizeof path);
-    int count = sched_sequence(path, 120.0, order, cap);
+    int count = sched_sequence(path, 120.0, order, cap, NULL);
     check(count > 0 && strcmp(SCHEDULE[order[0]].name, cases[i].first_lane) == 0,
           cases[i].file, "one-core schedule starts with the expected lane");
     int pred = sched_lane_ix("sup-pred");
@@ -926,7 +926,7 @@ static void test_typed_schedule(void) {
         repeats += order[j] == tgt && cap[j] <= 4.0;
       }
       check(repeats == 2, cases[i].file, "long TFF budget retains the longer retry");
-      count = sched_sequence(path, 20.0, order, cap);
+      count = sched_sequence(path, 20.0, order, cap, NULL);
       repeats = 0;
       for (int j = 0; j < count; j++) {
         repeats += order[j] == tgt && cap[j] <= 1.0;
@@ -947,7 +947,7 @@ static void test_typed_schedule(void) {
     int order[N_SEQ_MAX];
     double cap[N_SEQ_MAX];
     data_path(tfa_cases[i].file, path, sizeof path);
-    int count = sched_sequence(path, 120.0, order, cap);
+    int count = sched_sequence(path, 120.0, order, cap, NULL);
     for (size_t l = 0; l < sizeof tfa_lanes / sizeof tfa_lanes[0]; l++) {
       int ix = sched_lane_ix(tfa_lanes[l]);
       int listed = 0;

@@ -75,7 +75,13 @@ original() {
   fi
   cp "$stage/enabled.proof" "$stage/$1.proof"
   check "$1" Unknown
-  grep -Fq "erased TFF source refused: $3 (full input)" "$stage/$1.check"
+  # The checker prints a separate full-input mismatch only when the
+  # selected subset first disagrees on a different source.
+  if grep -Fq ' (full input)' "$stage/$1.check"; then
+    grep -Fxq "PCDBG erased TFF source refused: $3 (full input)" "$stage/$1.check"
+  else
+    grep -Fxq "PCDBG erased TFF source refused: $3" "$stage/$1.check"
+  fi
 }
 original bridge '/^tff(bridgeL,axiom,/,/^$/s/tb2t(t2tb(I)) = I/tb2t(t2tb(I)) = 0/' f10
 original property '/^tff(f_prop,axiom,/,/^$/s/\$lesseq(0,f(K))/$lesseq(1,f(K))/' f13

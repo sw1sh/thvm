@@ -50,7 +50,7 @@ arithmetic (item 5 of [Arithmetic (TFA)](#arithmetic-tfa)):
 | no axioms (`--tfa-axioms=2`, Vampire's `tha=off`) | `FOF_SUP_TFA_NOAX` (18%), `sup-noax` (8%), `FOF_SUP_TFA_AX2` (10%) |
 | order and successor axioms, native sort guards (`--tfa-axioms=1 --tff-guards=2`) | `FOF_SUP_TFA_NAT` (10%), `FOF_SUP_VAMP` (the rest) |
 
-`TPTP_TFA_VCASC_LANES` (`wl/THVMLink/CSource/thvmlink_tptp.c`) holds two of
+`TPTP_TFA_VCASC_LANES` (`tools/atp_cli/tptp_portfolio.c`) holds two of
 Vampire's casc strategies for TFA, without the z3 calls (`sas=z3`) the engine
 lacks: alone they prove ITP359_1 and SWW577_2, which no other attempt proves
 within 15 s.

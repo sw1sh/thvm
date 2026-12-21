@@ -120,7 +120,7 @@ inapplicable:
   conservative extension, so a proof or a saturation of the rest answers for
   the problem. A clause set of unit equations, from a FOF or CNF problem as
   from a THF one, runs the in-process unit-equality portfolio
-  (`wl/THVMLink/CSource/thvmlink_tptp.c`), which proves KLE100+1 from the
+  (`tools/atp_cli/tptp_portfolio.c`), which proves KLE100+1 from the
   Kleene algebra axioms once `leq`'s definition is gone, and REL024+2.
   An explicit clausal lane can set `updr_off=1` to keep both halves of
   predicate definitions, unused definitions and pure predicates through
@@ -667,17 +667,23 @@ The one-element gate:
 
 ### 3.3 One core: the time-sliced sequence
 
-With `THVM_ATP_SCHED_MAX_PAR=1` the portfolio cannot race, and launching the
-slices in `SCHEDULE[]` order hands the first one (`wm`) the whole wall: on
-150 problems of the baseline sample at 120 s, that run proved 61 where five
-concurrent slices proved 68 (Vampire 5.0.1 121, E 107, both on one core).
-Vampire and E share one core differently: a fixed list of strategies, each
-run to its own time limit in turn. On one core FindProof does the same, and
-on those 150 problems the sequence proves 69: UEQ 24, CNF 17, FOF 14, FNT 7
-and SAT 7 of 30 each.
+With `THVM_ATP_SCHED_MAX_PAR=1`, `FindProof --schedule` shares one wall budget
+between strategies. For unit-equality CNF, including problems with axiom files,
+it calls the same [C portfolio](README.md) as TFindProof. Its short probes use
+fractional seconds. It keeps the original path across clausifier reloads, so
+the proof checker can find the source. The option `--proof` emits one SZS
+block per certificate. When saturation establishes satisfiability without
+a model, the CLI tries to construct one on the original input. It spends
+at most 4% of the wall, capped at 3 s and the time left. The saturation
+result stands even if this extra search finds no finite model.
 
-- **The lists.** `tools/atp_cli/main.c` selects `SEQ_UEQ` for unit-equality
-  CNF, including spliced input, `SEQ_TFF` for typed first-order input
+An explicit `--lane` still runs that lane in isolation. The scheduler retains
+the `SEQ_UEQ` process sequence for `THVM_ATP_HISTORY_EXPORT` and
+`THVM_ATP_SCHED_ERRDIR`, which need a file per slice. It also uses that
+sequence if the caller disables the clausal front end or finite-model builder
+with `THVM_ATP_FOF=0` or `THVM_ATP_FMB=0`.
+
+- **The process lists.** `tools/atp_cli/main.c` selects `SEQ_TFF` for typed first-order input
   over uninterpreted sorts, and `SEQ_TFA` for typed input with arithmetic.
   Other inputs use `SEQ_REST`. `SEQ_TFA` is set by hand, not fitted: `wm`
   first, whose front end runs the arithmetic decision (at a 15 s wall it
@@ -736,8 +742,8 @@ and SAT 7 of 30 each.
   TFF and general lists each prove 53, with 14 and 12 proofs respectively
   checked as `VerifiedGood`. Both lists prove 7 of the 30 competition TF0
   sample problems.
-- **The finite model builder** is placed by hand, not fitted: the `fmb` lane
-  runs second in `SEQ_UEQ` and `SEQ_REST` with 6 s at a 120 s wall (2 s at
+- **The finite model builder** runs second in the process sequences. It gets
+  16 s in `SEQ_UEQ` and 6 s in `SEQ_REST` at a 120 s wall (6 s and 2 s at
   30 s), since most models it finds take well under a second (section 3.2).
   With it the sequence answers 18 of the 30 FNT and 24 of the 30 SAT problems of the
   baseline sample at 120 s ([finite_models.md](finite_models.md)).

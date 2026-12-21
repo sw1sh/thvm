@@ -60,6 +60,8 @@
 // (atp_cli/thf_encode.c), sound but incomplete: no thf problem is reported
 // satisfiable.  TH1 gives up.
 
+#include "../src/thvm.h"
+#include "atp_cli/embedded_alloc.c"
 #define main atp_bench_main
 #include "../tests/atp/test_atp_wolfram_bench.c"
 #undef main
@@ -76,6 +78,14 @@
 
 // TPTP include() expansion: the checker's problem loading and the TPTP
 // front-end below read problems through the same code.
+// The standalone entry has an external wall alarm and no kernel abort hook.
+static int embedded_abort_requested(void) {
+  return 0;
+}
+
+#ifdef THVM_TPTP_PORTFOLIO
+#include "atp_cli/embedded_alloc_on.h"
+#endif
 #include "atp_cli/tptp_include.c"
 
 #ifndef THVM_ATP_CLI_NO_MAIN
@@ -121,6 +131,9 @@
 #include "atp_cli/pc_tff_fof_prepare.c"
 #include "atp_cli/pc_tff_fof_replay.c"
 #include "atp_cli/pc_tff_lift_replay.c"
+#include "atp_cli/embedded_completion.c"
+#include "atp_cli/embedded_alloc_off.h"
+#include "atp_cli/tptp_portfolio.c"
 // FINDPROOF_LIB: the CLI without its main, for a test that calls the
 // front end directly (tests/atp/test_atp_problem_features.c).
 #ifdef FINDPROOF_LIB

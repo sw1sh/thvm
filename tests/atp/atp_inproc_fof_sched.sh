@@ -1,6 +1,6 @@
 #!/bin/bash
 # The in-process FOF/CNF portfolio (tptp_solve section 6 in
-# wl/THVMLink/CSource/thvmlink_tptp.c) runs the age-depth lanes
+# tools/atp_cli/tptp_portfolio.c) runs the age-depth lanes
 # FOF_SUP_VAMP_SINE (vamp-s-*) after FOF_SUP_VAMP.  LAT030-1 of TPTP (a
 # single axiom for weakly associative lattices, 2 clauses) is proved by
 # vamp-s-n10w alone in 228 given-clause steps, under 0.1 s, and by no earlier

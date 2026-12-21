@@ -18,7 +18,7 @@ static u64 HEAP_PERM_USED = 0;   // permanent-tail cells handed out
 
 // THVM_HEAP_CELLS, else HEAP_CAP; an unparseable or out-of-range value falls
 // back to HEAP_CAP.
-#ifdef THVM_TPTP_EMBEDDED
+#ifdef THVM_TPTP_PORTFOLIO
 static u64 g_embedded_heap_cells;
 // Set while a completion lane of the in-process TPTP solver collects its own
 // part of the embedded heap (gc_embedded_lane_begin), whose top cells
@@ -169,7 +169,7 @@ static u64 heap_as_fit(u64 cells, u64 floor) {
 }
 
 fn u64 thvm_heap_cells(void) {
-#ifdef THVM_TPTP_EMBEDDED
+#ifdef THVM_TPTP_PORTFOLIO
   if (g_embedded_heap_cells != 0) {
     return g_embedded_heap_cells;
   }
@@ -178,7 +178,7 @@ fn u64 thvm_heap_cells(void) {
 }
 
 fn u64 thvm_heap_perm_cells(void) {
-#ifdef THVM_TPTP_EMBEDDED
+#ifdef THVM_TPTP_PORTFOLIO
   if (g_embedded_heap_cells != 0) {
     return 0;
   }
@@ -193,7 +193,7 @@ fn u64 thvm_heap_map_cells(void) {
 // Bump-allocate n permanent cells; 0 when the tail is absent or full
 // (a real loc is never 0: the tail starts past both semi-spaces).
 fn u64 heap_perm_alloc(u64 n) {
-#ifdef THVM_TPTP_EMBEDDED
+#ifdef THVM_TPTP_PORTFOLIO
   if (g_embedded_lane_gc) {
     if (n == 0 || HEAP_PERM_USED + n > g_lane_perm_cells) return 0;
     u64 loc = g_lane_perm_lo + HEAP_PERM_USED;
@@ -248,7 +248,7 @@ fn void gc_init(u64 space_words) {
 
 fn u64 gc_count(void)        { return GC_COUNT; }
 fn int gc_enabled(void) {
-#ifdef THVM_TPTP_EMBEDDED
+#ifdef THVM_TPTP_PORTFOLIO
   if (g_embedded_heap_cells != 0) {
     return g_embedded_lane_gc;
   }
@@ -256,7 +256,7 @@ fn int gc_enabled(void) {
   return GC_ENABLED;
 }
 
-#ifdef THVM_TPTP_EMBEDDED
+#ifdef THVM_TPTP_PORTFOLIO
 // A lane's permanent tail (perm_lo, the first cell past its semi-spaces) and
 // the kernel heap's collector state, kept while the lane collects.
 typedef struct {
@@ -588,7 +588,7 @@ fn void gc_collect(Term *roots, u32 n_roots) {
   GC_ALO_WORK_LEN = 0;
   wnf_stuck_drop();
   u64 alloc = gc_space_base(GC_TO_START);
-#ifdef THVM_TPTP_EMBEDDED
+#ifdef THVM_TPTP_PORTFOLIO
   if (g_embedded_lane_gc) {
     for (u32 i = 0; i < n_roots; i++) {
       if (roots[i] != 0) roots[i] = gc_evacuate(roots[i], &alloc);

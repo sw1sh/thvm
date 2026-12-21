@@ -1,6 +1,6 @@
 #!/bin/bash
 # The in-process TFA portfolio (tptp_solve's TFA branch in
-# wl/THVMLink/CSource/thvmlink_tptp.c) on ARI603_1 of TPTP: from
+# tools/atp_cli/tptp_portfolio.c) on ARI603_1 of TPTP: from
 # X < f(X) for every X, Y < Z + f(X) for some X.  The refutation resolves
 # the negated conjecture down to ~(sk0 < X + sk1), which fails once X is
 # large enough: src/fol/arith.c drops that literal (the lone-variable

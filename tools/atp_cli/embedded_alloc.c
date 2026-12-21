@@ -6,6 +6,12 @@
 #include <stdlib.h>
 #include <string.h>
 
+// Both front ends compile the portfolio. Only the LibraryLink build
+// omits the standalone command-line paths (THVM_TPTP_EMBEDDED).
+#ifndef THVM_ATP_CLI_NO_MAIN
+#define THVM_TPTP_PORTFOLIO 1
+#endif
+
 typedef union EmbeddedAlloc EmbeddedAlloc;
 union EmbeddedAlloc {
   max_align_t alignment;
@@ -63,6 +69,9 @@ static void embedded_free(void *p) {
 }
 
 static void *embedded_calloc(size_t count, size_t size) {
+  if (!g_embedded_active) {
+    return calloc(count, size);
+  }
   if (size != 0 && count > SIZE_MAX / size) {
     return NULL;
   }
@@ -113,4 +122,17 @@ static void embedded_alloc_reset(void) {
   }
   g_embedded_active = 0;
   g_embedded_oom = 0;
+}
+
+static void embedded_free_stream_buffer(char *buf) {
+  free(buf);
+}
+
+static char *embedded_copy_proof(char *buf) {
+  if (!g_embedded_active) {
+    return buf;
+  }
+  char *proof = embedded_strdup(buf);
+  free(buf);
+  return proof;
 }

@@ -276,36 +276,54 @@ THVM_ATP_FLATTERM=1 THVM_ATP_KBO_FLAT=1 THVM_ATP_CP_INDEX=1 THVM_ATP_TRACE_MAX=4
     bin/atp_replay oa.txt
 ```
 
-The TPTP portfolio that `TFindProof["TPTP" -> text]` runs in process (THVMLink's
-`thvm_wl_tptp_solve`, `wl/THVMLink/CSource/thvmlink_tptp.c`) differs from `bin/FindProof
---schedule`: it has its own lane order and budgets. The CASC and TPTP benchmarks measure it, and
-`bin/tptp_inproc` runs it through the same entry without a Wolfram kernel; it needs only the
-LibraryLink C headers. Given several files it solves them in turn in one process, as a kernel
-calls the entry again and again, so state one call leaves behind shows up in the next:
+The C portfolio in `tools/atp_cli/tptp_portfolio.c` accepts a path and problem text and returns
+a status line followed by the proof or model. The adapter in `wl/THVMLink/CSource/thvmlink_tptp.c`
+passes `input` for the path when `TFindProof["TPTP" -> text]` supplies the text directly.
+The CASC and TPTP benchmarks exercise this portfolio. The `bin/tptp_inproc` test driver
+calls the same LibraryLink entry without a Wolfram kernel. It needs the LibraryLink C headers
+to build. Passing several files in one process checks for state left behind between calls.
 
 ```sh
 make bin/tptp_inproc WL_INCLUDE=<directory holding WolframLibrary.h>
 TPTP=<TPTP root> bin/tptp_inproc --wall=15 --proof Problems/PUZ/PUZ001+1.p
 ```
 
-On a pure UEQ problem the portfolio runs `UEQ_STEPS` in order, each step for its fraction of the
-wall. Fifteen short opening steps are entries of Vampire's 2025 unit equality schedule: 9, 20,
-21 and 23 (0.012 of the wall each), then 31, 19, 1, 45, 35, 7, 12, 16, 24, 30 and 36 (0.007 to
-0.02), each of which alone proves in well under a second problems that only Vampire proved. A
-lane that gives up drops the symbols its preprocessing introduced, so the next lane numbers its
-own as it would alone, as Vampire's strategies do in their own processes. Then come the completion lanes,
-with the finite-model finder after Twee's (at most 3 s). Besides the Waldmeister and Twee lanes, some steps follow Vampire's winning
-UEQ strategies: `ueq-v25-28` (0.35 of the wall) is entry 28, a limited resource strategy with
-`kws=precedence` and `kmz=on` that proves most of what Vampire proves and the completion lanes
-miss, `lpo-goal` and `lpo-ground` order by LPO, and `narrowq` closes an existential goal by
-best-first narrowing (the critical-goal queue) and gives up at once on a ground one. The schedule
-entries use the decoded settings from `tools/casc/vstrat.py`. Entry 21 also sets
-[`fdi=128`](vampire_trace.md#function-definition-introduction) explicitly in its C configuration.
-A step that gives up early
-hands its time on. Then the finite-model finder resumes for 0.04 of the wall the load left (at
-most 14 s). After it the thirteen lanes of `TPTP_UEQ_FOLLOW` share 0.42 of the wall. Each is one of Vampire's strategies for unit equality,
-decoded by `tools/casc/vstrat.py cfollow` so that it also takes Vampire's order of search
-([vampire_trace.md](vampire_trace.md#a-lane-that-follows-vampires-search)):
+Standalone `FindProof --schedule` uses that C portfolio for one-core unit-equality CNF.
+It takes the path from the command line and uses it for includes and proof citations.
+No LibraryLink headers or Wolfram kernel are needed to build or run this entry.
+
+```sh
+make bin/FindProof
+THVM_ATP_SCHED_MAX_PAR=1 bin/FindProof --schedule --wall=15 --szs --proof \
+  tests/atp/data/ueq/PUZ164-1.p > puz.tstp
+THVM_PROOFCHECK_STRICT=1 THVM_PROOFCHECK_ATP=0 bin/FindProof --check --szs puz.tstp
+```
+
+[The scheduler](casc_strategy.md#33-one-core-the-time-sliced-sequence) retains separate
+processes for explicitly selected lanes, per-slice diagnostics and concurrent search.
+
+On a pure UEQ problem the portfolio runs `UEQ_STEPS` in order. Each step has a fraction of
+the wall time left after loading. A step that gives up early leaves time for later searches.
+The opening uses fifteen entries from Vampire's 2025 unit equality schedule, starting with
+entry 9. Entry 21 includes [function definition introduction](vampire_trace.md#function-definition-introduction)
+with `fdi=128`. Five short probes interleave these entries with searches that would otherwise
+start much later. They try `encompass`, `ueq-vamp-plsq`, `ueq-v25-39`, `ueq-vamp-cmin` and
+`ueq-vamp-slsq64` for 0.006 to 0.018 of the wall each. Their full searches start afresh.
+Each clausal search drops its temporary symbols so the next search numbers symbols as it
+would in isolation. Selecting a single lane skips its probe.
+
+The finite-model finder gets 0.04 of the wall (at most 3 s). Then come `equals`, best-first
+narrowing for existential goals (`narrowq`), and `ueq-v25-28`. Entry 28 gets 0.35 of the
+wall for a limited resource strategy with `kws=precedence` and `kmz=on`. The longer
+`encompass` search, short completion searches and `twee-raw` follow. Like the standalone
+lane, `twee-raw` starts with the Waldmeister completion preset and applies the Twee
+overrides for selection, joining and interreduction. It skips canonical input ordering.
+If model search can resume or stopped at its time limit and the problem has at most
+600 clauses, `twee-raw`
+leaves up to 0.04 of the wall (at most 14 s) for a second model search.
+
+Subject to the overall deadline, the thirteen lanes of `TPTP_UEQ_FOLLOW` then share 0.42
+of the wall. Their settings follow [Vampire's search order](vampire_trace.md#a-lane-that-follows-vampires-search).
 
 | Lane | Vampire strategy | Share |
 | --- | --- | --- |
@@ -323,13 +341,10 @@ decoded by `tools/casc/vstrat.py cfollow` so that it also takes Vampire's order 
 | `ueq-vamp-ott-avsq` | `ott+1666_2:3` with `to=lpo`, `avsq=on` and `bce=on` | 0.09 |
 | `ueq-v25-39` | entry 39: `lrs+10_5` with `kws=precedence`, `bd=all`, `lwlo=on` and `lrd=on` | 4.0 |
 
-The shares are seconds at a 15 s wall, and the last lane takes what the others leave. What the
-first twelve prove they prove in a fraction of a second; the last keeps proving through its slice. The
-completion steps prove none of it. The resume and these lanes draw on the same few seconds: at a
-15 s wall a resume of 3.3 s in place of 0.6 s finds 6 more models among the 261 satisfiable
-unit-equality problems of TPTP, and costs 23 of 457 unsatisfiable ones that the lanes prove with
-the time. The clausal configurations of `TPTP_UEQ_CLAUSAL` and the superposition lists share the rest,
-which is what the steps that gave up early left.
+These shares are relative weights. At a 15 s wall the list gets up to 6.3 s including
+the repeat searches. The final entry can use all the time left in this list. The clausal
+configurations of `TPTP_UEQ_CLAUSAL` and the superposition lists share any remaining time.
+
 `--ueq-lane=NAME` runs one of those steps alone with the whole wall (a step of `UEQ_STEPS`, `fmb`,
 a configuration of `TPTP_UEQ_FOLLOW` or `TPTP_UEQ_CLAUSAL`, or `kws-prec`, the step entry 28
 replaced), to time the lanes one by one, and

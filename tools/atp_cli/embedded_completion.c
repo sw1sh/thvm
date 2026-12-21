@@ -1,3 +1,4 @@
+#ifdef THVM_TPTP_EMBEDDED
 static void pr_die(const PrProblem *pr, const char *why, const char *at) {
   (void)pr;
   (void)at;
@@ -7,6 +8,7 @@ static void pr_die(const PrProblem *pr, const char *why, const char *at) {
 #include "pr_reader.c"
 #include "tptp_pr.c"
 #include "pr_transforms.c"
+#endif
 
 #define TP_COMPLETION_QUEUE_CAP 200000u
 #define TP_COMPLETION_RSS_GROWTH (512LL << 20)
@@ -680,6 +682,10 @@ static const char *tptp_ueq_run_lane(int pure_ueq, FolClause **clauses,
   double saved_fe = g_cli_fe_deadline;
   jmp_buf lane_jb;
   g_tp_giveup_trap = thvm_heap_exhaust_jmp = &lane_jb;
+#ifndef THVM_TPTP_EMBEDDED
+  jmp_buf *saved_pr = g_pr_die_trap;
+  g_pr_die_trap = &lane_jb;
+#endif
   thvm_heap_exhausted = 0;
   g_cli_fe_deadline = deadline;
   const char *ret;
@@ -689,6 +695,9 @@ static const char *tptp_ueq_run_lane(int pure_ueq, FolClause **clauses,
     ret = cli_fe_late() ? "Timeout" :
           thvm_heap_exhausted || g_tptp_completion.exhausted ? "ResourceOut" : "GaveUp";
   }
+#ifndef THVM_TPTP_EMBEDDED
+  g_pr_die_trap = saved_pr;
+#endif
   tptp_completion_reset();
   // An LPO lane armed the comparator's wall (thvm_atp_arm_lpo_wall); left armed, its passed
   // deadline would cut short every LPO comparison of the steps after it.

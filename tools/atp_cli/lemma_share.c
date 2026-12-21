@@ -147,11 +147,7 @@ static const char *lemma_entry_steps(const LemmaEntry *e) {
 
 // Frees an open_memstream buffer, which libc allocated whatever malloc means here.
 static void lemma_stream_free(char *p) {
-#ifdef THVM_TPTP_EMBEDDED
   embedded_free_stream_buffer(p);
-#else
-  free(p);
-#endif
 }
 
 // --- TSTP records, as the proof printer writes them: one per line -------------------------

@@ -1,5 +1,5 @@
 #!/bin/bash
-# The in-process portfolio (wl/THVMLink/CSource/thvmlink_tptp.c) runs the
+# The in-process portfolio (tools/atp_cli/tptp_portfolio.c) runs the
 # clausal lanes named in TPTP_VORDER_LANES with Vampire's passive container
 # and generation order (FofPpCfg.vorder, fof_lane_vampire_order).  SWV404+1
 # of TPTP (its axioms inlined) is proved by the lane vamp-lrg alone in a

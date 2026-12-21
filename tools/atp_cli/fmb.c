@@ -3119,37 +3119,37 @@ static void fmb_claim_tables(const char *text, u32 n) {
     why = "the wall during original-model evaluation";
   }
   if (why != NULL) {
-#ifndef THVM_TPTP_EMBEDDED
-    fprintf(stderr, "FindProof: finite model of size %u not claimed: %s\n", n, why);
-#endif
+    if (!g_embedded_active) {
+      fprintf(stderr, "FindProof: finite model of size %u not claimed: %s\n", n, why);
+    }
     free(skind);
     free(sarity);
     return;
   }
-#ifdef THVM_TPTP_EMBEDDED
-  if (trace && g_fmb.uniform_only) {
-    fprintf(stderr, "fmb verified function size %u records %d\n", n, g_oe_nform);
-  }
-  if (!g_fmb_typed) {
-    char *mbuf = NULL;
-    size_t mlen = 0;
-    FILE *ms = open_memstream(&mbuf, &mlen);
-    if (ms != NULL) {
-      fprintf(ms, "%% SZS output start FiniteModel for %s\n", g_cli_probpath);
-      fmb_print(ms, n, skind, sarity);
-      fprintf(ms, "%% SZS output end FiniteModel for %s\n", g_cli_probpath);
-      if (fclose(ms) == 0 && mbuf != NULL) {
-        g_cli_prepass_proof = embedded_copy_proof(mbuf);
-      } else {
-        embedded_free_stream_buffer(mbuf);
+  if (g_embedded_active) {
+    if (trace && g_fmb.uniform_only) {
+      fprintf(stderr, "fmb verified function size %u records %d\n", n, g_oe_nform);
+    }
+    if (!g_fmb_typed) {
+      char *mbuf = NULL;
+      size_t mlen = 0;
+      FILE *ms = open_memstream(&mbuf, &mlen);
+      if (ms != NULL) {
+        fprintf(ms, "%% SZS output start FiniteModel for %s\n", g_cli_probpath);
+        fmb_print(ms, n, skind, sarity);
+        fprintf(ms, "%% SZS output end FiniteModel for %s\n", g_cli_probpath);
+        if (fclose(ms) == 0 && mbuf != NULL) {
+          g_cli_prepass_proof = embedded_copy_proof(mbuf);
+        } else {
+          embedded_free_stream_buffer(mbuf);
+        }
       }
     }
+    free(skind);
+    free(sarity);
+    g_fmb_claimed = 1;
+    return;
   }
-  free(skind);
-  free(sarity);
-  g_fmb_claimed = 1;
-  return;
-#else
   printf("%% SZS status %s for %s\n",
          g_cli_fof_conjecture ? "CounterSatisfiable" : "Satisfiable", g_cli_probpath);
   if (!g_fmb_typed) {
@@ -3161,7 +3161,6 @@ static void fmb_claim_tables(const char *text, u32 n) {
   fprintf(stderr, "FindProof: finite model of size %u, %d record(s) evaluated true\n",
           n, g_oe_nform);
   exit(0);
-#endif
 }
 
 // claim it (print, exit 0).  Returns, the claim refused, when a check fails.
@@ -4831,18 +4830,18 @@ static int fmb_loop(const char *text, u32 n, u8 phase, CdclLit act, int keep_on_
     g_fmb.resumable = 1u;
     return 0;
   }
-#ifndef THVM_TPTP_EMBEDDED
-  u32 maxv = 0;
-  for (u32 i = 0; i < g_fmb.ncl; i++) {
-    u32 v = g_fmb.cl[g_fmb.cl_off[i]];
-    maxv = (v > maxv) ? v : maxv;
+  if (!g_embedded_active) {
+    u32 maxv = 0;
+    for (u32 i = 0; i < g_fmb.ncl; i++) {
+      u32 v = g_fmb.cl[g_fmb.cl_off[i]];
+      maxv = (v > maxv) ? v : maxv;
+    }
+    fprintf(stderr, "FindProof: finite model builder stopped at size %u: %s "
+            "(%u flat clause(s) of up to %u variables, %.0f ground literal(s), "
+            "%llu conflict(s))\n",
+            n, why != NULL ? why : "claimed", g_fmb.ncl, maxv, g_fmb.lits,
+            (unsigned long long)(g_fmb.sat != NULL ? g_fmb.sat->conflicts : 0u));
   }
-  fprintf(stderr, "FindProof: finite model builder stopped at size %u: %s "
-          "(%u flat clause(s) of up to %u variables, %.0f ground literal(s), "
-          "%llu conflict(s))\n",
-          n, why != NULL ? why : "claimed", g_fmb.ncl, maxv, g_fmb.lits,
-          (unsigned long long)(g_fmb.sat != NULL ? g_fmb.sat->conflicts : 0u));
-#endif
   fmb_reset();
   free(g_fmb_pure);
   g_fmb_pure = NULL;
@@ -4873,9 +4872,9 @@ static int fmb_run_ex(FolClause **cls, int ncl, const char *text, int keep_on_wa
   free(skind);
   free(sarity);
   if (why != NULL) {
-#ifndef THVM_TPTP_EMBEDDED
-    fprintf(stderr, "FindProof: finite model builder not run: a claim would be refused: %s\n", why);
-#endif
+    if (!g_embedded_active) {
+      fprintf(stderr, "FindProof: finite model builder not run: a claim would be refused: %s\n", why);
+    }
     return 0;
   }
   int trace = fmb_trace();
@@ -4890,10 +4889,10 @@ static int fmb_run_ex(FolClause **cls, int ncl, const char *text, int keep_on_wa
   }
   fmb_mcls_free();
   if (!mini || why != NULL) {
-#ifndef THVM_TPTP_EMBEDDED
-    fprintf(stderr, "FindProof: finite model builder: the front end's clauses (%s)\n",
-            mini ? why : "the miniscoped clausification stopped");
-#endif
+    if (!g_embedded_active) {
+      fprintf(stderr, "FindProof: finite model builder: the front end's clauses (%s)\n",
+              mini ? why : "the miniscoped clausification stopped");
+    }
     fmb_reset();
     why = NULL;
     for (int i = 0; i < ncl && why == NULL; i++) {
@@ -5087,15 +5086,15 @@ static int fmb_positive_claim(const char *text) {
     return 0;
   }
   g_fmb_positive_sat = 1;
-#ifndef THVM_TPTP_EMBEDDED
+  if (g_embedded_active) {
+    return 1;
+  }
   if (g_cli_szs_wanted) {
     printf("%% SZS status Satisfiable for %s\n", g_cli_probpath);
   }
   fflush(stdout);
   fprintf(stderr, "FindProof: past the label range, every record is true when every atom is\n");
   exit(0);
-#endif
-  return 1;
 }
 
 #ifndef THVM_TPTP_EMBEDDED

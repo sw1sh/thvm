@@ -180,9 +180,12 @@ diagonal order.
 counted from the flat clauses (`n^v - (n-1)^v` instances each) and the
 signature; past 40 million ground literals or 4 million cells across the run,
 or past size 64, the builder stops without a verdict instead of exhausting
-memory. The solver's clause arena is capped at 800 MB. The search polls its
-deadline every 256 conflicts and 1024 decisions, the grounding every 65536
-instances.
+memory. The solver's clause arena is capped at 800 MB. The search checks its
+deadline every 256 conflicts, every 1024 decisions and after 65536 visits to
+trail entries and their watched clauses. The last check happens between
+watch lists so a long propagation can stop even before a decision. A
+resumed solve finishes pending root implications and reapplies its
+assumptions. Grounding checks the deadline every 65536 instances.
 
 ## Multi-sorted search
 
@@ -241,7 +244,7 @@ sort is fixed, else 15% (at most 1 s; 45% and 5 s for typed input). The
 search state stays: a resumed slot gives it the same share first when a
 sort is fixed, and the rest of the space is searched when the single-sorted
 search reaches its budget. The in-process portfolio
-(`wl/THVMLink/CSource/thvmlink_tptp.c`) gives the multi-sorted search a
+(`tools/atp_cli/tptp_portfolio.c`) gives the multi-sorted search a
 slot of its own at once, for `min(3, 0.1 * wall)` seconds, when the first
 slot ends with vectors left and a sort fixed at a constant count past the
 size the single-sorted search reached (`fmb_ms_promising`: the KRS status

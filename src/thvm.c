@@ -539,7 +539,7 @@ static inline void *fol_scratch_realloc(void *ptr, size_t size) {
   return realloc(ptr, size);
 }
 
-#ifdef THVM_TPTP_EMBEDDED
+#ifdef THVM_TPTP_PORTFOLIO
 #include "../tools/atp_cli/embedded_alloc_on.h"
 #endif
 #include "cdcl/_.c"
@@ -559,7 +559,7 @@ static inline void *fol_scratch_realloc(void *ptr, size_t size) {
 #include "fol/_.c"
 // Inst-Gen and grounding to SAT for effectively propositional clause sets.
 #include "fol/instgen.c"
-#ifdef THVM_TPTP_EMBEDDED
+#ifdef THVM_TPTP_PORTFOLIO
 #include "../tools/atp_cli/embedded_alloc_off.h"
 #endif
 

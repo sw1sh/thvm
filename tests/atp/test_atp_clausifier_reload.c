@@ -7,6 +7,28 @@ static int check(int ok, const char *what) {
   return ok;
 }
 
+static int test_portfolio_text(void) {
+  const char *input = "cnf(ax,axiom,f(X) = X).\ncnf(goal,negated_conjecture,f(a) != a).\n";
+  TContext *ctx = CURRENT_CTX;
+  for (int i = 0; i < 2; i++) {
+    size_t len = 0;
+    const char *path = i == 0 ? "fixture.p" : "input";
+    char *result = tptp_solve_text(path, input, 5.0,
+                                   (TptpSolveOptions){.naming_threshold = -1}, &len);
+    int ok = check(result != NULL && len == strlen(result) &&
+                   strncmp(result, "Unsatisfiable\n", 14) == 0, "C portfolio status and length");
+    ok &= check(result != NULL && strstr(result, i == 0 ? "file('fixture.p'," : "file('input',") != NULL,
+                "each invocation uses its own problem path");
+    ok &= check(CURRENT_CTX == ctx && !g_embedded_active && !g_embedded_bytes,
+                "return the heap and free portfolio scratch between calls");
+    free(result);
+    if (!ok) {
+      return 1;
+    }
+  }
+  return 0;
+}
+
 static int test_fresh_reload(void) {
   g_embedded_active = 1;
   pc_sym_reset();
@@ -46,6 +68,11 @@ static int test_clausifier(void) {
   g_tptp_trace = 1;
   double deadline = g_tptp_t0 + 8.0;
   g_tptp_raw_pre = tptp_sys_strdup(input);
+  g_cli_probpath = "reload.p";
+  u8 flags[] = {0, 0, 1, 1, 1, 1};
+  g_tptp_raw_nrec = sizeof flags;
+  g_tptp_raw_in_main = flags;
+  g_tptp_raw_has_inc = 1;
 
   FolClause **clauses = NULL;
   u8 *goals = NULL;
@@ -58,6 +85,16 @@ static int test_clausifier(void) {
              tptp_load_phase(g_tptp_raw_pre, 0, 0, 0, 0, 0, (FofRelevance){0}, deadline,
                              &pre, &clauses, &goals, &count, &early),
              "initial phase load failed")) {
+    return 1;
+  }
+  int owned = 0;
+  for (EmbeddedAlloc *a = g_embedded_alloc; a != NULL; a = a->link.next) {
+    owned |= (u8 *)(a + 1) == g_tp_rec_in_main;
+  }
+  if (!check(owned && g_tp_nrec_main == sizeof flags &&
+             memcmp(g_tp_rec_in_main, flags, sizeof flags) == 0,
+             "the reloaded include flags belong to this phase") ||
+      !check(strcmp(g_cli_probpath, "reload.p") == 0, "a reload preserves the citation path")) {
     return 1;
   }
   heap_base = HEAP_NEXT;
@@ -118,6 +155,10 @@ static int test_clausifier(void) {
   tptp_sys_free(reference);
   tptp_sys_free(g_tptp_raw_pre);
   g_tptp_raw_pre = NULL;
+  g_tptp_raw_nrec = 0;
+  g_tptp_raw_in_main = NULL;
+  g_tptp_raw_has_inc = 0;
+  g_cli_probpath = "input";
   tptp_reset();
   embedded_alloc_reset();
   return ok ? 0 : 1;
@@ -371,7 +412,7 @@ static int test_theory_axioms(const char *input, int mode, int print_proof) {
 
 int main(int argc, char **argv) {
   thvm_init();
-  if (test_fresh_reload() != 0) {
+  if (test_portfolio_text() != 0 || test_fresh_reload() != 0) {
     return 1;
   }
   if (test_clausifier() != 0 || test_erd_reload() != 0 || test_updr_reload() != 0) {

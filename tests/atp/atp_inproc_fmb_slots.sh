@@ -1,6 +1,6 @@
 #!/bin/bash
 # The in-process FOF/CNF portfolio (tptp_solve section 6 in
-# wl/THVMLink/CSource/thvmlink_tptp.c) gives the finite model builder's
+# tools/atp_cli/tptp_portfolio.c) gives the finite model builder's
 # multi-sorted search a slot of its own (lane fmb-ms) right after the first
 # fmb slot, only when a sort is fixed at a constant count past the size the
 # single-sorted search reached (fmb_ms_promising in tools/atp_cli/fmb.c).

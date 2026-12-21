@@ -469,7 +469,7 @@ steps run before the arities are computed:
 
 The new symbols and axioms slow the search where no witness needs them
 (turned on for every lane, they cost SEU674^1 its 6 s proof at a 15 s
-wall). So the in-process portfolio (`wl/THVMLink/CSource/thvmlink_tptp.c`)
+wall). So the in-process portfolio (`tools/atp_cli/tptp_portfolio.c`)
 runs them as a phase of their own for a THF problem with a variable of
 function type, after the main phase and before the comprehension phase,
 and FindProof has them as the lane `thf-partial` (sup-vamp with

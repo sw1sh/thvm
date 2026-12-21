@@ -612,9 +612,8 @@ static int epr_run(FolClause **cls, int ncl, const char *text, int mode) {
   return r;
 }
 
-#ifdef THVM_TPTP_EMBEDDED
-// The lane in the in-process portfolio (wl/THVMLink/CSource/
-// thvmlink_tptp.c): epr_run by the procedures of mode until slice_end,
+// The lane in the in-process portfolio (tools/atp_cli/
+// tptp_portfolio.c): epr_run by the procedures of mode until slice_end,
 // its term heap released.  Without text no model is claimed.
 static int epr_slice(FolClause **cls, int ncl, const char *text, int mode, double slice_end,
                      double deadline, u64 heap_base) {
@@ -646,7 +645,8 @@ static int epr_slice(FolClause **cls, int ncl, const char *text, int mode, doubl
   HEAP_NEXT = heap_base;
   return r;
 }
-#else
+
+#ifndef THVM_TPTP_EMBEDDED
 static int epr_slice_mode(void) {
   const char *e = getenv("THVM_ATP_EPR_SLICE");
   return e != NULL && atoi(e) >= 2;

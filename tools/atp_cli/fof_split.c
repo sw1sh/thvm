@@ -1734,19 +1734,11 @@ finish:
 
 static void prepass_save_proof(char *text, int ok, int lift) {
   if (!ok || text == NULL) {
-#ifdef THVM_TPTP_EMBEDDED
     embedded_free_stream_buffer(text);
-#else
-    free(text);
-#endif
     prov_reset_emitted();
     return;
   }
-#ifdef THVM_TPTP_EMBEDDED
   g_cli_prepass_proof = embedded_copy_proof(text);
-#else
-  g_cli_prepass_proof = text;
-#endif
   if (lift && g_prov_lift != NULL && g_cli_prepass_proof != NULL) {
     char *typed = g_prov_lift(g_cli_prepass_proof);
     if (typed != NULL) {
@@ -2745,7 +2737,7 @@ typedef struct {
   u8     vorder;      // 1 Vampire's passive container and generation order (fof_lane_vampire_order)
   u8     hyp_assume;  // 1 hypothesis records are assumptions, no goal clauses (as THVM_FOL_HYP_GOAL=0)
   u8     cnf;         // the lane's clausifier: 0 the load's, else 1 + FOF_CNF_* at naming
-                      // threshold nm (the problem is loaded again, thvmlink_tptp.c)
+                      // threshold nm (the problem is loaded again, tptp_portfolio.c)
   int    nm;
   VppCfg vpp;         // Vampire's preprocessing steps (vampire_pp.c)
   u8     gtg;         // goal guessing mode (FOF_GTG_*)
@@ -3268,10 +3260,6 @@ static const char *g_fof_claim_why = "the front end has not run";
 
 static int fof_sat_claim(const CnfState *s, u8 whole, u32 steps,
                           double secs) {
-#ifdef THVM_TPTP_EMBEDDED
-  (void)steps;
-  (void)secs;
-#endif
   const char *why = g_fof_claim_why;
   if (why == NULL && g_fof_split_child) {
     why = "fof-split branch";
@@ -3283,14 +3271,14 @@ static int fof_sat_claim(const CnfState *s, u8 whole, u32 steps,
     why = "an incomplete configuration or a lost clause";
   }
   if (why != NULL) {
-#ifndef THVM_TPTP_EMBEDDED
-    fprintf(stderr, "FindProof: saturation not claimed: %s\n", why);
-#endif
+    if (!g_embedded_active) {
+      fprintf(stderr, "FindProof: saturation not claimed: %s\n", why);
+    }
     return 0;
   }
-#ifdef THVM_TPTP_EMBEDDED
-  return 1;
-#else
+  if (g_embedded_active) {
+    return 1;
+  }
   if (g_cli_szs_wanted) {
     printf("%% SZS status %s for %s\n",
            g_cli_fof_conjecture ? "CounterSatisfiable" : "Satisfiable",
@@ -3300,7 +3288,6 @@ static int fof_sat_claim(const CnfState *s, u8 whole, u32 steps,
   fprintf(stderr, "FindProof: FOF clausal pre-pass: saturated in %u "
           "step(s), %.1fs, %u clause(s) stored\n", steps, secs, s->n);
   exit(0);
-#endif
 }
 
 // --- clausal Twee goal transformation (--fol-tgt=1) -----------------------
@@ -4080,10 +4067,7 @@ static int fof_clausal_prepass_body(FolClause **cls, const u8 *ccnj, int ncl,
   u64 heap_mark = HEAP_NEXT;
   u64 heap_cap = gc_enabled() ? gc_from_end() : thvm_heap_cells();
   u64 heap_lim = heap_cap - (heap_cap >> 2);
-  u8 poll_input = cfg->input_eq_resolution;
-#ifdef THVM_TPTP_EMBEDDED
-  poll_input = 1u;
-#endif
+  u8 poll_input = g_embedded_active || cfg->input_eq_resolution;
   if (poll_input) {
     cnf_set_wall_deadline(g_cli_fe_deadline - cli_wall_now());
   }
@@ -4115,12 +4099,9 @@ static int fof_clausal_prepass_body(FolClause **cls, const u8 *ccnj, int ncl,
   // spend to input + conjecture-descended clauses (see sat.c).
   cnf_set_avatar(s, (u8)cfg->avatar);
   s->sat_chrono = cfg->cdcl_chrono;
-#ifdef THVM_TPTP_EMBEDDED
-  cnf_set_sac(s, cfg->sac);
-#else
-  long sac_env = (getenv("THVM_FOL_SAC") != NULL) ? fof_env_long("THVM_FOL_SAC", 0) : cfg->sac;
-  cnf_set_sac(s, (u8)(sac_env != 0));
-#endif
+  long sac = !g_embedded_active && getenv("THVM_FOL_SAC") != NULL
+               ? fof_env_long("THVM_FOL_SAC", 0) : cfg->sac;
+  cnf_set_sac(s, (u8)(sac != 0));
   // Limited-resource strategy (THVM_FOL_LRS): discard passive clauses
   // the observed pick rate says cannot be reached before the wall
   // guard (Vampire's lrs saturation shape).  Off by default; the
@@ -4138,63 +4119,57 @@ static int fof_clausal_prepass_body(FolClause **cls, const u8 *ccnj, int ncl,
   s->otter_fd = s->discount ? 0u : cfg->otter_fd;
   s->otter_fsr = cfg->otter_fsr && !s->discount;
   long sos_mode = fof_env_long("THVM_FOL_SOS", 0);
-  if (cfg->sos != 0 && getenv("THVM_FOL_SOS") == NULL) {
+  if (cfg->sos != 0 && (g_embedded_active || getenv("THVM_FOL_SOS") == NULL)) {
     sos_mode = cfg->sos;
     s->sos_on = sos_mode > 0;
   }
-#ifdef THVM_TPTP_EMBEDDED
-  if (cfg->sos != 0) {
-    sos_mode = cfg->sos;
-    s->sos_on = sos_mode > 0;
-  }
-  long fsr = cfg->fsr;
-#else
-  long fsr = (getenv("THVM_FOL_FSR") != NULL) ? fof_env_long("THVM_FOL_FSR", 0)
-                                              : cfg->fsr;
-#endif
+  long fsr = !g_embedded_active && getenv("THVM_FOL_FSR") != NULL
+               ? fof_env_long("THVM_FOL_FSR", 0) : cfg->fsr;
   cnf_set_fsr(s, (u8)(fsr == 1 || (fsr == 2 && cfg->discount)));
-#ifdef THVM_TPTP_EMBEDDED
-  cnf_set_bsr(s, cfg->bsr);
-  cnf_set_urr(s, cfg->urr);
-  s->urr_sym = cfg->urr_sym;
-  cnf_set_der(s, cfg->der);
-  cnf_set_cond(s, cfg->cond);
-  cnf_set_bce(s, cfg->bce);
-  cnf_set_no_br(s, cfg->no_br);
-  cnf_set_rev_pol(s, cfg->rev_pol);
-  cnf_set_age_depth(s, cfg->age_depth);
-  cnf_set_fd(s, cfg->fd_mode);
-  cnf_set_bd(s, cfg->bd_mode);
-  cnf_set_fgj(s, cfg->fgj);
-  if (cfg->nwc10 != 0u) cnf_set_nwc10(s, cfg->nwc10);
   u8 kws_mode = cfg->kws;
-#else
-  long urr = (getenv("THVM_FOL_URR") != NULL) ? fof_env_long("THVM_FOL_URR", 0) : cfg->urr;
-  long der = (getenv("THVM_FOL_DER") != NULL) ? fof_env_long("THVM_FOL_DER", 0) : cfg->der;
-  long cond = (getenv("THVM_FOL_COND") != NULL) ? fof_env_long("THVM_FOL_COND", 0) : cfg->cond;
-  long bce = (getenv("THVM_FOL_BCE") != NULL) ? fof_env_long("THVM_FOL_BCE", 0) : cfg->bce;
-  long no_br = (getenv("THVM_FOL_BR") != NULL) ? (fof_env_long("THVM_FOL_BR", 1) == 0) : cfg->no_br;
-  long rev_pol = (getenv("THVM_FOL_REV_POL") != NULL) ? fof_env_long("THVM_FOL_REV_POL", 0) : cfg->rev_pol;
-  long kws_env = (getenv("THVM_FOL_KWS") != NULL) ? fof_env_long("THVM_FOL_KWS", 0) : cfg->kws;
-  long age_depth = (getenv("THVM_FOL_AGE_DEPTH") != NULL) ? fof_env_long("THVM_FOL_AGE_DEPTH", 0) : cfg->age_depth;
-  long fd_env = (getenv("THVM_FOL_FD") != NULL) ? fof_env_long("THVM_FOL_FD", 0) : cfg->fd_mode;
-  long bd_env = (getenv("THVM_FOL_BD") != NULL) ? fof_env_long("THVM_FOL_BD", 0) : cfg->bd_mode;
-  u8 kws_mode = (kws_env >= 0 && kws_env <= FOF_KWS_INV_ARITY_SQUARED) ? (u8)kws_env : 0u;
-  cnf_set_bsr(s, fof_bsr_env(cfg->bsr));
-  cnf_set_urr(s, (urr >= 1 && urr <= 3) ? (u8)urr : 0u);
-  cnf_set_der(s, (u8)(der != 0));
-  cnf_set_cond(s, (u8)(cond != 0));
-  cnf_set_bce(s, (u8)(bce != 0));
-  cnf_set_no_br(s, (u8)(no_br != 0));
-  cnf_set_rev_pol(s, (u8)(rev_pol != 0));
-  cnf_set_age_depth(s, (u8)(age_depth != 0));
-  cnf_set_fd(s, (fd_env >= 0 && fd_env <= 2) ? (u8)fd_env : 0u);
-  cnf_set_bd(s, (bd_env >= 0 && bd_env <= 2) ? (u8)bd_env : 0u);
-  cnf_set_fgj(s, (u8)(cfg->fgj != 0));
-  if (getenv("THVM_FOL_NWC") == NULL && cfg->nwc10 != 0u) {
-    cnf_set_nwc10(s, cfg->nwc10);
+  if (g_embedded_active) {
+    cnf_set_bsr(s, cfg->bsr);
+    cnf_set_urr(s, cfg->urr);
+    s->urr_sym = cfg->urr_sym;
+    cnf_set_der(s, cfg->der);
+    cnf_set_cond(s, cfg->cond);
+    cnf_set_bce(s, cfg->bce);
+    cnf_set_no_br(s, cfg->no_br);
+    cnf_set_rev_pol(s, cfg->rev_pol);
+    cnf_set_age_depth(s, cfg->age_depth);
+    cnf_set_fd(s, cfg->fd_mode);
+    cnf_set_bd(s, cfg->bd_mode);
+    cnf_set_fgj(s, cfg->fgj);
+    if (cfg->nwc10 != 0u) {
+      cnf_set_nwc10(s, cfg->nwc10);
+    }
+  } else {
+    long urr = (getenv("THVM_FOL_URR") != NULL) ? fof_env_long("THVM_FOL_URR", 0) : cfg->urr;
+    long der = (getenv("THVM_FOL_DER") != NULL) ? fof_env_long("THVM_FOL_DER", 0) : cfg->der;
+    long cond = (getenv("THVM_FOL_COND") != NULL) ? fof_env_long("THVM_FOL_COND", 0) : cfg->cond;
+    long bce = (getenv("THVM_FOL_BCE") != NULL) ? fof_env_long("THVM_FOL_BCE", 0) : cfg->bce;
+    long no_br = (getenv("THVM_FOL_BR") != NULL) ? (fof_env_long("THVM_FOL_BR", 1) == 0) : cfg->no_br;
+    long rev_pol = (getenv("THVM_FOL_REV_POL") != NULL) ? fof_env_long("THVM_FOL_REV_POL", 0) : cfg->rev_pol;
+    long kws_env = (getenv("THVM_FOL_KWS") != NULL) ? fof_env_long("THVM_FOL_KWS", 0) : cfg->kws;
+    long age_depth = (getenv("THVM_FOL_AGE_DEPTH") != NULL) ? fof_env_long("THVM_FOL_AGE_DEPTH", 0) : cfg->age_depth;
+    long fd_env = (getenv("THVM_FOL_FD") != NULL) ? fof_env_long("THVM_FOL_FD", 0) : cfg->fd_mode;
+    long bd_env = (getenv("THVM_FOL_BD") != NULL) ? fof_env_long("THVM_FOL_BD", 0) : cfg->bd_mode;
+    kws_mode = (kws_env >= 0 && kws_env <= FOF_KWS_INV_ARITY_SQUARED) ? (u8)kws_env : 0u;
+    cnf_set_bsr(s, fof_bsr_env(cfg->bsr));
+    cnf_set_urr(s, (urr >= 1 && urr <= 3) ? (u8)urr : 0u);
+    cnf_set_der(s, (u8)(der != 0));
+    cnf_set_cond(s, (u8)(cond != 0));
+    cnf_set_bce(s, (u8)(bce != 0));
+    cnf_set_no_br(s, (u8)(no_br != 0));
+    cnf_set_rev_pol(s, (u8)(rev_pol != 0));
+    cnf_set_age_depth(s, (u8)(age_depth != 0));
+    cnf_set_fd(s, (fd_env >= 0 && fd_env <= 2) ? (u8)fd_env : 0u);
+    cnf_set_bd(s, (bd_env >= 0 && bd_env <= 2) ? (u8)bd_env : 0u);
+    cnf_set_fgj(s, (u8)(cfg->fgj != 0));
+    if (getenv("THVM_FOL_NWC") == NULL && cfg->nwc10 != 0u) {
+      cnf_set_nwc10(s, cfg->nwc10);
+    }
   }
-#endif
   cnf_set_awr(s, cfg->awr_age, cfg->awr_wt);
   fof_lane_vampire_order(s, cfg);
   if (s->lrs_joint == 2u && !s->vq_on && getenv("THVM_FOL_VQ") == NULL) {
@@ -4926,49 +4901,40 @@ static int fof_clausal_prepass_body(FolClause **cls, const u8 *ccnj, int ncl,
     return 2;
   }
   if (st == ATP_PROVED || st == ATP_REFUTED) {
-#ifndef THVM_TPTP_EMBEDDED
-    fprintf(stderr, "FindProof: FOF clausal %s: refuted in %u "
-            "step(s), %.1fs", cfg->name, steps, cli_wall_now() - t0);
-    if (nrefut > 0u)
-      fprintf(stderr, " (avatar: %u guard(s), %u split(s), %u branch "
-              "refutation(s), %u model move(s), %u guard solve(s) given "
-              "up)", nguard, nsplit, nrefut, nmodel, nunk);
-    fprintf(stderr, "\n");
-#endif
+    if (!g_embedded_active) {
+      fprintf(stderr, "FindProof: FOF clausal %s: refuted in %u "
+              "step(s), %.1fs", cfg->name, steps, cli_wall_now() - t0);
+      if (nrefut > 0u)
+        fprintf(stderr, " (avatar: %u guard(s), %u split(s), %u branch "
+                "refutation(s), %u model move(s), %u guard solve(s) given "
+                "up)", nguard, nsplit, nrefut, nmodel, nunk);
+      fprintf(stderr, "\n");
+    }
     return 1;
   }
   g_fol_skolem_next = sk_mark;
-#ifndef THVM_TPTP_EMBEDDED
-  if (tripped == NULL)
-    tripped = (st == ATP_ABORTED) ? "steps" :
-              (st == ATP_QUEUE_EMPTY) ? "saturated" : "engine";
-  fprintf(stderr, "FindProof: FOF clausal %s: undecided "
-          "(%u step(s), %u clause(s), %.1fs, %s-bounded, guard %.1fs",
-          cfg->name, steps, nstore, cli_wall_now() - t0, tripped, wall_guard);
-  if (nguard > 0u)
-    fprintf(stderr, "; avatar %u guard(s), %u split(s), %u branch "
-            "refutation(s), %u model move(s), %u parked, %u guard "
-            "solve(s) given up", nguard, nsplit, nrefut, nmodel, nparked,
-            nunk);
-  if (ndropped > 0u)
-    fprintf(stderr, "; lrs %u discarded", ndropped);
-  fprintf(stderr, ")\n");
-#else
-  (void)nguard;
-  (void)nrefut;
-  (void)nmodel;
-  (void)nparked;
-  (void)nsplit;
-  (void)nunk;
-  (void)ndropped;
-  if (getenv("THVM_TPTP_TRACE") != NULL) {
+  if (!g_embedded_active) {
+    if (tripped == NULL)
+      tripped = (st == ATP_ABORTED) ? "steps" :
+                (st == ATP_QUEUE_EMPTY) ? "saturated" : "engine";
+    fprintf(stderr, "FindProof: FOF clausal %s: undecided "
+            "(%u step(s), %u clause(s), %.1fs, %s-bounded, guard %.1fs",
+            cfg->name, steps, nstore, cli_wall_now() - t0, tripped, wall_guard);
+    if (nguard > 0u)
+      fprintf(stderr, "; avatar %u guard(s), %u split(s), %u branch "
+              "refutation(s), %u model move(s), %u parked, %u guard "
+              "solve(s) given up", nguard, nsplit, nrefut, nmodel, nparked,
+              nunk);
+    if (ndropped > 0u)
+      fprintf(stderr, "; lrs %u discarded", ndropped);
+    fprintf(stderr, ")\n");
+  } else if (getenv("THVM_TPTP_TRACE") != NULL) {
     if (tripped == NULL) {
       tripped = (st == ATP_ABORTED) ? "steps" : (st == ATP_QUEUE_EMPTY) ? "saturated" : "engine";
     }
     fprintf(stderr, "tptp lane %s: undecided, %u clause(s), %s-bounded\n",
             cfg->name, nstore, tripped);
   }
-#endif
   return 0;
 }
 
@@ -5079,15 +5045,13 @@ static int fof_clausal_prepass_marked(FolClause **cls, const u8 *ccnj, int ncl,
       vsrc[i] = v.u[i].changed ? -1 : v.u[i].src;
       vnum[i] = v.u[i].num;
     }
-#ifndef THVM_TPTP_EMBEDDED
-    fprintf(stderr, "FindProof: Vampire preprocessing: %d -> %u clause(s) (sine -%u, "
-            "pure -%u, fde %u, ins %u, erd %u, gsp %u, tgt %u, entry %u)\n", ncl, v.n, v.n_sine_out,
-            v.n_pure, v.n_fde, v.n_ins, v.n_erd, v.n_gsp, v.n_tgt, v.n_entry);
-#else
-    if (cfg->vpp.gsp && getenv("THVM_TPTP_TRACE") != NULL) {
+    if (!g_embedded_active) {
+      fprintf(stderr, "FindProof: Vampire preprocessing: %d -> %u clause(s) (sine -%u, "
+              "pure -%u, fde %u, ins %u, erd %u, gsp %u, tgt %u, entry %u)\n", ncl, v.n, v.n_sine_out,
+              v.n_pure, v.n_fde, v.n_ins, v.n_erd, v.n_gsp, v.n_tgt, v.n_entry);
+    } else if (cfg->vpp.gsp && getenv("THVM_TPTP_TRACE") != NULL) {
       fprintf(stderr, "tptp general splitting: %u split(s)\n", v.n_gsp);
     }
-#endif
     u32 dropped = v.n_sine_out;
     for (int i = 0; sine_keep != NULL && i < ncl; i++) {
       dropped += sine_keep[i] == 0u;
@@ -5873,7 +5837,7 @@ static void fof_one_elt_claim(const char *text) {
           npred, nfun, g_oe_nform);
   exit(0);
 }
-#else
+#endif
 static int fof_one_elt_claim_embedded(const char *text) {
   const char *why = NULL;
   u8 *skind = (u8 *)calloc((size_t)pc_nsyms + 1u, 1u);
@@ -5922,7 +5886,6 @@ static int fof_one_elt_claim_embedded(const char *text) {
   free(pval);
   return 1;
 }
-#endif
 
 typedef struct {
   u32 *seen;
@@ -8166,15 +8129,18 @@ static void (*g_fof_arith_attach)(void) = NULL;
 static int g_fmb_positive_sat = 0;
 static int fmb_positive_claim(const char *text);
 
-#ifdef THVM_TPTP_EMBEDDED
-static void tp_fof_load(const char *text, FolClause ***clauses, u8 **goals, int *count) {
-#else
+#ifndef THVM_TPTP_EMBEDDED
 static void fmb_lane(FolClause **cls, int ncl, const char *text);
 static void epr_lane(FolClause **cls, int ncl, const char *text);
-
-static void tp_fof_load(TpProblem *tp, const char *text) {
-  thvm_init();
 #endif
+
+// The portfolio takes the clauses directly. A standalone completion
+// process passes a destination for the equational encoding instead.
+static void tp_fof_load_raw(TpProblem *tp, const char *text, FolClause ***clauses,
+                            u8 **goals_out, int *count) {
+  if (tp != NULL) {
+    thvm_init();
+  }
   g_cli_fof_applied = 1;
   g_fmb_positive_sat = 0;
   pc_sym_reset();
@@ -8201,7 +8167,9 @@ static void tp_fof_load(TpProblem *tp, const char *text) {
   g_fof_or_ncl = g_fof_tseitin_recs = 0;
   g_fof_split_nor = g_fof_split_unfit = g_fof_split_pending = 0;
 #ifndef THVM_TPTP_EMBEDDED
-  fof_split_read_branch();
+  if (tp != NULL) {
+    fof_split_read_branch();
+  }
 #endif
   // A signature past the default label range (the BIO knowledge base:
   // ~81k symbols) takes labels above the connectives; the Skolem and
@@ -8214,11 +8182,11 @@ static void tp_fof_load(TpProblem *tp, const char *text) {
                     ? PC_LAB_EXT + (u32)(nsym - PC_LOW_SYMS) : 0x10000u;
       if (!pc_sym_extend(nsym) || !fol_set_label_floor(floor)) {
         if (fmb_positive_claim(text)) {
-#ifdef THVM_TPTP_EMBEDDED
-          *clauses = NULL;
-          *goals = NULL;
-          *count = 0;
-#endif
+          if (tp == NULL) {
+            *clauses = NULL;
+            *goals_out = NULL;
+            *count = 0;
+          }
           return;
         }
         tp_giveup("problem exceeds symbol bound");
@@ -8473,54 +8441,57 @@ static void tp_fof_load(TpProblem *tp, const char *text) {
   }
 
 #ifndef THVM_TPTP_EMBEDDED
-  // --fof-stats: front-end-only probe.  Report, per clausified set,
-  // how many clauses have >= 2 variable-disjoint literal components
-  // (the AVATAR-lite split shapes) and exit -- no engine, no encoding.
-  if (getenv("THVM_ATP_FOF_STATS") != NULL) {
-    int wide = 0, nonhorn = 0, split = 0, split_nonhorn = 0;
-    int split_input_guards = 0;
-    u32 max_comp = 1u;
-    for (int c = 0; c < ncl; c++) {
-      if (cls[c]->n_lits < 2u) continue;
-      wide++;
-      int npos = 0;
-      for (u32 i = 0; i < cls[c]->n_lits; i++)
-        if (!cls[c]->lits[i].sign) npos++;
-      if (npos >= 2) nonhorn++;
-      u32 m = fol_components(cls[c], NULL);
-      if (m < 2u) continue;
-      split++;
-      split_input_guards += (int)m;
-      if (npos >= 2) split_nonhorn++;
-      if (m > max_comp) max_comp = m;
+  int oe_sat = 0;
+  if (tp != NULL) {
+    // --fof-stats: front-end-only probe.  Report, per clausified set,
+    // how many clauses have >= 2 variable-disjoint literal components
+    // (the AVATAR-lite split shapes) and exit -- no engine, no encoding.
+    if (getenv("THVM_ATP_FOF_STATS") != NULL) {
+      int wide = 0, nonhorn = 0, split = 0, split_nonhorn = 0;
+      int split_input_guards = 0;
+      u32 max_comp = 1u;
+      for (int c = 0; c < ncl; c++) {
+        if (cls[c]->n_lits < 2u) continue;
+        wide++;
+        int npos = 0;
+        for (u32 i = 0; i < cls[c]->n_lits; i++)
+          if (!cls[c]->lits[i].sign) npos++;
+        if (npos >= 2) nonhorn++;
+        u32 m = fol_components(cls[c], NULL);
+        if (m < 2u) continue;
+        split++;
+        split_input_guards += (int)m;
+        if (npos >= 2) split_nonhorn++;
+        if (m > max_comp) max_comp = m;
+      }
+      printf("FOFSTATS file=%s ncl=%d wide=%d nonhorn=%d split=%d "
+             "split_nonhorn=%d input_guards=%d max_comp=%u tseitin=%d "
+             "chunked=%u\n",
+             g_cli_probpath, ncl, wide, nonhorn, split,
+             split_nonhorn, split_input_guards, max_comp, g_fof_tseitin_recs,
+             g_fol_wide_clauses);
+      fflush(stdout);
+      exit(0);
     }
-    printf("FOFSTATS file=%s ncl=%d wide=%d nonhorn=%d split=%d "
-           "split_nonhorn=%d input_guards=%d max_comp=%u tseitin=%d "
-           "chunked=%u\n",
-           g_cli_probpath, ncl, wide, nonhorn, split,
-           split_nonhorn, split_input_guards, max_comp, g_fof_tseitin_recs,
-           g_fol_wide_clauses);
-    fflush(stdout);
-    exit(0);
-  }
 
-  // One-element-model gate on the full clause set, before any encoding
-  // (see fof_one_elt_sat).  A verified model IS the answer
-  // (fof_one_elt_claim prints it and exits 0); a refused claim still
-  // gives up after pass B, as before.  Split children inherit the
-  // parent's verdict path.
-  int oe_sat = !g_fof_split_child && fof_one_elt_sat(cls, ncl) == 1;
-  if (oe_sat) fof_one_elt_claim(text);
-  if (getenv("THVM_ATP_ONE_ELT_PROBE") != NULL) {
-    char why[160];
-    snprintf(why, sizeof why, "one-element probe: %s (%d record(s) via "
-             "Tseitin)",
-             oe_sat ? "model found, claim refused" : "no one-element model",
-             g_fof_tseitin_recs);
-    tp_giveup(why);
+    // One-element-model gate on the full clause set, before any encoding
+    // (see fof_one_elt_sat).  A verified model IS the answer
+    // (fof_one_elt_claim prints it and exits 0); a refused claim still
+    // gives up after pass B, as before.  Split children inherit the
+    // parent's verdict path.
+    oe_sat = !g_fof_split_child && fof_one_elt_sat(cls, ncl) == 1;
+    if (oe_sat) fof_one_elt_claim(text);
+    if (getenv("THVM_ATP_ONE_ELT_PROBE") != NULL) {
+      char why[160];
+      snprintf(why, sizeof why, "one-element probe: %s (%d record(s) via "
+               "Tseitin)",
+               oe_sat ? "model found, claim refused" : "no one-element model",
+               g_fof_tseitin_recs);
+      tp_giveup(why);
+    }
+    // The fmb lane: finite models of size 1, 2, ... (fmb.c).
+    fmb_lane(cls, ncl, text);
   }
-  // The fmb lane: finite models of size 1, 2, ... (fmb.c).
-  fmb_lane(cls, ncl, text);
 
 #endif
 
@@ -8547,31 +8518,32 @@ static void tp_fof_load(TpProblem *tp, const char *text) {
     free(erd_pre);
   }
   free(cls_rec);
-#ifdef THVM_TPTP_EMBEDDED
-  for (int c = 0; c < ncl; c++) {
-    cli_fe_check("trivial clausal refutation");
-    int empty = 1;
-    for (u32 j = 0; j < cls[c]->n_lits; j++) {
-      const FolLit *l = &cls[c]->lits[j];
-      u32 lab = (term_tag(l->atom) == TAG_CTR) ? term_ext(l->atom) : 0u;
-      if (!(lab == PC_LAB_TRUE && l->sign) && !(lab == PC_LAB_FALSE && !l->sign)) {
-        empty = 0;
+  if (tp == NULL) {
+    for (int c = 0; c < ncl; c++) {
+      cli_fe_check("trivial clausal refutation");
+      int empty = 1;
+      for (u32 j = 0; j < cls[c]->n_lits; j++) {
+        const FolLit *l = &cls[c]->lits[j];
+        u32 lab = (term_tag(l->atom) == TAG_CTR) ? term_ext(l->atom) : 0u;
+        if (!(lab == PC_LAB_TRUE && l->sign) && !(lab == PC_LAB_FALSE && !l->sign)) {
+          empty = 0;
+          break;
+        }
+      }
+      if (empty) {
+        g_cli_fof_trivial = 1;
+        g_prov_trivial_cnf = c;
+        fof_trivial_proof();
         break;
       }
     }
-    if (empty) {
-      g_cli_fof_trivial = 1;
-      g_prov_trivial_cnf = c;
-      fof_trivial_proof();
-      break;
-    }
+    *clauses = cls;
+    *goals_out = ccnj;
+    *count = ncl;
+    thvm_heap_exhaust_jmp = g_tp_giveup_trap;
+    return;
   }
-  *clauses = cls;
-  *goals = ccnj;
-  *count = ncl;
-  thvm_heap_exhaust_jmp = g_tp_giveup_trap;
-}
-#else
+#ifndef THVM_TPTP_EMBEDDED
   // The epr lane (epr.c), its proofs citing the lineage just recorded.
   epr_lane(cls, ncl, text);
   if (fof_sup_mode() > 0 && !g_fof_split_child) {
@@ -8653,5 +8625,11 @@ static void tp_fof_load(TpProblem *tp, const char *text) {
           any_ifeq ? " (ifeq encoding)" : "",
           orinfo, tsinfo, drinfo,
           g_cli_fof_conjecture ? ", conjecture negated" : "");
+#endif
+}
+
+#ifndef THVM_TPTP_EMBEDDED
+static void tp_fof_load(TpProblem *tp, const char *text) {
+  tp_fof_load_raw(tp, text, NULL, NULL, NULL);
 }
 #endif

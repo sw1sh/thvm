@@ -55,9 +55,15 @@ reject changed_superposition_variable p57 superposition 's/\$product(3,X0)/$prod
 reject repeated_head p57 superposition 's/v1(X1,X2,X0)/v1(X1,X2,X2)/'
 reject changed_repeated_site p110 superposition 's/\$product(3,X0)/$product(3,X2)/'
 reject changed_fold p157 polynomial_evaluation 's/\$product(9,/$product(8,/'
-reject changed_demod_guard p164 demodulation 's/spl6/spl3/'
-reject changed_demod_coefficient p164 demodulation 's/\$product(9,/$product(8,/'
-reject changed_eval_guard p165 evaluation 's/spl6/spl3/'
+# Clause numbers vary with the search. Require the unique guarded rewrite
+# and its evaluation before mutating either one.
+demod=$(awk -F'[(,]' '/^tff\(p[0-9]+,.*spl6.*inference\(demodulation,/ { print $2 }' "$stage/attempt.proof")
+eval_step=$(awk -F'[(,]' '/^tff\(p[0-9]+,.*spl6.*inference\(evaluation,/ { print $2 }' "$stage/attempt.proof")
+[[ $demod =~ ^p[0-9]+$ && $eval_step =~ ^p[0-9]+$ ]]
+grep -F "tff($eval_step," "$stage/attempt.proof" | grep -Fq "[$demod, theory(arithmetic)]"
+reject changed_demod_guard "$demod" demodulation 's/spl6/spl3/'
+reject changed_demod_coefficient "$demod" demodulation 's/\$product(9,/$product(8,/'
+reject changed_eval_guard "$eval_step" evaluation 's/spl6/spl3/'
 reject changed_input_guard f19 theory_normalization 's/\$less(0,X)/$less(1,X)/'
 reject changed_input_product f19 theory_normalization 's/\$product(2,v2(X))/$product(3,v2(X))/'
 reject changed_other_branch f19 theory_normalization 's/\$sum(\$product(2,v2(X)),2)/$sum($product(2,v2(X)),1)/'

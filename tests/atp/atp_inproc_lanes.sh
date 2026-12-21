@@ -17,6 +17,8 @@
 #     weight 0 (Vampire's kws=precedence:kmz=on).
 #   kws-prec-lrs GRP670-1: the same lane with preemptive and weight-only
 #     limited-resource deletion.
+#   twee-raw REL026-1 (with TPTP set): the named lane inherits the
+#     Waldmeister defaults before applying the Twee overrides.
 #   ueq-lpo-avatar LAT391-1 (with TPTP set): a clausal AVATAR refutation
 #     whose split and component clauses pass strict CheckProof.
 # And a lane stops at its wall: twee-raw on LAT086-1 spends seconds of one
@@ -84,27 +86,31 @@ kws-prec GRP670-1 precedence weights with kmz
 kws-prec-lrs GRP670-1 preemptive and weight-only LRS deletion
 EOF
 
-if [ -n "${TPTP:-}" ]; then
-  lat=$(cd "$TPTP" && pwd)/Problems/LAT/LAT391-1.p
-  mkdir "$TMP/lat391"
-  ln -s "$lat" "$TMP/lat391/input"
-  out=$TMP/lat391/out
-  proof=$TMP/lat391/proof.p
-  "$INPROC" --ueq-lane=ueq-lpo-avatar --wall=15 --proof "$lat" > "$out" 2>/dev/null
-  status=$(szs "$out")
-  sed -n '/^% SZS output start/,/^% SZS output end/p' "$out" > "$proof"
-  verdict=
-  if [ "$status" = Unsatisfiable ] && grep -q 'inference(avatar_sat_refutation,' "$proof"; then
+strict_lane() {
+  local lane=$1 name=$2 wall=$3 marker=$4 dir=$TMP/$2
+  local problem status verdict=
+  problem=$(cd "$TPTP" && pwd)/Problems/${name:0:3}/$name.p
+  mkdir "$dir"
+  ln -s "$problem" "$dir/input"
+  "$INPROC" --ueq-lane="$lane" --wall="$wall" --proof "$problem" > "$dir/out" 2>/dev/null
+  status=$(szs "$dir/out")
+  sed '1,2d;$d' "$dir/out" > "$dir/proof.p"
+  if [ "$status" = Unsatisfiable ] && grep -Fq "$marker" "$dir/proof.p"; then
     THVM_PROOFCHECK_STRICT=1 THVM_PROOFCHECK_ATP=0 THVM_PROOFCHECK_WALL=20 \
-      "$FP" --szs --check "$proof" > "$TMP/lat391/check" 2>/dev/null
-    verdict=$(szs "$TMP/lat391/check")
+      "$FP" --szs --check "$dir/proof.p" > "$dir/check" 2>/dev/null
+    verdict=$(szs "$dir/check")
   fi
   if [ "$verdict" = VerifiedGood ]; then
-    echo "  ok: ueq-lpo-avatar LAT391-1 (strict proof replay)"
+    echo "  ok: $lane $name (strict proof replay)"
   else
-    echo "  FAIL: ueq-lpo-avatar LAT391-1: status ${status:-none}, proof check ${verdict:-none}"
+    echo "  FAIL: $lane $name: status ${status:-none}, proof check ${verdict:-none}"
     fail=1
   fi
+}
+
+if [ -n "${TPTP:-}" ]; then
+  strict_lane ueq-lpo-avatar LAT391-1 15 'inference(avatar_sat_refutation,'
+  strict_lane twee-raw REL026-1 3 'inference(equality_encoding,'
 fi
 
 LPO_GOAL="--preset=none --horn=0 --fof-sat=0 --ord=lpo --sym-prec=arity --spb-goal

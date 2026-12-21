@@ -1,4 +1,5 @@
 // Reject incomplete structural checks and recover on the next proof.
+#include "../../src/thvm.h"
 #include <stdlib.h>
 #include <stdio.h>
 static int graph_budget;
