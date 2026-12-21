@@ -778,15 +778,22 @@ the early answer and the sequence of sizes across a pause.
 On untyped first-order and clausal inputs with up to 2,000 clauses, the
 default in-process portfolio also starts with the small-domain probe.
 A one-element model or a direct proof can finish before this point. If
-the probe fails, four short refutation attempts run on the loaded
-clauses. The first uses `epr-n10` on effectively propositional input or
-`vamp-lrg` otherwise. The next three use the first three competition
-strategies in `TPTP_VCASC_LANES`. Only a refutation can end this phase.
+the probe fails, the portfolio tries to refute the loaded clauses.
+Only a refutation can end this phase.
 
 The opening model search has a budget of `min(3.5, 0.06 * wall)`
-seconds. The four proof attempts take at most 10%, 7.5%, 4% and 4.5%
-of that budget each. The model search gets back the time spent on
-unsuccessful attempts, subject to the original overall deadline.
+seconds. Four proof attempts use up to 10%, 7.5%, 4% and 4.5% of
+that budget each. The first uses `epr-n10` on effectively propositional
+input or `vamp-lrg` otherwise. The next three use the first three
+competition strategies in `TPTP_VCASC_LANES`.
+
+For [first-order premise selection](casc_strategy.md#first-order-premise-selection),
+the solver inserts several probes after the second attempt. It gives
+`focus-near` 6% and `focus-neg` 5%. Below 512 clauses, `focus-arity`
+gets 4.5%. At 512 clauses or more, `focus-age` and `focus-inc` get
+4.5% and 4%. Each probe has its own queue. If the probes fail, the
+model search resumes with its saved grounding and gets back the time
+spent on proof search, subject to the original overall deadline.
 `tests/atp/atp_inproc_fof_probe.sh` checks an early proof, an early model,
 and a larger model reached by resuming the same grounding.
 

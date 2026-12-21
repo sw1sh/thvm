@@ -952,6 +952,71 @@ static const FofPpCfg TPTP_CFG_NOAX = {
   .discount = 1, .fsr = 1, .awr_age = 1, .awr_wt = 1,
   .goal_tier = -1, .sine = 512, .share = 1.0,
 };
+// Only the last strategy changes clausification. The rest can run
+// while the model builder retains its grounding.
+static const AtpSineOptions TPTP_FOCUS_NEG  = {1.0f, 2u, 8u, 1u, 0u};
+static const AtpSineOptions TPTP_FOCUS_AGE  = {1.0f, 2u, 4u, 0u, 0u};
+static const AtpSineOptions TPTP_FOCUS_INC  = {1.0f, 2u, 4u, 1u, 0u};
+static const AtpSineOptions TPTP_FOCUS_NEAR = {2.0f, 2u, 0u, 0u, 0u};
+static const AtpSineOptions TPTP_FOCUS_WIDE = {5.0f, 1u, 0u, 0u, 0u};
+static const AtpSineOptions TPTP_FOCUS_SOS  = {2.5f, 4u, 0u, 0u, 0u};
+
+static const AtpSineOptions TPTP_FOCUS_PRUNE = {1.5f, 2u, 6u, 1u, 0u};
+static const AtpSineOptions TPTP_FOCUS_ORDER = {2.0f, 3u, 8u, 1u, 0u};
+static const AtpSineOptions TPTP_FOCUS_URR   = {1.0f, 2u, 0u, 0u, 0u};
+static const AtpSineOptions TPTP_FOCUS_LRS   = {2.0f, 3u, 4u, 0u, 0u};
+
+enum {
+  FOCUS_NEG, FOCUS_NEAR, FOCUS_AGE, FOCUS_INC, FOCUS_QUEUE, FOCUS_WIDE, FOCUS_SOS,
+  FOCUS_ARITY, FOCUS_PRUNE, FOCUS_ORDER, FOCUS_URR, FOCUS_LRS, FOCUS_NEW
+};
+static const FofPpCfg TPTP_FOF_FOCUS[] = {
+  [FOCUS_NEG] = {.name = "focus-neg", .select = CNF_SELECT_E_30, .sup = 1,
+    .discount = 1, .fsr = 1, .awr_age = 1, .awr_wt = 8, .goal_tier = -1,
+    .sine = -1, .formula_sine = &TPTP_FOCUS_NEG},
+  [FOCUS_NEAR] = {.name = "focus-near", .select = CNF_SELECT_LOOKAHEAD_1011, .sup = 1,
+    .avatar = 1, .vavatar = 1, .lrs = 1, .discount = 1, .tgt = 2, .alpa = 1,
+    .awr_age = 1, .awr_wt = 4, .goal_tier = -1, .sine = -1, .formula_sine = &TPTP_FOCUS_NEAR},
+  [FOCUS_AGE] = {.name = "focus-age", .select = CNF_SELECT_LOOKAHEAD_11, .sup = 1,
+    .fsr = 1, .lrs = 1, .discount = 1, .fgj = 1, .drc = 3, .s2a = 10000, .s2a_formula = 1,
+    .awr_age = 1, .awr_wt = 1024, .goal_tier = -1, .sine = -1, .formula_sine = &TPTP_FOCUS_AGE},
+  [FOCUS_INC] = {.name = "focus-inc", .select = CNF_SELECT_LOOKAHEAD_11, .sup = 1,
+    .fsr = 1, .lrs = 1, .discount = 1, .fgj = 1, .drc = 3, .s2a = 10000, .s2a_formula = 1,
+    .gs = 1, .flr = 1, .awr_age = 1, .awr_wt = 1024, .goal_tier = -1,
+    .sine = -1, .formula_sine = &TPTP_FOCUS_INC},
+  [FOCUS_QUEUE] = {.name = "focus-queue", .select = CNF_SELECT_VAMP_1002, .sup = 1,
+    .fsr = 1, .vpp = {.ss = 1, .st = 3.0f, .sd = 2, .sgt = 8}, .vorder = 1,
+    .vq = 1, .discount = 1, .awr_age = 1, .awr_wt = 1, .goal_tier = -1, .sine = -1},
+  [FOCUS_WIDE] = {.name = "focus-wide", .select = CNF_SELECT_LOOKAHEAD_1011, .sup = 1,
+    .avatar = 1, .vavatar = 1, .lrs = 1, .discount = 1, .tgt = 1, .alpa = 1,
+    .awr_age = 1, .awr_wt = 32, .goal_tier = -1, .sine = -1, .formula_sine = &TPTP_FOCUS_WIDE},
+  [FOCUS_SOS] = {.name = "focus-sos", .select = CNF_SELECT_VAMP_1010, .sup = 1,
+    .avatar = 1, .sos = FOF_SOS_ACTIVE_AXIOMS, .lpo = 1, .fsr = 1, .awr_age = 1, .awr_wt = 1,
+    .goal_tier = -1, .sine = -1, .formula_sine = &TPTP_FOCUS_SOS},
+  [FOCUS_ARITY] = {.name = "focus-arity", .select = CNF_SELECT_LOOKAHEAD_1011, .sup = 1,
+    .avatar = 1, .vavatar = 1, .lsd = 20, .rev_pol = 1, .sac = 1,
+    .kws = FOF_KWS_ARITY, .vq = 1, .vorder = 1, .awr_age = 1, .awr_wt = 2, .fsr = 1,
+    .otter_fd = 2, .otter_fsr = 1, .goal_tier = -1, .sine = -1},
+  [FOCUS_PRUNE] = {.name = "focus-prune", .select = CNF_SELECT_LOOKAHEAD_1011, .sup = 1,
+    .avatar = 1, .vavatar = 1, .rev_pol = 1, .sac = 1,
+    .kws = FOF_KWS_ARITY, .vq = 1, .vorder = 1, .awr_age = 1, .awr_wt = 2, .fsr = 1,
+    .otter_fd = 2, .otter_fsr = 1, .goal_tier = -1, .sine = -1,
+    .formula_sine = &TPTP_FOCUS_PRUNE},
+  [FOCUS_ORDER] = {.name = "focus-order", .select = CNF_SELECT_VAMP_1002, .sup = 1,
+    .fsr = 1, .vorder = 1, .vq = 1, .discount = 1, .awr_age = 1, .awr_wt = 1,
+    .goal_tier = -1, .sine = -1, .formula_sine = &TPTP_FOCUS_ORDER},
+  [FOCUS_URR] = {.name = "focus-urr", .select = CNF_SELECT_NEG_EQ_LARGEST, .sup = 1,
+    .fsr = 1, .urr = 2, .der = 1, .discount = 1, .awr_age = 1, .awr_wt = 1,
+    .goal_tier = -1, .sine = -1, .formula_sine = &TPTP_FOCUS_URR},
+  [FOCUS_LRS] = {.name = "focus-lrs", .select = CNF_SELECT_NEG_EQ_LARGEST, .sup = 1,
+    .fsr = 1, .avatar = 1, .lrs = 1, .discount = 1, .awr_age = 1, .awr_wt = 3,
+    .goal_tier = -1, .sine = -1, .formula_sine = &TPTP_FOCUS_LRS},
+  [FOCUS_NEW] = {.name = "focus-new", .select = CNF_SELECT_LOOKAHEAD_1011, .sup = 1,
+    .avatar = 1, .vavatar = 1, .lsd = 20, .rev_pol = 1, .sac = 1, .cnf = 1 + FOF_CNF_NEWCNF,
+    .kws = FOF_KWS_ARITY, .vq = 1, .vorder = 1, .awr_age = 1, .awr_wt = 2, .fsr = 1,
+    .otter_fd = 2, .otter_fsr = 1, .goal_tier = -1, .sine = -1},
+};
+
 // Vampire 5.0.1's casc strategies, each run as tools/casc/vstrat.py maps it
 // onto the clausal engine (its string above it; options the engine lacks are
 // left out).  They won 960 of the 1,000 problems Vampire proves at 15 s and
@@ -2041,6 +2106,7 @@ static const FofPpCfg *tptp_lane_by_name(const char *name) {
     {&TPTP_CFG_SINE_REV_SOS, 1u},
     {&TPTP_CFG_NATIVE_SOS, 1u},
     {&TPTP_CFG_NATIVE_S2A, 1u},
+    {TPTP_FOF_FOCUS, sizeof TPTP_FOF_FOCUS / sizeof TPTP_FOF_FOCUS[0]},
     {TPTP_VCASC_LANES, sizeof TPTP_VCASC_LANES / sizeof TPTP_VCASC_LANES[0]},
     {TPTP_VCASC2_LANES, sizeof TPTP_VCASC2_LANES / sizeof TPTP_VCASC2_LANES[0]},
     {TPTP_VORDER_DUAL_LANES, sizeof TPTP_VORDER_DUAL_LANES / sizeof TPTP_VORDER_DUAL_LANES[0]},
@@ -2064,7 +2130,7 @@ static const FofPpCfg *tptp_lane_by_name(const char *name) {
 // clausal pass. Let a short refutation preempt the full domain climb, but
 // return the unused time to model search if the refutation fails.
 static int tptp_first_order_open(FolClause **clauses, const u8 *goals, int count,
-                                 const char *pre, int epr, double wall, double deadline,
+                                 const char *pre, int epr, int focus, double wall, double deadline,
                                  TptpSolveOptions options, u64 heap_base) {
   double start = cli_wall_now();
   double end   = fmin(deadline, start + fmin(3.5, 0.06 * wall));
@@ -2084,17 +2150,29 @@ static int tptp_first_order_open(FolClause **clauses, const u8 *goals, int count
   int live = g_fmb.resumable || g_fmb_wall_stopped || cli_wall_now() >= probe;
   // These strategies all use the current clause set. Each starts with
   // a fresh queue and the ordinary phase still runs after a failed probe.
-  const FofPpCfg *lanes[] = {
-    epr ? &FOF_SUP_EPR[0] : &FOF_SUP_VAMP[0],
-    &TPTP_VCASC_LANES[0], &TPTP_VCASC_LANES[1], &TPTP_VCASC_LANES[2]
+  const struct {
+    const FofPpCfg *lane;
+    double share;
+  } probes[] = {
+    {epr ? &FOF_SUP_EPR[0] : &FOF_SUP_VAMP[0], 0.10},
+    {&TPTP_VCASC_LANES[0], 0.075},
+    {&TPTP_FOF_FOCUS[FOCUS_NEAR],  focus ? 0.06 : 0.0},
+    {&TPTP_FOF_FOCUS[FOCUS_NEG],   focus ? 0.05 : 0.0},
+    {&TPTP_FOF_FOCUS[FOCUS_ARITY], focus && count < 512 ? 0.045 : 0.0},
+    {&TPTP_FOF_FOCUS[FOCUS_AGE],   focus && count >= 512 ? 0.045 : 0.0},
+    {&TPTP_FOF_FOCUS[FOCUS_INC],   focus && count >= 512 ? 0.04 : 0.0},
+    {&TPTP_VCASC_LANES[1], 0.04},
+    {&TPTP_VCASC_LANES[2], 0.045},
   };
-  static const double share[] = {0.10, 0.075, 0.04, 0.045};
   double opening = cli_wall_now();
   const char *why = g_fof_claim_why;
   g_fof_claim_why = "only refutations preempt the finite-domain search";
-  for (size_t j = 0u; j < sizeof lanes / sizeof lanes[0]; j++) {
-    double cut = fmin(end, cli_wall_now() + share[j] * (end - start));
-    if (tptp_run_loaded(clauses, goals, count, lanes[j], cut, deadline, options, heap_base) == 1) {
+  for (size_t j = 0u; j < sizeof probes / sizeof probes[0]; j++) {
+    if (probes[j].share <= 0.0) {
+      continue;
+    }
+    double cut = fmin(end, cli_wall_now() + probes[j].share * (end - start));
+    if (tptp_run_loaded(clauses, goals, count, probes[j].lane, cut, deadline, options, heap_base) == 1) {
       g_fof_claim_why = why;
       return 1;
     }
@@ -3442,6 +3520,8 @@ static const char *tptp_solve(const char *text, double deadline, TptpSolveOption
   // --- 6. FOF / General CNF / explicit-flag default portfolio (CASC) ---
   int is_epr   = !is_tff && !is_thf && tptp_is_epr(clauses, count);
   int large_in = (rlen >= 65536u || (has_inc && count >= 40)) ? 1 : 0;
+  int focus = use_portfolio && is_fof && !is_epr && !options.fsr && !options.sos &&
+              options.order == NULL && count >= 12;
   int fmb_keep = 0;
   if (!is_tff && !is_thf && options.fsr == 0 && options.sos == 0 && options.order == NULL) {
     if (fof_one_elt_sat(clauses, count) == 1 && fof_one_elt_claim_embedded(pre)) {
@@ -3449,7 +3529,8 @@ static const char *tptp_solve(const char *text, double deadline, TptpSolveOption
       return g_cli_fof_conjecture ? "CounterSatisfiable" : "Satisfiable";
     }
     fmb_keep = (count <= 2000) ? 1 : 0;
-    r = tptp_first_order_open(clauses, goals, count, pre, is_epr, wall, deadline, options, heap_base);
+    r = tptp_first_order_open(clauses, goals, count, pre, is_epr, focus,
+                              wall, deadline, options, heap_base);
     if (r != 0) {
       embedded_free(pre);
       return tptp_status_from_r(r);
@@ -3550,6 +3631,8 @@ static const char *tptp_solve(const char *text, double deadline, TptpSolveOption
   {
     double rem = deadline - cli_wall_now();
     int fof_sine_first = (is_fof && count >= 4000) ? 1 : 0;
+    int broad = focus && fof_sine_first;
+    double initial = rem;
     if (fof_sine_first) {
       if (has_inc) {
         r = tptp_run_cfg(clauses, goals, count, &TPTP_CFG_SINE_INC,
@@ -3560,20 +3643,21 @@ static const char *tptp_solve(const char *text, double deadline, TptpSolveOption
       }
       r = tptp_run_cfg_list(clauses, goals, count, FOF_SUP_SINE_URR,
                             sizeof FOF_SUP_SINE_URR / sizeof FOF_SUP_SINE_URR[0],
-                            0.07 * rem, deadline, options, heap_base);
+                            (broad ? 0.06 : 0.07) * rem, deadline, options, heap_base);
       if (r != 0) {
         return tptp_status_from_r(r);
       }
       r = tptp_run_cfg_list(clauses, goals, count, FOF_SUP_SINE_XTRA,
                             sizeof FOF_SUP_SINE_XTRA / sizeof FOF_SUP_SINE_XTRA[0],
-                            0.24 * rem, deadline, options, heap_base);
+                            (broad ? 0.19 : 0.24) * rem, deadline, options, heap_base);
       if (r != 0) {
         return tptp_status_from_r(r);
       }
     }
     r = tptp_run_cfg_list(clauses, goals, count, FOF_SUP_VAMP,
                           sizeof FOF_SUP_VAMP / sizeof FOF_SUP_VAMP[0],
-                          (fof_sine_first ? 0.16 : 0.26) * rem, deadline, options, heap_base);
+                          (broad ? 0.13 : fof_sine_first ? 0.16 : focus ? 0.233 : 0.26) * rem,
+                          deadline, options, heap_base);
     if (r != 0) {
       return tptp_status_from_r(r);
     }
@@ -3590,9 +3674,44 @@ static const char *tptp_solve(const char *text, double deadline, TptpSolveOption
     if (r != 0) {
       return tptp_status_from_r(r);
     }
+    if (focus) {
+      // Reserve both short premise selections on large libraries. Even
+      // when the early queues run to their limits, these must still run.
+      const struct {
+        const FofPpCfg *lane;
+        double share;
+      } passes[] = {
+        {&TPTP_CFG_SINE_TGT, broad && large_in ? 0.035 : 0.0},
+        {&TPTP_CFG_SINE_REV, broad && large_in ? 0.035 : 0.0},
+        {&TPTP_FOF_FOCUS[FOCUS_SOS],   count >= 512 ? 0.018 : 0.0},
+        {&TPTP_FOF_FOCUS[FOCUS_LRS],   count < 512 || broad ? 0.011 : 0.0},
+        {&TPTP_FOF_FOCUS[FOCUS_PRUNE], count < 512 ? 0.013 : 0.0},
+        {&TPTP_FOF_FOCUS[FOCUS_ARITY], count < 512 ? 0.012 : 0.0},
+        {&TPTP_FOF_FOCUS[FOCUS_ORDER], count < 512 ? 0.011 : 0.0},
+        {&TPTP_FOF_FOCUS[FOCUS_URR],   count < 512 ? 0.012 : 0.0},
+        {&TPTP_FOF_FOCUS[FOCUS_AGE],   count >= 512 && !broad ? 0.040 : 0.0},
+        {&TPTP_FOF_FOCUS[FOCUS_NEAR],  count < 512 ? 0.074 : 0.0},
+        {&TPTP_FOF_FOCUS[FOCUS_QUEUE], broad ? 0.058 : 0.078},
+        {&TPTP_FOF_FOCUS[FOCUS_WIDE],  count < 512 ? 0.061 : 0.0},
+      };
+      double before = cli_wall_now();
+      for (size_t j = 0; j < sizeof passes / sizeof passes[0]; j++) {
+        if (passes[j].share > 0) {
+          r = tptp_run_loaded(clauses, goals, count, passes[j].lane,
+                              cli_wall_now() + passes[j].share * rem, deadline, options, heap_base);
+          if (r != 0) {
+            return tptp_status_from_r(r);
+          }
+        }
+      }
+      if (!broad) {
+        rem = fmax(0.0, rem - (cli_wall_now() - before));
+      }
+    }
+    // Keep the short alternative-order passes at their original length.
     r = tptp_run_cfg_list(clauses, goals, count, TPTP_VORDER_DUAL_LANES,
                           sizeof TPTP_VORDER_DUAL_LANES / sizeof TPTP_VORDER_DUAL_LANES[0],
-                          0.022 * rem, deadline, options, heap_base);
+                          0.022 * initial, deadline, options, heap_base);
     if (r != 0) {
       return tptp_status_from_r(r);
     }
@@ -3607,7 +3726,7 @@ static const char *tptp_solve(const char *text, double deadline, TptpSolveOption
     if (is_fof) {
       r = tptp_run_cfg_list(clauses, goals, count, TPTP_EPR_LANES,
                             sizeof TPTP_EPR_LANES / sizeof TPTP_EPR_LANES[0],
-                            0.03 * rem, deadline, options, heap_base);
+                            0.03 * initial, deadline, options, heap_base);
       if (r != 0) {
         return tptp_status_from_r(r);
       }
@@ -3620,7 +3739,7 @@ static const char *tptp_solve(const char *text, double deadline, TptpSolveOption
         return tptp_status_from_r(r);
       }
     }
-    if (large_in && is_fof) {
+    if (!broad && large_in && is_fof) {
       r = tptp_run_cfg(clauses, goals, count, &TPTP_CFG_SINE_TGT,
                        cli_wall_now() + 0.035 * rem, deadline, options, heap_base);
       if (r != 0) {
@@ -3629,7 +3748,7 @@ static const char *tptp_solve(const char *text, double deadline, TptpSolveOption
     }
     if (!fof_sine_first && has_inc && is_fof) {
       r = tptp_run_cfg(clauses, goals, count, &TPTP_CFG_SINE_INC,
-                       cli_wall_now() + 0.10 * rem, deadline, options, heap_base);
+                       cli_wall_now() + (focus ? 0.055 : 0.10) * rem, deadline, options, heap_base);
       if (r != 0) {
         return tptp_status_from_r(r);
       }
@@ -3637,14 +3756,22 @@ static const char *tptp_solve(const char *text, double deadline, TptpSolveOption
     if (!fof_sine_first && (large_in || (is_fof && count > 20))) {
       r = tptp_run_cfg_list(clauses, goals, count, FOF_SUP_SINE_XTRA,
                             sizeof FOF_SUP_SINE_XTRA / sizeof FOF_SUP_SINE_XTRA[0],
-                            0.12 * rem, deadline, options, heap_base);
+                            (focus && count >= 512 ? 0.15 : 0.12) * rem, deadline, options, heap_base);
+      if (r != 0) {
+        return tptp_status_from_r(r);
+      }
+    }
+    if (focus && count < 512) {
+      r = tptp_run_cfg(clauses, goals, count, &TPTP_CFG_AV,
+                       cli_wall_now() + 0.018 * initial, deadline, options, heap_base);
       if (r != 0) {
         return tptp_status_from_r(r);
       }
     }
     if (!huge_in && is_fof) {
+      double budget = focus && count >= 512 ? 0.048 * wall : 0.04 * rem;
       r = tptp_run_cfg(clauses, goals, count, &TPTP_CFG_UNFOLD,
-                       cli_wall_now() + 0.04 * rem, deadline, options, heap_base);
+                       cli_wall_now() + budget, deadline, options, heap_base);
       if (r != 0) {
         return tptp_status_from_r(r);
       }
@@ -3656,7 +3783,7 @@ static const char *tptp_solve(const char *text, double deadline, TptpSolveOption
         return tptp_status_from_r(r);
       }
     }
-    if (large_in) {
+    if (!broad && large_in) {
       r = tptp_run_cfg(clauses, goals, count, &TPTP_CFG_SINE_REV,
                        cli_wall_now() + (is_fof ? 0.035 : 0.05) * rem, deadline, options,
                        heap_base);
@@ -3675,10 +3802,12 @@ static const char *tptp_solve(const char *text, double deadline, TptpSolveOption
     if (r != 0) {
       return tptp_status_from_r(r);
     }
-    r = tptp_run_cfg(clauses, goals, count, &TPTP_CFG_AV,
-                     cli_wall_now() + 0.015 * rem, deadline, options, heap_base);
-    if (r != 0) {
-      return tptp_status_from_r(r);
+    if (!focus || count >= 512) {
+      r = tptp_run_cfg(clauses, goals, count, &TPTP_CFG_AV,
+                       cli_wall_now() + 0.015 * rem, deadline, options, heap_base);
+      if (r != 0) {
+        return tptp_status_from_r(r);
+      }
     }
     // Not for a climb that refuted its sizes deep past its constants (fmb_deep).
     if (pre != NULL && (g_fmb.resumable || g_fmb_wall_stopped) && !g_fmb_deep && cli_wall_now() < deadline &&
@@ -3693,6 +3822,15 @@ static const char *tptp_solve(const char *text, double deadline, TptpSolveOption
                  : tptp_run_fmb_slice(clauses, count, pre, 0, fmb_end, deadline, heap_base);
       if (ok) {
         return g_cli_fof_conjecture ? "CounterSatisfiable" : "Satisfiable";
+      }
+    }
+    // Reload for NewCNF only after the last model search has
+    // consumed its saved grounding.
+    if (focus && g_tptp_load.on && options.naming_threshold < 0 && wall >= 2.0) {
+      r = tptp_run_cfg(clauses, goals, count, &TPTP_FOF_FOCUS[FOCUS_NEW],
+                       cli_wall_now() + fmin(1.0, 0.055 * wall), deadline, options, heap_base);
+      if (r != 0) {
+        return tptp_status_from_r(r);
       }
     }
     if (cli_wall_now() < deadline && !embedded_abort_requested()) {

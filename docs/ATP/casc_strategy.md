@@ -765,6 +765,38 @@ with `THVM_ATP_FOF=0` or `THVM_ATP_FMB=0`.
   only the `fmb` lane goes first, in a slot of a tenth of the wall that then
   passes to the next lane (section 3.2).
 
+#### First-order premise selection
+
+The default one-core in-process schedule tries several small searches
+on untyped first-order formulas with at least 12 clauses, outside the
+effectively propositional fragment. Explicit ordering, forward subsumption
+resolution or set-of-support options disable these extra passes. The
+portfolio chooses the searches by clause count. Each can also run alone
+with `THVM_TPTP_LANE`.
+
+| Lane | Search |
+|---|---|
+| `focus-near`, `focus-wide` | Select formulas within two rounds of the goal or use a more permissive threshold for one round. Split independent components. |
+| `focus-neg`, `focus-urr` | Start with a narrow selection and prefer negative literals. The second search also tries unit-resulting resolution. |
+| `focus-age`, `focus-inc` | Favor light clauses with a small age queue. The second search also uses propositional simplification. |
+| `focus-queue`, `focus-order` | Balance age and weight equally and select premises during preprocessing or at the formula level. |
+| `focus-sos` | Start with the axioms active and expand the set of support under lexicographic path ordering. |
+| `focus-lrs` | Limit clause weights using an estimate of the selections that fit in the remaining time. |
+| `focus-arity`, `focus-prune` | Order symbols by arity. The second search first filters premises by relevance. |
+| `focus-new` | Repeat the arity search with NewCNF clausification. |
+
+The [opening probes](finite_models.md#where-it-runs) reuse the loaded
+clauses. Later passes give small inputs more selection variants. At
+4,000 clauses and above the schedule moves two short relevance searches
+earlier for large inputs. A failed selection leaves the full problem
+available. Saturating a subset cannot establish satisfiability. The
+NewCNF search reloads the input only after the finite-model builder
+has finished using its saved grounding. It requires the default naming
+threshold and a wall budget of at least two seconds.
+
+`tests/atp/atp_inproc_fof_focus.sh` checks each lane on an included
+axiom set, replays its proof and changes the conjecture to an open goal.
+
 ## 4. The saturation engine (what a slice actually does)
 
 Each slice runs the shared completion engine (`src/atp/`: the `_.c` spine

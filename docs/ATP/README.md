@@ -377,8 +377,10 @@ For a [ground disequality](ground_join.md), the portfolio also tries
 to prove every difference with a small set of equation instances.
 The checker closes the last step by congruence on the cited parents.
 The [opening finite-model search](finite_models.md#where-it-runs)
-can pause for four short clausal refutation attempts before continuing
-with the same solver.
+can pause for short clausal refutation attempts before continuing
+with the same solver. On first-order formulas the in-process portfolio
+also tries [shallow premise selections](casc_strategy.md#first-order-premise-selection)
+based on the symbols in the goal.
 
 On unit-equality (UEQ) problems the portfolio checks for a conditional
 encoding of modus ponens. The [detachment search](detachment.md) constructs
