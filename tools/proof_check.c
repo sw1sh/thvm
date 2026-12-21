@@ -97,6 +97,7 @@ static u32 pc_cap = PC_ENTAIL_CAP;   // runtime override via env, set in worker
 // the external-ATP hook re-execs (with THVM_CHECKPROOF_PROVE=1) as its
 // per-step oracle.
 static int pc_strict_default = 0;
+static int pc_tff_seen;
 static const char *pc_self_path = NULL;
 static double pc_wall_now(void);        // defined with the ATP hook below
 static double g_pc_deadline = 0.0;      // absolute wall budget; 0 = untracked
@@ -1889,6 +1890,46 @@ static int pc_clause_rewrite(const Term *la, int na, const Term *lb, int nb,
   return PC_UNKNOWN;
 }
 
+#include "atp_cli/unit_demod.c"
+
+// Check a unit rewrite under the predicate heads. Keep the signs and
+// literal order, including unchanged guards that constrain the source.
+static int pc_clause_demod(Term rule, const Term *src, const Term *dst, int n) {
+  Term l, r;
+  if (pc_tff_seen || !pc_plain_eq(rule, &l, &r)) {
+    return 0;
+  }
+  for (int dir = 0; dir < 2; dir++) {
+    Term left = dir ? r : l, right = dir ? l : r;
+    if (term_tag(left) != TAG_CTR) {
+      continue;
+    }
+    RewriteSubst source = {{0}};
+    u8 changed = 0u;
+    int i = 0;
+    for (; i < n; i++) {
+      int sx, sy;
+      Term x = pc_lit_atom(src[i], &sx), y = pc_lit_atom(dst[i], &sy);
+      u32 arity = term_ctr_n(x);
+      if (sx != sy || term_ext(x) != term_ext(y) ||
+          arity != term_ctr_n(y) || arity > ATP_WALK_INL) {
+        break;
+      }
+      PcDemodSite local[ATP_WALK_INL];
+      for (u32 j = 0u; j < arity; j++) {
+        local[arity - j - 1u] = (PcDemodSite){term_ctr_at(x, j), term_ctr_at(y, j)};
+      }
+      if (!pc_demod_walk(left, right, local, arity, &source, &changed)) {
+        break;
+      }
+    }
+    if (i == n && changed) {
+      return 1;
+    }
+  }
+  return 0;
+}
+
 static int pc_clause_sup(Term pa, Term pb, Term concl) {
   Term la[PC_SUP_LITS], lb[PC_SUP_LITS], lc[PC_SUP_LITS];
   int  na = 0, nb = 0, nc = 0;
@@ -1896,6 +1937,10 @@ static int pc_clause_sup(Term pa, Term pb, Term concl) {
   if (!pc_clause_lits(pa, la, &na) || !pc_clause_lits(pb, lb, &nb) ||
       (!empty && !pc_clause_lits(concl, lc, &nc)) || na + nb - 1 > PC_SUP_LITS) {
     return PC_UNKNOWN;
+  }
+  if ((na == 1 && nb == nc && pc_clause_demod(la[0], lb, lc, nc)) ||
+      (nb == 1 && na == nc && pc_clause_demod(lb[0], la, lc, nc))) {
+    return PC_VALID;
   }
   // Resolution can split its variable bank at the first free slot of
   // the left parent. Superposition still renames by half the bank.
@@ -1922,8 +1967,6 @@ static int pc_clause_sup(Term pa, Term pb, Term concl) {
   }
   return pc_clause_rewrite(la, na, lb, nb, lc, nc, 0);
 }
-
-#include "atp_cli/unit_demod.c"
 
 static u8 pc_unit_demod(Term rule, Term src, Term dst) {
   Term l, r, a, b, c, d;
@@ -2252,7 +2295,6 @@ static u32  pc_name_ht_n = 0;
 // silently dropped such records and verified the remainder.
 static int pc_nskipped = 0;
 enum { PC_TFF_UNREAD, PC_TFF_FORMULA, PC_TFF_DECLARATION, PC_TFF_KIND_COUNT };
-static int  pc_tff_seen;
 static int  pc_tff_proof[PC_TFF_KIND_COUNT];
 static int  pc_tff_problem[PC_TFF_KIND_COUNT];
 static char pc_tff_source[PC_NAME];

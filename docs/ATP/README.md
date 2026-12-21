@@ -58,7 +58,11 @@ Two surfaces drive it:
   The resulting pair must still derive the stated conclusion. A negative
   unit closes a refutation directly when both sides match one cited
   equation under a single substitution, in either orientation. See
-  `tests/atp/atp_unit_rewrite_checker.sh`.
+  `tests/atp/atp_unit_rewrite_checker.sh`. A clause can also carry
+  disjoint instances of the same rewrite in several arguments. In
+  this check all predicates, signs and literal positions stay fixed.
+  Guards and rewritten arguments must agree on one substitution for
+  the source clause.
   For untyped completion proofs, the strict checker validates a fresh
   `eq` test jointly with `eq(X,X) = etrue`, `etrue != efalse` and the
   encoding of a cited negative unit. The original disequality forces
@@ -67,6 +71,12 @@ Two surfaces drive it:
   A separate case checks a fresh `ifeq` encoding of a Horn equality.
   Each antecedent must appear in order under one variable renaming.
   Every failed test must yield the right-hand side of the equation.
+  Several Horn clauses may share that interpretation. The checker
+  also accepts an earlier checked equality deletion and a symmetric
+  negative equality. A ground disjunction of disequalities forces
+  two distinct values. To use it, both the fresh truth constants'
+  disequality and the nested conditional testing every disjunct must
+  cite the same source clause.
   See `tests/atp/native_completion_encoding.sh`. For equality-free Horn
   predicate input, the checker binds every predicate to its original
   arity and checks freshness of the truth constant and `ifeq`. Each
