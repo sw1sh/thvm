@@ -10,17 +10,24 @@ typedef uint64_t u64;
 #include "../src/cdcl/solve.c"
 #undef fn
 
-enum { SWAP_LIMIT = 64, SWAP_COUNTER = 262144 };
+enum { SWAP_LIMIT = 64, SWAP_COUNTER = 262144, SWAP_LOCAL = 512, SWAP_CHOICES = 16384 };
+
+typedef struct {
+  CdclLit use;
+  int     rule;
+} SwapOption;
 
 typedef struct {
   CdclLit *in, *out;
+  int      start, end;
 } SwapTerm;
 
 typedef struct {
-  Cdcl     *sat;
-  int       comm, n, ok;
-  CdclLit  *paid;
-  SwapTerm  term[MAX][TERMS];
+  Cdcl       *sat;
+  int         comm, n, ok, choices;
+  SwapOption *option;
+  CdclLit    *paid;
+  SwapTerm    term[MAX][TERMS];
 } SwapPlan;
 
 static CdclLit swap_bit(SwapPlan *p) {
@@ -84,6 +91,135 @@ static void swap_face(SwapPlan *p, const Term *pat, const CdclLit *side,
   }
 }
 
+typedef struct {
+  const Byte    *term;
+  const CdclLit *bits;
+} SwapView;
+
+typedef struct SwapTask {
+  SwapView               pattern, instance;
+  const struct SwapTask *next;
+} SwapTask;
+
+typedef struct {
+  SwapPlan *plan;
+  SwapView  env[FRESH];
+  CdclLit   a[2 * CAP], b[2 * CAP];
+  int       rule, start, budget;
+} SwapMatch;
+
+static SwapView swap_part(SwapView x, int i) {
+  return (SwapView){x.term + i, x.bits + i};
+}
+
+// Collect equalities only along a complete two-sided match. At most
+// two reversed application nodes give a quadratic set of alignments.
+static void swap_align(SwapMatch *m, const SwapTask *job, int n, int turns) {
+  SwapPlan *p = m->plan;
+  if (!p->ok || --m->budget < 0 || p->choices - m->start >= SWAP_LOCAL) {
+    return;
+  }
+  if (!job) {
+    if (p->choices == SWAP_CHOICES) {
+      p->ok = 0;
+      return;
+    }
+    CdclLit use = swap_bit(p);
+    p->option[p->choices++] = (SwapOption){use, m->rule};
+    for (int i = 0; i < n; i++) {
+      if (m->a[i] != m->b[i]) {
+        swap_imply(p, use, m->a[i], m->b[i]);
+        swap_imply(p, use, m->b[i], m->a[i]);
+      }
+    }
+    return;
+  }
+  SwapView x = job->pattern, y = job->instance;
+  int v = *x.term;
+  if (v) {
+    SwapView old = m->env[v];
+    if (!old.term) {
+      m->env[v] = y;
+      swap_align(m, job->next, n, turns);
+      m->env[v] = old;
+    } else {
+      int width = span(y.term);
+      if (width == span(old.term) && !memcmp(y.term, old.term, width)) {
+        memcpy(m->a + n, old.bits, width * sizeof(CdclLit));
+        memcpy(m->b + n, y.bits, width * sizeof(CdclLit));
+        swap_align(m, job->next, n + width, turns);
+      }
+    }
+    return;
+  }
+  if (*y.term) {
+    return;
+  }
+  int i = 1 + span(x.term + 1), j = 1 + span(y.term + 1);
+  m->a[n] = *x.bits;
+  for (int reverse = 0; reverse <= 1 && reverse <= turns; reverse++) {
+    m->b[n] = *y.bits ^ (CdclLit)reverse;
+    if (m->a[n] == (m->b[n] ^ 1u)) {
+      continue;
+    }
+    SwapTask right = {swap_part(x, i), swap_part(y, reverse ? 1 : j), job->next};
+    SwapTask left  = {swap_part(x, 1), swap_part(y, reverse ? j : 1), &right};
+    swap_align(m, &left, n + 1, turns - reverse);
+  }
+}
+
+static void swap_cite(SwapMatch *m, int rule, SwapView x, SwapView y, int n) {
+  int id = abs(rule);
+  const Chain *r = proof + id;
+  int from = rule > 0 ? 0 : r->n, to = r->n - from;
+  if (span(x.term) < r->t[from].n || span(y.term) < r->t[to].n) {
+    return;
+  }
+  const SwapTerm *ends = m->plan->term[id];
+  const CdclLit  *a = ends[0].in, *b = ends[r->n].out;
+  SwapTask        rhs = {{r->t[to].s, to ? b : a}, y, NULL};
+  SwapTask        lhs = {{r->t[from].s, from ? b : a}, x, &rhs};
+  m->rule = rule;
+  swap_align(m, &lhs, n, 2);
+}
+
+static void swap_choose(SwapPlan *p, int h, int j, int site, int u, int v) {
+  const Term *a = proof[h].t + j - 1, *b = a + 1;
+  const CdclLit *x = p->term[h][j - 1].out, *y = p->term[h][j].in;
+  SwapMatch m = {.plan = p, .start = p->choices, .budget = 80000};
+  int n = 0;
+  for (int i = 0; i < site; i++) {
+    m.a[n] = x[i];
+    m.b[n++] = y[i];
+  }
+  for (int i = 0; i < a->n - u; i++) {
+    m.a[n] = x[u + i];
+    m.b[n++] = y[v + i];
+  }
+  SwapView src = {a->s + site, x + site}, dst = {b->s + site, y + site};
+  int ref = proof[h].rule[j];
+  swap_cite(&m, ref, src, dst, n);
+  for (int i = 1; i < h && p->ok && m.budget > 0; i++) {
+    if (i == p->comm) {
+      continue;
+    }
+    if (i != ref) {
+      swap_cite(&m, i, src, dst, n);
+    }
+    if (-i != ref) {
+      swap_cite(&m, -i, src, dst, n);
+    }
+  }
+  CdclLit clauses[SWAP_LOCAL];
+  for (int i = m.start; i < p->choices; i++) {
+    clauses[i - m.start] = p->option[i].use;
+  }
+  p->term[h][j].start = m.start;
+  p->term[h][j].end = p->choices;
+  p->ok = p->ok && p->choices > m.start &&
+          cdcl_add_clause(p->sat, clauses, (u32)(p->choices - m.start));
+}
+
 static void swap_step(SwapPlan *p, int h, int j) {
   const Chain *r = proof + h;
   const Term  *a = r->t + j - 1, *b = a + 1;
@@ -92,6 +228,10 @@ static void swap_step(SwapPlan *p, int h, int j) {
   require(i >= 0);
   const CdclLit *x = p->term[h][j - 1].out, *y = p->term[h][j].in;
   int u = i + span(a->s + i), v = i + span(b->s + i);
+  if (p->option && id != p->comm) {
+    swap_choose(p, h, j, i, u, v);
+    return;
+  }
   swap_copy(p, x, y, i);
   swap_copy(p, x + u, y + v, a->n - u);
   if (id == p->comm) {
@@ -196,8 +336,17 @@ static int swap_rebuild(const SwapPlan *p, const Byte *model, const Chain *origi
       swap_render(&u, t->s, current, model);
       if (!j) {
         r->t[0] = u;
-      } else if (!swap_append(r, &u, before->rule[j])) {
-        return 0;
+      } else {
+        int rule = before->rule[j];
+        for (int k = f->start; k < f->end; k++) {
+          if (swap_on(model, p->option[k].use)) {
+            rule = p->option[k].rule;
+            break;
+          }
+        }
+        if (!swap_append(r, &u, rule)) {
+          return 0;
+        }
       }
       for (int i = 0; i < t->n; i++) {
         if (swap_on(model, current[i]) == swap_on(model, f->out[i])) {
@@ -219,7 +368,9 @@ static int swap_rebuild(const SwapPlan *p, const Byte *model, const Chain *origi
   return 1;
 }
 
-static int swap_paths(int score) {
+static void erase_loops(void);
+
+static int swap_search(int score, int joint) {
   int comm = 0, uses = 0, words = 0;
   for (int h = 1; h < count; h++) {
     const Chain *r = proof + h;
@@ -247,13 +398,19 @@ static int swap_paths(int score) {
     return score;
   }
   p->sat = cdcl_new();
-  if (p->sat) {
+  if (joint) {
+    p->option = malloc(SWAP_CHOICES * sizeof(*p->option));
+  }
+  if (p->sat && (!joint || p->option)) {
+    p->sat->mem_limit = (u64)1 << 24;
     p->comm = comm;
     p->paid = cells + 2 * words;
     p->ok = 1;
     swap_build(p, cells);
     CdclLit limit[SWAP_LIMIT + 2] = {1u};
-    swap_counter(p, limit, uses + 1);
+    // Keep the fixed-citation counter layout reproducible. The joint
+    // search asks for one improvement and uses the first model.
+    swap_counter(p, limit, joint ? uses : uses + 1);
     Byte *model = malloc(p->sat->nvars);
     int found = 0;
     for (int k = uses; k && model && p->ok; k--) {
@@ -263,12 +420,24 @@ static int swap_paths(int score) {
       }
       memcpy(model, p->sat->model, p->sat->nvars);
       found = 1;
+      if (joint) {
+        break;
+      }
     }
     if (found) {
       static Chain original[MAX];
       int rows = count;
       copy_walk(original, proof, rows);
-      int next = swap_rebuild(p, model, original) ? compact(0) : score;
+      int next = score;
+      if (swap_rebuild(p, model, original)) {
+        if (joint) {
+          erase_loops();
+          joint_search(compact(0));
+          next = lighten();
+        } else {
+          next = compact(0);
+        }
+      }
       if (next < score) {
         score = next;
       } else {
@@ -277,9 +446,14 @@ static int swap_paths(int score) {
       }
     }
     free(model);
-    cdcl_free(p->sat);
   }
+  cdcl_free(p->sat);
+  free(p->option);
   free(p);
   free(cells);
   return score;
+}
+
+static int swap_paths(int score) {
+  return swap_search(score, 0);
 }

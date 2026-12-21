@@ -2528,6 +2528,7 @@ int main(int argc, char **argv) {
   int extend = argc == 3 && !strcmp(argv[1], "--discover") && !strcmp(argv[2], "--escape");
   int boolean = argc > 1 && !strcmp(argv[1], "--boolean");
   int swaps = argc > 1 && !strcmp(argv[1], "--swaps");
+  int swap_joint = swaps && argc == 3 && !strcmp(argv[2], "--joint");
   int windows = argc > 1 + swaps && !strcmp(argv[1 + swaps], "--windows");
   int derive = argc > 1 && !strcmp(argv[1], "--sheffer");
   require(!derive || (commute && argc == 2));
@@ -2537,7 +2538,8 @@ int main(int argc, char **argv) {
 #else
   require(!discovery && !boolean && !swaps && !windows && !derive);
 #endif
-  require(!automatic || argc == 2 || extend || bounded || (argc == 3 && (boolean || (swaps && windows))));
+  require(!automatic || argc == 2 || extend || bounded || swap_joint ||
+          (argc == 3 && (boolean || (swaps && windows))));
   if (argc >= 4 && !strcmp(argv[argc - 1], "--reroute")) {
     revisit = 1;
     argc--;
@@ -2582,7 +2584,9 @@ int main(int argc, char **argv) {
     return 0;
   }
   if (swaps || windows) {
-    if (swaps) {
+    if (swap_joint) {
+      swap_search(score, 1);
+    } else if (swaps) {
       swap_paths(score);
     }
     if (windows) {
