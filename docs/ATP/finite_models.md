@@ -767,12 +767,28 @@ a clause, then resumes to a model without repeating the conflict.
 
 If the probe refuted size two,
 the main slot first tries the deferred multi-sorted search. An interruption
-during grounding or a change of input clauses requires a fresh solver.
+during grounding requires a fresh uniform solver. Independent sort
+vectors can still run. Changing the input clauses requires a fresh solver.
 If every original record is already a universally closed unit equality or
 disequality, changing naming or equality resolution has no effect. In that
 case the solver retains its state across the intervening proof lanes.
 A named lane runs alone. `tests/atp/atp_inproc_fmb_probe.sh` checks both
 the early answer and the sequence of sizes across a pause.
+
+On untyped first-order and clausal inputs with up to 2,000 clauses, the
+default in-process portfolio also starts with the small-domain probe.
+A one-element model or a direct proof can finish before this point. If
+the probe fails, four short refutation attempts run on the loaded
+clauses. The first uses `epr-n10` on effectively propositional input or
+`vamp-lrg` otherwise. The next three use the first three competition
+strategies in `TPTP_VCASC_LANES`. Only a refutation can end this phase.
+
+The opening model search has a budget of `min(3.5, 0.06 * wall)`
+seconds. The four proof attempts take at most 10%, 7.5%, 4% and 4.5%
+of that budget each. The model search gets back the time spent on
+unsuccessful attempts, subject to the original overall deadline.
+`tests/atp/atp_inproc_fof_probe.sh` checks an early proof, an early model,
+and a larger model reached by resuming the same grounding.
 
 In the process-based schedule the builder runs as the `fmb` lane
 (`--fmb-slice=2`). It has the lane's wall time to clausify the input and

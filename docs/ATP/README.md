@@ -352,6 +352,9 @@ Both searches emit proofs in the original signature.
 For a [ground disequality](ground_join.md), the portfolio also tries
 to prove every difference with a small set of equation instances.
 The checker closes the last step by congruence on the cited parents.
+The [opening finite-model search](finite_models.md#where-it-runs)
+can pause for four short clausal refutation attempts before continuing
+with the same solver.
 
 On unit-equality (UEQ) problems the portfolio checks for a conditional
 encoding of modus ponens. The [detachment search](detachment.md) constructs

@@ -2059,6 +2059,63 @@ static const FofPpCfg *tptp_lane_by_name(const char *name) {
   return NULL;
 }
 
+// The first-order model search can keep a suspended grounding across a
+// clausal pass. Let a short refutation preempt the full domain climb, but
+// return the unused time to model search if the refutation fails.
+static int tptp_first_order_open(FolClause **clauses, const u8 *goals, int count,
+                                 const char *pre, int epr, double wall, double deadline,
+                                 TptpSolveOptions options, u64 heap_base) {
+  double start = cli_wall_now();
+  double end   = fmin(deadline, start + fmin(3.5, 0.06 * wall));
+  if (pre == NULL || count > 2000 || end <= start) {
+    return tptp_run_fmb_slice_ex(clauses, count, pre, 0, end, deadline, heap_base,
+                                  count <= 2000, (FmbOptions){.start_n = 1u}) ? 2 : 0;
+  }
+  double probe = fmin(end, start + fmin(0.020, 0.001 * wall));
+  if (tptp_run_fmb_slice_ex(clauses, count, pre, 0, probe, deadline, heap_base,
+                            1, (FmbOptions){.start_n = 1u, .probe = 1u})) {
+    strcpy(g_tptp_winner, "fmb-small");
+    return 2;
+  }
+  if (embedded_abort_requested()) {
+    return 0;
+  }
+  int live = g_fmb.resumable || g_fmb_wall_stopped || cli_wall_now() >= probe;
+  // These strategies all use the current clause set. Each starts with
+  // a fresh queue and the ordinary phase still runs after a failed probe.
+  const FofPpCfg *lanes[] = {
+    epr ? &FOF_SUP_EPR[0] : &FOF_SUP_VAMP[0],
+    &TPTP_VCASC_LANES[0], &TPTP_VCASC_LANES[1], &TPTP_VCASC_LANES[2]
+  };
+  static const double share[] = {0.10, 0.075, 0.04, 0.045};
+  double opening = cli_wall_now();
+  const char *why = g_fof_claim_why;
+  g_fof_claim_why = "only refutations preempt the finite-domain search";
+  for (size_t j = 0u; j < sizeof lanes / sizeof lanes[0]; j++) {
+    double cut = fmin(end, cli_wall_now() + share[j] * (end - start));
+    if (tptp_run_loaded(clauses, goals, count, lanes[j], cut, deadline, options, heap_base) == 1) {
+      g_fof_claim_why = why;
+      return 1;
+    }
+  }
+  g_fof_claim_why = why;
+  if (!live || embedded_abort_requested()) {
+    return 0;
+  }
+  end = fmin(deadline, end + cli_wall_now() - opening);
+  // An interruption while building a partial grounding needs a clean
+  // restart. At a size or SAT checkpoint the builder retains its trail.
+  int model = g_fmb.resumable
+                ? tptp_resume_fmb_slice_ex(pre, 0, end, deadline, heap_base, TPTP_FMB_MAIN)
+                : tptp_run_fmb_slice_ex(clauses, count, pre, 0, end, deadline, heap_base,
+                                         1, (FmbOptions){.start_n = 1u});
+  if (model) {
+    strcpy(g_tptp_winner, "fmb");
+    return 2;
+  }
+  return 0;
+}
+
 static const char *tptp_solve(const char *text, double deadline, TptpSolveOptions options) {
   strcpy(g_tptp_winner, "preprocessing");
   g_tptp_load  = (TptpLoad){0};
@@ -3386,11 +3443,10 @@ static const char *tptp_solve(const char *text, double deadline, TptpSolveOption
       return g_cli_fof_conjecture ? "CounterSatisfiable" : "Satisfiable";
     }
     fmb_keep = (count <= 2000) ? 1 : 0;
-    if (tptp_run_fmb_slice_ex(clauses, count, pre, 0,
-                              cli_wall_now() + fmin(3.5, 0.06 * wall), deadline, heap_base,
-                              fmb_keep, (FmbOptions){.start_n = 1u})) {
+    r = tptp_first_order_open(clauses, goals, count, pre, is_epr, wall, deadline, options, heap_base);
+    if (r != 0) {
       embedded_free(pre);
-      return g_cli_fof_conjecture ? "CounterSatisfiable" : "Satisfiable";
+      return tptp_status_from_r(r);
     }
     // tools/atp_cli/epr.c: grounding to SAT where the grounding fits its
     // budget, else Inst-Gen in a shorter slot (superposition decides most
