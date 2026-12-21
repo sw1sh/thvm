@@ -54,8 +54,7 @@ static int ld_unfold(LoState *s, const LdState *d, FolLit *lit, int row) {
       return 1;
     }
     u32 left = LD_SIZE;
-    if (!a || !fmb_fde_fits(a, 0u, &left) || s->steps == LO_STEPS ||
-        !prov_emit_cnf(s->fp, row - 1) || !prov_emit_cnf(s->fp, rule - 1)) {
+    if (!a || !fmb_fde_fits(a, 0u, &left) || s->steps == LO_STEPS) {
       return 0;
     }
     lit->atom = a;
@@ -64,13 +63,13 @@ static int ld_unfold(LoState *s, const LdState *d, FolLit *lit, int row) {
     if (!text) {
       return 0;
     }
+    LoTrace *t = s->trace;
     int prev = lo_source(s, row);
-    fprintf(s->fp, "cnf(lo%u, plain, %s, inference(rw, [status(thm)], [", ++s->steps, text);
-    embedded_free(text);
-    lo_ref(s->fp, prev);
-    fprintf(s->fp, ", c%d])).\n", rule - 1);
+    t->row[++s->steps] = (LoInference){.p = prev, .q = -rule, .clause = text};
+    t->definitions = s->steps;
     s->expanded[row] = s->steps;
-    if (ftell(s->fp) > (8 << 20)) {
+    t->bytes += (u32)strlen(text);
+    if (t->bytes > (8u << 20u)) {
       return 0;
     }
   }

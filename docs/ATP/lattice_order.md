@@ -248,6 +248,11 @@ both original terms and closes the ground disequality.
 
 ## Checking the result
 
+The [trace recorder](lattice_trace.md) shares equal terms and
+equations across the fresh-variable and ground searches. It prints
+only the ancestors of the final disequality. The same dependency
+check covers definition expansion and conditional terms.
+
 The proof writer expands `x <= y` to `meet(x,y) = x` or
 `join(y,x) = y` as required by its consumer. For example, the
 transitivity argument from `x <= z` and `z <= y` expands to

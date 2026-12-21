@@ -2,6 +2,7 @@
 # A relation proof must cite the given equations, including the
 # derivations of any Boolean or converse laws that it reuses.
 set -euo pipefail
+here=$(cd "$(dirname "$0")" && pwd)
 solver=${1:-bin/tptp_inproc}
 cli=${2:-bin/FindProof}
 tmp=$(mktemp -d)
@@ -34,6 +35,7 @@ prove_relation() {
   grep -q 'inference(rw,' "$tmp/proof"
   timeout 18 "$cli" --check --szs "$tmp/proof" > "$tmp/replay" 2>&1
   grep -q '^% SZS status VerifiedGood ' "$tmp/replay"
+  bash "$here/check_order_trace.sh" "$tmp/proof"
 }
 
 reject_relation() {

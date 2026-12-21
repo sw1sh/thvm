@@ -11,6 +11,7 @@ static void lr_generic(LoState *s, void (*learn)(LoState *, LoState *, u16, u16)
     embedded_free(u);
     return;
   }
+  u->trace = s->trace;
   u->fp = s->fp;
   u->end = s->end;
   u->steps = s->steps;

@@ -19,6 +19,7 @@ typedef struct RaState {
   LoTerm schema[LO_TERMS];
   u32 unit;
   EdState ed;
+  LoTrace trace;
   EdRule law[RA_LAWS];
   u16 x, y, z, one, top, zero, mark;
 } RaState;
@@ -213,7 +214,7 @@ static int ra_fit(LoState *s, u16 x, Term t, Term *v) {
     v[k.a] = t;
     return 1;
   }
-  u32 arity = ed_arity(k.op);
+  u32 arity = lo_arity(k.op);
   if (!det_arity(t, arity) || term_ext(t) != ra_label(s, k.op)) {
     return 0;
   }
@@ -842,7 +843,7 @@ static int ra_order(RaState *r, FolClause **clauses, int n) {
     ra_put(r, RA_ZERO, i, 0u, 0u);
     ra_put(r, RA_UNIT, i, 0u, 0u);
     ra_put(r, RA_LUNIT, i, 0u, 0u);
-    if (!ed_arity(t.op) && i != r->top && i != r->zero && i != r->one) {
+    if (!lo_arity(t.op) && i != r->top && i != r->zero && i != r->one) {
       ra_put(r, RA_REGULAR, i, 0u, 0u);
       ra_subunit(r, i);
     }
@@ -931,7 +932,7 @@ static int ra_write(RaState *r, FolClause **clauses, int n) {
   }
   if (proof) {
     u16 y = s->goal_pair.y;
-    int id = lo_step(s, y, y, -s->goal_row, proof, 1);
+    int id = lo_trace(s, lo_step(s, y, y, -s->goal_row, proof, 1));
     fprintf(s->fp, "cnf(lo_end, plain, $false, inference(trivial_inequality_removal, "
                    "[status(thm)], [lo%d])).\n", id);
     fprintf(s->fp, "%% SZS output end Proof for %s\n", g_cli_probpath);
@@ -963,6 +964,7 @@ static int relation_order(FolClause **clauses, int n, double end) {
     embedded_free(r);
     return 0;
   }
+  s->trace = &r->trace;
   s->end = end;
   ra_schemas(r, sig);
   int ok = ra_basis(r, clauses, n) && ra_write(r, clauses, n);

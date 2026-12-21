@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # The order solver must produce ordinary, grounded, independently checked steps.
 set -euo pipefail
+here=$(cd "$(dirname "$0")" && pwd)
 solver=${1:-bin/tptp_inproc}
 cli=${2:-bin/FindProof}
 tmp=$(mktemp -d)
@@ -30,6 +31,7 @@ prove_order() {
   grep -q 'inference(rw,' "$tmp/proof"
   timeout 15 "$cli" --check --szs "$tmp/proof" > "$tmp/replay" 2>&1
   grep -q '^% SZS status VerifiedGood ' "$tmp/replay"
+  bash "$here/check_order_trace.sh" "$tmp/proof"
 }
 
 reject_order() {

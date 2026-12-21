@@ -144,6 +144,10 @@ comparison must be proved before the enclosing applications can be
 equated. Equality of the applications alone gives no information
 about their arguments.
 
+The [trace recorder](lattice_trace.md) keeps the terms used by
+each diagram across resets and emits only the ancestors of the final
+contradiction.
+
 ## Explaining equalities
 
 [Congruence closure](../../tools/atp_cli/equation_diagram.c) stores a

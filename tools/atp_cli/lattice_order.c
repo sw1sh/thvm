@@ -38,6 +38,24 @@ typedef struct {
 } LoComplement;
 
 typedef struct {
+  u16 a, b;
+  int p, q, negative;
+  char *clause;
+} LoInference;
+
+enum { LO_KEEP = 32768 };
+typedef struct {
+  LoTerm term[LO_KEEP + 1];
+  u16 node[2 * LO_KEEP], proof[2 * LO_STEPS];
+  u32 definitions, bytes;
+  u32 n;
+  LoInference row[LO_STEPS + 1];
+  u16 live[LO_STEPS + 1];
+} LoTrace;
+
+typedef struct {
+  LoTrace *trace;
+  u16 saved[LO_TERMS];
   LoComplement lc;
   struct RaState *ra;
   u32 converse;
@@ -82,6 +100,14 @@ static u32 lo_app(u32 op) {
     case LO_UNARY: return 1u;
     case LO_BINARY: return 2u;
     default: return 0u;
+  }
+}
+
+static u32 lo_arity(u32 op) {
+  switch (op) {
+    case 0u: case 1u: case LO_COND: case LO_PAIR: case LO_MUL: case LO_LEFT: case LO_RIGHT: return 2u;
+    case LO_COMP: case LO_CONVERSE: return 1u;
+    default: return lo_app(op);
   }
 }
 
@@ -198,8 +224,12 @@ static int lo_compile(LoState *s, FolClause **clauses, int count) {
   return 1;
 }
 
+static u32 lo_hash(u32 op, u16 a, u16 b) {
+  return op * 0x9e3779b9u + a * 0x31a32au + b * 0x210debu;
+}
+
 static u16 lo_term(LoState *s, u32 op, u16 a, u16 b) {
-  u32 h = (op * 0x9e3779b9u + a * 0x31a32au + b * 0x210debu) & (LO_MAP - 1u);
+  u32 h = lo_hash(op, a, b) & (LO_MAP - 1u);
   while (s->map[h]) {
     u16 i = s->map[h] - 1u;
     LoTerm t = s->term[i];
@@ -212,6 +242,7 @@ static u16 lo_term(LoState *s, u32 op, u16 a, u16 b) {
     s->stop = 1;
     return 0u;
   }
+  s->saved[s->n] = 0u;
   s->term[s->n] = (LoTerm){op, a, b};
   s->slot[s->n] = (u16)h;
   s->map[h] = s->n + 1u;
@@ -556,12 +587,12 @@ static int lo_search(LoState *s) {
 
 // A negative parent refers to an original clause c(-parent-1).
 // Positive parents are the earlier ground steps of this certificate.
-static void lo_print(LoState *s, u16 t) {
+static void lo_print(LoState *s, const LoTerm *terms, u16 t) {
   if (s->stop || ++s->printed > (1u << 20u) || (!(s->printed & 1023u) && lo_late(s))) {
     s->stop = 1;
     return;
   }
-  LoTerm u = s->term[t];
+  LoTerm u = terms[t];
   if (u.op == LO_VAR) {
     fprintf(s->fp, "X%u", u.a);
     return;
@@ -583,22 +614,22 @@ static void lo_print(LoState *s, u16 t) {
   fputs(name, s->fp);
   if (u.op == LO_COND) {
     for (u32 j = 0u; j < 2u; j++) {
-      LoTerm pair = s->term[j ? u.b : u.a];
+      LoTerm pair = terms[j ? u.b : u.a];
       fputc(j ? ',' : '(', s->fp);
-      lo_print(s, pair.a);
+      lo_print(s, terms, pair.a);
       fputc(',', s->fp);
-      lo_print(s, pair.b);
+      lo_print(s, terms, pair.b);
     }
     fputc(')', s->fp);
   } else if (u.op == LO_COMP || u.op == LO_CONVERSE || lo_app(u.op) == 1u) {
     fputc('(', s->fp);
-    lo_print(s, u.a);
+    lo_print(s, terms, u.a);
     fputc(')', s->fp);
   } else if (u.op < 2u || (u.op >= LO_MUL && u.op <= LO_RIGHT) || lo_app(u.op) == 2u) {
     fputc('(', s->fp);
-    lo_print(s, u.a);
+    lo_print(s, terms, u.a);
     fputc(',', s->fp);
-    lo_print(s, u.b);
+    lo_print(s, terms, u.b);
     fputc(')', s->fp);
   }
 }
@@ -611,7 +642,8 @@ static void lo_ref(FILE *fp, int id) {
   }
 }
 
-static int lo_step(LoState *s, u16 a, u16 b, int p, int q, int negative) {
+static int lo_emit(LoState *s, LoInference r) {
+  int p = r.p, q = r.q;
   if (!p || s->stop || s->steps == LO_STEPS ||
       (!(s->steps & 31u) && (lo_late(s) || ftell(s->fp) > (8 << 20))) ||
       (p < 0 && !prov_emit_cnf(s->fp, -p - 1)) ||
@@ -620,9 +652,13 @@ static int lo_step(LoState *s, u16 a, u16 b, int p, int q, int negative) {
     return 0;
   }
   fprintf(s->fp, "cnf(lo%u, plain, ", ++s->steps);
-  lo_print(s, a);
-  fputs(negative ? " != " : " = ", s->fp);
-  lo_print(s, b);
+  if (r.clause) {
+    fputs(r.clause, s->fp);
+  } else {
+    lo_print(s, s->trace->term, r.a);
+    fputs(r.negative ? " != " : " = ", s->fp);
+    lo_print(s, s->trace->term, r.b);
+  }
   fprintf(s->fp, ", inference(%s, [status(thm)], [", q ? "rw" : "instantiate");
   lo_ref(s->fp, p);
   if (q) {
@@ -632,6 +668,8 @@ static int lo_step(LoState *s, u16 a, u16 b, int p, int q, int negative) {
   fputs("])).\n", s->fp);
   return (int)s->steps;
 }
+
+#include "lattice_trace.c"
 
 static int lo_source(const LoState *s, int row) {
   if (row >= LO_LEMMA) {
@@ -814,6 +852,10 @@ static int lo_mixed(LoState *s, FolClause **clauses, int n) {
 }
 
 static int lo_write(LoState *s, FolClause **clauses, int count) {
+  s->trace = embedded_calloc(1u, sizeof *s->trace);
+  if (!s->trace) {
+    return 0;
+  }
   char *out = NULL;
   size_t len = 0u;
   s->fp = open_memstream(&out, &len);
@@ -839,6 +881,7 @@ static int lo_write(LoState *s, FolClause **clauses, int count) {
     id = lo_step(s, lo_term(s, 0u, y, x), y, id, lo_source(s, abs(s->law[0][LO_COMM])), 1);
     id = lo_step(s, y, y, id, q, 1);
   }
+  id = lo_trace(s, id);
   fprintf(s->fp, "cnf(lo_end, plain, $false, inference(trivial_inequality_removal, "
                  "[status(thm)], [lo%d])).\n", id);
   fprintf(s->fp, "%% SZS output end Proof for %s\n", g_cli_probpath);
@@ -875,6 +918,14 @@ static int lattice_order(FolClause **clauses, int count, const u32 *op, double e
   if (g_tptp_trace) {
     fprintf(stderr, "lattice order: %u substitutions, %u equations, %u comparisons, %u steps\n",
             s->tried, s->nf, s->tail, s->steps);
+  }
+  if (s->trace) {
+    for (u32 i = 1u; i <= s->trace->definitions; i++) {
+      if (s->trace->row[i].clause) {
+        embedded_free(s->trace->row[i].clause);
+      }
+    }
+    embedded_free(s->trace);
   }
   if (s->lr.rel) {
     embedded_free(s->lr.rel);

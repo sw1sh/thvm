@@ -21,14 +21,6 @@ typedef struct {
   u8 reverse;
 } EdRule;
 
-static u32 ed_arity(u32 op) {
-  switch (op) {
-    case 0u: case 1u: case LO_MUL: case LO_LEFT: case LO_RIGHT: return 2u;
-    case LO_COMP: case LO_CONVERSE: return 1u;
-    default: return lo_app(op);
-  }
-}
-
 static void ed_extend(EdState *d) {
   while (d->known < d->s->n) {
     u16 i = d->known++;
@@ -87,7 +79,7 @@ static int ed_close(EdState *d) {
     memset(d->table, 0, sizeof d->table);
     for (u16 i = 0u; i < d->known; i++) {
       LoTerm t = s->term[i];
-      u32 n = ed_arity(t.op);
+      u32 n = lo_arity(t.op);
       if (!n) {
         continue;
       }
@@ -114,7 +106,7 @@ static int ed_close(EdState *d) {
 // contains other variables. The substitution is simultaneous.
 static u16 ed_subst(LoState *s, const LoTerm *terms, u16 x, const u16 *v) {
   LoTerm t = terms[x];
-  switch (ed_arity(t.op)) {
+  switch (lo_arity(t.op)) {
     case 2u: {
       u16 a = ed_subst(s, terms, t.a, v);
       u16 b = ed_subst(s, terms, t.b, v);
