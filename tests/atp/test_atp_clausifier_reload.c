@@ -7,6 +7,27 @@ static int check(int ok, const char *what) {
   return ok;
 }
 
+static int test_cnf_restart(void) {
+  TptpCnfInfo horn = {.pred = 1};
+  TptpCnfInfo mixed = {.eq = 1, .pred = 1, .nonhorn = 1};
+  Fmb saved = {.resumable = 1, .cur_n = 6u, .nopen = 2u, .resume_phase = FMB_RESUME_SOLVE};
+  int ok = check(tptp_cnf_restart(horn, 12, &saved) == 6u, "retry the current open Horn size");
+  ok &= check(!tptp_cnf_restart(horn, 128, &saved), "keep a large saved grounding");
+  ok &= check(!tptp_cnf_restart(mixed, 32, &saved), "skip non-Horn open sizes");
+  saved.nopen = 0u;
+  ok &= check(!tptp_cnf_restart(horn, 12, &saved), "no passed size");
+  saved.refuted_n = 5u;
+  ok &= check(tptp_cnf_restart(mixed, 32, &saved) == 2u, "alternate ordering after a long climb");
+  saved.resume_phase = FMB_RESUME_VERIFY;
+  ok &= check(!tptp_cnf_restart(mixed, 32, &saved), "keep the unchecked candidate");
+  saved.resume_phase = FMB_RESUME_SORTS;
+  ok &= check(!tptp_cnf_restart(mixed, 32, &saved), "keep the multi-sorted search");
+  saved.resume_phase = FMB_RESUME_GROUND;
+  saved.resumable = 0;
+  ok &= check(!tptp_cnf_restart(mixed, 32, &saved), "do not retry a refused input");
+  return !ok;
+}
+
 static int test_lane_generator(void) {
   const struct {
     const char *spec;
@@ -558,7 +579,7 @@ static int test_theory_axioms(const char *input, int mode, int print_proof) {
 
 int main(int argc, char **argv) {
   thvm_init();
-  if (test_lane_generator() != 0 || test_portfolio_text() != 0 ||
+  if (test_cnf_restart() != 0 || test_lane_generator() != 0 || test_portfolio_text() != 0 ||
       test_ueq_slots() != 0 || test_fresh_reload() != 0) {
     return 1;
   }

@@ -806,6 +806,23 @@ spent on proof search, subject to the original overall deadline.
 `tests/atp/atp_inproc_fof_probe.sh` checks an early proof, an early model,
 and a larger model reached by resuming the same grounding.
 
+For [clausal search](casc_strategy.md#clausal-search), the solver
+can follow the four standard probes with `cnf-age`, `cnf-positive`,
+`cnf-reverse`, `cnf-ext`, `cnf-ground` and `cnf-target`. They
+get at most 3.6%, 4.5%, 4.5%, 4.7%, 11.2% and 22% of the opening
+budget respectively. Clause count determines which ones run.
+
+With at most 64 clauses the solver can restart an unfinished uniform
+grounding of size two through eight. For Horn clauses without equality
+and with unresolved sizes it tries the current size afresh, then its
+successor if the current size was at least four. For non-Horn clauses
+with equality and other predicates, it can return to size two when
+the uniform search has already refuted sizes through four. A restart
+changes the assignment order and receives at most 8.3% of the wall
+or 2.5 seconds, whichever is smaller. A pending verification or
+sort search always takes precedence. The same model checker applies
+to every successful assignment.
+
 In the process-based schedule the builder runs as the `fmb` lane
 (`--fmb-slice=2`). It has the lane's wall time to clausify the input and
 look for a model, including on unit equalities. It must not take the proof search's wall, and

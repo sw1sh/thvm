@@ -1033,6 +1033,62 @@ static const FofPpCfg TPTP_FOF_FOCUS[] = {
     .otter_fd = 2, .otter_fsr = 1, .goal_tier = -1, .sine = -1},
 };
 
+// These passes keep the original clauses and use the same subsumption
+// checks. Vary literal selection, premise selection and passive queues.
+enum {
+  CLAUSE_REVERSE, CLAUSE_TARGET, CLAUSE_QUEUE, CLAUSE_SUPPORT, CLAUSE_UNIT,
+  CLAUSE_POSITIVE, CLAUSE_AGE, CLAUSE_GROUND, CLAUSE_EXT, CLAUSE_GOAL
+};
+static const FofPpCfg TPTP_CNF_FOCUS[] = {
+  [CLAUSE_REVERSE] = {.name = "cnf-reverse", .select = CNF_SELECT_VAMP_1003, .sup = 1,
+    .vorder = 1, .vq = 1, .discount = 1, .age_depth = 1, .der = 1, .fsr = 1, .bsr = 1,
+    .rev_pol = 1, .drc = 3, .nwc100 = 100, .vpp = {.ss = 1, .sd = 20, .tgt = 1},
+    .awr_age = 1, .awr_wt = 64, .goal_tier = -1, .sine = -1},
+  [CLAUSE_TARGET] = {.name = "cnf-target", .select = CNF_SELECT_VAMP_10, .sup = 1,
+    .vorder = 1, .vq = 1, .discount = 1, .age_depth = 1, .der = 1, .fsr = 1,
+    .lrs = 1, .avatar = 1, .vavatar = 1, .bd_mode = 1, .vpp = {.tgt = 2},
+    .awr_age = 1, .awr_wt = 8, .goal_tier = -1, .sine = -1},
+  [CLAUSE_QUEUE] = {.name = "cnf-queue", .select = CNF_SELECT_VAMP_10, .sup = 1,
+    .vorder = 1, .vq = 1, .discount = 1, .age_depth = 1, .der = 1, .fsr = 1,
+    .lpo = 1, .lrs = 1, .avatar = 1, .vavatar = 1, .drc = 1, .sp = FOF_SP_CONST_FREQUENCY,
+    .sq_sine = {.on = 1, .ncut = 1, .cut = {4.0f}}, .gtg = FOF_GTG_EXISTS_SYM, .vpp = {.tgt = 1},
+    .awr_age = 1, .awr_wt = 7, .goal_tier = -1, .sine = -1},
+  [CLAUSE_SUPPORT] = {.name = "cnf-support", .select = CNF_SELECT_LOOKAHEAD_1011, .sup = 1,
+    .vorder = 1, .vq = 1, .discount = 1, .age_depth = 1, .der = 1, .fsr = 1,
+    .lpo = 1, .lrs = 1, .avatar = 1, .vavatar = 1, .drc = 1, .sfv_off = 1,
+    .sos = FOF_SOS_ACTIVE_AXIOMS, .urr = 2, .no_br = 1, .s2a_formula = 1, .s2a = 10000, .s2at = 5.0f,
+    .awr_age = 1, .awr_wt = 1, .goal_tier = -1, .sine = -1},
+  [CLAUSE_UNIT] = {.name = "cnf-unit", .select = CNF_SELECT_LOOKAHEAD_1011, .sup = 1,
+    .vorder = 1, .vq = 1, .discount = 1, .age_depth = 1, .der = 1, .fsr = 1,
+    .lpo = 1, .drc = 1, .sfv_off = 1, .sos = FOF_SOS_ACTIVE_AXIOMS, .urr = 2, .no_br = 1,
+    .s2a_formula = 1, .s2a = 10000, .s2at = 5.0f,
+    .awr_age = 1, .awr_wt = 1, .goal_tier = -1, .sine = -1},
+  [CLAUSE_POSITIVE] = {.name = "cnf-positive", .select = CNF_SELECT_LOOKAHEAD_1011, .sup = 1,
+    .vorder = 1, .vq = 1, .discount = 1, .age_depth = 1, .der = 1, .fsr = 1,
+    .rev_pol = 1, .lpo = 1, .lrs = 1, .avatar = 1, .vavatar = 1, .flr = 1,
+    .sq_pos = {.on = 1, .nratio = 2, .ratio = {128u, 1u}}, .vpp = {.ss = 1, .sd = 1},
+    .gtg = FOF_GTG_EXISTS_ALL, .gtgl = 2, .gtgl_explicit = 1,
+    .awr_age = 1, .awr_wt = 1, .goal_tier = -1, .sine = -1},
+  [CLAUSE_AGE] = {.name = "cnf-age", .select = CNF_SELECT_VAMP_10, .sup = 1,
+    .vorder = 1, .vq = 1, .discount = 1, .age_depth = 1, .der = 1, .fsr = 1,
+    .lpo = 1, .lrs = 1, .avatar = 1, .vavatar = 1, .amm_off = 1,
+    .s2a_formula = 1, .s2a = 10000, .s2at = 3.0f,
+    .awr_age = 1, .awr_wt = 128, .goal_tier = -1, .sine = -1},
+  [CLAUSE_GROUND] = {.name = "cnf-ground", .select = CNF_SELECT_VAMP_10, .sup = 1,
+    .vorder = 1, .vq = 1, .discount = 1, .age_depth = 1, .der = 1, .fsr = 1,
+    .avatar = 1, .vavatar = 1, .tgt = 1, .prc = 1,
+    .awr_age = 1, .awr_wt = 14, .goal_tier = -1, .sine = -1},
+  [CLAUSE_GOAL] = {.name = "cnf-goal", .select = CNF_SELECT_LOOKAHEAD_1011, .sup = 1,
+    .vorder = 1, .vq = 1, .discount = 1, .age_depth = 1, .der = 1, .fsr = 1,
+    .rev_pol = 1, .lrs = 1, .gs = 1, .sq_sine = {.on = 1},
+    .gtg = FOF_GTG_EXISTS_ALL, .gtgl = 4, .gtgl_explicit = 1,
+    .awr_age = 1, .awr_wt = 3, .goal_tier = -1, .sine = -1},
+  [CLAUSE_EXT] = {.name = "cnf-ext", .select = CNF_SELECT_LOOKAHEAD_1011, .sup = 1,
+    .vorder = 1, .vq = 1, .discount = 1, .age_depth = 1, .der = 1, .fsr = 1,
+    .avatar = 1, .vavatar = 1, .er = 1, .prc = 1,
+    .awr_age = 1, .awr_wt = 1, .goal_tier = -1, .sine = -1},
+};
+
 // Vampire 5.0.1's casc strategies, each run as tools/casc/vstrat.py maps it
 // onto the clausal engine (its string above it; options the engine lacks are
 // left out).  They won 960 of the 1,000 problems Vampire proves at 15 s and
@@ -2125,6 +2181,7 @@ static const FofPpCfg *tptp_lane_by_name(const char *name) {
     {&TPTP_CFG_NATIVE_SOS, 1u},
     {&TPTP_CFG_NATIVE_S2A, 1u},
     {TPTP_FOF_FOCUS, sizeof TPTP_FOF_FOCUS / sizeof TPTP_FOF_FOCUS[0]},
+    {TPTP_CNF_FOCUS, sizeof TPTP_CNF_FOCUS / sizeof TPTP_CNF_FOCUS[0]},
     {TPTP_VCASC_LANES, sizeof TPTP_VCASC_LANES / sizeof TPTP_VCASC_LANES[0]},
     {TPTP_VCASC2_LANES, sizeof TPTP_VCASC2_LANES / sizeof TPTP_VCASC2_LANES[0]},
     {TPTP_VORDER_DUAL_LANES, sizeof TPTP_VORDER_DUAL_LANES / sizeof TPTP_VORDER_DUAL_LANES[0]},
@@ -2148,8 +2205,8 @@ static const FofPpCfg *tptp_lane_by_name(const char *name) {
 // clausal pass. Let a short refutation preempt the full domain climb, but
 // return the unused time to model search if the refutation fails.
 static int tptp_first_order_open(FolClause **clauses, const u8 *goals, int count,
-                                 const char *pre, int epr, int focus, double wall, double deadline,
-                                 TptpSolveOptions options, u64 heap_base) {
+                                 const char *pre, int epr, int focus, int cnf,
+                                 double wall, double deadline, TptpSolveOptions options, u64 heap_base) {
   double start = cli_wall_now();
   double end   = fmin(deadline, start + fmin(3.5, 0.06 * wall));
   if (pre == NULL || count > 2000 || end <= start) {
@@ -2181,6 +2238,12 @@ static int tptp_first_order_open(FolClause **clauses, const u8 *goals, int count
     {&TPTP_FOF_FOCUS[FOCUS_INC],   focus && count >= 512 ? 0.04 : 0.0},
     {&TPTP_VCASC_LANES[1], 0.04},
     {&TPTP_VCASC_LANES[2], 0.045},
+    {&TPTP_CNF_FOCUS[CLAUSE_AGE],      cnf && count <= 256 ? 0.036 : 0.0},
+    {&TPTP_CNF_FOCUS[CLAUSE_POSITIVE], cnf && count <= 64 ? 0.045 : 0.0},
+    {&TPTP_CNF_FOCUS[CLAUSE_REVERSE],  cnf && count <= 64 ? 0.045 : 0.0},
+    {&TPTP_CNF_FOCUS[CLAUSE_EXT],      cnf && count > 8 && count <= 256 ? 0.047 : 0.0},
+    {&TPTP_CNF_FOCUS[CLAUSE_GROUND],   cnf && count > 8 && count <= 64 ? 0.112 : 0.0},
+    {&TPTP_CNF_FOCUS[CLAUSE_TARGET],   cnf && count <= 16 ? 0.22 : 0.0},
   };
   double opening = cli_wall_now();
   const char *why = g_fof_claim_why;
@@ -2209,6 +2272,109 @@ static int tptp_first_order_open(FolClause **clauses, const u8 *goals, int count
   if (model) {
     strcpy(g_tptp_winner, "fmb");
     return 2;
+  }
+  return 0;
+}
+
+typedef struct {
+  int eq, pred, nonhorn, nonunit;
+} TptpCnfInfo;
+
+static TptpCnfInfo tptp_cnf_info(FolClause **clauses, int count) {
+  TptpCnfInfo info = {0};
+  for (int i = 0; i < count; i++) {
+    FolClause *c = clauses[i];
+    u32 pos = 0u;
+    for (u32 j = 0u; c && j < c->n_lits; j++) {
+      if (fol_atom_is_eq(c->lits[j].atom)) {
+        info.eq = 1;
+      } else {
+        info.pred = 1;
+      }
+      pos += !c->lits[j].sign;
+    }
+    info.nonhorn |= pos > 1u;
+    info.nonunit += c && c->n_lits > 1u;
+    if (info.eq && info.pred && info.nonhorn && info.nonunit > 2) {
+      break;
+    }
+  }
+  return info;
+}
+
+// A fresh grounding opens the same size with a different assignment
+// order. Never discard a model awaiting verification or a pending sort.
+static u32 tptp_cnf_restart(TptpCnfInfo info, int count, const Fmb *saved) {
+  if (count > 64 || !saved->resumable || saved->cur_n < 2u || saved->cur_n > 8u ||
+      saved->resume_phase == FMB_RESUME_VERIFY || saved->resume_phase == FMB_RESUME_SORTS) {
+    return 0u;
+  }
+  if (!info.eq && !info.nonhorn && saved->nopen) {
+    return saved->cur_n;
+  }
+  if (info.eq && info.pred && info.nonhorn && saved->refuted_n >= 4u) {
+    return 2u;
+  }
+  return 0u;
+}
+
+// A large EPR grounding can use most of the budget before superposition.
+static int tptp_cnf_focus(FolClause **clauses, const u8 *goals, int count, int epr, TptpCnfInfo info,
+                          double wall, double deadline, TptpSolveOptions options, u64 heap_base) {
+  double now = cli_wall_now();
+  double budget = fmin(deadline - now, fmin(24.0, wall));
+  if (budget <= 0.0) {
+    return 0;
+  }
+  if (epr) {
+    return count < 4000 ? 0 : tptp_run_loaded(clauses, goals, count, &TPTP_CNF_FOCUS[CLAUSE_AGE],
+                                             now + 0.047 * budget, deadline, options, heap_base);
+  }
+  int eq = info.eq, pred = info.pred;
+  // The opening probes could only refute. On nearly unit problems a
+  // short complete saturation often settles satisfiability directly.
+  if (count <= 8 && pred) {
+    int r = tptp_run_loaded(clauses, goals, count, &TPTP_VCASC_LANES[2],
+                            cli_wall_now() + 0.004 * budget, deadline, options, heap_base);
+    if (r != 0) {
+      return r;
+    }
+  }
+  if ((eq && count <= 2000 && info.nonunit <= 2) ||
+      (!eq && !info.nonhorn && count > 8 && count <= 64 && g_fmb.cur_n <= 3u)) {
+    const FofPpCfg *sat = tptp_lane_by_name("vamp-sat");
+    double share = count > 64 ? 0.053 : 0.012;
+    int r = tptp_run_loaded(clauses, goals, count, sat, cli_wall_now() + share * budget,
+                            deadline, options, heap_base);
+    if (r != 0) {
+      return r;
+    }
+  }
+  const struct {
+    int index;
+    double share;
+  } passes[] = {
+    {CLAUSE_AGE,      count <= 8 ? 0.046 : 0.0},
+    {CLAUSE_UNIT,     count <= 8 ? 0.061 : 0.0},
+    {CLAUSE_GOAL,     pred && count <= 256 ? (count > 64 ? 0.034 : 0.004) : 0.0},
+    {CLAUSE_REVERSE,  count <= 8 || (!eq && count <= 64) ? 0.043 :
+                      count > 256 && count <= 512 ? 0.019 : 0.0},
+    {CLAUSE_GROUND,   eq && !pred && count > 8 && count <= 32 ? 0.034 :
+                      eq && count > 64 && count <= 2000 ? 0.010 : 0.0},
+    {CLAUSE_SUPPORT,  pred && count > 8 && count <= 128 ? 0.024 : 0.0},
+    {CLAUSE_TARGET,   count > 8 && count <= 64 ? 0.069 : count <= 8 ? 0.023 : 0.0},
+    {CLAUSE_QUEUE,    eq && pred && count <= 64 ? 0.042 : 0.0},
+    {CLAUSE_EXT,      eq && pred && count <= 512 ? 0.057 : 0.0},
+  };
+  for (size_t j = 0; j < sizeof passes / sizeof passes[0]; j++) {
+    if (passes[j].share > 0.0) {
+      double end = cli_wall_now() + passes[j].share * budget;
+      int r = tptp_run_loaded(clauses, goals, count, &TPTP_CNF_FOCUS[passes[j].index],
+                              end, deadline, options, heap_base);
+      if (r != 0) {
+        return r;
+      }
+    }
   }
   return 0;
 }
@@ -2700,6 +2866,9 @@ static const char *tptp_solve(const char *text, double deadline, TptpSolveOption
     return r != 0 ? tptp_status_from_r(r) : "Timeout";
   }
 
+  int cnf = use_portfolio && !is_fof && !is_ueq && !is_tff && !is_thf &&
+            !options.fsr && !options.sos && !options.classic_order && !options.order &&
+            options.naming_threshold < 0 && wall >= 2.0;
   if (!is_tff && !is_thf && !options.fsr && !options.sos && options.order == NULL &&
       g_tptp_ueq_lane == NULL && (g_tptp_slices == NULL || g_tptp_dispatch.start)) {
     static const struct {
@@ -2717,7 +2886,8 @@ static const char *tptp_solve(const char *text, double deadline, TptpSolveOption
         continue;
       }
       double start = cli_wall_now();
-      double slice = fmin(direct[j].max, direct[j].fraction * wall);
+      double slice = cnf && direct[j].prove == det_horn ? fmin(1.3, 0.082 * wall) :
+                     fmin(direct[j].max, direct[j].fraction * wall);
       r = direct[j].prove(clauses, count, fmin(deadline, start + slice));
       HEAP_NEXT = heap_base;
       if (g_tptp_trace && r >= 0) {
@@ -3654,6 +3824,7 @@ static const char *tptp_solve(const char *text, double deadline, TptpSolveOption
   int large_in = (rlen >= 65536u || (has_inc && count >= 40)) ? 1 : 0;
   int focus = use_portfolio && is_fof && !is_epr && !options.fsr && !options.sos &&
               options.order == NULL && count >= 12;
+  TptpCnfInfo info = {0};
   int fmb_keep = 0;
   if (!is_tff && !is_thf && options.fsr == 0 && options.sos == 0 && options.order == NULL) {
     if (fof_one_elt_sat(clauses, count) == 1 && fof_one_elt_claim_embedded(pre)) {
@@ -3661,11 +3832,37 @@ static const char *tptp_solve(const char *text, double deadline, TptpSolveOption
       return g_cli_fof_conjecture ? "CounterSatisfiable" : "Satisfiable";
     }
     fmb_keep = (count <= 2000) ? 1 : 0;
-    r = tptp_first_order_open(clauses, goals, count, pre, is_epr, focus,
+    r = tptp_first_order_open(clauses, goals, count, pre, is_epr, focus, cnf && !is_epr,
                               wall, deadline, options, heap_base);
     if (r != 0) {
       embedded_free(pre);
       return tptp_status_from_r(r);
+    }
+    if (cnf) {
+      if (!is_epr && count <= 2000) {
+        info = tptp_cnf_info(clauses, count);
+      }
+      r = tptp_cnf_focus(clauses, goals, count, is_epr, info, wall, deadline, options, heap_base);
+      if (r != 0) {
+        embedded_free(pre);
+        return tptp_status_from_r(r);
+      }
+    }
+    if (cnf && !is_epr && !g_fmb_deep && pre != NULL) {
+      u32 start = tptp_cnf_restart(info, count, &g_fmb);
+      u32 trials = (start >= 4u) ? 2u : (start != 0u);
+      for (u32 j = 0u; j < trials; j++) {
+        double end = cli_wall_now() + fmin(2.5, 0.083 * wall);
+        if (tptp_run_fmb_slice_ex(clauses, count, pre, 0, end, deadline, heap_base,
+                                  1, (FmbOptions){.start_n = start + j})) {
+          embedded_free(pre);
+          return g_cli_fof_conjecture ? "CounterSatisfiable" : "Satisfiable";
+        }
+        if (!g_fmb.resumable || g_fmb.resume_phase == FMB_RESUME_VERIFY ||
+            g_fmb.resume_phase == FMB_RESUME_SORTS) {
+          break;
+        }
+      }
     }
     // tools/atp_cli/epr.c: grounding to SAT where the grounding fits its
     // budget, else Inst-Gen in a shorter slot (superposition decides most
@@ -3679,7 +3876,8 @@ static const char *tptp_solve(const char *text, double deadline, TptpSolveOption
       r = epr_slice(clauses, count, pre, EPR_GROUND, cli_wall_now() + fmin(40.0, 0.45 * rem),
                     deadline, heap_base);
       if (r == 0) {
-        r = epr_slice(clauses, count, pre, EPR_INSTGEN, cli_wall_now() + fmin(20.0, 0.10 * rem),
+        double share = cnf && count >= 256 ? 0.15 : 0.10;
+        r = epr_slice(clauses, count, pre, EPR_INSTGEN, cli_wall_now() + fmin(20.0, share * rem),
                       deadline, heap_base);
       }
       if (r != 0) {
@@ -3788,21 +3986,24 @@ static const char *tptp_solve(const char *text, double deadline, TptpSolveOption
     }
     r = tptp_run_cfg_list(clauses, goals, count, FOF_SUP_VAMP,
                           sizeof FOF_SUP_VAMP / sizeof FOF_SUP_VAMP[0],
-                          (broad ? 0.13 : fof_sine_first ? 0.16 : focus ? 0.233 : 0.26) * rem,
+                          (broad ? 0.13 : fof_sine_first ? 0.16 : focus ? 0.233 :
+                           cnf && count <= 64 && !info.eq && info.nonhorn ? 0.32 : 0.26) * rem,
                           deadline, options, heap_base);
     if (r != 0) {
       return tptp_status_from_r(r);
     }
-    // 1.55 s and 0.7 s at a 15 s wall, paid by FOF_SUP_VAMP_XTRA below.
+    // A clausal opening can consume a quarter of the budget. Preserve
+    // both discount groups when the early queues use their full slices.
+    double base = cnf && !is_epr ? fmax(rem, fmin(24.0, wall)) : rem;
     r = tptp_run_cfg_list(clauses, goals, count, TPTP_VCASC_LANES,
                           sizeof TPTP_VCASC_LANES / sizeof TPTP_VCASC_LANES[0],
-                          0.11 * rem, deadline, options, heap_base);
+                          0.11 * base, deadline, options, heap_base);
     if (r != 0) {
       return tptp_status_from_r(r);
     }
     r = tptp_run_cfg_list(clauses, goals, count, TPTP_VCASC2_LANES,
                           sizeof TPTP_VCASC2_LANES / sizeof TPTP_VCASC2_LANES[0],
-                          0.05 * rem, deadline, options, heap_base);
+                          0.05 * base, deadline, options, heap_base);
     if (r != 0) {
       return tptp_status_from_r(r);
     }
@@ -3958,7 +4159,7 @@ static const char *tptp_solve(const char *text, double deadline, TptpSolveOption
     if (pre != NULL && (g_fmb.resumable || g_fmb_wall_stopped) && !g_fmb_deep && cli_wall_now() < deadline &&
         !embedded_abort_requested()) {
       double fmb_cap = !g_cli_fof_conjecture ? 24.0 : 18.0;
-      double fmb_frac = 0.20;
+      double fmb_frac = cnf && count <= 32 && info.eq ? 0.11 : 0.20;
       double fmb_rem_frac = !g_cli_fof_conjecture ? 0.75 : 0.55;
       double fmb_more = fmin(fmb_cap, fmin(fmb_frac * wall, fmb_rem_frac * (deadline - cli_wall_now())));
       double fmb_end = cli_wall_now() + fmb_more;

@@ -811,6 +811,49 @@ threshold and a wall budget of at least two seconds.
 `tests/atp/atp_inproc_fof_focus.sh` checks each lane on an included
 axiom set, replays its proof and changes the conjecture to an open goal.
 
+#### Clausal search
+
+For untyped problems in conjunctive normal form (CNF), the default
+in-process portfolio chooses searches by clause count, the presence
+of equality and other predicates, the number of non-unit clauses and
+whether a clause has two positive literals. This applies from two
+seconds upward, with the default ordering and naming threshold.
+Unit equality problems retain their own schedule. Explicit strategy,
+ordering, subsumption resolution or set-of-support requests bypass
+this selection.
+
+The following searches use the loaded clauses. Each has a fresh
+passive queue. Set `THVM_TPTP_LANE` to a name in the table to run
+that search alone.
+
+| Lane | Search |
+|---|---|
+| `cnf-reverse` | Reverse the polarity preference of selection 1003 and use backward subsumption resolution. |
+| `cnf-target` | Name compound goal terms, including terms with variables, and split independent components. |
+| `cnf-queue` | Separate clauses by distance from the goal and use lexicographic path ordering. |
+| `cnf-support`, `cnf-unit` | Start with active axioms and use unit-resulting resolution. Only the former uses AVATAR splitting. |
+| `cnf-positive` | Combine reverse polarity with separate queues by positive literal count. |
+| `cnf-age` | Choose one clause by age for every 128 by weight. |
+| `cnf-ground` | Name ground goal terms and check partial redundancy. |
+| `cnf-goal` | Prefer clauses close to the goal and simplify by propositional unit propagation. |
+| `cnf-ext` | Combine [extensionality resolution](vampire_trace.md#extensionality-resolution) with partial redundancy and splitting. |
+
+On most inputs, [opening probes](finite_models.md#where-it-runs)
+can refute the clauses before the first model search resumes. The
+next searches depend on the input. For instance, a short Horn problem
+without equality can try unit-resulting resolution, while a mixed
+problem with equality can try extensionality. A short saturation pass
+can also report a model when the ordinary completeness checks succeed.
+The two competition strategy lists keep time for their discount
+searches even when every opening probe uses its full slice. All slices
+share the original deadline.
+
+[Effectively propositional problems](epr.md) skip these additional
+queues except for a short `cnf-age` attempt before grounding when
+there are at least 4,000 clauses. `tests/atp/atp_inproc_cnf_focus.sh`
+checks all ten lanes on an included axiom set, replays the proofs
+and changes one constant to give a satisfiable problem.
+
 ## 4. The saturation engine (what a slice actually does)
 
 Each slice runs the shared completion engine (`src/atp/`: the `_.c` spine

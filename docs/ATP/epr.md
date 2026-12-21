@@ -108,12 +108,14 @@ lane undecided.
 ## Where it runs
 
 * **In process** (`tools/atp_cli/tptp_portfolio.c`, the FOF and CNF
-  portfolio): on EPR input, right after the first finite model building
-  slice and before superposition. Where the grounding fits its budget, the
-  lane grounds for 45% of the remaining wall (at most 40 s); where it does
-  not, Inst-Gen runs for 10% (at most 20 s), since superposition decides
-  most such problems sooner and some only it decides (the MSC015 problems,
-  where Inst-Gen adds one instance per round). At a 15 s wall the lane
+  portfolio): on EPR input, after the first finite model building
+  slice. The default [clausal search](casc_strategy.md#clausal-search)
+  can try `cnf-age` first on inputs with at least 4,000 clauses.
+  Grounding gets 45% of the remaining wall (at most 40 s). If it
+  leaves the problem open, Inst-Gen gets 10% of that same initial
+  remainder, or 15% for default clausal search with at least 256
+  clauses, capped at 20 s. This leaves time for superposition on
+  problems such as MSC015, where Inst-Gen adds one instance per round. At a 15 s wall the lane
   alone decides 38 problems of the EPR gap list by grounding, each within
   4.8 s (7 s with fourteen runs on sixteen cores), and 122 of the guard
   list, 119 of them within 2 s; it refutes 13 gap problems by Inst-Gen, 10
