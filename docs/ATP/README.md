@@ -292,7 +292,10 @@ a status line followed by the proof or model. The adapter in `wl/THVMLink/CSourc
 passes `input` for the path when `TFindProof["TPTP" -> text]` supplies the text directly.
 The CASC and TPTP benchmarks exercise this portfolio. The `bin/tptp_inproc` test driver
 calls the same LibraryLink entry without a Wolfram kernel. It needs the LibraryLink C headers
-to build. Passing several files in one process checks for state left behind between calls.
+to build. The linker drops unused compiler entries in this driver, `bin/atp_replay` and
+`bin/test_atp_clausifier_reload`. These C targets can build without generating the runtime
+source blob. `tests/atp/check_driver_build.sh` checks both platform recipes.
+Passing several files in one process checks for state left behind between calls.
 
 The solver resets shared parser and model state before it enables the per-solve
 allocator. A preceding standalone type erasure can leave declarations allocated

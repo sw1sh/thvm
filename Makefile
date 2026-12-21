@@ -363,25 +363,28 @@ wl-findproof: bin/FindProof
 	@mkdir -p $(WL_LIB_DIR)
 	cp bin/FindProof $(WL_LIB_DIR)/FindProof
 
-# Replays one captured thvm_wl_atp_run_proof call (wl/scripts/capture_run_proof.wls) through
-# THVMLink's own entry without a Wolfram kernel: times exactly what TFindProof runs.
-WL_BLOB := $(if $(filter Darwin,$(UNAME_S)),build/thvm_runtime_blob.c,build/thvm_runtime_blob_elf.c)
-$(BIN)/atp_replay: wl/THVMLink/CSource/replay.c $(WL_SRC) $(WL_SRC_ATP) $(WL_TPTP_SRC) $(SRC) $(WL_BLOB) | $(BIN)
-	$(CC) $(CFLAGS) $(if $(filter Darwin,$(UNAME_S)),-DACCELERATE_NEW_LAPACK,-D_GNU_SOURCE) \
-	  $(WL_TRACE_DEF) $(ATP_DEFINES) $(WL_ATP_DEFINES) -I. -I"$(WL_INCLUDE)" -o $@ $< $(WL_BLOB) \
-	  $(if $(filter Darwin,$(UNAME_S)),-framework Accelerate,-lm -ldl -lpthread)
+# These executables use the ATP LibraryLink entries only. Discarding the other
+# entries also removes the ahead-of-time compiler's embedded runtime source.
+ifeq ($(UNAME_S),Darwin)
+  WL_ATP_DRIVER_FLAGS := -DACCELERATE_NEW_LAPACK -Wl,-dead_strip
+else
+  WL_ATP_DRIVER_FLAGS := -D_GNU_SOURCE -ffunction-sections -fdata-sections -Wl,--gc-sections
+endif
 
-# Runs THVMLink's in-process TPTP portfolio (TFindProof["TPTP" -> text]) on one problem file
-# through the same entry, without a Wolfram kernel: what the CASC and TPTP benchmarks measure.
-$(BIN)/tptp_inproc: wl/THVMLink/CSource/tptp_inproc.c $(WL_SRC) $(WL_SRC_ATP) $(WL_TPTP_SRC) $(SRC) $(WL_BLOB) | $(BIN)
-	$(CC) $(CFLAGS) $(if $(filter Darwin,$(UNAME_S)),-DACCELERATE_NEW_LAPACK,-D_GNU_SOURCE) \
-	  $(WL_TRACE_DEF) $(ATP_DEFINES) $(WL_ATP_DEFINES) -I. -I"$(WL_INCLUDE)" -o $@ $< $(WL_BLOB) \
-	  $(if $(filter Darwin,$(UNAME_S)),-framework Accelerate,-lm -ldl -lpthread)
+WL_ATP_DRIVER_DEPS := $(WL_SRC) $(WL_SRC_ATP) $(WL_TPTP_SRC) $(SRC)
+WL_ATP_DRIVER = $(CC) $(CFLAGS) $(WL_ATP_DRIVER_FLAGS) $(WL_TRACE_DEF) $(ATP_DEFINES) $(WL_ATP_DEFINES) \
+  -I. -I"$(WL_INCLUDE)" -o $@ $< $(if $(filter Darwin,$(UNAME_S)),-framework Accelerate,-lm -ldl -lpthread)
 
-$(BIN)/test_atp_clausifier_reload: tests/atp/test_atp_clausifier_reload.c $(WL_SRC) $(WL_SRC_ATP) $(WL_TPTP_SRC) $(SRC) $(WL_BLOB) | $(BIN)
-	$(CC) $(CFLAGS) $(if $(filter Darwin,$(UNAME_S)),-DACCELERATE_NEW_LAPACK,-D_GNU_SOURCE) \
-	  $(WL_TRACE_DEF) $(ATP_DEFINES) $(WL_ATP_DEFINES) -I. -I"$(WL_INCLUDE)" -o $@ $< $(WL_BLOB) \
-	  $(if $(filter Darwin,$(UNAME_S)),-framework Accelerate,-lm -ldl -lpthread)
+# Replay a captured thvm_wl_atp_run_proof call without a Wolfram kernel.
+$(BIN)/atp_replay: wl/THVMLink/CSource/replay.c $(WL_ATP_DRIVER_DEPS) | $(BIN)
+	$(WL_ATP_DRIVER)
+
+# Run the in-process TPTP portfolio through the entry used by TFindProof.
+$(BIN)/tptp_inproc: wl/THVMLink/CSource/tptp_inproc.c $(WL_ATP_DRIVER_DEPS) | $(BIN)
+	$(WL_ATP_DRIVER)
+
+$(BIN)/test_atp_clausifier_reload: tests/atp/test_atp_clausifier_reload.c $(WL_ATP_DRIVER_DEPS) | $(BIN)
+	$(WL_ATP_DRIVER)
 
 wl-test: $(WL_LIB)
 	wolframscript -f $(WL_PACLET)/Tests/run.wls
