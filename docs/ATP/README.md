@@ -32,10 +32,17 @@ Two surfaces drive it:
   checker cannot allocate a citation graph, the result is `Unknown`.
   See `tests/atp/native_rule_names.sh` and
   `tests/atp/test_atp_proof_structure.c`.
+  Without the original typed problem, the legacy checker can recognize
+  a literal negation of the normalized conjecture. The translation
+  itself stays `Unknown` until the original is available for strict
+  checking. See `tests/atp/check_erased_conjecture.sh`.
   Both strict profiles can verify a reduction of one untyped clause by
   matching its surviving literals in order under one substitution.
-  Child variables stay fixed. Equality resolution with deletion removes
-  a false disequality and factoring removes a duplicate. Binary equality
+  Child variables stay fixed. Equality resolution can remove a reflexive
+  disequality. When a single step deletes several disequalities, each
+  must be false under the same substitution. A binding from one deleted
+  literal can settle another. The checker tries up to 2,048 alignments
+  and partial alignments. Factoring removes a duplicate. Binary equality
   factoring retains the disequality between the two remaining sides.
   For example, `u = v | u = w` implies `u = v | v != w`. A failed match
   leaves the step to the ordinary entailment check with its usual limits.
@@ -249,7 +256,10 @@ TPTP=~/.cache/thvm/casc ./bin/FindProof --schedule --szs --proof --wall=30 probl
 
 The checker keeps predicate heads with more than 16 arguments intact.
 Direct binary resolution checks the entire pivot and the substituted
-resolvent, including a final pair of complementary units. Saturation
+resolvent, including a final pair of complementary units. For untyped
+resolution, the second parent starts at the first free variable index of
+the first parent. A 54-variable clause and a ground unit can share the
+64 available variables without overlapping. Saturation
 still omits wide clauses. Wide functions, including both sides of an
 equality and nested arguments, retain the separate curried encoding and
 its Horn restriction. Run `bash tests/atp/atp_wide_predicate_checker.sh`

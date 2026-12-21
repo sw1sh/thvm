@@ -51,4 +51,28 @@ INPUT
     grep -q 'step=right .*verdict=VALID' "$tmp/pivot$name.check"
   done
 done
+# A wide transition uses more than half of the variable bank. Both
+# directions must keep the variables of the second premise apart.
+for n in 33 54 63; do
+  vars=$(awk -v n="$n" 'BEGIN {for (i=1;i<n;i++) printf ",X%d",i}')
+  mid=$(awk -v n="$n" 'BEGIN {for (i=1;i<n-1;i++) printf ",k"}')
+  for order in rule,unit unit,rule; do
+    name="split$n${order%,*}"
+    cat > "$tmp/$name.p" <<INPUT
+cnf(rule,axiom,~w(X0$vars) | emit(X$((n-1)),X0)).
+cnf(unit,axiom,w(X0$mid,a)).
+cnf(deny,axiom,~emit(a,b)).
+INPUT
+    cat > "$tmp/$name.proof" <<PROOF
+cnf(rule,axiom,~w(X0$vars) | emit(X$((n-1)),X0),file('$name.p',rule)).
+cnf(unit,axiom,w(X0$mid,a),file('$name.p',unit)).
+cnf(deny,axiom,~emit(a,b),file('$name.p',deny)).
+cnf(derived,plain,emit(a,X),inference(resolution,[status(thm)],[$order])).
+cnf(done,plain,\$false,inference(resolution,[status(thm)],[derived,deny])).
+PROOF
+    check "$name" VerifiedGood
+    sed '/^cnf(derived,/s/emit(a,X)/emit(X,X)/' "$tmp/$name.proof" > "$tmp/wrong$name.proof"
+    check "wrong$name" 'Unknown|VerifiedBad'
+  done
+done
 echo 'strict wide predicates: ok'
