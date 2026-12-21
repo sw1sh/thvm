@@ -830,6 +830,25 @@ VerificationTest[
 ]
 
 VerificationTest[
+    Module[{problem, steps},
+        problem = "cnf(eq,axiom,f(X)=X).\ncnf(unused,axiom,h(b)=b).\ncnf(goal,negated_conjecture,f(g(a))!=g(f(a))).";
+        steps = Table[
+            TFindProof["TPTP" -> problem, "ProofSteps",
+                Method -> {"Clausal", "Strategy" -> "GoalWeightedCompletion", "ShortenProof" -> setting},
+                TimeConstraint -> 5],
+            {setting, {False, True, False}}
+        ];
+        {
+            AllTrue[steps, ListQ[#] && Last[#]["Formula"] === HoldForm[False] &],
+            Count[Lookup[#, "Inference"], "rw"] & /@ steps,
+            First[steps] === Last[steps]
+        }
+    ],
+    {True, {2, 1, 2}, True},
+    TestID -> "ATP/clausal/goal-weighted-shorten-closing-chain"
+]
+
+VerificationTest[
     With[{eqs = "fof(eq, axiom, a = b).\nfof(goal, conjecture, a = b).",
         method = {"Clausal", "Strategy" -> "GoalWeightedCompletion"}},
         {

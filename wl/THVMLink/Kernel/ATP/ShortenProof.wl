@@ -3641,14 +3641,16 @@ shortImprove[trace_, hints_, {depth_, limit_, states_}, premises_:<||>] := Modul
     shortWrite[trace, chain, live[chain], eq, steps, base, label, premises]
 ]
 
+shortInference[name_, formula_, kind_, refs_] := "cnf(" <> name <> ", plain, " <>
+    formula <> ", inference(" <> kind <> ", [status(thm)], [" <> StringRiffle[refs, ", "] <> "]))."
+
 shortWrite[trace_, chain_, cited_, eq_, steps_, base_, label_, premises_] := Module[{
     used, out, write, prev, live = AssociationMap[True&, cited]
 },
     used = Select[Keys[steps], # >= base && KeyExistsQ[live, #]&];
     label[i_] := "tL" <> ToString[i];
-    write[name_, p_, sign_, kind_, refs_] := "cnf(" <> name <> ", plain, " <>
-        StringRiffle[shortText /@ p, sign] <> ", inference(" <> kind <>
-        ", [status(thm)], [" <> StringRiffle[refs, ", "] <> "])).";
+    write[name_, p_, sign_, kind_, refs_] :=
+        shortInference[name, StringRiffle[shortText /@ p, sign], kind, refs];
     prev = "goal_0";
     out = Join[trace["Prefix"],
         Last /@ Values[KeyTake[premises, label /@ Select[cited, # < base&]]],
@@ -3689,6 +3691,57 @@ shortProblem[clean_String] := Module[{records, fields, formula, pieces, pair, ax
 ]
 shortProblem[_] := shortFail["UnsupportedUnitProblem"]
 
+(* A scheduled clausal run may finish by demodulation before completion
+   starts. Translate its positive units and one negative chain. shortReplay
+   checks the translated leaves against the input and every inference. *)
+shortScheduledLines[proof_, source_] := Module[{
+    ids = <||>, positive = {}, negative = {}, prev = None, label, name, formula,
+    step, kind, refs, parents, next, reason, fail, closed = False, record, fields
+},
+    fail[] := shortFail["UnsupportedCompletionTrace"];
+    label[] := If[Length[negative] === 1, "goal_0", "g0_" <> ToString[Length[negative] - 2]];
+    Do[
+        If[First[record] =!= "cnf", Continue[]];
+        fields = atpTstpSplit[Last[record]];
+        If[ ! MatchQ[fields, {_, "plain", _, _}], Continue[]];
+        {name, formula} = fields[[{1, 3}]];
+        step = atpTstpGeneral[Last[fields]];
+        If[closed || KeyExistsQ[ids, name] || name === prev ||
+            ! MatchQ[step, "inference"[_String, _List, {__String}]], fail[]];
+        {kind, refs} = {First[step], Last[step]};
+        If[kind === "equality_resolution" && formula === "$false" && refs === {prev},
+            closed = True;
+            Continue[]
+        ];
+        If[kind === "cnf_transformation",
+            reason = "file('./" <> source <> "')",
+            If[ ! MemberQ[{"demodulation", "superposition"}, kind] || Length[refs] =!= 2, fail[]];
+            reason = If[kind === "demodulation", "rw", "cp"]
+        ];
+        If[StringContainsQ[formula, "!="],
+            If[prev === None,
+                If[kind =!= "cnf_transformation", fail[]];
+                AppendTo[negative, "cnf(goal_0, negated_conjecture, " <> formula <> ", " <> reason <> ")."],
+                parents = DeleteCases[refs, prev];
+                If[kind === "cnf_transformation" || Length[parents] =!= 1 || ! KeyExistsQ[ids, First[parents]], fail[]];
+                next = "g0_" <> ToString[Length[negative] - 1];
+                AppendTo[negative, shortInference[next, formula, "rw", {label[], ids[First[parents]]}]]
+            ];
+            prev = name,
+            next = "t" <> ToString[Length[ids]];
+            If[kind === "cnf_transformation",
+                AppendTo[positive, "cnf(" <> next <> ", axiom, " <> formula <> ", " <> reason <> ")."],
+                If[ ! ContainsAll[Keys[ids], refs], fail[]];
+                AppendTo[positive, shortInference[next, formula, reason, ids /@ refs]]
+            ];
+            ids[name] = next
+        ],
+        {record, atpTstpRecords[proof]}
+    ];
+    If[ ! closed || negative === {}, fail[]];
+    Join[positive, negative, {shortEnd[label[]]}]
+]
+
 (* The library calls its source "input". Replay checks the converted units
    against the actual source before any of them can enter the search. *)
 shortLibraryProof[input_, lane_, seconds_] := Module[{problem, config, result, lines, source, convert},
@@ -3723,7 +3776,9 @@ shortLibraryProof[input_, lane_, seconds_] := Module[{problem, config, result, l
         If[fields[[2]] === "plain", fields[[2]] = "axiom"];
         "cnf(" <> StringRiffle[Most[fields], ", "] <> ", file('./" <> source <> "'))."
     ];
-    StringRiffle[Join[{"% SZS output start CNFRefutation"}, convert /@ lines,
+    lines = If[lines === {} && lane === Automatic,
+        shortScheduledLines[result["Proof"], source], convert /@ lines];
+    StringRiffle[Join[{"% SZS output start CNFRefutation"}, lines,
         {"% SZS output end CNFRefutation"}], "\n"] <> "\n"
 ]
 
