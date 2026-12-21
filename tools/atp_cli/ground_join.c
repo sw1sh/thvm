@@ -233,7 +233,7 @@ static int gj_instance(GjProof *p, GjSearch *s, GjEdge e, FolClause *input, u32 
   return row ? unit_clause(p->fp, steps, &(FolClause){pair + k, 1u}, "consequence", row, 0) : 0;
 }
 
-static int gj_proof(GjSearch *s, FolClause **clauses, int goal) {
+static int gj_proof(GjSearch *s, FolClause **clauses, int goal, int horn, Term denial) {
   char *out = NULL;
   size_t len = 0u;
   FILE *fp = open_memstream(&out, &len);
@@ -247,6 +247,12 @@ static int gj_proof(GjSearch *s, FolClause **clauses, int goal) {
   fprintf(fp, "%% SZS output start Proof for %s\n", g_cli_probpath);
   int ok = prov_emit_input(fp, goal);
   u32 steps = 0u;
+  int source = -goal - 1;
+  if (ok && horn >= 0) {
+    FolLit lit = {.atom = denial, .sign = 1u};
+    source = unit_clause(fp, &steps, &(FolClause){&lit, 1u}, "resolution", source, -horn - 1);
+    ok = source != 0;
+  }
   int parent[GJ_MAX_PAIRS];
   for (u32 i = 0u; i < s->count && ok; i++) {
     GjEdge e = s->eq[i];
@@ -263,7 +269,8 @@ static int gj_proof(GjSearch *s, FolClause **clauses, int goal) {
     }
   }
   if (ok) {
-    fprintf(fp, "cnf(gj_end,plain,$false,inference(consequence,[status(thm)],[c%d", goal);
+    fputs("cnf(gj_end,plain,$false,inference(consequence,[status(thm)],[", fp);
+    unit_ref(fp, source);
     for (u32 i = 0u; i < p.names; i++) {
       fprintf(fp, ",ga%u", i);
     }
@@ -289,6 +296,134 @@ static int gj_proof(GjSearch *s, FolClause **clauses, int goal) {
   }
   g_cli_prepass_proof = embedded_copy_proof(out);
   return g_cli_prepass_proof != NULL;
+}
+
+// A denied predicate can expose a ground disequation by resolution.
+// Rewrite each application once per sweep. The two sides need not
+// have normal forms.
+static Term gj_sweep(GjSearch *s, Term t, u64 limit, u32 depth) {
+  if (term_tag(t) != TAG_CTR || depth > 64u || term_ctr_n(t) > REWRITE_MAX_ARITY ||
+      ++s->work > 32768u || (!(s->work & 63u) &&
+      (cli_wall_now() >= s->end || embedded_abort_requested()))) {
+    return 0;
+  }
+  u32 n = term_ctr_n(t);
+  if (!n || s->count == GJ_MAX_PAIRS) {
+    return t;
+  }
+  Term kids[REWRITE_MAX_ARITY];
+  int changed = 0;
+  for (u32 j = 0u; j < n; j++) {
+    Term u = term_ctr_at(t, j);
+    kids[j] = gj_sweep(s, u, limit, depth + 1u);
+    if (!kids[j]) {
+      return 0;
+    }
+    changed |= kids[j] != u;
+  }
+  if (HEAP_NEXT + 4096u >= limit) {
+    return 0;
+  }
+  if (changed) {
+    t = term_new_ctr(term_ext(t), kids, n);
+  }
+  for (u32 j = 0u; j < s->count; j++) {
+    if (term_eq_struct(s->eq[j].a, t)) {
+      return s->eq[j].b;
+    }
+  }
+  for (u32 j = 0u; j < s->nrules && s->count < GJ_MAX_PAIRS; j++) {
+    GjEdge rule = s->rule[j];
+    if (rule.choice || term_tag(rule.a) != TAG_CTR || term_ext(rule.a) != term_ext(t)) {
+      continue;
+    }
+    RewriteSubst sub = {{0}};
+    if (!thvm_match(rule.a, t, &sub)) {
+      continue;
+    }
+    u64 mark = HEAP_NEXT;
+    Term rhs = thvm_subst_apply(rule.b, &sub);
+    u32 budget = 2048u;
+    if (!fmb_fde_fits(rhs, 0u, &budget) || !cnf_term_is_ground(rhs, 0u) || term_eq_struct(t, rhs)) {
+      HEAP_NEXT = mark;
+      continue;
+    }
+    s->eq[s->count++] = (GjEdge){t, rhs, rule.row, 0u};
+    return rhs;
+  }
+  return t;
+}
+
+static int gj_reductions(GjSearch *s, Term denied, u64 limit) {
+  Term a = term_ctr_at(denied, 0u), b = term_ctr_at(denied, 1u);
+  FolLit test[GJ_MAX_PAIRS + 1u] = {{.atom = denied}};
+  s->count = 0u;
+  for (u32 k = 0u; k < GJ_MAX_PAIRS && s->count < GJ_MAX_PAIRS; k++) {
+    u32 start = s->count;
+    Term x = gj_sweep(s, a, limit, 0u);
+    Term y = x ? gj_sweep(s, b, limit, 0u) : 0;
+    if (!y || (x == a && y == b) || HEAP_NEXT + 4096u >= limit ||
+        cli_wall_now() >= s->end || embedded_abort_requested()) {
+      break;
+    }
+    // Intern all terms before merging classes. A later instance may
+    // introduce another parent of an already merged pair.
+    for (u32 j = start; j < s->count; j++) {
+      Term sides[] = {s->eq[j].a, s->eq[j].b};
+      test[j + 1u] = (FolLit){.atom = term_new_ctr(FOL_LAB_EQ, sides, 2u), .sign = 1u};
+    }
+    if (s->count > start && fol_scc_tautology(&(FolClause){test, s->count + 1u})) {
+      return 1;
+    }
+    a = x;
+    b = y;
+  }
+  return 0;
+}
+
+static int gj_horn(GjSearch *s, FolClause **clauses, int count) {
+  u64 limit = gc_enabled() ? gc_from_end() : thvm_heap_cells();
+  s->nalias = s->work = 0u;
+  for (int i = 0; i < count; i++) {
+    FolClause *goal = clauses[i];
+    if (!goal || goal->n_lits != 1u || !goal->lits[0].sign || fol_atom_is_eq(goal->lits[0].atom)) {
+      continue;
+    }
+    Term atom = goal->lits[0].atom;
+    u32 left = 512u;
+    if (!fmb_fde_fits(atom, 0u, &left) || !cnf_term_is_ground(atom, 0u) ||
+        !(g_prov_cnf[i].original_unit || unit_original(goal, i))) {
+      continue;
+    }
+    for (int j = 0; j < count; j++) {
+      FolClause *c = clauses[j];
+      if (!c || c->n_lits != 2u) {
+        continue;
+      }
+      u32 k = c->lits[0].sign ? 1u : 0u;
+      FolLit pos = c->lits[k], neg = c->lits[1u - k];
+      left = 512u;
+      RewriteSubst sub = {{0}};
+      if (pos.sign || !neg.sign || term_ext(neg.atom) != FOL_LAB_EQ ||
+          !fmb_fde_fits(pos.atom, 0u, &left) || !fmb_fde_fits(neg.atom, 0u, &left) ||
+          !thvm_match(pos.atom, atom, &sub) || !unit_original(c, j)) {
+        continue;
+      }
+      if (HEAP_NEXT + 4096u >= limit || cli_wall_now() >= s->end || embedded_abort_requested()) {
+        return 0;
+      }
+      u64 mark = HEAP_NEXT;
+      Term denied = thvm_subst_apply(neg.atom, &sub);
+      left = 2048u;
+      int ok = fmb_fde_fits(denied, 0u, &left) && cnf_term_is_ground(denied, 0u) &&
+               gj_reductions(s, denied, limit) && gj_proof(s, clauses, i, j, denied);
+      HEAP_NEXT = mark;
+      if (ok) {
+        return 1;
+      }
+    }
+  }
+  return 0;
 }
 
 static int ground_join(FolClause **clauses, int count, double end) {
@@ -344,8 +479,8 @@ static int ground_join(FolClause **clauses, int count, double end) {
     if (term_ext(t) == FOL_LAB_EQ && cnf_term_is_ground(t, 0u) &&
         gj_walk(&s, term_ctr_at(t, 0u), term_ctr_at(t, 1u), 0u) && s.count &&
         (g_prov_cnf[i].original_unit || unit_original(c, i))) {
-      return gj_proof(&s, clauses, i);
+      return gj_proof(&s, clauses, i, -1, 0);
     }
   }
-  return 0;
+  return count <= 64 && s.nrules && !s.stop ? gj_horn(&s, clauses, count) : 0;
 }

@@ -166,4 +166,60 @@ awk 'BEGIN {
 }' > "$tmp/input"
 prove 8
 grep -q 'introduced(definition' "$tmp/out"
+
+# Resolve the denied predicate to expose a ground disequality. The
+# two sides have no normal form. They coincide after a few steps.
+for clause in 'ok(T) | ap(T,T)!=ap(f,ap(T,T))' \
+              'ap(f,ap(T,T))!=ap(T,T) | ok(T)'; do
+  cat > "$tmp/input" <<PROBLEM
+cnf(comp,axiom,ap(ap(ap(b,X),Y),Z)=ap(X,ap(Y,Z))).
+cnf(app,axiom,ap(ap(ap(s,X),Y),Z)=ap(ap(X,Z),ap(Y,Z))).
+cnf(id,axiom,ap(i,X)=X).
+cnf(rule,axiom,($clause)).
+cnf(deny,negated_conjecture,~ok(ap(ap(s,ap(b,f)),i))).
+PROBLEM
+  timeout 14 "$solver" --proof --wall=5 "$tmp/input" > "$tmp/out" 2> "$tmp/log"
+  grep -q '^% SZS status Unsatisfiable ' "$tmp/out"
+  grep -Eq '^tptp lane ground-join .* r=1' "$tmp/log"
+  grep -q '^cnf(dt1,.*inference(resolution,' "$tmp/out"
+  for profile in 1 native; do
+    THVM_PROOFCHECK_STRICT=$profile timeout 14 "$cli" --check --szs "$tmp/out" > "$tmp/check"
+    grep -q '^% SZS status VerifiedGood ' "$tmp/check"
+  done
+  sed '/^cnf(dt1,/s/ap(b,f)/ap(b,g)/' "$tmp/out" > "$tmp/edited"
+  ! cmp -s "$tmp/edited" "$tmp/out"
+  reject
+  sed '/^cnf(dt2,/d' "$tmp/out" > "$tmp/edited"
+  reject
+done
+
+# The final instance introduces a new parent of two terms already
+# identified by earlier sweeps. Close the full set simultaneously.
+cat > "$tmp/input" <<'PROBLEM'
+cnf(comp,axiom,ap(ap(ap(b,X),Y),Z)=ap(X,ap(Y,Z))).
+cnf(dup,axiom,ap(ap(w,X),Y)=ap(ap(Y,X),X)).
+cnf(rule,axiom,(ap(T,f)!=ap(f,ap(T,f)) | ok(T))).
+cnf(deny,negated_conjecture,~ok(ap(ap(b,ap(ap(b,ap(w,w)),ap(ap(b,ap(b,w)),b))),b))).
+PROBLEM
+timeout 14 "$solver" --proof --wall=5 "$tmp/input" > "$tmp/out" 2> "$tmp/log"
+grep -q '^% SZS status Unsatisfiable ' "$tmp/out"
+grep -Eq '^tptp lane ground-join .* r=1' "$tmp/log"
+for profile in 1 native; do
+  THVM_PROOFCHECK_STRICT=$profile timeout 14 "$cli" --check --szs "$tmp/out" > "$tmp/check"
+  grep -q '^% SZS status VerifiedGood ' "$tmp/check"
+done
+sed '/^cnf(dt4,/d' "$tmp/out" > "$tmp/edited"
+! cmp -s "$tmp/edited" "$tmp/out"
+reject
+
+# Resolving the guard is mandatory. The negative unit cannot
+# instantiate a shared variable differently in each argument.
+cat > "$tmp/input" <<'PROBLEM'
+cnf(cond,axiom,(ok(X,X) | rhs(f(X))!=X)).
+cnf(law,axiom,rhs(f(X))=X).
+cnf(deny,negated_conjecture,~ok(a,b)).
+PROBLEM
+timeout 15 "$solver" --proof --wall=3 "$tmp/input" > "$tmp/out" 2> "$tmp/log"
+grep -q '^% SZS status Satisfiable ' "$tmp/out"
+! grep -Eq '^tptp lane ground-join .* r=1' "$tmp/log"
 echo 'Nested ground rewrites, conditional equations, definitions and mutations passed'

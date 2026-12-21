@@ -48,9 +48,30 @@ outer application of a named term. Matching opens one application at
 a time and retains the original clause as a premise. The search
 never has to expand the entire input into trees.
 
+## Denied predicates
+
+In a problem with at most 64 clauses, the pass also tries resolving
+`~ok(c)` against a clause such as `ok(T) | l(T) != r(T)`. One match
+must bind the whole predicate and leave a ground disequality. The
+first proof step records that resolution.
+
+The search rewrites both terms from the children up, using the
+positive unit equations in their input direction. It records each
+distinct ground instance once. After a sweep that added instances,
+it tests the original disequality against all of them by congruence
+closure. Each test registers every parent term before merging
+classes. This matters when a new instance contains an application of
+terms identified in an earlier sweep.
+
+For example, deriving `t = f(t)` may reduce `t` to `u` and then
+`u` to `f(u)`. Those equations suffice by congruence even though
+further rewriting would keep adding copies of `f`. The search stops
+at 64 sweeps, 64 instances, depth 64 or 32,768 node visits, subject to
+the same time limit.
+
 ## Replay
 
-The proof cites the original disequality and an `instantiate` step
+The proof cites the input or derived disequality and an `instantiate` step
 for each used equation instance. When repeated arguments make a term
 large, a fresh constant can name a ground block. Definitions use only
 input symbols and earlier names. The checker verifies each definition
@@ -70,5 +91,6 @@ unit directly after matching it against the loaded clause.
 
 Run `bash tests/atp/atp_inproc_ground_join.sh` with `bin/tptp_inproc`
 and `bin/FindProof` built. It exercises reversed, repeated and nested
-sites, conditional equations in both orders, oversized inputs and altered proofs. `bin/test_fol` checks
-symbol arity in congruence closure.
+sites, conditional equations in both orders, nonterminating rewrites,
+oversized inputs and altered proofs. `bin/test_fol` checks symbol
+arity in congruence closure.
