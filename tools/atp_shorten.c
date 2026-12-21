@@ -148,13 +148,14 @@ static int match(const Byte *p, const Byte *s, const Byte **env) {
 }
 
 static int valid(const Term *a, const Term *b, int rule) {
-  Chain *r = &proof[abs(rule)];
-  for (int i = 0; i < a->n && i < b->n; i++) {
+  const Chain *r = &proof[abs(rule)];
+  const Term *p = r->t + (rule > 0 ? 0 : r->n);
+  const Term *q = r->t + (rule > 0 ? r->n : 0);
+  for (int i = 0; i + p->n <= a->n && i + q->n <= b->n; i++) {
     int x = i + span(a->s + i), y = i + span(b->s + i);
     const Byte *env[FRESH] = {0};
     if (a->n - x == b->n - y && !memcmp(a->s + x, b->s + y, a->n - x) &&
-        match(r->t[rule > 0 ? 0 : r->n].s, a->s + i, env) &&
-        match(r->t[rule > 0 ? r->n : 0].s, b->s + i, env)) {
+        match(p->s, a->s + i, env) && match(q->s, b->s + i, env)) {
       return 1;
     }
     if (a->s[i] != b->s[i]) {
@@ -837,6 +838,28 @@ static int shortcuts(Route *out, const Chain *r, Neighbors *cache, int id) {
     }
   }
   for (int s = 0; s <= r->n; s++) {
+    if (s < minimum && r->n - s < minimum) {
+      continue;
+    }
+    // When only a single rewrite can improve this span, test the
+    // endpoints together instead of generating all intermediate terms.
+    int bound = exact_cap ? term_limit : term_limit - 1;
+    if (minimum == 2 && !peak_limit && !exchange_rank && s <= 2 && r->n - s <= 2 &&
+        (s != 2 || r->t[0].n <= bound) && (r->n - s != 2 || r->t[r->n].n <= bound)) {
+      for (int e = s - 2; e <= s + 2; e += 4) {
+        if (e < 0 || e > r->n) {
+          continue;
+        }
+        Route *path = s < e ? &edge[s][e] : &edge[e][s];
+        if (!path->first) {
+          const Term *a = r->t + s, *b = r->t + e;
+          int rule = valid(a, b, -id) ? -id : valid(a, b, id) ? id : 0;
+          path->first = s < e ? rule : -rule;
+          path->second = 0;
+        }
+      }
+      continue;
+    }
     int n = edits_at(r->t + s, id + 1, 26, left, ~(UINT64_C(1) << id), cache[s].width);
     for (int i = 0; i < n; i++) {
       prepare_query(query + i, left + i);
@@ -850,11 +873,13 @@ static int shortcuts(Route *out, const Chain *r, Neighbors *cache, int id) {
         continue;
       }
       for (int i = 0; i < n; i++) {
-        const Byte *env[NVAR] = {0};
-        if (!conflicts(left + i, &cache[e].target) && unify(left[i].t.s, r->t[e].s, env)) {
-          path->first = s < e ? left[i].rule : -left[i].rule;
-          path->second = 0;
-          break;
+        if (!conflicts(left + i, &cache[e].target)) {
+          const Byte *env[NVAR] = {0};
+          if (unify(left[i].t.s, r->t[e].s, env)) {
+            path->first = s < e ? left[i].rule : -left[i].rule;
+            path->second = 0;
+            break;
+          }
         }
         if (abs(e - s) < (peak_limit || exchange_rank ? 2 : 3)) {
           continue;
@@ -1968,14 +1993,27 @@ static int joint_search(int score) {
 
 // A zero pass limit means to stop at the first plateau.
 static int extract_rounds(int score, int passes) {
+  static Chain previous[MAX];
+  int rows = 0;
   extract_mode = revisit = 1;
   for (int pass = 0; !passes || pass < passes; pass++) {
     int before = score, size = area();
     erase_loops();
-    score = mine(reroute(compact(0), 0), 1);
+    score = reroute(compact(0), 0);
+    // Rerouting alone may have improved the previous round. Avoid
+    // repeating a deterministic search on exactly the same proof.
+    if (rows && same_merge(previous, rows)) {
+      break;
+    }
+    rows = count;
+    memcpy(previous, proof, rows * sizeof(Chain));
+    score = mine(score, 1);
     score = lighten();
     if (score == before && area() >= size) {
       break;
+    }
+    if (!same_merge(previous, rows)) {
+      rows = 0;
     }
   }
   return score;
