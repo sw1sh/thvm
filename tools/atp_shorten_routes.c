@@ -61,23 +61,27 @@ static void end_rows(void) {
   }
 }
 
-static int row_key(const Term *t) {
+static int term_slot(const Term *t, Term *table, int *used, int capacity) {
   uint32_t hash = 0;
   for (int i = 0; i < t->n; i++) {
     hash = 33 * hash + t->s[i];
   }
-  int k = (hash ^ (hash >> 16)) % ROW_TERMS;
-  while (route_cache.terms[k].n && !same(t, route_cache.terms + k)) {
-    k = (k + 1) % ROW_TERMS;
+  int k = (hash ^ (hash >> 16)) % capacity;
+  while (table[k].n && !same(t, table + k)) {
+    k = (k + 1) % capacity;
   }
-  if (!route_cache.terms[k].n) {
-    if (route_cache.used >= 3 * ROW_TERMS / 4) {
+  if (!table[k].n) {
+    if (*used >= 3 * capacity / 4) {
       return 0;
     }
-    route_cache.terms[k] = *t;
-    route_cache.used++;
+    table[k] = *t;
+    (*used)++;
   }
   return k + 1;
+}
+
+static int row_key(const Term *t) {
+  return term_slot(t, route_cache.terms, &route_cache.used, ROW_TERMS);
 }
 
 static RowEdits *row_edits(int key, int id, const RowEdits *pinned) {

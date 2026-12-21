@@ -913,7 +913,7 @@ static Term fresh(Term t, int offset) {
 }
 
 typedef struct {
-  uint64_t reject[64 * 5];
+  uint64_t reject[64 * 5], support;
 } IndexBlock;
 
 static int symbol_at(const Edit *e, int pos) {
@@ -977,8 +977,98 @@ typedef struct {
   uint64_t *contexts;
   Edit target;
   uint16_t width[CAP];
-  int n, offset;
+  uint64_t rules;
+  int n, offset, row;
 } Neighbors;
+
+// An exchange may change a citation while leaving a caller's entire
+// sequence of terms intact. Remember only searches with no usable edge.
+// The cache lasts for one exchange at fixed size and span bounds.
+enum { EX_TERMS = 32768, EX_ROWS = 2048, EX_MISSES = 262144 };
+typedef struct {
+  uint64_t covered;
+  uint32_t trial;
+  int row;
+} ExchangeMiss;
+
+typedef struct {
+  Term terms[EX_TERMS];
+  uint16_t rows[EX_ROWS][TERMS];
+  uint32_t laws[64], trial;
+  uint64_t rules[MAX];
+  int used, nrows, nlaws;
+  ExchangeMiss miss[EX_MISSES];
+} ExchangeCache;
+
+static ExchangeCache *exchange_cache;
+
+static int exchange_term(const Term *t) {
+  ExchangeCache *c = exchange_cache;
+  return term_slot(t, c->terms, &c->used, EX_TERMS);
+}
+
+// Both orientations supply the same set of edits.
+static uint32_t exchange_law(const Chain *r) {
+  uint32_t a = exchange_term(r->t), b = exchange_term(r->t + r->n);
+  if (!a || !b) {
+    return 0u;
+  }
+  return a < b ? (a << 16) | b : (b << 16) | a;
+}
+
+static void exchange_keys(Neighbors cache[MAX][TERMS]) {
+  ExchangeCache *c = exchange_cache;
+  for (int h = 1; h < count; h++) {
+    Chain *r = proof + h;
+    uint32_t pair = exchange_law(r);
+    int k = 1;
+    while (k <= c->nlaws && c->laws[k] != pair) {
+      k++;
+    }
+    if (!pair || k == 64) {
+      return;
+    }
+    if (k > c->nlaws) {
+      c->laws[++c->nlaws] = pair;
+    }
+    c->rules[h] = UINT64_C(1) << k;
+    if (h == 1) {
+      continue;
+    }
+    uint16_t row[TERMS] = {0};
+    for (int i = 0; i <= r->n; i++) {
+      row[i] = (uint16_t)exchange_term(r->t + i);
+      if (!row[i]) {
+        return;
+      }
+    }
+    k = 0;
+    while (k < c->nrows && memcmp(c->rows[k], row, sizeof row)) {
+      k++;
+    }
+    if (k == EX_ROWS) {
+      return;
+    }
+    if (k == c->nrows) {
+      memcpy(c->rows[c->nrows++], row, sizeof row);
+    }
+    cache[h]->row = k + 1;
+  }
+}
+
+static ExchangeMiss *exchange_miss(const Neighbors *q) {
+  ExchangeCache *c = exchange_cache;
+  if (!c || !c->trial || !q->row) {
+    return NULL;
+  }
+  uint32_t key = c->trial + q->row * UINT32_C(0x9e3779b9);
+  key = (key ^ (key >> 16)) * UINT32_C(0x7feb352d);
+  ExchangeMiss *p = c->miss + ((key ^ (key >> 15)) % EX_MISSES);
+  if (p->row != q->row || p->trial != c->trial) {
+    *p = (ExchangeMiss){.row = q->row, .trial = c->trial};
+  }
+  return p;
+}
 
 // Outside a trial edit, each fixed symbol must agree with the opposite
 // term. A fresh variable can still absorb an arbitrary subtree.
@@ -1020,6 +1110,9 @@ static void index_contexts(const Term *a, const uint16_t *width, const Edit *v,
 // The old endpoint's neighborhood is independent of the trial lemma.
 // Cache these once, including fresh variables for unification at the join.
 static void neighbors(Neighbors cache[MAX][TERMS]) {
+  if (exchange_cache) {
+    exchange_keys(cache);
+  }
   size_t remaining = 1024 * 1024;
   for (int h = 2; h < count; h++) {
     Chain *r = proof + h;
@@ -1060,6 +1153,11 @@ static void neighbors(Neighbors cache[MAX][TERMS]) {
         }
         for (int j = 0; j < q->n; j++) {
           index_edit(q->index + j / 64, j % 64, q->v + j);
+          if (exchange_cache && cache[h]->row) {
+            uint64_t mask = exchange_cache->rules[abs(q->v[j].rule)];
+            q->index[j / 64].support |= mask;
+            q->rules |= mask;
+          }
         }
       }
     }
@@ -1077,11 +1175,35 @@ static int shifted(int r, int id) {
 
 static int exchange_rank, exchange_rows, exchange_single, exchange_growth;
 
+static void keep_step(Route *out, const Chain *r, int id, int i) {
+  out[i].first = shifted(r->rule[i + 1], id);
+  out[i].second = 0;
+  out[i].next = i + 1;
+  out[i].cost = 1 + out[i + 1].cost;
+}
+
 // Reuse each candidate's matches across all segments of the chain.
 // A second rewrite may precede the new lemma or follow it.
 static int shortcuts(Route *out, const Chain *r, Neighbors *cache, int id) {
   static Route edge[TERMS][TERMS];
   static IndexQuery query[2 * CAP];
+  ExchangeMiss *miss = exchange_miss(cache);
+  uint64_t covered = miss ? miss->covered : 0u;
+  uint64_t seen = 1u;
+  if (miss) {
+    // Bit zero covers direct uses. A two-step path requires just
+    // one other law, so failures for separate sets can be combined.
+    for (int i = 0; i <= r->n; i++) {
+      seen |= cache[i].rules;
+    }
+    if (!(seen & ~covered)) {
+      out[r->n].cost = 0;
+      for (int i = r->n - 1; i >= 0; i--) {
+        keep_step(out, r, id, i);
+      }
+      return 0;
+    }
+  }
   int minimum = exchange_single ? 1 : 2;
   for (int i = 0; i < r->n; i++) {
     for (int j = i + minimum; j <= r->n; j++) {
@@ -1116,7 +1238,7 @@ static int shortcuts(Route *out, const Chain *r, Neighbors *cache, int id) {
       prepare_query(query + i, left + i);
     }
     for (int e = 0; e <= r->n && n; e++) {
-      if (abs(e - s) < minimum) {
+      if (abs(e - s) < minimum || (covered && !(cache[e].rules & ~covered))) {
         continue;
       }
       Route *path = s < e ? &edge[s][e] : &edge[e][s];
@@ -1124,7 +1246,7 @@ static int shortcuts(Route *out, const Chain *r, Neighbors *cache, int id) {
         continue;
       }
       for (int i = 0; i < n; i++) {
-        if (!conflicts(left + i, &cache[e].target)) {
+        if (!covered && !conflicts(left + i, &cache[e].target)) {
           const Byte *env[NVAR] = {0};
           if (unify(left[i].t.s, r->t[e].s, env)) {
             path->first = s < e ? left[i].rule : -left[i].rule;
@@ -1143,6 +1265,9 @@ static int shortcuts(Route *out, const Chain *r, Neighbors *cache, int id) {
         int start = (cache[s].offset + left[i].site) * blocks;
         for (int base = 0; base < q->n; base += 64) {
           int k = base / 64;
+          if (covered && !(q->index[k].support & ~covered)) {
+            continue;
+          }
           uint64_t mask = q->contexts ? query_mask(q->index + k, q->contexts[start + k], query + i)
                                       : query_edits(q->index + k, q->n - base, query + i);
           for (; mask; mask &= mask - 1) {
@@ -1166,10 +1291,7 @@ static int shortcuts(Route *out, const Chain *r, Neighbors *cache, int id) {
   int changed = 0;
   out[r->n].cost = 0;
   for (int i = r->n - 1; i >= 0; i--) {
-    out[i].first = shifted(r->rule[i + 1], id);
-    out[i].second = 0;
-    out[i].next = i + 1;
-    out[i].cost = 1 + out[i + 1].cost;
+    keep_step(out, r, id, i);
     for (int j = i + minimum; j <= r->n; j++) {
       Route *p = &edge[i][j];
       int cost = 1 + (p->second != 0) + out[j].cost;
@@ -1181,6 +1303,11 @@ static int shortcuts(Route *out, const Chain *r, Neighbors *cache, int id) {
         out[i].next = j;
       }
     }
+  }
+  // Exchange accepts tied edges, so an unchanged plan rules out every
+  // eligible direct and two-step shortcut, even in a skipped segment.
+  if (miss && !changed) {
+    miss->covered |= seen;
   }
   return peak_limit || exchange_rank ? changed : r->n - out[0].cost;
 }
@@ -1268,6 +1395,9 @@ static int try_candidate(Mining *m, int id) {
     return 0;
   }
   int gain = 0;
+  if (exchange_cache) {
+    exchange_cache->trial = exchange_law(proof + id);
+  }
   for (int h = id; h < old; h++) {
     gain += shortcuts(route[h], original + h, m->cache[h], id);
   }
@@ -1533,6 +1663,9 @@ static int exchange_paths(int score, int bounded) {
     term_limit = peak_rank() / (MAX * TERMS);
     exchange_single = 1;
   }
+  if (!bounded && !peak_limit) {
+    exchange_cache = calloc(1u, sizeof *exchange_cache);
+  }
   for (int pass = 0; !bounded || pass < 2; pass++) {
     exchange_rank = peak_rank();
     exchange_rows = 0;
@@ -1547,6 +1680,8 @@ static int exchange_paths(int score, int bounded) {
     score = next;
   }
   exchange_rank = 0;
+  free(exchange_cache);
+  exchange_cache = NULL;
   return score;
 }
 
