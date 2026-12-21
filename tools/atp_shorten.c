@@ -977,8 +977,9 @@ static int same_shape_law(const Term *a, const Term *b, const Term *x, const Ter
 }
 
 typedef struct {
-  Term a, b;
-  int  first, next;
+  Term     a, b;
+  int      first, next;
+  unsigned mode;
 } FailedLaw;
 
 typedef struct {
@@ -989,13 +990,20 @@ typedef struct {
   int old, low, size, shrink, screened, hits;
 } Mining;
 
+// A caller can widen the eligible spans without rebuilding the neighborhoods.
+static unsigned shortcut_mode(void) {
+  return (unsigned)term_limit << 4 | !!exact_cap << 3 | !!peak_limit << 2 |
+         !!exchange_rank << 1 | !!exchange_single;
+}
+
 // A later insertion only sees a subset of the rows already tried. Matching
 // in both directions rules out an instance that identifies two variables.
 static int failed_law(const Mining *m, const Chain *c, unsigned key, int id) {
   const Term *a = c->t, *b = c->t + c->n;
+  unsigned mode = shortcut_mode();
   for (int i = m->bucket[key]; i; i = m->failed[i - 1].next) {
     const FailedLaw *r = m->failed + i - 1;
-    if (r->first <= id &&
+    if (r->mode == mode && r->first <= id &&
         ((same_shape_law(&r->a, &r->b, a, b) && same_shape_law(a, b, &r->a, &r->b)) ||
          (same_shape_law(&r->a, &r->b, b, a) && same_shape_law(b, a, &r->a, &r->b)))) {
       return 1;
@@ -1006,7 +1014,7 @@ static int failed_law(const Mining *m, const Chain *c, unsigned key, int id) {
 
 static void remember_failure(Mining *m, const Chain *c, unsigned key, int id) {
   if (m->failures < SHAPES) {
-    m->failed[m->failures++] = (FailedLaw){c->t[0], c->t[c->n], id, m->bucket[key]};
+    m->failed[m->failures++] = (FailedLaw){c->t[0], c->t[c->n], id, m->bucket[key], shortcut_mode()};
     m->bucket[key] = m->failures;
   }
 }
