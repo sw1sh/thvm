@@ -1398,6 +1398,7 @@ static const FofPpCfg TPTP_UEQ_FOLLOW[] = {
 #include "unit_proof.c"
 #include "detachment.c"
 #include "constructor_search.c"
+#include "fixed_point.c"
 #include "equation_diagram.c"
 #include "relation_order.c"
 
@@ -3352,6 +3353,32 @@ static const char *tptp_solve(const char *text, double deadline, TptpSolveOption
   int large_in = (rlen >= 65536u || (has_inc && count >= 40)) ? 1 : 0;
   int fmb_keep = 0;
   if (!is_tff && !is_thf && options.fsr == 0 && options.sos == 0 && options.order == NULL) {
+    static const struct {
+      const char *name;
+      double max, fraction;
+      int (*prove)(FolClause **, int, double);
+    } direct[] = {
+      {"fixed-point", 0.09, 0.01, fixed_point},
+      {"horn-detachment", 1.0, 0.06, det_horn}
+    };
+    for (u32 j = 0u; j < sizeof direct / sizeof direct[0]; j++) {
+      if (is_fof && direct[j].prove == det_horn) {
+        continue;
+      }
+      double start = cli_wall_now();
+      double slice = fmin(direct[j].max, direct[j].fraction * wall);
+      int r = direct[j].prove(clauses, count, fmin(deadline, start + slice));
+      HEAP_NEXT = heap_base;
+      if (g_tptp_trace && r >= 0) {
+        fprintf(stderr, "tptp lane %-20s %7.3f..%7.3f r=%d\n", direct[j].name,
+                start - g_tptp_t0, cli_wall_now() - g_tptp_t0, r);
+      }
+      if (r > 0) {
+        strcpy(g_tptp_winner, direct[j].name);
+        embedded_free(pre);
+        return tptp_status_from_r(1);
+      }
+    }
     if (fof_one_elt_sat(clauses, count) == 1 && fof_one_elt_claim_embedded(pre)) {
       embedded_free(pre);
       return g_cli_fof_conjecture ? "CounterSatisfiable" : "Satisfiable";

@@ -335,6 +335,11 @@ portfolio in the calling process. Explicit lanes, history export, per-slice
 error logs and disabling the model or first-order search keep the
 [separate command-line invocations](casc_strategy.md#3-the-portfolio-concurrent-slices).
 
+On untyped first-order problems, the portfolio looks for
+[application laws that imply a fixed point](fixed_point.md). On
+clausal input it also tries [Horn detachment](detachment.md#ordinary-horn-clauses).
+Both searches emit proofs in the original signature.
+
 On unit-equality (UEQ) problems the portfolio checks for a conditional
 encoding of modus ponens. The [detachment search](detachment.md) constructs
 an equational proof of the target from the supplied postulates.

@@ -29,7 +29,7 @@ typedef struct {
   u64 limit;
   double end;
   FILE *fp;
-  int stop, shorten;
+  int stop, shorten, horn;
 } DetState;
 
 static int det_late(DetState *s) {
@@ -75,9 +75,14 @@ static Term det_th(DetState *s, Term x) {
   return det_unary(s, s->theorem, x);
 }
 
+#include "det_horn.c"
+
 static int det_emit(DetState *s, Term eq, int negative, int p, int q) {
   if (s->stop || (!(s->steps & 31u) && det_late(s))) {
     return 0;
+  }
+  if (s->horn) {
+    return det_horn_emit(s, eq, negative, q ? "rw" : "instantiate", p, q);
   }
   int id = unit_emit(s->fp, &s->steps, eq, negative, p, q);
   if (!id) {
@@ -91,6 +96,9 @@ static int det_release(DetState *s, Term body, int source, int fact) {
   if (!fact) {
     s->stop = 1;
     return 0;
+  }
+  if (s->horn) {
+    return det_horn_emit(s, det_eq(s, body), 0, "resolution", source, fact);
   }
   Term hit = det_guard(s, s->truth, body);
   int p = det_emit(s, det_eq(s, hit), 0, source, fact);
@@ -156,6 +164,14 @@ static int det_signature(DetState *s, FolClause **clauses) {
   s->goal = -1;
   for (int i = 0; i < s->count; i++) {
     FolLit lit = clauses[i]->lits[0];
+    int predicate = s->horn && !fol_atom_is_eq(lit.atom);
+    if (predicate) {
+      lit.atom = det_horn_row(s, clauses[i]);
+      lit.sign = clauses[i]->n_lits == 1u && lit.sign;
+      if (!lit.atom || s->stop) {
+        return 0;
+      }
+    }
     u32 left = LD_SIZE;
     if (!fmb_fde_fits(lit.atom, 0u, &left)) {
       return 0;
@@ -172,7 +188,10 @@ static int det_signature(DetState *s, FolClause **clauses) {
       s->truth = b;
       continue;
     }
-    u32 cond = fmb_conditional_axiom(clauses[i]);
+    if (predicate) {
+      continue;
+    }
+    u32 cond = s->horn ? UINT32_MAX : fmb_conditional_axiom(clauses[i]);
     if (cond != UINT32_MAX) {
       s->test = cond;
       s->cond = -i - 1;
@@ -195,7 +214,7 @@ static int det_signature(DetState *s, FolClause **clauses) {
       break;
     }
   }
-  if (!s->cond || s->goal < 0) {
+  if ((!s->horn && !s->cond) || s->goal < 0) {
     return 0;
   }
   for (int i = 0; i < s->count; i++) {
@@ -559,8 +578,69 @@ static int det_finish(DetState *s, int source, int proof) {
   if (!proof || s->stop) {
     return 0;
   }
+  if (s->horn) {
+    FolClause empty = {0};
+    return unit_clause(s->fp, &s->steps, &empty, "resolution", source, proof) > 0;
+  }
   int p = det_emit(s, det_eq(s, s->truth), 1, source, proof);
   return unit_empty(s->fp, p) && !s->stop;
+}
+
+static int det_run(FolClause **clauses, int count, double end, int goal, int ground, int horn) {
+  DetState *s = embedded_calloc(1u, sizeof *s);
+  if (!s) {
+    return 0;
+  }
+  s->count = count;
+  s->end = end;
+  s->shorten = cli_shorten_proof();
+  s->limit = gc_enabled() ? gc_from_end() : thvm_heap_cells();
+  s->goal = goal;
+  s->horn = horn;
+  if (horn) {
+    s->test = PC_LAB_IMP;
+    s->truth = det_build(s, PC_LAB_TRUE, NULL, 0u);
+  }
+  if (!ground && !det_signature(s, clauses)) {
+    embedded_free(s);
+    return -1;
+  }
+  char *out = NULL;
+  size_t len = 0u;
+  s->fp = open_memstream(&out, &len);
+  if (!s->fp) {
+    embedded_free(s);
+    return 0;
+  }
+  prov_reset_emitted();
+  fprintf(s->fp, "%% SZS output start Proof for %s\n", g_cli_probpath);
+  int proof = ground ? detachment_monadic(s, clauses) : det_prove(s, clauses);
+  int ok = det_finish(s, ground ? -goal - 1 : s->ref[s->goal], proof);
+  fprintf(s->fp, "%% SZS output end Proof for %s\n", g_cli_probpath);
+  ok = ok && !ferror(s->fp);
+  if (fclose(s->fp) != 0 || !out || !len || det_late(s)) {
+    ok = 0;
+  }
+  if (g_tptp_trace) {
+    fprintf(stderr, "%s: %u calls, %u formulas, %u deductions, %u steps, %zu bytes\n",
+            horn ? "horn-detachment" : "detachment", s->calls, s->n, s->cuts, s->steps, len);
+  }
+  prov_reset_emitted();
+  embedded_free(s);
+  if (!ok) {
+    embedded_free_stream_buffer(out);
+    return 0;
+  }
+  g_cli_prepass_proof = embedded_copy_proof(out);
+  return g_cli_prepass_proof != NULL;
+}
+
+static int det_horn(FolClause **clauses, int count, double end) {
+  if (count < 3 || count > DET_INPUT || !g_prov_on || !g_prov_cnf || g_prov_ncnf != count ||
+      !det_horn_input(clauses, count)) {
+    return -1;
+  }
+  return det_run(clauses, count, end, -1, 0, 1);
 }
 
 static int detachment(FolClause **clauses, int count, double end) {
@@ -588,45 +668,5 @@ static int detachment(FolClause **clauses, int count, double end) {
   if (!eligible || goal < 0 || (!ground && count > DET_INPUT)) {
     return -1;
   }
-  DetState *s = embedded_calloc(1u, sizeof *s);
-  if (!s) {
-    return 0;
-  }
-  s->count = count;
-  s->end = end;
-  s->shorten = cli_shorten_proof();
-  s->limit = gc_enabled() ? gc_from_end() : thvm_heap_cells();
-  s->goal = goal;
-  if (!ground && !det_signature(s, clauses)) {
-    embedded_free(s);
-    return -1;
-  }
-  char *out = NULL;
-  size_t len = 0u;
-  s->fp = open_memstream(&out, &len);
-  if (!s->fp) {
-    embedded_free(s);
-    return 0;
-  }
-  prov_reset_emitted();
-  fprintf(s->fp, "%% SZS output start Proof for %s\n", g_cli_probpath);
-  int proof = ground ? detachment_monadic(s, clauses) : det_prove(s, clauses);
-  int ok = det_finish(s, ground ? -goal - 1 : s->ref[goal], proof);
-  fprintf(s->fp, "%% SZS output end Proof for %s\n", g_cli_probpath);
-  ok = ok && !ferror(s->fp);
-  if (fclose(s->fp) != 0 || !out || !len || det_late(s)) {
-    ok = 0;
-  }
-  if (g_tptp_trace) {
-    fprintf(stderr, "detachment: %u calls, %u formulas, %u deductions, %u steps, %zu bytes\n",
-            s->calls, s->n, s->cuts, s->steps, len);
-  }
-  prov_reset_emitted();
-  embedded_free(s);
-  if (!ok) {
-    embedded_free_stream_buffer(out);
-    return 0;
-  }
-  g_cli_prepass_proof = embedded_copy_proof(out);
-  return g_cli_prepass_proof != NULL;
+  return det_run(clauses, count, end, goal, ground, 0);
 }
