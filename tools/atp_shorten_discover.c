@@ -189,7 +189,7 @@ static int middle_law(Mining *m, Chain *c, int id) {
 }
 enum { MAXLAW = 5000 };
 static Chain laws[MAXLAW];
-static int bound[MAXLAW], nlaws;
+static int bound[MAXLAW], nlaws, mined_front;
 static int shapes[SHAPES], next_shape[MAXLAW];
 static int hist[TERMS];
 
@@ -1173,7 +1173,9 @@ static void assemble(int front, int old, uint64_t usedrows, int retain) {
   proof[count++] = goal;
   check_problem();
 }
-static void develop(int deep, int prefix) {
+// Extend and combine the rows up to FRONT. Return the rows they use and
+// keep the results with their derivations in LAWS.
+static uint64_t mine_laws(int deep, int prefix) {
   int old = count;
   require(old + 1 < MAX);
   static Chain original[MAX];
@@ -1182,7 +1184,7 @@ static void develop(int deep, int prefix) {
   memset(shapes, 0, sizeof(shapes));
   memset(hist, 0, sizeof(hist));
   int front = prefix;
-  if (deep) {
+  if (deep && !prefix) {
     front = lookup("T2");
     require(front == old - 2);
   } else if (!prefix) {
@@ -1375,6 +1377,14 @@ static void develop(int deep, int prefix) {
   fprintf(stderr, "\n");
   memcpy(proof, original, sizeof(proof));
   count = old;
+  mined_front = front;
+  return use;
+}
+
+static void develop(int deep, int prefix) {
+  uint64_t use = mine_laws(deep, prefix);
+  int      old = count, front = mined_front;
+  require(!deep || front == old - 2);
   if (!deep) {
     meet_small(front, old, use);
     return;

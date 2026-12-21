@@ -1,6 +1,6 @@
 // Allow a route to bypass intermediate terms while solving for child
 // orders. An edge either equates two terms or applies one earlier rule.
-enum { SWAP_GAP = 16, SWAP_TURNS = 3 };
+enum { SWAP_GAP = 16, SWAP_TURNS = 3, ROUTE_CONFLICTS = 80000 };
 
 typedef struct {
   CdclLit take;
@@ -162,7 +162,8 @@ static int swap_follow(SwapGraph *g, const Byte *model, const Chain *before) {
   return swap_rebuild(p, model, before);
 }
 
-static int swap_routes(int score) {
+// Charge the conflicts to LEFT when the caller shares a budget.
+static int swap_routes(int score, u32 conflicts, int *left) {
   int uses, words, comm = swap_prefix(&uses, &words);
   if (!comm || !words || words > SWAP_COUNTER) {
     return score;
@@ -188,7 +189,11 @@ static int swap_routes(int score) {
       CdclLit limit[SWAP_LIMIT + 2] = {1u};
       swap_counter(p, limit, cap);
       CdclLit bound = limit[cap] ^ 1u;
-      if (p->ok && cdcl_solve(p->sat, &bound, 1u, 80000u) == 1) {
+      int found = p->ok && cdcl_solve(p->sat, &bound, 1u, conflicts) == 1;
+      if (left) {
+        *left -= (u64)*left < p->sat->conflicts ? *left : (int)p->sat->conflicts;
+      }
+      if (found) {
         static Chain before[MAX];
         int rows = count, next = score;
         copy_walk(before, proof, rows);

@@ -2460,6 +2460,7 @@ static int joint_search(int score) {
 
 #ifdef ATP_SHORTEN_DISCOVER
 #include "atp_shorten_paths.c"
+#include "atp_shorten_pivots.c"
 #endif
 
 // A zero pass limit means to stop at the first plateau.
@@ -2748,7 +2749,7 @@ static void escape_paths(int score, int bounded, int paths) {
   if (paths) {
     exchange_growth = 0;
     restart_walk();
-    swap_routes(low);
+    swap_routes(low, ROUTE_CONFLICTS, NULL);
   }
 #endif
 }
@@ -2776,6 +2777,7 @@ int main(int argc, char **argv) {
   int swaps = argc > 1 && !strcmp(argv[1], "--swaps");
   int joint = (lift || swaps) && argc == 3 && !strcmp(argv[2], "--joint");
   int paths = (swaps || escape) && argc == 3 && !strcmp(argv[2], "--paths");
+  int pivot = swaps && argc == 3 && !strcmp(argv[2], "--pivot");
   int windows = argc > 1 + swaps && !strcmp(argv[1 + swaps], "--windows");
   int derive = argc > 1 && !strcmp(argv[1], "--sheffer");
   require(!derive || (commute && argc == 2));
@@ -2785,7 +2787,7 @@ int main(int argc, char **argv) {
 #else
   require(!discovery && !boolean && !swaps && !windows && !derive && !lift && !paths);
 #endif
-  require(!automatic || argc == 2 || extend || bounded || joint || paths ||
+  require(!automatic || argc == 2 || extend || bounded || joint || paths || pivot ||
           (argc == 3 && (boolean || (swaps && windows))));
   if (argc >= 4 && !strcmp(argv[argc - 1], "--reroute")) {
     revisit = 1;
@@ -2839,7 +2841,9 @@ int main(int argc, char **argv) {
   }
   if (swaps || windows) {
     if (paths) {
-      swap_routes(score);
+      swap_routes(score, ROUTE_CONFLICTS, NULL);
+    } else if (pivot) {
+      pivot_search(score);
     } else if (joint) {
       swap_search(score, 1);
     } else if (swaps) {
