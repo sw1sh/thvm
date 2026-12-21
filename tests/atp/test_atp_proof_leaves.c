@@ -1499,12 +1499,14 @@ static int completion_slice_filter(Term a, Term b, Term fa, Term fb, Term fx, Te
   Term y = term_new_fvr(1u);
   Term xx = term_new_ctr(PC_LAB_BASE + 4u, (Term[]){x, x}, 2u);
   Term ab = term_new_ctr(PC_LAB_BASE + 4u, (Term[]){a, b}, 2u);
-  Term terms[] = {a, b, x, y, fa, fb, fx, xx, ab};
+  Term xy = term_new_ctr(PC_LAB_BASE + 4u, (Term[]){x, y}, 2u);
+  Term terms[] = {a, b, x, y, fa, fb, fx, xx, ab, xy};
   enum { N = sizeof terms / sizeof *terms };
   CliSliceStep pair[N * N];
   for (int i = 0; i < N * N; i++) {
     pair[i] = (CliSliceStep){.l = terms[i / N], .r = terms[i % N]};
     cli_slice_measure(pair + i);
+    lo_slice_sizes(pair + i);
   }
   for (int i = 0; i < N * N; i++) {
     for (int j = 0; j < N * N; j++) {
@@ -1588,6 +1590,11 @@ static void test_completion_slice(void) {
   free(g);
   check(completion_slice_filter(a, b, fa, fb, fx, x), name,
         "size filtering agrees with the native matcher in both orientations");
+  CliSliceStep high = {.l = fa, .r = term_new_fvr(WMO_VAR_CNT_CAP)};
+  cli_slice_measure(&high);
+  lo_slice_sizes(&high);
+  check(!high.ground && !high.no_shrink && !high.no_grow, name,
+        "an uncounted variable leaves both size directions open");
   FILE *outstanding = cli_slice_begin(NULL);
   if (outstanding) {
     fputs("interrupted\n", outstanding);
@@ -1872,6 +1879,61 @@ static void test_order_instance(void) {
   lo_fold_hosts(s, done, overlap, 2, s->end);
   check(t->row[under].p == host && t->live[host],
         name, "retain a specialization when the rewrite is below a source variable");
+  free(t);
+  free(s);
+  pc_sym_reset();
+}
+
+static void test_order_ancestors(void) {
+  const char *name = "order proof ancestor reuse";
+  LoState *s = calloc(1u, sizeof *s);
+  LoTrace *t = calloc(1u, sizeof *t);
+  check(s && t, name, "prepare a lattice certificate");
+  if (!s || !t) {
+    free(s);
+    free(t);
+    return;
+  }
+  PcParse scope;
+  FolLit lit[] = {{pc_parse_read("f(a) = f(b)", &scope), 0},
+                  {pc_parse_read("f(X) = X", &scope), 0},
+                  {pc_parse_read("f(b) = b", &scope), 0},
+                  {pc_parse_read("a = b", &scope), 1}};
+  FolClause c[] = {{lit, 1u}, {lit + 1, 1u}, {lit + 2, 1u}, {lit + 3, 1u}};
+  FolClause *input[] = {c, c + 1, c + 2, c + 3};
+  s->trace = t;
+  s->end = cli_wall_now() + 2.0;
+  u16 a = lo_term(s, 2u + term_ext(pc_parse_read("a", &scope)), 0u, 0u);
+  u16 b = lo_term(s, 2u + term_ext(pc_parse_read("b", &scope)), 0u, 0u);
+  u16 fb = lo_term(s, LO_UNARY + term_ext(term_ctr_at(lit[0].atom, 0u)), b, 0u);
+  int first = lo_rw(s, -1, -2, a, fb);
+  int last = lo_rw(s, first, -3, a, b);
+  int goal = lo_step(s, a, a, -4, last, 1);
+  lo_mark(t, goal);
+  u64 mark = HEAP_NEXT;
+  lo_fold_hosts(s, goal, input, 4, 0.0);
+  check(t->row[last].p == first && t->live[first], name, "skip after expiry");
+  lit[1].sign = 1u;
+  lo_fold_hosts(s, goal, input, 4, s->end);
+  check(t->row[last].p == first && t->live[first], name, "exclude a negative ancestor");
+  lit[1].sign = 0u;
+  lo_fold_hosts(s, goal, input, 4, s->end);
+  check(t->row[last].p == -1 && t->row[last].q == -2 && !t->live[first] && t->live[last],
+        name, "apply the earlier general rule on both sides and drop the intermediate rewrite");
+  check(t->row[goal].negative && t->row[goal].p == -4 && t->row[goal].q == last &&
+            t->live[goal] && HEAP_NEXT == mark,
+        name, "keep the closing row and release the temporary terms");
+  lit[0].atom = pc_parse_read("f(f(f(a))) = a", &scope);
+  lit[3].atom = pc_parse_read("f(a) = a", &scope);
+  u32 op = LO_UNARY + term_ext(term_ctr_at(lit[0].atom, 0u));
+  u16 fa = lo_term(s, op, a, 0u);
+  int nested = lo_rw(s, -1, -2, lo_term(s, op, fa, 0u), a);
+  int derived = lo_rw(s, nested, -2, fa, a);
+  int close = lo_step(s, a, a, -4, derived, 1);
+  lo_mark(t, close);
+  lo_fold_hosts(s, close, input, 4, s->end);
+  check(t->row[close].q == -2 && !t->live[nested] && !t->live[derived], name,
+        "cite the general rule when the shortened rule becomes an instance");
   free(t);
   free(s);
   pc_sym_reset();
@@ -2230,6 +2292,7 @@ int main(void) {
   test_forward_shortcuts();
   test_order_shortcuts();
   test_order_instance();
+  test_order_ancestors();
   test_completion_fold_choice();
   test_ground_index();
   test_wide_predicates();

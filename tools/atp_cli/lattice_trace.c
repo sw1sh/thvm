@@ -43,6 +43,13 @@ static u32 lo_proof_slot(const LoTrace *t, u16 x, u16 y) {
   return h;
 }
 
+static int lo_general_rule(const LoTrace *t, int q) {
+  while (q > 0 && !t->row[q].q && !t->row[q].negative) {
+    q = t->row[q].p;
+  }
+  return q;
+}
+
 static int lo_step(LoState *s, u16 a, u16 b, int p, int q, int negative) {
   if (!p || s->stop || s->steps == LO_STEPS ||
       (!(s->steps & 31u) && lo_late(s))) {
@@ -60,9 +67,7 @@ static int lo_step(LoState *s, u16 a, u16 b, int p, int q, int negative) {
   }
   // A rewrite specializes its rule at the occurrence being changed.
   // The host equation retains its own context.
-  while (q > 0 && !t->row[q].q && !t->row[q].negative) {
-    q = t->row[q].p;
-  }
+  q = lo_general_rule(t, q);
   t->row[++s->steps] = (LoInference){x, y, p, q, negative, NULL};
   return (int)s->steps;
 }
@@ -237,7 +242,8 @@ finish:
 
 typedef struct {
   Term term;
-  u32  size;
+  u16  size;
+  u8   ground;
 } LoNative;
 
 // Saved children precede their parents. Rebuild each term once for the
@@ -246,7 +252,7 @@ static void lo_native_term(const LoState *s, LoNative *v, u32 i) {
   LoTerm u = s->trace->term[i];
   if (u.op == LO_VAR) {
     if (u.a < REWRITE_MAX_VAR) {
-      v[i] = (LoNative){term_new_fvr(u.a), 1u};
+      v[i] = (LoNative){term_new_fvr(u.a), 1u, 0u};
     }
     return;
   }
@@ -260,7 +266,8 @@ static void lo_native_term(const LoState *s, LoNative *v, u32 i) {
   u32 size = 1u + (n ? v[u.a].size : 0u) + (n == 2u ? v[u.b].size : 0u);
   if (size <= 255u) {
     Term args[] = {n ? v[u.a].term : 0u, n == 2u ? v[u.b].term : 0u};
-    v[i] = (LoNative){term_new_ctr(lo_label(s, u.op), args, n), size};
+    u8 ground = (!n || v[u.a].ground) && (n != 2u || v[u.b].ground);
+    v[i] = (LoNative){term_new_ctr(lo_label(s, u.op), args, n), (u16)size, ground};
   }
 }
 
@@ -367,6 +374,96 @@ static void lo_try_host(const LoTrace *t, const LoNative *v, FolClause **clauses
   }
 }
 
+// A substitution changes a term's size by a sum of the variable
+// multiplicities times the extra symbols in the corresponding bindings.
+static void lo_slice_sizes(CliSliceStep *z) {
+  if (!z->l || pc_max_var(z->l) > WMO_VAR_CNT_CAP || pc_max_var(z->r) > WMO_VAR_CNT_CAP) {
+    return;
+  }
+  u16 a[WMO_VAR_CNT_CAP] = {0}, b[WMO_VAR_CNT_CAP] = {0};
+  wmo_var_counts(z->l, a);
+  wmo_var_counts(z->r, b);
+  z->no_shrink = z->left <= z->right;
+  z->no_grow = z->left >= z->right;
+  z->ground = 1u;
+  for (u32 j = 0u; j < WMO_VAR_CNT_CAP; j++) {
+    z->no_shrink &= a[j] <= b[j];
+    z->no_grow &= a[j] >= b[j];
+    z->ground &= !(a[j] || b[j]);
+  }
+}
+
+// Input clauses precede the proof in the completion writer's array.
+// Its zero reference denotes a missing second parent.
+static u32 lo_slice_index(int p, int count) {
+  return (u32)(p > 0 ? count + p : -p);
+}
+
+static int lo_slice_parent(u32 p, u32 count) {
+  return p > count ? (int)(p - count) : -(int)p;
+}
+
+static void lo_slice(LoTrace *t, const LoNative *v, FolClause **clauses, int count,
+                     int id, double end) {
+  if (cli_wall_now() >= end || embedded_abort_requested()) {
+    return;
+  }
+  u32 n = (u32)(count + id);
+  CliSliceStep *step = embedded_calloc(n + 1u, sizeof *step);
+  if (!step) {
+    return;
+  }
+  for (int i = 1; i <= id; i++) {
+    if (!(i & 127) && (cli_wall_now() >= end || embedded_abort_requested())) {
+      goto finish;
+    }
+    if (t->live[i] != 2u) {
+      continue;
+    }
+    const LoInference *r = t->row + i;
+    if (r->p < -count || r->q < -count) {
+      goto finish;
+    }
+    CliSliceStep *z = step + count + i;
+    z->a = lo_slice_index(r->p, count);
+    z->b = lo_slice_index(r->q, count);
+    step[z->a].users++;
+    if (z->b) {
+      step[z->b].users++;
+    }
+    if (!r->negative && !r->clause) {
+      z->kind = r->q ? CLI_SLICE_RW : CLI_SLICE_OTHER;
+      if (lo_native_pair(t, v, clauses, count, i, &z->l, &z->r)) {
+        z->left = (u8)v[r->a].size;
+        z->right = (u8)v[r->b].size;
+        z->ground = v[r->a].ground && v[r->b].ground;
+      } else {
+        z->l = 0u;
+      }
+    }
+  }
+  for (int k = 1; k <= count; k++) {
+    CliSliceStep *z = step + k;
+    if (z->users && lo_native_pair(t, v, clauses, count, -k, &z->l, &z->r)) {
+      cli_slice_measure(z);
+      lo_slice_sizes(z);
+    }
+  }
+  cli_slice_reduce_steps(step, n, end, (u32)count, embedded_abort_requested);
+  for (int i = 1; i <= id; i++) {
+    const CliSliceStep *z = step + count + i;
+    if (z->changed && !z->removed) {
+      t->row[i].p = lo_slice_parent(z->a, (u32)count);
+      t->row[i].q = lo_slice_parent(z->b, (u32)count);
+    }
+    if (t->live[i] == 2u && !z->removed) {
+      t->row[i].q = lo_general_rule(t, t->row[i].q);
+    }
+  }
+finish:
+  embedded_free(step);
+}
+
 static void lo_fold_hosts(LoState *s, int id, FolClause **clauses, int count, double end) {
   if (!clauses || cli_wall_now() >= end || embedded_abort_requested()) {
     return;
@@ -390,7 +487,7 @@ static void lo_fold_hosts(LoState *s, int id, FolClause **clauses, int count, do
   t->live[id] = 2u;
   for (int i = id; i > 0; i--) {
     if (!(i & 7) && (cli_wall_now() >= end || embedded_abort_requested())) {
-      break;
+      goto finish;
     }
     if (t->live[i] != 2u) {
       continue;
@@ -406,6 +503,7 @@ static void lo_fold_hosts(LoState *s, int id, FolClause **clauses, int count, do
       t->live[r->q] = 2u;
     }
   }
+  lo_slice(t, v, clauses, count, id, end);
 finish:
   thvm_atp_heap_reset(mark);
   embedded_free(v);
@@ -424,6 +522,7 @@ static int lo_trace(LoState *s, int id, FolClause **clauses, int count) {
     double end = now + fmin(0.003, (s->end - now - 0.002) * 0.1);
     lo_shorten(s, id, end);
     lo_fold_hosts(s, id, clauses, count, end);
+    lo_shorten(s, id, end);
   }
   s->steps = 0u;
   for (int i = 1; i <= id && !s->stop; i++) {

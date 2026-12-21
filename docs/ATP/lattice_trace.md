@@ -40,10 +40,10 @@ a rule for the changed subterm. Two differing arguments prevent descent.
 
 Both citations must already belong to the proof and precede the target.
 The backward traversal prefers cheaper parents and charges zero for a
-parent another retained step already requires. A final traversal drops
-unused rows. The search stops after 65,536 candidate visits or 3 ms,
-whichever comes first, and uses at most a tenth of the time remaining
-after reserving 2 ms for output. When no time is available the writer
+parent another retained step already requires. Each endpoint search
+visits at most 65,536 candidates. All shortening passes share a single
+deadline of 3 ms or a tenth of the time remaining after reserving 2 ms
+for output, whichever is less. When no time is available the writer
 uses the original trace.
 
 When a rewrite changes one side of a reflexive equation, the result
@@ -80,6 +80,37 @@ the [unit demodulation matcher](../../tools/atp_cli/unit_demod.c) on
 the two proposed parents and the result, then restores the heap.
 It skips negative clauses, unfolded text, conditional terms and
 equations over 256 symbols. This pass shares the same 3 ms allowance.
+
+### Reusing completion's citation search
+
+The [completion writer](../../tools/atp_cli/completion_slice.c)
+can remove a step when all its remaining uses disappear. The order
+writer gives it the live equations and their reference counts while
+the reconstructed terms are still available. For instance, suppose
+`f(a) = f(b)` becomes `a = f(b)` using `f(X) = X`, then `a = b` using
+`f(b) = b`. Trying the last rule on an earlier host cannot simplify
+the left side. The first rule, however, rewrites both sides directly
+with two different bindings of `X`. The middle row can go if nothing
+else needs it.
+
+For each result, the search follows parent references in breadth-first
+order to collect up to 19 earlier equations. Any one can supply a
+direct instance. For a rewrite, the search tries the nearest eight as
+hosts and original positive unit equations in the collected set as
+rules. These rules have equal cost for a fixed host. The first match
+is sufficient. The search makes at most two backward passes, leaving
+the negated goal and any unfolded clauses in place. If a rule becomes
+an instance, its callers can cite the general equation. A second
+endpoint search can then bypass newly exposed intermediates.
+
+The size check reuses the prover's variable counts. For each variable,
+substitution adds its number of occurrences times the number of extra
+symbols in its binding. A rule cannot shrink a term if its right side
+is at least as large as its left and has at least as many occurrences
+of every variable. The reverse bound applies when the host is ground.
+Otherwise the host substitution can add symbols. The writer checks
+both orientations and sends every surviving candidate to the native
+matcher.
 
 The recorder enforces the same step and deadline bounds as direct
 output and has space for 32,768 saved terms. If a limit is reached,

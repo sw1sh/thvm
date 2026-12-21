@@ -14,6 +14,7 @@ typedef struct {
   u32 a, b, users;
   char name[32];
   u8 negative, kind, removed, changed, dirty, retry, left, right;
+  u8 ground, no_shrink, no_grow;
 } CliSliceStep;
 
 typedef struct {
@@ -236,8 +237,16 @@ static int cli_slice_instance(Term x, Term y, u8 before, u8 after) {
 
 // A rewrite site must fit both faces of its rule. A side without
 // a site must be an instance of the source under the same substitution.
-static int cli_slice_pair(Term l, Term r, u8 from, u8 to, const CliSliceStep *src,
-                          Term x, Term y, u8 left, u8 right) {
+static int cli_slice_pair(Term l, Term r, u8 from, u8 to, u8 no_shrink, u8 no_grow,
+                          const CliSliceStep *src, Term x, Term y, u8 left, u8 right) {
+  // Instantiating the host can add symbols. Only a ground host gives
+  // the upper bound when the rule cannot grow either side.
+  if ((no_shrink && (src->left > left || src->right > right ||
+                     src->left + src->right + to > left + right + from)) ||
+      (no_grow && src->ground && (src->left < left || src->right < right ||
+                                  src->left + src->right + to < left + right + from))) {
+    return 0;
+  }
   int a = from <= src->left && to <= left && term_tag(src->l) == TAG_CTR;
   int b = from <= src->right && to <= right && term_tag(src->r) == TAG_CTR;
   return (a || b) && (a || cli_slice_instance(src->l, x, src->left, left)) &&
@@ -245,29 +254,38 @@ static int cli_slice_pair(Term l, Term r, u8 from, u8 to, const CliSliceStep *sr
          pc_demod_pair(l, r, src->l, src->r, x, y);
 }
 
-static int cli_slice_direction(Term l, Term r, u8 from, u8 to,
+static int cli_slice_direction(Term l, Term r, u8 from, u8 to, u8 no_shrink, u8 no_grow,
                                const CliSliceStep *src, const CliSliceStep *dst) {
   return term_tag(l) == TAG_CTR &&
-         (cli_slice_pair(l, r, from, to, src, dst->l, dst->r, dst->left, dst->right) ||
-          cli_slice_pair(l, r, from, to, src, dst->r, dst->l, dst->right, dst->left));
+         (cli_slice_pair(l, r, from, to, no_shrink, no_grow, src,
+                         dst->l, dst->r, dst->left, dst->right) ||
+          cli_slice_pair(l, r, from, to, no_shrink, no_grow, src,
+                         dst->r, dst->l, dst->right, dst->left));
 }
 
 static int cli_slice_rewrite(const CliSliceStep *rule, const CliSliceStep *src,
                              const CliSliceStep *dst) {
-  return cli_slice_direction(rule->l, rule->r, rule->left, rule->right, src, dst) ||
-         cli_slice_direction(rule->r, rule->l, rule->right, rule->left, src, dst);
+  return cli_slice_direction(rule->l, rule->r, rule->left, rule->right,
+                             rule->no_shrink, rule->no_grow, src, dst) ||
+         cli_slice_direction(rule->r, rule->l, rule->right, rule->left,
+                             rule->no_grow, rule->no_shrink, src, dst);
 }
 
-static void cli_slice_shorten(CliSliceStep *v, u32 i, double end) {
+static void cli_slice_shorten(CliSliceStep *v, u32 i, double end, u32 inputs,
+                              int (*abort_requested)(void)) {
   CliSliceStep *r = v + i;
-  if (!r->l || !cli_slice_gain(v, r, 0u, 0u)) {
+  int upper = r->l ? cli_slice_gain(v, r, 0u, 0u) : 0;
+  if (!upper) {
     return;
   }
-  enum { LIMIT = 16 };
+  // Order traces look farther back for axioms and instantiations.
+  // Restrict the more expensive two-parent search to nearby hosts.
+  enum { LIMIT = 20 };
+  u32 limit = inputs ? LIMIT : 16u;
   u32 id[LIMIT] = {i}, n = 1u;
-  for (u32 j = 0u; j < n && n < LIMIT; j++) {
+  for (u32 j = 0u; j < n && n < limit; j++) {
     const CliSliceStep *s = v + id[j];
-    for (u32 side = 0u; side < 2u && n < LIMIT; side++) {
+    for (u32 side = 0u; side < 2u && n < limit; side++) {
       u32 x = side ? s->b : s->a;
       if (!x) {
         continue;
@@ -281,6 +299,13 @@ static void cli_slice_shorten(CliSliceStep *v, u32 i, double end) {
       }
     }
   }
+  u32 rules[LIMIT], count = 0u;
+  for (u32 h = n; h-- > 1u;) {
+    u32 y = id[h];
+    if ((!inputs || y <= inputs) && v[y].l && !v[y].negative) {
+      rules[count++] = y;
+    }
+  }
   int gain = 0;
   u32 best = 0u, rule = 0u;
   for (u32 k = n; k-- > 1u;) {
@@ -289,42 +314,57 @@ static void cli_slice_shorten(CliSliceStep *v, u32 i, double end) {
     if (!a->l || a->negative != r->negative) {
       continue;
     }
-    if (cli_wall_now() >= end || cli_emit_late()) {
+    if (cli_wall_now() >= end || abort_requested()) {
       return;
     }
     int g = cli_slice_gain(v, r, x, 0u);
-    if (!r->negative && g > gain && cli_pair_instance(a->l, a->r, r->l, r->r)) {
+    if (!r->negative && g > gain &&
+        ((cli_slice_instance(a->l, r->l, a->left, r->left) &&
+          cli_slice_instance(a->r, r->r, a->right, r->right)) ||
+         (cli_slice_instance(a->l, r->r, a->left, r->right) &&
+          cli_slice_instance(a->r, r->l, a->right, r->left))) &&
+        cli_pair_instance(a->l, a->r, r->l, r->r)) {
       gain = g;
       best = x;
       rule = 0u;
+      if (gain == upper) {
+        break;
+      }
     }
-    for (u32 h = n; h-- > 1u;) {
-      u32 y = id[h];
-      const CliSliceStep *b = v + y;
-      if (!b->l || b->negative || x == y) {
+    if (inputs && k > 8u) {
+      continue;
+    }
+    for (u32 h = 0u; h < count; h++) {
+      u32 y = rules[h];
+      if (x == y) {
         continue;
       }
       g = cli_slice_gain(v, r, x, y);
-      if (g > gain && cli_slice_rewrite(b, a, r)) {
+      if (g > gain && cli_slice_rewrite(v + y, a, r)) {
         gain = g;
         best = x;
         rule = y;
       }
+      // All input rules have the same cost for a fixed host.
+      if (inputs && g <= gain) {
+        break;
+      }
     }
   }
-  if (best && cli_wall_now() < end && !cli_emit_late()) {
+  if (best && cli_wall_now() < end && !abort_requested()) {
     cli_slice_replace(v, r, best, rule);
     r->kind = rule ? CLI_SLICE_RW : CLI_SLICE_OTHER;
   }
 }
 
-// A shorter derivation changes what its descendants can reach in 15
-// ancestors. Releasing a reference can also make a shared row removable.
+// A shorter derivation changes the ancestors its descendants can reach.
+// Releasing a reference can also make a shared row removable.
 // Propagate both changes forwards before the next backwards scan.
-static void cli_slice_reduce(CliSlice *g, double end) {
-  CliSliceStep *v = g->step;
-  for (u32 pass = 0u; pass < 8u; pass++) {
-    for (u32 i = 1u; i <= g->n; i++) {
+static void cli_slice_reduce_steps(CliSliceStep *v, u32 n, double end, u32 inputs,
+                                   int (*abort_requested)(void)) {
+  u32 passes = inputs ? 2u : 8u;
+  for (u32 pass = 0u; pass < passes; pass++) {
+    for (u32 i = 1u; i <= n; i++) {
       CliSliceStep *r = v + i;
       if (!pass && !r->users && r->kind != CLI_SLICE_CLOSE) {
         r->kind = CLI_SLICE_KEEP;
@@ -333,7 +373,7 @@ static void cli_slice_reduce(CliSlice *g, double end) {
       r->dirty = 0u;
     }
     int changed = 0;
-    for (u32 i = g->n; i; i--) {
+    for (u32 i = n; i; i--) {
       CliSliceStep *r = v + i;
       if (!r->kind || r->removed || (pass && r->kind == CLI_SLICE_CLOSE)) {
         continue;
@@ -343,11 +383,11 @@ static void cli_slice_reduce(CliSlice *g, double end) {
       if (!r->users && r->kind != CLI_SLICE_CLOSE) {
         cli_slice_replace(v, r, 0u, 0u);
         r->removed = 1u;
-      } else if (r->retry && cli_wall_now() < end && !cli_emit_late()) {
+      } else if (r->retry && cli_wall_now() < end && !abort_requested()) {
         if (r->kind == CLI_SLICE_CLOSE) {
           cli_slice_close(v, i, end);
         } else {
-          cli_slice_shorten(v, i, end);
+          cli_slice_shorten(v, i, end, inputs, abort_requested);
         }
       }
       if (a != r->a || b != r->b) {
@@ -361,10 +401,14 @@ static void cli_slice_reduce(CliSlice *g, double end) {
         }
       }
     }
-    if (!changed || cli_wall_now() >= end || cli_emit_late()) {
+    if (!changed || cli_wall_now() >= end || abort_requested()) {
       break;
     }
   }
+}
+
+static void cli_slice_reduce(CliSlice *g, double end) {
+  cli_slice_reduce_steps(g->step, g->n, end, 0u, cli_emit_late);
 }
 
 static void cli_slice_write(FILE *dest, CliSlice *g, double end) {
