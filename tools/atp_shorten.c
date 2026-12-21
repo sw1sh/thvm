@@ -1075,7 +1075,7 @@ static int shifted(int r, int id) {
   return abs(r) < id ? r : r + (r > 0 ? 1 : -1);
 }
 
-static int exchange_rank, exchange_rows, exchange_single;
+static int exchange_rank, exchange_rows, exchange_single, exchange_growth;
 
 // Reuse each candidate's matches across all segments of the chain.
 // A second rewrite may precede the new lemma or follow it.
@@ -1495,6 +1495,9 @@ static int mine_ordered(int score, int shrink, int equal_first) {
               continue;
             }
 #endif
+            if (exchange_rank && exchange_growth && abs(c.t[0].n - c.t[2].n) > exchange_growth) {
+              continue;
+            }
             proof[id] = c;
             if (try_candidate(&m, id)) {
               goto done;
@@ -2562,13 +2565,18 @@ static void restart_walk(void) {
   term_limit = CAP;
 }
 
-static void escape_paths(int score, int bounded) {
+static void escape_paths(int score, int bounded, int paths) {
   static Chain chosen[MAX];
   static PeakRecord small;
   int low = score, rank = peak_rank(), size = area(), rows = count;
   memcpy(chosen, proof, sizeof(proof));
-  // The bounded pass runs just the first lemma walk and its cleanup.
-  for (int stage = bounded ? 2 : 0; stage < (bounded ? 4 : 8); stage++) {
+  // The path search keeps subproofs intact but restricts new overlaps
+  // during exchange to the size difference of the starting axiom.
+  if (paths) {
+    exchange_growth = abs(proof[1].t[0].n - proof[1].t[proof[1].n].n);
+  }
+  int stop = bounded || paths ? 4 : 8;
+  for (int stage = bounded ? 2 : 0; stage < stop; stage++) {
     restart_walk();
     switch (stage) {
       case 0:
@@ -2609,6 +2617,13 @@ static void escape_paths(int score, int bounded) {
   }
   count = rows;
   memcpy(proof, chosen, sizeof(proof));
+#ifdef ATP_SHORTEN_DISCOVER
+  if (paths) {
+    exchange_growth = 0;
+    restart_walk();
+    swap_routes(low);
+  }
+#endif
 }
 
 int main(int argc, char **argv) {
@@ -2633,7 +2648,7 @@ int main(int argc, char **argv) {
   int lift = argc > 1 && !strcmp(argv[1], "--lift");
   int swaps = argc > 1 && !strcmp(argv[1], "--swaps");
   int swap_joint = swaps && argc == 3 && !strcmp(argv[2], "--joint");
-  int paths = swaps && argc == 3 && !strcmp(argv[2], "--paths");
+  int paths = (swaps || escape) && argc == 3 && !strcmp(argv[2], "--paths");
   int windows = argc > 1 + swaps && !strcmp(argv[1 + swaps], "--windows");
   int derive = argc > 1 && !strcmp(argv[1], "--sheffer");
   require(!derive || (commute && argc == 2));
@@ -2641,7 +2656,7 @@ int main(int argc, char **argv) {
   automatic |= discovery || boolean || swaps || windows || derive || lift;
   lower |= boolean;
 #else
-  require(!discovery && !boolean && !swaps && !windows && !derive && !lift);
+  require(!discovery && !boolean && !swaps && !windows && !derive && !lift && !paths);
 #endif
   require(!automatic || argc == 2 || extend || bounded || swap_joint || paths ||
           (argc == 3 && (boolean || (swaps && windows))));
@@ -2671,7 +2686,7 @@ int main(int argc, char **argv) {
   require(!limit || score <= limit);
   if (exchange || refine || escape) {
     if (escape) {
-      escape_paths(score, bounded);
+      escape_paths(score, bounded, paths);
     } else if (refine) {
       refine_paths(score, prefer_peak);
     } else {
@@ -2810,7 +2825,7 @@ int main(int argc, char **argv) {
   if (discovery) {
     low = prefer_discovery(low);
     if (extend) {
-      escape_paths(low, 0);
+      escape_paths(low, 0, 0);
     }
   }
 #endif
