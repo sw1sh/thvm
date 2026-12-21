@@ -106,8 +106,12 @@ close only their own branches.
   eligible literal), equality resolution, factoring and equality
   factoring. Binary resolution visits each pair of active and given
   clauses once and checks both clauses' eligible literals for complementary
-  pairs. Superposition visits both source and target assignments. Ordered
-  superposition checks the instantiated source and target sides after
+  pairs. Superposition visits both source and target assignments. The
+  position walker polls the deadline even when no root matches. It keeps
+  separate positions for repeated subterms and renames just the selected
+  subterm for unification. Only a successful match needs the rest of the
+  target atom. Ground targets need no renaming. Ordered superposition
+  checks the instantiated source and target sides after
   unification. Superposition from a variable side X fires only when X
   occurs in no other literal of its clause except as a whole side of an
   equation (`cnf_paramod_dirs`, Vampire's `checkSuperpositionFromVariable`):

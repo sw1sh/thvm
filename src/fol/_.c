@@ -278,11 +278,10 @@ typedef struct {
   u8          into_eq;
 } FolOrd;
 
-fn FolClause *fol_paramodulate_ordered(const FolClause *eq_clause, u32 eq_idx,
-                                       u8 swap,
-                                       const FolClause *target, u32 target_idx,
-                                       const u32 *path, u32 path_len,
-                                       const FolOrd *ord) {
+static FolClause *fol_paramodulate_site(const FolClause *eq_clause, u32 eq_idx, u8 swap,
+                                        const FolClause *target, u32 target_idx,
+                                        const u32 *path, u32 path_len, const FolOrd *ord,
+                                        Term sub, u8 ground) {
   if (eq_clause == NULL || target == NULL) return NULL;
   if (eq_idx >= eq_clause->n_lits) return NULL;
   if (target_idx >= target->n_lits) return NULL;
@@ -302,14 +301,21 @@ fn FolClause *fol_paramodulate_ordered(const FolClause *eq_clause, u32 eq_idx,
   // domain collapse X = c in SWB031+2), gated by the ordering check below.
   if (path_len == 0u) return NULL;
 
+  // A failed pivot does not need the rest of the target atom.
   Term target_atom = target->lits[target_idx].atom;
-  Term target_atom_renamed = thvm_rename_vars(target_atom, FOL_RENAME_OFFSET);
-  Term u = cp_subterm_at(target_atom_renamed, path, path_len);
-  if (u == 0) return NULL;
-  if (term_tag(u) == TAG_FVR) return NULL;   // no paramod into vars
-
+  if (!sub) {
+    sub = cp_subterm_at(target_atom, path, path_len);
+  }
+  if (!sub || term_tag(sub) == TAG_FVR) {
+    return NULL;
+  }
+  u32 offset = ground ? 0u : FOL_RENAME_OFFSET;
+  Term u = thvm_rename_vars(sub, offset);
   FolSubst subst = {{0}};
-  if (!fol_unify(s, u, &subst)) return NULL;
+  if (!fol_unify(s, u, &subst)) {
+    return NULL;
+  }
+  Term target_atom_renamed = thvm_rename_vars(target_atom, offset);
 
   if (ord != NULL) {
     Term ss = fol_unify_apply(s, &subst);
@@ -353,7 +359,7 @@ fn FolClause *fol_paramodulate_ordered(const FolClause *eq_clause, u32 eq_idx,
     if (k == target_idx) {
       ak = new_atom;
     } else {
-      Term raw = thvm_rename_vars(target->lits[k].atom, FOL_RENAME_OFFSET);
+      Term raw = thvm_rename_vars(target->lits[k].atom, offset);
       ak = fol_unify_apply(raw, &subst);
     }
     r->lits[idx].atom = ak;
@@ -361,6 +367,15 @@ fn FolClause *fol_paramodulate_ordered(const FolClause *eq_clause, u32 eq_idx,
     idx++;
   }
   return r;
+}
+
+fn FolClause *fol_paramodulate_ordered(const FolClause *eq_clause, u32 eq_idx,
+                                       u8 swap,
+                                       const FolClause *target, u32 target_idx,
+                                       const u32 *path, u32 path_len,
+                                       const FolOrd *ord) {
+  return fol_paramodulate_site(eq_clause, eq_idx, swap, target, target_idx,
+                               path, path_len, ord, 0, 0u);
 }
 
 fn FolClause *fol_paramodulate(const FolClause *eq_clause, u32 eq_idx,

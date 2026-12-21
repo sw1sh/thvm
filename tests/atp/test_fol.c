@@ -2231,6 +2231,22 @@ static void test_proxy_indexes(void) {
   }
 }
 
+static void test_paramod_deadline(void) {
+  TEST_BEGIN("fol/paramod-deadline-inside-position-scan");
+  CnfState *s = cnf_init(32);
+  Term eq = pred2(FOL_LAB_EQ, k(L_a), k(L_b));
+  Term body = pred1(P_Q, pred1(L_f, k(L_d)));
+  CHECK_EQ(cnf_add_clause(s, ar_clause(1u, &eq, (u8[]){0u})), 0);
+  CHECK_EQ(cnf_add_clause(s, ar_clause(1u, &body, (u8[]){0u})), 1);
+  g_cnf_wall_deadline_us = 1u;
+  g_cnf_late_tick = 255u;
+  cnf_gen_paramod(s, 0u, 1u);
+  CHECK(s->status == ATP_ABORTED && g_cnf_late);
+  CHECK_EQ(s->n, 2u);
+  cnf_set_wall_deadline(0.0);
+  cnf_free(s);
+}
+
 static void test_bdem_deadline(void) {
   TEST_BEGIN("fol/bdem-deadline-inside-partner-scan");
   Term target = pred1(P_Q, pred1(L_f, k(L_a)));
@@ -3112,6 +3128,33 @@ int main(void) {
     fol_clause_free(result);
     fol_clause_free(eqc);
     fol_clause_free(tgt);
+  }
+
+  TEST_BEGIN("fol/paramod-reject-before-copying-unrelated-context");
+  {
+    Term left = pred1(L_f, k(L_a));
+    Term side = pred1(L_f, k(L_b));
+    Term rest = v(0);
+    for (u32 j = 0u; j < 12u; j++) {
+      rest = pred2(L_f, rest, rest);
+    }
+    FolLit rule = {pred2(FOL_LAB_EQ, left, k(L_b)), 0u};
+    FolLit body = {pred2(P_R, side, rest), 0u};
+    FolClause eq = {&rule, 1u}, target = {&body, 1u};
+    u32 path[] = {0u};
+    u64 mark = HEAP_NEXT;
+    FolClause *out = fol_paramodulate(&eq, 0u, 0u, &target, 0u, path, 1u);
+    CHECK(out == NULL);
+    CHECK_EQ(HEAP_NEXT, mark);
+    fol_clause_free(out);
+
+    // The target variable is shared with the context, but distinct
+    // from the same-numbered variable on the source's right side.
+    rule.atom = pred2(FOL_LAB_EQ, left, v(0));
+    body.atom = pred2(P_R, pred1(L_f, v(0)), v(0));
+    out = fol_paramodulate(&eq, 0u, 0u, &target, 0u, path, 1u);
+    CHECK(out && out->n_lits == 1u && kbo_eq(out->lits[0].atom, pred2(P_R, v(0), k(L_a))));
+    fol_clause_free(out);
   }
 
   TEST_BEGIN("fol/paramod-swapped-orientation");
@@ -5656,6 +5699,7 @@ int main(void) {
   test_discount_forward();
   test_vgen_indexed_subterms();
   test_proxy_indexes();
+  test_paramod_deadline();
   test_bdem_deadline();
   test_discount_bdem();
 

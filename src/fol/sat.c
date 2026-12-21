@@ -9440,30 +9440,6 @@ static void cnf_seed_equality_resolution(CnfState *s, u32 id) {
   }
 }
 
-// Recursive position walker: invokes `cb` at every non-variable
-// position inside `atom`, passing the current path.  Caps depth at
-// CP_MAX_DEPTH (the existing cp/_.c walker's bound -- positions
-// stored on the CP are tagged with a u8 array of length CP_MAX_DEPTH,
-// reusing the same convention here keeps the depth budget consistent).
-typedef void (*CnfPosCb)(const u32 *p, u32 p_len, Term sub, void *ctx);
-
-static void cnf_walk_positions(Term t, u32 *path, u32 depth,
-                               CnfPosCb cb, void *ctx) {
-  if (term_tag(t) != TAG_CTR) return;
-  cb(path, depth, t, ctx);
-  if (depth >= CP_MAX_DEPTH) {
-    if (term_ctr_n(t) > 0u) {
-      fol_lost(FOL_LOST_DEPTH);   // positions below are never paramodulated into
-    }
-    return;
-  }
-  u32 n = term_ctr_n(t);
-  for (u32 i = 0; i < n; i++) {
-    path[depth] = i;
-    cnf_walk_positions(term_ctr_at(t, i), path, depth + 1u, cb, ctx);
-  }
-}
-
 // Paramodulation visitor context: emits a CP for each visited
 // position of `target_atom`.  allow_fwd / allow_rev carry the
 // ordering gate on the equation's orientation (s->t / t->s).
@@ -9551,31 +9527,51 @@ static u8 cnf_paramod_root_ok(Term side, Term sub) {
   return (term_ext(side) == term_ext(sub)) ? 1u : 0u;
 }
 
-static void cnf_paramod_at_pos(const u32 *p, u32 p_len, Term sub, void *raw) {
-  CnfParamodCtx *ctx = (CnfParamodCtx *)raw;
-  if (ctx->s->status != ATP_RUNNING) return;
-  // Both orientations (s->t, t->s) are needed for refutation
-  // completeness UNLESS the ordering already orients the equation --
-  // then only the larger-side-to-smaller rewrite fires (ordered
-  // paramodulation; the reverse instance can never be maximal).
-  if (ctx->allow_fwd && cnf_paramod_root_ok(ctx->es, sub)) {
+static void cnf_paramod_at_pos(const u32 *p, u32 p_len, Term sub, CnfParamodCtx *ctx) {
+  u8 ground = ctx->s->cnvars[ctx->target_id] == 0u;
+  for (u8 swap = 0u; swap < 2u; swap++) {
+    if (swap ? !ctx->allow_rev || !cnf_paramod_root_ok(ctx->et, sub)
+             : !ctx->allow_fwd || !cnf_paramod_root_ok(ctx->es, sub)) {
+      continue;
+    }
     u32 n0 = ctx->s->n;
     u64 mark = HEAP_NEXT, gc_snap = gc_count(), kbo_snap = cnf_kbo_call_count();
-    FolClause *r0 = fol_paramodulate_ordered(ctx->eq_clause, ctx->eq_idx, /*swap*/ 0,
-                                             ctx->target, ctx->target_idx,
-                                             p, p_len, ctx->ord);
-    cnf_consider(ctx->s, r0, FOL_INF_PARAMOD, ctx->eq_id, ctx->target_id);
+    FolClause *r = fol_paramodulate_site(ctx->eq_clause, ctx->eq_idx, swap,
+                                       ctx->target, ctx->target_idx,
+                                       p, p_len, ctx->ord, sub, ground);
+    cnf_consider(ctx->s, r, FOL_INF_PARAMOD, ctx->eq_id, ctx->target_id);
     cnf_reclaim_consider(ctx->s, n0, mark, gc_snap, kbo_snap);
-    if (ctx->s->status != ATP_RUNNING) return;
+    if (ctx->s->status != ATP_RUNNING) {
+      return;
+    }
   }
-  if (ctx->allow_rev && cnf_paramod_root_ok(ctx->et, sub)) {
-    u32 n0 = ctx->s->n;
-    u64 mark = HEAP_NEXT, gc_snap = gc_count(), kbo_snap = cnf_kbo_call_count();
-    FolClause *r1 = fol_paramodulate_ordered(ctx->eq_clause, ctx->eq_idx, /*swap*/ 1,
-                                             ctx->target, ctx->target_idx,
-                                             p, p_len, ctx->ord);
-    cnf_consider(ctx->s, r1, FOL_INF_PARAMOD, ctx->eq_id, ctx->target_id);
-    cnf_reclaim_consider(ctx->s, n0, mark, gc_snap, kbo_snap);
+}
+
+// Equal subterms at different positions can produce different clauses.
+static void cnf_walk_positions(Term t, u32 *path, u32 depth, CnfParamodCtx *ctx) {
+  if (ctx->s->status != ATP_RUNNING || term_tag(t) != TAG_CTR) {
+    return;
+  }
+  if (cnf_late_tick()) {
+    ctx->s->status = ATP_ABORTED;
+    return;
+  }
+  if (depth) {
+    cnf_paramod_at_pos(path, depth, t, ctx);
+  }
+  if (ctx->s->status != ATP_RUNNING) {
+    return;
+  }
+  u32 n = term_ctr_n(t);
+  if (depth >= CP_MAX_DEPTH) {
+    if (n) {
+      fol_lost(FOL_LOST_DEPTH);
+    }
+    return;
+  }
+  for (u32 i = 0u; i < n && ctx->s->status == ATP_RUNNING; i++) {
+    path[depth] = i;
+    cnf_walk_positions(term_ctr_at(t, i), path, depth + 1u, ctx);
   }
 }
 
@@ -9628,13 +9624,12 @@ static void cnf_gen_paramod(CnfState *s, u32 eq_id, u32 target_id) {
         for (u32 k = 0; k < 2u; k++) {
           if ((k == 0u && tc == KBO_LT) || (k == 1u && tc == KBO_GT)) continue;
           path[0] = k;
-          cnf_walk_positions(term_ctr_at(ta, k), path, 1u,
-                             cnf_paramod_at_pos, &ctx);
+          cnf_walk_positions(term_ctr_at(ta, k), path, 1u, &ctx);
           if (s->status != ATP_RUNNING) return;
         }
         continue;
       }
-      cnf_walk_positions(ta, path, 0u, cnf_paramod_at_pos, &ctx);
+      cnf_walk_positions(ta, path, 0u, &ctx);
       if (s->status != ATP_RUNNING) return;
     }
   }
