@@ -5860,3 +5860,103 @@ VerificationTest[
     {ProofObject, True, True, True, True},
     TestID -> "ATPShorten/native-group-proof-and-corrupt-critical-pair"
 ]
+
+VerificationTest[
+    Module[{input, proof, replay, cases},
+        input = StringRiffle[{
+            "cnf(erase,axiom,f(X)=X).",
+            "cnf(pair,axiom,p(f(X),f(Y))=q(X,Y)).",
+            "cnf(goal,negated_conjecture,p(a,b)!=q(a,b))."
+        }, "\n"];
+        proof = StringRiffle[{
+            "cnf(t1, axiom, f(X) = X, file('./input', erase)).",
+            "cnf(t2, axiom, p(f(X),f(Y)) = q(X,Y), file('./input', pair)).",
+            "cnf(t3, plain, p(X,Y) = q(X,Y), inference(rw, [status(thm)], [t2, t1])).",
+            "cnf(t4, plain, q(a,b) = p(a,b), inference(instantiate, [status(thm)], [t3])).",
+            "cnf(goal_0, negated_conjecture, p(a,b) != q(a,b), file('./input', goal)).",
+            "cnf(contradiction_0, plain, $false, inference(resolution, [status(thm)], [goal_0, t4]))."
+        }, "\n"];
+        replay[text_] := Catch[
+            WolframInstitute`THVMLink`ATP`Private`shortReplay["", text,
+                WolframInstitute`THVMLink`ATP`Private`shortInput[input]],
+            WolframInstitute`THVMLink`ATP`Private`shortFail
+        ];
+        cases = {
+            proof,
+            StringReplace[proof, "p(X,Y) = q(X,Y)" -> "p(X,Y) = q(X,X)"],
+            StringReplace[proof, "q(a,b) = p(a,b)" -> "q(a,b) = p(b,a)"],
+            StringReplace[proof, "[t3]" -> "[t3, t1]"],
+            StringReplace[proof, "[goal_0, t4]" -> "[goal_0, t1]"],
+            StringReplace[proof, "[goal_0, t4]" -> "[goal_0, missing]"]
+        };
+        (AssociationQ[replay[#]]&) /@ cases
+    ],
+    {True, False, False, False, False, False},
+    TestID -> "ATPShorten/replay-disjoint-substitution-and-direct-resolution"
+]
+
+VerificationTest[
+    Module[{replay, rule, goal, step, close},
+        rule = "cnf(t1, axiom, f(X) = X, file('./input', r)).";
+        goal = "cnf(goal_0, negated_conjecture, f(g(a)) != g(f(a)), file('./input', goal)).";
+        step = "cnf(g0_4, plain, g(a) != g(a), inference(rw, [status(thm)], [goal_0, t1])).";
+        close = "cnf(contradiction_0, plain, $false, inference(trivial_inequality_removal, [status(thm)], [g0_4])).";
+        replay[steps_] := AssociationQ[Catch[
+            WolframInstitute`THVMLink`ATP`Private`shortReplay["", StringRiffle[Join[{rule, goal}, steps], "\n"],
+                WolframInstitute`THVMLink`ATP`Private`shortInput["cnf(r,axiom,f(X)=X)." <> "\ncnf(goal,negated_conjecture,f(g(a))!=g(f(a)))."]],
+            WolframInstitute`THVMLink`ATP`Private`shortFail
+        ]];
+        {
+            replay[{step, close}],
+            replay[{StringReplace[step, "g(a) != g(a)" -> "g(b) != g(b)"], close}],
+            replay[{"cnf(contradiction_0, plain, $false, inference(resolution, [status(thm)], [goal_0, t1]))."}]
+        }
+    ],
+    {True, False, False},
+    TestID -> "ATPShorten/replay-simultaneous-goal-rewrite"
+]
+
+VerificationTest[
+    Module[{check, term, pair},
+        term = WolframInstitute`THVMLink`ATP`Private`shortTerm;
+        pair[text_] := term /@ StringSplit[text, "="];
+        check[host_, result_] := WolframInstitute`THVMLink`ATP`Private`shortParallelQ[
+            pair[host], pair["f(X)=X"], pair[result]];
+        {
+            check["p(f(X),f(Y))=q(X,Y)", "p(a,b)=q(a,b)"],
+            check["p(f(X),f(Y))=q(X,Y)", "q(a,b)=p(a,b)"],
+            check["p(f(X),f(X))=q(Y)", "p(a,b)=q(c)"],
+            check["p(f(X),f(Y))=q(X,Y)", "p(a,b)=q(b,a)"],
+            check["p(f(f(a)),f(b))=c", "p(a,b)=c"],
+            check["p(f(a),b)=c", "p(a,f(b))=c"],
+            check["p(X,Y)=q(X,Y)", "p(a,b)=q(a,b)"]
+        }
+    ],
+    {True, True, False, False, False, False, False},
+    TestID -> "ATPShorten/parallel-sites-share-host-substitution"
+]
+
+VerificationTest[
+    Module[{check, input, proof},
+        input = "cnf(r,axiom,f(X)=X).\ncnf(goal,negated_conjecture,f(f(a))!=a).";
+        proof = StringRiffle[{
+            "cnf(t1, axiom, f(X) = X, file('./input', r)).",
+            "cnf(goal_0, negated_conjecture, f(f(a)) != a, file('./input', goal)).",
+            "cnf(g0_2, plain, f(a) != a, inference(rw, [status(thm)], [goal_0, t1])).",
+            "cnf(contradiction_0, plain, $false, inference(resolution, [status(thm)], [g0_2, t1]))."
+        }, "\n"];
+        check[text_] := Catch[
+            WolframInstitute`THVMLink`ATP`Private`shortReplay["", text,
+                WolframInstitute`THVMLink`ATP`Private`shortInput[input]],
+            WolframInstitute`THVMLink`ATP`Private`shortFail
+        ];
+        {
+            First[check[proof]["Score"]],
+            FailureQ[check[StringReplace[proof, "[g0_2, t1]" -> "[goal_0, t1]"]]],
+            FailureQ[check[StringReplace[proof, "[g0_2, t1]" -> "[g0_2, g0_2]"]]],
+            FailureQ[check[StringReplace[proof, "resolution" -> "other"]]]
+        }
+    ],
+    {2, True, True, True},
+    TestID -> "ATPShorten/count-direct-resolution-once-and-reject-other-closures"
+]

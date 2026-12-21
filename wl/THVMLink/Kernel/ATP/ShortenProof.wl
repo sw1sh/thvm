@@ -1293,13 +1293,13 @@ shortTrace[text_] := Module[{lines, index, start, goal, mid, stop, pair, rows, c
             If[ ! StringContainsQ[lines[[i]], ", file("], shortFail["UnsupportedAxiomSource"]];
             name = First[parsed];
             If[KeyExistsQ[ids, name], shortFail["DuplicateInference"]];
-            ids[name] = True;
-            axioms[name] = pair[i, "="];
+            ids[name] = pair[i, "="];
+            axioms[name] = ids[name];
             AppendTo[leaves, lines[[i]]];
             Return[Nothing]
         ];
         parsed = StringCases[lines[[i]], RegularExpression[
-            "^cnf\\((\\w+), plain, .+, inference\\((cp|rw|orient), \\[status\\(thm\\)\\], \\[([\\w, ]+)\\]\\)\\)\\.$"] ->
+            "^cnf\\((\\w+), plain, .+, inference\\((cp|rw|orient|instantiate), \\[status\\(thm\\)\\], \\[([\\w, ]+)\\]\\)\\)\\.$"] ->
             {"$1", "$2", "$3"}];
         If[ Length[parsed] =!= 1, shortFail["UnsupportedInference"]];
         {name, kind, refs} = First[parsed];
@@ -1308,18 +1308,31 @@ shortTrace[text_] := Module[{lines, index, start, goal, mid, stop, pair, rows, c
         If[ KeyExistsQ[ids, name], shortFail["DuplicateInference"]];
         If[ negative,
             If[ kind =!= "rw" || Length[refs] =!= 2 || First[refs] =!= prev ||
-                ! TrueQ[ids[Last[refs]]], shortFail["InvalidGoalChain"]];
+                ! ListQ[ids[Last[refs]]], shortFail["InvalidGoalChain"]];
             prev = name;
             ids[name] = False;
             {eq, Last[refs]},
-            If[ ! AllTrue[refs, TrueQ[ids[#]]&], shortFail["InvalidParents"]];
-            ids[name] = True;
+            If[ ! AllTrue[refs, ListQ[ids[#]]&], shortFail["InvalidParents"]];
+            ids[name] = eq;
             {name, eq, kind, refs}
         ]
     ];
     rows = Table[row[i, False], {i, start, mid - 1}];
     chain = Table[row[i, True], {i, goal + 1, stop - 1}];
-    If[ lines[[stop]] =!= shortEnd[prev], shortFail["InvalidContradiction"]];
+    If[ lines[[stop]] =!= shortEnd[prev], Module[{refs, rule, last},
+        refs = StringCases[lines[[stop]], RegularExpression["\\[(\\w+), (\\w+)\\]\\)\\)\\.$"] -> {"$1", "$2"}];
+        If[ ! MatchQ[refs, {{prev, _String}}] ||
+            lines[[stop]] =!= shortInference["contradiction_0", "$false", "resolution", First[refs]],
+            shortFail["InvalidContradiction"]
+        ];
+        rule = refs[[1, 2]];
+        last = If[chain === {}, target, chain[[-1, 1]]];
+        If[ ! ListQ[ids[rule]] || ! shortInstanceQ[ids[rule], last],
+            shortFail["InvalidContradiction"]
+        ];
+        (* Count the last use of the equation once, as in a root rewrite. *)
+        AppendTo[chain, {{Last[last], Last[last]}, rule}]
+    ]];
     <|"Prefix" -> Join[Take[lines, start - 1], leaves], "Middle" -> lines[[mid ;; goal]],
         "Tail" -> Drop[lines, stop], "Axioms" -> axioms, "Goal" -> target, "Rows" -> rows, "Chain" -> chain,
         "Score" -> {Length[chain] + Count[rows, {_, _, Except["orient"], _}],
@@ -3786,6 +3799,47 @@ shortProofTree[pair_, tag_] := proofCheckMark[
     Replace[pair, shortNode[f_, args___] :> proofCheckNode[f, {args}], {0, Infinity}],
     shortVars[pair], ToString[tag]]
 
+shortInstanceQ[parent_, result_] :=
+    ReplaceList[result, shortPairRules[<|1 -> parent|>], 1] =!= {}
+
+(* A demodulation can use a separate instance of the same directed equality
+   at several disjoint sites. All sites and unchanged branches must agree
+   on one substitution for the source clause. *)
+shortParallelQ[host_, law_, result_] := Module[{
+    source = shortProofTree[host, 1], rule = shortProofTree[law, 2],
+    goal = shortProofTree[result, 0], try
+},
+    try[{from_, to_}, target_] := Module[{walk, match, pairs = {}, changed = False},
+        If[ ! MatchQ[from, _proofCheckNode], Return[False]];
+        match[p_, t_] := proofCheckUnifier[p, t, MatchQ[#, proofCheckVariable["2", _]]&];
+        walk[x_, y_] := Module[{left, right},
+            If[ MatchQ[x, _proofCheckVariable],
+                AppendTo[pairs, {x, y}];
+                Return[True]
+            ];
+            If[ First[x] === First[from],
+                left = match[from, x];
+                If[ AssociationQ[left],
+                    right = match[to, y];
+                    If[ AssociationQ[right],
+                        changed = True;
+                        Do[AppendTo[pairs, {left[v], right[v]}], {v, Intersection[Keys[left], Keys[right]]}];
+                        Return[True]
+                    ]
+                ]
+            ];
+            MatchQ[y, _proofCheckNode] && First[x] === First[y] &&
+                Length[Last[x]] === Length[Last[y]] && And @@ MapThread[walk, {Last[x], Last[y]}]
+        ];
+        If[ ! And @@ MapThread[walk, {source, target}] || ! changed, Return[False]];
+        pairs === {} || AssociationQ[proofCheckUnifier[
+            proofCheckNode[0, pairs[[All, 1]]], proofCheckNode[0, pairs[[All, 2]]],
+            MatchQ[#, proofCheckVariable["1", _]]&
+        ]]
+    ];
+    AnyTrue[Tuples[{{rule, Reverse[rule]}, {goal, Reverse[goal]}}], try @@ #&]
+]
+
 (* Standardize the two parents apart. Only parent variables may bind.
    One substitution must justify both the overlap and the resulting equation. *)
 shortOverlapQ[parents_, conclusion_] := Module[{a, b, goal, check},
@@ -3837,7 +3891,8 @@ shortReplay[path_, text_, input_:None] := Module[{trace, prefix, leaves, files, 
         If[ ! TrueQ[Switch[row[[3]],
             "orient", Length[parents] === 1 && shortKey[First[parents]] === shortKey[pair],
             "rw", If[Length[parents] === 1, shortKey[First[parents]] === shortKey[pair],
-                Length[parents] === 2 && shortOverlapQ[parents, pair]],
+                Length[parents] === 2 && (shortOverlapQ[parents, pair] || shortParallelQ[First[parents], Last[parents], pair])],
+            "instantiate", Length[parents] === 1 && shortInstanceQ[First[parents], pair],
             "cp", Length[parents] === 2 && shortOverlapQ[parents, pair],
             _, False]], invalid[]];
         checked[First[row]] = pair,
@@ -3850,7 +3905,9 @@ shortReplay[path_, text_, input_:None] := Module[{trace, prefix, leaves, files, 
     Do[
         pair = First[edge];
         rule = checked[Last[edge]];
-        If[shortVars[pair] =!= {} || ! TrueQ[step[pair] || step[Reverse[pair]]], invalid[]];
+        If[ shortVars[pair] =!= {} || ! TrueQ[step[pair] || step[Reverse[pair]] || shortParallelQ[prev, rule, pair]],
+            invalid[]
+        ];
         prev = pair,
         {edge, trace["Chain"]}
     ];
