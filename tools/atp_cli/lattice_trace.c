@@ -123,6 +123,13 @@ static u32 lo_price(const LoTrace *t, const LoShort *w, int id) {
   return id <= 0 || t->live[id] == 2u ? 0u : w->cost[id];
 }
 
+static int lo_changed_child(LoTerm a, LoTerm b) {
+  if (a.op != b.op || !lo_arity(a.op) || (a.a != b.a && a.b != b.b)) {
+    return -1;
+  }
+  return a.a == b.a;
+}
+
 // Only one position may differ. Saved term ids include the argument order
 // and variable identity, so an unchanged sibling needs no substitution.
 static void lo_short_rule(LoTrace *t, const LoShort *w, int i, int host, u16 x, u16 y,
@@ -142,11 +149,12 @@ static void lo_short_rule(LoTrace *t, const LoShort *w, int i, int host, u16 x, 
       }
     }
     LoTerm a = t->term[x], b = t->term[y];
-    if (a.op != b.op || !lo_arity(a.op) || (a.a != b.a && a.b != b.b)) {
+    int side = lo_changed_child(a, b);
+    if (side < 0) {
       return;
     }
-    x = a.a == b.a ? a.b : a.a;
-    y = a.a == b.a ? b.b : b.a;
+    x = side ? a.b : a.a;
+    y = side ? b.b : b.a;
   }
 }
 
@@ -279,6 +287,51 @@ static int lo_native_pair(const LoTrace *t, const LoNative *v, FolClause **claus
   return *a && *b;
 }
 
+static int lo_match_pair(Term a, Term b, Term x, Term y) {
+  RewriteSubst sub = {{0}};
+  return thvm_match(a, x, &sub) && thvm_match(b, y, &sub);
+}
+
+// An explicit host instance witnesses the overlap substitution. Walk
+// the single changed branch while the general host has a nonvariable
+// position. The rule has a separate substitution shared by its faces.
+static int lo_overlap(const LoTrace *t, const LoNative *v, LoInference host, LoInference dst,
+                      Term a, Term b, Term l, Term h) {
+  if (!v[host.a].term || !v[host.b].term || v[host.a].size + v[host.b].size > 255u ||
+      pc_max_var(a) > REWRITE_MAX_VAR / 2 || pc_max_var(b) > REWRITE_MAX_VAR / 2 ||
+      pc_max_var(l) > REWRITE_MAX_VAR / 2 || pc_max_var(h) > REWRITE_MAX_VAR / 2) {
+    return 0;
+  }
+  for (int k = 0; k < 2; k++) {
+    u16 changed = k ? host.a : host.b, fixed = k ? host.b : host.a;
+    if (fixed != dst.a && fixed != dst.b) {
+      continue;
+    }
+    for (int flip = 0; flip < 2; flip++) {
+      Term p = flip ? b : a;
+      if (!lo_match_pair(p, flip ? a : b, v[changed].term, v[fixed].term)) {
+        continue;
+      }
+      u16 x = changed, y = fixed == dst.a ? dst.b : dst.a;
+      while (x != y && term_tag(p) == TAG_CTR) {
+        if ((term_tag(l) == TAG_CTR && lo_match_pair(l, h, v[x].term, v[y].term)) ||
+            (term_tag(h) == TAG_CTR && lo_match_pair(h, l, v[x].term, v[y].term))) {
+          return 1;
+        }
+        LoTerm u = t->term[x], w = t->term[y];
+        int side = lo_changed_child(u, w);
+        if (side < 0) {
+          break;
+        }
+        p = term_ctr_at(p, (u32)side);
+        x = side ? u.b : u.a;
+        y = side ? w.b : w.a;
+      }
+    }
+  }
+  return 0;
+}
+
 // The final rule may discard an argument changed by an earlier rewrite.
 // Keep the rule and try it directly on the host's earlier versions. A
 // successful match also accounts for any intervening instantiations.
@@ -297,8 +350,18 @@ static void lo_try_host(const LoTrace *t, const LoNative *v, FolClause **clauses
     }
     p = host.p;
     Term a, b;
-    if (lo_native_pair(t, v, clauses, count, p, &a, &b) &&
-        pc_demod_eq(l, h, a, b, x, y)) {
+    if (!lo_native_pair(t, v, clauses, count, p, &a, &b)) {
+      continue;
+    }
+    if (pc_demod_eq(l, h, a, b, x, y)) {
+      r->p = p;
+    } else if (!j && !host.q && pc_demod_eq(a, b, l, h, x, y)) {
+      // The more general host can match the rule even when the rule
+      // cannot match the host until after instantiation.
+      r->p = r->q;
+      r->q = p;
+      return;
+    } else if (!j && !host.q && lo_overlap(t, v, host, *r, a, b, l, h)) {
       r->p = p;
     }
   }

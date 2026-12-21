@@ -57,6 +57,17 @@ writer can prove `f(a,a) = a` directly. It can omit `f(g(a),a) = a`
 because one substitution for `X` works across both sides. A target
 such as `f(a,a) = b` fails that test.
 
+When the rule only matches after instantiation, the writer first
+tries exchanging the roles of the two equations. It can also use
+the recorded instance to justify a superposition directly. For
+example, `f(g(X),X) = X` and `g(a) = b` give `f(b,a) = a`. The
+instance `f(g(a),a) = a` supplies the substitution for the first
+parent. The rule has a separate substitution shared by its two
+faces. The writer follows the one changed branch and checks both
+faces at a position occupied by a function or constant in the
+general equation. It stops at variables. This keeps the explicit
+instance when the rewrite lies inside a substituted variable.
+
 The same matcher tries the final rule on up to four earlier versions
 of its first parent, following the original citations. For example,
 `f(X,Y) = Y` can turn `f(g(a),a) = b` into `a = b` in one step even

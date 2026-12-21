@@ -1531,6 +1531,42 @@ static void test_order_instance(void) {
   check(t->row[last].p == -1 && t->row[last].q == -3 && !t->live[first] &&
             t->live[last] && t->live[end] && HEAP_NEXT == mark,
         name, "skip a rewrite inside an argument the next rule discards");
+  FolLit specific = {pc_parse_read("f(g(X),Y) = X", &scope), 0};
+  FolClause source = {&specific, 1u};
+  FolClause *swapped[] = {pair + 1, &source};
+  u16 gb = lo_term(s, LO_UNARY + g, b, 0u);
+  int instance = lo_step(s, lo_term(s, 0u, gb, a), a, -1, 0, 0);
+  int target = lo_rw(s, instance, -2, b, a);
+  int close = lo_step(s, b, b, -3, target, 1);
+  lo_mark(t, close);
+  mark = HEAP_NEXT;
+  lo_fold_hosts(s, close, swapped, 2, s->end);
+  check(t->row[target].p == -2 && t->row[target].q == -1 &&
+            !t->live[instance] && t->live[target] && t->live[close] && HEAP_NEXT == mark,
+        name, "rewrite the other parent when a specific pattern cannot match the general host");
+  FolLit ground = {pc_parse_read("g(a) = b", &scope), 0};
+  FolClause site = {&ground, 1u};
+  FolClause *overlap[] = {c, &site};
+  int under = lo_rw(s, host, -2, lo_term(s, 0u, b, a), a);
+  int done = lo_step(s, a, a, -3, under, 1);
+  lo_mark(t, done);
+  mark = HEAP_NEXT;
+  lo_fold_hosts(s, done, overlap, 2, s->end);
+  check(t->row[under].p == -1 && t->row[under].q == -2 && !t->live[host] &&
+            t->live[under] && t->live[done] && HEAP_NEXT == mark,
+        name, "use the known instance to overlap a ground rule at a nonvariable site");
+  t->row[under].p = host;
+  t->row[under].b = lo_save(s, b);
+  lo_mark(t, done);
+  lo_fold_hosts(s, done, overlap, 2, s->end);
+  check(t->row[under].p == host && t->live[host],
+        name, "an overlap cannot change the other side of the instance");
+  t->row[under].b = lo_save(s, a);
+  overlap[0] = pair + 1;
+  lo_mark(t, done);
+  lo_fold_hosts(s, done, overlap, 2, s->end);
+  check(t->row[under].p == host && t->live[host],
+        name, "retain a specialization when the rewrite is below a source variable");
   free(t);
   free(s);
   pc_sym_reset();
