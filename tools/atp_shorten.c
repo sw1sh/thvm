@@ -215,8 +215,30 @@ static void check_goal(const char *name, const char *lhs, const char *rhs) {
   require(same(&a, proof[i].t) && same(&b, proof[i].t + proof[i].n));
 }
 
+static int wolfram, commute;
+
+static void select_problem(const char *arg) {
+  wolfram = !strcmp(arg, "--problem=wolfram") ||
+            !strcmp(arg, "--problem=wolfram-commutativity");
+  commute = !strcmp(arg, "--problem=wolfram-commutativity") ||
+            !strcmp(arg, "--problem=alternate-commutativity");
+  require(wolfram || commute || !strcmp(arg, "--problem=alternate"));
+}
+
+static void check_axiom(void) {
+  if (wolfram) {
+    check_goal("A", "(((ab)c)(a((ac)a)))", "c");
+  } else {
+    check_goal("A", "((a((ba)a))(b(ca)))", "b");
+  }
+}
+
 static void check_problem(void) {
-  check_goal("A", "((a((ba)a))(b(ca)))", "b");
+  check_axiom();
+  if (commute) {
+    check_goal("TC", "(ab)", "(ba)");
+    return;
+  }
   check_goal("T1", "((aa)(aa))", "a");
   check_goal("T2", "(a(b(bb)))", "(aa)");
   check_goal("T3", "(((aa)b)((cc)b))", "((b(ac))(b(ac)))");
@@ -492,6 +514,9 @@ static int move(int id, int start, int len, int expand, uint64_t hidden, int lig
 }
 
 static void shuffle(void) {
+  if (count < 4) {
+    return;
+  }
   for (int k = 0; k < count * 4; k++) {
     int i = 2 + draw() % (count - 3);
     Chain *a = proof + i, *b = a + 1;
@@ -517,9 +542,8 @@ static void shuffle(void) {
 }
 
 // Expose both boundaries of a citation to local moves.
-static int expand_use(Chain *c, int j) {
+static int expand_chain(Chain *c, int j, const Chain *r) {
   int rule = c->rule[j];
-  Chain *r = proof + abs(rule);
   Term *a = c->t + j - 1, *b = a + 1;
   if (c->n + r->n - 1 > INLINE_STEPS) {
     return 0;
@@ -542,7 +566,8 @@ static int expand_use(Chain *c, int j) {
         if (k == r->n) {
           break;
         }
-        Term *u = copy.t + j + k - 1, *p = r->t + (rule > 0 ? k : r->n - k);
+        Term *u = copy.t + j + k - 1;
+        const Term *p = r->t + (rule > 0 ? k : r->n - k);
         memcpy(u->s, a->s, i);
         int n = i;
         for (int l = 0; l < p->n; l++) {
@@ -572,6 +597,10 @@ static int expand_use(Chain *c, int j) {
     }
   }
   return 0;
+}
+
+static int expand_use(Chain *c, int j) {
+  return expand_chain(c, j, proof + abs(c->rule[j]));
 }
 
 static int compact(int inline_all) {
@@ -1291,9 +1320,9 @@ static const char *read_term(const char *s, Term *t, char vars[26][16], int *n) 
   if (!s || t->n >= CAP) {
     return NULL;
   }
-  if (*s == 'f' && s[1] == '(') {
+  if ((*s == 'f' && s[1] == '(') || !strncmp(s, "nand(", 5)) {
     t->s[t->n++] = 0;
-    s = read_term(s + 2, t, vars, n);
+    s = read_term(s + (*s == 'f' ? 2 : 5), t, vars, n);
     if (!s || *s != ',') {
       return NULL;
     }
@@ -1650,7 +1679,9 @@ static int combine(const char *path, int low, int targets) {
           import_chain(r);
         }
       }
-      if (count == MAX || !lookup("T1") || !lookup("T2") || !lookup("T3")) { continue; }
+      if (count == MAX || (commute ? !lookup("TC") : !lookup("T1") || !lookup("T2") || !lookup("T3"))) {
+        continue;
+      }
       if (same_merge(merged, rows)) {
         skipped++;
         continue;
@@ -2159,6 +2190,11 @@ static void escape_paths(int score) {
 }
 
 int main(int argc, char **argv) {
+  if (argc > 1 && !strncmp(argv[1], "--problem=", 10)) {
+    select_problem(argv[1]);
+    argv++;
+    argc--;
+  }
   int targets = argc == 4 && !strcmp(argv[1], "--combine") && !strcmp(argv[3], "--targets");
   if (targets) { argc--; }
   int escape = argc > 1 && !strcmp(argv[1], "--escape");
@@ -2168,6 +2204,7 @@ int main(int argc, char **argv) {
   int refine = prefer_peak || (argc > 1 && !strcmp(argv[1], "--refine"));
   int automatic = lower || exchange || refine || escape || (argc > 1 && !strcmp(argv[1], "--auto"));
   int discovery = argc > 1 && (!strcmp(argv[1], "--discover") || !strcmp(argv[1], "--discover-seed"));
+  require(!commute || (!discovery && !targets));
   int extend = argc == 3 && !strcmp(argv[1], "--discover") && !strcmp(argv[2], "--escape");
   int boolean = argc > 1 && !strcmp(argv[1], "--boolean");
   int windows = argc > 1 && !strcmp(argv[1], "--windows");
@@ -2340,7 +2377,7 @@ int main(int argc, char **argv) {
       }
     }
   }
-  fprintf(stderr, "rewrites %d area %d peak %d lemmas %d\n", rewrites, area(), peak, count - 5);
+  fprintf(stderr, "rewrites %d area %d peak %d lemmas %d\n", rewrites, area(), peak, count - (commute ? 3 : 5));
   check_problem();
   emit();
   return 0;
