@@ -1539,6 +1539,25 @@ static void test_completion_slice(void) {
         name, "count a self-overlap once and avoid introducing a new rewrite");
   v[1].users++;
   check(!cli_slice_gain(v, v + 4, 2u, 0u), name, "another citation keeps the self-overlap alive");
+  // Row six sees both citations to row three. Replacing the fifth
+  // row releases the fourth and makes the sixth worth trying again.
+  CliSlice *g = calloc(1u, sizeof *g);
+  if (g) {
+    g->n = 6u;
+    g->step[1] = (CliSliceStep){.l = fx, .r = x, .users = 3u};
+    g->step[2] = (CliSliceStep){.l = fa, .r = fb, .users = 1u};
+    g->step[3] = (CliSliceStep){.l = a, .r = fb, .a = 1u, .b = 2u, .users = 2u, .kind = CLI_SLICE_OTHER};
+    g->step[4] = (CliSliceStep){.l = fb, .r = a, .a = 3u, .users = 1u, .kind = CLI_SLICE_OTHER};
+    g->step[5] = (CliSliceStep){.l = b, .r = a, .a = 4u, .b = 1u, .users = 1u, .kind = CLI_SLICE_RW};
+    g->step[6] = (CliSliceStep){.l = a, .r = b, .a = 3u, .b = 1u, .users = 1u, .kind = CLI_SLICE_RW};
+    cli_slice_reduce(g, cli_wall_now() + 2.0);
+  }
+  check(g && g->step[4].removed && g->step[5].a == 2u && g->step[5].b == 1u,
+        name, "the first visit releases a shared intermediate");
+  check(g && g->step[3].removed && g->step[6].a == 2u && g->step[6].b == 1u &&
+            g->step[2].users == 2u && g->step[1].users == 2u && mark == HEAP_NEXT,
+        name, "revisit a citation made unique by an earlier change");
+  free(g);
   FILE *outstanding = cli_slice_begin(NULL);
   if (outstanding) {
     fputs("interrupted\n", outstanding);

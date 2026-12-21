@@ -13,7 +13,7 @@ typedef struct {
   const char *line, *tail, *end;
   u32 a, b, users;
   char name[32];
-  u8 negative, kind, removed, changed;
+  u8 negative, kind, removed, changed, dirty, retry;
 } CliSliceStep;
 
 typedef struct {
@@ -277,32 +277,55 @@ static void cli_slice_shorten(CliSliceStep *v, u32 i, double end) {
   }
   if (best && cli_wall_now() < end && !cli_emit_late()) {
     cli_slice_replace(v, r, best, rule);
+    r->kind = rule ? CLI_SLICE_RW : CLI_SLICE_OTHER;
   }
 }
 
-// Traverse in reverse file order. A deleted record releases its own
-// parents even if the remaining search time has just expired.
+// A shorter derivation changes what its descendants can reach in 15
+// ancestors. Releasing a reference can also make a shared row removable.
+// Propagate both changes forwards before the next backwards scan.
 static void cli_slice_reduce(CliSlice *g, double end) {
   CliSliceStep *v = g->step;
-  for (u32 i = 1u; i <= g->n; i++) {
-    if (!v[i].users && v[i].kind != CLI_SLICE_CLOSE) {
-      v[i].kind = CLI_SLICE_KEEP;
-    }
-  }
-  for (u32 i = g->n; i; i--) {
-    CliSliceStep *r = v + i;
-    if (!r->kind) {
-      continue;
-    }
-    if (!r->users && r->kind != CLI_SLICE_CLOSE) {
-      cli_slice_replace(v, r, 0u, 0u);
-      r->removed = 1u;
-    } else if (cli_wall_now() < end && !cli_emit_late()) {
-      if (r->kind == CLI_SLICE_CLOSE) {
-        cli_slice_close(v, i, end);
-      } else {
-        cli_slice_shorten(v, i, end);
+  for (u32 pass = 0u; pass < 8u; pass++) {
+    for (u32 i = 1u; i <= g->n; i++) {
+      CliSliceStep *r = v + i;
+      if (!pass && !r->users && r->kind != CLI_SLICE_CLOSE) {
+        r->kind = CLI_SLICE_KEEP;
       }
+      r->retry = !pass || r->dirty || v[r->a].retry || v[r->b].retry;
+      r->dirty = 0u;
+    }
+    int changed = 0;
+    for (u32 i = g->n; i; i--) {
+      CliSliceStep *r = v + i;
+      if (!r->kind || r->removed || (pass && r->kind == CLI_SLICE_CLOSE)) {
+        continue;
+      }
+      u32 a = r->a, b = r->b;
+      // Finish releasing dead rows even when the shared budget expires.
+      if (!r->users && r->kind != CLI_SLICE_CLOSE) {
+        cli_slice_replace(v, r, 0u, 0u);
+        r->removed = 1u;
+      } else if (r->retry && cli_wall_now() < end && !cli_emit_late()) {
+        if (r->kind == CLI_SLICE_CLOSE) {
+          cli_slice_close(v, i, end);
+        } else {
+          cli_slice_shorten(v, i, end);
+        }
+      }
+      if (a != r->a || b != r->b) {
+        changed = 1;
+        r->dirty = 1u;
+        if (v[a].kind && v[a].users <= 2u) {
+          v[a].dirty = 1u;
+        }
+        if (v[b].kind && v[b].users <= 2u) {
+          v[b].dirty = 1u;
+        }
+      }
+    }
+    if (!changed || cli_wall_now() >= end || cli_emit_late()) {
+      break;
     }
   }
 }
