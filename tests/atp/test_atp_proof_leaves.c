@@ -1144,6 +1144,56 @@ static void test_structural_skolemization(void) {
         "the conclusion's universal prefix may come in any order");
 }
 
+static void test_split_conflict(void) {
+  const char *name = "THF cited split conflict";
+  enum { NAMES = 40 };
+  char proof[8192];
+  int offset = snprintf(proof, sizeof proof, "cnf(a0,plain,s0).\n");
+  for (int i = 1; i < NAMES; i++) {
+    offset += snprintf(proof + offset, sizeof proof - (size_t)offset,
+                       "cnf(a%d,plain,(~s%d | s%d)).\n", i, i - 1, i);
+  }
+  snprintf(proof + offset, sizeof proof - (size_t)offset,
+           "cnf(a%d,plain,~s%d).\n", NAMES, NAMES - 1);
+  pc_parse_all(proof);
+  pc_index_steps();
+  pc_sym_index_build();
+  pc_thf_reset_avatar();
+  PcThfSplitNames splits = {.size = pc_nsyms, .count = NAMES};
+  splits.owner = calloc((size_t)splits.size + 1u, sizeof *splits.owner);
+  int parents[NAMES + 1];
+  PcStep close = {.par = parents, .n_parents = NAMES + 1};
+  int ok = pc_nstep == NAMES + 1 && splits.owner != NULL;
+  for (int i = 0; ok && i <= NAMES; i++) {
+    parents[i] = i;
+    strcpy(pc_steps[i].rule_name, "avatar_split_clause");
+    if (i < NAMES) {
+      char symbol[16];
+      snprintf(symbol, sizeof symbol, "s%d", i);
+      int ix = pc_ix_of(pc_lookup(symbol));
+      ok = ix >= 0 && ix < splits.size;
+      if (ok) {
+        splits.owner[ix] = i + 1;
+        pc_thf_avatar_scope.avatar[i] = 1u;
+      }
+    }
+  }
+  check(ok && pc_thf_final_conflict(&splits, &close), name, "close a long implication chain");
+  if (ok) {
+    close.n_parents--;
+    check(!pc_thf_final_conflict(&splits, &close), name, "ignore the uncited negative unit");
+    close.n_parents++;
+    pc_thf_avatar_scope.avatar[7] = 0u;
+    check(!pc_thf_final_conflict(&splits, &close), name, "refuse an unauthenticated split");
+    pc_thf_avatar_scope.avatar[7] = 1u;
+    strcpy(pc_steps[7].rule_name, "resolution");
+    check(!pc_thf_final_conflict(&splits, &close), name, "require an eligible source clause");
+  }
+  free(splits.owner);
+  pc_thf_reset_avatar();
+  pc_parse_all("");
+}
+
 static void test_definition_reparse(void) {
   const char *name = "definition replay across parses";
   // Identical record counts, parent indices and allocated step table.
@@ -1968,6 +2018,7 @@ int main(void) {
   test_structural_skolemization();
   test_structural_cnf();
   test_definition_reparse();
+  test_split_conflict();
   test_completion_writer();
   test_completion_citations();
   test_forward_shortcuts();

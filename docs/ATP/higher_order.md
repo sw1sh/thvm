@@ -88,8 +88,17 @@ replace the same instance across the target clause
 (`Inferences/Superposition.cpp:378-413`), and a binary inference may
 cite one clause twice: superposition of a clause into itself renames the
 two copies apart. The checker verifies the final
-Boolean conflict on the cited AVATAR clauses. A negated split name
-can also yield the complement of its checked ground definition. No
+Boolean conflict on the cited AVATAR clauses. For ordinary higher-order
+inputs, the checker enumerates assignments to at most 12 split names.
+Larger conflicts with up to 128 cited clauses and 128 names use bounded
+conflict-driven clause learning. Only authenticated split names occur
+in that Boolean problem. A satisfiable or unfinished search leaves the
+certificate unverified.
+
+A negated split name can also yield the complement of its checked ground
+definition. In a first-order encoding, a final resolution after such a
+split must cite two complementary, unifiable units with no outstanding
+split assumptions. Every preceding step still needs replay. No
 saturation run discharges a missing step. Unsupported encodings and
 inferences return `Unknown`. The checker allows a positive conjecture
 only as the source of its checked negation.

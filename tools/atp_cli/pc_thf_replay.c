@@ -225,8 +225,9 @@ static int pc_thf_final_conflict(const PcThfSplitNames *splits, const PcStep *st
   PcSplitMask negative[MAX_CLOSING_CLAUSES] = {0};
   u32 n = 0u;
   const PcThfAvatarScope *scope = &pc_thf_avatar_scope;
+  int ordinary = !scope->erased_tff && !scope->lifted;
   int limit = scope->erased_tff ? PC_ERASED_CLOSE_LIMIT :
-              scope->tagged_bool ? MAX_CLOSING_CLAUSES : 32;
+              (ordinary || scope->tagged_bool) ? MAX_CLOSING_CLAUSES : 32;
   if (step->n_parents < 1 || step->n_parents > limit) {
     return 0;
   }
@@ -268,12 +269,11 @@ static int pc_thf_final_conflict(const PcThfSplitNames *splits, const PcStep *st
     }
   }
   if (n > EXHAUSTIVE_NAMES) {
-    if (scope->tagged_bool || pc_thf_guarded_leading(scope)) {
+    if (ordinary || scope->tagged_bool || pc_thf_guarded_leading(scope)) {
       return pc_avatar_cdcl_conflict(splits, step);
     }
     int remaining = 4096;
-    if ((!scope->erased_tff && !scope->lifted) ||
-        !pc_erased_conflict(positive, negative, step->n_parents, 0u, 0u, &remaining)) {
+    if (!pc_erased_conflict(positive, negative, step->n_parents, 0u, 0u, &remaining)) {
       return 0;
     }
     pc_thf_trace("PCDBG %s Boolean search nodes=%d\n", pc_avatar_profile(), 4096 - remaining);
@@ -559,6 +559,12 @@ static int pc_native_avatar_step(int i, const PcThfSplitNames *splits, const cha
           !pc_clause_lits(parent->formula, lits, &n) || n != 1) {
         return 0;
       }
+      if (splits->count != 0) {
+        PcGuardSplit clause = {0};
+        if (!pc_thf_clause(splits, parent, &clause) || clause.ng != 0 || clause.nl != 1) {
+          return 0;
+        }
+      }
       units[j] = lits[0];
     }
     return pc_clause_res(units, 1, units + 1, 1, NULL, 0) == PC_VALID;
@@ -635,8 +641,8 @@ static int pc_thf_replay_indexed(PcThfSplitNames *splits) {
       return 0;
     }
   }
-  int units = (pc_thf_avatar_scope.erased_tff || pc_thf_avatar_scope.first_order) &&
-              splits->count == 0 &&
+  int units = (pc_thf_avatar_scope.first_order ||
+               (pc_thf_avatar_scope.erased_tff && splits->count == 0)) &&
               strcmp(root->rule_name, "resolution") == 0;
   if (!pc_is_false(root->formula) ||
       (!direct && !units && strcmp(root->rule_name, "avatar_sat_refutation") != 0)) {
