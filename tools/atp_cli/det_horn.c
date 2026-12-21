@@ -46,6 +46,25 @@ static int det_horn_input(FolClause **clauses, int n) {
   return goals == 1 && rules > 0;
 }
 
+// A nested binary/unary argument can be implication in expanded
+// form. det_compile checks the exact inference and all four laws.
+static void det_horn_connectives(DetState *s, const FolClause *c) {
+  if (c->n_lits != 3u || s->join) {
+    return;
+  }
+  for (u32 j = 0u; j < 3u; j++) {
+    Term atom = c->lits[j].atom;
+    if (c->lits[j].sign && det_arity(atom, 1u)) {
+      Term t = term_ctr_at(atom, 0u);
+      if (det_arity(t, 2u) && det_arity(term_ctr_at(t, 0u), 1u)) {
+        s->join = term_ext(t);
+        s->neg = term_ext(term_ctr_at(t, 0u));
+        return;
+      }
+    }
+  }
+}
+
 static Term det_horn_row(DetState *s, const FolClause *c) {
   if (c->n_lits == 1u) {
     return det_eq(s, c->lits[0].atom);

@@ -76,6 +76,7 @@ static Term det_th(DetState *s, Term x) {
 }
 
 #include "det_horn.c"
+#include "det_premises.c"
 
 static int det_emit(DetState *s, Term eq, int negative, int p, int q) {
   if (s->stop || (!(s->steps & 31u) && det_late(s))) {
@@ -120,7 +121,7 @@ static int det_expand(DetState *s, int row, int negative) {
       return 0;
     }
     s->row[row] = a;
-    s->ref[row] = det_emit(s, a, negative, s->ref[row], -r);
+    s->ref[row] = det_emit(s, a, negative, s->ref[row], s->ref[r - 1]);
   }
   return 0;
 }
@@ -166,6 +167,7 @@ static int det_signature(DetState *s, FolClause **clauses) {
     FolLit lit = clauses[i]->lits[0];
     int predicate = s->horn && !fol_atom_is_eq(lit.atom);
     if (predicate) {
+      det_horn_connectives(s, clauses[i]);
       lit.atom = det_horn_row(s, clauses[i]);
       lit.sign = clauses[i]->n_lits == 1u && lit.sign;
       if (!lit.atom || s->stop) {
@@ -242,7 +244,7 @@ static int det_signature(DetState *s, FolClause **clauses) {
 
 static int det_prepare(DetState *s, FolClause **clauses) {
   for (int i = 0; i < s->count; i++) {
-    if (!unit_original(clauses[i], i)) {
+    if (s->ref[i] < 0 && !unit_original(clauses[i], -s->ref[i] - 1)) {
       return 0;
     }
     Term a = term_ctr_at(s->row[i], 0u);
@@ -586,7 +588,8 @@ static int det_finish(DetState *s, int source, int proof) {
   return unit_empty(s->fp, p) && !s->stop;
 }
 
-static int det_run(FolClause **clauses, int count, double end, int goal, int ground, int horn) {
+static int det_run(FolClause **clauses, int count, double end, int goal, int ground, int horn,
+                   const DetPremises *premises) {
   DetState *s = embedded_calloc(1u, sizeof *s);
   if (!s) {
     return 0;
@@ -614,7 +617,10 @@ static int det_run(FolClause **clauses, int count, double end, int goal, int gro
   }
   prov_reset_emitted();
   fprintf(s->fp, "%% SZS output start Proof for %s\n", g_cli_probpath);
-  int proof = ground ? detachment_monadic(s, clauses) : det_prove(s, clauses);
+  int proof = 0;
+  if (!premises || det_resolve_guards(s, premises)) {
+    proof = ground ? detachment_monadic(s, clauses) : det_prove(s, clauses);
+  }
   int ok = det_finish(s, ground ? -goal - 1 : s->ref[s->goal], proof);
   fprintf(s->fp, "%% SZS output end Proof for %s\n", g_cli_probpath);
   ok = ok && !ferror(s->fp);
@@ -636,11 +642,29 @@ static int det_run(FolClause **clauses, int count, double end, int goal, int gro
 }
 
 static int det_horn(FolClause **clauses, int count, double end) {
-  if (count < 3 || count > DET_INPUT || !g_prov_on || !g_prov_cnf || g_prov_ncnf != count ||
-      !det_horn_input(clauses, count)) {
+  if (count < 3 || count > 2048 || !g_prov_on || !g_prov_cnf || g_prov_ncnf != count) {
     return -1;
   }
-  return det_run(clauses, count, end, -1, 0, 1);
+  if (count <= DET_INPUT && det_horn_input(clauses, count)) {
+    return det_run(clauses, count, end, -1, 0, 1, NULL);
+  }
+  DetPremises p = {.all = clauses};
+  int tried = 0;
+  for (int defs = 1; defs >= 0; defs--) {
+    if (!det_project(&p, count, defs, end)) {
+      continue;
+    }
+    u64 mark = HEAP_NEXT;
+    double now = cli_wall_now();
+    double cut = defs ? now + 0.25 * (end - now) : end;
+    int result = det_run(p.rows, p.n, cut, -1, 0, 1, &p);
+    HEAP_NEXT = mark;
+    tried = 1;
+    if (result > 0) {
+      return 1;
+    }
+  }
+  return tried ? 0 : -1;
 }
 
 static int detachment(FolClause **clauses, int count, double end) {
@@ -668,5 +692,5 @@ static int detachment(FolClause **clauses, int count, double end) {
   if (!eligible || goal < 0 || (!ground && count > DET_INPUT)) {
     return -1;
   }
-  return det_run(clauses, count, end, goal, ground, 0);
+  return det_run(clauses, count, end, goal, ground, 0, NULL);
 }

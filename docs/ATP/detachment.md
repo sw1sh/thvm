@@ -178,7 +178,8 @@ an independent oracle in the test.
 ## Ordinary Horn clauses
 
 The first-order portfolio can use the same search directly on clauses
-in conjunctive normal form (CNF). Consider these two premises and a
+in conjunctive normal form (CNF), including those produced from
+first-order formulas. Consider these two premises and a
 rule of modus ponens.
 
 ```tptp
@@ -195,6 +196,23 @@ each rule by nested conditions internally. The
 ordinary resolutions, and rewrites by explicit function definitions.
 It uses the original clause numbers, including for the final negative
 unit. The proof never assumes a conditional operator or a truth constant.
+
+For a mixed problem with up to 2,048 clauses, the
+[premise selector](../../tools/atp_cli/det_premises.c) can use a subset
+of the rows. It resolves up to four propositional guards per row against
+complementary input units. For example, `~active | holds(a)` needs an
+explicit proof of `active`. The output cites both parents. A missing
+guard leaves the row out. The selector keeps a rule over a unary
+predicate, units over that predicate and optionally function definitions.
+It tries the definitions first for a quarter of the probe budget.
+A rule that spells implication as `v(n(X),Y)` can also supply the
+connectives for the four-law search. That search checks all four laws
+and the detachment rule before using them.
+
+The [guard tests](../../tests/atp/atp_inproc_guarded_detachment.sh)
+cover both signs, omitted premises, function definitions and the
+expanded rule. They also check that the resulting proof fails if the
+cited problem loses a necessary premise.
 
 The `horn-detachment` probe requires unary predicates, a single negative
 unit, and rules with up to two conditions, including a binary detachment

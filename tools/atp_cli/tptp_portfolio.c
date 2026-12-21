@@ -3421,9 +3421,6 @@ static const char *tptp_solve(const char *text, double deadline, TptpSolveOption
       {"ground-join", 0.35, 0.025, ground_join}
     };
     for (u32 j = 0u; j < sizeof direct / sizeof direct[0]; j++) {
-      if (is_fof && direct[j].prove == det_horn) {
-        continue;
-      }
       double start = cli_wall_now();
       double slice = fmin(direct[j].max, direct[j].fraction * wall);
       int r = direct[j].prove(clauses, count, fmin(deadline, start + slice));
