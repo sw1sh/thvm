@@ -851,6 +851,14 @@ identifyRule[before_, relPos_, after_, ruleList_] := Block[{idx},
     If[MissingQ[idx], Missing[], First[idx] ]
 ]
 
+identifyRule[before_, pos_, after_, rules_, Automatic] :=
+    identifyRule[before, pos, after, rules]
+
+identifyRule[before_, pos_, after_, rules_, indices_List] := Module[{i},
+    i = identifyRule[before, pos, after, rules[[indices]]];
+    If[MissingQ[i], i, indices[[i]]]
+]
+
 (* Turn the C engine's decoded step list into assembleDataset's
    `chain` shape: reconstruct the running Inactive[Equal][L, R],
    the absolute rewrite position, and the citing rule.  Returns
@@ -862,7 +870,8 @@ buildCEngineChain[steps_, conjPair_, ruleList_] := Catch[
         {lhs, rhs} = conjPair;
         Do[
             Block[{s = step["Side"], relPos = step["PosPath"], before = step["Before"], after = step["After"], ruleIx, newL, newR},
-                ruleIx = identifyRule[before, relPos, after, ruleList];
+                ruleIx = identifyRule[before, relPos, after, ruleList,
+                    Lookup[step, "RuleIndices", Automatic]];
                 If[ MissingQ[ruleIx],
                     atpDbgFail["buildCEngineChain.identifyRule"]; Throw[$Failed]];
                 If[ s === 0,

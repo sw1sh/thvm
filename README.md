@@ -26,7 +26,8 @@ API) and the Wolfram Language (the THVMLink paclet) are the hosts.
   through a first-order encoding, monomorphic higher-order problems (TH0).
   `bin/FindProof` is the CASC entry (StarExec packaging in `tools/casc/`);
   `TFindProof` returns a Wolfram `ProofObject`. [`TShortenProof`](docs/ATP/shortening.md)
-  shortens completion certificate files with strict replay.
+  shortens equational ProofObjects and completion proofs in the kernel
+  with strict replay. File searches use the THVMLink library directly.
   `bin/CheckProof` checks TSTP proofs (`tools/proover/`).
 - **IC core.** 31 interaction rules, a weak-head stack machine, SUP-lift
   readback and collapsers, a parallel normal-form pool, a Cheney GC, heap

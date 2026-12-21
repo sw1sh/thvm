@@ -66,7 +66,7 @@ CASC strategy, the ENIGMA plan and the knob table
 tutorials are the paclet's pages under `wl/THVMLink/docs/Tutorials/`.
 
 - [ATP/shortening.md](ATP/shortening.md) covers checked completion certificate
-  shortening from THVMLink and the command line.
+  shortening and equational ProofObjects in THVMLink.
 - [ATP/avatar.md](ATP/avatar.md): AVATAR in the clausal engine, the guard
   theory in an incremental CDCL solver, and its proofs as CheckProof checks
   them.

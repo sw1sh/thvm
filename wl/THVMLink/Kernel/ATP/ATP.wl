@@ -5123,7 +5123,7 @@ atpFlattenGoalTransform[axioms_List, conjecture_, method_] := Block[
     {Join[axioms, defs], SymbolName /@ fresh}
 ]
 
-atpProveBundle[conjecture_, axioms_List, OptionsPattern[TFindProof]] :=
+atpProveBundle[conjecture_, axioms_List, OptionsPattern[{TFindProof, "AcceptProof" -> Automatic}]] :=
     Catch[
     (* Raise $RecursionLimit for the whole bundle: a deep Sheffer/Wolfram
        proof (~300+ steps) walks long trace DAGs in buildCEngineChain /
@@ -5138,12 +5138,12 @@ atpProveBundle[conjecture_, axioms_List, OptionsPattern[TFindProof]] :=
             N[OptionValue[TimeConstraint]], 0.]},
     If[ Length[atpSched] > 1,
     (* Portfolio: try each scheduled config under a per-config wall
-       budget; return the first bundle whose ProofObject verifies.  Each
+       budget; stop at the first verified proof unless the shortener requests more. Each
        config is a concrete Method (one-element schedule), so the
        recursive call takes the single-config path below -- no further
        nesting.  When nothing proves, the last bundle is returned so the
        introspectives ("Lemmas"/"RawTrace"/...) still reflect a real run. *)
-    Module[{atpSub, atpR = $Failed, atpEnd, atpTrace = {}},
+    Module[{atpSub, atpR = $Failed, atpEnd, atpTrace = {}, accept = OptionValue["AcceptProof"]},
         (* TimeConstraint is a TOTAL budget across the schedule (like the
            built-in FindEquationalProof).  Each step divides the REMAINING
            time among the REMAINING configs by weight, w_i / Total[w_i ;; n],
@@ -5178,7 +5178,8 @@ atpProveBundle[conjecture_, axioms_List, OptionsPattern[TFindProof]] :=
                 "WallTime" -> Lookup[atpR, "WallTime", Missing["NotAvailable"]],
                 "Proved" -> MatchQ[atpR["ProofObject"], _ProofObject]
             |>];
-            If[ MatchQ[atpR["ProofObject"], _ProofObject], Break[]],
+            If[ MatchQ[atpR["ProofObject"], _ProofObject] &&
+                (accept === Automatic || TrueQ[accept[atpR["ProofObject"]]]), Break[]],
             {i, n}]];
         (* Stamp the cumulative trace on the returned bundle.  When only
            one slice ran (proved immediately), the trace has one entry. *)
