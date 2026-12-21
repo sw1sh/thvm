@@ -1515,6 +1515,10 @@ static int peak_rank(void) {
   return n;
 }
 
+#ifdef ATP_SHORTEN_DISCOVER
+#include "atp_shorten_lift.c"
+#endif
+
 static int lighten(void) {
   begin_rows();
   int before, score;
@@ -2548,16 +2552,17 @@ int main(int argc, char **argv) {
   require(!commute || (!discovery && !targets));
   int extend = argc == 3 && !strcmp(argv[1], "--discover") && !strcmp(argv[2], "--escape");
   int boolean = argc > 1 && !strcmp(argv[1], "--boolean");
+  int lift = argc > 1 && !strcmp(argv[1], "--lift");
   int swaps = argc > 1 && !strcmp(argv[1], "--swaps");
   int swap_joint = swaps && argc == 3 && !strcmp(argv[2], "--joint");
   int windows = argc > 1 + swaps && !strcmp(argv[1 + swaps], "--windows");
   int derive = argc > 1 && !strcmp(argv[1], "--sheffer");
   require(!derive || (commute && argc == 2));
 #ifdef ATP_SHORTEN_DISCOVER
-  automatic |= discovery || boolean || swaps || windows || derive;
+  automatic |= discovery || boolean || swaps || windows || derive || lift;
   lower |= boolean;
 #else
-  require(!discovery && !boolean && !swaps && !windows && !derive);
+  require(!discovery && !boolean && !swaps && !windows && !derive && !lift);
 #endif
   require(!automatic || argc == 2 || extend || bounded || swap_joint ||
           (argc == 3 && (boolean || (swaps && windows))));
@@ -2598,8 +2603,12 @@ int main(int argc, char **argv) {
     return 0;
   }
 #ifdef ATP_SHORTEN_DISCOVER
-  if (derive) {
-    derive_sheffer();
+  if (lift || derive) {
+    if (lift) {
+      lift_search(score);
+    } else {
+      derive_sheffer();
+    }
     check_problem();
     emit();
     return 0;
