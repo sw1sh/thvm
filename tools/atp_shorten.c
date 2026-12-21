@@ -148,7 +148,7 @@ static int match(const Byte *p, const Byte *s, const Byte **env) {
   return match_at(p, s, env, NULL, NULL);
 }
 
-static int valid(const Term *a, const Term *b, int rule) {
+static int rewrite_site(const Term *a, const Term *b, int rule) {
   const Chain *r = &proof[abs(rule)];
   const Term *p = r->t + (rule > 0 ? 0 : r->n);
   const Term *q = r->t + (rule > 0 ? r->n : 0);
@@ -157,13 +157,17 @@ static int valid(const Term *a, const Term *b, int rule) {
     const Byte *env[FRESH] = {0};
     if (a->n - x == b->n - y && !memcmp(a->s + x, b->s + y, a->n - x) &&
         match(p->s, a->s + i, env) && match(q->s, b->s + i, env)) {
-      return 1;
+      return i;
     }
     if (a->s[i] != b->s[i]) {
       break;
     }
   }
-  return 0;
+  return -1;
+}
+
+static int valid(const Term *a, const Term *b, int rule) {
+  return rewrite_site(a, b, rule) >= 0;
 }
 
 static int lookup(const char *name) {
@@ -1241,6 +1245,7 @@ static int try_candidate(Mining *m, int id) {
 static int face(const Term *a, const Term *b, int upto);
 #include "atp_shorten_discover.c"
 #include "atp_shorten_boolean.c"
+#include "atp_shorten_swaps.c"
 #endif
 
 // A subterm path is usable only if the cited rules still replay in isolation.
@@ -2522,16 +2527,17 @@ int main(int argc, char **argv) {
   require(!commute || (!discovery && !targets));
   int extend = argc == 3 && !strcmp(argv[1], "--discover") && !strcmp(argv[2], "--escape");
   int boolean = argc > 1 && !strcmp(argv[1], "--boolean");
-  int windows = argc > 1 && !strcmp(argv[1], "--windows");
+  int swaps = argc > 1 && !strcmp(argv[1], "--swaps");
+  int windows = argc > 1 + swaps && !strcmp(argv[1 + swaps], "--windows");
   int derive = argc > 1 && !strcmp(argv[1], "--sheffer");
   require(!derive || (commute && argc == 2));
 #ifdef ATP_SHORTEN_DISCOVER
-  automatic |= discovery || boolean || windows || derive;
+  automatic |= discovery || boolean || swaps || windows || derive;
   lower |= boolean;
 #else
-  require(!discovery && !boolean && !windows && !derive);
+  require(!discovery && !boolean && !swaps && !windows && !derive);
 #endif
-  require(!automatic || argc == 2 || extend || bounded || (boolean && argc == 3));
+  require(!automatic || argc == 2 || extend || bounded || (argc == 3 && (boolean || (swaps && windows))));
   if (argc >= 4 && !strcmp(argv[argc - 1], "--reroute")) {
     revisit = 1;
     argc--;
@@ -2575,11 +2581,16 @@ int main(int argc, char **argv) {
     emit();
     return 0;
   }
-  if (windows) {
-    score = shorten_windows();
-    exchange_single = 1;
-    exchange_paths(score, 0);
-    orient_inputs(0);
+  if (swaps || windows) {
+    if (swaps) {
+      swap_paths(score);
+    }
+    if (windows) {
+      score = shorten_windows();
+      exchange_single = 1;
+      exchange_paths(score, 0);
+      orient_inputs(0);
+    }
     check_problem();
     emit();
     return 0;
