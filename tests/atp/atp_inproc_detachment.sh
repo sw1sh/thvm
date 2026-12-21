@@ -52,6 +52,14 @@ for goal in 'i(p,p)' 'v(p,n(p))' 'i(p,n(n(p)))' 'i(n(n(p)),p)' \
 done
 timeout 18 "$solver" --proof --wall=10 "$tmp/input" > "$tmp/default" 2> "$tmp/log"
 cmp "$tmp/proof" "$tmp/default"
+for shorten in 0 1; do
+  THVM_ATP_PROOF_SHORTEN=$shorten timeout 18 "$solver" --proof --wall=5 --ueq-lane=detachment \
+    "$tmp/input" > "$tmp/proof$shorten" 2> "$tmp/log"
+  THVM_PROOFCHECK_STRICT=native timeout 18 "$cli" --check --szs "$tmp/proof$shorten" > "$tmp/replay"
+  grep -q '^% SZS status VerifiedGood ' "$tmp/replay"
+done
+test "$(grep -c 'inference(instantiate,' "$tmp/proof1")" -lt "$(grep -c 'inference(instantiate,' "$tmp/proof0")"
+test "$(grep -c 'inference(rw,' "$tmp/proof1")" -eq "$(grep -c 'inference(rw,' "$tmp/proof0")"
 timeout 18 "$cli" --schedule --cores=2 --proof --szs --wall=10 "$tmp/input" > "$tmp/cli" 2> "$tmp/log"
 grep -q 'schedule winner: detachment' "$tmp/log"
 timeout 18 "$cli" --check --szs "$tmp/cli" > "$tmp/replay"

@@ -141,8 +141,11 @@ static int dc_prepare(DetState *s, DcSearch *d) {
 // A proof step cites one or two established equations in the order
 // required by the conditional. Both sides come from the same unifier.
 static int dc_step(DetState *s, Term a, Term b, Term after, int p, int q, int rule) {
-  int left = det_emit(s, det_eq(s, a), 0, p, 0);
-  int right = q ? det_emit(s, det_eq(s, b), 0, q, 0) : 0;
+  int left = p, right = q;
+  if (!s->shorten) {
+    left = det_emit(s, det_eq(s, a), 0, p, 0);
+    right = q ? det_emit(s, det_eq(s, b), 0, q, 0) : 0;
+  }
   Term body = q ? det_guard(s, b, after) : after;
   int inst = det_emit(s, det_eq(s, det_guard(s, a, body)), 0, rule, 0);
   int proof = det_release(s, body, inst, left);
@@ -186,7 +189,7 @@ static int dc_replay(DetState *s, DcSearch *d, u32 state, u32 fact) {
   if (!t || !thvm_match(t, goal, &sub)) {
     return 0;
   }
-  return det_emit(s, det_eq(s, goal), 0, proof, 0);
+  return s->shorten ? proof : det_emit(s, det_eq(s, goal), 0, proof, 0);
 }
 
 // Within each direction choose short terms and short derivations

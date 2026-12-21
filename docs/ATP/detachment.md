@@ -156,6 +156,12 @@ equation after each. The proof concludes by rewriting the original
 disequation to a reflexive one. No tableau rule is required by the
 checker.
 
+With `THVM_ATP_PROOF_SHORTEN=1`, a fact used as a rewrite rule
+can cite the general equation directly. Matching at the condition
+or the goal determines its instance. The conditional that contains
+the condition still needs its own substitution. This saves proof
+rows without changing the number of equality rewrites.
+
 The ordinary unit equality portfolio tries the method before forking.
 It gives the search 0.008 of the wall budget up to 0.20 seconds.
 An incomplete search falls through to the other strategies.

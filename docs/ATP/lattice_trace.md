@@ -46,6 +46,11 @@ whichever comes first, and uses at most a tenth of the time remaining
 after reserving 2 ms for output. When no time is available the writer
 uses the original trace.
 
+When a rewrite changes one side of a reflexive equation, the result
+can serve as a rule in a larger expression. In that case the shortener
+can cite the original rule directly at the inner position. This also
+removes the reflexive equation when no other step needs it.
+
 The recorder enforces the same step and deadline bounds as direct
 output and has space for 32,768 saved terms. If a limit is reached,
 the lane discards the incomplete certificate. [The regression

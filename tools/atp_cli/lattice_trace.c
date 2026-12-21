@@ -97,10 +97,24 @@ static int lo_earlier(const LoTrace *t, u16 x, u16 y, int i) {
 static int lo_rule_parent(const LoTrace *t, const LoShort *w, int q) {
   while (q > 0) {
     q = w->alias[q];
-    if (t->row[q].q) {
-      break;
+    LoInference r = t->row[q];
+    if (r.negative || r.clause) {
+      return q;
     }
-    q = t->row[q].p;
+    if (!r.q) {
+      q = r.p;
+      continue;
+    }
+    // Rewriting one side of u = u lifts the rule through a context.
+    // A caller can use the same rule directly inside that context.
+    if (r.p > 0) {
+      LoInference host = t->row[r.p];
+      if (!host.negative && !host.clause && host.a == host.b) {
+        q = r.q;
+        continue;
+      }
+    }
+    break;
   }
   return q;
 }

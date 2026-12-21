@@ -1325,6 +1325,13 @@ static void test_order_shortcuts(void) {
         name, "use a single rewrite under f and remove both unused links");
   check(t->row[goal].negative && t->row[goal].p == -7 && t->row[goal].q == last,
         name, "leave the original negative premise and closing step intact");
+  int reflex = lo_step(s, fa, fa, -8, 0, 0);
+  int lifted = lo_rw(s, reflex, ac, fa, fc);
+  int close = lo_step(s, fc, fc, -9, lifted, 1);
+  lo_mark(t, close);
+  lo_shorten(s, close, s->end);
+  check(t->row[close].q == ac && !t->live[lifted] && !t->live[reflex],
+        name, "apply a rule inside the goal instead of lifting it through a reflexive context");
   free(t);
   free(s);
 }
