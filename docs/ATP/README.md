@@ -40,6 +40,12 @@ Two surfaces drive it:
   a literal negation of the normalized conjecture. The translation
   itself stays `Unknown` until the original is available for strict
   checking. See `tests/atp/check_erased_conjecture.sh`.
+  For an untyped `file(path,name)` citation the checker compares the
+  full formula label in the original problem, including any suffix
+  beyond the 191-byte proof name buffer. Longer labels may be lower
+  words or single-quoted atoms of up to 4,096 decoded bytes. An
+  unsupported long label cannot supply a matching prefix. See
+  `tests/atp/native_long_names.sh`.
   On untyped problems the checker keeps double-quoted distinct objects
   separate from ordinary constants and single-quoted atoms. A first-order
   axiom with source `introduced(theory,[distinctness_axiom],[])` may

@@ -2299,7 +2299,9 @@ typedef struct {
   u8    exact_fof_file;        // a FOF record with exact file(path, name)
   u8    projection_source;     // exact THF file leaf, including a retained definition
   char *thf_info;              // optional useful_info on a THF source record
-  char *erased_long_name;         // complete unquoted TFF file citation
+  char *long_src;                // complete file citation when src_name is too short
+  const char *erased_long_name;  // unquoted TFF subset, borrows long_src
+  u8    bad_src;
   u8    erased_hypothesis;
   u8    exact_fof_definition;  // FOF introduced(definition, [new_symbols(definition, [symbol])])
   u8    avatar_definition;
@@ -2358,6 +2360,7 @@ static int pc_dangling = 0;
 // the steps).
 typedef struct {
   char name[PC_NAME];
+  char *long_name;
   int  include_axiom;  // top-level expansion group of an exact FOF axiom, or zero
   Term formula;
   int  role;
@@ -2372,6 +2375,13 @@ static int    pc_prob_full_tff;       // also admits complete, one-level TFF inc
 static int    pc_prob_direct_text;    // single original file without embedded NULs
 static char   pc_prob_directive[PC_NAME]; // the directive path loaded
 static char   pc_proof_dir[1024];     // directory of the proof file, or ""
+
+static void pc_prob_clear(void) {
+  for (int i = 0; i < pc_nprob; i++) {
+    free(pc_prob[i].long_name);
+  }
+  pc_nprob = 0;
+}
 
 // Collect the axiom (R_INPUT, plain-equation) pairs for the fallback
 // entailment: an `orient` trace record's conclusion embodies push-side
@@ -3142,6 +3152,50 @@ static int pc_gt_native_info(const PcGt *g, int max_skolems, int max_defs) {
            pc_gt_thf_inference(g, "definition", max_defs)));
 }
 
+// File labels can be much longer than internal proof names. Preserve
+// the complete decoded atom without enlarging every name in the checker.
+static int pc_long_label(const char *b, const char *e, char **full) {
+  *full = NULL;
+  if (e - b < PC_NAME) {
+    return 1;
+  }
+  char buf[4096];
+  size_t n = 0u;
+  int quoted = *b == '\'';
+  if (quoted) {
+    if (*--e != '\'') {
+      return 0;
+    }
+    b++;
+  } else if (!islower((unsigned char)*b)) {
+    return 0;
+  }
+  while (b < e) {
+    unsigned char c = (unsigned char)*b++;
+    if (quoted) {
+      if (c == '\\') {
+        if (b == e || (*b != '\\' && *b != '\'')) {
+          return 0;
+        }
+        c = (unsigned char)*b++;
+      } else if (c < 32u || c > 126u || c == '\'') {
+        return 0;
+      }
+    } else if (!isalnum(c) && c != '_') {
+      return 0;
+    }
+    if (n == sizeof buf) {
+      return 0;
+    }
+    buf[n++] = (char)c;
+  }
+  if (n >= PC_NAME) {
+    *full = pc_span_dup(buf, buf + n);
+    return *full != NULL;
+  }
+  return 1;
+}
+
 // Fill rule / parents / status / new_symbols / skolemize / file-directive
 // fields from the record's source term (file(...), inference(...),
 // introduced(...)).  An unreadable source leaves rule = R_UNKNOWN with
@@ -3174,16 +3228,20 @@ static void pc_parse_source(const char *src, PcStep *st, int exact_fof_source, i
                          !g->kid[0]->lossy && !g->kid[0]->is_list && g->kid[0]->nkid == 0 &&
                          !g->kid[1]->lossy && !g->kid[1]->is_list && g->kid[1]->nkid == 0 &&
                          st->src_file[0] != '\0' && st->src_name[0] != '\0';
-    if (exact_fof_source && !g->lossy && g->nkid == 2 && pc_gt_thf_atom(g->kid[0], NULL) &&
-        st->src_file[0] && g->kid[1]->lossy && !g->kid[1]->is_list && !g->kid[1]->nkid) {
+    if (g->nkid >= 2 && g->kid[1]->lossy && strlen(g->kid[1]->functor) == PC_NAME - 1) {
       const PcGt *id = g->kid[1];
-      const char *end = id->b;
-      while (end < id->e && (isalnum((unsigned char)*end) || *end == '_')) {
-        end++;
+      const char *end = id->e;
+      while (end > id->b && isspace((unsigned char)end[-1])) {
+        end--;
       }
-      if (end - id->b >= PC_NAME && end - id->b <= 4096 && pc_gt_ws(end) == id->e &&
-          islower((unsigned char)*id->b)) {
-        st->erased_long_name = pc_span_dup(id->b, end);
+      st->bad_src = 1u;
+      if (!g->lossy && *g->b == 'f' && g->nkid == 2 && pc_gt_thf_atom(g->kid[0], NULL) &&
+          st->src_file[0] && !id->is_list && !id->nkid &&
+          pc_long_label(id->b, end, &st->long_src) && st->long_src) {
+        st->bad_src = 0u;
+        if (exact_fof_source && islower((unsigned char)*id->b)) {
+          st->erased_long_name = st->long_src;
+        }
       }
     }
     pc_gt_free(g);
@@ -3501,8 +3559,10 @@ static int pc_parse_record(const char *rec) {
       pc_parse_source(args[3], st, is_fof && (na == 4 || with_info),
                       is_cnf && na == 4 && closed && st->role == PC_ROLE_PLAIN);
       if (na != 4) {
-        free(st->erased_long_name);
         st->erased_long_name = NULL;
+      }
+      if (st->long_src && (na != 4 || !complete)) {
+        st->bad_src = 1u;
       }
       st->erased_hypothesis = !strcmp(args[1], "hypothesis");
       st->projection_source = st->exact_fof_file && complete && st->native_source &&
@@ -3612,9 +3672,11 @@ static int pc_parse_problem_record(const char *rec, int group) {
     pc_trim(args[1]);
     PcParse scope;
     Term f = pc_parse_read(args[2], &scope);
-    if (f != 0) {
+    char *full;
+    if (f != 0 && pc_long_label(args[0], args[0] + strlen(args[0]), &full)) {
       PcProb *pr = &pc_prob[pc_nprob];
-      pc_name_copy(pr->name, args[0]);
+      pr->long_name = full;
+      pc_name_copy(pr->name, full ? "" : args[0]);
       pr->include_axiom = (group && na == 3 && !strncmp(rec, "fof", 3) && pc_gt_ws(rec + 3) == op &&
                            strlen(args[0]) < PC_NAME && !strcmp(args[1], "axiom")) ? group : 0;
       pr->role    = pc_role_of(args[1]);
@@ -4040,8 +4102,12 @@ static int pc_check_definition(int idx, const char **why) {
 
 // Problem-table lookup by formula name (first match), or -1.
 static int pc_prob_find(const char *name) {
-  for (int i = 0; i < pc_nprob; i++)
-    if (strcmp(pc_prob[i].name, name) == 0) return i;
+  for (int i = 0; i < pc_nprob; i++) {
+    const PcProb *pr = &pc_prob[i];
+    if (!strcmp(pr->long_name ? pr->long_name : pr->name, name)) {
+      return i;
+    }
+  }
   return -1;
 }
 // A file() formula name that names nothing: absent, or Vampire's
@@ -4194,6 +4260,11 @@ static int pc_check_leaf(int idx, const char **why) {
     return PC_UNKNOWN;
   }
   if (st->sourceless) return pc_check_sourceless(idx, why);
+  if (st->bad_src) {
+    *why = "unreadable file label";
+    return PC_UNKNOWN;
+  }
+  const char *citation = st->long_src ? st->long_src : st->src_name;
   if (st->src_file[0] == '\0') {
     *why = "input step lacks a checkable file directive";
     return PC_UNKNOWN;
@@ -4204,7 +4275,7 @@ static int pc_check_leaf(int idx, const char **why) {
   }
   if (getenv("THVM_PROOFCHECK_DBG") != NULL) {
     fprintf(stderr, "PCDBG leaf name=%s cites=%s@%s nprob=%d unparsed=%d\n",
-            st->name, st->src_name, st->src_file, pc_nprob, pc_prob_unparsed);
+            st->name, citation, st->src_file, pc_nprob, pc_prob_unparsed);
   }
   // Candidate problem formulas this leaf may legitimately import: the
   // named entry, or for a nameless directive (FindProof's bare
@@ -4217,8 +4288,8 @@ static int pc_check_leaf(int idx, const char **why) {
   static Term cand[16];
   int ncand = 0, nrole = 0;
   int want_conj = (st->role == PC_ROLE_CONJ);
-  if (!pc_nameless(st->src_name)) {
-    int named = pc_prob_find(st->src_name);
+  if (!pc_nameless(citation)) {
+    int named = pc_prob_find(citation);
     if (named < 0) {
       if (pc_prob_unparsed) {
         *why = "cited formula not found (problem file only partially parsed)";
@@ -7210,7 +7281,7 @@ static void pc_parse_all(char *text) {
   g_dc_parent = -1;
   for (int i = 0; i < pc_nstep; i++) {
     free(pc_steps[i].thf_info);
-    free(pc_steps[i].erased_long_name);
+    free(pc_steps[i].long_src);
   }
   pc_nstep = 0;
   int depth = 0;
@@ -7283,7 +7354,7 @@ static int pc_reparse(char *text) {
   // The problem table dangles too: rebuild it NOW (the caller skips the
   // current step's watermark rollback after a collection, so these
   // allocations survive; a lazy reload inside a later step would not).
-  pc_nprob = 0;
+  pc_prob_clear();
   pc_prob_state = 0;
   pc_prob_unparsed = 0;
   pc_prob_directive[0] = '\0';
@@ -7374,7 +7445,7 @@ static int proof_check_worker(const char *file, int szs) {
   pc_tff_source[0] = '\0';
   pc_fresh_binders = 1;
   pc_curry_on = 1;
-  pc_nprob = 0; pc_prob_state = 0; pc_prob_unparsed = 0;
+  pc_prob_clear(); pc_prob_state = 0; pc_prob_unparsed = 0;
   pc_prob_directive[0] = '\0';
   const char *verdict;
 #ifndef THVM_ATP_CLI_NO_MAIN

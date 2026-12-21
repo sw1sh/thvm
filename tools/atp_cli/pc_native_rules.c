@@ -91,7 +91,14 @@ static int pc_native_close(const PcStep *st) {
 static int pc_native_rules(void) {
   for (int i = 0; i < pc_nstep; i++) {
     const PcStep *st = &pc_steps[i];
-    if (!st->native_source || (st->rule != R_INPUT && !pc_native_rule_name(st))) {
+    int source = st->native_source;
+#ifndef THVM_ATP_CLI_NO_MAIN
+    if (st->rule == R_INPUT && st->long_src && !st->bad_src && !pc_tff_seen &&
+        !pc_thf_original_seen && pc_prob_state == 1) {
+      source = pc_prob_find(st->long_src) >= 0;
+    }
+#endif
+    if (!source || (st->rule != R_INPUT && !pc_native_rule_name(st))) {
       if (getenv("THVM_PROOFCHECK_DBG")) {
         fprintf(stderr, "PCDBG step=%s unsupported native inference %s\n", st->name, st->rule_name);
       }

@@ -243,7 +243,7 @@ static int pc_stream_problem(TpOversizedFile file, const char *local, size_t len
   }
   free(retained);
   if (!ok) {
-    pc_nprob = 0;
+    pc_prob_clear();
   } else if (getenv("THVM_PROOFCHECK_DBG")) {
     fprintf(stderr, "PCDBG streamed FOF bytes=%zu retained=%zu records=%d\n",
             file.bytes, s->kept, pc_nprob);
