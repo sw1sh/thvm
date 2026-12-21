@@ -1384,6 +1384,21 @@ static void remember_failure(Mining *m, const Chain *c, unsigned key, int id) {
   }
 }
 
+static void apply_route(Chain *dst, const Chain *src, const Route *path) {
+  *dst = *src;
+  dst->n = 0;
+  for (int i = 0; i < src->n;) {
+    const Route *p = path + i;
+    dst->rule[++dst->n] = p->first;
+    if (p->second) {
+      dst->t[dst->n] = p->mid;
+      dst->rule[++dst->n] = p->second;
+    }
+    i = p->next;
+    dst->t[dst->n] = src->t[i];
+  }
+}
+
 // Charge the candidate once and find disjoint shortcuts in all later chains.
 static int try_candidate(Mining *m, int id) {
   Chain *original = m->original;
@@ -1420,19 +1435,7 @@ static int try_candidate(Mining *m, int id) {
   }
   count = old + 1;
   for (int h = id; h < old; h++) {
-    Chain *r = original + h, *u = proof + h + 1;
-    *u = *r;
-    u->n = 0;
-    for (int s = 0; s < r->n;) {
-      Route *path = &route[h][s];
-      u->rule[++u->n] = path->first;
-      if (path->second) {
-        u->t[u->n] = path->mid;
-        u->rule[++u->n] = path->second;
-      }
-      s = path->next;
-      u->t[u->n] = r->t[s];
-    }
+    apply_route(proof + h + 1, original + h, route[h]);
   }
   int cost = compact(0);
   if (exchange_rank && cost == low) {
@@ -2321,18 +2324,7 @@ static void reconstruct(int h, uint64_t hidden) {
     }
   }
   require(path[0].cost < TERMS);
-  r->n = 0;
-  r->t[0] = old.t[0];
-  for (int i = 0; i < old.n;) {
-    Route *p = path + i;
-    r->rule[++r->n] = p->first;
-    if (p->second) {
-      r->t[r->n] = p->mid;
-      r->rule[++r->n] = p->second;
-    }
-    i = p->next;
-    r->t[r->n] = old.t[i];
-  }
+  apply_route(r, &old, path);
 }
 
 // Charge selected rows once in reverse proof order.
@@ -2782,7 +2774,7 @@ int main(int argc, char **argv) {
   int boolean = argc > 1 && !strcmp(argv[1], "--boolean");
   int lift = argc > 1 && !strcmp(argv[1], "--lift");
   int swaps = argc > 1 && !strcmp(argv[1], "--swaps");
-  int swap_joint = swaps && argc == 3 && !strcmp(argv[2], "--joint");
+  int joint = (lift || swaps) && argc == 3 && !strcmp(argv[2], "--joint");
   int paths = (swaps || escape) && argc == 3 && !strcmp(argv[2], "--paths");
   int windows = argc > 1 + swaps && !strcmp(argv[1 + swaps], "--windows");
   int derive = argc > 1 && !strcmp(argv[1], "--sheffer");
@@ -2793,7 +2785,7 @@ int main(int argc, char **argv) {
 #else
   require(!discovery && !boolean && !swaps && !windows && !derive && !lift && !paths);
 #endif
-  require(!automatic || argc == 2 || extend || bounded || swap_joint || paths ||
+  require(!automatic || argc == 2 || extend || bounded || joint || paths ||
           (argc == 3 && (boolean || (swaps && windows))));
   if (argc >= 4 && !strcmp(argv[argc - 1], "--reroute")) {
     revisit = 1;
@@ -2834,7 +2826,10 @@ int main(int argc, char **argv) {
 #ifdef ATP_SHORTEN_DISCOVER
   if (lift || derive) {
     if (lift) {
-      lift_search(score);
+      score = lift_search(score);
+      if (joint) {
+        joint_search(lift_share(score));
+      }
     } else {
       derive_sheffer();
     }
@@ -2845,7 +2840,7 @@ int main(int argc, char **argv) {
   if (swaps || windows) {
     if (paths) {
       swap_routes(score);
-    } else if (swap_joint) {
+    } else if (joint) {
       swap_search(score, 1);
     } else if (swaps) {
       swap_paths(score);

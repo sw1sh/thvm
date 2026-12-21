@@ -118,35 +118,36 @@ static int lift_replay(Chain *r, const LiftLink **seq, int n, const Byte **env, 
   return used != 0;
 }
 
-// A lemma may be strengthened only if its old statement is still a
-// simultaneous instance. Goals always retain both prescribed endpoints.
+// Reuse a generalization only if the two original ends are a simultaneous
+// instance. Each citation of the fragment can then choose its own instance.
+static int lift_fragment(Chain *v, const Chain *r, int start, int end) {
+  LiftLink links[LIFT_STEPS];
+  uint64_t paths[LIFT_STEPS];
+  if (start >= end || !lift_links(r, links, paths)) {
+    return 0;
+  }
+  const LiftLink *seq[LIFT_STEPS];
+  const Byte *env[NVAR] = {0}, *bind[FRESH] = {0};
+  for (int j = start; j < end; j++) {
+    seq[j - start] = links + j;
+    if (j > start && !unify(links[j - 1].side[1].s, links[j].side[0].s, env)) {
+      return 0;
+    }
+  }
+  *v = *r;
+  return lift_replay(v, seq, end - start, env, 1) &&
+         match(v->t[0].s, r->t[start].s, bind) && match(v->t[v->n].s, r->t[end].s, bind) &&
+         (v->n < end - start || !same_shape_law(r->t + start, r->t + end, v->t, v->t + v->n));
+}
+
 static int lift_generalize(void) {
   int score = 0;
   for (int h = 2; h < count; h++) {
-    Chain *r = proof + h;
-    score += r->n;
-    LiftLink links[LIFT_STEPS];
-    uint64_t path[LIFT_STEPS];
-    if (*r->name != 'L' || !lift_links(r, links, path)) {
-      continue;
-    }
-    const LiftLink *seq[LIFT_STEPS];
-    const Byte *env[NVAR] = {0};
-    int j = 0;
-    for (; j < r->n; j++) {
-      seq[j] = links + j;
-      if (j && !unify(links[j - 1].side[1].s, links[j].side[0].s, env)) {
-        break;
-      }
-    }
-    Chain v = *r;
-    const Byte *bind[FRESH] = {0};
-    if (j == r->n && lift_replay(&v, seq, r->n, env, 1) &&
-        match(v.t[0].s, r->t[0].s, bind) && match(v.t[v.n].s, r->t[r->n].s, bind) &&
-        (v.n < r->n || !same_shape_law(r->t, r->t + r->n, v.t, v.t + v.n))) {
-      score += v.n - r->n;
+    Chain *r = proof + h, v;
+    if (*r->name == 'L' && lift_fragment(&v, r, 0, r->n)) {
       copy_chain(r, &v);
     }
+    score += r->n;
   }
   return score;
 }
@@ -280,4 +281,201 @@ static int lift_search(int score) {
     }
     score = p.low;
   }
+}
+
+// Strip the common context of a pair of terms. The proposed equation
+// is only a conjecture until the bidirectional search proves it.
+static int lift_change(Chain *c, const Term *a, const Term *b) {
+  if (same(a, b)) {
+    return 0;
+  }
+  const Byte *x = a->s, *y = b->s;
+  while (!*x && !*y) {
+    int i = 1 + span(x + 1), j = 1 + span(y + 1);
+    if (i == j && !memcmp(x + 1, y + 1, i - 1)) {
+      x += i;
+      y += j;
+    } else if (span(x + i) == span(y + j) && !memcmp(x + i, y + j, span(x + i))) {
+      x++;
+      y++;
+    } else {
+      break;
+    }
+  }
+  c->n = 2;
+  c->t[0].n = span(x);
+  c->t[2].n = span(y);
+  memcpy(c->t[0].s, x, c->t[0].n);
+  memcpy(c->t[2].s, y, c->t[2].n);
+  return c->t[0].n + c->t[2].n <= 18;
+}
+
+// Keep the old edges or use just the proposed equation once or twice.
+// Among shortest routes prefer the one replacing the most citations.
+static int lift_reuse(Chain *dst, const Chain *r, int id) {
+  Route path[TERMS] = {0};
+  int   refs[TERMS] = {0};
+  uint64_t hidden = ~(UINT64_C(1) << id);
+  for (int i = r->n - 1; i >= 0; i--) {
+    path[i] = (Route){.next = i + 1, .first = r->rule[i + 1], .cost = path[i + 1].cost + 1};
+    refs[i] = refs[i + 1];
+    for (int j = i + 1; j <= r->n; j++) {
+      int cost = 1 + path[j].cost;
+      if (cost > path[i].cost) {
+        continue;
+      }
+      const Term *a = r->t + i, *b = r->t + j;
+      int rule = valid(a, b, id) ? id : valid(a, b, -id) ? -id : 0;
+      if (rule) {
+        if (cost < path[i].cost || 1 + refs[j] > refs[i]) {
+          path[i] = (Route){.next = j, .first = rule, .cost = cost};
+          refs[i] = 1 + refs[j];
+        }
+      } else if (cost + 1 <= path[i].cost && (cost + 1 < path[i].cost || 2 + refs[j] > refs[i])) {
+        WalkHit hit;
+        if (middle(a, b, id + 1, NULL, hidden, 1, &hit)) {
+          path[i] = (Route){j, hit.x, hit.y, cost + 1, hit.mid};
+          refs[i] = 2 + refs[j];
+        }
+      }
+    }
+  }
+  if (refs[0] < 3 || path[0].cost >= r->n) {
+    return 0;
+  }
+  apply_route(dst, r, path);
+  return 1;
+}
+
+static void lift_insert(int h, const Chain *c) {
+  unsigned serial = 100;
+  char name[12];
+  do {
+    snprintf(name, sizeof(name), "L%u", serial++);
+  } while (lookup(name));
+  memmove(proof + h + 1, proof + h, (count - h) * sizeof(Chain));
+  count++;
+  copy_chain(proof + h, c);
+  strcpy(proof[h].name, name);
+  for (int i = h + 1; i < count; i++) {
+    Chain *r = proof + i;
+    for (int j = 1; j <= r->n; j++) {
+      r->rule[j] = shifted(r->rule[j], h);
+    }
+  }
+}
+
+enum { LIFT_PROPOSALS = 1024, LIFT_REPROOFS = 32, LIFT_FRONTIER = 8192 };
+
+typedef struct {
+  int low, rows, proposals, reproofs;
+} LiftBudget;
+
+static void lift_reprove(LiftBudget *p, int h, Chain *next) {
+  uint64_t used = 2;
+  int cost = 0;
+  for (int k = count - 1; k >= 2; k--) {
+    const Chain *r = k == h ? next : proof + k;
+    if (*r->name == 'L' && !(used >> k & 1)) {
+      continue;
+    }
+    cost += r->n;
+    for (int j = 1; j <= r->n; j++) {
+      used |= UINT64_C(1) << abs(r->rule[j]);
+    }
+  }
+  if (cost + 2 >= p->low) {
+    return;
+  }
+  // Withhold the parents made redundant by the new route. Only a
+  // proof from surviving earlier rows can realize the predicted saving.
+  p->reproofs--;
+  finish = JOIN_FINAL;
+  ng = 1;
+  nlaws = 0;
+  *goalpart = (Chain){.n = 2, .t = {proof[count].t[0], {0}, proof[count].t[2]}};
+  meetlaws(h - 1, h, used & ((UINT64_C(1) << h) - 1), LIFT_FRONTIER, 5);
+  if (!goalpart->rule[1]) {
+    return;
+  }
+  static Chain saved[MAX];
+  int rows = count;
+  copy_walk(saved, proof, rows);
+  lift_insert(h, goalpart);
+  for (int j = 1; j <= next->n; j++) {
+    if (abs(next->rule[j]) == rows) {
+      next->rule[j] = next->rule[j] < 0 ? -h : h;
+    }
+  }
+  copy_chain(proof + h + 1, next);
+  check_chains();
+  compact(0);
+  check_chains();
+  cost = compact(0);
+  if (cost < p->low) {
+    p->low = cost;
+    p->rows = count;
+    copy_walk(best, proof, count);
+  }
+  count = rows;
+  copy_walk(proof, saved, rows);
+}
+
+static void lift_pairs(LiftBudget *p, int first) {
+  for (int h = first; h < count; h++) {
+    const Chain *r = proof + h;
+    if (r->n < 4 || r->n > LIFT_STEPS) {
+      continue;
+    }
+    for (int j = 2; j <= r->n; j++) {
+      if (!p->proposals || !p->reproofs) {
+        return;
+      }
+      p->proposals--;
+      Chain next;
+      if (lift_change(proof + count, r->t + j - 2, r->t + j) && lift_reuse(&next, r, count)) {
+        lift_reprove(p, h, &next);
+      }
+    }
+  }
+}
+
+static int lift_share(int score) {
+  if (count + 2 >= MAX) {
+    return score;
+  }
+  static Chain before[MAX];
+  int        rows = count;
+  LiftBudget p = {score, rows, LIFT_PROPOSALS, LIFT_REPROOFS};
+  exact_cap = 1;
+  copy_walk(before, proof, rows);
+  lift_pairs(&p, 2);
+  for (int h = 2; h + 1 < rows && p.proposals && p.reproofs; h++) {
+    const Chain *r = before + h;
+    if (*r->name != 'L' || r->n < 3) {
+      continue;
+    }
+    // Leave one end step in the host, or the whole slice would
+    // only reproduce the generalization already tried by lift_search.
+    for (int start = 0; start <= 1; start++) {
+      int end = r->n - 1 + start;
+      Chain c;
+      count = rows;
+      copy_walk(proof, before, rows);
+      if (!lift_fragment(&c, r, start, end) || same(r->t + start, r->t + end)) {
+        continue;
+      }
+      lift_insert(h, &c);
+      Chain *host = proof + h + 1;
+      host->n = 2;
+      host->t[1] = r->t[start ? 1 : end];
+      host->t[2] = r->t[r->n];
+      host->rule[1] = start ? r->rule[1] : h;
+      host->rule[2] = start ? h : r->rule[r->n];
+      lift_pairs(&p, h + 2);
+    }
+  }
+  count = p.rows;
+  copy_walk(proof, p.low < score ? best : before, count);
+  return p.low < score ? lift_search(p.low) : score;
 }
