@@ -2214,12 +2214,13 @@ static void restart_walk(void) {
   term_limit = CAP;
 }
 
-static void escape_paths(int score) {
+static void escape_paths(int score, int bounded) {
   static Chain chosen[MAX];
   static PeakRecord small;
   int low = score, rank = peak_rank(), size = area(), rows = count;
   memcpy(chosen, proof, sizeof(proof));
-  for (int stage = 0; stage < 8; stage++) {
+  // The bounded pass runs just the first lemma walk and its cleanup.
+  for (int stage = bounded ? 2 : 0; stage < (bounded ? 4 : 8); stage++) {
     restart_walk();
     switch (stage) {
       case 0:
@@ -2242,7 +2243,10 @@ static void escape_paths(int score) {
         score = finish_auto(reduce_peak(score, &small), &small);
         break;
       default:
-        score = finish_auto(prepare(score), NULL);
+        score = prepare(score);
+        if (!bounded) {
+          score = finish_auto(score, NULL);
+        }
         break;
     }
     check_problem();
@@ -2270,7 +2274,7 @@ int main(int argc, char **argv) {
   int escape = argc > 1 && !strcmp(argv[1], "--escape");
   int lower = argc > 1 && !strcmp(argv[1], "--auto-peak");
   int exchange = argc > 1 && !strcmp(argv[1], "--exchange");
-  int bounded = exchange && argc == 3 && !strcmp(argv[2], "--bounded");
+  int bounded = (exchange || escape) && argc == 3 && !strcmp(argv[2], "--bounded");
   int prefer_peak = argc > 1 && !strcmp(argv[1], "--refine-peak");
   int refine = prefer_peak || (argc > 1 && !strcmp(argv[1], "--refine"));
   int automatic = lower || exchange || refine || escape || (argc > 1 && !strcmp(argv[1], "--auto"));
@@ -2314,7 +2318,7 @@ int main(int argc, char **argv) {
   require(!limit || score <= limit);
   if (exchange || refine || escape) {
     if (escape) {
-      escape_paths(score);
+      escape_paths(score, bounded);
     } else if (refine) {
       refine_paths(score, prefer_peak);
     } else {
@@ -2440,7 +2444,7 @@ int main(int argc, char **argv) {
   if (discovery) {
     low = prefer_discovery(low);
     if (extend) {
-      escape_paths(low);
+      escape_paths(low, 0);
     }
   }
 #endif
