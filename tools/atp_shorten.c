@@ -7,6 +7,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <stdint.h>
+#include <stddef.h>
 
 #ifdef ATP_SHORTEN_TERMS
   enum { TERMS = ATP_SHORTEN_TERMS };
@@ -40,7 +41,7 @@ typedef struct {
 } Term;
 typedef struct {
   char name[12];
-  int  n, rule[TERMS];
+  int  n, rule[TERMS], walk_id;
   Term t[TERMS];
 } Chain;
 typedef struct {
@@ -484,11 +485,136 @@ static int join_edits(const Edit *l, const Edit *r, Term *u) {
 }
 
 
+// A walk changes chain interiors and citation numbers. The equation of
+// each surviving chain stays fixed, so a subset of its earlier neighbors
+// can reuse every two-step join, including an empty result.
+enum { JOIN_MEMO = 1024, PATH_LIMIT = 12 };
+typedef struct {
+  int x, y, edit;
+  Term mid;
+} WalkHit;
+typedef struct {
+  uint64_t rules;
+  Term a, b;
+  int n;
+  WalkHit hit[PATH_LIMIT];
+} WalkJoin;
+
+static WalkJoin memo[JOIN_MEMO], *walk_cache;
+
+static void begin_walk(void) {
+  walk_cache = memo;
+  for (int i = 0; i < JOIN_MEMO; i++) {
+    memo[i].rules = 0;
+  }
+  for (int i = 1; i < count; i++) {
+    proof[i].walk_id = i;
+  }
+}
+
+static WalkJoin *walk_join(const Term *a, const Term *b) {
+  uint32_t hash = 0;
+  for (int i = 0; i < a->n; i++) {
+    hash = 33 * hash + a->s[i];
+  }
+  for (int i = 0; i < b->n; i++) {
+    hash = 33 * hash + b->s[i];
+  }
+  return walk_cache + ((hash ^ (hash >> 16)) % JOIN_MEMO);
+}
+
+static int walk_rule(int r) {
+  return r > 0 ? proof[r].walk_id : -proof[-r].walk_id;
+}
+
+static int recall(const WalkJoin *entry, const int *pos, const Term *skip, WalkHit *pick) {
+  // Restore the nested edit loop's order before sampling. The earlier edit
+  // index orders sites of one left rule. Ties keep the right sites in order.
+  typedef struct {
+    int key, x, y;
+    const Term *mid;
+  } Hit;
+  Hit hits[PATH_LIMIT];
+  int n = 0;
+  for (int i = 0; i < entry->n; i++) {
+    const WalkHit *h = entry->hit + i;
+    int x = pos[abs(h->x)], y = pos[abs(h->y)];
+    if (!x || !y || (skip && same(&h->mid, skip))) {
+      continue;
+    }
+    int key = (x * (2 * MAX * CAP) + h->edit) * MAX + y;
+    int j = n++;
+    while (j > 0 && hits[j - 1].key > key) {
+      hits[j] = hits[j - 1];
+      j--;
+    }
+    hits[j] = (Hit){key, h->x > 0 ? x : -x, h->y > 0 ? y : -y, &h->mid};
+  }
+  for (int i = 0; i < n; i++) {
+    if (draw() % (i + 1) == 0) {
+      pick->x = hits[i].x;
+      pick->y = hits[i].y;
+      pick->mid = *hits[i].mid;
+    }
+  }
+  return n;
+}
+
+static int middle(const Term *a, const Term *b, int id, const Term *skip,
+                  uint64_t hidden, int light, WalkHit *pick) {
+  WalkJoin *entry = NULL;
+  if (walk_cache && !hidden && !light) {
+    int pos[MAX] = {0};
+    uint64_t rules = 0;
+    for (int i = 1; i < id; i++) {
+      int r = proof[i].walk_id;
+      pos[r] = i;
+      rules |= UINT64_C(1) << r;
+    }
+    entry = walk_join(a, b);
+    if (!(rules & ~entry->rules) && same(&entry->a, a) && same(&entry->b, b)) {
+      return recall(entry, pos, skip, pick);
+    }
+    entry->rules = rules;
+    entry->a = *a;
+    entry->b = *b;
+    entry->n = 0;
+  }
+  int l = edits(a, id, 26, left, hidden), h = edits(b, id, 52, right, hidden);
+  int hits = 0;
+  for (int i = 0; i < l; i++) {
+    for (int j = 0; j < h; j++) {
+      Term u;
+      if (!join_edits(left + i, right + j, &u) || same(a, &u) || same(b, &u)) {
+        continue;
+      }
+      int x = left[i].rule, y = -right[j].rule;
+      if (entry) {
+        if (entry->n == PATH_LIMIT) {
+          entry->rules = 0;
+          entry = NULL;
+        } else {
+          entry->hit[entry->n++] = (WalkHit){walk_rule(x), walk_rule(y), i, u};
+        }
+      }
+      if (skip && same(skip, &u)) {
+        continue;
+      }
+      hits++;
+      if (light ? hits == 1 || u.n < pick->mid.n : draw() % hits == 0) {
+        pick->x = x;
+        pick->y = y;
+        pick->mid = u;
+      }
+    }
+  }
+  return hits;
+}
+
 static int move(int id, int start, int len, int expand, uint64_t hidden, int light) {
   Chain *c = &proof[id];
   Term  *a = c->t + start, *b = a + len;
-  int    x = 0, y = 0, hits = 0;
-  Term   mid = {0};
+  WalkHit pick = {0};
   if (len >= 2 && same(a,b) && c->n > len) {
     int tail = c->n - start - len;
     memmove(a + 1, b + 1, tail * sizeof(Term));
@@ -502,71 +628,87 @@ static int move(int id, int start, int len, int expand, uint64_t hidden, int lig
         continue;
       }
       if (valid(a, b, r) || valid(a, b, -r)) {
-        x = valid(a, b, r) ? r : -r;
+        pick.x = valid(a, b, r) ? r : -r;
         break;
       }
     }
   }
-  if (!x) {
+  if (!pick.x) {
     if (len == 1 && (!expand || c->n + 1 >= TERMS)) {
       return 0;
     }
-    int l = edits(a, id, 26, left, hidden), h = edits(b, id, 52, right, hidden);
-    for (int i = 0; i < l; i++) {
-      for (int j = 0; j < h; j++) {
-        Term u;
-        if (!join_edits(left + i, right + j, &u) || same(a, &u) || same(b, &u) ||
-            (!hidden && len == 2 && same(a + 1, &u))) {
-          continue;
-        }
-        hits++;
-        if (light ? hits == 1 || u.n < mid.n : draw() % hits == 0) {
-          x = left[i].rule;
-          y = -right[j].rule;
-          mid = u;
-        }
-      }
-    }
-    if (!hits) {
+    const Term *skip = !hidden && len == 2 ? a + 1 : NULL;
+    if (!middle(a, b, id, skip, hidden, light, &pick)) {
       return 0;
     }
   }
-  int m = y ? 2 : 1, tail = c->n - start - len;
+  int m = pick.y ? 2 : 1, tail = c->n - start - len;
   memmove(a + m, b, (tail + 1) * sizeof(Term));
   memmove(c->rule + start + m, c->rule + start + len, (tail + 1) * sizeof(int));
-  c->rule[start + 1] = x;
-  if (y) {
-    a[1] = mid;
-    c->rule[start + 2] = y;
+  c->rule[start + 1] = pick.x;
+  if (pick.y) {
+    a[1] = pick.mid;
+    c->rule[start + 2] = pick.y;
   }
   c->n += m - len;
   return len - m;
+}
+
+static void copy_chain(Chain *dst, const Chain *src) {
+  memcpy(dst, src, offsetof(Chain, t) + (src->n + 1) * sizeof(Term));
+}
+
+static void copy_walk(Chain *dst, const Chain *src, int rows) {
+  for (int i = 1; i < rows; i++) {
+    copy_chain(dst + i, src + i);
+  }
 }
 
 static void shuffle(void) {
   if (count < 4) {
     return;
   }
+  // Keep citations in the original numbering until the last adjacent swap.
+  int at[MAX], where[MAX];
+  for (int i = 1; i < count; i++) {
+    at[i] = i;
+  }
   for (int k = 0; k < count * 4; k++) {
     int i = 2 + draw() % (count - 3);
-    Chain *a = proof + i, *b = a + 1;
+    const Chain *b = proof + at[i + 1];
     int dep = 0;
     for (int j = 1; j <= b->n; j++) {
-      dep |= abs(b->rule[j]) == i;
+      dep |= abs(b->rule[j]) == at[i];
     }
-    if (dep) {
+    if (!dep) {
+      int tmp = at[i];
+      at[i] = at[i + 1];
+      at[i + 1] = tmp;
+    }
+  }
+  for (int i = 1; i < count; i++) {
+    where[at[i]] = i;
+  }
+  for (int i = 2; i < count; i++) {
+    if (at[i] == i) {
       continue;
     }
-    Chain tmp = *a;
-    *a = *b;
-    *b = tmp;
-    for (int j = i + 2; j < count; j++) {
-      for (int h = 1; h <= proof[j].n; h++) {
-        int *r = proof[j].rule + h;
-        if (abs(*r) == i || abs(*r) == i + 1) {
-          *r = (*r > 0 ? 1 : -1) * (2 * i + 1 - abs(*r));
-        }
-      }
+    Chain tmp;
+    copy_chain(&tmp, proof + i);
+    int j = i;
+    while (at[j] != i) {
+      int next = at[j];
+      copy_chain(proof + j, proof + next);
+      at[j] = j;
+      j = next;
+    }
+    copy_chain(proof + j, &tmp);
+    at[j] = j;
+  }
+  for (int i = 2; i < count; i++) {
+    for (int j = 1; j <= proof[i].n; j++) {
+      int r = proof[i].rule[j];
+      proof[i].rule[j] = r > 0 ? where[r] : -where[-r];
     }
   }
 }
@@ -2223,17 +2365,20 @@ static int bounded_joint(int score, int bound) {
 
 static int walk(int score, int rounds, int ceiling, int limit, int automatic, int native) {
   int low = score, size = area(), saved = count;
-  memcpy(best, proof, sizeof(best));
+  if (automatic || rounds > 0) {
+    begin_walk();
+  }
+  copy_walk(best, proof, saved);
   static Chain incumbent[MAX];
   int baseline = low, initial = saved;
   if (automatic) {
-    memcpy(incumbent, best, sizeof(best));
+    copy_walk(incumbent, best, initial);
     rounds = 256 * low;
     ceiling = size + size / 12;
   }
   for (int k = 0; k < rounds; k++) {
     if (k % (ceiling ? 64 : 200) == 0) {
-      memcpy(proof, best, sizeof(best));
+      copy_walk(proof, best, saved);
       count = saved;
       score = compact(2 + draw() % (count - 2));
     }
@@ -2254,21 +2399,25 @@ static int walk(int score, int rounds, int ceiling, int limit, int automatic, in
     }
     move(id, draw() % (c->n - len + 1), len, 1, 0, 0);
     score = compact(0);
-    int better = score < low || (score == low && (ceiling ? area() <= ceiling : area() < size));
+    int cost = score == low ? area() : 0;
+    int better = score < low || (score == low && (ceiling ? cost <= ceiling : cost < size));
     if (limit && count != saved) {
       better = count < saved && score <= limit;
     }
     if (better) {
+      size = score == low ? cost : area();
       if (!automatic || score < low) {
-        fprintf(stderr, "%d area %d at %d\n", score, area(), k);
+        fprintf(stderr, "%d area %d at %d\n", score, size, k);
       }
-      size = area();
+      if (score != low || !same_merge(best, saved)) {
+        copy_walk(best, proof, count);
+      }
       low = score;
       saved = count;
-      memcpy(best, proof, sizeof(best));
     }
   }
-  memcpy(proof, best, sizeof(best));
+  walk_cache = NULL;
+  copy_walk(proof, best, saved);
   count = saved;
   if (rounds > 0) {
     low = lighten();
@@ -2281,7 +2430,7 @@ static int walk(int score, int rounds, int ceiling, int limit, int automatic, in
     low = mine(reroute(compact(0), 0), 0);
   }
   if (automatic && low >= baseline) {
-    memcpy(proof, incumbent, sizeof(proof));
+    copy_walk(proof, incumbent, initial);
     count = initial;
     low = baseline;
   }
