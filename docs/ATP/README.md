@@ -44,6 +44,14 @@ Two surfaces drive it:
   both problem occurrences. Without a verified distinct interpretation
   a countermodel of the weaker theory is inconclusive. See
   [the replay and mutation checks](../../tests/atp/native_distinct_objects.sh).
+  For an untyped universal matrix whose direct distribution would
+  produce over 4096 clauses, the checker searches for the cited clause
+  one disjunct at a time. It chooses one branch of each conjunction
+  and requires both branches of a disjunction. All the literals must
+  match under one variable renaming, including multiplicities. An
+  exhausted search leaves this check inconclusive. The two-parent
+  replay also simplifies explicit `$false` disjuncts in split proofs.
+  See `tests/atp/native_distributed_clause.sh`.
   Both strict profiles can verify a reduction of one untyped clause by
   matching its surviving literals in order under one substitution.
   Child variables stay fixed. Equality resolution can remove a reflexive

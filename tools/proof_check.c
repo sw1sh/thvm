@@ -1930,7 +1930,21 @@ static int pc_clause_demod(Term rule, const Term *src, const Term *dst, int n) {
   return 0;
 }
 
+static int pc_is_or(Term t) {
+  return term_tag(t) == TAG_CTR && term_ext(t) == PC_LAB_OR;
+}
+
 static int pc_clause_sup(Term pa, Term pb, Term concl) {
+  // A split may leave an explicit $false disjunct at the pivot.
+  if (pc_is_or(pa)) {
+    pa = pc_simp_tf(pa);
+  }
+  if (pc_is_or(pb)) {
+    pb = pc_simp_tf(pb);
+  }
+  if (concl && pc_is_or(concl)) {
+    concl = pc_simp_tf(concl);
+  }
   Term la[PC_SUP_LITS], lb[PC_SUP_LITS], lc[PC_SUP_LITS];
   int  na = 0, nb = 0, nc = 0;
   int  empty = concl == 0 || pc_is_false(concl);
@@ -5332,6 +5346,65 @@ static int pc_cnf_has_clause(Term cnf, Term clause) {
   return shape != 0 && (pc_alpha_eq(shape, clause) || pc_clause_variant(shape, clause));
 }
 
+typedef struct PcCnfTail {
+  Term term;
+  const struct PcCnfTail *next;
+} PcCnfTail;
+
+typedef struct {
+  Term part[PC_SUP_LITS], want[PC_SUP_LITS];
+  int n;
+  PcAlphaMatch match;
+  u32 budget;
+} PcCnfGoal;
+
+// Distribution takes one conjunct but both sides of every disjunction.
+// Reject impossible literals before exploring the remaining disjuncts.
+// A full path still needs one bijection across all of its literals.
+static int pc_cnf_path(Term f, const PcCnfTail *tail, PcCnfGoal *g, int at, u32 depth) {
+  if (depth > 512u || !g->budget || at >= g->n) {
+    return 0;
+  }
+  g->budget--;
+  if (fol_is_and(f)) {
+    return pc_cnf_path(term_ctr_at(f, 0), tail, g, at, depth + 1u) ||
+           pc_cnf_path(term_ctr_at(f, 1), tail, g, at, depth + 1u);
+  }
+  if (pc_is_or(f)) {
+    PcCnfTail right = {term_ctr_at(f, 1), tail};
+    return pc_cnf_path(term_ctr_at(f, 0), &right, g, at, depth + 1u);
+  }
+  if ((at + 1 == g->n) != (tail == NULL)) {
+    return 0;
+  }
+  if (!pc_clause_lits(f, g->part, &at)) {
+    return 0;
+  }
+  if (!tail) {
+    return pc_lits_variant(g->part, g->want, g->n, 0, 0u, &g->match, &g->budget);
+  }
+  for (int j = 0; j < g->n && g->budget; j++) {
+    g->budget--;
+    if (term_ext(f) == term_ext(g->want[j]) && pc_alpha_eq(f, g->want[j])) {
+      return pc_cnf_path(tail->term, tail->next, g, at, depth + 1u);
+    }
+  }
+  return 0;
+}
+
+static int pc_cnf_large(Term matrix, Term clause) {
+  static int ab[PC_MAX_RVARS], ba[PC_MAX_RVARS];
+  PcCnfGoal g = {.match = {ab, ba, NULL, 0u}, .budget = 1u << 16};
+  if (!pc_clause_lits(clause, g.want, &g.n) || !g.n) {
+    return 0;
+  }
+  for (u32 i = 0; i < PC_MAX_RVARS; i++) {
+    ab[i] = -1;
+    ba[i] = -1;
+  }
+  return pc_cnf_path(matrix, NULL, &g, 0, 0u);
+}
+
 // Each clause in the bounded distribution of a universal matrix is a
 // consequence of the parent. Existentials and nested binders need a
 // separate checked transformation before this test can apply.
@@ -5343,8 +5416,10 @@ static int pc_cnf_step_matches(Term parent, Term conclusion) {
     Term normal = fol_nnf_bounded(parent, 65536u);
     if (normal != 0) {
       Term matrix = pc_strip_forall(normal);
-      if (!pc_has_quant(matrix) && pc_cnf_est(matrix) <= 4096.0) {
-        matches = pc_cnf_has_clause(fol_distribute(matrix), clause);
+      if (!pc_has_quant(matrix)) {
+        matches = pc_cnf_est(matrix) <= 4096.0
+                ? pc_cnf_has_clause(fol_distribute(matrix), clause)
+                : pc_cnf_large(matrix, clause);
       }
     }
   }
