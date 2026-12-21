@@ -50,8 +50,8 @@ static int embedded_abort_requested(void) {
 
 #include "../../../tools/atp_cli/tptp_portfolio.c"
 
-static int tptp_library_solve(WolframLibraryData libData, MArgument *args,
-                              MArgument res, TptpSolveOptions options) {
+static int tptp_library_solve_mode(WolframLibraryData libData, MArgument *args,
+                                   MArgument res, TptpSolveOptions options, u8 shorten) {
   char *text = MArgument_getUTF8String(args[0]);
   double seconds = MArgument_getReal(args[1]);
   if (atomic_flag_test_and_set(&g_tptp_busy)) {
@@ -60,10 +60,12 @@ static int tptp_library_solve(WolframLibraryData libData, MArgument *args,
   }
 
   g_tptp_lib = libData;
+  g_tptp_shorten = shorten;
   g_tptp_aborted = 0;
   g_tptp_abort_tick = 0;
   size_t output_size = 0;
   char *output = tptp_solve_text("input", text, seconds, options, &output_size);
+  g_tptp_shorten = TPTP_SHORTEN_INHERIT;
   g_tptp_lib = NULL;
   libData->UTF8String_disown(text);
   atomic_flag_clear(&g_tptp_busy);
@@ -79,6 +81,11 @@ static int tptp_library_solve(WolframLibraryData libData, MArgument *args,
   }
   free(output);
   return err;
+}
+
+static int tptp_library_solve(WolframLibraryData libData, MArgument *args,
+                              MArgument res, TptpSolveOptions options) {
+  return tptp_library_solve_mode(libData, args, res, options, TPTP_SHORTEN_INHERIT);
 }
 
 EXTERN_C DLLEXPORT int thvm_wl_tptp_solve(WolframLibraryData libData,
@@ -159,6 +166,7 @@ static int tptp_library_solve_config(WolframLibraryData libData, mint argc,
   mint awr_age_raw = flagged ? MArgument_getInteger(args[15]) : 0;
   mint awr_wt      = flagged ? MArgument_getInteger(args[16]) : 0;
   u64  ext_flags   = (awr_age_raw >= 0) ? (((u64)awr_age_raw) >> 32) : ~0ull;
+  u64  shorten     = ext_flags >> 2;
   mint awr_age     = (awr_age_raw >= 0) ? (mint)((u64)awr_age_raw & 0xFFFFFFFFull) : -1;
   if (fsr < 0 || fsr > 2 || limit < 0 || (u64)limit > UINT32_MAX ||
       (tol != 0.0 && (limit != 0 || !fof_sine_tolerance_ok(tol))) ||
@@ -174,9 +182,11 @@ static int tptp_library_solve_config(WolframLibraryData libData, mint argc,
       (((uflags >> 26) & 3ull) > 2ull) || (((uflags >> 28) & 3ull) > 2ull) ||
       (((uflags >> 32) & 3ull) > 2ull) || (((uflags >> 34) & 3ull) > 2ull) ||
       (((uflags >> 38) & 3ull) > 2ull) ||
-      awr_age < 0 || ext_flags > 3ull ||
+      awr_age < 0 || shorten > TPTP_SHORTEN_OFF ||
       awr_wt < 0 || (u64)awr_wt > UINT32_MAX ||
-      (strategy == TPTP_STRATEGY_DEFAULT && (select >= 0 || avatar >= 0 || (uflags & ~((15ull << 32) | (1ull << 37) | (63ull << 56))) != 0ull || awr_age > 0 || awr_wt > 0 || (ext_flags & ~2ull) != 0ull)) ||
+      (strategy == TPTP_STRATEGY_DEFAULT && (select >= 0 || avatar >= 0 ||
+       (uflags & ~((15ull << 32) | (1ull << 37) | (63ull << 56))) != 0ull ||
+       awr_age > 0 || awr_wt > 0 || (ext_flags & 1ull) != 0ull)) ||
       (strategy == TPTP_STRATEGY_GOAL_PREDICATES && (limit > 0 || tol != 0.0))) {
     libData->UTF8String_disown(MArgument_getUTF8String(args[0]));
     return LIBRARY_FUNCTION_ERROR;
@@ -186,12 +196,15 @@ static int tptp_library_solve_config(WolframLibraryData libData, mint argc,
   AtpSineOptions sine = {(float)tol, (u32)depth, (u32)generality,
                          (u8)((uflags & (1ull << 37)) != 0ull), 0u};
   FofOrder order = {(int)lpo, (int)precedence, (int)boost};
+  // The portfolio tests for a null ordering. Packing a proof option alone
+  // still supplies all three order arguments, each set to Automatic (-1).
+  int has_order = lpo >= 0 || precedence >= 0 || boost >= 0;
   const int sos_modes[] = {0, FOF_SOS_DISABLED, FOF_SOS_ACTIVE_AXIOMS, FOF_SOS_ACTIVE_ALL, FOF_SOS_PASSIVE_AXIOMS};
   TptpSolveOptions options = {
     .relevance = {.mepo_limit = (u32)limit, .sine = tol != 0.0 ? &sine : NULL},
     .fsr = (int)fsr,
     .sos = sos_modes[sos + 1],
-    .order = ordered ? &order : NULL,
+    .order = has_order ? &order : NULL,
     .strategy = (int)strategy,
     .select = (int)select,
     .avatar = (int)avatar,
@@ -223,7 +236,7 @@ static int tptp_library_solve_config(WolframLibraryData libData, mint argc,
     .awr_wt = (u32)awr_wt,
     .naming_threshold = nm_val,
   };
-  return tptp_library_solve(libData, args, res, options);
+  return tptp_library_solve_mode(libData, args, res, options, (u8)shorten);
 }
 
 EXTERN_C DLLEXPORT int thvm_wl_tptp_solve_options(WolframLibraryData libData,
@@ -270,13 +283,15 @@ EXTERN_C DLLEXPORT int thvm_wl_tptp_solve_completion(WolframLibraryData libData,
   }
   double seconds = MArgument_getReal(args[1]);
   mint steps = MArgument_getInteger(args[2]);
-  mint mode = MArgument_getInteger(args[3]);
+  u64 mode_raw = (u64)MArgument_getInteger(args[3]);
+  u64 shorten = mode_raw >> 32;
+  u32 mode = (u32)mode_raw;
   mint other_weight = MArgument_getInteger(args[4]);
   mint lrs = MArgument_getInteger(args[5]);
   mint require_cone = MArgument_getInteger(args[6]);
   mint sine = MArgument_getInteger(args[7]);
   if (!isfinite(seconds) || seconds < 0.0 || steps <= 0 || (u64)steps > UINT32_MAX ||
-      mode < 0 || mode > 2 || other_weight < 2 || (u64)other_weight > UINT32_MAX ||
+      mode > 2u || shorten > TPTP_SHORTEN_OFF || other_weight < 2 || (u64)other_weight > UINT32_MAX ||
       (lrs != 0 && lrs != 1) || (require_cone != 0 && require_cone != 1) ||
       (sine != 0 && sine != 1)) {
     libData->UTF8String_disown(MArgument_getUTF8String(args[0]));
@@ -286,6 +301,7 @@ EXTERN_C DLLEXPORT int thvm_wl_tptp_solve_completion(WolframLibraryData libData,
     .steps = (u32)steps, .mode = (u8)mode, .other_weight = (u32)other_weight,
     .lrs = (u8)lrs, .require_cone = (u8)require_cone, .sine = (u8)sine,
   };
-  return tptp_library_solve(libData, args, res,
-                            (TptpSolveOptions){.completion = &completion, .naming_threshold = -1});
+  return tptp_library_solve_mode(libData, args, res,
+                                (TptpSolveOptions){.completion = &completion, .naming_threshold = -1},
+                                (u8)shorten);
 }

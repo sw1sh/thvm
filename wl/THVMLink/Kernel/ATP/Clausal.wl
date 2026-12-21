@@ -620,7 +620,14 @@ atpClausalIndexedOption[method_, key_, values_List] := With[
     ]
 ]
 
-$atpCompletionKeys = {"Strategy", "GoalWeightMode", "NonGoalWeight", "LRS", "GoalConeRequired", "SInE"};
+atpShortenProofMode[method_] := With[{value = atpMethodSubopt[method, "ShortenProof", Automatic]},
+    If[ value =!= Automatic && (! BooleanQ[value] || ! MatchQ[method, {"Clausal", ___Rule}]),
+        Throw[atpFailure[TFindProof::clausalorder, "ShortenProof", value], "TATPError"]
+    ];
+    Switch[value, Automatic, 0, True, 1, False, 2]
+]
+
+$atpCompletionKeys = {"Strategy", "GoalWeightMode", "NonGoalWeight", "LRS", "GoalConeRequired", "SInE", "ShortenProof"};
 
 atpCompletionMethodQ[method_] := atpMethodSubopt[method, "Strategy", Automatic] === "GoalWeightedCompletion"
 
@@ -645,6 +652,7 @@ atpCompletionArguments[method_, maxSteps_] := Module[{rules, keys, steps, mode, 
     MapThread[Function[{key, value},
         If[ ! BooleanQ[value], Throw[atpFailure[TFindProof::clausalorder, key, value], "TATPError"]]
     ], {{"LRS", "GoalConeRequired", "SInE"}, flags}];
+    mode = BitOr[mode, BitShiftLeft[atpShortenProofMode[method], 32]];
     {<|"Completion" -> Join[{steps, mode, weight}, Boole /@ flags]|>}
 ]
 
@@ -902,6 +910,8 @@ atpClausalArguments[method_, _] := Module[{
             If[ TrueQ[thfComp], awrAge = BitOr[awrAge, BitShiftLeft[1, 33]]];
         ]
     ];
+    (* Bits 34 and 35 affect only proof output. Keep the portfolio when no search settings change. *)
+    awrAge = BitOr[awrAge, BitShiftLeft[atpShortenProofMode[method], 34]];
     If[ flags =!= 0 || awrAge > 0 || awrWt > 0,
         extended = {flags, awrAge, awrWt}
     ];
@@ -935,7 +945,7 @@ atpClausalStageMethodQ[method : {"Clausal", rules___Rule}] := With[
         "BackwardSubsumptionResolution", "UnitResultingResolution", "DestructiveEqualityResolution",
         "BinaryResolution", "ReversePolarity", "KBOWeightScheme", "AgeQueue",
         "NonGoalWeightCoefficient", "ForwardDemodulation", "BackwardDemodulation", "ForwardGroundJoinability",
-        "THFComprehension",
+        "THFComprehension", "ShortenProof",
         "SplitAtActivation", "GoalSubtermDefinitions", "Condensation", "BlockedClauseElimination", "GoalTier",
         "SInEToAge", "SInESplitCutoff", "FormulaSInEIncluded",
         "ArithmeticAxioms", "SortEncoding", "NamingThreshold"

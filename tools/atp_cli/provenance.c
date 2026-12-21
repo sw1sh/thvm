@@ -35,7 +35,18 @@
 
 static int g_prov_on = 0;              // capture enabled (--proof)
 
+#ifdef THVM_TPTP_EMBEDDED
+// Set only while the LibraryLink entry owns g_tptp_busy.
+enum { TPTP_SHORTEN_INHERIT, TPTP_SHORTEN_ON, TPTP_SHORTEN_OFF };
+static u8 g_tptp_shorten;
+#endif
+
 static int cli_shorten_proof(void) {
+#ifdef THVM_TPTP_EMBEDDED
+  if (g_tptp_shorten != TPTP_SHORTEN_INHERIT) {
+    return g_tptp_shorten == TPTP_SHORTEN_ON;
+  }
+#endif
   const char *value = getenv("THVM_ATP_PROOF_SHORTEN");
   return value != NULL && !strcmp(value, "1");
 }
