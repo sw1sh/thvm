@@ -5747,6 +5747,35 @@ VerificationTest[
 ]
 
 VerificationTest[
+    Module[{input, proof, trial, ok, wrong, missing, unrelated},
+        input = WolframInstitute`THVMLink`ATP`Private`shortInput[StringJoin[
+            "cnf(one,axiom,f(X)=g(X)).\ncnf(two,axiom,g(X)=h(X)).\n",
+            "cnf(goal,negated_conjecture,f(a)!=h(a)).\n"]];
+        proof = StringRiffle[{
+            "cnf(c0, plain, f(X0) = g(X0), inference(cnf_transformation, [status(esa)], [f0_sk])).",
+            "cnf(c1, plain, g(X0) = h(X0), inference(cnf_transformation, [status(esa)], [f1_sk])).",
+            "cnf(p3, plain, f(X0) = h(X0), inference(demodulation, [status(thm)], [c0, c1])).",
+            "cnf(c2, plain, f(a) != h(a), inference(cnf_transformation, [status(esa)], [f2_sk])).",
+            "cnf(p4, plain, f(a) != f(a), inference(demodulation, [status(thm)], [p3, c2])).",
+            "cnf(p5, plain, $false, inference(equality_resolution, [status(thm)], [p4]))."
+        }, "\n"];
+        trial[text_] := Block[{WolframInstitute`THVMLink`ATP`Private`atpTptpRunText},
+            WolframInstitute`THVMLink`ATP`Private`atpTptpRunText[___] :=
+                <|"SZS" -> "Theorem", "Proof" -> text|>;
+            WolframInstitute`THVMLink`ATP`Private`shortNativeTrial[input, "trial", Automatic, 3]
+        ];
+        ok = trial[proof];
+        wrong = trial[StringReplace[proof, "f(X0) = h(X0)" -> "f(X0) = h(a)"]];
+        missing = trial[StringReplace[proof, "[p3, c2]" -> "[p9, c2]"]];
+        unrelated = trial[StringReplace[proof, "g(X0) = h(X0)" -> "f(X0) = h(X0)"]];
+        {If[AssociationQ[ok], {First[ok["Score"]], Length[ok["Chain"]]}],
+            FailureQ[wrong], FailureQ[missing], FailureQ[unrelated]}
+    ],
+    {{2, 1}, True, True, True},
+    TestID -> "ATPShorten/replay-scheduled-demodulation-and-reject-invalid-parents"
+]
+
+VerificationTest[
     Module[{trace, other, premises, allowed, candidates, node},
         node = WolframInstitute`THVMLink`ATP`Private`shortNode;
         trace = <|"Goal" -> {node["a"], node["b"]},
