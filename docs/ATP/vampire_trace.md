@@ -144,7 +144,12 @@ terms and symbols. Each selection copies only the clauses it reaches.
 It takes a private copy of the numbering tables so that unfolding and
 fresh definitions cannot change the next selection. A collection
 invalidates the term handles in the cache. An earlier premise filter
-changes symbol counts and therefore bypasses the cache.
+changes symbol counts and therefore bypasses the cache. On an input
+consisting entirely of universal unit equations, no strategy can reload
+the original clauses with a different clausification. The large-input
+portfolio can therefore keep the index across strategies that do not
+select premises. A split-queue search following entry 18 uses its own
+search state and the same index.
 `tests/atp/test_vampire_pp.c` compares repeated selections with fresh
 runs using the same seeds and checks isolation of term numbers.
 
@@ -261,7 +266,15 @@ without changing the queue. The container:
 - The weight is Vampire's (`Kernel/Clause.cpp`): the symbol count without
   the engine's `+1` per literal. `nwc` multiplies non-goal clauses only
   (`Clause::computeWeightForClauseSelection`), and it is 10 unless set, as
-  Vampire's default is.
+  Vampire's default is. `THVM_TPTP_LANE=cfg:nwc=0.68,...` and
+  `THVM_FOL_NWC=0.68` read the coefficient as a float, multiply by 100
+  and truncate, like `NonGoalWeightOptionValue` in
+  `Shell/Options.cpp:2730-2744`. The lane accepts values from 0.01 to
+  400. An explicit embedded lane coefficient wins over the environment.
+  The older lane spelling `nwc10=7` still means 0.7. For whole tenths
+  the two queue keys use their old scale to keep existing weight
+  limits valid. At 0.68 the multipliers are 68 for a non-goal clause
+  and 100 for a goal descendant.
 - Ties: the weight queue orders by (weight, age, input type, number), the
   age queue by (age, weight, input type, number); a negated conjecture's
   descendants come before an assumption's, before an axiom's.
@@ -343,18 +356,23 @@ the weight limit survive. See `Saturation/AWPassiveClauseContainers.cpp`
 and `cnf_lrs_joint_limits`.
 
 Vampire's queues are sorted, and its simulation walks them from the front
-(`simulationInit`, `simulationHasNext`), so one update costs about as
-much as the clauses it simulates. The passive heaps keep sorted copies of
-their entries for this walk (`CnfLrsOrder`): a clause pushed since the
-last update goes in by binary search, and a popped one leaves the front.
-Each update then walks the copies in the heaps' order, without sorting
-the passive set again. When a copy no longer mirrors its heap (a rebuilt
-age queue, a top that was not its least entry, a push that ran out of
-memory), the next update sorts that heap afresh. Only then does it count
-the live clauses of both copies and check that they hold the same ones;
-on copies so checked, the walk asks whether a live clause is left past a
-queue's head by looking ahead from it, as Vampire's does, instead of
-counting the whole passive set at every update.
+(`simulationInit`, `simulationHasNext`). FindProof keeps a sorted copy
+of each passive heap for this walk (`CnfLrsOrder`). A clause pushed
+since the last update goes in by binary search. A pop removes the
+first entry or an arrival still waiting to merge.
+
+When a tighter limit retires passive clauses, the sorted copies drop
+all occurrences of permanently empty slots. Each copy counts how many
+of these entries are still in its heap. Their eventual pops decrease
+the count. The heaps retain their order and the proof still has its
+premises. Picked or temporarily inactive clauses stay in the copies
+because they can return to the search.
+
+If a copy loses track of its heap, for example after an age queue
+rebuild or a failed allocation, the next update sorts that heap afresh
+and checks that both copies hold the same live clauses. Between rebuilds
+a look ahead from each cursor determines whether a live clause remains
+past its head.
 
 Each simulated pick advances just the queue chosen by the current
 age-to-weight balance. Both orders contain the same live clauses.
@@ -379,6 +397,22 @@ a successor among the original live entries. Exhausting an order
 removes its cutoff.
 See `PredicateSplitPassiveClauseContainers.cpp:246-330` and
 `AWPassiveClauseContainers.cpp:280-422` under `Saturation/`.
+
+The weight-only unit equality strategies `ueq-v25-28` and
+`ueq-v25-39` use Vampire's default first check at five percent of
+the simulated limit (`Shell/Options.cpp:1142`). Their simulated limits
+are 16000/14198 and 64000/32929 times the respective slice budgets.
+For a short probe the first estimate can therefore happen well before
+one second. Both strategies can retire passive clauses when a limit
+tightens.
+
+The unit equality strategy `ueq-v25-34` combines SInE ages with
+`nwc=0.68`, preordered backward demodulation, forward ground joinability
+and the transformation of all goals. The limited resource search uses
+a horizon of 32000/3813 seconds with its first check at five percent.
+On RNG004-10 the weight matters. Rounding it to 0.7 changes the
+activation after the first 212 clauses. At 0.68 all 821 activations
+agree with Vampire after variable renaming and equation orientation.
 
 The named unit equality strategies `ueq-v25-42` and `ueq-v25-43` use
 a SInE split with cutoffs 4 and 5 respectively. Both start estimating
@@ -414,7 +448,11 @@ limit checks more closely:
 - The limits are updated as clauses leave the unprocessed queue, at each
   500th pop and at each 51st while a limit holds, from the eleventh
   activation on (`LRS::poppedFromUnprocessed`, `Saturation/LRS.cpp:40-73`;
-  `cnf_vg_lrs_popped`).
+  `cnf_vg_lrs_popped`). Each successful passive selection counts at
+  once, including a clause dropped before generation. The eleventh
+  selection can therefore trigger an estimate while its own conclusions
+  leave the queue (`Saturation/SaturationAlgorithm.cpp:1280-1297`).
+  Input preprocessing happens before the first selection.
 - A new conclusion past every limit is dropped before forward
   simplification (`lrs_preemptive_deletes`,
   `Saturation/SaturationAlgorithm.cpp:906-914`), so its unsimplified
@@ -748,13 +786,24 @@ diagram adds each bound term once, times its variable's coefficient.
 Bound terms are subterms of stored clauses, but serving them from the
 memo measured no faster.
 
+At a weight tie with equal top symbols, each argument pair carries
+two flags for which sides still need substitution. The Knuth-Bendix
+and lexicographic path orderings share this operation in
+`src/fol/bound_pair.c`. For a Knuth-Bendix comparison, the diagram
+accumulates the two weight and variable balances from the rule and
+the matched images. A negative variable balance excludes both greater
+and equal. Only equal arguments lead to the next pair. Once both
+sides are images, the ordinary iterative comparator takes over.
+Only the bounded rule can make the walk recurse. No argument instance
+needs a temporary heap cell.
+
 Under the lexicographic path ordering the diagram is a set of nodes
 (`Kernel/TermOrderingDiagramLPO.cpp:21-120`), each comparing a
 subterm of the left side with a subterm of the right side and leaving
 by one of three exits for greater, equal and neither. The first visit
 expands a node. If the two subterms compare the same way under every
 substitution it goes straight to that exit. If one is a variable, the
-node stays a leaf. Otherwise the top symbols determine the chain of
+node can become a leaf. Otherwise the top symbols determine the chain of
 argument comparisons. A rule keeps at most 48 nodes. Any node that
 would exceed the limit also stays a leaf.
 
@@ -774,9 +823,19 @@ between distinct symbols and the recursion limit fall back to
 both the greater and equal exits against that ordering, including
 an image that shares a handle with the other side.
 
-The path-dependent pruning of Vampire's diagrams
-(`Kernel/TermPartialOrdering.cpp`) is not ported, so a leaf whose
-result follows from earlier leaves on the path is still evaluated.
+After the first traversal an incoming branch points straight to the
+next comparison or answer. Other branches can still share the old
+forwarding node. They take the same shortcut on their first visit.
+A collection invalidates the whole diagram, including its entry point.
+
+With total precedence, a new branch records the comparison and exit
+that led to it. On a variable comparison's first visit, the diagram
+uses the [partial order on this path](term_partial_order.md) to check
+whether the previous exits already decide this one. If so, it can
+skip the leaf for every substitution reaching that branch. Older
+continuations can be shared, so the diagram never extends their paths
+with facts from just one caller.
+
 `THVM_FOL_DEMOD_DIAGRAM=0` turns the records off.
 
 ### Function definition introduction
@@ -826,7 +885,7 @@ A joinable clause is retired and the selection still counts as a
 step. `src/fol/fgj.c` is the port:
 
 - The orders are not listed up front. The test keeps a partial
-  ordering of the clause's variables (`Kernel/TermPartialOrdering.cpp`,
+  [ordering of the clause's variables](term_partial_order.md) (`Kernel/TermPartialOrdering.cpp`,
   `Kernel/PartialOrdering.cpp`), empty at first, and one equation to
   join under it.
 - When the two sides have one shape, the variable pairs that would
@@ -848,14 +907,21 @@ step. `src/fol/fgj.c` is the port:
 - The clause is joinable when every case ends in an equation with two
   identical sides, within 500 steps (`ITERATION_LIMIT`).
 
-A clause that was split stays stored as the record its components came
-from; it is not a rule here, as it is not in Vampire's index. Two
-things are not Vampire's: of several rules that rewrite a subterm the
-port takes the one registered first, where Vampire takes the first its
-substitution tree returns, and it closes a partial ordering to a
-fixpoint of the composition rules instead of incrementally. A test
-that would need more than 16 terms in one ordering, 768 diagram nodes
-or 16 constraints for one rewrite answers "not joinable".
+A split clause remains stored as the record its components came from.
+Only the components can supply rules. Like Vampire
+(`Indexing/TermIndex.cpp:118-147`), this check reads the same code tree
+as forward demodulation. It uses each matcher's variable bindings and
+stops on the first successful extension. This order matters. Given
+commutativity, `f(a,Y) = b` and `f(X,X) = X`, in that insertion order,
+commutativity cannot rewrite `f(a,a)`. The alternative on the second
+argument precedes the one on the first, so the result is `a`.
+
+If the index is unavailable or incomplete, the test scans the stored
+rules in registration order. Neither path cuts off after a fixed
+number of candidates. A stale or ineligible match cannot hide a later
+one. The partial ordering closes to a fixpoint of the composition
+rules. A test that would need more than 16 terms in one ordering, 768
+diagram nodes or 16 constraints for one rewrite keeps the equation.
 
 Lanes outside Vampire's generation order keep the earlier test on new
 clauses (`cnf_fgj_tautology` in `src/fol/sat.c`): up to three
@@ -1429,7 +1495,18 @@ inferences as Vampire 5.0.1 does (`src/fol/vgen.c`):
   first to last, the first rewrites the second to a tautology; taken
   last first, the second is retained and is Vampire's 16th given clause
   (`tests/atp/atp_inproc_conclusion_order.sh`).
-- Term sharing. When Discount unpacks a conclusion or its earlier proof
+- Term sharing. Applying a substitution reuses a constructor when
+  all its arguments are unchanged. Each variable still receives its
+  first-use number and every constructor registers its term age in
+  the original order. The queue holds a single handle for a subterm
+  allocated before the activation. These immutable cells survive
+  every rollback inside the activation. The queue drains and forgets
+  the boundary before the next collection. Temporary constructors
+  travel as a label and arity followed by packed arguments. A forward
+  rewrite can cite the original packed clause as a proof step when
+  its literal count, signs and atoms still match the saved input.
+  A changed or unavailable input is packed again.
+- When Discount unpacks a conclusion or its earlier proof
   steps, it reuses constructors with the same label, arity and children
   (`Indexing/TermSharing.cpp`). Each lane caches up to 65,536 handles.
   The cache records at most 256 insertions per turn and skips further

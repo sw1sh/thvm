@@ -199,6 +199,23 @@ static void check_lane_vampire_order(void) {
     unsetenv("THVM_FOL_PRC");
     FofPpCfg cfg;
     AtpSineOptions sine;
+    if (!tptp_cfg_parse("nwc=0.68", &cfg, &sine) || cfg.nwc100 != 68u ||
+        !tptp_cfg_parse("nwc=0.689", &cfg, &sine) || cfg.nwc100 != 68u ||
+        !tptp_cfg_parse("nwc10=7", &cfg, &sine) || cfg.nwc100 != 70u ||
+        !tptp_cfg_parse("nwc10=0", &cfg, &sine) || cfg.nwc100 != 0u ||
+        tptp_cfg_parse("nwc=-1", &cfg, &sine) || tptp_cfg_parse("nwc=0", &cfg, &sine) ||
+        tptp_cfg_parse("nwc=0.68x", &cfg, &sine) || tptp_cfg_parse("nwc=nan", &cfg, &sine) ||
+        tptp_cfg_parse("nwc10=-1", &cfg, &sine)) {
+      fprintf(stderr, "non-goal weight parsing mismatch\n");
+      bad++;
+    }
+    setenv("THVM_FOL_NWC", "0.68", 1);
+    CnfState *weighted = cnf_init(64u);
+    if (weighted->nwc100 != 68u) {
+      bad++;
+    }
+    cnf_free(weighted);
+    unsetenv("THVM_FOL_NWC");
     if (tptp_cfg_parse("vorder=1,prc=2", &cfg, &sine) ||
         tptp_cfg_parse("vorder=1,prc=-1", &cfg, &sine)) {
       bad++;
@@ -340,6 +357,18 @@ static void check_kbo_max_zero(void) {
 }
 
 static void check_lrs_estimate(void) {
+  const FofPpCfg *lanes[] = {&TPTP_UEQ_V25_28, &TPTP_UEQ_FOLLOW[UEQ_39]};
+  for (u32 k = 0u; k < 2u; k++) {
+    const FofPpCfg *lane = lanes[k];
+    double limit = 4.0 * lane->lrs_horizon;
+    u32 estimate = 0u;
+    int pct = lane->lftc_explicit ? lane->lftc : -1;
+    check(!fof_lrs_estimate(pct, 0, 0.049 * limit, 4, lane->lrs_horizon, 100u, &estimate),
+          lane->name, "no estimate below five percent of the simulated limit");
+    check(fof_lrs_estimate(pct, 0, 0.051 * limit, 4, lane->lrs_horizon, 100u, &estimate) &&
+          estimate == 1860u, lane->name, "estimate against the simulated limit before one second");
+  }
+
   // Two seconds of setup and eight of saturation. At 50 percent,
   // three seconds of saturation determine the observed throughput.
   u32 reach = 42u;

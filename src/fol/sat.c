@@ -252,6 +252,20 @@ static void cnf_asets_free(CnfAsets *a);
 // THVM_FOL_GOAL_TIER=0 drops the penalty (flat weight order).
 #define CNF_NONGOAL_PENALTY (1u << 20)
 
+// Vampire's NonGoalWeightOptionValue (Shell/Options.cpp:2730-2744)
+// takes the integer part of a single-precision value times 100.
+fn u32 cnf_parse_nwc(const char *text) {
+  if (text == NULL) {
+    return 0u;
+  }
+  char *end;
+  float v = strtof(text, &end);
+  if (end == text || *end != '\0' || !(v > 0.0f && v <= 400.0f)) {
+    return 0u;
+  }
+  return (u32)(v * 100.0f);
+}
+
 fn CnfState *cnf_init(u32 step_cap) {
   CnfState *s = (CnfState *)calloc(1, sizeof(CnfState));
   if (s == NULL) return NULL;
@@ -388,16 +402,7 @@ fn CnfState *cnf_init(u32 step_cap) {
     const char *e = getenv("THVM_FOL_SOS");
     s->sos_on = (e != NULL && e[0] != '\0' && e[0] != '0') ? 1u : 0u;
   }
-  // Non-goal weight coefficient (THVM_FOL_NWC, e.g. "2.5"): stored
-  // fixed-point x10; 0 keeps the legacy additive tier penalty.
-  s->nwc10 = 0u;
-  {
-    const char *e = getenv("THVM_FOL_NWC");
-    if (e != NULL && e[0] != '\0') {
-      double v = atof(e);
-      if (v > 0.0 && v < 400.0) s->nwc10 = (u32)(v * 10.0 + 0.5);
-    }
-  }
+  s->nwc100 = cnf_parse_nwc(getenv("THVM_FOL_NWC"));
   {
     const char *e = getenv("THVM_FOL_VQ");
     if (e != NULL && e[0] != '\0' && e[0] != '0') cnf_set_vq(s, e[0] == '2' ? 2u : 1u);
@@ -974,7 +979,7 @@ static void cnf_lrs_order_push(CnfLrsOrder *o, u32 id) {
 
 // The heap gave up its top `id`: the least of the sorted entries and the
 // pending ones.
-static void cnf_lrs_order_pop(CnfLrsOrder *o, u32 id) {
+static void cnf_lrs_order_pop(const CnfState *s, CnfLrsOrder *o, u32 id) {
   if (!o->valid) {
     return;
   }
@@ -986,6 +991,10 @@ static void cnf_lrs_order_pop(CnfLrsOrder *o, u32 id) {
   }
   if (o->head < o->n && o->ids[o->head] == id) {
     o->head++;
+    return;
+  }
+  if (o->retired && s->clauses[id] == NULL) {
+    o->retired--;
     return;
   }
   o->valid = 0u;
@@ -1020,7 +1029,7 @@ static void cnf_pq_push(CnfState *s, u32 id) {
 static u32 cnf_pq_pop(CnfState *s) {
   if (s->n_pheap == 0u) return ~0u;
   u32 top = s->pheap[0];
-  cnf_lrs_order_pop(&s->lrs_order[0], top);
+  cnf_lrs_order_pop(s, &s->lrs_order[0], top);
   s->n_pheap--;
   if (s->n_pheap > 0u) {
     s->pheap[0] = s->pheap[s->n_pheap];
@@ -1085,7 +1094,7 @@ static void cnf_apq_push(CnfState *s, u32 id) {
 static u32 cnf_apq_pop(CnfState *s) {
   if (s->n_apq == 0u) return ~0u;
   u32 top = s->apq[0];
-  cnf_lrs_order_pop(&s->lrs_order[1], top);
+  cnf_lrs_order_pop(s, &s->lrs_order[1], top);
   s->n_apq--;
   if (s->n_apq > 0u) {
     s->apq[0] = s->apq[s->n_apq];
@@ -1406,12 +1415,14 @@ static void cnf_fd_clear_pending(CnfState *s) {
 // Vampire's weightForClauseSelection (Kernel/Clause.cpp:615-627): the
 // literal weights alone (w less one per literal) times the coefficient's
 // numerator for a non-goal clause, its denominator for a goal descendant;
-// nwc10/10 is that fraction.
+// keep the existing scale for whole tenths, including LRS weight caps.
 // Clause::computeWeightForClauseSelection from the literal weights vw:
 // Vampire's nwc defaults to 10 (Shell/Options.cpp, NonGoalWeightOptionValue).
 // Unsigned and wrapping, as Vampire's is.
 static u32 cnf_vq_wcs(const CnfState *s, u32 vw, u8 goal) {
-  return vw * ((goal & 1u) ? 10u : (s->nwc10 != 0u) ? s->nwc10 : 100u);
+  u32 nwc = s->nwc100 ? s->nwc100 : 1000u;
+  u32 factor = (goal & 1u) ? 100u : nwc;
+  return vw * (nwc % 10u == 0u ? factor / 10u : factor);
 }
 
 static u32 cnf_pri_key(const CnfState *s, const FolClause *c, u32 w, u8 goal) {
@@ -1419,8 +1430,8 @@ static u32 cnf_pri_key(const CnfState *s, const FolClause *c, u32 w, u8 goal) {
     return cnf_vq_wcs(s, w - c->n_lits, goal);
   }
   return (goal || s->goal_tier == 0u) ? w
-         : (s->nwc10 != 0u) ? (w * s->nwc10) / 10u
-                            : w + CNF_NONGOAL_PENALTY;
+         : (s->nwc100 != 0u) ? (u32)(((u64)w * s->nwc100) / 100u)
+                             : w + CNF_NONGOAL_PENALTY;
 }
 
 // Vampire's simplifying inferences keep their main premise's age
@@ -3806,10 +3817,13 @@ fn void cnf_set_age_depth(CnfState *s, u8 on) {
     s->age_depth = want;
   }
 }
-fn void cnf_set_nwc10(CnfState *s, u32 nwc10) {
+fn void cnf_set_nwc100(CnfState *s, u32 nwc100) {
   if (s != NULL) {
-    s->nwc10 = nwc10;
+    s->nwc100 = nwc100;
   }
+}
+fn void cnf_set_nwc10(CnfState *s, u32 nwc10) {
+  cnf_set_nwc100(s, 10u * nwc10);
 }
 fn void cnf_set_fd(CnfState *s, u8 mode) {
   if (s != NULL) {
@@ -3964,7 +3978,7 @@ static void cnf_lrs_sort(const CnfState *s, u32 *ids, u32 *tmp, u32 n, CnfLrsLes
 // Returns 0 out of memory, 1 when it merged, 2 when it sorted afresh.
 static u8 cnf_lrs_order_sync(const CnfState *s, CnfLrsOrder *o, const u32 *heap, u32 nheap,
                              CnfLrsLess less) {
-  if (o->valid && o->n - o->head + o->npend != nheap) {
+  if (o->valid && o->n - o->head + o->npend + o->retired != nheap) {
     o->valid = 0u;
   }
   u32 need = o->valid ? o->n - o->head + o->npend : nheap;
@@ -3990,6 +4004,7 @@ static u8 cnf_lrs_order_sync(const CnfState *s, CnfLrsOrder *o, const u32 *heap,
     o->head = 0u;
     o->n = nheap;
     o->npend = 0u;
+    o->retired = 0u;
     o->valid = 1u;
     return 2u;
   }
@@ -4202,6 +4217,28 @@ static CnfLrsLimits cnf_lrs_joint_limits(CnfState *s, u32 remaining_picks) {
 
 static u8 cnf_lrs_mark_loss(CnfState *s, u32 id);
 
+// The passive heaps keep retired entries until they reach the top.
+// The forecast can forget them now. Picked and stale clauses can wake
+// up again, so only a permanently empty slot leaves the sorted copy.
+static void cnf_lrs_order_prune(const CnfState *s, CnfLrsOrder *o) {
+  if (!o->valid) {
+    return;
+  }
+  u32 end = o->head;
+  for (u32 i = end; i < o->n; i++) {
+    if ((i & 127u) == 127u && cnf_lrs_joint_late()) {
+      o->valid = 0u;
+      return;
+    }
+    u32 id = o->ids[i];
+    if (s->clauses[id] != NULL) {
+      o->ids[end++] = id;
+    }
+  }
+  o->retired += o->n - end;
+  o->n = end;
+}
+
 static void cnf_lrs_retire_passive(CnfState *s) {
   for (u32 k = 0u; k < s->n_pheap; k++) {
     if (g_cnf_late || ((k & 0x7Fu) == 0u && cnf_wall_fired())) {
@@ -4219,6 +4256,13 @@ static void cnf_lrs_retire_passive(CnfState *s) {
     }
   }
   cnf_flush_deferred(s);
+  if (s->lrs_joint && s->status == ATP_RUNNING) {
+    cnf_lrs_order_prune(s, &s->lrs_order[0]);
+    cnf_lrs_order_prune(s, &s->lrs_order[1]);
+    if (g_cnf_late) {
+      s->status = ATP_ABORTED;
+    }
+  }
 }
 
 // Limited-resource watermark: keep roughly the `remaining_picks`
@@ -9865,7 +9909,7 @@ static u8 cnf_sq_heap_push(const CnfState *s, CnfSqHeap *q, u32 id, CnfSqLess le
 
 static void cnf_sq_heap_drop(const CnfState *s, CnfSqHeap *q, CnfSqLess less) {
   if (q->order != NULL) {
-    cnf_lrs_order_pop(q->order, q->h[0]);
+    cnf_lrs_order_pop(s, q->order, q->h[0]);
   }
   q->n--;
   if (q->n == 0u) {
@@ -13337,6 +13381,11 @@ fn AtpStatus cnf_step(CnfState *s) {
     s->status = (s->lrs_on && s->lrs_dropped > 0u) ? ATP_ABORTED
                                                    : ATP_QUEUE_EMPTY;
     return s->status;
+  }
+  // SaturationAlgorithm.cpp:1292-1294 counts the current pick before
+  // simplification. Its conclusions reach LRS before s->step advances.
+  if (s->vgen != NULL) {
+    s->vgen->selections++;
   }
   if (s->sq != NULL && s->sq->nicw && s->sq->trace) {
     u32 guards = 0u;

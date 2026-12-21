@@ -266,8 +266,8 @@ static KboCmp kbo_rec(Term s, Term t, const KboConfig *cfg) {
 //
 // State for one comparison.  `bal[v]` is count(s,v) - count(t,v) for
 // the *current* Vortest scope; `touched[0..n_touched)` lists the var
-// ids with a nonzero entry so the table clears in O(#touched).  A var
-// id is pushed onto `touched` the first time its balance leaves 0.
+// ids to clear. A variable can leave zero more than once in a comparison.
+// When that fills the list, cover every variable for the rest of the scope.
 
 typedef struct {
   const KboConfig *cfg;
@@ -300,11 +300,19 @@ static inline u32 kbo_ctr_children(Term t, u64 *base) {
   return (u32)term_val(heap_read(loc));
 }
 
-// Bump variable `id`'s balance by `delta`, recording first touch.
 static inline void kbo_bump(KboLin *st, u32 id, int delta) {
-  if (id >= KBO_BAL_VAR) return;
+  if (id >= KBO_BAL_VAR) {
+    return;
+  }
   int prev = st->bal[id];
-  if (prev == 0) st->touched[st->n_touched++] = id;
+  if (prev == 0 && st->n_touched < KBO_BAL_VAR) {
+    st->touched[st->n_touched++] = id;
+    if (st->n_touched == KBO_BAL_VAR) {
+      for (u32 k = 0u; k < KBO_BAL_VAR; k++) {
+        st->touched[k] = k;
+      }
+    }
+  }
   st->bal[id] = prev + delta;
 }
 

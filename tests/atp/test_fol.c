@@ -660,9 +660,10 @@ static void test_ordering_record(void) {
   const u32 n_rules    = sizeof rules / sizeof rules[0];
   const u32 n_subj     = sizeof subjects / sizeof subjects[0];
   u32 decided = 0u, wrong = 0u, fired = 0u;
+  u64 allocated = 0u;
   for (u32 o = 0u; o < 2u; o++) {
     for (u32 r = 0u; r < n_rules; r++) {
-      FolTod d;
+      FolTod d = {0};
       fol_tod(&d, &orders[o], rules[r][0], rules[r][1]);
       CHECK(d.kind != FOL_TOD_UNBUILT);
       for (u32 i = 0u; i < n_subj * n_subj * n_subj; i++) {
@@ -675,7 +676,9 @@ static void test_ordering_record(void) {
         if (lhs_vars[r] & 4u) {
           sub.bindings[130] = subjects[i / (n_subj * n_subj)];
         }
-        u8 got = fol_tod_gt(&d, rules[r][0], rules[r][1], &sub);
+        u64 top = CURRENT_CTX->heap_next;
+        u8  got = fol_tod_gt(&d, rules[r][0], rules[r][1], &sub);
+        allocated += CURRENT_CTX->heap_next - top;
         Term l = fol_subst_apply(rules[r][0], &sub);
         Term t = fol_subst_apply(rules[r][1], &sub);
         u8 ref = thvm_kbo(l, t, &orders[o]) == KBO_GT ? 1u : 0u;
@@ -688,10 +691,11 @@ static void test_ordering_record(void) {
     }
   }
   CHECK_EQ(wrong, 0u);
+  CHECK_EQ(allocated, 0u);
   CHECK(fired > 1000u);
   CHECK(decided > 2u * (n_rules - 1u) * n_subj * n_subj * n_subj);
   // Commutativity never needs the built terms; a right side with its own variable never fires.
-  FolTod d;
+  FolTod d = {0};
   fol_tod(&d, &orders[0], rules[0][0], rules[0][1]);
   CHECK_EQ(d.kind, FOL_TOD_POLY);
   CHECK_EQ(d.n, 0u);
@@ -703,6 +707,29 @@ static void test_ordering_record(void) {
   CHECK_EQ(d.coef[0], -1);
   fol_tod(&d, &orders[0], p0, pred1(L_f, p0));
   CHECK_EQ(d.kind, FOL_TOD_FULL);
+  TEST_BEGIN("fol/ordering-record-kbo-applied");
+  {
+    // The left image shares a handle with the right pattern. Its p1 is
+    // a subject variable, while p1 on the right is still to be replaced.
+    Term shared = pred1(L_f, p1);
+    Term lhs = pred2(pair, p0, shared);
+    Term rhs = pred2(pair, shared, p0);
+    FolSubst sub = {{0}};
+    sub.bindings[128] = shared;
+    sub.bindings[129] = pred1(L_f, a);
+    for (u32 o = 0u; o < 2u; o++) {
+      fol_tod(&d, &orders[o], lhs, rhs);
+      u64 top = CURRENT_CTX->heap_next;
+      CHECK_EQ(fol_tod_gt(&d, lhs, rhs, &sub), 0u);
+      CHECK_EQ(CURRENT_CTX->heap_next, top);
+      fol_tod(&d, &orders[o], rhs, lhs);
+      CHECK_EQ(fol_tod_gt(&d, rhs, lhs, &sub), 0u);
+      CHECK_EQ(CURRENT_CTX->heap_next, top);
+      sub.bindings[129] = pred1(L_f, p1);
+      CHECK_EQ(fol_tod_gt(&d, rhs, lhs, &sub), 1u);
+      sub.bindings[129] = pred1(L_f, a);
+    }
+  }
   // Lexicographic path ordering: the diagram answers as thvm_lpo does, for every rule.
   static const u32 pa[16] = {0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15};
   static const u32 pb[16] = {0,1,2,3,4,5,6,7,8,9,13,12,15,11,14,10};
@@ -712,6 +739,36 @@ static void test_ordering_record(void) {
     { .precedence = pb, .n_labels = 16, .total = 1u },
     { .precedence = pc, .n_labels = 16, .total = 0u },
   };
+  TEST_BEGIN("fol/term-partial-order");
+  {
+    FolTpoCtx order = {.lpo = &paths[0]};
+    FolTpo po = {0};
+    u8 rel = TPO_UNK;
+    CHECK(!fol_tpo_get(&order, &po, p0, p1, &rel));
+    CHECK(fol_tpo_set(&order, &po, p0, p1, TPO_GT));
+    CHECK(fol_tpo_set(&order, &po, p1, p2, TPO_EQ));
+    CHECK(fol_tpo_get(&order, &po, p0, p2, &rel) && rel == TPO_GT);
+    CHECK(fol_tpo_get(&order, &po, p2, p0, &rel) && rel == TPO_LT);
+    CHECK(fol_tpo_get(&order, &po, pred1(L_f, p0), p2, &rel) && rel == TPO_GT);
+    CHECK(fol_tpo_get(&order, &po, p2, pred1(L_f, p0), &rel) && rel == TPO_LT);
+    CHECK(!fol_tpo_set(&order, &po, p0, p2, TPO_NGE));
+    CHECK(!order.stop);
+
+    // A failed greater-or-equal test on open terms need not imply less.
+    po = (FolTpo){0};
+    CHECK(fol_tpo_set(&order, &po, p0, p1, TPO_NGE));
+    CHECK(fol_tpo_get(&order, &po, p0, p1, &rel) && rel == TPO_INC);
+    CHECK(!fol_tpo_get(&order, &po, p1, p0, &rel));
+    CHECK(fol_tpo_set(&order, &po, p1, p2, TPO_LT));
+    CHECK(fol_tpo_get(&order, &po, p0, p2, &rel) && rel == TPO_INC);
+    CHECK(!fol_tpo_get(&order, &po, p2, p0, &rel));
+    po = (FolTpo){0};
+    for (u32 j = 1u; j < FOL_TPO_TERMS; j++) {
+      CHECK(fol_tpo_set(&order, &po, v(j - 1u), v(j), TPO_EQ));
+    }
+    CHECK(!fol_tpo_set(&order, &po, v(0), v(FOL_TPO_TERMS), TPO_GT));
+    CHECK(order.stop && po.n == FOL_TPO_TERMS);
+  }
   TEST_BEGIN("fol/ordering-record-lpo-leaf");
   {
     FolSubst sub = {{0}};
@@ -720,9 +777,9 @@ static void test_ordering_record(void) {
     sub.bindings[130] = a;
     Term rhs = pred2(pair, p0, pred1(L_f, p2));
     FolTodNode nodes[FOL_TOD_ROOT + 1u] = {0};
-    FolTod d = {.kind = FOL_TOD_LPO, .nodes = nodes, .lpo = &paths[0]};
+    FolTod d = {.kind = FOL_TOD_LPO, .nodes = nodes, .lpo = &paths[0], .root = FOL_TOD_ROOT};
     FolTodNode *leaf = &nodes[FOL_TOD_ROOT];
-    *leaf = (FolTodNode){p0, rhs, FOL_TOD_YES, FOL_TOD_NO, FOL_TOD_NO, FOL_TOD_LEAF};
+    *leaf = (FolTodNode){p0, rhs, FOL_TOD_YES, FOL_TOD_NO, FOL_TOD_NO, FOL_TOD_LEAF, 0u};
     // An instantiated left variable cannot equal or exceed a compound.
     u64 before = HEAP_NEXT;
     CHECK_EQ(fol_tod_lpo_gt(&d, &sub), 0u);
@@ -732,7 +789,7 @@ static void test_ordering_record(void) {
     // occurrences in the rule are substituted, never inside the image.
     Term shared = pred1(L_f, p0);
     sub.bindings[128] = shared;
-    *leaf = (FolTodNode){shared, p0, FOL_TOD_YES, FOL_TOD_NO, FOL_TOD_NO, FOL_TOD_LEAF};
+    *leaf = (FolTodNode){shared, p0, FOL_TOD_YES, FOL_TOD_NO, FOL_TOD_NO, FOL_TOD_LEAF, 0u};
     before = HEAP_NEXT;
     CHECK_EQ(fol_tod_lpo_gt(&d, &sub), 1u);
     leaf->gt = FOL_TOD_NO;
@@ -740,11 +797,11 @@ static void test_ordering_record(void) {
     CHECK_EQ(fol_tod_lpo_gt(&d, &sub), 0u);
     CHECK_EQ(HEAP_NEXT, before);
     sub.bindings[128] = p1;
-    *leaf = (FolTodNode){rhs, p0, FOL_TOD_YES, FOL_TOD_NO, FOL_TOD_NO, FOL_TOD_LEAF};
+    *leaf = (FolTodNode){rhs, p0, FOL_TOD_YES, FOL_TOD_NO, FOL_TOD_NO, FOL_TOD_LEAF, 0u};
     before = HEAP_NEXT;
     CHECK_EQ(fol_tod_lpo_gt(&d, &sub), 1u);
     CHECK_EQ(HEAP_NEXT, before);
-    *leaf = (FolTodNode){rhs, x, FOL_TOD_YES, FOL_TOD_NO, FOL_TOD_NO, FOL_TOD_LEAF};
+    *leaf = (FolTodNode){rhs, x, FOL_TOD_YES, FOL_TOD_NO, FOL_TOD_NO, FOL_TOD_LEAF, 0u};
     CHECK_EQ(fol_tod_lpo_gt(&d, &sub), 0u);
 
     Term args[] = {x, y, a, b, p0, p1, p2, rhs, pred1(L_f, a), pred1(L_f, x),
@@ -756,7 +813,7 @@ static void test_ordering_record(void) {
         for (u32 j = 0u; j < n; j++) {
           Term l = fol_subst_apply(args[i], &sub), r = fol_subst_apply(args[j], &sub);
           LpoCmp ref = thvm_lpo(l, r, d.lpo);
-          *leaf = (FolTodNode){args[i], args[j], FOL_TOD_YES, FOL_TOD_NO, FOL_TOD_NO, FOL_TOD_LEAF};
+          *leaf = (FolTodNode){args[i], args[j], FOL_TOD_YES, FOL_TOD_NO, FOL_TOD_NO, FOL_TOD_LEAF, 0u};
           CHECK_EQ(fol_tod_lpo_gt(&d, &sub), ref == LPO_GT);
           leaf->gt = FOL_TOD_NO;
           leaf->eq = FOL_TOD_YES;
@@ -766,6 +823,70 @@ static void test_ordering_record(void) {
     }
   }
 
+  TEST_BEGIN("fol/ordering-record-lpo-branches");
+  {
+    FolSubst sub = {{0}};
+    FolTod g = {0};
+    sub.bindings[128] = x;
+    sub.bindings[129] = y;
+    fol_tod_lpo(&g, &paths[0], pred1(L_f, p0), p0);
+    CHECK_EQ(fol_tod_lpo_gt(&g, &sub), 1u);
+    CHECK_EQ(g.root, FOL_TOD_YES);
+    fol_tod_lpo(&g, &paths[0], p0, pred1(L_f, p0));
+    CHECK_EQ(fol_tod_lpo_gt(&g, &sub), 0u);
+    CHECK_EQ(g.root, FOL_TOD_NO);
+
+    // Two incoming edges can share the same expansion. Crossing one
+    // must not change the result of the other.
+    fol_tod_lpo(&g, &paths[0], p0, p1);
+    u16 always = fol_tod_node(&g, pred1(L_f, p0), p0, FOL_TOD_YES, FOL_TOD_NO, FOL_TOD_NO);
+    g.nodes[g.root].gt = g.nodes[g.root].eq = always;
+    sub.bindings[128] = pred1(L_f, y);
+    CHECK_EQ(fol_tod_lpo_gt(&g, &sub), 1u);
+    CHECK_EQ(g.nodes[g.root].gt, FOL_TOD_YES);
+    sub.bindings[128] = y;
+    CHECK_EQ(fol_tod_lpo_gt(&g, &sub), 1u);
+    CHECK_EQ(g.nodes[g.root].eq, FOL_TOD_YES);
+    sub.bindings[128] = x;
+    CHECK_EQ(fol_tod_lpo_gt(&g, &sub), 0u);
+    free(g.nodes);
+  }
+  TEST_BEGIN("fol/ordering-record-lpo-path");
+  {
+    FolSubst sub = {{0}};
+    FolTod g = {0};
+    Term lhs = pred2(pair, p0, p0);
+    Term rhs = pred2(pair, p1, p1);
+    fol_tod_lpo(&g, &paths[0], lhs, rhs);
+    // x > y implies pair(x,x) > y. Equal first arguments imply
+    // equal second arguments. Incomparable variables take neither exit.
+    sub.bindings[128] = pred1(L_f, y);
+    sub.bindings[129] = y;
+    CHECK_EQ(fol_tod_lpo_gt(&g, &sub), 1u);
+    CHECK(g.root > FOL_TOD_YES);
+    CHECK_EQ(g.nodes[g.root].gt, FOL_TOD_YES);
+    sub.bindings[128] = y;
+    CHECK_EQ(fol_tod_lpo_gt(&g, &sub), 0u);
+    CHECK_EQ(g.nodes[g.root].eq, FOL_TOD_NO);
+    sub.bindings[128] = x;
+    CHECK_EQ(fol_tod_lpo_gt(&g, &sub), 0u);
+    CHECK_EQ(g.nodes[g.root].nge, FOL_TOD_NO);
+    sub.bindings[128] = pred1(L_f, y);
+    CHECK_EQ(fol_tod_lpo_gt(&g, &sub), 1u);
+
+    // Reaching the third pair in lexicographic order means x = y = z.
+    lhs = term_new_ctr(pair, (Term[]){p0, p1, p0}, 3u);
+    rhs = term_new_ctr(pair, (Term[]){p1, p2, p2}, 3u);
+    fol_tod_lpo(&g, &paths[0], lhs, rhs);
+    sub.bindings[128] = sub.bindings[129] = sub.bindings[130] = a;
+    CHECK_EQ(fol_tod_lpo_gt(&g, &sub), 0u);
+    u16 second = g.nodes[g.root].eq;
+    CHECK(second > FOL_TOD_YES);
+    CHECK_EQ(g.nodes[second].eq, FOL_TOD_NO);
+    sub.bindings[128] = sub.bindings[129] = pred1(L_f, a);
+    CHECK_EQ(fol_tod_lpo_gt(&g, &sub), 1u);
+    free(g.nodes);
+  }
   TEST_BEGIN("fol/ordering-record-lpo-expanded");
   Term more[][2] = {
     {pred2(pair, pred2(pair, p1, p0), p2),
@@ -947,8 +1068,87 @@ static void test_fdi(void) {
   cnf_free(s);
 }
 
-// Vampire's ground joinability test (Inferences/ForwardGroundJoinability.cpp):
-// every order of the variables, the equal ones included, and only older rules.
+static void test_vg_reuse(void) {
+  TEST_BEGIN("fol/vgen-unchanged-substitution");
+  CnfState *s  = lma_state(0u);
+  CnfVgen  *vg = s->vgen;
+  FolSubst  sb = {{0}};
+  Term a = k(L_a), left = pred1(L_d, a), right = pred1(L_d, v(0));
+  Term t = pred2(L_f, left, right);
+  cnf_vg_ren_reset(vg);
+  u64 mark = HEAP_NEXT;
+  CHECK_EQ(cnf_vg_ap(vg, t, FOL_RENAME_OFFSET, &sb, 0u), t);
+  CHECK_EQ(HEAP_NEXT, mark);
+  CHECK_EQ(vg->ren[FOL_RENAME_OFFSET], 0u);
+  CHECK_EQ(vg->tid_n, 4u);
+  CHECK_EQ(cnf_vg_tid(vg, a), 1u);
+  CHECK_EQ(cnf_vg_tid(vg, left), 2u);
+  CHECK_EQ(cnf_vg_tid(vg, right), 3u);
+  CHECK_EQ(cnf_vg_tid(vg, t), 4u);
+  sb.bindings[FOL_RENAME_OFFSET] = a;
+  cnf_vg_ren_reset(vg);
+  Term inst = cnf_vg_ap(vg, t, FOL_RENAME_OFFSET, &sb, 0u);
+  CHECK(inst != t);
+  CHECK_EQ(term_ctr_at(inst, 0u), left);
+  CHECK(term_eq_struct(term_ctr_at(inst, 1u), left));
+  CHECK_EQ(term_ctr_at(right, 0u), v(0));
+  CHECK_EQ(HEAP_NEXT, mark + 5u);
+  CHECK_EQ(vg->tid_n, 5u);
+
+  TEST_BEGIN("fol/vgen-pack-stable-prefix");
+  mark = HEAP_NEXT;
+  vg->keep_below = mark;
+  Term fresh = k(L_b);
+  Term both = pred2(L_f, t, fresh);
+  CHECK_EQ(term_val(fresh), mark);
+  u32 at = vg->n_pk;
+  CHECK(cnf_vg_pack(vg, both, 0u));
+  CHECK_EQ(vg->n_pk, at + 3u);
+  cnf_reclaim(mark, gc_count(), cnf_kbo_call_count());
+  Term overwritten = k(L_c);
+  CHECK_EQ(term_val(overwritten), term_val(fresh));
+  Term copy = cnf_vg_unpack(vg, &at);
+  CHECK_EQ(term_ctr_at(copy, 0u), t);
+  CHECK_EQ(term_ext(term_ctr_at(copy, 1u)), L_b);
+  CHECK_EQ(at, vg->n_pk);
+  cnf_vg_flush(s, vg);
+  CHECK_EQ(vg->keep_below, 0u);
+  CHECK_EQ(vg->n_pk, 0u);
+  cnf_free(s);
+
+  TEST_BEGIN("fol/vgen-reuse-packed-proof-step");
+  for (u32 mode = 0u; mode < 4u; mode++) {
+    s = lma_state(0u);
+    cnf_set_retain_dead(s);
+    vg = s->vgen;
+    CHECK_EQ(cnf_add_clause(s, ar_clause(1u, (Term[]){pred2(0u, left, a)}, (u8[]){0u})), 0u);
+    Term from = pred1(P_P, left), to = pred1(P_P, a);
+    FolClause *c = ar_clause(1u, &from, (u8[]){0u});
+    FolClause *d = ar_clause(1u, &to, (u8[]){0u});
+    u32 start = cnf_vg_pack_clause(vg, c);
+    vg->cur_e = (CnfVgNew){.c = c, .at = mode == 3u ? CNF_VG_UNPACKED : start,
+                           .fd = CNF_VG_NO_FD};
+    vg->snap_ok = mode != 2u;
+    vg->snap_n = 1u;
+    vg->snap[0] = c->lits[0];
+    if (mode == 1u) {
+      c->lits[0].atom = pred1(P_Q, left);
+    }
+    CHECK(cnf_vgen_step(s, c, d, 0u));
+    CHECK_EQ(vg->n_fdl, 1u);
+    CHECK_EQ(vg->fdl[0].at == start, mode == 0u);
+    vg->cur_e = vg->pend[0];
+    vg->fd_for = d;
+    cnf_vgen_fd_restore(s, d);
+    CHECK_EQ(s->fd_pend.n, 1u);
+    CHECK(term_eq_struct(s->fd_pend.pre->lits[0].atom, c->lits[0].atom));
+    cnf_fd_clear_pending(s);
+    fol_clause_free(vg->fdl[0].c);
+    vg->n_fdl = 0u;
+    cnf_free(s);
+  }
+}
+
 static void test_vg_pack(void) {
   TEST_BEGIN("fol/vgen-pack");
   Term     x = v(0), y = v(1);
@@ -1177,6 +1377,8 @@ static void test_context_subsumption(void) {
   cnf_free(s);
 }
 
+// Vampire's ground joinability test (Inferences/ForwardGroundJoinability.cpp):
+// every order of the variables, the equal ones included, and only older rules.
 static void test_fgj(void) {
   TEST_BEGIN("fol/fgj-case-split");
   u32  id, old;
@@ -1198,6 +1400,59 @@ static void test_fgj(void) {
   CHECK(fgj_eq(s, pred2(L_f, x, pred2(L_f, y, z)), pred2(L_f, z, pred2(L_f, y, x)), &id));
   cnf_free(s);
 
+  TEST_BEGIN("fol/fgj-code-tree");
+  s = lma_state(0u);
+  cnf_set_fd(s, 0u);
+  {
+    // Commutativity leaves f(a,a) unchanged. The later branch at the
+    // second argument f(X,X) precedes the older f(a,Y) alternative.
+    Term a = k(L_a), b = k(L_b);
+    Term left[]  = {pred2(L_f, x, y), pred2(L_f, a, y), pred2(L_f, z, z)};
+    Term right[] = {pred2(L_f, y, x), b, z};
+    for (u32 j = 0u; j < 3u; j++) {
+      FolLit lit = {pred2(FOL_LAB_EQ, left[j], right[j]), 0u};
+      lma_add(s, &lit, 1u);
+      cnf_ueq_register(s, j);
+    }
+    Term t = pred2(L_f, a, a);
+    FolLit test = {pred2(FOL_LAB_EQ, t, a), 0u};
+    lma_add(s, &test, 1u);
+    CHECK(fol_fgj(s, s->clauses[3], 3u, 0u));
+    s->cstale[2] = 1u;
+    CHECK(!fol_fgj(s, s->clauses[3], 3u, 0u));
+    test.atom = pred2(FOL_LAB_EQ, t, b);
+    lma_add(s, &test, 1u);
+    CHECK(fol_fgj(s, s->clauses[4], 4u, 0u));
+    s->vgen->ct->oom = 1u;
+    CHECK(fol_fgj(s, s->clauses[4], 4u, 0u));
+  }
+  cnf_free(s);
+
+  TEST_BEGIN("fol/fgj-late-match");
+  s = lma_state(0u);
+  cnf_set_fd(s, 0u);
+  {
+    // Parked and stale entries must not hide a match beyond the old
+    // 256-candidate buffer. Keep them in the index until the test ends.
+    Term lhs = pred2(L_f, x, y);
+    Term rhs = k(L_c);
+    for (u32 j = 0u; j <= 256u; j++) {
+      Term r = j == 256u ? rhs : k(32u + j);
+      FolLit lit = {pred2(FOL_LAB_EQ, lhs, r), 0u};
+      lma_add(s, &lit, 1u);
+      cnf_ueq_register(s, j);
+      s->cstale[j] = j != 256u;
+    }
+    CHECK_EQ(s->n_ueq, 257u);
+    FolLit test = {pred2(FOL_LAB_EQ, pred2(L_f, k(L_a), k(L_b)), rhs), 0u};
+    lma_add(s, &test, 1u);
+    CHECK(fol_fgj(s, s->clauses[257], 257u, 0u));
+    s->vgen->ct->oom = 1u;
+    CHECK(fol_fgj(s, s->clauses[257], 257u, 0u));
+  }
+  cnf_free(s);
+
+  TEST_BEGIN("fol/fgj-rule-age");
   // A rule is no help to an equation older than itself.
   s = lma_state(0u);
   cnf_set_fd(s, 0u);
@@ -1975,6 +2230,51 @@ static void test_lma(void) {
     CHECK_EQ(s->n, on ? 2u : 3u);
     cnf_free(s);
   }
+}
+
+static u8 lrs_record_pick(void *ctx, u32 selections, u32 *reach) {
+  (void)reach;
+  *(u32 *)ctx = selections;
+  return 0u;
+}
+
+static void test_lrs_selection(void) {
+  TEST_BEGIN("fol/lrs-counts-current-selection");
+  CnfState *s = lma_state(0u);
+  cnf_set_select(s, CNF_SELECT_NEGATIVE);
+  cnf_set_awr(s, 0u, 1u);
+  cnf_set_lrs(s, 1u);
+  s->lrs_joint = 2u;
+  u32 sampled = 0u;
+  s->lrs_est = lrs_record_pick;
+  s->lrs_est_ctx = &sampled;
+  for (u32 i = 0u; i < 9u; i++) {
+    CHECK_EQ(cnf_add_clause(s, ar_clause(1u, (Term[]){k(i + 3u)}, (u8[]){0u})), i);
+  }
+  Term fact = pred1(P_P, k(12u));
+  Term rule[] = {pred1(P_P, v(0)), pred1(P_Q, v(0))};
+  CHECK_EQ(cnf_add_clause(s, ar_clause(1u, &fact, (u8[]){0u})), 9u);
+  CHECK_EQ(cnf_add_clause(s, ar_clause(2u, rule, (u8[]){1u, 0u})), 10u);
+  for (u32 i = 0u; i < 10u; i++) {
+    CHECK_EQ(cnf_step(s), ATP_RUNNING);
+  }
+  s->lrs_pops = 499u;
+  cnf_vg_lrs_popped(s);
+  CHECK_EQ(s->lrs_pops, 499u);
+  // Selection 11 generates Q(12). Its turn is inside cnf_step.
+  CHECK_EQ(cnf_step(s), ATP_RUNNING);
+  CHECK_EQ(s->n, 12u);
+  CHECK_EQ(sampled, 11u);
+  CHECK_EQ(s->lrs_pops, 0u);
+  sampled = 0u;
+  s->lrs_wcap = 100u;
+  for (u32 i = 0u; i < 50u; i++) {
+    cnf_vg_lrs_popped(s);
+  }
+  CHECK_EQ(sampled, 0u);
+  cnf_vg_lrs_popped(s);
+  CHECK_EQ(sampled, 11u);
+  cnf_free(s);
 }
 
 static CnfState *lrs_split_state(u8 layered, u8 nested) {
@@ -6020,6 +6320,59 @@ int main(void) {
     cnf_free(s);
   }
 
+  TEST_BEGIN("fol/sat-lrs-retired-queue-entries");
+  {
+    CnfState *s = cnf_init(16);
+    cnf_set_retain_dead(s);
+    cnf_set_avatar(s, 0u);
+    cnf_set_vq(s, 2u);
+    cnf_set_awr(s, 1u, 3u);
+    cnf_set_lrs(s, 1u);
+    s->lrs_joint = 2u;
+    for (u32 i = 0u; i < 10u; i++) {
+      cnf_set_input_age(s, i);
+      CHECK_EQ(cnf_add_clause(s, ar_clause(1u, (Term[]){k(i + 10u)}, (u8[]){0u})), (i32)i);
+    }
+    cnf_pq_push(s, 2u);
+    cnf_apq_push(s, 2u);
+    (void)cnf_lrs_joint_limits(s, 2u);
+    CHECK_EQ(cnf_pq_pop(s), 0u);
+    CHECK_EQ(cnf_apq_pop(s), 0u);
+    s->cpicked[0] = 1u;
+    s->cstale[4] = 1u;
+    s->cpicked[5] = 1u;
+    cnf_retire(s, 2u);
+    cnf_retire(s, 3u);
+    cnf_lrs_retire_passive(s);
+    CHECK_EQ(s->n_pheap, 10u);
+    CHECK_EQ(s->n_apq, 10u);
+    for (u32 q = 0u; q < 2u; q++) {
+      CnfLrsOrder *o = &s->lrs_order[q];
+      CHECK_EQ(o->n - o->head, 7u);
+      CHECK_EQ(o->retired, 3u);
+      CHECK(o->valid);
+    }
+    s->cstale[4] = 0u;
+    s->cpicked[5] = 0u;
+    cnf_set_input_age(s, 10u);
+    CHECK_EQ(cnf_add_clause(s, ar_clause(1u, (Term[]){k(30u)}, (u8[]){0u})), 10);
+    CnfLrsLimits lim = cnf_lrs_joint_limits(s, 2u);
+    CHECK_EQ(lim.picked, 2u);
+    CHECK_EQ(lim.age, 5u);
+    for (u32 q = 0u; q < 2u; q++) {
+      CnfLrsOrder *o = &s->lrs_order[q];
+      CHECK_EQ(o->n - o->head, 8u);
+      for (u32 i = 0u; i < 11u; i++) {
+        CHECK((q ? cnf_apq_pop(s) : cnf_pq_pop(s)) != ~0u);
+        CHECK(o->valid);
+      }
+      CHECK_EQ(o->head, o->n);
+      CHECK_EQ(o->retired, 0u);
+    }
+    CHECK(cnf_clause_at(s, 2u) != NULL && cnf_clause_at(s, 3u) != NULL);
+    cnf_free(s);
+  }
+
   TEST_BEGIN("fol/sat-lrs-joint-all-prefixes");
   {
     // Directly choose the best live clause in each order. Compare every
@@ -8072,8 +8425,10 @@ int main(void) {
   test_context_subsumption();
   test_fgj();
   test_vg_pack();
+  test_vg_reuse();
   test_fdi();
   test_ctree();
+  test_lrs_selection();
 
   TEST_BEGIN("fol/vgen-entry-subsumption");
   {
@@ -9078,6 +9433,38 @@ int main(void) {
     cnf_elig_ensure(s, (u32)id);
     CHECK_EQ(s->csel[id], 2u);
     cnf_free(s);
+  }
+
+  TEST_BEGIN("fol/non-goal-hundredths");
+  {
+    // At 0.68 a 13-symbol axiom beats a 9-symbol goal. At 0.7 it loses.
+    for (u32 j = 0u; j < 2u; j++) {
+      CnfState *s = cnf_init(64);
+      cnf_set_vq(s, 2u);
+      cnf_set_awr(s, 0u, 1u);
+      if (j == 0u) {
+        cnf_set_nwc100(s, 68u);
+      } else {
+        cnf_set_nwc10(s, 7u);
+      }
+      Term a = k(L_a), b = k(L_b);
+      for (u32 k = 0u; k < 11u; k++) {
+        a = pred1(L_f, a);
+        if (k < 7u) {
+          b = pred1(L_f, b);
+        }
+      }
+      FolClause *ax = fol_clause_new(1), *gl = fol_clause_new(1);
+      ax->lits[0] = (FolLit){.atom = pred1(P_P, a), .sign = 0};
+      gl->lits[0] = (FolLit){.atom = pred1(P_Q, b), .sign = 1};
+      i32 ia = cnf_add_clause(s, ax);
+      i32 ig = cnf_add_clause_goal(s, gl, 1u);
+      CHECK(ia >= 0 && ig >= 0);
+      CHECK_EQ(s->cpri[ia], j ? 91u : 884u);
+      CHECK_EQ(s->cpri[ig], j ? 90u : 900u);
+      CHECK_EQ(cnf_pq_pop(s), (u32)(j ? ig : ia));
+      cnf_free(s);
+    }
   }
 
   TEST_BEGIN("fol/age-depth-queue-and-nwc");

@@ -217,6 +217,33 @@ int main(void) {
            (unsigned long long)g_mismatch, (unsigned long long)g_dir_fail);
   }
 
+  TEST_BEGIN("kbo-linear/repeated-cancellation");
+  {
+    KboLin st = {0};
+    for (u32 j = 0u; j < KBO_BAL_VAR; j++) {
+      kbo_bump(&st, 1u, 1);
+      kbo_bump(&st, 1u, -1);
+    }
+    kbo_bump(&st, KBO_BAL_VAR - 1u, -1);
+    CHECK(st.n_touched <= KBO_BAL_VAR);
+    CHECK_EQ(kbo_lin_decide_clear(&st), KBO_LT);
+    CHECK_EQ(st.bal[KBO_BAL_VAR - 1u], 0);
+    CHECK_EQ(st.n_touched, 0u);
+
+    Term x = term_new_fvr(0u), y = term_new_fvr(1u);
+    Term l[] = {x, y}, r[] = {y, x};
+    Term xy = term_new_ctr(2u, l, 2u), yx = term_new_ctr(2u, r, 2u);
+    Term s = left_spine(3u, KBO_BAL_VAR + 1u, x, xy);
+    Term t = left_spine(3u, KBO_BAL_VAR + 1u, y, yx);
+    for (u32 j = 0u; j < NCFG; j++) {
+      KboCmp oracle = thvm_kbo_naive(s, t, &CFGS[j]);
+      CHECK_EQ(oracle, KBO_UN);
+      CHECK_EQ(thvm_kbo(s, t, &CFGS[j]), oracle);
+      CHECK_EQ(thvm_kbo_nomemo(s, t, &CFGS[j]), oracle);
+      CHECK_EQ(thvm_kbo_nomemo(x, x, &CFGS[j]), KBO_EQ);
+    }
+  }
+
   // === domination / UN heavy: lopsided variable multisets ===
   TEST_BEGIN("kbo-linear/variable-domination-differential");
   {

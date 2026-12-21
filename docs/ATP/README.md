@@ -294,6 +294,12 @@ The CASC and TPTP benchmarks exercise this portfolio. The `bin/tptp_inproc` test
 calls the same LibraryLink entry without a Wolfram kernel. It needs the LibraryLink C headers
 to build. Passing several files in one process checks for state left behind between calls.
 
+The solver resets shared parser and model state before it enables the per-solve
+allocator. A preceding standalone type erasure can leave declarations allocated
+by the C library. They must be freed by that library, even when the new call
+expires before parsing. On exit, the solver resets its state again before
+releasing the remaining allocations for that call.
+
 ```sh
 make bin/tptp_inproc WL_INCLUDE=<directory holding WolframLibrary.h>
 TPTP=<TPTP root> bin/tptp_inproc --wall=15 --proof Problems/PUZ/PUZ001+1.p
@@ -324,16 +330,23 @@ grounding waits for the main model search, which can reuse the same solver.
 Selecting a single lane skips this step.
 
 Above 600 clauses, if every input record was already a unit equation,
-the portfolio first tries three [SInE premise selections](vampire_trace.md).
-They share the symbol index in a single process. Each has a limit of
-0.02 of the wall left after loading. The limits on depth increase, but
-the selected sets need not be nested because the thresholds also change.
+the portfolio opens with three [SInE premise selections](vampire_trace.md).
+Each has a limit of 0.02 of the wall left after loading. The limits on depth
+increase, but the selected sets need not be nested because the thresholds
+also change.
 
 | Vampire 2025 strategy | Depth | Tolerance | Generality threshold |
 | --- | --- | --- | --- |
 | `ueq-v25-00` | 2 | 3 | 8 |
 | `ueq-v25-33` | 4 | 1.5 | 20 |
 | `ueq-v25-18` | unlimited | 2 | 0 |
+
+The `ueq-vamp-slsq64` probe follows entry 18 on these inputs. It selects
+with the same parameters, then uses Discount with a SInE split queue for
+0.012 of the wall. It runs once in the opening. The later full search
+keeps its own share. All SInE selections in the one-process opening can
+reuse the original symbol index, even across intervening strategies.
+Each search computes its own candidate set and selection order.
 
 An exhausted subset cannot give a satisfiable answer. On a refutation,
 the proof cites the original input clause numbers. The three strategies
@@ -346,7 +359,7 @@ the wall time left after loading. A step that gives up early leaves time for lat
 The ordinary opening uses fifteen entries from Vampire's 2025 unit equality schedule, starting with
 entry 9. Entry 21 includes [function definition introduction](vampire_trace.md#function-definition-introduction)
 with `fdi=128`. Five short probes interleave these entries with searches that would otherwise
-start much later. They try `encompass`, `ueq-vamp-plsq`, `ueq-v25-39`, `ueq-vamp-cmin` and
+start much later. Outside the large-input opening they try `encompass`, `ueq-vamp-plsq`, `ueq-v25-39`, `ueq-vamp-cmin` and
 `ueq-vamp-slsq64` for 0.006 to 0.018 of the wall each. Their full searches start afresh.
 Each clausal search drops its temporary symbols so the next search numbers symbols as it
 would in isolation. Selecting a single lane skips its probe.
@@ -357,7 +370,7 @@ then gets 0.075 of the wall. It runs Discount with Knuth-Bendix ordering, arity 
 and [congruence subsumption](saturation.md#congruence-subsumption). This lets the
 prover certify saturation even when no finite model exists.
 
-The next slot spends at most 0.04 of the wall on one split queue strategy.
+The next slot spends at most 0.04 of the wall on one strategy.
 The choice uses the original clauses, including the negated goal. It is the
 same for the single-process search and the multi-core slice list.
 
@@ -366,9 +379,10 @@ same for the single-process search and the multi-core slice list.
 | Two clauses | `ueq-v25-40` | 0.016 | Discount with partial redundancy and disjoint SInE queues |
 | Both absorption laws | `ueq-v25-41` | 0.040 | Otter with partial redundancy and forward ground joinability |
 | Three clauses without the absorption pair | `ueq-v25-43` | 0.040 | Split limited resource search with function definition introduction at 1024 |
-| More clauses without the absorption pair | `ueq-v25-42` | 0.040 | Split limited resource search with preordered forward demodulation |
+| More than three clauses, no absorption pair, a conditional projection law | `ueq-v25-34` | 0.040 | SInE ages, forward ground joinability and a 0.68 non-goal weight |
+| More than three clauses, neither pattern | `ueq-v25-42` | 0.040 | Split limited resource search with preordered forward demodulation |
 
-A named run (`--ueq-lane`) can use any of the four on any UEQ input.
+A named run (`--ueq-lane`) can use any of the five on any UEQ input.
 The longer `encompass` and `twee-raw` searches each give up 0.02 of the wall
 to make room for this slot.
 

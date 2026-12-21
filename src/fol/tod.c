@@ -29,8 +29,8 @@
 //   otherwise: an argument of s must reach t.
 //
 // A full node pool turns further nodes into leaves, which is always correct.
-// Vampire's pruning by the comparisons already made on the path
-// (Kernel/TermPartialOrdering.cpp) is not ported.
+// A path through the diagram carries the outcomes needed to reach it
+// (Kernel/TermPartialOrdering.cpp). These can decide a later leaf.
 
 #define FOL_TOD_VARS  16u
 #define FOL_TOD_DEPTH 256u
@@ -58,7 +58,10 @@ typedef struct {
   Term s, t;
   u16  gt, eq, nge;
   u8   kind;
+  u8   via;        // 3 * predecessor + exit, or zero at the root
 } FolTodNode;
+
+_Static_assert(3u * FOL_TOD_NODES <= UINT8_MAX, "diagram paths fit in a byte");
 
 typedef enum {
   FOL_TOD_TIE_NO = 0,
@@ -77,6 +80,7 @@ typedef struct FolTod {
   u16              var[FOL_TOD_VARS];
   i16              coef[FOL_TOD_VARS];
   u16              n_nodes;
+  u16              root;
   u8               n;
   u8               kind;
   u8               tie;
@@ -164,6 +168,61 @@ fn void fol_tod(FolTod *d, const KboConfig *cfg, Term lhs, Term rhs) {
   d->kind = FOL_TOD_POLY;
 }
 
+// Only rule subterms recurse, bounded by fol_tod_side. Images use
+// KBO's iterative walk even when a match supplies a very deep term.
+static void fol_tod_kbo_add(KboLin *st, Term t, const FolSubst *b, int sign, long long *phi) {
+  if (b == NULL || term_tag(t) == TAG_FVR) {
+    kbo_lin_addto_walk(st, b ? fol_binding(b, t) : t, sign, phi);
+    return;
+  }
+  *phi += (long long)sign * kbo_weight(st->cfg, t);
+  u64 base;
+  u32 n = kbo_ctr_children(t, &base);
+  for (u32 i = 0u; i < n; i++) {
+    fol_tod_kbo_add(st, heap_read(base + i), b, sign, phi);
+  }
+}
+
+// TermOrderingDiagramKBO.cpp:73-105. Only equality can reach the
+// next argument. A negative variable balance rules out both GT and EQ.
+static KboCmp fol_tod_kbo_cmp(KboLin *st, Term s, Term t, const FolSubst *b, u8 pending) {
+  pending = fol_bound_pair(b, &s, &t, pending);
+  if (!pending) {
+    return thvm_kbo_nomemo(s, t, st->cfg);
+  }
+  if (s == t && pending == FOL_BOTH) {
+    return KBO_EQ;
+  }
+  long long phi = 0;
+  fol_tod_kbo_add(st, s, pending & FOL_LEFT  ? b : NULL,  1, &phi);
+  fol_tod_kbo_add(st, t, pending & FOL_RIGHT ? b : NULL, -1, &phi);
+  KboCmp vars = kbo_lin_decide_clear(st);
+  if (vars == KBO_LT || vars == KBO_UN || phi < 0) {
+    return KBO_UN;
+  }
+  if (phi > 0 || term_tag(t) == TAG_FVR) {
+    return KBO_GT;
+  }
+  if (term_tag(s) != TAG_CTR || term_tag(t) != TAG_CTR) {
+    return KBO_UN;
+  }
+  if (term_ext(s) != term_ext(t)) {
+    return kbo_prec(st->cfg, s) > kbo_prec(st->cfg, t) ? KBO_GT : KBO_UN;
+  }
+  u64 sb, tb;
+  u32 n = kbo_ctr_children(s, &sb);
+  if (n != kbo_ctr_children(t, &tb)) {
+    return KBO_UN;
+  }
+  for (u32 i = 0u; i < n; i++) {
+    KboCmp c = fol_tod_kbo_cmp(st, heap_read(sb + i), heap_read(tb + i), b, pending);
+    if (c != KBO_EQ) {
+      return c;
+    }
+  }
+  return KBO_EQ;
+}
+
 // 1 when lhs under b is greater than rhs under b, 0 when it is not, and 2
 // when the record cannot tell and the caller compares the built terms.
 fn u8 fol_tod_gt(const FolTod *d, Term lhs, Term rhs, const FolSubst *b) {
@@ -204,7 +263,7 @@ fn u8 fol_tod_gt(const FolTod *d, Term lhs, Term rhs, const FolSubst *b) {
     if (l == r) {
       continue;
     }
-    KboCmp c = thvm_kbo_nomemo(fol_subst_apply(l, b), fol_subst_apply(r, b), d->cfg);
+    KboCmp c = fol_tod_kbo_cmp(st, l, r, b, FOL_BOTH);
     if (c != KBO_EQ) {
       return c == KBO_GT ? 1u : 0u;
     }
@@ -227,13 +286,14 @@ fn void fol_tod_lpo(FolTod *d, const LpoConfig *cfg, Term lhs, Term rhs) {
   d->lhs     = lhs;
   d->gc      = gc_count();
   d->n_nodes = FOL_TOD_ROOT + 1u;
+  d->root    = FOL_TOD_ROOT;
   nodes[FOL_TOD_ROOT] =
-      (FolTodNode){lhs, rhs, FOL_TOD_YES, FOL_TOD_NO, FOL_TOD_NO, FOL_TOD_TERM};
+      (FolTodNode){lhs, rhs, FOL_TOD_YES, FOL_TOD_NO, FOL_TOD_NO, FOL_TOD_TERM, 0u};
   d->kind = FOL_TOD_LPO;
 }
 
 static u16 fol_tod_node(FolTod *d, Term s, Term t, u16 gt, u16 eq, u16 nge) {
-  d->nodes[d->n_nodes] = (FolTodNode){s, t, gt, eq, nge, FOL_TOD_TERM};
+  d->nodes[d->n_nodes] = (FolTodNode){s, t, gt, eq, nge, FOL_TOD_TERM, 0u};
   return d->n_nodes++;
 }
 
@@ -255,6 +315,47 @@ static u16 fol_tod_reaches(FolTod *d, Term s, Term t, u32 from, u16 gt, u16 nge)
   return next;
 }
 
+// A fresh expansion is a tree up to its exits into older continuations.
+// Record only internal edges. An older continuation can also be reached
+// from other paths, so the expansion must leave its facts alone.
+static void fol_tod_trace(FolTod *d, u32 first, u16 to, u8 via) {
+  if (to < first || !d->lpo->total) {
+    return;
+  }
+  d->nodes[to].via = via;
+  for (u32 i = first; i < d->n_nodes; i++) {
+    FolTodNode *n = &d->nodes[i];
+    u16 next[] = {n->gt, n->eq, n->nge};
+    for (u32 k = 0u; k < 3u; k++) {
+      if (next[k] >= first) {
+        d->nodes[next[k]].via = (u8)(3u * i + k);
+      }
+    }
+  }
+}
+
+// TermOrderingDiagram.cpp:239-270,354-385. A failed forward test on
+// open terms establishes only NGE. Reconstruct the path once, when
+// the variable comparison first becomes reachable.
+static u8 fol_tod_implied(const FolTod *d, const FolTodNode *n, u16 *to) {
+  static const u8 rels[] = {TPO_GT, TPO_EQ, TPO_NGE};
+  FolTpoCtx order = {.lpo = d->lpo};
+  FolTpo po = {0};
+  for (u8 via = n->via; via != 0u;) {
+    const FolTodNode *prev = &d->nodes[via / 3u];
+    if (!fol_tpo_set(&order, &po, prev->s, prev->t, rels[via % 3u])) {
+      return 0u;
+    }
+    via = prev->via;
+  }
+  u8 rel;
+  if (!fol_tpo_get(&order, &po, n->s, n->t, &rel)) {
+    return 0u;
+  }
+  *to = rel == TPO_GT ? n->gt : rel == TPO_EQ ? n->eq : n->nge;
+  return 1u;
+}
+
 static void fol_tod_expand(FolTod *d, u32 at) {
   FolTodNode n = d->nodes[at];
   u16        to;
@@ -263,6 +364,10 @@ static void fol_tod_expand(FolTod *d, u32 at) {
     case LPO_EQ: to = n.eq; break;
     case LPO_LT: to = n.nge; break;
     default: {
+      if (n.via && (term_tag(n.s) == TAG_FVR || term_tag(n.t) == TAG_FVR) &&
+          fol_tod_implied(d, &n, &to)) {
+        break;
+      }
       u32 ns = term_tag(n.s) == TAG_CTR ? term_ctr_n(n.s) : 0u;
       u32 nt = term_tag(n.t) == TAG_CTR ? term_ctr_n(n.t) : 0u;
       if (term_tag(n.s) != TAG_CTR || term_tag(n.t) != TAG_CTR || ns > FOL_TOD_ARITY ||
@@ -270,6 +375,7 @@ static void fol_tod_expand(FolTod *d, u32 at) {
         d->nodes[at].kind = FOL_TOD_LEAF;
         return;
       }
+      u32 first = d->n_nodes;
       u32 ls = term_ext(n.s), lt = term_ext(n.t);
       u32 ps = ls < d->lpo->n_labels ? d->lpo->precedence[ls] : 0u;
       u32 pt = lt < d->lpo->n_labels ? d->lpo->precedence[lt] : 0u;
@@ -285,6 +391,7 @@ static void fol_tod_expand(FolTod *d, u32 at) {
       } else {
         to = fol_tod_reaches(d, n.s, n.t, 0u, n.gt, n.nge);
       }
+      fol_tod_trace(d, first, to, n.via);
       break;
     }
   }
@@ -297,7 +404,7 @@ static void fol_tod_expand(FolTod *d, u32 at) {
 static LpoCmp fol_tod_lpo_leaf(Term s, Term t, const FolSubst *b, const LpoConfig *cfg) {
   if (cfg->total) {
     LvCtx c = {.cfg = cfg, .subst = b};
-    LpoCmp r = lv_bound(&c, s, t, LV_BOTH);
+    LpoCmp r = lv_bound(&c, s, t, FOL_BOTH);
     if (!c.bail) {
       return r;
     }
@@ -311,24 +418,26 @@ fn u8 fol_tod_lpo_gt(FolTod *d, const FolSubst *b) {
   if (d->kind != FOL_TOD_LPO) {
     return 2u;
   }
-  u32 at = FOL_TOD_ROOT;
-  while (at > FOL_TOD_YES) {
-    FolTodNode *n = &d->nodes[at];
+  // A branch points straight to the next unresolved comparison after its
+  // first traversal. Keep the forwarding node for other incoming branches.
+  u16 *edge = &d->root;
+  while (*edge > FOL_TOD_YES) {
+    FolTodNode *n = &d->nodes[*edge];
     switch (n->kind) {
       case FOL_TOD_TERM:
-        fol_tod_expand(d, at);
+        fol_tod_expand(d, *edge);
         break;
       case FOL_TOD_GOTO:
-        at = n->gt;
+        *edge = n->gt;
         break;
       default:
         switch (fol_tod_lpo_leaf(n->s, n->t, b, d->lpo)) {
-          case LPO_GT: at = n->gt; break;
-          case LPO_EQ: at = n->eq; break;
-          default:     at = n->nge; break;
+          case LPO_GT: edge = &n->gt; break;
+          case LPO_EQ: edge = &n->eq; break;
+          default:     edge = &n->nge; break;
         }
         break;
     }
   }
-  return (u8)at;
+  return (u8)*edge;
 }

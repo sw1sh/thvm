@@ -963,6 +963,7 @@ fn FolClause *fol_demodulate(const FolClause *eq_clause, const FolClause *target
 #include "vtree.c"
 #include "ctree.c"
 #include "dtree.c"
+#include "tpo.c"
 #include "tod.c"
 
 // === saturation loop ================================================

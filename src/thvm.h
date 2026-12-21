@@ -3220,6 +3220,7 @@ typedef struct {
 typedef struct {
   u32 *ids, *tmp, *pend;
   u32  head, n, cap, npend, cap_pend;
+  u32  retired;    // entries kept only in the heap until their real pop
   u8   valid;
 } CnfLrsOrder;
 
@@ -3503,11 +3504,9 @@ typedef struct {
   // saturation is skipped entirely.
   u8  sos_on;
   u8  sos_all;   // every literal of a background input loaded active is eligible
-  // Non-goal weight coefficient (THVM_FOL_NWC, fixed-point x10):
-  // when nonzero the pick-best key for a non-goal clause is
-  // w * nwc10 / 10 (Vampire's multiplicative nwc) instead of the
-  // legacy additive CNF_NONGOAL_PENALTY tier.
-  u32 nwc10;
+  // Fixed-point non-goal weight coefficient in hundredths. Zero keeps
+  // the engine default for the selected queue.
+  u32 nwc100;
   // Per-clause inference trace, parallel to `clauses[]`.  Each
   // entry records the inference rule that produced the clause and
   // up to two parent ids.  INPUT marks user-added clauses; ~0u
@@ -3752,6 +3751,7 @@ fn void      cnf_set_queue_sine(CnfState *s, u8 level);
 fn void      cnf_set_no_br(CnfState *s, u8 on);
 fn void      cnf_set_rev_pol(CnfState *s, u8 on);
 fn void      cnf_set_age_depth(CnfState *s, u8 on);
+fn void      cnf_set_nwc100(CnfState *s, u32 nwc100);
 fn void      cnf_set_nwc10(CnfState *s, u32 nwc10);
 fn void      cnf_set_fd(CnfState *s, u8 mode);
 fn void      cnf_set_bd(CnfState *s, u8 mode);

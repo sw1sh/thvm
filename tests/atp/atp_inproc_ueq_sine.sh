@@ -32,4 +32,18 @@ done
 timeout 20 "$solver" --ueq-lane=ueq-v25-00 --proof --wall=5 "$tmp/input" > "$tmp/open" 2> "$tmp/log"
 grep -Eq '^tptp lane ueq-v25-00 .* r=0$' "$tmp/log"
 grep -Eq '^% SZS status (GaveUp|Timeout) ' "$tmp/open"
+
+# Give every selection an unrelated goal. The split-queue probe
+# should run while the preceding selections' symbol index is live.
+awk 'BEGIN {
+  for (i = 0; i < 600; i++) printf "cnf(d%d,axiom,l%d=r%d).\n", i, i, i
+  print "cnf(g,negated_conjecture,a!=b)."
+}' > "$tmp/unrelated"
+timeout 20 "$solver" --proof --wall=5 "$tmp/unrelated" > "$tmp/out" 2> "$tmp/log"
+awk '/^tptp lane .* steps [0-9]+ r=/ && n < 4 { print $3; n++ }' "$tmp/log" > "$tmp/lanes"
+printf '%s\n' ueq-v25-00 ueq-v25-33 ueq-v25-18 ueq-vamp-slsq64 > "$tmp/want"
+cmp "$tmp/want" "$tmp/lanes"
+timeout 20 "$solver" --ueq-lane=ueq-vamp-slsq64 --proof --wall=5 "$tmp/unrelated" > "$tmp/out" 2> "$tmp/log"
+test "$(grep -Ec '^tptp lane ueq-vamp-slsq64 .* steps [0-9]+ r=' "$tmp/log")" -eq 1
+grep -Eq '^% SZS status (GaveUp|Timeout) ' "$tmp/out"
 echo 'SInE selections retained their original proof citations'

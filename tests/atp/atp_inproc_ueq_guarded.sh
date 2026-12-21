@@ -28,6 +28,16 @@ sed -n '/^% SZS output start Proof for input$/,/^% SZS output end Proof for inpu
 THVM_PROOFCHECK_STRICT=1 THVM_PROOFCHECK_ATP=0 THVM_PROOFCHECK_WALL=10 \
   "$cli" --check --szs "$tmp/conflict.proof" > "$tmp/replay" 2>&1
 grep -q '^% SZS status VerifiedGood ' "$tmp/replay"
+# The conditional LRS lane must work independently of the earlier
+# saturation search. Replay against the same inputs as the first proof.
+"$solver" --ueq-lane=ueq-v25-34 --proof --wall=3 "$tmp/conflict.p" > "$tmp/lrs" 2> "$tmp/lrs.log"
+grep -Eq '^tptp lane ueq-v25-34 .* r=1$' "$tmp/lrs.log"
+grep -q '^% SZS status Unsatisfiable ' "$tmp/lrs"
+sed -n '/^% SZS output start Proof for input$/,/^% SZS output end Proof for input$/p' \
+  "$tmp/lrs" > "$tmp/lrs.proof"
+THVM_PROOFCHECK_STRICT=1 THVM_PROOFCHECK_ATP=0 THVM_PROOFCHECK_WALL=10 \
+  "$cli" --check --szs "$tmp/lrs.proof" > "$tmp/lrs.replay" 2>&1
+grep -q '^% SZS status VerifiedGood ' "$tmp/lrs.replay"
 "$cli" --schedule --szs --proof --wall=5 "$tmp/infinite.p" > "$tmp/out" 2> "$tmp/log"
 grep -q '^% SZS status Satisfiable ' "$tmp/out"
 grep -q '^% FindProof schedule winner: ueq-guarded$' "$tmp/log"

@@ -910,6 +910,21 @@ static void test_input_markers(void) {
 
 static void test_prepared_ueq(void) {
   test_input_markers();
+  // Direct erasure allocates outside the per-solve allocator. Even
+  // a solve that expires before loading must release that state safely.
+  char why[512];
+  char *erased = erase("tff(c,type,c:$i). tff(a,axiom,c=c).", why, sizeof why);
+  check(erased != NULL && !g_embedded_active && g_fmb_decl != NULL,
+        "prepared UEQ", "standalone typed erasure retains its declarations");
+  free(erased);
+  size_t expired_len = 0;
+  char *expired = tptp_solve_text("expired", "", 0.0, (TptpSolveOptions){0}, &expired_len);
+  check(expired != NULL && strcmp(expired, "Timeout\n") == 0 &&
+        expired_len == strlen(expired) && g_fmb_decl == NULL &&
+        !g_embedded_active && !g_embedded_alloc && !g_embedded_bytes,
+        "prepared UEQ", "reset standalone state before switching allocators");
+  free(expired);
+
   char main_file[] = "/tmp/findproof-main-XXXXXX";
   char inc_file[] = "/tmp/findproof-include-XXXXXX";
   int fd = mkstemp(main_file);

@@ -93,6 +93,12 @@ and skip; divergent pairs accumulate weight differences and per-
 variable counts into a balance state (`kbo_lin_addto`). At the end
 the var-balance and weight delta decide.
 
+A short list tracks the variable balances to read and clear. The same
+variable can appear in the list repeatedly as its count cancels and
+then leaves zero again. When the list fills, it switches to all
+variable indices for the rest of that comparison. This also covers
+variables first seen after the switch.
+
 A per-subtree memo (`kbo_subtree_memo` in `src/kbo/_.c`) caches each
 CTR subterm's `(weight, var-profile)` keyed by the subtree's structural
 hash + epoch.

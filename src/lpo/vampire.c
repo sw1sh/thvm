@@ -51,15 +51,6 @@ static LpoCmp lv_lpo(LvCtx *c, Term s, Term t);
 
 static LpoCmp lv_bound(LvCtx *c, Term s, Term t, u8 pending);
 
-// SubstHelper.hpp:57-103. Each side is above the substitution until
-// its first variable. Variables inside the image must stay untouched.
-enum { LV_LEFT = 1u, LV_RIGHT = 2u, LV_BOTH = LV_LEFT | LV_RIGHT };
-
-fn Term lv_binding(const FolSubst *subst, Term t) {
-  u32 id = term_ext(t);
-  return id < FOL_MAX_VAR && subst->bindings[id] ? subst->bindings[id] : t;
-}
-
 fn LpoCmp lv_dir(LvCtx *c, Term s, Term t, u8 pending) {
   return pending ? lv_bound(c, s, t, pending) : lv_lpo(c, s, t);
 }
@@ -141,20 +132,20 @@ static LpoCmp lv_clpo(LvCtx *c, Term s, Term t) {
 
 // Whether s > t or s = t (lpo): LPO_GT, LPO_EQ or LPO_UN.
 fn LpoCmp lv_lpo_at(LvCtx *c, Term s, Term t, u8 pending) {
-  if (s == t && (pending == 0u || pending == LV_BOTH)) {
+  if (s == t && (pending == 0u || pending == FOL_BOTH)) {
     return LPO_EQ;
   }
   if (term_tag(s) == TAG_FVR) {
     return LPO_UN;
   }
   if (term_tag(t) == TAG_FVR) {
-    if (!(pending & LV_LEFT)) {
+    if (!(pending & FOL_LEFT)) {
       return lpo_var_occurs_in(s, term_ext(t)) ? LPO_GT : LPO_UN;
     }
     if (term_tag(s) != TAG_CTR || !lv_enter(c)) {
       return LPO_UN;
     }
-    LpoCmp hit = lv_alpha(c, s, 0u, t, LV_LEFT);
+    LpoCmp hit = lv_alpha(c, s, 0u, t, FOL_LEFT);
     c->depth--;
     return hit;
   }
@@ -206,14 +197,7 @@ static LpoCmp lv_lpo(LvCtx *c, Term s, Term t) {
 }
 
 static LpoCmp lv_bound(LvCtx *c, Term s, Term t, u8 pending) {
-  if ((pending & LV_LEFT) && term_tag(s) == TAG_FVR) {
-    s = lv_binding(c->subst, s);
-    pending &= ~LV_LEFT;
-  }
-  if ((pending & LV_RIGHT) && term_tag(t) == TAG_FVR) {
-    t = lv_binding(c->subst, t);
-    pending &= ~LV_RIGHT;
-  }
+  pending = fol_bound_pair(c->subst, &s, &t, pending);
   return pending ? lv_lpo_at(c, s, t, pending) : lv_lpo(c, s, t);
 }
 

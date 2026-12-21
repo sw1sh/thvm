@@ -134,6 +134,7 @@ typedef struct CnfVgenS {
   FolClause **cl;                // the clause it was indexed as
   u64         next, cur;
   u32         act, cidx, misc;   // see cnf_vgen_consider_raw
+  u32         selections;        // includes picks discarded before generation
   u64         cur_num;
   u32         snap_n;  u8 snap_ok;         // the conclusion cnf_consider got
   FolLit      snap[FOL_MAX_LITS];
@@ -146,6 +147,7 @@ typedef struct CnfVgenS {
   u32        *post;  u32 n_post, cap_post;
   CnfVgNew   *pend;  u32 n_pend, cap_pend;
   u64        *pk;    u32 n_pk, cap_pk;
+  u64         keep_below;        // immutable cells predating this activation
   CnfVgShare *share;
   u32         ren[FOL_MAX_VAR];
   u32         n_out;
@@ -716,10 +718,14 @@ static Term cnf_vg_ap_h(CnfVgen *vg, Term t, u32 off, const FolSubst *sb, u32 de
     }
     return t;
   }
+  u8 changed = 0u;
   for (u32 i = 0; i < n; i++) {
-    a[i] = cnf_vg_ap_h(vg, term_ctr_at(t, i), off, sb, depth + 1u, &ha[i]);
+    Term child = term_ctr_at(t, i);
+    a[i] = cnf_vg_ap_h(vg, child, off, sb, depth + 1u, &ha[i]);
+    changed |= a[i] != child;
   }
-  Term r = term_new_ctr(term_ext(t), a, n);
+  Term r = changed ? term_new_ctr(term_ext(t), a, n) : t;
+  // Even an unchanged term takes its place in the application's id order.
   cnf_vg_built_h(vg, term_ext(t), a, ha, n, h);
   cnf_vg_args_free(a, buf);
   if (ha != hbuf) {
@@ -1779,20 +1785,27 @@ static CnfVgMark cnf_vg_mark(const CnfState *s) {
   return (CnfVgMark){ s->n, HEAP_NEXT, gc_count(), cnf_kbo_call_count() };
 }
 
-// A waiting conclusion's atoms leave the heap, so that the ones the
-// engine drops free their cells as before: a constructor as its label
-// and argument count, a variable as its own word.
+// Encode a temporary constructor as a NUM header (label, arity) and
+// its arguments. Variables and older constructors survive every rollback
+// down to keep_below. They travel as single words.
 static u8 cnf_vg_pack(CnfVgen *vg, Term t, u32 depth) {
   u8 var = (term_tag(t) == TAG_FVR);
   if (!var && term_tag(t) != TAG_CTR) {
     return 0u;
   }
-  u32 n = var ? 0u : term_ctr_n(t);
-  if (depth > CNF_VG_PACK_DEPTH || n > CNF_VG_PACK_ARGS ||
+  if (depth > CNF_VG_PACK_DEPTH ||
       !vt_grow((void **)&vg->pk, &vg->cap_pk, vg->n_pk + 1u, sizeof(u64))) {
     return 0u;
   }
-  vg->pk[vg->n_pk++] = var ? t : term_new(0, TAG_CTR, term_ext(t), n);
+  if (var || term_val(t) < vg->keep_below) {
+    vg->pk[vg->n_pk++] = t;
+    return 1u;
+  }
+  u32 n = term_ctr_n(t);
+  if (n > CNF_VG_PACK_ARGS) {
+    return 0u;
+  }
+  vg->pk[vg->n_pk++] = term_new(0, TAG_NUM, term_ext(t), n);
   for (u32 i = 0; i < n; i++) {
     if (!cnf_vg_pack(vg, term_ctr_at(t, i), depth + 1u)) {
       return 0u;
@@ -1828,7 +1841,7 @@ static void cnf_vg_share_end(CnfVgen *vg, u8 kept) {
 
 static Term cnf_vg_unpack(CnfVgen *vg, u32 *at) {
   Term w = vg->pk[(*at)++];
-  if (term_tag(w) == TAG_FVR) {
+  if (term_tag(w) != TAG_NUM) {
     return w;
   }
   u32  n = (u32)term_val(w);
@@ -1942,7 +1955,11 @@ static u8 cnf_vgen_step(CnfState *s, FolClause *c, FolClause *d, u32 unit) {
   if (s->retain_dead) {
     u32 at = CNF_VG_UNPACKED;
     if (vt_grow((void **)&vg->fdl, &vg->cap_fdl, vg->n_fdl + 1u, sizeof(CnfVgFd))) {
-      at = cnf_vg_pack_clause(vg, c);
+      // The queue owns the packed input until the entire batch drains.
+      at = vg->cur_e.at;
+      if (at == CNF_VG_UNPACKED || !vg->snap_ok || cnf_vg_replaced(vg, c)) {
+        at = cnf_vg_pack_clause(vg, c);
+      }
     }
     if (at == CNF_VG_UNPACKED) {
       fol_clause_free(c);
@@ -2013,7 +2030,8 @@ static void cnf_vgen_fd_restore(CnfState *s, FolClause *c) {
 // limit update, each 500th, each 51st while a limit holds, none before the
 // eleventh activation.
 static void cnf_vg_lrs_popped(CnfState *s) {
-  if (s->lrs_est == NULL || s->step <= 10u) {
+  u32 selections = s->vgen->selections;
+  if (s->lrs_est == NULL || selections <= 10u) {
     return;
   }
   u32 cnt = ++s->lrs_pops;
@@ -2022,7 +2040,7 @@ static void cnf_vg_lrs_popped(CnfState *s) {
   }
   s->lrs_pops = 0u;
   u32 reach;
-  if (s->lrs_est(s->lrs_est_ctx, s->step, &reach)) {
+  if (s->lrs_est(s->lrs_est_ctx, selections, &reach)) {
     cnf_lrs_tick(s, reach);
   }
 }
@@ -2124,6 +2142,7 @@ static void cnf_vg_run(CnfState *s, CnfVgen *vg) {
   vg->n_fdl = 0u;
   vg->n_pend = 0u;
   vg->n_pk = 0u;
+  vg->keep_below = 0u;
   vg->flushing = 0u;
 }
 
@@ -3011,6 +3030,9 @@ static void cnf_vgen_generate(CnfState *s, u32 g) {
   }
   const FolClause *gc = vg->cl[g];
   u32 first = s->n;
+  // This queue drains within cnf_step, before any collection. Each
+  // inference and each simplification only reclaims its own suffix.
+  vg->keep_below = HEAP_NEXT;
   vg->generating = 1u;
   vg->n_post = 0u;
   vg->cur = 0u;

@@ -2737,7 +2737,7 @@ typedef struct {
   u8     fgj;         // 1 forward ground joinability redundancy check
   u8     context_subsumption;
   u8     emit_saturation;
-  u32    nwc10;       // non-goal weight coefficient x10 (0 = engine default)
+  u32    nwc100;      // non-goal weight coefficient x100 (0 = engine default)
   u32    fdi;         // Vampire's function definition introduction threshold, 0 off (needs VGEN)
   u8     input_eq_resolution;
   int    sos;         // 0 engine default, or an explicit FOF_SOS mode
@@ -4221,8 +4221,8 @@ static int fof_clausal_prepass_body(FolClause **cls, const u8 *ccnj, int ncl,
     cnf_set_fd(s, cfg->fd_mode);
     cnf_set_bd(s, cfg->bd_mode);
     cnf_set_fgj(s, cfg->fgj);
-    if (cfg->nwc10 != 0u) {
-      cnf_set_nwc10(s, cfg->nwc10);
+    if (cfg->nwc100 != 0u) {
+      cnf_set_nwc100(s, cfg->nwc100);
     }
   } else {
     long urr = (getenv("THVM_FOL_URR") != NULL) ? fof_env_long("THVM_FOL_URR", 0) : cfg->urr;
@@ -4247,8 +4247,8 @@ static int fof_clausal_prepass_body(FolClause **cls, const u8 *ccnj, int ncl,
     cnf_set_fd(s, (fd_env >= 0 && fd_env <= 2) ? (u8)fd_env : 0u);
     cnf_set_bd(s, (bd_env >= 0 && bd_env <= 2) ? (u8)bd_env : 0u);
     cnf_set_fgj(s, (u8)(cfg->fgj != 0));
-    if (getenv("THVM_FOL_NWC") == NULL && cfg->nwc10 != 0u) {
-      cnf_set_nwc10(s, cfg->nwc10);
+    if (getenv("THVM_FOL_NWC") == NULL && cfg->nwc100 != 0u) {
+      cnf_set_nwc100(s, cfg->nwc100);
     }
   }
   cnf_set_awr(s, cfg->awr_age, cfg->awr_wt);
@@ -6734,7 +6734,7 @@ static const FofPpCfg FOF_SUP_VAMP[] = {
    .discount = 1, .fsr = 1, .der = 1, .awr_age = 1, .awr_wt = 1,
    .goal_tier = -1, .sine = 512, .share = 0.09},
   {.name = "vamp-n10w", .select = CNF_SELECT_NEG_EQ_LARGEST_ANY, .avatar = 1, .sup = 1,
-   .discount = 1, .fsr = 1, .awr_age = 1, .awr_wt = 50, .nwc10 = 20u,
+   .discount = 1, .fsr = 1, .awr_age = 1, .awr_wt = 50, .nwc100 = 200u,
    .goal_tier = -1, .sine = 512, .share = 0.08},
   {.name = "vamp-urr", .select = CNF_SELECT_LARGEST, .avatar = 1, .sup = 1,
    .discount = 1, .fsr = 1, .bsr = 1, .der = 1, .urr = 2, .awr_age = 3, .awr_wt = 1,
@@ -6787,7 +6787,7 @@ static const FofPpCfg FOF_SUP_VAMP_XTRA[] = {
    .awr_age = 2, .awr_wt = 3, .goal_tier = -1, .sine = 512, .share = 0.12},
   {.name = "vamp-x-lpo-nwc", .select = CNF_SELECT_NEG_EQ_LARGEST_ANY, .avatar = 1, .sup = 1,
    .discount = 1, .lrs = 1, .lpo = 1, .sp = FOF_SP_FREQUENCY, .spb = FOF_SPB_GOAL_THEN_UNITS,
-   .nwc10 = 50u, .s2a = 10000, .fgj = 1, .fsr = 1, .der = 1, .awr_age = 1, .awr_wt = 4,
+   .nwc100 = 500u, .s2a = 10000, .fgj = 1, .fsr = 1, .der = 1, .awr_age = 1, .awr_wt = 4,
    .goal_tier = -1, .sine = 512, .share = 0.11},
   {.name = "vamp-x-urrs2a", .select = CNF_SELECT_VAMP_10, .avatar = 1, .sup = 1,
    .discount = 1, .lrs = 1, .sp = FOF_SP_OCCURRENCE, .fsr = 1, .der = 1, .urr = 2, .no_br = 1,
@@ -6961,7 +6961,7 @@ static const FofPpCfg FOF_SUP_VAMP_SINE[] = {
    .discount = 1, .fsr = 1, .urr = 2, .no_br = 1, .age_depth = 1, .awr_age = 1, .awr_wt = 1,
    .goal_tier = -1, .sine = -1, .share = 0.22},
   {.name = "vamp-s-n10w", .select = CNF_SELECT_NEG_EQ_LARGEST_ANY, .avatar = 1, .sup = 1,
-   .discount = 1, .fsr = 1, .age_depth = 1, .awr_age = 1, .awr_wt = 50, .nwc10 = 20u,
+   .discount = 1, .fsr = 1, .age_depth = 1, .awr_age = 1, .awr_wt = 50, .nwc100 = 200u,
    .goal_tier = -1, .sine = -1, .share = 0.10},
 };
 static const AtpSineOptions FOF_SINE_URR1 = {1.5f, 1u, 0u, 0u, 0u};
