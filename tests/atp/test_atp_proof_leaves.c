@@ -1287,6 +1287,40 @@ static void test_completion_citations(void) {
     check(cli_short_steps(state, nested, serial, 2u, end) == 2u &&
               serial[0].l == fa && serial[1].l == a,
           name, "keep nested demodulations in separate completion links");
+    AtpProofStep join[] = {
+      {.side = 0u, .before = ffa, .after = fa},
+      {.side = 0u, .before = fa, .after = a},
+      {.side = 1u, .before = fa, .after = a}
+    };
+    u32 rules[] = {ax, ax, ax};
+    Term mid[] = {0, 0, 0};
+    AtpRederiveStep path[CLI_UNIT_STEPS];
+    check(cli_short_goal(state, ffa, fa, join, 3u, rules, mid, path, end) == 1u &&
+              path[0].l == fa && path[0].r == fa && path[0].eq == ax,
+          name, "meet at the original right side before both sides reach normal form");
+    check(cli_short_goal(state, ffa, fa, join, 3u, rules, mid, path, 0.0) == 3u,
+          name, "keep goal steps after expiry");
+    rules[1] = ATP_TRACE_NONE;
+    check(cli_short_goal(state, ffa, fa, join, 3u, rules, mid, path, end) == 3u,
+          name, "do not hide an unresolved goal step");
+    rules[1] = ax;
+    mid[1] = fa;
+    check(cli_short_goal(state, ffa, fa, join, 3u, rules, mid, path, end) == 3u,
+          name, "preserve midpoint splits in the goal");
+    mid[1] = 0;
+    join[1].before = ffa;
+    check(cli_short_goal(state, ffa, fa, join, 3u, rules, mid, path, end) == 3u,
+          name, "a discontinuous chain cannot justify an earlier meeting point");
+    Term ga = term_new_ctr(PC_LAB_BASE + 10u, &a, 1u);
+    Term gfa = term_new_ctr(PC_LAB_BASE + 10u, &fa, 1u);
+    Term fga = term_new_ctr(term_ext(fa), &ga, 1u);
+    AtpProofStep across[] = {
+      {.side = 1u, .before = gfa, .after = ga},
+      {.side = 0u, .before = fga, .after = ga}
+    };
+    check(cli_short_goal(state, fga, gfa, across, 2u, rules, mid, path, end) == 1u &&
+              path[0].l == ga && path[0].r == ga && path[0].eq == ax,
+          name, "one negative unit link rewrites disjoint occurrences on both sides");
     check(cli_emit_trace(out, state, &pr, inst, printed) == inst &&
               cli_emit_trace(out, state, &pr, same, printed) == ax,
           name, "only pure renamings and reversals share their parent's identity");
