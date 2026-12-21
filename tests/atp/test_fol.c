@@ -2149,6 +2149,52 @@ static void test_discount_forward(void) {
   }
 }
 
+static void test_vgen_indexed_subterms(void) {
+  TEST_BEGIN("fol/vgen-indexed-subterms");
+  CnfState *s = lma_state(0u);
+  CnfVgen *vg = s->vgen;
+  Term a = k(L_a), b = k(L_b);
+  Term fa = pred1(L_f, a), fb = pred1(L_f, b);
+  Term atoms[] = {pred1(P_P, fa), pred2(FOL_LAB_EQ, fa, fb)};
+  FolClause *c = ar_clause(2u, atoms, (u8[]){0u, 0u});
+  CHECK(vg && cnf_vg_grow(vg, 1u));
+  if (vg && vg->cap) {
+    vg->ord[0] = (u8 *)calloc(4u, 1u);
+    u32 n = 0u;
+    u32 base = vg->n_tbuf;
+    const Term *all = cnf_vg_subs_get(vg, c, 0u, 1u, KBO_UN, &n);
+    CHECK(all && n == 4u && all[0] == a && all[1] == fa && all[2] == b && all[3] == fb);
+    // The selected literal moved to the front. Its side is still keyed by
+    // literal number, even if a later ordering call would disagree.
+    vg->ord[0][0] = 1u;
+    vg->ord[0][1] = 0u;
+    i8 *sides = (i8 *)vg->ord[0] + 2u;
+    vg->nsel[0] = 1u;
+    cnf_vg_index(s, vg, 0u, c, 1u);
+    CHECK_EQ(sides[1], cnf_vg_sides(s, atoms[1]));
+    cnf_vg_index(s, vg, 0u, c, 0u);
+    sides[0] = KBO_UN;
+    sides[1] = KBO_GT;
+    CHECK_EQ(cnf_vg_subterm_at(vg, c, 0u, 1u, 0u), a);
+    CHECK_EQ(cnf_vg_subterm_at(vg, c, 0u, 1u, 1u), fa);
+    CHECK_EQ(cnf_vg_subterm_at(vg, c, 0u, 1u, 2u), 0u);
+    sides[1] = KBO_LT;
+    CHECK_EQ(cnf_vg_subterm_at(vg, c, 0u, 1u, 0u), b);
+    CHECK_EQ(cnf_vg_subterm_at(vg, c, 0u, 1u, 1u), fb);
+    sides[1] = KBO_UN;
+    CHECK_EQ(cnf_vg_subterm_at(vg, c, 0u, 1u, 3u), fb);
+    CHECK_EQ(vg->subs.n_used, 3u);
+    CHECK_EQ(vg->subs.n_pool, 8u);
+    vg->subs.gc--;
+    CHECK_EQ(cnf_vg_subterm_at(vg, c, 0u, 1u, 1u), fa);
+    CHECK_EQ(vg->subs.n_used, 1u);
+    CHECK_EQ(vg->subs.n_pool, 4u);
+    CHECK_EQ(vg->n_tbuf, base);
+  }
+  fol_clause_free(c);
+  cnf_free(s);
+}
+
 static void test_proxy_indexes(void) {
   TEST_BEGIN("fol/equality-proxy-generating-indexes");
   for (u8 discount = 0u; discount <= 1u; discount++) {
@@ -5608,6 +5654,7 @@ int main(void) {
   test_rewrite_root();
   test_bdem_shared_key(&skbo);
   test_discount_forward();
+  test_vgen_indexed_subterms();
   test_proxy_indexes();
   test_bdem_deadline();
   test_discount_bdem();

@@ -113,7 +113,9 @@ typedef struct {
 typedef struct {
   const FolClause *cl;   // NULL: empty
   Term             atom;
-  u32              id, lit, off, n;
+  u32              id, off, n;
+  u8               lit;
+  i8               side;
 } CnfVgSubSlot;
 
 typedef struct {
@@ -157,7 +159,7 @@ typedef struct CnfVgenS {
   Term       *tbuf;  u32 n_tbuf, cap_tbuf;
   CnfVgPos   *vpos;  u32 cap_vpos;       // cnf_vg_subterms_of: positions in visit order
   u32        *vtab;  u32 cap_vtab;       // cnf_vg_subterms_of: the kept positions by hash
-  CnfVgSubs   bsc;                    // backward demodulation's subterm lists
+  CnfVgSubs   subs;                   // indexed literals by side comparison
   u32        *post;  u32 n_post, cap_post;
   CnfVgNew   *pend;  u32 n_pend, cap_pend;
   u32       **pk;    u32 n_pk, n_pk_pages, cap_pk;
@@ -337,7 +339,8 @@ static void cnf_vg_free(CnfVgen *vg) {
     free(vg->tid[i / CNF_VG_TID_PAGE]);
   }
   free(vg->tid); free(vg->tid_index);
-  free(vg->cl); free(vg->hit); free(vg->tbuf); free(vg->vpos); free(vg->vtab); free(vg->bsc.slot); free(vg->bsc.pool); free(vg->post);
+  free(vg->cl); free(vg->hit); free(vg->tbuf); free(vg->vpos); free(vg->vtab);
+  free(vg->subs.slot); free(vg->subs.pool); free(vg->post);
   for (u32 i = 0u; i < vg->n_pk_pages; i++) {
     free(vg->pk[i]);
   }
@@ -1590,9 +1593,9 @@ static void cnf_vg_index(CnfState *s, CnfVgen *vg, u32 id, const FolClause *c, u
       continue;
     }
     if (add) {
-      sides[q] = (i8)cnf_vg_sides(s, l.atom);
+      sides[li] = (i8)cnf_vg_sides(s, l.atom);
     }
-    KboCmp o = (KboCmp)sides[q];
+    KboCmp o = (KboCmp)sides[li];
     if ((!s->proxy_only || !s->no_br) && !fol_atom_is_eq(l.atom)) {
       VtTree *t = cnf_vg_br_tree(vg, l.atom, l.sign, add);
       if (t != NULL) {
@@ -1737,12 +1740,10 @@ static VtEnt *cnf_vg_snap(CnfVgen *vg, u32 *nh) {
   return hits;
 }
 
-// The subterms of the literals backward demodulation meets, listed once
-// per literal: the index returns an instance by its place in that list.
-// The lists stay across queries, so each literal is walked once.  A
-// collection moves the terms and empties the cache; a slot also holds its
-// literal's atom, so a clause rewritten under the same id and address
-// misses.  A stored clause's terms are never rolled back.
+// Each index names a subterm by its position in a literal. Superposition
+// uses the stored side comparison and demodulation takes both sides in
+// reverse order. A collection moves terms and invalidates every position.
+// The atom distinguishes rewrites at the same clause address and id.
 static void cnf_vg_subs_clear(CnfVgSubs *c) {
   memset(c->slot, 0, (size_t)c->cap * sizeof(CnfVgSubSlot));
   c->n_pool = 0u;
@@ -1750,7 +1751,8 @@ static void cnf_vg_subs_clear(CnfVgSubs *c) {
   c->gc = gc_count();
 }
 
-static const Term *cnf_vg_subs_get(CnfVgen *vg, CnfVgSubs *c, const FolClause *cl, u32 id, u32 lit, u32 *m) {
+static const Term *cnf_vg_subs_get(CnfVgen *vg, const FolClause *cl, u32 id, u32 lit, KboCmp side, u32 *m) {
+  CnfVgSubs *c = &vg->subs;
   if (c->slot == NULL || c->gc != gc_count() || 2u * (c->n_used + 1u) > c->cap ||
       c->n_pool > CNF_VG_SUBS_POOL) {
     u32 cap = c->cap == 0u ? 1024u : c->cap;
@@ -1768,28 +1770,42 @@ static const Term *cnf_vg_subs_get(CnfVgen *vg, CnfVgSubs *c, const FolClause *c
     cnf_vg_subs_clear(c);
   }
   Term atom = cl->lits[lit].atom;
-  u32 h = (u32)(((u64)id * 0x9E3779B97F4A7C15ull + lit) >> 32) & (c->cap - 1u);
+  u32 key = id * 1024u + lit * 4u + (u32)side;
+  u32 h = (u32)(((u64)key * 0x9E3779B97F4A7C15ull) >> 32) & (c->cap - 1u);
   for (; c->slot[h].cl != NULL; h = (h + 1u) & (c->cap - 1u)) {
-    if (c->slot[h].cl == cl && c->slot[h].id == id && c->slot[h].lit == lit && c->slot[h].atom == atom) {
+    if (c->slot[h].cl == cl && c->slot[h].id == id && c->slot[h].lit == lit &&
+        c->slot[h].side == side && c->slot[h].atom == atom) {
       *m = c->slot[h].n;
       return &c->pool[c->slot[h].off];
     }
   }
   u32 base = vg->n_tbuf;
-  u32 n = cnf_vg_subterms_of(vg, cl->lits[lit].atom, KBO_UN);
+  u32 n = cnf_vg_subterms_of(vg, atom, side);
   if (!vt_grow((void **)&c->pool, &c->cap_pool, c->n_pool + n + 1u, sizeof(Term))) {
     vg->n_tbuf = base;
     return NULL;
   }
-  for (u32 j = 0; j < n; j++) {
-    c->pool[c->n_pool + j] = vg->tbuf[base + n - 1u - j];
+  if (n) {
+    memcpy(c->pool + c->n_pool, vg->tbuf + base, (size_t)n * sizeof(Term));
   }
   vg->n_tbuf = base;
-  c->slot[h] = (CnfVgSubSlot){ cl, atom, id, lit, c->n_pool, n };
+  c->slot[h] = (CnfVgSubSlot){ cl, atom, id, c->n_pool, n, (u8)lit, (i8)side };
   c->n_pool += n;
   c->n_used++;
   *m = n;
   return &c->pool[c->slot[h].off];
+}
+
+// SuperpositionSubtermIndex::handleClause (Indexing/TermIndex.cpp:41-55).
+static Term cnf_vg_subterm_at(CnfVgen *vg, const FolClause *cl, u32 id, u32 lit, u32 sub) {
+  const i8 *sides = (const i8 *)vg->ord[id] + cl->n_lits;
+  u32 n = 0u;
+  const Term *terms = cnf_vg_subs_get(vg, cl, id, lit, (KboCmp)sides[lit], &n);
+  if (!terms) {
+    fol_lost(FOL_LOST_ALLOC);
+    return 0;
+  }
+  return sub < n ? terms[sub] : 0;
 }
 
 // BackwardDemodulation::perform (Inferences/BackwardDemodulation.cpp:
@@ -1823,7 +1839,7 @@ static u8 cnf_vgen_bdem(CnfState *s, u32 new_id, u32 dirs) {
         continue;
       }
       u32 m = 0u;
-      const Term *terms = cnf_vg_subs_get(vg, &vg->bsc, old, i, hits[h].lit, &m);
+      const Term *terms = cnf_vg_subs_get(vg, old, i, hits[h].lit, KBO_UN, &m);
       if (terms == NULL) {
         fol_lost(FOL_LOST_ALLOC);
         break;
@@ -1834,7 +1850,7 @@ static u8 cnf_vgen_bdem(CnfState *s, u32 new_id, u32 dirs) {
           rhs[k] = thvm_rename_vars(term_ctr_at(eq, 1u - k), FOL_RENAME_OFFSET);
         }
         g_cnf_rw_tod = s->tod_on ? &tod : NULL;
-        cnf_bdem_at(s, new_id, lhs[k], rhs[k], i, hits[h].lit, terms[hits[h].sub]);
+        cnf_bdem_at(s, new_id, lhs[k], rhs[k], i, hits[h].lit, terms[m - 1u - hits[h].sub]);
         g_cnf_rw_tod = NULL;
       }
     }
@@ -2773,12 +2789,10 @@ static void cnf_vg_superposition(CnfState *s, CnfVgen *vg, u32 g, const FolClaus
         if (p == g || rc == NULL) {
           continue;
         }
-        vg->n_tbuf = 0u;
-        u32 m = cnf_vg_subterms(s, vg, rc->lits[hits[h].lit].atom);
-        if (hits[h].sub >= m) {
+        Term rw_term = cnf_vg_subterm_at(vg, rc, p, hits[h].lit, hits[h].sub);
+        if (!rw_term) {
           continue;
         }
-        Term rw_term = vg->tbuf[hits[h].sub];
         cnf_vg_perform(s, vg, p, rc, hits[h].lit, rw_term, g, gc, li, side[k], 0u);
       }
       free(hits);

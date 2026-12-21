@@ -1689,6 +1689,13 @@ inferences as Vampire 5.0.1 does (`src/fol/vgen.c`):
 - Partners. Binary resolution, the superposition subterm index and its
   left-side index are Vampire's substitution trees (`src/fol/vtree.c`,
   `Indexing/SubstitutionTree*`), so partners come back in Vampire's order.
+  A backward superposition hit gives a literal number and a subterm
+  position. Resolve it in the list for the comparison recorded at
+  activation, even if selection moved the literal. Backward demodulation
+  uses the same cache with both sides and reads the list in reverse.
+  The cache key includes the atom and the comparison. A garbage
+  collection discards all the lists. `fol/vgen-indexed-subterms`
+  checks positions in the three orientations and after invalidation.
   During insertion only a stored key can change. Each node holds its
   root cell directly. The walk carries the incoming term by cell id and
   stores indices into the argument array only for positions below the
