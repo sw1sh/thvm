@@ -174,6 +174,28 @@ static int lookup(const char *name) {
   return 0;
 }
 
+// Inlining can specialize a real rewrite to an identity. Check the citation
+// before dropping it, including on input from a previous search.
+static void check_chains(void) {
+  for (int i = 2; i < count; i++) {
+    Chain *c = proof + i;
+    int    n = 0;
+    for (int j = 1; j <= c->n; j++) {
+      int r = c->rule[j];
+      require(r && abs(r) < i && valid(c->t + n, c->t + j, r));
+      if (same(c->t + n, c->t + j)) {
+        continue;
+      }
+      if (++n != j) {
+        c->rule[n] = r;
+        c->t[n] = c->t[j];
+      }
+    }
+    require(n > 0);
+    c->n = n;
+  }
+}
+
 static void read_proof(void) {
   char line[2048], name[12], a[768], b[768];
   Chain *c = NULL;
@@ -202,11 +224,11 @@ static void read_proof(void) {
       int r = lookup(name);
       require(r && !*parse(a, &c->t[++c->n]));
       c->rule[c->n] = *line == '+' ? r : -r;
-      require(valid(c->t + c->n - 1, c->t + c->n, c->rule[c->n]));
     }
   }
   require(c && c->n && same(&end, c->t + c->n) && count + 1 < MAX);
   count++;
+  check_chains();
 }
 
 static void check_goal(const char *name, const char *lhs, const char *rhs) {
@@ -254,6 +276,7 @@ static void check_problem(void) {
 }
 
 static void emit(void) {
+  check_chains();
   puts("# Algorithmic search\n\n## Axiom\n\n```text");
   for (int i = 1; i < count; i++) {
     Chain *c = proof + i;
@@ -270,7 +293,6 @@ static void emit(void) {
       show(c->t->s);
       for (int j = 1; j <= c->n; j++) {
         int r = c->rule[j];
-        require(abs(r) < i && valid(c->t + j - 1, c->t + j, r));
         printf("\n%c%-4s ", r > 0 ? '+' : '-', proof[abs(r)].name);
         show(c->t[j].s);
       }
@@ -2448,6 +2470,8 @@ int main(int argc, char **argv) {
     }
   }
 #endif
+  check_problem();
+  emit();
   int peak = 0, rewrites = 0;
   for (int i = 1; i < count; i++) {
     if (i > 1) {
@@ -2461,7 +2485,5 @@ int main(int argc, char **argv) {
     }
   }
   fprintf(stderr, "rewrites %d area %d peak %d lemmas %d\n", rewrites, area(), peak, count - (commute ? 3 : 5));
-  check_problem();
-  emit();
   return 0;
 }
