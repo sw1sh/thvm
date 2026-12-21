@@ -358,6 +358,10 @@ On untyped first-order problems, the portfolio looks for
 [Horn detachment](detachment.md#ordinary-horn-clauses) on clausal input
 and clausified first-order formulas. Both searches emit proofs in the
 original signature.
+With evidence of two distinct objects,
+[resolution with an isolated variable](isolated.md) can remove
+a universally quantified equality from a disjunction. This search
+can also refute an equation between distinct double-quoted objects.
 For a [ground disequality](ground_join.md), the portfolio also tries
 to prove every difference with a small set of equation instances.
 The checker closes the last step by congruence on the cited parents.

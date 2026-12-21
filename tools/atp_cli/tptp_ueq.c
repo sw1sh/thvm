@@ -703,8 +703,9 @@ static void tp_unrename_write(FILE *out, const char *text, size_t len) {
 // its quotes.  Distinct objects ("text") and numbers outside the
 // identifier grammar (-1, 2.5, 1/3) take fresh names from their own
 // families (dob<n>, num<n>): each is a constant, and dropping their
-// implicit pairwise-distinctness only weakens the theory.  One hash
-// table, linear in the text -- the Coq-exported SEV sets carry 3000
+// implicit pairwise-distinctness only weakens the theory. The direct
+// isolated-variable search can recover an object pair from this map.
+// One hash table, linear in the text. The Coq-exported SEV sets carry 3000
 // distinct quoted names, the BIO knowledge base 25000.
 typedef struct { const char *key; u32 len; u32 ix; } TpQuoted;
 
@@ -800,7 +801,10 @@ static char *tp_unquote_names(char *text) {
     size_t tl = 0;           // token length, quotes included
     if (*r == '\'' || *r == '"') {
       const char *e = tp_quote_end(r);
-      if (e == NULL || e == r + 1) { r++; continue; }   // open or empty: as-is
+      if (e == NULL || (*r == '\'' && e == r + 1)) {
+        r++;
+        continue;
+      }
       kind = (*r == '\'') ? 0 : 1;
       tl = (size_t)(e - r) + 1u;
       if (kind == 0 && tp_is_lower_word(r + 1, tl - 2u)) {

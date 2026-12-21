@@ -76,6 +76,8 @@ tutorials are the paclet's pages under `wl/THVMLink/docs/Tutorials/`.
   of modus ponens, Horn clauses and proof-producing propositional tableaux.
 - [ATP/fixed_point.md](ATP/fixed_point.md) derives fixed points from
   application laws and checks the resulting contradictions.
+- [ATP/isolated.md](ATP/isolated.md) shows how a disequality can eliminate
+  a universally quantified equality from a disjunction.
 - [ATP/ground_join.md](ATP/ground_join.md) explains how ground equation
   instances close repeated and nested differences in a disequality.
 - [ATP/constructor_search.md](ATP/constructor_search.md) describes ground
