@@ -1,15 +1,10 @@
 // Definitions can hide the entire lattice goal. Use the same definition
 // test and simultaneous substitution as the clausal preprocessor, but
 // retain one rewrite per occurrence for the ordinary equality checker.
-enum { LD_DEFS = ALG_EQNS, LD_LEAVES = 8, LD_ARITY = 16, LD_SIZE = 512 };
+enum { LD_DEFS = ALG_EQNS, LD_LEAVES = 8, LD_SIZE = 512 };
 
 typedef struct {
-  Term lhs, rhs;
-  int row;
-} LdRule;
-
-typedef struct {
-  LdRule def[LD_DEFS];
+  UnitDefinition def[LD_DEFS];
   u32 ndef, nconst;
   u16 leaf[LD_LEAVES];
   u32 mask[LO_GROUND + ALG_OPS];
@@ -37,46 +32,12 @@ static int ld_rules(LoState *s, LdState *d, FolClause **clauses, int n) {
         k++;
       }
       if (k == d->ndef && k < LD_DEFS) {
-        d->def[d->ndef++] = (LdRule){a, b, i + 1};
+        d->def[d->ndef++] = (UnitDefinition){a, b, i + 1};
       }
       break;
     }
   }
   return 1;
-}
-
-// A changed child finishes this step. In particular two occurrences of
-// the same application still get two separate justifications.
-static Term ld_replace(const LdState *d, Term t, int *row) {
-  if (term_tag(t) != TAG_CTR) {
-    return t;
-  }
-  u32 n = term_ctr_n(t);
-  if (!n || n > LD_ARITY) {
-    return t;
-  }
-  Term args[LD_ARITY];
-  for (u32 i = 0u; i < n; i++) {
-    args[i] = term_ctr_at(t, i);
-  }
-  for (u32 i = 0u; i < n; i++) {
-    args[i] = ld_replace(d, args[i], row);
-    if (*row) {
-      return args[i] ? term_new_ctr(term_ext(t), args, n) : 0;
-    }
-  }
-  for (u32 k = 0u; k < d->ndef; k++) {
-    LdRule r = d->def[k];
-    if (term_ext(r.lhs) == term_ext(t) && term_ctr_n(r.lhs) == n) {
-      u32 vars[LD_ARITY];
-      for (u32 i = 0u; i < n; i++) {
-        vars[i] = term_ext(term_ctr_at(r.lhs, i));
-      }
-      *row = r.row;
-      return vpp_subst(r.rhs, vars, args, n);
-    }
-  }
-  return t;
 }
 
 static int ld_unfold(LoState *s, const LdState *d, FolLit *lit, int row) {
@@ -88,7 +49,7 @@ static int ld_unfold(LoState *s, const LdState *d, FolLit *lit, int row) {
       return 0;
     }
     int rule = 0;
-    Term a = ld_replace(d, lit->atom, &rule);
+    Term a = unit_definition(d->def, d->ndef, lit->atom, &rule);
     if (!rule) {
       return 1;
     }

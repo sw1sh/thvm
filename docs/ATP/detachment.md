@@ -1,0 +1,170 @@
+# Detachment proofs from conditional equations
+
+The `detachment` lane in
+[tools/atp_cli/detachment.c](../../tools/atp_cli/detachment.c) proves
+ground instances of propositional formulas encoded as unit equations.
+For example, the following input asks for double negation elimination.
+All operations here are uninterpreted function symbols.
+
+```tptp
+cnf(test,axiom,c(X,X,Y,Z)=Y).
+cnf(contract,axiom,t(i(v(X,X),X))=ok).
+cnf(weaken,axiom,t(i(X,v(Y,X)))=ok).
+cnf(swap,axiom,t(i(v(X,Y),v(Y,X)))=ok).
+cnf(lift,axiom,t(i(i(X,Y),i(v(Z,X),v(Z,Y))))=ok).
+cnf(arrow,axiom,i(X,Y)=v(n(X),Y)).
+cnf(detach,axiom,c(t(i(X,Y)),ok,c(t(X),ok,t(Y),ok),ok)=ok).
+cnf(goal,negated_conjecture,t(i(n(n(a)),a))!=ok).
+```
+
+The test equation permits a conditional to release its third argument
+when its first two arguments are equal. A proof of `t(i(A,B))=ok`
+and a proof of `t(A)=ok` therefore give `t(B)=ok`. This is modus
+ponens. If the postulates have a different wrapper, the input must
+also provide the conditional that turns a postulate into a theorem.
+
+## Search
+
+The engine reads implication as defined by the input. It checks each
+required schema by matching the supplied universal equation against it.
+Definitions are expanded one occurrence at a time by
+[unit_definition.c](../../tools/atp_cli/unit_definition.c), also used
+in [lattice proofs](lattice_order.md).
+
+The resulting formulas use negation `n` and disjunction `v`. The
+tableau for a target `T` collects alternatives reachable through
+disjunctions and pairs of negations. A complementary pair closes a
+branch. Otherwise a choice `n(v(A,B))` creates two subgoals. With
+`T = v(n(v(A,B)),C)` they are `i(A,C)` and `i(B,C)`. When the
+choice is nested, the subgoals are `i(A,T)` and `i(B,T)`. The same
+choice is then excluded from further splits on this branch.
+
+Each successful branch constructs a Hilbert proof. For example, to
+combine `i(A,C)` and `i(B,C)`, the lifting axiom first gives
+`i(v(A,B),v(A,C))`. Swapping the latter disjunction and lifting
+`i(A,C)` under `C` gives a path to `v(C,C)`. Contraction yields
+`C`. Each composition is itself proved by lifting under the negated
+antecedent and applying modus ponens. The engine interns formulas and
+reuses proofs across branches.
+
+## Restricted premises
+
+A different conditional can require an original postulate for one
+of its arguments. A derived theorem cannot fill that position unless
+there is an explicit rule making it a postulate.
+[detachment_chain.c](../../tools/atp_cli/detachment_chain.c) pairs the
+fixed premise with each matching fact and keeps its original citation.
+Either premise can be fixed. A rule with one premise is already a
+transition. One queue starts at the positive facts and the other at
+the goal. They take turns expanding a term of least cost. The cost
+is derivation depth plus the number of distinct subterms. For example,
+the two copies of `g(a)` in `f(g(a),g(a))` count once, giving cost
+three before adding depth. This lets a rule such as contraction use
+a large repeated argument without paying twice for it.
+
+Each side renumbers variables by first occurrence, filters instances
+of earlier states with a separate code tree and indexes expanded terms
+in a substitution tree.
+
+A candidate from the opposite tree must unify using disjoint variable
+numbers. The search joins the two paths and applies their transitions
+in order from the original fact.
+The two premises and the result of an application share one substitution.
+Variables can disappear in the backward search, so each application is
+reconstructed with a fresh unifier. The final theorem must match the
+original goal.
+
+## Two derived premises
+
+When the entire rule has the form `t(i(X,Y)), t(X) => t(Y)`, both
+arguments can be earlier conclusions. The connective, wrapper and
+order of conditions come from the input. The
+[condensed detachment search](../../tools/atp_cli/detachment_pair.c)
+keeps one substitution tree of active formulas and another of their
+antecedents. A new implication can serve as both major and minor
+premise, with independent variables in each use.
+
+The search unifies an antecedent with the other formula and retains
+the most general result. It tries up to 1,048,576 pairs or keeps
+16,383 formulas before looking for a path. A separate pair limit
+bounds the work when most results are redundant. A code tree checks whether a stored theorem
+already covers the result. It checks again before activating a theorem,
+since a more general formula may have arrived in the meantime. If a
+stored theorem already covers the whole consequent, no instantiation
+can give a new result. The implication is still usable as a minor
+premise.
+
+When a consequent matches the ground goal, the same bindings turn its
+antecedent into a request for a minor premise. The search looks up the
+request among all stored theorems and indexes unmatched requests for
+new arrivals. A hit still requires detachment with fresh variables and
+a check of the actual result against the goal.
+
+Only the ancestors of a result that matches the goal are emitted.
+Replay recomputes each unifier and instantiates the conditional and both
+premises together.
+
+## Composition of implications
+
+For a target `i(a,b)`, the prover checks for a proof of the schema
+`i(i(X,Y),i(i(Y,Z),i(X,Z)))` in the same search. If available, each
+established implication can also serve as an edge from its antecedent
+to its consequent. The two queues search from `a` and `b`, reusing the
+variable separation and path joining code for restricted premises.
+The endpoints themselves need no proof.
+
+To compose `i(A,B)` and `i(B,C)`, the prover applies the transitivity
+schema to the first implication and detaches the second. It rebuilds
+a most general result along the path and checks it against the target.
+This can use a theorem learned by the forward search. A binary
+connective alone does not justify composition.
+
+## Predicate chains on a common subject
+
+For a disequation between constants the
+[monadic search](../../tools/atp_cli/detachment_monadic.c) recognizes
+conditional rules such as these.
+
+```tptp
+cnf(test,axiom,c(X,X,Y,Z)=Y).
+cnf(left,axiom,p(item)=red).
+cnf(right,axiom,q(item)=blue).
+cnf(next,axiom,c(p(X),red,r(X),green)=green).
+cnf(both,axiom,c(pair(r(X),q(X)),pair(green,blue),a,b)=b).
+cnf(goal,negated_conjecture,a!=b).
+```
+
+A node records both a unary predicate and a constant value. A backward
+traversal marks the nodes that can contribute to the target equation.
+For each ground subject, a forward queue adds its facts and fires a
+rule once all positions in its test agree. Each subject has a fresh
+identifier on both the nodes and the counters, so a fact about one
+subject cannot satisfy a test on another. Tuple tests must have the
+same constructor and arity on the two sides. Each conditional symbol
+must have its own test equation.
+
+The search reconstructs just the selected ancestors. Each condition
+is rewritten in one position, including repeated uses of the same
+fact, before reducing the conditional itself.
+
+## Replay
+
+The certificate contains the original clauses, substitution instances
+and single equality rewrites. A use of modus ponens instantiates the
+conditional, rewrites both conditions in turn and applies the test
+equation after each. The proof concludes by rewriting the original
+disequation to a reflexive one. No tableau rule is required by the
+checker.
+
+The ordinary unit equality portfolio tries the method before forking.
+It gives the search 0.008 of the wall budget up to 0.20 seconds.
+An incomplete search falls through to the other strategies.
+`bin/tptp_inproc --ueq-lane=detachment --proof FILE` runs the method
+alone. In this mode a refused input or an open branch gives
+`GaveUp` while time remains.
+
+[tests/atp/atp_inproc_detachment.sh](../../tests/atp/atp_inproc_detachment.sh)
+checks proof replay, changes to the laws, branching chains with a
+missing transition and all 570 two-atom formulas
+of at most seven symbols. Four truth-table bits per formula provide
+an independent oracle in the test.

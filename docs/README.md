@@ -72,6 +72,8 @@ tutorials are the paclet's pages under `wl/THVMLink/docs/Tutorials/`.
 - [ATP/avatar.md](ATP/avatar.md): AVATAR in the clausal engine, the guard
   theory in an incremental CDCL solver, and its proofs as CheckProof checks
   them.
+- [ATP/detachment.md](ATP/detachment.md) covers conditional encodings
+  of modus ponens and proof-producing propositional tableaux.
 - [ATP/lattice_order.md](ATP/lattice_order.md) covers ground order
   reasoning and the expansion of lattice comparisons to equality proofs.
 - [ATP/finite_models.md](ATP/finite_models.md) covers the SAT-based model
