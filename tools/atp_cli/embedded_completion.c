@@ -279,6 +279,17 @@ static const char *tptp_ueq_run_lane_inner(int pure_ueq, FolClause **clauses,
   if (!pure_ueq && fof_one_elt_sat(clauses, count) != 0) {
     return tptp_completion_status();
   }
+  // Direct goal-weighted completion also accepts mixed clauses. Decide
+  // eligibility on the original units before the equational encoding.
+  int shorten = cli_shorten_proof();
+  if (shorten && !pure_ueq) {
+    for (int i = 0; i < count; i++) {
+      if (!fof_fd_unit(clauses[i])) {
+        shorten = 0;
+        break;
+      }
+    }
+  }
   TpProblem *tp = malloc(sizeof(*tp));
   if (tp == NULL) {
     return "ResourceOut";
@@ -645,7 +656,7 @@ static const char *tptp_ueq_run_lane_inner(int pure_ueq, FolClause **clauses,
   u64 proof_budget = (u64)fmin(remaining * 1e6, (double)(UINT64_MAX / 2u));
   CompletionProofOptions proof_options = {
     .path = g_cli_probpath, .deadline_us = now + proof_budget,
-    .shorten = pure_ueq && cli_shorten_proof(),
+    .shorten = shorten,
     .fof = 1, .resolve_deep = 1, .require_sources = 1, .abort_requested = tptp_completion_poll,
   };
   prov_reset_emitted();
