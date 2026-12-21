@@ -1395,7 +1395,9 @@ static const FofPpCfg TPTP_UEQ_FOLLOW[] = {
 
 #include "unit_definition.c"
 #include "lattice_order.c"
+#include "unit_proof.c"
 #include "detachment.c"
+#include "constructor_search.c"
 #include "equation_diagram.c"
 #include "relation_order.c"
 
@@ -2442,47 +2444,38 @@ static const char *tptp_solve(const char *text, double deadline, TptpSolveOption
     int lattice = (g_tptp_ueq_lane == NULL || lat_only || order_only) && fmb_lat_signature(clauses, count, lat_op);
     double lat_cap = lat_only ? wall : fmin(0.25, 0.008 * wall);
     int launch = g_tptp_dispatch.start != NULL;
-    int det_only = g_tptp_ueq_lane != NULL && strcmp(g_tptp_ueq_lane, "detachment") == 0;
-    if ((g_tptp_ueq_lane == NULL || det_only) && g_tptp_load.unit_input &&
-        (g_tptp_slices == NULL || launch)) {
-      double start = cli_wall_now();
-      double cap = det_only ? wall : fmin(0.20, 0.008 * wall);
-      int ok = detachment(clauses, count, fmin(deadline, start + cap));
-      HEAP_NEXT = heap_base;
-      if (g_tptp_trace && ok >= 0) {
-        fprintf(stderr, "tptp lane %-20s %7.3f..%7.3f r=%d\n", "detachment",
-                start - g_tptp_t0, cli_wall_now() - g_tptp_t0, ok);
+    static const struct {
+      const char *name;
+      int (*prove)(FolClause **, int, double);
+    } unit[] = {
+      {"detachment", detachment},
+      {"relation-order", relation_order},
+      {"constructor", constructor_search}
+    };
+    for (u32 j = 0u; j < sizeof unit / sizeof unit[0]; j++) {
+      int selected = g_tptp_ueq_lane != NULL;
+      if (selected && strcmp(g_tptp_ueq_lane, unit[j].name)) {
+        continue;
       }
-      if (ok > 0) {
-        strcpy(g_tptp_winner, "detachment");
+      if (g_tptp_load.unit_input && (g_tptp_slices == NULL || launch)) {
+        double start = cli_wall_now();
+        double cap = selected ? wall : fmin(0.20, 0.008 * wall);
+        int ok = unit[j].prove(clauses, count, fmin(deadline, start + cap));
+        HEAP_NEXT = heap_base;
+        if (g_tptp_trace && ok >= 0) {
+          fprintf(stderr, "tptp lane %-20s %7.3f..%7.3f r=%d\n", unit[j].name,
+                  start - g_tptp_t0, cli_wall_now() - g_tptp_t0, ok);
+        }
+        if (ok > 0) {
+          strcpy(g_tptp_winner, unit[j].name);
+          embedded_free(pre);
+          return g_cli_fof_conjecture ? "Theorem" : "Unsatisfiable";
+        }
+      }
+      if (selected) {
         embedded_free(pre);
-        return g_cli_fof_conjecture ? "Theorem" : "Unsatisfiable";
+        return cli_wall_now() >= deadline ? "Timeout" : "GaveUp";
       }
-    }
-    if (det_only) {
-      embedded_free(pre);
-      return cli_wall_now() >= deadline ? "Timeout" : "GaveUp";
-    }
-    int rel_only = g_tptp_ueq_lane != NULL && strcmp(g_tptp_ueq_lane, "relation-order") == 0;
-    if ((g_tptp_ueq_lane == NULL || rel_only) && g_tptp_load.unit_input &&
-        (g_tptp_slices == NULL || launch)) {
-      double start = cli_wall_now();
-      double cap = rel_only ? wall : fmin(0.20, 0.008 * wall);
-      int ok = relation_order(clauses, count, fmin(deadline, start + cap));
-      HEAP_NEXT = heap_base;
-      if (g_tptp_trace && ok >= 0) {
-        fprintf(stderr, "tptp lane %-20s %7.3f..%7.3f r=%d\n", "relation-order",
-                start - g_tptp_t0, cli_wall_now() - g_tptp_t0, ok);
-      }
-      if (ok > 0) {
-        strcpy(g_tptp_winner, "relation-order");
-        embedded_free(pre);
-        return g_cli_fof_conjecture ? "Theorem" : "Unsatisfiable";
-      }
-    }
-    if (rel_only) {
-      embedded_free(pre);
-      return cli_wall_now() >= deadline ? "Timeout" : "GaveUp";
     }
     int action_only = g_tptp_ueq_lane != NULL && strcmp(g_tptp_ueq_lane, "action") == 0;
     if ((g_tptp_ueq_lane == NULL || action_only) && !lattice && (g_tptp_slices == NULL || launch)) {

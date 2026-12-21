@@ -4,7 +4,7 @@
 // the corresponding equation has been emitted.
 enum {
   DET_INPUT = 96, DET_NODES = 16384, DET_MAP = 32768, DET_VISIT = 512,
-  DET_DEPTH = 64, DET_STEPS = 32768, DET_SYMBOLS = 4096
+  DET_DEPTH = 64, DET_SYMBOLS = 4096
 };
 enum { DET_CONTRACT, DET_WEAKEN, DET_SWAP, DET_LIFT, DET_LAWS };
 
@@ -75,39 +75,15 @@ static Term det_th(DetState *s, Term x) {
   return det_unary(s, s->theorem, x);
 }
 
-static void det_ref(FILE *fp, int p) {
-  if (p < 0) {
-    fprintf(fp, "c%d", -p - 1);
-  } else {
-    fprintf(fp, "dt%d", p);
-  }
-}
-
 static int det_emit(DetState *s, Term eq, int negative, int p, int q) {
-  if (!eq || !p || s->stop || s->steps >= DET_STEPS ||
-      (!(s->steps & 31u) && (det_late(s) || ftell(s->fp) > (24 << 20))) ||
-      (p < 0 && !prov_emit_input(s->fp, -p - 1)) ||
-      (q < 0 && !prov_emit_input(s->fp, -q - 1))) {
-    s->stop = 1;
+  if (s->stop || (!(s->steps & 31u) && det_late(s))) {
     return 0;
   }
-  FolLit lit = {.sign = (u8)negative, .atom = eq};
-  FolClause c = {&lit, 1u};
-  char *text = prov_clause_text(&c);
-  if (!text) {
+  int id = unit_emit(s->fp, &s->steps, eq, negative, p, q);
+  if (!id) {
     s->stop = 1;
-    return 0;
   }
-  fprintf(s->fp, "cnf(dt%u,plain,%s,inference(%s,[status(thm)],[", ++s->steps,
-          text, q ? "rw" : "instantiate");
-  embedded_free(text);
-  det_ref(s->fp, p);
-  if (q) {
-    fputc(',', s->fp);
-    det_ref(s->fp, q);
-  }
-  fputs("])).\n", s->fp);
-  return (int)s->steps;
+  return id;
 }
 
 // First rewrite the condition to truth, then use if(X,X,Y,Z) = Y.
@@ -245,16 +221,9 @@ static int det_signature(DetState *s, FolClause **clauses) {
   return 1;
 }
 
-static int det_original(FolClause *clause, int i) {
-  char *text = prov_clause_text(clause);
-  int same = text && g_prov_cnf[i].text && !strcmp(text, g_prov_cnf[i].text);
-  embedded_free(text);
-  return same;
-}
-
 static int det_prepare(DetState *s, FolClause **clauses) {
   for (int i = 0; i < s->count; i++) {
-    if (!det_original(clauses[i], i)) {
+    if (!unit_original(clauses[i], i)) {
       return 0;
     }
     Term a = term_ctr_at(s->row[i], 0u);
@@ -591,9 +560,7 @@ static int det_finish(DetState *s, int source, int proof) {
     return 0;
   }
   int p = det_emit(s, det_eq(s, s->truth), 1, source, proof);
-  fprintf(s->fp, "cnf(dt_end,plain,$false,inference(trivial_inequality_removal,"
-                 "[status(thm)],[dt%d])).\n", p);
-  return p && !s->stop;
+  return unit_empty(s->fp, p) && !s->stop;
 }
 
 static int detachment(FolClause **clauses, int count, double end) {

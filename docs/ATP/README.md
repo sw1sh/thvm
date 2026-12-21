@@ -330,6 +330,8 @@ encoding of modus ponens. The [detachment search](detachment.md) constructs
 an equational proof of the target from the supplied postulates.
 For a relation algebra the [relation order search](relation_order.md)
 derives Boolean and converse laws from the input equations.
+For recursive equations, [constructor search](constructor_search.md)
+tries ground witnesses and records how the two sides meet.
 With both absorption laws the portfolio tries a [ground order proof](lattice_order.md) when the remaining
 lattice laws are present. It allows 0.008 of the wall, capped at 0.20 s.
 It then tries a [finite lattice model](finite_models.md#finite-lattice-witnesses).

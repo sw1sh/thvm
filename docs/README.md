@@ -74,6 +74,8 @@ tutorials are the paclet's pages under `wl/THVMLink/docs/Tutorials/`.
   them.
 - [ATP/detachment.md](ATP/detachment.md) covers conditional encodings
   of modus ponens and proof-producing propositional tableaux.
+- [ATP/constructor_search.md](ATP/constructor_search.md) describes ground
+  witnesses and replay of computations under recursive equations.
 - [ATP/lattice_trace.md](ATP/lattice_trace.md) describes retaining only the
   order proof steps that contribute to a contradiction.
 - [ATP/relation_order.md](ATP/relation_order.md) covers relation algebra
