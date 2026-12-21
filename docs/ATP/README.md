@@ -57,6 +57,12 @@ Two surfaces drive it:
   while checking the same proof. See `tests/atp/native_distributed_clause.sh`,
   `tests/atp/native_definition_constants.sh` and the repeated-parse
   test in `tests/atp/test_atp_proof_leaves.c`.
+  A single-parent untyped `skolemisation` step can declare up to
+  128 fresh witness functions. Above 16 symbols, the checker accepts
+  only an exact reconstruction from the quantified parent. It checks
+  the complete list, variable dependencies and symbol freshness.
+  The semantic fallback keeps its 16-symbol limit. See
+  `tests/atp/native_fof_witnesses.sh`.
   Both strict profiles can verify a reduction of one untyped clause by
   matching its surviving literals in order under one substitution.
   Child variables stay fixed. Equality resolution can remove a reflexive

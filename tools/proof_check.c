@@ -2237,6 +2237,7 @@ enum { PC_ROLE_AXIOM, PC_ROLE_CONJ, PC_ROLE_NEGCONJ, PC_ROLE_PLAIN,
 #define PC_MAX_NEWSYMS 16
 #define PC_ERASED_NEWSYMS 32
 #define PC_THF_LARGE_NEWSYMS 64
+#define PC_FOF_NEWSYMS 128
 // new_symbols(kind, [...]) kinds.
 enum { PC_NS_NONE, PC_NS_SKOLEM, PC_NS_DEFINITION, PC_NS_OTHER };
 enum { PC_E_NONE, PC_E_FILE, PC_E_BARE, PC_E_NAMED, PC_E_INFER };
@@ -2281,6 +2282,7 @@ typedef struct {
   u8    distinct_axiom;
   u8    erased_skolems;
   u8    large_thf_skolems;
+  u8    fof_skolems;
   u8    erased_predicate;      // FOF predicate equivalence before Skolemization
   u8    erased_fof_fold;       // FOF naming transformation, distinct from ground CNF folds
   u8    erased_naming;         // Exact CNF inference declaring fresh predicates
@@ -2942,7 +2944,8 @@ static void pc_gt_new_symbols(const PcGt *g, PcStep *st) {
   if (!l->is_list) return;
   int limit = PC_MAX_NEWSYMS;
   if (k == PC_NS_SKOLEM) {
-    limit = st->large_thf_skolems ? PC_THF_LARGE_NEWSYMS : PC_ERASED_NEWSYMS;
+    limit = st->fof_skolems ? PC_FOF_NEWSYMS :
+            st->large_thf_skolems ? PC_THF_LARGE_NEWSYMS : PC_ERASED_NEWSYMS;
   }
   for (int i = 0; i < l->nkid; i++) {
     if (l->kid[i]->is_list || l->kid[i]->nkid != 0) continue;
@@ -2954,7 +2957,11 @@ static void pc_gt_new_symbols(const PcGt *g, PcStep *st) {
       if (ns == NULL) break;
       st->new_syms = ns;
     }
-    st->new_syms[st->n_new_syms++] = strdup(l->kid[i]->functor);
+    char *nm = strdup(l->kid[i]->functor);
+    if (!nm) {
+      break;
+    }
+    st->new_syms[st->n_new_syms++] = nm;
   }
   if (st->n_new_syms > 0 && st->new_sym[0] == '\0')
     snprintf(st->new_sym, PC_NAME, "%s", st->new_syms[0]);
@@ -3083,7 +3090,7 @@ static int pc_tff_theory_arithmetic(const PcGt *citation);
 
 // Preserve annotation shape before the semantic profile merges statuses
 // into a mask or treats an unreadable formula name as a nameless import.
-static int pc_gt_native_info(const PcGt *g) {
+static int pc_gt_native_info(const PcGt *g, int max_skolems) {
   const PcGt *info = g->kid[1];
   if (!info->is_list || info->lossy || info->nkid < 1 || info->nkid > 2) {
     return 0;
@@ -3098,7 +3105,7 @@ static int pc_gt_native_info(const PcGt *g) {
   }
   return pc_gt_thf_atom(s->kid[0], "esa") &&
          ((pc_gt_thf_atom(g->kid[0], "skolemisation") &&
-           pc_gt_thf_inference(g, "skolem", PC_ERASED_NEWSYMS)) ||
+           pc_gt_thf_inference(g, "skolem", max_skolems)) ||
           (pc_gt_thf_atom(g->kid[0], "cnf_transformation") &&
            pc_gt_thf_inference(g, "definition", PC_MAX_NEWSYMS)));
 }
@@ -3199,7 +3206,8 @@ static void pc_parse_source(const char *src, PcStep *st, int exact_fof_source) {
   }
   st->simple_rule = !g->lossy && g->nkid == 3 && *g->b == 'i' &&
                     pc_gt_thf_atom(g->kid[0], NULL) && islower((unsigned char)*g->kid[0]->b);
-  st->native_source = st->simple_rule && pc_gt_native_info(g);
+  int max_skolems = exact_fof_source ? PC_FOF_NEWSYMS : PC_ERASED_NEWSYMS;
+  st->native_source = st->simple_rule && pc_gt_native_info(g, max_skolems);
   st->exact_thf_inference = pc_gt_thf_inference(g, "skolem", 1);
   if (st->exact_thf_inference && g->kid[1]->nkid == 1) {
     st->completion_source = PC_E_INFER;
@@ -3208,11 +3216,16 @@ static void pc_parse_source(const char *src, PcStep *st, int exact_fof_source) {
   st->rule = pc_rule_of(st->rule_name);
   // status(thm|esa|cth): the step's semantic claim(s); new_symbols;
   // the skolemize(Var, T) witness annotation.
+  st->fof_skolems = exact_fof_source && st->native_source && g->kid[1]->nkid == 2 &&
+                     !strcmp(st->rule_name, "skolemisation") && g->kid[2]->nkid == 1;
   st->large_thf_skolems = exact_fof_source && !strcmp(st->rule_name, "skolemisation") &&
                           pc_gt_thf_inference(g, "skolem", PC_THF_LARGE_NEWSYMS) &&
                           g->kid[1]->nkid == 2 &&
                           g->kid[1]->kid[1]->kid[1]->nkid > PC_ERASED_NEWSYMS;
   pc_gt_info(g->kid[1], st);
+  if (st->fof_skolems) {
+    st->fof_skolems = g->kid[1]->kid[1]->kid[1]->nkid == st->n_new_syms;
+  }
   if (st->large_thf_skolems) {
     st->large_thf_skolems = g->kid[1]->kid[1]->kid[1]->nkid == st->n_new_syms;
   }
@@ -3473,6 +3486,7 @@ static int pc_parse_record(const char *rec) {
       st->native_source |= st->distinct_axiom;
       st->erased_theory_axiom &= na == 4 && is_fof && strcmp(args[1], "axiom") == 0;
       st->erased_skolems &= na == 4 && is_fof;
+      st->fof_skolems &= st->native_source && st->role == PC_ROLE_PLAIN;
       st->large_thf_skolems &= na == 4 && is_fof && closed && pc_gt_ws(rec + 3) == op &&
                                strlen(args[0]) < PC_NAME && st->role == PC_ROLE_PLAIN;
       st->erased_predicate &= na == 4 && is_fof && st->role == PC_ROLE_PLAIN;
@@ -4903,11 +4917,13 @@ static int pc_check_skolemize(int idx, int specified, const char **why) {
   // The full declared list: real prover skolemisation records introduce
   // SEVERAL symbols in one step (SEU140+2's f50_sk declares three).
   int nsyms = (st->n_new_syms > 0) ? st->n_new_syms : 1;
-  if (nsyms > PC_MAX_NEWSYMS) {
+  int structural_only = nsyms > PC_MAX_NEWSYMS;
+  if (nsyms > PC_FOF_NEWSYMS || (structural_only && (!st->fof_skolems || specified ||
+      st->st_mask != (1u << PC_ST_ESA) || st->n_parents != 1 || st->par_compound))) {
     *why = "too many Skolem symbols for semantic replay";
     return PC_UNKNOWN;
   }
-  u32 Ls[PC_MAX_NEWSYMS];
+  u32 Ls[PC_FOF_NEWSYMS];
   for (int s = 0; s < nsyms; s++) {
     const char *nm = (st->n_new_syms > 0) ? st->new_syms[s] : st->new_sym;
     if (pc_curry_name(nm)) {
@@ -4954,6 +4970,11 @@ static int pc_check_skolemize(int idx, int specified, const char **why) {
       pc_skolem_step_matches(par[0], st->formula, Ls, (u32)nsyms)) {
     *why = "scope-preserving Skolemization";
     return PC_VALID;
+  }
+  // The semantic fallback has a separate argument table per symbol.
+  if (structural_only) {
+    *why = "large witness list differs from the reconstructed Skolemization";
+    return PC_UNKNOWN;
   }
   static u32 avs[PC_MAX_NEWSYMS][PC_MAX_RVARS];
   u32 nas[PC_MAX_NEWSYMS];
