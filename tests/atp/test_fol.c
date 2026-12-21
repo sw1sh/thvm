@@ -1913,6 +1913,42 @@ static void test_discount_forward(void) {
   }
 }
 
+static void test_proxy_indexes(void) {
+  TEST_BEGIN("fol/equality-proxy-generating-indexes");
+  for (u8 discount = 0u; discount <= 1u; discount++) {
+    for (u8 br = 0u; br <= 1u; br++) {
+      CnfState *s = lma_state(0u);
+      cnf_set_discount(s, discount);
+      cnf_set_no_br(s, !br);
+      cnf_set_bd(s, 0u);
+      cnf_set_urr(s, 3u);
+      s->proxy_only = 1u;
+      FolClause *unit = fol_clause_new(1u);
+      unit->lits[0] = (FolLit){pred2(P_R, pred1(L_f, v(0)), k(L_a)), 0u};
+      CHECK_EQ(cnf_add_active_axiom(s, unit), 0);
+      CHECK(s->idx_on && s->vgen != NULL);
+      CHECK_EQ(s->idx_unit.n_used, 1u);
+      CHECK_EQ(s->idx_bsub.n_used, 1u);
+      CHECK_EQ(s->idx_bdem.n_used, 0u);
+      CHECK_EQ(s->idx_sub.n_used, 0u);
+      CHECK(s->bdem_dt == NULL);
+      CHECK_EQ(s->vgen->sub.root, VT_NONE);
+      CHECK_EQ(s->vgen->bd.root, VT_NONE);
+      CHECK_EQ(s->vgen->br_n, br);
+      CHECK_EQ(s->vgen->tid_n, 0u);
+      CHECK_EQ(s->vgen->nsel[0], 1u);
+      CHECK(s->status == ATP_RUNNING);
+
+      FolClause *native = fol_clause_new(1u);
+      native->lits[0] = (FolLit){pred2(FOL_LAB_EQ, k(L_a), k(L_b)), 0u};
+      CHECK_EQ(cnf_add_active_axiom(s, native), -1);
+      CHECK(s->status == ATP_ABORTED);
+      CHECK_EQ(s->n, 1u);
+      cnf_free(s);
+    }
+  }
+}
+
 static void test_discount_bdem(void) {
   TEST_BEGIN("fol/vgen-discount-backward-demodulation");
   Term a = k(L_a), b = k(L_b), x = v(0);
@@ -5277,6 +5313,7 @@ int main(void) {
   test_rewrite_root();
   test_bdem_shared_key(&skbo);
   test_discount_forward();
+  test_proxy_indexes();
   test_discount_bdem();
 
   TEST_BEGIN("fol/sat-ueq-dirs-oriented");
@@ -9319,6 +9356,118 @@ int main(void) {
     }
   }
 
+  TEST_BEGIN("fol/proxy-shared-signature");
+  {
+    CnfState *s = cnf_init(16);
+    Term shared = v(7);
+    for (u32 i = 0u; i < 13u; i++) {
+      shared = pred2(15u, shared, shared);
+    }
+    FolLit lits[] = {{pred2(P_R, shared, pred1(L_f, shared)), 1u}, {pred1(P_P, shared), 0u}};
+    FolClause c = {lits, 2u};
+    CnfClauseSig ordinary, memo;
+    cnf_clause_sig(s, &c, &ordinary);
+    s->proxy_only = 1u;
+    cnf_clause_sig(s, &c, &memo);
+    CHECK_EQ(memo.weight, ordinary.weight);
+    CHECK_EQ(memo.funmask, ordinary.funmask);
+    CHECK_EQ(memo.nvars, fol_clause_nvars(&c));
+    for (u32 i = 13u; i < 29u; i++) {
+      shared = pred2(15u, shared, shared);
+    }
+    lits[0].atom = pred1(P_P, shared);
+    c.n_lits = 1u;
+    cnf_clause_sig(s, &c, &memo);
+    CHECK_EQ(memo.weight, (1u << 30u) + 1u);
+    CHECK_EQ(memo.nvars, 8u);
+    for (u32 i = 0u; i < CNF_TERM_MAX_DEPTH; i++) {
+      shared = pred1(L_f, shared);
+    }
+    lits[0].atom = pred1(P_P, shared);
+    cnf_clause_sig(s, &c, &memo);
+    CHECK_EQ(memo.weight, CNF_TERM_MAX_DEPTH + 2u);
+    CHECK_EQ(memo.funmask, ~0ull);
+    CHECK_EQ(memo.nvars, 8u);
+    cnf_free(s);
+  }
+
+  TEST_BEGIN("fol/proxy-reject-oversized-variable-before-renaming");
+  {
+    CnfState *s = cnf_init(16);
+    s->proxy_only = 1u;
+    FolLit lit = {pred1(P_P, v(FOL_MAX_VAR)), 0u};
+    FolClause c = {&lit, 1u};
+    CHECK(cnf_add_clause_traced(s, &c, FOL_INF_INPUT, FOL_NO_PARENT, FOL_NO_PARENT) < 0);
+    CHECK_EQ(s->n, 0u);
+    CHECK_EQ(s->status, ATP_ABORTED);
+    cnf_free(s);
+  }
+
+  TEST_BEGIN("fol/proxy-check-deadline-inside-variable-scan");
+  {
+    CnfState *s = cnf_init(16);
+    s->proxy_only = 1u;
+    Term t = v(5);
+    for (u32 i = 0u; i < 8300u; i++) {
+      t = pred1(L_f, t);
+    }
+    FolLit lit = {pred1(P_P, t), 0u};
+    FolClause c = {&lit, 1u};
+    g_cnf_wall_deadline_us = 1u;
+    CHECK(cnf_add_clause_traced(s, &c, FOL_INF_INPUT, FOL_NO_PARENT, FOL_NO_PARENT) < 0);
+    CHECK_EQ(g_cnf_late, 1u);
+    CHECK_EQ(s->n, 0u);
+    CHECK_EQ(s->status, ATP_ABORTED);
+    cnf_set_wall_deadline(0.0);
+    CHECK_EQ(g_cnf_late, 0u);
+    cnf_free(s);
+  }
+
+  TEST_BEGIN("fol/urr-one-generation-with-binary-replay");
+  {
+    for (u8 vq = 0u; vq <= 2u; vq++) {
+      for (u32 oldest = 0u; oldest < 4u; oldest++) {
+        CnfState *s = cnf_init(64);
+        cnf_set_vq(s, vq);
+        cnf_set_urr(s, 3u);
+        CnfSqCfg thsq = {.on = 1u, .ncut = 1u, .cut = {16.0f}};
+        CHECK(cnf_set_passive_queues_theory(s, NULL, NULL, NULL, &thsq, NULL, 64u, 0u));
+        const u32 symbols[] = {P_P, P_Q, P_R};
+        FolClause *base = fol_clause_new(4u);
+        for (u32 i = 0u; i < 3u; i++) {
+          cnf_set_input_age(s, oldest == i ? 7u : 0u);
+          FolClause *unit = fol_clause_new(1u);
+          unit->lits[0] = (FolLit){pred1(symbols[i], k(L_a)), 0u};
+          CHECK_EQ(cnf_add_active_axiom(s, unit), (i32)i);
+          base->lits[i] = (FolLit){pred1(symbols[i], v(0)), 1u};
+        }
+        cnf_set_input_age(s, oldest == 3u ? 7u : 0u);
+        base->lits[3] = (FolLit){pred1(4u, v(0)), 0u};
+        CHECK_EQ(cnf_add_clause(s, base), 3);
+        FolClause *chain[CNF_URR_MAX_LITS + 2u] = {base};
+        CnfUrrUnit units[CNF_URR_MAX_LITS + 2u];
+        u32 emits = 8u, tries = 8u;
+        CHECK_EQ(cnf_urr_dfs(s, 3u, chain, units, 0u, 0u, ~0u, 0u, &emits, &tries), 0u);
+        CHECK_EQ(s->n, 7u);
+        if (s->n == 7u) {
+          u32 age = s->cage[3u];
+          for (u32 i = 4u; i <= 6u; i++) {
+            CHECK_EQ(s->trace[i].rule, FOL_INF_RESOLVE);
+            CHECK_EQ(s->trace[i].parent_a, i - 1u);
+            u32 uid = s->trace[i].parent_b;
+            CHECK(uid < 3u);
+            age = age > s->cage[uid] ? age : s->cage[uid];
+            age += !vq || i == 6u;
+            CHECK_EQ(s->cage[i], age);
+            CHECK(cnf_sq_feature(s, CNF_SQ_THEORY, i) == -(double)(i - 2u));
+          }
+          CHECK(!vq || s->cage[6u] == 8u);
+        }
+        cnf_free(s);
+      }
+    }
+  }
+
   TEST_BEGIN("fol/unit-resulting-resolution-full-and-ec-only");
   {
     // (~P(X) | ~Q(X) | R(X)), P(a), Q(a), ~R(a).
@@ -9432,6 +9581,35 @@ int main(void) {
     cnf_set_select(s, CNF_SELECT_NEG_EQ_LARGEST);
     cnf_elig_ensure(s, (u32)id);
     CHECK_EQ(s->csel[id], 2u);
+    cnf_free(s);
+  }
+
+  TEST_BEGIN("fol/restrict-nongoal-coefficient");
+  {
+    CnfState *s = cnf_init(64);
+    cnf_set_vq(s, 2u);
+    cnf_set_nwc100(s, 50u);
+    FolClause *input = fol_clause_new(1u);
+    input->lits[0] = (FolLit){.atom = pred1(P_P, pred1(L_f, k(L_a))), .sign = 1u};
+    CHECK(cnf_nwc_init(s, 256u));
+    cnf_nwc_mark(s, input);
+    i32 g = cnf_add_clause_goal(s, input, 1u);
+    CHECK(g >= 0);
+    CHECK_EQ(s->cpri[g], 30u);
+    FolClause *gone = fol_clause_new(1u);
+    gone->lits[0] = (FolLit){.atom = pred1(P_P, k(L_b)), .sign = 1u};
+    i32 h = cnf_add_clause_goal(s, gone, 1u);
+    CHECK(h >= 0);
+    CHECK_EQ(s->cpri[h], 10u);
+    CHECK_EQ(s->cgoal[h], 1u);
+    FolClause *retained = fol_clause_new(1u);
+    retained->lits[0] = (FolLit){.atom = pred1(P_Q, pred1(L_f, k(L_b))), .sign = 1u};
+    CHECK_EQ(cnf_pri_key(s, retained, 4u, 1u), 30u);
+    CHECK_EQ(cnf_pri_key(s, retained, 4u, 0u), 15u);
+    retained->lits[0].atom = pred1(P_Q, k(L_a));
+    CHECK_EQ(cnf_pri_key(s, retained, 3u, 1u), 20u);
+    CHECK_EQ(cnf_pri_key(s, retained, 3u, 2u), 10u);
+    fol_clause_free(retained);
     cnf_free(s);
   }
 

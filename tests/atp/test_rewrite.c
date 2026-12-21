@@ -183,6 +183,22 @@ int main(void) {
     CHECK_EQ(term_ext(r), LAB_e);
   }
 
+  TEST_BEGIN("rewrite/skip-identical-child-and-rebuild-once");
+  {
+    Term x = mk_v(VAR_x), a = mk_a(), e = mk_e();
+    Term lhs[] = {mk_i(x), a};
+    Term rhs[] = {mk_i(x), e};
+    Term left = mk_i(a);
+    Term subject = mk_f(mk_f(left, a), a);
+    Term out = thvm_rewrite_step(subject, lhs, rhs, 2u);
+    CHECK(kbo_eq(out, mk_f(mk_f(left, e), a)));
+    CHECK_EQ(term_ctr_at(term_ctr_at(out, 0u), 0u), left);
+    CHECK_EQ(term_ctr_at(out, 1u), a);
+    CHECK_EQ(thvm_rewrite_step(subject, lhs, rhs, 1u), subject);
+    Term same = thvm_rewrite_step(left, lhs, rhs, 2u);
+    CHECK(kbo_eq(left, same));
+  }
+
   thvm_free();
   TEST_REPORT();
 }

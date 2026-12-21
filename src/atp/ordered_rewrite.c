@@ -584,12 +584,12 @@ static Term atp_rewrite_normalize_ordered(AtpState *s, Term t,
 // by Waldmeister's `--add` heuristic in `ClasHeuristics.c`
 // ("classification heuristics") -- the simplest CP-priority
 // function: cheapest-by-size wins.
-static u32 atp_symbol_count(Term t) {
+static u64 atp_symbol_count_wide(Term t) {
   Term  st_inl[ATP_WALK_INL];
   Term *st  = st_inl;
   u32   nst = 0u;
   u32   cst = ATP_WALK_INL;
-  u32   c   = 0u;
+  u64   c   = 0u;
   for (;;) {
     c++;   // one per node: FVR / atoms / NUM / CTR head
     if (term_tag(t) == TAG_CTR) {
@@ -608,6 +608,10 @@ static u32 atp_symbol_count(Term t) {
   }
   term_stack_release(st, st_inl);
   return c;
+}
+
+static u32 atp_symbol_count(Term t) {
+  return (u32)atp_symbol_count_wide(t);
 }
 
 // Capped variant: accumulate `t`'s node count into *acc, stopping the

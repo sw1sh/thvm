@@ -433,6 +433,24 @@ static int abort_on_pair(void) {
 int main(void) {
   thvm_init();
 
+  TEST_BEGIN("atp/goal-coverage-preserves-shared-bindings");
+  {
+    Term a = mk_a(), b = mk_e(), x = mk_v(0u);
+    Term cl = mk_f(x, mk_v(1u)), cr = mk_f(x, mk_v(2u));
+    Term child = mk_f(a, b), left = mk_f(child, b);
+    Term right = mk_f(a, mk_i(mk_i(left)));
+    RewriteSubst base = {{0}};
+    CHECK_EQ(atp_goal_match_cov(cl, left, base), 5u);
+    CHECK_EQ(atp_goal_match_cov(cr, right, base), 9u);
+    CHECK_EQ(atp_goal_doppel(cl, cr, left, right, base), 12u);
+    base.bindings[0] = child;
+    CHECK_EQ(atp_goal_doppel(cl, cr, left, right, base), 10u);
+    base.bindings[0] = a;
+    CHECK_EQ(atp_goal_doppel(cl, cr, left, right, base), 12u);
+    CHECK_EQ(atp_goal_match_cov(cl, mk_f(child, right), base), 9u);
+    CHECK_EQ(atp_goal_doppel(x, cr, left, right, base), 0u);
+  }
+
   TEST_BEGIN("atp/target-weight-configuration");
   {
     AtpState *s = thvm_atp_init(&DUMMY_CFG, 100u);

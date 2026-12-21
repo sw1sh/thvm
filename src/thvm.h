@@ -3337,6 +3337,7 @@ typedef struct {
   u8          cond_on;       // clause condensation (factoring to a subsuming subclause)
   u8          etr;           // equational tautology removal by clause-local congruence
   u8          bce_on;        // blocked clause elimination before saturation
+  u8          proxy_only;     // all input equalities replaced by a predicate, no theory generation
   u8          no_br;         // disable non-URR binary resolution (Vampire -br off)
   u8          rev_pol;       // reverse polarity on non-equality literals in selection (Vampire -s)
   u8          age_depth;     // derivation-depth age queue: (age, pri, id) min-heap instead of FIFO
@@ -3507,6 +3508,8 @@ typedef struct {
   // Fixed-point non-goal weight coefficient in hundredths. Zero keeps
   // the engine default for the selected queue.
   u32 nwc100;
+  u32 nwc_labels;
+  u64 *nwc_symbols;   // function labels in goals for restricted clause weights
   // Per-clause inference trace, parallel to `clauses[]`.  Each
   // entry records the inference rule that produced the clause and
   // up to two parent ids.  INPUT marks user-added clauses; ~0u

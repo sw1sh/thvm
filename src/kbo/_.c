@@ -82,11 +82,19 @@ typedef struct { Term s; Term t; } KboEqPair;
 enum { KBO_EQ_INL = 64 };
 
 static u8 kbo_eq(Term s, Term t) {
+  if (s == t) {
+    return 1u;
+  }
+  if (term_tag(s) != term_tag(t) || term_ext(s) != term_ext(t)) {
+    return 0u;
+  }
   KboEqPair  st_inl[KBO_EQ_INL];
   KboEqPair *st  = st_inl;
   u32        nst = 0u;
   u32        cst = KBO_EQ_INL;
   u8         eq  = 1u;
+  TermMemo memo;
+  u64 visits = 0u;
   for (;;) {
     // Pointer-identical pairs are equal outright -- rewriting and
     // subst_apply share subterm cells, so this fires often.
@@ -99,6 +107,9 @@ static u8 kbo_eq(Term s, Term t) {
         case TAG_FVR:
           break;   // same id (ext) already checked
         case TAG_CTR: {
+          if (term_memo_repeat(&memo, &visits, s, t)) {
+            break;
+          }
           // Structural-hash short-circuit before walking the children.
           // KBO orientation + match consistency checks call kbo_eq on
           // terms that have already been through the KBO weight memo, so
@@ -149,6 +160,9 @@ static u8 kbo_eq(Term s, Term t) {
     t = st[nst].t;
   }
   term_stack_release(st, st_inl);
+  if (visits > TERM_MEMO_WARM) {
+    term_memo_free(&memo);
+  }
   return eq;
 }
 
@@ -273,7 +287,7 @@ typedef struct {
   const KboConfig *cfg;
   int  bal[KBO_BAL_VAR];
   u32  touched[KBO_BAL_VAR];
-  u32  n_touched;
+  u32  n_touched, positive, negative;
 } KboLin;
 
 static inline u32 kbo_weight(const KboConfig *cfg, Term t) {
@@ -313,7 +327,10 @@ static inline void kbo_bump(KboLin *st, u32 id, int delta) {
       }
     }
   }
-  st->bal[id] = prev + delta;
+  int next = prev + delta;
+  st->positive += (next > 0) - (prev > 0);
+  st->negative += (next < 0) - (prev < 0);
+  st->bal[id] = next;
 }
 
 // === per-term weight + variable-profile memo ========================
@@ -1068,36 +1085,24 @@ static int kbo_vortest(KboLin *st, Term s0, Term t0, long long *phidiff) {
   return ident;
 }
 
-// Read the variable-balance verdict and clear the touched entries.
-// Returns one of KBO_EQ/KBO_GT/KBO_LT/KBO_UN describing whether s
-// dominates t variable-wise (Waldmeister's VarlisteLoeschenMitEntscheidung):
-//   KBO_EQ : all balances zero
-//   KBO_GT : some +, no -    (s dominates)
-//   KBO_LT : some -, no +    (t dominates)
-//   KBO_UN : both signs present
-static KboCmp kbo_lin_decide_clear(KboLin *st) {
-  KboCmp erg = KBO_EQ;
-  for (u32 k = 0; k < st->n_touched; k++) {
-    u32 id = st->touched[k];
-    int v = st->bal[id];
-    st->bal[id] = 0;
-    if (v == 0) continue;
-    switch (erg) {
-      case KBO_EQ: erg = (v < 0) ? KBO_LT : KBO_GT; break;
-      case KBO_LT: if (v > 0) erg = KBO_UN; break;
-      case KBO_GT: if (v < 0) erg = KBO_UN; break;
-      default: break;
-    }
+fn KboCmp kbo_lin_dominance(const KboLin *st) {
+  if (st->positive) {
+    return st->negative ? KBO_UN : KBO_GT;
   }
-  st->n_touched = 0;
-  return erg;
+  return st->negative ? KBO_LT : KBO_EQ;
 }
 
-// Just clear the touched balance entries (when s,t were identical, so
-// the entries are already all zero, this is a no-op reset of n_touched).
-static void kbo_lin_clear(KboLin *st) {
-  for (u32 k = 0; k < st->n_touched; k++) st->bal[st->touched[k]] = 0;
-  st->n_touched = 0;
+fn void kbo_lin_clear(KboLin *st) {
+  for (u32 k = 0u; k < st->n_touched; k++) {
+    st->bal[st->touched[k]] = 0;
+  }
+  st->n_touched = st->positive = st->negative = 0u;
+}
+
+fn KboCmp kbo_lin_decide_clear(KboLin *st) {
+  KboCmp cmp = kbo_lin_dominance(st);
+  kbo_lin_clear(st);
+  return cmp;
 }
 
 // Map a deeper comparison result `inner` through one level's variable
@@ -1111,114 +1116,102 @@ static inline KboCmp kbo_map_through(KboCmp varcmp, KboCmp inner) {
   return KBO_UN;
 }
 
-// Decision after Vortest: given the weight balance phidiff and the
-// variable-set verdict varcmp, decide s vs t (Waldmeister's
-// KBOEntscheidungRek + KBOEntscheidungLex).  Precondition: s,t are not
-// structurally identical and the balance table is already cleared.
-//
-// The recursive form descended a SINGLE spine: at each level, on a phi tie
-// with equal top symbols, KBOEntscheidungLex finds the first non-identical
-// child pair and recurses into KBOEntscheidungRek on it, mapping the deeper
-// result back through this level's varcmp.  Only the first differing child
-// ever recurses, so the recursion is a chain whose depth equals the term
-// depth -- on the deep WM-FPA normal forms that overflowed the C stack.
-// Made iterative here: descend the spine collecting each level's varcmp on
-// an explicit stack, then fold the terminal verdict back up through them.
-// Byte-identical to the recursive composition of kbo_map_through.
-static KboCmp g_kbo_rek_vstack[KBO_MEMO_STACK_CAP];
-static KboCmp kbo_lin_rek(KboLin *st, Term s, Term t, long long phidiff,
-                          KboCmp varcmp) {
-  KboCmp *vstack = g_kbo_rek_vstack;
-  u32 cap = KBO_MEMO_STACK_CAP;
-  KboCmp *heap_stack = NULL;
-  u32 sp = 0u;
-  KboCmp terminal;
+// The first disagreement has a different head or arity. Its surrounding
+// contexts use this result only when weight and variable balances allow.
+fn KboCmp kbo_lex_head(const KboConfig *cfg, Term s, Term t) {
+  if (term_tag(s) == TAG_FVR) {
+    return term_tag(t) == TAG_FVR ? KBO_UN : KBO_LT;
+  }
+  if (term_tag(t) == TAG_FVR) {
+    return KBO_GT;
+  }
+  if (term_tag(s) != TAG_CTR || term_tag(t) != TAG_CTR) {
+    return KBO_UN;
+  }
+  u32 ps = kbo_prec(cfg, s), pt = kbo_prec(cfg, t);
+  return ps > pt ? KBO_GT : ps < pt ? KBO_LT : KBO_UN;
+}
 
+fn KboCmp kbo_lin_result(const KboLin *st, long long phi, KboCmp lex) {
+  KboCmp vars = kbo_lin_dominance(st);
+  if (vars == KBO_UN) {
+    return KBO_UN;
+  }
+  return kbo_map_through(vars, phi > 0 ? KBO_GT : phi < 0 ? KBO_LT : lex);
+}
+
+typedef struct {
+  u64 s, t;
+  u32 left;
+} KboLexFrame;
+
+static KboLexFrame g_kbo_lex_stack[KBO_MEMO_STACK_CAP];
+
+// Loechner's simultaneous traversal. Equal preceding children cancel.
+// Record just the suffix after the first differing child. On ascent
+// that child's full balance is still live, so only its siblings remain.
+static KboCmp kbo_lin_rek(KboLin *st, Term s, Term t) {
+  KboLexFrame *path = g_kbo_lex_stack;
+  u32 sp = 0u, cap = KBO_MEMO_STACK_CAP;
   for (;;) {
-    // --- one KBOEntscheidungRek level on (s,t,phidiff,varcmp) ---
-    KboCmp here = KBO_UN;
-    int descend = 0;
-    int phi_tie = 0;            // weight balance ties at this level
-    Term ds = 0, dt = 0;        // first differing child pair, if we descend
-    switch (varcmp) {
-      case KBO_GT:                                   // s dominates t
-        if (phidiff < 0) here = KBO_UN;
-        else if (phidiff > 0) here = KBO_GT;
-        else phi_tie = 1;
+    if (s != t) {
+      u32 tag = term_tag(s);
+      if (tag != term_tag(t) || term_ext(s) != term_ext(t)) {
         break;
-      case KBO_LT:                                   // t dominates s
-        if (phidiff < 0) here = KBO_LT;
-        else if (phidiff > 0) here = KBO_UN;
-        else phi_tie = 1;
-        break;
-      case KBO_EQ:                                   // same variables
-        if (phidiff < 0) here = KBO_LT;
-        else if (phidiff > 0) here = KBO_GT;
-        else phi_tie = 1;
-        break;
-      default: here = KBO_UN; break;                 // incomparable var sets
-    }
-    if (phi_tie) {
-      // phi tie: compare top symbols by precedence.  A variable against
-      // a compound term of the same weight (a weight-0 unary symbol
-      // applied to it) is smaller when it occurs in that term.
-      u8 s_fvr = (term_tag(s) == TAG_FVR);
-      u8 t_fvr = (term_tag(t) == TAG_FVR);
-      if (t_fvr && !s_fvr) { here = (varcmp == KBO_LT) ? KBO_UN : KBO_GT; }
-      else if (s_fvr && !t_fvr) { here = (varcmp == KBO_GT) ? KBO_UN : KBO_LT; }
-      else if (s_fvr || t_fvr) { here = KBO_UN; }
-      else if (term_tag(s) != TAG_CTR || term_tag(t) != TAG_CTR) {
-        here = KBO_UN;
-      } else {
-        u32 ps = kbo_prec(st->cfg, s), pt = kbo_prec(st->cfg, t);
-        if (ps > pt) here = (varcmp == KBO_LT) ? KBO_UN : KBO_GT;
-        else if (ps < pt) here = (varcmp == KBO_GT) ? KBO_UN : KBO_LT;
-        else if (term_ext(s) != term_ext(t)) here = KBO_UN;
-        else {
-          u32 ns = term_ctr_n(s), nt = term_ctr_n(t);
-          if (ns != nt) here = KBO_UN;
-          else {
-            // KBOEntscheidungLex: first non-identical child pair decides.
-            u64 sb, tb;
-            u32 n = kbo_ctr_children(s, &sb);
-            (void)kbo_ctr_children(t, &tb);
-            KboCmp lexres = KBO_EQ;     // all children identical -> EQ
-            int found = 0;
-            for (u32 i = 0; i < n; i++) {
-              Term cs = heap_read(sb + i), ct = heap_read(tb + i);
-              long long phi = 0;
-              int ident = kbo_vortest(st, cs, ct, &phi);
-              if (ident) { kbo_lin_clear(st); continue; }
-              // descend into this child pair next iteration.
-              ds = cs; dt = ct;
-              KboCmp cvar = kbo_lin_decide_clear(st);
-              // push this level's varcmp; the deeper result is mapped
-              // back through it on unwind.
-              if (sp >= cap) {
-                u32 ncap = cap * 2u;
-                KboCmp *nh = (KboCmp *)malloc((size_t)ncap * sizeof *nh);
-                for (u32 k = 0; k < sp; k++) nh[k] = vstack[k];
-                if (heap_stack) free(heap_stack);
-                heap_stack = nh; vstack = nh; cap = ncap;
-              }
-              vstack[sp++] = varcmp;
-              phidiff = phi; varcmp = cvar; descend = 1; found = 1;
-              break;
-            }
-            if (!found) here = lexres;  // KBO_EQ
-          }
+      }
+      if (tag == TAG_CTR) {
+        u64 sb, tb;
+        u32 n = kbo_ctr_children(s, &sb);
+        if (n != kbo_ctr_children(t, &tb)) {
+          break;
         }
+        if (n > 1u) {
+          if (sp == cap) {
+            path = term_stack_grow(path, g_kbo_lex_stack, &cap, sizeof *path);
+          }
+          path[sp++] = (KboLexFrame){sb + 1u, tb + 1u, n - 1u};
+        }
+        if (n) {
+          s = heap_read(sb);
+          t = heap_read(tb);
+          continue;
+        }
+      } else if (tag != TAG_FVR && term_val(s) != term_val(t)) {
+        break;
       }
     }
-    if (descend) { s = ds; t = dt; continue; }
-    terminal = here;
-    break;
+    if (!sp) {
+      term_stack_release(path, g_kbo_lex_stack);
+      return KBO_EQ;
+    }
+    KboLexFrame *f = &path[sp - 1u];
+    s = heap_read(f->s++);
+    t = heap_read(f->t++);
+    if (!--f->left) {
+      sp--;
+    }
   }
 
-  // fold the terminal verdict up through the recorded varcmps.
-  while (sp > 0u) terminal = kbo_map_through(vstack[--sp], terminal);
-  if (heap_stack) free(heap_stack);
-  return terminal;
+  long long phi = 0;
+  kbo_lin_addto(st, s, +1, &phi);
+  kbo_lin_addto(st, t, -1, &phi);
+  KboCmp lex = kbo_lin_result(st, phi, phi ? KBO_UN : kbo_lex_head(st->cfg, s, t));
+  while (sp) {
+    KboLexFrame f = path[--sp];
+    u8 changed = 0u;
+    for (u32 j = 0u; j < f.left; j++) {
+      Term a = heap_read(f.s + j), b = heap_read(f.t + j);
+      if (a != b && !kbo_vortest(st, a, b, &phi)) {
+        changed = 1u;
+      }
+    }
+    if (changed) {
+      lex = kbo_lin_result(st, phi, lex);
+    }
+  }
+  term_stack_release(path, g_kbo_lex_stack);
+  kbo_lin_clear(st);
+  return lex;
 }
 
 // Production comparator: Loechner's linear-time KBO.
@@ -1253,15 +1246,7 @@ static KboCmp kbo_compare_core(Term s, Term t, const KboConfig *cfg) {
   st->cfg = cfg;
   st->n_touched = 0;
 
-  long long phidiff = 0;
-  KboCmp erg;
-  if (kbo_vortest(st, s, t, &phidiff)) {
-    kbo_lin_clear(st);
-    erg = KBO_EQ;
-  } else {
-    KboCmp varcmp = kbo_lin_decide_clear(st);
-    erg = kbo_lin_rek(st, s, t, phidiff, varcmp);
-  }
+  KboCmp erg = kbo_lin_rek(st, s, t);
 #ifdef KBO_WMEMO_SELFCHECK
   // Differential: the per-term weight memo must NEVER change the verdict.
   // thvm_kbo_naive is the memo-free Baader-Nipkow oracle (its own stack

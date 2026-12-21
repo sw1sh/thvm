@@ -550,7 +550,7 @@ static u32 cnf_vg_subterms_of(CnfVgen *vg, Term atom, KboCmp o);
 // argument first. Discount uses the active set (Discount.cpp:25-28).
 // Its active-axiom loader still needs the ordinary buckets before entry.
 static u8 cnf_vg_bd_on(const CnfState *s) {
-  return s->bd_mode != 2u && (s->discount ? s->vgen->entered : s->otter_fd == 2u);
+  return !s->proxy_only && s->bd_mode != 2u && (s->discount ? s->vgen->entered : s->otter_fd == 2u);
 }
 
 static void cnf_vg_bd_index(CnfState *s, CnfVgen *vg, u32 id, const FolClause *c, u8 add) {
@@ -618,6 +618,9 @@ static void cnf_vgen_on_add(CnfState *s, u32 id) {
   vg->cur = 0u;
   vg->snap_ok = 0u;
   vg->in[id] = 0u;
+  if (s->proxy_only) {
+    return;
+  }
   for (u32 i = 0; i < c->n_lits; i++) {
     Term at = c->lits[i].atom;
     if (term_tag(at) != TAG_CTR) {
@@ -1516,7 +1519,7 @@ static void cnf_vg_index(CnfState *s, CnfVgen *vg, u32 id, const FolClause *c, u
       sides[q] = (i8)cnf_vg_sides(s, l.atom);
     }
     KboCmp o = (KboCmp)sides[q];
-    if (!fol_atom_is_eq(l.atom)) {
+    if ((!s->proxy_only || !s->no_br) && !fol_atom_is_eq(l.atom)) {
       VtTree *t = cnf_vg_br_tree(vg, l.atom, l.sign, add);
       if (t != NULL) {
         if (add) {
@@ -1525,6 +1528,9 @@ static void cnf_vg_index(CnfState *s, CnfVgen *vg, u32 id, const FolClause *c, u
           fol_vt_remove_lit(vt, t, l.atom, vg->num[id], id, li, 0u);
         }
       }
+    }
+    if (s->proxy_only) {
+      continue;
     }
     u32 base = vg->n_tbuf;
     u32 m = cnf_vg_subterms_of(vg, l.atom, o);
@@ -3042,14 +3048,16 @@ static void cnf_vgen_generate(CnfState *s, u32 g) {
   if (s->status == ATP_RUNNING) {
     cnf_vg_factoring(s, vg, g, gc);
   }
-  if (s->status == ATP_RUNNING) {
-    cnf_vg_superposition(s, vg, g, gc);
-  }
-  if (s->status == ATP_RUNNING) {
-    cnf_vg_eq_resolution(s, vg, g, gc);
-  }
-  if (s->status == ATP_RUNNING) {
-    cnf_vg_eq_factoring(s, vg, g, gc);
+  if (!s->proxy_only) {
+    if (s->status == ATP_RUNNING) {
+      cnf_vg_superposition(s, vg, g, gc);
+    }
+    if (s->status == ATP_RUNNING) {
+      cnf_vg_eq_resolution(s, vg, g, gc);
+    }
+    if (s->status == ATP_RUNNING) {
+      cnf_vg_eq_factoring(s, vg, g, gc);
+    }
   }
   if (s->status == ATP_RUNNING && s->fdi != NULL) {
     cnf_fdi_generate(s);

@@ -98,6 +98,43 @@ file named below and has the knob of the strategy option it mirrors;
 | Twee goal transformation | `tgt=ground`, `tgt=full` | `--fol-vtgt=1`, `--fol-vtgt=2` | `Shell/TweeGoalTransformation.cpp` |
 | equality proxy | `ep=R`, `ep=RS`, `ep=RST`, `ep=RSTC` | `--fol-ep=1` to `4` or `cfg:ep=1` to `4` for untyped clausal refutation | `Shell/EqualityProxyMono.cpp` |
 
+For a fresh, uninterpreted equality-proxy lane, the checked input
+contains only predicates after replacement. As in Vampire's
+`Saturation/SaturationAlgorithm.hpp:60-64` and
+`Saturation/SaturationAlgorithm.cpp:1462-1474`, the lane omits
+superposition and equality-specific generation. It builds no subterm
+index for superposition or backward demodulation. With binary resolution
+disabled it also skips the Vampire resolution tree. Unit-resulting
+resolution and subsumption still receive every required clause. A native
+equality reaching this clause store aborts the lane, since earlier
+clauses have no equality index entries. Arithmetic lanes retain the
+ordinary indexes.
+
+In these predicate-only lanes, unit-resulting resolution uses
+`src/fol/resolve_unit.c`. It renames the unit apart, unifies its pivot
+using separate banks of 256 variables for each premise, then substitutes
+and numbers the remaining variables in one walk over the result literals.
+An input outside the bank aborts the lane. A result that exceeds 256
+variables is dropped and marks the search incomplete. As in
+`Kernel/RobSubstitution.hpp:218-251`, the result of a dereferenced
+compound term can be reused. A cache entry checks the full term handle.
+A collision simply repeats the walk. The cache is reset between renaming
+and applying the substitution, and dies before the next inference or
+collection. A failed unification releases the temporary renamed nodes.
+The ordinary binary derivation records are unchanged. Intermediate
+clauses used only for replay can skip subsumption indexing.
+
+For a [shared term](shared_terms.md), a proxy clause signature saves
+the symbol count under the pair of term handle and depth. Every
+occurrence adds that weight. A second visit adds no new bits or
+variable numbers. The depth matters because the symbol count stops at
+256 levels and the function mask becomes conservative there. A separate
+iterative scan then checks the variable range beneath the cutoff. Both
+walks poll the deadline so that a partial signature is never queued.
+`tests/atp/test_fol.c` checks the mask, weight, variable range and
+deadline. `tests/atp/test_fol_urr_equality.c` compares the resolvent
+with ordinary resolution and exercises the high variable numbers.
+
 Substitution must finish before either input pass removes a disequality.
 If scratch allocation fails, the pass keeps that clause. Full Twee goal
 transformation skips a key it cannot normalize. Function unfolding takes
@@ -275,6 +312,16 @@ without changing the queue. The container:
   the two queue keys use their old scale to keep existing weight
   limits valid. At 0.68 the multipliers are 68 for a non-goal clause
   and 100 for a goal descendant.
+- The C lane option `rnwc=1` restricts the goal coefficient to descendants
+  that still contain a function symbol from a goal. Despite the option's
+  long name, constants and functions of positive arity count. Predicate
+  heads do not. The search marks functions from both the original and the
+  preprocessed goals before loading clauses. The restriction changes the
+  weight of a complete clause, leaving inference ancestry, set of support
+  and input type intact. An estimate made before a conclusion exists uses
+  the parents' ancestry, as in `Saturation/AWPassiveClauseContainers.cpp`.
+  The named lane `ueq-v25-23` enables it. The trace regression is
+  `tests/atp/atp_inproc_rnwc.sh`.
 - Ties: the weight queue orders by (weight, age, input type, number), the
   age queue by (age, weight, input type, number); a negated conjecture's
   descendants come before an assumption's, before an axiom's.
@@ -291,6 +338,12 @@ without changing the queue. The container:
   (`tests/atp/atp_inproc_gen_age.sh`). Reusing an existing AVATAR split
   discards the pending age transfer so the next clause enters the queue
   with its own age.
+- Unit-resulting resolution takes one generation regardless of the number
+  of resolved literals (`Inferences/URResolution.cpp`, `generateClause`
+  and `Kernel/Inference.cpp`, `GeneratingInferenceMany`). The binary
+  resolution steps retained for proof replay carry the maximum age seen
+  so far. Only the conclusion adds one. Each step retains both parents
+  for theory queue ancestry. The ordinary queue keeps its binary ages.
 
 ### Lookahead delay
 

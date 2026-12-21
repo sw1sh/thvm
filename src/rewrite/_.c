@@ -65,11 +65,16 @@ static inline Term rewrite_node_rebuild(const RewriteNodeFrame *f,
 // thvm_match over a binding table of `cap` variables: a pattern variable
 // past it matches nothing.
 fn u8 thvm_match_n(Term pattern, Term term, Term *bind, u32 cap) {
+  if (term_tag(pattern) == TAG_CTR && (term_tag(term) != TAG_CTR || term_ext(pattern) != term_ext(term))) {
+    return 0u;
+  }
   RewritePairFrame  fr_inl[REWRITE_WALK_INL];
   RewritePairFrame *fr  = fr_inl;
   u32               nfr = 0u;
   u32               cfr = REWRITE_WALK_INL;
   u8                ok  = 1u;
+  TermMemo memo;
+  u64 visits = 0u;
   for (;;) {
     switch (term_tag(pattern)) {
       case TAG_FVR: {
@@ -90,6 +95,9 @@ fn u8 thvm_match_n(Term pattern, Term term, Term *bind, u32 cap) {
         if (term_tag(term) != TAG_CTR || term_ext(pattern) != term_ext(term)) {
           ok = 0u;
           goto done;
+        }
+        if (term_memo_repeat(&memo, &visits, pattern, term)) {
+          break;
         }
         // Direct heap_read for both pattern and term's arity + children
         // (avoids term_ctr_at's redundant arity refetch per node).
@@ -159,6 +167,9 @@ fn u8 thvm_match_n(Term pattern, Term term, Term *bind, u32 cap) {
   }
 done:
   term_stack_release(fr, fr_inl);
+  if (visits > TERM_MEMO_WARM) {
+    term_memo_free(&memo);
+  }
   return ok;
 }
 
@@ -316,13 +327,16 @@ fn Term thvm_rewrite_step(Term t, const Term *lhs, const Term *rhs, u32 n_rules)
       }
       res = t;
     }
+    // A changed child makes every enclosing constructor different.
+    // Only the original redex can be an identity instance.
+    u8 changed = nfr && fired && !kbo_eq(res, t);
     for (;;) {
       if (nfr == 0u) {
         term_stack_release(fr, fr_inl);
         return res;
       }
       RewriteNodeFrame *f = &fr[nfr - 1u];
-      if (!kbo_eq(res, heap_read(f->base + 1u + (u64)f->i))) {
+      if (changed) {
         Term  stk[REWRITE_MAX_ARITY];
         Term *children = term_kids_buf(stk, f->n);
         for (u32 k = 0; k < f->n; k++) {

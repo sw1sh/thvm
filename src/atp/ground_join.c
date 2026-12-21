@@ -889,22 +889,20 @@ static u8 gj_rule_flags(AtpState *s, u32 i) {
   return f;
 }
 
-// Indexed twin of gj_rewrite_step's top-of-`t` rule scan.  Returns
-//   1 -> a rule fired (*out = reduct)
-//   0 -> NO rule fires at the top of t (index is authoritative)
-//   2 -> bail (over-deep flatten / candidate-buffer overflow): caller
-//        must run the exact linear top scan instead.
-// Matching is model-INDEPENDENT, so the discrimination tree yields the
-// same structural candidates the linear scan would thvm_match; gating
-// them (exclude / protect / gj_vars_subset / kbo_eq / gj_less_in) in
-// ASCENDING rule order fires the IDENTICAL rule -- byte-parity by
-// construction, with the per-step cost cut from O(R) to O(candidates).
-static u8 gj_try_top_indexed(AtpState *s, const GjModel *m, Term t,
-                             const u32 *cp_vars, u32 n_cp_vars,
-                             Term protect, Term *out) {
-  const KboConfig *cfg = s->kbo;
-  g_atp_gjp_top_q++;
-  if (s->gj_rule_index == NULL) s->gj_rule_index = atp_ri_new();
+// One leftmost-outermost step searches one immutable subject. All
+// positions share its preorder array until a rule fires or the step ends.
+static u32 gj_index_start(AtpState *s, Term t) {
+  static int enabled = -1;
+  if (enabled < 0) {
+    const char *e = getenv("THVM_ATP_GJ_INDEX");
+    enabled = e == NULL || e[0] != '0';
+  }
+  if (!enabled) {
+    return ATP_DTREE_NIL;
+  }
+  if (s->gj_rule_index == NULL) {
+    s->gj_rule_index = atp_ri_new();
+  }
   if (s->gj_rule_index->n_rules_built != s->n_rules
       || s->gj_rule_index->built_revision != s->r_revision) {
     atp_ri_gj_rebuild(s);
@@ -917,14 +915,39 @@ static u8 gj_try_top_indexed(AtpState *s, const GjModel *m, Term t,
   g_atp_ri_subsz   = gj_subsz;
   g_atp_ri_flatsym = gj_flatsym;
   g_atp_ri_lhs     = s->lhs;
-  for (u32 k = 0; k < ATP_DTREE_MAXVARS; k++) g_atp_ri_star[k] = ATP_DTREE_NIL;
-  u32 flatlen = 0u; u8 folded = 0u;
+  for (u32 k = 0u; k < ATP_DTREE_MAXVARS; k++) {
+    g_atp_ri_star[k] = ATP_DTREE_NIL;
+  }
+  u32 flatlen = 0u;
+  u8 folded = 0u;
   if (!atp_ri_flatten(t, gj_flat, gj_subsz, gj_flatsym, &folded,
-                      ATP_RI_FLAT_CAP, &flatlen))
-    return 2u;                                  // over-deep: linear fallback
+                      ATP_RI_FLAT_CAP, &flatlen)) {
+    return ATP_DTREE_NIL;
+  }
   g_atp_ri_query_folded = folded;
-  u32 ncand = atp_ri_query_pos_all(0u);
-  if (g_atp_ri_ncand >= ATP_RI_MAXCAND) return 2u;   // buffer full: fallback
+  return 0u;
+}
+
+// Indexed twin of gj_rewrite_step's top-of-`t` rule scan.  Returns
+//   1 -> a rule fired (*out = reduct)
+//   0 -> NO rule fires at the top of t (index is authoritative)
+//   2 -> bail (depth cap or candidate buffer full): caller
+//        must run the exact linear top scan instead.
+// Matching is model-INDEPENDENT, so the discrimination tree yields the
+// same structural candidates the linear scan would thvm_match; gating
+// them (exclude / protect / gj_vars_subset / kbo_eq / gj_less_in) in
+// ASCENDING rule order fires the IDENTICAL rule -- byte-parity by
+// construction, with the per-step cost cut from O(R) to O(candidates).
+static u8 gj_try_top_indexed(AtpState *s, const GjModel *m, Term t,
+                             const u32 *cp_vars, u32 n_cp_vars,
+                             Term protect, Term *out, u32 pos) {
+  const KboConfig *cfg = s->kbo;
+  g_atp_gjp_top_q++;
+  u64 capped = g_atp_ri_ix->q_depth_capped;
+  u32 ncand = atp_ri_query_pos_all(pos);
+  if (ncand >= ATP_RI_MAXCAND || g_atp_ri_ix->q_depth_capped != capped) {
+    return 2u;
+  }
   // Insertion-sort candidates ascending by rule index = the linear scan's
   // i = 0..n_rules order, so the first that passes the gate is the one the
   // scan would have fired.
@@ -974,29 +997,20 @@ static u8 gj_try_top_indexed(AtpState *s, const GjModel *m, Term t,
 // the reduct when a rule fires at the root of `t`.
 static Term gj_rewrite_top(AtpState *s, const GjModel *m, Term t,
                            const u32 *cp_vars, u32 n_cp_vars, Term protect,
-                           u8 *hit) {
+                           u8 *hit, u32 pos) {
   const KboConfig *cfg = s->kbo;
   *hit = 0u;
-  // Discrimination-tree top scan: byte-parity with the linear scan by
-  // construction (candidates gated in ascending rule order), measured
-  // trajectory-identical on GRP753-1/LAT138-1 tickers and 3.6-10x
-  // faster on push-GJ (2026-07-11).  Default ON; THVM_ATP_GJ_INDEX=0
-  // is the kill switch.  The default WM-parity path never runs GJ, so
-  // this only affects the opt-in GroundJoin/BackwardGroundJoin modes.
-  static int gjidx = -1;
-  if (gjidx < 0) {
-    const char *e = getenv("THVM_ATP_GJ_INDEX");
-    gjidx = (e != NULL && e[0] == '0') ? 0 : 1;
-  }
-  u8 did_top = 0u;
-  if (gjidx) {
+  if (pos != ATP_DTREE_NIL) {
     Term red = 0;
-    u8 rc = gj_try_top_indexed(s, m, t, cp_vars, n_cp_vars, protect, &red);
-    if (rc == 1u) { *hit = 1u; return red; }
-    if (rc == 0u) did_top = 1u;       // index authoritative: no top redex
-    // rc == 2u: bail -> run the exact linear top scan below
+    u8 rc = gj_try_top_indexed(s, m, t, cp_vars, n_cp_vars, protect, &red, pos);
+    if (rc == 1u) {
+      *hit = 1u;
+      return red;
+    }
+    if (rc == 0u) {
+      return t;
+    }
   }
-  if (!did_top)
   for (u32 i = 0; i < s->n_rules; i++) {
     // A well-formed rewrite rule never has a bare-variable LHS (it would
     // match and "rewrite" everything).  Skip such malformed rules so the
@@ -1056,13 +1070,18 @@ static Term gj_rewrite_step(AtpState *s, const GjModel *m, Term t,
   GjStepFrame *fr  = fr_inl;
   u32          nfr = 0u;
   u32          cfr = ATP_WALK_INL;
+  if (protect == 0 && gj_nf_hit(t)) {
+    *fired = 0u;
+    return t;
+  }
+  u32          pos = gj_index_start(s, t);
   Term         res = t;
   u8           hit = 0u;
   for (;;) {
     hit = 0u;
     res = t;
-    if (!(protect == 0 && gj_nf_hit(t))) {
-      res = gj_rewrite_top(s, m, t, cp_vars, n_cp_vars, protect, &hit);
+    if (!nfr || !gj_nf_hit(t)) {
+      res = gj_rewrite_top(s, m, t, cp_vars, n_cp_vars, protect, &hit, pos);
       if (!hit) {
         u32 n = (term_tag(t) == TAG_CTR) ? term_ctr_n(t) : 0u;
         if (n > 0u && n <= REWRITE_MAX_ARITY) {
@@ -1076,6 +1095,9 @@ static Term gj_rewrite_step(AtpState *s, const GjModel *m, Term t,
           fr[nfr].protect = protect;
           nfr++;
           t = heap_read(term_val(t) + 1u);
+          if (pos != ATP_DTREE_NIL) {
+            pos++;
+          }
           protect = 0;
           continue;
         }
@@ -1083,6 +1105,10 @@ static Term gj_rewrite_step(AtpState *s, const GjModel *m, Term t,
           gj_nf_add(t);
         }
       }
+    }
+    if (!hit && pos != ATP_DTREE_NIL) {
+      // A cached normal form or an opaque node skips every descendant.
+      pos += g_atp_ri_subsz[pos];
     }
     for (;;) {
       if (nfr == 0u) {

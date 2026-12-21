@@ -1147,7 +1147,7 @@ static const FofPpCfg TPTP_UEQ_V25_21 = {
 static const FofPpCfg TPTP_UEQ_V25_23 = {
   .name = "ueq-v25-23", .select = CNF_SELECT_VAMP_10, .avatar = 1, .sup = 1, .discount = 0,
   .lrs = 1, .lrs_horizon = 4.9751f, .sp = FOF_SP_FREQUENCY, .sos = FOF_SOS_ACTIVE_AXIOMS, .urr = 3, .der = 1, .no_br = 1,
-  .age_depth = 1, .bd_mode = 2, .ep = 4, .nwc100 = 50, .unfold_defs = 1, .input_eq_resolution = 1,
+  .age_depth = 1, .bd_mode = 2, .ep = 4, .nwc100 = 50, .rnwc = 1, .unfold_defs = 1, .input_eq_resolution = 1,
   .vorder = 1, .hyp_assume = 1, .otter_fd = 2, .otter_fsr = 1, .drc = 1, .bs_off = 1,
   .vpp = {.gsp = 1, .ss = 2, .sgt = 16, .st = 1.0f}, .fsr = 1, .awr_age = 1, .awr_wt = 1,
   .goal_tier = -1, .sine = -1, .share = 1.0};
@@ -1817,6 +1817,13 @@ static int tptp_cfg_set(FofPpCfg *c, AtpSineOptions *sine, const char *key, cons
   long v = strtol(val, &end, 10);
   if (end == val || *end != '\0') {
     return 0;
+  }
+  if (strcmp(key, "rnwc") == 0) {
+    if (v < 0 || v > 1) {
+      return 0;
+    }
+    c->rnwc = (u8)v;
+    return 1;
   }
   if (strcmp(key, "nwc10") == 0) {
     if (v < 0 || v > UINT32_MAX / 10u) {

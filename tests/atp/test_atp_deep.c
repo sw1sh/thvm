@@ -3688,7 +3688,8 @@ static Term ref_gj_rewrite_step(AtpState *s, const GjModel *m, Term t,
                                 Term protect) {
   if (protect == 0 && gj_nf_hit(t)) { *fired = 0; return t; }
   u8 top = 0u;
-  Term red = gj_rewrite_top(s, m, t, cp_vars, n_cp_vars, protect, &top);
+  // Reference prepares every position independently, including cached skips.
+  Term red = gj_rewrite_top(s, m, t, cp_vars, n_cp_vars, protect, &top, gj_index_start(s, t));
   if (top) { *fired = 1; return red; }
   if (term_tag(t) == TAG_CTR) {
     u32 n = term_ctr_n(t);
@@ -4153,17 +4154,13 @@ static void deep_gc_gj(u32 *seed) {
 
   TEST_BEGIN("atp_deep/deep-gj-rewrite-prenorm");
   {
-    // One oriented rule c31 -> c30 (precedence = label) whose only
-    // redex is the bottom of a deep spine: the leftmost-outermost step
-    // walks the whole spine and rebuilds it.  The rewrite step's indexed
-    // top scan flattens every subterm it visits (quadratic in depth), so
-    // that walk runs on a 10,000-deep spine; the pre-normalization step
-    // scans rules linearly and runs on DEEP.
+    // The rule c31 -> c30 fires only at the bottom. Exercise both a
+    // complete flat index and a subject too large for its buffer.
     AtpState *g = thvm_atp_init(&g_wo_cfg, 100u);
     (void)atp_push_rule(g, term_new_ctr(31u, NULL, 0u),
                         term_new_ctr(30u, NULL, 0u));
     CHECK(g->r_orient[0]);
-    enum { GJ_DEEP = 10000 };
+    enum { GJ_DEEP = (ATP_RI_FLAT_CAP - 1u) / 2u };
     Term c31   = term_new_ctr(31u, NULL, 0u);
     Term c30   = term_new_ctr(30u, NULL, 0u);
     Term chain = mk_deep(GJ_DEEP, 1u, c31, vals, 1u);
@@ -4176,11 +4173,29 @@ static void deep_gc_gj(u32 *seed) {
     gj_nf_fresh();
     u8   fired = 0u;
     Term out   = gj_rewrite_step(g, &em, chain, cpv, 0u, &fired, 0);
-    gj_sess_disarm();
-    g_gj_orient_free = 0u;
     CHECK(fired);
     CHECK(term_eq_iter(out, want));
     Term dchain = mk_deep(DEEP, 1u, c31, vals, 1u);
+    gj_nf_fresh();
+    CHECK_EQ(gj_index_start(g, dchain), ATP_DTREE_NIL);
+    out = gj_rewrite_step(g, &em, dchain, cpv, 0u, &fired, 0);
+    CHECK(fired);
+    CHECK(term_eq_iter(out, mk_deep(DEEP, 1u, c30, vals, 1u)));
+    // A cached subtree and an over-arity term both skip a complete span.
+    Term wide[REWRITE_MAX_ARITY + 1u];
+    for (u32 i = 0u; i <= REWRITE_MAX_ARITY; i++) {
+      wide[i] = c31;
+    }
+    Term cached = term_new_ctr(11u, (Term[]){c30, term_new_fvr(ATP_DTREE_MAXVARS)}, 2u);
+    Term skip = term_new_ctr(12u, wide, REWRITE_MAX_ARITY + 1u);
+    Term tree = term_new_ctr(13u, (Term[]){cached, skip, c31, c31}, 4u);
+    gj_nf_fresh();
+    gj_nf_add(cached);
+    out = gj_rewrite_step(g, &em, tree, cpv, 0u, &fired, 0);
+    CHECK(fired);
+    CHECK(term_eq_iter(out, term_new_ctr(13u, (Term[]){cached, skip, c30, c31}, 4u)));
+    gj_sess_disarm();
+    g_gj_orient_free = 0u;
     fired = 0u;
     out = gj_prenorm_step(g, dchain, &fired);
     CHECK(fired);

@@ -46,10 +46,8 @@ cmp "$tmp/ordinary.proof" "$tmp/disabled.proof"
 cmp "$tmp/ordinary.search" "$tmp/disabled.search"
 if grep -q eqproxy_def "$tmp/ordinary.proof"; then exit 1; fi
 proxy rst "$cfg,ep=3" '~def0(X0,X1) | ~def0(X1,X2) | def0(X0,X2)'
-decoded=$(uv run --offline --no-project python -B "$here/../../tools/casc/vstrat.py" spec dis+1_1_ep=RST:av=off)
-[[ $decoded == *,ep=3,* ]]
-run decoded "$decoded"
-grep -q 'inference(equality_proxy_axiom,' "$tmp/decoded.proof"
+run discount "$cfg,discount=1,ep=3,vorder=1,vgen=1"
+grep -q 'inference(equality_proxy_axiom,' "$tmp/discount.proof"
 for bad in -1 5 256 RST; do
   THVM_TPTP_LANE="$cfg,ep=$bad" timeout 10 "$solver" --wall=5 "$tmp/input" > "$tmp/bad.out" 2>&1
   grep -q '^% SZS status Error ' "$tmp/bad.out"
@@ -68,24 +66,20 @@ fof(goal, conjecture, p(f(b))).
 P
 proxy rstc "$cfg,ep=4" '~def0(X0,X1) | ~p(X0) | p(X1)'
 grep -Fq '~def0(X0,X1) | def0(f(X0),f(X1)), inference(equality_proxy_axiom,' "$tmp/rstc.proof"
-decoded=$(uv run --offline --no-project python -B "$here/../../tools/casc/vstrat.py" spec dis+1_1_ep=RSTC:av=off)
-[[ $decoded == *,ep=4,* ]]
-run rstc-decoded "$decoded"
+run rstc-discount "$cfg,discount=1,ep=4,vorder=1,vgen=1"
 sed 's/def0(f(X0),f(X1))/def0(f(X0),f(X0))/' "$tmp/rstc.proof" > "$tmp/rstc-bad.proof"
 timeout 14 "$checker" --check --szs "$tmp/rstc-bad.proof" > "$tmp/rstc-bad.check" 2>&1 || true
 if grep -q '^% SZS status VerifiedGood ' "$tmp/rstc-bad.check"; then exit 1; fi
 # Under Vampire's winning strategy for COL066-1 (sos=on) the goal has no
 # inference without the congruence axioms.
-col=$(uv run --offline --no-project python -B "$here/../../tools/casc/vstrat.py" spec \
-  lrs+10_1_sil=2000:sos=on:urr=on:rnwc=on:nwc=0.5:br=off:i=402:ep=RSTC:gsp=on:ss=included:sgt=16)
-[[ $col == *,ep=4,* ]]
 cp "$here/data/ueq/COL066-1.p" "$tmp/input"
-THVM_TPTP_LANE="$col" timeout 20 "$solver" --proof --wall=10 "$tmp/input" > "$tmp/col.out" 2> /dev/null
+timeout 20 "$solver" --ueq-lane=ueq-v25-23 --proof --wall=10 "$tmp/input" > "$tmp/col.out" 2> "$tmp/col.trace"
 grep -q '^% SZS status Unsatisfiable ' "$tmp/col.out"
 sed -n '/^% SZS output start/,/^% SZS output end/p' "$tmp/col.out" > "$tmp/col.proof"
 timeout 14 "$checker" --check --szs "$tmp/col.proof" > "$tmp/col.check" 2>&1
 grep -q '^% SZS status VerifiedGood ' "$tmp/col.check"
-THVM_TPTP_LANE="${col/,ep=4,/,}" timeout 10 "$solver" --wall=3 "$tmp/input" > "$tmp/col0.out" 2> /dev/null
+col=cfg:select=9,avatar=1,sp=1,sup=1,sos=2,urr=3,no_br=1,bd_mode=2,der=1,awr=1:1,fsr=1,vorder=1,nwc=0.5,rnwc=1
+THVM_TPTP_LANE="$col" timeout 10 "$solver" --wall=3 "$tmp/input" > "$tmp/col0.out" 2> /dev/null
 grep -q '^% SZS status Timeout ' "$tmp/col0.out"
 cat > "$tmp/input" <<'P'
 fof(fd, axiom, ![X]: f(X)=h(X,X)).

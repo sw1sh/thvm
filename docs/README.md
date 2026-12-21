@@ -81,6 +81,8 @@ tutorials are the paclet's pages under `wl/THVMLink/docs/Tutorials/`.
   why a proof of the encoding is a proof of the problem.
 - [ATP/typed_first_order.md](ATP/typed_first_order.md) covers typed input,
   sort erasure, arithmetic, proof lifting and strict replay.
+- [ATP/shared_terms.md](ATP/shared_terms.md) explains how matching and
+  unification avoid repeated walks through shared subterms.
 - [ATP/term_partial_order.md](ATP/term_partial_order.md) describes how
   ordering diagrams infer comparisons from earlier ones on a path.
 - [ATP/vampire_trace.md](ATP/vampire_trace.md): aligning the clausal engine's

@@ -55,7 +55,13 @@ static int test_lane_generator(void) {
                 (env ? cases[i].env && !strcmp(env, cases[i].env) : !cases[i].env),
                 "generation order escaped its clause state");
   }
-  const char *bad[] = {"cfg:vgen=", "cfg:vgen=-1", "cfg:vgen=2", "cfg:vgen=on", "cfg:vgen=1x",
+  const FofPpCfg *restricted = tptp_lane_by_name("cfg:rnwc=1,nwc=0.5");
+  ok &= check(restricted && restricted->rnwc && restricted->nwc100 == 50u,
+              "restricted non-goal coefficient");
+  restricted = tptp_lane_by_name("cfg:rnwc=0");
+  ok &= check(restricted && !restricted->rnwc && TPTP_UEQ_V25_23.rnwc,
+              "explicit and scheduled non-goal restrictions");
+  const char *bad[] = {"cfg:rnwc=2", "cfg:rnwc=-1", "cfg:rnwc=", "cfg:vgen=", "cfg:vgen=-1", "cfg:vgen=2", "cfg:vgen=on", "cfg:vgen=1x",
                        "cfg:sup=1,vorder=1,vgen=0,fdi=4", "cfg:vgen=1,sup=0,fdi=3"};
   for (size_t i = 0u; i < sizeof bad / sizeof bad[0]; i++) {
     ok &= check(tptp_lane_by_name(bad[i]) == NULL, bad[i]);

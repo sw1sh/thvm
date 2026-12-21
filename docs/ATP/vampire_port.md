@@ -69,9 +69,11 @@ Conventions:
 | `lrd=on` (lrs_retroactive_deletes) | on by default; `--lrs-lrd=0` (CLI), the in-process lane field `lrs_no_lrd` turn it off | `src/atp/cp_heap.c::atp_lrs_recompute_horizon` | ClauseContainer.cpp:83: a tightened limit prunes passive.  Our port always pruned at each recompute; Vampire's default (lrd=off) only gates new clauses, which `--lrs-lpd --lrs-lrd=0` reproduces.  For unit equations Vampire's active-set deletion (allChildrenNecessarilyExceedLimits) never fires: the lower bound of a child's weight is 0. |
 | (forward subsumption) | `"ForwardSubsume" -> True` | `src/atp/rerank.c::thvm_atp_set_use_fwd_subsume` | Vampire `--forward_subsumption` analog. |
 | `bs=on` / `bs=unit_only` | `"BackwardSubsume" -> True` | `src/atp/rerank.c::thvm_atp_set_use_bwd_subsume` | Vampire `bs=unit_only` analog: drop existing rules subsumed by a new one. |
-| `fsr=off` | (default OFF) | none | Forward subsumption RESOLUTION disabled.  thvm doesn't have a separate `fsr` knob; `fwd_subsume` already covers the conservative case.  GAP for the resolution-on variant. |
+| `fsr=off` / `fsr=on` | `--fol-fsr=0` / `--fol-fsr=1` | `src/fol/sat.c`, `tools/atp_cli/fof_split.c` | The clausal engine also supports `2` for Discount attempts only. |
 | `fde=none` / `fde=unused` | `unfold_defs=0` / `vpp.fde=2` | `tools/atp_cli/vampire_pp.c`, `tools/casc/vstrat.py` | An explicit `fde=unused` selects Vampire-style removal of unused function definitions for that lane. `fde=none` disables the bundled unfolding and pure-predicate pass. |
-| `s2a=on` | GAP | none | "Split to arguments": clause splitting heuristic.  AVATAR-class, low priority for UEQ. |
+| `s2a=on` (sine_to_age) | `s2a_formula=1` in a clausal lane | `tools/atp_cli/vampire_pp.c`, `tools/atp_cli/fof_split.c` | Assign input ages from SInE formula levels. |
+| `rnwc=on` | `rnwc=1` in a clausal lane with Vampire queues | `src/fol/sat.c::cnf_nwc_goal` | Goal descendants must retain a goal function or constant to keep the goal coefficient. |
+| `fdi=N` | `sup=1,vgen=1,fdi=N` in a clausal lane | `src/fol/fdi.c`, `src/fol/vgen.c` | [Function definition introduction](vampire_trace.md#function-definition-introduction) uses a cumulative symbol threshold. |
 | `bsr=on` / `bsr=unit_only` | `--fol-bsr=1` / `--fol-bsr=2` | `src/fol/sat.c::cnf_backward_subresolve` | The clausal pass accepts simplifying clauses of up to four literals or only units, respectively. |
 | (CP-set interreduce) | `"CPSetInterreduce" -> True` | `src/atp/cp_interreduce.c::atp_cp_set_interreduce` (Waldmeister periodic pass) | Waldmeister-style, NOT a Vampire flag: opt-in everywhere, mirroring the WM CLI `-ki` default (off). |
 
@@ -185,6 +187,10 @@ by category, with the workstream that owns the technique.
 problems Vampire 5.0.1 solves at 15 s and the in-process portfolio does
 not (casc mode, `--intent sat` for satisfiable ones; 960 solved in that
 run), and `tools/casc/vampire_unsupported.tsv` the table over them.
+The unsupported table describes the strategy conversion in that run.
+For native support of `fdi` and `rnwc`, see the clausal lane entries
+above and [the trace tests](vampire_trace.md).
+
 `vstrat.py cfgc NAME SPEC [THVM_FOL_*=V...]` turns a spec, with the
 engine settings a lane carries as fields, into an initializer: the
 in-process portfolio's `TPTP_VCASC_LANES` were written that way from the
@@ -229,10 +235,9 @@ Ordered by win-frequency in `vampire_raw/`:
    Probe combining with `ReverseFrequency` cracked 0/6 stuck cases @
    TC=60s; needs `nwc=N` companion (Vampire's winning shape uses
    `nwc=3:kws=inv_precedence` together).
-6. **`fsr=off` forward subsumption resolution toggle**: split the
-   existing `"ForwardSubsume"` knob into `"ForwardSubsume" -> {True,
-   False}` (current behavior) plus `"ForwardSubsumeResolution" ->
-   {True, False}` for the resolution variant.
+6. The clausal implementation has an independent `--fol-fsr` switch.
+   The completion interface still exposes `"ForwardSubsume"` for
+   forward subsumption.
 
 Each of these is a localized addition in `src/atp/` or
 `src/atp/precedence.c` + a small WL surface change in ATP.wl.

@@ -528,6 +528,7 @@ fn void cnf_free(CnfState *s) {
   free(s->cmaxlits);
   free(s->celig_valid);
   free(s->cgoal);
+  free(s->nwc_symbols);
   free(s->csine);
   free(s->s2a_sym_slvl);
   free(s->cnvars);
@@ -717,11 +718,115 @@ typedef struct {
   u64 funmask;
   u32 weight;
   u16 litcnt;
+  u16 nvars;
 } CnfClauseSig;
+
+static inline int cnf_wall_fired(void);
+
+// The depth cutoff for weights cannot truncate the variable census.
+static u32 cnf_deep_nvars(const FolClause *c) {
+  TermMemo seen = {0};
+  Term local[REWRITE_WALK_INL];
+  Term *stack = local;
+  u32 n = 0u, cap = REWRITE_WALK_INL;
+  u32 vars = 0u, ticks = 0u;
+  for (u32 j = 0u; j < c->n_lits; j++) {
+    stack[n++] = c->lits[j].atom;
+    while (n) {
+      Term t = stack[--n];
+      if ((++ticks & 8191u) == 0u && cnf_wall_fired()) {
+        g_cnf_late = 1u;
+        vars = FOL_MAX_VAR;
+        goto done;
+      }
+      switch (term_tag(t)) {
+        case TAG_FVR: {
+          if (term_ext(t) >= vars) {
+            vars = term_ext(t) < FOL_MAX_VAR ? term_ext(t) + 1u : FOL_MAX_VAR + 1u;
+          }
+          break;
+        }
+        case TAG_CTR: {
+          if (term_memo_seen(&seen, t, 0u)) {
+            break;
+          }
+          u32 arity = term_ctr_n(t);
+          while (n + arity > cap) {
+            stack = term_stack_grow(stack, local, &cap, sizeof *stack);
+          }
+          for (u32 i = 0u; i < arity; i++) {
+            stack[n++] = term_ctr_at(t, i);
+          }
+          break;
+        }
+        default: {
+          break;
+        }
+      }
+    }
+  }
+done:
+  term_memo_free(&seen);
+  term_stack_release(stack, local);
+  return vars;
+}
+
+typedef struct {
+  TermMemo terms;
+  u32 visits;
+  u16 nvars;
+} CnfSigMemo;
 
 // One-way matching preserves every fixed symbol and every edge between
 // two fixed symbols inside a term. Skip atom edges (depth zero) so that
 // swapping an equation's sides never changes the required bits.
+fn void cnf_sig_edge(u64 *funmask, u32 lab, u32 i, Term child, u32 depth) {
+  if (depth != 0u && term_tag(child) == TAG_CTR) {
+    u32 h = (lab * 0x9e3779b1u + i * 0x85ebca6bu) ^ (term_ext(child) * 0xc2b2ae35u);
+    *funmask |= 1ull << (h >> 26u);
+  }
+}
+
+// The mask and variable maximum need each node once. Count the weight
+// again for every occurrence, at its own distance from the cutoff.
+static u32 cnf_term_sig_walk(Term t, u32 depth, u64 *funmask, CnfSigMemo *memo) {
+  if (term_tag(t) != TAG_CTR) {
+    if (term_tag(t) == TAG_FVR && term_ext(t) >= memo->nvars) {
+      memo->nvars = term_ext(t) < FOL_MAX_VAR ? term_ext(t) + 1u : FOL_MAX_VAR + 1u;
+    }
+    return 1u;
+  }
+  if (depth >= CNF_TERM_MAX_DEPTH) {
+    *funmask = ~0ull;
+    memo->nvars = UINT16_MAX;
+    return 1u;
+  }
+  u8 remember = ++memo->visits > 128u;
+  if (remember && (g_cnf_late || (!(memo->visits & 8191u) && cnf_wall_fired()))) {
+    g_cnf_late = 1u;
+    *funmask = ~0ull;
+    return 1u;
+  }
+  u64 weight;
+  if (remember && term_memo(&memo->terms, t, depth, &weight, 0u)) {
+    return (u32)weight;
+  }
+  u32 lab = term_ext(t);
+  *funmask |= 1ull << ((lab * 2654435761u) & 63u);
+  u32 w = 1u;
+  u32 n = term_ctr_n(t);
+  for (u32 i = 0; i < n; i++) {
+    Term child = term_ctr_at(t, i);
+    cnf_sig_edge(funmask, lab, i, child, depth);
+    w += cnf_term_sig_walk(child, depth + 1u, funmask, memo);
+  }
+  if (remember) {
+    weight = w;
+    term_memo(&memo->terms, t, depth, &weight, 1u);
+  }
+  return w;
+}
+
 static u32 cnf_term_sig_d(Term t, u32 depth, u64 *funmask) {
   if (term_tag(t) != TAG_CTR) {
     return 1u;
@@ -736,20 +841,33 @@ static u32 cnf_term_sig_d(Term t, u32 depth, u64 *funmask) {
   u32 n = term_ctr_n(t);
   for (u32 i = 0; i < n; i++) {
     Term child = term_ctr_at(t, i);
-    if (depth != 0u && term_tag(child) == TAG_CTR) {
-      u32 h = (lab * 0x9e3779b1u + i * 0x85ebca6bu) ^ (term_ext(child) * 0xc2b2ae35u);
-      *funmask |= 1ull << (h >> 26u);
-    }
+    cnf_sig_edge(funmask, lab, i, child, depth);
     w += cnf_term_sig_d(child, depth + 1u, funmask);
   }
+  return w;
+}
+
+static u32 cnf_proxy_weight(const FolClause *c, u64 *funmask, u16 *nvars) {
+  CnfSigMemo memo = {0};
+  u32 w = 0u;
+  for (u32 i = 0u; i < c->n_lits; i++) {
+    w += 1u + cnf_term_sig_walk(c->lits[i].atom, 0u, funmask, &memo);
+  }
+  term_memo_free(&memo.terms);
+  *nvars = memo.nvars == UINT16_MAX ? cnf_deep_nvars(c) : memo.nvars;
   return w;
 }
 
 static void cnf_clause_sig(const CnfState *s, const FolClause *c, CnfClauseSig *g) {
   u64 f = 0ull;
   u32 w = 0u;
-  for (u32 i = 0; i < c->n_lits; i++) {
-    w += 1u + cnf_term_sig_d(c->lits[i].atom, 0u, &f);
+  g->nvars = UINT16_MAX;
+  if (s->proxy_only) {
+    w = cnf_proxy_weight(c, &f, &g->nvars);
+  } else {
+    for (u32 i = 0; i < c->n_lits; i++) {
+      w += 1u + cnf_term_sig_d(c->lits[i].atom, 0u, &f);
+    }
   }
   g->mask    = cnf_mask_for(s, c);
   g->funmask = f;
@@ -762,6 +880,7 @@ static void cnf_stored_sig(const CnfState *s, u32 id, CnfClauseSig *g) {
   g->funmask = s->cfunmask[id];
   g->weight  = s->cweight[id];
   g->litcnt  = s->clitcnt[id];
+  g->nvars   = s->cnvars[id];
 }
 
 // --- literal index (see the header comment) --------------------------
@@ -1425,9 +1544,62 @@ static u32 cnf_vq_wcs(const CnfState *s, u32 vw, u8 goal) {
   return vw * (nwc % 10u == 0u ? factor / 10u : factor);
 }
 
+// Kernel/Clause.cpp:596-608 checks function symbols below the literal,
+// including nonconstant functions. Goal ancestry itself is unchanged.
+static int cnf_nwc_init(CnfState *s, u32 labels) {
+  u64 *bits = calloc(((u64)labels + 63u) / 64u, sizeof(u64));
+  if (bits == NULL) {
+    return 0;
+  }
+  free(s->nwc_symbols);
+  s->nwc_symbols = bits;
+  s->nwc_labels = labels;
+  return 1;
+}
+
+static u8 cnf_nwc_visit(const CnfState *s, Term t, u32 depth, int mark) {
+  if (term_tag(t) != TAG_CTR || depth >= CNF_TERM_MAX_DEPTH) {
+    return 0u;
+  }
+  u32 lab = term_ext(t);
+  if (depth && lab < s->nwc_labels) {
+    u64 bit = 1ull << (lab & 63u);
+    if (mark) {
+      s->nwc_symbols[lab >> 6u] |= bit;
+    } else if (s->nwc_symbols[lab >> 6u] & bit) {
+      return 1u;
+    }
+  }
+  u32 n = term_ctr_n(t);
+  for (u32 j = 0u; j < n; j++) {
+    if (cnf_nwc_visit(s, term_ctr_at(t, j), depth + 1u, mark)) {
+      return 1u;
+    }
+  }
+  return 0u;
+}
+
+static void cnf_nwc_mark(CnfState *s, const FolClause *c) {
+  for (u32 i = 0u; i < c->n_lits; i++) {
+    cnf_nwc_visit(s, c->lits[i].atom, 0u, 1);
+  }
+}
+
+static u8 cnf_nwc_goal(const CnfState *s, const FolClause *c, u8 goal) {
+  if (s->nwc_symbols == NULL || !(goal & 1u)) {
+    return goal;
+  }
+  for (u32 i = 0u; i < c->n_lits; i++) {
+    if (cnf_nwc_visit(s, c->lits[i].atom, 0u, 0)) {
+      return goal;
+    }
+  }
+  return goal & ~1u;
+}
+
 static u32 cnf_pri_key(const CnfState *s, const FolClause *c, u32 w, u8 goal) {
   if (s->vq_on) {
-    return cnf_vq_wcs(s, w - c->n_lits, goal);
+    return cnf_vq_wcs(s, w - c->n_lits, cnf_nwc_goal(s, c, goal));
   }
   return (goal || s->goal_tier == 0u) ? w
          : (s->nwc100 != 0u) ? (u32)(((u64)w * s->nwc100) / 100u)
@@ -1442,7 +1614,8 @@ static u32 cnf_pri_key(const CnfState *s, const FolClause *c, u32 w, u8 goal) {
 static u32 g_cnf_age_of = FOL_NO_PARENT;
 
 static u8 cnf_reject_vars(const CnfState *s, const FolClause *c) {
-  if (s->var_limit != 0u && fol_clause_nvars(c) > s->var_limit) {
+  if (s->var_limit != 0u &&
+      (s->proxy_only ? cnf_deep_nvars(c) : fol_clause_nvars(c)) > s->var_limit) {
     fol_lost(FOL_LOST_VARS);
     return 1u;
   }
@@ -1469,10 +1642,16 @@ static u8 cnf_folded_input(const CnfState *s, FolInference rule, u32 parent) {
 // one, whatever became of them since. A conclusion stored earlier in the
 // same activation can simplify a premise away, and Vampire builds the
 // inference from the premises it held (Kernel/Inference.cpp:397-407).
-#define CNF_AGE_GENERATED 0xFFFFFFFEu
+#define CNF_AGE_GENERATED  0xFFFFFFFEu
+#define CNF_AGE_URR_PREFIX 0xFFFFFFFDu
 
 static u32 cnf_inference_age(const CnfState *s, FolInference rule,
                              u32 parent_a, u32 parent_b, u32 age_of) {
+  // URResolution.cpp:149-168 emits one many-premise inference. The binary
+  // proof prefix accumulates the maximum age without counting a generation.
+  if (age_of == CNF_AGE_URR_PREFIX) {
+    return s->cage[parent_a] > s->cage[parent_b] ? s->cage[parent_a] : s->cage[parent_b];
+  }
   u8 generated = age_of == CNF_AGE_GENERATED;
   if (generated) {
     age_of = FOL_NO_PARENT;
@@ -1506,8 +1685,19 @@ static i32 cnf_add_clause_traced(CnfState *s, FolClause *c,
                                  FolInference rule,
                                  u32 parent_a, u32 parent_b) {
   u32 age_of = g_cnf_age_of;
+  // A replay-only prefix is retired before it can ever be a given.
+  u8 proof_prefix = age_of == CNF_AGE_URR_PREFIX && s && s->proxy_only;
   g_cnf_age_of = FOL_NO_PARENT;
   if (s == NULL || c == NULL || cnf_reject_vars(s, c)) return -1;
+  if (s->proxy_only) {
+    for (u32 i = 0u; i < c->n_lits; i++) {
+      if (fol_atom_is_eq(c->lits[i].atom)) {
+        // No superposition or demodulation targets exist for earlier inputs.
+        s->status = ATP_ABORTED;
+        return -1;
+      }
+    }
+  }
   // Assumption set: the parents' union.  Component clauses get their
   // {guard} singleton patched in by the splitter.
   u32 asum = cnf_aset_union(s,
@@ -1616,6 +1806,13 @@ static i32 cnf_add_clause_traced(CnfState *s, FolClause *c,
       return -1;
     }
   }
+  CnfClauseSig sig;
+  cnf_clause_sig(s, c, &sig);
+  if (s->proxy_only && (g_cnf_late || sig.nvars > FOL_MAX_VAR)) {
+    // No original variable may alias the renamed unit's private bank.
+    s->status = ATP_ABORTED;
+    return -1;
+  }
   u32 id = s->n;
   s->clauses[id] = c;
   s->ceqo[id] = 0u;
@@ -1639,13 +1836,11 @@ static i32 cnf_add_clause_traced(CnfState *s, FolClause *c,
   // conjecture-related.
   u8 goal = cnf_inference_goal(s, s->goal_next, parent_a, parent_b);
   s->cage[id]    = cnf_inference_age(s, rule, parent_a, parent_b, age_of);
-  if (age_of == CNF_AGE_GENERATED) {
+  if (age_of == CNF_AGE_GENERATED || age_of == CNF_AGE_URR_PREFIX) {
     age_of = FOL_NO_PARENT;
   }
   s->cassume[id] = asum;
   s->cguard[id]  = 0u;
-  CnfClauseSig sig;
-  cnf_clause_sig(s, c, &sig);
   s->cgoal[id]   = goal;
   s->csine[id]   = cnf_clause_sine_level(s, c);   // s2a: 0 when off
   s->cweight[id] = sig.weight;
@@ -1660,7 +1855,7 @@ static i32 cnf_add_clause_traced(CnfState *s, FolClause *c,
   s->cret_by[2u * id + 1u] = ~0u;
   s->cindexed[id] = 0u;
   s->celig_valid[id] = 0u;
-  s->cnvars[id]  = fol_clause_nvars(c);
+  s->cnvars[id]  = sig.nvars == UINT16_MAX ? fol_clause_nvars(c) : sig.nvars;
   // Past FOL_RENAME_OFFSET variables a rename-apart lands on the other
   // premise's ids or past FOL_MAX_VAR, where unification fails.
   if (s->cnvars[id] > FOL_RENAME_OFFSET) {
@@ -1676,7 +1871,9 @@ static i32 cnf_add_clause_traced(CnfState *s, FolClause *c,
     s->cpeq[id] = s->cfbl[id] = 0u;
     s->cstamp[id] = 0u;
     s->cflag[id] = 0u;
-    if (!s->discount) cnf_idx_sub_insert(s, id);
+    if (!s->discount && !proof_prefix) {
+      cnf_idx_sub_insert(s, id);
+    }
   }
   s->passive[s->n_passive++] = id;   // age (FIFO) lane
   cnf_pq_push(s, id);                // pick-best lane
@@ -1758,7 +1955,7 @@ static void cnf_idx_sub_insert(CnfState *s, u32 id) {
     // clauses do not all pile into one generic (~P, VAR, VAR) bucket.
     u32 anchor = 0u;
     u32 best_score = 0u;
-    for (u32 i = 0u; i < c->n_lits; i++) {
+    for (u32 i = 0u; c->n_lits > 1u && i < c->n_lits; i++) {
       Term a = c->lits[i].atom;
       if (term_tag(a) != TAG_CTR) continue;
       u64 a0 = cnf_idx_arg0(a);
@@ -1817,7 +2014,7 @@ static void cnf_idx_sub_insert(CnfState *s, u32 id) {
       }
       // Backward-demodulation index: every CTR term label in literal
       // arguments.  Vampire's order keeps its own (cnf_vg_bd_index).
-      u32 ar = (s->vgen != NULL && cnf_vg_bd_on(s)) ? 0u : term_ctr_n(c->lits[i].atom);
+      u32 ar = (s->proxy_only || (s->vgen != NULL && cnf_vg_bd_on(s))) ? 0u : term_ctr_n(c->lits[i].atom);
       for (u32 a = 0u; a < ar && s->idx_on; a++) {
         cnf_idx_bdem_insert_term(s, term_ctr_at(c->lits[i].atom, a), 0u, id);
       }
@@ -8622,9 +8819,16 @@ static FolClause *cnf_arith_simp(const CnfState *s, const FolClause *c, u8 flat,
   return fol_arith_gve(c);
 }
 
-static void cnf_consider(CnfState *s, FolClause *c,
-                         FolInference rule,
+static void cnf_consider_ready(CnfState *s, FolClause *c, FolInference rule,
+                               u32 parent_a, u32 parent_b, u8 canonical);
+
+static void cnf_consider(CnfState *s, FolClause *c, FolInference rule,
                          u32 parent_a, u32 parent_b) {
+  cnf_consider_ready(s, c, rule, parent_a, parent_b, 0u);
+}
+
+static void cnf_consider_ready(CnfState *s, FolClause *c, FolInference rule,
+                               u32 parent_a, u32 parent_b, u8 canonical) {
   if (c == NULL) return;
   // A simplification's conclusion keeps the age of the clause it
   // simplified, through a chain of them the generating conclusion's.
@@ -8652,7 +8856,7 @@ static void cnf_consider(CnfState *s, FolClause *c,
   u8 vgen_raw = cnf_vgen_consider_raw(s);
   if (vgen_raw) {
     age_of = CNF_AGE_GENERATED;
-  } else {
+  } else if (!canonical) {
     fol_clause_canon_vars(c);
   }
   if (cnf_reject_vars(s, c)) goto discard;
@@ -8666,7 +8870,8 @@ static void cnf_consider(CnfState *s, FolClause *c,
       cnf_lrs_excludes(s, c, rule, parent_a, parent_b,
                        cnf_inference_age(s, rule, parent_a, parent_b, age_of),
                        cnf_vq_wcs(s, cnf_clause_weight(c) - c->n_lits,
-                                  cnf_inference_goal(s, s->goal_next, parent_a, parent_b)))) {
+                                  cnf_nwc_goal(s, c, cnf_inference_goal(
+                                      s, s->goal_next, parent_a, parent_b))))) {
     s->lrs_dropped++;
     s->lrs_admission_dropped++;
     goto discard;
@@ -8991,7 +9196,7 @@ static void cnf_consider(CnfState *s, FolClause *c,
     // Vampire's limits spare no goal descendant: its weight coefficient
     // is all the preference it gets (AWPassiveClauseContainer::exceedsAllLimits).
     u32 age = cnf_inference_age(s, rule, parent_a, parent_b, age_of);
-    u32 weight = cnf_clause_weight(c);
+    u32 weight = sig.weight;
     if (s->lrs_joint) {
       weight = cnf_pri_key(s, c, weight, s->vgen != NULL ? cnf_inference_goal(s, s->goal_next, parent_a, parent_b) : 0u);
     }
@@ -9479,6 +9684,9 @@ static void cnf_idx_activate(CnfState *s, u32 id) {
     if (!cnf_idx_push_unique(&s->idx_unit, uk, (u64)id)) {
       cnf_idx_disable(s);
     }
+  }
+  if (s->proxy_only) {
+    return;
   }
   // Active paramodulation target subterms: exact same positions as cnf_gen_paramod.
   for (u32 j = 0; j < c->n_lits && s->idx_on; j++) {
@@ -11676,6 +11884,10 @@ static AtpStatus cnf_activate_clause(CnfState *s, u32 id) {
   cnf_flr_activate(s, id);
   cnf_fsd_activate(s, id);
   cnf_trace_given(s, id);
+  if (g_cnf_late) {
+    s->status = ATP_ABORTED;
+    return s->status;
+  }
   if (g_cnf_activate_hook != NULL) {
     g_cnf_activate_hook(s, id);
   }
@@ -12702,6 +12914,8 @@ static u8 cnf_urr_lift(CnfState *s, FolLit lit, CnfUrrUnit *side, u32 *tries, u3
   return 1u;
 }
 
+#include "resolve_unit.c"
+
 // An AVATAR conflict can retire the given unit during this scan. Like
 // ordinary resolution, keep the caller's snapshot until deferred cleanup.
 static FolClause *cnf_urr_resolve(CnfState *s, const FolClause *base, u32 li,
@@ -12711,6 +12925,9 @@ static FolClause *cnf_urr_resolve(CnfState *s, const FolClause *base, u32 li,
   u8 clash = cnf_urr_arg0_clash(a, b);
   if (!clash && *tries) {
     (*tries)--;
+    if (s->proxy_only) {
+      return fol_resolve_unit(s, base, li, unit, uid);
+    }
     FolClause *out = fol_resolve(base, li, unit, 0u);
     if (out) {
       return out;
@@ -12756,7 +12973,8 @@ static i32 cnf_urr_parent(CnfState *s, const FolClause *c, FolInference rule, u3
   if (!cp) {
     return -1;
   }
-  i32 id = cnf_add_clause_traced(s, cp, rule, a, b);
+  u32 age = s->vq_on && rule == FOL_INF_RESOLVE ? CNF_AGE_URR_PREFIX : FOL_NO_PARENT;
+  i32 id  = cnf_add_aged(s, cp, rule, a, b, age);
   if (id < 0) {
     fol_clause_free(cp);
     return -1;
@@ -12769,6 +12987,10 @@ static i32 cnf_urr_parent(CnfState *s, const FolClause *c, FolInference rule, u3
 static u8 cnf_urr_emit(CnfState *s, u32 base_id, FolClause **chain,
                        const CnfUrrUnit *units, u32 depth, u8 has_goal) {
   if (s->sos_on && !has_goal) return 0u;
+  if (s->proxy_only && (g_cnf_late || cnf_wall_fired())) {
+    s->status = ATP_ABORTED;
+    return 1u;
+  }
   u32 prev = base_id, uid = FOL_NO_PARENT;
   for (u32 k = 0u; k < depth; k++) {
     uid = units[k].id;
@@ -12793,7 +13015,7 @@ static u8 cnf_urr_emit(CnfState *s, u32 base_id, FolClause **chain,
     cnf_empty_derived(s, fin, FOL_INF_RESOLVE, prev, uid);
     return (s->status != ATP_RUNNING) ? 1u : 0u;
   }
-  cnf_consider(s, fin, FOL_INF_RESOLVE, prev, uid);
+  cnf_consider_ready(s, fin, FOL_INF_RESOLVE, prev, uid, s->proxy_only);
   return (s->status != ATP_RUNNING) ? 1u : 0u;
 }
 
@@ -12881,7 +13103,9 @@ static u8 cnf_urr_dfs(CnfState *s, u32 base_id, FolClause **chain,
         cnf_urr_release(&units[depth]);
         continue;
       }
-      fol_clause_canon_vars(next);
+      if (!s->proxy_only) {
+        fol_clause_canon_vars(next);
+      }
       u32 next_skip = skipped_idx;
       if (skip_used && skipped_idx != ~0u && best_li < skipped_idx) {
         next_skip--;
@@ -13099,7 +13323,8 @@ static void cnf_gen_urr(CnfState *s, u32 given_id) {
         if (s->sos_on && !s->cgoal[given_id] && !s->cgoal[uid]) continue;
         if (cnf_urr_arg0_clash(g->lits[0].atom, uc->lits[0].atom)) continue;
         try_budget--;
-        FolClause *ec = fol_resolve(g, 0u, uc, 0u);
+        FolClause *ec = s->proxy_only ? fol_resolve_unit(s, g, 0u, uc, uid)
+                                      : fol_resolve(g, 0u, uc, 0u);
         if (ec != NULL) {
           cnf_empty_derived(s, ec, FOL_INF_RESOLVE, given_id, uid);
           if (s->status != ATP_RUNNING || s->urr_mode != 2u) {
@@ -13130,7 +13355,9 @@ static void cnf_gen_urr(CnfState *s, u32 given_id) {
             cnf_urr_release(&units[0]);
             continue;
           }
-          fol_clause_canon_vars(step1);
+          if (!s->proxy_only) {
+            fol_clause_canon_vars(step1);
+          }
           chain[0] = ac;
           chain[1] = step1;
           u8 stop = cnf_urr_dfs(s, aid, chain, units, 1u, ec_only, ~0u,
@@ -13808,6 +14035,15 @@ fn void cnf_set_trace_namer(int (*namer)(u32 lab, char *buf, size_t cap)) {
 }
 
 static void cnf_trace_term(Term t, FILE *out) {
+  static u32 ticks = 0u;
+  if (g_cnf_late) {
+    return;
+  }
+  if ((++ticks & 8191u) == 0u && cnf_wall_fired()) {
+    g_cnf_late = 1u;
+    fputs("...", out);
+    return;
+  }
   switch (term_tag(t)) {
     case TAG_FVR: {
       fprintf(out, "X%u", term_ext(t));

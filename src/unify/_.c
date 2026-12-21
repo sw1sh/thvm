@@ -53,7 +53,7 @@ fn void thvm_unify_undo(RewriteSubst *subst) {
 
 static inline void un_log_bind(u32 id) {
   if (!g_un_armed) return;
-  if (g_un_n < (u32)(sizeof g_un_log / sizeof g_un_log[0])) {
+  if (id < REWRITE_MAX_VAR && g_un_n < (u32)(sizeof g_un_log / sizeof g_un_log[0])) {
     g_un_log[g_un_n++] = id;
   } else {
     g_un_over = 1;
@@ -76,11 +76,19 @@ static Term unify_walk(Term t, const Term *bind, u32 cap) {
 // Occurs check: does the free variable `var_id` appear (after walking)
 // anywhere in `t`?  Pending subterms sit on an explicit stack.
 static u8 unify_occurs(u32 var_id, Term t, const Term *bind, u32 cap) {
+  if (term_tag(t) == TAG_FVR) {
+    t = unify_walk(t, bind, cap);
+  }
+  if (term_tag(t) != TAG_CTR) {
+    return term_tag(t) == TAG_FVR && term_ext(t) == var_id;
+  }
   Term  st_inl[REWRITE_WALK_INL];
   Term *st  = st_inl;
   u32   nst = 0u;
   u32   cst = REWRITE_WALK_INL;
   u8    hit = 0u;
+  TermMemo memo;
+  u64 visits = 0u;
   for (;;) {
     t = unify_walk(t, bind, cap);
     switch (term_tag(t)) {
@@ -90,6 +98,9 @@ static u8 unify_occurs(u32 var_id, Term t, const Term *bind, u32 cap) {
         }
         break;
       case TAG_CTR: {
+        if (term_memo_repeat(&memo, &visits, t, 0u)) {
+          break;
+        }
         // Direct heap_read for arity + children.
         u64  base   = term_val(t);
         Term n_cell = heap_read(base);
@@ -114,17 +125,28 @@ static u8 unify_occurs(u32 var_id, Term t, const Term *bind, u32 cap) {
     t = st[--nst];
   }
   term_stack_release(st, st_inl);
+  if (visits > TERM_MEMO_WARM) {
+    term_memo_free(&memo);
+  }
   return hit;
 }
 
 // thvm_unify over a binding table of `cap` variables: an id past it never
 // binds.  The clausal engine's FolSubst holds FOL_MAX_VAR.
 fn u8 thvm_unify_n(Term s, Term t, Term *bind, u32 cap) {
+  if (s == t) {
+    return 1u;
+  }
+  if (term_tag(s) == TAG_CTR && term_tag(t) == TAG_CTR && term_ext(s) != term_ext(t)) {
+    return 0u;
+  }
   RewritePairFrame  fr_inl[REWRITE_WALK_INL];
   RewritePairFrame *fr  = fr_inl;
   u32               nfr = 0u;
   u32               cfr = REWRITE_WALK_INL;
   u8                ok  = 1u;
+  TermMemo memo;
+  u64 visits = 0u;
   for (;;) {
     s = unify_walk(s, bind, cap);
     t = unify_walk(t, bind, cap);
@@ -153,6 +175,9 @@ fn u8 thvm_unify_n(Term s, Term t, Term *bind, u32 cap) {
       if (term_ext(s) != term_ext(t)) {
         ok = 0u;
         break;
+      }
+      if (term_memo_repeat(&memo, &visits, s, t)) {
+        goto pair_done;
       }
       // Direct heap_read for both arities + children.
       u64 sbase = term_val(s);
@@ -183,6 +208,7 @@ fn u8 thvm_unify_n(Term s, Term t, Term *bind, u32 cap) {
       ok = 0u;
       break;
     }
+pair_done:
     while (nfr > 0u && fr[nfr - 1u].i == fr[nfr - 1u].n) {
       nfr--;
     }
@@ -195,6 +221,9 @@ fn u8 thvm_unify_n(Term s, Term t, Term *bind, u32 cap) {
     f->i++;
   }
   term_stack_release(fr, fr_inl);
+  if (visits > TERM_MEMO_WARM) {
+    term_memo_free(&memo);
+  }
   return ok;
 }
 

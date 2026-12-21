@@ -455,10 +455,11 @@ static u32 atp_goal_none_factor(void) {
 // subterm's symbol count, 0 if none.  `pat` must be a CTR -- a bare
 // variable generalizes everything and carries no goal signal (the
 // MinStruct spirit of Clas_CP_Goal).
-static u32 atp_goal_match_cov(Term pat, Term subj, RewriteSubst base) {
-  if (term_tag(pat) != TAG_CTR) return 0u;
-  // Every subterm of `subj`, preorder, each matched against `pat` from
-  // the same `base`.
+static u32 atp_goal_match_span(Term pat, Term subj, RewriteSubst base, u8 *whole) {
+  if (term_tag(pat) != TAG_CTR) {
+    return 0u;
+  }
+  Term root = subj;
   Term  st_inl[ATP_WALK_INL];
   Term *st   = st_inl;
   u32   nst  = 0u;
@@ -466,11 +467,19 @@ static u32 atp_goal_match_cov(Term pat, Term subj, RewriteSubst base) {
   u32   best = 0u;
   for (;;) {
     RewriteSubst t = base;
+    u8 covered = 0u;
     if (thvm_match(pat, subj, &t)) {
-      u32 c = atp_symbol_count(subj);
-      if (c > best) best = c;
+      u64 size = atp_symbol_count_wide(subj);
+      if ((u32)size > best) {
+        best = (u32)size;
+      }
+      // Every descendant is smaller, unless the unsigned score wraps.
+      covered = size <= UINT32_MAX;
+      if (whole && covered && subj == root) {
+        *whole = 1u;
+      }
     }
-    if (term_tag(subj) == TAG_CTR) {
+    if (!covered && term_tag(subj) == TAG_CTR) {
       u32 n = term_ctr_n(subj);
       while (nst + n > cst) {
         st = (Term *)term_stack_grow(st, st_inl, &cst, sizeof *st);
@@ -488,30 +497,42 @@ static u32 atp_goal_match_cov(Term pat, Term subj, RewriteSubst base) {
   return best;
 }
 
+static u32 atp_goal_match_cov(Term pat, Term subj, RewriteSubst base) {
+  return atp_goal_match_span(pat, subj, base, NULL);
+}
+
 // Best (cov_cl + cov_cr) for a Doppelmatch: cl matches a subterm of sx
 // (substitution sigma), cr matches a subterm of gy extending sigma.
 // Walks every cl-match position so the cr-match is gated by a
 // consistent sigma, maximizing total coverage (= minimal residual).
 static u32 atp_goal_doppel(Term cl, Term cr, Term sx, Term gy,
                            RewriteSubst base) {
-  // Every subterm of `sx`, preorder, tried as the cl-match position.
+  if (term_tag(cl) != TAG_CTR || term_tag(cr) != TAG_CTR) {
+    return 0u;
+  }
   Term  st_inl[ATP_WALK_INL];
   Term *st   = st_inl;
   u32   nst  = 0u;
   u32   cst  = ATP_WALK_INL;
   u32   best = 0u;
   for (;;) {
-    if (term_tag(cl) == TAG_CTR) {
-      RewriteSubst t1 = base;
-      if (thvm_match(cl, sx, &t1)) {
-        u32 cov_a = atp_symbol_count(sx);
-        u32 cov_b = atp_goal_match_cov(cr, gy, t1);
-        if (cov_b && cov_a + cov_b > best) {
-          best = cov_a + cov_b;
+    RewriteSubst t1 = base;
+    u8 covered = 0u;
+    if (thvm_match(cl, sx, &t1)) {
+      u8 whole = 0u;
+      u32 cov_b = atp_goal_match_span(cr, gy, t1, &whole);
+      if (cov_b) {
+        u64 size = atp_symbol_count_wide(sx);
+        u32 score = (u32)size + cov_b;
+        if (score > best) {
+          best = score;
         }
+        // A deeper left match may bind shared variables differently
+        // and cover more of gy. Prune only when gy was covered in full.
+        covered = whole && size <= UINT32_MAX - cov_b;
       }
     }
-    if (term_tag(sx) == TAG_CTR) {
+    if (!covered && term_tag(sx) == TAG_CTR) {
       u32 n = term_ctr_n(sx);
       while (nst + n > cst) {
         st = (Term *)term_stack_grow(st, st_inl, &cst, sizeof *st);

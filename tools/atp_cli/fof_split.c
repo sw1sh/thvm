@@ -2739,6 +2739,7 @@ typedef struct {
   u8     context_subsumption;
   u8     emit_saturation;
   u32    nwc100;      // non-goal weight coefficient x100 (0 = engine default)
+  u8     rnwc;        // require a goal function in a goal descendant
   u32    fdi;         // Vampire's function definition introduction threshold, 0 off (needs VGEN)
   u8     input_eq_resolution;
   int    sos;         // 0 engine default, or an explicit FOF_SOS mode
@@ -4393,6 +4394,20 @@ static int fof_clausal_prepass_body(FolClause **cls, const u8 *ccnj, int ncl,
     // of the problem, which is no census of the signature.
     u8              whole = cfg->tfa_fsine.tolerance == 0.0f;
     const FofInput *input = (whole && vm != NULL && vm->cnj != NULL) ? &input_set : NULL;
+    if (cfg->rnwc && s->vq_on && cnf_nwc_init(s, n_labels)) {
+      for (int i = 0; i < ncl; i++) {
+        if (ccnj != NULL && (ccnj[i] & 1u)) {
+          cnf_nwc_mark(s, cls[i]);
+        }
+      }
+      if (input != NULL) {
+        for (int i = 0; i < input->count; i++) {
+          if (input->goals[i] & 1u) {
+            cnf_nwc_mark(s, input->clauses[i]);
+          }
+        }
+      }
+    }
     fof_symbol_precedence(cls, ccnj, ncl, input, cfg->sp, cfg->spb, kbo_p, n_labels);
     if (n_tgt > 0u && cfg->tgt == 1u && !fof_intro_boost(cfg->sp, cfg->spb)) {
       for (u32 i = 0; i < n_labels; i++) {
@@ -4535,6 +4550,9 @@ static int fof_clausal_prepass_body(FolClause **cls, const u8 *ccnj, int ncl,
     u32 ncong = 0u;
     g_ep_lab = FOL_LAB_TSEITIN_BASE + g_fol_tseitin_next++;
     g_ep_lost = g_cli_want_proof && id2cnf == NULL;
+    // SaturationAlgorithm.hpp:60-64. Proxy replacement removes the last
+    // source of native equality on uninterpreted inputs.
+    s->proxy_only = s->n == 0u && !fol_arith_on();
     whole = 0u;
     if (cfg->ep == 4u && !fof_ep_congruences(cls, ncl, sine_keep, vm != NULL ? vm->v : NULL, &cong, &ncong)) {
       s->status = ATP_ABORTED;

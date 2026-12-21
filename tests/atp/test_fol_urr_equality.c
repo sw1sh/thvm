@@ -44,8 +44,84 @@ static void ur_direction(u8 backward, u8 mode, u32 label, u8 reversed, u8 valid)
   cnf_free(s);
 }
 
+static void ur_compare_unit(void) {
+  TEST_BEGIN("fol/urr-apply-and-renumber");
+  CnfState *s = cnf_init(16);
+  Term a = term_new_ctr(10u, NULL, 0u);
+  Term b = term_new_ctr(11u, NULL, 0u);
+  Term x = mk_v(0u), y = mk_v(1u);
+  Term xy = ur_pair(13u, x, y);
+  Term terms[] = {x, y, a, b, ur_app(12u, x), ur_app(12u, a), xy, ur_pair(13u, y, x)};
+  for (u32 code = 0u; code < 4096u; code++) {
+    Term left  = ur_pair(14u, terms[code & 7u], terms[(code >> 3u) & 7u]);
+    Term right = ur_pair(14u, terms[(code >> 6u) & 7u], terms[code >> 9u]);
+    FolLit from[] = {{ur_app(15u, y), 0u}, {left, 1u}, {ur_pair(16u, xy, xy), 1u}};
+    FolLit unit[] = {{right, 0u}};
+    FolClause base = {from, 3u}, side = {unit, 1u};
+    u64 mark = HEAP_NEXT;
+    FolClause *out = fol_resolve_unit(s, &base, 1u, &side, FOL_NO_PARENT);
+    if (!out) {
+      CHECK_EQ(HEAP_NEXT, mark);
+    }
+    FolClause *want = fol_resolve(&base, 1u, &side, 0u);
+    fol_clause_canon_vars(want);
+    CHECK_EQ(out != NULL, want != NULL);
+    if (out && want) {
+      CHECK_EQ(out->n_lits, 2u);
+      CHECK(!out->lits[0].sign && out->lits[1].sign);
+      CHECK(kbo_eq(out->lits[0].atom, want->lits[0].atom));
+      CHECK(kbo_eq(out->lits[1].atom, want->lits[1].atom));
+    }
+    fol_clause_free(out);
+    fol_clause_free(want);
+    HEAP_NEXT = mark;
+  }
+  CHECK_EQ(s->status, ATP_RUNNING);
+
+  TEST_BEGIN("fol/urr-shared-unit-arguments");
+  Term shared = x;
+  for (u32 i = 0u; i < 16u; i++) {
+    shared = ur_pair(12u, shared, shared);
+  }
+  FolLit from[] = {{ur_app(13u, x), 1u}, {ur_pair(14u, y, x), 0u}, {ur_app(15u, x), 0u}};
+  FolLit unit[] = {{ur_app(13u, shared), 0u}};
+  FolClause base = {from, 3u}, side = {unit, 1u};
+  u64 mark = HEAP_NEXT;
+  FolClause *out = fol_resolve_unit(s, &base, 0u, &side, FOL_NO_PARENT);
+  CHECK(out != NULL);
+  CHECK(HEAP_NEXT - mark < 160u);
+  if (out) {
+    Term root = term_ctr_at(out->lits[0].atom, 1u);
+    CHECK_EQ(root, term_ctr_at(out->lits[1].atom, 0u));
+    CHECK_EQ(term_ctr_at(out->lits[0].atom, 0u), x);
+    for (u32 i = 0u; i < 16u; i++) {
+      CHECK_EQ(term_ctr_at(root, 0u), term_ctr_at(root, 1u));
+      root = term_ctr_at(root, 0u);
+    }
+    CHECK_EQ(root, y);
+  }
+  fol_clause_free(out);
+
+  TEST_BEGIN("fol/urr-disjoint-large-variable-banks");
+  for (u32 id = FOL_RENAME_OFFSET; id < FOL_MAX_VAR; id++) {
+    Term u = mk_v(id), v = mk_v(id - FOL_RENAME_OFFSET);
+    FolLit lhs[] = {{ur_app(13u, u), 1u}, {ur_pair(14u, x, u), 0u}};
+    FolLit rhs[] = {{ur_app(13u, ur_app(15u, v)), 0u}};
+    FolClause large = {lhs, 2u}, positive = {rhs, 1u};
+    out = fol_resolve_unit(s, &large, 0u, &positive, FOL_NO_PARENT);
+    CHECK(out != NULL);
+    if (out) {
+      CHECK(kbo_eq(out->lits[0].atom, ur_pair(14u, x, ur_app(15u, y))));
+    }
+    fol_clause_free(out);
+  }
+  CHECK_EQ(s->status, ATP_RUNNING);
+  cnf_free(s);
+}
+
 int main(void) {
   thvm_init();
+  ur_compare_unit();
   fol_set_tyeq_range(20u, 22u);
   TEST_BEGIN("fol/urr-opposite-equation");
   for (u8 backward = 0u; backward <= 1u; backward++) {

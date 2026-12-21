@@ -217,6 +217,45 @@ int main(void) {
            (unsigned long long)g_mismatch, (unsigned long long)g_dir_fail);
   }
 
+  TEST_BEGIN("kbo-linear/lexical-suffix-balances");
+  {
+    Term u = term_new_fvr(0u), v = term_new_fvr(1u);
+    Term a = term_new_ctr(2u, NULL, 0u), b = term_new_ctr(3u, NULL, 0u);
+    Term cases[] = {u, v, a, b, term_new_ctr(2u, &u, 1u), term_new_ctr(3u, &v, 1u)};
+    for (u32 i = 0u; i < 6u; i++) {
+      for (u32 j = 0u; j < 6u; j++) {
+        Term s = cases[i], t = cases[j];
+        for (u32 k = 0u; k < 18u; k++) {
+          Term x = cases[(k + j) % 6u], y = cases[(k * 5u + i) % 6u];
+          Term left[]  = {a, s, x, u};
+          Term right[] = {term_new_ctr(2u, NULL, 0u), t, y, v};
+          s = term_new_ctr(4u, left, 4u);
+          t = term_new_ctr(4u, right, 4u);
+          for (u32 m = 0u; m < NCFG; m++) {
+            check_pair(s, t, &CFGS[m]);
+            CHECK_EQ(thvm_kbo_nomemo(s, t, &CFGS[m]), thvm_kbo_naive(s, t, &CFGS[m]));
+          }
+        }
+      }
+    }
+    CHECK_EQ(g_mismatch, 0u);
+    CHECK_EQ(g_dir_fail, 0u);
+  }
+
+  TEST_BEGIN("kbo-linear/deep-common-context");
+  {
+    Term a = term_new_ctr(2u, NULL, 0u), b = term_new_ctr(3u, NULL, 0u);
+    Term x = term_new_fvr(0u), y = term_new_fvr(1u);
+    Term ab = term_new_ctr(4u, (Term[]){a, b}, 2u);
+    Term ba = term_new_ctr(4u, (Term[]){b, a}, 2u);
+    Term left  = left_spine(1u, 100000u, ab, x);
+    Term right = left_spine(1u, 100000u, ba, x);
+    CHECK_EQ(thvm_kbo(left, right, &CFGS[0]), KBO_LT);
+    CHECK_EQ(thvm_kbo_nomemo(right, left, &CFGS[0]), KBO_GT);
+    CHECK_EQ(thvm_kbo(left, left_spine(1u, 100000u, ba, y), &CFGS[0]), KBO_UN);
+    CHECK_EQ(thvm_kbo(ab, ba, &CFGS[0]), KBO_LT);
+  }
+
   TEST_BEGIN("kbo-linear/repeated-cancellation");
   {
     KboLin st = {0};
