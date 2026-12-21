@@ -233,15 +233,23 @@ static void check_axiom(void) {
   }
 }
 
+static const struct {
+  const char *name, *lhs, *rhs;
+} sheffer[3] = {
+  {"T1", "((aa)(aa))", "a"},
+  {"T2", "(a(b(bb)))", "(aa)"},
+  {"T3", "(((aa)b)((cc)b))", "((b(ac))(b(ac)))"}
+};
+
 static void check_problem(void) {
   check_axiom();
   if (commute) {
     check_goal("TC", "(ab)", "(ba)");
     return;
   }
-  check_goal("T1", "((aa)(aa))", "a");
-  check_goal("T2", "(a(b(bb)))", "(aa)");
-  check_goal("T3", "(((aa)b)((cc)b))", "((b(ac))(b(ac)))");
+  for (int i = 0; i < 3; i++) {
+    check_goal(sheffer[i].name, sheffer[i].lhs, sheffer[i].rhs);
+  }
 }
 
 static void emit(void) {
@@ -323,10 +331,9 @@ static void subtree_widths(const Term *t, uint16_t *width) {
 static int edits_at(const Term *t, int upto, int offset, Edit *out, uint64_t hidden, const uint16_t *width) {
   int bound = exact_cap ? term_limit : term_limit - 1;
   int n = 0;
-  for (int r = 1; r < upto; r++) {
-    if (hidden & (UINT64_C(1) << r)) {
-      continue;
-    }
+  uint64_t visible = ~hidden & (upto == MAX ? UINT64_MAX : (UINT64_C(1) << upto) - 1) & ~UINT64_C(1);
+  for (; visible; visible &= visible - 1) {
+    int r = __builtin_ctzll(visible);
     Chain *c = proof + r;
     for (int sign = -1; sign <= 1; sign += 2) {
       Term *p = c->t + (sign > 0 ? 0 : c->n);
@@ -975,6 +982,7 @@ static int try_candidate(Mining *m, int id) {
 }
 
 #ifdef ATP_SHORTEN_DISCOVER
+static int face(const Term *a, const Term *b, int upto);
 #include "atp_shorten_discover.c"
 #include "atp_shorten_boolean.c"
 #endif
@@ -1044,7 +1052,7 @@ static int overlap_floor(void) {
 
 static int extract_mode;
 
-static int mine(int score, int shrink) {
+static int mine_ordered(int score, int shrink, int equal_first) {
   static Mining m;
   int old = count;
   if (old + 1 >= MAX) {
@@ -1072,7 +1080,19 @@ static int mine(int score, int shrink) {
   if (extract_mode && extract_paths(&m)) {
     goto done;
   }
-  for (int i = 1; i < old; i++) {
+  // Size-preserving equations often expose the other orientation of a
+  // shared subterm. Keep the usual order within each group of first parents.
+  int order[MAX], nparents = 0;
+  for (int first = equal_first; first >= 0; first--) {
+    for (int i = 1; i + 1 < old; i++) {
+      Chain *c = original + i;
+      if (!equal_first || (c->t[0].n == c->t[c->n].n) == first) {
+        order[nparents++] = i;
+      }
+    }
+  }
+  for (int parent = 0; parent < nparents; parent++) {
+    int i = order[parent];
     for (int j = 1; j < old; j++) {
       int id = (i > j ? i : j) + 1;
       if (id >= old) {
@@ -1142,14 +1162,23 @@ done:
   return m.low;
 }
 
+static int mine(int score, int shrink) {
+  return mine_ordered(score, shrink, 0);
+}
+
 // A tie can redirect several callers at once. Price the whole compacted
 // proof before committing to one of the equal-length routes.
-static int exchange_paths(int score) {
+static int exchange_paths(int score, int bounded) {
   exact_cap = extract_mode = 1;
-  for (;;) {
+  if (bounded) {
+    // A one-step substitution can remove a shared premise in the next pass.
+    term_limit = peak_rank() / (MAX * TERMS);
+    exchange_single = 1;
+  }
+  for (int pass = 0; !bounded || pass < 2; pass++) {
     exchange_rank = peak_rank();
     exchange_rows = 0;
-    int next = mine(score, 0);
+    int next = mine_ordered(score, 0, bounded);
     if (next == score) {
       if (!exchange_rows) {
         break;
@@ -1237,8 +1266,15 @@ static const Byte *write_term(FILE *fp, const Byte *t, int base) {
   return t;
 }
 
-static void problem(FILE *fp, int id, int start, int end) {
+static void write_equation(FILE *fp, int i, const Term *a, const Term *b, int goal) {
+  fprintf(fp, "cnf(r%d,%s,", i, goal ? "negated_conjecture" : "axiom");
+  write_term(fp, a->s, goal ? 'a' : 'A');
+  fputs(goal ? " != " : " = ", fp);
+  write_term(fp, b->s, goal ? 'a' : 'A');
+  fputs(").\n", fp);
+}
 
+static void problem(FILE *fp, int id, int start, int end) {
   for (int i = 1; i <= id; i++) {
     int goal = i == id;
     int keep = goal;
@@ -1249,11 +1285,7 @@ static void problem(FILE *fp, int id, int start, int end) {
       continue;
     }
     Chain *c = proof + i;
-    fprintf(fp, "cnf(r%d,%s,", i, goal ? "negated_conjecture" : "axiom");
-    write_term(fp, c->t[goal ? start : 0].s, goal ? 'a' : 'A');
-    fputs(goal ? " != " : " = ", fp);
-    write_term(fp, c->t[goal ? end : c->n].s, goal ? 'a' : 'A');
-    fputs(").\n", fp);
+    write_equation(fp, i, c->t + (goal ? start : 0), c->t + (goal ? end : c->n), goal);
   }
 }
 
@@ -2005,7 +2037,7 @@ static int refine_paths(int score, int prefer_peak) {
     seed = 1;
     term_limit = CAP;
     revisit = 0;
-    score = exchange_paths(score);
+    score = exchange_paths(score, 0);
     remember_peak(&small, score);
     int next = peak_rank(), total = area();
     if (score > low || (score == low && (next > rank || (next == rank && total >= size)))) {
@@ -2200,6 +2232,7 @@ int main(int argc, char **argv) {
   int escape = argc > 1 && !strcmp(argv[1], "--escape");
   int lower = argc > 1 && !strcmp(argv[1], "--auto-peak");
   int exchange = argc > 1 && !strcmp(argv[1], "--exchange");
+  int bounded = exchange && argc == 3 && !strcmp(argv[2], "--bounded");
   int prefer_peak = argc > 1 && !strcmp(argv[1], "--refine-peak");
   int refine = prefer_peak || (argc > 1 && !strcmp(argv[1], "--refine"));
   int automatic = lower || exchange || refine || escape || (argc > 1 && !strcmp(argv[1], "--auto"));
@@ -2208,13 +2241,15 @@ int main(int argc, char **argv) {
   int extend = argc == 3 && !strcmp(argv[1], "--discover") && !strcmp(argv[2], "--escape");
   int boolean = argc > 1 && !strcmp(argv[1], "--boolean");
   int windows = argc > 1 && !strcmp(argv[1], "--windows");
+  int derive = argc > 1 && !strcmp(argv[1], "--sheffer");
+  require(!derive || (commute && argc == 2));
 #ifdef ATP_SHORTEN_DISCOVER
-  automatic |= discovery || boolean || windows;
+  automatic |= discovery || boolean || windows || derive;
   lower |= boolean;
 #else
-  require(!discovery && !boolean && !windows);
+  require(!discovery && !boolean && !windows && !derive);
 #endif
-  require(!automatic || argc == 2 || extend || (boolean && argc == 3));
+  require(!automatic || argc == 2 || extend || bounded || (boolean && argc == 3));
   if (argc >= 4 && !strcmp(argv[argc - 1], "--reroute")) {
     revisit = 1;
     argc--;
@@ -2245,17 +2280,23 @@ int main(int argc, char **argv) {
     } else if (refine) {
       refine_paths(score, prefer_peak);
     } else {
-      exchange_paths(score);
+      exchange_paths(score, bounded);
     }
     check_problem();
     emit();
     return 0;
   }
 #ifdef ATP_SHORTEN_DISCOVER
+  if (derive) {
+    derive_sheffer();
+    check_problem();
+    emit();
+    return 0;
+  }
   if (windows) {
     score = shorten_windows();
     exchange_single = 1;
-    exchange_paths(score);
+    exchange_paths(score, 0);
     orient_inputs(0);
     check_problem();
     emit();
