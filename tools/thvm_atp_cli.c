@@ -134,6 +134,7 @@ static int embedded_abort_requested(void) {
 #include "atp_cli/embedded_completion.c"
 #include "atp_cli/embedded_alloc_off.h"
 #include "atp_cli/tptp_portfolio.c"
+#include "atp_cli/tptp_pool.c"
 // FINDPROOF_LIB: the CLI without its main, for a test that calls the
 // front end directly (tests/atp/test_atp_problem_features.c).
 #ifdef FINDPROOF_LIB

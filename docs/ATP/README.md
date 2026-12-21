@@ -305,7 +305,7 @@ make bin/tptp_inproc WL_INCLUDE=<directory holding WolframLibrary.h>
 TPTP=<TPTP root> bin/tptp_inproc --wall=15 --proof Problems/PUZ/PUZ001+1.p
 ```
 
-Standalone `FindProof --schedule` uses that C portfolio for one-core unit-equality CNF.
+Standalone `FindProof --schedule` uses that C portfolio for unit-equality CNF.
 It takes the path from the command line and uses it for includes and proof citations.
 No LibraryLink headers or Wolfram kernel are needed to build or run this entry.
 
@@ -316,8 +316,11 @@ THVM_ATP_SCHED_MAX_PAR=1 bin/FindProof --schedule --wall=15 --szs --proof \
 THVM_PROOFCHECK_STRICT=1 THVM_PROOFCHECK_ATP=0 bin/FindProof --check --szs puz.tstp
 ```
 
-[The scheduler](casc_strategy.md#33-one-core-the-time-sliced-sequence) retains separate
-processes for explicitly selected lanes, per-slice diagnostics and concurrent search.
+Set `--cores=N` to choose the number of workers. It implies `--schedule`
+and takes precedence over `THVM_ATP_SCHED_MAX_PAR`. One worker runs the
+portfolio in the calling process. Explicit lanes, history export, per-slice
+error logs and disabling the model or first-order search keep the
+[separate command-line invocations](casc_strategy.md#3-the-portfolio-concurrent-slices).
 
 On unit-equality (UEQ) problems with the two absorption laws, the portfolio first
 tries a [finite lattice model](finite_models.md#finite-lattice-witnesses). It checks
@@ -327,7 +330,8 @@ a candidate against the original input. The limit is 0.008 of the wall, capped a
 On up to 600 unit equations the single-process portfolio next starts the
 [small-domain search](finite_models.md#where-it-runs) (`fmb-small`). A larger
 grounding waits for the main model search, which can reuse the same solver.
-Selecting a single lane skips this step.
+The parallel drivers make this probe once before forking. Selecting a
+single lane skips this step.
 
 Above 600 clauses, if every input record was already a unit equation,
 the portfolio opens with three [SInE premise selections](vampire_trace.md).
@@ -364,9 +368,14 @@ start much later. Outside the large-input opening they try `encompass`, `ueq-vam
 Each clausal search drops its temporary symbols so the next search numbers symbols as it
 would in isolation. Selecting a single lane skips its probe.
 
-The main finite-model search gets 0.04 of the wall (at most 3 s). For inputs with a
-[conditional projection law](finite_models.md#conditional-equations), `ueq-guarded`
-then gets 0.075 of the wall. It runs Discount with Knuth-Bendix ordering, arity precedence
+The main finite-model search gets 0.04 of the wall (at most 3 s). Entry 30
+then uses lexicographic path ordering for 0.012 of the wall. On inputs with a
+[conditional projection law](finite_models.md#conditional-equations) it gets
+0.075 outside the large-input opening. Entry 30 starts estimating at
+five percent of the simulated budget. It uses both age and weight when
+deciding whether to admit a clause and keeps those admitted earlier.
+The projection law also enables
+`ueq-guarded` for 0.075 of the wall. It runs Discount with Knuth-Bendix ordering, arity precedence
 and [congruence subsumption](saturation.md#congruence-subsumption). This lets the
 prover certify saturation even when no finite model exists.
 
@@ -386,17 +395,41 @@ A named run (`--ueq-lane`) can use any of the five on any UEQ input.
 The longer `encompass` and `twee-raw` searches each give up 0.02 of the wall
 to make room for this slot.
 
-Then come `equals`, best-first
-narrowing for existential goals (`narrowq`), and `ueq-v25-28`. Entry 28 gets 0.35 of the
-wall for a limited resource strategy with `kws=precedence` and `kmz=on`. The longer
-`encompass` search, short completion searches and `twee-raw` follow. Like the standalone
-lane, `twee-raw` starts with the Waldmeister completion preset and applies the Twee
+Next come `equals`, best-first narrowing for existential goals (`narrowq`)
+and `ueq-v25-28`. Entry 28 gets up to 0.35 of the wall for a limited
+resource strategy with `kws=precedence` and `kmz=on`.
+
+Entry 39 uses unary-first precedence and guesses goals from function
+symbols that occur in at most four input formulas. For 5 to 600 original
+unit equations, the portfolio checks for a unary symbol anywhere in the
+input and a strict majority of positive equations marked by goal guessing.
+The symbol count and the unary flag come from the same traversal.
+
+If both conditions hold, the positive ground equations decide the
+placement of the longer search.
+
+- If two or more marked ground equations have a function of arity at
+  least two at the head of either side, the full search moves from
+  the end of `TPTP_UEQ_FOLLOW` to just before entry 28.
+- With no positive ground equations the full search moves to just
+  after entry 28. Both placements get up to 0.35 of the wall. The
+  planning horizon affects which clauses are kept, even for proofs
+  that finish much earlier.
+- In the remaining mixed case entry 39 stays at the end. Entry 30
+  gets 0.04 of the wall unless it already has the conditional slot.
+
+All cases keep the opening probe. The multi-core slice list uses the
+same decisions.
+
+The longer `encompass` search, short completion searches and `twee-raw`
+follow. Like the standalone lane, `twee-raw` starts with the Waldmeister
+completion preset and applies the Twee
 overrides for selection, joining and interreduction. It skips canonical input ordering.
 If model search can resume or stopped at its time limit and the problem has at most
-600 clauses, `twee-raw`
-leaves up to 0.04 of the wall (at most 14 s) for a second model search.
+600 clauses, entry 28 and subsequent searches reserve up to 0.04 of the
+wall (at most 14 s) for a second model search.
 
-Subject to the overall deadline, the thirteen lanes of `TPTP_UEQ_FOLLOW` then share 0.42
+Subject to the overall deadline, the remaining lanes of `TPTP_UEQ_FOLLOW` then share 0.42
 of the wall. Their settings follow [Vampire's search order](vampire_trace.md#a-lane-that-follows-vampires-search).
 
 | Lane | Vampire strategy | Share |
@@ -428,17 +461,41 @@ runs of the finder alone (`THVM_TPTP_LANE=fmb`). `tools/casc/fit_inproc_ueq_slot
 slots of the steps and of the `TPTP_UEQ_FOLLOW` lanes together, from a table of every step alone
 on every problem.
 
-`bin/tptp_inproc --cores=N` runs a pure UEQ problem on N worker processes, as Vampire's portfolio
-mode runs its schedule (`CASC/PortfolioMode.cpp`, `runSchedule`). With `g_tptp_slices` set, the
-entry lists the portfolio's slices instead of running them, in the order it runs them and with the
-limits it gives them: Vampire's three champions for unit equality (`TPTP_UEQ_CHAMPIONS`,
-`CASC/Schedules.cpp:5223-5225`) with no limit, then the steps of `UEQ_STEPS` at their fractions of
-the wall and the `TPTP_UEQ_FOLLOW` lanes at their shares. Half the workers take champions, as
-Vampire keeps `_numWorkers / 2` of them, and the rest take the slices in order. Each slice is a
-forked process that runs it alone (`--ueq-lane`) with its limit as the wall. Once the list is
-exhausted it starts again with every limit doubled. The first slice to decide the problem wins:
-its output is printed and the others are killed. Other input is solved in one process, as without
-`--cores`. `THVM_TPTP_TRACE=1` prints each slice's start and exit (`cores slice`).
+### Parallel unit equality
+
+The standalone drivers `bin/FindProof --cores=N` and `bin/tptp_inproc --cores=N`
+share the process pool in `tools/atp_cli/tptp_pool.c`. The LibraryLink entry
+itself remains a single call in the kernel. For other input, FindProof uses
+the general schedule and the test driver runs a single LibraryLink call.
+
+For more than one worker the parent parses and classifies the problem,
+tries the initial lattice and small-domain probes, and lists the applicable
+slices. It forks inside the standalone call, so each worker inherits the
+input clauses with copy-on-write memory. Each gets the same prepared
+problem, including the original include records. A short search can start
+without paying for another parse. The library used in the Wolfram kernel
+does not install the process dispatcher.
+
+Following Vampire's `runSchedule` in `CASC/PortfolioMode.cpp`, up to half
+the workers start with the three unlimited unit equality strategies
+(`TPTP_UEQ_CHAMPIONS`, `CASC/Schedules.cpp:5223-5225`). The others start
+with the timed searches from `UEQ_STEPS` and `TPTP_UEQ_FOLLOW`. A shared
+counter assigns the next slice when a worker finishes. Each worker can
+reuse its own premise index on large inputs. The finite-model search
+gets its two time allowances together because a later slice may run on
+another worker. Once the list is exhausted it repeats with doubled limits
+up to the overall deadline.
+
+Each worker writes its entire answer to a private temporary file before
+notifying the parent. The parent returns the first complete answer, stops
+the other searches and waits for every worker. `THVM_TPTP_TRACE=1` prints
+the worker count and slice starts and exits. To replay a parallel run use
+the problem path recorded in the proof.
+
+```sh
+bin/FindProof --cores=4 --szs --wall=15 --proof tests/atp/data/ueq/COL006-5.p > col.tstp
+THVM_PROOFCHECK_STRICT=1 THVM_PROOFCHECK_ATP=0 bin/FindProof --check --szs col.tstp
+```
 
 With `--share` the slices exchange lemmas, as the experts of Denzinger and Fuchs's teamwork
 completion do (`tools/atp_cli/lemma_share.c`). The parent maps a log in shared memory before it

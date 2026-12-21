@@ -223,6 +223,7 @@ ATP_TESTS := \
   $(BIN)/test_atp_guide_ac \
   $(BIN)/test_atp_gnn_score \
   $(BIN)/test_atp_problem_features \
+  $(BIN)/test_atp_pool \
   $(BIN)/test_atp_ifeq10 \
   $(BIN)/test_atp_tff \
   $(BIN)/test_atp_thf \
@@ -577,9 +578,9 @@ $(BIN)/FindProof: tools/thvm_atp_cli.c tools/proof_check.c $(wildcard tools/atp_
 $(BIN)/thvm-atp: $(BIN)/FindProof
 	cp $< $@
 
-# Problem features phi(p) and the static gate replica: the FindProof TU
+# Problem features, the static gate replica and worker pool: the FindProof TU
 # with its main renamed (FINDPROOF_LIB), the same defines as FindProof.
-$(BIN)/test_atp_problem_features: tests/atp/test_atp_problem_features.c tools/thvm_atp_cli.c tools/proof_check.c $(wildcard tools/atp_cli/*.c tools/atp_cli/*.h) tests/atp/test_atp_wolfram_bench.c $(SRC) | $(BIN)
+$(BIN)/test_atp_problem_features $(BIN)/test_atp_pool: $(BIN)/test_%: tests/atp/test_%.c tools/thvm_atp_cli.c tools/proof_check.c $(wildcard tools/atp_cli/*.c tools/atp_cli/*.h) tests/atp/test_atp_wolfram_bench.c $(SRC) | $(BIN)
 	$(CC) $(CFLAGS) $(TEST_DEFINES) $(ATP_DEFINES) \
 	  -DTHVM_ATP_AC -DATP_MNF \
 	  -o $@ $< $(TEST_LDFLAGS)

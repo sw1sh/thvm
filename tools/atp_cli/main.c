@@ -2,7 +2,7 @@
 // main
 // ===================================================================
 
-// --schedule: run a fixed sequence of configurations, each in a child
+// Outside the shared unit equality portfolio, --schedule runs each configuration in a child
 // process (fork/exec of argv[0] with the config's flags and a slice of
 // the wall budget), stopping at the first proof -- the standard CASC
 // portfolio-wrapper shape, with process isolation guaranteeing each
@@ -954,15 +954,27 @@ static size_t sched_salvage_len(const char *text, size_t len) {
   return (keep > (size_t)(st - text)) ? keep : 0;
 }
 
+typedef struct {
+  const char       *file;
+  const char       *text;
+  TptpSolveOptions  options;
+} SchedUeqCall;
+
+static char *sched_ueq_entry(void *arg, double seconds, size_t *len) {
+  SchedUeqCall *call = arg;
+  return tptp_solve_text(call->file, call->text, seconds, call->options, len);
+}
+
 // The C portfolio returns a status line and an already framed SZS block.
 static int sched_ueq_run(const char *file, const SchedUeq *ueq, double seconds,
-                         int szs, int want_proof) {
+                         int szs, int want_proof, int cores, int share) {
   double deadline = cli_wall_now() + seconds;
   const char *text = ueq->text;
   TptpSolveOptions options = {.naming_threshold = -1, .emit_saturation = want_proof != 0,
                               .expanded_ueq = &ueq->source};
   size_t len = 0;
-  char *out = tptp_solve_text(file, text, seconds, options, &len);
+  SchedUeqCall call = {file, text, options};
+  char *out = tptp_pool(sched_ueq_entry, &call, seconds, cores, share, g_sched_pids, &len);
   char *body = out != NULL ? memchr(out, '\n', len) : NULL;
   const char *status = "ResourceOut";
   if (body != NULL) {
@@ -1021,7 +1033,7 @@ static int sched_ueq_run(const char *file, const SchedUeq *ueq, double seconds,
 // a schedule run at the same --wall.  The slice keeps its stderr (the
 // schedule discards it) and reports how it ended, for per-lane harvests.
 static int run_schedule(const char *self, const char *file, double wall,
-                        int szs, int want_proof, int only) {
+                        int szs, int want_proof, int only, int cores, int share) {
   // Install the teardown handler + register the (initially empty) pid slots
   // so an external timeout can't orphan the slice subtrees.
   for (int i = 0; i < N_SCHED; i++) {
@@ -1093,6 +1105,9 @@ static int run_schedule(const char *self, const char *file, double wall,
       }
     }
   }
+  if (cores > 0) {
+    max_par = cores;
+  }
   // The launch order and each launch's limit: one lane for --lane, the
   // one-core sequence on one core, else every lane with the whole wall.
   int    order[N_SEQ_MAX];
@@ -1101,16 +1116,20 @@ static int run_schedule(const char *self, const char *file, double wall,
   if (only >= 0) {
     order[end] = only;
     cap[end++] = 1e9;
-  } else if (max_par == 1) {
+  } else {
     const char *fof = getenv("THVM_ATP_FOF");
     int in_process = fmb_mode() && (fof == NULL || *fof != '0') &&
                      getenv("THVM_ATP_HISTORY_EXPORT") == NULL &&
                      getenv("THVM_ATP_SCHED_ERRDIR") == NULL;
     SchedUeq ueq = {0};
-    end = sched_sequence(file, wall, order, cap, in_process ? &ueq : NULL);
+    if (max_par == 1) {
+      end = sched_sequence(file, wall, order, cap, in_process ? &ueq : NULL);
+    } else if (in_process) {
+      sched_input(file, NULL, NULL, NULL, NULL, &ueq);
+    }
     if (ueq.text != NULL) {
       double left = wall - (horn_now() - g_cli_main_t0);
-      int rc = sched_ueq_run(file, &ueq, left, szs, want_proof);
+      int rc = sched_ueq_run(file, &ueq, left, szs, want_proof, max_par, share);
       free(ueq.text);
       free(ueq.source.in_main);
       alarm(0);
@@ -1119,7 +1138,8 @@ static int run_schedule(const char *self, const char *file, double wall,
       sigaction(SIGINT, &old_int, NULL);
       return rc;
     }
-  } else {
+  }
+  if (only < 0 && max_par > 1) {
     // The finite model builder first, in a slot of its own for a tenth of
     // the wall (most models it finds take well under a second), then
     // every proof lane with the whole remaining wall, the epr lane first
@@ -1655,8 +1675,10 @@ static void usage(FILE *fp) {
     "  --max-steps=N               CP-processing cap        (default 500000)\n"
     "  --wall=SEC                  wall-clock cap           (default 120)\n"
     "  --szs                       print an SZS status line (CNF ontology for TPTP input)\n"
-    "  --schedule                  portfolio of configurations, in process for\n"
-    "                              single-core unit equality, first answer wins\n"
+    "  --schedule                  run the portfolio, first answer wins\n"
+    "  --cores=N                   set the portfolio width (implies --schedule)\n"
+    "  --share                     exchange lemmas between unit equality workers\n"
+    "                              (implies --schedule)\n"
     "  --lane=NAME                 run one schedule lane alone, exactly as the\n"
     "                              schedule launches it (its stderr kept)\n"
     "  --list-lanes                print the schedule's lane names in order and exit;\n"
@@ -1691,6 +1713,7 @@ int main(int argc, char **argv) {
   const char *wall = "120";
   int szs = 0, keep_pr = 0, want_schedule = 0, want_check = 0, want_list_lanes = 0;
   int want_features = 0, features_header = 0, features_lanes = 0;
+  int cores = 0, share = 0;
   int n_knob_flags = 0;
   int want_ifeq10 = 0, check_flag = 0;
   const char *lane = NULL;
@@ -1788,6 +1811,26 @@ int main(int argc, char **argv) {
       continue;
     }
     if (nlen == 3 && strncmp(name, "szs", 3) == 0) { szs = 1; continue; }
+    if (nlen == 5 && strncmp(name, "cores", 5) == 0) {
+      char *end = NULL;
+      long n = val != NULL ? strtol(val, &end, 10) : 0;
+      if (n < 1 || n > N_SCHED || *end != '\0') {
+        fprintf(stderr, "FindProof: --cores needs a worker count from 1 to %d\n", N_SCHED);
+        return 2;
+      }
+      cores = (int)n;
+      want_schedule = 1;
+      continue;
+    }
+    if (nlen == 5 && strncmp(name, "share", 5) == 0) {
+      if (val != NULL) {
+        fprintf(stderr, "FindProof: --share takes no value\n");
+        return 2;
+      }
+      share = 1;
+      want_schedule = 1;
+      continue;
+    }
     if (nlen == 8 && strncmp(name, "schedule", 8) == 0) {
       // One schedule table exists; a mode name this build does not know
       // must not silently run it (an arm comparison would become A/A).
@@ -1879,6 +1922,10 @@ int main(int argc, char **argv) {
     }
     return 0;
   }
+  if ((cores || share) && (lane != NULL || want_check || want_features)) {
+    fprintf(stderr, "FindProof: --cores and --share select the portfolio\n");
+    return 2;
+  }
   if (want_features) {
     // --proof has requested its trace cap and heap tail already, which the
     // replay would inherit.
@@ -1924,7 +1971,7 @@ int main(int argc, char **argv) {
 
   if (want_schedule || lane_ix >= 0) {
     return run_schedule(argv[0], file, atof(wall), szs, g_cli_want_proof,
-                        lane_ix);
+                        lane_ix, cores, share);
   }
 
   // Front-end wall (cli_fe_check): every stage before the engine abstains

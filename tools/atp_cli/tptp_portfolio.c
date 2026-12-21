@@ -9,21 +9,29 @@ static int  g_tptp_raw_has_inc = 0;
 // tptp_inproc --ueq-lane=NAME: run that one step of the pure UEQ portfolio (a completion
 // lane, model search, or clausal config) alone with the whole wall, to time lanes one by one.
 static const char *g_tptp_ueq_lane = NULL;
-// A driver that runs each slice in a process of its own (tptp_inproc --cores=N) sets
-// g_tptp_slices: the pure UEQ portfolio then lists its slices, in the order it runs them and
-// with the limits it gives them, and returns "Slices" without running any.  Vampire's
-// champions come first, with no limit (sec 0).
+// The standalone drivers can fork on the loaded problem. A library
+// call has no dispatcher and stays in the calling process.
 typedef struct {
-  const char *name;
-  double      sec;
+  const char        *name;
+  double             sec;
+  const FofPpCfg    *cfg;
+  const TptpUeqLane *lane;
 } TptpSlice;
-static TptpSlice *g_tptp_slices     = NULL;
-static int        g_tptp_nslices    = 0;
-static int        g_tptp_slices_max = 0;
 
-static void tptp_slice_add(const char *name, double sec) {
+typedef struct {
+  void             *arg;
+  int             (*start)(void *arg);
+  const TptpSlice *(*take)(void *arg, double *limit);
+} TptpDispatch;
+
+static TptpDispatch g_tptp_dispatch;
+static TptpSlice   *g_tptp_slices     = NULL;
+static int          g_tptp_nslices    = 0;
+static int          g_tptp_slices_max = 0;
+
+static void tptp_slice_add(const char *name, double sec, const FofPpCfg *cfg, const TptpUeqLane *lane) {
   if (g_tptp_nslices < g_tptp_slices_max) {
-    g_tptp_slices[g_tptp_nslices++] = (TptpSlice){name, sec};
+    g_tptp_slices[g_tptp_nslices++] = (TptpSlice){name, sec, cfg, lane};
   }
 }
 
@@ -1270,6 +1278,7 @@ static const FofPpCfg TPTP_UEQ_V25_30 = {
   .lrs = 1, .lpo = 1, .sp = FOF_SP_UNARY_FREQUENCY, .der = 1, .age_depth = 1, .bd_mode = 1,
   .nwc100 = 300, .unfold_defs = 1, .vorder = 1, .hyp_assume = 1, .otter_fd = 2, .otter_fsr = 1,
   .drc = 2, .doe = 1, .bs_off = 1, .vpp = {.tgt = 1}, .lrs_horizon = 2.695f, .fsr = 1,
+  .lrs_joint = 2, .lrs_admission = 1, .lftc = 5, .lftc_explicit = 1,
   .awr_age = 1, .awr_wt = 12, .goal_tier = -1, .sine = -1, .share = 1.0
 };
 
@@ -1382,6 +1391,46 @@ static const FofPpCfg TPTP_UEQ_FOLLOW[] = {
    .gtg = 3, .gtgl = 4, .vpp = {.tgt = 1}, .fsr = 1, .awr_age = 1, .awr_wt = 5, .goal_tier = -1,
    .sine = -1, .share = 4.0},
 };
+
+typedef enum { UEQ_GUESS_NONE, UEQ_GUESS_LPO, UEQ_GUESS_BEFORE, UEQ_GUESS_AFTER } UeqGuess;
+
+// Entry 39 uses unary-first precedence and estimates goals from rare
+// symbols. At or below the frequency limit every symbol is rare.
+static UeqGuess tptp_ueq_guess(FolClause **clauses, const u8 *goals, int count) {
+  const FofPpCfg *cfg = &TPTP_UEQ_FOLLOW[UEQ_39];
+  u8 limit = fof_gtg_limit(cfg);
+  if (!g_tptp_load.unit_input || count <= limit || count > 600 || goals == NULL ||
+      g_oe_form[count - 1].clause_end != count || !fof_gtg_prepare(goals, count, cfg->gtg, limit) ||
+      !g_fof_gtg_cache.unary) {
+    return UEQ_GUESS_NONE;
+  }
+  int positive = 0, marked = 0, ground = 0, branching = 0;
+  for (int i = 0; i < count; i++) {
+    const FolLit *lit = &clauses[i]->lits[0];
+    if (lit->sign) {
+      continue;
+    }
+    positive++;
+    int fact = fof_term_is_ground(lit->atom);
+    ground += fact;
+    if (g_fof_gtg_cache.formulas[i]) {
+      marked++;
+      if (fact) {
+        Term a = term_ctr_at(lit->atom, 0u);
+        Term b = term_ctr_at(lit->atom, 1u);
+        branching += (term_tag(a) == TAG_CTR && term_ctr_n(a) > 1u) ||
+                     (term_tag(b) == TAG_CTR && term_ctr_n(b) > 1u);
+      }
+    }
+  }
+  if (marked * 2 <= positive) {
+    return UEQ_GUESS_NONE;
+  }
+  if (branching >= 2) {
+    return UEQ_GUESS_BEFORE;
+  }
+  return ground == 0 ? UEQ_GUESS_AFTER : UEQ_GUESS_LPO;
+}
 
 // Vampire's champions for unit equality (CASC/Schedules.cpp:5223-5225, getCasc2025Schedule):
 // with several workers, half of them run these first with no limit (PortfolioMode.cpp:256).
@@ -2377,7 +2426,8 @@ static const char *tptp_solve(const char *text, double deadline, TptpSolveOption
     int lat_only = g_tptp_ueq_lane != NULL && strcmp(g_tptp_ueq_lane, "lattice") == 0;
     int lattice = (g_tptp_ueq_lane == NULL || lat_only) && fmb_lat_signature(clauses, count, lat_op);
     double lat_cap = lat_only ? wall : fmin(0.25, 0.008 * wall);
-    if (lattice && g_tptp_slices == NULL) {
+    int launch = g_tptp_dispatch.start != NULL;
+    if (lattice && (g_tptp_slices == NULL || launch)) {
       double start = cli_wall_now();
       int ok = fmb_lattice(clauses, count, pre, lat_op, &lat, fmin(deadline, start + lat_cap));
       if (lat_only || !g_tptp_load.unit_input) {
@@ -2456,6 +2506,12 @@ static const char *tptp_solve(const char *text, double deadline, TptpSolveOption
     // Five strategies share one slot. Classify the original input
     // before any strategy can reload it with different preprocessing.
     const int large_sine = count > 600 && g_tptp_load.unit_input;
+    UeqGuess guess = g_tptp_ueq_lane == NULL ? tptp_ueq_guess(clauses, goals, count) : UEQ_GUESS_NONE;
+    size_t n_follow = sizeof TPTP_UEQ_FOLLOW / sizeof TPTP_UEQ_FOLLOW[0];
+    // Move the final search forward only when it gets a full slot.
+    if (guess == UEQ_GUESS_BEFORE || guess == UEQ_GUESS_AFTER) {
+      n_follow = UEQ_39;
+    }
     const int enabled[] = {
       [UEQ_MAIN] = 1, [UEQ_PROBE] = 1, [UEQ_FMB] = 1, [UEQ_GUARD] = has_guard,
       [UEQ_SINE] = large_sine, [UEQ_LARGE_PROBE] = large_sine, [UEQ_REGULAR_PROBE] = !large_sine,
@@ -2469,7 +2525,11 @@ static const char *tptp_solve(const char *text, double deadline, TptpSolveOption
       double             frac;
       int                kind;
     } UeqStep;
-    static const UeqStep UEQ_STEPS[] = {
+    double lpo = has_guard && !large_sine ? 0.075 : guess == UEQ_GUESS_LPO ? 0.040 : 0.012;
+    // Keep the same planning horizon on both sides of entry 28.
+    double before = guess == UEQ_GUESS_BEFORE ? 0.350 : 0.0;
+    double after  = guess == UEQ_GUESS_AFTER  ? 0.350 : 0.0;
+    const UeqStep UEQ_STEPS[] = {
       {NULL,                    &TPTP_UEQ_V25_00,           0.020, UEQ_SINE},
       {NULL,                    &TPTP_UEQ_V25_33,           0.020, UEQ_SINE},
       {NULL,                    &TPTP_UEQ_V25_18,           0.020, UEQ_SINE},
@@ -2493,8 +2553,8 @@ static const char *tptp_solve(const char *text, double deadline, TptpSolveOption
       {NULL,                    &TPTP_UEQ_V25_36,           0.010, UEQ_MAIN},
       {NULL,                    &TPTP_UEQ_V25_45,           0.020, UEQ_MAIN},
       {NULL,                    &TPTP_UEQ_V25_16,           0.020, UEQ_MAIN},
-      {NULL,                    &TPTP_UEQ_V25_30,           0.012, UEQ_MAIN},
       {NULL,                    NULL,                       0.040, UEQ_FMB},
+      {NULL,                    &TPTP_UEQ_V25_30,           lpo,   UEQ_MAIN},
       {NULL,                    &guarded,                   0.075, UEQ_GUARD},
       {NULL,                    &TPTP_UEQ_V25_40,           0.016, UEQ_SINGLE},
       {NULL,                    &TPTP_UEQ_V25_41,           0.040, UEQ_ABSORB},
@@ -2503,7 +2563,9 @@ static const char *tptp_solve(const char *text, double deadline, TptpSolveOption
       {NULL,                    &TPTP_UEQ_V25_43,           0.040, UEQ_SMALL},
       {&TPTP_UEQ_EQUALS,        NULL,                       0.004, UEQ_MAIN},
       {&TPTP_UEQ_NARROWQ,       NULL,                       0.015, UEQ_MAIN},
+      {NULL,                    &TPTP_UEQ_FOLLOW[UEQ_39],   before, UEQ_PROBE},
       {NULL,                    &TPTP_UEQ_V25_28,           0.350, UEQ_MAIN},
+      {NULL,                    &TPTP_UEQ_FOLLOW[UEQ_39],   after, UEQ_PROBE},
       {&TPTP_UEQ_ENCOMPASS,     NULL,                       0.145, UEQ_MAIN},
       {&TPTP_UEQ_OTTER_LPO,     NULL,                       0.003, UEQ_MAIN},
       {&TPTP_UEQ_UNFOLD_TGT_BD, NULL,                       0.002, UEQ_MAIN},
@@ -2514,36 +2576,9 @@ static const char *tptp_solve(const char *text, double deadline, TptpSolveOption
       {&TPTP_UEQ_TWEE_RAW,      NULL,                       0.150, UEQ_MAIN},
     };
     size_t n_ueq = sizeof UEQ_STEPS / sizeof UEQ_STEPS[0];
-    if (g_tptp_slices != NULL) {
-      for (size_t i = 0; i < sizeof TPTP_UEQ_CHAMPIONS / sizeof TPTP_UEQ_CHAMPIONS[0]; i++) {
-        tptp_slice_add(TPTP_UEQ_CHAMPIONS[i].name, 0.0);
-      }
-      if (lattice) {
-        tptp_slice_add("lattice", lat_cap);
-      }
-      for (size_t i = 0; i < n_ueq; i++) {
-        const UeqStep *step = &UEQ_STEPS[i];
-        if (!enabled[step->kind]) {
-          continue;
-        }
-        tptp_slice_add(step->kind == UEQ_FMB ? "fmb" : step->cfg != NULL ? step->cfg->name : step->lane->name,
-                       step->frac * wall);
-      }
-      size_t n_follow = sizeof TPTP_UEQ_FOLLOW / sizeof TPTP_UEQ_FOLLOW[0];
-      double total = 0.0;
-      for (size_t i = 0; i < n_follow; i++) {
-        total += TPTP_UEQ_FOLLOW[i].share > 0.0 ? TPTP_UEQ_FOLLOW[i].share : 1.0;
-      }
-      for (size_t i = 0; i < n_follow; i++) {
-        double sh = TPTP_UEQ_FOLLOW[i].share > 0.0 ? TPTP_UEQ_FOLLOW[i].share : 1.0;
-        tptp_slice_add(TPTP_UEQ_FOLLOW[i].name, TPTP_UEQ_FOLLOW_FRAC * wall * sh / total);
-      }
-      embedded_free(pre);
-      return "Slices";
-    }
     // Start the same uniform climb that the later model slot continues.
     // Avoid a separate process or a repeated probe in named lane runs.
-    if (g_tptp_ueq_lane == NULL && count <= 600) {
+    if (g_tptp_ueq_lane == NULL && count <= 600 && (g_tptp_slices == NULL || launch)) {
       double end = cli_wall_now() + fmin(0.020, 0.001 * wall);
       if (tptp_run_fmb_slice_ex(clauses, count, pre, 0, end, deadline, heap_base,
                                 1, (FmbOptions){.start_n = 1u, .probe = 1u})) {
@@ -2553,17 +2588,72 @@ static const char *tptp_solve(const char *text, double deadline, TptpSolveOption
         return g_cli_fof_conjecture ? "CounterSatisfiable" : "Satisfiable";
       }
     }
+    // A worker inherits the prepared input and any paused model search.
+    // The parent owns the returned answer and frees its copy of the input.
+    int parallel = 0;
+    if (g_tptp_slices != NULL) {
+      for (size_t i = 0; i < sizeof TPTP_UEQ_CHAMPIONS / sizeof TPTP_UEQ_CHAMPIONS[0]; i++) {
+        tptp_slice_add(TPTP_UEQ_CHAMPIONS[i].name, 0.0, &TPTP_UEQ_CHAMPIONS[i], NULL);
+      }
+      if (lattice && !launch) {
+        tptp_slice_add("lattice", lat_cap, NULL, NULL);
+      }
+      for (size_t i = 0; i < n_ueq; i++) {
+        const UeqStep *step = &UEQ_STEPS[i];
+        if (!enabled[step->kind] || step->frac == 0.0) {
+          continue;
+        }
+        double sec = step->frac * wall;
+        if (launch && step->kind == UEQ_FMB && count <= 600) {
+          // A different worker could claim a later resume. Give the
+          // model builder both parts of its budget together.
+          sec = fmin(sec, 3.0) + fmin(14.0, 0.04 * wall);
+        }
+        tptp_slice_add(step->kind == UEQ_FMB ? "fmb" : step->cfg != NULL ? step->cfg->name : step->lane->name,
+                       sec, step->cfg, step->lane);
+      }
+      double total = 0.0;
+      for (size_t i = 0; i < n_follow; i++) {
+        total += TPTP_UEQ_FOLLOW[i].share > 0.0 ? TPTP_UEQ_FOLLOW[i].share : 1.0;
+      }
+      for (size_t i = 0; i < n_follow; i++) {
+        double sh = TPTP_UEQ_FOLLOW[i].share > 0.0 ? TPTP_UEQ_FOLLOW[i].share : 1.0;
+        tptp_slice_add(TPTP_UEQ_FOLLOW[i].name, TPTP_UEQ_FOLLOW_FRAC * wall * sh / total,
+                       &TPTP_UEQ_FOLLOW[i], NULL);
+      }
+      int role = launch ? g_tptp_dispatch.start(g_tptp_dispatch.arg) : 0;
+      if (role == 0) {
+        fmb_lat_release(&lat);
+        embedded_free(pre);
+        return "Slices";
+      }
+      parallel = role > 0;
+    }
     VppSineCache premises = {0};
-    for (size_t i = 0; i < n_ueq; i++) {
+    int late = 0;
+    for (size_t i = 0; parallel || i < n_ueq; i++) {
       double now = cli_wall_now();
       if (now >= deadline || embedded_abort_requested()) {
         break;
       }
-      const UeqStep *step = &UEQ_STEPS[i];
-      if (!enabled[step->kind] && g_tptp_ueq_lane == NULL) {
-        continue;
+      UeqStep picked;
+      const UeqStep *step;
+      double cap;
+      if (parallel) {
+        const TptpSlice *slice = g_tptp_dispatch.take(g_tptp_dispatch.arg, &cap);
+        if (slice == NULL) {
+          break;
+        }
+        picked = (UeqStep){slice->lane, slice->cfg, 0.0, slice->lane || slice->cfg ? UEQ_MAIN : UEQ_FMB};
+        step = &picked;
+      } else {
+        step = &UEQ_STEPS[i];
+        if (step->frac == 0.0 || (!enabled[step->kind] && g_tptp_ueq_lane == NULL)) {
+          continue;
+        }
+        cap = g_tptp_ueq_lane != NULL ? wall : step->frac * wall;
       }
-      const char *step_name = step->kind == UEQ_FMB       ? "fmb"
+      const char *step_name = step->kind == UEQ_FMB ? "fmb"
                               : step->cfg != NULL ? step->cfg->name
                                                   : step->lane->name;
       // --ueq-lane runs one step alone, or one configuration of TPTP_UEQ_FOLLOW
@@ -2573,10 +2663,11 @@ static const char *tptp_solve(const char *text, double deadline, TptpSolveOption
            step->kind == UEQ_REGULAR_PROBE || strcmp(g_tptp_ueq_lane, step_name) != 0)) {
         continue;
       }
-      double cap = g_tptp_ueq_lane != NULL ? wall : step->frac * wall;
       if (step->kind == UEQ_FMB) {
         g_tptp_load.model_attempted = 1u;
-        cap = fmin(cap, 3.0);
+        if (!parallel || count > 600) {
+          cap = fmin(cap, 3.0);
+        }
         // Keep the original end of this slot. A paused order search
         // spends only the time already set aside for model building.
         if (lat.sat != NULL) {
@@ -2608,7 +2699,8 @@ static const char *tptp_solve(const char *text, double deadline, TptpSolveOption
       }
       // Leave the finite-model builder its second turn when every
       // earlier search used its entire allowance.
-      if (step->lane == &TPTP_UEQ_TWEE_RAW && g_tptp_ueq_lane == NULL &&
+      late |= step->cfg == &TPTP_UEQ_V25_28;
+      if (!parallel && late && g_tptp_ueq_lane == NULL &&
           (g_fmb.resumable || g_fmb_wall_stopped) && count <= 600) {
         cap = fmin(cap, deadline - now - fmin(14.0, 0.04 * wall));
         if (cap <= 0.0) {
@@ -2642,6 +2734,10 @@ static const char *tptp_solve(const char *text, double deadline, TptpSolveOption
     }
     vpp_sine_cache_free(&premises);
     fmb_lat_release(&lat);
+    if (parallel) {
+      embedded_free(pre);
+      return "Timeout";
+    }
     if (g_tptp_ueq_lane != NULL) {
       g_fmb.resumable = 0;
       g_fmb_wall_stopped = 0;
@@ -2688,8 +2784,7 @@ static const char *tptp_solve(const char *text, double deadline, TptpSolveOption
       }
       return r != 0 ? tptp_status_from_r(r) : cli_wall_now() >= deadline ? "Timeout" : "GaveUp";
     }
-    r = tptp_run_cfg_list(clauses, goals, count, TPTP_UEQ_FOLLOW,
-                          sizeof TPTP_UEQ_FOLLOW / sizeof TPTP_UEQ_FOLLOW[0],
+    r = tptp_run_cfg_list(clauses, goals, count, TPTP_UEQ_FOLLOW, n_follow,
                           TPTP_UEQ_FOLLOW_FRAC * wall, deadline, options, heap_base);
     if (r != 0) {
       return tptp_status_from_r(r);

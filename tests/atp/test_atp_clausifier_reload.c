@@ -63,6 +63,85 @@ static int test_lane_generator(void) {
   return ok ? 0 : 1;
 }
 
+static int test_ueq_slots(void) {
+  const char *axioms =
+      "cnf(u,axiom,i(i(X))=X).\n"
+      "cnf(f,axiom,f(X,e)=X).\n";
+  const char *facts =
+      "cnf(a,axiom,f(a,a)=e).\n"
+      "cnf(b,axiom,e=f(b,b)).\n";
+  const char *goal = "cnf(g,negated_conjecture,f(a,b)!=f(b,a)).\n";
+  const struct {
+    const char *first;
+    const char *last;
+    int         retry;
+    double      lpo;
+  } cases[] = {
+    {axioms, facts, 2, 0.24},
+    {axioms, "cnf(a,axiom,f(X,X)=i(X)).\ncnf(b,axiom,h(X)=e).\n", 1, 0.24},
+    {axioms, "cnf(a,axiom,f(a,a)=e).\ncnf(b,axiom,i(b)=b).\n", 0, 0.80},
+    {"cnf(u,axiom,f(i(X),X)=X).\ncnf(f,axiom,f(X,e)=X).\n",
+     "cnf(a,axiom,h(X,X)=e).\ncnf(b,axiom,h(f(X,X),X)=X).\n", 1, 0.24},
+    {"cnf(u,axiom,m(X,X)=X).\ncnf(f,axiom,f(X,e)=X).\n", facts, 0, 0.24},
+    {axioms, "cnf(u2,axiom,h(X,X,Y,Z)=Y).\n", 0, 1.50},
+    {axioms, "cnf(a,axiom,f(X,i(X))=e).\ncnf(b,axiom,f(i(X),X)=e).\n"
+             "cnf(c,axiom,i(f(X,Y))=f(i(Y),i(X))).\ncnf(d,axiom,i(e)=e).\ncnf(e,axiom,f(e,X)=X).\n", 0, 0.24},
+    {axioms, facts, 2, 0.24}
+  };
+  int ok = 1;
+  for (size_t j = 0; j < sizeof cases / sizeof cases[0]; j++) {
+    char input[1024];
+    snprintf(input, sizeof input, "%s%s%s", cases[j].first, cases[j].last, goal);
+    TptpSlice list[128];
+    g_tptp_slices = list;
+    g_tptp_slices_max = 128;
+    g_tptp_nslices = 0;
+    size_t len = 0;
+    char *result = tptp_solve_text("slots.p", input, 20.0,
+                                   (TptpSolveOptions){.naming_threshold = -1}, &len);
+    g_tptp_slices = NULL;
+    int n = g_tptp_nslices;
+    g_tptp_slices_max = g_tptp_nslices = 0;
+    ok &= check(result != NULL && !strcmp(result, "Slices\n"), "list unit search slots");
+    free(result);
+    int fmb = -1, lpo = -1, main = -1, retry = -1, seen = 0;
+    for (int i = 0; i < n; i++) {
+      if (!strcmp(list[i].name, "fmb")) {
+        fmb = i;
+      } else if (!strcmp(list[i].name, "ueq-v25-30")) {
+        lpo = i;
+        const FofPpCfg *cfg = list[i].cfg;
+        ok &= check(cfg && cfg->lrs_joint == 2 && cfg->lrs_admission &&
+                    !cfg->lrs_weight_only && !cfg->lrs_retroactive &&
+                    cfg->lftc_explicit && cfg->lftc == 5,
+                    "estimate both age and weight on admission in entry 30");
+      } else if (!strcmp(list[i].name, "ueq-v25-28")) {
+        main = i;
+      } else if (!strcmp(list[i].name, "ueq-v25-39")) {
+        if (++seen == 1) {
+          ok &= check(list[i].sec > 0.35 && list[i].sec <= 0.36, "keep first goal guessing probe");
+        } else if (seen == 2) {
+          retry = i;
+        }
+      }
+    }
+    ok &= check(fmb >= 0 && lpo > fmb && main > lpo && retry > lpo &&
+                fabs(list[lpo].sec - cases[j].lpo) < 0.01,
+                "reserve the model search and extend LPO on conditional inputs");
+    int kind = retry < 0 ? -1 : retry < main ? 2 : retry == main + 1 ? 1 : 0;
+    if (!check(kind == cases[j].retry && seen == 2,
+               "place goal guessing from the original unit formulas")) {
+      fprintf(stderr, "fixture %zu got %d from %d slices, expected %d\n", j, kind, seen, cases[j].retry);
+      ok = 0;
+    }
+    if (kind > 0) {
+      ok &= check(fabs(list[retry].sec - 7.0) < 0.01,
+                  "goal guessing retry length");
+    }
+  }
+  return ok ? 0 : 1;
+}
+
 static int test_portfolio_text(void) {
   const char *input = "cnf(ax,axiom,f(X) = X).\ncnf(goal,negated_conjecture,f(a) != a).\n";
   TContext *ctx = CURRENT_CTX;
@@ -473,7 +552,8 @@ static int test_theory_axioms(const char *input, int mode, int print_proof) {
 
 int main(int argc, char **argv) {
   thvm_init();
-  if (test_lane_generator() != 0 || test_portfolio_text() != 0 || test_fresh_reload() != 0) {
+  if (test_lane_generator() != 0 || test_portfolio_text() != 0 ||
+      test_ueq_slots() != 0 || test_fresh_reload() != 0) {
     return 1;
   }
   if (test_clausifier() != 0 || test_erd_reload() != 0 || test_updr_reload() != 0) {

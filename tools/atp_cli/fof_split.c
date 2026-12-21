@@ -2016,6 +2016,7 @@ static struct {
   u8       *clauses;
   u8        mode;
   u8        limit;
+  u8        unary;
 } g_fof_gtg_cache;
 
 static void fof_sine_cache_invalidate(void) {
@@ -6134,6 +6135,7 @@ typedef struct {
   u32  limit;   // guess_the_goal_limit
   u8   count;   // 1: count each symbol's formulas; 0: look for a symbol of at most limit formulas
   u8   found;
+  u8   unary;
 } FofGtgScan;
 
 // The function symbols of t, an atom's argument (Vampire's TermFunIterator
@@ -6145,6 +6147,7 @@ static int fof_gtg_term(Term t, FofGtgScan *g, u32 depth) {
   if (depth > 512) {
     return 0;
   }
+  g->unary |= term_ctr_n(t) == 1u;
   int ix = pc_ix_of(term_ext(t));
   if (ix >= 0 && g->seen[ix] != g->stamp) {
     g->seen[ix] = g->stamp;
@@ -6185,7 +6188,10 @@ static int fof_gtg_formula(Term f, FofGtgScan *g, u32 depth) {
 
 // Per formula record, 1 when goal guessing in mode with the given symbol
 // limit marks it a goal; NULL when a record cannot be read.
-static u8 *fof_gtg_marks(u8 mode, u32 gtgl) {
+static u8 *fof_gtg_marks(u8 mode, u32 gtgl, u8 *unary) {
+  if (unary != NULL) {
+    *unary = 0u;
+  }
   u32 count = (u32)g_oe_nform;
   u8 *mark = (u8 *)calloc((size_t)count + 1u, 1u);
   if (mark == NULL) {
@@ -6206,7 +6212,7 @@ static u8 *fof_gtg_marks(u8 mode, u32 gtgl) {
     return mark;
   }
   u32 ns = (u32)pc_nsyms + 1u;
-  FofGtgScan g = {calloc(ns, sizeof(u32)), calloc(ns, sizeof(u32)), 0u, gtgl, 1u, 0u};
+  FofGtgScan g = {calloc(ns, sizeof(u32)), calloc(ns, sizeof(u32)), 0u, gtgl, 1u, 0u, 0u};
   int ok = g.seen != NULL && g.uses != NULL;
   for (u8 pass = 0u; ok && pass < 2u; pass++) {
     g.count = (u8)(pass == 0u);
@@ -6225,6 +6231,9 @@ static u8 *fof_gtg_marks(u8 mode, u32 gtgl) {
     free(mark);
     return NULL;
   }
+  if (unary != NULL) {
+    *unary = g.unary;
+  }
   return mark;
 }
 
@@ -6234,7 +6243,7 @@ static int fof_guess_goals(u8 *seeds, u32 count, const u8 *guessed, u8 legacy_mo
     if (legacy_mode == FOF_GTG_OFF) {
       return 1;
     }
-    legacy = fof_gtg_marks(legacy_mode, 1u);
+    legacy = fof_gtg_marks(legacy_mode, 1u, NULL);
     if (legacy == NULL) {
       return 0;
     }
@@ -6257,7 +6266,7 @@ static int fof_gtg_prepare(const u8 *ccnj, int ncl, u8 mode, u8 limit) {
   if (g_fof_gtg_cache.clauses != NULL) {
     fof_sine_cache_invalidate();
   }
-  u8 *guessed = fof_gtg_marks(mode, limit);
+  u8 *guessed = fof_gtg_marks(mode, limit, &g_fof_gtg_cache.unary);
   u8 *goals = malloc((size_t)ncl);
   if (guessed == NULL || goals == NULL) {
     free(guessed);

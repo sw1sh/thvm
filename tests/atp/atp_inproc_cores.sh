@@ -25,6 +25,7 @@ grep -q '^% SZS output start Proof ' "$stage/four.out"
 [ "$(grep -c '^% SZS status ' "$stage/four.out")" -eq 1 ]
 grep -Eq '^cores slice ueq-champ-[a-z]+ +0\.[0-9]+ limit ' "$stage/four.trace"
 grep -Eq '^cores slice [a-z0-9-]+ +[0-9.]+ exit 0$' "$stage/four.trace"
+test "$(grep -c '^tptp load [0-9]' "$stage/four.trace")" = 1
 
 timeout 30 "$solver" --cores=4 --share --wall=15 --proof "$data/ueq/COL006-5.p" > "$stage/share.out" 2> "$stage/share.trace"
 grep -q '^% SZS status Unsatisfiable ' "$stage/share.out"

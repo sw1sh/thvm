@@ -338,15 +338,18 @@ given knob set reproduces a bench run exactly.
 
 ## 3. The portfolio: concurrent slices
 
-`FindProof --schedule` runs a **portfolio** of strategy slices concurrently
-(the `SCHEDULE[]` table in `tools/atp_cli/main.c`, 49 slices). Each slice
-is a full `FindProof` invocation with a distinct flag set, forked into its
-own process group, each given the full wall clock; the **first slice to print `SZS status Unsatisfiable` wins** and the rest are
-killed. Concurrency width is `THVM_ATP_SCHED_MAX_PAR` (default 5; the
-StarExec run script pins it to the node's core count so the whole portfolio
-races in one wave -- under a hard wall, later waves never run). Exit-fast
-slices (the `=2` gates below) free their pool slot immediately on
-inapplicable problems, backfilling the rest.
+For unit equality in clausal normal form, `FindProof --schedule` uses the
+[C portfolio](README.md#parallel-unit-equality). Its worker count comes
+from `--cores=N` or `THVM_ATP_SCHED_MAX_PAR` (default 5). A single worker
+runs directly in the parent. The StarExec run script sets the environment
+variable to the node's core count.
+
+For the other divisions and the diagnostic modes listed below, the general
+schedule uses the `SCHEDULE[]` table in `tools/atp_cli/main.c`. Each
+concurrent slice runs a full FindProof invocation with its own flags
+and process group. Each gets the remaining wall budget. Slices with
+inapplicable input exit early and release their slot. The first decision
+wins and the parent stops the remaining groups.
 
 The main slices, and what each is for (`FindProof --list-lanes=flags` prints
 every slice with its flags):
