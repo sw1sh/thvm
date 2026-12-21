@@ -1061,7 +1061,8 @@ static int pc_entails_eq(Term *parents, int np, Term concl, int do_session) {
 // quantifier-free ground formula (a conversion record's) by Tseitin
 // names.
 #define PC_PROP_LITS    524288
-#define PC_PROP_VARS    32768
+#define PC_PROP_VARS    131072
+#define PC_PROP_BUCKETS 32768
 #define PC_PROP_CLAUSES 131072
 typedef struct {
   int  lits[PC_PROP_LITS];
@@ -1069,6 +1070,7 @@ typedef struct {
   u32  lab[PC_PROP_VARS];
   Term atom[PC_PROP_VARS];     // the ground atom or named formula; 0 if none
   u64  hash[PC_PROP_VARS];     // pc_prop_hash of atom
+  int  head[PC_PROP_BUCKETS], next[PC_PROP_VARS];
   int  nl, nc, nv;
   int  vtrue;                  // the literal fixed true ($true), or 0
   u8   abstracted;             // a ground atom of positive arity was read
@@ -1107,32 +1109,50 @@ static u64 pc_prop_hash(Term t) {
   return h;
 }
 
-static int pc_prop_var(PcProp *p, u32 lab) {
-  for (int v = 0; v < p->nv; v++) {
-    if (p->atom[v] == 0 && p->lab[v] == lab) {
-      return v;
-    }
-  }
+// Most proof steps have only a handful of atoms. Build the index only
+// when a ground core or a split conflict grows beyond a short scan.
+#define PC_PROP_SCAN 32
+static u32 pc_prop_bucket(u32 lab, u64 hash) {
+  return (u32)pc_prop_mix(hash ^ lab) & (PC_PROP_BUCKETS - 1u);
+}
+
+static void pc_prop_link(PcProp *p, int v) {
+  u32 bucket = pc_prop_bucket(p->lab[v], p->hash[v]);
+  p->next[v] = p->head[bucket];
+  p->head[bucket] = v;
+}
+
+static int pc_prop_name(PcProp *p, Term a, u32 lab, u64 h) {
   if (p->nv >= PC_PROP_VARS) {
     return -1;
   }
-  p->lab[p->nv]  = lab;
-  p->atom[p->nv] = 0;
-  p->hash[p->nv] = 0u;
-  return p->nv++;
+  int v = p->nv++;
+  p->lab[v]  = lab;
+  p->atom[v] = a;
+  p->hash[v] = h;
+  if (v == PC_PROP_SCAN) {
+    memset(p->head, -1, sizeof p->head);
+    for (int i = 0; i <= v; i++) {
+      pc_prop_link(p, i);
+    }
+  } else if (v > PC_PROP_SCAN) {
+    pc_prop_link(p, v);
+  }
+  return v;
 }
 
-// The variable naming the atom or formula `a` (label L, hash h), or -1;
-// an equation matches in either orientation.
-static int pc_prop_find(const PcProp *p, Term a, u32 L, u64 h) {
-  u8 eq = (L == PC_LAB_EQ && term_ctr_n(a) == 2u);
-  for (int v = 0; v < p->nv; v++) {
+// Only equations commute. A propositional name has no term.
+static int pc_prop_find(const PcProp *p, Term a, u32 lab, u64 h) {
+  int indexed = p->nv > PC_PROP_SCAN;
+  int first = indexed ? p->head[pc_prop_bucket(lab, h)] : p->nv - 1;
+  for (int v = first; v >= 0; v = indexed ? p->next[v] : v - 1) {
     Term b = p->atom[v];
-    if (b == 0 || p->hash[v] != h || p->lab[v] != L) {
+    if (p->hash[v] != h || p->lab[v] != lab || (a == 0) != (b == 0)) {
       continue;
     }
-    if (term_eq_struct(a, b) ||
-        (eq && term_eq_struct(term_ctr_at(a, 0), term_ctr_at(b, 1)) &&
+    if (!a || term_eq_struct(a, b) ||
+        (lab == PC_LAB_EQ && term_ctr_n(a) == 2u && term_ctr_n(b) == 2u &&
+         term_eq_struct(term_ctr_at(a, 0), term_ctr_at(b, 1)) &&
          term_eq_struct(term_ctr_at(a, 1), term_ctr_at(b, 0)))) {
       return v;
     }
@@ -1140,14 +1160,9 @@ static int pc_prop_find(const PcProp *p, Term a, u32 L, u64 h) {
   return -1;
 }
 
-static int pc_prop_name(PcProp *p, Term a, u32 L, u64 h) {
-  if (p->nv >= PC_PROP_VARS) {
-    return -1;
-  }
-  p->lab[p->nv]  = L;
-  p->atom[p->nv] = a;
-  p->hash[p->nv] = h;
-  return p->nv++;
+static int pc_prop_var(PcProp *p, u32 lab) {
+  int v = pc_prop_find(p, 0, lab, 0u);
+  return v < 0 ? pc_prop_name(p, 0, lab, 0u) : v;
 }
 
 static int pc_prop_atom(PcProp *p, Term a, u64 h) {
@@ -1269,13 +1284,7 @@ static int pc_prop_add(PcProp *p, const int *l, int n) {
 
 // A variable no lookup finds: the name of $true.
 static int pc_prop_fresh(PcProp *p) {
-  if (p->nv >= PC_PROP_VARS) {
-    return 0;
-  }
-  p->lab[p->nv]  = PC_NOT_FOUND;
-  p->atom[p->nv] = 0;
-  p->hash[p->nv] = 0u;
-  return ++p->nv;
+  return pc_prop_name(p, 0, PC_NOT_FOUND, 0u) + 1;
 }
 
 // The literal standing for the quantifier-free ground formula `f`, its

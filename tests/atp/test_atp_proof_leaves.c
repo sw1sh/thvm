@@ -2098,6 +2098,56 @@ static void test_detachment_demands(void) {
   }
 }
 
+static void test_ground_index(void) {
+  thvm_init();
+  const char *name = "ground propositional replay";
+  Term constants[256], blocks[161], group[256];
+  for (int j = 0; j < 256; j++) {
+    constants[j] = term_new_ctr(PC_LAB_BASE + (u32)j, NULL, 0u);
+  }
+  u32 pred = PC_LAB_BASE + 256u;
+  for (int i = 0; i < 160; i++) {
+    for (int j = 0; j < 256; j++) {
+      group[j] = term_new_ctr(pred, (Term[]){constants[i], constants[j]}, 2u);
+    }
+    for (int n = 256; n > 1; n /= 2) {
+      for (int j = 0; j < n / 2; j++) {
+        group[j] = fol_mk_and(group[2 * j], group[2 * j + 1]);
+      }
+    }
+    blocks[i] = group[0];
+  }
+  Term hit  = term_new_ctr(pred, (Term[]){constants[159], constants[255]}, 2u);
+  Term miss = term_new_ctr(pred, (Term[]){constants[255], constants[159]}, 2u);
+  blocks[160] = fol_mk_not(hit);
+  check(pc_prop_entails(blocks, 161, 0) == PC_VALID, name, "conflict on the last of 40960 distinct atoms");
+  blocks[160] = fol_mk_not(miss);
+  check(pc_prop_entails(blocks, 161, 0) == PC_UNKNOWN, name, "swapping arguments of a predicate loses the conflict");
+
+  PcProp *p = calloc(1u, sizeof *p);
+  check(p != NULL, name, "workspace allocated");
+  if (p) {
+    Term eq = term_new_ctr(PC_LAB_EQ, (Term[]){constants[1], constants[2]}, 2u);
+    Term rev = term_new_ctr(PC_LAB_EQ, (Term[]){constants[2], constants[1]}, 2u);
+    int v = pc_prop_atom(p, eq, pc_prop_hash(eq));
+    int a = pc_prop_atom(p, hit, 17u);
+    int b = pc_prop_atom(p, miss, 17u);
+    int fresh = pc_prop_fresh(p);
+    int ok = 1;
+    for (int j = 0; j < 2048; j++) {
+      ok &= pc_prop_var(p, PC_LAB_BASE + (u32)j) == j + 4;
+    }
+    for (int j = 2047; j >= 0; j--) {
+      ok &= pc_prop_var(p, PC_LAB_BASE + (u32)j) == j + 4;
+    }
+    check(ok && fresh == 4 && p->nv == 2052, name, "distinct propositional and fresh names");
+    check(v == pc_prop_atom(p, rev, pc_prop_hash(rev)), name, "both equation orientations share a variable");
+    check(a != b && pc_prop_atom(p, hit, 17u) == a && pc_prop_atom(p, miss, 17u) == b,
+          name, "equal hashes still require structural identity");
+    free(p);
+  }
+}
+
 static void test_wide_predicates(void) {
   thvm_init();
   pc_sym_reset();
@@ -2181,6 +2231,7 @@ int main(void) {
   test_order_shortcuts();
   test_order_instance();
   test_completion_fold_choice();
+  test_ground_index();
   test_wide_predicates();
   test_detachment_demands();
   printf("test_atp_proof_leaves: %d checks, %d failed\n", g_checks, g_fails);

@@ -221,9 +221,10 @@ CheckProof (`tools/proof_check.c`, [casc_strategy.md](casc_strategy.md))
 verifies each record on its own and abstains when it cannot:
 
 - the SAT refutation and any other step over 0-ary and ground atoms are
-  decided propositionally, by the same CDCL solver (twenty million
-  conflicts): unsatisfiable parents and negated conclusion make the step
-  valid, a model makes it invalid only when no ground atom was abstracted;
+  decided by the same CDCL solver with a limit of twenty million conflicts
+  and the [ground atom index](epr.md#answers-and-proofs). Inconsistency
+  of the parents and negated conclusion validates the step. A satisfying
+  assignment makes it invalid only when no ground atom was abstracted.
 - a guarded inference can strip its guards when every guard of every
   parent reappears in the conclusion. For wide unit resolution the
   checker looks for a complementary pivot that matches the entire unit

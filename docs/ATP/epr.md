@@ -85,6 +85,16 @@ A checked step cites at most `PC_MAX_PARENTS` (1024) records, so a larger
 core closes through `inference(conjunction, ...)` records of 1000 instances
 each, and `$false` cites those.
 
+The checker builds the final propositional problem from the cited
+formulas. It scans the first 32 atom names directly, then indexes them
+by symbol and structural hash. A match still requires the same term
+structure. Only an equation can exchange its two sides. This also applies
+to [AVATAR](avatar.md) conflicts and the auxiliary names introduced for
+connectives. The checker allows 131072 names, 131072 clauses and 524288
+literal occurrences per step. On overflow this route returns `Unknown`.
+A satisfying assignment to the abstraction cannot disprove a step
+containing ground atoms of positive arity.
+
 `Satisfiable` (or `CounterSatisfiable`) comes only from the full grounding,
 and only once the model is checked against the problem as parsed (the
 records of `g_oe_form`, universally closed, the conjecture negated): the
