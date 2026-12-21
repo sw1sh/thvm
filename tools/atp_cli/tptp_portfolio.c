@@ -1398,6 +1398,7 @@ static const FofPpCfg TPTP_UEQ_FOLLOW[] = {
 #include "unit_proof.c"
 #include "detachment.c"
 #include "constructor_search.c"
+#include "ground_join.c"
 #include "fixed_point.c"
 #include "equation_diagram.c"
 #include "relation_order.c"
@@ -3359,7 +3360,8 @@ static const char *tptp_solve(const char *text, double deadline, TptpSolveOption
       int (*prove)(FolClause **, int, double);
     } direct[] = {
       {"fixed-point", 0.09, 0.01, fixed_point},
-      {"horn-detachment", 1.0, 0.06, det_horn}
+      {"horn-detachment", 1.0, 0.06, det_horn},
+      {"ground-join", 0.35, 0.025, ground_join}
     };
     for (u32 j = 0u; j < sizeof direct / sizeof direct[0]; j++) {
       if (is_fof && direct[j].prove == det_horn) {

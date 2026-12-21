@@ -759,6 +759,28 @@ static int pc_deep_mode(void) {
   return deep;
 }
 
+// The caller found one disequation and otherwise unit equalities. Use
+// ground congruence closure before building a completion session.
+static int pc_ground_conflict(const Term *parents, int np) {
+  FolScc *cc = fol_scc_new();
+  if (!cc) {
+    return 0;
+  }
+  int complete = 1;
+  for (int i = 0; i < np; i++) {
+    Term f = parents[i];
+    u8 neg = term_ext(f) == PC_LAB_NOT;
+    Term atom = neg ? term_ctr_at(f, 0u) : f;
+    if (!fol_scc_add(cc, (FolLit){atom, neg}, i)) {
+      complete = 0;
+      break;
+    }
+  }
+  int ok = complete && !cc->oom && fol_scc_unsat(cc);
+  fol_scc_free(cc);
+  return ok;
+}
+
 // do_session == 0 runs only the syntactic settles (pair alpha/instance,
 // one-step rewrite): cheap, deterministic, no heap growth.  1 adds the
 // completion session.  The caller runs the syntactic pass and the
@@ -793,6 +815,9 @@ static int pc_entails_eq(Term *parents, int np, Term concl, int do_session) {
       if (pc_pair_instance(gl, gr, pl[i], pr[i])) {
         return PC_VALID;
       }
+    }
+    if (!do_session && npl && pc_ground_conflict(parents, np)) {
+      return PC_VALID;
     }
   } else if (term_tag(concl) == TAG_CTR && term_ext(concl) == PC_LAB_NOT &&
              term_ctr_n(concl) == 1) {
