@@ -22,6 +22,20 @@ builder, a fourth source, has its own page:
 A claim prints its SZS line and exits 0, so inside the schedule it wins
 like a proof does.
 
+For an untyped unit-equality file, single-core `FindProof --schedule
+--szs --proof` can also return an SZS `Saturation` block. After the
+clausal completeness checks succeed, the writer lists each live active
+clause once in TPTP clause normal form. It omits the entire block if
+splitting or equality proxies would require separate interpretation, if
+serialization fails, or if the clause text exceeds 16 MiB. A saturation
+shows the final clause set. Checking its syntax or saturating it again
+does not independently verify every inference from the input.
+
+A checked `FiniteModel` takes precedence. If saturation finishes before
+the main model search, the CLI tries the model builder within the
+remaining wall and keeps the saturation on failure. Once the main
+model search has already run, the CLI can print the saturation directly.
+
 ## 2. The clausal saturation
 
 ### The theorem
@@ -142,6 +156,29 @@ of the input simplifications.
   variable renaming. The matcher tries both sides of an equality in either
   order, so `X=Y | ~R(X,Y)` pairs with `U!=V | R(V,U)`.
 
+### Congruence subsumption
+
+The `ueq-guarded` lane checks positive unit equations at selection in the
+Discount loop. If both sides have the same outer function, each pair of
+corresponding arguments must be identical, an instance of an active
+unconditional equation, or congruent by the same test. Both sides of a
+rule must match under one substitution. The test tries either orientation.
+It skips stale clauses, the selected clause itself and split contexts.
+Depth and time limits only forgo the simplification.
+
+For example, `f(X,Y) = f(Y,X)` makes `s(s(f(a,b))) = s(s(f(b,a)))`
+redundant. In every ground instance, each rule instance relates proper
+subterms of the two outer sides. It is therefore strictly smaller in
+the multiset extension of the term ordering. Congruence gives the
+outer equation from those smaller premises. A rule matching the whole
+equation lacks that size argument, so the test only uses rules below
+the root. The broader forward ground joinability test still prevents a
+saturation claim.
+
+`tests/atp/atp_inproc_ueq_guarded.sh` exercises both an infinite model
+(an injective successor missing zero) and a contradictory extension.
+`tests/atp/test_fol.c` checks the matching and retirement conditions.
+
 ### Complementary units modulo associativity and commutativity
 
 The in-process option `THVM_TPTP_LANE=cfg:ac_cancel=1,...` can close two
@@ -175,6 +212,7 @@ proof ancestry and refusal cases.
 | no reversed polarity (`--fol-rev-pol`) or disabled binary resolution (`--fol-br=0`) | both drop required generating inferences |
 | no set of support (`--fol-sos`) | it skips inferences between axioms |
 | no LRS discard (`--fol-lrs`) | the limited-resource strategy throws clauses away |
+| unrestricted ground joinability disabled | only the proper-subterm congruence test above certifies its deletions here |
 | Vampire literal ordering disabled | Either `--fol-vq=1` or an enabled `s2pl` selects an ordering outside the completeness theorem. It puts a negative literal below its complement and ignores equation signs. The guard applies even when `s2pl` is used with `vq=0` or passive-only `vq=2`. |
 | without AVATAR: no parked clause; with AVATAR: no unknown CDCL solve, every TRUE guard has its component, every split/refutation event holds in the final model, no active clause is parked and every live active clause was given, unless the clause that simplified it under its own assumptions is in the final saturated set, directly or through the clauses that retired it as redundant (`cnf_parked_redundant`) | ensures the active saturated set covers the whole input under the final model |
 | `g_fol_loss.total == 0` | a clause or conclusion past the lane's literal or variable bound, a failed allocation, a position below `CP_MAX_DEPTH` (64) never superposed into, a rewrite above; under Vampire's generation order (`--fol-vgen`), a key the substitution trees do not take (deeper than 256) and a conclusion its walkers stop on (deeper than 512): the trees leave the partners out, and the conclusion is dropped |

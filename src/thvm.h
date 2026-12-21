@@ -3343,6 +3343,7 @@ typedef struct {
   u8          fd_mode;       // forward demodulation: 0 all (default), 1 preordered, 2 off
   u8          bd_mode;       // backward demodulation: 0 all (default), 1 preordered, 2 off
   u8          fgj_on;        // forward ground joinability redundancy check (Vampire fgj=on)
+  u8          context_subsumption;
   // Vampire passive container (cnf_set_vq / THVM_FOL_VQ): clause selection
   // as Saturation/AWPassiveClauseContainers.cpp does it -- the
   // deterministic age:weight balance, the weight queue keyed by
@@ -3492,9 +3493,9 @@ typedef struct {
   // Saturation/AWPassiveClauseContainers.cpp:280-337); the heaps' orders
   // kept here walk the same way, without sorting at every update.
   CnfLrsOrder lrs_order[2];   // 0 the weight heap (pheap), 1 the age heap (apq)
-  u32 *lrs_stamp;             // per clause: the update that last set lrs_bits
-  u8  *lrs_bits;
-  u32  lrs_marks_cap, lrs_epoch;
+  u16 *lrs_marks;             // per clause: update stamp and queue membership
+  u32  lrs_marks_cap;
+  u16  lrs_epoch;
   u8   lrs_orders_agree;      // the last full count found the same live clauses in both
   // Set of support (THVM_FOL_SOS): generating inferences require at
   // least one conjecture-descended (cgoal) parent; self-inferences a

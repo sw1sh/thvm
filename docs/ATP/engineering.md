@@ -803,7 +803,10 @@ Term-keyed hash cache `g_kbo_thash`); the ATP structural-hash memos
 key isn't cell-keyed.
 
 AtpFt cells are not relocated (slab-allocated, stable across the
-run); GC doesn't touch them.
+run). The multiple normal forms (MNF) goal search caches flat spans
+for the first 4096 nodes. A single expansion can leave later nodes in
+the interest set at the switch to normalization. For those nodes
+`mnf_member_in_span` builds the input span once from the relocated term.
 
 ## Profiling
 

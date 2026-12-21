@@ -332,6 +332,17 @@ on copies so checked, the walk asks whether a live clause is left past a
 queue's head by looking ahead from it, as Vampire's does, instead of
 counting the whole passive set at every update.
 
+Each simulated pick advances just the queue chosen by the current
+age-to-weight balance. Both orders contain the same live clauses.
+A pick through either one marks the clause for both, so a cursor can
+wait until its own turn to skip it. The two cursors advance to the first
+unselected clause at the cutoff. The successor test still counts an entry
+beyond that point even if the other queue picked it. Clause numbers
+break ties in both orders, so repeated copies of the head are adjacent.
+One 16-bit word per clause stores the update stamp and the queue marks.
+The marks clear on stamp wrap. `tests/atp/test_fol.c` checks each
+horizon against a direct scan and repeats updates through a wrap.
+
 Mode 2 tests new conclusions after normalization. With
 `lrs_retroactive=1` a tightening limit also retires eligible passive
 clauses. Ordinary selection never discards an old clause in this mode.

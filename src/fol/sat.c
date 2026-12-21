@@ -597,8 +597,7 @@ fn void cnf_free(CnfState *s) {
   free(s->ctouched);
   cnf_lrs_order_free(&s->lrs_order[0]);
   cnf_lrs_order_free(&s->lrs_order[1]);
-  free(s->lrs_stamp);
-  free(s->lrs_bits);
+  free(s->lrs_marks);
   free(s);
 }
 
@@ -3898,8 +3897,7 @@ enum {
   CNF_LRS_WEIGHT_ENTRY = 1u,
   CNF_LRS_AGE_ENTRY = 2u,
   CNF_LRS_PICKED = 4u,
-  CNF_LRS_WEIGHT_SEEN = 8u,
-  CNF_LRS_AGE_SEEN = 16u,
+  CNF_LRS_EPOCH_STEP = 8u,
   CNF_LRS_SCRATCH_BYTES = 8u * 1024u * 1024u
 };
 
@@ -4013,40 +4011,25 @@ static u8 cnf_lrs_order_sync(const CnfState *s, CnfLrsOrder *o, const u32 *heap,
   return 1u;
 }
 
-// Fresh per-clause marks for one limit update.
+// The low three bits are local to an update. Reuse the rest of the same
+// word as its stamp, clearing the marks only when that stamp wraps.
 static u8 cnf_lrs_marks_begin(CnfState *s) {
   if (s->lrs_marks_cap < s->n) {
     u32 cap = s->n + s->n / 2u + 64u;
-    u32 *stamp = (u32 *)realloc(s->lrs_stamp, (size_t)cap * sizeof(u32));
-    if (stamp == NULL) {
+    u16 *marks = (u16 *)realloc(s->lrs_marks, (size_t)cap * sizeof(u16));
+    if (marks == NULL) {
       return 0u;
     }
-    s->lrs_stamp = stamp;
-    u8 *bits = (u8 *)realloc(s->lrs_bits, cap);
-    if (bits == NULL) {
-      return 0u;
-    }
-    s->lrs_bits = bits;
-    memset(stamp + s->lrs_marks_cap, 0, (size_t)(cap - s->lrs_marks_cap) * sizeof(u32));
+    s->lrs_marks = marks;
+    memset(marks + s->lrs_marks_cap, 0, (size_t)(cap - s->lrs_marks_cap) * sizeof(u16));
     s->lrs_marks_cap = cap;
   }
-  if (++s->lrs_epoch == 0u) {
-    memset(s->lrs_stamp, 0, (size_t)s->lrs_marks_cap * sizeof(u32));
-    s->lrs_epoch = 1u;
+  s->lrs_epoch = (u16)(s->lrs_epoch + CNF_LRS_EPOCH_STEP);
+  if (s->lrs_epoch == 0u) {
+    memset(s->lrs_marks, 0, (size_t)s->lrs_marks_cap * sizeof(u16));
+    s->lrs_epoch = CNF_LRS_EPOCH_STEP;
   }
   return 1u;
-}
-
-static u8 cnf_lrs_bits(const CnfState *s, u32 id) {
-  return s->lrs_stamp[id] == s->lrs_epoch ? s->lrs_bits[id] : 0u;
-}
-
-static void cnf_lrs_set(CnfState *s, u32 id, u8 bit) {
-  if (s->lrs_stamp[id] != s->lrs_epoch) {
-    s->lrs_stamp[id] = s->lrs_epoch;
-    s->lrs_bits[id] = 0u;
-  }
-  s->lrs_bits[id] |= bit;
 }
 
 static u8 cnf_lrs_live(const CnfState *s, u32 id) {
@@ -4065,68 +4048,54 @@ static u32 cnf_lrs_order_mark(CnfState *s, const CnfLrsOrder *o, u8 entry, u8 ne
     if (id >= s->n) {
       return ~0u;
     }
-    if (!cnf_lrs_live(s, id) || (cnf_lrs_bits(s, id) & entry)) {
+    u16 bits = s->lrs_marks[id] ^ s->lrs_epoch;
+    if (bits >= CNF_LRS_EPOCH_STEP) {
+      bits = 0u;
+    }
+    if (!cnf_lrs_live(s, id) || (bits & entry)) {
       continue;
     }
-    if (need != 0u && !(cnf_lrs_bits(s, id) & need)) {
+    if (need != 0u && !(bits & need)) {
       return ~0u;
     }
-    cnf_lrs_set(s, id, entry);
+    s->lrs_marks[id] = s->lrs_epoch | bits | entry;
     live++;
   }
   return live;
 }
 
-// One queue in the simulation: the position of its first entry not yet
-// selected, and how many of its live clauses are not behind that position
-// (CNF_LRS_UNCOUNTED when the update did not count them).
 typedef struct {
   const CnfLrsOrder *o;
   u32 i;
-  u32 left;
-  u8  seen;
 } CnfLrsWalk;
 
-#define CNF_LRS_UNCOUNTED (~0u - 1u)
-
-// AWPassiveClauseContainer::simulationHasNext (:302-337): steps past the
-// clauses the simulation selected, and the dead and repeated entries the
-// heap still holds.
-static u8 cnf_lrs_walk_head(CnfState *s, CnfLrsWalk *w) {
-  for (u32 k = 0u; w->i < w->o->n; k++) {
+// AWPassiveClauseContainer::simulationHasNext (:302-337). A single mark
+// handles both repeated entries and selections through the other queue.
+fn u32 cnf_lrs_walk_head(const CnfState *s, CnfLrsWalk *w, u16 picked) {
+  for (u32 k = 0u; w->i < w->o->n; k++, w->i++) {
     if ((k & 0x7Fu) == 0x7Fu && cnf_lrs_joint_late()) {
-      return 0u;
+      break;
     }
     u32 id = w->o->ids[w->i];
-    u8 bits = cnf_lrs_bits(s, id);
-    if (!cnf_lrs_live(s, id) || (bits & w->seen)) {
-      w->i++;
-      continue;
+    if (s->lrs_marks[id] != picked && cnf_lrs_live(s, id)) {
+      return id;
     }
-    if (bits & CNF_LRS_PICKED) {
-      cnf_lrs_set(s, id, w->seen);
-      if (w->left != CNF_LRS_UNCOUNTED) {
-        w->left--;
-      }
-      w->i++;
-      continue;
-    }
-    return 1u;
   }
-  return 0u;
+  return ~0u;
 }
 
-// Whether a live clause other than the head is not behind the walk's head:
-// left > 1, or when the update did not count, the next such entry ahead.
-static u8 cnf_lrs_walk_more(CnfState *s, const CnfLrsWalk *w) {
-  if (w->left != CNF_LRS_UNCOUNTED) {
-    return w->left > 1u;
-  }
+// The buffered first unseen record needs a raw successor to set a limit.
+// Both orders break ties by clause number, so duplicates are contiguous.
+// A later entry picked through the other queue still counts here.
+static u8 cnf_lrs_walk_more(const CnfState *s, const CnfLrsWalk *w) {
   u32 head = w->o->ids[w->i];
   for (u32 j = w->i + 1u; j < w->o->n; j++) {
     u32 id = w->o->ids[j];
-    if (id != head && cnf_lrs_live(s, id) && !(cnf_lrs_bits(s, id) & w->seen)) {
+    if (id != head && cnf_lrs_live(s, id)) {
       return 1u;
+    }
+    if ((j & 0x7Fu) == 0x7Fu && cnf_lrs_joint_late()) {
+      break;
     }
   }
   return 0u;
@@ -4159,13 +4128,12 @@ static CnfLrsLimits cnf_lrs_joint_limits(CnfState *s, u32 remaining_picks) {
   // clauses once a count has found them so; only an order sorted afresh
   // from its heap needs the count again. Vampire walks its queues from the
   // front without one (AWPassiveClauseContainer::simulationInit, :280-292).
-  u32 n_age = CNF_LRS_UNCOUNTED, n_weight = CNF_LRS_UNCOUNTED;
   if (r0 == 2u || r1 == 2u || !s->lrs_orders_agree) {
     s->lrs_orders_agree = 0u;
-    n_age = cnf_lrs_order_mark(s, &s->lrs_order[1], CNF_LRS_AGE_ENTRY, 0u);
-    n_weight = n_age == ~0u ? ~0u
-                            : cnf_lrs_order_mark(s, &s->lrs_order[0], CNF_LRS_WEIGHT_ENTRY,
-                                                 CNF_LRS_AGE_ENTRY);
+    u32 n_age = cnf_lrs_order_mark(s, &s->lrs_order[1], CNF_LRS_AGE_ENTRY, 0u);
+    u32 n_weight = n_age == ~0u ? ~0u
+                                : cnf_lrs_order_mark(s, &s->lrs_order[0], CNF_LRS_WEIGHT_ENTRY,
+                                                     CNF_LRS_AGE_ENTRY);
     if (n_weight == ~0u || n_weight != n_age) {
       return limits;
     }
@@ -4175,34 +4143,40 @@ static CnfLrsLimits cnf_lrs_joint_limits(CnfState *s, u32 remaining_picks) {
     }
   }
 
-  CnfLrsWalk age = {&s->lrs_order[1], s->lrs_order[1].head, n_age, CNF_LRS_AGE_SEEN};
-  CnfLrsWalk weight = {&s->lrs_order[0], s->lrs_order[0].head, n_weight, CNF_LRS_WEIGHT_SEEN};
+  // Both orders hold the same live set. Advance a cursor only when its
+  // turn arrives, then bring both to the cutoff for the limit checks.
+  CnfLrsWalk walk[2] = {{&s->lrs_order[0], s->lrs_order[0].head},
+                        {&s->lrs_order[1], s->lrs_order[1].head}};
+  u16 picked = s->lrs_epoch | CNF_LRS_PICKED;
   i32 balance = s->vq_balance;
-  for (u32 n = 0u; n <= remaining_picks; n++) {
-    if (((n & 0x7Fu) == 0u && cnf_lrs_joint_late()) ||
-        !cnf_lrs_walk_head(s, &age) || !cnf_lrs_walk_head(s, &weight)) {
+  for (u32 n = 0u; n < remaining_picks; n++) {
+    if ((n & 0x7Fu) == 0x7Fu && cnf_lrs_joint_late()) {
       return limits;
     }
-    if (n == remaining_picks) {
-      // The buffered first unseen record needs a raw successor to set a limit.
-      // AWPassiveClauseContainers.cpp:411-419 still simulates both orders.
-      if (s->lrs_weight_only) {
-        limits.age = 0u;
-        limits.age_weight = 0u;
-      } else if (cnf_lrs_walk_more(s, &age)) {
-        u32 id = age.o->ids[age.i];
-        limits.age = s->cage[id];
-        limits.age_weight = s->cpri[id];
-      }
-      if (cnf_lrs_walk_more(s, &weight)) {
-        limits.weight = s->cpri[weight.o->ids[weight.i]];
-      }
-      limits.picked = n;
-      break;
+    CnfLrsWalk *chosen = &walk[cnf_vq_age_turn(s, &balance)];
+    u32 id = cnf_lrs_walk_head(s, chosen, picked);
+    if (id == ~0u) {
+      return limits;
     }
-    CnfLrsWalk *chosen = cnf_vq_age_turn(s, &balance) ? &age : &weight;
-    cnf_lrs_set(s, chosen->o->ids[chosen->i], CNF_LRS_PICKED);
+    s->lrs_marks[id] = picked;
+    chosen->i++;
   }
+  u32 age = cnf_lrs_walk_head(s, &walk[1], picked);
+  u32 weight = cnf_lrs_walk_head(s, &walk[0], picked);
+  if (age == ~0u || weight == ~0u) {
+    return limits;
+  }
+  if (s->lrs_weight_only) {
+    limits.age = 0u;
+    limits.age_weight = 0u;
+  } else if (cnf_lrs_walk_more(s, &walk[1])) {
+    limits.age = s->cage[age];
+    limits.age_weight = s->cpri[age];
+  }
+  if (cnf_lrs_walk_more(s, &walk[0])) {
+    limits.weight = s->cpri[weight];
+  }
+  limits.picked = remaining_picks;
   return limits;
 }
 
@@ -13173,9 +13147,10 @@ fn AtpStatus cnf_step(CnfState *s) {
       cnf_flush_deferred(s);
       return s->status;
     }
-    if (s->fgj_on && (s->vgen != NULL
-                        ? fol_fgj(s, s->clauses[given_id], given_id, s->cassume[given_id])
-                        : cnf_fgj_tautology(s, s->clauses[given_id], s->cassume[given_id]))) {
+    if ((s->context_subsumption && fol_fgj_context(s, s->clauses[given_id], given_id)) ||
+        (s->fgj_on && (s->vgen != NULL
+                         ? fol_fgj(s, s->clauses[given_id], given_id, s->cassume[given_id])
+                         : cnf_fgj_tautology(s, s->clauses[given_id], s->cassume[given_id])))) {
       cnf_retire(s, given_id);
       s->step++;
       cnf_flush_deferred(s);

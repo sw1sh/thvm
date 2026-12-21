@@ -2701,6 +2701,8 @@ typedef struct {
   u8     fd_mode;     // forward demodulation: 0 all, 1 preordered, 2 off
   u8     bd_mode;     // backward demodulation: 0 all, 1 preordered, 2 off
   u8     fgj;         // 1 forward ground joinability redundancy check
+  u8     context_subsumption;
+  u8     emit_saturation;
   u32    nwc10;       // non-goal weight coefficient x10 (0 = engine default)
   u32    fdi;         // Vampire's function definition introduction threshold, 0 off (needs vorder)
   u8     input_eq_resolution;
@@ -3257,6 +3259,49 @@ static void fof_pp_cfg_env(FofPpCfg *c) {
 // chunks), so do the axioms with the negated conjecture.
 // docs/ATP/saturation.md has the argument.
 static const char *g_fof_claim_why = "the front end has not run";
+
+// A saturated branch has a clause set to display even when it has no
+// finite model. Keep the whole block or none of it. Split branches would
+// also need the Boolean interpretation, so leave those to model search.
+static void fof_emit_saturation(const CnfState *s) {
+  if (s->n_guards != 0u || s->n_split != 0u || g_ep_lab != 0u) {
+    return;
+  }
+  char *buf = NULL;
+  size_t len = 0u;
+  FILE *out = open_memstream(&buf, &len);
+  if (out == NULL) {
+    return;
+  }
+  int ok = fprintf(out, "%% SZS output start Saturation for %s\n", g_cli_probpath) >= 0;
+  size_t bytes = 0u;
+  for (u32 j = 0u; ok && j < s->n_active; j++) {
+    u32 id = s->active[j];
+    const FolClause *c = s->clauses[id];
+    if (c == NULL || s->cstale[id]) {
+      continue;
+    }
+    if (s->cassume[id] != 0u || c->n_lits == 0u || cli_fe_late()) {
+      ok = 0;
+      break;
+    }
+    char *text = prov_clause_text(c);
+    if (text == NULL) {
+      ok = 0;
+      break;
+    }
+    int n = fprintf(out, "cnf(sat_%u, plain, (%s)).\n", id, text);
+    free(text);
+    ok = n > 0 && (bytes += (size_t)n) <= 16u * 1024u * 1024u;
+  }
+  if (ok) {
+    ok = fprintf(out, "%% SZS output end Saturation for %s\n", g_cli_probpath) >= 0;
+  }
+  if (fclose(out) != 0) {
+    ok = 0;
+  }
+  prepass_save_proof(buf, ok && bytes != 0u, 0);
+}
 
 static int fof_sat_claim(const CnfState *s, u8 whole, u32 steps,
                           double secs) {
@@ -4116,6 +4161,7 @@ static int fof_clausal_prepass_body(FolClause **cls, const u8 *ccnj, int ncl,
   }
   cnf_set_sup(s, (u8)cfg->sup);
   cnf_set_discount(s, (u8)cfg->discount);
+  s->context_subsumption = cfg->context_subsumption;
   s->otter_fd = s->discount ? 0u : cfg->otter_fd;
   s->otter_fsr = cfg->otter_fsr && !s->discount;
   long sos_mode = fof_env_long("THVM_FOL_SOS", 0);
@@ -4890,6 +4936,9 @@ static int fof_clausal_prepass_body(FolClause **cls, const u8 *ccnj, int ncl,
     }
   }
   int sat = st == ATP_QUEUE_EMPTY && fof_sat_claim(s, whole, steps, cli_wall_now() - t0);
+  if (sat && cfg->emit_saturation) {
+    fof_emit_saturation(s);
+  }
   cnf_free(s);
   free(sine.predicates);
   fol_arith_order(NULL, 0u);

@@ -7,7 +7,7 @@ static u8  *g_tptp_raw_in_main = NULL;
 static u32  g_tptp_raw_nrec    = 0u;
 static int  g_tptp_raw_has_inc = 0;
 // tptp_inproc --ueq-lane=NAME: run that one step of the pure UEQ portfolio (a completion
-// lane, fmb, or a clausal config) alone with the whole wall, to time lanes one by one.
+// lane, model search, or clausal config) alone with the whole wall, to time lanes one by one.
 static const char *g_tptp_ueq_lane = NULL;
 // A driver that runs each slice in a process of its own (tptp_inproc --cores=N) sets
 // g_tptp_slices: the pure UEQ portfolio then lists its slices, in the order it runs them and
@@ -205,6 +205,7 @@ typedef struct {
   u8  fd_mode;            // forward demodulation: 0 all, 1 preordered, 2 off
   u8  bd_mode;            // backward demodulation: 0 all, 1 preordered, 2 off
   u8  fgj;                // 1 forward ground joinability redundancy check
+  u8  emit_saturation;
   u8  thf_comp;           // 1 enable THF comprehension constants
   u8  classic_order;      // 1 use the engine's own order in this phase
   u8  tfa_axioms;         // TFA theory axioms: 0 all, 1 order only, 2 none
@@ -272,6 +273,8 @@ typedef struct {
   int           cur_nm, cur_cnf, cur_tfa_axioms;
   TptpInputPasses passes;
   u8            on;
+  u8            unit_input;
+  u8            model_attempted;
 } TptpLoad;
 static TptpLoad g_tptp_load;
 
@@ -302,6 +305,11 @@ static int tptp_run_cfg(FolClause **clauses, const u8 *goals, int count,
                         TptpSolveOptions options, u64 heap_base) {
   if ((base->erd_off && base->vpp.erd) || (base->updr_off && base->vpp.updr)) {
     return 0;
+  }
+  // A universal unit equality is unchanged by naming, clausification,
+  // pure-predicate elimination and equality resolution with deletion.
+  if (g_tptp_load.unit_input) {
+    return tptp_run_loaded(clauses, goals, count, base, lane_end, deadline, options, heap_base);
   }
   TptpInputPasses passes = {base->erd_off, base->updr_off};
   int reload_passes = passes.erd_off != g_fof_erd_off || passes.updr_off != g_fof_updr_off;
@@ -357,6 +365,7 @@ static int tptp_run_loaded(FolClause **clauses, const u8 *goals, int count,
   FofPpCfg cfg = *base;
   cfg.share = 1.0;
   cfg.vorder = !options.classic_order && (cfg.vorder || tptp_lane_vorder(cfg.name));
+  cfg.emit_saturation = options.emit_saturation && g_tptp_load.unit_input;
   if (options.fsr != 0) {
     cfg.fsr = options.fsr;
   }
@@ -482,8 +491,8 @@ static int tptp_run_fmb_slice_ex(FolClause **clauses, int count, const char *pre
   g_cli_fe_deadline = saved_fe;
   HEAP_NEXT = heap_base;
   if (g_tptp_trace) {
-    fprintf(stderr, "tptp lane %-20s %7.3f..%7.3f r=%d\n", "fmb", now - g_tptp_t0,
-            cli_wall_now() - g_tptp_t0, claimed);
+    fprintf(stderr, "tptp lane %-20s %7.3f..%7.3f r=%d\n", opts.probe ? "fmb-small" : "fmb",
+            now - g_tptp_t0, cli_wall_now() - g_tptp_t0, claimed);
   }
   return claimed;
 }
@@ -582,8 +591,10 @@ static int tptp_fmb_parse(const char *lane, TptpFmbLane *cfg) {
 
 // ms_only: the multi-sorted search alone (fmb_resume_ms), the builder kept
 // for a later slice.
+typedef enum { TPTP_FMB_FINAL, TPTP_FMB_SORTS, TPTP_FMB_MAIN } TptpFmbSlot;
+
 static int tptp_resume_fmb_slice_ex(const char *pre, int is_typed, double slice_end,
-                                    double deadline, u64 heap_base, int ms_only) {
+                                    double deadline, u64 heap_base, TptpFmbSlot slot) {
   if (!g_fmb.resumable) {
     return 0;
   }
@@ -597,11 +608,12 @@ static int tptp_resume_fmb_slice_ex(const char *pre, int is_typed, double slice_
   g_cli_fe_deadline = slice_end;
   g_fmb_typed = is_typed;
   double now = cli_wall_now();
-  int claimed = ms_only ? fmb_resume_ms(pre) : fmb_resume(pre, 0);
+  int claimed = slot == TPTP_FMB_SORTS ? fmb_resume_ms(pre) : fmb_resume(pre, slot == TPTP_FMB_MAIN);
   g_cli_fe_deadline = saved_fe;
   HEAP_NEXT = heap_base;
   if (g_tptp_trace) {
-    fprintf(stderr, "tptp lane %-20s %7.3f..%7.3f r=%d\n", ms_only ? "fmb-ms" : "fmb-resume",
+    const char *name = slot == TPTP_FMB_SORTS ? "fmb-ms" : slot == TPTP_FMB_MAIN ? "fmb" : "fmb-resume";
+    fprintf(stderr, "tptp lane %-20s %7.3f..%7.3f r=%d\n", name,
             now - g_tptp_t0, cli_wall_now() - g_tptp_t0, claimed);
   }
   return claimed;
@@ -609,7 +621,7 @@ static int tptp_resume_fmb_slice_ex(const char *pre, int is_typed, double slice_
 
 static int tptp_resume_fmb_slice(const char *pre, int is_typed, double slice_end,
                                  double deadline, u64 heap_base) {
-  return tptp_resume_fmb_slice_ex(pre, is_typed, slice_end, deadline, heap_base, 0);
+  return tptp_resume_fmb_slice_ex(pre, is_typed, slice_end, deadline, heap_base, TPTP_FMB_FINAL);
 }
 
 static const char *tptp_status_from_r(int r) {
@@ -2236,6 +2248,33 @@ static const char *tptp_solve(const char *text, double deadline, TptpSolveOption
       embedded_free(pre);
       return g_cli_fof_conjecture ? "CounterSatisfiable" : "Satisfiable";
     }
+    g_tptp_load.unit_input = (u8)fmb_unit_input(count);
+    LatSat lat = {0};
+    u32 lat_op[2];
+    int lat_only = g_tptp_ueq_lane != NULL && strcmp(g_tptp_ueq_lane, "lattice") == 0;
+    int lattice = (g_tptp_ueq_lane == NULL || lat_only) && fmb_lat_signature(clauses, count, lat_op);
+    double lat_cap = lat_only ? wall : fmin(0.25, 0.008 * wall);
+    if (lattice && g_tptp_slices == NULL) {
+      double start = cli_wall_now();
+      int ok = fmb_lattice(clauses, count, pre, lat_op, &lat, fmin(deadline, start + lat_cap));
+      if (lat_only || !g_tptp_load.unit_input) {
+        fmb_lat_release(&lat);
+      }
+      HEAP_NEXT = heap_base;
+      if (g_tptp_trace) {
+        fprintf(stderr, "tptp lane %-20s %7.3f..%7.3f r=%d\n", "lattice",
+                start - g_tptp_t0, cli_wall_now() - g_tptp_t0, ok);
+      }
+      if (ok) {
+        strcpy(g_tptp_winner, "lattice");
+        embedded_free(pre);
+        return g_cli_fof_conjecture ? "CounterSatisfiable" : "Satisfiable";
+      }
+    }
+    if (lat_only) {
+      embedded_free(pre);
+      return cli_wall_now() >= deadline ? "Timeout" : "GaveUp";
+    }
     // kws-prec and its two variants run alone by name; entry 28 of
     // Vampire's schedule took kws-prec's step.
     if (g_tptp_ueq_lane != NULL && (strcmp(g_tptp_ueq_lane, "kws-prec") == 0 ||
@@ -2275,6 +2314,20 @@ static const char *tptp_solve(const char *text, double deadline, TptpSolveOption
     };
     // Short probes run before the long searches. A named lane runs
     // once with its whole wall, even when it also has a probe.
+    // The SAT schedule's dis+10_1_sp=arity uses ground joinability.
+    // Keep only the congruence case so saturation can certify a model.
+    static const FofPpCfg guarded = {
+      .name = "ueq-guarded", .select = CNF_SELECT_VAMP_10, .sup = 1, .discount = 1,
+      .sp = FOF_SP_ARITY, .der = 1, .age_depth = 1, .bd_mode = 2, .unfold_defs = 1,
+      .vorder = 1, .hyp_assume = 1, .drc = 1, .bs_off = 1, .fsr = 1,
+      .context_subsumption = 1, .awr_age = 1, .awr_wt = 1, .goal_tier = -1, .sine = -1
+    };
+    int has_guard = 0;
+    for (int i = 0; i < count && !has_guard; i++) {
+      const FolClause *c = clauses[i];
+      has_guard = c != NULL && c->n_lits == 1u && fol_atom_is_eq(c->lits[0].atom) &&
+                  fmb_conditional_axiom(c) != UINT32_MAX;
+    }
     enum { UEQ_MAIN, UEQ_PROBE, UEQ_FMB };
     typedef struct {
       const TptpUeqLane *lane;
@@ -2304,6 +2357,7 @@ static const char *tptp_solve(const char *text, double deadline, TptpSolveOption
       {NULL,                    &TPTP_UEQ_V25_16,           0.020, UEQ_MAIN},
       {NULL,                    &TPTP_UEQ_V25_30,           0.012, UEQ_MAIN},
       {NULL,                    NULL,                       0.040, UEQ_FMB},
+      {NULL,                    &guarded,                   0.075, UEQ_MAIN},
       {&TPTP_UEQ_EQUALS,        NULL,                       0.004, UEQ_MAIN},
       {&TPTP_UEQ_NARROWQ,       NULL,                       0.015, UEQ_MAIN},
       {NULL,                    &TPTP_UEQ_V25_28,           0.350, UEQ_MAIN},
@@ -2321,8 +2375,14 @@ static const char *tptp_solve(const char *text, double deadline, TptpSolveOption
       for (size_t i = 0; i < sizeof TPTP_UEQ_CHAMPIONS / sizeof TPTP_UEQ_CHAMPIONS[0]; i++) {
         tptp_slice_add(TPTP_UEQ_CHAMPIONS[i].name, 0.0);
       }
+      if (lattice) {
+        tptp_slice_add("lattice", lat_cap);
+      }
       for (size_t i = 0; i < n_ueq; i++) {
         const UeqStep *step = &UEQ_STEPS[i];
+        if (step->cfg == &guarded && !has_guard) {
+          continue;
+        }
         tptp_slice_add(step->kind == UEQ_FMB ? "fmb" : step->cfg != NULL ? step->cfg->name : step->lane->name,
                        step->frac * wall);
       }
@@ -2338,12 +2398,27 @@ static const char *tptp_solve(const char *text, double deadline, TptpSolveOption
       embedded_free(pre);
       return "Slices";
     }
+    // Start the same uniform climb that the later model slot continues.
+    // Avoid a separate process or a repeated probe in named lane runs.
+    if (g_tptp_ueq_lane == NULL && count <= 600) {
+      double end = cli_wall_now() + fmin(0.020, 0.001 * wall);
+      if (tptp_run_fmb_slice_ex(clauses, count, pre, 0, end, deadline, heap_base,
+                                1, (FmbOptions){.start_n = 1u, .probe = 1u})) {
+        fmb_lat_release(&lat);
+        strcpy(g_tptp_winner, "fmb-small");
+        embedded_free(pre);
+        return g_cli_fof_conjecture ? "CounterSatisfiable" : "Satisfiable";
+      }
+    }
     for (size_t i = 0; i < n_ueq; i++) {
       double now = cli_wall_now();
       if (now >= deadline || embedded_abort_requested()) {
         break;
       }
       const UeqStep *step = &UEQ_STEPS[i];
+      if (step->cfg == &guarded && !has_guard && g_tptp_ueq_lane == NULL) {
+        continue;
+      }
       const char *step_name = step->kind == UEQ_FMB       ? "fmb"
                               : step->cfg != NULL ? step->cfg->name
                                                   : step->lane->name;
@@ -2355,9 +2430,29 @@ static const char *tptp_solve(const char *text, double deadline, TptpSolveOption
       }
       double cap = g_tptp_ueq_lane != NULL ? wall : step->frac * wall;
       if (step->kind == UEQ_FMB) {
+        g_tptp_load.model_attempted = 1u;
         cap = fmin(cap, 3.0);
-        if (tptp_run_fmb_slice_ex(clauses, count, pre, 0, now + cap, deadline, heap_base,
-                                   1, (FmbOptions){.start_n = 1u})) {
+        // Keep the original end of this slot. A paused order search
+        // spends only the time already set aside for model building.
+        if (lat.sat != NULL) {
+          int got = fmb_lattice(clauses, count, pre, lat_op, &lat, fmin(deadline, now + cap));
+          fmb_lat_release(&lat);
+          HEAP_NEXT = heap_base;
+          if (g_tptp_trace) {
+            fprintf(stderr, "tptp lane %-20s %7.3f..%7.3f r=%d\n", "lattice-resume",
+                    now - g_tptp_t0, cli_wall_now() - g_tptp_t0, got);
+          }
+          if (got) {
+            strcpy(g_tptp_winner, "lattice-resume");
+            embedded_free(pre);
+            return g_cli_fof_conjecture ? "CounterSatisfiable" : "Satisfiable";
+          }
+        }
+        int ok = g_fmb.resumable && g_fmb.probe
+                   ? tptp_resume_fmb_slice_ex(pre, 0, now + cap, deadline, heap_base, TPTP_FMB_MAIN)
+                   : tptp_run_fmb_slice_ex(clauses, count, pre, 0, now + cap, deadline, heap_base,
+                                            1, (FmbOptions){.start_n = 1u});
+        if (ok) {
           strcpy(g_tptp_winner, "fmb");
           embedded_free(pre);
           return g_cli_fof_conjecture ? "CounterSatisfiable" : "Satisfiable";
@@ -2386,11 +2481,13 @@ static const char *tptp_solve(const char *text, double deadline, TptpSolveOption
         fprintf(stderr, "TPTP: ueq lane %s %s %.2fs\n", step_name, st, cli_wall_now() - now);
       }
       if (tptp_status_decided(st)) {
+        fmb_lat_release(&lat);
         snprintf(g_tptp_winner, sizeof g_tptp_winner, "%s", step_name);
         embedded_free(pre);
         return st;
       }
     }
+    fmb_lat_release(&lat);
     if (g_tptp_ueq_lane != NULL) {
       g_fmb.resumable = 0;
       g_fmb_wall_stopped = 0;
@@ -2925,7 +3022,7 @@ static const char *tptp_solve(const char *text, double deadline, TptpSolveOption
     // (the KRS status constants): the multi-sorted search alone takes a
     // second slice at once.
     if (fmb_keep && fmb_ms_promising() &&
-        tptp_resume_fmb_slice_ex(pre, 0, cli_wall_now() + fmin(3.0, 0.1 * wall), deadline, heap_base, 1)) {
+        tptp_resume_fmb_slice_ex(pre, 0, cli_wall_now() + fmin(3.0, 0.1 * wall), deadline, heap_base, TPTP_FMB_SORTS)) {
       embedded_free(pre);
       return g_cli_fof_conjecture ? "CounterSatisfiable" : "Satisfiable";
     }

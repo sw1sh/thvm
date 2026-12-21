@@ -302,7 +302,17 @@ THVM_PROOFCHECK_STRICT=1 THVM_PROOFCHECK_ATP=0 bin/FindProof --check --szs puz.t
 [The scheduler](casc_strategy.md#33-one-core-the-time-sliced-sequence) retains separate
 processes for explicitly selected lanes, per-slice diagnostics and concurrent search.
 
-On a pure UEQ problem the portfolio runs `UEQ_STEPS` in order. Each step has a fraction of
+On unit-equality (UEQ) problems with the two absorption laws, the portfolio first
+tries a [finite lattice model](finite_models.md#finite-lattice-witnesses). It checks
+a candidate against the original input. The limit is 0.008 of the wall, capped at
+0.25 seconds. An unsuccessful attempt leaves the ordinary searches available.
+
+On up to 600 unit equations the single-process portfolio next starts the
+[small-domain search](finite_models.md#where-it-runs) (`fmb-small`). A larger
+grounding waits for the main model search, which can reuse the same solver.
+Selecting a single lane skips this step.
+
+On a pure UEQ problem the portfolio then runs `UEQ_STEPS` in order. Each step has a fraction of
 the wall time left after loading. A step that gives up early leaves time for later searches.
 The opening uses fifteen entries from Vampire's 2025 unit equality schedule, starting with
 entry 9. Entry 21 includes [function definition introduction](vampire_trace.md#function-definition-introduction)
@@ -312,7 +322,13 @@ start much later. They try `encompass`, `ueq-vamp-plsq`, `ueq-v25-39`, `ueq-vamp
 Each clausal search drops its temporary symbols so the next search numbers symbols as it
 would in isolation. Selecting a single lane skips its probe.
 
-The finite-model finder gets 0.04 of the wall (at most 3 s). Then come `equals`, best-first
+The main finite-model search gets 0.04 of the wall (at most 3 s). For inputs with a
+[conditional projection law](finite_models.md#conditional-equations), `ueq-guarded`
+then gets 0.075 of the wall. It runs Discount with Knuth-Bendix ordering, arity precedence
+and [congruence subsumption](saturation.md#congruence-subsumption). This lets the
+prover certify saturation even when no finite model exists.
+
+Then come `equals`, best-first
 narrowing for existential goals (`narrowq`), and `ueq-v25-28`. Entry 28 gets 0.35 of the
 wall for a limited resource strategy with `kws=precedence` and `kmz=on`. The longer
 `encompass` search, short completion searches and `twee-raw` follow. Like the standalone
@@ -345,7 +361,7 @@ These shares are relative weights. At a 15 s wall the list gets up to 6.3 s incl
 the repeat searches. The final entry can use all the time left in this list. The clausal
 configurations of `TPTP_UEQ_CLAUSAL` and the superposition lists share any remaining time.
 
-`--ueq-lane=NAME` runs one of those steps alone with the whole wall (a step of `UEQ_STEPS`, `fmb`,
+`--ueq-lane=NAME` runs one of those steps alone with the whole wall (a step of `UEQ_STEPS`, `lattice`, `fmb`,
 a configuration of `TPTP_UEQ_FOLLOW` or `TPTP_UEQ_CLAUSAL`, or `kws-prec`, the step entry 28
 replaced), to time the lanes one by one, and
 `tools/casc/fit_inproc_ueq.py` simulates schedules on such runs, on runs of the lanes under the

@@ -61,12 +61,22 @@ closed, the conjecture negated) and clausifies them again for grounding:
    Tseitin routine (`src/fol/cnf.c`). Its Skolem and Tseitin counters are
    restored afterwards, and a heap, wall or label stop (or a problem past
    20000 clauses) falls back to the front end's clauses.
-4. **Flattening.** Each literal becomes `p(x1..xk)`, `f(x1..xk) = y` or
+4. **Function elimination.** On small untyped unit equations the builder
+   unfolds definitions before it names ground terms. See below for the
+   reconstruction of the original signature.
+5. **Flattening.** For untyped unit equalities, first name each compound
+   ground side and its compound subterms from the leaves up, following
+   Vampire's `FMB/DefinitionIntroduction.hpp` (lines 61-151). For instance,
+   `f(g(a),g(a)) != b` gives `d1 = g(a)`, `d2 = f(d1,d1)`, and `d2 != b`.
+   The ordered tuple of function and argument symbols identifies a definition
+   across clauses. The private constants take part in symmetry breaking and
+   stay out of the exported model. After 4096 names any further new terms
+   use ordinary flattening. Each literal becomes `p(x1..xk)`, `f(x1..xk) = y` or
    `x = y` over variables: a non-variable subterm `t` is replaced by a fresh
    variable `z` and the literal `t != z` joins the clause (identical subterms
    share `z`), and a negative `x != y` is removed by substituting `y` for `x`.
    `$true` and `$false` take their values; tautologies drop.
-5. **Clause splitting.** A flat clause with `v` variables has `n^v` ground
+6. **Clause splitting.** A flat clause with `v` variables has `n^v` ground
    instances. Variables are eliminated one at a time, the one whose
    literals mention the fewest variables first (the min-degree order of
    variable elimination): the literals that contain `x` leave the clause
@@ -79,7 +89,7 @@ closed, the conjecture negated) and clausifies them again for grounding:
    two-part split by `4^v1 + 4^v2` against `4^v`, if any. SWW913+1's
    13-literal conjecture clause flattens to 223 variables: one-split-per-
    level recursion left 58 of them in one clause, elimination leaves 17.
-6. **Grounding** over the domain `{1..n}`: one SAT variable per predicate cell
+7. **Grounding** over the domain `{1..n}`: one SAT variable per predicate cell
    `p(e1..ek)` and per function cell value `f(e1..ek) = d`; every flat clause
    instance; functionality (`f(e..) != d | f(e..) != d'` for `d < d'`); and
    totality (`f(e..) = 1 | ... | f(e..) = n`) guarded by an assumption literal
@@ -173,8 +183,20 @@ The distinction matters for lattices. Idempotence fixes the diagonal,
 while off-diagonal entries can introduce elements. The regression
 `tests/atp/atp_inproc_fmb_lattice.sh` enumerates the original assignments
 on both returned tables for LAT101-1 and LAT122-1 and corrupts a meet
-value as a negative control. The ordinary setting keeps the original
-diagonal order.
+value as a negative control. It also checks a model for LAT111-1 after
+reusing a decision prefix at a restart. The ordinary setting keeps the
+original diagonal order.
+
+The standalone C regression checker `tests/atp/check_fmb_ueq.c` reads a
+unit-equality CNF problem and the solver's printed `FiniteModel` block.
+It checks the domain closure, distinct elements and every table row in
+the order FindProof prints them. It then evaluates each source clause on
+all assignments, including clauses from whole-file includes under
+`TPTP`. It reads up to 64 MiB per problem file and 256 MiB per model.
+For example, the four-element model of NLP024-10 contains 1048576 table
+rows for its ten-argument tuple operation. The checker uses no solver
+code. The regression also removes a domain declaration and table
+rows to check rejection of incomplete output.
 
 **The budget.** Before a size is built, its new ground literals and cells are
 counted from the flat clauses (`n^v - (n-1)^v` instances each) and the
@@ -186,6 +208,131 @@ trail entries and their watched clauses. The last check happens between
 watch lists so a long propagation can stop even before a decision. A
 resumed solve finishes pending root implications and reapplies its
 assumptions. Grounding checks the deadline every 65536 instances.
+
+## Defined operations
+
+The builder reuses `vpp_fde_all_record` in `tools/atp_cli/vampire_pp.c`,
+following Vampire's `Shell/Preprocess.cpp` (lines 308-312). A definition
+such as `d(X,Y) = f(Y,g(X))` lets the grounder replace `d(a,b)` by
+`f(b,g(a))` and omit the table for `d` from the Boolean search. The
+preprocessor orders definitions by their dependencies and keeps a
+defining equation in the search when needed to break a cycle.
+
+This pass requires one unit equation or disequation per original record
+and the builder's own clausification. It skips inputs above 600 clauses
+or 8192 term nodes. It returns to ordinary flattening if an unfolded
+definition exceeds 128 nodes or the resulting clauses exceed 65536 nodes.
+The limits count repeated occurrences.
+
+Like Vampire's `FMB/FiniteModelMultiSorted.cpp` (lines 1145 onward),
+the builder restores the eliminated functions before exporting a model.
+It records the source equation and orientation so a paused search can
+release temporary terms. For each tuple it binds the variables in the
+defining side's argument order and evaluates the other side using the
+tables already restored. The cell and evaluation budgets apply here too.
+The evaluator still checks every original record. The tests in
+`tests/atp/atp_inproc_fmb_elimination.sh` and
+`tests/atp/atp_inproc_fmb_probe.sh` independently read the exported
+tables, including after a pause.
+
+## Conditional equations
+
+The Horn-to-unit encoding in `tools/atp_cli/ifeq10.c` represents an
+implication by a projection law `q(X,X,Y,Z) = Y` and an equation
+`q(a,b,c,d) = d`. In an untyped unit-equality problem, either orientation
+of the projection law with three distinct variables can identify a
+conditional. The builder replaces the second equation by
+`a != b | c = d` and peels nested guards from the conclusion in the same
+way. It recognizes up to 16 conditional symbols by their laws alone.
+
+If `a = b`, the projection law forces `c = d`. Conversely, a model of
+the guarded clauses extends to the original signature by setting
+`q(a,b,c,d)` to `c` when `a = b` and to `d` otherwise. This removes
+the four-argument function from the Boolean search. Any remaining use
+of a candidate as an ordinary function causes the builder to flatten
+the original clauses again without this transformation.
+
+The builder materializes each conditional's full table before checking
+the original records and exporting the model. The same cell budget bounds
+these extra tables. `tests/atp/atp_inproc_fmb_conditionals.sh` exercises
+two nested conditionals, a forced contradiction, unrestricted uses and
+a weaker law with repeated variables.
+
+## Finite lattice witnesses
+
+The shared unit-equality portfolio recognizes a pair of binary operations
+by the two absorption equations. It accepts both orientations and either
+argument order for this test. The names of the operations, the problem
+name and the stated problem status play no role. The `lattice` lane in
+`tools/atp_cli/fmb_lattice.c` looks for a finite model of at most 24
+positive identities and one ground disequality. It accepts up to four
+variables per identity, four constants in the goal and 64 binary
+operations per equation after common subexpressions are shared.
+
+The search builds a finite order from bottom to top in increasing sizes
+through eleven elements. Each element has a bit mask of its predecessors.
+When inserting a new element, the intersection of its strict predecessors
+with the lower set of each old element must have a greatest element.
+This element is their meet. The intersection test also forces the mask to
+be downward closed. Adding a greatest element last ensures joins exist.
+The first common upper bound in this linear extension is the join.
+
+The search orders predecessor masks and breaks ties between elements
+with identical lower and upper sets. Three more reductions use the fact
+that it suffices to find a smallest countermodel.
+
+- The constants in the disequality generate the whole lattice in a
+  smallest witness. Otherwise their sublattice is a smaller witness. An
+  element with at most one lower cover and at most one upper cover
+  cannot be obtained as a nontrivial join or meet. The search assigns
+  each such element to a different constant before trying the rest.
+- An interior element comparable with every element is a cut. Collapsing
+  either side onto the cut gives homomorphisms to two smaller lattices.
+  At least one preserves the disequality, and both preserve the identities.
+- For a separating assignment, try identifying each join-irreducible
+  element with its unique lower cover. Propagate each merge through both
+  binary operations until the classes form a congruence or the goal
+  values coincide. If the values stay apart, the quotient would be a
+  smaller witness to the same identities.
+
+For surviving candidates the search checks each remaining identity on
+every assignment. It first retries the last tuple that violated that law
+on an earlier table. Domain sizes only increase. It passes the resulting
+tables to `fmb_claim_tables` for evaluation of the original records and
+printing. Only this last check can produce a satisfiable answer. Search
+exhaustion, a deadline or an unsupported shape leaves the problem open
+for the rest of the portfolio. The isolation command is
+`bin/tptp_inproc --ueq-lane=lattice --proof FILE`.
+`tests/atp/atp_inproc_lattice.sh` checks the exported tables and verifies
+a refutation after an unsuccessful lattice search.
+
+### Searching larger orders
+
+When enumeration through eleven elements finishes without a witness,
+`tools/atp_cli/fmb_lattice_sat.c` tries a sixteen-element lattice. Each
+unordered pair has two single-valued rows for meet and join. The literal
+for `meet(a,b) = a` represents `a <= b`. The encoding requires a partial
+order, equates this literal with `join(a,b) = b`, and requires greatest
+lower and least upper bounds. It gives the goal constants distinct,
+pairwise incomparable values and numbers the remaining goal subterms by
+first use. The antichain restriction is a heuristic and can miss models.
+
+Initially the solver encodes only the ground disequality and the lattice
+structure. It evaluates the extra identities on a candidate table. On a
+failure it fixes the proper subterm values in the antecedent of a clause
+and requires the final operation to return the opposite side's value.
+For an idempotent final application, the already fixed values suffice to
+exclude the assignment. A batch learns at most 32 clauses, preferring
+assignments that also constrain a new table cell. Each subsequent solve
+retains these clauses. The bounded search allows 512 candidates and a
+48 MiB solver limit.
+
+For unit-equational input, the opening probe can leave a partially
+searched order for the main finite-model slot. The solver retains its
+table variables, learned clauses and round count. Time spent resuming it
+comes out of the same slot. A different winner, exhaustion or the end of
+the slot releases the state. Every candidate must still pass evaluation
+on the original input. Failure to find a table never proves an identity.
 
 ## Multi-sorted search
 
@@ -401,9 +548,23 @@ schedule's winner.
 
 ## Where it runs
 
-The builder runs as the `fmb` lane (`--fmb-slice=2`): the builder alone over
-the lane's wall, on any input (unit equality included, which it clausifies
-like the rest), then a give-up. It must not take the proof search's wall, and
+In the single-process unit-equality portfolio, `fmb-small` starts the
+uniform search before the first refutation lane on inputs with up to 600
+clauses. It gets 0.001 of the wall, capped at 20 milliseconds. Before each
+new size, the builder estimates the cumulative number of ground literals
+plus table cells. Above 65536 it saves the current solver, including learned
+clauses, and waits for the main `fmb` slot. If the probe refuted size two,
+the main slot first tries the deferred multi-sorted search. An interruption
+during grounding or a change of input clauses requires a fresh solver.
+If every original record is already a universally closed unit equality or
+disequality, changing naming or equality resolution has no effect. In that
+case the solver retains its state across the intervening proof lanes.
+A named lane runs alone. `tests/atp/atp_inproc_fmb_probe.sh` checks both
+the early answer and the sequence of sizes across a pause.
+
+In the process-based schedule the builder runs as the `fmb` lane
+(`--fmb-slice=2`). It has the lane's wall time to clausify the input and
+look for a model, including on unit equalities. It must not take the proof search's wall, and
 most models it finds are small and quick: on a 150-problem sample of the
 library's Satisfiable and CounterSatisfiable problems, 104 of the 109 it
 solved took under half a second. So it gets a short slot of its own, early:

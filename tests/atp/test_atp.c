@@ -4095,6 +4095,35 @@ int main(void) {
   }
 #endif
 
+#if defined(ATP_MNF) && defined(THVM_ATPFT_NORM) && defined(THVM_ATPFT_RULES)
+  TEST_BEGIN("atp/mnf-member-beyond-span-cache");
+  {
+    AtpState *s = thvm_atp_init(&DUMMY_CFG, 100);
+    atp_ft_mirror_ensure(s);
+    AtpFt *a = (AtpFt *)s->ft_arena_ptr;
+    AtpMnf m = {0};
+    u32    n = MNF_SPAN_NODE_CAP;
+    m.n_nodes   = n + 1u;
+    m.nodes     = calloc(m.n_nodes, sizeof(*m.nodes));
+    m.node_span = calloc(m.n_nodes, sizeof(*m.node_span));
+    CHECK(m.nodes != NULL && m.node_span != NULL);
+    if (m.nodes != NULL && m.node_span != NULL) {
+      // A canary in the first uncached slot makes a stray read observable
+      // without depending on the allocator or a particular search order.
+      m.nodes[n - 1u].term = mk_a();
+      m.nodes[n].term = mk_f(mk_a(), mk_e());
+      m.node_span[n - 1u] = ft_from_term(a, m.nodes[n - 1u].term, 0);
+      m.node_span[n] = m.node_span[n - 1u];
+      CHECK(mnf_member_in_span(s, &m, n - 1u) == m.node_span[n - 1u]);
+      const AtpFtCell *span = mnf_member_in_span(s, &m, n);
+      CHECK(span != NULL && ft_eq_term(span, m.nodes[n].term));
+    }
+    free(m.node_span);
+    free(m.nodes);
+    thvm_atp_free(s);
+  }
+#endif
+
 #ifdef ATP_MNF
   TEST_BEGIN("atp/mnf-seeds-survive-collections");
   {

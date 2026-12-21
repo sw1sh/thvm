@@ -999,6 +999,40 @@ static void test_ctree(void) {
   fol_ct_free(x);
 }
 
+static void test_context_subsumption(void) {
+  TEST_BEGIN("fol/sat-congruence");
+  CnfState *s = lma_state(0u);
+  cnf_set_avatar(s, 0u);
+  cnf_set_discount(s, 1u);
+  cnf_set_fd(s, 0u);
+  Term x = v(0), y = v(1);
+  Term xy = pred2(L_f, x, y), yx = pred2(L_f, y, x);
+  FolLit rule = {pred2(FOL_LAB_EQ, xy, yx), 0u};
+  lma_add(s, &rule, 1u);
+  cnf_ueq_register(s, 0u);
+  Term a = k(L_a), b = k(L_b);
+  Term ab = pred2(L_f, a, b), ba = pred2(L_f, b, a);
+  Term l = pred1(L_d, pred2(L_c, ab, yx));
+  Term r = pred1(L_d, pred2(L_c, ba, xy));
+  FolLit lit = {pred2(FOL_LAB_EQ, l, r), 0u};
+  FolClause c = {.n_lits = 1u, .lits = &lit};
+  CHECK(fol_fgj_context(s, &c, 1u));
+  CHECK(!fol_fgj_context(s, &c, 0u));
+  s->cstale[0] = 1u;
+  CHECK(!fol_fgj_context(s, &c, 1u));
+  s->cstale[0] = 0u;
+  lit.sign = 1u;
+  CHECK(!fol_fgj_context(s, &c, 1u));
+  lit.sign = 0u;
+  lit.atom = pred2(FOL_LAB_EQ, ab, ba);
+  CHECK(!fol_fgj_context(s, &c, 1u));
+  lit.atom = pred2(FOL_LAB_EQ, l, pred1(L_d, pred2(L_c, ba, pred2(L_f, x, x))));
+  CHECK(!fol_fgj_context(s, &c, 1u));
+  lit.atom = pred2(FOL_LAB_EQ, l, pred1(L_b, pred2(L_c, ba, xy)));
+  CHECK(!fol_fgj_context(s, &c, 1u));
+  cnf_free(s);
+}
+
 static void test_fgj(void) {
   TEST_BEGIN("fol/fgj-case-split");
   u32  id, old;
@@ -5562,6 +5596,87 @@ int main(void) {
     cnf_free(s);
   }
 
+  TEST_BEGIN("fol/sat-lrs-joint-all-prefixes");
+  {
+    // Directly choose the best live clause in each order. Compare every
+    // horizon, including the last unseen head with no raw successor.
+    CnfState *s = cnf_init(32);
+    cnf_set_avatar(s, 0u);
+    cnf_set_lrs(s, 1u);
+    cnf_set_vq(s, 2u);
+    s->lrs_joint = 2u;
+    for (u32 i = 0u; i < 13u; i++) {
+      cnf_set_input_age(s, (i * 3u) % 5u);
+      FolClause *c = ar_clause(1u, (Term[]){pred1(P_P, k(60u + i))}, (u8[]){0u});
+      CHECK_EQ(cnf_add_clause(s, c), (i32)i);
+      s->cpri[i] = (7u * i + 2u) % 9u;
+    }
+    s->n_pheap = s->n_apq = 0u;
+    for (u32 i = 0u; i < 13u; i++) {
+      cnf_pq_push(s, i);
+      cnf_apq_push(s, i);
+      if (i % 3u == 0u) {
+        cnf_pq_push(s, i);
+      } else {
+        cnf_apq_push(s, i);
+      }
+    }
+    s->cpicked[4] = 1u;
+    s->cstale[10] = 1u;
+    cnf_set_awr(s, 1u, 3u);
+    CnfLrsLimits first = cnf_lrs_joint_limits(s, 7u);
+    u32 mismatch = 0u;
+    for (u32 i = 0u; i < 8200u; i++) {
+      CnfLrsLimits next = cnf_lrs_joint_limits(s, 7u);
+      mismatch += first.picked != next.picked || first.age != next.age ||
+                  first.age_weight != next.age_weight || first.weight != next.weight;
+    }
+    CHECK_EQ(mismatch, 0u);
+    for (u32 r = 1u; r <= 5u; r++) {
+      cnf_set_awr(s, r, 6u - r);
+      for (i32 start = -2; start <= 2; start++) {
+        s->vq_balance = start;
+        i32 balance = start;
+        u8 taken[13] = {0};
+        for (u32 n = 0u; n <= 11u; n++) {
+          u32 a = ~0u, w = ~0u;
+          for (u32 i = 0u; i < 13u; i++) {
+            if (taken[i] || s->cpicked[i] || s->cstale[i]) {
+              continue;
+            }
+            if (a == ~0u || cnf_apq_less(s, i, a)) {
+              a = i;
+            }
+            if (w == ~0u || cnf_pq_less(s, i, w)) {
+              w = i;
+            }
+          }
+          u8 more_a = 0u, more_w = 0u;
+          for (u32 i = 0u; i < 13u && a != ~0u; i++) {
+            if (!s->cpicked[i] && !s->cstale[i]) {
+              more_a |= cnf_apq_less(s, a, i);
+              more_w |= cnf_pq_less(s, w, i);
+            }
+          }
+          for (u32 fresh = 0u; fresh < 2u; fresh++) {
+            if (fresh) {
+              s->lrs_order[0].valid = 0u;
+            }
+            CnfLrsLimits lim = cnf_lrs_joint_limits(s, n);
+            CHECK_EQ(lim.picked, a == ~0u ? 0u : n);
+            CHECK_EQ(lim.age, more_a ? s->cage[a] : ~0u);
+            CHECK_EQ(lim.age_weight, more_a ? s->cpri[a] : ~0u);
+            CHECK_EQ(lim.weight, more_w ? s->cpri[w] : ~0u);
+          }
+          if (a != ~0u) {
+            taken[cnf_vq_age_turn(s, &balance) ? a : w] = 1u;
+          }
+        }
+      }
+    }
+    cnf_free(s);
+  }
+
   TEST_BEGIN("fol/sat-lrs-normalized-child-admission");
   {
     static const struct {
@@ -7327,6 +7442,7 @@ int main(void) {
   test_discrimination_tree();
   test_ordering_record();
   test_lma();
+  test_context_subsumption();
   test_fgj();
   test_vg_pack();
   test_fdi();

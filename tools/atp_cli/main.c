@@ -949,7 +949,7 @@ static size_t sched_salvage_len(const char *text, size_t len) {
 static int sched_ueq_run(const char *file, const char *text, double seconds,
                          int szs, int want_proof) {
   double deadline = cli_wall_now() + seconds;
-  TptpSolveOptions options = {.naming_threshold = -1};
+  TptpSolveOptions options = {.naming_threshold = -1, .emit_saturation = want_proof != 0};
   size_t len = 0;
   char *out = tptp_solve_text(file, text, seconds, options, &len);
   char *body = out != NULL ? memchr(out, '\n', len) : NULL;
@@ -962,11 +962,13 @@ static int sched_ueq_run(const char *file, const char *text, double seconds,
   if (decided) {
     fprintf(stderr, "%% FindProof schedule winner: %s\n", g_tptp_winner);
   }
-  // Saturation can decide satisfiability without constructing a model.
-  // Use one bounded model search on the original input when requested.
+  // Prefer a model to the saturation when the main model search has
+  // not run yet. Repeating an exhausted search cannot improve its result.
   char *model = NULL;
   double left = deadline - cli_wall_now();
-  if (want_proof && body != NULL && *body == '\0' && left > 0.0 &&
+  int saturation = body != NULL && strncmp(body, "% SZS output start Saturation ", 30u) == 0;
+  if (want_proof && body != NULL && left > 0.0 &&
+      (*body == '\0' || (saturation && !g_tptp_load.model_attempted)) &&
       (strcmp(status, "Satisfiable") == 0 || strcmp(status, "CounterSatisfiable") == 0)) {
     size_t model_len = 0;
     g_tptp_ueq_lane = "fmb";

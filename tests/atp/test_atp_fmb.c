@@ -681,6 +681,78 @@ int main(void) {
            deep, chain);
   }
 
+  // Distributivity first fails on a five-element lattice. Requiring it
+  // as a universal axiom should cut off every separating table.
+  {
+    LatSearch s = {.goal = {.node = {{1, 1, 2}, {0, 0, 4}, {0, 0, 1}, {0, 0, 2}, {1, 6, 7}},
+                            .count = 5, .vars = 3, .lhs = 5, .rhs = 8}};
+    LatSat p = {0};
+    LatSearch square = {.goal = {.node = {{0, 0, 1}, {1, 0, 1}},
+                                 .count = 2, .vars = 2, .lhs = 4, .rhs = 5}};
+    square.ax[square.nax++] = s.goal;
+    check(fmb_lat_prepare(&p, &square.goal, 4u) && fmb_lat_sat(&p, &square),
+          "lattice_sat", "a four-element square satisfies distributivity");
+    fmb_lat_release(&p);
+    int prepared = fmb_lat_prepare(&p, &s.goal, 4u);
+    printf("  lattice_sat: four elements, three incomparable generators, prepared %d\n", prepared);
+    check(!prepared || !fmb_lat_sat(&p, &s), "lattice_sat",
+          "four elements cannot support a three-element antichain");
+    fmb_lat_release(&p);
+    check(fmb_lat_prepare(&p, &s.goal, 5u), "lattice_sat", "prepare a five-element table");
+    Cdcl *original = p.sat;
+    double saved = g_cli_fe_deadline;
+    g_cli_fe_deadline = 1.0;
+    check(!fmb_lat_sat(&p, &s) && p.sat == original && !p.rounds,
+          "lattice_sat", "the deadline retains the order constraints");
+    g_cli_fe_deadline = saved;
+    check(fmb_lat_sat(&p, &s) && p.sat == original && p.rounds == 1u,
+          "lattice_sat", "resume and separate on five elements");
+    fmb_lat_release(&p);
+    u8 v[LAT_VARS + LAT_OPS] = {0};
+    memcpy(v, s.witness, LAT_VARS);
+    check(fmb_lat_diff(&s, &s.goal, v, 0u, 0u), "lattice_sat", "the named tuple separates");
+    int valid = 1;
+    for (u32 a = 0u; a < s.n; a++) {
+      for (u32 b = 0u; b < s.n; b++) {
+        for (u32 op = 0u; op < 2u; op++) {
+          u8 (*f)[LAT_SAT_N] = s.table[op], (*g)[LAT_SAT_N] = s.table[1u - op];
+          valid &= f[a][a] == a && f[a][b] == f[b][a] && f[a][g[a][b]] == a;
+          for (u32 c = 0u; c < s.n; c++) {
+            valid &= f[f[a][b]][c] == f[a][f[b][c]];
+          }
+        }
+      }
+    }
+    check(valid, "lattice_sat", "the decoded operations form a lattice");
+    s.ax[s.nax++] = s.goal;
+    check(fmb_lat_prepare(&p, &s.goal, 5u) && !fmb_lat_sat(&p, &s) && p.rounds > 0u,
+          "lattice_sat", "the universal identity excludes the witness");
+    fmb_lat_release(&p);
+  }
+
+  // A chain admits a quotient that keeps its endpoints apart. The
+  // five-element diamond has no proper nontrivial quotient.
+  {
+    LatSearch s = {.n = 3u, .down = {1, 3, 7}};
+    for (u32 a = 0u; a < s.n; a++) {
+      for (u32 b = 0u; b < s.n; b++) {
+        s.table[0][a][b] = (u8)(a < b ? a : b);
+        s.table[1][a][b] = (u8)(a < b ? b : a);
+      }
+    }
+    check(fmb_lat_quotient(&s, 0u, 2u), "lattice_order", "the endpoints survive a collapse");
+    s = (LatSearch){.n = 5u, .down = {1, 3, 5, 9, 31}};
+    for (u32 a = 0u; a < s.n; a++) {
+      for (u32 b = 0u; b < s.n; b++) {
+        int ab = (s.down[b] & (1u << a)) != 0u;
+        int ba = (s.down[a] & (1u << b)) != 0u;
+        s.table[0][a][b] = (u8)(ab ? a : ba ? b : 0u);
+        s.table[1][a][b] = (u8)(ab ? b : ba ? a : 4u);
+      }
+    }
+    check(!fmb_lat_quotient(&s, 1u, 2u), "lattice_order", "every collapse identifies the atoms");
+  }
+
   // Start one operation before the evaluator's periodic deadline check.
   {
     Term truth = term_new_ctr(PC_LAB_TRUE, NULL, 0u);

@@ -72,12 +72,20 @@ fi
 
 # Its includes resolve under $TPTP (Axioms/).
 export TPTP=$root/tests/atp/data/ueq-inc
-inc=$TPTP/REL017-3.p
+# Force a real input change on the lane that disables equality resolution.
+# The other lanes recover exactly the original ground conjecture.
+inc=$stage/reload.p
+awk '/^    join/ {
+       sub(/sk1/, "X")
+       sub(/^    /, "    ( X != sk1 | ")
+       sub(/ \)\./, " ) ).")
+     } { print }' "$TPTP/REL017-3.p" > "$inc"
 first40='/\[TG\] predicates:/ { n = 0 } /\[TG\] active:/ && n < 40 { b[n++] = $0 }
          /^tptp lane ueq-v25-28 / { for (i = 0; i < n; i++) print b[i]; exit }'
 THVM_FOL_TRACE_GIVEN=1 timeout 30 "$solver" --ueq-lane=ueq-v25-28 --wall=2 "$inc" \
   > /dev/null 2> "$stage/alone.trace" || true
 THVM_FOL_TRACE_GIVEN=1 timeout 30 "$solver" --wall=15 "$inc" > /dev/null 2> "$stage/inc.trace"
+grep -q '^TPTP: equality resolution with deletion on 1 clause' "$stage/inc.trace"
 grep -q '^tptp load erd_off=1' "$stage/inc.trace"
 awk "$first40" "$stage/alone.trace" > "$stage/alone.tg"
 awk "$first40" "$stage/inc.trace" > "$stage/inc.tg"

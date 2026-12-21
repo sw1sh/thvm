@@ -16,13 +16,10 @@
 # only fmb lane, and the unit-equality lanes that follow prove it (their
 # trace lines name them ueq-NAME).
 #
-# On a pure unit-equality problem the completion steps leave the finder's
-# resume its slot: LAT101-1 is satisfiable, no completion lane gives up on
-# it, and its model takes the resume 0.04 s.  Steps that filled 0.96 of a
-# 15 s wall left the resume nothing, and it timed out.  At a 15 s wall the
-# resume's slot is 0.04 of it, 0.6 s: LAT122-1 has no model within 15 s, so
-# its resume runs to the end of its slot and no further, and the lanes of
-# TPTP_UEQ_FOLLOW take the wall from there.
+# The lattice probe can now find both LAT101-1 and LAT122-1 early.
+# For the late model-builder slot, extend LAT122-1 by a fresh unary
+# identity function. This preserves its models and takes the problem
+# outside the two-operation search. At 15 s the resume gets 0.6 s.
 # Without a conjecture the late slot in section 6 takes 0.20 of the wall:
 # GRP049-1 (a single group axiom, 2 clauses) has no model, and the
 # completion lanes after the slot prove it, ueq-wm at about 13.5 s of a
@@ -73,13 +70,17 @@ fi
 out=$("$BIN" --wall=15 "$DATA/LAT101-1.p" 2>&1)
 status=$(printf '%s\n' "$out" | sed -n 's/^% SZS status \([A-Za-z]*\).*/\1/p' | head -1)
 if [ "$status" != "Satisfiable" ]; then
-  echo "  FAIL: LAT101-1 gives ${status:-no status} at --wall=15, not Satisfiable by the resume"
+  echo "  FAIL: LAT101-1 gives ${status:-no status} at --wall=15, expected Satisfiable"
   fail=1
 else
   echo "  ok: LAT101-1 is Satisfiable at --wall=15"
 fi
 
-out=$(THVM_TPTP_TRACE=1 "$BIN" --wall=15 "$DATA/LAT122-1.p" 2>&1)
+extended=$(mktemp)
+trap 'rm -f "$extended"' EXIT
+cat "$DATA/LAT122-1.p" > "$extended"
+echo 'cnf(identity,axiom,fresh_identity(X) = X).' >> "$extended"
+out=$(THVM_TPTP_TRACE=1 "$BIN" --wall=15 "$extended" 2>&1)
 status=$(printf '%s\n' "$out" | sed -n 's/^% SZS status \([A-Za-z]*\).*/\1/p' | head -1)
 slot=$(printf '%s\n' "$out" | awk '$1 == "tptp" && $3 == "fmb-resume" { sub(/\.\.$/, "", $4); printf "%.2f", $5 - $4 }')
 if [ "$status" != "Satisfiable" ] && ! awk -v s="${slot:-0}" 'BEGIN { exit !(s >= 0.5 && s <= 0.9) }'; then

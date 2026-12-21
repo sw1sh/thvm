@@ -1091,3 +1091,68 @@ static u8 fol_fgj(const CnfState *s, const FolClause *c, u32 id, u32 asum) {
   free(x);
   return hit;
 }
+
+// A unit instance a = b inside a common context is strictly smaller than
+// the enclosing equation in every ground instance. Both sides of the
+// rule must match under one substitution, regardless of orientation.
+static u8 fol_fgj_instance(const CnfState *s, u32 id, Term a, Term b) {
+  if (term_tag(a) != TAG_CTR || !cnf_demod_root_maybe(s, term_ext(a))) {
+    return 0u;
+  }
+  FolDt *d = s->demod_dt;
+  u8 indexed = s->demod_dt_on && d != NULL && fol_dt_begin(d, s->n_ueq);
+  if (indexed) {
+    fol_dt_generals(d, a, 0u);
+  }
+  u32 n = indexed ? d->n_hits : s->n_ueq;
+  u8 hit = 0u;
+  for (u32 j = 0; j < n && !hit; j++) {
+    if (cnf_late_tick()) {
+      break;
+    }
+    u32 k = indexed ? d->hits[j] : j;
+    u32 i = s->ueq[k];
+    if (i == id || s->clauses[i] == NULL || s->cstale[i] || s->cassume[i] != 0u ||
+        i >= s->vgen->cap || !s->vgen->in[i] ||
+        term_ext(s->clauses[i]->lits[0].atom) != FOL_LAB_EQ) {
+      continue;
+    }
+    FolSubst sub = {{0}};
+    hit = fol_match(s->ueq_lhs[k], a, &sub) && fol_match(s->ueq_rhs[k], b, &sub);
+  }
+  if (indexed) {
+    fol_dt_end(d);
+  }
+  return hit;
+}
+
+static u8 fol_fgj_congruent(const CnfState *s, u32 id, Term a, Term b, u32 depth) {
+  if (depth > FOL_FGJ_DEPTH || cnf_late_tick()) {
+    return 0u;
+  }
+  if (fol_fgj_same(a, b)) {
+    return 1u;
+  }
+  if (depth && (fol_fgj_instance(s, id, a, b) || fol_fgj_instance(s, id, b, a))) {
+    return 1u;
+  }
+  if (term_tag(a) != TAG_CTR || term_tag(b) != TAG_CTR ||
+      term_ext(a) != term_ext(b) || term_ctr_n(a) != term_ctr_n(b)) {
+    return 0u;
+  }
+  for (u32 i = 0; i < term_ctr_n(a); i++) {
+    if (!fol_fgj_congruent(s, id, term_ctr_at(a, i), term_ctr_at(b, i), depth + 1u)) {
+      return 0u;
+    }
+  }
+  return 1u;
+}
+
+static u8 fol_fgj_context(const CnfState *s, const FolClause *c, u32 id) {
+  if (s->vgen == NULL || s->avatar_on || c->n_lits != 1u || c->lits[0].sign) {
+    return 0u;
+  }
+  Term eq = c->lits[0].atom;
+  return fol_atom_is_eq(eq) && term_ext(eq) == FOL_LAB_EQ &&
+         fol_fgj_congruent(s, id, term_ctr_at(eq, 0u), term_ctr_at(eq, 1u), 0u);
+}

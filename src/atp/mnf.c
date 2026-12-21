@@ -244,11 +244,13 @@ static u32 mnf_lookup_span(const AtpMnf *m, const AtpFtCell *c, u32 h) {
   }
 }
 
-// Node span twins ride only the EARLY nodes -- the interest set is
-// drawn from the members alive at the mode switch (MNF_SWITCH_NF), so
-// spans past this index would never be read and 400k of them would
-// cost real memory.
+// A single expansion can cross both the mode switch and the span cap.
+// Later members of the interest set recover their spans from the term.
 #define MNF_SPAN_NODE_CAP 4096u
+
+fn const AtpFtCell *mnf_node_span(const AtpMnf *m, u32 ni) {
+  return m->node_span != NULL && ni < MNF_SPAN_NODE_CAP ? m->node_span[ni] : NULL;
+}
 
 // Rebuild `c` with the subterm at child-index path p[0..p_len)
 // replaced by `rep` (adopted verbatim) -- the FT sibling of
@@ -297,10 +299,10 @@ static const AtpFtCell *g_mnf_ins_span = NULL;
 static const AtpFtCell *mnf_member_in_span(AtpState *s, const AtpMnf *m,
                                            u32 par) {
   AtpFt *a = (AtpFt *)s->ft_arena_ptr;
-  // Expansion-born members carry a span twin from birth: alias it
-  // (read-only input; the per-check normalize clones it anyway).
-  if (m->node_span != NULL && m->node_span[par] != NULL)
-    return m->node_span[par];
+  const AtpFtCell *span = mnf_node_span(m, par);
+  if (span != NULL) {
+    return span;
+  }
   Term t = m->nodes[par].term;
   const AtpFtCell *cand[2] = { s->goal_lhs_ft, s->goal_rhs_ft };
   for (u32 i = 0; i < 2u; i++) {
@@ -826,8 +828,7 @@ static void mnf_expand_node(AtpState *s, AtpMnf *m, u32 ni,
   MnfExpCtx c = { s, m, ni, m->nodes[ni].term, rule_lo, rule_hi,
                   in_sweep, 0u, 0u, 0, 0, 0u };
 #if defined(THVM_ATPFT_NORM) && defined(THVM_ATPFT_RULES)
-  c.root_ft = (m->node_span != NULL && ni < MNF_SPAN_NODE_CAP)
-                  ? m->node_span[ni] : NULL;
+  c.root_ft = mnf_node_span(m, ni);
 #endif
   cp_walk_positions(c.root, path, 0u, CP_MAX_DEPTH, mnf_exp_visit, &c, 0u);
   if (m->joined) return;
@@ -846,8 +847,7 @@ static void mnf_expand_node_fact(AtpState *s, AtpMnf *m, u32 ni,
   MnfExpCtx c = { s, m, ni, m->nodes[ni].term, 0u, 0u,
                   /*in_sweep=*/1u, 0u, /*use_fact=*/1u, fl, fr, orient };
 #if defined(THVM_ATPFT_NORM) && defined(THVM_ATPFT_RULES)
-  c.root_ft = (m->node_span != NULL && ni < MNF_SPAN_NODE_CAP)
-                  ? m->node_span[ni] : NULL;
+  c.root_ft = mnf_node_span(m, ni);
   c.fl_ft = fl_ft;
   c.fr_ft = fr_ft;
 #else

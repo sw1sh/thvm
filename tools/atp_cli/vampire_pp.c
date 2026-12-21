@@ -1400,7 +1400,7 @@ static u32 vpp_collect_defs(Vpp *v, VppDefs *d, VppDef **all) {
 }
 
 // FunctionDefinition::removeAllDefinitions (lines 242-361).
-static u8 vpp_fde_all(Vpp *v) {
+static u8 vpp_fde_all_record(Vpp *v, u8 (*record)(void *, u32, const VppDef *), void *ctx) {
   VppDefs  d = { (VppDef **)calloc(v->nlab ? v->nlab : 1u, sizeof(VppDef *)), v->nlab, v,
                  NULL, 0u, 0u, 0u };
   VppDef **all = (VppDef **)malloc(sizeof(VppDef *) * (v->n + 1u));
@@ -1457,6 +1457,10 @@ static u8 vpp_fde_all(Vpp *v) {
     }
     def->unit.role = role;
     def->mark = VPP_DEF_UNFOLDED;
+    if (record != NULL && !record(ctx, i, def)) {
+      d.failed = 1u;
+      break;
+    }
     v->n_fde++;
   }
   for (u32 i = 0; i < v->n && !d.failed; i++) {
@@ -1477,6 +1481,10 @@ static u8 vpp_fde_all(Vpp *v) {
   free(safe);
   free(blocked);
   return !d.failed;
+}
+
+static u8 vpp_fde_all(Vpp *v) {
+  return vpp_fde_all_record(v, NULL, NULL);
 }
 
 static void vpp_count_funs(Term t, u32 *occ, u32 nl, int add) {

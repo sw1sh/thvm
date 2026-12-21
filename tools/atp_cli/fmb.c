@@ -41,6 +41,7 @@
 // refused.
 
 #define FMB_MAX_ARITY   64u
+#define FMB_MAX_COND    16u
 #define FMB_MAX_N       64u
 #define FMB_LIT_BUDGET  40e6
 #define FMB_CELL_BUDGET 4e6
@@ -53,13 +54,18 @@
 enum { FMB_K_PRED = 1, FMB_K_FUN = 2, FMB_K_EQ = 3, FMB_K_TRUE = 4 };
 
 typedef struct {
-  u32  lab;        // input label; splitting predicates have none
+  u32  lab;        // input label, absent on private predicates and constants
   u32  arity;
   u8   pred;
-  u8   split;
+  u8   internal;
   u32 *tab;        // SAT variable of each cell at the current size
   u32 *val;        // the model's table at the claimed size
 } FmbSym;
+
+typedef struct {
+  FmbSym sym;
+  u32    record, side;
+} FmbElim;
 
 typedef struct {
   u8  kind;
@@ -80,6 +86,13 @@ typedef struct {
   u64    *hkey;
   u32    *hval;                // symbol index + 1, 0 empty
   u32     hcap;
+  u8      define;              // name ground equation sides before flattening
+  u32    *def_slot, *def_word;
+  u32     ndef, def_n, def_cap;
+  FmbSym  cond[FMB_MAX_COND];
+  u32     ncond, nguards;
+  FmbElim *elim;
+  u32     nelim;
   u32    *cl;                  // flat clauses: nvars, nlits, then literals
   u64     cl_n, cl_cap;
   u64    *cl_off;
@@ -90,6 +103,7 @@ typedef struct {
   u8      ratio10;             // constant symmetry prefix in tenths of the size
   u8      binary_cells;        // include off-diagonal entries in the symmetry order
   u8      uniform_only;        // all adjusted sorts share one carrier
+  u8      probe;               // suspend before a large uniform grounding
   double  lits, cells;
   int     stopped;             // the wall passed
   u32     cur_n;               // suspended size when resumable
@@ -183,6 +197,15 @@ static void fmb_reset(void) {
     free(g_fmb.sym[i].val);
   }
   free(g_fmb.sym); free(g_fmb.hkey); free(g_fmb.hval);
+  for (u32 i = 0; i < g_fmb.ncond; i++) {
+    free(g_fmb.cond[i].val);
+  }
+  for (u32 i = 0; i < g_fmb.nelim; i++) {
+    free(g_fmb.elim[i].sym.val);
+  }
+  free(g_fmb.elim);
+  free(g_fmb.def_slot);
+  free(g_fmb.def_word);
   free(g_fmb.cl); free(g_fmb.cl_off);
   free(g_fmb.cord);
   free(g_fmb.csort);
@@ -209,7 +232,7 @@ static double fmb_pow(double b, u32 e) {
 
 // --- symbols ---------------------------------------------------------------
 
-static u32 fmb_new_sym(u32 lab, u32 arity, int pred, int split) {
+static u32 fmb_new_sym(u32 lab, u32 arity, int pred, int internal) {
   if (!cdcl_grow((void **)&g_fmb.sym, &g_fmb.sym_cap, (u64)g_fmb.nsym + 1u, sizeof(FmbSym))) {
     tp_giveup("OOM in the finite model builder");
   }
@@ -218,7 +241,7 @@ static u32 fmb_new_sym(u32 lab, u32 arity, int pred, int split) {
   s->lab = lab;
   s->arity = arity;
   s->pred = (u8)pred;
-  s->split = (u8)split;
+  s->internal = (u8)internal;
   return g_fmb.nsym++;
 }
 
@@ -494,7 +517,7 @@ static int fmb_const_rank(u64 *key, u32 *m) {
     if (sy->pred || sy->arity != 0u) {
       continue;
     }
-    int ix = sy->split ? -1 : pc_ix_of(sy->lab);
+    int ix = sy->internal ? -1 : pc_ix_of(sy->lab);
     u32 rank = (ix >= 0) ? 0x80000000u + (u32)ix : 0xFFFFFFFFu;
     if (tab != NULL && ix >= 0) {
       u32 sl = fmb_name_hash(pc_sym[ix]) & (cap - 1u);
@@ -635,6 +658,99 @@ static FmbLit *fmb_push_lit(FmbFlat *f) {
   return l;
 }
 
+// As in Vampire, FMB/DefinitionIntroduction.hpp:61-151, give ground
+// arguments of literals one shared name per compound subterm. Names are
+// private symbol indices, never parser labels. Only the original signature
+// is used to evaluate a model or write its tables.
+#define FMB_DEF_SLOTS 8192u
+
+static void fmb_store(const FmbLit *lits, u32 nl);
+
+// A flat definition name = func(c1,...,ck) needs only one variable for
+// each distinct argument and one for the result. Every variable occurs
+// in the function literal, so splitting cannot reduce the width.
+static void fmb_def_emit(u32 name, u32 func, const u32 *arg, u32 k) {
+  FmbLit lits[FMB_MAX_ARITY + 2u];
+  u32    n = 0u;
+  FmbLit app = {.kind = FMB_K_FUN, .neg = 1u, .sym = func};
+  for (u32 j = 0; j < k; j++) {
+    u32 v = 0u;
+    while (v < n && lits[v].sym != arg[j]) {
+      v++;
+    }
+    if (v == n) {
+      lits[n++] = (FmbLit){.kind = FMB_K_FUN, .neg = 1u, .sym = arg[j], .a = {v}};
+    }
+    app.a[j] = v;
+  }
+  app.a[k] = n;
+  lits[n] = app;
+  lits[n + 1u] = (FmbLit){.kind = FMB_K_FUN, .sym = name, .a = {n}};
+  fmb_store(lits, n + 2u);
+}
+
+// fmb_note_vars has already bounded the depth. Intern the ordered tuple
+// (function, argument names) bottom up, without retaining heap terms.
+static u32 fmb_def_intern(Term t) {
+  u32 k = term_ctr_n(t);
+  if (k > FMB_MAX_ARITY) {
+    return UINT32_MAX;
+  }
+  if (k == 0u) {
+    return fmb_sym(term_ext(t), 0u, 0);
+  }
+  u32 arg[FMB_MAX_ARITY];
+  for (u32 j = 0; j < k; j++) {
+    arg[j] = fmb_def_intern(term_ctr_at(t, j));
+    if (arg[j] == UINT32_MAX) {
+      return UINT32_MAX;
+    }
+  }
+  u32 func = fmb_sym(term_ext(t), k, 0);
+  u32 h  = func;
+  for (u32 j = 0; j < k; j++) {
+    h = (h ^ arg[j]) * 16777619u;
+  }
+  if (g_fmb.def_slot == NULL) {
+    g_fmb.def_slot = (u32 *)calloc(FMB_DEF_SLOTS, sizeof(u32));
+    if (g_fmb.def_slot == NULL) {
+      tp_giveup("OOM in the finite model builder");
+    }
+  }
+  u32 sl = (h ^ (h >> 16)) & (FMB_DEF_SLOTS - 1u);
+  while (g_fmb.def_slot[sl] != 0u) {
+    const u32 *w = g_fmb.def_word + g_fmb.def_slot[sl] - 1u;
+    if (w[0] == func && memcmp(w + 2u, arg, k * sizeof(u32)) == 0) {
+      return w[1];
+    }
+    sl = (sl + 1u) & (FMB_DEF_SLOTS - 1u);
+  }
+  if (g_fmb.ndef >= FMB_DEF_SLOTS / 2u) {
+    return UINT32_MAX;
+  }
+  u32 off = g_fmb.def_n;
+  if (!cdcl_grow((void **)&g_fmb.def_word, &g_fmb.def_cap, off + k + 2u, sizeof(u32))) {
+    tp_giveup("OOM in the finite model builder");
+  }
+  u32 name = fmb_new_sym(UINT32_MAX, 0u, 0, 1);
+  g_fmb.def_slot[sl] = off + 1u;
+  u32 *w = g_fmb.def_word + off;
+  w[0] = func;
+  w[1] = name;
+  memcpy(w + 2u, arg, k * sizeof(u32));
+  g_fmb.def_n += k + 2u;
+  g_fmb.ndef++;
+  fmb_def_emit(name, func, arg, k);
+  return name;
+}
+
+static u32 fmb_def_name(Term t) {
+  if (!g_fmb.define || term_tag(t) != TAG_CTR || term_ctr_n(t) == 0u || !atp_term_is_ground(t)) {
+    return UINT32_MAX;
+  }
+  return fmb_def_intern(t);
+}
+
 // The local variable naming term t; definitions f(..) != z join the clause.
 static u32 fmb_flat_term(FmbFlat *f, Term t, u32 depth) {
   if (f->bad) {
@@ -661,9 +777,10 @@ static u32 fmb_flat_term(FmbFlat *f, Term t, u32 depth) {
       return f->memo_v[i];
     }
   }
-  u32 k = term_ctr_n(t);
+  u32 name = depth == 0u ? fmb_def_name(t) : UINT32_MAX;
+  u32 k    = name == UINT32_MAX ? term_ctr_n(t) : 0u;
   if (k > FMB_MAX_ARITY) {
-    f->bad = "a function past arity 16";
+    f->bad = "a function past the builder's arity bound";
     return 0u;
   }
   u32 args[FMB_MAX_ARITY];
@@ -677,7 +794,7 @@ static u32 fmb_flat_term(FmbFlat *f, Term t, u32 depth) {
   }
   l->kind = FMB_K_FUN;
   l->neg = 1u;
-  l->sym = fmb_sym(term_ext(t), k, 0);
+  l->sym = name == UINT32_MAX ? fmb_sym(term_ext(t), k, 0) : name;
   memcpy(l->a, args, k * sizeof(u32));
   l->a[k] = z;
   if (f->nmemo < FMB_MAX_CLAUSE_LITS) {
@@ -717,6 +834,90 @@ static void fmb_note_vars(FmbFlat *f, Term t, u32 depth) {
   }
 }
 
+// Inverse of the Horn encoding in ifeq10.c (i10_encode). The axiom
+// q(X,X,Y,Z) = Y forces q(a,b,c,d) = d to imply a != b or c = d.
+// When all uses have this form, choosing d off the diagonal gives the
+// converse and removes a four-argument table from the SAT search.
+static FmbSym *fmb_conditional(u32 lab) {
+  for (u32 i = 0; i < g_fmb.ncond; i++) {
+    if (g_fmb.cond[i].lab == lab) {
+      return &g_fmb.cond[i];
+    }
+  }
+  return NULL;
+}
+
+static u32 fmb_conditional_axiom(const FolClause *c) {
+  if (c->lits[0].sign) {
+    return UINT32_MAX;
+  }
+  Term a = c->lits[0].atom;
+  Term s = term_ctr_at(a, 0u), t = term_ctr_at(a, 1u);
+  if (term_tag(s) == TAG_FVR) {
+    s = t;
+    t = term_ctr_at(a, 0u);
+  }
+  if (term_tag(s) != TAG_CTR || term_ctr_n(s) != 4u || term_tag(t) != TAG_FVR) {
+    return UINT32_MAX;
+  }
+  u32 v[4];
+  for (u32 j = 0; j < 4u; j++) {
+    Term u = term_ctr_at(s, j);
+    if (term_tag(u) != TAG_FVR) {
+      return UINT32_MAX;
+    }
+    v[j] = term_ext(u);
+  }
+  if (v[0] != v[1] || v[2] != term_ext(t) ||
+      v[0] == v[2] || v[0] == v[3] || v[2] == v[3]) {
+    return UINT32_MAX;
+  }
+  return term_ext(s);
+}
+
+static int fmb_conditional_head(Term s, Term t) {
+  return term_tag(s) == TAG_CTR && term_ctr_n(s) == 4u &&
+         fmb_conditional(term_ext(s)) != NULL && fmb_term_eq(term_ctr_at(s, 3u), t, 0u);
+}
+
+static void fmb_flat_eq(FmbFlat *f, Term s, Term t, int neg) {
+  if (term_tag(s) == TAG_FVR && term_tag(t) == TAG_FVR) {
+    FmbLit *l = fmb_push_lit(f);
+    if (l != NULL) {
+      l->kind = FMB_K_EQ;
+      l->neg = (u8)neg;
+      l->a[0] = fmb_flat_term(f, s, 0u);
+      l->a[1] = fmb_flat_term(f, t, 0u);
+    }
+    return;
+  }
+  if (term_tag(s) == TAG_FVR) {
+    Term x = s;
+    s = t;
+    t = x;
+  }
+  if (term_tag(s) != TAG_CTR || term_ctr_n(s) > FMB_MAX_ARITY) {
+    f->bad = "an equation side the builder does not read";
+    return;
+  }
+  u32 name = fmb_def_name(s);
+  u32 y    = fmb_flat_term(f, t, 0u);
+  u32 ks   = name == UINT32_MAX ? term_ctr_n(s) : 0u;
+  u32 args[FMB_MAX_ARITY];
+  for (u32 i = 0; i < ks; i++) {
+    args[i] = fmb_flat_term(f, term_ctr_at(s, i), 1u);
+  }
+  FmbLit *l = fmb_push_lit(f);
+  if (f->bad) {
+    return;
+  }
+  l->kind = FMB_K_FUN;
+  l->neg = (u8)neg;
+  l->sym = name == UINT32_MAX ? fmb_sym(term_ext(s), ks, 0) : name;
+  memcpy(l->a, args, ks * sizeof(u32));
+  l->a[ks] = y;
+}
+
 static void fmb_flat_atom(FmbFlat *f, Term a, int neg) {
   if (term_tag(a) != TAG_CTR) {
     f->bad = "a non-symbol atom";
@@ -726,40 +927,24 @@ static void fmb_flat_atom(FmbFlat *f, Term a, int neg) {
   u32 k = term_ctr_n(a);
   if (fol_atom_is_eq(a)) {
     Term s = term_ctr_at(a, 0u), t = term_ctr_at(a, 1u);
-    if (term_tag(s) == TAG_FVR && term_tag(t) == TAG_FVR) {
-      FmbLit *l = fmb_push_lit(f);
-      if (l != NULL) {
-        l->kind = FMB_K_EQ;
-        l->neg = (u8)neg;
-        l->a[0] = fmb_flat_term(f, s, 0u);
-        l->a[1] = fmb_flat_term(f, t, 0u);
+    if (!neg && g_fmb.ncond) {
+      while (!f->bad) {
+        if (!fmb_conditional_head(s, t)) {
+          if (!fmb_conditional_head(t, s)) {
+            break;
+          }
+          Term tmp = s;
+          s = t;
+          t = tmp;
+        }
+        fmb_flat_eq(f, term_ctr_at(s, 0u), term_ctr_at(s, 1u), 1);
+        g_fmb.nguards++;
+        s = term_ctr_at(s, 2u);
       }
-      return;
     }
-    if (term_tag(s) == TAG_FVR) {
-      Term x = s;
-      s = t;
-      t = x;
+    if (!f->bad) {
+      fmb_flat_eq(f, s, t, neg);
     }
-    if (term_tag(s) != TAG_CTR || term_ctr_n(s) > FMB_MAX_ARITY) {
-      f->bad = "an equation side the builder does not read";
-      return;
-    }
-    u32 y = fmb_flat_term(f, t, 0u);
-    u32 ks = term_ctr_n(s);
-    u32 args[FMB_MAX_ARITY];
-    for (u32 i = 0; i < ks; i++) {
-      args[i] = fmb_flat_term(f, term_ctr_at(s, i), 1u);
-    }
-    FmbLit *l = fmb_push_lit(f);
-    if (f->bad) {
-      return;
-    }
-    l->kind = FMB_K_FUN;
-    l->neg = (u8)neg;
-    l->sym = fmb_sym(term_ext(s), ks, 0);
-    memcpy(l->a, args, ks * sizeof(u32));
-    l->a[ks] = y;
     return;
   }
   if (lab == PC_LAB_TRUE || lab == PC_LAB_FALSE) {
@@ -1546,6 +1731,190 @@ static const char *fmb_flatten(const FolClause *c) {
   return NULL;
 }
 
+static const char *fmb_flatten_set(FolClause **cls, u32 ncl) {
+  for (u32 i = 0; i < ncl; i++) {
+    const FolClause *c = cls[i];
+    if (c == NULL || (g_fmb.ncond && fmb_conditional(fmb_conditional_axiom(c)))) {
+      continue;
+    }
+    const char *why = fmb_flatten(c);
+    if (why != NULL) {
+      return why;
+    }
+  }
+  return NULL;
+}
+
+static const char *fmb_flatten_all(FolClause **cls, u32 ncl) {
+  g_fmb.define = !g_fmb_typed;
+  for (u32 i = 0; i < ncl && g_fmb.define; i++) {
+    const FolClause *c = cls[i];
+    if (c == NULL) {
+      continue;
+    }
+    if (c->n_lits != 1u || !fol_atom_is_eq(c->lits[0].atom)) {
+      g_fmb.define = 0;
+      g_fmb.ncond = 0u;
+      break;
+    }
+    u32 lab = fmb_conditional_axiom(c);
+    if (lab != UINT32_MAX && g_fmb.ncond < FMB_MAX_COND && !fmb_conditional(lab)) {
+      g_fmb.cond[g_fmb.ncond++] = (FmbSym){.lab = lab, .arity = 4u};
+    }
+  }
+  const char *why = fmb_flatten_set(cls, ncl);
+  for (u32 i = 0; i < g_fmb.ncond; i++) {
+    // Any other occurrence registered an ordinary symbol. Restore the
+    // unrestricted interpretation, including the original projection law.
+    if (why != NULL || fmb_find(g_fmb.cond[i].lab, 4u, 0) != NULL) {
+      fmb_reset();
+      g_fmb.define = 1u;
+      return fmb_flatten_set(cls, ncl);
+    }
+  }
+  return why;
+}
+
+static Term fmb_record_body(u32 i) {
+  Term f = g_oe_form[i].formula;
+  while (term_tag(f) == TAG_CTR && term_ext(f) == FOL_LAB_ALL && term_ctr_n(f) == 2u) {
+    f = term_ctr_at(f, 1u);
+  }
+  return f;
+}
+
+// Check the records before clausification. Resolution with deletion can
+// produce a unit from a non-unit, so scanning the loaded clauses is too late.
+static int fmb_unit_input(int count) {
+  if (g_oe_nform == 0 || count != g_oe_nform) {
+    return 0;
+  }
+  for (int i = 0; i < g_oe_nform; i++) {
+    Term f = fmb_record_body((u32)i);
+    if (term_tag(f) == TAG_CTR && term_ext(f) == FOL_LAB_NOT && term_ctr_n(f) == 1u) {
+      f = term_ctr_at(f, 0u);
+    }
+    if (!fol_atom_is_eq(f)) {
+      return 0;
+    }
+  }
+  return 1;
+}
+
+#define FMB_FDE_CLAUSES 600u
+#define FMB_FDE_NODES   8192u
+#define FMB_FDE_RHS     128u
+
+// Bound both the recursive preprocessing and the expanded terms passed
+// to flattening. A shared subtree counts at every occurrence.
+static int fmb_fde_fits(Term t, u32 depth, u32 *left) {
+  if (*left == 0u || depth > FMB_MAX_DEPTH) {
+    return 0;
+  }
+  (*left)--;
+  if (term_tag(t) != TAG_CTR) {
+    return term_tag(t) == TAG_FVR;
+  }
+  for (u32 j = 0; j < term_ctr_n(t); j++) {
+    if (!fmb_fde_fits(term_ctr_at(t, j), depth + 1u, left)) {
+      return 0;
+    }
+  }
+  return 1;
+}
+
+// A pause may rewind the heap. Retain the source record in dependency
+// order, never a pointer into the temporary clausification.
+static u8 fmb_record_definition(void *ctx, u32 i, const VppDef *def) {
+  u32 left = FMB_FDE_RHS;
+  if (!fmb_fde_fits(def->rhs, 0u, &left) ||
+      def->unit.src < 0 || def->unit.src >= g_oe_nform) {
+    return 0u;
+  }
+  Term eq = fmb_record_body((u32)def->unit.src);
+  if (!fol_atom_is_eq(eq)) {
+    return 0u;
+  }
+  u32 k = term_ctr_n(def->lhs);
+  for (u32 side = 0; side < 2u; side++) {
+    Term lhs = term_ctr_at(eq, side);
+    if (term_tag(lhs) != TAG_CTR || term_ext(lhs) != def->fun || term_ctr_n(lhs) != k) {
+      continue;
+    }
+    for (u32 j = 0; j < k; j++) {
+      if (term_tag(term_ctr_at(lhs, j)) != TAG_FVR) {
+        return 0u;
+      }
+    }
+    FmbElim *defs = (FmbElim *)ctx;
+    defs[i] = (FmbElim){.sym = {.lab = def->fun, .arity = k},
+                        .record = (u32)def->unit.src, .side = side};
+    return 1u;
+  }
+  return 0u;
+}
+
+// Shell/Preprocess.cpp:308-312. Only the builder's own unit clausification
+// has a one-to-one correspondence with the source records.
+static int fmb_eliminate(FolClause **cls, u32 ncl) {
+  if (g_fmb_typed || ncl > FMB_FDE_CLAUSES || !fmb_unit_input((int)ncl)) {
+    return 0;
+  }
+  VppHooks hooks = { fof_vpp_fresh, fof_vpp_protect, fof_vpp_eq_lab, NULL };
+  Vpp v = {.hooks = hooks};
+  u32 left = FMB_FDE_NODES;
+  int candidate = 0;
+  for (u32 i = 0; i < ncl; i++) {
+    const FolClause *c = cls[i];
+    if (c == NULL || c->n_lits != 1u || !fol_atom_is_eq(c->lits[0].atom) ||
+        !fmb_fde_fits(c->lits[0].atom, 0u, &left)) {
+      return 0;
+    }
+    if (!candidate && !c->lits[0].sign) {
+      Term a = term_ctr_at(c->lits[0].atom, 0u);
+      Term b = term_ctr_at(c->lits[0].atom, 1u);
+      candidate = (term_ctr_n(a) && vpp_defines(&v, a, b)) ||
+                  (term_ctr_n(b) && vpp_defines(&v, b, a));
+    }
+  }
+  u64 cap = gc_enabled() ? gc_from_end() : thvm_heap_cells();
+  // Each source occurrence copies at most one unfolded right side.
+  // Each copied node costs one arity cell plus one cell per child.
+  u64 reserve = (FMB_FDE_NODES - left) * 2u * (FMB_FDE_RHS + 1u);
+  if (!candidate || HEAP_NEXT + reserve > cap || fmb_poll(NULL)) {
+    return 0;
+  }
+  FmbElim *defs = (FmbElim *)calloc(ncl, sizeof(FmbElim));
+  FolClause *kept[FMB_FDE_CLAUSES];
+  u8 role[FMB_FDE_CLAUSES] = {0};
+  int ok = 0;
+  u64 base = HEAP_NEXT;
+  if (defs != NULL && vpp_build(&v, cls, role, NULL, NULL, (int)ncl, &hooks) &&
+      vpp_fde_all_record(&v, fmb_record_definition, defs) && v.n_fde != 0u) {
+    left = 65536u;
+    u32 i = 0u;
+    for (; i < v.n; i++) {
+      kept[i] = v.u[i].c;
+      if (!fmb_fde_fits(kept[i]->lits[0].atom, 0u, &left)) {
+        break;
+      }
+    }
+    if (i == v.n && fmb_flatten_all(kept, v.n) == NULL) {
+      g_fmb.elim = defs;
+      g_fmb.nelim = v.n_fde;
+      ok = 1;
+    } else {
+      fmb_reset();
+    }
+  }
+  vpp_free(&v);
+  HEAP_NEXT = base;
+  if (!ok) {
+    free(defs);
+  }
+  return ok;
+}
+
 // --- grounding -------------------------------------------------------------
 
 fn u32 fmb_cells(const FmbSym *s, u32 n) {
@@ -1863,7 +2232,7 @@ static int fmb_axioms(u32 n, CdclLit act) {
     for (u32 a = 0; a + 2u < n && ncells < FMB_ORDER_CELLS; a++) {
       for (u32 j = 0; j < g_fmb.nsym && ncells < FMB_ORDER_CELLS; j++) {
         const FmbSym *r = &g_fmb.sym[j];
-        if (r->pred || r->split) {
+        if (r->pred || r->internal) {
           continue;
         }
         if (r->arity == 1u) {
@@ -3074,6 +3443,81 @@ static const char *fmb_refusal(const char *text, u8 **skind, u32 **sarity) {
 
 static int fmb_eval_mini(Term f, u32 n, double *work);
 
+// Expand the chosen conditionals for the ordinary evaluator and writer.
+static int fmb_conditional_tables(u32 n) {
+  u64 cells = (u64)n * n * n * n;
+  if (cells * g_fmb.ncond > FMB_CELL_BUDGET) {
+    return 0;
+  }
+  for (u32 i = 0; i < g_fmb.ncond; i++) {
+    FmbSym *s = &g_fmb.cond[i];
+    free(s->val);
+    s->val = (u32 *)malloc(cells * sizeof(u32));
+    if (s->val == NULL) {
+      return 0;
+    }
+    u32 at = 0u;
+    for (u32 a = 0; a < n; a++) {
+      for (u32 b = 0; b < n; b++) {
+        for (u32 c = 0; c < n; c++) {
+          for (u32 d = 0; d < n; d++) {
+            s->val[at++] = (a == b) ? c : d;
+          }
+        }
+      }
+    }
+  }
+  return 1;
+}
+
+// FiniteModelMultiSorted.cpp:1145ff. Materialize each eliminated table
+// after its dependencies, using the source equation's argument order.
+static int fmb_definition_tables(u32 n, double *work) {
+  double cells = 0.0;
+  for (u32 i = 0; i < g_fmb.nelim; i++) {
+    FmbElim *def = &g_fmb.elim[i];
+    FmbSym  *s = &def->sym;
+    int ix = pc_ix_of(s->lab);
+    double count = fmb_pow((double)n, s->arity);
+    cells += count;
+    if (ix < 0 || g_fmb_pc[ix] != NULL || cells > FMB_CELL_BUDGET || fmb_poll(NULL)) {
+      return 0;
+    }
+    Term eq = fmb_record_body(def->record);
+    Term lhs = term_ctr_at(eq, def->side);
+    Term rhs = term_ctr_at(eq, 1u - def->side);
+    u32 vars[FMB_MAX_ARITY];
+    for (u32 j = 0; j < s->arity; j++) {
+      vars[j] = term_ext(term_ctr_at(lhs, j));
+      if (!cdcl_grow((void **)&g_fmb_env, &g_fmb_env_cap, (u64)vars[j] + 1u, sizeof(i32))) {
+        return 0;
+      }
+    }
+    for (u32 j = 0; j < g_fmb_env_cap; j++) {
+      g_fmb_env[j] = -1;
+    }
+    free(s->val);
+    s->val = (u32 *)malloc((size_t)count * sizeof(u32));
+    if (s->val == NULL) {
+      return 0;
+    }
+    for (u32 tuple = 0; tuple < (u32)count; tuple++) {
+      u32 x = tuple;
+      for (u32 j = s->arity; j > 0u; j--) {
+        g_fmb_env[vars[j - 1u]] = (i32)(x % n);
+        x /= n;
+      }
+      u32 val = fmb_eval_term(rhs, n, work);
+      if (val >= n || *work > FMB_EVAL_BUDGET) {
+        return 0;
+      }
+      s->val[tuple] = val;
+    }
+    g_fmb_pc[ix] = s;
+  }
+  return 1;
+}
+
 // Check the symbol tables s->val of size n against every original record
 // and claim the model when all of them evaluate true.  Past the
 // evaluation budget, the records left are read miniscoped (fmb_eval_mini)
@@ -3083,12 +3527,21 @@ static void fmb_claim_tables(const char *text, u32 n) {
   u32 *sarity = NULL;
   const char *why = fmb_poll(NULL) ? "the wall during original-model evaluation"
                                   : fmb_refusal(text, &skind, &sarity);
+  if (why == NULL && g_fmb.ncond && !fmb_conditional_tables(n)) {
+    why = "conditional tables too large";
+  }
   for (int i = 0; why == NULL && i < pc_nsyms; i++) {
     if (skind[i] != 0u) {
       g_fmb_pc[i] = fmb_find(pc_lab_of(i), sarity[i], skind[i] == 1u);
+      if (g_fmb_pc[i] == NULL && skind[i] == 2u && sarity[i] == 4u) {
+        g_fmb_pc[i] = fmb_conditional(pc_lab_of(i));
+      }
     }
   }
   double work = 0.0, mwork = 0.0;
+  if (why == NULL && g_fmb.nelim && !fmb_definition_tables(n, &work)) {
+    why = "cannot reconstruct eliminated functions";
+  }
   int trace = fmb_trace();
   fmb_blocks_reset();
   for (int r = 0; why == NULL && r < g_oe_nform; r++) {
@@ -4338,7 +4791,7 @@ static int fmb_ms_claim(const FmbMs *ms, const u8 *sz, const Cdcl *s, const u32 
   }
   double total = 0.0;
   for (u32 i = 0; i < g_fmb.nsym; i++) {
-    if (!g_fmb.sym[i].split) {
+    if (!g_fmb.sym[i].internal) {
       total += fmb_pow((double)n, g_fmb.sym[i].arity);
     }
   }
@@ -4350,7 +4803,7 @@ static int fmb_ms_claim(const FmbMs *ms, const u8 *sz, const Cdcl *s, const u32 
     FmbSym *sy = &g_fmb.sym[i];
     free(sy->val);
     sy->val = NULL;
-    if (sy->split) {
+    if (sy->internal) {
       continue;
     }
     u32 ntup = (u32)fmb_pow((double)n, sy->arity);
@@ -4649,10 +5102,10 @@ static int fmb_loop(const char *text, u32 n, u8 phase, CdclLit act, int keep_on_
   const char *why = NULL;
   int trace = fmb_trace();
   int can_resume = 0;
-  // A resumed slice shares with a multi-sorted search that fixed a sort
-  // first; one of fmb_resume_ms gives it the whole slice and leaves the
-  // climb where it stopped.
-  int ms_claimed = g_fmb.ms_tried && fmb_ms_fixed(0) && !fmb_poll(NULL) && fmb_try_multisorted(text, g_fmb_ms_only);
+  // After a probe, try the deferred multi-sorted search if size two
+  // was refuted. Later resumptions lead with it only for a fixed sort.
+  int try_ms = g_fmb.ms_tried ? fmb_ms_fixed(0) : g_fmb.refuted_n >= 2u;
+  int ms_claimed = try_ms && !fmb_poll(NULL) && fmb_try_multisorted(text, g_fmb_ms_only);
   if (!ms_claimed && g_fmb_ms_only) {
     why = "the wall";
     can_resume = 1;
@@ -4663,6 +5116,17 @@ static int fmb_loop(const char *text, u32 n, u8 phase, CdclLit act, int keep_on_
       n++;
       double el = 0.0, ec = 0.0;
       fmb_estimate(n, &el, &ec);
+      if (g_fmb.probe && g_fmb.lits + el + g_fmb.cells + ec > 65536.0) {
+        if (trace) {
+          fprintf(stderr, "fmb probe pause %u literals %.0f cells %.0f\n", n,
+                  g_fmb.lits + el, g_fmb.cells + ec);
+        }
+        why = "probe budget";
+        can_resume = 1;
+        g_fmb.cur_n = n - 1u;
+        g_fmb.resume_phase = FMB_RESUME_GROUND;
+        break;
+      }
       const char *bound = n > FMB_MAX_N ? "size" :
                           g_fmb.lits + el > FMB_LIT_BUDGET ? "ground-literals" :
                           g_fmb.cells + ec > FMB_CELL_BUDGET ? "table-cells" : NULL;
@@ -4814,7 +5278,7 @@ static int fmb_loop(const char *text, u32 n, u8 phase, CdclLit act, int keep_on_
       while (g_fmb.nopen > 0u && g_fmb.mono) {
         fmb_close(0u);
       }
-      if (n == 2u && !g_fmb.ms_tried && !fmb_poll(NULL)) {
+      if (n == 2u && !g_fmb.probe && !g_fmb.ms_tried && !fmb_poll(NULL)) {
         if (fmb_try_multisorted(text, 0)) {
           break;
         }
@@ -4855,6 +5319,7 @@ typedef struct {
   u8  frontend;
   u8  binary_cells;
   u8  ratio10;
+  u8  probe;
 } FmbOptions;
 
 // Search sizes 1, 2, ... until a model is claimed, the budget or the wall
@@ -4884,8 +5349,8 @@ static int fmb_run_ex(FolClause **cls, int ncl, const char *text, int keep_on_wa
   int mini = !opts.frontend && ncl <= (int)FMB_MINI_CLAUSES && fmb_clausify();
   double flattening = trace ? cli_wall_now() : 0.0;
   u32 miniscoped_clauses = mini ? g_fmb_nmcls : 0u;
-  for (u32 i = 0; mini && i < g_fmb_nmcls && why == NULL; i++) {
-    why = fmb_flatten(g_fmb_mcls[i]);
+  if (mini && !fmb_eliminate(g_fmb_mcls, g_fmb_nmcls)) {
+    why = fmb_flatten_all(g_fmb_mcls, g_fmb_nmcls);
   }
   fmb_mcls_free();
   if (!mini || why != NULL) {
@@ -4894,14 +5359,18 @@ static int fmb_run_ex(FolClause **cls, int ncl, const char *text, int keep_on_wa
               mini ? why : "the miniscoped clausification stopped");
     }
     fmb_reset();
-    why = NULL;
-    for (int i = 0; i < ncl && why == NULL; i++) {
-      if (cls[i] != NULL) {
-        why = fmb_flatten(cls[i]);
-      }
-    }
+    why = fmb_flatten_all(cls, (u32)ncl);
   }
   if (trace) {
+    if (g_fmb.nelim != 0u) {
+      fprintf(stderr, "fmb eliminated %u functions\n", g_fmb.nelim);
+    }
+    if (g_fmb.ncond != 0u) {
+      fprintf(stderr, "fmb conditionals %u guards %u\n", g_fmb.ncond, g_fmb.nguards);
+    }
+    if (g_fmb.ndef != 0u) {
+      fprintf(stderr, "fmb ground definitions %u\n", g_fmb.ndef);
+    }
     if (opts.frontend) {
       fprintf(stderr, "fmb frontend %d clauses\n", ncl);
     }
@@ -4929,6 +5398,7 @@ static int fmb_run_ex(FolClause **cls, int ncl, const char *text, int keep_on_wa
   g_fmb.uniform_only = opts.uniform_only;
   g_fmb.binary_cells = opts.binary_cells;
   g_fmb.ratio10 = opts.ratio10;
+  g_fmb.probe = opts.probe;
   if (trace) {
     fprintf(stderr, "fmb start %u\n", opts.start_n);
   }
@@ -4938,6 +5408,10 @@ static int fmb_run_ex(FolClause **cls, int ncl, const char *text, int keep_on_wa
 static int fmb_resume(const char *text, int keep_on_wall) {
   if (!g_fmb.resumable || g_fmb.sat == NULL) {
     return 0;
+  }
+  if (g_fmb.probe) {
+    g_fmb.probe = 0u;
+    g_fmb_wall_stopped = 0;
   }
   g_fmb.resumable = 0u;
   g_fmb.stopped = 0;
@@ -4963,6 +5437,10 @@ static int fmb_run(FolClause **cls, int ncl, const char *text) {
 static int fmb_input_refused(void) {
   return g_cli_tfa || g_cli_tf1 || g_cli_thf || g_te_native_neq != 0;
 }
+
+#ifdef THVM_TPTP_PORTFOLIO
+#include "fmb_lattice.c"
+#endif
 
 // A problem past the label range (tp_fof_load) is still decided when
 // every record is true once every atom is: fof and cnf records with no
