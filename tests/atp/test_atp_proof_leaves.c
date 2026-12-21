@@ -1144,6 +1144,27 @@ static void test_structural_skolemization(void) {
         "the conclusion's universal prefix may come in any order");
 }
 
+static void test_definition_reparse(void) {
+  const char *name = "definition replay across parses";
+  // Identical record counts, parent indices and allocated step table.
+  char proof[] =
+    "fof(f,axiom,![X] : (p(X) | q | r | ((t(X) | $false) & s(X) & a1 & a2 & a3 & a4 & a5 & a6 & a7))).\n"
+    "cnf(d,plain,(def8(X) | p(X) | q | r),inference(cnf_transformation,"
+    "[status(esa),new_symbols(definition,[def8])],[f])).\n"
+    "cnf(e,plain,(t(Y) | $false | ~def8(Y)),inference(cnf_transformation,[status(esa)],[f])).\n";
+  char *literal = strstr(proof, "t(Y)");
+  for (int pass = 0; pass < 3; pass++) {
+    *literal = pass == 1 ? 'p' : 't';
+    pc_parse_all(proof);
+    pc_index_steps();
+    pc_sym_index_build();
+    check(pc_nstep == 3 && pc_defcnf_group_matches(1) == (pass != 1) &&
+          pc_defcnf_group_matches(2) == (pass != 1), name,
+          pass == 1 ? "discard the previous positive verdict" : "accept the original group");
+  }
+  pc_parse_all("");
+}
+
 static void test_structural_cnf(void) {
   PcParse scope;
   Term parent = pc_parse_read("![X,Y,Z]:((p(X) | s(Y)) | (q(X,Y) & r(Y,Z)))", &scope);
@@ -1847,6 +1868,7 @@ int main(void) {
   test_congruence_closure_step();
   test_structural_skolemization();
   test_structural_cnf();
+  test_definition_reparse();
   test_completion_writer();
   test_completion_citations();
   test_forward_shortcuts();

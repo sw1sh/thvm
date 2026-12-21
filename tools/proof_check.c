@@ -5530,6 +5530,7 @@ static Term pc_defcnf_relabel(Term t, const u32 *map, u32 nn) {
 #define PC_DEFCNF_NAMES 4096
 static int  g_dc_grp[PC_DEFCNF_GROUP];
 static int  g_dc_ng = 0;
+static int  g_dc_parent = -1;
 static u32  g_dc_names[PC_DEFCNF_NAMES], g_dc_map[PC_DEFCNF_NAMES];
 
 // Whether the replay of the parent's definitional CNF holds the group's
@@ -5564,6 +5565,9 @@ static int pc_defcnf_replay_matches(int p, const char *pre, const u32 *names, in
         Term lit = cl[i]->lits[l].sign ? fol_mk_not(cl[i]->lits[l].atom) : cl[i]->lits[l].atom;
         rt[i] = (rt[i] == 0) ? lit : fol_mk_or(rt[i], lit);
       }
+      // Simplifying before naming can change the number and order of
+      // definitions. Remove false disjuncts only on the emitted clauses.
+      rt[i] = pc_simp_tf(rt[i]);
     }
     for (u32 k0 = 0; rt != NULL && k0 < nrep && !verdict && nmin >= (long)k0; k0++) {
       long o = nmin - (long)k0;
@@ -5582,7 +5586,8 @@ static int pc_defcnf_replay_matches(int p, const char *pre, const u32 *names, in
       u64 omark = HEAP_NEXT;
       int all = 1;
       for (int g = 0; g < ng && all; g++) {
-        Term shape = pc_cnf_clause_shape(pc_strip_forall(pc_steps[group[g]].formula));
+        Term row = pc_strip_forall(pc_steps[group[g]].formula);
+        Term shape = pc_cnf_clause_shape(pc_simp_tf(row));
         int hit = 0;
         for (u32 i = 0; shape != 0 && i < nc && !hit; i++) {
           hit = rt[i] != 0 && pc_clause_variant(pc_defcnf_relabel(rt[i], g_dc_map, nrep), shape);
@@ -5618,12 +5623,9 @@ static int pc_defcnf_group_matches(int idx) {
     return 0;
   }
   // One verdict per group, for the group's members only.
-  static const PcStep *c_steps = NULL;
-  static int c_nstep = -1, c_par = -1, c_verdict = 0;
-  if (!(c_steps == pc_steps && c_nstep == pc_nstep && c_par == p)) {
-    c_steps = pc_steps;
-    c_nstep = pc_nstep;
-    c_par = p;
+  static int c_verdict = 0;
+  if (g_dc_parent != p) {
+    g_dc_parent = p;
     c_verdict = 0;
     g_dc_ng = 0;
     nn = 0;
@@ -6875,6 +6877,8 @@ static char *pc_read(const char *file, size_t *len) {
 // pc_nskipped.  Restores the text bytes it NUL-patches, so it can run
 // again on the same buffer.
 static void pc_parse_all(char *text) {
+  // A new proof can reuse the step array, its length and every parent index.
+  g_dc_parent = -1;
   for (int i = 0; i < pc_nstep; i++) {
     free(pc_steps[i].thf_info);
     free(pc_steps[i].erased_long_name);

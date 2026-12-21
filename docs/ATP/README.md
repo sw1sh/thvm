@@ -51,7 +51,12 @@ Two surfaces drive it:
   match under one variable renaming, including multiplicities. An
   exhausted search leaves this check inconclusive. The two-parent
   replay also simplifies explicit `$false` disjuncts in split proofs.
-  See `tests/atp/native_distributed_clause.sh`.
+  For clauses with new definitions it performs this simplification
+  after assigning names, so auxiliary definitions keep their original
+  order. The verdict for a group of definitions can be reused only
+  while checking the same proof. See `tests/atp/native_distributed_clause.sh`,
+  `tests/atp/native_definition_constants.sh` and the repeated-parse
+  test in `tests/atp/test_atp_proof_leaves.c`.
   Both strict profiles can verify a reduction of one untyped clause by
   matching its surviving literals in order under one substitution.
   Child variables stay fixed. Equality resolution can remove a reflexive
