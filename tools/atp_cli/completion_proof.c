@@ -1181,6 +1181,78 @@ static int cli_short_rule(AtpState *s, u32 id, AtpRederiveStep *rule) {
   return cli_tp_cached(s, id, &rule->l, &rule->r) && cli_short_pair(rule->l, rule->r);
 }
 
+// Align the two lists of rule citations by longest common subsequence.
+// A common citation only proposes a simultaneous rewrite. Replay every
+// changed equation pair, including the reordered one-sided steps.
+static u32 cli_align_steps(AtpRederiveStep *row, u32 n,
+                           const AtpRederiveStep *rules, u32 nr, double end) {
+  typedef struct {
+    Term term;
+    u32  eq;
+  } Side;
+  Side left[CLI_UNIT_STEPS + 1], right[CLI_UNIT_STEPS + 1];
+  left[0].term = row[0].l;
+  right[0].term = row[0].r;
+  u32 a = 0u, b = 0u;
+  for (u32 k = 1u; k <= n; k++) {
+    if (!kbo_eq(left[a].term, row[k].l)) {
+      left[++a] = (Side){row[k].l, row[k].eq};
+    }
+    if (!kbo_eq(right[b].term, row[k].r)) {
+      right[++b] = (Side){row[k].r, row[k].eq};
+    }
+  }
+  if (!a || !b || a == n || b == n) {
+    return n;
+  }
+  u8 shared[CLI_UNIT_STEPS + 1][CLI_UNIT_STEPS + 1] = {{0}};
+  for (u32 i = a; i-- > 0u;) {
+    for (u32 j = b; j-- > 0u;) {
+      u8 x = shared[i + 1u][j], y = shared[i][j + 1u];
+      if (left[i + 1u].eq == right[j + 1u].eq) {
+        shared[i][j] = 1u + shared[i + 1u][j + 1u];
+      } else {
+        shared[i][j] = x >= y ? x : y;
+      }
+    }
+  }
+  if (a + b - shared[0][0] >= n) {
+    return n;
+  }
+  AtpRederiveStep merged[CLI_UNIT_STEPS];
+  u32 length = 0u;
+  for (u32 i = 0u, j = 0u; i < a || j < b;) {
+    if (cli_wall_now() >= end || cli_emit_late()) {
+      return n;
+    }
+    Term l = left[i].term, r = right[j].term;
+    u32 id;
+    if (i < a && j < b && left[i + 1u].eq == right[j + 1u].eq) {
+      id = left[++i].eq;
+      j++;
+    } else if (j == b || (i < a && shared[i + 1u][j] >= shared[i][j + 1u])) {
+      id = left[++i].eq;
+    } else {
+      id = right[++j].eq;
+    }
+    Term x = left[i].term, y = right[j].term;
+    u32 k = 0u;
+    while (k < nr && rules[k].eq != id) {
+      k++;
+    }
+    if (k == nr || !cli_short_pair(x, y) ||
+        !pc_demod_eq(rules[k].l, rules[k].r, l, r, x, y)) {
+      return n;
+    }
+    merged[length++] = (AtpRederiveStep){x, y, id};
+  }
+  if (cli_wall_now() >= end || cli_emit_late()) {
+    return n;
+  }
+  memcpy(row + 1u, merged, length * sizeof(*row));
+  return length;
+}
+
 // Choose the route before visiting the rule proofs so a skipped rule
 // does not leave its unused supporting derivation in the certificate.
 static u32 cli_short_path(AtpState *s, AtpRederiveStep start, AtpRederiveStep *rd, u32 n,
@@ -1202,15 +1274,24 @@ static u32 cli_short_path(AtpState *s, AtpRederiveStep start, AtpRederiveStep *r
   }
   u32 next[CLI_UNIT_STEPS], via[CLI_UNIT_STEPS];
   u32 cost = cli_unit_path(row, n, rule, nr, next, via, end);
-  if (!cost || cost == n || cli_wall_now() >= end || cli_emit_late()) {
+  if (!cost || (cost == n && nr == n) || cli_wall_now() >= end || cli_emit_late()) {
     return n;
   }
-  u32 length = 0u;
-  for (u32 i = 0u; i < n; i = next[i]) {
-    rd[length] = row[next[i]];
-    rd[length++].eq = via[i];
+  if (cost < n) {
+    u32 length = 0u;
+    for (u32 i = 0u; i < n; i = next[i]) {
+      row[++length] = row[next[i]];
+      row[length].eq = via[i];
+    }
   }
-  return length;
+  if (cost >= 3u) {
+    cost = cli_align_steps(row, cost, rule, nr, end);
+  }
+  if (cost == n || cli_wall_now() >= end || cli_emit_late()) {
+    return n;
+  }
+  memcpy(rd, row + 1u, cost * sizeof(*rd));
+  return cost;
 }
 
 static u32 cli_short_steps(AtpState *s, u32 parent, AtpRederiveStep *rd, u32 n, double end) {

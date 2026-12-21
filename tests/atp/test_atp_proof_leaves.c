@@ -1345,6 +1345,37 @@ static void test_completion_citations(void) {
     check(cli_emit_trace(out, state, &pr, inst, printed) == inst &&
               cli_emit_trace(out, state, &pr, same, printed) == ax,
           name, "only pure renamings and reversals share their parent's identity");
+    Term ha = term_new_ctr(PC_LAB_BASE + 11u, &a, 1u);
+    Term fha = term_new_ctr(term_ext(fa), &ha, 1u);
+    u32 g = atp_trace_push(state, TRACE_AXIOM, ATP_TRACE_NONE, ATP_TRACE_NONE, ga, a);
+    u32 h = atp_trace_push(state, TRACE_AXIOM, ATP_TRACE_NONE, ATP_TRACE_NONE, ha, a);
+    u32 fork = atp_trace_push(state, TRACE_AXIOM, ATP_TRACE_NONE, ATP_TRACE_NONE, fga, fha);
+    cli_tp_cache_reset(state);
+    AtpProofStep apart[] = {
+      {.side = 0u, .before = fga, .after = ga},
+      {.side = 0u, .before = ga, .after = a},
+      {.side = 1u, .before = fha, .after = ha},
+      {.side = 1u, .before = ha, .after = a}
+    };
+    u32  separate[] = {ax, g, ax, h};
+    Term whole[4] = {0};
+    check(cli_short_goal(state, fga, fha, apart, 4u, separate, whole, path, end) == 3u &&
+              path[0].l == ga && path[0].r == ha && path[0].eq == ax &&
+              path[2].l == a && path[2].r == a,
+          name, "align two uses of f(X) = X separated by a left-only rewrite");
+    AtpRederiveStep split[] = {{ga, fha, ax}, {a, fha, g}, {a, ha, ax}, {a, a, h}};
+    check(cli_short_steps(state, fork, split, 4u, 0.0) == 4u &&
+              split[0].r == fha && split[1].l == a && split[2].eq == ax,
+          name, "leave both projections intact after the shortening deadline");
+    check(cli_short_steps(state, fork, split, 4u, end) == 3u &&
+              split[0].eq == ax && split[0].l == ga && split[0].r == ha &&
+              split[2].l == a && split[2].r == a,
+          name, "align separated rewrites in a positive completion chain");
+    AtpRederiveStep opposite[] = {{ga, ha, ax}, {a, ha, g}, {a, fha, ax}};
+    AtpRederiveStep source = {fga, ha, ATP_TRACE_NONE};
+    check(cli_short_path(state, source, opposite, 3u, end) == 3u &&
+              opposite[0].l == ga && opposite[0].r == ha && opposite[2].r == fha,
+          name, "keep opposite orientations of a shared rule separate");
     completion_proof_reset(state);
   }
   if (out != NULL) {
