@@ -960,13 +960,17 @@ portfolio proof (0.3 s to prove):
   The walk uses an explicit stack and preserves the sign of a disequation.
   A mismatch leaves the other replay methods available.
 
-  A ground `inequality_splitting` record may cite function definitions
-  eliminated before the split. `pc_split_inequality` expands the two source
-  terms using just those equations. It checks that instantiating the
-  cited unary predicate definition with the conclusion's argument yields
-  that disequation in either orientation. The regression in
-  `tests/atp/atp_unit_rewrite_checker.sh` substitutes a different defining
-  equation as a negative control.
+  One record can combine function definition elimination, inequality
+  splitting and subterm naming. It carries the final rule name, either
+  `inequality_splitting` or `definition_folding`. The unary predicate
+  definition separates the two groups of equations in the citation list.
+  `pc_split_inequality` expands the source disequation with the first group
+  and the conclusion's argument with the second. One source side must equal
+  the predicate's fixed ground term. The other must match the expanded
+  argument under one substitution, including repeated variables.
+  `tests/atp/atp_unit_rewrite_checker.sh` checks both ground and variable
+  arguments and rejects changed or missing definitions and inconsistent
+  bindings.
 
 ## 7. The open gap (as of 2026-07-16)
 

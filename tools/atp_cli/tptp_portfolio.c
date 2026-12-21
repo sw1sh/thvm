@@ -1393,6 +1393,8 @@ static const FofPpCfg TPTP_UEQ_FOLLOW[] = {
    .sine = -1, .share = 4.0},
 };
 
+#include "lattice_order.c"
+
 typedef enum { UEQ_GUESS_NONE, UEQ_GUESS_LPO, UEQ_GUESS_BEFORE, UEQ_GUESS_AFTER } UeqGuess;
 
 // Entry 39 uses unary-first precedence and estimates goals from rare
@@ -2432,7 +2434,8 @@ static const char *tptp_solve(const char *text, double deadline, TptpSolveOption
     LatSat lat = {0};
     u32 lat_op[2];
     int lat_only = g_tptp_ueq_lane != NULL && strcmp(g_tptp_ueq_lane, "lattice") == 0;
-    int lattice = (g_tptp_ueq_lane == NULL || lat_only) && fmb_lat_signature(clauses, count, lat_op);
+    int order_only = g_tptp_ueq_lane != NULL && strcmp(g_tptp_ueq_lane, "lattice-order") == 0;
+    int lattice = (g_tptp_ueq_lane == NULL || lat_only || order_only) && fmb_lat_signature(clauses, count, lat_op);
     double lat_cap = lat_only ? wall : fmin(0.25, 0.008 * wall);
     int launch = g_tptp_dispatch.start != NULL;
     int action_only = g_tptp_ueq_lane != NULL && strcmp(g_tptp_ueq_lane, "action") == 0;
@@ -2474,6 +2477,25 @@ static const char *tptp_solve(const char *text, double deadline, TptpSolveOption
       }
     }
     if (q_only) {
+      embedded_free(pre);
+      return cli_wall_now() >= deadline ? "Timeout" : "GaveUp";
+    }
+    if ((g_tptp_ueq_lane == NULL || order_only) && lattice && g_tptp_load.unit_input &&
+        (g_tptp_slices == NULL || launch)) {
+      double start = cli_wall_now();
+      double cap = order_only ? wall : fmin(0.20, 0.008 * wall);
+      int ok = lattice_order(clauses, count, lat_op, fmin(deadline, start + cap));
+      if (g_tptp_trace) {
+        fprintf(stderr, "tptp lane %-20s %7.3f..%7.3f r=%d\n", "lattice-order",
+                start - g_tptp_t0, cli_wall_now() - g_tptp_t0, ok);
+      }
+      if (ok) {
+        strcpy(g_tptp_winner, "lattice-order");
+        embedded_free(pre);
+        return g_cli_fof_conjecture ? "Theorem" : "Unsatisfiable";
+      }
+    }
+    if (order_only) {
       embedded_free(pre);
       return cli_wall_now() >= deadline ? "Timeout" : "GaveUp";
     }

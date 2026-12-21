@@ -84,4 +84,43 @@ for name in split split-bad; do
     grep -Eq '^% SZS status (Unknown|VerifiedBad) ' "$tmp/$name.check"
   fi
 done
+# Elimination, inequality splitting and subterm naming in one record.
+# The same variable occurs at both named leaves and the source may
+# specialize it only once. The middle definition names the predicate.
+cat > "$tmp/mixed.p" <<'INPUT'
+cnf(source,axiom,h(X)!=k(c)).
+cnf(expand,axiom,h(X)=g(f(X),f(X))).
+cnf(other,axiom,h2(X)=g(f(X),f(X))).
+cnf(goal,negated_conjecture,g(f(a),f(a))=k(c)).
+INPUT
+awk -v path="$tmp/mixed.p" -F'[(),]' '
+  { printf "%s,file(\047%s\047,%s)).\n", substr($0,1,length($0)-2), path, $2 }
+' "$tmp/mixed.p" > "$tmp/mixed.tstp"
+cat >> "$tmp/mixed.tstp" <<'PROOF'
+fof(pred,plain,![V]:(sP0(V) <=> V!=k(c)),introduced(definition,[new_symbols(definition,[sP0])])).
+cnf(first,plain,f(Y)=sF0(Y),introduced(definition,[new_symbols(definition,[sF0])])).
+cnf(last,plain,g(sF0(Z),sF0(W))=sF1(W,Z),introduced(definition,[new_symbols(definition,[sF1])])).
+cnf(named,plain,sP0(sF1(T,T)),inference(definition_folding,[status(thm)],[source,expand,pred,first,last])).
+cnf(neg,plain,~sP0(g(f(a),f(a))),inference(definition_folding,[status(thm)],[goal,pred])).
+cnf(n1,plain,~sP0(g(sF0(a),f(a))),inference(rw,[status(thm)],[neg,first])).
+cnf(n2,plain,~sP0(g(sF0(a),sF0(a))),inference(rw,[status(thm)],[n1,first])).
+cnf(n3,plain,~sP0(sF1(a,a)),inference(rw,[status(thm)],[n2,last])).
+cnf(done,plain,$false,inference(resolution,[status(thm)],[named,n3])).
+PROOF
+sed 's/sF1(T,T)/sF1(T,U)/' "$tmp/mixed.tstp" > "$tmp/unbound.tstp"
+sed 's/source,expand,pred/source,other,pred/' "$tmp/mixed.tstp" > "$tmp/uncited.tstp"
+sed 's/pred,first,last/pred,last/' "$tmp/mixed.tstp" > "$tmp/missing.tstp"
+sed 's/V!=k(c)/V!=k(d)/' "$tmp/mixed.tstp" > "$tmp/fixed.tstp"
+sed 's/sF1(T,T)/sF1(a,a)/' "$tmp/mixed.tstp" > "$tmp/ground.tstp"
+for name in mixed ground unbound uncited missing fixed; do
+  THVM_PROOFCHECK_DBG=1 timeout 12 "$checker" --check --szs "$tmp/$name.tstp" \
+    > "$tmp/$name.check" 2> "$tmp/$name.log"
+  if [[ $name == mixed || $name == ground ]]; then
+    grep -q '^% SZS status VerifiedGood ' "$tmp/$name.check"
+    grep -q 'step=named .*verdict=VALID why=split inequality' "$tmp/$name.log"
+  else
+    grep -Eq '^% SZS status (Unknown|VerifiedBad) ' "$tmp/$name.check"
+    grep -Eq 'step=named .*verdict=(UNKNOWN|INVALID)' "$tmp/$name.log"
+  fi
+done
 echo 'strict unit rewrite replay passed'

@@ -298,6 +298,24 @@ capped at 1.5 seconds from the start of the probe. The standalone
 `tests/atp/check_fmb_ueq.c`, including a damaged interpretation and a
 refutation following an unsuccessful search.
 
+### A benchmark status discrepancy
+
+The input GRP749-1 in TPTP v10.0.0 is labelled Unsatisfiable. Its seven
+clauses admit a model from the group construction with `m = 7`, `k = 3`
+and `r = 2`. Take the involutive product above. Left division is the
+product itself. Right division is unique since the second coordinate
+determines the unknown second coordinate and the remaining coefficient
+of the unknown first coordinate is one of 2, 3 or 5 modulo 7.
+
+Idempotence and left distributivity give both positive laws in addition
+to the four division equations. With `a = (0,1)`, `b = (1,0)` and
+`c = (0,0)`, the sides of the negative literal evaluate to `(4,1)`
+and `(6,1)`. The independent checker validates 20,287 instances on
+this model. Count it as a checked countermodel and report the label
+disagreement separately from refutations. The input asks for the
+converse of the implication proved in
+[Kinyon and Phillips, A note on trimedial quasigroups](https://ibn.idsi.md/sites/default/files/imag_file/65-66_A%20note%20on%20trimedial%20quasigroups.pdf).
+
 ### Solving for a factor set
 
 When a unit is present, `tools/atp_cli/fmb_extension.c` also searches

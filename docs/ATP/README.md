@@ -322,11 +322,13 @@ portfolio in the calling process. Explicit lanes, history export, per-slice
 error logs and disabling the model or first-order search keep the
 [separate command-line invocations](casc_strategy.md#3-the-portfolio-concurrent-slices).
 
-On unit-equality (UEQ) problems with the two absorption laws, the portfolio first
-tries a [finite lattice model](finite_models.md#finite-lattice-witnesses).
+On unit-equality (UEQ) problems with both absorption laws, the portfolio
+first tries a [ground order proof](lattice_order.md) when the remaining
+lattice laws are present. It allows 0.008 of the wall, capped at 0.20 s.
+It then tries a [finite lattice model](finite_models.md#finite-lattice-witnesses).
 With one idempotent and self-distributive operation it tries a
 [finite action](finite_models.md#self-distributive-actions). It checks each
-candidate against the original input. These probes get 0.008 of the wall, capped
+candidate against the original input. The model probes get 0.008 of the wall, capped
 at 0.25 seconds. Cancellation laws with explicit division enable a
 [quasigroup model search](finite_models.md#quasigroup-witnesses).
 An unsuccessful attempt leaves the ordinary searches available.
@@ -456,7 +458,7 @@ These shares are relative weights. At a 15 s wall the list gets up to 6.3 s incl
 the repeat searches. The final entry can use all the time left in this list. The clausal
 configurations of `TPTP_UEQ_CLAUSAL` and the superposition lists share any remaining time.
 
-`--ueq-lane=NAME` runs one of those steps alone with the whole wall (a step of `UEQ_STEPS`, `lattice`,
+`--ueq-lane=NAME` runs one of those steps alone with the whole wall (a step of `UEQ_STEPS`, `lattice-order`, `lattice`,
 `action`, `quasigroup`, `fmb`, a configuration of `TPTP_UEQ_FOLLOW` or `TPTP_UEQ_CLAUSAL`, or `kws-prec`, the step entry 28
 replaced), to time the lanes one by one, and
 `tools/casc/fit_inproc_ueq.py` simulates schedules on such runs, on runs of the lanes under the

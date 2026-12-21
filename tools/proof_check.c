@@ -5682,12 +5682,13 @@ static u32        g_pc_fold_frame = 0u;
 static u32        g_pc_fold_fresh = 0u;
 static u32        g_pc_fold_budget = 0u;
 
-static int pc_fold_head(Term f, u32 kind, PcFoldDef *d) {
+static int pc_fold_head(Term f, u32 kind, u32 first, PcFoldDef *d) {
   Term m = pc_strip_forall(f);
   if (term_tag(m) != TAG_CTR || term_ext(m) != kind || term_ctr_n(m) != 2u) {
     return 0;
   }
-  for (u32 side = 0; side < 2u; side++) {
+  for (u32 k = 0u; k < 2u; k++) {
+    u32  side = first ^ k;
     Term a = term_ctr_at(m, side), g = term_ctr_at(m, 1u - side);
     if (term_tag(a) != TAG_CTR || term_ext(a) < PC_LAB_BASE ||
         (term_ext(a) >= PC_LAB_NOT && term_ext(a) < PC_LAB_EXT)) {
@@ -5710,7 +5711,7 @@ static int pc_fold_head(Term f, u32 kind, PcFoldDef *d) {
 }
 
 static int pc_fold_def(Term f, PcFoldDef *d) {
-  return pc_fold_head(f, PC_LAB_IFF, d);
+  return pc_fold_head(f, PC_LAB_IFF, 0u, d);
 }
 
 static int pc_fold_cmp(const void *a, const void *b) {
@@ -5835,7 +5836,7 @@ static Term pc_fold_unfold(Term t, u32 frame, u32 depth) {
   return out;
 }
 
-static int pc_fold_index(const Term *defs, u32 ndefs, u32 kind) {
+static int pc_fold_index(const Term *defs, u32 ndefs, u32 kind, u32 first) {
   g_pc_fold_n = 0u;
   if (ndefs == 0u) {
     return 1;
@@ -5849,7 +5850,7 @@ static int pc_fold_index(const Term *defs, u32 ndefs, u32 kind) {
     g_pc_fold_cap = ndefs;
   }
   for (u32 i = 0; i < ndefs; i++) {
-    if (!pc_fold_head(defs[i], kind, &g_pc_fold[g_pc_fold_n++])) {
+    if (!pc_fold_head(defs[i], kind, first, &g_pc_fold[g_pc_fold_n++])) {
       return 0;
     }
   }
@@ -5863,7 +5864,7 @@ static int pc_fold_index(const Term *defs, u32 ndefs, u32 kind) {
 }
 
 static int pc_fold_matches(Term source, const Term *defs, u32 ndefs, Term conclusion) {
-  if (ndefs == 0u || !pc_fold_index(defs, ndefs, PC_LAB_IFF)) {
+  if (ndefs == 0u || !pc_fold_index(defs, ndefs, PC_LAB_IFF, 0u)) {
     return 0;
   }
   u32 m = pc_max_var(conclusion), ms = pc_max_var(source);
@@ -5876,18 +5877,23 @@ static int pc_fold_matches(Term source, const Term *defs, u32 ndefs, Term conclu
   return matches;
 }
 
-// Inequality splitting can follow function definition elimination in a
-// single record. Expand only the terms of the source disequation using
-// the cited equations, then compare with the named predicate's instance.
+// A compact record cites the source disequation, definitions eliminated
+// from it, the split predicate, then definitions naming subterms of its
+// argument. Expand the two groups independently, in opposite directions.
 static int pc_split_inequality(const Term *par, u32 n, Term conclusion) {
   PcFoldDef def;
   Term a, b, x, y;
   int neg;
   if (n < 2u || !pc_plain_eq(pc_lit_atom(par[0], &neg), &a, &b) || !neg ||
-      !pc_fold_def(par[n - 1u], &def) || def.n != 1u ||
-      !pc_plain_eq(pc_lit_atom(def.body, &neg), &x, &y) || !neg ||
-      term_tag(conclusion) != TAG_CTR || term_ext(conclusion) != def.L ||
-      term_ctr_n(conclusion) != 1u) {
+      term_tag(conclusion) != TAG_CTR || term_ctr_n(conclusion) != 1u) {
+    return 0;
+  }
+  u32 pred = 1u;
+  while (pred < n && !pc_fold_def(par[pred], &def)) {
+    pred++;
+  }
+  if (pred == n || def.n != 1u || term_ext(conclusion) != def.L ||
+      !pc_plain_eq(pc_lit_atom(def.body, &neg), &x, &y) || !neg) {
     return 0;
   }
   Term v = term_ctr_at(def.atom, 0u);
@@ -5896,16 +5902,30 @@ static int pc_split_inequality(const Term *par, u32 n, Term conclusion) {
   }
   Term fixed = x == v ? y : x;
   Term arg   = term_ctr_at(conclusion, 0u);
-  if (pc_max_var(fixed) || pc_max_var(arg) || pc_max_var(a) || pc_max_var(b) ||
-      !pc_fold_index(par + 1, n - 2u, PC_LAB_EQ)) {
+  if (pc_max_var(fixed) || pc_has_quant(arg) || pc_has_quant(a) || pc_has_quant(b)) {
+    return 0;
+  }
+  for (u32 i = 1u; i < n; i++) {
+    if (i != pred && pc_has_quant(pc_strip_forall(par[i]))) {
+      return 0;
+    }
+  }
+  if (!pc_fold_index(par + 1u, pred - 1u, PC_LAB_EQ, 0u)) {
     return 0;
   }
   g_pc_fold_budget = 1u << 20;
   u64 mark = HEAP_NEXT;
   Term l = pc_fold_unfold(a, 0u, 0u);
   Term r = pc_fold_unfold(b, 0u, 0u);
-  int ok = l && r && ((term_eq_struct(l, fixed) && term_eq_struct(r, arg)) ||
-                      (term_eq_struct(r, fixed) && term_eq_struct(l, arg)));
+  int ok = 0;
+  if (l && r && pc_fold_index(par + pred + 1u, n - pred - 1u, PC_LAB_EQ, 1u)) {
+    Term target = pc_fold_unfold(arg, 0u, 0u);
+    Term source = term_eq_struct(l, fixed) ? r : term_eq_struct(r, fixed) ? l : 0;
+    if (source && target && pc_max_var(source) <= REWRITE_MAX_VAR) {
+      RewriteSubst sub = {{0}};
+      ok = thvm_match(source, target, &sub);
+    }
+  }
   HEAP_NEXT = mark;
   return ok;
 }
@@ -6151,7 +6171,9 @@ static int pc_check_entail(const PcStep *st, const char **why) {
     *why = "defined names of disjoint components under their guards";
     return PC_VALID;
   }
-  if (np >= 2 && !st->par_compound && strcmp(st->rule_name, "inequality_splitting") == 0 &&
+  if (np >= 2 && !st->par_compound &&
+      (strcmp(st->rule_name, "inequality_splitting") == 0 ||
+       strcmp(st->rule_name, "definition_folding") == 0) &&
       pc_split_inequality(par, (u32)np, st->formula)) {
     *why = "split inequality after expanding its cited function definitions";
     return PC_VALID;

@@ -42,6 +42,26 @@ check() {
 check core
 check involution
 check double
+# The two directions of the trimedial implication are different.
+# Check the actual interpretation even if a benchmark label disagrees.
+cat "$tmp/div" > "$tmp/converse.p"
+cat >> "$tmp/converse.p" <<'EOF'
+cnf(aux,axiom,t(t(X,t(X,X)),t(Y,Z))=t(t(X,Y),t(t(X,X),Z))).
+cnf(left,axiom,t(t(X,X),t(Y,Z))=t(t(X,Y),t(X,Z))).
+cnf(goal,negated_conjecture,t(t(a,b),t(c,c))!=t(t(a,c),t(b,c))).
+EOF
+check converse
+test "$(grep -c '^% SZS output start ' "$tmp/converse.out")" -eq 1
+test "$(grep -c '^% SZS output end ' "$tmp/converse.out")" -eq 1
+grep -q '^% SZS output start FiniteModel ' "$tmp/converse.out"
+grep -q '^% SZS output end FiniteModel ' "$tmp/converse.out"
+# Force a = b = c in the same model. The disequality must now fail.
+sed -E '/^tff\([abc]_definition,/s/_[0-9]+/_1/' "$tmp/converse.out" > "$tmp/trivial"
+test "$(grep -c "^tff([abc]_definition,.*_1')" "$tmp/trivial")" -eq 3
+if "$tmp/check" "$tmp/converse.p" "$tmp/trivial" > "$tmp/failed" 2>&1; then
+  exit 1
+fi
+
 # Commutative extensions, with an involution or with odd square roots.
 for kind in binary odd; do
   cat "$tmp/div" "$tmp/loop" > "$tmp/$kind.p"

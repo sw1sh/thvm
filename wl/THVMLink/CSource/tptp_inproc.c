@@ -99,8 +99,15 @@ static int print_result(const char *file, char *out, int proof) {
   printf("%% SZS status %s for %s\n", status, file);
   if (proof && body != NULL && *body != '\0') {
     size_t n = strlen(body);
-    printf("%% SZS output start Proof for %s\n%s%s", file, body, body[n - 1u] == '\n' ? "" : "\n");
-    printf("%% SZS output end Proof for %s\n", file);
+    if (!strncmp(body, "% SZS output start ", 19u)) {
+      fputs(body, stdout);
+      if (body[n - 1u] != '\n') {
+        fputc('\n', stdout);
+      }
+    } else {
+      printf("%% SZS output start Proof for %s\n%s%s", file, body, body[n - 1u] == '\n' ? "" : "\n");
+      printf("%% SZS output end Proof for %s\n", file);
+    }
   }
   fflush(stdout);
   int decided = tptp_status_decided(status);

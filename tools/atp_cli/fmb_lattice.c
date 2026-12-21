@@ -66,7 +66,7 @@ static int fmb_lat_signature(FolClause **cls, int count, u32 *op) {
 
 // Either choice of the first absorption operation as meet works. Read
 // the matching bound and complement from f(x,c(x)) = d or its reverse.
-static int fmb_lat_ortho(LatSearch *s, FolClause **cls, int count) {
+static int fmb_lat_ortho(u32 *op, FolClause **cls, int count, int *rows) {
   u32 bounds = 0u;
   for (int i = 0; i < count; i++) {
     FolLit lit = cls[i]->lits[0];
@@ -79,8 +79,8 @@ static int fmb_lat_ortho(LatSearch *s, FolClause **cls, int count) {
           term_tag(d) != TAG_CTR || term_ctr_n(d) != 0u) {
         continue;
       }
-      u32 k = term_ext(t) == s->op[0] ? 0u : 1u;
-      if (term_ext(t) != s->op[k]) {
+      u32 k = term_ext(t) == op[0] ? 0u : 1u;
+      if (term_ext(t) != op[k]) {
         continue;
       }
       u32 side = term_tag(term_ctr_at(t, 0u)) == TAG_FVR ? 0u : 1u;
@@ -89,16 +89,19 @@ static int fmb_lat_ortho(LatSearch *s, FolClause **cls, int count) {
           term_ctr_n(u) != 1u || term_ctr_at(u, 0u) != x) {
         continue;
       }
-      if ((bounds && s->op[LAT_COMP] != term_ext(u)) ||
-          ((bounds & (1u << k)) && s->op[LAT_LOW + k] != term_ext(d))) {
+      if ((bounds && op[LAT_COMP] != term_ext(u)) ||
+          ((bounds & (1u << k)) && op[LAT_LOW + k] != term_ext(d))) {
         return 0;
       }
-      s->op[LAT_COMP] = term_ext(u);
-      s->op[LAT_LOW + k] = term_ext(d);
+      op[LAT_COMP] = term_ext(u);
+      op[LAT_LOW + k] = term_ext(d);
+      if (rows && !side) {
+        rows[k] = j ? -(i + 1) : i + 1;
+      }
       bounds |= 1u << k;
     }
   }
-  return bounds == 3u && s->op[LAT_LOW] != s->op[LAT_HIGH];
+  return bounds == 3u && op[LAT_LOW] != op[LAT_HIGH];
 }
 
 // Only the lattice searches assume commutativity and idempotence.
@@ -166,7 +169,7 @@ static int fmb_lat_law(const FmbEquation *e) {
 }
 
 static int fmb_lat_compile(LatSearch *s, FolClause **cls, int count) {
-  s->ortho = fmb_lat_ortho(s, cls, count);
+  s->ortho = fmb_lat_ortho(s->op, cls, count, NULL);
   u32 nops = s->ortho ? LAT_SYMBOLS : 2u;
   for (int i = 0; i < count; i++) {
     FolLit lit = cls[i]->lits[0];

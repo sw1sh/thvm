@@ -400,7 +400,221 @@ static void test_fmb_ortholattice(void) {
   fmb_lat_release(&p);
 }
 
+static u8 lattice_diamond(u32 f, u8 x, u8 y) {
+  if (x == y || y == (f ? 0u : 4u)) {
+    return x;
+  }
+  if (x == (f ? 0u : 4u)) {
+    return y;
+  }
+  return f ? 4u : 0u;
+}
+
+// A slow fixed point independent of the queue, including partial words.
+static void test_lattice_incremental(LoState *s) {
+  enum { N = 79 };
+  u8 le[N][N] = {{0}};
+  lo_reset(s);
+  for (u32 n = 0u; n < 8u; n++) {
+    lo_term(s, n + 2u, 0u, 0u);
+  }
+  s->goal.vars = 8u;
+  s->goal_pair = (LoPair){6u, 7u};
+  u32 r = 17u;
+  for (u32 k = 0u; k < 8u; k++) {
+    while (s->n < 58u + 7u * (k / 2u)) {
+      r = 1664525u * r + 1013904223u;
+      u16 a = (r >> 8u) % s->n;
+      u16 b = (r >> 16u) % s->n;
+      if (a != 6u && a != 7u && b != 6u && b != 7u) {
+        lo_term(s, r & 1u, a, b);
+      }
+    }
+    u16 x = 8u + k, y = 55u - k;
+    lo_fact(s, x, y, 1);
+    le[x][y] = le[y][x] = 1u;
+    for (u16 i = 0u; i < s->n; i++) {
+      LoTerm t = s->term[i];
+      le[i][i] = 1u;
+      if (!t.op) {
+        le[i][t.a] = le[i][t.b] = 1u;
+      } else if (t.op == 1u) {
+        le[t.a][i] = le[t.b][i] = 1u;
+      }
+    }
+    int changed;
+    do {
+      changed = 0;
+      for (u16 i = 0u; i < s->n; i++) {
+        LoTerm t = s->term[i];
+        for (u16 j = 0u; j < s->n; j++) {
+          if (!t.op && le[j][t.a] && le[j][t.b] && !le[j][i]) {
+            changed = le[j][i] = 1;
+          }
+          if (t.op == 1u && le[t.a][j] && le[t.b][j] && !le[i][j]) {
+            changed = le[i][j] = 1;
+          }
+          if (le[j][i]) {
+            for (u16 z = 0u; z < s->n; z++) {
+              if (le[i][z] && !le[j][z]) {
+                changed = le[j][z] = 1;
+              }
+            }
+          }
+        }
+      }
+    } while (changed);
+    int ok = !lo_close(s) && !s->stop;
+    for (u16 i = 0u; i < s->n; i++) {
+      for (u16 j = 0u; j < s->n; j++) {
+        ok &= !!s->why[i][j] == le[i][j];
+      }
+    }
+    check(ok, "lattice_order", "incremental closure agrees with the full fixed point");
+    if (s->n <= LO_FRONT) {
+      lo_bounds(s, s->n);
+      for (u16 i = 8u; i < s->n; i++) {
+        LoTerm t = s->term[i];
+        LoBounds p = lo_compare(s, t.op, s->bound[t.a], s->bound[t.b]);
+        int agrees = 1;
+        for (u16 j = 0u; j < s->n; j++) {
+          agrees &= ((p.above >> j) & 1u) == le[i][j] && ((p.below >> j) & 1u) == le[j][i];
+        }
+        check(agrees, "lattice_order", "bit comparison propagates extra equations");
+      }
+    }
+  }
+}
+
+// The interval heuristic creates terms only. In the diamond with
+// a, b and c the three atoms, x = a * (b + c) denotes a. Then
+// b * (x + c) = b and c + (a * b) = c are incomparable.
+static void test_lattice_interval(LoState *s) {
+  lo_reset(s);
+  s->goal.vars = 3u;
+  u16 a = lo_term(s, 2u, 0u, 0u);
+  u16 b = lo_term(s, 3u, 0u, 0u);
+  u16 c = lo_term(s, 4u, 0u, 0u);
+  u16 x = lo_term(s, 0u, a, lo_term(s, 1u, b, c));
+  u16 r = lo_term(s, 1u, c, lo_term(s, 0u, a, b));
+  s->goal_pair = (LoPair){x, r};
+  check(!lo_close(s) && !s->stop, "lattice_order", "open interval");
+  u8 domain[LO_FRONT];
+  lo_bounds(s, s->n);
+  u32 size = lo_intervals(s, s->n, domain);
+  u32 count = s->n;
+  u16 l = lo_term(s, 0u, b, lo_term(s, 1u, x, c));
+  check(s->n == count && size == s->goal.vars, "lattice_order", "interval adds a comparison target");
+  check(!lo_close(s) && !s->stop && !s->why[l][r] && !s->why[r][l],
+        "lattice_order", "interval does not supply an inequality");
+}
+
+static void test_lattice_order(void) {
+  LoState *s = calloc(1u, sizeof *s);
+  check(s != NULL, "lattice_order", "allocate bounded diagram");
+  if (!s) {
+    return;
+  }
+  s->end = cli_wall_now() + 5.0;
+  s->goal.vars = 3u;
+  s->goal_pair = (LoPair){0u, 1u};
+  for (u16 i = 0u; i < 3u; i++) {
+    lo_term(s, i + 2u, 0u, 0u);
+  }
+  for (u16 i = 0u; s->n < LO_FRONT; i++) {
+    u16 a = i % s->n;
+    for (u16 b = 0u; b <= a && s->n < LO_FRONT; b++) {
+      lo_term(s, 0u, a, b);
+      if (s->n < LO_FRONT) {
+        lo_term(s, 1u, a, b);
+      }
+    }
+  }
+  check(!lo_close(s) && !s->stop, "lattice_order", "distinct free generators");
+  lo_bounds(s, s->n);
+  for (u16 i = 3u; i < LO_FRONT; i++) {
+    LoTerm t = s->term[i];
+    LoBounds p = lo_compare(s, t.op, s->bound[t.a], s->bound[t.b]);
+    check(p.above == s->bound[i].above && p.below == s->bound[i].below,
+          "lattice_order", "bit comparison agrees with closure on all 64 terms");
+  }
+  // All assignments in the nondistributive five-element diamond.
+  for (u32 n = 0u; n < 125u; n++) {
+    u8 val[LO_FRONT] = {n % 5u, n / 5u % 5u, n / 25u};
+    for (u16 i = 3u; i < LO_FRONT; i++) {
+      LoTerm t = s->term[i];
+      val[i] = lattice_diamond(t.op, val[t.a], val[t.b]);
+    }
+    int ok = 1;
+    for (u32 j = 0u; j < s->tail; j++) {
+      LoPair e = s->queue[j];
+      ok &= lattice_diamond(0u, val[e.x], val[e.y]) == val[e.x];
+    }
+    check(ok, "lattice_order", "all derived comparisons hold in the diamond");
+  }
+  test_lattice_interval(s);
+  test_lattice_incremental(s);
+  s->end = 0.0;
+  check(!lo_close(s) && s->stop, "lattice_order", "expired diagram does no further work");
+  free(s);
+}
+
+static void test_lattice_complement(void) {
+  LoState *s = calloc(1u, sizeof *s);
+  check(s != NULL, "lattice_order", "allocate the complement diagram");
+  if (!s) {
+    return;
+  }
+  s->end = cli_wall_now() + 30.0;
+  s->op[LAT_LOW] = 3u;
+  s->op[LAT_HIGH] = 4u;
+  s->lc.row[0] = 1;
+  s->lc.row[1] = 2;
+  for (u32 n = 0u; n < 64u; n++) {
+    lo_reset(s);
+    s->lc.f = n >> 5u;
+    u32 f = (n >> 4u) & 1u;
+    u16 v[3];
+    for (u32 i = 0u; i < 3u; i++) {
+      v[i] = lo_term(s, i + 2u, 0u, 0u);
+      if ((n >> i) & 1u) {
+        v[i] = lc_comp(s, v[i]);
+      }
+    }
+    u16 x = v[0], y = v[1], z = v[2];
+    u16 l = lo_term(s, f, x, lo_term(s, 1u - f, y, z));
+    u16 a = lo_term(s, f, x, y);
+    u16 b = lo_term(s, f, x, (n & 8u) ? lc_neg(s, z) : z);
+    s->goal_pair = (LoPair){l, lo_term(s, 1u - f, a, b)};
+    int ok = lc_decide(s);
+    check(ok == !(n & 8u) && !s->stop, "lattice_order", "signed distribution and false variants");
+
+    // Evaluate every order claim on all eight assignments in parallel.
+    const u8 leaves[] = {0xaa, 0xcc, 0xf0, 0x00, 0xff};
+    u8 val[LO_TERMS];
+    for (u32 i = 0u; i < s->n; i++) {
+      LoTerm t = s->term[i];
+      if (t.op == LO_COMP) {
+        val[i] = (u8)~val[t.a];
+      } else if (t.op < 2u) {
+        val[i] = t.op ? val[t.a] | val[t.b] : val[t.a] & val[t.b];
+      } else {
+        val[i] = leaves[t.op - 2u];
+      }
+    }
+    int valid = 1;
+    for (u32 j = 0u; j < s->tail; j++) {
+      LoPair p = s->queue[j];
+      valid &= !(val[p.x] & ~val[p.y]);
+    }
+    check(valid, "lattice_order", "every conditional comparison holds on the Boolean cube");
+  }
+  free(s);
+}
+
 int main(void) {
+  test_lattice_order();
+  test_lattice_complement();
   test_fmb_ortholattice();
   test_fmb_extensions();
   test_fmb_chrono();
