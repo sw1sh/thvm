@@ -579,6 +579,7 @@ typedef struct {
   size_t bytes;
   int    reads;
   int    refused;
+  int    flat_fof;
   TpOversizedFile *large;
 } TpIncludeBudget;
 
@@ -675,7 +676,10 @@ static char *tp_include_expand_bounded(const char *problem_path, const char *rec
     *end = e;
   }
   char *out = NULL;
-  if (depth > TP_INC_DEPTH) {
+  if (budget && budget->flat_fof && (depth > 1 || inc.sel)) {
+    budget->refused = 1;
+    snprintf(why, wcap, "expected a flat, unselected FOF include");
+  } else if (depth > TP_INC_DEPTH) {
     snprintf(why, wcap, "include('%s') nests deeper than %d levels",
              inc.file, TP_INC_DEPTH);
   } else {

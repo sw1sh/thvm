@@ -3602,6 +3602,29 @@ static int pc_parse_problem_record(const char *rec, int group) {
 static void pc_collect_labels(Term t, int *stamp, int mark, int *out, int *n, int cap);
 #include "atp_cli/pc_stream_fof.c"
 
+// A large flat library may use one include per theory. Count only
+// whole direct reads. Nested and typed input keep the ordinary limit.
+static int pc_fof_reads(const char *text, size_t len) {
+  enum { MAX_FLAT = 1024 };
+  if (!pc_strict() || pc_tff_seen || pc_prob_full_tff || !pc_nstep ||
+      len < PC_ORIGINAL_INCLUDES * (sizeof("include('x').") - 1u) || len > PC_STREAM_KEEP) {
+    return PC_ORIGINAL_INCLUDES;
+  }
+  const char *p = tp_skip_blank(text);
+  int count = 0;
+  while (tp_is_include(p)) {
+    TpInclude inc;
+    const char *end = tp_include_parse(p, &inc);
+    int whole = end && *end == '.' && !inc.sel;
+    tp_include_free(&inc);
+    if (!whole || ++count > MAX_FLAT) {
+      return PC_ORIGINAL_INCLUDES;
+    }
+    p = tp_skip_blank(end + 1);
+  }
+  return count > PC_ORIGINAL_INCLUDES && !strncmp(p, "fof", 3) ? count : PC_ORIGINAL_INCLUDES;
+}
+
 static void pc_load_problem_text(char *text, const char *path, TpIncludeBudget *budget);
 
 // An include() directive of the problem file at `path`: its expansion
@@ -3680,6 +3703,9 @@ static void pc_load_problem_text(char *text, const char *path, TpIncludeBudget *
           if (budget->refused) {
             return;
           }
+        } else if (budget->flat_fof && (strncmp(rec, "fof", 3) || *pc_gt_ws(rec + 3) != '(')) {
+          budget->refused = 1;
+          return;
         } else if (!pc_parse_problem_record(rec, group)) {
           pc_prob_unparsed++;
         }
@@ -3762,13 +3788,15 @@ static int pc_load_problem(const char *dpath) {
 #endif
   tp_blank_comments(text);
   TpOversizedFile file = {0};
-  const char *goal = pc_stream_goal(text, len);
-  TpIncludeBudget budget = {.bytes = PC_ORIGINAL_BYTES - len, .reads = PC_ORIGINAL_INCLUDES,
-                            .large = goal ? &file : NULL};
+  const char *local_fof = pc_stream_local(text, len);
+  int reads = pc_fof_reads(text, len);
+  TpIncludeBudget budget = {.bytes = PC_ORIGINAL_BYTES - len, .reads = reads,
+                            .flat_fof = reads > PC_ORIGINAL_INCLUDES,
+                            .large = local_fof ? &file : NULL};
   pc_load_problem_text(text, cand[found], &budget);
   if (file.fp) {
     int ok = budget.refused && budget.reads == PC_ORIGINAL_INCLUDES - 1 &&
-             pc_stream_problem(file, goal, len);
+             pc_stream_problem(file, local_fof, len);
     fclose(file.fp);
     if (ok) {
       // Only the cited subset was materialized. Keep pc_prob_unparsed

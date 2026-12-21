@@ -14,7 +14,7 @@ typedef struct {
   size_t kept;
 } PcStream;
 
-static const char *pc_stream_goal(const char *text, size_t len) {
+static const char *pc_stream_local(const char *text, size_t len) {
   if (pc_tff_seen || pc_prob_full_tff || pc_nstep < 1 || pc_nstep > PC_IMPORT_LIMIT ||
       pc_nskipped || len > PC_STREAM_KEEP || pc_nsyms > PC_MAX_SYMS ||
       pc_ap2_lab != PC_NOT_FOUND || !tp_is_include(tp_skip_blank(text))) {
@@ -27,12 +27,8 @@ static const char *pc_stream_goal(const char *text, size_t len) {
   if (!whole) {
     return NULL;
   }
-  const char *goal = tp_skip_blank(p + 1);
-  if (strncmp(goal, "fof", 3)) {
-    return NULL;
-  }
-  const char *end = tp_record_end(goal);
-  return end && end - goal < PC_STREAM_RECORD && !*tp_skip_blank(end + 1) ? goal : NULL;
+  const char *local = tp_skip_blank(p + 1);
+  return !strncmp(local, "fof", 3) ? local : NULL;
 }
 
 static u32 pc_stream_slot(PcStream *s, const char *name, size_t len) {
@@ -76,7 +72,10 @@ static int pc_stream_word(const char *rec, PcTok t, const char *word) {
   return t.kind == K_IDENT && t.len == strlen(word) && !memcmp(rec + t.off, word, t.len);
 }
 
-static int pc_stream_record(PcStream *s, char *rec, size_t len, int goal) {
+enum { PC_STREAM_INCLUDED, PC_STREAM_LOCAL, PC_STREAM_GOAL };
+
+static int pc_stream_record(PcStream *s, char *rec, size_t len, int kind) {
+  int goal = kind == PC_STREAM_GOAL;
   int n = pc_lex(rec);
   const PcTok *t = pc_toks;
   if (n < 8 || !pc_stream_word(rec, t[0], "fof") || t[1].kind != K_LP ||
@@ -109,7 +108,7 @@ static int pc_stream_record(PcStream *s, char *rec, size_t len, int goal) {
       }
     } else if (k == K_COMMA && !depth) {
       return 0;
-    } else if (!cited && !goal && (k == K_IDENT || k == K_STR)) {
+    } else if (!cited && kind == PC_STREAM_INCLUDED && (k == K_IDENT || k == K_STR)) {
       // Only a name already in the proof can be mistaken for fresh.
       // The proof may read the atom unquoted even if the original did not.
       int ix = pc_ix_of(pc_lookup_n(rec + t[i].off, t[i].len));
@@ -121,11 +120,11 @@ static int pc_stream_record(PcStream *s, char *rec, size_t len, int goal) {
   if (depth) {
     return 0;
   }
-  if (!cited && !goal) {
+  if (!cited && kind == PC_STREAM_INCLUDED) {
     return 1;
   }
   s->kept += len;
-  return s->kept <= PC_STREAM_KEEP && pc_parse_problem_record(rec, goal ? 0 : 1);
+  return s->kept <= PC_STREAM_KEEP && pc_parse_problem_record(rec, kind == PC_STREAM_INCLUDED);
 }
 
 // Keep an incomplete record, quote or leading comment across a read.
@@ -177,7 +176,7 @@ static int pc_stream_read(PcStream *s, TpOversizedFile file, char *buf) {
       }
       *dot = '\0';
       tp_blank_comments(p);
-      if (!pc_stream_record(s, p, (size_t)(dot - p), 0)) {
+      if (!pc_stream_record(s, p, (size_t)(dot - p), PC_STREAM_INCLUDED)) {
         return 0;
       }
       p = dot + 1;
@@ -191,8 +190,27 @@ static int pc_stream_read(PcStream *s, TpOversizedFile file, char *buf) {
   return !tail && fgetc(file.fp) == EOF && !ferror(file.fp);
 }
 
-static int pc_stream_problem(TpOversizedFile file, const char *goal, size_t len) {
-  if (!goal || file.bytes <= PC_ORIGINAL_BYTES || file.bytes > PC_STREAM_BYTES - len ||
+// Retain the complete local theory, with one final conjecture. Its
+// names share the collision and freshness checks of the streamed file.
+static int pc_stream_locals(PcStream *s, const char *p, char *buf) {
+  while (*p) {
+    const char *end = tp_record_end(p);
+    if (!end || end - p >= PC_STREAM_RECORD) {
+      return 0;
+    }
+    size_t n = (size_t)(end - p);
+    memcpy(buf, p, n);
+    buf[n] = '\0';
+    p = tp_skip_blank(end + 1);
+    if (!pc_stream_record(s, buf, n, *p ? PC_STREAM_LOCAL : PC_STREAM_GOAL)) {
+      return 0;
+    }
+  }
+  return 1;
+}
+
+static int pc_stream_problem(TpOversizedFile file, const char *local, size_t len) {
+  if (!local || file.bytes <= PC_ORIGINAL_BYTES || file.bytes > PC_STREAM_BYTES - len ||
       pc_nprob || pc_prob_unparsed != 1) {
     return 0;
   }
@@ -204,10 +222,7 @@ static int pc_stream_problem(TpOversizedFile file, const char *goal, size_t len)
     return 0;
   }
   s->symbols = pc_nsyms;
-  size_t glen = (size_t)(tp_record_end(goal) - goal);
-  memcpy(buf, goal, glen);
-  buf[glen] = '\0';
-  int ok = pc_stream_names(s) && pc_stream_record(s, buf, glen, 1) &&
+  int ok = pc_stream_names(s) && pc_stream_locals(s, local, buf) &&
            pc_stream_read(s, file, buf) && pc_ap2_lab == PC_NOT_FOUND;
   for (int i = 0; ok && i < PC_STREAM_SLOTS; i++) {
     if (s->slot[i] && !s->seen[i]) {
