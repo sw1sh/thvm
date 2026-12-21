@@ -2264,6 +2264,7 @@ typedef struct {
   u8    erased_normalization;
   u8    erased_theory;
   u8    erased_theory_axiom;
+  u8    distinct_axiom;
   u8    erased_skolems;
   u8    large_thf_skolems;
   u8    erased_predicate;      // FOF predicate equivalence before Skolemization
@@ -2383,7 +2384,7 @@ static void pc_dbg_term(FILE *fp, Term t) {
   if (term_tag(t) != TAG_CTR) { fputc('?', fp); return; }
   u32 lab = term_ext(t);
   if (lab >= PC_LAB_BASE && lab < PC_LAB_BASE + (u32)pc_nsyms)
-    fprintf(fp, "%s", pc_sym[lab - PC_LAB_BASE]);
+    fprintf(fp, "%s", pc_sym[lab - PC_LAB_BASE] + (pc_sym[lab - PC_LAB_BASE][0] == '\001'));
   else fprintf(fp, "L%u", (unsigned)lab);
   u32 n = term_ctr_n(t);
   if (n == 0) return;
@@ -3146,6 +3147,11 @@ static void pc_parse_source(const char *src, PcStep *st, int exact_fof_source) {
     st->rule = R_INPUT;
     st->introduced = 1;
     st->erased_ifeq = !g->lossy && g->nkid == 1 && pc_gt_thf_atom(g->kid[0], "definition");
+    st->distinct_axiom = exact_fof_source && !g->lossy && *g->b == 'i' && g->nkid == 3 &&
+                         pc_gt_thf_atom(g->kid[0], "theory") &&
+                         g->kid[1]->is_list && !g->kid[1]->lossy && g->kid[1]->nkid == 1 &&
+                         pc_gt_thf_atom(g->kid[1]->kid[0], "distinctness_axiom") &&
+                         g->kid[2]->is_list && !g->kid[2]->lossy && g->kid[2]->nkid == 0;
     st->erased_theory_axiom = exact_fof_source && !g->lossy && g->nkid == 2 &&
                                pc_gt_thf_atom(g->kid[0], "theory_axiom") &&
                                g->kid[1]->is_list && !g->kid[1]->lossy && g->kid[1]->nkid == 0;
@@ -3448,6 +3454,9 @@ static int pc_parse_record(const char *rec) {
       st->exact_thf_inference &= na == 4;
       st->erased_normalization &= na == 4;
       st->erased_theory &= na == 4 && !is_fof;
+      st->distinct_axiom &= na == 4 && is_fof && strcmp(args[1], "axiom") == 0 && closed &&
+                            pc_gt_ws(rec + 3) == op && strlen(args[0]) < PC_NAME;
+      st->native_source |= st->distinct_axiom;
       st->erased_theory_axiom &= na == 4 && is_fof && strcmp(args[1], "axiom") == 0;
       st->erased_skolems &= na == 4 && is_fof;
       st->large_thf_skolems &= na == 4 && is_fof && closed && pc_gt_ws(rec + 3) == op &&
@@ -4017,9 +4026,26 @@ static int pc_check_sourceless(int idx, const char **why) {
   return PC_UNKNOWN;
 }
 
+static int pc_problem_object(Term t) {
+  if (term_tag(t) != TAG_CTR || term_ctr_n(t)) {
+    return 0;
+  }
+  int ix = pc_ix_of(term_ext(t));
+  return ix >= 0 && pc_sym[ix][0] == '\001' && pc_label_in_prob(term_ext(t));
+}
+
+static int pc_distinct_axiom(const PcStep *st) {
+  Term l, r, f = st->formula;
+  return st->distinct_axiom && !pc_tff_seen && pc_prob_state == 1 &&
+         term_tag(f) == TAG_CTR && term_ext(f) == PC_LAB_NOT && term_ctr_n(f) == 1u &&
+         pc_plain_eq(term_ctr_at(f, 0u), &l, &r) && pc_problem_object(l) &&
+         pc_problem_object(r) && term_ext(l) != term_ext(r);
+}
+
 // Verify an input step.  Legacy profile: inputs are trusted (the
 // internal-trace certification use).  Strict profile: the leaf must
 // positively match the problem-file formula it cites --
+//   * distinctness of two problem objects                -> confirmed
 //   * introduced(definition) of confirmed shape          -> confirmed
 //   * other introduced() / missing directive             -> Unknown
 //   * no source at all, formula given by no problem
@@ -4039,6 +4065,10 @@ static int pc_check_leaf(int idx, const char **why) {
   PcStep *st = &pc_steps[idx];
   if (!pc_strict()) return PC_VALID;
   if (st->introduced) {
+    if (pc_distinct_axiom(st)) {
+      *why = "distinct objects from the problem";
+      return PC_VALID;
+    }
     int v = pc_check_definition(idx, why);
     if (v == PC_VALID) return v;
     *why = "introduced() formula cannot be positively confirmed";
@@ -6470,6 +6500,10 @@ static void pc_print_sym(FILE *fp, u32 lab) {
   if (lab == PC_LAB_TRUE)  { fputs("$true", fp);  return; }
   if (lab >= PC_LAB_BASE && lab < PC_LAB_BASE + (u32)pc_nsyms) {
     const char *nm = pc_sym[lab - PC_LAB_BASE];
+    if (nm[0] == '\001') {
+      fputs(nm + 1, fp);
+      return;
+    }
     int plain = (nm[0] != '\0') &&
                 (islower((unsigned char)nm[0]) ||
                  isdigit((unsigned char)nm[0]) || nm[0] == '$');
@@ -7148,6 +7182,12 @@ static int proof_check_worker(const char *file, int szs) {
         }
       }
       g_pc_roots_armed = 0;
+      // Refutations survive forgetting distinctness. A countermodel of
+      // the weakened obligations can identify two different objects.
+      if (v == PC_INVALID && pc_saw_object) {
+        v = PC_UNKNOWN;
+        why = "distinct-object countermodel not checked";
+      }
       {
         static int pcdbg = -1;
         if (pcdbg < 0) pcdbg = getenv("THVM_PROOFCHECK_DBG") != NULL ? 1 : 0;

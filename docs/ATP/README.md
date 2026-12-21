@@ -36,6 +36,14 @@ Two surfaces drive it:
   a literal negation of the normalized conjecture. The translation
   itself stays `Unknown` until the original is available for strict
   checking. See `tests/atp/check_erased_conjecture.sh`.
+  On untyped problems the checker keeps double-quoted distinct objects
+  separate from ordinary constants and single-quoted atoms. A first-order
+  axiom with source `introduced(theory,[distinctness_axiom],[])` may
+  state that two different objects occurring in the problem are unequal.
+  Each must be a constant. The checker verifies the escape sequences and
+  both problem occurrences. Without a verified distinct interpretation
+  a countermodel of the weaker theory is inconclusive. See
+  [the replay and mutation checks](../../tests/atp/native_distinct_objects.sh).
   Both strict profiles can verify a reduction of one untyped clause by
   matching its surviving literals in order under one substitution.
   Child variables stay fixed. Equality resolution can remove a reflexive

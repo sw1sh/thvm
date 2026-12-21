@@ -75,6 +75,7 @@ static u8 pc_vpp_introduced(u32 lab) {
 // Wide-functor encoding (pc_curry): on in the checker only, and the
 // label of its application symbol once a formula used it.
 static int pc_curry_on = 0;
+static int pc_saw_object = 0;
 static u32 pc_ap2_lab  = PC_NOT_FOUND;
 
 static u32 pc_strhash_n(const char *s, size_t n) {
@@ -102,6 +103,7 @@ static void pc_sym_truncate(int n) {
 
 static void pc_sym_reset(void) {
   pc_sym_truncate(0);
+  pc_saw_object = 0;
   pc_ap2_lab = PC_NOT_FOUND;
   memset(pc_vpp_symbols, 0, sizeof pc_vpp_symbols);
 }
@@ -192,7 +194,7 @@ static u32 pc_intern(const char *name) { return pc_intern_n(name, strlen(name));
 enum {
   K_IDENT, K_VAR, K_LP, K_RP, K_LB, K_RB, K_COMMA, K_COLON,
   K_ALL, K_EX, K_NOT, K_AND, K_OR, K_IMP, K_IFF, K_EQ, K_NEQ,
-  K_REVIMP, K_XOR, K_NAND, K_NOR, K_STR, K_EOF
+  K_REVIMP, K_XOR, K_NAND, K_NOR, K_STR, K_OBJECT, K_EOF
 };
 // A token is a span of the lexed string: no copy, no length cap.  A
 // K_STR span is the quoted atom's content (quotes excluded, backslash
@@ -222,6 +224,23 @@ static int pc_toks_reserve(u32 n) {
 
 static int pc_word_char(char c) {
   return c == '$' || c == '_' || isalnum((unsigned char)c);
+}
+
+// Distinct objects keep both quotes. The only escaped characters are
+// quote and backslash, so each object has a unique token spelling.
+static const char *pc_object_end(const char *s) {
+  if (*s != '"') {
+    return NULL;
+  }
+  while (*++s != '"') {
+    if (*s < 32 || (unsigned char)*s > 126) {
+      return NULL;
+    }
+    if (*s == '\\' && *++s != '\\' && *s != '"') {
+      return NULL;
+    }
+  }
+  return s;
 }
 
 // Lex `src` into pc_toks.  Returns the token count (a K_EOF token
@@ -267,6 +286,16 @@ static int pc_lex(const char *src) {
       else if (s[1] == '=')                { t->kind = K_REVIMP; s += 2; }
       else if (s[1] == '~' && s[2] == '>') { t->kind = K_XOR;    s += 3; }
       else { pc_set_err("bad '<' connective"); return -1; }
+    }
+    else if (c == '"' && pc_curry_on) {
+      const char *q = pc_object_end(s);
+      if (q == NULL) {
+        pc_set_err("invalid distinct object");
+        return -1;
+      }
+      t->kind = K_OBJECT;
+      t->len = (u32)(q + 1 - s);
+      s = q + 1;
     }
     else if (c == '\'') {                      // 'quoted atom'
       const char *q = s + 1;
@@ -418,7 +447,8 @@ static Term pc_unary(PcParse *p);     // fwd
 // clauses out, and its own currying (curry.c, arity > 8) runs on the
 // Horn table of the unit encoding.
 static int pc_curry_reserved_n(const char *name, size_t n) {
-  return (n == 4 && memcmp(name, "ap2:", 4) == 0) ||
+  return (n && name[0] == '\001') ||
+         (n == 4 && memcmp(name, "ap2:", 4) == 0) ||
          (n >= 5 && memcmp(name, "wide:", 5) == 0);
 }
 static int pc_curry_reserved(const char *name) {
@@ -493,11 +523,41 @@ static Term pc_term(PcParse *p, int atom_root) {
     pc_adv(p);
     return term_new_fvr(id);
   }
+  if (pc_peek(p) == K_OBJECT) {
+    PcTok name = *pc_cur(p);
+    pc_adv(p);
+    if (pc_peek(p) == K_LP ||
+        (atom_root && pc_peek(p) != K_EQ && pc_peek(p) != K_NEQ)) {
+      pc_set_err("distinct objects are constants");
+      p->ok = 0;
+      return 0;
+    }
+    // A nonprinting prefix is excluded from quoted-atom and definition
+    // names. In particular '"a"' and "a" must have different labels.
+    size_t len = (size_t)name.len + 1u;
+    char *key = (char *)malloc(len);
+    if (!key) {
+      pc_set_err("out of memory");
+      p->ok = 0;
+      return 0;
+    }
+    key[0] = '\001';
+    memcpy(key + 1, pc_tok_s(p, &name), name.len);
+    u32 lab = pc_intern_n(key, len);
+    free(key);
+    if (lab == PC_NOT_FOUND) {
+      pc_set_err("symbol cap");
+      p->ok = 0;
+      return 0;
+    }
+    pc_saw_object = 1;
+    return term_new_ctr(lab, NULL, 0);
+  }
   if (pc_peek(p) == K_IDENT || pc_peek(p) == K_STR) {
     PcTok name = *pc_cur(p);
     if (pc_curry_on && pc_peek(p) == K_STR &&
         pc_curry_reserved_n(pc_tok_s(p, &name), name.len)) {
-      pc_set_err("quoted atom spells the wide-functor encoding");
+      pc_set_err("quoted atom uses a reserved checker name");
       p->ok = 0;
       return 0;
     }
