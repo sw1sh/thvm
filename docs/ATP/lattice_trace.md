@@ -57,6 +57,13 @@ writer can prove `f(a,a) = a` directly. It can omit `f(g(a),a) = a`
 because one substitution for `X` works across both sides. A target
 such as `f(a,a) = b` fails that test.
 
+The same matcher tries the final rule on up to four earlier versions
+of its first parent, following the original citations. For example,
+`f(X,Y) = Y` can turn `f(g(a),a) = b` into `a = b` in one step even
+if the recorded proof first simplified `g(a)`. Only the final rule
+remains in that step. A discarded parent survives if another result
+still uses it.
+
 The writer reconstructs small saved terms once in the term heap, uses
 the [unit demodulation matcher](../../tools/atp_cli/unit_demod.c) on
 the two proposed parents and the result, then restores the heap.

@@ -1481,6 +1481,21 @@ static void test_order_instance(void) {
   check(t->row[step].p == -1 && t->row[step].q == -2 && !t->live[host] &&
             t->live[step] && t->live[goal] && HEAP_NEXT == mark,
         name, "rewrite the general host directly and restore the term heap");
+  FolLit extra[] = {{pc_parse_read("f(g(a),a) = b", &scope), 0},
+                    {pc_parse_read("f(X,Y) = Y", &scope), 0}};
+  FolClause pair[] = {{extra, 1u}, {extra + 1, 1u}};
+  FolClause *premises[] = {pair, c + 1, pair + 1};
+  int first = lo_rw(s, -1, -2, lo_term(s, 0u, a, a), b);
+  int last = lo_rw(s, first, -3, a, b);
+  int end = lo_step(s, a, a, -4, last, 1);
+  lo_mark(t, end);
+  mark = HEAP_NEXT;
+  lo_fold_hosts(s, end, premises, 3, 0.0);
+  check(t->live[first] && t->row[last].p == first, name, "keep a rewrite when out of time");
+  lo_fold_hosts(s, end, premises, 3, s->end);
+  check(t->row[last].p == -1 && t->row[last].q == -3 && !t->live[first] &&
+            t->live[last] && t->live[end] && HEAP_NEXT == mark,
+        name, "skip a rewrite inside an argument the next rule discards");
   free(t);
   free(s);
   pc_sym_reset();

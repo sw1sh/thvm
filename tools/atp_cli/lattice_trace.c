@@ -279,8 +279,31 @@ static int lo_native_pair(const LoTrace *t, const LoNative *v, FolClause **claus
   return *a && *b;
 }
 
-// Omit the host's explicit instance only when replay can infer a single
-// substitution across the result, including the unchanged side.
+// The final rule may discard an argument changed by an earlier rewrite.
+// Keep the rule and try it directly on the host's earlier versions. A
+// successful match also accounts for any intervening instantiations.
+static void lo_try_host(const LoTrace *t, const LoNative *v, FolClause **clauses,
+                        int count, int i, LoInference *r) {
+  Term l, h, x, y;
+  if (!lo_native_pair(t, v, clauses, count, r->q, &l, &h) ||
+      !lo_native_pair(t, v, clauses, count, i, &x, &y)) {
+    return;
+  }
+  int p = r->p;
+  for (int j = 0; j < 4 && p > 0; j++) {
+    LoInference host = t->row[p];
+    if (host.negative || host.clause) {
+      break;
+    }
+    p = host.p;
+    Term a, b;
+    if (lo_native_pair(t, v, clauses, count, p, &a, &b) &&
+        pc_demod_eq(l, h, a, b, x, y)) {
+      r->p = p;
+    }
+  }
+}
+
 static void lo_fold_hosts(LoState *s, int id, FolClause **clauses, int count, double end) {
   if (!clauses || cli_wall_now() >= end || embedded_abort_requested()) {
     return;
@@ -295,40 +318,35 @@ static void lo_fold_hosts(LoState *s, int id, FolClause **clauses, int count, do
   if (!v) {
     return;
   }
-  int changed = 0;
   for (u32 i = 1u; i <= t->n; i++) {
     if (!(i & 127u) && (cli_wall_now() >= end || embedded_abort_requested())) {
       goto finish;
     }
     lo_native_term(s, v, i);
   }
+  t->live[id] = 2u;
   for (int i = id; i > 0; i--) {
-    if (!(i & 15) && (cli_wall_now() >= end || embedded_abort_requested())) {
+    if (!(i & 7) && (cli_wall_now() >= end || embedded_abort_requested())) {
       break;
     }
+    if (t->live[i] != 2u) {
+      continue;
+    }
     LoInference *r = t->row + i;
-    if (!t->live[i] || r->negative || r->clause || r->p <= 0 || !r->q) {
-      continue;
+    if (!r->negative && !r->clause && r->p > 0 && r->q) {
+      lo_try_host(t, v, clauses, count, i, r);
     }
-    LoInference host = t->row[r->p];
-    if (host.q || host.negative || host.clause) {
-      continue;
+    if (r->p > 0) {
+      t->live[r->p] = 2u;
     }
-    Term l, h, a, b, x, y;
-    if (lo_native_pair(t, v, clauses, count, host.p, &a, &b) &&
-        lo_native_pair(t, v, clauses, count, r->q, &l, &h) &&
-        lo_native_pair(t, v, clauses, count, i, &x, &y) &&
-        pc_demod_eq(l, h, a, b, x, y)) {
-      r->p = host.p;
-      changed = 1;
+    if (r->q > 0) {
+      t->live[r->q] = 2u;
     }
   }
 finish:
   thvm_atp_heap_reset(mark);
   embedded_free(v);
-  if (changed) {
-    lo_mark(t, id);
-  }
+  lo_mark(t, id);
 }
 
 // Parents always precede the row that cites them. Renumber in input order.
