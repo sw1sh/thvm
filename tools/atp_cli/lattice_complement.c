@@ -179,7 +179,7 @@ static void lc_cut(LoState *s, u16 a, u16 b) {
   u16 t = lo_term(s, f, b, a);
   u16 k = lo_term(s, f, b, lc_comp(s, t));
   u16 sum = lo_term(s, 1u - f, t, k);
-  lo_fact(s, b, sum, LO_SPLIT);
+  lo_fact(s, b, sum, LO_LEMMA + s->lc.split);
   lc_candidate(s, a, k);
   if (s->term[a].op == LO_COMP) {
     lc_candidate(s, a, s->term[a].a);

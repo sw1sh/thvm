@@ -2,10 +2,15 @@
 // justifications for x <= y. Certificates expand them to ordinary rewrites.
 enum {
   LO_GROUND = 384, LO_FRONT = 64, LO_TERMS = 4096, LO_MAP = 8192,
-  LO_FACTS = 256, LO_ASSIGNMENTS = 131072, LO_STEPS = 8192
+  LO_FACTS = 256, LO_ASSIGNMENTS = 131072, LO_STEPS = 8192, LO_LEMMA = 32768
 };
+enum { LR_MAP_PRODUCT = 2, LR_MAP_LEFT, LR_MAP_RIGHT, LR_MAP_PAIR, LR_MAP_ATOM };
 enum { LO_IDEM, LO_COMM, LO_ASSOC, LO_ABS, LO_LAWS };
-enum { LO_SELF = 1, LO_PROJ, LO_INJ, LO_MEET, LO_JOIN, LO_VIA, LO_FACT = 32768 };
+enum {
+  LO_SELF = 1, LO_PROJ, LO_INJ, LO_MEET, LO_JOIN, LO_VIA,
+  LO_RESIDUAL_BOUND = 1024, LO_LR_LEFT = 1536, LO_LR_RIGHT, LO_LR_PROJECT, LO_LR_STABLE = 1664,
+  LO_PRODUCT_BOUND = 2048, LO_LR_MUL = 2560, LO_LR_LUNIT, LO_LR_RUNIT, LO_FACT = 32768
+};
 
 typedef struct {
   u32 op;
@@ -22,7 +27,7 @@ typedef struct {
 
 // The last four tags are local to the proof builder. All other leaves
 // are constructor labels plus two.
-enum { LO_COMP = 0x7ffffff0u, LO_COND, LO_PAIR, LO_VAR, LO_SPLIT };
+enum { LO_COMP = 0x7ffffff0u, LO_COND, LO_PAIR, LO_VAR, LO_MUL, LO_LEFT, LO_RIGHT };
 
 typedef struct {
   u32 cond, outer, f;
@@ -33,6 +38,15 @@ typedef struct {
 
 typedef struct {
   LoComplement lc;
+  struct {
+    u32 label[3];
+    int in[2], out[2], id[2], assoc, project[2];
+    int stable[2], turn, inverse[2], exchange;
+    int split, map[LR_MAP_ATOM][2], final;
+    u32 kind;
+    u16 unit[2];
+    struct LrDiagram *rel;
+  } lr;
   u32 op[LAT_SYMBOLS];
   int law[2][LO_LAWS], goal_row, row[ALG_EQNS];
   FmbEquation goal, extra[ALG_EQNS];
@@ -40,6 +54,7 @@ typedef struct {
   LoTerm term[LO_TERMS];
   u16 map[LO_MAP], slot[LO_TERMS];
   int expanded[ALG_EQNS + 2], mixed;
+  u8 abs_order[ALG_EQNS + 2];
   u32 n;
   LoPair goal_pair, fact[LO_FACTS];
   int source[LO_FACTS];
@@ -107,7 +122,15 @@ static int lo_basis(LoState *s, const FmbEquation *e, int row) {
       law = LO_IDEM;
     } else if (v.a == 0u && v.b == 1u && lo_binary(e, r, f, 1u, 0u)) {
       law = LO_COMM;
-    } else if (v.a == 0u && r == 0u && lo_binary(e, v.b, 1u - f, 0u, 1u)) {
+    } else if (e->vars == 2u && r < 2u && (v.a == r || v.b == r)) {
+      u8 t = v.a == r ? v.b : v.a;
+      if (lo_binary(e, t, 1u - f, r, 1u - r)) {
+        s->abs_order[row] = v.b == r;
+      } else if (lo_binary(e, t, 1u - f, 1u - r, r)) {
+        s->abs_order[row] = 2u | (v.b == r);
+      } else {
+        continue;
+      }
       law = LO_ABS;
     } else if (v.b == 2u && lo_binary(e, v.a, f, 0u, 1u) && r >= ALG_VARS) {
       FmbAlgNode w = e->node[r - ALG_VARS];
@@ -534,6 +557,9 @@ static void lo_print(LoState *s, u16 t) {
   }
   u32 lab = u.op == LO_COND ? s->lc.cond : u.op == LO_COMP ? s->op[LAT_COMP] :
             u.op < 2u ? s->op[u.op] : u.op - 2u;
+  if (u.op >= LO_MUL && u.op <= LO_RIGHT) {
+    lab = s->lr.label[u.op - LO_MUL];
+  }
   char name[PC_NAME + 16];
   if (!prov_sym_name(lab, name, sizeof name)) {
     s->stop = 1;
@@ -553,7 +579,7 @@ static void lo_print(LoState *s, u16 t) {
     fputc('(', s->fp);
     lo_print(s, u.a);
     fputc(')', s->fp);
-  } else if (u.op < 2u) {
+  } else if (u.op < 2u || (u.op >= LO_MUL && u.op <= LO_RIGHT)) {
     fputc('(', s->fp);
     lo_print(s, u.a);
     fputc(',', s->fp);
@@ -605,9 +631,32 @@ static int lo_rw(LoState *s, int p, int q, u16 a, u16 b) {
   return lo_step(s, a, b, p, q, 0);
 }
 
+// Normalize both operand orders once per absorption law. Keep the
+// input equation's direction for later instantiation.
+static int lo_abs_rule(LoState *s, u32 f) {
+  int row = s->law[f][LO_ABS];
+  u8 order = s->abs_order[abs(row)];
+  if (order && !s->expanded[abs(row)]) {
+    u16 x = lo_term(s, LO_VAR, 0u, 0u), y = lo_term(s, LO_VAR, 1u, 0u);
+    u16 t = lo_term(s, 1u - f, x, y);
+    int p = -abs(row);
+    if (order & 2u) {
+      u16 u = order & 1u ? lo_term(s, f, t, x) : lo_term(s, f, x, t);
+      p = lo_rw(s, p, -abs(s->law[1u - f][LO_COMM]), row > 0 ? u : x, row > 0 ? x : u);
+    }
+    if (order & 1u) {
+      u16 u = lo_term(s, f, x, t);
+      p = lo_rw(s, p, -abs(s->law[f][LO_COMM]), row > 0 ? u : x, row > 0 ? x : u);
+    }
+    s->expanded[abs(row)] = p;
+  }
+  return lo_source(s, abs(row));
+}
+
 // Derive f(a,g(a,b)) = a by absorption, commuting inside if needed.
 static int lo_absorb(LoState *s, u32 f, u16 a, u16 b, int swap) {
   u16 t = lo_term(s, 1u - f, a, b);
+  lo_abs_rule(s, f);
   int p = lo_inst(s, s->law[f][LO_ABS], lo_term(s, f, a, t), a);
   if (swap) {
     t = lo_term(s, 1u - f, b, a);
@@ -623,10 +672,26 @@ static int lo_idem(LoState *s, u32 f, u16 x) {
     return lo_inst(s, s->law[f][LO_IDEM], xx, x);
   }
   int p = lo_absorb(s, f, x, xx, 0);
-  return lo_rw(s, p, -abs(s->law[1u - f][LO_ABS]), xx, x);
+  return lo_rw(s, p, lo_abs_rule(s, 1u - f), xx, x);
 }
 
 static int lc_derive(LoState *s, LoPair eq, u32 depth);
+static int lr_prove(LoState *s, u16 x, u16 y, u16 why, u32 depth);
+
+static int lo_via(LoState *s, u32 f, u16 x, u16 z, u16 y, int l, int r) {
+  u16 a = f ? y : x, b = f ? x : y;
+  u16 az = lo_term(s, f, a, z);
+  u16 zb = lo_term(s, f, z, b);
+  int p = lo_rw(s, f ? r : l, f ? l : r, lo_term(s, f, a, zb), a);
+  p = lo_rw(s, p, -abs(s->law[f][LO_ASSOC]), lo_term(s, f, az, b), a);
+  return lo_rw(s, p, f ? r : l, lo_term(s, f, a, b), a);
+}
+
+static int lo_convert(LoState *s, u32 f, u16 x, u16 y, int q) {
+  u16 a = f ? y : x, b = f ? x : y;
+  int p = lo_absorb(s, f, a, b, 1);
+  return lo_rw(s, p, q, lo_term(s, f, a, b), a);
+}
 
 // The same x <= y can be cited as meet(x,y) = x or join(y,x) = y.
 // The two directions are dual, including their transitivity steps.
@@ -650,8 +715,8 @@ static int lo_prove(LoState *s, u16 x, u16 y, u32 f, u32 depth) {
     LoPair e = s->fact[i];
     int q = s->resolved[i];
     if (!q) {
-      if (s->source[i] == LO_SPLIT) {
-        q = lo_step(s, e.x, e.y, s->lc.split, 0, 0);
+      if (s->source[i] >= LO_LEMMA) {
+        q = lo_step(s, e.x, e.y, s->source[i] - LO_LEMMA, 0, 0);
       } else if (!s->source[i]) {
         q = lc_derive(s, e, depth + 1u);
       } else {
@@ -661,15 +726,13 @@ static int lo_prove(LoState *s, u16 x, u16 y, u32 f, u32 depth) {
     }
     p = lo_idem(s, f, a);
     p = lo_rw(s, p, q, ab, a);
-  } else if (why >= LO_VIA) {
+  } else if (why >= LO_RESIDUAL_BOUND && f == (u32)(why >= LO_PRODUCT_BOUND)) {
+    p = lr_prove(s, x, y, why, depth);
+  } else if (why >= LO_VIA && why < LO_RESIDUAL_BOUND) {
     u16 z = why - LO_VIA;
-    u16 az = lo_term(s, f, a, z);
-    u16 zb = lo_term(s, f, z, b);
     int l = lo_prove(s, x, z, f, depth + 1u);
     int r = lo_prove(s, z, y, f, depth + 1u);
-    p = lo_rw(s, f ? r : l, f ? l : r, lo_term(s, f, a, zb), a);
-    p = lo_rw(s, p, assoc, lo_term(s, f, az, b), a);
-    p = lo_rw(s, p, f ? r : l, ab, a);
+    p = lo_via(s, f, x, z, y, l, r);
   } else if (why == (f ? LO_PROJ : LO_INJ)) {
     LoTerm t = s->term[b];
     p = lo_absorb(s, f, a, t.a == a ? t.b : t.a, t.a != a);
@@ -682,8 +745,7 @@ static int lo_prove(LoState *s, u16 x, u16 y, u32 f, u32 depth) {
     p = lo_rw(s, p, assoc, ab, a);
   } else {
     int q = lo_prove(s, x, y, 1u - f, depth + 1u);
-    p = lo_absorb(s, f, a, b, 1);
-    p = lo_rw(s, p, q, ab, a);
+    p = lo_convert(s, f, x, y, q);
   }
   s->proof[f][x][y] = (u16)p;
   return p;
@@ -720,6 +782,17 @@ static void lo_fact(LoState *s, u16 a, u16 b, int row) {
 
 #include "lattice_complement.c"
 #include "lattice_definitions.c"
+#include "lattice_residual.c"
+
+static int lo_mixed(LoState *s, FolClause **clauses, int n) {
+  if (s->lc.unique) {
+    return lc_search(s, clauses, n);
+  }
+  if (lr_signature(s, clauses, n)) {
+    return lr_search(s, clauses, n);
+  }
+  return ld_search(s, clauses, n);
+}
 
 static int lo_write(LoState *s, FolClause **clauses, int count) {
   char *out = NULL;
@@ -730,18 +803,23 @@ static int lo_write(LoState *s, FolClause **clauses, int count) {
   }
   prov_reset_emitted();
   fprintf(s->fp, "%% SZS output start Proof for %s\n", g_cli_probpath);
-  if (clauses && !(s->lc.unique ? lc_search(s, clauses, count) : ld_search(s, clauses, count))) {
+  if (clauses && !lo_mixed(s, clauses, count)) {
     fclose(s->fp);
     prov_reset_emitted();
     embedded_free_stream_buffer(out);
     return 0;
   }
   u16 x = s->goal_pair.x, y = s->goal_pair.y;
-  int p = lo_prove(s, x, y, 0u, 0u);
-  int q = lo_prove(s, y, x, 0u, 0u);
-  int id = lo_step(s, lo_term(s, 0u, x, y), y, lo_source(s, s->goal_row), p, 1);
-  id = lo_step(s, lo_term(s, 0u, y, x), y, id, -abs(s->law[0][LO_COMM]), 1);
-  id = lo_step(s, y, y, id, q, 1);
+  int id;
+  if (s->lr.final) {
+    id = lo_step(s, y, y, lo_source(s, s->goal_row), s->lr.final, 1);
+  } else {
+    int p = lo_prove(s, x, y, 0u, 0u);
+    int q = lo_prove(s, y, x, 0u, 0u);
+    id = lo_step(s, lo_term(s, 0u, x, y), y, lo_source(s, s->goal_row), p, 1);
+    id = lo_step(s, lo_term(s, 0u, y, x), y, id, -abs(s->law[0][LO_COMM]), 1);
+    id = lo_step(s, y, y, id, q, 1);
+  }
   fprintf(s->fp, "cnf(lo_end, plain, $false, inference(trivial_inequality_removal, "
                  "[status(thm)], [lo%d])).\n", id);
   fprintf(s->fp, "%% SZS output end Proof for %s\n", g_cli_probpath);
@@ -778,6 +856,9 @@ static int lattice_order(FolClause **clauses, int count, const u32 *op, double e
   if (g_tptp_trace) {
     fprintf(stderr, "lattice order: %u substitutions, %u equations, %u comparisons, %u steps\n",
             s->tried, s->nf, s->tail, s->steps);
+  }
+  if (s->lr.rel) {
+    embedded_free(s->lr.rel);
   }
   embedded_free(s);
   return ok;

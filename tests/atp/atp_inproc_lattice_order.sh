@@ -38,6 +38,171 @@ reject_order() {
   ! grep -q 'SZS output start' "$tmp/out"
 }
 
+# Residuation. Use fresh binary symbols and require an ordinary
+# rewrite proof for each direction of each adjunction.
+cat > "$tmp/division" <<'END'
+cnf(left_out,axiom,j(p(X,m(l(X,Z),Y)),Z)=Z).
+cnf(right_out,axiom,j(p(m(Y,r(Z,X)),X),Z)=Z).
+cnf(left_in,axiom,m(l(X,j(p(X,Y),Z)),Y)=Y).
+cnf(right_in,axiom,m(r(j(p(Y,X),Z),X),Y)=Y).
+END
+check_residual() {
+  cat "$tmp/basis" "$tmp/division" > "$tmp/input"
+  printf 'cnf(assumption,axiom,%s).\ncnf(goal,negated_conjecture,%s).\n' "$1" "$2" >> "$tmp/input"
+  prove_order
+  sed "/^cnf($3,/d" "$tmp/input" > "$tmp/missing"
+  cp "$tmp/missing" "$tmp/input"
+  reject_order
+}
+check_residual 'm(l(a,c),b)=b' 'j(p(a,b),c)!=c' left_out
+check_residual 'm(r(c,b),a)=a' 'j(p(a,b),c)!=c' right_out
+check_residual 'j(p(a,b),c)=c' 'm(l(a,c),b)!=b' left_in
+check_residual 'j(p(a,b),c)=c' 'm(r(c,b),a)!=a' right_in
+# A wrong order of the factors must not acquire a bound.
+cat "$tmp/basis" "$tmp/division" > "$tmp/input"
+echo 'cnf(h,axiom,m(l(a,c),b)=b).' >> "$tmp/input"
+echo 'cnf(goal,negated_conjecture,j(p(b,a),c)!=c).' >> "$tmp/input"
+reject_order
+echo 'Both product adjunctions and missing directions passed'
+
+# Absorption may put the repeated variable in either argument. In
+# particular the first operation listed can be the join.
+sed -e '/^cnf(b[mj],/d' -e '/^cnf(i[mj],/d' "$tmp/basis" > "$tmp/swapped"
+cat >> "$tmp/swapped" <<'END'
+cnf(sj,axiom,j(m(X,Y),X)=X).
+cnf(sm,axiom,m(j(X,Y),X)=X).
+END
+cat "$tmp/swapped" "$tmp/division" > "$tmp/input"
+echo 'cnf(h,axiom,m(l(a,c),b)=b).' >> "$tmp/input"
+echo 'cnf(goal,negated_conjecture,j(p(a,b),c)!=c).' >> "$tmp/input"
+prove_order
+for left in 'm(j(Y,X),X)=X' 'X=m(j(Y,X),X)' 'X=m(X,j(Y,X))' 'm(X,j(Y,X))=X'; do
+  sed "s/m(j(X,Y),X)=X/$left/" "$tmp/swapped" > "$tmp/input"
+  echo 'cnf(goal,negated_conjecture,j(x,m(x,y))!=x).' >> "$tmp/input"
+  prove_order
+done
+sed 's/m(j(X,Y),X)=X/m(j(X,Y),Y)=X/' "$tmp/swapped" > "$tmp/input"
+echo 'cnf(goal,negated_conjecture,m(x,j(x,y))!=x).' >> "$tmp/input"
+reject_order
+echo 'Both argument orders for absorption passed'
+
+# Monotonicity and units through products absent from the input.
+cat > "$tmp/units" <<'END'
+cnf(lunit,axiom,p(e,X)=X).
+cnf(runit,axiom,p(X,e)=X).
+END
+check_product() {
+  cat "$tmp/swapped" "$tmp/division" "$tmp/units" > "$tmp/input"
+  printf 'cnf(order,axiom,%s).\ncnf(goal,negated_conjecture,%s).\n' "$1" "$2" >> "$tmp/input"
+  prove_order
+  sed "/^cnf($3,/d" "$tmp/input" > "$tmp/missing"
+  cp "$tmp/missing" "$tmp/input"
+  reject_order
+}
+check_product 'm(a,b)=a' 'm(p(a,z),p(b,z))!=p(a,z)' right_in
+check_product 'm(a,b)=a' 'm(p(z,a),p(z,b))!=p(z,a)' left_in
+check_product 'm(a,b)=a' 'm(l(b,z),l(a,z))!=l(b,z)' right_in
+check_product 'm(a,b)=a' 'm(r(z,b),r(z,a))!=r(z,b)' left_out
+check_product 'm(a,b)=a' 'm(l(z,a),l(z,b))!=l(z,a)' left_in
+check_product 'm(a,b)=a' 'm(r(a,z),r(b,z))!=r(a,z)' right_out
+check_product 'm(a,b)=a' 'm(e,l(a,b))!=e' runit
+check_product 'm(a,b)=a' 'm(e,r(b,a))!=e' lunit
+check_product 'm(e,l(a,b))=e' 'm(a,b)!=a' runit
+check_product 'm(e,r(b,a))=e' 'm(a,b)!=a' lunit
+check_product 'm(a,b)=a' 'l(e,a)!=a' lunit
+check_product 'm(a,b)=a' 'r(a,e)!=a' runit
+cat "$tmp/swapped" "$tmp/division" "$tmp/units" > "$tmp/input"
+echo 'cnf(order,axiom,m(a,b)=a).' >> "$tmp/input"
+echo 'cnf(goal,negated_conjecture,m(l(b,z),l(a,z))!=l(a,z)).' >> "$tmp/input"
+reject_order
+echo 'Product variance, unit implications and refusal controls passed'
+
+# Associative products may cross a residual on either side. Each
+# projection needs its own independent conditional division identity.
+cat > "$tmp/more" <<'END'
+cnf(assoc,axiom,p(p(X,Y),Z)=p(X,p(Y,Z))).
+cnf(project_right,axiom,j(X,Y)=r(X,l(j(X,Y),X))).
+cnf(project_left,axiom,j(X,Y)=l(r(X,j(X,Y)),X)).
+END
+cat "$tmp/more" >> "$tmp/units"
+check_product 'm(a,b)=a' 'r(a,l(b,a))!=b' project_right
+check_product 'm(a,b)=a' 'l(r(a,b),a)!=b' project_left
+check_product 'm(x,y)=x' 'p(p(a,b),d)!=p(a,p(b,d))' assoc
+check_product 'm(p(a,b),r(c,d))=p(a,b)' 'j(p(a,p(b,d)),c)!=c' assoc
+check_product 'm(p(b,d),l(a,c))=p(b,d)' 'j(p(p(a,b),d),c)!=c' assoc
+check_product 'm(p(a,b),r(c,d))=p(a,b)' 'm(p(b,d),l(a,c))!=p(b,d)' assoc
+check_product 'm(p(b,d),l(a,c))=p(b,d)' 'm(p(a,b),r(c,d))!=p(a,b)' assoc
+cat "$tmp/swapped" "$tmp/division" "$tmp/units" > "$tmp/input"
+echo 'cnf(goal,negated_conjecture,r(a,l(b,a))!=b).' >> "$tmp/input"
+reject_order
+echo 'Associative transfers and conditional division identities passed'
+
+# Screen the two different stabilizer laws and rotation at the unit.
+check_product 'm(a,b)=a' 'l(a,a)!=e' project_left
+check_product 'm(a,b)=a' 'r(a,a)!=e' project_right
+check_product 'm(b,c)=b' 'l(p(a,c),e)!=r(e,p(a,c))' assoc
+check_product 'j(p(a,b),e)=e' 'j(p(b,a),e)!=e' assoc
+check_product 'j(p(a,b),b)=b' 'j(a,e)!=e' project_right
+check_product 'j(p(b,a),b)=b' 'j(a,e)!=e' project_left
+cat "$tmp/swapped" "$tmp/division" "$tmp/units" > "$tmp/input"
+echo 'cnf(order,axiom,j(p(a,b),c)=c).' >> "$tmp/input"
+echo 'cnf(goal,negated_conjecture,j(p(b,a),c)!=c).' >> "$tmp/input"
+reject_order
+echo 'Derived stabilizers and rotation at the unit passed'
+
+# Prove inverses for division into the unit. Do not treat arbitrary
+# elements as invertible, nor assume their multiplication commutes.
+check_product 'm(a,b)=a' 'p(l(a,e),l(l(a,e),e))!=e' project_left
+check_product 'm(a,b)=a' 'p(l(l(a,e),e),l(a,e))!=e' project_right
+check_product 'm(a,b)=a' 'p(p(c,l(c,e)),l(l(c,e),e))!=c' assoc
+cat "$tmp/swapped" "$tmp/division" "$tmp/units" > "$tmp/input"
+echo 'cnf(goal,negated_conjecture,p(a,l(a,e))!=e).' >> "$tmp/input"
+reject_order
+echo 'Both derived inverses and a noninvertible control passed'
+
+# Materialize the intermediate division for a nested product.
+check_product 'm(a,b)=a' 'l(p(p(c,l(c,e)),d),e)!=l(d,e)' assoc
+check_product 'm(a,b)=a' 'l(p(d,p(c,l(c,e))),e)!=l(d,e)' assoc
+cat "$tmp/swapped" "$tmp/division" "$tmp/units" > "$tmp/input"
+echo 'cnf(goal,negated_conjecture,l(p(p(a,l(a,e)),b),c)!=l(b,c)).' >> "$tmp/input"
+reject_order
+echo 'Nested product bounds at the unit passed'
+
+# Cross two projected factors. Product residuals preserve opposite
+# orders in their arguments. Dropping the order must keep this open.
+check_product 'm(a,b)=a' 'm(p(a,l(a,e)),p(b,l(b,e)))!=p(a,l(a,e))' assoc
+check_product 'm(a,b)=a' 'j(p(p(a,l(a,e)),l(l(b,e),e)),b)!=b' project_right
+check_product 'm(c,c)=c' 'p(p(r(a,l(c,a)),l(r(a,l(c,a)),e)),l(l(j(a,c),e),e))!=j(a,c)' assoc
+cat "$tmp/swapped" "$tmp/division" "$tmp/units" > "$tmp/input"
+echo 'cnf(goal,negated_conjecture,m(p(a,l(a,e)),p(b,l(b,e)))!=p(a,l(a,e))).' >> "$tmp/input"
+reject_order
+echo 'Order-sensitive projection products passed'
+
+# Only the factors proved to commute on independent variables may
+# exchange places. Arbitrary products and arbitrary negative factors
+# must remain ordered.
+check_product 'm(c,c)=c' 'p(p(a,l(a,e)),l(b,e))!=p(l(b,e),p(a,l(a,e)))' assoc
+check_product 'm(c,c)=c' 'p(p(l(r(a,c),a),l(l(r(a,c),a),e)),l(l(j(a,c),e),e))!=j(a,c)' assoc
+cat "$tmp/swapped" "$tmp/division" "$tmp/units" > "$tmp/input"
+echo 'cnf(goal,negated_conjecture,p(l(a,e),l(b,e))!=p(l(b,e),l(a,e))).' >> "$tmp/input"
+reject_order
+echo 'Exchange of independently derived factors passed'
+
+# Normalize both components of compound equations only with
+# operations whose two projection equations have been proved.
+check_coordinates() {
+  cat "$tmp/swapped" "$tmp/division" "$tmp/units" > "$tmp/input"
+  echo 'cnf(pairing,axiom,blend(X,Y)=p(p(X,l(X,e)),l(l(Y,e),e))).' >> "$tmp/input"
+  printf 'cnf(goal,negated_conjecture,%s).\n' "$1" >> "$tmp/input"
+  "$2"
+}
+for op in m j l r p; do
+  check_coordinates "$op(blend(a,b),blend(c,d))!=blend($op(a,c),$op(b,d))" prove_order
+  check_coordinates "$op(blend(a,b),blend(c,d))!=blend($op(a,d),$op(b,c))" reject_order
+done
+check_coordinates 'blend(j(a,m(b,c)),j(d,m(f,g)))!=j(blend(a,d),m(blend(b,f),blend(c,g)))' prove_order
+echo 'Compound equations and crossed argument controls passed'
+
 # Free lattice, both directions, including constant and operation renaming.
 cat "$tmp/basis" > "$tmp/input"
 echo 'cnf(goal,negated_conjecture,m(j(a,b),j(a,m(a,b)))!=a).' >> "$tmp/input"

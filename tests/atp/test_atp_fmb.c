@@ -612,8 +612,109 @@ static void test_lattice_complement(void) {
   free(s);
 }
 
+// Binary relations on two points form a noncommutative example.
+// Enumerate the largest residuals by testing all sixteen candidates.
+static u32 rel_product(u32 a, u32 b) {
+  u32 c = 0u;
+  for (u32 i = 0u; i < 2u; i++) {
+    for (u32 j = 0u; j < 2u; j++) {
+      for (u32 k = 0u; k < 2u; k++) {
+        if ((a & (1u << (2u * i + k))) && (b & (1u << (2u * k + j)))) {
+          c |= 1u << (2u * i + j);
+        }
+      }
+    }
+  }
+  return c;
+}
+
+static void test_lattice_relations(void) {
+  u32 mul[16][16], l[16][16] = {0}, r[16][16] = {0};
+  for (u32 a = 0u; a < 16u; a++) {
+    for (u32 b = 0u; b < 16u; b++) {
+      mul[a][b] = rel_product(a, b);
+      for (u32 c = 0u; c < 16u; c++) {
+        if (!(mul[a][b] & ~c)) {
+          l[a][c] |= b;
+          r[c][b] |= a;
+        }
+      }
+    }
+  }
+  LoState *s = calloc(1u, sizeof *s);
+  LrDiagram *d = calloc(1u, sizeof *d);
+  check(s && d, "residual", "allocate the relation diagram");
+  if (!s || !d) {
+    free(s);
+    free(d);
+    return;
+  }
+  s->end = cli_wall_now() + 30.0;
+  s->goal_pair = (LoPair){LO_GROUND - 1u, LO_GROUND - 1u};
+  u16 x = lo_term(s, 2u, 0u, 0u);
+  u16 y = lo_term(s, 3u, 0u, 0u);
+  u16 z = lo_term(s, 4u, 0u, 0u);
+  u16 e = lo_term(s, 5u, 0u, 0u);
+  s->lr.unit[0] = s->lr.unit[1] = e;
+  s->lr.id[0] = s->lr.id[1] = s->lr.assoc = 1;
+  s->lr.in[0] = s->lr.in[1] = 1;
+  u16 xy = lo_term(s, LO_MUL, x, y);
+  u16 yx = lo_term(s, LO_MUL, y, x);
+  u16 yz = lo_term(s, LO_MUL, y, z);
+  u16 a = lo_term(s, LO_MUL, xy, z);
+  u16 b = lo_term(s, LO_MUL, x, yz);
+  u16 m = lo_term(s, 0u, x, y), j = lo_term(s, 1u, x, y);
+  u16 lower = lo_term(s, LO_LEFT, j, m);
+  u16 upper = lo_term(s, LO_LEFT, m, j);
+  lo_term(s, LO_RIGHT, m, j);
+  lo_term(s, LO_RIGHT, j, m);
+  lo_term(s, LO_LEFT, x, a);
+  lo_term(s, LO_RIGHT, b, z);
+  lo_term(s, LO_LEFT, e, y);
+  lo_term(s, LO_RIGHT, z, e);
+  lo_term(s, LO_MUL, m, lower);
+  lo_term(s, LO_MUL, j, upper);
+  lr_start(s, d);
+  lr_close(s, d);
+  check(!s->stop && s->why[a][b] && s->why[b][a] && s->why[lower][upper],
+        "residual", "association and mixed variance fire");
+  check(!s->why[xy][yx] && !s->why[yx][xy], "residual", "composition need not commute");
+  for (u32 mask = 0u; mask < 4096u; mask++) {
+    u32 v[LR_N] = {mask & 15u, (mask >> 4u) & 15u, mask >> 8u, 9u};
+    for (u16 i = 4u; i < s->n; i++) {
+      LoTerm t = s->term[i];
+      u32 p = v[t.a], q = v[t.b];
+      switch (t.op) {
+        case 0u:       v[i] = p & q; break;
+        case 1u:       v[i] = p | q; break;
+        case LO_MUL:   v[i] = mul[p][q]; break;
+        case LO_LEFT:  v[i] = l[p][q]; break;
+        case LO_RIGHT: v[i] = r[p][q]; break;
+        default:       abort();
+      }
+    }
+    int valid = 1;
+    for (u16 i = 0u; i < s->n; i++) {
+      for (u16 k = 0u; k < s->n; k++) {
+        if (s->why[i][k] && (v[i] & ~v[k])) {
+          valid = 0;
+        }
+        for (u64 bs = d->upper[i][k]; bs; bs &= bs - 1u) {
+          if (mul[v[i]][v[k]] & ~v[__builtin_ctzll(bs)]) {
+            valid = 0;
+          }
+        }
+      }
+    }
+    check(valid, "residual", "every pair and triple holds under this assignment");
+  }
+  free(d);
+  free(s);
+}
+
 int main(void) {
   test_lattice_order();
+  test_lattice_relations();
   test_lattice_complement();
   test_fmb_ortholattice();
   test_fmb_extensions();

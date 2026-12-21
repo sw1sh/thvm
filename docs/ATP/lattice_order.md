@@ -6,8 +6,10 @@ to refute one ground disequality. It recognizes the two binary operations
 by absorption. Commutativity, associativity and absorption must be
 available for both operations. Missing idempotence is derived by
 rewriting the inner absorption in `f(x,g(x,f(x,x))) = x` to obtain
-`f(x,x) = x`. Either choice of meet works by duality. A law can be given in either direction. A name such as `meet`
-has no special meaning.
+`f(x,x) = x`. The proof writer uses commutativity to put either
+argument order of each absorption law into this form. Either choice of
+meet works by duality in a pure lattice. A lattice law can be given in
+either direction. A name such as `meet` has no special meaning.
 
 ## Finding an argument
 
@@ -139,6 +141,111 @@ The lane tries at most 64 unfoldings per clause and limits intermediate
 clauses to 512 symbol occurrences. An expansion cycle or a clause outside
 these bounds ends the attempt without changing the input to other lanes.
 
+## Products and division
+
+A product `p` can have a left residual `l`, a right residual `r`, or
+both. [The residual search](../../tools/atp_cli/lattice_residual.c)
+identifies each operation from two input identities on three independent
+variables. For example, these laws identify a left residual, where
+`m` is meet and `j` is join.
+
+```
+j(p(x,m(l(x,z),y)),z) = z
+m(l(x,j(p(x,y),z)),y) = y
+```
+
+The first turns `y <= l(x,z)` into `p(x,y) <= z`. The second works
+in reverse. The right residual connects the same product bound to
+`x <= r(z,y)`. When both endpoints occur in the diagram the search
+checks that the fixed arguments agree, then adds a comparison in
+the direction licensed by the input. Each new comparison can in turn
+participate in the lattice closure. The proof uses the matching
+identity, commutativity and the earlier comparison. A definition
+hiding a product or residual is expanded one occurrence at a time.
+
+For diagrams of at most 64 terms the search also stores triples
+`(a,b,c)` meaning `p(a,b) <= c`. For example, the occurrence of
+`l(a,c)` supplies the triple `(a,l(a,c),c)` by reflexivity and the
+left adjunction. Lowering a factor or raising the upper bound gives
+another triple. In the first position lowering a factor uses the
+right residual, and in the second position it uses the left. A
+supplied unit law on either side converts a triple with that unit
+to an ordinary comparison on the remaining terms, and conversely.
+These operations can use products absent from the ground input.
+Only the products on a successful path need terms in the proof.
+Larger diagrams use direct conversions between existing terms.
+
+Associativity, when present, gives another way to connect triples.
+For example, from `p(a,b) <= m` and `p(m,t) <= c`, obtain
+`p(a,p(b,t)) <= c`. If the diagram contains `l(a,c)` but lacks
+`p(b,t)`, keep the equivalent triple `(b,t,l(a,c))`. The reverse
+association works the same way using right division.
+
+Two further identities may be supplied independently. If
+`j(x,y) = r(x,l(j(x,y),x))` and the diagram proves `x <= y`, then
+`r(x,l(y,x)) = y`. This turns `p(w,l(y,x)) <= x` into `w <= y`.
+The other identity, `j(x,y) = l(r(x,j(x,y)),x)`, works on the other
+side. Each application needs the actual inequality and the identity.
+
+If both identities, both adjunctions, a common unit `e` and
+associativity are present, an open diagram can ask for more laws.
+A [separate diagram](../../tools/atp_cli/lattice_residual_unit.c)
+uses a fresh variable `x` and no ground premises. It tries to prove
+`l(x,x) = e`, `r(x,x) = e` and `l(x,e) = r(e,x)`. Each success
+becomes a reusable equation in the same certificate. For instance,
+the second law converts `p(w,x) <= x` to `w <= e`. The third
+allows the factors to be swapped in a product bounded by the unit.
+It does not imply commutativity.
+
+Write `n(x) = l(x,e)`. If the diagram is still open, try a second
+free diagram on `x`, `n(x)` and their joins with the unit. It checks
+the products `p(n(x),n(n(x)))` and `p(n(n(x)),n(x))` against `e`.
+Each proved equality can be instantiated on the ground residuals.
+The certificate includes its derivation, followed by the instances
+that actually contribute to the answer. No inverse law for general
+elements is assumed.
+
+Before opening the second diagram, add the division into the unit
+of each product already known to be below it. These terms let an
+associative step cross a nested product. The quotient can then
+participate in further comparisons even when it did not occur in the
+original expression.
+
+For a small set of arguments the final pass pairs a first factor
+`p(x,n(x))` with a second factor `n(n(y))` from a different term.
+It starts with arguments of input residuals at the unit, then adds
+constants, up to four terms in total. Divisions associated with
+known comparisons and joins can connect these products to the
+original goal. This step only adds terms and instances of already
+proved equations. A comparison still needs a derivation.
+
+A third free diagram introduces independent variables `x,y`. Its target
+is the exchange of the particular factors `p(x,n(x))` and `n(y)`.
+It compares multiplication on either side of the joins of `y` and
+`n(y)` with the unit. When both orders are proved equal it can use
+the result on matching products and when passing through a left
+residual. The search never exchanges two arbitrary factors.
+
+## Proving compound equalities
+
+[Factor normalization](../../tools/atp_cli/lattice_residual_factors.c)
+uses the two maps `F(x) = p(x,n(x))` and `G(x) = n(n(x))`. It
+first computes candidate normal forms on both sides of the goal.
+For example, the first component of `p(F(x),G(y))` is a candidate
+for `F(x)`. The second component is a candidate for `G(y)`.
+
+Matching candidates trigger separate searches on two free variables
+for the exact equations the normalization would use. These include
+`p(F(x),G(x)) = x`, the projections of a pair and preservation of
+each required binary operation under each map. To test preservation
+of division the diagram includes the product bound defining that
+division. A missing derivation stops the attempt.
+
+A successful proof instantiates the derived equations at each
+operation. It normalizes the two components at each node, sharing
+proofs for repeated subterms. The common product rewrites back to
+both original terms and closes the ground disequality.
+
 ## Checking the result
 
 The proof writer expands `x <= y` to `meet(x,y) = x` or
@@ -176,4 +283,7 @@ disabled. `tests/atp/test_atp_fmb.c` compares the bit sets with explicit
 closure and checks all resulting inequalities under every assignment
 of three generators in the five-element diamond. It also checks each
 comparison in the complement diagrams under every Boolean assignment
-to the three generators.
+to the three generators. A separate test interprets every comparison
+and product bound of a residual diagram on all 4096 assignments of
+three binary relations on two points. It computes the largest residuals
+by enumerating all sixteen candidates for each pair.
