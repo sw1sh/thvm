@@ -1183,12 +1183,10 @@ static int cli_short_rule(AtpState *s, u32 id, AtpRederiveStep *rule) {
 
 // Choose the route before visiting the rule proofs so a skipped rule
 // does not leave its unused supporting derivation in the certificate.
-static u32 cli_short_steps(AtpState *s, u32 parent, AtpRederiveStep *rd, u32 n, double end) {
+static u32 cli_short_path(AtpState *s, AtpRederiveStep start, AtpRederiveStep *rd, u32 n,
+                          double end) {
   AtpRederiveStep row[CLI_UNIT_STEPS + 1], rule[CLI_UNIT_STEPS];
-  if (n < 2u || n > CLI_UNIT_STEPS || cli_wall_now() >= end || cli_emit_late() ||
-      !cli_short_rule(s, parent, row)) {
-    return n;
-  }
+  row[0] = start;
   u32 nr = 0u;
   for (u32 i = 0u; i < n; i++) {
     if (!cli_short_pair(rd[i].l, rd[i].r)) {
@@ -1213,6 +1211,67 @@ static u32 cli_short_steps(AtpState *s, u32 parent, AtpRederiveStep *rd, u32 n, 
     rd[length++].eq = via[i];
   }
   return length;
+}
+
+static u32 cli_short_steps(AtpState *s, u32 parent, AtpRederiveStep *rd, u32 n, double end) {
+  AtpRederiveStep start;
+  if (n < 2u || n > CLI_UNIT_STEPS || cli_wall_now() >= end || cli_emit_late() ||
+      !cli_short_rule(s, parent, &start)) {
+    return n;
+  }
+  return cli_short_path(s, start, rd, n, end);
+}
+
+// Each side has its own normalization path. Stop at a common term even
+// when the extractor finishes one side before starting the other.
+static u32 cli_short_goal(AtpState *s, Term gl, Term gr, const AtpProofStep *steps, u32 n,
+                          const u32 *ids, const Term *mid, AtpRederiveStep *path, double end) {
+  if (n < 2u || n > CLI_UNIT_STEPS || cli_wall_now() >= end || cli_emit_late() ||
+      !cli_short_pair(gl, gr)) {
+    return n;
+  }
+  Term sides[2][CLI_UNIT_STEPS + 1] = {{gl}, {gr}};
+  u32  length[2] = {0u, 0u};
+  for (u32 k = 0u; k < n; k++) {
+    u32 side = steps[k].side;
+    if (side > 1u || mid[k] || ids[k] >= s->n_trace || !steps[k].before || !steps[k].after ||
+        !kbo_eq(steps[k].before, sides[side][length[side]])) {
+      return n;
+    }
+    sides[side][++length[side]] = steps[k].after;
+    if (!cli_short_pair(sides[0][length[0]], sides[1][length[1]])) {
+      return n;
+    }
+  }
+  if (!kbo_eq(sides[0][length[0]], sides[1][length[1]])) {
+    return n;
+  }
+  u32 stop[2] = {length[0], length[1]};
+  for (u32 i = 0u; i <= length[0]; i++) {
+    if ((i & 3u) == 0u && (cli_wall_now() >= end || cli_emit_late())) {
+      return n;
+    }
+    for (u32 j = 0u; j <= length[1] && i + j < stop[0] + stop[1]; j++) {
+      if (kbo_eq(sides[0][i], sides[1][j])) {
+        stop[0] = i;
+        stop[1] = j;
+        break;
+      }
+    }
+  }
+  u32 used[2] = {0u, 0u}, m = 0u;
+  for (u32 k = 0u; k < n; k++) {
+    u32 side = steps[k].side;
+    if (used[side] < stop[side]) {
+      used[side]++;
+      path[m++] = (AtpRederiveStep){sides[0][used[0]], sides[1][used[1]], ids[k]};
+    }
+  }
+  if (m > 1u) {
+    AtpRederiveStep start = {gl, gr, ATP_TRACE_NONE};
+    m = cli_short_path(s, start, path, m, end);
+  }
+  return cli_wall_now() >= end || cli_emit_late() ? n : m;
 }
 
 // Resolve by replay. An unorientable equation's recorded index can name an
@@ -1330,6 +1389,10 @@ static void cli_emit_goal_chain(FILE *fp, AtpState *s, const PrProblem *pr,
   static u32 resolved[ATP_PROOF_MAX_STEPS];
   static u32 resolved2[ATP_PROOF_MAX_STEPS];   // 2nd id of a split step
   static Term midpoint[ATP_PROOF_MAX_STEPS];   // its intermediate term
+  AtpRederiveStep path[CLI_UNIT_STEPS];
+  int shorter = 0;
+  int defer = n_steps > 1u && n_steps <= CLI_UNIT_STEPS && g_completion_short_end > 0.0 &&
+              cli_wall_now() < g_completion_short_end;
   cli_tp_cache_reset(s);
   for (u32 k = 0; k < n_steps; k++) {
     resolved[k]  = cli_resolve_step_trace(s, &steps[k]);
@@ -1375,8 +1438,23 @@ static void cli_emit_goal_chain(FILE *fp, AtpState *s, const PrProblem *pr,
         if (midpoint[k] == 0 && gc_count() == _gc) thvm_atp_heap_reset(_hp);
       }
     }
-    resolved[k] = cli_emit_trace(fp, s, pr, resolved[k], printed);
-    resolved2[k] = cli_emit_trace(fp, s, pr, resolved2[k], printed);
+    if (!defer) {
+      resolved[k] = cli_emit_trace(fp, s, pr, resolved[k], printed);
+      resolved2[k] = cli_emit_trace(fp, s, pr, resolved2[k], printed);
+    }
+  }
+  if (defer) {
+    u32 m = cli_short_goal(s, gl, gr, steps, n_steps, resolved, midpoint, path,
+                           g_completion_short_end);
+    shorter = m < n_steps;
+    n_steps = m;
+    for (u32 k = 0u; k < n_steps; k++) {
+      u32 id = shorter ? path[k].eq : resolved[k];
+      resolved[k] = cli_emit_trace(fp, s, pr, id, printed);
+      if (midpoint[k]) {
+        resolved2[k] = cli_emit_trace(fp, s, pr, resolved2[k], printed);
+      }
+    }
   }
   // FOF-path goal: cite the encoding lineage of the negative unit
   // (direct goals cite their CNF record; the funnel goal cites every
@@ -1400,7 +1478,14 @@ static void cli_emit_goal_chain(FILE *fp, AtpState *s, const PrProblem *pr,
               prev, resolved[k]);
       snprintf(prev, sizeof prev, "g%u_%um", goal_id, k);
     }
-    if (st->side == 0u) cur_l = st->after; else cur_r = st->after;
+    if (shorter) {
+      cur_l = path[k].l;
+      cur_r = path[k].r;
+    } else if (st->side == 0u) {
+      cur_l = st->after;
+    } else {
+      cur_r = st->after;
+    }
     fprintf(fp, "cnf(g%u_%u, plain, ", goal_id, k);
     cli_print_term(fp, pr, cur_l);
     fputs(" != ", fp);
