@@ -229,7 +229,12 @@ verifies each record on its own and abstains when it cannot:
 - component clauses and splits are replayed from the definitions and, for
   splits, the original guarded clause. The checker gives each universal
   component distinct variables and compares the reconstructed clause
-  with the source up to variable renaming and literal order;
+  with the source up to variable renaming and literal order. Each
+  equation or disequality can reverse its sides independently, keeping
+  its sign. If a later literal disagrees, the checker can try the other
+  direction with the same earlier bindings. Distinct components must
+  still use disjoint variables. Ordinary clausification keeps its
+  directed comparison. See `tests/atp/test_atp_avatar.c`.
 - a definition is confirmed when it declares one new symbol and its body
   uses only problem symbols or symbols that another step declares (an
   introduced definition, or a Skolem constant of the clausification) whose

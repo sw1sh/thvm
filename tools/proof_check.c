@@ -5333,7 +5333,7 @@ static int pc_term_vars(Term t, u32 *vs, u32 *n, u32 cap, u32 depth, u32 *budget
 // m's one renaming of variables?  Depth first, each attempt's new bindings
 // undone on backtrack; *budget bounds the attempts.
 static int pc_lits_variant(const Term *a, const Term *b, int n, int i, u32 used,
-                           const PcAlphaMatch *m, u32 *budget) {
+                           const PcAlphaMatch *m, u32 *budget, const Term *reverse) {
   if (i == n) {
     return 1;
   }
@@ -5341,26 +5341,30 @@ static int pc_lits_variant(const Term *a, const Term *b, int n, int i, u32 used,
   if (!pc_term_vars(a[i], vs, &nvs, 64u, 0u, budget)) {
     return 0;
   }
+  u8 fresh[64];
+  for (u32 k = 0; k < nvs; k++) {
+    fresh[k] = (u8)(vs[k] < PC_MAX_RVARS && m->ab[vs[k]] == -1);
+  }
+  int directions = reverse && reverse[i] ? 2 : 1;
   for (int j = 0; j < n; j++) {
     if ((used >> j) & 1u) {
       continue;
     }
-    if (*budget == 0u) {
-      return 0;
-    }
-    (*budget)--;
-    u8 fresh[64];
-    for (u32 k = 0; k < nvs; k++) {
-      fresh[k] = (u8)(vs[k] < PC_MAX_RVARS && m->ab[vs[k]] == -1);
-    }
-    if (pc_alpha_rec(a[i], b[j], m, NULL) &&
-        pc_lits_variant(a, b, n, i + 1, used | (1u << j), m, budget)) {
-      return 1;
-    }
-    for (u32 k = 0; k < nvs; k++) {
-      if (fresh[k] && m->ab[vs[k]] != -1) {
-        m->ba[m->ab[vs[k]]] = -1;
-        m->ab[vs[k]] = -1;
+    for (int flip = 0; flip < directions; flip++) {
+      if (*budget == 0u) {
+        return 0;
+      }
+      (*budget)--;
+      Term lit = flip ? reverse[i] : a[i];
+      if (pc_alpha_rec(lit, b[j], m, NULL) &&
+          pc_lits_variant(a, b, n, i + 1, used | (1u << j), m, budget, reverse)) {
+        return 1;
+      }
+      for (u32 k = 0; k < nvs; k++) {
+        if (fresh[k] && m->ab[vs[k]] != -1) {
+          m->ba[m->ab[vs[k]]] = -1;
+          m->ab[vs[k]] = -1;
+        }
       }
     }
   }
@@ -5370,7 +5374,7 @@ static int pc_lits_variant(const Term *a, const Term *b, int n, int i, u32 used,
 // The two clauses are variants: the same literals in any order, up to a
 // renaming of variables (the prover's clausifier and fol_distribute order
 // a clause's literals differently).
-static int pc_clause_variant(Term x, Term y) {
+static int pc_clause_variant_ex(Term x, Term y, int symmetric) {
   Term la[PC_SUP_LITS], lb[PC_SUP_LITS];
   int na = 0, nb = 0;
   if (!pc_clause_lits(x, la, &na) || !pc_clause_lits(y, lb, &nb) || na != nb) {
@@ -5383,7 +5387,28 @@ static int pc_clause_variant(Term x, Term y) {
   }
   PcAlphaMatch match = {ab, ba, NULL, 0u};
   u32 budget = 1u << 16;
-  return pc_lits_variant(la, lb, na, 0, 0u, &match, &budget);
+  if (!symmetric) {
+    return pc_lits_variant(la, lb, na, 0, 0u, &match, &budget, NULL);
+  }
+  // Splitting may orient equations independently. Both directions
+  // participate in the same bijection, including on backtracking.
+  u64 mark = HEAP_NEXT;
+  Term reverse[PC_SUP_LITS] = {0};
+  for (int i = 0; i < na; i++) {
+    int neg;
+    Term sides[2];
+    if (pc_plain_eq(pc_lit_atom(la[i], &neg), &sides[1], &sides[0])) {
+      Term eq = term_new_ctr(PC_LAB_EQ, sides, 2u);
+      reverse[i] = neg ? fol_mk_not(eq) : eq;
+    }
+  }
+  int ok = pc_lits_variant(la, lb, na, 0, 0u, &match, &budget, reverse);
+  HEAP_NEXT = mark;
+  return ok;
+}
+
+static int pc_clause_variant(Term x, Term y) {
+  return pc_clause_variant_ex(x, y, 0);
 }
 
 static int pc_cnf_has_clause(Term cnf, Term clause) {
@@ -5430,7 +5455,7 @@ static int pc_cnf_path(Term f, const PcCnfTail *tail, PcCnfGoal *g, int at, u32 
     return 0;
   }
   if (!tail) {
-    return pc_lits_variant(g->part, g->want, g->n, 0, 0u, &g->match, &g->budget);
+    return pc_lits_variant(g->part, g->want, g->n, 0, 0u, &g->match, &g->budget, NULL);
   }
   for (int j = 0; j < g->n && g->budget; j++) {
     g->budget--;
@@ -6147,7 +6172,7 @@ static int pc_avatar_component_matches(Term definition, Term conclusion) {
   }
   u64 mark = HEAP_NEXT;
   Term component = fol_mk_or(pc_strip_forall(def.body), fol_mk_not(def.atom));
-  int matches = pc_clause_variant(component, pc_strip_forall(conclusion));
+  int matches = pc_clause_variant_ex(component, pc_strip_forall(conclusion), 1);
   HEAP_NEXT = mark;
   return matches;
 }
@@ -6157,8 +6182,7 @@ static int pc_avatar_component_matches(Term definition, Term conclusion) {
 static int pc_avatar_ground_split(Term expected, Term source) {
   Term left[PC_SUP_LITS], right[PC_SUP_LITS];
   int n = 0, m = 0;
-  if (pc_max_var(expected) || pc_max_var(source) ||
-      !pc_clause_lits(expected, left, &n) || !pc_clause_lits(source, right, &m) || n != m) {
+  if (!pc_clause_lits(expected, left, &n) || !pc_clause_lits(source, right, &m) || n != m) {
     return 0;
   }
   for (int i = 0; i < n; i++) {
@@ -6245,8 +6269,12 @@ static int pc_avatar_split_matches(const Term *parents, int np, Term conclusion)
     }
     original = original == 0 ? part : fol_mk_or(original, part);
   }
-  matches = named == nd && (pc_clause_variant(original, pc_strip_forall(source)) ||
-                            pc_avatar_ground_split(original, pc_strip_forall(source)));
+  if (named == nd) {
+    Term matrix = pc_strip_forall(source);
+    matches = pc_max_var(original) || pc_max_var(matrix)
+      ? pc_clause_variant_ex(original, matrix, 1)
+      : pc_avatar_ground_split(original, matrix);
+  }
 done:
   HEAP_NEXT = mark;
   return matches;

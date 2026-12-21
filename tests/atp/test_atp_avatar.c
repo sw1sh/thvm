@@ -231,6 +231,31 @@ static void test_component_replay(void) {
   check(!pc_avatar_split_matches((Term[]){left, right, dup}, 3, named), "split replay",
         "the same signed literal cannot discharge two different components");
 
+  Term pair = pc_parse_formula("g <=> ! [X,Y] : (X = Y | p(X) | f(X,Y) != a)", &scope);
+  Term reverse = pc_parse_formula("~g | B = A | p(A) | a != f(A,B)", &scope);
+  Term conflict = pc_parse_formula("~g | B = A | p(B) | a != f(A,B)", &scope);
+  Term sign_flip = pc_parse_formula("~g | B = A | p(A) | a = f(A,B)", &scope);
+  Term directed = pc_parse_formula("~g | X = Y | p(X) | f(X,Y) != a", &scope);
+  check(!pc_clause_variant(directed, reverse), "component replay",
+        "orientation remains significant in ordinary clausification");
+  check(pc_avatar_component_matches(pair, reverse), "component replay",
+        "a reversed pivot can undo a prior variable alignment");
+  check(!pc_avatar_component_matches(pair, conflict), "component replay",
+        "the same variable renaming must work for all literals");
+  check(!pc_avatar_component_matches(pair, sign_flip), "component replay",
+        "symmetric equality preserves the sign of a pivot");
+
+  Term side = pc_parse_formula("h <=> ! [X] : (b != f(X,X))", &scope);
+  Term several = pc_parse_formula("f(C,C) != b | B = A | a != f(A,B) | p(A) | ~k", &scope);
+  Term overlap = pc_parse_formula("f(B,B) != b | B = A | a != f(A,B) | p(A) | ~k", &scope);
+  Term altered = pc_parse_formula("f(C,D) != b | B = A | a != f(A,B) | p(A) | ~k", &scope);
+  check(pc_avatar_split_matches((Term[]){pair, side, several}, 3, named), "split replay",
+        "independent variable components can reverse several pivots");
+  check(!pc_avatar_split_matches((Term[]){pair, side, overlap}, 3, named), "split replay",
+        "reversing a pivot cannot join disjoint variable scopes");
+  check(!pc_avatar_split_matches((Term[]){pair, side, altered}, 3, named), "split replay",
+        "a repeated variable cannot match two different arguments");
+
   Term matrix = pc_strip_forall(term_ctr_at(def, 1));
   Term big = term_ctr_at(matrix, 0);
   for (int i = 0; i < 7; i++) {
