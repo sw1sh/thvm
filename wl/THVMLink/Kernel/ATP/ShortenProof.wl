@@ -3709,27 +3709,49 @@ shortProblem[_] := shortFail["UnsupportedUnitProblem"]
    checks the translated leaves against the input and every inference. *)
 shortScheduledLines[proof_, source_] := Module[{
     ids = <||>, positive = {}, negative = {}, prev = None, label, name, formula,
-    step, kind, refs, parents, next, reason, fail, closed = False, record, fields
+    step, kind, refs, parents, next, reason, fail, closed = False, record, fields,
+    tag, seen = <||>, closing = None
 },
     fail[] := shortFail["UnsupportedCompletionTrace"];
     label[] := If[Length[negative] === 1, "goal_0", "g0_" <> ToString[Length[negative] - 2]];
     Do[
         If[First[record] =!= "cnf", Continue[]];
         fields = atpTstpSplit[Last[record]];
-        If[ ! MatchQ[fields, {_, "plain", _, _}], Continue[]];
+        If[ ! MatchQ[fields, {_, "plain" | "axiom" | "negated_conjecture", _, _}], Continue[]];
         {name, formula} = fields[[{1, 3}]];
-        step = atpTstpGeneral[Last[fields]];
-        If[closed || KeyExistsQ[ids, name] || name === prev ||
-            ! MatchQ[step, "inference"[_String, _List, {__String}]], fail[]];
-        {kind, refs} = {First[step], Last[step]};
-        If[kind === "equality_resolution" && formula === "$false" && refs === {prev},
-            closed = True;
-            Continue[]
-        ];
-        If[kind === "cnf_transformation",
-            reason = "file('./" <> source <> "')",
-            If[ ! MemberQ[{"demodulation", "superposition"}, kind] || Length[refs] =!= 2, fail[]];
-            reason = If[kind === "demodulation", "rw", "cp"]
+        If[fields[[2]] =!= "plain" && ! StringMatchQ[name, "c" ~~ DigitCharacter..], Continue[]];
+        If[closed || KeyExistsQ[seen, name], fail[]];
+        seen[name] = True;
+        If[fields[[2]] =!= "plain",
+            (* The native writer can cite an original unit by name. Keep that
+               name so replay must check the particular input clause. *)
+            tag = StringCases[Last[fields], RegularExpression[
+                "^file\\('(?:\\./)?input',\\s*([A-Za-z0-9_]+)\\)$"] -> "$1"];
+            If[ ! MatchQ[tag, {_String}] ||
+                (fields[[2]] === "negated_conjecture") =!= StringContainsQ[formula, "!="], fail[]];
+            While[StringStartsQ[formula, "("] && StringEndsQ[formula, ")"],
+                formula = StringTrim[StringTake[formula, {2, -2}]]];
+            kind = "cnf_transformation";
+            reason = "file('./" <> source <> "', " <> First[tag] <> ")",
+            step = atpTstpGeneral[Last[fields]];
+            If[ ! MatchQ[step, "inference"[_String, _List, {__String}]], fail[]];
+            {kind, refs} = {First[step], Last[step]};
+            If[kind === "equality_resolution" && formula === "$false" && refs === {prev},
+                closed = True;
+                Continue[]
+            ];
+            If[kind === "resolution" && formula === "$false" && Length[refs] === 2,
+                parents = DeleteCases[refs, prev];
+                If[Length[parents] =!= 1 || ! KeyExistsQ[ids, First[parents]], fail[]];
+                closing = shortInference["contradiction_0", "$false", "resolution", {label[], ids[First[parents]]}];
+                closed = True;
+                Continue[]
+            ];
+            If[kind === "cnf_transformation",
+                reason = "file('./" <> source <> "')",
+                If[ ! MemberQ[{"demodulation", "superposition"}, kind] || Length[refs] =!= 2, fail[]];
+                reason = If[kind === "demodulation", "rw", "cp"]
+            ]
         ];
         If[StringContainsQ[formula, "!="],
             If[prev === None,
@@ -3752,12 +3774,14 @@ shortScheduledLines[proof_, source_] := Module[{
         {record, atpTstpRecords[proof]}
     ];
     If[ ! closed || negative === {}, fail[]];
-    Join[positive, negative, {shortEnd[label[]]}]
+    Join[positive, negative, {If[closing === None, shortEnd[label[]], closing]}]
 ]
 
 (* The library calls its source "input". Replay checks the converted units
    against the actual source before any of them can enter the search. *)
-shortLibraryProof[input_, lane_, seconds_] := Module[{problem, config, result, lines, source, convert},
+shortLibraryProof[input_, lane_, seconds_, shorten_:Automatic] := Module[{
+    problem, config, result, lines, source, convert, method
+},
     {problem, source} = Switch[input,
         shortInput[_String], {First[input], "input"},
         _String, {Import[input, "Text"], FileNameTake[input]},
@@ -3774,10 +3798,9 @@ shortLibraryProof[input_, lane_, seconds_] := Module[{problem, config, result, l
         Automatic, None,
         _, shortFail["UnsupportedLane"]
     ];
-    result = Catch[If[config === None, atpTptpRunText[problem, seconds, Automatic],
-        atpTptpRunText[problem, seconds, First[atpCompletionArguments[
-            {"Clausal", "Strategy" -> "GoalWeightedCompletion", Sequence @@ config}, Automatic]]]],
-        "TATPError"];
+    method = If[config === None, {"Clausal"}, {"Clausal", "Strategy" -> "GoalWeightedCompletion", Sequence @@ config}];
+    result = Catch[atpTptpRunText[problem, seconds, Sequence @@ atpClausalArguments[
+        Append[method, "ShortenProof" -> shorten], Automatic]], "TATPError"];
     If[ ! AssociationQ[result] || ! MemberQ[{"Theorem", "Unsatisfiable"}, result["SZS"]] ||
         ! StringQ[result["Proof"]] || result["Proof"] === "", shortFail["FindProofFailed"]];
     If[ ! StringFreeQ[source, "'" | "\\" | "\r" | "\n"], shortFail["UnsupportedAxiomSource"]];
@@ -3930,8 +3953,8 @@ shortCompatibleHints[trace_, premises_, candidates_] := Module[{allowed, goal},
 ]
 
 (* A TSTP file never directs us to launch a search on a path taken from a citation. *)
-shortNativeTrial[input_, temp_, lane_, slice_] := Catch[Module[{text},
-    text = shortLibraryProof[input, lane, slice];
+shortNativeTrial[input_, temp_, lane_, slice_, shorten_:Automatic] := Catch[Module[{text},
+    text = shortLibraryProof[input, lane, slice, shorten];
     Append[shortReplay[temp, text, input], "Certificate" -> text]
 ], shortFail]
 
@@ -3949,7 +3972,7 @@ shortFileHints[path_, temp_, trace_, premises_, seconds_] := Module[{
         remaining = deadline - SessionTime[];
         If[remaining < 0.1, Break[]];
         slice = Min[30., atpScheduleSlice[remaining, weights, i]];
-        trial = shortNativeTrial[path, temp, lanes[[i]], slice];
+        trial = shortNativeTrial[path, temp, lanes[[i]], slice, True];
         If[ AssociationQ[trial] && (trace === None ||
             shortCompatibleHints[trace, premises, {trial}] =!= {}),
             AppendTo[found, trial];
@@ -4020,7 +4043,7 @@ shortReproofHints[temp_, trace_, seconds_, premises_, original_] := Module[{
         "cnf(goal,negated_conjecture," <> StringRiffle[shortText /@ goal, " != "] <> ").\n"]];
     If[unused =!= <||> && seconds >= 0.5,
         slice = Min[30., atpScheduleSlice[seconds, {1, 4}, 1]];
-        trial = shortNativeTrial[text[unused, trace["Goal"]], temp, "bare", slice];
+        trial = shortNativeTrial[text[unused, trace["Goal"]], temp, "bare", slice, True];
         If[AssociationQ[trial], found = shortCompatibleHints[trace, premises, {trial}]];
         If[found === {} && deadline - SessionTime[] >= 0.5,
             remaining = deadline - SessionTime[];
@@ -4034,7 +4057,7 @@ shortReproofHints[temp_, trace_, seconds_, premises_, original_] := Module[{
             remaining = deadline - SessionTime[];
             If[ListQ[window] && remaining >= 0.5,
                 slice = Min[30., atpScheduleSlice[remaining, {1, 4}, 1]];
-                trial = shortNativeTrial[text[selected, window], temp, "bare", slice];
+                trial = shortNativeTrial[text[selected, window], temp, "bare", slice, True];
                 If[AssociationQ[trial],
                     found = shortCompatibleHints[Append[trace, "Goal" -> window], premises, {trial}]
                 ]

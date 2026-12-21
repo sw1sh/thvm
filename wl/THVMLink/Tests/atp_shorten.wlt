@@ -5697,7 +5697,7 @@ VerificationTest[
         Export[path["in.p"], "cnf(one,axiom,f(X)=g(X)).\ncnf(q,negated_conjecture,f(a)!=g(a)).\n", "Text"];
         certificate = WolframInstitute`THVMLink`ATP`Private`shortLibraryProof[path["in.p"], "bare", 2];
         Block[{WolframInstitute`THVMLink`ATP`Private`shortLibraryProof},
-            WolframInstitute`THVMLink`ATP`Private`shortLibraryProof[_, lane_, _] := (
+            WolframInstitute`THVMLink`ATP`Private`shortLibraryProof[_, lane_, _, _] := (
                 AppendTo[lanes, lane];
                 If[lane === "bare", StringReplace[certificate, "g(a)" -> "k(a)"], certificate]
             );
@@ -5773,6 +5773,61 @@ VerificationTest[
     ],
     {{2, 1}, True, True, True},
     TestID -> "ATPShorten/replay-scheduled-demodulation-and-reject-invalid-parents"
+]
+
+VerificationTest[
+    Module[{input, proof, trial, ok, wrong, missing, unrelated, wrongSource, mixed},
+        input = WolframInstitute`THVMLink`ATP`Private`shortInput[StringJoin[
+            "cnf(one,axiom,f(X)=g(X)).\ncnf(two,axiom,g(X)=h(X)).\n",
+            "cnf(goal,negated_conjecture,f(a)!=h(a)).\n"]];
+        proof = StringRiffle[{
+            "cnf(c0, axiom, (f(X) = g(X)), file('input', one)).",
+            "cnf(c1, axiom, g(X) = h(X), file('input', two)).",
+            "cnf(p3, plain, f(X0) = h(X0), inference(demodulation, [status(thm)], [c0, c1])).",
+            "cnf(c2, negated_conjecture, f(a) != h(a), file('input', goal)).",
+            "cnf(p4, plain, $false, inference(resolution, [status(thm)], [p3, c2]))."
+        }, "\n"];
+        trial[text_] := Block[{WolframInstitute`THVMLink`ATP`Private`atpTptpRunText, WolframInstitute`THVMLink`ATP`$TPTPInProcess = True},
+            WolframInstitute`THVMLink`ATP`Private`atpTptpRunText[___] := <|"SZS" -> "Unsatisfiable", "Proof" -> text|>;
+            WolframInstitute`THVMLink`ATP`Private`shortNativeTrial[input, "trial", Automatic, 3]
+        ];
+        ok = trial[proof];
+        wrong = trial[StringReplace[proof, "f(X0) = h(X0)" -> "f(X0) = h(a)"]];
+        missing = trial[StringReplace[proof, "[p3, c2]" -> "[p3, p9]"]];
+        unrelated = trial[StringReplace[proof, "[p3, c2]" -> "[c0, c2]"]];
+        wrongSource = trial[StringReplace[proof, "file('input', one)" -> "file('input', two)"]];
+        mixed = trial[StringReplace[proof,
+            "cnf(c1, axiom, g(X) = h(X), file('input', two))." ->
+                "cnf(c1, plain, g(X0) = h(X0), inference(cnf_transformation, [status(esa)], [f1_sk]))."]];
+        {If[AssociationQ[ok], {First[ok["Score"]], Length[ok["Chain"]],
+                StringContainsQ[ok["Certificate"], "file('./input', one)"]}],
+            FailureQ[wrong], FailureQ[missing], FailureQ[unrelated], FailureQ[wrongSource],
+            AssociationQ[mixed] && First[mixed["Score"]] === 2}
+    ],
+    {{2, 1, True}, True, True, True, True, True},
+    TestID -> "ATPShorten/replay-direct-scheduled-clauses-and-pin-sources"
+]
+
+VerificationTest[
+    Module[{input, calls = {}, modes, search},
+        input = WolframInstitute`THVMLink`ATP`Private`shortInput[
+            "cnf(one,axiom,f(X)=X).\ncnf(goal,negated_conjecture,f(a)!=a).\n"];
+        search = WolframInstitute`THVMLink`ATP`Private`shortFileHints;
+        Block[{WolframInstitute`THVMLink`ATP`Private`atpTptpRunText, WolframInstitute`THVMLink`ATP`$TPTPInProcess = True},
+            WolframInstitute`THVMLink`ATP`Private`atpTptpRunText[_, _, args___] := (
+                AppendTo[calls, {args}];
+                <|"SZS" -> "GaveUp", "Proof" -> ""|>
+            );
+            WolframInstitute`THVMLink`ATP`Private`shortNativeTrial[input, "trial", "bare", 1];
+            search[input, "trial", None, <||>, 5]
+        ];
+        modes = If[Length[calls] === 5 && ListQ[Last[Last[calls]]],
+            {BitShiftRight[First[#]["Completion"][[2]], 32]& /@ Most[calls],
+                BitShiftRight[Last[Last[calls]][[2]], 34], Last[calls][[-2]]}];
+        modes
+    ],
+    {{0, 1, 1, 1}, 1, {0, -1, -1}},
+    TestID -> "ATPShorten/enable-native-pruning-only-on-additional-file-searches"
 ]
 
 VerificationTest[
