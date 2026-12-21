@@ -663,11 +663,12 @@ typedef enum {
 
 typedef struct {
   char *text;
+  int expanded;
   TptpUeqSource source;
-} SchedUeq;
+} SchedSource;
 
 static SchedInput sched_input(const char *file, int *large_out, int *fof_out,
-                              int *huge_out, int *inc_out, SchedUeq *ueq) {
+                              int *huge_out, int *inc_out, int general, SchedSource *input) {
   size_t rlen = 0;
   char *raw = tp_read_file(file, &rlen);
   if (large_out != NULL) {
@@ -701,6 +702,7 @@ static SchedInput sched_input(const char *file, int *large_out, int *fof_out,
   }
   SchedInput kind = SCHED_REST;
   int thf = tp_raw_marker(raw, "thf(");
+  int cnf = !thf && !has_fof && tp_raw_marker(raw, "cnf(");
   if (!thf && tff_has_record(raw)) {
     if (!tp_raw_marker(raw, "$int") && !tp_raw_marker(raw, "$rat") &&
         !tp_raw_marker(raw, "$real")) {
@@ -708,13 +710,14 @@ static SchedInput sched_input(const char *file, int *large_out, int *fof_out,
     } else {
       kind = SCHED_TFA;
     }
-  } else if (!thf && !has_fof && tp_raw_marker(raw, "cnf(")) {
+  } else if (cnf) {
     char *pre = tp_preprocess(file, raw);
     if (pre != NULL && !thf_has_record(pre) && !tff_has_record(pre) && !tp_needs_clausal(pre)) {
       kind = SCHED_UEQ;
-      if (ueq != NULL) {
-        ueq->text = pre;
-        ueq->source = (TptpUeqSource){
+      if (input != NULL) {
+        input->text = pre;
+        input->expanded = 1;
+        input->source = (TptpUeqSource){
           .in_main = g_tp_rec_in_main, .nrec = g_tp_nrec_main,
           .has_inc = g_tp_has_inc, .pruned = g_tp_text_pruned,
         };
@@ -727,6 +730,13 @@ static SchedInput sched_input(const char *file, int *large_out, int *fof_out,
     g_tp_rec_in_main = NULL;
     g_tp_nrec_main = 0u;
   }
+  // The parallel dispatcher only splits the unit-equality portfolio.
+  // Single-core general input keeps the original text so typed models
+  // can check every include before any premise selection or erasure.
+  if (input && general && kind == SCHED_REST && (has_fof || thf || cnf || has_inc)) {
+    *input = (SchedSource){.text = raw};
+    raw = NULL;
+  }
   free(raw);
   return kind;
 }
@@ -734,16 +744,16 @@ static SchedInput sched_input(const char *file, int *large_out, int *fof_out,
 // The one-core sequence for this problem at this wall: lane indices and
 // their limits, then every lane in SCHEDULE[] order with no limit.
 static int sched_sequence(const char *file, double wall, int *order, double *cap,
-                          SchedUeq *ueq) {
+                          SchedSource *input) {
   const SeqSlice *seq = SEQ_REST;
   size_t n_seq = sizeof SEQ_REST / sizeof SEQ_REST[0];
   int large_in = 0, is_fof = 0, huge_in = 0, has_inc = 0;
-  SchedInput kind = sched_input(file, &large_in, &is_fof, &huge_in, &has_inc, ueq);
+  SchedInput kind = sched_input(file, &large_in, &is_fof, &huge_in, &has_inc, 1, input);
+  if (input != NULL && input->text != NULL) {
+    return 0;
+  }
   switch (kind) {
     case SCHED_UEQ:
-      if (ueq != NULL) {
-        return 0;
-      }
       seq = SEQ_UEQ;
       n_seq = sizeof SEQ_UEQ / sizeof SEQ_UEQ[0];
       break;
@@ -958,23 +968,23 @@ typedef struct {
   const char       *file;
   const char       *text;
   TptpSolveOptions  options;
-} SchedUeqCall;
+} SchedCall;
 
-static char *sched_ueq_entry(void *arg, double seconds, size_t *len) {
-  SchedUeqCall *call = arg;
+static char *sched_inproc_entry(void *arg, double seconds, size_t *len) {
+  SchedCall *call = arg;
   return tptp_solve_text(call->file, call->text, seconds, call->options, len);
 }
 
 // The C portfolio returns a status line and an already framed SZS block.
-static int sched_ueq_run(const char *file, const SchedUeq *ueq, double seconds,
-                         int szs, int want_proof, int cores, int share) {
+static int sched_inproc_run(const char *file, const SchedSource *input, double seconds,
+                            int szs, int want_proof, int cores, int share) {
   double deadline = cli_wall_now() + seconds;
-  const char *text = ueq->text;
+  const char *text = input->text;
   TptpSolveOptions options = {.naming_threshold = -1, .emit_saturation = want_proof != 0,
-                              .expanded_ueq = &ueq->source};
+                              .expanded_ueq = input->expanded ? &input->source : NULL};
   size_t len = 0;
-  SchedUeqCall call = {file, text, options};
-  char *out = tptp_pool(sched_ueq_entry, &call, seconds, cores, share, g_sched_pids, &len);
+  SchedCall call = {file, text, options};
+  char *out = tptp_pool(sched_inproc_entry, &call, seconds, cores, share, g_sched_pids, &len);
   char *body = out != NULL ? memchr(out, '\n', len) : NULL;
   const char *status = "ResourceOut";
   if (body != NULL) {
@@ -990,7 +1000,7 @@ static int sched_ueq_run(const char *file, const SchedUeq *ueq, double seconds,
   char *model = NULL;
   double left = deadline - cli_wall_now();
   int saturation = body != NULL && strncmp(body, "% SZS output start Saturation ", 30u) == 0;
-  if (want_proof && body != NULL && left > 0.0 &&
+  if (input->expanded && want_proof && body != NULL && left > 0.0 &&
       (*body == '\0' || (saturation && !g_tptp_load.model_attempted)) &&
       (strcmp(status, "Satisfiable") == 0 || strcmp(status, "CounterSatisfiable") == 0)) {
     size_t model_len = 0;
@@ -1121,17 +1131,17 @@ static int run_schedule(const char *self, const char *file, double wall,
     int in_process = fmb_mode() && (fof == NULL || *fof != '0') &&
                      getenv("THVM_ATP_HISTORY_EXPORT") == NULL &&
                      getenv("THVM_ATP_SCHED_ERRDIR") == NULL;
-    SchedUeq ueq = {0};
+    SchedSource input = {0};
     if (max_par == 1) {
-      end = sched_sequence(file, wall, order, cap, in_process ? &ueq : NULL);
+      end = sched_sequence(file, wall, order, cap, in_process ? &input : NULL);
     } else if (in_process) {
-      sched_input(file, NULL, NULL, NULL, NULL, &ueq);
+      sched_input(file, NULL, NULL, NULL, NULL, 0, &input);
     }
-    if (ueq.text != NULL) {
+    if (input.text != NULL) {
       double left = wall - (horn_now() - g_cli_main_t0);
-      int rc = sched_ueq_run(file, &ueq, left, szs, want_proof, max_par, share);
-      free(ueq.text);
-      free(ueq.source.in_main);
+      int rc = sched_inproc_run(file, &input, left, szs, want_proof, max_par, share);
+      free(input.text);
+      free(input.source.in_main);
       alarm(0);
       g_sched_active = 0;
       sigaction(SIGTERM, &old_term, NULL);

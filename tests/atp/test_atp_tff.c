@@ -946,13 +946,13 @@ static void test_prepared_ueq(void) {
   dprintf(fd, "include('%s',[used]).\ncnf(goal,negated_conjecture,f('quoted term') != b).\n",
           strrchr(inc_file, '/') + 1);
   close(fd);
-  SchedUeq input = {0};
+  SchedSource input = {0};
   int order[N_SEQ_MAX];
   double cap[N_SEQ_MAX];
   int steps = sched_sequence(main_file, 5.0, order, cap, &input);
   unlink(inc_file);
   unlink(main_file);
-  check(steps == 0 && input.text != NULL && strstr(input.text, "used") != NULL &&
+  check(steps == 0 && input.expanded && input.text != NULL && strstr(input.text, "used") != NULL &&
         strstr(input.text, "other") == NULL && strstr(input.text, "include(") == NULL,
         "prepared UEQ", "expand the selected records once");
   check(input.source.has_inc && input.source.nrec == 2u && input.source.in_main != NULL &&
@@ -980,7 +980,7 @@ static void test_prepared_ueq(void) {
   free(input.source.in_main);
 
   const char *sat = "cnf(goal,negated_conjecture,a != b).\n";
-  input = (SchedUeq){0};
+  input = (SchedSource){0};
   g_tptp_ueq_lane = "fmb";
   for (int pruned = 1; pruned >= 0; pruned--) {
     input.source.pruned = pruned;
@@ -995,8 +995,11 @@ static void test_prepared_ueq(void) {
   char path[512];
   data_path("fof/horn_release_vars.p", path, sizeof path);
   steps = sched_sequence(path, 5.0, order, cap, &input);
-  check(steps > 0 && input.text == NULL && input.source.in_main == NULL,
-        "prepared UEQ", "ordinary formulas still use the process schedule");
+  check(steps == 0 && input.text != NULL && !input.expanded && input.source.in_main == NULL,
+        "prepared FOF", "ordinary formulas retain the original text");
+  free(input.text);
+  check(sched_sequence(path, 5.0, order, cap, NULL) > 0,
+        "prepared FOF", "the process fallback remains available");
 }
 
 static void test_typed_schedule(void) {

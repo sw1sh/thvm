@@ -408,7 +408,7 @@ AVATAR whose passive set empties answers Satisfiable / CounterSatisfiable
 ([saturation.md](saturation.md)); otherwise the lane gives up when the last
 one ends. Unit-equality input gives up at once (`sup slice:
 unit-equality input`); `--fof-sup=2` also skips Horn input (`sup slice: Horn
-input`). On one core the lane runs in `SEQ_REST` with a 12 s limit at a
+input`). In the one-core process list `SEQ_REST` the lane gets 12 s at a
 120 s wall (section 3.3). Every attempt turns on three engine modes of
 `src/fol/sat.c` that the pre-pass leaves off by default:
 
@@ -501,7 +501,7 @@ Each derived clause cites its source with `equality_resolution` in the
 proof. With `--proof --verbose`, the trace lists the selected input
 records.
 
-On one core (the fitted sequence, then `SCHEDULE[]` with `sup` last), the
+In the one-core process lists (the fitted sequence, then `SCHEDULE[]` with `sup` last), the
 engine and the lane prove 9 of the 28 at 120 s, none before: GEO063-3,
 SEU026+1, SEU427+1, SWC028-1, SWC279+1, SWV030+1, SYN485-1, SYN488-1 and
 SYN645-1. The lane itself wins SYN488-1; the others fall to lanes that step
@@ -675,35 +675,38 @@ The one-element gate:
 
 ### 3.3 One core: the time-sliced sequence
 
-With `THVM_ATP_SCHED_MAX_PAR=1`, `FindProof --schedule` shares one wall budget
-between strategies. For unit-equality CNF, including problems with axiom files,
-it calls the same [C portfolio](README.md) as TFindProof. Its short probes use
-fractional seconds. To find an input marker, the scheduler searches the raw
-text and checks the match's line for an earlier `%`. A match inside a
-comment skips the rest of that line. The higher-order check on expanded
-text also checks quotes and word boundaries.
+With `--cores=1` or `THVM_ATP_SCHED_MAX_PAR=1`, `FindProof --schedule`
+runs the same [C portfolio](README.md) as `TFindProof` for untyped
+clauses (CNF), first-order formulas (FOF) and higher-order formulas
+(THF). All attempts share the same deadline, including input
+classification. The scheduled CLI can use the [higher-order witness
+and finite-model searches](higher_order.md#higher-order-witnesses).
 
-The scheduler expands includes and classifies the problem once. Each solve gets a private copy of that text, the origin of each record
-and the flag indicating whether premise selection removed any records. This
-keeps the input stable for a second model attempt and preserves the restriction
-on satisfiability claims after selection. The original path survives clausifier
-reloads so the proof checker can find the source.
+The scheduler looks for input markers outside line comments. It expands
+includes to identify unit equality. In that case it passes the expanded
+text to the portfolio with each record's origin and a flag indicating
+whether premise selection removed records. Each solve gets a private copy.
+For the other inputs it passes the original text so the higher-order
+model checker can see every declaration and axiom before any selection
+or translation. Both paths retain the original file name for includes
+and proof citations.
 
-The option `--proof` emits one SZS
-block per certificate. When saturation establishes satisfiability without
-a model, the CLI tries to construct one on the original input. It spends
-at most 4% of the wall, capped at 3 s and the time left. The saturation
-result stands even if this extra search finds no finite model.
+With `--proof`, the CLI emits a single SZS block per certificate. When
+unit-equality saturation establishes satisfiability without a model, the
+CLI can try to construct one on the original input. It spends at most
+4% of the wall, capped at 3 s and the time left. The saturation result
+stands if the extra search finds no finite model.
 
-An explicit `--lane` still runs that lane in isolation. The scheduler retains
-the `SEQ_UEQ` process sequence for `THVM_ATP_HISTORY_EXPORT` and
-`THVM_ATP_SCHED_ERRDIR`, which need a file per slice. It also uses that
-sequence if the caller disables the clausal front end or finite-model builder
-with `THVM_ATP_FOF=0` or `THVM_ATP_FMB=0`.
+An explicit `--lane` runs in isolation. History export and per-slice
+diagnostics (`THVM_ATP_HISTORY_EXPORT` and `THVM_ATP_SCHED_ERRDIR`)
+need separate processes. The scheduler also uses the process lists when
+`THVM_ATP_FOF=0` or `THVM_ATP_FMB=0` disables a search.
+`tests/atp/atp_sched_general.sh` exercises both paths and checks the
+certificates from the one-core portfolio.
 
 - **The process lists.** `tools/atp_cli/main.c` selects `SEQ_TFF` for typed first-order input
   over uninterpreted sorts, and `SEQ_TFA` for typed input with arithmetic.
-  Other inputs use `SEQ_REST`. `SEQ_TFA` is set by hand, not fitted: `wm`
+  Unit equality uses `SEQ_UEQ`. Other inputs use `SEQ_REST`. The hand-picked `SEQ_TFA` runs `wm`
   first, whose front end runs the arithmetic decision (at a 15 s wall it
   proves 89 of the 131 TFA gap and guard problems the one-core run
   proves), then the in-process portfolio's three encodings of the

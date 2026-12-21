@@ -15,7 +15,7 @@ operational ones.
 | Knob | Default | Effect |
 | --- | --- | --- |
 | `THVM_ATP_RSS_ABORT_MB` | 8192 (schedule slices: 4500) | Live-RSS GROWTH abort cap (MB, `0` disables): bounds the run's own RSS growth over the baseline sampled at its first step-0 poll, and the run degrades to a clean SZS `ResourceOut` instead of flooding the host. Growth-relative (not absolute) so a large-ambient host process -- WolframKernel after a cold-JIT `TNetTrain` sits at 8-9 GB for a while -- does not insta-abort every following proof (the silent post-train `$Failed` wedge). |
-| `THVM_ATP_SCHED_MAX_PAR` | 5 | `--schedule` concurrency width (clamped to the slice count). The StarExec run script pins it to the core count. `--cores=N` overrides this value. Unit equality runs the [C portfolio](README.md#parallel-unit-equality) in process at width one and in a worker pool at larger widths. |
+| `THVM_ATP_SCHED_MAX_PAR` | 5 | `--schedule` concurrency width (clamped to the slice count). The StarExec run script pins it to the core count. `--cores=N` overrides this value. At width one the [C portfolio](casc_strategy.md#33-one-core-the-time-sliced-sequence) runs in process for CNF, FOF and THF. Unit equality also uses a [worker pool](README.md#parallel-unit-equality) at larger widths. |
 | `THVM_ATP_SHARE_MAXW` | 16 | With `--cores=N --share` in FindProof or tptp_inproc, the most symbols a shared lemma holds, on export and import ([README.md](README.md)). |
 | `THVM_ATP_SHARE_EVERY` | 256 | The steps between a lane's publications of its most used lemmas. |
 | `THVM_ATP_SHARE_K` | 4 | The lemmas a lane publishes each time (and imports each time when `THVM_ATP_SHARE_START=0`). |

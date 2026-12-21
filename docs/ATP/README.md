@@ -375,8 +375,9 @@ make bin/tptp_inproc WL_INCLUDE=<directory holding WolframLibrary.h>
 TPTP=<TPTP root> bin/tptp_inproc --wall=15 --proof Problems/PUZ/PUZ001+1.p
 ```
 
-Standalone `FindProof --schedule` uses that C portfolio for unit-equality CNF.
-It takes the path from the command line and uses it for includes and proof citations.
+On one core, standalone `FindProof --schedule` uses the same C portfolio for
+untyped clauses (CNF), first-order formulas (FOF) and higher-order formulas
+(THF). It takes the path from the command line for includes and proof citations.
 No LibraryLink headers or Wolfram kernel are needed to build or run this entry.
 
 ```sh
@@ -387,9 +388,10 @@ THVM_PROOFCHECK_STRICT=1 THVM_PROOFCHECK_ATP=0 bin/FindProof --check --szs puz.t
 ```
 
 Set `--cores=N` to choose the number of workers. It implies `--schedule`
-and takes precedence over `THVM_ATP_SCHED_MAX_PAR`. One worker runs the
-portfolio in the calling process. Explicit lanes, history export, per-slice
-error logs and disabling the model or first-order search keep the
+and takes precedence over `THVM_ATP_SCHED_MAX_PAR`. The unit-equality
+portfolio can also split its work across a [pool](#parallel-unit-equality).
+Typed first-order input, explicit lanes, history export, per-slice error
+logs and disabling the model or first-order search keep the
 [separate command-line invocations](casc_strategy.md#3-the-portfolio-concurrent-slices).
 
 On untyped first-order problems, the portfolio looks for
