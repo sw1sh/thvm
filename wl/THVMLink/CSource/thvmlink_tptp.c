@@ -29,6 +29,7 @@ static int embedded_abort_requested(void) {
 #include "../../../tools/atp_cli/provenance.c"
 #include "../../../tools/atp_cli/vampire_pp.c"
 #include "../../../tools/atp_cli/lemma_share.c"
+#include "../../../tools/atp_cli/unit_demod.c"
 #include "../../../tools/atp_cli/fof_split.c"
 #include "../../../tools/atp_cli/proof_rewrite.c"
 #include "../../../tools/atp_cli/completion_proof.c"

@@ -1291,6 +1291,84 @@ static void test_completion_citations(void) {
   thvm_atp_free(state);
 }
 
+static void test_forward_shortcuts(void) {
+  const char *name = "short forward demodulation";
+  PcParse scope;
+  const char *text[] = {
+    "X = g(X)", "f(X,Y) = q(X,Y)", "f(g(a),g(b)) = c", "f(a,g(b)) = c",
+    "f(a,b) = c", "q(a,b) = c", "f(g(X),X) = b", "f(a,c) = b", "f(a,a) = b",
+    "q(g(a),g(b)) = c", "f(g(g(a)),b) = c"
+  };
+  enum { N = sizeof text / sizeof *text };
+  FolLit lit[N];
+  FolClause row[N], *clauses[N];
+  for (int i = 0; i < N; i++) {
+    lit[i] = (FolLit){pc_parse_read(text[i], &scope), 0};
+    row[i] = (FolClause){lit + i, 1u};
+    clauses[i] = row + i;
+  }
+  u32 guard[N] = {0}, assume[N] = {0}, rule[] = {0u, 0u, 1u};
+  FolClause *mid[] = {clauses[3], clauses[4]};
+  CnfFdRec fd = {.pre = clauses[2], .n = 3u, .cap = 3u, .rule = rule, .mid = mid};
+  CnfState *s = calloc(1u, sizeof *s);
+  check(s != NULL, name, "prepare a clausal trace");
+  if (!s) {
+    return;
+  }
+  s->n = N;
+  s->clauses = clauses;
+  s->cguard = guard;
+  s->cassume = assume;
+  FofFdPath path;
+  double end = cli_wall_now() + 2.0;
+  u64 mark = HEAP_NEXT;
+  const CnfFdRec *cut = fof_short_fd(s, 5u, &fd, &path, end);
+  check(cut != &fd && cut->pre == fd.pre && cut->n == 2u &&
+            cut->rule[0] == 0u && cut->rule[1] == 1u && cut->mid[0] == clauses[4],
+        name, "use one reversed rule at two sites before the final rewrite");
+  check(fd.n == 3u && fd.mid[0] == clauses[3] && fd.rule[1] == 0u && HEAP_NEXT == mark,
+        name, "leave the original trace and term heap unchanged");
+  check(fof_short_fd(s, 5u, &fd, &path, 0.0) == &fd, name, "keep every step after expiry");
+  guard[0] = 1u;
+  check(fof_short_fd(s, 5u, &fd, &path, end) == &fd, name, "ignore a guarded rule");
+  guard[0] = 0u;
+  assume[5] = 1u;
+  check(fof_short_fd(s, 5u, &fd, &path, end) == &fd, name, "skip a conditional proof");
+  assume[5] = 0u;
+  lit[0].sign = 1u;
+  check(fof_short_fd(s, 5u, &fd, &path, end) == &fd, name, "never rewrite by a disequality");
+  lit[0].sign = 0u;
+  check(!fof_fd_step(clauses[0], clauses[6], clauses[7]) &&
+            fof_fd_step(clauses[0], clauses[6], clauses[8]),
+        name, "share the substitution of X with the unchanged argument");
+  lit[8].sign = 1u;
+  check(!fof_fd_step(clauses[0], clauses[6], clauses[8]), name, "preserve the sign");
+  check(!fof_fd_step(clauses[0], clauses[10], clauses[4]),
+        name, "nested occurrences require successive applications");
+  CnfFdRec *records[N] = {[5] = &fd};
+  FolTrace trace[N] = {[5] = {FOL_INF_DEMOD, 9u, 1u}};
+  s->trace = trace;
+  s->fdrec = records;
+  s->fdrec_cap = N;
+  for (int pass = 0; pass <= 1; pass++) {
+    char *proof = NULL;
+    size_t size = 0u;
+    FILE *out = open_memstream(&proof, &size);
+    u8 done[N] = {[0] = 1u, [1] = 1u, [9] = 1u};
+    int ok = out && prepass_emit_c(out, s, 5u, done, NULL, 0, NULL, 0u, pass ? end : 0.0);
+    if (out) {
+      fclose(out);
+    }
+    check(ok && proof && strstr(proof, "cnf(p5_f0,") && strstr(proof, "cnf(p5,") &&
+              strstr(proof, "[p5_f0, p0]") &&
+              ((strstr(proof, "p5_f2") == NULL) == pass) &&
+              strstr(proof, pass ? "[p5_f1, p1]" : "[p5_f2, p1]"),
+          name, "renumber the surviving links and retain the original result name");
+    free(proof);
+  }
+  free(s);
+}
+
 static void test_order_shortcuts(void) {
   const char *name = "order proof shortcuts";
   LoState *s = calloc(1u, sizeof *s);
@@ -1565,6 +1643,7 @@ int main(void) {
   test_structural_cnf();
   test_completion_writer();
   test_completion_citations();
+  test_forward_shortcuts();
   test_order_shortcuts();
   test_completion_fold_choice();
   test_wide_predicates();
