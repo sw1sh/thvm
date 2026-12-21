@@ -11,31 +11,35 @@ RelatedGuides: [THVMLink]
 RelatedTutorials: [ATP, AtpMethods, Disproof, TPTPImport, Waldmeister]
 ---
 
-[TFindProof]() and [Vampire 5.0.1](https://github.com/vprover/vampire/releases/tag/v5.0.1) solve different problems. On 9,824 distinct problems from 26 editions of the CADE ATP System Competition (CASC), [TFindProof]() reports **7,244 solves (73.74%)** at 15 seconds per problem. Vampire reports **6,487 (66.03%)**. The difference depends on the logic. [TFindProof]() leads by 1,123 in typed higher-order logic (`THF`). Vampire leads by 366 across the other seven categories combined. The public Vampire build uses a general first-order schedule on higher-order inputs. A specialized higher-order competition configuration could give different results.
+On 9,824 distinct problems from 26 editions of the CADE ATP System Competition (CASC), [TFindProof]() reports **7,744 solves (78.83%)** and [Vampire 5.1.2](https://github.com/vprover/vampire/releases/tag/v5.1.2) reports **8,075 (82.20%)**. Each prover gets one core and 15 seconds per problem. FindProof leads by 94 in unit equational logic (UEQ). Vampire leads by 182 in first-order form (FOF). The results below distinguish the two Vampire releases and separate proof checking from search.
 
-The comparison uses four sets of measurements from the [Thousands of Problems for Theorem Provers (TPTP) library](https://tptp.org/TPTP/), version 10.0.0. On the same Mac and the same 300 problems, [TFindProof]() returned **260** conclusive responses to Vampire's **239** at 15 seconds per problem. The Linux studies used earlier builds of [TFindProof](). Each count below records the number of conclusive responses. A later section checks the proofs.
+Solve counts and speed on common problems answer different questions. On the **7,382** problems where both provers reach the same conclusion, [TFindProof]() finishes first 2,759 times and Vampire 4,623 times. The comparison below separates those timings from total time spent on all problems and from proof checking.
 
-| Problem set | Limit | [TFindProof]() | Vampire | Platform |
-| --- | --- | --- | --- | --- |
-| 300 problems, 30 per category | 15 s | **260** | **239** | macOS, Arm64 |
-| 9,824 distinct CASC problems | 15 s | 7,244 | 6,487 | Linux, x86-64 |
-| All 27,053 TPTP problems | 5 s | 14,921 | 14,865 | Linux, x86-64 |
-| The same 300 problems | 120 s | 250 | 247 | Linux, x86-64 |
+The five measurements use the [Thousands of Problems for Theorem Provers (TPTP) library](https://tptp.org/TPTP/), version 10.0.0. The 300-problem samples and five-second library run use earlier builds of [TFindProof](). A separate 15-second run uses Vampire 5.0.1 as a control with the same FindProof build. Each count records the number of conclusive responses under the solver limit.
+
+| Problem set | Limit | [TFindProof]() | Vampire | Release | Platform |
+| --- | --- | --- | --- | --- | --- |
+| 300 problems, 30 per category | 15 s | **260** | **239** | 5.0.1 | macOS, Arm64 |
+| 9,824 distinct CASC problems | 15 s | **7,744** | **8,075** | 5.1.2 | Linux, x86-64 |
+| Same CASC problems, control | 15 s | 7,727 | 6,654 | 5.0.1 | Linux, x86-64 |
+| All 27,053 TPTP problems | 5 s | 14,921 | 14,865 | 5.0.1 | Linux, x86-64 |
+| The same 300 problems | 120 s | 250 | 247 | 5.0.1 | Linux, x86-64 |
 
 Start with the individual results, find the problems that explain each difference and check an arithmetic proof in the Wolfram Kernel. The tables and the ten example inputs ship with the paclet. The examples run with the paclet alone.
 
 ## Count the outcomes
 
-Import the seven Parquet assets as [Tabular]() objects.
+Import the eight Parquet assets as [Tabular]() objects.
 
 ```wl
 tables = AssociationMap[
     Import[PacletObject["WolframInstitute/THVMLink"]["AssetLocation", #], "Parquet"] &,
-    {"TPTPSample15s", "CASC15s", "TPTPResults", "CASC120s", "CASCEditions", "CASCOfficial", "CASCSamples"}
+    {"TPTPSample15s", "CASC15s", "CASC15sV501", "TPTPResults", "CASC120s",
+        "CASCEditions", "CASCOfficial", "CASCSamples"}
 ];
 ```
 
-The four timing tables have one row per problem. The other tables record competition membership, official division results and self-contained inputs.
+The five timing tables have one row per problem. The other tables record competition membership, official division results and self-contained inputs.
 
 ```wl
 Tabular @ KeyValueMap[
@@ -43,7 +47,7 @@ Tabular @ KeyValueMap[
     tables
 ]
 ```
-<!-- => A table of seven assets and their dimensions -->
+<!-- => A table of eight assets and their dimensions -->
 
 Count a solve when the prover returns a conclusive [SZS status](https://tptp.org/Seminars/SZSOntologies/Presentation.html). Assign opposite signs to refutation and satisfiability statuses. Timeouts, errors and other inconclusive responses have sign zero. Check the proof separately.
 
@@ -72,7 +76,7 @@ outcomes[tab_] := TransformColumns[tab, {
 Apply the same test to every timed run.
 
 ```wl
-runs = outcomes /@ KeyTake[tables, {"TPTPSample15s", "CASC15s", "TPTPResults", "CASC120s"}];
+runs = outcomes /@ KeyTake[tables, {"TPTPSample15s", "CASC15s", "CASC15sV501", "TPTPResults", "CASC120s"}];
 ```
 
 Count the overlap before comparing the totals. A problem solved by both contributes once to each total and zero to the difference.
@@ -94,7 +98,7 @@ Tabular @ KeyValueMap[
     runs
 ]
 ```
-<!-- => Four runs with no opposite conclusions -->
+<!-- => Five runs with no opposite conclusions -->
 
 Use [AggregateRows]() to count solves for any grouping. A positive difference favors [TFindProof]().
 
@@ -147,7 +151,7 @@ BarChart[
 A cumulative solve-time plot answers a different question. At any time on the horizontal axis, how many of the reported solves have finished? Sample elapsed times more closely near zero to show the short runs. Include process overhead even when it takes the last point past the requested limit.
 
 ```wl
-solvePlot[tab_, limit_, title_] := Module[{times, grid, curve},
+solvePlot[tab_, limit_, title_, version_: "5.0.1"] := Module[{times, grid, curve},
     times = {
         Normal[Select[tab, #THVMSolved &][All, "THVMTime"]],
         Normal[Select[tab, #VampireSolved &][All, "VampireTime"]]
@@ -157,7 +161,7 @@ solvePlot[tab_, limit_, title_] := Module[{times, grid, curve},
     ListLinePlot[
         curve /@ times,
         PlotStyle -> {Directive[StandardBlue, Thick], Directive[StandardOrange, Thick, Dashed]},
-        PlotLegends -> Placed[{"TFindProof", "Vampire 5.0.1"}, Above],
+        PlotLegends -> Placed[{"TFindProof", "Vampire " <> version}, Above],
         PlotLabel -> title, Frame -> True, Axes -> False,
         FrameLabel -> {"Elapsed seconds", "Cumulative solves"},
         PlotRange -> All, GridLines -> {None, Automatic}, ImageSize -> Large
@@ -301,7 +305,7 @@ solvePlot[runs["CASC120s"], 120, "300 problems on Linux, 120-second limit"]
 
 ## Find the source of the CASC difference
 
-Of the 10,769 distinct problem names in the competition lists for 2001 through 2026, 9,824 have a result in the TPTP 10.0.0 comparison. [TFindProof]() and Vampire both solve 5,852. The **1,392** solves unique to [TFindProof]() and the **635** unique to Vampire account for the difference of 757.
+The competition lists from 2001 through 2026 contain 10,769 distinct names. The timing table covers the 9,824 present in TPTP 10.0.0. Both provers solve 7,382 of them. The **362** solves unique to [TFindProof]() and the **693** unique to Vampire account for the difference of 331. Neither prover solves the remaining 1,387.
 
 Use the 15-second table without joining it to the competition lists yet. This counts a problem once even if it appeared in several editions.
 
@@ -309,24 +313,24 @@ Use the 15-second table without joining it to the competition lists yet. This co
 casc = runs["CASC15s"];
 ```
 
-Group by the eight TPTP categories in this table. In `THF` the count is 1,622 to 499. This advantage accounts for the lead in the overall count.
+Group by the eight TPTP categories in this table. In `THF` the count is 1,639 to 1,796. In unit equational logic (`UEQ`) the count is 676 to 582.
 
 ```wl
 SortBy[scores[casc, "Category"], -#Difference &]
 ```
-<!-- => Eight categories with THF first -->
+<!-- => Eight categories with UEQ first -->
 
-Outside `THF`, Vampire solves more problems in all seven categories. Compare the totals for the other 7,498 problems with the higher-order results.
+Compare the 2,326 higher-order inputs with the remaining 7,498 problems. Vampire leads by 157 in typed higher-order logic (THF). Vampire leads by 174 across the other seven categories combined.
 
 ```wl
 scores[
-    TransformColumns[casc, "Group" -> Function[If[ #Category === "THF", "THF", "Other"]]],
+    TransformColumns[casc, "Group" -> Function[If[#Category === "THF", "THF", "Other"]]],
     "Group"
 ]
 ```
-<!-- => A gain of 1123 for THF and a deficit of 366 for the other categories -->
+<!-- => Differences of -157 for THF and -174 for Other -->
 
-The 15-second table retains the previous [TFindProof]() measurement for each problem. From build `268a8213` to `6a30a395`, the count rose from **6,737 to 7,244**. The second run solved 552 previously unsolved problems and missed 45 previously solved ones. First-order form (`FOF`) contributed 278 gains and 11 losses. These are differences between runs, including timing variation.
+The table retains the previous measurements for both provers. From build `6a30a395` to `18c457485`, the [TFindProof]() count went from **7,244 to 7,744**. It gained 525 solves and lost 25. Vampire went from **6,487 to 8,075** with 1,661 gains and 73 losses. That comparison spans two releases and different machines.
 
 ```wl
 changes = TransformColumns[casc, {
@@ -335,7 +339,7 @@ changes = TransformColumns[casc, {
 }];
 ```
 
-Count gains and losses separately. The `PreviousTHVMTime` column also preserves the earlier elapsed times.
+Count gains and losses separately. The `PreviousTHVMTime` and `PreviousVampireTime` columns retain the elapsed times from the preceding comparison. `EarlierTHVMStatus` and `EarlierTHVMTime` record build `268a8213`.
 
 ```wl
 SortBy[
@@ -348,37 +352,130 @@ SortBy[
     -#Gained &
 ]
 ```
-<!-- => FOF gained 278 and lost 11 -->
+<!-- => FOF gained 96 and lost 12 -->
 
-Vampire reports more solves in the first second, 4,925 against 3,778. By five seconds the counts are 5,955 and 6,448. One Vampire result took 15.119 seconds including overhead. A strict cutoff at exactly 15 elapsed seconds would count 6,486 Vampire solves.
+Use the control run to compare the two Vampire releases on the same host. Both runs started FindProof afresh on each input. A change in the FindProof count shows how much the result can vary with the same build.
 
 ```wl
-solvePlot[casc, 15, "9,824 distinct CASC problems on Linux"]
+With[{summary = Function[tab,
+    <|
+        "FindProof build" -> First[Normal[tab[All, "THVMRevision"]]],
+        "Vampire release" -> First[Normal[tab[All, "VampireVersion"]]],
+        "FindProof" -> Count[Normal[tab[All, "THVMSolved"]], True],
+        "Vampire" -> Count[Normal[tab[All, "VampireSolved"]], True],
+        "Verified" -> Count[Normal[tab[All, "StrictCheck"]], "VerifiedGood"]
+    |>
+]},
+    Tabular[summary /@ Lookup[runs, {"CASC15sV501", "CASC15s"}]]
+]
 ```
-<!-- => The curves end at 7244 and 6487 -->
+<!-- => Two fresh runs of FindProof with Vampire 5.0.1 and 5.1.2 -->
+
+In `UEQ`, FindProof solved 677 and Vampire 5.0.1 solved 576 in the control. Against 5.1.2 the counts were 676 and 582. In `FOF`, the corresponding pairs were 2,617 and 2,721, then 2,629 and 2,811.
+
+The biggest change between the two Vampire runs is in `THF`. The count moves from 512 to 1,796. The 5.1.2 logs record a dedicated higher-order schedule on 2,089 problems. In the 5.0.1 control, 2,090 higher-order inputs went through a general first-order schedule.
+
+## Compare elapsed times
+
+In the first second [TFindProof]() reports 4,678 solves and Vampire reports 6,502. At five seconds the counts are 7,080 and 7,614. A cutoff at exactly 15 elapsed seconds counts 7,744 and 8,073. Startup and output can put a conclusive response past that cutoff.
+
+```wl
+solvePlot[casc, 15, "9,824 distinct CASC problems on Linux", "5.1.2"]
+```
+<!-- => The curves end at 7,744 and 8,075 -->
+
+Plot `UEQ` and `FOF` separately. After one second the counts in `UEQ` are 561 for [TFindProof]() and 390 for Vampire. In `FOF` they are 1,146 and 2,209.
+
+```wl
+Column[Map[
+    Function[category,
+        solvePlot[Select[casc, #Category === category &], 15, category, "5.1.2"]
+    ],
+    {"UEQ", "FOF"}
+]]
+```
+<!-- => Two pairs of cumulative solve curves -->
+
+Restrict the speed comparison to matching conclusions. Retain the two times for each problem as a pair. A point above the diagonal means that [TFindProof]() finished first.
+
+```wl
+pairedTimes = Values @ Normal[
+    Select[casc, #THVMSolved && #VampireSolved && ! #Opposite &][All, {"THVMTime", "VampireTime"}]
+];
+```
+
+Draw both axes on the same logarithmic scale. The points nearest the diagonal have similar elapsed times.
+
+```wl
+With[{range = MinMax[Flatten[pairedTimes]]},
+    ListLogLogPlot[
+        {
+            Select[pairedTimes, First[#] < Last[#] &],
+            Select[pairedTimes, First[#] >= Last[#] &],
+            Transpose[{range, range}]
+        },
+        Joined -> {False, False, True},
+        PlotStyle -> {
+            Directive[StandardBlue, Opacity[.35], PointSize[.005]],
+            Directive[StandardOrange, Opacity[.35], PointSize[.005]],
+            Directive[StandardGray, Dashed]
+        },
+        PlotRange -> {range, range}, AspectRatio -> 1,
+        Frame -> True, Axes -> False, GridLines -> Automatic,
+        FrameLabel -> {"TFindProof seconds", "Vampire seconds"},
+        PlotLabel -> "Time on matching answers", ImageSize -> Large
+    ]
+]
+```
+<!-- => Matching answers and an equal-time diagonal -->
+
+Sum the elapsed times on the paired subset and then on all problems. An unsuccessful search can consume the whole allowance, so the two comparisons can favor different provers.
+
+```wl
+With[{allTimes = Values @ Normal[casc[All, {"THVMTime", "VampireTime"}]]},
+    <|
+        "TFindProof first" -> Count[pairedTimes, {t_, v_} /; t < v],
+        "Vampire first" -> Count[pairedTimes, {t_, v_} /; v < t],
+        "Tied" -> Count[pairedTimes, {t_, v_} /; t == v],
+        "Paired seconds" -> Round[Total[pairedTimes], .1],
+        "All hours" -> Round[Total[allTimes] / 3600, .01]
+    |>
+]
+```
+<!-- => 2,759 TFindProof wins, 4,623 Vampire wins and 0 ties -->
+
+On common solves the totals are 10,974.6 seconds for [TFindProof]() and 4,951.6 for Vampire. Summed over the entire input set, the corresponding elapsed times are 11.44 and 9.35 hours across workers.
 
 ## Distinguish an answer from a checked proof
 
-The Linux run sent the 5,942 [TFindProof]() refutations to the proof checker after the solver timer stopped. The checker returned `VerifiedGood` for **5,029**, `Unknown` for **913** and `VerifiedBad` for **0**. The checker read the emitted proof text. This run did not request strict replay against the original input. The 1,302 satisfiability or countermodel reports have no proof-check verdict.
+The new run recorded 6,396 [TFindProof]() refutations. After both solver timers stopped, the same checker ran in two modes. `THVMCheck` reports the proof-text result. `StrictCheck` requests replay against the original problem, with automated theorem proving disabled as a fallback. The strict mode returned **4,425** `VerifiedGood`, **1,971** `Unknown` and **0** `VerifiedBad`. An `Unknown` verdict leaves a proof unresolved. In `UEQ`, strict replay accepted 676 of 676 refutations. In `FOF` it accepted 2,391 of 2,628.
 
 ```wl
 SortBy[
-    AggregateRows[casc, {"Cases" -> Function[Length[#Problem]]}, {"THVMStatus", "THVMCheck"}],
+    AggregateRows[casc, {"Cases" -> Function[Length[#Problem]]},
+        {"THVMStatus", "THVMCheck", "StrictCheck"}],
     -#Cases &
 ]
 ```
-<!-- => A table of statuses and proof checks -->
+<!-- => Counts by answer and both checker verdicts -->
 
-The dash in `THVMCheck` marks an unchecked result. The table retains inconclusive statuses, including nine errors and two hard timeouts. Inspect three examples where the status alone tells only part of the story.
+The dash means that the checker did not run. The 1,348 satisfiability and countermodel reports and all Vampire answers have no replay verdict from this experiment. Inspect the proof-text flags and the FindProof runs stopped by a process or file limit.
 
 ```wl
-Select[casc, MemberQ[{"LAT122-1", "NUM705^1", "NUM741^1"}, #Problem] &][
-    All, {"Problem", "Category", "THVMStatus", "THVMCheck", "VampireStatus"}
+Select[
+    casc,
+    #THVMCheck === "VerifiedBad" || MemberQ[{"Signal25", "HardTimeout"}, #THVMStatus] &
+][
+    All, {"Problem", "Category", "THVMStatus", "THVMCheck", "StrictCheck", "VampireStatus"}
 ]
 ```
-<!-- => Three outcomes for LAT122-1, NUM705^1 and NUM741^1 -->
+<!-- => The flagged proofs, Signal25 and HardTimeout -->
 
-In separate tests on build `5b589c6a`, the strict checker replayed the higher-order proofs for `NUM705^1` and `NUM741^1` against the original inputs. The second used associative and commutative cancellation. A finite-model search with `THVM_TPTP_LANE=fmb:cells=all` found an 11-element model for `LAT122-1`. Checking all 4,500 assignments confirmed the input equations and the counterexample. These individual tests used selected strategies and leave both benchmark totals unchanged.
+The proof-text checker flags the negation of a translated conjecture in 4 typed traces. Strict replay reads the original input. For example, it returns `VerifiedGood` on `SWW577_2` and `Unknown` on `SWW599_2`.
+
+For `SYN870-1` the solver printed `Satisfiable` but reached the 128 MiB file limit while writing its finite model. The 25-second process guard stopped `SWV541-1.010`. Both runs count as unsolved.
+
+A strategy inside Vampire 5.1.2 printed `Satisfiable` for `LCL698^1` and then failed. The portfolio's final status was `Timeout` and its exit code was 1. This was the only run in either comparison where two different statuses appeared. The table uses the final timeout.
 
 Opposite solver conclusions and disagreements with the input header measure different things. List the latter, keeping each input's expected status next to both solver responses.
 
@@ -411,7 +508,7 @@ Count each problem once per edition. Across 26 editions this gives 29,726 appear
 byYear = SortBy[scores[members[{"Year", "Edition"}], {"Year", "Edition"}], #Year &];
 ```
 
-[TFindProof]() leads on 18 sets of inputs, from CASC-22 in 2009 through CASC-J13 in 2026. Vampire leads on the first eight. The plot compares the same two prover builds across years. Movement along the horizontal axis changes the problems.
+[TFindProof]() leads on 3 sets of inputs and Vampire leads on 23. The most recent set contains 1,250 available problems from CASC-J13. The count there is 890 to 872. The two prover builds stay fixed across the plot. Movement along the horizontal axis changes the problems.
 
 ```wl
 With[{rates = Function[key,
@@ -421,7 +518,7 @@ With[{rates = Function[key,
         rates /@ {"THVM", "Vampire"},
         PlotStyle -> {Directive[StandardBlue, Thick], Directive[StandardOrange, Thick, Dashed]},
         PlotMarkers -> {Automatic, Small},
-        PlotLegends -> Placed[{"TFindProof", "Vampire 5.0.1"}, Above],
+        PlotLegends -> Placed[{"TFindProof", "Vampire 5.1.2"}, Above],
         Frame -> True, Axes -> False, FrameLabel -> {"Edition year", "Solved (%)"},
         PlotLabel -> "15-second results on each edition's problems",
         PlotRange -> {All, {0, 100}}, GridLines -> {None, Automatic}, ImageSize -> Large
@@ -430,14 +527,33 @@ With[{rates = Function[key,
 ```
 <!-- => Annual solve rates on 26 sets of competition problems -->
 
+Look at the four divisions of CASC-J13. The unit equational lead of 84 is large enough to put [TFindProof]() ahead on the 1,250 distinct problems, even with fewer solves in `FOF` and `THF`.
+
+```wl
+j13 = Select[members[{"Year", "Division"}], #Year == 2026 &];
+SortBy[scores[j13, {"Division"}], #Division &]
+```
+<!-- => UEQ 330 to 246, FOF 260 to 271, FNT 96 to 83 and THF 268 to 316 -->
+
+Adding those four scores counts 100 problems twice. They occur in both `FOF` and `FNT`. Select them by name and check the contribution of the overlap.
+
+```wl
+With[{names = Function[division, Normal[Select[j13, #Division == division &][All, "Problem"]]]},
+    With[{shared = Intersection[names["FOF"], names["FNT"]]},
+        scores[Select[j13, #Division == "FOF" && MemberQ[shared, #Problem] &], {"Division"}]
+    ]
+]
+```
+<!-- => 100 problems, 64 solves for TFindProof and 44 for Vampire -->
+
 Use the same colors for grouped solve rates. Each row contributes a pair of percentages.
 
 ```wl
-rateChart[rows_, key_, title_] := BarChart[
+rateChart[rows_, key_, title_, version_: "5.0.1"] := BarChart[
     ({100. #THVM, 100. #Vampire} / #Tested &) /@ rows,
     ChartLabels -> {Placed[Lookup[rows, key], Below], None},
     ChartStyle -> {StandardBlue, StandardOrange},
-    ChartLegends -> Placed[{"TFindProof", "Vampire 5.0.1"}, Above],
+    ChartLegends -> Placed[{"TFindProof", "Vampire " <> version}, Above],
     Frame -> True, FrameLabel -> {None, "Solved (%)"},
     ImagePadding -> {{46, 8}, {26, 28}},
     PlotLabel -> title, PlotRange -> {0, 100},
@@ -450,7 +566,7 @@ Compare all 11 divisions. Within a division, count a problem only once across al
 ```wl
 rateChart[
     SortBy[Normal[scores[members[{"Division"}], "Division"]], #Division &],
-    "Division", "Distinct problems per CASC division, 15 seconds"
+    "Division", "Distinct problems per CASC division, 15 seconds", "5.1.2"
 ]
 ```
 <!-- => Eleven pairs of bars by division -->
@@ -525,7 +641,7 @@ solvePlot[runs["TPTPResults"], 5, "All 27,053 TPTP problems"]
 ```
 <!-- => The curves end at 14921 and 14865 -->
 
-Restrict the five-second run to the same 9,824 names used in the CASC comparison. [TFindProof]() solved 5,851 at five seconds and 7,244 at 15 seconds. The time limit, portfolio and host all changed between these runs.
+Restrict the five-second run to the same 9,824 names used in the CASC comparison. [TFindProof]() solved 5,851 at five seconds and 7,744 at 15 seconds. The time limit, portfolio and host all changed between these runs.
 
 ```wl
 With[{paired = JoinAcross[
@@ -631,7 +747,9 @@ Run `tools/casc/recheck_sample.py` on that directory with `FindProof` built at `
 
 Run `tools/casc/sample_followup.py` with both executables built at `8ca50caf` and Z3 on the search path. The file `tools/casc/sample_strategies.tsv` lists the seven strategy settings and their time and step limits. The script saves the search traces, proof checks and model verification separately from the benchmark.
 
-**CASC on Linux.** Three 16-vCPU machines ran the `6a30a395` portfolio, integrated as `c9a5771f`, alongside its predecessor at seven jobs per build per host. Each job ran `bin/tptp_inproc --wall=15 --proof` with one search slot. The Linux runner defaults to a 4 GiB address-space cap and a 25-second external timeout at this limit. A separate `FindProof --check --szs` invocation checked the emitted proof text with the historical profile. The earlier columns in the table come from the previously published run of `268a8213`. The Vampire results and times come from the original 32-vCPU host.
+**CASC on Linux.** Follow the paired benchmark instructions in `bench/casc/README.md`. The timing run used build `18c457485`, Vampire 5.1.2 (`ace333a`) and a 32-vCPU AMD EPYC 9255 Linux host. Fourteen workers ran pairs concurrently, each on one logical CPU. Each pair launched two fresh processes in sequence. The starting prover alternated over a fixed permutation. The same comparison with Vampire 5.0.1 (`1b13eaf`) produced `CASC15sV501`. Both solvers were asked for proof output. The timer covered process creation through exit. Each process had a 4 GiB address-space limit, a 128 MiB per-file limit and a 25-second external time limit. The `THVMCPUTime` and `VampireCPUTime` columns give CPU seconds. The `MaxRSSKiB` suffix denotes peak resident memory in kibibytes.
+
+`FindProof --check --szs` ran separately in the proof-text and strict modes with a 20-second internal limit and a 40-second process guard. The `Previous` columns preserve the earlier Linux results from FindProof build `6a30a395` and Vampire 5.0.1 on separate hosts.
 
 **Other Linux runs.** The five-second library run and the 120-second sample used earlier builds of [TFindProof]() in Wolfram 15.0.1. The provers ran in separate passes on the 32-vCPU host. The Linux reference was Vampire 5.0.1, commit `1b13eaf`.
 
