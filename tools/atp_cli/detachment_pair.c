@@ -1,7 +1,7 @@
 // Condensed detachment. Both arguments of the conditional may be
 // derived theorems. Index the active formulas and the antecedents of
 // the active implications separately, with either premise as given.
-enum { DP_PAIRS = 1u << 20 };
+enum { DP_PAIRS = 1u << 20, DP_SMALL = 15u };
 
 typedef struct {
   DetState *s;
@@ -9,7 +9,7 @@ typedef struct {
   Term goal, apart[DC_RECORDS];
   int proof[DC_RECORDS], rule, reversed;
   FolCt *general, *need;
-  u32 arrow, pairs, subsumed;
+  u32 arrow, pairs, subsumed, bound, cut;
   u16 given;
   u8 as_minor, covered[DC_STATES];
 } DpSearch;
@@ -112,8 +112,18 @@ static void dp_check_goal(DpSearch *p, Term t, u16 i) {
 }
 
 static int dp_offer(DpSearch *p, Term t, u16 major, u16 minor) {
-  if (!t || dp_subsumed(p, t, 0u) ||
-      !dc_queue(p->d, t, major, minor, 1u, cnf_term_symcount(t))) {
+  if (!t) {
+    return 0;
+  }
+  u32 size = cnf_term_symcount(t);
+  if (major && p->bound && size > p->bound) {
+    RewriteSubst direct = {{0}};
+    if (!thvm_match(t, p->goal, &direct)) {
+      p->cut++;
+      return 0;
+    }
+  }
+  if (dp_subsumed(p, t, 0u) || !dc_queue(p->d, t, major, minor, 1u, size)) {
     return 0;
   }
   fol_ct_insert(p->general, t, p->d->n);
@@ -270,6 +280,108 @@ static void dp_compose(DpSearch *p) {
   dc_free(path);
 }
 
+// In the forward queue a theorem may wait behind thousands of lighter
+// formulas. Work back from the requested consequent through selected
+// implications and match the remaining premise against the entire queue.
+static void dp_demand_path(DpSearch *p, DcSearch *open) {
+  DcSearch *d = p->d;
+  VtTree facts = {VT_NONE, 0u};
+  open->vt = embedded_calloc(1u, sizeof *open->vt);
+  open->cover[0] = embedded_calloc(1u, sizeof *open->cover[0]);
+  if (!open->vt || !open->cover[0]) {
+    return;
+  }
+  open->cover[0]->entry = CT_NONE;
+  if (!dc_offer(open, p->goal, 0u, 0u, 0u)) {
+    return;
+  }
+  for (u16 i = 1u; i <= d->n; i++) {
+    if (!(i & 63u) && det_late(p->s)) {
+      return;
+    }
+    Term t = d->target[i].term;
+    fol_vt_insert_term(open->vt, &facts, t, (VtEnt){.num = i, .id = i});
+    if (open->nr < DC_RULES && (p->apart[i] || !d->target[i].parent) &&
+        det_arity(t, 2u) && term_ext(t) == p->arrow) {
+      Term f = dp_apart(p, i);
+      if (f) {
+        open->rule[open->nr++] = (DcRule){
+          .before = term_ctr_at(f, 0u), .after = term_ctr_at(f, 1u), .source = i
+        };
+      }
+    }
+  }
+  // A small first closure may exhaust all its rules long before the
+  // next useful formula fits. Leave time to widen the forward search.
+  u32 budget = DP_PAIRS;
+  u32 visits = p->bound == DP_SMALL && p->cut ? 1024u : DC_STATES;
+  while (open->pending[0] && visits && budget && !open->vt->mutation_failed && !det_late(p->s)) {
+    visits--;
+    u16 i = dc_take(open, 0u);
+    DcTarget target = open->target[i];
+    if (target.parent) {
+      u64 mark = HEAP_NEXT;
+      DcCopy q = {.start = DC_BANK, .left = DC_SIZE};
+      d->query = dc_copy(p->s, &q, target.term);
+      if (!d->query) {
+        return;
+      }
+      fol_vt_unify_term(open->vt, &facts, target.term, dc_hit, d);
+      d->query = 0;
+      HEAP_NEXT = mark;
+      if (d->hit) {
+        u16 proof = d->hit;
+        d->hit = 0u;
+        u32 n = d->n;
+        for (u16 at = i; proof && open->target[at].parent; at = open->target[at].parent) {
+          DcTarget step = open->target[at];
+          proof = dp_extend(p, open->rule[step.rule].source, proof);
+        }
+        RewriteSubst sub = {{0}};
+        if (proof && thvm_match(d->target[proof].term, p->goal, &sub)) {
+          d->hit = proof;
+          if (g_tptp_trace) {
+            fprintf(stderr, "backward detachment: %u applications, %u demands\n",
+                    d->n - n, open->n);
+          }
+          return;
+        }
+        d->n = n;
+        HEAP_NEXT = mark;
+      }
+    }
+    if (target.depth >= 32u || open->n + 1u >= DC_STATES) {
+      continue;
+    }
+    for (u32 j = 0; j < open->nr && budget && open->n + 1u < DC_STATES; j++) {
+      if (!(--budget & 63u) && det_late(p->s)) {
+        return;
+      }
+      DcRule rule = open->rule[j];
+      DcCopy sub = {.left = DC_SIZE};
+      if (!thvm_unify(target.term, rule.after, &sub.sub)) {
+        continue;
+      }
+      u64 mark = HEAP_NEXT;
+      Term want = dc_copy(p->s, &sub, rule.before);
+      if (!dc_offer(open, want, i, j, 0u)) {
+        HEAP_NEXT = mark;
+      }
+    }
+  }
+}
+
+static void dp_backward(DpSearch *p) {
+  if (det_late(p->s) || cnf_term_symcount(p->goal) > DC_SIZE) {
+    return;
+  }
+  DcSearch *open = embedded_calloc(1u, sizeof *open);
+  if (open) {
+    dp_demand_path(p, open);
+    dc_free(open);
+  }
+}
+
 static int dp_search(DpSearch *p) {
   DetState *s = p->s;
   DcSearch *d = p->d;
@@ -324,12 +436,17 @@ static int dp_search(DpSearch *p) {
     fol_vt_insert_term(d->vt, &minors, t, (VtEnt){.num = i, .id = i});
   }
   if (!d->hit) {
+    u32 count = d->n;
     dp_compose(p);
+    if (!d->hit && s->horn) {
+      d->n = count;
+      dp_backward(p);
+    }
   }
   return d->hit && !s->stop ? dp_replay(p) : 0;
 }
 
-static int detachment_pair(DetState *s, Term goal) {
+static int dp_round(DetState *s, Term goal, u32 bound, int *widen) {
   DpSearch *p = embedded_calloc(1u, sizeof *p);
   if (!p) {
     return 0;
@@ -339,14 +456,16 @@ static int detachment_pair(DetState *s, Term goal) {
     return -1;
   }
   p->s = s;
+  p->bound = bound;
   p->goal = dp_formula(s, goal);
   p->d = embedded_calloc(1u, sizeof *p->d);
   int result = 0;
   if (p->d) {
     result = dp_search(p);
+    *widen = bound && p->cut && !p->d->hit;
     if (g_tptp_trace) {
-      fprintf(stderr, "condensed detachment: %u pairs, %u formulas, %u subsumed\n",
-              p->pairs, p->d->n, p->subsumed);
+      fprintf(stderr, "condensed detachment: %u pairs, %u formulas, %u subsumed, %u deferred at %u\n",
+              p->pairs, p->d->n, p->subsumed, p->cut, bound);
     }
     fol_ct_free(p->need);
     fol_ct_free(p->general);
@@ -354,4 +473,21 @@ static int detachment_pair(DetState *s, Term goal) {
   }
   embedded_free(p);
   return result;
+}
+
+// Widen only when a derived formula was deferred. Each pass owns its
+// indices and terms, and all passes use the same absolute deadline.
+static int detachment_pair(DetState *s, Term goal) {
+  static const u32 bounds[] = {DP_SMALL, 19u, 29u, 0u};
+  u32 i = s->horn ? 0u : sizeof bounds / sizeof *bounds - 1u;
+  for (;;) {
+    u64 mark = HEAP_NEXT;
+    int widen = 0;
+    int proof = dp_round(s, goal, bounds[i], &widen);
+    if (proof || !widen || det_late(s)) {
+      return proof;
+    }
+    HEAP_NEXT = mark;
+    i++;
+  }
 }

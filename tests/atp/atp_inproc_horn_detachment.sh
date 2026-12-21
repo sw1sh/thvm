@@ -26,6 +26,24 @@ cnf(detach,axiom,(valid(Y) | ~valid(X) | ~valid(imp(X,Y)))).
 cnf(arrow,axiom,imp(X,Y)=j(n(X),Y)).
 cnf(goal,negated_conjecture,~valid(imp(a,a))).
 END
+# A long intermediate term can be reached from both ends. If it is
+# itself the needed implication, only a wider forward pass can use it.
+long=k
+for ((i = 0; i < 21; i++)); do long="s($long)"; done
+cat > "$tmp/back" <<END
+cnf(detach,axiom,(~holds(link(X,Y)) | ~holds(X) | holds(Y))).
+cnf(fact,axiom,holds(a)).
+cnf(first,axiom,holds(link(a,$long))).
+cnf(second,axiom,holds(link($long,b))).
+cnf(goal,negated_conjecture,~holds(b)).
+END
+cat > "$tmp/widen" <<END
+cnf(detach,axiom,(~holds(link(X,Y)) | ~holds(X) | holds(Y))).
+cnf(fact,axiom,holds(a)).
+cnf(first,axiom,holds(link(a,link($long,b)))).
+cnf(second,axiom,holds($long)).
+cnf(goal,negated_conjecture,~holds(b)).
+END
 prove() {
   timeout -k 2 14 "$solver" --proof --wall=5 "$tmp/input" > "$tmp/out" 2> "$tmp/log"
   grep -q '^% SZS status Unsatisfiable ' "$tmp/out"
@@ -50,6 +68,13 @@ for mode in 0 1;do
   if cmp -s "$tmp/edited" "$tmp/out"; then exit 1; fi
   THVM_PROOFCHECK_STRICT=1 timeout 17 "$checker" --check --szs "$tmp/edited" > "$tmp/check"
   if grep -q '^% SZS status VerifiedGood ' "$tmp/check"; then exit 1; fi
+  cp "$tmp/back" "$tmp/input"
+  prove
+  grep -q '^backward detachment: 2 applications' "$tmp/log"
+  cp "$tmp/widen" "$tmp/input"
+  prove
+  grep -q 'deferred at 15$' "$tmp/log"
+  grep -q 'deferred at 29$' "$tmp/log"
   cp "$tmp/laws" "$tmp/input"
   prove
   grep -q 'inference(rw,' "$tmp/out"
@@ -60,6 +85,8 @@ reject
 sed 's/holds(m(c))/holds(m(d))/' "$tmp/pair" > "$tmp/input"
 reject
 sed '/^cnf(first,/d' "$tmp/pair" > "$tmp/input"
+reject
+sed 's/holds(a)/holds(other)/' "$tmp/back" > "$tmp/input"
 reject
 here=$(cd "$(dirname "$0")" && pwd)
 "${CC:-cc}" -std=c11 -O2 "$here/detachment_terms.c" -o "$tmp/terms"

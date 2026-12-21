@@ -85,10 +85,10 @@ antecedents. A new implication can serve as both major and minor
 premise, with independent variables in each use.
 
 The search unifies an antecedent with the other formula and retains
-the most general result. It tries up to 1,048,576 pairs or keeps
-16,383 formulas before looking for a path. A separate pair limit
-bounds the work when most results are redundant. A code tree checks whether a stored theorem
-already covers the result. It checks again before activating a theorem,
+the most general result. Each pass tries up to 1,048,576 pairs or keeps
+16,383 formulas before looking for a path. The pair limit bounds work
+when most results are redundant. A code tree checks whether a stored
+theorem already covers the result. It checks again before activating a theorem,
 since a more general formula may have arrived in the meantime. If a
 stored theorem already covers the whole consequent, no instantiation
 can give a new result. The implication is still usable as a minor
@@ -99,6 +99,24 @@ antecedent into a request for a minor premise. The search looks up the
 request among all stored theorems and indexes unmatched requests for
 new arrivals. A hit still requires detachment with fresh variables and
 a check of the actual result against the goal.
+
+For Horn clauses the first pass limits derived intermediate formulas to
+15 symbols. Inputs and direct matches of the goal are exempt. If the
+pass defers any formulas, the search tries bounds of 19 and 29, then
+the ordinary term limit. Each pass starts with empty indices. All use
+the same wall deadline.
+
+If forward search and composition both miss, the Horn search works
+backward from the goal. It unifies each request with the consequent of
+an input or selected implication. The resulting antecedent is a new
+request. The queue prefers shallow requests with few distinct subterms.
+It checks each request against all stored theorems, including those
+waiting for selection. A match starts a forward reconstruction with
+fresh variables at each application. It must still derive the goal.
+
+The search considers up to 2,048 implications and follows at most 32
+links. In the first pass, if any formula was deferred, it visits at most
+1,024 requests to leave time for wider formulas.
 
 Only the ancestors of a result that matches the goal are emitted.
 Replay recomputes each unifier and instantiates the conditional and both

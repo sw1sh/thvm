@@ -1825,6 +1825,74 @@ static void test_tff_checker_parser(void) {
         "an otherwise replayable untyped refutation cannot confirm a typed record");
 }
 
+static void test_detachment_demands(void) {
+  const char *name = "backward condensed detachment";
+  thvm_init();
+  pc_sym_reset();
+  PcParse scope;
+  const char *facts[] = {"seed(a,k)", "seed(V,k)", "seed(b,k)", "seed(a,a)"};
+  for (int pass = 0; pass < 4; pass++) {
+    DetState *state = calloc(1u, sizeof *state);
+    DpSearch *search = calloc(1u, sizeof *search);
+    DcSearch *pool = calloc(1u, sizeof *pool);
+    if (!state || !search || !pool) {
+      check(0, name, "allocation");
+      free(pool);
+      free(search);
+      free(state);
+      return;
+    }
+    state->limit = gc_enabled() ? gc_from_end() : thvm_heap_cells();
+    state->end = cli_wall_now() + 2.0;
+    state->horn = 1;
+    search->s = state;
+    search->d = pool;
+    search->goal = pc_parse_formula("out(a)", &scope);
+    Term a = pc_parse_formula("link(mid(X),out(X))", &scope);
+    Term b = pc_parse_formula("link(seed(X,Y),mid(X))", &scope);
+    Term f = pc_parse_formula(facts[pass], &scope);
+    search->arrow = term_ext(a);
+    dc_queue(pool, a, 0u, 0u, 1u, 1u);
+    dc_queue(pool, b, 0u, 1u, 1u, 1u);
+    dc_queue(pool, f, 0u, 2u, 1u, 1u);
+    dp_backward(search);
+    if (pass == 2) {
+      check(!pool->hit && pool->n == 3u && !state->stop, name,
+            "a different first argument cannot supply the premise");
+    } else {
+      RewriteSubst sub = {{0}};
+      check(pool->hit == 5 && pool->target[4].parent == 2 && pool->target[4].rule == 3 &&
+            pool->target[5].parent == 1 && pool->target[5].rule == 4 &&
+            thvm_match(pool->target[5].term, search->goal, &sub), name,
+            "reconstruct both applications from the unexpanded theorem pool");
+    }
+    if (!pass) {
+      pool->hit = 0u;
+      search->bound = 2u;
+      search->general = embedded_calloc(1u, sizeof *search->general);
+      search->need = embedded_calloc(1u, sizeof *search->need);
+      search->general->entry = search->need->entry = CT_NONE;
+      Term large = pc_parse_formula("big(a,k)", &scope);
+      Term seed  = pc_parse_formula("fact(a,k)", &scope);
+      search->goal = pc_parse_formula("want(a,k)", &scope);
+      check(dp_offer(search, seed, 0u, 1u), name, "keep oversized original formulas");
+      check(!dp_offer(search, large, 1u, 2u) && search->cut && pool->n == 6u,
+            name, "a deferred formula has no index entry");
+      check(dp_offer(search, search->goal, 1u, 2u) && pool->hit == 7u, name,
+            "a direct answer bypasses the formula bound");
+      pool->hit = 0u;
+      search->bound = 3u;
+      check(dp_offer(search, large, 1u, 2u) && pool->n == 8u, name,
+            "the larger search can use previously deferred formulas");
+      fol_ct_free(search->general);
+      fol_ct_free(search->need);
+    }
+    free(pool);
+    free(search);
+    free(state);
+  }
+}
+
 static void test_wide_predicates(void) {
   thvm_init();
   pc_sym_reset();
@@ -1907,6 +1975,7 @@ int main(void) {
   test_order_instance();
   test_completion_fold_choice();
   test_wide_predicates();
+  test_detachment_demands();
   printf("test_atp_proof_leaves: %d checks, %d failed\n", g_checks, g_fails);
   return g_fails != 0;
 }
