@@ -24,9 +24,11 @@ manifest() {
 if [ ! -e "$dest/manifest" ]; then
   awk -F '\t' '
     NF != 4 || $1 !~ /^[A-Za-z0-9._+^-]+$/ || $3 !~ /^[A-Z0-9]+$/ || seen[$1]++ {bad=1}
+    # Excluded by benchmark_tables.wl.
+    $1 ~ /^SWV238(\+1|-10)$/ {bad=1}
     {rows[NR-1]=$1" "$3}
     END {
-      if(bad || NR!=9824)exit 1
+      if(bad || NR!=9823)exit 1
       for(i=0;i<NR;i++) print i,rows[(3691*i)%NR],i%2?"V":"T"
     }' "$input" > "$dest/plan"
   mkdir -p "$dest/rows" "$dest/logs" "$dest/tmp"

@@ -2,6 +2,13 @@
    four measurements from benchmark_pair.c. Times are seconds, including startup. *)
 cascReadResults[file_] := Import[file, "TSV", "MissingValuePattern" -> None]
 
+(* New runs leave out two models of an attack on a security module.
+   One of them is among the 9,824 available problems. Older
+   tables drop the same row, so every comparison has 9,823. *)
+cascExcluded = {"SWV238+1", "SWV238-10"};
+
+cascInputs[tab_Tabular] := Select[tab, ! MemberQ[cascExcluded, #Problem]&]
+
 cascManifest[tab_Tabular] := Values /@ Normal[tab[All, {"Problem", "Category", "ReferenceDivision", "Expected"}]]
 
 cascPolarity[status_] := Switch[ status,

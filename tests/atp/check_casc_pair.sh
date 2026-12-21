@@ -73,7 +73,7 @@ awk -F '\t' '$9!=1 || $10!=1 || $19<=0 || $26<=0 {exit 1}' "$d/proof/row"
 awk -F '\t' '$9!=1 || $10!=0 || $19!=0 || $26!=0 {exit 1}' "$d/partial/row"
 
 # A partial set or repeated problem must never produce a resumable manifest.
-for n in 2 9824; do
+for n in 2 9823; do
   awk -v n="$n" 'BEGIN{for(i=0;i<n;i++)print "ABC000-1\tCNF\tUEQ\tUnsatisfiable"}' > "$d/bad"
   if bash tools/casc/benchmark_casc.sh "$d/worker" "$d/bad" "$d/run"; then
     echo "accepted invalid benchmark list" >&2
@@ -81,8 +81,17 @@ for n in 2 9824; do
   fi
   test ! -e "$d/run/manifest"
 done
+# An excluded input invalidates the list even when the count is right.
+for n in SWV238+1 SWV238-10; do
+  awk -v n="$n" 'BEGIN{for(i=1;i<9823;i++) print "ABC"i"-1\tCNF\tUEQ\tUnsatisfiable"; print n"\tCNF\tUEQ\tUnsatisfiable"}' > "$d/bad"
+  if bash tools/casc/benchmark_casc.sh "$d/worker" "$d/bad" "$d/run"; then
+    echo "accepted excluded input" >&2
+    exit 1
+  fi
+  test ! -e "$d/run/manifest"
+done
 # Part 25 has no jobs. It creates a valid manifest without launching a solver.
-awk 'BEGIN{for(i=0;i<9824;i++) print "ABC"i"-1\tCNF\tUEQ\tUnsatisfiable"}' > "$d/all"
+awk 'BEGIN{for(i=0;i<9823;i++) print "ABC"i"-1\tCNF\tUEQ\tUnsatisfiable"}' > "$d/all"
 runner() {
   bash tools/casc/benchmark_casc.sh "$d/worker" "$d/all" "$d/valid" 25 1
 }

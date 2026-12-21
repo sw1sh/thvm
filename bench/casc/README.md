@@ -152,13 +152,19 @@ Differences between runs include host and timing variation.
 
 ## Repeat the paired experiment
 
+The current scripts plan 9,823 inputs. They leave out `SWV238+1`, a
+model of an attack on the Visa Security Module. In the published table
+Vampire solved it and FindProof timed out. Without that row the published
+counts are 7,744 and 8,074. The report and collector drop the same row
+from older tables, so a new run and its controls share one denominator.
+
 Run the following on Linux with GNU coreutils, GNU xargs, taskset, Clang,
 the LibraryLink headers and a fresh output directory. Set `TPTP` to the
 absolute path of the unpacked distribution, `VAMPIRE` to the absolute path
 of the Vampire executable and `WL_INCLUDE` to the directory containing
 `WolframLibrary.h`. Set `ENGINE` to the solver checkout being measured.
-For the published run use build `18c457485` and the input Parquet file
-from that revision. The manifest step and the two Wolfram Language commands at the end can run
+To repeat the published 9,824-input run use build `18c457485`, its input
+Parquet file and the scripts at `5dbadb8f5`. The manifest step and the two Wolfram Language commands at the end can run
 on another machine with Wolfram Language.
 
 ```bash

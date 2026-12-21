@@ -29,6 +29,11 @@ previous = Tabular[MapIndexed[
     {"ABC001-1", "ABC002-1", "ABC003-1", "ABC004-1"}
 ]];
 
+assert[
+    cascInputs[previous] === previous && Normal[cascInputs[Tabular[<|"Problem" -> #|>& /@ {"SWV238+1", "SWV237+1", "SWV238-10"}]]] === {<|"Problem" -> "SWV237+1"|>},
+    "excluded inputs"
+];
+
 run[status_, seconds_, blocks_] := {
     status,
     N[seconds],

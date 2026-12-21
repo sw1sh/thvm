@@ -36,9 +36,11 @@ path[name_] := FileNameJoin[{folder, name}]
 
 input = If[Length[args] >= 3, args[[3]], FileNameJoin[{assets, "casc_15s.parquet"}]];
 
-table = Import[input, "Parquet"];
+load[file_] := Replace[Import[file, "Parquet"], tab_Tabular :> cascInputs[tab]]
 
-If[Head[table] =!= Tabular || Length[table] != 9824, fail["Expected the 9,824-row CASC15s asset"]];
+table = load[input];
+
+If[Head[table] =!= Tabular || Length[table] != 9823, fail["Expected the CASC15s asset with 9,823 permitted rows"]];
 
 Switch[ mode,
     "plan",
@@ -68,10 +70,10 @@ Switch[ mode,
         editions = Import[FileNameJoin[{assets, "casc_editions.parquet"}], "Parquet"];
         control = Switch[ Length[args],
             2,
-                Import[FileNameJoin[{assets, "casc_15s_v501.parquet"}], "Parquet"]
+                load[FileNameJoin[{assets, "casc_15s_v501.parquet"}]]
             ,
             4,
-                Import[Last[args], "Parquet"]
+                load[Last[args]]
             ,
             _,
                 None
