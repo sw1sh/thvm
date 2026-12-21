@@ -341,6 +341,22 @@ static void test_component_replay(void) {
   check(!pc_avatar_split_matches((Term[]){disjoint, first, exists}, 3, named), "split replay",
         "the component bodies must be universal clauses");
 
+  Term again = pc_parse_formula("p(A) | p(B) | q(C) | ~k", &scope);
+  Term bound = pc_parse_formula("p(A) | p(B) | q(B) | ~k", &scope);
+  Term reused = pc_parse_formula("p(A) | p(A) | q(C) | ~k", &scope);
+  Term other = pc_parse_formula("p(A) | ~p(B) | q(C) | ~k", &scope);
+  Term guardless = pc_parse_formula("g | h", &scope);
+  check(pc_avatar_split_matches((Term[]){again, first, second}, 3, named), "split replay",
+        "two independent variants can share one split name");
+  check(!pc_avatar_split_matches((Term[]){bound, first, second}, 3, named), "split replay",
+        "a repeated predicate must form its own component");
+  check(!pc_avatar_split_matches((Term[]){reused, first, second}, 3, named), "split replay",
+        "two occurrences in the same component stay separate");
+  check(!pc_avatar_split_matches((Term[]){other, first, second}, 3, named), "split replay",
+        "the repeated component keeps its polarity");
+  check(!pc_avatar_split_matches((Term[]){again, first, second}, 3, guardless), "split replay",
+        "coalescing components cannot drop a ground guard");
+
   Term left  = pc_parse_formula("g <=> (a = b)", &scope);
   Term right = pc_parse_formula("h <=> (a != c)", &scope);
   Term mixed = pc_parse_formula("b = a | a != c | ~k", &scope);

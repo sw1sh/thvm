@@ -53,7 +53,7 @@ INPUT
 done
 # A wide transition uses more than half of the variable bank. Both
 # directions must keep the variables of the second premise apart.
-for n in 33 54 63; do
+for n in 33 54 63 86 127; do
   vars=$(awk -v n="$n" 'BEGIN {for (i=1;i<n;i++) printf ",X%d",i}')
   mid=$(awk -v n="$n" 'BEGIN {for (i=1;i<n-1;i++) printf ",k"}')
   for order in rule,unit unit,rule; do
@@ -74,5 +74,52 @@ PROOF
     sed '/^cnf(derived,/s/emit(a,X)/emit(X,X)/' "$tmp/$name.proof" > "$tmp/wrong$name.proof"
     check "wrong$name" 'Unknown|VerifiedBad'
   done
+done
+# Both parents carry wide predicates. The pivot fixes the very last
+# argument of the surviving literal, even with disjoint variable banks.
+for n in 86 128; do
+  xs=$(awk -v n="$n" 'BEGIN {for (i=0;i<n-1;i++) printf "X%d,",i}')
+  ys=$(awk -v n="$n" 'BEGIN {for (i=0;i<n-1;i++) printf "Y%d,",i}')
+  cs=$(awk -v n="$n" 'BEGIN {for (i=0;i<n-1;i++) printf "c,"}')
+  name="residue$n"
+  cat > "$tmp/$name.p" <<INPUT
+cnf(rule,axiom,~w(${xs}V) | emit(${xs}V)).
+cnf(unit,axiom,w(${ys}a)).
+cnf(deny,axiom,~emit(${cs}a)).
+INPUT
+  cat > "$tmp/$name.proof" <<PROOF
+cnf(rule,axiom,~w(${xs}V) | emit(${xs}V),file('$name.p',rule)).
+cnf(unit,axiom,w(${ys}a),file('$name.p',unit)).
+cnf(deny,axiom,~emit(${cs}a),file('$name.p',deny)).
+cnf(derived,plain,emit(${xs}a),inference(resolution,[status(thm)],[unit,rule])).
+cnf(done,plain,\$false,inference(resolution,[status(thm)],[derived,deny])).
+PROOF
+  check "$name" VerifiedGood
+  grep -q 'step=derived .*matched clausal resolvent' "$tmp/$name.check"
+  sed '/^cnf(derived,/s/,a)/,V)/' "$tmp/$name.proof" > "$tmp/wrong$name.proof"
+  check "wrong$name" 'Unknown|VerifiedBad'
+done
+# A branch that derives the empty clause still carries its split guards.
+for n in 54 86; do
+  xs=$(awk -v n="$n" 'BEGIN {for (i=0;i<n;i++) printf ",X%d",i}')
+  name="guard$n"
+  cat > "$tmp/$name.p" <<INPUT
+cnf(left,axiom,w(a$xs) | ~g).
+cnf(right,axiom,~w(a$xs) | ~g).
+cnf(deny,axiom,g).
+INPUT
+  cat > "$tmp/$name.proof" <<PROOF
+cnf(left,axiom,w(a$xs) | ~g,file('$name.p',left)).
+cnf(right,axiom,~w(a$xs) | ~g,file('$name.p',right)).
+cnf(deny,axiom,g,file('$name.p',deny)).
+cnf(derived,plain,(\$false | ~g),inference(resolution,[status(thm)],[left,right])).
+cnf(done,plain,\$false,inference(resolution,[status(thm)],[derived,deny])).
+PROOF
+  check "$name" VerifiedGood
+  grep -q 'step=derived .*matched clausal resolvent' "$tmp/$name.check"
+  sed '/^cnf(derived,/s/ | ~g//' "$tmp/$name.proof" > "$tmp/unguarded$name.proof"
+  check "unguarded$name" 'Unknown|VerifiedBad'
+  sed '/^cnf(derived,/s/ | ~g/ | g/' "$tmp/$name.proof" > "$tmp/negated$name.proof"
+  check "negated$name" 'Unknown|VerifiedBad'
 done
 echo 'strict wide predicates: ok'

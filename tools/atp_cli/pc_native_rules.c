@@ -61,10 +61,22 @@ static int pc_native_claim(const PcStep *st) {
 
 static int pc_native_close(const PcStep *st) {
   if (st->role != PC_ROLE_PLAIN || st->rule == R_INPUT || !pc_is_false(st->formula) ||
-      st->st_mask != (1u << PC_ST_THM) || !st->n_parents) {
+      !st->n_parents) {
     return 0;
   }
   const char *name = st->rule_name;
+  // A literal empty clause has already reached false before the final
+  // clausification record, which still carries the usual ESA status.
+  if (st->st_mask == (1u << PC_ST_ESA) && !strcmp(name, "cnf_transformation") &&
+      !st->n_ns_ann && st->n_parents == 1 && st->par[0] >= 0) {
+    const PcStep *p = &pc_steps[st->par[0]];
+    return p->role == PC_ROLE_PLAIN && !strcmp(p->rule_name, "nnf_transformation") &&
+           p->st_mask == (1u << PC_ST_THM) && p->n_parents == 1 &&
+           pc_completion_app(p->formula, PC_LAB_FALSE, 0u) && term_eq_struct(p->formula, st->formula);
+  }
+  if (st->st_mask != (1u << PC_ST_THM)) {
+    return 0;
+  }
   if (!strcmp(name, "resolution")) {
     return st->n_parents == 2;
   }

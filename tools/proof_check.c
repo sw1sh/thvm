@@ -1648,14 +1648,17 @@ finish:
 #define PC_VARIANT_LITS 256
 
 // The literals of the clause `f` into out; 0 when `f` is not a clause.
-static int pc_clause_read(Term f, Term *out, int *n, int cap) {
+static int pc_clause_read(Term f, Term *out, int *n, int cap, int drop_false) {
   if (term_tag(f) != TAG_CTR) {
     return 0;
   }
   u32 L = term_ext(f);
+  if (drop_false && L == PC_LAB_FALSE && !term_ctr_n(f)) {
+    return 1;
+  }
   if (L == PC_LAB_OR) {
     for (u32 i = 0; i < term_ctr_n(f); i++) {
-      if (!pc_clause_read(term_ctr_at(f, i), out, n, cap)) {
+      if (!pc_clause_read(term_ctr_at(f, i), out, n, cap, drop_false)) {
         return 0;
       }
     }
@@ -1678,11 +1681,11 @@ static int pc_clause_read(Term f, Term *out, int *n, int cap) {
 }
 
 static int pc_clause_lits(Term f, Term *out, int *n) {
-  return pc_clause_read(f, out, n, PC_SUP_LITS);
+  return pc_clause_read(f, out, n, PC_SUP_LITS, 0);
 }
 
 static int pc_variant_lits(Term f, Term *out, int *n) {
-  return pc_clause_read(f, out, n, PC_VARIANT_LITS);
+  return pc_clause_read(f, out, n, PC_VARIANT_LITS, 0);
 }
 
 static Term pc_lit_atom(Term l, int *neg) {
@@ -2931,7 +2934,7 @@ static char *pc_span_dup(const char *b, const char *e) {
 }
 static void pc_add_parent(PcStep *st, const char *nm) {
   // Only an exact AVATAR close can use the larger citation list. Its
-  // typed checker reads the dynamic parent indices directly.
+  // checker reads the dynamic parent indices directly.
   int closing = st->exact_thf_inference && strcmp(st->rule_name, "avatar_sat_refutation") == 0;
   if (st->n_parents >= (closing ? PC_ERASED_CLOSE_LIMIT : PC_MAX_PARENTS)) {
     st->par_compound = 1;
@@ -5375,11 +5378,11 @@ static int pc_lits_variant(const Term *a, const Term *b, int n, int i, u8 *used,
   if (i == n) {
     return 1;
   }
-  u32 vs[64], nvs = 0u;
-  if (!pc_term_vars(a[i], vs, &nvs, 64u, 0u, budget)) {
+  u32 vs[FOL_MAX_VAR], nvs = 0u;
+  if (!pc_term_vars(a[i], vs, &nvs, FOL_MAX_VAR, 0u, budget)) {
     return 0;
   }
-  u8 fresh[64];
+  u8 fresh[FOL_MAX_VAR];
   for (u32 k = 0; k < nvs; k++) {
     fresh[k] = (u8)(vs[k] < PC_MAX_RVARS && m->ab[vs[k]] == -1);
   }
@@ -6317,6 +6320,53 @@ static int pc_avatar_ground_split(Term expected, Term source) {
   return 1;
 }
 
+// Two independent one-literal components can have the same universal
+// closure. AVATAR then emits the same split name just once.
+static int pc_avatar_repeated_split(Term expected, Term source) {
+  Term old[PC_SUP_LITS], out[PC_SUP_LITS];
+  int n = 0, m = 0;
+  if (!pc_clause_lits(source, old, &n) || !pc_clause_lits(expected, out, &m) || n <= m) {
+    return 0;
+  }
+  u8 owner[PC_MAX_RVARS] = {0};
+  u8 independent[PC_SUP_LITS] = {0};
+  u32 budget = 1u << 16;
+  for (int i = 0; i < n; i++) {
+    u32 vars[FOL_MAX_VAR], count = 0u;
+    if (!pc_term_vars(old[i], vars, &count, FOL_MAX_VAR, 0u, &budget)) {
+      return 0;
+    }
+    independent[i] = count != 0u;
+    for (u32 j = 0u; j < count; j++) {
+      u32 v = vars[j];
+      if (v >= PC_MAX_RVARS) {
+        return 0;
+      }
+      if (owner[v]) {
+        independent[owner[v] - 1] = independent[i] = 0u;
+      } else {
+        owner[v] = (u8)(i + 1);
+      }
+    }
+  }
+  Term reduced = 0;
+  int kept = 0;
+  for (int i = 0; i < n; i++) {
+    int repeated = 0;
+    for (int j = 0; independent[i] && j < i; j++) {
+      if (independent[j] && pc_alpha_eq(old[i], old[j])) {
+        repeated = 1;
+        break;
+      }
+    }
+    if (!repeated) {
+      reduced = kept ? fol_mk_or(reduced, old[i]) : old[i];
+      kept++;
+    }
+  }
+  return kept == m && pc_clause_variant_ex(expected, reduced, 1);
+}
+
 // Disjoint components can move their universal binders into the disjunction.
 // Check the source clause against the separately renamed component matrices
 // and the unchanged ground guards.
@@ -6382,7 +6432,7 @@ static int pc_avatar_split_matches(const Term *parents, int np, Term conclusion)
   if (named == nd) {
     Term matrix = pc_strip_forall(source);
     matches = pc_max_var(original) || pc_max_var(matrix)
-      ? pc_clause_variant_ex(original, matrix, 1)
+      ? pc_clause_variant_ex(original, matrix, 1) || pc_avatar_repeated_split(original, matrix)
       : pc_avatar_ground_split(original, matrix);
   }
 done:
@@ -6699,11 +6749,70 @@ static int pc_check_joint_skolem(int idx, const char **why) {
 
 static int pc_native_rules(void);
 
+// Keep large untyped conflicts out of the first-order routes, whose
+// parent arrays have PC_MAX_PARENTS slots. Only the exact final Boolean
+// inference can use the larger, dynamically stored citation list.
+static int pc_large_avatar_close(int i) {
+  const PcStep *st = &pc_steps[i];
+#ifndef THVM_ATP_CLI_NO_MAIN
+  if (pc_thf_original_seen) {
+    return 0;
+  }
+#endif
+  return pc_strict() && !pc_tff_seen && !pc_prob_full_tff && i == pc_nstep - 1 &&
+         st->native_source && st->exact_thf_inference && !st->par_compound &&
+         st->n_parents <= PC_ERASED_CLOSE_LIMIT && st->role == PC_ROLE_PLAIN &&
+         !st->n_ns_ann && st->st_mask == (1u << PC_ST_THM) && pc_is_false(st->formula) &&
+         !strcmp(st->rule_name, "avatar_sat_refutation");
+}
+
+static int pc_large_avatar_check(int i, const char **why) {
+  const PcStep *st = &pc_steps[i];
+  *why = "unchecked large Boolean conflict";
+  if (!pc_large_avatar_close(i)) {
+    return PC_UNKNOWN;
+  }
+  PcProp *p = malloc(sizeof *p);
+  if (!p) {
+    return PC_UNKNOWN;
+  }
+  p->nl = p->nc = p->nv = p->vtrue = 0;
+  p->abstracted = 0u;
+  int verdict = PC_UNKNOWN;
+  for (int j = 0; j < st->n_parents; j++) {
+    int k = st->par[j];
+    if (k < 0 || k >= i) {
+      goto finish;
+    }
+    const PcStep *parent = &pc_steps[k];
+    int mark = p->nl, taut = 0;
+    if (parent->role != PC_ROLE_PLAIN || !parent->native_source || parent->par_compound ||
+        parent->st_mask != (1u << PC_ST_THM) ||
+        (strcmp(parent->rule_name, "avatar_split_clause") &&
+         strcmp(parent->rule_name, "avatar_contradiction_clause")) ||
+        !pc_prop_clause(p, parent->formula, 0, &taut) || p->abstracted || taut ||
+        p->nl == mark || !pc_prop_close(p, mark)) {
+      goto finish;
+    }
+  }
+  p->start[p->nc] = p->nl;
+  if (pc_prop_cdcl(p, PC_PROP_CONFLICTS) == 0) {
+    *why = "checked large Boolean conflict from the cited AVATAR clauses";
+    verdict = PC_VALID;
+  }
+finish:
+  free(p);
+  return verdict;
+}
+
 static int pc_check_step(int idx, const char **why) {
   const PcStep *st = &pc_steps[idx];
   if (st->completion_checked) {
     *why = "checked completion extension";
     return PC_VALID;
+  }
+  if (st->n_parents > PC_MAX_PARENTS) {
+    return pc_large_avatar_check(idx, why);
   }
   if (st->rule == R_INPUT) return pc_check_leaf(idx, why);
   // A cited plain name that resolves to no record justifies the step by
@@ -7311,7 +7420,7 @@ static int proof_check_worker(const char *file, int szs) {
       goto report;
     }
     for (int i = 0; i < pc_nstep; i++) {
-      if (pc_steps[i].n_parents > PC_MAX_PARENTS) {
+      if (pc_steps[i].n_parents > PC_MAX_PARENTS && !pc_large_avatar_close(i)) {
         verdict = "Unknown";
         goto report;
       }

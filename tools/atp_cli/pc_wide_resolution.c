@@ -53,7 +53,7 @@ static int pc_residue_match(const Term *rest, int n, const Term *out, int m, int
 // before trying a new path with entirely unbound variables.
 static int pc_residue_order(Term *rest, int n, const FolSubst *sub, u32 *budget) {
   struct {
-    u32 vars[64], count, size;
+    u32 vars[FOL_MAX_VAR], count, size;
   } info[PC_VARIANT_LITS];
   u8 known[FOL_MAX_VAR];
   for (u32 v = 0; v < FOL_MAX_VAR; v++) {
@@ -62,7 +62,7 @@ static int pc_residue_order(Term *rest, int n, const FolSubst *sub, u32 *budget)
   for (int i = 0; i < n; i++) {
     u32 before = *budget;
     info[i].count = 0;
-    if (!pc_term_vars(rest[i], info[i].vars, &info[i].count, 64u, 0u, budget)) {
+    if (!pc_term_vars(rest[i], info[i].vars, &info[i].count, FOL_MAX_VAR, 0u, budget)) {
       return 0;
     }
     info[i].size = before - *budget - info[i].count;
@@ -141,14 +141,14 @@ static int pc_wide_resolve(Term left, Term right, Term child) {
   Term a[PC_VARIANT_LITS], b[PC_VARIANT_LITS], out[PC_VARIANT_LITS];
   int na = 0, nb = 0, n = 0;
   if (!pc_variant_lits(left, a, &na) || !pc_variant_lits(right, b, &nb) ||
-      (!pc_is_false(child) && !pc_variant_lits(child, out, &n)) || !na || !nb ||
+      !pc_clause_read(child, out, &n, PC_VARIANT_LITS, 1) || !na || !nb ||
       na + nb - 2 > PC_VARIANT_LITS || na + nb - 2 < n ||
-      (n && na + nb - 1 <= PC_SUP_LITS) || (!n && na + nb != 2)) {
+      (!n && na + nb != 2)) {
     return 0;
   }
-  u32 va = pc_max_var(left);
-  if (va > FOL_MAX_VAR || pc_max_var(right) > FOL_MAX_VAR - va ||
-      pc_max_var(child) > FOL_MAX_VAR) {
+  u32 va = pc_max_var(left), vb = pc_max_var(right), vc = pc_max_var(child);
+  if (va > FOL_MAX_VAR || vb > FOL_MAX_VAR - va || vc > FOL_MAX_VAR ||
+      (n && na + nb - 1 <= PC_SUP_LITS && va + vb <= REWRITE_MAX_VAR && vc <= REWRITE_MAX_VAR)) {
     return 0;
   }
   u64 mark = HEAP_NEXT;

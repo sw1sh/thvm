@@ -23,7 +23,11 @@ Two surfaces drive it:
   even if a different prover supplied its own inference name.
   `THVM_PROOFCHECK_STRICT=native` additionally requires a recognized
   inference name, unambiguous step names, and a final plain theorem step
-  deriving false. Only a single-premise `negated_conjecture` inference
+  deriving false. An empty input clause can also end with
+  `cnf_transformation` of status `esa` (equisatisfiable) if its single
+  parent is a checked `nnf_transformation` theorem already equal to
+  `$false`. See `tests/atp/native_empty_clause.sh`.
+  Only a single-premise `negated_conjecture` inference
   with status `cth` may cite the original conjecture. Both profiles can
   prove a step by internal entailment. A recognized name alone cannot
   establish how the original prover derived the result. A refutation
@@ -309,8 +313,11 @@ the first parent. A 54-variable clause and a ground unit can share the
 
 For a wide resolution step, the [clause checker](../../tools/atp_cli/pc_wide_resolution.c)
 can use 256 parent variables and match up to 256 surviving literals.
-It unifies an opposite-sign pivot, then matches the other literals
-against the conclusion. It starts with structured literals and prefers
+It also handles short clauses whose predicates exceed the ordinary
+64-variable budget. It unifies an opposite-sign pivot, then matches
+the remaining literals against the conclusion. In a branch ending at
+`$false | ~s`, the empty disjunct contributes no literal. The guard
+`~s` must still match with its sign intact. It starts with structured literals and prefers
 ones sharing variables with previous matches. Every occurrence must
 match, including both copies of a duplicate merged by factoring. The
 search has a budget of 65,536 term visits and candidate checks shared

@@ -225,6 +225,13 @@ verifies each record on its own and abstains when it cannot:
   and the [ground atom index](epr.md#answers-and-proofs). Inconsistency
   of the parents and negated conclusion validates the step. A satisfying
   assignment makes it invalid only when no ground atom was abstracted.
+  For an untyped final `avatar_sat_refutation` with more than 1,024
+  parents, strict replay reads up to 8,192 citations directly from the
+  proof graph. Each one must be an earlier split or contradiction clause
+  over Boolean names. The solver receives only those clauses. It must
+  establish a conflict, and every parent still has to pass its own
+  proof check. Other first-order inferences keep the 1,024-parent limit.
+  See `tests/atp/native_large_avatar.sh`.
 - a guarded inference can strip its guards when every guard of every
   parent reappears in the conclusion. For wide unit resolution the
   checker looks for a complementary pivot that matches the entire unit
@@ -238,7 +245,12 @@ verifies each record on its own and abstains when it cannot:
   equation or disequality can reverse its sides independently, keeping
   its sign. If a later literal disagrees, the checker can try the other
   direction with the same earlier bindings. Distinct components must
-  still use disjoint variables. The renaming check handles up to 256
+  still use disjoint variables. If two independent single literals
+  differ only by a variable renaming, the split may use one name for
+  both. For example, `p(X) | p(Y) | q(Z)` needs only one copy of the
+  universal clause `p(X)`. In `p(X) | p(Y) | q(Y)` the second copy
+  shares a variable with another literal and cannot be dropped by
+  this check. The renaming check handles up to 256
   literals with a shared budget of 65,536 matching and traversal steps.
   Ordinary clausification keeps its directed comparison. See
   `tests/atp/test_atp_avatar.c`.
