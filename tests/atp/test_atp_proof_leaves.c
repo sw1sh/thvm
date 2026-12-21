@@ -1298,7 +1298,8 @@ static void test_forward_shortcuts(void) {
     "X = g(X)", "f(X,Y) = q(X,Y)", "f(g(a),g(b)) = c", "f(a,g(b)) = c",
     "f(a,b) = c", "q(a,b) = c", "f(g(X),X) = b", "f(a,c) = b", "f(a,a) = b",
     "q(g(a),g(b)) = c", "f(g(g(a)),b) = c",
-    "k(g(a),g(b)) = c", "k(X,Y) = f(X,Y)"
+    "k(g(a),g(b)) = c", "k(X,Y) = f(X,Y)",
+    "k(a,b) = c", "k(X,Y) = f(g(X),g(Y))"
   };
   enum { N = sizeof text / sizeof *text };
   FolLit lit[N];
@@ -1392,6 +1393,40 @@ static void test_forward_shortcuts(void) {
   }
   check(trace[5].rule == FOL_INF_PARAMOD && trace[5].parent_a == 1u && fd.n == 3u,
         name, "leave the original parent and rule unchanged");
+  assume[1] = 0u;
+  u32 tail_rule[] = {0u, 1u};
+  FolClause *tail_mid[] = {clauses[4]};
+  CnfFdRec tail = {.pre = clauses[3], .n = 2u, .cap = 2u, .rule = tail_rule, .mid = tail_mid};
+  trace[5] = (FolTrace){FOL_INF_PARAMOD, 2u, 0u};
+  records[5] = &tail;
+  cut = fof_short_fd(s, 5u, &tail, &path, end);
+  check(cut && cut != &tail && cut->pre == clauses[4] && cut->n == 1u && cut->rule[0] == 1u &&
+            path.direct.rule == FOL_INF_DEMOD && path.direct.parent_a == 2u && path.direct.parent_b == 0u,
+        name, "fold the generating inference into a prefix when the final rule differs");
+  char *proof = NULL;
+  size_t size = 0u;
+  FILE *out = open_memstream(&proof, &size);
+  u8 done[N] = {[0] = 1u, [1] = 1u, [2] = 1u};
+  int ok = out && prepass_emit_c(out, s, 5u, done, NULL, 0, NULL, 0u, end);
+  if (out) {
+    fclose(out);
+  }
+  check(ok && proof && !strstr(proof, "p5_f1") &&
+            strstr(proof, "inference(demodulation, [status(thm)], [p2, p0])") &&
+            strstr(proof, "inference(demodulation, [status(thm)], [p5_f0, p1])") &&
+            trace[5].rule == FOL_INF_PARAMOD && tail.pre == clauses[3] && tail.n == 2u,
+        name, "emit a direct prefix and the remaining suffix without altering the trace");
+  free(proof);
+  u32 loop_rule[] = {12u, 12u, 0u, 0u, 1u};
+  FolClause *loop_mid[] = {clauses[11], clauses[2], clauses[3], clauses[4]};
+  CnfFdRec loop = {.pre = clauses[2], .n = 5u, .cap = 5u, .rule = loop_rule, .mid = loop_mid};
+  trace[5] = (FolTrace){FOL_INF_PARAMOD, 13u, 14u};
+  records[5] = &loop;
+  cut = fof_short_fd(s, 5u, &loop, &path, end);
+  check(fof_fd_step(clauses[12], clauses[13], clauses[4]) &&
+            cut && cut->pre == clauses[2] && cut->n == 2u &&
+            cut->rule[0] == 0u && cut->rule[1] == 1u && cut->mid[0] == clauses[4],
+        name, "a direct prefix must not revive the discarded rule of a loop");
   free(s);
 }
 

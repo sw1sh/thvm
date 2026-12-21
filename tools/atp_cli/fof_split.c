@@ -1278,14 +1278,13 @@ static int fof_fd_unconditional(const CnfState *s, u32 id) {
 // A simplification can undo part of the generating inference. Test the
 // stored conclusion against its two parents before emitting either one.
 static int fof_fd_direct(const CnfState *s, u32 id, const u32 *rules, u32 nr,
-                         FofFdPath *path, double end) {
+                         const FolClause *dst, FolTrace *direct, double end) {
   const FolTrace *t = &s->trace[id];
   if ((t->rule != FOL_INF_DEMOD && t->rule != FOL_INF_PARAMOD) ||
       !fof_fd_unconditional(s, t->parent_a) || !fof_fd_unconditional(s, t->parent_b)) {
     return 0;
   }
   const u32 parent[2] = {t->parent_a, t->parent_b};
-  const FolClause *dst = cnf_clause_at(s, id);
   for (u32 side = 0u; side < 2u; side++) {
     const FolClause *src = cnf_clause_at(s, parent[side]);
     if (!fof_fd_unit(src)) {
@@ -1294,14 +1293,15 @@ static int fof_fd_direct(const CnfState *s, u32 id, const u32 *rules, u32 nr,
     for (u32 j = 0u; j <= nr; j++) {
       u32 r = j ? rules[j - 1u] : parent[1u - side];
       const FolClause *eq = cnf_clause_at(s, r);
-      if (r == parent[side] || (!j && (!fof_fd_unit(eq) || eq->lits[0].sign))) {
+      if (r == parent[side] || (j && r == parent[1u - side]) ||
+          (!j && (!fof_fd_unit(eq) || eq->lits[0].sign))) {
         continue;
       }
       if (!(j & 15u) && (cli_wall_now() >= end || embedded_abort_requested())) {
         return 0;
       }
       if (fof_fd_step(eq, src, dst)) {
-        path->direct = (FolTrace){FOL_INF_DEMOD, parent[side], r};
+        *direct = (FolTrace){FOL_INF_DEMOD, parent[side], r};
         return 1;
       }
     }
@@ -1340,7 +1340,7 @@ static const CnfFdRec *fof_short_fd(const CnfState *s, u32 id, const CnfFdRec *f
       rules[nr++] = r;
     }
   }
-  if (s->trace && fof_fd_direct(s, id, rules, nr, path, end)) {
+  if (s->trace && fof_fd_direct(s, id, rules, nr, row[n], &path->direct, end)) {
     return NULL;
   }
   if (n == 1u) {
@@ -1369,17 +1369,48 @@ static const CnfFdRec *fof_short_fd(const CnfState *s, u32 id, const CnfFdRec *f
       }
     }
   }
-  if (cost[0] == n) {
+  // Only fold prefixes of the chosen path, using its rules. Reviving a
+  // skipped rule could pull a longer derivation back into the proof.
+  u32 start = 0u;
+  FolTrace direct;
+  if (s->trace && cost[0] > 1u) {
+    u32 chain[FOF_FD_STEPS], length = 0u;
+    nr = 0u;
+    for (u32 j = 0u; j < n; j = next[j]) {
+      chain[length++] = j;
+      u32 k = 0u;
+      while (k < nr && rules[k] != via[j]) {
+        k++;
+      }
+      if (k == nr) {
+        rules[nr++] = via[j];
+      }
+    }
+    while (length > 1u) {
+      u32 j = chain[--length];
+      if (fof_fd_direct(s, id, rules, nr, row[j], &direct, end)) {
+        start = j;
+        break;
+      }
+    }
+    if (cli_wall_now() >= end || embedded_abort_requested()) {
+      return fd;
+    }
+    if (start) {
+      path->direct = direct;
+    }
+  }
+  if (cost[start] == n) {
     return fd;
   }
   u32 length = 0u;
-  for (u32 i = 0u; i < n; i = next[i]) {
-    if (i) {
+  for (u32 i = start; i < n; i = next[i]) {
+    if (length) {
       path->mid[length - 1u] = fd->mid[i - 1u];
     }
     path->rule[length++] = via[i];
   }
-  path->trace = (CnfFdRec){fd->pre, length, length, path->rule, path->mid};
+  path->trace = (CnfFdRec){start ? fd->mid[start - 1u] : fd->pre, length, length, path->rule, path->mid};
   return &path->trace;
 }
 
@@ -1493,10 +1524,9 @@ static int prepass_emit_c(FILE *out, CnfState *s, u32 id, u8 *done,
   const CnfFdRec *fd = cnf_fdrec_at(s, id);
   FofFdPath path;
   if (end > 0.0 && fd != NULL && fd->pre != NULL) {
+    path.direct = *t;
     fd = fof_short_fd(s, id, fd, &path, end);
-    if (!fd) {
-      t = &path.direct;
-    }
+    t = &path.direct;
   }
   if (!prepass_emit_c(out, s, t->parent_a, done, id2cnf, map_cap, def_done, depth + 1, end)) {
     return 0;
