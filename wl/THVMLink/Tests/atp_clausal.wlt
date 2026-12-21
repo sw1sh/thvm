@@ -326,6 +326,26 @@ VerificationTest[
 ]
 
 VerificationTest[
+    Module[{problem, results, steps},
+        problem = "cnf(eq,axiom,f(X)=X).\ncnf(unused,axiom,g(a)=a).\ncnf(goal,negated_conjecture,f(f(f(a)))!=a).";
+        results = Table[
+            TFindProof["TPTP" -> problem, {"Status", "UsedAxioms", "ProofSteps"},
+                Method -> {"Clausal", "ShortenProof" -> setting}, TimeConstraint -> 5],
+            {setting, {False, True, False}}
+        ];
+        steps = Lookup[results, "ProofSteps"];
+        {
+            AllTrue[results, #["Status"] === "Unsatisfiable" && #["UsedAxioms"] === {"eq"} &],
+            AllTrue[steps, ListQ[#] && Last[#]["Formula"] === HoldForm[False] &],
+            Length[steps[[2]]] < Length[steps[[1]]],
+            First[steps] === Last[steps]
+        }
+    ],
+    {True, True, True, True},
+    TestID -> "ATP/clausal/shorten-per-call"
+]
+
+VerificationTest[
     With[{result = TFindProof[
         "TPTP" -> "tcf (s_type, type, s: $tType).\ntcf(p_type, type, p: s > $o).\ntcf(q_type, type, q: s > $o).\ntcf(c_type, type, c: s).\ntcf (step, axiom, ! [X: s] : ~p(X) | q(X)).\ntcf(seed, axiom, p(c)).\ntcf (goal, negated_conjecture, ~q(c)).",
         {"Status", "UsedAxioms"}, TimeConstraint -> 10

@@ -148,13 +148,14 @@ static int match(const Byte *p, const Byte *s, const Byte **env) {
 }
 
 static int valid(const Term *a, const Term *b, int rule) {
-  Chain *r = &proof[abs(rule)];
-  for (int i = 0; i < a->n && i < b->n; i++) {
+  const Chain *r = &proof[abs(rule)];
+  const Term *p = r->t + (rule > 0 ? 0 : r->n);
+  const Term *q = r->t + (rule > 0 ? r->n : 0);
+  for (int i = 0; i + p->n <= a->n && i + q->n <= b->n; i++) {
     int x = i + span(a->s + i), y = i + span(b->s + i);
     const Byte *env[FRESH] = {0};
     if (a->n - x == b->n - y && !memcmp(a->s + x, b->s + y, a->n - x) &&
-        match(r->t[rule > 0 ? 0 : r->n].s, a->s + i, env) &&
-        match(r->t[rule > 0 ? r->n : 0].s, b->s + i, env)) {
+        match(p->s, a->s + i, env) && match(q->s, b->s + i, env)) {
       return 1;
     }
     if (a->s[i] != b->s[i]) {
@@ -171,6 +172,28 @@ static int lookup(const char *name) {
     }
   }
   return 0;
+}
+
+// Inlining can specialize a real rewrite to an identity. Check the citation
+// before dropping it, including on input from a previous search.
+static void check_chains(void) {
+  for (int i = 2; i < count; i++) {
+    Chain *c = proof + i;
+    int    n = 0;
+    for (int j = 1; j <= c->n; j++) {
+      int r = c->rule[j];
+      require(r && abs(r) < i && valid(c->t + n, c->t + j, r));
+      if (same(c->t + n, c->t + j)) {
+        continue;
+      }
+      if (++n != j) {
+        c->rule[n] = r;
+        c->t[n] = c->t[j];
+      }
+    }
+    require(n > 0);
+    c->n = n;
+  }
 }
 
 static void read_proof(void) {
@@ -201,11 +224,11 @@ static void read_proof(void) {
       int r = lookup(name);
       require(r && !*parse(a, &c->t[++c->n]));
       c->rule[c->n] = *line == '+' ? r : -r;
-      require(valid(c->t + c->n - 1, c->t + c->n, c->rule[c->n]));
     }
   }
   require(c && c->n && same(&end, c->t + c->n) && count + 1 < MAX);
   count++;
+  check_chains();
 }
 
 static void check_goal(const char *name, const char *lhs, const char *rhs) {
@@ -215,14 +238,45 @@ static void check_goal(const char *name, const char *lhs, const char *rhs) {
   require(same(&a, proof[i].t) && same(&b, proof[i].t + proof[i].n));
 }
 
+static int wolfram, commute;
+
+static void select_problem(const char *arg) {
+  wolfram = !strcmp(arg, "--problem=wolfram") ||
+            !strcmp(arg, "--problem=wolfram-commutativity");
+  commute = !strcmp(arg, "--problem=wolfram-commutativity") ||
+            !strcmp(arg, "--problem=alternate-commutativity");
+  require(wolfram || commute || !strcmp(arg, "--problem=alternate"));
+}
+
+static void check_axiom(void) {
+  if (wolfram) {
+    check_goal("A", "(((ab)c)(a((ac)a)))", "c");
+  } else {
+    check_goal("A", "((a((ba)a))(b(ca)))", "b");
+  }
+}
+
+static const struct {
+  const char *name, *lhs, *rhs;
+} sheffer[3] = {
+  {"T1", "((aa)(aa))", "a"},
+  {"T2", "(a(b(bb)))", "(aa)"},
+  {"T3", "(((aa)b)((cc)b))", "((b(ac))(b(ac)))"}
+};
+
 static void check_problem(void) {
-  check_goal("A", "((a((ba)a))(b(ca)))", "b");
-  check_goal("T1", "((aa)(aa))", "a");
-  check_goal("T2", "(a(b(bb)))", "(aa)");
-  check_goal("T3", "(((aa)b)((cc)b))", "((b(ac))(b(ac)))");
+  check_axiom();
+  if (commute) {
+    check_goal("TC", "(ab)", "(ba)");
+    return;
+  }
+  for (int i = 0; i < 3; i++) {
+    check_goal(sheffer[i].name, sheffer[i].lhs, sheffer[i].rhs);
+  }
 }
 
 static void emit(void) {
+  check_chains();
   puts("# Algorithmic search\n\n## Axiom\n\n```text");
   for (int i = 1; i < count; i++) {
     Chain *c = proof + i;
@@ -239,7 +293,6 @@ static void emit(void) {
       show(c->t->s);
       for (int j = 1; j <= c->n; j++) {
         int r = c->rule[j];
-        require(abs(r) < i && valid(c->t + j - 1, c->t + j, r));
         printf("\n%c%-4s ", r > 0 ? '+' : '-', proof[abs(r)].name);
         show(c->t[j].s);
       }
@@ -301,10 +354,9 @@ static void subtree_widths(const Term *t, uint16_t *width) {
 static int edits_at(const Term *t, int upto, int offset, Edit *out, uint64_t hidden, const uint16_t *width) {
   int bound = exact_cap ? term_limit : term_limit - 1;
   int n = 0;
-  for (int r = 1; r < upto; r++) {
-    if (hidden & (UINT64_C(1) << r)) {
-      continue;
-    }
+  uint64_t visible = ~hidden & (upto == MAX ? UINT64_MAX : (UINT64_C(1) << upto) - 1) & ~UINT64_C(1);
+  for (; visible; visible &= visible - 1) {
+    int r = __builtin_ctzll(visible);
     Chain *c = proof + r;
     for (int sign = -1; sign <= 1; sign += 2) {
       Term *p = c->t + (sign > 0 ? 0 : c->n);
@@ -492,6 +544,9 @@ static int move(int id, int start, int len, int expand, uint64_t hidden, int lig
 }
 
 static void shuffle(void) {
+  if (count < 4) {
+    return;
+  }
   for (int k = 0; k < count * 4; k++) {
     int i = 2 + draw() % (count - 3);
     Chain *a = proof + i, *b = a + 1;
@@ -517,9 +572,8 @@ static void shuffle(void) {
 }
 
 // Expose both boundaries of a citation to local moves.
-static int expand_use(Chain *c, int j) {
+static int expand_chain(Chain *c, int j, const Chain *r) {
   int rule = c->rule[j];
-  Chain *r = proof + abs(rule);
   Term *a = c->t + j - 1, *b = a + 1;
   if (c->n + r->n - 1 > INLINE_STEPS) {
     return 0;
@@ -542,7 +596,8 @@ static int expand_use(Chain *c, int j) {
         if (k == r->n) {
           break;
         }
-        Term *u = copy.t + j + k - 1, *p = r->t + (rule > 0 ? k : r->n - k);
+        Term *u = copy.t + j + k - 1;
+        const Term *p = r->t + (rule > 0 ? k : r->n - k);
         memcpy(u->s, a->s, i);
         int n = i;
         for (int l = 0; l < p->n; l++) {
@@ -572,6 +627,10 @@ static int expand_use(Chain *c, int j) {
     }
   }
   return 0;
+}
+
+static int expand_use(Chain *c, int j) {
+  return expand_chain(c, j, proof + abs(c->rule[j]));
 }
 
 static int compact(int inline_all) {
@@ -801,6 +860,28 @@ static int shortcuts(Route *out, const Chain *r, Neighbors *cache, int id) {
     }
   }
   for (int s = 0; s <= r->n; s++) {
+    if (s < minimum && r->n - s < minimum) {
+      continue;
+    }
+    // When only a single rewrite can improve this span, test the
+    // endpoints together instead of generating all intermediate terms.
+    int bound = exact_cap ? term_limit : term_limit - 1;
+    if (minimum == 2 && !peak_limit && !exchange_rank && s <= 2 && r->n - s <= 2 &&
+        (s != 2 || r->t[0].n <= bound) && (r->n - s != 2 || r->t[r->n].n <= bound)) {
+      for (int e = s - 2; e <= s + 2; e += 4) {
+        if (e < 0 || e > r->n) {
+          continue;
+        }
+        Route *path = s < e ? &edge[s][e] : &edge[e][s];
+        if (!path->first) {
+          const Term *a = r->t + s, *b = r->t + e;
+          int rule = valid(a, b, -id) ? -id : valid(a, b, id) ? id : 0;
+          path->first = s < e ? rule : -rule;
+          path->second = 0;
+        }
+      }
+      continue;
+    }
     int n = edits_at(r->t + s, id + 1, 26, left, ~(UINT64_C(1) << id), cache[s].width);
     for (int i = 0; i < n; i++) {
       prepare_query(query + i, left + i);
@@ -814,11 +895,13 @@ static int shortcuts(Route *out, const Chain *r, Neighbors *cache, int id) {
         continue;
       }
       for (int i = 0; i < n; i++) {
-        const Byte *env[NVAR] = {0};
-        if (!conflicts(left + i, &cache[e].target) && unify(left[i].t.s, r->t[e].s, env)) {
-          path->first = s < e ? left[i].rule : -left[i].rule;
-          path->second = 0;
-          break;
+        if (!conflicts(left + i, &cache[e].target)) {
+          const Byte *env[NVAR] = {0};
+          if (unify(left[i].t.s, r->t[e].s, env)) {
+            path->first = s < e ? left[i].rule : -left[i].rule;
+            path->second = 0;
+            break;
+          }
         }
         if (abs(e - s) < (peak_limit || exchange_rank ? 2 : 3)) {
           continue;
@@ -946,6 +1029,7 @@ static int try_candidate(Mining *m, int id) {
 }
 
 #ifdef ATP_SHORTEN_DISCOVER
+static int face(const Term *a, const Term *b, int upto);
 #include "atp_shorten_discover.c"
 #include "atp_shorten_boolean.c"
 #endif
@@ -1015,7 +1099,7 @@ static int overlap_floor(void) {
 
 static int extract_mode;
 
-static int mine(int score, int shrink) {
+static int mine_ordered(int score, int shrink, int equal_first) {
   static Mining m;
   int old = count;
   if (old + 1 >= MAX) {
@@ -1043,7 +1127,19 @@ static int mine(int score, int shrink) {
   if (extract_mode && extract_paths(&m)) {
     goto done;
   }
-  for (int i = 1; i < old; i++) {
+  // Size-preserving equations often expose the other orientation of a
+  // shared subterm. Keep the usual order within each group of first parents.
+  int order[MAX], nparents = 0;
+  for (int first = equal_first; first >= 0; first--) {
+    for (int i = 1; i + 1 < old; i++) {
+      Chain *c = original + i;
+      if (!equal_first || (c->t[0].n == c->t[c->n].n) == first) {
+        order[nparents++] = i;
+      }
+    }
+  }
+  for (int parent = 0; parent < nparents; parent++) {
+    int i = order[parent];
     for (int j = 1; j < old; j++) {
       int id = (i > j ? i : j) + 1;
       if (id >= old) {
@@ -1113,14 +1209,23 @@ done:
   return m.low;
 }
 
+static int mine(int score, int shrink) {
+  return mine_ordered(score, shrink, 0);
+}
+
 // A tie can redirect several callers at once. Price the whole compacted
 // proof before committing to one of the equal-length routes.
-static int exchange_paths(int score) {
+static int exchange_paths(int score, int bounded) {
   exact_cap = extract_mode = 1;
-  for (;;) {
+  if (bounded) {
+    // A one-step substitution can remove a shared premise in the next pass.
+    term_limit = peak_rank() / (MAX * TERMS);
+    exchange_single = 1;
+  }
+  for (int pass = 0; !bounded || pass < 2; pass++) {
     exchange_rank = peak_rank();
     exchange_rows = 0;
-    int next = mine(score, 0);
+    int next = mine_ordered(score, 0, bounded);
     if (next == score) {
       if (!exchange_rows) {
         break;
@@ -1208,8 +1313,15 @@ static const Byte *write_term(FILE *fp, const Byte *t, int base) {
   return t;
 }
 
-static void problem(FILE *fp, int id, int start, int end) {
+static void write_equation(FILE *fp, int i, const Term *a, const Term *b, int goal) {
+  fprintf(fp, "cnf(r%d,%s,", i, goal ? "negated_conjecture" : "axiom");
+  write_term(fp, a->s, goal ? 'a' : 'A');
+  fputs(goal ? " != " : " = ", fp);
+  write_term(fp, b->s, goal ? 'a' : 'A');
+  fputs(").\n", fp);
+}
 
+static void problem(FILE *fp, int id, int start, int end) {
   for (int i = 1; i <= id; i++) {
     int goal = i == id;
     int keep = goal;
@@ -1220,11 +1332,7 @@ static void problem(FILE *fp, int id, int start, int end) {
       continue;
     }
     Chain *c = proof + i;
-    fprintf(fp, "cnf(r%d,%s,", i, goal ? "negated_conjecture" : "axiom");
-    write_term(fp, c->t[goal ? start : 0].s, goal ? 'a' : 'A');
-    fputs(goal ? " != " : " = ", fp);
-    write_term(fp, c->t[goal ? end : c->n].s, goal ? 'a' : 'A');
-    fputs(").\n", fp);
+    write_equation(fp, i, c->t + (goal ? start : 0), c->t + (goal ? end : c->n), goal);
   }
 }
 
@@ -1291,9 +1399,9 @@ static const char *read_term(const char *s, Term *t, char vars[26][16], int *n) 
   if (!s || t->n >= CAP) {
     return NULL;
   }
-  if (*s == 'f' && s[1] == '(') {
+  if ((*s == 'f' && s[1] == '(') || !strncmp(s, "nand(", 5)) {
     t->s[t->n++] = 0;
-    s = read_term(s + 2, t, vars, n);
+    s = read_term(s + (*s == 'f' ? 2 : 5), t, vars, n);
     if (!s || *s != ',') {
       return NULL;
     }
@@ -1650,7 +1758,9 @@ static int combine(const char *path, int low, int targets) {
           import_chain(r);
         }
       }
-      if (count == MAX || !lookup("T1") || !lookup("T2") || !lookup("T3")) { continue; }
+      if (count == MAX || (commute ? !lookup("TC") : !lookup("T1") || !lookup("T2") || !lookup("T3"))) {
+        continue;
+      }
       if (same_merge(merged, rows)) {
         skipped++;
         continue;
@@ -1905,14 +2015,27 @@ static int joint_search(int score) {
 
 // A zero pass limit means to stop at the first plateau.
 static int extract_rounds(int score, int passes) {
+  static Chain previous[MAX];
+  int rows = 0;
   extract_mode = revisit = 1;
   for (int pass = 0; !passes || pass < passes; pass++) {
     int before = score, size = area();
     erase_loops();
-    score = mine(reroute(compact(0), 0), 1);
+    score = reroute(compact(0), 0);
+    // Rerouting alone may have improved the previous round. Avoid
+    // repeating a deterministic search on exactly the same proof.
+    if (rows && same_merge(previous, rows)) {
+      break;
+    }
+    rows = count;
+    memcpy(previous, proof, rows * sizeof(Chain));
+    score = mine(score, 1);
     score = lighten();
     if (score == before && area() >= size) {
       break;
+    }
+    if (!same_merge(previous, rows)) {
+      rows = 0;
     }
   }
   return score;
@@ -1974,7 +2097,7 @@ static int refine_paths(int score, int prefer_peak) {
     seed = 1;
     term_limit = CAP;
     revisit = 0;
-    score = exchange_paths(score);
+    score = exchange_paths(score, 0);
     remember_peak(&small, score);
     int next = peak_rank(), total = area();
     if (score > low || (score == low && (next > rank || (next == rank && total >= size)))) {
@@ -2113,12 +2236,13 @@ static void restart_walk(void) {
   term_limit = CAP;
 }
 
-static void escape_paths(int score) {
+static void escape_paths(int score, int bounded) {
   static Chain chosen[MAX];
   static PeakRecord small;
   int low = score, rank = peak_rank(), size = area(), rows = count;
   memcpy(chosen, proof, sizeof(proof));
-  for (int stage = 0; stage < 8; stage++) {
+  // The bounded pass runs just the first lemma walk and its cleanup.
+  for (int stage = bounded ? 2 : 0; stage < (bounded ? 4 : 8); stage++) {
     restart_walk();
     switch (stage) {
       case 0:
@@ -2141,7 +2265,10 @@ static void escape_paths(int score) {
         score = finish_auto(reduce_peak(score, &small), &small);
         break;
       default:
-        score = finish_auto(prepare(score), NULL);
+        score = prepare(score);
+        if (!bounded) {
+          score = finish_auto(score, NULL);
+        }
         break;
     }
     check_problem();
@@ -2159,25 +2286,34 @@ static void escape_paths(int score) {
 }
 
 int main(int argc, char **argv) {
+  if (argc > 1 && !strncmp(argv[1], "--problem=", 10)) {
+    select_problem(argv[1]);
+    argv++;
+    argc--;
+  }
   int targets = argc == 4 && !strcmp(argv[1], "--combine") && !strcmp(argv[3], "--targets");
   if (targets) { argc--; }
   int escape = argc > 1 && !strcmp(argv[1], "--escape");
   int lower = argc > 1 && !strcmp(argv[1], "--auto-peak");
   int exchange = argc > 1 && !strcmp(argv[1], "--exchange");
+  int bounded = (exchange || escape) && argc == 3 && !strcmp(argv[2], "--bounded");
   int prefer_peak = argc > 1 && !strcmp(argv[1], "--refine-peak");
   int refine = prefer_peak || (argc > 1 && !strcmp(argv[1], "--refine"));
   int automatic = lower || exchange || refine || escape || (argc > 1 && !strcmp(argv[1], "--auto"));
   int discovery = argc > 1 && (!strcmp(argv[1], "--discover") || !strcmp(argv[1], "--discover-seed"));
+  require(!commute || (!discovery && !targets));
   int extend = argc == 3 && !strcmp(argv[1], "--discover") && !strcmp(argv[2], "--escape");
   int boolean = argc > 1 && !strcmp(argv[1], "--boolean");
   int windows = argc > 1 && !strcmp(argv[1], "--windows");
+  int derive = argc > 1 && !strcmp(argv[1], "--sheffer");
+  require(!derive || (commute && argc == 2));
 #ifdef ATP_SHORTEN_DISCOVER
-  automatic |= discovery || boolean || windows;
+  automatic |= discovery || boolean || windows || derive;
   lower |= boolean;
 #else
-  require(!discovery && !boolean && !windows);
+  require(!discovery && !boolean && !windows && !derive);
 #endif
-  require(!automatic || argc == 2 || extend || (boolean && argc == 3));
+  require(!automatic || argc == 2 || extend || bounded || (boolean && argc == 3));
   if (argc >= 4 && !strcmp(argv[argc - 1], "--reroute")) {
     revisit = 1;
     argc--;
@@ -2204,21 +2340,27 @@ int main(int argc, char **argv) {
   require(!limit || score <= limit);
   if (exchange || refine || escape) {
     if (escape) {
-      escape_paths(score);
+      escape_paths(score, bounded);
     } else if (refine) {
       refine_paths(score, prefer_peak);
     } else {
-      exchange_paths(score);
+      exchange_paths(score, bounded);
     }
     check_problem();
     emit();
     return 0;
   }
 #ifdef ATP_SHORTEN_DISCOVER
+  if (derive) {
+    derive_sheffer();
+    check_problem();
+    emit();
+    return 0;
+  }
   if (windows) {
     score = shorten_windows();
     exchange_single = 1;
-    exchange_paths(score);
+    exchange_paths(score, 0);
     orient_inputs(0);
     check_problem();
     emit();
@@ -2324,10 +2466,12 @@ int main(int argc, char **argv) {
   if (discovery) {
     low = prefer_discovery(low);
     if (extend) {
-      escape_paths(low);
+      escape_paths(low, 0);
     }
   }
 #endif
+  check_problem();
+  emit();
   int peak = 0, rewrites = 0;
   for (int i = 1; i < count; i++) {
     if (i > 1) {
@@ -2340,8 +2484,6 @@ int main(int argc, char **argv) {
       }
     }
   }
-  fprintf(stderr, "rewrites %d area %d peak %d lemmas %d\n", rewrites, area(), peak, count - 5);
-  check_problem();
-  emit();
+  fprintf(stderr, "rewrites %d area %d peak %d lemmas %d\n", rewrites, area(), peak, count - (commute ? 3 : 5));
   return 0;
 }

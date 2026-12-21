@@ -584,6 +584,39 @@ static int write_problem(char *tmp, const char *text) {
   return 1;
 }
 
+static void test_original_unit(void) {
+  const char *name = "original unit equality";
+  char tmp[] = "/tmp/test_atp_original_unit_XXXXXX";
+  if (!write_problem(tmp, "cnf(identity,axiom,f(X,X) = X).\n"
+                          "cnf(goal,negated_conjecture,f(a,a) != a).\n")) {
+    check(0, name, "mkstemp failed");
+    return;
+  }
+  static const char *const flags[] = {"--schedule", "--cores=1"};
+  const char *key = "THVM_ATP_PROOF_SHORTEN";
+  char *saved = getenv(key) ? strdup(getenv(key)) : NULL;
+  unsetenv(key);
+  run_proof(tmp, 10, flags, 2, NULL);
+  check(strstr(g_out, "inference(cnf_transformation,") != NULL,
+        name, "default output retains the conversion chain");
+  setenv(key, "1", 1);
+  run_proof(tmp, 10, flags, 2, NULL);
+  if (saved != NULL) {
+    setenv(key, saved, 1);
+    free(saved);
+  } else {
+    unsetenv(key);
+  }
+  check(strstr(g_out, "SZS status Unsatisfiable") != NULL &&
+            strstr(g_out, ", identity)).") != NULL && strstr(g_out, ", goal)).") != NULL &&
+            strstr(g_out, "negated_conjecture,") != NULL &&
+            strstr(g_out, "inference(cnf_transformation,") == NULL &&
+            strstr(g_out, "inference(nnf_transformation,") == NULL,
+        name, "cite an unchanged equation and disequation directly by name");
+  check_proof_verified(name);
+  unlink(tmp);
+}
+
 static void test_equality_proxy(void) {
   const char *name = "equality proxy RST";
   char tmp[] = "/tmp/test_atp_ep_XXXXXX";
@@ -1183,6 +1216,14 @@ static void test_completion_writer(void) {
   char *first = NULL, *rejected = NULL, *again = NULL;
   check(write_completion(state, &pr, options, &first) && strstr(first, "$false") != NULL,
         name, "write a refutation to the caller's stream");
+  options.shorten = 1;
+  char *shorter = NULL;
+  check(write_completion(state, &pr, options, &shorter) &&
+            strstr(shorter, "inference(orient,") == NULL &&
+            strstr(shorter, "inference(rw,") != NULL &&
+            strstr(shorter, "contradiction_0, plain, $false") != NULL,
+        name, "shorten the packed trace and retain the closing rewrites");
+  free(shorter);
   options.require_sources = 1;
   check(!write_completion(state, &pr, options, &rejected) && g_cli_n_unjust > 0u,
         name, "reject an encoded proof with missing provenance");
@@ -1193,11 +1234,356 @@ static void test_completion_writer(void) {
   check(!write_completion(state, &pr, options, &rejected), name, "honor cancellation");
   free(rejected);
   options.abort_requested = NULL;
+  options.shorten = 0;
   check(write_completion(state, &pr, options, &again) && first != NULL && strcmp(first, again) == 0,
         name, "repeat the proof after refusal and cancellation");
   free(again);
   free(first);
   thvm_atp_free(state);
+}
+
+static void test_completion_citations(void) {
+  const char *name = "short completion citations";
+  const char *text = "SIGNATURE     a: -> ANY\n"
+                     "              f: ANY -> ANY\n"
+                     "ORDERING      KBO\n"
+                     "              f > a\n"
+                     "VARIABLES     X: ANY\n"
+                     "EQUATIONS     f(X) = X\n"
+                     "CONCLUSION    f(a) = a\n";
+  PrProblem pr;
+  pr_load_header("input", text, &pr);
+  pr_load_terms(&pr, text);
+  KboConfig ordering = {pr.weights, pr.precedence, pr.n_syms + PR_LABEL_BASE, 1u};
+  AtpState *state = thvm_atp_init(&ordering, 100u);
+  check(state != NULL, name, "create completion state");
+  if (state == NULL) {
+    return;
+  }
+  u32 ax = atp_trace_push(state, TRACE_AXIOM, ATP_TRACE_NONE, ATP_TRACE_NONE,
+                          pr.eq_l[0], pr.eq_r[0]);
+  u32 rev = atp_trace_push(state, TRACE_ORIENT, ax, ATP_TRACE_NONE, pr.eq_r[0], pr.eq_l[0]);
+  u32 same = atp_trace_push(state, TRACE_SIMPLIFY, rev, ATP_TRACE_NONE, pr.eq_l[0], pr.eq_r[0]);
+  u32 inst = atp_trace_push(state, TRACE_FVI, same, ATP_TRACE_NONE, pr.goal_l, pr.goal_r);
+  Term fa = pr.goal_l, a = pr.goal_r, ffa = term_new_ctr(term_ext(fa), &fa, 1u);
+  u32 both = atp_trace_push(state, TRACE_FVI, ax, ATP_TRACE_NONE, ffa, fa);
+  u32 nested = atp_trace_push(state, TRACE_AXIOM, ATP_TRACE_NONE, ATP_TRACE_NONE, ffa, a);
+  char *proof = NULL;
+  size_t len = 0;
+  FILE *out = open_memstream(&proof, &len);
+  u8 *printed = calloc(state->n_trace, 1u);
+  check(out != NULL && printed != NULL && inst != ATP_TRACE_NONE, name, "prepare a trace");
+  if (out != NULL && printed != NULL && inst != ATP_TRACE_NONE) {
+    g_completion_proof = (CompletionProofOptions){.path = "input", .shorten = 1};
+    cli_tp_cache_reset(state);
+    AtpRederiveStep parallel[] = {{fa, fa, ax}, {fa, a, ax}};
+    AtpRederiveStep serial[] = {{fa, a, ax}, {a, a, ax}};
+    double end = cli_wall_now() + 2.0;
+    check(cli_short_steps(state, both, parallel, 2u, 0.0) == 2u && parallel[0].r == fa,
+          name, "keep a completion chain after expiry");
+    check(cli_short_steps(state, both, parallel, 2u, end) == 1u &&
+              parallel[0].l == fa && parallel[0].r == a && parallel[0].eq == ax,
+          name, "combine disjoint demodulations on opposite sides in completion");
+    check(cli_short_steps(state, nested, serial, 2u, end) == 2u &&
+              serial[0].l == fa && serial[1].l == a,
+          name, "keep nested demodulations in separate completion links");
+    check(cli_emit_trace(out, state, &pr, inst, printed) == inst &&
+              cli_emit_trace(out, state, &pr, same, printed) == ax,
+          name, "only pure renamings and reversals share their parent's identity");
+    completion_proof_reset(state);
+  }
+  if (out != NULL) {
+    fclose(out);
+  }
+  char cite[80];
+  snprintf(cite, sizeof cite, "inference(step, [status(thm)], [t%u])", ax);
+  check(proof != NULL && strstr(proof, cite) != NULL && strstr(proof, "inference(orient,") == NULL &&
+            strstr(proof, "inference(rw,") == NULL,
+        name, "keep a proper substitution with a direct citation to its source");
+  free(printed);
+  free(proof);
+  thvm_atp_free(state);
+}
+
+static void test_forward_shortcuts(void) {
+  const char *name = "short forward demodulation";
+  PcParse scope;
+  const char *text[] = {
+    "X = g(X)", "f(X,Y) = q(X,Y)", "f(g(a),g(b)) = c", "f(a,g(b)) = c",
+    "f(a,b) = c", "q(a,b) = c", "f(g(X),X) = b", "f(a,c) = b", "f(a,a) = b",
+    "q(g(a),g(b)) = c", "f(g(g(a)),b) = c",
+    "k(g(a),g(b)) = c", "k(X,Y) = f(X,Y)",
+    "k(a,b) = c", "k(X,Y) = f(g(X),g(Y))"
+  };
+  enum { N = sizeof text / sizeof *text };
+  FolLit lit[N];
+  FolClause row[N], *clauses[N];
+  for (int i = 0; i < N; i++) {
+    lit[i] = (FolLit){pc_parse_read(text[i], &scope), 0};
+    row[i] = (FolClause){lit + i, 1u};
+    clauses[i] = row + i;
+  }
+  u32 guard[N] = {0}, assume[N] = {0}, rule[] = {0u, 0u, 1u};
+  FolClause *mid[] = {clauses[3], clauses[4]};
+  CnfFdRec fd = {.pre = clauses[2], .n = 3u, .cap = 3u, .rule = rule, .mid = mid};
+  CnfState *s = calloc(1u, sizeof *s);
+  check(s != NULL, name, "prepare a clausal trace");
+  if (!s) {
+    return;
+  }
+  s->n = N;
+  s->clauses = clauses;
+  s->cguard = guard;
+  s->cassume = assume;
+  FofFdPath path;
+  double end = cli_wall_now() + 2.0;
+  u64 mark = HEAP_NEXT;
+  const CnfFdRec *cut = fof_short_fd(s, 5u, &fd, &path, end);
+  check(cut != &fd && cut->pre == fd.pre && cut->n == 2u &&
+            cut->rule[0] == 0u && cut->rule[1] == 1u && cut->mid[0] == clauses[4],
+        name, "use one reversed rule at two sites before the final rewrite");
+  check(fd.n == 3u && fd.mid[0] == clauses[3] && fd.rule[1] == 0u && HEAP_NEXT == mark,
+        name, "leave the original trace and term heap unchanged");
+  check(fof_short_fd(s, 5u, &fd, &path, 0.0) == &fd, name, "keep every step after expiry");
+  guard[0] = 1u;
+  check(fof_short_fd(s, 5u, &fd, &path, end) == &fd, name, "ignore a guarded rule");
+  guard[0] = 0u;
+  assume[5] = 1u;
+  check(fof_short_fd(s, 5u, &fd, &path, end) == &fd, name, "skip a conditional proof");
+  assume[5] = 0u;
+  lit[0].sign = 1u;
+  check(fof_short_fd(s, 5u, &fd, &path, end) == &fd, name, "never rewrite by a disequality");
+  lit[0].sign = 0u;
+  check(!fof_fd_step(clauses[0], clauses[6], clauses[7]) &&
+            fof_fd_step(clauses[0], clauses[6], clauses[8]),
+        name, "share the substitution of X with the unchanged argument");
+  lit[8].sign = 1u;
+  check(!fof_fd_step(clauses[0], clauses[6], clauses[8]), name, "preserve the sign");
+  check(!fof_fd_step(clauses[0], clauses[10], clauses[4]),
+        name, "nested occurrences require successive applications");
+  CnfFdRec *records[N] = {[5] = &fd};
+  FolTrace trace[N] = {[5] = {FOL_INF_DEMOD, 11u, 12u}};
+  s->trace = trace;
+  s->fdrec = records;
+  s->fdrec_cap = N;
+  for (int pass = 0; pass <= 1; pass++) {
+    char *proof = NULL;
+    size_t size = 0u;
+    FILE *out = open_memstream(&proof, &size);
+    u8 done[N] = {[0] = 1u, [1] = 1u, [11] = 1u, [12] = 1u};
+    int ok = out && prepass_emit_c(out, s, 5u, done, NULL, 0, NULL, 0u, pass ? end : 0.0);
+    if (out) {
+      fclose(out);
+    }
+    check(ok && proof && strstr(proof, "cnf(p5_f0,") && strstr(proof, "cnf(p5,") &&
+              strstr(proof, "[p5_f0, p0]") &&
+              ((strstr(proof, "p5_f2") == NULL) == pass) &&
+              strstr(proof, pass ? "[p5_f1, p1]" : "[p5_f2, p1]"),
+          name, "renumber the surviving links and retain the original result name");
+    free(proof);
+  }
+  trace[5] = (FolTrace){FOL_INF_PARAMOD, 1u, 9u};
+  for (int pass = 0; pass <= 3; pass++) {
+    char *proof = NULL;
+    size_t size = 0u;
+    FILE *out = open_memstream(&proof, &size);
+    u8 done[N] = {[0] = 1u, [9] = 1u};
+    guard[9] = pass == 2;
+    assume[1] = pass == 3;
+    int ok = out && prepass_emit_c(out, s, 5u, done, NULL, 0, NULL, 0u, pass ? end : 0.0);
+    if (out) {
+      fclose(out);
+    }
+    if (pass == 1) {
+      check(ok && proof && !done[1] && !strstr(proof, "p5_f") &&
+                strstr(proof, "inference(demodulation, [status(thm)], [p9, p0])"),
+            name, "combine a superposition and its simplifications before visiting unused parents");
+    } else {
+      check(ok && proof && done[1] && strstr(proof, "cnf(p5_f0,") &&
+                strstr(proof, "inference(superposition, [status(thm)], [p1, p9])"),
+            name, "preserve a guarded, conditional or untimed initial inference");
+    }
+    free(proof);
+  }
+  check(trace[5].rule == FOL_INF_PARAMOD && trace[5].parent_a == 1u && fd.n == 3u,
+        name, "leave the original parent and rule unchanged");
+  assume[1] = 0u;
+  u32 tail_rule[] = {0u, 1u};
+  FolClause *tail_mid[] = {clauses[4]};
+  CnfFdRec tail = {.pre = clauses[3], .n = 2u, .cap = 2u, .rule = tail_rule, .mid = tail_mid};
+  trace[5] = (FolTrace){FOL_INF_PARAMOD, 2u, 0u};
+  records[5] = &tail;
+  cut = fof_short_fd(s, 5u, &tail, &path, end);
+  check(cut && cut != &tail && cut->pre == clauses[4] && cut->n == 1u && cut->rule[0] == 1u &&
+            path.direct.rule == FOL_INF_DEMOD && path.direct.parent_a == 2u && path.direct.parent_b == 0u,
+        name, "fold the generating inference into a prefix when the final rule differs");
+  char *proof = NULL;
+  size_t size = 0u;
+  FILE *out = open_memstream(&proof, &size);
+  u8 done[N] = {[0] = 1u, [1] = 1u, [2] = 1u};
+  int ok = out && prepass_emit_c(out, s, 5u, done, NULL, 0, NULL, 0u, end);
+  if (out) {
+    fclose(out);
+  }
+  check(ok && proof && !strstr(proof, "p5_f1") &&
+            strstr(proof, "inference(demodulation, [status(thm)], [p2, p0])") &&
+            strstr(proof, "inference(demodulation, [status(thm)], [p5_f0, p1])") &&
+            trace[5].rule == FOL_INF_PARAMOD && tail.pre == clauses[3] && tail.n == 2u,
+        name, "emit a direct prefix and the remaining suffix without altering the trace");
+  free(proof);
+  u32 loop_rule[] = {12u, 12u, 0u, 0u, 1u};
+  FolClause *loop_mid[] = {clauses[11], clauses[2], clauses[3], clauses[4]};
+  CnfFdRec loop = {.pre = clauses[2], .n = 5u, .cap = 5u, .rule = loop_rule, .mid = loop_mid};
+  trace[5] = (FolTrace){FOL_INF_PARAMOD, 13u, 14u};
+  records[5] = &loop;
+  cut = fof_short_fd(s, 5u, &loop, &path, end);
+  check(fof_fd_step(clauses[12], clauses[13], clauses[4]) &&
+            cut && cut->pre == clauses[2] && cut->n == 2u &&
+            cut->rule[0] == 0u && cut->rule[1] == 1u && cut->mid[0] == clauses[4],
+        name, "a direct prefix must not revive the discarded rule of a loop");
+  free(s);
+}
+
+static void test_order_shortcuts(void) {
+  const char *name = "order proof shortcuts";
+  LoState *s = calloc(1u, sizeof *s);
+  LoTrace *t = calloc(1u, sizeof *t);
+  check(s != NULL && t != NULL, name, "prepare a lattice certificate");
+  if (s == NULL || t == NULL) {
+    free(s);
+    free(t);
+    return;
+  }
+  s->trace = t;
+  s->end = cli_wall_now() + 2.0;
+  u16 a = lo_term(s, 2u, 0u, 0u), b = lo_term(s, 3u, 0u, 0u);
+  u16 c = lo_term(s, 4u, 0u, 0u), d = lo_term(s, 5u, 0u, 0u);
+  u16 e = lo_term(s, 6u, 0u, 0u);
+  u16 fa = lo_term(s, LO_UNARY + 7u, a, 0u), fb = lo_term(s, LO_UNARY + 7u, b, 0u);
+  u16 fe = lo_term(s, LO_UNARY + 7u, e, 0u), fc = lo_term(s, LO_UNARY + 7u, c, 0u);
+  int ac = lo_rw(s, -1, -2, a, c);
+  int ca = lo_rw(s, -2, -1, c, a);
+  check(ca != ac, name, "do not replace a short certificate by an unused reversed proof");
+  int first = lo_rw(s, -3, ac, fa, d);
+  int detour = lo_rw(s, first, -4, fb, d);
+  int next = lo_rw(s, detour, -5, fe, d);
+  int last = lo_rw(s, next, -6, fc, d);
+  int goal = lo_step(s, d, d, -7, last, 1);
+  lo_mark(t, goal);
+  lo_shorten(s, goal, cli_wall_now() - 1.0);
+  check(t->row[last].p == next && t->live[detour], name, "keep the trace when out of time");
+  lo_shorten(s, goal, s->end);
+  check(t->row[last].p == first && t->row[last].q == ac &&
+            !t->live[detour] && !t->live[next] && t->live[ac] && t->live[first] && t->live[last],
+        name, "use a single rewrite under f and remove both unused links");
+  check(t->row[goal].negative && t->row[goal].p == -7 && t->row[goal].q == last,
+        name, "leave the original negative premise and closing step intact");
+  int reflex = lo_step(s, fa, fa, -8, 0, 0);
+  int lifted = lo_rw(s, reflex, ac, fa, fc);
+  int close = lo_step(s, fc, fc, -9, lifted, 1);
+  lo_mark(t, close);
+  lo_shorten(s, close, s->end);
+  check(t->row[close].q == ac && !t->live[lifted] && !t->live[reflex],
+        name, "apply a rule inside the goal instead of lifting it through a reflexive context");
+  free(t);
+  free(s);
+}
+
+static void test_order_instance(void) {
+  const char *name = "order proof host instantiation";
+  LoState *s = calloc(1u, sizeof *s);
+  LoTrace *t = calloc(1u, sizeof *t);
+  check(s && t, name, "prepare a lattice certificate");
+  if (!s || !t) {
+    free(s);
+    free(t);
+    return;
+  }
+  PcParse scope;
+  FolLit lit[] = {{pc_parse_read("f(g(X),X) = X", &scope), 0},
+                  {pc_parse_read("g(X) = X", &scope), 0}};
+  FolClause c[] = {{lit, 1u}, {lit + 1, 1u}};
+  FolClause *input[] = {c, c + 1};
+  s->trace = t;
+  s->end = cli_wall_now() + 2.0;
+  s->op[0] = term_ext(term_ctr_at(lit[0].atom, 0u));
+  u32 g = term_ext(term_ctr_at(lit[1].atom, 0u));
+  u16 a = lo_term(s, 2u + term_ext(pc_parse_read("a", &scope)), 0u, 0u);
+  u16 b = lo_term(s, 2u + term_ext(pc_parse_read("b", &scope)), 0u, 0u);
+  u16 ga = lo_term(s, LO_UNARY + g, a, 0u);
+  int host = lo_step(s, lo_term(s, 0u, ga, a), a, -1, 0, 0);
+  int step = lo_rw(s, host, -2, lo_term(s, 0u, a, a), a);
+  int goal = lo_step(s, a, a, -3, step, 1);
+  lo_mark(t, goal);
+  u64 mark = HEAP_NEXT;
+  lo_fold_hosts(s, goal, input, 2, 0.0);
+  check(t->row[step].p == host && t->live[host], name, "skip after expiry");
+  lit[1].sign = 1u;
+  lo_fold_hosts(s, goal, input, 2, s->end);
+  check(t->row[step].p == host, name, "reject a negative rule");
+  lit[1].sign = 0u;
+  t->row[step].b = lo_save(s, b);
+  lo_fold_hosts(s, goal, input, 2, s->end);
+  check(t->row[step].p == host, name, "share the binding on both sides");
+  t->row[step].b = lo_save(s, a);
+  lo_fold_hosts(s, goal, input, 2, s->end);
+  check(t->row[step].p == -1 && t->row[step].q == -2 && !t->live[host] &&
+            t->live[step] && t->live[goal] && HEAP_NEXT == mark,
+        name, "rewrite the general host directly and restore the term heap");
+  FolLit extra[] = {{pc_parse_read("f(g(a),a) = b", &scope), 0},
+                    {pc_parse_read("f(X,Y) = Y", &scope), 0}};
+  FolClause pair[] = {{extra, 1u}, {extra + 1, 1u}};
+  FolClause *premises[] = {pair, c + 1, pair + 1};
+  int first = lo_rw(s, -1, -2, lo_term(s, 0u, a, a), b);
+  int last = lo_rw(s, first, -3, a, b);
+  int end = lo_step(s, a, a, -4, last, 1);
+  lo_mark(t, end);
+  mark = HEAP_NEXT;
+  lo_fold_hosts(s, end, premises, 3, 0.0);
+  check(t->live[first] && t->row[last].p == first, name, "keep a rewrite when out of time");
+  lo_fold_hosts(s, end, premises, 3, s->end);
+  check(t->row[last].p == -1 && t->row[last].q == -3 && !t->live[first] &&
+            t->live[last] && t->live[end] && HEAP_NEXT == mark,
+        name, "skip a rewrite inside an argument the next rule discards");
+  FolLit specific = {pc_parse_read("f(g(X),Y) = X", &scope), 0};
+  FolClause source = {&specific, 1u};
+  FolClause *swapped[] = {pair + 1, &source};
+  u16 gb = lo_term(s, LO_UNARY + g, b, 0u);
+  int instance = lo_step(s, lo_term(s, 0u, gb, a), a, -1, 0, 0);
+  int target = lo_rw(s, instance, -2, b, a);
+  int close = lo_step(s, b, b, -3, target, 1);
+  lo_mark(t, close);
+  mark = HEAP_NEXT;
+  lo_fold_hosts(s, close, swapped, 2, s->end);
+  check(t->row[target].p == -2 && t->row[target].q == -1 &&
+            !t->live[instance] && t->live[target] && t->live[close] && HEAP_NEXT == mark,
+        name, "rewrite the other parent when a specific pattern cannot match the general host");
+  FolLit ground = {pc_parse_read("g(a) = b", &scope), 0};
+  FolClause site = {&ground, 1u};
+  FolClause *overlap[] = {c, &site};
+  int under = lo_rw(s, host, -2, lo_term(s, 0u, b, a), a);
+  int done = lo_step(s, a, a, -3, under, 1);
+  lo_mark(t, done);
+  mark = HEAP_NEXT;
+  lo_fold_hosts(s, done, overlap, 2, s->end);
+  check(t->row[under].p == -1 && t->row[under].q == -2 && !t->live[host] &&
+            t->live[under] && t->live[done] && HEAP_NEXT == mark,
+        name, "use the known instance to overlap a ground rule at a nonvariable site");
+  t->row[under].p = host;
+  t->row[under].b = lo_save(s, b);
+  lo_mark(t, done);
+  lo_fold_hosts(s, done, overlap, 2, s->end);
+  check(t->row[under].p == host && t->live[host],
+        name, "an overlap cannot change the other side of the instance");
+  t->row[under].b = lo_save(s, a);
+  overlap[0] = pair + 1;
+  lo_mark(t, done);
+  lo_fold_hosts(s, done, overlap, 2, s->end);
+  check(t->row[under].p == host && t->live[host],
+        name, "retain a specialization when the rewrite is below a source variable");
+  free(t);
+  free(s);
+  pc_sym_reset();
 }
 
 static void test_completion_fold_choice(void) {
@@ -1409,6 +1795,7 @@ int main(void) {
   test_unused_definition();
   test_sine_included_no_include();
   test_erd_input();
+  test_original_unit();
   test_sine_goal_guessing();
   test_equality_proxy();
   test_updr_saturation();
@@ -1427,6 +1814,10 @@ int main(void) {
   test_structural_skolemization();
   test_structural_cnf();
   test_completion_writer();
+  test_completion_citations();
+  test_forward_shortcuts();
+  test_order_shortcuts();
+  test_order_instance();
   test_completion_fold_choice();
   test_wide_predicates();
   printf("test_atp_proof_leaves: %d checks, %d failed\n", g_checks, g_fails);

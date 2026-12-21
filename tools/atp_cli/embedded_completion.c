@@ -645,6 +645,7 @@ static const char *tptp_ueq_run_lane_inner(int pure_ueq, FolClause **clauses,
   u64 proof_budget = (u64)fmin(remaining * 1e6, (double)(UINT64_MAX / 2u));
   CompletionProofOptions proof_options = {
     .path = g_cli_probpath, .deadline_us = now + proof_budget,
+    .shorten = pure_ueq && cli_shorten_proof(),
     .fof = 1, .resolve_deep = 1, .require_sources = 1, .abort_requested = tptp_completion_poll,
   };
   prov_reset_emitted();

@@ -35,6 +35,22 @@
 
 static int g_prov_on = 0;              // capture enabled (--proof)
 
+#ifdef THVM_TPTP_EMBEDDED
+// Set only while the LibraryLink entry owns g_tptp_busy.
+enum { TPTP_SHORTEN_INHERIT, TPTP_SHORTEN_ON, TPTP_SHORTEN_OFF };
+static u8 g_tptp_shorten;
+#endif
+
+static int cli_shorten_proof(void) {
+#ifdef THVM_TPTP_EMBEDDED
+  if (g_tptp_shorten != TPTP_SHORTEN_INHERIT) {
+    return g_tptp_shorten == TPTP_SHORTEN_ON;
+  }
+#endif
+  const char *value = getenv("THVM_ATP_PROOF_SHORTEN");
+  return value != NULL && !strcmp(value, "1");
+}
+
 // The axioms the typed-input translation adds (tff_erase.c), by record
 // name, with the source a proof cites for each (a tag function's
 // introduced(definition, ...), a theory axiom's introduced(theory_axiom,
@@ -138,6 +154,7 @@ typedef struct {
 
 typedef struct {
   int   rec;                  // ProvRec index
+  u8    original_unit;
   char *text;                 // TPTP literal-disjunction text
   char *pre;                  // the text before equality resolution with deletion, or NULL
   int   emitted;

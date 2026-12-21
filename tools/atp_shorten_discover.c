@@ -190,8 +190,43 @@ static int middle_law(Mining *m, Chain *c, int id) {
 enum { MAXLAW = 5000 };
 static Chain laws[MAXLAW];
 static int bound[MAXLAW], nlaws;
-static int used[2 * CAP][MAXLAW], nt[2 * CAP];
+enum { SHAPES = 8192 };
+static int shapes[SHAPES], next_shape[MAXLAW];
 static int hist[TERMS];
+
+// Equal total sizes leave no room for a context or for a compound
+// substitution. Bucket by the two tree shapes, ignoring orientation.
+static unsigned law_shape(const Term *t) {
+  unsigned shape = 1u;
+  for (int i = 0; i < t->n; i++) {
+    shape = 2u * shape + !!t->s[i];
+  }
+  return shape;
+}
+
+static unsigned law_bucket(const Chain *c) {
+  unsigned x = law_shape(c->t), y = law_shape(c->t + c->n);
+  return (x + y + 31u * x * y) % SHAPES;
+}
+
+static int same_shape_law(const Term *a, const Term *b, const Term *x, const Term *y) {
+  if (a->n != x->n || b->n != y->n) {
+    return 0;
+  }
+  const Byte *env[FRESH] = {0};
+  return match(a->s, x->s, env) && match(b->s, y->s, env);
+}
+
+static int covered_law(const Chain *c, unsigned bucket) {
+  for (int entry = shapes[bucket]; entry; entry = next_shape[entry - 1]) {
+    const Chain *law = laws + entry - 1;
+    const Term *a = law->t, *b = law->t + law->n;
+    if (same_shape_law(a, b, c->t, c->t + c->n) || same_shape_law(b, a, c->t, c->t + c->n)) {
+      return 1;
+    }
+  }
+  return 0;
+}
 static int lightrow(Chain *v) {
   return v->t[0].n + v->t[v->n].n <= 10;
 }
@@ -263,7 +298,7 @@ static int reductions(Chain *c, int old, int *red, int nred) {
   }
   return 1;
 }
-static int collect_side(Term *t, int offset, Edit *v, int old, uint64_t usedrows, int small);
+static int collect_side(Term *t, int offset, Edit *v, int old, uint64_t usedrows, int small, int capacity);
 static void meet_small(int front, int old, uint64_t usedrows) {
   enum { SPACE = (MAXLAW + MAX) * 2 * 12 };
   static Edit x[SPACE], y[SPACE];
@@ -277,8 +312,8 @@ static void meet_small(int front, int old, uint64_t usedrows) {
       usedrows |= UINT64_C(1) << h;
       continue;
     }
-    int nl = collect_side(c->t, 26, x, old, usedrows, 1),
-        nr = collect_side(c->t + c->n, 52, y, old, usedrows, 1);
+    int nl = collect_side(c->t, 26, x, old, usedrows, 1, SPACE),
+        nr = collect_side(c->t + c->n, 52, y, old, usedrows, 1, SPACE);
     memset(ix, 0, ((nr + 63) / 64) * sizeof(IndexBlock));
     for (int i = 0; i < nr; i++) {
       index_edit(ix + i / 64, i % 64, y + i);
@@ -339,9 +374,12 @@ static void meet_small(int front, int old, uint64_t usedrows) {
     }
   }
 }
-static int collect_side(Term *t, int offset, Edit *v, int old, uint64_t usedrows, int small) {
+static int collect_side(Term *t, int offset, Edit *v, int old, uint64_t usedrows, int small, int capacity) {
+  require(2 * t->n * old <= capacity);
   int n = edits(t, old, offset, v, ~usedrows);
-  for (int j = 0; j < nlaws; j++) {
+  // A new equation can add two edits per position. Charge its actual
+  // matches before reserving space for the next equation.
+  for (int j = 0; j < nlaws && n + 2 * t->n <= capacity; j++) {
     if (!small && !lightrow(laws + j) && laws[j].n > 4) {
       continue;
     }
@@ -378,7 +416,7 @@ static uint64_t bits(const Term *t, int shift) {
 static Chain goalpart[256];
 static int ng;
 // Boolean equality only proposes subgoals. Each still needs a rewrite path.
-static void parts(Chain *r) {
+static void parts(Chain *r, int direct) {
   Term *a = r->t, *b = r->t + r->n;
   for (int p = 1; p < a->n; p++) {
     Term x = {.n = span(a->s + p)};
@@ -391,7 +429,7 @@ static void parts(Chain *r) {
         continue;
       }
       int end = q + span(x.s + q);
-      for (int e = 0; e <= a->n; e++) {
+      for (int e = 0; e <= (direct ? 0 : a->n); e++) {
         Term b1 = *b;
         int len = b->n;
         if (e) {
@@ -421,7 +459,7 @@ static void parts(Chain *r) {
         }
         if (!found && ng < 256) {
           Chain *c = goalpart + ng++;
-          c->n = 2;
+          *c = (Chain){.n = 2};
           c->t[0] = x;
           c->t[2] = y;
         }
@@ -445,15 +483,46 @@ static int sym(const Byte *s, const Byte **env, Term *u) {
 static int price(int r, int old) {
   return !r ? 0 : abs(r) < old ? 1 : laws[abs(r) - old].n;
 }
+enum { JOIN_PART, JOIN_FINAL, JOIN_SIBLING };
 static int finish, mode;
+
+// For a missing child, try short expansions followed by a reduction.
+// If the first step leaves a child unchanged, prefer a whole sibling match.
+static int sibling_edits(const Term *t, Edit *v, int n, int old) {
+  int keep = 0;
+  for (int i = 0; i < n; i++) {
+    int id = abs(v[i].rule);
+    const Chain *c = id < old ? proof + id : laws + id - old;
+    const Term *p = c->t + (v[i].rule > 0 ? 0 : c->n);
+    const Term *q = c->t + (v[i].rule > 0 ? c->n : 0);
+    const Term *u = &v[i].t;
+    if (p->n < 3 || p->n > 7 || q->n < p->n || q->n > 11 ||
+        price(id, old) > 3 || u->n > 43) {
+      continue;
+    }
+    if (!t->s[0] && !u->s[0]) {
+      int x = 1 + span(t->s + 1), y = 1 + span(u->s + 1);
+      if (x == y && !memcmp(t->s + 1, u->s + 1, x - 1) && p->n != t->n - x) {
+        continue;
+      }
+      if (t->n - x == u->n - y && !memcmp(t->s + x, u->s + y, t->n - x) && p->n != x - 1) {
+        continue;
+      }
+    }
+    v[keep++] = v[i];
+  }
+  return keep;
+}
+
 // Each side has two fresh variable ranges. Keep the first term symbolic
 // until a substitution at the join fixes both steps.
 static int doubles(Term *t, int offset, Edit *v, Half *a, int old, uint64_t usedrows, int limit) {
   static int slots[HASHES];
   memset(slots, 0, sizeof(slots));
-  require(2 * t->n * (old + nlaws) < SPACE);
-  int n = collect_side(t, offset, v, old, usedrows, 0);
-  require(n < SPACE);
+  int n = collect_side(t, offset, v, old, usedrows, 0, SPACE);
+  if (finish == JOIN_SIBLING) {
+    n = sibling_edits(t, v, n, old);
+  }
   if (n > limit) {
     n = limit;
   }
@@ -483,13 +552,17 @@ static int doubles(Term *t, int offset, Edit *v, Half *a, int old, uint64_t used
       continue;
     }
     for (int k = 1; k < old + nlaws; k++) {
-      if (k < old ? !(usedrows >> k & 1) : !lightrow(laws + k - old)) {
+      if (k < old ? !(usedrows >> k & 1)
+                  : finish == JOIN_SIBLING ? laws[k - old].n > 3 : !lightrow(laws + k - old)) {
         continue;
       }
       Chain *c = k < old ? proof + k : laws + k - old;
       for (int sign = -1; sign <= 1; sign += 2) {
         Term p = fresh(c->t[sign > 0 ? 0 : c->n], offset + 26),
              q = fresh(c->t[sign > 0 ? c->n : 0], offset + 26);
+        if (finish == JOIN_SIBLING && (p.n < q.n || p.n < 3 || q.n < 3 || p.n > 15)) {
+          continue;
+        }
         if (!finish && (p.n < q.n || p.n <= 1 || p.n > 21)) {
           continue;
         }
@@ -566,12 +639,41 @@ static int doubles(Term *t, int offset, Edit *v, Half *a, int old, uint64_t used
   }
   return n;
 }
+
+// The same conflict query can skip 64 blocks at once. A position rules
+// out a whole block only when every edit in that block conflicts.
+static void index_blocks(IndexBlock *coarse, const IndexBlock *ix, int n) {
+  memset(coarse, 0, ((n + 4095) / 4096) * sizeof(IndexBlock));
+  for (int i = 0; i < n / 64; i++) {
+    for (int k = 0; k < 64 * 5; k++) {
+      if (ix[i].reject[k] == UINT64_MAX) {
+        coarse[i / 64].reject[k] |= UINT64_C(1) << (i % 64);
+      }
+    }
+  }
+}
+
+static int next_block(const IndexBlock *coarse, const IndexQuery *q, int stop,
+                      int *page, uint64_t *blocks) {
+  while (!*blocks) {
+    if (*page >= stop) {
+      return stop;
+    }
+    *blocks = query_edits(coarse + *page / 4096, (stop - *page + 63) / 64, q);
+    *page += 4096;
+  }
+  int base = *page - 4096 + 64 * __builtin_ctzll(*blocks);
+  *blocks &= *blocks - 1;
+  return base;
+}
+
 static void meetlaws(int front, int old, uint64_t usedrows, int limit, int ceiling) {
   static Half l[SPACE], r[SPACE];
   static Edit x[SPACE], y[SPACE];
   static IndexBlock ix[(SPACE + 63) / 64];
-  if (!finish) {
-    parts(proof + front + 1);
+  static IndexBlock coarse[(SPACE + 4095) / 4096];
+  if (!finish && !ng) {
+    parts(proof + front + 1, 0);
   }
   for (int h = 0; h < ng; h++) {
     Chain *c = goalpart + h;
@@ -582,6 +684,7 @@ static void meetlaws(int front, int old, uint64_t usedrows, int limit, int ceili
     for (int i = 0; i < nr; i++) {
       index_edit(ix + i / 64, i % 64, y + i);
     }
+    index_blocks(coarse, ix, nr);
     int singles = 0;
     while (singles < nr && !r[singles].r) {
       singles++;
@@ -599,7 +702,9 @@ static void meetlaws(int front, int old, uint64_t usedrows, int limit, int ceili
       int stop = ca + 2 >= bestcost ? singles : nr;
       IndexQuery query;
       prepare_query(&query, x + i);
-      for (int base = 0; base < stop; base += 64) {
+      int page = 0, base;
+      uint64_t blocks = 0;
+      while ((base = next_block(coarse, &query, stop, &page, &blocks)) < stop) {
         uint64_t mask = query_edits(ix + base / 64, stop - base, &query);
         for (; mask; mask &= mask - 1) {
           int j = base + __builtin_ctzll(mask);
@@ -706,7 +811,8 @@ static int window_replace(int h, int start, int len, int ceiling, int omit) {
   if (ceiling > TERMS - r->n + len) {
     ceiling = TERMS - r->n + len;
   }
-  finish = ng = 1;
+  finish = JOIN_FINAL;
+  ng = 1;
   nlaws = 0;
   *p = (Chain){.n = 2, .t = {r->t[start], {0}, r->t[start + len]}};
   for (int k = 1; k < h; k++) {
@@ -856,21 +962,147 @@ static int shorten_windows(void) {
   return bypass_windows(joint_search(compact(0)), 64);
 }
 
+// Undo a last step whose result has a child in common with the start.
+// Prove the equality of the other children and lift it into the common context.
+static int sibling_join(Chain *tail, uint64_t allowed) {
+  enum { LIMIT = 64 };
+  typedef struct {
+    Term src, dst, mid;
+    int  rule;
+  } Sibling;
+  Sibling candidates[LIMIT];
+  Term a = tail->t[0], b = tail->t[tail->n];
+  int n = edits(&b, count, 26, left, ~allowed);
+  int m = 0;
+  for (int i = 0; i < n && m < LIMIT; i++) {
+    Term *u = &left[i].t;
+    if (u->n < 3 || a.n < 3) {
+      continue;
+    }
+    for (int side = 0; side < 2; side++) {
+      int p = 1 + side * span(a.s + 1), q = 1 + side * span(u->s + 1);
+      const Byte *env[NVAR] = {0};
+      if (!unify(a.s + p, u->s + q, env)) {
+        continue;
+      }
+      int x = 1 + (1 - side) * span(a.s + 1), y = 1 + (1 - side) * span(u->s + 1);
+      Term src = {.n = span(a.s + x)};
+      memcpy(src.s, a.s + x, src.n);
+      unsigned seen = 0;
+      for (int j = 0; j < a.n && m < LIMIT; j++) {
+        Byte v = a.s[j];
+        if (!v || ((seen >> v) & 1)) {
+          continue;
+        }
+        seen |= 1u << v;
+        const Byte *ground[NVAR];
+        memcpy(ground, env, sizeof(ground));
+        for (int k = FRESH; k < NVAR; k++) {
+          if (!ground[k]) {
+            ground[k] = a.s + j;
+          }
+        }
+        Term dst = {0}, mid = {0};
+        if (!instance(u->s + y, ground, &dst) || same(&src, &dst) ||
+            bits(&src, 0) != bits(&dst, 0) || !instance(u->s, ground, &mid) ||
+            !valid(&mid, &b, -left[i].rule)) {
+          continue;
+        }
+        int k = 0;
+        while (k < m && !same(&candidates[k].mid, &mid)) {
+          k++;
+        }
+        if (k == m) {
+          candidates[m++] = (Sibling){src, dst, mid, -left[i].rule};
+        }
+      }
+    }
+  }
+  fprintf(stderr, "siblings %d from %d\n", m, n);
+  ng = 1;
+  finish = JOIN_SIBLING;
+  for (int i = 0; i < m; i++) {
+    for (int j = i + 1; j < m; j++) {
+      if (candidates[j].dst.n < candidates[i].dst.n) {
+        Sibling swap = candidates[j];
+        candidates[j] = candidates[i];
+        candidates[i] = swap;
+      }
+    }
+    Sibling *s = candidates + i;
+    goalpart[0] = (Chain){.n = 2, .t = {s->src, {0}, s->dst}};
+    meetlaws(count - 1, count, allowed, SPACE, TERMS);
+    Chain c = goalpart[0];
+    if (!c.rule[1]) {
+      continue;
+    }
+    int ok = 1;
+    for (int j = c.n; j >= 1; j--) {
+      int r = abs(c.rule[j]);
+      if (r >= count && !expand_chain(&c, j, laws + r - count)) {
+        ok = 0;
+        break;
+      }
+    }
+    Chain full = {.n = 2, .t = {a, s->mid, b}, .rule = {0, 1, s->rule}};
+    if (ok && expand_chain(&full, 1, &c)) {
+      *tail = full;
+      return 1;
+    }
+  }
+  return 0;
+}
+
+// Try a short path using the subgoals already proved. Only reopen the
+// larger pool of derived laws when the cheaper join fails.
+static void prove_part(Chain *c, uint64_t allowed, int reuse) {
+  int saved = ng, pool_size = nlaws;
+  Chain first = goalpart[0];
+  goalpart[0] = *c;
+  ng = 1;
+  if (reuse) {
+    nlaws = 0;
+    finish = JOIN_FINAL;
+    uint64_t small = allowed;
+    for (int i = 1; i < count; i++) {
+      if (proof[i].t[0].n + proof[i].t[proof[i].n].n > 6 && i < count - 1) {
+        small &= ~(UINT64_C(1) << i);
+      }
+    }
+    meetlaws(count - 1, count, small, 4096, 4);
+  }
+  nlaws = pool_size;
+  finish = JOIN_PART;
+  if (!goalpart[0].rule[1]) {
+    meetlaws(count - 1, count, allowed, SPACE, TERMS);
+  }
+  *c = goalpart[0];
+  goalpart[0] = first;
+  ng = saved;
+}
+
 // Materialize just the laws cited by proved subgoals, before the final two targets.
-static void assemble(int front, int old, uint64_t usedrows) {
+static void assemble(int front, int old, uint64_t usedrows, int retain) {
   Chain goal = proof[old - 1], prev = proof[front];
-  count = front;
-  usedrows &= ~(UINT64_C(1) << front);
+  count = front + retain;
+  if (!retain) {
+    usedrows &= ~(UINT64_C(1) << front);
+  }
   int marked[256] = {0};
   for (int h = 0; h < ng; h++) {
     Chain c = goalpart[h];
+    int base = old;
+    if (retain) {
+      base = count;
+      prove_part(&c, usedrows, count > front + 1);
+    }
     if (!c.rule[1]) {
       continue;
     }
     for (int k = 1; k <= c.n; k++) {
       int r = c.rule[k];
-      if (abs(r) < old) {
-        require(abs(r) < front);
+      if (abs(r) < base) {
+        require(abs(r) < (retain ? count : front));
         continue;
       }
       int id = 0;
@@ -889,9 +1121,9 @@ static void assemble(int front, int old, uint64_t usedrows) {
         }
       }
       if (!id) {
-        Chain u = laws[abs(r) - old];
+        Chain u = laws[abs(r) - base];
         for (int e = 1; e <= u.n; e++) {
-          require(abs(u.rule[e]) < front);
+          require(abs(u.rule[e]) < front + retain);
         }
         require(count < MAX - 3);
         snprintf(u.name, 12, "L%u", (unsigned)count + 300);
@@ -907,8 +1139,10 @@ static void assemble(int front, int old, uint64_t usedrows) {
     marked[h] = count;
     usedrows |= UINT64_C(1) << count++;
   }
-  proof[count] = prev;
-  usedrows |= UINT64_C(1) << count++;
+  if (!retain) {
+    proof[count] = prev;
+    usedrows |= UINT64_C(1) << count++;
+  }
   Chain prefix = goal;
   prefix.n = 0;
   for (int h = 0; h < ng; h++) {
@@ -929,6 +1163,7 @@ static void assemble(int front, int old, uint64_t usedrows) {
       }
       memcpy(z.s + p, y->s, y->n);
       memcpy(z.s + p + y->n, a.s + p + x->n, a.n - p - x->n);
+      require(prefix.n + 1 < TERMS);
       prefix.rule[++prefix.n] = marked[h];
       prefix.t[prefix.n] = z;
       break;
@@ -937,11 +1172,22 @@ static void assemble(int front, int old, uint64_t usedrows) {
   fprintf(stderr, "added %d prefix %d\n", count - front, prefix.n);
   ng = 1;
   goalpart[0] = (Chain){.n = 2, .t = {prefix.t[prefix.n], {0}, goal.t[goal.n]}};
+  if (retain) {
+    Chain tail = goalpart[0];
+    sibling_join(&tail, usedrows);
+    goalpart[0] = tail;
+  }
+  finish = JOIN_FINAL;
   nlaws = 0;
-  finish = 1;
-  meetlaws(count - 1, count, usedrows, SPACE, TERMS);
+  if (!goalpart[0].rule[1]) {
+    meetlaws(count - 1, count, usedrows, SPACE, TERMS);
+  }
+  if (retain && !goalpart[0].rule[1]) {
+    window_five(count, usedrows);
+  }
   Chain *tail = goalpart;
   if (tail->rule[1]) {
+    require(prefix.n + tail->n < TERMS);
     for (int k = 1; k <= tail->n; k++) {
       prefix.rule[++prefix.n] = tail->rule[k];
       prefix.t[prefix.n] = tail->t[k];
@@ -951,19 +1197,19 @@ static void assemble(int front, int old, uint64_t usedrows) {
   proof[count++] = goal;
   check_problem();
 }
-static void develop(int deep) {
+static void develop(int deep, int prefix) {
   int old = count;
   require(old + 1 < MAX);
   static Chain original[MAX];
   memcpy(original, proof, sizeof(proof));
   nlaws = 0;
-  memset(nt, 0, sizeof(nt));
+  memset(shapes, 0, sizeof(shapes));
   memset(hist, 0, sizeof(hist));
-  int front = 0;
+  int front = prefix;
   if (deep) {
     front = lookup("T2");
     require(front == old - 2);
-  } else {
+  } else if (!prefix) {
     int alt = lookup("L999");
     for (int h = 2; h < count; h++) {
       for (int j = 1; j <= proof[h].n; j++) {
@@ -974,7 +1220,7 @@ static void develop(int deep) {
     }
   }
   require(front);
-  uint64_t use = UINT64_C(1) << front;
+  uint64_t use = prefix ? (UINT64_C(1) << (prefix + 1)) - 1 : UINT64_C(1) << front;
   for (int h = front; h >= 2; h--) {
     if ((use >> h) & 1) {
       for (int j = 1; j <= proof[h].n; j++) {
@@ -990,7 +1236,8 @@ static void develop(int deep) {
     }
   }
   // Extend by an ancestor, pair generated laws, then simplify larger overlaps.
-  for (int batch = 0; batch < (deep ? 2 : 3); batch++) {
+  int rounds = !deep ? 3 : prefix ? 1 : 2;
+  for (int batch = 0; batch < rounds; batch++) {
     int stop = nlaws;
     if (batch == 2) {
       for (int h = 0; h < stop; h++) {
@@ -1000,7 +1247,7 @@ static void develop(int deep) {
       }
     }
     for (int zix = batch ? 0 : -1; zix < (batch ? stop : nlaws) && nlaws < MAXLAW; zix++) {
-      if (!batch && zix >= 0 && laws[zix].n >= 4) {
+      if (!batch && zix >= 0 && laws[zix].n >= (deep && prefix ? 3 : 4)) {
         continue;
       }
       if (zix >= 0) {
@@ -1095,16 +1342,8 @@ static void develop(int deep) {
                       break;
                     }
                   }
-                  for (int t = 0; t < nt[size] && !skip; t++) {
-                    int e = used[size][t];
-                    proof[old].n = 1;
-                    proof[old].t[0] = laws[e].t[0];
-                    proof[old].t[1] = laws[e].t[laws[e].n];
-                    if (valid(c.t, c.t + c.n, old) || valid(c.t, c.t + c.n, -old)) {
-                      skip = 1;
-                    }
-                  }
-                  if (skip) {
+                  unsigned bucket = law_bucket(&c);
+                  if (skip || covered_law(&c, bucket)) {
                     continue;
                   }
                   proof[old] = original[old];
@@ -1139,7 +1378,8 @@ static void develop(int deep) {
                   if (nlaws == MAXLAW) {
                     continue;
                   }
-                  used[size][nt[size]++] = nlaws;
+                  next_shape[nlaws] = shapes[bucket];
+                  shapes[bucket] = nlaws + 1;
                   bound[nlaws] = id;
                   laws[nlaws++] = c;
                   hist[c.n]++;
@@ -1164,15 +1404,15 @@ static void develop(int deep) {
     return;
   }
   int start = nlaws;
-  for (int h = 0; h < start; h++) {
+  for (int h = 0; h < start && nlaws < MAXLAW; h++) {
     Chain c = laws[h];
     if (!lightrow(&c) || c.n < 5) {
       continue;
     }
-    for (int side = 0; side < 2; side++) {
+    for (int side = 0; side < 2 && nlaws < MAXLAW; side++) {
       Term *t = c.t + (side ? c.n : 0);
       int m = edits(t, old, 26, left, ~use);
-      for (int e = 0; e < m; e++) {
+      for (int e = 0; e < m && nlaws < MAXLAW; e++) {
         Term *u = &left[e].t;
         if (t->n != u->n || same(u, t) || same(u, c.t + (side ? 0 : c.n))) {
           continue;
@@ -1185,14 +1425,95 @@ static void develop(int deep) {
         for (int k = 1; k <= v.n; k++) {
           require(valid(v.t + k - 1, v.t + k, v.rule[k]));
         }
-        require(nlaws < MAXLAW);
         laws[nlaws++] = v;
       }
     }
   }
-  meetlaws(front, old, use, SPACE, TERMS);
-  assemble(front, old, use);
+  if (prefix) {
+    parts(proof + front + 1, 1);
+  } else {
+    meetlaws(front, old, use, SPACE, TERMS);
+  }
+  assemble(front, old, use, prefix != 0);
 }
+
+static void verify_chain(int h) {
+  Chain *r = proof + h;
+  if (!r->rule[1]) {
+    fprintf(stderr, "No path for %s\n", r->name);
+  }
+  for (int j = 1; j <= r->n; j++) {
+    int q = r->rule[j];
+    require(q && abs(q) < h && valid(r->t + j - 1, r->t + j, q));
+  }
+}
+
+// Keep the checked commutativity proof as a source of premises. T1 and T2
+// must have paths before they may participate in a search for T3.
+static void derive_sheffer(void) {
+  int prefix = count - 1;
+  require(lookup("TC") && count < MAX - 6);
+  for (int i = 2; i < count; i++) {
+    snprintf(proof[i].name, sizeof(proof[i].name), "L%u", (unsigned)(i - 1));
+  }
+  commute = 0;
+  exact_cap = 1;
+  for (int i = 0; i < 3; i++) {
+    Chain *r = proof + count++;
+    *r = (Chain){.n = 2};
+    strcpy(r->name, sheffer[i].name);
+    require(!*parse(sheffer[i].lhs, r->t) && !*parse(sheffer[i].rhs, r->t + 2));
+    if (i < 2 && (r->rule[1] = face(r->t, r->t + 2, prefix + 1))) {
+      r->t[1] = r->t[2];
+      r->n = 1;
+    }
+  }
+  for (int h = prefix + 1; h <= prefix + 2; h++) {
+    if (!proof[h].rule[1] && !window_replace(h, 0, 2, 6, 0)) {
+      develop(0, prefix);
+      break;
+    }
+  }
+  for (int h = prefix + 1; h <= prefix + 2; h++) {
+    if (!proof[h].rule[1]) {
+      ng = 2;
+      finish = JOIN_PART;
+      goalpart[0] = proof[h];
+      goalpart[1] = proof[h];
+      goalpart[1].t[0] = proof[h].t[2];
+      goalpart[1].t[2] = proof[h].t[0];
+      meetlaws(h - 1, count, (UINT64_C(1) << h) - 1, SPACE, TERMS);
+      Chain c = goalpart[0];
+      if (!c.rule[1] && goalpart[1].rule[1]) {
+        Chain *v = goalpart + 1;
+        c.n = v->n;
+        for (int k = 1; k <= v->n; k++) {
+          c.t[k] = v->t[v->n - k];
+          c.rule[k] = -v->rule[v->n - k + 1];
+        }
+      }
+      for (int k = c.n; k > 0; k--) {
+        int r = abs(c.rule[k]);
+        if (r >= count) {
+          require(r < count + nlaws && expand_chain(&c, k, laws + r - count));
+        }
+      }
+      proof[h] = c;
+    }
+    verify_chain(h);
+  }
+  finish = JOIN_PART;
+  ng = 0;
+  develop(1, prefix + 2);
+  for (int i = 2; i < count; i++) {
+    verify_chain(i);
+  }
+  joint_search(MAX * TERMS);
+  for (int i = 2; i < count; i++) {
+    verify_chain(i);
+  }
+}
+
 // The final search needs independent targets at the end, in T2, T3 order.
 static int order_targets(void) {
   int t2 = lookup("T2"), t3 = lookup("T3");
@@ -1267,13 +1588,13 @@ static int discover(int score) {
   count = pivot_count;
   memcpy(proof, pivot_proof, count * sizeof(Chain));
   fprintf(stderr, "selected hit %d with %d variables\n", selected, vars);
-  develop(0);
+  develop(0, 0);
   compact(0);
   if (!order_targets()) {
     return prefer_discovery(MAX * TERMS);
   }
   term_limit = 127;
-  develop(1);
+  develop(1, 0);
   int result = joint_search(MAX * TERMS);
   check_problem();
   return result;

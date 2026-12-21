@@ -185,6 +185,10 @@ static int dp_replay(DpSearch *p) {
       return 0;
     }
   }
+  // A negative return asks det_prove to try the chain search.
+  if (s->shorten && p->proof[d->hit] > 0) {
+    return p->proof[d->hit];
+  }
   return det_emit(s, det_eq(s, det_th(s, p->goal)), 0, p->proof[d->hit], 0);
 }
 

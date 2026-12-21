@@ -228,6 +228,7 @@ static void cli_proof_hook(AtpState *s) {
     .path = g_cli_problem,
     .deadline_us = g_cli_emit_deadline_us,
     .fof = g_cli_fof_applied,
+    .shorten = !g_cli_fof_applied && cli_shorten_proof(),
     .resolve_deep = deep == NULL || (deep[0] != '0' && deep[0] != '\0'),
   };
   int ok = completion_write_proof(out, s, pr, options);

@@ -406,7 +406,17 @@ A clause takes part in inferences through its selected literals, or through its 
 
 ### Suboptions of a clausal attempt
 
-The search loop:
+#### Shorter proofs
+
+Use <code>[Method]() -> {"Clausal", "ShortenProof" -> [True]()}</code> to keep the default portfolio and shorten unit equality proofs as the library writes them. For example, a rewrite may cite the original equation directly when a separate step would only reverse the equation. The library can also skip intermediate equalities if an earlier rule proves the later step directly. The search and proof output share one [TimeConstraint]().
+
+| Suboption | Default | Effect |
+| --- | --- | --- |
+| `"ShortenProof"` | [Automatic]() | [True]() enables shortening for this call and [False]() disables it. [Automatic]() follows `THVM_ATP_PROOF_SHORTEN`, which defaults to off. |
+
+With a schedule, set the option inside each stage that should shorten its proof. The result can have the same number of records if no shortcut applies. The number of records in `"ProofSteps"` counts each inference once, even when it rewrites several occurrences.
+
+#### Search and inference settings
 
 | Suboption | Values | Effect |
 | --- | --- | --- |
@@ -474,6 +484,7 @@ It takes these suboptions:
 | `"LRS"` | [True]() | the limited resource strategy: use the time budget to prune the critical-pair queue |
 | `"GoalConeRequired"` | [True]() | with goal weighting, give up at once when the goal has no symbols or its symbols cover the signature |
 | `"SInE"` | [True]() | select equations when the encoded problem exceeds the capacity of the completion engine |
+| `"ShortenProof"` | [Automatic]() | apply the same proof output setting as for other clausal strategies |
 | [MaxSteps]() | `500000` | the cap on completion steps, also applied to completion stages of a schedule |
 
 The strategy reports a theorem when it derives a refutation. A saturated set of equations, or a problem the encoding does not apply to, gives `"GaveUp"`, so that a later stage of a `"SearchSchedule"` can try the clauses directly. The `"TPTP"` result includes the steps of the equality encoding and the completion trace.

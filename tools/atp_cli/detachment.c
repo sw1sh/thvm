@@ -29,7 +29,7 @@ typedef struct {
   u64 limit;
   double end;
   FILE *fp;
-  int stop;
+  int stop, shorten;
 } DetState;
 
 static int det_late(DetState *s) {
@@ -86,8 +86,8 @@ static void det_ref(FILE *fp, int p) {
 static int det_emit(DetState *s, Term eq, int negative, int p, int q) {
   if (!eq || !p || s->stop || s->steps >= DET_STEPS ||
       (!(s->steps & 31u) && (det_late(s) || ftell(s->fp) > (24 << 20))) ||
-      (p < 0 && !prov_emit_cnf(s->fp, -p - 1)) ||
-      (q < 0 && !prov_emit_cnf(s->fp, -q - 1))) {
+      (p < 0 && !prov_emit_input(s->fp, -p - 1)) ||
+      (q < 0 && !prov_emit_input(s->fp, -q - 1))) {
     s->stop = 1;
     return 0;
   }
@@ -166,7 +166,9 @@ static int det_schema(DetState *s, Term f) {
   if (!p) {
     return 0;
   }
-  p = det_emit(s, det_eq(s, a), 0, p, 0);
+  if (!s->shorten) {
+    p = det_emit(s, det_eq(s, a), 0, p, 0);
+  }
   int q = det_emit(s, det_eq(s, det_guard(s, a, t)), 0, s->transfer, 0);
   return det_release(s, t, q, p);
 }
@@ -349,6 +351,12 @@ static u16 det_imp(DetState *s, u16 a, u16 b) {
 
 static u16 det_axiom(DetState *s, u32 law, u16 f) {
   if (!s->node[f].proof && !s->stop) {
+    // Facts are used as rewrite rules. The conditional in det_mp
+    // supplies the instance at the occurrence being rewritten.
+    if (s->shorten) {
+      s->node[f].proof = s->law[law];
+      return f;
+    }
     u64 mark = HEAP_NEXT;
     Term atom = det_eq(s, det_th(s, s->node[f].term));
     s->node[f].proof = det_emit(s, atom, 0, s->law[law], 0);
@@ -619,6 +627,7 @@ static int detachment(FolClause **clauses, int count, double end) {
   }
   s->count = count;
   s->end = end;
+  s->shorten = cli_shorten_proof();
   s->limit = gc_enabled() ? gc_from_end() : thvm_heap_cells();
   s->goal = goal;
   if (!ground && !det_signature(s, clauses)) {

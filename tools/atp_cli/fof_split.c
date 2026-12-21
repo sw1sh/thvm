@@ -219,6 +219,30 @@ static void prov_rec_names(int rec, char *const *names, int nv) {
   for (int i = 0; i < nv; i++) r->vnames[i] = (names[i] != NULL) ? strdup(names[i]) : NULL;
 }
 
+// Compare the parsed input before its handles expire. A CNF unit has
+// already been universally closed by the reader.
+static u8 prov_original_unit(int rec, const FolClause *clause) {
+  if (rec < 0 || rec >= g_prov_nrec || clause == NULL || clause->n_lits != 1u ||
+      g_prov_lift != NULL || g_te_native_neq != 0) {
+    return 0u;
+  }
+  const ProvRec *r = &g_prov_rec[rec];
+  if (!r->src_cnf || r->is_conj || r->pd_on || r->pd_parent || r->nm_sym || r->nm_ndef ||
+      r->sk0 != r->skn || r->ts0 != r->tsn || r->name == NULL || !r->name[0] ||
+      r->role == NULL || r->text == NULL || prov_intro_at(r->name, r->input) != NULL) {
+    return 0u;
+  }
+  Term f = r->t_orig;
+  while (term_tag(f) == TAG_CTR && term_ext(f) == FOL_LAB_ALL && term_ctr_n(f) == 2u) {
+    f = term_ctr_at(f, 1u);
+  }
+  u8 neg = term_tag(f) == TAG_CTR && term_ext(f) == FOL_LAB_NOT && term_ctr_n(f) == 1u;
+  if (neg) {
+    f = term_ctr_at(f, 0u);
+  }
+  return fol_atom_is_eq(f) && cnf_la_variant((FolLit){f, neg}, clause->lits[0]);
+}
+
 // Pass-B serialization: fresh symbol names are final, stage terms
 // still live.  Fills the per-record formula texts and the per-clause
 // CNF texts (g_prov_cnf parallels the load-time cls[] array).
@@ -229,6 +253,7 @@ static void prov_serialize_all(FolClause **cls, const int *cls_rec, int ncl,
   g_prov_cnf = (ProvCnf *)calloc((size_t)(ncl + 1), sizeof(ProvCnf));
   if (g_prov_cnf == NULL) { g_prov_on = 0; return; }
   g_prov_ncnf = ncl;
+  int shorten = cli_shorten_proof();
   for (int c = 0; c < ncl; c++) {
     g_prov_cnf[c].rec = (cls_rec != NULL) ? cls_rec[c] : -1;
     g_prov_cnf[c].text = prov_clause_text(cls[c]);
@@ -237,6 +262,8 @@ static void prov_serialize_all(FolClause **cls, const int *cls_rec, int ncl,
       if (g_prov_cnf[c].pre == NULL) {
         g_prov_cnf[c].text = NULL;
       }
+    } else if (shorten) {
+      g_prov_cnf[c].original_unit = prov_original_unit(g_prov_cnf[c].rec, cls[c]);
     }
   }
   for (int r = 0; r < g_prov_nrec; r++) {
@@ -504,6 +531,22 @@ static int prov_emit_cnf(FILE *fp, int k) {
   if (c->pre != NULL) {
     fprintf(fp, "cnf(c%d, plain, %s, inference(equality_resolution_with_deletion, "
                 "[status(thm)], [c%d_pre])).\n", k, c->text, k);
+  }
+  return 1;
+}
+
+// Encodings still need their explicit transformation parents. Only direct
+// uses of the clause can refer to an unchanged input under its c<k> name.
+static int prov_emit_input(FILE *fp, int k) {
+  if (g_prov_cnf == NULL || k < 0 || k >= g_prov_ncnf || !g_prov_cnf[k].original_unit) {
+    return prov_emit_cnf(fp, k);
+  }
+  ProvCnf *c = &g_prov_cnf[k];
+  if (!c->emitted) {
+    const ProvRec *r = &g_prov_rec[c->rec];
+    fprintf(fp, "cnf(c%d, %s, %s, file('%s', %s)).\n", k, r->role, r->text,
+            g_cli_probpath, r->name);
+    c->emitted = 1;
   }
   return 1;
 }
@@ -1058,7 +1101,7 @@ static int prepass_emit_vpp_src(FILE *out, int k) {
     return 1;
   }
   g_fof_vpp_prf.src_done[k] = 1u;
-  if (prov_emit_cnf(out, k)) {
+  if (prov_emit_input(out, k)) {
     return 1;
   }
   if (g_ep_lab != 0u) {
@@ -1203,8 +1246,213 @@ static int fof_fdi_symbol(const FolClause *c, char *nm, size_t cap) {
   return lab != 0u && prov_sym_name(lab, nm, cap);
 }
 
+enum { CLI_UNIT_STEPS = 32 };
+
+typedef struct {
+  CnfFdRec   trace;
+  FolTrace   direct;
+  u32        rule[CLI_UNIT_STEPS];
+  FolClause *mid[CLI_UNIT_STEPS - 1];
+} FofFdPath;
+
+static int fof_fd_unit(const FolClause *c) {
+  return c && c->n_lits == 1u && fol_atom_is_eq(c->lits[0].atom) &&
+         term_ext(c->lits[0].atom) == FOL_LAB_EQ &&
+         atp_goal_size_capped(c->lits[0].atom, 256u, 0u) <= 256u;
+}
+
+static int fof_fd_step(const FolClause *rule, const FolClause *src, const FolClause *dst) {
+  if (src->lits[0].sign != dst->lits[0].sign) {
+    return 0;
+  }
+  Term eq = rule->lits[0].atom, a = src->lits[0].atom, b = dst->lits[0].atom;
+  return pc_demod_eq(term_ctr_at(eq, 0u), term_ctr_at(eq, 1u),
+                     term_ctr_at(a, 0u), term_ctr_at(a, 1u),
+                     term_ctr_at(b, 0u), term_ctr_at(b, 1u));
+}
+
+static int cli_unit_has_rule(const AtpRederiveStep *rules, u32 nr, u32 id) {
+  for (u32 j = 0u; j < nr; j++) {
+    if (rules[j].eq == id) {
+      return 1;
+    }
+  }
+  return 0;
+}
+
+// Both writers know a path through these equation pairs. The field eq
+// names the original incoming rule, or the rule itself in the rule list.
+static u32 cli_unit_path(const AtpRederiveStep *row, u32 n,
+                         const AtpRederiveStep *rule, u32 nr,
+                         u32 *next, u32 *via, double end) {
+  u32 cost[CLI_UNIT_STEPS + 1], probes = 0u;
+  cost[n] = 0u;
+  for (u32 i = n; i-- > 0u;) {
+    next[i] = i + 1u;
+    via[i] = row[i + 1u].eq;
+    cost[i] = cost[i + 1u] + 1u;
+    for (u32 j = n; j > i + 1u && cost[i] > 1u; j--) {
+      if (cost[j] + 1u >= cost[i]) {
+        continue;
+      }
+      for (u32 k = 0u; k < nr; k++) {
+        if (!(probes++ & 31u) && (cli_wall_now() >= end || embedded_abort_requested())) {
+          return 0u;
+        }
+        if (pc_demod_eq(rule[k].l, rule[k].r, row[i].l, row[i].r, row[j].l, row[j].r)) {
+          next[i] = j;
+          via[i] = rule[k].eq;
+          cost[i] = cost[j] + 1u;
+          break;
+        }
+      }
+    }
+  }
+  return cost[0];
+}
+
+static AtpRederiveStep fof_fd_pair(const FolClause *c, u32 rule) {
+  Term eq = c->lits[0].atom;
+  return (AtpRederiveStep){term_ctr_at(eq, 0u), term_ctr_at(eq, 1u), rule};
+}
+
+static int fof_fd_unconditional(const CnfState *s, u32 id) {
+  return id < s->n && (!s->cassume || !s->cassume[id]) && (!s->cguard || !s->cguard[id]);
+}
+
+// A simplification can undo part of the generating inference. Test the
+// stored conclusion against its two parents before emitting either one.
+static int fof_fd_direct(const CnfState *s, u32 id, const AtpRederiveStep *rules, u32 nr,
+                         const FolClause *dst, FolTrace *direct, double end) {
+  const FolTrace *t = &s->trace[id];
+  if ((t->rule != FOL_INF_DEMOD && t->rule != FOL_INF_PARAMOD) ||
+      !fof_fd_unconditional(s, t->parent_a) || !fof_fd_unconditional(s, t->parent_b)) {
+    return 0;
+  }
+  const u32 parent[2] = {t->parent_a, t->parent_b};
+  for (u32 side = 0u; side < 2u; side++) {
+    const FolClause *src = cnf_clause_at(s, parent[side]);
+    if (!fof_fd_unit(src)) {
+      continue;
+    }
+    for (u32 j = 0u; j <= nr; j++) {
+      u32 r = j ? rules[j - 1u].eq : parent[1u - side];
+      const FolClause *eq = cnf_clause_at(s, r);
+      if (r == parent[side] || (j && r == parent[1u - side]) ||
+          (!j && (!fof_fd_unit(eq) || eq->lits[0].sign))) {
+        continue;
+      }
+      if (!(j & 15u) && (cli_wall_now() >= end || embedded_abort_requested())) {
+        return 0;
+      }
+      if (fof_fd_step(eq, src, dst)) {
+        *direct = (FolTrace){FOL_INF_DEMOD, parent[side], r};
+        return 1;
+      }
+    }
+  }
+  return 0;
+}
+
+// Shortest subsequence of the recorded states. A shortcut may use only a
+// rule in this very chain. NULL means the initial step alone now suffices.
+static const CnfFdRec *fof_short_fd(const CnfState *s, u32 id, const CnfFdRec *fd,
+                                   FofFdPath *path, double end) {
+  if (!fd->n || fd->n > CLI_UNIT_STEPS || !fof_fd_unconditional(s, id) ||
+      cli_wall_now() >= end || embedded_abort_requested()) {
+    return fd;
+  }
+  u32 n = fd->n, nr = 0u;
+  AtpRederiveStep row[CLI_UNIT_STEPS + 1], rules[CLI_UNIT_STEPS];
+  const FolClause *dst = cnf_clause_at(s, id);
+  if (!fof_fd_unit(dst)) {
+    return fd;
+  }
+  row[n] = fof_fd_pair(dst, fd->rule[n - 1u]);
+  for (u32 i = 0u; i < n; i++) {
+    const FolClause *src = i ? fd->mid[i - 1u] : fd->pre;
+    if (!fof_fd_unit(src) || src->lits[0].sign != dst->lits[0].sign) {
+      return fd;
+    }
+    row[i] = fof_fd_pair(src, i ? fd->rule[i - 1u] : 0u);
+    u32 r = fd->rule[i];
+    if (!cli_unit_has_rule(rules, nr, r)) {
+      const FolClause *q = cnf_clause_at(s, r);
+      if (!fof_fd_unconditional(s, r) || !fof_fd_unit(q) || q->lits[0].sign) {
+        return fd;
+      }
+      rules[nr++] = fof_fd_pair(q, r);
+    }
+  }
+  if (s->trace && fof_fd_direct(s, id, rules, nr, dst, &path->direct, end)) {
+    return NULL;
+  }
+  if (n == 1u) {
+    return fd;
+  }
+  u32 next[CLI_UNIT_STEPS], via[CLI_UNIT_STEPS];
+  u32 cost = cli_unit_path(row, n, rules, nr, next, via, end);
+  if (!cost) {
+    return fd;
+  }
+  // Only fold prefixes of the chosen path, using its rules. Reviving a
+  // skipped rule could pull a longer derivation back into the proof.
+  u32 start = 0u;
+  FolTrace direct;
+  if (s->trace && cost > 1u) {
+    u32 chain[CLI_UNIT_STEPS], length = 0u;
+    nr = 0u;
+    for (u32 j = 0u; j < n; j = next[j]) {
+      chain[length++] = j;
+      if (!cli_unit_has_rule(rules, nr, via[j])) {
+        rules[nr++].eq = via[j];
+      }
+    }
+    while (length > 1u) {
+      u32 j = chain[--length];
+      if (fof_fd_direct(s, id, rules, nr, fd->mid[j - 1u], &direct, end)) {
+        start = j;
+        break;
+      }
+    }
+    if (cli_wall_now() >= end || embedded_abort_requested()) {
+      return fd;
+    }
+    if (start) {
+      path->direct = direct;
+    }
+  }
+  if (!start && cost == n) {
+    return fd;
+  }
+  u32 length = 0u;
+  for (u32 i = start; i < n; i = next[i]) {
+    if (length) {
+      path->mid[length - 1u] = fd->mid[i - 1u];
+    }
+    path->rule[length++] = via[i];
+  }
+  path->trace = (CnfFdRec){start ? fd->mid[start - 1u] : fd->pre, length, length, path->rule, path->mid};
+  return &path->trace;
+}
+
+static double cli_short_end(double now, double remaining) {
+  if (remaining <= 0.002) {
+    return 0.0;
+  }
+  return now + fmin(0.010, (remaining - 0.002) * 0.1);
+}
+
+static double fof_short_end(void) {
+  if (!cli_shorten_proof()) {
+    return 0.0;
+  }
+  double now = cli_wall_now();
+  return cli_short_end(now, g_cli_fe_deadline > 0.0 ? g_cli_fe_deadline - now : 1.0);
+}
+
 static int prepass_emit_c(FILE *out, CnfState *s, u32 id, u8 *done,
-                          const int *id2cnf, int map_cap, u8 *def_done, u32 depth) {
+                          const int *id2cnf, int map_cap, u8 *def_done, u32 depth, double end) {
 #ifdef THVM_TPTP_EMBEDDED
   if (depth > 512 || cli_fe_late()) {
     return 0;
@@ -1229,7 +1477,7 @@ static int prepass_emit_c(FILE *out, CnfState *s, u32 id, u8 *done,
         if ((int)j < map_cap && id2cnf[j] <= -2 && !done[j]) {
           u32 dep_lab = FOL_LAB_SKOLEM_BASE + (u32)(-2 - id2cnf[j]);
           if (cnf_clause_has_label(c, dep_lab)) {
-            if (!prepass_emit_c(out, s, j, done, id2cnf, map_cap, def_done, depth + 1u)) {
+            if (!prepass_emit_c(out, s, j, done, id2cnf, map_cap, def_done, depth + 1u, end)) {
               return 0;
             }
           }
@@ -1245,7 +1493,7 @@ static int prepass_emit_c(FILE *out, CnfState *s, u32 id, u8 *done,
       free(txt);
       return 1;
     }
-    if (k >= 0 && prov_emit_cnf(out, k)) return 1;
+    if (k >= 0 && prov_emit_input(out, k)) return 1;
     if (k == -1 && g_fof_vpp_prf.v != NULL && (int)id < g_fof_vpp_prf.cap &&
         g_fof_vpp_prf.id2unit[id] >= 0) {
       return prepass_emit_vpp(out, s, id, 0u);
@@ -1279,7 +1527,9 @@ static int prepass_emit_c(FILE *out, CnfState *s, u32 id, u8 *done,
     return 1;
   }
   if (t->rule == FOL_INF_AVATAR_NEG) {
-    if (!prepass_emit_c(out, s, t->parent_a, done, id2cnf, map_cap, def_done, depth + 1)) return 0;
+    if (!prepass_emit_c(out, s, t->parent_a, done, id2cnf, map_cap, def_done, depth + 1, end)) {
+      return 0;
+    }
     u32 g = (t->parent_b < s->n && s->cguard[t->parent_b] > 0u)
               ? (u32)s->cguard[t->parent_b] - 1u : 0u;
     if (!prepass_emit_def(out, s, g, def_done)) return 0;
@@ -1291,14 +1541,25 @@ static int prepass_emit_c(FILE *out, CnfState *s, u32 id, u8 *done,
     free(txt);
     return 1;
   }
-  if (!prepass_emit_c(out, s, t->parent_a, done, id2cnf, map_cap, def_done, depth + 1)) return 0;
-  if (!prepass_emit_c(out, s, t->parent_b, done, id2cnf, map_cap, def_done, depth + 1)) return 0;
+  const CnfFdRec *fd = cnf_fdrec_at(s, id);
+  FofFdPath path;
+  if (end > 0.0 && fd != NULL && fd->pre != NULL) {
+    path.direct = *t;
+    fd = fof_short_fd(s, id, fd, &path, end);
+    t = &path.direct;
+  }
+  if (!prepass_emit_c(out, s, t->parent_a, done, id2cnf, map_cap, def_done, depth + 1, end)) {
+    return 0;
+  }
+  if (!prepass_emit_c(out, s, t->parent_b, done, id2cnf, map_cap, def_done, depth + 1, end)) {
+    return 0;
+  }
   const CnfGsRow *gs = cnf_gs_proof(s, id);
   if (t->rule == FOL_INF_GS && gs == NULL) {
     return 0;
   }
   for (u32 j = 0u; gs != NULL && j < gs->nparents; j++) {
-    if (!prepass_emit_c(out, s, gs->parents[j], done, id2cnf, map_cap, def_done, depth + 1)) {
+    if (!prepass_emit_c(out, s, gs->parents[j], done, id2cnf, map_cap, def_done, depth + 1, end)) {
       return 0;
     }
   }
@@ -1309,10 +1570,12 @@ static int prepass_emit_c(FILE *out, CnfState *s, u32 id, u8 *done,
   // Forward demodulation normalized the inference's conclusion before
   // it was stored: the inference record carries the RAW conclusion,
   // then one demodulation record per rewrite cites its unit equation.
-  const CnfFdRec *fd = cnf_fdrec_at(s, id);
   if (fd != NULL && fd->n > 0u && fd->pre != NULL) {
-    for (u32 k = 0; k < fd->n; k++)
-      if (!prepass_emit_c(out, s, fd->rule[k], done, id2cnf, map_cap, def_done, depth + 1)) return 0;
+    for (u32 k = 0; k < fd->n; k++) {
+      if (!prepass_emit_c(out, s, fd->rule[k], done, id2cnf, map_cap, def_done, depth + 1, end)) {
+        return 0;
+      }
+    }
   }
   u32 nfd = (fd != NULL && fd->pre != NULL) ? fd->n : 0u;
   for (u32 k = 0; k <= nfd; k++) {
@@ -1376,7 +1639,7 @@ static int prepass_emit_logged(FILE *out, CnfState *s, u32 id, u8 *done, const i
                                int map_cap, u8 *def_done) {
   struct FofVppPrf save = g_fof_vpp_prf;
   g_fof_vpp_prf = g_lemma_vpp;
-  int ok = prepass_emit_c(out, s, id, done, id2cnf, map_cap, def_done, 0u);
+  int ok = prepass_emit_c(out, s, id, done, id2cnf, map_cap, def_done, 0u, 0.0);
   g_lemma_vpp   = g_fof_vpp_prf;
   g_fof_vpp_prf = save;
   return ok;
@@ -1676,8 +1939,9 @@ static int prepass_emit_avatar(FILE *out, CnfState *s, u8 *done,
   int  ok   = 0;
   for (u32 r = 0; r < s->n_refut; r++) {
     if (core != NULL && !core[s->n_split + r]) continue;
-    if (!prepass_emit_c(out, s, s->refut_id[r], done, id2cnf, map_cap, def_done, 0))
+    if (!prepass_emit_c(out, s, s->refut_id[r], done, id2cnf, map_cap, def_done, 0, 0.0)) {
       goto finish;
+    }
     fprintf(out, "cnf(sct%u, plain, (", r);
     int first = 1;
     prepass_emit_guards(out, s, s->refut_mask[r], 1, &first);
@@ -1686,8 +1950,9 @@ static int prepass_emit_avatar(FILE *out, CnfState *s, u8 *done,
   }
   for (u32 e = 0; e < s->n_split; e++) {
     if (core != NULL && !core[e]) continue;
-    if (!prepass_emit_c(out, s, s->split_orig[e], done, id2cnf, map_cap, def_done, 0))
+    if (!prepass_emit_c(out, s, s->split_orig[e], done, id2cnf, map_cap, def_done, 0, 0.0)) {
       goto finish;
+    }
     u32 np, nn = 0u;
     const u32 *gp = cnf_aset_list(s, s->split_pos[e], &np);
     // A congruence closure conflict names its literals by both signs:
@@ -1781,7 +2046,7 @@ static void prepass_emit_proof(CnfState *s, const int *id2cnf, int map_cap) {
     g_lemma_ncited = 0u;
     ok = os != NULL &&
          (avatar ? prepass_emit_avatar(os, s, done, id2cnf, map_cap, def_done)
-                 : prepass_emit_c(os, s, root, done, id2cnf, map_cap, def_done, 0));
+                 : prepass_emit_c(os, s, root, done, id2cnf, map_cap, def_done, 0, fof_short_end()));
     if (os != NULL) {
       fclose(os);
     }
