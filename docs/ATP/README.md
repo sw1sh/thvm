@@ -111,6 +111,9 @@ Two surfaces drive it:
   the second axiom by exact predicate and constant arguments. An
   unread record with the cited name blocks this route. See
   `tests/atp/native_include_axiom.sh`.
+  For a large flat FOF include, the checker can
+  [scan the file and retain only cited axioms](pc_stream_fof.md).
+  The scan checks name collisions before replaying the proof.
   For a bounded class of untyped AVATAR proofs over typed originals,
   it reconstructs the erased inputs, checks the sort tags and witnesses,
   and verifies the closing conflict. See `tests/atp/native_tff_sww.sh`.

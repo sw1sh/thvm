@@ -3571,6 +3571,9 @@ static int pc_parse_problem_record(const char *rec, int group) {
   return ok;
 }
 
+static void pc_collect_labels(Term t, int *stamp, int mark, int *out, int *n, int cap);
+#include "atp_cli/pc_stream_fof.c"
+
 static void pc_load_problem_text(char *text, const char *path, TpIncludeBudget *budget);
 
 // An include() directive of the problem file at `path`: its expansion
@@ -3730,8 +3733,23 @@ static int pc_load_problem(const char *dpath) {
   }
 #endif
   tp_blank_comments(text);
-  TpIncludeBudget budget = {.bytes = PC_ORIGINAL_BYTES - len, .reads = PC_ORIGINAL_INCLUDES};
+  TpOversizedFile file = {0};
+  const char *goal = pc_stream_goal(text, len);
+  TpIncludeBudget budget = {.bytes = PC_ORIGINAL_BYTES - len, .reads = PC_ORIGINAL_INCLUDES,
+                            .large = goal ? &file : NULL};
   pc_load_problem_text(text, cand[found], &budget);
+  if (file.fp) {
+    int ok = budget.refused && budget.reads == PC_ORIGINAL_INCLUDES - 1 &&
+             pc_stream_problem(file, goal, len);
+    fclose(file.fp);
+    if (ok) {
+      // Only the cited subset was materialized. Keep pc_prob_unparsed
+      // set so absence from that subset can never refute a citation.
+      free(text);
+      pc_prob_state = 1;
+      return 0;
+    }
+  }
   free(text);
   if (budget.refused) {
     if (getenv("THVM_PROOFCHECK_DBG")) {
@@ -3746,7 +3764,6 @@ static int pc_load_problem(const char *dpath) {
 
 static int  pc_label_in_prob(u32 L);                       // symbol index section
 static int  pc_step_has(int j, u32 L);
-static void pc_collect_labels(Term t, int *stamp, int mark, int *out, int *n, int cap);
 
 // Free variables of `t` (binder-aware) all among the ids in `ok`?
 static int pc_fv_within(Term t, const u32 *ok, u32 nok, u8 *bound) {

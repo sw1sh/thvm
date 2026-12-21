@@ -45,7 +45,15 @@ static FILE *tp_open_regular(const char *path, int *opened) {
   return fp;
 }
 
-static char *tp_read_file_limited(const char *path, size_t *len_out, size_t limit) {
+// A caller that can scan a large file may keep the already checked
+// regular file. Never try another path after a limit or read failure.
+typedef struct {
+  FILE *fp;
+  size_t bytes;
+} TpOversizedFile;
+
+static char *tp_read_file_or_stream(const char *path, size_t *len_out, size_t limit,
+                                    TpOversizedFile *large) {
   int opened = 0;
   if (len_out != NULL) {
     *len_out = 0u;
@@ -83,7 +91,11 @@ static char *tp_read_file_limited(const char *path, size_t *len_out, size_t limi
     if (len_out != NULL) {
       *len_out = SIZE_MAX;
     }
-    fclose(fp);
+    if (large && !large->fp) {
+      *large = (TpOversizedFile){fp, (size_t)n};
+    } else {
+      fclose(fp);
+    }
     return NULL;
   }
   char *buf = (char *)malloc((size_t)n + 1u);
@@ -125,13 +137,17 @@ static char *tp_read_file_limited(const char *path, size_t *len_out, size_t limi
   return buf;
 }
 
+static char *tp_read_file_limited(const char *path, size_t *len_out, size_t limit) {
+  return tp_read_file_or_stream(path, len_out, limit, NULL);
+}
+
 static char *tp_read_file(const char *path, size_t *len_out) {
   return tp_read_file_limited(path, len_out, SIZE_MAX);
 }
 
 // Resolve an include('NAME') against dirname(problem), $TPTP, CWD.
-static char *tp_resolve_include_limited(const char *problem_path, const char *inc,
-                                       size_t *len, size_t limit) {
+static char *tp_resolve_include_stream(const char *problem_path, const char *inc,
+                                       size_t *len, size_t limit, TpOversizedFile *large) {
   static char cand[4096];
   const char *slash = strrchr(problem_path, '/');
   if (slash != NULL) {
@@ -139,7 +155,7 @@ static char *tp_resolve_include_limited(const char *problem_path, const char *in
     if (limit != SIZE_MAX && (n < 0 || (size_t)n >= sizeof cand)) {
       return NULL;
     }
-    char *b = tp_read_file_limited(cand, len, limit);
+    char *b = tp_read_file_or_stream(cand, len, limit, large);
     if (b != NULL || (len != NULL && *len == SIZE_MAX)) {
       return b;
     }
@@ -150,12 +166,17 @@ static char *tp_resolve_include_limited(const char *problem_path, const char *in
     if (limit != SIZE_MAX && (n < 0 || (size_t)n >= sizeof cand)) {
       return NULL;
     }
-    char *b = tp_read_file_limited(cand, len, limit);
+    char *b = tp_read_file_or_stream(cand, len, limit, large);
     if (b != NULL || (len != NULL && *len == SIZE_MAX)) {
       return b;
     }
   }
-  return tp_read_file_limited(inc, len, limit);
+  return tp_read_file_or_stream(inc, len, limit, large);
+}
+
+static char *tp_resolve_include_limited(const char *problem_path, const char *inc,
+                                       size_t *len, size_t limit) {
+  return tp_resolve_include_stream(problem_path, inc, len, limit, NULL);
 }
 
 static char *tp_resolve_include(const char *problem_path, const char *inc, size_t *len) {
@@ -558,6 +579,7 @@ typedef struct {
   size_t bytes;
   int    reads;
   int    refused;
+  TpOversizedFile *large;
 } TpIncludeBudget;
 
 static char *tp_include_read(const char *path, const char *name, TpIncludeBudget *budget) {
@@ -570,7 +592,7 @@ static char *tp_include_read(const char *path, const char *name, TpIncludeBudget
   }
   budget->reads--;
   size_t length = 0;
-  char *text = tp_resolve_include_limited(path, name, &length, budget->bytes);
+  char *text = tp_resolve_include_stream(path, name, &length, budget->bytes, budget->large);
   if (!text) {
     budget->refused = length == SIZE_MAX;
     return NULL;
