@@ -157,6 +157,19 @@ cnf(done,plain,$false,inference(trivial_inequality_removal,[status(thm)],[triv])
 % SZS output end Proof for input
 EOF
 positive 14 3
+# A flattened ground name may refer to truth values from this encoding.
+# Check the definition itself for freshness, recursion and unknown symbols.
+cp proof.p direct
+sed '/^cnf(encoded,/i\
+cnf(alias,axiom,rhs=ifeq(c,d,false,true),introduced(definition,[new_symbols(definition,[rhs])])).
+  /^cnf(encoded,/s/,plain,/,axiom,/' direct > proof.p
+positive 15 3
+reject recursive '/^cnf(alias,/s/ifeq(c/ifeq(rhs/'
+reject undeclared '/^cnf(alias,/s/ifeq(c/ifeq(other/'
+reject shadow '/^cnf(alias,/s/rhs/true/g'
+reject reused_name '/^cnf(alias,/s/rhs/c/g'
+reject missing_branch '/^cnf(encoded,/s/ifeq(c,d,false,true)/false/'
+mv direct proof.p
 reject missing_test '/^cnf(encoded,/s/ifeq(c,d,false,true)/false/'
 reject wrong_arg '/^cnf(encoded,/s/ifeq(c,d/ifeq(a,d/'
 reject same_value '/^cnf(goal,/s/true != false/true != true/'

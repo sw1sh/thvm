@@ -121,6 +121,20 @@ Two surfaces drive it:
   change a single site using one instance of the cited equation,
   even when the parents already conflict.
   See `tests/atp/native_completion_predicates.sh`.
+
+  When predicate clauses also contain equality, duplicating a
+  one-element model need not preserve the equations. The checker
+  therefore requires a cited positive unit and a cited negative goal
+  with the same predicate. The original signature fixes the arity, so
+  these literals contradict each other in every one-element model.
+  A larger model can interpret the predicate as a function returning
+  one of two values. The checker keeps both sides of each equality
+  test, maps each predicate test to an equality with `true`, and
+  checks all variable occurrences together. A ground alias can use
+  `ifeq`, `true` and `false` once the disjunction of disequalities
+  and its encoded goal justify all three symbols. Each alias still
+  needs a fresh name and a well-founded definition. See
+  `tests/atp/native_completion_mixed.sh`.
   The checker reads
   monomorphic typed first-order (TFF) formulas and type declarations in
   proofs and cited inputs. In strict mode it binds guarded integer

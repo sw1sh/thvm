@@ -131,8 +131,8 @@ static int pc_completion_negative(const PcCompletion *s, Term source, const PcSt
         !pc_completion_app(l, yes, 0u) || !pc_completion_app(r, no, 0u)) {
       return 0;
     }
-  } else if (st->role != PC_ROLE_PLAIN || !pc_plain_eq(st->formula, &l, &r) ||
-             !pc_completion_app(r, yes, 0u)) {
+  } else if ((st->role != PC_ROLE_PLAIN && st->role != PC_ROLE_AXIOM) ||
+             !pc_plain_eq(st->formula, &l, &r) || !pc_completion_app(r, yes, 0u)) {
     return 0;
   }
   for (int j = 0; j < n; j++) {
@@ -185,58 +185,99 @@ static int pc_completion_signature(Term t, int predicate, u8 *signature) {
   return 1;
 }
 
-static int pc_completion_predicates(u32 truth) {
+// A mixed problem cannot in general be duplicated. A positive fact
+// and a negative goal with the same predicate rule out a singleton.
+// Require both to occur among the checked images of cited clauses.
+static int pc_completion_predicates(u32 truth, u32 *denied) {
   u8 signature[PC_E_LIMIT * 4] = {0};
-  if (!pc_prob_direct_text || truth == PC_NOT_FOUND || pc_label_in_prob(truth) ||
-      pc_nsyms > (int)sizeof signature) {
+  if (truth == PC_NOT_FOUND || pc_label_in_prob(truth) || pc_nsyms > (int)sizeof signature) {
     return 0;
   }
-  int goals = 0;
+  int goals = 0, mixed = 0;
   for (int i = 0; i < pc_nprob; i++) {
     Term lits[PC_SUP_LITS];
-    int n = 0;
+    int n = 0, positive = 0;
     int goal = pc_prob[i].role == PC_ROLE_NEGCONJ;
     if (!pc_prob[i].completion_cnf || !pc_clause_lits(pc_prob[i].formula, lits, &n) ||
         n < 1 || n > 8 || (goal && (n != 1 || ++goals > 1 || pc_max_var(lits[0])))) {
       return 0;
     }
     for (int j = 0; j < n; j++) {
-      int neg = pc_completion_app(lits[j], PC_LAB_NOT, 1u);
-      if (neg != (goal || j < n - 1) ||
-          !pc_completion_signature(neg ? term_ctr_at(lits[j], 0) : lits[j], 1, signature)) {
+      int neg;
+      Term atom = pc_lit_atom(lits[j], &neg), a, b;
+      positive += !neg;
+      if (pc_plain_eq(atom, &a, &b)) {
+        if (goal || !pc_completion_signature(a, 0, signature) ||
+            !pc_completion_signature(b, 0, signature)) {
+          return 0;
+        }
+        mixed = 1;
+      } else if (!pc_completion_signature(atom, 1, signature)) {
         return 0;
+      } else if (goal) {
+        *denied = term_ext(atom);
       }
     }
+    if (positive != !goal) {
+      return 0;
+    }
   }
-  return goals == 1;
+  return goals == 1 ? 1 + mixed : 0;
 }
 
-// Every premise must test the same truth value. A failed test yields
-// that value too. One variable map covers every premise and the head.
+static int pc_completion_atom(Term atom, Term a, Term b, u32 truth,
+                              Term *source, Term *image, int *n) {
+  Term l, r;
+  if (pc_plain_eq(atom, &l, &r)) {
+    source[*n] = r;
+    image[(*n)++] = b;
+  } else {
+    if (!pc_completion_app(b, truth, 0u)) {
+      return 0;
+    }
+    l = atom;
+  }
+  source[*n] = l;
+  image[(*n)++] = a;
+  return 1;
+}
+
+// Every failed condition yields the outer right-hand side. All tests
+// and the unique positive literal share a single variable renaming.
 static int pc_completion_horn(const PcCompletion *s, u32 truth, Term source, const PcStep *st) {
-  Term lits[PC_SUP_LITS], atoms[8], image[8], l, r;
-  int n = 0;
+  Term lits[PC_SUP_LITS], atoms[16], image[16], head = 0, l, r;
+  int n = 0, k = 0;
   int goal = st->role == PC_ROLE_NEGCONJ;
   if (!pc_clause_lits(source, lits, &n) || n < 1 || n > 8 ||
       (goal && (n != 1 || !pc_completion_app(lits[0], PC_LAB_NOT, 1u) ||
                 !pc_completion_app(st->formula, PC_LAB_NOT, 1u))) ||
-      (!goal && st->role != PC_ROLE_PLAIN) ||
-      !pc_plain_eq(goal ? term_ctr_at(st->formula, 0) : st->formula, &l, &r) ||
-      !pc_completion_app(r, truth, 0u)) {
+      (!goal && st->role != PC_ROLE_PLAIN && st->role != PC_ROLE_AXIOM) ||
+      !pc_plain_eq(goal ? term_ctr_at(st->formula, 0) : st->formula, &l, &r)) {
     return 0;
   }
-  for (int j = 0; j < n - 1; j++) {
-    if (!pc_completion_app(lits[j], PC_LAB_NOT, 1u) || !pc_completion_app(l, s->cond, 4u) ||
-        !term_eq_struct(term_ctr_at(l, 1), r) || !term_eq_struct(term_ctr_at(l, 3), r)) {
+  Term a, b;
+  if (n == 1 && pc_plain_eq(lits[0], &a, &b)) {
+    return pc_completion_match((Term[]){a, b}, (Term[]){l, r}, 2) ||
+           pc_completion_match((Term[]){a, b}, (Term[]){r, l}, 2) ? 2 : 0;
+  }
+  for (int j = 0; j < n; j++) {
+    int neg;
+    Term atom = pc_lit_atom(lits[j], &neg);
+    if (!neg || goal) {
+      if (head) {
+        return 0;
+      }
+      head = atom;
+      continue;
+    }
+    if (!pc_completion_app(l, s->cond, 4u) || !term_eq_struct(term_ctr_at(l, 3), r) ||
+        !pc_completion_atom(atom, term_ctr_at(l, 0), term_ctr_at(l, 1), truth, atoms, image, &k)) {
       return 0;
     }
-    atoms[j] = term_ctr_at(lits[j], 0);
-    image[j] = term_ctr_at(l, 0);
     l = term_ctr_at(l, 2);
   }
-  atoms[n - 1] = goal ? term_ctr_at(lits[n - 1], 0) : lits[n - 1];
-  image[n - 1] = l;
-  if (pc_ix_of(term_ext(atoms[n - 1])) < 0 || !pc_completion_match(atoms, image, n)) {
+  if (!head || !pc_completion_atom(head, l, r, truth, atoms, image, &k) ||
+      !pc_completion_match(atoms, image, k)) {
     return 0;
   }
   return goal ? 1 : n == 1 ? 2 : 4;
@@ -328,7 +369,9 @@ static void pc_completion_prepare(void) {
     }
   }
   u32 truth = pc_lookup("true");
-  int horn = s.cond != PC_NOT_FOUND && pc_completion_predicates(truth);
+  u32 denied = PC_NOT_FOUND;
+  int horn = s.cond != PC_NOT_FOUND ? pc_completion_predicates(truth, &denied) : 0;
+  int witness = 0;
   int images = 0, negative = 0, neg_parent = -1;
   u8 equation[PC_E_LIMIT] = {0};
   for (int i = 0; i < pc_nstep; i++) {
@@ -345,10 +388,16 @@ static void pc_completion_prepare(void) {
     }
     if (st->completion_source == PC_E_NAMED) {
       // Ground subterm aliases are still checked by pc_check_definition.
-      if (horn || s.cond == PC_NOT_FOUND || st->role != PC_ROLE_AXIOM || pc_max_var(f) ||
-          pc_has_label(f, s.cond)) {
+      Term a, b;
+      if (s.cond == PC_NOT_FOUND || st->role != PC_ROLE_AXIOM || !pc_plain_eq(f, &a, &b) ||
+          pc_max_var(f) || st->n_new_syms != 1) {
         return;
       }
+      u32 label = pc_lookup(st->new_syms[0]);
+      if (label == PC_NOT_FOUND || label == s.cond || label == truth || label == pc_lookup("false")) {
+        return;
+      }
+      equation[i] = 1u;
       continue;
     }
     if (st->completion_source == PC_E_BARE) {
@@ -403,6 +452,9 @@ static void pc_completion_prepare(void) {
         int image = pc_completion_horn(&s, truth, p->formula, st);
         if (!image || (image == 1 && (images & 1))) {
           return;
+        }
+        if (image == 2 && term_ext(p->formula) == denied) {
+          witness = 1;
         }
         images |= image;
         equation[i] = 1u;
@@ -494,10 +546,11 @@ static void pc_completion_prepare(void) {
     }
   }
   if ((!negative || negative == 3) &&
-      (horn ? images == 7 && helpers == 4 : encoded && helpers == encoded) &&
+      (horn ? images == 7 && helpers == 4 && (horn == 1 || witness) : encoded && helpers == encoded) &&
       !strcmp(pc_steps[pc_nstep - 1].rule_name, "trivial_inequality_removal")) {
     for (int i = 0; i < pc_nstep; i++) {
       pc_steps[i].completion_checked = accept[i];
+      pc_steps[i].completion_values = negative == 3 && pc_steps[i].completion_source == PC_E_NAMED;
     }
   }
 }

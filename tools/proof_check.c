@@ -2322,6 +2322,7 @@ typedef struct {
   u8    native_source;
   u8    completion_source;
   u8    completion_checked;
+  u8    completion_values;     // alias can use a jointly checked conditional and truth values
 } PcStep;
 
 static PcStep *pc_steps = NULL;
@@ -4018,6 +4019,10 @@ static int pc_check_definition(int idx, const char **why) {
     for (int k = 0; k < nb; k++) {
       u32 M = PC_LAB_BASE + (u32)buf[k];
       if (pc_label_in_prob(M)) continue;
+      if (st->completion_values &&
+          (M == pc_lookup("ifeq") || M == pc_lookup("true") || M == pc_lookup("false"))) {
+        continue;
+      }
       int declared = 0;
       for (int j = 0; j < pc_nstep && !declared; j++) {
         if (j == idx) continue;
