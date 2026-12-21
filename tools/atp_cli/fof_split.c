@@ -1246,13 +1246,13 @@ static int fof_fdi_symbol(const FolClause *c, char *nm, size_t cap) {
   return lab != 0u && prov_sym_name(lab, nm, cap);
 }
 
-enum { FOF_FD_STEPS = 32 };
+enum { CLI_UNIT_STEPS = 32 };
 
 typedef struct {
   CnfFdRec   trace;
   FolTrace   direct;
-  u32        rule[FOF_FD_STEPS];
-  FolClause *mid[FOF_FD_STEPS - 1];
+  u32        rule[CLI_UNIT_STEPS];
+  FolClause *mid[CLI_UNIT_STEPS - 1];
 } FofFdPath;
 
 static int fof_fd_unit(const FolClause *c) {
@@ -1271,13 +1271,58 @@ static int fof_fd_step(const FolClause *rule, const FolClause *src, const FolCla
                      term_ctr_at(b, 0u), term_ctr_at(b, 1u));
 }
 
+static int cli_unit_has_rule(const AtpRederiveStep *rules, u32 nr, u32 id) {
+  for (u32 j = 0u; j < nr; j++) {
+    if (rules[j].eq == id) {
+      return 1;
+    }
+  }
+  return 0;
+}
+
+// Both writers know a path through these equation pairs. The field eq
+// names the original incoming rule, or the rule itself in the rule list.
+static u32 cli_unit_path(const AtpRederiveStep *row, u32 n,
+                         const AtpRederiveStep *rule, u32 nr,
+                         u32 *next, u32 *via, double end) {
+  u32 cost[CLI_UNIT_STEPS + 1], probes = 0u;
+  cost[n] = 0u;
+  for (u32 i = n; i-- > 0u;) {
+    next[i] = i + 1u;
+    via[i] = row[i + 1u].eq;
+    cost[i] = cost[i + 1u] + 1u;
+    for (u32 j = n; j > i + 1u && cost[i] > 1u; j--) {
+      if (cost[j] + 1u >= cost[i]) {
+        continue;
+      }
+      for (u32 k = 0u; k < nr; k++) {
+        if (!(probes++ & 31u) && (cli_wall_now() >= end || embedded_abort_requested())) {
+          return 0u;
+        }
+        if (pc_demod_eq(rule[k].l, rule[k].r, row[i].l, row[i].r, row[j].l, row[j].r)) {
+          next[i] = j;
+          via[i] = rule[k].eq;
+          cost[i] = cost[j] + 1u;
+          break;
+        }
+      }
+    }
+  }
+  return cost[0];
+}
+
+static AtpRederiveStep fof_fd_pair(const FolClause *c, u32 rule) {
+  Term eq = c->lits[0].atom;
+  return (AtpRederiveStep){term_ctr_at(eq, 0u), term_ctr_at(eq, 1u), rule};
+}
+
 static int fof_fd_unconditional(const CnfState *s, u32 id) {
   return id < s->n && (!s->cassume || !s->cassume[id]) && (!s->cguard || !s->cguard[id]);
 }
 
 // A simplification can undo part of the generating inference. Test the
 // stored conclusion against its two parents before emitting either one.
-static int fof_fd_direct(const CnfState *s, u32 id, const u32 *rules, u32 nr,
+static int fof_fd_direct(const CnfState *s, u32 id, const AtpRederiveStep *rules, u32 nr,
                          const FolClause *dst, FolTrace *direct, double end) {
   const FolTrace *t = &s->trace[id];
   if ((t->rule != FOL_INF_DEMOD && t->rule != FOL_INF_PARAMOD) ||
@@ -1291,7 +1336,7 @@ static int fof_fd_direct(const CnfState *s, u32 id, const u32 *rules, u32 nr,
       continue;
     }
     for (u32 j = 0u; j <= nr; j++) {
-      u32 r = j ? rules[j - 1u] : parent[1u - side];
+      u32 r = j ? rules[j - 1u].eq : parent[1u - side];
       const FolClause *eq = cnf_clause_at(s, r);
       if (r == parent[side] || (j && r == parent[1u - side]) ||
           (!j && (!fof_fd_unit(eq) || eq->lits[0].sign))) {
@@ -1313,82 +1358,59 @@ static int fof_fd_direct(const CnfState *s, u32 id, const u32 *rules, u32 nr,
 // rule in this very chain. NULL means the initial step alone now suffices.
 static const CnfFdRec *fof_short_fd(const CnfState *s, u32 id, const CnfFdRec *fd,
                                    FofFdPath *path, double end) {
-  if (!fd->n || fd->n > FOF_FD_STEPS || !fof_fd_unconditional(s, id) ||
+  if (!fd->n || fd->n > CLI_UNIT_STEPS || !fof_fd_unconditional(s, id) ||
       cli_wall_now() >= end || embedded_abort_requested()) {
     return fd;
   }
-  u32 n = fd->n, nr = 0u, rules[FOF_FD_STEPS];
-  const FolClause *row[FOF_FD_STEPS + 1];
-  row[n] = cnf_clause_at(s, id);
-  if (!fof_fd_unit(row[n])) {
+  u32 n = fd->n, nr = 0u;
+  AtpRederiveStep row[CLI_UNIT_STEPS + 1], rules[CLI_UNIT_STEPS];
+  const FolClause *dst = cnf_clause_at(s, id);
+  if (!fof_fd_unit(dst)) {
     return fd;
   }
+  row[n] = fof_fd_pair(dst, fd->rule[n - 1u]);
   for (u32 i = 0u; i < n; i++) {
-    row[i] = i ? fd->mid[i - 1u] : fd->pre;
-    if (!fof_fd_unit(row[i])) {
+    const FolClause *src = i ? fd->mid[i - 1u] : fd->pre;
+    if (!fof_fd_unit(src) || src->lits[0].sign != dst->lits[0].sign) {
       return fd;
     }
-    u32 r = fd->rule[i], j = 0u;
-    while (j < nr && rules[j] != r) {
-      j++;
-    }
-    if (j == nr) {
+    row[i] = fof_fd_pair(src, i ? fd->rule[i - 1u] : 0u);
+    u32 r = fd->rule[i];
+    if (!cli_unit_has_rule(rules, nr, r)) {
       const FolClause *q = cnf_clause_at(s, r);
       if (!fof_fd_unconditional(s, r) || !fof_fd_unit(q) || q->lits[0].sign) {
         return fd;
       }
-      rules[nr++] = r;
+      rules[nr++] = fof_fd_pair(q, r);
     }
   }
-  if (s->trace && fof_fd_direct(s, id, rules, nr, row[n], &path->direct, end)) {
+  if (s->trace && fof_fd_direct(s, id, rules, nr, dst, &path->direct, end)) {
     return NULL;
   }
   if (n == 1u) {
     return fd;
   }
-  u32 cost[FOF_FD_STEPS + 1], next[FOF_FD_STEPS], via[FOF_FD_STEPS], probes = 0u;
-  cost[n] = 0u;
-  for (u32 i = n; i-- > 0u;) {
-    next[i] = i + 1u;
-    via[i] = fd->rule[i];
-    cost[i] = cost[i + 1u] + 1u;
-    for (u32 j = n; j > i + 1u && cost[i] > 1u; j--) {
-      if (cost[j] + 1u >= cost[i]) {
-        continue;
-      }
-      for (u32 k = 0u; k < nr; k++) {
-        if (!(probes++ & 31u) && (cli_wall_now() >= end || embedded_abort_requested())) {
-          return fd;
-        }
-        if (fof_fd_step(cnf_clause_at(s, rules[k]), row[i], row[j])) {
-          next[i] = j;
-          via[i] = rules[k];
-          cost[i] = cost[j] + 1u;
-          break;
-        }
-      }
-    }
+  u32 next[CLI_UNIT_STEPS], via[CLI_UNIT_STEPS];
+  u32 cost = cli_unit_path(row, n, rules, nr, next, via, end);
+  if (!cost) {
+    return fd;
   }
   // Only fold prefixes of the chosen path, using its rules. Reviving a
   // skipped rule could pull a longer derivation back into the proof.
   u32 start = 0u;
   FolTrace direct;
-  if (s->trace && cost[0] > 1u) {
-    u32 chain[FOF_FD_STEPS], length = 0u;
+  if (s->trace && cost > 1u) {
+    u32 chain[CLI_UNIT_STEPS], length = 0u;
     nr = 0u;
     for (u32 j = 0u; j < n; j = next[j]) {
       chain[length++] = j;
-      u32 k = 0u;
-      while (k < nr && rules[k] != via[j]) {
-        k++;
-      }
-      if (k == nr) {
-        rules[nr++] = via[j];
+      if (!cli_unit_has_rule(rules, nr, via[j])) {
+        rules[nr++].eq = via[j];
       }
     }
     while (length > 1u) {
       u32 j = chain[--length];
-      if (fof_fd_direct(s, id, rules, nr, row[j], &direct, end)) {
+      if (fof_fd_direct(s, id, rules, nr, fd->mid[j - 1u], &direct, end)) {
         start = j;
         break;
       }
@@ -1400,7 +1422,7 @@ static const CnfFdRec *fof_short_fd(const CnfState *s, u32 id, const CnfFdRec *f
       path->direct = direct;
     }
   }
-  if (cost[start] == n) {
+  if (!start && cost == n) {
     return fd;
   }
   u32 length = 0u;
@@ -1414,21 +1436,19 @@ static const CnfFdRec *fof_short_fd(const CnfState *s, u32 id, const CnfFdRec *f
   return &path->trace;
 }
 
+static double cli_short_end(double now, double remaining) {
+  if (remaining <= 0.002) {
+    return 0.0;
+  }
+  return now + fmin(0.010, (remaining - 0.002) * 0.1);
+}
+
 static double fof_short_end(void) {
   if (!cli_shorten_proof()) {
     return 0.0;
   }
-  double now = cli_wall_now(), span = 0.010;
-  if (g_cli_fe_deadline > 0.0) {
-    double spare = g_cli_fe_deadline - now - 0.002;
-    if (spare <= 0.0) {
-      return 0.0;
-    }
-    if (spare * 0.1 < span) {
-      span = spare * 0.1;
-    }
-  }
-  return now + span;
+  double now = cli_wall_now();
+  return cli_short_end(now, g_cli_fe_deadline > 0.0 ? g_cli_fe_deadline - now : 1.0);
 }
 
 static int prepass_emit_c(FILE *out, CnfState *s, u32 id, u8 *done,

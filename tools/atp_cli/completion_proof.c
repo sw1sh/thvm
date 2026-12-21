@@ -12,6 +12,7 @@ typedef struct {
 
 static CompletionProofOptions g_completion_proof;
 static u32 g_completion_trace_depth;
+static double g_completion_short_end;
 
 static int cli_emit_late(void) {
   return (g_completion_proof.abort_requested != NULL &&
@@ -658,6 +659,7 @@ static u32 cli_bridge_rescue(AtpState *s, Term tl, Term tr, u32 below,
 
 static u32 cli_emit_trace(FILE *fp, AtpState *s, const PrProblem *pr,
                           u32 ti, u8 *printed);
+static u32 cli_short_steps(AtpState *s, u32 parent, AtpRederiveStep *rd, u32 n, double end);
 
 // Treatment chain of record ti (the search recorded none): replay it
 // (thvm_atp_rederive), print the cited equations' derivations, then one
@@ -672,6 +674,9 @@ static int cli_emit_rederived(FILE *fp, AtpState *s, const PrProblem *pr,
   if (rd == NULL) return 0;
   u32 n = thvm_atp_rederive(s, ti, rd, CLI_RD_MAX);
   if (n == 0u) { free(rd); return 0; }
+  if (g_completion_short_end > 0.0 && n > 1u) {
+    n = cli_short_steps(s, parent, rd, n, g_completion_short_end);
+  }
   for (u32 k = 0; k < n; k++) {
     rd[k].eq = cli_emit_trace(fp, s, pr, rd[k].eq, printed);
   }
@@ -1162,6 +1167,54 @@ static u8 cli_tp_cached(AtpState *s, u32 ti, Term *l, Term *r) {
   return 1;
 }
 
+static int cli_short_pair(Term l, Term r) {
+  u32 size = atp_goal_size_capped(l, 256u, 1u);
+  return atp_goal_size_capped(r, 256u, size) <= 256u;
+}
+
+static int cli_short_rule(AtpState *s, u32 id, AtpRederiveStep *rule) {
+  // Avoid unpacking additional trace terms into the emission heap.
+  if (id >= s->n_trace || (id >= g_cli_tp_n && s->trace_pack)) {
+    return 0;
+  }
+  rule->eq = id;
+  return cli_tp_cached(s, id, &rule->l, &rule->r) && cli_short_pair(rule->l, rule->r);
+}
+
+// Choose the route before visiting the rule proofs so a skipped rule
+// does not leave its unused supporting derivation in the certificate.
+static u32 cli_short_steps(AtpState *s, u32 parent, AtpRederiveStep *rd, u32 n, double end) {
+  AtpRederiveStep row[CLI_UNIT_STEPS + 1], rule[CLI_UNIT_STEPS];
+  if (n < 2u || n > CLI_UNIT_STEPS || cli_wall_now() >= end || cli_emit_late() ||
+      !cli_short_rule(s, parent, row)) {
+    return n;
+  }
+  u32 nr = 0u;
+  for (u32 i = 0u; i < n; i++) {
+    if (!cli_short_pair(rd[i].l, rd[i].r)) {
+      return n;
+    }
+    row[i + 1u] = rd[i];
+    if (!cli_unit_has_rule(rule, nr, rd[i].eq)) {
+      if (!cli_short_rule(s, rd[i].eq, rule + nr)) {
+        return n;
+      }
+      nr++;
+    }
+  }
+  u32 next[CLI_UNIT_STEPS], via[CLI_UNIT_STEPS];
+  u32 cost = cli_unit_path(row, n, rule, nr, next, via, end);
+  if (!cost || cost == n || cli_wall_now() >= end || cli_emit_late()) {
+    return n;
+  }
+  u32 length = 0u;
+  for (u32 i = 0u; i < n; i = next[i]) {
+    rd[length] = row[next[i]];
+    rd[length++].eq = via[i];
+  }
+  return length;
+}
+
 // Resolve by replay. An unorientable equation's recorded index can name an
 // equation-set slot instead of a rule slot. Dead rules remain in the trace.
 static u32 cli_resolve_step_trace(AtpState *s, const AtpProofStep *st) {
@@ -1585,6 +1638,7 @@ static void completion_proof_reset(AtpState *s) {
   g_completion_prefix_problem = NULL;
   g_completion_prefix = "X";
   g_completion_trace_depth = 0;
+  g_completion_short_end = 0.0;
   g_completion_proof = (CompletionProofOptions){0};
 }
 
@@ -1599,6 +1653,13 @@ static int completion_write_proof(FILE *out, AtpState *s, const PrProblem *pr,
     return 0;
   }
   g_completion_proof = options;
+  g_completion_short_end = 0.0;
+  if (options.shorten) {
+    double now = cli_wall_now();
+    u64 us = atp_now_us();
+    double remaining = options.deadline_us ? (double)options.deadline_us - (double)us : 1000000.0;
+    g_completion_short_end = cli_short_end(now, remaining * 1e-6);
+  }
   g_cli_goal_chains_done = 0;
   thvm_atp_rederive_deadline(options.deadline_us);
   // FOF-path derivations include fof() conversion records, so the

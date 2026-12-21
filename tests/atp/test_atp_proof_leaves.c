@@ -1265,6 +1265,9 @@ static void test_completion_citations(void) {
   u32 rev = atp_trace_push(state, TRACE_ORIENT, ax, ATP_TRACE_NONE, pr.eq_r[0], pr.eq_l[0]);
   u32 same = atp_trace_push(state, TRACE_SIMPLIFY, rev, ATP_TRACE_NONE, pr.eq_l[0], pr.eq_r[0]);
   u32 inst = atp_trace_push(state, TRACE_FVI, same, ATP_TRACE_NONE, pr.goal_l, pr.goal_r);
+  Term fa = pr.goal_l, a = pr.goal_r, ffa = term_new_ctr(term_ext(fa), &fa, 1u);
+  u32 both = atp_trace_push(state, TRACE_FVI, ax, ATP_TRACE_NONE, ffa, fa);
+  u32 nested = atp_trace_push(state, TRACE_AXIOM, ATP_TRACE_NONE, ATP_TRACE_NONE, ffa, a);
   char *proof = NULL;
   size_t len = 0;
   FILE *out = open_memstream(&proof, &len);
@@ -1273,6 +1276,17 @@ static void test_completion_citations(void) {
   if (out != NULL && printed != NULL && inst != ATP_TRACE_NONE) {
     g_completion_proof = (CompletionProofOptions){.path = "input", .shorten = 1};
     cli_tp_cache_reset(state);
+    AtpRederiveStep parallel[] = {{fa, fa, ax}, {fa, a, ax}};
+    AtpRederiveStep serial[] = {{fa, a, ax}, {a, a, ax}};
+    double end = cli_wall_now() + 2.0;
+    check(cli_short_steps(state, both, parallel, 2u, 0.0) == 2u && parallel[0].r == fa,
+          name, "keep a completion chain after expiry");
+    check(cli_short_steps(state, both, parallel, 2u, end) == 1u &&
+              parallel[0].l == fa && parallel[0].r == a && parallel[0].eq == ax,
+          name, "combine disjoint demodulations on opposite sides in completion");
+    check(cli_short_steps(state, nested, serial, 2u, end) == 2u &&
+              serial[0].l == fa && serial[1].l == a,
+          name, "keep nested demodulations in separate completion links");
     check(cli_emit_trace(out, state, &pr, inst, printed) == inst &&
               cli_emit_trace(out, state, &pr, same, printed) == ax,
           name, "only pure renamings and reversals share their parent's identity");
