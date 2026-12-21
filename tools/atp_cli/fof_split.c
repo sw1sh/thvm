@@ -2704,7 +2704,7 @@ typedef struct {
   u8     context_subsumption;
   u8     emit_saturation;
   u32    nwc10;       // non-goal weight coefficient x10 (0 = engine default)
-  u32    fdi;         // Vampire's function definition introduction threshold, 0 off (needs vorder)
+  u32    fdi;         // Vampire's function definition introduction threshold, 0 off (needs VGEN)
   u8     input_eq_resolution;
   int    sos;         // 0 engine default, or an explicit FOF_SOS mode
   u8     sos_units;   // add positive units sharing a goal constant to support
@@ -2738,6 +2738,7 @@ typedef struct {
   u8     vq;          // 1 Vampire's passive container and literal ordering (cnf_set_vq mode 1)
   u8     ep;          // Vampire's equality proxy: 0 off, 1 R, 2 RS, 3 RST, 4 RSTC
   u8     vorder;      // 1 Vampire's passive container and generation order (fof_lane_vampire_order)
+  u8     vgen, vgen_explicit;
   u8     hyp_assume;  // 1 hypothesis records are assumptions, no goal clauses (as THVM_FOL_HYP_GOAL=0)
   u8     cnf;         // the lane's clausifier: 0 the load's, else 1 + FOF_CNF_* at naming
                       // threshold nm (the problem is loaded again, tptp_portfolio.c)
@@ -3935,15 +3936,17 @@ static u8 *fof_formula_theory_sources(int ncl);
 
 // A lane's .vorder runs Vampire's passive container (mode 2: without its
 // literal ordering, so a saturation still answers) and generation order
-// unless THVM_FOL_VQ / THVM_FOL_VGEN say otherwise; .vq asks for the
-// literal ordering too.
+// unless THVM_FOL_VQ or THVM_FOL_VGEN say otherwise. Explicit .vq and
+// .vgen settings override the corresponding choice for this lane.
 static void fof_lane_vampire_order(CnfState *s, const FofPpCfg *cfg) {
   if (cfg->vq) {
     cnf_set_vq(s, 1u);
   } else if (cfg->vorder && getenv("THVM_FOL_VQ") == NULL) {
     cnf_set_vq(s, 2u);
   }
-  if (cfg->vorder && getenv("THVM_FOL_VGEN") == NULL) {
+  if (cfg->vgen_explicit) {
+    cnf_set_vgen(s, cfg->vgen);
+  } else if (cfg->vorder && getenv("THVM_FOL_VGEN") == NULL) {
     cnf_set_vgen(s, 1u);
   }
   if (cfg->prc && s->vgen != NULL && getenv("THVM_FOL_PRC") == NULL) {

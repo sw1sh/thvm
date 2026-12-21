@@ -501,7 +501,7 @@ static void cnf_fdi_generate(CnfState *s) {
       cnf_reclaim(m.mark, m.gc, m.kbo);
       continue;
     }
-    r->lits[0].atom = cnf_vg_eq_atom(vg, sf, t);
+    r->lits[0].atom = cnf_vg_eq_atom(vg, FOL_LAB_EQ, sf, t);
     r->lits[0].sign = 0u;
     cnf_vg_emit_num(s, r, FOL_INF_FDEF, FOL_NO_PARENT, FOL_NO_PARENT, m, d->num);
   }

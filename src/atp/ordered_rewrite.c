@@ -1016,8 +1016,12 @@ static u32 atp_twee_term_score(Term t) {
   }
   if (dbg) { g_twee_dbg_calls++; g_twee_dbg_ctx_calls[g_twee_dbg_ctx]++; }
   Term stack[256];
-  Term seen[512];
-  for (u32 i = 0; i < 512; i++) seen[i] = 0;
+  // Only the first 512 distinct handles earn a later discount. A
+  // half-full index keeps a miss from scanning all 512 after that.
+  enum { SEEN_CAP = 512, SLOT_MASK = 2 * SEEN_CAP - 1 };
+  Term seen[SEEN_CAP];
+  u16  slot[SLOT_MASK + 1] = {0};  // index + 1, zero for an empty slot
+  u32  used = 0u;
   u32 sp = 0;
   if (sp < 256) stack[sp++] = t;
   u32 score = 0;
@@ -1034,17 +1038,19 @@ static u32 atp_twee_term_score(Term t) {
     x ^= x >> 30; x *= 0xbf58476d1ce4e5b9ULL;
     x ^= x >> 27; x *= 0x94d049bb133111ebULL;
     x ^= x >> 31;
-    u32 h = (u32)x & 511u;
-    u8 dup = 0;
-    for (u32 step = 0; step < 512u; step++) {
-      u32 idx = (h + step) & 511u;
-      if (seen[idx] == 0) { seen[idx] = cur; break; }
-      if (seen[idx] == cur) { dup = 1; break; }
+    u32 h = (u32)x & SLOT_MASK;
+    while (slot[h] != 0u && seen[slot[h] - 1u] != cur) {
+      h = (h + 1u) & SLOT_MASK;
     }
-    if (dup) {
+    if (slot[h] != 0u) {
       score += 7u;   // cfg_dupcost=1 *7, no recurse
       if (dbg) { g_twee_dbg_dups++; g_twee_dbg_ctx_dups[g_twee_dbg_ctx]++; }
       continue;
+    }
+    if (used < SEEN_CAP) {
+      seen[used] = cur;
+      used++;
+      slot[h] = (u16)used;
     }
     score += 7u;                          // the function symbol (weight 1)
     u32 n = term_ctr_n(cur);

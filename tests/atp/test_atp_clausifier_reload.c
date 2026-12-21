@@ -7,6 +7,62 @@ static int check(int ok, const char *what) {
   return ok;
 }
 
+static int test_lane_generator(void) {
+  const struct {
+    const char *spec;
+    const char *env;
+    u8          gen;
+    u8          queue;
+  } cases[] = {
+    {"cfg:sup=1",                 NULL, 0, 0},
+    {"cfg:vgen=1",                NULL, 1, 0},
+    {"cfg:sup=1,vgen=1,fdi=3",    NULL, 1, 0},
+    {"cfg:sup=1",                 NULL, 0, 0},
+    {"cfg:vorder=1",              NULL, 1, 2},
+    {"cfg:vorder=1,vgen=0",       NULL, 0, 2},
+    {"cfg:vq=1,vgen=1",           NULL, 1, 1},
+    {"cfg:vgen=0,vq=1,vorder=1",  "1",  0, 1},
+    {"cfg:sup=1",                 "1",  1, 0},
+    {"cfg:vgen=1",                "0",  1, 0},
+    {"cfg:vorder=1",              "0",  0, 2},
+    {"cfg:sup=1",                 NULL, 0, 0},
+  };
+  unsetenv("THVM_FOL_VQ");
+  int ok = 1;
+  for (size_t i = 0u; i < sizeof cases / sizeof cases[0]; i++) {
+    if (cases[i].env) {
+      setenv("THVM_FOL_VGEN", cases[i].env, 1);
+    } else {
+      unsetenv("THVM_FOL_VGEN");
+    }
+    const FofPpCfg *lane = tptp_lane_by_name(cases[i].spec);
+    if (!check(lane != NULL, cases[i].spec)) {
+      ok = 0;
+      continue;
+    }
+    u32 before = g_fol_eq_sym;
+    CnfState *s = cnf_init(16u);
+    if (!check(s != NULL, "generator fixture state")) {
+      return 1;
+    }
+    fof_lane_vampire_order(s, lane);
+    u8 queue = !s->vq_on ? 0u : s->vq_lit_requested ? 1u : 2u;
+    ok &= check((s->vgen != NULL) == cases[i].gen && queue == cases[i].queue &&
+                g_fol_eq_sym == before + cases[i].gen, cases[i].spec);
+    cnf_free(s);
+    const char *env = getenv("THVM_FOL_VGEN");
+    ok &= check(g_fol_eq_sym == before &&
+                (env ? cases[i].env && !strcmp(env, cases[i].env) : !cases[i].env),
+                "generation order escaped its clause state");
+  }
+  const char *bad[] = {"cfg:vgen=", "cfg:vgen=-1", "cfg:vgen=2", "cfg:vgen=on", "cfg:vgen=1x",
+                       "cfg:sup=1,vorder=1,vgen=0,fdi=4", "cfg:vgen=1,sup=0,fdi=3"};
+  for (size_t i = 0u; i < sizeof bad / sizeof bad[0]; i++) {
+    ok &= check(tptp_lane_by_name(bad[i]) == NULL, bad[i]);
+  }
+  return ok ? 0 : 1;
+}
+
 static int test_portfolio_text(void) {
   const char *input = "cnf(ax,axiom,f(X) = X).\ncnf(goal,negated_conjecture,f(a) != a).\n";
   TContext *ctx = CURRENT_CTX;
@@ -123,8 +179,12 @@ static int test_clausifier(void) {
   const char *specs[] = {
     "cfg:select=0,sup=1,cnf=2,nm=2",
     "cfg:select=0,sup=1,cnf=3,nm=0",
+    "cfg:select=0,sup=1,vgen=1",
+    "cfg:select=0,sup=1,vorder=1,vgen=0",
+    "cfg:select=0,sup=1",
   };
   for (size_t i = 0; i < sizeof specs / sizeof specs[0]; i++) {
+    u32 before = g_fol_eq_sym;
     const FofPpCfg *lane = tptp_lane_by_name(specs[i]);
     if (!check(lane != NULL, "explicit clausifier lane missing")) {
       return 1;
@@ -132,7 +192,8 @@ static int test_clausifier(void) {
     setenv("THVM_ATP_FOF_SAT", "1", 1);
     r = tptp_run_cfg(clauses, goals, count, lane, deadline, deadline, options, heap_base);
     unsetenv("THVM_ATP_FOF_SAT");
-    ok &= check(r == 0 && g_fof_pp_steps == 1u && fof_cnf_mode() == FOF_CNF_PG &&
+    ok &= check(r == 0 && g_fof_pp_steps == 1u && g_fol_eq_sym == before &&
+                fof_cnf_mode() == FOF_CNF_PG &&
                 fof_naming_threshold() == 8u && count == initial_count,
                 "one-step explicit lane must restore the phase clausifier and threshold");
   }
@@ -412,7 +473,7 @@ static int test_theory_axioms(const char *input, int mode, int print_proof) {
 
 int main(int argc, char **argv) {
   thvm_init();
-  if (test_portfolio_text() != 0 || test_fresh_reload() != 0) {
+  if (test_lane_generator() != 0 || test_portfolio_text() != 0 || test_fresh_reload() != 0) {
     return 1;
   }
   if (test_clausifier() != 0 || test_erd_reload() != 0 || test_updr_reload() != 0) {

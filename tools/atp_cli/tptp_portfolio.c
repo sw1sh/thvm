@@ -1713,6 +1713,14 @@ static int tptp_cfg_set(FofPpCfg *c, AtpSineOptions *sine, const char *key, cons
   if (end == val || *end != '\0') {
     return 0;
   }
+  if (strcmp(key, "vgen") == 0) {
+    if (v < 0 || v > 1) {
+      return 0;
+    }
+    c->vgen = (u8)v;
+    c->vgen_explicit = 1u;
+    return 1;
+  }
   if ((strcmp(key, "cnf") == 0 && (v < 0 || v > 1 + FOF_CNF_NEWCNF)) ||
       (strcmp(key, "nm") == 0 && (v < -1 || v > INT_MAX)) ||
       (strcmp(key, "lsd") == 0 && (v < 0 || v > INT_MAX)) ||
@@ -1854,7 +1862,7 @@ static int tptp_cfg_parse(const char *spec, FofPpCfg *c, AtpSineOptions *sine) {
     }
   }
   return !(c->s2pl && c->lcm) && !(c->erd_off && c->vpp.erd) &&
-         !(c->fdi && (!c->vorder || !c->sup)) &&
+         !(c->fdi && (!(c->vgen_explicit ? c->vgen : c->vorder) || !c->sup)) &&
          !(c->ev_keep && c->ev) && !(c->urr_sym && c->urr != 3u) &&
          !(c->tfa_descent && c->tfa_fsine.tolerance) &&
          !(c->tf0_projection && (c->tfa_descent || c->tfa_fsine.tolerance)) &&

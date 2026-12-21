@@ -51,6 +51,7 @@ fn void thvm_atp_heap_reset(u64 checkpoint) {
 //   - trace[0..n_trace)                       -- TAG_CTR entries
 //                                                (each holds lhs/rhs)
 //   - witness_subst.bindings[0..REWRITE_MAX_VAR) -- narrowing σ
+//   - pending[0..count)                      -- unprocessed overlaps
 //
 // The CP queue is NOT rooted: after the Waldmeister Stringterms port
 // each queued CP is a packed byte string in plain malloc memory
@@ -60,7 +61,7 @@ fn void thvm_atp_heap_reset(u64 checkpoint) {
 // Term), so the index needs no rooting either.
 //
 // Returns 1 if a collection ran, 0 if GC is disabled / no state.
-fn u8 thvm_atp_gc_collect(AtpState *s) {
+static u8 atp_gc_collect_pending(AtpState *s, CriticalPair *pending, u32 count) {
   if (s == NULL || !gc_enabled()) return 0;
   u64 gc_t0 = atp_now_us();
   // Trace entries past the default cap live in the permanent heap tail
@@ -92,7 +93,8 @@ fn u8 thvm_atp_gc_collect(AtpState *s) {
               + 1u /* min_const */
               + 2u * s->n_irv /* buffered IR victims (use_wm_demote) */
               + needle_fold_width + 2u * s->n_needle_ax /* needle */
-              + (s->gc_extra_roots != NULL ? s->n_gc_extra_roots : 0u);
+              + (s->gc_extra_roots != NULL ? s->n_gc_extra_roots : 0u)
+              + 3u * count;
 #ifdef ATP_MNF
   // Milestone 10: every MNF coloured node holds a reached Term.  Root
   // them so the collector relocates them; the hash table (structural
@@ -173,11 +175,15 @@ fn u8 thvm_atp_gc_collect(AtpState *s) {
   // like every other root and written back in place below, so the
   // caller's handles stay live across the collection.  NULL/0 keeps the
   // historical root set byte-identical.
-  u32 extra_root_base = w;
   if (s->gc_extra_roots != NULL) {
     for (u32 i = 0; i < s->n_gc_extra_roots; i++) {
       roots[w++] = s->gc_extra_roots[i];
     }
+  }
+  for (u32 i = 0u; i < count; i++) {
+    roots[w++] = pending[i].lhs;
+    roots[w++] = pending[i].rhs;
+    roots[w++] = pending[i].peak;
   }
 #ifdef ATP_MNF
   u32 mnf_node_root = w;
@@ -269,10 +275,14 @@ fn u8 thvm_atp_gc_collect(AtpState *s) {
   }
   if (s->gc_extra_roots != NULL) {
     for (u32 i = 0; i < s->n_gc_extra_roots; i++) {
-      s->gc_extra_roots[i] = roots[extra_root_base + i];
+      s->gc_extra_roots[i] = roots[w++];
     }
   }
-  (void)extra_root_base;
+  for (u32 i = 0u; i < count; i++) {
+    pending[i].lhs  = roots[w++];
+    pending[i].rhs  = roots[w++];
+    pending[i].peak = roots[w++];
+  }
 #ifdef ATP_MNF
   // Write the relocated reached-Terms back into the MNF nodes.  No
   // hash-table fixup: mnf_hash is structural, so a relocated term
@@ -309,6 +319,10 @@ fn u8 thvm_atp_gc_collect(AtpState *s) {
   g_atp_gc_us += atp_now_us() - gc_t0;
   g_atp_gc_n  += 1u;
   return 1;
+}
+
+fn u8 thvm_atp_gc_collect(AtpState *s) {
+  return atp_gc_collect_pending(s, NULL, 0u);
 }
 
 // Live-set fraction of the semi-space past which a collection that
@@ -364,7 +378,7 @@ static inline void atp_alloc_budget_check(AtpState *s) {
   }
 }
 
-static void atp_pressure_collect(AtpState *s) {
+static void atp_pressure_collect_pending(AtpState *s, CriticalPair *pending, u32 count) {
   atp_alloc_budget_check(s);
   if (!atp_heap_under_pressure()) return;
   u64 lo = gc_from_start(), cap = gc_from_end() - lo, used = HEAP_NEXT - lo;
@@ -372,12 +386,19 @@ static void atp_pressure_collect(AtpState *s) {
       used < s->gc_live_after + cap / 8u && used < cap - cap / 32u) {
     return;
   }
-  thvm_atp_gc_collect(s);
+  if (!atp_gc_collect_pending(s, pending, count)) {
+    s->heap_full = 1u;
+    return;
+  }
   lo  = gc_from_start();
   cap = gc_from_end() - lo;
   if ((double)(HEAP_NEXT - lo) > atp_heap_abort_frac() * (double)cap) {
     s->heap_full = 1u;
   }
+}
+
+static void atp_pressure_collect(AtpState *s) {
+  atp_pressure_collect_pending(s, NULL, 0u);
 }
 
 // Grow the heap-allocated trace[] to hold at least one more entry,

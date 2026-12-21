@@ -64,12 +64,18 @@ grep -Fq 'erased TFF checked inputs=1024' "$stage/matrix.check"
 awk 'BEGIN { for (i=165;i<1189;i++) print "tff(extra" i ",axiom,$true)." }' >> "$stage/input"
 check matrix VerifiedGood
 grep -Fq 'erased TFF checked inputs=2048' "$stage/matrix.check"
-echo 'tff(extra1189,axiom,$true).' >> "$stage/input"
+# A proof replayed against an erased original has a separate record budget.
+awk 'BEGIN { for (i=1189;i<48293;i++) print "tff(extra" i ",axiom,$true)." }' >> "$stage/input"
+check matrix VerifiedGood
+grep -Fq 'erased TFF checked inputs=49152' "$stage/matrix.check"
+echo 'tff(extra48293,axiom,$true).' >> "$stage/input"
 check matrix Unknown
 grep -Fq 'erased TFF input record limit' "$stage/matrix.check"
 cp "$fixture/input" "$stage/input"
 awk 'BEGIN {
-  for (i=0;i<100;i++) {
+  # At 71 equalities per record, three nodes per equality suffice to
+  # exceed the 2097152 node budget below the record cap.
+  for (i=0;i<10000;i++) {
     printf "tff(pad%d,axiom,(",i
     for (j=0;j<70;j++) printf "1=1 & "
     print "1=1))."

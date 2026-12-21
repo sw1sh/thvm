@@ -1726,6 +1726,54 @@ static void test_vgen_prc_guard(void) {
   }
 }
 
+static void test_vgen_equality_sorts(void) {
+  TEST_BEGIN("fol/vgen-equality-sorts");
+  u32 lo = g_fol_tyeq_lo, hi = g_fol_tyeq_hi;
+  fol_set_tyeq_range(5u, 7u);
+  for (u32 label = 5u; label < 7u; label++) {
+    CnfState *s = lma_state(0u);
+    Term a = k(L_a), b = k(L_b);
+    // The predicate fixes the numbering, so admission reverses Y = X.
+    lma_add(s, (FolLit[]){{pred2(P_R, v(0), v(1)), 1u}, {pred2(label, v(1), v(0)), 0u}}, 2u);
+    Term sorted = s->clauses[0]->lits[1].atom;
+    CHECK(kbo_eq(sorted, pred2(label, v(0), v(1))));
+    FolLit reversed = {pred2(label, v(1), v(0)), 1u};
+    cnf_vgen_norm_lits(s, &(FolClause){&reversed, 1u});
+    CHECK(reversed.sign && kbo_eq(reversed.atom, sorted));
+    FolLit lit = {pred2(label, a, v(0)), 1u};
+    FolSubst sub = {{0}};
+    sub.bindings[0] = b;
+    cnf_vg_ren_reset(s->vgen);
+    FolLit applied = cnf_vg_lit(s->vgen, lit, 0u, &sub);
+    FolLit replaced = cnf_vg_replace_lit(s->vgen, lit, v(0), b);
+    CHECK(applied.sign && kbo_eq(applied.atom, pred2(label, a, b)));
+    CHECK(replaced.sign && kbo_eq(replaced.atom, pred2(label, a, b)));
+    cnf_free(s);
+
+    // Factoring f(a) = a with X = b requires the same equality sort.
+    s = lma_state(0u);
+    lma_add(s, (FolLit[]){{pred2(5u, pred1(L_f, a), a), 0u}, {pred2(label, v(0), b), 0u}}, 2u);
+    cnf_vg_eq_factoring(s, s->vgen, 0u, s->clauses[0]);
+    // Both positive equations can be the selected pivot.
+    CHECK_EQ(s->vgen->n_pend, label == 5u ? 2u : 0u);
+    cnf_vg_flush(s, s->vgen);
+    CHECK_EQ(s->n, label == 5u ? 3u : 1u);
+    Term fa = pred1(L_f, a);
+    FolLit expect[] = {{pred2(5u, a, b), 1u}, {pred2(5u, fa, b), 0u}};
+    u32 seen = 0u;
+    for (u32 i = 1u; i < s->n; i++) {
+      CHECK_EQ(s->trace[i].rule, FOL_INF_EQ_FACTOR);
+      expect[1].atom = pred2(5u, fa, b);
+      seen |= fol_clause_eq(s->clauses[i], &(FolClause){expect, 2u});
+      expect[1].atom = pred2(5u, a, fa);
+      seen |= fol_clause_eq(s->clauses[i], &(FolClause){expect, 2u}) << 1;
+    }
+    CHECK_EQ(seen, label == 5u ? 3u : 0u);
+    cnf_free(s);
+  }
+  fol_set_tyeq_range(lo, hi);
+}
+
 static void test_lma(void) {
   TEST_BEGIN("fol/vgen-lma-resolution");
   for (u8 on = 0u; on < 2u; on++) {
@@ -7941,6 +7989,7 @@ int main(void) {
   test_ordering_record();
   test_vgen_prc_variables();
   test_vgen_prc_guard();
+  test_vgen_equality_sorts();
   test_lma();
   test_context_subsumption();
   test_fgj();

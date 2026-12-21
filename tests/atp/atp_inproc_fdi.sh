@@ -35,12 +35,14 @@ if grep -Fq 'function definition' "$stage/disabled.trace"; then
   exit 1
 fi
 run enabled ',fdi=3'
+THVM_FOL_VGEN=0 run explicit ',fdi=3,vgen=1'
+cmp "$stage/enabled.tstp" "$stage/explicit.tstp"
 grep -Fq 'h(f(a)) = sF1 [function definition]' "$stage/enabled.trace"
 grep -Fq 'f(a) = sF2, introduced(definition, [new_symbols(definition, [sF2])])' "$stage/enabled.tstp"
 grep -Fq 'h(sF2) = sF' "$stage/enabled.tstp"
 sed 's/sF2/sF0/g' "$stage/enabled.tstp" > "$stage/collision.tstp"
 check collision Unknown
-for bad in "$cfg,fdi=-1" "$cfg,fdi=2147483648" cfg:vorder=0,fdi=4 cfg:vorder=1,sup=0,fdi=4; do
+for bad in "$cfg,fdi=-1" "$cfg,fdi=3,vgen=0" "$cfg,fdi=2147483648" cfg:vorder=0,fdi=4 cfg:vorder=1,sup=0,fdi=4; do
   THVM_TPTP_LANE="$bad" timeout 9 "$solver" --wall=4 "$stage/input" > "$stage/bad.out" || true
   grep -q '^% SZS status Error ' "$stage/bad.out"
 done

@@ -1743,7 +1743,13 @@ static int atp_norm_deadline_fired(AtpState *s) {
     u64 now = atp_now_us();
     if (now != 0u && now >= s->wall_deadline_us) return 1;
   }
-  if (!g_atp_norm_worker && thvm_atp_abort_hook != NULL && thvm_atp_abort_hook()) return 1;
+  // A callback can signal only once. Keep the interruption until the
+  // caller has unwound its scratch state and the step can report it.
+  if (!g_atp_norm_worker && (s->norm_aborted ||
+      (thvm_atp_abort_hook != NULL && thvm_atp_abort_hook()))) {
+    s->norm_aborted = 1u;
+    return 1;
+  }
   return 0;
 }
 
@@ -2062,6 +2068,9 @@ static AtpStatus thvm_atp_step_impl(AtpState *s);
 
 // Mem-census bracket around one whole step (see g_ftnet_step).
 fn AtpStatus thvm_atp_step(AtpState *s) {
+  if (s != NULL && s->norm_aborted) {
+    return ATP_ABORTED;
+  }
 #ifdef THVM_ATPFT_ALLOC
   i64 _sb = ftnet_now();
 #endif
@@ -2070,6 +2079,9 @@ fn AtpStatus thvm_atp_step(AtpState *s) {
   g_ftnet_step += ftnet_now() - _sb;
 #endif
   if (atp_rj_check_mode()) atp_rj_verify(s);
+  if (s != NULL && s->norm_aborted) {
+    return ATP_ABORTED;
+  }
   return rv;
 }
 
@@ -3086,6 +3098,10 @@ static AtpStatus thvm_atp_step_impl(AtpState *s) {
   thvm_atp_generate_cps(s, post);
   g_ft_region = 0u;
   if (g_atp_phase_enabled) g_atp_phase_us_cp_gen += atp_now_us() - _ph_gen_t0;
+  if (s->norm_aborted) {
+    atp_dbg_abort_site("normalize-hook", s);
+    return ATP_ABORTED;
+  }
 
   // Re-admit any stashed CP now within the refreshed bound.
   if (s->auto_max_cp_weight_base > 0u) atp_auto_maxw_drain(s, 0u);

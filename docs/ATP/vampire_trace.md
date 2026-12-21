@@ -229,7 +229,8 @@ literal ordering (below). A clausal lane whose configuration sets `.vorder`
 runs mode 2 with `THVM_FOL_VGEN=1` unless the variables are set
 (`fof_lane_vampire_order`); the in-process portfolio sets it for the lanes
 of `TPTP_VORDER_LANES` (`tools/atp_cli/tptp_portfolio.c`). A lane's
-`.vq` asks for mode 1. The container:
+`.vq` asks for mode 1. An explicit `vgen` setting can override generation
+without changing the queue. The container:
 
 - The age/weight choice is Vampire's balance: a weight pick subtracts the
   age ratio, an age pick adds the weight ratio, and the first pick is by
@@ -746,6 +747,8 @@ result follows from earlier leaves on the path is still evaluated.
 
 With `THVM_TPTP_LANE=cfg:vorder=1,sup=1,fdi=128` the untyped clausal
 engine names recurring terms during search. Zero disables this feature.
+An explicit lane can also use `sup=1,vgen=1,fdi=128` to keep the ordinary
+queue. The parser rejects a positive threshold with `vgen=0`.
 The threshold is a cumulative symbol count. It is independent of the
 preprocessor's removal of function definitions (`vpp.fde`).
 
@@ -1330,6 +1333,15 @@ still receive a model verdict. See `tests/atp/atp_inproc_sfv.sh`.
 
 ## Vampire's generation order: `THVM_FOL_VGEN`
 
+A single `cfg:` lane can change the generator independently of the queue.
+`THVM_TPTP_LANE=cfg:sup=1,vgen=1` runs Vampire's generator with the
+ordinary queue. With `vorder=1,vgen=0`, the queue follows Vampire and
+the generator stays ordinary. An explicit zero or one overrides
+`THVM_FOL_VGEN` for that lane. If omitted, the environment setting
+applies when present, otherwise the lane follows `vorder`.
+`tests/atp/test_atp_clausifier_reload.c` checks both directions and
+restoration of equality handling across consecutive calls.
+
 `--fol-vgen=1` (`THVM_FOL_VGEN=1`) runs the given clause's generating
 inferences as Vampire 5.0.1 does (`src/fol/vgen.c`):
 
@@ -1498,7 +1510,10 @@ inferences as Vampire 5.0.1 does (`src/fol/vgen.c`):
   literals of a conclusion are laid out as each rule builds them, the
   variables numbered in order of first application (`RobSubstitution`),
   and an equation's sides are ordered as `TermSharing::argNormGt` orders
-  them. Subsumption then matches an equation either way round, as
+  them. Rebuilding an equation keeps its sort-specific predicate through
+  argument swaps, substitution and rewriting. Equality factoring requires
+  both equations to have the same predicate and uses it for the new
+  disequality. Subsumption then matches an equation either way round, as
   Vampire's `MLMatcher` does.
 - Literal maximality aftercheck. With `--fol-lma=1` (`THVM_FOL_LMA=1`),
   generation compares the instantiated pivot with the other selected

@@ -5192,6 +5192,7 @@ typedef struct {
   // pairs: generation stops there and the step ends the run as ATP_TIMEOUT,
   // instead of treating the rest of the step's pairs first.
   u8   wall_out;
+  u8   norm_aborted;      // a host callback interrupted an inner normalization
   u8   *trace_eq_buf;     // append-only packed (lhs,rhs) pairs
   u64   trace_eq_len;     // bytes used
   u64   trace_eq_cap;     // bytes allocated

@@ -267,6 +267,9 @@ static u8 atp_cp_trivially_joinable(AtpState *s, Term *lhs, Term *rhs) {
     PUSHN_TICK(g_atp_pushn_us_ac);
 #endif
   }
+  // Normalization can replace either span. Only the decoded Terms escape.
+  ft_free_span(a, fl, fl->end);
+  ft_free_span(a, fr, fr->end);
   if (_dl && joined) g_atp_pushn_joined++;
 #else
   // No FT compiled in: caller must use a Term-only joinable check.  This
@@ -274,7 +277,7 @@ static u8 atp_cp_trivially_joinable(AtpState *s, Term *lhs, Term *rhs) {
   (void)lhs; (void)rhs;
 #endif
 #undef PUSHN_TICK
-  if (join_cache_eligible) {
+  if (join_cache_eligible && !s->norm_aborted) {
     g_atp_join_cache_misses++;
     AtpJoinCacheEnt *e = &g_atp_join_cache[(u32)join_key & ATP_JOIN_CACHE_MASK];
     e->key     = join_key;

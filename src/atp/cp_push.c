@@ -257,13 +257,16 @@ static void atp_cp_raw_pend(AtpState *s, Term raw_lhs, Term raw_rhs,
 static u32 g_pb_n        = 0u;
 static u8  g_pb_flushing = 0u;
 
-// Whether the wall deadline has passed (and wall_out raised): forming or
+// Whether the host interrupted normalization or the wall expired. Forming or
 // treating one critical pair of a large overlap can take milliseconds, and
 // a step thousands of them, so generation stops at the next pair instead
 // of at the next step, which ends the run.  Checked only where no pair is
 // half formed: a former arms its pair's state (the treat stash, the fused
 // emit) before the push that consumes it.
-static u8 atp_wall_out(AtpState *s) {
+static u8 atp_cp_interrupted(AtpState *s) {
+  if (s->norm_aborted) {
+    return 1u;
+  }
   if (!s->wall_out && s->wall_deadline_us != 0u) {
     u64 now = atp_now_us();
     if (now != 0u && now >= s->wall_deadline_us) {
@@ -273,7 +276,7 @@ static u8 atp_wall_out(AtpState *s) {
   return s->wall_out;
 }
 
-static u32 atp_push_cps_traced(AtpState *s, const CriticalPair *cps,
+static u32 atp_push_cps_traced(AtpState *s, CriticalPair *cps,
                                u32 ncps, u32 parent_a, u32 parent_b,
                                u32 rule_a, u32 rule_b) {
   // A push while treated CPs wait in the batch would queue this CP ahead
@@ -323,7 +326,14 @@ static u32 atp_push_cps_traced(AtpState *s, const CriticalPair *cps,
     }
   }
   for (u32 i = 0; i < ncps; i++) {
-    if (i > 0u && atp_wall_out(s)) break;
+    // One overlap can produce more normalization scratch than a semi-space.
+    // Only batch callers release all other term handles before this loop.
+    if (ncps > 1u) {
+      atp_pressure_collect_pending(s, cps + i, ncps - i);
+      if (s->heap_full || s->budget_out || atp_cp_interrupted(s)) {
+        break;
+      }
+    }
     g_cp_push_deprio = 0u;   // per-CP: set only by the GJ-keep block below
     Term cp_lhs = cps[i].lhs;
     Term cp_rhs = cps[i].rhs;
@@ -541,7 +551,7 @@ static u32 atp_push_cps_traced(AtpState *s, const CriticalPair *cps,
     // drc=off keep lane (see atp_drc_off_on): a folded-class CP whose
     // sides JOIN is not dropped -- its RAW pair becomes the queued
     // content, so the demod-redundant folded lemma can become a rule.
-    if (joinable && atp_drc_armed(s) && atp_drc_push_on()) {
+    if (joinable && !s->norm_aborted && atp_drc_armed(s) && atp_drc_push_on()) {
 #if defined(THVM_ATPFT_NORM) && defined(THVM_ATPFT_RULES)
       if (g_vcp_treat.armed) {
         if (g_drc_raw_l != NULL &&
@@ -590,6 +600,16 @@ static u32 atp_push_cps_traced(AtpState *s, const CriticalPair *cps,
       g_drc_raw_l = g_drc_raw_r = NULL;
     }
 #endif
+    // The pair is only partially normalized. A hijacked emit belongs
+    // to this loop. The other stashes are released by the former.
+    if (s->norm_aborted) {
+#if defined(THVM_ATPFT_NORM) && defined(THVM_ATPFT_RULES)
+      if (strip_hijack) {
+        vcp_treat_release(s);
+      }
+#endif
+      break;
+    }
 #if defined(THVM_ATPFT_NORM) && defined(THVM_ATPFT_RULES)
     // Simpler-join pop-peak map basis: the queued pair BEFORE the
     // canonical renumber.  The dense first-occurrence map built over

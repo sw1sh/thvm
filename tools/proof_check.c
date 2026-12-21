@@ -6028,6 +6028,8 @@ done:
   return matches;
 }
 
+#include "atp_cli/pc_unary_clause.c"
+
 // Semantic check by the step's status claim(s):
 //   thm (alone or among others) : parents |= conclusion; a countermodel
 //                                 refutes the claim.
@@ -6088,6 +6090,10 @@ static int pc_check_entail(const PcStep *st, const char **why) {
     *why = e == PC_INVALID ? "cth step differs from the negation of the conjecture"
                            : "negation of the conjecture could not be confirmed";
     return PC_UNKNOWN;
+  }
+  if (np == 1 && pc_unary_clause(st, par[0])) {
+    *why = "matched unary clause instance";
+    return PC_VALID;
   }
   if (st->n_parents == 1 && !st->par_compound &&
       strcmp(st->rule_name, "nnf_transformation") == 0 &&

@@ -496,13 +496,13 @@ static u8 cnf_vg_norm_gt_h(CnfVgen *vg, Term a, Term b, const CnfVgH *ha, const 
   return ta > tb;
 }
 
-static Term cnf_vg_eq_atom_h(CnfVgen *vg, Term a, Term b, const CnfVgH *ha, const CnfVgH *hb) {
+static Term cnf_vg_eq_atom_h(CnfVgen *vg, u32 label, Term a, Term b, const CnfVgH *ha, const CnfVgH *hb) {
   Term ab[2] = { a, b };
   if (cnf_vg_norm_gt_h(vg, a, b, ha, hb)) {
     ab[0] = b;
     ab[1] = a;
   }
-  return term_new_ctr(FOL_LAB_EQ, ab, 2u);
+  return term_new_ctr(label, ab, 2u);
 }
 
 // TermSharing::argNormGt: does the pair (a, b) need a swap?
@@ -517,13 +517,13 @@ static u8 cnf_vg_norm_gt(CnfVgen *vg, Term a, Term b) {
   return cnf_vg_tid(vg, a) > cnf_vg_tid(vg, b);
 }
 
-static Term cnf_vg_eq_atom(CnfVgen *vg, Term a, Term b) {
+static Term cnf_vg_eq_atom(CnfVgen *vg, u32 label, Term a, Term b) {
   Term ab[2] = { a, b };
   if (cnf_vg_norm_gt(vg, a, b)) {
     ab[0] = b;
     ab[1] = a;
   }
-  return term_new_ctr(FOL_LAB_EQ, ab, 2u);
+  return term_new_ctr(label, ab, 2u);
 }
 
 // A literal Vampire builds has its equation sides in TermSharing's order.
@@ -532,7 +532,7 @@ static void cnf_vgen_norm_lits(CnfState *s, FolClause *c) {
   for (u32 i = 0; vg != NULL && i < c->n_lits; i++) {
     Term at = c->lits[i].atom;
     if (fol_atom_is_eq(at) && cnf_vg_norm_gt(vg, term_ctr_at(at, 0), term_ctr_at(at, 1))) {
-      c->lits[i].atom = cnf_vg_eq_atom(vg, term_ctr_at(at, 0), term_ctr_at(at, 1));
+      c->lits[i].atom = cnf_vg_eq_atom(vg, term_ext(at), term_ctr_at(at, 0), term_ctr_at(at, 1));
     }
   }
 }
@@ -625,7 +625,7 @@ static void cnf_vgen_on_add(CnfState *s, u32 id) {
       cnf_vg_tid(vg, term_ctr_at(at, k));
     }
     if (fol_atom_is_eq(at) && cnf_vg_norm_gt(vg, term_ctr_at(at, 0), term_ctr_at(at, 1))) {
-      c->lits[i].atom = cnf_vg_eq_atom(vg, term_ctr_at(at, 0), term_ctr_at(at, 1));
+      c->lits[i].atom = cnf_vg_eq_atom(vg, term_ext(at), term_ctr_at(at, 0), term_ctr_at(at, 1));
     }
   }
   if (!s->discount && cnf_vg_bd_on(s) && vg->entered) {
@@ -753,7 +753,7 @@ static FolLit cnf_vg_lit(CnfVgen *vg, FolLit l, u32 off, const FolSubst *sb) {
       h2[i] = hi;
     }
   }
-  FolLit r = { .atom = fol_atom_is_eq(at) ? cnf_vg_eq_atom_h(vg, a[0], a[1], &h2[0], &h2[1])
+  FolLit r = { .atom = fol_atom_is_eq(at) ? cnf_vg_eq_atom_h(vg, term_ext(at), a[0], a[1], &h2[0], &h2[1])
                                           : term_new_ctr(term_ext(at), a, n),
                .sign = l.sign };
   cnf_vg_args_free(a, buf);
@@ -826,7 +826,7 @@ static FolLit cnf_vg_replace_lit(CnfVgen *vg, FolLit l, Term what, Term by) {
   }
   FolLit r = l;
   if (any) {
-    r.atom = fol_atom_is_eq(at) ? cnf_vg_eq_atom_h(vg, a[0], a[1], &h2[0], &h2[1])
+    r.atom = fol_atom_is_eq(at) ? cnf_vg_eq_atom_h(vg, term_ext(at), a[0], a[1], &h2[0], &h2[1])
                                 : term_new_ctr(term_ext(at), a, n);
   }
   cnf_vg_args_free(a, buf);
@@ -2495,7 +2495,7 @@ static void cnf_vg_perform(CnfState *s, CnfVgen *vg,
     u32 eq_check = ok && cnf_vg_aftercheck(s, eq) ? vg->nsel[eq] : 0u;
     FolLit eq_lit_s = {0};
     if (eq_check) {
-      eq_lit_s.atom = cnf_vg_eq_atom(vg, lhs_s, tgt_s);
+      eq_lit_s.atom = cnf_vg_eq_atom(vg, term_ext(ec->lits[eli].atom), lhs_s, tgt_s);
     }
     for (u32 k = 0; ok && k < ec->n_lits; k++) {
       u32 x = vg->ord[eq][k];
@@ -2649,7 +2649,8 @@ static void cnf_vg_eq_factoring(CnfState *s, CnfVgen *vg, u32 g, const FolClause
       for (u32 k = 0; k < n && s->status == ATP_RUNNING; k++) {
         u32 fi = vg->ord[g][k];
         FolLit fl = gc->lits[fi];
-        if (fi == si || fl.sign != 0u || !fol_atom_is_eq(fl.atom)) {
+        if (fi == si || fl.sign != 0u || !fol_atom_is_eq(fl.atom) ||
+            term_ext(sl.atom) != term_ext(fl.atom)) {
           continue;
         }
         for (u32 b = 0; b < 2u && s->status == ATP_RUNNING; b++) {
@@ -2670,7 +2671,7 @@ static void cnf_vg_eq_factoring(CnfState *s, CnfVgen *vg, u32 g, const FolClause
             if (ok) {
               FolLit out[FOL_MAX_LITS];
               u32 no = 0u;
-              out[no++] = (FolLit){ .atom = cnf_vg_eq_atom(vg, s_rhs_s, f_rhs_s), .sign = 1u };
+              out[no++] = (FolLit){ .atom = cnf_vg_eq_atom(vg, term_ext(sl.atom), s_rhs_s, f_rhs_s), .sign = 1u };
               if (cnf_vg_rest(s, g, gc, si, 0u, &sb, 0u, out, &no)) {
                 r = cnf_vg_clause(out, no);
               }

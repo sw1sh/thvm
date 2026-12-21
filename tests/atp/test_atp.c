@@ -214,7 +214,6 @@ static u32 tt_hx_want_pick(u8 mode, u32 step) {
 // `path` (rate 1, lane "hx-unit") unless it is NULL; *heap gets the IC
 // heap cells the run allocated.
 static AtpState *tt_hx_group_run(u8 mode, const char *path, u64 *heap) {
-  u64 h0 = thvm_atp_heap_checkpoint();
   if (path != NULL) {
     setenv("THVM_ATP_HISTORY_EXPORT", path, 1);
     setenv("THVM_ATP_HISTORY_RATE", "1", 1);
@@ -248,7 +247,7 @@ static AtpState *tt_hx_group_run(u8 mode, const char *path, u64 *heap) {
       break;
     }
   }
-  *heap = thvm_atp_heap_checkpoint() - h0;
+  *heap = atp_alloc_cells(s);
   return s;
 }
 
@@ -259,8 +258,8 @@ typedef struct {
   u32   n, sel, cps, seq, uid_next;
   u32  *uid;
   u8   *dead;
-  Term *l;
-  Term *r;
+  u8  **pair;  // A later run can collect the heap of an earlier one.
+  u32  *len;
 } TtHxSnap;
 
 static int tt_hx_snap(const AtpState *s, u64 heap, TtHxSnap *o) {
@@ -273,16 +272,17 @@ static int tt_hx_snap(const AtpState *s, u64 heap, TtHxSnap *o) {
   o->uid_next = s->next_rule_uid;
   o->uid  = (u32 *)calloc(o->n + 1u, sizeof *o->uid);
   o->dead = (u8 *)calloc(o->n + 1u, 1u);
-  o->l    = (Term *)calloc(o->n + 1u, sizeof *o->l);
-  o->r    = (Term *)calloc(o->n + 1u, sizeof *o->r);
-  if (o->uid == NULL || o->dead == NULL || o->l == NULL || o->r == NULL) {
+  o->pair = (u8 **)calloc(o->n + 1u, sizeof *o->pair);
+  o->len  = (u32 *)calloc(o->n + 1u, sizeof *o->len);
+  if (o->uid == NULL || o->dead == NULL || o->pair == NULL || o->len == NULL) {
     return 0;
   }
   for (u32 k = 0; k < o->n; k++) {
     o->uid[k]  = s->r_uid[k];
     o->dead[k] = s->r_dead[k];
-    o->l[k]    = atp_rule_term((AtpState *)s, k, 0u);
-    o->r[k]    = atp_rule_term((AtpState *)s, k, 1u);
+    Term l = atp_rule_term((AtpState *)s, k, 0u);
+    Term r = atp_rule_term((AtpState *)s, k, 1u);
+    o->pair[k] = acp_pack(l, r, &o->len[k], NULL);
   }
   return 1;
 }
@@ -290,8 +290,13 @@ static int tt_hx_snap(const AtpState *s, u64 heap, TtHxSnap *o) {
 static void tt_hx_snap_free(TtHxSnap *o) {
   free(o->uid);
   free(o->dead);
-  free(o->l);
-  free(o->r);
+  if (o->pair != NULL) {
+    for (u32 k = 0; k < o->n; k++) {
+      free(o->pair[k]);
+    }
+  }
+  free(o->pair);
+  free(o->len);
   memset(o, 0, sizeof *o);
 }
 
@@ -302,7 +307,7 @@ static int tt_hx_snap_eq(const TtHxSnap *a, const TtHxSnap *b) {
   }
   for (u32 k = 0; k < a->n; k++) {
     if (a->uid[k] != b->uid[k] || a->dead[k] != b->dead[k] ||
-        !kbo_eq(a->l[k], b->l[k]) || !kbo_eq(a->r[k], b->r[k])) {
+        a->len[k] != b->len[k] || memcmp(a->pair[k], b->pair[k], a->len[k]) != 0) {
       return 0;
     }
   }
@@ -408,6 +413,22 @@ static int gjt_differential(AtpState *s, Term l, Term r,
   return 1;
 }
 #endif  // ATP_CP_GROUND_JOIN
+
+#if defined(THVM_ATPFT_NORM) && defined(THVM_ATPFT_RULES)
+static AtpState *abort_state;
+static u32       abort_seq;
+static u8        abort_persistent;
+static u8        abort_seen;
+
+static int abort_on_pair(void) {
+  if (!abort_seen && g_atp_pushn_active) {
+    abort_seen = 1u;
+    abort_seq  = abort_state->cp_seq_next;
+    return 1;
+  }
+  return abort_seen && abort_persistent;
+}
+#endif
 
 int main(void) {
   thvm_init();
@@ -855,6 +876,38 @@ int main(void) {
   }
 
 #ifdef ATP_ORDERED_REWRITE
+  TEST_BEGIN("atp/twee-score/bounded-identity-discount");
+  if (!atp_twee_sd_on() && !atp_twee_eqb_on()) {
+    Term x = mk_v(VAR_x), a = mk_a(), shared = mk_i(x);
+    CHECK_EQ(atp_twee_term_score(mk_f(x, x)), 19u);
+    CHECK_EQ(atp_twee_term_score(mk_f(a, a)), 21u);
+    CHECK_EQ(atp_twee_term_score(mk_f(shared, shared)), 27u);
+    CHECK_EQ(atp_twee_term_score(mk_f(shared, mk_i(x))), 33u);
+
+    // Children are visited right first. The shared handle first appears
+    // at rank n + 2 on the right, or at rank 2 on the left-handed chain.
+    Term chain = shared;
+    for (u32 n = 0u; n <= 520u; n++) {
+      if (n >= 509u) {
+        u32 once = 7u * (n + 3u) + 6u;
+        CHECK_EQ(atp_twee_term_score(mk_f(shared, chain)), once + (n > 510u ? 6u : 0u));
+        CHECK_EQ(atp_twee_term_score(mk_f(chain, shared)), once);
+        CHECK_EQ(atp_twee_term_score(mk_f(mk_i(x), chain)), once + 6u);
+      }
+      chain = mk_i(chain);
+    }
+
+    // The existing traversal drops the remaining right spine when
+    // the 256th pending variable fills the stack.
+    Term spine = a;
+    for (u32 n = 1u; n <= 257u; n++) {
+      spine = mk_f(x, spine);
+      if (n >= 255u) {
+        CHECK_EQ(atp_twee_term_score(spine), n == 255u ? 13u * n + 7u : 13u * 256u);
+      }
+    }
+  }
+
   TEST_BEGIN("atp/ordered-rewrite-free-var-instance");
   {
     // WM `RechtsUnfrei` ordered rewriting (GleichungsrichtungPasst,
@@ -1457,8 +1510,9 @@ int main(void) {
     CHECK_EQ(s->n_cps_dropped_pop_subsumed, 1u);
     CHECK_EQ(s->n_rules, rules0);
     // Same drop one level down the differing-subterm path.
-    Term deep_l = mk_i(inst_l);
-    Term deep_r = mk_i(inst_r);
+    // The step can collect the original unrooted instance.
+    Term deep_l = mk_i(mk_f(mk_i(mk_v(VAR_x)), mk_v(2u)));
+    Term deep_r = mk_i(mk_f(mk_v(2u), mk_i(mk_v(VAR_x))));
     tc = atp_trace_push_cp(s, ATP_TRACE_NONE, ATP_TRACE_NONE,
                            deep_l, deep_r, NULL, 0, 0xffu);
     atp_cp_heap_push(s, deep_l, deep_r, tc, 0u, 0u);
@@ -1623,10 +1677,11 @@ int main(void) {
     // R[0]: i(f(e,a)) -> e.  The redex f(e,a) rewrites by the
     // equation's l->r direction (sigma x = e; f(e,a) > f(a,e) by the
     // lex child compare under e > a precedence).
-    Term victim_lhs = mk_i(mk_f(mk_e(), mk_a()));
-    Term victim_rhs = mk_e();
-    s->lhs[0] = victim_lhs;
-    s->rhs[0] = victim_rhs;
+    Term victim[] = {mk_i(mk_f(mk_e(), mk_a())), mk_e()};
+    s->gc_extra_roots = victim;
+    s->n_gc_extra_roots = 2u;
+    s->lhs[0] = victim[0];
+    s->rhs[0] = victim[1];
     s->r_orient[0] = 1u;
     s->n_rules = 1;
     u32 n_cps_before = s->n_cps;
@@ -1643,8 +1698,8 @@ int main(void) {
     // mutation of the work order).
     CHECK_EQ(s->n_cps, n_cps_before);
     CHECK_EQ(s->n_irv, 1u);
-    CHECK(kbo_eq(s->irv_lhs[0], victim_lhs));
-    CHECK(kbo_eq(s->irv_rhs[0], victim_rhs));
+    CHECK(kbo_eq(s->irv_lhs[0], victim[0]));
+    CHECK(kbo_eq(s->irv_rhs[0], victim[1]));
 
     u32 trace_before = s->n_trace;
     atp_wm_demote_drain(s);
@@ -1657,9 +1712,9 @@ int main(void) {
     Term simp = s->trace[trace_before];
     CHECK_EQ(term_ext(simp), TRACE_SIMPLIFY);
     CHECK(kbo_eq(term_ctr_at(simp, 2),
-                 tt_norm_lhs(victim_lhs, victim_rhs)));
+                 tt_norm_lhs(victim[0], victim[1])));
     CHECK(kbo_eq(term_ctr_at(simp, 3),
-                 tt_norm_rhs(victim_lhs, victim_rhs)));
+                 tt_norm_rhs(victim[0], victim[1])));
     thvm_atp_free(s);
   }
 
@@ -1740,6 +1795,8 @@ int main(void) {
     s->rhs[0] = mk_a();
     s->r_orient[0] = 1u;
     Term victim_lhs = mk_f(mk_f(mk_e(), mk_a()), mk_a());
+    s->gc_extra_roots = &victim_lhs;
+    s->n_gc_extra_roots = 1u;
     s->lhs[1] = victim_lhs;
     s->rhs[1] = mk_i(mk_f(mk_e(), mk_e()));
     s->r_orient[1] = 1u;
@@ -1776,19 +1833,20 @@ int main(void) {
     // (use_rhs_interreduce OFF) blocks exactly this case.
     AtpState *s = thvm_atp_init(&DUMMY_CFG, 100);
     Term victim_lhs = mk_f(mk_f(mk_a(), mk_a()), mk_a());
-    Term victim_rhs = mk_f(mk_e(), mk_e());
+    Term expected[] = {mk_f(mk_e(), mk_e()), mk_i(mk_i(mk_i(mk_a())))};
+    s->gc_extra_roots = expected;
+    s->n_gc_extra_roots = 2u;
     s->lhs[0] = victim_lhs;
-    s->rhs[0] = victim_rhs;
+    s->rhs[0] = expected[0];
     s->r_orient[0] = 1u;
     s->n_rules = 1;
-    Term grown = mk_i(mk_i(mk_i(mk_a())));
     AtpAddedRange added = thvm_atp_orient_and_add(
-        s, mk_f(mk_e(), mk_e()), grown);
+        s, mk_f(mk_e(), mk_e()), expected[1]);
     CHECK_EQ(added.count, 1u);
     // Default (legacy) mode: the symbol-count guard keeps the compact
     // RHS; nothing is dropped or edited.
     CHECK_EQ(thvm_atp_interreduce(s, added), 0u);
-    CHECK(kbo_eq(s->rhs[0], victim_rhs));
+    CHECK(kbo_eq(s->rhs[0], expected[0]));
     CHECK_EQ((u32)s->n_right_reduced, 0u);
     // WM mode: same interreduction now commits the grown NF in place
     // and still never drops the rule.
@@ -1796,7 +1854,7 @@ int main(void) {
     u32 n_cps_before = s->n_cps;
     CHECK_EQ(thvm_atp_interreduce(s, added), 0u);
     CHECK_EQ(s->n_rules, 2u);
-    CHECK(kbo_eq(s->rhs[0], grown));
+    CHECK(kbo_eq(s->rhs[0], expected[1]));
     CHECK_EQ((u32)s->n_right_reduced, 1u);
     CHECK_EQ(s->n_cps, n_cps_before);
     thvm_atp_free(s);
@@ -1858,8 +1916,9 @@ int main(void) {
         mk_f(mk_v(1u), mk_f(mk_e(), mk_e())));
     CHECK_EQ(e_added.count, 1u);
     CHECK_EQ(s->r_orient[0], 0u);
-    Term orig_l = s->lhs[0];   // var-normalized stored = distinguished
-    Term orig_r = s->rhs[0];
+    Term orig[] = {s->lhs[0], s->rhs[0]};  // var-normalized stored pair
+    s->gc_extra_roots = orig;
+    s->n_gc_extra_roots = 2u;
     AtpAddedRange added = thvm_atp_orient_and_add(
         s, mk_f(mk_e(), mk_e()), mk_a());
     CHECK_EQ(added.count, 1u);
@@ -1869,8 +1928,8 @@ int main(void) {
     CHECK_EQ(s->n_unorient, 0u);
     CHECK_EQ(s->n_cps, n_cps_before);      // buffered, NOT yet requeued
     CHECK_EQ(s->n_irv, 1u);                // exactly ONE victim
-    CHECK(kbo_eq(s->irv_lhs[0], orig_l));  // ORIGINAL sides, not the
-    CHECK(kbo_eq(s->irv_rhs[0], orig_r));  // slice reduct
+    CHECK(kbo_eq(s->irv_lhs[0], orig[0]));  // ORIGINAL sides, not the
+    CHECK(kbo_eq(s->irv_rhs[0], orig[1]));  // slice reduct
     atp_wm_demote_drain(s);
     CHECK_EQ(s->n_irv, 0u);
     CHECK_EQ(s->n_cps, n_cps_before + 1u); // exactly ONE requeue
@@ -1887,8 +1946,10 @@ int main(void) {
         mk_f(mk_v(1u), mk_v(VAR_x)));
     CHECK_EQ(e_added.count, 1u);
     CHECK_EQ(s->r_orient[0], 0u);
-    orig_l = s->lhs[0];
-    orig_r = s->rhs[0];
+    orig[0] = s->lhs[0];
+    orig[1] = s->rhs[0];
+    s->gc_extra_roots = orig;
+    s->n_gc_extra_roots = 2u;
     added = thvm_atp_orient_and_add(s, mk_f(mk_e(), mk_e()), mk_a());
     CHECK_EQ(added.count, 1u);
     n_cps_before = s->n_cps;
@@ -1896,8 +1957,8 @@ int main(void) {
     CHECK_EQ(s->n_rules, 1u);
     CHECK_EQ(s->n_unorient, 0u);
     CHECK_EQ(s->n_irv, 1u);
-    CHECK(kbo_eq(s->irv_lhs[0], orig_l));
-    CHECK(kbo_eq(s->irv_rhs[0], orig_r));
+    CHECK(kbo_eq(s->irv_lhs[0], orig[0]));
+    CHECK(kbo_eq(s->irv_rhs[0], orig[1]));
     atp_wm_demote_drain(s);
     CHECK_EQ(s->n_cps, n_cps_before + 1u);
     thvm_atp_free(s);
@@ -4869,6 +4930,205 @@ int main(void) {
     thvm_atp_free(s);
   }
 
+#if defined(THVM_ATPFT_NORM) && defined(THVM_ATPFT_RULES)
+  TEST_BEGIN("atp/critical-pair/abort-during-normalization");
+  {
+    // The activated rule alone proves the goal. Its self-overlaps put
+    // the first inner abort before the next goal check.
+    int (*saved_hook)(void) = thvm_atp_abort_hook;
+    // Follow each interruption with the same problem on a fresh state.
+    for (u32 mode = 0u; mode < 4u; mode++) {
+      u8 interrupt = mode % 2u == 0u;
+      AtpState *s = thvm_atp_init(&DUMMY_CFG, 4u);
+      Term l = mk_v(VAR_x), g = mk_a();
+      for (u32 i = 0u; i < 48u; i++) {
+        l = mk_i(l);
+        g = mk_i(g);
+      }
+      CHECK(thvm_atp_add_equation(s, l, mk_e()));
+      CHECK(thvm_atp_set_goal(s, g, mk_e()));
+      abort_state      = s;
+      abort_seen       = 0u;
+      abort_persistent = mode == 2u;
+      thvm_atp_abort_hook = interrupt ? abort_on_pair : NULL;
+      AtpStatus status = thvm_atp_run(s);
+      thvm_atp_abort_hook = NULL;
+      abort_state = NULL;
+      if (interrupt) {
+        CHECK(abort_seen);
+        CHECK_EQ(status, ATP_ABORTED);
+        CHECK_EQ(s->cp_seq_next, abort_seq);
+        CHECK_EQ(s->goals_joined_mask, 0u);
+        CHECK(!s->heap_full && !s->wall_out && !s->budget_out);
+        u32 step  = s->step;
+        u32 queue = s->n_cps;
+        u32 trace = s->n_trace;
+        CHECK_EQ(thvm_atp_step(s), ATP_ABORTED);
+        CHECK_EQ(s->step, step);
+        CHECK_EQ(s->n_cps, queue);
+        CHECK_EQ(s->cp_seq_next, abort_seq);
+        CHECK_EQ(s->n_trace, trace);
+        CHECK_EQ(s->goals_joined_mask, 0u);
+      } else {
+        CHECK_EQ(status, ATP_PROVED);
+        CHECK_EQ(s->goals_joined_mask, 1u);
+      }
+      thvm_atp_free(s);
+    }
+    thvm_atp_abort_hook = saved_hook;
+  }
+
+  TEST_BEGIN("atp/critical-pair/temporary-normal-forms");
+  {
+    for (u32 mix = 0u; mix < 2u; mix++) {
+      AtpState *s = thvm_atp_init(&DUMMY_CFG, 100u);
+      thvm_atp_set_use_mixmost_nf(s, mix);
+      s->use_simpler_join = mix;
+      AtpAddedRange add = thvm_atp_orient_and_add(
+          s, mk_f(mk_v(VAR_x), mk_e()), mk_v(VAR_x));
+      CHECK_EQ(add.count, 1u);
+      atp_ft_mirror_ensure(s);
+      AtpFt *a = (AtpFt *)s->ft_arena_ptr;
+      u64 live = a->n_persistent_alive;
+      u32 blocks = a->n_blocks;
+      // The unchecked constant-time splice omits the live count.
+      if (g_ft_normcore2 < 0) {
+        ft_normcore2_resolve();
+      }
+      int exact = !g_ft_normcore2 || g_ft_normcore2_check || g_ft_nfcap_on;
+      Term l = mk_i(mk_a()), r = l;
+      CHECK(atp_cp_trivially_joinable(s, &l, &r));
+      CHECK(!exact || a->n_persistent_alive == live);
+      l = mk_f(mk_f(mk_i(mk_a()), mk_e()), mk_e());
+      r = mk_i(mk_a());
+      CHECK(atp_cp_trivially_joinable(s, &l, &r));
+      CHECK(!exact || a->n_persistent_alive == live);
+
+      l = mk_f(mk_i(mk_a()), mk_e());
+      r = mk_f(mk_e(), mk_e());
+      CHECK(!atp_cp_trivially_joinable(s, &l, &r));
+      CHECK(!exact || a->n_persistent_alive == live);
+      Term tower = mk_v(VAR_x);
+      for (u32 k = 0u; k < 64u; k++) {
+        tower = mk_i(tower);
+      }
+      // Exercise more than one slab's worth of conversions, then
+      // read back both returned terms and the original rule mirror.
+      u32 copies = ATPFT_CELLS_PER_BLOCK / 130u + 1u;
+      for (u32 k = 0u; k < copies; k++) {
+        Term x = tower, y = tower;
+        CHECK(atp_cp_trivially_joinable(s, &x, &y));
+      }
+      CHECK_EQ(a->n_blocks, blocks);
+      CHECK(!exact || a->n_persistent_alive == live);
+      CHECK(kbo_eq(l, mk_i(mk_a())) && kbo_eq(r, mk_e()));
+      CHECK(kbo_eq(ft_to_term(s->lhs_ft[0]), mk_f(mk_v(VAR_x), mk_e())));
+      CHECK(kbo_eq(ft_to_term(s->rhs_ft[0]), mk_v(VAR_x)));
+      thvm_atp_free(s);
+    }
+  }
+#endif
+
+  TEST_BEGIN("atp/gc-stress/critical-pair-batch");
+  {
+    int saved_stress = g_atp_gc_stress;
+    u64 selected[4][2];
+    u32 priority[4];
+    for (u32 mode = 0u; mode < 5u; mode++) {
+      g_atp_gc_stress = mode != 0u && mode != 2u;
+      AtpState *s = thvm_atp_init(&DUMMY_CFG, 100u);
+      thvm_atp_set_use_queue_subsume(s, 0u);
+      thvm_atp_set_cp_weight_mode(s, ATP_CP_WEIGHT_TWEE);
+      s->use_simpler_join = 2u;
+      s->trace_pack = mode >= 2u;
+      s->cp_trace_lean = 0u;
+      Term extra[] = {mk_i(mk_a()), mk_f(mk_e(), mk_a())};
+      s->gc_extra_roots = extra;
+      s->n_gc_extra_roots = 2u;
+      CriticalPair batch[5] = {0};
+      Term x = mk_v(0u), t = extra[0];
+      for (u32 k = 0u; k < 5u; k++) {
+        Term l = mk_f(t, x), r = mk_i(mk_f(x, t));
+        batch[k].lhs = l;
+        batch[k].rhs = k == 1u ? l : r;
+        batch[k].peak = k == 2u ? 0 : mk_i(mk_f(l, r));
+        batch[k].pos_len = 1u;
+        batch[k].pos[0] = k % 2u;
+        t = mk_i(t);
+      }
+      if (mode == 4u) {
+        thvm_atp_set_max_alloc(s, 1u);
+      }
+      u64 gc0 = gc_count();
+      u32 pushed = atp_push_cps_traced(s, batch, 5u, ATP_TRACE_NONE, ATP_TRACE_NONE, 0u, 0u);
+      if (mode == 4u) {
+        CHECK(s->budget_out && !s->heap_full && pushed < 4u);
+        thvm_atp_free(s);
+        continue;
+      }
+      if (g_atp_gc_stress) {
+        CHECK(gc_count() >= gc0 + 4u);
+      }
+      CHECK_EQ(pushed, 4u);
+      CHECK_EQ(s->n_cps, 4u);
+      CHECK_EQ(s->n_trace, 4u);
+      CHECK(s->gc_extra_roots == extra && s->n_gc_extra_roots == 2u);
+      CHECK(kbo_eq(extra[0], mk_i(mk_a())) && kbo_eq(extra[1], mk_f(mk_e(), mk_a())));
+      for (u32 k = 0u; k < s->n_cps; k++) {
+        u32 seq = s->cp_seq[k];
+        CHECK(seq < 4u);
+        if (seq >= 4u) {
+          continue;
+        }
+        u32 j = seq ? seq + 1u : 0u;
+        t = mk_a();
+        for (u32 d = 0u; d <= j; d++) {
+          t = mk_i(t);
+        }
+        Term l = mk_f(t, x), r = mk_i(mk_f(x, t));
+        Term a = 0, b = 0;
+        acp_unpack(s->cp_packed[k], &a, &b);
+        CHECK(kbo_eq(a, l) && kbo_eq(b, r));
+        u32 id = s->cp_trace[k];
+        CHECK_EQ(id, seq);
+        if (id >= s->n_trace) {
+          continue;
+        }
+        Term entry = s->trace[id];
+        CHECK_EQ(term_ext(entry), TRACE_CP);
+        CHECK_EQ(term_val(term_ctr_at(entry, 5u)), j % 2u);
+        if (!atp_trace_eq_load(s, id, &a, &b)) {
+          a = term_ctr_at(entry, 2u);
+          b = term_ctr_at(entry, 3u);
+        }
+        CHECK(kbo_eq(a, l) && kbo_eq(b, r));
+        const u8 *peak = s->cp_peak ? s->cp_peak[k] : NULL;
+        CHECK_EQ(!!peak, j != 2u);
+        if (peak) {
+          CHECK(kbo_eq(acp_unpack_term(&peak), mk_i(mk_f(l, r))));
+        }
+        if (!mode) {
+          priority[seq] = s->cp_pri[k];
+        } else {
+          CHECK_EQ(priority[seq], s->cp_pri[k]);
+        }
+      }
+      for (u32 k = 0u; k < 4u; k++) {
+        Term a = 0, b = 0;
+        CHECK(thvm_atp_select_cp(s, &a, &b));
+        if (!mode) {
+          selected[k][0] = atp_term_struct_hash(a);
+          selected[k][1] = atp_term_struct_hash(b);
+        } else {
+          CHECK_EQ(selected[k][0], atp_term_struct_hash(a));
+          CHECK_EQ(selected[k][1], atp_term_struct_hash(b));
+        }
+      }
+      thvm_atp_free(s);
+    }
+    g_atp_gc_stress = saved_stress;
+  }
+
   TEST_BEGIN("atp/gc-stress/same-completion-collecting-every-step");
   {
     // THVM_ATP_GC_STRESS collects at every safe point.  The left inverse
@@ -5115,9 +5375,10 @@ int main(void) {
     // The chain is the goal_lhs walk (side 0) then the goal_rhs walk
     // (side 1), both forward, meeting at a common normal form.
     AtpState *s = thvm_atp_init(&DUMMY_CFG, 64);
-    Term goal_l = mk_f(mk_a(), mk_i(mk_a()));
-    Term goal_r = mk_e();
-    thvm_atp_set_goal(s, goal_l, goal_r);
+    Term goal[] = {mk_f(mk_a(), mk_i(mk_a())), mk_e()};
+    s->gc_extra_roots = goal;
+    s->n_gc_extra_roots = 2u;
+    thvm_atp_set_goal(s, goal[0], goal[1]);
     thvm_atp_add_equation(s, mk_f(mk_v(VAR_x), mk_e()), mk_v(VAR_x));
     thvm_atp_add_equation(s, mk_f(mk_v(VAR_x), mk_i(mk_v(VAR_x))), mk_e());
     thvm_atp_add_equation(s, mk_f(mk_f(mk_v(VAR_x), mk_v(1u)), mk_v(2u)),
@@ -5133,7 +5394,7 @@ int main(void) {
     // Per-side contiguity: each step hands its result to the next
     // within the same side; the two sides start at goal_lhs /
     // goal_rhs and end at a common normal form.
-    Term lhs_end = goal_l, rhs_end = goal_r;
+    Term lhs_end = goal[0], rhs_end = goal[1];
     u8   seen_lhs = 0, seen_rhs = 0;
     for (u32 i = 0; i < n; i++) {
       CHECK(steps[i].rule < s->n_rules);    // cited rule in range
@@ -6441,23 +6702,20 @@ int main(void) {
   {
     // After running saturation on axioms whose first CP is
     // trivially joinable, the per-step rewrite block in
-    // thvm_atp_step pops back via heap_reset.  Compare HEAP_NEXT
-    // before vs. after a single step that should join trivially.
+    // thvm_atp_step pops back via heap_reset. An intervening collection
+    // can switch semi-spaces, so compare allocation across that move.
     AtpState *s = thvm_atp_init(&DUMMY_CFG, 8);
     s->use_ic_rewrite = 1u;
     // Equation a = a -- normalize on both sides is a no-op, kbo_eq
     // matches at the top, the CP is discarded.
     thvm_atp_add_equation(s, mk_a(), mk_a());
 
-    u64 before = thvm_atp_heap_checkpoint();
+    u64 before = atp_alloc_cells(s);
     AtpStatus st = thvm_atp_step(s);
-    u64 after  = thvm_atp_heap_checkpoint();
+    u64 after  = atp_alloc_cells(s);
 
     CHECK_EQ((int)st, (int)ATP_RUNNING);
-    // For the joined-CP case the normalize cells are reclaimed,
-    // so HEAP_NEXT does not balloon past `before` by more than a
-    // small constant (at most a few cells from select_cp / book-
-    // keeping that live above the checkpoint).
+    // Only the select and bookkeeping cells survive the local rewind.
     CHECK(after <= before + 8u);
     thvm_atp_free(s);
   }
@@ -7902,13 +8160,13 @@ int main(void) {
       CHECK(ok_a && ok_a2 && tt_hx_snap_eq(&snap_a, &snap_a2));
       CHECK(ok_a && ok_on && tt_hx_snap_eq(&snap_on, &snap_a));
       tt_hx_snap_free(&snap_a);
-      tt_hx_snap_free(&snap_on);
       tt_hx_snap_free(&snap_a2);
       TtHx h;
       CHECK(tt_hx_load(path, &h));
       unlink(path);
       CHECK(h.n > 5u);
-      if (h.n <= 5u) {
+      if (!ok_on || h.n <= 5u) {
+        tt_hx_snap_free(&snap_on);
         free(h.buf);
         thvm_atp_free(s);
         continue;
@@ -7948,6 +8206,7 @@ int main(void) {
         free(last_tid);
         free(last_l);
         free(last_r);
+        tt_hx_snap_free(&snap_on);
         free(h.buf);
         thvm_atp_free(s);
         continue;
@@ -8117,9 +8376,10 @@ int main(void) {
         CHECK(born[uid] && !died[uid]);
         CHECK_EQ(last_tid[uid], s->r_trace[k]);
         CHECK_EQ(seen_orient[uid] ? 1u : 0u, s->r_orient[k] ? 1u : 0u);
-        // atp_rule_term decodes a slot a lazy compose left as a sentinel.
-        CHECK(kbo_eq(last_l[uid], atp_rule_term(s, k, 0u)));
-        CHECK(kbo_eq(last_r[uid], atp_rule_term(s, k, 1u)));
+        Term live_l, live_r;
+        acp_unpack(snap_on.pair[k], &live_l, &live_r);
+        CHECK(kbo_eq(last_l[uid], live_l));
+        CHECK(kbo_eq(last_r[uid], live_r));
       }
       CHECK_EQ(n_born + n_drop, n_live + n_died);
       free(born);
@@ -8128,6 +8388,7 @@ int main(void) {
       free(last_tid);
       free(last_l);
       free(last_r);
+      tt_hx_snap_free(&snap_on);
       free(h.buf);
       thvm_atp_free(s);
     }

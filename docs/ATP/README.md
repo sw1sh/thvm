@@ -32,9 +32,20 @@ Two surfaces drive it:
   checker cannot allocate a citation graph, the result is `Unknown`.
   See `tests/atp/native_rule_names.sh` and
   `tests/atp/test_atp_proof_structure.c`.
+  Both strict profiles can verify a reduction of one untyped clause by
+  matching its surviving literals in order under one substitution.
+  Child variables stay fixed. Equality resolution with deletion removes
+  a false disequality and factoring removes a duplicate. Binary equality
+  factoring retains the disequality between the two remaining sides.
+  For example, `u = v | u = w` implies `u = v | v != w`. A failed match
+  leaves the step to the ordinary entailment check with its usual limits.
+  See `tests/atp/native_unary_equality.sh`.
   For unit equations and disequations, the checker tries clausal
   superposition before searching for a completion proof. This includes
-  replacing all occurrences of the same instance together. When a step
+  rewriting disjoint sites with different instances of a single cited
+  equation. Both sides of the target share one substitution. The checker
+  also requires each parent guard in the conclusion. See
+  `tests/atp/native_parallel_demod.sh`. When a step
   cites additional ground equations naming terms, the checker contracts
   those terms to their names in citation order in the first two premises.
   The resulting pair must still derive the stated conclusion. A negative

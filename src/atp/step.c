@@ -544,7 +544,9 @@ static u32 sw_form_push(AtpState *s, Term lo, Term ro, Term sub_pre,
                         Term lin, Term rin,
                         const u32 *p, u32 p_len, u32 t_out, u32 t_in,
                         u32 i_out, u32 i_in, u8 o_eq, u8 in_eq) {
-  if (atp_wall_out(s)) return 0u;
+  if (atp_cp_interrupted(s)) {
+    return 0u;
+  }
 #ifdef THVM_ATPFT_ALLOC
   i64 _fb = ftnet_now();
 #endif
@@ -1665,7 +1667,9 @@ static u32 thvm_atp_generate_cps_singlewalk(AtpState *s, AtpAddedRange added) {
     // re-superpose against it.
     if (s->use_overlap_exhaust && !s->r_orient[f]) s->r_overlap_done[f] = 1u;
     atp_pressure_collect(s);
-    if (s->heap_full || s->budget_out || s->wall_out) break;   // the step ends the run
+    if (s->heap_full || s->budget_out || s->wall_out || s->norm_aborted) {
+      break;
+    }
   }
   return pushed;
 }
@@ -1881,7 +1885,9 @@ static u32 thvm_atp_generate_cps_ic(AtpState *s, AtpAddedRange added) {
       // semi-space in raw-CP + normalisation scratch.  `buf` is fully
       // processed here, so a collection between overlap pairs is safe.
       atp_pressure_collect(s);
-      if (s->heap_full || s->budget_out || atp_wall_out(s)) return pushed;
+      if (s->heap_full || s->budget_out || atp_cp_interrupted(s)) {
+        return pushed;
+      }
     }
   }
 
@@ -1904,7 +1910,9 @@ static u32 thvm_atp_generate_cps_ic(AtpState *s, AtpAddedRange added) {
                                     s->r_trace[i], s->r_trace[j],
                                     i, j);
       atp_pressure_collect(s);   // see above
-      if (s->heap_full || s->budget_out || atp_wall_out(s)) return pushed;
+      if (s->heap_full || s->budget_out || atp_cp_interrupted(s)) {
+        return pushed;
+      }
     }
   }
 

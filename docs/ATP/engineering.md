@@ -454,6 +454,12 @@ Selection + queue ordering:
 * `thvm_atp_set_cp_weight_mode(s, mode)`: `ATP_CP_WEIGHT_*` from
   ADD / MAX / ORD / GT / MIX / MIX2 / UNIF / GOAL / TWEE /
   LEARNED / CONJSYM / DIVERSITY / RELLEVEL / STAGGERED.
+  The ordinary Twee score discounts repeated compound handles among
+  the first 512 distinct compounds visited on each side. An index of
+  1024 slots keeps room for a miss even after all 512 are recorded.
+  New handles beyond that cutoff are still scored in full. Variables
+  and constants never use the index. The optional structural and
+  equality-based scoring paths use their own traversal.
 * `thvm_atp_set_selection_ratio(s, modulo)`: one FIFO pick every
   `modulo` weight picks (default 0 = pure weight).  WM's typical
   value is 51.
@@ -791,22 +797,44 @@ to zero.
 
 ### GC
 
-`thvm_atp_gc_collect` (`src/atp/gc.c`) is the engine's GC root
-provider.  It gathers Term roots (`s->lhs[]`, `s->rhs[]`,
-`s->r_dead_*_save[]`, `s->goal_*`, `s->trace[]`, witness bindings,
-MNF colored nodes) into a Cheney evacuation
-array, which the collector relocates.  Writeback stores the
-relocated Terms back.  The KBO and LPO memos are invalidated
-(`g_lpo_memo` is Term-keyed, and `g_kbo_wmemo` is reached through the
-Term-keyed hash cache `g_kbo_thash`); the ATP structural-hash memos
-(`atp_unf_memo`, `atp_norm_cache`) survive unchanged because their
-key isn't cell-keyed.
+`thvm_atp_gc_collect` in `src/atp/gc.c` gathers the engine's live
+terms for Cheney collection. They include rules, saved dead rules,
+goals, trace entries, witness bindings, MNF colored nodes and extra
+roots registered by the caller. The collector writes the relocated
+terms back and invalidates caches that depend on their addresses.
+Packed queue entries and slab-allocated AtpFt cells stay in place.
 
-AtpFt cells are not relocated (slab-allocated, stable across the
-run). The multiple normal forms (MNF) goal search caches flat spans
+The multiple normal forms (MNF) goal search caches flat spans
 for the first 4096 nodes. A single expansion can leave later nodes in
 the interest set at the switch to normalization. For those nodes
 `mnf_member_in_span` builds the input span once from the relocated term.
+
+The join check in `src/atp/diag.c` owns the two temporary flat terms
+it builds from a critical pair. Rewriting may replace their roots.
+After copying any surviving normal forms to the heap, the check
+returns both current spans to the arena on either verdict. The rule
+mirror and the queue retain their own storage.
+
+One pair of rules can produce a batch of critical pairs whose
+normalization scratch exceeds a semi-space. In `src/atp/cp_push.c`
+the batch loop checks pressure before treating each pair. The roots
+include both sides and the overlap peak of every unprocessed pair.
+Collection can reclaim the preceding pair's scratch without losing
+the rest of the batch. The single-pair callers keep their existing
+collection points because they can still hold terms on the stack.
+
+An inner normalization can observe a host interruption before the next
+outer step. The state remembers even a single nonzero callback. Pair
+generation releases its temporary spans, skips the interrupted pair and
+returns control to the step, which reports `ATP_ABORTED` before the next
+goal check. A new search starts with a fresh state. The wall deadline
+and the allocation budget keep their separate `ATP_TIMEOUT` status.
+The same allocation budget and heap occupancy limits apply throughout.
+
+`tests/atp/test_atp.c` exercises collection with pending pairs,
+caller-owned roots, packed and unpacked traces, and a short allocation
+budget. It compares the queue priorities and selection order with
+the corresponding run under normal collection.
 
 ## Profiling
 
