@@ -97,6 +97,7 @@ static u32 pc_cap = PC_ENTAIL_CAP;   // runtime override via env, set in worker
 // the external-ATP hook re-execs (with THVM_CHECKPROOF_PROVE=1) as its
 // per-step oracle.
 static int pc_strict_default = 0;
+static int pc_tff_seen;
 static const char *pc_self_path = NULL;
 static double pc_wall_now(void);        // defined with the ATP hook below
 static double g_pc_deadline = 0.0;      // absolute wall budget; 0 = untracked
@@ -759,6 +760,28 @@ static int pc_deep_mode(void) {
   return deep;
 }
 
+// The caller found one disequation and otherwise unit equalities. Use
+// ground congruence closure before building a completion session.
+static int pc_ground_conflict(const Term *parents, int np) {
+  FolScc *cc = fol_scc_new();
+  if (!cc) {
+    return 0;
+  }
+  int complete = 1;
+  for (int i = 0; i < np; i++) {
+    Term f = parents[i];
+    u8 neg = term_ext(f) == PC_LAB_NOT;
+    Term atom = neg ? term_ctr_at(f, 0u) : f;
+    if (!fol_scc_add(cc, (FolLit){atom, neg}, i)) {
+      complete = 0;
+      break;
+    }
+  }
+  int ok = complete && !cc->oom && fol_scc_unsat(cc);
+  fol_scc_free(cc);
+  return ok;
+}
+
 // do_session == 0 runs only the syntactic settles (pair alpha/instance,
 // one-step rewrite): cheap, deterministic, no heap growth.  1 adds the
 // completion session.  The caller runs the syntactic pass and the
@@ -793,6 +816,9 @@ static int pc_entails_eq(Term *parents, int np, Term concl, int do_session) {
       if (pc_pair_instance(gl, gr, pl[i], pr[i])) {
         return PC_VALID;
       }
+    }
+    if (!do_session && npl && pc_ground_conflict(parents, np)) {
+      return PC_VALID;
     }
   } else if (term_tag(concl) == TAG_CTR && term_ext(concl) == PC_LAB_NOT &&
              term_ctr_n(concl) == 1) {
@@ -1721,11 +1747,11 @@ static int pc_lits_subsume0(const Term *r, int nr, const Term *c, int nc) {
 
 // Binary resolution of two clauses on complementary unifiable literals,
 // the result checked as for superposition.
-static int pc_clause_res(const Term *la, int na, const Term *lb, int nb,
-                         const Term *lc, int nc) {
+static int pc_clause_res_at(const Term *la, int na, const Term *lb, int nb,
+                            const Term *lc, int nc, u32 offset) {
   Term eb[PC_SUP_LITS];
   for (int k = 0; k < nb; k++) {
-    eb[k] = thvm_rename_vars(lb[k], REWRITE_MAX_VAR / 2);
+    eb[k] = thvm_rename_vars(lb[k], offset);
   }
   for (int i = 0; i < na; i++) {
     int  ni;
@@ -1766,6 +1792,11 @@ static int pc_clause_res(const Term *la, int na, const Term *lb, int nb,
     }
   }
   return PC_UNKNOWN;
+}
+
+static int pc_clause_res(const Term *la, int na, const Term *lb, int nb,
+                         const Term *lc, int nc) {
+  return pc_clause_res_at(la, na, lb, nb, lc, nc, REWRITE_MAX_VAR / 2);
 }
 
 static int pc_clause_rewrite(const Term *la, int na, const Term *lb, int nb,
@@ -1859,14 +1890,62 @@ static int pc_clause_rewrite(const Term *la, int na, const Term *lb, int nb,
   return PC_UNKNOWN;
 }
 
+#include "atp_cli/unit_demod.c"
+
+// Check a unit rewrite under the predicate heads. Keep the signs and
+// literal order, including unchanged guards that constrain the source.
+static int pc_clause_demod(Term rule, const Term *src, const Term *dst, int n) {
+  Term l, r;
+  if (pc_tff_seen || !pc_plain_eq(rule, &l, &r)) {
+    return 0;
+  }
+  for (int dir = 0; dir < 2; dir++) {
+    Term left = dir ? r : l, right = dir ? l : r;
+    if (term_tag(left) != TAG_CTR) {
+      continue;
+    }
+    RewriteSubst source = {{0}};
+    u8 changed = 0u;
+    int i = 0;
+    for (; i < n; i++) {
+      int sx, sy;
+      Term x = pc_lit_atom(src[i], &sx), y = pc_lit_atom(dst[i], &sy);
+      u32 arity = term_ctr_n(x);
+      if (sx != sy || term_ext(x) != term_ext(y) ||
+          arity != term_ctr_n(y) || arity > ATP_WALK_INL) {
+        break;
+      }
+      PcDemodSite local[ATP_WALK_INL];
+      for (u32 j = 0u; j < arity; j++) {
+        local[arity - j - 1u] = (PcDemodSite){term_ctr_at(x, j), term_ctr_at(y, j)};
+      }
+      if (!pc_demod_walk(left, right, local, arity, &source, &changed)) {
+        break;
+      }
+    }
+    if (i == n && changed) {
+      return 1;
+    }
+  }
+  return 0;
+}
+
 static int pc_clause_sup(Term pa, Term pb, Term concl) {
   Term la[PC_SUP_LITS], lb[PC_SUP_LITS], lc[PC_SUP_LITS];
   int  na = 0, nb = 0, nc = 0;
   int  empty = concl == 0 || pc_is_false(concl);
   if (!pc_clause_lits(pa, la, &na) || !pc_clause_lits(pb, lb, &nb) ||
-      (!empty && !pc_clause_lits(concl, lc, &nc)) || na + nb - 1 > PC_SUP_LITS ||
-      pc_max_var(pa) > REWRITE_MAX_VAR / 2 ||
-      pc_max_var(pb) > REWRITE_MAX_VAR / 2) {
+      (!empty && !pc_clause_lits(concl, lc, &nc)) || na + nb - 1 > PC_SUP_LITS) {
+    return PC_UNKNOWN;
+  }
+  if ((na == 1 && nb == nc && pc_clause_demod(la[0], lb, lc, nc)) ||
+      (nb == 1 && na == nc && pc_clause_demod(lb[0], la, lc, nc))) {
+    return PC_VALID;
+  }
+  // Resolution can split its variable bank at the first free slot of
+  // the left parent. Superposition still renames by half the bank.
+  u32 va = pc_max_var(pa), vb = pc_max_var(pb);
+  if (va > REWRITE_MAX_VAR || vb > REWRITE_MAX_VAR - va) {
     return PC_UNKNOWN;
   }
   if (empty) {
@@ -1878,15 +1957,16 @@ static int pc_clause_sup(Term pa, Term pb, Term concl) {
         term_ctr_n(pc_lit_atom(lb[0], &neg)) <= REWRITE_MAX_ARITY) {
       return PC_UNKNOWN;
     }
-    return pc_clause_res(la, na, lb, nb, NULL, 0);
+    return pc_clause_res_at(la, na, lb, nb, NULL, 0, va);
   }
-  if (pc_clause_res(la, na, lb, nb, lc, nc) == PC_VALID) {
+  if (pc_clause_res_at(la, na, lb, nb, lc, nc, va) == PC_VALID) {
     return PC_VALID;
+  }
+  if (va > REWRITE_MAX_VAR / 2 || vb > REWRITE_MAX_VAR / 2) {
+    return PC_UNKNOWN;
   }
   return pc_clause_rewrite(la, na, lb, nb, lc, nc, 0);
 }
-
-#include "atp_cli/unit_demod.c"
 
 static u8 pc_unit_demod(Term rule, Term src, Term dst) {
   Term l, r, a, b, c, d;
@@ -2215,7 +2295,6 @@ static u32  pc_name_ht_n = 0;
 // silently dropped such records and verified the remainder.
 static int pc_nskipped = 0;
 enum { PC_TFF_UNREAD, PC_TFF_FORMULA, PC_TFF_DECLARATION, PC_TFF_KIND_COUNT };
-static int  pc_tff_seen;
 static int  pc_tff_proof[PC_TFF_KIND_COUNT];
 static int  pc_tff_problem[PC_TFF_KIND_COUNT];
 static char pc_tff_source[PC_NAME];
@@ -4140,6 +4219,11 @@ static int pc_check_structure(const char **why, int *bad_idx) {
   return ok;
 }
 
+static int pc_explicit_negation(Term parent, Term concl) {
+  return term_tag(concl) == TAG_CTR && term_ext(concl) == PC_LAB_NOT && term_ctr_n(concl) == 1u &&
+         pc_alpha_eq(term_ctr_at(concl, 0), parent);
+}
+
 // Stop only at an edge whose rule will actually verify the negation.
 // A role annotation, mixed status or positive instantiation is insufficient.
 static int pc_is_negation_step(const PcStep *st) {
@@ -4151,8 +4235,15 @@ static int pc_is_negation_step(const PcStep *st) {
 #ifndef THVM_ATP_CLI_NO_MAIN
   typed |= pc_thf_original_seen;
 #endif
-  if (parent->role != PC_ROLE_CONJ || (!typed && (parent->rule != R_INPUT || parent->introduced))) {
+  if (parent->role != PC_ROLE_CONJ) {
     return 0;
+  }
+  if (!typed && (parent->rule != R_INPUT || parent->introduced)) {
+    // Proof-text checking cannot validate type erasure. It can still
+    // recognize an explicit negation instead of reporting a positive use.
+    return !pc_strict() && parent->erased_normalization && !parent->introduced &&
+           st->role == PC_ROLE_NEGCONJ && st->rule == R_NEGCONJ &&
+           st->st_mask == (1u << PC_ST_CTH) && pc_explicit_negation(parent->formula, st->formula);
   }
   if (st->rule == R_NEGCONJ) {
     return 1;
@@ -4538,8 +4629,7 @@ static int pc_check_instantiate(const PcStep *st, const char **why) {
 // conclusion == not(parent) by the NNF fast path or mutual entailment.
 // PC_INVALID only on a countermodel of one direction.
 static int pc_negation_equiv(Term parent, Term concl) {
-  if (term_tag(concl) == TAG_CTR && term_ext(concl) == PC_LAB_NOT && term_ctr_n(concl) == 1u &&
-      pc_alpha_eq(term_ctr_at(concl, 0), parent)) {
+  if (pc_explicit_negation(parent, concl)) {
     return PC_VALID;
   }
   Term negp = fol_mk_not(parent);
@@ -6986,6 +7076,11 @@ static int proof_check_worker(const char *file, int szs) {
         if (v == PC_UNKNOWN) {
           int hv = pc_atp_discharge_step(i, &why);
           if (hv != PC_UNKNOWN) v = hv;
+        }
+        if (v == PC_VALID && !pc_strict() && pc_steps[i].erased_normalization &&
+            pc_steps[i].role == PC_ROLE_CONJ) {
+          v = PC_UNKNOWN;
+          why = "conjecture normalization needs the typed input";
         }
         if (v == PC_VALID && pc_steps[i].open_fof) {
           v = PC_UNKNOWN;

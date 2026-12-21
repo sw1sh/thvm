@@ -174,3 +174,33 @@ checks proof replay, changes to the laws, branching chains with a
 missing transition and all 570 two-atom formulas
 of at most seven symbols. Four truth-table bits per formula provide
 an independent oracle in the test.
+
+## Ordinary Horn clauses
+
+The first-order portfolio can use the same search directly on clauses
+in conjunctive normal form (CNF). Consider these two premises and a
+rule of modus ponens.
+
+```tptp
+cnf(detach,axiom,(~holds(link(X,Y)) | ~holds(X) | holds(Y))).
+cnf(fact,axiom,holds(a)).
+cnf(arrow,axiom,holds(link(a,b))).
+cnf(goal,negated_conjecture,~holds(b)).
+```
+
+Resolving the rule with the arrow leaves `~holds(a) | holds(b)`.
+The fact gives `holds(b)`, contradicting the goal. The search represents
+each rule by nested conditions internally. The
+[Horn proof writer](../../tools/atp_cli/det_horn.c) emits instances,
+ordinary resolutions, and rewrites by explicit function definitions.
+It uses the original clause numbers, including for the final negative
+unit. The proof never assumes a conditional operator or a truth constant.
+
+The `horn-detachment` probe requires unary predicates, a single negative
+unit, and rules with up to two conditions, including a binary detachment
+rule. It allows up to 6% of the wall budget, capped at one second.
+An unsupported rule or unsuccessful derivation leaves the clausal
+portfolio available.
+[The regression](../../tests/atp/atp_inproc_horn_detachment.sh)
+changes the predicate, target and antecedents, checks both strict replay
+modes and compares 570 formulas with their independent truth tables.

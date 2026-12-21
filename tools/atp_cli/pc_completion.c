@@ -112,6 +112,48 @@ static int pc_completion_extension(const PcCompletion *s, Term source, Term enco
   return pc_completion_match(left, right, k) ? 4 : 0;
 }
 
+// A disjunction of ground disequalities forces a domain of at least
+// two elements. For fresh true and false, its conditional yields false
+// exactly when every test succeeds. Both rows must cite that clause.
+static int pc_completion_negative(const PcCompletion *s, Term source, const PcStep *st) {
+  u32 yes = pc_lookup("true"), no = pc_lookup("false");
+  Term lits[PC_SUP_LITS], a, b, l, r;
+  int n = 0;
+  if (s->cond == PC_NOT_FOUND || yes == PC_NOT_FOUND || no == PC_NOT_FOUND ||
+      pc_label_in_prob(yes) || pc_label_in_prob(no) || pc_max_var(source) ||
+      !pc_clause_lits(source, lits, &n) || n < 2 || n > 8) {
+    return 0;
+  }
+  int goal = st->role == PC_ROLE_NEGCONJ;
+  if (goal) {
+    if (!pc_completion_app(st->formula, PC_LAB_NOT, 1u) ||
+        !pc_plain_eq(term_ctr_at(st->formula, 0), &l, &r) ||
+        !pc_completion_app(l, yes, 0u) || !pc_completion_app(r, no, 0u)) {
+      return 0;
+    }
+  } else if (st->role != PC_ROLE_PLAIN || !pc_plain_eq(st->formula, &l, &r) ||
+             !pc_completion_app(r, yes, 0u)) {
+    return 0;
+  }
+  for (int j = 0; j < n; j++) {
+    if (!pc_completion_app(lits[j], PC_LAB_NOT, 1u) ||
+        !pc_plain_eq(term_ctr_at(lits[j], 0), &a, &b)) {
+      return 0;
+    }
+    if (!goal) {
+      if (!pc_completion_app(l, s->cond, 4u) || !term_eq_struct(term_ctr_at(l, 0), a) ||
+          !term_eq_struct(term_ctr_at(l, 1), b) || !pc_completion_app(term_ctr_at(l, 3), yes, 0u)) {
+        return 0;
+      }
+      l = term_ctr_at(l, 2);
+    }
+  }
+  if (goal) {
+    return 1;
+  }
+  return pc_completion_app(l, no, 0u) ? 2 : 0;
+}
+
 // A model of equality-free clauses can be duplicated if it is a
 // singleton. Interpret predicate functions by two values on that domain,
 // reserving the fresh constant true for the designated value. Predicates
@@ -287,7 +329,7 @@ static void pc_completion_prepare(void) {
   }
   u32 truth = pc_lookup("true");
   int horn = s.cond != PC_NOT_FOUND && pc_completion_predicates(truth);
-  int images = 0;
+  int images = 0, negative = 0, neg_parent = -1;
   u8 equation[PC_E_LIMIT] = {0};
   for (int i = 0; i < pc_nstep; i++) {
     const PcStep *st = &pc_steps[i];
@@ -347,8 +389,14 @@ static void pc_completion_prepare(void) {
       }
       continue;
     }
+    if (!horn && !strcmp(rule, "equality_resolution_with_deletion") &&
+        !strcmp(p->rule_name, "cnf_transformation") && pc_unary_clause(st, p->formula)) {
+      continue;
+    }
     if (!strcmp(rule, "equality_encoding")) {
-      if (st->n_parents != 1 || st->status != PC_ST_ESA || strcmp(p->rule_name, "cnf_transformation")) {
+      if (st->n_parents != 1 || st->status != PC_ST_ESA ||
+          (strcmp(p->rule_name, "cnf_transformation") &&
+           strcmp(p->rule_name, "equality_resolution_with_deletion"))) {
         return;
       }
       if (horn) {
@@ -363,16 +411,30 @@ static void pc_completion_prepare(void) {
       }
       int kind = pc_completion_extension(&s, p->formula, f);
       if (kind) {
-        if (st->role != PC_ROLE_PLAIN || encoded) {
+        if (st->role != PC_ROLE_PLAIN || (encoded && (kind != 4 || encoded != kind))) {
           return;
         }
         encoded = kind;
         accept[i] = 1u;
       } else {
         Term a, b, l, r;
+        int part = pc_completion_negative(&s, p->formula, st);
+        if (part) {
+          if ((negative & part) || (negative && neg_parent != st->par[0])) {
+            return;
+          }
+          neg_parent = st->par[0];
+          negative |= part;
+          encoded = 4;
+          accept[i] = 1u;
+          continue;
+        }
         if (st->role == PC_ROLE_NEGCONJ && s.cond != PC_NOT_FOUND &&
             pc_completion_app(f, PC_LAB_NOT, 1u) && pc_plain_eq(term_ctr_at(f, 0), &l, &r) &&
-            pc_alpha_eq(p->formula, f)) {
+            pc_completion_app(p->formula, PC_LAB_NOT, 1u) &&
+            pc_plain_eq(term_ctr_at(p->formula, 0), &a, &b) &&
+            (pc_alpha_eq(p->formula, f) ||
+             pc_completion_match((Term[]){a,b}, (Term[]){r,l}, 2))) {
           continue;
         }
         if ((st->role != PC_ROLE_PLAIN && !(st->role == PC_ROLE_AXIOM && s.cond != PC_NOT_FOUND)) ||
@@ -431,7 +493,8 @@ static void pc_completion_prepare(void) {
       return;
     }
   }
-  if ((horn ? images == 7 && helpers == 4 : encoded && helpers == encoded) &&
+  if ((!negative || negative == 3) &&
+      (horn ? images == 7 && helpers == 4 : encoded && helpers == encoded) &&
       !strcmp(pc_steps[pc_nstep - 1].rule_name, "trivial_inequality_removal")) {
     for (int i = 0; i < pc_nstep; i++) {
       pc_steps[i].completion_checked = accept[i];

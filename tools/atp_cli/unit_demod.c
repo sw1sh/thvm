@@ -18,42 +18,48 @@ static u8 pc_demod_site(Term l, Term r, Term before, Term after, RewriteSubst *s
   return 1u;
 }
 
-// Walk the two equations together. Congruent contexts share one source
-// substitution across both sides. Each disjoint rewrite site can use
-// a fresh instance of the same unit. Avoid building a reduct per site.
-static u8 pc_demod_pair(Term l, Term r, Term a, Term b, Term c, Term d) {
-  typedef struct { Term before, after; } Site;
-  Site         local[ATP_WALK_INL] = { { b, d }, { a, c } };
-  Site        *walk = local;
-  u32          n = 2u, cap = ATP_WALK_INL;
-  RewriteSubst source = {{0}};
-  u8           changed = 0u;
+typedef struct { Term before, after; } PcDemodSite;
+
+// Each disjoint rewrite site can use a fresh instance of the same
+// rule. All the contexts in one source clause share one substitution.
+static u8 pc_demod_walk(Term l, Term r, PcDemodSite *local, u32 n,
+                        RewriteSubst *source, u8 *changed) {
+  PcDemodSite *walk = local;
+  u32 cap = ATP_WALK_INL;
+  u8 ok = 1u;
   while (n > 0u) {
-    Site site = walk[--n];
+    PcDemodSite site = walk[--n];
     Term x = site.before, y = site.after;
-    if (term_tag(x) == TAG_FVR && thvm_match(x, y, &source)) {
+    if (term_tag(x) == TAG_FVR && thvm_match(x, y, source)) {
       continue;
     }
     if (term_tag(x) == TAG_CTR && term_ext(x) == term_ext(l) &&
         (term_tag(r) == TAG_FVR || term_ext(y) == term_ext(r)) &&
-        pc_demod_site(l, r, x, y, &source)) {
-      changed = 1u;
+        pc_demod_site(l, r, x, y, source)) {
+      *changed = 1u;
       continue;
     }
     if (term_tag(x) != TAG_CTR || term_tag(y) != TAG_CTR ||
         term_ext(x) != term_ext(y) || term_ctr_n(x) != term_ctr_n(y)) {
-      changed = 0u;
+      ok = 0u;
       break;
     }
     for (u32 i = term_ctr_n(x); i > 0u; i--) {
       if (n == cap) {
-        walk = (Site *)term_stack_grow(walk, local, &cap, sizeof(Site));
+        walk = (PcDemodSite *)term_stack_grow(walk, local, &cap, sizeof(PcDemodSite));
       }
-      walk[n++] = (Site){ term_ctr_at(x, i - 1u), term_ctr_at(y, i - 1u) };
+      walk[n++] = (PcDemodSite){ term_ctr_at(x, i - 1u), term_ctr_at(y, i - 1u) };
     }
   }
   term_stack_release(walk, local);
-  return changed;
+  return ok;
+}
+
+static u8 pc_demod_pair(Term l, Term r, Term a, Term b, Term c, Term d) {
+  PcDemodSite local[ATP_WALK_INL] = {{b, d}, {a, c}};
+  RewriteSubst source = {{0}};
+  u8 changed = 0u;
+  return pc_demod_walk(l, r, local, 2u, &source, &changed) && changed;
 }
 
 static u8 pc_demod_eq(Term l, Term r, Term a, Term b, Term c, Term d) {

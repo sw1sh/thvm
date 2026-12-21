@@ -25,6 +25,7 @@ API) and the Wolfram Language (the THVMLink paclet) are the hosts.
   polymorphic ones (TF1), arithmetic (TFA), Booleans as terms (TX0) and,
   through a first-order encoding, monomorphic higher-order problems (TH0).
   `bin/FindProof` is the CASC entry (StarExec packaging in `tools/casc/`).
+  The [CASC benchmarks](bench/casc/README.md) compare FindProof with Vampire 5.1.2 and 5.0.1.
   Its [single-core unit-equality schedule](docs/ATP/casc_strategy.md#33-one-core-the-time-sliced-sequence)
   shares the C portfolio with `TFindProof`, which returns a Wolfram `ProofObject`.
   [`TShortenProof`](docs/ATP/shortening.md) shortens equational proof objects

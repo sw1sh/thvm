@@ -239,14 +239,14 @@ static int dm_replay(DmSearch *d, u32 id, Term arg, u32 depth) {
     return v->proof;
   }
   int row = v->parent;
-  if (depth > 256u || det_late(s) || !det_original(d->clauses[abs(row) - 1], abs(row) - 1)) {
+  if (depth > 256u || det_late(s) || !unit_original(d->clauses[abs(row) - 1], abs(row) - 1)) {
     return 0;
   }
   if (row < 0) {
     return v->proof = row;
   }
   DmRule *r = &d->rule[row];
-  if (!det_original(d->clauses[-r->cond - 1], -r->cond - 1)) {
+  if (!unit_original(d->clauses[-r->cond - 1], -r->cond - 1)) {
     return 0;
   }
   Term a = term_ctr_at(d->clauses[row - 1]->lits[0].atom, 0u);
@@ -293,7 +293,7 @@ static int detachment_monadic(DetState *s, FolClause **clauses) {
   d.queue = embedded_calloc(d.size + 1u, sizeof *d.queue);
   int proof = 0;
   if (d.node && d.rule && d.use && d.subject && d.key && d.root && d.queue &&
-      det_original(clauses[s->goal], s->goal)) {
+      unit_original(clauses[s->goal], s->goal)) {
     Term eq = clauses[s->goal]->lits[0].atom;
     d.goal = term_ctr_at(eq, 0u);
     s->truth = d.node[0].value = term_ctr_at(eq, 1u);

@@ -7347,6 +7347,11 @@ int main(void) {
     fol_scc_reset(cc);
     fol_scc_add(cc, l[1], 0);
     CHECK(!fol_scc_unsat(cc));
+    // A constant equation cannot identify two unary functions, even if
+    // a caller reuses the same symbol labels for both arities.
+    Term fa = pred1(L_a, k(L_c)), fb = pred1(L_b, k(L_c));
+    CHECK(fol_scc_add(cc, (FolLit){pred2(0u, fa, fb), 1u}, 1));
+    CHECK(!fol_scc_unsat(cc));
     fol_scc_free(cc);
   }
 

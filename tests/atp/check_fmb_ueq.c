@@ -213,7 +213,33 @@ static void read_model(char *s) {
     record("axiom");
     unsigned char *table = malloc((size_t)cells);
     require(table != NULL, "allocation failed");
-    for (int row = 0; row < cells; row++) {
+    Word bound[32] = {0};
+    int rows = cells;
+    int quantified = take("!");
+    if (quantified) {
+      need("[");
+      int next = 0;
+      do {
+        Word x = word();
+        for (;;) {
+          require(next < arity, "unexpected variable in table quantifier");
+          char buf[12];
+          int len = snprintf(buf, sizeof buf, "X%d", next + 1);
+          next++;
+          if (same(x, (Word){buf, (size_t)len})) {
+            break;
+          }
+        }
+        bound[next - 1] = x;
+        need(":");
+        need("$i");
+        rows /= n;
+      } while (take(","));
+      need("]");
+      need(":");
+      need("(");
+    }
+    for (int row = 0; row < rows; row++) {
       if (row) {
         need("&");
       }
@@ -225,13 +251,33 @@ static void read_model(char *s) {
           if (i) {
             need(",");
           }
-          tuple = tuple * n + element();
+          if (bound[i].s) {
+            require(same(word(), bound[i]), "wrong table variable");
+          } else {
+            tuple = tuple * n + element();
+          }
         }
         require(tuple == row, "missing or repeated row");
         need(")");
       }
       need("=");
       table[row] = (unsigned char)element();
+    }
+    if (quantified) {
+      need(")");
+      // Dropping base-n digits cannot increase an index. Expanding
+      // backwards preserves the compressed prefix until its last use.
+      for (int row = cells - 1; row >= 0; row--) {
+        int tuple = 0, stride = 1, rem = row;
+        for (int i = arity - 1; i >= 0; i--) {
+          if (!bound[i].s) {
+            tuple += (rem % n) * stride;
+            stride *= n;
+          }
+          rem /= n;
+        }
+        table[row] = table[tuple];
+      }
     }
     finish();
     symbols[nf++] = (Symbol){name, arity, table};

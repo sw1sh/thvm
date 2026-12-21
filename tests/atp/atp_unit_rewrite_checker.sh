@@ -123,4 +123,38 @@ for name in mixed ground unbound uncited missing fixed; do
     grep -Eq 'step=named .*verdict=(UNKNOWN|INVALID)' "$tmp/$name.log"
   fi
 done
-echo 'strict unit rewrite replay passed'
+
+# One demodulator rewrites different instances on both sides of an
+# equation under a guard. The guard shares a variable with both sites.
+cat > "$tmp/multi.p" <<'INPUT'
+cnf(src,axiom,(~active(X) | f(h(X,Y)) = f(h(Z,X)))).
+cnf(rule,axiom,f(h(A,B)) = t(B,k(A))).
+cnf(fact,axiom,active(a)).
+cnf(deny,negated_conjecture,t(b,k(a)) != t(a,k(c))).
+INPUT
+awk -v path="$tmp/multi.p" -F'[(),]' '
+  { printf "%s,file(\047%s\047,%s)).\n", substr($0,1,length($0)-2), path, $2 }
+' "$tmp/multi.p" > "$tmp/multi.tstp"
+cat >> "$tmp/multi.tstp" <<'PROOF'
+cnf(sites,plain,(~active(U) | t(V,k(U)) = t(U,k(W))),inference(demodulation,[status(thm)],[src,rule])).
+cnf(out,plain,t(b,k(a)) = t(a,k(c)),inference(resolution,[status(thm)],[sites,fact])).
+cnf(done,plain,$false,inference(resolution,[status(thm)],[out,deny])).
+PROOF
+sed '/^cnf(sites,/s/active(U)/active(L)/' "$tmp/multi.tstp" > "$tmp/guard.tstp"
+sed '/^cnf(sites,/s/t(U,k(W))/t(R,k(W))/' "$tmp/multi.tstp" > "$tmp/cross.tstp"
+sed '/^cnf(sites,/s/t(V,k(U))/t(V,p(U))/' "$tmp/multi.tstp" > "$tmp/nested.tstp"
+sed '/^cnf(sites,/s/~active/active/' "$tmp/multi.tstp" > "$tmp/sign.tstp"
+sed '/^cnf(sites,/s/src,rule/src,fact/' "$tmp/multi.tstp" > "$tmp/unused.tstp"
+sed '/^cnf(sites,/s/src,rule/rule,src/' "$tmp/multi.tstp" > "$tmp/reverse.tstp"
+for name in multi reverse guard cross nested sign unused; do
+  THVM_PROOFCHECK_DBG=1 timeout 12 "$checker" --check --szs "$tmp/$name.tstp" \
+    > "$tmp/$name.check" 2> "$tmp/$name.log"
+  if [[ $name == multi || $name == reverse ]]; then
+    grep -q '^% SZS status VerifiedGood ' "$tmp/$name.check"
+    grep -q 'step=sites .*verdict=VALID' "$tmp/$name.log"
+  else
+    grep -Eq '^% SZS status (Unknown|VerifiedBad) ' "$tmp/$name.check"
+    grep -Eq 'step=sites .*verdict=(UNKNOWN|INVALID)' "$tmp/$name.log"
+  fi
+done
+echo 'strict unit and multi-site rewrite replay passed'

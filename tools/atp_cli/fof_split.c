@@ -262,7 +262,9 @@ static void prov_serialize_all(FolClause **cls, const int *cls_rec, int ncl,
       if (g_prov_cnf[c].pre == NULL) {
         g_prov_cnf[c].text = NULL;
       }
-    } else if (shorten) {
+    } else if (shorten || !g_prov_cnf[c].text) {
+      // A large unit may exceed the serializer. A checked original
+      // record can still serve as its exact CNF leaf.
       g_prov_cnf[c].original_unit = prov_original_unit(g_prov_cnf[c].rec, cls[c]);
     }
   }

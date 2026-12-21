@@ -73,7 +73,13 @@ tutorials are the paclet's pages under `wl/THVMLink/docs/Tutorials/`.
   theory in an incremental CDCL solver, and its proofs as CheckProof checks
   them.
 - [ATP/detachment.md](ATP/detachment.md) covers conditional encodings
-  of modus ponens and proof-producing propositional tableaux.
+  of modus ponens, Horn clauses and proof-producing propositional tableaux.
+- [ATP/fixed_point.md](ATP/fixed_point.md) derives fixed points from
+  application laws and checks the resulting contradictions.
+- [ATP/ground_join.md](ATP/ground_join.md) explains how ground equation
+  instances close repeated and nested differences in a disequality.
+- [ATP/constructor_search.md](ATP/constructor_search.md) describes ground
+  witnesses and replay of computations under recursive equations.
 - [ATP/lattice_trace.md](ATP/lattice_trace.md) describes retaining only the
   order proof steps that contribute to a contradiction.
 - [ATP/relation_order.md](ATP/relation_order.md) covers relation algebra

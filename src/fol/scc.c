@@ -305,7 +305,7 @@ static u32 fol_scc_term(FolScc *cc, Term t, u32 kind, u32 depth) {
   }
   // Keep different arities distinct even when a label is overloaded.
   u64 key = ((u64)term_ext(t) << 2) | kind;
-  u32 c = fol_scc_sym(cc, cc->etr ? ((u64)n << 32) | key : key);
+  u32 c = fol_scc_sym(cc, ((u64)n << 32) | key);
   for (u32 i = 0; i < n && c != 0u; i++) {
     c = fol_scc_pair(cc, c, kids[i]);
   }

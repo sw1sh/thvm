@@ -130,3 +130,79 @@ if [[ -n $captures ]]; then
   reject bad_ite '/^cnf(t5,/s/ = X2/ = X3/'
   reject bad_copy '/^cnf(t61,/s/join(sF0,b)/join(sF0,a)/'
 fi
+
+# A conjunction of equality goals is one ground disjunction after
+# negation. The conditional and both truth constants must be fresh.
+cat > input <<'EOF'
+cnf(excludes,negated_conjecture,(a != b | c != d)).
+cnf(first,axiom,a = b).
+cnf(second,axiom,c = d).
+EOF
+cat > proof.p <<'EOF'
+% SZS output start Proof for input
+cnf(n,negated_conjecture,(a != b | c != d),file('input',excludes)).
+fof(nn,plain,(a != b | c != d),inference(nnf_transformation,[status(thm)],[n])).
+cnf(nc,plain,(a != b | c != d),inference(cnf_transformation,[status(esa)],[nn])).
+cnf(encoded,plain,ifeq(a,b,ifeq(c,d,false,true),true) = true,inference(equality_encoding,[status(esa)],[nc])).
+cnf(one,axiom,a = b,file('input',first)).
+cnf(two,axiom,c = d,file('input',second)).
+cnf(helper,plain,ifeq(P,P,Q,R) = Q,introduced(definition)).
+cnf(before,plain,ifeq(b,b,ifeq(c,d,false,true),true) = true,inference(rw,[status(thm)],[encoded,one])).
+cnf(after,plain,ifeq(c,d,false,true) = true,inference(rw,[status(thm)],[before,helper])).
+cnf(inst,plain,ifeq(d,d,false,true) = true,inference(rw,[status(thm)],[after,two])).
+cnf(both,plain,false = true,inference(rw,[status(thm)],[inst,helper])).
+cnf(goal,negated_conjecture,true != false,inference(equality_encoding,[status(esa)],[nc])).
+cnf(triv,plain,true != true,inference(rw,[status(thm)],[goal,both])).
+cnf(done,plain,$false,inference(trivial_inequality_removal,[status(thm)],[triv])).
+% SZS output end Proof for input
+EOF
+positive 14 3
+reject missing_test '/^cnf(encoded,/s/ifeq(c,d,false,true)/false/'
+reject wrong_arg '/^cnf(encoded,/s/ifeq(c,d/ifeq(a,d/'
+reject same_value '/^cnf(goal,/s/true != false/true != true/'
+reject wrong_else '/^cnf(encoded,/s/),true)/),false)/'
+reject wrong_parent '/^cnf(goal,/s/\[nc\]/[nn]/'
+reject early_source '/^cnf(encoded,/s/\[nc\]/[n]/'
+reject duplicate_goal '/^cnf(goal,/p'
+fresh 'true'
+fresh 'false'
+fresh 'ifeq(a,b,c,d)'
+
+# An input cancellation step can drop a disequality before encoding.
+# The Horn image and the final negative equality use opposite orientations.
+cat > input <<'EOF'
+cnf(rule,axiom,(f(X) != Z | f(Y) != Z | X = Y)).
+cnf(other,axiom,(g(X) != g(Y) | X = Y)).
+cnf(pair,axiom,g(f(a)) = g(f(b))).
+cnf(deny,negated_conjecture,a != b).
+EOF
+cat > proof.p <<'EOF'
+% SZS output start Proof for input
+cnf(a,axiom,(f(X) != Z | f(Y) != Z | X = Y),file('input',rule)).
+fof(an,plain,! [X,Z,Y] : ((f(X) != Z | f(Y) != Z) | X = Y),inference(nnf_transformation,[status(thm)],[a])).
+cnf(ac,plain,(f(X) != Z | f(Y) != Z | X = Y),inference(cnf_transformation,[status(esa)],[an])).
+cnf(red,plain,(f(Y) != f(X) | X = Y),inference(equality_resolution_with_deletion,[status(thm)],[ac])).
+cnf(encoded,plain,ifeq(f(V),f(W),W,V) = V,inference(equality_encoding,[status(esa)],[red])).
+cnf(o,axiom,(g(X) != g(Y) | X = Y),file('input',other)).
+fof(on,plain,! [X,Y] : (g(X) != g(Y) | X = Y),inference(nnf_transformation,[status(thm)],[o])).
+cnf(oc,plain,(g(X) != g(Y) | X = Y),inference(cnf_transformation,[status(esa)],[on])).
+cnf(encode2,plain,ifeq(g(U),g(V),U,V) = V,inference(equality_encoding,[status(esa)],[oc])).
+cnf(pair,axiom,g(f(a)) = g(f(b)),file('input',pair)).
+cnf(helper,plain,ifeq(P,P,Q,R) = Q,introduced(definition)).
+cnf(inst2,plain,ifeq(g(f(b)),g(f(b)),f(a),f(b)) = f(b),inference(rw,[status(thm)],[encode2,pair])).
+cnf(same,plain,f(a) = f(b),inference(rw,[status(thm)],[inst2,helper])).
+cnf(inst,plain,ifeq(f(b),f(b),b,a) = a,inference(rw,[status(thm)],[encoded,same])).
+cnf(e,plain,b = a,inference(rw,[status(thm)],[inst,helper])).
+cnf(g,negated_conjecture,a != b,file('input',deny)).
+fof(gn,plain,a != b,inference(nnf_transformation,[status(thm)],[g])).
+cnf(gc,plain,a != b,inference(cnf_transformation,[status(esa)],[gn])).
+cnf(goal,negated_conjecture,b != a,inference(equality_encoding,[status(esa)],[gc])).
+cnf(triv,plain,a != a,inference(rw,[status(thm)],[goal,e])).
+cnf(done,plain,$false,inference(trivial_inequality_removal,[status(thm)],[triv])).
+% SZS output end Proof for input
+EOF
+positive 21 4
+reject broken_second '/^cnf(encode2,/s/g(V)/g(U)/'
+reject wrong_binding '/^cnf(red,/s/Y) != f(X)/Y) != f(Y)/'
+reject altered_deny '/^cnf(goal,/s/b != a/b != b/'
+reject wrong_drop '/^cnf(red,/s/equality_resolution_with_deletion/other/'

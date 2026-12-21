@@ -239,6 +239,55 @@ static void test_fmb_probe_resume(void) {
   g_cli_fe_deadline = saved;
 }
 
+static void test_fmb_sorts_resume(void) {
+  g_fmb.sat = fmb_cdcl_new();
+  g_fmb_ms = calloc(1u, sizeof *g_fmb_ms);
+  if (g_fmb_ms) {
+    g_fmb_ms->q = calloc(1u, sizeof *g_fmb_ms->q);
+  }
+  if (!g_fmb.sat || !g_fmb_ms || !g_fmb_ms->q) {
+    check(0, "sorts_resume", "allocate the two model searches");
+    fmb_reset();
+    return;
+  }
+  FmbMs *ms = g_fmb_ms;
+  g_fmb.ms_tried = 1u;
+  ms->nsorts = 1u;
+  ms->cap[0] = 19u;
+  ms->fixed[0] = 1u;
+  ms->qcap = ms->nq = 1u;
+  ms->q[0].ix = 7u;
+  check(!fmb_pause_sorts(12u), "sorts_resume", "an allocation failure cannot save a vector");
+  g_fmb.stopped = 1;
+  ms->done = 1u;
+  check(!fmb_pause_sorts(12u), "sorts_resume", "ignore an exhausted queue");
+  ms->done = 0u;
+  int saved = fmb_pause_sorts(12u);
+  check(saved && fmb_ms_promising() && g_fmb.cur_n == 11u &&
+        g_fmb.resume_phase == FMB_RESUME_SORTS, "sorts_resume",
+        "retain the vector frontier after an incomplete uniform grounding");
+  if (saved) {
+    double wall = g_cli_fe_deadline;
+    g_cli_fe_deadline = 1.0;
+    g_fmb.resumable = 1u;
+    int claim = fmb_resume("", 1);
+    check(!claim && g_fmb.resumable && g_fmb.resume_phase == FMB_RESUME_SORTS &&
+          g_fmb_ms == ms && ms->nq == 1u && ms->q[0].ix == 7u &&
+          g_fmb.cur_n == 11u, "sorts_resume",
+          "a second wall leaves the same vector and cannot enter the partial size");
+    if (g_fmb_ms == ms && g_fmb.resumable) {
+      ms->done = 1u;
+      g_cli_fe_deadline = 0.0;
+      check(!fmb_resume("", 1) && !g_fmb.resumable && !g_fmb_ms && !g_fmb.sat,
+            "sorts_resume", "exhausting the queue discards the partial size");
+    }
+    g_cli_fe_deadline = wall;
+  }
+  fmb_reset();
+  g_fmb_wall_stopped = 0;
+  g_fmb_deep = 0;
+}
+
 static void test_fmb_verify_resume(void) {
   Cdcl *sat = fmb_cdcl_new();
   check(sat != NULL, "verify_resume", "allocate the finite-model solver");
@@ -712,7 +761,65 @@ static void test_lattice_relations(void) {
   free(s);
 }
 
+static void test_fmb_print_projection(void) {
+  u32 vals[6561];
+  u8 skip[FMB_MAX_ARITY] = {0};
+  FmbSym p = {.arity = 12u, .pred = 1u, .val = vals};
+  for (u32 i = 0u; i < 4096u; i++) {
+    vals[i] = ((i >> 11) ^ (i >> 9) ^ i) & 1u;
+  }
+  check(fmb_output_rows(&p, 2u, 12u, skip) == 8u, "project", "three live positions");
+  for (u32 j = 0u; j < 12u; j++) {
+    check(skip[j] == (j != 0u && j != 2u && j != 11u), "project", "preserve non-adjacent arguments");
+  }
+  char *out = NULL;
+  size_t len = 0u;
+  FILE *fp = open_memstream(&out, &len);
+  if (fp != NULL) {
+    fmb_print_table(fp, "rel", &p, 1u, 12u, 2u);
+    fclose(fp);
+  }
+  check(out && len < 1024u && strstr(out, "! [X2: $i,X4: $i,") && strstr(out, "X11: $i] : (") &&
+        strstr(out, "~rel('fmb_$i_1',X2,'fmb_$i_1',X4,X5,X6,X7,X8,X9,X10,X11,'fmb_$i_1')") &&
+        strstr(out, "& rel('fmb_$i_2',X2,'fmb_$i_1',X4,X5,X6,X7,X8,X9,X10,X11,'fmb_$i_1')"),
+        "project", "use one variable per omitted column and preserve polarity");
+  free(out);
+
+  FmbSym f = {.arity = 8u, .val = vals};
+  for (u32 i = 0u; i < 6561u; i++) {
+    vals[i] = (i / 3u) % 3u;
+  }
+  check(fmb_output_rows(&f, 3u, 8u, skip) == 3u && !skip[6], "project", "three-element function");
+  for (u32 i = 0u; i < 6561u; i++) {
+    u32 e[8], x = i;
+    for (u32 j = 8u; j-- > 0u;) {
+      e[j] = skip[j] ? 0u : (x % 3u);
+      x /= 3u;
+    }
+    check(vals[i] == fmb_table(&f, e, 8u, 3u), "project", "same value on every tuple");
+  }
+  out = NULL;
+  len = 0u;
+  fp = open_memstream(&out, &len);
+  if (fp != NULL) {
+    fmb_print_table(fp, "op", &f, 2u, 8u, 3u);
+    fclose(fp);
+  }
+  check(out && strstr(out, "op(X1,X2,X3,X4,X5,X6,'fmb_$i_3',X8) = 'fmb_$i_3'"),
+        "project", "function value and argument order");
+  free(out);
+  vals[6560] = 0u;
+  check(fmb_output_rows(&f, 3u, 8u, skip) == 6561u, "project", "one changed entry prevents grouping");
+  memset(vals, 0, sizeof vals);
+  check(fmb_output_rows(&p, 2u, 12u, skip) == 1u, "project", "uniform relation");
+  check(fmb_output_rows(NULL, 2u, 64u, skip) == 1u && skip[63],
+        "project", "absent table uses a constant without enumerating the domain power");
+  check(fmb_output_rows(NULL, 3u, 2u, skip) == 9u && !skip[0] && !skip[1],
+        "project", "small tables keep their original spelling");
+}
+
 int main(void) {
+  test_fmb_print_projection();
   test_lattice_order();
   test_lattice_relations();
   test_lattice_complement();
@@ -722,6 +829,7 @@ int main(void) {
   test_fmb_reuse();
   test_fmb_probe_resume();
   test_fmb_verify_resume();
+  test_fmb_sorts_resume();
   char st[64];
   const char *d = "tests/atp/data/fmb/";
   char path[256];

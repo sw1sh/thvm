@@ -32,10 +32,17 @@ Two surfaces drive it:
   checker cannot allocate a citation graph, the result is `Unknown`.
   See `tests/atp/native_rule_names.sh` and
   `tests/atp/test_atp_proof_structure.c`.
+  Without the original typed problem, the legacy checker can recognize
+  a literal negation of the normalized conjecture. The translation
+  itself stays `Unknown` until the original is available for strict
+  checking. See `tests/atp/check_erased_conjecture.sh`.
   Both strict profiles can verify a reduction of one untyped clause by
   matching its surviving literals in order under one substitution.
-  Child variables stay fixed. Equality resolution with deletion removes
-  a false disequality and factoring removes a duplicate. Binary equality
+  Child variables stay fixed. Equality resolution can remove a reflexive
+  disequality. When a single step deletes several disequalities, each
+  must be false under the same substitution. A binding from one deleted
+  literal can settle another. The checker tries up to 2,048 alignments
+  and partial alignments. Factoring removes a duplicate. Binary equality
   factoring retains the disequality between the two remaining sides.
   For example, `u = v | u = w` implies `u = v | v != w`. A failed match
   leaves the step to the ordinary entailment check with its usual limits.
@@ -51,7 +58,11 @@ Two surfaces drive it:
   The resulting pair must still derive the stated conclusion. A negative
   unit closes a refutation directly when both sides match one cited
   equation under a single substitution, in either orientation. See
-  `tests/atp/atp_unit_rewrite_checker.sh`.
+  `tests/atp/atp_unit_rewrite_checker.sh`. A clause can also carry
+  disjoint instances of the same rewrite in several arguments. In
+  this check all predicates, signs and literal positions stay fixed.
+  Guards and rewritten arguments must agree on one substitution for
+  the source clause.
   For untyped completion proofs, the strict checker validates a fresh
   `eq` test jointly with `eq(X,X) = etrue`, `etrue != efalse` and the
   encoding of a cited negative unit. The original disequality forces
@@ -60,6 +71,12 @@ Two surfaces drive it:
   A separate case checks a fresh `ifeq` encoding of a Horn equality.
   Each antecedent must appear in order under one variable renaming.
   Every failed test must yield the right-hand side of the equation.
+  Several Horn clauses may share that interpretation. The checker
+  also accepts an earlier checked equality deletion and a symmetric
+  negative equality. A ground disjunction of disequalities forces
+  two distinct values. To use it, both the fresh truth constants'
+  disequality and the nested conditional testing every disjunct must
+  cite the same source clause.
   See `tests/atp/native_completion_encoding.sh`. For equality-free Horn
   predicate input, the checker binds every predicate to its original
   arity and checks freshness of the truth constant and `ifeq`. Each
@@ -249,7 +266,10 @@ TPTP=~/.cache/thvm/casc ./bin/FindProof --schedule --szs --proof --wall=30 probl
 
 The checker keeps predicate heads with more than 16 arguments intact.
 Direct binary resolution checks the entire pivot and the substituted
-resolvent, including a final pair of complementary units. Saturation
+resolvent, including a final pair of complementary units. For untyped
+resolution, the second parent starts at the first free variable index of
+the first parent. A 54-variable clause and a ground unit can share the
+64 available variables without overlapping. Saturation
 still omits wide clauses. Wide functions, including both sides of an
 equality and nested arguments, retain the separate curried encoding and
 its Horn restriction. Run `bash tests/atp/atp_wide_predicate_checker.sh`
@@ -292,7 +312,10 @@ a status line followed by the proof or model. The adapter in `wl/THVMLink/CSourc
 passes `input` for the path when `TFindProof["TPTP" -> text]` supplies the text directly.
 The CASC and TPTP benchmarks exercise this portfolio. The `bin/tptp_inproc` test driver
 calls the same LibraryLink entry without a Wolfram kernel. It needs the LibraryLink C headers
-to build. Passing several files in one process checks for state left behind between calls.
+to build. The linker drops unused compiler entries in this driver, `bin/atp_replay` and
+`bin/test_atp_clausifier_reload`. These C targets can build without generating the runtime
+source blob. `tests/atp/check_driver_build.sh` checks both platform recipes.
+Passing several files in one process checks for state left behind between calls.
 
 The solver resets shared parser and model state before it enables the per-solve
 allocator. A preceding standalone type erasure can leave declarations allocated
@@ -322,11 +345,21 @@ portfolio in the calling process. Explicit lanes, history export, per-slice
 error logs and disabling the model or first-order search keep the
 [separate command-line invocations](casc_strategy.md#3-the-portfolio-concurrent-slices).
 
+On untyped first-order problems, the portfolio looks for
+[application laws that imply a fixed point](fixed_point.md). On
+clausal input it also tries [Horn detachment](detachment.md#ordinary-horn-clauses).
+Both searches emit proofs in the original signature.
+For a [ground disequality](ground_join.md), the portfolio also tries
+to prove every difference with a small set of equation instances.
+The checker closes the last step by congruence on the cited parents.
+
 On unit-equality (UEQ) problems the portfolio checks for a conditional
 encoding of modus ponens. The [detachment search](detachment.md) constructs
 an equational proof of the target from the supplied postulates.
 For a relation algebra the [relation order search](relation_order.md)
 derives Boolean and converse laws from the input equations.
+For recursive equations, [constructor search](constructor_search.md)
+tries ground witnesses and records how the two sides meet.
 With both absorption laws the portfolio tries a [ground order proof](lattice_order.md) when the remaining
 lattice laws are present. It allows 0.008 of the wall, capped at 0.20 s.
 It then tries a [finite lattice model](finite_models.md#finite-lattice-witnesses).
