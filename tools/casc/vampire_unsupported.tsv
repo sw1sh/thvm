@@ -13,7 +13,7 @@ count	option	long_name	value	status	owner	categories	note
 11	spb	symbol_precedence_boost	intro	approx	ueq	UEQ:8 FOF:1 MIX:1 TFA:1	limited to preprocessing symbols with tracked provenance
 10	irw	inner_rewriting	on	approx	core	FOF:8 UEQ:2	untyped KBO/LPO inner rewriting, forward simplification scheduling differs
 9	foolp	fool_paramodulation	on	unsup	core	MIX:6 EPR:3	FOOL paramodulation
-8	er	extensionality_resolution	filter	unsup	core	FOF:8	extensionality resolution
+8	er	extensionality_resolution	filter	approx	core	FOF:8	VGEN filtered extensionality resolution in both directions, active lists, both orientations, after URR, sup=off refutation only
 8	lwlo	lrs_weight_limit_only	on	unsup	core	FOF:6 UEQ:2	joint LRS requires unsplit queues
 8	thi	theory_instantiation	overlap	approx	tfa	TFA:8	theory instantiation over linear literals
 7	canc	cancellation	cautious	approx	tfa	TFA:7	bounded arithmetic summands, native factor order and simplification scheduling

@@ -218,6 +218,7 @@ proof ancestry and refusal cases.
 | the run ended `ATP_QUEUE_EMPTY` | a step cap or wall ends with work left |
 | a KBO is attached, no LPO/RPO/WPO | only the KBO configuration is argued and tested |
 | selection 0, 1, 3, 4, 6, 7, 9, 10, 19, 25, 26 or 28 | each selects a negative literal or falls back to maximal literals |
+| no filtered extensionality lane with `sup=0` | this combination omits superposition on equations |
 | no reversed polarity (`--fol-rev-pol`) or disabled binary resolution (`--fol-br=0`) | both drop required generating inferences |
 | no set of support (`--fol-sos`) | it skips inferences between axioms |
 | no LRS discard (`--fol-lrs`) | the limited-resource strategy throws clauses away |

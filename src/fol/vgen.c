@@ -18,7 +18,7 @@
 //   equation sides (Indexing/LiteralIndex.cpp:35-46,
 //   Indexing/TermIndex.cpp:41-72).
 // - The rules run in the order of Vampire's composite generating engine:
-//   unit resulting resolution, binary resolution, factoring,
+//   unit resulting resolution, extensionality, binary resolution, factoring,
 //   superposition (forward, then backward), equality resolution,
 //   equality factoring (SaturationAlgorithm.cpp:1445-1518).  Each meets
 //   its partners in retrieval order.
@@ -134,10 +134,17 @@ typedef struct {
   u64  h;    // equal terms hash equal
 } CnfVgPos;
 
+typedef struct {
+  u32 prev[2], next[2];
+  u32 pivot;   // one-based position of the positive variable equality
+} CnfVgExt;
+
 typedef struct CnfVgenS {
   FolVt      *vt;
   CnfVgSlot  *br;    u32 br_cap, br_n;
   VtTree      sub, lhs, bd;
+  CnfVgExt   *ext;   u32 ext_cap, ext_head[2];
+  u8          er;
   u64        *num;   u32 cap;
   u8         *in_bd;             // in the backward demodulation index
   u32         bd_last;           // stored last: it enters that index when the next clause is stored
@@ -187,6 +194,7 @@ typedef struct CnfVgenS {
   u32        *uslot;   // a clause's first ueq slot in ct, CT_NONE when it has none
 } CnfVgen;
 
+static void cnf_vg_ext_index(CnfVgen *vg, u32 id, const FolClause *c, u8 add);
 static void cnf_vg_remove(CnfState *s, CnfVgen *vg, u32 id);
 static void cnf_vg_free(CnfVgen *vg);
 
@@ -341,6 +349,7 @@ static void cnf_vg_free(CnfVgen *vg) {
   free(vg->tid); free(vg->tid_index);
   free(vg->cl); free(vg->hit); free(vg->tbuf); free(vg->vpos); free(vg->vtab);
   free(vg->subs.slot); free(vg->subs.pool); free(vg->post);
+  free(vg->ext);
   for (u32 i = 0u; i < vg->n_pk_pages; i++) {
     free(vg->pk[i]);
   }
@@ -1584,6 +1593,9 @@ static void cnf_vg_order(CnfState *s, u32 id, u8 *ord, u8 *nsel) {
 // answer differently later (thvm_lpo calls every pair incomparable past its
 // wall deadline), and the entries to take out are the ones put in.
 static void cnf_vg_index(CnfState *s, CnfVgen *vg, u32 id, const FolClause *c, u8 add) {
+  if (vg->er && !s->proxy_only) {
+    cnf_vg_ext_index(vg, id, c, add);
+  }
   FolVt *vt = vg->vt;
   i8 *sides = (i8 *)vg->ord[id] + c->n_lits;
   for (u32 q = 0; q < vg->nsel[id]; q++) {
@@ -1606,7 +1618,7 @@ static void cnf_vg_index(CnfState *s, CnfVgen *vg, u32 id, const FolClause *c, u
         }
       }
     }
-    if (s->proxy_only) {
+    if (s->proxy_only || (vg->er && !s->sup_on)) {
       continue;
     }
     u32 base = vg->n_tbuf;
@@ -2347,6 +2359,8 @@ static FolClause *cnf_vg_clause(const FolLit *lits, u32 n) {
   return r;
 }
 
+#include "extensionality.c"
+
 // Vampire asks the main selector's isBGComplete(), even for an axiom
 // whose selected prefix was set by the separate total SOS selector.
 static u8 cnf_vg_aftercheck(const CnfState *s, u32 id) {
@@ -2971,7 +2985,9 @@ static void cnf_vgen_entry(CnfState *s) {
   // given clauses of a problem with equations generate as without VGEN:
   // Vampire's would skip every paramodulation, and a saturation would
   // claim a model of an unsatisfiable problem.
-  vg->gen = (s->sup_on && cnf_has_ordering(s)) || !cnf_vg_input_eq(s);
+  // An explicit er=1,sup=0 lane keeps equality resolution and factoring.
+  // Such a lane can only refute (cnf_saturation_complete).
+  vg->gen = ((s->sup_on || vg->er) && cnf_has_ordering(s)) || !cnf_vg_input_eq(s);
   // Set-of-support axioms are active before the entry and stay live
   // through it (addInputSOSClause, SaturationAlgorithm.cpp:643-690); the
   // other inputs still take their turn.
@@ -3214,12 +3230,17 @@ static void cnf_vgen_generate(CnfState *s, u32 g) {
   vg->cur = 0u;
   vg->act++;
   vg->cidx = 0u;
-  cnf_vg_resolution(s, vg, g, gc);
+  if (vg->er && !s->proxy_only) {
+    fol_extensionality(s, g);
+  }
+  if (s->status == ATP_RUNNING) {
+    cnf_vg_resolution(s, vg, g, gc);
+  }
   if (s->status == ATP_RUNNING) {
     cnf_vg_factoring(s, vg, g, gc);
   }
   if (!s->proxy_only) {
-    if (s->status == ATP_RUNNING) {
+    if (s->status == ATP_RUNNING && (s->sup_on || !vg->er)) {
       cnf_vg_superposition(s, vg, g, gc);
     }
     if (s->status == ATP_RUNNING) {

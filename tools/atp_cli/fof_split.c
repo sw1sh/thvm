@@ -3047,6 +3047,7 @@ typedef struct {
   u8     bs_off;      // 1 no backward subsumption (Vampire's default bs=off)
   u8     bs_unit;     // 1 only units subsume backward
   u8     fs_off;      // 1 no forward subsumption (Vampire fs=off, which needs fsr=0)
+  u8     er;          // 1 filtered extensionality resolution under VGEN
   u8     prc;         // 1 record redundant instances under the Vampire generation order
   u8     sims_off;    // 1 superposition leaves the side literals (Vampire sims=off; under vgen)
   u8     sfv_off;     // 1 exclude variable superposition sources
@@ -4276,6 +4277,7 @@ static void fof_lane_vampire_order(CnfState *s, const FofPpCfg *cfg) {
   }
   if (s->vgen != NULL) {
     s->vgen->shuffle = cfg->shuffle;
+    s->vgen->er = cfg->er;
   }
   if (cfg->prc && s->vgen != NULL && getenv("THVM_FOL_PRC") == NULL) {
     s->vgen->prc = 1u;

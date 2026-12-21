@@ -784,7 +784,7 @@ with `THVM_TPTP_LANE`.
 | `focus-near`, `focus-wide` | Select formulas within two rounds of the goal or use a more permissive threshold for one round. Split independent components. |
 | `focus-neg`, `focus-urr` | Start with a narrow selection and prefer negative literals. The second search also tries unit-resulting resolution. |
 | `focus-age`, `focus-inc` | Favor light clauses with a small age queue. The second search also uses propositional simplification. |
-| `focus-queue`, `focus-order` | Balance age and weight equally and select premises during preprocessing or at the formula level. |
+| `focus-queue`, `focus-order` | Balance age and weight equally and select premises during preprocessing or at the formula level. `focus-queue` also applies [extensionality resolution](vampire_trace.md#extensionality-resolution). |
 | `focus-sos` | Start with the axioms active and expand the set of support under lexicographic path ordering. |
 | `focus-lrs` | Limit clause weights using an estimate of the selections that fit in the remaining time. |
 | `focus-arity`, `focus-prune` | Order symbols by arity. The second search first filters premises by relevance. |

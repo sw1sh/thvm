@@ -14032,6 +14032,9 @@ fn u8 cnf_saturation_complete(const CnfState *s) {
       s->cnf_select != CNF_SELECT_VAMP_2) {
     return 0u;
   }
+  if (s->vgen && s->vgen->er && !s->sup_on) {
+    return 0u;
+  }
   if (s->sos_on || s->no_br || s->rev_pol || s->lrs_dropped != 0u || s->vq_lit || s->sfv_incomplete) {
     return 0u;
   }

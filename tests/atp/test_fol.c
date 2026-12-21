@@ -9128,6 +9128,125 @@ int main(void) {
     }
   }
 
+  TEST_BEGIN("fol/extensionality-filter");
+  {
+    Term eq = pred2(FOL_LAB_EQ, v(0), v(1));
+    Term other = pred2(FOL_LAB_EQ, k(L_a), k(L_b));
+    Term lits[3] = {pred2(P_R, v(1), v(0)), eq, other};
+    FolClause *c = ar_clause(3u, lits, (u8[]){1u, 0u, 0u});
+    CHECK_EQ(cnf_vg_ext_pivot(c), -1);
+    c->lits[2].sign = 1u;
+    CHECK_EQ(cnf_vg_ext_pivot(c), -1);
+    c->lits[2] = (FolLit){.atom = pred2(FOL_LAB_EQ, v(1), v(2))};
+    CHECK_EQ(cnf_vg_ext_pivot(c), -1);
+    c->lits[2].atom = pred1(P_Q, v(2));
+    CHECK_EQ(cnf_vg_ext_pivot(c), 1);
+    c->lits[1].sign = 1u;
+    CHECK_EQ(cnf_vg_ext_pivot(c), -1);
+    c->lits[1] = (FolLit){.atom = pred2(FOL_LAB_EQ, v(0), v(0))};
+    CHECK_EQ(cnf_vg_ext_pivot(c), -1);
+    fol_clause_free(c);
+    c = ar_clause(1u, &eq, (u8[]){0u});
+    CHECK_EQ(cnf_vg_ext_pivot(c), -1);
+    fol_clause_free(c);
+  }
+
+  TEST_BEGIN("fol/extensionality-forward-backward");
+  {
+    for (u32 reverse = 0u; reverse < 2u; reverse++) {
+      CnfState *s = lma_state(0u);
+      cnf_set_select(s, CNF_SELECT_NEGATIVE);
+      CnfVgen *vg = s->vgen;
+      vg->er = 1u;
+      Term rel = term_new_ctr(P_R, (Term[]){v(0), v(1), v(2)}, 3u);
+      Term eq = pred2(FOL_LAB_EQ, v(0), v(1));
+      Term neq = pred2(FOL_LAB_EQ, pred1(L_f, v(0)), k(L_a));
+      Term q = pred2(P_Q, v(0), v(2));
+      FolClause *e = ar_clause(2u, (Term[]){rel, eq}, (u8[]){1u, 0u});
+      FolClause *d = ar_clause(2u, (Term[]){neq, q}, (u8[]){1u, 0u});
+      CHECK_EQ(cnf_add_active_axiom(s, reverse ? d : e), 0);
+      CHECK_EQ(cnf_add_active_axiom(s, reverse ? e : d), 1);
+      CHECK_EQ(vg->nsel[reverse], 1u);
+      CHECK_EQ(vg->ord[reverse][0], 0u);
+      s->sos_on = 1u;
+      fol_extensionality(s, 1u);
+      CHECK_EQ(vg->n_pend, 0u);
+      s->sos_on = 0u;
+      fol_extensionality(s, 1u);
+      CHECK_EQ(vg->n_pend, 2u);
+      u32 orientations = 0u;
+      for (u32 i = 0; i < vg->n_pend; i++) {
+        CnfVgNew *r = &vg->pend[i];
+        CHECK_EQ(r->rule, FOL_INF_RESOLVE);
+        CHECK_EQ(r->pa, reverse);
+        CHECK_EQ(r->pb, 1u - reverse);
+        CHECK_EQ(r->c->n_lits, 2u);
+        CHECK_EQ(r->c->lits[0].sign, 1u);
+        CHECK_EQ(r->c->lits[1].sign, 0u);
+        u32 at = r->at;
+        Term p = at == CNF_VG_UNPACKED ? r->c->lits[0].atom : cnf_vg_unpack(vg, &at);
+        Term b = at == CNF_VG_UNPACKED ? r->c->lits[1].atom : cnf_vg_unpack(vg, &at);
+        CHECK_EQ(term_ext(p), P_R);
+        CHECK_EQ(term_ext(b), P_Q);
+        u32 side = term_ext(term_ctr_at(p, 0u)) == L_f ? 0u : 1u;
+        orientations |= 1u << side;
+        Term t = term_ctr_at(p, side);
+        CHECK_EQ(term_ext(t), L_f);
+        CHECK_EQ(term_ext(term_ctr_at(p, 1u - side)), L_a);
+        CHECK_EQ(term_ctr_at(t, 0u), term_ctr_at(b, 0u));
+        CHECK(term_ctr_at(p, 2u) != term_ctr_at(b, 1u));
+      }
+      CHECK_EQ(orientations, 3u);
+      cnf_retire(s, 0u);
+      fol_extensionality(s, 1u);
+      CHECK_EQ(vg->n_pend, 2u);
+      cnf_free(s);
+    }
+  }
+
+  TEST_BEGIN("fol/extensionality-typed");
+  {
+    fol_set_tyeq_range(7u, 9u);
+    CnfState *s = lma_state(0u);
+    cnf_set_select(s, CNF_SELECT_NEGATIVE);
+    CnfVgen *vg = s->vgen;
+    vg->er = 1u;
+    Term var_eq = pred2(7u, v(0), v(1));
+    Term other = pred2(8u, pred1(L_f, v(0)), pred1(L_f, v(1)));
+    FolClause *e = ar_clause(2u, (Term[]){other, var_eq}, (u8[]){1u, 0u});
+    CHECK_EQ(cnf_vg_ext_pivot(e), 1);
+    CHECK_EQ(cnf_add_active_axiom(s, e), 0);
+    for (u32 sort = 8u; sort >= 7u; sort--) {
+      Term neq = pred2(sort, k(L_a), k(L_b));
+      i32 id = cnf_add_active_axiom(s, ar_clause(1u, &neq, (u8[]){1u}));
+      CHECK_EQ(id, (i32)(9u - sort));
+      fol_extensionality(s, (u32)id);
+      CHECK_EQ(vg->n_pend, sort == 7u ? 2u : 0u);
+    }
+    cnf_retire(s, 1u);
+    fol_extensionality(s, 0u);
+    CHECK_EQ(vg->n_pend, 4u);
+    cnf_retire(s, 2u);
+    fol_extensionality(s, 0u);
+    CHECK_EQ(vg->n_pend, 4u);
+    cnf_free(s);
+    fol_set_tyeq_range(0u, 0u);
+  }
+
+  TEST_BEGIN("fol/extensionality-without-superposition");
+  {
+    CnfState *s = lma_state(0u);
+    cnf_set_vq(s, 0u);
+    cnf_set_sup(s, 0u);
+    s->vgen->er = 1u;
+    Term neq = pred2(FOL_LAB_EQ, k(L_a), k(L_b));
+    CHECK_EQ(cnf_add_clause(s, ar_clause(1u, &neq, (u8[]){1u})), 0);
+    CHECK_EQ(cnf_run(s), ATP_QUEUE_EMPTY);
+    CHECK(s->vgen->gen);
+    CHECK_EQ(cnf_saturation_complete(s), 0u);
+    cnf_free(s);
+  }
+
   TEST_BEGIN("fol/vgen-partial-redundancy");
   {
     // Vampire's prc=on: the given ~p(X0) | q(X0) resolves first with the

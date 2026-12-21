@@ -1520,12 +1520,12 @@ restoration of equality handling across consecutive calls.
 `--fol-vgen=1` (`THVM_FOL_VGEN=1`) runs the given clause's generating
 inferences as Vampire 5.0.1 does (`src/fol/vgen.c`):
 
-- Calculus. Vampire's generating inferences are its superposition
-  calculus, so the given clauses generate in Vampire's order only under
-  `cnf_set_sup` with an ordering, or when no input clause has an
-  equation; otherwise they generate as without the mode, since
-  Vampire's rules would skip every paramodulation and a saturation would
-  claim a model (`cnf_vgen_entry`, `tests/atp/data/saturation/self_overlap.p`).
+- Calculus. Generation ordinarily requires superposition with an
+  ordering or an input without equality. Other lanes use the ordinary
+  calculus to keep all needed paramodulations. The explicit combination
+  `er=1,sup=0` keeps equality resolution and factoring with an ordering
+  but omits superposition. Such a lane can only report a refutation
+  (`cnf_vgen_entry`, `tests/atp/data/saturation/self_overlap.p`).
 
 - Term ages. The registry assigns ids in construction order. Full pairs
   of 64-bit structural hashes live in pages of 2048 entries in that
@@ -1855,6 +1855,36 @@ match Vampire's activations to the end (BOO003-1, BOO004-1, BOO006-1,
 BOO009-1, BOO011-1, BOO013-1 among them), and the matched activation
 prefixes add up to 14,513, from 779 under the earlier mapping of the
 strategy (`--fol-sp=3`, none of these knobs).
+
+### Extensionality resolution
+
+`THVM_TPTP_LANE=cfg:vorder=1,er=1` enables the filtered rule from
+`Inferences/ExtensionalityResolution.cpp:196-283` and
+`Saturation/ExtensionalityClauseContainer.cpp:36-98`. The default
+`focus-queue` pass enables it too. A positive variable equality
+`X = Y` can resolve with a selected disequality even when the selector
+chose another literal of the first clause.
+
+```text
+X = Y | C(X,Y)         s != t | D
+---------------------------------
+C(s,t) | D             C(t,s) | D
+```
+
+The two conclusions are separate inferences. The first premise must
+contain at least two literals, exactly one positive equality of distinct
+variables, and no other equality or disequality of that sort. The
+disequality must have the same sort. Each premise gets a separate
+variable namespace. The original set of support and split guards carry
+through the ordinary two-parent resolution path.
+
+`src/fol/extensionality.c` indexes both kinds of active premise by clause
+number. A typed clause can be in both lists on different sorts. Activation
+looks up only the opposite list and retirement unlinks both entries. The
+index contains no terms that need relocation. The checker verifies the
+printed resolution against its actual parents in both equality orders.
+`tests/atp/atp_inproc_extensionality.sh` exercises both superposition
+settings and rejects a proof with a changed residue.
 
 ### Following new guarded units
 

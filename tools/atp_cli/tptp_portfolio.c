@@ -989,7 +989,7 @@ static const FofPpCfg TPTP_FOF_FOCUS[] = {
     .fsr = 1, .lrs = 1, .discount = 1, .fgj = 1, .drc = 3, .s2a = 10000, .s2a_formula = 1,
     .gs = 1, .flr = 1, .awr_age = 1, .awr_wt = 1024, .goal_tier = -1,
     .sine = -1, .formula_sine = &TPTP_FOCUS_INC},
-  [FOCUS_QUEUE] = {.name = "focus-queue", .select = CNF_SELECT_VAMP_1002, .sup = 1,
+  [FOCUS_QUEUE] = {.name = "focus-queue", .select = CNF_SELECT_VAMP_1002, .sup = 1, .er = 1,
     .fsr = 1, .vpp = {.ss = 1, .st = 3.0f, .sd = 2, .sgt = 8}, .vorder = 1,
     .vq = 1, .discount = 1, .awr_age = 1, .awr_wt = 1, .goal_tier = -1, .sine = -1},
   [FOCUS_WIDE] = {.name = "focus-wide", .select = CNF_SELECT_LOOKAHEAD_1011, .sup = 1,
@@ -1772,7 +1772,7 @@ static const TptpCfgField TPTP_CFG_FIELDS[] = {
   TPTP_CFG_FIELD(sos_units),
   TPTP_CFG_FIELD(unfold_defs),                           TPTP_CFG_FIELD(tgt),
   TPTP_CFG_FIELD(vq),       TPTP_CFG_FIELD(vorder),      TPTP_CFG_FIELD(lcm),
-  TPTP_CFG_FIELD(hyp_assume), TPTP_CFG_FIELD(prc),
+  TPTP_CFG_FIELD(hyp_assume), TPTP_CFG_FIELD(prc),       TPTP_CFG_FIELD(er),
   TPTP_CFG_FIELD(drc),
   TPTP_CFG_FIELD(doe),      TPTP_CFG_FIELD(bs_off),      TPTP_CFG_FIELD(fs_off),
   TPTP_CFG_FIELD(sims_off), TPTP_CFG_FIELD(vavatar),     TPTP_CFG_FIELD(aac_none),
@@ -1951,6 +1951,7 @@ static int tptp_cfg_set(FofPpCfg *c, AtpSineOptions *sine, const char *key, cons
       (strcmp(key, "otter_fd") == 0 && (v < 0 || v > 2)) ||
       (strcmp(key, "otter_fsr") == 0 && (v < 0 || v > 1)) ||
       (strcmp(key, "hyp_assume") == 0 && (v < 0 || v > 1)) ||
+      (strcmp(key, "er") == 0 && (v < 0 || v > 1)) ||
       (strcmp(key, "prc") == 0 && (v < 0 || v > 1)) ||
       (strcmp(key, "cdcl_chrono") == 0 && (v < 0 || v > 1)) ||
       (strcmp(key, "lrs_retroactive") == 0 && (v < 0 || v > 1)) ||
@@ -2063,7 +2064,8 @@ static int tptp_cfg_parse(const char *spec, FofPpCfg *c, AtpSineOptions *sine) {
     }
   }
   return !(c->s2pl && c->lcm) && !(c->erd_off && c->vpp.erd) &&
-         !(c->fdi && (!(c->vgen_explicit ? c->vgen : c->vorder) || !c->sup)) &&
+         !((c->fdi || c->er) && !(c->vgen_explicit ? c->vgen : c->vorder)) &&
+         !(c->fdi && !c->sup) &&
          !(c->ev_keep && c->ev) && !(c->urr_sym && c->urr != 3u) &&
          !(c->tfa_descent && c->tfa_fsine.tolerance) &&
          !(c->tf0_projection && (c->tfa_descent || c->tfa_fsine.tolerance)) &&
