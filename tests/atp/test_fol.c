@@ -9753,7 +9753,7 @@ int main(void) {
     }
   }
 
-  TEST_BEGIN("fol/proxy-shared-signature");
+  TEST_BEGIN("fol/shared-signature");
   {
     CnfState *s = cnf_init(16);
     Term shared = v(7);
@@ -9764,6 +9764,14 @@ int main(void) {
     FolClause c = {lits, 2u};
     CnfClauseSig ordinary, memo;
     cnf_clause_sig(s, &c, &ordinary);
+    u64 mask = 0u;
+    u32 weight = c.n_lits;
+    for (u32 j = 0u; j < c.n_lits; j++) {
+      weight += cnf_term_sig_d(lits[j].atom, 0u, &mask);
+    }
+    CHECK_EQ(ordinary.weight, weight);
+    CHECK_EQ(ordinary.funmask, mask);
+    CHECK_EQ(ordinary.nvars, fol_clause_nvars(&c));
     s->proxy_only = 1u;
     cnf_clause_sig(s, &c, &memo);
     CHECK_EQ(memo.weight, ordinary.weight);
@@ -9775,23 +9783,32 @@ int main(void) {
     lits[0].atom = pred1(P_P, shared);
     c.n_lits = 1u;
     cnf_clause_sig(s, &c, &memo);
+    s->proxy_only = 0u;
+    cnf_clause_sig(s, &c, &ordinary);
+    CHECK_EQ(ordinary.weight, (1u << 30u) + 1u);
+    CHECK_EQ(ordinary.nvars, 8u);
+    CHECK_EQ(ordinary.funmask, memo.funmask);
     CHECK_EQ(memo.weight, (1u << 30u) + 1u);
     CHECK_EQ(memo.nvars, 8u);
     for (u32 i = 0u; i < CNF_TERM_MAX_DEPTH; i++) {
       shared = pred1(L_f, shared);
     }
     lits[0].atom = pred1(P_P, shared);
+    cnf_clause_sig(s, &c, &ordinary);
+    s->proxy_only = 1u;
     cnf_clause_sig(s, &c, &memo);
     CHECK_EQ(memo.weight, CNF_TERM_MAX_DEPTH + 2u);
+    CHECK_EQ(ordinary.nvars, 8u);
+    CHECK_EQ(ordinary.weight, memo.weight);
     CHECK_EQ(memo.funmask, ~0ull);
     CHECK_EQ(memo.nvars, 8u);
     cnf_free(s);
   }
 
-  TEST_BEGIN("fol/proxy-reject-oversized-variable-before-renaming");
-  {
+  TEST_BEGIN("fol/reject-oversized-variable-before-renaming");
+  for (u8 proxy = 0u; proxy <= 1u; proxy++) {
     CnfState *s = cnf_init(16);
-    s->proxy_only = 1u;
+    s->proxy_only = proxy;
     FolLit lit = {pred1(P_P, v(FOL_MAX_VAR)), 0u};
     FolClause c = {&lit, 1u};
     CHECK(cnf_add_clause_traced(s, &c, FOL_INF_INPUT, FOL_NO_PARENT, FOL_NO_PARENT) < 0);
@@ -9800,10 +9817,27 @@ int main(void) {
     cnf_free(s);
   }
 
-  TEST_BEGIN("fol/proxy-check-deadline-inside-variable-scan");
+  TEST_BEGIN("fol/boundary-variable-in-a-deep-term");
   {
+    FolLoss saved_loss = g_fol_loss;
     CnfState *s = cnf_init(16);
-    s->proxy_only = 1u;
+    Term t = v(FOL_MAX_VAR - 1u);
+    for (u32 j = 0u; j < CNF_TERM_MAX_DEPTH; j++) {
+      t = pred1(L_f, t);
+    }
+    FolClause *c = ar_clause(1u, &t, (u8[]){0u});
+    CHECK_EQ(cnf_add_clause_traced(s, c, FOL_INF_INPUT, FOL_NO_PARENT, FOL_NO_PARENT), 0);
+    CHECK_EQ(s->cnvars[0], FOL_MAX_VAR);
+    CHECK_EQ(s->status, ATP_RUNNING);
+    CHECK_EQ(g_fol_loss.by_reason[FOL_LOST_VARS], saved_loss.by_reason[FOL_LOST_VARS] + 1u);
+    cnf_free(s);
+    g_fol_loss = saved_loss;
+  }
+
+  TEST_BEGIN("fol/check-deadline-inside-variable-scan");
+  for (u8 proxy = 0u; proxy <= 1u; proxy++) {
+    CnfState *s = cnf_init(16);
+    s->proxy_only = proxy;
     Term t = v(5);
     for (u32 i = 0u; i < 8300u; i++) {
       t = pred1(L_f, t);

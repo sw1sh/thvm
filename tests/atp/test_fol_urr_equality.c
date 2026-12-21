@@ -102,6 +102,42 @@ static void ur_compare_unit(void) {
   }
   fol_clause_free(out);
 
+  TEST_BEGIN("fol/urr-ordinary-shared-unit-arguments");
+  CnfUrrUnit pivot;
+  u32 tries = 2u;
+  CHECK(!s->proxy_only);
+  mark = HEAP_NEXT;
+  out = cnf_urr_resolve(s, &base, 0u, &side, FOL_NO_PARENT, &pivot, &tries);
+  CHECK_EQ(tries, 1u);
+  CHECK(HEAP_NEXT - mark < 160u);
+  CHECK(out && out->n_lits == 2u);
+  if (out && out->n_lits == 2u) {
+    Term left = term_ctr_at(out->lits[0].atom, 1u);
+    CHECK_EQ(left, term_ctr_at(out->lits[1].atom, 0u));
+    CHECK_EQ(term_ctr_at(out->lits[0].atom, 0u), x);
+    for (u32 i = 0u; i < 16u; i++) {
+      CHECK_EQ(term_ctr_at(left, 0u), term_ctr_at(left, 1u));
+      left = term_ctr_at(left, 0u);
+    }
+    CHECK_EQ(left, y);
+  }
+  cnf_urr_release(&pivot);
+  fol_clause_free(out);
+
+  TEST_BEGIN("fol/urr-deadline-before-unit-pivot");
+  g_cnf_wall_deadline_us = 1u;
+  g_cnf_late_tick = 255u;
+  mark = HEAP_NEXT;
+  out = cnf_urr_resolve(s, &base, 0u, &side, FOL_NO_PARENT, &pivot, &tries);
+  CHECK(!out && s->status == ATP_ABORTED && g_cnf_late);
+  CHECK_EQ(HEAP_NEXT, mark);
+  CHECK_EQ(tries, 1u);
+  cnf_urr_release(&pivot);
+  fol_clause_free(out);
+  cnf_set_wall_deadline(0.0);
+  cnf_free(s);
+  s = cnf_init(16);
+
   TEST_BEGIN("fol/urr-disjoint-large-variable-banks");
   for (u32 id = FOL_RENAME_OFFSET; id < FOL_MAX_VAR; id++) {
     Term u = mk_v(id), v = mk_v(id - FOL_RENAME_OFFSET);

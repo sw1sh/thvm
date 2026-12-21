@@ -110,8 +110,9 @@ equality reaching this clause store aborts the lane, since earlier
 clauses have no equality index entries. Arithmetic lanes retain the
 ordinary indexes.
 
-In these predicate-only lanes, unit-resulting resolution uses
-`src/fol/resolve_unit.c`. It renames the unit apart, unifies its pivot
+All clausal lanes use `src/fol/resolve_unit.c` for unit-resulting
+resolution, including reversed equalities and lifted units. The resolver
+checks the deadline between pivots. It renames the unit apart, unifies its pivot
 using separate banks of 256 variables for each premise, then substitutes
 and numbers the remaining variables in one walk over the result literals.
 An input outside the bank aborts the lane. A result that exceeds 256
@@ -121,16 +122,21 @@ compound term can be reused. A cache entry checks the full term handle.
 A collision simply repeats the walk. The cache is reset between renaming
 and applying the substitution, and dies before the next inference or
 collection. A failed unification releases the temporary renamed nodes.
-The ordinary binary derivation records are unchanged. Intermediate
-clauses used only for replay can skip subsumption indexing.
+The ordinary binary derivation records are unchanged. In a predicate-only
+proxy lane, intermediate clauses used only for replay can skip subsumption
+indexing.
 
-For a [shared term](shared_terms.md), a proxy clause signature saves
+For a [shared term](shared_terms.md), the clause signature saves
 the symbol count under the pair of term handle and depth. Every
 occurrence adds that weight. A second visit adds no new bits or
 variable numbers. The depth matters because the symbol count stops at
 256 levels and the function mask becomes conservative there. A separate
 iterative scan then checks the variable range beneath the cutoff. Both
 walks poll the deadline so that a partial signature is never queued.
+Admission reuses the signature computed for forward subsumption while
+the clause is unchanged. Split components and rewritten conclusions
+get new signatures. The store rejects a variable outside the first
+bank before any unit can be renamed into that range.
 `tests/atp/test_fol.c` checks the mask, weight, variable range and
 deadline. `tests/atp/test_fol_urr_equality.c` compares the resolvent
 with ordinary resolution and exercises the high variable numbers.
