@@ -53,12 +53,15 @@ Two surfaces drive it:
   replay also simplifies explicit `$false` disjuncts in split proofs.
   For clauses with new definitions it performs this simplification
   after assigning names, so auxiliary definitions keep their original
-  order. The verdict for a group of definitions can be reused only
-  while checking the same proof. See `tests/atp/native_distributed_clause.sh`,
+  order. A clause of the reconstructed normal form can contain up to
+  256 literals. A wide `cnf_transformation` declaration must name
+  every predicate first introduced in that clause exactly once.
+  A verdict for a group of definitions can be reused only while
+  checking the same proof. See `tests/atp/native_distributed_clause.sh`,
   `tests/atp/native_definition_constants.sh` and the repeated-parse
   test in `tests/atp/test_atp_proof_leaves.c`.
   A single-parent untyped `skolemisation` step can declare up to
-  128 fresh witness functions. Above 16 symbols, the checker accepts
+  512 fresh witness functions. Above 16 symbols, the checker accepts
   only an exact reconstruction from the quantified parent. It checks
   the complete list, variable dependencies and symbol freshness.
   The semantic fallback keeps its 16-symbol limit. See

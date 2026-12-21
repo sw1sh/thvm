@@ -179,6 +179,79 @@ static void test_vampire_names(void) {
         "vampire_names.p", "refuting ~2 does not move the model to 2, ~3");
 }
 
+static void test_wide_replay(void) {
+  PcParse scope;
+  Term split = 0, matrix = 0, clauses[129] = {0};
+  for (int i = 0; i < 128; i++) {
+    char text[96];
+    snprintf(text, sizeof text, "g%d <=> ! [X] : (p%d(X))", i, i);
+    clauses[i + 1] = pc_parse_formula(text, &scope);
+    snprintf(text, sizeof text, "g%d", i);
+    Term name = pc_parse_formula(text, &scope);
+    Term lit = pc_strip_forall(term_ctr_at(clauses[i + 1], 1u));
+    lit = thvm_rename_vars(lit, (u32)i);
+    matrix = i ? fol_mk_or(lit, matrix) : lit;
+    split = i ? fol_mk_or(split, name) : name;
+    if (i == 31 || i == 32 || i == 63 || i == 64 || i == 127) {
+      clauses[0] = matrix;
+      check(pc_avatar_split_matches(clauses, i + 2, split), "wide split",
+            "each reordered component has its own variable");
+      check(!pc_avatar_split_matches(clauses, i + 1, split), "wide split",
+            "each split name needs its definition");
+      clauses[0] = fol_mk_or(lit, matrix);
+      check(!pc_avatar_split_matches(clauses, i + 2, split), "wide split",
+            "one extra repeated literal must block the match");
+    }
+  }
+  Term guard = pc_parse_formula("g", &scope);
+  Term body = pc_close(matrix);
+  Term both[2] = {guard, body};
+  Term definition = term_new_ctr(PC_LAB_IFF, both, 2u);
+  check(pc_avatar_component_matches(definition, fol_mk_or(fol_mk_not(guard), matrix)),
+        "wide component", "a long guarded disjunction can be reordered");
+  check(!pc_avatar_component_matches(definition, fol_mk_or(guard, matrix)),
+        "wide component", "the guard cannot be positive");
+}
+
+static void test_guarded_unit(void) {
+  PcParse scope;
+  Term unit = pc_parse_formula("p(U,V) | ~ga", &scope);
+  Term body = pc_parse_formula("~p(X,Y) | ~gb", &scope);
+  Term good = pc_parse_formula("~gb | ~ga", &scope);
+  Term bad  = pc_parse_formula("~gb | ~ga", &scope);
+  Term miss = pc_parse_formula("~ga", &scope);
+  for (int i = 0; i < 80; i++) {
+    char text[64];
+    snprintf(text, sizeof text, "q%d(X,Y)", i);
+    Term lit = pc_parse_formula(text, &scope);
+    body = fol_mk_or(lit, body);
+    good = fol_mk_or(good, lit);
+    miss = fol_mk_or(miss, lit);
+    bad = fol_mk_or(bad, i == 63 ? pc_parse_formula("q63(X,X)", &scope) : lit);
+  }
+  check(pc_guard_entails((Term[]){unit, body}, 2, good) == PC_VALID &&
+        pc_guard_entails((Term[]){body, unit}, 2, good) == PC_VALID, "guarded resolution",
+        "resolve a guarded unit against a long clause in either order");
+  check(pc_guard_entails((Term[]){unit, body}, 2, miss) == PC_UNKNOWN, "guarded resolution",
+        "the guard of the non-unit clause cannot disappear");
+  PcGuardSplit a = {0}, b = {0}, c = {0}, d = {0};
+  check(pc_guard_split(unit, &a) && pc_guard_split(body, &b) && pc_guard_split(good, &c) &&
+        pc_guard_split(bad, &d) && pc_guard_resolve_unit(&a, &b, &c), "guarded resolution",
+        "one joint renaming covers the entire residue");
+  check(!pc_guard_resolve_unit(&a, &b, &d), "guarded resolution",
+        "a repeated variable cannot match two distinct variables");
+  a.lit[0] = pc_parse_formula("p(U,U)", &scope);
+  check(!pc_guard_resolve_unit(&a, &b, &c), "guarded resolution",
+        "mere unification could require an absent substitution in the residue");
+  a.lit[0] = pc_parse_formula("~p(U,V)", &scope);
+  check(!pc_guard_resolve_unit(&a, &b, &c), "guarded resolution",
+        "complementary signs are required");
+  a.lit[0] = pc_parse_formula("p(U,V)", &scope);
+  a.taut = 1u;
+  check(!pc_guard_resolve_unit(&a, &b, &c), "guarded resolution",
+        "a tautological parent cannot supply a unit");
+}
+
 static void test_component_replay(void) {
   thvm_init();
   PcParse scope;
@@ -433,6 +506,8 @@ int main(void) {
   unsetenv("THVM_FOL_VAVATAR");
   test_congruence_closure();
   test_component_replay();
+  test_wide_replay();
+  test_guarded_unit();
   printf("test_atp_avatar: %d checks, %d failed\n", g_checks, g_fails);
   return g_fails != 0;
 }

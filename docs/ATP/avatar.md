@@ -224,8 +224,12 @@ verifies each record on its own and abstains when it cannot:
   decided propositionally, by the same CDCL solver (twenty million
   conflicts): unsatisfiable parents and negated conclusion make the step
   valid, a model makes it invalid only when no ground atom was abstracted;
-- a guarded inference is checked with the guard literals stripped, when
-  every guard of every parent reappears in the conclusion;
+- a guarded inference can strip its guards when every guard of every
+  parent reappears in the conclusion. For wide unit resolution the
+  checker looks for a complementary pivot that matches the entire unit
+  up to variable renaming. Removing that pivot leaves all variables of
+  the other literals free. One renaming must then account for the whole
+  residue, allowing the remaining literals to appear in any order.
 - component clauses and splits are replayed from the definitions and, for
   splits, the original guarded clause. The checker gives each universal
   component distinct variables and compares the reconstructed clause
@@ -233,8 +237,10 @@ verifies each record on its own and abstains when it cannot:
   equation or disequality can reverse its sides independently, keeping
   its sign. If a later literal disagrees, the checker can try the other
   direction with the same earlier bindings. Distinct components must
-  still use disjoint variables. Ordinary clausification keeps its
-  directed comparison. See `tests/atp/test_atp_avatar.c`.
+  still use disjoint variables. The renaming check handles up to 256
+  literals with a shared budget of 65,536 matching and traversal steps.
+  Ordinary clausification keeps its directed comparison. See
+  `tests/atp/test_atp_avatar.c`.
 - a definition is confirmed when it declares one new symbol and its body
   uses only problem symbols or symbols that another step declares (an
   introduced definition, or a Skolem constant of the clausification) whose

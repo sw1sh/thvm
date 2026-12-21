@@ -39,21 +39,21 @@ EOF
   cp base proof.p
 }
 
-for count in 16 17 32 33 64 65 128; do
+for count in 16 17 32 33 64 65 128 129 256 512; do
   write_group "$count"
   check VerifiedGood
   grep -q '^PCDBG step=w .*why=scope-preserving Skolemization' log
 done
-for edit in 's/w127(X)/w127(a)/' 's/w127(X)/w126(X)/' 's/p127(X,w127/p126(X,w127/' \
-            's/w126,w127/w126,w126/' 's/w126,w127/w126/' 's/skolem,/definition,/' \
-            's/status(esa)/status(thm)/' 's/w126,w127/w126,[w127]/'; do
+for edit in 's/w511(X)/w511(a)/' 's/w511(X)/w510(X)/' 's/p511(X,w511/p510(X,w511/' \
+            's/w510,w511/w510,w510/' 's/w510,w511/w510/' 's/skolem,/definition,/' \
+            's/status(esa)/status(thm)/' 's/w510,w511/w510,[w511]/'; do
   sed "/^fof(w,/$edit" base > proof.p
   ! cmp -s base proof.p || exit 1
   check 'Unknown|VerifiedBad'
 done
 cp base proof.p
-echo 'fof(collision,axiom,a = w127(a)).' >> input
+echo 'fof(collision,axiom,a = w511(a)).' >> input
 check 'Unknown|VerifiedBad'
-write_group 129
+write_group 513
 check 'Unknown|VerifiedBad'
 echo 'Wide FOF Skolemization and witness mutation checks passed'

@@ -1557,6 +1557,8 @@ static Term pc_guard_join(const PcGuardSplit *s) {
 
 static int pc_entails(Term *parents_in, int np, Term concl_in);
 static int pc_guard_depth = 0;
+static int pc_guard_resolve_unit(const PcGuardSplit *unit, const PcGuardSplit *clause,
+                                 const PcGuardSplit *goal);
 
 // VALID when the stripped step is; UNKNOWN otherwise (the stripped
 // step is a sufficient condition only).
@@ -1591,6 +1593,11 @@ static int pc_guard_entails(Term *parents, int np, Term concl) {
       }
     }
     nguard += sp[i].ng;
+  }
+  if (np == 2 && (pc_guard_resolve_unit(&sp[0], &sp[1], cs) ||
+                  pc_guard_resolve_unit(&sp[1], &sp[0], cs))) {
+    v = PC_VALID;
+    goto finish;
   }
   if (nguard == 0) {
     goto finish;
@@ -1629,16 +1636,17 @@ finish:
 // equation is stated smaller side first (GRP305-1: sk_c6 =
 // multiply(sk_c6,sk_c4) into a two-literal clause).
 #define PC_SUP_LITS 32
+#define PC_VARIANT_LITS 256
 
 // The literals of the clause `f` into out; 0 when `f` is not a clause.
-static int pc_clause_lits(Term f, Term *out, int *n) {
+static int pc_clause_read(Term f, Term *out, int *n, int cap) {
   if (term_tag(f) != TAG_CTR) {
     return 0;
   }
   u32 L = term_ext(f);
   if (L == PC_LAB_OR) {
     for (u32 i = 0; i < term_ctr_n(f); i++) {
-      if (!pc_clause_lits(term_ctr_at(f, i), out, n)) {
+      if (!pc_clause_read(term_ctr_at(f, i), out, n, cap)) {
         return 0;
       }
     }
@@ -1653,11 +1661,19 @@ static int pc_clause_lits(Term f, Term *out, int *n) {
   }
   u32 La = term_ext(a);
   if (pc_is_connective(La) || La == PC_LAB_TRUE || La == PC_LAB_FALSE ||
-      *n >= PC_SUP_LITS) {
+      *n >= cap) {
     return 0;
   }
   out[(*n)++] = f;
   return 1;
+}
+
+static int pc_clause_lits(Term f, Term *out, int *n) {
+  return pc_clause_read(f, out, n, PC_SUP_LITS);
+}
+
+static int pc_variant_lits(Term f, Term *out, int *n) {
+  return pc_clause_read(f, out, n, PC_VARIANT_LITS);
 }
 
 static Term pc_lit_atom(Term l, int *neg) {
@@ -2237,7 +2253,7 @@ enum { PC_ROLE_AXIOM, PC_ROLE_CONJ, PC_ROLE_NEGCONJ, PC_ROLE_PLAIN,
 #define PC_MAX_NEWSYMS 16
 #define PC_ERASED_NEWSYMS 32
 #define PC_THF_LARGE_NEWSYMS 64
-#define PC_FOF_NEWSYMS 128
+#define PC_FOF_NEWSYMS 512
 // new_symbols(kind, [...]) kinds.
 enum { PC_NS_NONE, PC_NS_SKOLEM, PC_NS_DEFINITION, PC_NS_OTHER };
 enum { PC_E_NONE, PC_E_FILE, PC_E_BARE, PC_E_NAMED, PC_E_INFER };
@@ -2943,7 +2959,9 @@ static void pc_gt_new_symbols(const PcGt *g, PcStep *st) {
   const PcGt *l = g->kid[1];
   if (!l->is_list) return;
   int limit = PC_MAX_NEWSYMS;
-  if (k == PC_NS_SKOLEM) {
+  if (k == PC_NS_DEFINITION && st->native_source && !strcmp(st->rule_name, "cnf_transformation")) {
+    limit = PC_VARIANT_LITS;
+  } else if (k == PC_NS_SKOLEM) {
     limit = st->fof_skolems ? PC_FOF_NEWSYMS :
             st->large_thf_skolems ? PC_THF_LARGE_NEWSYMS : PC_ERASED_NEWSYMS;
   }
@@ -3090,7 +3108,7 @@ static int pc_tff_theory_arithmetic(const PcGt *citation);
 
 // Preserve annotation shape before the semantic profile merges statuses
 // into a mask or treats an unreadable formula name as a nameless import.
-static int pc_gt_native_info(const PcGt *g, int max_skolems) {
+static int pc_gt_native_info(const PcGt *g, int max_skolems, int max_defs) {
   const PcGt *info = g->kid[1];
   if (!info->is_list || info->lossy || info->nkid < 1 || info->nkid > 2) {
     return 0;
@@ -3107,14 +3125,14 @@ static int pc_gt_native_info(const PcGt *g, int max_skolems) {
          ((pc_gt_thf_atom(g->kid[0], "skolemisation") &&
            pc_gt_thf_inference(g, "skolem", max_skolems)) ||
           (pc_gt_thf_atom(g->kid[0], "cnf_transformation") &&
-           pc_gt_thf_inference(g, "definition", PC_MAX_NEWSYMS)));
+           pc_gt_thf_inference(g, "definition", max_defs)));
 }
 
 // Fill rule / parents / status / new_symbols / skolemize / file-directive
 // fields from the record's source term (file(...), inference(...),
 // introduced(...)).  An unreadable source leaves rule = R_UNKNOWN with
 // no parents and par_compound set, which can only abstain.
-static void pc_parse_source(const char *src, PcStep *st, int exact_fof_source) {
+static void pc_parse_source(const char *src, PcStep *st, int exact_fof_source, int exact_cnf_source) {
   st->rule = R_UNKNOWN;
   st->n_parents = 0;
   st->new_sym[0] = '\0';
@@ -3207,7 +3225,8 @@ static void pc_parse_source(const char *src, PcStep *st, int exact_fof_source) {
   st->simple_rule = !g->lossy && g->nkid == 3 && *g->b == 'i' &&
                     pc_gt_thf_atom(g->kid[0], NULL) && islower((unsigned char)*g->kid[0]->b);
   int max_skolems = exact_fof_source ? PC_FOF_NEWSYMS : PC_ERASED_NEWSYMS;
-  st->native_source = st->simple_rule && pc_gt_native_info(g, max_skolems);
+  int max_defs = exact_cnf_source ? PC_VARIANT_LITS : PC_MAX_NEWSYMS;
+  st->native_source = st->simple_rule && pc_gt_native_info(g, max_skolems, max_defs);
   st->exact_thf_inference = pc_gt_thf_inference(g, "skolem", 1);
   if (st->exact_thf_inference && g->kid[1]->nkid == 1) {
     st->completion_source = PC_E_INFER;
@@ -3223,6 +3242,9 @@ static void pc_parse_source(const char *src, PcStep *st, int exact_fof_source) {
                           g->kid[1]->nkid == 2 &&
                           g->kid[1]->kid[1]->kid[1]->nkid > PC_ERASED_NEWSYMS;
   pc_gt_info(g->kid[1], st);
+  if (st->native_source && g->kid[1]->nkid == 2) {
+    st->native_source = g->kid[1]->kid[1]->kid[1]->nkid == st->n_new_syms;
+  }
   if (st->fof_skolems) {
     st->fof_skolems = g->kid[1]->kid[1]->kid[1]->nkid == st->n_new_syms;
   }
@@ -3461,7 +3483,8 @@ static int pc_parse_record(const char *rec) {
       int with_info = is_fof && na == 5 &&
                       (st->role == PC_ROLE_CONJ || (st->role == PC_ROLE_AXIOM && closed &&
                        pc_gt_ws(rec + 3) == op && strlen(args[0]) < PC_NAME));
-      pc_parse_source(args[3], st, is_fof && (na == 4 || with_info));
+      pc_parse_source(args[3], st, is_fof && (na == 4 || with_info),
+                      is_cnf && na == 4 && closed && st->role == PC_ROLE_PLAIN);
       if (na != 4) {
         free(st->erased_long_name);
         st->erased_long_name = NULL;
@@ -5286,9 +5309,9 @@ static int pc_has_fresh_symbol(const PcStep *st) {
 // Canonicalize the association of the disjunction. Keep one variable
 // renaming across all literals when comparing it to the cited clause.
 static Term pc_cnf_clause_shape(Term formula) {
-  Term lits[PC_SUP_LITS];
+  Term lits[PC_VARIANT_LITS];
   int n = 0;
-  if (!pc_clause_lits(formula, lits, &n) || n == 0) {
+  if (!pc_variant_lits(formula, lits, &n) || n == 0) {
     return 0;
   }
   Term result = lits[0];
@@ -5332,7 +5355,7 @@ static int pc_term_vars(Term t, u32 *vs, u32 *n, u32 cap, u32 depth, u32 *budget
 // Do the literals a[i..n) and the unused ones of b agree as multisets under
 // m's one renaming of variables?  Depth first, each attempt's new bindings
 // undone on backtrack; *budget bounds the attempts.
-static int pc_lits_variant(const Term *a, const Term *b, int n, int i, u32 used,
+static int pc_lits_variant(const Term *a, const Term *b, int n, int i, u8 *used,
                            const PcAlphaMatch *m, u32 *budget, const Term *reverse) {
   if (i == n) {
     return 1;
@@ -5347,7 +5370,7 @@ static int pc_lits_variant(const Term *a, const Term *b, int n, int i, u32 used,
   }
   int directions = reverse && reverse[i] ? 2 : 1;
   for (int j = 0; j < n; j++) {
-    if ((used >> j) & 1u) {
+    if (used[j]) {
       continue;
     }
     for (int flip = 0; flip < directions; flip++) {
@@ -5356,9 +5379,12 @@ static int pc_lits_variant(const Term *a, const Term *b, int n, int i, u32 used,
       }
       (*budget)--;
       Term lit = flip ? reverse[i] : a[i];
-      if (pc_alpha_rec(lit, b[j], m, NULL) &&
-          pc_lits_variant(a, b, n, i + 1, used | (1u << j), m, budget, reverse)) {
-        return 1;
+      if (pc_alpha_rec(lit, b[j], m, NULL)) {
+        used[j] = 1u;
+        if (pc_lits_variant(a, b, n, i + 1, used, m, budget, reverse)) {
+          return 1;
+        }
+        used[j] = 0u;
       }
       for (u32 k = 0; k < nvs; k++) {
         if (fresh[k] && m->ab[vs[k]] != -1) {
@@ -5371,13 +5397,55 @@ static int pc_lits_variant(const Term *a, const Term *b, int n, int i, u32 used,
   return 0;
 }
 
+// A complementary variant of the entire unit needs no substitution
+// on the other parent. Check its residue with one variable renaming.
+// The caller has already checked every propositional guard.
+static int pc_guard_resolve_unit(const PcGuardSplit *unit, const PcGuardSplit *clause,
+                                 const PcGuardSplit *goal) {
+  if (unit->nl != 1 || clause->nl < 2 || clause->nl != goal->nl + 1 ||
+      unit->taut || clause->taut || goal->taut) {
+    return 0;
+  }
+  int neg;
+  Term atom = pc_lit_atom(unit->lit[0], &neg);
+  if (clause->nl <= PC_SUP_LITS && term_ctr_n(atom) <= REWRITE_MAX_VAR / 2u) {
+    return 0;
+  }
+  u32 budget = 1u << 16;
+  static int ab[PC_MAX_RVARS], ba[PC_MAX_RVARS];
+  PcAlphaMatch match = {ab, ba, NULL, 0u};
+  for (int j = 0; j < clause->nl && budget; j++) {
+    int sign;
+    Term pivot = pc_lit_atom(clause->lit[j], &sign);
+    if (neg == sign || term_ext(atom) != term_ext(pivot) || !pc_alpha_eq(atom, pivot)) {
+      continue;
+    }
+    Term rest[PC_GUARD_LITS];
+    int n = 0;
+    for (int i = 0; i < clause->nl; i++) {
+      if (i != j) {
+        rest[n++] = clause->lit[i];
+      }
+    }
+    u8 used[PC_GUARD_LITS] = {0};
+    for (u32 k = 0; k < PC_MAX_RVARS; k++) {
+      ab[k] = -1;
+      ba[k] = -1;
+    }
+    if (pc_lits_variant(rest, goal->lit, n, 0, used, &match, &budget, NULL)) {
+      return 1;
+    }
+  }
+  return 0;
+}
+
 // The two clauses are variants: the same literals in any order, up to a
 // renaming of variables (the prover's clausifier and fol_distribute order
 // a clause's literals differently).
 static int pc_clause_variant_ex(Term x, Term y, int symmetric) {
-  Term la[PC_SUP_LITS], lb[PC_SUP_LITS];
+  Term la[PC_VARIANT_LITS], lb[PC_VARIANT_LITS];
   int na = 0, nb = 0;
-  if (!pc_clause_lits(x, la, &na) || !pc_clause_lits(y, lb, &nb) || na != nb) {
+  if (!pc_variant_lits(x, la, &na) || !pc_variant_lits(y, lb, &nb) || na != nb) {
     return 0;
   }
   static int ab[PC_MAX_RVARS], ba[PC_MAX_RVARS];
@@ -5387,13 +5455,14 @@ static int pc_clause_variant_ex(Term x, Term y, int symmetric) {
   }
   PcAlphaMatch match = {ab, ba, NULL, 0u};
   u32 budget = 1u << 16;
+  u8 used[PC_VARIANT_LITS] = {0};
   if (!symmetric) {
-    return pc_lits_variant(la, lb, na, 0, 0u, &match, &budget, NULL);
+    return pc_lits_variant(la, lb, na, 0, used, &match, &budget, NULL);
   }
   // Splitting may orient equations independently. Both directions
   // participate in the same bijection, including on backtracking.
   u64 mark = HEAP_NEXT;
-  Term reverse[PC_SUP_LITS] = {0};
+  Term reverse[PC_VARIANT_LITS] = {0};
   for (int i = 0; i < na; i++) {
     int neg;
     Term sides[2];
@@ -5402,7 +5471,7 @@ static int pc_clause_variant_ex(Term x, Term y, int symmetric) {
       reverse[i] = neg ? fol_mk_not(eq) : eq;
     }
   }
-  int ok = pc_lits_variant(la, lb, na, 0, 0u, &match, &budget, reverse);
+  int ok = pc_lits_variant(la, lb, na, 0, used, &match, &budget, reverse);
   HEAP_NEXT = mark;
   return ok;
 }
@@ -5455,7 +5524,8 @@ static int pc_cnf_path(Term f, const PcCnfTail *tail, PcCnfGoal *g, int at, u32 
     return 0;
   }
   if (!tail) {
-    return pc_lits_variant(g->part, g->want, g->n, 0, 0u, &g->match, &g->budget, NULL);
+    u8 used[PC_SUP_LITS] = {0};
+    return pc_lits_variant(g->part, g->want, g->n, 0, used, &g->match, &g->budget, NULL);
   }
   for (int j = 0; j < g->n && g->budget; j++) {
     g->budget--;
@@ -5685,6 +5755,28 @@ static int pc_defcnf_replay_matches(int p, const char *pre, const u32 *names, in
   return verdict;
 }
 
+// The native writer declares a new predicate on its first emitted
+// clause. Wide lists must cover exactly those names, once each.
+static int pc_defcnf_declarations(const PcStep *st, const u32 *names, int count) {
+  if (count <= PC_MAX_NEWSYMS && st->n_new_syms <= PC_MAX_NEWSYMS) {
+    return 1;
+  }
+  if (!st->native_source || st->role != PC_ROLE_PLAIN || st->ns_kind != PC_NS_DEFINITION ||
+      count != st->n_new_syms || st->n_ns_ann != 1 || st->st_mask != (1u << PC_ST_ESA)) {
+    return 0;
+  }
+  for (int i = 0; i < count; i++) {
+    int j = 0;
+    while (j < count && pc_lookup(st->new_syms[j]) != names[i]) {
+      j++;
+    }
+    if (j == count) {
+      return 0;
+    }
+  }
+  return 1;
+}
+
 static int pc_defcnf_group_matches(int idx) {
   const PcStep *st = &pc_steps[idx];
   if (st->n_parents != 1 || st->par_compound || st->par[0] < 0 || pc_dangling) {
@@ -5706,12 +5798,14 @@ static int pc_defcnf_group_matches(int idx) {
     int ok = 1;
     for (int j = 0; j < pc_nstep && ok; j++) {
       const PcStep *o = &pc_steps[j];
+      int first = nn;
       if (o->n_parents != 1 || o->par[0] != p || o->par_compound ||
           strcmp(o->rule_name, "cnf_transformation") != 0 ||
           pc_defcnf_names(j, pre, sizeof pre, g_dc_names, &nn, PC_DEFCNF_NAMES) == 0) {
         continue;
       }
-      ok = g_dc_ng < PC_DEFCNF_GROUP && nn < PC_DEFCNF_NAMES;
+      ok = g_dc_ng < PC_DEFCNF_GROUP && nn < PC_DEFCNF_NAMES &&
+           pc_defcnf_declarations(o, g_dc_names + first, nn - first);
       if (ok) {
         g_dc_grp[g_dc_ng++] = j;
       }
@@ -6180,9 +6274,9 @@ static int pc_avatar_component_matches(Term definition, Term conclusion) {
 // Ground AVATAR components can name each equation in either direction.
 // Match the same signed multiset, consuming every occurrence once.
 static int pc_avatar_ground_split(Term expected, Term source) {
-  Term left[PC_SUP_LITS], right[PC_SUP_LITS];
+  Term left[PC_VARIANT_LITS], right[PC_VARIANT_LITS];
   int n = 0, m = 0;
-  if (!pc_clause_lits(expected, left, &n) || !pc_clause_lits(source, right, &m) || n != m) {
+  if (!pc_variant_lits(expected, left, &n) || !pc_variant_lits(source, right, &m) || n != m) {
     return 0;
   }
   for (int i = 0; i < n; i++) {
@@ -6212,19 +6306,19 @@ static int pc_avatar_ground_split(Term expected, Term source) {
 // Check the source clause against the separately renamed component matrices
 // and the unchanged ground guards.
 static int pc_avatar_split_matches(const Term *parents, int np, Term conclusion) {
-  Term lits[PC_SUP_LITS];
+  Term lits[PC_VARIANT_LITS];
   int n = 0;
-  if (np < 2 || np > PC_SUP_LITS + 1 ||
-      !pc_clause_lits(pc_strip_forall(conclusion), lits, &n)) {
+  if (np < 2 || np > PC_VARIANT_LITS + 1 ||
+      !pc_variant_lits(pc_strip_forall(conclusion), lits, &n)) {
     return 0;
   }
-  PcFoldDef defs[PC_SUP_LITS];
+  PcFoldDef defs[PC_VARIANT_LITS];
   int nd = 0;
   Term source = 0;
   for (int i = 0; i < np; i++) {
     PcFoldDef def;
     if (pc_avatar_definition(parents[i], &def)) {
-      if (nd == PC_SUP_LITS) {
+      if (nd == PC_VARIANT_LITS) {
         return 0;
       }
       defs[nd++] = def;
@@ -6239,7 +6333,8 @@ static int pc_avatar_split_matches(const Term *parents, int np, Term conclusion)
     return 0;
   }
   u64 mark = HEAP_NEXT;
-  u32 next_var = 0u, used = 0u;
+  u32 next_var = 0u;
+  u8 used[PC_VARIANT_LITS] = {0};
   int named = 0, matches = 0;
   Term original = 0;
   for (int i = 0; i < n; i++) {
@@ -6254,7 +6349,7 @@ static int pc_avatar_split_matches(const Term *parents, int np, Term conclusion)
       while (d < nd && defs[d].L != term_ext(atom)) {
         d++;
       }
-      if (d == nd || ((used >> d) & 1u)) {
+      if (d == nd || used[d]) {
         goto done;
       }
       Term matrix = pc_strip_forall(defs[d].body);
@@ -6264,7 +6359,7 @@ static int pc_avatar_split_matches(const Term *parents, int np, Term conclusion)
       }
       part = thvm_rename_vars(matrix, next_var);
       next_var += max_var + 1u;
-      used |= 1u << d;
+      used[d] = 1u;
       named++;
     }
     original = original == 0 ? part : fol_mk_or(original, part);

@@ -49,4 +49,39 @@ for edit in '/^cnf(e,/s/t(Y)/t(X)/' '/^cnf(g,/s/s(Z)/p(Z)/' \
   ! cmp -s base proof.p || exit 1
   check 'Unknown|VerifiedBad'
 done
-echo 'Definition replay with Boolean constants passed'
+# More names than the semantic substitution table fits. Keep the
+# declarations and split name even when an independent unit closes first.
+matrix=
+symbols=
+lits=
+for ((i=0;i<64;i++)); do
+  matrix="${matrix:+$matrix | }(p$i & q$i & a & b & c & d & e & f & g)"
+  symbols="${symbols:+$symbols,}def$i"
+  lits="${lits:+$lits | }def$i"
+done
+cat > input <<EOF
+fof(ax,axiom,(z & ($matrix))).
+cnf(deny,axiom,~z).
+EOF
+cat > base <<EOF
+% SZS output start Proof for input
+fof(root,axiom,(z & ($matrix)),file('input',ax)).
+cnf(deny,axiom,~z,file('input',deny)).
+cnf(intro,plain,($lits),inference(cnf_transformation,[status(esa),new_symbols(definition,[$symbols])],[root])).
+cnf(last,plain,(~def63 | p63),inference(cnf_transformation,[status(esa)],[root])).
+fof(split,definition,(spl1 <=> def63),introduced(definition,[new_symbols(naming,[spl1])],[avatar_definition])).
+cnf(unit,plain,z,inference(cnf_transformation,[status(esa)],[root])).
+cnf(done,plain,\$false,inference(resolution,[status(thm)],[unit,deny])).
+% SZS output end Proof for input
+EOF
+cp base proof.p
+check VerifiedGood
+grep -q "step=intro .*why=a clause of the parent's definitional CNF" log
+for edit in '/^cnf(last,/s/p63/p62/' '/^cnf(intro,/s/def62,def63/def62,def62/' \
+            '/^cnf(intro,/s/def62,def63/def62/' '/^cnf(intro,/s/def62 | def63/def62 | def61/' \
+            '/^cnf(intro,/s/def62,def63/def62,[def63]/'; do
+  sed "$edit" base > proof.p
+  ! cmp -s base proof.p || exit 1
+  check 'Unknown|VerifiedBad'
+done
+echo 'Definition replay with Boolean constants and wide groups passed'
