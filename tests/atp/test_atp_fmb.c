@@ -12,7 +12,7 @@
 // largest size is built, those below the model refuted; a non-monotone
 // input passes none; a nest of 36 quantifiers is checked at size 2, a
 // block of 70 existentials along its Skolem witnesses, and a record past
-// the evaluation budget again miniscoped; a theorem is never
+// the first probe again miniscoped; a theorem is never
 // claimed; past the label range, a problem true when every atom is true is
 // Satisfiable and one with a negation or a conjecture is not; the
 // symmetry breaking numbers typed input's constants as declared and
@@ -980,7 +980,7 @@ int main(void) {
   snprintf(path, sizeof path, "%swide_scope.p", d);
   run(path, 1, NULL, 0, st, sizeof st);
   check(strcmp(st, "Satisfiable") == 0 && has("'fmb_$i_2'"), "wide_scope",
-        "a record past the evaluation budget checked miniscoped");
+        "a wide record checked miniscoped");
   printf("  wide_scope.p: %s\n", st);
 
   snprintf(path, sizeof path, "%sexact_five.p", d);
@@ -1326,6 +1326,37 @@ int main(void) {
       }
     }
     check(!fmb_lat_quotient(&s, 1u, 2u), "lattice_order", "every collapse identifies the atoms");
+  }
+
+  // Each conjunct depends on only one binder. The dual formula is
+  // false on every assignment, even after the bounded first pass.
+  {
+    Term all = term_new_ctr(PC_LAB_TRUE, NULL, 0u);
+    Term any = term_new_ctr(PC_LAB_FALSE, NULL, 0u);
+    for (u32 i = 0u; i < 19u; i++) {
+      Term xx[2] = {term_new_fvr(i), term_new_fvr(i)};
+      Term eq = term_new_ctr(PC_LAB_EQ, xx, 2u);
+      all = fol_mk_and(all, eq);
+      any = fol_mk_or(any, fol_mk_not(eq));
+    }
+    for (u32 i = 0u; i < 19u; i++) {
+      all = fol_mk_all(term_new_fvr(i), all);
+      any = fol_mk_ex(term_new_fvr(i), any);
+    }
+    fmb_blocks_reset();
+    double work = 0.0, mini = 0.0;
+    int a = fmb_eval_original(all, 2u, &work, &mini);
+    check(a == 1 && work <= 2000000 && mini > 0.0 && mini < 2000, "eval_split",
+          "miniscoping finished the wide universal before the main budget");
+    double prior = mini;
+    int b = fmb_eval_original(any, 2u, &work, &mini);
+    check(b == 0 && work <= 4000000 && mini > prior && !g_fmb.stopped, "eval_split",
+          "a failed model stayed false when the dual was miniscoped");
+    check(g_fmb.eval_pause == 0.0, "eval_split", "the next record has no inherited cutoff");
+    work = mini = FMB_EVAL_BUDGET + 1.0;
+    check(fmb_eval_original(all, 2u, &work, &mini) < 0, "eval_split",
+          "exhausting both evaluation budgets refuses the claim");
+    fmb_blocks_reset();
   }
 
   // Start one operation before the evaluator's periodic deadline check.

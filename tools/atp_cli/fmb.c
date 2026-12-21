@@ -107,6 +107,7 @@ typedef struct {
   u8      uniform_only;        // all adjusted sorts share one carrier
   u8      probe;               // limit the initial grounding and uniform SAT work
   double  lits, cells;
+  double  eval_pause;          // optional work limit for this evaluation
   int     stopped;             // the wall passed
   u32     cur_n;               // suspended size when resumable
   CdclLit cur_act;             // suspended size's totality assumption
@@ -2305,7 +2306,8 @@ static u32 fmb_table(const FmbSym *s, const u32 *args, u32 k, u32 n) {
 
 static int fmb_eval_tick(double *work) {
   *work += 1.0;
-  return ((u64)*work & 0xFFFFu) == 0u && fmb_poll(NULL);
+  return ((u64)*work & 0xFFFFu) == 0u &&
+         (fmb_poll(NULL) || (g_fmb.eval_pause > 0.0 && *work >= g_fmb.eval_pause));
 }
 
 // The element term t denotes, or 0xFFFFFFFF on a shape the check does not
@@ -3560,10 +3562,42 @@ static int fmb_definition_tables(u32 n, double *work) {
   return 1;
 }
 
-// Check the symbol tables s->val of size n against every original record
-// and claim the model when all of them evaluate true.  Past the
-// evaluation budget, the records left are read miniscoped (fmb_eval_mini)
-// under a second budget.
+// The original form keeps the Skolem witnesses. Its miniscoped form can
+// avoid a Cartesian product under a long quantifier prefix. Try each for
+// one short interval before spending their remaining verification budgets.
+static int fmb_eval_original(Term f, u32 n, double *work, double *mwork) {
+  for (int pass = 0; pass < 2; pass++) {
+    for (int mini = 0; mini < 2; mini++) {
+      double *spent = mini ? mwork : work;
+      if (*spent > FMB_EVAL_BUDGET) {
+        continue;
+      }
+      for (u32 i = 0; i < g_fmb_env_cap; i++) {
+        g_fmb_env[i] = -1;
+      }
+      double pause = pass ? 0.0 : *spent + 1048576.0;
+      g_fmb.eval_pause = pause;
+      int t = mini ? fmb_eval_mini(f, n, spent) : fmb_eval(f, n, spent);
+      g_fmb.eval_pause = 0.0;
+      if (t >= 0) {
+        return t;
+      }
+      if (fmb_poll(NULL)) {
+        return -1;
+      }
+      if (*spent <= FMB_EVAL_BUDGET && (!pause || *spent < pause)) {
+        if (!mini) {
+          return -1;
+        }
+        // No miniscoped form. The original still has its own budget.
+        break;
+      }
+    }
+  }
+  return -1;
+}
+
+// Check all the original records before claiming the model.
 static void fmb_claim_tables(const char *text, u32 n) {
   u8 *skind = NULL;
   u32 *sarity = NULL;
@@ -3590,15 +3624,9 @@ static void fmb_claim_tables(const char *text, u32 n) {
     if (fmb_poll(NULL)) {
       break;
     }
-    for (u32 i = 0; i < g_fmb_env_cap; i++) {
-      g_fmb_env[i] = -1;
-    }
     double before = work;
     double started = trace ? cli_wall_now() : 0.0;
-    int t = fmb_eval(g_oe_form[r].formula, n, &work);
-    if (t < 0 && work > FMB_EVAL_BUDGET && !fmb_poll(NULL)) {
-      t = fmb_eval_mini(g_oe_form[r].formula, n, &mwork);
-    }
+    int t = fmb_eval_original(g_oe_form[r].formula, n, &work, &mwork);
     if (trace) {
       double elapsed = cli_wall_now() - started;
       if (elapsed > 0.05) {

@@ -671,14 +671,22 @@ and keeps the term's arguments as the record's variable ids.
 That changes the order of the search, never its verdict: a QBF in FOF
 (HWV071+1, 17 alternating blocks over 450 variables) is then read along
 one binding per value of its universals instead of searched. Formulas
-past 4000 levels take an explicit-stack evaluator. Past 400 million
-evaluation steps, the records left are read again with their binders
-renamed apart, in negation normal form and miniscoped (`fmb_eval_mini`),
-under a second budget of the same size: SWW912+1's `SEP_CLAUSES` nests a
-seven-variable conjunction of nineteen parts under fourteen universal
-variables, past the first budget at 2 elements, and miniscoped each part
-binds only its own. A record past both budgets is not read, which refuses
-the claim (PUZ015-3: unit clauses of 14 variables, `3^14` bindings each).
+past 4000 levels take an explicit-stack evaluator.
+
+For each record, `fmb_eval_original` first tries the original quantifier
+order. After about a million evaluation steps it tries an equivalent form
+with binders renamed apart, in negation normal form and miniscoped
+(`fmb_eval_mini`). Miniscoping moves a quantifier inside the smallest
+part of a formula that needs its variable. In SWW912+1, the nineteen parts
+of `SEP_CLAUSES` can then be checked separately. Even on a two-element
+domain the original order spends over 400 million steps on that record.
+
+If both short attempts run out of work, each order gets the rest of its
+own 400 million step budget, shared across the records of this model.
+Each attempt begins with fresh variable bindings. The first complete
+evaluation decides the record. A false record or one that neither order
+can finish rules out a model claim. The unit clauses of PUZ015-3 can
+require `3^14` bindings each.
 The verification also stops at the lane deadline. It polls while walking
 formulas and terms, and checks again before accepting the model. When
 a later slice is available, a timed-out uniform check retries from the
