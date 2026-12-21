@@ -74,6 +74,8 @@ tutorials are the paclet's pages under `wl/THVMLink/docs/Tutorials/`.
   them.
 - [ATP/detachment.md](ATP/detachment.md) covers conditional encodings
   of modus ponens and proof-producing propositional tableaux.
+- [ATP/relation_order.md](ATP/relation_order.md) covers relation algebra
+  and proof reconstruction from congruence closure.
 - [ATP/lattice_order.md](ATP/lattice_order.md) covers ground order
   reasoning and the expansion of lattice comparisons to equality proofs.
 - [ATP/finite_models.md](ATP/finite_models.md) covers the SAT-based model

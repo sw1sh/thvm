@@ -325,6 +325,8 @@ error logs and disabling the model or first-order search keep the
 On unit-equality (UEQ) problems the portfolio checks for a conditional
 encoding of modus ponens. The [detachment search](detachment.md) constructs
 an equational proof of the target from the supplied postulates.
+For a relation algebra the [relation order search](relation_order.md)
+derives Boolean and converse laws from the input equations.
 With both absorption laws the portfolio tries a [ground order proof](lattice_order.md) when the remaining
 lattice laws are present. It allows 0.008 of the wall, capped at 0.20 s.
 It then tries a [finite lattice model](finite_models.md#finite-lattice-witnesses).
@@ -460,7 +462,7 @@ These shares are relative weights. At a 15 s wall the list gets up to 6.3 s incl
 the repeat searches. The final entry can use all the time left in this list. The clausal
 configurations of `TPTP_UEQ_CLAUSAL` and the superposition lists share any remaining time.
 
-`--ueq-lane=NAME` runs one of those steps alone with the whole wall (a step of `UEQ_STEPS`, `detachment`, `lattice-order`, `lattice`,
+`--ueq-lane=NAME` runs one of those steps alone with the whole wall (a step of `UEQ_STEPS`, `detachment`, `relation-order`, `lattice-order`, `lattice`,
 `action`, `quasigroup`, `fmb`, a configuration of `TPTP_UEQ_FOLLOW` or `TPTP_UEQ_CLAUSAL`, or `kws-prec`, the step entry 28
 replaced), to time the lanes one by one, and
 `tools/casc/fit_inproc_ueq.py` simulates schedules on such runs, on runs of the lanes under the

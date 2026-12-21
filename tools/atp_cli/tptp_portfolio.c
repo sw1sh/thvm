@@ -1396,6 +1396,8 @@ static const FofPpCfg TPTP_UEQ_FOLLOW[] = {
 #include "unit_definition.c"
 #include "lattice_order.c"
 #include "detachment.c"
+#include "equation_diagram.c"
+#include "relation_order.c"
 
 typedef enum { UEQ_GUESS_NONE, UEQ_GUESS_LPO, UEQ_GUESS_BEFORE, UEQ_GUESS_AFTER } UeqGuess;
 
@@ -2458,6 +2460,27 @@ static const char *tptp_solve(const char *text, double deadline, TptpSolveOption
       }
     }
     if (det_only) {
+      embedded_free(pre);
+      return cli_wall_now() >= deadline ? "Timeout" : "GaveUp";
+    }
+    int rel_only = g_tptp_ueq_lane != NULL && strcmp(g_tptp_ueq_lane, "relation-order") == 0;
+    if ((g_tptp_ueq_lane == NULL || rel_only) && g_tptp_load.unit_input &&
+        (g_tptp_slices == NULL || launch)) {
+      double start = cli_wall_now();
+      double cap = rel_only ? wall : fmin(0.20, 0.008 * wall);
+      int ok = relation_order(clauses, count, fmin(deadline, start + cap));
+      HEAP_NEXT = heap_base;
+      if (g_tptp_trace && ok >= 0) {
+        fprintf(stderr, "tptp lane %-20s %7.3f..%7.3f r=%d\n", "relation-order",
+                start - g_tptp_t0, cli_wall_now() - g_tptp_t0, ok);
+      }
+      if (ok > 0) {
+        strcpy(g_tptp_winner, "relation-order");
+        embedded_free(pre);
+        return g_cli_fof_conjecture ? "Theorem" : "Unsatisfiable";
+      }
+    }
+    if (rel_only) {
       embedded_free(pre);
       return cli_wall_now() >= deadline ? "Timeout" : "GaveUp";
     }

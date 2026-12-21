@@ -9,7 +9,8 @@ enum { LO_IDEM, LO_COMM, LO_ASSOC, LO_ABS, LO_LAWS };
 enum {
   LO_SELF = 1, LO_PROJ, LO_INJ, LO_MEET, LO_JOIN, LO_VIA,
   LO_RESIDUAL_BOUND = 1024, LO_LR_LEFT = 1536, LO_LR_RIGHT, LO_LR_PROJECT, LO_LR_STABLE = 1664,
-  LO_PRODUCT_BOUND = 2048, LO_LR_MUL = 2560, LO_LR_LUNIT, LO_LR_RUNIT, LO_FACT = 32768
+  LO_PRODUCT_BOUND = 2048, LO_LR_MUL = 2560, LO_LR_LUNIT, LO_LR_RUNIT,
+  LO_RA_NEG = 4096, LO_RA_CONVERSE, LO_RA_PRODUCT, LO_RA_APP, LO_FACT = 32768
 };
 
 typedef struct {
@@ -25,9 +26,9 @@ typedef struct {
   u64 below, above;
 } LoBounds;
 
-// The last four tags are local to the proof builder. All other leaves
-// are constructor labels plus two.
-enum { LO_COMP = 0x7ffffff0u, LO_COND, LO_PAIR, LO_VAR, LO_MUL, LO_LEFT, LO_RIGHT };
+// These tags are local to the proof builder. Constant leaves use their label plus two.
+enum { LO_UNARY = 0x10000000u, LO_BINARY = 0x20000000u };
+enum { LO_COMP = 0x7ffffff0u, LO_COND, LO_PAIR, LO_VAR, LO_MUL, LO_LEFT, LO_RIGHT, LO_CONVERSE };
 
 typedef struct {
   u32 cond, outer, f;
@@ -38,6 +39,8 @@ typedef struct {
 
 typedef struct {
   LoComplement lc;
+  struct RaState *ra;
+  u32 converse;
   struct {
     u32 label[3];
     int in[2], out[2], id[2], assoc, project[2];
@@ -73,6 +76,14 @@ typedef struct {
   double end;
   int stop;
 } LoState;
+
+static u32 lo_app(u32 op) {
+  switch (op & ~(u32)EXT_MASK) {
+    case LO_UNARY: return 1u;
+    case LO_BINARY: return 2u;
+    default: return 0u;
+  }
+}
 
 static int lo_late(LoState *s) {
   if (!s->stop && (cli_wall_now() >= s->end || embedded_abort_requested())) {
@@ -559,6 +570,10 @@ static void lo_print(LoState *s, u16 t) {
             u.op < 2u ? s->op[u.op] : u.op - 2u;
   if (u.op >= LO_MUL && u.op <= LO_RIGHT) {
     lab = s->lr.label[u.op - LO_MUL];
+  } else if (u.op == LO_CONVERSE) {
+    lab = s->converse;
+  } else if (lo_app(u.op)) {
+    lab = u.op & EXT_MASK;
   }
   char name[PC_NAME + 16];
   if (!prov_sym_name(lab, name, sizeof name)) {
@@ -575,11 +590,11 @@ static void lo_print(LoState *s, u16 t) {
       lo_print(s, pair.b);
     }
     fputc(')', s->fp);
-  } else if (u.op == LO_COMP) {
+  } else if (u.op == LO_COMP || u.op == LO_CONVERSE || lo_app(u.op) == 1u) {
     fputc('(', s->fp);
     lo_print(s, u.a);
     fputc(')', s->fp);
-  } else if (u.op < 2u || (u.op >= LO_MUL && u.op <= LO_RIGHT)) {
+  } else if (u.op < 2u || (u.op >= LO_MUL && u.op <= LO_RIGHT) || lo_app(u.op) == 2u) {
     fputc('(', s->fp);
     lo_print(s, u.a);
     fputc(',', s->fp);
@@ -619,6 +634,9 @@ static int lo_step(LoState *s, u16 a, u16 b, int p, int q, int negative) {
 }
 
 static int lo_source(const LoState *s, int row) {
+  if (row >= LO_LEMMA) {
+    return row - LO_LEMMA;
+  }
   return s->expanded[row] ? s->expanded[row] : -row;
 }
 
@@ -635,18 +653,18 @@ static int lo_rw(LoState *s, int p, int q, u16 a, u16 b) {
 // input equation's direction for later instantiation.
 static int lo_abs_rule(LoState *s, u32 f) {
   int row = s->law[f][LO_ABS];
-  u8 order = s->abs_order[abs(row)];
+  u8 order = row >= LO_LEMMA ? 0u : s->abs_order[abs(row)];
   if (order && !s->expanded[abs(row)]) {
     u16 x = lo_term(s, LO_VAR, 0u, 0u), y = lo_term(s, LO_VAR, 1u, 0u);
     u16 t = lo_term(s, 1u - f, x, y);
     int p = -abs(row);
     if (order & 2u) {
       u16 u = order & 1u ? lo_term(s, f, t, x) : lo_term(s, f, x, t);
-      p = lo_rw(s, p, -abs(s->law[1u - f][LO_COMM]), row > 0 ? u : x, row > 0 ? x : u);
+      p = lo_rw(s, p, lo_source(s, abs(s->law[1u - f][LO_COMM])), row > 0 ? u : x, row > 0 ? x : u);
     }
     if (order & 1u) {
       u16 u = lo_term(s, f, x, t);
-      p = lo_rw(s, p, -abs(s->law[f][LO_COMM]), row > 0 ? u : x, row > 0 ? x : u);
+      p = lo_rw(s, p, lo_source(s, abs(s->law[f][LO_COMM])), row > 0 ? u : x, row > 0 ? x : u);
     }
     s->expanded[abs(row)] = p;
   }
@@ -660,7 +678,7 @@ static int lo_absorb(LoState *s, u32 f, u16 a, u16 b, int swap) {
   int p = lo_inst(s, s->law[f][LO_ABS], lo_term(s, f, a, t), a);
   if (swap) {
     t = lo_term(s, 1u - f, b, a);
-    p = lo_rw(s, p, -abs(s->law[1u - f][LO_COMM]), lo_term(s, f, a, t), a);
+    p = lo_rw(s, p, lo_source(s, abs(s->law[1u - f][LO_COMM])), lo_term(s, f, a, t), a);
   }
   return p;
 }
@@ -677,13 +695,14 @@ static int lo_idem(LoState *s, u32 f, u16 x) {
 
 static int lc_derive(LoState *s, LoPair eq, u32 depth);
 static int lr_prove(LoState *s, u16 x, u16 y, u16 why, u32 depth);
+static int ra_prove(LoState *s, u16 x, u16 y, u16 why, u32 depth);
 
 static int lo_via(LoState *s, u32 f, u16 x, u16 z, u16 y, int l, int r) {
   u16 a = f ? y : x, b = f ? x : y;
   u16 az = lo_term(s, f, a, z);
   u16 zb = lo_term(s, f, z, b);
   int p = lo_rw(s, f ? r : l, f ? l : r, lo_term(s, f, a, zb), a);
-  p = lo_rw(s, p, -abs(s->law[f][LO_ASSOC]), lo_term(s, f, az, b), a);
+  p = lo_rw(s, p, lo_source(s, abs(s->law[f][LO_ASSOC])), lo_term(s, f, az, b), a);
   return lo_rw(s, p, f ? r : l, lo_term(s, f, a, b), a);
 }
 
@@ -706,7 +725,7 @@ static int lo_prove(LoState *s, u16 x, u16 y, u32 f, u32 depth) {
   }
   u16 a = f ? y : x, b = f ? x : y;
   u16 ab = lo_term(s, f, a, b);
-  int assoc = -abs(s->law[f][LO_ASSOC]);
+  int assoc = lo_source(s, abs(s->law[f][LO_ASSOC]));
   int p;
   if (why == LO_SELF) {
     p = lo_idem(s, f, a);
@@ -727,7 +746,7 @@ static int lo_prove(LoState *s, u16 x, u16 y, u32 f, u32 depth) {
     p = lo_idem(s, f, a);
     p = lo_rw(s, p, q, ab, a);
   } else if (why >= LO_RESIDUAL_BOUND && f == (u32)(why >= LO_PRODUCT_BOUND)) {
-    p = lr_prove(s, x, y, why, depth);
+    p = why >= LO_RA_NEG ? ra_prove(s, x, y, why, depth) : lr_prove(s, x, y, why, depth);
   } else if (why >= LO_VIA && why < LO_RESIDUAL_BOUND) {
     u16 z = why - LO_VIA;
     int l = lo_prove(s, x, z, f, depth + 1u);
@@ -754,7 +773,7 @@ static int lo_prove(LoState *s, u16 x, u16 y, u32 f, u32 depth) {
 static int lo_equal(LoState *s, u16 a, u16 b, u32 depth) {
   int p = lo_prove(s, b, a, 0u, depth);
   int q = lo_prove(s, a, b, 0u, depth);
-  p = lo_rw(s, p, -abs(s->law[0][LO_COMM]), lo_term(s, 0u, a, b), b);
+  p = lo_rw(s, p, lo_source(s, abs(s->law[0][LO_COMM])), lo_term(s, 0u, a, b), b);
   return lo_rw(s, p, q, a, b);
 }
 
@@ -817,7 +836,7 @@ static int lo_write(LoState *s, FolClause **clauses, int count) {
     int p = lo_prove(s, x, y, 0u, 0u);
     int q = lo_prove(s, y, x, 0u, 0u);
     id = lo_step(s, lo_term(s, 0u, x, y), y, lo_source(s, s->goal_row), p, 1);
-    id = lo_step(s, lo_term(s, 0u, y, x), y, id, -abs(s->law[0][LO_COMM]), 1);
+    id = lo_step(s, lo_term(s, 0u, y, x), y, id, lo_source(s, abs(s->law[0][LO_COMM])), 1);
     id = lo_step(s, y, y, id, q, 1);
   }
   fprintf(s->fp, "cnf(lo_end, plain, $false, inference(trivial_inequality_removal, "
