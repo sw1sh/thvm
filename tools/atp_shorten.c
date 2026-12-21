@@ -959,40 +959,105 @@ static void prepare_query(IndexQuery *q, const Edit *e) {
   q->key[n] = 0;
 }
 
-static uint64_t query_edits(const IndexBlock *block, int n, const IndexQuery *q) {
-  uint64_t candidates = n >= 64 ? UINT64_MAX : (UINT64_C(1) << n) - 1;
+static uint64_t query_mask(const IndexBlock *block, uint64_t candidates, const IndexQuery *q) {
   for (const uint16_t *p = q->key; *p && candidates; p++) {
     candidates &= ~block->reject[*p];
   }
   return candidates;
 }
 
+static uint64_t query_edits(const IndexBlock *block, int n, const IndexQuery *q) {
+  uint64_t candidates = n >= 64 ? UINT64_MAX : (UINT64_C(1) << n) - 1;
+  return query_mask(block, candidates, q);
+}
+
 typedef struct {
   Edit *v;
   IndexBlock *index;
+  uint64_t *contexts;
   Edit target;
   uint16_t width[CAP];
-  int n;
+  int n, offset;
 } Neighbors;
+
+// Outside a trial edit, each fixed symbol must agree with the opposite
+// term. A fresh variable can still absorb an arbitrary subtree.
+static const Byte *context_mismatches(const Term *a, int i, const uint16_t *width,
+                                      const Byte *b, int *first, int *last) {
+  if (*b >= FRESH) {
+    return b + 1;
+  }
+  if (a->s[i] != *b) {
+    if (*last < 0) {
+      *first = i;
+    }
+    *last = i;
+    return b + span(b);
+  }
+  if (*b) {
+    return b + 1;
+  }
+  b = context_mismatches(a, i + 1, width, b + 1, first, last);
+  return context_mismatches(a, i + 1 + width[i + 1], width, b, first, last);
+}
+
+// Subtrees occupy contiguous intervals. A replacement has to cover both
+// extreme mismatches, even when they lie below the signature depth.
+static void index_contexts(const Term *a, const uint16_t *width, const Edit *v,
+                           int n, uint64_t *bits) {
+  int blocks = (n + 63) / 64;
+  for (int j = 0; j < n; j++) {
+    int first = a->n - 1, last = -1;
+    context_mismatches(a, 0, width, v[j].t.s, &first, &last);
+    for (int i = 0; i <= first; i++) {
+      if (i + width[i] > last) {
+        bits[i * blocks + j / 64] |= UINT64_C(1) << (j % 64);
+      }
+    }
+  }
+}
 
 // The old endpoint's neighborhood is independent of the trial lemma.
 // Cache these once, including fresh variables for unification at the join.
 static void neighbors(Neighbors cache[MAX][TERMS]) {
+  size_t remaining = 1024 * 1024;
   for (int h = 2; h < count; h++) {
     Chain *r = proof + h;
+    int total = 0;
+    for (int s = 0; s <= r->n; s++) {
+      cache[h][s].offset = total;
+      total += r->t[s].n;
+      subtree_widths(r->t + s, cache[h][s].width);
+    }
     for (int s = 0; s <= r->n; s++) {
       Neighbors *q = &cache[h][s];
       suffix(&q->target, r->t + s);
       signature(&q->target, r->t[s].s, 1);
-      subtree_widths(r->t + s, q->width);
+      q->contexts = NULL;
       q->n = edits_at(r->t + s, h, 52, right, 0, q->width);
       if (q->n) {
         size_t bytes = sizeof(Edit) * q->n;
         q->v = malloc(bytes);
         require(q->v != NULL);
         memcpy(q->v, right, bytes);
-        q->index = calloc((q->n + 63) / 64, sizeof(IndexBlock));
+        int blocks = (q->n + 63) / 64;
+        size_t words = (size_t)total * blocks;
+        // Limit the optional context masks to 8 MiB over the whole proof.
+        if (words > remaining) {
+          words = 0;
+        }
+        q->index = calloc(1, blocks * sizeof(IndexBlock) + words * sizeof(uint64_t));
         require(q->index != NULL);
+        if (words) {
+          remaining -= words;
+          q->contexts = (uint64_t *)(q->index + blocks);
+          for (int e = 0; e <= r->n; e++) {
+            if (e != s) {
+              Neighbors *src = &cache[h][e];
+              index_contexts(r->t + e, src->width, q->v, q->n, q->contexts + src->offset * blocks);
+            }
+          }
+        }
         for (int j = 0; j < q->n; j++) {
           index_edit(q->index + j / 64, j % 64, q->v + j);
         }
@@ -1070,13 +1135,22 @@ static int shortcuts(Route *out, const Chain *r, Neighbors *cache, int id) {
         if (abs(e - s) < (peak_limit || exchange_rank ? 2 : 3)) {
           continue;
         }
-        for (int base = 0; base < cache[e].n; base += 64) {
-          uint64_t mask = query_edits(cache[e].index + base / 64, cache[e].n - base, query + i);
+        if (path->first && left[i].t.n >= path->mid.n) {
+          continue;
+        }
+        const Neighbors *q = cache + e;
+        int blocks = (q->n + 63) / 64;
+        int start = (cache[s].offset + left[i].site) * blocks;
+        for (int base = 0; base < q->n; base += 64) {
+          int k = base / 64;
+          uint64_t mask = q->contexts ? query_mask(q->index + k, q->contexts[start + k], query + i)
+                                      : query_edits(q->index + k, q->n - base, query + i);
           for (; mask; mask &= mask - 1) {
             int j = base + __builtin_ctzll(mask);
             const Edit *other = cache[e].v + j;
             Term t;
-            if (!join_edits(left + i, other, &t) || same(&t, r->t + s) || same(&t, r->t + e) ||
+            if ((path->first && other->t.n >= path->mid.n) || !fixed_overlap(left + i, other) ||
+                !join_edits(left + i, other, &t) || same(&t, r->t + s) || same(&t, r->t + e) ||
                 (path->first && path->mid.n <= t.n)) {
               continue;
             }
