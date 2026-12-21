@@ -110,7 +110,8 @@ typedef struct ThRec {
 
 enum { TH_ORIGINAL_MAX_BYTES = 16384, TH_ORIGINAL_MAX_RECORDS = 64,
        TH_ORIGINAL_INCLUDED_RECORDS = 96, TH_ORIGINAL_DIRECT_BYTES = 98304,
-       TH_ORIGINAL_DIRECT_RECORDS = 384 };
+       TH_ORIGINAL_DIRECT_RECORDS = 384,
+       TH_PROJECTION_BYTES = 262144, TH_PROJECTION_RECORDS = 1024, TH_PROJECTION_DEPTH = 512 };
 
 typedef struct {
   const char *tag;
@@ -122,7 +123,7 @@ typedef struct {
 } ThOriginal;
 
 typedef struct {
-  ThOriginal records[TH_ORIGINAL_DIRECT_RECORDS];
+  ThOriginal records[TH_PROJECTION_RECORDS];
   int        count;
 } ThOriginalIndex;
 
@@ -1234,6 +1235,9 @@ static void thf_read_originals_bounded(const char *text, ThOriginalIndex *index,
       th_syntax(&ps, "original document too large");
     }
     ps.indexed_nesting_limit = size > TH_ORIGINAL_MAX_BYTES ? 160 : 64;
+    if (record_limit == TH_PROJECTION_RECORDS) {
+      ps.indexed_nesting_limit = TH_PROJECTION_DEPTH;
+    }
     *index = (ThOriginalIndex){0};
   }
   int conjectures = 0;
@@ -1253,7 +1257,7 @@ static void thf_read_originals_bounded(const char *text, ThOriginalIndex *index,
     const char *tag = ps.text;
     ThOriginal *original = NULL;
     if (index != NULL) {
-      if (index->count == record_limit || index->count == TH_ORIGINAL_DIRECT_RECORDS) {
+      if (index->count == record_limit || index->count == TH_PROJECTION_RECORDS) {
         th_syntax(&ps, "too many original records");
       }
       size_t tag_size = strlen(tag);

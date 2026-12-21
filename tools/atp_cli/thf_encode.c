@@ -846,7 +846,11 @@ static ThTm *th_unfold_tm(ThTm *t) {
     case THK_APP:
     case THK_BIN:
     case THK_EQ:
-      return th_copy(t, th_unfold_tm(t->a), th_unfold_tm(t->b));
+      // Record first use from left to right on every compiler.
+      {
+        ThTm *a = th_unfold_tm(t->a);
+        return th_copy(t, a, th_unfold_tm(t->b));
+      }
     case THK_NOT:
     case THK_LAM:
     case THK_ALL:
@@ -868,10 +872,59 @@ static const char *th_name_str(const char *s, int record) {
 
 #include "thf_mono.c"
 
+// Unfold higher-order predicates and logical aliases. Preserve object
+// functions as rewrite rules rather than expanding every occurrence.
+static int th_project_def(const ThTm *lhs, const ThTm *rhs) {
+  const ThTy *ty = lhs->ty;
+  int ho = 0;
+  while (ty->fun) {
+    ho |= ty->dom->fun || ty->dom == g_th_o;
+    ty = ty->cod;
+  }
+  int alias = rhs->k != THK_LAM && lhs->ty->fun;
+  while (rhs->k == THK_LAM) {
+    rhs = rhs->a;
+  }
+  return ty == g_th_o && (ho || rhs->k == THK_EQ || rhs->k == THK_NOT || alias);
+}
+
+static int th_individual_formula(const ThTm *t) {
+  switch (t->k) {
+    case THK_TRUE:
+    case THK_FALSE:
+      return 1;
+    case THK_NOT:
+      return th_individual_formula(t->a);
+    case THK_ALL:
+    case THK_EX:
+      return t->v->ty == g_th_i && th_individual_formula(t->a);
+    case THK_BIN:
+      return th_individual_formula(t->a) && th_individual_formula(t->b);
+    case THK_EQ:
+      return t->a->ty == g_th_i && th_individual_formula(t->a) && th_individual_formula(t->b);
+    case THK_VAR:
+      return t->ty == g_th_i;
+    case THK_CONST:
+    case THK_APP:
+      if (t->ty != g_th_i && t->ty != g_th_o) {
+        return 0;
+      }
+      while (t->k == THK_APP) {
+        if (t->b->ty != g_th_i || !th_individual_formula(t->b)) {
+          return 0;
+        }
+        t = t->a;
+      }
+      return t->k == THK_CONST && !t->c->type_arity;
+    default:
+      return 0;
+  }
+}
+
 // Definitions c = t (role definition, c a constant not in t, defined once)
 // unfolded into every other record and dropped; a record that changed cites
 // the definitions it took in its leaf's useful information.
-static void th_unfold(int enabled) {
+static void th_unfold_plan(int enabled, int project) {
   if (!enabled) {
     return;
   }
@@ -888,7 +941,8 @@ static void th_unfold(int enabled) {
       lhs = f->b;
       rhs = f->a;
     }
-    if (lhs->k != THK_CONST || lhs->c->def != NULL || th_mentions(rhs, lhs->c)) {
+    if (lhs->k != THK_CONST || lhs->c->def != NULL || th_mentions(rhs, lhs->c) ||
+        (project && !th_project_def(lhs, rhs))) {
       continue;
     }
     lhs->c->def = rhs;
@@ -917,6 +971,10 @@ static void th_unfold(int enabled) {
     r->unfolded = i10_strn(b.s, b.n);
     free(b.s);
   }
+}
+
+static void th_unfold(int enabled) {
+  th_unfold_plan(enabled, 0);
 }
 
 // A record's citation: its file() source, with the definitions it took, the
@@ -1620,8 +1678,11 @@ static void th_put_abstractions(int dry) {
   g_thf_nabs = a.n;
 }
 
-__attribute__((noinline)) static void th_run(const char *text) {
+__attribute__((noinline)) static void th_run(const char *text, int project) {
   thf_read(text);
+  if (project && g_th_polymorphic) {
+    i10_fail(I10_RC_INPUT, "first-order projection requires monomorphic types");
+  }
   if (g_th_polymorphic) {
     th_monomorphize();
   }
@@ -1632,7 +1693,7 @@ __attribute__((noinline)) static void th_run(const char *text) {
     g_cli_thf_trivial_sat = 1;
   }
   th_description_axioms();
-  th_unfold(g_th_unfold_on);
+  th_unfold_plan(g_th_unfold_on, project);
   g_th_nskolem = 0;
   int partial = g_thf_partial;
   {
@@ -1643,14 +1704,31 @@ __attribute__((noinline)) static void th_run(const char *text) {
   }
   const char *ce = getenv("THVM_ATP_THF_COMP");
   int comp = g_thf_comprehension || (ce != NULL && ce[0] != '\0' && ce[0] != '0');
+  int targets = 0;
   for (int i = 0; i < g_th_recs.n; i++) {
     ThRec *r = (ThRec *)g_th_recs.v[i];
     if (!r->drop) {
-      r->f = th_lift(th_ext(th_norm(r->f), comp));
+      ThTm *nf = th_ext(th_norm(r->f), comp);
+      if (project) {
+        if (!th_individual_formula(nf)) {
+          if (r->conj || !strcmp(r->role, "negated_conjecture")) {
+            i10_fail(I10_RC_INPUT, "higher-order goal in first-order projection");
+          }
+          r->drop = 1;
+          continue;
+        }
+        targets += r->conj;
+        r->f = nf;
+        continue;
+      }
+      r->f = th_lift(nf);
       if (strcmp(r->role, "conjecture") == 0) {
         r->f = th_conj_skolem(r, r->f);
       }
     }
+  }
+  if (project && (targets != 1 || !g_th_nunfold)) {
+    i10_fail(I10_RC_INPUT, "first-order projection needs definitions and one conjecture");
   }
   th_lam_instances();
   if (partial) {
@@ -1812,14 +1890,14 @@ static void th_reset(void) {
 // is outside TH0.  When unfolding the definitions makes a term too large, the
 // encoding is redone with the definitions kept as axioms.  The result is
 // malloc'd.
-static char *thf_encode_tff(char *text) {
+static char *thf_encode_tff_mode(char *text, int project) {
   g_th_unfold_on = 1;
   th_reset();
   if (setjmp(g_i10_jb) != 0) {
     i10_arena_free();
     free(g_th_out.s);
     free(g_th_head.s);
-    if (!(g_th_too_large && g_th_unfold_on && g_th_nunfold > 0)) {
+    if (project || !(g_th_too_large && g_th_unfold_on && g_th_nunfold > 0)) {
       char why[sizeof g_i10_msg + 32];
       snprintf(why, sizeof why, "higher-order input: %s", g_i10_msg);
       free(text);
@@ -1828,7 +1906,7 @@ static char *thf_encode_tff(char *text) {
     g_th_unfold_on = 0;
     th_reset();
   }
-  th_run(text);
+  th_run(text, project);
   i10_arena_free();
   free(text);
   tp_buf_put(&g_th_head, "", 0);
@@ -1839,13 +1917,21 @@ static char *thf_encode_tff(char *text) {
   return g_th_head.s;
 }
 
+static char *thf_encode_tff(char *text) {
+  return thf_encode_tff_mode(text, 0);
+}
+
 // The problem with its thf records encoded in TF0 and erased to fof (text
 // is freed), or a give-up.  The result is malloc'd.
-static char *thf_encode(char *text) {
+static char *thf_encode_mode(char *text, int project) {
   g_cli_thf = 1;
-  char *out = tff_erase(thf_encode_tff(text));
+  char *out = tff_erase(thf_encode_tff_mode(text, project));
   for (int i = 0; i < g_th_nnote; i++) {
     prov_intro_note(g_th_note_rec[i], g_th_note_src[i]);
   }
   return out;
+}
+
+static char *thf_encode(char *text) {
+  return thf_encode_mode(text, 0);
 }

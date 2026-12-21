@@ -223,6 +223,7 @@ static void pc_thf_preflight_bindings(const ThOriginalIndex *index) {
 }
 
 #include "pc_thf_include.c"
+#include "pc_thf_projection.c"
 #include "pc_thf_bool_value.c"
 #include "pc_thf_rankone.c"
 #include "pc_thf_rankone_erasure.c"
@@ -231,11 +232,14 @@ static void pc_thf_preflight_bindings(const ThOriginalIndex *index) {
 // loader must not re-read its includes as an unbounded FOF problem.
 static int pc_thf_preflight(const char *text, size_t len, const char *path) {
   pc_thf_reset_avatar();
-  char expanded[TH_ORIGINAL_MAX_BYTES + 1u];
+  static char expanded[TH_PROJECTION_BYTES + 1u];
   int included = 0;
   const char *first = tp_skip_blank(text);
-  if (tp_is_include(first) && len <= TH_ORIGINAL_MAX_BYTES && memchr(text, '\0', len) == NULL) {
-    if (!pc_thf_include_text(text, path, expanded, &included)) {
+  int projection = (tp_is_include(first) || !strncmp(first, "thf", 3u)) &&
+                   len <= TH_PROJECTION_BYTES && pc_thf_projection_claim();
+  const size_t include_limit = projection ? TH_PROJECTION_BYTES : TH_ORIGINAL_MAX_BYTES;
+  if (tp_is_include(first) && len <= include_limit && memchr(text, '\0', len) == NULL) {
+    if (!pc_thf_include_text(text, path, expanded, include_limit, &included)) {
       if (included) {
         pc_thf_original_seen = 1;
         pc_thf_trace("PCDBG THF included source refused\n");
@@ -254,6 +258,15 @@ static int pc_thf_preflight(const char *text, size_t len, const char *path) {
     return included;
   }
   pc_thf_original_seen = 1;
+  if (projection && !g_i10_arena && !g_i10_nodes && !memchr(text, '\0', len)) {
+    th_reset();
+    int matched = pc_thf_try_projection(text);
+    th_reset();
+    if (matched) {
+      pc_thf_projected = 1;
+      return 1;
+    }
+  }
   const char *refusal = NULL;
   const size_t byte_limit = included ? TH_ORIGINAL_MAX_BYTES : TH_ORIGINAL_DIRECT_BYTES;
   if (len > byte_limit) {

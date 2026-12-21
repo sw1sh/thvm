@@ -33,7 +33,8 @@ static int pc_thf_include_piece(const char *text) {
 
 // Only a leading list of whole includes followed by THF records is in
 // this profile. The indexed reader rejects any nested or mixed record.
-static int pc_thf_include_text(const char *text, const char *path, char *out, int *recognized) {
+static int pc_thf_include_text(const char *text, const char *path, char *out, size_t limit,
+                                int *recognized) {
   TpInclude includes[PC_THF_INCLUDES];
   int count = 0;
   int whole = 1;
@@ -63,12 +64,12 @@ static int pc_thf_include_text(const char *text, const char *path, char *out, in
   }
   size_t used = 0u;
   for (int i = 0; i < count; i++) {
-    if (used == TH_ORIGINAL_MAX_BYTES) {
+    if (used == limit) {
       return 0;
     }
     size_t length = 0u;
     char *file = tp_resolve_include_limited(path, includes[i].file, &length,
-                                          TH_ORIGINAL_MAX_BYTES - used - 1u);
+                                          limit - used - 1u);
     if (file == NULL || memchr(file, '\0', length) != NULL || !pc_thf_include_piece(file)) {
       free(file);
       return 0;
@@ -79,7 +80,7 @@ static int pc_thf_include_text(const char *text, const char *path, char *out, in
     out[used++] = '\n';
   }
   size_t length = strlen(body);
-  if (length > TH_ORIGINAL_MAX_BYTES - used || !pc_thf_include_piece(body)) {
+  if (length > limit - used || !pc_thf_include_piece(body)) {
     return 0;
   }
   memcpy(out + used, body, length + 1u);

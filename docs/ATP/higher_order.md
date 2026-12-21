@@ -19,6 +19,51 @@ The code is `tools/atp_cli/thf_read.c` (the reader) and
 when the problem holds a `thf(` record, in place of `tff_erase`, which
 `thf_encode` calls on its own output.
 
+## First-order refutations with retained definitions
+
+The default in-process portfolio tries a smaller translation before
+full unfolding on inputs with at least 24 definition fields. It uses
+up to 5.5% of the remaining wall time, capped at 0.9 seconds. It skips
+this pass on budgets below a second, explicit lanes and nondefault
+higher-order settings.
+
+`th_unfold_plan` unfolds predicates that take functions or Booleans,
+logical aliases and predicates defined by equality or negation. Other
+definitions remain equations. For example, a definition
+`id = (^ [Y:$i] : f @ (f @ Y))` becomes `! [Y] : id(Y) = f(f(Y))`.
+This lets superposition use a short rewrite even when expanding a chain
+of definitions would exceed the node limit.
+
+After normalization and pointwise expansion of function equalities,
+only fully applied functions and predicates over individuals remain.
+The pass requires a monomorphic input, an unfolded definition and one
+first-order conjecture. It may discard higher-order premises. A
+refutation of this weaker premise set also refutes the full set with
+the same negated goal. A model of the subset proves nothing about the
+omitted premises. Unless the search produces a refutation, the portfolio
+discards its state and loads the original input under the same deadline.
+
+For strict replay, `tools/atp_cli/pc_thf_projection.c` reads the typed
+original and checks each cited record's name, role and formula. It
+expands the definitions independently and matches the exact first-use
+order in `definition_unfolding`. A retained definition needs no unfolding
+annotation of its own unless it uses another expanded definition. The
+matcher checks bound variables, individual argument types, equality and
+the single goal. The ordinary first-order checker then replays the
+remaining inferences, including Skolemization and the final contradiction.
+
+This check accepts up to 512 proof records and an original of up to
+256 KiB and 1,024 records, with up to four leading whole-file includes.
+It requires a cited retained definition or a larger source with eligible
+predicate definitions. A proof that needs only the unchanged conjecture
+can omit all definition records. On sources of at most 96 records without
+a retained definition, replay uses the existing small typed profiles. A failed projection check preserves
+the limits of those profiles.
+
+`tests/atp/atp_inproc_thf_projection.sh` exercises both success and
+fallback. `tests/atp/native_thf_projection.sh` covers direct and included
+sources and rejects changed types, citations, roles, goals and inferences.
+
 ## Strict certificate replay
 
 `FindProof --check` can verify certificates from the classic encoding

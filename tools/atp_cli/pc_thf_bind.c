@@ -8,6 +8,7 @@ typedef struct {
   u32         app_lab;
   int         lifted;
   int         first_order;
+  int         individuals;
   int         equality_free;
   const ThTy *app_domain;
   u32         predicate_tag;
@@ -204,9 +205,15 @@ static int pc_thf_predicate_object(const PcThfBindingProfile *profile, const ThT
   return pc_thf_direct_predicate(type, domain);
 }
 
+static int pc_thf_match_depth(const PcThfBindingProfile *profile) {
+  return profile->individuals ? TH_PROJECTION_DEPTH :
+         profile->large_set ? PC_THF_LARGE_SET_DEPTH : PC_THF_BIND_DEPTH;
+}
+
 static int pc_thf_match_term(const PcThfBindingProfile *profile, const ThTm *typed, Term erased,
                              const PcThfBinder *scope, int count, int depth) {
-  if (depth == (profile->large_set ? PC_THF_LARGE_SET_DEPTH : PC_THF_BIND_DEPTH)) {
+  if (depth == pc_thf_match_depth(profile) ||
+      (profile->individuals && typed->ty != g_th_i && typed->ty != g_th_o)) {
     return 0;
   }
   if (profile->large_set && pc_thf_truth_value(typed)) {
@@ -223,7 +230,7 @@ static int pc_thf_match_term(const PcThfBindingProfile *profile, const ThTm *typ
   const ThTm *args[PC_THF_BIND_ARITY];
   u32 n = 0u;
   while (head->k == THK_APP) {
-    if (n == PC_THF_BIND_ARITY) {
+    if (n == PC_THF_BIND_ARITY || (profile->individuals && head->b->ty != g_th_i)) {
       return 0;
     }
     args[n++] = head->b;
@@ -287,7 +294,7 @@ static int pc_thf_flip_polarity(int negative) {
 
 static int pc_thf_match_eq_side(const PcThfBindingProfile *profile, const ThTm *typed, Term erased,
                                 const PcThfBinder *scope, int count, int negative, int depth) {
-  if (typed->k != THK_VAR) {
+  if (typed->k != THK_VAR || profile->individuals) {
     return pc_thf_match_term(profile, typed, erased, scope, count, depth);
   }
   const PcThfBinder *binder = pc_thf_binder(scope, count, typed->v);
@@ -311,7 +318,7 @@ static int pc_thf_match_eq_side(const PcThfBindingProfile *profile, const ThTm *
 
 static int pc_thf_match_formula(const PcThfBindingProfile *profile, const ThTm *typed, Term erased,
                                 PcThfBinder *scope, int count, int negative, int depth) {
-  if (depth == (profile->large_set ? PC_THF_LARGE_SET_DEPTH : PC_THF_BIND_DEPTH) ||
+  if (depth == pc_thf_match_depth(profile) ||
       typed->ty != g_th_o ||
       (profile->bool_work != NULL && --*profile->bool_work < 0)) {
     return 0;
@@ -333,7 +340,8 @@ static int pc_thf_match_formula(const PcThfBindingProfile *profile, const ThTm *
         case THC_OR: label = PC_LAB_OR; break;
         case THC_IMP: label = PC_LAB_IMP; left_negative = pc_thf_flip_polarity(negative); break;
         case THC_IFF:
-          if (!profile->lifted && profile->bool_work == NULL && !profile->tagged_set) {
+          if (!profile->lifted && profile->bool_work == NULL && !profile->tagged_set &&
+              !profile->individuals) {
             return 0;
           }
           label = PC_LAB_IFF;
@@ -348,7 +356,8 @@ static int pc_thf_match_formula(const PcThfBindingProfile *profile, const ThTm *
                                    negative, depth + 1);
     }
     case THK_EQ:
-      return typed->a->ty == profile->tagged && pc_thf_shape(erased, PC_LAB_EQ, 2u) &&
+      return typed->a->ty == profile->tagged && typed->b->ty == profile->tagged &&
+             pc_thf_shape(erased, PC_LAB_EQ, 2u) &&
              pc_thf_match_eq_side(profile, typed->a, term_ctr_at(erased, 0u), scope, count,
                                    negative, depth + 1) &&
              pc_thf_match_eq_side(profile, typed->b, term_ctr_at(erased, 1u), scope, count,
@@ -362,7 +371,8 @@ static int pc_thf_match_formula(const PcThfBindingProfile *profile, const ThTm *
         pc_thf_predicate_object(profile, type) &&
         (!profile->first_order || (profile->app_domain != NULL && !exists));
       if (count == PC_THF_BIND_DEPTH || type == g_th_o || (type->fun && !function) ||
-          (exists && !profile->equality_free && !set) ||
+          (profile->individuals && type != g_th_i) ||
+          (exists && !profile->equality_free && !set && !profile->individuals) ||
           !pc_thf_shape(erased, exists ? PC_LAB_EX : PC_LAB_ALL, 2u)) {
         return 0;
       }
@@ -377,7 +387,8 @@ static int pc_thf_match_formula(const PcThfBindingProfile *profile, const ThTm *
       }
       scope[count] = (PcThfBinder){.typed = typed->v, .erased = term_ext(var), .negative = negative};
       Term body = term_ctr_at(erased, 1u);
-      const int scalar_guard = type == profile->tagged && profile->predicate_tag == 0u;
+      const int scalar_guard = type == profile->tagged && !profile->individuals &&
+                               profile->predicate_tag == 0u;
       const int predicate_guard = profile->predicate_tag != 0u && pc_thf_direct_predicate(type, profile->app_domain);
       const int guarded = set ? scalar_guard && (exists ? negative != 1 : negative != 0) :
                                 negative && (scalar_guard || predicate_guard);

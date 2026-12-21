@@ -291,6 +291,7 @@ typedef struct {
   TptpInputPasses passes;
   u8            on;
   u8            unit_input;
+  u8            thf_projection;
   u8            model_attempted;
 } TptpLoad;
 static TptpLoad g_tptp_load;
@@ -664,14 +665,7 @@ static void tptp_restore_records(const u8 *in_main, u32 nrec, int has_inc) {
   }
 }
 
-// thf_comp: bit 0 adds the THF comprehension constants, bit 1 the
-// higher-order Skolem functions and partial applications, bit 2 the
-// abstractions of the conjecture's formulas (thf_encode.c).
-static int tptp_load_problem(const char *raw_pre, int is_thf, int is_tff,
-                             int tfa_axioms, int tff_guards, int thf_comp,
-                             int nm_override, int cnf_override, TptpInputPasses passes, FofRelevance relevance,
-                             double deadline, char **pre_out, FolClause ***clauses_out,
-                             u8 **goals_out, int *count_out, const char **early_out) {
+static void tptp_reload_start(const char *raw_pre, double deadline) {
   tptp_reset();
   embedded_alloc_reset();
   lemma_share_drop();
@@ -683,6 +677,18 @@ static int tptp_load_problem(const char *raw_pre, int is_thf, int is_tff,
   }
   g_cli_fe_deadline = deadline;
   g_embedded_cnf_abort = embedded_abort_requested;
+}
+
+// thf_comp: bit 0 adds the THF comprehension constants, bit 1 the
+// higher-order Skolem functions and partial applications, bit 2 the
+// abstractions of the conjecture's formulas, bit 3 a first-order
+// projection for refutation only (thf_encode.c).
+static int tptp_load_problem(const char *raw_pre, int is_thf, int is_tff,
+                             int tfa_axioms, int tff_guards, int thf_comp,
+                             int nm_override, int cnf_override, TptpInputPasses passes, FofRelevance relevance,
+                             double deadline, char **pre_out, FolClause ***clauses_out,
+                             u8 **goals_out, int *count_out, const char **early_out) {
+  tptp_reload_start(raw_pre, deadline);
   g_tfa_axiom_mode = tfa_axioms;
   g_tff_sort_guards = tff_guards;
   g_thf_comprehension = thf_comp & 1;
@@ -700,7 +706,7 @@ static int tptp_load_problem(const char *raw_pre, int is_thf, int is_tff,
   }
   if (is_thf) {
     g_tp_has_inc = 0;
-    pre = thf_encode(pre);
+    pre = thf_encode_mode(pre, (thf_comp >> 3) & 1);
     if (g_cli_thf_trivial_sat) {
       embedded_free(pre);
       *early_out = "Satisfiable";
@@ -776,9 +782,8 @@ static int tptp_load_phase_nm(const char *raw_pre, int is_thf, int is_tff,
 }
 
 // One load under the lane settings, its give-ups and heap exhaustion caught.
-static int tptp_lane_try(int nm, int cnf, int tfa_axioms, TptpInputPasses passes,
-                         double deadline, char **pre, const char **early) {
-  TptpLoad *L = &g_tptp_load;
+static int tptp_lane_try(const TptpLoad *L, int nm, int cnf, int tfa_axioms,
+                         TptpInputPasses passes, double deadline, char **pre, const char **early) {
   jmp_buf *saved_giveup = g_tp_giveup_trap;
   jmp_buf *saved_exhaust = thvm_heap_exhaust_jmp;
   jmp_buf jb;
@@ -786,9 +791,9 @@ static int tptp_lane_try(int nm, int cnf, int tfa_axioms, TptpInputPasses passes
   g_tp_giveup_trap = thvm_heap_exhaust_jmp = &jb;
   thvm_heap_exhausted = 0;
   if (setjmp(jb) == 0) {
-    ok = tptp_load_problem(g_tptp_raw_pre, 0, L->is_tff, tfa_axioms, L->tff_guards, 0, nm,
-                           cnf, passes, L->relevance, deadline, pre, L->clauses, L->goals, L->count,
-                           early);
+    ok = tptp_load_problem(g_tptp_raw_pre, L->thf_projection, L->is_tff, tfa_axioms, L->tff_guards,
+                           L->thf_projection ? 8 : 0, nm, cnf, passes, L->relevance, deadline, pre,
+                           L->clauses, L->goals, L->count, early);
   }
   g_tp_giveup_trap = saved_giveup;
   thvm_heap_exhaust_jmp = saved_exhaust;
@@ -810,13 +815,13 @@ static int tptp_lane_load(int nm, int cnf, int tfa_axioms, TptpInputPasses passe
   double t0 = cli_wall_now();
   const char *early = NULL;
   char *pre = NULL;
-  int ok = tptp_lane_try(nm, cnf, tfa_axioms, passes, load_end, &pre, &early);
+  int ok = tptp_lane_try(&L, nm, cnf, tfa_axioms, passes, load_end, &pre, &early);
   if (!ok) {
     g_cli_prepass_proof = NULL;
     nm = (int)fof_naming_threshold_of(L.nm);
     cnf = fof_cnf_mode_of(L.cnf);
     tfa_axioms = L.tfa_axioms;
-    if (!tptp_lane_try(nm, cnf, tfa_axioms, L.passes, deadline, &pre, &early)) {
+    if (!tptp_lane_try(&L, nm, cnf, tfa_axioms, L.passes, deadline, &pre, &early)) {
       tp_giveup("could not restore the phase input");
       return 0;
     }
@@ -2195,6 +2200,74 @@ static int tptp_first_order_open(FolClause **clauses, const u8 *goals, int count
   return 0;
 }
 
+// Count role fields in the expanded, comment-free source. This only
+// selects a search order. The typed reader still checks every record.
+static int tptp_thf_many_definitions(const char *text) {
+  int count = 0;
+  for (const char *p = text; *p; p++) {
+    if (*p == '\'' || *p == '"') {
+      p = tp_quote_end(p);
+      if (!p) {
+        return 0;
+      }
+    } else if (*p == ',') {
+      const char *role = tp_skip_blank(p + 1);
+      if (!strncmp(role, "definition", 10u) && *tp_skip_blank(role + 10) == ',' &&
+          ++count >= 24) {
+        return 1;
+      }
+    }
+  }
+  return 0;
+}
+
+// This encoding keeps the conjecture and may omit premises. It can
+// certify only a refutation. All other outcomes require a full reload.
+static int tptp_thf_project(TptpSolveOptions options, double end) {
+  FolClause **clauses = NULL;
+  u8 *goals = NULL;
+  int count = 0;
+  TptpLoad L = {.clauses = &clauses, .goals = &goals, .count = &count, .thf_projection = 1};
+  char *pre = NULL;
+  const char *early = NULL;
+  if (!tptp_lane_try(&L, -1, -1, 0, (TptpInputPasses){0}, end, &pre, &early)) {
+    return early && !strcmp(early, "Theorem") && g_cli_prepass_proof && g_cli_fof_conjecture;
+  }
+  embedded_free(pre);
+  if (!g_cli_fof_conjecture || count < 1 || cli_wall_now() >= end) {
+    return 0;
+  }
+  if (g_tptp_trace) {
+    fprintf(stderr, "tptp THF first-order projection: %d clauses, %d definitions unfolded\n",
+            count, g_th_nunfold);
+  }
+  // Keep the full encoding's time even when the projection saturates.
+  static const struct {
+    const char *name;
+    double share;
+  } probes[] = {
+    {"vamp-lrg", 0.13},       {"vamp-n10", 0.12},     {"vamp-n10w", 0.10},
+    {"vamp-sx-sossac", 0.07}, {"vamp-s-rev", 0.05},   {"vamp-s-urr", 0.15},
+    {"vamp-sos-sac", 0.10},   {"vamp-urr", 0.05},     {"vamp-lpo-rev", 0.04},
+    {"vamp-sx-s10", 0.04},    {"vamp-lpo-av", 0.04},  {"vamp-sat0", 0.05},
+    {"vamp-lpo-sac", 0.03},   {"vamp-lpo", 0.03},
+  };
+  double rem = end - cli_wall_now();
+  u64 heap_base = HEAP_NEXT;
+  for (size_t j = 0; j < sizeof probes / sizeof probes[0]; j++) {
+    double now = cli_wall_now();
+    if (now >= end || embedded_abort_requested()) {
+      break;
+    }
+    const FofPpCfg *lane = tptp_lane_by_name(probes[j].name);
+    double cut = fmin(end, now + probes[j].share * rem);
+    if (lane && tptp_run_cfg(clauses, goals, count, lane, cut, end, options, heap_base) == 1) {
+      return g_cli_prepass_proof != NULL;
+    }
+  }
+  return 0;
+}
+
 static const char *tptp_solve(const char *text, double deadline, TptpSolveOptions options) {
   strcpy(g_tptp_winner, "preprocessing");
   g_tptp_load  = (TptpLoad){0};
@@ -2308,6 +2381,29 @@ static const char *tptp_solve(const char *text, double deadline, TptpSolveOption
   if (is_fmb && (fmb.cnf || fmb.nm >= 0)) {
     load_cnf = fmb.cnf ? (int)fmb.cnf - 1 : FOF_CNF_NAMING;
     load_nm = fmb.nm >= 0 ? fmb.nm : 8;
+  }
+  double remaining = deadline - cli_wall_now();
+  if (is_thf && use_portfolio && g_tptp_raw_pre && (!only || !*only) &&
+      !options.thf_comp && !options.fsr && !options.sos && !options.order &&
+      load_nm < 0 && remaining >= 1.0 && !getenv("THVM_ATP_THF_PARTIAL") &&
+      !getenv("THVM_ATP_THF_COMP") && !getenv("THVM_ATP_THF_COMPREHENSION") &&
+      !getenv("THVM_ATP_THF_ABSTRACTIONS") && tptp_thf_many_definitions(pre)) {
+    double end = fmin(deadline, cli_wall_now() + fmin(0.9, 0.055 * remaining));
+    if (tptp_thf_project(options, end)) {
+      return "Theorem";
+    }
+    if (cli_wall_now() >= deadline || embedded_abort_requested()) {
+      return "Timeout";
+    }
+    if (g_tptp_trace) {
+      fprintf(stderr, "tptp THF restore after first-order projection\n");
+    }
+    strcpy(g_tptp_winner, "preprocessing");
+    tptp_reload_start(g_tptp_raw_pre, deadline);
+    pre = embedded_strdup(g_tptp_raw_pre);
+    if (!pre) {
+      return "ResourceOut";
+    }
   }
   g_fof_nm_override = load_nm;
   g_fof_cnf_override = load_cnf;

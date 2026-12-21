@@ -49,6 +49,7 @@ static const char *pc_avatar_profile(void) {
 static void pc_thf_reset_avatar(void) {
   memset(&pc_thf_avatar_scope, 0, sizeof pc_thf_avatar_scope);
   pc_thf_original_seen = 0;
+  pc_thf_projected = 0;
 }
 
 static int pc_thf_avatar_prepare(const ThOriginalIndex *index,

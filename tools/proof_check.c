@@ -2285,6 +2285,7 @@ typedef struct {
   int   n_sk_ann;             // skolemize(...) annotations seen
   u8    open_fof;             // a fof formula with FREE variables
   u8    exact_fof_file;        // a FOF record with exact file(path, name)
+  u8    projection_source;     // exact THF file leaf, including a retained definition
   char *thf_info;              // optional useful_info on a THF source record
   char *erased_long_name;         // complete unquoted TFF file citation
   u8    erased_hypothesis;
@@ -3480,9 +3481,10 @@ static int pc_parse_record(const char *rec) {
     if (is_fof && pc_close(f) != f) st->open_fof = 1;
 
     if (na >= 4) {
+      int def_role = !strcmp(args[1], "definition");
+      int complete = closed && pc_gt_ws(rec + 3) == op && strlen(args[0]) < PC_NAME;
       int with_info = is_fof && na == 5 &&
-                      (st->role == PC_ROLE_CONJ || (st->role == PC_ROLE_AXIOM && closed &&
-                       pc_gt_ws(rec + 3) == op && strlen(args[0]) < PC_NAME));
+                      (st->role == PC_ROLE_CONJ || ((st->role == PC_ROLE_AXIOM || def_role) && complete));
       pc_parse_source(args[3], st, is_fof && (na == 4 || with_info),
                       is_cnf && na == 4 && closed && st->role == PC_ROLE_PLAIN);
       if (na != 4) {
@@ -3490,6 +3492,8 @@ static int pc_parse_record(const char *rec) {
         st->erased_long_name = NULL;
       }
       st->erased_hypothesis = !strcmp(args[1], "hypothesis");
+      st->projection_source = st->exact_fof_file && complete && st->native_source &&
+                              (def_role || st->role == PC_ROLE_AXIOM || st->role == PC_ROLE_CONJ);
       if (with_info && st->exact_fof_file) {
         st->thf_info = args[4];
         args[4] = NULL;
@@ -3557,6 +3561,7 @@ enum { PC_ORIGINAL_BYTES = 64 * 1024 * 1024, PC_ORIGINAL_INCLUDES = 512 };
 static int pc_thf_preflight(const char *text, size_t len, const char *path);
 static void pc_thf_reset_avatar(void);
 static int pc_thf_original_seen;
+static int pc_thf_projected;
 static int pc_thf_native_replay(void);
 static int pc_tff_fof_replay(void);
 static int pc_tff_lift_replay(void);
@@ -7320,7 +7325,13 @@ static int proof_check_worker(const char *file, int szs) {
     }
 
 #ifndef THVM_ATP_CLI_NO_MAIN
-    if (pc_thf_original_seen && pc_strict()) {
+    if (pc_thf_projected && (pc_bad >= 0 || memchr(text, '\0', text_len) != NULL ||
+                             !pc_native_rules())) {
+      verdict = "Unknown";
+      thvm_heap_exhaust_jmp = NULL;
+      goto report;
+    }
+    if (pc_thf_original_seen && !pc_thf_projected && pc_strict()) {
       verdict = (pc_bad < 0 && memchr(text, '\0', text_len) == NULL && pc_thf_native_replay())
               ? "VerifiedGood" : "Unknown";
       thvm_heap_exhaust_jmp = NULL;

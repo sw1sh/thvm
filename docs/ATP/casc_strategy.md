@@ -81,6 +81,11 @@ TH1 through type specialization, and adds typed witness axioms for
 choice and definite description. [higher_order.md](higher_order.md)
 has the encoding and its soundness argument.
 
+On definition-heavy inputs the in-process portfolio first tries a
+[refutation with retained definitions](higher_order.md#first-order-refutations-with-retained-definitions).
+The pass may drop higher-order premises. Only a refutation of the
+unchanged goal can end the search.
+
 ### 2.2 Problem transforms (all in the CLI, before the engine sees anything)
 These run on the parsed clause set, each gated so it is a no-op when
 inapplicable:
