@@ -187,16 +187,26 @@ value as a negative control. It also checks a model for LAT111-1 after
 reusing a decision prefix at a restart. The ordinary setting keeps the
 original diagonal order.
 
+The model writer keeps ground rows for tables with fewer than 4,096
+tuples. For larger functions and predicates it compares all slices along
+each argument, holding the others fixed. When the result never changes,
+the writer universally quantifies that argument in the table definition.
+Every omitted argument has its own variable. A binary-valued domain and a
+12-argument operation that returns its third argument need just two rows
+to specify all 4,096 values. This affects the printed model only.
+
 The standalone C regression checker `tests/atp/check_fmb_ueq.c` reads a
 unit-equality CNF problem and the solver's printed `FiniteModel` block.
 It checks the domain closure, distinct elements and every table row in
-the order FindProof prints them. It then evaluates each source clause on
+the order FindProof prints them. It checks each binder and expands the
+quantified columns before evaluating each source clause on
 all assignments, including clauses from whole-file includes under
 `TPTP`. It reads up to 64 MiB per problem file and 256 MiB per model.
-For example, the four-element model of NLP024-10 contains 1048576 table
-rows for its ten-argument tuple operation. The checker uses no solver
-code. The regression also removes a domain declaration and table
-rows to check rejection of incomplete output.
+For example, the ten-argument tuple operation in the four-element model
+of NLP024-10 has 1,048,576 input tuples. The checker uses no solver code.
+`tests/atp/atp_inproc_fmb_compact.sh` exercises both kinds of table and
+checks rejection of a repeated binder, a repeated argument variable, a
+missing row and a wrong result.
 
 **The budget.** Before a size is built, its new ground literals and cells are
 counted from the flat clauses (`n^v - (n-1)^v` instances each) and the

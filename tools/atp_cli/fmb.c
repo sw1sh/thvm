@@ -3166,15 +3166,81 @@ static void fmb_elt(FILE *out, u32 e) {
   fprintf(out, "'fmb_$i_%u'", e + 1u);
 }
 
-static void fmb_args(FILE *out, const u32 *e, u32 k) {
-  fputc('(', out);
-  for (u32 i = 0; i < k; i++) {
-    if (i > 0u) {
-      fputc(',', out);
-    }
-    fmb_elt(out, e[i]);
+// In row-major order an argument has no effect exactly when all n
+// adjacent slices at its stride agree, for every preceding tuple.
+// Small tables retain the ground format used by the table readers.
+static u32 fmb_output_rows(const FmbSym *s, u32 n, u32 k, u8 *skip) {
+  memset(skip, 0, k);
+  double tuples = fmb_pow((double)n, k);
+  if (tuples < 4096.0) {
+    return (u32)tuples;
   }
-  fputc(')', out);
+  // An absent table always evaluates to zero. Its full tuple count
+  // need not fit in an integer. Allocated tables fit the cell budget.
+  if (s == NULL || s->val == NULL) {
+    memset(skip, 1, k);
+    return 1u;
+  }
+  u32 rows = 1u, stride = 1u;
+  for (u32 j = k; j-- > 0u;) {
+    u32 span = stride * n;
+    skip[j] = 1u;
+    for (u32 b = 0u; b < (u32)tuples; b += span) {
+      if (memcmp(s->val + b, s->val + b + stride, (span - stride) * sizeof(u32)) != 0) {
+        skip[j] = 0u;
+        rows *= n;
+        break;
+      }
+    }
+    stride = span;
+  }
+  return rows;
+}
+
+static void fmb_print_table(FILE *out, const char *sp, const FmbSym *s, u8 kind, u32 k, u32 n) {
+  u8 skip[FMB_MAX_ARITY];
+  u32 e[FMB_MAX_ARITY] = {0};
+  u32 rows = fmb_output_rows(s, n, k, skip);
+  int quantified = 0;
+  fputs("tff(", out);
+  fof_oe_prefixed(out, kind == 2u ? "function_" : "predicate_", sp);
+  fprintf(out, ",axiom,\n");
+  for (u32 j = 0u; j < k; j++) {
+    if (skip[j]) {
+      fprintf(out, "%sX%u: $i", quantified ? "," : "      ! [", j + 1u);
+      quantified = 1;
+    }
+  }
+  if (quantified) {
+    fputs("] : (\n", out);
+  }
+  for (u32 t = 0; t < rows; t++) {
+    u32 v = fmb_table(s, e, k, n);
+    fprintf(out, "         %s %s%s(", t ? "&" : " ", kind == 1u && !v ? "~" : "", sp);
+    for (u32 j = 0; j < k; j++) {
+      if (j) {
+        fputc(',', out);
+      }
+      if (skip[j]) {
+        fprintf(out, "X%u", j + 1u);
+      } else {
+        fmb_elt(out, e[j]);
+      }
+    }
+    fputc(')', out);
+    if (kind == 2u) {
+      fputs(" = ", out);
+      fmb_elt(out, v);
+    }
+    fputc('\n', out);
+    for (u32 j = k; j-- > 0u;) {
+      if (!skip[j] && ++e[j] < n) {
+        break;
+      }
+      e[j] = 0u;
+    }
+  }
+  fputs(quantified ? "      ) ).\n\n" : "\n).\n\n", out);
 }
 
 // Vampire 5's FiniteModel block for size n: the domain, then constants,
@@ -3259,33 +3325,7 @@ static void fmb_print(FILE *out, u32 n, const u8 *skind, const u32 *sarity) {
         }
         continue;
       }
-      fputs("tff(", out);
-      fof_oe_prefixed(out, (kind == 2u) ? "function_" : "predicate_", sp);
-      fprintf(out, ",axiom,\n");
-      u32 e[FMB_MAX_ARITY];
-      memset(e, 0, sizeof e);
-      u32 ntup = (u32)fmb_pow((double)n, k);
-      for (u32 t = 0; t < ntup; t++) {
-        fprintf(out, "         %s ", t ? "&" : " ");
-        u32 v = fmb_table(s, e, k, n);
-        if (kind == 2u) {
-          fputs(sp, out);
-          fmb_args(out, e, k);
-          fprintf(out, " = ");
-          fmb_elt(out, v);
-        } else {
-          fprintf(out, "%s%s", v ? "" : "~", sp);
-          fmb_args(out, e, k);
-        }
-        fputc('\n', out);
-        for (u32 j = k; j-- > 0;) {
-          if (++e[j] < n) {
-            break;
-          }
-          e[j] = 0;
-        }
-      }
-      fprintf(out, "\n).\n\n");
+      fmb_print_table(out, sp, s, kind, k, n);
     }
   }
 }
