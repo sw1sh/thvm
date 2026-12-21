@@ -190,32 +190,8 @@ static int middle_law(Mining *m, Chain *c, int id) {
 enum { MAXLAW = 5000 };
 static Chain laws[MAXLAW];
 static int bound[MAXLAW], nlaws;
-enum { SHAPES = 8192 };
 static int shapes[SHAPES], next_shape[MAXLAW];
 static int hist[TERMS];
-
-// Equal total sizes leave no room for a context or for a compound
-// substitution. Bucket by the two tree shapes, ignoring orientation.
-static unsigned law_shape(const Term *t) {
-  unsigned shape = 1u;
-  for (int i = 0; i < t->n; i++) {
-    shape = 2u * shape + !!t->s[i];
-  }
-  return shape;
-}
-
-static unsigned law_bucket(const Chain *c) {
-  unsigned x = law_shape(c->t), y = law_shape(c->t + c->n);
-  return (x + y + 31u * x * y) % SHAPES;
-}
-
-static int same_shape_law(const Term *a, const Term *b, const Term *x, const Term *y) {
-  if (a->n != x->n || b->n != y->n) {
-    return 0;
-  }
-  const Byte *env[FRESH] = {0};
-  return match(a->s, x->s, env) && match(b->s, y->s, env);
-}
 
 static int covered_law(const Chain *c, unsigned bucket) {
   for (int entry = shapes[bucket]; entry; entry = next_shape[entry - 1]) {
