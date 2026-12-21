@@ -1294,6 +1294,9 @@ static void test_completion_writer(void) {
             strstr(shorter, "inference(rw,") != NULL &&
             strstr(shorter, "contradiction_0, plain, $false") != NULL,
         name, "shorten the packed trace and retain the closing rewrites");
+  check(shorter && strstr(shorter, "inference(resolution, [status(thm)], [g0_0, t") &&
+            !strstr(shorter, "cnf(g0_1,"),
+        name, "resolve f(a) != a directly and retain the inner rewrite of f(f(a))");
   free(shorter);
   options.require_sources = 1;
   check(!write_completion(state, &pr, options, &rejected) && g_cli_n_unjust > 0u,
@@ -1432,13 +1435,116 @@ static void test_completion_citations(void) {
     fclose(out);
   }
   char cite[80];
-  snprintf(cite, sizeof cite, "inference(step, [status(thm)], [t%u])", ax);
+  snprintf(cite, sizeof cite, "inference(instantiate, [status(thm)], [t%u])", ax);
   check(proof != NULL && strstr(proof, cite) != NULL && strstr(proof, "inference(orient,") == NULL &&
             strstr(proof, "inference(rw,") == NULL,
         name, "keep a proper substitution with a direct citation to its source");
   free(printed);
   free(proof);
+  proof = NULL;
+  len = 0u;
+  printed = calloc(state->n_trace, 1u);
+  out = open_memstream(&proof, &len);
+  if (out && printed) {
+    g_completion_proof = (CompletionProofOptions){.path = "input"};
+    cli_tp_cache_reset(state);
+    cli_emit_trace(out, state, &pr, inst, printed);
+    completion_proof_reset(state);
+  }
+  if (out) {
+    fclose(out);
+  }
+  snprintf(cite, sizeof cite, "inference(step, [status(thm)], [t%u])", same);
+  check(proof && strstr(proof, cite) && !strstr(proof, "inference(instantiate,"),
+        name, "keep the original citation and spelling with shortening off");
+  free(printed);
+  free(proof);
   thvm_atp_free(state);
+}
+
+static char *completion_slice_example(Term a, Term b, Term fa, Term fb, Term fx, Term x,
+                                      int shared, int expire, int malformed) {
+  char *proof = NULL;
+  size_t len = 0;
+  FILE *dest = open_memstream(&proof, &len);
+  if (!dest) {
+    return NULL;
+  }
+  FILE *out = cli_slice_begin(dest);
+  cli_slice_mark(out, fx, x, 0, CLI_SLICE_KEEP);
+  fputs("cnf(t1, axiom, f(X) = X, file('input')).\n", out);
+  cli_slice_mark(out, fa, fb, 0, CLI_SLICE_KEEP);
+  fputs("cnf(t2, axiom, f(a) = f(b), file('input')).\n", out);
+  cli_slice_mark(out, a, fb, 0, CLI_SLICE_OTHER);
+  fputs("cnf(t3, plain, a = f(b), inference(cp, [status(thm)], [t1, t2])).\n", out);
+  cli_slice_mark(out, a, b, 0, CLI_SLICE_RW);
+  fputs("cnf(t4, plain, a = b, inference(rw, [status(thm)], [t3, t1])).\n", out);
+  if (shared) {
+    fputs("cnf(t5, plain, f(b) = a, inference(orient, [status(thm)], [t3])).\n", out);
+  }
+  if (malformed) {
+    fputs("unrecognized record\n", out);
+  }
+  fputs("cnf(goal_0, negated_conjecture, a != b, file('input')).\n"
+        "cnf(contradiction_0, plain, $false, inference(resolution, [status(thm)], [goal_0, t4])).\n", out);
+  int ok = cli_slice_finish(dest, expire ? 0.0 : cli_wall_now() + 2.0);
+  if (fclose(dest) || !ok) {
+    free(proof);
+    return NULL;
+  }
+  return proof;
+}
+
+static void test_completion_slice(void) {
+  const char *name = "completion proof slicing";
+  Term a = term_new_ctr(PC_LAB_BASE + 1u, NULL, 0u);
+  Term b = term_new_ctr(PC_LAB_BASE + 2u, NULL, 0u);
+  Term x = term_new_fvr(0u);
+  Term fa = term_new_ctr(PC_LAB_BASE + 3u, &a, 1u);
+  Term fb = term_new_ctr(PC_LAB_BASE + 3u, &b, 1u);
+  Term fx = term_new_ctr(PC_LAB_BASE + 3u, &x, 1u);
+  u64 mark = HEAP_NEXT;
+  char *out = completion_slice_example(a, b, fa, fb, fx, x, 0, 0, 0);
+  check(out && !strstr(out, "cnf(t3,") &&
+            strstr(out, "cnf(t4, plain, a = b, inference(rw, [status(thm)], [t2, t1]))") &&
+            strstr(out, "[goal_0, t4]") && mark == HEAP_NEXT,
+        name, "combine two rewrites and drop the last citation to their intermediate");
+  free(out);
+  out = completion_slice_example(a, b, fa, fb, fx, x, 1, 0, 0);
+  check(out && strstr(out, "cnf(t3,") && strstr(out, "[t3, t1]") && strstr(out, "cnf(t5,"),
+        name, "an independently cited intermediate must stay available");
+  free(out);
+  out = completion_slice_example(a, b, fa, fb, fx, x, 0, 1, 0);
+  check(out && strstr(out, "cnf(t3,") && strstr(out, "[t3, t1]"),
+        name, "keep the unmodified proof after the deadline");
+  free(out);
+  out = completion_slice_example(a, b, fa, fb, fx, x, 0, 0, 1);
+  check(out && strstr(out, "cnf(t3,") && strstr(out, "unrecognized record"),
+        name, "an unrecognized record leaves every citation intact");
+  free(out);
+  CliSliceStep v[] = {
+    {0},
+    {.l = fx, .r = x, .kind = CLI_SLICE_OTHER},
+    {.l = fa, .r = a, .users = 1u},
+    {.l = fa, .r = a, .negative = 1u, .users = 1u},
+    {.a = 3u, .b = 2u, .negative = 1u, .users = 1u, .kind = CLI_SLICE_RW},
+    {.a = 4u, .negative = 1u, .kind = CLI_SLICE_CLOSE}
+  };
+  cli_slice_close(v, 5u, cli_wall_now() + 2.0);
+  check(v[5].a == 3u && v[5].b == 2u && !v[1].users && !v[4].users,
+        name, "resolving an earlier goal must not restore a proof dropped by a later goal");
+  v[1].users = 2u;
+  v[4] = (CliSliceStep){.a = 1u, .b = 1u, .kind = CLI_SLICE_OTHER};
+  check(cli_slice_gain(v, v + 4, 2u, 0u) > 0 && !cli_slice_gain(v, v + 4, 2u, 3u),
+        name, "count a self-overlap once and avoid introducing a new rewrite");
+  v[1].users++;
+  check(!cli_slice_gain(v, v + 4, 2u, 0u), name, "another citation keeps the self-overlap alive");
+  FILE *outstanding = cli_slice_begin(NULL);
+  if (outstanding) {
+    fputs("interrupted\n", outstanding);
+  }
+  completion_proof_reset(NULL);
+  check(!g_cli_slice, name, "discard an interrupted capture before the next proof");
 }
 
 static void test_forward_shortcuts(void) {
@@ -2021,6 +2127,7 @@ int main(void) {
   test_split_conflict();
   test_completion_writer();
   test_completion_citations();
+  test_completion_slice();
   test_forward_shortcuts();
   test_order_shortcuts();
   test_order_instance();

@@ -661,11 +661,12 @@ static u32 cli_emit_trace(FILE *fp, AtpState *s, const PrProblem *pr,
                           u32 ti, u8 *printed);
 static u32 cli_short_steps(AtpState *s, u32 parent, AtpRederiveStep *rd, u32 n, double end);
 
-// Treatment chain of record ti (the search recorded none): replay it
-// (thvm_atp_rederive), print the cited equations' derivations, then one
-// rw record per rewrite. In a shortened chain the entry itself performs
-// the last rewrite, except when it may still need a substitution (FVI).
 #define CLI_RD_MAX 512u
+#include "completion_slice.c"
+
+// Replay the unrecorded treatment chain with thvm_atp_rederive and
+// emit its rule proofs. In a shortened chain the entry itself performs
+// the last rewrite, except when it may still need a substitution (FVI).
 static int cli_emit_rederived(FILE *fp, AtpState *s, const PrProblem *pr,
                               u32 ti, u8 *printed, u32 parent, char *last, size_t cap,
                               u32 *last_rule) {
@@ -686,6 +687,7 @@ static int cli_emit_rederived(FILE *fp, AtpState *s, const PrProblem *pr,
   char prev[32];
   snprintf(prev, sizeof prev, "t%u", parent);
   for (u32 k = 0; k < n; k++) {
+    cli_slice_mark(fp, rd[k].l, rd[k].r, 0u, CLI_SLICE_RW);
     fprintf(fp, "cnf(t%un%u, plain, ", ti, k);
     cli_print_term(fp, pr, rd[k].l);
     fputs(" = ", fp);
@@ -935,6 +937,7 @@ static void completion_emit_trace_record(FILE *fp, AtpState *s, const PrProblem 
               last_rule = rule;
               break;
             }
+            cli_slice_mark(fp, br[k].l, br[k].r, 0u, CLI_SLICE_RW);
             fprintf(fp, "cnf(t%ub%u, plain, ", ti, k);
             cli_print_term(fp, pr, br[k].l);
             fputs(" = ", fp);
@@ -1034,6 +1037,9 @@ static void completion_emit_trace_record(FILE *fp, AtpState *s, const PrProblem 
     cli_unjustified(name, "(no input citation)");
     return;
   }
+  cli_slice_mark(fp, lhs, rhs, 0u,
+                 reason == TRACE_AXIOM ? CLI_SLICE_KEEP :
+                 last_rule != ATP_TRACE_NONE || reason == TRACE_SIMPLIFY ? CLI_SLICE_RW : CLI_SLICE_OTHER);
   fprintf(fp, "cnf(t%u, %s, ", ti,
           (reason == TRACE_AXIOM && prov_src == NULL) ? "axiom" : "plain");
   cli_print_term(fp, pr, lhs);
@@ -1061,7 +1067,8 @@ static void completion_emit_trace_record(FILE *fp, AtpState *s, const PrProblem 
         (last_rule != ATP_TRACE_NONE) ? "rw" :
         (reason == TRACE_CP)      ? "cp" :
         (reason == TRACE_ORIENT)  ? "orient" :
-        (reason == TRACE_SIMPLIFY)? "rw" : "step";
+        (reason == TRACE_SIMPLIFY)? "rw" :
+        (reason == TRACE_FVI && g_completion_proof.shorten) ? "instantiate" : "step";
     fprintf(fp, ", inference(%s, [status(thm)], [", rule);
     int firstp = 1;
     if (pa_name[0] != '\0') { fprintf(fp, "%s", pa_name); firstp = 0; }
@@ -1442,6 +1449,9 @@ static void cli_emit_goal_leaf(FILE *fp, AtpState *s, const PrProblem *pr,
     free(fst);
     return;
   }
+  if (!nfst) {
+    cli_slice_mark(fp, pl, pr_, 1u, CLI_SLICE_KEEP);
+  }
   if (nfst > 0u) fprintf(fp, "cnf(goal_%ur, negated_conjecture, ", goal_id);
   else fprintf(fp, "cnf(goal_%u, negated_conjecture, ", goal_id);
   cli_print_term(fp, pr, pl);
@@ -1551,6 +1561,7 @@ static void cli_emit_goal_chain(FILE *fp, AtpState *s, const PrProblem *pr,
       // application of resolved[k]), then the target via resolved2[k].
       Term mid_l = (st->side == 0u) ? midpoint[k] : cur_l;
       Term mid_r = (st->side == 0u) ? cur_r : midpoint[k];
+      cli_slice_mark(fp, mid_l, mid_r, 1u, CLI_SLICE_RW);
       fprintf(fp, "cnf(g%u_%um, plain, ", goal_id, k);
       cli_print_term(fp, pr, mid_l);
       fputs(" != ", fp);
@@ -1567,6 +1578,7 @@ static void cli_emit_goal_chain(FILE *fp, AtpState *s, const PrProblem *pr,
     } else {
       cur_r = st->after;
     }
+    cli_slice_mark(fp, cur_l, cur_r, 1u, CLI_SLICE_RW);
     fprintf(fp, "cnf(g%u_%u, plain, ", goal_id, k);
     cli_print_term(fp, pr, cur_l);
     fputs(" != ", fp);
@@ -1580,6 +1592,7 @@ static void cli_emit_goal_chain(FILE *fp, AtpState *s, const PrProblem *pr,
     // its equation (cli_resolve_step_trace / the midpoint split).
     if (rt == ATP_TRACE_NONE) cli_unjustified(prev, "(goal rewrite, no equation)");
   }
+  cli_slice_mark(fp, cur_l, cur_r, 1u, CLI_SLICE_CLOSE);
   fprintf(fp, "cnf(contradiction_%u, plain, $false, "
               "inference(trivial_inequality_removal, [status(thm)], [%s])).\n",
           goal_id, prev);
@@ -1793,6 +1806,7 @@ static int cli_emit_narrow_proof(FILE *fp, AtpState *s,
 }
 
 static void completion_proof_reset(AtpState *s) {
+  cli_slice_discard();
   if (s != NULL) {
     thvm_atp_rederive_end(s);
     thvm_atp_rederive_deadline(0u);
@@ -1827,6 +1841,10 @@ static int completion_write_proof(FILE *out, AtpState *s, const PrProblem *pr,
     g_completion_short_end = cli_short_end(now, remaining * 1e-6);
   }
   g_cli_goal_chains_done = 0;
+  FILE *dest = out;
+  if (g_completion_short_end > 0.0 && !s->goal_existential) {
+    out = cli_slice_begin(dest);
+  }
   thvm_atp_rederive_deadline(options.deadline_us);
   // FOF-path derivations include fof() conversion records, so the
   // output form is a Proof; pure-CNF input keeps CNFRefutation
@@ -1887,7 +1905,8 @@ static int completion_write_proof(FILE *out, AtpState *s, const PrProblem *pr,
   }
   fprintf(out, "%% SZS output end %s for %s\n", szs_form, options.path);
   free(printed);
+  int ok = cli_slice_finish(dest, g_completion_short_end);
   int late = options.abort_requested != NULL && cli_emit_late();
   completion_proof_reset(s);
-  return !late && g_cli_n_unjust == 0u && g_cli_n_refuted > 0u && !ferror(out);
+  return ok && !late && g_cli_n_unjust == 0u && g_cli_n_refuted > 0u;
 }
