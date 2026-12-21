@@ -253,6 +253,41 @@ VerificationTest[
     TestID -> "ATP/clausal/tstp-general-bind"
 ]
 
+VerificationTest[
+    With[
+        {steps = WolframInstitute`THVMLink`ATP`Private`atpProofSteps[
+            "thf(thwi,plain,(~ (two = two)),inference(instantiation,[status(thm)]," <>
+            "[thwn:[bind(N,$thf(two)),bind(M,$thf(one))]])).\n"
+        ]},
+        {steps[[1]]["Parents"], steps[[1]]["Bindings"]}
+    ],
+    {{"thwn"}, <|"N" -> "two"[], "M" -> "one"[]|>},
+    TestID -> "ATP/clausal/tstp-parent-witnesses"
+]
+
+VerificationTest[
+    With[
+        {steps = WolframInstitute`THVMLink`ATP`Private`atpProofSteps[
+            "thf(i,plain,p,inference(instantiation,[status(thm)]," <>
+            "[n:[bind(F,$thf((^ [X:$i] : X)))]])).\n"
+        ]},
+        {steps[[1]]["Parents"], steps[[1]]["Bindings"]}
+    ],
+    {{"n"}, <|"F" -> "(^ [X:$i] : X)"|>},
+    TestID -> "ATP/clausal/tstp-parent-abstraction"
+]
+
+VerificationTest[
+    WolframInstitute`THVMLink`ATP`Private`atpClausalUsedNames[
+        "thf(c,conjecture,? [N:$i>$i] : ! [X:$i] : ((N @ X) = X)).",
+        "thf(t,type,ident:$i>$i,file('input',ident_t)).\n" <>
+        "thf(d,definition,(ident = (^ [Y:$i] : Y)),file('input',ident_d)).\n" <>
+        "thf(g,conjecture,? [N:$i>$i] : ! [X:$i] : ((N @ X) = X),file('input',c)).\n"
+    ],
+    {"ident_d"},
+    TestID -> "ATP/clausal/tstp-included-type-not-premise"
+]
+
 (* A decided conjecture's proof (tests/atp/data/tfa/shifted.p) read into steps. *)
 $atpClausalShiftedProof = "% SZS output start Proof for shifted.p
 tff(sk_Y_type, type, sk_Y: $int).

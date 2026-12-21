@@ -1935,3 +1935,5 @@ static char *thf_encode_mode(char *text, int project) {
 static char *thf_encode(char *text) {
   return thf_encode_mode(text, 0);
 }
+
+#include "thf_witness.c"

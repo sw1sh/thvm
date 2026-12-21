@@ -340,3 +340,4 @@ static int pc_thf_preflight(const char *text, size_t len, const char *path) {
 }
 
 #include "pc_thf_replay.c"
+#include "pc_thf_witness.c"

@@ -346,8 +346,13 @@ atpTptpDecodeResult[result_] := Module[{out, split},
    input's formulas as file(Path, Name). *)
 $atpTptpName = "'(?:[^'\\\\]|\\\\.)*'|[A-Za-z0-9_]+";
 atpTptpUnquote[n_String] := If[ StringStartsQ[n, "'"], StringReplace[StringTake[n, {2, -2}], "\\" ~~ c_ :> c], n]
-atpClausalCited[proof_String] := DeleteDuplicates[atpTptpUnquote /@ StringCases[proof,
-    RegularExpression["file\\(\\s*(?:" <> $atpTptpName <> ")\\s*,\\s*(" <> $atpTptpName <> ")\\s*\\)"] -> "$1"]]
+atpClausalCited[proof_String] := With[
+    {records = StringDelete[proof, RegularExpression[
+        "(?ms)^(?:thf|tff|tcf)\\(\\s*(?:" <> $atpTptpName <> ")\\s*,\\s*type\\s*,.*?\\)\\.[ \\t]*$"
+    ]]},
+    DeleteDuplicates[atpTptpUnquote /@ StringCases[records,
+        RegularExpression["file\\(\\s*(?:" <> $atpTptpName <> ")\\s*,\\s*(" <> $atpTptpName <> ")\\s*\\)"] -> "$1"]]
+]
 
 (* The problem's formulas as {name, role}, in the order written. *)
 atpClausalRecords[text_String] := {atpTptpUnquote[#1], #2} & @@@ StringCases[text,
@@ -373,7 +378,7 @@ atpClausalUsedNames[text_String, proof_String] := Module[{cited = atpClausalCite
    type declaration, stays TPTP text.  The annotations: "Inference" is the rule of
    inference(rule, info, parents), "file" for a leaf (whose "Parents" is the problem's formula
    name), and for introduced(type, info) the first word of the info (arithmetic_lemma, trichotomy,
-   definition, ...); "Bindings" the info's bind(X, t) by variable name as written; "Certificate"
+   definition, ...); "Bindings" the info's or a single parent's bind(X, t) by variable name as written; "Certificate"
    the steps of an arithmetic lemma's certificate([...]), or None
    (docs/ATP/typed_first_order.md). *)
 
@@ -427,6 +432,8 @@ atpTstpTerm[s_String] := Replace[atpTstpRead[s], e : Except[_String] :> (e /. In
    Inactive connectives, or the text itself when it is none. *)
 atpTstpRead[s_String] := Module[{toks, n, k = 1, fail, peek, next, expect, logic, unit, atom, term, args, vars},
     toks = StringCases[s, $atpTffToken];
+    (* Keep applications and lambda terms as source without creating partial pattern variables. *)
+    If[ ! FreeQ[toks, "@" | "^"], Return[s]];
     n = Length[toks];
     fail[] := Throw[s, atpTstpRead];
     peek[] := If[ k <= n, toks[[k]], ""];
@@ -516,7 +523,15 @@ atpTstpGeneral[s_String] := Module[{spans, toks, n, k = 1, peek, gterm, gdata, g
             StringMatchQ[w, RegularExpression[$atpTstpNumber]], atpTstpNumber[w],
             peek[] =!= "(", atpTptpUnquote[w],
             MemberQ[{"$fot", "$fof", "$cnf", "$tff", "$thf"}, w], k++; With[{t = rawTerm[]}, k++; t],
-            w === "bind", k++; With[{x = gterm[]}, k++; With[{t = rawTerm[]}, k++; "bind"[x, t]]],
+            w === "bind",
+                k++;
+                With[{x = gterm[]},
+                    k++;
+                    With[{t = If[ peek[] === "$thf", gdata[], rawTerm[]]},
+                        k++;
+                        "bind"[x, t]
+                    ]
+                ],
             True, k++; atpTptpUnquote[w] @@ gseq[")"]]];
     gterm[]
 ]
@@ -537,6 +552,8 @@ atpTstpStep[{lang_String, inside_String}] := Module[{f = atpTstpSplit[inside], s
     src = If[ Length[f] >= 4, atpTstpGeneral[f[[4]]], None];
     {inf, parents, info} = Replace[src, {
         None :> {None, {}, {}},
+        "inference"[rule_, i_List, {Rule[parent_String, bs : {"bind"[_String, _] ..}]}] :>
+            {rule, {parent}, Join[i, bs]},
         "inference"[rule_, i_List, ps_List] :> {rule, Replace[ps, "file"[_, name_, ___] :> name, {1}], i},
         "introduced"[type_, i_List, ___] :> {First[Select[i, StringQ], type], {}, i},
         "introduced"[type_] :> {type, {}, {}},

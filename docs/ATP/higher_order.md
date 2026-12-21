@@ -19,6 +19,47 @@ The code is `tools/atp_cli/thf_read.c` (the reader) and
 when the problem holds a `thf(` record, in place of `tff_erase`, which
 `thf_encode` calls on its own output.
 
+## Higher-order witnesses
+
+Before translating to first-order clauses, the default in-process portfolio
+can prove an existential conjecture by exhibiting functions of the required
+types. For example, suppose `one` denotes the Church numeral
+`^ [F:$i>$i,A:$i] : (F @ A)`. The substitution `N := one` makes
+
+```tptp
+thf(goal,conjecture,
+    ? [N:($i>$i)>$i>$i] :
+      ! [G:$i>$i,B:$i] : ((N @ G @ B) = (G @ B))).
+```
+
+an identity. The same choice for `N` must work in every conjunct. The
+search enumerates tuples of declared constants of exactly the bound
+types, expands their acyclic definitions and reduces beta and eta
+redexes. It compares normal abstractions at fresh arguments.
+
+The proof stays in THF. It cites the original type declarations, the
+definitions reached by the substitution and the conjecture. The negated
+conjecture is a parent of the instantiation step, which records each
+binding as `bind(N,$thf(one))`. The last step derives `$false` from the
+instantiated negation and the cited definitions. The strict and native
+checkers read the tuple once from that certificate. They reconstruct
+the typed instance from the source, require the exact canonical
+records, then use the independent macro normalizer and compare the
+result modulo renaming of bound variables. An edited binding with a
+matching but false instance still fails replay.
+
+The pass takes at most 2% of the remaining budget and at most 180 ms.
+It requires the default higher-order settings and at least one second
+remaining. It accepts a monomorphic input of at most 32 KiB and 96
+records with at most four leading existential variables, at least one
+of function type. It tries up to 128 tuples with depth and work bounds.
+An unsupported input, a failed search or an exhausted limit returns
+control to the other strategies. None can certify a model by exhausting
+these choices.
+
+See `tools/atp_cli/thf_witness.c`, `tools/atp_cli/pc_thf_witness.c`
+and `tests/atp/atp_inproc_thf_witness.sh`.
+
 ## First-order refutations with retained definitions
 
 The default in-process portfolio tries a smaller translation before

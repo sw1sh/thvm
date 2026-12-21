@@ -2396,11 +2396,34 @@ static const char *tptp_solve(const char *text, double deadline, TptpSolveOption
     load_nm = fmb.nm >= 0 ? fmb.nm : 8;
   }
   double remaining = deadline - cli_wall_now();
-  if (is_thf && use_portfolio && g_tptp_raw_pre && (!only || !*only) &&
+  int thf_auto = is_thf && use_portfolio && g_tptp_raw_pre && (!only || !*only) &&
       !options.thf_comp && !options.fsr && !options.sos && !options.order &&
       load_nm < 0 && remaining >= 1.0 && !getenv("THVM_ATP_THF_PARTIAL") &&
       !getenv("THVM_ATP_THF_COMP") && !getenv("THVM_ATP_THF_COMPREHENSION") &&
-      !getenv("THVM_ATP_THF_ABSTRACTIONS") && tptp_thf_many_definitions(pre)) {
+      !getenv("THVM_ATP_THF_ABSTRACTIONS");
+  if (thf_auto && rlen <= THW_BYTES && !g_tp_text_pruned) {
+    const char *goal = strstr(pre, "conjecture");
+    if (goal && strchr(goal, '?')) {
+      double previous = g_cli_fe_deadline;
+      double end = fmin(deadline, cli_wall_now() + fmin(0.18, 0.02 * remaining));
+      g_cli_fe_deadline = end;
+      char *proof = thf_witness(pre, g_cli_probpath);
+      g_cli_fe_deadline = previous;
+      if (proof && cli_wall_now() < end && !embedded_abort_requested()) {
+        g_cli_prepass_proof = proof;
+        g_cli_fof_conjecture = 1;
+        g_cli_thf = 1;
+        strcpy(g_tptp_winner, "thf-witness");
+        if (g_tptp_trace) {
+          fprintf(stderr, "tptp THF witness checked by normalization\n");
+        }
+        embedded_free(pre);
+        return "Theorem";
+      }
+      embedded_free(proof);
+    }
+  }
+  if (thf_auto && tptp_thf_many_definitions(pre)) {
     double end = fmin(deadline, cli_wall_now() + fmin(0.9, 0.055 * remaining));
     if (tptp_thf_project(options, end)) {
       return "Theorem";
