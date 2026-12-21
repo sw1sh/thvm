@@ -933,6 +933,22 @@ portfolio proof (0.3 s to prove):
   a countermodel and an undecided search. A countermodel using only a
   partial set of premises leaves the step undecided.
 
+  For a unit rewrite with two parents, `pc_unit_demod` walks the source
+  and conclusion together. It matches both faces of the rule at each
+  changed site and checks all shared variables against one substitution
+  for the whole source. This handles simultaneous replacement of repeated
+  subterms without building a separate result for every position.
+  The walk uses an explicit stack and preserves the sign of a disequation.
+  A mismatch leaves the other replay methods available.
+
+  A ground `inequality_splitting` record may cite function definitions
+  eliminated before the split. `pc_split_inequality` expands the two source
+  terms using just those equations. It checks that instantiating the
+  cited unary predicate definition with the conclusion's argument yields
+  that disequation in either orientation. The regression in
+  `tests/atp/atp_unit_rewrite_checker.sh` substitutes a different defining
+  equation as a negative control.
+
 ## 7. The open gap (as of 2026-07-16)
 
 19 CASC-30 problems remain unsolved at the 2026-07-14 240 s sweep:

@@ -32,6 +32,15 @@ Two surfaces drive it:
   checker cannot allocate a citation graph, the result is `Unknown`.
   See `tests/atp/native_rule_names.sh` and
   `tests/atp/test_atp_proof_structure.c`.
+  For unit equations and disequations, the checker tries clausal
+  superposition before searching for a completion proof. This includes
+  replacing all occurrences of the same instance together. When a step
+  cites additional ground equations naming terms, the checker contracts
+  those terms to their names in citation order in the first two premises.
+  The resulting pair must still derive the stated conclusion. A negative
+  unit closes a refutation directly when both sides match one cited
+  equation under a single substitution, in either orientation. See
+  `tests/atp/atp_unit_rewrite_checker.sh`.
   For untyped completion proofs, the strict checker validates a fresh
   `eq` test jointly with `eq(X,X) = etrue`, `etrue != efalse` and the
   encoding of a cited negative unit. The original disequality forces
@@ -290,7 +299,9 @@ UEQ strategies: `ueq-v25-28` (0.35 of the wall) is entry 28, a limited resource 
 `kws=precedence` and `kmz=on` that proves most of what Vampire proves and the completion lanes
 miss, `lpo-goal` and `lpo-ground` order by LPO, and `narrowq` closes an existential goal by
 best-first narrowing (the critical-goal queue) and gives up at once on a ground one. The schedule
-entries are decoded by `tools/casc/vstrat.py`, as the lanes below are. A step that gives up early
+entries use the decoded settings from `tools/casc/vstrat.py`. Entry 21 also sets
+[`fdi=128`](vampire_trace.md#function-definition-introduction) explicitly in its C configuration.
+A step that gives up early
 hands its time on. Then the finite-model finder resumes for 0.04 of the wall the load left (at
 most 14 s). After it the thirteen lanes of `TPTP_UEQ_FOLLOW` share 0.42 of the wall. Each is one of Vampire's strategies for unit equality,
 decoded by `tools/casc/vstrat.py cfollow` so that it also takes Vampire's order of search

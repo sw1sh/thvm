@@ -788,6 +788,12 @@ static int pc_entails_eq(Term *parents, int np, Term concl, int do_session) {
     }
     if (nneg != 1) return PC_UNKNOWN;
     if (kbo_eq(gl, gr)) return PC_VALID;      // x != x: contradiction
+    // Both sides of the disequation must use the same substitution.
+    for (int i = 0; i < npl; i++) {
+      if (pc_pair_instance(gl, gr, pl[i], pr[i])) {
+        return PC_VALID;
+      }
+    }
   } else if (term_tag(concl) == TAG_CTR && term_ext(concl) == PC_LAB_NOT &&
              term_ctr_n(concl) == 1) {
     // Disequation conclusion (the goal-rewriting chain: from parent
@@ -1880,6 +1886,100 @@ static int pc_clause_sup(Term pa, Term pb, Term concl) {
   return pc_clause_rewrite(la, na, lb, nb, lc, nc, 0);
 }
 
+// Match both faces of the rule at one site, keeping rule variables
+// separate from source variables. For every variable shared by the two
+// faces, its before-image under the source substitution must equal its
+// after-image. Variables on just one face are universally quantified.
+static u8 pc_demod_site(Term l, Term r, Term before, Term after, RewriteSubst *source) {
+  RewriteSubst left = {{0}}, right = {{0}};
+  if (!thvm_match(l, before, &left) || !thvm_match(r, after, &right)) {
+    return 0u;
+  }
+  RewriteSubst trial = *source;
+  for (u32 i = 0; i < REWRITE_MAX_VAR; i++) {
+    if (left.bindings[i] && right.bindings[i] &&
+        !thvm_match(left.bindings[i], right.bindings[i], &trial)) {
+      return 0u;
+    }
+  }
+  *source = trial;
+  return 1u;
+}
+
+// Walk the two equations together. Congruent contexts share one source
+// substitution across both sides. Each disjoint rewrite site can use
+// a fresh instance of the same unit. Avoid building a reduct per site.
+static u8 pc_demod_pair(Term l, Term r, Term a, Term b, Term c, Term d) {
+  typedef struct { Term before, after; } Site;
+  Site         local[ATP_WALK_INL] = { { b, d }, { a, c } };
+  Site        *walk = local;
+  u32          n = 2u, cap = ATP_WALK_INL;
+  RewriteSubst source = {{0}};
+  u8           changed = 0u;
+  while (n > 0u) {
+    Site site = walk[--n];
+    Term x = site.before, y = site.after;
+    if (term_tag(x) == TAG_FVR && thvm_match(x, y, &source)) {
+      continue;
+    }
+    if (term_tag(x) == TAG_CTR && term_ext(x) == term_ext(l) &&
+        (term_tag(r) == TAG_FVR || term_ext(y) == term_ext(r)) &&
+        pc_demod_site(l, r, x, y, &source)) {
+      changed = 1u;
+      continue;
+    }
+    if (term_tag(x) != TAG_CTR || term_tag(y) != TAG_CTR ||
+        term_ext(x) != term_ext(y) || term_ctr_n(x) != term_ctr_n(y)) {
+      changed = 0u;
+      break;
+    }
+    for (u32 i = term_ctr_n(x); i > 0u; i--) {
+      if (n == cap) {
+        walk = (Site *)term_stack_grow(walk, local, &cap, sizeof(Site));
+      }
+      walk[n++] = (Site){ term_ctr_at(x, i - 1u), term_ctr_at(y, i - 1u) };
+    }
+  }
+  term_stack_release(walk, local);
+  return changed;
+}
+
+static u8 pc_unit_demod(Term rule, Term src, Term dst) {
+  Term l, r, a, b, c, d;
+  int sn, dn;
+  if (!pc_plain_eq(rule, &l, &r) ||
+      !pc_plain_eq(pc_lit_atom(src, &sn), &a, &b) ||
+      !pc_plain_eq(pc_lit_atom(dst, &dn), &c, &d) || sn != dn) {
+    return 0u;
+  }
+  return (term_tag(l) == TAG_CTR &&
+          (pc_demod_pair(l, r, a, b, c, d) || pc_demod_pair(l, r, a, b, d, c))) ||
+         (term_tag(r) == TAG_CTR &&
+          (pc_demod_pair(r, l, a, b, c, d) || pc_demod_pair(r, l, a, b, d, c)));
+}
+
+// A folding record can cite a source, a rule and a sequence of ground
+// definitions. Contract the cited terms in order before replaying the rule.
+static int pc_unit_rewrite(const Term *parents, int np, Term concl) {
+  if (np < 2 || !concl || pc_size_capped(parents[0], 257u) > 256u ||
+      pc_size_capped(parents[1], 257u) > 256u || pc_size_capped(concl, 257u) > 256u) {
+    return PC_UNKNOWN;
+  }
+  Term a = parents[0], b = parents[1];
+  for (int i = 2; i < np; i++) {
+    Term l, r;
+    if (!pc_plain_eq(parents[i], &l, &r) || term_tag(r) != TAG_CTR ||
+        term_ctr_n(r) != 0u || term_ext(r) < PC_LAB_BASE ||
+        term_tag(l) != TAG_CTR || term_ext(l) < PC_LAB_BASE ||
+        pc_max_var(l) != 0u) {
+      return PC_UNKNOWN;
+    }
+    a = pc_replace_all(a, l, r);
+    b = pc_replace_all(b, l, r);
+  }
+  return pc_clause_sup(a, b, concl);
+}
+
 // parents |= concl  (concl==0 means the conclusion is $false).
 static int pc_is_cur_step_formula(Term f);   // defined with PcStep
 static int pc_entails(Term *parents_in, int np, Term concl_in) {
@@ -1951,10 +2051,18 @@ static int pc_entails(Term *parents_in, int np, Term concl_in) {
       alleq = 0;
     }
     if (alleq) {
+      if (np == 2 && concl &&
+          (pc_unit_demod(parents[0], parents[1], concl) ||
+           pc_unit_demod(parents[1], parents[0], concl))) {
+        return PC_VALID;
+      }
       // 1. Syntactic settles (pair alpha/instance, one-step rewrite):
       // cheap, deterministic, allocation-light.
       int v = pc_entails_eq(parents, np, concl, 0);
       if (v != PC_UNKNOWN) return v;
+      if (pc_unit_rewrite(parents, np, concl) == PC_VALID) {
+        return PC_VALID;
+      }
       // 2. Focused cp-cone routes: the 2-parent completion under-derives
       // a recorded `cp` because the pair is R-NORMALISED -- the
       // demodulators that normalise are OTHER rules.  Reproduce the
@@ -5574,9 +5682,9 @@ static u32        g_pc_fold_frame = 0u;
 static u32        g_pc_fold_fresh = 0u;
 static u32        g_pc_fold_budget = 0u;
 
-static int pc_fold_def(Term f, PcFoldDef *d) {
+static int pc_fold_head(Term f, u32 kind, PcFoldDef *d) {
   Term m = pc_strip_forall(f);
-  if (term_tag(m) != TAG_CTR || term_ext(m) != PC_LAB_IFF || term_ctr_n(m) != 2u) {
+  if (term_tag(m) != TAG_CTR || term_ext(m) != kind || term_ctr_n(m) != 2u) {
     return 0;
   }
   for (u32 side = 0; side < 2u; side++) {
@@ -5599,6 +5707,10 @@ static int pc_fold_def(Term f, PcFoldDef *d) {
     }
   }
   return 0;
+}
+
+static int pc_fold_def(Term f, PcFoldDef *d) {
+  return pc_fold_head(f, PC_LAB_IFF, d);
 }
 
 static int pc_fold_cmp(const void *a, const void *b) {
@@ -5723,9 +5835,10 @@ static Term pc_fold_unfold(Term t, u32 frame, u32 depth) {
   return out;
 }
 
-static int pc_fold_matches(Term source, const Term *defs, u32 ndefs, Term conclusion) {
+static int pc_fold_index(const Term *defs, u32 ndefs, u32 kind) {
+  g_pc_fold_n = 0u;
   if (ndefs == 0u) {
-    return 0;
+    return 1;
   }
   if (ndefs > g_pc_fold_cap) {
     PcFoldDef *nd = (PcFoldDef *)realloc(g_pc_fold, (size_t)ndefs * sizeof *nd);
@@ -5735,9 +5848,8 @@ static int pc_fold_matches(Term source, const Term *defs, u32 ndefs, Term conclu
     g_pc_fold = nd;
     g_pc_fold_cap = ndefs;
   }
-  g_pc_fold_n = 0u;
   for (u32 i = 0; i < ndefs; i++) {
-    if (!pc_fold_def(defs[i], &g_pc_fold[g_pc_fold_n++])) {
+    if (!pc_fold_head(defs[i], kind, &g_pc_fold[g_pc_fold_n++])) {
       return 0;
     }
   }
@@ -5747,6 +5859,13 @@ static int pc_fold_matches(Term source, const Term *defs, u32 ndefs, Term conclu
       return 0;
     }
   }
+  return 1;
+}
+
+static int pc_fold_matches(Term source, const Term *defs, u32 ndefs, Term conclusion) {
+  if (ndefs == 0u || !pc_fold_index(defs, ndefs, PC_LAB_IFF)) {
+    return 0;
+  }
   u32 m = pc_max_var(conclusion), ms = pc_max_var(source);
   g_pc_fold_fresh = (m > ms ? m : ms) + 1u;
   g_pc_fold_budget = 1u << 22;
@@ -5755,6 +5874,40 @@ static int pc_fold_matches(Term source, const Term *defs, u32 ndefs, Term conclu
   int matches = back != 0 && pc_alpha_eq(back, source);
   HEAP_NEXT = mark;
   return matches;
+}
+
+// Inequality splitting can follow function definition elimination in a
+// single record. Expand only the terms of the source disequation using
+// the cited equations, then compare with the named predicate's instance.
+static int pc_split_inequality(const Term *par, u32 n, Term conclusion) {
+  PcFoldDef def;
+  Term a, b, x, y;
+  int neg;
+  if (n < 2u || !pc_plain_eq(pc_lit_atom(par[0], &neg), &a, &b) || !neg ||
+      !pc_fold_def(par[n - 1u], &def) || def.n != 1u ||
+      !pc_plain_eq(pc_lit_atom(def.body, &neg), &x, &y) || !neg ||
+      term_tag(conclusion) != TAG_CTR || term_ext(conclusion) != def.L ||
+      term_ctr_n(conclusion) != 1u) {
+    return 0;
+  }
+  Term v = term_ctr_at(def.atom, 0u);
+  if (x != v && y != v) {
+    return 0;
+  }
+  Term fixed = x == v ? y : x;
+  Term arg   = term_ctr_at(conclusion, 0u);
+  if (pc_max_var(fixed) || pc_max_var(arg) || pc_max_var(a) || pc_max_var(b) ||
+      !pc_fold_index(par + 1, n - 2u, PC_LAB_EQ)) {
+    return 0;
+  }
+  g_pc_fold_budget = 1u << 20;
+  u64 mark = HEAP_NEXT;
+  Term l = pc_fold_unfold(a, 0u, 0u);
+  Term r = pc_fold_unfold(b, 0u, 0u);
+  int ok = l && r && ((term_eq_struct(l, fixed) && term_eq_struct(r, arg)) ||
+                      (term_eq_struct(r, fixed) && term_eq_struct(l, arg)));
+  HEAP_NEXT = mark;
+  return ok;
 }
 
 static int pc_avatar_definition(Term formula, PcFoldDef *def) {
@@ -5990,6 +6143,11 @@ static int pc_check_entail(const PcStep *st, const char **why) {
       strcmp(st->rule_name, "avatar_split_clause") == 0 &&
       pc_avatar_split_matches(par, np, st->formula)) {
     *why = "defined names of disjoint components under their guards";
+    return PC_VALID;
+  }
+  if (np >= 2 && !st->par_compound && strcmp(st->rule_name, "inequality_splitting") == 0 &&
+      pc_split_inequality(par, (u32)np, st->formula)) {
+    *why = "split inequality after expanding its cited function definitions";
     return PC_VALID;
   }
   if (np >= 2 && !st->par_compound && strcmp(st->rule_name, "definition_folding") == 0) {

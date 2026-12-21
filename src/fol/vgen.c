@@ -72,6 +72,7 @@ typedef struct {
   u32           asum, fd;
   u8            bd;
   u8            goal;   // the goal bits of the units that rewrote it (Inference::init2)
+  u8            rw;     // a forward rewrite sent it back to the queue
 } CnfVgNew;
 
 // In proof mode, one forward rewrite behind a queued clause: the clause
@@ -323,6 +324,7 @@ static void cnf_vgen_free(CnfState *s) {
     return;
   }
   g_fol_eq_sym--;
+  cnf_fdi_free(s);
   cnf_vg_free(s->vgen);
   s->vgen = NULL;
 }
@@ -1785,8 +1787,9 @@ static u32 cnf_vg_pack_clause(CnfVgen *vg, const FolClause *c) {
   return at;
 }
 
-static void cnf_vg_emit(CnfState *s, FolClause *r, FolInference rule, u32 pa, u32 pb,
-                        CnfVgMark m) {
+// num 0: the next conclusion of this activation.
+static void cnf_vg_emit_num(CnfState *s, FolClause *r, FolInference rule, u32 pa, u32 pb,
+                            CnfVgMark m, u64 num) {
   CnfVgen *vg = s->vgen;
   if (vg->lost) {
     fol_lost((FolLostWhy)(vg->lost - 1u));
@@ -1814,8 +1817,13 @@ static void cnf_vg_emit(CnfState *s, FolClause *r, FolInference rule, u32 pa, u3
     cnf_reclaim(m.mark, m.gc, m.kbo);
   }
   vg->pend[vg->n_pend++] = (CnfVgNew){ .c = r, .rule = rule, .pa = pa, .pb = pb,
-                                       .num = CNF_VG_ACT(vg->act) | ++vg->cidx, .at = at,
-                                       .fd = CNF_VG_NO_FD };
+                                       .num = num != 0u ? num : (CNF_VG_ACT(vg->act) | ++vg->cidx),
+                                       .at = at, .fd = CNF_VG_NO_FD };
+}
+
+static void cnf_vg_emit(CnfState *s, FolClause *r, FolInference rule, u32 pa, u32 pb,
+                        CnfVgMark m) {
+  cnf_vg_emit_num(s, r, rule, pa, pb, m, 0u);
 }
 
 // Discount builds replacements before activation. They wait below the
@@ -1873,6 +1881,7 @@ static u8 cnf_vgen_step(CnfState *s, FolClause *c, FolClause *d, u32 unit) {
   e.at   = at;
   e.num  = cnf_vg_built(vg);
   e.fd   = fd;
+  e.rw   = 1u;
   e.goal = (u8)(e.goal | s->cgoal[unit]);
   vg->pend[vg->n_pend++] = e;
   return 1u;
@@ -2676,6 +2685,13 @@ static void cnf_vgen_entry(CnfState *s) {
   // other inputs still take their turn.
   if (s->discount || (s->n_active != 0u && !s->sos_on) || s->n == 0u) {
     cnf_vg_bd_fill(s, vg, NULL);
+    if (s->fdi != NULL) {
+      for (u32 i = 0; i < s->n; i++) {
+        if (s->clauses[i] != NULL && !s->cpicked[i]) {
+          cnf_fdi_passive(s, i);
+        }
+      }
+    }
     return;
   }
   u32 n = s->n;
@@ -2756,6 +2772,7 @@ static void cnf_vg_entry_turn(CnfState *s, CnfVgen *vg, u32 i) {
     cnf_vg_bd_index(s, vg, i, s->clauses[i], 1u);
     vg->in_bd[i] = 1u;
   }
+  cnf_fdi_passive(s, i);
 }
 
 // Vampire's Discount selection (Saturation/Discount.cpp:41-50,
@@ -2793,16 +2810,12 @@ static u8 cnf_vgen_select(CnfState *s, u32 id) {
   FolInference rule = FOL_INF_RESOLVE;
   u32 side = FOL_NO_PARENT;
   if (s->fsr) {
-    d = cnf_fsr_shorten_ex(s, c, cnf_ensure_frozen(s, id), asum, &side, ns, &sig);
+    d = cnf_fsr_shorten_ex(s, c, asum, &side, ns, &sig);
   }
   if (d == NULL && !g_cnf_late && s->n_ueq > 0u) {
-    u64 mark = HEAP_NEXT, gc_snap = gc_count(), kbo_snap = cnf_kbo_call_count();
-    u32 best = cnf_demod_pick(s, c, asum, ns);
-    cnf_reclaim(mark, gc_snap, kbo_snap);
-    if (best != ~0u && !g_cnf_late) {
-      g_cnf_rw_ori = s->ueq_ori[best];
-      d = cnf_demodulate_pre(s, s->ueq_lhs[best], s->ueq_rhs[best], c);
-      g_cnf_rw_ori = 0u;
+    u32 best = ~0u;
+    d = cnf_vstep_ex(s, c, asum, &best, ns);
+    if (d != NULL) {
       rule = FOL_INF_DEMOD;
       side = s->ueq[best];
     }
@@ -2918,6 +2931,9 @@ static void cnf_vgen_generate(CnfState *s, u32 g) {
   }
   if (s->status == ATP_RUNNING) {
     cnf_vg_eq_factoring(s, vg, g, gc);
+  }
+  if (s->status == ATP_RUNNING && s->fdi != NULL) {
+    cnf_fdi_generate(s);
   }
   vg->generating = 0u;
   if (vg->lost) {

@@ -55,13 +55,19 @@ typedef struct {
   u32 tp, op, fib;
 } CtBt;
 
+typedef struct {
+  u32 start, count;
+} CtVars;
+
 typedef struct FolCtS {
   CtOp   *op;    u32 n_op, cap_op;
   CtSs   *ss;    u32 n_ss, cap_ss;
   u32     entry;
-  u32    *sop;   u32 cap_sop;           // entry -> its SUCCESS op
+  CtVars *vars;  u32 cap_vars;          // entry -> variable ids in first occurrence order
+  CtVars  prior;
+  FolSubst subst;
   CtOp   *code;  u32 n_code, cap_code;  // insertion: compiled code
-  u32    *vid;   u32 n_vid, cap_vid;    // compilation: variable numbering
+  u32    *vid;   u32 n_vid, cap_vid;
   CtFlat *ft;    u32 n_ft, cap_ft;      // the query or removed term, flattened
   CtBt   *bt;    u32 n_bt, cap_bt;
   u32    *bind;  u32 cap_bind;          // ASSIGN_VAR bindings: flat positions or variable ids
@@ -146,16 +152,19 @@ fn u8 ct_code_push(FolCt *x, u8 ins, u64 arg) {
 }
 
 // Compiler::handleTerm and handleSubterms over SubtermIterator's preorder.
-static void ct_compile(FolCt *x, Term t, u32 depth) {
+static void ct_compile(FolCt *x, Term t, u32 depth, CtVars *vars) {
   if (x->oom || depth >= CT_MAX_DEPTH) {
     x->oom = 1u;
     return;
   }
   if (term_tag(t) == TAG_FVR) {
     u32 v = term_ext(t);
-    for (u32 i = 0; i < x->n_vid; i++) {
+    if (v >= FOL_MAX_VAR) {
+      vars->count = CT_NONE;
+    }
+    for (u32 i = vars->start; i < x->n_vid; i++) {
       if (x->vid[i] == v) {
-        ct_code_push(x, CT_CVAR, i);
+        ct_code_push(x, CT_CVAR, i - vars->start);
         return;
       }
     }
@@ -163,16 +172,17 @@ static void ct_compile(FolCt *x, Term t, u32 depth) {
       x->oom = 1u;
       return;
     }
-    ct_code_push(x, CT_AVAR, x->n_vid - 1u);
+    ct_code_push(x, CT_AVAR, x->n_vid - vars->start - 1u);
     return;
   }
   ct_code_push(x, CT_FUN, ct_key(t));
   if (term_tag(t) != TAG_CTR) {
+    vars->count = CT_NONE;
     return;
   }
   u32 n = term_ctr_n(t);
   for (u32 i = 0; i < n; i++) {
-    ct_compile(x, term_ctr_at(t, i), depth + 1u);
+    ct_compile(x, term_ctr_at(t, i), depth + 1u, vars);
   }
 }
 
@@ -202,9 +212,6 @@ static u32 ct_block(FolCt *x, u32 from) {
     x->op[at + i].alt = CT_NONE;
     x->op[at + i].blk = at;
     x->op[at + i].len = (i == 0u) ? cnt : 0u;
-    if (x->op[at + i].ins == CT_SUCCESS) {
-      x->sop[(u32)x->op[at + i].arg] = at + i;
-    }
   }
   return at;
 }
@@ -386,12 +393,17 @@ matching_done:;
 
 // TermCodeTree::insert: data is the entry's number.
 static u8 fol_ct_insert(FolCt *x, Term lhs, u32 data) {
-  if (x->oom || !vt_grow((void **)&x->sop, &x->cap_sop, data + 1u, sizeof(u32))) {
+  if (x->oom || !vt_grow((void **)&x->vars, &x->cap_vars, data + 1u, sizeof(CtVars))) {
     x->oom = 1u;
     return 0u;
   }
-  x->n_code = x->n_vid = 0u;
-  ct_compile(x, lhs, 0u);
+  x->n_code = 0u;
+  CtVars *vars = &x->vars[data];
+  *vars = (CtVars){ x->n_vid, 0u };
+  ct_compile(x, lhs, 0u, vars);
+  if (vars->count != CT_NONE) {
+    vars->count = x->n_vid - vars->start;
+  }
   ct_code_push(x, CT_SUCCESS, data);
   if (x->oom) {
     return 0u;
@@ -553,7 +565,7 @@ static void ct_after_removal(FolCt *x, u32 op) {
 
 // TermCodeTree::remove: the entry `data` with left side lhs.
 static void fol_ct_remove(FolCt *x, Term lhs, u32 data) {
-  if (x->oom || x->entry == CT_NONE || data >= x->cap_sop) {
+  if (x->oom || x->entry == CT_NONE || data >= x->cap_vars) {
     return;
   }
   x->n_ft = x->n_bt = x->n_fib = 0u;
@@ -666,6 +678,23 @@ static u32 fol_ct_next(FolCt *x) {
   }
 }
 
+// Variants share instructions but each SUCCESS has its own variable names.
+static u8 fol_ct_bind(FolCt *x) {
+  CtVars vars = x->vars[(u32)x->op[x->r_op].arg];
+  if (vars.count == CT_NONE) {
+    return 0u;
+  }
+  for (u32 i = 0u; i < x->prior.count; i++) {
+    x->subst.bindings[x->vid[x->prior.start + i]] = 0u;
+  }
+  x->prior = vars;
+  for (u32 i = 0u; i < vars.count; i++) {
+    u32 v = x->vid[vars.start + i];
+    x->subst.bindings[v] = x->ft[x->bind[i]].t;
+  }
+  return 1u;
+}
+
 static void fol_ct_free(FolCt *x) {
   if (x == NULL) {
     return;
@@ -673,7 +702,7 @@ static void fol_ct_free(FolCt *x) {
   for (u32 i = 0; i < x->n_ss; i++) {
     ct_destroy_ss(x, i);
   }
-  free(x->op); free(x->ss); free(x->sop); free(x->code); free(x->vid); free(x->ft);
+  free(x->op); free(x->ss); free(x->vars); free(x->code); free(x->vid); free(x->ft);
   free(x->bt); free(x->bind); free(x->fib); free(x->todo); free(x->chf); free(x->oth);
   free(x);
 }

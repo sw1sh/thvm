@@ -1127,7 +1127,7 @@ static const FofPpCfg TPTP_UEQ_V25_21 = {
   .name = "ueq-v25-21", .select = CNF_SELECT_VAMP_1010, .avatar = 1, .sup = 1, .discount = 0,
   .lpo = 1, .sp = FOF_SP_REVERSE_FREQUENCY, .s2pl = 1, .der = 1, .bce = 1, .age_depth = 1,
   .vorder = 1, .hyp_assume = 1, .otter_fd = 2, .otter_fsr = 1, .drc = 2, .flr = 1, .cnf = 2,
-  .nm = 70, .vpp = {.ins = 25, .fde = 2}, .sq_sine = {.on = 1},
+  .nm = 70, .fdi = 128, .vpp = {.ins = 25, .fde = 2}, .sq_sine = {.on = 1},
   .sq_avatar = {.on = 1, .ncut = 1, .cut = {1.0f}, .nratio = 2, .ratio = {1u, 16u}}, .fsr = 1,
   .awr_age = 2, .awr_wt = 3, .goal_tier = -1, .sine = -1, .share = 1.0};
 
@@ -1584,6 +1584,7 @@ static const TptpCfgField TPTP_CFG_FIELDS[] = {
   TPTP_CFG_FIELD(otter_fsr), TPTP_CFG_FIELD(otter_fd),
   TPTP_CFG_FIELD(fd_mode),
   TPTP_CFG_FIELD(bd_mode),  TPTP_CFG_FIELD(fgj),         TPTP_CFG_FIELD(nwc10),
+  TPTP_CFG_FIELD(fdi),
   TPTP_CFG_FIELD(input_eq_resolution),                   TPTP_CFG_FIELD(sos),
   TPTP_CFG_FIELD(sos_units),
   TPTP_CFG_FIELD(unfold_defs),                           TPTP_CFG_FIELD(tgt),
@@ -1715,6 +1716,7 @@ static int tptp_cfg_set(FofPpCfg *c, AtpSineOptions *sine, const char *key, cons
   if ((strcmp(key, "cnf") == 0 && (v < 0 || v > 1 + FOF_CNF_NEWCNF)) ||
       (strcmp(key, "nm") == 0 && (v < -1 || v > INT_MAX)) ||
       (strcmp(key, "lsd") == 0 && (v < 0 || v > INT_MAX)) ||
+      (strcmp(key, "fdi") == 0 && (v < 0 || v > INT_MAX)) ||
       (strcmp(key, "spb") == 0 && (v < 0 || v > FOF_SPB_INTRO)) ||
       (strcmp(key, "s2a_source") == 0 && (v < 0 || v > 1)) ||
       (strcmp(key, "s2a_naming") == 0 && (v < 0 || v > 1)) ||
@@ -1851,6 +1853,7 @@ static int tptp_cfg_parse(const char *spec, FofPpCfg *c, AtpSineOptions *sine) {
     }
   }
   return !(c->s2pl && c->lcm) && !(c->erd_off && c->vpp.erd) &&
+         !(c->fdi && (!c->vorder || !c->sup)) &&
          !(c->ev_keep && c->ev) && !(c->urr_sym && c->urr != 3u) &&
          !(c->tfa_descent && c->tfa_fsine.tolerance) &&
          !(c->tf0_projection && (c->tfa_descent || c->tfa_fsine.tolerance)) &&

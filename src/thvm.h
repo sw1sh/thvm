@@ -2757,6 +2757,9 @@ typedef enum {
   FOL_INF_CONSTRAINED_SUPERPOSITION = 20,
   FOL_INF_THEORY_FLATTENING = 21,
   FOL_INF_CANCEL = 22,
+  // A definition sF(X..) = t of a fresh symbol, no parents (Vampire fdi=N,
+  // src/fol/fdi.c).
+  FOL_INF_FDEF = 23,
 } FolInference;
 
 #define FOL_NO_PARENT 0xFFFFFFFFu
@@ -2842,13 +2845,11 @@ fn u8         fol_label_is_eq(u32 lab);
 fn u8         fol_atom_is_eq(Term atom);
 
 // Clause subsumption: does c1 subsume c2 (i.e. exists σ with
-// σ(c1) ⊆ c2 as multisets)?  Variables of c2 are renamed apart so
-// they can't be bound by the matcher.  Worst-case |c1|! backtracking
+// σ(c1) ⊆ c2 as multisets)?  Only variables of c1 can bind.
+// Worst-case |c1|! backtracking
 // match over a 64-literal target prefix.
 fn u8         fol_subsumes(const FolClause *c1, const FolClause *c2);
-// Subsumption against pre-frozen target literals (vars already
-// renamed apart); freeze once via fol_freeze_lits and test many
-// patterns without re-renaming.
+// The target is rigid. Original and renamed literals are both accepted.
 fn u8         fol_subsumes_frozen(const FolClause *c1,
                                   const FolLit *frozen, u32 n2);
 fn u8         fol_subsumes_frozen_nv(const FolClause *c1,
@@ -3292,10 +3293,6 @@ typedef struct {
   u32         slsq_cutoff;
   u8          slsq_turn;
   struct CnfSq *sq;         // explicit nested split queues
-  // Frozen (rename-apart) literal copies, built once at store time --
-  // the reusable TARGET side of subsumption.  malloc'd FolLit arrays,
-  // freed by cnf_free.
-  FolLit    **cfrozen;
   // Per-clause variable-slot count (fol_clause_nvars), the snapshot
   // width for subsumption backtracking.
   u32        *cnvars;
@@ -3361,6 +3358,8 @@ typedef struct {
   u32         s2pl_n_labels;
   const u8   *s2pl_levels;   // borrowed predicate trigger levels indexed by CTR label
   struct CnfVgenS *vgen;     // Vampire's generation order (src/fol/vgen.c), NULL off
+  struct CnfFdiS  *fdi;      // Vampire's function definition introduction (src/fol/fdi.c), NULL off
+  u8          fdi_hold;      // the clause being stored is a provenance record, not a passive one
   u8          drc;           // demodulation redundancy check at a side's top (CNF_DRC_*)
   u8          doe;           // demodulate equational literals only (Vampire doe=on)
   u8          bs_off;        // no backward subsumption (Vampire's default bs=off)
@@ -3763,6 +3762,13 @@ fn void      cnf_set_vq(CnfState *s, u8 on);
 fn void      cnf_set_s2pl(CnfState *s, const u8 *levels, u32 n_labels, u8 bound, u8 mode);
 fn void      cnf_set_lcm(CnfState *s, u8 mode);
 fn void      cnf_set_vgen(CnfState *s, u8 on);
+// Vampire's fdi=threshold under the generation order (cnf_set_vgen):
+// fresh(ctx, arity) names a new symbol above every other in the
+// precedence, 0 when none is left.
+fn void      cnf_set_fdi(CnfState *s, u32 threshold, u32 (*fresh)(void *ctx, u32 arity), void *ctx);
+// Input clause id is a function definition already (Vampire's twee goal
+// transformation), which fdi leaves alone.
+fn void      cnf_fdi_definition(CnfState *s, u32 id);
 fn u32       cnf_der_inputs(CnfState *s);
 // Age:weight ratio of given-clause selection: `age` oldest-first picks
 // then `wt` lightest-first picks, repeating.  0:0 restores age_ratio.

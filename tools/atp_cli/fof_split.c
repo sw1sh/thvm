@@ -1184,7 +1184,24 @@ static const char *const fof_inference_names[] = {
   "arithmetic_tautology", "theory_tautology_sat_conflict", "theory_instantiation",
   "polynomial_evaluation", "inequality_normalization", "subsumption_demodulation", "global_subsumption",
   "inner_rewriting", "constrained_resolution", "constrained_superposition", "theory_flattening",
-  "cancellation" };
+  "cancellation", "function_definition" };
+
+// The name of the symbol a function definition sF(X..) = t introduces.
+static int fof_fdi_symbol(const FolClause *c, char *nm, size_t cap) {
+  if (c->n_lits != 1u || c->lits[0].sign || !fol_atom_is_eq(c->lits[0].atom)) {
+    return 0;
+  }
+  // A nested definition may have an older introduced symbol on the other side.
+  u32 lab = 0u;
+  for (u32 k = 0; k < 2u; k++) {
+    Term t = term_ctr_at(c->lits[0].atom, k);
+    if (term_tag(t) == TAG_CTR && term_ext(t) > lab && pc_vpp_introduced(term_ext(t)) &&
+        !cnf_term_has_label(term_ctr_at(c->lits[0].atom, 1u - k), term_ext(t))) {
+      lab = term_ext(t);
+    }
+  }
+  return lab != 0u && prov_sym_name(lab, nm, cap);
+}
 
 static int prepass_emit_c(FILE *out, CnfState *s, u32 id, u8 *done,
                           const int *id2cnf, int map_cap, u8 *def_done, u32 depth) {
@@ -1316,6 +1333,14 @@ static int prepass_emit_c(FILE *out, CnfState *s, u32 id, u8 *done,
       fprintf(out, ", inference(demodulation, [status(thm)], [p%u_f%u, %s])).\n",
               id, k - 1u,
               prepass_name(s, fd->rule[k - 1u], id2cnf, map_cap, na, sizeof na));
+      continue;
+    }
+    if (t->rule == FOL_INF_FDEF) {
+      char sf[PC_NAME + 16];
+      if (!fof_fdi_symbol(cc, sf, sizeof sf)) {
+        return 0;
+      }
+      fprintf(out, ", introduced(definition, [new_symbols(definition, [%s])])).\n", sf);
       continue;
     }
     fprintf(out, ", inference(%s, [status(thm)], [", rule);
@@ -2685,6 +2710,7 @@ typedef struct {
   u8     bd_mode;     // backward demodulation: 0 all, 1 preordered, 2 off
   u8     fgj;         // 1 forward ground joinability redundancy check
   u32    nwc10;       // non-goal weight coefficient x10 (0 = engine default)
+  u32    fdi;         // Vampire's function definition introduction threshold, 0 off (needs vorder)
   u8     input_eq_resolution;
   int    sos;         // 0 engine default, or an explicit FOF_SOS mode
   u8     sos_units;   // add positive units sharing a goal constant to support
@@ -3992,6 +4018,37 @@ static void fof_smt_int_definitions(CnfSmtInts *names, const Vpp *v, int results
 static void tff_selection_tags(CnfState *s);
 static void tff_unit_tag_weights(u32 *weights, u32 count);
 
+// Vampire's fdi symbols: Signature::addFreshFunction's next free sF<n>
+// on the counter the preprocessing left (Kernel/Signature.cpp:809-829),
+// above every symbol of the ordering in the precedence
+// (Kernel/Ordering.cpp:413-418) and of weight 1 (Kernel/KBO.cpp:942,
+// 1046-1055).
+typedef struct {
+  u32 *w, *p;
+  u32  n_labels, prec, next;
+} FofFdi;
+
+static u32 fof_fdi_fresh(void *ctx, u32 arity) {
+  FofFdi *f = (FofFdi *)ctx;
+  (void)arity;
+  for (u32 tries = 0; tries < 1000000u; tries++) {
+    char name[48];
+    snprintf(name, sizeof name, "sF%u", f->next++);
+    if (pc_lookup(name) != PC_NOT_FOUND) {
+      continue;
+    }
+    u32 lab = pc_intern(name);
+    if (lab >= f->n_labels || lab >= FOL_LAB_TSEITIN_BASE) {
+      return 0u;
+    }
+    pc_vpp_symbols[lab >> 6] |= 1ull << (lab & 63u);
+    f->w[lab] = 1u;
+    f->p[lab] = f->prec++;
+    return lab;
+  }
+  return 0u;
+}
+
 static int fof_clausal_prepass_body(FolClause **cls, const u8 *ccnj, int ncl,
                                     const u8 *sine_keep, u32 budget,
                                     const FofPpCfg *cfg, AtpStatus *st_out,
@@ -4265,6 +4322,7 @@ static int fof_clausal_prepass_body(FolClause **cls, const u8 *ccnj, int ncl,
     }
   }
   u32 n_labels = FOL_LAB_SKOLEM_BASE + g_fol_skolem_next + 1u;
+  FofFdi fdi;
   u32 *kbo_w = (u32 *)malloc(sizeof(u32) * (size_t)n_labels);
   u32 *kbo_p = (u32 *)malloc(sizeof(u32) * (size_t)n_labels);
   KboConfig kbo = { .weights = kbo_w, .precedence = kbo_p,
@@ -4305,6 +4363,15 @@ static int fof_clausal_prepass_body(FolClause **cls, const u8 *ccnj, int ncl,
       cnf_set_lpo(s, &lpo);
     }
     fof_trace_precedence(s, cls, ncl, kbo_p, kbo_w, n_labels);
+    if (cfg->fdi != 0u && !g_cli_tfa && !g_cli_tf1 && !g_cli_thf && !g_te_native_neq) {
+      fdi = (FofFdi){ kbo_w, kbo_p, n_labels, 0u, vm != NULL && vm->v != NULL ? vm->v->fresh_next : 0u };
+      for (u32 i = 0; i < n_labels; i++) {
+        if (kbo_p[i] >= fdi.prec) {
+          fdi.prec = kbo_p[i] + 1u;
+        }
+      }
+      cnf_set_fdi(s, cfg->fdi, fof_fdi_fresh, &fdi);
+    }
   }
   // Persist the KBO per-term weight/hash memo across the whole pre-pass
   // instead of the "safe default" of invalidating it on every single
@@ -4587,6 +4654,9 @@ static int fof_clausal_prepass_body(FolClause **cls, const u8 *ccnj, int ncl,
     } else {
       cid = active ? cnf_add_active_axiom(s, c) : cnf_add_clause_goal(s, c, goal);
       original = cid;
+    }
+    if (vm != NULL && cid >= 0 && vm->v->u[i].rule == VPP_RULE_TGT_DEF) {
+      cnf_fdi_definition(s, (u32)cid);
     }
     if (entry_ids != NULL && cid >= 0 && vm->v->u[i].ent < (u32)ncl) {
       entry_ids[vm->v->u[i].ent] = (u32)cid;

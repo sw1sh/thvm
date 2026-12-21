@@ -605,6 +605,14 @@ lookup. If only conditional matches remain, the anchor buckets decide
 which subsumer to keep. This preserves the order in which parked
 clauses return when the Boolean model changes.
 
+Subsumption and subsumption resolution read target literals in place.
+Only a pattern variable can bind. For example, matching `p(X,X)`
+against `p(f(X),X)` fails because the second occurrence must match the
+same term as the first. The target's `X` stays rigid even when its number
+equals the pattern variable's. This saves a renamed copy for each stored
+clause and each forward query. Binary unification still renames its
+premises apart. See `fol/subsumption-rigid-query` in `tests/atp/test_fol.c`.
+
 A generalization query walks the whole query term, so only the stored
 side is cut. Forward demodulation uses the same query on a tree of
 the rules' left sides, one entry per rule slot, in place of the label
@@ -677,6 +685,39 @@ The path-dependent pruning of Vampire's diagrams
 (`Kernel/TermPartialOrdering.cpp`) is not ported, so a leaf whose
 result follows from earlier leaves on the path is still evaluated.
 `THVM_FOL_DEMOD_DIAGRAM=0` turns the records off.
+
+### Function definition introduction
+
+With `THVM_TPTP_LANE=cfg:vorder=1,sup=1,fdi=128` the untyped clausal
+engine names recurring terms during search. Zero disables this feature.
+The threshold is a cumulative symbol count. It is independent of the
+preprocessor's removal of function definitions (`vpp.fde`).
+
+`src/fol/fdi.c` follows Vampire's
+`Inferences/DefinitionIntroduction.cpp:24-190`. When a clause enters
+the passive set, the engine visits its nonvariable subterms, visiting
+the last argument first. It skips terms of the form `f(X1,...,Xn)` with
+distinct variables. Each remaining term joins the first entry for its
+function whose least general generalization still passes that test.
+Repeated disagreements get the same variable. For example, `f(a,a)`
+and `f(b,b)` generalize to `f(X,X)` with total weight six. A threshold
+of six requires another occurrence.
+
+On crossing the threshold, the entry leaves the table. The first
+occurrence of each such generalization creates a unit equality defining
+a fresh function of its variables. The definition has age zero and
+receives its clause number immediately. The next activation emits it
+after the other conclusions. Unmodified definitions do not feed back
+into the index. The index stores flat symbols and variable numbers so
+that heap collection and clause retirement cannot invalidate an entry.
+
+`THVM_FOL_TRACE_NEW=1` shows the generated units with the label
+`[function definition]`. Only definitions used by the final derivation
+appear in the proof. Each carries an `introduced(definition,...)`
+source with its fresh name. The strict checker verifies the definition
+and replays its uses. Lemmas depending on a local definition stay in
+that search. See `tests/atp/atp_inproc_fdi.sh` for a nested example and
+a name collision rejected by the checker.
 
 ### Forward ground joinability
 
@@ -1321,7 +1362,15 @@ inferences as Vampire 5.0.1 does (`src/fol/vgen.c`):
   returned the newer. A query flattens each literal argument once in
   preorder. The depth-first walk restarts the matcher at each subterm's
   offset in that array, using subtree sizes to find the next sibling.
-  The walk still visits the last argument first.
+  The walk still visits the last argument first. Each rule stores its
+  variable numbers in order of first occurrence. Rules that differ by
+  renaming share the same matching instructions, so a successful path
+  uses the selected rule's numbers to turn the matched subterms into
+  its substitution. Only slots touched by the previous match need
+  clearing. The ordering and redundancy checks use this substitution
+  directly. A rejected rule releases its temporary terms. The first
+  accepted rule keeps its instantiated right side for the rewrite.
+  See `fol/code-tree-bindings` in `tests/atp/test_fol.c`.
 - Backward demodulation. The clauses a retained unit rewrites come in
   the order Vampire's `DemodulationSubtermIndex` returns instances of
   its left side (`Indexing/TermIndex.cpp:78-116`,
@@ -1393,7 +1442,14 @@ inferences as Vampire 5.0.1 does (`src/fol/vgen.c`):
 - Selection. Vampire's Discount loop simplifies a selected clause before
   activating it (`Saturation/Discount.cpp`, `forwardSimplify`): forward
   subsumption and subsumption resolution first, then one demodulation
-  step. A clause replaced there goes back to passive through the
+  step. Selection uses the same code tree and term order as forward
+  demodulation during generation. With Vampire's AVATAR, selection
+  can use a rule whose extra assumptions hold in the current model.
+  The original then waits for that rule to become inactive. For
+  example, with `f(X) = X`, one selection rewrites `p(f(a),f(b))` to
+  `p(f(a),b)` and `p(f(a),f(a))` to `p(a,a)`. See
+  `fol/vgen-discount-forward-demodulation` in `tests/atp/test_fol.c`.
+  A clause replaced there goes back to passive through the
   unprocessed clauses, and that selection activates nothing; the engine
   follows this without AVATAR and under Vampire's AVATAR, and otherwise
   activates the replacement at once. A following Discount lane with AVATAR

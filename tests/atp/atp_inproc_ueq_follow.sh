@@ -54,6 +54,12 @@ ueq-v25-01 GRP770-1
 ueq-v25-21 RNG025-5
 EOF
 
+# Entry 21 introduces the two associative patterns before the goal closes.
+THVM_FOL_TRACE_NEW=1 timeout 15 "$solver" --ueq-lane=ueq-v25-21 --wall=5 \
+  "$data/RNG025-5.p" > "$stage/intro.out" 2> "$stage/intro.trace"
+grep -Fq 'add(X0,add(X1,X2)) = sF0(X2,X0,X1) [function definition]' "$stage/intro.trace"
+grep -Fq 'multiply(X0,multiply(X1,X2)) = sF1(X2,X0,X1) [function definition]' "$stage/intro.trace"
+
 for prob in ANA133-1 COL037-1 COL042-10 COL006-5; do
   timeout 30 "$solver" --wall=15 "$data/$prob.p" > "$stage/$prob.out" 2> "$stage/$prob.trace"
   grep -q '^% SZS status Unsatisfiable ' "$stage/$prob.out"

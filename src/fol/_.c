@@ -384,8 +384,8 @@ fn FolClause *fol_paramodulate(const FolClause *eq_clause, u32 eq_idx,
 // current bindings and match the most constrained remaining literal
 // first. Restore the bindings after every unsuccessful trial.
 //
-// Variables of C2 are renamed apart by FOL_RENAME_OFFSET so they
-// can't be bound by the matcher -- they act as ground atoms.
+// Only C1 indexes the binding table. A repeated variable compares its
+// first target by structural equality, without dereferencing C2 variables.
 //
 // Complexity is |C1|! worst case. In practice the clauses are small.
 
@@ -533,15 +533,12 @@ fn u32 fol_clause_nvars(const FolClause *c) {
   return m;
 }
 
-// Core entry against PRE-FROZEN target literals (variables already
-// renamed apart so the matcher can't bind them).  Callers that test
-// one target against MANY patterns freeze once and reuse -- the
-// per-call rename otherwise dominates saturation profiles.
+// The target stays rigid even when its variable numbers overlap C1's.
 // `nvars` variant: caller supplies the pattern's variable-slot count
 // (fol_clause_nvars, cacheable per stored clause).
 fn u8 fol_subsumes_frozen_nv(const FolClause *c1, const FolLit *frozen,
                              u32 n2, u32 nvars) {
-  if (c1 == NULL || frozen == NULL) return 0u;
+  if (c1 == NULL || (frozen == NULL && n2 != 0u)) return 0u;
   if (c1->n_lits > n2) return 0u;
   if (c1->n_lits == 0u) return 1u;   // empty subsumes everything
   if (n2 > g_fol_lit_limit || c1->n_lits > 64u) {
@@ -698,10 +695,7 @@ fn u8 fol_subsumes(const FolClause *c1, const FolClause *c2) {
   if (c1->n_lits == 0u) return 1u;   // empty subsumes everything
   if (c2->n_lits > g_fol_lit_limit) return 0u;
 
-  // Rename C2's variables apart so the matcher can't bind them.
-  FolLit renamed[FOL_MAX_LITS];
-  fol_freeze_lits(c2, renamed);
-  return fol_subsumes_frozen(c1, renamed, c2->n_lits);
+  return fol_subsumes_frozen(c1, c2->lits, c2->n_lits);
 }
 
 // Tautology check: a clause is a tautology iff it contains both a

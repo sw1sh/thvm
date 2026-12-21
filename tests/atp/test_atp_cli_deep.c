@@ -666,11 +666,50 @@ static void pin_pc_rewrite(u32 *seed) {
   }
 }
 
+static Term cd_binary(u32 label, Term a, Term b) {
+  return term_new_ctr(label, (Term[]){ a, b }, 2u);
+}
+
+static void test_parallel_rewrite(void) {
+  TEST_BEGIN("atp_cli_deep/simultaneous-demodulation");
+  Term x = term_new_fvr(0u), y = term_new_fvr(1u);
+  Term a = term_new_fvr(7u), b = term_new_fvr(3u);
+  Term r = cd_binary(PC_LAB_EQ, cd_binary(CD_MULT, x, y), cd_binary(CD_OP3, y, x));
+  Term t = cd_binary(PC_LAB_EQ, cd_comb(2u, cd_binary(CD_MULT, x, y), y), x);
+  Term u = cd_comb(2u, cd_binary(CD_OP3, b, a), b);
+  Term c = cd_binary(PC_LAB_EQ, a, u);
+  Term wrong = cd_binary(PC_LAB_EQ, b, u);
+  CHECK(pc_unit_demod(r, t, c));
+  CHECK(pc_unit_demod(r, fol_mk_not(t), fol_mk_not(c)));
+  CHECK(!pc_unit_demod(r, t, wrong));
+  CHECK(!pc_unit_demod(r, fol_mk_not(t), c));
+  CHECK(!pc_unit_demod(fol_mk_not(r), t, c));
+  // Two independent uses of a rule may instantiate its variables
+  // differently. Every occurrence of a source variable must still agree.
+  Term l = cd_binary(CD_MULT, cd_binary(CD_MULT, x, y), cd_binary(CD_MULT, y, x));
+  Term v = cd_binary(CD_MULT, cd_binary(CD_OP3, b, a), cd_binary(CD_OP3, a, b));
+  Term z = cd_binary(CD_MULT, cd_binary(CD_OP3, b, a), cd_binary(CD_OP3, b, a));
+  CHECK(pc_unit_demod(r, cd_binary(PC_LAB_EQ, x, l), cd_binary(PC_LAB_EQ, a, v)));
+  CHECK(!pc_unit_demod(r, cd_binary(PC_LAB_EQ, x, l), cd_binary(PC_LAB_EQ, a, z)));
+  Term diag = cd_binary(PC_LAB_EQ, cd_binary(CD_MULT, x, x), cd_binary(CD_OP3, x, x));
+  CHECK(!pc_unit_demod(diag, t, c));
+}
+
 static void deep_pc_rewrite(void) {
   enum { D = 100000 };
   Term e     = term_new_ctr(CD_E, NULL, 0u);
   Term sflat = term_new_ctr(CD_SFLAT, NULL, 0u);
   Term inv_e = cd_chain(D, CD_INV, e);
+
+  TEST_BEGIN("atp_cli_deep/replay-large-demodulation");
+  {
+    Term rule = cd_binary(PC_LAB_EQ, e, sflat);
+    Term src  = cd_binary(PC_LAB_EQ, inv_e, cd_comb(D, e, sflat));
+    Term dst  = cd_binary(PC_LAB_EQ, cd_chain(D, CD_INV, sflat), cd_comb(D, sflat, sflat));
+    u64 mark  = HEAP_NEXT;
+    CHECK(pc_unit_demod(rule, src, dst));
+    CHECK_EQ(HEAP_NEXT, mark);
+  }
 
   TEST_BEGIN("atp_cli_deep/deep-pc-rewrite-all");
   {
@@ -744,6 +783,7 @@ int main(void) {
   deep_stack_call(deep_szs);
   ref_stack_call(mid_szs);
   pin_pc_rewrite(&seed);
+  test_parallel_rewrite();
   deep_stack_call(deep_pc_rewrite);
   ref_stack_call(mid_pc_rewrite);
   thvm_free();

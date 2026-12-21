@@ -599,7 +599,7 @@ static u8 lemma_deriv_ok(CnfState *s, u32 id, u32 depth) {
     int k = (g_lemma_id2cnf != NULL && (int)id < g_lemma_id2cap) ? g_lemma_id2cnf[id] : -2;
     ok    = k >= 0 || (k == -1 && prepass_lemma_vpp_input(id));
   } else if (ok) {
-    ok = t->rule != FOL_INF_SPLIT && t->rule != FOL_INF_AVATAR_NEG &&
+    ok = t->rule != FOL_INF_SPLIT && t->rule != FOL_INF_AVATAR_NEG && t->rule != FOL_INF_FDEF &&
          lemma_deriv_ok(s, t->parent_a, depth + 1u) && lemma_deriv_ok(s, t->parent_b, depth + 1u);
     const CnfGsRow *gs = ok ? cnf_gs_proof(s, id) : NULL;
     if (ok && t->rule == FOL_INF_GS && gs == NULL) {
