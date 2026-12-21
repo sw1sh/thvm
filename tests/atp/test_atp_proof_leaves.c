@@ -1440,6 +1440,52 @@ static void test_order_shortcuts(void) {
   free(s);
 }
 
+static void test_order_instance(void) {
+  const char *name = "order proof host instantiation";
+  LoState *s = calloc(1u, sizeof *s);
+  LoTrace *t = calloc(1u, sizeof *t);
+  check(s && t, name, "prepare a lattice certificate");
+  if (!s || !t) {
+    free(s);
+    free(t);
+    return;
+  }
+  PcParse scope;
+  FolLit lit[] = {{pc_parse_read("f(g(X),X) = X", &scope), 0},
+                  {pc_parse_read("g(X) = X", &scope), 0}};
+  FolClause c[] = {{lit, 1u}, {lit + 1, 1u}};
+  FolClause *input[] = {c, c + 1};
+  s->trace = t;
+  s->end = cli_wall_now() + 2.0;
+  s->op[0] = term_ext(term_ctr_at(lit[0].atom, 0u));
+  u32 g = term_ext(term_ctr_at(lit[1].atom, 0u));
+  u16 a = lo_term(s, 2u + term_ext(pc_parse_read("a", &scope)), 0u, 0u);
+  u16 b = lo_term(s, 2u + term_ext(pc_parse_read("b", &scope)), 0u, 0u);
+  u16 ga = lo_term(s, LO_UNARY + g, a, 0u);
+  int host = lo_step(s, lo_term(s, 0u, ga, a), a, -1, 0, 0);
+  int step = lo_rw(s, host, -2, lo_term(s, 0u, a, a), a);
+  int goal = lo_step(s, a, a, -3, step, 1);
+  lo_mark(t, goal);
+  u64 mark = HEAP_NEXT;
+  lo_fold_hosts(s, goal, input, 2, 0.0);
+  check(t->row[step].p == host && t->live[host], name, "skip after expiry");
+  lit[1].sign = 1u;
+  lo_fold_hosts(s, goal, input, 2, s->end);
+  check(t->row[step].p == host, name, "reject a negative rule");
+  lit[1].sign = 0u;
+  t->row[step].b = lo_save(s, b);
+  lo_fold_hosts(s, goal, input, 2, s->end);
+  check(t->row[step].p == host, name, "share the binding on both sides");
+  t->row[step].b = lo_save(s, a);
+  lo_fold_hosts(s, goal, input, 2, s->end);
+  check(t->row[step].p == -1 && t->row[step].q == -2 && !t->live[host] &&
+            t->live[step] && t->live[goal] && HEAP_NEXT == mark,
+        name, "rewrite the general host directly and restore the term heap");
+  free(t);
+  free(s);
+  pc_sym_reset();
+}
+
 static void test_completion_fold_choice(void) {
   const char *name = "completion proof fold choice";
   const char *text = "SIGNATURE     a: -> ANY\n"
@@ -1671,6 +1717,7 @@ int main(void) {
   test_completion_citations();
   test_forward_shortcuts();
   test_order_shortcuts();
+  test_order_instance();
   test_completion_fold_choice();
   test_wide_predicates();
   printf("test_atp_proof_leaves: %d checks, %d failed\n", g_checks, g_fails);

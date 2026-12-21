@@ -227,8 +227,112 @@ finish:
   lo_mark(t, id);
 }
 
+typedef struct {
+  Term term;
+  u32  size;
+} LoNative;
+
+// Saved children precede their parents. Rebuild each term once for the
+// same unit matcher used in clausal proof output and independent replay.
+static void lo_native_term(const LoState *s, LoNative *v, u32 i) {
+  LoTerm u = s->trace->term[i];
+  if (u.op == LO_VAR) {
+    if (u.a < REWRITE_MAX_VAR) {
+      v[i] = (LoNative){term_new_fvr(u.a), 1u};
+    }
+    return;
+  }
+  if (u.op == LO_PAIR || u.op == LO_COND) {
+    return;
+  }
+  u32 n = lo_arity(u.op);
+  if ((n && !v[u.a].term) || (n == 2u && !v[u.b].term)) {
+    return;
+  }
+  u32 size = 1u + (n ? v[u.a].size : 0u) + (n == 2u ? v[u.b].size : 0u);
+  if (size <= 255u) {
+    Term args[] = {n ? v[u.a].term : 0u, n == 2u ? v[u.b].term : 0u};
+    v[i] = (LoNative){term_new_ctr(lo_label(s, u.op), args, n), size};
+  }
+}
+
+static int lo_native_pair(const LoTrace *t, const LoNative *v, FolClause **clauses,
+                          int count, int id, Term *a, Term *b) {
+  if (id < 0 && -id <= count) {
+    const FolClause *c = clauses[-id - 1];
+    if (!fof_fd_unit(c) || c->lits[0].sign) {
+      return 0;
+    }
+    *a = term_ctr_at(c->lits[0].atom, 0u);
+    *b = term_ctr_at(c->lits[0].atom, 1u);
+    return 1;
+  }
+  if (id <= 0 || !t->live[id]) {
+    return 0;
+  }
+  LoInference r = t->row[id];
+  if (r.negative || r.clause || v[r.a].size + v[r.b].size > 255u) {
+    return 0;
+  }
+  *a = v[r.a].term;
+  *b = v[r.b].term;
+  return *a && *b;
+}
+
+// Omit the host's explicit instance only when replay can infer a single
+// substitution across the result, including the unchanged side.
+static void lo_fold_hosts(LoState *s, int id, FolClause **clauses, int count, double end) {
+  if (!clauses || cli_wall_now() >= end || embedded_abort_requested()) {
+    return;
+  }
+  LoTrace *t = s->trace;
+  u64 mark = thvm_atp_heap_checkpoint();
+  u64 limit = gc_enabled() ? gc_from_end() : thvm_heap_cells();
+  if (mark + 3u * t->n + 64u >= limit) {
+    return;
+  }
+  LoNative *v = embedded_calloc((size_t)t->n + 1u, sizeof *v);
+  if (!v) {
+    return;
+  }
+  int changed = 0;
+  for (u32 i = 1u; i <= t->n; i++) {
+    if (!(i & 127u) && (cli_wall_now() >= end || embedded_abort_requested())) {
+      goto finish;
+    }
+    lo_native_term(s, v, i);
+  }
+  for (int i = id; i > 0; i--) {
+    if (!(i & 15) && (cli_wall_now() >= end || embedded_abort_requested())) {
+      break;
+    }
+    LoInference *r = t->row + i;
+    if (!t->live[i] || r->negative || r->clause || r->p <= 0 || !r->q) {
+      continue;
+    }
+    LoInference host = t->row[r->p];
+    if (host.q || host.negative || host.clause) {
+      continue;
+    }
+    Term l, h, a, b, x, y;
+    if (lo_native_pair(t, v, clauses, count, host.p, &a, &b) &&
+        lo_native_pair(t, v, clauses, count, r->q, &l, &h) &&
+        lo_native_pair(t, v, clauses, count, i, &x, &y) &&
+        pc_demod_eq(l, h, a, b, x, y)) {
+      r->p = host.p;
+      changed = 1;
+    }
+  }
+finish:
+  thvm_atp_heap_reset(mark);
+  embedded_free(v);
+  if (changed) {
+    lo_mark(t, id);
+  }
+}
+
 // Parents always precede the row that cites them. Renumber in input order.
-static int lo_trace(LoState *s, int id) {
+static int lo_trace(LoState *s, int id, FolClause **clauses, int count) {
   if (!id || s->stop) {
     return 0;
   }
@@ -236,7 +340,9 @@ static int lo_trace(LoState *s, int id) {
   lo_mark(t, id);
   if (cli_shorten_proof()) {
     double now = cli_wall_now();
-    lo_shorten(s, id, now + fmin(0.003, (s->end - now - 0.002) * 0.1));
+    double end = now + fmin(0.003, (s->end - now - 0.002) * 0.1);
+    lo_shorten(s, id, end);
+    lo_fold_hosts(s, id, clauses, count, end);
   }
   s->steps = 0u;
   for (int i = 1; i <= id && !s->stop; i++) {

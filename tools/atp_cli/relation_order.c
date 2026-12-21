@@ -932,7 +932,7 @@ static int ra_write(RaState *r, FolClause **clauses, int n) {
   }
   if (proof) {
     u16 y = s->goal_pair.y;
-    int id = lo_trace(s, lo_step(s, y, y, -s->goal_row, proof, 1));
+    int id = lo_trace(s, lo_step(s, y, y, -s->goal_row, proof, 1), clauses, n);
     fprintf(s->fp, "cnf(lo_end, plain, $false, inference(trivial_inequality_removal, "
                    "[status(thm)], [lo%d])).\n", id);
     fprintf(s->fp, "%% SZS output end Proof for %s\n", g_cli_probpath);

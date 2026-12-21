@@ -585,8 +585,17 @@ static int lo_search(LoState *s) {
   return s->nf > before && lo_close(s);
 }
 
-// A negative parent refers to an original clause c(-parent-1).
-// Positive parents are the earlier ground steps of this certificate.
+static u32 lo_label(const LoState *s, u32 op) {
+  switch (op) {
+    case LO_COND: return s->lc.cond;
+    case LO_COMP: return s->op[LAT_COMP];
+    case LO_CONVERSE: return s->converse;
+    case LO_MUL: case LO_LEFT: case LO_RIGHT: return s->lr.label[op - LO_MUL];
+    case 0u: case 1u: return s->op[op];
+    default: return lo_app(op) ? op & EXT_MASK : op - 2u;
+  }
+}
+
 static void lo_print(LoState *s, const LoTerm *terms, u16 t) {
   if (s->stop || ++s->printed > (1u << 20u) || (!(s->printed & 1023u) && lo_late(s))) {
     s->stop = 1;
@@ -597,17 +606,8 @@ static void lo_print(LoState *s, const LoTerm *terms, u16 t) {
     fprintf(s->fp, "X%u", u.a);
     return;
   }
-  u32 lab = u.op == LO_COND ? s->lc.cond : u.op == LO_COMP ? s->op[LAT_COMP] :
-            u.op < 2u ? s->op[u.op] : u.op - 2u;
-  if (u.op >= LO_MUL && u.op <= LO_RIGHT) {
-    lab = s->lr.label[u.op - LO_MUL];
-  } else if (u.op == LO_CONVERSE) {
-    lab = s->converse;
-  } else if (lo_app(u.op)) {
-    lab = u.op & EXT_MASK;
-  }
   char name[PC_NAME + 16];
-  if (!prov_sym_name(lab, name, sizeof name)) {
+  if (!prov_sym_name(lo_label(s, u.op), name, sizeof name)) {
     s->stop = 1;
     return;
   }
@@ -634,6 +634,8 @@ static void lo_print(LoState *s, const LoTerm *terms, u16 t) {
   }
 }
 
+// A negative parent refers to an original clause c(-parent-1).
+// Positive parents are the earlier steps of this certificate.
 static void lo_ref(FILE *fp, int id) {
   if (id < 0) {
     fprintf(fp, "c%d", -id - 1);
@@ -851,7 +853,7 @@ static int lo_mixed(LoState *s, FolClause **clauses, int n) {
   return ld_search(s, clauses, n);
 }
 
-static int lo_write(LoState *s, FolClause **clauses, int count) {
+static int lo_write(LoState *s, FolClause **clauses, int count, int mixed) {
   s->trace = embedded_calloc(1u, sizeof *s->trace);
   if (!s->trace) {
     return 0;
@@ -864,7 +866,7 @@ static int lo_write(LoState *s, FolClause **clauses, int count) {
   }
   prov_reset_emitted();
   fprintf(s->fp, "%% SZS output start Proof for %s\n", g_cli_probpath);
-  if (clauses && !lo_mixed(s, clauses, count)) {
+  if (mixed && !lo_mixed(s, clauses, count)) {
     fclose(s->fp);
     prov_reset_emitted();
     embedded_free_stream_buffer(out);
@@ -881,7 +883,7 @@ static int lo_write(LoState *s, FolClause **clauses, int count) {
     id = lo_step(s, lo_term(s, 0u, y, x), y, id, lo_source(s, abs(s->law[0][LO_COMM])), 1);
     id = lo_step(s, y, y, id, q, 1);
   }
-  id = lo_trace(s, id);
+  id = lo_trace(s, id, clauses, count);
   fprintf(s->fp, "cnf(lo_end, plain, $false, inference(trivial_inequality_removal, "
                  "[status(thm)], [lo%d])).\n", id);
   fprintf(s->fp, "%% SZS output end Proof for %s\n", g_cli_probpath);
@@ -909,10 +911,10 @@ static int lattice_order(FolClause **clauses, int count, const u32 *op, double e
   int ok = 0;
   if (lo_compile(s, clauses, count)) {
     if (s->goal_row && lo_search(s)) {
-      ok = lo_write(s, NULL, 0);
+      ok = lo_write(s, clauses, count, 0);
     } else if (!lo_late(s) && s->mixed) {
       lc_basis(s, clauses, count);
-      ok = lo_write(s, clauses, count);
+      ok = lo_write(s, clauses, count, 1);
     }
   }
   if (g_tptp_trace) {

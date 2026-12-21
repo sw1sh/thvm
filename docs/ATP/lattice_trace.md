@@ -51,6 +51,18 @@ can serve as a rule in a larger expression. In that case the shortener
 can cite the original rule directly at the inner position. This also
 removes the reflexive equation when no other step needs it.
 
+The context of a rewrite can also be an explicit instance of a more
+general equation. For example, from `f(g(X),X) = X` and `g(Y) = Y` the
+writer can prove `f(a,a) = a` directly. It can omit `f(g(a),a) = a`
+because one substitution for `X` works across both sides. A target
+such as `f(a,a) = b` fails that test.
+
+The writer reconstructs small saved terms once in the term heap, uses
+the [unit demodulation matcher](../../tools/atp_cli/unit_demod.c) on
+the two proposed parents and the result, then restores the heap.
+It skips negative clauses, unfolded text, conditional terms and
+equations over 256 symbols. This pass shares the same 3 ms allowance.
+
 The recorder enforces the same step and deadline bounds as direct
 output and has space for 32,768 saved terms. If a limit is reached,
 the lane discards the incomplete certificate. [The regression
