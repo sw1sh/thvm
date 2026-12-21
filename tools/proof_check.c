@@ -3854,8 +3854,21 @@ static int pc_load_problem(const char *dpath) {
   char *text = NULL;
   size_t len = 0;
   int found = -1;
+  TpOversizedFile root = {0};
+  TpOversizedFile *large = pc_strict() && pc_stream_proof() ? &root : NULL;
   for (int i = 0; i < nc && text == NULL; i++) {
-    text = tp_read_file_limited(cand[i], &len, PC_ORIGINAL_BYTES);
+    text = tp_read_file_or_stream(cand[i], &len, PC_ORIGINAL_BYTES, large);
+    if (root.fp) {
+      // As for a streamed include below, the omitted records stay unread.
+      pc_prob_full_tff = pc_prob_direct_text = 0;
+      pc_prob_unparsed = 1;
+      int ok = pc_stream_problem(root, NULL, 0u);
+      fclose(root.fp);
+      if (ok) {
+        pc_prob_state = 1;
+        return 0;
+      }
+    }
     if (len == SIZE_MAX || (text && memchr(text, '\0', len))) {
       if (getenv("THVM_PROOFCHECK_DBG")) {
         fprintf(stderr, "PCDBG strict original read refused\n");

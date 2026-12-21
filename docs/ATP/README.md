@@ -161,7 +161,8 @@ Two surfaces drive it:
   For [large flat FOF libraries](pc_stream_fof.md), the checker can read
   up to 1,024 direct includes or scan one oversized file. The scan
   retains local formulas and cited axioms and checks name collisions
-  across both sources before replaying the proof.
+  across both sources before replaying the proof. It also covers one
+  oversized flat CNF original, where it retains the cited clauses.
   For a bounded class of untyped AVATAR proofs over typed originals,
   it reconstructs the erased inputs, checks the sort tags and witnesses,
   and verifies the closing conflict. See `tests/atp/native_tff_sww.sh`.

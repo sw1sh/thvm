@@ -1,6 +1,7 @@
 // A proof from a cited subset of the axioms is a proof from their
-// union. For a single large, flat FOF include, retain the named records
-// and check the rest for duplicate citations and symbol collisions.
+// union. For a single large, flat FOF include or a large, flat CNF
+// original, retain the named records and check the rest for duplicate
+// citations and symbol collisions.
 enum {
   PC_STREAM_BYTES = 512 << 20, PC_STREAM_RECORD = 128 << 10,
   PC_STREAM_KEEP = 1 << 20, PC_STREAM_SLOTS = PC_IMPORT_LIMIT * 2
@@ -14,10 +15,14 @@ typedef struct {
   size_t kept;
 } PcStream;
 
+static int pc_stream_proof(void) {
+  return !pc_tff_seen && pc_nstep > 0 && pc_nstep <= PC_IMPORT_LIMIT && !pc_nskipped &&
+         pc_nsyms <= PC_MAX_SYMS && pc_ap2_lab == PC_NOT_FOUND;
+}
+
 static const char *pc_stream_local(const char *text, size_t len) {
-  if (pc_tff_seen || pc_prob_full_tff || pc_nstep < 1 || pc_nstep > PC_IMPORT_LIMIT ||
-      pc_nskipped || len > PC_STREAM_KEEP || pc_nsyms > PC_MAX_SYMS ||
-      pc_ap2_lab != PC_NOT_FOUND || !tp_is_include(tp_skip_blank(text))) {
+  if (!pc_stream_proof() || pc_prob_full_tff || len > PC_STREAM_KEEP ||
+      !tp_is_include(tp_skip_blank(text))) {
     return NULL;
   }
   TpInclude inc;
@@ -43,7 +48,20 @@ static u32 pc_stream_slot(PcStream *s, const char *name, size_t len) {
   return h;
 }
 
-static int pc_stream_names(PcStream *s) {
+// The role a cited record must declare, or NULL for a step that cannot
+// import one.
+static const char *pc_stream_role(const PcStep *st, int cnf) {
+  if (st->role == PC_ROLE_AXIOM) {
+    return "axiom";
+  }
+  if (!cnf) {
+    return st->role == PC_ROLE_CONJ ? "conjecture" : NULL;
+  }
+  return st->role == PC_ROLE_NEGCONJ ? "negated_conjecture" :
+         st->erased_hypothesis ? "hypothesis" : NULL;
+}
+
+static int pc_stream_names(PcStream *s, int cnf) {
   int named = 0;
   for (int i = 0; i < pc_nstep; i++) {
     const PcStep *st = &pc_steps[i];
@@ -53,9 +71,9 @@ static int pc_stream_names(PcStream *s) {
     if (st->rule != R_INPUT || st->introduced) {
       continue;
     }
-    if (!st->exact_fof_file || st->thf_info || strcmp(st->src_file, pc_prob_directive) ||
-        !st->src_name[0] || !strcmp(st->src_name, "unknown") ||
-        (st->role != PC_ROLE_CONJ && st->role != PC_ROLE_AXIOM)) {
+    int exact = cnf ? st->completion_source == PC_E_FILE : st->exact_fof_file && !st->thf_info;
+    if (!exact || strcmp(st->src_file, pc_prob_directive) || !st->src_name[0] ||
+        !strcmp(st->src_name, "unknown") || !pc_stream_role(st, cnf)) {
       return 0;
     }
     u32 h = pc_stream_slot(s, st->src_name, strlen(st->src_name));
@@ -63,7 +81,7 @@ static int pc_stream_names(PcStream *s) {
       return 0;
     }
     s->slot[h] = i + 1;
-    named += st->role == PC_ROLE_AXIOM;
+    named += st->role != PC_ROLE_CONJ;
   }
   return named > 0;
 }
@@ -72,23 +90,29 @@ static int pc_stream_word(const char *rec, PcTok t, const char *word) {
   return t.kind == K_IDENT && t.len == strlen(word) && !memcmp(rec + t.off, word, t.len);
 }
 
-enum { PC_STREAM_INCLUDED, PC_STREAM_LOCAL, PC_STREAM_GOAL };
+enum { PC_STREAM_INCLUDED, PC_STREAM_LOCAL, PC_STREAM_GOAL, PC_STREAM_CNF };
 
 static int pc_stream_record(PcStream *s, char *rec, size_t len, int kind) {
-  int goal = kind == PC_STREAM_GOAL;
+  int cnf = kind == PC_STREAM_CNF;
+  int whole = kind == PC_STREAM_LOCAL || kind == PC_STREAM_GOAL;
   int n = pc_lex(rec);
   const PcTok *t = pc_toks;
-  if (n < 8 || !pc_stream_word(rec, t[0], "fof") || t[1].kind != K_LP ||
+  if (n < 8 || !pc_stream_word(rec, t[0], cnf ? "cnf" : "fof") || t[1].kind != K_LP ||
       (t[2].kind != K_IDENT && t[2].kind != K_STR) || !t[2].len || t[2].len >= PC_NAME ||
-      t[3].kind != K_COMMA || !pc_stream_word(rec, t[4], goal ? "conjecture" : "axiom") ||
-      t[5].kind != K_COMMA || t[n - 1].kind != K_RP) {
+      t[3].kind != K_COMMA || t[5].kind != K_COMMA || t[n - 1].kind != K_RP) {
+    return 0;
+  }
+  const char *role = kind == PC_STREAM_GOAL ? "conjecture" : "axiom";
+  if (cnf && !pc_stream_word(rec, t[4], role)) {
+    role = pc_stream_word(rec, t[4], "hypothesis") ? "hypothesis" : "negated_conjecture";
+  }
+  if (!pc_stream_word(rec, t[4], role)) {
     return 0;
   }
   u32 h = pc_stream_slot(s, rec + t[2].off, t[2].len);
   int cited = s->slot[h] != 0;
   if (cited) {
-    int role = pc_steps[s->slot[h] - 1].role;
-    if (s->seen[h] || (role == PC_ROLE_CONJ) != goal) {
+    if (s->seen[h] || strcmp(role, pc_stream_role(&pc_steps[s->slot[h] - 1], cnf))) {
       return 0;
     }
     s->seen[h] = 1u;
@@ -108,7 +132,7 @@ static int pc_stream_record(PcStream *s, char *rec, size_t len, int kind) {
       }
     } else if (k == K_COMMA && !depth) {
       return 0;
-    } else if (!cited && kind == PC_STREAM_INCLUDED && (k == K_IDENT || k == K_STR)) {
+    } else if (!cited && !whole && (k == K_IDENT || k == K_STR)) {
       // Only a name already in the proof can be mistaken for fresh.
       // The proof may read the atom unquoted even if the original did not.
       int ix = pc_ix_of(pc_lookup_n(rec + t[i].off, t[i].len));
@@ -120,7 +144,7 @@ static int pc_stream_record(PcStream *s, char *rec, size_t len, int kind) {
   if (depth) {
     return 0;
   }
-  if (!cited && kind == PC_STREAM_INCLUDED) {
+  if (!cited && !whole) {
     return 1;
   }
   s->kept += len;
@@ -129,7 +153,7 @@ static int pc_stream_record(PcStream *s, char *rec, size_t len, int kind) {
 
 // Keep an incomplete record, quote or leading comment across a read.
 // The ordinary TPTP splitter still determines each record boundary.
-static int pc_stream_read(PcStream *s, TpOversizedFile file, char *buf) {
+static int pc_stream_read(PcStream *s, TpOversizedFile file, char *buf, int kind) {
   size_t left = file.bytes, tail = 0u;
   while (left) {
     if (g_pc_deadline > 0.0 && pc_wall_now() >= g_pc_deadline) {
@@ -176,7 +200,7 @@ static int pc_stream_read(PcStream *s, TpOversizedFile file, char *buf) {
       }
       *dot = '\0';
       tp_blank_comments(p);
-      if (!pc_stream_record(s, p, (size_t)(dot - p), PC_STREAM_INCLUDED)) {
+      if (!pc_stream_record(s, p, (size_t)(dot - p), kind)) {
         return 0;
       }
       p = dot + 1;
@@ -209,8 +233,11 @@ static int pc_stream_locals(PcStream *s, const char *p, char *buf) {
   return 1;
 }
 
+// Scan the oversized include of a FOF problem whose other records are
+// `local`, or an oversized CNF original with no local text.
 static int pc_stream_problem(TpOversizedFile file, const char *local, size_t len) {
-  if (!local || file.bytes <= PC_ORIGINAL_BYTES || file.bytes > PC_STREAM_BYTES - len ||
+  int cnf = !local;
+  if (file.bytes <= PC_ORIGINAL_BYTES || file.bytes > PC_STREAM_BYTES - len ||
       pc_nprob || pc_prob_unparsed != 1) {
     return 0;
   }
@@ -222,8 +249,9 @@ static int pc_stream_problem(TpOversizedFile file, const char *local, size_t len
     return 0;
   }
   s->symbols = pc_nsyms;
-  int ok = pc_stream_names(s) && pc_stream_locals(s, local, buf) &&
-           pc_stream_read(s, file, buf) && pc_ap2_lab == PC_NOT_FOUND;
+  int ok = pc_stream_names(s, cnf) && (cnf || pc_stream_locals(s, local, buf)) &&
+           pc_stream_read(s, file, buf, cnf ? PC_STREAM_CNF : PC_STREAM_INCLUDED) &&
+           pc_ap2_lab == PC_NOT_FOUND;
   for (int i = 0; ok && i < PC_STREAM_SLOTS; i++) {
     if (s->slot[i] && !s->seen[i]) {
       ok = 0;
@@ -245,8 +273,8 @@ static int pc_stream_problem(TpOversizedFile file, const char *local, size_t len
   if (!ok) {
     pc_prob_clear();
   } else if (getenv("THVM_PROOFCHECK_DBG")) {
-    fprintf(stderr, "PCDBG streamed FOF bytes=%zu retained=%zu records=%d\n",
-            file.bytes, s->kept, pc_nprob);
+    fprintf(stderr, "PCDBG streamed %s bytes=%zu retained=%zu records=%d\n",
+            cnf ? "CNF" : "FOF", file.bytes, s->kept, pc_nprob);
   }
   free(buf);
   free(s);
