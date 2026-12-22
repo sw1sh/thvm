@@ -1,14 +1,7 @@
 #!/usr/bin/env bash
-# flux_watch.sh -- run a wolframscript with a REAL-TIME memory watchdog.
-#
-# The failure this fixes: a leaking/hung FLUX run never exits, so a
-# post-exit "reap" never fires and memory climbs until the box bricks.
-# This polls available memory every second and HARD-KILLS the run + its
-# WolframKernel children the instant available memory drops below FLOOR_GB
-# (or after TIMEOUT). The watchdog is the leak detector -- not the human.
-#
+# Run a FLUX script with a free-memory floor and a time limit.
+# Pass the script's exit status through. A watchdog stop returns 99.
 # Usage: flux_watch.sh <script.wls> [FLOOR_GB=8] [TIMEOUT_S=400]
-# Exit:  0 = run finished on its own; 99 = watchdog killed it (leak/hang).
 set -u
 SCRIPT="${1:?usage: flux_watch.sh <script.wls> [FLOOR_GB] [TIMEOUT_S]}"
 FLOOR_GB="${2:-8}"
@@ -23,30 +16,62 @@ avail_pages() {  # free + inactive + speculative + purgeable = reclaimable/avail
     END{gsub(/\./,"",f);gsub(/\./,"",i);gsub(/\./,"",s);gsub(/\./,"",p); print f+i+s+p}'
 }
 
-BEFORE=$(pgrep -f 'WolframKernel.*-wstp' | sort)
+# Give the launcher its own process group, separate from other jobs.
+set -m
+wl -f "$SCRIPT" &
+WLPID=$!
+set +m
 
-reap_new() {  # kill ONLY kernels spawned by this run (preserve the user's idle kernel)
-  local after new
-  after=$(pgrep -f 'WolframKernel.*-wstp' | sort)
-  new=$(comm -13 <(echo "$BEFORE") <(echo "$after"))
-  [ -n "$new" ] && { echo "$new" | xargs -r kill -9; echo "WATCHDOG: reaped kernels: $(echo $new)"; }
+stop_run() {
+  local targets target
+  # On macOS wl can put WolframKernel in a new process group. Stop the
+  # launcher and snapshot parent links before killing it reparents the tree.
+  kill -STOP -- "-$WLPID" 2>/dev/null || :
+  targets=$(ps -axo pid=,ppid=,pgid= | awk -v root="$WLPID" '
+    $1 > 1 {
+      parent[$1] = $2
+      group[$1] = $3
+      if ($3 == root) owned[$1] = 1
+    }
+    END {
+      owned[root] = 1
+      do {
+        added = 0
+        for (pid in parent)
+          if (!(pid in owned) && (parent[pid] in owned))
+            owned[pid] = added = 1
+      } while (added)
+      for (pid in owned) {
+        if (pid == root) continue
+        # Never signal a group led by an unrelated process.
+        if (group[pid] == pid) print "-" pid
+        print pid
+      }
+    }
+  ')
+  for target in $targets "-$WLPID"; do
+    kill -KILL -- "$target" 2>/dev/null || :
+  done
 }
+trap stop_run EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
+trap 'exit 129' HUP
 
-wl -f "$SCRIPT" & WLPID=$!
-start=$SECONDS rc=0
+start=$SECONDS
 while kill -0 "$WLPID" 2>/dev/null; do
   a=$(avail_pages)
   if [ "${a:-0}" -lt "$FLOOR_PAGES" ]; then
-    echo "WATCHDOG: available memory < ${FLOOR_GB}GB ($(( a * PAGE / 1073741824 ))GB) -- KILLING run"
-    kill -9 "$WLPID" 2>/dev/null; reap_new; rc=99; break
+    echo "WATCHDOG: available memory below ${FLOOR_GB} GB" >&2
+    exit 99
   fi
-  if [ $(( SECONDS - start )) -gt "$TIMEOUT_S" ]; then
-    echo "WATCHDOG: timeout ${TIMEOUT_S}s -- KILLING run"
-    kill -9 "$WLPID" 2>/dev/null; reap_new; rc=99; break
+  if [ $(( SECONDS - start )) -ge "$TIMEOUT_S" ]; then
+    echo "WATCHDOG: timeout after ${TIMEOUT_S}s" >&2
+    exit 99
   fi
   sleep 1
 done
 wait "$WLPID" 2>/dev/null
-[ "$rc" -eq 0 ] && reap_new   # also reap on a clean finish (kernel can outlive the wrapper)
-echo "WATCHDOG: done (rc=$rc); available now $(( $(avail_pages) * PAGE / 1073741824 ))GB"
+rc=$?
+echo "WATCHDOG: done (rc=$rc)"
 exit "$rc"
