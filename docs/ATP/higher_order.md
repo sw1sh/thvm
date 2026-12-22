@@ -632,6 +632,26 @@ Whatever wall the in-process phases leave goes to the plain encoding
 under the SInE superposition lanes (`FOF_SUP_VAMP_SINE` in
 `tools/atp_cli/fof_split.c`).
 
+### Opening attempts
+
+A proof that needs a later encoding is usually short once that encoding is
+loaded, but the phases above reach it after several seconds. Below 1,000
+clauses the default in-process schedule therefore opens with a few lanes in
+each encoding that applies, each for at most 0.0034 of the wall (50 ms at
+15 s). The plain encoding comes first, then the abstractions, the partial
+applications and the comprehension constants. The last three need a
+variable of function type, the abstractions also an abstraction to define
+and the partial applications a new symbol. Only a refutation can end this
+round. Afterwards the plain encoding is loaded again and the phases run as
+before.
+
+On 420 TH0 theorems outside the CASC selection (15 s, both builds at the
+same time) the shared proofs went from 61.4 s to 19.5 s. One problem
+differed, GRA119^1, whose proof ends within 0.03 s of its slice and comes
+and goes on either build. `tests/atp/atp_inproc_thf_open.sh` checks the
+encoding that proves each of five fixtures, that a countersatisfiable
+input keeps its answer and that the search continues when the round fails.
+
 ## Why it is sound
 
 TPTP's THF semantics is Henkin semantics with extensionality. Take a Henkin

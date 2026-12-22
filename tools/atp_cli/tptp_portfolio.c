@@ -700,6 +700,8 @@ static void tptp_reload_start(const char *raw_pre, double deadline) {
   g_embedded_cnf_abort = embedded_abort_requested;
 }
 
+enum { THF_OPEN_CLAUSES = 1000 };
+
 // thf_comp: bit 0 adds the THF comprehension constants, bit 1 the
 // higher-order Skolem functions and partial applications, bit 2 the
 // abstractions of the conjecture's formulas, bit 3 a first-order
@@ -799,6 +801,9 @@ static int tptp_load_phase_nm(const char *raw_pre, int is_thf, int is_tff,
   tptp_load_note(clauses_out, goals_out, count_out, pre_out, is_thf, is_tff, tfa_axioms,
                  tff_guards, nm_override, -1, relevance);
   g_tptp_load.on &= (u8)(ok && raw_pre == g_tptp_raw_pre);
+  if (g_tptp_trace && is_thf) {
+    fprintf(stderr, "tptp load thf_comp=%d, %d clause(s)\n", thf_comp, ok ? *count_out : 0);
+  }
   return ok;
 }
 
@@ -3637,6 +3642,67 @@ static const char *tptp_solve(const char *text, double deadline, TptpSolveOption
   // --- 4. THF portfolio (plain TH0/TH1 encoding + SInE extra, then comprehension constants) ---
   if (is_thf && use_portfolio) {
     embedded_free(pre);
+    // A proof found in the right encoding usually takes under 0.05 s, but
+    // the later encodings start after seconds of search in the plain one.
+    // Try a few lanes briefly in each encoding that applies, then go back.
+    if (thf_auto && count < THF_OPEN_CLAUSES) {
+      static const struct {
+        int comp;
+        const FofPpCfg *lane[3];
+      } opening[] = {
+        {0, {&FOF_SUP_VAMP[0], &FOF_SUP_VAMP[1], &FOF_SUP_SCHEDULE[0]}},
+        {4, {&FOF_SUP_SCHEDULE[0], &FOF_SUP_SCHEDULE[1], &FOF_SUP_VAMP[0]}},
+        {2, {&FOF_SUP_VAMP[0], &FOF_SUP_VAMP[1], NULL}},
+        {1, {&FOF_SUP_VAMP[0], &FOF_SUP_VAMP[1], NULL}},
+      };
+      int open_ho = g_thf_has_ho_var && g_tptp_raw_pre != NULL;
+      int open_abs = open_ho && g_thf_nabs > 0;
+      int loaded = 0;
+      double slot = fmin(0.05, 0.0034 * wall);
+      FofRelevance no_rel = {0};
+      for (size_t j = 0u; j < sizeof opening / sizeof opening[0]; j++) {
+        int comp = opening[j].comp;
+        const char *early = NULL;
+        if ((comp != 0 && !open_ho) || (comp == 4 && !open_abs)) {
+          continue;
+        }
+        if (comp != 0) {
+          loaded = comp;
+          if (!tptp_load_phase(g_tptp_raw_pre, 1, 0, 0, 0, comp, no_rel, deadline,
+                               &pre, &clauses, &goals, &count, &early)) {
+            if (tptp_status_decided(early)) {
+              return early;
+            }
+            continue;
+          }
+          heap_base = HEAP_NEXT;
+          embedded_free(pre);
+          if ((comp == 2 && g_thf_npartial == 0) || count >= THF_OPEN_CLAUSES) {
+            continue;
+          }
+        }
+        const char *why = g_fof_claim_why;
+        g_fof_claim_why = "only refutations preempt the higher-order phases";
+        for (u32 k = 0u; k < 3u && opening[j].lane[k] != NULL; k++) {
+          r = tptp_run_cfg(clauses, goals, count, opening[j].lane[k], cli_wall_now() + slot,
+                           deadline, options, heap_base);
+          if (r == 1) {
+            g_fof_claim_why = why;
+            return tptp_status_from_r(r);
+          }
+        }
+        g_fof_claim_why = why;
+      }
+      if (loaded != 0) {
+        const char *early = NULL;
+        if (!tptp_load_phase(g_tptp_raw_pre, 1, 0, 0, 0, 0, no_rel, deadline,
+                             &pre, &clauses, &goals, &count, &early)) {
+          return tptp_status_decided(early) ? early : "GaveUp";
+        }
+        heap_base = HEAP_NEXT;
+        embedded_free(pre);
+      }
+    }
     if (count >= 4000) {
       r = tptp_run_cfg_list(clauses, goals, count, FOF_SUP_SINE_XTRA,
                             sizeof FOF_SUP_SINE_XTRA / sizeof FOF_SUP_SINE_XTRA[0],
