@@ -84,7 +84,8 @@ static int realize_stale_fire_failed(void) {
 // that owns the WL root set.  Call site invariant: mark_gc_preserve(res) has
 // run and thvm_metal_buf_clear_preserved has NOT yet.
 
-// Opt-in CUDA realize-boundary sweep gate (THVM_CUDA_FWD_RECLAIM=1) --
+#ifdef THVM_HAS_CUDA
+// Opt-in CUDA realize-boundary sweep gate (THVM_CUDA_FWD_RECLAIM=1),
 // shared by thvm_realize_fwd_reclaim's sweep call and the post-rollback
 // table-wide preserve clear below (without the clear, a buffer preserved
 // once stays preserved at every later sweep and the reclaim frees nothing).
@@ -96,6 +97,7 @@ static int cuda_fwd_reclaim_enabled(void) {
   }
   return on;
 }
+#endif
 
 fn void thvm_realize_fwd_reclaim(void) {
   if (jit_is_capturing()) return;

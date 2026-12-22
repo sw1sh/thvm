@@ -2965,8 +2965,8 @@ fn void pm_apply_rangeify(Term root) {
             Term fwd = psub;
             if (info->op == UOP_PAD && !realized) {
               if (psub_is_bufferize) {
-                Term in_addr = ru_build_input_addr_for(rm, info->loc);
-                fwd = uop_index_e(psub, in_addr);
+                Term pad_addr = ru_build_input_addr_for(rm, info->loc);
+                fwd = uop_index_e(psub, pad_addr);
                 ru_index_axes_register(fwd, rm->in_rngs, rm->in_ndim);
               }
               fwd = ru_pad_wrap_where(info->loc, rm, fwd);
@@ -2981,8 +2981,8 @@ fn void pm_apply_rangeify(Term root) {
               // (indexing.py:173).  A broadcast EXPAND likewise: its in_rngs
               // read 0 on broadcast axes, where the consumer's own address
               // would run past the buffer (test_shared_weight_levels).
-              Term in_addr = ru_build_input_addr_for(rm, info->loc);
-              fwd = uop_index_e(psub, in_addr);
+              Term mov_addr = ru_build_input_addr_for(rm, info->loc);
+              fwd = uop_index_e(psub, mov_addr);
               ru_index_axes_register(fwd, rm->in_rngs, rm->in_ndim);
             }
             RU_SUBST[i] = fwd;

@@ -225,7 +225,7 @@ static int term_shape_in_uncached(Term t, u32 env_id, Shape *out) {
   }
   if (uop_is_ternary_elementwise(op)) {
     // The broadcast of cond, then and else.
-    Shape acc; int have = 0;
+    Shape acc = {0}; int have = 0;
     for (u32 k = 0; k < 3; k++) {
       Shape s;
       if (!term_shape_in(heap_read(loc + k), 0, &s)) continue;
@@ -273,13 +273,17 @@ static int term_shape_in_uncached(Term t, u32 env_id, Shape *out) {
     Shape cs; if (!term_shape_in(heap_read(loc), 0, &cs)) return 0;
     // Drops every reduced axis, as tinygrad's REDUCE shape does
     // (uop/ops.py:433-437).
-    if (cs.ndim == 0) return 0;
-    Term t = term_new(0, TAG_UOP, op, loc);
-    u32 n_axes = uop_reduce_n_axes(t);
+    if (cs.ndim == 0) {
+      return 0;
+    }
+    Term red = term_new(0, TAG_UOP, op, loc);
+    u32 n_axes = uop_reduce_n_axes(red);
     u8 drop[MAX_DIM] = {0};
     for (u32 ai = 0; ai < n_axes; ai++) {
-      u32 ax = uop_reduce_axis(t, ai);
-      if (ax < cs.ndim) drop[ax] = 1;
+      u32 ax = uop_reduce_axis(red, ai);
+      if (ax < cs.ndim) {
+        drop[ax] = 1;
+      }
     }
     u32 dst = 0;
     for (u32 i = 0; i < cs.ndim; i++) {

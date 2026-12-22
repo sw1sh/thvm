@@ -39,14 +39,15 @@ fn char const *cpu_uop_walk_last_decline(void) {
   return UWALK_LAST_DECLINE != NULL ? UWALK_LAST_DECLINE : "none";
 }
 
-#define UWALK_DECLINE(kid, reason, fmt, ...)                              \
+#define UWALK_DECLINE(kid, reason, ...)                                   \
   do {                                                                    \
     UWALK_LAST_DECLINE = (reason);                                        \
     if (uwalk_decline_trace_enabled()) {                                  \
       fprintf(stderr,                                                     \
-              "THVM_UOP_WALK_DECLINE kid=%u reason=\"%s\" detail=\""      \
-              fmt "\"\n",                                                 \
-              (unsigned)(kid), (reason), ##__VA_ARGS__);                  \
+              "THVM_UOP_WALK_DECLINE kid=%u reason=\"%s\" detail=\"",     \
+              (unsigned)(kid), (reason));                                 \
+      fprintf(stderr, __VA_ARGS__);                                       \
+      fputs("\"\n", stderr);                                              \
     }                                                                     \
   } while (0)
 
@@ -687,14 +688,14 @@ static double uwalk_eval_float(UWalkCtx *c, Term t, u32 dt) {
   u64 loc = term_val(t);
   switch (op) {
     case UOP_CONST: {
-      u32 dt   = term_ext(heap_read(loc));
+      u32 cdt  = term_ext(heap_read(loc));
       u32 bits = (u32)term_val(heap_read(loc));
       // A float CONST's payload is its f32 bits whatever the dtype (uop/const.c).
-      if (uwalk_dtype_is_float(dt)) {
+      if (uwalk_dtype_is_float(cdt)) {
         union { u32 b; f32 f; } pun = { .b = bits };
         return (double)pun.f;
       }
-      return uwalk_int_to_f64(dt, uwalk_const_int(t, dt, bits));
+      return uwalk_int_to_f64(cdt, uwalk_const_int(t, cdt, bits));
     }
     case UOP_INDEX_E: {
       Term buf  = heap_read(loc + 0);

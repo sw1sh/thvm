@@ -313,6 +313,7 @@ static u64 JIT_CAPRELEASE_DBG_REJ_REFS        = 0;
 static u64 JIT_CAPRELEASE_DBG_REJ_NOTRETAINED = 0;
 static u64 JIT_CAPRELEASE_DBG_REJ_NOTWRITTEN  = 0;
 
+#ifdef THVM_HAS_METAL
 static int jit_caprecycle_enabled(void) {
   static int known = 0, on = 1;
   if (!known) {
@@ -322,6 +323,7 @@ static int jit_caprecycle_enabled(void) {
   }
   return on;
 }
+#endif
 
 // Forget the pass pool's entries; the buffers stay pinned for replay.
 fn void jit_caprecycle_drain(void) {
@@ -749,10 +751,12 @@ fn u32 jit_capture_op_count(u32 slot) {
   return JIT_CAPTURES[slot].n_ops;
 }
 
+#ifdef THVM_HAS_METAL
 static int jit_metal_graph_replay_enabled(void) {
   char const *e = getenv("THVM_METAL_GRAPH_REPLAY");
   return e == NULL || e[0] != '0';
 }
+#endif
 
 // THVM_JIT_TRACE_CAPTURE (default on; =0 in the process environment disables):
 // Metal recording skips the eager submits, and one replay after finalize fills
@@ -764,6 +768,7 @@ fn int jit_trace_capture_enabled(void) {
   return (e == NULL || e[0] != '0');
 }
 
+#ifdef THVM_HAS_METAL
 static u32 jit_metal_graph_max_dispatches(void) {
   static int known = 0;
   static u32 limit = 256;
@@ -779,11 +784,14 @@ static u32 jit_metal_graph_max_dispatches(void) {
   }
   return limit;
 }
+#endif
 
+#if defined(THVM_HAS_METAL) || defined(THVM_HAS_CUDA)
 static int jit_replay_pack_enabled(void) {
   char const *e = getenv("THVM_JIT_REPLAY_PACK");
   return e == NULL || e[0] != '0';
 }
+#endif
 
 // THVM_JIT_STATIC_PACK=1: tinygrad's offline planner (engine/memory.py) over
 // every capture-internal buffer.  Liveness in a record is static and replay
@@ -797,6 +805,7 @@ static int jit_static_pack_enabled(void) {
   return e != NULL && e[0] == '1';
 }
 
+#ifdef THVM_HAS_METAL
 // THVM_JIT_GRAPH_FORCE_ICB=1 batches a buffer-recycling capture into the ICB
 // anyway.  tinygrad's MetalGraph orders such writes with setBarrier
 // (runtime/graph/metal.py:39), but its recycled buffers are slices of one
@@ -813,6 +822,7 @@ static int jit_metal_graph_force_icb(void) {
   }
   return v;
 }
+#endif
 
 // The lifted DAG's UOp count for jit_capture_export_ops, leaves excluded.  A
 // shared node counts once per use; the walk stops at depth 256.
@@ -1504,6 +1514,7 @@ static void jit_capture_sink_assigns(JitCapture *c, Term root) {
   }
 }
 
+#if defined(THVM_HAS_METAL) || defined(THVM_HAS_CUDA)
 // A dispatch's output size from its KernelEntry, valid after the eager buffer
 // is freed; it matches the eager alloc, so exact-size reuse lines up.
 static u64 jit_dispatch_output_nbytes(JitCaptureOp const *op) {
@@ -1518,6 +1529,7 @@ static u64 jit_dispatch_output_nbytes(JitCaptureOp const *op) {
   }
   return dtype_storage_bytes(ke->output_dtype, ke->output_numel);
 }
+#endif
 
 // The host's tensors.  tinygrad holds every buffer a live Tensor reaches out of
 // its memory planner (engine/jit.py:161, held_bufs over all_tensors): a tensor

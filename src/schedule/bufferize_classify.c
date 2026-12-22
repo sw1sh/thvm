@@ -513,11 +513,11 @@ static void bufferize_rule_metal_tile_fanin_cap(Term root) {
 
 // MUL with both operands bound, for the matmul test.
 static UPat const bufferize_upat_mul_children[2] = {
-  {0, 0xFF, 0, 0, NULL},
-  {0, 0xFF, 0, 1, NULL},
+  {0, 0xFF, 0, 0, NULL, NULL},
+  {0, 0xFF, 0, 1, NULL, NULL},
 };
 static UPat const bufferize_upat_mul = {
-  UOP_MUL, 2, 0, -1, bufferize_upat_mul_children
+  UOP_MUL, 2, 0, -1, bufferize_upat_mul_children, NULL
 };
 
 // True iff the movement chain at t carries the signature of tinygrad's
@@ -1290,10 +1290,10 @@ fn void bufferize_classify(Term root) {
         continue;
       // The outer REDUCE must read this one, possibly behind fired DP cells,
       // which the CPU walker resolves (term_resolve in uwalk_eval_*).
-      u64 visited[8];
+      u64 dp_visited[8];
       u32 n_visited = 0;
       Term outer_src = bufferize_unwrap_dp(heap_read(consumer_locs[0] + 0),
-                                            visited, &n_visited, 8, 16);
+                                            dp_visited, &n_visited, 8, 16);
       if (outer_src == 0 || term_tag(outer_src) != TAG_UOP) continue;
       if (term_val(outer_src) != info->loc) continue;
       // Only a same-kind chain fuses: inlined into a SUM, a MAX loses its own
