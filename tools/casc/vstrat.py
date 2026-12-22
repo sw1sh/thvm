@@ -411,9 +411,27 @@ def h_ss(v, c):
     if v == "off":
         return "same", ""
     tol, depth, gen, incl = c.get("fsine") or (1.0, 0, 0, 0)
-    c["fsine"] = (tol, depth, gen, 1 if v == "included" else 0)
+    # 5.1.2 writes ss=on, and ssat for what 5.0.1 called included
+    c["fsine"] = (tol, depth, gen, 1 if v == "included" else incl)
     c["sine"] = -1
     c["input_eq_resolution"] = 1
+    return "ok", ""
+
+
+def h_ssat(v, c):
+    """Vampire 5.1.2: which units SInE selects among, those of a goal affinity below the threshold."""
+    if v == "assumption":
+        return "same", ""
+    if v == "axiom":
+        c.setdefault("_fsine_params", {})[3] = 1
+        return "ok", "the included files only, 5.0.1's ss=included"
+    return "unsup", "SInE selection among the hypotheses"
+
+
+def h_sosts(v, c):
+    """Vampire 5.1.2: sos=on:sosts=on is 5.0.1's sos=all."""
+    if _onoff(v):
+        c["_sosts"] = 1
     return "ok", ""
 
 
@@ -667,7 +685,7 @@ HANDLERS = {
     "br": h_bool("no_br", 0, 1), "bsr": h_bsr, "fd": h_fdbd("fd_mode"), "bd": h_fdbd("bd_mode"),
     "bs": h_bs, "drc": h_drc, "doe": h_bool("doe"), "cond": h_cond, "bce": h_bool("bce"),
     "ep": h_ep, "etr": h_etr,
-    "fde": h_fde, "updr": h_updr, "erd": h_erd, "tgt": h_tgt, "ss": h_ss,
+    "fde": h_fde, "updr": h_updr, "erd": h_erd, "tgt": h_tgt, "ss": h_ss, "ssat": h_ssat, "sosts": h_sosts,
     "gsp": h_bool("vpp.gsp"), "ins": h_ins, "kmz": h_bool("kmz"), "gtg": h_gtg, "gtgl": h_gtgl,
     "st": h_sine_param(0, float), "sd": h_sine_param(1, int), "sgt": h_sine_param(2, int),
     "s2a": h_s2a, "s2pl": h_s2pl, "s2at": h_s2at, "s2agt": h_s2agt,
@@ -922,6 +940,8 @@ def to_cfg(st, opts):
         else:
             c.pop("_fsine_params")
         c.pop("fsine_param", None)
+    if c.pop("_sosts", 0) and c["sos"] == 2:
+        c["sos"] = 3
     return c, rows
 
 

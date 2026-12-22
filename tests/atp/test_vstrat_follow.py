@@ -49,6 +49,19 @@ class Follow(unittest.TestCase):
             self.assertIn(key, keys)
         self.assertIn("vpp.ss=1", vstrat.spec(vstrat.follow(decode("dis+10_1_ss=axioms_10"))).split(","))
 
+    def test_vampire_512_names(self):
+        def keys(options):
+            return vstrat.spec(vstrat.follow(decode(f"lrs+10_1_{options}_10"))).split(",")
+
+        self.assertIn("vpp.ss=1", keys("ss=on:sd=2"))
+        for options in ("ss=on:ssat=axiom:sd=2", "ssat=axiom:sd=2:ss=on"):
+            self.assertIn("vpp.ss=2", keys(options))
+            self.assertIn("vpp.sd=2", keys(options))
+        self.assertIn("sos=2", keys("sos=on"))
+        for options in ("sos=on:sosts=on", "sosts=on:sos=on"):
+            self.assertIn("sos=3", keys(options))
+        self.assertFalse([k for k in keys("sosts=on") if k.startswith("sos=") and k != "sos=0"])
+
     def test_initializer(self):
         init = vstrat.cinit("check", vstrat.follow(decode("lrs+10_4_tgt=full:ss=included:sgt=8_10")))
         for field in (".vorder = 1", ".hyp_assume = 1", ".otter_fd = 2", ".ss = 2", ".sgt = 8", ".st = 1.0f"):

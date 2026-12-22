@@ -166,19 +166,31 @@ formula for that predicate and cites it in the split clauses.
 The steps read the engine's clause roles, so
 `hypothesis` clauses are Vampire's assumptions (not goals, which the Twee
 goal transformation rewrites) only under `--fol-hyp-goal=0`. SInE's
-candidates are the clauses of Vampire's
-axiom roles (`axiom`, `plain`, `definition`; `Parse/TPTP.cpp`), or the included ones under `--fol-ss=2`. When SInE
-leaves clauses out, a saturation no longer shows the problem
+candidates are the units of Vampire's axiom roles (`axiom`, `plain`,
+`definition`; `Parse/TPTP.cpp`), or the included ones under
+`--fol-ss=2`. When SInE leaves clauses out, a saturation no longer shows the problem
 satisfiable. The engine's own SInE cone past 512 clauses is off under
 these knobs.
 
-The SInE index counts each symbol once per clause. Each symbol has a
-list of its clauses in reverse input order. For each clause the index
+SInE chooses among the input formulas, as `Shell/Preprocess.cpp` runs it
+before clausification (`fof_vpp_formula_sine` in
+`tools/atp_cli/fof_split.c`). A formula is one unit, made of its atoms,
+however many clauses it has, and no Skolem symbol exists yet. Counted on
+the clauses, a Skolem symbol would be the least frequent symbol of its
+clauses, so nothing could reach them. The clauses of the chosen formulas
+follow in the order SInE took the formulas. A formula's clauses take their
+numbers in that order, after all the input numbers, and a `cnf` input
+keeps its own. The clauses are counted instead only when no map from
+clauses to formulas is at hand or a formula is nested past 512 levels.
+`tests/atp/atp_inproc_formula_sine.sh` checks these cases.
+
+The SInE index counts each symbol once per unit. Each symbol has a
+list of its units in reverse input order. For each unit the index
 also stores the count of its least frequent symbol. A breadth-first
 walk from the seeds visits each reached symbol once. At that point it
 tests the generality threshold and tolerance against the stored counts
 (`Shell/SineUtils.cpp:290-501`). The order of selection is the queue for
-the next depth. Clauses without symbols follow in input order. A failed
+the next depth. Units without symbols follow in input order. A failed
 allocation leaves the input clause list unchanged.
 
 When several unit-equation strategies select premises from the same
@@ -290,6 +302,11 @@ takes Vampire's order of search, each described in its section below:
 
 `THVM_FOL_TRACE_GIVEN=1` against Vampire's `--show_active on` shows how
 far the two given-clause sequences agree.
+
+The decoder reads the option names of Vampire 5.0.1 and those 5.1.2
+replaced them with: `ss=on` is `ss=axioms`, `ss=on:ssat=axiom` is
+`ss=included`, and `sos=on:sosts=on` is `sos=all`. `sosat` and the other
+values of `ssat` are reported as unsupported.
 
 ## Vampire's passive container: `THVM_FOL_VQ`
 
@@ -1923,6 +1940,9 @@ behind it, is the list of what trace-level parity still needs:
   which they enter in reverse list order; the engine splits them as they
   are inserted, in clause number order. Passing Vampire's clause numbers
   to the engine as its tie-break would let it insert in Vampire's order.
+- The order of the clauses of a formula. The engine's clausifiers list
+  them in another order than Vampire's, which changes the clause numbers
+  and with them the ties of the passive queues.
 - Under `THVM_FOL_VGEN`, what the engine still approximates:
   - Term ages. `TermSharing::argNormGt` orders two non-variable sides by
     the age of their shared terms; the engine keeps a registry of the

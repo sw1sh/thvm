@@ -24,7 +24,8 @@
 # generation order: at a 15 s wall
 # vamp-lpo-sac-vo (with them) proves NUM860+1 (14 formulas) and
 # vamp-x-urrs2a-nv (without them) proves PRO002+3 (69 formulas), each alone
-# too; no earlier lane of the portfolio proves either.
+# too.  In the portfolio focus-active proves PRO002+3 earlier, from premises
+# selected as formulas.
 #
 # Usage: tests/atp/atp_inproc_fof_sched.sh [bin/tptp_inproc]
 #   WALL (default 30) is the portfolio's --wall; the lanes' slices are
@@ -136,14 +137,17 @@ else
   echo "  ok: the lane vc-dis+1011_93 alone proves LCL895+1"
 fi
 
-for pl in NUM860+1:vamp-lpo-sac-vo PRO002+3:vamp-x-urrs2a-nv; do
+# problem:lane:portfolio winner
+for pl in NUM860+1:vamp-lpo-sac-vo:vamp-lpo-sac-vo PRO002+3:vamp-x-urrs2a-nv:focus-active; do
   p=${pl%%:*}
   lane=${pl#*:}
+  first=${lane#*:}
+  lane=${lane%%:*}
   out=$(THVM_TPTP_TRACE=1 "$BIN" --wall=15 "$ROOT/tests/atp/data/fof/$p.p" 2>&1)
   status=$(printf '%s\n' "$out" | sed -n 's/^% SZS status \([A-Za-z]*\).*/\1/p' | head -1)
   winner=$(printf '%s\n' "$out" | sed -n 's/^tptp lane \([^ ]*\) .* r=[1-9].*/\1/p' | head -1)
-  if [ "$status" != "Theorem" ] || [ "$winner" != "$lane" ]; then
-    echo "  FAIL: the portfolio gives ${status:-no status} on $p at --wall=15 (lane ${winner:-none}), not a proof by $lane"
+  if [ "$status" != "Theorem" ] || [ "$winner" != "$first" ]; then
+    echo "  FAIL: the portfolio gives ${status:-no status} on $p at --wall=15 (lane ${winner:-none}), not a proof by $first"
     fail=1
   else
     echo "  ok: the portfolio proves $p (lane $winner)"

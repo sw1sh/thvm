@@ -2469,6 +2469,34 @@ static u8 vpp_build(Vpp *v, FolClause **cls, const u8 *role, const u8 *cand,
   return 1u;
 }
 
+// As vpp_build over the clauses order[0 .. n_order) of the input alone. A
+// clause of a formula is numbered as clausification reaches it, after every
+// parsed clause (fresh[i]); a cnf input keeps its number.
+static u8 vpp_build_ordered(Vpp *v, FolClause **cls, const u8 *role, const u8 *cand,
+                            const u8 *fresh, const u32 *order, int n_order, int ncl,
+                            const VppHooks *hooks) {
+  memset(v, 0, sizeof *v);
+  v->hooks = *hooks;
+  if (!vpp_reserve(v, (u32)n_order + 1u)) {
+    return 0u;
+  }
+  v->npred = 1u;
+  for (int i = 0; i < ncl; i++) {
+    vpp_number_clause(v, cls[i]);
+  }
+  v->num_next = (u32)ncl + 1u;
+  for (int k = 0; k < n_order; k++) {
+    u32 i = order[k];
+    if (!vpp_add_input(v, cls[i], i, role[i], cand[i])) {
+      return 0u;
+    }
+    if (fresh[i]) {
+      v->u[v->n - 1u].num = v->num_next++;
+    }
+  }
+  return 1u;
+}
+
 // Preprocess::preprocess's steps on a clause set, in its order.
 // Clause numbers and original source positions travel with the unit.
 static void vpp_shuffle(Vpp *v, u32 *state) {

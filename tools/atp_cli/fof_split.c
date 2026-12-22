@@ -5383,6 +5383,9 @@ static u32 fof_vpp_eq_lab(void *ctx, u32 fun) {
 }
 
 static u8 *fof_vpp_candidates(const u8 *ccnj, int ncl, u8 ss, const u8 *guessed);
+static int fof_vpp_sine_build(Vpp *v, FolClause **cls, const u8 *ccnj, const u8 *cand,
+                              const u8 *mask, int ncl, const u8 *guessed,
+                              const VppHooks *hooks, const VppCfg *cfg);
 
 // Whether the pre-pass puts the axioms into the active set at once (the
 // sos_mode of fof_clausal_prepass_body).
@@ -5445,7 +5448,14 @@ static int fof_clausal_prepass_marked(FolClause **cls, const u8 *ccnj, int ncl,
     ok = vpp_sine_build(cfg->sine_cache, &v, cls, ccnj, cand, (u32)ncl, &hooks, &vc);
     vc.ss = 0u;
   } else {
-    ok = vpp_build(&v, cls, ccnj, cand, keep != NULL ? keep : sine_keep, ncl, &hooks);
+    const u8 *mask = keep != NULL ? keep : sine_keep;
+    int       built = vc.ss ? fof_vpp_sine_build(&v, cls, ccnj, cand, mask, ncl, guessed, &hooks, &vc) : -1;
+    if (built >= 0) {
+      ok = (u8)built;
+      vc.ss = 0u;
+    } else {
+      ok = vpp_build(&v, cls, ccnj, cand, mask, ncl, &hooks);
+    }
   }
   // For a cached selection start from the selected units. The cache
   // itself and the source clauses are shared by all runs of this worker.
@@ -5855,6 +5865,17 @@ static u8 *fof_hyp_marks(const u8 *ccnj, int ncl, const u8 *guessed) {
   return marks;
 }
 
+static u8 fof_vpp_record_candidate(int r, u8 ss, const u8 *guessed) {
+  const FofInputRecord *record = &g_oe_form[r];
+  if (ss == 2u) {
+    return (u8)!record->in_main;
+  }
+  if (guessed != NULL) {
+    return (u8)((record->vampire_axiom || record->assumption) && !guessed[r]);
+  }
+  return record->vampire_axiom;
+}
+
 static u8 *fof_vpp_candidates(const u8 *ccnj, int ncl, u8 ss, const u8 *guessed) {
   u8 *cand = (u8 *)calloc((size_t)ncl + 1u, 1u);
   if (cand == NULL) {
@@ -5862,12 +5883,9 @@ static u8 *fof_vpp_candidates(const u8 *ccnj, int ncl, u8 ss, const u8 *guessed)
   }
   if (g_oe_nform > 0 && g_oe_form[g_oe_nform - 1].clause_end == ncl) {
     for (int r = 0, start = 0; r < g_oe_nform; r++) {
-      u8 axiom = g_oe_form[r].vampire_axiom;
-      if (guessed != NULL) {
-        axiom = (u8)((axiom || g_oe_form[r].assumption) && !guessed[r]);
-      }
+      u8 axiom = fof_vpp_record_candidate(r, ss, guessed);
       for (int c = start; c < g_oe_form[r].clause_end; c++) {
-        cand[c] = ss == 2u ? (u8)!g_oe_form[r].in_main : axiom;
+        cand[c] = axiom;
       }
       start = g_oe_form[r].clause_end;
     }
@@ -5877,6 +5895,128 @@ static u8 *fof_vpp_candidates(const u8 *ccnj, int ncl, u8 ss, const u8 *guessed)
     }
   }
   return cand;
+}
+
+// The atoms of a formula, in reading order.
+static int fof_formula_atoms(Term t, FolLit **lits, u32 *n, u32 *cap, u32 depth) {
+  if (term_tag(t) != TAG_CTR) {
+    return 1;
+  }
+  if (depth > 512u) {
+    return 0;
+  }
+  if (!fol_is_connective(term_ext(t))) {
+    if (*n == *cap) {
+      u32     ncap = *cap != 0u ? 2u * *cap : 1024u;
+      FolLit *grown = (FolLit *)realloc(*lits, sizeof(FolLit) * (size_t)ncap);
+      if (grown == NULL) {
+        return 0;
+      }
+      *lits = grown;
+      *cap = ncap;
+    }
+    (*lits)[(*n)++] = (FolLit){.atom = t};
+    return 1;
+  }
+  for (u32 i = 0u; i < term_ctr_n(t); i++) {
+    if (!fof_formula_atoms(term_ctr_at(t, i), lits, n, cap, depth + 1u)) {
+      return 0;
+    }
+  }
+  return 1;
+}
+
+// SInE reads the input formulas, before clausification (Vampire
+// Shell/Preprocess.cpp): a symbol's generality counts the formulas that hold
+// it, and no Skolem symbol exists yet. Each formula is one unit, its atoms.
+// *order gets the kept clauses, formula by formula as SInE took them, and
+// fresh[] marks the clauses that come from a formula. Their number, or -1.
+static int fof_vpp_formula_sine(int ncl, const VppCfg *cfg, const u8 *guessed,
+                                u32 *order, u8 *fresh) {
+  u32        count = (u32)g_oe_nform, n = 0u, cap = 0u;
+  FolLit    *lits = NULL;
+  FolClause *unit = (FolClause *)calloc((size_t)count + 1u, sizeof(FolClause));
+  FolClause **units = (FolClause **)malloc(sizeof(FolClause *) * ((size_t)count + 1u));
+  u32       *from = (u32 *)calloc((size_t)count + 1u, sizeof(u32));
+  u32       *taken = (u32 *)malloc(sizeof(u32) * ((size_t)count + 1u));
+  u8        *cand = (u8 *)malloc((size_t)count + 1u);
+  u8        *sel = (u8 *)calloc((size_t)count + 1u, 1u);
+  Vpp          numbers = {.npred = 1u};
+  VppSineIndex index = {0};
+  int          kept = -1;
+  if (unit == NULL || units == NULL || from == NULL || taken == NULL || cand == NULL || sel == NULL) {
+    goto done;
+  }
+  for (u32 r = 0u; r < count; r++) {
+    if (((r & 255u) == 0u && cli_fe_late()) ||
+        (!fof_sine_generated(r) && !fof_formula_atoms(g_oe_form[r].formula, &lits, &n, &cap, 0u))) {
+      goto done;
+    }
+    from[r + 1u] = n;
+  }
+  for (u32 r = 0u; r < count; r++) {
+    unit[r] = (FolClause){.lits = lits != NULL ? lits + from[r] : NULL, .n_lits = from[r + 1u] - from[r]};
+    units[r] = &unit[r];
+    cand[r] = fof_vpp_record_candidate((int)r, cfg->ss, guessed);
+    vpp_number_clause(&numbers, units[r]);
+  }
+  if (!vpp_sine_index(&index, &numbers, units, count)) {
+    goto done;
+  }
+  int no = vpp_sine_select(&index, NULL, cand, cfg, taken, sel);
+  if (no < 0) {
+    goto done;
+  }
+  kept = 0;
+  for (int k = 0; k < no; k++) {
+    u32 r = taken[k];
+    int prov = g_oe_form[r].provenance;
+    u8  parsed = prov >= 0 && g_prov_rec[prov].src_cnf != 0;
+    for (int c = r != 0u ? g_oe_form[r - 1u].clause_end : 0; c < g_oe_form[r].clause_end; c++) {
+      fresh[c] = (u8)!parsed;
+      order[kept++] = (u32)c;
+    }
+  }
+done:
+  vpp_sine_release(&index);
+  vpp_free(&numbers);
+  free(sel);
+  free(cand);
+  free(taken);
+  free(from);
+  free(units);
+  free(unit);
+  free(lits);
+  return kept;
+}
+
+// vpp_build from SInE's choice among the input formulas, limited to the
+// clauses of mask when given. -1 when the formulas cannot be read (no map
+// from clauses to formulas, or one nested too deep): count the clauses then.
+static int fof_vpp_sine_build(Vpp *v, FolClause **cls, const u8 *ccnj, const u8 *cand,
+                              const u8 *mask, int ncl, const u8 *guessed,
+                              const VppHooks *hooks, const VppCfg *cfg) {
+  if (g_oe_nform <= 0 || g_oe_form[g_oe_nform - 1].clause_end != ncl) {
+    return -1;
+  }
+  memset(v, 0, sizeof *v);
+  u32 *order = (u32 *)malloc(sizeof(u32) * ((size_t)ncl + 1u));
+  u8  *fresh = (u8 *)calloc((size_t)ncl + 1u, 1u);
+  int  taken = order != NULL && fresh != NULL
+                 ? fof_vpp_formula_sine(ncl, cfg, guessed, order, fresh) : -1;
+  int  n_order = 0;
+  for (int k = 0; k < taken; k++) {
+    if (mask == NULL || mask[order[k]]) {
+      order[n_order++] = order[k];
+    }
+  }
+  int ok = taken < 0 ? -1 : vpp_build_ordered(v, cls, ccnj, cand, fresh, order, n_order, ncl, hooks);
+  if (ok > 0) {
+    v->n_sine_out = (u32)(ncl - taken);
+  }
+  free(order);
+  free(fresh);
+  return ok;
 }
 
 static int fof_oe_role_ok(const char *role) {

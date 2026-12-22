@@ -92,7 +92,7 @@ operational ones.
 | `THVM_FOL_ERD` | off (`1` under `THVM_FOL_VPP`) | Vampire `erd`: `1` resolves away each input literal `X != t` (`X` not in `t`) by substituting `t` for `X`. Same as `--fol-erd`. |
 | `THVM_FOL_GSP` | off | Vampire `gsp`: `1` splits input clauses along their shared variables. Same as `--fol-gsp`. |
 | `THVM_FOL_VTGT` | off | Vampire `tgt`: `1` (`ground`) or `2` (`full`) defines the goal clauses' compound subterms by fresh `sF` symbols, as Vampire's Twee goal transformation does. Unlike `THVM_FOL_TGT`, the definitions are ordinary axioms. Same as `--fol-vtgt`. |
-| `THVM_FOL_SS` | off | Vampire `ss`: SInE selection over the clauses before saturation, `1` (`axioms`) or `2` (`included`). Same as `--fol-ss`. |
+| `THVM_FOL_SS` | off | Vampire `ss`: SInE selection over the input formulas before saturation, `1` (`axioms`) or `2` (`included`). Same as `--fol-ss`. |
 | `THVM_FOL_SD` | `0` | Vampire `sd`: the SInE depth limit, `0` unlimited. Same as `--fol-sd`. |
 | `THVM_FOL_ST` | `1` | Vampire `st`: the SInE tolerance, `-1` unlimited. Same as `--fol-st`. |
 | `THVM_FOL_SGT` | `0` | Vampire `sgt`: the SInE generality threshold. Same as `--fol-sgt`. |
