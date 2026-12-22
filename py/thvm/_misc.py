@@ -186,7 +186,7 @@ class _TinyJit:
         return functools.partial(self.__call__, obj)
 
     def __call__(self, *args, **kwargs):
-        from .tensor import Tensor, _TH, _realize_now, _realize_pending
+        from .tensor import _TH, _realize_now, _realize_pending
         ids, names, info, inputs = _prepare_jit_inputs(args, kwargs)
         sig = _jit_symbolic_sig(args, kwargs)
         if not getenv("JIT", 1) or self.cnt == 0:

@@ -337,7 +337,6 @@ EXTERN_C DLLEXPORT int thvm_wl_atp_run_existential(
   if (!atp_wire_parse(data, flat_len, &wire) || wire.n_goals != 1u) {
     return LIBRARY_FUNCTION_ERROR;
   }
-  u32 n_ax = wire.n_ax;
 
   mint n_witness         = libData->MTensor_getFlattenedLength(witness_t);
   const mint *witness_ids = libData->MTensor_getIntegerData(witness_t);
@@ -1019,8 +1018,8 @@ EXTERN_C DLLEXPORT int thvm_wl_atp_run_proof(WolframLibraryData libData,
             "rss=%lldMB\n",
             gc_enabled(), (unsigned long long)gc_count(),
             (unsigned long long)fs, (unsigned long long)HEAP_NEXT,
-            (gc_enabled() && fs != 0) ? 1 : 0, libData->AbortQ(),
-            thvm_atp_live_rss_bytes() >> 20);
+            (gc_enabled() && fs != 0) ? 1 : 0, (int)libData->AbortQ(),
+            (long long)(thvm_atp_live_rss_bytes() >> 20));
     fflush(stderr);
   } }
   MNumericArray na = MArgument_getMNumericArray(args[0]);
@@ -1902,8 +1901,6 @@ EXTERN_C DLLEXPORT int thvm_wl_atp_run_proof(WolframLibraryData libData,
   }
   static mach_timebase_info_data_t g_tbi = {0, 0};
   if (g_tbi.denom == 0) mach_timebase_info(&g_tbi);
-  thread_time_constraint_policy_data_t saved_tc = {0, 0, 0, 0};
-  thread_extended_policy_data_t saved_ext = {1};
   int rt_pinned = 0;
   thread_port_t self_port = mach_thread_self();
   if (g_do_pcore_rt && g_tbi.denom != 0) {

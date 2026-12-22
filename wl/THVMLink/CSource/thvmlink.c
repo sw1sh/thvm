@@ -698,14 +698,14 @@ EXTERN_C DLLEXPORT int thvm_wl_wnf(WolframLibraryData libData, mint argc,
   THVM_WL_RECOVER(wnf);
   if (dbg) {
     fprintf(stderr, "[wnf-dbg] enter abortq=%d rss=%lldMB\n",
-            libData->AbortQ(), thvm_atp_live_rss_bytes() >> 20);
+            (int)libData->AbortQ(), (long long)(thvm_atp_live_rss_bytes() >> 20));
     fflush(stderr);
   }
   Term r = wnf(t);
   THVM_WL_DONE();
   if (dbg) {
     fprintf(stderr, "[wnf-dbg] exit abortq=%d rss=%lldMB\n",
-            libData->AbortQ(), thvm_atp_live_rss_bytes() >> 20);
+            (int)libData->AbortQ(), (long long)(thvm_atp_live_rss_bytes() >> 20));
     fflush(stderr);
   }
   MArgument_setInteger(res, (mint)r);
