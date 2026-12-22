@@ -53,9 +53,10 @@ typedef struct {
   I10StrSet       ins;
 } TffProof;
 
-static _Noreturn void tff_proof_fail(void) {
-  i10_fail(I10_RC_INPUT, "cannot lift the clausal proof to TF0");
+static _Noreturn void tff_proof_fail_at(int line) {
+  i10_fail(I10_RC_INPUT, "cannot lift the clausal proof to TF0 (tff_proof.c:%d)", line);
 }
+#define tff_proof_fail() tff_proof_fail_at(__LINE__)
 
 static u32 tff_proof_type_slots(TffProof *proof, u32 extra) {
   u32 start = proof->count;
@@ -292,7 +293,9 @@ static void tff_proof_witnesses(TffProofRecord *rec, I10Form *parent) {
       for (int j = 0; j < rec->witnesses.n; j++) {
         const I10Name *old = rec->witnesses.v[j];
         if (strcmp(v->base, old->base) == 0) {
-          tff_proof_fail();
+          // The record binds each witness by the name of its variable.
+          v->base = i10_fmt("%s_w%d", v->base, rec->witnesses.n);
+          break;
         }
       }
       i10_push(&rec->witnesses, v);
@@ -303,18 +306,59 @@ static void tff_proof_witnesses(TffProofRecord *rec, I10Form *parent) {
   }
 }
 
-static void tff_proof_binders(TffProof *proof, I10Form *f) {
-  if (f->kind == I10F_ALL || f->kind == I10F_EX) {
-    for (int i = 0; i < f->vs.n; i++) {
-      I10Name *v = f->vs.v[i];
-      v->sort = tff_proof_root(proof, (u32)v->id + 1u)->sort;
-      if (v->sort == NULL || strcmp(v->sort, "$o") == 0) {
-        tff_proof_fail();
-      }
+// The sort of a plain equation between variables: the only sort the problem
+// uses, or its arithmetic sort when the others write their equations as
+// predicates.
+static const char *tff_proof_plain_sort(void) {
+  const char *sort = NULL;
+  int others = 0;
+  for (int i = 0; i < g_te_used.n; i++) {
+    if (strcmp(g_te_used.v[i], "$o") != 0) {
+      others += sort != NULL;
+      sort = g_te_used.v[i];
     }
   }
+  if (sort != NULL && others == 0) {
+    return sort;
+  }
+  sort = NULL;
+  for (int s = 0; s < TA_NSORTS; s++) {
+    if (g_ta_theory[s]) {
+      if (sort != NULL) {
+        return NULL;
+      }
+      sort = k_ta_sort[s];
+    }
+  }
+  return sort;
+}
+
+static void tff_proof_binders(TffProof *proof, I10Form *f) {
   for (int i = 0; i < f->n; i++) {
     tff_proof_binders(proof, f->k[i]);
+  }
+  if (f->kind != I10F_ALL && f->kind != I10F_EX) {
+    return;
+  }
+  int n = 0;
+  for (int i = 0; i < f->vs.n; i++) {
+    I10Name *v = f->vs.v[i];
+    TffProofType *type = tff_proof_root(proof, (u32)v->id + 1u);
+    if (type->sort == NULL) {
+      if (!i10_vs_has(i10_free(f->k[0]), v)) {
+        continue;
+      }
+      type->sort = tff_proof_plain_sort();
+    }
+    v->sort = type->sort;
+    if (v->sort == NULL || strcmp(v->sort, "$o") == 0) {
+      tff_proof_fail();
+    }
+    f->vs.v[n++] = v;
+  }
+  f->vs.n = n;
+  if (n == 0) {
+    *f = *f->k[0];
   }
 }
 
