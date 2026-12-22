@@ -74,9 +74,9 @@ VerificationTest[
     w    = TTensorCreate @ NumericArray[{0., 0., 0.}, "Real32"];
     tgt  = TTensorCreate @ NumericArray[{1., 2., 3.}, "Real32"];
     step = TAssign[w, TUOpAdd[w, TUOpNeg[TUOpMul[TUOpConst[0.5, "f32"], TUOpAdd[w, TUOpNeg[tgt]]]]]];
-    (* The prover's heap recycle collects once per call after its first, leaving the live cells
-       high (TGCCollect keeps them low). *)
-    Do[If[THeapBase[] <= 1, WolframInstitute`THVMLink`Private`$atpHeapRecycleFn[]], 2];
+    (* The prover's heap recycle collects once per call that finds new cells, after its first,
+       leaving the live cells high (TGCCollect keeps them low). *)
+    Do[If[THeapBase[] <= 1, THeapAlloc[1]; WolframInstitute`THVMLink`Private`$atpHeapRecycleFn[]], 2];
     high = THeapBase[] > 1;
     matStep = TMaterialize[TNf[step]];
     low = THeapBase[] == 1;

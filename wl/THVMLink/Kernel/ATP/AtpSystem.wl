@@ -62,7 +62,7 @@ TAtpComplete[axioms_List, opts : OptionsPattern[]] := atpSystemComplete[axioms, 
 TAtpComplete[axioms_List, order : _List | Automatic, opts : OptionsPattern[]] :=
     atpSystemComplete[axioms, order, opts];
 
-atpSystemComplete[axiomsIn_List, order_, opts___] := Catch[
+atpSystemComplete[axiomsIn_List, order_, opts___] := atpReleasingHeap[Catch[
     Module[{method, maxSteps, wall, alloc, axioms, enc, st, handle, cRes, status},
         If[ order =!= Automatic && ! kbcOrderQ[order],
             Throw[atpFailure[TAtpComplete::badord, order], "TATPError"]];
@@ -95,7 +95,7 @@ atpSystemComplete[axiomsIn_List, order_, opts___] := Catch[
         |>]
     ],
     "TATPError"
-];
+]];
 
 (* The precedence of the completion with the spare labels at its bottom,
    the first spare lowest. *)

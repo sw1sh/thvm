@@ -321,11 +321,11 @@ EXTERN_C DLLEXPORT int thvm_wl_heap_pos(WolframLibraryData libData, mint argc,
 // heap whose ATP terms are reachable only by raw loc (not in any root
 // set), relocating cells out from under the loc integers a persistent
 // KBO/LPO/FV index still holds -> SIGSEGV.  Fix: the WL ATP entry calls
-// this BEFORE encoding each run.  The FIRST call is a no-op (nothing
-// prior to reclaim); every later call reclaims the PREVIOUS run's terms
-// once the next run begins (by which point the prior run's ProofObject +
-// every requested return-spec are fully decoded into loc-free WL
-// expressions).  Reclaiming with a full Cheney collection
+// this AFTER decoding each outermost run (atpReleasingHeap), and BEFORE
+// encoding the next, for a run that kept its cells: every requested
+// return-spec is a loc-free WL expression by then.  The FIRST call is a
+// no-op (nothing prior to reclaim), and so is a call with nothing
+// allocated since the last one.  Reclaiming with a full Cheney collection
 // (gc_collect) instead of a raw HEAP_NEXT pop is semi-space-consistent by
 // construction: the prior run's ATP terms are unreachable once its
 // ProofObject is decoded, so the collector frees them, while live tensors
@@ -362,6 +362,9 @@ EXTERN_C DLLEXPORT int thvm_wl_atp_heap_recycle(WolframLibraryData libData,
     g_atp_heap_base     = hn;
     g_atp_heap_base_set = 1;
     branch = "init";
+  } else if (hn == g_atp_heap_base) {
+    // Nothing allocated since the last call: the run before gave its cells back.
+    branch = "clean";
   } else if (gc_enabled()) {
     // Reclaim the previous run's leaked ATP terms with a full collection.
     // Semi-space-consistent by construction and mixed-session safe (live

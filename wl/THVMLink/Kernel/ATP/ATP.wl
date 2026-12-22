@@ -4929,7 +4929,7 @@ TFindProof[conjecture_, axioms_List, OptionsPattern[]] :=
             Global`y1, Global`y2, Global`y3,
             Global`z1, Global`z2, Global`z3,
             $atpEmitForm = OptionValue["ProofForm"]},
-        atpProjectReturn[
+        atpReleasingHeap[atpProjectReturn[
             atpProveBundle[
                 atpNormalizeConj[conjecture],
                 atpNormalizeAxioms[axioms],
@@ -4937,7 +4937,7 @@ TFindProof[conjecture_, axioms_List, OptionsPattern[]] :=
                 Method -> OptionValue[Method],
                 TimeConstraint -> OptionValue[TimeConstraint],
                 PortfolioFrontLoad -> OptionValue[PortfolioFrontLoad]],
-            "ProofObject"]], {General::shdw}];
+            "ProofObject"]]], {General::shdw}];
 TFindProof[conjecture_, axioms_List, returnSpec_ ? atpReturnSpecQ, OptionsPattern[]] :=
     Quiet[Block[{
             Global`a, Global`b, Global`c, Global`d, Global`e,
@@ -4951,7 +4951,7 @@ TFindProof[conjecture_, axioms_List, returnSpec_ ? atpReturnSpecQ, OptionsPatter
             Global`y1, Global`y2, Global`y3,
             Global`z1, Global`z2, Global`z3,
             $atpEmitForm = OptionValue["ProofForm"]},
-        atpProjectReturn[
+        atpReleasingHeap[atpProjectReturn[
             atpProveBundle[
                 atpNormalizeConj[conjecture],
                 atpNormalizeAxioms[axioms],
@@ -4959,7 +4959,7 @@ TFindProof[conjecture_, axioms_List, returnSpec_ ? atpReturnSpecQ, OptionsPatter
                 Method -> OptionValue[Method],
                 TimeConstraint -> OptionValue[TimeConstraint],
                 PortfolioFrontLoad -> OptionValue[PortfolioFrontLoad]],
-            returnSpec]], {General::shdw}];
+            returnSpec], returnSpec]], {General::shdw}];
 
 (* Run a goal-directed proof and return a bundle:
      <|"enc", "cRes", "ProofObject", "RelevantAxioms"|>
@@ -4983,6 +4983,16 @@ TFindProof[conjecture_, axioms_List, returnSpec_ ? atpReturnSpecQ, OptionsPatter
    every projected return-spec are fully decoded into loc-free WL
    expressions, so popping its heap is safe.  See thvm_wl_atp_heap_recycle. *)
 atpHeapRecycleOuter[] := If[ ! TrueQ[$atpInRun], $atpHeapRecycleFn[]];
+
+(* Evaluate expr, an outermost engine run with the decoding of its results, and give the run's
+   cells back.  Left for the next run to reclaim, a long proof's hundreds of megabytes of dead terms
+   are indexed cell by cell by the next TNf.  A "RawTrace" row names its terms by heap location, so
+   a run that returns one keeps its cells until the next run. *)
+SetAttributes[atpReleasingHeap, HoldFirst];
+atpReleasingHeap[expr_, returnSpec_ : None] := If[ TrueQ[$atpInRun] || ! FreeQ[returnSpec, All | "RawTrace"],
+    expr,
+    WithCleanup[expr, $atpHeapRecycleFn[]]
+];
 
 (* True iff the Method spec resolves to a preset with the WM loader
    intake ("IntakeOrder" -> True after subopt merge) that also takes
@@ -5525,20 +5535,20 @@ TFindProof[axiom : (_Equal | _Unequal | _ForAll | Inactive[Equal][_, _] | Inacti
    "Lemmas"] for the saturated rule set. *)
 TFindProof[axioms_List, OptionsPattern[]] :=
     Block[{$atpEmitForm = OptionValue["ProofForm"]},
-        atpProjectReturn[
+        atpReleasingHeap[atpProjectReturn[
             atpCompletionBundle[atpNormalizeAxioms[axioms],
                 MaxSteps -> OptionValue[MaxSteps],
                 Method -> OptionValue[Method],
                 TimeConstraint -> OptionValue[TimeConstraint]],
-            "ProofObject"]];
+            "ProofObject"]]];
 TFindProof[axioms_List, returnSpec_ ? atpReturnSpecQ, OptionsPattern[]] :=
     Block[{$atpEmitForm = OptionValue["ProofForm"]},
-        atpProjectReturn[
+        atpReleasingHeap[atpProjectReturn[
             atpCompletionBundle[atpNormalizeAxioms[axioms],
                 MaxSteps -> OptionValue[MaxSteps],
                 Method -> OptionValue[Method],
                 TimeConstraint -> OptionValue[TimeConstraint]],
-            returnSpec]];
+            returnSpec], returnSpec]];
 
 (* Completion of a named theory: resolve its axioms the same way the
    theory-prove forms do (unquantify + canonicalize), then complete. *)
@@ -5553,12 +5563,12 @@ atpTheoryCompletion[theory_String, returnSpec_,
         ];
         axioms = CanonicalizePatterns /@ (unquantifyFormula /@ axRaw);
         Block[{$atpEmitForm = OptionValue["ProofForm"]},
-            atpProjectReturn[
+            atpReleasingHeap[atpProjectReturn[
                 atpCompletionBundle[axioms,
                     MaxSteps -> OptionValue[MaxSteps],
                     Method -> OptionValue[Method],
                     TimeConstraint -> OptionValue[TimeConstraint]],
-                returnSpec]]
+                returnSpec], returnSpec]]
     ],
     "TATPError"
 ];

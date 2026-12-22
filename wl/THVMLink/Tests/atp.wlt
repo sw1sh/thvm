@@ -1689,6 +1689,24 @@ VerificationTest[
     True,
     TestID -> "ATP/returnspec/rawtrace-is-list"
 ]
+(* A finished call gives its heap cells back; one that returns the raw trace, whose rows name them,
+   keeps them. *)
+VerificationTest[
+    Module[{live = (THeapPos[] - THeapBase[] &), grown, axs = {ForAll[{x, y}, hr[hr[x, y], y] == x], ForAll[{x, y}, hr[x, hr[x, y]] == y]}},
+        grown = Function[call, With[{before = live[]}, call; live[] - before], HoldFirst];
+        TFindProof[hr[a, b] == hr[b, a], axs];
+        {
+            grown[TFindProof[hr[a, b] == hr[b, a], axs]] <= 0,
+            grown[TFindProof[hr[a, b] == hr[b, a], axs, "Path"]] <= 0,
+            grown[TFindProof[axs, "Lemmas", TimeConstraint -> 5]] <= 0,
+            grown[TKnuthBendixCompletion[axs]] <= 0,
+            grown[TAtpComplete[axs]] <= 0,
+            grown[TFindProof[hr[a, b] == hr[b, a], axs, "RawTrace"]] > 0
+        }
+    ],
+    {True, True, True, True, True, True},
+    TestID -> "ATP/heap/a-finished-call-gives-its-cells-back"
+]
 VerificationTest[
     Module[{r},
         r = TFindProof["InverseOfInverse", "AbelianGroupAxioms",
