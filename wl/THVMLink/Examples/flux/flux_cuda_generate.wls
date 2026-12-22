@@ -1,4 +1,4 @@
-#! / usr / bin / env wl
+#!/usr/bin/env wl
 
 (* flux_cuda_generate.wls -- end-to-end FLUX.2-klein-4B text->image generation
    that times a COLD run (session build: weight load + JIT capture + sampler +

@@ -1,4 +1,4 @@
-#! / usr / bin / env wl
+#!/usr/bin/env wl
 
 (* flux_generate.wls -- runnable end-to-end FLUX.2-klein-4B text->image
    generator.  Tokenizes the prompt(s), runs the Qwen3-4B text encoder, the

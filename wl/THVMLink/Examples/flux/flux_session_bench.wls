@@ -1,4 +1,4 @@
-#! / usr / bin / env wl
+#!/usr/bin/env wl
 
 (* flux_session_bench.wls -- the persistent-session 3-call benchmark.
    Loads the paclet ONCE then calls FluxGenerate THREE times in ONE process:
