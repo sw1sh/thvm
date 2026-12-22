@@ -1385,10 +1385,15 @@ TTermSame[a_Integer, b_Integer] := (ensureInit[]; $termEqStructFn[a, b] === 1)
    (curried lambdas, TIfZero, etc.) skip materialize; it'd be
    a no-op anyway.  See src/interact/app_lam.c. *)
 SetAttributes[TLam, HoldAll]
-TLam[x_Symbol, body_] := With[{loc = THeapAlloc[1]},
-    THeapSet[loc, numCoerce[Function[x, body][TVarFor[loc]]]];
+TLam[x_Symbol, body_] := lamOver[TVarFor[THeapAlloc[1]], Function[x, body]]
+
+(* The lambda whose binder var names, over the body bodyFn gives for it.  A realize in the body may
+   collect, which moves the binder's cell: the pinned var keeps it, and its location is read only
+   once the body is built. *)
+lamOver[var_TTerm, bodyFn_] := With[{body = numCoerce[bodyFn[var]]}, With[{loc = TTermVal[var]},
+    THeapSet[loc, body];
     packTerm[0, $TagLAM, $lamSealExtFn[loc, 0], loc]
-]
+]]
 
 (* 1-arg form: `TLam[body]` is a lambda whose binder is unused.
    Equivalent to `TLam[fresh, body]` with a unique-once symbol so
@@ -1396,10 +1401,7 @@ TLam[x_Symbol, body_] := With[{loc = THeapAlloc[1]},
    MatChain default arms (`TLam[TEra[]]`), MAT-NUM handlers that
    return a constant, and any "thunk" pattern.  HoldAll preserves
    any heap-side construction inside `body` until evaluated. *)
-TLam[body_] := With[{loc = THeapAlloc[1]},
-    THeapSet[loc, numCoerce[body]];
-    packTerm[0, $TagLAM, $lamSealExtFn[loc, 0], loc]
-]
+TLam[body_] := lamOver[TVarFor[THeapAlloc[1]], Function[unusedBinder, body]]
 
 (* TLamShape[shape_list, x, body] is an explicit shape annotation
    for the bound variable.  Useful when the body needs to
@@ -1409,10 +1411,11 @@ TLam[body_] := With[{loc = THeapAlloc[1]},
    use TLam and the JIT path will infer the shape from the
    first applied argument. *)
 SetAttributes[TLamShape, HoldAll]
-TLamShape[shape_List, x_Symbol, body_] := With[{loc = THeapAlloc[1]},
-    WolframInstitute`THVMLink`Private`$lamShapeSetFn[loc, shape];
-    THeapSet[loc, numCoerce[Function[x, body][TVarFor[loc]]]];
-    packTerm[0, $TagLAM, $lamSealExtFn[loc, 0], loc]
+TLamShape[shape_List, x_Symbol, body_] := lamOver[shapedVar[shape], Function[x, body]]
+
+shapedVar[shape_List] := With[{loc = THeapAlloc[1]},
+    $lamShapeSetFn[loc, shape];
+    TVarFor[loc]
 ]
 
 (* Sugar: TTerm[ctx, id][arg] == TApp[TTerm[ctx, id], arg] lets the

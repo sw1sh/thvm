@@ -99,6 +99,24 @@ VerificationTest[
     TestID -> "training/trainingnet-prop-inert-term-driven-by-twnf"
 ]
 
+(* === each trained net predicts with its own weights, after a collection has
+       moved its term too === *)
+VerificationTest[
+    TInit[];
+    SeedRandom[7];
+    data = {{1., 0., 0.} -> 0, {0., 1., 0.} -> 1, {0., 0., 1.} -> 0, {1., 1., 1.} -> 1};
+    flipped = Replace[data, (x_ -> y_) :> (x -> 1 - y), {1}];
+    {one, two} = TNetTrain[NetInitialize @ NetChain[{LinearLayer[8, "Input" -> 3], ElementwiseLayer[Ramp], LinearLayer[2]}],
+        #, MaxTrainingRounds -> 150, "LearningRate" -> 0.2] & /@ {data, flipped};
+    TGCCollect[];
+    {
+        MapThread[Count[TNetPredict[#1, #2[[All, 1]]] - #2[[All, 2]], 0] >= 3 &, {{one, two}, {data, flipped}}],
+        Length[TNetParams[one]]
+    },
+    {{True, True}, 4},
+    TestID -> "training/each-net-predicts-with-its-own-weights"
+]
+
 (* === SGD-with-momentum (Momentum option) trains: the inert loop carries a
        persistent velocity per weight (v <- beta*v + g, then p <- p - lr*v)
        and overfits the tiny set.  Effective rate is lr/(1-momentum), so the

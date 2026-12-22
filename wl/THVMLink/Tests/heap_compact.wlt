@@ -69,6 +69,20 @@ VerificationTest[
     TestID -> "heap_compact/grad-survives-gc"
 ]
 
+(* A collection while a lambda's body is built moves the lambda's own cell. *)
+VerificationTest[
+    TInit[];
+    THeapAlloc[100];
+    TTermVal[TWnf[#]] & /@ {
+        TApp[TLam[x, (TGCCollect[]; TOp2["+", x, 1])], 41],
+        TApp[TApp[TLam[x, TLam[y, (TGCCollect[]; TOp2["-", x, y])]], 41], 1],
+        TApp[TLam[(TGCCollect[]; TNum[7])], 0],
+        TApp[TLamShape[{}, x, (TGCCollect[]; TOp2["+", x, 1])], 41]
+    },
+    {42, 40, 7, 42},
+    TestID -> "heap_compact/a-collection-in-a-lambda-body"
+]
+
 VerificationTest[
     TInit[];
     w    = TTensorCreate @ NumericArray[{0., 0., 0.}, "Real32"];

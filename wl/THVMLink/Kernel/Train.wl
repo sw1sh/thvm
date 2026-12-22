@@ -111,15 +111,22 @@ buildLoopMomentum[params_List, grads_List, vels_List, lr_TTerm, beta_TTerm, name
 ]
 
 (* === trained-model registry (slot for TNetPredict) ===
-   keyed by the forward term's id, plus a `$thvmLastTrained` fallback: a
-   recursive loop returns a reduced COPY of the base-case forward whose id
-   differs from the one we registered, but it shares the (in-place trained)
-   weights and input slot, so the most-recent registration still predicts. *)
-$thvmTrainRegistry = <||>;
+   one entry per trained forward, newest first, found by the location the
+   entry's own pinned term has now (a collection moves both; after a TReset an
+   old entry keeps a dead one), plus a `$thvmLastTrained` fallback:
+   a recursive loop returns a reduced COPY of the base-case forward whose
+   location differs from the one we registered, but it shares the (in-place
+   trained) weights and input slot, so the most-recent registration still
+   predicts. *)
+$thvmTrainRegistry = {};
 $thvmLastTrained = Missing[];
 
+trainedEntry[fwd_TTerm] := With[{loc = TTermVal[fwd]},
+    SelectFirst[$thvmTrainRegistry, TTermVal[#Fwd] === loc &]
+]
+
 registerTrained[fwd_TTerm, xSlot_TTerm, inShape_List, nBatch_Integer] := With[{entry = <|"Fwd" -> fwd, "Input" -> xSlot, "InShape" -> inShape, "Batch" -> nBatch|>},
-    $thvmTrainRegistry[TTermVal[fwd]] = entry;
+    $thvmTrainRegistry = Prepend[Select[$thvmTrainRegistry, With[{loc = TTermVal[fwd]}, TTermVal[#Fwd] =!= loc &]], entry];
     $thvmLastTrained = entry;
     fwd
 ]
@@ -218,7 +225,7 @@ trainableParams[fwd_, xSlot_TTerm] := With[{xv = TTermVal[xSlot]},
    LAM form gives, for a forward that was built over a concrete input slot.
    An UNregistered concrete forward stays an applied evaluation (NN.wl's
    TNetParams messages on it); a LAM falls through to the structural form. *)
-TNetParams[fwd_TTerm] /; KeyExistsQ[$thvmTrainRegistry, TTermVal[fwd]] := trainableParams[fwd, $thvmTrainRegistry[TTermVal[fwd]]["Input"]]
+TNetParams[fwd_TTerm] /; ! MissingQ[trainedEntry[fwd]] := trainableParams[fwd, trainedEntry[fwd]["Input"]]
 
 (* === inert training-loop core over a prebuilt batched forward ===
    `fwd` is the batched forward TTerm (logits), `params` its trainable
@@ -321,7 +328,7 @@ TNetTrain[net_, x_List, y_List, opts : OptionsPattern[]] := Module[{xS, yT, lr, 
    padding the final partial chunk with the last input (those rows are
    discarded), so any number of inputs works. *)
 TNetPredict[net_TTerm, inputs_List] := Module[{entry, xSlot, inShape, fwd, nBatch, n, padded, chunkPreds},
-    entry = Lookup[$thvmTrainRegistry, TTermVal[net], $thvmLastTrained];
+    entry = Replace[trainedEntry[net], _Missing -> $thvmLastTrained];
     If[MissingQ[entry], Return[thvmFailure[TNetPredict::untrained, net]]];
     xSlot = entry["Input"];
     inShape = entry["InShape"];
