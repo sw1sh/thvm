@@ -5252,17 +5252,13 @@ aot_metal_pso_get(uint64_t hash, const char *name, const char *src) {
     return nil;
   }
 
-  // Write src -> /tmp/thvm_aot_metal_<hash>.metal, run xcrun
-  // metal -c then xcrun metallib.  We could shave latency by
+  // Write the source to /tmp, run xcrun metal -c then xcrun
+  // metallib.  We could shave latency by
   // calling [device newLibraryWithSource:options:error:] (in-process
   // compile) but the offline metallib path matches our existing
   // build/default.metallib pipeline and produces a re-loadable
   // artifact for inspection.
-  char src_path[256], air_path[256], lib_path[256];
-  snprintf(src_path, sizeof src_path,
-           "/tmp/thvm_aot_metal_%016llx.metal", hash);
-  snprintf(air_path, sizeof air_path,
-           "/tmp/thvm_aot_metal_%016llx.air", hash);
+  char lib_path[256];
   snprintf(lib_path, sizeof lib_path,
            "/tmp/thvm_aot_metal_%016llx.metallib", hash);
 
@@ -5273,6 +5269,16 @@ aot_metal_pso_get(uint64_t hash, const char *name, const char *src) {
   // same-session repeat calls; this handles fresh-session repeats.
   struct stat lib_stat;
   if (stat(lib_path, &lib_stat) != 0 || lib_stat.st_size == 0) {
+    // Built under names of this process's own, then renamed into place: another
+    // process sees the whole metallib or none.
+    char src_path[256], air_path[256], tmp_path[256];
+    int  pid = (int)getpid();
+    snprintf(src_path, sizeof src_path,
+             "/tmp/thvm_aot_metal_%016llx.%d.metal", hash, pid);
+    snprintf(air_path, sizeof air_path,
+             "/tmp/thvm_aot_metal_%016llx.%d.air", hash, pid);
+    snprintf(tmp_path, sizeof tmp_path,
+             "/tmp/thvm_aot_metal_%016llx.%d.metallib", hash, pid);
     FILE *f = fopen(src_path, "w");
     if (!f) {
       fprintf(stderr, "thvm aot-metal: cannot write %s\n", src_path);
@@ -5285,11 +5291,19 @@ aot_metal_pso_get(uint64_t hash, const char *name, const char *src) {
     snprintf(cmd, sizeof cmd,
       "xcrun -sdk macosx metal -c %s -o %s 2>&1 && "
       "xcrun -sdk macosx metallib %s -o %s 2>&1",
-      src_path, air_path, air_path, lib_path);
+      src_path, air_path, air_path, tmp_path);
     int rc = system(cmd);
+    remove(air_path);
     if (rc != 0) {
       fprintf(stderr, "thvm aot-metal: xcrun metal/metallib failed (rc=%d) for %s\n",
               rc, src_path);
+      remove(tmp_path);
+      return nil;
+    }
+    remove(src_path);
+    if (rename(tmp_path, lib_path) != 0) {
+      fprintf(stderr, "thvm aot-metal: cannot write %s\n", lib_path);
+      remove(tmp_path);
       return nil;
     }
   }
