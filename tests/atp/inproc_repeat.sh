@@ -1,9 +1,10 @@
 #!/usr/bin/env bash
 # The in-process portfolio (bin/tptp_inproc: THVMLink's thvm_wl_tptp_solve,
 # the entry TFindProof["TPTP" -> text] calls) is called again and again in one
-# kernel, and every allocation of a call is freed when it returns.  One
-# process here solves the small problems of tests/atp/data/ twice over: it
-# must not crash, and the second pass must answer what the first did.  The
+# kernel, and every allocation of a call is freed when it returns.  The small
+# problems of tests/atp/data/ are dealt out to a few processes, each with some
+# of every kind, and each solves its share twice over: it must not crash, and
+# the second pass must answer what the first did.  The
 # finite model builder's memo table outliving its call crashed the second
 # solve of a satisfiable problem.
 #
@@ -22,18 +23,41 @@ for d in fmb epr inproc saturation tfa thf ueq fof avatar tf1; do
   done
 done
 n=${#files[@]}
+procs=4
 
-"$INPROC" --wall=5 "${files[@]}" "${files[@]}" > "$TMP/out" 2> /dev/null
-rc=$?
-got=$(grep -c '^% SZS status' "$TMP/out")
-if [ $rc -ne 0 ] || [ "$got" -ne $((2 * n)) ]; then
-  echo "  FAIL: one process over $n problems twice: exit $rc, $got of $((2 * n)) answers"
+# share K: every procs-th problem from the K-th, twice in one process
+share() {
+  local k=$1 own=() i m rc got
+  for ((i = k; i < n; i += procs)); do
+    own+=("${files[i]}")
+  done
+  m=${#own[@]}
+  "$INPROC" --wall=5 "${own[@]}" "${own[@]}" > "$TMP/out.$k" 2> /dev/null
+  rc=$?
+  got=$(grep -c '^% SZS status' "$TMP/out.$k")
+  if [ $rc -ne 0 ] || [ "$got" -ne $((2 * m)) ]; then
+    echo "  FAIL: one process over $m problems twice: exit $rc, $got of $((2 * m)) answers"
+    return 1
+  fi
+  grep '^% SZS status' "$TMP/out.$k" | awk '{print $4, $6}' > "$TMP/st.$k"
+  head -n "$m" "$TMP/st.$k" > "$TMP/first.$k"
+  tail -n "$m" "$TMP/st.$k" > "$TMP/second.$k"
+}
+pids=()
+for ((k = 0; k < procs; k++)); do
+  share "$k" &
+  pids+=($!)
+done
+crashed=0
+for pid in "${pids[@]}"; do
+  wait "$pid" || crashed=1
+done
+if [ $crashed -ne 0 ]; then
   echo "INPROC REPEAT FAILED"
   exit 1
 fi
-grep '^% SZS status' "$TMP/out" | awk '{print $4, $6}' > "$TMP/st"
-head -n "$n" "$TMP/st" > "$TMP/first"
-tail -n "$n" "$TMP/st" > "$TMP/second"
+cat "$TMP"/first.* > "$TMP/first"
+cat "$TMP"/second.* > "$TMP/second"
 # A problem the first pass decided must get the same answer again; one it
 # left undecided near the wall may go either way.
 paste -d' ' "$TMP/first" "$TMP/second" |
@@ -68,5 +92,5 @@ if [ -s "$TMP/diff" ]; then
   exit 1
 fi
 decided=$(awk '$1 ~ /^(Theorem|Unsatisfiable|Satisfiable|CounterSatisfiable|ContradictoryAxioms)$/' "$TMP/first" | wc -l)
-echo "  ok: $n problems twice in one process, the $decided decided ones answered the same"
+echo "  ok: $n problems twice in $procs processes, the $decided decided ones answered the same"
 echo "INPROC REPEAT OK"
