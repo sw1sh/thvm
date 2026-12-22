@@ -5,6 +5,17 @@ Vampire 5.1.2 returned **8,075 (82.20%)** on the same 9,824 inputs. They agreed
 on 7,382 answers. FindProof alone solved 362, Vampire alone solved 693,
 and neither solved 1,387. They never reached opposite conclusions.
 
+> **Correction.** The FindProof count is about 100 too high. The measured
+> build (`18c457485`) could give two integers the same symbol after a
+> search lane gave up, and then prove typed arithmetic (TFA) conjectures
+> by false evaluations. It reported 273 of the 307 TFA problems, against
+> 241 for Vampire. The same build with only that defect fixed solves 176
+> in a new paired run under the same limits (Vampire: 227 in that run, on
+> a slower host). No other category contains interpreted arithmetic. The
+> counts, plots and tables on this page are the original measurements and
+> will be replaced by a complete new run. See
+> `tests/atp/atp_inproc_numeral_labels.sh`.
+
 FindProof leads by 94 in unit equational logic (UEQ). Vampire leads by 182 in first-order form (FOF).
 
 [Read the seven-page report](FindProof-vs-Vampire.pdf) or open the

@@ -506,7 +506,11 @@ AVATAR hands to an SMT solver, a decision procedure):
    is dropped; a conjecture that folds to `$true` is proved. Division by
    zero and a `$round` of a number halfway between two integers stay
    unevaluated, as uninterpreted terms, since TPTP leaves the first open
-   and the second has two readings.
+   and the second has two readings. A computed value gets a symbol of its
+   own. When a lane gives up, its symbols are dropped and their labels
+   reused, so its values are dropped with them (`fol_arith_truncate`).
+   Otherwise an old value and a new one share a label and are equal
+   (`tests/atp/atp_inproc_numeral_labels.sh`).
 3. **Normalization.** Every term of an arithmetic sort is put in a
    canonical form, as Vampire's theory normalization and polynomial
    evaluation do: a sum of monomials, each a numeral coefficient times a
