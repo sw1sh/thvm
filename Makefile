@@ -603,6 +603,9 @@ $(BIN)/test_multi_trace_on: tests/test_multi_trace.c $(SRC) | $(BIN)
 	$(CC) $(CFLAGS) $(TEST_DEFINES) -DTHVM_TRACE -o $@ $< $(TEST_LDFLAGS)
 
 
+$(BIN)/test_uop_gather $(BIN)/test_uop_scatter $(BIN)/test_uop_scatter_max \
+$(BIN)/test_grad_gather_scatter $(BIN)/test_grad_scatter_max: tests/index_probes.h
+
 $(BIN)/test_%: tests/test_%.c $(SRC) | $(BIN)
 	$(CC) $(CFLAGS) $(TEST_DEFINES) -o $@ $< $(TEST_LDFLAGS)
 
