@@ -18,7 +18,7 @@ RelatedGuides: [THVMLink]
 - The first line gives the name, the backend and the number of steps. Each further line gives one measurement: `wall_time_ms`, `ms_per_step`, `kernel_count`, `ten_count`, `total_live_kib`, `peak_concurrent_kib` and `slot_reuse_headroom_pct`.
 - The report is a [Column]() of [Row]() lines, for display in a notebook or for printing.
 - <code>[TBenchExport]()[*result*, *file*]</code> writes the same report to a text file.
-- Input that is not a <code>[TBench]()</code> result returns unevaluated.
+- Any [Association]() is accepted, with absent keys formatted as [Missing](); input that is not an [Association]() returns unevaluated.
 
 ## Basic Examples
 
