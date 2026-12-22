@@ -271,11 +271,11 @@ fn char *thvm_aot_compile_to_dylib(u32 def_id, const char *name) {
     return strdup(dyl_path);
   }
 
-  FILE *f = fopen(src_path, "w");
-  if (!f) { free(wrapped); return NULL; }
-  fputs(wrapped, f);
-  fclose(f);
+  int written = cpu_jit_write_file(src_path, wrapped);
   free(wrapped);
+  if (!written) {
+    return NULL;
+  }
 
   // -DTHVM_HAS_WL_BRIDGE drops prims_core.c's weak no-op
   // thvm_pri_wl_invoke_returning, so the symbol binds at dlopen to the host's
@@ -288,12 +288,14 @@ fn char *thvm_aot_compile_to_dylib(u32 def_id, const char *name) {
                              "-Wl,--unresolved-symbols=ignore-in-object-files";
 #endif
 
+  char tmp_path[640];
+  cpu_jit_tmp_path(tmp_path, sizeof tmp_path, dyl_path);
   char cmd[2048];
   snprintf(cmd, sizeof cmd,
     "clang -O2 -fPIC -std=c11 -Wno-everything "
     "-DACCELERATE_NEW_LAPACK -DTHVM_HAS_WL_BRIDGE %s%s "
     "-o '%s' '%s' 2>&1",
-    aot_host_defines(), dylib_flags, dyl_path, src_path);
+    aot_host_defines(), dylib_flags, tmp_path, src_path);
 
   FILE *p = popen(cmd, "r");
   if (!p) return NULL;
@@ -310,10 +312,10 @@ fn char *thvm_aot_compile_to_dylib(u32 def_id, const char *name) {
     fprintf(stderr,
       "thvm_aot_compile_to_dylib: clang failed (rc=%d) for %s\n",
       rc, src_path);
+    remove(tmp_path);
     return NULL;
   }
-
-  return strdup(dyl_path);
+  return cpu_jit_publish(tmp_path, dyl_path) ? strdup(dyl_path) : NULL;
 }
 
 // Calls the dylib's aot_program_<name>_run(CURRENT_CTX, in0..in3) (unused

@@ -81,11 +81,11 @@ Compute paths:
 - [jit.c](../../src/backend/cpu/jit.c): clang JIT. Renders C99 source by
   calling `cg_render_uop_kernel_c_root` against
   `ke->cached_lift.store_root`, hashes it, looks the hash up in the
-  in-memory `CPU_JIT_CACHE`, and on a miss writes
-  `/tmp/thvm_jit_<hash>.c`, compiles it with `cpu_jit_compile_shared`
-  (the C compiler spawned directly, no shell), and loads the `k` symbol
-  with `cpu_jit_load`. The cold-start batch and injected kernels
-  (custom.c) go through the same two helpers.
+  in-memory `CPU_JIT_CACHE`, and on a miss calls
+  `cpu_jit_load_or_build`: it loads the `k` symbol from the dylib on
+  disk, or first writes `/tmp/thvm_jit_<hash>.c` and compiles it (the C
+  compiler spawned directly, no shell). The cold-start batch and
+  injected kernels (custom.c) go through the same helper.
 
 ### Dispatch order
 
@@ -220,12 +220,11 @@ CPU JIT path, end to end:
    before it passes half full (`cpu_jit_claim_slot`), so every kernel a
    process compiles keeps a slot; a fixed 256-slot table used to leave
    each kernel past its capacity on the UOp walker.
-5. On miss, `cpu_jit_build` reuses `/tmp/thvm_jit_<hash>_<opt>.dylib` when it
-   is on disk, or call `cg_render_uop_kernel_c_root(store_root,
-   "k", fp)` to render the source, write it to
-   `/tmp/thvm_jit_<hash>.c`, compile it, and load the dylib's `k`
-   symbol. The slot is populated and
-   returned. The batched precompile at realize
+5. On miss, `cpu_jit_build` loads `k` from
+   `/tmp/thvm_jit_<hash>_<opt>.dylib`.  When that file is missing or
+   does not load, `cpu_jit_load_or_build` writes the source to
+   `/tmp/thvm_jit_<hash>.c`, compiles it, and loads the new dylib. The
+   slot is populated and returned. The batched precompile at realize
    (`cpu_jit_precompile_range`) builds nothing under
    `THVM_CPU_JIT_WARMUP`, so that knob keeps every kernel on the walker.
 6. A view-contiguity check rejects strided inputs that the renderer
@@ -241,9 +240,17 @@ CPU JIT path, end to end:
 The cache is keyed by rendered source, so two kernels with identical
 bodies share one slot and one `.dylib`, and a kernel whose source
 carries a different constant (a decode step's position, say) gets its
-own.  A persistent `/tmp/thvm_jit_<hash>_<opt>.dylib` is honored across
-processes (a stat-only freshness check; no source-content
-verification).
+own.  A `/tmp/thvm_jit_<hash>_<opt>.dylib` on disk is reused by later
+processes: its name carries the hash of its source, and nothing else about
+it is checked.
+
+Processes that start together build the same files under the same names.
+Each source and each dylib is therefore written beside its path under a name
+of its own and renamed into place (`cpu_jit_publish`), so a process finds no
+file or a whole one, and two that both miss build the kernel twice and use
+either result.  Injected kernels (custom.c) and the ahead-of-time modules
+([src/aot/build.c](../../src/aot/build.c)) are published the same way.
+`tests/test_cpu_jit_cache_race.c` starts eight processes on one new kernel.
 
 ## Comparison with Metal
 
