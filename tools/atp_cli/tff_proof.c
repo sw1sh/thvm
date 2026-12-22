@@ -1436,7 +1436,7 @@ static int tff_proof_lost_pivot(TffProof *proof, const I10Vec *records, const I1
 }
 
 static char *tff_proof_lift(const char *text) {
-  if (g_tp_nren != 0 || cli_fe_late()) {
+  if (cli_fe_late()) {
     return NULL;
   }
   if (setjmp(g_i10_jb) != 0) {
@@ -1448,6 +1448,14 @@ static char *tff_proof_lift(const char *text) {
     return NULL;
   }
   I10StrMap names = {0};
+  if (g_tp_nren != 0) {
+    TpBuf plain = {0};
+    tp_unrename_text(&plain, text, strlen(text));
+    char *own = i10_alloc(plain.n + 1);
+    memcpy(own, plain.s, plain.n + 1);
+    free(plain.s);
+    text = own;
+  }
   I10Vec records = tff_proof_read(text, &names);
   if (records.n == 0) {
     return NULL;

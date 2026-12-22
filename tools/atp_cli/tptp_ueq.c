@@ -650,7 +650,13 @@ static void tp_ren_note(const char *from, size_t from_n, const char *to, size_t 
     free(old);
   }
   int slot = tp_ren_slot(from, from_n);
-  if (g_tp_ren[slot].from != NULL) return;
+  if (g_tp_ren[slot].from != NULL) {
+    // A later load of the problem numbers its quoted names anew.
+    if (strlen(g_tp_ren[slot].to) == to_n && memcmp(g_tp_ren[slot].to, to, to_n) == 0) return;
+    free(g_tp_ren[slot].from);
+    free(g_tp_ren[slot].to);
+    g_tp_nren--;
+  }
   g_tp_ren[slot].from = strndup(from, from_n);
   g_tp_ren[slot].to = strndup(to, to_n);
   if (g_tp_ren[slot].from == NULL || g_tp_ren[slot].to == NULL)
@@ -660,8 +666,7 @@ static void tp_ren_note(const char *from, size_t from_n, const char *to, size_t 
 
 // Write `text` with every stand-in identifier restored.  Quoted spans
 // are copied verbatim (file paths, already-restored atoms).
-static void tp_unrename_write(FILE *out, const char *text, size_t len) {
-  if (g_tp_nren == 0) { fwrite(text, 1, len, out); return; }
+static void tp_unrename_text(TpBuf *out, const char *text, size_t len) {
   size_t i = 0;
   while (i < len) {
     char c = text[i];
@@ -669,7 +674,7 @@ static void tp_unrename_write(FILE *out, const char *text, size_t len) {
       size_t j = i + 1;
       while (j < len && text[j] != '\'') j += (text[j] == '\\' && j + 1 < len) ? 2 : 1;
       if (j < len) j++;
-      fwrite(text + i, 1, j - i, out);
+      tp_buf_put(out, text + i, j - i);
       i = j;
       continue;
     }
@@ -677,14 +682,25 @@ static void tp_unrename_write(FILE *out, const char *text, size_t len) {
       size_t j = i;
       while (j < len && (isalnum((unsigned char)text[j]) || text[j] == '_')) j++;
       int slot = tp_ren_slot(text + i, j - i);
-      if (slot >= 0 && g_tp_ren[slot].from != NULL) fputs(g_tp_ren[slot].to, out);
-      else fwrite(text + i, 1, j - i, out);
+      if (slot >= 0 && g_tp_ren[slot].from != NULL) {
+        tp_buf_put(out, g_tp_ren[slot].to, strlen(g_tp_ren[slot].to));
+      } else {
+        tp_buf_put(out, text + i, j - i);
+      }
       i = j;
       continue;
     }
-    fputc(c, out);
+    tp_buf_put(out, text + i, 1);
     i++;
   }
+}
+
+static void tp_unrename_write(FILE *out, const char *text, size_t len) {
+  if (g_tp_nren == 0) { fwrite(text, 1, len, out); return; }
+  TpBuf plain = {0};
+  tp_unrename_text(&plain, text, len);
+  fwrite(plain.s, 1, plain.n, out);
+  free(plain.s);
 }
 
 // The CSR knowledge bases carry symbol names up to 224 chars; both the

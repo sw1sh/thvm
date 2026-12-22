@@ -1564,6 +1564,23 @@ static void test_typed_resolution_factor(void) {
   i10_arena_free();
 }
 
+// A second load of a problem may give the same stand-in to another name.
+static void test_renamed_names(void) {
+  int on = g_tp_ren_on;
+  g_tp_ren_on = 1;
+  int held = g_tp_nren;
+  tp_ren_note("stand_in_7", 10, "'a name'", 8);
+  tp_ren_note("stand_in_7", 10, "'another'", 9);
+  check(g_tp_nren == held + 1, "renames", "keep one entry per stand-in");
+  TpBuf out = {0};
+  const char *text = "p(stand_in_7,stand_in_70,'stand_in_7')";
+  tp_unrename_text(&out, text, strlen(text));
+  check(out.s != NULL && strcmp(out.s, "p('another',stand_in_70,'stand_in_7')") == 0,
+        "renames", out.s);
+  free(out.s);
+  g_tp_ren_on = on;
+}
+
 static void test_symbol_rollback(void) {
   // All five names start at the last slot of the reader's probe table.
   pc_sym_reset();
@@ -2592,6 +2609,7 @@ int main(int argc, char **argv) {
   test_tfa_stage_picks();
   test_passes_share();
   test_skolem_names_reset();
+  test_renamed_names();
   test_arithmetic_sources();
   test_fallback_sources();
   printf("test_atp_tff: %d checks, %d failed\n", g_checks, g_fails);
