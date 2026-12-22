@@ -2312,7 +2312,7 @@ static AtpStatus thvm_atp_step_impl(AtpState *s) {
   // trace to here on a join lets the heap reset run too (nothing live
   // points past hcp_norm), keeping recording memory-bounded.
   u32 trace_mark = s->n_trace;
-  Term l, r;
+  Term l = 0, r = 0;
   // drc=off keep lane, selection-time content: the pair the kept CP
   // re-enters R/E with when its pop normalize joins.  Non-record: the
   // queued (push-treated) sides; record mode: the trace RAW pair (the

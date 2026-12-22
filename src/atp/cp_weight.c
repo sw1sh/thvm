@@ -779,7 +779,7 @@ static u32 atp_cp_weight_base_counts(AtpState *s, Term lhs, Term rhs,
 // against the materialized classic computation and aborts on any
 // mismatch.
 static u32 atp_cp_twee_fused_base(Term lhs, Term rhs) {
-  u32 m, n;
+  u32 m = 0u, n = 0u;
   u8 have = 0u;
   if (g_acp_fuse.twee_valid) {
     m = g_acp_fuse.twee_l;

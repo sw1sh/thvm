@@ -1363,7 +1363,7 @@ static void gd_build(AtpState *s, struct AtpGoalDrive *g) {
   for (u32 i = 0; i < s->n_rules; i++) {
     if (s->r_dead != NULL && s->r_dead[i]) continue;
     Term l = s->lhs[i], rr = s->rhs[i];
-    GdRule rule; u8 ok = 0u;
+    GdRule rule = {0}; u8 ok = 0u;
     if (gd_ifeq_guarded(s, l))       ok = gd_decompose(s, l, rr, &rule);
     else if (gd_ifeq_guarded(s, rr)) ok = gd_decompose(s, rr, l, &rule);
     if (!ok) continue;

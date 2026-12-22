@@ -1448,7 +1448,7 @@ static const CnfFdRec *fof_short_fd(const CnfState *s, u32 id, const CnfFdRec *f
   // Only fold prefixes of the chosen path, using its rules. Reviving a
   // skipped rule could pull a longer derivation back into the proof.
   u32 start = 0u;
-  FolTrace direct;
+  FolTrace direct = {0};
   if (s->trace && cost > 1u) {
     u32 chain[CLI_UNIT_STEPS], length = 0u;
     nr = 0u;

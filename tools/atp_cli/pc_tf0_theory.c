@@ -892,7 +892,7 @@ static int pc_th_eliminate(PcTheory *t, PcThSystem *y) {
         PcThRow r = {.strict = a->strict || b->strict};
         int ok = 1;
         for (int c = 0; ok && c <= PC_TH_COLS; c++) {
-          ta_i128 u, v;
+          ta_i128 u = 0, v = 0;
           ok = ta_mul_ok(a->c[c], fa, &u) && ta_mul_ok(b->c[c], fb, &v);
           r.c[c] = ok ? u + v : 0;
           ok = ok && ta_abs(r.c[c]) < TA_I128_LIM;
