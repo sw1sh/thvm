@@ -99,6 +99,7 @@ static void pc_sym_truncate(int n) {
     pc_sym_ht[pc_sym_slot[i]] = 0;
     free(pc_sym[i]);
   }
+  fol_arith_truncate(pc_lab_of(n));
 }
 
 static void pc_sym_reset(void) {

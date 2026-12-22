@@ -2904,6 +2904,7 @@ typedef struct {
   u32 n;
 } CnfSmtInts;
 fn void       fol_arith_reset(void);
+fn void       fol_arith_truncate(u32 end);
 fn void       fol_arith_num(u32 lab, const FolArNum *x);
 fn void       fol_arith_op(u32 lab, int s, FolArOp op);
 fn void       fol_arith_set_hooks(const FolArHooks *hooks);
