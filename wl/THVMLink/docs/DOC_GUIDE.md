@@ -112,8 +112,8 @@ The one unavoidable exception is a `TLam[*w*, ...]` **binder body**: the bound
 `*w*` is a held symbol, not a `TTerm`, so `*w*^2` does not fire the UpValue
 (`TApp[TLam[*w*, *w*^2], ...]` stays unevaluated) and the body must be written
 with `TUOp*`. So `TLam` / `TApp` examples carry raw UOPs legitimately. But when a
-lambda is not itself the point -- e.g. you only need a compiled kernel to inspect
--- build the graph on a concrete tensor with sugar instead
+lambda is not itself the point (for example, you only need a compiled kernel to
+inspect), build the graph on a concrete tensor with sugar instead
 (`<code>[TRealize]()[[Total]()[*x*^2]]</code>` realizes to an inspectable kernel),
 so no `TUOp*` appears at all.
 

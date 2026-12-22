@@ -12,7 +12,7 @@ when the paclet is deployed.
   page (`Template: Guide`), listing every public symbol grouped by
   subsystem.
 - [`Symbols/`](Symbols/) - one `Template: Symbol` reference page per documented symbol
-  (153 pages). Model a new page on [`Symbols/TUOpAdd.md`](Symbols/TUOpAdd.md); the
+  (161 pages). Model a new page on [`Symbols/TUOpAdd.md`](Symbols/TUOpAdd.md); the
   [`wolfram-symbol-page`](https://github.com/sw1sh/MarkdownToNotebook/blob/main/skills/wolfram-symbol-page/SKILL.md)
   skill is the canonical authoring guide.
   - [`Symbols/TTensorCreate.md`](Symbols/TTensorCreate.md) - tensor ingest, zero-copy from `NumericArray`.
