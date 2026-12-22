@@ -1,8 +1,8 @@
 // src/aot/build.c -- compile one def to a dylib and run it.  The emitted
 // program (emit.c) follows the embedded runtime source in one TU (translation
-// unit) and is built with clang into /tmp/aot_<name>_<hash>.dylib, cached by
-// content.  The run entries take the host's TContext, so the dylib works on
-// the host's heap, DEFS and callbacks.
+// unit) and is built with the CPU JIT's compiler (cpu_cc) into
+// /tmp/aot_<name>_<hash>.dylib, cached by content.  The run entries take the
+// host's TContext, so the dylib works on the host's heap, DEFS and callbacks.
 
 #ifndef THVM_AOT_BUILD_INCLUDED
 #define THVM_AOT_BUILD_INCLUDED
@@ -34,8 +34,8 @@ static u64 aot_fnv1a64(const char *s) {
 }
 
 // The dylib's source: runtime, emitted program, run entries.  Caller frees.
-static char *aot_wrap_emit_for_dylib(const char *emit_src,
-                                     const char *name) {
+fn char *aot_wrap_emit_for_dylib(const char *emit_src,
+                                 const char *name) {
   size_t cap = (size_t)thvm_runtime_src_len + strlen(emit_src)
              + strlen(name) * 8 + 8192;
   char *out = (char *)malloc(cap);
@@ -236,7 +236,7 @@ fn char const *aot_exe_link_flags(void) {
 #endif
 }
 
-// The dylib's path (caller frees), or NULL with clang's errors on stderr.  A
+// The dylib's path (caller frees), or NULL with the compiler's errors on stderr.  A
 // file already at the content-hashed path is reused.
 fn char *thvm_aot_compile_to_dylib(u32 def_id, const char *name) {
   if (def_id >= DEFS_CAP || name == NULL) return NULL;
@@ -292,10 +292,10 @@ fn char *thvm_aot_compile_to_dylib(u32 def_id, const char *name) {
   cpu_jit_tmp_path(tmp_path, sizeof tmp_path, dyl_path);
   char cmd[2048];
   snprintf(cmd, sizeof cmd,
-    "clang -O2 -fPIC -std=c11 -Wno-everything "
+    "%s -O2 -fPIC -std=c11 -w "
     "-DACCELERATE_NEW_LAPACK -DTHVM_HAS_WL_BRIDGE %s%s "
     "-o '%s' '%s' 2>&1",
-    aot_host_defines(), dylib_flags, tmp_path, src_path);
+    cpu_cc(), aot_host_defines(), dylib_flags, tmp_path, src_path);
 
   FILE *p = popen(cmd, "r");
   if (!p) return NULL;
@@ -303,15 +303,15 @@ fn char *thvm_aot_compile_to_dylib(u32 def_id, const char *name) {
   int saw_error = 0;
   while (fgets(line, sizeof line, p) != NULL) {
     if (strstr(line, "error:") != NULL) {
-      fprintf(stderr, "thvm_aot_compile_to_dylib: clang: %s", line);
+      fprintf(stderr, "thvm_aot_compile_to_dylib: %s: %s", cpu_cc(), line);
       saw_error = 1;
     }
   }
   int rc = pclose(p);
   if (rc != 0 || saw_error) {
     fprintf(stderr,
-      "thvm_aot_compile_to_dylib: clang failed (rc=%d) for %s\n",
-      rc, src_path);
+      "thvm_aot_compile_to_dylib: %s failed (rc=%d) for %s\n",
+      cpu_cc(), rc, src_path);
     remove(tmp_path);
     return NULL;
   }

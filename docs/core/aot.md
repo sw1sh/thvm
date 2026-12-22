@@ -48,12 +48,12 @@ Three result shapes per `dispatch(task)` call:
 | `src/aot/resolve.c` | `aot_resolve` walks values up the cont tree without C recursion |
 | `src/aot/worker.c` | `AotBarrier` + `AotRun` + seed/work-phase pattern; `aot_run_serial` (T=1) + `aot_run_parallel` (T>1) |
 | `src/aot/emit.c` | `thvm_aot_emit_program(def_id, name)` - walks a TDef'd body and produces compilable C source |
-| `src/aot/build.c` | drives clang to compile the emitted C into a dylib for `TAOTCompile` / `TAOTRun` |
+| `src/aot/build.c` | compiles the emitted C into a dylib with the CPU JIT's compiler (`THVM_CPU_CC`, else clang, cc or gcc) for `TAOTCompile` / `TAOTRun` |
 | `src/aot/metal_emit.c` | Metal-targeted emit for `TAOTRun[..., Method -> "Metal"]` |
 | `src/aot/_.c` | bundle that `src/thvm.c` includes |
 | `tests/test_aot_emit.c` | unit tests on the emit string |
-| `tests/test_aot_build.c` | end-to-end via the `TAOTCompile` path (emit -> clang -> dlopen) |
-| `tests/test_aot_e2e.c` | end-to-end: emit -> wrap -> clang -> run -> match expected |
+| `tests/test_aot_build.c` | end-to-end via the `TAOTCompile` path (emit -> compile -> dlopen) |
+| `tests/test_aot_e2e.c` | end-to-end: emit -> wrap -> compile -> run -> match expected |
 | `tests/test_aot_e2e_bench.c` | AOT-emit vs hand-coded `count` perf compare |
 | `tests/test_aot_metal.c`, `tests/test_aot_metal_run.c` | Metal-target emit + run smoke + correctness |
 | `tests/test_bend_tree_sum.c` | hand-coded reference program (the canonical fork-friendly shape) |
@@ -155,7 +155,7 @@ static AotResult par_count_entry(AotProgram *p, AotTask *t) {
 ```
 
 `TAOTCompile[name]` drives `src/aot/build.c`: it wraps the emit with a
-runtime preamble, shells out to clang, and dlopens the resulting
+runtime preamble, shells out to the C compiler, and dlopens the resulting
 dylib. `TAOTRun[name, input]` dispatches into that dylib. The
 host-vs-dylib heap-globals issue is bridged by the runtime-OPS
 function-pointer ABI that `build.c` injects into the wrapper.
@@ -173,7 +173,7 @@ external-process harness. Each test:
 3. Wraps it: prepends `#include "<repo>/src/thvm.c"` for the runtime,
    appends a `main()` that registers the program, builds the input
    Term, calls `aot_run_serial`, prints the result.
-4. Invokes `clang -O2 ... /tmp/aot_e2e_<name>.c` to produce a
+4. Invokes the C compiler on `/tmp/aot_e2e_<name>.c` to produce a
    standalone binary.
 5. `popen`s the binary, parses `result tag=N val=N`, asserts.
 

@@ -58,7 +58,7 @@ update the matching row here in the same change. The ATP rows (`THVM_ATP*`,
 | `THVM_THREADS` | (impl) | CPU worker-thread count. |
 | `THVM_CPU_JIT_WARMUP` | 0 | Any nonzero value runs every kernel the JIT would take in the UOp walker, however warm the caches are: the batched precompile at realize (`THVM_CPU_JIT_PARALLEL`) builds nothing, and the dispatch neither compiles nor loads a dylib cached under `/tmp`. Kernels that match a BLAS pattern still dispatch to cblas unless `THVM_CPU_BLAS_DISABLE=1`. Unset or 0, a kernel compiles on its first fire. Walker-mode test runs set `1000000000`. Read once per process. |
 | `THVM_CPU_JIT_PARALLEL` | on | Batched cold-start precompile: at realize, every kernel the JIT takes compiles into one combined dylib before the dispatch fires it (none under `THVM_CPU_JIT_WARMUP`). `0` leaves each kernel to compile at its own fire. |
-| `THVM_CPU_CC` | `$CC`, else clang / cc / gcc | C compiler for CPU JIT kernels (clang-only flags are added only for clang). |
+| `THVM_CPU_CC` | `$CC`, else clang / cc / gcc | C compiler for CPU JIT kernels and for ahead-of-time modules (clang-only flags are added only for clang). |
 | `THVM_CPU_JIT_VERBOSE` | off | Show the C compiler's diagnostics when a JIT compile fails (a failed kernel runs in the interpreter; thvm warns once). |
 | `THVM_CPU_UOP_WALK_TRACE` | off | Trace each UOp-walk entry (lift outcome + root op). |
 | `THVM_TRACE_RENDER_DECLINE` | off | Print why the C kernel renderer declined a kernel (overflow, untyped slot, or a body reading an unclaimed input slot), sending it to the CPU walker. |

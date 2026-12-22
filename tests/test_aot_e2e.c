@@ -3,7 +3,7 @@
 // Phase 2 iter 7: end-to-end pipeline.  Demonstrates that
 // thvm_aot_emit_program produces a C source string that:
 //
-//   1. Compiles standalone (via clang) when wrapped with a
+//   1. Compiles standalone when wrapped with a
 //      `#include "src/thvm.c"` and a generated `main()`.
 //   2. Runs to a result equivalent to what the interpreter (or
 //      the hand-coded test_bend_tree_sum) would produce.
@@ -119,9 +119,9 @@ static int compile_e2e_binary(const char *emit_src,
 
   char cmd[2048];
   snprintf(cmd, sizeof cmd,
-    "clang -O0 -std=c11 -Wno-everything -DACCELERATE_NEW_LAPACK %s"
+    "%s -O0 -std=c11 -w -DACCELERATE_NEW_LAPACK %s"
     "-o '%s' '%s' %s 2>&1",
-    aot_host_defines(), out_bin_path, src_path, aot_exe_link_flags());
+    cpu_cc(), aot_host_defines(), out_bin_path, src_path, aot_exe_link_flags());
 
   FILE *p = popen(cmd, "r");
   if (!p) return -1;
@@ -129,7 +129,7 @@ static int compile_e2e_binary(const char *emit_src,
   while (fgets(line, sizeof line, p) != NULL) {
     // Surface the first error/warning so failures are diagnosable.
     if (strstr(line, "error:") != NULL) {
-      fprintf(stderr, "clang: %s", line);
+      fprintf(stderr, "%s: %s", cpu_cc(), line);
     }
   }
   return pclose(p);
@@ -321,15 +321,15 @@ int main(void) {
 
     char cmd[2048];
     snprintf(cmd, sizeof cmd,
-      "clang -O0 -std=c11 -Wno-everything -DACCELERATE_NEW_LAPACK %s"
+      "%s -O0 -std=c11 -w -DACCELERATE_NEW_LAPACK %s"
       "-o /tmp/aot_e2e_count /tmp/aot_e2e_count.c %s 2>&1",
-      aot_host_defines(), aot_exe_link_flags());
+      cpu_cc(), aot_host_defines(), aot_exe_link_flags());
     FILE *p = popen(cmd, "r");
     CHECK(p != NULL);
     char line[1024];
     while (fgets(line, sizeof line, p) != NULL) {
       if (strstr(line, "error:") != NULL) {
-        fprintf(stderr, "clang: %s", line);
+        fprintf(stderr, "%s: %s", cpu_cc(), line);
       }
     }
     int rc = pclose(p);
@@ -461,15 +461,15 @@ int main(void) {
 
     char cmd[2048];
     snprintf(cmd, sizeof cmd,
-      "clang -O0 -std=c11 -Wno-everything -DACCELERATE_NEW_LAPACK %s"
+      "%s -O0 -std=c11 -w -DACCELERATE_NEW_LAPACK %s"
       "-o /tmp/aot_e2e_fib /tmp/aot_e2e_fib.c %s 2>&1",
-      aot_host_defines(), aot_exe_link_flags());
+      cpu_cc(), aot_host_defines(), aot_exe_link_flags());
     FILE *p = popen(cmd, "r");
     CHECK(p != NULL);
     char line[1024];
     while (fgets(line, sizeof line, p) != NULL) {
       if (strstr(line, "error:") != NULL) {
-        fprintf(stderr, "clang: %s", line);
+        fprintf(stderr, "%s: %s", cpu_cc(), line);
       }
     }
     int rc = pclose(p);
@@ -521,15 +521,15 @@ int main(void) {
       fclose(f);
       char cmd[2048];
       snprintf(cmd, sizeof cmd,
-        "clang -O0 -std=c11 -Wno-everything -DACCELERATE_NEW_LAPACK %s"
+        "%s -O0 -std=c11 -w -DACCELERATE_NEW_LAPACK %s"
         "-o /tmp/aot_e2e_ctr6 /tmp/aot_e2e_ctr6.c %s 2>&1",
-        aot_host_defines(), aot_exe_link_flags());
+        cpu_cc(), aot_host_defines(), aot_exe_link_flags());
       FILE *p = popen(cmd, "r");
       CHECK(p != NULL);
       if (p != NULL) {
         char line[1024];
         while (fgets(line, sizeof line, p) != NULL) {
-          if (strstr(line, "error:") != NULL) fprintf(stderr, "clang: %s", line);
+          if (strstr(line, "error:") != NULL) fprintf(stderr, "%s: %s", cpu_cc(), line);
         }
         CHECK_EQ(pclose(p), 0);
       }
