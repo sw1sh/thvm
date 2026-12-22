@@ -33,6 +33,8 @@ reboot, per a hard project constraint).
 | `bench_torch.py` | PyTorch | always CPU; `COMPILE=1` for `torch.compile` |
 
 All three read `IN H OUT BS WARMUP STEPS` from the environment.
+The scripts look for `py/` in this checkout and `tinygrad/` next to it.
+Set `THVM_PY` or `TINYGRAD` to use a different directory.
 
 ```bash
 # from the repo root (build the thvm dylib first: make py)

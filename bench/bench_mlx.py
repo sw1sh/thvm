@@ -1,6 +1,7 @@
 """MLX BS=512 beautiful_mnist train step bench."""
+from pathlib import Path
 import os, time, sys
-sys.path.insert(0, '/Users/swish/src/tinygrad')
+sys.path.insert(0, os.environ.get("TINYGRAD", str(Path(__file__).resolve().parents[2] / "tinygrad")))
 import mlx.core as mx
 import mlx.nn as nn
 import mlx.optimizers as optim

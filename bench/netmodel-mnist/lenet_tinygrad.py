@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """tinygrad reference for the LeNet Metal tutorial: the SAME architecture as
-Wolfram NetModel["LeNet"] -- Conv2d(1->20, 5x5) -> ReLU -> 2x2 max-pool ->
+Wolfram NetModel["LeNet"]. The layers are Conv2d(1->20, 5x5) -> ReLU -> 2x2 max-pool ->
 Conv2d(20->50, 5x5) -> ReLU -> 2x2 max-pool -> Flatten -> Linear(800->500) ->
 ReLU -> Linear(500->10), trained from scratch on a small MNIST subset by
 full-batch SGD, then evaluated on a held-out test set.

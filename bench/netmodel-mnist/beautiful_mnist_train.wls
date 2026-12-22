@@ -11,7 +11,7 @@
 
    CPU only: this is the net the project flags as over-fusing the backward
    into 1300+ kernels and orphaning the Metal GPU on dispatch (reboot to
-   clear) -- prescreen TKernelCount[] on DEV=cpu before any Metal train.
+   clear). Prescreen TKernelCount[] on DEV=cpu before any Metal train.
 
    Run:  wolframscript -file beautiful_mnist_train.wls *)
 

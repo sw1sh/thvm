@@ -10,8 +10,9 @@ compare kernel quality (not dispatch overhead) at a compute-bound size:
 Force the CPU backend with CPU=1 (tinygrad defaults to METAL on macOS):
     CPU=1 STEPS=200 python3 bench/mlp_bench/bench_tinygrad.py
 """
+from pathlib import Path
 import os, sys, time
-sys.path.insert(0, os.environ.get("TINYGRAD", "/Users/swish/src/tinygrad"))
+sys.path.insert(0, os.environ.get("TINYGRAD", str(Path(__file__).resolve().parents[3] / "tinygrad")))
 
 from tinygrad import Tensor, TinyJit, nn, Device, GlobalCounters, Context
 from tinygrad.helpers import getenv

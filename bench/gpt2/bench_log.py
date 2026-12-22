@@ -1,7 +1,7 @@
 """Local stand-in for tinygrad's extra/bench_log.py (BenchEvent +
 WallTimeEvent). tinygrad's lives under its repo `extra/` (not the
 tinygrad frontend surface), so the gpt2 example carries a minimal
-no-influxdb copy here -- same API, same wall-time accumulation."""
+copy with the same API and wall-time accounting, without InfluxDB."""
 import time
 from enum import Enum
 

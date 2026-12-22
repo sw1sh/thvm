@@ -4,9 +4,8 @@
 // in a synthetic KernelEntry exactly as the schedule's materialize lift
 // would, and times DEFAULT_BACKEND->dispatch_kernel in a steady-state
 // loop drained by one buf_read.  The same binary runs on CPU, Metal
-// (macOS) and CUDA (Linux+CUDA pod) by selecting DEV={cpu,metal,cuda} --
-// an apples-to-apples comparison of thvm's own codegen across backends
-// (no vendor BLAS path).
+// (macOS) and CUDA (Linux+CUDA pod) via DEV={cpu,metal,cuda}.
+// This compares thvm code generation across backends without vendor BLAS.
 //
 //   build (cpu/metal): make bin/xbackend_bench
 //   build (cuda pod):  CUDA on, -DTHVM_HAS_CUDA wired by the Makefile
