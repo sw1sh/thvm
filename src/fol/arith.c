@@ -219,6 +219,41 @@ fn void fol_arith_num(u32 lab, const FolArNum *x) {
   fol_ar_prec_place(lab, FOL_AR_K_NUM);
 }
 
+// Forgets the symbols at labels from end on. The caller is about to give
+// those labels to other symbols: a value that kept one would then be
+// equal to whatever symbol takes it next.
+fn void fol_arith_truncate(u32 end) {
+  u32 n = 0u;
+  for (u32 k = 0u; k < g_fol_ar_nnum; k++) {
+    u32 lab = g_fol_ar_num_lab[k];
+    if (lab >= end) {
+      g_fol_ar_sym[lab].kind = FOL_AR_K_NONE;
+      g_fol_ar_nreg--;
+      continue;
+    }
+    g_fol_ar_num[n] = g_fol_ar_num[k];
+    g_fol_ar_num_lab[n] = lab;
+    g_fol_ar_sym[lab].num = n++;
+  }
+  if (n < g_fol_ar_nnum) {
+    g_fol_ar_nnum = n;
+    memset(g_fol_ar_numht, 0, (size_t)g_fol_ar_numht_n * sizeof *g_fol_ar_numht);
+    for (u32 k = 0u; k < n; k++) {
+      fol_ar_num_index(k);
+    }
+  }
+  for (u32 s = 0u; s < FOL_AR_NSORTS; s++) {
+    for (u32 op = 0u; op < FOL_AR_NOPS; op++) {
+      u32 lab = g_fol_ar_op_lab[s][op];
+      if (lab != 0u && lab >= end) {
+        g_fol_ar_op_lab[s][op] = 0u;
+        g_fol_ar_sym[lab].kind = FOL_AR_K_NONE;
+        g_fol_ar_nreg--;
+      }
+    }
+  }
+}
+
 fn void fol_arith_op(u32 lab, int s, FolArOp op) {
   FolArSym *y = fol_ar_slot(lab);
   if (y == NULL || s < 0 || s >= FOL_AR_NSORTS) {

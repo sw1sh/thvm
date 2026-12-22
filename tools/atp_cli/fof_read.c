@@ -182,6 +182,7 @@ static void pc_sym_truncate(int n) {
     while (pc_sym_ht[h] != 0) h = (h + 1u) & (PC_SYM_HT - 1u);
     pc_sym_ht[h] = i + 1;
   }
+  fol_arith_truncate(pc_lab_of(n));
 }
 
 // ===================================================================

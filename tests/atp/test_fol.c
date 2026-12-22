@@ -84,7 +84,15 @@ static void ar_setup(void) {
   fol_arith_set_hooks(&hooks);
 }
 
+// Numerals named in the order evaluation reaches them, as the solver does.
+static u32 g_ar_next = 0u;
+static u32 ar_numeral_next(const FolArNum *x) {
+  fol_arith_num(g_ar_next, x);
+  return g_ar_next++;
+}
+
 static int ar_int_constant(u32 lab) {
+
   return lab == L_a || lab == L_b || lab == L_c;
 }
 
@@ -94,6 +102,19 @@ static FolClause *ar_clause(u32 n, const Term *atoms, const u8 *signs) {
     c->lits[i] = (FolLit){.atom = atoms[i], .sign = signs[i]};
   }
   return c;
+}
+
+// The label of the numeral that a + b evaluates to, read off P(a + b).
+static u32 ar_sum_label(int a, int b) {
+  u8 taut = 0u;
+  FolClause *c = ar_clause(1u, (Term[]){pred1(P_P, ar_sum(ar_num(a), ar_num(b)))}, (u8[]){0u});
+  FolClause *d = fol_arith_simplify(c, &taut);
+  u32 lab = (d != NULL && d->n_lits == 1u) ? term_ext(term_ctr_at(d->lits[0].atom, 0u)) : 0u;
+  if (d != NULL) {
+    fol_clause_free(d);
+  }
+  fol_clause_free(c);
+  return lab;
 }
 
 // One bit per valuation of the four fixture atoms, independent of GS names.
@@ -11580,6 +11601,32 @@ int main(void) {
         cnf_free(s);
       }
     }
+    fol_arith_reset();
+  }
+
+  TEST_BEGIN("fol/arith-truncate");
+  {
+    // A lane names 12 and 10, gives up, and its labels go to the next
+    // lane. There 8 takes the first of them, and 12 must not still own it.
+    ar_setup();
+    FolArHooks hooks = {.value = ar_value, .truth = ar_truth,
+                        .numeral = ar_numeral_next, .operation = ar_operation};
+    fol_arith_set_hooks(&hooks);
+    g_ar_next = 300u;
+    CHECK_EQ(ar_sum_label(5, 7), 300u);
+    CHECK_EQ(ar_sum_label(5, 5), 301u);
+    CHECK_EQ(ar_sum_label(5, 7), 300u);
+    fol_arith_op(302u, FOL_AR_INT, FOL_AR_ISINT);
+    CHECK(fol_arith_symbol(300u) && fol_arith_symbol(302u));
+    fol_arith_truncate(300u);
+    CHECK(!fol_arith_symbol(300u) && !fol_arith_symbol(301u) && !fol_arith_symbol(302u));
+    g_ar_next = 300u;
+    CHECK_EQ(ar_sum_label(3, 5), 300u);
+    CHECK_EQ(ar_sum_label(5, 7), 301u);
+    CHECK_EQ(ar_sum_label(2, 5), ar_lab(7));
+    CHECK(fol_arith_on());
+    fol_arith_truncate(0u);
+    CHECK(!fol_arith_on() && !fol_arith_symbol(AR_SUM) && !fol_arith_symbol(ar_lab(7)));
     fol_arith_reset();
   }
 
