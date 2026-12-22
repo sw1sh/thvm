@@ -5,13 +5,13 @@ reduces, and how the runtime materializes it.
 
 The pieces:
 
-1. **Cell layout** — what a grad cell actually is in heap memory
-2. **Chain rule** — per-operator adjoints emitted by `interact_grad`
-3. **Leaf rule + target routing** — how the per-target gradient gets extracted
-4. **Reduction** — wnf as the only driver; "stronger HNF" via active-child descent
-5. **Higher-order** — composing TGrad with itself
-6. **Materialization** — how the chain-rule output gets compiled into kernels
-7. **Profiling** — using `TProfile` to spot allocation leaks
+1. **Cell layout** - what a grad cell actually is in heap memory
+2. **Chain rule** - per-operator adjoints emitted by `interact_grad`
+3. **Leaf rule + target routing** - how the per-target gradient gets extracted
+4. **Reduction** - wnf as the only driver; "stronger HNF" via active-child descent
+5. **Higher-order** - composing TGrad with itself
+6. **Materialization** - how the chain-rule output gets compiled into kernels
+7. **Profiling** - using `TProfile` to spot allocation leaks
 
 ---
 
@@ -34,12 +34,12 @@ Two HVM4-style dup projections share this cell:
 
 Constructors live in [`src/uop/grad.c`](../../src/uop/grad.c):
 
-  - `uop_grad(y, gy)` — BWD projection, `target = 0`
-  - `uop_fwd(y, gy)` — FWD projection of the same cell
-  - `uop_grad_with_target(y, gy, target)` — BWD with target stored in slot 2
+  - `uop_grad(y, gy)` - BWD projection, `target = 0`
+  - `uop_fwd(y, gy)` - FWD projection of the same cell
+  - `uop_grad_with_target(y, gy, target)` - BWD with target stored in slot 2
 
 The `DUP_GRAD_FLAG` bit on the projection's ext field is what
-distinguishes a grad cell from a regular DUP/SUP — `wnf` and
+distinguishes a grad cell from a regular DUP/SUP - `wnf` and
 `redex_fire` dispatch to `interact_grad` instead of
 `interact_dup_X`.
 
@@ -48,7 +48,7 @@ recursion keeps a thread-static `GRAD_TARGET_STACK` so every
 sub-cell allocated during the rewrite inherits it (see
 [`src/interact/uop_grad.c:101-128`](../../src/interact/uop_grad.c#L101-L128)).
 At a leaf the rule emits `gy` on a tid match and a scalar zero on
-mismatch — no SUP/DUP scaffolding needed. When `target == 0` the
+mismatch - no SUP/DUP scaffolding needed. When `target == 0` the
 leaf falls back to emitting `SUP^{leaf_tid}(0, gy)` and the WL
 surface wraps the BWD with a per-leaf-tid DUP nest to project the
 target's gradient.
@@ -79,7 +79,7 @@ plus an outer combiner. The adjoint table mirrors tinygrad / JAX:
 | `FLIP(a, m)`      | `FLIP(gy, m)`                                                       |
 | `PAD(a, b/e)`     | `SHRINK(gy, [b_i, b_i + a.dim_i])`                                  |
 | `SHRINK(a, b/e)`  | `PAD(gy, [b_i, src.dim_i - e_i])`                                   |
-| `CAST(a, dt)`     | `CAST(gy, a.dtype)` — value-preserving                              |
+| `CAST(a, dt)`     | `CAST(gy, a.dtype)` - value-preserving                              |
 | `IWHERE(c, t, e)` | `gy_for_t = where(c, gy, 0)`; `gy_for_e = where(c, 0, gy)`; `c` gets none (tinygrad `mixin/gradient.py:81`) |
 | `GATHER(s, i, d)` | `gy_for_s = SCATTER(SUM, zeros(s.shape), i, gy, d, include_self=1)`: `gy` summed back into the positions `i` read; `i` gets none |
 | `SCATTER(b, i, s, d, SUM, self)` | `gy_for_s = GATHER(gy, i, d)`; `gy_for_b = gy` when `self`, else `SCATTER(REPLACE, gy, i, zeros(i.shape), d)` (`gy` with every written position zeroed); `i` gets none |
@@ -178,10 +178,10 @@ three keys, but the chain rule's straight recursion would re-walk
 shared sub-DAGs once per parent. Two open-addressed tables short
 this out:
 
-  - **`GRAD_MEMO`** — keyed on `(child, gy, target)`, returns the
+  - **`GRAD_MEMO`** - keyed on `(child, gy, target)`, returns the
     cached BWD reference so subsequent visits share the existing
     grad cell.
-  - **`GRAD_DEP`** — `grad_depends_on_target(t, target)` answers
+  - **`GRAD_DEP`** - `grad_depends_on_target(t, target)` answers
     "does this subgraph reach `target` at all?". Independent
     subtrees collapse to a scalar zero immediately, skipping the
     chain rule entirely. Crucial for multi-target VJPs where most
@@ -257,7 +257,7 @@ every grad cell would emit an extra EXPAND+ADD kernel.
 
 ## 4. Reduction: completing the BWD branch via wnf
 
-The realize loop is `wnf(res) → materialize → repeat` until no
+The realize loop is `wnf(res) -> materialize -> repeat` until no
 fresh kernels emit
 ([`src/schedule/realize.c:88-97`](../../src/schedule/realize.c#L88-L97)).
 **`wnf` is the only reducer in the hot path.** `nf` exists as an
@@ -267,9 +267,9 @@ not used by realize.
 The interesting wnf trigger is when it's pointed at a grad cell's
 BWD projection (`DP1+DUP_GRAD_FLAG`). Apply-phase dispatch at
 [`src/wnf/_.c:482-498`](../../src/wnf/_.c#L482-L498) calls
-`interact_grad(frame)`; the chain rule returns a new term — for a
+`interact_grad(frame)`; the chain rule returns a new term - for a
 binary op typically `UOP_ADD(BWD_a, BWD_b)` whose children are
-themselves fresh `DP1+grad` cells — and wnf re-enters on that
+themselves fresh `DP1+grad` cells - and wnf re-enters on that
 result. Without further help the re-entered wnf would stop at the
 ADD head and leave the two grad children unfired, since plain WHNF
 doesn't descend into UOP children.
@@ -285,8 +285,8 @@ ALO) is reduced before the rule.
 The TAG_F_UOP_CHILD stack-machine frames at
 [`src/wnf/_.c:214-243`](../../src/wnf/_.c#L214-L243) and
 [`src/wnf/_.c:787-828`](../../src/wnf/_.c#L787-L828) close that gap.
-On entering any UOP, wnf checks for an *active child* — DP0/DP1+grad,
-nested KERNEL, or nested ASSIGN — via
+On entering any UOP, wnf checks for an *active child* - DP0/DP1+grad,
+nested KERNEL, or nested ASSIGN - via
 [`uop_next_active_child`](../../src/interact/uop_grad.c#L1327). When
 found, it pushes a `TAG_F_UOP_CHILD` frame and descends into the
 child slot:
@@ -301,7 +301,7 @@ child slot:
      and treat it as WHNF.
 
 So the relevant guarantee is conditional, not universal: wnf called
-on a forward-only UOP doesn't go hunting for grad children — the
+on a forward-only UOP doesn't go hunting for grad children - the
 active-child scan still runs but `uop_child_is_active` returns
 false on every slot (no DP1+grad, no KERNEL, no ASSIGN anywhere
 in the subgraph), and wnf treats the UOP as WHNF immediately. The
@@ -325,7 +325,7 @@ shared subgraphs).
 
 ## 5. Higher-order
 
-`TGrad` returns a **symbolic** UOp graph — it's just a term, not a
+`TGrad` returns a **symbolic** UOp graph - it's just a term, not a
 materialized tensor. Apply `TGrad` to it again to get the Hessian
 (or higher derivative). The chain rule walks the inner-`TGrad`'s
 output as if it were any other UOp graph; the outer wnf pass drives
@@ -345,7 +345,7 @@ h = TGrad[g, x];        (* Hessian = gradient of gradient *)
 xNew = x - g / h;       (* Newton step *)
 ```
 
-Convergence is quadratic — five iterations to f32 precision for
+Convergence is quadratic - five iterations to f32 precision for
 `f(x) = 0.5*(x-3)^2 + 0.25*x^4`.
 
 ---
@@ -354,11 +354,11 @@ Convergence is quadratic — five iterations to f32 precision for
 
 `TRealize` calls `thvm_realize` (in
 [`src/schedule/realize.c`](../../src/schedule/realize.c)) which loops
-`wnf(res) → thvm_materialize` until no fresh kernels emit.
+`wnf(res) -> thvm_materialize` until no fresh kernels emit.
 `thvm_materialize` (in [`src/schedule/materialize.c`](../../src/schedule/materialize.c))
 walks the term, classifies realize boundaries (each compute UOP
 becomes a candidate), and emits one `KernelEntry` per boundary.
-Materialize never fires interactions; it's purely graph → kernel
+Materialize never fires interactions; it's purely graph -> kernel
 compile.
 
 Convergence is typically 2-3 iterations. Each iteration's wnf
@@ -373,10 +373,10 @@ hidden behind a still-active grad cell on the prior round.
 `inputs_cap` / `ops_cap` fields. Helpers in
 [`src/schedule/kernel_alloc.c`](../../src/schedule/kernel_alloc.c):
 
-  - `kernel_inputs_reserve(ke, needed)` — `realloc` to geometric
+  - `kernel_inputs_reserve(ke, needed)` - `realloc` to geometric
     capacity (init=8, doubles).
-  - `kernel_program_reserve(ke, needed)` — same for the program.
-  - `kernel_free_arrays(ke)` — release on dealloc.
+  - `kernel_program_reserve(ke, needed)` - same for the program.
+  - `kernel_free_arrays(ke)` - release on dealloc.
 
 `KERNEL_MAX_INPUT` / `KPROG_MAX_OPS` act as 1M sanity bounds (only
 trip on runaway allocation). The stack arrays in
@@ -423,9 +423,9 @@ round=2: cells=494 ...
 
 Companion APIs:
 
-  - `TProfileTable[ps]`   — side-by-side Tabular comparison
-  - `TProfileGrowth[ps]`  — round-over-round growth ratios
-  - `TProfilePlot[ps, k]` — line plot of metric `k` across snapshots
+  - `TProfileTable[ps]`   - side-by-side Tabular comparison
+  - `TProfileGrowth[ps]`  - round-over-round growth ratios
+  - `TProfilePlot[ps, k]` - line plot of metric `k` across snapshots
 
 The regression test [`wl/THVMLink/Tests/profile.wlt`](../../wl/THVMLink/Tests/profile.wlt)
 locks in allocation counts for known workloads, so bloat trips a

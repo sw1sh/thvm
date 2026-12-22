@@ -20,7 +20,7 @@ backed by a fused C++ `MLFluxDiTStep`) is the *production* forward and is the ca
 reference here. The `Export.wl` NetGraph builders (`BuildDoubleBlock`, `BuildSingleBlockFlux2`,
 `BuildVelocityNetwork`) are a second, CoreML-export-oriented construction; where they differ
 from `Generate.wl`/DIFF it is flagged (see §C, §I). The standalone `Transformer.wl` blocks are
-a third, **stale** copy and disagree on one point (concat order, §C) -- do not port from it.
+a third, **stale** copy and disagree on one point (concat order, §C) - do not port from it.
 
 ---
 
@@ -197,9 +197,9 @@ Per stream `s in {img, txt}` (weight prefixes: img=`attn.to_{q,k,v}`, `ff.*`;
 txt=`attn.add_{q,k}_proj`/`add_v_proj`, `ff_context.*`):
 
 **Attention phase**
-1. `n = LayerNorm(x_s)` -- standardize over feature axis (mean/var), eps 1e-6, **no affine**.
+1. `n = LayerNorm(x_s)` - standardize over feature axis (mean/var), eps 1e-6, **no affine**.
    (DIFF `self.norm1`; `Export.wl:BuildDoubleBlock` uses `LayerNorm2D`. Note: this is plain
-   LayerNorm, **not** RMSNorm -- distinct from the q/k norm below.)
+   LayerNorm, **not** RMSNorm - distinct from the q/k norm below.)
 2. `m = (1 + scale1_s) * n + shift1_s`  (broadcast the {3072} mod vectors over tokens).
 3. `q = m @ Wq_s^T`, `k = m @ Wk_s^T`, `v = m @ Wv_s^T`  -> each {S, 3072}.
 4. reshape q,k,v to {S, 24, 128} (heads).
@@ -215,7 +215,7 @@ txt=`attn.add_{q,k}_proj`/`add_v_proj`, `ff_context.*`):
    -> K,V have 512+256 = **768 tokens**.  **TEXT FIRST, then image.**
    (DIFF: `key = torch.cat([encoder_key, key], dim=1)` (text=encoder first);
    `Export.wl:BuildDoubleBlock` `cat_k = {"txt_rope_k","img_rope_k"}` text-first.
-   **FLAG**: stale `Transformer.wl:FluxDoubleBlock` concats `{img,txt}` img-first -- WRONG,
+   **FLAG**: stale `Transformer.wl:FluxDoubleBlock` concats `{img,txt}` img-first - WRONG,
    do not use.)
 8. attention: `softmax(Q_s K^T / sqrt(128)) V`, multi-head (24 heads, head_dim 128), no mask.
    -> {S_s, 3072}.
@@ -251,7 +251,7 @@ same for all 20 blocks. Per block:
 1. `n = LayerNorm(x)` (eps 1e-6, no affine).
    (**FLAG**: `Export.wl:BuildSingleBlockFlux2` uses `LayerNorm2D` (standardize). DIFF
    `self.norm` for the single block is also LayerNorm. The stale `Transformer.wl:FluxSingleBlock`
-   uses `RMSNorm2D` -- mismatch; trust LayerNorm.)
+   uses `RMSNorm2D` - mismatch; trust LayerNorm.)
 2. `m = (1 + single_scale) * n + single_shift`.
 3. **fused projection** `to_qkv_mlp_proj`: `p = m @ W^T` ->
    {768, 3*3072 + 2*9216 = 9216 + 18432 = **27648**}.
@@ -275,7 +275,7 @@ Output {768, 3072}. Repeat 20x.
    PartLayer[{txtSeqLen+1 ;; seqLen}]`.)
 2. `n = LayerNorm(img)` (eps 1e-6, no affine).
 3. **final modulation** (`norm_out.linear`, **has bias**): `ms = silu(vec) @ W^T + b` ->
-   {2*3072=6144}; split into `(scale, shift)` each {3072} (**scale first, then shift** --
+   {2*3072=6144}; split into `(scale, shift)` each {3072} (**scale first, then shift** -
    `Export.wl:fullFinalLayer` `get_scale=PartLayer[1]`, `get_shift=PartLayer[2]`).
 4. `m = (1 + scale) * n + shift`.
 5. `out = m @ proj_out.weight^T` (+ bias if present) -> {256, **128**} (= velocity).
@@ -332,8 +332,8 @@ interleave-repeated freqs `[f0,f0,f1,f1,...]`. Confirmed by:
 - `RoPE.wl:RotateHalf` (reshape to `{n,2}`, output `[-x2, x1]` per pair).
 
 > **DO NOT** implement the half-split convention (`x[:64]`, `x[64:]`, rotate as
-> `concat(-x2, x1)`) for the **FLUX.2** transformer -- that is `use_real_unbind_dim=-2`
-> and gives wrong results. (The Qwen3 encoder DOES use the half-split convention, §E --
+> `concat(-x2, x1)`) for the **FLUX.2** transformer - that is `use_real_unbind_dim=-2`
+> and gives wrong results. (The Qwen3 encoder DOES use the half-split convention, §E -
 > they are different. This is the #1 cross-port pitfall.)
 
 ---
@@ -395,7 +395,7 @@ latent `z {256,128}`; output is `image {3,256,256}`. Data flow is **NCHW** throu
 
 **Pre-decode (denorm + unpatchify):**
 1. **BatchNorm denorm**: `z = z * sqrt(bn.running_var + 1e-4) + bn.running_mean` (the VAE here
-   normalizes the latent with a BN instead of the usual scaling/shift scalars -- CFG has no
+   normalizes the latent with a BN instead of the usual scaling/shift scalars - CFG has no
    scaling_factor; `Generate.wl` uses `bn.running_var/mean`, `export_full_pipeline_q8.wls` uses
    eps 1e-5). -> {256,128}.
 2. **unpatchify** {256,128} -> {1,32,32,32} NCHW:
@@ -427,9 +427,9 @@ All GroupNorm eps 1e-6.
 13. `image = clip((out + 1)/2, 0, 1)`, CHW->HWC, RGB. (`Generate.wl` tail / `DecodeLatent`.)
 
 > Note the WL `VAE.wl` uses `BatchNormalizationLayer[]` placeholders where the real net uses
-> **GroupNorm(32)** -- trust `Generate.wl`/`Export.wl:VAEGroupNorm` (GroupNorm, 32 groups).
+> **GroupNorm(32)** - trust `Generate.wl`/`Export.wl:VAEGroupNorm` (GroupNorm, 32 groups).
 > The conv weight layout in safetensors is PyTorch OIHW `{out,in,kh,kw}`; `Generate.wl`
-> transposes to OHWI for MLX -- thvm should use whatever layout its conv expects.
+> transposes to OHWI for MLX - thvm should use whatever layout its conv expects.
 
 ---
 
@@ -468,7 +468,7 @@ return z                                          # denoised latent -> VAE
 (`Generate.wl` loop; `dt = sigmaNext - sigma`; `z = z + dt*velocity`.)
 
 > A simpler linear schedule `sigma[i] = 1 - i/n` appears in `Export.wl:BuildSamplerLoop`
-> (a CoreML placeholder) -- ignore it; the production schedule is the time-shifted one above.
+> (a CoreML placeholder) - ignore it; the production schedule is the time-shifted one above.
 
 ---
 
@@ -506,7 +506,7 @@ which read these exact keys. `{i}` = block index.
 | `ff.linear_in.weight` / `ff.linear_out.weight` | img MLP in (->18432) / out (C.2.13-15) |
 | `ff_context.linear_in.weight` / `ff_context.linear_out.weight` | txt MLP in/out |
 
-(No per-block modulation tensors -- modulation is the shared `*_modulation.linear` above.
+(No per-block modulation tensors - modulation is the shared `*_modulation.linear` above.
 No bias on any double-block weight.)
 
 **Single block `single_transformer_blocks.{i}.` (i = 0..19):**
@@ -549,11 +549,11 @@ parameterized only by `dim=3072, heads=24, head_dim=128, mlp_dim=9216`:
 
 The WL `Export.wl` hand-builds these with ~200 lines of NetGraph each and then *manually
 chains* them (`BuildMergedDoubleBlocks`, `BuildMergedSingleBlocks` build the connection lists
-by hand) -- in thvm this collapses to a single `for i in range(5)` / `for i in range(20)`
+by hand) - in thvm this collapses to a single `for i in range(5)` / `for i in range(20)`
 over a parameter dict keyed by `i`. Similarly the **36 Qwen3 layers** (§E) are one template
-x36 (`Generate.wl:Qwen3EncodeMLX` already does this as a clean Python-style loop -- port that
+x36 (`Generate.wl:Qwen3EncodeMLX` already does this as a clean Python-style loop - port that
 shape, not the `Export.wl` per-layer NetGraph copy-paste). The **shared modulation** is
-computed once and broadcast to every block -- do not recompute per block.
+computed once and broadcast to every block - do not recompute per block.
 
 The VAE up-blocks are a near-loop: 4 levels x (3 resnets + maybe upsample), differing only in
 `(inCh, outCh, hasUpsample)`. A small table `[(512,512,T),(512,512,T),(512,256,T),(256,128,F)]`
@@ -563,20 +563,20 @@ The VAE up-blocks are a near-loop: 4 levels x (3 resnets + maybe upsample), diff
 
 - **Multi-axis RoPE** (§D): the 4-axis interleaved freq build + position-id construction
   (`{0,h,w,0}` img, `{0,0,0,i}` txt). cos/sin are computed once and reused by all blocks.
-  This is the single highest-risk parity item (interleaved vs half-split -- and the Qwen3
+  This is the single highest-risk parity item (interleaved vs half-split - and the Qwen3
   encoder uses the *other* convention, §E).
-- **Timestep sinusoidal embed + time MLP + the three modulation projections** (§C.1) -- once per step.
-- **Joint-attention concat order** (text-first, §C.2.7 / bridge §C.3) -- a fixed wiring choice,
+- **Timestep sinusoidal embed + time MLP + the three modulation projections** (§C.1) - once per step.
+- **Joint-attention concat order** (text-first, §C.2.7 / bridge §C.3) - a fixed wiring choice,
   but a known footgun (the stale `Transformer.wl` got it backwards).
 - **Final layer** (LayerNorm + final modulation w/ bias + proj_out + unpatchify) (§C.5).
-- **VAE decoder** (§F): conv/groupnorm/resnet/attention/upsample -- structurally unlike the DiT,
+- **VAE decoder** (§F): conv/groupnorm/resnet/attention/upsample - structurally unlike the DiT,
   plus the BN-denorm + unpatchify pre-step.
 - **Sampler schedule** (§G): the time-shifted sigma formula (resolution-dependent `mu`).
 - **Tokenizer** (§E bottom): host-side BPE + chat template; thvm only consumes `input_ids`.
 
 **Copy-paste in the WL impl that a thvm loop eliminates:** `Export.wl` lines ~590-921 (the two
 block builders are each fully written out), and ~1003-1263 (`BuildMergedSingleBlocksA/B`,
-`BuildMergedSingleBlocks`, `BuildMergedDoubleBlocks` -- three near-identical hand-rolled chain
+`BuildMergedSingleBlocks`, `BuildMergedDoubleBlocks` - three near-identical hand-rolled chain
 constructors that exist only to satisfy CoreML's ~15-layer graph limit; thvm has no such limit
 and needs exactly one loop each).
 
@@ -589,7 +589,7 @@ and needs exactly one loop each).
    **RMSNorm**. Trust LayerNorm (eps 1e-6, no affine). The **q/k** norm is separately RMSNorm
    per-head in all impls.
 2. **Joint-attention K/V concat order**: text-first (`concat(txt, img)`) per DIFF, `Export.wl`,
-   `Generate.wl`. Stale `Transformer.wl:FluxDoubleBlock` is img-first -- wrong.
+   `Generate.wl`. Stale `Transformer.wl:FluxDoubleBlock` is img-first - wrong.
 3. **Latent size**: production is **256 img tokens / 16x16 latent / 32x32 feature map** for
    256x256 output; `FluxGenerate`'s `Round[imgSize/32]` is a latent-side stride, not imgSeqLen.
 4. **VAE latent denorm**: a **BatchNorm** (`bn.running_mean/var`), not a scalar
@@ -608,13 +608,13 @@ and needs exactly one loop each).
   **AutoencoderKLFlux2** decode (BN-denorm + 2x2 unpatchify + conv/resnet/mid-attn/3x upsample)
   to a 256x256 RGB image.
 - The **RoPE is interleaved** (`use_real_unbind_dim=-1`, freqs `repeat_interleave(2)`); the
-  **Qwen3 RoPE is half-split** -- mixing them up is the top parity bug. All norms eps=1e-6;
+  **Qwen3 RoPE is half-split** - mixing them up is the top parity bug. All norms eps=1e-6;
   all transformer Linears are bias-free except `norm_out.linear`/`proj_out`.
 - The 25 DiT blocks + 36 Qwen3 layers are **3 looped templates**; only RoPE, modulation,
   the final layer, the VAE, and the scheduler are genuinely per-component. The WL source
-  hand-unrolls all blocks (CoreML constraint) -- thvm replaces that with three `for` loops.
+  hand-unrolls all blocks (CoreML constraint) - thvm replaces that with three `for` loops.
 - All facts cited to WL `Generate.wl`/`Export.wl`/`RoPE.wl`/`TextEncoders.wl`/`VAE.wl` +
   HF configs + diffusers `transformer_flux2.py`; disagreements between the three WL
   implementations are flagged inline (norm type, concat order, latent size, denorm, schedule).
 
-File: `/Users/swish/src/thvm/docs/flux_forward_spec.md`
+File: `docs/NN/flux_forward_spec.md`

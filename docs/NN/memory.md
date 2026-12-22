@@ -355,7 +355,7 @@ Metal buffers to the freelist risks reusing storage too early.
 Fusion is the largest real memory win, because an unfused chain
 allocates every intermediate output.  The current direction is:
 
-1. Let `realize_classify` pick larger legal boundaries.
+1. Let `bufferize_classify` (`src/schedule/bufferize_classify.c`) pick larger legal boundaries.
 2. Let `rangeify` lower movement, elementwise, and reduction chains
    into one scalar graph.
 3. Let tile/scalar renderers consume that graph.
@@ -365,30 +365,13 @@ This avoids backend-specific custom kernels as the main solution.
 Metal GEMM and conv fast paths may exist as compatibility or parity
 bridges, but the target path is lowered primitives plus search.
 
-Boundary fusion policy now runs through a named realize-map rewrite
-harness in `src/schedule/realize_rewrite.c`.  `realize_classify`
-seeds conservative boundaries, then applies rules such as
-`inline-constants`, `inline-large-expand-fanout`,
-`remove-removable-bufferize`, `inline-pure-fanout-probe`, and
-`metal-tile-fanin-cap`.  Set
-`DUMP_REWRITE=1` or `DUMP_FUSION_REWRITE=1` to print the rule hit
-summary for a materialization.  This is the first slice of the
-tinygrad-style approach: keep fusion decisions as explicit rewrite
-rules with legality/cost guards, rather than as untracked classifier
-branches or backend-specific custom kernels.
-
-The broad pure fanout probe is still default-off.  The default
-`remove-removable-bufferize` rule covers small pure fanout first; the
-probe remains useful for explicitly testing larger movement-heavy
-fanout.  It refuses producers that feed any reduce-reachable consumer
-chain, because BS=32 `beautiful_mnist` showed those relaxations merge
-movement fanout into fat reduce kernels that fall back to `metal-jit`.
-Use `DUMP_FUSION_REWRITE_CANDIDATES=1` to print accepted and rejected
-fusion candidates during focused classifier work.
-
-Metal direct MSL kernels can bind at most 30 input buffers without
+Boundary fusion policy runs in `bufferize_classify`
+([src/schedule/bufferize_classify.c](../../src/schedule/bufferize_classify.c))
+alongside `rangeify_unified`
+([src/schedule/rangeify_unified.c](../../src/schedule/rangeify_unified.c)).
+Metal direct Metal Shading Language (MSL) kernels can bind at most 30 input buffers without
 argument buffers.  With `DEV=metal THVM_TILE=1`,
-`realize_classify` therefore splits over-wide ADD/MUL expression
+`bufferize_classify` therefore splits over-wide ADD/MUL expression
 trees before materialization.  The default cap is:
 
 ```text

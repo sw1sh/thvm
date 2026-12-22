@@ -25,7 +25,7 @@ raises when a device fails to open (`tests/test_backend_unavailable.c`).
 Metal's public API is Objective-C. To call it from C you have three
 choices:
 
-1. **`objc_msgSend` directly.** Possible — the Objective-C runtime
+1. **`objc_msgSend` directly.** Possible - the Objective-C runtime
    ships with a C ABI. Doable but tedious and fragile (every selector
    needs the right cast for the argument types; mismatched casts
    crash at runtime, not compile time).
@@ -45,20 +45,20 @@ Option 3 wins on readability + minimal footprint.
 
 ```
 src/backend/metal/
-  init.m              -- backend init / shutdown; loads metallib
-  buf_alloc.m         -- MTLBuffer allocator
+  init.m              - backend init / shutdown; loads metallib
+  buf_alloc.m         - MTLBuffer allocator
   buf_free.m
   buf_incref.m
   buf_decref.m
-  buf_read.m          -- blit MTLBuffer -> host
-  buf_write.m         -- host -> MTLBuffer
-  dispatch.m          -- kernel dispatch (the analogue of cpu/interpret.c)
-  _.m                 -- assembles the Backend vtable
+  buf_read.m          - blit MTLBuffer -> host
+  buf_write.m         - host -> MTLBuffer
+  dispatch.m          - kernel dispatch (the analogue of cpu/interpret.c)
+  _.m                 - assembles the Backend vtable
   shaders/
-    binary.metal      -- ADD, MUL, CMPLT, CMPEQ, the DAG encoder's per-op kernels
-    unary.metal       -- NEG, RECIP, SQRT, EXP2, LOG2
-    const.metal       -- UOP_CONST (constant fill)
-    aot_*.metal       -- AOT-on-Metal kernels
+    binary.metal      - ADD, MUL, CMPLT, CMPEQ, the DAG encoder's per-op kernels
+    unary.metal       - NEG, RECIP, SQRT, EXP2, LOG2
+    const.metal       - UOP_CONST (constant fill)
+    aot_*.metal       - AOT-on-Metal kernels
 ```
 
 ## Build wiring
@@ -112,7 +112,7 @@ side does. Per opcode, it:
    `[encoder setBuffer:offset:atIndex:]`.
 3. For shape-dependent kernels (REDUCE, EXPAND, RESHAPE, CONV2D),
    packs the shape parameters into a small `MTLBuffer` constant slot
-   (matches the CPU `KProgOp.arg` packing — same encoding works).
+   (matches the CPU `KProgOp.arg` packing - same encoding works).
 4. `[encoder dispatchThreads:threadsPerThreadgroup:]` with
    threadgroup size taken from the pipeline state's
    `maxTotalThreadsPerThreadgroup`.
@@ -126,7 +126,7 @@ side does. Per opcode, it:
 `TenDesc.buffer.ptr` becomes opaque from the runtime's POV. On CPU
 it's a `void *`. On Metal it'll be a CFRetain'd `id<MTLBuffer>`,
 unwrapped only inside the backend `.m` files. The existing
-refcount / free / read / write functions already abstract this —
+refcount / free / read / write functions already abstract this, so
 swapping the implementation is mechanical.
 
 ### Weights from disk

@@ -20,11 +20,11 @@ preds   = TNetPredict[trained, testImages];
 ```
 
 Following built-in `NetTrain`'s `prop` argument, `NetTrain[net, data,
-"TrainingNet"]` returns the inert training-loop term -- nothing has run --
+"TrainingNet"]` returns the inert training-loop term - nothing has run -
 and `TWnf` dispatches it.  `NetTrain[net_TTerm, ...]` is installed as an
 UpValue that delegates to `TNetTrain`; the built-in `NetTrain` symbol is left
 untouched.  Data is a list of `input -> class` rules (or `"MNIST"`), and
-inputs are reshaped to the net's input shape internally -- no host-side
+inputs are reshaped to the net's input shape internally - no host-side
 `Flatten[ImageData[...]]` at the call site.  A class is an integer counted from
 0 and below the number of the net's outputs.  `NetInitialize[net_TTerm]`
 re-initialises the weights in place (Glorot / ones / zeros) with no round-trip
@@ -32,8 +32,8 @@ through a Wolfram net.
 
 ## How the inert loop works
 
-A single training step -- forward, categorical cross-entropy, the shared
-backward, and one in-place SGD `ASSIGN` per weight -- is **materialised once**.
+A single training step - forward, categorical cross-entropy, the shared
+backward, and one in-place SGD `ASSIGN` per weight - is **materialised once**.
 That step is then wrapped in a recursive lambda:
 
 ```
@@ -42,7 +42,7 @@ loop(k) = if k == 0 then 0 else <fire every weight's step>; loop(k - 1)
 
 `TWnf @ loop(MaxTrainingRounds)` drives every iteration, re-firing the same
 kernels while the weight buffers are mutated in place by the previous step's
-`ASSIGN`. The optimiser literally *is* an interaction-net term -- the same
+`ASSIGN`. The optimiser literally *is* an interaction-net term - the same
 object the rest of thvm reduces.
 
 Two runtime fixes make this work (both small, both regression-clean):
@@ -54,7 +54,7 @@ Two runtime fixes make this work (both small, both regression-clean):
   (`src/term/prims_core.c`)
 - **Re-fireable step kernels.** In a multi-weight chain the first weight's
   forward/grad kernel was routed through the step worklist (`redex_fire`),
-  whose `heap_replace` substituted the kernel away with its one-time output --
+  whose `heap_replace` substituted the kernel away with its one-time output -
   baking the `ASSIGN`'s `src` slot to a stale constant. `heap_replace` now
   skips exactly the cell that is a `UOP_ASSIGN`'s `src` when the substituted
   term is a `UOP_KERNEL` (`cell_is_assign_src`), matching the wnf reducer,
@@ -75,8 +75,8 @@ MNIST, 512 train / 512 held-out, same hidden architecture
 | built-in `NetTrain` (20 rounds, ADAM)     | 0.79                   |
 
 The thvm curve is monotonic and crosses the built-in reference around 100
-rounds; 400 full-batch rounds run in ~0.25 s. (The two regimes differ --
-full-batch SGD vs mini-batch ADAM -- so this is a sanity comparison, not a
+rounds; 400 full-batch rounds run in ~0.25 s. (The two regimes differ -
+full-batch SGD vs mini-batch ADAM - so this is a sanity comparison, not a
 controlled benchmark; the point is that the inert-loop optimiser trains a real
 net to a competitive accuracy.)
 
@@ -86,8 +86,8 @@ Reproduce: `wolframscript -file wl/THVMLink/Examples/nettrain_tutorial.wls`
 
 Because the optimiser is an ordinary thvm term, the whole introspection surface
 (net structure, kernels, memory, codegen, profiling) applies to a training run
-unchanged. This section walks a single run -- a `LinearLayer[64] -> Ramp ->
-LinearLayer[10]` MLP on 256 MNIST images, 100 rounds -- through that surface
+unchanged. This section walks a single run - a `LinearLayer[64] -> Ramp ->
+LinearLayer[10]` MLP on 256 MNIST images, 100 rounds - through that surface
 with real captured output.
 
 Reproduce: `wolframscript -file wl/THVMLink/Examples/nettrain_introspection.wls`
@@ -120,14 +120,14 @@ These four `TAG_TEN` handles, already flagged `TRequiresGrad`, are exactly what
 
 ### Kernel, memory, and buffer stats
 
-`NetTrain[net, data, "TrainingNet"]` is inert -- building it lifts the whole
+`NetTrain[net, data, "TrainingNet"]` is inert - building it lifts the whole
 optimiser into kernels and buffers, but nothing has run. The counts are
 therefore identical before and after `TWnf`: the loop **re-fires the same 90
 kernels in place** rather than allocating per round.
 
 ```
 NetTrain[net, data, "TrainingNet"]  ->  Head: TTerm   (INERT: nothing has run)
--- before TWnf --                       -- after TWnf (100 rounds, 0.03 s) --
+== before TWnf ==                       == after TWnf (100 rounds, 0.03 s) ==
   TKernelCount   = 91                     TKernelCount   = 91
   TTensCount     = 352                    TTensCount     = 352
   TTotalBufBytes = 3559752 bytes          TTotalBufBytes = 3559752 bytes (live)
@@ -146,7 +146,7 @@ NetTrain[net, data, "TrainingNet"]  ->  Head: TTerm   (INERT: nothing has run)
 
 `TProfileDelta[before, after]` subtracts two `TProfileAll[]` snapshots and keeps
 only the kernels that fired in the window, with per-kernel dispatch counts,
-wallclock, and GFLOP/s. Every kernel fired exactly 100 times -- once per round.
+wallclock, and GFLOP/s. Every kernel fired exactly 100 times - once per round.
 The dense matmuls dominate the wallclock and dispatch to a tuned CPU BLAS gemm
 (`blas-gemm`); `TMemoryPlan` / `TKernelOutputBytes` / `TPoolStats` give the
 aliasing-aware buffer plan, per-kernel output bytes, and worker-pool stats.
@@ -155,7 +155,7 @@ aliasing-aware buffer plan, per-kernel output bytes, and worker-pool stats.
 
 Every kernel that is not BLAS-dispatched is rendered by thvm's own codegen, and
 `TKernelSource[kid, backend]` returns that rendering for the `"C"` and `"Metal"`
-backends -- pure codegen, no GPU dispatch, so both render on a CPU-only box. Here
+backends - pure codegen, no GPU dispatch, so both render on a CPU-only box. Here
 is one representative codegen kernel across the two backends:
 
 ```c
@@ -186,7 +186,7 @@ machine code.
 
 The `PRI` mechanism lets a foreign WL callback fire **inside** the single
 `TWnf`. Registering a callback on the loss makes the loss print live, once per
-round, as the one normalisation runs -- there is still no host-side loop:
+round, as the one normalisation runs - there is still no host-side loop:
 
 ```
 the inert loop fires N rounds under ONE TWnf; a TPri callback prints each round's loss live:
@@ -256,7 +256,7 @@ dangling output `NetDecoder` (`NetDrop` / `NetTake` / `NetReplacePart` all fail
 on it). The batched conv forward (`{B, 1, 28, 28}` -> `{B, 10}`, matching the
 per-example forward to ~1e-7) and the convolution weight-gradient (finite,
 matching a central-difference numerical gradient to ~1e-4) both work, so the
-whole pipeline -- batched forward, shared backward, inert SGD loop -- composes:
+whole pipeline - batched forward, shared backward, inert SGD loop - composes:
 LeNet overfits a 32-image batch to accuracy 1.0.
 - `NetTrain` returns the trained **forward term** (a term over a concrete input
   slot, weights updated in place); `TNetPredict` applies it to new inputs.

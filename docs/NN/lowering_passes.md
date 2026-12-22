@@ -65,7 +65,7 @@ forms dedup too and no separate pass walks the DAG.
 
 Movement ops (`UOP_PERMUTE` / `UOP_RESHAPE` / `UOP_EXPAND` /
 `UOP_PAD` / `UOP_SHRINK` / `UOP_FLIP`) rewrite to symbolic INDEX
-expressions over `UOP_RANGE` leaves -- a direct port of tinygrad's
+expressions over `UOP_RANGE` leaves - a direct port of tinygrad's
 `apply_movement_op`.  This lets the consumer's address arithmetic
 absorb the movement, eliminating intermediate buffers.
 
@@ -189,7 +189,7 @@ For each boundary,
 represents the kernel's compute:
 
 - **Elementwise / reduce / movement-fused**: walks the boundary's
-  scalar arena (built by rangeify) -- supports `S_CONST`, `S_LOAD`,
+  scalar arena (built by rangeify) - supports `S_CONST`, `S_LOAD`,
   `S_LOAD_RAW`, `S_INDEX`, `S_INDEX_E`, `S_ADD`, `S_MUL`,
   `S_NEG`/`RECIP`/`EXP2`/`LOG2`/`SQRT`, `S_CMPLT`/`CMPEQ`, `S_CAST`,
   `S_REDUCE_SUM`/`MAX`, `S_STORE`, `S_BUFFERIZE`, `S_RANGE`,
