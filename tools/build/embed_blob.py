@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 # tools/build/embed_blob.py
 #
-# Generate a tiny C source + an inline assembly file that embeds
-# a binary blob via the assembler's .incbin directive.  Much faster
+# Embed a binary blob in one C source file using inline assembly
+# and the assembler's .incbin directive.  Much faster
 # to compile and ~6x smaller on disk than encoding every byte as
 # `0xNN, ` in C.  Used to bake the flattened thvm.c source into
 # THVMLink.dylib (and standalone test binaries) so the AOT compile

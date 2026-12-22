@@ -391,14 +391,6 @@ ZIG          ?= zig
 WL_RES       := $(WL_PACLET)/LibraryResources
 WL_XCC_FLAGS := -std=c11 -O2 -w -D_GNU_SOURCE $(WL_TRACE_DEF) $(ATP_DEFINES) $(WL_ATP_DEFINES) -I"$(WL_INCLUDE)"
 
-# Per-format runtime blobs: the embedded thvm source is .incbin'd into
-# every per-platform library, and the host object must match the
-# linker's format (Mach-O native, ELF Linux, COFF Windows).
-build/thvm_runtime_blob_elf.c: build/thvm_inline.c tools/build/embed_blob.py
-	python3 tools/build/embed_blob.py build/thvm_inline.c thvm_runtime_src elf > $@
-build/thvm_runtime_blob_coff.c: build/thvm_inline.c tools/build/embed_blob.py
-	python3 tools/build/embed_blob.py build/thvm_inline.c thvm_runtime_src coff > $@
-
 .PHONY: wl-cross wl-mac wl-linux-x64 wl-linux-arm64 wl-win-x64 wl-linux-cuda
 
 wl-cross: wl-mac wl-linux-x64 wl-linux-arm64 wl-win-x64 wl-findproof-cross
@@ -535,15 +527,26 @@ TEST_DEFINES := $(ATP_DEFINES) $(CBLAS_CFLAGS)
 .PHONY: FORCE
 FORCE:
 
-build/thvm_inline.c: $(SRC) tools/build/inline_includes.py FORCE | $(BUILD)
-	@python3 tools/build/inline_includes.py src/thvm.c > $@.tmp
-	@if [ -f $@ ] && cmp -s $@.tmp $@; then rm -f $@.tmp; \
-	 else mv -f $@.tmp $@; echo "regenerated $@"; fi
+# Generate beside the destination so even a failed cross build leaves
+# the last complete source in place. Parallel invocations need distinct
+# temporary files.
+define generate
+	@set -e; tmp="$@.$$$$.tmp"; trap 'rm -f "$$tmp"' EXIT; \
+	  $(1) > "$$tmp"; \
+	  if ! cmp -s "$$tmp" "$@"; then \
+	    mv -f "$$tmp" "$@"; echo "regenerated $@"; \
+	  fi
+endef
 
-build/thvm_runtime_blob.c: build/thvm_inline.c tools/build/embed_blob.py FORCE
-	@python3 tools/build/embed_blob.py build/thvm_inline.c thvm_runtime_src $(WL_BLOB_FMT) > $@.tmp
-	@if [ -f $@ ] && cmp -s $@.tmp $@; then rm -f $@.tmp; \
-	 else mv -f $@.tmp $@; echo "regenerated $@"; fi
+build/thvm_inline.c: $(SRC) tools/build/inline_includes.py FORCE | $(BUILD)
+	$(call generate,python3 tools/build/inline_includes.py src/thvm.c)
+
+# The inline assembler section and symbol prefixes depend on the target.
+build/thvm_runtime_blob.c: BLOB_FORMAT := $(WL_BLOB_FMT)
+build/thvm_runtime_blob_elf.c: BLOB_FORMAT := elf
+build/thvm_runtime_blob_coff.c: BLOB_FORMAT := coff
+build/thvm_runtime_blob.c build/thvm_runtime_blob_elf.c build/thvm_runtime_blob_coff.c: build/thvm_inline.c tools/build/embed_blob.py FORCE
+	$(call generate,python3 tools/build/embed_blob.py $< thvm_runtime_src $(BLOB_FORMAT))
 
 # AOT-using test binaries link the runtime blob so the extern
 # thvm_runtime_src symbol resolves: the Mach-O blob on macOS, the ELF one

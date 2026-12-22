@@ -1,16 +1,8 @@
 #!/usr/bin/env python3
-# tools/build/inline_includes.py
-#
-# Recursively expand `#include "..."` (relative-path) directives
-# starting from a root .c file, leaving `#include <...>` (system
-# headers) intact.  Each file is included AT MOST ONCE -- header
-# guards already prevent re-inclusion at the C level, but we
-# enforce it at flatten time too to keep output linear.
-#
-# Used to bake src/thvm.c (and all of its OUR-side transitively-
-# included files) into THVMLink.dylib at paclet build time so the
-# AOT compile pipeline doesn't depend on the source tree being
-# present at runtime.
+# Flatten quoted includes for the embedded runtime source. Expand each
+# local file once, keeping system headers and unresolved includes for
+# the compiler. This lets the installed paclet compile programs without
+# the original source checkout.
 #
 # Usage:
 #   python3 tools/build/inline_includes.py src/thvm.c > build/thvm_inline.c
