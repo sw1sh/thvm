@@ -1,4 +1,4 @@
-// backend/metal/shaders/aot_sp_iter.metal -- Path B step 1.
+// backend/metal/shaders/aot_sp_iter.metal: Survey Propagation iteration kernel.
 //
 // Survey Propagation iteration kernel.  One thread per edge.  Each
 // edge represents a (clause, variable, sign) incidence in the
@@ -52,9 +52,10 @@ kernel void aot_sp_iter(
     constant     uint  *n_edges_buf        [[buffer(9)]],
     uint                e                  [[thread_position_in_grid]])
 {
-  if (e >= *n_edges_buf) return;
+  if (e >= *n_edges_buf) {
+    return;
+  }
   uint a = edges_clause[e];
-  uint i = edges_var[e];
 
   float eta_new = 1.0f;
 
