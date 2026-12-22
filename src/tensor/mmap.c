@@ -351,13 +351,22 @@ fn void thvm_disk_buf_warm_async(u32 cpu_buf_id) {
 // the cpu_buf_free on_release hook.
 fn Term thvm_tensor_mmap(const char *path, u64 byte_offset, u64 nbytes,
                          u32 dtype, u32 ndim, const u32 *dims) {
-  if (path == NULL || nbytes == 0u || ndim > MAX_DIM) return 0;
+  if (path == NULL || nbytes == 0u || ndim > MAX_DIM || (ndim > 0u && dims == NULL)) {
+    return 0;
+  }
 
   // Sanity: the logical element count must match the requested byte span
   // for the given dtype, so a malformed header can't hand us a view that
   // reads past the bytes it claims.
   u64 numel = 1u;
-  for (u32 i = 0u; i < ndim; i++) numel *= (u64)dims[i];
+  for (u32 i = 0u; i < ndim; i++) {
+    u64 d = (u64)dims[i];
+    if (d != 0u && numel > UINT64_MAX / d) {
+      fprintf(stderr, "tensor_mmap: shape product overflows u64\n");
+      return 0;
+    }
+    numel *= d;
+  }
   if (dtype_storage_bytes(dtype, numel) != nbytes) {
     fprintf(stderr,
       "tensor_mmap: byte span %llu != dtype %s * numel %llu = %llu\n",
@@ -380,11 +389,11 @@ fn Term thvm_tensor_mmap(const char *path, u64 byte_offset, u64 nbytes,
     close(fd);
     return 0;
   }
-  if ((u64)st.st_size < byte_offset + nbytes) {
+  if (st.st_size < 0 || byte_offset > (u64)st.st_size
+      || nbytes > (u64)st.st_size - byte_offset) {
     fprintf(stderr,
-      "tensor_mmap: file %s is %llu bytes; need %llu (offset %llu + %llu)\n",
-      path, (unsigned long long)st.st_size,
-      (unsigned long long)(byte_offset + nbytes),
+      "tensor_mmap: file %s is %lld bytes; need offset %llu + %llu\n",
+      path, (long long)st.st_size,
       (unsigned long long)byte_offset, (unsigned long long)nbytes);
     close(fd);
     return 0;

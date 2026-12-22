@@ -652,6 +652,9 @@ static void init_ctx_arrays(TContext *ctx) {
     ctx->heap             = (Term *)       arena_map(thvm_heap_map_cells() * sizeof(Term));
     ctx->wnf_state.stack  = (Term *)calloc(WNF_CAP,      sizeof(Term));
     ctx->wnf_last_stack   = (Term *)calloc(WNF_CAP,      sizeof(Term));
+    if (ctx->wnf_state.stack == NULL || ctx->wnf_last_stack == NULL) {
+      thvm_fatal("init_ctx_arrays: out of memory for WNF stacks");
+    }
     ctx->tens             = (TenDesc *)    arena_map(TENS_CAP    * sizeof(TenDesc));
     ctx->kernels          = (KernelEntry *)arena_map(KERNELS_CAP * sizeof(KernelEntry));
     // Page-aligned (mmap) so the book heap can be wrapped as a shared

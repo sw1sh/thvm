@@ -225,11 +225,23 @@ static inline int step_side_has(u64 loc) {
 
 // Make STEP_PARENT / STEP_USE_NEXT valid for the cells below STEP_SIDE_LO + new_cap.
 static void step_side_grow(u64 new_cap) {
-  if (new_cap <= STEP_SIDE_CAP) return;
-  u64 cap = STEP_SIDE_CAP ? STEP_SIDE_CAP * 2 : 4096;
-  while (cap < new_cap) cap *= 2;
-  STEP_USE_NEXT = (u64 *) realloc(STEP_USE_NEXT, cap * sizeof(u64));
-  STEP_PARENT   = (Term *)realloc(STEP_PARENT,   cap * sizeof(Term));
+  if (new_cap <= STEP_SIDE_CAP) {
+    return;
+  }
+  u64 cap = STEP_SIDE_CAP ? STEP_SIDE_CAP * 2u : 4096u;
+  while (cap < new_cap) {
+    cap *= 2u;
+  }
+  u64 *next_buf = (u64 *)realloc(STEP_USE_NEXT, (size_t)cap * sizeof(u64));
+  if (next_buf == NULL) {
+    thvm_fatal("step_side_grow: out of memory");
+  }
+  STEP_USE_NEXT = next_buf;
+  Term *parent_buf = (Term *)realloc(STEP_PARENT, (size_t)cap * sizeof(Term));
+  if (parent_buf == NULL) {
+    thvm_fatal("step_side_grow: out of memory");
+  }
+  STEP_PARENT = parent_buf;
   for (u64 i = STEP_SIDE_CAP; i < cap; i++) {
     STEP_USE_NEXT[i] = STEP_NIL;
     STEP_PARENT[i]   = 0;
@@ -565,10 +577,17 @@ static void redex_dedup_resize(u64 want) {
   u32 cap = 32768;
   while ((u64)cap < want * 4) {
     cap <<= 1;
-    if (cap == 0) { cap = (u32)1 << 28; break; }   // u32 overflow
+    if (cap == 0) {
+      cap = (u32)1 << 28;
+      break;
+    }   // u32 overflow
   }
   if (cap != REDEX_DEDUP_CAP) {
-    REDEX_DEDUP = (Term *)realloc(REDEX_DEDUP, (size_t)cap * sizeof(Term));
+    Term *grown = (Term *)realloc(REDEX_DEDUP, (size_t)cap * sizeof(Term));
+    if (grown == NULL) {
+      thvm_fatal("redex_dedup_resize: out of memory");
+    }
+    REDEX_DEDUP = grown;
     REDEX_DEDUP_CAP = cap;
   }
   // Each enumerate starts from an empty set.
@@ -610,22 +629,36 @@ fn u32 redex_enumerate(Term *roots, u32 n_roots, Term *out, u32 cap) {
   static Term *DFS_STACK = NULL;
   static u32   DFS_STACK_CAP = 0;
   if (DFS_STACK_CAP == 0) {
-    DFS_STACK_CAP = 4096;
-    DFS_STACK = (Term *)malloc(DFS_STACK_CAP * sizeof(Term));
+    u32 init_cap = 4096u;
+    Term *buf = (Term *)malloc((size_t)init_cap * sizeof(Term));
+    if (buf == NULL) {
+      thvm_fatal("redex_enumerate: out of memory");
+    }
+    DFS_STACK = buf;
+    DFS_STACK_CAP = init_cap;
   }
   u32 s_pos = 0;
   for (u32 i = 0; i < n_roots; i++) {
     if (s_pos >= DFS_STACK_CAP) {
-      DFS_STACK_CAP *= 2;
-      DFS_STACK = (Term *)realloc(DFS_STACK, DFS_STACK_CAP * sizeof(Term));
+      u32 new_cap = DFS_STACK_CAP * 2u;
+      Term *grown = (Term *)realloc(DFS_STACK, (size_t)new_cap * sizeof(Term));
+      if (grown == NULL) {
+        thvm_fatal("redex_enumerate: out of memory");
+      }
+      DFS_STACK = grown;
+      DFS_STACK_CAP = new_cap;
     }
     DFS_STACK[s_pos++] = roots[i];
   }
   while (s_pos > 0) {
     Term t = DFS_STACK[--s_pos];
-    if (!redex_dedup_insert(t)) continue;
+    if (!redex_dedup_insert(t)) {
+      continue;
+    }
     if (is_redex(t)) {
-      if (count < cap) out[count] = t;
+      if (count < cap) {
+        out[count] = t;
+      }
       count++;
     }
     // Children: a substituted VAR's or fired DP's value, a forced ALO's
@@ -644,21 +677,33 @@ fn u32 redex_enumerate(Term *roots, u32 n_roots, Term *out, u32 cap) {
         ar = term_cells(t, HEAP);
       }
     } else if (tag == TAG_ALO) {
-      if (term_tag(heap_read(base + 1)) != TAG_NUM) one = heap_read(base);
+      if (term_tag(heap_read(base + 1)) != TAG_NUM) {
+        one = heap_read(base);
+      }
     } else if (tag != TAG_BJ0 && tag != TAG_BJ1 && tag != TAG_REF) {
       ar = term_cells(t, HEAP);
     }
     if (one != 0) {
       if (s_pos >= DFS_STACK_CAP) {
-        DFS_STACK_CAP *= 2;
-        DFS_STACK = (Term *)realloc(DFS_STACK, DFS_STACK_CAP * sizeof(Term));
+        u32 new_cap = DFS_STACK_CAP * 2u;
+        Term *grown = (Term *)realloc(DFS_STACK, (size_t)new_cap * sizeof(Term));
+        if (grown == NULL) {
+          thvm_fatal("redex_enumerate: out of memory");
+        }
+        DFS_STACK = grown;
+        DFS_STACK_CAP = new_cap;
       }
       DFS_STACK[s_pos++] = one;
     }
     for (u32 i = 0; i < ar; i++) {
       if (s_pos >= DFS_STACK_CAP) {
-        DFS_STACK_CAP *= 2;
-        DFS_STACK = (Term *)realloc(DFS_STACK, DFS_STACK_CAP * sizeof(Term));
+        u32 new_cap = DFS_STACK_CAP * 2u;
+        Term *grown = (Term *)realloc(DFS_STACK, (size_t)new_cap * sizeof(Term));
+        if (grown == NULL) {
+          thvm_fatal("redex_enumerate: out of memory");
+        }
+        DFS_STACK = grown;
+        DFS_STACK_CAP = new_cap;
       }
       DFS_STACK[s_pos++] = term_sub_set(heap_read(base + i), 0);
     }
@@ -686,11 +731,30 @@ fn u32 redex_enumerate(Term *roots, u32 n_roots, Term *out, u32 cap) {
 #define STEP_PRE_CAP_DEFAULT  (1u << 14)
 #define STEP_FRESH_CAP_DEFAULT (1u << 12)
 
+static void step_tables_release(void) {
+  STEP_ACTIVE = 0;
+  free(STEP_USE_HEAD);   STEP_USE_HEAD = 0;
+  free(STEP_USE_KEY);    STEP_USE_KEY  = 0;
+  free(STEP_USE_NEXT);   STEP_USE_NEXT = 0;
+  free(STEP_PARENT);     STEP_PARENT   = 0;
+  free(STEP_PRE);        STEP_PRE      = 0;
+  free(STEP_FRESH_BUF);  STEP_FRESH_BUF = 0;
+  free(STEP_FRESH_SEEN); STEP_FRESH_SEEN = 0;
+  STEP_USE_HEAD_CAP = 0;
+  STEP_SIDE_LO      = 0;
+  STEP_SIDE_CAP     = 0;
+  STEP_PRE_CAP      = 0;
+  STEP_FRESH_CAP    = 0;
+  STEP_FRESH_N      = 0;
+}
+
 // attach builds the use chains and parent map from the roots and heap, seeds
 // STEP_PRE and returns the redex count; drain_fresh returns the redexes new
 // since the last drain.  gc_collect moves locs, so none may run in a session.
 fn u32 redex_step_attach(Term *roots, u32 n_roots) {
-  if (STEP_ACTIVE) return 0;
+  if (STEP_ACTIVE) {
+    return 0;
+  }
   STEP_ACTIVE = 1;
   // The live heap: after an odd number of collections it starts in the high
   // semi-space, and sizing by HEAP_NEXT would index the dead half too.
@@ -699,9 +763,8 @@ fn u32 redex_step_attach(Term *roots, u32 n_roots) {
   u64 base_cap = live > 4096 ? live : 4096;
   STEP_SIDE_LO  = lo;
   STEP_SIDE_CAP = base_cap;
-  STEP_USE_NEXT = (u64 *) malloc(base_cap * sizeof(u64));
-  STEP_PARENT   = (Term *)calloc(base_cap, sizeof(Term));
-  for (u64 i = 0; i < base_cap; i++) STEP_USE_NEXT[i] = STEP_NIL;
+  STEP_USE_NEXT = (u64 *) malloc((size_t)base_cap * sizeof(u64));
+  STEP_PARENT   = (Term *)calloc((size_t)base_cap, sizeof(Term));
 
   // Up to `live` distinct Terms: size the head table 4x (load <= 0.25).
   u32 desired = STEP_HEAD_CAP_DEFAULT;
@@ -709,17 +772,29 @@ fn u32 redex_step_attach(Term *roots, u32 n_roots) {
     desired <<= 1;
   }
   STEP_USE_HEAD_CAP = desired;
-  STEP_USE_HEAD = (Term *)malloc(STEP_USE_HEAD_CAP * sizeof(Term));
-  STEP_USE_KEY  = (Term *)calloc(STEP_USE_HEAD_CAP, sizeof(Term));
-  for (u32 i = 0; i < STEP_USE_HEAD_CAP; i++) STEP_USE_HEAD[i] = STEP_NIL;
+  STEP_USE_HEAD = (Term *)malloc((size_t)STEP_USE_HEAD_CAP * sizeof(Term));
+  STEP_USE_KEY  = (Term *)calloc((size_t)STEP_USE_HEAD_CAP, sizeof(Term));
 
   STEP_PRE_CAP = STEP_PRE_CAP_DEFAULT;
-  STEP_PRE = (Term *)calloc(STEP_PRE_CAP, sizeof(Term));
+  STEP_PRE = (Term *)calloc((size_t)STEP_PRE_CAP, sizeof(Term));
 
   STEP_FRESH_CAP   = STEP_FRESH_CAP_DEFAULT;
-  STEP_FRESH_BUF   = (Term *)malloc(STEP_FRESH_CAP * sizeof(Term));
-  STEP_FRESH_SEEN  = (Term *)calloc(STEP_FRESH_CAP, sizeof(Term));
+  STEP_FRESH_BUF   = (Term *)malloc((size_t)STEP_FRESH_CAP * sizeof(Term));
+  STEP_FRESH_SEEN  = (Term *)calloc((size_t)STEP_FRESH_CAP, sizeof(Term));
   STEP_FRESH_N     = 0;
+
+  if (STEP_USE_NEXT == NULL || STEP_PARENT == NULL || STEP_USE_HEAD == NULL
+      || STEP_USE_KEY == NULL || STEP_PRE == NULL || STEP_FRESH_BUF == NULL
+      || STEP_FRESH_SEEN == NULL) {
+    step_tables_release();
+    thvm_fatal("redex_step_attach: out of memory");
+  }
+  for (u64 i = 0; i < base_cap; i++) {
+    STEP_USE_NEXT[i] = STEP_NIL;
+  }
+  for (u32 i = 0; i < STEP_USE_HEAD_CAP; i++) {
+    STEP_USE_HEAD[i] = STEP_NIL;
+  }
 
   for (u64 i = lo; i < HEAP_NEXT; i++) {
     Term t = heap_read(i);
@@ -776,19 +851,8 @@ fn u32 redex_step_drain_fresh(Term *out, u32 cap) {
 }
 
 fn void redex_step_detach(void) {
-  if (!STEP_ACTIVE) return;
-  STEP_ACTIVE = 0;
-  free(STEP_USE_HEAD);   STEP_USE_HEAD = 0;
-  free(STEP_USE_KEY);    STEP_USE_KEY  = 0;
-  free(STEP_USE_NEXT);   STEP_USE_NEXT = 0;
-  free(STEP_PARENT);     STEP_PARENT   = 0;
-  free(STEP_PRE);        STEP_PRE      = 0;
-  free(STEP_FRESH_BUF);  STEP_FRESH_BUF = 0;
-  free(STEP_FRESH_SEEN); STEP_FRESH_SEEN = 0;
-  STEP_USE_HEAD_CAP = 0;
-  STEP_SIDE_LO      = 0;
-  STEP_SIDE_CAP     = 0;
-  STEP_PRE_CAP      = 0;
-  STEP_FRESH_CAP    = 0;
-  STEP_FRESH_N      = 0;
+  if (!STEP_ACTIVE) {
+    return;
+  }
+  step_tables_release();
 }

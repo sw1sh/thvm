@@ -135,8 +135,10 @@ static const char *metal_metallib_path(void) {
       size_t dirlen = (size_t)(slash - info.dli_fname) + 1;
       if (dirlen + sizeof("default.metallib") <= sizeof(sibling)) {
         memcpy(sibling, info.dli_fname, dirlen);
-        strcpy(sibling + dirlen, "default.metallib");
-        if (access(sibling, R_OK) == 0) return sibling;
+        memcpy(sibling + dirlen, "default.metallib", sizeof("default.metallib"));
+        if (access(sibling, R_OK) == 0) {
+          return sibling;
+        }
       }
     }
   }
@@ -246,18 +248,23 @@ static void metal_dispatch_flush(void) {
       // not be freed until THIS buffer completes -- the next drain).
       u32 n = METAL_DEFER_DECREF_LEN;
       if (n > METAL_PENDING_DECREF_CAP) {
-        METAL_PENDING_DECREFS = (u32 *)realloc(METAL_PENDING_DECREFS,
-                                               (size_t)n * sizeof(u32));
-        METAL_PENDING_DECREF_CAP = METAL_PENDING_DECREFS ? n : 0;
+        u32 *grown = (u32 *)realloc(METAL_PENDING_DECREFS,
+                                    (size_t)n * sizeof(u32));
+        if (grown != NULL) {
+          METAL_PENDING_DECREFS = grown;
+          METAL_PENDING_DECREF_CAP = n;
+        }
       }
-      if (METAL_PENDING_DECREFS != NULL) {
+      if (METAL_PENDING_DECREFS != NULL && n <= METAL_PENDING_DECREF_CAP) {
         memcpy(METAL_PENDING_DECREFS, METAL_DEFER_DECREFS, (size_t)n * sizeof(u32));
         METAL_PENDING_DECREF_LEN = n;
       } else {
         // realloc failed: fall back to freeing now (after a wait for safety).
         [cmd waitUntilCompleted];
         METAL_PENDING_CMD = nil;
-        for (u32 i = 0; i < n; i++) metal_buf_decref(METAL_DEFER_DECREFS[i]);
+        for (u32 i = 0; i < n; i++) {
+          metal_buf_decref(METAL_DEFER_DECREFS[i]);
+        }
       }
       METAL_DEFER_DECREF_LEN = 0;
       METAL_DEFER_DECREF_BYTES = 0;
@@ -6128,8 +6135,18 @@ int thvm_aot_metal_sp_solve(
       // dense indices, encode active clauses (with falsified lits
       // dropped).  Run bitmask, find first SAT assignment, fill in
       // the original var indices.
-      int32_t *var_remap = (int32_t *)malloc(n_vars * sizeof(int32_t));
-      uint32_t *unfixed_orig = (uint32_t *)malloc(n_unfixed * sizeof(uint32_t));
+      int32_t *var_remap = (int32_t *)malloc((n_vars ? (size_t)n_vars : 1u) * sizeof(int32_t));
+      uint32_t *unfixed_orig = (uint32_t *)malloc((n_unfixed ? (size_t)n_unfixed : 1u) * sizeof(uint32_t));
+      uint32_t *pos_masks = (uint32_t *)malloc((size_t)n_active_clauses * sizeof(uint32_t));
+      uint32_t *neg_masks = (uint32_t *)malloc((size_t)n_active_clauses * sizeof(uint32_t));
+      uint64_t n_leaves = 1ULL << n_unfixed;
+      uint32_t *res = (uint32_t *)malloc((size_t)n_leaves * sizeof(uint32_t));
+      if (!var_remap || !unfixed_orig || !pos_masks || !neg_masks || !res) {
+        free(res); free(pos_masks); free(neg_masks);
+        free(var_remap); free(unfixed_orig);
+        free(assign); free(clause_active);
+        return -2;
+      }
       uint32_t r = 0;
       for (uint32_t v = 0; v < n_vars; v++) {
         if (assign[v] == 0) {
@@ -6141,28 +6158,32 @@ int thvm_aot_metal_sp_solve(
         }
       }
       // Build pos/neg bitmasks per active clause.
-      uint32_t *pos_masks = (uint32_t *)malloc(n_active_clauses * sizeof(uint32_t));
-      uint32_t *neg_masks = (uint32_t *)malloc(n_active_clauses * sizeof(uint32_t));
       uint32_t ci = 0;
       for (uint32_t c = 0; c < n_clauses; c++) {
-        if (!clause_active[c]) continue;
+        if (!clause_active[c]) {
+          continue;
+        }
         uint32_t pm = 0, nm = 0;
         for (uint32_t k = cnf_bounds[c]; k < cnf_bounds[c + 1]; k++) {
           int32_t lit = cnf_lits[k];
           uint32_t v = (lit > 0) ? (uint32_t)(lit - 1) : (uint32_t)(-lit - 1);
-          if (assign[v] != 0) continue;  // falsified, drop
+          if (assign[v] != 0) {
+            continue;  // falsified, drop
+          }
           uint32_t bit = 1u << var_remap[v];
-          if (lit > 0) pm |= bit; else nm |= bit;
+          if (lit > 0) {
+            pm |= bit;
+          } else {
+            nm |= bit;
+          }
         }
         pos_masks[ci] = pm;
         neg_masks[ci] = nm;
         ci++;
       }
-      uint64_t n_leaves = 1ULL << n_unfixed;
       extern u64 thvm_aot_metal_cnf_bitmask(const uint32_t *, const uint32_t *,
                                               uint32_t, uint32_t,
                                               uint32_t *, u64);
-      uint32_t *res = (uint32_t *)malloc(n_leaves * sizeof(uint32_t));
       u64 nout = thvm_aot_metal_cnf_bitmask(pos_masks, neg_masks,
                                              n_active_clauses, n_unfixed,
                                              res, n_leaves);
@@ -6196,27 +6217,43 @@ int thvm_aot_metal_sp_solve(
     }
 
     // Build CSR + edge arrays for the active formula.
-    uint32_t *edges_clause = (uint32_t *)malloc(n_edges * sizeof(uint32_t));
-    uint32_t *edges_var    = (uint32_t *)malloc(n_edges * sizeof(uint32_t));
-    uint8_t  *edges_sign   = (uint8_t  *)malloc(n_edges * sizeof(uint8_t));
-    uint32_t *clause_off   = (uint32_t *)malloc((n_active_clauses + 1) * sizeof(uint32_t));
-    uint32_t *clause_flat  = (uint32_t *)malloc(n_edges * sizeof(uint32_t));
-    uint32_t *var_off      = (uint32_t *)malloc((n_vars + 1) * sizeof(uint32_t));
-    uint32_t *var_flat     = (uint32_t *)malloc(n_edges * sizeof(uint32_t));
-    float    *eta_out      = (float    *)malloc(n_edges * sizeof(float));
-    float    *w_pos        = (float    *)malloc(n_vars * sizeof(float));
-    float    *w_neg        = (float    *)malloc(n_vars * sizeof(float));
-    float    *bias         = (float    *)malloc(n_vars * sizeof(float));
+    size_t edge_alloc = n_edges ? (size_t)n_edges : 1u;
+    size_t var_alloc  = n_vars  ? (size_t)n_vars  : 1u;
+    uint32_t *edges_clause = (uint32_t *)malloc(edge_alloc * sizeof(uint32_t));
+    uint32_t *edges_var    = (uint32_t *)malloc(edge_alloc * sizeof(uint32_t));
+    uint8_t  *edges_sign   = (uint8_t  *)malloc(edge_alloc * sizeof(uint8_t));
+    uint32_t *clause_off   = (uint32_t *)malloc(((size_t)n_active_clauses + 1u) * sizeof(uint32_t));
+    uint32_t *clause_flat  = (uint32_t *)malloc(edge_alloc * sizeof(uint32_t));
+    uint32_t *var_off      = (uint32_t *)malloc(((size_t)n_vars + 1u) * sizeof(uint32_t));
+    uint32_t *var_flat     = (uint32_t *)malloc(edge_alloc * sizeof(uint32_t));
+    float    *eta_out      = (float    *)malloc(edge_alloc * sizeof(float));
+    float    *w_pos        = (float    *)malloc(var_alloc * sizeof(float));
+    float    *w_neg        = (float    *)malloc(var_alloc * sizeof(float));
+    float    *bias         = (float    *)malloc(var_alloc * sizeof(float));
+    uint32_t *vc           = (uint32_t *)malloc(var_alloc * sizeof(uint32_t));
+    if (!edges_clause || !edges_var || !edges_sign || !clause_off || !clause_flat
+        || !var_off || !var_flat || !eta_out || !w_pos || !w_neg || !bias || !vc) {
+      free(vc);
+      free(edges_clause); free(edges_var); free(edges_sign);
+      free(clause_off); free(clause_flat); free(var_off); free(var_flat);
+      free(eta_out); free(w_pos); free(w_neg); free(bias);
+      free(assign); free(clause_active);
+      return -2;
+    }
 
     uint32_t e = 0;
     uint32_t ac = 0;
     clause_off[0] = 0;
     for (uint32_t c = 0; c < n_clauses; c++) {
-      if (!clause_active[c]) continue;
+      if (!clause_active[c]) {
+        continue;
+      }
       for (uint32_t k = cnf_bounds[c]; k < cnf_bounds[c + 1]; k++) {
         int32_t lit = cnf_lits[k];
         uint32_t v = (lit > 0) ? (uint32_t)(lit - 1) : (uint32_t)(-lit - 1);
-        if (assign[v] != 0) continue;
+        if (assign[v] != 0) {
+          continue;
+        }
         edges_clause[e] = ac;
         edges_var[e]    = v;
         edges_sign[e]   = (lit > 0) ? 0u : 1u;
@@ -6227,11 +6264,18 @@ int thvm_aot_metal_sp_solve(
       clause_off[ac] = e;
     }
     // Build var->edges CSR.
-    for (uint32_t v = 0; v <= n_vars; v++) var_off[v] = 0;
-    for (uint32_t ee = 0; ee < n_edges; ee++) var_off[edges_var[ee] + 1]++;
-    for (uint32_t v = 1; v <= n_vars; v++) var_off[v] += var_off[v - 1];
-    uint32_t *vc = (uint32_t *)malloc(n_vars * sizeof(uint32_t));
-    for (uint32_t v = 0; v < n_vars; v++) vc[v] = var_off[v];
+    for (uint32_t v = 0; v <= n_vars; v++) {
+      var_off[v] = 0;
+    }
+    for (uint32_t ee = 0; ee < n_edges; ee++) {
+      var_off[edges_var[ee] + 1]++;
+    }
+    for (uint32_t v = 1; v <= n_vars; v++) {
+      var_off[v] += var_off[v - 1];
+    }
+    for (uint32_t v = 0; v < n_vars; v++) {
+      vc[v] = var_off[v];
+    }
     for (uint32_t ee = 0; ee < n_edges; ee++) {
       var_flat[vc[edges_var[ee]]++] = ee;
     }

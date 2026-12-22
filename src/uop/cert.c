@@ -49,8 +49,13 @@ fn void uop_cert_end(void) {
 
 fn void uop_cert_step(u32 opcode, Term a, Term b, Term c, Term result, char const *rule) {
   if (uop_cert_len == uop_cert_cap) {
-    uop_cert_cap   = uop_cert_cap ? 2 * uop_cert_cap : 1024;
-    uop_cert_steps = realloc(uop_cert_steps, uop_cert_cap * sizeof *uop_cert_steps);
+    u32 new_cap = uop_cert_cap ? 2u * uop_cert_cap : 1024u;
+    UopCertStep *grown = (UopCertStep *)realloc(uop_cert_steps, (size_t)new_cap * sizeof *uop_cert_steps);
+    if (grown == NULL) {
+      thvm_fatal("uop_cert_step: out of memory");
+    }
+    uop_cert_steps = grown;
+    uop_cert_cap   = new_cap;
   }
   uop_cert_steps[uop_cert_len++] = (UopCertStep){opcode, a, b, c, result, rule};
 }
@@ -109,8 +114,13 @@ static u32 uop_cert_node(UopCertNodes *w, Term t) {
     kids[k] = uop_cert_node(w, heap_read(term_val(t) + k));
   }
   if (w->n == w->cap) {
-    w->cap  = w->cap ? 2 * w->cap : 1024;
-    w->seen = realloc(w->seen, w->cap * sizeof *w->seen);
+    u32 new_cap = w->cap ? 2u * w->cap : 1024u;
+    Term *grown = (Term *)realloc(w->seen, (size_t)new_cap * sizeof *w->seen);
+    if (grown == NULL) {
+      thvm_fatal("uop_cert_node: out of memory");
+    }
+    w->seen = grown;
+    w->cap  = new_cap;
   }
   w->seen[w->n++] = t;
   u32 id = w->n;
@@ -155,7 +165,10 @@ static int uop_cert_same(UopCertStep const *x, UopCertStep const *y) {
 // nodes they name and the steps with no rule.
 fn u32 uop_cert_write(FILE *out, u32 *nodes, u32 *untagged) {
   UopCertNodes w = {out, NULL, 0, 0};
-  u32 *ids  = malloc((5 * (u64)uop_cert_len + 1) * sizeof *ids);
+  u32 *ids  = (u32 *)malloc((size_t)(5 * (u64)uop_cert_len + 1) * sizeof *ids);
+  if (ids == NULL) {
+    thvm_fatal("uop_cert_write: out of memory");
+  }
   u32  kept = 0;
   fprintf(out, "<|\"Nodes\" -> {\n  ");
   for (u32 i = 0; i < uop_cert_len; i++) {

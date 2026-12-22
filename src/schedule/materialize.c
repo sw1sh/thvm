@@ -1320,9 +1320,17 @@ static void visit_memo_store(VisitMemo *m, u64 loc, u32 ref) {
     }
   }
   if (m->len >= m->cap) {
-    u32 new_cap = m->cap == 0 ? 64 : m->cap * 2;
-    m->locs = (u64 *)realloc(m->locs, (size_t)new_cap * sizeof(u64));
-    m->refs = (u32 *)realloc(m->refs, (size_t)new_cap * sizeof(u32));
+    u32 new_cap = m->cap == 0 ? 64u : m->cap * 2u;
+    u64 *new_locs = (u64 *)realloc(m->locs, (size_t)new_cap * sizeof(u64));
+    if (new_locs == NULL) {
+      thvm_fatal("visit_memo_store: out of memory");
+    }
+    m->locs = new_locs;
+    u32 *new_refs = (u32 *)realloc(m->refs, (size_t)new_cap * sizeof(u32));
+    if (new_refs == NULL) {
+      thvm_fatal("visit_memo_store: out of memory");
+    }
+    m->refs = new_refs;
     m->cap  = new_cap;
   }
   m->locs[m->len] = loc;
@@ -4037,10 +4045,16 @@ static Term materialize_root_alias(Term t, int record_replay) {
     }
   }
   size_t src_bytes = (size_t)dtype_storage_bytes(d->dtype, (u64)(max_idx + 1));
-  void  *raw       = malloc(src_bytes);
-  d->backend->buf_read(d->buf_id, raw, src_bytes);
   size_t dst_bytes = (size_t)dtype_storage_bytes(d->dtype, d->view.numel);
-  void *dst_host = malloc(dst_bytes);
+  void  *raw       = malloc(src_bytes);
+  void  *dst_host  = malloc(dst_bytes);
+  if (raw == NULL || dst_host == NULL) {
+    free(raw);
+    free(dst_host);
+    tensor_release(dst_tid);
+    return t;
+  }
+  d->backend->buf_read(d->buf_id, raw, src_bytes);
   if (d->dtype == DT_FP32) {
     f32 *o = (f32 *)dst_host; f32 *s = (f32 *)raw;
     for (u32 k = 0; k < d->view.numel; k++) o[k] = s[tendesc_strided_index(d, k)];
