@@ -1,0 +1,513 @@
+% Small random formula sets and the clauses Vampire 5.1.2 starts from under
+% the strategy given with each (--show_preprocessing on, shuffling off), in
+% its order, with its order of literals and of an equation's sides.  In each
+% clause the variables, and over the set the Skolem symbols (S) and the
+% introduced names (N), are numbered by first appearance.
+% case 3-4-8-42
+% strategy dis+10_1_updr=off:av=off:fde=none:nm=8
+% lane cfg:select=28,avatar=0,sac=0,lrs=0,sp=1,spb=0,s2a=0,slsq=0,sup=1,discount=1,cnf=4,nm=8,goal_tier=-1,sine=-1,lpo=0,fsr=1,bsr=0,urr=0,der=0,cond=0,bce=0,no_br=0,rev_pol=0,kws=0,age_depth=1,fd_mode=0,bd_mode=2,fgj=0,nwc10=0,input_eq_resolution=0,sos=0,unfold_defs=0,updr_off=1,tgt=0,vorder=2,hyp_assume=1,lcm=0,drc=1,doe=0,bs_off=1,vpp.erd=1,awr=1:1,vq=1,lma=1
+fof(f1,axiom,((((q(b) | w) & (p(c) | r(a,a) | u | r(c,a))) <=> q(f(b))))).
+fof(f2,axiom,(((~ ((a = c)) & ? [X0,X1] : ((X1 = X0)) & (r(b,a) | r(b,c))) | ~ (((b = c) | (b = c) | (a = c)))))).
+fof(f3,axiom,(? [X2,X3] : ((((X2 = a) | p(X2)) | ~ ((b = X2)) | q(c) | (q(X3) & w))))).
+fof(f4,axiom,(~ ((~ (r(a,c)) <~> ? [X4] : (q(f(f(f(X4))))))))).
+= p(c)|r(a,a)|u|r(c,a)|~N0
+= q(b)|w|~N0
+= N0|~w|~r(c,a)
+= N0|~w|~u
+= N0|~w|~r(a,a)
+= N0|~w|~p(c)
+= N0|~q(b)|~r(c,a)
+= N0|~q(b)|~u
+= N0|~q(b)|~r(a,a)
+= N0|~q(b)|~p(c)
+= q(f(b))|~N0
+= N0|~q(f(b))
+= c!=a|~N1
+= b!=c|~N1
+= b!=c|~N1
+= r(b,a)|r(b,c)|N1
+= S2=S3|N1
+= c!=a|N1
+= a=S4|p(S4)|b!=S4|q(c)|w
+= a=S4|p(S4)|b!=S4|q(c)|q(S5)
+= q(f(f(f(S6))))|r(a,c)
+= ~r(a,c)|~q(f(f(f(X0))))
+% case 3-4-8-71
+% strategy dis+10_1_updr=off:av=off:fde=none:nm=8
+% lane cfg:select=28,avatar=0,sac=0,lrs=0,sp=1,spb=0,s2a=0,slsq=0,sup=1,discount=1,cnf=4,nm=8,goal_tier=-1,sine=-1,lpo=0,fsr=1,bsr=0,urr=0,der=0,cond=0,bce=0,no_br=0,rev_pol=0,kws=0,age_depth=1,fd_mode=0,bd_mode=2,fgj=0,nwc10=0,input_eq_resolution=0,sos=0,unfold_defs=0,updr_off=1,tgt=0,vorder=2,hyp_assume=1,lcm=0,drc=1,doe=0,bs_off=1,vpp.erd=1,awr=1:1,vq=1,lma=1
+fof(f1,axiom,(? [X0,X1] : (((p(c) <=> (X1 = X0)) | p(X1) | (r(a,f(X1)) <=> p(X0)) | ~ (r(X1,X0)))))).
+fof(f2,axiom,(? [X2,X3] : ((((a = X3) & r(X2,X2) & w) <=> (q(f(f(X2))) | (b = X3) | (f(X2) = X2) | u))))).
+fof(f3,axiom,(? [X4] : (p(X4)))).
+fof(f4,conjecture,(r(c,f(b)))).
+= S0=S1|~p(c)|p(S1)|p(S0)|~r(a,f(S1))|~r(S1,S0)
+= S0=S1|~p(c)|p(S1)|r(a,f(S1))|~p(S0)|~r(S1,S0)
+= p(c)|S0!=S1|p(S1)|p(S0)|~r(a,f(S1))|~r(S1,S0)
+= p(c)|S0!=S1|p(S1)|r(a,f(S1))|~p(S0)|~r(S1,S0)
+= q(f(f(X0)))|b=X1|f(X0)=X0|u|~N2(X0,X1)
+= N2(X0,X1)|~u
+= N2(X0,X1)|f(X0)!=X0
+= N2(X0,X1)|~q(f(f(X0)))
+= N2(S3,S4)|a!=S4|~r(S3,S3)|~w
+= w|~N2(S3,S4)
+= r(S3,S3)|~N2(S3,S4)
+= a=S4|~N2(S3,S4)
+= p(S5)
+= ~r(c,f(b))
+= N2(X0,b)
+% case 3-4-8-76
+% strategy dis+10_1_updr=off:av=off:fde=none:nm=8
+% lane cfg:select=28,avatar=0,sac=0,lrs=0,sp=1,spb=0,s2a=0,slsq=0,sup=1,discount=1,cnf=4,nm=8,goal_tier=-1,sine=-1,lpo=0,fsr=1,bsr=0,urr=0,der=0,cond=0,bce=0,no_br=0,rev_pol=0,kws=0,age_depth=1,fd_mode=0,bd_mode=2,fgj=0,nwc10=0,input_eq_resolution=0,sos=0,unfold_defs=0,updr_off=1,tgt=0,vorder=2,hyp_assume=1,lcm=0,drc=1,doe=0,bs_off=1,vpp.erd=1,awr=1:1,vq=1,lma=1
+fof(f1,axiom,((~ ((r(c,a) & r(a,b) & (b = a) & r(c,c))) & ? [X0] : ((r(X0,X0) & r(c,X0) & r(X0,X0)))))).
+fof(f2,axiom,((a = c))).
+fof(f3,axiom,((((v & (a = b)) => (p(b) & v & (a = c))) => (? [X1,X2] : (u) => ((f(c) = b) & p(f(c)) & p(f(a)) & r(b,a)))))).
+fof(f4,axiom,((? [X3] : (! [X4,X5] : (u)) <=> ! [X6,X7] : (! [X8,X9] : (p(X6)))))).
+= r(S0,S0)
+= r(c,S0)
+= r(S0,S0)
+= ~r(c,a)|~r(a,b)|a!=b|~r(c,c)
+= c=a
+= r(b,a)|~N1
+= p(f(a))|~N1
+= p(f(c))|~N1
+= b=f(c)|~N1
+= N1|~u|a=b
+= N1|~u|v
+= N1|~u|~p(b)|~v|c!=a
+= p(X0)|~u
+= u|~p(S2)
+% case 3-4-8-103
+% strategy dis+10_1_updr=off:av=off:fde=none:nm=8
+% lane cfg:select=28,avatar=0,sac=0,lrs=0,sp=1,spb=0,s2a=0,slsq=0,sup=1,discount=1,cnf=4,nm=8,goal_tier=-1,sine=-1,lpo=0,fsr=1,bsr=0,urr=0,der=0,cond=0,bce=0,no_br=0,rev_pol=0,kws=0,age_depth=1,fd_mode=0,bd_mode=2,fgj=0,nwc10=0,input_eq_resolution=0,sos=0,unfold_defs=0,updr_off=1,tgt=0,vorder=2,hyp_assume=1,lcm=0,drc=1,doe=0,bs_off=1,vpp.erd=1,awr=1:1,vq=1,lma=1
+fof(f1,axiom,(! [X0] : (~ (((b = X0) <~> r(X0,X0)))))).
+fof(f2,axiom,((p(a) | ((v | r(f(b),c) | u) & ! [X1] : ((f(X1) = X1)))))).
+fof(f3,axiom,(? [X2] : (((r(X2,X2) | v | r(f(X2),X2)) & (r(X2,c) & v))))).
+fof(f4,conjecture,(((? [X3] : (r(X3,X3)) <=> ~ (r(c,f(b)))) & ? [X4] : ((r(X4,X4) | r(X4,X4) | q(X4) | q(X4))) & ~ ((r(a,c) & (b = c))) & (((b = a) & r(a,c) & r(c,f(c)) & w) => ? [X5] : (r(X5,f(X5))))))).
+= b=X0|~r(X0,X0)
+= p(a)|f(X0)=X0
+= p(a)|v|r(f(b),c)|u
+= v
+= r(S0,c)
+= r(S0,S0)|v|r(f(S0),S0)
+= ~q(X0)|~N1
+= ~q(X0)|~N1
+= ~r(X0,X0)|~N1
+= ~r(X0,X0)|~N1
+= w|~N2
+= r(c,f(c))|~N2
+= r(a,c)|~N2
+= b=a|~N2
+= ~r(X0,f(X0))|~N2
+= ~r(c,f(b))|r(S3,S3)|N1|b=c|N2
+= ~r(c,f(b))|r(S3,S3)|N1|r(a,c)|N2
+= r(c,f(b))|~r(X0,X0)|N1|b=c|N2
+= r(c,f(b))|~r(X0,X0)|N1|r(a,c)|N2
+= r(b,b)
+% case 3-4-8-153
+% strategy dis+10_1_updr=off:av=off:fde=none:nm=8
+% lane cfg:select=28,avatar=0,sac=0,lrs=0,sp=1,spb=0,s2a=0,slsq=0,sup=1,discount=1,cnf=4,nm=8,goal_tier=-1,sine=-1,lpo=0,fsr=1,bsr=0,urr=0,der=0,cond=0,bce=0,no_br=0,rev_pol=0,kws=0,age_depth=1,fd_mode=0,bd_mode=2,fgj=0,nwc10=0,input_eq_resolution=0,sos=0,unfold_defs=0,updr_off=1,tgt=0,vorder=2,hyp_assume=1,lcm=0,drc=1,doe=0,bs_off=1,vpp.erd=1,awr=1:1,vq=1,lma=1
+fof(f1,axiom,(((c = b) & ? [X0,X1] : (? [X2,X3] : ((X1 = X2))) & (! [X4,X5] : (u) => r(b,a))))).
+fof(f2,axiom,(? [X6] : (((r(X6,X6) <~> q(X6)) & p(X6) & ~ (w))))).
+fof(f3,axiom,(q(f(c)))).
+fof(f4,conjecture,((((v <~> (b = c)) <=> (q(a) | u | w | (b = a))) => ((u & p(a) & p(f(f(a))) & r(b,b)) & ! [X7] : ((X7 = a)) & (r(b,a) & (c = b) & q(a)))))).
+= r(b,a)|~u
+= S0=S1
+= c=b
+= ~w
+= p(S2)
+= q(S2)|r(S2,S2)
+= ~q(S2)|~r(S2,S2)
+= q(f(c))
+= q(a)|u|w|b=a|~N3
+= N3|b!=a
+= N3|~w
+= N3|~u
+= N3|~q(a)
+= N3|c=b|~v
+= N3|v|c!=b
+= c=b|v|~N3
+= c!=b|~v|~N3
+= ~u|~p(a)|~p(f(f(a)))|~r(b,b)|a!=S4|~r(b,a)|c!=b|~q(a)
+% case 3-4-8-182
+% strategy dis+10_1_updr=off:av=off:fde=none:nm=8
+% lane cfg:select=28,avatar=0,sac=0,lrs=0,sp=1,spb=0,s2a=0,slsq=0,sup=1,discount=1,cnf=4,nm=8,goal_tier=-1,sine=-1,lpo=0,fsr=1,bsr=0,urr=0,der=0,cond=0,bce=0,no_br=0,rev_pol=0,kws=0,age_depth=1,fd_mode=0,bd_mode=2,fgj=0,nwc10=0,input_eq_resolution=0,sos=0,unfold_defs=0,updr_off=1,tgt=0,vorder=2,hyp_assume=1,lcm=0,drc=1,doe=0,bs_off=1,vpp.erd=1,awr=1:1,vq=1,lma=1
+fof(f1,axiom,((? [X0] : ((p(a) | q(X0) | r(b,X0))) => (((a = b) | r(b,c)) => (p(c) & r(b,b) & q(c)))))).
+fof(f2,axiom,((! [X1] : (? [X2] : ((X1 = X2))) & r(a,b) & (~ (r(c,c)) & (r(b,a) | q(a) | (b = c) | q(f(b))))))).
+fof(f3,axiom,(((((b = a) => q(c)) & (r(f(c),b) | q(b))) | (~ (p(b)) | w | ? [X3,X4] : ((b = X4))) | ~ (((f(b) = a) | p(f(b)) | r(a,c))) | ! [X5,X6] : (? [X7,X8] : (r(X7,X8)))))).
+fof(f4,axiom,(r(c,a))).
+= ~r(b,X0)|~N0
+= ~q(X0)|~N0
+= ~p(a)|~N0
+= q(c)|~r(b,c)|N0
+= q(c)|a!=b|N0
+= r(b,b)|~r(b,c)|N0
+= r(b,b)|a!=b|N0
+= p(c)|~r(b,c)|N0
+= p(c)|a!=b|N0
+= r(b,a)|q(a)|b=c|q(f(b))
+= ~r(c,c)
+= r(a,b)
+= S1(X0)=X0
+= r(f(c),b)|q(b)|~p(b)|w|b=S2|~r(a,c)|r(S3,S4)
+= r(f(c),b)|q(b)|~p(b)|w|b=S2|~p(f(b))|r(S3,S4)
+= r(f(c),b)|q(b)|~p(b)|w|b=S2|a!=f(b)|r(S3,S4)
+= q(c)|a!=b|~p(b)|w|b=S2|~r(a,c)|r(S3,S4)
+= q(c)|a!=b|~p(b)|w|b=S2|~p(f(b))|r(S3,S4)
+= q(c)|a!=b|~p(b)|w|b=S2|a!=f(b)|r(S3,S4)
+= r(c,a)
+% case 3-4-8-198
+% strategy dis+10_1_updr=off:av=off:fde=none:nm=8
+% lane cfg:select=28,avatar=0,sac=0,lrs=0,sp=1,spb=0,s2a=0,slsq=0,sup=1,discount=1,cnf=4,nm=8,goal_tier=-1,sine=-1,lpo=0,fsr=1,bsr=0,urr=0,der=0,cond=0,bce=0,no_br=0,rev_pol=0,kws=0,age_depth=1,fd_mode=0,bd_mode=2,fgj=0,nwc10=0,input_eq_resolution=0,sos=0,unfold_defs=0,updr_off=1,tgt=0,vorder=2,hyp_assume=1,lcm=0,drc=1,doe=0,bs_off=1,vpp.erd=1,awr=1:1,vq=1,lma=1
+fof(f1,axiom,((((q(c) & p(b) & p(b)) & (q(b) => (c = a))) | ((q(a) | p(b)) & (u <=> r(b,c)) & (p(b) | v | r(c,a) | (b = a)))))).
+fof(f2,axiom,(((! [X0,X1] : (r(X0,f(X0))) | ! [X2] : (v) | (r(b,b) & (a = b)) | ! [X3,X4] : (r(X4,X4))) & ~ (! [X5,X6] : (r(X6,X6))) & ((r(f(c),c) | r(a,a)) <=> ? [X7] : (w))))).
+fof(f3,axiom,(~ ((r(a,b) & (p(f(b)) <=> v))))).
+fof(f4,axiom,((~ (~ (w)) => ((r(a,c) & v & r(a,b) & u) & r(f(a),b) & ? [X8,X9] : (p(X9)))))).
+= p(b)|v|r(c,a)|b=a|~N0
+= r(b,c)|~u|~N0
+= u|~r(b,c)|~N0
+= q(a)|p(b)|~N0
+= c=a|~q(b)|N0
+= p(b)|N0
+= p(b)|N0
+= q(c)|N0
+= w|~r(a,a)
+= w|~r(f(c),c)
+= r(f(c),c)|r(a,a)|~w
+= ~r(S1,S1)
+= r(X0,f(X0))|v|b=a|r(X1,X1)
+= r(X0,f(X0))|v|r(b,b)|r(X1,X1)
+= ~r(a,b)|v|p(f(b))
+= ~r(a,b)|~v|~p(f(b))
+= p(S2)|~w
+= r(f(a),b)|~w
+= u|~w
+= r(a,b)|~w
+= v|~w
+= r(a,c)|~w
+% case 3-4-8-205
+% strategy dis+10_1_updr=off:av=off:fde=none:nm=8
+% lane cfg:select=28,avatar=0,sac=0,lrs=0,sp=1,spb=0,s2a=0,slsq=0,sup=1,discount=1,cnf=4,nm=8,goal_tier=-1,sine=-1,lpo=0,fsr=1,bsr=0,urr=0,der=0,cond=0,bce=0,no_br=0,rev_pol=0,kws=0,age_depth=1,fd_mode=0,bd_mode=2,fgj=0,nwc10=0,input_eq_resolution=0,sos=0,unfold_defs=0,updr_off=1,tgt=0,vorder=2,hyp_assume=1,lcm=0,drc=1,doe=0,bs_off=1,vpp.erd=1,awr=1:1,vq=1,lma=1
+fof(f1,axiom,((~ (((c = a) | r(b,b))) => ? [X0] : (! [X1,X2] : ((a = X1)))))).
+fof(f2,axiom,(((? [X3] : (q(X3)) & r(c,c) & ? [X4] : (r(f(X4),b)) & ((c = b) & r(a,b) & r(c,a) & r(b,b))) | ~ ((r(a,b) <=> r(a,c))) | (? [X5,X6] : ((b = X6)) | (p(b) & p(f(a)) & w))))).
+fof(f3,axiom,(? [X7,X8] : ((r(b,X8) & (r(X7,X8) & (c = X7) & (X8 = X7)) & ! [X9] : ((X7 = X9)))))).
+fof(f4,conjecture,(? [X10] : (! [X11,X12] : ((r(X11,X10) => r(X10,X10)))))).
+= a=X0|c=a|r(b,b)
+= r(b,b)|~N0
+= r(c,a)|~N0
+= r(a,b)|~N0
+= c=b|~N0
+= r(f(S1),b)|~N0
+= r(c,c)|~N0
+= q(S2)|~N0
+= N0|r(a,c)|r(a,b)|b=S3|w
+= N0|r(a,c)|r(a,b)|b=S3|p(f(a))
+= N0|r(a,c)|r(a,b)|b=S3|p(b)
+= N0|~r(a,c)|~r(a,b)|b=S3|w
+= N0|~r(a,c)|~r(a,b)|b=S3|p(f(a))
+= N0|~r(a,c)|~r(a,b)|b=S3|p(b)
+= S4=X0
+= S4=S5
+= c=S4
+= r(S4,S5)
+= r(b,S5)
+= r(S6(X0),X0)
+= ~r(X0,X0)
+% case 3-4-8-252
+% strategy dis+10_1_updr=off:av=off:fde=none:nm=8
+% lane cfg:select=28,avatar=0,sac=0,lrs=0,sp=1,spb=0,s2a=0,slsq=0,sup=1,discount=1,cnf=4,nm=8,goal_tier=-1,sine=-1,lpo=0,fsr=1,bsr=0,urr=0,der=0,cond=0,bce=0,no_br=0,rev_pol=0,kws=0,age_depth=1,fd_mode=0,bd_mode=2,fgj=0,nwc10=0,input_eq_resolution=0,sos=0,unfold_defs=0,updr_off=1,tgt=0,vorder=2,hyp_assume=1,lcm=0,drc=1,doe=0,bs_off=1,vpp.erd=1,awr=1:1,vq=1,lma=1
+fof(f1,axiom,((~ (~ (q(c))) | ((r(a,c) <=> p(b)) => r(b,a))))).
+fof(f2,axiom,((~ (~ (r(b,c))) => r(c,a)))).
+fof(f3,axiom,(? [X0,X1] : (((p(X1) | r(f(X1),a) | r(a,X1) | r(X0,X1)) | (r(f(X0),X1) & r(f(c),X0) & v & r(b,X1)) | (p(X1) & u & q(f(f(X0))) & (X0 = f(X0))) | (r(X1,X1) <=> (a = X0)))))).
+fof(f4,axiom,((a = c))).
+= q(c)|r(b,a)|p(b)|r(a,c)
+= q(c)|r(b,a)|~p(b)|~r(a,c)
+= r(c,a)|~r(b,c)
+= f(X0)=X0|~N0(X1,X0)
+= q(f(f(X0)))|~N0(X1,X0)
+= u|~N0(X0,X1)
+= p(X0)|~N0(X0,X1)
+= p(S1)|r(f(S1),a)|r(a,S1)|r(S2,S1)|r(b,S1)|N0(S1,S2)|a=S2|~r(S1,S1)
+= p(S1)|r(f(S1),a)|r(a,S1)|r(S2,S1)|r(b,S1)|N0(S1,S2)|r(S1,S1)|a!=S2
+= p(S1)|r(f(S1),a)|r(a,S1)|r(S2,S1)|v|N0(S1,S2)|a=S2|~r(S1,S1)
+= p(S1)|r(f(S1),a)|r(a,S1)|r(S2,S1)|v|N0(S1,S2)|r(S1,S1)|a!=S2
+= p(S1)|r(f(S1),a)|r(a,S1)|r(S2,S1)|r(f(c),S2)|N0(S1,S2)|a=S2|~r(S1,S1)
+= p(S1)|r(f(S1),a)|r(a,S1)|r(S2,S1)|r(f(c),S2)|N0(S1,S2)|r(S1,S1)|a!=S2
+= p(S1)|r(f(S1),a)|r(a,S1)|r(S2,S1)|r(f(S2),S1)|N0(S1,S2)|a=S2|~r(S1,S1)
+= p(S1)|r(f(S1),a)|r(a,S1)|r(S2,S1)|r(f(S2),S1)|N0(S1,S2)|r(S1,S1)|a!=S2
+= c=a
+% case 3-4-8-255
+% strategy dis+10_1_updr=off:av=off:fde=none:nm=8
+% lane cfg:select=28,avatar=0,sac=0,lrs=0,sp=1,spb=0,s2a=0,slsq=0,sup=1,discount=1,cnf=4,nm=8,goal_tier=-1,sine=-1,lpo=0,fsr=1,bsr=0,urr=0,der=0,cond=0,bce=0,no_br=0,rev_pol=0,kws=0,age_depth=1,fd_mode=0,bd_mode=2,fgj=0,nwc10=0,input_eq_resolution=0,sos=0,unfold_defs=0,updr_off=1,tgt=0,vorder=2,hyp_assume=1,lcm=0,drc=1,doe=0,bs_off=1,vpp.erd=1,awr=1:1,vq=1,lma=1
+fof(f1,axiom,((((p(b) | r(c,a) | w | (b = c)) & (p(b) => q(c)) & (q(b) <~> r(a,c))) & (! [X0] : (q(X0)) <~> ! [X1,X2] : (q(X1))) & (! [X3] : (q(X3)) => (r(b,a) <=> r(a,b)))))).
+fof(f2,axiom,((((q(c) => q(a)) & ~ (p(c))) <=> ! [X4,X5] : ((r(f(X4),f(f(X4))) & u & v & r(X4,f(c))))))).
+fof(f3,axiom,(((~ (r(b,c)) | (b = a)) <~> q(a)))).
+fof(f4,conjecture,(! [X6,X7] : ((b = X6)))).
+= r(a,b)|~r(b,a)|~q(S0)
+= r(b,a)|~r(a,b)|~q(S0)
+= q(X0)|q(X1)
+= ~q(S1)|~q(S2)
+= r(a,c)|q(b)
+= ~r(a,c)|~q(b)
+= q(c)|~p(b)
+= p(b)|r(c,a)|w|b=c
+= r(X0,f(c))|~N3
+= v|~N3
+= u|~N3
+= r(f(X0),f(f(X0)))|~N3
+= N3|~r(f(S4),f(f(S4)))|~u|~v|~r(S4,f(c))
+= N3|q(c)|p(c)
+= N3|~q(a)|p(c)
+= ~p(c)|~N3
+= q(a)|~q(c)|~N3
+= q(a)|~r(b,c)|b=a
+= ~q(a)|b!=a
+= ~q(a)|r(b,c)
+= b!=S5
+% case 4-3-2-82
+% strategy dis+10_1_updr=off:av=off:fde=none:nm=2
+% lane cfg:select=28,avatar=0,sac=0,lrs=0,sp=1,spb=0,s2a=0,slsq=0,sup=1,discount=1,cnf=4,nm=2,goal_tier=-1,sine=-1,lpo=0,fsr=1,bsr=0,urr=0,der=0,cond=0,bce=0,no_br=0,rev_pol=0,kws=0,age_depth=1,fd_mode=0,bd_mode=2,fgj=0,nwc10=0,input_eq_resolution=0,sos=0,unfold_defs=0,updr_off=1,tgt=0,vorder=2,hyp_assume=1,lcm=0,drc=1,doe=0,bs_off=1,vpp.erd=1,awr=1:1,vq=1,lma=1
+fof(f1,axiom,(((p(c) => ((u => u) => (p(a) <=> r(a,c)))) | (((u | r(c,a)) | ! [X0] : ((a = X0))) => w) | ! [X1,X2] : (? [X3,X4] : (r(X3,X2)))))).
+fof(f2,axiom,((! [X5,X6] : (((p(c) | r(X6,b) | r(X5,X5)) & p(c) & (r(X6,X5) => q(c)) & (v | p(a)))) & (! [X7] : ((p(X7) <~> (X7 = b))) & ((q(f(b)) | p(c)) | (p(a) | r(a,f(a))) | ! [X8,X9] : (v)) & (~ (r(c,b)) | ? [X10] : (r(X10,a)) | (w => v) | ! [X11,X12] : ((a = X12))) & (q(b) & (r(a,c) | q(c) | (a = c) | r(c,b)) & (f(b) = a) & (p(a) => (c = a)))) & ((! [X13] : ((X13 = b)) | q(b)) => w)))).
+fof(f3,axiom,(! [X14] : (r(X14,b)))).
+= u|~N0
+= ~u|~N0
+= a!=S1|~N2
+= ~r(c,a)|~N2
+= ~u|~N2
+= r(a,c)|~p(a)|N0|~p(c)|w|N2|r(S3(X0),X0)
+= p(a)|~r(a,c)|N0|~p(c)|w|N2|r(S3(X0),X0)
+= w|~q(b)
+= w|b!=S4
+= c=a|~p(a)
+= a=f(b)
+= r(a,c)|q(c)|c=a|r(c,b)
+= q(b)
+= ~r(c,b)|r(S5,a)|v|~w|a=X0
+= q(f(b))|p(c)|p(a)|r(a,f(a))|v
+= b=X0|p(X0)
+= v|p(a)
+= q(c)|~r(X0,X1)
+= p(c)
+= p(c)|r(X0,b)|r(X1,X1)
+= r(X0,b)
+= ~p(b)
+% case 4-3-2-93
+% strategy dis+10_1_updr=off:av=off:fde=none:nm=2
+% lane cfg:select=28,avatar=0,sac=0,lrs=0,sp=1,spb=0,s2a=0,slsq=0,sup=1,discount=1,cnf=4,nm=2,goal_tier=-1,sine=-1,lpo=0,fsr=1,bsr=0,urr=0,der=0,cond=0,bce=0,no_br=0,rev_pol=0,kws=0,age_depth=1,fd_mode=0,bd_mode=2,fgj=0,nwc10=0,input_eq_resolution=0,sos=0,unfold_defs=0,updr_off=1,tgt=0,vorder=2,hyp_assume=1,lcm=0,drc=1,doe=0,bs_off=1,vpp.erd=1,awr=1:1,vq=1,lma=1
+fof(f1,axiom,(~ ((~ (((b = c) | (c = a) | r(b,b) | (a = b))) & ~ (! [X0] : (q(X0))) & ? [X1,X2] : ((p(X2) => p(X1))) & ! [X3,X4] : ((f(X3) = X4)))))).
+fof(f2,axiom,(((~ (q(c)) <=> (r(c,a) & ! [X5,X6] : ((a = X6)))) <=> ! [X7,X8] : (((q(X8) | r(b,X8) | (f(X7) = b)) | ~ (q(X7)) | (v | p(X8) | (X7 = c))))))).
+fof(f3,conjecture,(! [X9] : ((r(X9,c) & ~ (? [X10] : (q(X9))))))).
+= b=c|c=a|r(b,b)|b=a|q(X0)|p(X1)|S0!=f(S1)
+= b=c|c=a|r(b,b)|b=a|q(X0)|~p(X1)|S0!=f(S1)
+= q(X0)|r(b,X0)|b=f(X1)|~q(X1)|v|p(X0)|c=X1|~N2
+= N2|c!=S3
+= N2|~p(S4)
+= N2|~v
+= N2|q(S3)
+= N2|b!=f(S3)
+= N2|~r(b,S4)
+= N2|~q(S4)
+= N5|q(c)|~N6
+= ~q(c)|~N5|~N6
+= N6|N5|~q(c)
+= N6|~N5|q(c)
+= a=X0|~N5
+= r(c,a)|~N5
+= N5|~r(c,a)|a!=S7
+= N2|~N6
+= N6|~N2
+= ~r(S8,c)|q(S8)
+% case 4-3-2-99
+% strategy dis+10_1_updr=off:av=off:fde=none:nm=2
+% lane cfg:select=28,avatar=0,sac=0,lrs=0,sp=1,spb=0,s2a=0,slsq=0,sup=1,discount=1,cnf=4,nm=2,goal_tier=-1,sine=-1,lpo=0,fsr=1,bsr=0,urr=0,der=0,cond=0,bce=0,no_br=0,rev_pol=0,kws=0,age_depth=1,fd_mode=0,bd_mode=2,fgj=0,nwc10=0,input_eq_resolution=0,sos=0,unfold_defs=0,updr_off=1,tgt=0,vorder=2,hyp_assume=1,lcm=0,drc=1,doe=0,bs_off=1,vpp.erd=1,awr=1:1,vq=1,lma=1
+fof(f1,axiom,((~ (? [X0] : (~ (r(X0,X0)))) & ! [X1] : ((X1 = c)) & (b = a)))).
+fof(f2,axiom,((! [X2,X3] : ((! [X4,X5] : (u) & ? [X6,X7] : (r(X6,X2)) & ? [X8,X9] : (p(a)) & (r(X2,a) | r(X2,X2)))) <~> ((~ (r(c,c)) & (r(c,a) & u & q(a) & (a = c))) | ~ (! [X10,X11] : (r(X11,X10))))))).
+fof(f3,conjecture,((a = b))).
+= b=a
+= c=X0
+= r(X0,X0)
+= N2|~r(S0,S1)|~N3
+= N3|r(X0,X1)
+= N3|~N2
+= r(X0,a)|r(X0,X0)|~N4
+= p(a)|~N4
+= r(S5(X0),X0)|~N4
+= u|~N4
+= N4|~u|~r(X0,S6)|~p(a)|~r(S6,S6)
+= N4|~u|~r(X0,S6)|~p(a)|~r(S6,a)
+= c=a|~N2
+= q(a)|~N2
+= u|~N2
+= r(c,a)|~N2
+= ~r(c,c)|~N2
+= N2|r(c,c)|~r(c,a)|~u|~q(a)|c!=a
+= N3|N4
+= ~N3|~N4
+= b!=a
+% case 4-3-2-155
+% strategy dis+10_1_updr=off:av=off:fde=none:nm=2
+% lane cfg:select=28,avatar=0,sac=0,lrs=0,sp=1,spb=0,s2a=0,slsq=0,sup=1,discount=1,cnf=4,nm=2,goal_tier=-1,sine=-1,lpo=0,fsr=1,bsr=0,urr=0,der=0,cond=0,bce=0,no_br=0,rev_pol=0,kws=0,age_depth=1,fd_mode=0,bd_mode=2,fgj=0,nwc10=0,input_eq_resolution=0,sos=0,unfold_defs=0,updr_off=1,tgt=0,vorder=2,hyp_assume=1,lcm=0,drc=1,doe=0,bs_off=1,vpp.erd=1,awr=1:1,vq=1,lma=1
+fof(f1,axiom,(~ (? [X0,X1] : (p(c))))).
+fof(f2,axiom,(q(b))).
+fof(f3,conjecture,(~ (((? [X2] : (r(X2,X2)) <~> (r(b,a) | q(a))) | ? [X3,X4] : ((q(c) <=> (X3 = X4))) | ((w => p(c)) | (q(a) & (f(b) = a) & r(c,a)) | (w <=> r(c,a))) | r(f(c),f(c)))))).
+= ~p(c)
+= q(b)
+= r(c,a)|~w|~N0
+= w|~r(c,a)|~N0
+= N2|r(S1,S1)|~N3
+= ~N2|~r(X0,X0)|~N3
+= r(c,a)|~N4
+= a=f(b)|~N4
+= q(a)|~N4
+= r(b,a)|q(a)|~N2
+= N2|~q(a)
+= N2|~r(b,a)
+= N3|S5=S6|~q(c)|p(c)|~w|N4|N0|r(f(c),f(c))
+= N3|q(c)|S5!=S6|p(c)|~w|N4|N0|r(f(c),f(c))
+% case 4-3-2-172
+% strategy dis+10_1_updr=off:av=off:fde=none:nm=2
+% lane cfg:select=28,avatar=0,sac=0,lrs=0,sp=1,spb=0,s2a=0,slsq=0,sup=1,discount=1,cnf=4,nm=2,goal_tier=-1,sine=-1,lpo=0,fsr=1,bsr=0,urr=0,der=0,cond=0,bce=0,no_br=0,rev_pol=0,kws=0,age_depth=1,fd_mode=0,bd_mode=2,fgj=0,nwc10=0,input_eq_resolution=0,sos=0,unfold_defs=0,updr_off=1,tgt=0,vorder=2,hyp_assume=1,lcm=0,drc=1,doe=0,bs_off=1,vpp.erd=1,awr=1:1,vq=1,lma=1
+fof(f1,axiom,(? [X0,X1] : (q(f(X1))))).
+fof(f2,axiom,((~ ((~ ((b = f(b))) | ! [X2,X3] : (r(X2,X3)) | ((a = c) <=> r(b,f(f(c)))))) | q(c)))).
+fof(f3,axiom,((? [X4,X5] : (~ (! [X6,X7] : (p(X5)))) <~> ! [X8,X9] : (((p(X8) & q(X8)) & (X9 = b) & (q(X8) | w | p(X9))))))).
+= q(f(S0))
+= N1|~N2
+= ~r(S3,S4)|~N2
+= b=f(b)|~N2
+= r(b,f(f(c)))|a=c|~N1
+= ~r(b,f(f(c)))|a!=c|~N1
+= N2|q(c)
+= q(X0)|w|p(X1)|~N5(X0,X1)
+= N5(X0,X1)|~p(X1)
+= N5(X0,X1)|~w
+= N5(X0,X1)|~q(X0)
+= N5(X0,X1)|~p(S6)
+= b=X0|~p(S6)
+= q(X0)|~p(S6)
+= p(X0)|~p(S6)
+= ~p(S7)|~q(S7)|b!=S8|~N5(S7,S8)|p(X0)
+% case 4-3-2-194
+% strategy dis+10_1_updr=off:av=off:fde=none:nm=2
+% lane cfg:select=28,avatar=0,sac=0,lrs=0,sp=1,spb=0,s2a=0,slsq=0,sup=1,discount=1,cnf=4,nm=2,goal_tier=-1,sine=-1,lpo=0,fsr=1,bsr=0,urr=0,der=0,cond=0,bce=0,no_br=0,rev_pol=0,kws=0,age_depth=1,fd_mode=0,bd_mode=2,fgj=0,nwc10=0,input_eq_resolution=0,sos=0,unfold_defs=0,updr_off=1,tgt=0,vorder=2,hyp_assume=1,lcm=0,drc=1,doe=0,bs_off=1,vpp.erd=1,awr=1:1,vq=1,lma=1
+fof(f1,axiom,(p(c))).
+fof(f2,axiom,((? [X0,X1] : ((? [X2] : (r(X2,X0)) & ((a = f(X1)) => (X0 = X1)))) <=> (? [X3,X4] : (! [X5,X6] : (r(f(b),X5))) => ? [X7,X8] : ((r(X8,f(X8)) & r(b,X8) & p(X8) & r(X7,X8))))))).
+fof(f3,axiom,(~ (((c = b) & ((r(c,c) & p(f(a)) & u) <=> ! [X9,X10] : (r(X10,X9))))))).
+= p(c)
+= N1|~r(f(b),S0)|~N2
+= N2|r(f(b),X0)
+= N2|~N1
+= S3=S4|a!=f(S4)|~N5
+= r(S6,S3)|~N5
+= N5|~r(X0,X1)|a=f(X2)
+= r(S7,S8)|~N1
+= p(S8)|~N1
+= r(b,S8)|~N1
+= r(S8,f(S8))|~N1
+= N1|~r(X0,f(X0))|~r(b,X0)|~p(X0)|~r(X1,X0)
+= N2|~N5
+= N5|~N2
+= r(X0,X1)|N9|~N10
+= ~r(S11,S12)|~N9|~N10
+= u|~N9
+= p(f(a))|~N9
+= r(c,c)|~N9
+= N9|~r(c,c)|~p(f(a))|~u
+= c!=b|N10
+= N5|~r(X0,X1)
+% case 4-3-2-213
+% strategy dis+10_1_updr=off:av=off:fde=none:nm=2
+% lane cfg:select=28,avatar=0,sac=0,lrs=0,sp=1,spb=0,s2a=0,slsq=0,sup=1,discount=1,cnf=4,nm=2,goal_tier=-1,sine=-1,lpo=0,fsr=1,bsr=0,urr=0,der=0,cond=0,bce=0,no_br=0,rev_pol=0,kws=0,age_depth=1,fd_mode=0,bd_mode=2,fgj=0,nwc10=0,input_eq_resolution=0,sos=0,unfold_defs=0,updr_off=1,tgt=0,vorder=2,hyp_assume=1,lcm=0,drc=1,doe=0,bs_off=1,vpp.erd=1,awr=1:1,vq=1,lma=1
+fof(f1,axiom,((((q(a) & (r(b,a) & r(a,a))) <~> ! [X0,X1] : ((p(X1) & r(X0,X0) & r(X1,X0)))) => ! [X2,X3] : ((w <=> ? [X4] : (u)))))).
+fof(f2,axiom,(~ (? [X5] : (! [X6,X7] : ((r(X7,a) & (X5 = X6) & r(X5,X7))))))).
+fof(f3,conjecture,(! [X8,X9] : (((! [X10,X11] : ((X10 = X9)) <=> ~ (q(X8))) => ((p(X8) | (f(X8) = X8) | p(X9)) | (w <=> q(X8))))))).
+= N0|~N1|~N2
+= N1|~N0|~N2
+= r(X0,X1)|~N0
+= r(X0,X0)|~N0
+= p(X0)|~N0
+= N0|~p(S3)|~r(S4,S4)|~r(S3,S4)
+= r(a,a)|~N1
+= r(b,a)|~N1
+= q(a)|~N1
+= N1|~q(a)|~r(b,a)|~r(a,a)
+= u|~w|N2
+= w|~u|N2
+= ~r(S5(X0),a)|S6(X0)!=X0|~r(X0,S5(X0))
+= ~q(S7)|S8!=S9
+= S8=X0|q(S7)
+= q(S7)|w
+= ~q(S7)|~w
+= ~p(S8)
+= S7!=f(S7)
+= ~p(S7)
+% case 4-3-2-220
+% strategy dis+10_1_updr=off:av=off:fde=none:nm=2
+% lane cfg:select=28,avatar=0,sac=0,lrs=0,sp=1,spb=0,s2a=0,slsq=0,sup=1,discount=1,cnf=4,nm=2,goal_tier=-1,sine=-1,lpo=0,fsr=1,bsr=0,urr=0,der=0,cond=0,bce=0,no_br=0,rev_pol=0,kws=0,age_depth=1,fd_mode=0,bd_mode=2,fgj=0,nwc10=0,input_eq_resolution=0,sos=0,unfold_defs=0,updr_off=1,tgt=0,vorder=2,hyp_assume=1,lcm=0,drc=1,doe=0,bs_off=1,vpp.erd=1,awr=1:1,vq=1,lma=1
+fof(f1,axiom,((((? [X0] : ((b = X0)) | (r(b,c) <=> v)) <=> (! [X1] : ((b = c)) => (v => r(c,b)))) <=> ! [X2,X3] : (q(X3))))).
+fof(f2,axiom,((? [X4,X5] : (? [X6,X7] : ((r(X6,X5) & (X4 = X7) & q(a)))) => ? [X8] : ((? [X9] : (r(X9,X8)) <~> ? [X10] : ((a = b))))))).
+fof(f3,axiom,(q(b))).
+= N0|~N1|~N2
+= N1|~N0|~N2
+= N2|N0|N1
+= N2|~N0|~N1
+= r(c,b)|~v|b!=c|~N0
+= N0|b=c
+= N0|v
+= N0|~r(c,b)
+= b=S3|N4|~N1
+= N1|~N4
+= v|~r(b,c)|~N4
+= r(b,c)|~v|~N4
+= N4|v|r(b,c)
+= N4|~v|~r(b,c)
+= q(X0)|~N2
+= N2|~q(S5)
+= q(b)
+= N1
+= b!=a|~r(X0,S6)|~r(X1,X2)|~q(a)
+= b=a|r(S7,S6)|~r(X0,X1)|~q(a)
+% case 4-3-2-224
+% strategy dis+10_1_updr=off:av=off:fde=none:nm=2
+% lane cfg:select=28,avatar=0,sac=0,lrs=0,sp=1,spb=0,s2a=0,slsq=0,sup=1,discount=1,cnf=4,nm=2,goal_tier=-1,sine=-1,lpo=0,fsr=1,bsr=0,urr=0,der=0,cond=0,bce=0,no_br=0,rev_pol=0,kws=0,age_depth=1,fd_mode=0,bd_mode=2,fgj=0,nwc10=0,input_eq_resolution=0,sos=0,unfold_defs=0,updr_off=1,tgt=0,vorder=2,hyp_assume=1,lcm=0,drc=1,doe=0,bs_off=1,vpp.erd=1,awr=1:1,vq=1,lma=1
+fof(f1,axiom,(((? [X0] : (((a = X0) => r(X0,a))) | ~ ((q(f(a)) & (c = b)))) & ((! [X1,X2] : (q(X1)) | ~ (r(a,c)) | (p(a) & v) | ((b = c) | r(b,f(c)))) | (((f(a) = a) | (b = c)) => ! [X3] : ((f(f(f(X3))) = f(a)))) | (? [X4] : (q(X4)) & q(a) & ((c = a) & u & (f(c) = c))) | ! [X5,X6] : (~ (r(f(b),a)))) & ! [X7,X8] : (~ ((q(X7) | (X7 = a) | p(X7))))))).
+fof(f2,axiom,(~ (q(c)))).
+fof(f3,axiom,(? [X9] : ((((w => u) | (p(X9) <=> q(X9))) & ~ (? [X10,X11] : (r(X11,b))))))).
+= c!=b|~N0
+= a!=f(a)|~N0
+= c=f(c)|~N1
+= u|~N1
+= a=c|~N1
+= q(a)|~N1
+= q(S2)|~N1
+= ~p(X0)
+= ~q(X0)
+= q(X0)|~r(a,c)|v|c=b|r(b,f(c))|f(a)=f(f(f(X1)))|N0|N1|~r(f(b),a)
+= q(X0)|~r(a,c)|p(a)|c=b|r(b,f(c))|f(a)=f(f(f(X1)))|N0|N1|~r(f(b),a)
+= r(S3,a)|a!=S3|~q(f(a))|c!=b
+= ~q(c)
+= ~r(X0,b)
+= u|~w|q(S4)|~p(S4)
+= u|~w|p(S4)|~q(S4)
+= $false
+% case 4-3-2-314
+% strategy dis+10_1_updr=off:av=off:fde=none:nm=2
+% lane cfg:select=28,avatar=0,sac=0,lrs=0,sp=1,spb=0,s2a=0,slsq=0,sup=1,discount=1,cnf=4,nm=2,goal_tier=-1,sine=-1,lpo=0,fsr=1,bsr=0,urr=0,der=0,cond=0,bce=0,no_br=0,rev_pol=0,kws=0,age_depth=1,fd_mode=0,bd_mode=2,fgj=0,nwc10=0,input_eq_resolution=0,sos=0,unfold_defs=0,updr_off=1,tgt=0,vorder=2,hyp_assume=1,lcm=0,drc=1,doe=0,bs_off=1,vpp.erd=1,awr=1:1,vq=1,lma=1
+fof(f1,axiom,((? [X0] : (! [X1,X2] : ((r(X1,X0) & (a = X1) & r(c,X1)))) | ~ (! [X3,X4] : ((r(X4,f(X3)) & w))) | q(a) | ~ ((~ (q(a)) => (v => v)))))).
+fof(f2,axiom,(q(c))).
+fof(f3,axiom,(? [X5,X6] : ((? [X7,X8] : (((X5 = X7) & q(a) & w)) & ! [X9,X10] : ((r(X5,X9) => r(X9,X10))) & (((X6 = X5) <~> p(X6)) | (p(c) <~> u) | ? [X11] : (r(a,a)) | ! [X12,X13] : (p(X12))) & ~ (p(X5)))))).
+= r(c,X0)|~N0
+= a=X0|~N0
+= r(X0,S1)|~N0
+= ~q(a)|~N2
+= v|~N2
+= ~v|~N2
+= N0|~r(S3,f(S4))|~w|q(a)|N2
+= q(c)
+= u|p(c)|~N5
+= ~u|~p(c)|~N5
+= ~p(S6)
+= p(S7)|S6=S7|N5|r(a,a)|p(X0)
+= ~p(S7)|S6!=S7|N5|r(a,a)|p(X0)
+= r(X0,X1)|~r(S6,X0)
+= w
+= q(a)
+= S6=S8

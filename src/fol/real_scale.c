@@ -56,7 +56,7 @@ static u32 cnf_real_instances(CnfState *s, u32 end, CnfRealInstance unit, u8 goa
   u32 n = 0u;
   Term zero = term_ctr_at(unit.clause->lits[0].atom, 0u);
   for (u32 i = 0u; i < end && *budget && s->status == ATP_RUNNING && !cnf_late_tick(); i++) {
-    if (!cnf_real_input(s, i) || !!s->cgoal[i] != goal || !s->cnvars[i]) {
+    if (!cnf_real_input(s, i) || !!cnf_goal(s, i) != goal || !s->cnvars[i]) {
       continue;
     }
     const FolClause *c = s->clauses[i];
@@ -133,7 +133,7 @@ static void cnf_real_chain(CnfState *s, u32 end, CnfRealInstance seed) {
 
 static void cnf_real_scale(CnfState *s, u32 given) {
   if (!g_fol_ar_hooks.real_only || s->no_br || !cnf_uwa_live(s, given) ||
-      !cnf_real_input(s, given) || !s->cgoal[given] || s->cnvars[given] ||
+      !cnf_real_input(s, given) || !cnf_goal(s, given) || s->cnvars[given] ||
       s->clauses[given]->n_lits != 1u) {
     return;
   }
@@ -148,7 +148,7 @@ static void cnf_real_scale(CnfState *s, u32 given) {
   }
   u32 end = s->n < CNF_AR_CAND ? s->n : CNF_AR_CAND;
   for (u32 i = 0u; i < end && !cnf_late_tick(); i++) {
-    if (!cnf_real_input(s, i) || !s->cgoal[i]) {
+    if (!cnf_real_input(s, i) || !cnf_goal(s, i)) {
       continue;
     }
     const FolClause *c = s->clauses[i];

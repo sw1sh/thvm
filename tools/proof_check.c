@@ -195,13 +195,17 @@ static int pc_nnf_step_matches(Term parent, Term conclusion) {
     normal = fol_nnf_vampire_bounded(parent, 65536u);
     matches = normal != 0 && pc_alpha_eq(normal, conclusion);
   }
+  for (int read = 0; normal != 0 && !matches && read < 2; read++) {
+    normal = fol_nnf_mirror_bounded(read ? parent : fol_vampire_order(parent), 65536u);
+    matches = normal != 0 && pc_alpha_eq(normal, conclusion);
+  }
   HEAP_NEXT = mark;
   return matches;
 }
 // Vampire's unused_predicate_definition_removal (makeImplFromDef in
-// Shell/PredicateDefinition.cpp): the conclusion is one half of the
-// parent's equivalence under the same universal prefix.
-static int pc_definition_half(Term parent, Term concl) {
+// Shell/PredicateDefinition.cpp): the two halves of the parent's
+// equivalence under the same universal prefix. 0 when it is none.
+static int pc_definition_halves(Term parent, Term half[2]) {
   u32 nv = 0u;
   Term g = parent;
   while (term_tag(g) == TAG_CTR && term_ext(g) == PC_LAB_ALL && term_ctr_n(g) == 2u) {
@@ -220,15 +224,74 @@ static int pc_definition_half(Term parent, Term concl) {
     vars[i] = term_ctr_at(g, 0);
     g = term_ctr_at(g, 1);
   }
-  u64 mark = HEAP_NEXT;
-  Term a = fol_mk_imp(term_ctr_at(g, 0), term_ctr_at(g, 1));
-  Term b = fol_mk_imp(term_ctr_at(g, 1), term_ctr_at(g, 0));
+  half[0] = fol_mk_imp(term_ctr_at(g, 0), term_ctr_at(g, 1));
+  half[1] = fol_mk_imp(term_ctr_at(g, 1), term_ctr_at(g, 0));
   for (u32 i = nv; i-- > 0u;) {
-    a = fol_mk_all(vars[i], a);
-    b = fol_mk_all(vars[i], b);
+    half[0] = fol_mk_all(vars[i], half[0]);
+    half[1] = fol_mk_all(vars[i], half[1]);
   }
   free(vars);
-  int ok = pc_alpha_eq(a, concl) || pc_alpha_eq(b, concl);
+  return 1;
+}
+static int pc_definition_half(Term parent, Term concl) {
+  u64  mark = HEAP_NEXT;
+  Term half[2];
+  int  ok = pc_definition_halves(parent, half) &&
+            (pc_alpha_eq(half[0], concl) || pc_alpha_eq(half[1], concl));
+  HEAP_NEXT = mark;
+  return ok;
+}
+// Vampire's pure_predicate_removal (replacePurePredicates in
+// Shell/PredicateDefinition.cpp), after its definition was cut to a half or
+// not: every atom of a predicate the conclusion lacks becomes $true where the
+// parent uses it positively and $false where negatively, which the parent
+// entails whatever the predicate means. An occurrence under an equivalence
+// has no such reading and refuses the step (fol_weaken_preds).
+typedef struct { u32 *lab; u32 n, cap; u8 full; } PcLabelSet;
+static u8 pc_label_note(const void *ctx, u32 lab) {
+  PcLabelSet *s = (PcLabelSet *)(uintptr_t)ctx;
+  for (u32 i = 0; i < s->n; i++) {
+    if (s->lab[i] == lab) {
+      return 0u;
+    }
+  }
+  if (s->n == s->cap) {
+    u32  cap = s->cap ? 2u * s->cap : 64u;
+    u32 *grown = (u32 *)realloc(s->lab, sizeof(u32) * cap);
+    if (grown == NULL) {
+      s->full = 1u;
+      return 0u;
+    }
+    s->lab = grown;
+    s->cap = cap;
+  }
+  s->lab[s->n++] = lab;
+  return 0u;
+}
+static u8 pc_label_absent(const void *ctx, u32 lab) {
+  const PcLabelSet *s = (const PcLabelSet *)ctx;
+  if (lab == PC_LAB_TRUE || lab == PC_LAB_FALSE || fol_label_is_eq(lab)) {
+    return 0u;
+  }
+  for (u32 i = 0; i < s->n; i++) {
+    if (s->lab[i] == lab) {
+      return 0u;
+    }
+  }
+  return 1u;
+}
+static int pc_predicate_removal(Term parent, Term concl) {
+  u64        mark = HEAP_NEXT;
+  PcLabelSet kept = {0};
+  Term       from[3] = {parent, 0, 0};
+  int        n = 1 + 2 * pc_definition_halves(parent, from + 1), ok = 0;
+  (void)fol_weaken_preds(concl, pc_label_note, &kept, PC_LAB_TRUE, PC_LAB_FALSE);
+  for (int i = 0; i < n && !ok && !kept.full; i++) {
+    Term left = fol_weaken_preds(fol_vampire_order(from[i]), pc_label_absent, &kept,
+                                 PC_LAB_TRUE, PC_LAB_FALSE);
+    ok = left != 0 && pc_alpha_eq(fol_vampire_order(left), concl);
+  }
+  free(kept.lab);
   HEAP_NEXT = mark;
   return ok;
 }
@@ -3599,6 +3662,7 @@ static int pc_parse_record(const char *rec) {
                            st->erased_normalization || st->erased_fof_fold ||
                            strcmp(st->rule_name, "negated_conjecture") == 0 ||
                            strcmp(st->rule_name, "unused_predicate_definition_removal") == 0 ||
+                           strcmp(st->rule_name, "pure_predicate_removal") == 0 ||
                            strcmp(st->rule_name, "nnf_transformation") == 0 ||
                            strcmp(st->rule_name, "lambda_instance") == 0 ||
                            strcmp(st->rule_name, "skolemisation") == 0;
@@ -6670,6 +6734,12 @@ static int pc_check_entail(const PcStep *st, const char **why) {
        strcmp(st->rule_name, "definition_half") == 0) &&
       pc_definition_half(par[0], st->formula)) {
     *why = "one half of the definition";
+    return PC_VALID;
+  }
+  if (st->n_parents == 1 && !st->par_compound &&
+      strcmp(st->rule_name, "pure_predicate_removal") == 0 &&
+      pc_predicate_removal(par[0], st->formula)) {
+    *why = "the parent without the predicates it uses with one polarity";
     return PC_VALID;
   }
   if (st->n_parents == 1 && !st->par_compound &&

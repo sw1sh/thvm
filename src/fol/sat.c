@@ -238,7 +238,7 @@ static u32  cnf_find_trivial_ineq(const FolClause *c);
 static u8   cnf_vgen_bdem(CnfState *s, u32 new_id, u32 dirs);
 static u8   cnf_vg_bd_on(const CnfState *s);
 static void cnf_vgen_bd_active(CnfState *s, u32 id, u8 add);
-static void cnf_vgen_on_add(CnfState *s, u32 id);
+static void cnf_vgen_on_add(CnfState *s, u32 id, FolInference rule);
 static void cnf_fdi_free(CnfState *s);
 static u8   cnf_fdi_own(const CnfState *s, const FolClause *c, FolInference rule);
 static void cnf_fdi_on_add(CnfState *s, u32 id, u8 own);
@@ -1058,10 +1058,10 @@ static void cnf_idx_disable(CnfState *s) {
 
 // --- passive priority heap (min by (cweight, id)) -------------------
 
-// Vampire's UnitInputType of a clause with cgoal bits g (Kernel/Inference.hpp:34-42):
-// NEGATED_CONJECTURE 3 above ASSUMPTION 1 above AXIOM 0.
+// Vampire's GoalAffinity of a clause with cgoal bits g (Kernel/Inference.hpp:41-54):
+// CONJECTURE above ASSUMPTION above AXIOM above DISTANT_AXIOM, an included one.
 static inline u8 cnf_vq_input_type(u8 g) {
-  return (g & 1u) ? 3u : (g & 2u) ? 1u : 0u;
+  return (g & 1u) ? 3u : (g & 2u) ? 2u : (g & CNF_MAIN_AXIOM) ? 1u : 0u;
 }
 
 static u8 cnf_pq_less_key(const CnfState *s, u32 a, u32 b, u32 wa, u32 wb) {
@@ -1406,7 +1406,7 @@ fn void cnf_arm_slsq(CnfState *s, u32 cutoff) {
           }
         }
       } else {
-        sd = s->cgoal[i];
+        sd = cnf_goal(s, i);
       }
       if (!sd) {
         continue;
@@ -1640,7 +1640,7 @@ static u32 cnf_pri_key(const CnfState *s, const FolClause *c, u32 w, u8 goal) {
   if (s->vq_on) {
     return cnf_vq_wcs(s, w - c->n_lits, cnf_nwc_goal(s, c, goal));
   }
-  return (goal || s->goal_tier == 0u) ? w
+  return ((goal & CNF_GOAL) || s->goal_tier == 0u) ? w
          : (s->nwc100 != 0u) ? (u32)(((u64)w * s->nwc100) / 100u)
                              : w + CNF_NONGOAL_PENALTY;
 }
@@ -1870,13 +1870,14 @@ static i32 cnf_add_clause_sig(CnfState *s, FolClause *c, FolInference rule,
     }
   }
   u8 fdi_own = cnf_fdi_own(s, c, rule);
-  if (s->vgen != NULL) cnf_vgen_on_add(s, id);
+  if (s->vgen != NULL) cnf_vgen_on_add(s, id, rule);
   // Goal-relatedness inherits from either parent.  cweight stays the
   // TRUE symbol count (the subsumption prefilter depends on it); the
   // heap key cpri adds a large penalty to clauses with no conjecture
   // ancestry, so the (small) goal cone always pops first while the
   // FIFO age lane keeps axiom-side saturation fair.
-  // cgoal bits: 1 descends from a negated conjecture, 2 from a hypothesis
+  // cgoal bits: 1 descends from a negated conjecture, 2 from a hypothesis,
+  // CNF_MAIN_AXIOM from an axiom of the problem file itself
   // that the reader marks apart (THVM_FOL_HYP_GOAL=0); nonzero is
   // conjecture-related.
   u8 goal = cnf_inference_goal(s, s->goal_next, parent_a, parent_b);
@@ -3123,10 +3124,10 @@ static i32 cnf_try_split(CnfState *s, FolClause *c, FolInference rule,
                         (rule == FOL_INF_NORM_INEQ && parent_a != FOL_NO_PARENT &&
                          (s->trace[parent_a].rule == FOL_INF_INPUT ||
                           s->trace[parent_a].rule == FOL_INF_THEORY_FLATTENING));
-  if (s->avatar_on == 2u && rule != FOL_INF_INPUT && !normalized_input && !goal_force && !single) {
+  if (s->avatar_on == 2u && rule != FOL_INF_INPUT && !normalized_input && !(goal_force & CNF_GOAL) && !single) {
     u8 goal = 0u;
-    if (parent_a != FOL_NO_PARENT && s->cgoal[parent_a]) goal = 1u;
-    if (parent_b != FOL_NO_PARENT && s->cgoal[parent_b]) goal = 1u;
+    if (parent_a != FOL_NO_PARENT && cnf_goal(s, parent_a)) goal = 1u;
+    if (parent_b != FOL_NO_PARENT && cnf_goal(s, parent_b)) goal = 1u;
     if (!goal) return -2;
   }
   u8 comp_of[FOL_MAX_LITS];
@@ -4630,7 +4631,7 @@ static u8 cnf_lrs_outside_limits(const CnfState *s, u32 age, u32 weight) {
 }
 
 static u8 cnf_lrs_mark_loss(CnfState *s, u32 id) {
-  if (!s->lrs_on || (s->cgoal[id] && s->vgen == NULL) ||
+  if (!s->lrs_on || (cnf_goal(s, id) && s->vgen == NULL) ||
       !cnf_lrs_outside_limits(s, s->cage[id], s->lrs_joint ? s->cpri[id] : s->cweight[id])) {
     return 0u;
   }
@@ -5666,7 +5667,7 @@ static u8 cnf_lit_maximal(const CnfState *s, const FolClause *c, u32 i) {
 static u32 cnf_la_select(CnfState *s, const FolClause *c, u64 max_mask);
 
 static u8 cnf_total_sos(const CnfState *s, u32 id) {
-  return s->sos_all && !s->cgoal[id] &&
+  return s->sos_all && !cnf_goal(s, id) &&
          (s->trace[id].rule == FOL_INF_INPUT || (s->cindexed[id] & CNF_SOS_TOTAL));
 }
 
@@ -8251,7 +8252,7 @@ static void cnf_empty_derived(CnfState *s, FolClause *c, FolInference rule,
             i32 oid = cnf_add_clause_traced(s, oc, FOL_INF_AVATAR_NEG, (u32)id, cid_g);
             if (oid >= 0) {
               s->cassume[(u32)oid] = 0u;
-              if (s->cgoal[(u32)id] || s->cgoal[cid_g]) {
+              if (cnf_goal(s, (u32)id) || cnf_goal(s, cid_g)) {
                 s->cgoal[(u32)oid] = s->cgoal[(u32)id] | s->cgoal[cid_g];
                 s->cpri[(u32)oid]  = cnf_pri_key(s, oc, s->cweight[(u32)oid], s->cgoal[(u32)oid]);
                 cnf_pq_push(s, (u32)oid);
@@ -9527,7 +9528,7 @@ static void cnf_gen_resolution(CnfState *s, u32 a_id, u32 b_id) {
   if (s->no_br) return;
   // Set of support: a generating inference needs a conjecture-
   // descended parent -- axiom-axiom pairs are skipped wholesale.
-  if (s->sos_on && !s->cgoal[a_id] && !s->cgoal[b_id]) return;
+  if (s->sos_on && !cnf_goal(s, a_id) && !cnf_goal(s, b_id)) return;
   const FolClause *a = s->clauses[a_id];
   const FolClause *b = s->clauses[b_id];
   if (a == NULL || b == NULL) return;
@@ -9554,7 +9555,7 @@ static void cnf_gen_resolution(CnfState *s, u32 a_id, u32 b_id) {
 
 // All same-polarity factor pairs within a single clause.
 static void cnf_gen_factoring(CnfState *s, u32 c_id) {
-  if (s->sos_on && !s->cgoal[c_id]) return;   // set of support
+  if (s->sos_on && !cnf_goal(s, c_id)) return;   // set of support
   const FolClause *c = s->clauses[c_id];
   if (c == NULL) return;
   // Superposition: positive factoring on a maximal literal of a clause
@@ -9588,7 +9589,7 @@ static void cnf_consider_reflex(CnfState *s, const FolClause *c, u32 c_id, u32 l
 
 // Reflex-resolve on eligible negative-equality literals.
 static void cnf_gen_reflex(CnfState *s, u32 c_id) {
-  if (s->sos_on && !s->cgoal[c_id]) return;   // set of support
+  if (s->sos_on && !cnf_goal(s, c_id)) return;   // set of support
   const FolClause *c = s->clauses[c_id];
   if (c == NULL) return;
   u8 sup = s->sup_on && cnf_has_ordering(s);
@@ -9776,7 +9777,7 @@ static void cnf_walk_positions(Term t, u32 *path, u32 depth, CnfParamodCtx *ctx)
 // equality literal itself must be maximal.
 static void cnf_gen_paramod(CnfState *s, u32 eq_id, u32 target_id) {
   // Set of support: see cnf_gen_resolution.
-  if (s->sos_on && !s->cgoal[eq_id] && !s->cgoal[target_id]) return;
+  if (s->sos_on && !cnf_goal(s, eq_id) && !cnf_goal(s, target_id)) return;
   const FolClause *eqc = s->clauses[eq_id];
   const FolClause *tgt = s->clauses[target_id];
   if (eqc == NULL || tgt == NULL) return;
@@ -9829,7 +9830,7 @@ static void cnf_gen_paramod(CnfState *s, u32 eq_id, u32 target_id) {
 // than its partner, as in the calculus (stable: the skip holds for
 // every instance).
 static void cnf_gen_eq_factoring(CnfState *s, u32 c_id) {
-  if (s->sos_on && !s->cgoal[c_id]) return;   // set of support
+  if (s->sos_on && !cnf_goal(s, c_id)) return;   // set of support
   const FolClause *c = s->clauses[c_id];
   if (c == NULL) return;
   // Superposition: the factored equation is maximal in a clause with no
@@ -10011,7 +10012,7 @@ static inline void cnf_idx_stamp(CnfIdxPartnerCtx *ctx, u32 id, u8 bit) {
   if (id == ctx->given_id || s->clauses[id] == NULL) {
     return;
   }
-  if (ctx->sos_skip && !s->cgoal[id]) {
+  if (ctx->sos_skip && !cnf_goal(s, id)) {
     return;
   }
   if (s->cstamp[id] != ctx->epoch) {
@@ -10155,7 +10156,7 @@ static u8 cnf_idx_partners(CnfState *s, u32 given_id, u32 active_snapshot) {
     .epoch = epoch,
     .n_touched = 0u,
     .sparse = (u8)(!res_all && active_snapshot > 16u),
-    .sos_skip = (u8)(s->sos_on && !s->cgoal[given_id]),
+    .sos_skip = (u8)(s->sos_on && !cnf_goal(s, given_id)),
     .n_seen_lab = 0u,
   };
   // 1. Resolution partners (bit 1).
@@ -10237,7 +10238,7 @@ static u8 cnf_idx_partners(CnfState *s, u32 given_id, u32 active_snapshot) {
     u8 fl = (s->cstamp[a_id] == epoch) ? s->cflag[a_id] : 0u;
     if (!res_all && !pga_all && fl == 0u) continue;
     if (s->clauses[a_id] == NULL || s->cstale[a_id]) continue;
-    if (ctx.sos_skip && !s->cgoal[a_id]) continue;
+    if (ctx.sos_skip && !cnf_goal(s, a_id)) continue;
     if (!cnf_is_active(s, a_id) && cnf_park(s, a_id)) continue;
     if (res_all || (fl & 1u)) {
       cnf_gen_resolution(s, given_id, a_id);
@@ -12161,7 +12162,7 @@ static void cnf_bdem_active_try(CnfState *s, u32 rule_id, u32 dirs,
                                 const Term lhs[2], const Term rhs[2], u32 i) {
   if (i == rule_id) return;
   FolClause *old = s->clauses[i];
-  if (old == NULL || s->cgoal[i] || !s->cpicked[i] || s->cstale[i]) return;
+  if (old == NULL || cnf_goal(s, i) || !s->cpicked[i] || s->cstale[i]) return;
   u8 is_sub = cnf_aset_subset(s, s->cassume[rule_id], s->cassume[i]);
   if (!is_sub) {
     if (!s->avatar_on || !cnf_is_active(s, rule_id) || !cnf_is_active(s, i)) {
@@ -12589,7 +12590,7 @@ fn u32 cnf_unit_prop_inputs(CnfState *s) {
           }
         }
         u8 was_picked = s->cpicked[cur_id];
-        u8 was_goal = (u8)(s->cgoal[cur_id] || s->cgoal[hit_uid]);
+        u8 was_goal = (u8)(cnf_goal(s, cur_id) || cnf_goal(s, hit_uid));
         cnf_retire(s, cur_id);
         pass_edits++;
         total++;
@@ -13448,7 +13449,7 @@ static void cnf_gen_uwa_unit(CnfState *s, u32 g) {
     FolLit gl = s->clauses[g]->lits[0];
     const FolClause *pc = s->clauses[p];
     if (!pc || pc->n_lits != 1u || gl.sign == pc->lits[0].sign || s->cstale[p] ||
-        !cnf_is_active(s, p) || (s->sos_on && !s->cgoal[p] && !s->cgoal[g]) ||
+        !cnf_is_active(s, p) || (s->sos_on && !cnf_goal(s, p) && !cnf_goal(s, g)) ||
         (s->cnvars[g] && s->cnvars[p])) {
       continue;
     }
@@ -13581,7 +13582,7 @@ static void cnf_gen_urr(CnfState *s, u32 given_id) {
         if (uid == given_id) continue;
         const FolClause *uc = s->clauses[uid];
         if (uc == NULL || uc->n_lits != 1u || !cnf_is_active(s, uid)) continue;
-        if (s->sos_on && !s->cgoal[given_id] && !s->cgoal[uid]) continue;
+        if (s->sos_on && !cnf_goal(s, given_id) && !cnf_goal(s, uid)) continue;
         if (cnf_urr_arg0_clash(g->lits[0].atom, uc->lits[0].atom)) continue;
         try_budget--;
         if (cnf_late_tick()) {
@@ -14425,7 +14426,7 @@ static void cnf_trace_given(CnfState *s, u32 id) {
     fprintf(out, ",%u", gs->parents[j]);
   }
   fprintf(out, "] {id:%u,step:%u,nSel:%u,w:%u,a:%u,pri:%u,goal:%u}\n", id, s->step, nsel,
-          s->cweight[id], s->cage[id], s->cpri[id], s->cgoal[id]);
+          s->cweight[id], s->cage[id], s->cpri[id], cnf_goal(s, id));
 }
 
 // THVM_FOL_TRACE_NEW=1: one line per conclusion as it enters forward

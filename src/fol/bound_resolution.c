@@ -136,7 +136,7 @@ static void cnf_gen_bound_resolution(CnfState *s, u32 given) {
   }
   if (s->bound_res == 2u) {
     if (g_fol_ar_hooks.real_only && cnf_uwa_live(s, given) && s->cnvars[given] &&
-        (!s->sos_on || s->cgoal[given])) {
+        (!s->sos_on || cnf_goal(s, given))) {
       u32 before = s->n;
       u64 mark = HEAP_NEXT, gc_snap = gc_count(), kbo_snap = cnf_kbo_call_count();
       FolClause *out = cnf_real_endpoint(s->clauses[given]);
@@ -156,7 +156,7 @@ static void cnf_gen_bound_resolution(CnfState *s, u32 given) {
   u32 start = s->n_active > CNF_AR_CAND ? s->n_active - CNF_AR_CAND : 0u;
   for (u32 j = s->n_active; j-- > start && budget && cnf_uwa_live(s, given);) {
     u32 p = s->active[j];
-    if (p == given || !cnf_uwa_live(s, p) || (s->sos_on && !s->cgoal[p] && !s->cgoal[given])) {
+    if (p == given || !cnf_uwa_live(s, p) || (s->sos_on && !cnf_goal(s, p) && !cnf_goal(s, given))) {
       continue;
     }
     u32 schema = ground ? p : given, unit = ground ? given : p;

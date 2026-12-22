@@ -366,20 +366,20 @@ static void test_vgen_tid_refusal(void) {
       track_allocs = 1;
       CnfVgen *vg = fault_calloc(1u, sizeof(CnfVgen));
       for (u32 i = 0; i < warm; i++) {
-        CHECK_EQ(cnf_vg_tid_put(vg, i, 0u), i + 1u);
+        CHECK_EQ(cnf_term_ids_put(&vg->ids, i, 0u), i + 1u);
       }
       start_fault(fault);
-      u32 id = cnf_vg_tid_put(vg, 0u, 1u);
+      u32 id = cnf_term_ids_put(&vg->ids, 0u, 1u);
       stop_fault();
       CHECK_EQ(id, ~0u);
-      CHECK_EQ(vg->tid_n, warm);
+      CHECK_EQ(vg->ids.n, warm);
       start_fault(0u);
       for (u32 i = 0; i < warm; i++) {
-        CHECK_EQ(cnf_vg_tid_put(vg, i, 0u), i + 1u);
+        CHECK_EQ(cnf_term_ids_put(&vg->ids, i, 0u), i + 1u);
       }
       CHECK_EQ(stop_fault(), 0u);
-      CHECK_EQ(cnf_vg_tid_put(vg, 0u, 1u), warm + 1u);
-      CHECK_EQ(cnf_vg_tid_put(vg, 0u, 1u), warm + 1u);
+      CHECK_EQ(cnf_term_ids_put(&vg->ids, 0u, 1u), warm + 1u);
+      CHECK_EQ(cnf_term_ids_put(&vg->ids, 0u, 1u), warm + 1u);
       cnf_vg_free(vg);
       CHECK_EQ(live_allocs, 0u);
       track_allocs = 0;

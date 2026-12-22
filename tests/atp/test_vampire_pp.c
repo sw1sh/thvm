@@ -170,17 +170,50 @@ int main(void) {
     Term constant = k(L_A);
     Term nested = f2(L_G, shared, constant);
     Term root = f2(L_H, nested, shared);
-    CHECK_EQ(vpp_tid(&vp, root), 3u);
-    CHECK_EQ(vpp_tid(&vp, shared), 0u);
-    CHECK_EQ(vpp_tid(&vp, constant), 1u);
-    CHECK_EQ(vpp_tid(&vp, nested), 2u);
-    CHECK_EQ(vp.tid_n, 4u);
-    for (u32 i = 0; i < vp.tid_cap; i++) {
-      if (vp.tid[i].t != 0) {
-        CHECK_EQ(vp.tid[i].hash, vpp_hash(vp.tid[i].t));
+    CHECK_EQ(vpp_tid(&vp, root), 4u);
+    CHECK_EQ(vpp_tid(&vp, shared), 1u);
+    CHECK_EQ(vpp_tid(&vp, constant), 2u);
+    CHECK_EQ(vpp_tid(&vp, nested), 3u);
+    CHECK_EQ(vpp_tid(&vp, v(0)), 0u);
+    CHECK_EQ(vp.ids.n, 4u);
+    // Under another naming the variable is the term it stands for.
+    CnfTermVal val[2] = {{0}, {.set = 1u}};
+    val[1].id = cnf_term_see(&vp.ids, NULL, constant, &val[1].h1, &val[1].h2, 0u);
+    CHECK_EQ(vpp_tid_under(&vp, f2(L_G, shared, v(1)), val, 2u), 3u);
+    CHECK_EQ(vp.ids.n, 4u);
+    vpp_free(&vp);
+  }
+
+  TEST_BEGIN("vpp/sides-in-the-order-the-terms-were-built");
+  {
+    Term fa = f1(L_F, k(L_A)), fb = f1(L_F, k(L_B)), later = f1(L_F, k(L_C));
+    FolClause *cls[] = {
+      cl1(pos(f1(P_P, fb))),
+      cl2(pos(f2(L_EQ, fa, fb)), neg(f2(L_EQ, v(0), fa))),
+      cl2(neg(f2(L_EQ, v(1), v(0))), pos(f2(L_EQ, fb, later)))
+    };
+    u8 role[] = {VPP_MAIN_AXIOM, VPP_AXIOM, VPP_GOAL};
+    Vpp vp;
+    build(&vp, cls, role, NULL, 3);
+    vpp_seat_sides(&vp);
+    CHECK(same(vp.u[1].c->lits[0].atom, f2(L_EQ, fb, fa)));
+    CHECK(same(vp.u[1].c->lits[1].atom, f2(L_EQ, fa, v(0))));
+    CHECK(same(vp.u[2].c->lits[0].atom, f2(L_EQ, v(0), v(1))));
+    CHECK(same(vp.u[2].c->lits[1].atom, f2(L_EQ, fb, later)));
+    vpp_free(&vp);
+  }
+
+  TEST_BEGIN("vpp/goal-affinity-levels");
+  {
+    // CONJECTURE, ASSUMPTION, AXIOM, DISTANT_AXIOM (Kernel/Inference.hpp).
+    u8 role[] = {VPP_GOAL, VPP_ASSUMPTION, VPP_MAIN_AXIOM, VPP_AXIOM};
+    for (u32 i = 0u; i < 4u; i++) {
+      CHECK_EQ(vpp_role_level(role[i]), 3u - i);
+      CHECK_EQ(vpp_role_axiom(role[i]), i > 1u);
+      for (u32 j = 0u; j < 4u; j++) {
+        CHECK_EQ(vpp_role_max(role[i], role[j]), role[i < j ? i : j]);
       }
     }
-    vpp_free(&vp);
   }
 
   TEST_BEGIN("vpp/erd-substitutes-and-repeats");
@@ -788,7 +821,7 @@ int main(void) {
       CHECK_EQ(vp.n_sine_out, ref.n_sine_out);
       CHECK_EQ(vp.num_next, 7u);
       CHECK_EQ(vp.vnum[P_Q], ref.vnum[P_Q]);
-      CHECK_EQ(vp.tid_n, ref.tid_n);
+      CHECK_EQ(vp.ids.n, ref.ids.n);
       CHECK_EQ(vp.vnum[99], 0u);
       for (u32 i = 0u; i < ref.n && i < vp.n; i++) {
         CHECK_EQ(vp.u[i].num, ref.u[i].num);

@@ -43,17 +43,7 @@ typedef struct {
   VtTree t;
 } CnfVgSlot;
 
-typedef struct {
-  u64 h1, h2;
-} CnfVgTid;
-
-#define CNF_VG_TID_PAGE 2048u
-#define CNF_VG_TID_HOT 1024u
-
-typedef struct {
-  u64 h1, h2;
-  u32 id;
-} CnfVgAge;
+#include "term_ids.c"
 
 // Partial redundancy (prc=on): the instances of a clause that a
 // generating inference made redundant, each the tuple of its variables'
@@ -165,9 +155,8 @@ typedef struct CnfVgenS {
   u64         cur_num;
   u32         snap_n;  u8 snap_ok;         // the conclusion cnf_consider got
   FolLit      snap[FOL_MAX_LITS];
-  CnfVgAge    recent[CNF_VG_TID_HOT];
-  CnfVgTid  **tid;  // full keys in age order
-  u32        *tid_index; u32 tid_cap, tid_n;
+  CnfTermIds  ids;
+  u8          ids_given;         // the input's terms were numbered as they were read: its equations keep their sides
   VtEnt      *hit;   u32 n_hit, cap_hit;  // UINT32_MAX marks a failed collection
   Term       *tbuf;  u32 n_tbuf, cap_tbuf;
   CnfVgPos   *vpos;  u32 cap_vpos;       // cnf_vg_subterms_of: positions in visit order
@@ -357,10 +346,7 @@ static void cnf_vg_free(CnfVgen *vg) {
   fol_ct_free(vg->ct);
   free(vg->uslot);
   free(vg->br); free(vg->num); free(vg->ord); free(vg->nsel); free(vg->in);
-  for (u32 i = 0u; i < vg->tid_n; i += CNF_VG_TID_PAGE) {
-    free(vg->tid[i / CNF_VG_TID_PAGE]);
-  }
-  free(vg->tid); free(vg->tid_index);
+  cnf_term_ids_free(&vg->ids);
   free(vg->cl); free(vg->hit); free(vg->tbuf); free(vg->vpos); free(vg->vtab);
   free(vg->subs.slot); free(vg->subs.pool); free(vg->post);
   free(vg->ext);
@@ -466,127 +452,21 @@ static u8 cnf_vg_replaced(const CnfVgen *vg, const FolClause *c) {
 
 // --- term age (TermSharing ids) ---------------------------------------
 
-static inline u64 cnf_vg_mix(u64 h, u64 x) {
-  h ^= x + 0x9E3779B97F4A7C15ull + (h << 6) + (h >> 2);
-  return h * 0xBF58476D1CE4E5B9ull;
-}
-
-// The index stores a one-based age in the low bits and a key fragment
-// in the remaining bits. Compare both complete hashes before a hit.
-fn u32 cnf_vg_tid_tag(u64 h2, u32 mask) {
-  return (u32)(h2 >> 32) & ~mask;
-}
-
-fn CnfVgTid *cnf_vg_tid_key(CnfVgen *vg, u32 i) {
-  return &vg->tid[i / CNF_VG_TID_PAGE][i % CNF_VG_TID_PAGE];
-}
-
-static u8 cnf_vg_tid_grow(CnfVgen *vg) {
-  u32 nc = vg->tid_cap ? 2u * vg->tid_cap : 2u * CNF_VG_TID_PAGE;
-  if (nc <= vg->tid_cap) {
-    return 0u;
-  }
-  u32 *index = (u32 *)calloc(nc, sizeof(u32));
-  if (index == NULL) {
-    return 0u;
-  }
-  size_t pages = nc / (2u * CNF_VG_TID_PAGE);
-  CnfVgTid **keys = (CnfVgTid **)realloc(vg->tid, pages * sizeof(CnfVgTid *));
-  if (keys == NULL) {
-    free(index);
-    return 0u;
-  }
-  vg->tid = keys;
-  u32 mask = nc - 1u;
-  for (u32 i = 0u; i < vg->tid_n; i++) {
-    CnfVgTid *k = cnf_vg_tid_key(vg, i);
-    u32 h = (u32)k->h1 & mask;
-    while (index[h]) {
-      h = (h + 1u) & mask;
-    }
-    index[h] = cnf_vg_tid_tag(k->h2, mask) | (i + 1u);
-  }
-  free(vg->tid_index);
-  vg->tid_index = index;
-  vg->tid_cap = nc;
-  return 1u;
-}
-
-static u32 cnf_vg_tid_index(CnfVgen *vg, u64 h1, u64 h2) {
-  if (!vg->tid_cap && !cnf_vg_tid_grow(vg)) {
-    return ~0u;
-  }
-  u32 mask = vg->tid_cap - 1u;
-  u32 tag  = cnf_vg_tid_tag(h2, mask);
-  u32 h    = (u32)h1 & mask;
-  while (vg->tid_index[h]) {
-    u32 slot = vg->tid_index[h];
-    if ((slot & ~mask) == tag) {
-      u32       id = slot & mask;
-      CnfVgTid *k  = cnf_vg_tid_key(vg, id - 1u);
-      if (k->h1 == h1 && k->h2 == h2) {
-        return id;
-      }
-    }
-    h = (h + 1u) & mask;
-  }
-  if (vg->tid_n == vg->tid_cap / 2u) {
-    if (!cnf_vg_tid_grow(vg)) {
-      return ~0u;
-    }
-    return cnf_vg_tid_index(vg, h1, h2);
-  }
-  u32 i = vg->tid_n;
-  if (i % CNF_VG_TID_PAGE == 0u) {
-    CnfVgTid *page = (CnfVgTid *)malloc(CNF_VG_TID_PAGE * sizeof(CnfVgTid));
-    if (page == NULL) {
-      return ~0u;
-    }
-    vg->tid[i / CNF_VG_TID_PAGE] = page;
-  }
-  *cnf_vg_tid_key(vg, i) = (CnfVgTid){ h1, h2 };
-  vg->tid_index[h] = tag | ++vg->tid_n;
-  return vg->tid_n;
-}
-
-fn u32 cnf_vg_tid_put(CnfVgen *vg, u64 h1, u64 h2) {
-  CnfVgAge *a = &vg->recent[(u32)h1 & (CNF_VG_TID_HOT - 1u)];
-  if (a->id && a->h1 == h1 && a->h2 == h2) {
-    return a->id;
-  }
-  u32 id = cnf_vg_tid_index(vg, h1, h2);
-  if (id != ~0u) {
-    *a = (CnfVgAge){ h1, h2, id };
-  }
-  return id;
-}
-
-// The structural hash of t; every non-variable subterm not seen before
-// gets the next id, innermost first, left to right (Term::create order).
-static u32 cnf_vg_see(CnfVgen *vg, Term t, u64 *h1, u64 *h2, u32 depth) {
-  if (term_tag(t) == TAG_FVR) {
-    *h1 = cnf_vg_mix(0x1234567ull, term_ext(t));
-    *h2 = cnf_vg_mix(0x7654321ull, (u64)term_ext(t) * 31u);
-    return 0u;
-  }
-  u32 n = term_ctr_n(t);
-  u64 a = cnf_vg_mix(0xABCDEFull, ((u64)term_ext(t) << 8) ^ n);
-  u64 b = cnf_vg_mix(0xFEDCBAull, ((u64)term_ext(t) << 16) ^ (n * 7u));
-  for (u32 i = 0; i < n && depth < 512u; i++) {
-    u64 c1, c2;
-    cnf_vg_see(vg, term_ctr_at(t, i), &c1, &c2, depth + 1u);
-    a = cnf_vg_mix(a, c1);
-    b = cnf_vg_mix(b ^ (u64)i, c2);
-  }
-  *h1 = a;
-  *h2 = b;
-  return cnf_vg_tid_put(vg, a, b);
-}
-
 static u32 cnf_vg_tid(CnfVgen *vg, Term t) {
   u64 h1, h2;
-  u32 id = cnf_vg_see(vg, t, &h1, &h2, 0u);
-  return id ? id : cnf_vg_tid_put(vg, h1, h2);
+  u32 id = cnf_term_see(&vg->ids, NULL, t, &h1, &h2, 0u);
+  return id ? id : cnf_term_ids_put(&vg->ids, h1, h2);
+}
+
+// The numbers the preprocessing gave the terms, before the first clause.
+fn void cnf_vgen_take_ids(CnfState *s, CnfTermIds *ids) {
+  CnfVgen *vg = s->vgen;
+  if (vg == NULL || ids->n == 0u || vg->ids.n != 0u) {
+    return;
+  }
+  vg->ids = *ids;
+  vg->ids_given = 1u;
+  memset(ids, 0, sizeof *ids);
 }
 
 // A newly built term carries its complete hash and age. An external
@@ -708,7 +588,7 @@ static void cnf_vg_bd_enter(CnfState *s, CnfVgen *vg) {
   vg->in_bd[id] = 1u;
 }
 
-static void cnf_vgen_on_add(CnfState *s, u32 id) {
+static void cnf_vgen_on_add(CnfState *s, u32 id, FolInference rule) {
   CnfVgen *vg = s->vgen;
   if (vg == NULL) {
     return;
@@ -732,7 +612,9 @@ static void cnf_vgen_on_add(CnfState *s, u32 id) {
   if (s->proxy_only) {
     return;
   }
-  for (u32 i = 0; i < c->n_lits; i++) {
+  // A component is made of its clause's own literals.
+  u8 own_sides = vg->ids_given && (rule == FOL_INF_INPUT || rule == FOL_INF_SPLIT);
+  for (u32 i = 0; !own_sides && i < c->n_lits; i++) {
     Term at = c->lits[i].atom;
     if (term_tag(at) != TAG_CTR) {
       continue;
@@ -776,19 +658,19 @@ static void cnf_vg_ren_reset(CnfVgen *vg) {
 // the depth bound, or at a variable past the binding table, the result
 // is not the instance: vg->lost drops the conclusion.
 // The id of a term built from a[0..n) under label lab, its arguments'
-// hashes in ha (cnf_vg_see's mix, one walk per node instead of one per
+// hashes in ha (cnf_term_see's mix, one walk per node instead of one per
 // enclosing term).
 static void cnf_vg_built_h(CnfVgen *vg, u32 lab, const Term *a, CnfVgH *ha, u32 n, CnfVgH *h) {
-  u64 x = cnf_vg_mix(0xABCDEFull, ((u64)lab << 8) ^ n);
-  u64 y = cnf_vg_mix(0xFEDCBAull, ((u64)lab << 16) ^ (n * 7u));
+  u64 x = cnf_term_mix(0xABCDEFull, ((u64)lab << 8) ^ n);
+  u64 y = cnf_term_mix(0xFEDCBAull, ((u64)lab << 16) ^ (n * 7u));
   for (u32 i = 0; i < n; i++) {
     if (!ha[i].known) {
-      cnf_vg_see(vg, a[i], &ha[i].h1, &ha[i].h2, 1u);
+      cnf_term_see(&vg->ids, NULL, a[i], &ha[i].h1, &ha[i].h2, 1u);
     }
-    x = cnf_vg_mix(x, ha[i].h1);
-    y = cnf_vg_mix(y ^ (u64)i, ha[i].h2);
+    x = cnf_term_mix(x, ha[i].h1);
+    y = cnf_term_mix(y ^ (u64)i, ha[i].h2);
   }
-  *h = (CnfVgH){ x, y, cnf_vg_tid_put(vg, x, y), 1u };
+  *h = (CnfVgH){ x, y, cnf_term_ids_put(&vg->ids, x, y), 1u };
 }
 
 static Term cnf_vg_ap_h(CnfVgen *vg, Term t, u32 off, const FolSubst *sb, u32 depth, CnfVgH *h) {
@@ -811,7 +693,7 @@ static Term cnf_vg_ap_h(CnfVgen *vg, Term t, u32 off, const FolSubst *sb, u32 de
       vg->ren[v] = vg->n_out++;
     }
     Term r = term_new_fvr(vg->ren[v]);
-    cnf_vg_see(vg, r, &h->h1, &h->h2, 0u);
+    cnf_term_see(&vg->ids, NULL, r, &h->h1, &h->h2, 0u);
     h->known = 1u;
     return r;
   }
@@ -1370,15 +1252,15 @@ static u32 cnf_vg_subterms_of(CnfVgen *vg, Term atom, KboCmp o) {
   for (u32 i = np; i-- > 0u;) {
     Term t = ps[i].t;
     u32 m = term_ctr_n(t);
-    u64 h = cnf_vg_mix(term_ext(t), m);
+    u64 h = cnf_term_mix(term_ext(t), m);
     u32 c = i + 1u;
     for (u32 j = m; j-- > 0u;) {
       Term x = term_ctr_at(t, j);
       if (term_tag(x) == TAG_CTR) {
-        h = cnf_vg_mix(h, ps[c].h);
+        h = cnf_term_mix(h, ps[c].h);
         c += ps[c].sz;
       } else {
-        h = cnf_vg_mix(h, ((u64)term_ext(x) << 8) ^ term_tag(x));
+        h = cnf_term_mix(h, ((u64)term_ext(x) << 8) ^ term_tag(x));
       }
     }
     ps[i].sz = c - i;
@@ -2046,9 +1928,9 @@ static Term cnf_vg_unpack(CnfVgen *vg, u32 *at) {
   }
   CnfVgShare *sh = vg->share;
   if (sh != NULL) {
-    u64 h = cnf_vg_mix(label, n);
+    u64 h = cnf_term_mix(label, n);
     for (u32 i = 0u; i < n; i++) {
-      h = cnf_vg_mix(h, kid[i]);
+      h = cnf_term_mix(h, kid[i]);
     }
     u32  k = (u32)(h >> 48);
     Term t = sh->slot[k];
@@ -2551,7 +2433,7 @@ static void cnf_vg_resolution(CnfState *s, CnfVgen *vg, u32 g, const FolClause *
     for (u32 h = 0; h < nh && cnf_scan_running(s); h++) {
       u32 p = hits[h].id, pj = hits[h].lit;
       const FolClause *pc = cnf_vg_partner(s, vg, p);
-      if (pc == NULL || (s->sos_on && !s->cgoal[g] && !s->cgoal[p])) {
+      if (pc == NULL || (s->sos_on && !cnf_goal(s, g) && !cnf_goal(s, p))) {
         continue;
       }
       if (gc->n_lits + pc->n_lits - 2u > g_fol_lit_limit) {
@@ -2587,7 +2469,7 @@ static void cnf_vg_resolution(CnfState *s, CnfVgen *vg, u32 g, const FolClause *
 // j after i; the factor keeps literal i and drops j.
 static void cnf_vg_factoring(CnfState *s, CnfVgen *vg, u32 g, const FolClause *gc) {
   u32 n = gc->n_lits, ns = vg->nsel[g];
-  if (n <= 1u || (s->sos_on && !s->cgoal[g])) {
+  if (n <= 1u || (s->sos_on && !cnf_goal(s, g))) {
     return;
   }
   if (ns == 1u && cnf_sel_sign(s, gc->lits[vg->ord[g][0]]) != 0u) {
@@ -2716,7 +2598,7 @@ static void cnf_vg_perform(CnfState *s, CnfVgen *vg,
                            u32 rw, const FolClause *rc, u32 rli, Term rw_term,
                            u32 eq, const FolClause *ec, u32 eli, u32 es, u8 eq_res) {
   u32 rw_off = eq_res ? 0u : CNF_VG_OFF, eq_off = eq_res ? CNF_VG_OFF : 0u;
-  if (s->sos_on && !s->cgoal[rw] && !s->cgoal[eq]) {
+  if (s->sos_on && !cnf_goal(s, rw) && !cnf_goal(s, eq)) {
     return;
   }
   if (rc->n_lits + ec->n_lits - 1u > g_fol_lit_limit) {
@@ -2921,7 +2803,7 @@ static void cnf_vg_superposition(CnfState *s, CnfVgen *vg, u32 g, const FolClaus
 
 // EqualityResolution (Inferences/EqualityResolution.cpp:40-130).
 static void cnf_vg_eq_resolution(CnfState *s, CnfVgen *vg, u32 g, const FolClause *gc) {
-  if (s->sos_on && !s->cgoal[g]) {
+  if (s->sos_on && !cnf_goal(s, g)) {
     return;
   }
   for (u32 q = 0; q < vg->nsel[g] && s->status == ATP_RUNNING; q++) {
@@ -2949,7 +2831,7 @@ static void cnf_vg_eq_resolution(CnfState *s, CnfVgen *vg, u32 g, const FolClaus
 // selected positive equation's usable side against each side of every
 // other positive equation.
 static void cnf_vg_eq_factoring(CnfState *s, CnfVgen *vg, u32 g, const FolClause *gc) {
-  if (s->sos_on && !s->cgoal[g]) {
+  if (s->sos_on && !cnf_goal(s, g)) {
     return;
   }
   u32 n = gc->n_lits;
@@ -3689,7 +3571,7 @@ static void cnf_vg_follow_units(CnfState *s, u32 first) {
       const FolClause *a = s->clauses[p];
       if (!a || p >= first || !(s->cindexed[p] & 2u) || s->cstale[p] || s->cassume[p] ||
           li >= a->n_lits || a->n_lits > 2u || s->cnvars[p] > FOL_RENAME_OFFSET ||
-          (s->sos_on && !s->cgoal[id] && !s->cgoal[p]) ||
+          (s->sos_on && !cnf_goal(s, id) && !cnf_goal(s, p)) ||
           cnf_urr_arg0_clash(lit.atom, a->lits[li].atom)) {
         continue;
       }

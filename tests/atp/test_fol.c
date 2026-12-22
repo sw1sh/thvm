@@ -18,6 +18,7 @@ static Term k(u32 lab) { return term_new_ctr(lab, NULL, 0); }
 static Term v(u32 id) { return term_new_fvr(id); }
 static Term pred1(u32 lab, Term x) { Term cs[1] = {x}; return term_new_ctr(lab, cs, 1); }
 static Term pred2(u32 lab, Term x, Term y) { Term cs[2] = {x, y}; return term_new_ctr(lab, cs, 2); }
+static u8 drops_label(const void *ctx, u32 lab) { return lab == *(const u32 *)ctx; }
 
 static KboCmp paramod_kbo(const void *cfg, Term a, Term b) {
   return thvm_kbo(a, b, cfg);
@@ -1193,22 +1194,50 @@ static void test_vg_term_ages(void) {
   CnfState *s  = lma_state(0u);
   CnfVgen  *vg = s->vgen;
   // Same bucket and tag, changing only one half of the full key.
-  CHECK_EQ(cnf_vg_tid_put(vg, 0u, 0u), 1u);
-  CHECK_EQ(cnf_vg_tid_put(vg, 0u, 1u), 2u);
-  CHECK_EQ(cnf_vg_tid_put(vg, 1ull << 34, 0u), 3u);
+  CHECK_EQ(cnf_term_ids_put(&vg->ids, 0u, 0u), 1u);
+  CHECK_EQ(cnf_term_ids_put(&vg->ids, 0u, 1u), 2u);
+  CHECK_EQ(cnf_term_ids_put(&vg->ids, 1ull << 34, 0u), 3u);
   for (u32 i = 0; i < 25000u; i++) {
-    CHECK_EQ(cnf_vg_tid_put(vg, cnf_vg_mix(1u, i), i), 4u + i);
+    CHECK_EQ(cnf_term_ids_put(&vg->ids, cnf_term_mix(1u, i), i), 4u + i);
   }
   for (u32 i = 25000u; i-- > 0u;) {
-    CHECK_EQ(cnf_vg_tid_put(vg, cnf_vg_mix(1u, i), i), 4u + i);
+    CHECK_EQ(cnf_term_ids_put(&vg->ids, cnf_term_mix(1u, i), i), 4u + i);
   }
-  CHECK_EQ(cnf_vg_tid_put(vg, 1ull << 34, 0u), 3u);
-  CHECK_EQ(cnf_vg_tid_put(vg, 0u, 1u), 2u);
-  CHECK_EQ(cnf_vg_tid_put(vg, 0u, 0u), 1u);
+  CHECK_EQ(cnf_term_ids_put(&vg->ids, 1ull << 34, 0u), 3u);
+  CHECK_EQ(cnf_term_ids_put(&vg->ids, 0u, 1u), 2u);
+  CHECK_EQ(cnf_term_ids_put(&vg->ids, 0u, 0u), 1u);
   CHECK_EQ(cnf_vg_tid(vg, pred1(L_d, v(0))), 25004u);
   CHECK_EQ(cnf_vg_tid(vg, v(0)), 25005u);
   CHECK_EQ(cnf_vg_tid(vg, pred1(L_d, v(0))), 25004u);
-  CHECK_EQ(vg->tid_n, 25005u);
+  CHECK_EQ(vg->ids.n, 25005u);
+  cnf_free(s);
+}
+
+static void test_vg_given_ids(void) {
+  TEST_BEGIN("fol/vgen-given-term-numbers");
+  CnfState *s  = lma_state(0u);
+  CnfVgen  *vg = s->vgen;
+  Term da = pred1(L_d, k(L_a)), db = pred1(L_d, k(L_b));
+  CnfTermIds ids = {0}, copy;
+  u64 h1, h2;
+  CHECK_EQ(cnf_term_see(&ids, NULL, db, &h1, &h2, 0u), 2u);
+  CHECK_EQ(cnf_term_see(&ids, NULL, da, &h1, &h2, 0u), 4u);
+  CHECK(cnf_term_ids_copy(&copy, &ids));
+  CHECK_EQ(cnf_term_ids_put(&copy, h1, h2), 4u);
+  cnf_vgen_take_ids(s, &ids);
+  CHECK_EQ(ids.n, 0u);
+  CHECK_EQ(vg->ids.n, 4u);
+  CHECK_EQ(cnf_vg_tid(vg, db), 2u);
+  // A second table is refused and stays the caller's.
+  cnf_vgen_take_ids(s, &copy);
+  CHECK_EQ(copy.n, 4u);
+  cnf_term_ids_free(&copy);
+  // The input keeps the sides it came with, a conclusion gets the order.
+  FolClause *input = fol_clause_new(1u);
+  input->lits[0] = (FolLit){pred2(FOL_LAB_EQ, da, db), 1u};
+  CHECK_EQ(cnf_add_clause(s, input), 0);
+  CHECK_EQ(term_ctr_at(input->lits[0].atom, 0u), da);
+  CHECK_EQ(term_ctr_at(cnf_vg_norm_eq(vg, input->lits[0].atom, 1u), 0u), db);
   cnf_free(s);
 }
 
@@ -1224,7 +1253,7 @@ static void test_vg_normal_ages(void) {
   };
   FolClause c = {.lits = lit, .n_lits = 2u};
   cnf_vgen_norm_lits(s, &c);
-  CHECK_EQ(vg->tid_n, 0u);
+  CHECK_EQ(vg->ids.n, 0u);
   CHECK_EQ(term_ctr_at(lit[0].atom, 0u), v(0u));
   CHECK_EQ(term_ctr_at(lit[1].atom, 0u), b);
   CHECK_EQ(cnf_vg_tid(vg, da), 2u);
@@ -1232,19 +1261,19 @@ static void test_vg_normal_ages(void) {
   FolSubst sub = {{0}};
   cnf_vg_ren_reset(vg);
   FolLit r = cnf_vg_lit(vg, eq, 0u, &sub);
-  CHECK_EQ(vg->tid_n, 4u);
+  CHECK_EQ(vg->ids.n, 4u);
   CHECK_EQ(term_ctr_at(r.atom, 0u), da);
   CHECK_EQ(term_ctr_at(r.atom, 1u), db);
   CHECK_EQ(r.sign, 1u);
   r = cnf_vg_replace_lit(vg, r, a, k(L_c));
-  CHECK_EQ(vg->tid_n, 6u);
+  CHECK_EQ(vg->ids.n, 6u);
   CHECK_EQ(term_ctr_at(r.atom, 0u), db);
   CHECK_EQ(cnf_vg_tid(vg, term_ctr_at(r.atom, 1u)), 6u);
   FolClause *input = fol_clause_new(1u);
   input->lits[0] = eq;
   CHECK_EQ(cnf_add_clause(s, input), 0);
   CHECK_EQ(term_ctr_at(input->lits[0].atom, 0u), da);
-  CHECK_EQ(vg->tid_n, 6u);
+  CHECK_EQ(vg->ids.n, 6u);
   cnf_free(s);
 }
 
@@ -1260,7 +1289,7 @@ static void test_vg_reuse(void) {
   CHECK_EQ(cnf_vg_ap(vg, t, FOL_RENAME_OFFSET, &sb, 0u), t);
   CHECK_EQ(HEAP_NEXT, mark);
   CHECK_EQ(vg->ren[FOL_RENAME_OFFSET], 0u);
-  CHECK_EQ(vg->tid_n, 4u);
+  CHECK_EQ(vg->ids.n, 4u);
   CHECK_EQ(cnf_vg_tid(vg, a), 1u);
   CHECK_EQ(cnf_vg_tid(vg, left), 2u);
   CHECK_EQ(cnf_vg_tid(vg, right), 3u);
@@ -1273,7 +1302,7 @@ static void test_vg_reuse(void) {
   CHECK(term_eq_struct(term_ctr_at(inst, 1u), left));
   CHECK_EQ(term_ctr_at(right, 0u), v(0));
   CHECK_EQ(HEAP_NEXT, mark + 5u);
-  CHECK_EQ(vg->tid_n, 5u);
+  CHECK_EQ(vg->ids.n, 5u);
 
   TEST_BEGIN("fol/vgen-pack-stable-prefix");
   mark = HEAP_NEXT;
@@ -2238,7 +2267,7 @@ static void test_proxy_indexes(void) {
       CHECK_EQ(s->vgen->sub.root, VT_NONE);
       CHECK_EQ(s->vgen->bd.root, VT_NONE);
       CHECK_EQ(s->vgen->br_n, br + 1u);   // with the units of URR
-      CHECK_EQ(s->vgen->tid_n, 0u);
+      CHECK_EQ(s->vgen->ids.n, 0u);
       CHECK_EQ(s->vgen->nsel[0], 1u);
       CHECK(s->status == ATP_RUNNING);
 
@@ -5120,6 +5149,58 @@ int main(void) {
     CHECK(kbo_eq(fol_simplify_true_false(fol_mk_all(v(1u), fol_mk_or(pa, t)), LT, LF), t));
     Term h = fol_mk_imp(pa, fol_mk_or(pb, pa));
     CHECK(fol_simplify_true_false(h, LT, LF) == h);
+  }
+
+  // The mirrored NNF is Vampire's with every junction's arguments reversed.
+  TEST_BEGIN("fol/nnf-mirror");
+  {
+    Term p = pred1(P_P, k(L_a)), q = pred1(P_Q, k(L_b)), r = pred1(P_P, k(L_c));
+    Term np = fol_mk_not(p), nq = fol_mk_not(q), nr = fol_mk_not(r);
+    CHECK(kbo_eq(fol_nnf_mirror(fol_mk_and(p, fol_mk_or(q, r))), fol_mk_and(fol_mk_or(r, q), p)));
+    CHECK(kbo_eq(fol_nnf_mirror(fol_mk_imp(fol_mk_and(p, q), r)), fol_mk_or(r, fol_mk_or(nq, np))));
+    CHECK(kbo_eq(fol_nnf_mirror(fol_mk_not(fol_mk_imp(p, r))), fol_mk_and(nr, p)));
+    Term e = fol_mk_iff(p, q);
+    CHECK(kbo_eq(fol_nnf_mirror(e), fol_mk_and(fol_mk_or(p, nq), fol_mk_or(q, np))));
+    CHECK(kbo_eq(fol_nnf_mirror(fol_mk_not(e)), fol_mk_and(fol_mk_or(nq, np), fol_mk_or(q, p))));
+    CHECK_EQ(fol_nnf_mirror_bounded(e, 2u), 0u);
+  }
+
+  // Every binder takes the next number in reading order; a variable bound
+  // again inside is another one, and the outer one returns behind it.
+  TEST_BEGIN("fol/rectify-reading");
+  {
+    Term p5 = pred1(P_P, v(5u)), q5 = pred1(P_Q, v(5u));
+    Term f = fol_mk_all(v(5u), fol_mk_and(fol_mk_ex(v(5u), q5), fol_mk_or(p5, fol_mk_all(v(2u), pred2(P_R, v(2u), v(5u))))));
+    Term g = fol_mk_all(v(0u), fol_mk_and(fol_mk_ex(v(1u), pred1(P_Q, v(1u))),
+                                          fol_mk_or(pred1(P_P, v(0u)), fol_mk_all(v(2u), pred2(P_R, v(2u), v(0u))))));
+    CHECK(kbo_eq(fol_rectify_reading(f), g));
+    CHECK_EQ(fol_rectify_reading(g), g);
+  }
+
+  // Vampire's replacePurePredicates: Q becomes $true where it counts
+  // positively and $false where negatively, and the constants fold away.
+  TEST_BEGIN("fol/weaken-preds");
+  {
+    u32 LT = 90u, LF = 91u, Q = P_Q, R = P_R;
+    Term p = pred1(P_P, k(L_a)), q = pred1(P_Q, k(L_b)), s = pred1(P_P, k(L_b)), t = pred1(P_P, k(L_c));
+    Term r = pred2(P_R, k(L_a), k(L_b));
+    Term np = fol_mk_not(p), nq = fol_mk_not(q);
+    CHECK(kbo_eq(fol_weaken_preds(fol_mk_and(p, q), drops_label, &Q, LT, LF), p));
+    CHECK(kbo_eq(fol_weaken_preds(fol_mk_or(p, q), drops_label, &Q, LT, LF), k(LT)));
+    CHECK(kbo_eq(fol_weaken_preds(fol_mk_or(p, nq), drops_label, &Q, LT, LF), k(LT)));
+    CHECK(kbo_eq(fol_weaken_preds(fol_mk_imp(p, fol_mk_and(q, s)), drops_label, &Q, LT, LF), fol_mk_imp(p, s)));
+    CHECK(kbo_eq(fol_weaken_preds(fol_mk_imp(q, p), drops_label, &Q, LT, LF), k(LT)));
+    CHECK(kbo_eq(fol_weaken_preds(fol_mk_imp(fol_mk_or(q, p), s), drops_label, &Q, LT, LF), fol_mk_imp(p, s)));
+    CHECK(kbo_eq(fol_weaken_preds(fol_mk_not(fol_mk_and(q, p)), drops_label, &Q, LT, LF), k(LT)));
+    CHECK(kbo_eq(fol_weaken_preds(fol_mk_all(v(1u), fol_mk_and(np, q)), drops_label, &Q, LT, LF),
+                 fol_mk_all(v(1u), np)));
+    // An occurrence under an equivalence has both polarities.
+    CHECK_EQ(fol_weaken_preds(fol_mk_iff(p, q), drops_label, &Q, LT, LF), 0u);
+    // A junction an argument collapses to goes behind the others.
+    Term f = fol_mk_or(fol_mk_and(q, fol_mk_or(p, s)), t);
+    CHECK(kbo_eq(fol_weaken_preds(f, drops_label, &Q, LT, LF), fol_mk_or(t, fol_mk_or(p, s))));
+    CHECK(fol_weaken_preds(f, drops_label, &R, LT, LF) == f);
+    CHECK(fol_weaken_preds(fol_mk_iff(p, r), drops_label, &Q, LT, LF) != 0);
   }
 
   // Vampire runs Naming::apply_iter, where an equivalence with one side
@@ -8699,20 +8780,28 @@ int main(void) {
     cnf_set_awr(s, 1u, 4u);
     FolClause *ax = fol_clause_new(1);
     ax->lits[0] = (FolLit){ .atom = pred1(P_P, k(L_a)), .sign = 0 };
+    // Before both axioms goes the one of the problem file itself.
+    FolClause *mx = fol_clause_new(1);
+    mx->lits[0] = (FolLit){ .atom = pred1(P_P, k(L_b)), .sign = 0 };
     FolClause *hy = fol_clause_new(1);
     hy->lits[0] = (FolLit){ .atom = pred1(P_Q, k(L_b)), .sign = 0 };
     FolClause *gl = fol_clause_new(1);
     gl->lits[0] = (FolLit){ .atom = pred1(P_Q, pred1(L_f, k(L_a))), .sign = 1 };
     i32 ia = cnf_add_clause(s, ax);
+    i32 im = cnf_add_clause_goal(s, mx, CNF_MAIN_AXIOM);
     i32 ih = cnf_add_clause_goal(s, hy, 2u);
     i32 ig = cnf_add_clause_goal(s, gl, 1u);
-    CHECK(ia >= 0 && ih >= 0 && ig >= 0);
+    CHECK(ia >= 0 && im >= 0 && ih >= 0 && ig >= 0);
+    CHECK_EQ(cnf_goal(s, (u32)im), 0u);
+    CHECK(cnf_goal(s, (u32)ih) != 0u);
     CHECK_EQ(s->cpri[ia], 200u);
+    CHECK_EQ(s->cpri[im], 200u);
     CHECK_EQ(s->cpri[ih], 200u);
     CHECK_EQ(s->cpri[ig], 30u);
     CHECK_EQ(s->cgoal[ig], 1u);
     CHECK_EQ(cnf_pq_pop(s), (u32)ig);
     CHECK_EQ(cnf_pq_pop(s), (u32)ih);   // equal key and age: the assumption first
+    CHECK_EQ(cnf_pq_pop(s), (u32)im);
     CHECK_EQ(cnf_pq_pop(s), (u32)ia);
     cnf_free(s);
   }
@@ -8882,6 +8971,7 @@ int main(void) {
   test_vg_pack();
   test_vg_proof_chain();
   test_vg_term_ages();
+  test_vg_given_ids();
   test_vg_normal_ages();
   test_vg_reuse();
   test_fdi();

@@ -18,7 +18,9 @@
 // of the input in the parser's order (Parse/TPTP.cpp, endTerm, adds a
 // symbol when its term ends, after its arguments).
 
-enum { VPP_AXIOM = 0u, VPP_GOAL = 1u, VPP_ASSUMPTION = 2u };   // thvm's ccnj values
+// thvm's ccnj values, and an axiom of the problem file itself where the lane
+// tells it from an included one (Vampire's GoalAffinity)
+enum { VPP_AXIOM = 0u, VPP_GOAL = 1u, VPP_ASSUMPTION = 2u, VPP_MAIN_AXIOM = 4u };
 
 typedef struct {
   u8    ss;     // sine_selection: 0 off, 1 axioms, 2 included
@@ -58,7 +60,7 @@ typedef struct {
   FolClause *c;
   u32        num;       // Vampire's clause number: inputs by position, then creation order
   i32        src;       // the input clause it descends from, -1 if introduced
-  u8         role;      // VPP_AXIOM, VPP_GOAL or VPP_ASSUMPTION
+  u8         role;      // VPP_AXIOM, VPP_MAIN_AXIOM, VPP_ASSUMPTION or VPP_GOAL
   u8         cand;      // a SInE candidate (Shell/SineUtils.cpp:392-393)
   u8         changed;   // not the input clause as read
   u8         rule;      // VPP_RULE_* of the last step that changed it
@@ -78,22 +80,16 @@ typedef struct {
 } VppIntro;
 
 typedef struct {
-  Term t;
-  u32  hash;
-  u32  id;
-} VppTid;
-
-typedef struct {
   VppUnit  *u;
   u32       n, cap;
   u32       num_next;
+  u8        affinity;   // the units tell the axioms of the problem file from the included ones
   u32      *vnum;       // label -> Vampire symbol number + 1 (0 unnumbered)
   u8       *vpred;      // label -> 1 if numbered as a predicate
   i32      *tgt_intro;  // label -> TGT definition index + 1 (0 absent)
   u32       nlab;
   u32       npred, nfun;
-  VppTid   *tid;
-  u32       tid_cap, tid_n;
+  CnfTermIds ids;       // every term, as Vampire's sharing numbers them
   u32       fresh_next; // Signature::_nextFreshSymbolNumber
   VppHooks  hooks;
   u32       n_ins, n_erd, n_fde, n_pure, n_tgt, n_sine_out, n_entry, n_gsp;
@@ -356,67 +352,36 @@ static void vpp_number_symbol(Vpp *v, u32 lab, u8 pred) {
   v->vpred[lab] = pred;
 }
 
-// Number arguments first and reuse their structural hashes at the parent.
-static u32 vpp_tid_hash(Vpp *v, Term t, u32 *hash_out) {
-  if (term_tag(t) != TAG_CTR) {
-    *hash_out = vpp_hash(t);
-    return 0u;
-  }
-  u32 n = term_ctr_n(t);
-  u32 hash = vpp_mix(0xc7u, term_ext(t));
-  for (u32 i = 0; i < n; i++) {
-    u32 child_hash;
-    vpp_tid_hash(v, term_ctr_at(t, i), &child_hash);
-    hash = vpp_mix(hash, child_hash);
-  }
-  *hash_out = hash;
-  if (v->tid_n * 2u >= v->tid_cap) {
-    u32     ncap = v->tid_cap ? v->tid_cap * 2u : 4096u;
-    VppTid *nt = (VppTid *)calloc(ncap, sizeof(VppTid));
-    if (nt == NULL) {
-      return ~0u;
-    }
-    for (u32 i = 0; i < v->tid_cap; i++) {
-      if (v->tid[i].t != 0) {
-        u32 h = v->tid[i].hash & (ncap - 1u);
-        while (nt[h].t != 0) {
-          h = (h + 1u) & (ncap - 1u);
-        }
-        nt[h] = v->tid[i];
-      }
-    }
-    free(v->tid);
-    v->tid = nt;
-    v->tid_cap = ncap;
-  }
-  u32 h = hash & (v->tid_cap - 1u);
-  while (v->tid[h].t != 0) {
-    if (v->tid[h].hash == hash && vpp_eq(v->tid[h].t, t)) {
-      return v->tid[h].id;
-    }
-    h = (h + 1u) & (v->tid_cap - 1u);
-  }
-  v->tid[h] = (VppTid){ t, hash, v->tid_n++ };
-  vpp_number_symbol(v, term_ext(t), 0u);
-  return v->tid[h].id;
+static void vpp_number_function(void *v, u32 lab) {
+  vpp_number_symbol((Vpp *)v, lab, 0u);
+}
+
+// The number of the term t under the values var of its variables, given now
+// to every part of it that has none.
+static u32 vpp_tid_under(Vpp *v, Term t, const CnfTermVal *var, u32 n_var) {
+  CnfTermWalk w = {var, n_var, vpp_number_function, v};
+  u64 h1, h2;
+  return cnf_term_see(&v->ids, &w, t, &h1, &h2, 0u);
 }
 
 static u32 vpp_tid(Vpp *v, Term t) {
-  u32 hash;
-  return vpp_tid_hash(v, t, &hash);
+  return vpp_tid_under(v, t, NULL, 0u);
+}
+
+static void vpp_number_atom(Vpp *v, Term a) {
+  if (term_tag(a) != TAG_CTR) {
+    return;
+  }
+  u32 n = term_ctr_n(a);
+  for (u32 j = 0; j < n; j++) {
+    vpp_tid(v, term_ctr_at(a, j));
+  }
+  vpp_number_symbol(v, term_ext(a), 1u);
 }
 
 static void vpp_number_clause(Vpp *v, const FolClause *c) {
   for (u32 i = 0; i < c->n_lits; i++) {
-    Term a = c->lits[i].atom;
-    if (term_tag(a) != TAG_CTR) {
-      continue;
-    }
-    u32 n = term_ctr_n(a);
-    for (u32 j = 0; j < n; j++) {
-      vpp_tid(v, term_ctr_at(a, j));
-    }
-    vpp_number_symbol(v, term_ext(a), 1u);
+    vpp_number_atom(v, c->lits[i].atom);
   }
 }
 
@@ -454,12 +419,18 @@ static u8 vpp_reserve(Vpp *v, u32 n) {
   return 1u;
 }
 
-// The input type of an inference: the greatest of its premises'
-// (Kernel/Inference.cpp), an assumption below the goal.
+static inline u8 vpp_role_axiom(u8 role) {
+  return role == VPP_AXIOM || role == VPP_MAIN_AXIOM;
+}
+
+static inline u8 vpp_role_level(u8 role) {
+  return role == VPP_GOAL ? 3u : role == VPP_ASSUMPTION ? 2u : role == VPP_MAIN_AXIOM ? 1u : 0u;
+}
+
+// The goal affinity of an inference: the greatest of its premises'
+// (Kernel/Inference.cpp, childAffinity).
 static u8 vpp_role_max(u8 a, u8 b) {
-  u8 ra = a == VPP_GOAL ? 2u : a == VPP_ASSUMPTION ? 1u : 0u;
-  u8 rb = b == VPP_GOAL ? 2u : b == VPP_ASSUMPTION ? 1u : 0u;
-  return ra >= rb ? a : b;
+  return vpp_role_level(a) >= vpp_role_level(b) ? a : b;
 }
 
 // Unit u's premises with refs[0..n) added, as a new range at the end of
@@ -884,7 +855,7 @@ static u8 *vpp_sine_levels(FolClause **cls, const u8 *role, const u8 *keep, int 
     u32 limit = strict ? lv : tol < 0.0f ? ~0u : (u32)(int)((float)lv * tol);
     for (u32 k = off[c]; k < off[c + 1]; k++) {
       u32 g = gen[syms[k]];
-      if (role[c] != 0u) {
+      if (!vpp_role_axiom(role[c])) {
         trig[k] = 0u;
       } else if (g > sgt && (strict ? g == lv : g <= limit)) {
         trig[k] = 1u;
@@ -907,7 +878,7 @@ static u8 *vpp_sine_levels(FolClause **cls, const u8 *role, const u8 *keep, int 
   // symbol's defining axioms are taken once.
   u32 qh = 0u, qt = 0u;
   for (int c = 0; c < ncl; c++) {
-    u8 seed = role[c] != 0u && (keep == NULL || keep[c]);
+    u8 seed = !vpp_role_axiom(role[c]) && (keep == NULL || keep[c]);
     lvl[c] = seed ? 0u : 255u;
     if (seed) {
       queue[qt++] = (u32)c;
@@ -924,7 +895,7 @@ static u8 *vpp_sine_levels(FolClause **cls, const u8 *role, const u8 *keep, int 
       used[sym] = 1u;
       for (u32 j = doff[sym]; j < doff[sym + 1u]; j++) {
         u32 d = dunit[j];
-        if (lvl[d] == 255u && role[d] == 0u) {
+        if (lvl[d] == 255u && vpp_role_axiom(role[d])) {
           lvl[d] = next;
           queue[qt++] = d;
         }
@@ -2194,7 +2165,7 @@ static Term vpp_tgt_term(Vpp *v, VppTgt *g, Term t) {
     g->units = nu;
   }
   i32 ref = -1 - k;
-  g->units[g->nu] = vpp_unit_new(v, dc, ~0u, VPP_AXIOM, VPP_RULE_TGT_DEF);
+  g->units[g->nu] = vpp_unit_new(v, dc, ~0u, v->affinity ? VPP_MAIN_AXIOM : VPP_AXIOM, VPP_RULE_TGT_DEF);
   vpp_unit_refs(v, &g->units[g->nu++], &ref, 1u);
   vpp_tgt_add(g, (VppTgtDef){ key, hash, sym, k });
   g->used = 1u;
@@ -2348,13 +2319,13 @@ static void vpp_entry_one(Vpp *v, u32 i) {
 static u8 vpp_entry(Vpp *v, u8 sos) {
   u32 ent = 0u;
   for (u32 i = 0; i < v->n; i++) {
-    if (sos && v->u[i].role == VPP_AXIOM) {
+    if (sos && vpp_role_axiom(v->u[i].role)) {
       vpp_entry_one(v, i);
       v->u[i].ent = ent++;
     }
   }
   for (u32 i = v->n; i > 0u; i--) {
-    if (!(sos && v->u[i - 1u].role == VPP_AXIOM)) {
+    if (!(sos && vpp_role_axiom(v->u[i - 1u].role))) {
       vpp_entry_one(v, i - 1u);
       v->u[i - 1u].ent = ent++;
     }
@@ -2372,7 +2343,7 @@ static void vpp_free(Vpp *v) {
   free(v->vnum);
   free(v->vpred);
   free(v->tgt_intro);
-  free(v->tid);
+  cnf_term_ids_free(&v->ids);
   free(v->intro);
   free(v->ref);
   memset(v, 0, sizeof *v);
@@ -2413,14 +2384,8 @@ static u8 vpp_copy_numbers(Vpp *v, const Vpp *src) {
     memcpy(v->vpred, src->vpred, src->nlab);
     v->nlab = src->nlab;
   }
-  if (src->tid_cap != 0u) {
-    v->tid = (VppTid *)malloc(sizeof(VppTid) * src->tid_cap);
-    if (v->tid == NULL) {
-      return 0u;
-    }
-    memcpy(v->tid, src->tid, sizeof(VppTid) * src->tid_cap);
-    v->tid_cap = src->tid_cap;
-    v->tid_n = src->tid_n;
+  if (!cnf_term_ids_copy(&v->ids, &src->ids)) {
+    return 0u;
   }
   v->npred = src->npred;
   v->nfun = src->nfun;
@@ -2485,20 +2450,13 @@ static u8 vpp_build(Vpp *v, FolClause **cls, const u8 *role, const u8 *cand,
   return 1u;
 }
 
-// As vpp_build over the clauses order[0 .. n_order) of the input alone. A
-// clause of a formula is numbered as clausification reaches it, after every
-// parsed clause (fresh[i]); a cnf input keeps its number.
-static u8 vpp_build_ordered(Vpp *v, FolClause **cls, const u8 *role, const u8 *cand,
-                            const u8 *fresh, const u32 *order, int n_order, int ncl,
-                            const VppHooks *hooks) {
-  memset(v, 0, sizeof *v);
-  v->hooks = *hooks;
+// The units of the clauses order[0 .. n_order). A clause of a formula is
+// numbered as clausification reaches it, after every parsed clause
+// (fresh[i]); a cnf input keeps its number.
+static u8 vpp_add_ordered(Vpp *v, FolClause **cls, const u8 *role, const u8 *cand,
+                          const u8 *fresh, const u32 *order, int n_order, int ncl) {
   if (!vpp_reserve(v, (u32)n_order + 1u)) {
     return 0u;
-  }
-  v->npred = 1u;
-  for (int i = 0; i < ncl; i++) {
-    vpp_number_clause(v, cls[i]);
   }
   v->num_next = (u32)ncl + 1u;
   for (int k = 0; k < n_order; k++) {
@@ -2511,6 +2469,39 @@ static u8 vpp_build_ordered(Vpp *v, FolClause **cls, const u8 *role, const u8 *c
     }
   }
   return 1u;
+}
+
+// As vpp_build over the clauses order[0 .. n_order) of the input alone.
+static u8 vpp_build_ordered(Vpp *v, FolClause **cls, const u8 *role, const u8 *cand,
+                            const u8 *fresh, const u32 *order, int n_order, int ncl,
+                            const VppHooks *hooks) {
+  memset(v, 0, sizeof *v);
+  v->hooks = *hooks;
+  v->npred = 1u;
+  for (int i = 0; i < ncl; i++) {
+    vpp_number_clause(v, cls[i]);
+  }
+  return vpp_add_ordered(v, cls, role, cand, fresh, order, n_order, ncl);
+}
+
+// The terms the steps built, and then every equation in Vampire's side order.
+static void vpp_seat_sides(Vpp *v) {
+  for (u32 i = 0u; i < v->n; i++) {
+    vpp_number_clause(v, v->u[i].c);
+  }
+  for (u32 i = 0u; i < v->n; i++) {
+    FolClause *c = v->u[i].c;
+    for (u32 j = 0u; j < c->n_lits; j++) {
+      Term at = c->lits[j].atom, side[2];
+      if (!fol_atom_is_eq(at)) {
+        continue;
+      }
+      vpp_eq_sides(v, at, &side[0], &side[1]);
+      if (side[0] != term_ctr_at(at, 0u)) {
+        c->lits[j].atom = term_new_ctr(term_ext(at), side, 2u);
+      }
+    }
+  }
 }
 
 // Preprocess::preprocess's steps on a clause set, in its order.
@@ -2586,7 +2577,7 @@ static u8 vpp_order_for_engine(Vpp *v, u8 sos) {
   }
   u32 na = 0u, nr = 0u;
   for (u32 i = 0; i < v->n; i++) {
-    if (v->u[i].role == VPP_AXIOM) {
+    if (vpp_role_axiom(v->u[i].role)) {
       v->u[na++] = v->u[i];
     } else {
       rest[nr++] = v->u[i];

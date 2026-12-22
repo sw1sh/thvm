@@ -90,7 +90,7 @@ static u32 cnf_uwa_sides(CnfState *s, u32 id, u32 i) {
 }
 
 static void cnf_uwa_partner(CnfState *s, u32 g, u32 i, u32 side, u32 p, u8 source) {
-  if (p == g || !cnf_uwa_live(s, p) || (s->sos_on && !s->cgoal[p] && !s->cgoal[g]) ||
+  if (p == g || !cnf_uwa_live(s, p) || (s->sos_on && !cnf_goal(s, p) && !cnf_goal(s, g)) ||
       (!source && (s->cnvars[p] || s->clauses[p]->n_lits != 1u))) {
     return;
   }

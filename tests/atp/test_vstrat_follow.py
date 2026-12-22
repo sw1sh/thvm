@@ -17,10 +17,10 @@ class Follow(unittest.TestCase):
     def test_discount_lane(self):
         cfg = decode("dis+10_1024_plsq=on:drc=off:fgj=on:bd=preordered:fsr=off_10")
         keys = vstrat.spec(vstrat.follow(cfg)).split(",")
-        self.assertIn("vorder=1", keys)
+        self.assertIn("vorder=2", keys)
         self.assertIn("hyp_assume=1", keys)
         self.assertFalse([k for k in keys if k.startswith("otter_")])
-        self.assertNotIn("vorder=1", vstrat.spec(cfg).split(","))
+        self.assertNotIn("vorder", vstrat.spec(cfg))
 
     def test_vampire_avatar(self):
         keys = vstrat.spec(vstrat.follow(decode("dis+10_1024_bd=preordered_10"))).split(",")
@@ -59,6 +59,19 @@ class Follow(unittest.TestCase):
             self.assertNotIn(on, keys(option))
             self.assertIn(off, keys(option))
             vstrat.from_spec("cfg:" + ",".join(keys(option))[4:])
+
+    def test_clausifier_in_vampires_order(self):
+        def keys(options):
+            return vstrat.spec(vstrat.follow(decode(f"dis+10_1_{options}_10"))).split(",")
+
+        for key in ("cnf=4", "nm=8"):
+            self.assertIn(key, keys("bd=all"))
+        for key in ("cnf=4", "nm=2"):
+            self.assertIn(key, keys("nm=2"))
+        for key in ("cnf=5", "nm=8"):
+            self.assertIn(key, keys("newcnf=on"))
+        self.assertIn("cnf=3", vstrat.spec(decode("dis+10_1_newcnf=on_10"))[4:].split(","))
+        vstrat.from_spec("cfg:" + ",".join(keys("newcnf=on"))[4:])
 
     def test_selection_10(self):
         self.assertIn("select=28", vstrat.spec(decode("dis+10_1_10"))[4:].split(","))
@@ -104,7 +117,7 @@ class Follow(unittest.TestCase):
 
     def test_initializer(self):
         init = vstrat.cinit("check", vstrat.follow(decode("lrs+10_4_tgt=full:ss=included:sgt=8_10")))
-        for field in (".vorder = 1", ".hyp_assume = 1", ".otter_fd = 2", ".ss = 2", ".sgt = 8", ".st = 1.0f"):
+        for field in (".vorder = 2", ".hyp_assume = 1", ".otter_fd = 2", ".ss = 2", ".sgt = 8", ".st = 1.0f"):
             self.assertIn(field, init)
         self.assertNotIn("formula_sine", init)
 

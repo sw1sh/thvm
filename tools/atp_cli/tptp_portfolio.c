@@ -330,16 +330,23 @@ static int tptp_run_cfg(FolClause **clauses, const u8 *goals, int count,
   if (g_tptp_load.unit_input) {
     return tptp_run_loaded(clauses, goals, count, base, lane_end, deadline, options, heap_base);
   }
+  // A lane that follows Vampire makes its own clauses of the formulas
+  // (fof_lane.c), and a clause reads the same under every clausifier.
+  int own = fof_lane_clausifies(base, count);
+  int as_loaded = own || !fof_vpp_formulas(count);
   // A lane that resolves X != t at Vampire's place, after it unfolds the
   // definitions, needs the clauses before the load's own pass.
   u8 late_erd = base->vpp.erd && (g_fof_erd_off || (g_fof_n_erd > 0 && g_tptp_load.on));
   TptpInputPasses passes = {base->erd_off || late_erd, base->updr_off};
+  if (own) {
+    passes = (TptpInputPasses){g_fof_erd_off, g_fof_updr_off};
+  }
   int reload_passes = passes.erd_off != g_fof_erd_off || passes.updr_off != g_fof_updr_off;
   if (!g_tptp_load.on) {
     if (reload_passes) {
       return 0;
     }
-    if (base->cnf != 0u &&
+    if (base->cnf != 0u && !as_loaded &&
         ((int)base->cnf - 1 != fof_cnf_mode() ||
          fof_naming_threshold_of(base->nm) != fof_naming_threshold())) {
       return 0;
@@ -351,8 +358,8 @@ static int tptp_run_cfg(FolClause **clauses, const u8 *goals, int count,
   }
   int nm = g_tptp_load.nm, cnf = g_tptp_load.cnf;
   tptp_lane_want(base, &nm, &cnf);
-  nm = (int)fof_naming_threshold_of(nm);
-  cnf = fof_cnf_mode_of(cnf);
+  nm = as_loaded ? g_tptp_load.cur_nm : (int)fof_naming_threshold_of(nm);
+  cnf = as_loaded ? g_tptp_load.cur_cnf : fof_cnf_mode_of(cnf);
   int tfa_axioms = tptp_lane_tfa_axioms(base, g_tptp_load.is_tfa, g_tptp_load.tfa_axioms);
   int changed = nm != g_tptp_load.cur_nm || cnf != g_tptp_load.cur_cnf ||
                 tfa_axioms != g_tptp_load.cur_tfa_axioms || reload_passes;
@@ -386,7 +393,11 @@ static int tptp_run_loaded(FolClause **clauses, const u8 *goals, int count,
   g_fof_pp_steps     = 0u;
   FofPpCfg cfg = *base;
   cfg.share = 1.0;
-  cfg.vorder = !options.classic_order && (cfg.vorder || tptp_lane_vorder(cfg.name));
+  if (options.classic_order) {
+    cfg.vorder = 0u;
+  } else if (cfg.vorder == 0u) {
+    cfg.vorder = tptp_lane_vorder(cfg.name);
+  }
   cfg.emit_saturation = options.emit_saturation && g_tptp_load.unit_input;
   if (options.fsr != 0) {
     cfg.fsr = options.fsr;
@@ -2043,7 +2054,8 @@ static int tptp_cfg_set(FofPpCfg *c, AtpSineOptions *sine, const char *key, cons
     c->vgen_explicit = 1u;
     return 1;
   }
-  if ((strcmp(key, "cnf") == 0 && (v < 0 || v > 1 + FOF_CNF_NEWCNF)) ||
+  if ((strcmp(key, "vorder") == 0 && (v < 0 || v > FOF_VORDER_INPUT)) ||
+      (strcmp(key, "cnf") == 0 && (v < 0 || v > 1 + FOF_CNF_VAMPIRE_NEW)) ||
       (strcmp(key, "nm") == 0 && (v < -1 || v > INT_MAX)) ||
       (strcmp(key, "lsd") == 0 && (v < 0 || v > INT_MAX)) ||
       (strcmp(key, "fdi") == 0 && (v < 0 || v > INT_MAX)) ||

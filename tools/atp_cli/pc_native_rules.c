@@ -23,7 +23,7 @@ static int pc_native_rule_name(const PcStep *st) {
     "avatar_split_clause", "clausify", "cnf_transformation", "conjunction", "cp",
     "definition_half", "definition_unfolding", "ennf_transformation", "equality_axiom",
     "equality_encoding", "equality_proxy_replacement", "hyper_resolution", "instantiation",
-    "nnf_transformation", "orient", "rw", "sat_refutation", "skolemisation",
+    "nnf_transformation", "orient", "pure_predicate_removal", "rw", "sat_refutation", "skolemisation",
     "unused_predicate_definition_removal"
   };
   for (size_t i = 0; i < sizeof other / sizeof other[0]; i++) {

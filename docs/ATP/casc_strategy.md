@@ -296,7 +296,14 @@ inapplicable:
   naming. The threshold defaults to 8 in these modes. Zero disables
   optional naming and thresholds 2 through 32767 are supported. With
   both settings omitted, the lane retains the phase clausifier. The
-  dedicated finite-model lane does not apply these overrides.
+  dedicated finite-model lane does not apply these overrides. Clausal
+  input reads the same under every clausifier, so there a lane keeps the
+  phase's clauses.
+- **Vampire's clausifier in Vampire's order** (`cnf=4` its naming, `cnf=5`
+  its NewCNF; `tools/atp_cli/fof_lane.c`, with `vorder=2`): the lane
+  clausifies the parsed formulas itself, without a reload, in the order of
+  Vampire's `Shell/Preprocess.cpp`, and drops its clauses when it ends. See
+  [the lane's own clauses](vampire_trace.md#the-lanes-own-clauses).
 - **Wide-functor currying** (`tp_curry_wide`, `--curry`): an n-ary
   functor with arity > 8 (e.g. TOP052's `tuple/16`) is decomposed into nested
   binary `ap2` applications so the arity-8 flatterm reader can load it. Sound

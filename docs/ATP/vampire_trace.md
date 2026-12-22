@@ -294,7 +294,7 @@ takes Vampire's order of search, each described in its section below:
 
 | Key | What it switches on |
 | --- | --- |
-| `vorder=1` | Vampire's passive container and its generation order |
+| `vorder=2` | Vampire's passive container and its generation order (level 1), and its order of the input, see [below](#the-order-of-the-input-vorder2) |
 | `vavatar=1` | with AVATAR on, Vampire's AVATAR in place of the engine's |
 | `vav_queue=1`, `vav_fsr=1`, `add=2` | with AVATAR on, Vampire's unprocessed queue after a change of model, see [below](#the-queue-after-a-change-of-model-vav_queue) |
 | `hyp_assume=1` | a TPTP `hypothesis` read as an assumption, no goal clause |
@@ -302,6 +302,7 @@ takes Vampire's order of search, each described in its section below:
 | `vpp.fde`, `vpp.updr`, `vpp.erd` | definition elimination, unused predicate removal and equality resolution with deletion in the preprocessing port, at Vampire's place. `der=0`, as Vampire has no such rule during the search |
 | `otter_fd=2`, `otter_fsr=1` | on Otter and limited resource lanes, simplification by the passive clauses and of the input clauses |
 | `vpp.ss`, `vpp.st`, `vpp.sd`, `vpp.sgt` | SInE in the preprocessing port in place of the formula-level one, which leaves the units in Vampire's order |
+| `cnf=4`, `cnf=5`, `nm` | the lane's own clauses, by Vampire's naming or NewCNF in Vampire's order, see [below](#the-lanes-own-clauses) |
 
 `THVM_FOL_TRACE_GIVEN=1` against Vampire's `--show_active on` shows how
 far the two given-clause sequences agree.
@@ -327,6 +328,66 @@ needs `vorder=1`. Without it AVATAR splits every input as it is inserted,
 before any other clause has simplified it.
 `tests/atp/atp_inproc_split_entry.sh` checks an input that the previous
 one reduces to a unit, which needs no split.
+
+### The lane's own clauses
+
+A phase clausifies its input once for all its lanes. Vampire clausifies
+per strategy, after SInE, and what SInE leaves out changes the clauses: a
+predicate no chosen formula uses any more, or uses with one polarity, goes
+before Skolemization, so a Skolem function can lose arguments (CSR115+11).
+With `cnf=4` or `cnf=5` and `vorder=2` a lane on formula input therefore
+makes its own clauses from the parsed formulas (`tools/atp_cli/fof_lane.c`),
+in the order of `Shell/Preprocess.cpp`:
+
+1. goal guessing and the SInE levels (`s2a`, `slsq`) read every formula;
+2. SInE chooses among the formulas and gives their order;
+3. unused predicate definitions and pure predicates go, to a fixed point
+   (`fof_up_run`, `Shell/PredicateDefinition.cpp`): a definition of `p`
+   keeps the half that the other occurrences of `p` can use, the last
+   definition of `p` counting, and a predicate of one polarity becomes the
+   constant that makes its literals true (`fol_weaken_preds`);
+4. naming, NNF, Skolemization and clauses. The parser builds each run of
+   `&` or `|` backwards, a name's variables are read right to left, a
+   formula's definitions stand before it with the last one first, and its
+   clauses stand in the opposite order of their numbers
+   (`fol_vampire_order`, `fol_nnf_mirror`, `fof_vpp_formula_numbers`).
+
+Only the chosen formulas are clausified, and nothing is parsed again. The
+phase's clauses are untouched: `g_oe_form` maps the lane's clauses to the
+formulas while it runs, and the lane's proof records replace the phase's
+only when it refutes. Their texts are written when the proof cites them.
+`THVM_TPTP_TRACE=1` prints the number of formulas chosen, of clauses made
+and the time this took.
+
+A proof prints step 3 as `unused_predicate_definition_removal` when a
+definition was only cut to a half, else as `pure_predicate_removal`.
+CheckProof recomputes it from the parent and the predicates the conclusion
+lacks (`pc_predicate_removal`): a positive occurrence may only become
+`$true` and a negative one `$false`, which the parent entails whatever the
+predicate means, and an occurrence under an equivalence refuses the step.
+
+### The order of the input: `vorder=2`
+
+The order in which clauses are picked depends on how the input was read.
+Level 2 of `vorder` takes these from Vampire too, wherever the
+preprocessing on clauses runs:
+
+- **Clause numbers.** The clauses of one formula are numbered backwards
+  (`fof_vpp_formula_numbers`).
+- **Sides of an equation.** `Literal::create` puts first the side whose
+  term was built first, a term before a variable. The terms are numbered as
+  the parser, rectification and Skolemization build them (`fof_terms_walk`),
+  and as each preprocessing step adds more (`Vpp.ids`). The search takes the
+  table over (`cnf_vgen_take_ids`): an input clause keeps its sides, a
+  conclusion gets them from the same numbers.
+- **Goal affinity.** Ties of weight and age go to the clause nearer the
+  goal (`Kernel/Inference.hpp`): conjecture, hypothesis, axiom of the problem
+  file, included axiom. A conclusion has the highest level of its premises
+  (`cnf_vq_input_type`, `CNF_MAIN_AXIOM`).
+
+The lanes of the schedules were chosen under level 1 and stay there. Level 2
+is what `follow` asks for. `atp_inproc_vampire_formulas.sh` compares the
+starting clauses with Vampire's.
 
 ## Vampire's passive container: `THVM_FOL_VQ`
 
@@ -2015,9 +2076,10 @@ behind it, is the list of what trace-level parity still needs:
   (`sac` off), without `split_entry`. Vampire splits them as they leave
   its unprocessed queue; the engine splits them as they are inserted, in
   clause number order.
-- The order of the clauses of a formula. The engine's clausifiers list
-  them in another order than Vampire's, which changes the clause numbers
-  and with them the ties of the passive queues.
+- The order of the clauses of a formula, in a lane without `cnf=4` or
+  `cnf=5`. The engine's own clausifiers list them in another order than
+  Vampire's, which changes the clause numbers and with them the ties of the
+  passive queues.
 - Under `THVM_FOL_VGEN`, what the engine still approximates:
   - Term ages. `TermSharing::argNormGt` orders two non-variable sides by
     the age of their shared terms; the engine keeps a registry of the

@@ -170,12 +170,16 @@ fn u32 fol_depth(Term t, u32 cap) {
 // Vampire's NNF (Shell/NNF.cpp nnf) writes the exclusive or as a
 // conjunction, ¬(p <-> q) -> (p ∨ q) ∧ (¬p ∨ ¬q), as NewCNF expands it.
 //
+// The mirrored NNF is Vampire's with the arguments of every junction
+// reversed: of a formula in Vampire's order (fol_vampire_order), the order
+// Shell/CNF.cpp lists the clauses, and the literals of each, in.
+//
 // Post-order over an explicit stack: an EVAL task rewrites one node
 // under its polarity, pushing the constructor task that joins its
 // children's results; the results wait on a value stack.
 
 enum { FOL_NNF_EVAL, FOL_NNF_AND, FOL_NNF_OR, FOL_NNF_ALL, FOL_NNF_EX, FOL_NNF_IFF, FOL_NNF_XOR };
-enum { FOL_NNF_OURS, FOL_NNF_ENNF, FOL_NNF_VAMPIRE };
+enum { FOL_NNF_OURS, FOL_NNF_ENNF, FOL_NNF_VAMPIRE, FOL_NNF_MIRROR };
 
 typedef struct { Term t; u8 op; u8 neg; } FolNnfTask;
 static FolNnfTask *g_nnf_task = NULL;
@@ -196,6 +200,7 @@ static void fol_nnf_val(u32 *nv, Term t) {
 
 static Term fol_nnf_walk(Term f, u64 visits, u8 mode) {
   u32 nt = 0u, nv = 0u;
+  u32 first = mode == FOL_NNF_MIRROR ? 1u : 0u;
   fol_nnf_push(&nt, f, FOL_NNF_EVAL, 0u);
   while (nt > 0u && visits > 0u) {
     visits--;
@@ -220,16 +225,16 @@ static Term fol_nnf_walk(Term f, u64 visits, u8 mode) {
             // ~(p & q) -> ~p | ~q ;  ~(p | q) -> ~p & ~q
             u8 is_and = (u8)((lab == FOL_LAB_AND) ^ neg);
             fol_nnf_push(&nt, 0, is_and ? FOL_NNF_AND : FOL_NNF_OR, 0u);
-            fol_nnf_push(&nt, term_ctr_at(g, 1u), FOL_NNF_EVAL, neg);
-            fol_nnf_push(&nt, term_ctr_at(g, 0u), FOL_NNF_EVAL, neg);
+            fol_nnf_push(&nt, term_ctr_at(g, first ^ 1u), FOL_NNF_EVAL, neg);
+            fol_nnf_push(&nt, term_ctr_at(g, first), FOL_NNF_EVAL, neg);
             break;
           }
           case FOL_LAB_IMP:
             // p -> q  <=>  ~p | q
             // ~(p -> q)  <=>  p & ~q
             fol_nnf_push(&nt, 0, neg ? FOL_NNF_AND : FOL_NNF_OR, 0u);
-            fol_nnf_push(&nt, term_ctr_at(g, 1u), FOL_NNF_EVAL, neg);
-            fol_nnf_push(&nt, term_ctr_at(g, 0u), FOL_NNF_EVAL, (u8)(neg ^ 1u));
+            fol_nnf_push(&nt, term_ctr_at(g, first ^ 1u), FOL_NNF_EVAL, (u8)(neg ^ first));
+            fol_nnf_push(&nt, term_ctr_at(g, first), FOL_NNF_EVAL, (u8)(neg ^ first ^ 1u));
             break;
           case FOL_LAB_IFF: {
             // p <-> q  <=>  (~p | q) & (p | ~q)
@@ -240,6 +245,17 @@ static Term fol_nnf_walk(Term f, u64 visits, u8 mode) {
               fol_nnf_push(&nt, 0, neg ? FOL_NNF_XOR : FOL_NNF_IFF, 0u);
               fol_nnf_push(&nt, q, FOL_NNF_EVAL, 0u);
               fol_nnf_push(&nt, p, FOL_NNF_EVAL, 0u);
+              break;
+            }
+            if (mode == FOL_NNF_MIRROR) {
+              // (p | ~q) & (q | ~p), or (~q | ~p) & (q | p)
+              fol_nnf_push(&nt, 0, FOL_NNF_AND, 0u);
+              fol_nnf_push(&nt, 0, FOL_NNF_OR, 0u);
+              fol_nnf_push(&nt, p, FOL_NNF_EVAL, (u8)(neg ^ 1u));
+              fol_nnf_push(&nt, q, FOL_NNF_EVAL, 0u);
+              fol_nnf_push(&nt, 0, FOL_NNF_OR, 0u);
+              fol_nnf_push(&nt, neg ? p : q, FOL_NNF_EVAL, 1u);
+              fol_nnf_push(&nt, neg ? q : p, FOL_NNF_EVAL, neg);
               break;
             }
             if (mode == FOL_NNF_VAMPIRE && neg) {
@@ -320,6 +336,14 @@ fn Term fol_nnf_vampire(Term f) {
   return fol_nnf_walk(f, UINT64_MAX, FOL_NNF_VAMPIRE);
 }
 
+fn Term fol_nnf_mirror_bounded(Term f, u64 visits) {
+  return fol_nnf_walk(f, visits, FOL_NNF_MIRROR);
+}
+
+fn Term fol_nnf_mirror(Term f) {
+  return fol_nnf_walk(f, UINT64_MAX, FOL_NNF_MIRROR);
+}
+
 fn Term fol_ennf(Term f) {
   return fol_nnf_walk(f, UINT64_MAX, FOL_NNF_ENNF);
 }
@@ -376,6 +400,153 @@ fn Term fol_vampire_order(Term f) {
     g_vo_val[nv++] = same ? t : term_new_ctr(lab, kids, n);
   }
   return g_vo_val[0];
+}
+
+// Vampire's pure predicate replacement (Shell/PredicateDefinition.cpp,
+// replacePurePredicates): an atom whose label drop() picks becomes lt where
+// f uses it positively and lf where negatively, so f entails the result, and
+// the constants fold away.  An argument that collapses to the junction it
+// sits in goes behind the other arguments, as there.  f is in Vampire's
+// order; the result is f itself when nothing is dropped, and 0 when a
+// dropped atom sits under an equivalence.
+typedef struct { Term t; u32 n; i8 pol; u8 build; } FolWpTask;
+typedef struct { Term t; u8 changed; } FolWpVal;
+static FolWpTask *g_wp_task = NULL;
+static u32        g_wp_task_cap = 0u;
+static FolWpVal  *g_wp_val = NULL;
+static u32        g_wp_val_cap = 0u;
+static Term      *g_wp_args = NULL;
+static u32        g_wp_args_cap = 0u;
+static Term      *g_wp_spine = NULL;
+static u32        g_wp_spine_cap = 0u;
+
+static u8 fol_has_label(Term t, u32 lab) {
+  return (u8)(term_tag(t) == TAG_CTR && term_ext(t) == lab);
+}
+
+// The arguments of the run of junctions lab at t, behind g_wp_args[na].
+static u32 fol_wp_spine(Term t, u32 lab, u32 na) {
+  u32 ns = 0u;
+  FOL_RESERVE(g_wp_spine, g_wp_spine_cap, ns);
+  g_wp_spine[ns++] = t;
+  while (ns > 0u) {
+    Term x = g_wp_spine[--ns];
+    if (!fol_has_label(x, lab)) {
+      FOL_RESERVE(g_wp_args, g_wp_args_cap, na);
+      g_wp_args[na++] = x;
+      continue;
+    }
+    FOL_RESERVE(g_wp_spine, g_wp_spine_cap, ns + term_ctr_n(x));
+    for (u32 i = term_ctr_n(x); i-- > 0u;) {
+      g_wp_spine[ns++] = term_ctr_at(x, i);
+    }
+  }
+  return na;
+}
+
+static Term fol_wp_junction(const FolWpVal *v, u32 n, u32 lab, Term T, Term F, u32 lt, u32 lf) {
+  u8  is_or = lab == FOL_LAB_OR;
+  u32 na = 0u;
+  for (u32 i = 0; i < n; i++) {
+    if (fol_has_label(v[i].t, is_or ? lt : lf)) {
+      return is_or ? T : F;
+    }
+    if (!fol_has_label(v[i].t, is_or ? lf : lt) && !fol_has_label(v[i].t, lab)) {
+      FOL_RESERVE(g_wp_args, g_wp_args_cap, na);
+      g_wp_args[na++] = v[i].t;
+    }
+  }
+  for (u32 i = n; i-- > 0u;) {
+    if (fol_has_label(v[i].t, lab)) {
+      na = fol_wp_spine(v[i].t, lab, na);
+    }
+  }
+  if (na == 0u) {
+    return is_or ? F : T;
+  }
+  Term r = g_wp_args[na - 1u];
+  for (u32 i = na - 1u; i-- > 0u;) {
+    r = is_or ? fol_mk_or(g_wp_args[i], r) : fol_mk_and(g_wp_args[i], r);
+  }
+  return r;
+}
+
+fn Term fol_weaken_preds(Term f, u8 (*drop)(const void *ctx, u32 lab), const void *ctx,
+                         u32 lt, u32 lf) {
+  u32  nt = 0u, nv = 0u;
+  Term T = term_new_ctr(lt, NULL, 0u), F = term_new_ctr(lf, NULL, 0u);
+  FOL_RESERVE(g_wp_task, g_wp_task_cap, nt);
+  g_wp_task[nt++] = (FolWpTask){ f, 0u, 1, 0u };
+  while (nt > 0u) {
+    fol_poll();
+    FolWpTask k = g_wp_task[--nt];
+    Term      t = k.t;
+    u32       lab = term_tag(t) == TAG_CTR ? term_ext(t) : 0u;
+    if (!fol_is_connective(lab)) {
+      u8 dropped = term_tag(t) == TAG_CTR && drop(ctx, lab);
+      if (dropped && k.pol == 0) {
+        return 0;
+      }
+      FOL_RESERVE(g_wp_val, g_wp_val_cap, nv);
+      g_wp_val[nv++] = (FolWpVal){ !dropped ? t : k.pol > 0 ? T : F, dropped };
+      continue;
+    }
+    if (!k.build) {
+      u8  junction = lab == FOL_LAB_AND || lab == FOL_LAB_OR;
+      u32 n = junction ? fol_wp_spine(t, lab, 0u) : 0u;
+      if (!junction) {
+        FOL_RESERVE(g_wp_args, g_wp_args_cap, 2u);
+        for (u32 i = lab == FOL_LAB_ALL || lab == FOL_LAB_EX; i < term_ctr_n(t); i++) {
+          g_wp_args[n++] = term_ctr_at(t, i);
+        }
+      }
+      FOL_RESERVE(g_wp_task, g_wp_task_cap, nt + n);
+      g_wp_task[nt++] = (FolWpTask){ t, n, k.pol, 1u };
+      for (u32 i = n; i-- > 0u;) {
+        i8 pol = lab == FOL_LAB_IFF ? 0
+                     : lab == FOL_LAB_NOT || (lab == FOL_LAB_IMP && i == 0u) ? (i8)-k.pol : k.pol;
+        g_wp_task[nt++] = (FolWpTask){ g_wp_args[i], 0u, pol, 0u };
+      }
+      continue;
+    }
+    nv -= k.n;
+    const FolWpVal *v = &g_wp_val[nv];
+    u8 changed = 0u;
+    for (u32 i = 0; i < k.n; i++) {
+      changed |= v[i].changed;
+    }
+    Term r = t;
+    if (changed) {
+      switch (lab) {
+        case FOL_LAB_NOT:
+          r = fol_has_label(v[0].t, lt) ? F : fol_has_label(v[0].t, lf) ? T : fol_mk_not(v[0].t);
+          break;
+        case FOL_LAB_IMP:
+          if (fol_has_label(v[1].t, lt) || fol_has_label(v[0].t, lf)) {
+            r = T;
+          } else if (fol_has_label(v[0].t, lt)) {
+            r = v[1].t;
+          } else {
+            r = fol_has_label(v[1].t, lf) ? fol_mk_not(v[0].t) : fol_mk_imp(v[0].t, v[1].t);
+          }
+          break;
+        case FOL_LAB_ALL:
+        case FOL_LAB_EX:
+          r = v[0].t;
+          if (!fol_has_label(r, lt) && !fol_has_label(r, lf)) {
+            Term x = term_ctr_at(t, 0u);
+            r = lab == FOL_LAB_ALL ? fol_mk_all(x, r) : fol_mk_ex(x, r);
+          }
+          break;
+        default:
+          r = fol_wp_junction(v, k.n, lab, T, F, lt, lf);
+          break;
+      }
+    }
+    FOL_RESERVE(g_wp_val, g_wp_val_cap, nv);
+    g_wp_val[nv++] = (FolWpVal){ r, changed };
+  }
+  return g_wp_val[0].t;
 }
 
 // Vampire's Shell/SimplifyFalseTrue.cpp:66-310, which runs before its
@@ -931,6 +1102,55 @@ static Term fol_rectify(Term f) {
     }
     FOL_RESERVE(g_vs_val, g_vs_val_cap, nv);
     g_vs_val[nv++] = r;
+  }
+  return g_vs_val[0];
+}
+
+// Vampire's rectification (Shell/Rectify.cpp): every binder of the closed
+// formula f takes the next number from 0 on, in reading order.
+fn Term fol_rectify_reading(Term f) {
+  u32 next = 0u, nt = 0u, nv = 0u;
+  FOL_RESERVE(g_vr_task, g_vr_task_cap, nt);
+  g_vr_task[nt++] = (FolVrTask){ f, 0u, FOL_VR_EVAL };
+  while (nt > 0u) {
+    fol_poll();
+    FolVrTask k = g_vr_task[--nt];
+    Term x = k.t;
+    if (k.op == FOL_VR_RESTORE) {
+      g_fol_run_map[k.vid] = x;
+      continue;
+    }
+    u32 n = term_tag(x) == TAG_CTR ? term_ctr_n(x) : 0u;
+    if (k.op == FOL_VR_BUILD) {
+      u32 base = nv - n;
+      u8  changed = 0u;
+      for (u32 i = 0u; i < n; i++) {
+        changed |= g_vs_val[base + i] != term_ctr_at(x, i);
+      }
+      Term r = changed ? term_new_ctr(term_ext(x), g_vs_val + base, n) : x;
+      nv = base;
+      g_vs_val[nv++] = r;
+      continue;
+    }
+    if (n == 0u) {
+      u32 id = term_ext(x);
+      u8  bound = term_tag(x) == TAG_FVR && id < g_fol_run_map_cap && g_fol_run_map[id] != 0;
+      FOL_RESERVE(g_vs_val, g_vs_val_cap, nv);
+      g_vs_val[nv++] = bound ? g_fol_run_map[id] : x;
+      continue;
+    }
+    FOL_RESERVE(g_vr_task, g_vr_task_cap, nt + n + 2u);
+    u32 lab = term_ext(x);
+    if ((lab == FOL_LAB_ALL || lab == FOL_LAB_EX) && n == 2u && term_tag(term_ctr_at(x, 0u)) == TAG_FVR) {
+      u32 id = term_ext(term_ctr_at(x, 0u));
+      fol_run_map_fit(id);
+      g_vr_task[nt++] = (FolVrTask){ g_fol_run_map[id], id, FOL_VR_RESTORE };
+      g_fol_run_map[id] = term_new_fvr(next++);
+    }
+    g_vr_task[nt++] = (FolVrTask){ x, 0u, FOL_VR_BUILD };
+    for (u32 i = n; i-- > 0u;) {
+      g_vr_task[nt++] = (FolVrTask){ term_ctr_at(x, i), 0u, FOL_VR_EVAL };
+    }
   }
   return g_vs_val[0];
 }
@@ -1634,6 +1854,11 @@ static void fol_nm_var_fit(u32 id) {
   g_nm_var_cap = cap;
 }
 
+// Read the variables right to left, as Vampire's iterator does.
+static u8 g_nm_backward = 0u;
+// Tells an equation whose sides that iterator meets the other way round.
+static u8 (*g_fol_eq_turned)(Term atom) = NULL;
+
 // The free variables of g, first-occurrence order, into g_nm_vars.
 static u32 fol_nm_free_vars(Term g) {
   u32 nt = 0u, nv = 0u;
@@ -1673,8 +1898,12 @@ static u32 fol_nm_free_vars(Term g) {
       first = 1u;
     }
     FOL_RESERVE(g_nm_fv, g_nm_fv_cap, nt + nk);
+    u8 back = g_nm_backward;
+    if (back && g_fol_eq_turned != NULL && fol_atom_is_eq(x)) {
+      back = !g_fol_eq_turned(x);
+    }
     for (u32 i = nk; i-- > first;) {
-      g_nm_fv[nt++] = (FolNmTask){ term_ctr_at(x, i), 0u };
+      g_nm_fv[nt++] = (FolNmTask){ term_ctr_at(x, back ? nk - 1u - i + first : i), 0u };
     }
   }
   return nv;
@@ -1844,7 +2073,9 @@ static u32 fol_vn_min(u32 a, u32 b) {
 }
 
 static Term fol_vn_name(Term g, u8 iff) {
+  g_nm_backward = g_vn_replay;   // Kernel/FormulaVarIterator.cpp
   u32 n = fol_nm_free_vars(g);
+  g_nm_backward = 0u;
   Term atom = fol_fresh_aux(g_nm_vars, n);
   Term def = fol_mk_iff(atom, g);
   Term kept = iff ? def : fol_mk_imp(atom, g);
@@ -2668,7 +2899,9 @@ static u32 fol_nc_alloc_names(Term e) {
     Term y = k.t;
     u32 s = fol_nc_slot(y, 0u);
     if (k.op == FOL_NC_MK) {
+      g_nm_backward = g_nc_lt != UINT32_MAX;   // the replay
       u32 n = fol_nm_free_vars(y);
+      g_nm_backward = 0u;
       FOL_RESERVE(g_nc_vars, g_nc_vars_cap, nvars + n);
       for (u32 i = 0; i < n; i++) {
         g_nc_vars[nvars + i] = g_nm_vars[i];

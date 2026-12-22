@@ -155,31 +155,31 @@ static u8 cnf_fdi_flat(CnfFdi *f, Term t, u32 depth, u32 *weight) {
   return 1u;
 }
 
-// cnf_vg_see over a flattened term from x[*at]: the same hashes, the
+// cnf_term_see over a flattened term from x[*at]: the same hashes, the
 // same ids.
 static void cnf_fdi_see(CnfVgen *vg, const u32 *x, u32 *at, u64 *h1, u64 *h2, u32 depth) {
   u32 w = x[(*at)++];
   if (!(w & CNF_VG_FUN)) {
-    *h1 = cnf_vg_mix(0x1234567ull, w);
-    *h2 = cnf_vg_mix(0x7654321ull, (u64)w * 31u);
+    *h1 = cnf_term_mix(0x1234567ull, w);
+    *h2 = cnf_term_mix(0x7654321ull, (u64)w * 31u);
     return;
   }
   u32 lab = w & ~CNF_VG_FUN, n = x[(*at)++];
-  u64 a = cnf_vg_mix(0xABCDEFull, ((u64)lab << 8) ^ n);
-  u64 b = cnf_vg_mix(0xFEDCBAull, ((u64)lab << 16) ^ (n * 7u));
+  u64 a = cnf_term_mix(0xABCDEFull, ((u64)lab << 8) ^ n);
+  u64 b = cnf_term_mix(0xFEDCBAull, ((u64)lab << 16) ^ (n * 7u));
   for (u32 i = 0; i < n; i++) {
     if (depth < 512u) {
       u64 c1, c2;
       cnf_fdi_see(vg, x, at, &c1, &c2, depth + 1u);
-      a = cnf_vg_mix(a, c1);
-      b = cnf_vg_mix(b ^ (u64)i, c2);
+      a = cnf_term_mix(a, c1);
+      b = cnf_term_mix(b ^ (u64)i, c2);
     } else {
       *at += cnf_vg_flat_len(x, ~0u, *at);
     }
   }
   *h1 = a;
   *h2 = b;
-  cnf_vg_tid_put(vg, a, b);
+  cnf_term_ids_put(&vg->ids, a, b);
 }
 
 static void cnf_fdi_see_term(CnfVgen *vg, const u32 *x) {
@@ -256,7 +256,7 @@ static u8 cnf_fdi_flat_shape(const u32 *x) {
 static u64 cnf_fdi_hash(const u32 *x, u32 n) {
   u64 h = 0x9E3779B97F4A7C15ull ^ n;
   for (u32 k = 0; k < n; k++) {
-    h = cnf_vg_mix(h, x[k]);
+    h = cnf_term_mix(h, x[k]);
   }
   return h;
 }

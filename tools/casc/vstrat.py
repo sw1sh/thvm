@@ -999,7 +999,7 @@ def follow(c):
     c = dict(c)
     if c.get("fmb"):
         return c
-    c["vorder"] = 1
+    c["vorder"] = 2
     c["hyp_assume"] = 1
     if c.get("avatar"):
         c["vavatar"] = 1
@@ -1007,6 +1007,9 @@ def follow(c):
         c["vav_fsr"] = 1
         # Shell/Options.cpp: avatar_delete_deactivated is large by default.
         c.setdefault("add", 2)
+    # Vampire's clausifier in Vampire's order, naming=8 unless set.
+    c["cnf"] = c.get("cnf", 2) + 2
+    c.setdefault("nm", 8)
     if c.get("unfold_defs"):
         c["unfold_defs"], c["vpp.fde"] = 0, 1
     if not c.get("updr_off"):
@@ -1051,8 +1054,8 @@ def check_avatar(c):
         raise ValueError("add must be 0, 1 or 2")
     if c.get("vav_queue", 0) not in (0, 1):
         raise ValueError("vav_queue must be 0 or 1")
-    if c.get("vav_queue") and (c.get("vavatar") != 1 or c.get("vorder") != 1):
-        raise ValueError("vav_queue requires vavatar=1 and vorder=1")
+    if c.get("vav_queue") and (c.get("vavatar") != 1 or not c.get("vorder")):
+        raise ValueError("vav_queue requires vavatar=1 and vorder")
     if c.get("add") == 2 and not c.get("vav_queue"):
         raise ValueError("add=2 requires vav_queue=1")
     if c.get("add") and (c.get("avatar") != 1 or c.get("vavatar") != 1):

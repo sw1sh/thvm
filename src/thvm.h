@@ -3278,7 +3278,8 @@ typedef struct {
   // (negated-conjecture inputs marked by the caller; inference
   // conclusions inherit from either parent).  Goal-related clauses
   // get a pick-best weight bonus -- the coarse analog of E's
-  // conjecture-symbol weighting.
+  // conjecture-symbol weighting.  CNF_MAIN_AXIOM is no goal mark: it only
+  // ranks a clause above those of included axioms in Vampire's queues.
   u8         *cgoal;
   // s2a (Vampire sine_to_age): per-clause SInE level (max over the
   // clause's symbols of s2a_sym_slvl; a goal-unreachable symbol
@@ -3704,6 +3705,13 @@ typedef struct {
   u32         n_smt_units, cap_smt_units, smt_scan;
   u32         smt_conflicts;
 } CnfState;
+
+// The goal marks of cgoal, and the mark that is none.
+enum { CNF_GOAL = 3u, CNF_MAIN_AXIOM = 4u };
+
+static inline u8 cnf_goal(const CnfState *s, u32 id) {
+  return s->cgoal[id] & CNF_GOAL;
+}
 
 fn CnfState *cnf_init        (u32 step_cap);
 fn void      cnf_free        (CnfState *s);
