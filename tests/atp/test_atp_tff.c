@@ -1581,6 +1581,24 @@ static void test_renamed_names(void) {
   g_tp_ren_on = on;
 }
 
+// Verification conditions join 90000 formulas in one conjunction (SWW756_1).
+static void test_long_chain(void) {
+  enum { PARTS = 100000 };
+  TpBuf in = {0};
+  tp_buf_put(&in, "tff(chain,axiom,(", 17);
+  for (int i = 0; i < PARTS; i++) {
+    char part[24];
+    int n = snprintf(part, sizeof part, "%sp%d", i ? " & " : "", i);
+    tp_buf_put(&in, part, (size_t)n);
+  }
+  tp_buf_put(&in, ")). tff(goal,conjecture,p7).", 28);
+  char why[256] = "";
+  char *out = erase(in.s, why, sizeof why);
+  check(out != NULL && strstr(out, "p99999") != NULL, "long chain", why);
+  free(out);
+  free(in.s);
+}
+
 static void test_symbol_rollback(void) {
   // All five names start at the last slot of the reader's probe table.
   pc_sym_reset();
@@ -2610,6 +2628,7 @@ int main(int argc, char **argv) {
   test_passes_share();
   test_skolem_names_reset();
   test_renamed_names();
+  test_long_chain();
   test_arithmetic_sources();
   test_fallback_sources();
   printf("test_atp_tff: %d checks, %d failed\n", g_checks, g_fails);

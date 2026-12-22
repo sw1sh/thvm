@@ -3917,15 +3917,37 @@ static I10Form *i10_p_formula_at(I10Parser *ps, I10Scope *sc) {
   return i10_p_formula_rest(ps, sc, i10_p_unitary(ps, sc));
 }
 
+// The chain k[0] op ... op k[n - 1], nested to the right. Past
+// I10_CHAIN_MAX parts it halves first: the walkers recurse on the tree, and
+// software verification inputs join 90000 parts (SWW756_1).
+#define I10_CHAIN_MAX 256
+static I10Form *i10_chain(int kind, I10Form **k, int n) {
+  if (n > I10_CHAIN_MAX) {
+    int h = n / 2;
+    I10Form *a = i10_chain(kind, k, h);
+    return i10_f2(kind, 0, a, i10_chain(kind, k + h, n - h));
+  }
+  I10Form *f = k[n - 1];
+  for (int i = n - 2; i >= 0; i--) {
+    f = i10_f2(kind, 0, k[i], f);
+  }
+  return f;
+}
+
 // The binary connectives after a formula's first unitary formula x.
 static I10Form *i10_p_formula_rest(I10Parser *ps, I10Scope *sc, I10Form *x) {
   int tok = ps->tok;
   switch (tok) {
     case I10T_AND:
     case I10T_OR: {
-      i10_lex(ps);
-      I10Form *y = i10_p_formula(ps, sc);
-      return i10_f2((tok == I10T_AND) ? I10F_AND : I10F_OR, 0, x, y);
+      I10Vec parts = {0};
+      i10_push(&parts, x);
+      while (ps->tok == tok) {
+        i10_lex(ps);
+        i10_push(&parts, i10_p_unitary(ps, sc));
+      }
+      parts.v[parts.n - 1] = i10_p_formula_rest(ps, sc, parts.v[parts.n - 1]);
+      return i10_chain((tok == I10T_AND) ? I10F_AND : I10F_OR, (I10Form **)parts.v, parts.n);
     }
     case I10T_IFF:
       i10_lex(ps);
