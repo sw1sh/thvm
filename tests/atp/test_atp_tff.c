@@ -1564,6 +1564,37 @@ static void test_typed_resolution_factor(void) {
   i10_arena_free();
 }
 
+// Looking up a key a table has can still move the table, and memory released
+// afterwards must not hold it.
+static void test_release_keeps_tables(void) {
+  i10_reset();
+  I10StrMap map = {0};
+  char *key[32];
+  for (int i = 0; i < 32; i++) {
+    key[i] = i10_fmt("key%d", i);
+    *i10_sm_slot(&map, key[i]) = i + 1;
+  }
+  I10Mark mark = i10_mark();
+  check(*i10_sm_slot(&map, key[7]) == 8 && map.n == 32, "release", "look up in a half full table");
+  i10_release(&mark);
+  memset(i10_alloc(4096), 'x', 4096);
+  int kept = 1;
+  for (int i = 0; i < 32; i++) {
+    kept &= i10_sm_get(&map, key[i]) == i + 1;
+  }
+  check(kept, "release", "keep the entries of a table that moved");
+  for (int i = 0; i < 200; i++) {
+    i10_symbol(i10_fmt("released%d", i), 0, 0);
+    I10Mark m = i10_mark();
+    I10Fun *f = i10_symbol("released0", 0, 0);
+    i10_release(&m);
+    memset(i10_alloc(4096), 'x', 4096);
+    kept &= i10_symbol("released0", 0, 0) == f;
+  }
+  check(kept, "release", "keep the symbols of a table that moved");
+  i10_arena_free();
+}
+
 // A second load of a problem may give the same stand-in to another name.
 static void test_renamed_names(void) {
   int on = g_tp_ren_on;
@@ -2627,6 +2658,7 @@ int main(int argc, char **argv) {
   test_tfa_stage_picks();
   test_passes_share();
   test_skolem_names_reset();
+  test_release_keeps_tables();
   test_renamed_names();
   test_long_chain();
   test_arithmetic_sources();

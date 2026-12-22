@@ -72,6 +72,7 @@
 #define TV_LPS    1024   // eliminations per case
 #define TV_CPU    2      // seconds per conjecture
 #define TV_WIDE_MS 2000  // CPU milliseconds of the wide pass
+#define TV_BYTES  ((size_t)256 << 20)   // memory of a pass
 #define TV_CNF    8      // clauses of an axiom
 #define TV_CLAUSE 8      // literals of a clause
 #define TV_GROUND 2      // rounds joining ground clauses
@@ -142,6 +143,7 @@ static int       g_tv_mat[TV_COLS][TV_MDEG];
 static int       g_tv_leaves;
 static int       g_tv_lps;
 static clock_t   g_tv_t0;
+static size_t    g_tv_held0;    // g_i10_held at the start of the pass
 static int       g_tv_wide;     // the second pass: matching modulo arithmetic,
                                 // partial patterns, congruence by elimination
 static int       g_tv_tries;
@@ -269,8 +271,16 @@ static void tv_emb_memo_reset(double budget_sec) {
 }
 #endif
 
-// The pass's CPU budget is spent.
+static void tv_start(void) {
+  g_tv_t0 = tv_cpu_now();
+  g_tv_held0 = g_i10_held;
+}
+
+// The pass's CPU or memory budget is spent.
 static int tv_spent(void) {
+  if (g_i10_held - g_tv_held0 > TV_BYTES) {
+    return 1;
+  }
 #ifdef THVM_TPTP_EMBEDDED
   if (cli_fe_late()) {
     return 1;
@@ -347,6 +357,16 @@ static int tv_atom(const I10Term *t) {
   return *slot - 1;
 }
 
+// The table key of the monomial of the atoms at.
+static const char *tv_mono_key(const int *at, int deg, char key[12 * 2 * TV_DEG + 1]) {
+  int n = 0;
+  key[0] = '\0';
+  for (int i = 0; i < deg; i++) {
+    n += sprintf(key + n, ".%d", at[i]);
+  }
+  return key;
+}
+
 static int tv_int_cmp(const void *a, const void *b) {
   return *(const int *)a - *(const int *)b;
 }
@@ -356,15 +376,14 @@ static int tv_mono(const int *at, int deg) {
   if (deg > TV_MDEG) {
     return -1;
   }
-  const char *k = "";
-  for (int i = 0; i < deg; i++) {
-    k = i10_fmt("%s.%d", k, at[i]);
-  }
-  int *slot = i10_sm_slot(&g_tv_mkey, k);
-  if (*slot == 0) {
+  char buf[12 * 2 * TV_DEG + 1];
+  const char *k = tv_mono_key(at, deg, buf);
+  int id1 = i10_sm_get(&g_tv_mkey, k);
+  if (id1 == 0) {
     if (g_tv_nmono == TV_COLS) {
       return -1;
     }
+    int *slot = i10_sm_slot(&g_tv_mkey, i10_strn(k, strlen(k)));
     int id = g_tv_nmono++;
     g_tv_mdeg[id] = deg;
     g_tv_mint[id] = 1;
@@ -372,9 +391,9 @@ static int tv_mono(const int *at, int deg) {
       g_tv_mat[id][i] = at[i];
       g_tv_mint[id] &= g_tv_aint[at[i]];
     }
-    *slot = id + 1;
+    *slot = id1 = id + 1;
   }
-  return *slot - 1;
+  return id1 - 1;
 }
 
 static TvPoly *tv_new(int cap) {
@@ -1748,11 +1767,8 @@ static void tv_atoms_of(const TvPoly *p, char *in) {
 // The id of the monomial of the atoms at (ascending) when the tables have
 // it, else -1.
 static int tv_mono_find(const int *at, int deg) {
-  const char *k = "";
-  for (int i = 0; i < deg; i++) {
-    k = i10_fmt("%s.%d", k, at[i]);
-  }
-  return *i10_sm_slot(&g_tv_mkey, k) - 1;
+  char key[12 * 2 * TV_DEG + 1];
+  return i10_sm_get(&g_tv_mkey, tv_mono_key(at, deg, key)) - 1;
 }
 
 // How the nonlinear monomials of p * q meet the leaf's (nl): 2 when all of
@@ -3919,7 +3935,7 @@ static TvCert *tv_certify_pass(I10Lit **ls, int n, int derive) {
   g_tv_cert = c;
   tv_tables();
   g_tv_lps = 0;
-  g_tv_t0 = tv_cpu_now();
+  tv_start();
   int r;
   if (!derive) {
     r = tv_leaf(ls, n);
@@ -4700,7 +4716,7 @@ static int tv_pass(I10Form *f) {
   g_tv_nemit = (int *)i10_alloc(sizeof(int) * (size_t)(g_tv_facts.n + 1));
   memset(g_tv_nemit, 0, sizeof(int) * (size_t)(g_tv_facts.n + 1));
   tv_tables();
-  g_tv_t0 = tv_cpu_now();
+  tv_start();
   memset(&g_tv_fs, 0, sizeof g_tv_fs);
   memset(&g_tv_fprov, 0, sizeof g_tv_fprov);
   memset(&g_tv_lemma, 0, sizeof g_tv_lemma);

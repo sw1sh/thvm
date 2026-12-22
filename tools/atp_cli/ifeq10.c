@@ -114,6 +114,40 @@ static void i10_arena_free(void) {
   i10_nodes_free();
 }
 
+// Entries the tables have gained, and tables that moved to grow. Memory
+// allocated since a mark may be released only while there was none: a table
+// may lie in it or point into it.
+static long long g_i10_entries;
+static size_t    g_i10_held;     // bytes of the chunks allocated so far
+
+typedef struct {
+  I10Chunk *chunk[2];
+  size_t    used[2];
+  long long entries;
+} I10Mark;
+
+static I10Mark i10_mark(void) {
+  I10Mark m = {{g_i10_arena, g_i10_nodes}, {0, 0}, g_i10_entries};
+  for (int i = 0; i < 2; i++) {
+    m.used[i] = (m.chunk[i] != NULL) ? m.chunk[i]->used : 0;
+  }
+  return m;
+}
+
+static void i10_release(const I10Mark *m) {
+  I10Chunk **head[2] = {&g_i10_arena, &g_i10_nodes};
+  for (int i = 0; i < 2 && m->entries == g_i10_entries; i++) {
+    while (*head[i] != m->chunk[i]) {
+      I10Chunk *next = (*head[i])->next;
+      free(*head[i]);
+      *head[i] = next;
+    }
+    if (*head[i] != NULL) {
+      (*head[i])->used = m->used[i];
+    }
+  }
+}
+
 #ifdef THVM_TPTP_EMBEDDED
 static u32 g_i10_alloc_tick;
 #endif
@@ -138,6 +172,7 @@ static void *i10_alloc_in(I10Chunk **head, size_t n) {
     if (c == NULL) {
       i10_fail(I10_RC_INPUT, "out of memory");
     }
+    g_i10_held += cap;
     c->next = *head;
     c->used = 0;
     c->cap = cap;
@@ -246,6 +281,7 @@ static void i10_ss_add(I10StrSet *s, const char *k) {
   }
   s->slot[j] = k;
   s->n++;
+  g_i10_entries++;
 }
 
 typedef struct I10StrMap {
@@ -288,6 +324,7 @@ static int *i10_sm_slot(I10StrMap *m, const char *k) {
     m->key = key;
     m->val = val;
     m->cap = cap;
+    g_i10_entries++;
   }
   unsigned long msk = (unsigned long)m->cap - 1u;
   unsigned long j = i10_hash(k) & msk;
@@ -299,6 +336,7 @@ static int *i10_sm_slot(I10StrMap *m, const char *k) {
   }
   m->key[j] = k;
   m->n++;
+  g_i10_entries++;
   return &m->val[j];
 }
 
@@ -512,6 +550,7 @@ static I10Fun *i10_symbol(const char *s, int arity, int pred) {
     }
     t->slot = slot;
     t->cap = cap;
+    g_i10_entries++;
   }
   unsigned long m = (unsigned long)t->cap - 1u;
   unsigned long j = i10_hash(s) & m;
@@ -529,6 +568,7 @@ static I10Fun *i10_symbol(const char *s, int arity, int pred) {
   I10Fun *f = i10_fun_new(i10_name_fixed(s), arity, pred, pred ? NULL : &g_i10_ty_i);
   t->slot[j] = f;
   t->n++;
+  g_i10_entries++;
   return f;
 }
 

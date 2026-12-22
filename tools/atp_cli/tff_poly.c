@@ -51,19 +51,44 @@ static int g_tn_changed;   // the record being normalized changed
 static I10Term *tn_term(const I10Term *t);
 static I10Form *tn_form(const I10Form *f);
 
+// The key of t at out, which is NULL to measure it. Returns its length.
+static size_t tn_key_put(char *out, const I10Term *t) {
+  if (t->var != NULL) {
+    char id[24];
+    size_t n = (size_t)snprintf(id, sizeof id, "?%lld", t->var->id);
+    if (out != NULL) {
+      memcpy(out, id, n);
+    }
+    return n;
+  }
+  size_t n = strlen(t->fun->name->base);
+  if (out != NULL) {
+    memcpy(out, t->fun->name->base, n);
+  }
+  for (int i = 0; i < t->nargs; i++) {
+    if (out != NULL) {
+      out[n] = (i > 0) ? ',' : '(';
+    }
+    n++;
+    n += tn_key_put(out != NULL ? out + n : NULL, t->args[i]);
+  }
+  if (t->nargs > 0) {
+    if (out != NULL) {
+      out[n] = ')';
+    }
+    n++;
+  }
+  return n;
+}
+
 // A term's identity, the same for equal terms.
 static const char *tn_key(const I10Term *t) {
-  if (t->var != NULL) {
-    return i10_fmt("?%lld", t->var->id);
-  }
-  if (t->nargs == 0) {
+  if (t->var == NULL && t->nargs == 0) {
     return t->fun->name->base;
   }
-  const char *k = i10_fmt("%s(", t->fun->name->base);
-  for (int i = 0; i < t->nargs; i++) {
-    k = i10_fmt("%s%s%s", k, (i > 0) ? "," : "", tn_key(t->args[i]));
-  }
-  return i10_fmt("%s)", k);
+  char *key = (char *)i10_alloc(tn_key_put(NULL, t) + 1u);
+  tn_key_put(key, t);
+  return key;
 }
 
 // The arithmetic sort of a rewritten term, or -1.
@@ -570,8 +595,7 @@ static const char *tn_form_key(const I10Form *f) {
   return NULL;
 }
 
-// The literal lf normalized: lf itself when that changes none of its terms.
-static I10Form *tn_lit(const I10Form *lf) {
+static I10Form *tn_lit_read(const I10Form *lf) {
   const I10Lit *lit = lf->lit;
   const I10Atom *a = lit->a;
   I10Form *f;
@@ -601,8 +625,20 @@ static I10Form *tn_lit(const I10Form *lf) {
     return (I10Form *)lf;
   }
   const char *k = tn_form_key(f);
-  if (k == NULL || strcmp(k, tn_lit_key(lit->neg, lit->a)) != 0) {
-    g_tn_changed = 1;
+  if (k != NULL && strcmp(k, tn_lit_key(lit->neg, lit->a)) == 0) {
+    return (I10Form *)lf;
+  }
+  g_tn_changed = 1;
+  return f;
+}
+
+// The literal lf normalized: lf itself when that changes none of its terms.
+// Its polynomials go then: a large input has 100000 literals.
+static I10Form *tn_lit(const I10Form *lf) {
+  I10Mark m = i10_mark();
+  I10Form *f = tn_lit_read(lf);
+  if (f == lf) {
+    i10_release(&m);
   }
   return f;
 }
