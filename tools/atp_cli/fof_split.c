@@ -4245,6 +4245,18 @@ typedef struct {
   const u8   *cnj;    // which input clauses are goals
 } FofVppMap;
 
+// The SInE level of preprocessed unit i: the least of its premises'
+// (Kernel/Inference.cpp:293-336), 255 for one that nothing derives.
+static u8 fof_unit_level(const Vpp *v, int i, const u8 *levels) {
+  const VppUnit *u = &v->u[i];
+  u8 level = u->src < 0 ? UINT8_MAX : levels[u->src];
+  for (u32 k = 0u; k < u->ref_n; k++) {
+    i32 r = v->ref[u->ref_off + k];
+    level = (r >= 0 && levels[r] < level) ? levels[r] : level;
+  }
+  return level;
+}
+
 typedef struct {
   u8 *ages;
   u8 *predicates;
@@ -4786,7 +4798,9 @@ static int fof_clausal_prepass_body(FolClause **cls, const u8 *ccnj, int ncl,
       cnf_set_age_depth(s, 1u);
     }
   } else if (cfg->s2a > 0 && s->vq_on) {
-    s2a_age = vpp_sine_levels(cls, ccnj, sine_keep, ncl, cfg->s2at, cfg->s2agt);
+    s2a_original = vm != NULL;
+    s2a_age = vm != NULL ? vpp_sine_levels(vm->cls, vm->cnj, NULL, vm->ncl, cfg->s2at, cfg->s2agt)
+                         : vpp_sine_levels(cls, ccnj, sine_keep, ncl, cfg->s2at, cfg->s2agt);
   } else if (cfg->s2a > 0) {
     u32 nlab = 0;
     u8 *lvl = fof_sine_sym_levels(cls, ccnj, ncl, &nlab);
@@ -4800,7 +4814,10 @@ static int fof_clausal_prepass_body(FolClause **cls, const u8 *ccnj, int ncl,
   if (cfg->sq_sine.on) {
     queue_levels = sine.ages;
     queue_original = (u8)(queue_levels != NULL && vm != NULL);
-    if (queue_levels == NULL) {
+    if (queue_levels == NULL && vm != NULL) {
+      queue_original = 1u;
+      queue_levels = vpp_sine_levels(vm->cls, vm->cnj, NULL, vm->ncl, cfg->s2at, cfg->s2agt);
+    } else if (queue_levels == NULL) {
       queue_levels = vpp_sine_levels(cls, ccnj, sine_keep, ncl, cfg->s2at, cfg->s2agt);
     }
   }
@@ -5001,10 +5018,9 @@ static int fof_clausal_prepass_body(FolClause **cls, const u8 *ccnj, int ncl,
       }
     }
     u8 ep_hit = g_ep_lab != 0u && fof_ep_replace(c);
-    i32 age_src = s2a_original ? vm->v->u[i].src : i;
-    u32 age = s2a_age == NULL ? 0u : (age_src < 0 ? 255u : s2a_age[age_src]);
-    i32 queue_src = queue_original ? vm->v->u[i].src : i;
-    u8 level = queue_levels == NULL || queue_src < 0 ? UINT8_MAX : queue_levels[queue_src];
+    u32 age = s2a_age == NULL ? 0u : s2a_original ? fof_unit_level(vm->v, i, s2a_age) : s2a_age[i];
+    u8 level = queue_levels == NULL ? UINT8_MAX
+             : queue_original ? fof_unit_level(vm->v, i, queue_levels) : queue_levels[i];
     u8 goal = ccnj[i];
     if (!goal && support != NULL && support[i]) {
       goal = 1u;
