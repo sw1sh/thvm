@@ -10,7 +10,7 @@ SetUsage[TFromNet, "TFromNet[net$, x$] converts a Wolfram NeuralNetworks layer (
 TFromNet[net$, ids$] for a token-encoder net traverses the NetChain / NetGraph over a 1-indexed token-id list and returns the {seq, vocab} logits TTerm (e.g. GPT-2 inference, with the tied token-embedding LM head appended).
 TFromNet[net$] infers the input shape from the net's InputPorts and returns a TLam whose bound variable carries that shape annotation; the lifted forward runs and serves inference at that shape. On a token-LM NetChain it instead returns a reusable forward fwd$ with fwd$[onehot$] the applied forward.
 TFromNet[net$, onehot$] for a token-LM NetChain applies the fixed-sequence forward to a {maxSeq, vocab} one-hot TTerm: the variable-length id gather becomes onehot$ . tokenTable so the whole forward has a fixed shape (maxSeq is the one-hot's own sequence length). Build it once under TJit and pass each step's fresh one-hot; TJit replays the cached dispatch and rebinds the one-hot, causal masking keeping the padded tail inert."];
-SetUsage[TToNet, "TToNet[lam$] best-effort reconstructs a NetChain from the graph of a TFromNet[net]-built LAM (no net is stored). It recognises the standard layer sub-DAG signatures (Linear / Elementwise ReLU / Softmax / Flatten), reading each layer's weights off the graph leaves, and infers the input dimension from the first Linear weight. Returns a Failure for a body with a conv / pool / unrecognised op, whose im2col lowering does not round-trip cleanly."];
+SetUsage[TToNet, "TToNet[lam$] best-effort reconstructs a NetChain from the graph of a TFromNet[net]-built LAM (no net is stored). It recognises the standard layer sub-DAG signatures (Linear / Elementwise ReLU / Softmax / Reshape / Flatten), reading each layer's weights off the graph leaves, and takes the input shape from the bound variable. Returns a Failure for a body with a conv / pool / unrecognised op, whose im2col lowering does not round-trip cleanly."];
 SetUsage[TNetParams, "TNetParams[lam$] returns the trainable weight handles (float-leaf TTerms) of a TFromNet[net] LAM, in the C leaf-walk's stable order. The LAM's bound input is a hole and is excluded, leaving exactly the weights baked into the forward; TGrad differentiates every reachable float leaf and TNetTrain updates them in place. As in tinygrad's get_parameters, an applied forward TFromNet[net, x] has a concrete input baked in and no distinguished parameters, so lift with TFromNet[net] instead."];
 SetUsage[TNetParamInfo, "TNetParamInfo[lam$] returns the trainable weight handles of a TFromNet[net] LAM paired with best-effort provenance, as a list of <|\"Term\", \"Layer\", \"Param\"|> associations. Without a stored net the Layer is Missing[\"NotStored\"] and Param is inferred from the handle's shape (rank-2+ gives \"Weights\", rank-1 gives \"Biases\"); TNetParams[lam$] returns the same handles without provenance."];
 SetUsage[TNetInitialize, "TNetInitialize[lam$] re-initialises the trainable weights of a TFromNet[net] LAM in place: Glorot for weight matrices, ones for normalisation scalings, zeros for biases. Installed as the NetInitialize UpValue on TTerms."];
@@ -58,12 +58,31 @@ asRowVec[x_TTerm] := With[{shape = tUopShape[x]},
     If[Length[shape] === 1, TUOpReshape[x, {1, shape[[1]]}], x]
 ]
 
+(* The batch axes of an input of the given shape: those before the layer's own
+   input shape, {} for a single example.  A layer that reports no shape (it is
+   not part of an initialized net), or another one, takes default. *)
+batchAxes[layer_, shape_, default_] := With[{in = shapeFromPort[NetExtract[layer, "Input"]]},
+    If[in =!= $Failed && Length[shape] >= Length[in] && Take[shape, -Length[in]] === in, Drop[shape, -Length[in]], default]
+]
+
 (* LinearLayer weight from TLayerToTensors is {out, in} (Wolfram
-   convention).  Rank-preserving: a single {in} vector goes through
-   the TMatVec path (-> {out}); a batched {B, in} input goes through
-   the batched TLinear with the transposed weight {in, out} (-> {B, out}),
-   keeping the leading batch axis instead of collapsing it. *)
-fromLayer[LinearLayer, layer_, x_TTerm] := Module[{wArr, bArr, w},
+   convention).  The layer flattens each example, whatever its rank, and
+   gives it the layer's output shape. *)
+fromLayer[LinearLayer, layer_, x_TTerm] := Module[{shape, batch, out, y},
+    shape = tUopShape[x];
+    batch = batchAxes[layer, shape, Drop[shape, -1]];
+    y = linearVectors[
+        layer,
+        If[Length[shape] > Length[batch] + 1, TUOpReshape[x, Append[batch, Times @@ Drop[shape, Length[batch]]]], x]
+    ];
+    out = shapeFromPort[NetExtract[layer, "Output"]];
+    If[MatchQ[out, {_, __}] && Head[y] === TTerm, TUOpReshape[y, Join[batch, out]], y]
+]
+
+(* A single {in} vector goes through the TMatVec path (-> {out}); a batched
+   {B, in} input goes through the batched TLinear with the transposed weight
+   {in, out} (-> {B, out}), keeping the batch axis. *)
+linearVectors[layer_, x_] := Module[{wArr, bArr, w},
     wArr = NetExtract[layer, "Weights"];
     bArr = NetExtract[layer, "Biases"];
     w = TTensorCreate[wArr];
@@ -88,23 +107,19 @@ $elementwiseDispatch = <|Identity -> TIdentity, (#1 #1 &) -> TSquare, (-#1 &) ->
 (* ReshapeLayer[shape]: target shape via `NetExtract[layer, "Output"]`.
    Note that for a rank-1 target (e.g. ReshapeLayer[{6}]) NetExtract
    returns a bare Integer; wrap into {n} so TUOpReshape always sees
-   a dim list.  Forward only; no grad rule for RESHAPE yet. *)
+   a dim list. *)
 fromLayer[ReshapeLayer, layer_, x_TTerm] := With[{out = NetExtract[layer, "Output"]},
-    TUOpReshape[x, If[ListQ[out], out, {out}]]
+    TUOpReshape[x, Join[batchAxes[layer, tUopShape[x], {}], If[ListQ[out], out, {out}]]]
 ]
 
-(* FlattenLayer[]: collapse a single example {C, H, W} to rank-1.  On a
-   batched rank-4 feature map {B, C, H, W} keep the leading batch axis
-   ({B, C, H, W} -> {B, C*H*W}) so the batch survives into the linear
-   head; otherwise the whole map (batch included) would fuse into one
-   vector.  Sizes the output via tUopShape so it works on intermediate
-   UOP terms in a chain (an uninitialised FlattenLayer reports
-   {Automatic}, useless for sizing).  Forward only. *)
-fromLayer[FlattenLayer, _, x_TTerm] := With[{shape = tUopShape[x]},
-    If[ Length[shape] >= 4,
-        TUOpReshape[x, {First[shape], Times @@ Rest[shape]}],
-        TUOpReshape[x, {Times @@ shape}]
-    ]
+(* FlattenLayer[level]: flatten each example to the layer's level and keep the
+   batch axes.  A layer outside an initialized net reports no input shape; a
+   rank-4 input to it is then a batch {B, C, H, W} of feature maps. *)
+fromLayer[FlattenLayer, layer_, x_TTerm] := Module[{shape, batch, out},
+    shape = tUopShape[x];
+    batch = batchAxes[layer, shape, If[Length[shape] >= 4, Take[shape, 1], {}]];
+    out = NetExtract[FlattenLayer[NetExtract[layer, "Level"], "Input" -> Drop[shape, Length[batch]]], "Output"];
+    TUOpReshape[x, Join[batch, If[ListQ[out], out, {out}]]]
 ]
 
 (* SoftmaxLayer: forward only, stable softmax along the LAST axis (the
@@ -934,13 +949,13 @@ TTerm /: NetInitialize[lam_TTerm] := TNetInitialize[lam]
 
 (* === TToNet[lam]: best-effort graph -> NetChain reconstruction ===========
    No net is stored, so this re-derives a NetChain from the lifted body's UOP
-   structure for the standard layer signatures (Linear / Ramp / Softmax).  Each layer T-constructor lowers to a fixed sub-DAG (see fromLayer
-   / TLinear / TReLU / TSoftmax above); we peel those signatures from the
-   output back to the bound VAR.  Conv / Pool lower to a deep im2col movement
+   structure for the standard layer signatures (Linear / Ramp / Softmax /
+   Reshape / Flatten).  Each layer T-constructor lowers to a fixed sub-DAG (see
+   fromLayer / TLinear / TReLU / TSoftmax above); we peel those signatures from
+   the output back to the bound VAR.  Conv / Pool lower to a deep im2col movement
    chain that does not round-trip cleanly; a body containing one (or any
    unrecognised op) returns a clear Failure (best-effort, per the API).
-   NetChain re-infers the input dimension from the first Linear layer's
-   weight, so no stored input shape is needed.  Not on the training path. *)
+   The input shape is the bound variable's.  Not on the training path. *)
 
 (* heap accessors over a UOP/TEN term *)
 uTag[t_] := $termTagFn[ttermRaw[t]]
@@ -950,9 +965,7 @@ uIsUop[t_, op_] := uTag[t] === $TagUOP && uExt[t] === op
 uIsTen[t_] := uTag[t] === $TagTEN
 
 (* strip a RESHAPE / EXPAND / PERMUTE wrapper chain down to the core term *)
-unwrapMove[t_] := If[ uTag[t] === $TagUOP && MemberQ[{$UopReshape, $UopExpand, $UopPermute}, uExt[t]],
-    unwrapMove[uChild[t, 0]], t
-]
+unwrapMove[t_, ops_ : {$UopReshape, $UopExpand, $UopPermute}] := If[uTag[t] === $TagUOP && MemberQ[ops, uExt[t]], unwrapMove[uChild[t, 0], ops], t]
 
 (* the constant 0, broadcast to any shape *)
 uIsZero[t_] := With[{c = unwrapMove[t]}, uIsUop[c, $UopConst] && TTermVal[uChild[c, 0]] === 0]
@@ -960,7 +973,9 @@ uIsZero[t_] := With[{c = unwrapMove[t]}, uIsUop[c, $UopConst] && TTermVal[uChild
 (* host array of a TEN term *)
 tenArray[t_] := Normal @ TTensorData[t]
 
-(* peelLayer[t]: {layer, innerTerm} for a recognised trailing layer, else $Failed.
+(* peelLayer[t]: {layers, innerTerm} for a recognised trailing layer, else $Failed.
+   The layers run from the output back; a Linear layer that reads an input of
+   higher rank comes with the FlattenLayer it needs.
    Linear:  ADD[REDUCE[MUL[EXPAND RESHAPE inner, EXPAND RESHAPE PERMUTE W]], EXPAND RESHAPE b]
    ReLU:    IWHERE[CMPLT[EXPAND RESHAPE CONST(0), inner], inner, EXPAND RESHAPE CONST(0)]
    Tanh:    (TTanh chain) -- recognised by its TANH-free sigmoid assembly is
@@ -973,24 +988,35 @@ peelLayer[t_] := Module[{red, mul, bMove, w, bias, wArr, inL, inR, inner, cond},
             inL = unwrapMove[uChild[mul, 0]];
             inR = unwrapMove[uChild[mul, 1]];
             (* one operand unwraps to the weight TEN, the other to the input
-               (the prior layer's output, movement-unwrapped for the next peel) *)
+               (the prior layer's output) *)
             Which[
-                uIsTen[inR] && ! uIsTen[inL], w = inR; inner = inL,
-                uIsTen[inL] && ! uIsTen[inR], w = inL; inner = inR,
+                uIsTen[inR] && ! uIsTen[inL], w = inR; inner = uChild[mul, 0],
+                uIsTen[inL] && ! uIsTen[inR], w = inL; inner = uChild[mul, 1],
                 True, Return[$Failed]];
+            inner = unwrapMove[inner, {$UopReshape, $UopExpand}];
             bias = bMove;
             (* unwrapMove strips the PERMUTE too, so `w` is the ORIGINAL
                {out,in} layer weight TEN -- exactly what LinearLayer wants. *)
             wArr = tenArray[w];
-            {LinearLayer[First[Dimensions[wArr]], "Weights" -> wArr, "Biases" -> tenArray[bias]], inner}
+            If[Times @@ tUopShape[inner] =!= Last[Dimensions[wArr]], Return[$Failed]];
+            {
+                {
+                    LinearLayer[First[Dimensions[wArr]], "Weights" -> wArr, "Biases" -> tenArray[bias]],
+                    If[Length[tUopShape[inner]] > 1, FlattenLayer[], Nothing]
+                },
+                inner
+            }
         ,
         (* ReLU: where(0 < inner, inner, 0) *)
         uIsUop[t, $UopIWhere] && uIsUop[(cond = uChild[t, 0]), $UopCmplt] && uIsZero[uChild[cond, 0]] && uIsZero[uChild[t, 2]] && TTermSame[uChild[cond, 1], uChild[t, 1]],
-            {ElementwiseLayer[Ramp], unwrapMove[uChild[t, 1]]}
+            {{ElementwiseLayer[Ramp]}, uChild[t, 1]}
+        ,
+        uIsUop[t, $UopReshape],
+            {{If[Length[tUopShape[t]] === 1, FlattenLayer[], ReshapeLayer[tUopShape[t]]]}, uChild[t, 0]}
         ,
         (* SoftmaxLayer: TSoftmax root = MUL[exp(x-max), EXPAND RECIP sum] *)
         uIsUop[t, $UopMul] && uIsUop[uChild[t, 1], $UopExpand] && uIsUop[uChild[uChild[t, 1], 0], $UopRecip],
-            {SoftmaxLayer[], softmaxInner[t]}
+            {{SoftmaxLayer[]}, softmaxInner[t]}
         ,
         True, $Failed
     ]
@@ -1017,13 +1043,13 @@ TToNet[lam_TTerm] := Module[{body, layers, t, step, guard},
         guard += 1;
         step = peelLayer[t];
         If[ step === $Failed,
-            Return @ Failure["TToNetUnsupported", <|"Message" -> "TToNet: graph layer not reconstructible " <> "(conv / pool / unrecognised op); best-effort recovery " <> "supports Linear / Ramp / Softmax only."|>]];
-        AppendTo[layers, First[step]];
+            Return @ Failure["TToNetUnsupported", <|"Message" -> "TToNet: graph layer not reconstructible " <> "(conv / pool / unrecognised op); best-effort recovery " <> "supports Linear / Ramp / Softmax / Reshape / Flatten only."|>]];
+        layers = Join[layers, First[step]];
         t = Last[step]
     ];
     If[ uTag[t] =!= $TagVAR,
         Return @ Failure["TToNetUnsupported", <|"Message" -> "TToNet: did not reach the input variable."|>]];
-    NetChain[Reverse[layers]]
+    NetChain[Reverse[layers], "Input" -> Replace[tUopShape[t], {n_} :> n]]
 ]
 TToNet[x_] := thvmFailure[TToNet::lam, x]
 TToNet::lam = "TToNet takes the TTerm that TFromNet[net] lifts; `1` is not a TTerm.";

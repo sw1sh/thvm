@@ -63,6 +63,30 @@ VerificationTest[
     TestID -> "training/tnetof-reconstructs-equivalent-netchain"
 ]
 
+(* the reconstruction keeps the input shape and the layers that change shape *)
+VerificationTest[
+    TInit[];
+    SeedRandom[3];
+    Table[
+        With[{net = NetInitialize @ NetChain[First[spec], "Input" -> Last[spec]], x = RandomReal[{-1, 1}, Last[spec]]},
+            With[{back = TToNet[TFromNet[net]]},
+                {Head /@ Normal[back], NetExtract[back, "Input"], Max[Abs[Flatten[Normal[back[x]] - Normal[net[x]]]]] < 1.*^-5}
+            ]
+        ],
+        {spec, {
+            {{FlattenLayer[], LinearLayer[4]}, {2, 3}},
+            {{LinearLayer[6], ReshapeLayer[{2, 3}], SoftmaxLayer[]}, 5},
+            {{ElementwiseLayer[Ramp], FlattenLayer[]}, {2, 3}}
+        }}
+    ],
+    {
+        {{FlattenLayer, LinearLayer}, {2, 3}, True},
+        {{LinearLayer, ReshapeLayer, SoftmaxLayer}, 5, True},
+        {{ElementwiseLayer, FlattenLayer}, {2, 3}, True}
+    },
+    TestID -> "training/tnetof-keeps-shapes"
+]
+
 (* === TNetInitialize re-initialises the weights in place -- Glorot for
        weight matrices (non-zero), zero for biases -- with no round-trip
        through a Wolfram net === *)

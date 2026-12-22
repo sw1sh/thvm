@@ -375,6 +375,60 @@ VerificationTest[
     TestID -> "nn/flatten-layer-1d-passthrough"
 ]
 
+(* === The batch axis comes from the layer's own input shape, not from the rank of the input === *)
+
+(* {output shape, largest difference below 10^-5} of the lifted net against the net itself *)
+liftAgrees[net_, x_] := With[{want = Normal[net[x]], got = TRealize @ TFromNet[net, TTensorCreate @ NumericArray[x, "Real32"]]},
+    {TTensorShape[got] === Dimensions[want], Max[Abs[Flatten[Normal[TTensorData[got]]] - Flatten[want]]] < 1.*^-5}
+]
+
+VerificationTest[
+    TInit[];
+    SeedRandom[1];
+    Table[
+        With[{net = NetInitialize @ NetChain[First[spec], "Input" -> Last[spec]]}, liftAgrees[net, RandomReal[{-1, 1}, Last[spec]]]],
+        {spec, {
+            {{LinearLayer[4]}, {2, 3}},
+            {{LinearLayer[4]}, {3, 3}},
+            {{LinearLayer[{2, 3}]}, 5},
+            {{LinearLayer[{2, 3}], LinearLayer[2]}, 5},
+            {{FlattenLayer[], LinearLayer[2]}, {2, 1, 2, 3}},
+            {{FlattenLayer[]}, {2, 1, 2, 3}},
+            {{FlattenLayer[1]}, {2, 3, 4}}
+        }}
+    ],
+    ConstantArray[{True, True}, 7],
+    TestID -> "nn/one-example-of-any-rank"
+]
+
+VerificationTest[
+    TInit[];
+    SeedRandom[1];
+    Table[
+        With[{net = NetInitialize @ NetChain[First[spec], "Input" -> Last[spec]]},
+            liftAgrees[net, RandomReal[{-1, 1}, Prepend[Flatten[{Last[spec]}], 3]]]
+        ],
+        {spec, {
+            {{LinearLayer[4]}, 3},
+            {{LinearLayer[4]}, {3, 3}},
+            {{LinearLayer[{2, 3}]}, 5},
+            {{FlattenLayer[], LinearLayer[2]}, {2, 3}},
+            {{ReshapeLayer[{3, 2}], FlattenLayer[]}, 6},
+            {{FlattenLayer[1]}, {2, 3, 4}}
+        }}
+    ],
+    ConstantArray[{True, True}, 6],
+    TestID -> "nn/batch-of-examples-of-any-rank"
+]
+
+VerificationTest[
+    TInit[];
+    FailureQ @ TFromNet @ NetInitialize @ NetChain[{TransposeLayer[], FlattenLayer[], LinearLayer[2]}, "Input" -> {2, 3}],
+    True,
+    {TFromNet::unsupportedlayer},
+    TestID -> "nn/a-net-that-does-not-lift-gives-a-failure"
+]
+
 (* === PoolingLayer Max non-overlap (Stride == KernelSize) === *)
 
 VerificationTest[

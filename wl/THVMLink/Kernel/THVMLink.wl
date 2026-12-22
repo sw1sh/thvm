@@ -1407,11 +1407,16 @@ TLam[x_Symbol, body_] := lamOver[TVarFor[THeapAlloc[1]], Function[x, body]]
 
 (* The lambda whose binder var names, over the body bodyFn gives for it.  A realize in the body may
    collect, which moves the binder's cell: the pinned var keeps it, and its location is read only
-   once the body is built. *)
-lamOver[var_TTerm, bodyFn_] := With[{body = numCoerce[bodyFn[var]]}, With[{loc = TTermVal[var]},
-    THeapSet[loc, body];
-    packTerm[0, $TagLAM, $lamSealExtFn[loc, 0], loc]
-]]
+   once the body is built.  A body that could not be built gives its Failure. *)
+lamOver[var_TTerm, bodyFn_] := With[{body = numCoerce[bodyFn[var]]},
+    If[ FailureQ[body],
+        body,
+        With[{loc = TTermVal[var]},
+            THeapSet[loc, body];
+            packTerm[0, $TagLAM, $lamSealExtFn[loc, 0], loc]
+        ]
+    ]
+]
 
 (* 1-arg form: `TLam[body]` is a lambda whose binder is unused.
    Equivalent to `TLam[fresh, body]` with a unique-once symbol so
