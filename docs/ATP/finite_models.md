@@ -644,6 +644,18 @@ HWV121_10, no refutation lost), and the builder first, at 0.45, solved
 124. The one-core CLI list for typed input (`SEQ_TFF`) already gives the
 `fmb` lane 48 s of 120.
 
+Half of these models take under 0.06 s, which the proof lanes ahead of the
+builder used to turn into 3.6 s. The builder now opens with
+`min(0.06, 0.004 * wall)` seconds. Without a conjecture a short clausal
+refutation (at most 0.12 s) and a second slot of `min(0.4, 0.027 * wall)`
+follow. With a conjecture most inputs are theorems, so there is only the
+first slot. The grounding carries over to the later slots, and resuming
+typed input returns to the multi-sorted search, which the first slot often
+cuts off. At 15 s the 113 TF0 problems with a model in the CASC selection
+take 85 s in all instead of 340 s, with the same answers, and 55 typed
+theorems take 69 s instead of 66 s. `tests/atp/atp_inproc_tf0_models.sh`
+checks the order, the resumed grounding and a theorem.
+
 ## Soundness
 
 A model is claimed only after every original record evaluates true in it:

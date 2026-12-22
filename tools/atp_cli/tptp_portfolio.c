@@ -642,6 +642,27 @@ static int tptp_resume_fmb_slice(const char *pre, int is_typed, double slice_end
   return tptp_resume_fmb_slice_ex(pre, is_typed, slice_end, deadline, heap_base, TPTP_FMB_FINAL);
 }
 
+// One slot of the typed model search. A paused grounding resumes. One the
+// wall cut short starts again, and an exhausted search stays closed. The
+// last slot releases the builder before the portfolio reloads the input.
+typedef enum { TF0_MODELS_FIRST, TF0_MODELS_NEXT, TF0_MODELS_LAST } Tf0ModelSlot;
+static int tptp_tf0_models(FolClause **clauses, int count, const char *pre, Tf0ModelSlot slot,
+                           double slice_end, double deadline, u64 heap_base) {
+  int claimed = 0;
+  int keep = slot != TF0_MODELS_LAST;
+  if (slot != TF0_MODELS_FIRST && g_fmb.resumable) {
+    claimed = tptp_resume_fmb_slice_ex(pre, 1, slice_end, deadline, heap_base,
+                                       keep ? TPTP_FMB_MAIN : TPTP_FMB_FINAL);
+  } else if (slot == TF0_MODELS_FIRST || g_fmb_wall_stopped) {
+    claimed = tptp_run_fmb_slice_ex(clauses, count, pre, 1, slice_end, deadline, heap_base,
+                                    keep, (FmbOptions){.start_n = 1u});
+  }
+  if (claimed) {
+    strcpy(g_tptp_winner, "fmb");
+  }
+  return claimed;
+}
+
 static const char *tptp_status_from_r(int r) {
   if (r == 1) {
     return g_cli_fof_conjecture ? "Theorem" : "Unsatisfiable";
@@ -3402,6 +3423,26 @@ static const char *tptp_solve(const char *text, double deadline, TptpSolveOption
 
   // --- 2. Plain TF0 portfolio (tag erasure + FMB, then native sort-indexed equality) ---
   if (is_tf0 && use_portfolio) {
+    // Proof lanes cannot answer a satisfiable input unless they saturate,
+    // and half of the typed models take under 0.06 s. Without a conjecture
+    // most inputs have a model, so a second slot follows a short refutation.
+    double model_slot[] = {fmin(0.06, 0.004 * wall), fmin(0.4, 0.027 * wall)};
+    u32 n_slots = g_cli_fof_conjecture ? 1u : 2u;
+    for (u32 j = 0u; j < n_slots; j++) {
+      if (tptp_tf0_models(clauses, count, pre, j == 0u ? TF0_MODELS_FIRST : TF0_MODELS_NEXT,
+                          cli_wall_now() + model_slot[j], deadline, heap_base)) {
+        embedded_free(pre);
+        return g_cli_fof_conjecture ? "CounterSatisfiable" : "Satisfiable";
+      }
+      if (j + 1u < n_slots) {
+        r = tptp_run_cfg(clauses, goals, count, &FOF_PREPASS,
+                         cli_wall_now() + fmin(0.12, 0.008 * wall), deadline, options, heap_base);
+        if (r != 0) {
+          embedded_free(pre);
+          return tptp_status_from_r(r);
+        }
+      }
+    }
     r = tptp_run_cfg(clauses, goals, count, &FOF_SUP_PREDICATES,
                      cli_wall_now() + fmin(1.0, 0.06 * wall), deadline, options, heap_base);
     if (r != 0) {
@@ -3423,8 +3464,8 @@ static const char *tptp_solve(const char *text, double deadline, TptpSolveOption
     }
     // Without a conjecture, 0.45 of a short wall (docs/ATP/finite_models.md).
     double tf0_fmb_cap = g_cli_fof_conjecture ? fmin(5.0, 0.15 * wall) : fmin(14.0, 0.45 * wall);
-    if (tptp_run_fmb_slice(clauses, count, pre, 1,
-                           cli_wall_now() + tf0_fmb_cap, deadline, heap_base)) {
+    if (tptp_tf0_models(clauses, count, pre, TF0_MODELS_LAST, cli_wall_now() + tf0_fmb_cap,
+                        deadline, heap_base)) {
       embedded_free(pre);
       return g_cli_fof_conjecture ? "CounterSatisfiable" : "Satisfiable";
     }

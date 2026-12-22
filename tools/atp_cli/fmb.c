@@ -5188,10 +5188,11 @@ static int fmb_loop(const char *text, u32 n, u8 phase, CdclLit act, int keep_on_
   int trace = fmb_trace();
   int can_resume = 0;
   // After a probe, try the deferred multi-sorted search if size two
-  // was refuted. Later resumptions lead with it only for a fixed sort.
+  // was refuted. Later resumptions lead with it only for a fixed sort
+  // or typed input, where a short first slot may have cut it off.
   int partial = phase == FMB_RESUME_SORTS;
   int only_ms = partial || g_fmb_ms_only;
-  int try_ms = partial || (g_fmb.ms_tried ? fmb_ms_fixed(0) : g_fmb.refuted_n >= 2u);
+  int try_ms = partial || (g_fmb.ms_tried ? fmb_ms_fixed(0) || g_fmb_typed : g_fmb.refuted_n >= 2u);
   int ms_claimed = try_ms && !fmb_poll(NULL) && fmb_try_multisorted(text, only_ms);
   if (!ms_claimed && only_ms) {
     why = g_fmb.stopped ? "the wall" : "multi-sorted search finished";
