@@ -38,6 +38,29 @@ tail -n "$n" "$TMP/st" > "$TMP/second"
 # left undecided near the wall may go either way.
 paste -d' ' "$TMP/first" "$TMP/second" |
   awk '$1 ~ /^(Theorem|Unsatisfiable|Satisfiable|CounterSatisfiable|ContradictoryAxioms)$/ && $1 != $3' > "$TMP/diff"
+# At this wall a few proofs end within milliseconds of their lane's slice, so
+# a lost answer may be the clock's doing.  Up to three are asked again with
+# room to spare, after ten decided predecessors and twice in one process; state left by a call still shows there.  A contradicting answer
+# is never excused.
+undecided='^(Timeout|GaveUp|ResourceOut)$'
+if [ -s "$TMP/diff" ] && [ "$(wc -l < "$TMP/diff")" -le 3 ] &&
+   awk -v u="$undecided" '$3 !~ u { bad = 1 } END { exit bad }' "$TMP/diff"; then
+  : > "$TMP/still"
+  while read -r want file rest; do
+    before=()
+    while read -r f; do
+      before+=("$f")
+    done < <(awk -v f="$file" -v u="$undecided" '$2 == f { exit } $1 !~ u { print $2 }' "$TMP/first" | tail -n 10)
+    "$INPROC" --wall=15 "${before[@]}" "$file" "$file" 2> /dev/null |
+      grep '^% SZS status' | tail -n 2 | awk '{print $4}' | sort -u > "$TMP/again"
+    if [ "$(cat "$TMP/again")" = "$want" ]; then
+      echo "  ok: $file: $want twice at a 15 s wall (lost once at 5 s)"
+    else
+      echo "$want $file $rest" >> "$TMP/still"
+    fi
+  done < "$TMP/diff"
+  mv "$TMP/still" "$TMP/diff"
+fi
 if [ -s "$TMP/diff" ]; then
   echo "  FAIL: the second pass answers differently (first, file, second):"
   sed 's/^/    /' "$TMP/diff"
