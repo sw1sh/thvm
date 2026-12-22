@@ -25,7 +25,8 @@ and `TWnf` dispatches it.  `NetTrain[net_TTerm, ...]` is installed as an
 UpValue that delegates to `TNetTrain`; the built-in `NetTrain` symbol is left
 untouched.  Data is a list of `input -> class` rules (or `"MNIST"`), and
 inputs are reshaped to the net's input shape internally -- no host-side
-`Flatten[ImageData[...]]` at the call site.  `NetInitialize[net_TTerm]`
+`Flatten[ImageData[...]]` at the call site.  A class is an integer counted from
+0 and below the number of the net's outputs.  `NetInitialize[net_TTerm]`
 re-initialises the weights in place (Glorot / ones / zeros) with no round-trip
 through a Wolfram net.
 
@@ -99,8 +100,8 @@ are exactly the tensors `TNetTrain` updates in place. `TNetParamInfo` is the
 same handles with best-effort provenance (the `Param` role is inferred from the
 shape - rank-2+ weight matrix vs rank-1 bias - since the originating layer is no
 longer kept). `TToNet` does a best-effort reconstruction of the `NetChain` from
-the graph itself for the standard layer signatures (Linear / Elementwise /
-Softmax / Flatten); it is not on the training path (`TNetTrain` re-batches via
+the graph itself for the standard layer signatures (Linear / Ramp / Softmax); it
+is not on the training path (`TNetTrain` re-batches via
 `TApp[lam, slot]`):
 
 ```

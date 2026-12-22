@@ -934,8 +934,7 @@ TTerm /: NetInitialize[lam_TTerm] := TNetInitialize[lam]
 
 (* === TToNet[lam]: best-effort graph -> NetChain reconstruction ===========
    No net is stored, so this re-derives a NetChain from the lifted body's UOP
-   structure for the standard layer signatures (Linear / ReLU-Elementwise /
-   Softmax).  Each layer T-constructor lowers to a fixed sub-DAG (see fromLayer
+   structure for the standard layer signatures (Linear / Ramp / Softmax).  Each layer T-constructor lowers to a fixed sub-DAG (see fromLayer
    / TLinear / TReLU / TSoftmax above); we peel those signatures from the
    output back to the bound VAR.  Conv / Pool lower to a deep im2col movement
    chain that does not round-trip cleanly; a body containing one (or any
@@ -955,15 +954,18 @@ unwrapMove[t_] := If[ uTag[t] === $TagUOP && MemberQ[{$UopReshape, $UopExpand, $
     unwrapMove[uChild[t, 0]], t
 ]
 
+(* the constant 0, broadcast to any shape *)
+uIsZero[t_] := With[{c = unwrapMove[t]}, uIsUop[c, $UopConst] && TTermVal[uChild[c, 0]] === 0]
+
 (* host array of a TEN term *)
 tenArray[t_] := Normal @ TTensorData[t]
 
 (* peelLayer[t]: {layer, innerTerm} for a recognised trailing layer, else $Failed.
    Linear:  ADD[REDUCE[MUL[EXPAND RESHAPE inner, EXPAND RESHAPE PERMUTE W]], EXPAND RESHAPE b]
-   ReLU:    MUL[CMPLT[EXPAND CONST(0), inner], inner]
+   ReLU:    IWHERE[CMPLT[EXPAND RESHAPE CONST(0), inner], inner, EXPAND RESHAPE CONST(0)]
    Tanh:    (TTanh chain) -- recognised by its TANH-free sigmoid assembly is
-            hard to invert, so only the explicit cases above + Softmax/Flatten. *)
-peelLayer[t_] := Module[{red, mul, wMove, bMove, w, bias, wArr, inL, inR, inner},
+            hard to invert, so only the explicit cases above + Softmax. *)
+peelLayer[t_] := Module[{red, mul, bMove, w, bias, wArr, inL, inR, inner, cond},
     Which[
         (* LinearLayer: ADD[REDUCE[MUL[EXPAND RESHAPE in, EXPAND RESHAPE PERMUTE W]],
                              EXPAND RESHAPE bias] *)
@@ -982,8 +984,8 @@ peelLayer[t_] := Module[{red, mul, wMove, bMove, w, bias, wArr, inL, inR, inner}
             wArr = tenArray[w];
             {LinearLayer[First[Dimensions[wArr]], "Weights" -> wArr, "Biases" -> tenArray[bias]], inner}
         ,
-        (* ReLU: MUL[CMPLT[EXPAND CONST(0), inner], inner] *)
-        uIsUop[t, $UopMul] && uIsUop[uChild[t, 0], $UopCmplt],
+        (* ReLU: where(0 < inner, inner, 0) *)
+        uIsUop[t, $UopIWhere] && uIsUop[(cond = uChild[t, 0]), $UopCmplt] && uIsZero[uChild[cond, 0]] && uIsZero[uChild[t, 2]] && TTermSame[uChild[cond, 1], uChild[t, 1]],
             {ElementwiseLayer[Ramp], unwrapMove[uChild[t, 1]]}
         ,
         (* SoftmaxLayer: TSoftmax root = MUL[exp(x-max), EXPAND RECIP sum] *)
@@ -1015,7 +1017,7 @@ TToNet[lam_TTerm] := Module[{body, layers, t, step, guard},
         guard += 1;
         step = peelLayer[t];
         If[ step === $Failed,
-            Return @ Failure["TToNetUnsupported", <|"Message" -> "TToNet: graph layer not reconstructible " <> "(conv / pool / unrecognised op); best-effort recovery " <> "supports Linear / Elementwise / Softmax / Flatten only."|>]];
+            Return @ Failure["TToNetUnsupported", <|"Message" -> "TToNet: graph layer not reconstructible " <> "(conv / pool / unrecognised op); best-effort recovery " <> "supports Linear / Ramp / Softmax only."|>]];
         AppendTo[layers, First[step]];
         t = Last[step]
     ];

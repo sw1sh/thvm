@@ -49,7 +49,7 @@ VerificationTest[
     TInit[];
     SeedRandom[3];
     net0 = NetInitialize @ NetChain[
-        {LinearLayer[6, "Input" -> 5], ElementwiseLayer[Ramp], LinearLayer[4]}];
+        {LinearLayer[6, "Input" -> 5], ElementwiseLayer[Ramp], LinearLayer[4], SoftmaxLayer[]}];
     rec  = TToNet[TFromNet[net0]];
     xv   = TTensorCreate @ NumericArray[RandomReal[{-1, 1}, {2, 5}], "Real32"];
     With[{
@@ -97,6 +97,16 @@ VerificationTest[
     ],
     {True, True},
     TestID -> "training/trainingnet-prop-inert-term-driven-by-twnf"
+]
+
+(* === a class the net has no output for === *)
+VerificationTest[
+    TInit[];
+    Replace[TNetTrain[NetInitialize @ NetChain[{LinearLayer[2, "Input" -> 3]}], {{1., 0., 0.} -> 0, {0., 1., 0.} -> 2}],
+        f_Failure :> {f[[1]], f[[2, "Tag"]]}],
+    {"TNetTrain", "labels"},
+    {TNetTrain::labels},
+    TestID -> "training/a-class-past-the-outputs-is-refused"
 ]
 
 (* === each trained net predicts with its own weights, after a collection has
@@ -175,13 +185,13 @@ VerificationTest[
 
 (* === LeNet inert-loop perf guard: the real two-conv LeNet shape (the
        NetModel["LeNet"] architecture, built offline as a NetChain over
-       synthetic images) materialises to a FIXED 294-kernel step that a single
+       synthetic images) materialises to a fixed step of 244 kernels that a single
        TWnf re-fires every round.  This pins the three properties the Train
        tutorial's Metal-safety claim rests on, so a regression that over-fuses
        the backward (kernel-count blow-up that can hang the GPU), slows the
        step, or balloons the working set fails loudly:
-         (a) the materialised step is EXACTLY 294 kernels and < 300 (the
-             Metal-safety bar), and re-firing it adds none;
+         (a) the materialised step has kernels, no more than 250, and
+             re-firing it adds none;
          (b) the 15-round train wall time stays under a generous bound
              (measured ~2.4 s on an M3 Max CPU; bound 30 s ~= 12x for cold /
              loaded CI machines);
@@ -205,7 +215,8 @@ VerificationTest[
     wall = First @ AbsoluteTiming @ TWnf[loop];
     afterKernels = TKernelCount[] - before;
     peakBytes = TTotalBufBytes[];
-    {stepKernels === 294, stepKernels < 300, afterKernels === stepKernels, wall < 30., peakBytes < 120*1024*1024},
+    {0 < stepKernels <= 250, afterKernels === stepKernels, wall < 30., peakBytes < 120*1024*1024,
+     TNetPredict[loop, imgs] === labels},
     {True, True, True, True, True},
     TestID -> "training/lenet-inert-loop-perf-guard"
 ]

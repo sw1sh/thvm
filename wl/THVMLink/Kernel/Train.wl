@@ -38,6 +38,7 @@ inputs$ is reshaped to the net's input shape and predicted in batch-sized chunks
 TNetPredict[handle$, x$] consumes the handle association the {x$, y$} TNetTrain overload returns and returns the raw logits rows."];
 
 TNetPredict::untrained = "`1` is not a forward that TNetTrain trained, and no net has been trained yet.";
+TNetTrain::labels = "The class of each example is an integer from 0 up to, but not including, the `1` outputs of the net.";
 TNetTrain::needsnet = "Training a lifted TFromNet term needs a batched re-lift, which needs the NetChain; pass the NetChain (NetModel/NetChain) to TNetTrain. The lifted term is for inference.";
 
 Begin["`Private`"];
@@ -69,10 +70,7 @@ toInput[img_Image, inShape_List] := ArrayReshape[ImageData[img], inShape]
 toInput[a_NumericArray, inShape_List] := ArrayReshape[Normal[a], inShape]
 toInput[a_, inShape_List] := ArrayReshape[a, inShape]
 
-batchTensors[data_List, inShape_List, nClasses_Integer] := {
-    TTensorCreate @ NumericArray[toInput[#[[1]], inShape] & /@ data, "Real32"],
-    TTensorCreate @ NumericArray[(UnitVector[nClasses, # + 1] &) /@ data[[All, 2]], "Real32"]
-}
+batchInput[data_List, inShape_List] := TTensorCreate @ NumericArray[toInput[#[[1]], inShape] & /@ data, "Real32"]
 
 (* === the inert recursive SGD loop ===
    TWnf @ loop(rounds) fires every weight's step (training in place) and
@@ -191,22 +189,26 @@ buildLoopAdam[params_List, grads_List, ms_List, vs_List, lr_TTerm, name_String] 
 (* === build the inert training-loop term from a Wolfram net (shared core) ===
    Strip a trailing SoftmaxLayer (train on logits), derive the input shape,
    build the forward over a fresh input slot, then the cross-entropy +
-   shared-backward + inert SGD loop.  A lifted LAM is inference-only; the
-   NetChain entry point lifts the batched forward here directly. *)
-inertTrainFrom[net_NetChain, dataSpec_, rounds_Integer, opt_Association] := Module[{logitNet, inShape, nClasses, data, xSlot, tgtSlot, fwd, params},
+   shared-backward + inert SGD loop.  The one-hot targets are as wide as the
+   net's output: a batch need not hold the highest class.  A lifted LAM is
+   inference-only; the NetChain entry point lifts the batched forward here
+   directly. *)
+inertTrainFrom[net_NetChain, dataSpec_, rounds_Integer, opt_Association] := Module[{logitNet, inShape, nClasses, data, labels, xSlot, fwd, params},
     logitNet = stripSoftmax[net];
     inShape = netInputShape[logitNet];
     If[inShape === $Failed, Return[thvmFailure[TFromNet::noinput, net]]];
     data = resolveData[dataSpec];
-    nClasses = Max[data[[All, 2]]] + 1;
-    {xSlot, tgtSlot} = batchTensors[data, inShape, nClasses];
+    labels = data[[All, 2]];
+    xSlot = batchInput[data, inShape];
     (* The param terms are the float-leaf TTerms baked into THIS batched
        forward: the very tensors the inert SGD loop updates in place.
        Read them straight off the graph (TNetParams), MINUS the input slot
        (itself a float TEN leaf of the forward, but not a weight). *)
     fwd = TFromNet[logitNet, xSlot];
     params = trainableParams[fwd, xSlot];
-    inertTrainCore[fwd, params, xSlot, tgtSlot, inShape, Length[data], rounds, opt]
+    nClasses = Last[tUopShape[fwd]];
+    If[! AllTrue[labels, IntegerQ[#] && 0 <= # < nClasses &], Return[thvmFailure[TNetTrain::labels, nClasses]]];
+    inertTrainCore[fwd, params, xSlot, TOneHot[labels, nClasses], inShape, Length[data], rounds, opt]
 ]
 
 (* the trainable weights of a forward built over a concrete input slot: the
