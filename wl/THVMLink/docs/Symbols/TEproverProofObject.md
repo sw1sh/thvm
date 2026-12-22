@@ -18,7 +18,7 @@ RelatedTutorials: ["[Methods and Presets for TFindProof](AtpMethods)"]
 
 - [TEproverProofObject]() runs [TEproverProof]() on the problem file of the theorem, and converts the proof with [TSZSDerivationToProofObject]().
 - The steps of the proof are keyed as in the proofs of [TFindProof](): `{"Axiom", n}`, `{"Hypothesis", n}`, `{"CriticalPairLemma", n}`, `{"SubstitutionLemma", n}` and `{"Conclusion", 1}`.
-- With `"LiftToProofObject" -> False`, the result is an Association with the keys `"Backend"`, `"Status"`, `"Goal"`, `"Axioms"`, `"ProofDataset"`, `"ProofLength"` and `"RuleHistogram"`, with the formulas in the symbols of the TPTP problem, such as `"and"[X1_, X2_]`.
+- With `"LiftToProofObject" -> False`, the result is an Association with the keys `"Backend"`, `"Status"`, `"Goal"`, `"Axioms"`, `"ProofDataset"`, `"ProofLength"` and `"RuleHistogram"`, with the formulas in the symbols of the TPTP (Thousands of Problems for Theorem Provers) problem, such as `"and"[X1_, X2_]`.
 - With the default `"LiftToProofObject" -> True`, the formulas are parsed into expressions and the result is a [ProofObject]().
 - When E finds no proof, the result is <code>[Failure]()["ExternalNoProof", …]</code>.
 - A theorem that the theory does not have issues the message `TFindProof::nothm` and gives a [Failure]().

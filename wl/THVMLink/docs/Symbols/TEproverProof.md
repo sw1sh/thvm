@@ -12,7 +12,7 @@ RelatedTutorials: ["[Methods and Presets for TFindProof](AtpMethods)"]
 
 ## Usage
 
-<code>[TEproverProof]()["*file*"]</code> runs the E prover on the TPTP problem in *file*, and gives an Association describing the result.
+<code>[TEproverProof]()["*file*"]</code> runs the E prover on the TPTP (Thousands of Problems for Theorem Provers) problem in *file*, and gives an Association describing the result.
 
 <code>[TEproverProof]()["*theory*", "*theorem*"]</code> runs E on the problem file of a named theorem of an [AxiomaticTheory]() theory.
 

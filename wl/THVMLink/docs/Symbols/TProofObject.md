@@ -33,7 +33,7 @@ RelatedGuides: [THVMLink]
 
 - *data* has the keys `"ProofType"`, `"Logic"`, `"Theorem"`, `"Axioms"`, `"Types"`, `"UsedAxioms"`, `"Variables"`, `"Constants"`, `"Steps"`, `"Status"`, `"TPTP"`, `"Model"` and `"Statistics"`.
 - For `"Equational"` (`"EquationalLogic"` and `"Predicate/EquationalLogic"`), `"Steps"` keeps the exact built-in [ProofObject]() structure (`{"Axiom", 1}`, `{"Hypothesis", 1}`, `{"CriticalPairLemma", 1}`, `{"SubstitutionLemma", 1}`, `{"Conclusion", 1}`), and [TToProofObject]() converts it directly to a built-in [ProofObject]().
-- For general TPTP and clausal proof types, `"Steps"` is an [Association]() from step keys `{kind, name}` (`"Type"`, `"Axiom"`, `"Hypothesis"`, `"Conjecture"`, `"NegatedConjecture"`, `"Definition"`, `"Lemma"`, `"Step"`, `"Conclusion"`) to `<|"Statement" -> ..., "Role" -> ..., "Proof" -> <|"Rule" -> ..., "Inputs" -> ..., ...|>|>` (carrying `"Bindings"` and arithmetic `"Certificate"` entries when present).
+- For general TPTP (Thousands of Problems for Theorem Provers) and clausal proof types, `"Steps"` is an [Association]() from step keys `{kind, name}` (`"Type"`, `"Axiom"`, `"Hypothesis"`, `"Conjecture"`, `"NegatedConjecture"`, `"Definition"`, `"Lemma"`, `"Step"`, `"Conclusion"`) to `<|"Statement" -> ..., "Role" -> ..., "Proof" -> <|"Rule" -> ..., "Inputs" -> ..., ...|>|>` (carrying `"Bindings"` and arithmetic `"Certificate"` entries when present).
 - <code>*proof*["*prop*"]</code> gives a property of *proof*. The properties are:
 
 | | |

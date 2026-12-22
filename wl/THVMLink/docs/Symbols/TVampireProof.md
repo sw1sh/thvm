@@ -12,7 +12,7 @@ RelatedTutorials: ["[Methods and Presets for TFindProof](AtpMethods)", "[Importi
 
 ## Usage
 
-<code>[TVampireProof]()["*file*"]</code> runs the Vampire prover on the TPTP problem in *file*, and gives an Association describing the result.
+<code>[TVampireProof]()["*file*"]</code> runs the Vampire prover on the TPTP (Thousands of Problems for Theorem Provers) problem in *file*, and gives an Association describing the result.
 
 <code>[TVampireProof]()["*theory*", "*theorem*"]</code> runs Vampire on the problem file of a named theorem of an [AxiomaticTheory]() theory.
 

@@ -22,7 +22,7 @@ RelatedGuides: [THVMLink]
 - A superposition on either side distributes the comparison over its branches, so the result is a superposition of ones and zeros.
 - With the eraser <code>[TEra]()[]</code> on either side the result is the eraser, and with the wildcard term <code>[TAny]()[]</code> the result is 1.
 - Constructors, lambdas and tensors are not compared in this version: such a comparison stays an unreduced term with tag `EQL`.
-- The canonical form of an unreduced comparison, `Term["EQL", loc, 0]`, does not show its sides.
+- The canonical form of an unreduced comparison, <code>[Term]()["EQL", *loc*, 0]</code>, does not show its sides.
 - <code>[TTermEq]()</code> compares two terms in the Wolfram Language and gives [True]() or [False]() directly.
 
 ## Basic Examples

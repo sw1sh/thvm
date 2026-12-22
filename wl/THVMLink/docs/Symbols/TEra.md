@@ -17,7 +17,7 @@ RelatedGuides: [THVMLink]
 
 ## Details & Options
 
-- The eraser is an atom in normal form: <code>[TWnf]()</code> leaves it unchanged, and its canonical form is `Term["ERA"]`.
+- The eraser is an atom in normal form: <code>[TWnf]()</code> leaves it unchanged, and its canonical form is <code>[Term]()["ERA"]</code>.
 - Applying the eraser to an argument gives the eraser, duplicating it gives two erasers, and comparing it with <code>[TEql]()</code> gives the eraser.
 - A lambda whose body is the eraser discards its argument.
 - <code>[TCollapse]()</code> drops a branch that reduces to the eraser, so a branch can be pruned from a superposition by reducing it to <code>[TEra]()[]</code>.

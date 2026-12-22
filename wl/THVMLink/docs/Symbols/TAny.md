@@ -19,7 +19,7 @@ RelatedGuides: [THVMLink]
 - `ANY` is a wildcard for structural equality: a <code>[TEql]()</code> with `ANY` on either side reduces to the number 1, true, whatever the other side is.
 - The comparison does not reduce the other side, so `ANY` is equal to a superposition once, not once per branch.
 - Duplicating an `ANY` gives two `ANY` terms, and it takes part in no other interaction: an application of it, or an operation of <code>[TOp2]()</code> on it, stays as it is.
-- The canonical form of an `ANY` term is `Term["ANY"]`, and <code>[TInitialize]()</code> rebuilds an `ANY` term from it.
+- The canonical form of an `ANY` term is <code>[Term]()["ANY"]</code>, and <code>[TInitialize]()</code> rebuilds an `ANY` term from it.
 
 ## Basic Examples
 
@@ -122,7 +122,7 @@ TTermVal /@ TCollapse[TEql[TNum[1], TSup[1, 2]]]
 
 ---
 
-The eraser is the other atom with no value; its canonical form is `Term["ERA"]`:
+The eraser is the other atom with no value; its canonical form is <code>[Term]()["ERA"]</code>:
 
 ```wl
 Term[TEra[]]

@@ -11,7 +11,7 @@ RelatedGuides: [THVMLink]
 RelatedTutorials: [ATP, CASCBenchmarks, Waldmeister, GnnGuidance, SMT, TPTPImport, Disproof]
 ---
 
-[TFindProof]() has two proof engines. Completion turns the equations of a theory into rewrite rules, ranking the critical pairs (CPs) waiting in its queue and orienting equations with a term ordering; it is the engine for equational theories. The clausal engine reasons by resolution and superposition over clauses, so it handles quantifiers, connectives and predicates as well as equations, and it is the engine for problems given as TPTP text. The [Method]() option chooses the engine and its settings. A setting takes one of these forms:
+[TFindProof]() has two proof engines. Completion turns the equations of a theory into rewrite rules, ranking the critical pairs (CPs) waiting in its queue and orienting equations with a term ordering; it is the engine for equational theories. The clausal engine reasons by resolution and superposition over clauses, so it handles quantifiers, connectives and predicates as well as equations, and it is the engine for problems given as TPTP (Thousands of Problems for Theorem Provers) text. The [Method]() option chooses the engine and its settings. A setting takes one of these forms:
 
 | | |
 | --- | --- |
@@ -39,14 +39,14 @@ The possible settings of [Method]() are:
 | | |
 | --- | --- |
 | [Automatic]() | detect the structure of the axioms, such as a group, a ring or a single-operator axiomatization, try configurations suited to it, then the `"Portfolio"` schedule (default) |
-| `"Portfolio"` | four completion configurations: the `"Mix2"` ranking, the LPO with an automatic precedence, the `"Gt"` ranking, and `"GoalDirected"` |
+| `"Portfolio"` | four completion configurations: the `"Mix2"` ranking, the lexicographic path ordering (LPO) with an automatic precedence, the `"Gt"` ranking, and `"GoalDirected"` |
 | `"Completion"` | plain unfailing completion, with the `"Gt"` ranking and the Knuth-Bendix ordering (KBO) |
 | `"GoalDirected"`, `"MNF"` | completion together with a search from both sides of the goal |
 | `"Waldmeister"`, `"WaldmeisterAuto"`, `"VampireUEQ"`, `"Twee"`, `"EProver"`, `"VampireRandom"`, `"ENIGMA"` | named completion configurations, modeled on other provers |
 | `"VampirePortfolio"` | a schedule of 12 completion configurations modeled on the Vampire prover |
 | `"VampirePortfolioCompact"` | a schedule of three completion configurations for short time limits |
 | `"AllPresets"` | the `"Waldmeister"`, `"VampireUEQ"`, `"Twee"` and `"EProver"` configurations in turn |
-| `"Clausal"`, `"CASC"` | the clausal portfolio of the CADE ATP System Competition (CASC): unit equality, first-order, typed first-order with arithmetic, higher-order and finite-model search |
+| `"Clausal"`, `"CASC"` | the clausal portfolio of the CADE (Conference on Automated Deduction) ATP (automated theorem proving) System Competition (CASC): unit equality, first-order, typed first-order with arithmetic, higher-order and finite-model search |
 | `"Superposition"`, `"Resolution"`, `"AVATAR"`, `"FiniteModel"`, `"SInE"`, `"MePo"`, `"GoalPredicates"`, `"GoalWeightedCompletion"` | single clausal attempts |
 | `"SMT"` | congruence closure, for a problem without variables |
 | `"VampireProcess"`, `"EproverProcess"`, `"TweeProcess"`, `"WaldmeisterProcess"` | the external prover programs |
@@ -87,7 +87,7 @@ TFindProof["DoubleNegation", "BooleanAxioms", Method -> "GoalDirected", TimeCons
 
 ### A single-operator axiomatization
 
-The axioms of `"WolframAxioms"` use a single operator, and the commutativity of that operator is an equation that cannot be oriented. A configuration that proves it searches from both sides of the goal, orients equations with the lexicographic path ordering (LPO), ranks the constants of the goal above every operator, ranks critical pairs by their size alone and forms critical pairs with both sides of equations that cannot be oriented:
+The axioms of `"WolframAxioms"` use a single operator, and the commutativity of that operator is an equation that cannot be oriented. A configuration that proves it searches from both sides of the goal, orients equations with the LPO, ranks the constants of the goal above every operator, ranks critical pairs by their size alone and forms critical pairs with both sides of equations that cannot be oriented:
 
 ```wl
 TFindProof["Commutativity", "WolframAxioms", Method -> {"GoalDirected", "Ordering" -> "LPO", "SkolemHighest" -> True, "CriticalPairWeight" -> "Add", "UnfailingCP" -> True}, TimeConstraint -> 10]
@@ -265,7 +265,7 @@ TAtpSetLearnedScorer[Clear]
 ```
 <!-- => True -->
 
-[TAtpCpDataset]() and [TAtpTrainScorer]() also take the name of an [AxiomaticTheory]() theory and use its notable theorems. A model that reads the structure of each critical pair as a graph, rather than fixed features, is the subject of [Learned Guidance: a GNN for Critical-Pair Selection](paclet:WolframInstitute/THVMLink/tutorial/GnnGuidance).
+[TAtpCpDataset]() and [TAtpTrainScorer]() also take the name of an [AxiomaticTheory]() theory and use its notable theorems. A graph neural network (GNN), a model that reads the structure of each critical pair as a graph rather than as fixed features, is the subject of [Learned Guidance: a GNN for Critical-Pair Selection](paclet:WolframInstitute/THVMLink/tutorial/GnnGuidance).
 
 ## Clausal search
 
@@ -426,7 +426,7 @@ Inferences and splitting:
 | --- | --- | --- |
 | `"BinaryResolution"` | [True](), [False]() | [False]() leaves resolution to unit-resulting resolution, as Vampire's `br=off` does |
 | `"UnitResultingResolution"` | [False](), `"EmptyClauseOnly"`, [True]() | resolve a clause against active unit clauses down to the empty clause only, or down to a unit clause as well |
-| `"AVATAR"` | [False](), [True](), `"Goal"` | split clauses into components that share no variables and choose a branch with a SAT solver; `"Goal"` splits only input clauses and clauses derived from the goal |
+| `"AVATAR"` | [False](), [True](), `"Goal"` | split clauses into components that share no variables and choose a branch with a Boolean satisfiability (SAT) solver; `"Goal"` splits only input clauses and clauses derived from the goal |
 | `"SplitAtActivation"` | [True](), [False]() | split a clause when it is selected, after its simplification, rather than when it is derived (Vampire's `sac=on`) |
 
 Simplification:
@@ -578,7 +578,7 @@ TFindProof["InverseOfInverse", "AbelianGroupAxioms",
 
 ### Run an external prover on explicit expressions or TPTP text
 
-Pass explicit Wolfram Language expressions (`TFindProof[conjecture, axioms, spec, Method -> "VampireProcess"]`) or `"TPTP" -> text` with `"VampireProcess"`, `"EproverProcess"` or `"TweeProcess"` to run a reference prover directly. Explicit expressions are rendered as TPTP `fof` records; `"VampireProcess"` passes `--output_axiom_names on`, so that `"UsedAxioms"` maps the cited proof leaves back to the input axioms, and omitting *spec* returns a [TProofObject](). With `"TPTP" -> text`, the wrapper writes the text as UTF-8 and appends the temporary file name to the arguments; use an include path the prover supports when the text refers to other files.
+Pass explicit Wolfram Language expressions (<code>[TFindProof]()[*conjecture*, *axioms*, *spec*, [Method]() -> "VampireProcess"]</code>) or `"TPTP" -> text` with `"VampireProcess"`, `"EproverProcess"` or `"TweeProcess"` to run a reference prover directly. Explicit expressions are rendered as TPTP `fof` records; `"VampireProcess"` passes `--output_axiom_names on`, so that `"UsedAxioms"` maps the cited proof leaves back to the input axioms, and omitting *spec* returns a [TProofObject](). With `"TPTP" -> text`, the wrapper writes the text as UTF-8 (8-bit Unicode Transformation Format) and appends the temporary file name to the arguments; use an include path the prover supports when the text refers to other files.
 
 ```wl
 #| eval: false
