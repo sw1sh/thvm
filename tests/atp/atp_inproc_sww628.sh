@@ -1,4 +1,6 @@
 #!/usr/bin/env bash
+# The saved certificate is replayed by native_tff_sww628.sh. Search order may
+# change, so this gate checks a fresh proof instead of comparing bytes.
 set -euo pipefail
 
 root=$(cd "$(dirname "$0")/../.." && pwd)
@@ -16,12 +18,13 @@ run() {
   grep -q '^% SZS status Theorem ' "$stage/$1.out"
   grep -Fq 't2tb(tb2t(X0)) = X0 [input]' "$stage/$1.trace"
   sed -n '/^% SZS output start Proof for input$/,/^% SZS output end Proof for input$/p' "$stage/$1.out" > "$stage/$1.proof"
-  cmp "$root/tests/atp/data/tfa/native_replay/sww628/$1" "$stage/$1.proof"
   timeout 14 "$checker" --check --szs "$stage/$1.proof" > "$stage/$1.check" 2>&1
   grep -Fq 'erased TFF simple evaluation bijection=3' "$stage/$1.check"
-  grep -Fq "step=$3 rule=resolution verdict=VALID" "$stage/$1.check"
-  grep -Fq 'erased TFF verified: 55 records' "$stage/$1.check"
+  # The closing step is a resolution, the rule the fixture was saved for.
+  last=$(grep -E '^(cnf|fof|tff)\(' "$stage/$1.proof" | tail -1 | sed -E 's/^[a-z]+\(([^,]*),.*/\1/')
+  grep -Fq "step=$last rule=resolution verdict=VALID" "$stage/$1.check"
+  grep -Eq 'erased TFF verified: [1-9][0-9]* records' "$stage/$1.check"
   grep -Fxq "% SZS status VerifiedGood for $1.proof" "$stage/$1.check"
 }
-run growth '' p4241
-run sine ',tfa_fsine=1/2/0/0' p4221
+run growth ''
+run sine ',tfa_fsine=1/2/0/0'

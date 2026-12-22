@@ -244,7 +244,8 @@ to survive and match under the same assignment. No proof step supplies
 a tag mapping. See `tests/atp/native_tff_itp331.sh` for the two AVATAR
 conflicts and refusal controls. The isolated search in
 `tests/atp/atp_inproc_itp331.sh` uses `urr_tags=3` and `norm_ineq=1`
-and compares the proof to the saved certificate before replay.
+and replays the proof it finds. The saved certificate is not compared
+byte for byte, since any change to the search order moves it.
 
 A single demodulation can rewrite several different applications of
 a unary function. For a unit equation `f(X) = t(X)` in either orientation,
