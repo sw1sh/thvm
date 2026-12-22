@@ -26,9 +26,42 @@ class Follow(unittest.TestCase):
         keys = vstrat.spec(vstrat.follow(decode("dis+10_1024_bd=preordered_10"))).split(",")
         self.assertIn("avatar=1", keys)
         self.assertIn("vavatar=1", keys)
-        for strategy in ("dis+10_1024_av=off_10", "lrs+10_1_bd=all_10"):
-            keys = vstrat.spec(vstrat.follow(decode(strategy))).split(",")
-            self.assertFalse([k for k in keys if k.startswith("vavatar")])
+        self.assertIn("vavatar=1", vstrat.spec(vstrat.follow(decode("lrs+10_1_bd=all_10"))).split(","))
+        keys = vstrat.spec(vstrat.follow(decode("dis+10_1024_av=off_10"))).split(",")
+        self.assertFalse([k for k in keys if k.startswith(("vavatar", "vav_queue", "add="))])
+
+    def test_new_model_policy(self):
+        for options, policy in (("bd=all", 2), ("add=large", 2), ("add=on", 1), ("add=off", 0)):
+            with self.subTest(options=options):
+                lane = vstrat.follow(decode(f"lrs+10_1_{options}_10"))
+                keys = vstrat.spec(lane).split(",")
+                self.assertIn("vav_queue=1", keys)
+                self.assertIn(f"add={policy}", keys)
+                self.assertEqual(vstrat.from_spec(vstrat.spec(lane))["add"], policy)
+                self.assertIn(".vav_queue = 1", vstrat.cinit("check", lane))
+        with self.assertRaises(ValueError):
+            vstrat.from_spec("cfg:avatar=1,vavatar=1,add=2")
+        with self.assertRaises(ValueError):
+            vstrat.from_spec("cfg:avatar=1,vavatar=1,vav_queue=1")
+
+    def test_preprocessing_passes(self):
+        def keys(options):
+            return vstrat.spec(vstrat.follow(decode(f"dis+10_1_{options}_10"))).split(",")
+
+        for key in ("unfold_defs=0", "vpp.fde=1", "vpp.updr=1", "vpp.erd=1"):
+            self.assertIn(key, keys("bd=all"))
+        self.assertIn("der=1", vstrat.spec(decode("dis+10_1_10"))[4:].split(","))
+        self.assertFalse([k for k in keys("bd=all") if k == "der=1"])
+        self.assertIn("vpp.fde=2", keys("fde=unused"))
+        self.assertFalse([k for k in keys("fde=none") if k.startswith("vpp.fde")])
+        self.assertIn("vpp.updr=1", keys("fde=none"))
+        for option, on, off in (("erd=off", "vpp.erd=1", "erd_off=1"), ("updr=off", "vpp.updr=1", "updr_off=1")):
+            self.assertNotIn(on, keys(option))
+            self.assertIn(off, keys(option))
+            vstrat.from_spec("cfg:" + ",".join(keys(option))[4:])
+
+    def test_selection_10(self):
+        self.assertIn("select=28", vstrat.spec(decode("dis+10_1_10"))[4:].split(","))
 
     def test_otter_simplification_on_otter_and_lrs(self):
         for algorithm in ("ott", "lrs"):
@@ -63,9 +96,9 @@ class Follow(unittest.TestCase):
         self.assertFalse([k for k in keys("sosts=on") if k.startswith("sos=") and k != "sos=0"])
 
     def test_inputs_split_on_their_entry_turn(self):
-        for strategy in ("dis+10_1024_10", "lrs+10_1_10"):
+        for strategy in ("dis+10_1024_10", "lrs+10_1_10", "lrs+10_1_sac=on_10", "ott+10_1_av=off_10"):
             self.assertIn("split_entry=1", vstrat.spec(vstrat.follow(decode(strategy))).split(","))
-        for strategy in ("dis+10_1024_av=off_10", "lrs+10_1_sac=on_10"):
+        for strategy in ("dis+10_1024_av=off_10", "dis+10_1_sac=on_10"):
             keys = vstrat.spec(vstrat.follow(decode(strategy))).split(",")
             self.assertFalse([k for k in keys if k == "split_entry=1"])
 

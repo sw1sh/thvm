@@ -74,6 +74,7 @@ static void tptp_reset(void) {
   g_fof_nm_override = -1;
   g_fof_cnf_override = -1;
   g_fof_erd_off = 0u;
+  g_fof_n_erd = 0;
   g_fof_updr_off = 0u;
   g_thf_comprehension = 0;
   g_thf_partial = 0;
@@ -329,7 +330,10 @@ static int tptp_run_cfg(FolClause **clauses, const u8 *goals, int count,
   if (g_tptp_load.unit_input) {
     return tptp_run_loaded(clauses, goals, count, base, lane_end, deadline, options, heap_base);
   }
-  TptpInputPasses passes = {base->erd_off, base->updr_off};
+  // A lane that resolves X != t at Vampire's place, after it unfolds the
+  // definitions, needs the clauses before the load's own pass.
+  u8 late_erd = base->vpp.erd && (g_fof_erd_off || (g_fof_n_erd > 0 && g_tptp_load.on));
+  TptpInputPasses passes = {base->erd_off || late_erd, base->updr_off};
   int reload_passes = passes.erd_off != g_fof_erd_off || passes.updr_off != g_fof_updr_off;
   if (!g_tptp_load.on) {
     if (reload_passes) {
@@ -1879,7 +1883,7 @@ static const TptpCfgField TPTP_CFG_FIELDS[] = {
   TPTP_CFG_FIELD(bce),      TPTP_CFG_FIELD(no_br),       TPTP_CFG_FIELD(rev_pol),
   TPTP_CFG_FIELD(kws),      TPTP_CFG_FIELD(kmz),         TPTP_CFG_FIELD(age_depth),
   TPTP_CFG_FIELD(vav_fsr),  TPTP_CFG_FIELD(vav_thaw_fs),
-  TPTP_CFG_FIELD(vav_pick_fs),
+  TPTP_CFG_FIELD(vav_pick_fs), TPTP_CFG_FIELD(vav_queue),
   TPTP_CFG_FIELD(otter_fsr), TPTP_CFG_FIELD(otter_fd),   TPTP_CFG_FIELD(split_entry),
   TPTP_CFG_FIELD(fd_mode),
   TPTP_CFG_FIELD(bd_mode),  TPTP_CFG_FIELD(fgj),
@@ -2056,7 +2060,8 @@ static int tptp_cfg_set(FofPpCfg *c, AtpSineOptions *sine, const char *key, cons
       (strcmp(key, "sfv_off") == 0 && (v < 0 || v > 1)) ||
       (strcmp(key, "alpa") == 0 && (v < 0 || v > 2)) ||
       (strcmp(key, "vav_pick_fs") == 0 && (v < 0 || v > 2)) ||
-      ((strcmp(key, "add") == 0 || strcmp(key, "vav_fsr") == 0 ||
+      (strcmp(key, "add") == 0 && (v < 0 || v > 2)) ||
+      ((strcmp(key, "vav_queue") == 0 || strcmp(key, "vav_fsr") == 0 ||
         strcmp(key, "vav_thaw_fs") == 0) && (v < 0 || v > 1)) ||
       ((strcmp(key, "bs_unit") == 0 || strcmp(key, "bs_off") == 0) && (v < 0 || v > 1)) ||
       (strcmp(key, "etr") == 0 && (v < 0 || v > 1)) ||
@@ -2194,8 +2199,9 @@ static int tptp_cfg_parse(const char *spec, FofPpCfg *c, AtpSineOptions *sine) {
          !(c->bs_unit && (c->bs_off || c->fs_off)) &&
          !(c->sos_units && (!fof_vpp_sos_axioms(c) || vpp_active(&c->vpp))) &&
          !(c->vav_pick_fs && (c->avatar != 1u || c->vavatar != 1u || c->discount)) &&
-         !((c->alpa || c->add || c->vav_fsr || c->vav_thaw_fs) &&
+         !((c->alpa || c->add || c->vav_fsr || c->vav_thaw_fs || c->vav_queue) &&
            (c->avatar != 1u || c->vavatar != 1u)) &&
+         !(c->vav_queue && !c->vorder) && !(c->add == 2u && !c->vav_queue) &&
          !(c->updr_off && c->vpp.updr) && !(c->lrs_joint == 2u && c->lrs != 1u) &&
          !(c->lftc_explicit && c->lrs != 1u) && !(c->lrs_horizon != 0.0f && c->lrs != 1u) &&
          !(c->lrs_weight_only && (c->lrs != 1u || !c->lrs_joint));
@@ -2665,7 +2671,8 @@ static const char *tptp_solve(const char *text, double deadline, TptpSolveOption
   }
   g_fof_nm_override = load_nm;
   g_fof_cnf_override = load_cnf;
-  g_fof_erd_off = fmb.erd_off || (only_lane != NULL && only_lane->erd_off);
+  g_fof_erd_off = fmb.erd_off || (only_lane != NULL && !is_thf &&
+                                  (only_lane->erd_off || only_lane->vpp.erd));
   g_fof_updr_off = fmb.updr_off || (only_lane != NULL && only_lane->updr_off);
 #ifdef THVM_TPTP_EMBEDDED
   tv_emb_memo_reset(fmin(2.0, fmax(0.2, 0.16 * (deadline - cli_wall_now()))));

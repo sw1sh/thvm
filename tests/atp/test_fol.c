@@ -2237,7 +2237,7 @@ static void test_proxy_indexes(void) {
       CHECK(s->bdem_dt == NULL);
       CHECK_EQ(s->vgen->sub.root, VT_NONE);
       CHECK_EQ(s->vgen->bd.root, VT_NONE);
-      CHECK_EQ(s->vgen->br_n, br);
+      CHECK_EQ(s->vgen->br_n, br + 1u);   // with the units of URR
       CHECK_EQ(s->vgen->tid_n, 0u);
       CHECK_EQ(s->vgen->nsel[0], 1u);
       CHECK(s->status == ATP_RUNNING);
@@ -2699,7 +2699,8 @@ int main(void) {
       for (u32 i = 0u; i < 18u; i++) {
         e[i] = (CnfVgNew){.num = i, .pa = 2u * i, .at = 5u * i, .fd = 9u * i};
       }
-      cnf_vg_queue_order(e + 1, 16u, &state);
+      CnfVgen vg = {.pend = e, .n_pend = 17u, .shuffle = state};
+      cnf_vg_queue_order(&vg, 1u);
       CHECK_EQ(e[0].num, 0u);
       CHECK_EQ(e[17].num, 17u);
       u32 seen = 0u;
@@ -10303,6 +10304,12 @@ int main(void) {
     s->n_sat_unknown = 0u;
     s->vav_deleted = 1u;
     CHECK_EQ(cnf_saturation_complete(s), 0u);
+    s->vav_queue = 1u;
+    CHECK_EQ(cnf_saturation_complete(s), 1u);
+    s->vav_mismatch = 1u;
+    CHECK_EQ(cnf_saturation_complete(s), 0u);
+    s->vav_mismatch = 0u;
+    s->vav_queue = 0u;
     s->vav_deleted = 0u;
     s->cnf_select = CNF_SELECT_LARGEST;
     CHECK_EQ(cnf_saturation_complete(s), 0u);

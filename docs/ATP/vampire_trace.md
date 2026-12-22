@@ -295,14 +295,22 @@ takes Vampire's order of search, each described in its section below:
 | Key | What it switches on |
 | --- | --- |
 | `vorder=1` | Vampire's passive container and its generation order |
-| `vavatar=1` | on Discount lanes with AVATAR on, Vampire's AVATAR in place of the engine's |
+| `vavatar=1` | with AVATAR on, Vampire's AVATAR in place of the engine's |
+| `vav_queue=1`, `vav_fsr=1`, `add=2` | with AVATAR on, Vampire's unprocessed queue after a change of model, see [below](#the-queue-after-a-change-of-model-vav_queue) |
 | `hyp_assume=1` | a TPTP `hypothesis` read as an assumption, no goal clause |
-| `split_entry=1` | with AVATAR on and `sac` off, input clauses are split as they enter the search |
+| `split_entry=1` | input clauses are simplified, and with AVATAR on and `sac` off split, as they enter the search |
+| `vpp.fde`, `vpp.updr`, `vpp.erd` | definition elimination, unused predicate removal and equality resolution with deletion in the preprocessing port, at Vampire's place. `der=0`, as Vampire has no such rule during the search |
 | `otter_fd=2`, `otter_fsr=1` | on Otter and limited resource lanes, simplification by the passive clauses and of the input clauses |
 | `vpp.ss`, `vpp.st`, `vpp.sd`, `vpp.sgt` | SInE in the preprocessing port in place of the formula-level one, which leaves the units in Vampire's order |
 
 `THVM_FOL_TRACE_GIVEN=1` against Vampire's `--show_active on` shows how
 far the two given-clause sequences agree.
+`tests/atp/atp_inproc_vampire_activations.sh` checks this on small random
+clause sets under 18 strategies, against sequences stored from Vampire
+5.1.2. The stored lanes add `vq=1` and `lma=1`, Vampire's literal
+ordering and its maximality aftercheck, which `follow` leaves out: they
+lose proofs on the engine's own schedule, and a lane with `vq=1` never
+claims a saturation.
 
 The decoder reads the option names of Vampire 5.0.1 and those 5.1.2
 replaced them with: `ss=on` is `ss=axioms`, `ss=on:ssat=axiom` is
@@ -1518,6 +1526,39 @@ literals: on SYO678-1 the engine's name 2 stands for another literal of
 the first split clause, because the engine's resolvent lists its literals
 in another order than Vampire's, and the activations part at 40.
 
+### The queue after a change of model: `vav_queue`
+
+With `avatar=1,vavatar=1,vorder=1,vav_queue=1` a change of the SAT model
+goes through Vampire's unprocessed queue
+(`Saturation/Splitter.cpp:1548-1720`, `cnf_vgen_model` in
+`src/fol/vgen.c`):
+
+1. Components leave with the clauses that depend on them. Under `add=2`
+   (`add=large`) a clause heavier than each component it depends on is
+   deleted, and derived again when it is needed. The others wait.
+2. Clauses parked because of an assumption that no longer holds return.
+3. New components enter, and with them the clauses that waited for them.
+
+A returning clause takes a new number, meets forward simplification again
+and then simplifies the others. So it joins the simplification indexes
+behind the clauses that stayed, and a parked clause is in none of them. A
+clause can wait for its activation more than once.
+
+A simplification may use a premise with further assumptions that hold in
+the current model. The simplified clause is then parked under them instead
+of deleted. `vav_fsr=1` gives subsumption resolution the same right.
+Clauses that went to the SAT solver, or that a limit retired, stay as
+proof records and simplify nothing.
+
+Every replacement, forward or backward, goes to the end of the queue and
+is checked for subsumption before its next rewrite. The rewritten literal
+comes first in it (`Inferences/ForwardDemodulation.cpp:161-172`). A lane
+without `vav_queue` keeps the literal's place.
+
+A deleted clause does not block a saturation claim here: when its
+component returns, its premises are activated again and derive it anew. A
+model that Vampire's solver did not supply still blocks the claim.
+
 ## Superposition from variables
 
 Vampire's `sfv=off` maps to `sfv_off=1`. Under ordered superposition,
@@ -1813,9 +1854,8 @@ inferences as Vampire 5.0.1 does (`src/fol/vgen.c`):
   A clause replaced there goes back to passive through the
   unprocessed clauses, and that selection activates nothing; the engine
   follows this without AVATAR and under Vampire's AVATAR, and otherwise
-  activates the replacement at once. A following Discount lane with AVATAR
-  on therefore runs Vampire's AVATAR (`vavatar`); limited resource lanes
-  keep the engine's, whose limits the joint simulation forecasts. Under the engine's own, on
+  activates the replacement at once. A following lane with AVATAR on
+  therefore runs Vampire's AVATAR (`vavatar`). Under the engine's own, on
   LAT076-1 a rewritten Twee definition came first at the 11th activation
   and the lane timed out; under Vampire's, the lane proves it in 507
   activations (Vampire 381). A new conclusion, too,
@@ -1915,6 +1955,24 @@ printed resolution against its actual parents in both equality orders.
 `tests/atp/atp_inproc_extensionality.sh` exercises both superposition
 settings and rejects a proof with a changed residue.
 
+### Unit-resulting resolution
+
+Under this order a lane's `urr` runs Vampire's algorithm
+(`Inferences/URResolution.cpp`, ported in `src/fol/urr.c`) as the first
+generating rule. The literals of an active clause meet the active units
+in substitution tree order, one literal at a time. Each level takes the
+literal with the largest count of symbols minus distinct variables and
+extends every partial result breadth first. One literal may stay unless
+the mode is `ec_only`. A unit also visits each active clause with a
+literal it resolves. Outside `urr=full`, an item with variables in at most
+one literal takes only the first matching unit.
+
+Conclusions are numbered as they are built and queued last first. The
+steps before a conclusion are kept as retired binary resolutions for the
+proof, so `urr=full` over many active axioms can fill the clause store
+within one activation. The rule has no set-of-support filter of its own,
+and the symmetric and tagged variants keep the engine's older rule.
+
 ### Following new guarded units
 
 `THVM_FOL_VGEN_UNIT=1` adds a bounded resolution pass to the generation
@@ -1938,7 +1996,7 @@ with combined passive and generation ordering on `NUM636^1`.
 The first divergence of each traced problem, and the Vampire mechanism
 behind it, is the list of what trace-level parity still needs:
 
-- AVATAR, past what `THVM_FOL_VAVATAR` ports: names follow the engine's
+- AVATAR without `vav_queue`, past what `THVM_FOL_VAVATAR` ports: names follow the engine's
   literal order, which differs from Vampire's in generated clauses
   (SYO678-1); clauses split or registered at activation (`sac=on`,
   `anc=all`) come in another order once the passive queues differ
@@ -1947,6 +2005,12 @@ behind it, is the list of what trace-level parity still needs:
   join(...) <- (1)`, most likely rewritten to a tautology when selected),
   while the engine activates a partly rewritten copy and spends its search
   under it.
+- Forward subsumption resolution. When several literals can be cut,
+  Vampire takes the one its clause code tree meets first; the engine takes
+  the first in its own index order.
+- Inputs with a trivial literal (`t = t`, `t != t`, a repeated one). The
+  engine drops it before it counts the symbols, which can change the
+  precedence.
 - The order the input clauses meet AVATAR when it splits at insertion
   (`sac` off), without `split_entry`. Vampire splits them as they leave
   its unprocessed queue; the engine splits them as they are inserted, in

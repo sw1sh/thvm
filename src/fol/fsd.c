@@ -232,7 +232,7 @@ static void cnf_fsd_activate(CnfState *s, u32 id) {
 }
 
 static FolClause *cnf_fsd_find(CnfState *s, const FolClause *c, u32 asum, u32 *premise) {
-  if (c->n_lits < 2u || s->n_active == 0u || !cnf_has_ordering(s)) {
+  if (c->n_lits < 2u || !cnf_has_ordering(s)) {
     return NULL;
   }
   u64 keys[FOL_MAX_LITS];

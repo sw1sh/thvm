@@ -1,0 +1,717 @@
+# Clause sets with the clauses Vampire 5.1.2 activates on them, in order.
+# Read by tests/atp/atp_inproc_vampire_activations.sh, which describes the form.
+% case 1
+% strategy dis+10_1
+% lane cfg:select=28,avatar=1,sac=0,lrs=0,sp=1,spb=0,s2a=0,slsq=0,sup=1,discount=1,goal_tier=-1,sine=-1,lpo=0,fsr=1,bsr=0,urr=0,der=0,cond=0,bce=0,no_br=0,rev_pol=0,kws=0,age_depth=1,fd_mode=0,bd_mode=2,fgj=0,nwc10=0,input_eq_resolution=0,sos=0,unfold_defs=0,tgt=0,vorder=1,hyp_assume=1,split_entry=1,lcm=0,drc=1,doe=0,bs_off=1,vavatar=1,vav_queue=1,vav_fsr=1,add=2,vpp.fde=1,vpp.updr=1,vpp.erd=1,awr=1:1,vq=1,lma=1
+cnf(c2,axiom,(p(f(X0)) | s(X1,b))).
+cnf(c3,axiom,(q(g(c,b)))).
+cnf(c5,negated_conjecture,(~s(X1,X0))).
+cnf(c9,axiom,(~q(f(b)) | ~p(g(c,X0)))).
+cnf(c11,axiom,(p(f(X0)))).
+= ~s(X,X)
+= ~q(f(b))
+= p(f(X))
+= q(g(c,b))
+% case 2
+% strategy dis+10_1_urr=full
+% lane cfg:select=28,avatar=1,sac=0,lrs=0,sp=1,spb=0,s2a=0,slsq=0,sup=1,discount=1,goal_tier=-1,sine=-1,lpo=0,fsr=1,bsr=0,urr=2,der=0,cond=0,bce=0,no_br=0,rev_pol=0,kws=0,age_depth=1,fd_mode=0,bd_mode=2,fgj=0,nwc10=0,input_eq_resolution=0,sos=0,unfold_defs=0,tgt=0,vorder=1,hyp_assume=1,split_entry=1,lcm=0,drc=1,doe=0,bs_off=1,vavatar=1,vav_queue=1,vav_fsr=1,add=2,vpp.fde=1,vpp.updr=1,vpp.erd=1,awr=1:1,vq=1,lma=1
+cnf(c2,axiom,(p(f(X0)) | s(X1,b))).
+cnf(c3,axiom,(q(g(c,b)))).
+cnf(c5,negated_conjecture,(~s(X1,X0))).
+cnf(c9,axiom,(~q(f(b)) | ~p(g(c,X0)))).
+cnf(c11,axiom,(p(f(X0)))).
+= ~s(X,X)
+= ~q(f(b))
+= p(f(X))
+= q(g(c,b))
+% case 3
+% strategy lrs+10_1_bs=unit_only
+% lane cfg:select=28,avatar=1,sac=0,lrs=1,sp=1,spb=0,s2a=0,slsq=0,sup=1,discount=0,goal_tier=-1,sine=-1,lpo=0,fsr=1,bsr=0,urr=0,der=0,cond=0,bce=0,no_br=0,rev_pol=0,kws=0,age_depth=1,fd_mode=0,bd_mode=2,fgj=0,nwc10=0,input_eq_resolution=0,sos=0,unfold_defs=0,tgt=0,vorder=1,hyp_assume=1,otter_fd=2,otter_fsr=1,split_entry=1,lcm=0,drc=1,doe=0,bs_off=0,bs_unit=1,vavatar=1,vav_queue=1,vav_fsr=1,add=2,vpp.fde=1,vpp.updr=1,vpp.erd=1,awr=1:1,vq=1,lma=1
+cnf(c1,axiom,(f(X1) = f(a))).
+cnf(c6,axiom,(q(b))).
+cnf(c9,negated_conjecture,(~q(f(b)))).
+cnf(c10,axiom,(b = f(a))).
+= ~q(f(b))
+= q(b)
+= b=f(X)
+% case 4
+% strategy dis+10_1_sac=on
+% lane cfg:select=28,avatar=1,sac=1,lrs=0,sp=1,spb=0,s2a=0,slsq=0,sup=1,discount=1,goal_tier=-1,sine=-1,lpo=0,fsr=1,bsr=0,urr=0,der=0,cond=0,bce=0,no_br=0,rev_pol=0,kws=0,age_depth=1,fd_mode=0,bd_mode=2,fgj=0,nwc10=0,input_eq_resolution=0,sos=0,unfold_defs=0,tgt=0,vorder=1,hyp_assume=1,lcm=0,drc=1,doe=0,bs_off=1,vavatar=1,vav_queue=1,vav_fsr=1,add=2,vpp.fde=1,vpp.updr=1,vpp.erd=1,awr=1:1,vq=1,lma=1
+cnf(c3,axiom,(~q(f(X0)))).
+cnf(c6,axiom,(~u | p(b))).
+cnf(c8,axiom,(f(X0) = X0 | q(g(X0,b)) | u)).
+cnf(c11,axiom,(~q(d))).
+cnf(c12,axiom,(f(b) != d | ~p(a) | g(d,c) != c)).
+= ~q(d)
+= ~q(f(X))
+= ~u
+= X=f(X)|q(g(X,b))
+= c!=g(d,c)
+% case 5
+% strategy lrs+10_1
+% lane cfg:select=28,avatar=1,sac=0,lrs=1,sp=1,spb=0,s2a=0,slsq=0,sup=1,discount=0,goal_tier=-1,sine=-1,lpo=0,fsr=1,bsr=0,urr=0,der=0,cond=0,bce=0,no_br=0,rev_pol=0,kws=0,age_depth=1,fd_mode=0,bd_mode=2,fgj=0,nwc10=0,input_eq_resolution=0,sos=0,unfold_defs=0,tgt=0,vorder=1,hyp_assume=1,otter_fd=2,otter_fsr=1,split_entry=1,lcm=0,drc=1,doe=0,bs_off=1,vavatar=1,vav_queue=1,vav_fsr=1,add=2,vpp.fde=1,vpp.updr=1,vpp.erd=1,awr=1:1,vq=1,lma=1
+cnf(c3,negated_conjecture,(p(g(a,X1)))).
+cnf(c5,axiom,(~q(b) | q(f(a)))).
+cnf(c6,axiom,(f(X0) = f(X0) | ~p(f(b)))).
+= p(g(a,X))
+= ~q(b)
+% case 6
+% strategy ott+10_1
+% lane cfg:select=28,avatar=1,sac=0,lrs=0,sp=1,spb=0,s2a=0,slsq=0,sup=1,discount=0,goal_tier=-1,sine=-1,lpo=0,fsr=1,bsr=0,urr=0,der=0,cond=0,bce=0,no_br=0,rev_pol=0,kws=0,age_depth=1,fd_mode=0,bd_mode=2,fgj=0,nwc10=0,input_eq_resolution=0,sos=0,unfold_defs=0,tgt=0,vorder=1,hyp_assume=1,otter_fd=2,otter_fsr=1,split_entry=1,lcm=0,drc=1,doe=0,bs_off=1,vavatar=1,vav_queue=1,vav_fsr=1,add=2,vpp.fde=1,vpp.updr=1,vpp.erd=1,awr=1:1,vq=1,lma=1
+cnf(c3,negated_conjecture,(p(g(a,X1)))).
+cnf(c5,axiom,(~q(b) | q(f(a)))).
+cnf(c6,axiom,(f(X0) = f(X0) | ~p(f(b)))).
+= p(g(a,X))
+= ~q(b)
+% case 7
+% strategy dis+10_1
+% lane cfg:select=28,avatar=1,sac=0,lrs=0,sp=1,spb=0,s2a=0,slsq=0,sup=1,discount=1,goal_tier=-1,sine=-1,lpo=0,fsr=1,bsr=0,urr=0,der=0,cond=0,bce=0,no_br=0,rev_pol=0,kws=0,age_depth=1,fd_mode=0,bd_mode=2,fgj=0,nwc10=0,input_eq_resolution=0,sos=0,unfold_defs=0,tgt=0,vorder=1,hyp_assume=1,split_entry=1,lcm=0,drc=1,doe=0,bs_off=1,vavatar=1,vav_queue=1,vav_fsr=1,add=2,vpp.fde=1,vpp.updr=1,vpp.erd=1,awr=1:1,vq=1,lma=1
+cnf(c2,axiom,(~s(a,X0))).
+cnf(c4,negated_conjecture,(f(c) = a)).
+cnf(c5,axiom,(s(c,X0))).
+cnf(c8,axiom,(p(X1) | p(g(X0,b)))).
+cnf(c10,axiom,(~p(X0))).
+= a=f(c)
+= ~p(X)
+% case 8
+% strategy dis+10_1
+% lane cfg:select=28,avatar=1,sac=0,lrs=0,sp=1,spb=0,s2a=0,slsq=0,sup=1,discount=1,goal_tier=-1,sine=-1,lpo=0,fsr=1,bsr=0,urr=0,der=0,cond=0,bce=0,no_br=0,rev_pol=0,kws=0,age_depth=1,fd_mode=0,bd_mode=2,fgj=0,nwc10=0,input_eq_resolution=0,sos=0,unfold_defs=0,tgt=0,vorder=1,hyp_assume=1,split_entry=1,lcm=0,drc=1,doe=0,bs_off=1,vavatar=1,vav_queue=1,vav_fsr=1,add=2,vpp.fde=1,vpp.updr=1,vpp.erd=1,awr=1:1,vq=1,lma=1
+cnf(c1,axiom,(~p(X0) | p(X0) | ~q(g(X1,a)))).
+cnf(c2,axiom,(~p(b))).
+cnf(c9,axiom,(q(g(X2,c)))).
+= ~p(b)
+= q(g(X,c))
+% case 9
+% strategy lrs+10_1_add=large
+% lane cfg:select=28,avatar=1,sac=0,lrs=1,sp=1,spb=0,s2a=0,slsq=0,sup=1,discount=0,goal_tier=-1,sine=-1,lpo=0,fsr=1,bsr=0,urr=0,der=0,cond=0,bce=0,no_br=0,rev_pol=0,kws=0,age_depth=1,fd_mode=0,bd_mode=2,fgj=0,nwc10=0,input_eq_resolution=0,sos=0,unfold_defs=0,tgt=0,vorder=1,hyp_assume=1,otter_fd=2,otter_fsr=1,split_entry=1,lcm=0,drc=1,doe=0,bs_off=1,vavatar=1,vav_queue=1,vav_fsr=1,add=2,vpp.fde=1,vpp.updr=1,vpp.erd=1,awr=1:1,vq=1,lma=1
+cnf(c2,axiom,(p(X0) | ~p(X0) | ~s(a,X0))).
+cnf(c3,axiom,(~p(b))).
+cnf(c9,axiom,(s(X0,X0))).
+= ~p(b)
+= s(X,X)
+% case 10
+% strategy dis+10_1_urr=on
+% lane cfg:select=28,avatar=1,sac=0,lrs=0,sp=1,spb=0,s2a=0,slsq=0,sup=1,discount=1,goal_tier=-1,sine=-1,lpo=0,fsr=1,bsr=0,urr=3,der=0,cond=0,bce=0,no_br=0,rev_pol=0,kws=0,age_depth=1,fd_mode=0,bd_mode=2,fgj=0,nwc10=0,input_eq_resolution=0,sos=0,unfold_defs=0,tgt=0,vorder=1,hyp_assume=1,split_entry=1,lcm=0,drc=1,doe=0,bs_off=1,vavatar=1,vav_queue=1,vav_fsr=1,add=2,vpp.fde=1,vpp.updr=1,vpp.erd=1,awr=1:1,vq=1,lma=1
+cnf(c2,axiom,(~s(a,X0))).
+cnf(c4,negated_conjecture,(f(c) = a)).
+cnf(c5,axiom,(s(c,X0))).
+cnf(c8,axiom,(p(X1) | p(g(X0,b)))).
+cnf(c10,axiom,(~p(X0))).
+= a=f(c)
+= ~p(X)
+% case 11
+% strategy lrs+10_1
+% lane cfg:select=28,avatar=1,sac=0,lrs=1,sp=1,spb=0,s2a=0,slsq=0,sup=1,discount=0,goal_tier=-1,sine=-1,lpo=0,fsr=1,bsr=0,urr=0,der=0,cond=0,bce=0,no_br=0,rev_pol=0,kws=0,age_depth=1,fd_mode=0,bd_mode=2,fgj=0,nwc10=0,input_eq_resolution=0,sos=0,unfold_defs=0,tgt=0,vorder=1,hyp_assume=1,otter_fd=2,otter_fsr=1,split_entry=1,lcm=0,drc=1,doe=0,bs_off=1,vavatar=1,vav_queue=1,vav_fsr=1,add=2,vpp.fde=1,vpp.updr=1,vpp.erd=1,awr=1:1,vq=1,lma=1
+cnf(c8,axiom,(p(X1))).
+cnf(c11,axiom,(~p(b))).
+= p(X)
+= ~p(b)
+% case 12
+% strategy ott+10_1
+% lane cfg:select=28,avatar=1,sac=0,lrs=0,sp=1,spb=0,s2a=0,slsq=0,sup=1,discount=0,goal_tier=-1,sine=-1,lpo=0,fsr=1,bsr=0,urr=0,der=0,cond=0,bce=0,no_br=0,rev_pol=0,kws=0,age_depth=1,fd_mode=0,bd_mode=2,fgj=0,nwc10=0,input_eq_resolution=0,sos=0,unfold_defs=0,tgt=0,vorder=1,hyp_assume=1,otter_fd=2,otter_fsr=1,split_entry=1,lcm=0,drc=1,doe=0,bs_off=1,vavatar=1,vav_queue=1,vav_fsr=1,add=2,vpp.fde=1,vpp.updr=1,vpp.erd=1,awr=1:1,vq=1,lma=1
+cnf(c8,axiom,(p(X1))).
+cnf(c11,axiom,(~p(b))).
+= p(X)
+= ~p(b)
+% case 13
+% strategy lrs+10_1_add=large
+% lane cfg:select=28,avatar=1,sac=0,lrs=1,sp=1,spb=0,s2a=0,slsq=0,sup=1,discount=0,goal_tier=-1,sine=-1,lpo=0,fsr=1,bsr=0,urr=0,der=0,cond=0,bce=0,no_br=0,rev_pol=0,kws=0,age_depth=1,fd_mode=0,bd_mode=2,fgj=0,nwc10=0,input_eq_resolution=0,sos=0,unfold_defs=0,tgt=0,vorder=1,hyp_assume=1,otter_fd=2,otter_fsr=1,split_entry=1,lcm=0,drc=1,doe=0,bs_off=1,vavatar=1,vav_queue=1,vav_fsr=1,add=2,vpp.fde=1,vpp.updr=1,vpp.erd=1,awr=1:1,vq=1,lma=1
+cnf(c10,axiom,(p(X0))).
+cnf(c12,negated_conjecture,(~p(g(b,X1)))).
+= ~p(g(b,X))
+= p(X)
+% case 14
+% strategy lrs+10_1_urr=ec_only
+% lane cfg:select=28,avatar=1,sac=0,lrs=1,sp=1,spb=0,s2a=0,slsq=0,sup=1,discount=0,goal_tier=-1,sine=-1,lpo=0,fsr=1,bsr=0,urr=1,der=0,cond=0,bce=0,no_br=0,rev_pol=0,kws=0,age_depth=1,fd_mode=0,bd_mode=2,fgj=0,nwc10=0,input_eq_resolution=0,sos=0,unfold_defs=0,tgt=0,vorder=1,hyp_assume=1,otter_fd=2,otter_fsr=1,split_entry=1,lcm=0,drc=1,doe=0,bs_off=1,vavatar=1,vav_queue=1,vav_fsr=1,add=2,vpp.fde=1,vpp.updr=1,vpp.erd=1,awr=1:1,vq=1,lma=1
+cnf(c10,axiom,(p(X0))).
+cnf(c12,negated_conjecture,(~p(g(b,X1)))).
+= ~p(g(b,X))
+= p(X)
+% case 15
+% strategy lrs+10_1_urr=on:br=off
+% lane cfg:select=28,avatar=1,sac=0,lrs=1,sp=1,spb=0,s2a=0,slsq=0,sup=1,discount=0,goal_tier=-1,sine=-1,lpo=0,fsr=1,bsr=0,urr=3,der=0,cond=0,bce=0,no_br=1,rev_pol=0,kws=0,age_depth=1,fd_mode=0,bd_mode=2,fgj=0,nwc10=0,input_eq_resolution=0,sos=0,unfold_defs=0,tgt=0,vorder=1,hyp_assume=1,otter_fd=2,otter_fsr=1,split_entry=1,lcm=0,drc=1,doe=0,bs_off=1,vavatar=1,vav_queue=1,vav_fsr=1,add=2,vpp.fde=1,vpp.updr=1,vpp.erd=1,awr=1:1,vq=1,lma=1
+cnf(c10,axiom,(p(X0))).
+cnf(c12,negated_conjecture,(~p(g(b,X1)))).
+= ~p(g(b,X))
+= p(X)
+% case 16
+% strategy lrs+10_1_prc=on
+% lane cfg:select=28,avatar=1,sac=0,lrs=1,sp=1,spb=0,s2a=0,slsq=0,sup=1,discount=0,goal_tier=-1,sine=-1,lpo=0,fsr=1,bsr=0,urr=0,der=0,cond=0,bce=0,no_br=0,rev_pol=0,kws=0,age_depth=1,fd_mode=0,bd_mode=2,fgj=0,nwc10=0,input_eq_resolution=0,sos=0,unfold_defs=0,tgt=0,vorder=1,hyp_assume=1,otter_fd=2,otter_fsr=1,split_entry=1,lcm=0,drc=1,prc=1,doe=0,bs_off=1,vavatar=1,vav_queue=1,vav_fsr=1,add=2,vpp.fde=1,vpp.updr=1,vpp.erd=1,awr=1:1,vq=1,lma=1
+cnf(c8,axiom,(p(X1))).
+cnf(c11,axiom,(~p(b))).
+= p(X)
+= ~p(b)
+% case 17
+% strategy lrs+10_1_add=large
+% lane cfg:select=28,avatar=1,sac=0,lrs=1,sp=1,spb=0,s2a=0,slsq=0,sup=1,discount=0,goal_tier=-1,sine=-1,lpo=0,fsr=1,bsr=0,urr=0,der=0,cond=0,bce=0,no_br=0,rev_pol=0,kws=0,age_depth=1,fd_mode=0,bd_mode=2,fgj=0,nwc10=0,input_eq_resolution=0,sos=0,unfold_defs=0,tgt=0,vorder=1,hyp_assume=1,otter_fd=2,otter_fsr=1,split_entry=1,lcm=0,drc=1,doe=0,bs_off=1,vavatar=1,vav_queue=1,vav_fsr=1,add=2,vpp.fde=1,vpp.updr=1,vpp.erd=1,awr=1:1,vq=1,lma=1
+cnf(c5,axiom,(~p(X1) | ~s(X0,X0))).
+cnf(c8,axiom,(~q(f(b)) | q(f(a)) | p(f(b)))).
+cnf(c9,axiom,(s(X0,X0) | s(a,X0))).
+= ~q(f(b))
+= ~s(X,X)
+= s(X,X)|s(a,X)
+= ~p(X)
+= s(a,a)
+% case 18
+% strategy lrs+10_1_urr=ec_only
+% lane cfg:select=28,avatar=1,sac=0,lrs=1,sp=1,spb=0,s2a=0,slsq=0,sup=1,discount=0,goal_tier=-1,sine=-1,lpo=0,fsr=1,bsr=0,urr=1,der=0,cond=0,bce=0,no_br=0,rev_pol=0,kws=0,age_depth=1,fd_mode=0,bd_mode=2,fgj=0,nwc10=0,input_eq_resolution=0,sos=0,unfold_defs=0,tgt=0,vorder=1,hyp_assume=1,otter_fd=2,otter_fsr=1,split_entry=1,lcm=0,drc=1,doe=0,bs_off=1,vavatar=1,vav_queue=1,vav_fsr=1,add=2,vpp.fde=1,vpp.updr=1,vpp.erd=1,awr=1:1,vq=1,lma=1
+cnf(c4,axiom,(p(a) | ~p(g(X0,X0)))).
+cnf(c5,axiom,(~p(X1) | ~s(X0,X0))).
+cnf(c8,axiom,(~q(f(b)) | q(f(a)) | p(f(b)))).
+cnf(c9,axiom,(p(X0) | s(X0,X0) | s(a,X0))).
+= ~q(f(b))
+= ~s(X,X)
+= ~p(g(X,X))
+= p(X)|s(X,X)|s(a,X)
+= ~p(X)
+= s(a,a)
+% case 19
+% strategy lrs+10_1_sos=on
+% lane cfg:select=28,avatar=1,sac=0,lrs=1,sp=1,spb=0,s2a=0,slsq=0,sup=1,discount=0,goal_tier=-1,sine=-1,lpo=0,fsr=1,bsr=0,urr=0,der=0,cond=0,bce=0,no_br=0,rev_pol=0,kws=0,age_depth=1,fd_mode=0,bd_mode=2,fgj=0,nwc10=0,input_eq_resolution=0,sos=2,unfold_defs=0,tgt=0,vorder=1,hyp_assume=1,otter_fd=2,otter_fsr=1,split_entry=1,lcm=0,drc=1,doe=0,bs_off=1,vavatar=1,vav_queue=1,vav_fsr=1,add=2,vpp.fde=1,vpp.updr=1,vpp.erd=1,awr=1:1,vq=1,lma=1
+cnf(c3,axiom,(q(X0) | f(X1) != f(f(a)))).
+cnf(c5,negated_conjecture,(~q(c))).
+cnf(c6,axiom,(q(X0) | f(X2) = f(f(X1)) | c = X2)).
+= f(X)!=f(f(a))|q(X)
+= X=c|f(X)=f(f(X))|q(X)
+= ~q(c)
+= X=c|f(X)=f(f(X))
+= X=c
+= c=f(a)
+= q(X)
+= c!=f(a)
+= f(X)!=f(f(X))
+% case 20
+% strategy lrs+10_1_bs=unit_only
+% lane cfg:select=28,avatar=1,sac=0,lrs=1,sp=1,spb=0,s2a=0,slsq=0,sup=1,discount=0,goal_tier=-1,sine=-1,lpo=0,fsr=1,bsr=0,urr=0,der=0,cond=0,bce=0,no_br=0,rev_pol=0,kws=0,age_depth=1,fd_mode=0,bd_mode=2,fgj=0,nwc10=0,input_eq_resolution=0,sos=0,unfold_defs=0,tgt=0,vorder=1,hyp_assume=1,otter_fd=2,otter_fsr=1,split_entry=1,lcm=0,drc=1,doe=0,bs_off=0,bs_unit=1,vavatar=1,vav_queue=1,vav_fsr=1,add=2,vpp.fde=1,vpp.updr=1,vpp.erd=1,awr=1:1,vq=1,lma=1
+cnf(c1,negated_conjecture,(g(X0,X0) = X1)).
+cnf(c2,axiom,(p(f(X0)))).
+cnf(c3,axiom,(f(b) = g(X0,X0) | q(b))).
+cnf(c4,axiom,(~s(X0,a))).
+cnf(c8,axiom,(~p(a) | ~q(b) | b = f(b))).
+cnf(c9,negated_conjecture,(s(X2,X2))).
+cnf(c11,axiom,(~q(a))).
+= s(X,X)
+= X=g(X,X)
+= X=X
+= ~q(a)
+= ~q(X)
+= q(b)
+= ~p(a)
+= p(f(X))
+= p(X)
+= ~s(X,a)
+% case 21
+% strategy lrs+10_1_anc=all
+% lane cfg:select=28,avatar=1,sac=0,lrs=1,sp=1,spb=0,s2a=0,slsq=0,sup=1,discount=0,goal_tier=-1,sine=-1,lpo=0,fsr=1,bsr=0,urr=0,der=0,cond=0,bce=0,no_br=0,rev_pol=0,kws=0,age_depth=1,fd_mode=0,bd_mode=2,fgj=0,nwc10=0,input_eq_resolution=0,sos=0,unfold_defs=0,tgt=0,vorder=1,hyp_assume=1,otter_fd=2,otter_fsr=1,split_entry=1,lcm=0,drc=1,doe=0,bs_off=1,vavatar=1,vav_queue=1,vav_fsr=1,anc=3,add=2,vpp.fde=1,vpp.updr=1,vpp.erd=1,awr=1:1,vq=1,lma=1
+cnf(c5,axiom,(g(b,a) = g(a,a) | q(b))).
+cnf(c6,axiom,(~q(f(a)))).
+cnf(c7,axiom,(X1 = X0)).
+cnf(c8,axiom,(f(X1) = X1 | ~q(X0) | f(X1) != a)).
+= q(b)
+= X=X
+= q(X)
+= ~q(f(a))
+= ~q(X)
+= ~q(b)
+= X=f(X)|a!=f(X)
+% case 22
+% strategy dis+10_1_sac=on
+% lane cfg:select=28,avatar=1,sac=1,lrs=0,sp=1,spb=0,s2a=0,slsq=0,sup=1,discount=1,goal_tier=-1,sine=-1,lpo=0,fsr=1,bsr=0,urr=0,der=0,cond=0,bce=0,no_br=0,rev_pol=0,kws=0,age_depth=1,fd_mode=0,bd_mode=2,fgj=0,nwc10=0,input_eq_resolution=0,sos=0,unfold_defs=0,tgt=0,vorder=1,hyp_assume=1,lcm=0,drc=1,doe=0,bs_off=1,vavatar=1,vav_queue=1,vav_fsr=1,add=2,vpp.fde=1,vpp.updr=1,vpp.erd=1,awr=1:1,vq=1,lma=1
+cnf(c1,axiom,(~q(f(X2)) | p(g(b,X0)))).
+cnf(c2,axiom,(g(X1,X2) = f(X1))).
+cnf(c4,axiom,(X0 = f(X0))).
+cnf(c10,axiom,(~p(b) | q(X1))).
+cnf(c11,axiom,(X0 = f(X1))).
+= X=f(X)
+= ~p(b)
+= X=f(X)
+= X=X
+= ~q(X)
+= ~p(X)
+% case 23
+% strategy dis+10_1
+% lane cfg:select=28,avatar=1,sac=0,lrs=0,sp=1,spb=0,s2a=0,slsq=0,sup=1,discount=1,goal_tier=-1,sine=-1,lpo=0,fsr=1,bsr=0,urr=0,der=0,cond=0,bce=0,no_br=0,rev_pol=0,kws=0,age_depth=1,fd_mode=0,bd_mode=2,fgj=0,nwc10=0,input_eq_resolution=0,sos=0,unfold_defs=0,tgt=0,vorder=1,hyp_assume=1,split_entry=1,lcm=0,drc=1,doe=0,bs_off=1,vavatar=1,vav_queue=1,vav_fsr=1,add=2,vpp.fde=1,vpp.updr=1,vpp.erd=1,awr=1:1,vq=1,lma=1
+cnf(c1,axiom,(q(X0))).
+cnf(c6,axiom,(p(X1) | ~q(X2))).
+cnf(c7,negated_conjecture,(~p(X1) | ~p(X0))).
+= ~p(X)
+= q(X)
+% case 24
+% strategy dis+10_1_urr=full
+% lane cfg:select=28,avatar=1,sac=0,lrs=0,sp=1,spb=0,s2a=0,slsq=0,sup=1,discount=1,goal_tier=-1,sine=-1,lpo=0,fsr=1,bsr=0,urr=2,der=0,cond=0,bce=0,no_br=0,rev_pol=0,kws=0,age_depth=1,fd_mode=0,bd_mode=2,fgj=0,nwc10=0,input_eq_resolution=0,sos=0,unfold_defs=0,tgt=0,vorder=1,hyp_assume=1,split_entry=1,lcm=0,drc=1,doe=0,bs_off=1,vavatar=1,vav_queue=1,vav_fsr=1,add=2,vpp.fde=1,vpp.updr=1,vpp.erd=1,awr=1:1,vq=1,lma=1
+cnf(c1,axiom,(q(X0))).
+cnf(c6,axiom,(p(X1) | ~q(X2))).
+cnf(c7,negated_conjecture,(~p(X1) | ~p(X0))).
+= ~p(X)
+= q(X)
+% case 25
+% strategy lrs+10_1
+% lane cfg:select=28,avatar=1,sac=0,lrs=1,sp=1,spb=0,s2a=0,slsq=0,sup=1,discount=0,goal_tier=-1,sine=-1,lpo=0,fsr=1,bsr=0,urr=0,der=0,cond=0,bce=0,no_br=0,rev_pol=0,kws=0,age_depth=1,fd_mode=0,bd_mode=2,fgj=0,nwc10=0,input_eq_resolution=0,sos=0,unfold_defs=0,tgt=0,vorder=1,hyp_assume=1,otter_fd=2,otter_fsr=1,split_entry=1,lcm=0,drc=1,doe=0,bs_off=1,vavatar=1,vav_queue=1,vav_fsr=1,add=2,vpp.fde=1,vpp.updr=1,vpp.erd=1,awr=1:1,vq=1,lma=1
+cnf(c5,axiom,(X1 != X0 | X0 = g(X1,X0))).
+cnf(c7,axiom,(X1 = g(b,X2))).
+= X=g(b,X)
+= X=g(X,X)
+= X=X
+% case 26
+% strategy dis+10_1
+% lane cfg:select=28,avatar=1,sac=0,lrs=0,sp=1,spb=0,s2a=0,slsq=0,sup=1,discount=1,goal_tier=-1,sine=-1,lpo=0,fsr=1,bsr=0,urr=0,der=0,cond=0,bce=0,no_br=0,rev_pol=0,kws=0,age_depth=1,fd_mode=0,bd_mode=2,fgj=0,nwc10=0,input_eq_resolution=0,sos=0,unfold_defs=0,tgt=0,vorder=1,hyp_assume=1,split_entry=1,lcm=0,drc=1,doe=0,bs_off=1,vavatar=1,vav_queue=1,vav_fsr=1,add=2,vpp.fde=1,vpp.updr=1,vpp.erd=1,awr=1:1,vq=1,lma=1
+cnf(c3,axiom,(~s(b,X1))).
+cnf(c4,axiom,(X0 != a | s(d,X1))).
+cnf(c5,axiom,(~p(f(X0)))).
+cnf(c7,axiom,(p(f(a)))).
+= ~s(b,X)
+= ~p(f(X))
+% case 27
+% strategy dis+10_1_urr=on
+% lane cfg:select=28,avatar=1,sac=0,lrs=0,sp=1,spb=0,s2a=0,slsq=0,sup=1,discount=1,goal_tier=-1,sine=-1,lpo=0,fsr=1,bsr=0,urr=3,der=0,cond=0,bce=0,no_br=0,rev_pol=0,kws=0,age_depth=1,fd_mode=0,bd_mode=2,fgj=0,nwc10=0,input_eq_resolution=0,sos=0,unfold_defs=0,tgt=0,vorder=1,hyp_assume=1,split_entry=1,lcm=0,drc=1,doe=0,bs_off=1,vavatar=1,vav_queue=1,vav_fsr=1,add=2,vpp.fde=1,vpp.updr=1,vpp.erd=1,awr=1:1,vq=1,lma=1
+cnf(c3,axiom,(~s(b,X1))).
+cnf(c4,axiom,(X0 != a | s(d,X1))).
+cnf(c5,axiom,(~p(f(X0)))).
+cnf(c7,axiom,(p(f(a)))).
+= ~s(b,X)
+= ~p(f(X))
+% case 28
+% strategy lrs+10_1_bs=unit_only
+% lane cfg:select=28,avatar=1,sac=0,lrs=1,sp=1,spb=0,s2a=0,slsq=0,sup=1,discount=0,goal_tier=-1,sine=-1,lpo=0,fsr=1,bsr=0,urr=0,der=0,cond=0,bce=0,no_br=0,rev_pol=0,kws=0,age_depth=1,fd_mode=0,bd_mode=2,fgj=0,nwc10=0,input_eq_resolution=0,sos=0,unfold_defs=0,tgt=0,vorder=1,hyp_assume=1,otter_fd=2,otter_fsr=1,split_entry=1,lcm=0,drc=1,doe=0,bs_off=0,bs_unit=1,vavatar=1,vav_queue=1,vav_fsr=1,add=2,vpp.fde=1,vpp.updr=1,vpp.erd=1,awr=1:1,vq=1,lma=1
+cnf(c5,axiom,(X1 != X0 | X0 = g(X1,X0))).
+cnf(c7,axiom,(X1 = g(b,X2))).
+= X=g(b,X)
+= X=X
+% case 29
+% strategy dis+10_1_flr=on
+% lane cfg:select=28,avatar=1,sac=0,lrs=0,sp=1,spb=0,s2a=0,slsq=0,sup=1,discount=1,goal_tier=-1,sine=-1,lpo=0,fsr=1,bsr=0,urr=0,der=0,cond=0,bce=0,no_br=0,rev_pol=0,kws=0,age_depth=1,fd_mode=0,bd_mode=2,fgj=0,nwc10=0,input_eq_resolution=0,sos=0,unfold_defs=0,tgt=0,vorder=1,hyp_assume=1,split_entry=1,lcm=0,drc=1,doe=0,bs_off=1,flr=1,vavatar=1,vav_queue=1,vav_fsr=1,add=2,vpp.fde=1,vpp.updr=1,vpp.erd=1,awr=1:1,vq=1,lma=1
+cnf(c3,axiom,(~s(b,X1))).
+cnf(c4,axiom,(X0 != a | s(d,X1))).
+cnf(c5,axiom,(~p(f(X0)))).
+cnf(c7,axiom,(p(f(a)))).
+= ~s(b,X)
+= ~p(f(X))
+% case 30
+% strategy dis+10_1_sac=on
+% lane cfg:select=28,avatar=1,sac=1,lrs=0,sp=1,spb=0,s2a=0,slsq=0,sup=1,discount=1,goal_tier=-1,sine=-1,lpo=0,fsr=1,bsr=0,urr=0,der=0,cond=0,bce=0,no_br=0,rev_pol=0,kws=0,age_depth=1,fd_mode=0,bd_mode=2,fgj=0,nwc10=0,input_eq_resolution=0,sos=0,unfold_defs=0,tgt=0,vorder=1,hyp_assume=1,lcm=0,drc=1,doe=0,bs_off=1,vavatar=1,vav_queue=1,vav_fsr=1,add=2,vpp.fde=1,vpp.updr=1,vpp.erd=1,awr=1:1,vq=1,lma=1
+cnf(c2,axiom,(p(f(a)))).
+cnf(c3,axiom,(~q(f(a)))).
+cnf(c4,negated_conjecture,(~p(a))).
+cnf(c6,axiom,(b = f(X2))).
+cnf(c15,axiom,(c != X0 | q(b))).
+= ~p(a)
+= p(b)
+= ~q(b)
+% case 31
+% strategy lrs+10_1
+% lane cfg:select=28,avatar=1,sac=0,lrs=1,sp=1,spb=0,s2a=0,slsq=0,sup=1,discount=0,goal_tier=-1,sine=-1,lpo=0,fsr=1,bsr=0,urr=0,der=0,cond=0,bce=0,no_br=0,rev_pol=0,kws=0,age_depth=1,fd_mode=0,bd_mode=2,fgj=0,nwc10=0,input_eq_resolution=0,sos=0,unfold_defs=0,tgt=0,vorder=1,hyp_assume=1,otter_fd=2,otter_fsr=1,split_entry=1,lcm=0,drc=1,doe=0,bs_off=1,vavatar=1,vav_queue=1,vav_fsr=1,add=2,vpp.fde=1,vpp.updr=1,vpp.erd=1,awr=1:1,vq=1,lma=1
+cnf(c4,axiom,(a = X0)).
+cnf(c9,axiom,(g(X1,b) = X0 | g(X1,X2) != X2 | X1 != g(c,d))).
+= X=a
+= X=X
+% case 32
+% strategy ott+10_1
+% lane cfg:select=28,avatar=1,sac=0,lrs=0,sp=1,spb=0,s2a=0,slsq=0,sup=1,discount=0,goal_tier=-1,sine=-1,lpo=0,fsr=1,bsr=0,urr=0,der=0,cond=0,bce=0,no_br=0,rev_pol=0,kws=0,age_depth=1,fd_mode=0,bd_mode=2,fgj=0,nwc10=0,input_eq_resolution=0,sos=0,unfold_defs=0,tgt=0,vorder=1,hyp_assume=1,otter_fd=2,otter_fsr=1,split_entry=1,lcm=0,drc=1,doe=0,bs_off=1,vavatar=1,vav_queue=1,vav_fsr=1,add=2,vpp.fde=1,vpp.updr=1,vpp.erd=1,awr=1:1,vq=1,lma=1
+cnf(c4,axiom,(a = X0)).
+cnf(c9,axiom,(g(X1,b) = X0 | g(X1,X2) != X2 | X1 != g(c,d))).
+= X=a
+= X=X
+% case 33
+% strategy dis+10_1
+% lane cfg:select=28,avatar=1,sac=0,lrs=0,sp=1,spb=0,s2a=0,slsq=0,sup=1,discount=1,goal_tier=-1,sine=-1,lpo=0,fsr=1,bsr=0,urr=0,der=0,cond=0,bce=0,no_br=0,rev_pol=0,kws=0,age_depth=1,fd_mode=0,bd_mode=2,fgj=0,nwc10=0,input_eq_resolution=0,sos=0,unfold_defs=0,tgt=0,vorder=1,hyp_assume=1,split_entry=1,lcm=0,drc=1,doe=0,bs_off=1,vavatar=1,vav_queue=1,vav_fsr=1,add=2,vpp.fde=1,vpp.updr=1,vpp.erd=1,awr=1:1,vq=1,lma=1
+cnf(c4,axiom,(a = X0)).
+cnf(c5,axiom,(d = f(c))).
+= X=a
+= X=X
+% case 34
+% strategy dis+10_1_urr=on
+% lane cfg:select=28,avatar=1,sac=0,lrs=0,sp=1,spb=0,s2a=0,slsq=0,sup=1,discount=1,goal_tier=-1,sine=-1,lpo=0,fsr=1,bsr=0,urr=3,der=0,cond=0,bce=0,no_br=0,rev_pol=0,kws=0,age_depth=1,fd_mode=0,bd_mode=2,fgj=0,nwc10=0,input_eq_resolution=0,sos=0,unfold_defs=0,tgt=0,vorder=1,hyp_assume=1,split_entry=1,lcm=0,drc=1,doe=0,bs_off=1,vavatar=1,vav_queue=1,vav_fsr=1,add=2,vpp.fde=1,vpp.updr=1,vpp.erd=1,awr=1:1,vq=1,lma=1
+cnf(c4,axiom,(a = X0)).
+cnf(c5,axiom,(d = f(c))).
+= X=a
+= X=X
+% case 35
+% strategy lrs+10_1_prc=on
+% lane cfg:select=28,avatar=1,sac=0,lrs=1,sp=1,spb=0,s2a=0,slsq=0,sup=1,discount=0,goal_tier=-1,sine=-1,lpo=0,fsr=1,bsr=0,urr=0,der=0,cond=0,bce=0,no_br=0,rev_pol=0,kws=0,age_depth=1,fd_mode=0,bd_mode=2,fgj=0,nwc10=0,input_eq_resolution=0,sos=0,unfold_defs=0,tgt=0,vorder=1,hyp_assume=1,otter_fd=2,otter_fsr=1,split_entry=1,lcm=0,drc=1,prc=1,doe=0,bs_off=1,vavatar=1,vav_queue=1,vav_fsr=1,add=2,vpp.fde=1,vpp.updr=1,vpp.erd=1,awr=1:1,vq=1,lma=1
+cnf(c4,axiom,(a = X0)).
+cnf(c9,axiom,(g(X1,b) = X0 | g(X1,X2) != X2 | X1 != g(c,d))).
+= X=a
+= X=X
+% case 36
+% strategy dis+10_1_sac=on
+% lane cfg:select=28,avatar=1,sac=1,lrs=0,sp=1,spb=0,s2a=0,slsq=0,sup=1,discount=1,goal_tier=-1,sine=-1,lpo=0,fsr=1,bsr=0,urr=0,der=0,cond=0,bce=0,no_br=0,rev_pol=0,kws=0,age_depth=1,fd_mode=0,bd_mode=2,fgj=0,nwc10=0,input_eq_resolution=0,sos=0,unfold_defs=0,tgt=0,vorder=1,hyp_assume=1,lcm=0,drc=1,doe=0,bs_off=1,vavatar=1,vav_queue=1,vav_fsr=1,add=2,vpp.fde=1,vpp.updr=1,vpp.erd=1,awr=1:1,vq=1,lma=1
+cnf(c4,axiom,(a = X0)).
+cnf(c5,axiom,(d = f(c))).
+= X=a
+= X=X
+% case 37
+% strategy lrs+10_1_anc=all
+% lane cfg:select=28,avatar=1,sac=0,lrs=1,sp=1,spb=0,s2a=0,slsq=0,sup=1,discount=0,goal_tier=-1,sine=-1,lpo=0,fsr=1,bsr=0,urr=0,der=0,cond=0,bce=0,no_br=0,rev_pol=0,kws=0,age_depth=1,fd_mode=0,bd_mode=2,fgj=0,nwc10=0,input_eq_resolution=0,sos=0,unfold_defs=0,tgt=0,vorder=1,hyp_assume=1,otter_fd=2,otter_fsr=1,split_entry=1,lcm=0,drc=1,doe=0,bs_off=1,vavatar=1,vav_queue=1,vav_fsr=1,anc=3,add=2,vpp.fde=1,vpp.updr=1,vpp.erd=1,awr=1:1,vq=1,lma=1
+cnf(c6,axiom,(X0 = f(b))).
+cnf(c12,axiom,(f(b) != X0 | a != X0)).
+= a!=f(b)
+= X=f(b)
+= X!=a
+% case 38
+% strategy lrs+10_1
+% lane cfg:select=28,avatar=1,sac=0,lrs=1,sp=1,spb=0,s2a=0,slsq=0,sup=1,discount=0,goal_tier=-1,sine=-1,lpo=0,fsr=1,bsr=0,urr=0,der=0,cond=0,bce=0,no_br=0,rev_pol=0,kws=0,age_depth=1,fd_mode=0,bd_mode=2,fgj=0,nwc10=0,input_eq_resolution=0,sos=0,unfold_defs=0,tgt=0,vorder=1,hyp_assume=1,otter_fd=2,otter_fsr=1,split_entry=1,lcm=0,drc=1,doe=0,bs_off=1,vavatar=1,vav_queue=1,vav_fsr=1,add=2,vpp.fde=1,vpp.updr=1,vpp.erd=1,awr=1:1,vq=1,lma=1
+cnf(c5,negated_conjecture,(b = X2)).
+= X=b
+= X=X
+% case 39
+% strategy ott+10_1
+% lane cfg:select=28,avatar=1,sac=0,lrs=0,sp=1,spb=0,s2a=0,slsq=0,sup=1,discount=0,goal_tier=-1,sine=-1,lpo=0,fsr=1,bsr=0,urr=0,der=0,cond=0,bce=0,no_br=0,rev_pol=0,kws=0,age_depth=1,fd_mode=0,bd_mode=2,fgj=0,nwc10=0,input_eq_resolution=0,sos=0,unfold_defs=0,tgt=0,vorder=1,hyp_assume=1,otter_fd=2,otter_fsr=1,split_entry=1,lcm=0,drc=1,doe=0,bs_off=1,vavatar=1,vav_queue=1,vav_fsr=1,add=2,vpp.fde=1,vpp.updr=1,vpp.erd=1,awr=1:1,vq=1,lma=1
+cnf(c5,negated_conjecture,(b = X2)).
+= X=b
+= X=X
+% case 40
+% strategy dis+10_1
+% lane cfg:select=28,avatar=1,sac=0,lrs=0,sp=1,spb=0,s2a=0,slsq=0,sup=1,discount=1,goal_tier=-1,sine=-1,lpo=0,fsr=1,bsr=0,urr=0,der=0,cond=0,bce=0,no_br=0,rev_pol=0,kws=0,age_depth=1,fd_mode=0,bd_mode=2,fgj=0,nwc10=0,input_eq_resolution=0,sos=0,unfold_defs=0,tgt=0,vorder=1,hyp_assume=1,split_entry=1,lcm=0,drc=1,doe=0,bs_off=1,vavatar=1,vav_queue=1,vav_fsr=1,add=2,vpp.fde=1,vpp.updr=1,vpp.erd=1,awr=1:1,vq=1,lma=1
+cnf(c7,axiom,(f(X2) = X1)).
+= X=f(X)
+= X=X
+% case 41
+% strategy dis+10_1
+% lane cfg:select=28,avatar=1,sac=0,lrs=0,sp=1,spb=0,s2a=0,slsq=0,sup=1,discount=1,goal_tier=-1,sine=-1,lpo=0,fsr=1,bsr=0,urr=0,der=0,cond=0,bce=0,no_br=0,rev_pol=0,kws=0,age_depth=1,fd_mode=0,bd_mode=2,fgj=0,nwc10=0,input_eq_resolution=0,sos=0,unfold_defs=0,tgt=0,vorder=1,hyp_assume=1,split_entry=1,lcm=0,drc=1,doe=0,bs_off=1,vavatar=1,vav_queue=1,vav_fsr=1,add=2,vpp.fde=1,vpp.updr=1,vpp.erd=1,awr=1:1,vq=1,lma=1
+cnf(c2,axiom,(~q(g(a,b)))).
+cnf(c4,axiom,(q(f(a)))).
+= q(f(a))
+= ~q(g(a,b))
+% case 42
+% strategy lrs+10_1_add=large
+% lane cfg:select=28,avatar=1,sac=0,lrs=1,sp=1,spb=0,s2a=0,slsq=0,sup=1,discount=0,goal_tier=-1,sine=-1,lpo=0,fsr=1,bsr=0,urr=0,der=0,cond=0,bce=0,no_br=0,rev_pol=0,kws=0,age_depth=1,fd_mode=0,bd_mode=2,fgj=0,nwc10=0,input_eq_resolution=0,sos=0,unfold_defs=0,tgt=0,vorder=1,hyp_assume=1,otter_fd=2,otter_fsr=1,split_entry=1,lcm=0,drc=1,doe=0,bs_off=1,vavatar=1,vav_queue=1,vav_fsr=1,add=2,vpp.fde=1,vpp.updr=1,vpp.erd=1,awr=1:1,vq=1,lma=1
+cnf(c5,axiom,(q(d))).
+cnf(c7,negated_conjecture,(~q(f(a)))).
+= ~q(f(a))
+= q(d)
+% case 43
+% strategy dis+10_1_urr=on
+% lane cfg:select=28,avatar=1,sac=0,lrs=0,sp=1,spb=0,s2a=0,slsq=0,sup=1,discount=1,goal_tier=-1,sine=-1,lpo=0,fsr=1,bsr=0,urr=3,der=0,cond=0,bce=0,no_br=0,rev_pol=0,kws=0,age_depth=1,fd_mode=0,bd_mode=2,fgj=0,nwc10=0,input_eq_resolution=0,sos=0,unfold_defs=0,tgt=0,vorder=1,hyp_assume=1,split_entry=1,lcm=0,drc=1,doe=0,bs_off=1,vavatar=1,vav_queue=1,vav_fsr=1,add=2,vpp.fde=1,vpp.updr=1,vpp.erd=1,awr=1:1,vq=1,lma=1
+cnf(c7,axiom,(f(X2) = X1)).
+= X=f(X)
+= X=X
+% case 44
+% strategy dis+10_1_urr=on
+% lane cfg:select=28,avatar=1,sac=0,lrs=0,sp=1,spb=0,s2a=0,slsq=0,sup=1,discount=1,goal_tier=-1,sine=-1,lpo=0,fsr=1,bsr=0,urr=3,der=0,cond=0,bce=0,no_br=0,rev_pol=0,kws=0,age_depth=1,fd_mode=0,bd_mode=2,fgj=0,nwc10=0,input_eq_resolution=0,sos=0,unfold_defs=0,tgt=0,vorder=1,hyp_assume=1,split_entry=1,lcm=0,drc=1,doe=0,bs_off=1,vavatar=1,vav_queue=1,vav_fsr=1,add=2,vpp.fde=1,vpp.updr=1,vpp.erd=1,awr=1:1,vq=1,lma=1
+cnf(c4,axiom,(p(f(X2)) | X2 = f(b))).
+cnf(c6,axiom,(g(b,X0) = a | ~p(X0))).
+cnf(c7,axiom,(f(X2) != X2)).
+= X!=f(X)
+= X=f(b)|p(f(X))
+= p(f(b))
+= a=g(b,X)|~p(X)
+= p(f(f(f(b))))
+= X=f(b)|a=g(b,f(X))
+= a=g(b,f(b))
+= a=g(b,f(f(f(b))))
+% case 45
+% strategy lrs+10_1_urr=ec_only
+% lane cfg:select=28,avatar=1,sac=0,lrs=1,sp=1,spb=0,s2a=0,slsq=0,sup=1,discount=0,goal_tier=-1,sine=-1,lpo=0,fsr=1,bsr=0,urr=1,der=0,cond=0,bce=0,no_br=0,rev_pol=0,kws=0,age_depth=1,fd_mode=0,bd_mode=2,fgj=0,nwc10=0,input_eq_resolution=0,sos=0,unfold_defs=0,tgt=0,vorder=1,hyp_assume=1,otter_fd=2,otter_fsr=1,split_entry=1,lcm=0,drc=1,doe=0,bs_off=1,vavatar=1,vav_queue=1,vav_fsr=1,add=2,vpp.fde=1,vpp.updr=1,vpp.erd=1,awr=1:1,vq=1,lma=1
+cnf(c5,negated_conjecture,(p(X0) | p(f(X1)))).
+cnf(c10,axiom,(~p(f(b)))).
+= p(X)
+= ~p(f(b))
+= p(f(X))
+% case 46
+% strategy lrs+10_1_urr=on:br=off
+% lane cfg:select=28,avatar=1,sac=0,lrs=1,sp=1,spb=0,s2a=0,slsq=0,sup=1,discount=0,goal_tier=-1,sine=-1,lpo=0,fsr=1,bsr=0,urr=3,der=0,cond=0,bce=0,no_br=1,rev_pol=0,kws=0,age_depth=1,fd_mode=0,bd_mode=2,fgj=0,nwc10=0,input_eq_resolution=0,sos=0,unfold_defs=0,tgt=0,vorder=1,hyp_assume=1,otter_fd=2,otter_fsr=1,split_entry=1,lcm=0,drc=1,doe=0,bs_off=1,vavatar=1,vav_queue=1,vav_fsr=1,add=2,vpp.fde=1,vpp.updr=1,vpp.erd=1,awr=1:1,vq=1,lma=1
+cnf(c5,negated_conjecture,(p(X0) | p(f(X1)))).
+cnf(c10,axiom,(~p(f(b)))).
+= p(X)
+= ~p(f(b))
+= p(f(X))
+% case 47
+% strategy lrs+10_1
+% lane cfg:select=28,avatar=1,sac=0,lrs=1,sp=1,spb=0,s2a=0,slsq=0,sup=1,discount=0,goal_tier=-1,sine=-1,lpo=0,fsr=1,bsr=0,urr=0,der=0,cond=0,bce=0,no_br=0,rev_pol=0,kws=0,age_depth=1,fd_mode=0,bd_mode=2,fgj=0,nwc10=0,input_eq_resolution=0,sos=0,unfold_defs=0,tgt=0,vorder=1,hyp_assume=1,otter_fd=2,otter_fsr=1,split_entry=1,lcm=0,drc=1,doe=0,bs_off=1,vavatar=1,vav_queue=1,vav_fsr=1,add=2,vpp.fde=1,vpp.updr=1,vpp.erd=1,awr=1:1,vq=1,lma=1
+cnf(c1,axiom,(p(f(X0)))).
+cnf(c5,axiom,(q(f(X0)))).
+cnf(c6,negated_conjecture,(~q(g(b,d)) | ~p(f(d)))).
+cnf(c8,axiom,(d = f(d))).
+= ~q(g(b,d))
+= p(f(X))
+= q(f(X))
+= d=f(d)
+= p(d)
+= q(d)
+% case 48
+% strategy ott+10_1
+% lane cfg:select=28,avatar=1,sac=0,lrs=0,sp=1,spb=0,s2a=0,slsq=0,sup=1,discount=0,goal_tier=-1,sine=-1,lpo=0,fsr=1,bsr=0,urr=0,der=0,cond=0,bce=0,no_br=0,rev_pol=0,kws=0,age_depth=1,fd_mode=0,bd_mode=2,fgj=0,nwc10=0,input_eq_resolution=0,sos=0,unfold_defs=0,tgt=0,vorder=1,hyp_assume=1,otter_fd=2,otter_fsr=1,split_entry=1,lcm=0,drc=1,doe=0,bs_off=1,vavatar=1,vav_queue=1,vav_fsr=1,add=2,vpp.fde=1,vpp.updr=1,vpp.erd=1,awr=1:1,vq=1,lma=1
+cnf(c1,axiom,(p(f(X0)))).
+cnf(c5,axiom,(q(f(X0)))).
+cnf(c6,negated_conjecture,(~q(g(b,d)) | ~p(f(d)))).
+cnf(c8,axiom,(d = f(d))).
+= ~q(g(b,d))
+= p(f(X))
+= q(f(X))
+= d=f(d)
+= p(d)
+= q(d)
+% case 49
+% strategy lrs+10_1_prc=on
+% lane cfg:select=28,avatar=1,sac=0,lrs=1,sp=1,spb=0,s2a=0,slsq=0,sup=1,discount=0,goal_tier=-1,sine=-1,lpo=0,fsr=1,bsr=0,urr=0,der=0,cond=0,bce=0,no_br=0,rev_pol=0,kws=0,age_depth=1,fd_mode=0,bd_mode=2,fgj=0,nwc10=0,input_eq_resolution=0,sos=0,unfold_defs=0,tgt=0,vorder=1,hyp_assume=1,otter_fd=2,otter_fsr=1,split_entry=1,lcm=0,drc=1,prc=1,doe=0,bs_off=1,vavatar=1,vav_queue=1,vav_fsr=1,add=2,vpp.fde=1,vpp.updr=1,vpp.erd=1,awr=1:1,vq=1,lma=1
+cnf(c1,axiom,(p(f(X0)))).
+cnf(c5,axiom,(q(f(X0)))).
+cnf(c6,negated_conjecture,(~q(g(b,d)) | ~p(f(d)))).
+cnf(c8,axiom,(d = f(d))).
+= ~q(g(b,d))
+= p(f(X))
+= q(f(X))
+= d=f(d)
+= p(d)
+= q(d)
+% case 50
+% strategy lrs+10_1_bs=unit_only
+% lane cfg:select=28,avatar=1,sac=0,lrs=1,sp=1,spb=0,s2a=0,slsq=0,sup=1,discount=0,goal_tier=-1,sine=-1,lpo=0,fsr=1,bsr=0,urr=0,der=0,cond=0,bce=0,no_br=0,rev_pol=0,kws=0,age_depth=1,fd_mode=0,bd_mode=2,fgj=0,nwc10=0,input_eq_resolution=0,sos=0,unfold_defs=0,tgt=0,vorder=1,hyp_assume=1,otter_fd=2,otter_fsr=1,split_entry=1,lcm=0,drc=1,doe=0,bs_off=0,bs_unit=1,vavatar=1,vav_queue=1,vav_fsr=1,add=2,vpp.fde=1,vpp.updr=1,vpp.erd=1,awr=1:1,vq=1,lma=1
+cnf(c5,axiom,(p(f(X1)) | ~p(g(X0,X0)))).
+cnf(c7,axiom,(g(X2,X1) = X2)).
+= ~p(X)
+= X=g(X,X)
+% case 51
+% strategy lrs+10_1_drc=ordering
+% lane cfg:select=28,avatar=1,sac=0,lrs=1,sp=1,spb=0,s2a=0,slsq=0,sup=1,discount=0,goal_tier=-1,sine=-1,lpo=0,fsr=1,bsr=0,urr=0,der=0,cond=0,bce=0,no_br=0,rev_pol=0,kws=0,age_depth=1,fd_mode=0,bd_mode=2,fgj=0,nwc10=0,input_eq_resolution=0,sos=0,unfold_defs=0,tgt=0,vorder=1,hyp_assume=1,otter_fd=2,otter_fsr=1,split_entry=1,lcm=0,drc=3,doe=0,bs_off=1,vavatar=1,vav_queue=1,vav_fsr=1,add=2,vpp.fde=1,vpp.updr=1,vpp.erd=1,awr=1:1,vq=1,lma=1
+cnf(c1,axiom,(p(f(X0)))).
+cnf(c5,axiom,(q(f(X0)))).
+cnf(c6,negated_conjecture,(~q(g(b,d)) | ~p(f(d)))).
+cnf(c8,axiom,(d = f(d))).
+= ~q(g(b,d))
+= p(f(X))
+= q(f(X))
+= d=f(d)
+= p(d)
+= q(d)
+% case 52
+% strategy dis+10_1_sac=on
+% lane cfg:select=28,avatar=1,sac=1,lrs=0,sp=1,spb=0,s2a=0,slsq=0,sup=1,discount=1,goal_tier=-1,sine=-1,lpo=0,fsr=1,bsr=0,urr=0,der=0,cond=0,bce=0,no_br=0,rev_pol=0,kws=0,age_depth=1,fd_mode=0,bd_mode=2,fgj=0,nwc10=0,input_eq_resolution=0,sos=0,unfold_defs=0,tgt=0,vorder=1,hyp_assume=1,lcm=0,drc=1,doe=0,bs_off=1,vavatar=1,vav_queue=1,vav_fsr=1,add=2,vpp.fde=1,vpp.updr=1,vpp.erd=1,awr=1:1,vq=1,lma=1
+cnf(c2,axiom,(f(c) = d | g(X0,X0) = X0)).
+cnf(c9,negated_conjecture,(f(b) = g(X0,X0))).
+= f(b)=g(X,X)
+= X=f(b)
+= X=X
+% case 53
+% strategy lrs+10_1
+% lane cfg:select=28,avatar=1,sac=0,lrs=1,sp=1,spb=0,s2a=0,slsq=0,sup=1,discount=0,goal_tier=-1,sine=-1,lpo=0,fsr=1,bsr=0,urr=0,der=0,cond=0,bce=0,no_br=0,rev_pol=0,kws=0,age_depth=1,fd_mode=0,bd_mode=2,fgj=0,nwc10=0,input_eq_resolution=0,sos=0,unfold_defs=0,tgt=0,vorder=1,hyp_assume=1,otter_fd=2,otter_fsr=1,split_entry=1,lcm=0,drc=1,doe=0,bs_off=1,vavatar=1,vav_queue=1,vav_fsr=1,add=2,vpp.fde=1,vpp.updr=1,vpp.erd=1,awr=1:1,vq=1,lma=1
+cnf(c1,axiom,(a = X0)).
+cnf(c2,axiom,(~q(g(X0,a)))).
+cnf(c3,negated_conjecture,(~q(f(a)) | q(g(X1,X2)))).
+= ~q(a)
+= X=a
+= ~q(X)
+= ~q(g(X,a))
+= X=X
+% case 54
+% strategy ott+10_1
+% lane cfg:select=28,avatar=1,sac=0,lrs=0,sp=1,spb=0,s2a=0,slsq=0,sup=1,discount=0,goal_tier=-1,sine=-1,lpo=0,fsr=1,bsr=0,urr=0,der=0,cond=0,bce=0,no_br=0,rev_pol=0,kws=0,age_depth=1,fd_mode=0,bd_mode=2,fgj=0,nwc10=0,input_eq_resolution=0,sos=0,unfold_defs=0,tgt=0,vorder=1,hyp_assume=1,otter_fd=2,otter_fsr=1,split_entry=1,lcm=0,drc=1,doe=0,bs_off=1,vavatar=1,vav_queue=1,vav_fsr=1,add=2,vpp.fde=1,vpp.updr=1,vpp.erd=1,awr=1:1,vq=1,lma=1
+cnf(c1,axiom,(a = X0)).
+cnf(c2,axiom,(~q(g(X0,a)))).
+cnf(c3,negated_conjecture,(~q(f(a)) | q(g(X1,X2)))).
+= ~q(a)
+= X=a
+= ~q(X)
+= ~q(g(X,a))
+= X=X
+% case 55
+% strategy lrs+10_1_add=large
+% lane cfg:select=28,avatar=1,sac=0,lrs=1,sp=1,spb=0,s2a=0,slsq=0,sup=1,discount=0,goal_tier=-1,sine=-1,lpo=0,fsr=1,bsr=0,urr=0,der=0,cond=0,bce=0,no_br=0,rev_pol=0,kws=0,age_depth=1,fd_mode=0,bd_mode=2,fgj=0,nwc10=0,input_eq_resolution=0,sos=0,unfold_defs=0,tgt=0,vorder=1,hyp_assume=1,otter_fd=2,otter_fsr=1,split_entry=1,lcm=0,drc=1,doe=0,bs_off=1,vavatar=1,vav_queue=1,vav_fsr=1,add=2,vpp.fde=1,vpp.updr=1,vpp.erd=1,awr=1:1,vq=1,lma=1
+cnf(c1,axiom,(~s(X0,X0))).
+cnf(c2,axiom,(u)).
+cnf(c3,axiom,(~u | ~q(g(X0,X0)))).
+cnf(c5,axiom,(s(X1,X1) | q(f(X1)) | ~u | ~q(g(X1,X1)))).
+= u
+= ~s(X,X)
+= ~q(g(X,X))
+% case 56
+% strategy lrs+10_1_urr=ec_only
+% lane cfg:select=28,avatar=1,sac=0,lrs=1,sp=1,spb=0,s2a=0,slsq=0,sup=1,discount=0,goal_tier=-1,sine=-1,lpo=0,fsr=1,bsr=0,urr=1,der=0,cond=0,bce=0,no_br=0,rev_pol=0,kws=0,age_depth=1,fd_mode=0,bd_mode=2,fgj=0,nwc10=0,input_eq_resolution=0,sos=0,unfold_defs=0,tgt=0,vorder=1,hyp_assume=1,otter_fd=2,otter_fsr=1,split_entry=1,lcm=0,drc=1,doe=0,bs_off=1,vavatar=1,vav_queue=1,vav_fsr=1,add=2,vpp.fde=1,vpp.updr=1,vpp.erd=1,awr=1:1,vq=1,lma=1
+cnf(c1,axiom,(~s(X0,X0))).
+cnf(c2,axiom,(u)).
+cnf(c3,axiom,(~u | ~q(g(X0,X0)))).
+cnf(c5,axiom,(s(X1,X1) | q(f(X1)) | ~u | ~q(g(X1,X1)))).
+= u
+= ~s(X,X)
+= ~q(g(X,X))
+% case 57
+% strategy lrs+10_1_prc=on
+% lane cfg:select=28,avatar=1,sac=0,lrs=1,sp=1,spb=0,s2a=0,slsq=0,sup=1,discount=0,goal_tier=-1,sine=-1,lpo=0,fsr=1,bsr=0,urr=0,der=0,cond=0,bce=0,no_br=0,rev_pol=0,kws=0,age_depth=1,fd_mode=0,bd_mode=2,fgj=0,nwc10=0,input_eq_resolution=0,sos=0,unfold_defs=0,tgt=0,vorder=1,hyp_assume=1,otter_fd=2,otter_fsr=1,split_entry=1,lcm=0,drc=1,prc=1,doe=0,bs_off=1,vavatar=1,vav_queue=1,vav_fsr=1,add=2,vpp.fde=1,vpp.updr=1,vpp.erd=1,awr=1:1,vq=1,lma=1
+cnf(c1,axiom,(a = X0)).
+cnf(c2,axiom,(~q(g(X0,a)))).
+cnf(c3,negated_conjecture,(~q(f(a)) | q(g(X1,X2)))).
+= ~q(a)
+= X=a
+= ~q(X)
+= ~q(g(X,a))
+= X=X
+% case 58
+% strategy lrs+10_1_drc=ordering
+% lane cfg:select=28,avatar=1,sac=0,lrs=1,sp=1,spb=0,s2a=0,slsq=0,sup=1,discount=0,goal_tier=-1,sine=-1,lpo=0,fsr=1,bsr=0,urr=0,der=0,cond=0,bce=0,no_br=0,rev_pol=0,kws=0,age_depth=1,fd_mode=0,bd_mode=2,fgj=0,nwc10=0,input_eq_resolution=0,sos=0,unfold_defs=0,tgt=0,vorder=1,hyp_assume=1,otter_fd=2,otter_fsr=1,split_entry=1,lcm=0,drc=3,doe=0,bs_off=1,vavatar=1,vav_queue=1,vav_fsr=1,add=2,vpp.fde=1,vpp.updr=1,vpp.erd=1,awr=1:1,vq=1,lma=1
+cnf(c1,axiom,(a = X0)).
+cnf(c2,axiom,(~q(g(X0,a)))).
+cnf(c3,negated_conjecture,(~q(f(a)) | q(g(X1,X2)))).
+= ~q(a)
+= X=a
+= ~q(X)
+= ~q(g(X,a))
+= X=X
+% case 59
+% strategy lrs+10_1_prc=on
+% lane cfg:select=28,avatar=1,sac=0,lrs=1,sp=1,spb=0,s2a=0,slsq=0,sup=1,discount=0,goal_tier=-1,sine=-1,lpo=0,fsr=1,bsr=0,urr=0,der=0,cond=0,bce=0,no_br=0,rev_pol=0,kws=0,age_depth=1,fd_mode=0,bd_mode=2,fgj=0,nwc10=0,input_eq_resolution=0,sos=0,unfold_defs=0,tgt=0,vorder=1,hyp_assume=1,otter_fd=2,otter_fsr=1,split_entry=1,lcm=0,drc=1,prc=1,doe=0,bs_off=1,vavatar=1,vav_queue=1,vav_fsr=1,add=2,vpp.fde=1,vpp.updr=1,vpp.erd=1,awr=1:1,vq=1,lma=1
+cnf(c3,axiom,(~p(f(X0)))).
+cnf(c8,axiom,(p(g(c,a)))).
+cnf(c11,negated_conjecture,(f(X1) = g(X1,c))).
+cnf(c12,axiom,(g(b,X1) = X1)).
+cnf(c13,axiom,(a = f(b))).
+= ~p(g(X,c))
+= a=g(b,c)
+= ~p(a)
+= p(g(c,a))
+= X=g(b,X)
+= a=c
+% case 60
+% strategy lrs+10_1_bs=unit_only
+% lane cfg:select=28,avatar=1,sac=0,lrs=1,sp=1,spb=0,s2a=0,slsq=0,sup=1,discount=0,goal_tier=-1,sine=-1,lpo=0,fsr=1,bsr=0,urr=0,der=0,cond=0,bce=0,no_br=0,rev_pol=0,kws=0,age_depth=1,fd_mode=0,bd_mode=2,fgj=0,nwc10=0,input_eq_resolution=0,sos=0,unfold_defs=0,tgt=0,vorder=1,hyp_assume=1,otter_fd=2,otter_fsr=1,split_entry=1,lcm=0,drc=1,doe=0,bs_off=0,bs_unit=1,vavatar=1,vav_queue=1,vav_fsr=1,add=2,vpp.fde=1,vpp.updr=1,vpp.erd=1,awr=1:1,vq=1,lma=1
+cnf(c4,axiom,(q(f(X2)) | ~q(X0))).
+cnf(c7,axiom,(~s(a,a))).
+cnf(c9,negated_conjecture,(s(X0,b) | ~q(f(a)))).
+= ~q(X)
+= ~s(a,a)
+% case 61
+% strategy lrs+10_1_drc=ordering
+% lane cfg:select=28,avatar=1,sac=0,lrs=1,sp=1,spb=0,s2a=0,slsq=0,sup=1,discount=0,goal_tier=-1,sine=-1,lpo=0,fsr=1,bsr=0,urr=0,der=0,cond=0,bce=0,no_br=0,rev_pol=0,kws=0,age_depth=1,fd_mode=0,bd_mode=2,fgj=0,nwc10=0,input_eq_resolution=0,sos=0,unfold_defs=0,tgt=0,vorder=1,hyp_assume=1,otter_fd=2,otter_fsr=1,split_entry=1,lcm=0,drc=3,doe=0,bs_off=1,vavatar=1,vav_queue=1,vav_fsr=1,add=2,vpp.fde=1,vpp.updr=1,vpp.erd=1,awr=1:1,vq=1,lma=1
+cnf(c8,axiom,(f(a) = g(X0,X0) | p(g(a,X0)))).
+cnf(c9,axiom,(X0 = f(b))).
+cnf(c10,axiom,(q(g(X2,X0)) | ~q(a) | ~p(b))).
+= ~p(b)
+= X=f(b)
+= X=X
+= ~p(X)
+% case 62
+% strategy lrs+10_1_bd=preordered
+% lane cfg:select=28,avatar=1,sac=0,lrs=1,sp=1,spb=0,s2a=0,slsq=0,sup=1,discount=0,goal_tier=-1,sine=-1,lpo=0,fsr=1,bsr=0,urr=0,der=0,cond=0,bce=0,no_br=0,rev_pol=0,kws=0,age_depth=1,fd_mode=0,bd_mode=1,fgj=0,nwc10=0,input_eq_resolution=0,sos=0,unfold_defs=0,tgt=0,vorder=1,hyp_assume=1,otter_fd=2,otter_fsr=1,split_entry=1,lcm=0,drc=1,doe=0,bs_off=1,vavatar=1,vav_queue=1,vav_fsr=1,add=2,vpp.fde=1,vpp.updr=1,vpp.erd=1,awr=1:1,vq=1,lma=1
+cnf(c2,axiom,(b = a | ~p(a))).
+cnf(c5,negated_conjecture,(b = f(b))).
+cnf(c6,axiom,(p(f(b)) | w)).
+cnf(c8,axiom,(a = X2 | f(b) != X2 | ~w)).
+= p(b)
+= b=f(b)
+= ~w
+= ~p(a)
+% case 63
+% strategy lrs+10_1_slsq=on
+% lane cfg:select=28,avatar=1,sac=0,lrs=1,sp=1,spb=0,s2a=0,sup=1,discount=0,goal_tier=-1,sine=-1,lpo=0,fsr=1,bsr=0,urr=0,der=0,cond=0,bce=0,no_br=0,rev_pol=0,kws=0,age_depth=1,fd_mode=0,bd_mode=2,fgj=0,nwc10=0,input_eq_resolution=0,sos=0,unfold_defs=0,tgt=0,vorder=1,hyp_assume=1,otter_fd=2,otter_fsr=1,split_entry=1,lcm=0,drc=1,doe=0,bs_off=1,vavatar=1,vav_queue=1,vav_fsr=1,add=2,vpp.fde=1,vpp.updr=1,vpp.erd=1,awr=1:1,slsq=on,vq=1,lma=1
+cnf(c1,negated_conjecture,(~q(g(X1,X1)) | ~p(f(X1)))).
+cnf(c2,negated_conjecture,(c = d)).
+cnf(c6,axiom,(p(X0))).
+cnf(c8,axiom,(q(g(c,c)))).
+= q(g(d,d))
+= ~q(g(X,X))
+% case 64
+% strategy dis+10_1
+% lane cfg:select=28,avatar=1,sac=0,lrs=0,sp=1,spb=0,s2a=0,slsq=0,sup=1,discount=1,goal_tier=-1,sine=-1,lpo=0,fsr=1,bsr=0,urr=0,der=0,cond=0,bce=0,no_br=0,rev_pol=0,kws=0,age_depth=1,fd_mode=0,bd_mode=2,fgj=0,nwc10=0,input_eq_resolution=0,sos=0,unfold_defs=0,tgt=0,vorder=1,hyp_assume=1,split_entry=1,lcm=0,drc=1,doe=0,bs_off=1,vavatar=1,vav_queue=1,vav_fsr=1,add=2,vpp.fde=1,vpp.updr=1,vpp.erd=1,awr=1:1,vq=1,lma=1
+cnf(c1,axiom,(~q(b))).
+cnf(c2,axiom,(X0 = X1)).
+cnf(c4,negated_conjecture,(g(b,a) != g(b,X0) | f(X0) = a)).
+cnf(c5,negated_conjecture,(f(a) = g(X0,X0) | p(g(a,b)))).
+cnf(c7,axiom,(f(a) = f(X2) | ~p(X0) | q(X1))).
+= p(g(a,b))
+= a=f(X)|g(b,X)!=g(b,a)
+= a=f(a)
+= ~q(b)
+= ~p(X)
+= a=g(X,X)
+= a!=g(b,a)
+= X=X
+= p(g(a,b))
+= p(X)
+= ~q(X)
+% case 65
+% strategy dis+10_1
+% lane cfg:select=28,avatar=1,sac=0,lrs=0,sp=1,spb=0,s2a=0,slsq=0,sup=1,discount=1,goal_tier=-1,sine=-1,lpo=0,fsr=1,bsr=0,urr=0,der=0,cond=0,bce=0,no_br=0,rev_pol=0,kws=0,age_depth=1,fd_mode=0,bd_mode=2,fgj=0,nwc10=0,input_eq_resolution=0,sos=0,unfold_defs=0,tgt=0,vorder=1,hyp_assume=1,split_entry=1,lcm=0,drc=1,doe=0,bs_off=1,vavatar=1,vav_queue=1,vav_fsr=1,add=2,vpp.fde=1,vpp.updr=1,vpp.erd=1,awr=1:1,vq=1,lma=1
+cnf(c2,axiom,(q(f(b)) | s(a,X0))).
+cnf(c3,negated_conjecture,(q(b) | ~s(b,X0))).
+cnf(c4,axiom,(~v)).
+cnf(c5,axiom,(~p(g(b,a)) | ~q(f(b)))).
+cnf(c7,axiom,(q(b) | ~q(g(a,X1)))).
+cnf(c9,axiom,(~s(a,b) | v | p(g(b,b)) | s(b,b))).
+cnf(c10,axiom,(p(X1))).
+= ~v
+= p(X)
+= q(b)
+= ~s(a,b)
+= q(f(b))
+= ~q(f(b))
+= s(a,X)
+= s(b,b)
+% case 66
+% strategy dis+10_1_urr=on
+% lane cfg:select=28,avatar=1,sac=0,lrs=0,sp=1,spb=0,s2a=0,slsq=0,sup=1,discount=1,goal_tier=-1,sine=-1,lpo=0,fsr=1,bsr=0,urr=3,der=0,cond=0,bce=0,no_br=0,rev_pol=0,kws=0,age_depth=1,fd_mode=0,bd_mode=2,fgj=0,nwc10=0,input_eq_resolution=0,sos=0,unfold_defs=0,tgt=0,vorder=1,hyp_assume=1,split_entry=1,lcm=0,drc=1,doe=0,bs_off=1,vavatar=1,vav_queue=1,vav_fsr=1,add=2,vpp.fde=1,vpp.updr=1,vpp.erd=1,awr=1:1,vq=1,lma=1
+cnf(c1,axiom,(~q(b))).
+cnf(c2,axiom,(X0 = X1)).
+cnf(c4,negated_conjecture,(g(b,a) != g(b,X0) | f(X0) = a)).
+cnf(c5,negated_conjecture,(f(a) = g(X0,X0) | p(g(a,b)))).
+cnf(c7,axiom,(f(a) = f(X2) | ~p(X0) | q(X1))).
+= p(g(a,b))
+= a=f(X)|g(b,X)!=g(b,a)
+= a=f(a)
+= ~q(b)
+= ~p(X)
+= a=g(X,X)
+= a!=g(b,a)
+= X=X
+= p(g(a,b))
+= p(X)
+= ~q(X)
+% case 67
+% strategy dis+10_1_urr=full
+% lane cfg:select=28,avatar=1,sac=0,lrs=0,sp=1,spb=0,s2a=0,slsq=0,sup=1,discount=1,goal_tier=-1,sine=-1,lpo=0,fsr=1,bsr=0,urr=2,der=0,cond=0,bce=0,no_br=0,rev_pol=0,kws=0,age_depth=1,fd_mode=0,bd_mode=2,fgj=0,nwc10=0,input_eq_resolution=0,sos=0,unfold_defs=0,tgt=0,vorder=1,hyp_assume=1,split_entry=1,lcm=0,drc=1,doe=0,bs_off=1,vavatar=1,vav_queue=1,vav_fsr=1,add=2,vpp.fde=1,vpp.updr=1,vpp.erd=1,awr=1:1,vq=1,lma=1
+cnf(c2,axiom,(q(f(b)) | s(a,X0))).
+cnf(c3,negated_conjecture,(q(b) | ~s(b,X0))).
+cnf(c4,axiom,(~v)).
+cnf(c5,axiom,(~p(g(b,a)) | ~q(f(b)))).
+cnf(c7,axiom,(q(b) | ~q(g(a,X1)))).
+cnf(c9,axiom,(~s(a,b) | v | p(g(b,b)) | s(b,b))).
+cnf(c10,axiom,(p(X1))).
+= ~v
+= p(X)
+= q(b)
+= ~s(a,b)
+= q(f(b))
+= ~q(f(b))
+= s(a,X)
+= s(b,b)
+% case 68
+% strategy lrs+10_1_anc=all
+% lane cfg:select=28,avatar=1,sac=0,lrs=1,sp=1,spb=0,s2a=0,slsq=0,sup=1,discount=0,goal_tier=-1,sine=-1,lpo=0,fsr=1,bsr=0,urr=0,der=0,cond=0,bce=0,no_br=0,rev_pol=0,kws=0,age_depth=1,fd_mode=0,bd_mode=2,fgj=0,nwc10=0,input_eq_resolution=0,sos=0,unfold_defs=0,tgt=0,vorder=1,hyp_assume=1,otter_fd=2,otter_fsr=1,split_entry=1,lcm=0,drc=1,doe=0,bs_off=1,vavatar=1,vav_queue=1,vav_fsr=1,anc=3,add=2,vpp.fde=1,vpp.updr=1,vpp.erd=1,awr=1:1,vq=1,lma=1
+cnf(c5,axiom,(f(a) = a | q(f(b)))).
+cnf(c6,axiom,(~q(X0) | X0 = f(X0))).
+cnf(c9,negated_conjecture,(~s(X1,X0) | f(X0) = g(X0,X0))).
+cnf(c13,axiom,(s(b,a) | q(a))).
+= f(X)=g(X,X)|~s(X,X)
+= s(b,a)
+= q(a)
+= ~s(b,a)
+= q(f(b))
+= X=f(X)|~q(X)
+= f(a)=g(a,a)
+= ~q(a)
+= s(b,a)
+= f(b)=f(f(b))
+% case 69
+% strategy dis+10_1_sac=on
+% lane cfg:select=28,avatar=1,sac=1,lrs=0,sp=1,spb=0,s2a=0,slsq=0,sup=1,discount=1,goal_tier=-1,sine=-1,lpo=0,fsr=1,bsr=0,urr=0,der=0,cond=0,bce=0,no_br=0,rev_pol=0,kws=0,age_depth=1,fd_mode=0,bd_mode=2,fgj=0,nwc10=0,input_eq_resolution=0,sos=0,unfold_defs=0,tgt=0,vorder=1,hyp_assume=1,lcm=0,drc=1,doe=0,bs_off=1,vavatar=1,vav_queue=1,vav_fsr=1,add=2,vpp.fde=1,vpp.updr=1,vpp.erd=1,awr=1:1,vq=1,lma=1
+cnf(c2,axiom,(p(f(a)) | f(X0) = X1)).
+cnf(c3,axiom,(~q(a) | c = b)).
+cnf(c5,axiom,(p(b))).
+cnf(c6,negated_conjecture,(X0 = a | ~p(X0))).
+cnf(c7,axiom,(s(X0,X0))).
+cnf(c8,axiom,(q(g(X1,X1)))).
+cnf(c11,negated_conjecture,(b = f(b) | ~p(c) | ~s(a,c))).
+= X=a|~p(X)
+= ~s(a,c)
+= p(b)
+= a=b
+= s(X,X)
+= p(a)
+= q(g(X,X))
+= ~q(a)
+= X=f(X)
+= X=X
+= ~q(X)
+= q(a)
+= q(X)
+= ~s(X,c)
+= a=c
+= a=f(a)

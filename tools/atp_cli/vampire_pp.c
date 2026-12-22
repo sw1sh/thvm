@@ -1700,6 +1700,22 @@ static FolClause *vpp_erd_result(const FolClause *c, u32 hit, u32 var, Term val)
   return r;
 }
 
+// Whether the scan of the input finds a literal the pass can resolve. Vampire
+// scans before it unfolds definitions (Shell/Preprocess.cpp:426), so a set
+// where only an unfolding makes one keeps it.
+static u8 vpp_erd_any(Vpp *v) {
+  for (u32 i = 0; i < v->n; i++) {
+    for (u32 j = 0; j < v->u[i].c->n_lits; j++) {
+      u32  var;
+      Term val;
+      if (vpp_erd_lit(v, v->u[i].c->lits[j], &var, &val)) {
+        return 1u;
+      }
+    }
+  }
+  return 0u;
+}
+
 static u8 vpp_erd(Vpp *v) {
   for (u32 i = 0; i < v->n; i++) {
     for (;;) {
@@ -2513,6 +2529,7 @@ static u8 vpp_run(Vpp *v, const VppCfg *cfg) {
   if (ok && cfg->ss != 0u) {
     ok = vpp_sine(v, cfg);
   }
+  u8 erd = (u8)(ok && cfg->erd && vpp_erd_any(v));
   if (ok && cfg->updr) {
     ok = vpp_updr(v);
   }
@@ -2525,7 +2542,7 @@ static u8 vpp_run(Vpp *v, const VppCfg *cfg) {
   if (ok && cfg->ins > 0u) {
     ok = vpp_ins(v, cfg->ins);
   }
-  if (ok && cfg->erd) {
+  if (ok && erd) {
     ok = vpp_erd(v);
   }
   if (ok && cfg->gsp) {

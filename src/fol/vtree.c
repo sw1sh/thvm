@@ -108,6 +108,7 @@ typedef struct FolVtS {
   u8      placed;  // the insertion reached its leaf
   u8      mutation_failed; // an incomplete update may have left unlinked children
   u8      inst;    // retrieval: the tree's variables are rigid (instances of the query)
+  u8      stop;    // retrieval: set by the callback that wants no more entries
 } FolVt;
 
 static u32 vt_grow_cap(u32 nc, u32 need, size_t sz) {
@@ -1341,11 +1342,11 @@ static void vt_visit(FolVt *x, u32 node, VtHit hit, void *ctx, u32 depth) {
       if (first != VT_NONE) {
         vt_try_child(x, sv, vt_children(nd)[first], hit, ctx, depth);
       }
-      if (x->inst) {
+      if (x->inst || x->stop) {
         return;
       }
     }
-    for (u32 k = 0; k < nd->n; k++) {
+    for (u32 k = 0; k < nd->n && !x->stop; k++) {
       u32 child = vt_children(nd)[k];
       if (fun && x->node[child].tkind == VT_FUN) {
         if (nd->sorted) {
@@ -1359,14 +1360,14 @@ static void vt_visit(FolVt *x, u32 node, VtHit hit, void *ctx, u32 depth) {
   }
   const VtNode *lf = &x->node[node];
   if (lf->dead) {
-    for (u32 k = 0; k < lf->n + lf->dead; k++) {
+    for (u32 k = 0; k < lf->n + lf->dead && !x->stop; k++) {
       if (lf->ent[k].id != VT_NONE) {
         hit(ctx, &lf->ent[k]);
       }
     }
     return;
   }
-  for (u32 k = 0; k < lf->n; k++) {
+  for (u32 k = 0; k < lf->n && !x->stop; k++) {
     hit(ctx, &lf->ent[lf->sorted ? k : lf->n - 1u - k]);
   }
 }
@@ -1386,7 +1387,9 @@ static void vt_query(FolVt *x, VtTree *t, const u32 *args, u32 n, VtHit hit, voi
       return;
     }
   }
+  x->stop = 0u;
   vt_visit(x, t->root, hit, ctx, 0u);
+  x->stop = 0u;
   vt_undo(x, mark);
 }
 

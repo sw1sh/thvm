@@ -38,8 +38,8 @@ reject() {
   check "$1" Unknown
 }
 reject omitted f72_nm 's/, f109//'
-reject demodulator p6330 's/, p1121//'
-reject assumption p6331 's/ | ~spl8//'
+reject demodulator 'p[0-9]*' '/ | mem2(sF4,sk18) | ~spl8), inference(demodulation,/s/, p1121//'
+reject assumption 'p[0-9]*' '/ (mem2(sF4,sk18) | ~spl8), inference(resolution,/s/ | ~spl8//'
 reject branch sat_ref 's/, sct34//'
 fixture=$root/tests/atp/data/tfa/native_replay/sww638
 sed '/^tff(mem_inversion,axiom,/,/^$/s/mem2(W,R1)/mem2(W,R2)/' "$fixture/input" > "$stage/input"

@@ -44,7 +44,7 @@ reject 01 alias '/^cnf(p33,/s/~esti(n_1,X0)/~esti(n_1,Y)/'
 reject 01 wrong_parent '/^cnf(p33,/s/\[c2\]/[c3]/'
 reject 01 unknown '/^cnf(p33,/s/inference(factoring,/inference(unsupported_factoring,/'
 reject 01 eq_tag '/^fof(f20,/s/= eq_nat_o(X1)/= not_nat_o(X1)/'
-reject 01 self_superposition '/^cnf(p51,/s/tag_nat(X0) = tag_nat(X1)/tag_nat(X0) = tag_nat(X2)/'
+reject 01 self_superposition '/ inference(superposition,/s/tag_nat(X0) = tag_nat(X1) | ~app/tag_nat(X0) = tag_nat(X2) | ~app/'
 reject 01 split_disjunct '/^fof(sdef36,/s/tag_nat(X0) = x/tag_nat(X0) = n_1/'
 reject 20 constant '/^fof(f6,/s/k_nat_o(ff)/k_nat_o(tt)/'
 reject 20 constant_sign '/^fof(f6,/s/~ (app_nat_o/(app_nat_o/'
@@ -75,20 +75,34 @@ done
 cmp "$stage/default.search" "$stage/off.search"
 grep -q '^% SZS status Theorem ' "$stage/default.out"
 grep -q '^% SZS status Theorem ' "$stage/follow.out"
-grep -q 'guarded-unit: id:3912 side:49 lits:0' "$stage/follow.trace"
-grep -q 'guarded-unit: id:3934 side:44 lits:1' "$stage/follow.trace"
 sed -n '/^% SZS output start Proof for input$/,/^% SZS output end Proof for input$/p' "$stage/follow.out" > "$stage/follow.proof"
-grep -Fq '[p3912, p49]' "$stage/follow.proof"
-grep -Fq '[p3934, p44]' "$stage/follow.proof"
+# The name of the step with this clause.
+step() {
+  local id
+  id=$(awk -v c=" $1, inference(" 'index($0, c) { sub(/^cnf\(/, ""); sub(/,.*/, ""); print; exit }' "$stage/follow.proof")
+  test -n "$id" || { echo "No step $1" >&2; exit 1; }
+  echo "$id"
+}
+all=$(step '(~app_nat_o(eq_nat_o(x),X0) | ~spl51)')
+one=$(step '(app_nat_o(eq_nat_o(x),n_1) | ~spl52)')
+refl=$(step 'app_nat_o(eq_nat_o(X0),X0)')
+same=$(step 'tag_nat(X0) = x | ~app_nat_o(eq_nat_o(x),X0)')
+none=$(step '($false | ~spl51)')
+tag=$(step '(tag_nat(n_1) = x | ~spl52)')
+range=$(step '(esti(n_1,setof(not_nat_o(eq_nat_o(x)))))')
+grep -q "guarded-unit: id:${all#p} side:${refl#p} lits:0" "$stage/follow.trace"
+grep -q "guarded-unit: id:${one#p} side:${same#p} lits:1" "$stage/follow.trace"
+grep -Fq "[$all, $refl]" "$stage/follow.proof"
+grep -Fq "[$one, $same]" "$stage/follow.proof"
 check follow VerifiedGood
-reject follow missing_guard '/^cnf(p3918,/s/ | ~spl51//'
-reject follow added_guard '/^cnf(p3918,/s/~spl51/~spl51 | ~spl52/'
-reject follow wrong_guard '/^cnf(p3935_f0,/s/~spl52/~spl51/'
-reject follow wrong_unit '/^cnf(p3918,/s/p49/p44/'
-reject follow wrong_side '/^cnf(p3935_f0,/s/p44/p49/'
-reject follow false_kind '/^cnf(p3935_f0,/s/resolution/superposition/'
-reject follow wrong_branch '/^cnf(p3937,/s/sdef52/sdef51/'
+reject follow missing_guard "/^cnf($none,/s/ | ~spl51//"
+reject follow added_guard "/^cnf($none,/s/~spl51/~spl51 | ~spl52/"
+reject follow wrong_guard "/^cnf($tag,/s/~spl52/~spl51/"
+reject follow wrong_unit "/^cnf($none,/s/$refl/$same/"
+reject follow wrong_side "/^cnf($tag,/s/$same/$refl/"
+reject follow false_kind "/^cnf($tag,/s/resolution/superposition/"
+reject follow wrong_branch "/^cnf($range,/s/sdef52/sdef51/"
 reject follow lost_parent '/^cnf(sat_ref,/s/, sct12//'
-reject follow dropped_literal '/^cnf(p49,/s/(X0),X0/(X0),n_1/'
-reject follow second_guard '/^cnf(p4777,/s/ | ~spl61//'
-reject follow false_pivot '/^cnf(p4245,/s/x != x/n_1 != x/'
+reject follow dropped_literal "/^cnf($refl,/s/(X0),X0/(X0),n_1/"
+reject follow second_guard '/^cnf(p[0-9]*, plain, (\$false | ~spl18 | ~spl61)/s/ | ~spl61//'
+reject follow false_pivot '/^cnf(p[0-9]*, plain, (x != x | x = tag_nat/s/x != x/n_1 != x/'

@@ -2162,6 +2162,7 @@ static int g_fof_tseitin_recs = 0;   // records clausified definitionally
 enum { FOF_CNF_PG, FOF_CNF_NAMING, FOF_CNF_NEWCNF };
 static int g_fof_cnf_override = -1;
 static u8 g_fof_erd_off = 0u;
+static int g_fof_n_erd = 0;  // clauses the load changed by equality resolution with deletion
 static u8 g_fof_updr_off = 0u;
 static int fof_cnf_mode_of(int override) {
   if (override >= 0) {
@@ -3058,6 +3059,7 @@ typedef struct {
   u8     gs;
   u8     irw;
   u8     vavatar;     // 1 Vampire's AVATAR (cnf_set_vavatar) with the options below
+  u8     vav_queue;   // a model change queues the clauses it brings back (needs vorder)
   u8     vav_thaw_fs; // forward subsumption on AVATAR restoration
   u8     vav_pick_fs; // forward subsumption on guarded Otter selection
   u8     vav_fsr;     // conditional forward subsumption resolution at generation
@@ -4616,10 +4618,11 @@ static int fof_clausal_prepass_body(FolClause **cls, const u8 *ccnj, int ncl,
     char spec[96];
     snprintf(spec, sizeof spec, "1:aac=%s:amm=%s:anc=%s:acc=%s:add=%s", cfg->aac_none ? "none" : "ground",
              cfg->amm_off ? "off" : "on", anc[cfg->anc & 3u], cfg->acc ? "on" : "off",
-             cfg->add ? "on" : "off");
+             cfg->add == 2u ? "large" : cfg->add ? "on" : "off");
     cnf_set_vavatar(s, spec);
     s->vav_alpa = cfg->alpa;
     s->vav_fsr = cfg->vav_fsr;
+    s->vav_queue = cfg->vav_queue;
     s->vav_thaw_fs = cfg->vav_thaw_fs;
     s->vav_pick_fs = cfg->vav_pick_fs;
   }
@@ -8999,6 +9002,7 @@ static void tp_fof_load_raw(TpProblem *tp, const char *text, FolClause ***clause
     }
   }
   int n_erd = g_fof_erd_off ? 0 : fof_erd_inputs(cls, ncl, erd_pre);
+  g_fof_n_erd = n_erd;
   if (n_erd > 0 && (g_cli_verbose || getenv("THVM_TPTP_TRACE") != NULL)) {
     fprintf(stderr, "TPTP: equality resolution with deletion on %d clause(s)\n", n_erd);
   }

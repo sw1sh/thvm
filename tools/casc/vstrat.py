@@ -31,7 +31,7 @@ import collections, math, os, re, sys
 HERE = os.path.dirname(os.path.abspath(__file__))
 
 # CnfSelection (src/thvm.h) for each Vampire selection number; None where the engine lacks it.
-SELECT = {0: 27, 1: 0, 2: 10, 3: 25, 4: 26, 10: 9, 11: 23, 21: 15, 22: 16, 30: 17, 31: 18,
+SELECT = {0: 27, 1: 0, 2: 10, 3: 25, 4: 26, 10: 28, 11: 23, 21: 15, 22: 16, 30: 17, 31: 18,
           32: 19, 33: 20, 34: 21, 35: 22, 1002: 11, 1003: 12, 1004: 13, 1010: 14, 1011: 24}
 # The nearest selection the engine has, for the numbers it lacks.
 SELECT_NEAR = {20: 0, 666: 9, 1666: 14}
@@ -47,14 +47,14 @@ FDBD = {"all": 0, "preordered": 1, "off": 2}
 GTG = {"off": 0, "all": 1, "exists_top": 2, "exists_all": 3, "exists_sym": 4, "position": 5}
 
 # Vampire's defaults in the engine's FofPpCfg fields (tools/atp_cli/fof_split.c), plus the knobs
-# the engine reads from the environment only (vgen, prc).
+# the engine reads from the environment only (vgen).
 # Vampire's age is a clause's derivation depth (age_depth=1); s2a adds its SInE level to it.
 BASE = dict(sup=1, select=9, avatar=1, discount=0, lrs=1, awr=(1, 1), sp=1, spb=0, lpo=0, kws=0,
             fsr=1, bsr=0, urr=0, no_br=0, cond=0, bce=0, fd_mode=0, bd_mode=2, der=1,
             unfold_defs=1, sos=0, sac=0, s2a=0, slsq=0, tgt=0, fgj=0, nwc10=0, rev_pol=0,
             age_depth=1, goal_tier=-1, sine=-1, input_eq_resolution=0, fsine=None, bs_off=1, drc=1,
             doe=0, lcm=0)
-ENV_ONLY = ("prc", "vgen")
+ENV_ONLY = ("vgen",)
 
 # Options of the clausifier and the preprocessing (tools/atp_cli/vampire_pp.c, fof_prepass.c).
 PREP_OPTIONS = {"ss", "st", "sd", "sgt", "nm", "newcnf", "fde", "updr", "ins", "erd", "ep", "gtg",
@@ -967,8 +967,8 @@ def spec(c):
             "goal_tier", "sine", "lpo", "fsr", "bsr", "fsd", "bsd", "gs", "irw", "urr", "der", "erd_off", "cond", "bce", "no_br",
             "rev_pol", "kws", "kmz", "age_depth", "fd_mode", "bd_mode", "fgj", "ep", "etr", "nwc10",
             "input_eq_resolution", "sos", "unfold_defs", "updr_off", "tgt", "vq", "vorder", "hyp_assume", "otter_fd",
-            "otter_fsr", "split_entry", "lcm", "drc", "doe", "bs_off",
-            "bs_unit", "fs_off", "sims_off", "sfv_off", "flr", "vavatar", "alpa", "aac_none", "amm_off", "anc", "acc", "add",
+            "otter_fsr", "split_entry", "lcm", "drc", "prc", "doe", "bs_off",
+            "bs_unit", "fs_off", "sims_off", "sfv_off", "flr", "vavatar", "vav_queue", "vav_fsr", "alpa", "aac_none", "amm_off", "anc", "acc", "add",
             "vpp.tgt", "vpp.gsp", "vpp.ins", "vpp.fde", "vpp.updr", "vpp.erd", "vpp.ss", "vpp.sd", "vpp.sgt",
             "gtg", "gtgl", "nicw", "thi", "smt", "tha", "ev", "canc", "gve", "theory_flattening", "norm_ineq"]
     sq = c.get("sq", {})
@@ -993,23 +993,33 @@ def spec(c):
 def follow(c):
     """c with the keys under which the lane takes Vampire's search order as well as its options
     (docs/ATP/vampire_trace.md): Vampire's passive container and generation order, Vampire's
-    AVATAR on Discount lanes with AVATAR on, a hypothesis read as an assumption, Otter's simplification by the passive clauses and of the input, and
-    SInE in the preprocessing port, which leaves the units in Vampire's order."""
+    AVATAR and its turns after a new model, a hypothesis read as an assumption, Otter's
+    simplification by the passive clauses and of the input, and its definition elimination,
+    equality resolution with deletion and SInE in the preprocessing port."""
     c = dict(c)
     if c.get("fmb"):
         return c
     c["vorder"] = 1
     c["hyp_assume"] = 1
-    if c.get("avatar") and c["discount"]:
-        # Vampire's AVATAR: its Discount selection sends a rewritten clause back to passive
-        # (cnf_vgen_select), which the engine's own AVATAR does not follow.  The limited
-        # resource lanes keep the engine's, which their joint limits forecast.
+    if c.get("avatar"):
         c["vavatar"] = 1
+        c["vav_queue"] = 1
+        c["vav_fsr"] = 1
+        # Shell/Options.cpp: avatar_delete_deactivated is large by default.
+        c.setdefault("add", 2)
+    if c.get("unfold_defs"):
+        c["unfold_defs"], c["vpp.fde"] = 0, 1
+    if not c.get("updr_off"):
+        c["vpp.updr"] = 1
+    if not c.get("erd_off"):
+        c["vpp.erd"] = 1
+    # erd is a preprocessing pass: no derived clause is resolved in place.
+    c["der"] = 0
     if not c["discount"]:
         c["otter_fd"] = 2
         if c["fsr"]:
             c["otter_fsr"] = 1
-    if c.get("avatar") and not c.get("sac"):
+    if not c["discount"] or (c.get("avatar") and not c.get("sac")):
         c["split_entry"] = 1
     if c.get("fsine") is not None:
         tolerance, depth, generality, included = c["fsine"]
@@ -1037,8 +1047,14 @@ def check_spb(c):
 
 
 def check_avatar(c):
-    if c.get("add", 0) not in (0, 1):
-        raise ValueError("add must be 0 or 1")
+    if c.get("add", 0) not in (0, 1, 2):
+        raise ValueError("add must be 0, 1 or 2")
+    if c.get("vav_queue", 0) not in (0, 1):
+        raise ValueError("vav_queue must be 0 or 1")
+    if c.get("vav_queue") and (c.get("vavatar") != 1 or c.get("vorder") != 1):
+        raise ValueError("vav_queue requires vavatar=1 and vorder=1")
+    if c.get("add") == 2 and not c.get("vav_queue"):
+        raise ValueError("add=2 requires vav_queue=1")
     if c.get("add") and (c.get("avatar") != 1 or c.get("vavatar") != 1):
         raise ValueError("add requires avatar=1 and vavatar=1")
     if c.get("alpa", 0) not in (0, 1, 2):
@@ -1184,7 +1200,7 @@ def cinit(name, c):
            "MAXIMAL_NEG", "ALL_NEG_LARGEST", "NEG_EQ_LARGEST_ANY", "VAMP_10", "VAMP_2",
            "VAMP_1002", "VAMP_1003", "VAMP_1004", "VAMP_1010", "SPASS_21", "SPASS_22", "E_30",
            "E_31", "E_32", "E_33", "E_34", "E_35", "LOOKAHEAD_11", "LOOKAHEAD_1011",
-           "VAMP_3", "VAMP_4", "VAMP_0"]
+           "VAMP_3", "VAMP_4", "VAMP_0", "VAMP_10_BEST"]
     sp = ["OCCURRENCE", "FREQUENCY", "REVERSE_FREQUENCY", "ARITY", "REVERSE_ARITY", "UNARY_FIRST",
           "UNARY_FREQUENCY", "CONST_MAX", "CONST_MIN", "CONST_FREQUENCY", "WEIGHTED_FREQUENCY",
           "REVERSE_WEIGHTED_FREQUENCY"]
@@ -1213,7 +1229,7 @@ def cinit(name, c):
               "rev_pol", "age_depth",
               "fd_mode", "bd_mode", "fgj", "ep", "etr", "nwc10", "unfold_defs", "updr_off", "tgt", "input_eq_resolution", "vq", "vorder",
               "hyp_assume", "otter_fd", "otter_fsr", "split_entry",
-              "lcm", "drc", "doe", "bs_off", "bs_unit", "fs_off", "sims_off", "sfv_off", "flr", "vavatar", "alpa", "aac_none",
+              "lcm", "drc", "prc", "doe", "bs_off", "bs_unit", "fs_off", "sims_off", "sfv_off", "flr", "vavatar", "vav_queue", "vav_fsr", "alpa", "aac_none",
               "amm_off", "anc", "acc", "add", "kmz", "gtg", "gtgl", "nicw", "thi", "smt", "tha", "ev", "canc", "gve", "theory_flattening", "norm_ineq"):
         if c.get(k):
             f.append(".%s = %d" % (k, c[k]))

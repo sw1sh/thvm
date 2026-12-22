@@ -623,12 +623,14 @@ static void vsat_suggest(Vsat *s, u32 lit) {
 
 static int vsat_i32_cmp(const void *a, const void *b) {
   i32 x = *(const i32 *)a, y = *(const i32 *)b;
-  return (x > y) - (x < y);
+  int vx = abs(x), vy = abs(y);
+  return (vx != vy) ? (vx > vy) - (vx < vy) : (x > y) - (x < y);
 }
 
-// Splitter::addSatClauseToSolver (Saturation/Splitter.cpp:446-456): the
-// literals sorted as signed integers with repeats dropped and a
-// tautology discarded (SAT/SATClause.cpp:138-177), then
+// SplittingBranchSelector::addSatClauseToSolver (Vampire 5.1.2,
+// Saturation/Splitter.cpp:456-466): the literals sorted by variable, a
+// negative one first, with repeats dropped and a tautology discarded
+// (SAT/SATClause.cpp:107-153), then
 // MinimizingSolver::addClause (SAT/MinimizingSolver.cpp:42-50): MiniSat
 // gets the clause and the minimizer queues it.  The vars must exist.
 static void vsat_add_clause(Vsat *s, const i32 *lits, u32 n) {
