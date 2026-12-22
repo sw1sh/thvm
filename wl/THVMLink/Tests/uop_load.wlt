@@ -1,4 +1,4 @@
-(* uop_load.wlt -- UOP_LOAD opcode plumbing.
+(* uop_load.wlt - UOP_LOAD opcode plumbing.
 
    Sub-item (a) of the UOP_LOAD arc: just verifies the opcode slot
    is reserved + reachable from WL.  Constructor / materializer /
@@ -120,7 +120,7 @@ VerificationTest[
    loss strictly decreases.  Every materialized kernel in the
    chain (TDot, MUL, ADD, REDUCE_SUM, ...) carries the LOAD
    prefix from sub-item (c); the test demonstrates LOAD is a
-   structural change, not a numerical one -- training works. *)
+   structural change, not a numerical one - training works. *)
 
 VerificationTest[
     TInit[];

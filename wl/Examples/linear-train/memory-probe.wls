@@ -1,15 +1,15 @@
 #!/usr/bin/env wolframscript
-(* memory-probe.wls -- linear-train forward + multi-target backward,
+(* memory-probe.wls - linear-train forward + multi-target backward,
    captured at THREE distinct stages so the reader sees how the
    graph evolves through the IC + scheduler:
 
-     1. Pure forward  -- just the loss UOp graph.
-     2. With backward -- after building UOP_GRAD_MULTI and TNf-
+     1. Pure forward  - just the loss UOp graph.
+     2. With backward - after building UOP_GRAD_MULTI and TNf-
                          reducing it (interact_grad walks the
                          chain rule; result is a graph of plain
                          elementwise + reduce + movement UOps,
                          no kernels yet, no kernels emitted).
-     3. With kernels  -- after TMaterialize compiles the lazy
+     3. With kernels  - after TMaterialize compiles the lazy
                          compute into UOP_KERNEL terms.
 
    Plus a TMemoryPlan Gantt at stage 3 (only stage where any
@@ -51,7 +51,7 @@ renderHeapDiagram[seed_, label_] := Module[{backend, path, gridOk},
             Export[path, THeapDiagram[seed], Background -> White];
             debugPrint[label, " heap diagram (default layout) -> ", path],
             $renderBudget,
-            debugPrint[label, " heap diagram TIMED OUT (>", 2 $renderBudget, "s) -- skipped"]
+            debugPrint[label, " heap diagram TIMED OUT (>", 2 $renderBudget, "s) - skipped"]
         ]
     ]
 ]
@@ -73,7 +73,7 @@ w = TTensorCreate @ wHost;
 x = TTensorCreate @ xHost;
 tgt = TTensorCreate @ target;
 
-(* === Stage 1: pure forward.  Loss is a UOp graph -- no grads
+(* === Stage 1: pure forward.  Loss is a UOp graph - no grads
    built, nothing materialized.  Diagram captures the unfused AST
    that the scheduler will compile. *)
 loss = TMSELoss[TDot[w, x], tgt];

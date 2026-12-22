@@ -1,4 +1,4 @@
-(* FluxGenerate.wl -- the end-to-end FLUX.2-klein-4B text->image generator for
+(* FluxGenerate.wl - the end-to-end FLUX.2-klein-4B text->image generator for
    thvm.  Chains the four FLUX pieces (Get-loaded alongside this file) into one
    `FluxGenerate[prompts, opts]` entry point:
 
@@ -11,18 +11,18 @@
 
    Built ONCE as a persistent session ($fxSession): ONE shared context holds the
    Qwen encoder, the DiT, and the VAE (zero-copy disk-mmap weights co-reside well
-   under the 30GB ceiling).  A call runs three stages over that session -- STAGE 1
+   under the 30GB ceiling).  A call runs three stages over that session - STAGE 1
    Qwen-encodes every prompt (each {512,7680} embedding read to the host), STAGE 2
-   samples each latent (device-resident), STAGE 3 VAE-decodes -- and a later call
+   samples each latent (device-resident), STAGE 3 VAE-decodes - and a later call
    on a new prompt replays the same captures (no rebuild).  The transformer weights
    + RoPE are uploaded once and reused for every image, and the per-block tile
    kernels compile once (the cold cost), so the
-   second image of a batch is warm -- not another cold start.  The sampler is
+   second image of a batch is warm - not another cold start.  The sampler is
    device-resident: the velocity net is TJit-captured (fxVelocityJit) and the
    4-step Euler runs as device ops between replays (fxSampleJit), so the running
    latent never leaves the device (no per-step host round-trip).  (The whole-loop
    single-capture variant fxSampleJitFull is the further-faithful target, blocked
-   on capture-time memory planning -- see its comment.)
+   on capture-time memory planning - see its comment.)
 
    Image size threads through everything: gridH = H/16, gridW = W/16 (the VAE
    downsamples /8 and the patchify packs 2x2, so the patched-latent side is
@@ -36,7 +36,7 @@
 
 BeginPackage["WolframInstitute`THVMLink`Examples`", {"WolframInstitute`THVMLink`"}];
 
-FluxGenerate::usage = "FluxGenerate[prompt$] generates an Image from a text prompt with the FLUX.2-klein-4B text-to-image model (Qwen3-4B text encoder -> MMDiT velocity net, 4-step Euler flow-match -> AutoencoderKLFlux2 decoder).\nFluxGenerate[prompt$, spec$] returns the part(s) named by spec$: \"Image\" (the default Image), \"Latent\" (the initial packed-latent noise z$0, a {S$img, 128} NumericArray that can be fed back via \"InitialLatent\" to reproduce the image -- the round-trip handle), \"Embedding\" (the Qwen text embedding, a {512, 7680} NumericArray), All (an Association of all parts), or a list of those keys (an Association of just those parts).\nFluxGenerate[prompt$, n$] generates n$ images of the same prompt, each with a distinct fresh seed, reusing one model session (only the first is a cold start); FluxGenerate[prompt$, n$, spec$] returns a list of n$ spec$ results.\nFluxGenerate[{prompt$1, prompt$2, $$}] (optionally with a trailing spec$) generates one result per prompt as a batch, building the model session ONCE and replaying the captured kernels per prompt (every result after the first is warm).\nThe following options can be given:\n  \"ImageSize\" {256, 256}    output size; a scalar n$ means a square n$ x n$ image, a pair {w$, h$} a rectangle (rounded to the /16 patch grid).\n  \"Steps\" Automatic    number of Euler sampling steps; Automatic uses \"NumSteps\".\n  RandomSeeding Automatic    Automatic gives a fresh random image each call; an integer seed makes the result reproducible (same seed -> byte-identical image).\n  \"InitialLatent\" Automatic    Automatic samples fresh z$0 ~ N(0,1); a {S$img, 128} array (e.g. a \"Latent\" result) is used as z$0 to seed STAGE 2 deterministically instead of the per-image random noise, so a saved latent reproduces its image (a latent round-trip).\n  \"NegativePrompt\" None    FLUX.2-klein is guidance-distilled (4-step, no classifier-free guidance), so a negative prompt is unsupported; giving one issues FluxGenerate::nocfg and is ignored.\n  \"ShowSteps\" False    True decodes each Euler-step latent through the VAE and shows the denoising progression live (in a notebook); the per-step Images + raw latents are then included under the \"Steps\" key of an All / {\"Steps\"} return.\n  ProgressReporting Automatic    Automatic or True shows a live progress panel (a no-op with no front end); False runs silent.\n  \"Device\" \"metal\"    backend to run on (\"metal\" | \"cpu\" | \"cuda\").\n  \"NumSteps\" 4    legacy alias for \"Steps\".\n  \"ModelDir\" Automatic    weight directory (Automatic -> ~/.cache/thvm/flux2-klein-4b).\n  \"Q8\" False    weight-only int8 quantization of the large QKV/MLP projections; default False (bf16).  q8 halves the device weight footprint but Metal has no int8 matmul (it casts to bf16 in-kernel), so it is a memory-fit option, not a speed one (env FLUX_Q8=1 is an equivalent fallback).\n  \"LoRA\" None    apply one or more LoRA (Low-Rank Adaptation) .safetensors files to the transformer at load time.  None applies no LoRA; a path String applies that LoRA at scale 1; a list of path Strings applies several; a list of (path -> scale) Rules applies each at its own scale (a real, default 1.0).  Each target weight W is merged to W + scale*(alpha/rank)*(up.down); diffusers/PEFT (lora_A/lora_B) and kohya (lora_down/lora_up) naming are both handled.  Modules that do not map to a FLUX.2-klein weight issue FluxGenerate::loraskip (FLUX.1 LoRAs only partially apply). The first call fetches the model's files (16 GB) from its HuggingFace repository, black-forest-labs/FLUX.2-klein-4B, into \"ModelDir\" (Automatic is ~/.cache/thvm/flux2-klein-4b), showing its progress and checking each file against its SHA-256; a download that stops is continued by the next call, and a directory that already holds the files is used as it is.";
+FluxGenerate::usage = "FluxGenerate[prompt$] generates an Image from a text prompt with the FLUX.2-klein-4B text-to-image model (Qwen3-4B text encoder -> MMDiT velocity net, 4-step Euler flow-match -> AutoencoderKLFlux2 decoder).\nFluxGenerate[prompt$, spec$] returns the part(s) named by spec$: \"Image\" (the default Image), \"Latent\" (the initial packed-latent noise z$0, a {S$img, 128} NumericArray that can be fed back via \"InitialLatent\" to reproduce the image - the round-trip handle), \"Embedding\" (the Qwen text embedding, a {512, 7680} NumericArray), All (an Association of all parts), or a list of those keys (an Association of just those parts).\nFluxGenerate[prompt$, n$] generates n$ images of the same prompt, each with a distinct fresh seed, reusing one model session (only the first is a cold start); FluxGenerate[prompt$, n$, spec$] returns a list of n$ spec$ results.\nFluxGenerate[{prompt$1, prompt$2, $$}] (optionally with a trailing spec$) generates one result per prompt as a batch, building the model session ONCE and replaying the captured kernels per prompt (every result after the first is warm).\nThe following options can be given:\n  \"ImageSize\" {256, 256}    output size; a scalar n$ means a square n$ x n$ image, a pair {w$, h$} a rectangle (rounded to the /16 patch grid).\n  \"Steps\" Automatic    number of Euler sampling steps; Automatic uses \"NumSteps\".\n  RandomSeeding Automatic    Automatic gives a fresh random image each call; an integer seed makes the result reproducible (same seed -> byte-identical image).\n  \"InitialLatent\" Automatic    Automatic samples fresh z$0 ~ N(0,1); a {S$img, 128} array (e.g. a \"Latent\" result) is used as z$0 to seed STAGE 2 deterministically instead of the per-image random noise, so a saved latent reproduces its image (a latent round-trip).\n  \"NegativePrompt\" None    FLUX.2-klein is guidance-distilled (4-step, no classifier-free guidance), so a negative prompt is unsupported; giving one issues FluxGenerate::nocfg and is ignored.\n  \"ShowSteps\" False    True decodes each Euler-step latent through the VAE and shows the denoising progression live (in a notebook); the per-step Images + raw latents are then included under the \"Steps\" key of an All / {\"Steps\"} return.\n  ProgressReporting Automatic    Automatic or True shows a live progress panel (a no-op with no front end); False runs silent.\n  \"Device\" \"metal\"    backend to run on (\"metal\" | \"cpu\" | \"cuda\").\n  \"NumSteps\" 4    legacy alias for \"Steps\".\n  \"ModelDir\" Automatic    weight directory (Automatic -> ~/.cache/thvm/flux2-klein-4b).\n  \"Q8\" False    weight-only int8 quantization of the large QKV/MLP projections; default False (bf16).  q8 halves the device weight footprint but Metal has no int8 matmul (it casts to bf16 in-kernel), so it is a memory-fit option, not a speed one (env FLUX_Q8=1 is an equivalent fallback).\n  \"LoRA\" None    apply one or more LoRA (Low-Rank Adaptation) .safetensors files to the transformer at load time.  None applies no LoRA; a path String applies that LoRA at scale 1; a list of path Strings applies several; a list of (path -> scale) Rules applies each at its own scale (a real, default 1.0).  Each target weight W is merged to W + scale*(alpha/rank)*(up.down); diffusers/PEFT (lora_A/lora_B) and kohya (lora_down/lora_up) naming are both handled.  Modules that do not map to a FLUX.2-klein weight issue FluxGenerate::loraskip (FLUX.1 LoRAs only partially apply). The first call fetches the model's files (16 GB) from its HuggingFace repository, black-forest-labs/FLUX.2-klein-4B, into \"ModelDir\" (Automatic is ~/.cache/thvm/flux2-klein-4b), showing its progress and checking each file against its SHA-256; a download that stops is continued by the next call, and a directory that already holds the files is used as it is.";
 
 FluxGenerate::fetch = "Could not fetch `1` from `2`: `3`.";
 
@@ -50,7 +50,7 @@ FluxGenerate::badlatent = "The \"InitialLatent\" value has dimensions `1`, but t
 
 FluxGenerate::badspec = "`1` is not a valid return spec; use \"Image\", \"Latent\", \"Embedding\", All, or a list of those keys.  Returning the Image.";
 
-FluxGenerate::imgtoobig = "ImageSize `1` would need ~`2` GB of device buffers -- the cold captures pin their activation working set, scaling with the latent-token count -- exceeding the THVM_MAX_LIVE_BYTES ceiling of `3` GB.  Use ImageSize <= `4`, or raise THVM_MAX_LIVE_BYTES (you have `5` GB host RAM).";
+FluxGenerate::imgtoobig = "ImageSize `1` would need ~`2` GB of device buffers - the cold captures pin their activation working set, scaling with the latent-token count - exceeding the THVM_MAX_LIVE_BYTES ceiling of `3` GB.  Use ImageSize <= `4`, or raise THVM_MAX_LIVE_BYTES (you have `5` GB host RAM).";
 
 FluxGenerate::lorabadspec = "`1` is not a valid \"LoRA\" specification; use None, a path String, a list of path Strings, or a list of (path -> scale) Rules.  No LoRA is applied.";
 
@@ -58,7 +58,7 @@ FluxGenerate::loramissing = "The LoRA file `1` does not exist; it is skipped.";
 
 FluxGenerate::loraskip = "`1` LoRA module(s) did not map to a FLUX.2-klein-4B weight and were skipped (`2` merged).  FLUX.1 LoRAs only partially apply: klein's single blocks fuse qkv+mlp (no per-projection target) and its FF / per-block norms differ.  Skipped: `3`.";
 
-FluxGenerate::loranone = "None of the LoRA module(s) mapped to a FLUX.2-klein-4B weight -- the LoRA is likely for a different architecture (e.g. FLUX.1).  The generated image is unaffected.";
+FluxGenerate::loranone = "None of the LoRA module(s) mapped to a FLUX.2-klein-4B weight - the LoRA is likely for a different architecture (e.g. FLUX.1).  The generated image is unaffected.";
 
 FluxGenerate::lorashape = "The LoRA delta for weight `1` does not match the base weight's dimensions (a FLUX.1-vs-FLUX.2 mismatch under a shared module name); it is skipped.";
 
@@ -233,16 +233,16 @@ qwTokenize[prompt_String, td_, seqLen_ : 512] := Module[{ids, pad, n, mask},
 
 (* Each loader memoises into a private Module-local Association symbol (so the
    per-name upload happens once) and returns the name->TTerm closure.  Using a
-   real symbol -- not a passed-in <||> literal -- so `cache[n] = ...` is a valid
+   real symbol - not a passed-in <||> literal - so `cache[n] = ...` is a valid
    part-assignment. *)
 
 (* transformer: bf16 contiguous loader.  Upload each weight AS STORED ({out,in})
-   straight to the device -- ONE buffer per weight, ~weights-on-disk resident.
+   straight to the device - ONE buffer per weight, ~weights-on-disk resident.
    fxLinear matmuls against the Transpose[w] VIEW (folded into the tiled
    tensor-core matmul's address, no separate dispatch or buffer; see fxLinear in
    FluxForward.wl), so there is NO pre-transpose.  The earlier pre-transpose
    loader (realize Transpose[w] on the host, then upload) held the weight TWICE
-   -- the host {out,in} W^T plus the device upload (~2x: the flux-generate OOM).
+   - the host {out,in} W^T plus the device upload (~2x: the flux-generate OOM).
    1-D RMSNorm gains upload as-is (never reach fxLinear / a matmul).
 
    The weight stays a LAZY TToDevice (materialised on first matmul use): the
@@ -250,12 +250,12 @@ qwTokenize[prompt_String, td_, seqLen_ : 512] := Module[{ids, pad, n, mask},
    lazy form is fine and keeps host residency to ~one weight at a time. *)
 
 (* q8 gate (the "Q8" option, or env FLUX_Q8=1 as a fallback): a 2-D weight with both dims >= 2048 is a per-block
-   QKV / out / MLP projection -- the warm-hot bulk AND ~all the resident weight
+   QKV / out / MLP projection - the warm-hot bulk AND ~all the resident weight
    bytes.  Quantising those to int8 + per-output-channel scale halves the device
    weight footprint and the cold upload; fxLinear reads int8 on the tensor-core
    tiled path then dequantises (see fxQuantizeWeight / fxLinear in FluxForward.wl).
    Smaller / 1-D tensors (RMSNorm gains, the in/out embedders, modulation
-   linears that run at M<=8) stay bf16 -- the quant overhead would not pay off
+   linears that run at M<=8) stay bf16 - the quant overhead would not pay off
    and the leading-unit-axis temb path is codegen-sensitive. *)
 
 (* Resolve the q8 request to a single boolean: the "Q8" option wins, env FLUX_Q8=1
@@ -286,7 +286,7 @@ fxTransformerLoader[wt_, dev_, q8_, loraDeltas_] := Module[{cache = <||>},
 (* Qwen text encoder: bf16, contiguous exactly like the transformer.  The
    diffusers q/k/v/o/gate/up/down weights are stored {out,in}; qwLayer reuses
    fxLinear = TMatMul[x {S,in}, Transpose[w]], reading the weight transposed via
-   the tiled-transpose matmul -- so they upload AS STORED, no pre-transpose.  The
+   the tiled-transpose matmul - so they upload AS STORED, no pre-transpose.  The
    embedding table goes to no device: with embed given (qwEmbedSource), qwEmbed
    reads the rows of a prompt's ids from the file; without it the name gives the
    loaded tensor, whose rows qwEmbed takes on the host. *)
@@ -300,7 +300,7 @@ fxQwenLoader[qwt_, dev_, embed_ : Automatic] := Module[{cache = <||>},
 (* VAE weights uploaded to the device.  On a GPU keep them bf16 (their stored
    safetensors dtype): vaeConv routes through the fused strided-view conv
    (TConv2DIm2ColPool), so each conv is a bf16(act) x bf16(W) multiply with an
-   f32-accumulated reduce (sum_acc_dtype / tSumAxes) -- half the weight + activation bytes,
+   f32-accumulated reduce (sum_acc_dtype / tSumAxes) - half the weight + activation bytes,
    and the im2col stays a VIEW (no materialised spatial gather, so the footprint
    is flat in resolution).  The latent feeding the first conv is uploaded bf16 too
    so the conv is bf16 x bf16, not the slow MIXED f32 x bf16.  The CPU path stays
@@ -340,13 +340,13 @@ fxVaeSub[wf_, keys_][prefix_] := Association @ Map[(StringDrop[#, StringLength[p
    leading-unit-axis {1,N} tensor trips a Metal tile-JIT codegen bug (degenerate
    `a0*0` index), and the time MLP is a tiny {1,256}x{256,3072} matmul where the
    f32-act/bf16-weight path costs nothing.  The result temb {1,3072} is the
-   sampler's rebound input -- cast to the working dtype (bf16 on a GPU) so the
+   sampler's rebound input - cast to the working dtype (bf16 on a GPU) so the
    block modulation matmuls (fxModLinear) run bf16(temb) x bf16(weight) on the
    tensor cores and stay on the batched Metal ICB (~0.6 vs ~4 s/step; an f32
    temb makes them MIXED f32xbf16, which falls to a slow CPU scalar expand).
-   The {1,3072} output cast is past the {1,256}-sinusoid codegen bug -- the M=8
+   The {1,3072} output cast is past the {1,256}-sinusoid codegen bug - the M=8
    pad in fxModLinear gives the modulation a concrete leading axis.  (A capture
-   that re-reads such a bf16 weight across blocks used to bind a freed buffer --
+   that re-reads such a bf16 weight across blocks used to bind a freed buffer -
    a JIT buffer-lifetime bug, fixed in src/jit/capture.c; it silently corrupted
    a later VAE decode.)  CPU stays f32 (its weights are f32, already matched). *)
 
@@ -357,14 +357,14 @@ fxTembFn[wf_, dev_][sigma_] := With[{s = TRealize @ TToDevice[TTensorCreate[{fxT
 ]
 
 (* ============================================================
-   FluxGenerate[prompts, opts] -- the public entry point.
+   FluxGenerate[prompts, opts] - the public entry point.
 
    PERSISTENT SESSION.  The first call builds a session ($fxSession,
    keyed by {modelDir,dev,imgSize,nSteps}): ONE long-lived context holds
    the Qwen + transformer + VAE weights (zero-copy mmap wraps, ~0 phys
    footprint, so all three co-reside under the 30GB ceiling), the RoPE
    table, the timestep MLP, and the ONCE-captured velocity JIT.  The
-   context is KEPT ALIVE -- never TContextDestroy'd -- so later calls
+   context is KEPT ALIVE - never TContextDestroy'd - so later calls
    skip the ~20s transformer capture and the weight reloads, replaying
    the captured kernels.  The three stages (Qwen encode, transformer
    sample, VAE decode) all run inside the session context.
@@ -374,7 +374,7 @@ fxTembFn[wf_, dev_][sigma_] := With[{s = TRealize @ TToDevice[TTensorCreate[{fxT
    the persistent velJit.  The old design's TReset-between-stages was
    there to drop Qwen's symbolic-dim/fresh-label state before the
    transformer's tile-JIT codegen; the session avoids that hazard a
-   different way -- the transformer velJit is captured FIRST (before any
+   different way - the transformer velJit is captured FIRST (before any
    Qwen forward runs in the session), so its codegen never sees Qwen's
    kvar state.  Qwen + VAE derive every shape/dtype from kvar-free
    realized weights, so their (later, eager-or-captured) forwards add no
@@ -427,7 +427,7 @@ fxDbgRSS[] := Quiet@Check[Round[ToExpression@StringTrim@RunProcess[{"ps", "-o", 
 fxDbgMem[tag_] := Print["[MEM ", tag, "] rss=", fxDbgRSS[], "MB"];
 
 (* A return spec is a String key ("Image" | "Latent" | "Embedding"), the symbol
-   All, or a List of String keys -- type-distinguishable from the Integer count, so
+   All, or a List of String keys - type-distinguishable from the Integer count, so
    `spec` can be the last positional argument (idiomatic WL, like Import[file,fmt]).
    $fxSpecKeys are the per-image parts the pipeline can surface. *)
 
@@ -453,7 +453,7 @@ FluxGenerate[prompt_String, opts : OptionsPattern[]] := fxOnly @ FluxGenerate[{p
 FluxGenerate[prompt_String, spec_ ? fxSpecQ, opts : OptionsPattern[]] := fxOnly @ FluxGenerate[{prompt}, spec, opts];
 
 (* n images of the SAME prompt: one entry per copy, so each gets a distinct fresh
-   seed (the per-image SeedRandom in STAGE 2), reusing the one session -- only the
+   seed (the per-image SeedRandom in STAGE 2), reusing the one session - only the
    first image pays the cold build, the rest replay warm.  An optional trailing
    spec selects what each copy returns. *)
 
@@ -487,7 +487,7 @@ fxSessionGet[dev_, imgSize_, nSteps_, modelDir_, q8_, loraResolved_, loraKey_] :
    peaks at ~19 GB of resident weight pages even though each weight is read once
    to upload.  THVM_MMAP_NO_WILLNEED defers the fault to the per-weight upload
    (which then MADV_DONTNEEDs the pages), keeping the host weight working set to
-   roughly one weight at a time -- session peak drops to ~5 GB.  Set here (not
+   roughly one weight at a time - session peak drops to ~5 GB.  Set here (not
    globally) so the session is memory-bounded by default; a user export wins. *)
 
 (* Export a THVM_* env var to a default ONLY if the caller has not already set it,
@@ -531,13 +531,13 @@ fxBoundMemory[] := (
    buffer.  This is the memory-SAFE default and the load-bearing reason a bare
    FluxGenerate cannot crash the kernel: a borrowed wrap holds no device-owned
    bytes, so metal_record_memory_peak skips it (src/backend/metal/_.m) and the
-   ~16GB of FLUX weights never count toward the THVM_MAX_LIVE_BYTES ceiling --
+   ~16GB of FLUX weights never count toward the THVM_MAX_LIVE_BYTES ceiling -
    no matter how many sessions co-reside (a second ImageSize) or how loaded the
    host kernel already is.  Live device buffers (THVM_ZEROCOPY=0) upload + pin
    each weight, which DOES count: a single FLUX session then sits near 0.6*RAM
    and any second resident weight set tips it over, firing the ceiling backstop
    that kills the kernel.  The wrap's one cost is that the OS may evict the
-   page-cache under pressure and re-fault it at the DiT stage (a slower cold) --
+   page-cache under pressure and re-fault it at the DiT stage (a slower cold) -
    but a slower cold beats a dead kernel.  A user who is not memory-bound and
    wants the pinned-resident cold can export THVM_ZEROCOPY=0. *)
     fxEnvDefault["THVM_ZEROCOPY", "1"];
@@ -546,10 +546,10 @@ fxBoundMemory[] := (
    setBarrier] does NOT reliably order those write-after-write recycles, so
    a recycling capture replayed through the ICB reads stale bytes and every
    prompt collapsed to one image.  With reuse off there is no recycle, so the
-   ICB is correct -- and the ICB (no longer declined as a recycling stream)
+   ICB is correct - and the ICB (no longer declined as a recycling stream)
    replaces the per-op decline, cutting warm ~9s -> ~7s.  A user export of
-   THVM_METAL_REUSE_BUFS wins.  (The fully-fast path -- recycle + ICB via an
-   arena-slice memory plan so the recycle is Apple-hazard-trackable -- is the
+   THVM_METAL_REUSE_BUFS wins.  (The fully-fast path - recycle + ICB via an
+   arena-slice memory plan so the recycle is Apple-hazard-trackable - is the
    open follow-up.) *)
     fxEnvDefault["THVM_METAL_REUSE_BUFS", "0"]
 );
@@ -577,7 +577,7 @@ fxWeightBase[dev_, modelDir_, q8_, loraResolved_, loraKey_] := Module[{key = {mo
     Lookup[$fxWeightBase, Key[key], $fxWeightBase[key] = fxWeightBaseBuild[dev, modelDir, q8, loraResolved]]
 ]
 
-(* LAYER 1 -- the size-INDEPENDENT load, built ONCE per {modelDir,dev,q8}: the
+(* LAYER 1 - the size-INDEPENDENT load, built ONCE per {modelDir,dev,q8}: the
    ONE shared context, the cast helper, all three models' weights, the temb
    closure, and the (fixed text-length) Qwen forward capture.  The image RoPE
    table, the velocity/VAE captures, and the sigma schedule depend on ImageSize
@@ -619,16 +619,16 @@ fxWeightBaseBuild[dev_, modelDir_, q8_, loraResolved_] := Module[{stxt, tokDir, 
    ImageSize/Steps session.  An earlier design used a separate context per
    model, but LAM_SHAPE_TABLE (the side table that tells materialize a captured
    lambda's input shape) is keyed by raw heap loc, and heap locs are
-   PER-CONTEXT -- each context's heap restarts at the same low locs.  So the
+   PER-CONTEXT - each context's heap restarts at the same low locs.  So the
    qwJit and velJit capture lambdas landed at the SAME loc in their separate
    contexts and collided in that global table: whichever captured second read
    the other's Shape, built its view index from the wrong dims, and leaked a
-   stale tensor handle into the index expression -- the tile-JIT codegen then
+   stale tensor handle into the index expression - the tile-JIT codegen then
    emitted `/*?*/` ("expected expression") and every transformer kernel failed
    to compile.  A single context gives every capture lambda a globally-unique
    loc, so no collision.  Because this same context is shared across sessions
    too, a second ImageSize never builds a second context with colliding locs
-   (and never re-loads the 16 GB of weights) -- the size-specific velJit/vaeJit
+   (and never re-loads the 16 GB of weights) - the size-specific velJit/vaeJit
    captures of every session land at fresh locs in the one heap.  The
    cross-capture buffer aliasing the per-context split was meant to prevent does
    NOT occur: each TJit capture retains its own buffers, so the replays
@@ -637,19 +637,19 @@ fxWeightBaseBuild[dev_, modelDir_, q8_, loraResolved_] := Module[{stxt, tokDir, 
    the 30GB ceiling.  Each stage crosses to the next as a HOST array.
 
    WARM-PROMPT-COLLAPSE (FIXED): previously only the FIRST prompt in a session
-   decoded correctly -- every WARM prompt (a later prompt in a batch OR a second
+   decoded correctly - every WARM prompt (a later prompt in a batch OR a second
    call on the cached session) came out as the FIRST prompt's image (a warm "a
    blue bird" after "a red apple" decoded an apple).  The cause was NOT the
-   velocity: it produces distinct latents per prompt (verified -- distinct
+   velocity: it produces distinct latents per prompt (verified - distinct
    per-prompt latent means and a 0.99 image divergence once decoded eagerly).  It
-   was the VAE decode's TJit REPLAY baking its latent input -- the warm replay
+   was the VAE decode's TJit REPLAY baking its latent input - the warm replay
    re-decoded the FIRST prompt's latent for every image.
 
    PRIMARY CAUSE (FIXED): the VAE's first conv lowers its im2col over the latent
    as a strided VIEW chain that needs a CONTIGUOUS base, so the scheduler
    uploaded the latent into a contiguous device buffer.  But TJit realized the
    input arg into a DIFFERENT buffer (TRealize is non-memoizing, and the upload
-   cache was only primed inside the capture scope) -- so the captured conv read
+   cache was only primed inside the capture scope) - so the captured conv read
    the fn-body buffer while input_replace declared the separately-realized one,
    and the rebind found 0 sites.  FIXED by realizing the JIT input arg INSIDE
    the capture scope (Jit.wl jitCaptureOnce) so materialize_copy pins + caches
@@ -662,10 +662,10 @@ fxWeightBaseBuild[dev_, modelDir_, q8_, loraResolved_] := Module[{stxt, tokDir, 
    first ResBlock's conv_shortcut unfolds the JIT input directly via a 1x1 im2col,
    recorded as a replayable JIT_OP_GATHER.  capture.c gated that gather's replay to
    DT_FP32/DT_INT32 only, so the bf16 Metal VAE skipped it and the contiguous
-   unfold kept the capture-step input -- the shortcut path baked the first prompt
+   unfold kept the capture-step input - the shortcut path baked the first prompt
    (cat/dog divergence 0.33 vs eager 0.91 at 64x64).  Fixed by gating the gather
    replay on itemsize (the gather is a pure strided byte permutation, dtype-
-   agnostic).  The VAE is now TJit'd -- each prompt's distinct latent is read AND
+   agnostic).  The VAE is now TJit'd - each prompt's distinct latent is read AND
    the eager decode's ~1.65 GB/gen LiveBytes leak is gone.  The
    flux/warm-prompt-rebinds-text-encoding test in Tests/flux_jit_replay.wlt covers
    the JIT path. *)
@@ -690,7 +690,7 @@ fxWeightBaseBuild[dev_, modelDir_, q8_, loraResolved_] := Module[{stxt, tokDir, 
             wfTL = fxTransformerLoader[wt, dev, q8, loraDeltas];
 (* Pre-warm the merge EAGERLY here, BEFORE any velocity JIT capture.  The
    transformer loader is lazy (a weight realizes on first matmul use), but the
-   LoRA merge does an eager device matmul + realize -- and an eager realize
+   LoRA merge does an eager device matmul + realize - and an eager realize
    firing DURING the velJit capture (when fxLinear first touches a merged weight)
    corrupts the recorded forward exactly like a mid-capture bench dispatch.  So
    force every merged weight through the loader cache now (outside any capture):
@@ -761,7 +761,7 @@ fxWeightBaseBuild[dev_, modelDir_, q8_, loraResolved_] := Module[{stxt, tokDir, 
     |>
 ]
 
-(* LAYER 2 -- the size-SPECIFIC build, one per {modelDir,dev,imgSize,nSteps,q8}.
+(* LAYER 2 - the size-SPECIFIC build, one per {modelDir,dev,imgSize,nSteps,q8}.
    Fetches the shared weight base and adds ONLY the ImageSize-dependent pieces:
    the image RoPE table, the velocity + VAE conv-decode captures, and the sigma
    schedule.  All captures land in the base's shared context. *)
@@ -798,7 +798,7 @@ fxSessionBuild[dev_, imgSize_, nSteps_, modelDir_, q8_, loraResolved_, loraKey_]
         ,
         Module[{},
 (* EAGER PRETUNE the VAE conv decode (THVM_VAE_PRETUNE).  The VAE capture
-   can't BEAM-search -- a bench dispatch mid-capture corrupts the
+   can't BEAM-search - a bench dispatch mid-capture corrupts the
    recorded forward (autotune.c skips the search under jit_is_capturing);
    the cache-load path it DOES run only APPLIES a winner found earlier.
    So decode one representative latent EAGERLY under BEAM: that benches +
@@ -816,7 +816,7 @@ fxSessionBuild[dev_, imgSize_, nSteps_, modelDir_, q8_, loraResolved_, loraKey_]
    KNOWN LIMITATION: the eager decode shares this context (ctxV == ctxT
    == ctxQ; a separate context hits the LAM_SHAPE_TABLE loc-collision
    documented above), so its bench dispatches pollute the later
-   velocity/Qwen capture state -- regressing dit ~2.0s -> ~6s and (with
+   velocity/Qwen capture state - regressing dit ~2.0s -> ~6s and (with
    stage-3-only BEAM) corrupting velocity latents.  Closing that needs a
    tinygrad-style post-capture autotune pass (compile_linear/beam_search
    on isolated test buffers), so THVM_VAE_PRETUNE is OFF by default. *)
@@ -850,7 +850,7 @@ fxSessionBuild[dev_, imgSize_, nSteps_, modelDir_, q8_, loraResolved_, loraKey_]
    1x1 im2col unfolds the JIT input directly records a replayable JIT_OP_GATHER
    off that input.  Its replay was gated to DT_FP32/DT_INT32 only, so the bf16
    Metal VAE path skipped the gather and left the contiguous unfold holding the
-   capture-step bytes -- up_block 2's shortcut baked the first prompt's input
+   capture-step bytes - up_block 2's shortcut baked the first prompt's input
    (warm decode only partially responded to the latent; cat/dog divergence 0.33
    vs eager 0.91 at 64x64).  Fixed by gating the gather replay on itemsize
    (1/2/4/8 bytes) since it is a pure strided byte permutation, not an
@@ -912,7 +912,7 @@ FluxGenerate[prompts_List, spec_ ? fxSpecQ, opts : OptionsPattern[]] := Module[{
     showSteps = TrueQ[OptionValue["ShowSteps"]];
     modelDir = OptionValue["ModelDir"] /. Automatic -> Environment["HOME"] <> "/.cache/thvm/flux2-klein-4b";
 (* ProgressReporting -> True | Automatic shows the progress panel (Automatic and
-   True both report -- the panel itself is a near-no-op with no front end, e.g.
+   True both report - the panel itself is a near-no-op with no front end, e.g.
    in wolframscript, so it never errors headless); False runs silent. *)
     reportQ = OptionValue[ProgressReporting] =!= False;
     q8 = fxQuant8Q[TrueQ[OptionValue["Q8"]]];
@@ -922,7 +922,7 @@ FluxGenerate[prompts_List, spec_ ? fxSpecQ, opts : OptionsPattern[]] := Module[{
     loraResolved = fxLoRAResolve[OptionValue["LoRA"]];
     loraKey = fxLoRAKey[loraResolved];
 (* FLUX.2-klein is guidance-distilled (no CFG), so a negative prompt cannot be
-   applied -- warn loudly (don't silently no-op) and proceed without it. *)
+   applied - warn loudly (don't silently no-op) and proceed without it. *)
     If[negPrompt =!= None, Message[FluxGenerate::nocfg, negPrompt]];
     fxWithProgress[reportQ,
         With[{fetched = fxFetch[modelDir]},
@@ -989,7 +989,7 @@ fxWithProgress[reportQ_, body_] := If[ TrueQ[reportQ],
 ]
 
 (* default: fxReport is a no-op (so fxGenerateBody works even if called directly,
-   outside fxWithProgress -- e.g. a future internal caller). *)
+   outside fxWithProgress - e.g. a future internal caller). *)
 
 fxReport[_, _] := Null;
 
@@ -1025,25 +1025,25 @@ fxGenerateBody[prompts_, spec_, imgSize_, seed_, initLat_, showSteps_, dev_, nSt
        THVM_MAX_LIVE_BYTES ceiling BEFORE building.  The cold JIT captures pin
        their live working set of activations (~5.7 GB non-borrowed at 256x256,
        Simg=256, after the replay memory planner recycles per-block/per-step
-       intermediates -- jit_capture_pack_replay_temporaries; the 16 GB of weights
+       intermediates - jit_capture_pack_replay_temporaries; the 16 GB of weights
        are ZEROCOPY-borrowed and never count), and that set scales ~linearly with
        the latent-token count Simg=(w/16)(h/16).  Without this guard a too-large
-       ImageSize climbs to the ceiling mid-capture and aborts -- slow, and heavy
+       ImageSize climbs to the ceiling mid-capture and aborts - slow, and heavy
        host memory pressure.  Fail fast with a clear message; raise
        THVM_MAX_LIVE_BYTES (and have the host RAM) to lift the cap.  3.64e9 is the
        measured cold-256 RetainedBytes (TMetalBufSummary[]["RetainedBytes"], no
        FWD_RECLAIM); the fused-view VAE conv (TConv2DIm2ColPool) keeps the im2col
        a strided VIEW instead of materialising the spatial gather, so the per-256
-       retained footprint dropped from the old 5.68e9 GEMM value -- which lets
+       retained footprint dropped from the old 5.68e9 GEMM value - which lets
        larger ImageSizes through this gate. *)
     (* HOST-RAM bound (the lever the device-live-bytes ceiling does NOT cover): each
        resident weight base is ~16-19 GB of host mmap pages (Qwen+transformer+VAE)
        that are ZEROCOPY-borrowed and so never count toward THVM_MAX_LIVE_BYTES.  A
        SECOND co-resident base (a different Q8 / LoRA / Device / ModelDir) doubles
        that to ~35 GB and bricks a <=52 GB host.  So keep AT MOST ONE base resident:
-       if a different one is loaded, unload it (full reset -- frees the device
+       if a different one is loaded, unload it (full reset - frees the device
        buffers and unmaps the weights) BEFORE building the new one.  This is the
-       theoretical bound -- one session's weights -- and anything above it is the bug,
+       theoretical bound - one session's weights - and anything above it is the bug,
        killed here rather than left to swap the machine to death. *)
     With[{basekey = {modelDir, dev, q8, loraKey}},
         If[ ! KeyExistsQ[$fxWeightBase, basekey] && Length[$fxWeightBase] > 0,
@@ -1068,14 +1068,14 @@ fxGenerateBody[prompts_, spec_, imgSize_, seed_, initLat_, showSteps_, dev_, nSt
                peaks at ~8.4 GB of live activations at 256 and scales ~with the
                latent-token count, so 2.5*est with an 11 GB floor clears that peak
                with headroom; a LoRA gen ALSO recomputes its targeted weights into
-               OWNED device buffers (~12 GB bf16 / ~6 GB q8 -- a no-LoRA gen's are
+               OWNED device buffers (~12 GB bf16 / ~6 GB q8 - a no-LoRA gen's are
                zerocopy mmap and excluded), added on top; the whole capped at the host
                backstop.  A run that climbs above this is leaking/looping and the
                engine aborts it early instead of growing to 60% of RAM (already
                thrashing).  Set only when the caller has not pinned the env var.  (The
                C side caches the ceiling on the first realize, so it binds on a fresh
                process / the first gen; per-gen updates across configs in one kernel
-               need a runtime setter -- a follow-up.) *)
+               need a runtime setter - a follow-up.) *)
             With[{loraWeight = If[loraKey =!= None, If[TrueQ @ fxQuant8Q[q8], 6.0*^9, 12.0*^9], 0]},
                 If[ Environment["THVM_MAX_LIVE_BYTES"] === $Failed,
                     SetEnvironment["THVM_MAX_LIVE_BYTES" -> ToString[Round[Min[Max[2.5 est, 11.0*^9] + loraWeight, hostCap]]]]
@@ -1083,7 +1083,7 @@ fxGenerateBody[prompts_, spec_, imgSize_, seed_, initLat_, showSteps_, dev_, nSt
             ]
         ]
     ];
-    (* cold-build (or fetch) the session -- indeterminate while the weights load. *)
+    (* cold-build (or fetch) the session - indeterminate while the weights load. *)
     fxReport["Loading FLUX.2-klein-4B...", Indeterminate];
     sess = fxSessionGet[dev, imgSize, nSteps, modelDir, q8, loraResolved, loraKey];
     Module[{ca = sess["ca"], simg = sess["simg"], sigmas = sess["sigmas"], t1, t2, t3},
@@ -1091,13 +1091,13 @@ fxGenerateBody[prompts_, spec_, imgSize_, seed_, initLat_, showSteps_, dev_, nSt
         wantImg = MemberQ[need, "Image"];
         wantLat = MemberQ[need, "Latent"];
         wantEmb = MemberQ[need, "Embedding"];
-(* per-step collect+decode runs whenever ShowSteps is on -- it feeds BOTH the
+(* per-step collect+decode runs whenever ShowSteps is on - it feeds BOTH the
    live progression panel and the "Steps" return key. *)
         wantSteps = showSteps;
         z0fixed = fxValidateInitLat[initLat, simg];
 (* --- STAGE 1: Qwen text-encode the whole batch (in the Qwen context).
    fxQwenEncodeBatch returns one {stxt,7680} HOST array per prompt (a distinct
-   snapshot -- the captured qwJit output buffer is recycled across replays, so
+   snapshot - the captured qwJit output buffer is recycled across replays, so
    the encodings must be copied off-device before the next prompt overwrites
    it).  An "Embedding" return is then just those same host arrays. --- *)
         fxReport[If[n > 1, "Encoding " <> ToString[n] <> " prompts...", "Encoding prompt..."], 0.45];
@@ -1106,7 +1106,7 @@ fxGenerateBody[prompts_, spec_, imgSize_, seed_, initLat_, showSteps_, dev_, nSt
 (* --- STAGE 2: transformer sample each prompt's latent (transformer
    context).  velJit is the persistent per-step capture; fxSampleJit keeps
    the running latent z ON DEVICE across the 4 Euler steps (device add, no
-   per-step host read of v / re-upload of z) -- one final host read.  Each
+   per-step host read of v / re-upload of z) - one final host read.  Each
    image owns the [0.55, 0.90] slice scaled by its index; its per-step
    callback advances inside that slice (fxStageFrac).  A fixed "InitialLatent"
    (z0fixed) replaces the per-image random noise (so a saved latent
@@ -1118,7 +1118,7 @@ fxGenerateBody[prompts_, spec_, imgSize_, seed_, initLat_, showSteps_, dev_, nSt
             stepLatsAll = ConstantArray[Null, n]
             ,
 (* else run STAGE 2.  z0host is the {simg,128} INITIAL noise the sampler
-   starts from -- the round-trip handle returned as "Latent" (fed back via
+   starts from - the round-trip handle returned as "Latent" (fed back via
    "InitialLatent" it reproduces the image deterministically, exactly as a
    saved seed would).  finalLat (the denoised latent) feeds the VAE decode. *)
             fxReport[fxImgText["Generating", 1, n] <> "...", 0.55];
@@ -1190,7 +1190,7 @@ fxGenerateBody[prompts_, spec_, imgSize_, seed_, initLat_, showSteps_, dev_, nSt
    this stage ONLY (fxBeamScope) so the gen-1 lazy VAE capture applies the
    eager-pretuned conv winners; replays here don't re-autotune. --- *)
         results = If[ ! wantImg && ! wantSteps,
-            (* no decode needed -- assemble from the embedding / z0 latent alone. *)
+            (* no decode needed - assemble from the embedding / z0 latent alone. *)
             MapThread[fxAssemble[fxImageParts[#1, #2, #3, Null, Null], spec]&, {Range[n], embeds, z0hosts}]
             ,
 (* else run STAGE 3.  The decode runs on the FINAL (denoised) latent; the
@@ -1305,7 +1305,7 @@ fxTiming[ts__] := If[ Environment["THVM_FLUX_TIMING"] =!= $Failed,
 ]
 
 (* HoldAll so debug arguments (e.g. Mean[Flatten[Normal[enc]]]) are NOT
-   evaluated unless THVM_FLUX_TIMING is set -- otherwise a device->host Normal
+   evaluated unless THVM_FLUX_TIMING is set - otherwise a device->host Normal
    readout would fire on every prompt just to compute a debug mean, defeating
    the keep-tensors-on-device path below. *)
 
@@ -1335,13 +1335,13 @@ fxQwenEncodeBatch[sess_, prompts_List] := With[{wfq = sess["wfq"], qwCfg = sess[
                 {tTok, tok} = AbsoluteTiming @ qwTokenize[p, td, stxt];
                 {tIn, in} = AbsoluteTiming @ qwenInputs[Sequence @@ tok, wfq, qwCfg];
 (* realize the JIT inputs contiguous so input_replace finds rebind sites
-   on replay -- a lazy/non-contiguous input gets 0 sites and silently
+   on replay - a lazy/non-contiguous input gets 0 sites and silently
    keeps the capture-time (first prompt's) bytes (see capture.c). *)
                 xr = TRealize[in["x"]];
                 mr = TRealize[in["addMask"]];
 (* Read each encoding to a DISTINCT host array (Normal).  The qwJit replay
    writes its {stxt,7680} output into the SAME captured output buffer every
-   call, so the per-prompt device tensors all ALIAS that one buffer -- left
+   call, so the per-prompt device tensors all ALIAS that one buffer - left
    on-device, every prompt in a batch would read the LAST replay's bytes
    (the batch prompt-collapse: {apple,bird} decoded two birds).  Copying to
    the host snapshots each prompt's encoding before the next replay
@@ -1369,14 +1369,14 @@ fxQwenEncodeBatch[sess_, prompts_List] := With[{wfq = sess["wfq"], qwCfg = sess[
 fxVaeDecodeCached[sess_, lat_] := With[{dev = sess["dev"]},
     With[{up = TToDevice[TTensorCreate @ NumericArray[lat, "Real32"], dev]},
 (* Cast the latent to the VAE weight dtype (bf16 on a GPU) so every conv
-   is bf16(act) x bf16(W) -- a MIXED f32-act x bf16-weight conv falls to a
+   is bf16(act) x bf16(W) - a MIXED f32-act x bf16-weight conv falls to a
    slow scalar path.  CPU weights are f32, so leave the f32 latent. *)
         sess["vaeJit"][TRealize @ If[dev === "cpu", up, TUOpCast[up, "bf16"]]]
     ]
 ]
 
 (* Capture the velocity net ONCE for the whole batch: z, enc, AND temb are all
-   rebound TJit inputs (rc/rs/weights are closed over -- shared across images),
+   rebound TJit inputs (rc/rs/weights are closed over - shared across images),
    so a 2-image batch pays ONE cold capture and every image after the first is a
    warm replay (rebinding its prompt encoding + noise + per-step temb), NOT a
    re-capture.  Closing enc over the function instead would re-capture per image
@@ -1428,26 +1428,26 @@ fxSampleJitFull[rc_, rs_, wf_, cfg_, tembs_, dts_, dev_] := TJit[
    (fxVelocityJit): replay the one-forward capture per step, rebinding z + enc +
    temb, and do the Euler update z = z + (sigma[k+1]-sigma[k]) v as a DEVICE op so
    the running latent NEVER leaves the device (no per-step Normal of v, no
-   re-upload of z -- one final host read).  z is re-cast to the working dtype
+   re-upload of z - one final host read).  z is re-cast to the working dtype
    each step (ca: bf16 on GPU) so the next replay's matmuls stay on the tensor
    cores / batched ICB.  temb is M=1 ({1,3072}); its modulation matmuls pad to a
    concrete M=8 (fxModLinear) so the symbolic-M kvar never declines the Metal ICB.
    This is the feasible faithful sampler pending the B1 whole-loop capture above.
    `stepCb` (optional, default no-op) is called as stepCb[k, nSteps] after each of
-   the nSteps Euler updates -- the progress hook for FluxGenerate's panel.
+   the nSteps Euler updates - the progress hook for FluxGenerate's panel.
 
    `collectSteps` (default False) drives the per-step latent collector for
    "ShowSteps" / the All-return "Steps" key: when True, the host {simg,128} latent
    AFTER each Euler update is captured (one extra Normal per step) and the result
    is {finalLat, {stepLat1, .., stepLatN}} instead of the bare device tensor.  Off
-   by default, so the no-extra-host-read fast path is unchanged -- the per-step
+   by default, so the no-extra-host-read fast path is unchanged - the per-step
    reads are only paid when the caller asks to see the denoising progression. *)
 
 fxSampleJit[vfn_, z0_, enc0_, sigmas_, tembFn_, ca_, stepCb_ : (Null&), collectSteps_ : False] := Module[{z = TRealize @ TUOpCast[z0, "f32"], nSteps = Length[sigmas] - 1, k, dt, v, ts, stepLats = {}},
     Do[
         dt = sigmas[[k + 1]] - sigmas[[k]];
 (* velocity from the bf16-input replay (ca: bf16 on GPU / f32 on CPU); the
-   Euler accumulates in the f32 z accumulator -- exactly the host path's
+   Euler accumulates in the f32 z accumulator - exactly the host path's
    f32 step with a bf16 net input, but z never leaves the device. *)
         {ts, v} = AbsoluteTiming[vfn[ca @ z, enc0, tembFn[sigmas[[k]]]]];
         fxDbg["    vel step ", k, " = ", Round[ts, 0.001], " s"];

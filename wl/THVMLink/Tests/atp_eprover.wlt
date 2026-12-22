@@ -1,4 +1,4 @@
-(* atp_eprover.wlt -- TEproverProof + TEproverProofObject wrapper
+(* atp_eprover.wlt - TEproverProof + TEproverProofObject wrapper
    tests.  Skips gracefully when the eprover binary isn't on PATH
    so this doesn't break CI on a fresh machine.
 

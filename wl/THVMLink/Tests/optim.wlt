@@ -1,4 +1,4 @@
-(* optim.wlt -- TOptim["SGD"] / TOptim["Adam"] recursive lambda
+(* optim.wlt - TOptim["SGD"] / TOptim["Adam"] recursive lambda
    constructors.  The SGD case mirrors the recursion expected of any
    optimizer: a Wolfram-side gradient closure feeds the per-iteration
    step.  Numerics here match wl/THVMLink/Tests/sgd.wlt's
@@ -33,7 +33,7 @@ VerificationTest[
     TestID -> "optim/sgd-zero-iters-returns-w0"
 ]
 
-(* Adam construction smoke test -- builds the recursive lambda
+(* Adam construction smoke test - builds the recursive lambda
    without firing it.  Numeric correctness lands in the next task
    item (one-step + two-step against hand-computed references). *)
 VerificationTest[
@@ -59,7 +59,7 @@ VerificationTest[
        update  = lr * m_hat / sqrt(v_hat)     = 0.1 * {-1, -1, -1}
        w_1     = w - update                   = {0.1, 0.1, 0.1}
    Bias correction makes step magnitude exactly `lr` per coord on
-   the first step regardless of g's scale -- that's Adam's whole
+   the first step regardless of g's scale - that's Adam's whole
    point.
 
    Step 2 carries the same "step magnitude == lr" property to a

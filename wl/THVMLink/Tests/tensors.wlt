@@ -1,4 +1,4 @@
-(* tensors.wlt -- WL surface for TTensor + TUOp constructors.
+(* tensors.wlt - WL surface for TTensor + TUOp constructors.
    Step 12 commit 2: graph building only, no materialize / dispatch yet.
 *)
 
@@ -148,7 +148,7 @@ VerificationTest[
 VerificationTest[
     TInit[];
     a    = TTensor[{3}, {1.0, 2.0, 3.0}];
-    (* Go through TUOpAdd directly -- `a + a` would be simplified to
+    (* Go through TUOpAdd directly - `a + a` would be simplified to
        `2*a` by WL's Orderless Plus before our UpValue fires.
        Materialize dedups the duplicate input, so the kernel has
        n_inputs == 1.  Pre THVM_PHASE_C7_FREE_PROGRAM the test also

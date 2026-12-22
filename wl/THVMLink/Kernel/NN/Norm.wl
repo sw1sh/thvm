@@ -13,7 +13,7 @@ SetUsage[TBatchNormTrain, "TBatchNormTrain[x$, gamma$, beta$] and TBatchNormTrai
 
 Begin["`Private`"];
 
-(* TLayerNorm[x, eps] -- normalize along the last axis.
+(* TLayerNorm[x, eps] - normalize along the last axis.
        mean    = sum(x)         / N        scalar (per "row" if rank > 1)
        var     = sum((x-mean)^2) / N
        y       = (x - mean) / sqrt(var + eps)
@@ -27,7 +27,7 @@ Begin["`Private`"];
    doesn't fire; layernorm currently materializes mean as its own
    kernel.  The variance + normalise tail then fuses into one kernel
    via the same softmax-style relaxation when var's broadcast chain
-   ends in an EXPAND (which it does -- (x - mean) feeds into a
+   ends in an EXPAND (which it does - (x - mean) feeds into a
    square-sum-recip-sqrt-broadcast-mul). *)
 TLayerNorm[x_TTerm] := TLayerNorm[x, 1.0*^-5]
 TLayerNorm[x_TTerm, eps_ ? NumericQ] := nnCall[TLayerNorm, "layernorm", {x}, {-1}, {eps}]
@@ -90,7 +90,7 @@ TGroupNorm[x_TTerm, weight_TTerm, bias_TTerm, groups_Integer, eps_ ? NumericQ] :
     ]
 ]
 
-(* TBatchNorm[x, gamma, beta, mean, var, eps] -- inference form.
+(* TBatchNorm[x, gamma, beta, mean, var, eps] - inference form.
        y[c, h, w] = gamma[c] * (x[c, h, w] - mean[c]) / sqrt(var[c] + eps)
                   + beta[c]
    Refactored so the per-channel scale/shift collapse to scalar

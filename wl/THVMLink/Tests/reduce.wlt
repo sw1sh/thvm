@@ -1,11 +1,11 @@
-(* reduce.wlt -- UOP_REDUCE with non-innermost axes.
+(* reduce.wlt - UOP_REDUCE with non-innermost axes.
    Regression for the cpu_op_reduce bug where the kernel ignored
    its axis arg and always reduced over consecutive memory groups
    (effectively axis = ndim-1).  Materialize now repacks the op
    as (kind << 24 | inner) where inner = product of dims after
    the reduced axis, and the kernel strides correctly. *)
 
-(* axis=0 of a rank-2 tensor -- reduce ROWS (sum along axis 0).
+(* axis=0 of a rank-2 tensor - reduce ROWS (sum along axis 0).
    Input:                        Sum axis 0:
    {{1, 2, 3},   {{1+4, 2+5, 3+6},
     {4, 5, 6}}    = {{5, 7, 9}}
@@ -19,7 +19,7 @@ VerificationTest[
     TestID -> "reduce/axis0-rank2-sum"
 ]
 
-(* axis=1 of a rank-2 tensor -- reduce COLUMNS (sum along axis 1).
+(* axis=1 of a rank-2 tensor - reduce COLUMNS (sum along axis 1).
    This was always working pre-fix (axis=1 is innermost). *)
 VerificationTest[
     TInit[];
@@ -30,7 +30,7 @@ VerificationTest[
     TestID -> "reduce/axis1-rank2-sum-innermost"
 ]
 
-(* axis=1 of a rank-3 {C=2, H=3, W=4} -- reduce H (the middle axis). *)
+(* axis=1 of a rank-3 {C=2, H=3, W=4} - reduce H (the middle axis). *)
 VerificationTest[
     TInit[];
     data = ArrayReshape[Range[24] * 1.0, {2, 3, 4}];
@@ -101,7 +101,7 @@ VerificationTest[
 ]
 
 (* Non-contiguous reduce chain (axes {0, 2, 3} of a {B, C, H, W}
-   tensor -- batchnorm's reduce-over-(B,H,W) pattern).  The rangeify
+   tensor - batchnorm's reduce-over-(B,H,W) pattern).  The rangeify
    body collapses multi-axis reduces to one flattened range only when
    the reduced axes are CONTIGUOUS TRAILING; otherwise the chain
    correctly falls back to one kernel per reduce so the inner

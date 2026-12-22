@@ -1,11 +1,11 @@
 #!/usr/bin/env wolframscript
-(* findproof.wls -- FindProof: the CASC/UEQ entry point. Behaves like any CASC
+(* findproof.wls - FindProof: the CASC/UEQ entry point. Behaves like any CASC
    participant system: a TPTP problem in, an SZS status + TPTP CNFRefutation out.
 
        wolframscript -f findproof.wls <problem.p> [timeLimitSeconds]
 
    <problem.p> and the time limit are the %s and %d of the CASC run command.
-   All the work -- parsing, proving, and rendering the proof as SZS+TPTP -- is
+   All the work - parsing, proving, and rendering the proof as SZS+TPTP - is
    done by TFindProof's "TPTP" return spec, so nothing about the problem is
    hardcoded and the same command runs on any unit-equational problem.
 

@@ -1,4 +1,4 @@
-(* Models.wl -- what the example models share: fetching a model's files from its HuggingFace repository,
+(* Models.wl - what the example models share: fetching a model's files from its HuggingFace repository,
    and the engine reset that unloading a model is.
 
    A model names its source as <|"Repository" -> "owner/name", "Revision" -> commit, "Files" ->

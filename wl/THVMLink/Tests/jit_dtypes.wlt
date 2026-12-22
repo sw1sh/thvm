@@ -1,4 +1,4 @@
-(* jit_dtypes.wlt -- verify the clang JIT path covers every native
+(* jit_dtypes.wlt - verify the clang JIT path covers every native
    ALU dtype (Phase G).  The JIT triggers on kernels with uniform
    dtype (no mixed-type chains) and matches one of the
    `cg_dtype_supported` values: bool, i8/u8, i16/u16, i32/u32, i64/u64,
@@ -119,7 +119,7 @@ VerificationTest[
 ]
 
 (* f16 / bf16 / fp8 / int4 fall back to interpreter (cpu_jit_eligible
-   rejects those dtypes).  Verifying correctness here is enough --
+   rejects those dtypes).  Verifying correctness here is enough -
    the JIT path simply isn't taken. *)
 
 VerificationTest[

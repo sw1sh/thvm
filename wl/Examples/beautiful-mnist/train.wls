@@ -1,5 +1,5 @@
 #!/usr/bin/env wolframscript
-(* train.wls -- end-to-end beautiful_mnist training on real MNIST.
+(* train.wls - end-to-end beautiful_mnist training on real MNIST.
 
    Mirrors tinygrad's examples/beautiful_mnist.py exactly: same
    architecture (Conv5x5 1->32 -> ReLU -> Conv5x5 32->32 -> ReLU -> BN ->
@@ -10,7 +10,7 @@
    The trainStep is wrapped with TJit so the first step pays capture
    cost and subsequent steps replay the kernel sequence.  Real MNIST
    samples are fed via TSet'ing a pre-allocated input/target slot
-   pair each step -- the buf_id stays stable so the captured DAG
+   pair each step - the buf_id stays stable so the captured DAG
    remains valid.
 
    Run from the repo root:
@@ -18,10 +18,10 @@
        DEV=metal THVM_TILE=1 N_STEPS=70 TEST_EVERY=10 BS=512 MNIST_LIMIT=All wolframscript -f wl/Examples/beautiful-mnist/train.wls
 
    Env:
-     BS          (default 512)  -- batch size
-     N_STEPS     (default 2)    -- training steps (one Adam update each)
-     TEST_EVERY  (default 0)    -- run test-acc every N steps; 0 disables
-     MNIST_LIMIT (default 2048) -- # of train/test samples to load;
+     BS          (default 512)  - batch size
+     N_STEPS     (default 2)    - training steps (one Adam update each)
+     TEST_EVERY  (default 0)    - run test-acc every N steps; 0 disables
+     MNIST_LIMIT (default 2048) - # of train/test samples to load;
                                    set to All for a real ~99 % run. *)
 
 PacletDirectoryLoad["wl/THVMLink"];
@@ -67,7 +67,7 @@ mnistDt = (AbsoluteTime[] - mnistT0) * 1000.0;
 Print["MNIST loaded: nTrain=", nTrain, " nTest=", nTest,
       " (", NumberForm[mnistDt, {8, 1}], "ms)"];
 
-(* === Model parameters -- same init as bench-train.wls. ============ *)
+(* === Model parameters - same init as bench-train.wls. ============ *)
 randTensor[shape_List, scale_ : 0.05] :=
     TTensorCreate @ NumericArray[
         RandomVariate[NormalDistribution[0., scale], shape], "Real32"]
@@ -94,10 +94,10 @@ b1Pow = TOnes[{1}];
 b2Pow = TOnes[{1}];
 Print["params=", Total[Times @@ TTensorShape[#] & /@ params]];
 
-(* === Pre-allocated input/target slots.  Same buf_id every step --
+(* === Pre-allocated input/target slots.  Same buf_id every step -
        the captured DAG reads from these; per-step batch data lands
        via TSet, no DAG re-capture needed.  Labels are int32 class
-       indices, NOT one-hot -- matches tinygrad's
+       indices, NOT one-hot - matches tinygrad's
        sparse_categorical_crossentropy convention. *)
 xSlot   = zerosTensor[{bs, 1, 28, 28}];
 tgtSlot = TTensorCreate @ NumericArray[ConstantArray[0, bs], "Integer32"];
@@ -137,7 +137,7 @@ forwardLoss[x_TTerm, target_TTerm] := Module[{
    replay return value is unreliable, so trainStep TAssigns loss into
    lossSlot in its own bundled TRealize before TAdam updates the
    weights.  The `0.0 * lossSlot + loss` wrapper on the RHS forces an
-   add to be emitted -- a bare TAssign[lossSlot, loss] with a UOP RHS
+   add to be emitted - a bare TAssign[lossSlot, loss] with a UOP RHS
    gets short-circuited and the assign never fires. *)
 lossSlot = TTensorCreate @ NumericArray[{0.0}, "Real32"];
 
@@ -170,11 +170,11 @@ runStep[step_Integer, label_String] := Module[{
 
 (* === Test-accuracy eval (when TEST_EVERY > 0).
        Captures a separate forward-only DAG that reads from xSlot and
-       TAssigns the {bs, 10} logits into a stable `logitsSlot` -- TJit
+       TAssigns the {bs, 10} logits into a stable `logitsSlot` - TJit
        captures the kernel sequence + the assign, but the *return*
        value of a JIT'd function is unreliable (the replay path
        returns Null), so the slot is the readback channel.  Argmax is
-       done host-side on {bs, 10} (cheap) -- no dedicated argmax op
+       done host-side on {bs, 10} (cheap) - no dedicated argmax op
        needed. *)
 logitsSlot  = TTensorCreate @ NumericArray[ConstantArray[0., {bs, 10}], "Real32"];
 evalForward = Function[{}, Module[{

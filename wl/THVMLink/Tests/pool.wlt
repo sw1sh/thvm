@@ -1,4 +1,4 @@
-(* pool.wlt -- VerificationTest specs for the parallel WNF / NF
+(* pool.wlt - VerificationTest specs for the parallel WNF / NF
    worker pool harness.
 
    Coverage:
@@ -48,7 +48,7 @@ VerificationTest[
     Module[{r = TNf[op2Add[3, 4]], stats},
         stats = TPoolStats[];
         (* Wall-time can round to 0 on a single-fire workload (clock
-           granularity) -- skip that assertion here; the multi-worker
+           granularity) - skip that assertion here; the multi-worker
            tests below stress timing under heavier load. *)
         {
             TTermVal[r],

@@ -1,4 +1,4 @@
-(* WhisperModel.wl -- OpenAI Whisper (MIT), speech to text, from the HuggingFace safetensors of
+(* WhisperModel.wl - OpenAI Whisper (MIT), speech to text, from the HuggingFace safetensors of
    openai/whisper-*.
 
    The port follows tinygrad's examples/whisper.py: MultiHeadAttention with its self and cross key/value

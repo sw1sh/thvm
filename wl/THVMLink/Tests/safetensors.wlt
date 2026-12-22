@@ -1,4 +1,4 @@
-(* safetensors.wlt -- TSafeTensorSave / TSafeTensorLoad round-trip + the mmap-backed
+(* safetensors.wlt - TSafeTensorSave / TSafeTensorLoad round-trip + the mmap-backed
    disk tensor (TTensorMMap).  Ported from tinygrad/nn/state.py +
    ops_disk.py.  The anchor test is a bit-identical round-trip; we also
    assert the on-disk bytes match the safetensors spec (8-byte LE JSON

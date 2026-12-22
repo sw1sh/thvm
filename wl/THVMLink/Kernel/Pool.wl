@@ -64,7 +64,7 @@ $poolStatsWorkerFieldFn := $poolStatsWorkerFieldFn = load["thvm_wl_pool_stats_wo
    dyn-heap arena + init the default backend for users who never touch
    the runtime, and (b) freeze the heap size before an entry point can
    size it (thvm_heap_cells resolves THVM_HEAP_CELLS once at the first
-   init -- the ATP Waldmeister path seeds it run-scoped via
+   init - the ATP Waldmeister path seeds it run-scoped via
    atpEnsureWmHeap). *)
 
 (* === Field codes: mirror thvm_wl_pool_stats_*_field switches ===== *)

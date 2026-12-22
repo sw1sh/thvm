@@ -1,4 +1,4 @@
-(* metal_bf16_tensorcore.wlt -- a bf16 matmul with buffer operands must run on
+(* metal_bf16_tensorcore.wlt - a bf16 matmul with buffer operands must run on
    the Metal simdgroup_matrix tensor-core path: correct to bf16 precision and
    matching the f32 path's result.
 
@@ -50,7 +50,7 @@ VerificationTest[
    real M-axis stride (n_extent was wrong for the M-major @V output), and (2) the
    vectorized A/B load reinterprets the device buffer at the buffer's own dtype
    (a bf16-A / f32-B matmul previously float4-loaded the bf16 operand).  The tiled
-   result must match the CPU reference to bf16 rounding -- garbage otherwise. *)
+   result must match the CPU reference to bf16 rounding - garbage otherwise. *)
 VerificationTest[
     TInit[]; TReset[];
     SetEnvironment["THVM_TC_BATCHED" -> "1"];

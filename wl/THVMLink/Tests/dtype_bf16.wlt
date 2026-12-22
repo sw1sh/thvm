@@ -1,4 +1,4 @@
-(* dtype_bf16.wlt -- bfloat16 (8-exp / 7-mantissa, same exp range as
+(* dtype_bf16.wlt - bfloat16 (8-exp / 7-mantissa, same exp range as
    f32).  Truncation of the low 16 mantissa bits is the only
    precision loss; range matches f32, so overflow only occurs at the
    f32 boundary. *)
@@ -20,7 +20,7 @@ VerificationTest[
 ]
 
 VerificationTest[
-    (* bf16 has the same exponent range as f32 -- huge values stay
+    (* bf16 has the same exponent range as f32 - huge values stay
        finite. *)
     TInit[];
     Module[{r = First @ TBf16ToReal @ TRealToBf16[{1.0*^30}]},

@@ -1,4 +1,4 @@
-(* proover.wl -- a TSTP/FOF proof CHECKER for the ProoVer 2026 competition
+(* proover.wl - a TSTP/FOF proof CHECKER for the ProoVer 2026 competition
    (https://proover-competition.github.io/).
 
    ProoVer hands a checker both correct and deliberately "buggy" first-order
@@ -12,7 +12,7 @@
    stamp Verified only when every step is independently confirmed; abstain
    (NotVerified) the moment a step cannot be settled.
 
-   Backend is INTERNAL -- it reuses thvm's `Wolfram`Parser`TPTPImport` FOF parser
+   Backend is INTERNAL - it reuses thvm's `Wolfram`Parser`TPTPImport` FOF parser
    and decides each step in the Wolfram kernel; no external prover is called.
    The check is a generalized ProofObject["ProofFunction"]: walk the steps and
    validate each, dispatching on the inference rule.
@@ -160,7 +160,7 @@ atomsOf[f_] := Switch[Head[f],
 
 patternVars[f_] := DeleteDuplicates @ Cases[f, Verbatim[Pattern][s_, Blank[]] :> s, Infinity]
 
-(* ground (variable-free) function/constant terms that occur as ARGUMENTS --
+(* ground (variable-free) function/constant terms that occur as ARGUMENTS -
    the Herbrand universe for instantiating universal premises *)
 termUniverse[exprs_] := Module[{args},
     args = Flatten @ Cases[{exprs},

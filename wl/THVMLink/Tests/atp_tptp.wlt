@@ -38,7 +38,7 @@ VerificationTest[
 ]
 
 VerificationTest[
-    (* No conjecture clause -- saturation mode, returns a ProofObject
+    (* No conjecture clause - saturation mode, returns a ProofObject
        with Theorems -> None per b25ea718.  The "Lemmas" projection
        still works (TFindProof[axioms, "Lemmas"]) but the default is
        now "ProofObject" for consistency with goal-directed forms. *)

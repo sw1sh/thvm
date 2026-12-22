@@ -1,4 +1,4 @@
-(* SpeakTextWidget.wl -- the player SpeakText gives: the text with the spoken word highlighted, a waveform
+(* SpeakTextWidget.wl - the player SpeakText gives: the text with the spoken word highlighted, a waveform
    to seek in, and the controls the Appearance asks for.
 
    Playback is an AudioStream of the speech (time-stretched for another speed, AudioTimeStretch), which the

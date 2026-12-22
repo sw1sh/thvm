@@ -1,4 +1,4 @@
-(* pad.wlt -- UOP_PAD zero-pad with per-axis (begin, end) widths.
+(* pad.wlt - UOP_PAD zero-pad with per-axis (begin, end) widths.
    ranges = {{b0, e0}, {b1, e1}, ...}. *)
 
 VerificationTest[

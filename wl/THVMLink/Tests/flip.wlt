@@ -1,4 +1,4 @@
-(* flip.wlt -- UOP_FLIP per-axis mirroring.  TUOpFlip takes a list
+(* flip.wlt - UOP_FLIP per-axis mirroring.  TUOpFlip takes a list
    of axis indices to flip (the WL helper packs them into a
    bitmask). *)
 

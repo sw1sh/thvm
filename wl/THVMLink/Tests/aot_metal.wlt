@@ -1,16 +1,16 @@
-(* aot_metal.wlt -- VerificationTest specs for the AOT-on-Metal
+(* aot_metal.wlt - VerificationTest specs for the AOT-on-Metal
    pipeline.  Phase 7 iter R: WL-side regression coverage so the
    Metal kernel emit, xcrun metallib build, MTLBuffer dispatch, and
    readback all stay green from the WL surface.
 
    Covers each Metal iter's deliverable:
-     iter D    -- bare TLam-peel + OP2 fold      (add2)
-     iter F    -- App(MAT, TVar) NUM-arm chain   (classify)
-     iter G    -- REF inlining cross-def call    (double_add)
-     iter H    -- CTR construction               (wrap)
-     iter K    -- multi-arg MAT-chain            (select)
-     iter L    -- CTR destructure in MAT arms    (pair_sum)
-     iter J+Q  -- Method -> {"CPU", "NumThreads" -> n} parallel
+     iter D    - bare TLam-peel + OP2 fold      (add2)
+     iter F    - App(MAT, TVar) NUM-arm chain   (classify)
+     iter G    - REF inlining cross-def call    (double_add)
+     iter H    - CTR construction               (wrap)
+     iter K    - multi-arg MAT-chain            (select)
+     iter L    - CTR destructure in MAT arms    (pair_sum)
+     iter J+Q  - Method -> {"CPU", "NumThreads" -> n} parallel
                                                  (add2 across n=1..8)
 
    The runner (run.wls) loads the paclet first; this file is data.
@@ -103,7 +103,7 @@ VerificationTest[
       TOp2["*", TApp[TApp[TRef["add2"], x], y], TNum[2]]]]];
     TTermVal @ TAOTRun["double_add", {TNum[3], TNum[4]},
                        Method -> "Metal"],
-    14,   (* (3 + 4) * 2 -- add2 inlined at the call site *)
+    14,   (* (3 + 4) * 2 - add2 inlined at the call site *)
     TestID -> "Metal: REF inlining double_add(3,4) = (a+b)*2 = 14"
 ]
 
@@ -117,7 +117,7 @@ VerificationTest[
    `heap[scrutinee_val + 1]` it actually indexes into book_heap at the
    wrong offset, returning zeros.
 
-   Fix candidates (deferred -- separate iter):
+   Fix candidates (deferred - separate iter):
      * pass dyn_heap to the kernel as a second buffer; choose by val
        range or via a new WL helper that allocates in book_heap
      * marshal call-time CTRs into book_heap before dispatch
@@ -137,7 +137,7 @@ VerificationTest[
         TNum[0]][p]]];
     TTermVal @ TAOTRun["pair_sum", {TCtr[99, TNum[1]]},
                        Method -> "Metal"],
-    0,   (* label 99 doesn't match -- default arm fires *)
+    0,   (* label 99 doesn't match - default arm fires *)
     TestID -> "Metal: pair_sum(CTR{99, [NUM(1)]}) -> default 0 (no destructure)"
 ]
 
@@ -196,12 +196,12 @@ VerificationTest[
               Method -> "Metal"]
     },
     {15, 150},
-    TestID -> "Metal: sum5(a,b,c,d,e) -- 5 args via run_n bridge"
+    TestID -> "Metal: sum5(a,b,c,d,e) - 5 args via run_n bridge"
 ]
 
 (* === iter H: kernel-built CTR result === *)
 
-(* TLam[x, TCtr[1, x]] -- kernel allocates a single-child CTR cell on
+(* TLam[x, TCtr[1, x]] - kernel allocates a single-child CTR cell on
    book_heap via aot_book_alloc, returns a TAG_CTR Term.  Verify tag
    and label round-trip through the WL surface. *)
 VerificationTest[
@@ -300,7 +300,7 @@ VerificationTest[
     TestID -> "Equivalence: classify(0,1,2,99) Metal == CPU"
 ]
 
-(* iter PP: CTR-returning equivalence -- same def, both backends should
+(* iter PP: CTR-returning equivalence - same def, both backends should
    produce a CTR Term with the same {tag, ext} (the val differs because
    Metal allocates in BOOK_HEAP and CPU allocates in HEAP, but the
    structural identity matches). *)
@@ -381,7 +381,7 @@ VerificationTest[
    TCollapse walks the SUP-tree of leaves.  Mirrors the v1_church.wls
    CPU path. *)
 
-(* Test: closed body containing a SUP at the head -- kernel builds
+(* Test: closed body containing a SUP at the head - kernel builds
    the SUP cell, returns its root.  No IC reduction needed. *)
 VerificationTest[
     TInit[];

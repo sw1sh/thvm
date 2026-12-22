@@ -1,4 +1,4 @@
-(* metal_dtypes.wlt -- Metal backend dispatch on per-dtype shader
+(* metal_dtypes.wlt - Metal backend dispatch on per-dtype shader
    variants (Phase I).  Only f32 and i32 are wired today; the
    metal_kernel_supported predicate gates the rest back to CPU.
 
@@ -39,7 +39,7 @@ VerificationTest[
 ]
 
 VerificationTest[
-    (* i32 elementwise add via Metal -- new in Phase I. *)
+    (* i32 elementwise add via Metal - new in Phase I. *)
     TInit[]; TReset[];
     Module[{ctx = TContextNew["metal"], result},
         If[ ! metalQ[], TContextDestroy[ctx]; Return[True, Module]];
@@ -457,7 +457,7 @@ VerificationTest[
        store down-converted to bf16.  Dyadic inputs keep the reference
        exact so the comparison is tight.  The simdgroup_matrix TC
        template is fp32-only, so bf16 takes the scalar-accumulator
-       fallback -- still GPU-resident (metal-tile). *)
+       fallback - still GPU-resident (metal-tile). *)
     TInit[]; TReset[];
     Module[{ctx = TContextNew["metal"], result, aData, bData, ref},
         If[ ! metalQ[], TContextDestroy[ctx]; Return[True, Module]];
@@ -509,7 +509,7 @@ VerificationTest[
 
 VerificationTest[
     (* FLUX-shaped f32 GEMM takes the threadgroup-staged register-blocked
-       tensor-core path: M=768, N=3072, K=3072 -- the emitted MSL stages A/B
+       tensor-core path: M=768, N=3072, K=3072 - the emitted MSL stages A/B
        K-blocks into `threadgroup` memory and accumulates via simdgroup_load
        + simdgroup_matrix<float,8,8>, dropping the single-simdgroup serial
        guard (`sgi == 0u && tg == 0u`).  ~1207 -> ~2200 GFLOPS (gpu_us) on

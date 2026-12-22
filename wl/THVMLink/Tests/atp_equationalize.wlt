@@ -194,7 +194,7 @@ VerificationTest[
     (* Load-order regression probe: the Kernel loader parses
        ATP_Equationalize.wl BEFORE ATP.wl, so without its TFindProof
        forward declaration the `OptionValue[TFindProof, ...]` there
-       binds a fresh Private-context symbol -- OptionValue::nodef on
+       binds a fresh Private-context symbol - OptionValue::nodef on
        every WaldmeisterProcess predicate call, with the user's
        TimeConstraint silently ignored. *)
     Names["WolframInstitute`THVMLink`ATP`Private`TFindProof"],

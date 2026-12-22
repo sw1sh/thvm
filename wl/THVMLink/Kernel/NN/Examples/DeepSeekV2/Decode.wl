@@ -1,8 +1,8 @@
-(* Decode.wl -- DeepSeek-V2-Lite BS=1 decode step for thvm (Stage 1: synthetic weights).
+(* Decode.wl - DeepSeek-V2-Lite BS=1 decode step for thvm (Stage 1: synthetic weights).
 
    Port of tinygrad examples/deepseek_v2.py (the fused decode recipe: absorbed MLA
    latent cache + MLA3 4-kernel attention + fully-fused MoE + device-length state),
-   spec at /Users/swish/src/tinygrad-dsv2/examples/deepseek_v2.py; every custom
+   spec at ../tinygrad-dsv2/examples/deepseek_v2.py; every custom
    kernel cites its source lines.  The step is:
 
        embed_row -> 27 x [ RMSNorm -> q/kv projections (native bf16 matmuls)
@@ -869,7 +869,7 @@ kernel void moe_full_out(device bf16t* out [[buffer(0)]], device const float* h 
 (* === Q8_0 MoE variants (cfg "ExpertsQ8") ========================= *)
 
 (* The routed-expert stacks stay in the GGUF Q8_0 block format (34-byte blocks:
-   one f16 scale then 32 int8), read directly by the MoE kernels -- the experts
+   one f16 scale then 32 int8), read directly by the MoE kernels - the experts
    are ~90% of the model, so skipping their dequant more than halves resident
    memory AND matches llama.cpp/ollama numerics more closely (scale*q in f32,
    no bf16 rounding of the dequantized weight).  Row lengths D and MI are
@@ -1330,7 +1330,7 @@ dsvHfLayer[cfg_, sd_, l_] := Block[{
 dsvFlat[t_] := ArrayReshape[t, {Times @@ TTensorShape[t]}]
 
 (* Flat expert stack {e*inter*dim}, expert-major.  A checkpoint may store the
-   experts pre-stacked as one {e, inter, dim} tensor (mlp.experts.<proj>) -- then
+   experts pre-stacked as one {e, inter, dim} tensor (mlp.experts.<proj>) - then
    a single reshape suffices; the per-expert form is concatenated instead.
    thvm has no native CAT (tCatAxis emulates it by pad-and-sum, O(n^2) in the
    input count), so the pre-stacked path is the one that scales to 64 experts. *)
@@ -1467,7 +1467,7 @@ Options[dsvGenerate] = {"MaxTokens" -> 256, "EosId" -> 100001}
 (* Prefill + greedy decode over the captured step.  Each prompt token is set
    into the device token buffer before a replay (TSetData, in place), so the
    argmax the step writes back is overridden until the last prompt token; from
-   there the model's own argmax feeds the next step -- the standard S=1 decode
+   there the model's own argmax feeds the next step - the standard S=1 decode
    loop.  Returns the generated ids only (prompt excluded). *)
 dsvGenerate[state_Association, promptIds_List, opts : OptionsPattern[]] := Block[{
     jit = dsvDecodeJit[state], maxNew = OptionValue["MaxTokens"], eos = OptionValue["EosId"],
@@ -1475,7 +1475,7 @@ dsvGenerate[state_Association, promptIds_List, opts : OptionsPattern[]] := Block
 },
     dsvReset[state];
     (* the caches hold MaxSeq rows; a step writes cache row Len-1 and reads
-       rows 0..Len-1, so Len must stay <= MaxSeq -- clamp the prompt and stop
+       rows 0..Len-1, so Len must stay <= MaxSeq - clamp the prompt and stop
        decoding at the horizon rather than overrun the buffers (SIGABRT). *)
     pids = Take[promptIds, UpTo[maxSeq]];
     Do[TSetData[state["Tok"], {pids[[i]]}]; jit[], {i, Length[pids]}];

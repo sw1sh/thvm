@@ -1,4 +1,4 @@
-(* uop_bugs.wlt -- minimal repros of two thvm bugs surfaced while
+(* uop_bugs.wlt - minimal repros of two thvm bugs surfaced while
    writing wl/THVMLink/Kernel/Einx.wl.  These tests are expected to
    FAIL on master until the underlying rangeify / materialize defects
    are fixed.  The failures are intentional: they're the signal that
@@ -18,7 +18,7 @@
 
    Expected:  r1 === r2  (Mul is commutative; same axes, same op)
    Observed:  r1 = {{19, 22}, {43, 50}}
-              r2 = {{19, 43}, {22, 50}}    -- transposed!
+              r2 = {{19, 43}, {22, 50}}    - transposed!
 
    The result of r1 matches the textbook a.b matmul; r2 is the
    transpose.  Hypothesis: rangeify / materialize derives the
@@ -75,7 +75,7 @@ VerificationTest[
      Observed  sumFromReal = 30.0   (= sum of x^2; the broadcast / sub
                                        got dropped on the realize path)
                sumLazy     = 31.25  (= sum(x^2) + Var(x); something
-                                       else again -- distinct from
+                                       else again - distinct from
                                        both expected and realized)
 
    So the printed intermediate is correct but the chain Realize / Reduce

@@ -3,7 +3,7 @@
 Both are ports of tinygrad's single LARS class (nn/optim.py:95-130):
   - LARS: layer-wise adaptive trust ratio r = tcoef*|w|/(|g|+wd*|w|),
     gated on |w|>0 & |g|>0, scaling a momentum-SGD update.
-  - Muon: LARS(classic=False, pre_wd=False, nesterov=True, ns_coef) -- the
+  - Muon: LARS(classic=False, pre_wd=False, nesterov=True, ns_coef) - the
     momentum buffer is orthogonalized by `ns_steps` Newton-Schulz quintic
     iterations (coefficients (3.4445,-4.775,2.0315)) reshaped to 2-D, via
     thvm's N-D matmul + transpose.
@@ -169,7 +169,7 @@ class TestMuonParity(unittest.TestCase):
 
     @unittest.skipUnless(_HAVE_TG, "tinygrad not importable")
     def test_muon_trajectory_well_conditioned(self):
-        # 16x8, mean loss, no wd -- NS is well-conditioned here so the
+        # 16x8, mean loss, no wd - NS is well-conditioned here so the
         # trajectory tracks tinygrad tightly over several steps.
         W0, X, Y = _linreg_problem(11, 16, 8, 32)
         kw = dict(lr=0.005, momentum=0.9, weight_decay=0.0, nesterov=True)

@@ -5,8 +5,8 @@
 
 corpus_dir defaults to this directory (run generate.py first); the binary
 defaults to the repo's bin/FindProof.  Reports the confusion matrix, the
-per-bug-class catch rate, the ProoVer competition score, and -- the number
-that matters -- the count of catastrophic errors (a valid proof rejected as
+per-bug-class catch rate, the ProoVer competition score, and - the number
+that matters - the count of catastrophic errors (a valid proof rejected as
 VerifiedBad, or a buggy proof accepted as VerifiedGood).
 """
 import os, sys, subprocess, collections

@@ -1,4 +1,4 @@
-(* rewrite.wlt -- cross-validate WL KOpt rules against the C-side
+(* rewrite.wlt - cross-validate WL KOpt rules against the C-side
    apply_opt_dag implementation.
 
    For each KOpt + each test fixture, apply the rewrite via two
@@ -11,7 +11,7 @@
      wlOut === cOut  must hold.
 
    When any pair drifts, either the WL rule or the C implementation
-   has a bug -- both surface as a failing VerificationTest.
+   has a bug - both surface as a failing VerificationTest.
 *)
 
 (* === fixtures =================================================== *)
@@ -43,7 +43,7 @@ buildMatmul16[] := Module[{a, b, c, m, n, k, kc, addrA, addrB, addrC,
 
 (* === xvalid driver =============================================== *)
 (* The C-side spec is passed as `op[axis, arg]` (a head-keyed triple,
-   e.g. `$KopTC[0, 8]` -- the 9[0,8] form Integer-headed but pattern-
+   e.g. `$KopTC[0, 8]` - the 9[0,8] form Integer-headed but pattern-
    matchable).  Lets the test corpus read like ML-style data. *)
 
 xvalid[wlOp_, op_[axis_, arg_], fixture_] := With[{root = fixture[]},

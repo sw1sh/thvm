@@ -1,4 +1,4 @@
-(* einx.wlt -- einx-style verbs over the TTerm UOp graph.
+(* einx.wlt - einx-style verbs over the TTerm UOp graph.
    Validates the WL parser + alignment + per-verb lowering against
    hand-computed expected outputs and (where natural) existing thvm
    primitives (TSoftmax, TEmbeddingMatrix, TMatMul). *)

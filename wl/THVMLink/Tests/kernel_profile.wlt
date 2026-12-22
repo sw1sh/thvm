@@ -1,4 +1,4 @@
-(* kernel_profile.wlt -- TKernelProfile snapshot, delta, and
+(* kernel_profile.wlt - TKernelProfile snapshot, delta, and
    per-program-shape grouping helpers. *)
 
 VerificationTest[

@@ -1,4 +1,4 @@
-(* memory_plan.wlt -- TMemoryPlan / TMemoryPlanReport (mp2 of the
+(* memory_plan.wlt - TMemoryPlan / TMemoryPlanReport (mp2 of the
    visualization arc).  Verifies the data layer: topo depth on a
    small DAG, buf collation across alias TenDescs, status
    classification.  Gantt rendering is mp3. *)

@@ -1,4 +1,4 @@
-(* memory_plan_bridge.wlt -- TKernelTable / TKernelInputs /
+(* memory_plan_bridge.wlt - TKernelTable / TKernelInputs /
    TTensTable / TCpuBufTable / TMetalBufTable shape + smoke
    checks (mp1 of the TMemoryPlan visualization arc).  Verifies
    the bridge functions return the right schema after a small

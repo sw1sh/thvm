@@ -4,7 +4,7 @@
    plus the PTX + native-dylib compiled artifacts, a loss-trace callback that
    prints live during the single TWnf, and held-out eval + a train profile.
 
-   Pure codegen for the GPU backends -- TKernelSource renders source/PTX with
+   Pure codegen for the GPU backends - TKernelSource renders source/PTX with
    no dispatch, so it runs on a CPU-only box.
 
    Run:  wolframscript -file wl/THVMLink/Examples/nettrain_introspection.wls *)
@@ -80,7 +80,7 @@ jitKids = SortBy[Select[Range[0, TKernelCount[] - 1], pickable], -TKernelFlops[#
 kid = First[jitKids];
 Print["representative codegen kernel: kid ", kid, "  (", TKernelDispatchKind[kid], ", flops=", TKernelFlops[kid], ")"];
 showHead["TKernelSource[kid, \"C\"]      (C99, CPU)", TKernelSource[kid, "C"], 9];
-showHead["TKernelSource[kid, \"Metal\"]  (MSL -- pure codegen, no GPU dispatch)", TKernelSource[kid, "Metal"], 7];
+showHead["TKernelSource[kid, \"Metal\"]  (MSL - pure codegen, no GPU dispatch)", TKernelSource[kid, "Metal"], 7];
 Print[""]; Print["TKernelJitDylibPath[kid] -> ", TKernelJitDylibPath[kid]];
 Print["  (this net's small kernels run on the interpreter; hot kernels cross the JIT warmup"];
 Print["   gate and clang -O3 compiles the rendered C to a native dylib)"];
@@ -100,7 +100,7 @@ sr2 = MapThread[Function[{p, gr, i}, With[{s = nm2 <> "_p" <> ToString[i]},
     TDef[s, TMaterialize[TNf[TAssign[p, TUOpAdd[p, TUOpNeg[TUOpMul[lr2, gr]]]]]]]; TRef[s]]],
     {ps2, g2, Range[Length[ps2]]}];
 (* materialize the loss in-graph so the forced PRI value is a readable buffer; the
-   callback reads it directly -- a re-entrant host TRealize would corrupt the loop *)
+   callback reads it directly - a re-entrant host TRealize would corrupt the loop *)
 lossSlot = nm2 <> "_loss"; TDef[lossSlot, TMaterialize[TNf[loss2]]];
 round = 0;
 lossCb = Function[v, round++;
@@ -114,7 +114,7 @@ Print[""];
 TWnf[TApp[TRef[nm2], TNum[100]]];
 Print[""];
 Print["  ", round, " callbacks fired DURING the single TWnf (loss read from an in-graph"];
-Print["  materialized buffer -- never a re-entrant host TRealize, which would corrupt the loop)"];
+Print["  materialized buffer - never a re-entrant host TRealize, which would corrupt the loop)"];
 End[];
 
 (* ===================================================================== *)

@@ -1,4 +1,4 @@
-(* jit_persistent_weight_lifetime.wlt -- a TJit capture's recorded weight
+(* jit_persistent_weight_lifetime.wlt - a TJit capture's recorded weight
    buffer must survive the capture->finalize boundary even under recycle-
    freelist pressure that hard-frees a decref'd-to-zero buffer.
 
@@ -11,7 +11,7 @@
    back at end-of-realize) dropped to refcount 0 during that window; with the
    recycle freelist tight/full, metal_buf_decref HARD-FREED the slot, and the
    subsequent re-retain's metal_buf_jit_pin no-op'd on the now-nil buffer.
-   Replay then bound a nil MTLBuffer at the matmul's weight input -- aborting
+   Replay then bound a nil MTLBuffer at the matmul's weight input - aborting
    under Metal API validation, or silently reading stale/zero bytes otherwise.
    The fix (jit_capture_release_retained_except) keeps a still-needed buffer's
    recording incref + pin in place across finalize, so replay binds the live
@@ -80,7 +80,7 @@ pwTrial[seed_, nB_, dim_, heads_, hd_, simg_, stxt_] := Module[
     direct = N @ Normal @ TRealize @ fwd[img1];
     jc = TJit[fwd];
     jc[img1];                                    (* capture + finalize *)
-    rep = N @ Normal @ jc[img1];                 (* replay -- must not read a freed weight *)
+    rep = N @ Normal @ jc[img1];                 (* replay - must not read a freed weight *)
     Max[Abs[Flatten[direct - rep]]]];
 
 VerificationTest[

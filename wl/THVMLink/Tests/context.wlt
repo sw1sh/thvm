@@ -1,4 +1,4 @@
-(* context.wlt -- multi-heap support via TContext.
+(* context.wlt - multi-heap support via TContext.
 
    Reference design: external/TinyHVM/src/tinyhvm.h (struct TinyHVM).  Each
    TContext slot owns its own heap, book, defs, alo state, tensors,

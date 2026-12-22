@@ -1,4 +1,4 @@
-(* kernel_opts.wlt -- TOpt + TKernelOpts + TKernelApplyOpt surface +
+(* kernel_opts.wlt - TOpt + TKernelOpts + TKernelApplyOpt surface +
    the C-side KernelAxes scaffold under it (Phase 16).
 
    Covers:
@@ -15,7 +15,7 @@
 (* This suite exercises the bare axis scaffold + the apply-opt machinery.
    tinygrad's hand_coded_optimizations (hand_opts.c) is ON by default and
    pre-UPCASTs even tiny kernels, which masks the clean baseline these tests
-   assert -- so the whole file runs with NOOPT=1.  hand_opts itself is
+   assert - so the whole file runs with NOOPT=1.  hand_opts itself is
    covered by the faithful-CPU parity path, not here.  Restored at EOF. *)
 $kOptsOldNoopt = Environment["NOOPT"];
 SetEnvironment["NOOPT" -> "1"];
@@ -953,7 +953,7 @@ VerificationTest[
        was deleted in commit 4a7431b7 (Phase 4b/2); each kernel now
        owns its `_local_schedule`.  Program-key equality still drives
        autotune-unique dedup, but applied_opts no longer cross-propagate
-       between kids -- kid2 stays at baseline after kid1.applied_opts
+       between kids - kid2 stays at baseline after kid1.applied_opts
        grows.  TKernelAutotuneUnique below is the surviving dedup
        observation. *)
     TRealize @ TUOpReduce[xT, 0, "SUM"];

@@ -1,6 +1,6 @@
 """Composite-reduce BACKWARD parity vs tinygrad (the spec).
 
-WHAT IS / ISN'T A BUG (established by bisection -- see the docstring on each
+WHAT IS / ISN'T A BUG (established by bisection - see the docstring on each
 test). thvm's scheduler is NUMERICALLY CORRECT on every genuinely-nonzero
 composite-reduce backward (conv->relu->BN(train)->maxpool->sum matches tinygrad
 to 1e-5; conv->relu->BN->sigmoid->sum matches to 1e-5). The ONE remaining
@@ -14,13 +14,13 @@ The structural-zero claim is fp64-PROVEN, not asserted: a numpy fp64
 finite-difference of sum(BN_train(relu(conv(x,w)))) wrt w gives |grad|.sum()
 ~3e-8 (base loss ~1e-14), and the "dropped-adjoint" alternative (if thvm were
 losing the live mean/var adjoint TERM) would give |grad|.sum() ~= sum(invstd)
-which is ~25000 for the (32,8,10,10) shape -- four orders of magnitude above
+which is ~25000 for the (32,8,10,10) shape - four orders of magnitude above
 thvm's 0.32-0.58.  So thvm is NOT dropping a term here; it is failing to cancel
 to roundoff.  The assertion is absolute-magnitude (the true grad is 0, so thvm
 must come within tinygrad's roundoff floor), framed as `rel` only because
 tinygrad's ~1e-5 IS that floor.  Contrast test_detach_reduce_bwd_parity's N==1
 case, which IS a dropped-term bug (thvm returns exactly the per-channel mean,
-== sum(invstd)-scale -- a different, fixable root).
+== sum(invstd)-scale - a different, fixable root).
 
 Proof the bug is thvm's SCHEDULER (not the autograd tape): test (a)+(c) build
 the gradient graph in tinygrad (correct by construction) then schedule it
@@ -94,7 +94,7 @@ class TestCompositeReduceBwdParity(unittest.TestCase):
         (mask/count)*gy), double-counting that channel's adjoint and
         corrupting it ~15% downstream through BN + conv.  Fixed in
         uop_grad.c REDUCE_MAX branch (divide mask by sum(mask) over the reduce
-        axes).  The forward is bit-correct (5.6e-7 vs fp64) -- this is a pure
+        axes).  The forward is bit-correct (5.6e-7 vs fp64) - this is a pure
         backward bug.  Before the fix relmax-vs-oracle ~0.092; after ~3e-7."""
         import thvm
         import thvm.nn as THN
@@ -177,10 +177,10 @@ class TestCompositeReduceBwdParity(unittest.TestCase):
         scheduler). The true grad is STRUCTURALLY 0 (fp64 finite-diff oracle:
         absmax ~8.5e-7); thvm's reduce ordering leaks a larger but still
         vanishing roundoff (absmax ~0.023, varies randomly with seed and is
-        mean-centered -- the signature of amplified roundoff, NOT a structured
+        mean-centered - the signature of amplified roundoff, NOT a structured
         dropped term, which would be invstd-scale ~O(1e2+)).
 
-        NOTE: a default-vs-faithful seed comparison does NOT fail here -- the
+        NOTE: a default-vs-faithful seed comparison does NOT fail here - the
         per-tensor eager realize of a single grad picks the same reduce
         structure under both seeds (verified: the seed knob does not move this
         value). The RANK-7 default-vs-faithful convergence gap is a multi-step
@@ -220,7 +220,7 @@ class TestCompositeReduceBwdParity(unittest.TestCase):
         reduces over (0,2,3) that compute mean/var grad). The true grad is
         structurally 0 (fp64 oracle: base loss ~1e-13, |grad| ~0); thvm's
         bare-reduce roundoff (|grad|.sum() ~0.58, absmax ~3.7e-5) is the
-        numerically-EXPECTED f32 result -- numpy's own naive f32 reduce of the
+        numerically-EXPECTED f32 result - numpy's own naive f32 reduce of the
         same centered sum gives the identical ~4e-5.  tinygrad's single-kernel
         reduce simply cancels luckier (~1e-4).  Asserted against the true value
         (0) with a dropped-term-discriminating gate, not tinygrad's roundoff."""

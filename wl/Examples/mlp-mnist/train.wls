@@ -1,5 +1,5 @@
 #!/usr/bin/env wolframscript
-(* train.wls -- K manual SGD steps on the MLP-on-MNIST chain.
+(* train.wls - K manual SGD steps on the MLP-on-MNIST chain.
    Verifies that backprop through the full chain (Linear -> ReLU
    -> Linear -> Softmax + CrossEntropyLoss) actually converges:
    the loss curve must trend down on a fixed batch.

@@ -1,5 +1,5 @@
 #!/usr/bin/env wolframscript
-(* run.wls -- Run every *.wlt file in this directory under TestReport
+(* run.wls - Run every *.wlt file in this directory under TestReport
    and report status to stdout.  Exits 1 if any regular test failed.
 
    Invoked from `make wl-test`.  Expects to be run from the repo root

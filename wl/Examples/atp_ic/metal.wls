@@ -1,5 +1,5 @@
 #!/usr/bin/env wolframscript
-(* atp_ic/metal.wls -- IC-native ATP search dispatched on AOT-Metal.
+(* atp_ic/metal.wls - IC-native ATP search dispatched on AOT-Metal.
 
    Same battery as transitivity.wls + substitutivity.wls but each
    buildSearchTerm is registered as a TDef and dispatched via

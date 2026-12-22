@@ -1,12 +1,12 @@
 #!/usr/bin/env wolframscript
-(* atp_ic/debug/bisect_aot_metal.wls -- regression fixture for the
+(* atp_ic/debug/bisect_aot_metal.wls - regression fixture for the
    AOT-Metal off-by-1 in the IC-native ATP search (now fixed).
 
    B0..B4 all MATCH between CPU and Metal.  B4 was the trigger:
    `TApp[rSup, NUM]` in both elseTerms, where `rSup` is a SUP of
    two TRefs.  Each TRef inlining re-walked the same book template,
    so the auto-dup DP0/DP1 inside the ref'd lambda bodies carried
-   identical book dup_locs -- and metal_emit.c's dup memo (keyed on
+   identical book dup_locs - and metal_emit.c's dup memo (keyed on
    dup_loc) aliased inlining #2's projections onto inlining #1's
    GPU dup cell.  Fixed by scoping the dup memo per TAG_REF inline
    (save/restore g_msl_dup_n / g_msl_dup_term_n around the body
@@ -34,7 +34,7 @@ With[{v = vbwd}, TDef["bwd", TLam[v, TIfZero[TOp2["==", v, TNum[2]], v, TNum[1]]
 sideSup = TSup[100, TNum[0], TNum[1]];
 rSup    = TSup[200, TRef["fwd"], TRef["bwd"]];
 
-(* B0: OP2 of two SUPs at same label -- annihilation, expect 1==1=1. *)
+(* B0: OP2 of two SUPs at same label - annihilation, expect 1==1=1. *)
 probe["B0_op2_two_sups",
     TOp2["==", sideSup, sideSup]];
 
@@ -46,7 +46,7 @@ probe["B1_ifz_sup_simple",
 probe["B2_ifz_op2_simple",
     TIfZero[TOp2["==", sideSup, TNum[0]], TNum[5], TNum[7]]];
 
-(* B3: two TIfZeros sharing sideSup, OP2'd -- still match. *)
+(* B3: two TIfZeros sharing sideSup, OP2'd - still match. *)
 probe["B3_two_ifz_op2",
     TOp2["==",
          TIfZero[TOp2["==", sideSup, TNum[0]], TNum[5], TNum[7]],

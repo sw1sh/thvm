@@ -15,7 +15,7 @@ These guard two distinct findings from the eager-vs-JIT boundary bisect
      reduce-over-broadcast in the backward pass whose cotangent body
      contains a NESTED reduce (the detached batch-mean) mis-computes when
      ONE of the multi-axis reduce's axes has extent 1 (it collapses to
-     CONST(0) per ru_new_range and the live mean's adjoint vanishes --
+     CONST(0) per ru_new_range and the live mean's adjoint vanishes -
      thvm returns EXACTLY the detached per-channel mean broadcast).
      PROVEN a thvm SCHEDULER bug (not the tape): scheduling tinygrad's own
      correct backward graph through thvm via from_tinygrad gives 0.519, not
@@ -33,7 +33,7 @@ These guard two distinct findings from the eager-vs-JIT boundary bisect
      broadcast-body repair are ALL ruled out empirically).  Do NOT mask by
      forcing JIT.  This is DISTINCT from the structurally-zero
      reduction-order roundoff in test_composite_reduce_bwd_parity (and in
-     test_batchnorm_block_bwd_n1 below) -- that one's true grad is 0 and
+     test_batchnorm_block_bwd_n1 below) - that one's true grad is 0 and
      thvm fails to cancel; THIS one drops a real nonzero adjoint term.
 """
 import unittest
@@ -47,7 +47,7 @@ def _thvm_grad(build):
     import thvm
     # thvm (like tinygrad) dropped requires_grad/requires_grad_(); backward()
     # fills .grad for every in-scope non-CONST float leaf, so the rg() marker
-    # is an identity -- the leaf gets a gradient regardless.
+    # is an identity - the leaf gets a gradient regardless.
     x = build(thvm.Tensor, lambda t: t, lambda t: t.detach())
     return np.asarray(x.grad.numpy(), dtype=np.float32).reshape(-1)
 
@@ -56,7 +56,7 @@ def _tg_grad(build):
     from tinygrad import Tensor
     # tinygrad dropped requires_grad/requires_grad_(); backward() fills
     # .grad for every in-scope non-CONST float leaf (tensor.py:838), so the
-    # rg() marker is an identity here -- the leaf gets a gradient regardless.
+    # rg() marker is an identity here - the leaf gets a gradient regardless.
     x = build(Tensor, lambda t: t, lambda t: t.detach())
     return np.asarray(x.grad.numpy(), dtype=np.float32).reshape(-1)
 
@@ -99,7 +99,7 @@ class TestDetachReduceBwdParity(unittest.TestCase):
         self._assert_parity(build)
 
     def test_detach_cut_single_bcast_axis(self):
-        # 2D, reduce over axis 0 only (one broadcast axis) -- DETACH cut.
+        # 2D, reduce over axis 0 only (one broadcast axis) - DETACH cut.
         X = np.random.default_rng(0).standard_normal((3, 2)).astype(np.float32)
 
         def build(T, rg, detach):
@@ -139,7 +139,7 @@ class TestDetachReduceBwdParity(unittest.TestCase):
     def test_batchnorm_block_bwd_n1(self):
         # conv->relu->BatchNorm(train)->sum, N=1.  The conv-weight grad here is
         # STRUCTURALLY ZERO (fp64 finite-diff: |grad|.sum() ~2e-7, base loss
-        # ~3e-13 -- sum(BN_train(.)) is a constant since each channel's
+        # ~3e-13 - sum(BN_train(.)) is a constant since each channel's
         # normalized values sum to 0).  With BN in TRAIN mode on both sides
         # thvm cancels to ~3e-5 (vs tinygrad ~1e-5): benign reduce roundoff,
         # same class as the test_composite_reduce_bwd_parity cases.  (An earlier
@@ -160,7 +160,7 @@ class TestDetachReduceBwdParity(unittest.TestCase):
         # Both sides MUST run BN in TRAIN mode: the structural-zero property
         # (sum(BN_train) is constant) only holds for batch statistics.  Without
         # the thvm training flag, thvm's BN reads its init running_mean=0/var=1
-        # and computes sum(x*~1) -- a genuinely nonzero grad (~377) -- while
+        # and computes sum(x*~1) - a genuinely nonzero grad (~377) - while
         # tinygrad normalizes by batch stats, so the two sides diverge for a
         # mode mismatch, not a numerics bug.
         with thvm.Context(TRAINING=1):
@@ -174,10 +174,10 @@ class TestDetachReduceBwdParity(unittest.TestCase):
             g_tg = float(np.abs(tw.grad.numpy()).sum())
 
         # True grad is 0 (fp64-proven).  With BN in train mode on both sides
-        # thvm cancels to ~3e-5 (vs tinygrad ~1e-5) -- benign reduce roundoff.
+        # thvm cancels to ~3e-5 (vs tinygrad ~1e-5) - benign reduce roundoff.
         self.assertLess(g_thvm, 100.0 * max(g_tg, 1e-4),
                         f"conv1 weight-grad (true=0): thvm {g_thvm} vs "
-                        f"tinygrad {g_tg} -- reduction-order roundoff on a "
+                        f"tinygrad {g_tg} - reduction-order roundoff on a "
                         f"structurally-zero grad")
 
     # --- OPEN: maxpool MAX-grad /count nested reduce fused into conv-weight ---

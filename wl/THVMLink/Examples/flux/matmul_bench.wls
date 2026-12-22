@@ -1,6 +1,6 @@
 #!/usr/bin/env wolframscript
 (* Focused bf16-output matmul microbench for the CUDA tiled-WMMA path.
-   Exercises C = A . Transpose[W] with bf16 operands AND bf16 output -- the
+   Exercises C = A . Transpose[W] with bf16 operands AND bf16 output - the
    c_is_bf path that needs the per-warp f32 convert scratch.  Reports rel-err
    vs an f32 host reference and TFLOPS (timed with the graph disabled +
    per-launch sync so AbsoluteTiming reflects GPU time).
@@ -11,7 +11,7 @@ pr[a___] := (WriteString["stdout", a, "\n"]; $Output // Flush);
 
 dev = Environment["DEV"] /. x_ /; (x === $Failed || x === None) -> "cuda";
 ev[name_, d_] := ToExpression[Environment[name] /. x_ /; (x === $Failed || x === None) -> d];
-(* NB: do not use bare M/N/K as variables -- N is a Protected built-in. *)
+(* NB: do not use bare M/N/K as variables - N is a Protected built-in. *)
 dM = ev["M", "1024"]; dK = ev["K", "3072"]; dN = ev["N", "12288"]; nrep = ev["NREP", "20"];
 pr["matmul bench: dev=", dev, "  C[", dM, ",", dN, "] = A[", dM, ",", dK, "] . W[", dN, ",", dK, "]^T  (bf16 in, bf16 out)"];
 

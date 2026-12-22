@@ -1,4 +1,4 @@
-(* shrink.wlt -- UOP_SHRINK extracts a sub-region [b_i, e_i) on
+(* shrink.wlt - UOP_SHRINK extracts a sub-region [b_i, e_i) on
    each axis.  Inverse of UOP_PAD's shape operation; output dim
    along axis i is e_i - b_i. *)
 

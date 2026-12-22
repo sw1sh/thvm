@@ -4,12 +4,12 @@ Smallest end-to-end training example: a single linear layer
 (`{3, 4} W + {3} b`) classifying 4-feature inputs into 3
 classes via softmax + cross-entropy, trained with Adam.
 
-The point isn't accuracy -- it's a tiny, readable training
+The point isn't accuracy - it's a tiny, readable training
 step whose **memory plan** fits on screen.  The LeNet probe
 produces 455 kernels and a Gantt chart you have to squint at;
 this one produces ~93 kernels (forward + two TGrad realizes)
 with bars you can actually inspect, and the slot-reuse
-headroom is 58-61% (CPU / Metal) -- the largest signal we
+headroom is 58-61% (CPU / Metal) - the largest signal we
 have that lifetime-aware scheduling has room to win.
 
 ## Run
@@ -40,5 +40,5 @@ captured `TMemoryPlan`.
   cross-entropy intermediates appear as short 1-3 depth bars.
 
 The compact size makes this the right example to iterate on
-when working on memory-planning fixes -- visual inspection is
+when working on memory-planning fixes - visual inspection is
 practical here in a way it isn't for LeNet.

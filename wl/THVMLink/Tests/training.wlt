@@ -1,4 +1,4 @@
-(* training.wlt -- regression tests for the inert-loop training feature
+(* training.wlt - regression tests for the inert-loop training feature
    (TNetTrain[NetChain] / TToNet / TNetPredict).  The whole optimiser is
    emitted as one inert interaction-net term and dispatched by a single
    TWnf; these pins assert it actually TRAINS a net end to end (flat MLP +
@@ -87,8 +87,8 @@ VerificationTest[
     TestID -> "training/tnetof-keeps-shapes"
 ]
 
-(* === TNetInitialize re-initialises the weights in place -- Glorot for
-       weight matrices (non-zero), zero for biases -- with no round-trip
+(* === TNetInitialize re-initialises the weights in place - Glorot for
+       weight matrices (non-zero), zero for biases - with no round-trip
        through a Wolfram net === *)
 VerificationTest[
     TInit[];

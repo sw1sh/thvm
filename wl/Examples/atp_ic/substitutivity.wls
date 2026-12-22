@@ -1,5 +1,5 @@
 #!/usr/bin/env wolframscript
-(* atp_ic/substitutivity.wls -- IC-native ATP, atomic axioms applied
+(* atp_ic/substitutivity.wls - IC-native ATP, atomic axioms applied
    to structured conjectures.
 
    Generalizes transitivity.wls from "two atoms" to "two flat
@@ -7,7 +7,7 @@
 
    Conjecture form: {head[atoms_lhs...], head[atoms_rhs...]} where
    the heads match (else the conjecture is vacuously False under
-   atomic-axiom-only proofs -- atomic rewrites can't change a
+   atomic-axiom-only proofs - atomic rewrites can't change a
    function head).
 
    Atomic axioms only: each {old, new} pair rewrites a single
@@ -25,7 +25,7 @@
    position-i lhs atom equals position-i rhs atom).  Heads are
    constant in the encoding (axioms can't touch them), so the only
    thing to check is per-position atom equality.  Combine via
-   OP2[*, ...] -- works now that OP2-NUM-SUP is in the runtime. *)
+   OP2[*, ...] - works now that OP2-NUM-SUP is in the runtime. *)
 
 PacletDirectoryLoad[FileNameJoin[{Directory[], "wl", "THVMLink"}]];
 Needs["WolframInstitute`THVMLink`"];

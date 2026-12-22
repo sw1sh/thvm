@@ -1,4 +1,4 @@
-(* heap_compact.wlt -- Cheney semi-space copying GC.
+(* heap_compact.wlt - Cheney semi-space copying GC.
 
    The C-side `gc_collect` evacuates all live heap cells reachable
    from the standard root set (extern pins, DEFS, kernel
@@ -8,7 +8,7 @@
    These tests exercise:
      1. Manual TGCCollect[] reduces HEAP_NEXT (the live set is
         smaller than the post-realize allocation footprint).
-     2. Tensor data still reads correctly after compaction --
+     2. Tensor data still reads correctly after compaction -
         kernel side-tables / TenDesc producer chains survived.
      3. Re-realizing on top of a post-GC term still works (the
         UOP graph is intact; new realizes resolve correctly).

@@ -57,7 +57,7 @@ VerificationTest[
 
 VerificationTest[
     (* No anti-congruence: f[a] = f[b] does NOT entail a = b.
-       The procedure is sound -- SAT here. *)
+       The procedure is sound - SAT here. *)
     TSatEUF[{f[a] == f[b]}, {a != b}]["Status"],
     "SAT",
     TestID -> "ATP/smt/no-anti-congruence"
@@ -188,7 +188,7 @@ VerificationTest[
 ]
 
 VerificationTest[
-    (* A Boolean-combination goal auto-routes to DPLL(T) -- no Method -> "SMT"
+    (* A Boolean-combination goal auto-routes to DPLL(T) - no Method -> "SMT"
        needed.  This implication is a tautology, so it is proved. *)
     TFindProof[
         Implies[a == b && b == c, a == c], {}]["Status"],
@@ -217,7 +217,7 @@ VerificationTest[
 
 VerificationTest[
     (* Method -> "SMT" routes ground equational input to congruence
-       closure instead of the saturator -- returns the SMT
+       closure instead of the saturator - returns the SMT
        Association directly, not a ProofObject. *)
     TFindProof[a == c, {a == b, b == c}, Method -> "SMT"]["Status"],
     "Proved",
@@ -259,7 +259,7 @@ VerificationTest[
 ]
 
 (* Mix: a == a (True, dropped) + a != b (real constraint, no
-   contradiction without a == b in eqs) -- still SAT. *)
+   contradiction without a == b in eqs) - still SAT. *)
 VerificationTest[
     TSatEUF[{a == a}, {a != b}]["Status"],
     "SAT",
@@ -275,7 +275,7 @@ VerificationTest[
 ]
 
 (* Inactive[Equal] / Inactive[Unequal] are FindEquationalProof's
-   inert ProofObject lemma form -- TSatEUF should accept them
+   inert ProofObject lemma form - TSatEUF should accept them
    alongside the bare Equal / Unequal heads (iter 59). *)
 VerificationTest[
     TSatEUF[{Inactive[Equal][a, b], Inactive[Equal][b, c]},

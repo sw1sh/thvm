@@ -1,4 +1,4 @@
-(* conv_im2col.wlt -- TConv2DIm2ColPool vs TConv2D numerical + gradient
+(* conv_im2col.wlt - TConv2DIm2ColPool vs TConv2D numerical + gradient
    equivalence: the _pool view lowering the FLUX / Krea VAEs call against
    TConv2D's C body (src/nn/conv2d.c).
 

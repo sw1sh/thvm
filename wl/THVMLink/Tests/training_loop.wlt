@@ -1,4 +1,4 @@
-(* training_loop.wlt -- the canonical training-loop pattern.
+(* training_loop.wlt - the canonical training-loop pattern.
    Compute graph references CONCRETE weight tensors (not TLam-bound
    variables); TAssign mutates those tensors in place each step.
    The whole step graph is materialized ONCE before the loop runs;
@@ -6,7 +6,7 @@
    weight buffers updated by the previous iter's ASSIGN.
 
    Distinct from sgd.wlt's bound-w pattern, which substitutes a
-   fresh w UOP graph per iter via APP-LAM beta -- there each
+   fresh w UOP graph per iter via APP-LAM beta - there each
    iter's compute lives at a different heap loc, so materialize
    emits N independent kernels (N=iter-count).  The bound-w
    pattern hits a cubic scaling cliff past n~12; the ASSIGN pattern is linear in n at the
@@ -196,7 +196,7 @@ VerificationTest[
         (* w should converge to tgt; bounded at 1 kernel.  Was 2 after
            Phase 16's leak fix (the target-aware chain rule DP0-copied
            the L2 forward value, splitting the grad into its own kernel);
-           434bdeeb's grad_fwd_of share folds it back into the SGD step --
+           434bdeeb's grad_fwd_of share folds it back into the SGD step -
            recovering the 1-kernel fusion the old TODO asked for. *)
         {Round[Normal @ TTensorData[w], 0.0001],
          profile["Kernels"],

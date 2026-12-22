@@ -1,10 +1,10 @@
-(* assign.wlt -- UOP_ASSIGN: in-place buffer write primitive.
+(* assign.wlt - UOP_ASSIGN: in-place buffer write primitive.
 
    ASSIGN(dst, src) copies src.buf -> dst.buf and rewrites the redex
    to dst.  Wnf-fired once both children resolve to TAG_TEN; bails
    (returns the input ASSIGN unchanged) when either child isn't a TEN.
 
-   Used as the in-place mutation primitive for optimizer loops --
+   Used as the in-place mutation primitive for optimizer loops -
    weights stay tid-stable across loop iterations while their buffer
    contents update each step. *)
 
@@ -144,7 +144,7 @@ VerificationTest[
 ]
 
 (* === TSetData: in-place host upload, NO fresh TenDesc per feed.
-       The fast per-step input feed -- writes the NumericArray bytes
+       The fast per-step input feed - writes the NumericArray bytes
        straight into the dst's existing buffer. === *)
 
 VerificationTest[

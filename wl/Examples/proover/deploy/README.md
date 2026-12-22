@@ -7,7 +7,7 @@ paclet (`TPTPImport`); it does *not* need THVMLink.
 
 ## Finding: modern Wolfram cannot run natively on CentOS 7
 
-Empirically (not from docs) -- `objdump` on the *installed* `libWolframEngine.so`,
+Empirically (not from docs) - `objdump` on the *installed* `libWolframEngine.so`,
 the core library every evaluation runs through:
 
 | Wolfram | `libWolframEngine.so` needs | evidence |

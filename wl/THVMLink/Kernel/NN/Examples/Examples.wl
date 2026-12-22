@@ -1,4 +1,4 @@
-(* Examples.wl -- loader for the WolframInstitute`THVMLink`Examples` context: the
+(* Examples.wl - loader for the WolframInstitute`THVMLink`Examples` context: the
    example-model package.  Each model lives in its own subdirectory (FLUX/ for
    the FLUX.2-klein-4B text-to-image generator; room for more models alongside),
    and every model file is a package in the shared WolframInstitute`THVMLink`Examples`
@@ -21,7 +21,7 @@
 
    - THVM_MAX_LIVE_BYTES raises the live-buffer SAFETY backstop from the 8 GiB
      default: a full-forward JIT capture legitimately pins ~8.5 GB of block
-     activations (over 8 GiB), and that is fine here -- but keeping the default
+     activations (over 8 GiB), and that is fine here - but keeping the default
      low elsewhere still catches a genuine runaway allocation.
    - THVM_MMAP_NO_WILLNEED trades a little cold-start readahead for a much
      smaller peak RSS (the weights fault in one at a time instead of the whole
@@ -29,8 +29,8 @@
      a smaller model on a big-RAM box would rather keep the WILLNEED readahead,
      so it stays opt-in.
 
-   (The realize-boundary forward reclaim is now a runtime default -- the faithful
-   free-on-last-refcount GC -- so it no longer needs setting here.)  Guarded so a
+   (The realize-boundary forward reclaim is now a runtime default - the faithful
+   free-on-last-refcount GC - so it no longer needs setting here.)  Guarded so a
    caller can override either. *)
 If[ Environment["THVM_MMAP_NO_WILLNEED"] === $Failed, SetEnvironment["THVM_MMAP_NO_WILLNEED" -> "1"]];
 If[ Environment["THVM_MAX_LIVE_BYTES"] === $Failed, SetEnvironment["THVM_MAX_LIVE_BYTES" -> "30000000000"]];
@@ -41,7 +41,7 @@ Needs["WolframInstitute`THVMLink`"];
    subdirectory) into the shared Examples`Private` context, in THREE waves so that
    cross-file PUBLIC symbol references bind the DEFINED symbol, not a Private stub:
 
-   1. The generic pipeline framework (Pipeline.wl) FIRST -- a model file references
+   1. The generic pipeline framework (Pipeline.wl) FIRST - a model file references
       its PUBLIC symbols (tisModelSpec / tisPipeline / tisRegisterComponent), and a
       bare reference would resolve to a Private stub if the public symbol did not
       exist at the model file's parse time.  Models.wl loads with it: a model file
@@ -53,7 +53,7 @@ Needs["WolframInstitute`THVMLink`"];
       krTransformerPre, ...) by bare name at PARSE time; those publics must already
       exist so the closure binds the defined symbol.  (Pre-this-ordering KreaGenerate
       sorted before KreaVAE, so its VAE-forward bound a stub Examples`Private`krVaeDecode
-      that stayed held at call time -- the decoded image was never evaluated.) *)
+      that stayed held at call time - the decoded image was never evaluated.) *)
 With[{base = DirectoryName[$InputFileName]},
     Module[{all, framework, assemblers, impl},
         all = Select[FileNames["*.wl", base, Infinity], FileBaseName[#] =!= "Examples" &];

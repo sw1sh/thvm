@@ -33,7 +33,7 @@ Begin["`Private`"];
    peak stays at the {S, dim} output. *)
 (* Normal[TTensorData[table]] (raw UBit16 words, NOT the decoding Normal[t_TTerm]
    sugar) so we materialise the frozen table once as words, slice the id rows,
-   and decode only those to f32 -- decoding the whole 151936-row table would
+   and decode only those to f32 - decoding the whole 151936-row table would
    cost 1.5GB for ~512 rows. *)
 (* Materialise the frozen bf16 embedding-table words ONCE per table (the whole
    151936x2560 table is ~778MB of UBit16 words).  Memoised: qwEmbed is called per
@@ -93,7 +93,7 @@ qwLayerW[wf_, i_] := With[{p = "model.layers." <> ToString[i] <> "."},
    before rotary (TRMSNorm); GQA-expand k/v (TRepeatKV); masked attention
    (THeadAttention); SwiGLU MLP. *)
 (* bf16Act: realize an activation as bf16 so the downstream fxLinear matmul is
-   bf16(act) x bf16(W) -- recognised as a tensor-core matmul and lowered to the
+   bf16(act) x bf16(W) - recognised as a tensor-core matmul and lowered to the
    TILED simdgroup path.  The Qwen embed + RMSNorm keep f32, so without this the
    projections feed a MIXED f32xbf16 matmul that is NOT recognised and falls to the
    generic scalar accumulator (~7x slower).  The cast must be REALIZED (not a lazy

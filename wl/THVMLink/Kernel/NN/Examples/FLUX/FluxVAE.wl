@@ -1,4 +1,4 @@
-(* FluxVAE.wl -- the FLUX.2-klein-4B VAE decoder forward for thvm.
+(* FluxVAE.wl - the FLUX.2-klein-4B VAE decoder forward for thvm.
 
    Turns the transformer's packed latent {256, 128} into an RGB image
    {3, 256, 256}.  Pipeline (diffusers Flux2 AutoencoderKL decode):
@@ -35,9 +35,9 @@ Begin["`Private`"];
    H/W zero-pad (1 for 3x3 same-conv, 0 for 1x1).  TConv2D is no-padding, so 3x3
    convs pad H,W first; bias is folded in by the lowering.
 
-   Lowering (default): TConv2DIm2ColPool -- the _pool strided unfold kept as a
+   Lowering (default): TConv2DIm2ColPool - the _pool strided unfold kept as a
    movement-only VIEW, broadcast against the weight and reduced over (Ci,kh,kw)
-   in one fused multiply-reduce.  No materialised im2col matrix -- the GEMM
+   in one fused multiply-reduce.  No materialised im2col matrix - the GEMM
    lowering (TConv2DIm2ColPoolGemm) realizes a contiguous {Ci*kh*kw, Ho*Wo}
    im2col + {Co, Ci*kh*kw} weight so the matmul takes the tensor-core path, which
    is ~2x faster on the VAE conv shapes but materialises the 302/151 MB spatial
@@ -81,7 +81,7 @@ vaeAttn[x_, W_, eps_] := Module[{c, hh, ww, n, hn, lin, q, k, v, scores, attn, o
     hn = TGroupNorm[x, W["group_norm.weight"], W["group_norm.bias"], 32, eps];
     q = lin["to_q", hn];  k = lin["to_k", hn];  v = lin["to_v", hn];            (* {C,N} *)
     (* scores[i,j] = sum_c q[c,i] k[c,j] / sqrt(C) ; softmax over j (keys).
-       BLAS matmuls (q/k/v are realized leaves) -- no expand-reduce. *)
+       BLAS matmuls (q/k/v are realized leaves) - no expand-reduce. *)
     scores = TMatMul[Transpose[q], k] * (1. / Sqrt[c]);                            (* {N,N} *)
     attn = TSoftmax[scores, 1];                                                  (* over keys *)
     o = TMatMul[v, Transpose[attn]];                                            (* {C,N} *)
@@ -154,14 +154,14 @@ vaeDecoder[zPacked_, W_, wsub_, cfg_] := Module[{eps, epsBn, gridH, gridW, z, h}
    (github.com/Xingyu-Zheng/MrFlow, Apache-2.0: sample low-res -> decode ->
    pixel upsample -> RE-ENCODE -> scheduler-consistent renoise -> brief
    high-res refinement).  Standard 2-D SD-style encoder (no causal-3D
-   collapses -- weights are plain {Co,Ci,kh,kw}).
+   collapses - weights are plain {Co,Ci,kh,kw}).
 
    PRECISION: the encoder MUST run f32, even on a GPU where the decoder runs
    bf16.  The encoder's pre-normalization activations are large (std ~19 at
    the mid block on a natural image, vs the decoder's unit-scale normalized
    latents), and bf16 collapses the mid/head there: per-stage validation vs
    the diffusers reference read conv_in..down3 corr 0.99+, mid 0.957,
-   conv_out 0.92, quant 0.10 in bf16 -- but 0.9989+ at EVERY stage in f32
+   conv_out 0.92, quant 0.10 in bf16 - but 0.9989+ at EVERY stage in f32
    (period-2 RGB striping in the bf16 round-trip image was the visible
    symptom).  With f32 weights + input, the Metal image round-trip reaches
    corr 0.9993 (the VAE's own reconstruction ceiling).  The ~200 MB f32
@@ -186,7 +186,7 @@ vaeDecoder[zPacked_, W_, wsub_, cfg_] := Module[{eps, epsBn, gridH, gridW, z, h}
 (* stride-2 3x3 downsample via the stride-1 lowering: asymmetric right/bottom
    pad, full conv, then a movement-only every-2nd-pixel subsample (pad the
    odd-sized output back to even, reshape {C,H/2,2,W/2,2}, take index 1 of the
-   stride axes -- the padded row/col lands on dropped indices). *)
+   stride axes - the padded row/col lands on dropped indices). *)
 vaeDownsample[x_, W_] := Module[{y, c, hh, ww},
     y = vaeConvLower[TUOpPad[x, {{0, 0}, {0, 1}, {0, 1}}], W["conv.weight"], W["conv.bias"]];
     {c, hh, ww} = Dimensions[y];
@@ -205,7 +205,7 @@ vaePatchify[x_, gridH_ : 16, gridW_ : 16] := TUOpReshape[
     {gridH gridW, 128}
 ]
 
-(* BatchNorm norm: the inverse of vaeDenorm -- z = (z - mean)/sqrt(var+epsBn)
+(* BatchNorm norm: the inverse of vaeDenorm - z = (z - mean)/sqrt(var+epsBn)
    per feature over the token axis. *)
 vaeBnNorm[z_, mean_, var_, epsBn_] := With[{s = Dimensions[z], m = TUOpReshape[mean, {1, 128}], v = TUOpReshape[var, {1, 128}]},
     TUOpMul[

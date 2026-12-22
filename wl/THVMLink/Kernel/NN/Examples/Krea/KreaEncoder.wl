@@ -19,7 +19,7 @@
        along a new layer axis.
      - configurable weight-name prefix (the standalone text model stores
        layers.* / embed_tokens.weight / norm.weight; inside the full Qwen3VLModel
-       the language tower is under language_model.* -- the loader sets it).
+       the language tower is under language_model.* - the loader sets it).
 
    Reuses qwLayer / qwEmbed / qwenInputs from FLUX/QwenEncoder.wl (same
    Examples`Private` context) for the per-layer forward and host input prep, and
@@ -62,7 +62,7 @@ krQwenTextConfig[overrides_Association] := With[{merged = Join[$krQwenConfig, ov
     Append[merged, "captureLayers" -> Lookup[merged, "captureLayers", krQwenDefaultTaps[merged["layers"], merged["txtLayers"]]]]]
 
 (* diffusers text_encoder_select_layers taps hidden_states[k] for k in
-   (2,5,8,...,35) -- evenly spaced by nLayers/nTaps, the k-th being step*(i+1)-1.
+   (2,5,8,...,35) - evenly spaced by nLayers/nTaps, the k-th being step*(i+1)-1.
    hidden_states[k] is the state AFTER layer k-1 (0-based), which thvm captures as
    captureLayers index (k-1).  For Qwen3-VL-4B (36 layers, 12 taps) the diffusers
    ks are (2,5,8,...,35), so the thvm capture indices are (1,4,7,...,34). *)

@@ -1,4 +1,4 @@
-(* grad_edge.wlt -- broader edge-case grad tests:
+(* grad_edge.wlt - broader edge-case grad tests:
    - large vectors / 2-D tensors
    - deep MUL chains at 1st order (a^8, a^10)
    - mixed movement-op compositions

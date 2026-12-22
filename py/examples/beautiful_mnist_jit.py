@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
-"""beautiful_mnist on thvm with a real JIT -- fast, flat memory.
+"""beautiful_mnist on thvm with a real JIT - fast, flat memory.
 
 Follows tinygrad's TinyJit model (engine/jit.py): cnt 0 = warmup, cnt 1 =
 capture the kernel sequence, cnt >= 2 = replay it.  thvm's C jit_capture /
 jit_replay records the GPU kernels (+ in-place ASSIGNs); replay re-dispatches
-the SAME kernels against the SAME buffers -- no graph rebuild, no nvrtc
+the SAME kernels against the SAME buffers - no graph rebuild, no nvrtc
 recompile, no fresh allocations.  So per-step time is constant and device
 memory is flat, without any per-step reclaim.
 
@@ -60,12 +60,12 @@ class JitStep:
         self.fn, self.cnt, self.slot = fn, 0, 0
 
     def __call__(self):
-        if self.cnt == 0:            # warmup -- build + run, establish buffers
+        if self.cnt == 0:            # warmup - build + run, establish buffers
             self.fn(); self.cnt = 1
         elif self.cnt == 1:          # capture the kernel sequence
             self.slot = _TH.jit_begin(); self.fn(); _TH.jit_end()
             self.cnt = 2
-        else:                        # replay -- no rebuild, no recompile
+        else:                        # replay - no rebuild, no recompile
             _TH.jit_replay(self.slot)
 
 

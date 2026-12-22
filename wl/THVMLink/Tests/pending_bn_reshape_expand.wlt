@@ -1,4 +1,4 @@
-(* pending_bn_reshape_expand.wlt -- regression test for the BN-train all-
+(* pending_bn_reshape_expand.wlt - regression test for the BN-train all-
    zeros bug that blocks beautiful_mnist BS>=8 training.
 
    The canonical pattern:
@@ -7,7 +7,7 @@
        expand  : {1, C, 1, 1} -> {B, C, H, W}
 
    This is the per-channel mean broadcast inside TBatchNormTrain.  The
-   fused reduce->reshape->expand chain produces all-zero output -- only
+   fused reduce->reshape->expand chain produces all-zero output - only
    element [0] of the post-reshape buffer survives, and the consumer
    reads zeros at every other index.  The kernel lift rejected every
    such kernel with an index / ndim mismatch (outer_rank=3 against dims

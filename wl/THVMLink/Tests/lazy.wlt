@@ -1,4 +1,4 @@
-(* lazy.wlt -- VerificationTest specs for Lazy.wl.
+(* lazy.wlt - VerificationTest specs for Lazy.wl.
 
    IC-native laziness: TLazyRange uses TDef + TRef so forcing
    one element fires only the interactions needed for that element. *)

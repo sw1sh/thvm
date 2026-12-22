@@ -4,7 +4,7 @@
    TFromNet[net, onehot] into a fixed-sequence forward over a {maxSeq, vocab}
    one-hot input (maxSeq is the one-hot's own shape, no integer window arg),
    captured ONCE with TJit, and then each generation step is a sub-second TJit
-   replay that rebinds the fresh one-hot in place -- no per-step re-lift, no
+   replay that rebinds the fresh one-hot in place - no per-step re-lift, no
    slot, no TSet.
 
    Why this is the fast path: lifting the 12-block net is a CONSTANT ~20s
@@ -23,7 +23,7 @@
    nothing stores them.
 
    Sampling: each step temperature-scales the current-position logits, keeps
-   the top-K tokens, and draws from that distribution -- proper text
+   the top-K tokens, and draws from that distribution - proper text
    generation, not just greedy argmax (which repeats / stalls).  Greedy is
    still used for a deterministic correctness check.
 
@@ -31,7 +31,7 @@
        wolframscript -f wl/THVMLink/Examples/gpt2_inference.wls
    Optional env:
        PROMPT="Once upon a time"  NTOKENS=30  TEMPERATURE=0.8  TOPK=40  SEED=42
-       DEVICE=metal   -- run the whole forward on the GPU (token-identical) *)
+       DEVICE=metal   - run the whole forward on the GPU (token-identical) *)
 
 PacletDirectoryLoad["wl/THVMLink"];
 Get["WolframInstitute`THVMLink`"];
@@ -92,7 +92,7 @@ oneHot[seq_] := TTensorCreate @ NumericArray[
 (* Lift ONCE: a fixed-sequence forward over the one-hot input, captured by
    TJit on the first call and replayed each subsequent step.  maxSeq is the
    one-hot's own shape (no integer window arg to TFromNet); the TJit closure's
-   argument IS the per-call one-hot, rebound in place on replay -- no slot,
+   argument IS the per-call one-hot, rebound in place on replay - no slot,
    no TSet. *)
 print["Lifting + materializing the fixed-", ToString[maxSeq], " forward (once) ..."];
 t0   = AbsoluteTime[];

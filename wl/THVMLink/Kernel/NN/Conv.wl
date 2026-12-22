@@ -6,7 +6,7 @@
 BeginPackage["WolframInstitute`THVMLink`", {"GeneralUtilities`"}];
 
 
-SetUsage[TConv2DIm2ColPool, "TConv2DIm2ColPool[input$, weights$, bias$] is the strided-view _pool im2col lowering of a stride-1, no-padding rank-3 {C_in, H, W} convolution: the im2col operand stays a movement-only VIEW (RESHAPE/EXPAND/SHRINK/PERMUTE), broadcast against the weight and reduced over the (C_in, kh, kw) axes in one fused multiply-reduce -- no materialised im2col matrix. The FLUX / Krea VAEs call it; TConv2D gives the same output."];
+SetUsage[TConv2DIm2ColPool, "TConv2DIm2ColPool[input$, weights$, bias$] is the strided-view _pool im2col lowering of a stride-1, no-padding rank-3 {C_in, H, W} convolution: the im2col operand stays a movement-only VIEW (RESHAPE/EXPAND/SHRINK/PERMUTE), broadcast against the weight and reduced over the (C_in, kh, kw) axes in one fused multiply-reduce - no materialised im2col matrix. The FLUX / Krea VAEs call it; TConv2D gives the same output."];
 SetUsage[TConv2DIm2ColBatchedPool, "TConv2DIm2ColBatchedPool[input$, weights$, bias$] is the rank-4 batched {B, C_in, H, W} analogue of TConv2DIm2ColPool: the _pool unfold stays a movement-only VIEW broadcast against the weight and reduced over (C_in, kh, kw) in one fused multiply-reduce, permuted back to {B, C_out, H_out, W_out}. TConv2D gives the same output."];
 SetUsage[TConv2DIm2ColPoolGemm, "TConv2DIm2ColPoolGemm[input$, weights$, bias$] is the GEMM lowering of the strided-view _pool unfold: it realizes the im2col view as a contiguous {C_in*kh*kw, H_out*W_out} matrix and the weight as {C_out, C_in*kh*kw}, then out = w_flat @ xCol via TMatMul so the matmul takes the tensor-core GEMM path (the fused conv reduce is rejected by the TC recogniser). Same output as TConv2D, byte-faithful to the kh*kw partial-sum form; ~2x the fused reduce on the FLUX.2 VAE convs."];
 SetUsage[TUpsample2x, "TUpsample2x[x$] is the nearest-neighbour 2x upsample of a {C, H, W} tensor to {C, 2H, 2W} via repeat-interleave (each pixel expanded to a 2x2 block). The VAE / U-Net decoder upsampler."];
@@ -38,19 +38,19 @@ TConv2D[input_TTerm, weights_TTerm, bias : (_TTerm | None) : None, opts : Option
 (* === tinygrad-`_pool` STRIDED-VIEW conv lowering ============
    TConv2DIm2ColPool / TConv2DIm2ColBatchedPool build the windowed
    im2col view `xCol6 : {cIn,kh,kw,...}` purely from movement ops
-   (RESHAPE / EXPAND / SHRINK / PERMUTE) -- a strided VIEW over the
+   (RESHAPE / EXPAND / SHRINK / PERMUTE) - a strided VIEW over the
    input, exactly like tinygrad's `_pool` unfold, rather than a
    materialised im2col matrix.
 
    The conv is then `(xB * wB).sum` reducing the (cIn, kh, kw) axes
-   SEPARATELY -- tinygrad's mixin conv2d (mixin/__init__.py:1420), which
+   SEPARATELY - tinygrad's mixin conv2d (mixin/__init__.py:1420), which
    broadcasts x and weight to (cOut, cIn, kh, kw, hOut, wOut) and sums the
    trailing 1+len(HW) axes.  Keeping cIn/kh/kw as DISTINCT reduce axes is
    the load-bearing choice: each reduce range carries a plain linear stride
    so the codegen indexes the unfold view with affine address arithmetic.
    Flattening (cIn,kh,kw) into a single K axis (the prior `Reshape{cIn*kh*kw,
    hOut*wOut}` + TMatMul) forced the renderer to recover (cIn,kh,kw) via
-   IDIV/IMOD on EVERY mac -- a ~20x slower per-mac address monster on the
+   IDIV/IMOD on EVERY mac - a ~20x slower per-mac address monster on the
    FLUX VAE convs (256-spatial, K=cIn*9).
 
    Construction (stride 1, no padding, rank-3 input {cIn,H,W}, weights
@@ -70,11 +70,11 @@ TConv2D[input_TTerm, weights_TTerm, bias : (_TTerm | None) : None, opts : Option
    FORWARD is bit-for-bit correct, and BACKWARD is too (matches
    TConv2DKhKw / the PAD-and-sum path to f32 tolerance).  This path is
    TConv2D's default lowering; THVM_CONV_POOL=0 reverts to PAD-and-sum.
-   (`input` is pushed onto a contiguous buffer boundary first -- see the
-   body -- so the strided-view chain composes correctly even when `input`
+   (`input` is pushed onto a contiguous buffer boundary first - see the
+   body - so the strided-view chain composes correctly even when `input`
    is itself a movement / compute DAG.) *)
 (* The conv reduce's f32 accumulation is sum_acc_dtype, applied generically
-   by tSumAxes (Tensor.wl, the `.sum()` rule -- tinygrad mixin/reduce.py:43 +
+   by tSumAxes (Tensor.wl, the `.sum()` rule - tinygrad mixin/reduce.py:43 +
    dtype.py:274): a bf16/f16 (x*w) is upcast to f32 for the cIn*kh*kw running
    sum then cast back, so the conv body is the plain idiomatic (x*w).sum and
    carries no conv-specific dtype hand-casts. *)
@@ -102,10 +102,10 @@ TConv2DIm2ColPool[inputArg_TTerm, weights_TTerm, bias_TTerm] := Module[{input, i
        (a chained conv -> GroupNorm -> SiLU -> conv, or the unpatchify PERMUTE),
        composing the unfold reshapes onto that non-contiguous view mis-indexes
        the strided gather and the fused reduce over-fuses into one mis-compiled
-       kernel (NaN/Inf on CPU, washed-out garbage on Metal -- the FLUX.2 VAE
+       kernel (NaN/Inf on CPU, washed-out garbage on Metal - the FLUX.2 VAE
        decoded to flat gray).  Realizing `input` (the small {cIn,H,W} activation,
        NOT the big im2col view, which stays a view feeding the fused reduce)
-       gives the unfold a contiguous leaf -- the boundary the GEMM lowering got
+       gives the unfold a contiguous leaf - the boundary the GEMM lowering got
        for free by realizing xCol.  Matches TConv2DKhKw / TConv2DIm2ColPoolGemm
        to f32 tolerance on the full VAE chain. *)
     input = TRealize[inputArg];
@@ -130,7 +130,7 @@ TConv2DIm2ColPool[inputArg_TTerm, weights_TTerm, bias_TTerm] := Module[{input, i
 ]
 
 (* GEMM lowering of the (correct) _pool unfold: instead of the broadcast
-   expand-mul-reduce (one fused strided reduce per conv -- the default), reshape
+   expand-mul-reduce (one fused strided reduce per conv - the default), reshape
    the unfold VIEW xCol6 {cIn,kh,kw,hOut,wOut} to a 2D matrix {cIn*kh*kw,
    hOut*wOut} and the weight to {cOut, cIn*kh*kw}, then out = wFlat @ xCol via
    TMatMul.  REALIZING xCol + wFlat hands the matmul two contiguous 2D leaves so
@@ -164,9 +164,9 @@ TConv2DIm2ColPoolGemm[input_TTerm, weights_TTerm, bias_TTerm] := Module[{inShape
    over cOut, weight over (B,hOut,wOut); MUL then SUM the cIn/kh/kw axes
    -> {cOut, B, hOut, wOut}, permuted back to {B, cOut, hOut, wOut}.  The
    reshapes are contiguity-preserving so EXPAND just sets broadcast
-   strides -- no extra materialization. *)
+   strides - no extra materialization. *)
 TConv2DIm2ColBatchedPool[inputArg_TTerm, weights_TTerm, bias_TTerm] := Module[{input, inShape, wShape, batch, cIn, cOut, h, wd, kh, kw, hOut, wOut, rh, rw, x1, x2, x3, x4, xCol6, xB, wB, out4, outShaped, biasBcast},
-    (* Contiguous-input boundary before the unfold -- see TConv2DIm2ColPool. *)
+    (* Contiguous-input boundary before the unfold - see TConv2DIm2ColPool. *)
     input = TRealize[inputArg];
     inShape = tUopShape[input];
     wShape = tUopShape[weights];
@@ -194,7 +194,7 @@ TConv2DIm2ColBatchedPool[inputArg_TTerm, weights_TTerm, bias_TTerm] := Module[{i
     outShaped + biasBcast
 ]
 
-(* TMaxPool2d[x, k] -- non-overlapping k x k max-pool over the last two
+(* TMaxPool2d[x, k] - non-overlapping k x k max-pool over the last two
    axes (tinygrad's max_pool2d, src/nn/max_pool2d.c): windows that tile the
    input are a reshape the max reduces. *)
 TMaxPool2d[x_TTerm] := TMaxPool2d[x, 2]

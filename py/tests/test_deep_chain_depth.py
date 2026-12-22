@@ -3,7 +3,7 @@
 materialize.c's graph walks/rewrites were bounded by `if (depth > 256)`
 guards that returned a WRONG result past the budget (the term unchanged, 0,
 or an empty list) instead of failing, so any graph deeper than 256 was
-silently mis-materialized -- a 300-deep `a+b+c+...` chain summed to 0.0
+silently mis-materialized - a 300-deep `a+b+c+...` chain summed to 0.0
 instead of its true value.  The bug was masked for years because clang's own
 256-bracket parser limit rejected the generated kernel, so such chains fell
 back to the interpreter.

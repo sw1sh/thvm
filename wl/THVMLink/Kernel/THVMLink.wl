@@ -367,7 +367,7 @@ $libCpu = FileNameJoin[{$libDir, "THVMLink" <> Switch[$OperatingSystem,
 
 (* On a Linux x86-64 box with an NVIDIA driver present, prefer the CUDA-enabled
    library (THVMLink-cuda.so, built by `make wl-linux-cuda`).  It links
-   libcuda/libnvrtc, so LibraryLoad fails to dlopen it on a CPU-only box --
+   libcuda/libnvrtc, so LibraryLoad fails to dlopen it on a CPU-only box -
    detect that and fall back to the CPU THVMLink.so.  One published paclet thus
    serves both GPU pods (CUDA backend, DEV=cuda) and CPU-only Linux. *)
 $libCuda = FileNameJoin[{$libDir, "THVMLink-cuda.so"}];
@@ -1513,7 +1513,7 @@ EndPackage[];
    Anything under a Kernel/.../Examples/ directory is SKIPPED here: the
    example models (Kernel/NN/Examples/, context WolframInstitute`THVMLink`Examples`)
    are opt-in via Get["WolframInstitute`THVMLink`Examples`"], which runs their
-   own loader (Examples.wl) -- so the heavy example code and its FLUX-specific
+   own loader (Examples.wl) - so the heavy example code and its FLUX-specific
    memory env tuning never load with the base paclet. *)
 (* Quiet the sibling-file loader's Get calls against General::shdw:
    parse-time shdw messages don't go through Message[] (they're emitted

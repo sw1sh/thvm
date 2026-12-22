@@ -1,5 +1,5 @@
 #!/usr/bin/env wolframscript
-(* train.wls -- one linear layer trained by SGD entirely on the IC
+(* train.wls - one linear layer trained by SGD entirely on the IC
    runtime: a single TMaterialize compiles the whole step body
    (forward + backward + ASSIGNs + per-iter loss callback) into fused
    kernels; a recursive TDef/TRef loop fires those kernels N times
@@ -22,7 +22,7 @@ lr     = TUOpConst[0.1, "f32"]
        TGradMany.  The multi-GRAD lowers to an anonymous CTR of n
        unary GRADs sharing the y subgraph by reference; APP-MAT-CTR
        destructures the CTR into the body's bound names via N nested
-       APP-LAM betas.  No projection opcode -- pure IC primitives. == *)
+       APP-LAM betas.  No projection opcode - pure IC primitives. == *)
 loss      = TMSELoss[TMatVec[w, x] + b, target]
 {gW, gB}  = TGrad[loss, {w, b}];
 trainStep = TPri[

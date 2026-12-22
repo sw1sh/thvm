@@ -3,7 +3,7 @@
 
    Per-iteration cost in a tight training loop
    (wl/Examples/beautiful-mnist/train.wls) is dominated by re-running
-   the scheduler -- realize_classify, topo-sort, materialize -- on a
+   the scheduler - realize_classify, topo-sort, materialize - on a
    graph whose shape is identical across iterations.  Only the input
    bytes change.
 
@@ -16,16 +16,16 @@
    against fresh data.
 
    Public surface
-     TJit[fn]                     -- HoldFirst.  Returns a closure
+     TJit[fn]                     - HoldFirst.  Returns a closure
                                      that captures fn on first call,
                                      replays on subsequent calls.
-     TJitOpCount[closure]         -- captured op count (0 if not yet
+     TJitOpCount[closure]         - captured op count (0 if not yet
                                      fired).
-     TJitDrop[closure]            -- release the slot the closure
+     TJitDrop[closure]            - release the slot the closure
                                      holds; next call re-captures.
 
    The captured sequence is keyed only on slot id.  TJit does NOT
-   track input shape changes -- if the wrapped fn's GRAPH SHAPE
+   track input shape changes - if the wrapped fn's GRAPH SHAPE
    depends on inputs (e.g. branching on a Variable), the user
    should TJitDrop and re-capture when the shape changes. *)
 
@@ -79,13 +79,13 @@ $jitReplayWithInputsFn := $jitReplayWithInputsFn = load["thvm_wl_jit_replay_with
    The "id" key (a per-call Unique symbol) gives each closure its
    own identity: copying a closure value preserves the id, so the
    copy replays the original capture; but two closures built by
-   separate TJit calls -- even over a structurally identical fn --
+   separate TJit calls - even over a structurally identical fn -
    get distinct ids, hence distinct hashes, so the second one's
    first call captures fresh instead of colliding on the first's
    slot and short-circuiting to a Null-returning replay. *)
 $tJitState = <||>
 
-(* TJit -- HoldFirst.  Returns a TJitClosure that wraps the fn.
+(* TJit - HoldFirst.  Returns a TJitClosure that wraps the fn.
    No slot is allocated until the first call so wrapping a function
    that's never invoked is free. *)
 SetAttributes[TJit, HoldFirst]
@@ -157,7 +157,7 @@ TJitClosure[a_Association][args___] := Module[{key = Hash[a], rec, inTids, st, r
         ,
         (* (a) replay: substitute this call's input buffers at the captured
            sites (tinygrad input_replace), re-dispatch, and return the SAME
-           result handle -- the replay rewrites its pinned output buffer, so
+           result handle - the replay rewrites its pinned output buffer, so
            reading it surfaces the fresh result.  No inputs -> plain
            re-dispatch (the slot-feeding usage). *)
         inTids = jitArgTids[realized];

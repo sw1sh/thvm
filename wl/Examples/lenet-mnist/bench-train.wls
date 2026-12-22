@@ -1,5 +1,5 @@
 #!/usr/bin/env wolframscript
-(* bench-train.wls -- LeNet single-sample training benchmark.
+(* bench-train.wls - LeNet single-sample training benchmark.
 
    Runs the same lazy in-backend LeNet/Adam step as train.wls, but
    separates warmup, optional bounded autotune, and timed steps.

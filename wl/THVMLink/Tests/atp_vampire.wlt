@@ -1,4 +1,4 @@
-(* atp_vampire.wlt -- TVampireProof external-CLI wrapper tests.
+(* atp_vampire.wlt - TVampireProof external-CLI wrapper tests.
 
    Skips gracefully when the vampire binary isn't on PATH so this
    doesn't break CI on a fresh machine. *)

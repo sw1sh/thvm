@@ -1,4 +1,4 @@
-(* subexprs.wlt -- VerificationTest specs for TTermSubexprs +
+(* subexprs.wlt - VerificationTest specs for TTermSubexprs +
    TSubexprAt + TDefGet / TDefExpr / TDefTree.
 
    See wl/THVMLink/Kernel/THVMLink.wl (TTermSubexprs / TSubexprAt
@@ -192,6 +192,6 @@ VerificationTest[
     TLazyRange[5];
     With[{e = TDefExpr["$THVMLink__lazyRange"]},
         FreeQ[e, "REF"[_]]],
-    False,                      (* not free of REF -- has them *)
+    False,                      (* not free of REF - has them *)
     TestID -> "DefExpr/lazyRange-contains-REF-backrefs"
 ]

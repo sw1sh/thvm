@@ -1,4 +1,4 @@
-(* dtype_int_family.wlt -- compact coverage for the integer dtypes
+(* dtype_int_family.wlt - compact coverage for the integer dtypes
    landed in Phase B (bool, u8, i16, u16, u32, i64, u64).  i8 has
    its own deep coverage in dtype_int8.wlt; here we exercise add,
    mul, neg, cmpeq, cmplt, reduce, and the WL-bridge round-trip per

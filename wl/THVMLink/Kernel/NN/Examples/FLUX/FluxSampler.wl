@@ -1,4 +1,4 @@
-(* FluxSampler.wl -- the FLUX.2-klein-4B 4-step flow-matching sampler +
+(* FluxSampler.wl - the FLUX.2-klein-4B 4-step flow-matching sampler +
    the RoPE table + timestep sinusoidal, for thvm.
 
    Generation loop (FlowMatchEulerDiscrete, distilled klein = no CFG):
@@ -35,7 +35,7 @@ fxSigmas[seq_ : 256, nSteps_ : 4] := Module[{a1, b1, a2, b2, m200, m10, a, b, mu
    diffusers get_timestep_embedding: dim 256, cos-first.  The pipeline feeds the
    transformer `timestep = t/1000 = sigma` (pipeline_flux2_klein.py:845), and the
    transformer then rescales `timestep = timestep*1000` (transformer_flux2.py:831)
-   BEFORE time_proj -- so the sinusoid argument is sigma*1000.  (Verified: thvm
+   BEFORE time_proj - so the sinusoid argument is sigma*1000.  (Verified: thvm
    TSinusoidalEmbedding[sigma*1000] -> temb MLP std 0.3398 matches the reference
    step-0 temb, and the per-step velocity matches the reference to corr 0.9999.) *)
 fxTimestepSinusoid[sigma_, dim_ : 256] :=
@@ -65,7 +65,7 @@ fxRopeTable[gridH_ : 16, gridW_ : 16, nTxt_ : 512, theta_ : 2000., axDim_ : 32] 
    maps a sigma to its {1,dim} timestep embedding (the time_text_embed MLP over
    fxTimestepSinusoid).  The 4 steps share ONE captured kernel set: TJit
    captures vel on the first call, then each step REPLAYS it, rebinding the two
-   changing inputs (z + temb) in place -- the dispatch overhead amortizes
+   changing inputs (z + temb) in place - the dispatch overhead amortizes
    across the 4 steps (FLUX double block: 213ms non-JIT -> 32ms replay).  dt is
    applied outside the captured graph so it stays a fixed replay. *)
 fxSample[vel_, z0_, sigmas_, tembFn_] := Module[{z = z0, vfn, k, dt, v},

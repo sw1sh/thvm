@@ -1,5 +1,5 @@
 #!/usr/bin/env wolframscript
-(* notable_theorems.wls -- prove a set of AxiomaticTheory
+(* notable_theorems.wls - prove a set of AxiomaticTheory
    NotableTheorems with thvm's C ATP completion engine, each with an
    explicit Method.  Every case here verifies: the returned
    ProofObject(s) pass WL's own ProofObject["ProofFunction"] check.
@@ -22,9 +22,9 @@ Get["WolframInstitute`THVMLink`"];
    Automatic is a strategy schedule (Waldmeister-style portfolio): it
    tries Mix2 weight, then LPO + structure-driven AutoPrecedence, then
    GT weight, then the MNF goal-directed front search, returning the
-   first that proves+verifies.  So the combinator case BCKWToSKI --
+   first that proves+verifies.  So the combinator case BCKWToSKI -
    which needs LPO (KBO cannot orient the variable-duplicating S/W
-   rules) -- proves under plain Automatic; the divergent Y axiom
+   rules) - proves under plain Automatic; the divergent Y axiom
    (Y x == x (Y x), absent from the goal) is auto-dropped by the
    relevance filter so completion terminates; and a symmetric goal
    that no completion config can close falls through to GoalDirected. *)

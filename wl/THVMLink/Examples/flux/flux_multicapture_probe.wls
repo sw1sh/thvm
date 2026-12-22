@@ -1,6 +1,6 @@
 #!/usr/bin/env wl
 (* Multi-capture interaction probe: capture velJit, THEN capture qwJit, THEN
-   capture vaeJit -- in the SAME context, the session order -- then replay velJit
+   capture vaeJit - in the SAME context, the session order - then replay velJit
    with a DIFFERENT input.  If velJit replay no longer rebinds (output frozen to
    warmup OR near-instant), a later capture corrupted velJit's slot. *)
 If[ Environment["THVM_FWD_RECLAIM"] === $Failed, SetEnvironment["THVM_FWD_RECLAIM" -> "1"]];
@@ -42,7 +42,7 @@ TInContext[ctx, Module[{wt, wfT, ca, rope, rc, rs, tembFn, velJit, mk, o0, o1, d
   vaeJit = TJit[Function[l, TRealize @ vaeDecoder[l, wfV, wsubV, vaeCfg]]];
   vaeJit[mkf[5, simg, 128]];
   pr["vaeJit captured"];
-  (* NOW replay velJit with DIFFERENT input -- must change + take ~0.6s *)
+  (* NOW replay velJit with DIFFERENT input - must change + take ~0.6s *)
   {d1, o1} = AbsoluteTiming[Normal @ velJit[mk[7, simg, 128], mk[8, stxt, 7680], tembFn[0.3]]];
   pr["velJit replay(diff) ", Round[d1, 0.01], " s  mean=", Round[Mean[Flatten[o1]], 0.0001], "  vs-cap maxabs=", Round[Max[Abs[Flatten[o1]-Flatten[o0]]],0.0001]];
 ]];

@@ -1,4 +1,4 @@
-(* nn.wlt -- high-level NN converter (Wolfram layers -> TUOp graph)
+(* nn.wlt - high-level NN converter (Wolfram layers -> TUOp graph)
    plus Tensor-method helpers + autograd through compositions. *)
 
 (* === Tensor-method helpers === *)
@@ -147,7 +147,7 @@ VerificationTest[
     TestID -> "nn/wolfram-conv-batched-forward"
 ]
 
-(* === gradient through a NetChain (square only -- LinearLayer's
+(* === gradient through a NetChain (square only - LinearLayer's
    EXPAND has no grad rule yet so the matmul backward path is a TODO).
    Test: d(sum(square(W . x + b)))/d(target) via the dot-product form
    (no EXPAND in the path).  A "fake" 1-output Linear via TDot. *)
@@ -457,7 +457,7 @@ VerificationTest[
     TestID -> "nn/pool-max-2x2-non-overlap-multichannel"
 ]
 
-(* Refusal cases -- documented surface so callers see the gap clearly. *)
+(* Refusal cases - documented surface so callers see the gap clearly. *)
 VerificationTest[
     TInit[];
     x = TTensorCreate @ NumericArray[{{{1.0, 2.0}, {3.0, 4.0}}}, "Real32"];
@@ -567,7 +567,7 @@ VerificationTest[
     TestID -> "nn/conv2d-lowered-1ch-2outch-2x2-parity"
 ]
 
-(* fromLayer dispatch path -- TFromNet[ConvolutionLayer[...], x] uses
+(* fromLayer dispatch path - TFromNet[ConvolutionLayer[...], x] uses
    the same TConv2D with weights/bias pulled from the layer. *)
 VerificationTest[
     TInit[];
@@ -595,7 +595,7 @@ VerificationTest[
     TestID -> "nn/conv2d-non-1-stride-returns-Failure"
 ]
 
-(* === NetModel["LeNet"] -- canonical LeNet architecture from
+(* === NetModel["LeNet"] - canonical LeNet architecture from
        Mathematica's network model registry, NetInitialize'd
        to give it concrete weights. === *)
 
@@ -880,7 +880,7 @@ VerificationTest[
 ]
 
 (* In-backend TAdam at lr=0.001, beta1=0.9, beta2=0.999, against
-   loss = (w - 0.05)^2 -- a degenerate per-element regression whose
+   loss = (w - 0.05)^2 - a degenerate per-element regression whose
    gradient is 2(w - 0.05) = 2(1 - 0.05) = 1.9 at w = 1.
        grad   = 1.9
        m_new  = 0.9 * 0 + 0.1 * 1.9       = 0.19
@@ -892,7 +892,7 @@ VerificationTest[
    `(1-beta2) * (gTen * gTen)` lowered through WL's `Times` UpValue
    which dedups the duplicate `gTen` factor and emits an IC-level
    OP2 instead of a UOP node, and `OP2(DP1_x, DP1_x)` (from the
-   chain-rule grad) had no IC reduction rule -- v silently stayed at
+   chain-rule grad) had no IC reduction rule - v silently stayed at
    zero.  Fix: TAdam writes `gTen^2` instead of `gTen * gTen`, which
    routes through Power's UpValue to a TUOpMul call that yields a
    proper TAG_UOP. *)
@@ -916,7 +916,7 @@ VerificationTest[
 
 (* Buffer-form TAdam (b1pow/b2pow) one step matches the same textbook
    target as the legacy t-integer form: with b1pow = b2pow = 1.0 seeded,
-   the in-graph advance gives 1 - beta1^1 / 1 - beta2^1 -- identical
+   the in-graph advance gives 1 - beta1^1 / 1 - beta2^1 - identical
    bias correction to t = 1. *)
 VerificationTest[
     TInit[];
@@ -942,7 +942,7 @@ VerificationTest[
 
 (* TJit-captured Adam loop must match an eager (non-JIT) Adam loop to
    f32 across the first 10 steps.  The b1pow/b2pow buffers carry t as
-   in-graph state -- the advance is a captured replayable assign -- so
+   in-graph state - the advance is a captured replayable assign - so
    bias correction tracks each replay rather than freezing at the t the
    step was captured at.  Regression for the "JIT freezes bias-correction
    t" bug: the host-folded form baked 1/(1-beta^t) in as a compile-time

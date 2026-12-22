@@ -6,7 +6,7 @@
 #
 # thvm previously advanced t HOST-SIDE in Python (self.t += 1; ten_write of
 # 1/bc1, 1/bc2).  TinyJit captures the Python body ONCE; replay only re-fires
-# the CAPTURED kernels, so the host-side advance is DEAD after step 1 -- the
+# the CAPTURED kernels, so the host-side advance is DEAD after step 1 - the
 # effective bias correction is frozen at the t=1 value forever.
 #
 # This test runs N>1 Adam steps under TinyJit and asserts the bias-correction

@@ -87,7 +87,7 @@ TDiskWarmAsync[w_] := w
 (* safetensors dtype name <-> thvm dtype string (tinygrad safe_dtypes /
    inverse_safe_dtypes).  LOAD covers the byte-aligned dtypes PLUS the
    narrow floats f16/bf16/fp8 (mmap'd as raw bytes + a runtime dtype tag;
-   a downstream TUOpCast lifts them to f32/f16 for compute -- bf16 is the
+   a downstream TUOpCast lifts them to f32/f16 for compute - bf16 is the
    FLUX / modern-LLM weight format).  SAVE stays byte-aligned only: the
    narrow floats have no WL NumericArray carrier, so $thvmToSafe omits
    them and TSafeTensorSave declines them (a Failure) rather than
@@ -113,7 +113,7 @@ $safeToThvm = <|
 (* SAVE map: the byte-aligned subset only.  The narrow floats (f16/bf16/
    fp8) load fine via mmap (raw bytes + a runtime dtype tag, dequant/cast
    downstream), but they have no WL NumericArray carrier, so TSafeTensorSave
-   cannot emit them without a bitcast-to-uint path -- left out so save
+   cannot emit them without a bitcast-to-uint path - left out so save
    gracefully declines them (a Failure) rather than malforming the file. *)
 $thvmToSafe = <|
     "bool" -> "BOOL",

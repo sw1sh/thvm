@@ -1,4 +1,4 @@
-(* cmpeq.wlt -- UOP_CMPEQ elementwise mask of (a == b).  0/1 floats
+(* cmpeq.wlt - UOP_CMPEQ elementwise mask of (a == b).  0/1 floats
    in the input dtype.  Mirror of CMPLT; primarily used by the
    REDUCE_MAX grad rule for the one-hot argmax indicator. *)
 

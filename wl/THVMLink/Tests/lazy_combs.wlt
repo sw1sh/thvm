@@ -1,4 +1,4 @@
-(* lazy_combs.wlt -- VerificationTest specs for the lazy stream
+(* lazy_combs.wlt - VerificationTest specs for the lazy stream
    combinators added on top of Lazy.wl's TLazyRange / Cons-list:
 
        TLazyMap[f, s]        IC-native lazy map (TDef-backed)

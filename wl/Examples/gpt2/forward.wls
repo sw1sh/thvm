@@ -1,6 +1,6 @@
 #!/usr/bin/env wolframscript
-(* forward.wls -- forward pass over a small synthetic GPT-2 config.
-   Phase 11 of the tinygrad-parity arc -- exercises the GPT-2
+(* forward.wls - forward pass over a small synthetic GPT-2 config.
+   Phase 11 of the tinygrad-parity arc - exercises the GPT-2
    building blocks now living in NN.wl (TEmbedding,
    TEmbeddingMatrix, TGELU, TCausalMask, TLayerNormAffine,
    TMultiHeadAttention) plus TLinear's broadcast bias-add.
@@ -46,7 +46,7 @@ Print["gpt2-mini config: vocab=", vocab, " dim=", dim,
    e2e.  Numeric-constant arithmetic (TGELU's 0.5 / sqrt(2/Pi) /
    etc., TLayerNormAffine's residual chains) does not hit the
    kernel-program cache, so each call pays clang JIT cost every
-   time -- the dominant phase-11 perf gap.  Phase 12 follow-up. *)
+   time - the dominant phase-11 perf gap.  Phase 12 follow-up. *)
 
 bench[name_, expr_] := Module[{t},
     t = First @ AbsoluteTiming[TRealize @@ {expr}];

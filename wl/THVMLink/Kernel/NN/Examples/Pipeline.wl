@@ -36,7 +36,7 @@ Begin["`Private`"];
 $tisActDtype = "bf16";
 
 (* ============================================================
-   tisModelSpec -- read a diffusers config directory into a spec.
+   tisModelSpec - read a diffusers config directory into a spec.
    ============================================================ *)
 
 (* a component entry in model_index.json is [library, class_name]; the leading
@@ -78,7 +78,7 @@ tisModelSpec[modelDir_String] := Module[{idxFile, idx, roles, comps},
 ]
 
 (* ============================================================
-   $tisComponents -- the class-name -> thvm implementation registry.
+   $tisComponents - the class-name -> thvm implementation registry.
 
    A component implementation is <|"loader" -> (compSpec, dev) |-> built,
    "forward" -> (built, args) |-> result|>.  Registering a model is one entry
@@ -121,7 +121,7 @@ tisRegisterComponent["Qwen2Tokenizer", <|
 |>];
 
 (* ============================================================
-   tisPipeline -- the generic orchestration.
+   tisPipeline - the generic orchestration.
 
    Structured like FluxGenerate's three stages but driven by the spec's
    components: each component's loader builds it, then the shared flow runs
@@ -279,7 +279,7 @@ tisInitialLatent[initLat_, simg_, cfg_, seed_, dev_] := Module[{ch, patch, packD
    (z, cond$$) -> v is TJit-captured ONCE and REPLAYED each step rebinding z + the
    per-step conditioning condFn[sigma].  The JIT form bounds the tensor-descriptor
    count to a SINGLE forward and amortizes the dispatch (the non-JIT loop
-   re-dispatches the whole net every step -- slow, and it exhausts the descriptor
+   re-dispatches the whole net every step - slow, and it exhausts the descriptor
    pool on a 12B DiT).  dt is applied outside the captured graph; each step is
    realized so the running latent stays a concrete TTerm. *)
 
@@ -308,7 +308,7 @@ tisEulerSample[tfOut_Association, z0_, sigmas_] := Module[{z = z0, vn, cf = tfOu
     (* Release this generation's capture BEFORE returning: TJit mints a fresh
        per-gen closure (a new Unique id / slot) every call, and without the drop
        each gen leaks its slot + re-pinned ~24GB weights + ~8.4GB two-phase
-       planned working set + held kernels -- so a served process washes out by
+       planned working set + held kernels - so a served process washes out by
        gen 2 (stale pinned buf_ids re-tenanted) and OOMs by gen 3 (65536-op
        overflow).  The warm speedup is the $tisBuilt WEIGHT cache, NOT the
        capture, and the intra-gen 8-step replay reuse already happened above, so

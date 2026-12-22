@@ -5,7 +5,7 @@ Companion to beautiful_mnist_thvm.py (the import-swap version).  Instead of
 running thvm's own Tensor frontend, this builds the beautiful_mnist forward
 with REAL tinygrad, then ingests tinygrad's lazy UOp graph into thvm via
 from_tinygrad and runs it on thvm's backend.  Because the graph is built by
-tinygrad and executed by thvm, divergence is a thvm bug by construction --
+tinygrad and executed by thvm, divergence is a thvm bug by construction -
 this is the differential oracle from py/tests/test_diff_inhouse_vs_import.py
 applied to the whole conv/bn/relu/pool/linear stack.
 

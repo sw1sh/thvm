@@ -1,4 +1,4 @@
-(* bench.wlt -- TBench / TBenchReport / TBenchExport (bm1).
+(* bench.wlt - TBench / TBenchReport / TBenchExport (bm1).
    Smoke-test: run TBench on a tiny ADD-only "training step" and
    verify the returned Association has all expected keys + values
    in sane ranges. *)

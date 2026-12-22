@@ -1,4 +1,4 @@
-(* grad_dtypes.wlt -- TGrad parity across non-f32 float dtypes.
+(* grad_dtypes.wlt - TGrad parity across non-f32 float dtypes.
    Mirrors a subset of grad.wlt's f32 cases at f64 / f16 / bf16.
 
    Regression for the dtype-aware cotangent fix.  Pre-fix

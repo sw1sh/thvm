@@ -1,12 +1,12 @@
 #!/usr/bin/env wl
 
-(* flux_session_bench.wls -- the persistent-session 3-call benchmark.
+(* flux_session_bench.wls - the persistent-session 3-call benchmark.
    Loads the paclet ONCE then calls FluxGenerate THREE times in ONE process:
      call 1: FluxGenerate[p1]        (1 image)  target <10s
      call 2: FluxGenerate[p2]        (1 image)  target <3s
      call 3: FluxGenerate[{p1, p2}]  (2 images, BATCH)  target ~3s
    Each call is wrapped in AbsoluteTiming; prints wall time + a pixel-validity
-   check (min/max/mean -- must be varied, not flat ~0.495).  The session cache
+   check (min/max/mean - must be varied, not flat ~0.495).  The session cache
    (built on call 1, reused by 2/3) is what makes 2/3 warm.
 
    Memory-safe: THVM_MAX_LIVE_BYTES=30e9 set here (SetEnvironment reaches
@@ -98,7 +98,7 @@ Print[
 
 (* batch-vs-sequential parity.  Per-item seed is base+i (i=1-based position), so
    batch[1] (p1, seed+1) must match call1 (p1, seed+1).  batch[2] is p2 at seed+2,
-   while call2 was p2 at seed+1 (different noise) -- NOT comparable.  So compare
+   while call2 was p2 at seed+1 (different noise) - NOT comparable.  So compare
    only batch[1] vs call1 here; a clean batch==sequential check needs identical
    per-item seeds, run in flux_batch_parity.wls. *)
 

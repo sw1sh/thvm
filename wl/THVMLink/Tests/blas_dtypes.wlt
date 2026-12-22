@@ -1,4 +1,4 @@
-(* blas_dtypes.wlt -- BLAS dispatch on f64 tensors (Phase H).  The
+(* blas_dtypes.wlt - BLAS dispatch on f64 tensors (Phase H).  The
    Accelerate cblas_d* family handles double-precision matmul /
    matvec / dot identical to the single-precision path; cpu_blas.c
    now gates on uniform-float dtype (f32 or f64) and dispatches to
@@ -59,7 +59,7 @@ VerificationTest[
 ]
 
 VerificationTest[
-    (* Mixed dtype matmul falls back to interpret -- correctness only. *)
+    (* Mixed dtype matmul falls back to interpret - correctness only. *)
     TInit[]; TReset[];
     A = TTensorCreate @ NumericArray[ArrayReshape[Range[12], {4, 3}], "Integer32"];
     B = TTensorCreate @ NumericArray[ArrayReshape[Range[6],  {3, 2}], "Integer32"];

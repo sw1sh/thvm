@@ -46,7 +46,7 @@ TOneHot[label_Integer, n_Integer, dtype_String : "f32"] :=
    one-hot matrix, one row per label.  The sequence-one-hot encoder a
    fixed-window LM forward consumes (onehot . tokenTable replaces the
    variable-length gather).  Built via SparseArray (a C-level fill of the
-   one nonzero per row), not a dense Table[If[...]] -- the latter evaluates
+   one nonzero per row), not a dense Table[If[...]] - the latter evaluates
    the test n times per row, ~1.5x slower for a {seq, vocab} one-hot.  A
    label outside 0..n-1 contributes no entry, leaving that row all-zero
    (the fixed window's padding rows). *)

@@ -1,4 +1,4 @@
-(* index_certificate.wlt -- TIndexCertificate: the index simplifier's rewrites while scheduling,
+(* index_certificate.wlt - TIndexCertificate: the index simplifier's rewrites while scheduling,
    each with its rule (src/uop/cert.c, tests/atp/uop_rules/IndexRules.wl). *)
 
 VerificationTest[

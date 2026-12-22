@@ -8,7 +8,7 @@ stays byte-identical (the wd term is gated off).
 Parity is checked at STEP 1 (exact vs tinygrad). A multi-step eager loop
 is deliberately NOT used for the tinygrad cross-check: an eager (non-JIT)
 multi-step Adam loop diverges from tinygrad from step 2 onward via a
-pre-existing C-global GRAD_SLOT/requires_grad corruption (see fa1c448a) --
+pre-existing C-global GRAD_SLOT/requires_grad corruption (see fa1c448a) -
 orthogonal to weight decay and JIT-immune (beautiful_mnist trains fine).
 test_adamw_actually_decays uses multi-step but compares thvm-vs-thvm so
 that corruption cancels and only the decay effect remains.
@@ -71,7 +71,7 @@ class TestAdamWWeightDecay(unittest.TestCase):
         self.assertLess(
             float(np.abs(w_adamw).sum()), float(np.abs(w_adam).sum()),
             f"AdamW(wd=0.5) |w|={np.abs(w_adamw).sum():.4f} not < "
-            f"Adam |w|={np.abs(w_adam).sum():.4f} -- decay had no effect")
+            f"Adam |w|={np.abs(w_adam).sum():.4f} - decay had no effect")
 
     def test_adamw_decay_term_exact(self):
         # Step 1: AdamW = Adam minus the decoupled decay lr*wd*p0 (the Adam

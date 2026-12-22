@@ -1,5 +1,5 @@
 (* ::Package:: *)
-(* Bench.wl -- reusable benchmark harness.
+(* Bench.wl - reusable benchmark harness.
 
    TBench[spec] runs `NumSteps` iterations of a caller-supplied
    step function and reports a stable Association of metrics
@@ -14,21 +14,21 @@
      }
 
    spec keys:
-     "Name"     -- String label for the bench (e.g. "lenet-mnist").
-     "InitFn"   -- Function[] that calls TInit[] + sets up host state
+     "Name"     - String label for the bench (e.g. "lenet-mnist").
+     "InitFn"   - Function[] that calls TInit[] + sets up host state
                    and returns the initial `hosts` value.
-     "StepFn"   -- Function[hosts, t] that runs one training step
+     "StepFn"   - Function[hosts, t] that runs one training step
                    (Adam-style is typical) and returns updated hosts.
                    `t` is 0-indexed.
-     "NumSteps" -- Integer count of steps to execute.
+     "NumSteps" - Integer count of steps to execute.
 
    The InitFn is responsible for backend selection (TInit picks up
    DEV); the bench reads the active backend from
    CURRENT_BACKEND for the report.
 
-   TBenchReport[bench]      -- formats the Association as a Column
+   TBenchReport[bench]      - formats the Association as a Column
                                of Row entries for stdout / notebook.
-   TBenchExport[bench, file] -- writes the same Column to `file` so
+   TBenchExport[bench, file] - writes the same Column to `file` so
                                 a CI run can drop a snapshot to disk
                                 and the next commit can diff it. *)
 

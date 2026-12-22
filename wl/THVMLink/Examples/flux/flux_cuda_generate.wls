@@ -1,13 +1,13 @@
 #!/usr/bin/env wl
 
-(* flux_cuda_generate.wls -- end-to-end FLUX.2-klein-4B text->image generation
+(* flux_cuda_generate.wls - end-to-end FLUX.2-klein-4B text->image generation
    that times a COLD run (session build: weight load + JIT capture + sampler +
    VAE) and a WARM run (the cached session replays), exports both, and prints the
    provision/cold/warm breakdown.  Meant to run ON a GPU pod from the installed
    paclet's Examples/flux dir; the device is DEV (cuda|metal|cpu).
 
    FluxGenerate caches a per-{modelDir,dev,imgSize,nSteps} session ($fxSession),
-   so the 1st call pays the cold start and the 2nd is warm -- this script makes
+   so the 1st call pays the cold start and the 2nd is warm - this script makes
    that split explicit and exports cold_<i>.png + warm_<i>.png so you can confirm
    the two runs are pixel-identical (same seed) while only the timing differs.
 
@@ -26,14 +26,14 @@ If[ Environment["THVM_MAX_LIVE_BYTES"] === $Failed,
     SetEnvironment["THVM_MAX_LIVE_BYTES" -> "60000000000"]
 ];
 
-(* CUDA: run the sampler per-op (no cuGraph) -- a PERF choice, not a
+(* CUDA: run the sampler per-op (no cuGraph) - a PERF choice, not a
    correctness one.  The velocity-net cuGraph replay is now bit-exact (cold ==
    warm, maxAbsDiff 0; the cross-stream hazard where the captured graph ran on
    a separate stream from its default-stream consumers was fixed by launching
    the graph on the default stream, src/backend/cuda/jit.c).  But cuGraph buys
    nothing here: the sampler allocates a fresh z/temb buffer each step, so the
    inputs' device pointers move every call and the cached graph is invalidated
-   + re-captured every step instead of replayed -- no launch-overhead saving,
+   + re-captured every step instead of replayed - no launch-overhead saving,
    plus the capture cost (512px BS=2: warm 16.4s both ways, cold 29.9s off vs
    34.0s on).  cuGraph would only pay off once the sampler reuses z/temb in
    place (stable dptr -> graph HITs).  Override with THVM_CUDA_JIT_GRAPH=1. *)

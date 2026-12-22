@@ -1,4 +1,4 @@
-(* atp_inputs.wlt -- the theorem-proving functions refuse bad input with their own message and
+(* atp_inputs.wlt - the theorem-proving functions refuse bad input with their own message and
    a Failure (or False), report what they did, and keep public names public. *)
 
 VerificationTest[

@@ -4,7 +4,7 @@ thvm's conv2d hard-raises NotImplementedError for groups != 1 (tensor.py
 conv2d, "Phase 3C"). tinygrad supports grouped/depthwise conv by reshaping
 the input to (bs, groups, cin, ...) and the weight to (groups, rcout, cin,
 ...), broadcasting the per-group rcout axis, multiplying, and summing over
-(cin, *HW) -- exactly the groups==1 unfold generalized to G groups
+(cin, *HW) - exactly the groups==1 unfold generalized to G groups
 (mixin/__init__.py:1235 conv2d).
 
 These tests build the SAME grouped conv via thvm's in-house Tensor and via
@@ -23,7 +23,7 @@ import numpy as np
 import helpers
 
 
-# (name, N, Cin, Cout, H, K, groups)  -- Cin = groups * cin_per_group,
+# (name, N, Cin, Cout, H, K, groups)  - Cin = groups * cin_per_group,
 # Cout divisible by groups.  depthwise = groups == Cin (and Cout == Cin).
 CASES = {
     "groups2":        (2, 4, 6, 8, 3, 2),
@@ -51,7 +51,7 @@ def _make(name, cfg):
         W = (rng.standard_normal((Cout, Cin // G, K, K)) * 0.3).astype(np.float32)
 
         # ---- tinygrad reference (fwd + bwd) ----
-        # NB: backward() BEFORE reading the forward output -- in thvm,
+        # NB: backward() BEFORE reading the forward output - in thvm,
         # calling .numpy() on a tensor realizes+detaches it, severing the
         # autograd tape (pre-existing, affects groups==1 too).  Mirror
         # the ordering on both backends for an apples-to-apples compare.

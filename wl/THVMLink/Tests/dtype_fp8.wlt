@@ -1,4 +1,4 @@
-(* dtype_fp8.wlt -- FP8 (e4m3 + e5m2) round-trip and arithmetic.
+(* dtype_fp8.wlt - FP8 (e4m3 + e5m2) round-trip and arithmetic.
    Storage in u8 raw bytes; arithmetic via promote-to-f32 ALU.
    FP8 has very limited precision; tests stay on values exactly
    representable in each format. *)

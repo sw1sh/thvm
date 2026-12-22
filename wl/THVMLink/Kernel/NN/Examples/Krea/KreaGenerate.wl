@@ -77,7 +77,7 @@ krImageConfig[overrides_Association] := Join[$kreaConfig, overrides]
    "fp8e4m3" runtime tag, and the engine decodes fp8e4m3 -> f32 natively
    (src/dtype/fp8.c fp8e4m3_to_f32, a port of tinygrad's fp8_to_float: 1 sign /
    4 exp / 3 mantissa, bias 7).  So dequant is a value-preserving TUOpCast to f32
-   (or bf16 on a GPU) -- no host decode.  Non-fp8 weights (norms, biases,
+   (or bf16 on a GPU) - no host decode.  Non-fp8 weights (norms, biases,
    modulation, kept high-precision in the turbo file) pass through with a cast to
    the working dtype. *)
 
@@ -108,10 +108,10 @@ krPositionIds[stxt_, gridH_, gridW_] := Join[ConstantArray[{0, 0, 0}, stxt], Fla
 (* === Krea captioner prompt template ==============================
    Krea 2's conditioner (krea-ai/krea-2 encoder.py Qwen3VLConditioner) does NOT
    use the generic Qwen chat template: the prompt is wrapped in a FIXED
-   image-captioner template the model was trained against --
+   image-captioner template the model was trained against -
      <|im_start|>system\n<describe-instruction><|im_end|>\n<|im_start|>user\n
      {prompt} ... right-pad to (512 + 34 - 5) ... <|im_end|>\n<|im_start|>assistant\n
-   -- the encoder runs the full 546-token sequence, and the tapped hidden states
+   - the encoder runs the full 546-token sequence, and the tapped hidden states
    AND the mask are then sliced [34:] (dropping the fixed 34-token prefix), giving
    the {512, L, txtDim} conditioning.  Conditioning with any other token stream
    (e.g. the FLUX chat template) produces semantically empty "generic texture"
@@ -294,7 +294,7 @@ krEncWeightPath[compSpec_] := Lookup[compSpec, "weightPath", FileNameJoin[{compS
 (* register all Krea components.  Done lazily (krEnsureRegistered, run once on the
    first spec/pipeline call) NOT at load time: the Examples loader Gets the model
    files path-sorted, so Krea/* may load BEFORE Pipeline.wl defines
-   tisRegisterComponent -- a load-time call would then silently no-op.  By the
+   tisRegisterComponent - a load-time call would then silently no-op.  By the
    time krSpec / KreaGenerate run, every Examples file is loaded. *)
 krEnsureRegistered[] := (
     krRegisterTransformer[];

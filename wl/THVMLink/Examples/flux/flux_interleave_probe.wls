@@ -27,7 +27,7 @@ sess = fxSessionGet["metal", {256, 256}, 4, md];
 
 Print["session built"];
 
-(* generate the SAME prompt+seed twice -- the persistent session must produce
+(* generate the SAME prompt+seed twice - the persistent session must produce
    IDENTICAL images (no cross-call JIT corruption). *)
 
 genImg[p_, s_] := ImageData @ FluxGenerate[p, "ImageSize" -> {256, 256}, RandomSeeding -> s, "Device" -> "metal"];

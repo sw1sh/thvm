@@ -1,5 +1,5 @@
 #!/usr/bin/env wolframscript
-(* autotune.wls -- bounded LeNet kernel-autotune walkthrough.
+(* autotune.wls - bounded LeNet kernel-autotune walkthrough.
 
    Builds one random-initialized LeNet forward pass, finds live
    kernels that have C-side TKernelProposed candidates, benchmarks a

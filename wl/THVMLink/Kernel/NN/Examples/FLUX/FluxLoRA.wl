@@ -1,4 +1,4 @@
-(* FluxLoRA.wl -- LoRA (Low-Rank Adaptation) loading for FluxGenerate.
+(* FluxLoRA.wl - LoRA (Low-Rank Adaptation) loading for FluxGenerate.
 
    A LoRA stores, per target Linear weight W {out,in}, two low-rank factors
    down/A {rank,in} and up/B {out,rank} (plus an optional per-module alpha).  The
@@ -20,7 +20,7 @@
    key, undoes the kohya dot->underscore mangling, and maps the diffusers module
    path to the thvm FLUX.2-klein weight name.  A module that does not resolve to a
    known FLUX weight is COLLECTED (not silently dropped) and reported via
-   FluxGenerate::loraskip -- many real LoRAs touch only a subset, and a FLUX.1
+   FluxGenerate::loraskip - many real LoRAs touch only a subset, and a FLUX.1
    LoRA's single-block / FF / norm modules simply do not exist in FLUX.2-klein's
    weight set (its single blocks fuse qkv+mlp into to_qkv_mlp_proj, and it has 5
    double + 20 single blocks vs FLUX.1's 19 + 38).
@@ -82,7 +82,7 @@ fxLoRASplit[name_String] := Which[
     StringEndsQ[name, ".lora_A"], {StringDrop[name, -StringLength[".lora_A"]], "down"},
     StringEndsQ[name, ".lora_B"], {StringDrop[name, -StringLength[".lora_B"]], "up"},
     (* XLabs-AI FLUX LoRAs use a bare ".down.weight"/".up.weight" suffix off a
-       "...processor.<proj>_lora<n>" module (a third convention, FLUX.1-only) --
+       "...processor.<proj>_lora<n>" module (a third convention, FLUX.1-only) -
        recognise them so such a file is REPORTED via loraskip, not silently no-op'd. *)
     StringEndsQ[name, ".down.weight"], {StringDrop[name, -StringLength[".down.weight"]], "down"},
     StringEndsQ[name, ".up.weight"], {StringDrop[name, -StringLength[".up.weight"]], "up"},
@@ -94,7 +94,7 @@ fxLoRASplit[name_String] := Which[
    "lora_unet_" / "lora_te_" prefix.  Undo that to the dotted diffusers module
    path so the single mapping table below handles both conventions.  The
    ambiguity (an underscore that was a real underscore vs a dot) is resolved by
-   only converting the known structural separators FLUX module paths use --
+   only converting the known structural separators FLUX module paths use -
    matching the diffusers module names we map against. *)
 
 fxLoRADekohya[mod_String] := Module[{m = mod},
@@ -130,7 +130,7 @@ fxLoRAStripPrefix[mod_String] := StringReplace[mod, StartOfString ~~ ("transform
 (* The mapping: a bare FLUX module path -> a LIST of targets, each a
    {thvmWeightName, sliceSpec} pair.  sliceSpec is All (the up-factor B feeds the
    target whole, a 1:1 / direct map) or one of "third1"|"third2"|"third3" (the
-   target gets one equal third of B's output rows -- a FUSED qkv LoRA split across
+   target gets one equal third of B's output rows - a FUSED qkv LoRA split across
    klein's separate q/k/v weights).  An empty list {} means the module has no
    FLUX.2-klein counterpart (collected + reported, never silently dropped).
 
@@ -296,8 +296,8 @@ fxLoRALoadOne[path_String, scale_] := Module[{tensors, byMod, modTargets, deltas
 (* fxLoRALoad[resolved] loads every {path,scale} in the resolved list and MERGES
    their per-thvm-weight delta factor lists into one
    <| thvmWeightName -> { {scale,alpha,rank,down,up,sliceSpec} ... } |>
-   (several LoRAs -- or several modules of one LoRA, e.g. a fused qkv slicing into
-   the same weight -- can target the same weight; their deltas SUM).  Each file's
+   (several LoRAs - or several modules of one LoRA, e.g. a fused qkv slicing into
+   the same weight - can target the same weight; their deltas SUM).  Each file's
    per-weight value is already a list of tuples, so Join (not Append) so the
    merged value stays a flat list.  Emits ONE FluxGenerate::loraskip listing the
    union of unmatched modules across all files (if any).  Returns <||> for an
@@ -367,7 +367,7 @@ fxLoRAFactorDims[f_List] := Module[{up = f[[5]], down = f[[4]], slice},
 
    The factors are uploaded to the device as bf16 FIRST, then matmul'd: a matmul
    directly on the lazy f16/bf16 disk-mmap factors falls to a scalar host path
-   (~8 s per weight on Metal vs ~0.2 s on the bf16 tensor cores -- a 30x cliff),
+   (~8 s per weight on Metal vs ~0.2 s on the bf16 tensor cores - a 30x cliff),
    so realize each factor onto the device in the compute dtype before the matmul.
    On a GPU that is bf16 (the tensor-core path); on CPU it is f32.  A fused-qkv
    sliceSpec slices B's output ROWS (Part on axis 1) to the target's third before
@@ -387,7 +387,7 @@ fxLoRADelta[factors_List, dev_] := Module[{dt = If[dev === "cpu", "f32", "bf16"]
     Fold[TUOpAdd, First[terms], Rest[terms]]
 ];
 
-(* fxLoRAMerge[loraDeltas, name, t, dev] -- the merge hook fxLoadTfWeight calls.
+(* fxLoRAMerge[loraDeltas, name, t, dev] - the merge hook fxLoadTfWeight calls.
    If the LoRA set targets weight `name`, return the realized device tensor
    t + delta (in t's dtype) so the downstream device-upload / q8 path sees a
    concrete merged weight W'; otherwise return t unchanged.  The base weight t is

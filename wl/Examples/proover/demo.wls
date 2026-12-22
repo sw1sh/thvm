@@ -1,5 +1,5 @@
 #!/usr/bin/env wolframscript
-(* demo.wls -- the TFindProof -> ProofObject -> validation workflow.
+(* demo.wls - the TFindProof -> ProofObject -> validation workflow.
 
    Shows that a thvm proof carries TWO independent validators:
 

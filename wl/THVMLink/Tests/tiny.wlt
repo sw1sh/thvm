@@ -1,4 +1,4 @@
-(* tiny.wlt -- thvm port of tinygrad's canonical smoke test
+(* tiny.wlt - thvm port of tinygrad's canonical smoke test
    (tinygrad test/test_tiny.py: TestTiny).  Self-contained checks of the
    basic external functionality: const, copy, elementwise add, sum, gemm,
    gemv.  tinygrad's eye()/cat()/elu() helpers have no thvm builder, so

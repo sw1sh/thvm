@@ -1,5 +1,5 @@
 (* ::Package:: *)
-(* Multicomputation.wl -- WL surface for the MultiEvent reduction
+(* Multicomputation.wl - WL surface for the MultiEvent reduction
    trace (src/instrument/multi.c).  Conceptual reading in
    docs/multicomputation/multicomputation.md: a SUP-term is a "slice", reduction is
    "slice evolution", collapse is an "observer", INC is a "foliation".
@@ -35,7 +35,7 @@
                             trajectory.
 
    The standard recipe: build the term outside the trace (heap
-   construction fires no interactions), then trace the reduction --
+   construction fires no interactions), then trace the reduction -
    e.g.  {dp0, dp1} = TDup[TOp2["+", TSup[1, 2], 3]];
          TMultiTrace[TCollapse[dp0]]. *)
 
@@ -68,14 +68,14 @@ Begin["`Private`"];
 
 TMultiTraceQ[] := (ensureInit[]; $multiTraceSupportedFn[] === 1)
 
-(* Lazy, memoised name lookups -- the C side (multi_rule_name /
+(* Lazy, memoised name lookups - the C side (multi_rule_name /
    multi_family_name in src/instrument/multi.c) owns the RULE_* /
    MULTI_* -> string tables, so there's no parallel WL list to keep
    in sync. *)
 multiRuleName[c_Integer] := multiRuleName[c] = $multiRuleNameFn[c]
 multiFamilyName[c_Integer] := multiFamilyName[c] = $multiFamilyNameFn[c]
 
-(* Plain double-quotes around the build command -- backticks would be
+(* Plain double-quotes around the build command - backticks would be
    interpreted as StringForm placeholders and trigger a spurious sfr
    warning whenever the message fires. *)
 TMultiTrace::notrace = "TMultiTrace requires a trace-enabled THVMLink dylib.  The default \"make wl\" builds one; if you rebuilt with WL_TRACE=0 (opt-out for benchers), just \"make wl\" again.  TMultiTraceQ[] reports the status.";
@@ -114,7 +114,7 @@ $multiDiagramKeys = {"Diagram"}
 keysNeedSlice[keys_] := IntersectingQ[keys, $multiSliceKeys]
 keysNeedDiagram[keys_] := IntersectingQ[keys, $multiDiagramKeys]
 
-(* TMultiSteps -- stepwise replay of a reduction.  Each TStep
+(* TMultiSteps - stepwise replay of a reduction.  Each TStep
    fires exactly one IC interaction; we snapshot the heap (= render
    the diagram) before the NEXT TStep mutates it, so the per-step
    pictures stay valid after the whole reduction completes.  Trace
@@ -122,7 +122,7 @@ keysNeedDiagram[keys_] := IntersectingQ[keys, $multiDiagramKeys]
    and attached to the step record.  ITRS captures the cumulative
    interaction count to make the boundaries machine-readable.
 
-   Iteration is via NestWhileList, not a While/AppendTo loop -- see
+   Iteration is via NestWhileList, not a While/AppendTo loop - see
    wl/GUIDE.md (Mutation, Control flow).  The step record carries a
    private "_evBefore" key to thread the event-buffer cursor through
    the iteration; we strip it before returning. *)
@@ -157,14 +157,14 @@ multiKeysOkQ[keys_List] := SubsetQ[$multiAllKeys, keys]
    impl we evaluate it AFTER turning the trace flag on, so any
    construction events get logged alongside the reduction events.
    `auxSeeds` is a list of TTerms whose reachable agents will be
-   added to every per-step diagram -- needed for DUP-driven
+   added to every per-step diagram - needed for DUP-driven
    reductions where the sibling projection (dpOther) holds half of
    the commuted result and isn't reachable from the active side.
 
    Semantics: collapse walk (src/collapse/_.c).  Each iteration calls
    TStep on the active head; if an IC interaction fires, emit a step
    record and continue on the result.  If TStep didn't progress, the
-   head is at WHNF -- inspect its tag: SUP pushes the right branch
+   head is at WHNF - inspect its tag: SUP pushes the right branch
    onto a LIFO frontier and continues on the left, AND records the
    SUP as an anchor so the per-step diagrams keep showing the full
    multiway tree even after the walker has descended into a single
@@ -187,12 +187,12 @@ multiTraceImpl[term0_, keys_List, maxSteps_, auxSeeds_List, singleKey_] := Block
     preEvents = Map[eventFromRow, $multiTraceSnapshotFn[]];
     (* Diagram seeds: anchors (SUPs the walker descended through),
        user auxSeeds, and the active term.  `seedTerm` is included
-       ONLY when it is a DP projection -- in that case
+       ONLY when it is a DP projection - in that case
        expandDupSiblings (inside THeapDiagram) auto-adds the sibling
        DP, keeping both halves of a DUP-driven reduction visible
        after the active side has resolved.  For non-DP seeds the
        initial term often becomes "dead" mid-walk (e.g. the original
-       APP after APP-LAM fires) -- including it would drag the stale
+       APP after APP-LAM fires) - including it would drag the stale
        APP / SUP arg into every later step's diagram. *)
     snapshot[t_, anchors_List] := THeapDiagram @ Join[anchors, auxSeeds, {t}, If[TTermTag[seedTerm] === $TagDP0 || TTermTag[seedTerm] === $TagDP1, {seedTerm}, {}]];
     (* Slice for the multiway view: live state of every alive branch
@@ -218,7 +218,7 @@ multiTraceImpl[term0_, keys_List, maxSteps_, auxSeeds_List, singleKey_] := Block
             "CanonicalSlice" -> If[wantSlice && MemberQ[keys, "CanonicalSlice"], Map[Term, sl], None],
             (* Pre-compute the TraditionalForm rendering NOW, while
                the heap is in this step's state.  We can't defer to
-               display time -- subsequent steps mutate the heap, so
+               display time - subsequent steps mutate the heap, so
                a late TraditionalForm[t] would render the FINAL
                state for every step.  Store as box expressions to
                drop straight into vertex labels via RawBoxes. *)
@@ -235,7 +235,7 @@ multiTraceImpl[term0_, keys_List, maxSteps_, auxSeeds_List, singleKey_] := Block
        silent plumbing of the collapse walker; they don't get their
        own step records.  Only firings produce records.
 
-       We track `parentSlot` -- the heap loc the active term was
+       We track `parentSlot` - the heap loc the active term was
        read from when the walker descended through a SUP.  After
        TStep fires and produces a new head, we write the new head
        back to that loc so the anchor SUP's slot reflects the
@@ -249,7 +249,7 @@ multiTraceImpl[term0_, keys_List, maxSteps_, auxSeeds_List, singleKey_] := Block
            TTerm.  When the user passed e.g. TCollapse[expr] (which
            evaluates to a List of TTerms before TMultiTrace's
            HoldFirst lets the expr settle), there's nothing left to
-           step -- the step-0 record already holds the pre-evaluation
+           step - the step-0 record already holds the pre-evaluation
            events.  Return $Done so NestWhileList stops. *)
         If[! MatchQ[term, _TTerm], Return[$Done, Block]];
         While[ ! done,
@@ -257,7 +257,7 @@ multiTraceImpl[term0_, keys_List, maxSteps_, auxSeeds_List, singleKey_] := Block
             next = TStep[term];
             after = TItrs[];
             If[ after > before,
-                (* Rule fired -- write the reduced head back to the
+                (* Rule fired - write the reduced head back to the
                    parent SUP-slot (if we descended through one) so
                    the anchor's slot reflects the new head, then
                    emit the step record. *)
@@ -268,7 +268,7 @@ multiTraceImpl[term0_, keys_List, maxSteps_, auxSeeds_List, singleKey_] := Block
                 result = mkRecord[s["Step"] + 1, next, events, after, evAfter, frontier, anchors, parent];
                 done = True
                 ,
-                (* No firing -- walk silently. *)
+                (* No firing - walk silently. *)
                 tag = TTermTag[next];
                 Which[
                     tag === $TagSUP,
@@ -284,7 +284,7 @@ multiTraceImpl[term0_, keys_List, maxSteps_, auxSeeds_List, singleKey_] := Block
                     True,
                         (* Leaf (NUM/LAM/CTR/...) or ERA: pop the
                            frontier.  If drained, the collapse is
-                           complete -- $Done. *)
+                           complete - $Done. *)
                         If[ frontier === {},
                             result = $Done; done = True,
                             {term, parent} = First[frontier];
@@ -319,7 +319,7 @@ multiTraceImpl[term0_, keys_List, maxSteps_, auxSeeds_List, singleKey_] := Block
     If[StringQ[singleKey], records[[All, singleKey]], records]
 ]
 
-(* TCausalGraph[trace] -- the M1 causal graph view.  Vertices = event
+(* TCausalGraph[trace] - the M1 causal graph view.  Vertices = event
    ids.  Edges: F -> E iff F.id appears in E.consumed.  Wire-provenance
    is recorded by the C side (wire_prov[loc]) and surfaced here via the
    "consumed" field on each event.  Soundness: interaction nets are
@@ -429,7 +429,7 @@ TCausalGraph[trace_List, opts : OptionsPattern[]] := Block[{events, ids, familie
 ]
 
 (* ====================================================================
-   TMultiwayGraph -- multiway view from TMultiSteps records.
+   TMultiwayGraph - multiway view from TMultiSteps records.
    ====================================================================
    Each step's "Term" is a term whose head MAY be SUP.  We unfold the
    head SUP-tree to a list of "leaf" terms (terms whose head is NOT
@@ -439,7 +439,7 @@ TCausalGraph[trace_List, opts : OptionsPattern[]] := Block[{events, ids, familie
    that event's family.
 
    Branchial edges (off by default) overlay an undirected clique
-   inside each SUP-bearing slice -- the WPP "branchial graph" view.
+   inside each SUP-bearing slice - the WPP "branchial graph" view.
    v1: takes TMultiSteps records.  A future variant on raw traces
    will need per-event term snapshots from the C side. *)
 
@@ -454,7 +454,7 @@ unfoldSupHead[term_] := If[ TTermTag[term] === $TagSUP,
 (* Canonical form of a term = `Term[t_TTerm]`, defined in Heap.wl.
    Walks the heap recursively, chasing SUB-flagged DP / VAR
    projections, and returns a nested Term[head, args...] expression.
-   Used as the vertex identity in TMultiwayGraph -- a branch whose
+   Used as the vertex identity in TMultiwayGraph - a branch whose
    head Term value is unchanged across steps but whose SUB-resolved
    content changed shows up as a new vertex. *)
 
@@ -479,7 +479,7 @@ TMultiwayGraph[f_Failure, OptionsPattern[]] := f
 TMultiwayGraph[t_TTerm, opts : OptionsPattern[]] := TMultiwayGraph[TMultiTrace[t, {"Events", "CanonicalSlice", "SliceBoxes"}], opts]
 TMultiwayGraph[t_TTerm, max_Integer ? Positive, opts : OptionsPattern[]] := TMultiwayGraph[TMultiTrace[t, {"Events", "CanonicalSlice", "SliceBoxes"}, max], opts]
 
-(* Trace shape -- no slice info, can't build the multiway view. *)
+(* Trace shape - no slice info, can't build the multiway view. *)
 TMultiwayGraph[trace_List ? multiTraceQ, OptionsPattern[]] := thvmFailure[TMultiwayGraph::needsteps]
 
 (* Anything else that is not a list of step records (a per-key list, a bare list) is refused. *)
@@ -515,7 +515,7 @@ TMultiwayGraph[steps_List, opts : OptionsPattern[]] := Block[{slices, sliceKeys,
        the slice walker emitting duplicate canonical entries
        (DeleteDuplicates collapses them to a single multiway state).
        Index-pairing the size-equal case would also misalign if the
-       walker reorders entries -- canonical matching avoids that.
+       walker reorders entries - canonical matching avoids that.
        Self-loop policy: when neither residual exists, the firing
        happened entirely "inside" an unresolved DP0/DP1 wrapper and
        no canonical changed; keep one self-loop per shared state so
@@ -560,7 +560,7 @@ TMultiwayGraph[steps_List, opts : OptionsPattern[]] := Block[{slices, sliceKeys,
             sliceKeys
         ]
     ];
-    (* Multiple events can collapse onto the same edge -- most often
+    (* Multiple events can collapse onto the same edge - most often
        a self-loop on a stable vertex that successive intra-wrapper
        rules all fire on.  Keep one edge but accumulate the rule
        names so the EdgeLabel shows the full firing sequence; family
@@ -571,7 +571,7 @@ TMultiwayGraph[steps_List, opts : OptionsPattern[]] := Block[{slices, sliceKeys,
     (* Optional branchial clique: connect ONLY the new sibling
        cohort introduced by a SPLIT or SLIDE firing.  Pre-existing
        slice leaves and DIST / TERM / MERGE post-states don't get
-       redrawn -- those clutter without conveying new branchial
+       redrawn - those clutter without conveying new branchial
        structure.  A new sibling cohort = curSet \setminus prevSet,
        the leaves that didn't exist in the previous slice. *)
     branchial = If[

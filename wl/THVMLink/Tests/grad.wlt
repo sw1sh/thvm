@@ -1,4 +1,4 @@
-(* grad.wlt -- end-to-end autograd via UOP_GRAD chain-rule rewrite. *)
+(* grad.wlt - end-to-end autograd via UOP_GRAD chain-rule rewrite. *)
 
 (* === leaf cases === *)
 
@@ -109,7 +109,7 @@ VerificationTest[
 VerificationTest[
     TInit[];
     a = TTensorCreate @ NumericArray[{1.0, 2.0, 3.0, 4.0}, "Real32"];
-    (* d(sum(reshape(a*a, {2,2})))/d(a) = 2a -- chain through MUL
+    (* d(sum(reshape(a*a, {2,2})))/d(a) = 2a - chain through MUL
        inside a RESHAPE.  Reduce collapses to a scalar cotangent
        that broadcasts back. *)
     expr = TUOpReduce[TUOpReshape[TUOpMul[a, a], {2, 2}], 0, "SUM"];
@@ -124,7 +124,7 @@ VerificationTest[
 VerificationTest[
     TInit[];
     a = TTensorCreate @ NumericArray[{1.0, 2.0, 3.0, 4.0, 5.0}, "Real32"];
-    (* SHRINK keeps indices [1, 4) -- a length-3 slice from a length-5
+    (* SHRINK keeps indices [1, 4) - a length-3 slice from a length-5
        tensor.  d/d(a) of that selection w.r.t. a is the {0,1,1,1,0}
        indicator: gy=1 inside the kept window, 0 outside. *)
     g = TRealize @ TGrad[TUOpShrink[a, {{1, 4}}], a];
@@ -186,7 +186,7 @@ VerificationTest[
 VerificationTest[
     TInit[];
     a = TTensorCreate @ NumericArray[{1.0, 2.0, 3.0, 4.0}, "Real32"];
-    (* d(sum(FLIP(a*a, {0})))/d(a) = 2a -- chain through MUL inside
+    (* d(sum(FLIP(a*a, {0})))/d(a) = 2a - chain through MUL inside
        FLIP.  FLIP is its own inverse, so the cotangent flipped back
        to a's layout is the same constant; element-wise this gives
        2*a in a's natural order. *)
@@ -217,7 +217,7 @@ VerificationTest[
     a = TTensorCreate @ NumericArray[
         {{1.0, 2.0, 3.0}, {4.0, 5.0, 6.0}}, "Real32"];
     (* PERMUTE swaps axes (rank-2 transpose).  d/d(a) of the sum of
-       transpose(a*a) is 2a -- chain through MUL inside PERMUTE
+       transpose(a*a) is 2a - chain through MUL inside PERMUTE
        exercises that the inverse permute reorders the cotangent
        back to a's axis order. *)
     expr = TUOpReduce[
@@ -262,7 +262,7 @@ VerificationTest[
 VerificationTest[
     TInit[];
     a = TTensorCreate @ NumericArray[{1.0, 2.0, 3.0}, "Real32"];
-    (* d(sum(PAD(a*a, {{1,2}})))/d(a) = 2a -- the sum collapses to
+    (* d(sum(PAD(a*a, {{1,2}})))/d(a) = 2a - the sum collapses to
        a scalar cotangent broadcast back to the padded extent;
        SHRINK back to a's length recovers 2a element-wise. *)
     expr = TUOpReduce[TUOpPad[TUOpMul[a, a], {{1, 2}}], 0, "SUM"];
@@ -313,7 +313,7 @@ VerificationTest[
 VerificationTest[
     TInit[];
     a = TTensorCreate @ NumericArray[{0.0}, "Real32"];
-    (* d(EXPAND(CONST(5), shape) wrt a) = 0 -- CONST has no
+    (* d(EXPAND(CONST(5), shape) wrt a) = 0 - CONST has no
        gradient.  EXPAND-of-CONST short-circuit. *)
     g = TRealize @ TGrad[TUOpExpand[TUOpConst[5.0, "f32"], {4}], a];
     Normal @ TTensorData[g],
@@ -403,7 +403,7 @@ VerificationTest[
 (* === MatVec-style backward (REDUCE_SUM axis=1 of MUL[w, x_expanded]).
    Mirrors the inner backbone of TLinear's gradient.  Asserts that
    d/dw of REDUCE_SUM(MUL(w, expand(x, w.shape))) over the inner
-   axis equals expand(x, w.shape) -- i.e. the gradient is x
+   axis equals expand(x, w.shape) - i.e. the gradient is x
    broadcast back to w's shape.  Acts as a CPU-vs-Metal parity
    regression: the per-pattern probes used during the
    "Investigate Metal-vs-CPU gradient parity in MLP" task all
@@ -465,7 +465,7 @@ VerificationTest[
        mark the argmax of each row.  Inputs: row 0 = {1, 3} -> max
        at index 1; row 1 = {2, 4} -> max at index 1.  So flat
        grad = {0, 1, 0, 1}.  Pre-fix this depended on axis-aware
-       EXPAND landing on both backends -- now it does. *)
+       EXPAND landing on both backends - now it does. *)
     a = TTensorCreate @ NumericArray[{1.0, 3.0, 2.0, 4.0}, "Real32"];
     pooled = TUOpReduce[TUOpReshape[a, {2, 2}], 1, "MAX"];
     summed = TUOpReduce[pooled, 0, "SUM"];
@@ -730,7 +730,7 @@ VerificationTest[
 ]
 
 (* Vector bilinear, mixed partial: y = a*b (shape {2}).
-   ∂/∂b (∂/∂a (a*b)) = ones{2} -- uniform mixed partial. *)
+   ∂/∂b (∂/∂a (a*b)) = ones{2} - uniform mixed partial. *)
 VerificationTest[
     TInit[];
     a = TTensorCreate @ NumericArray[{2.0, 3.0}, "Real32"];
@@ -802,7 +802,7 @@ VerificationTest[
 VerificationTest[
     TInit[];
     a = TTensorCreate @ NumericArray[{2.0, 3.0}, "Real32"];
-    (* y = sum(PAD(a, 1, 1)^2) -- PAD pads, MUL squares, SUM reduces.
+    (* y = sum(PAD(a, 1, 1)^2) - PAD pads, MUL squares, SUM reduces.
        d/da = 2a = {4, 6} in unpadded region.  d2/da2 = {2, 2}. *)
     expr = TUOpReduce[
         TUOpMul[TUOpPad[a, {{1, 1}}], TUOpPad[a, {{1, 1}}]], 0, "SUM"];
@@ -830,7 +830,7 @@ VerificationTest[
 ]
 
 (* === EXPAND rank-increase higher-order ====================
-   d/dw d/dx (sum(w * EXPAND(x, {3,4}))) = ones{3,4} -- the
+   d/dw d/dx (sum(w * EXPAND(x, {3,4}))) = ones{3,4} - the
    rank-increase EXPAND adjoint composes correctly with the MUL
    adjoint at second order. *)
 VerificationTest[
@@ -867,7 +867,7 @@ VerificationTest[
    Documents the known reduction-completeness limit at depth-3
    nesting of MUL with depth-3 TGrad.  This case works.  Higher
    compositions (e.g. a^4 at 4th-order) currently produce a UOP
-   with a stuck regular DP that wnf can't unwind -- see "Known
+   with a stuck regular DP that wnf can't unwind - see "Known
    limitation" at the bottom of this file. *)
 VerificationTest[
     TInit[];

@@ -1,4 +1,4 @@
-(* PhononModel.wl -- Gradium Phonon 31M (gradium/phonon-31m-en, Apache 2.0), English text-to-speech, read
+(* PhononModel.wl - Gradium Phonon 31M (gradium/phonon-31m-en, Apache 2.0), English text-to-speech, read
    from the runtime's model.q8.gguf.
 
    A 6-layer, 512-wide flow transformer reads the voice frames, the text tokens and a start latent, then

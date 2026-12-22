@@ -1,4 +1,4 @@
-(* dtype_f16.wlt -- IEEE-754 half precision (5-exp / 10-mantissa).
+(* dtype_f16.wlt - IEEE-754 half precision (5-exp / 10-mantissa).
    Storage in u16 raw bytes; arithmetic via promote-to-f32 ALU.
    Round-trip exact for f16-representable values; arithmetic
    correctness within f16 ULP. *)

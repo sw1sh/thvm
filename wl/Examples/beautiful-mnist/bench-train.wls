@@ -1,5 +1,5 @@
 #!/usr/bin/env wolframscript
-(* bench-train.wls -- beautiful_mnist steady training-loop benchmark.
+(* bench-train.wls - beautiful_mnist steady training-loop benchmark.
 
    Measures the repeated TJit replay path for the tinygrad
    beautiful_mnist architecture:
@@ -352,7 +352,7 @@ Module[{dUs = gpuTimeAfterTimed["TotalUs"] - gpuTimeBeforeTimed["TotalUs"],
           "  gpu_ms_per_step=", NumberForm[N[dUs / 1000. / Max[nSteps, 1]], {8, 3}],
           "  gpu_flushes=", dFlush,
           "  gpu_us_total=", dUs,
-          "  (NB: 0 unless THVM_JIT_REPLAY_NOSKIP=1 -- forward mode discards the loss so replay is liveness-skipped)"]];
+          "  (NB: 0 unless THVM_JIT_REPLAY_NOSKIP=1 - forward mode discards the loss so replay is liveness-skipped)"]];
 Print["kernels=", TKernelCount[] - 1,
       " dispatch=", formatCounts[dispatchKindCounts[]]];
 If[showMemoryProfile,
@@ -543,7 +543,7 @@ If[showProfile,
                   " inputs=", inputShapes[row["Kid"]],
                   " props=", TKernelProposed[row["Kid"]]],
             {row, Take[rows, UpTo[12]]}]]];
-(* Per-kernel TRUE GPU time -- only meaningful when THVM_METAL_PROFILE_PEROP=1
+(* Per-kernel TRUE GPU time - only meaningful when THVM_METAL_PROFILE_PEROP=1
    (each kernel then dispatches in its own command buffer).  Sorted by
    per-step GPU us; nSteps fires per kernel during the timed loop, so the
    per-step number is GpuUs/GpuSamples * (samples/step) ~= GpuUs/nSteps when
@@ -567,6 +567,6 @@ If[showProfile,
                       " axes=", ToString[kernelAxesInfo[row["Kid"]]["AxisTypes"], InputForm],
                       " inputs=", inputShapes[row["Kid"]]],
                 {row, rows}],
-            Print["per-kernel TRUE GPU time: (none -- set THVM_METAL_PROFILE_PEROP=1)"]]]];
+            Print["per-kernel TRUE GPU time: (none - set THVM_METAL_PROFILE_PEROP=1)"]]]];
 Print["total_buf_bytes=", TTotalBufBytes[], " heap=", THeapPos[]];
 Print["done."];
