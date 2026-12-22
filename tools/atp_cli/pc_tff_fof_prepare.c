@@ -11,6 +11,9 @@ enum {
 };
 
 static u8 pc_tff_fof_normalized[PC_ERASED_ORIGINALS];
+// Each original in the normal form of earlier versions.
+static I10Input pc_tff_fof_earlier[PC_ERASED_ORIGINALS];
+static u8       pc_tff_fof_earlier_normalized[PC_ERASED_ORIGINALS];
 
 typedef struct {
   I10Name *bound[PC_TFF_MAX_BINDERS];
@@ -290,12 +293,14 @@ static int pc_tff_fof_collect(int *int_prefix, PcTffCheck *sorted) {
     }
     int conjecture = record->role == PC_ROLE_CONJ;
     if (record->formula == NULL ||
-        (conjecture ? ++conjectures > 1 : record->role != PC_ROLE_AXIOM && !record->hypothesis)) {
+        (conjecture ? ++conjectures > 1 : record->role != PC_ROLE_AXIOM &&
+                                          record->role != PC_ROLE_NEGCONJ && !record->hypothesis)) {
       pc_thf_trace("PCDBG erased TFF role refused: %d %.144s\n", i, record->name);
       return 0;
     }
     I10Input *in = i10_alloc(sizeof *in);
-    const char *role = conjecture ? "conjecture" : record->hypothesis ? "hypothesis" : "axiom";
+    const char *role = conjecture ? "conjecture" : record->hypothesis ? "hypothesis" :
+                       record->role == PC_ROLE_NEGCONJ ? "negated_conjecture" : "axiom";
     *in = (I10Input){.tag = record->name, .role = role, .conj = conjecture, .f = record->formula};
     i10_push(&g_i10_inputs, in);
   }
@@ -468,6 +473,22 @@ static int pc_tff_fof_select(int mode) {
   return 1;
 }
 
+// The rewritten original in under the normal form asked for: 1 when that
+// changes it.
+static int pc_tff_fof_normal(I10Input *in, int by_sign) {
+  I10Form *rewritten = in->f;
+  g_tn_numeral_by_sign = by_sign;
+  int changed = tn_normalize(in);
+  g_tn_numeral_by_sign = 0;
+  if (changed && !in->conj && i10_is_true(in->f)) {
+    if (!i10_is_true(tf_fold(tn_ac_form(rewritten)))) {
+      in->f = rewritten;
+    }
+    return 0;
+  }
+  return changed;
+}
+
 static int pc_tff_fof_prepare(int mode, int int_bijection, int simple) {
   if (!pc_tff_typecheck_fof(1)) {
     return 0;
@@ -479,15 +500,11 @@ static int pc_tff_fof_prepare(int mode, int int_bijection, int simple) {
   for (int i = 0; i < g_i10_inputs.n; i++) {
     I10Input *in = g_i10_inputs.v[i];
     in->f = ta_rw(in->f);
-    I10Form *rewritten = in->f;
-    if (arithmetic && !simple && tn_normalize(in)) {
-      if (!in->conj && i10_is_true(in->f)) {
-        if (!i10_is_true(tf_fold(tn_ac_form(rewritten)))) {
-          in->f = rewritten;
-        }
-      } else {
-        pc_tff_fof_normalized[i] = 1u;
-      }
+    pc_tff_fof_earlier[i] = *in;
+    pc_tff_fof_earlier_normalized[i] = 0u;
+    if (arithmetic && !simple) {
+      pc_tff_fof_earlier_normalized[i] = (u8)pc_tff_fof_normal(&pc_tff_fof_earlier[i], 1);
+      pc_tff_fof_normalized[i] = (u8)pc_tff_fof_normal(in, 0);
     }
     ta_scan_form(in->f);
   }

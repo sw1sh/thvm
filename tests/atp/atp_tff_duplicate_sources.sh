@@ -16,7 +16,7 @@ cp "$corpus/Problems/DAT/DAT033_1.p" "$stage/input"
   test "$(grep -c "^tff(.* axiom, .*file('input', ax[345])" proof.p)" -eq 3
   grep -F "file('input', ax3)" proof.p | grep -Fq 'count(add('
   grep -F "file('input', ax4)" proof.p | grep -Fq 'count(add('
-  grep -F "file('input', ax5)" proof.p | grep -F 'theory_normalization' | grep -Fq 'count(remove('
+  grep -F "file('input', ax5)" proof.p | grep -Fq 'count(remove('
   grep -F "file('input', ax6)" proof.p | grep -Fq 'count(remove('
   grep -Fq 'inference(instantiation,' proof.p
   grep -Fq 'inference(resolution,' proof.p

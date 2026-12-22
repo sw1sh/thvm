@@ -11,7 +11,8 @@
 // since they are ring homomorphisms.  An equation s = t keeps each
 // nonconstant monomial of s - t with the side that contributes its
 // surviving coefficient, so a definition f(X) = t stays a rewrite rule
-// for f(X). A comparison s < t becomes N < P, where t - s = P - N with P
+// for f(X), and its numeral with the only side that has one (tn_sides).
+// A comparison s < t becomes N < P, where t - s = P - N with P
 // and N the monomials of positive and of negative coefficient (with
 // monomials of one sign, each stays on the side it came from); the
 // difference is divided by the gcd of its coefficients, one whose
@@ -470,13 +471,23 @@ static int tn_coef_sign(const TnPoly *p, const TnMono *m) {
   return 0;
 }
 
+// Earlier versions gave the numeral of an equation the side of its sign. The
+// checker still reads their proofs (pc_tff_fof_normal).
+static int g_tn_numeral_by_sign;
+
+static int tn_has_numeral(const TnPoly *p) {
+  return p->n > 0 && p->m[p->n - 1]->n == 0;
+}
+
 // d = L - R as the two sides L and R.  With monomials of both signs, and
 // unless keep, L holds the positive ones and R the negative ones, negated:
 // the canonical form.  Otherwise each monomial stays on the side it came
 // from, l (whose polynomial is pl) or the other, so f(X) = -X keeps its
-// shape.  The numeral goes to a side without other monomials, else to the
-// side its sign gives.
-static void tn_sides(const TnPoly *d, const TnPoly *pl, int keep, TnPoly **lp, TnPoly **rp) {
+// shape.  The numeral goes to a side without other monomials; else, with
+// keep, it stays with the only side (pl or pr) that has one, so that
+// f(X) = g(X) - 1 stays a rewrite rule for f(X); else its sign decides.
+static void tn_sides(const TnPoly *d, const TnPoly *pl, const TnPoly *pr, int keep,
+                     TnPoly **lp, TnPoly **rp) {
   int np = 0, nn = 0;
   for (int i = 0; i < d->n; i++) {
     if (d->m[i]->n > 0) {
@@ -504,7 +515,9 @@ static void tn_sides(const TnPoly *d, const TnPoly *pl, int keep, TnPoly **lp, T
     }
   }
   if (k != NULL) {
-    int on_l = (r->n > 0) && (l->n == 0 || k->c.n > 0);
+    int kl = tn_has_numeral(pl), kr = tn_has_numeral(pr);
+    int stays = keep && !g_tn_numeral_by_sign && kl != kr;
+    int on_l = (r->n > 0) && (l->n == 0 || (stays ? kl : k->c.n > 0));
     TaNum c = k->c;
     if (!on_l) {
       c.n = -c.n;
@@ -537,8 +550,8 @@ static I10Term *tn_side(const I10Term *t, const TnPoly *p, const TnPoly *q) {
 
 // The literal l = r (or l != r) of arithmetic sort s, normalized.
 static I10Form *tn_eq(int neg, const I10Term *l, const I10Term *r, int s) {
-  TnPoly *pl = tn_poly(l, s);
-  TnPoly *d = tn_add(pl, tn_scale(tn_poly(r, s), tn_num(s, -1)));
+  TnPoly *pl = tn_poly(l, s), *pr = tn_poly(r, s);
+  TnPoly *d = tn_add(pl, tn_scale(pr, tn_num(s, -1)));
   if (d->n == 0 || (d->n == 1 && d->m[0]->n == 0)) {
     return ta_truth((d->n == 0) != neg);
   }
@@ -557,8 +570,8 @@ static I10Form *tn_eq(int neg, const I10Term *l, const I10Term *r, int s) {
     }
   }
   TnPoly *lp, *rp;
-  tn_sides(d, pl, 1, &lp, &rp);
-  if (!tn_same(pl, lp) || !tn_same(tn_poly(r, s), rp)) {
+  tn_sides(d, pl, pr, 1, &lp, &rp);
+  if (!tn_same(pl, lp) || !tn_same(pr, rp)) {
     return i10_flit(i10_lit(neg, i10_atom(1, tn_render(lp, 0, NULL), tn_render(rp, 0, NULL))));
   }
   return i10_flit(i10_lit(neg, i10_atom(1, tn_side(l, pl, lp), tn_side(r, rp, rp))));
@@ -573,7 +586,7 @@ static I10Form *tn_less(const I10Term *a, const I10Term *b, int s) {
   }
   d = tn_primitive(d);
   TnPoly *pp, *np, *pa = tn_poly(a, s);
-  tn_sides(d, pb, 0, &pp, &np);
+  tn_sides(d, pb, pa, 0, &pp, &np);
   if (!tn_same(pa, np) || !tn_same(pb, pp)) {
     return ta_pred(s, TA_LESS, tn_render(np, 0, NULL), tn_render(pp, 0, NULL));
   }

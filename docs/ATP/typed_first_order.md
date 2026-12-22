@@ -519,7 +519,9 @@ AVATAR hands to an SMT solver, a decision procedure):
    `$to_rat` and `$to_real` of an integer polynomial distribute over it. An
    equation `s = t` keeps each nonconstant monomial of `s - t` with the
    side that contributes its surviving coefficient, so a definition
-   `f(X) = X*X - 2X` stays a rewrite rule for `f(X)`. A comparison
+   `f(X) = X*X - 2X` stays a rewrite rule for `f(X)`. Its numeral stays
+   with the only side that has one, so `f(X) = g(X) - 1` does too. A
+   comparison
    `s < t` becomes `N < P`, where `t - s = P - N` with `P` and
    `N` the monomials of positive and of negative coefficient (when all have
    one sign, each stays on the side it came from). Both are divided by the

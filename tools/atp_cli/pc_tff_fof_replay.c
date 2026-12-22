@@ -148,30 +148,39 @@ static int pc_erased_theory_axiom(const PcStep *step) {
   return 0;
 }
 
+// Whether step is the original in, erased.
+static int pc_erased_original(const PcStep *step, I10Input *in, int normalized, int iff,
+                              const I10StrMap *uses) {
+  if (step->erased_normalization != normalized || ta_const(in->f)) {
+    return 0;
+  }
+  TpBuf rendered = {0};
+  TeWalk walk = {.neg = in->conj, .out = &rendered};
+  te_walk(&walk, te_iff_form(in, iff, uses));
+  PcParse parse;
+  Term expected = rendered.s == NULL ? 0 : pc_parse_read(rendered.s, &parse);
+  free(rendered.s);
+  return expected != 0 && pc_alpha_eq(expected, step->formula);
+}
+
 static int pc_erased_source(const PcStep *step, int iff, const I10StrMap *uses) {
   if (step->open_fof || step->thf_info != NULL ||
       strcmp(step->src_file, pc_prob_directive) != 0) {
     return 0;
   }
   for (int i = 0; i < g_i10_inputs.n; i++) {
-    const I10Input *in = g_i10_inputs.v[i];
+    I10Input *in = g_i10_inputs.v[i];
     const char *name = step->erased_long_name ? step->erased_long_name : step->src_name;
     if (strcmp(in->tag, name) != 0) {
       continue;
     }
     int hypothesis = !strcmp(in->role, "hypothesis");
-    if (hypothesis != step->erased_hypothesis ||
-        step->role != (in->conj ? PC_ROLE_CONJ : hypothesis ? PC_ROLE_OTHER : PC_ROLE_AXIOM) ||
-        step->erased_normalization != pc_tff_fof_normalized[i] || ta_const(in->f)) {
-      return 0;
-    }
-    TpBuf rendered = {0};
-    TeWalk walk = {.neg = in->conj, .out = &rendered};
-    te_walk(&walk, te_iff_form(in, iff, uses));
-    PcParse parse;
-    Term expected = rendered.s == NULL ? 0 : pc_parse_read(rendered.s, &parse);
-    free(rendered.s);
-    return expected != 0 && pc_alpha_eq(expected, step->formula);
+    int role = in->conj ? PC_ROLE_CONJ : hypothesis ? PC_ROLE_OTHER :
+               !strcmp(in->role, "negated_conjecture") ? PC_ROLE_NEGCONJ : PC_ROLE_AXIOM;
+    return hypothesis == step->erased_hypothesis && step->role == role &&
+           (pc_erased_original(step, in, pc_tff_fof_normalized[i], iff, uses) ||
+            pc_erased_original(step, &pc_tff_fof_earlier[i], pc_tff_fof_earlier_normalized[i],
+                               iff, uses));
   }
   return 0;
 }
@@ -2010,7 +2019,8 @@ static int pc_tff_fof_replay(void) {
       return 0;
     }
     if (step->exact_fof_file || step->erased_normalization || step->erased_long_name) {
-      if (step->erased_hypothesis) {
+      // An original with this role is an assumption, not a negated goal.
+      if (step->erased_hypothesis || step->role == PC_ROLE_NEGCONJ) {
         step->role = PC_ROLE_AXIOM;
       }
       step->rule = R_INPUT;
