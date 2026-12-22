@@ -166,7 +166,9 @@ Two surfaces drive it:
   For a bounded class of untyped AVATAR proofs over typed originals,
   it reconstructs the erased inputs, checks the sort tags and witnesses,
   and verifies the closing conflict. See `tests/atp/native_tff_sww.sh`.
-  Unsupported typed rules and certificates return `Unknown`.
+  Other typed proofs with or without arithmetic are checked
+  [step by step](typed_first_order.md#strict-replay-step-by-step).
+  Unsupported steps and certificates return `Unknown`.
   The focused replay tests are `tests/atp/native_tff_replay.sh`.
 * **`TFindProof`** in the THVMLink paclet (`wl/THVMLink/Kernel/ATP/`),
   which returns a `ProofObject`. Its methods and options are documented

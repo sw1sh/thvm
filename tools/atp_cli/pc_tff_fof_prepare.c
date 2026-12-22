@@ -330,8 +330,9 @@ static int pc_tff_first_order_only(void) {
 
 static int pc_tff_check_signature(int real, PcTffCheck *sorted) {
   int erased = !pc_tff_steps.n && pc_prob_full_tff && pc_nstep;
-  int records = erased ? PC_ERASED_ORIGINALS : PC_TFF_FOF_MAX_INPUTS;
-  int nodes = erased ? PC_ERASED_NODES : PC_TFF_FOF_INPUT_NODES;
+  int wide = erased || pc_tf0_ground_profile();
+  int records = wide ? PC_ERASED_ORIGINALS : PC_TFF_FOF_MAX_INPUTS;
+  int nodes = wide ? PC_ERASED_NODES : PC_TFF_FOF_INPUT_NODES;
   if (pc_tff_inputs.n == 0 || pc_tff_inputs.n > records) {
     pc_thf_trace("PCDBG erased TFF input record limit: %d\n", pc_tff_inputs.n);
     return 0;
@@ -356,7 +357,7 @@ static int pc_tff_check_signature(int real, PcTffCheck *sorted) {
       }
     }
   }
-  PcTffFofInput input = {.nodes = nodes, .erased = erased};
+  PcTffFofInput input = {.nodes = nodes, .erased = wide};
   for (int i = 0; i < g_i10_inputs.n; i++) {
     const I10Input *in = g_i10_inputs.v[i];
     if (!pc_tff_fof_form(&input, in->f, 0, 0)) {

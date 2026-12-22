@@ -1,0 +1,387 @@
+#!/usr/bin/env bash
+# The strict replay of typed proof steps with arithmetic, equality, names and
+# witnesses: small correct proofs, and copies of them with one line made
+# wrong, each of which must be refused.
+set -euo pipefail
+root=$(cd "$(dirname "$0")/../.." && pwd)
+checker=${1:-$root/bin/FindProof}
+stage=$(mktemp -d)
+trap 'rm -r -- "$stage"' EXIT
+export THVM_PROOFCHECK_STRICT=1
+bad=0
+base=
+
+# verdict NAME WANT: replay $stage/NAME/proof beside its problem
+verdict() {
+  local got
+  got=$(cd "$stage/$1" && timeout 20 "$checker" --check --szs proof 2>&1 |
+        sed -n 's/^% SZS status \([A-Za-z]*\).*/\1/p' | head -1)
+  if [ "$got" != "$2" ]; then
+    echo "$1: ${got:-no answer}, expected $2" >&2
+    bad=1
+  fi
+}
+
+# problem NAME: the problem on standard input
+problem() {
+  base=$1
+  mkdir "$stage/$1"
+  cat > "$stage/$1/input"
+}
+
+# right: the proof on standard input holds
+right() {
+  { echo "% SZS output start Proof for input"; cat; echo "% SZS output end Proof for input"; } > "$stage/$base/proof"
+  verdict "$base" VerifiedGood
+}
+
+# wrong NAME PATTERN REPLACEMENT: the proof with one line changed
+wrong() {
+  local name=$base-$1
+  mkdir "$stage/$name"
+  cp "$stage/$base/input" "$stage/$name/input"
+  sed "s/$2/$3/" "$stage/$base/proof" > "$stage/$name/proof"
+  if cmp -s "$stage/$base/proof" "$stage/$name/proof"; then
+    echo "$name: the edit changed nothing" >&2
+    bad=1
+  fi
+  verdict "$name" Unknown
+}
+
+# --- a rewrite rule under a split, used twice, and a parent that is true ------
+
+problem rewrites <<'P'
+tff(a_type, type, a: $int).
+tff(b_type, type, b: $int).
+tff(f_type, type, f: $int > $int).
+tff(p_type, type, p: ($int * $int) > $o).
+tff(q_type, type, q: $o).
+tff(zero, axiom, ! [X: $int] : (f(X) = 0 | q)).
+tff(both, axiom, p(f(a),f(b))).
+tff(no_q, axiom, ~ q).
+tff(goal, conjecture, p(0,0)).
+P
+right <<'P'
+tff(f0, axiom, ! [X: $int] : (f(X) = 0 | q), file('input', zero)).
+tff(f1, axiom, p(f(a),f(b)), file('input', both)).
+tff(t0, plain, $true, inference(evaluation, [status(thm)], [f1])).
+tff(s0, plain, (p(0,0) | q), inference(demodulation, [status(thm)], [f1, f0])).
+tff(s1, plain, (p(0,0) | q), inference(demodulation, [status(thm)], [s0, t0])).
+tff(f2, axiom, ~ q, file('input', no_q)).
+tff(f3, conjecture, p(0,0), file('input', goal)).
+tff(n3, negated_conjecture, ~ p(0,0), inference(negated_conjecture, [status(cth)], [f3])).
+tff(end, plain, $false, inference(resolution, [status(thm)], [s1, f2, n3])).
+P
+wrong lost_guard '^tff(s0, plain, (p(0,0) | q)' 'tff(s0, plain, p(0,0)'
+wrong value      '^tff(s0, plain, (p(0,0) | q)' 'tff(s0, plain, (p(0,1) | q)'
+wrong true_only  '\[s0, t0\]' '[t0, t0]'
+
+# --- bounds on integers -------------------------------------------------------
+
+problem bounds <<'P'
+tff(a_type, type, a: $int).
+tff(p_type, type, p: $int > $o).
+tff(low, axiom, $less(2,a)).
+tff(high, hypothesis, $lesseq(a,3)).
+tff(three, axiom, p(3)).
+tff(goal, conjecture, p(a)).
+P
+right <<'P'
+tff(f0, axiom, $less(2,a), file('input', low)).
+tff(f1, axiom, ~ $less(3,a), file('input', high)).
+tff(s0, plain, a = 3, inference(arithmetic, [status(thm)], [f0, f1])).
+tff(f2, axiom, p(3), file('input', three)).
+tff(s1, plain, p(a), inference(demodulation, [status(thm)], [f2, s0])).
+tff(f3, conjecture, p(a), file('input', goal)).
+tff(n3, negated_conjecture, ~ p(a), inference(negated_conjecture, [status(cth)], [f3])).
+tff(end, plain, $false, inference(resolution, [status(thm)], [s1, n3])).
+P
+wrong value      '^tff(s0, plain, a = 3' 'tff(s0, plain, a = 4'
+wrong one_bound  'inference(arithmetic, \[status(thm)\], \[f0, f1\])' 'inference(arithmetic, [status(thm)], [f0])'
+wrong strict     '^tff(f1, axiom, ~ $less(3,a)' 'tff(f1, axiom, $less(a,3)'
+wrong other      '^tff(s1, plain, p(a)' 'tff(s1, plain, p(2)'
+wrong no_unit    '\[f2, s0\]' '[f2, f0]'
+wrong goal_axiom '^tff(f3, conjecture, p(a)' 'tff(f3, axiom, p(a)'
+wrong goal_sign  '^tff(n3, negated_conjecture, ~ p(a)' 'tff(n3, negated_conjecture, p(a)'
+wrong unnegated  '^tff(n3, negated_conjecture, ~ p(a), inference(negated_conjecture, \[status(cth)\], \[f3\]' 'tff(n3, plain, ~ p(a), inference(resolution, [status(thm)], [f3]'
+wrong goal_used  '\[s1, n3\]' '[s1, f3]'
+wrong false      '\[s1, n3\]' '[f2, n3]'
+wrong later      '\[f0, f1\]' '[f0, end]'
+
+# The same bounds leave more than one real number.
+problem reals <<'P'
+tff(a_type, type, a: $real).
+tff(p_type, type, p: $real > $o).
+tff(low, axiom, $less(2.0,a)).
+tff(high, axiom, $lesseq(a,3.0)).
+tff(three, axiom, p(3.0)).
+tff(goal, conjecture, p(a)).
+P
+cat > "$stage/reals/proof" <<'P'
+% SZS output start Proof for input
+tff(f0, axiom, $less(2.0,a), file('input', low)).
+tff(f1, axiom, ~ $less(3.0,a), file('input', high)).
+tff(s0, plain, a = 3.0, inference(arithmetic, [status(thm)], [f0, f1])).
+tff(f2, axiom, p(3.0), file('input', three)).
+tff(s1, plain, p(a), inference(demodulation, [status(thm)], [f2, s0])).
+tff(f3, conjecture, p(a), file('input', goal)).
+tff(n3, negated_conjecture, ~ p(a), inference(negated_conjecture, [status(cth)], [f3])).
+tff(end, plain, $false, inference(resolution, [status(thm)], [s1, n3])).
+% SZS output end Proof for input
+P
+verdict reals Unknown
+
+# --- the problem's formulas ---------------------------------------------------
+
+# Two formulas have one name, and a binder has a variable it does not use.
+problem leaves <<'P'
+tff(f_type, type, f: $int > $int).
+tff(p_type, type, p: $int > $o).
+tff(ax, axiom, ! [X: $int, Y: $int] : $lesseq(f(X),3)).
+tff(ax, axiom, ! [X: $int] : ($greater(f(X),2) => p(X))).
+tff(no, axiom, ? [Y: $int] : $greatereq($difference(f(1),1),2)).
+tff(goal, conjecture, ? [X: $int] : p(X)).
+P
+right <<'P'
+tff(f0, axiom, ! [X: $int] : ~ $less(3,f(X)), file('input', ax)).
+tff(f1, axiom, ! [X: $int] : (~ $less(2,f(X)) | p(X)), file('input', ax)).
+tff(f2, axiom, ~ $less(f(1),3), file('input', no)).
+tff(f3, conjecture, ? [X: $int] : p(X), file('input', goal)).
+tff(n3, negated_conjecture, ~ ? [X: $int] : p(X), inference(negated_conjecture, [status(cth)], [f3])).
+tff(c3, plain, ! [X: $int] : ~ p(X), inference(cnf_transformation, [status(thm)], [n3])).
+tff(i1, plain, (~ $less(2,f(1)) | p(1)), inference(instantiate, [status(thm)], [f1])).
+tff(end, plain, $false, inference(resolution, [status(thm)], [i1, f2, c3])).
+P
+wrong bound      '^tff(f2, axiom, ~ $less(f(1),3)' 'tff(f2, axiom, ~ $less(f(1),4)'
+wrong strict     '^tff(f0, axiom, ! \[X: $int\] : ~ $less(3,f(X))' 'tff(f0, axiom, ! [X: $int] : $less(f(X),3)'
+wrong quantifier '^tff(f0, axiom, ! \[X: $int\]' 'tff(f0, axiom, ? [X: $int]'
+wrong name       "(~ \$less(2,f(X)) | p(X)), file('input', ax)" "(~ \$less(2,f(X)) | p(X)), file('input', no)"
+wrong half       '(~ $less(2,f(X)) | p(X))' '(p(X))'
+wrong goal       '^tff(f3, conjecture, ? \[X: $int\]' 'tff(f3, conjecture, ! [X: $int]'
+wrong negation   '^tff(c3, plain, ! \[X: $int\]' 'tff(c3, plain, ? [X: $int]'
+
+# --- instances of clauses with arithmetic -------------------------------------
+
+problem growth <<'P'
+tff(f_type, type, f: $int > $int).
+tff(b_type, type, b: $int).
+tff(grows, axiom, ! [X: $int, Y: $int] : ($less(X,Y) => $less(f(X),f(Y)))).
+tff(goal, conjecture, $less(f(b),f($sum(b,2)))).
+P
+right <<'P'
+tff(f0, axiom, ! [X: $int, Y: $int] : ($less(X,Y) => $less(f(X),f(Y))), file('input', grows)).
+tff(c0, plain, ! [X0: $int, X1: $int] : (~ $less(X0,X1) | $less(f(X0),f(X1))), inference(cnf_transformation, [status(thm)], [f0])).
+tff(f1, conjecture, $less(f(b),f($sum(b,2))), file('input', goal)).
+tff(n1, negated_conjecture, ~ $less(f(b),f($sum(b,2))), inference(negated_conjecture, [status(cth)], [f1])).
+tff(s0, plain, ~ $less(b,$sum(b,2)), inference(resolution, [status(thm)], [c0, n1])).
+tff(end, plain, $false, inference(evaluation, [status(thm)], [s0])).
+P
+wrong direction '^tff(c0, plain, \(.*\) (~ $less(X0,X1)' 'tff(c0, plain, \1 (~ $less(X1,X0)'
+wrong clause    '(~ $less(X0,X1) | $less(f(X0),f(X1)))' '($less(f(X0),f(X1)))'
+wrong resolvent '^tff(s0, plain, ~ $less(b,$sum(b,2))' 'tff(s0, plain, ~ $less(b,$sum(b,-2))'
+wrong evaluated '^tff(s0, plain, ~ $less(b,$sum(b,2))' 'tff(s0, plain, ~ $less($sum(b,2),b)'
+
+# --- names for parts of a clause ----------------------------------------------
+
+problem names <<'P'
+tff(s_type, type, s: $tType).
+tff(p_type, type, p: s > $o).
+tff(q_type, type, q: s > $o).
+tff(c_type, type, c: s).
+tff(either, axiom, ! [X: s, Y: s] : (p(X) | q(Y))).
+tff(not_p, axiom, ~ p(c)).
+tff(not_q, axiom, ~ q(c)).
+P
+right <<'P'
+tff(t0, type, spl0: $o).
+tff(t1, type, spl1: $o).
+tff(f0, axiom, ! [X: s, Y: s] : (p(X) | q(Y)), file('input', either)).
+tff(d0, definition, (spl0 <=> ! [X: s] : p(X)), introduced(definition, [new_symbols(naming, [spl0])])).
+tff(d1, definition, (spl1 <=> ! [X: s] : q(X)), introduced(definition, [new_symbols(naming, [spl1])])).
+tff(s0, plain, (spl0 | spl1), inference(avatar_split_clause, [status(thm)], [f0, d0, d1])).
+tff(p0, plain, ! [X: s] : (p(X) | ~ spl0), inference(avatar_component_clause, [status(thm)], [d0])).
+tff(p1, plain, ! [X: s] : (q(X) | ~ spl1), inference(avatar_component_clause, [status(thm)], [d1])).
+tff(f1, axiom, ~ p(c), file('input', not_p)).
+tff(f2, axiom, ~ q(c), file('input', not_q)).
+tff(r0, plain, ~ spl0, inference(resolution, [status(thm)], [p0, f1])).
+tff(r1, plain, ~ spl1, inference(resolution, [status(thm)], [p1, f2])).
+tff(end, plain, $false, inference(avatar_sat_refutation, [status(thm)], [s0, r0, r1])).
+P
+wrong shared    '! \[X: s, Y: s\] : (p(X) | q(Y)), file' '! [X: s] : (p(X) | q(X)), file'
+wrong component '(p(X) | ~ spl0)' '(p(X) | spl0)'
+wrong other     '(p(X) | ~ spl0)' '(p(X) | ~ spl1)'
+wrong weaker    '^tff(s0, plain, (spl0 | spl1)' 'tff(s0, plain, (spl0)'
+wrong uncited   '\[f0, d0, d1\]' '[f0, d0]'
+wrong cyclic    '(spl0 <=> ! \[X: s\] : p(X))' '(spl0 <=> ~ spl0)'
+wrong mutual    '(spl0 <=> ! \[X: s\] : p(X))' '(spl0 <=> ~ spl1)'
+wrong pair      '(spl0 <=> ! \[X: s\] : p(X))' '(spl0 <=> ~ spl1)/;s/(spl1 <=> ! \[X: s\] : q(X))/(spl1 <=> spl0)'
+wrong open      '(spl0 <=> ! \[X: s\] : p(X))' '(spl0 <=> p(X))'
+wrong unnamed   '\[new_symbols(naming, \[spl0\])\]' '[new_symbols(naming, [spl1])]'
+wrong old_name  '^tff(t0, type, spl0: $o)' 'tff(t0, type, p: $o)'
+
+problem true_name <<'P'
+tff(p_type, type, p: $o).
+tff(q_type, type, q: $o).
+tff(either, axiom, p | q).
+tff(not_q, axiom, ~ q).
+tff(goal, conjecture, p).
+P
+right <<'P'
+tff(t0, type, spl0: $o).
+tff(d0, definition, (spl0 <=> ! [X: $int] : $true), introduced(definition, [new_symbols(naming, [spl0])])).
+tff(f0, axiom, p | q, file('input', either)).
+tff(s0, plain, spl0, inference(avatar_split_clause, [status(thm)], [d0])).
+tff(s1, plain, (spl0 | p), inference(avatar_split_clause, [status(thm)], [d0])).
+tff(p0, plain, (p | q | ~ spl0), inference(avatar_component_clause, [status(thm)], [f0, d0])).
+tff(f1, axiom, ~ q, file('input', not_q)).
+tff(g0, conjecture, p, file('input', goal)).
+tff(g1, negated_conjecture, ~ p, inference(negated_conjecture, [status(cth)], [g0])).
+tff(end, plain, $false, inference(resolution, [status(thm)], [p0, s0, f1, g1])).
+P
+wrong denied '^tff(s0, plain, spl0' 'tff(s0, plain, ~ spl0'
+wrong false  '(spl0 <=> ! \[X: $int\] : $true)' '(spl0 <=> $false)'
+wrong absent '^tff(s1, plain, (spl0 | p), \(.*\)\[d0\]' 'tff(s1, plain, (spl0 | p), \1[g0]'
+wrong untyped   '^tff(t0, type, spl0: $o)' 'tff(t0, type, spl9: $o)'
+
+# A name for p(X) may not leave out another variable of its definition, nor
+# may a definition of the problem that has one be unfolded.
+problem lost_variable <<'P'
+tff(s_type, type, s: $tType).
+tff(p_type, type, p: s > $o).
+tff(r_type, type, r: (s * s) > $o).
+tff(each, axiom, ! [X: s] : ? [Y: s] : ~ r(X,Y)).
+tff(same, axiom, ! [X: s, Y: s] : (p(X) <=> r(X,Y))).
+tff(some, axiom, ? [X: s] : p(X)).
+P
+cat > "$stage/lost_variable/proof" <<'P'
+% SZS output start Proof for input
+tff(t0, type, sK0: s).
+tff(f0, axiom, ? [X: s] : p(X), file('input', some)).
+tff(f1, axiom, ! [X: s, Y: s] : (p(X) <=> r(X,Y)), file('input', same)).
+tff(k0, plain, ! [Y: s] : r(sK0,Y), inference(skolemize, [status(esa), new_symbols(skolem, [sK0])], [f0, f1])).
+tff(f2, axiom, ! [X: s] : ? [Y: s] : ~ r(X,Y), file('input', each)).
+tff(end, plain, $false, inference(resolution, [status(thm)], [k0, f2])).
+% SZS output end Proof for input
+P
+verdict lost_variable Unknown
+sed -i.old -e '/^tff(k0/d' -e '/^tff(end/d' -e '/^% SZS output end/d' "$stage/lost_variable/proof"
+cat >> "$stage/lost_variable/proof" <<'P'
+tff(t1, type, n: s > $o).
+tff(d0, definition, ! [X: s, Y: s] : (n(X) <=> r(X,Y)), introduced(definition, [new_symbols(naming, [n])])).
+tff(end, plain, $false, inference(resolution, [status(thm)], [d0, f0])).
+% SZS output end Proof for input
+P
+verdict lost_variable Unknown
+
+# --- witnesses through definitions and equivalences ---------------------------
+
+problem witness <<'P'
+tff(s_type, type, s: $tType).
+tff(p_type, type, p: s > $o).
+tff(r_type, type, r: (s * s) > $o).
+tff(q_type, type, q: s > $o).
+tff(same, axiom, ! [X: s] : (p(X) <=> ? [Y: s] : r(X,Y))).
+tff(all, axiom, ! [X: s] : p(X)).
+tff(none, axiom, ! [X: s, Y: s] : ~ r(X,Y)).
+P
+right <<'P'
+tff(t0, type, sK0: s > s).
+tff(f0, axiom, ! [X: s] : p(X), file('input', all)).
+tff(f1, axiom, ! [X: s] : (p(X) <=> ? [Y: s] : r(X,Y)), file('input', same)).
+tff(k0, plain, ! [X: s] : r(X,sK0(X)), inference(skolemize, [status(esa), new_symbols(skolem, [sK0])], [f0, f1])).
+tff(f2, axiom, ! [X: s, Y: s] : ~ r(X,Y), file('input', none)).
+tff(end, plain, $false, inference(resolution, [status(thm)], [k0, f2])).
+P
+wrong status    '^\(tff(k0, .*\)status(esa)' '\1status(thm)'
+wrong constant  '\(.*\)r(X,sK0(X))\(.*\)' '\1r(X,X)\2'
+wrong swapped   'r(X,sK0(X))' 'r(sK0(X),X)'
+wrong uncited   '\[f0, f1\]' '[f0]'
+wrong reversed  '^tff(k0, plain, ! \[X: s\] : r' 'tff(k0, plain, ! [X: s] : ~ r'
+wrong universal '! \[X: s\] : (p(X) <=> ? \[Y: s\] : r(X,Y))' '! [X: s] : (p(X) <=> ! [Y: s] : r(X,Y))'
+wrong rename    '^tff(t0, type, sK0: s > s)' 'tff(t0, type, sK0: s > $o)'
+
+problem equivalence <<'P'
+tff(s_type, type, s: $tType).
+tff(p_type, type, p: s > $o).
+tff(q_type, type, q: $o).
+tff(same, axiom, (q <=> ! [X: s] : p(X))).
+tff(yes, axiom, q).
+tff(goal, conjecture, ! [X: s] : p(X)).
+P
+right <<'P'
+tff(t0, type, sK0: s).
+tff(t1, type, sK1: s).
+tff(f0, axiom, (q <=> ! [X: s] : p(X)), file('input', same)).
+tff(k0, plain, ! [X: s] : ((~ q | p(X)) & (q | ~ p(sK0))), inference(skolemize, [status(esa), new_symbols(skolem, [sK0])], [f0])).
+tff(f1, axiom, q, file('input', yes)).
+tff(f2, conjecture, ! [X: s] : p(X), file('input', goal)).
+tff(n2, negated_conjecture, ~ ! [X: s] : p(X), inference(negated_conjecture, [status(cth)], [f2])).
+tff(k2, plain, ~ p(sK1), inference(skolemize, [status(esa), new_symbols(skolem, [sK1])], [n2])).
+tff(c0, plain, ! [X: s] : (~ q | p(X)), inference(cnf_transformation, [status(thm)], [k0])).
+tff(end, plain, $false, inference(resolution, [status(thm)], [c0, f1, k2])).
+P
+wrong half    '((~ q | p(X)) & (q | ~ p(sK0)))' '((q | p(X)) \& (q | ~ p(sK0)))'
+wrong witness '((~ q | p(X)) & (q | ~ p(sK0)))' '((~ q | p(X)) \& (~ q | ~ p(sK0)))'
+wrong reused  '^tff(k2, plain, ~ p(sK1), inference(skolemize, \[status(esa), new_symbols(skolem, \[sK1\])\]' 'tff(k2, plain, ~ p(sK0), inference(skolemize, [status(esa), new_symbols(skolem, [sK0])]'
+
+# --- facts of the arithmetic functions ----------------------------------------
+
+# lemma NAME FORMULA WANT: whether FORMULA holds for all a, b (integers), r, s
+# (reals) and u, v (rationals)
+lemma() {
+  mkdir "$stage/$1"
+  cat > "$stage/$1/input" <<P
+tff(a_type, type, a: \$int).
+tff(b_type, type, b: \$int).
+tff(r_type, type, r: \$real).
+tff(s_type, type, s: \$real).
+tff(u_type, type, u: \$rat).
+tff(v_type, type, v: \$rat).
+tff(goal, conjecture, $2).
+P
+  cat > "$stage/$1/proof" <<P
+% SZS output start Proof for input
+tff(l0, plain, $2, introduced(tautology, [arithmetic_lemma])).
+tff(f0, conjecture, $2, file('input', goal)).
+tff(n0, negated_conjecture, ~ $2, inference(negated_conjecture, [status(cth)], [f0])).
+tff(end, plain, \$false, inference(resolution, [status(thm)], [l0, n0])).
+% SZS output end Proof for input
+P
+  verdict "$1" "$3"
+}
+lemma square        '(~ $less($product(a,a),0))' VerifiedGood
+lemma square_one    '(~ $less($product(a,a),1))' Unknown
+lemma parity        '($sum(a,a) != $sum($sum(b,b),1))' VerifiedGood
+lemma parity_real   '($sum(r,r) != $sum($sum(s,s),1.0))' Unknown
+lemma floor_low     '(~ $less(r,$floor(r)))' VerifiedGood
+lemma floor_strict  '($less($floor(r),r))' Unknown
+lemma floor_high    '($less(r,$sum($floor(r),1.0)))' VerifiedGood
+lemma floor_half    '($less(r,$sum($floor(r),0.5)))' Unknown
+lemma ceiling_low   '(~ $less($ceiling(r),r))' VerifiedGood
+lemma ceiling_wrong '(~ $less(r,$ceiling(r)))' Unknown
+lemma whole         '($is_int($to_real(a)))' VerifiedGood
+lemma not_whole     '($is_int(r))' Unknown
+lemma quotient      '($product($quotient(r,2.0),2.0) = r)' VerifiedGood
+lemma quotient_zero '($product($quotient(r,s),s) = r)' Unknown
+lemma quotient_int  '($product($quotient(a,2),2) = a)' Unknown
+lemma quotient_free '(s = 0.0 | $product($quotient(r,s),s) = r)' VerifiedGood
+lemma remainder     '(~ $less($remainder_e(a,3),0))' VerifiedGood
+lemma remainder_t   '(~ $less($remainder_t(a,3),0))' Unknown
+lemma remainder_max '($less($remainder_e(a,3),3))' VerifiedGood
+lemma remainder_low '($less($remainder_e(a,3),2))' Unknown
+lemma divided       '($product(3,$quotient_f(a,3)) = a)' Unknown
+lemma divided_sum   '($sum($product(3,$quotient_f(a,3)),$remainder_f(a,3)) = a)' VerifiedGood
+lemma negative      '($quotient_f(-7,2) = -4)' VerifiedGood
+lemma negative_t    '($quotient_t(-7,2) = -4)' Unknown
+lemma negative_e    '($quotient_e(-7,-2) = 4)' VerifiedGood
+lemma gap           '($less(a,b) | ~ $less(a,$sum(b,1)) | a = b)' VerifiedGood
+lemma gap_rational  '($less(u,v) | ~ $less(u,$sum(v,1/1)) | u = v)' Unknown
+lemma product_sign  '($less(0,a) | ~ $less(0,$product(a,b)) | $less(b,0))' VerifiedGood
+lemma product_wrong '($less(0,a) | ~ $less(0,$product(a,b)) | $less(0,b))' Unknown
+lemma truncated     '($truncate(-2.5) = -2.0)' VerifiedGood
+lemma truncated_not '($truncate(-2.5) = -3.0)' Unknown
+lemma truncated_up  '($truncate(r) != 0.5)' VerifiedGood
+lemma rounded       '($round(2.4) = 2.0)' VerifiedGood
+lemma rounded_not   '($round(2.6) = 2.0)' Unknown
+
+exit "$bad"

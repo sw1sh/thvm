@@ -6,7 +6,7 @@ checker=${1:-$root/bin/FindProof}
 fixture=$root/tests/atp/data/tfa/native_replay/partial-two-guards
 stage=$(mktemp -d)
 trap 'rm -rf "$stage"' EXIT
-export THVM_PROOFCHECK_STRICT=1 THVM_PROOFCHECK_ATP=0 THVM_PROOFCHECK_WALL=10 THVM_PROOFCHECK_DBG=1
+export THVM_PROOFCHECK_STRICT=1 THVM_PROOFCHECK_STEPS=0 THVM_PROOFCHECK_ATP=0 THVM_PROOFCHECK_WALL=10 THVM_PROOFCHECK_DBG=1
 
 for file in input proof.p; do
   sed -e 's/~ \$less(0,\$sum(-1,I)) | (~ \$less(0,I) | u(I,J,K) = \$sum(J,K))/u(I,J,K) = $product(I,$sum(J,K)) | (~ $less(0,$sum(-1,I)) | ~ $less(0,I))/' \

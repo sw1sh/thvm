@@ -1630,6 +1630,130 @@ static void test_long_chain(void) {
   free(in.s);
 }
 
+// --- facts that hold in a structure are never refuted ------------------------
+
+static u32 g_facts_seed;
+
+static u32 facts_random(u32 n) {
+  g_facts_seed = g_facts_seed * 1664525u + 1013904223u;
+  return (g_facts_seed >> 12) % n;
+}
+
+typedef struct {
+  I10Term *t;
+  TaNum    v;
+} FactsTerm;
+
+static FactsTerm facts_apply(int op, FactsTerm a, FactsTerm b, int s) {
+  TaNum args[] = {a.v, b.v};
+  I10Term *kids[] = {a.t, b.t};
+  FactsTerm r = {NULL};
+  if (ta_eval(op, s, args, &r.v)) {
+    int n = k_ta_op[op].arity;
+    r.t = i10_app(i10_symbol(i10_fmt("\x03%s", k_ta_op[op].tptp), n, 0), kids, n);
+  }
+  return r;
+}
+
+// A term of sort s, an integer or a real number, with its value.
+static FactsTerm facts_term(int s, int depth, const TaNum value[2][3]) {
+  static const char *const name[2][3] = {{"fa", "fb", "fc"}, {"fr", "fs", "ft"}};
+  static const int whole[] = {TA_SUM, TA_DIFF, TA_PROD, TA_NEG, TA_ABS, TA_QE, TA_QF, TA_QT,
+                              TA_RE, TA_RF, TA_RT, TA_TOINT, TA_SUM};
+  static const int real[] = {TA_SUM, TA_DIFF, TA_PROD, TA_NEG, TA_ABS, TA_QUOT, TA_FLOOR,
+                             TA_CEIL, TA_TRUNC, TA_ROUND, TA_TOREAL, TA_SUM};
+  int is_int = s == TA_INT;
+  if (depth == 0 || facts_random(4) == 0) {
+    FactsTerm r = {NULL};
+    if (facts_random(3) == 0) {
+      int n = (int)facts_random(7) - 3;
+      ta_make(s, n, is_int ? 1 : 1 + facts_random(2), &r.v);
+      const char *text = is_int ? i10_fmt("\x01%d", n)
+                                : i10_fmt("\x01%s%d.%d", r.v.n < 0 ? "-" : "",
+                                          abs((int)(r.v.n / r.v.d)), r.v.n % r.v.d ? 5 : 0);
+      r.t = i10_app(i10_symbol(text, 0, 0), NULL, 0);
+    } else {
+      int k = (int)facts_random(3);
+      r.t = i10_app(i10_symbol(name[!is_int][k], 0, 0), NULL, 0);
+      r.v = value[!is_int][k];
+    }
+    return r;
+  }
+  for (;;) {
+    int op = is_int ? whole[facts_random(sizeof whole / sizeof *whole)]
+                    : real[facts_random(sizeof real / sizeof *real)];
+    int from = op == TA_TOINT ? TA_REAL : op == TA_TOREAL ? TA_INT : s;
+    FactsTerm a = facts_term(from, depth - 1, value), b = {NULL};
+    if (k_ta_op[op].arity == 2) {
+      b = facts_term(from, depth - 1, value);
+    }
+    FactsTerm r = facts_apply(op, a, b, from);
+    if (r.t != NULL) {
+      return r;
+    }
+  }
+}
+
+// A literal about two terms, true under the values or the negation of one.
+static PcThLit facts_literal(int s, int depth, const TaNum value[2][3], int truth) {
+  static const int rel[] = {TA_LESS, TA_LESSEQ, TA_GREATER, TA_GREATEREQ, TA_ISINT};
+  FactsTerm a = facts_term(s, depth, value), b = facts_term(s, depth, value);
+  int cmp = ta_cmp(&a.v, &b.v), pick = (int)facts_random(8), holds;
+  I10Atom *atom;
+  if (pick > 4 || (pick == 4 && s == TA_INT)) {
+    atom = i10_atom(1, a.t, b.t);
+    holds = cmp == 0;
+  } else {
+    I10Term *kids[] = {a.t, b.t};
+    int op = rel[pick], n = k_ta_op[op].arity;
+    atom = i10_atom(0, i10_app(i10_symbol(i10_fmt("\x03%s", k_ta_op[op].tptp), n, 1), kids, n), NULL);
+    holds = op == TA_ISINT ? a.v.d == 1 : op == TA_LESS ? cmp < 0 : op == TA_LESSEQ ? cmp <= 0 :
+            op == TA_GREATER ? cmp > 0 : cmp >= 0;
+  }
+  return (PcThLit){atom, holds != truth};
+}
+
+static void test_arithmetic_facts(int first, int sets) {
+  static const char *const name[2][3] = {{"fa", "fb", "fc"}, {"fr", "fs", "ft"}};
+  i10_reset();
+  pc_tff_fof_reset_erasure();
+  if (setjmp(g_i10_jb) != 0) {
+    check(0, "arithmetic facts", g_i10_msg);
+    return;
+  }
+  for (int i = 0; i < 6; i++) {
+    TeSym *sym = i10_alloc(sizeof *sym);
+    *sym = (TeSym){.name = name[i / 3][i % 3], .res = k_ta_sort[i < 3 ? TA_INT : TA_REAL]};
+    te_sym_put(sym);
+  }
+  int wrong = 0, refuted = 0;
+  for (int i = first; i < first + sets; i++) {
+    g_facts_seed = (u32)i * 7919u + 17u;
+    I10Mark mark = i10_mark();
+    TaNum value[2][3];
+    for (int k = 0; k < 3; k++) {
+      ta_make(TA_INT, (int)facts_random(11) - 5, 1, &value[0][k]);
+      ta_make(TA_REAL, (int)facts_random(21) - 10, 1 + facts_random(3), &value[1][k]);
+    }
+    PcThLit lits[8];
+    int n = 1 + (int)facts_random(6), depth = 1 + (int)facts_random(3);
+    for (int k = 0; k < n; k++) {
+      lits[k] = facts_literal(facts_random(3) ? TA_INT : TA_REAL, depth, value, 1);
+    }
+    int found = pc_th_unsat(lits, n, i % 16 == 0);
+    if (found && !wrong++) {
+      fprintf(stderr, "arithmetic facts: set %d is refuted\n", i);
+    }
+    lits[n] = lits[facts_random((u32)n)];
+    lits[n].neg ^= 1;
+    refuted += pc_th_unsat(lits, n + 1, 0);
+    i10_release(&mark);
+  }
+  check(wrong == 0, "arithmetic facts", "keep every set that holds in a structure");
+  check(refuted > sets * 9 / 10, "arithmetic facts", "refute a literal beside its negation");
+  i10_arena_free();
+}
+
 static void test_symbol_rollback(void) {
   // All five names start at the last slot of the reader's probe table.
   pc_sym_reset();
@@ -2575,6 +2699,12 @@ int main(int argc, char **argv) {
     printf("test_atp_tff --arithmetic-sources: %d checks, %d failed\n", g_checks, g_fails);
     return g_fails != 0;
   }
+  // --arithmetic-facts [FIRST COUNT] tests other sets, or more of them.
+  if ((argc == 2 || argc == 4) && strcmp(argv[1], "--arithmetic-facts") == 0) {
+    test_arithmetic_facts(argc == 4 ? atoi(argv[2]) : 0, argc == 4 ? atoi(argv[3]) : 400);
+    printf("test_atp_tff --arithmetic-facts: %d checks, %d failed\n", g_checks, g_fails);
+    return g_fails != 0;
+  }
   if (argc == 2 && strcmp(argv[1], "--proof-lift") == 0) {
     test_int_bijection();
     test_chain_bijection();
@@ -2661,6 +2791,7 @@ int main(int argc, char **argv) {
   test_release_keeps_tables();
   test_renamed_names();
   test_long_chain();
+  test_arithmetic_facts(0, 400);
   test_arithmetic_sources();
   test_fallback_sources();
   printf("test_atp_tff: %d checks, %d failed\n", g_checks, g_fails);

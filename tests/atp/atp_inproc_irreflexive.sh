@@ -6,7 +6,7 @@ solver=${1:-$root/bin/tptp_inproc}
 checker=${2:-$root/bin/FindProof}
 stage=$(mktemp -d)
 trap 'rm -rf "$stage"' EXIT
-export THVM_PROOFCHECK_STRICT=1 THVM_PROOFCHECK_ATP=0 THVM_PROOFCHECK_WALL=10 THVM_PROOFCHECK_DBG=1
+export THVM_PROOFCHECK_STRICT=1 THVM_PROOFCHECK_STEPS=0 THVM_PROOFCHECK_ATP=0 THVM_PROOFCHECK_WALL=10 THVM_PROOFCHECK_DBG=1
 export THVM_ATP_SCHED_MAX_PAR=1 THVM_ATP_FOF_SAT=30
 export THVM_TPTP_LANE=cfg:select=0,sup=1,avatar=1,tha=1,awr=1:0,der=0,fsr=0,bsr=0,bd_mode=2,fd_mode=2,bs_off=1,lrs=0,discount=1,ev=1
 

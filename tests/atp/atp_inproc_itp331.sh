@@ -8,7 +8,7 @@ solver=${1:-$root/bin/tptp_inproc}
 checker=${2:-$root/bin/FindProof}
 stage=$(mktemp -d)
 trap 'rm -rf "$stage"' EXIT
-export THVM_PROOFCHECK_STRICT=1 THVM_PROOFCHECK_ATP=0 THVM_PROOFCHECK_DBG=1 THVM_PROOFCHECK_WALL=10
+export THVM_PROOFCHECK_STRICT=1 THVM_PROOFCHECK_STEPS=0 THVM_PROOFCHECK_ATP=0 THVM_PROOFCHECK_DBG=1 THVM_PROOFCHECK_WALL=10
 export THVM_ATP_SCHED_MAX_PAR=1 THVM_ATP_FOF_SAT=1800 THVM_ATP_RSS_ABORT_MB=1400
 export THVM_TPTP_TRACE=1 THVM_FOL_TRACE_GIVEN=1 THVM_FOL_TRACE_NEW=1
 cfg=cfg:select=9,avatar=1,sac=0,lrs=1,sp=1,spb=0,s2a=0,slsq=0,sup=1,discount=0,goal_tier=-1,sine=-1,lpo=0,fsr=1,bsr=0,urr=3,der=1,cond=0,bce=0,no_br=0,rev_pol=0,kws=9,age_depth=1,fd_mode=0,bd_mode=0,fgj=0,nwc10=5,input_eq_resolution=1,sos=0,unfold_defs=0,tgt=0,lcm=0,drc=1,doe=0,bs_off=1,vpp.updr=1,gtg=3,awr=1:1,vq=1,vavatar=1,acc=0,tfa_fsine=1/0/4/0,otter_fd=2,thsq=on,urr_tags=3,norm_ineq=1

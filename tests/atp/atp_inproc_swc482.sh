@@ -9,7 +9,7 @@ stage=$(mktemp -d)
 trap 'rm -rf "$stage"' EXIT
 cp "$problem" "$stage/input"
 
-export THVM_PROOFCHECK_STRICT=1 THVM_PROOFCHECK_ATP=0 THVM_PROOFCHECK_WALL=10 THVM_PROOFCHECK_DBG=1
+export THVM_PROOFCHECK_STRICT=1 THVM_PROOFCHECK_STEPS=0 THVM_PROOFCHECK_ATP=0 THVM_PROOFCHECK_WALL=10 THVM_PROOFCHECK_DBG=1
 export THVM_ATP_SCHED_MAX_PAR=1 THVM_ATP_FOF_SAT=100 THVM_ATP_RSS_ABORT_MB=1400
 cfg=cfg:select=14,avatar=1,sp=1,sup=1,discount=1,lpo=1,fsr=1,der=1,age_depth=1,bd_mode=0,nwc10=50,unfold_defs=1,drc=1,bs_off=1,gtg=4,gtgl=2,awr=1:16,thi=2,smt=1,ev=1,tha=1
 

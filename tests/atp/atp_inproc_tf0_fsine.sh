@@ -7,7 +7,7 @@ checker=${2:-$root/bin/FindProof}
 stage=$(mktemp -d)
 trap 'rm -rf "$stage"' EXIT
 
-export THVM_PROOFCHECK_STRICT=1 THVM_PROOFCHECK_ATP=0 THVM_PROOFCHECK_WALL=10
+export THVM_PROOFCHECK_STRICT=1 THVM_PROOFCHECK_STEPS=0 THVM_PROOFCHECK_ATP=0 THVM_PROOFCHECK_WALL=10
 export THVM_TPTP_TRACE=1 THVM_ATP_SCHED_MAX_PAR=1 THVM_ATP_FOF_SAT=60 THVM_ATP_RSS_ABORT_MB=1400
 cfg=cfg:select=0,sup=1,avatar=0,awr=1:1,updr_off=1,der=0,fsr=1,bsr=0,bs_off=1,lrs=0,discount=1
 select=',tfa_fsine=1/2/0/0'

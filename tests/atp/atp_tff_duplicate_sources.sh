@@ -20,6 +20,7 @@ cp "$corpus/Problems/DAT/DAT033_1.p" "$stage/input"
   grep -F "file('input', ax6)" proof.p | grep -Fq 'count(remove('
   grep -Fq 'inference(instantiation,' proof.p
   grep -Fq 'inference(resolution,' proof.p
+  THVM_PROOFCHECK_STRICT=1 timeout 20 "$solver" --check --szs proof.p | grep -q '^% SZS status VerifiedGood '
 )
 if [[ $# == 3 ]]; then
   mkdir -p "$3"

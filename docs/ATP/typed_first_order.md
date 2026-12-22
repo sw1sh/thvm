@@ -465,6 +465,44 @@ engine and writes the encoding and rewrite chain as TSTP with the shared
 FindProof proof writer. Its equation-encoding proof retains the erased
 signature.
 
+## Strict replay, step by step
+
+`THVM_PROOFCHECK_STRICT=1` with the original typed problem first tries the
+profiles for particular proof shapes described in this page. If they do
+not apply, `tools/atp_cli/pc_tf0_ground.c` checks each record on its own:
+
+- A leaf must be a formula of the original problem, up to the names of bound
+  variables and arithmetic normalization.
+- A clause or an instance must follow from the formula it cites, read
+  literal by literal. A witness for an existential variable must be a new
+  symbol applied to the variables in scope, and only a step of status `esa`
+  may introduce one.
+- A definition may only name a formula with a new symbol, whose arguments
+  include every free variable of the formula.
+- For any other step the name of the rule is irrelevant. The conclusion must
+  follow from the cited clauses (`pc_tf0_step.c`): the checker proposes one
+  instance of each clause and requires that unit propagation closes the
+  instances with the negated conclusion.
+- The conflicts come from congruence closure over exact linear arithmetic
+  with integer rounding (`pc_tf0_theory.c`), with products of bounds and case
+  splits on absolute values, quotients and remainders. Every number is exact,
+  and whatever does not fit a limit is left out.
+- The last record must be `$false`. A propositional conflict over the names of
+  clauses is closed by a SAT solver.
+
+Each check holds in every typed structure that satisfies the parents, so no
+sort needs a guard. Work, memory and depth are bounded, and reaching a bound
+gives `Unknown`. `THVM_PROOFCHECK_DBG=1` names the first record refused.
+`tests/atp/native_tf0_steps.sh` and `tests/atp/native_tf0_ground.sh` replay
+small proofs and copies with one line altered, and `bin/test_atp_tff
+--arithmetic-facts [FIRST COUNT]` draws random literals that hold in a
+structure, which the arithmetic must never refute.
+
+The profiles also compare the form of a step (rule names, bindings, weights)
+and refuse some correct derivations that are written in another way. Their
+tests set `THVM_PROOFCHECK_STEPS=0`, since the general checker accepts
+those.
+
 ## Why it is sound and complete
 
 If the typed problem has a model, reading each `tag_s` as the identity gives
@@ -2437,4 +2475,8 @@ FOOL theorems (`$o` variables, the two-value pigeonhole, predicates and
 formulas as arguments, `$ite` under arithmetic, `$let` shadowing, swapping
 and capture), and two false conjectures that must not come out Theorem,
 one of them a one-element sort beside `bool` that plain erasure proves.
+It also draws random sets of integer and real facts that hold for constants
+of fixed values, and requires that the strict checker never refutes one:
+`bin/test_atp_tff --arithmetic-facts [FIRST COUNT]` runs other sets, or more
+of them.
 `bin/test_atp_tff --erase file.p` prints a problem's translation.

@@ -6,7 +6,7 @@ checker=${1:-$root/bin/FindProof}
 fixture=$root/tests/atp/data/tfa/native_replay/sww-superpose
 stage=$(mktemp -d)
 trap 'rm -rf "$stage"' EXIT
-export THVM_PROOFCHECK_STRICT=1 THVM_PROOFCHECK_ATP=0 THVM_PROOFCHECK_DBG=1 THVM_PROOFCHECK_WALL=10
+export THVM_PROOFCHECK_STRICT=1 THVM_PROOFCHECK_STEPS=0 THVM_PROOFCHECK_ATP=0 THVM_PROOFCHECK_DBG=1 THVM_PROOFCHECK_WALL=10
 
 check() {
   timeout 14 "$checker" --check --szs "$stage/$1.p" > "$stage/$1.log" 2>&1

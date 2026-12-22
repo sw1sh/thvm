@@ -7,7 +7,7 @@ fixture=$root/tests/atp/data/tfa/native_replay/uwa/assumed
 stage=$(mktemp -d)
 trap 'rm -rf "$stage"' EXIT
 
-export THVM_PROOFCHECK_STRICT=1 THVM_PROOFCHECK_ATP=0 THVM_PROOFCHECK_WALL=10
+export THVM_PROOFCHECK_STRICT=1 THVM_PROOFCHECK_STEPS=0 THVM_PROOFCHECK_ATP=0 THVM_PROOFCHECK_WALL=10
 export THVM_PROOFCHECK_DBG=1
 
 # Preserve the AVATAR branch of the reduced SWW662_2 proof. Its last split

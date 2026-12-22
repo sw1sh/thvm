@@ -8,7 +8,7 @@ trap 'rm -rf "$stage"' EXIT
 fixture=$root/tests/atp/data/tfa/native_replay/sww648
 cp "$fixture/input" "$stage/input"
 cp "$fixture/proof" "$stage/target.proof"
-export THVM_PROOFCHECK_STRICT=1 THVM_PROOFCHECK_ATP=0 THVM_PROOFCHECK_WALL=10 THVM_PROOFCHECK_DBG=1
+export THVM_PROOFCHECK_STRICT=1 THVM_PROOFCHECK_STEPS=0 THVM_PROOFCHECK_ATP=0 THVM_PROOFCHECK_WALL=10 THVM_PROOFCHECK_DBG=1
 check() {
   timeout 14 "$checker" --check --szs "$stage/$1.proof" > "$stage/$1.check" 2>&1
   grep -Fxq "% SZS status $2 for $1.proof" "$stage/$1.check"

@@ -43,6 +43,8 @@ typedef struct {
 
 static int pc_tff_int_decl(const I10Decl *decl);
 static int pc_tff_typecheck_originals(void);
+static int pc_tf0_ground_profile(void);
+static int pc_tf0_ground(int debug);
 static int pc_tff_check_signature(int real, PcTffCheck *sorted);
 static int pc_tff_scalar_file(const PcGt *src, const char *name, int normalized);
 
@@ -1274,7 +1276,7 @@ static int pc_tff_descent_check(int debug) {
 
 #include "pc_tff_ring_predicates.c"
 
-static int pc_tff_check(int descent) {
+static int pc_tff_check_profiles(int descent) {
   if (setjmp(g_i10_jb) != 0) {
     return 0;
   }
@@ -1283,6 +1285,9 @@ static int pc_tff_check(int descent) {
       return pc_tff_instances_check(getenv("THVM_PROOFCHECK_DBG") != NULL);
     }
     return pc_tff_descent_check(getenv("THVM_PROOFCHECK_DBG") != NULL);
+  }
+  if (pc_tf0_ground_profile()) {
+    return pc_tf0_ground(getenv("THVM_PROOFCHECK_DBG") != NULL);
   }
   if (!pc_prob_direct_text) {
     return pc_tff_ring_predicates(getenv("THVM_PROOFCHECK_DBG") != NULL);
@@ -1417,4 +1422,23 @@ static int pc_tff_check(int descent) {
     *i10_sm_slot(&check.checked, record->name) = i + 1;
   }
   return closed && check.pending_count == check.introduced_count;
+}
+
+static int pc_tff_check_steps(int debug) {
+  if (setjmp(g_i10_jb) != 0) {
+    if (debug) {
+      fprintf(stderr, "PCDBG ground TF0 stopped: %s\n", g_i10_msg);
+    }
+    return 0;
+  }
+  return pc_tf0_ground(debug);
+}
+
+// The profiles for particular proof shapes, then every step on its own. The
+// tests of a profile turn the second off.
+static int pc_tff_check(int descent) {
+  const char *steps = getenv("THVM_PROOFCHECK_STEPS");
+  return pc_tff_check_profiles(descent) ||
+         ((steps == NULL || strcmp(steps, "0") != 0) &&
+          pc_tff_check_steps(getenv("THVM_PROOFCHECK_DBG") != NULL));
 }

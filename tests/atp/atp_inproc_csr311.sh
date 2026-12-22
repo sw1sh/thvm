@@ -9,7 +9,7 @@ stage=$(mktemp -d)
 trap 'rm -rf "$stage"' EXIT
 cp -R "$fixture/." "$stage/"
 export TPTP="$stage" THVM_ATP_SCHED_MAX_PAR=1 THVM_ATP_RSS_ABORT_MB=1400 THVM_ATP_FOF_SAT=1600
-export THVM_PROOFCHECK_STRICT=1 THVM_PROOFCHECK_ATP=0 THVM_PROOFCHECK_DBG=1 THVM_PROOFCHECK_WALL=10
+export THVM_PROOFCHECK_STRICT=1 THVM_PROOFCHECK_STEPS=0 THVM_PROOFCHECK_ATP=0 THVM_PROOFCHECK_DBG=1 THVM_PROOFCHECK_WALL=10
 cfg=cfg:select=14,avatar=1,sac=0,lrs=0,sp=1,spb=0,s2a=0,s2agt=0,sup=1,discount=0,goal_tier=-1,sine=-1,lpo=0,fsr=0,bsr=0,urr=2,der=1,cond=0,bce=0,no_br=0,rev_pol=0,kws=0,age_depth=1,fd_mode=0,bd_mode=2,fgj=0,nwc10=0,input_eq_resolution=0,sos=0,unfold_defs=1,tgt=0,lcm=0,drc=1,doe=1,bs_off=0,awr=3:1
 THVM_TPTP_LANE="$cfg" timeout 17 "$solver" --proof --wall=12 "$stage/input" > "$stage/solver.log"
 grep -q '^% SZS status Theorem ' "$stage/solver.log"
