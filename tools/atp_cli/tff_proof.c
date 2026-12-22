@@ -757,6 +757,50 @@ static int tff_proof_cites_parent(const TffProofRecord *r, const char *parent) {
   return 0;
 }
 
+// The records that cite each name: a list per name, threaded through next.
+typedef struct {
+  I10StrMap head;
+  int      *rec;
+  int      *next;
+  int       n;
+  int       cap;
+} TffProofCites;
+
+static void tff_proof_cite(TffProofCites *c, const char *parent, int rec) {
+  if (c->n + 1 >= c->cap) {
+    int cap = c->cap ? 2 * c->cap : 1024;
+    int *nr = i10_alloc((size_t)cap * sizeof *nr), *nn = i10_alloc((size_t)cap * sizeof *nn);
+    if (c->n) {
+      memcpy(nr, c->rec, (size_t)(c->n + 1) * sizeof *nr);
+      memcpy(nn, c->next, (size_t)(c->n + 1) * sizeof *nn);
+    }
+    c->rec = nr;
+    c->next = nn;
+    c->cap = cap;
+  }
+  int *slot = i10_sm_slot(&c->head, parent);
+  c->rec[++c->n] = rec;
+  c->next[c->n] = *slot;
+  *slot = c->n;
+}
+
+static TffProofCites tff_proof_cites(const I10Vec *records) {
+  TffProofCites c = {0};
+  for (int i = 0; i < records->n; i++) {
+    const TffProofRecord *r = records->v[i];
+    size_t op = 0, cp = 0;
+    if (r->omit || !tff_proof_parent_span(r->source, r->source_len, &op, &cp)) {
+      continue;
+    }
+    I10Vec parents = {0};
+    tff_proof_parse_parents(r->source, op, cp, &parents);
+    for (int j = 0; j < parents.n; j++) {
+      tff_proof_cite(&c, parents.v[j], i);
+    }
+  }
+  return c;
+}
+
 static void tff_proof_mark_skolems_term(const I10Term *t, unsigned char *live) {
   if (t->fun != NULL) {
     const char *name = t->fun->name->base;
@@ -828,6 +872,7 @@ static void tff_proof_prune_dead_skolem(TffProof *proof, I10Vec *records, I10Str
       }
     }
   }
+  TffProofCites cites = {0};
   for (int i = 0; i < records->n; i++) {
     TffProofRecord *r = records->v[i];
     int rec_id = -1;
@@ -857,15 +902,21 @@ static void tff_proof_prune_dead_skolem(TffProof *proof, I10Vec *records, I10Str
     if (src_ix == 0 || nnf_ix == 0) {
       continue;
     }
+    if (cites.cap == 0) {
+      cites = tff_proof_cites(records);
+    }
     int ok = 1;
-    for (int j = 0; j < records->n; j++) {
-      const TffProofRecord *q = records->v[j];
-      if (q->omit || q == r) {
-        continue;
-      }
-      if (tff_proof_cites_parent(q, nnf_name)) {
+    for (int c = i10_sm_get(&cites.head, nnf_name); c != 0; c = cites.next[c]) {
+      const TffProofRecord *q = records->v[cites.rec[c]];
+      if (!q->omit && q != r && tff_proof_cites_parent(q, nnf_name)) {
         ok = 0;
         break;
+      }
+    }
+    for (int c = i10_sm_get(&cites.head, r->name); ok && c != 0; c = cites.next[c]) {
+      const TffProofRecord *q = records->v[cites.rec[c]];
+      if (q->omit || q == r) {
+        continue;
       }
       if (tff_proof_cites_parent(q, r->name)) {
         size_t op = 0, cp = 0;
@@ -892,11 +943,12 @@ static void tff_proof_prune_dead_skolem(TffProof *proof, I10Vec *records, I10Str
     }
     const char *new_src = i10_fmt(", inference(cnf_transformation, [status(thm)], [%s]))", src_name);
     size_t new_len = strlen(new_src);
-    for (int j = 0; j < records->n; j++) {
-      TffProofRecord *q = records->v[j];
+    for (int c = i10_sm_get(&cites.head, r->name); c != 0; c = cites.next[c]) {
+      TffProofRecord *q = records->v[cites.rec[c]];
       if (!q->omit && tff_proof_cites_parent(q, r->name)) {
         q->source = new_src;
         q->source_len = new_len;
+        tff_proof_cite(&cites, src_name, cites.rec[c]);
       }
     }
   }
