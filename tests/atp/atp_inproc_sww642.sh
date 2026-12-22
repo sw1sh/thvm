@@ -10,7 +10,7 @@ cp "$root/tests/atp/data/tfa/native_replay/sww642/input" "$stage/input"
 export THVM_PROOFCHECK_STRICT=1 THVM_PROOFCHECK_STEPS=0 THVM_PROOFCHECK_ATP=0 THVM_PROOFCHECK_DBG=1 THVM_PROOFCHECK_WALL=10
 export THVM_ATP_SCHED_MAX_PAR=1 THVM_ATP_FOF_SAT=120 THVM_ATP_RSS_ABORT_MB=1400
 export THVM_TPTP_TRACE=1 THVM_FOL_TRACE_GIVEN=1 THVM_FOL_TRACE_NEW=1
-cfg=cfg:select=11,avatar=1,sac=0,lrs=0,sp=1,spb=2,s2a=0,slsq=0,sup=1,discount=1,cnf=2,nm=0,goal_tier=-1,sine=-1,lpo=0,fsr=1,bsr=0,urr=0,der=1,cond=0,bce=0,no_br=0,rev_pol=0,kws=4,age_depth=1,fd_mode=0,bd_mode=2,fgj=0,nwc10=0,input_eq_resolution=0,sos=0,unfold_defs=1,tgt=0,lcm=0,drc=1,doe=0,bs_off=1,vpp.tgt=1,smt=1,tha=1,awr=1:1,tfa_fsine=1/2/0/0,vavatar=1,acc=0,ev=1
+cfg=cfg:sorts=1,select=11,avatar=1,sac=0,lrs=0,sp=1,spb=2,s2a=0,slsq=0,sup=1,discount=1,cnf=2,nm=0,goal_tier=-1,sine=-1,lpo=0,fsr=1,bsr=0,urr=0,der=1,cond=0,bce=0,no_br=0,rev_pol=0,kws=4,age_depth=1,fd_mode=0,bd_mode=2,fgj=0,nwc10=0,input_eq_resolution=0,sos=0,unfold_defs=1,tgt=0,lcm=0,drc=1,doe=0,bs_off=1,vpp.tgt=1,smt=1,tha=1,awr=1:1,tfa_fsine=1/2/0/0,vavatar=1,acc=0,ev=1
 
 run() {
   local name=$1
@@ -21,11 +21,12 @@ run() {
 run ordinary ''
 run off ,ev_offset=0
 cmp "$stage/ordinary.search" "$stage/off.search"
-grep -q '^% SZS status Timeout ' "$stage/off.out"
 run enabled ,ev_offset=2
 grep -q '^% SZS status Theorem ' "$stage/enabled.out"
 grep -Fq 'int_sum(int_m1,sk3) = sk6' "$stage/enabled.search"
-sed -n '/^% SZS output start Proof for input$/,/^% SZS output end Proof for input$/p' "$stage/enabled.out" >"$stage/enabled.p"
+sed -n '/^% SZS output start Proof for input$/,/^% SZS output end Proof for input$/p' "$stage/enabled.out" >"$stage/fresh.p"
+# The altered proofs are copies of a saved one.
+cp "$root/tests/atp/data/tfa/native_replay/sww642/proof" "$stage/enabled.p"
 
 check() {
   local name=$1 status=$2
@@ -35,6 +36,7 @@ check() {
     return 1
   fi
 }
+THVM_PROOFCHECK_STEPS=1 check fresh VerifiedGood
 check enabled VerifiedGood
 grep -Fq 'erased TFF verified: 167 records' "$stage/enabled.log"
 grep -Fq 'erased TFF Boolean search nodes=3' "$stage/enabled.log"

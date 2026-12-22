@@ -140,8 +140,7 @@ static int cnf_smt_nested_diff(Term a, Term b, Term args[2]) {
 
 static void cnf_smt_fun_window(CnfState *s, const u32 *rows, u32 n) {
   if (n < 3u || n >= CNF_AR_CAND || g_fol_lit_limit < 4u ||
-      (!g_fol_ar_hooks.integer_only && (s->smt_fun < 3u || !g_fol_ar_hooks.int_constant)) ||
-      g_fol_tyeq_hi > g_fol_tyeq_lo) {
+      (!g_fol_ar_hooks.integer_only && (s->smt_fun < 3u || !g_fol_ar_hooks.int_constant))) {
     return;
   }
   FolLit lits[CNF_AR_CAND];

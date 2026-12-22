@@ -215,6 +215,19 @@ static TffProofValue tff_proof_term(TffProof *proof, I10Term *term, int depth) {
   return (TffProofValue){0, sym->res};
 }
 
+// The sort of a sort-indexed equality written as a predicate, or NULL.
+static const char *tff_proof_eq_sort(const I10Term *atom) {
+  if (atom->fun == NULL || atom->nargs != 2) {
+    return NULL;
+  }
+  for (int i = 0; i < g_te_native_neq; i++) {
+    if (strcmp(atom->fun->name->base, g_te_native_eq[i]) == 0) {
+      return (const char *)g_te_eq_sort.v[i];
+    }
+  }
+  return NULL;
+}
+
 static I10Form *tff_proof_form(TffProof *proof, I10Form *form, int depth) {
   if (depth > 512 || cli_fe_late()) {
     tff_proof_fail();
@@ -231,6 +244,12 @@ static I10Form *tff_proof_form(TffProof *proof, I10Form *form, int depth) {
         tff_proof_same(proof, inner, (TffProofValue){0, (const char *)g_te_bad.v[tag - 1]});
         return form->lit->neg ? i10_ffalse() : i10_ftrue();
       }
+    }
+    const char *sort = a->eq ? NULL : tff_proof_eq_sort(a->l);
+    if (sort != NULL) {
+      a = i10_atom(1, a->l->args[0], a->l->args[1]);
+      form = i10_flit(i10_lit(form->lit->neg, a));
+      tff_proof_same(proof, tff_proof_term(proof, a->l, 0), (TffProofValue){0, sort});
     }
     int was_reflexive = a->eq && i10_eq_term(a->l, a->r);
     TffProofValue lhs = tff_proof_term(proof, a->l, 0);

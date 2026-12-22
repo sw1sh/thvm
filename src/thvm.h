@@ -2841,6 +2841,10 @@ fn Term       fol_demodulate_atom(Term s, Term t, Term atom);
 // Is the atom an equality (CTR with the FOL_LAB_EQ label or a registered
 // native sort-indexed equality label, arity 2)?
 fn void       fol_set_tyeq_range(u32 lo, u32 hi);
+fn u8         fol_sorted(void);
+fn void       fol_set_head_sort(u32 lab, u32 eq_lab);
+fn u32        fol_head_sort(u32 lab);
+fn u8         fol_arith_symbol(u32 lab);
 fn u8         fol_label_is_eq(u32 lab);
 fn u8         fol_atom_is_eq(Term atom);
 

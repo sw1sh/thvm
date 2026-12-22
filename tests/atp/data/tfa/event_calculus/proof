@@ -1,0 +1,164 @@
+% SZS output start Proof for input
+fof(sdef167, definition, (spl167 <=> (happens(overflow,at_time(int_1)))), introduced(definition, [new_symbols(naming, [spl167])], [avatar_definition])).
+cnf(p13166, plain, (happens(overflow,at_time(int_1)) | ~spl167), inference(avatar_component_clause, [status(thm)], [sdef167])).
+fof(sdef31, definition, (spl31 <=> (~happens(overflow,at_time(int_1)))), introduced(definition, [new_symbols(naming, [spl31])], [avatar_definition])).
+cnf(p1425, plain, (~happens(overflow,at_time(int_1)) | ~spl31), inference(avatar_component_clause, [status(thm)], [sdef31])).
+cnf(p13168, plain, ($false | ~spl31 | ~spl167), inference(resolution, [status(thm)], [p13166, p1425])).
+cnf(sct18, plain, (~spl31 | ~spl167), inference(avatar_contradiction_clause, [status(thm)], [p13168])).
+fof(f4, axiom, (! [Fluent,Time] : ((holdsAt(Fluent,at_time(Time)) & (~ (releasedAt(Fluent,at_time(int_sum(Time,int_1)))) & ~ ((? [Event] : (tag_event(Event) = Event & (happens(Event,at_time(Time)) & terminates(Event,Fluent,at_time(Time)))))))) => holdsAt(Fluent,at_time(int_sum(Time,int_1))))), file('input', keep_holding)).
+fof(f4_nnf, plain, ! [Fluent,Time] : (((~(holdsAt(Fluent,at_time(Time))) | (releasedAt(Fluent,at_time(int_sum(Time,int_1))) | ? [Event] : ((tag_event(Event) = Event & (happens(Event,at_time(Time)) & terminates(Event,Fluent,at_time(Time))))))) | holdsAt(Fluent,at_time(int_sum(Time,int_1))))), inference(nnf_transformation, [status(thm)], [f4])).
+fof(f4_sk, plain, ! [Fluent,Time] : (((~(holdsAt(Fluent,at_time(Time))) | (releasedAt(Fluent,at_time(int_sum(Time,int_1))) | (tag_event(sk4(Fluent,Time)) = sk4(Fluent,Time) & (happens(sk4(Fluent,Time),at_time(Time)) & terminates(sk4(Fluent,Time),Fluent,at_time(Time)))))) | holdsAt(Fluent,at_time(int_sum(Time,int_1))))), inference(skolemisation, [status(esa), new_symbols(skolem, [sk4])], [f4_nnf])).
+cnf(c15, plain, ~holdsAt(X0,at_time(X1)) | releasedAt(X0,at_time(int_sum(X1,int_1))) | holdsAt(X0,at_time(int_sum(X1,int_1))) | happens(sk4(X0,X1),at_time(X1)), inference(cnf_transformation, [status(esa)], [f4_sk])).
+fof(f7, axiom, (! [Fluent,Time] : ((~ (releasedAt(Fluent,at_time(Time))) & ~ ((? [Event] : (tag_event(Event) = Event & (happens(Event,at_time(Time)) & releases(Event,Fluent,at_time(Time))))))) => ~ (releasedAt(Fluent,at_time(int_sum(Time,int_1)))))), file('input', keep_not_released)).
+fof(f7_nnf, plain, ! [Fluent,Time] : (((releasedAt(Fluent,at_time(Time)) | ? [Event] : ((tag_event(Event) = Event & (happens(Event,at_time(Time)) & releases(Event,Fluent,at_time(Time)))))) | ~(releasedAt(Fluent,at_time(int_sum(Time,int_1)))))), inference(nnf_transformation, [status(thm)], [f7])).
+fof(f7_sk, plain, ! [Fluent,Time] : (((releasedAt(Fluent,at_time(Time)) | (tag_event(sk7(Fluent,Time)) = sk7(Fluent,Time) & (happens(sk7(Fluent,Time),at_time(Time)) & releases(sk7(Fluent,Time),Fluent,at_time(Time))))) | ~(releasedAt(Fluent,at_time(int_sum(Time,int_1)))))), inference(skolemisation, [status(esa), new_symbols(skolem, [sk7])], [f7_nnf])).
+cnf(c24, plain, releasedAt(X0,at_time(X1)) | ~releasedAt(X0,at_time(int_sum(X1,int_1))) | happens(sk7(X0,X1),at_time(X1)), inference(cnf_transformation, [status(esa)], [f7_sk])).
+cnf(p461, plain, ~holdsAt(X0,at_time(X1)) | holdsAt(X0,at_time(int_sum(X1,int_1))) | happens(sk4(X0,X1),at_time(X1)) | releasedAt(X0,at_time(X1)) | happens(sk7(X0,X1),at_time(X1)), inference(resolution, [status(thm)], [c15, c24])).
+fof(sdef110, definition, (spl110 <=> (! [X0] : (~happens(X0,at_time(int_2))))), introduced(definition, [new_symbols(naming, [spl110])], [avatar_definition])).
+cnf(p2525, plain, (~happens(X0,at_time(int_2)) | ~spl110), inference(avatar_component_clause, [status(thm)], [sdef110])).
+cnf(p16201, plain, (~holdsAt(X0,at_time(int_2)) | holdsAt(X0,at_time(int_sum(int_2,int_1))) | releasedAt(X0,at_time(int_2)) | happens(sk7(X0,int_2),at_time(int_2)) | ~spl110), inference(resolution, [status(thm)], [p461, p2525])).
+fof(sdef30, definition, (spl30 <=> (holdsAt(filling,at_time(int_2)))), introduced(definition, [new_symbols(naming, [spl30])], [avatar_definition])).
+cnf(p1423, plain, (holdsAt(filling,at_time(int_2)) | ~spl30), inference(avatar_component_clause, [status(thm)], [sdef30])).
+cnf(p16202, plain, (holdsAt(filling,at_time(int_sum(int_2,int_1))) | releasedAt(filling,at_time(int_2)) | happens(sk7(filling,int_2),at_time(int_2)) | ~spl30 | ~spl110), inference(resolution, [status(thm)], [p16201, p1423])).
+cnf(p16203, plain, (holdsAt(filling,at_time(int_sum(int_2,int_1))) | releasedAt(filling,at_time(int_2)) | ~spl30 | ~spl110), inference(resolution, [status(thm)], [p16202, p2525])).
+cnf(c25, plain, releasedAt(X0,at_time(X1)) | ~releasedAt(X0,at_time(int_sum(X1,int_1))) | releases(sk7(X0,X1),X0,at_time(X1)), inference(cnf_transformation, [status(esa)], [f7_sk])).
+fof(f70, axiom, tag_fluent(filling) = filling, introduced(definition, [new_symbols(definition, [tag_fluent])])).
+fof(f70_nnf, plain, tag_fluent(filling) = filling, inference(nnf_transformation, [status(thm)], [f70])).
+cnf(c118, plain, tag_fluent(filling) = filling, inference(cnf_transformation, [status(esa)], [f70_nnf])).
+fof(f21, axiom, (! [Event,Fluent,Time] : (releases(Event,Fluent,at_time(Time)) <=> (? [Height] : (tag_event(Event) = tapOn & tag_fluent(Fluent) = waterLevel(Height))))), file('input', releases_all_defn)).
+fof(f21_nnf, plain, ! [Event,Fluent,Time] : (((~(releases(Event,Fluent,at_time(Time))) | ? [Height] : ((tag_event(Event) = tapOn & tag_fluent(Fluent) = waterLevel(Height)))) & (releases(Event,Fluent,at_time(Time)) | ! [Height] : ((tag_event(Event) != tapOn | tag_fluent(Fluent) != waterLevel(Height)))))), inference(nnf_transformation, [status(thm)], [f21])).
+fof(f21_sk, plain, ! [Event,Fluent,Time,X4] : (((~(releases(Event,Fluent,at_time(Time))) | (tag_event(Event) = tapOn & tag_fluent(Fluent) = waterLevel(sk10(Event,Fluent)))) & (releases(Event,Fluent,at_time(Time)) | (tag_event(Event) != tapOn | tag_fluent(Fluent) != waterLevel(X4))))), inference(skolemisation, [status(esa), new_symbols(skolem, [sk10])], [f21_nnf])).
+cnf(c60, plain, ~releases(X0,X1,at_time(X2)) | tag_fluent(X1) = waterLevel(sk10(X0,X1)), inference(cnf_transformation, [status(esa)], [f21_sk])).
+fof(f15, axiom, (! [X] : filling != waterLevel(X)), file('input', filling_not_waterLevel)).
+fof(f15_nnf, plain, ! [X] : (filling != waterLevel(X)), inference(nnf_transformation, [status(thm)], [f15])).
+fof(f15_sk, plain, ! [X] : (filling != waterLevel(X)), inference(skolemisation, [status(esa)], [f15_nnf])).
+cnf(c34, plain, filling != waterLevel(X0), inference(cnf_transformation, [status(esa)], [f15_sk])).
+cnf(p235, plain, ~releases(X0,X1,at_time(X2)) | filling != tag_fluent(X1), inference(superposition, [status(thm)], [c60, c34])).
+cnf(p858, plain, ~releases(X0,filling,at_time(X1)) | filling != filling, inference(superposition, [status(thm)], [c118, p235])).
+cnf(p859, plain, ~releases(X0,filling,at_time(X1)), inference(equality_resolution, [status(thm)], [p858])).
+cnf(p879, plain, releasedAt(filling,at_time(X0)) | ~releasedAt(filling,at_time(int_sum(X0,int_1))), inference(resolution, [status(thm)], [c25, p859])).
+fof(f11, axiom, (! [Event,Time,Fluent] : ((happens(Event,at_time(Time)) & (initiates(Event,Fluent,at_time(Time)) | terminates(Event,Fluent,at_time(Time)))) => ~ (releasedAt(Fluent,at_time(int_sum(Time,int_1)))))), file('input', happens_not_released)).
+fof(f11_nnf, plain, ! [Event,Time,Fluent] : (((~(happens(Event,at_time(Time))) | (~(initiates(Event,Fluent,at_time(Time))) & ~(terminates(Event,Fluent,at_time(Time))))) | ~(releasedAt(Fluent,at_time(int_sum(Time,int_1)))))), inference(nnf_transformation, [status(thm)], [f11])).
+fof(f11_sk, plain, ! [Event,Time,Fluent] : (((~(happens(Event,at_time(Time))) | (~(initiates(Event,Fluent,at_time(Time))) & ~(terminates(Event,Fluent,at_time(Time))))) | ~(releasedAt(Fluent,at_time(int_sum(Time,int_1)))))), inference(skolemisation, [status(esa)], [f11_nnf])).
+cnf(c29, plain, ~happens(X0,at_time(X1)) | ~releasedAt(X2,at_time(int_sum(X1,int_1))) | ~initiates(X0,X2,at_time(X1)), inference(cnf_transformation, [status(esa)], [f11_sk])).
+fof(f19, axiom, (! [Event,Fluent,Time] : (initiates(Event,Fluent,at_time(Time)) <=> ((tag_event(Event) = tapOn & tag_fluent(Fluent) = filling) | ((tag_event(Event) = overflow & tag_fluent(Fluent) = spilling) | ((? [Height] : (holdsAt(waterLevel(Height),at_time(Time)) & (tag_event(Event) = tapOff & tag_fluent(Fluent) = waterLevel(Height)))) | (? [Height] : (holdsAt(waterLevel(Height),at_time(Time)) & (tag_event(Event) = overflow & tag_fluent(Fluent) = waterLevel(Height))))))))), file('input', initiates_all_defn)).
+fof(f19_nnf, plain, ! [Event,Fluent,Time] : (((~(initiates(Event,Fluent,at_time(Time))) | ((tag_event(Event) = tapOn & tag_fluent(Fluent) = filling) | ((tag_event(Event) = overflow & tag_fluent(Fluent) = spilling) | (? [Height] : ((holdsAt(waterLevel(Height),at_time(Time)) & (tag_event(Event) = tapOff & tag_fluent(Fluent) = waterLevel(Height)))) | ? [Height] : ((holdsAt(waterLevel(Height),at_time(Time)) & (tag_event(Event) = overflow & tag_fluent(Fluent) = waterLevel(Height)))))))) & (initiates(Event,Fluent,at_time(Time)) | ((tag_event(Event) != tapOn | tag_fluent(Fluent) != filling) & ((tag_event(Event) != overflow | tag_fluent(Fluent) != spilling) & (! [Height] : ((~(holdsAt(waterLevel(Height),at_time(Time))) | (tag_event(Event) != tapOff | tag_fluent(Fluent) != waterLevel(Height)))) & ! [Height] : ((~(holdsAt(waterLevel(Height),at_time(Time))) | (tag_event(Event) != overflow | tag_fluent(Fluent) != waterLevel(Height)))))))))), inference(nnf_transformation, [status(thm)], [f19])).
+fof(f19_sk, plain, ! [Event,Fluent,Time,X5,X6] : (((~(initiates(Event,Fluent,at_time(Time))) | ((tag_event(Event) = tapOn & tag_fluent(Fluent) = filling) | ((tag_event(Event) = overflow & tag_fluent(Fluent) = spilling) | ((holdsAt(waterLevel(sk8(Event,Fluent,Time)),at_time(Time)) & (tag_event(Event) = tapOff & tag_fluent(Fluent) = waterLevel(sk8(Event,Fluent,Time)))) | (holdsAt(waterLevel(sk9(Event,Fluent,Time)),at_time(Time)) & (tag_event(Event) = overflow & tag_fluent(Fluent) = waterLevel(sk9(Event,Fluent,Time)))))))) & (initiates(Event,Fluent,at_time(Time)) | ((tag_event(Event) != tapOn | tag_fluent(Fluent) != filling) & ((tag_event(Event) != overflow | tag_fluent(Fluent) != spilling) & ((~(holdsAt(waterLevel(X5),at_time(Time))) | (tag_event(Event) != tapOff | tag_fluent(Fluent) != waterLevel(X5))) & (~(holdsAt(waterLevel(X6),at_time(Time))) | (tag_event(Event) != overflow | tag_fluent(Fluent) != waterLevel(X6))))))))), inference(skolemisation, [status(esa), new_symbols(skolem, [sk8,sk9])], [f19_nnf])).
+cnf(c49, plain, initiates(X0,X1,at_time(X2)) | tag_event(X0) != tapOn | tag_fluent(X1) != filling, inference(cnf_transformation, [status(esa)], [f19_sk])).
+fof(f67, axiom, tag_event(tapOn) = tapOn, introduced(definition, [new_symbols(definition, [tag_event])])).
+fof(f67_nnf, plain, tag_event(tapOn) = tapOn, inference(nnf_transformation, [status(thm)], [f67])).
+cnf(c115, plain, tag_event(tapOn) = tapOn, inference(cnf_transformation, [status(esa)], [f67_nnf])).
+cnf(p264, plain, initiates(tapOn,X0,at_time(X1)) | tag_fluent(X0) != filling, inference(resolution, [status(thm)], [c49, c115])).
+cnf(p265, plain, initiates(tapOn,filling,at_time(X0)), inference(resolution, [status(thm)], [p264, c118])).
+cnf(p393, plain, ~happens(tapOn,at_time(X0)) | ~releasedAt(filling,at_time(int_sum(X0,int_1))), inference(resolution, [status(thm)], [c29, p265])).
+fof(f24, axiom, (! [Event,Time] : (happens(Event,at_time(Time)) <=> ((tag_event(Event) = tapOn & Time = int_0) | (holdsAt(waterLevel(int_3),at_time(Time)) & (holdsAt(filling,at_time(Time)) & tag_event(Event) = overflow))))), file('input', happens_all_defn)).
+fof(f24_nnf, plain, ! [Event,Time] : (((~(happens(Event,at_time(Time))) | ((tag_event(Event) = tapOn & Time = int_0) | (holdsAt(waterLevel(int_3),at_time(Time)) & (holdsAt(filling,at_time(Time)) & tag_event(Event) = overflow)))) & (happens(Event,at_time(Time)) | ((tag_event(Event) != tapOn | Time != int_0) & (~(holdsAt(waterLevel(int_3),at_time(Time))) | (~(holdsAt(filling,at_time(Time))) | tag_event(Event) != overflow)))))), inference(nnf_transformation, [status(thm)], [f24])).
+fof(f24_sk, plain, ! [Event,Time] : (((~(happens(Event,at_time(Time))) | ((tag_event(Event) = tapOn & Time = int_0) | (holdsAt(waterLevel(int_3),at_time(Time)) & (holdsAt(filling,at_time(Time)) & tag_event(Event) = overflow)))) & (happens(Event,at_time(Time)) | ((tag_event(Event) != tapOn | Time != int_0) & (~(holdsAt(waterLevel(int_3),at_time(Time))) | (~(holdsAt(filling,at_time(Time))) | tag_event(Event) != overflow)))))), inference(skolemisation, [status(esa)], [f24_nnf])).
+cnf(c70_pre, plain, happens(X0,at_time(X1)) | tag_event(X0) != tapOn | X1 != int_0, inference(cnf_transformation, [status(esa)], [f24_sk])).
+cnf(c70, plain, happens(X0,at_time(int_0)) | tag_event(X0) != tapOn, inference(equality_resolution_with_deletion, [status(thm)], [c70_pre])).
+cnf(p130, plain, happens(tapOn,at_time(int_0)), inference(resolution, [status(thm)], [c70, c115])).
+cnf(p394, plain, ~releasedAt(filling,at_time(int_sum(int_0,int_1))), inference(resolution, [status(thm)], [p393, p130])).
+cnf(p395, plain, ~releasedAt(filling,at_time(int_1)), inference(evaluation, [status(thm)], [p394, theory(arithmetic)])).
+cnf(p880, plain, ~releasedAt(filling,at_time(int_sum(int_1,int_1))), inference(resolution, [status(thm)], [p879, p395])).
+cnf(p881, plain, ~releasedAt(filling,at_time(int_2)), inference(evaluation, [status(thm)], [p880, theory(arithmetic)])).
+cnf(p16204, plain, (holdsAt(filling,at_time(int_sum(int_2,int_1))) | ~spl30 | ~spl110), inference(resolution, [status(thm)], [p16203, p881])).
+cnf(p16205, plain, (holdsAt(filling,at_time(int_3)) | ~spl30 | ~spl110), inference(evaluation, [status(thm)], [p16204, theory(arithmetic)])).
+fof(f31, conjecture, (holdsAt(filling,at_time(int_3)) | holdsAt(spilling,at_time(int_3))), file('input', filling_or_spilling)).
+fof(f31_neg, negated_conjecture, ~((holdsAt(filling,at_time(int_3)) | holdsAt(spilling,at_time(int_3)))), inference(negated_conjecture, [status(cth)], [f31])).
+fof(f31_nnf, plain, (~(holdsAt(filling,at_time(int_3))) & ~(holdsAt(spilling,at_time(int_3)))), inference(nnf_transformation, [status(thm)], [f31_neg])).
+fof(f31_sk, plain, (~(holdsAt(filling,at_time(int_3))) & ~(holdsAt(spilling,at_time(int_3)))), inference(skolemisation, [status(esa)], [f31_nnf])).
+cnf(c78, plain, ~holdsAt(filling,at_time(int_3)), inference(cnf_transformation, [status(esa)], [f31_sk])).
+cnf(p16655, plain, ($false | ~spl30 | ~spl110), inference(resolution, [status(thm)], [p16205, c78])).
+cnf(sct21, plain, (~spl30 | ~spl110), inference(avatar_contradiction_clause, [status(thm)], [p16655])).
+cnf(c68, plain, ~happens(X0,at_time(X1)) | X1 = int_0 | holdsAt(filling,at_time(X1)), inference(cnf_transformation, [status(esa)], [f24_sk])).
+fof(f56, axiom, int_sum(int_2,int_1) = int_3, introduced(theory_axiom, [])).
+fof(f56_nnf, plain, int_sum(int_2,int_1) = int_3, inference(nnf_transformation, [status(thm)], [f56])).
+cnf(c104, plain, int_sum(int_2,int_1) = int_3, inference(cnf_transformation, [status(esa)], [f56_nnf])).
+cnf(p456, plain, ~holdsAt(X0,at_time(int_2)) | releasedAt(X0,at_time(int_3)) | holdsAt(X0,at_time(int_sum(int_2,int_1))) | happens(sk4(X0,int_2),at_time(int_2)), inference(superposition, [status(thm)], [c104, c15])).
+cnf(p457, plain, ~holdsAt(X0,at_time(int_2)) | releasedAt(X0,at_time(int_3)) | holdsAt(X0,at_time(int_3)) | happens(sk4(X0,int_2),at_time(int_2)), inference(evaluation, [status(thm)], [p456, theory(arithmetic)])).
+fof(sdef32, definition, (spl32 <=> (holdsAt(spilling,at_time(int_2)))), introduced(definition, [new_symbols(naming, [spl32])], [avatar_definition])).
+cnf(p1426, plain, (holdsAt(spilling,at_time(int_2)) | ~spl32), inference(avatar_component_clause, [status(thm)], [sdef32])).
+cnf(p16821, plain, (releasedAt(spilling,at_time(int_3)) | holdsAt(spilling,at_time(int_3)) | happens(sk4(spilling,int_2),at_time(int_2)) | ~spl32), inference(resolution, [status(thm)], [p457, p1426])).
+cnf(c79, plain, ~holdsAt(spilling,at_time(int_3)), inference(cnf_transformation, [status(esa)], [f31_sk])).
+cnf(p16822, plain, (releasedAt(spilling,at_time(int_3)) | happens(sk4(spilling,int_2),at_time(int_2)) | ~spl32), inference(resolution, [status(thm)], [p16821, c79])).
+fof(sdef130, definition, (spl130 <=> (~releasedAt(spilling,at_time(int_3)))), introduced(definition, [new_symbols(naming, [spl130])], [avatar_definition])).
+cnf(p3088, plain, (~releasedAt(spilling,at_time(int_3)) | ~spl130), inference(avatar_component_clause, [status(thm)], [sdef130])).
+cnf(p16823, plain, (happens(sk4(spilling,int_2),at_time(int_2)) | ~spl32 | ~spl130), inference(resolution, [status(thm)], [p16822, p3088])).
+cnf(p16841, plain, (int_2 = int_0 | holdsAt(filling,at_time(int_2)) | ~spl32 | ~spl130), inference(resolution, [status(thm)], [c68, p16823])).
+fof(sdef38, definition, (spl38 <=> (~holdsAt(filling,at_time(int_2)))), introduced(definition, [new_symbols(naming, [spl38])], [avatar_definition])).
+cnf(p1452, plain, (~holdsAt(filling,at_time(int_2)) | ~spl38), inference(avatar_component_clause, [status(thm)], [sdef38])).
+cnf(p16842, plain, (int_2 = int_0 | ~spl32 | ~spl38 | ~spl130), inference(resolution, [status(thm)], [p16841, p1452])).
+cnf(p16843, plain, ($false | ~spl32 | ~spl38 | ~spl130), inference(evaluation, [status(thm)], [p16842, theory(arithmetic)])).
+cnf(sct23, plain, (~spl32 | ~spl38 | ~spl130), inference(avatar_contradiction_clause, [status(thm)], [p16843])).
+fof(f53, axiom, int_sum(int_1,int_1) = int_2, introduced(theory_axiom, [])).
+fof(f53_nnf, plain, int_sum(int_1,int_1) = int_2, inference(nnf_transformation, [status(thm)], [f53])).
+cnf(c101, plain, int_sum(int_1,int_1) = int_2, inference(cnf_transformation, [status(esa)], [f53_nnf])).
+fof(f8, axiom, (! [Event,Time,Fluent] : ((happens(Event,at_time(Time)) & initiates(Event,Fluent,at_time(Time))) => holdsAt(Fluent,at_time(int_sum(Time,int_1))))), file('input', happens_holds)).
+fof(f8_nnf, plain, ! [Event,Time,Fluent] : (((~(happens(Event,at_time(Time))) | ~(initiates(Event,Fluent,at_time(Time)))) | holdsAt(Fluent,at_time(int_sum(Time,int_1))))), inference(nnf_transformation, [status(thm)], [f8])).
+fof(f8_sk, plain, ! [Event,Time,Fluent] : (((~(happens(Event,at_time(Time))) | ~(initiates(Event,Fluent,at_time(Time)))) | holdsAt(Fluent,at_time(int_sum(Time,int_1))))), inference(skolemisation, [status(esa)], [f8_nnf])).
+cnf(c26, plain, ~happens(X0,at_time(X1)) | ~initiates(X0,X2,at_time(X1)) | holdsAt(X2,at_time(int_sum(X1,int_1))), inference(cnf_transformation, [status(esa)], [f8_sk])).
+cnf(p349, plain, ~happens(X0,at_time(int_1)) | ~initiates(X0,X1,at_time(int_1)) | holdsAt(X1,at_time(int_2)), inference(superposition, [status(thm)], [c101, c26])).
+cnf(c50, plain, initiates(X0,X1,at_time(X2)) | tag_event(X0) != overflow | tag_fluent(X1) != spilling, inference(cnf_transformation, [status(esa)], [f19_sk])).
+fof(f69, axiom, tag_event(overflow) = overflow, introduced(definition, [new_symbols(definition, [tag_event])])).
+fof(f69_nnf, plain, tag_event(overflow) = overflow, inference(nnf_transformation, [status(thm)], [f69])).
+cnf(c117, plain, tag_event(overflow) = overflow, inference(cnf_transformation, [status(esa)], [f69_nnf])).
+cnf(p272, plain, initiates(overflow,X0,at_time(X1)) | tag_fluent(X0) != spilling, inference(resolution, [status(thm)], [c50, c117])).
+fof(f72, axiom, tag_fluent(spilling) = spilling, introduced(definition, [new_symbols(definition, [tag_fluent])])).
+fof(f72_nnf, plain, tag_fluent(spilling) = spilling, inference(nnf_transformation, [status(thm)], [f72])).
+cnf(c120, plain, tag_fluent(spilling) = spilling, inference(cnf_transformation, [status(esa)], [f72_nnf])).
+cnf(p273, plain, initiates(overflow,spilling,at_time(X0)), inference(resolution, [status(thm)], [p272, c120])).
+cnf(p1424, plain, ~happens(overflow,at_time(int_1)) | holdsAt(spilling,at_time(int_2)), inference(resolution, [status(thm)], [p349, p273])).
+cnf(ssp21, plain, (spl31 | spl32), inference(avatar_split_clause, [status(thm)], [p1424, sdef31, sdef32])).
+fof(f9, axiom, (! [Event,Time,Fluent] : ((happens(Event,at_time(Time)) & terminates(Event,Fluent,at_time(Time))) => ~ (holdsAt(Fluent,at_time(int_sum(Time,int_1)))))), file('input', happens_terminates_not_holds)).
+fof(f9_nnf, plain, ! [Event,Time,Fluent] : (((~(happens(Event,at_time(Time))) | ~(terminates(Event,Fluent,at_time(Time)))) | ~(holdsAt(Fluent,at_time(int_sum(Time,int_1)))))), inference(nnf_transformation, [status(thm)], [f9])).
+fof(f9_sk, plain, ! [Event,Time,Fluent] : (((~(happens(Event,at_time(Time))) | ~(terminates(Event,Fluent,at_time(Time)))) | ~(holdsAt(Fluent,at_time(int_sum(Time,int_1)))))), inference(skolemisation, [status(esa)], [f9_nnf])).
+cnf(c27, plain, ~happens(X0,at_time(X1)) | ~terminates(X0,X2,at_time(X1)) | ~holdsAt(X2,at_time(int_sum(X1,int_1))), inference(cnf_transformation, [status(esa)], [f9_sk])).
+cnf(p357, plain, ~happens(X0,at_time(int_1)) | ~terminates(X0,X1,at_time(int_1)) | ~holdsAt(X1,at_time(int_2)), inference(superposition, [status(thm)], [c101, c27])).
+fof(f20, axiom, (! [Event,Fluent,Time] : (terminates(Event,Fluent,at_time(Time)) <=> ((tag_event(Event) = tapOff & tag_fluent(Fluent) = filling) | (tag_event(Event) = overflow & tag_fluent(Fluent) = filling)))), file('input', terminates_all_defn)).
+fof(f20_nnf, plain, ! [Event,Fluent,Time] : (((~(terminates(Event,Fluent,at_time(Time))) | ((tag_event(Event) = tapOff & tag_fluent(Fluent) = filling) | (tag_event(Event) = overflow & tag_fluent(Fluent) = filling))) & (terminates(Event,Fluent,at_time(Time)) | ((tag_event(Event) != tapOff | tag_fluent(Fluent) != filling) & (tag_event(Event) != overflow | tag_fluent(Fluent) != filling))))), inference(nnf_transformation, [status(thm)], [f20])).
+fof(f20_sk, plain, ! [Event,Fluent,Time] : (((~(terminates(Event,Fluent,at_time(Time))) | ((tag_event(Event) = tapOff & tag_fluent(Fluent) = filling) | (tag_event(Event) = overflow & tag_fluent(Fluent) = filling))) & (terminates(Event,Fluent,at_time(Time)) | ((tag_event(Event) != tapOff | tag_fluent(Fluent) != filling) & (tag_event(Event) != overflow | tag_fluent(Fluent) != filling))))), inference(skolemisation, [status(esa)], [f20_nnf])).
+cnf(c58, plain, terminates(X0,X1,at_time(X2)) | tag_event(X0) != overflow | tag_fluent(X1) != filling, inference(cnf_transformation, [status(esa)], [f20_sk])).
+cnf(p289, plain, terminates(overflow,X0,at_time(X1)) | tag_fluent(X0) != filling, inference(resolution, [status(thm)], [c58, c117])).
+cnf(p290, plain, terminates(overflow,filling,at_time(X0)), inference(resolution, [status(thm)], [p289, c118])).
+cnf(p1454, plain, ~happens(overflow,at_time(int_1)) | ~holdsAt(filling,at_time(int_2)), inference(resolution, [status(thm)], [p357, p290])).
+cnf(ssp27, plain, (spl31 | spl38), inference(avatar_split_clause, [status(thm)], [p1454, sdef31, sdef38])).
+cnf(p377, plain, ~happens(X0,at_time(int_1)) | ~releasedAt(X1,at_time(int_2)) | ~initiates(X0,X1,at_time(int_1)), inference(superposition, [status(thm)], [c101, c29])).
+cnf(p1483, plain, ~happens(overflow,at_time(int_1)) | ~releasedAt(spilling,at_time(int_2)), inference(resolution, [status(thm)], [p377, p273])).
+fof(sdef46, definition, (spl46 <=> (~releasedAt(spilling,at_time(int_2)))), introduced(definition, [new_symbols(naming, [spl46])], [avatar_definition])).
+cnf(ssp35, plain, (spl31 | spl46), inference(avatar_split_clause, [status(thm)], [p1483, sdef31, sdef46])).
+cnf(c71, plain, happens(X0,at_time(X1)) | ~holdsAt(waterLevel(int_3),at_time(X1)) | ~holdsAt(filling,at_time(X1)) | tag_event(X0) != overflow, inference(cnf_transformation, [status(esa)], [f24_sk])).
+cnf(p420, plain, happens(overflow,at_time(X0)) | ~holdsAt(waterLevel(int_3),at_time(X0)) | ~holdsAt(filling,at_time(X0)), inference(resolution, [status(thm)], [c71, c117])).
+cnf(c67, plain, ~happens(X0,at_time(X1)) | X1 = int_0 | holdsAt(waterLevel(int_3),at_time(X1)), inference(cnf_transformation, [status(esa)], [f24_sk])).
+cnf(p1498, plain, happens(overflow,at_time(X0)) | ~holdsAt(filling,at_time(X0)) | ~happens(X1,at_time(X0)) | X0 = int_0, inference(resolution, [status(thm)], [p420, c67])).
+cnf(p390, plain, ~happens(tapOn,at_time(X0)) | holdsAt(filling,at_time(int_sum(X0,int_1))), inference(resolution, [status(thm)], [c26, p265])).
+cnf(p391, plain, holdsAt(filling,at_time(int_sum(int_0,int_1))), inference(resolution, [status(thm)], [p390, p130])).
+cnf(p392, plain, holdsAt(filling,at_time(int_1)), inference(evaluation, [status(thm)], [p391, theory(arithmetic)])).
+cnf(p13164, plain, happens(overflow,at_time(int_1)) | ~happens(X0,at_time(int_1)) | int_1 = int_0, inference(resolution, [status(thm)], [p1498, p392])).
+cnf(p13165, plain, happens(overflow,at_time(int_1)) | ~happens(X0,at_time(int_1)), inference(evaluation, [status(thm)], [p13164, theory(arithmetic)])).
+fof(sdef168, definition, (spl168 <=> (! [X0] : (~happens(X0,at_time(int_1))))), introduced(definition, [new_symbols(naming, [spl168])], [avatar_definition])).
+cnf(ssp157, plain, (spl167 | spl168), inference(avatar_split_clause, [status(thm)], [p13165, sdef167, sdef168])).
+cnf(p13167, plain, (~happens(X0,at_time(int_1)) | ~spl168), inference(avatar_component_clause, [status(thm)], [sdef168])).
+cnf(p13213, plain, (~holdsAt(X0,at_time(int_1)) | holdsAt(X0,at_time(int_sum(int_1,int_1))) | releasedAt(X0,at_time(int_1)) | happens(sk7(X0,int_1),at_time(int_1)) | ~spl168), inference(resolution, [status(thm)], [p461, p13167])).
+cnf(p13214, plain, (holdsAt(filling,at_time(int_sum(int_1,int_1))) | releasedAt(filling,at_time(int_1)) | happens(sk7(filling,int_1),at_time(int_1)) | ~spl168), inference(resolution, [status(thm)], [p13213, p392])).
+cnf(p13215, plain, (holdsAt(filling,at_time(int_sum(int_1,int_1))) | releasedAt(filling,at_time(int_1)) | ~spl168), inference(resolution, [status(thm)], [p13214, p13167])).
+cnf(p13216, plain, (holdsAt(filling,at_time(int_sum(int_1,int_1))) | ~spl168), inference(resolution, [status(thm)], [p13215, p395])).
+cnf(p13217, plain, (holdsAt(filling,at_time(int_2)) | ~spl168), inference(evaluation, [status(thm)], [p13216, theory(arithmetic)])).
+cnf(ssp161, plain, (~spl168 | spl30), inference(avatar_split_clause, [status(thm)], [p13217, sdef30])).
+cnf(p15387, plain, (happens(X0,at_time(int_2)) | ~holdsAt(waterLevel(int_3),at_time(int_2)) | tag_event(X0) != overflow | ~spl30), inference(resolution, [status(thm)], [c71, p1423])).
+cnf(p350, plain, ~happens(X0,at_time(int_2)) | ~initiates(X0,X1,at_time(int_2)) | holdsAt(X1,at_time(int_3)), inference(superposition, [status(thm)], [c104, c26])).
+cnf(p1432, plain, ~happens(overflow,at_time(int_2)) | holdsAt(spilling,at_time(int_3)), inference(resolution, [status(thm)], [p350, p273])).
+cnf(p1433, plain, ~happens(overflow,at_time(int_2)), inference(resolution, [status(thm)], [p1432, c79])).
+cnf(p15388, plain, (~holdsAt(waterLevel(int_3),at_time(int_2)) | tag_event(overflow) != overflow | ~spl30), inference(resolution, [status(thm)], [p15387, p1433])).
+cnf(p15389, plain, (~holdsAt(waterLevel(int_3),at_time(int_2)) | ~spl30), inference(resolution, [status(thm)], [p15388, c117])).
+cnf(p15513, plain, (~happens(X0,at_time(int_2)) | int_2 = int_0 | ~spl30), inference(resolution, [status(thm)], [p15389, c67])).
+cnf(p15514, plain, (~happens(X0,at_time(int_2)) | ~spl30), inference(evaluation, [status(thm)], [p15513, theory(arithmetic)])).
+cnf(ssp163, plain, (~spl30 | spl110), inference(avatar_split_clause, [status(thm)], [p15514, sdef110])).
+cnf(p413, plain, releasedAt(X0,at_time(int_2)) | ~releasedAt(X0,at_time(int_3)) | happens(sk7(X0,int_2),at_time(int_2)), inference(superposition, [status(thm)], [c104, c24])).
+cnf(p1584, plain, releasedAt(X0,at_time(int_2)) | ~releasedAt(X0,at_time(int_3)) | int_2 = int_0 | holdsAt(filling,at_time(int_2)), inference(resolution, [status(thm)], [p413, c68])).
+cnf(p1585, plain, releasedAt(X0,at_time(int_2)) | ~releasedAt(X0,at_time(int_3)) | holdsAt(filling,at_time(int_2)), inference(evaluation, [status(thm)], [p1584, theory(arithmetic)])).
+cnf(p16713, plain, (releasedAt(X0,at_time(int_2)) | ~releasedAt(X0,at_time(int_3)) | ~spl38), inference(resolution, [status(thm)], [p1585, p1452])).
+cnf(p1484, plain, (~releasedAt(spilling,at_time(int_2)) | ~spl46), inference(avatar_component_clause, [status(thm)], [sdef46])).
+cnf(p16714, plain, (~releasedAt(spilling,at_time(int_3)) | ~spl38 | ~spl46), inference(resolution, [status(thm)], [p16713, p1484])).
+cnf(ssp178, plain, (~spl38 | ~spl46 | spl130), inference(avatar_split_clause, [status(thm)], [p16714, sdef130])).
+cnf(sat_ref, plain, $false, inference(avatar_sat_refutation, [status(thm)], [ssp21, ssp27, ssp35, ssp157, ssp161, ssp163, ssp178, sct18, sct21, sct23])).
+% SZS output end Proof for input

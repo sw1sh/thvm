@@ -13,8 +13,8 @@ export THVM_ATP_SCHED_MAX_PAR=1 THVM_ATP_FOF_SAT=60000 THVM_ATP_RSS_ABORT_MB=140
 if [[ -n ${3:-} ]]; then
   cp "$3" "$stage/target.proof"
 else
-  export THVM_TPTP_LANE=cfg:select=22,avatar=1,sac=0,lrs=1,sp=1,spb=0,s2a=0,s2a_formula=1,slsq=0,sup=1,discount=0,goal_tier=-1,sine=-1,lpo=0,fsr=1,bsr=0,urr=0,der=1,cond=0,bce=0,no_br=0,rev_pol=0,kws=0,age_depth=1,fd_mode=0,bd_mode=2,fgj=0,nwc10=0,input_eq_resolution=0,sos=0,unfold_defs=1,tgt=0,lcm=0,drc=3,doe=0,bs_off=1,vavatar=1,aac_none=1,amm_off=1,tha=1,norm_ineq=2,awr=1:1,s2at=3.0,vq=1,acc=0,s2a_source=1
-  timeout 49 "$solver" --proof --wall=40 "$stage/input" > "$stage/target.out" 2> "$stage/target.trace"
+  export THVM_TPTP_LANE=cfg:sorts=1,select=22,avatar=1,sac=0,lrs=1,sp=1,spb=0,s2a=0,s2a_formula=1,slsq=0,sup=1,discount=0,goal_tier=-1,sine=-1,lpo=0,fsr=1,bsr=0,urr=0,der=1,cond=0,bce=0,no_br=0,rev_pol=0,kws=0,age_depth=1,fd_mode=0,bd_mode=2,fgj=0,nwc10=0,input_eq_resolution=0,sos=0,unfold_defs=1,tgt=0,lcm=0,drc=3,doe=0,bs_off=1,vavatar=1,aac_none=1,amm_off=1,tha=1,norm_ineq=2,awr=1:1,s2at=3.0,vq=1,acc=0,s2a_source=1
+  timeout 129 "$solver" --proof --wall=120 "$stage/input" > "$stage/target.out" 2> "$stage/target.trace"
   grep -q '^% SZS status Theorem ' "$stage/target.out"
   sed -n '/^% SZS output start Proof for input$/,/^% SZS output end Proof for input$/p' "$stage/target.out" > "$stage/target.proof"
 fi

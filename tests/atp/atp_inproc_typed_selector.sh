@@ -19,7 +19,7 @@ TFF
 export THVM_PROOFCHECK_STRICT=1 THVM_PROOFCHECK_STEPS=0 THVM_PROOFCHECK_ATP=0 THVM_PROOFCHECK_WALL=10 THVM_PROOFCHECK_DBG=1
 export THVM_ATP_SCHED_MAX_PAR=1 THVM_ATP_FOF_SAT=120 THVM_ATP_RSS_ABORT_MB=1400
 export THVM_FOL_TRACE_GIVEN=1 THVM_FOL_TRACE_NEW=1
-cfg=cfg:select=14,sup=1,avatar=0,tha=1,awr=1:0,der=0,fsr=0,bd_mode=2,bs_off=1,lrs=0,discount=1,ev=3,tfa_simple=1,unfold_defs=0
+cfg=cfg:sorts=1,select=14,sup=1,avatar=0,tha=1,awr=1:0,der=0,fsr=0,bd_mode=2,bs_off=1,lrs=0,discount=1,ev=3,tfa_simple=1,unfold_defs=0
 check() {
   timeout 14 "$checker" --check --szs "$stage/$1.proof" > "$stage/$1.check" 2>&1
   grep -Fxq "% SZS status $2 for $1.proof" "$stage/$1.check" || { tail -6 "$stage/$1.check"; exit 1; }

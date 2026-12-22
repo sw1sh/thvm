@@ -750,10 +750,17 @@ static Term fol_ar_eval(Term t, u32 depth) {
 
 static int fol_ar_occurs(Term t, Term x, u32 depth);
 
+// An equation between terms of an infinite arithmetic sort.  Under sorted
+// equality an uninterpreted sort, which may be finite, has a label of its
+// own, so nothing here may count on its size.
+static u8 fol_ar_eq(Term atom) {
+  return fol_atom_is_eq(atom) && term_ext(atom) == FOL_LAB_EQ;
+}
+
 // l is X = t with t free of the variable X.
 static int fol_ar_naked_eq(const FolLit *l, Term x) {
   Term a = l->atom;
-  if (l->sign != 0u || term_tag(a) != TAG_CTR || !fol_atom_is_eq(a)) {
+  if (l->sign != 0u || term_tag(a) != TAG_CTR || !fol_ar_eq(a)) {
     return 0;
   }
   for (u32 k = 0; k < 2u; k++) {
@@ -776,7 +783,7 @@ static int fol_ar_escape(const FolLit *l, Term x) {
   if (term_tag(a) != TAG_CTR) {
     return 0;
   }
-  u8 eq = fol_atom_is_eq(a);
+  u8 eq = fol_ar_eq(a);
   const FolArSym *y = fol_ar_sym_of(a);
   if (eq ? l->sign != 0u : (y == NULL || y->kind != FOL_AR_K_OP || y->op != FOL_AR_LESS)) {
     return 0;
@@ -835,7 +842,7 @@ static void fol_ar_vars(Term t, Term *out, u32 *n, u32 depth) {
 static int fol_ar_lone_side(const FolClause *c, u32 i, Term atom) {
   FolLit li = {.atom = atom, .sign = c->lits[i].sign};
   if (term_tag(atom) != TAG_CTR ||
-      (fol_atom_is_eq(atom) ? li.sign != 0u : !fol_arith_pred(atom))) {
+      (fol_ar_eq(atom) ? li.sign != 0u : !fol_arith_pred(atom))) {
     return 0;
   }
   Term xs[8];
@@ -1085,7 +1092,7 @@ static FolClause *fol_arith_gve_step(const FolClause *c, u8 *redundant) {
   }
   for (u32 i = 0; i < c->n_lits; i++) {
     Term atom = c->lits[i].atom;
-    if (c->lits[i].sign != 1u || term_tag(atom) != TAG_CTR || !fol_atom_is_eq(atom)) {
+    if (c->lits[i].sign != 1u || term_tag(atom) != TAG_CTR || !fol_ar_eq(atom)) {
       continue;
     }
     FolArPoly p;
@@ -1523,7 +1530,7 @@ static FolClause *fol_ar_predecessor(Term eq) {
 // Only cancel after polynomial evaluation has put both constants first.
 static FolClause *fol_ar_offset(const FolClause *c, u8 mode) {
   if (c->n_lits != 1u || c->lits[0].sign || !fol_atom_is_eq(c->lits[0].atom) ||
-      !g_fol_ar_hooks.integer_only || g_fol_tyeq_hi > g_fol_tyeq_lo) {
+      !g_fol_ar_hooks.integer_only || term_ext(c->lits[0].atom) != FOL_LAB_EQ) {
     return NULL;
   }
   if (mode == 2u) {
@@ -2847,7 +2854,7 @@ static int fol_thi_row(FolLit l, u8 neg, Term *xs, u32 *nx, int *vs, FolThiRow *
 // X != t with X a variable outside t: the variable, else 0.
 static Term fol_thi_xeq(FolLit l) {
   Term a = l.atom;
-  if (l.sign != 1u || term_tag(a) != TAG_CTR || !fol_atom_is_eq(a)) {
+  if (l.sign != 1u || term_tag(a) != TAG_CTR || !fol_ar_eq(a)) {
     return 0;
   }
   for (u32 side = 0; side < 2u; side++) {

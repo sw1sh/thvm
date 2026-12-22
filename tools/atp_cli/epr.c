@@ -569,6 +569,11 @@ static const char *g_epr_why = NULL;
 // mode: 1 refuted (with the proof under --proof), 2 a model checked
 // against the records of text, else 0 with g_epr_why.
 static int epr_run(FolClause **cls, int ncl, const char *text, int mode) {
+  // The instances range over every constant, whatever its sort.
+  if (fol_sorted()) {
+    g_epr_why = "sorted equality";
+    return 0;
+  }
   FolIgOpts o = epr_opts(mode);
   FolIg *g = fol_instgen(cls, (u32)ncl, &o);
   int r = 0;

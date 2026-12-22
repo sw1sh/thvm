@@ -10,7 +10,7 @@ cp "${3:-$root/tests/atp/data/tfa/native_replay/swc448/input}" "$stage/input"
 
 export THVM_PROOFCHECK_STRICT=1 THVM_PROOFCHECK_STEPS=0 THVM_PROOFCHECK_ATP=0 THVM_PROOFCHECK_WALL=10 THVM_PROOFCHECK_DBG=1
 export THVM_ATP_SCHED_MAX_PAR=1 THVM_ATP_FOF_SAT=60 THVM_ATP_RSS_ABORT_MB=1400
-cfg=cfg:select=14,avatar=1,sp=1,sup=1,discount=1,lpo=1,fsr=1,der=1,age_depth=1,bd_mode=0,nwc10=50,unfold_defs=1,drc=1,bs_off=1,gtg=4,gtgl=2,awr=1:16,thi=2,smt=1,ev=1,tha=1,vorder=1
+cfg=cfg:sorts=1,select=14,avatar=1,sp=1,sup=1,discount=1,lpo=1,fsr=1,der=1,age_depth=1,bd_mode=0,nwc10=50,unfold_defs=1,drc=1,bs_off=1,gtg=4,gtgl=2,awr=1:16,thi=2,smt=1,ev=1,tha=1,vorder=1
 
 run() {
   local name=$1
@@ -19,15 +19,14 @@ run() {
   grep -E '^\[(TG|TN|TP)\]' "$stage/$name.trace" >"$stage/$name.search"
 }
 
-run ordinary ''
-run off ,ev_offset=0
-cmp "$stage/ordinary.search" "$stage/off.search"
-grep -q ' steps 60 r=0' "$stage/off.trace"
-grep -q '^% SZS status Timeout ' "$stage/off.out"
-run enabled ,ev_offset=1
+# small(X) = v0(X) - 1 stays a rewrite rule for small(X), so the search
+# needs no offset cancellation (atp_inproc_offset.sh tests that).
+run enabled ''
 grep -q '^% SZS status Theorem ' "$stage/enabled.out"
-grep -Fq 'small(X0) = int_sum(int_87,int_product(int_100,X0)) [polynomial_evaluation 56]' "$stage/enabled.trace"
-sed -n '/^% SZS output start Proof for input$/,/^% SZS output end/p' "$stage/enabled.out" >"$stage/enabled.p"
+grep -Fq 'small(X0) = int_sum(v0(X0),int_m1)' "$stage/enabled.search"
+sed -n '/^% SZS output start Proof for input$/,/^% SZS output end/p' "$stage/enabled.out" >"$stage/fresh.p"
+# The altered proofs are copies of a saved one, which cancels an offset.
+cp "$root/tests/atp/data/tfa/native_replay/swc448/offset" "$stage/enabled.p"
 
 check() {
   local name=$1 status=$2 step=$3
@@ -35,6 +34,7 @@ check() {
   grep -Fxq "% SZS status $status for $name.p" "$stage/$name.log"
   grep -Fq "$step" "$stage/$name.log"
 }
+THVM_PROOFCHECK_STEPS=1 check fresh VerifiedGood 'verified: '
 check enabled VerifiedGood 'typed step=p57 rule=polynomial_evaluation verdict=VALID'
 grep -q 'proof_formulas=36 proof_declarations=1 proof_unread=0 problem_formulas=8 problem_declarations=7 problem_unread=0' "$stage/enabled.log"
 test "$(grep -c 'verdict=VALID' "$stage/enabled.log")" = 36

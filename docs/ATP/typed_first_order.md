@@ -46,14 +46,16 @@ arithmetic (item 5 of [Arithmetic (TFA)](#arithmetic-tfa)):
 | Encoding | Attempts, in order (share of the wall) |
 | --- | --- |
 | all theory axioms (`--tfa-axioms=0`) | `FOF_SUP_VAMP` (30%), `TPTP_TFA_VCASC_LANES` (6%), `sup-unfold` (3%), the pre-pass (3%) |
-| order and successor axioms, native sort guards (`--tfa-axioms=1 --tff-guards=2`) | `vamp-pre`, `vamp-lpo`, `vamp-sos`, `vamp-lpo-sac` (10%) |
+| order and successor axioms (`--tfa-axioms=1`) | `vamp-pre`, `vamp-lpo`, `vamp-sos`, `vamp-lpo-sac` (10%) |
 | no axioms (`--tfa-axioms=2`, Vampire's `tha=off`) | `FOF_SUP_TFA_NOAX` (18%), `sup-noax` (8%), `FOF_SUP_TFA_AX2` (10%) |
-| order and successor axioms, native sort guards (`--tfa-axioms=1 --tff-guards=2`) | `FOF_SUP_TFA_NAT` (10%), `FOF_SUP_VAMP` (the rest) |
+| order and successor axioms (`--tfa-axioms=1`) | `FOF_SUP_TFA_NAT` (10%), `FOF_SUP_VAMP` (the rest) |
 
 `TPTP_TFA_VCASC_LANES` (`tools/atp_cli/tptp_portfolio.c`) holds two of
 Vampire's casc strategies for TFA, without the z3 calls (`sas=z3`) the engine
-lacks: alone they prove ITP359_1 and SWW577_2, which no other attempt proves
-within 15 s.
+lacks. Alone they prove ITP359_1 and SWW577_2.
+
+All four have an equality per sort and no sort tags
+([Many-sorted search](#many-sorted-search)).
 
 Set `THVM_TPTP_LANE=vc-tfa-lrs+1002_1` to run the TFA strategy in isolation.
 The lane uses the Otter given-clause loop with a lexicographic path ordering,
@@ -465,6 +467,35 @@ engine and writes the encoding and rewrite chain as TSTP with the shared
 FindProof proof writer. Its equation-encoding proof retains the erased
 signature.
 
+## Many-sorted search
+
+The clausal lanes do not need the tags. With `--tff-guards=2` the erased
+text keeps naked variables as they are and names the equality of each
+uninterpreted sort by a predicate of its own (`thvm_eq_1`, ...). In process,
+all lanes on arithmetic input and every isolated lane search this way. The
+TF0 portfolio runs its first lanes on the tagged clauses it shares with the
+finite model builder, then the rest this way. The arithmetic sorts are infinite
+and share the plain equality. The solver registers these predicates as
+equalities (`fol_set_tyeq_range`, `src/fol/_.c`) and knows the result sort
+of every function (`fol_set_head_sort`), including Skolem functions, which
+take the sort of the position they occur in.
+
+Unifying two arguments of one symbol, or two sides of one equality, always
+pairs terms of equal sort. So clauses stay well sorted under resolution and
+factoring, and only one inference needs a test: an equation with a bare
+variable side, such as `X = a` over a sort of one element, rewrites terms of
+its own sort only (`fol_sort_rewrites`). A term whose sort is unknown is not
+rewritten, and the search then reports no model. For the same reason, a
+clause may drop a disequation or an equation because its domain is
+infinite only when its equality is the plain one.
+
+The finite model builder and the instantiation of
+[function-free problems](epr.md) read tags or guards instead: both work over
+one domain of constants. A proof prints the plain `=`, so the names of the
+equalities never reach the output. `tests/atp/atp_inproc_sorted_equality.sh`
+runs six searches on problems whose sorts have one, two or infinitely many
+elements and replays every proof.
+
 ## Strict replay, step by step
 
 `THVM_PROOFCHECK_STRICT=1` with the original typed problem first tries the
@@ -505,7 +536,7 @@ those.
 
 ## Why it is sound and complete
 
-If the typed problem has a model, reading each `tag_s` as the identity gives
+This section is about the tags and guards. If the typed problem has a model, reading each `tag_s` as the identity gives
 a model of the tagged problem, in which no variable of any sort is a naked
 side of a positive equation after clausification; every sort is then
 monotonic (an extra element can copy an existing one without falsifying a

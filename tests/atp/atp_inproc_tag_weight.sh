@@ -20,7 +20,7 @@ check() {
   timeout 14 "$checker" --check --szs "$stage/$1.proof" > "$stage/$1.check" 2>&1
   grep -Fxq "% SZS status $2 for $1.proof" "$stage/$1.check"
 }
-cfg=cfg:select=0,sup=1,avatar=0,bs_off=1,fsr=0,bsr=0,bd_mode=0,fd_mode=0,der=0,tha=1,updr_off=1,discount=0,goal_tier=-1,awr=1:1,unfold_defs=0,tfa_simple=1
+cfg=cfg:sorts=1,select=0,sup=1,avatar=0,bs_off=1,fsr=0,bsr=0,bd_mode=0,fd_mode=0,der=0,tha=1,updr_off=1,discount=0,goal_tier=-1,awr=1:1,unfold_defs=0,tfa_simple=1
 cat > "$stage/input" <<'INPUT'
 tff(s_type,type,'S$':$tType).
 tff(a_type,type,a:'S$').
@@ -69,7 +69,7 @@ check unit_proof Unknown
 
 # The same search on the large fixture exercises replay of both
 # applications of the definition in the frequency proof.
-cfg=cfg:select=9,avatar=1,sac=0,lrs=1,sp=1,spb=0,s2a=0,sup=1,discount=0,goal_tier=-1,sine=-1,lpo=0,fsr=1,bsr=0,urr=0,der=1,cond=0,bce=0,no_br=0,rev_pol=0,age_depth=1,fd_mode=0,bd_mode=1,fgj=0,nwc10=0,input_eq_resolution=1,sos=0,unfold_defs=1,tgt=0,lcm=0,drc=1,doe=0,bs_off=1,flr=1,vpp.tgt=2,awr=1:1,fsine=1/0/8/0,slsq=on,slsqc=1,vq=1,vavatar=1,acc=0
+cfg=cfg:sorts=1,select=9,avatar=1,sac=0,lrs=1,sp=1,spb=0,s2a=0,sup=1,discount=0,goal_tier=-1,sine=-1,lpo=0,fsr=1,bsr=0,urr=0,der=1,cond=0,bce=0,no_br=0,rev_pol=0,age_depth=1,fd_mode=0,bd_mode=1,fgj=0,nwc10=0,input_eq_resolution=1,sos=0,unfold_defs=1,tgt=0,lcm=0,drc=1,doe=0,bs_off=1,flr=1,vpp.tgt=2,awr=1:1,fsine=1/0/8/0,slsq=on,slsqc=1,vq=1,vavatar=1,acc=0
 fixture=$root/tests/atp/data/tfa/native_replay/itp347
 cp "$fixture/input" "$stage/input"
 run freq 6

@@ -7528,6 +7528,8 @@ int main(void) {
     fol_set_tyeq_range(40u, 42u);
     lits[0].atom = pred2(40u, a, b);
     lits[1].atom = pred2(41u, pred1(L_f, a), pred1(L_f, b));
+    CHECK(fol_scc_tautology(&cl));
+    lits[1].atom = pred2(41u, pred1(L_f, a), pred1(L_d, b));
     CHECK(!fol_scc_tautology(&cl));
     fol_set_tyeq_range(lo, hi);
 

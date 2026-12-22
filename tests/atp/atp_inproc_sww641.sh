@@ -10,7 +10,7 @@ cp "$root/tests/atp/data/tfa/native_replay/sww641/input" "$stage/input"
 export THVM_PROOFCHECK_STRICT=1 THVM_PROOFCHECK_ATP=0 THVM_PROOFCHECK_DBG=1 THVM_PROOFCHECK_WALL=10
 export THVM_ATP_SCHED_MAX_PAR=1 THVM_ATP_FOF_SAT=1800 THVM_ATP_RSS_ABORT_MB=1400
 export THVM_TPTP_TRACE=1 THVM_FOL_TRACE_GIVEN=1 THVM_FOL_TRACE_NEW=1
-cfg=cfg:select=14,avatar=1,sac=0,lrs=0,sp=1,spb=0,s2a=0,slsq=0,sup=1,discount=1,goal_tier=-1,sine=-1,lpo=0,fsr=1,bsr=0,urr=0,der=1,cond=0,bce=0,no_br=0,rev_pol=0,kws=0,age_depth=1,fd_mode=0,bd_mode=2,fgj=0,nwc10=0,input_eq_resolution=1,sos=0,unfold_defs=1,tgt=0,lcm=0,drc=1,doe=0,bs_off=1,vpp.tgt=2,tha=1,ev=3,awr=1:1,fsine=1/0/0/0,tfa_simple=1,int_bijection=2,vq=1,vavatar=1,acc=0,sel_untag=1
+cfg=cfg:sorts=1,select=14,avatar=1,sac=0,lrs=0,sp=1,spb=0,s2a=0,slsq=0,sup=1,discount=1,goal_tier=-1,sine=-1,lpo=0,fsr=1,bsr=0,urr=0,der=1,cond=0,bce=0,no_br=0,rev_pol=0,kws=0,age_depth=1,fd_mode=0,bd_mode=2,fgj=0,nwc10=0,input_eq_resolution=1,sos=0,unfold_defs=1,tgt=0,lcm=0,drc=1,doe=0,bs_off=1,vpp.tgt=2,tha=1,ev=3,awr=1:1,fsine=1/0/0/0,tfa_simple=1,int_bijection=2,vq=1,vavatar=1,acc=0,sel_untag=1
 THVM_TPTP_LANE="$cfg" timeout 18 "$solver" --proof --wall=12 "$stage/input" > "$stage/target.out" 2> "$stage/target.trace"
 grep -q '^% SZS status Theorem ' "$stage/target.out"
 grep -Fq 'sF6 = app2(sF38,sF21) <- (41) [resolve 850,1]' "$stage/target.trace"

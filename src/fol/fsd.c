@@ -77,13 +77,14 @@ static FolClause *cnf_fsd_at(CnfFsd *m, u32 lit, Term t) {
   for (u32 dir = 0; dir < 2u; dir++) {
     Term lhs = term_ctr_at(eq, dir), rhs = term_ctr_at(eq, 1u - dir);
     FolSubst b = m->subst;
-    if (!fol_match(lhs, t, &b) || !cnf_fsd_bound(rhs, &b, 0u)) {
+    if (!fol_sort_rewrites(lhs, term_ext(eq), t) || !fol_match(lhs, t, &b) ||
+        !cnf_fsd_bound(rhs, &b, 0u)) {
       continue;
     }
     u64 mark = HEAP_NEXT, gc = gc_count(), calls = cnf_kbo_call_count();
     Term by = fol_subst_apply(rhs, &b);
     if (cnf_compare(m->s, t, by) == KBO_GT) {
-      FolLit instance = {term_new_ctr(FOL_LAB_EQ, (Term[]){t, by}, 2u), 0u};
+      FolLit instance = {term_new_ctr(term_ext(eq), (Term[]){t, by}, 2u), 0u};
       const FolClause *c = m->target;
       for (u32 i = 0; i < c->n_lits; i++) {
         if (m->used[i] || cnf_flr_cmp(m->s, &instance, &c->lits[i]) != KBO_LT) {
@@ -180,12 +181,12 @@ static FolClause *cnf_fsd_context(CnfFsd *m, u32 pos) {
 }
 
 static u8 cnf_fsd_equation(FolLit l) {
-  return !l.sign && fol_atom_is_eq(l.atom) && term_ext(l.atom) == FOL_LAB_EQ;
+  return !l.sign && fol_atom_is_eq(l.atom);
 }
 
 static FolClause *cnf_fsd_rewrite(CnfState *s, const FolClause *target, const FolClause *side) {
   if (side->n_lits < 2u || side->n_lits > target->n_lits || target->n_lits > FOL_MAX_LITS ||
-      !cnf_has_ordering(s) || g_fol_tyeq_hi > g_fol_tyeq_lo) {
+      !cnf_has_ordering(s)) {
     return NULL;
   }
   CnfFsd m = {.s = s, .target = target, .side = side, .fuel = 65536u,

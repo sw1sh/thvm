@@ -22,6 +22,12 @@ check() {
   grep -q "^% SZS status $2 " "$stage/$1.check"
   grep -Fq "$3" "$stage/$1.check"
 }
+# A fresh proof must replay; the altered ones are copies of a saved proof.
+fresh() {
+  mv "$stage/enabled.proof" "$stage/fresh.proof"
+  THVM_PROOFCHECK_STEPS=1 check fresh VerifiedGood 'verified: '
+  cp "$root/tests/atp/data/tfa/smt-$1.proof" "$stage/enabled.proof"
+}
 cp "$fixture" "$stage/input"
 run ordinary ''
 run recent ,smt_fun=1
@@ -32,6 +38,7 @@ grep -q '^% SZS status Timeout ' "$stage/ordinary.out"
 run enabled ,smt_fun=3
 grep -q '^% SZS status Theorem ' "$stage/enabled.out"
 grep -Fq 'model arithmetic conflict: step=2 ' "$stage/enabled.search"
+fresh index
 check enabled VerifiedGood 'erased TFF verified: 50 records'
 for id in p32 p33 p37 sat_ref; do
   grep -Eq "erased TFF step=$id rule=.*verdict=VALID" "$stage/enabled.check"
@@ -87,6 +94,7 @@ grep -q '^% SZS status Timeout ' "$stage/declared.out"
 run enabled ,smt_fun=4
 grep -q '^% SZS status Theorem ' "$stage/enabled.out"
 grep -Fq 'model arithmetic conflict: step=6 ' "$stage/enabled.search"
+fresh witness
 check enabled VerifiedGood 'erased TFF verified: 47 records'
 reject witness_upper p37 's/int_less(sk0,t)/int_less(m,t)/'
 reject witness_lower p37 's/int_less(sk0,m)/int_less(m,sk0)/'
@@ -114,6 +122,7 @@ grep -q '^% SZS status Timeout ' "$stage/definitions_old.out"
 run enabled ,vpp.tgt=1,smt_fun=4
 grep -q '^% SZS status Theorem ' "$stage/enabled.out"
 grep -Fq 'int_sum(sF0,int_1) = sF2' "$stage/enabled.search"
+fresh definitions
 check enabled VerifiedGood 'erased TFF verified: 64 records'
 reject array_witness p51 's/sk1/sk0/g'
 reject array_argument vppi0 's/mid(b)/mid(sk0)/' p51

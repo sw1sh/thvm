@@ -150,7 +150,7 @@ static Term fol_cancel_atom(Term atom) {
     if (!op) {
       op = fol_ar_sym_of(b);
     }
-    if (!op || g_fol_tyeq_hi > g_fol_tyeq_lo) {
+    if (!op) {
       return 0;
     }
   } else if (!op || op->kind != FOL_AR_K_OP || op->op != FOL_AR_LESS) {

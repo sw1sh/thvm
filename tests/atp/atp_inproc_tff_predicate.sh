@@ -10,7 +10,7 @@ sed 's/c:label>box/c:box/;s/c(d)/c/g' "$root/tests/atp/data/tfa/int-bijection.p"
 cp "$stage/original" "$stage/input"
 export THVM_PROOFCHECK_STRICT=1 THVM_PROOFCHECK_STEPS=0 THVM_PROOFCHECK_ATP=0 THVM_PROOFCHECK_WALL=10 THVM_PROOFCHECK_DBG=1
 export THVM_ATP_SCHED_MAX_PAR=1 THVM_ATP_FOF_SAT=120 THVM_ATP_RSS_ABORT_MB=1400
-cfg=cfg:avatar=1,acc=0,vavatar=1,smt=1,tha=1,sup=1,discount=1,unfold_defs=0,der=1,updr_off=1,fsr=0,bs_off=1
+cfg=cfg:sorts=1,avatar=1,acc=0,vavatar=1,smt=1,tha=1,sup=1,discount=1,unfold_defs=0,der=1,updr_off=1,fsr=0,bs_off=1
 
 check() {
   timeout 14 "$checker" --check --szs "$stage/$1.proof" > "$stage/$1.check" 2>&1

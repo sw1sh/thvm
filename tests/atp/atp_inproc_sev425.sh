@@ -9,7 +9,7 @@ trap 'rm -rf "$stage"' EXIT
 export THVM_PROOFCHECK_STRICT=1 THVM_PROOFCHECK_ATP=0 THVM_PROOFCHECK_DBG=1 THVM_PROOFCHECK_WALL=10
 export THVM_ATP_SCHED_MAX_PAR=1 THVM_ATP_FOF_SAT=1800 THVM_ATP_RSS_ABORT_MB=1400
 export THVM_TPTP_TRACE=1 THVM_FOL_TRACE_GIVEN=1 THVM_FOL_TRACE_NEW=1
-cfg=cfg:select=14,avatar=1,sac=0,lrs=0,sp=9,spb=0,s2a=0,slsq=0,sup=1,discount=1,goal_tier=-1,sine=-1,lpo=1,fsr=0,bsr=0,urr=0,der=1,cond=0,bce=0,no_br=0,rev_pol=0,kws=0,age_depth=1,fd_mode=0,bd_mode=2,fgj=0,nwc10=10,input_eq_resolution=0,sos=0,unfold_defs=1,tgt=0,lcm=0,drc=1,doe=0,bs_off=1,vpp.tgt=2,tha=1,ev=1,awr=1:1,vq=1,vavatar=1,acc=0,tfa_simple=1,sel_untag=1,tfa_fsine=1/2/0/0,tfa_iff=2
+cfg=cfg:sorts=1,select=14,avatar=1,sac=0,lrs=0,sp=9,spb=0,s2a=0,slsq=0,sup=1,discount=1,goal_tier=-1,sine=-1,lpo=1,fsr=0,bsr=0,urr=0,der=1,cond=0,bce=0,no_br=0,rev_pol=0,kws=0,age_depth=1,fd_mode=0,bd_mode=2,fgj=0,nwc10=10,input_eq_resolution=0,sos=0,unfold_defs=1,tgt=0,lcm=0,drc=1,doe=0,bs_off=1,vpp.tgt=2,tha=1,ev=1,awr=1:1,vq=1,vavatar=1,acc=0,tfa_simple=1,sel_untag=1,tfa_fsine=1/2/0/0,tfa_iff=2
 run_case() {
   local fixture=$root/tests/atp/data/tfa/native_replay/$1
   cp "$fixture/input" "$stage/input"

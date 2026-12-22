@@ -84,8 +84,7 @@ static int cnf_smt_table_rows(const FolLit *lits, u32 n, Term read, Term index, 
 }
 
 static void cnf_smt_table(CnfState *s, const u32 *ids, u32 n) {
-  if (n < 5u || !g_fol_ar_hooks.int_result || !g_fol_ar_hooks.int_constant ||
-      g_fol_tyeq_hi > g_fol_tyeq_lo) {
+  if (n < 5u || !g_fol_ar_hooks.int_result || !g_fol_ar_hooks.int_constant) {
     return;
   }
   FolLit lits[CNF_AR_CAND];

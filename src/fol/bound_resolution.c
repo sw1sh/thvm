@@ -145,8 +145,7 @@ static void cnf_gen_bound_resolution(CnfState *s, u32 given) {
     }
     return;
   }
-  if (s->no_br || !g_fol_ar_hooks.integer_only || g_fol_tyeq_hi > g_fol_tyeq_lo ||
-      !cnf_uwa_live(s, given)) {
+  if (s->no_br || !g_fol_ar_hooks.integer_only || !cnf_uwa_live(s, given)) {
     return;
   }
   u8 ground = !s->cnvars[given];

@@ -468,8 +468,7 @@ static u8 fol_scc_unsat(FolScc *cc) {
 // Vampire Inferences/EquationalTautologyRemoval.cpp:27-92. The complements
 // must conflict by themselves, independent of any AVATAR assignment.
 static u8 fol_scc_tautology(const FolClause *c) {
-  if (c == NULL || c->n_lits < 2u || c->n_lits > FOL_MAX_LITS || c->lits == NULL ||
-      g_fol_tyeq_lo < g_fol_tyeq_hi) {
+  if (c == NULL || c->n_lits < 2u || c->n_lits > FOL_MAX_LITS || c->lits == NULL) {
     return 0u;
   }
   u8 take[FOL_MAX_LITS] = {0};
@@ -479,7 +478,7 @@ static u8 fol_scc_tautology(const FolClause *c) {
     if (l.sign > 1u || term_tag(l.atom) != TAG_CTR || term_ctr_n(l.atom) > REWRITE_MAX_ARITY) {
       return 0u;
     }
-    if (term_ext(l.atom) == FOL_LAB_EQ) {
+    if (fol_label_is_eq(term_ext(l.atom))) {
       if (term_ctr_n(l.atom) != 2u) {
         return 0u;
       }
@@ -493,7 +492,7 @@ static u8 fol_scc_tautology(const FolClause *c) {
   }
   for (u32 i = 0u; i < c->n_lits; i++) {
     FolLit l = c->lits[i];
-    if (term_ext(l.atom) == FOL_LAB_EQ) {
+    if (fol_label_is_eq(term_ext(l.atom))) {
       continue;
     }
     for (u32 j = 0u; j < i; j++) {

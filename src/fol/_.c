@@ -44,10 +44,11 @@ static u32 g_fol_lit_limit = FOL_WIDE_LITS;
 // FOL_MAX_LITS, one past the variable
 // range, a failed allocation, a position past a walker's depth bound, a
 // key past the substitution trees' bounds (vtree.c), a conclusion past
-// the generation walkers' bounds (vgen.c), or a nonredundant simplification.
+// the generation walkers' bounds (vgen.c), a nonredundant simplification, or
+// a term of unknown sort left unrewritten (fol_sort_rewrites).
 typedef enum {
   FOL_LOST_LITS, FOL_LOST_VARS, FOL_LOST_ALLOC, FOL_LOST_DEPTH,
-  FOL_LOST_VTREE, FOL_LOST_VGEN, FOL_LOST_REDUNDANCY, FOL_LOST_NWHY
+  FOL_LOST_VTREE, FOL_LOST_VGEN, FOL_LOST_REDUNDANCY, FOL_LOST_SORT, FOL_LOST_NWHY
 } FolLostWhy;
 
 typedef struct {
@@ -250,15 +251,74 @@ fn u8 fol_clause_is_empty(const FolClause *c) {
 // position handling.
 #define FOL_LAB_EQ 0u
 
-// Optional contiguous range [g_fol_tyeq_lo, g_fol_tyeq_hi) of native
-// sort-indexed equality predicates (monomorphic TF0, --tff-guards=2).
+// Many-sorted equality (monomorphic typed input, --tff-guards=2): the
+// contiguous labels [g_fol_tyeq_lo, g_fol_tyeq_hi) are the equality
+// predicates of the uninterpreted sorts, and FOL_LAB_EQ is that of the
+// arithmetic ones.  g_fol_head_sort maps a function label to 1 + the
+// equality of its result sort, 0 where that is unknown.  Unifying two
+// arguments of one symbol, or two sides of one equality, always pairs
+// equal sorts, so clauses stay well-sorted as long as a bare variable side
+// only rewrites terms of its own sort (fol_sort_rewrites).
 // Default [0, 0) adds zero work for untyped runs.
-static u32 g_fol_tyeq_lo = 0u;
-static u32 g_fol_tyeq_hi = 0u;
+#define FOL_SORT_UNKNOWN (~0u)
+static u32  g_fol_tyeq_lo       = 0u;
+static u32  g_fol_tyeq_hi       = 0u;
+static u32 *g_fol_head_sort     = NULL;
+static u32  g_fol_head_sort_cap = 0u;
 
 fn void fol_set_tyeq_range(u32 lo, u32 hi) {
   g_fol_tyeq_lo = lo;
   g_fol_tyeq_hi = hi;
+  if (g_fol_head_sort != NULL) {
+    memset(g_fol_head_sort, 0, (size_t)g_fol_head_sort_cap * sizeof *g_fol_head_sort);
+  }
+}
+
+fn u8 fol_sorted(void) {
+  return g_fol_tyeq_hi > g_fol_tyeq_lo;
+}
+
+// eq_lab FOL_SORT_UNKNOWN forgets lab's sort: a freed label may come back
+// for a symbol of another one.
+fn void fol_set_head_sort(u32 lab, u32 eq_lab) {
+  if (lab >= g_fol_head_sort_cap) {
+    if (eq_lab == FOL_SORT_UNKNOWN) {
+      return;
+    }
+    u32 cap = (g_fol_head_sort_cap == 0u) ? 1024u : g_fol_head_sort_cap;
+    while (cap <= lab) {
+      cap *= 2u;
+    }
+    u32 *ns = (u32 *)fol_scratch_realloc(g_fol_head_sort, (size_t)cap * sizeof *ns);
+    if (ns == NULL) {
+      return;
+    }
+    memset(ns + g_fol_head_sort_cap, 0, (size_t)(cap - g_fol_head_sort_cap) * sizeof *ns);
+    g_fol_head_sort     = ns;
+    g_fol_head_sort_cap = cap;
+  }
+  g_fol_head_sort[lab] = eq_lab + 1u;
+}
+
+// The equality of the sort of a term headed by lab, or FOL_SORT_UNKNOWN.
+fn u32 fol_head_sort(u32 lab) {
+  if (lab < g_fol_head_sort_cap && g_fol_head_sort[lab] != 0u) {
+    return g_fol_head_sort[lab] - 1u;
+  }
+  return fol_arith_symbol(lab) ? FOL_LAB_EQ : FOL_SORT_UNKNOWN;
+}
+
+// May side, a side of an equation of label eq_lab, rewrite the non-variable
+// term sub?
+fn u8 fol_sort_rewrites(Term side, u32 eq_lab, Term sub) {
+  if (!fol_sorted() || term_tag(side) != TAG_FVR) {
+    return 1u;
+  }
+  u32 sort = fol_head_sort(term_ext(sub));
+  if (sort == FOL_SORT_UNKNOWN) {
+    fol_lost(FOL_LOST_SORT);
+  }
+  return sort == eq_lab;
 }
 
 fn u8 fol_label_is_eq(u32 lab) {
@@ -306,7 +366,7 @@ static FolClause *fol_paramodulate_site(const FolClause *eq_clause, u32 eq_idx, 
   if (!sub) {
     sub = cp_subterm_at(target_atom, path, path_len);
   }
-  if (!sub || term_tag(sub) == TAG_FVR) {
+  if (!sub || term_tag(sub) == TAG_FVR || !fol_sort_rewrites(s, term_ext(eq_atom), sub)) {
     return NULL;
   }
   u32 offset = ground ? 0u : FOL_RENAME_OFFSET;

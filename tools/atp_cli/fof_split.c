@@ -3106,6 +3106,7 @@ typedef struct {
   u8     tfa_descent;
   u8     tf0_projection;
   u8     tfa_iff;
+  u8     sorts;             // of an isolated typed lane: 0 equality per sort, 1 tags, 2 guards
   AtpSineOptions tfa_fsine; // isolated TFA lane, before sort erasure, zero tolerance disables
 } FofPpCfg;
 
@@ -3693,23 +3694,14 @@ static int fof_tgt_term_eq(Term a, Term b, u32 depth) {
   return 1;
 }
 
+static void tff_native_sorts(FolClause **cls, int ncl);
+
 static u32 fof_tgt_eq_lab_for(u32 lab) {
-  if (g_te_native_neq == 0) {
+  if (!fol_sorted()) {
     return FOL_LAB_EQ;
   }
-  int ix = pc_ix_of(lab);
-  if (ix < 0 || ix >= pc_nsyms || pc_sym[ix] == NULL) {
-    return PC_NOT_FOUND;
-  }
-  const char *eq_name = tff_native_fun_eq_name(pc_sym[ix]);
-  if (eq_name == NULL) {
-    return PC_NOT_FOUND;
-  }
-  u32 el = pc_lookup_n(eq_name, strlen(eq_name));
-  if (el == PC_NOT_FOUND || !fol_label_is_eq(el)) {
-    return PC_NOT_FOUND;
-  }
-  return el;
+  u32 sort = fol_head_sort(lab);
+  return (sort == FOL_SORT_UNKNOWN) ? PC_NOT_FOUND : sort;
 }
 
 // Returns 1 if t is ground (contains no TAG_FVR) within depth cap.
@@ -4676,6 +4668,9 @@ static int fof_clausal_prepass_body(FolClause **cls, const u8 *ccnj, int ncl,
       }
       tgt_sk[n_tgt] = g_fol_skolem_next++;
       tgt_lab[n_tgt] = FOL_LAB_SKOLEM_BASE + tgt_sk[n_tgt];
+      if (fol_sorted()) {
+        fol_set_head_sort(tgt_lab[n_tgt], tgt_eq[n_tgt]);
+      }
       n_tgt++;
     }
   }
@@ -5384,8 +5379,7 @@ static u8 fof_vpp_protect(void *ctx, u32 lab) {
 
 static u32 fof_vpp_eq_lab(void *ctx, u32 fun) {
   (void)ctx;
-  u32 eq = fof_tgt_eq_lab_for(fun);
-  return eq == PC_NOT_FOUND ? FOL_LAB_EQ : eq;
+  return fof_tgt_eq_lab_for(fun);
 }
 
 static u8 *fof_vpp_candidates(const u8 *ccnj, int ncl, u8 ss, const u8 *guessed);
@@ -8938,6 +8932,9 @@ static void tp_fof_load_raw(TpProblem *tp, const char *text, FolClause ***clause
 
   if (arith_attach != NULL) {
     arith_attach();
+  }
+  if (fol_sorted()) {
+    tff_native_sorts(cls, ncl);
   }
   // Fresh names: the pc_intern table now holds every problem symbol.
   fof_fresh_const(g_fof_true_name, sizeof g_fof_true_name);

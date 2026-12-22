@@ -10,7 +10,7 @@ trap 'rm -rf "$stage"' EXIT
 export THVM_PROOFCHECK_STRICT=native THVM_PROOFCHECK_STEPS=0 THVM_PROOFCHECK_ATP=0 THVM_PROOFCHECK_WALL=10
 export THVM_TPTP_TRACE=1 THVM_ATP_SCHED_MAX_PAR=1 THVM_ATP_FOF_SAT=120 THVM_ATP_RSS_ABORT_MB=1400
 export THVM_FOL_TRACE_GIVEN=1 THVM_FOL_TRACE_NEW=1
-cfg=cfg:select=1,avatar=0
+cfg=cfg:sorts=1,select=1,avatar=0
 run() {
   THVM_TPTP_LANE="$cfg$2" timeout 12 "$solver" --proof --wall=6 "$stage/input" >"$stage/$1.out" 2>"$stage/$1.trace"
   grep -Eq "^% SZS status ($3) " "$stage/$1.out"

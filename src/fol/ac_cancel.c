@@ -204,7 +204,7 @@ static u8 cnf_ac_unit(const CnfState *s, u32 id) {
 }
 
 static void cnf_ac_cancel(CnfState *s, u32 given) {
-  if (!s->sup_on || s->sos_on || g_fol_tyeq_hi > g_fol_tyeq_lo || s->step >= 256u ||
+  if (!s->sup_on || s->sos_on || s->step >= 256u ||
       !cnf_ac_unit(s, given)) {
     return;
   }

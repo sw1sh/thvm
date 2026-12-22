@@ -2257,10 +2257,8 @@ static void test_native_sort_encoding(void) {
   setenv("THVM_TFF_GUARDS", "2", 1);
   setenv("THVM_ATP_TYPED_PROOF", "1", 1);
   g_cli_want_proof = 1;
-  // 1. Multi-sorted retraction equation keeps unit shape. j(i(X)) = X has a
-  // naked variable of s1, so s1 is not monotonic and keeps its sort tag even
-  // under sort-indexed equality (a naked variable of a finite sort would
-  // otherwise paramodulate into other sorts); s2 needs none.
+  // 1. Multi-sorted retraction equation keeps unit shape and the side X bare:
+  // the search rewrites with X only terms of its sort (fol_sort_rewrites).
   const char *retract_prob =
       "tff(s1_t,type,s1:$tType). tff(s2_t,type,s2:$tType)."
       "tff(i_t,type,i:s1 > s2). tff(j_t,type,j:s2 > s1)."
@@ -2269,11 +2267,10 @@ static void test_native_sort_encoding(void) {
       "tff(ax2,axiom,i(a) = i(b))."
       "tff(goal,conjecture,a = b).";
   char *erased = erase(retract_prob, why, sizeof why);
-  check(erased != NULL && strstr(erased, "thvm_eq_1(tag_s1(a),a)") != NULL &&
-        strstr(erased, "tag_s2") == NULL &&
+  check(erased != NULL && strstr(erased, "tag_") == NULL &&
         strstr(erased, "thvm_eq_1(") != NULL &&
         strstr(erased, "thvm_eq_2(") != NULL,
-        "native sort erase", "emits distinct sort-indexed equalities and tags only the nonmonotonic sort");
+        "native sort erase", "emits distinct sort-indexed equalities and no tags");
   free(erased);
   i10_arena_free();
   tff_native_reset();

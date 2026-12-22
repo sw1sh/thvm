@@ -316,6 +316,14 @@ static void prov_ser_push(u32 *n, u8 kind, Term t, const char *s) {
   g_prov_ser[(*n)++] = (ProvSerItem){ t, s, kind };
 }
 
+// Whether an equation is X = Y over one uninterpreted sort. Only its label
+// tells the sort, so it is printed as that label's predicate, which the typed
+// proof writer turns back into an equation (tff_proof_form).
+static int prov_sorted_variables(Term eq) {
+  return term_ext(eq) != FOL_LAB_EQ && term_tag(term_ctr_at(eq, 0u)) == TAG_FVR &&
+         term_tag(term_ctr_at(eq, 1u)) == TAG_FVR;
+}
+
 static void prov_ser_formula(Term f, const ProvRec *pr,
                              char *buf, size_t cap, size_t *o) {
   char nm[PC_NAME + 16];
@@ -397,7 +405,7 @@ static void prov_ser_formula(Term f, const ProvRec *pr,
       break;
     }
     default:   // atom
-      if (fol_label_is_eq(lab) && k == 2u) {
+      if (fol_label_is_eq(lab) && k == 2u && !prov_sorted_variables(g)) {
         prov_ser_push(&n, PROV_SER_TERM, term_ctr_at(g, 1u), NULL);
         prov_ser_push(&n, PROV_SER_TEXT, 0, " = ");
         prov_ser_push(&n, PROV_SER_TERM, term_ctr_at(g, 0u), NULL);
@@ -527,7 +535,7 @@ static char *prov_clause_text(const FolClause *c) {
   for (u32 i = 0; i < c->n_lits; i++) {
     if (i > 0) prov_emit_s(buf, sizeof buf, &o, " | ");
     Term a = c->lits[i].atom;
-    if (fol_atom_is_eq(a)) {
+    if (fol_atom_is_eq(a) && !prov_sorted_variables(a)) {
       prov_ser_term(term_ctr_at(a, 0u), NULL, buf, sizeof buf, &o);
       prov_emit_s(buf, sizeof buf, &o, c->lits[i].sign ? " != " : " = ");
       prov_ser_term(term_ctr_at(a, 1u), NULL, buf, sizeof buf, &o);

@@ -36,7 +36,7 @@ typedef struct {
 typedef struct {
   u32  (*fresh)(void *ctx, const char *name, u32 arity, u8 pred);   // a new symbol's label, 0 if the name is taken
   u8   (*protect)(void *ctx, u32 lab);   // interpreted or built-in: never removed or defined away
-  u32  (*eq_lab)(void *ctx, u32 fun);    // the equality between terms headed by fun
+  u32  (*eq_lab)(void *ctx, u32 fun);    // the equality between terms headed by fun, ~0u unknown
   void  *ctx;
 } VppHooks;
 
@@ -2141,7 +2141,8 @@ static Term vpp_tgt_term(Vpp *v, VppTgt *g, Term t) {
   if (!vpp_tgt_reserve(g)) {
     return t;
   }
-  if (vpp_weight(t) <= nv + 1u) {
+  u32 eq = v->hooks.eq_lab != NULL ? v->hooks.eq_lab(v->hooks.ctx, term_ext(t)) : FOL_LAB_EQ;
+  if (vpp_weight(t) <= nv + 1u || eq == ~0u) {
     vpp_tgt_add(g, (VppTgtDef){ key, hash, 0u, -1 });
     return t;
   }
@@ -2162,7 +2163,9 @@ static Term vpp_tgt_term(Vpp *v, VppTgt *g, Term t) {
     return t;
   }
   Term sides[2] = { t, res };
-  u32  eq = v->hooks.eq_lab != NULL ? v->hooks.eq_lab(v->hooks.ctx, term_ext(t)) : FOL_LAB_EQ;
+  if (fol_sorted()) {
+    fol_set_head_sort(sym, eq);
+  }
   dc->lits[0].atom = term_new_ctr(eq, sides, 2u);
   dc->lits[0].sign = 0u;
   if (g->nu == g->ucap) {

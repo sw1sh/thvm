@@ -19,7 +19,7 @@ check() {
   timeout 14 "$checker" --check --szs "$stage/$1.proof" > "$stage/$1.check" 2>&1
   grep -Fxq "% SZS status $2 for $1.proof" "$stage/$1.check"
 }
-cfg=cfg:select=9,sup=1,avatar=0,bs_off=1,fsr=0,bsr=0,bd_mode=0,fd_mode=0,der=0,tha=1,updr_off=1,discount=0,goal_tier=0,awr=0:1,unfold_defs=0,tfa_simple=1,urr=3,no_br=1,kws=9,vq=1
+cfg=cfg:sorts=1,select=9,sup=1,avatar=0,bs_off=1,fsr=0,bsr=0,bd_mode=0,fd_mode=0,der=0,tha=1,updr_off=1,discount=0,goal_tier=0,awr=0:1,unfold_defs=0,tfa_simple=1,urr=3,no_br=1,kws=9,vq=1
 cat > "$stage/input" <<'INPUT'
 tff(s_type,type,'S$':$tType).
 tff(a_type,type,a:'S$').
@@ -73,7 +73,7 @@ for bad in -1 4; do
 done
 
 # Each split component supplies a distinct ground disequality.
-cfg=cfg:select=9,sup=1,avatar=1,vavatar=1,acc=0,sac=0,sos=2,bs_off=1,fsr=0,bsr=0,bd_mode=2,fd_mode=2,der=0,tha=1,updr_off=1,discount=0,goal_tier=0,awr=1:0,unfold_defs=0,tfa_simple=1,urr=3,no_br=1,kws=9
+cfg=cfg:sorts=1,select=9,sup=1,avatar=1,vavatar=1,acc=0,sac=0,sos=2,bs_off=1,fsr=0,bsr=0,bd_mode=2,fd_mode=2,der=0,tha=1,updr_off=1,discount=0,goal_tier=0,awr=1:0,unfold_defs=0,tfa_simple=1,urr=3,no_br=1,kws=9
 cat > "$stage/input" <<'INPUT'
 tff(s_type,type,'S$':$tType).
 tff(a_type,type,a:'S$').

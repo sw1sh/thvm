@@ -1,0 +1,49 @@
+% SZS output start Proof for input
+cnf(p37, plain, ~int_less(sk0,t) | int_less(sk0,m) | int_sum(m,int_1) != t | m = sk0, inference(arithmetic_tautology, [status(thm)], [theory(arithmetic)])).
+fof(f4, conjecture, (! [I] : ((~ (int_less(I,m)) & int_less(I,t)) => 'select:(Array[Int,Int]*Int)>Int'(a,I) != x)), file('input', impossible)).
+fof(f4_neg, negated_conjecture, ~((! [I] : ((~ (int_less(I,m)) & int_less(I,t)) => 'select:(Array[Int,Int]*Int)>Int'(a,I) != x))), inference(negated_conjecture, [status(cth)], [f4])).
+fof(f4_nnf, plain, ? [I] : (((~(int_less(I,m)) & int_less(I,t)) & 'select:(Array[Int,Int]*Int)>Int'(a,I) = x)), inference(nnf_transformation, [status(thm)], [f4_neg])).
+fof(f4_sk, plain, ((~(int_less(sk0,m)) & int_less(sk0,t)) & 'select:(Array[Int,Int]*Int)>Int'(a,sk0) = x), inference(skolemisation, [status(esa), new_symbols(skolem, [sk0])], [f4_nnf])).
+cnf(c5, plain, int_less(sk0,t), inference(cnf_transformation, [status(esa)], [f4_sk])).
+cnf(p38, plain, int_less(sk0,m) | int_sum(m,int_1) != t | m = sk0, inference(resolution, [status(thm)], [p37, c5])).
+cnf(c4, plain, ~int_less(sk0,m), inference(cnf_transformation, [status(esa)], [f4_sk])).
+cnf(p39, plain, int_sum(m,int_1) != t | m = sk0, inference(resolution, [status(thm)], [p38, c4])).
+fof(sdef6, definition, (spl6 <=> (int_sum(m,int_1) = t)), introduced(definition, [new_symbols(naming, [spl6])], [avatar_definition])).
+cnf(p14, plain, (int_sum(m,int_1) = t | ~spl6), inference(avatar_component_clause, [status(thm)], [sdef6])).
+cnf(p40, plain, (m = sk0 | ~spl6), inference(resolution, [status(thm)], [p39, p14])).
+cnf(p33, plain, 'select:(Array[Int,Int]*Int)>Int'(a,m) != y | 'select:(Array[Int,Int]*Int)>Int'(a,sk0) != x | y = x | m != sk0, inference(theory_tautology_sat_conflict, [status(thm)], [theory(equality)])).
+fof(sdef2, definition, (spl2 <=> ('select:(Array[Int,Int]*Int)>Int'(a,m) = y)), introduced(definition, [new_symbols(naming, [spl2])], [avatar_definition])).
+cnf(p6, plain, ('select:(Array[Int,Int]*Int)>Int'(a,m) = y | ~spl2), inference(avatar_component_clause, [status(thm)], [sdef2])).
+cnf(p34, plain, ('select:(Array[Int,Int]*Int)>Int'(a,sk0) != x | y = x | m != sk0 | ~spl2), inference(resolution, [status(thm)], [p33, p6])).
+fof(sdef12, definition, (spl12 <=> ('select:(Array[Int,Int]*Int)>Int'(a,sk0) = x)), introduced(definition, [new_symbols(naming, [spl12])], [avatar_definition])).
+cnf(p26, plain, ('select:(Array[Int,Int]*Int)>Int'(a,sk0) = x | ~spl12), inference(avatar_component_clause, [status(thm)], [sdef12])).
+cnf(p35, plain, (y = x | m != sk0 | ~spl2 | ~spl12), inference(resolution, [status(thm)], [p34, p26])).
+fof(sdef0, definition, (spl0 <=> (x = e)), introduced(definition, [new_symbols(naming, [spl0])], [avatar_definition])).
+cnf(p2, plain, (x = e | ~spl0), inference(avatar_component_clause, [status(thm)], [sdef0])).
+fof(sdef4, definition, (spl4 <=> (y != e)), introduced(definition, [new_symbols(naming, [spl4])], [avatar_definition])).
+cnf(p10, plain, (y != e | ~spl4), inference(avatar_component_clause, [status(thm)], [sdef4])).
+cnf(p32, plain, (y != x | ~spl0 | ~spl4), inference(demodulation, [status(thm)], [p2, p10])).
+cnf(p36, plain, (m != sk0 | ~spl0 | ~spl2 | ~spl4 | ~spl12), inference(resolution, [status(thm)], [p35, p32])).
+cnf(p41, plain, ($false | ~spl0 | ~spl2 | ~spl4 | ~spl6 | ~spl12), inference(resolution, [status(thm)], [p40, p36])).
+cnf(sct8, plain, (~spl0 | ~spl2 | ~spl4 | ~spl6 | ~spl12), inference(avatar_contradiction_clause, [status(thm)], [p41])).
+fof(f0, axiom, x = e, file('input', found)).
+fof(f0_nnf, plain, x = e, inference(nnf_transformation, [status(thm)], [f0])).
+cnf(c0, plain, x = e, inference(cnf_transformation, [status(esa)], [f0_nnf])).
+cnf(ssp0, plain, (spl0), inference(avatar_split_clause, [status(thm)], [c0, sdef0])).
+fof(f1, axiom, 'select:(Array[Int,Int]*Int)>Int'(a,m) = y, file('input', read_right)).
+fof(f1_nnf, plain, 'select:(Array[Int,Int]*Int)>Int'(a,m) = y, inference(nnf_transformation, [status(thm)], [f1])).
+cnf(c1, plain, 'select:(Array[Int,Int]*Int)>Int'(a,m) = y, inference(cnf_transformation, [status(esa)], [f1_nnf])).
+cnf(ssp2, plain, (spl2), inference(avatar_split_clause, [status(thm)], [c1, sdef2])).
+fof(f2, axiom, y != e, file('input', different)).
+fof(f2_nnf, plain, y != e, inference(nnf_transformation, [status(thm)], [f2])).
+fof(f2_sk, plain, y != e, inference(skolemisation, [status(esa)], [f2_nnf])).
+cnf(c2, plain, y != e, inference(cnf_transformation, [status(esa)], [f2_sk])).
+cnf(ssp4, plain, (spl4), inference(avatar_split_clause, [status(thm)], [c2, sdef4])).
+fof(f3, axiom, int_sum(m,int_1) = t, file('input', limit)).
+fof(f3_nnf, plain, int_sum(m,int_1) = t, inference(nnf_transformation, [status(thm)], [f3])).
+cnf(c3, plain, int_sum(m,int_1) = t, inference(cnf_transformation, [status(esa)], [f3_nnf])).
+cnf(ssp6, plain, (spl6), inference(avatar_split_clause, [status(thm)], [c3, sdef6])).
+cnf(c6, plain, 'select:(Array[Int,Int]*Int)>Int'(a,sk0) = x, inference(cnf_transformation, [status(esa)], [f4_sk])).
+cnf(ssp12, plain, (spl12), inference(avatar_split_clause, [status(thm)], [c6, sdef12])).
+cnf(sat_ref, plain, $false, inference(avatar_sat_refutation, [status(thm)], [ssp0, ssp2, ssp4, ssp6, ssp12, sct8])).
+% SZS output end Proof for input

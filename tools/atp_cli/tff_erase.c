@@ -78,7 +78,8 @@ static int       g_tff_sort_guards = 0;   // 0=tags, 1=CLS guards, 2=native sort
 static int       g_cli_tfa_trivial_sat = 0; // 1=Satisfiable, 2=CounterSatisfiable by exact arith model
 static int       g_te_guards = 0;         // active guard-predicate mode for the current erase
 static int       g_te_native = 0;         // active native sort-indexed equality mode
-static I10StrMap g_te_eq_map;             // sort -> 1 + index into g_te_native_eq
+static I10StrMap g_te_eq_map;             // uninterpreted sort -> 1 + index into g_te_native_eq
+static I10Vec    g_te_eq_sort;            // the sort of each g_te_native_eq
 static int       g_te_free_naked = 0;     // pass-1 found an unbound naked equality variable
 static TpBuf     g_te_out;
 static u64       g_te_text;     // hash of the text read, the arithmetic decision's memo key
@@ -1370,6 +1371,31 @@ static int te_int_bijections(int mode) {
   return original.n - g_te_bad.n;
 }
 
+static int te_native_sorts(void) {
+  for (int i = 0; i < g_te_used.n; i++) {
+    const char *s = (const char *)g_te_used.v[i];
+    if (!te_theory_sort(s) && strcmp(s, "$o") != 0) {
+      i10_push(&g_te_eq_sort, (void *)s);
+      *i10_sm_slot(&g_te_eq_map, s) = g_te_eq_sort.n;
+    }
+  }
+  if (g_te_eq_sort.n == 0) {
+    return 0;
+  }
+  g_te_native_eq = (char **)calloc((size_t)g_te_eq_sort.n, sizeof(char *));
+  if (g_te_native_eq == NULL) {
+    i10_fail(I10_RC_INPUT, "out of memory");
+  }
+  g_te_native_neq = g_te_eq_sort.n;
+  for (int i = 0; i < g_te_eq_sort.n; i++) {
+    g_te_native_eq[i] = strdup(te_fresh(i10_fmt("thvm_eq_%d", i + 1)));
+    if (g_te_native_eq[i] == NULL) {
+      i10_fail(I10_RC_INPUT, "out of memory");
+    }
+  }
+  return 1;
+}
+
 static void te_allocate_tags(void) {
   for (int i = 0; i < g_te_bad.n; i++) {
     const char *s = (const char *)g_te_bad.v[i];
@@ -2626,43 +2652,14 @@ __attribute__((noinline)) static void te_run(const char *text, FofRelevance rele
       }
     }
   }
-  g_te_native = (gmode == 2 && domains.tag == NULL && !g_cli_tfa && g_te_used.n > 1) ? 1 : 0;
+  // Many-sorted search: an equality per uninterpreted sort, no tags. The
+  // arithmetic sorts are infinite, so they share the plain equality.
+  if (gmode == 2 && domains.tag == NULL && g_te_used.n > 1) {
+    g_te_native = te_native_sorts();
+  }
   if (g_te_native) {
     g_te_guards = 0;
-    g_te_native_eq = (char **)calloc((size_t)g_te_used.n, sizeof(char *));
-    if (g_te_native_eq == NULL) {
-      i10_fail(I10_RC_INPUT, "out of memory");
-    }
-    g_te_native_neq = g_te_used.n;
-    for (int i = 0; i < g_te_used.n; i++) {
-      const char *s = (const char *)g_te_used.v[i];
-      const char *eq = te_fresh(i10_fmt("thvm_eq_%d", i + 1));
-      g_te_native_eq[i] = strdup(eq);
-      if (g_te_native_eq[i] == NULL) {
-        i10_fail(I10_RC_INPUT, "out of memory");
-      }
-      *i10_sm_slot(&g_te_eq_map, s) = i + 1;
-    }
-    if (g_te_funs.n > 0) {
-      g_te_native_fun_name = (char **)calloc((size_t)g_te_funs.n, sizeof(char *));
-      g_te_native_fun_eq = (int *)calloc((size_t)g_te_funs.n, sizeof(int));
-      if (g_te_native_fun_name != NULL && g_te_native_fun_eq != NULL) {
-        int nf = 0;
-        for (int i = 0; i < g_te_funs.n; i++) {
-          const TeSym *fs = (const TeSym *)g_te_funs.v[i];
-          int eq_slot = *i10_sm_slot(&g_te_eq_map, fs->res);
-          if (eq_slot > 0 && fs->name != NULL) {
-            char *dup = strdup(fs->name);
-            if (dup != NULL) {
-              g_te_native_fun_name[nf] = dup;
-              g_te_native_fun_eq[nf] = eq_slot - 1;
-              nf++;
-            }
-          }
-        }
-        g_te_native_nfun = nf;
-      }
-    }
+    g_te_bad.n = 0;
   } else {
     g_te_guards = (gmode == 1 && !g_te_free_naked && domains.tag == NULL) ? 1 : 0;
   }
@@ -2850,10 +2847,106 @@ static u32 tff_arith_operation(FolArOp op, int s) {
   return lab;
 }
 
+// The declaration behind a label, found through the reader's stand-in for a
+// quoted or over-long name (tp_unquote_names, tp_shorten_names).
 static const TeSym *tff_arith_decl(u32 lab) {
   int ix = pc_ix_of(lab);
-  int id = ix < 0 ? 0 : i10_sm_get(&g_te_sym, pc_sym[ix]);
+  if (ix < 0) {
+    return NULL;
+  }
+  const char *name = pc_sym[ix];
+  int id = i10_sm_get(&g_te_sym, name);
+  int slot = (id == 0) ? tp_ren_slot(name, strlen(name)) : -1;
+  if (slot >= 0 && g_tp_ren[slot].from != NULL) {
+    const char *to = g_tp_ren[slot].to;
+    size_t n = strlen(to), k = 0;
+    char *bare = (char *)malloc(n + 1u);
+    if (bare == NULL) {
+      return NULL;
+    }
+    int quoted = to[0] == '\'';
+    for (size_t i = quoted ? 1u : 0u; i + (quoted ? 1u : 0u) < n; i++) {
+      i += (quoted && to[i] == '\\') ? 1u : 0u;
+      bare[k++] = to[i];
+    }
+    bare[k] = '\0';
+    id = i10_sm_get(&g_te_sym, bare);
+    free(bare);
+  }
   return id ? g_te_syms.v[id - 1] : NULL;
+}
+
+// The equality label of terms of sort s, or FOL_SORT_UNKNOWN.
+static u32 te_sort_eq(const char *s) {
+  int ix = i10_sm_get(&g_te_eq_map, s);
+  if (ix > 0) {
+    return pc_lookup(g_te_native_eq[ix - 1]);
+  }
+  return te_theory_sort(s) ? FOL_LAB_EQ : FOL_SORT_UNKNOWN;
+}
+
+typedef struct {
+  const TeSym **syms;     // by reader index
+  u8           *theory;   // by reader index: an interpreted symbol
+  int           n;
+} TeSortWalk;
+
+// The sort of t is that of the position it stands in, which names it for a
+// symbol without a declaration (a Skolem function).
+static void te_sort_walk(const TeSortWalk *w, Term t, u32 sort, u32 depth) {
+  if (term_tag(t) != TAG_CTR || depth > CNF_TERM_MAX_DEPTH) {
+    return;
+  }
+  u32 lab = term_ext(t);
+  if (sort != FOL_SORT_UNKNOWN && fol_head_sort(lab) == FOL_SORT_UNKNOWN) {
+    fol_set_head_sort(lab, sort);
+  }
+  int ix = pc_ix_of(lab);
+  const TeSym *f = (ix >= 0 && ix < w->n) ? w->syms[ix] : NULL;
+  u8 theory = ix >= 0 && ix < w->n && w->theory[ix];
+  for (u32 i = 0; i < term_ctr_n(t); i++) {
+    u32 kid = fol_label_is_eq(lab) ? lab
+              : theory ? FOL_LAB_EQ
+              : (f != NULL && (int)i < f->nargs) ? te_sort_eq(f->args[i]) : FOL_SORT_UNKNOWN;
+    te_sort_walk(w, term_ctr_at(t, i), kid, depth + 1u);
+  }
+}
+
+static void tff_native_sorts(FolClause **cls, int ncl) {
+  TeSortWalk w = {
+    .syms   = (const TeSym **)calloc((size_t)pc_nsyms + 1u, sizeof(TeSym *)),
+    .theory = (u8 *)calloc((size_t)pc_nsyms + 1u, 1u),
+    .n      = pc_nsyms,
+  };
+  if (w.syms == NULL || w.theory == NULL) {
+    tp_giveup("out of memory");
+  }
+  for (int i = 0; i < g_te_fof.cap; i++) {
+    if (g_te_fof.key[i] != NULL && g_te_fof.val[i] != 0) {
+      u32 lab = pc_lookup((const char *)g_te_fofname.v[g_te_fof.val[i] - 1]);
+      int ix = (lab == PC_NOT_FOUND) ? -1 : pc_ix_of(lab);
+      if (ix >= 0) {
+        w.theory[ix] = 1u;
+        fol_set_head_sort(lab, FOL_LAB_EQ);
+      }
+    }
+  }
+  for (int i = 0; i < pc_nsyms; i++) {
+    const TeSym *f = w.theory[i] ? NULL : tff_arith_decl(pc_lab_of(i));
+    if (f != NULL) {
+      w.syms[i] = f;
+      if (strcmp(f->res, "$o") != 0) {
+        fol_set_head_sort(pc_lab_of(i), te_sort_eq(f->res));
+      }
+    }
+  }
+  for (int c = 0; c < ncl; c++) {
+    for (u32 j = 0; j < cls[c]->n_lits; j++) {
+      te_sort_walk(&w, cls[c]->lits[j].atom, FOL_SORT_UNKNOWN, 0u);
+    }
+  }
+  free(w.syms);
+  free(w.theory);
 }
 
 static int tff_arith_int_constant(u32 lab) {
@@ -2978,6 +3071,7 @@ static char *tff_erase_mode(char *text, FofRelevance relevance, int *projection_
   g_te_guards = 0;
   g_te_native = 0;
   memset(&g_te_eq_map, 0, sizeof g_te_eq_map);
+  memset(&g_te_eq_sort, 0, sizeof g_te_eq_sort);
   tff_native_reset();
   g_te_free_naked = 0;
   memset(&g_te_out, 0, sizeof g_te_out);
@@ -3027,7 +3121,7 @@ static char *tff_erase_mode(char *text, FofRelevance relevance, int *projection_
   if (g_cli_tfa && !g_cli_tfa_trivial_sat) {
     g_fof_arith_attach = tff_arith_attach;
   }
-  if (g_prov_lift == NULL && g_fof_arith_attach == NULL) {
+  if (g_prov_lift == NULL && g_fof_arith_attach == NULL && !g_te_native) {
     i10_arena_free();
   } else if (!g_cli_tf1 && !g_te_keep_nodes) {
     // The records are written out; the search and the proof lift read

@@ -30,9 +30,10 @@ static void cnf_smt_chain_close(CnfState *s, CnfSmtChain *c, u32 depth, u32 dist
     }
     u32 a = j == depth ? alias : c->rows[j][0];
     u32 b = j == depth ? FOL_NO_PARENT : c->rows[j][1];
-    neq = (FolLit){.atom = term_new_ctr(FOL_LAB_EQ, c->pair[j], 2u), .sign = 1u};
+    u32 eq = fol_sorted() ? fol_head_sort(term_ext(c->pair[j][0])) : FOL_LAB_EQ;
+    neq = (FolLit){.atom = (eq == FOL_SORT_UNKNOWN) ? 0 : term_new_ctr(eq, c->pair[j], 2u), .sign = 1u};
     FolInference rule = j == depth && c->successor ? FOL_INF_ARITH : FOL_INF_CC;
-    prev = cnf_smt_fun_proof(s, rule, a, b, (u32)prev, neq);
+    prev = (neq.atom == 0) ? -1 : cnf_smt_fun_proof(s, rule, a, b, (u32)prev, neq);
     if (prev < 0) {
       for (u32 k = start; k < s->n; k++) {
         if (s->clauses[k]) {

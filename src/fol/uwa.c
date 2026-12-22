@@ -117,8 +117,7 @@ static void cnf_uwa_partner(CnfState *s, u32 g, u32 i, u32 side, u32 p, u8 sourc
 // Both premises have an eligible equality side with the same head. The
 // head index retains clashes that a unification tree would filter out.
 static void cnf_gen_uwa_sup(CnfState *s, u32 g) {
-  if (!s->sup_on || !cnf_has_ordering(s) || !g_fol_ar_hooks.integer_only ||
-      g_fol_tyeq_hi > g_fol_tyeq_lo || !cnf_uwa_live(s, g)) {
+  if (!s->sup_on || !cnf_has_ordering(s) || !g_fol_ar_hooks.integer_only || !cnf_uwa_live(s, g)) {
     return;
   }
   u8 source = !s->cnvars[g] && s->clauses[g]->n_lits == 1u;

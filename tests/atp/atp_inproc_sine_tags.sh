@@ -8,7 +8,7 @@ trap 'rm -rf "$stage"' EXIT
 export THVM_FOL_TRACE_GIVEN=1 THVM_FOL_TRACE_NEW=1 THVM_TPTP_TRACE=1
 export THVM_ATP_FOF_SAT=500 THVM_ATP_SCHED_MAX_PAR=1 THVM_ATP_RSS_ABORT_MB=1400
 export THVM_PROOFCHECK_STRICT=1 THVM_PROOFCHECK_STEPS=0 THVM_PROOFCHECK_ATP=0 THVM_PROOFCHECK_WALL=10
-cfg=cfg:vq=1,s2a_formula=1,s2at=2,avatar=1,vavatar=1,acc=0,sac=1,anc=3,sup=1,awr=1:0,sims_off=1,updr_off=1,erd_off=1
+cfg=cfg:sorts=1,vq=1,s2a_formula=1,s2at=2,avatar=1,vavatar=1,acc=0,sac=1,anc=3,sup=1,awr=1:0,sims_off=1,updr_off=1,erd_off=1
 
 run() {
   THVM_TPTP_LANE="$cfg$2" timeout 9 "$solver" --wall=5 "${@:3}" "$stage/input" >"$stage/$1.out" 2>"$stage/$1.trace"
@@ -119,7 +119,7 @@ reject ground_guard '/^tff(sdef6,/s/u(X0)/r(X0)/'
 
 # With splitting disabled the same implication closes on two units.
 sed -e '/^tff(block,/d' -e '/^tff(imply,/s/(q(X) | u(X))/q(X)/' "$stage/original" > "$stage/input"
-cfg=cfg:vq=1,s2a_formula=1,s2at=1,avatar=0,sup=1,awr=1:0,sims_off=1,updr_off=1,erd_off=1
+cfg=cfg:sorts=1,vq=1,s2a_formula=1,s2at=1,avatar=0,sup=1,awr=1:0,sims_off=1,updr_off=1,erd_off=1
 run units ,s2a_source=1 --proof
 sed -n '/^% SZS output start Proof for input$/,/^% SZS output end Proof for input$/p' "$stage/units.out" > "$stage/target.proof"
 check target VerifiedGood
@@ -137,7 +137,7 @@ fof(tag_state_type_1,axiom,tag_state_type(a)=a).
 fof(other,axiom,g(b)=b).
 fof(goal,conjecture,tag_state_type(a)=a).
 INPUT
-cfg=cfg:vq=1,s2a_formula=1,s2at=3,avatar=0,sup=1,awr=1:0,sims_off=1,updr_off=1,erd_off=1
+cfg=cfg:sorts=1,vq=1,s2a_formula=1,s2at=3,avatar=0,sup=1,awr=1:0,sims_off=1,updr_off=1,erd_off=1
 run raw '' --proof
 run user ,s2a_source=1 --proof
 cmp "$stage/raw.search" "$stage/user.search"

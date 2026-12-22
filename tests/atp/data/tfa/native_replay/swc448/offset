@@ -1,0 +1,39 @@
+% SZS output start Proof for input
+tff(proof_witness_0,type,sk0:$int).
+tff(f0, axiom, (! [X:$int] : f0(X) = $sum($product(10,X),8)), inference(theory_normalization, [status(thm)], [file('input', formula_1)])).
+tff(c0, plain, (! [X0:$int] : f0(X0) = $sum($product(10,X0),8)), inference(cnf_transformation, [status(thm)], [f0])).
+tff(f3, axiom, (! [X:$int,Y:$int] : ((~ ($less(0,X)) => u0(X,Y) = Y) & (~ (~ ($less(0,X))) => u0(X,Y) = f0(u0($sum(X,-1),Y))))), file('input', formula_4)).
+tff(c4, plain, (! [X0:$int,X1:$int] : (~ ($less(0,X0)) | u0(X0,X1) = f0(u0($sum(X0,-1),X1)))), inference(cnf_transformation, [status(thm)], [f3])).
+tff(p38, plain, (! [X0:$int,X1:$int] : (~ ($less(0,X0)) | u0(X0,X1) = $sum($product(10,u0($sum(X0,-1),X1)),8))), inference(demodulation, [status(thm)], [c0, c4])).
+tff(c3, plain, (! [X0:$int,X1:$int] : ($less(0,X0) | u0(X0,X1) = X1)), inference(cnf_transformation, [status(thm)], [f3])).
+tff(p45, plain, (! [X0:$int,X1:$int] : ($sum($product(10,X0),8) = u0(X1,X0) | (~ ($less(0,X1)) | $less(0,$sum(X1,-1))))), inference(superposition, [status(thm)], [p38, c3])).
+tff(p46, plain, (! [X1:$int,X0:$int] : (u0(X1,X0) = $sum(8,$product(10,X0)) | (~ ($less(0,X1)) | $less(0,$sum(-1,X1))))), inference(polynomial_evaluation, [status(thm)], [p45, theory(arithmetic)])).
+tff(p51, plain, (! [X1:$int,X0:$int] : (u0(X1,X0) = $sum($product(10,$sum(8,$product(10,X0))),8) | (~ ($less(0,X1)) | (~ ($less(0,$sum(X1,-1))) | $less(0,$sum(-1,$sum(X1,-1))))))), inference(superposition, [status(thm)], [p38, p46])).
+tff(p52, plain, (! [X0:$int,X1:$int] : (u0(X0,X1) = $sum(88,$product(100,X1)) | (~ ($less(0,X0)) | (~ ($less(0,$sum(-1,X0))) | $less(0,$sum(-2,X0)))))), inference(polynomial_evaluation, [status(thm)], [p51, theory(arithmetic)])).
+tff(p55, plain, (! [X0:$int] : u0(2,X0) = $sum(88,$product(100,X0))), inference(theory_instantiation, [status(thm)], [p52, theory(arithmetic)])).
+tff(f1, axiom, g0 = 2, file('input', formula_2)).
+tff(f1_nnf, plain, g0 = 2, inference(nnf_transformation, [status(thm)], [f1])).
+tff(c1, plain, g0 = 2, inference(cnf_transformation, [status(esa)], [f1_nnf])).
+tff(f5, axiom, (! [X:$int] : $sum(small(X),1) = v0(X)), inference(theory_normalization, [status(thm)], [file('input', formula_6)])).
+tff(c6, plain, (! [X0:$int] : $sum(small(X0),1) = v0(X0)), inference(cnf_transformation, [status(thm)], [f5])).
+tff(f2, axiom, (! [X:$int] : h0(X) = X), file('input', formula_3)).
+tff(c2, plain, (! [X0:$int] : h0(X0) = X0), inference(cnf_transformation, [status(thm)], [f2])).
+tff(f4, axiom, (! [X:$int] : v0(X) = u0(g0,h0(X))), file('input', formula_5)).
+tff(c5, plain, (! [X0:$int] : v0(X0) = u0(g0,h0(X0))), inference(cnf_transformation, [status(thm)], [f4])).
+tff(p39, plain, (! [X0:$int] : v0(X0) = u0(g0,X0)), inference(demodulation, [status(thm)], [c2, c5])).
+tff(p40, plain, (! [X0:$int] : $sum(small(X0),1) = u0(g0,X0)), inference(demodulation, [status(thm)], [c6, p39])).
+tff(p43, plain, (! [X0:$int] : $sum(small(X0),1) = u0(2,X0)), inference(demodulation, [status(thm)], [c1, p40])).
+tff(p44, plain, (! [X0:$int] : u0(2,X0) = $sum(1,small(X0))), inference(polynomial_evaluation, [status(thm)], [p43, theory(arithmetic)])).
+tff(p56, plain, (! [X0:$int] : $sum(1,small(X0)) = $sum(88,$product(100,X0))), inference(demodulation, [status(thm)], [p55, p44])).
+tff(p57, plain, (! [X0:$int] : small(X0) = $sum(87,$product(100,X0))), inference(polynomial_evaluation, [status(thm)], [p56, theory(arithmetic)])).
+tff(f6, axiom, (! [X:$int] : fast(X) = $sum($product(100,X),87)), inference(theory_normalization, [status(thm)], [file('input', formula_7)])).
+tff(c7, plain, (! [X0:$int] : fast(X0) = $sum($product(100,X0),87)), inference(cnf_transformation, [status(thm)], [f6])).
+tff(f7, conjecture, ~ ((? [C:$int] : (~ ($less(C,0)) & small(C) != fast(C)))), file('input', conjecture_1)).
+tff(f7_neg, negated_conjecture, ~ (~ ((? [C:$int] : (~ ($less(C,0)) & small(C) != fast(C))))), inference(negated_conjecture, [status(cth)], [f7])).
+tff(f7_nnf, plain, (? [C:$int] : (~ ($less(C,0)) & small(C) != fast(C))), inference(nnf_transformation, [status(thm)], [f7_neg])).
+tff(f7_sk, plain, (~ ($less(sk0,0)) & small(sk0) != fast(sk0)), inference(skolemisation, [status(esa), new_symbols(skolem, [sk0]), bind(C,sk0)], [f7_nnf])).
+tff(c9, plain, small(sk0) != fast(sk0), inference(cnf_transformation, [status(esa)], [f7_sk])).
+tff(p41, plain, small(sk0) != $sum($product(100,sk0),87), inference(demodulation, [status(thm)], [c7, c9])).
+tff(p58, plain, $sum($product(100,sk0),87) != $sum(87,$product(100,sk0)), inference(demodulation, [status(thm)], [p57, p41])).
+tff(p59, plain, $false, inference(evaluation, [status(thm)], [p58, theory(arithmetic)])).
+% SZS output end Proof for input

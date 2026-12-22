@@ -2621,7 +2621,8 @@ static void cnf_vg_perform(CnfState *s, CnfVgen *vg,
   }
   Term eq_atom = ec->lits[eli].atom;
   Term lhs = term_ctr_at(eq_atom, es), tgt = term_ctr_at(eq_atom, 1u - es);
-  if (term_tag(lhs) == TAG_FVR && !cnf_vg_sfv_ok(vg, ec, eli, lhs)) {
+  if (term_tag(lhs) == TAG_FVR && (!fol_sort_rewrites(lhs, term_ext(eq_atom), rw_term) ||
+                                   !cnf_vg_sfv_ok(vg, ec, eli, lhs))) {
     return;
   }
   CnfVgMark m = cnf_vg_mark(s);

@@ -7380,7 +7380,7 @@ static void cnf_consider(CnfState *s, FolClause *c, FolInference rule,
 static u8 cnf_term_is_ground(Term t, u32 depth);
 
 static u8 cnf_ground_self_less(const FolClause *c) {
-  if (c->n_lits != 1u || g_fol_tyeq_hi > g_fol_tyeq_lo) {
+  if (c->n_lits != 1u) {
     return 0u;
   }
   Term atom = c->lits[0].atom;
@@ -8793,7 +8793,7 @@ static i32 cnf_add_aged(CnfState *s, FolClause *c, FolInference rule,
 static void cnf_backward_subdemod(CnfState *s, u32 side_id) {
   const FolClause *side = s->clauses[side_id];
   if (!s->bsd || s->status != ATP_RUNNING || side == NULL || s->cstale[side_id] ||
-      !cnf_is_active(s, side_id) || !cnf_has_ordering(s) || g_fol_tyeq_hi > g_fol_tyeq_lo) {
+      !cnf_is_active(s, side_id) || !cnf_has_ordering(s)) {
     return;
   }
   u64 key = cnf_fsd_key(side);
@@ -11036,11 +11036,16 @@ static u32 cnf_ueq_dirs_un(Term l, Term r) {
 // that is a bare variable or strictly smaller never rewrites, and an
 // unorientable equation rewrites the ways cnf_ueq_dirs_un allows (Vampire's
 // demodulation by unorientable equations).  Without an ordering
-// demodulation is unconditional and stays side 0 to side 1.
+// demodulation is unconditional and stays side 0 to side 1 (a variable
+// there would rewrite terms of every sort, so not under sorts).
+static u32 cnf_ueq_dirs_free(Term atom) {
+  return !fol_sorted() || term_tag(term_ctr_at(atom, 0u)) != TAG_FVR;
+}
+
 static u32 cnf_ueq_dirs_cmp(const CnfState *s, Term atom, u8 mode, KboCmp *cmp) {
   *cmp = KBO_UN;
   if (mode >= 2u) return 0u;
-  if (!cnf_has_ordering(s)) return 1u;
+  if (!cnf_has_ordering(s)) return cnf_ueq_dirs_free(atom);
   Term l = term_ctr_at(atom, 0u), r = term_ctr_at(atom, 1u);
   KboCmp c = cnf_compare(s, l, r);
   *cmp = c;
@@ -11069,7 +11074,7 @@ static u32 cnf_ueq_dirs_id(CnfState *s, u32 id, u8 mode, KboCmp *cmp) {
   Term atom = s->clauses[id]->lits[0].atom;
   *cmp = KBO_UN;
   if (mode >= 2u) return 0u;
-  if (!cnf_has_ordering(s)) return 1u;
+  if (!cnf_has_ordering(s)) return cnf_ueq_dirs_free(atom);
   if (s->ceqo[id] == 0u) {
     s->ceqo[id] = (u8)(cnf_compare(s, term_ctr_at(atom, 0u), term_ctr_at(atom, 1u)) + 2);
   }
@@ -11761,7 +11766,7 @@ static void cnf_arith_close(CnfState *s, const FolLit *lits, const u32 *ids, con
 #include "smt_fun.c"
 
 static void cnf_smt_check(CnfState *s) {
-  u8 integer = g_fol_ar_hooks.integer_only && g_fol_tyeq_hi <= g_fol_tyeq_lo;
+  u8 integer = g_fol_ar_hooks.integer_only;
   u8 exchange = s->smt_pred && integer;
   u8 modes = 0u;
   if (integer && s->smt_fixed) {
@@ -13224,7 +13229,7 @@ static u8 cnf_uwa_mismatch(Term ground, Term other, u8 schema, Term pair[2]) {
 static void cnf_gen_uwa_unit(CnfState *s, u32 g) {
   const FolClause *gc = s->clauses[g];
   if (!gc || gc->n_lits != 1u || !fol_arith_pred(gc->lits[0].atom) ||
-      g_fol_tyeq_hi > g_fol_tyeq_lo || s->cstale[g] || !cnf_is_active(s, g)) {
+      s->cstale[g] || !cnf_is_active(s, g)) {
     return;
   }
   u64 key = cnf_idx_key(gc->lits[0].atom, !gc->lits[0].sign);

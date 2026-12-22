@@ -434,7 +434,7 @@ static int tptp_run_loaded(FolClause **clauses, const u8 *goals, int count,
               g_lemma_n_out, g_lemma_n_in, g_lemma_n_given, g_lemma_sec);
     }
     static const char *const why[FOL_LOST_NWHY] = {
-      "lits", "vars", "alloc", "depth", "vtree", "vgen", "redundancy"
+      "lits", "vars", "alloc", "depth", "vtree", "vgen", "redundancy", "sort"
     };
     for (u32 k = 0; k < FOL_LOST_NWHY; k++) {
       u64 delta = g_fol_loss.by_reason[k] - lost.by_reason[k];
@@ -1900,6 +1900,7 @@ static const TptpCfgField TPTP_CFG_FIELDS[] = {
   TPTP_CFG_FIELD(tfa_simple),
   TPTP_CFG_FIELD(tfa_descent),
   TPTP_CFG_FIELD(tf0_projection),
+  TPTP_CFG_FIELD(sorts),
   TPTP_CFG_FIELD(theory_flattening),
   TPTP_CFG_FIELD(ev_offset),
   TPTP_CFG_FIELD(norm_ineq),
@@ -2066,6 +2067,7 @@ static int tptp_cfg_set(FofPpCfg *c, AtpSineOptions *sine, const char *key, cons
       (strcmp(key, "urr_sym") == 0 && (v < 0 || v > 1)) ||
       (strcmp(key, "urr_tags") == 0 && (v < 0 || v > 3)) ||
       (strcmp(key, "tfa_iff") == 0 && (v < 0 || v > 2)) ||
+      (strcmp(key, "sorts") == 0 && (v < 0 || v > 2)) ||
       ((!strcmp(key, "tfa_descent") || !strcmp(key, "tf0_projection")) && (v < 0 || v > 1)) ||
       (strcmp(key, "tfa_simple") == 0 && (v < 0 || v > 1)) ||
       (strcmp(key, "theory_flattening") == 0 && (v < 0 || v > 1)) ||
@@ -2545,6 +2547,10 @@ static const char *tptp_solve(const char *text, double deadline, TptpSolveOption
   }
   const FofPpCfg *only_lane = only != NULL && *only != '\0' && !is_fmb && !horn_wm
                                 ? tptp_lane_by_name(only) : NULL;
+  // Search is many-sorted; the finite models of TF0 are built over tags.
+  if (use_portfolio && !is_fmb && (is_tfa || (is_tf0 && only_lane != NULL))) {
+    g_tff_sort_guards = only_lane == NULL || only_lane->sorts == 0 ? 2 : only_lane->sorts - 1;
+  }
   // Reject malformed settings before a decision pass can bypass the lane.
   if (only != NULL && !strncmp(only, "cfg:", 4) && only_lane == NULL) {
     embedded_free(pre);
@@ -2869,7 +2875,7 @@ static const char *tptp_solve(const char *text, double deadline, TptpSolveOption
   }
   g_tptp_load.heap_base = &heap_base;
   tptp_load_note(&clauses, &goals, &count, &pre, is_thf, is_tff, (int)options.tfa_axioms,
-                 (int)options.tff_guards, load_nm, load_cnf, relevance);
+                 g_tff_sort_guards, load_nm, load_cnf, relevance);
 
   if (only != NULL && *only != '\0') {
     if (is_fmb) {
@@ -3586,7 +3592,7 @@ static const char *tptp_solve(const char *text, double deadline, TptpSolveOption
     if (g_tptp_raw_pre != NULL && cli_wall_now() < deadline && !embedded_abort_requested()) {
       const char *early = NULL;
       FofRelevance no_rel = {0};
-      if (tptp_load_phase(g_tptp_raw_pre, 0, 1, 2, 0, 0, no_rel, deadline,
+      if (tptp_load_phase(g_tptp_raw_pre, 0, 1, 2, 2, 0, no_rel, deadline,
                           &pre, &clauses, &goals, &count, &early)) {
         heap_base = HEAP_NEXT;
         embedded_free(pre);
