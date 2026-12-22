@@ -5989,8 +5989,8 @@ static u32 pc_ep_definition_label(Term def) {
 }
 
 // Vampire's equality_proxy_replacement: the conclusion is the clause
-// parent with its equality literals s = t written L(s,t), where the other
-// parent defines L(X,Y) <=> X = Y.  Then the parents entail it.
+// parent with its equality literals s = t written L(s,t) or L(t,s), where
+// the other parent defines L(X,Y) <=> X = Y.  Then the parents entail it.
 static int pc_ep_replacement_matches(Term clause, Term def, Term conclusion) {
   u32 lab = pc_ep_definition_label(def);
   if (lab == PC_NOT_FOUND || pc_has_label(clause, lab)) {
@@ -5998,7 +5998,8 @@ static int pc_ep_replacement_matches(Term clause, Term def, Term conclusion) {
   }
   u64 mark = HEAP_NEXT;
   Term back = pc_ep_unproxy(pc_strip_forall(conclusion), lab, 0u);
-  int matches = back != 0 && pc_alpha_eq(back, pc_strip_forall(clause));
+  Term from = pc_strip_forall(clause);
+  int matches = back != 0 && (pc_alpha_eq(back, from) || pc_clause_variant_ex(back, from, 1));
   HEAP_NEXT = mark;
   return matches;
 }
@@ -6305,6 +6306,22 @@ static int pc_fold_matches(Term source, const Term *defs, u32 ndefs, Term conclu
   int matches = back != 0 && pc_alpha_eq(back, source);
   HEAP_NEXT = mark;
   return matches;
+}
+
+// The clause par[0] with subterms written as the names that the other
+// parents, equations, give them.
+static int pc_fold_functions(const Term *par, u32 n, Term conclusion) {
+  Term source = pc_strip_forall(par[0]), named = pc_strip_forall(conclusion);
+  if (n < 2u || pc_has_quant(source) || pc_has_quant(named) ||
+      !pc_fold_index(par + 1u, n - 1u, PC_LAB_EQ, 1u)) {
+    return 0;
+  }
+  g_pc_fold_budget = 1u << 20;
+  u64 mark = HEAP_NEXT;
+  Term back = pc_fold_unfold(named, 0u, 0u);
+  int ok = back != 0 && pc_clause_variant_ex(back, source, 1);
+  HEAP_NEXT = mark;
+  return ok;
 }
 
 // A compact record cites the source disequation, definitions eliminated
@@ -6688,6 +6705,10 @@ static int pc_check_entail(const PcStep *st, const char **why) {
     return PC_VALID;
   }
   if (np >= 2 && !st->par_compound && strcmp(st->rule_name, "definition_folding") == 0) {
+    if (pc_fold_functions(par, (u32)np, st->formula)) {
+      *why = "subterms written as the names of their defining equations";
+      return PC_VALID;
+    }
     // The source is the one parent that is not definition-shaped, or
     // the first when every parent is.
     u32 src = 0u;

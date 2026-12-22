@@ -6,29 +6,79 @@ static int pc_unary_equation(Term eq, Term a, Term b, RewriteSubst *sub) {
   return thvm_match(left, a, sub) && thvm_match(right, b, sub);
 }
 
-// An instance u = v | u = w entails u = v | v != w. Keep the two
-// matches under one substitution, including both occurrences of u.
-static int pc_unary_pair(const Term *in, const Term *out) {
-  int neg;
-  Term a[2], b[2];
-  int i = term_ext(out[0]) == PC_LAB_NOT;
-  if (!pc_plain_eq(out[i], a, a + 1) ||
-      !pc_plain_eq(pc_lit_atom(out[1 - i], &neg), b, b + 1) || !neg) {
-    return 0;
+// Every literal of in from i on, but for the two of pair, has its instance
+// among out.
+static int pc_unary_context(const Term *in, int n, int i, const int *pair, const Term *out,
+                            int m, const RewriteSubst *sub, int *budget) {
+  while (i < n && (i == pair[0] || i == pair[1])) {
+    i++;
   }
-  for (int j = 0; j < 2; j++) {
-    for (int k = 0; k < 2; k++) {
-      if (!kbo_eq(a[j], b[k])) {
+  if (i >= n) {
+    return 1;
+  }
+  int neg;
+  Term a = pc_lit_atom(in[i], &neg);
+  for (int j = 0; j < m; j++) {
+    int sign;
+    Term b = pc_lit_atom(out[j], &sign), x, y;
+    if (sign != neg || --*budget < 0) {
+      continue;
+    }
+    RewriteSubst trial = *sub;
+    if (thvm_match(a, b, &trial) && pc_unary_context(in, n, i + 1, pair, out, m, &trial, budget)) {
+      return 1;
+    }
+    trial = *sub;
+    if (pc_plain_eq(b, &x, &y) && pc_unary_equation(a, y, x, &trial) &&
+        pc_unary_context(in, n, i + 1, pair, out, m, &trial, budget)) {
+      return 1;
+    }
+  }
+  return 0;
+}
+
+// u = v and u = w, two literals of in, under one substitution with the rest.
+static int pc_unary_pair_at(const Term *in, int n, Term u, Term v, Term w, const Term *out,
+                            int m, int *budget) {
+  Term left, right;
+  for (int i = 0; i < n; i++) {
+    for (int j = 0; pc_plain_eq(in[i], &left, &right) && j < n; j++) {
+      if (j == i || !pc_plain_eq(in[j], &left, &right)) {
         continue;
       }
-      Term u = a[j ^ 1], v = a[j], w = b[k ^ 1];
-      for (int order = 0; order < 2; order++) {
-        for (int flip = 0; flip < 4; flip++) {
-          RewriteSubst sub = {0};
-          if (pc_unary_equation(in[order], flip & 1 ? v : u, flip & 1 ? u : v, &sub) &&
-              pc_unary_equation(in[order ^ 1], flip & 2 ? w : u, flip & 2 ? u : w, &sub)) {
-            return 1;
-          }
+      for (int flip = 0; flip < 4; flip++) {
+        if (--*budget < 0) {
+          return 0;
+        }
+        RewriteSubst sub = {0};
+        if (pc_unary_equation(in[i], flip & 1 ? v : u, flip & 1 ? u : v, &sub) &&
+            pc_unary_equation(in[j], flip & 2 ? w : u, flip & 2 ? u : w, &sub) &&
+            pc_unary_context(in, n, 0, (int[2]){i, j}, out, m, &sub, budget)) {
+          return 1;
+        }
+      }
+    }
+  }
+  return 0;
+}
+
+// An instance u = v | u = w | C entails u = v | v != w | C.
+static int pc_unary_pair(const Term *in, int n, const Term *out, int m) {
+  int budget = 1 << 14;
+  for (int p = 0; p < m; p++) {
+    Term a[2], b[2];
+    if (!pc_plain_eq(out[p], a, a + 1)) {
+      continue;
+    }
+    for (int q = 0; q < m; q++) {
+      int neg;
+      if (!pc_plain_eq(pc_lit_atom(out[q], &neg), b, b + 1) || !neg) {
+        continue;
+      }
+      for (int j = 0; j < 4; j++) {
+        if (kbo_eq(a[j & 1], b[j >> 1]) &&
+            pc_unary_pair_at(in, n, a[(j & 1) ^ 1], a[j & 1], b[(j >> 1) ^ 1], out, m, &budget)) {
+          return 1;
         }
       }
     }
@@ -110,7 +160,8 @@ static int pc_unary_clause(const PcStep *st, Term parent) {
     return 0;
   }
   if (pair) {
-    return n == 2 && m == 2 && pc_unary_pair(in, out);
+    return n >= 2 && m >= 2 && m <= n && pc_max_var(parent) <= REWRITE_MAX_VAR &&
+           pc_unary_pair(in, n, out, m);
   }
   if (n <= m || pc_max_var(parent) > FOL_MAX_VAR || pc_max_var(st->formula) > FOL_MAX_VAR) {
     return 0;

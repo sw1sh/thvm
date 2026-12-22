@@ -157,4 +157,41 @@ for name in multi reverse guard cross nested sign unused; do
     grep -Eq 'step=sites .*verdict=(UNKNOWN|INVALID)' "$tmp/$name.log"
   fi
 done
+
+# Function definitions name subterms of a clause; an equation may turn.
+cat > "$tmp/named.p" <<'INPUT'
+cnf(two,axiom,(j(k(s),s) != s | j(s,k(s)) != k(s))).
+cnf(one,axiom,j(k(s),s) = s).
+cnf(other,axiom,j(s,k(s)) = k(s)).
+INPUT
+awk -v path="$tmp/named.p" -F'[(),]' '
+  { printf "%s,file(\047%s\047,%s)).\n", substr($0,1,length($0)-2), path, $2 }
+' "$tmp/named.p" > "$tmp/named.tstp"
+cat >> "$tmp/named.tstp" <<'PROOF'
+cnf(d0,plain,k(s) = sF0,introduced(definition,[new_symbols(definition,[sF0])])).
+cnf(d1,plain,j(sF0,s) = sF1,introduced(definition,[new_symbols(definition,[sF1])])).
+cnf(d2,plain,j(s,sF0) = sF2,introduced(definition,[new_symbols(definition,[sF2])])).
+cnf(fold,plain,(s != sF1 | sF0 != sF2),inference(definition_folding,[status(thm)],[two,d0,d1,d2])).
+cnf(a1,plain,j(sF0,s) = s,inference(rw,[status(thm)],[one,d0])).
+cnf(a2,plain,sF1 = s,inference(rw,[status(thm)],[a1,d1])).
+cnf(b1,plain,j(s,sF0) = sF0,inference(rw,[status(thm)],[other,d0])).
+cnf(b2,plain,sF2 = sF0,inference(rw,[status(thm)],[b1,d2])).
+cnf(left,plain,sF0 != sF2,inference(resolution,[status(thm)],[fold,a2])).
+cnf(done,plain,$false,inference(resolution,[status(thm)],[left,b2])).
+PROOF
+sed '/^cnf(fold,/s/s != sF1/s != sF2/' "$tmp/named.tstp" > "$tmp/named-side.tstp"
+sed '/^cnf(fold,/s/s != sF1/s = sF1/' "$tmp/named.tstp" > "$tmp/named-sign.tstp"
+sed '/^cnf(fold,/s/d0,d1,d2/d0,d2/' "$tmp/named.tstp" > "$tmp/named-uncited.tstp"
+sed '/^cnf(fold,/s/s != sF1 | //' "$tmp/named.tstp" > "$tmp/named-lost.tstp"
+for name in named named-side named-sign named-uncited named-lost; do
+  THVM_PROOFCHECK_ATP=0 THVM_PROOFCHECK_DBG=1 timeout 12 "$checker" --check --szs "$tmp/$name.tstp" \
+    > "$tmp/$name.check" 2> "$tmp/$name.log"
+  if [[ $name == named ]]; then
+    grep -q '^% SZS status VerifiedGood ' "$tmp/$name.check"
+    grep -q 'step=fold .*verdict=VALID why=subterms written' "$tmp/$name.log"
+  else
+    grep -Eq '^% SZS status (Unknown|VerifiedBad) ' "$tmp/$name.check"
+    grep -Eq 'step=fold .*verdict=(UNKNOWN|INVALID)' "$tmp/$name.log"
+  fi
+done
 echo 'strict unit and multi-site rewrite replay passed'

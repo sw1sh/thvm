@@ -36,4 +36,24 @@ for name in wrong-parent unattributed wrong-endpoints; do
   check "$name" Unknown 1
 done
 
+# A clause may hold an equation the other way round than its proxy.
+printf 'cnf(ne,axiom,f(X) != a | p(X)).\ncnf(eq,axiom,f(b) = a).\ncnf(np,axiom,~p(b)).\n' > "$tmp/turned.p"
+{
+  sed -n "s|^cnf(\([a-z]*\),axiom,\(.*\))\.$|cnf(\1,axiom,\2,file('$tmp/turned.p',\1)).|p" "$tmp/turned.p"
+  cat <<'PROOF'
+fof(def,definition,(![X,Y]:(proxy(X,Y) <=> X=Y)),introduced(definition,[new_symbols(naming,[proxy])])).
+cnf(neg,plain,~proxy(a,f(Z)) | p(Z),inference(equality_proxy_replacement,[status(thm)],[ne,def])).
+cnf(pos,plain,proxy(a,f(b)),inference(equality_proxy_replacement,[status(thm)],[eq,def])).
+cnf(res,plain,p(b),inference(resolution,[status(thm)],[neg,pos])).
+cnf(done,plain,$false,inference(resolution,[status(thm)],[res,np])).
+PROOF
+} > "$tmp/turned.proof"
+check turned VerifiedGood 0
+sed '/^cnf(neg/s/proxy(a,f(Z))/proxy(a,f(b))/' "$tmp/turned.proof" > "$tmp/turned-bound.proof"
+sed '/^cnf(pos/s/proxy(a,f(b))/proxy(a,b)/' "$tmp/turned.proof" > "$tmp/turned-side.proof"
+sed '/^cnf(neg/s/~proxy/proxy/' "$tmp/turned.proof" > "$tmp/turned-sign.proof"
+for name in turned-bound turned-side turned-sign; do
+  check "$name" '\(Unknown\|VerifiedBad\)' 0
+done
+
 echo 'strict equality proxy axioms: ok'
