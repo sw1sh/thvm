@@ -7,14 +7,14 @@ here.
 The ATP engine + `bin/FindProof` CLI read well over 200 `THVM_ATP*` /
 `THVM_FOL*` / `THVM_PROOFCHECK*` variables. Every STRATEGY knob is
 discoverable via `bin/FindProof --list-knobs` (a 183-row
-`--flag -> env -> Method-name` table -- each CLI flag is exactly an env
+`--flag -> env -> Method-name` table - each CLI flag is exactly an env
 setter); the engineering-level subset is documented in
 `docs/ATP/engineering.md`. The rows below are the load-bearing
 operational ones.
 
 | Knob | Default | Effect |
 | --- | --- | --- |
-| `THVM_ATP_RSS_ABORT_MB` | 8192 (schedule slices: 4500) | Live-RSS GROWTH abort cap (MB, `0` disables): bounds the run's own RSS growth over the baseline sampled at its first step-0 poll, and the run degrades to a clean SZS `ResourceOut` instead of flooding the host. Growth-relative (not absolute) so a large-ambient host process -- WolframKernel after a cold-JIT `TNetTrain` sits at 8-9 GB for a while -- does not insta-abort every following proof (the silent post-train `$Failed` wedge). |
+| `THVM_ATP_RSS_ABORT_MB` | 8192 (schedule slices: 4500) | Live-RSS GROWTH abort cap (MB, `0` disables): bounds the run's own RSS growth over the baseline sampled at its first step-0 poll, and the run degrades to a clean SZS `ResourceOut` instead of flooding the host. Growth-relative (not absolute) so a large-ambient host process - WolframKernel after a cold-JIT `TNetTrain` sits at 8-9 GB for a while - does not insta-abort every following proof (the silent post-train `$Failed` wedge). |
 | `THVM_ATP_SCHED_MAX_PAR` | 5 | `--schedule` concurrency width (clamped to the slice count). The StarExec run script pins it to the core count. At 1 the lanes run in turn, each to its own limit ([casc_strategy.md](casc_strategy.md) section 3.3). |
 | `THVM_ATP_SHARE_MAXW` | 16 | `tptp_inproc --cores=N --share`: the most symbols a shared lemma holds, on export and import ([README.md](README.md)). |
 | `THVM_ATP_SHARE_EVERY` | 256 | The steps between a lane's publications of its most used lemmas. |
@@ -156,6 +156,6 @@ operational ones.
 | `THVM_PROOFCHECK_STRICT` | (impl) | `1` verifies leaves against the original and permits semantic checks of foreign first-order rule names. `native` adds a rule-name check for untyped proofs from FindProof. `0` selects legacy checking. |
 | `THVM_PROOFCHECK_ATP` | (impl) | `0` disables the external prover hook. Internal entailment checks remain active. |
 | `THVM_PROOFCHECK_WALL` / `_CAP` / `_DEEP` | (impl) | Proof-checker (`--check` / CheckProof) wall, per-step budget cap, and 10x deep-validation mode. |
-| `THVM_ATP_GOAL_DRIVE` | off | Refutational goal driver (`--goal-drive`): admit the ground negated goal as an ACTIVE backward condensed-detachment participant, regressing it through the raw ifeq-guarded equations interleaved with completion (`atp_goal_drive_check` in `src/atp/narrow.c`, run from the goal check). Opt-in; a no-op unless the problem carries a detected `ifeq(A,A,B,C)=B` dispatcher. Sound (every closure is a ground instance of R union the dispatcher rules) but does not yet crack the deep '-10' CD gates -- the residual is goal-directed SELECTION quality. |
+| `THVM_ATP_GOAL_DRIVE` | off | Refutational goal driver (`--goal-drive`): admit the ground negated goal as an ACTIVE backward condensed-detachment participant, regressing it through the raw ifeq-guarded equations interleaved with completion (`atp_goal_drive_check` in `src/atp/narrow.c`, run from the goal check). Opt-in; a no-op unless the problem carries a detected `ifeq(A,A,B,C)=B` dispatcher. Sound (every closure is a ground instance of R union the dispatcher rules) but does not yet crack the deep '-10' CD gates - the residual is goal-directed SELECTION quality. |
 | `THVM_ATP_GOAL_DRIVE_STRIDE` / `_NODES` / `_DEPTH` / `_CELLS` / `_SIZE` | 100 / 15000 / 12 / 75%-of-heap / 6x-goal | Goal-driver budgets: rule-growth interleave cadence, per-run node cap, iterative-deepening depth cap, bump-heap cell cap, subgoal size ceiling. `THVM_ATP_GOAL_DRIVE_DEBUG` traces per-run variant/fact counts + the decomposed dispatcher rules. |
 

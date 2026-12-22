@@ -161,11 +161,11 @@ STAREXEC_WALLCLOCK_LIMIT=120 STAREXEC_CPU_LIMIT=120 STAREXEC_MAX_MEM=... \
 
 Each run script resolves the solver root relative to its own location, reads the
 wall-clock limit, pins `THVM_ATP_SCHED_MAX_PAR` to the node's core count (so the
-whole portfolio races in ONE wave -- under a hard wall, later waves never run;
+whole portfolio races in ONE wave - under a hard wall, later waves never run;
 exit-fast slices free their slots immediately on inapplicable problems), and
 executes `bin/FindProof --schedule --szs --proof`. Standard output is captured
 and the `% SZS status ...` line is parsed. Output is quiet by default on the
-competition path -- stdout carries exactly the SZS line(s) + proof, and the
+competition path - stdout carries exactly the SZS line(s) + proof, and the
 engine's progress chatter is suppressed; `--verbose` (or `THVM_ATP_VERBOSE=1`)
 restores it for development.
 
@@ -225,7 +225,7 @@ the shape is stable:
 2. Upload the SOLVER: choose the `FindProof.tgz` archive. Select the "source /
    run build script" option so `starexec_build` compiles it on a build node.
    After the build finishes, each solver shows its single configuration
-   `default` (FindProof.tgz proves; CheckProof.tgz checks -- upload them as
+   `default` (FindProof.tgz proves; CheckProof.tgz checks - upload them as
    two separate solvers).
 3. Upload the BENCHMARKS as a benchmark archive into the space:
    - for CASC: TPTP unit-equality problems (`.p`);
@@ -247,7 +247,7 @@ contains `bin/FindProof`.
 
 ## 8. The two entries in detail
 
-### default -- CASC unit-equality proving
+### default - CASC unit-equality proving
 
 ```
 bin/FindProof --schedule --szs --proof --wall=<limit> PROBLEM.p
@@ -258,8 +258,8 @@ bin/FindProof --schedule --szs --proof --wall=<limit> PROBLEM.p
   against the problem directory, the `TPTP` environment variable and the
   current directory; `include('F', [n1, ...])` keeps only the listed formulas.
 - `--schedule` runs a CONCURRENT portfolio: the configuration slices launch as
-  child processes in a bounded pool (`THVM_ATP_SCHED_MAX_PAR` at once --
-  default 5 for the bare binary, pinned to the core count by the run script --
+  child processes in a bounded pool (`THVM_ATP_SCHED_MAX_PAR` at once -
+  default 5 for the bare binary, pinned to the core count by the run script -
   each with the remaining wall less 3 s, stopped by the parent half a second
   before the wall, and a per-child RSS cap), and the first proof wins; the
   losers are killed and reaped. A SIGTERM or SIGINT to the parent, or its own
@@ -292,7 +292,7 @@ bin/FindProof --schedule --szs --proof --wall=<limit> PROBLEM.p
   cannot be represented degrades to a clean `GaveUp` rather than crashing, so
   every problem gets a valid status line.
 
-### CheckProof (the ProoVer entry) -- first-order proof checking
+### CheckProof (the ProoVer entry) - first-order proof checking
 
 ```
 bin/CheckProof --szs PROOF.p        # the CheckProof tarball's binary
@@ -336,7 +336,7 @@ wall limit.)
   CONCURRENTLY (the run script pins it to the core count), each against the
   full WALL-clock limit, so total CPU consumption can approach MAX_PAR x the
   wall. If the job's `STAREXEC_CPU_LIMIT` equals the wall limit, the CPU limit
-  bites first on a saturating problem -- give the job a CPU limit of at least
+  bites first on a saturating problem - give the job a CPU limit of at least
   MAX_PAR x the wall (CASC's standard config does).
 - Memory. Each schedule child inherits a per-slice RSS abort cap
   (`SCHED_SLICE_RSS_MB`, 4500 MB) unless the caller exported a lower

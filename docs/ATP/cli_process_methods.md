@@ -26,7 +26,7 @@ All four route to a per-CLI `T<Name>ProofObject` builder in
    `TWaldmeisterProof` / `TEproverProof`) to invoke the binary
    and parse its output into a normalized Inference List.
 2. Threads through `TSZSDerivationToProofObject` (a CLI-agnostic
-   SZS→thvm-shape Association builder) which assigns construct
+   SZS->thvm-shape Association builder) which assigns construct
    keys (`{"Axiom", n}` / `{"Hypothesis", n}` / `{"CriticalPairLemma", n}`
    / `{"SubstitutionLemma", n}` / `{"Conclusion", 1}`) per the
    shared `$SZSRuleToConstruct` mapping.
@@ -37,18 +37,18 @@ All four route to a per-CLI `T<Name>ProofObject` builder in
 ## Shared options
 
 The Vampire / Waldmeister / Eprover builders accept the same option
-set (the Twee builder takes only `TimeConstraint` and `"Binary"` --
+set (the Twee builder takes only `TimeConstraint` and `"Binary"` -
 Twee's `--quiet` output carries lemmas, not a liftable inference DAG):
 
-* `TimeConstraint -> 30` -- wall-clock budget passed to the CLI.
-* `"Binary" -> Automatic` -- absolute path override; Automatic
+* `TimeConstraint -> 30` - wall-clock budget passed to the CLI.
+* `"Binary" -> Automatic` - absolute path override; Automatic
   walks the per-CLI binary-discovery list.
-* `"ParseFormulas" -> False` -- when True, the per-step Statement
+* `"ParseFormulas" -> False` - when True, the per-step Statement
   field is `TPTPImport`-parsed into WL expression form (via
   `Wolfram\`Parser\`TPTPImport`).  Slow (~5s/formula on a
   multi-step proof) but enables structural comparison.  Forced on
   by the lift.
-* `"LiftToProofObject" -> True` (the DEFAULT) -- wraps the
+* `"LiftToProofObject" -> True` (the DEFAULT) - wraps the
   Association into a literal `ProofObject[...]` head (implies
   `ParseFormulas -> True`).  Property accessors work
   (`ProofFunction` / `ProofGraph` / `ProofLength` / `Theorems`);
@@ -65,7 +65,7 @@ rather than raising an error.  The corresponding `.wlt` tests
 (`atp_vampire.wlt` / `atp_twee.wlt` / `atp_eprover.wlt` / and
 the cross-builder `atp_lift.wlt`) detect binary availability via
 `FileExistsQ` / `$WMCLI` env var and skip past the assertion
-when missing -- so a fresh-checkout CI doesn't break just
+when missing - so a fresh-checkout CI doesn't break just
 because eprover hasn't been brew-installed.
 
 ## Verify the dispatch
@@ -74,7 +74,7 @@ because eprover hasn't been brew-installed.
 PacletDirectoryLoad["wl/THVMLink"]
 Get["WolframInstitute`THVMLink`ATP`"]
 
-(* Internal preset -- thvm C engine *)
+(* Internal preset - thvm C engine *)
 p1 = TFindProof["InverseOfInverse", "AbelianGroupAxioms",
     Method -> "Waldmeister"]
 Head[p1]            (* -> ProofObject *)
@@ -85,7 +85,7 @@ p2 = TFindProof["InverseOfInverse", "AbelianGroupAxioms",
 Head[p2]            (* -> ProofObject *)
 p2["ProofFunction"] (* -> Function *)
 
-(* Through Vampire CLI -- also a ProofObject by default *)
+(* Through Vampire CLI - also a ProofObject by default *)
 p3 = TFindProof["InverseOfInverse", "AbelianGroupAxioms",
     Method -> "VampireProcess"]
 Head[p3]            (* -> ProofObject *)

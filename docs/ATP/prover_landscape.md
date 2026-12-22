@@ -2741,7 +2741,7 @@ which directly motivated the Lean effort below.
 Lean 4's logic is also dependent type theory (a variant of CIC). Until recently
 Lean had strong *interactive* automation (`simp`, `omega`, `decide`, the
 `aesop` proof-search tactic by Jannis Limperg and Asta Halkjaer From) and strong
-*neural* provers (below), but no classical Sledgehammer-style hammer. As of
+*neural* provers (below), but no classical Sledgehammer-style hammer. In
 2024-2025 that gap has been closed by three interlocking projects. Be precise
 about what each is.
 

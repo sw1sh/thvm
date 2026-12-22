@@ -671,18 +671,18 @@ options `"SimplerJoin"`, `"EncompassDemod"`, `"GoalNarrow"`,
 `"FlattenGoal"` Method option runs the WL port of the CLI's
 goal-flattening transform (fresh-constant naming + minimal precedence
 band) in `atpProveBundle`'s problem-build path.  The fine-tuning caps
-(`--gn-*`, `--gj-budget`, `--gj-index`) stay env-only -- in-process WL
+(`--gn-*`, `--gj-budget`, `--gj-index`) stay env-only - in-process WL
 callers can still set them via `SetEnvironment` before the run since
 the engine reads them at `thvm_atp_init` / use-site.
 
 CLI-ONLY (honest scoping): the transforms that operate on the TPTP
-CLAUSE SET inside the CLI's problem constructor -- the encoded-Horn
+CLAUSE SET inside the CLI's problem constructor - the encoded-Horn
 release + condensed-detachment lanes (`--horn*`, incl. `--horn-cd` /
 `--horn-back`), the existential equals-goal encoding (`--equals-goal`),
 definition unfolding (`--def-unfold`), goal-subterm naming (`--tgt`),
 canonical input presentation (`--canon-input`), the FOF front end
 (`--fof*`), wide-functor currying (`--curry`), and SInE axiom pruning
-on oversized knowledge bases -- run BEFORE the unit-equational
+on oversized knowledge bases - run BEFORE the unit-equational
 encoding, on structures (`ifeq` dispatchers, negative non-ground
 units, arity-9+ functors, 8k-clause KBs, `fof(` records) that the WL
 `TFindProof` surface never produces: its problem builder consumes
@@ -747,7 +747,7 @@ what they are FOR; this is where they live and how they are wired.
   `--goal-narrow`).  Ground congruence closure (Nelson-Oppen E-graph)
   over R's ground slice + goal-cone e-matching two-way ground
   superposition, fully budgeted (`--gn-stride`, `--gn-iters`,
-  `--gn-max-nodes`, `--gn-max-inst`, `--gn-cone`, ... -- see
+  `--gn-max-nodes`, `--gn-max-inst`, `--gn-cone`, ... - see
   `--list-knobs`), GC-rooted, double-gated so the default trajectory
   is byte-identical.
 

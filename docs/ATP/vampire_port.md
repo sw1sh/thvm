@@ -1,4 +1,4 @@
-# Vampire → thvm Port Map
+# Vampire -> thvm Port Map
 
 What Vampire's option flags resolve to, which ones thvm currently ports,
 and where each lives in the source.  Cross-reference for
@@ -32,7 +32,7 @@ Conventions:
 | `sp=occurrence` | `"AutoPrecedence" -> "Occurrence"` | `src/atp/precedence.c::atp_occurrence_precedence` | Vampire `sp=occurrence` / E `-G InvFreqRank`. |
 | `sp=reverse_arity` | GAP | none | Inverted arity ladder.  Worth porting: appeared 10× in winning configs. |
 | `sp=reverse_frequency` | `"AutoPrecedence" -> "ReverseFrequency"` | `src/atp/precedence.c::atp_reverse_frequency_precedence` | PORTED (commit 3ba3f8f4).  Probe on 6 stuck NotableTheorems @ TC=60s with LPO+ReverseFrequency+GroundJoin+BackwardDemod+RHSInterreduce+UnfailingCP cracked 0: necessary but not sufficient; needs combination with the still-unported `spb`/`nwc`/`kws` knobs. |
-| (explicit) | `"Precedence" -> {...}` | `wl/THVMLink/CSource/thvmlink_atp.c` args[17] → `LpoConfig.precedence` | Symbol-name list, highest-to-lowest.  Mirrors Waldmeister's `p > q > nand`. |
+| (explicit) | `"Precedence" -> {...}` | `wl/THVMLink/CSource/thvmlink_atp.c` args[17] -> `LpoConfig.precedence` | Symbol-name list, highest-to-lowest.  Mirrors Waldmeister's `p > q > nand`. |
 | (skolems-highest) | `"SkolemHighest" -> True` | same | Ranks goal's ground/skolemized constants above operators. |
 
 ## CP selection (heuristic + selection-function)
