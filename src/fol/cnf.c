@@ -1366,6 +1366,7 @@ static void fol_comp_walk(Term t, u32 lit, u32 *par) {
 // a propositional goal instead of one 85-condition join.  Every clause
 // wider than FOL_WIDE_PIECE is then chunked (fol_append_pieces).
 static u32 g_fol_wide_clauses = 0u;   // clauses chunked (FOFSTATS)
+static u32 g_fol_wide_cut = FOL_WIDE_LITS;   // the width left whole
 
 static void fol_append_wide(FolClause ***out, u32 *n, u32 *cap,
                             const FolLit *lits, u32 nl) {
@@ -1425,7 +1426,7 @@ static void fol_append_clause(FolClause ***out, u32 *n, u32 *cap, Term or_root) 
   FolLit *lits = NULL;
   u32 nl = 0u, capl = 0u;
   fol_extract_or(or_root, &lits, &nl, &capl);
-  if (nl > FOL_WIDE_LITS) fol_append_wide(out, n, cap, lits, nl);
+  if (nl > g_fol_wide_cut) fol_append_wide(out, n, cap, lits, nl);
   else fol_push_lits(out, n, cap, lits, nl);
   free(lits);
 }
@@ -3092,7 +3093,7 @@ fn FolClause **fol_pg_extract_clauses(Term nnf_skolemized, u32 nm, u32 *n_out) {
           g_pg_lits[i] = (FolLit){ .atom = d, .sign = 0u };
         }
       }
-      if (k > FOL_WIDE_LITS) {
+      if (k > g_fol_wide_cut) {
         fol_append_wide(&out, &n, &cap, g_pg_lits, k);
       } else {
         fol_push_lits(&out, &n, &cap, g_pg_lits, k);

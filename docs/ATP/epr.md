@@ -120,6 +120,13 @@ lane undecided.
   4.8 s (7 s with fourteen runs on sixteen cores), and 122 of the guard
   list, 119 of them within 2 s; it refutes 13 gap problems by Inst-Gen, 10
   of them within 1.3 s.
+* **Typed input in process.** A TF0 or TFA problem without functions, such
+  as the bounded model checking problems HWV036_7 to HWV051_7, is loaded once
+  more with guard predicates, which keep it function-free. Grounding gets 25%
+  of the wall and Inst-Gen 5%, before any other lane. Only a refutation
+  counts there, since the instances know no arithmetic. Clauses of up to
+  `FOL_MAX_LITS` literals stay whole, so a domain closure over the 200 states
+  of a bound is one clause.
 * **The CLI** (`bin/FindProof`): the `epr` lane (`--epr-slice=2`,
   `THVM_ATP_EPR_SLICE=2`) runs both procedures alone over its wall on EPR
   input and gives up at once on anything else. The concurrent schedule

@@ -1782,6 +1782,29 @@ static int tptp_is_epr(FolClause **clauses, int count) {
   return (!has_var || !has_fun) ? 1 : 0;
 }
 
+// Function-free but for the sort tags of a typed input: bounded model
+// checking problems (HWV03x_7 to HWV05x_7) are.
+static int tptp_typed_is_epr(FolClause **clauses, int count) {
+  int has_var = 0;
+  for (int i = 0; i < count; i++) {
+    const FolClause *c = clauses[i];
+    for (u32 j = 0u; c != NULL && j < c->n_lits; j++) {
+      Term a = c->lits[j].atom;
+      for (u32 k = 0u; term_tag(a) == TAG_CTR && k < term_ctr_n(a); k++) {
+        Term t = term_ctr_at(a, k);
+        if (term_tag(t) == TAG_CTR && term_ctr_n(t) == 1u && te_tag_label(term_ext(t))) {
+          t = term_ctr_at(t, 0u);
+        }
+        if (tptp_term_has_fun(t, 0u)) {
+          return 0;
+        }
+        has_var |= term_tag(t) == TAG_FVR;
+      }
+    }
+  }
+  return has_var;
+}
+
 static int tptp_is_horn(FolClause **clauses, int count) {
   for (int i = 0; i < count; i++) {
     const FolClause *c = clauses[i];
@@ -3433,6 +3456,43 @@ static const char *tptp_solve(const char *text, double deadline, TptpSolveOption
   }
 
   // --- 2. Plain TF0 portfolio (tag erasure + FMB, then native sort-indexed equality) ---
+  // Guard predicates keep a function-free typed problem function-free, so its
+  // instances are propositional (tools/atp_cli/epr.c). Only a refutation
+  // counts: the instances know no arithmetic.
+  if ((is_tf0 || is_tfa) && use_portfolio && g_tptp_raw_pre != NULL &&
+      tptp_typed_is_epr(clauses, count)) {
+    int axioms = (int)options.tfa_axioms, guards = g_tff_sort_guards;
+    const char *early = NULL;
+    FofRelevance no_rel = {0};
+    embedded_free(pre);
+    pre = NULL;
+    // A domain closure over the 200 states of a bound stays one clause.
+    g_fol_wide_cut = g_fol_lit_limit = FOL_MAX_LITS;
+    int loaded = tptp_load_phase(g_tptp_raw_pre, 0, 1, is_tfa ? 2 : axioms, 1, 0, no_rel, deadline,
+                                 &pre, &clauses, &goals, &count, &early);
+    if (loaded) {
+      heap_base = HEAP_NEXT;
+      r = epr_slice(clauses, count, pre, EPR_GROUND, cli_wall_now() + 0.25 * wall, deadline, heap_base);
+      if (r == 0) {
+        r = epr_slice(clauses, count, pre, EPR_INSTGEN, cli_wall_now() + 0.05 * wall, deadline, heap_base);
+      }
+      embedded_free(pre);
+    }
+    g_fol_wide_cut = g_fol_lit_limit = FOL_WIDE_LITS;
+    if (loaded) {
+      if (r == 1) {
+        return tptp_status_from_r(r);
+      }
+      r = 0;
+    }
+    pre = NULL;
+    if (!tptp_load_phase(g_tptp_raw_pre, 0, 1, axioms, guards, 0, no_rel, deadline,
+                         &pre, &clauses, &goals, &count, &early)) {
+      return tptp_status_decided(early) ? early : "GaveUp";
+    }
+    heap_base = HEAP_NEXT;
+  }
+
   if (is_tf0 && use_portfolio) {
     // Proof lanes cannot answer a satisfiable input unless they saturate,
     // and half of the typed models take under 0.06 s. Without a conjecture
@@ -4375,6 +4435,7 @@ static char *tptp_solve_text(const char *path, const char *text, double seconds,
     g_embedded_active = 1;
     g_embedded_cnf_abort = embedded_abort_requested;
     g_tptp_raw_pre = NULL;
+    g_fol_wide_cut = g_fol_lit_limit = FOL_WIDE_LITS;
     g_cli_probpath = path;
     g_cli_want_proof = g_prov_on = g_tp_ren_on = 1;
     g_cli_fe_deadline = deadline;

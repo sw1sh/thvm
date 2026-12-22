@@ -2979,6 +2979,16 @@ static void tff_unit_tag_weights(u32 *weights, u32 count) {
   }
 }
 
+static int te_tag_label(u32 lab) {
+  int ix = g_te_guards ? -1 : pc_ix_of(lab);
+  for (int i = 0; ix >= 0 && i < g_te_tagfn.n; i++) {
+    if (strcmp(pc_sym[ix], g_te_tagfn.v[i]) == 0) {
+      return 1;
+    }
+  }
+  return 0;
+}
+
 static void tff_selection_tags(CnfState *s) {
   if (g_te_guards || !g_te_tagfn.n) {
     return;
