@@ -4,7 +4,7 @@
 // an inference. This leaves the engine's trace and its replay untouched.
 enum {
   CLI_SLICE_KEEP, CLI_SLICE_RW, CLI_SLICE_OTHER, CLI_SLICE_CLOSE,
-  CLI_SLICE_ROWS = 4096, CLI_SLICE_INDEX = 2 * CLI_SLICE_ROWS
+  CLI_SLICE_ROWS = 4096, CLI_SLICE_INDEX = 2 * CLI_SLICE_ROWS, CLI_SLICE_PASSES = 8
 };
 
 typedef struct {
@@ -271,10 +271,16 @@ static int cli_slice_rewrite(const CliSliceStep *rule, const CliSliceStep *src,
                              rule->no_grow, rule->no_shrink, src, dst);
 }
 
-static void cli_slice_shorten(CliSliceStep *v, u32 i, double end, u32 inputs,
+// With neutral set, a rewrite may cite a single parent even if no record
+// drops out.
+static void cli_slice_shorten(CliSliceStep *v, u32 i, double end, u32 inputs, int neutral,
                               int (*abort_requested)(void)) {
   CliSliceStep *r = v + i;
+  neutral = neutral && r->kind == CLI_SLICE_RW;
   int upper = r->l ? cli_slice_gain(v, r, 0u, 0u) : 0;
+  if (r->l && !upper) {
+    upper = neutral;
+  }
   if (!upper) {
     return;
   }
@@ -318,6 +324,9 @@ static void cli_slice_shorten(CliSliceStep *v, u32 i, double end, u32 inputs,
       return;
     }
     int g = cli_slice_gain(v, r, x, 0u);
+    if (!g) {
+      g = neutral;
+    }
     if (!r->negative && g > gain &&
         ((cli_slice_instance(a->l, r->l, a->left, r->left) &&
           cli_slice_instance(a->r, r->r, a->right, r->right)) ||
@@ -360,16 +369,19 @@ static void cli_slice_shorten(CliSliceStep *v, u32 i, double end, u32 inputs,
 // A shorter derivation changes the ancestors its descendants can reach.
 // Releasing a reference can also make a shared row removable.
 // Propagate both changes forwards before the next backwards scan.
+// Order traces then get one sweep of neutral edits and one to use what it
+// released. An earlier neutral edit could keep a record that is about to drop.
 static void cli_slice_reduce_steps(CliSliceStep *v, u32 n, double end, u32 inputs,
                                    int (*abort_requested)(void)) {
-  u32 passes = inputs ? 2u : 8u;
+  u32 passes = CLI_SLICE_PASSES + (inputs ? 2u : 0u);
   for (u32 pass = 0u; pass < passes; pass++) {
+    int neutral = pass == CLI_SLICE_PASSES;
     for (u32 i = 1u; i <= n; i++) {
       CliSliceStep *r = v + i;
       if (!pass && !r->users && r->kind != CLI_SLICE_CLOSE) {
         r->kind = CLI_SLICE_KEEP;
       }
-      r->retry = !pass || r->dirty || v[r->a].retry || v[r->b].retry;
+      r->retry = !pass || neutral || r->dirty || v[r->a].retry || v[r->b].retry;
       r->dirty = 0u;
     }
     int changed = 0;
@@ -387,7 +399,7 @@ static void cli_slice_reduce_steps(CliSliceStep *v, u32 n, double end, u32 input
         if (r->kind == CLI_SLICE_CLOSE) {
           cli_slice_close(v, i, end);
         } else {
-          cli_slice_shorten(v, i, end, inputs, abort_requested);
+          cli_slice_shorten(v, i, end, inputs, neutral, abort_requested);
         }
       }
       if (a != r->a || b != r->b) {
@@ -401,8 +413,12 @@ static void cli_slice_reduce_steps(CliSliceStep *v, u32 n, double end, u32 input
         }
       }
     }
-    if (!changed || cli_wall_now() >= end || abort_requested()) {
+    if (cli_wall_now() >= end || abort_requested() ||
+        (!changed && (!inputs || pass >= CLI_SLICE_PASSES))) {
       break;
+    }
+    if (!changed) {
+      pass = CLI_SLICE_PASSES - 1u;
     }
   }
 }

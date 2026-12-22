@@ -519,7 +519,7 @@ static int lo_trace(LoState *s, int id, FolClause **clauses, int count) {
   lo_mark(t, id);
   if (cli_shorten_proof()) {
     double now = cli_wall_now();
-    double end = now + fmin(0.003, (s->end - now - 0.002) * 0.1);
+    double end = now + fmin(0.012, (s->end - now - 0.002) * 0.1);
     lo_shorten(s, id, end);
     lo_fold_hosts(s, id, clauses, count, end);
     lo_shorten(s, id, end);

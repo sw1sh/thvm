@@ -1603,6 +1603,49 @@ static void test_completion_slice(void) {
   check(!g_cli_slice, name, "discard an interrupted capture before the next proof");
 }
 
+// Records 1 and 2 are the input rules. Some citations come from outside v.
+static void test_order_neutral(void) {
+  const char *name = "order proof neutral edits";
+  Term a = term_new_ctr(PC_LAB_BASE + 1u, NULL, 0u);
+  Term b = term_new_ctr(PC_LAB_BASE + 2u, NULL, 0u);
+  Term x = term_new_fvr(0u);
+  Term fa = term_new_ctr(PC_LAB_BASE + 3u, &a, 1u);
+  Term fx = term_new_ctr(PC_LAB_BASE + 3u, &x, 1u);
+  for (u32 inputs = 0u; inputs <= 2u; inputs += 2u) {
+    CliSliceStep v[] = {
+      {0},
+      {.l = fx, .r = b, .users = 1u},
+      {.l = a, .r = b, .users = 2u},
+      {.l = fa, .r = a, .a = 1u, .b = 2u, .users = 2u, .kind = CLI_SLICE_RW},
+      {.l = fa, .r = b, .a = 3u, .b = 2u, .users = 1u, .kind = CLI_SLICE_RW}
+    };
+    for (u32 i = 1u; i <= 4u; i++) {
+      cli_slice_measure(v + i);
+    }
+    cli_slice_reduce_steps(v, 4u, cli_wall_now() + 2.0, inputs, cli_emit_late);
+    if (inputs) {
+      check(v[4].a == 1u && !v[4].b && v[4].kind == CLI_SLICE_OTHER && !v[3].removed, name,
+            "cite one parent in place of two even when no record drops out");
+    } else {
+      check(v[4].a == 3u && v[4].b == 2u, name, "leave completion proofs unchanged");
+    }
+  }
+  CliSliceStep v[] = {
+    {0},
+    {.l = fx, .r = x, .users = 1u},
+    {.l = a, .r = b, .users = 2u},
+    {.l = fx, .r = b, .a = 1u, .users = 1u, .kind = CLI_SLICE_OTHER},
+    {.l = fa, .r = a, .a = 3u, .b = 2u, .users = 2u, .kind = CLI_SLICE_RW},
+    {.l = fa, .r = b, .a = 4u, .b = 2u, .users = 1u, .kind = CLI_SLICE_RW}
+  };
+  for (u32 i = 1u; i <= 5u; i++) {
+    cli_slice_measure(v + i);
+  }
+  cli_slice_reduce_steps(v, 5u, cli_wall_now() + 2.0, 2u, cli_emit_late);
+  check(v[3].removed && v[4].a == 1u && !v[4].b && v[5].a == 4u && v[5].b == 2u, name,
+        "a neutral edit must not keep a record that an earlier row can drop");
+}
+
 static void test_forward_shortcuts(void) {
   const char *name = "short forward demodulation";
   PcParse scope;
@@ -2292,6 +2335,7 @@ int main(void) {
   test_forward_shortcuts();
   test_order_shortcuts();
   test_order_instance();
+  test_order_neutral();
   test_order_ancestors();
   test_completion_fold_choice();
   test_ground_index();

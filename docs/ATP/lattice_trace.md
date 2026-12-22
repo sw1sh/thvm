@@ -42,7 +42,7 @@ Both citations must already belong to the proof and precede the target.
 The backward traversal prefers cheaper parents and charges zero for a
 parent another retained step already requires. Each endpoint search
 visits at most 65,536 candidates. All shortening passes share a single
-deadline of 3 ms or a tenth of the time remaining after reserving 2 ms
+deadline of 12 ms or a tenth of the time remaining after reserving 2 ms
 for output, whichever is less. When no time is available the writer
 uses the original trace.
 
@@ -79,7 +79,7 @@ The writer reconstructs small saved terms once in the term heap, uses
 the [unit demodulation matcher](../../tools/atp_cli/unit_demod.c) on
 the two proposed parents and the result, then restores the heap.
 It skips negative clauses, unfolded text, conditional terms and
-equations over 256 symbols. This pass shares the same 3 ms allowance.
+equations over 256 symbols. This pass shares the same deadline.
 
 ### Reusing completion's citation search
 
@@ -98,8 +98,12 @@ order to collect up to 19 earlier equations. Any one can supply a
 direct instance. For a rewrite, the search tries the nearest eight as
 hosts and original positive unit equations in the collected set as
 rules. These rules have equal cost for a fixed host. The first match
-is sufficient. The search makes at most two backward passes, leaving
-the negated goal and any unfolded clauses in place. If a rule becomes
+is sufficient. The search makes at most eight backward passes, leaving
+the negated goal and any unfolded clauses in place. A further pass lets
+a rewrite cite one general equation in place of two parents even when
+neither parent drops out, and a last one follows up on what it changed.
+This waits until the end because such an edit can add a use of an
+equation that another row was about to release. If a rule becomes
 an instance, its callers can cite the general equation. A second
 endpoint search can then bypass newly exposed intermediates.
 
