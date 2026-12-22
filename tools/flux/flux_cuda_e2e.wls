@@ -1,8 +1,8 @@
-#! / usr / bin / env wolframscript
+#!/usr/bin/env wolframscript
 
-(* flux_cuda_e2e.wls -- FLUX.2-klein-4B text->image generation end to end on a
-   fresh PrimeIntellect H100, ENTIRELY through the serviceconnection: no ssh, no
-   scp, no prime CLI.  Everything is RemoteEvaluate.
+(* Generate images from text with FLUX.2-klein-4B. This script rents an
+   H100 through the PrimeIntellect service and runs the workload with
+   RemoteEvaluate.
 
      provision        ServiceExecute[so,"LaunchWolframPod"]          (waits FINISHED)
      weights+paclet   RemoteEvaluate[conf, RunProcess[...]+PacletInstall]   (on the pod)
@@ -10,11 +10,9 @@
      get images       the pixel arrays come back over WSTP -> Export locally
      teardown         ServiceExecute[so,"TerminatePod"]
 
-   The cold run is the session build (weight load + JIT capture + 4-step sampler +
-   VAE); the warm run hits the cached $fxSession and just replays -- so a batch
-   pays one cold start and one warm sampler per image.  cold_<i>.png / warm_<i>.png
-   land in ./flux_out_cuda; they are pixel-identical (same seed) -- only the timing
-   differs.
+   The cold run loads weights and captures the four-step sampler and decoder.
+   The warm run replays the cached $fxSession. Compare cold_<i>.png and
+   warm_<i>.png in ./flux_out_cuda using the same seed.
 
    Run in a CLOUD-CONNECTED kernel ($CloudConnected===True).  Env:
      PROMPT (single) | BATCH (n, def 2) ; IMGSIZE (px, def 512) ; SEED (def 0).
@@ -29,9 +27,8 @@ If[ ! TrueQ[$CloudConnected],
     Exit[1]
 ];
 
-(* The PrimeIntellect serviceconnection paclet is not on the public server.
-   Point PRIMEINTELLECT_PACLET_DIR at a local checkout, or have it installed so
-   ServiceConnect resolves without the load -- no absolute path baked in here. *)
+(* Install the private PrimeIntellect paclet first or point
+   PRIMEINTELLECT_PACLET_DIR at a local checkout. *)
 
 With[{dir = Environment["PRIMEINTELLECT_PACLET_DIR"]},
     If[StringQ[dir] && DirectoryQ[dir], PacletDirectoryLoad[dir]]
@@ -99,9 +96,8 @@ Print["  provisioned ", pid, " in ", Round[tProv, 0.1], " s"];
 terminate[] := Quiet @ ServiceExecute[so, "TerminatePod", {"PodID" -> pid}];
 
 result = Catch[
-(* PodKernelConfiguration auto-creates the on-demand license entitlement
-   (resolveEntitlement) from this cloud-connected controller -- no manual
-   CreateLicenseEntitlement needed. *)conf = ServiceExecute[so, "PodKernelConfiguration", {"PodID" -> pid}];
+    (* PodKernelConfiguration creates the entitlement on the controller. *)
+    conf = ServiceExecute[so, "PodKernelConfiguration", {"PodID" -> pid}];
     If[! MatchQ[conf, _KernelConfiguration], Throw["PodKernelConfiguration -> " <> ToString[conf]]];
     (* ---- one-time pod setup (weights + paclet), all RemoteEvaluate --- *)
 (* CUDA_PATH + the nvrtc loader path are baked into the wolfram-cuda image

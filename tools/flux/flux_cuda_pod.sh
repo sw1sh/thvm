@@ -1,11 +1,10 @@
 #!/usr/bin/env bash
-# flux_cuda_pod.sh -- provision a Prime Intellect GPU pod, build the CUDA-enabled
+# Provision a Prime Intellect GPU pod, build the CUDA-enabled
 # THVMLink, and measure the FLUX.2-klein-4B transformer-forward warm step on CUDA.
 #
-# Self-contained: the bench runs with SYNTH=1 (weights synthesised at their known
-# shapes), so there is NO 8 GB safetensors download -- the warm per-step time is
-# identical to a real-weight run (same shapes, same kernels; validated against the
-# Metal baseline, 625 ms/step synth vs 632-650 ms/step real).
+# SYNTH=1 creates weights with the model's shapes and skips the 8 GB download.
+# On Metal a warm step took 625 ms with synthetic weights and 632 to 650 ms
+# with the checkpoint.
 #
 # Usage:
 #   WOLFRAM_ENTITLEMENT_ID=O-XXXX-... ./tools/flux/flux_cuda_pod.sh [gpu-type] [pod-name]
@@ -33,7 +32,7 @@ T0=$(date +%s); say() { echo "[$(( $(date +%s) - T0 ))s] $*"; }
 
 # Cheapest 1x non-spot offer for GPU_TYPE from a custom-template-capable provider
 # (lambdalabs/crusoecloud/nebius; lambdalabs is the one whose sshd honours the
-# injected PUBLIC_KEY -- ssh lands on root@host at the entrypoint port, not 22).
+# injected PUBLIC_KEY). Use the entrypoint port for SSH.
 OFFER_ID=$(prime availability list --output json 2>/dev/null | jq -r --arg t "$GPU_TYPE" '
   [.gpu_resources[] | select(.gpu_type == $t and .gpu_count == 1 and .is_spot != true
                              and .stock_status == "Available"
@@ -85,7 +84,7 @@ set -e
 export WOLFRAMSCRIPT_ENTITLEMENTID="$ENT"
 cd /root/thvm
 GS=$(echo /root/.Wolfram/Paclets/Repository/WolframGPUSDK-LINUX-*/CUDAResources/Linux-x86-64/targets/x86_64-linux | tr ' ' '\n' | head -1)
-[ -d "$GS" ] || { echo "WolframGPUSDK not found -- triggering paclet download"; \
+[ -d "$GS" ] || { echo "Missing WolframGPUSDK. Requesting the paclet."; \
   WOLFRAMSCRIPT_ENTITLEMENTID="$WOLFRAMSCRIPT_ENTITLEMENTID" wolframscript -code 'PacletInstall["WolframGPUSDK"]' >/dev/null 2>&1 || true; \
   GS=$(echo /root/.Wolfram/Paclets/Repository/WolframGPUSDK-LINUX-*/CUDAResources/Linux-x86-64/targets/x86_64-linux | tr ' ' '\n' | head -1); }
 WL=$(echo /usr/local/Wolfram/*/*/*/SystemFiles/Components/StandaloneApplicationsSDK/Linux-x86-64 | tr ' ' '\n' | head -1)

@@ -1,5 +1,5 @@
 #!/bin/bash
-# kernel_reaper.sh -- standing safety net against runaway WolframKernels.
+# System-wide monitor. This can stop kernels launched by other jobs.
 #
 # Every POLL_S seconds:
 #   * kill -9 any NON-WSTP WolframKernel above its class cap:
