@@ -9,6 +9,9 @@ CFLAGS  ?= -std=c11 -O2 -Wall -Wextra -Wpedantic -Wno-unused-function
 BIN     := bin
 BUILD   := build
 
+UNAME_S := $(shell uname -s)
+UNAME_M := $(shell uname -m)
+
 SRC := $(shell find src -name '*.c' -o -name '*.h') tests/test.h tests/kernel_harness.h tests/tu_probes.h
 
 # The ATP track: its build defines, tests, CLI and benches.
@@ -37,6 +40,7 @@ TESTS := \
   $(BIN)/test_uop_walk_c_types \
   $(BIN)/test_fp8_nonfinite \
   $(BIN)/test_assign_dtypes \
+  $(BIN)/test_assign_store_target \
   $(BIN)/test_assign_view \
   $(BIN)/test_fp16_convert \
   $(BIN)/test_sym_reshape \
@@ -105,6 +109,7 @@ TESTS := \
   $(BIN)/test_cpu_free_list \
   $(BIN)/test_cpu_jit_warmup \
   $(BIN)/test_cpu_jit_cache \
+  $(BIN)/test_cpu_jit_cache_race \
   $(BIN)/test_cpu_jit_via_uop \
   $(BIN)/test_cpu_jit_nonfinite \
   $(BIN)/test_index_wide \
@@ -208,7 +213,7 @@ CUDA_TESTS  := $(addprefix $(BIN)/,test_cuda_backend test_cuda_mixed \
 # is 1 when xcrun runs the Metal compiler, which Xcode ships as a
 # separate component; `make HAVE_METAL=` builds CPU-only.
 ifeq ($(origin HAVE_METAL),undefined)
-  HAVE_METAL := $(if $(filter Darwin,$(shell uname -s)),$(shell xcrun -sdk macosx metal --version >/dev/null 2>&1 && echo 1),)
+  HAVE_METAL := $(if $(filter Darwin,$(UNAME_S)),$(shell xcrun -sdk macosx metal --version >/dev/null 2>&1 && echo 1),)
 endif
 ifneq ($(HAVE_METAL),)
   METAL_OBJ      := $(BUILD)/backend_metal.o
@@ -227,24 +232,11 @@ else
 endif
 
 # === CUDA backend (Linux + CUDA present) =============================
-# Mirror of the Darwin Metal block above.  Unlike Metal (a separate
-# Objective-C .o), the CUDA backend is plain C99 -- the driver API and
-# nvrtc are C -- so it is #included straight into src/thvm.c, gated by
-# -DTHVM_HAS_CUDA.  This block enables it ONLY on Linux with the CUDA
-# headers found; the macOS build never sees -DTHVM_HAS_CUDA and is left
-# completely untouched.
-#
-# CUDA_HOME is auto-detected (override on the make line if elsewhere).
-# The CUDA driver lib (libcuda) ships with the GPU driver and lives in
-# the system lib dir; libnvrtc lives in the toolkit.  Both -L paths are
-# passed so a driver-only image (libcuda in /usr/lib, nvrtc symlinked
-# there) and a full-toolkit image both
-# link.
-# NB: uname is queried inline via $(shell ...) -- the same idiom the
-# Metal block uses -- because the shared UNAME_S variable is not
-# assigned until further down the file.
+# On Linux with CUDA headers, src/thvm.c includes the driver backend
+# directly. The driver supplies libcuda and the toolkit supplies libnvrtc.
+# Override CUDA_HOME when the toolkit is outside the standard paths.
 CUDA_HOME ?= $(firstword $(wildcard /usr/local/cuda /usr/local/cuda-12.4 /usr/local/cuda-12) /usr/local/cuda)
-ifeq ($(shell uname -s),Linux)
+ifeq ($(UNAME_S),Linux)
   ifneq ($(wildcard $(CUDA_HOME)/include/cuda.h),)
     HAVE_CUDA      := 1
     CUDA_DEFINES   := -DTHVM_HAS_CUDA -I$(CUDA_HOME)/include
@@ -255,20 +247,11 @@ ifeq ($(shell uname -s),Linux)
   endif
 endif
 
-# Every C and header file under src/, plus the test harness headers.
-# Used as a prerequisite by both the C tests and the WL bridge so any
-# runtime change retriggers a rebuild.
-
-# Default goal: build the WL paclet dylib only.  Every C test depends on
-# all of $(SRC), so a bare `make` used to recompile ~100 test binaries on
-# any header edit (each is a full standalone build of the runtime) -- far
-# too slow for the edit / rebuild / WL-repro loop.  The paclet dylib is
-# the actual dev artifact and is itself a full compile-check of the
-# runtime, so `make` now produces just that.  Use `make test` to build +
-# run the C tests, `make all` to build them, `make bin/test_foo` for one.
+# A bare make builds the paclet library. Each test compiles a full
+# copy of the runtime, so build them only on request (all or test).
 .DEFAULT_GOAL := wl
 
-.PHONY: all test clean wl wl-test wl-examples
+.PHONY: all test clean wl wl-test wl-examples wl-examples-test wl-findproof
 all: $(TESTS)
 
 # === Wolfram Language paclet (LibraryLink bridge) ===
@@ -276,8 +259,6 @@ all: $(TESTS)
 #
 # Override with WOLFRAM_APP=... if Wolfram is installed elsewhere.
 
-UNAME_S := $(shell uname -s)
-UNAME_M := $(shell uname -m)
 # Shared objects reach their thread-locals through TLS descriptors on x86-64
 # ELF.  With the default __tls_get_addr, glibc takes its slow path on every
 # access once a later dlopen adds another module with thread-locals (glibc
@@ -321,18 +302,9 @@ WL_TPTP_SRC := $(WL_PACLET)/CSource/thvmlink_tptp.c $(wildcard tools/atp_cli/*.c
 $(WL_LIB_DIR):
 	@mkdir -p $@
 
-# WL dylib defaults to the trace-enabled variant so TMulticompTrace
-# works out of the box (see wl/THVMLink/Kernel/Multicomputation.wl).
-# Override with `WL_TRACE=0 make wl` to get the byte-identical
-# pre-trace dylib (e.g. for benching) -- the runtime flag is still
-# the dominant gate, so trace-on costs one well-predicted branch
-# per interaction even in a trace-enabled dylib.
-# -DTHVM_TRACE grows TContext (new fields at the END of the struct,
-# so backend_metal.o built without it is fine -- it only touches
-# fields before them).  AOT modules dlopen'd by this dylib pick up
-# -DTHVM_TRACE automatically (src/aot/build.c reads `#ifdef
-# THVM_TRACE`).  C test binaries never get -DTHVM_TRACE;
-# bin/test_multi_trace_on adds it explicitly, on its own.
+# Enable TMulticompTrace in the paclet by default. WL_TRACE=0 omits
+# the trace fields at the end of TContext. The Metal backend uses only
+# the common prefix. Ahead-of-time modules inherit the library setting.
 WL_TRACE      ?= 1
 WL_TRACE_DEF  := $(if $(filter-out 0,$(WL_TRACE)),-DTHVM_TRACE,)
 
@@ -342,7 +314,7 @@ $(WL_LIB): $(WL_SRC) $(WL_SRC_ATP) $(WL_TPTP_SRC) $(SRC) $(METAL_OBJ) $(METAL_LI
 	  exit 1; \
 	fi
 	$(CC) $(CFLAGS) -fPIC $(WL_DYLIB_FLAGS) $(SO_TLS_FLAGS) \
-	  -DACCELERATE_NEW_LAPACK $(if $(filter Darwin,$(UNAME_S)),,-D_GNU_SOURCE) \
+	  $(if $(filter Darwin,$(UNAME_S)),,-D_GNU_SOURCE) \
 	  $(WL_TRACE_DEF) \
 	  $(ATP_DEFINES) \
 	  $(WL_ATP_DEFINES) \
@@ -367,19 +339,19 @@ wl-findproof: bin/FindProof
 # THVMLink's own entry without a Wolfram kernel: times exactly what TFindProof runs.
 WL_BLOB := $(if $(filter Darwin,$(UNAME_S)),build/thvm_runtime_blob.c,build/thvm_runtime_blob_elf.c)
 $(BIN)/atp_replay: wl/THVMLink/CSource/replay.c $(WL_SRC) $(WL_SRC_ATP) $(WL_TPTP_SRC) $(SRC) $(WL_BLOB) | $(BIN)
-	$(CC) $(CFLAGS) $(if $(filter Darwin,$(UNAME_S)),-DACCELERATE_NEW_LAPACK,-D_GNU_SOURCE) \
+	$(CC) $(CFLAGS) $(if $(filter Darwin,$(UNAME_S)),,-D_GNU_SOURCE) \
 	  $(WL_TRACE_DEF) $(ATP_DEFINES) $(WL_ATP_DEFINES) -I. -I"$(WL_INCLUDE)" -o $@ $< $(WL_BLOB) \
 	  $(if $(filter Darwin,$(UNAME_S)),-framework Accelerate,-lm -ldl -lpthread)
 
 # Runs THVMLink's in-process TPTP portfolio (TFindProof["TPTP" -> text]) on one problem file
 # through the same entry, without a Wolfram kernel: what the CASC and TPTP benchmarks measure.
 $(BIN)/tptp_inproc: wl/THVMLink/CSource/tptp_inproc.c $(WL_SRC) $(WL_SRC_ATP) $(WL_TPTP_SRC) $(SRC) $(WL_BLOB) | $(BIN)
-	$(CC) $(CFLAGS) $(if $(filter Darwin,$(UNAME_S)),-DACCELERATE_NEW_LAPACK,-D_GNU_SOURCE) \
+	$(CC) $(CFLAGS) $(if $(filter Darwin,$(UNAME_S)),,-D_GNU_SOURCE) \
 	  $(WL_TRACE_DEF) $(ATP_DEFINES) $(WL_ATP_DEFINES) -I. -I"$(WL_INCLUDE)" -o $@ $< $(WL_BLOB) \
 	  $(if $(filter Darwin,$(UNAME_S)),-framework Accelerate,-lm -ldl -lpthread)
 
 $(BIN)/test_atp_clausifier_reload: tests/atp/test_atp_clausifier_reload.c $(WL_SRC) $(WL_SRC_ATP) $(WL_TPTP_SRC) $(SRC) $(WL_BLOB) | $(BIN)
-	$(CC) $(CFLAGS) $(if $(filter Darwin,$(UNAME_S)),-DACCELERATE_NEW_LAPACK,-D_GNU_SOURCE) \
+	$(CC) $(CFLAGS) $(if $(filter Darwin,$(UNAME_S)),,-D_GNU_SOURCE) \
 	  $(WL_TRACE_DEF) $(ATP_DEFINES) $(WL_ATP_DEFINES) -I. -I"$(WL_INCLUDE)" -o $@ $< $(WL_BLOB) \
 	  $(if $(filter Darwin,$(UNAME_S)),-framework Accelerate,-lm -ldl -lpthread)
 
@@ -454,7 +426,7 @@ $(WL_RES)/%/FindProof: $(WL_FP_SRC)
 # macOS: one universal2 (arm64 + x86_64) dylib with Metal, placed in
 # both MacOSX SystemID dirs.  Must run on a Mac (xcrun metal toolchain).
 # Mirrors the $(WL_LIB) recipe but dual-arch; ships default.metallib
-# alongside so the GPU path (DEV=metal) works post-install -- metal_init
+# alongside so the GPU path (DEV=metal) works after installation. metal_init
 # resolves it relative to the loaded dylib (see backend/metal/_.m).
 wl-mac: $(WL_SRC) $(WL_TPTP_SRC) $(SRC) $(METAL_LIBPATH) build/thvm_runtime_blob.c
 	@if [ -z "$(WOLFRAM_APP)" ] || [ ! -d "$(WL_INCLUDE)" ]; then \
@@ -463,7 +435,7 @@ wl-mac: $(WL_SRC) $(WL_TPTP_SRC) $(SRC) $(METAL_LIBPATH) build/thvm_runtime_blob
 	clang -fobjc-arc -O2 -arch arm64 -arch x86_64 $(METAL_DEFINES) \
 	  -c -o build/backend_metal_univ.o src/backend/metal/_.m
 	$(CC) -std=c11 -O2 -w -fPIC -dynamiclib -arch arm64 -arch x86_64 \
-	  -DACCELERATE_NEW_LAPACK $(WL_TRACE_DEF) $(ATP_DEFINES) $(WL_ATP_DEFINES) -DTHVM_HAS_METAL \
+	  $(WL_TRACE_DEF) $(ATP_DEFINES) $(WL_ATP_DEFINES) -DTHVM_HAS_METAL \
 	  -I"$(WL_INCLUDE)" \
 	  -o $(WL_RES)/MacOSX-ARM64/THVMLink.dylib \
 	  $(WL_SRC) build/thvm_runtime_blob.c build/backend_metal_univ.o \
@@ -491,15 +463,9 @@ wl-win-x64: build/thvm_runtime_blob_coff.c $(WL_SRC) $(WL_TPTP_SRC) $(SRC)
 	  -o $(WL_RES)/Windows-x86-64/THVMLink.dll \
 	  $(WL_SRC) build/thvm_runtime_blob_coff.c
 
-# Native Linux + CUDA build of the WL paclet library -- run ON a CUDA box (a GPU
-# pod) where cuda.h + the Wolfram LibraryLink headers are present.  wl-linux-x64
-# (zig) is CPU-only; this compiles the CUDA driver backend in (THVM_HAS_CUDA,
-# links libcuda/libnvrtc) into THVMLink-cuda.so, shipped ALONGSIDE the CPU
-# THVMLink.so.  The WL loader (Kernel/THVMLink.wl) prefers -cuda.so when libcuda
-# loads (a GPU box) and falls back to the CPU .so otherwise, so ONE published
-# paclet serves both GPU pods and CPU-only Linux.  thvmlink.c #includes thvm.c
-# (which pulls in backend/cuda/ under THVM_HAS_CUDA) and thvmlink_atp.c, so the
-# whole library is one TU -- no separate backend object (unlike Metal's ObjC).
+# Build THVMLink-cuda.so on Linux with the CUDA toolkit and LibraryLink
+# headers. The loader prefers it when libcuda loads and otherwise uses
+# the CPU library from wl-linux-x64.
 #   Build:  make wl-linux-cuda WOLFRAM_APP=/usr/local/Wolfram/WolframEngine/15.0
 wl-linux-cuda: build/thvm_runtime_blob_elf.c $(WL_SRC) $(WL_TPTP_SRC)
 	@if [ -z "$(HAVE_CUDA)" ]; then echo "ERROR: CUDA toolkit not found under $(CUDA_HOME) (set CUDA_HOME)"; exit 1; fi
@@ -559,41 +525,17 @@ endif
 endif
 endif
 TEST_LDFLAGS := $(if $(filter Darwin,$(UNAME_S)),-framework Accelerate,-lm $(CBLAS_LIBS))
-# Test binaries that #include src/thvm.c (which pulls in src/atp/_.c)
-# need ATP_DEFINES so the ATP_RULE_INDEX-gated forward decls match
-# the unconditional call sites at ~lines 5866, 8601, 9982.  Folding
-# ATP_DEFINES into TEST_DEFINES keeps the per-target rules clean.
-TEST_DEFINES := $(if $(filter Darwin,$(UNAME_S)),-DACCELERATE_NEW_LAPACK,) $(ATP_DEFINES) $(CBLAS_CFLAGS)
+# Tests include the runtime, so they need its prover and BLAS settings.
+# src/backend/cpu/blas.c defines ACCELERATE_NEW_LAPACK before vecLib.
+TEST_DEFINES := $(ATP_DEFINES) $(CBLAS_CFLAGS)
 
-# === Embedded thvm runtime source ==================================
-# At build time, flatten src/thvm.c (resolve all `#include "..."`,
-# leave system `<...>` headers alone) and embed the resulting source
-# via the assembler's .incbin directive in build/thvm_runtime_blob.c.
-# AOT compile reads this blob at runtime, prepends it to the per-
-# program emit, and clang-compiles -- so the AOT pipeline doesn't
-# depend on src/ being on disk (paclet ships standalone).
-#
-# Per-call compile is ~3-4 sec the first time per def-shape;
-# cache-by-content (build.c FNV hash on the wrapped source) catches
-# repeat calls so subsequent TAOTCompile is instant.
-# src/thvm.c #includes the codegen/backend .c files (render_uop.c,
-# render_metal.c, etc.) directly, so a change to any of them must re-flatten
-# the amalgamation.  $(SRC) (find src) already lists them, but Make compares
-# mtimes at *second* granularity and only rebuilds on a strictly-newer
-# prereq -- an editor save + a fast `make` land in the same second and the
-# rebuild is SILENTLY skipped, shipping a stale dylib.
-#
-# Fix: the flatten/embed recipes are marked FORCE so they ALWAYS run (they
-# are ~1s), but each writes to a temp and only replaces (and advances the
-# mtime of) $@ on a real CONTENT change.  So a same-second source edit is
-# never missed, yet the expensive blob -> dylib relink only fires when the
-# flattened runtime source genuinely changed.  The explicit codegen/backend
-# wildcards document the include surface (and guard any $(SRC) find-ordering
-# quirk).
+# Embed the runtime source so the paclet can compile programs without
+# a source checkout. Always check the content to catch same-second
+# edits, but preserve timestamps when the generated files are identical.
 .PHONY: FORCE
 FORCE:
 
-build/thvm_inline.c: $(SRC) $(wildcard src/codegen/*.c src/backend/*/*.c src/backend/*/*/*.c) tools/build/inline_includes.py FORCE | $(BUILD)
+build/thvm_inline.c: $(SRC) tools/build/inline_includes.py FORCE | $(BUILD)
 	@python3 tools/build/inline_includes.py src/thvm.c > $@.tmp
 	@if [ -f $@ ] && cmp -s $@.tmp $@; then rm -f $@.tmp; \
 	 else mv -f $@.tmp $@; echo "regenerated $@"; fi
@@ -609,7 +551,7 @@ build/thvm_runtime_blob.c: build/thvm_inline.c tools/build/embed_blob.py FORCE
 # against the test binary, which on Linux exports it only with -rdynamic.
 AOT_TESTS   := $(BIN)/test_aot_emit $(BIN)/test_aot_e2e \
                $(BIN)/test_aot_e2e_bench $(BIN)/test_aot_build
-AOT_BLOB    := $(if $(filter Darwin,$(UNAME_S)),build/thvm_runtime_blob.c,build/thvm_runtime_blob_elf.c)
+AOT_BLOB    := $(WL_BLOB)
 AOT_LDFLAGS := $(if $(filter Darwin,$(UNAME_S)),,-rdynamic)
 
 $(AOT_TESTS): $(BIN)/test_%: tests/test_%.c $(SRC) $(AOT_BLOB) | $(BIN)
@@ -624,14 +566,14 @@ $(BUILD)/backend_metal_nolib.o: src/backend/metal/_.m src/thvm.h | $(BUILD)
 	clang -fobjc-arc -O2 -c -DTHVM_METAL_METALLIB='"$(BUILD)/no-such.metallib"' -o $@ $<
 
 $(BIN)/test_backend_unavailable: tests/test_backend_unavailable.c $(SRC) $(if $(HAVE_METAL),$(BUILD)/backend_metal_nolib.o) | $(BIN)
-	$(CC) $(CFLAGS) $(TEST_DEFINES) $(ATP_DEFINES) $(if $(HAVE_METAL),-DTHVM_HAS_METAL) -o $@ $< \
+	$(CC) $(CFLAGS) $(TEST_DEFINES) $(if $(HAVE_METAL),-DTHVM_HAS_METAL) -o $@ $< \
 	  $(if $(HAVE_METAL),$(BUILD)/backend_metal_nolib.o $(METAL_LDFLAGS)) $(TEST_LDFLAGS)
 
 # CUDA tests: -DTHVM_HAS_CUDA pulls backend/cuda/ into the single-TU build;
 # -lcuda -lnvrtc link the driver + nvrtc.  Reachable only when the CUDA
 # block above added them to TESTS (Linux+CUDA).
 $(CUDA_TESTS): $(BIN)/%: tests/%.c $(SRC) | $(BIN)
-	$(CC) $(CFLAGS) $(TEST_DEFINES) $(ATP_DEFINES) $(CUDA_DEFINES) -o $@ $< $(CUDA_LDFLAGS) $(TEST_LDFLAGS)
+	$(CC) $(CFLAGS) $(TEST_DEFINES) $(CUDA_DEFINES) -o $@ $< $(CUDA_LDFLAGS) $(TEST_LDFLAGS)
 
 # DeepSeek-V2-Lite BS=1 decode-step microbenchmark (Stage 1): synthetic bf16
 # weights, custom rope/MLA3/MoE/argmax kernels + native uop matmuls, captured
@@ -639,7 +581,7 @@ $(CUDA_TESTS): $(BIN)/%: tests/%.c $(SRC) | $(BIN)
 # CUDA_HOME pointing at the toolkit.  Not part of TESTS (it is a benchmark);
 # the WL twin is wl/THVMLink/Examples/deepseek_v2/decode_bench.wls.
 $(BIN)/dsv2_decode_bench: bench/dsv2_decode_bench.c $(SRC) | $(BIN)
-	$(CC) $(CFLAGS) $(TEST_DEFINES) $(ATP_DEFINES) $(CUDA_DEFINES) -o $@ $< $(CUDA_LDFLAGS) $(TEST_LDFLAGS)
+	$(CC) $(CFLAGS) $(TEST_DEFINES) $(CUDA_DEFINES) -o $@ $< $(CUDA_LDFLAGS) $(TEST_LDFLAGS)
 
 # Cross-backend dispatch microbench.  One binary; the backend is chosen
 # at runtime via DEV={cpu,metal,cuda}.  On macOS it links the Metal
@@ -653,47 +595,40 @@ $(BIN)/xbackend_bench: bench/xbackend_bench.c $(SRC) | $(BIN)
 	$(CC) $(CFLAGS) $(TEST_DEFINES) $(CUDA_DEFINES) -o $@ $< $(CUDA_LDFLAGS) $(TEST_LDFLAGS)
 endif
 
-# Multicomputation trace -- built TWICE from the same source so we
-# can verify both halves of the gating discipline.  test_multi_trace
-# uses default CFLAGS (no -DTHVM_TRACE), so the multi_emit() call sites
-# in src/interact/*.c compile to ((void)0) and src/instrument/multi.c
-# is empty.  test_multi_trace_on adds -DTHVM_TRACE, so the runtime
-# flag and all multi_trace_* API are present.  Both binaries must
-# pass; see docs/multicomputation/multicomputation_trace.md.
+# Compile the same test with tracing enabled and disabled.
 $(BIN)/test_multi_trace_on: tests/test_multi_trace.c $(SRC) | $(BIN)
 	$(CC) $(CFLAGS) $(TEST_DEFINES) -DTHVM_TRACE -o $@ $< $(TEST_LDFLAGS)
 
 
 $(BIN)/test_%: tests/test_%.c $(SRC) | $(BIN)
-	$(CC) $(CFLAGS) $(TEST_DEFINES) $(ATP_DEFINES) -o $@ $< $(TEST_LDFLAGS)
+	$(CC) $(CFLAGS) $(TEST_DEFINES) -o $@ $< $(TEST_LDFLAGS)
 
 
 # === py/ ctypes bindings (libthvm_py.{dylib,so}) =====================
 # Single-TU build of src/thvm.c + extern-C wrapper that re-exports the
 # static-inline UOp constructors, so ctypes can drive thvm from Python.
-# One `py` target per platform: libthvm_py.dylib on macOS (with the Metal
-# backend), libthvm_py.so on Linux (with the CUDA backend when the CUDA
-# headers were found, HAVE_CUDA from the block above).
-ifeq ($(shell uname -s),Darwin)
+ifeq ($(UNAME_S),Darwin)
 PY_DYLIB        := py/thvm/libthvm_py.dylib
 PY_THVM_OBJ     := $(BUILD)/py_thvm.o
-$(PY_THVM_OBJ): py/csource/thvm_py.c $(SRC) | $(BUILD)
-	clang -fPIC -O2 -DACCELERATE_NEW_LAPACK $(ATP_DEFINES) \
-	    -DTHVM_HAS_METAL $(METAL_DEFINES) \
+# Switching backends must invalidate the object even if the source
+# and an existing backend_metal.o are both older than the library.
+PY_MODE := $(BUILD)/py_thvm.$(if $(METAL_OBJ),metal,cpu)
+$(PY_MODE): | $(BUILD)
+	@rm -f $(BUILD)/py_thvm.cpu $(BUILD)/py_thvm.metal
+	@touch $@
+
+$(PY_THVM_OBJ): py/csource/thvm_py.c $(SRC) $(PY_MODE) | $(BUILD)
+	clang -fPIC -O2 $(ATP_DEFINES) $(if $(METAL_OBJ),-DTHVM_HAS_METAL) $(METAL_DEFINES) \
 	    -Wno-unused-function -Wno-unused-variable -Wno-int-conversion \
 	    -c -o $@ $<
-# Link the real Metal backend (backend_metal.o) + its metallib: without it
-# thvm.c falls back to the no-op Metal stub and every Metal buffer reads
-# back zero.
 $(PY_DYLIB): $(PY_THVM_OBJ) $(METAL_OBJ) $(METAL_LIBPATH)
-	clang -shared -framework Accelerate -framework Metal -framework Foundation \
-	    -framework MetalPerformanceShaders \
+	clang -shared -framework Accelerate $(METAL_LDFLAGS) \
 	    -o $@ $(PY_THVM_OBJ) $(METAL_OBJ)
 .PHONY: py
 py: $(PY_DYLIB)
 endif
 
-ifeq ($(shell uname -s),Linux)
+ifeq ($(UNAME_S),Linux)
 PY_SO           := py/thvm/libthvm_py.so
 PY_THVM_OBJ     := $(BUILD)/py_thvm.o
 $(PY_THVM_OBJ): py/csource/thvm_py.c $(SRC) | $(BUILD)

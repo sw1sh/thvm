@@ -1,6 +1,6 @@
 # Build outputs: make (bin/, build/), make wl and make py (*.dylib, *.so)
 bin/
-build/
+/build/
 *.o
 *.a
 *.dylib
